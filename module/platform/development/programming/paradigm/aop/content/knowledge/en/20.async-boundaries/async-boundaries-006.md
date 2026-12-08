@@ -1,87 +1,87 @@
-# Can thiệp vào luồng sự kiện và nguy cơ phá vỡ áp lực ngược trong AOP
+# Interfering with Event Streams and the Risk of Breaking Backpressure in AOP
 
-## 1. Bài toán và mục tiêu
+## 1. Problem and Objectives
 
-Aspect-Oriented Programming (AOP) cho phép tách những mối quan tâm cắt ngang như đo thời gian, ghi log, tracing, kiểm soát truy cập và thống kê ra khỏi luồng xử lý nghiệp vụ. Với lời gọi đồng bộ, một advice dạng `around` thường chạy trước/sau một phương thức và quan sát được điểm trả về hoặc ngoại lệ ngay tại đó. Với luồng sự kiện bất đồng bộ, **phương thức trả về không đồng nghĩa với công việc đã kết thúc**: kết quả có thể xuất hiện trên một luồng khác, nhiều lần, hoặc không bao giờ được phát ra nếu có hủy.
+Aspect-Oriented Programming (AOP) separates cross-cutting concerns such as timing, logging, tracing, access control, and telemetry from business logic. With synchronous calls, an `around` advice typically runs before/after a method and observes the return point or exception right there. With asynchronous event streams, **a method returning does not mean the work has finished**: results may appear on another thread, multiple times, or never be emitted if cancelled.
 
-Rủi ro quan trọng nhất xuất hiện khi aspect vô tình biến một kênh có kiểm soát nhu cầu thành kênh đẩy dữ liệu quá nhanh, gây tràn hàng đợi, tăng độ trễ, cạn bộ nhớ hoặc làm sai hợp đồng của producer và consumer. Sau bài này, người học cần phân biệt thời điểm lời gọi với vòng đời sự kiện, nhận ra các can thiệp phá vỡ backpressure, và thiết kế một advice theo dõi tín hiệu mà vẫn bảo toàn hành vi của luồng.
+The most critical risk arises when an aspect inadvertently turns a demand-controlled channel into one that pushes data too fast, overflowing queues, increasing latency, exhausting memory, or violating the producer–consumer contract. After this lesson, the learner will be able to distinguish call time from event lifecycle, recognize interventions that break backpressure, and design an advice that observes signals while preserving stream behavior.
 
-## 2. Mô hình tín hiệu và ranh giới bất đồng bộ
+## 2. Signal Model and Asynchronous Boundaries
 
-Một luồng kiểu Reactive Streams, được Java 9+ phản ánh bằng các interface trong `java.util.concurrent.Flow`, có các vai trò sau:
+A Reactive Streams-style flow, reflected in Java 9+ by interfaces in `java.util.concurrent.Flow`, has the following roles:
 
-- **Publisher:** nguồn phát dữ liệu; đăng ký một `Subscriber` qua `subscribe`.
-- **Subscriber:** bên nhận dữ liệu; được gọi `onSubscribe`, `onNext`, và cuối cùng là `onError` hoặc `onComplete`.
-- **Subscription:** kênh điều khiển giữa subscriber và publisher; `request(n)` thông báo nhu cầu, `cancel()` dừng việc nhận.
-- **Demand (nhu cầu):** số phần tử subscriber còn cho phép gửi. Lời gọi `request(n)` có thể cộng dồn; `n` phải dương.
+- **Publisher:** data emitter; registers a `Subscriber` via `subscribe`.
+- **Subscriber:** data receiver; receives `onSubscribe`, `onNext`, and finally `onError` or `onComplete`.
+- **Subscription:** control channel between subscriber and publisher; `request(n)` signals demand, `cancel()` stops receiving.
+- **Demand:** number of elements the subscriber still permits to be sent. `request(n)` calls accumulate; `n` must be positive.
 
-Dòng dữ liệu đi xuôi, còn nhu cầu đi ngược:
+Data flows forward, while demand flows backward:
 
 ~~~mermaid
 flowchart LR
-    P[Publisher] -->|onNext / onError / onComplete| A[Aspect quan sát tín hiệu]
-    A -->|chuyển tiếp tín hiệu| S[Subscriber]
+    P[Publisher] -->|onNext / onError / onComplete| A[Signal-observing Aspect]
+    A -->|forwards signals| S[Subscriber]
     S -->|request n / cancel| A
-    A -->|chuyển tiếp demand / cancel| P
+    A -->|forwards demand / cancel| P
 ~~~
 
-Hợp đồng cần bảo toàn: trong một `Subscription`, số `onNext` đã phát không được vượt quá tổng nhu cầu hợp lệ đã được yêu cầu, sau khi tính phần tử đã gửi; `cancel` phải được chuyển tiếp; tín hiệu kết thúc chỉ xảy ra một lần và không được phát dữ liệu sau khi kết thúc. `request(n)` là **giới hạn cấp phép**, không phải yêu cầu publisher nhất thiết phải phát đủ `n` phần tử.
+Contract to preserve: within a `Subscription`, the number of `onNext` signals emitted must not exceed the total valid demand requested, accounting for elements already sent; `cancel` must be forwarded; terminal signals occur at most once and no data may be emitted after termination. `request(n)` is a **permission cap**, not a requirement that the publisher emit all `n` elements.
 
-Một số hệ thống truyền sự kiện kiểu callback, event bus hoặc listener chỉ hỗ trợ `emit` / `onEvent` mà **không có cơ chế demand**. Khi đó không thể tự tuyên bố là đã bảo toàn backpressure; phải xác định riêng chiến lược hàng đợi, từ chối, làm chậm nguồn, gộp hoặc bỏ sự kiện theo hợp đồng nghiệp vụ.
+Some callback-, event-bus-, or listener-based event delivery systems only support `emit` / `onEvent` and **have no demand mechanism**. In that case you cannot claim backpressure is preserved; you must explicitly define a queuing, rejection, source-throttling, coalescing, or dropping strategy according to the business contract.
 
-### Advice thực thi ở thời điểm nào?
+### When does advice execute?
 
-Giả sử một phương thức trả về `CompletionStage<T>` hoặc `Flow.Publisher<T>`:
+Suppose a method returns `CompletionStage<T>` or `Flow.Publisher<T>`:
 
-1. `before` hoặc `around` tại **lời gọi phương thức** chỉ chứng kiến thao tác tạo/trả về đối tượng bất đồng bộ; nó chưa biết kết quả cuối.
-2. Callback trên `CompletionStage` có thể chạy lúc stage hoàn tất, đôi khi ngay trên thread hoàn tất stage; callback nặng sẽ làm chậm chính luồng xử lý đó.
-3. Với `Publisher`, việc nhận đối tượng publisher, gọi `subscribe`, nhận `onSubscribe`, từng `onNext` và tín hiệu cuối là các điểm khác nhau. Có publisher chỉ bắt đầu làm việc sau khi đăng ký; có publisher tạo luồng riêng hoặc phát liên tục.
-4. Advice có thể chạy trên thread gọi, thread xử lý sự kiện hoặc thread khác do scheduler/executor quyết định. Không được giả định thread-local context tự đi qua ranh giới này.
+1. `before` or `around` at the **method call** only witnesses creating/returning the asynchronous object; it does not yet know the final outcome.
+2. Callbacks on `CompletionStage` may run when the stage completes, sometimes right on the stage-completing thread; heavy callbacks slow down that processing thread itself.
+3. With `Publisher`, receiving the publisher object, calling `subscribe`, receiving `onSubscribe`, each `onNext`, and the terminal signal are distinct points. Some publishers only begin work after subscribing; some spawn their own threads or emit continuously.
+4. Advice may run on the calling thread, the event-processing thread, or another thread chosen by a scheduler/executor. Do not assume thread-local context travels across this boundary automatically.
 
-Vì thế, đo thời gian từ lúc gọi đến lúc trả về chỉ đo **chi phí tạo tác vụ**. Muốn đo toàn bộ luồng, phải nói rõ đo từ lúc `subscribe` đến tín hiệu cuối, từ lúc `request` đến lúc giao `onNext`, hay từ khi một sự kiện được tạo đến khi xử lý xong.
+Therefore, measuring from call entry to return only measures **task creation cost**. To measure the whole stream, you must specify whether you are measuring from `subscribe` to the terminal signal, from `request` to delivering `onNext`, or from when an event is created until its processing finishes.
 
-## 3. Backpressure là gì và vì sao aspect có thể phá vỡ nó?
+## 3. What Is Backpressure and Why Can an Aspect Break It?
 
-Đối với một subscriber, có thể hình dung:
+For a subscriber, you can visualize:
 
-`demand_còn_lại = tổng_request_hợp_lệ − số_onNext_đã_giao`
+`remaining_demand = total_valid_requests − delivered_onNext_count`
 
-Đây là mô hình tư duy cho một subscription, không phải biến toàn cục dùng chung. Với bộ đệm, phải phân biệt số phần tử đang nằm trong queue với nhu cầu đã được cấp để **giao cho downstream**; buffered event không tự trở thành demand mới.
+This is a mental model for a single subscription, not a shared global variable. With buffers, you must distinguish items sitting in a queue from demand already granted for **delivery downstream**; buffered events do not automatically become new demand.
 
-Một advice dù không sửa dữ liệu vẫn có thể làm sai luồng:
+Even without modifying data, an advice can corrupt the stream:
 
-| Can thiệp | Nguy cơ | Cách phù hợp |
+| Intervention | Risk | Appropriate approach |
 | --- | --- | --- |
-| Advice chủ động gọi `request(Long.MAX_VALUE)` để “nhìn hết” dữ liệu | Biến nhu cầu hữu hạn thành gần như không giới hạn; upstream có thể tạo quá nhanh | Chỉ chuyển tiếp `request(n)` do downstream đưa ra |
-| Advice tự `subscribe` thêm một lần để log | Có thể khởi động tác vụ nguồn lần hai, tạo side effect, tốn tài nguyên, hoặc nhận một bản sao khác | Quan sát subscription thật qua decorator; không tạo subscriber phụ |
-| `onNext` ghi log mạng hoặc lưu DB đồng bộ | Chặn thread phát tín hiệu, kéo dài độ trễ, tạo nghẽn trên event loop | Ghi số đếm/timestamp nhẹ; xuất telemetry sang hàng đợi có giới hạn |
-| Đưa mọi sự kiện vào queue không giới hạn trong advice | Bộ nhớ tăng dù downstream đang chậm; che khuất backpressure thật | Tránh queue khi không cần; nếu cần, giới hạn sức chứa và xác định chiến lược khi đầy |
-| Gọi `request(n + k)` hoặc gọi thêm `request` vì mục đích metrics | Upstream nhận demand lớn hơn mức consumer cho phép | Giữ nguyên giá trị và số lần gọi của downstream |
-| Chặn/bỏ một số `onNext` nhưng không điều chỉnh phép đếm demand | Mất cân bằng giữa upstream và downstream, có thể làm upstream chạy mãi để lấp nhu cầu hoặc downstream thiếu dữ liệu | Nếu lọc/biến đổi có trạng thái, dùng toán tử backpressure-aware và chứng minh quy tắc bù demand |
-| `onNext` tự gọi lại downstream cùng lúc từ nhiều thread | Phá vỡ tính tuần tự của tín hiệu; race trong subscriber | Giữ callback theo thứ tự, tránh phát thêm tín hiệu ngoài giao thức |
-| Nuốt `onError`, quên `cancel` hoặc phát `onComplete` sớm | Hỏng semantics terminal, rò rỉ subscription/tài nguyên | Chuyển tiếp đúng một terminal và hủy khi được yêu cầu |
+| Advice proactively calls `request(Long.MAX_VALUE)` to "see all" data | Turns bounded demand into effectively unbounded demand; upstream may produce too fast | Forward only `request(n)` issued by downstream |
+| Advice calls `subscribe` an extra time to log | May start the source task a second time, cause side effects, waste resources, or receive a different copy | Observe the real subscription via a decorator; do not create a second subscriber |
+| `onNext` performs network logging or synchronous DB writes | Blocks the signal-emitting thread, increases latency, creates bottlenecks on the event loop | Record lightweight counters/timestamps; export telemetry to a bounded queue |
+| Pushes all events into an unbounded queue inside advice | Memory grows even while downstream is slow; hides true backpressure | Avoid queues when unnecessary; if needed, bound capacity and define overflow policy |
+| Calls `request(n + k)` or extra `request` calls for metrics | Upstream receives more demand than the consumer allows | Preserve the exact demand values and call counts from downstream |
+| Drops/filters some `onNext` without adjusting demand accounting | Imbalance between upstream and downstream, potentially stalling upstream or starving downstream | If filtering/transforming statefully, use backpressure-aware operators and prove demand replenishment rules |
+| `onNext` calls downstream concurrently from multiple threads | Breaks signal serialization; race conditions inside subscriber | Keep callbacks serialized; avoid emitting extra out-of-protocol signals |
+| Swallows `onError`, forgets `cancel`, or emits `onComplete` early | Corrupts terminal semantics, leaks subscriptions/resources | Forward exactly one terminal signal and cancel when requested |
 
-Ví dụ: consumer xử lý được 100 sự kiện/giây nhưng producer tạo 10.000 sự kiện/giây. Nếu advice tạo hàng đợi vô hạn, số tồn có thể tăng gần 9.900 sự kiện mỗi giây. Sau 60 giây sẽ là khoảng 594.000 sự kiện chưa xử lý (giả sử tốc độ ổn định và chưa có cơ chế điều tiết). Đây là ví dụ về **tích lũy tồn kho**, không phải số liệu benchmark. Giới hạn demand và kích thước buffer giúp hệ thống phản ứng có kiểm soát thay vì giữ tất cả sự kiện.
+Example: a consumer processes 100 events/second while a producer generates 10,000 events/second. If an advice introduces an unbounded queue, backlog can grow by nearly 9,900 events every second. After 60 seconds that is roughly 594,000 unprocessed events (assuming steady rates and no throttling). This illustrates **backlog accumulation**, not a benchmark figure. Bounding demand and buffer size lets the reactive system adapt in a controlled way instead of retaining every event.
 
-## 4. Thiết kế aspect an toàn tại ranh giới sự kiện
+## 4. Designing a Safe Aspect at the Event Boundary
 
-### 4.1 Quan sát mà không chiếm quyền điều khiển
+### 4.1 Observing without seizing control
 
-Khi cần ghi log/tracing ở mức tín hiệu, có thể bọc `Subscriber` và `Subscription`:
+When signal-level logging/tracing is needed, wrap `Subscriber` and `Subscription`:
 
-- `onSubscribe(original)`: đưa xuống downstream một `Subscription` ủy quyền. `request(n)` phải chuyển **đúng `n`, đúng một lần**, theo thứ tự hợp lệ tới `original.request(n)`. `cancel()` phải chuyển tiếp `original.cancel()`.
-- `onNext(item)`: ghi nhận một phép đo ngắn, rồi chuyển **chính item đó** xuống downstream một lần; không bí mật đệm, sao chép thành nhiều lần gửi, tạo subscriber thứ hai hoặc yêu cầu thêm dữ liệu.
-- `onError(error)` và `onComplete()`: ghi trạng thái rồi chuyển nguyên tín hiệu tới downstream; không tự thay đổi loại lỗi hay phát tín hiệu tiếp theo.
-- Telemetry phải hạn chế ném lỗi. Nếu công cụ metrics/logging thất bại, cơ chế quan sát không nên tự biến thành lỗi của stream; ranh giới bắt lỗi cần được thiết kế rõ ràng.
-- Bảo toàn sự tuần tự của callbacks theo giao thức. Không tự đẩy `onNext` lên một executor khác nếu chưa có cơ chế tuần tự hóa, quản lý queue và demand.
+- `onSubscribe(original)`: pass downstream a delegating `Subscription`. `request(n)` must forward **the exact `n`, exactly once**, in valid order to `original.request(n)`. `cancel()` must forward `original.cancel()`.
+- `onNext(item)`: record a brief measurement, then pass **that exact item** downstream once; do not secretly buffer, duplicate into multiple sends, create a second subscriber, or request extra data.
+- `onError(error)` and `onComplete()`: record status then forward the exact signal downstream; do not alter the error type or emit further signals.
+- Telemetry should avoid throwing errors. If metrics/logging tooling fails, observation should not turn itself into a stream error; error-catching boundaries must be explicitly designed.
+- Preserve callback serialization per protocol. Do not offload `onNext` to another executor without proper serialization, queue management, and demand management.
 
-Điều này tương ứng với một **decorator/interceptor tại biên subscription**, có thể được cài bằng proxy, weaving bytecode hoặc bọc đối tượng một cách tường minh. Một pointcut ở phương thức tạo publisher thường chưa đủ để thấy từng sự kiện: muốn đo luồng thì advice phải bọc hành vi đăng ký hoặc callback, chứ không chỉ đo thời gian thực thi phương thức.
+This corresponds to a **decorator/interceptor at the subscription boundary**, which can be installed via proxy, bytecode weaving, or explicit object wrapping. A pointcut on the publisher-creating method is usually insufficient to see individual events: to measure the stream, advice must wrap subscription behavior or callbacks, not just measure method execution time.
 
-### 4.2 Ví dụ Java 17+ chạy độc lập: trace tín hiệu mà vẫn tôn trọng request(1)
+### 4.2 Standalone Java 17+ Example: Tracing Signals While Respecting request(1)
 
-Mã sau dùng `Flow` và `SubmissionPublisher` của JDK, không phụ thuộc thư viện ngoài. Subscriber chỉ yêu cầu **một phần tử tại một thời điểm**. Lớp `TracingSubscriber` đóng vai trò thành phần quan sát AOP: mọi `request` và `cancel` đều được ủy quyền, không tạo thêm nhu cầu. Ví dụ sử dụng nguồn chỉ có ba phần tử để minh họa hợp đồng tín hiệu; `SubmissionPublisher` **có bộ đệm riêng**, vì vậy `request(1)` giới hạn giao tới subscriber nhưng không đồng nghĩa cấm producer nộp trước nhiều phần tử vào buffer.
+The code below uses JDK `Flow` and `SubmissionPublisher` with no external libraries. The subscriber requests **only one element at a time**. `TracingSubscriber` acts as the AOP observation component: every `request` and `cancel` is delegated without generating extra demand. The example uses a three-element source to illustrate the signal contract; `SubmissionPublisher` **has its own internal buffer**, so `request(1)` throttles delivery to the subscriber without prohibiting the producer from submitting multiple items into the buffer ahead of time.
 
-Tệp: `BackpressureAspectDemo.java`
+File: `BackpressureAspectDemo.java`
 
 ~~~java
 import java.util.concurrent.CountDownLatch;
@@ -185,14 +185,14 @@ public class BackpressureAspectDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac BackpressureAspectDemo.java
 java BackpressureAspectDemo
 ~~~
 
-Với luồng hoàn tất bình thường, stdout là:
+With normal stream completion, stdout is:
 
 ~~~text
 trace request(1)
@@ -208,81 +208,81 @@ trace request(1)
 trace complete
 ~~~
 
-Ở đây người tiêu thụ tự gọi `request(1)` sau mỗi lần xử lý, kể cả sau phần tử cuối vì nó chưa biết publisher sẽ hoàn tất. Trace thấy đúng những lời gọi ấy; không có `request(Long.MAX_VALUE)` do aspect thêm vào. Các tín hiệu của cùng subscription được xử lý tuần tự, nhưng không được suy ra mọi publisher đều dùng chung một thread hoặc có bộ đệm giống `SubmissionPublisher`.
+Here the consumer calls `request(1)` after each item is processed, including after the final element because it does not yet know the publisher will complete. The trace observes those exact calls; there is no `request(Long.MAX_VALUE)` injected by the aspect. Signals on the same subscription are processed sequentially, though you must not assume every publisher shares the same thread or buffers like `SubmissionPublisher`.
 
-**Giới hạn của mẫu:** Đây là decorator để giải thích nơi đặt advice; chưa phải một runtime weaving hoàn chỉnh. Trong hệ thống thực, phần instrumentation còn cần chính sách xử lý lỗi telemetry, phân bổ tài nguyên và đo tải. Nếu mục đích là đo chính xác tốc độ tạo sự kiện hay kích thước hàng đợi, phải đo thêm ở phía nguồn/buffer; trace `onNext` downstream một mình không cung cấp hai số đó.
+**Pattern limits:** This is a decorator illustrating where to place advice; it is not a complete runtime weaving setup. In a production system, instrumentation also needs telemetry error-handling policies, resource budgeting, and load measurement. If your goal is to measure event production rate or queue depth accurately, you must also measure at the source/buffer side; tracing downstream `onNext` alone does not supply those two numbers.
 
-### 4.3 Advice trên CompletionStage khác với advice trên Publisher
+### 4.3 Advice on CompletionStage Differs from Advice on Publisher
 
-`CompletionStage<T>` có một kết quả hoàn tất (thành công hoặc thất bại), không có chuỗi `request(n)`/`onNext`. Advice ghi nhận việc trả stage sẽ không thấy thời điểm stage hoàn tất. Có thể gắn callback `whenComplete` để đo terminal, nhưng cần chú ý:
+`CompletionStage<T>` has a single completion outcome (success or failure), not a sequence of `request(n)`/`onNext`. Advice recording stage return will not see when the stage completes. You can attach a `whenComplete` callback to measure terminal outcome, noting:
 
-- Callback có thể chạy trên thread hoàn tất stage, hoặc ngay khi đăng ký nếu stage đã xong; tránh I/O chặn hoặc xử lý nặng.
-- Telemetry phải tự bắt lỗi và không thay thế kết quả/ngoại lệ của nghiệp vụ. Nếu cần trả về stage cho caller, phải xác định rõ có trả nguyên stage hay stage phụ thuộc mới.
-- Hủy `CompletableFuture` không tự bảo đảm hủy mọi tác vụ hoặc I/O gốc; không giả định có backpressure như `Flow.Subscription`.
+- The callback may run on the stage-completing thread, or immediately on registration if the stage is already done; avoid blocking I/O or heavy work.
+- Telemetry must catch its own errors and not replace the business result/exception. If returning a stage to the caller, explicitly decide whether to return the original stage or the new dependent stage.
+- Cancelling a `CompletableFuture` does not guarantee cancelling all underlying tasks or I/O; do not assume backpressure like `Flow.Subscription`.
 
-Khi kết nối stage với stream, cần một toán tử hoặc bridge có hợp đồng cụ thể về cancellation, demand và error. Không thể áp dụng quy tắc của hai cơ chế như thể chúng giống nhau.
+When bridging a stage with a stream, you need an operator or bridge with an explicit contract for cancellation, demand, and errors. You cannot apply the rules of the two mechanisms as if they were identical.
 
-## 5. Các can thiệp nâng cao và bất biến cần giữ
+## 5. Advanced Interventions and Invariants to Preserve
 
-### Đưa telemetry sang worker khác
+### Offloading telemetry to another worker
 
-Nếu aspect gửi dữ liệu đo đạc vào queue riêng, queue cũng là một tài nguyên hữu hạn. Cần đặt `capacity`, giới hạn thời gian chờ và chính sách khi đầy: bỏ **bản ghi telemetry** có đếm số bản ghi bị bỏ, lấy mẫu, hoặc chuyển sang bộ đếm tổng hợp. Không được âm thầm bỏ **sự kiện nghiệp vụ** chỉ vì kênh metrics quá tải. Nếu yêu cầu bảo đảm mọi log phải lưu được, chi phí lưu log phải được đưa vào thiết kế throughput và backpressure một cách công khai.
+If an aspect sends measurement records into its own queue, that queue is also a finite resource. Set a `capacity`, wait limit, and overflow policy: drop **telemetry records** while counting dropped records, sample, or fall back to aggregated counters. Never silently drop **business events** just because the metrics channel is overloaded. If every log must be durably stored, log-storage cost must be factored explicitly into throughput and backpressure design.
 
-### Thay đổi thứ tự, lập lịch và tốc độ
+### Changing order, scheduling, and rate
 
-Một advice tự đổi thread hoặc xếp sự kiện vào executor có thể thay đổi thứ tự, tạo callback chồng lấn, trì hoãn cancellation và làm tăng số event đang bay (`in-flight`). Nếu bắt buộc chèn ranh giới bất đồng bộ, phải thiết kế bộ điều phối có giới hạn, truyền demand ngược, ngừng nhận khi hủy, xử lý lỗi executor và bảo toàn thứ tự theo cam kết của API. Đây là **biến đổi giao thức**, cần kiểm thử như một thành phần xử lý stream thực thụ.
+An advice that switches threads or queues events onto an executor can alter ordering, create overlapping callbacks, delay cancellation, and increase `in-flight` events. If inserting an asynchronous boundary is unavoidable, you must design a bounded coordinator, propagate demand backward, stop receiving on cancellation, handle executor errors, and preserve ordering per the API's guarantees. This is a **protocol transformation** and must be tested like a real stream-processing component.
 
 ### Filter, retry, fan-out, batching
 
-- **Filter:** bỏ một phần tử vẫn có thể đã tiêu thụ một slot nhu cầu upstream. Muốn đáp ứng nhu cầu downstream đúng nghĩa, toán tử có thể phải yêu cầu bù theo cách an toàn; advice ghi log không nên tự cài logic này.
-- **Retry:** đăng ký lại hoặc chạy lại nguồn có thể tạo side effect lần hai. Không retry trong advice nếu chưa xác định tính idempotent, giới hạn số lần, xử lý hủy và demand.
-- **Fan-out:** nhiều consumer có tốc độ khác nhau cần chính sách chia sẻ, hàng đợi và xử lý consumer chậm; không thể sao chép một `Subscription` đơn lẻ cho mọi consumer rồi cộng demand tùy tiện.
-- **Batching:** gộp `k` phần tử thành một batch làm thay đổi đơn vị demand; phải công bố hợp đồng mới và tính toán lại chuyển đổi nhu cầu giữa hai phía.
+- **Filter:** dropping an element may still have consumed an upstream demand slot. To properly fulfill downstream demand, the operator may need to request replenishment safely; logging advice should not implement this logic ad hoc.
+- **Retry:** resubscribing or re-running the source can cause side effects a second time. Do not retry inside advice without verifying idempotency, retry limits, cancellation handling, and demand accounting.
+- **Fan-out:** multiple consumers at different speeds require policies for sharing, queuing, and handling slow consumers; you cannot copy a single `Subscription` to every consumer and sum demand arbitrarily.
+- **Batching:** grouping `k` items into one batch changes the unit of demand; you must publish the new contract and recalculate demand conversion between both sides.
 
-### Context, security và lifecycle
+### Context, security, and lifecycle
 
-Trace ID hoặc thông tin phân quyền thường nằm trong context của lời gọi ban đầu. Qua ranh giới async, `ThreadLocal` có thể mất hoặc lẫn giữa các tác vụ dùng chung thread. Dùng cơ chế truyền context tường minh hoặc scope được quản lý đúng cách; luôn đóng/khôi phục scope tại đúng callback để tránh rò rỉ. Không nên giả định advice đặt trên một phương thức sẽ tự chạy lại trên mọi callback nội bộ.
+Trace IDs or authorization info often reside in the initial call's context. Across async boundaries, `ThreadLocal` can be lost or mixed between tasks sharing threads. Use explicit context propagation or properly managed scopes; always close/restore scopes inside the right callbacks to avoid leaks. Do not assume advice placed on one method will automatically re-run on internal callbacks.
 
-Đối với lỗi và hủy, ghi nhận riêng ít nhất: `completed`, `failed`, `cancelled`. Nguồn có thể kết thúc sớm khi thiếu dữ liệu, một callback có thể đến gần thời điểm cancellation do cuộc đua đã diễn ra, và không phải mọi callback sau lệnh hủy đều có thể thu hồi tức thời. Đo đạc nên tôn trọng trạng thái thực tế và không giả lập terminal thứ hai.
+For errors and cancellation, separately record at least: `completed`, `failed`, `cancelled`. A source may terminate early when data runs out, a callback may arrive right around cancellation due to an already-in-flight race, and not every post-cancel callback can be recalled instantaneously. Measurements should respect actual state and not fabricate a second terminal signal.
 
-## 6. Cách áp dụng: quy trình thiết kế một aspect trên event stream
+## 6. Practical Workflow: Designing an Event-Stream Aspect
 
-1. **Xác định điểm nối:** advice gắn vào lời gọi tạo publisher, `subscribe`, `Subscription`, từng callback, hay một toán tử xử lý? Vẽ rõ producer, consumer và bất kỳ queue nào.
-2. **Ghi hợp đồng tín hiệu:** có `request(n)` hay không, ai nắm quyền `cancel`, có buffer hay không, quy tắc thứ tự và terminal, một hay nhiều subscriber, nóng (`hot`) hay chỉ phát khi đăng ký (`cold`).
-3. **Định nghĩa điều gì được quan sát:** số đăng ký, nhu cầu, phần tử đã giao, thời gian xử lý callback, lỗi, hủy hoặc độ sâu queue. Đừng suy diễn số phần tử được sản xuất từ số callback đã thấy.
-4. **Giữ một đường điều khiển duy nhất:** truyền `request(n)`/`cancel` nguyên vẹn; không tự `subscribe` để thăm dò hay tăng nhu cầu chỉ để ghi log.
-5. **Giữ advice nhẹ và có giới hạn:** thu thập phép đo ngắn, xử lý ngoại lệ telemetry, có chính sách tràn tải cho mọi buffer phụ.
-6. **Kiểm thử cả giao thức lẫn áp lực:** nguồn nhanh, consumer chậm, hủy giữa chừng, request không hợp lệ, lỗi ở cả hai phía, hoàn tất ngay, đua giữa các thread và việc đăng ký lại.
+1. **Identify the attachment point:** does the advice attach to publisher creation, `subscribe`, `Subscription`, individual callbacks, or a processing operator? Diagram the producer, consumer, and any queues clearly.
+2. **Document the signal contract:** is there `request(n)`, who owns `cancel`, are there buffers, what are ordering and terminal rules, single vs. multiple subscribers, `hot` vs. `cold` emission on subscription?
+3. **Define what is observed:** subscription count, demand, delivered items, callback processing time, errors, cancellations, or queue depth. Do not infer produced item count solely from observed callbacks.
+4. **Keep a single control path:** forward `request(n)`/`cancel` intact; do not call `subscribe` to probe or inflate demand just to log.
+5. **Keep advice lightweight and bounded:** collect short measurements, handle telemetry exceptions, and define overflow policies for any auxiliary buffers.
+6. **Test both protocol and load:** fast source, slow consumer, mid-stream cancellation, invalid requests, errors on both sides, immediate completion, thread races, and resubscription.
 
-### Checklist kiểm thử thực tế
+### Practical Testing Checklist
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Expected observation |
 | --- | --- |
-| Chưa gọi `request` | Không có `onNext` được giao đối với publisher tuân theo demand |
-| `request(1)`, nguồn còn dữ liệu | Tối đa một `onNext` trước khi có demand mới |
-| `request(2)` rồi `request(3)` | Tổng cấp phép là năm phần tử, không bị nhân đôi do advice |
-| Gọi `cancel` | Lệnh hủy tới đúng upstream; không có yêu cầu thêm ngoài ý muốn |
-| Nguồn phát `onError` | Downstream nhận đúng tín hiệu lỗi terminal một lần |
-| Nguồn phát `onComplete` | Downstream nhận hoàn tất một lần, không thêm `onNext` |
-| Log/metrics chậm hoặc hỏng | Có chính sách giới hạn, đường nghiệp vụ giữ hợp đồng đã chọn |
-| Subscriber chậm hơn nguồn trong nhiều phút | Buffer và bộ nhớ không tăng vô hạn vì instrumentation |
-| Subscribe nhiều lần | Số lần thực thi nguồn phù hợp semantics nguồn; aspect không tự đăng ký thêm |
-| Phát hiện race / đổi scheduler | Không phát callback đồng thời trái hợp đồng hoặc tráo thứ tự bất ngờ |
+| `request` not yet called | No `onNext` delivered for a demand-compliant publisher |
+| `request(1)`, source has data | At most one `onNext` before new demand arrives |
+| `request(2)` then `request(3)` | Total permission is five elements, not doubled by advice |
+| `cancel` invoked | Cancellation reaches upstream properly; no unintended extra requests |
+| Source emits `onError` | Downstream receives the terminal error signal exactly once |
+| Source emits `onComplete` | Downstream receives completion exactly once, no further `onNext` |
+| Slow or failing logging/metrics | Bounded policy holds, business path preserves chosen contract |
+| Subscriber slower than source for minutes | Buffers and memory do not grow unboundedly due to instrumentation |
+| Multiple subscriptions | Number of source executions matches source semantics; aspect does not self-subscribe |
+| Races / scheduler switches detected | No concurrent callbacks violating protocol or unexpected reordering |
 
-Trong kiểm thử tự động, subscriber điều khiển thủ công demand có ích hơn chỉ đo thời gian chạy. Đối với hệ thống tải cao, hãy theo dõi tốc độ producer/consumer, độ sâu và mức sử dụng buffer, thời gian từ `request` tới `onNext`, độ trễ xử lý, số `cancel` và số telemetry bị bỏ; kết hợp các thước đo mới phân biệt được nút nghẽn ở nguồn, consumer hay chính advice.
+In automated tests, subscribers manually controlling demand are more useful than measuring wall-clock runtime alone. For high-load systems, monitor producer/consumer rates, buffer depth and utilization, time from `request` to `onNext`, processing latency, `cancel` count, and dropped telemetry count; combining these metrics separates bottlenecks at the source, consumer, or the advice itself.
 
-## 7. Những nhầm lẫn phổ biến cần tránh
+## 7. Common Misconceptions to Avoid
 
-**“Dùng async nghĩa là tự có backpressure.”** Sai: nhiều API bất đồng bộ chỉ trả kết quả về sau; không cung cấp demand. Ngay cả khi downstream yêu cầu từng phần tử, một publisher có buffer vẫn có thể nhận trước nhiều phần tử từ producer.
+**"Using async means you automatically have backpressure."** False: many asynchronous APIs only return a result later; they provide no demand mechanism. Even when downstream requests one item at a time, a buffered publisher can still accept multiple items upfront from the producer.
 
-**“Advice chỉ ghi log thì không ảnh hưởng nghiệp vụ.”** Sai: log đồng bộ có thể chặn thread, bản ghi không giới hạn có thể chiếm bộ nhớ, và một exception phát sinh trong instrumentation có thể thay đổi đường lỗi. Tính xuyên suốt của advice phụ thuộc cả tài nguyên lẫn semantics.
+**"Advice that only logs has no business impact."** False: synchronous logging can block threads, unbounded records can consume memory, and an exception raised in instrumentation can alter the error path. Advice transparency depends on both resources and semantics.
 
-**“Đo thời gian trả về từ phương thức là đo thời gian xử lý stream.”** Sai: lời gọi có thể trả đối tượng publisher rất nhanh trước khi có subscriber. Phải ghi rõ thời điểm bắt đầu/kết thúc phép đo.
+**"Measuring method return time measures stream processing time."** False: the call can return a publisher object very quickly before any subscriber exists. Measurement start and end points must be explicitly specified.
 
-**“Cứ gọi request(Long.MAX_VALUE) để không bỏ lỡ sự kiện.”** Sai: thao tác đó xóa bỏ giới hạn demand của consumer và có thể làm producer vượt khả năng xử lý phía sau.
+**"Just call `request(Long.MAX_VALUE)` so you don't miss events."** False: that action removes the consumer's demand cap and can let the producer overwhelm downstream processing capacity.
 
-**“Bọc subscriber là luôn an toàn.”** Chỉ an toàn khi wrapper chuyển tiếp đúng các tín hiệu, nhu cầu, hủy, lỗi, thứ tự và ranh giới tài nguyên. Khi wrapper lọc, cache, retry, fan-out hoặc chuyển thread, nó đã trở thành một thành phần xử lý stream cần hợp đồng và kiểm thử riêng.
+**"Wrapping a subscriber is always safe."** Only safe when the wrapper faithfully forwards signals, demand, cancellation, errors, ordering, and resource boundaries. Once a wrapper filters, caches, retries, fans out, or switches threads, it has become a stream-processing component requiring its own contract and tests.
 
-## 8. Kết luận
+## 8. Conclusion
 
-Trong AOP, ranh giới bất đồng bộ làm tách biệt **thời điểm gọi phương thức** và **vòng đời phát tín hiệu**. Với stream có backpressure, aspect quan sát cần đứng cạnh giao thức: theo dõi `subscribe`/`onNext`/terminal, ủy quyền `request(n)` và `cancel()` nguyên vẹn, không sinh demand hay queue vô hạn. Mọi biến đổi event, scheduler, buffering hoặc retry phải được thiết kế như một toán tử có kiểm soát nhu cầu. Như vậy mối quan tâm cắt ngang vẫn quan sát được hệ thống mà không phá vỡ khả năng tự điều tiết của luồng.
+In AOP, asynchronous boundaries separate **method call time** from **signal emission lifecycle**. For streams with backpressure, an observing aspect must stand alongside the protocol: track `subscribe`/`onNext`/terminal events, delegate `request(n)` and `cancel()` intact, and avoid generating unbounded demand or queues. Any event transformation, scheduling, buffering, or retry must be designed as a demand-controlled operator. That way, cross-cutting concerns observe the system without breaking the stream's self-regulation.

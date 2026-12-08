@@ -1,30 +1,30 @@
-# WebSocket, Server-Sent Events và trao đổi hai chiều, một chiều
+# WebSocket, Server-Sent Events, and Bidirectional vs. Unidirectional Communication
 
-Một ứng dụng web có thể cần cập nhật giao diện ngay khi máy chủ có dữ liệu mới: tin nhắn vừa đến, trạng thái đơn hàng thay đổi, tiến trình xử lý hoàn tất hoặc một người dùng khác chỉnh sửa tài liệu. Nếu trình duyệt chỉ gửi HTTP request khi người dùng bấm nút, máy chủ không có kênh chủ động báo sự kiện mới. WebSocket và Server-Sent Events (SSE) giải quyết nhu cầu này bằng cách duy trì một luồng giao tiếp lâu dài qua HTTP và mạng IP.
+A web application may need to update its UI immediately when the server has new data: an incoming message, an order status change, a completed background job, or another user editing a document. If the browser only sends HTTP requests when the user clicks a button, the server has no proactive channel to push new events. WebSocket and Server-Sent Events (SSE) address this need by maintaining a long-lived communication channel over HTTP and IP networks.
 
-Hai công nghệ có hướng trao đổi khác nhau. **WebSocket hỗ trợ hai chiều**: trình duyệt và máy chủ đều có thể gửi thông điệp bất cứ lúc nào trên cùng một kết nối. **SSE hỗ trợ một chiều từ máy chủ tới trình duyệt**: máy chủ đẩy sự kiện qua một HTTP response đang mở; nếu trình duyệt cần gửi lệnh, nó dùng một HTTP request riêng. Chọn đúng mô hình giúp ứng dụng giảm độ trễ, tránh gửi request thăm dò liên tục và quản lý tài nguyên kết nối phù hợp.
+The two technologies differ in communication direction. **WebSocket supports bidirectional communication**: both the browser and the server can send messages at any time over the same connection. **SSE supports unidirectional communication from server to browser**: the server pushes events over an open HTTP response; if the browser needs to send commands, it issues a separate HTTP request. Picking the right model helps applications reduce latency, avoid constant polling requests, and manage connection resources appropriately.
 
-## 1. Vì sao cần kết nối lâu dài?
+## 1. Why are long-lived connections needed?
 
-Với HTTP request/response thông thường, trình duyệt gửi request, máy chủ trả response rồi kết thúc trao đổi đó. Khi cần cập nhật liên tục, ứng dụng có thể chọn một trong các cách sau:
+With standard HTTP request/response, the browser sends a request, the server returns a response, and that exchange ends. When continuous updates are needed, an application can choose among these approaches:
 
-- **Polling:** trình duyệt gửi request theo chu kỳ, chẳng hạn mỗi vài giây. Cách này dễ triển khai nhưng tạo request ngay cả khi không có dữ liệu mới và độ trễ phụ thuộc chu kỳ.
-- **Long polling:** trình duyệt gửi request và máy chủ giữ request chờ đến khi có sự kiện hoặc hết thời gian chờ. Sau response, trình duyệt lập tức gửi request mới. Cách này giảm request rỗng nhưng vẫn tạo nhiều vòng request/response.
-- **SSE:** trình duyệt mở một HTTP request; máy chủ giữ response và ghi thêm sự kiện khi có dữ liệu. Luồng chủ yếu đi từ máy chủ tới trình duyệt.
-- **WebSocket:** hai phía thiết lập một kết nối và trao đổi thông điệp theo cả hai hướng trên kết nối đó.
+- **Polling:** the browser sends requests periodically, such as every few seconds. This is easy to implement but generates requests even when no new data exists, and latency depends on the polling interval.
+- **Long polling:** the browser sends a request and the server holds it open until an event occurs or a timeout elapses. After receiving the response, the browser immediately opens a new request. This cuts empty responses while still creating many request/response cycles.
+- **SSE:** the browser opens one HTTP request; the server keeps the response open and writes additional events as data arrives. Flow runs primarily from server to browser.
+- **WebSocket:** both sides establish one connection and exchange messages in both directions over that connection.
 
-Ví dụ, màn hình theo dõi tiến trình tải dữ liệu thường chỉ cần máy chủ báo phần trăm hoàn thành, nên SSE phù hợp. Ứng dụng trò chuyện cần gửi tin nhắn, trạng thái đang nhập và xác nhận từ cả hai phía, nên WebSocket thường phù hợp hơn.
+For example, a screen monitoring data upload progress usually only needs the server to report completion percentage, making SSE a good fit. A chat app needs to send messages, typing indicators, and acknowledgments from both sides, making WebSocket usually a better fit.
 
-## 2. WebSocket: một kết nối, hai chiều
+## 2. WebSocket: one connection, bidirectional
 
-WebSocket là giao thức trao đổi thông điệp hai chiều trên một kết nối lâu dài. Trong trình duyệt, API `WebSocket` cho phép gửi và nhận dữ liệu bất đồng bộ mà không phải mở một HTTP request mới cho mỗi thông điệp.
+WebSocket is a bidirectional message-exchange protocol over a long-lived connection. In the browser, the `WebSocket` API allows sending and receiving data asynchronously without opening a new HTTP request for each message.
 
-### 2.1. Thiết lập kết nối
+### 2.1. Establishing a connection
 
-Với HTTP/1.1, trình duyệt bắt đầu bằng một HTTP request có yêu cầu nâng cấp giao thức (`Upgrade`). Request chứa các header như `Upgrade: websocket`, `Connection: Upgrade`, `Sec-WebSocket-Version` và `Sec-WebSocket-Key`. Nếu máy chủ chấp nhận, nó trả `101 Switching Protocols` cùng `Sec-WebSocket-Accept`; từ đó hai phía trao đổi frame WebSocket trên kết nối đã được nâng cấp.
+Over HTTP/1.1, the browser starts with an HTTP request asking to upgrade the protocol (`Upgrade`). The request includes headers such as `Upgrade: websocket`, `Connection: Upgrade`, `Sec-WebSocket-Version`, and `Sec-WebSocket-Key`. If the server accepts, it returns `101 Switching Protocols` along with `Sec-WebSocket-Accept`; from there, both sides exchange WebSocket frames over the upgraded connection.
 
 ```text
-Trình duyệt                         Máy chủ
+Browser                             Server
     |                                 |
     |--- HTTP GET + Upgrade ---------->|
     |    Sec-WebSocket-Key             |
@@ -33,41 +33,41 @@ Trình duyệt                         Máy chủ
     |    Sec-WebSocket-Accept          |
     |                                 |
     |<==== WebSocket frames ==========>|
-    |       thông điệp hai chiều       |
+    |      bidirectional messages      |
 ```
 
-Đây là cách bắt tay phổ biến khi dùng HTTP/1.1. WebSocket qua HTTP/2 sử dụng cơ chế extended CONNECT thay vì HTTP/1.1 Upgrade; không nên giả định mọi kết nối WebSocket đều có response `101` theo cùng một cách.
+This is the common handshake when using HTTP/1.1. WebSocket over HTTP/2 uses an extended CONNECT mechanism instead of HTTP/1.1 Upgrade; do not assume every WebSocket connection receives a `101` response in the exact same way.
 
-Ứng dụng thường dùng `wss://` để mã hóa kết nối bằng TLS, tương tự HTTPS. `ws://` không mã hóa và chỉ phù hợp với môi trường phát triển hoặc mạng được kiểm soát. Trình duyệt thường chặn nội dung không an toàn khi một trang HTTPS cố mở kết nối `ws://`.
+Applications typically use `wss://` to encrypt the connection with TLS, analogous to HTTPS. `ws://` is unencrypted and suitable only for development or controlled networks. Browsers normally block mixed/insecure content when an HTTPS page attempts to open a `ws://` connection.
 
-### 2.2. Frame và thông điệp
+### 2.2. Frames and messages
 
-WebSocket truyền dữ liệu bằng frame. Một thông điệp có thể gồm một hoặc nhiều frame; dữ liệu có thể là văn bản UTF-8 hoặc nhị phân. Các frame điều khiển phục vụ việc duy trì và kết thúc kết nối:
+WebSocket transmits data in frames. A single message may consist of one or more frames; payloads can be UTF-8 text or binary data. Control frames maintain and close the connection:
 
-- **Ping/Pong:** kiểm tra đầu kia còn phản hồi hay không. Máy nhận Ping phải phản hồi Pong theo giao thức.
-- **Close:** bắt đầu quy trình đóng kết nối có trật tự. Frame Close có thể mang mã trạng thái và lý do.
-- **Continuation:** nối các phần của một thông điệp bị phân mảnh thành nhiều frame.
+- **Ping/Pong:** checks whether the peer is still responsive. The Ping receiver must reply with Pong per the protocol.
+- **Close:** initiates an orderly connection teardown. Close frames can carry a status code and reason.
+- **Continuation:** joins fragments of a message split across multiple frames.
 
-Theo giao thức, frame do client gửi phải được masking; frame server gửi không bị masking. Đây là quy tắc định dạng và bảo vệ giao thức, không phải cơ chế mã hóa nội dung. Muốn bảo mật dữ liệu trên đường truyền vẫn cần `wss://`.
+By protocol rule, client-sent frames must be masked; server-sent frames are unmasked. This is a protocol formatting and protection rule, not a content encryption mechanism. Protecting data in transit still requires `wss://`.
 
-Một số mã đóng thường gặp:
+Common close codes:
 
-| Mã | Ý nghĩa |
+| Code | Meaning |
 |---|---|
-| `1000` | Kết thúc bình thường |
-| `1001` | Một phía rời đi, chẳng hạn máy chủ đang tắt |
-| `1002` | Lỗi giao thức |
-| `1003` | Không hỗ trợ loại dữ liệu nhận được |
-| `1007` | Payload không hợp lệ |
-| `1008` | Vi phạm chính sách ứng dụng |
-| `1009` | Thông điệp quá lớn |
-| `1011` | Máy chủ gặp lỗi nội bộ |
+| `1000` | Normal closure |
+| `1001` | Endpoint going away, e.g., server shutting down |
+| `1002` | Protocol error |
+| `1003` | Unsupported received data type |
+| `1007` | Invalid payload data |
+| `1008` | Application policy violation |
+| `1009` | Message too big |
+| `1011` | Server encountered an internal error |
 
-Một số mã như `1005`, `1006` và `1015` được dành riêng để biểu diễn trạng thái cục bộ; ứng dụng không gửi chúng trong frame Close.
+Codes such as `1005`, `1006`, and `1015` are reserved to represent local state; applications do not transmit them in Close frames.
 
-### 2.3. Ví dụ phía trình duyệt
+### 2.3. Browser-side example
 
-Ví dụ sau mở kết nối, gửi một thông điệp JSON và nhận phản hồi. Trong ứng dụng thật, cần xử lý lỗi, xác thực dữ liệu và đóng kết nối khi thành phần giao diện không còn sử dụng.
+The following example opens a connection, sends a JSON message, and handles responses. In real applications, handle errors, validate data, and close the connection when the UI component is no longer active.
 
 ```javascript
 const socket = new WebSocket(
@@ -84,28 +84,28 @@ socket.addEventListener("open", () => {
 
 socket.addEventListener("message", (event) => {
   const message = JSON.parse(event.data);
-  console.log("Sự kiện mới:", message);
+  console.log("New event:", message);
 });
 
 socket.addEventListener("error", (event) => {
-  console.error("Lỗi WebSocket", event);
+  console.error("WebSocket error", event);
 });
 
 socket.addEventListener("close", (event) => {
-  console.log("Kết nối đóng:", event.code, event.reason);
+  console.log("Connection closed:", event.code, event.reason);
 });
 
-// Khi không còn cần kết nối:
-// socket.close(1000, "Hoàn tất phiên làm việc");
+// When the connection is no longer needed:
+// socket.close(1000, "Session finished");
 ```
 
-Tham số thứ hai của constructor là danh sách subprotocol mà client hỗ trợ. Máy chủ chọn một subprotocol trong quá trình bắt tay nếu có thỏa thuận; điều này giúp hai phía thống nhất định dạng thông điệp hoặc phiên bản giao thức ứng dụng.
+The constructor's second argument lists subprotocols supported by the client. The server picks one subprotocol during the handshake if agreed upon; this lets both sides align on message format or application protocol version.
 
-API trình duyệt không cung cấp phương thức gửi frame Ping điều khiển trực tiếp. Máy chủ có thể chủ động gửi Ping để kiểm tra client; ứng dụng cũng có thể định nghĩa thông điệp heartbeat ở tầng ứng dụng nếu cần đo trạng thái theo logic riêng. Không nên nhầm heartbeat với xác nhận rằng một nghiệp vụ đã được xử lý.
+The browser API does not expose a method to directly send control Ping frames. Servers can proactively send Pings to check clients; applications can also define application-layer heartbeat messages if custom health tracking is needed. Never mistake a heartbeat for confirmation that a business operation has been processed.
 
-### 2.4. Ví dụ máy chủ Node.js với thư viện `ws`
+### 2.4. Node.js server example with the `ws` library
 
-Đoạn mã sau minh họa một WebSocket server tối giản. Cài thư viện `ws` trước khi chạy. Mã giới hạn kích thước payload và chỉ chấp nhận thông điệp JSON có kiểu `echo` để làm rõ bước kiểm tra đầu vào.
+The snippet below illustrates a minimal WebSocket server. Install the `ws` package before running. The code limits payload size and accepts only JSON messages of type `echo` to highlight input validation.
 
 ```javascript
 const { WebSocketServer, WebSocket } = require("ws");
@@ -118,7 +118,7 @@ const server = new WebSocketServer({
 server.on("connection", (socket) => {
   socket.on("message", (raw, isBinary) => {
     if (isBinary) {
-      socket.close(1003, "Chi ho tro van ban");
+      socket.close(1003, "Text only");
       return;
     }
 
@@ -126,12 +126,12 @@ server.on("connection", (socket) => {
     try {
       message = JSON.parse(raw.toString());
     } catch {
-      socket.close(1007, "JSON khong hop le");
+      socket.close(1007, "Invalid JSON");
       return;
     }
 
     if (message.type !== "echo") {
-      socket.close(1008, "Loai thong diep khong duoc ho tro");
+      socket.close(1008, "Unsupported message type");
       return;
     }
 
@@ -153,25 +153,25 @@ server.on("error", (error) => {
 });
 ```
 
-Đây là ví dụ học tập. Máy chủ triển khai thật cần kiểm tra `Origin`, xác thực người dùng trong quá trình bắt tay, phân quyền từng hành động và áp dụng giới hạn tần suất. Không nên coi việc một client đã kết nối là bằng chứng rằng mọi thông điệp client gửi đều được phép thực hiện.
+This is a learning example. Production servers must check `Origin`, authenticate users during the handshake, authorize each action, and enforce rate limits. Never treat the mere fact that a client is connected as proof that every message it sends is authorized.
 
-## 3. Server-Sent Events: luồng sự kiện từ máy chủ
+## 3. Server-Sent Events: event stream from the server
 
-SSE là cơ chế để máy chủ gửi một luồng sự kiện dạng văn bản tới trình duyệt qua một HTTP response có kiểu nội dung `text/event-stream`. Trình duyệt mở kết nối bằng `EventSource`; máy chủ giữ response mở và ghi thêm sự kiện khi có dữ liệu.
+SSE is a mechanism for a server to send a text event stream to a browser over an HTTP response with content type `text/event-stream`. The browser opens the connection via `EventSource`; the server keeps the response open and writes events as data becomes available.
 
-Luồng SSE đi theo một chiều: **máy chủ → trình duyệt**. Nếu người dùng cần gửi lệnh, ví dụ xác nhận đã đọc thông báo hoặc yêu cầu hủy một tác vụ, trình duyệt gửi một request HTTP riêng như `POST`.
+SSE flows in one direction: **server → browser**. When a user needs to send a command—such as marking a notification read or canceling a job—the browser issues a separate HTTP request such as `POST`.
 
-### 3.1. Định dạng sự kiện
+### 3.1. Event format
 
-Mỗi sự kiện gồm các dòng trường và kết thúc bằng một dòng trống. Những trường phổ biến gồm:
+Each event consists of field lines and ends with a blank line. Common fields include:
 
-- `data:` chứa dữ liệu sự kiện. Có thể có nhiều dòng `data:`; phía client ghép chúng bằng ký tự xuống dòng.
-- `event:` đặt tên loại sự kiện. Nếu bỏ qua, sự kiện có tên mặc định là `message`.
-- `id:` đặt định danh sự kiện để client gửi lại trong header `Last-Event-ID` khi kết nối lại.
-- `retry:` gợi ý thời gian chờ trước khi trình duyệt thử kết nối lại, tính bằng mili giây.
-- Dòng bắt đầu bằng `:` là comment; thường dùng làm heartbeat để giữ luồng hoạt động qua proxy.
+- `data:` carries the event payload. Multiple `data:` lines may appear; the client joins them with newline characters.
+- `event:` names the event type. If omitted, the event defaults to `message`.
+- `id:` sets an event identifier that the client sends back in the `Last-Event-ID` header upon reconnecting.
+- `retry:` suggests the wait duration in milliseconds before the browser attempts to reconnect.
+- Lines starting with `:` are comments; often used as heartbeats to keep the stream alive through proxies.
 
-Ví dụ một luồng:
+Example stream:
 
 ```text
 retry: 3000
@@ -188,11 +188,11 @@ data: {"orderId":"42","status":"delivered"}
 
 ```
 
-Sự kiện phải kết thúc bằng dòng trống. Nếu máy chủ chỉ ghi dữ liệu mà quên dòng trống, trình duyệt có thể chưa phát sự kiện cho mã JavaScript.
+Events must terminate with a blank line. If the server writes data lines without the trailing blank line, the browser will not dispatch the event to JavaScript yet.
 
-### 3.2. Ví dụ máy chủ SSE bằng Node.js
+### 3.2. Node.js SSE server example
 
-Ví dụ dùng HTTP server tích hợp sẵn của Node.js. Endpoint `/events` giữ response mở, gửi một sự kiện định kỳ và gửi comment heartbeat. Khi client ngắt kết nối, server dừng timer để tránh giữ tài nguyên không cần thiết.
+This example uses Node.js's built-in HTTP server. The `/events` endpoint keeps the response open, pushes a periodic event, and sends heartbeat comments. When the client disconnects, the server clears the timers to avoid leaking resources.
 
 ```javascript
 const http = require("node:http");
@@ -239,9 +239,9 @@ server.listen(3000, () => {
 });
 ```
 
-Trong môi trường thật, sự kiện nên đến từ một nguồn dữ liệu hoặc hàng đợi sự kiện của ứng dụng, thay vì timer minh họa. Máy chủ cũng cần xử lý backpressure khi `res.write()` trả về `false`, nghĩa là bộ đệm ghi đang đầy và nên chờ sự kiện `drain` trước khi ghi tiếp.
+In production, events should come from an application data source or event queue rather than an illustrative timer. The server must also handle backpressure when `res.write()` returns `false`, meaning the write buffer is full and it should wait for the `drain` event before writing further.
 
-### 3.3. Ví dụ phía trình duyệt
+### 3.3. Browser-side example
 
 ```javascript
 const events = new EventSource("/events", {
@@ -250,13 +250,13 @@ const events = new EventSource("/events", {
 
 events.addEventListener("progress", (event) => {
   const progress = JSON.parse(event.data);
-  console.log("Tiến trình:", progress.sequence, progress.status);
+  console.log("Progress:", progress.sequence, progress.status);
 });
 
 events.onerror = () => {
-  // EventSource tự thử kết nối lại khi phù hợp.
-  // Chỉ gọi events.close() nếu ứng dụng thực sự muốn dừng.
-  console.log("Luồng sự kiện bị gián đoạn hoặc đang kết nối lại");
+  // EventSource automatically retries connecting when appropriate.
+  // Call events.close() only if the application truly wants to stop.
+  console.log("Event stream interrupted or reconnecting");
 };
 
 async function cancelTask(taskId) {
@@ -267,121 +267,121 @@ async function cancelTask(taskId) {
   });
 }
 
-// Khi rời màn hình theo dõi:
+// When leaving the monitoring screen:
 // events.close();
 ```
 
-`EventSource` tự xử lý việc kết nối lại sau một số lỗi mạng. Nếu server đã gửi `id`, trình duyệt có thể gửi `Last-Event-ID` trong request tiếp theo. Tuy nhiên, header này chỉ giúp khôi phục luồng khi server có lưu hoặc có thể truy xuất lại sự kiện từ định danh đó. Một server chỉ phát sự kiện trực tiếp rồi bỏ đi sẽ không tự động phát lại các sự kiện đã lỡ trong thời gian client mất kết nối.
+`EventSource` automatically handles reconnecting after certain network errors. If the server sent an `id`, the browser can include `Last-Event-ID` on the next request. However, this header only restores the stream if the server stores or can replay events from that identifier. A server that broadcasts live events and discards them will not automatically replay events missed while the client was offline.
 
-API `EventSource` gốc chỉ tạo GET request và không cung cấp tùy chọn đặt header tùy ý. Ứng dụng thường dùng cookie phiên để xác thực, hoặc dùng `fetch()` cùng `ReadableStream` khi cần kiểm soát header và request sâu hơn. Không nên đặt access token dài hạn trong query string vì URL có thể xuất hiện trong log, lịch sử hoặc hệ thống quan sát.
+The native `EventSource` API only issues GET requests and provides no option to set custom headers. Applications typically use session cookies for authentication, or use `fetch()` with `ReadableStream` when deeper control over headers and requests is needed. Avoid placing long-lived access tokens in query strings since URLs appear in logs, browser history, and observability tools.
 
-## 4. So sánh WebSocket và SSE
+## 4. Comparing WebSocket and SSE
 
-| Tiêu chí | WebSocket | Server-Sent Events |
+| Criterion | WebSocket | Server-Sent Events |
 |---|---|---|
-| Hướng dữ liệu | Hai chiều trên cùng kết nối | Máy chủ gửi tới trình duyệt |
-| Cách dùng trong trình duyệt | `WebSocket` | `EventSource` |
-| Thiết lập | Bắt tay WebSocket; với HTTP/1.1 dùng Upgrade | HTTP GET và response `text/event-stream` |
-| Định dạng | Text hoặc binary | Văn bản UTF-8 theo định dạng SSE |
-| Kết nối lại | Ứng dụng thường tự triển khai | `EventSource` có cơ chế thử kết nối lại tích hợp |
-| Phát lại sự kiện | Cần thiết kế ở tầng ứng dụng | Có thể dùng `id` và `Last-Event-ID`, nhưng server phải lưu/phát lại |
-| Gửi lệnh từ client | Gửi trực tiếp qua WebSocket | Dùng HTTP request riêng |
-| Trường hợp phù hợp | Chat, cộng tác trực tiếp, trò chơi, điều khiển thiết bị | Thông báo, tiến trình, log trực tiếp, bảng trạng thái |
-| Quản lý hạ tầng | Cần hỗ trợ kết nối nâng cấp và kết nối lâu dài | Cần giữ response mở và tránh proxy buffer/timeout |
+| Data direction | Bidirectional on the same connection | Server to browser |
+| Browser API | `WebSocket` | `EventSource` |
+| Setup | WebSocket handshake; HTTP/1.1 uses Upgrade | HTTP GET and `text/event-stream` response |
+| Format | Text or binary | UTF-8 text following SSE format |
+| Reconnection | Usually implemented by the application | `EventSource` has built-in reconnection |
+| Event replay | Must be designed at application layer | Can use `id` and `Last-Event-ID`, though server must store/replay |
+| Client commands | Sent directly over WebSocket | Sent via separate HTTP requests |
+| Suitable use cases | Chat, live collaboration, games, device control | Notifications, progress updates, live logs, status dashboards |
+| Infrastructure | Requires upgrade and long-lived connection support | Requires holding responses open and disabling proxy buffering/timeouts |
 
-SSE có lợi thế khi luồng dữ liệu chủ yếu đi từ server tới client và ứng dụng muốn tận dụng HTTP thông thường, cơ chế tự kết nối lại của trình duyệt và định dạng sự kiện dễ đọc. WebSocket phù hợp khi hai phía cần trao đổi thường xuyên, độ trễ thấp và cùng duy trì trạng thái phiên giao tiếp.
+SSE excels when data flows primarily from server to client and the application wants to leverage standard HTTP, built-in browser reconnection, and human-readable event formatting. WebSocket fits when both sides exchange messages frequently with low latency and maintain an interactive session.
 
-Không có lựa chọn nào bảo đảm nghiệp vụ được thực hiện đúng một lần. TCP giữ thứ tự byte và truyền lại trong phạm vi kết nối còn hoạt động, nhưng khi kết nối đứt, client có thể không biết server đã xử lý thông điệp cuối cùng hay chưa. Ứng dụng cần mã yêu cầu, xác nhận ở tầng nghiệp vụ, cơ chế chống xử lý trùng và lưu cursor nếu cần phục hồi chính xác.
+Neither option guarantees exactly-once business execution. TCP preserves byte order and retransmits while the connection stays alive, yet when a connection drops, the client cannot tell whether the server processed the final message. Applications need request IDs, business-level acknowledgments, deduplication, and persisted cursors for reliable recovery.
 
-## 5. Kết nối lại, thứ tự và độ tin cậy
+## 5. Reconnection, ordering, and reliability
 
-Kết nối lâu dài vẫn có thể bị ngắt do mạng chuyển vùng, thiết bị ngủ, proxy đóng kết nối nhàn rỗi, máy chủ triển khai phiên bản mới hoặc tiến trình phía client kết thúc. Ứng dụng phải xác định hành vi khi kết nối mất.
+Long-lived connections can still drop due to network roaming, sleeping devices, idle proxy timeouts, server rollouts, or client process exits. Applications must define behavior when connections break.
 
 ### WebSocket
 
-Trình duyệt không tự kết nối lại một WebSocket đã đóng. Ứng dụng thường thực hiện các bước:
+Browsers do not automatically reconnect a closed WebSocket. Applications typically follow these steps:
 
-1. Lắng nghe sự kiện `close` và phân biệt đóng bình thường với lỗi.
-2. Chờ một khoảng thời gian trước khi thử lại.
-3. Tăng dần thời gian chờ theo exponential backoff và thêm jitter để nhiều client không đồng loạt kết nối lại.
-4. Xác thực lại và đăng ký lại các kênh hoặc chủ đề cần nhận.
-5. Yêu cầu phát lại sự kiện từ sequence/cursor cuối cùng đã xử lý nếu nghiệp vụ cần tránh bỏ sót.
+1. Listen for the `close` event and distinguish normal shutdown from errors.
+2. Wait before retrying.
+3. Increase wait duration with exponential backoff plus jitter so many clients do not reconnect simultaneously.
+4. Re-authenticate and re-subscribe to required channels or topics.
+5. Request replay of missed events from the last processed sequence/cursor if business requirements forbid gaps.
 
-Nếu gửi lại lệnh sau khi kết nối lại, nên kèm request ID duy nhất. Server lưu kết quả hoặc nhận biết ID đã xử lý để tránh thực hiện lặp một giao dịch. Với thông điệp có thứ tự, ứng dụng có thể dùng số thứ tự tăng dần và phát hiện khoảng trống.
+When resending commands after reconnecting, include a unique request ID. The server stores results or tracks processed IDs to avoid executing a transaction twice. For ordered messages, applications can use monotonically increasing sequence numbers to detect gaps.
 
 ### SSE
 
-`EventSource` tự thử kết nối lại sau khi luồng bị ngắt, sử dụng khoảng chờ mặc định hoặc giá trị `retry` do server gửi. Nếu sự kiện có `id`, trình duyệt gửi `Last-Event-ID` trong lần kết nối tiếp theo. Server cần kiểm tra cursor, đọc các sự kiện còn thiếu từ kho lưu trữ và tiếp tục phát từ vị trí phù hợp.
+`EventSource` automatically attempts to reconnect after stream interruption, using a default delay or the server-sent `retry` interval. If events include `id`, the browser sends `Last-Event-ID` on the next connection. The server checks the cursor, fetches missing events from storage, and resumes streaming from that point.
 
-Việc phát lại có thể tạo sự kiện trùng nếu client nhận được sự kiện nhưng mất kết nối trước khi ứng dụng ghi nhận trạng thái đã xử lý. Vì vậy, handler nên có tính idempotent hoặc lưu ID sự kiện đã áp dụng. Nếu server không lưu lịch sử, cần chấp nhận khả năng bỏ lỡ sự kiện và cung cấp API đồng bộ trạng thái hiện tại sau khi kết nối lại.
+Replaying can produce duplicate events if a client received an event but disconnected before recording it locally. Thus, handlers should be idempotent or track applied event IDs. If the server does not persist history, accept potential missed events and expose a state-sync API upon reconnection.
 
-## 6. Backpressure và giới hạn tài nguyên
+## 6. Backpressure and resource limits
 
-Một kết nối tồn tại lâu vẫn tiêu thụ tài nguyên. Server phải giữ socket, trạng thái phiên, bộ đệm và một phần bộ nhớ cho mỗi client. Hàng chục nghìn kết nối nhàn rỗi có thể khả thi với thiết kế phù hợp, nhưng lượng kết nối và tốc độ sự kiện tăng nhanh có thể gây áp lực lên file descriptor, bộ nhớ, CPU và băng thông.
+Even an idle long-lived connection consumes resources. The server retains sockets, session state, buffers, and memory per client. Tens of thousands of idle connections are feasible with proper design, yet surging connection counts and event rates pressure file descriptors, memory, CPU, and bandwidth.
 
-**Backpressure** xảy ra khi producer tạo dữ liệu nhanh hơn tốc độ consumer nhận hoặc xử lý. Nếu server tiếp tục xếp thông điệp vào hàng đợi không giới hạn, một client chậm có thể làm bộ nhớ tăng liên tục. Ứng dụng nên:
+**Backpressure** arises when producers emit data faster than consumers receive or process it. If the server keeps pushing messages into unbounded queues, one slow client can cause unbounded memory growth. Applications should:
 
-- Giới hạn kích thước thông điệp và độ dài hàng đợi cho từng kết nối.
-- Gộp các cập nhật trạng thái liên tiếp khi chỉ cần trạng thái mới nhất.
-- Loại bỏ hoặc lấy mẫu dữ liệu không thiết yếu khi client tụt quá xa.
-- Ngắt client chậm nếu vượt ngưỡng và cho phép nó đồng bộ lại bằng snapshot/cursor.
-- Theo dõi số byte đang chờ gửi, độ sâu hàng đợi và thời gian xử lý thông điệp.
+- Cap message sizes and per-connection queue lengths.
+- Coalesce consecutive state updates when only the latest state matters.
+- Drop or sample non-essential data when a client falls too far behind.
+- Disconnect slow clients past thresholds and let them resync via snapshot/cursor.
+- Monitor queued outgoing bytes, queue depth, and message processing time.
 
-Trong trình duyệt, `WebSocket.bufferedAmount` cho biết số byte dữ liệu đang chờ được gửi. Client có thể tạm ngừng gửi khi giá trị này vượt ngưỡng. Ở server Node.js dùng thư viện `ws`, cần theo dõi trạng thái gửi và hàng đợi của ứng dụng; với SSE, `res.write()` trả `false` là dấu hiệu cần chờ `drain` trước khi ghi tiếp.
+In browsers, `WebSocket.bufferedAmount` reports queued outgoing bytes. Clients can pause sending when this exceeds a threshold. On Node.js servers using `ws`, monitor send state and application queues; with SSE, `res.write()` returning `false` signals waiting for `drain` before writing more.
 
-## 7. Proxy, load balancer và triển khai nhiều máy chủ
+## 7. Proxies, load balancers, and multi-server deployments
 
-Kết nối lâu dài đi qua nhiều lớp: trình duyệt, mạng, reverse proxy, load balancer và ứng dụng. Mỗi lớp có thể có timeout riêng. Nếu proxy đóng kết nối sau một khoảng không có dữ liệu, client sẽ phải kết nối lại dù tiến trình ứng dụng vẫn chạy.
+Long-lived connections traverse multiple layers: browser, network, reverse proxy, load balancer, and application. Each layer can enforce its own timeouts. If a proxy closes an idle connection, the client must reconnect even while the app process remains healthy.
 
-Với SSE, proxy có thể gom nhiều lần ghi thành một khối lớn trước khi chuyển tiếp. Khi đó trình duyệt không thấy sự kiện ngay. Cần cấu hình tắt response buffering cho endpoint SSE, gửi header phù hợp như `X-Accel-Buffering: no` khi hạ tầng hỗ trợ, và gửi comment heartbeat định kỳ. Khoảng heartbeat phải ngắn hơn timeout nhàn rỗi của các lớp trung gian liên quan; không có một con số đúng cho mọi hệ thống.
+With SSE, proxies may buffer small writes into large blocks before forwarding, delaying browser event delivery. Disable response buffering for SSE endpoints, emit headers like `X-Accel-Buffering: no` where supported, and send periodic heartbeat comments. Heartbeat intervals must be shorter than intermediate idle timeouts; no single constant fits every infrastructure.
 
-Với WebSocket, reverse proxy phải hỗ trợ nâng cấp kết nối hoặc cơ chế tương ứng trên giao thức HTTP đang dùng, chuyển tiếp đúng header và cho phép kết nối tồn tại đủ lâu. Heartbeat giúp phát hiện kết nối đã chết và giữ hoạt động qua một số thiết bị trung gian. Cần kiểm tra cấu hình timeout ở cả proxy và load balancer.
+With WebSockets, reverse proxies must support connection upgrades or the equivalent HTTP mechanism, forward required headers, and permit long connection lifetimes. Heartbeats detect dead connections and keep intermediaries alive. Audit timeout settings on both proxies and load balancers.
 
-Khi chạy nhiều bản sao ứng dụng, kết nối của một client thường được gắn với một instance trong suốt vòng đời socket. Nếu trạng thái đăng ký kênh chỉ nằm trong bộ nhớ instance đó, server khác không biết client đang nhận chủ đề nào. Có thể dùng message broker hoặc pub/sub chung để phân phối sự kiện tới instance đang giữ kết nối. Sticky session có thể giúp định tuyến request liên quan, nhưng không thay thế việc chia sẻ trạng thái khi hệ thống cần khả năng mở rộng và chịu lỗi.
+When running multiple app replicas, a client's connection usually pins to a single instance for the socket's lifetime. If channel subscriptions live solely in that instance's memory, other servers do not know what topics that client subscribes to. Use a shared message broker or pub/sub layer to fan out events to the instance holding the socket. Sticky sessions help route related requests, but do not replace shared state when scaling and fault tolerance are required.
 
-Khi triển khai phiên bản mới, máy chủ nên ngừng nhận kết nối mới, thông báo cho client hoặc đóng kết nối có kiểm soát, chờ một khoảng thời gian để tác vụ đang chạy hoàn tất và để client kết nối lại tới instance mới. Giao thức ứng dụng cần hỗ trợ khôi phục subscription và đồng bộ trạng thái sau sự kiện ngắt.
+During new deployments, servers should stop accepting new connections, notify clients or close connections gracefully, wait briefly for active work to finish, and allow clients to reconnect to new instances. Application protocols must support restoring subscriptions and syncing state after disconnects.
 
-## 8. Bảo mật kết nối và thông điệp
+## 8. Connection and message security
 
-Kết nối lâu dài tạo ra một phiên giao tiếp có thể tồn tại lâu hơn một HTTP request thông thường. Vì vậy, xác thực ở thời điểm bắt tay là cần thiết nhưng chưa đủ.
+Long-lived connections sustain a session far longer than a single HTTP request. Therefore, authenticating solely at handshake time is necessary but insufficient.
 
-- **Mã hóa đường truyền:** dùng `wss://` cho WebSocket và HTTPS cho SSE để bảo vệ dữ liệu, cookie và thông tin phiên.
-- **Kiểm tra Origin:** với WebSocket, kiểm tra header `Origin` theo danh sách nguồn được phép, đặc biệt khi dùng cookie phiên. Điều này giúp giảm nguy cơ website khác mở kết nối thay mặt người dùng đang đăng nhập.
-- **Xác thực và phân quyền:** xác thực lúc thiết lập kết nối, sau đó kiểm tra quyền cho từng kênh, chủ đề và loại thông điệp. Quyền có thể thay đổi trong khi kết nối đang mở, vì vậy cần cơ chế hết hạn hoặc thu hồi phiên.
-- **Kiểm tra dữ liệu:** xác thực schema, loại, kích thước và giá trị thông điệp; không tin dữ liệu chỉ vì nó đến từ một socket đã xác thực.
-- **Giới hạn tốc độ:** giới hạn số kết nối, số thông điệp mỗi giây, kích thước payload và số subscription trên mỗi người dùng.
-- **Quản lý bí mật:** tránh token dài hạn trong URL và log. Không ghi toàn bộ nội dung thông điệp nhạy cảm vào log vận hành.
-- **Chống lạm dụng:** đóng kết nối vi phạm giao thức hoặc vượt giới hạn, đồng thời ghi nhận mã lỗi đủ để điều tra.
+- **Transport encryption:** use `wss://` for WebSockets and HTTPS for SSE to protect data, cookies, and session state.
+- **Origin verification:** for WebSockets, validate the `Origin` header against an allowlist, especially when relying on session cookies. This helps prevent other websites from opening connections on behalf of logged-in users.
+- **Authentication and authorization:** authenticate on setup, then authorize each channel, topic, and message type. Permissions can change mid-connection, so support expiration or session revocation.
+- **Input validation:** validate schemas, types, sizes, and values; never trust messages merely because they arrive on an authenticated socket.
+- **Rate limiting:** cap connections, messages per second, payload sizes, and subscriptions per user.
+- **Secret hygiene:** avoid long-lived tokens in URLs and logs. Never dump full sensitive message payloads into operational logs.
+- **Abuse mitigation:** close connections violating protocol rules or limits while logging sufficient error codes for investigation.
 
-Với SSE cross-origin, server cần cấu hình CORS chính xác. Khi gửi cookie với `withCredentials`, server phải chỉ rõ origin được phép và cho phép credentials; không thể dùng wildcard `*` cho `Access-Control-Allow-Origin` trong trường hợp này. Cũng cần thiết lập chính sách cookie phù hợp với mô hình miền và SameSite.
+For cross-origin SSE, configure CORS accurately. When sending cookies via `withCredentials`, the server must specify the exact allowed origin and allow credentials; wildcard `*` is invalid for `Access-Control-Allow-Origin` here. Configure cookie domain and `SameSite` policies accordingly as well.
 
-## 9. Chọn mô hình cho một ứng dụng cụ thể
+## 9. Choosing a model for a specific application
 
-Hãy bắt đầu từ hướng dữ liệu và hành vi nghiệp vụ:
+Start from data flow direction and business behavior:
 
-| Nhu cầu | Lựa chọn thường phù hợp | Lý do |
+| Requirement | Commonly suitable choice | Rationale |
 |---|---|---|
-| Theo dõi tiến trình build hoặc tải tệp | SSE | Server gửi trạng thái theo thời gian; client ít gửi dữ liệu |
-| Bảng giám sát log và cảnh báo | SSE | Luồng sự kiện chủ yếu đi từ server tới nhiều client |
-| Chat hoặc cộng tác chỉnh sửa trực tiếp | WebSocket | Cả hai phía gửi sự kiện thường xuyên |
-| Trò chơi nhiều người chơi thời gian thực | WebSocket | Trao đổi trạng thái hai chiều với độ trễ thấp |
-| Thông báo đơn giản, cập nhật không liên tục | Polling hoặc SSE | Chọn theo yêu cầu độ trễ và chi phí kết nối |
-| Client gửi lệnh nhưng chỉ cần nhận trạng thái theo luồng | HTTP POST kết hợp SSE | Tách lệnh khỏi kênh thông báo, dễ tận dụng HTTP |
+| Monitoring build or upload progress | SSE | Server streams status over time; client sends little data |
+| Live log and alert dashboards | SSE | Event stream flows primarily from server to many clients |
+| Chat or live collaborative editing | WebSocket | Both sides send events frequently |
+| Real-time multiplayer games | WebSocket | Low-latency bidirectional state exchange |
+| Simple notifications, infrequent updates | Polling or SSE | Choose based on latency needs and connection cost |
+| Client submits commands while streaming status | HTTP POST + SSE | Separates commands from notification channel, leveraging HTTP |
 
-Nếu chỉ cần cập nhật vài phút một lần, polling có thể đơn giản và rẻ hơn việc vận hành hàng nghìn kết nối mở. Nếu cần dữ liệu hai chiều nhưng chỉ thỉnh thoảng gửi lệnh, HTTP request riêng kết hợp SSE có thể giảm độ phức tạp của giao thức. Nếu hai phía trao đổi liên tục, WebSocket giúp tránh tạo request mới cho mỗi thông điệp.
+If updates are only needed every few minutes, polling can be simpler and cheaper than holding thousands of open connections. If bidirectional communication consists mostly of occasional commands, separate HTTP requests paired with SSE can reduce protocol complexity. When both sides exchange data continuously, WebSockets avoid creating a new request per message.
 
-## 10. Quan sát và kiểm thử
+## 10. Observability and testing
 
-Kết nối lâu dài cần các chỉ số vận hành riêng. Ngoài số request HTTP, hãy theo dõi:
+Long-lived connections need dedicated operational metrics. Beyond HTTP request counts, monitor:
 
-- Số kết nối đang mở và số kết nối mới theo thời gian.
-- Tỷ lệ kết nối đóng bình thường, timeout và đóng do lỗi.
-- Thời gian kết nối tồn tại, thời gian từ lúc sự kiện phát sinh đến lúc client nhận.
-- Số byte và số thông điệp gửi/nhận trên mỗi kết nối.
-- Độ sâu hàng đợi, số client chậm và số lần backpressure.
-- Số lần reconnect, số sự kiện phát lại và số cursor bị mất hiệu lực.
-- Tỷ lệ lỗi xác thực, từ chối Origin và thông điệp không hợp lệ.
+- Open connection counts and new connection rates over time.
+- Ratios of normal closes, timeouts, and error closes.
+- Connection lifetimes and end-to-end event delivery latency.
+- Bytes and messages sent/received per connection.
+- Queue depth, slow client counts, and backpressure events.
+- Reconnect counts, replayed event counts, and invalidated cursors.
+- Authentication failures, `Origin` rejections, and malformed message rates.
 
-Kiểm thử cần bao gồm mạng chậm, mất mạng ngắn, client ngủ rồi thức dậy, proxy đóng kết nối nhàn rỗi, server restart, client gửi thông điệp quá lớn và consumer đọc chậm. Với SSE, kiểm tra server có xử lý `Last-Event-ID` và phát lại đúng sự kiện hay không. Với WebSocket, kiểm tra backoff, khôi phục subscription và chống xử lý trùng sau reconnect.
+Testing should cover slow networks, brief outages, sleeping/waking clients, proxy idle timeouts, server restarts, oversized client messages, and slow consumers. For SSE, verify the server honors `Last-Event-ID` and replays accurately. For WebSockets, test backoff, subscription recovery, and duplicate suppression after reconnects.
 
-Một hệ thống hoạt động tốt không chỉ là hệ thống mở được kết nối. Nó còn phải có cách xác định trạng thái phiên, khôi phục sau mất kết nối, giới hạn tài nguyên, bảo vệ thông điệp và quan sát được hành vi của từng phía. Khi yêu cầu dữ liệu chủ yếu đi từ máy chủ tới trình duyệt, SSE thường là mô hình gọn. Khi cả hai phía cần trao đổi liên tục, WebSocket cung cấp kênh hai chiều phù hợp hơn.
+A healthy system does more than open a socket. It tracks session state, recovers cleanly from disconnects, bounds resource usage, validates messages, and provides visibility on both ends. When data flows mainly from server to browser, SSE offers a lean model. When both sides exchange continuously, WebSockets deliver the appropriate bidirectional channel.

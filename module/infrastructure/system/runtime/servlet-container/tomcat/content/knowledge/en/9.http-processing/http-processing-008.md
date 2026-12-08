@@ -1,14 +1,14 @@
-# Buffer response, flush và thời điểm response được commit
+# Response Buffering, Flushing, and When a Response Is Committed
 
-Trong ứng dụng Servlet chạy trên Apache Tomcat, response thường được ghi vào một bộ đệm trước khi dữ liệu được chuyển xuống tầng kết nối mạng. Cơ chế này cho phép ứng dụng chuẩn bị body, status và header rồi mới gửi chúng đi. Khi bộ đệm đầy hoặc ứng dụng chủ động flush, Tomcat commit response: status và header được chốt để gửi, còn body bắt đầu được chuyển qua các tầng output tiếp theo. Sau thời điểm đó, ứng dụng không thể tùy ý đổi status, header hoặc thay toàn bộ response bằng một trang lỗi khác.
+In a Servlet application running on Apache Tomcat, the response is typically written into a buffer before data is handed down to the network layer. This mechanism lets the application prepare the body, status, and headers before transmitting them. When the buffer fills up or the application explicitly flushes, Tomcat commits the response: status and headers are locked in for transmission, and the body begins moving down through subsequent output layers. After that point, the application can no longer arbitrarily change the status, modify headers, or swap the response for an error page.
 
-Hiểu đúng buffer, flush và commit rất quan trọng khi xây dựng API, tải file, streaming, Server-Sent Events (SSE), xử lý lỗi và tối ưu hiệu năng. Một response đã commit vẫn có thể tiếp tục gửi thêm body, nhưng phần metadata HTTP đã được chốt. Ngược lại, gọi flush ở Servlet API không bảo đảm trình duyệt lập tức hiển thị dữ liệu vì connector, TLS, reverse proxy và client có thể còn bộ đệm riêng.
+Understanding buffering, flushing, and commitment is essential when building APIs, file downloads, streaming, Server-Sent Events (SSE), error handling, and performance tuning. A committed response can still transmit additional body bytes, while its HTTP metadata is finalized. Conversely, calling flush in the Servlet API does not guarantee the browser renders data immediately, because the connector, TLS, reverse proxy, and client may each hold buffers of their own.
 
-Bài học thuộc chương Xử lý HTTP của module RUNTIME_SERVLET_CONTAINER_TOMCAT. Nội dung tập trung vào vòng đời response trong Servlet/Tomcat, các thao tác điều khiển buffer, thời điểm commit, cách xử lý lỗi trước và sau commit, cùng các lớp buffering trong production.
+This lesson belongs to the HTTP Processing chapter of the `RUNTIME_SERVLET_CONTAINER_TOMCAT` module. It covers the response lifecycle in Servlet/Tomcat, buffer control operations, when commitment happens, error handling before and after commit, and buffering layers in production.
 
-## 1. Response đi qua những tầng nào?
+## 1. Which Layers Does a Response Traverse?
 
-Khi servlet ghi dữ liệu, dữ liệu không nhất thiết được gửi ngay thành một gói mạng. Nó đi qua nhiều lớp:
+When a servlet writes data, bytes are not necessarily sent out as an immediate network packet. Data passes through multiple layers:
 
 ~~~text
 Servlet / Filter / JSP
@@ -29,43 +29,43 @@ HTTP protocol handler
 Socket / TLS buffers
         |
         v
-Reverse proxy / load balancer (nếu có)
+Reverse proxy / load balancer (if any)
         |
         v
 Client / browser
 ~~~
 
-Các lớp này có mục đích khác nhau:
+Each layer serves a distinct purpose:
 
-| Lớp | Vai trò |
+| Layer | Role |
 |---|---|
-| Servlet response buffer | Giữ body tạm thời để ứng dụng có thể sửa hoặc hủy response trước khi commit |
-| Tomcat/Coyote output | Chuyển body và metadata sang cách biểu diễn phù hợp với HTTP Connector |
-| Protocol handler | Tạo HTTP/1.1 bytes hoặc HTTP/2 frames, xử lý framing và connection |
-| Socket/TLS | Ghi dữ liệu xuống mạng và mã hóa nếu dùng HTTPS |
-| Reverse proxy | Có thể gom, nén, đệm hoặc trì hoãn dữ liệu trước khi gửi cho client |
-| Browser/client | Có thể tiếp tục đệm dữ liệu trước khi render hoặc chuyển cho ứng dụng gọi HTTP |
+| Servlet response buffer | Holds body temporarily so the application can modify or discard the response before commit |
+| Tomcat/Coyote output | Translates body and metadata into the representation required by the HTTP Connector |
+| Protocol handler | Produces HTTP/1.1 bytes or HTTP/2 frames, handling framing and connection state |
+| Socket/TLS | Writes data to the network and encrypts it if using HTTPS |
+| Reverse proxy | May coalesce, compress, buffer, or delay data before sending to the client |
+| Browser/client | May buffer incoming bytes further before rendering or handing them to client code |
 
-Trong Servlet API, **HttpServletResponse.isCommitted()** phản ánh trạng thái commit của response ở ranh giới container. Nó không cho biết proxy đã chuyển hết dữ liệu hay browser đã render nội dung.
+In the Servlet API, **`HttpServletResponse.isCommitted()`** reflects the response's commit state at the container boundary. It does not indicate whether a proxy has finished forwarding data or whether the browser has rendered the content.
 
-## 2. Buffer response dùng để làm gì?
+## 2. What Is the Response Buffer For?
 
-Servlet container thường giữ body trong một buffer trước khi ghi xuống tầng output. Khi ứng dụng đang tạo response, buffer giúp:
+The Servlet container normally holds the body in a buffer before writing to the underlying output layer. While the application builds the response, buffering allows it to:
 
-- Ghi một phần body rồi vẫn có thể đổi status hoặc header.
-- Xóa nội dung đã ghi nếu cần trả response khác.
-- Gom các lần ghi nhỏ thành những lần ghi hiệu quả hơn ở tầng dưới.
-- Trì hoãn việc commit để ứng dụng hoàn tất metadata HTTP.
+- Write part of the body and still change the status or headers.
+- Clear written content if a different response must be returned.
+- Coalesce small writes into more efficient writes at lower layers.
+- Delay commitment until HTTP metadata is complete.
 
-Ví dụ, ứng dụng có thể ghi một đoạn JSON, tiếp tục kiểm tra dữ liệu và nếu phát hiện lỗi thì xóa buffer để trả lỗi hợp lệ. Khả năng này chỉ còn khi response chưa commit.
+For instance, an application might serialize a portion of JSON, validate state, and if an error occurs, clear the buffer to return a valid error payload. That flexibility exists only while the response remains uncommitted.
 
-Buffer không phải nơi lưu toàn bộ response không giới hạn. Khi dữ liệu vượt quá dung lượng buffer, container có thể tự động flush để tiếp tục gửi body. Từ thời điểm flush làm response commit, status và header đã được chốt.
+The buffer is not an unbounded store for an entire response. When written bytes exceed buffer capacity, the container automatically flushes to continue transmitting body data. From the moment a flush commits the response, status and headers are locked in.
 
-### 2.1. Kích thước buffer
+### 2.1. Buffer Size
 
-Servlet API cung cấp **setBufferSize(int)** để yêu cầu kích thước buffer response. Kích thước thực tế có thể bị container điều chỉnh theo khả năng hỗ trợ; không nên giả định mọi container hoặc mọi phiên bản có cùng giá trị mặc định.
+The Servlet API provides **`setBufferSize(int)`** to request a response buffer size. The container may adjust the actual size to what it supports; do not assume every container or version shares the same default.
 
-Đặt kích thước trước khi ghi body:
+Configure the size before writing any body content:
 
 ~~~java
 response.setBufferSize(16 * 1024);
@@ -73,56 +73,56 @@ response.setContentType("application/json");
 response.setCharacterEncoding("UTF-8");
 ~~~
 
-Nếu body đã được ghi hoặc response đã commit, gọi **setBufferSize** sẽ không còn hợp lệ và có thể ném IllegalStateException. Vì vậy, hãy quyết định buffer ngay đầu quá trình tạo response.
+If body bytes have already been written or the response is committed, calling **`setBufferSize`** is invalid and may throw `IllegalStateException`. Decide on buffer sizing at the start of response generation.
 
-Buffer lớn có thể trì hoãn commit và giúp ứng dụng có thêm thời gian hoàn thiện response. Tuy nhiên, mỗi response đang mở có thể giữ thêm bộ nhớ. Khi có nhiều request đồng thời, tăng buffer quá lớn có thể làm tăng heap usage và garbage collection. Buffer nhỏ giảm lượng dữ liệu giữ trong bộ nhớ nhưng dễ đầy và commit sớm hơn.
+A larger buffer can delay commitment and give the application more time to finalize the response. However, every open response can retain more memory. Under high concurrency, overly large buffers increase heap usage and garbage collection pressure. Smaller buffers hold less memory per request but fill and commit sooner.
 
-Không có một kích thước phù hợp cho mọi endpoint. JSON nhỏ, tải file lớn, streaming và SSE có đặc điểm rất khác nhau.
+No single buffer size fits every endpoint. Small JSON payloads, large file downloads, streaming, and SSE have very different characteristics.
 
-## 3. Khi nào response được commit?
+## 3. When Is a Response Committed?
 
-Response được commit khi container bắt đầu gửi status và header HTTP xuống tầng output. Những tình huống phổ biến làm response commit:
+A response is committed when the container begins sending the HTTP status and headers down to the output layer. Common triggers that commit a response include:
 
-1. Ứng dụng gọi **response.flushBuffer()**.
-2. Ứng dụng gọi **flush()** trên PrintWriter hoặc ServletOutputStream.
-3. Buffer response đầy và container tự động flush.
-4. Ứng dụng kết thúc/đóng output theo cách khiến dữ liệu được flush.
-5. Ứng dụng gọi các API điều khiển response như **sendError()** hoặc **sendRedirect()**.
+1. The application calls **`response.flushBuffer()`**.
+2. The application calls **`flush()`** on `PrintWriter` or `ServletOutputStream`.
+3. The response buffer fills up and the container automatically flushes.
+4. The application closes or finishes output in a way that triggers a flush.
+5. The application calls response-control APIs such as **`sendError()`** or **`sendRedirect()`**.
 
-Thời điểm chính xác phụ thuộc đường xử lý và container, nhưng nguyên tắc quan trọng là: một khi **isCommitted()** trả về true, ứng dụng phải coi status và header đã cố định.
+Exact timing depends on the execution path and container, but the guiding rule is clear: once **`isCommitted()`** returns `true`, the application must treat status and headers as immutable.
 
-### 3.1. Kiểm tra trạng thái bằng isCommitted()
+### 3.1. Checking State with isCommitted()
 
 ~~~java
 if (response.isCommitted()) {
-    // Status và headers đã được commit.
-    // Không thể thay response bằng một status/header mới.
+    // Status and headers have been committed.
+    // Cannot replace the response with a new status/headers.
 } else {
-    // Vẫn có thể reset buffer hoặc thay đổi response.
+    // Can still reset the buffer or alter the response.
 }
 ~~~
 
-**isCommitted()** hữu ích khi xử lý exception, nhưng không nên dùng nó như cơ chế đồng bộ giữa nhiều thread. Một response không nên bị nhiều thread ghi đồng thời nếu ứng dụng không có thiết kế phối hợp rõ ràng.
+**`isCommitted()`** is helpful during exception handling, though it should not be used as a synchronization mechanism across multiple threads. A single response should never be written to concurrently by multiple threads without explicit coordination.
 
-### 3.2. Buffer đầy cũng có thể commit response
+### 3.2. Filling the Buffer Also Commits the Response
 
-Giả sử response buffer có kích thước 8 KB và ứng dụng ghi body lớn hơn kích thước đó mà không gọi flush. Khi buffer đầy, container có thể tự động chuyển dữ liệu xuống tầng output để giải phóng chỗ. Việc này commit response dù ứng dụng không chủ động gọi flushBuffer().
+Suppose the response buffer is 8 KB and the application writes a body larger than 8 KB without calling flush. Once the buffer fills, the container automatically pushes data downward to free buffer space. This commits the response even though the application never called `flushBuffer()`.
 
-Đây là lý do một endpoint có thể sửa status khi trả JSON nhỏ nhưng không thể đổi status sau khi đã ghi nhiều dữ liệu. Không nên dựa vào việc “chưa gọi flush” để khẳng định response chưa commit.
+This explains why an endpoint can change the status when returning small JSON responses yet fails to change status after writing larger output. Never assume "we never called flush" means the response is still uncommitted.
 
-## 4. flushBuffer(), flush() và close() khác nhau thế nào?
+## 4. How Do flushBuffer(), flush(), and close() Differ?
 
-| Thao tác | Tác động chính |
+| Operation | Primary effect |
 |---|---|
-| response.flushBuffer() | Yêu cầu Servlet container flush buffer response xuống tầng output; response được commit |
-| writer.flush() | Flush dữ liệu của writer; thông thường làm response commit |
-| outputStream.flush() | Flush dữ liệu của stream; thông thường làm response commit |
-| writer.close() / outputStream.close() | Đóng luồng ghi và flush dữ liệu còn lại; kết thúc việc ghi body |
-| Ghi vượt buffer | Container có thể tự động flush và commit |
+| `response.flushBuffer()` | Asks the Servlet container to flush the response buffer downstream; commits the response |
+| `writer.flush()` | Flushes writer data; normally commits the response |
+| `outputStream.flush()` | Flushes stream data; normally commits the response |
+| `writer.close()` / `outputStream.close()` | Closes the output stream/writer and flushes remaining data; finishes body output |
+| Exceeding buffer capacity | Container automatically flushes and commits |
 
-flushBuffer() là API của ServletResponse; flush() là API của writer hoặc stream Java. Cả hai có thể dẫn đến commit, nhưng chúng nằm ở các abstraction khác nhau.
+`flushBuffer()` is a `ServletResponse` API; `flush()` is a Java writer or stream API. Both can trigger commitment, though they live at different abstraction layers.
 
-### 4.1. Ví dụ ghi response rồi flush
+### 4.1. Example: Writing a Response and Flushing
 
 ~~~java
 protected void doGet(HttpServletRequest request,
@@ -131,52 +131,52 @@ protected void doGet(HttpServletRequest request,
     response.setCharacterEncoding("UTF-8");
 
     PrintWriter writer = response.getWriter();
-    writer.write("Phần dữ liệu đầu tiên\n");
+    writer.write("First chunk of data\n");
     writer.flush();
 
-    // Tại đây response thường đã committed.
-    writer.write("Phần dữ liệu tiếp theo\n");
+    // By this point the response is normally committed.
+    writer.write("Next chunk of data\n");
 }
 ~~~
 
-Sau writer.flush(), ứng dụng có thể tiếp tục ghi body nếu output còn hợp lệ. Tuy nhiên, không thể đổi status từ 200 sang 500 hoặc thay header đã gửi. Nếu đoạn xử lý sau flush gặp lỗi, ứng dụng phải xử lý như lỗi giữa dòng truyền dữ liệu.
+After `writer.flush()`, the application can continue writing body content while the output remains valid. However, it cannot switch the status from 200 to 500 or alter already-sent headers. If processing fails after flushing, the application must handle it as a mid-stream failure.
 
-### 4.2. Flush không đồng nghĩa client đã nhìn thấy dữ liệu
+### 4.2. Flushing Does Not Mean the Client Sees Data Immediately
 
-flushBuffer() yêu cầu container đẩy dữ liệu qua tầng output của nó. Dữ liệu có thể vẫn nằm trong buffer của protocol handler, TLS, hệ điều hành, reverse proxy hoặc browser. Với proxy bật response buffering, proxy có thể đợi nhận thêm dữ liệu hoặc nhận đủ response rồi mới chuyển cho client.
+`flushBuffer()` instructs the container to push data out of its Servlet buffer. Bytes may still reside in buffers within the protocol handler, TLS, OS kernel, reverse proxy, or browser. If a reverse proxy has response buffering enabled, the proxy may wait for additional bytes or the complete response before forwarding to the client.
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish four states:
 
-- **Servlet response committed:** status/header đã được chốt ở container.
-- **Dữ liệu đã được ghi xuống socket:** tầng mạng đã nhận dữ liệu từ ứng dụng/container.
-- **Dữ liệu đã tới client:** dữ liệu đã qua mạng tới đầu bên kia.
-- **Dữ liệu đã được render:** browser hoặc ứng dụng client đã xử lý và hiển thị.
+- **Servlet response committed:** status/headers are locked at the container.
+- **Bytes written to socket:** the network stack has accepted data from the container.
+- **Bytes arrived at client:** data has crossed the network to the peer.
+- **Data rendered:** the browser or client application has parsed and displayed it.
 
-Một lần flush ở Servlet API chỉ cho biết tầng Servlet đã yêu cầu flush; nó không bảo đảm ba trạng thái phía sau đã hoàn tất.
+A flush in the Servlet API only triggers the first step; it does not guarantee the subsequent three stages have completed.
 
-## 5. resetBuffer() và reset(): sửa response trước khi commit
+## 5. resetBuffer() and reset(): Modifying the Response Before Commit
 
-Khi response chưa commit, Servlet API cho phép xóa nội dung đã ghi để chuẩn bị response khác.
+While the response remains uncommitted, the Servlet API lets you discard written content to prepare a different response.
 
 ### 5.1. resetBuffer()
 
-**resetBuffer()** xóa body đang nằm trong response buffer nhưng giữ status và header đã thiết lập.
+**`resetBuffer()`** clears body bytes currently in the response buffer while preserving already-set status and headers.
 
 ~~~java
 response.setStatus(HttpServletResponse.SC_OK);
 response.setContentType("text/plain");
-response.getWriter().write("Nội dung tạm thời");
+response.getWriter().write("Temporary content");
 
-// Nếu response chưa committed, chỉ xóa body.
+// While uncommitted, clears only the body.
 response.resetBuffer();
-response.getWriter().write("Nội dung thay thế");
+response.getWriter().write("Replacement content");
 ~~~
 
-Thao tác này hữu ích khi ứng dụng đã tạo một phần body nhưng cần thay nội dung mà vẫn giữ metadata hiện tại.
+This is useful when an application has written partial body output and needs to replace the body while keeping current metadata.
 
 ### 5.2. reset()
 
-**reset()** xóa body trong buffer, xóa các header đã đặt và đưa status về trạng thái mặc định. Nó cho phép bắt đầu xây dựng response mới nếu response chưa commit.
+**`reset()`** clears the buffered body, clears set headers, and resets the status to its default state. It allows starting a fresh response while uncommitted.
 
 ~~~java
 if (!response.isCommitted()) {
@@ -190,17 +190,17 @@ if (!response.isCommitted()) {
 }
 ~~~
 
-reset() và resetBuffer() đều không thể dùng sau khi response đã commit; khi đó chúng có thể ném IllegalStateException. resetBuffer() không xóa status/header, còn reset() xóa cả metadata response.
+Both `reset()` and `resetBuffer()` are invalid after commit and can throw `IllegalStateException`. `resetBuffer()` preserves status/headers, whereas `reset()` clears response metadata as well.
 
-Lưu ý: nếu ứng dụng đã lấy getWriter() hoặc getOutputStream(), không nên tùy tiện đổi cách ghi. Servlet API không cho phép dùng đồng thời hai phương thức này cho cùng một response. Hãy chọn writer hoặc output stream từ đầu theo loại dữ liệu.
+Note: once the application has obtained `getWriter()` or `getOutputStream()`, it should not arbitrarily switch output methods. The Servlet API forbids calling both on the same response. Choose writer or output stream upfront based on data type.
 
-## 6. sendError() và sendRedirect() ảnh hưởng đến commit
+## 6. How sendError() and sendRedirect() Affect Commit
 
-Hai API này không chỉ ghi body. Chúng điều khiển trạng thái HTTP và cách container tạo response.
+These two APIs do more than write a body: they control HTTP status and container response handling.
 
 ### 6.1. sendError()
 
-**sendError(status)** yêu cầu container trả lỗi HTTP. Nếu response chưa commit, container có thể xóa buffer hiện tại, đặt status lỗi và xử lý error page theo cấu hình. Sau khi gọi, ứng dụng không nên tiếp tục ghi body như response thông thường.
+**`sendError(status)`** instructs the container to emit an HTTP error response. While uncommitted, the container clears the buffer, sets the error status, and runs configured error pages. Afterward, the application must not continue writing normal body output.
 
 ~~~java
 if (invalidRequest) {
@@ -210,28 +210,28 @@ if (invalidRequest) {
 }
 ~~~
 
-Nếu response đã commit, sendError() không thể thay status và thường ném IllegalStateException. Khi cần trả JSON lỗi theo schema riêng, có thể tự đặt status và ghi JSON trước khi commit thay vì dùng error page HTML mặc định.
+If already committed, `sendError()` cannot alter the status and typically throws `IllegalStateException`. To return custom structured JSON errors, set the status and write JSON before commit rather than relying on default HTML error pages.
 
 ### 6.2. sendRedirect()
 
-**sendRedirect(location)** yêu cầu container tạo redirect response và đặt header Location. API này xóa buffer chưa commit và thiết lập status redirect theo hành vi của phiên bản Servlet/container.
+**`sendRedirect(location)`** instructs the container to produce a redirect response and set the `Location` header. It clears any uncommitted buffer and configures the redirect status per Servlet/container rules.
 
 ~~~java
 response.sendRedirect(request.getContextPath() + "/login");
 return;
 ~~~
 
-Không tiếp tục ghi body sau sendRedirect(). Nếu response đã commit, redirect không thể thay đổi response đã gửi và API có thể ném IllegalStateException.
+Do not continue writing body output after `sendRedirect()`. If already committed, the redirect cannot modify the sent response and the API may throw `IllegalStateException`.
 
-### 6.3. Không trộn sendError/sendRedirect với body đã flush
+### 6.3. Do Not Mix sendError/sendRedirect with a Flushed Body
 
-Một lỗi phổ biến là ghi một phần nội dung, flush để người dùng thấy sớm, sau đó phát hiện lỗi và gọi sendError(500). Khi response đã commit, Tomcat không thể quay lại thay status và header. Kết quả có thể là exception trong log hoặc một body bị ngắt giữa chừng.
+A common bug is writing partial output, flushing so the user sees early progress, then hitting an error and calling `sendError(500)`. Once committed, Tomcat cannot go back to change the status or headers. The result is an exception in logs or a truncated response body.
 
-Nếu cần khả năng trả lỗi HTTP chính xác, hãy trì hoãn flush đến khi đã hoàn thành các bước có thể thất bại quan trọng. Nếu thiết kế là streaming và lỗi có thể xảy ra giữa dòng, hãy định nghĩa cách biểu diễn lỗi trong stream (nếu giao thức ứng dụng hỗ trợ), đồng thời ghi log phía server.
+If returning accurate HTTP error statuses is required, defer flushing until critical fallible operations finish. For true streaming where errors can occur mid-stream, define an in-stream error representation (if the application protocol supports it) and log on the server.
 
-## 7. Thứ tự đặt status, header, encoding và body
+## 7. Ordering Status, Headers, Encoding, and Body
 
-Để tránh commit quá sớm, hãy thiết lập metadata trước khi lấy writer hoặc bắt đầu ghi body.
+To avoid premature commits, configure metadata before obtaining the writer or writing body bytes.
 
 ~~~java
 response.setStatus(HttpServletResponse.SC_OK);
@@ -244,21 +244,21 @@ PrintWriter writer = response.getWriter();
 writer.write("{\"status\":\"ok\"}");
 ~~~
 
-Các điểm cần nhớ:
+Key rules:
 
-- Đặt status, content type, charset và header trước khi ghi body.
-- Đặt buffer size trước khi body được ghi.
-- getWriter() sử dụng character encoding của response tại thời điểm lấy writer.
-- Nếu đã gọi getWriter(), thay đổi character encoding sau đó không còn tác dụng.
-- Không gọi cả getWriter() và getOutputStream() cho cùng một response; container ném IllegalStateException.
-- Nếu dùng binary như PDF, ZIP hoặc file ảnh, dùng getOutputStream().
-- Nếu dùng text như JSON, HTML hoặc CSV, dùng getWriter() với charset rõ ràng.
+- Set status, content type, charset, and headers before writing the body.
+- Set buffer size before any body content is written.
+- `getWriter()` locks in the response's character encoding at the time it is retrieved.
+- Changing character encoding after calling `getWriter()` has no effect.
+- Never call both `getWriter()` and `getOutputStream()` on the same response; the container throws `IllegalStateException`.
+- Use `getOutputStream()` for binary payloads such as PDF, ZIP, or image files.
+- Use `getWriter()` with an explicit charset for text payloads such as JSON, HTML, or CSV.
 
-### 7.1. Content-Length là số byte, không phải số ký tự
+### 7.1. Content-Length Is Byte Count, Not Character Count
 
-Content-Length mô tả độ dài body theo byte trên đường truyền HTTP. Với UTF-8, một ký tự có thể chiếm nhiều hơn một byte. Không dùng String.length() làm Content-Length cho dữ liệu Unicode.
+`Content-Length` specifies the body length in bytes over HTTP. In UTF-8, a single character can span multiple bytes. Never use `String.length()` as `Content-Length` for Unicode text.
 
-Nếu cần đặt độ dài, hãy tính trên byte array đã encode:
+When setting length manually, compute it from the encoded byte array:
 
 ~~~java
 byte[] body = json.getBytes(StandardCharsets.UTF_8);
@@ -269,35 +269,35 @@ response.setContentLength(body.length);
 response.getOutputStream().write(body);
 ~~~
 
-Nếu response được nén hoặc bị filter biến đổi, Content-Length phải phản ánh số byte thực tế sau biến đổi. Trong nhiều trường hợp streaming, không biết trước độ dài cuối cùng; hãy để container và protocol handler xử lý framing phù hợp. Không tự đặt Transfer-Encoding trong Servlet response.
+If the response is compressed or transformed by a filter, `Content-Length` must reflect the final transformed byte count. For streaming responses where final length is unknown upfront, let the container and protocol handler handle framing. Never manually set `Transfer-Encoding` in a Servlet response.
 
-## 8. Buffer và framing ở HTTP/1.1, HTTP/2
+## 8. Buffering and Framing in HTTP/1.1 and HTTP/2
 
-Servlet API cung cấp một mô hình response chung, nhưng Tomcat phải mã hóa body theo giao thức đang dùng.
+While the Servlet API provides a unified response model, Tomcat encodes the body according to the active protocol.
 
 ### 8.1. HTTP/1.1
 
-Nếu biết độ dài response, server có thể gửi Content-Length. Nếu độ dài chưa biết và connection được tái sử dụng, HTTP/1.1 thường cần một cơ chế framing như chunked transfer coding. Khi đó dữ liệu body có thể được gửi thành nhiều chunk và kết thúc bằng chunk cuối.
+When response length is known, the server can send `Content-Length`. When length is unknown and the connection is kept open for reuse, HTTP/1.1 typically uses a framing mechanism such as chunked transfer coding, splitting body data into chunks terminated by a zero-length chunk.
 
-Ứng dụng Servlet không nên tự tạo chunk marker hoặc tự đặt Transfer-Encoding. Tomcat Coyote và Connector chịu trách nhiệm framing HTTP.
+Servlet applications must not emit chunk markers manually or set `Transfer-Encoding`. Tomcat Coyote and the Connector manage HTTP framing.
 
 ### 8.2. HTTP/2
 
-HTTP/2 truyền body trong DATA frames của stream. Nó không dùng chunked transfer coding của HTTP/1.1; không đặt Transfer-Encoding: chunked cho response HTTP/2. Khi response hoàn tất, stream được kết thúc theo quy tắc HTTP/2.
+HTTP/2 transmits body content inside stream `DATA` frames. It does not use HTTP/1.1 chunked transfer coding; never set `Transfer-Encoding: chunked` on HTTP/2 responses. When the response finishes, the stream is closed per HTTP/2 framing rules.
 
-Servlet vẫn gọi writer/stream và flush như bình thường. Tomcat chuyển thao tác đó thành frame phù hợp với protocol handler.
+Servlets still write and flush through the standard writer/stream APIs. Tomcat translates those operations into appropriate frames in the protocol handler.
 
-### 8.3. Content-Length sai có thể làm hỏng response
+### 8.3. Incorrect Content-Length Can Corrupt the Response
 
-Nếu khai báo Content-Length nhỏ hơn số byte thực tế, phần dữ liệu dư có thể không được gửi như ứng dụng mong muốn. Nếu khai báo lớn hơn số byte thực tế, client có thể tiếp tục chờ dữ liệu hoặc coi response chưa hoàn tất. Hành vi cụ thể còn phụ thuộc protocol và cách đóng connection.
+If `Content-Length` is smaller than actual bytes written, trailing data may be truncated or behave unexpectedly. If larger than actual bytes sent, the client may hang waiting for remaining bytes or treat the response as incomplete. Exact behavior varies by protocol and connection closure.
 
-Chỉ đặt Content-Length khi biết chính xác độ dài byte cuối cùng. Với nội dung tạo động, nén hoặc streaming, thường an toàn hơn khi để container quyết định framing.
+Set `Content-Length` only when the exact final byte count is known. For dynamic, compressed, or streaming responses, letting the container manage framing is safer.
 
-## 9. Streaming: flush từng phần có chủ đích
+## 9. Streaming: Intentional Partial Flushing
 
-Với tải file, xuất báo cáo lớn, SSE hoặc dữ liệu tạo theo thời gian, giữ toàn bộ body trong bộ nhớ là không phù hợp. Ứng dụng có thể ghi theo từng phần và flush theo nhịp.
+For file downloads, large report exports, SSE, or time-sliced output, buffering the entire body in memory is unsuitable. The application can write incrementally and flush at deliberate intervals.
 
-Ví dụ minh họa streaming text:
+Illustrative text streaming example:
 
 ~~~java
 protected void doGet(HttpServletRequest request,
@@ -313,11 +313,11 @@ protected void doGet(HttpServletRequest request,
 }
 ~~~
 
-Mỗi lần flush có thể commit response ở lần đầu tiên. Các lần sau tiếp tục gửi body nhưng không thể đổi status/header. Không flush sau từng ký tự hoặc từng dòng nếu không có lý do; flush quá thường xuyên làm tăng số lần ghi xuống tầng dưới và giảm hiệu quả buffering.
+The first flush commits the response. Subsequent flushes push more body data, though status and headers can no longer change. Do not flush after every character or line unnecessarily; overly frequent flushing increases downstream write syscalls and defeats buffering efficiency.
 
-### 9.1. SSE và phản hồi kéo dài
+### 9.1. SSE and Long-Lived Responses
 
-SSE dùng response text/event-stream để gửi sự kiện theo thời gian. Ví dụ tối giản:
+SSE uses `text/event-stream` responses to push events over time. Minimal example:
 
 ~~~java
 response.setContentType("text/event-stream");
@@ -330,15 +330,15 @@ writer.write("data: started\n\n");
 writer.flush();
 ~~~
 
-Trong production, cần thêm vòng đời kết nối, heartbeat, timeout, xử lý client disconnect và giới hạn số kết nối dài hạn. Nếu reverse proxy bật buffering, dữ liệu SSE có thể bị giữ lại ở proxy dù servlet đã flush. Cần cấu hình proxy phù hợp, ví dụ tắt response buffering cho route SSE theo chính sách của hạ tầng.
+In production, include connection lifecycle handling, heartbeats, timeouts, client-disconnect handling, and limits on concurrent long-lived connections. If a reverse proxy buffers responses, SSE events may stall at the proxy even after the servlet flushes. Configure the proxy appropriately—such as disabling response buffering on SSE routes per infrastructure policy.
 
-Không dùng response buffer lớn để gom toàn bộ một stream dài. Mục tiêu của streaming là kiểm soát lượng dữ liệu đang giữ và đẩy các phần dữ liệu theo nhịp phù hợp.
+Never size a huge response buffer to hold an entire long stream. The goal of streaming is bounding memory usage and pushing chunks at a steady cadence.
 
-## 10. Servlet asynchronous processing và commit
+## 10. Servlet Asynchronous Processing and Commit
 
-Với Servlet asynchronous processing, ứng dụng có thể trả thread xử lý ban đầu về container trong khi tác vụ nền tiếp tục tạo response. Tuy nhiên, response vẫn tuân theo quy tắc buffer và commit.
+With Servlet asynchronous processing, an application can return the initial worker thread to the container while background work generates the response. Even so, the response still obeys buffering and commitment rules.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 @WebServlet(urlPatterns = "/async-report", asyncSupported = true)
@@ -356,7 +356,7 @@ public class AsyncReportServlet extends HttpServlet {
                 writer.write("report-ready\n");
                 writer.flush();
             } catch (IOException e) {
-                // Ghi log và xử lý theo trạng thái kết nối.
+                // Log and handle according to connection state.
             } finally {
                 async.complete();
             }
@@ -365,48 +365,48 @@ public class AsyncReportServlet extends HttpServlet {
 }
 ~~~
 
-Ví dụ được rút gọn để minh họa luồng. Ứng dụng thực tế cần bảo đảm filter/servlet chain hỗ trợ async, không ghi response đồng thời từ nhiều thread và xử lý timeout/error qua AsyncListener khi cần.
+This example is simplified to illustrate flow. Production code must ensure filters and servlets support async, prevent concurrent response writes across threads, and handle timeouts/errors via `AsyncListener`.
 
-AsyncContext.complete() kết thúc chu kỳ xử lý bất đồng bộ của request. Nó không phải cam kết rằng browser đã nhận hoặc hiển thị toàn bộ dữ liệu. Nếu response đã commit rồi tác vụ gặp lỗi, ứng dụng không thể dùng sendError() để đổi status.
+`AsyncContext.complete()` ends the request's async processing cycle. It does not guarantee the browser has received or rendered every byte. If a background task fails after the response is committed, the application cannot call `sendError()` to change the status.
 
-Nếu cần non-blocking output với WriteListener, phải tuân thủ callback onWritePossible() và chỉ ghi khi ServletOutputStream.isReady() trả về true. Đây là cơ chế backpressure ở tầng Servlet; không viết vô hạn vào stream khi container báo chưa sẵn sàng.
+For non-blocking output with `WriteListener`, obey the `onWritePossible()` callback and write only while `ServletOutputStream.isReady()` returns `true`. This provides Servlet-level backpressure; never write unbounded data when the container signals not ready.
 
-## 11. JSP và buffer
+## 11. JSP and Buffering
 
-JSP cũng có cơ chế buffer ở tầng page output. Page directive có thể cấu hình buffer và autoFlush.
+JSP also includes page-level output buffering. The page directive configures `buffer` and `autoFlush`.
 
 ~~~jsp
 <%@ page buffer="16kb" autoFlush="true" %>
 ~~~
 
-- buffer đặt kích thước buffer cho output của JSP.
-- autoFlush="true" cho phép buffer được tự động flush khi đầy.
-- Với autoFlush="false", khi buffer đầy, JSP có thể ném IOException thay vì tự flush.
-- <jsp:flush/> yêu cầu flush output hiện tại.
+- `buffer` sets the output buffer size for the JSP.
+- `autoFlush="true"` flushes the buffer automatically when full.
+- With `autoFlush="false"`, filling the buffer causes JSP to throw `IOException` rather than auto-flushing.
+- `<jsp:flush/>` flushes the current output.
 
-Khi JSP đã flush output và response commit, một exception xảy ra ở phần xử lý phía sau không thể thay response bằng trang lỗi mới. Vì vậy, không nên flush sớm nếu trang còn các bước xử lý có thể thất bại và cần trả status khác.
+Once a JSP flushes output and commits the response, a downstream exception later on the page cannot replace the response with an error page. Avoid early flushes while fallible operations remain that might require a different HTTP status.
 
-## 12. Nén response và các lớp buffer khác
+## 12. Response Compression and Additional Buffer Layers
 
-Tomcat hoặc reverse proxy có thể nén response bằng gzip hoặc cơ chế tương đương. Bộ nén có thể giữ dữ liệu trong buffer để tạo block nén hiệu quả. Khi ứng dụng flush, dữ liệu được chuyển xuống tầng dưới, nhưng proxy hoặc client vẫn có thể đệm.
+Tomcat or a reverse proxy may compress responses with gzip or similar encodings. Compressors buffer data internally to produce efficient compressed blocks. When the application flushes, data passes downward, yet proxies or clients may still buffer.
 
-Các điều cần lưu ý:
+Key considerations:
 
-- Nén có thể làm thay đổi kích thước body, nên Content-Length phải phản ánh dữ liệu sau nén nếu được gửi.
-- Một filter nén response có thể có buffer riêng.
-- Reverse proxy có thể bật buffering hoặc cache response.
-- TLS record và socket buffer có thể khiến dữ liệu không xuất hiện ngay tại client.
-- Browser có thể chờ đủ dữ liệu hoặc marker định dạng trước khi render.
+- Compression changes body byte size, so `Content-Length` (if sent) must reflect compressed bytes.
+- A compression filter may introduce its own internal buffer.
+- Reverse proxies may enable response buffering or caching.
+- TLS records and OS socket buffers can delay immediate delivery to the client.
+- Browsers may wait for enough bytes or structural markers before rendering.
 
-Khi kiểm tra streaming, cần xác minh từng tầng. Thử gọi trực tiếp Tomcat từ mạng nội bộ, sau đó gọi qua proxy và so sánh thời điểm nhận dữ liệu. Nếu chỉ đường qua proxy bị trễ, kiểm tra proxy buffering/compression trước khi thay đổi Servlet buffer.
+When testing streaming, verify one tier at a time. Call Tomcat directly over the internal network, then call through the proxy and compare arrival timings. If delays appear only behind the proxy, inspect proxy buffering and compression before altering Servlet buffer settings.
 
-## 13. Xử lý exception trước và sau commit
+## 13. Handling Exceptions Before and After Commit
 
-Đây là một trong những lý do quan trọng nhất để hiểu isCommitted().
+This is one of the primary reasons to understand `isCommitted()`.
 
-### 13.1. Exception khi response chưa commit
+### 13.1. Exceptions While Uncommitted
 
-Nếu response chưa commit, ứng dụng có thể xóa buffer và trả lỗi có cấu trúc:
+If the response has not yet committed, the application can clear the buffer and return a structured error:
 
 ~~~java
 try {
@@ -425,49 +425,49 @@ try {
 }
 ~~~
 
-Ví dụ giả định buildResponse chưa gọi flush và không đóng writer/stream. Nếu phương thức đã commit response, nhánh reset buffer không thể phục hồi status/header.
+This assumes `buildResponse` has not flushed or closed the writer/stream. If it already committed the response, resetting the buffer cannot restore status or headers.
 
-### 13.2. Exception sau commit
+### 13.2. Exceptions After Commit
 
-Sau commit:
+After commit:
 
-- Không gọi reset() hoặc resetBuffer() để thay response.
-- Không gọi sendError() hoặc sendRedirect() để đổi status.
-- Không cố ghi một trang HTML lỗi nối tiếp vào JSON/PDF/stream đang gửi.
-- Ghi log exception, request ID và số byte đã gửi nếu có thể xác định.
-- Đóng hoặc kết thúc stream theo cách phù hợp với protocol và API đang dùng.
-- Theo dõi client disconnect, broken pipe và lỗi I/O.
+- Do not call `reset()` or `resetBuffer()` to swap responses.
+- Do not call `sendError()` or `sendRedirect()` to alter the status.
+- Do not append an HTML error page onto a partial JSON/PDF/stream payload.
+- Log the exception, request ID, and bytes sent if available.
+- Close or terminate the stream appropriately for the active protocol and API.
+- Monitor client disconnects, broken pipes, and I/O errors.
 
-Với streaming, lỗi giữa dòng là một phần của thiết kế cần được tính trước. Nếu giao thức nghiệp vụ hỗ trợ event lỗi, có thể gửi một event cuối trước khi đóng stream; nhưng không thể thay HTTP status đã commit.
+For streaming endpoints, mid-stream failures must be accounted for in the protocol design. If the application protocol supports error events, send a terminal error event before closing the stream; the committed HTTP status itself cannot be changed.
 
-## 14. Những lỗi thường gặp liên quan đến response commit
+## 14. Common Response Commit Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| IllegalStateException: Cannot call sendError() after the response has been committed | Body đã flush hoặc buffer đầy trước khi gọi sendError | Trì hoãn flush, kiểm tra isCommitted và xử lý lỗi giữa stream |
-| IllegalStateException khi reset response | Response đã commit | Không reset sau commit; ghi log và kết thúc response |
-| Header không thay đổi dù đã gọi setHeader | Header đã được gửi hoặc response commit | Đặt header trước khi ghi body/flush |
-| Charset sai | Gọi getWriter trước khi đặt encoding | Đặt content type và character encoding trước getWriter |
-| getWriter() và getOutputStream() xung đột | Cùng response dùng cả hai API | Chọn một cách ghi theo loại dữ liệu |
-| Client nhận body thiếu hoặc chờ mãi | Content-Length sai hoặc stream không được kết thúc | Tính độ dài byte chính xác hoặc để container framing; đóng/complete đúng vòng đời |
-| SSE chỉ hiển thị theo từng đợt | Proxy/browser buffering hoặc flush không đúng nhịp | Kiểm tra từng tầng, cấu hình proxy và heartbeat |
-| Trang lỗi bị nối vào một phần JSON | Exception sau khi body đã commit | Không ghi trang lỗi mới; thiết kế lỗi stream và log server |
-| Bộ nhớ tăng khi nhiều response lớn | Buffer quá lớn hoặc giữ response/body trong bộ nhớ | Giảm buffer hợp lý, streaming, giới hạn concurrency/body |
-| Nén response làm Content-Length không khớp | Độ dài tính trước nén nhưng body được nén sau đó | Không tự đặt Content-Length khi có filter nén không kiểm soát được kích thước |
+| `IllegalStateException: Cannot call sendError() after the response has been committed` | Body flushed or buffer filled before `sendError()` | Defer flushing, check `isCommitted()`, and handle mid-stream errors |
+| `IllegalStateException` on `reset()` | Response already committed | Do not reset after commit; log and close response |
+| Header changes ignored despite `setHeader()` | Headers already sent or response committed | Set headers before writing body or flushing |
+| Wrong character encoding | `getWriter()` called before setting encoding | Set content type and charset before `getWriter()` |
+| `getWriter()` and `getOutputStream()` conflict | Both APIs used on the same response | Pick one output API matching the payload type |
+| Client receives truncated body or hangs | Wrong `Content-Length` or stream never finalized | Compute exact byte length or let container frame; close/complete properly |
+| SSE arrives in bursts | Proxy/browser buffering or missing flushes | Check each tier, proxy config, and heartbeats |
+| Error page appended after partial JSON | Exception thrown after body committed | Avoid emitting new error HTML; design stream errors and server logging |
+| Memory spikes with large responses | Oversized buffers or in-memory response retention | Right-size buffers, stream output, cap concurrency/body size |
+| Compressed response has wrong `Content-Length` | Length calculated before compression filter ran | Avoid setting `Content-Length` manually when compression alters size |
 
-## 15. Quan sát và kiểm thử trong Tomcat
+## 15. Observing and Testing in Tomcat
 
-Khi điều tra vấn đề commit/flush, hãy ghi nhận:
+When investigating commit/flush behavior, record:
 
-- Status code, response headers và thời điểm header được gửi.
-- Thời điểm ứng dụng ghi body và gọi flush.
-- Kích thước body, Content-Length và Transfer-Encoding nếu là HTTP/1.1.
-- Protocol thực tế (HTTP/1.1 hay HTTP/2) trên từng chặng.
-- Thời gian từ lúc servlet bắt đầu đến lần flush đầu tiên và lần ghi cuối cùng.
-- Số response đang mở, số request async và lượng bộ nhớ giữ cho body/buffer.
-- Log proxy, compression và client disconnect.
+- Status code, response headers, and when headers were transmitted.
+- When the application wrote body chunks and called flush.
+- Body size, `Content-Length`, and `Transfer-Encoding` for HTTP/1.1.
+- Active protocol (`HTTP/1.1` or `HTTP/2`) on each leg.
+- Time from servlet entry to first flush and to final write.
+- Open response count, async request count, and buffer/body memory usage.
+- Proxy logs, compression behavior, and client disconnects.
 
-Có thể thêm log ứng dụng quanh các điểm quan trọng:
+You can add targeted debug logs around key checkpoints:
 
 ~~~java
 log.debug("before flush: committed={}", response.isCommitted());
@@ -475,55 +475,55 @@ response.flushBuffer();
 log.debug("after flush: committed={}", response.isCommitted());
 ~~~
 
-Không log nội dung nhạy cảm, cookie, Authorization header hoặc toàn bộ body chỉ để debug. Nếu cần quan sát byte count, dùng counter thay vì ghi dữ liệu thật.
+Never log sensitive payloads, cookies, `Authorization` headers, or full bodies just for debugging. Use byte counters rather than logging raw contents.
 
-Kiểm thử bằng client streaming như curl:
+Test streaming behavior with `curl`:
 
 ~~~bash
 curl -N -i https://app.example.test/events
 ~~~
 
-Tham số -N tắt buffering phía curl để quan sát dữ liệu đến theo từng phần. Tuy nhiên, nếu proxy hoặc server vẫn buffer, client vẫn có thể nhận dữ liệu theo đợt. So sánh truy cập trực tiếp backend và qua proxy để tìm tầng gây trì hoãn.
+The `-N` flag disables `curl`'s client-side buffering so chunks display as they arrive. If data still arrives in bursts, an upstream proxy or server buffer is holding it—compare direct backend calls against proxied calls to pinpoint the buffering layer.
 
-Với HTTP/2, dùng client có hỗ trợ HTTP/2 và kiểm tra protocol đã thương lượng. Không suy ra hành vi commit chỉ từ số lượng TCP packet vì HTTP/2 multiplex nhiều stream trên một connection.
+With HTTP/2, use an HTTP/2-capable client and inspect the negotiated protocol. Do not infer commit behavior solely from TCP packet counts, as HTTP/2 multiplexes multiple streams over a single connection.
 
-## 16. Lựa chọn chiến lược buffer theo loại response
+## 16. Choosing a Buffering Strategy by Response Type
 
-| Loại response | Chiến lược gợi ý | Lý do |
+| Response type | Recommended strategy | Rationale |
 |---|---|---|
-| JSON nhỏ, kết quả nhanh | Dùng buffer mặc định hoặc vừa phải; chỉ flush khi hoàn tất | Cho phép xử lý lỗi trước commit và giảm lần ghi |
-| JSON lớn nhưng kích thước biết trước | Có thể tạo byte array/stream theo giới hạn và đặt Content-Length chính xác | Hữu ích khi cần framing rõ ràng, nhưng phải tính memory |
-| File lớn | Stream theo block, không giữ toàn bộ file trong heap | Giảm memory; kiểm soát backpressure và client disconnect |
-| CSV/report lớn | Tạo từng phần và flush theo nhịp hợp lý | Tránh giữ toàn bộ output trong buffer |
-| SSE | Flush sau event hoặc batch nhỏ; heartbeat và kiểm tra proxy buffering | Client cần nhận event khi có dữ liệu |
-| Async response | Quản lý một luồng ghi, xử lý timeout/error và complete đúng lúc | Tránh ghi đồng thời và response bị kết thúc sai vòng đời |
-| JSP/HTML | Giữ buffer đủ để hoàn thiện metadata và xử lý lỗi trước flush | Tránh commit trước khi page hoàn tất |
+| Small, fast JSON responses | Default or moderate buffer; flush only on completion | Enables error handling before commit and minimizes writes |
+| Large JSON with known size | Buffer within limits or stream; set exact `Content-Length` if feasible | Clear framing when required, balanced against heap usage |
+| Large files | Stream in blocks; never hold full file on heap | Bounds memory; respects backpressure and client disconnects |
+| Large CSV/reports | Generate incrementally and flush at steady intervals | Avoids filling buffers or heap with full output |
+| SSE | Flush per event or small batch; send heartbeats and check proxy buffering | Clients expect prompt delivery as events occur |
+| Async responses | Maintain a single writer flow; handle timeouts/errors and call `complete()` properly | Prevents concurrent writes and premature/leaked lifecycles |
+| JSP/HTML | Keep enough buffer to finalize metadata and handle errors before flush | Prevents committing before page rendering finishes |
 
-Không có quy tắc “luôn flush” hoặc “không bao giờ flush”. Chọn theo yêu cầu độ trễ, khả năng trả lỗi, kích thước dữ liệu, số request đồng thời và hành vi của các tầng mạng.
+There is no universal "always flush" or "never flush" rule. Base your choice on latency goals, error-handling needs, payload sizes, concurrency, and network layer behavior.
 
-## 17. Checklist trước khi đưa response handling vào production
+## 17. Pre-Production Response Handling Checklist
 
-- [ ] Đã đặt status, content type, charset và header trước khi ghi body.
-- [ ] Đã đặt buffer size trước lần ghi đầu tiên nếu cần tùy chỉnh.
-- [ ] Đã xác định response có thể được tự động commit khi buffer đầy.
-- [ ] Chỉ dùng một trong getWriter() hoặc getOutputStream() cho mỗi response.
-- [ ] Chỉ đặt Content-Length khi biết chính xác số byte cuối cùng.
-- [ ] Không tự đặt Transfer-Encoding trong Servlet response.
-- [ ] Đã kiểm tra isCommitted() trước khi thay response trong error handling.
-- [ ] Không gọi reset/sendError/sendRedirect sau commit.
-- [ ] Streaming có nhịp flush, giới hạn tài nguyên và xử lý client disconnect.
-- [ ] Async response có timeout, error listener và complete đúng vòng đời.
-- [ ] Đã kiểm tra proxy buffering, compression và TLS trong topology thật.
-- [ ] Đã kiểm thử HTTP/1.1 và HTTP/2 nếu cả hai được phục vụ.
-- [ ] Log đủ thời điểm và trạng thái commit mà không làm lộ dữ liệu nhạy cảm.
+- [ ] Status, content type, charset, and headers are set before writing the body.
+- [ ] Buffer size is configured prior to the first write if customized.
+- [ ] Code accounts for automatic commits when the buffer fills.
+- [ ] Only one of `getWriter()` or `getOutputStream()` is used per response.
+- [ ] `Content-Length` is set only when the exact final byte count is known.
+- [ ] `Transfer-Encoding` is never set manually in Servlet responses.
+- [ ] Error handling checks `isCommitted()` before attempting response replacement.
+- [ ] `reset`/`sendError`/`sendRedirect` are never called after commit.
+- [ ] Streaming uses deliberate flush cadence, bounded resources, and disconnect handling.
+- [ ] Async responses handle timeouts, error listeners, and proper `complete()` lifecycle.
+- [ ] Proxy buffering, compression, and TLS behavior have been verified in real topology.
+- [ ] Both HTTP/1.1 and HTTP/2 have been tested if both are served.
+- [ ] Logs capture commit timing and state without exposing sensitive data.
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official References
 
-- [Jakarta Servlet 6.0 - ServletResponse API](https://jakarta.ee/specifications/servlet/6.0/apidocs/jakarta.servlet/jakarta/servlet/servletresponse): flushBuffer, isCommitted, reset, resetBuffer và setBufferSize.
-- [Jakarta Servlet 6.0 - HttpServletResponse API](https://jakarta.ee/specifications/servlet/6.0/apidocs/jakarta.servlet/jakarta/servlet/http/httpservletresponse): sendError, sendRedirect, status và response headers.
-- [Apache Tomcat 10.1 - Connector Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): cấu hình HTTP Connector và output behavior liên quan.
-- [Jakarta Server Pages 3.1 Specification](https://jakarta.ee/specifications/pages/3.1/): page buffer, autoFlush và flush output JSP.
-- [RFC 9112 - HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): message framing và Content-Length/Transfer-Encoding.
-- [RFC 9113 - HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): DATA frames và kết thúc stream HTTP/2.
+- [Jakarta Servlet 6.0 - ServletResponse API](https://jakarta.ee/specifications/servlet/6.0/apidocs/jakarta.servlet/jakarta/servlet/servletresponse): `flushBuffer`, `isCommitted`, `reset`, `resetBuffer`, and `setBufferSize`.
+- [Jakarta Servlet 6.0 - HttpServletResponse API](https://jakarta.ee/specifications/servlet/6.0/apidocs/jakarta.servlet/jakarta/servlet/http/httpservletresponse): `sendError`, `sendRedirect`, status, and response headers.
+- [Apache Tomcat 10.1 - Connector Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): HTTP Connector settings and related output behavior.
+- [Jakarta Server Pages 3.1 Specification](https://jakarta.ee/specifications/pages/3.1/): JSP page `buffer`, `autoFlush`, and output flushing.
+- [RFC 9112 - HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): message framing and `Content-Length`/`Transfer-Encoding`.
+- [RFC 9113 - HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): `DATA` frames and HTTP/2 stream termination.
 
-Response buffer là cơ hội để ứng dụng hoàn thiện body và metadata trước khi gửi. Commit là ranh giới mà status và header không còn thay đổi được. Flush giúp đẩy dữ liệu khỏi buffer ở tầng Servlet, nhưng không bảo đảm client lập tức nhận hoặc render dữ liệu vì các tầng phía dưới có thể tiếp tục buffering. Khi thiết kế response, hãy chọn thời điểm flush theo loại nội dung, xử lý lỗi dựa trên isCommitted(), quản lý Content-Length theo byte và kiểm tra hành vi qua đúng connector/proxy đang chạy production.
+The response buffer gives applications room to finalize body content and metadata before transmission. Commitment is the boundary after which status and headers cannot be altered. Flushing pushes data out of the Servlet buffer, though it does not guarantee the client immediately receives or renders it since downstream layers may continue buffering. When designing responses, choose flush timing to match content type, gate error recovery on `isCommitted()`, compute `Content-Length` in bytes, and validate behavior through the actual production connector and proxy stack.

@@ -1,19 +1,19 @@
-# EventBridge và thiết kế event bus trên Alibaba Cloud
+# EventBridge and Event Bus Design on Alibaba Cloud
 
-> **Chương:** API và điều phối ứng dụng  
-> **Mô-đun:** `CLOUD_PROVIDERS_ALIBABA`  
-> **Bối cảnh:** Xây dựng, kết nối và vận hành ứng dụng Java/Spring Boot trên Alibaba Cloud với ECS, ACK, SAE, Function Compute, API Gateway, OSS, RDS, Cloud Message Queue, VPC, RAM, CloudMonitor và Simple Log Service. Bài học tập trung vào **Alibaba Cloud EventBridge**, tư duy **event-driven architecture** và phương pháp thiết kế **event bus** có thể phát triển, quan sát, bảo mật và kiểm soát chi phí.
+> **Chapter:** API and Workflow Orchestration  
+> **Module:** `CLOUD_PROVIDERS_ALIBABA`  
+> **Context:** Building, connecting, and operating Java/Spring Boot applications on Alibaba Cloud with ECS, ACK, SAE, Function Compute, API Gateway, OSS, RDS, Cloud Message Queue, VPC, RAM, CloudMonitor, and Simple Log Service. This lesson focuses on **Alibaba Cloud EventBridge**, **event-driven architecture** thinking, and methods for designing an **event bus** that is evolvable, observable, secure, and cost-controlled.
 
-## 1. Bài toán: một sự kiện đơn hàng, nhiều hệ thống cần biết
+## 1. The problem: one order event, multiple systems that need to know
 
-Một trang thương mại điện tử có Spring Boot `order-service` ghi đơn hàng vào RDS. Khi đơn được thanh toán, ba hệ thống khác nhau cần phản ứng:
+An e-commerce site runs Spring Boot `order-service` writing orders to RDS. Once an order is paid, three distinct systems need to react:
 
-- `notification-service` gửi thông báo cho khách hàng.
-- `analytics-service` cập nhật số liệu bán hàng vào pipeline dữ liệu.
-- `loyalty-service` cộng điểm theo quy tắc nghiệp vụ.
-- Ngoài ra, đội vận hành muốn thông báo riêng khi giao dịch có dấu hiệu rủi ro.
+- `notification-service` sends a customer notification.
+- `analytics-service` updates sales metrics in the data pipeline.
+- `loyalty-service` awards points per business rules.
+- Additionally, the operations team wants a separate alert when a transaction exhibits risk signals.
 
-Nếu `order-service` gọi đồng bộ từng API downstream:
+If `order-service` calls each downstream API synchronously:
 
 ```text
 Order API
@@ -23,9 +23,9 @@ Order API
   -> Fraud API
 ```
 
-thì một downstream chậm hoặc lỗi có thể làm kéo dài request tạo đơn. Mỗi dịch vụ mới lại yêu cầu chỉnh code của `order-service`; các đội bị ràng buộc vào endpoint, giao thức và lịch triển khai của nhau.
+then a slow or failing downstream service slows down order creation. Every new subscriber requires editing `order-service` code; teams become tightly coupled to each other's endpoints, protocols, and deployment schedules.
 
-**Event bus** giúp dịch vụ nguồn phát một **integration event** biểu thị điều đã xảy ra, ví dụ `com.shop.order.paid.v1`. Những quy tắc định tuyến độc lập có thể chọn event phù hợp và chuyển đến các target. Dịch vụ nguồn không phải biết mọi subscriber là ai.
+An **event bus** allows the source service to emit an **integration event** stating what occurred, e.g., `com.shop.order.paid.v1`. Independent routing rules select matching events and deliver them to targets. The source service does not need to know who every subscriber is.
 
 ```mermaid
 flowchart LR
@@ -39,74 +39,74 @@ flowchart LR
     R2 --> Risk["Risk workflow\nsupported target"]
 ```
 
-Sơ đồ là **kiến trúc tham chiếu**: những target thực tế, cách cấu hình và khả năng fan-out phải được đối chiếu với **EventBridge edition, Region, event bus type, source, target và connector** đang sử dụng. Các mũi tên không có nghĩa mọi target được hỗ trợ trực tiếp trong mọi Region.
+This diagram is a **reference architecture**: actual targets, configurations, and fan-out capabilities must be verified against the active **EventBridge edition, Region, event bus type, source, target, and connector**. Arrows do not imply every target is directly supported in every Region.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **event bus**, event source, event rule, event pattern, target, publisher, consumer, event stream và message queue.
-2. Thiết kế event contract theo **CloudEvents** hoặc envelope tương thích, sử dụng `id`, `source`, `type`, `time`, `subject`, `data` và schema version.
-3. Chọn **custom event bus** hay **default/system event bus** khi phiên bản sản phẩm hỗ trợ.
-4. Thiết kế **routing, filtering, fan-out, content transformation** và isolation theo tenant/bounded context.
-5. Kết hợp EventBridge với **Spring Boot, RDS transactional outbox, Function Compute, RocketMQ/SMQ, Serverless Workflow hoặc API Gateway** khi khả năng tích hợp phù hợp.
-6. Phân biệt **delivery acknowledgement** với **business processing success**, thiết kế retry, DLQ, replay, idempotency và thứ tự xử lý.
-7. Bảo vệ event buses bằng RAM/roles, least privilege, private connectivity, xác thực target và bảo mật dữ liệu.
-8. Định nghĩa SLO end-to-end, giám sát EventBridge source/rule/target và xây runbook sự cố.
-9. Dự toán chi phí sự kiện, số lần match, số target deliveries, retries, downstream compute và logs.
-10. Hoàn thành lab triển khai một event bus thử nghiệm, lọc sự kiện và xử lý failure an toàn.
+1. Distinguish **event bus**, event source, event rule, event pattern, target, publisher, consumer, event stream, and message queue.
+2. Design event contracts using **CloudEvents** or a compatible envelope with `id`, `source`, `type`, `time`, `subject`, `data`, and schema version.
+3. Choose between a **custom event bus** and a **default/system event bus** where supported by the product version.
+4. Design **routing, filtering, fan-out, content transformation**, and isolation by tenant/bounded context.
+5. Combine EventBridge with **Spring Boot, RDS transactional outbox, Function Compute, RocketMQ/SMQ, Serverless Workflow, or API Gateway** where integrations fit.
+6. Distinguish **delivery acknowledgement** from **business processing success**, designing retries, DLQs, replay, idempotency, and ordering.
+7. Secure event buses with RAM/roles, least privilege, private connectivity, target authentication, and data protection.
+8. Define end-to-end SLOs, monitor EventBridge sources/rules/targets, and build incident runbooks.
+9. Estimate costs for events, rule matches, target deliveries, retries, downstream compute, and logs.
+10. Complete labs deploying a test event bus, filtering events, and handling failures safely.
 
-**Ràng buộc sản phẩm:** Alibaba Cloud EventBridge có thể thay đổi tính năng theo **dịch vụ, phiên bản/edition, Region, thời điểm, loại event bus, source, target và quyền RAM**. Ví dụ pattern và payload trong bài là **mô hình minh họa hoặc pseudo-configuration** trừ khi được ghi rõ. Không giả định tên trường của giao diện EventBridge Console/API là cố định; trước khi triển khai, xác minh trên tài liệu chính thức và console/SDK của Region đang dùng.
+**Product constraint:** Alibaba Cloud EventBridge capabilities vary by **service, version/edition, Region, time, event bus type, source, target, and RAM permissions**. Example patterns and payloads here are **illustrative models or pseudo-configurations** unless stated otherwise. Do not assume EventBridge Console/API field names are static; before deploying, verify against official documentation and the Console/SDK for your target Region.
 
-## 2. Event-driven architecture giải quyết vấn đề gì?
+## 2. What problem does event-driven architecture solve?
 
-Thay vì điều phối đồng bộ mọi side effect trong một request HTTP, dịch vụ nguồn **công bố một sự kiện đã commit**. Consumer phù hợp xử lý theo cách của mình.
+Instead of synchronously orchestrating every side effect within one HTTP request, the source service **publishes a committed event**. Appropriate consumers react in their own way.
 
-| Khía cạnh | Đồng bộ gọi API nhiều nơi | Dùng event bus |
+| Aspect | Synchronous multi-API calls | Using an event bus |
 | --- | --- | --- |
-| Coupling | Producer biết endpoint và contract của mỗi consumer | Producer biết event contract, rules chọn targets |
-| Khả năng mở rộng subscribers | Thường phải sửa producer/gateway | Có thể thêm rule/target nếu governance cho phép |
-| Failure handling | Timeout trực tiếp ảnh hưởng caller | Downstream retry bất đồng bộ, vẫn cần runbook |
-| Trạng thái người dùng | Có thể trả kết quả ngay cho tác vụ đồng bộ | Thường eventual consistency, cần hiển thị progress |
-| Điều phối nghiệp vụ | Dễ theo dõi ở luồng ngắn | Phải thiết kế saga/workflow cho nhiều bước |
-| Debugging | Một HTTP trace thẳng | Cần correlation ID và event traces |
-| Độ bền event | Phụ thuộc caller và API đích | Phụ thuộc broker/bus semantics, retention và publisher |
-| Chi phí | Connections và service calls | Event ingestion, routing, deliveries, retries và targets |
+| Coupling | Producer knows every consumer's endpoint and contract | Producer knows event contract; rules select targets |
+| Subscriber extensibility | Often requires modifying producer/gateway | Can add rules/targets if governance permits |
+| Failure handling | Timeouts directly impact the caller | Asynchronous downstream retries; still needs runbooks |
+| User status | Can return immediate result for synchronous tasks | Typically eventual consistency; needs progress UI |
+| Business orchestration | Easy to follow in short flows | Must design sagas/workflows for multi-step flows |
+| Debugging | Single linear HTTP trace | Requires correlation IDs and event traces |
+| Event durability | Depends on caller and target APIs | Depends on broker/bus semantics, retention, and publisher |
+| Cost | Connections and service calls | Event ingestion, routing, deliveries, retries, and targets |
 
-**Không hiểu sai:** Event bus **không tự động** làm toàn bộ quy trình có tính giao dịch, có thứ tự, không trùng, không mất hoặc luôn rẻ hơn HTTP. Nó giúp **tách sự kiện và định tuyến**; đội ứng dụng vẫn phải giải quyết consistency, idempotency, authentication và observability.
+**Avoid misunderstandings:** An event bus **does not automatically** make a process transactional, ordered, duplicate-free, lossless, or always cheaper than HTTP. It provides **decoupling and routing**; application teams still own consistency, idempotency, authentication, and observability.
 
-## 3. Phân biệt event, command, request và notification
+## 3. Distinguishing event, command, request, and notification
 
-- **Domain event:** điều gì đã xảy ra trong một bounded context, ví dụ `OrderPaid`.
-- **Integration event:** thông tin có contract ổn định để hệ thống khác tiêu thụ, ví dụ `com.shop.order.paid.v1`.
-- **Command:** yêu cầu một dịch vụ làm việc cụ thể, ví dụ `ReserveInventory`; có một hệ thống chịu trách nhiệm xử lý.
-- **Request/response:** bên gọi thường chờ kết quả, ví dụ tra tồn kho hiện tại.
-- **Notification:** lời thông báo không nhất thiết buộc consumer phải thay đổi nghiệp vụ, ví dụ “tài liệu đã tải lên”.
+- **Domain event:** something that happened inside a bounded context, e.g., `OrderPaid`.
+- **Integration event:** information with a stable contract for other systems to consume, e.g., `com.shop.order.paid.v1`.
+- **Command:** an instruction asking a service to perform specific work, e.g., `ReserveInventory`; a single system owns execution.
+- **Request/response:** caller typically awaits a result, e.g., querying current stock.
+- **Notification:** an informational alert that does not strictly require consumers to change business state, e.g., "document uploaded."
 
-### 3.1. Tên event nên thể hiện sự thật đã commit
+### 3.1. Event names should state committed facts
 
 ```text
-Tốt:  OrderCreated
+Good: OrderCreated
       OrderPaid
       InventoryReservationRejected
       InvoiceGenerated
 
-Không rõ nghĩa:
+Ambiguous:
       ProcessOrder
       HandlePayment
       UpdateSomething
       SyncData
 ```
 
-`OrderPaid` có ý nghĩa **đã xác nhận thanh toán** theo nguồn nghiệp vụ bền vững; không phát event này chỉ vì client vừa nhấn nút thanh toán hoặc provider chưa trả kết quả chắc chắn.
+`OrderPaid` means **payment has been confirmed** in the durable business source of truth; never emit it just because a user clicked the Pay button or before the provider returns a definitive result.
 
-### 3.2. Event bus không phải saga coordinator
+### 3.2. An event bus is not a saga coordinator
 
-Khi có workflow nhiều bước như reserve inventory → collect payment → ship order, event bus có thể vận chuyển events và kích hoạt targets. Nhưng **logic quyết định bước tiếp theo, timeout, compensation và trạng thái workflow** phải thuộc ứng dụng hoặc dịch vụ điều phối phù hợp như Serverless Workflow nếu tính năng được hỗ trợ. Không cố nhồi toàn bộ business state machine vào nhiều rules khó kiểm tra.
+For multi-step workflows like reserve inventory → collect payment → ship order, an event bus can carry events and trigger targets. However, **logic deciding next steps, timeouts, compensations, and workflow state** belongs in the application or an orchestrator such as Serverless Workflow where supported. Do not cram an entire business state machine into brittle interconnected rules.
 
-## 4. EventBridge là gì và trách nhiệm của từng thành phần
+## 4. What is EventBridge and what does each component own?
 
-Mô hình khái niệm:
+Conceptual model:
 
 ```text
 Event producer / source
@@ -121,51 +121,51 @@ Event bus
         +-- Event rule 3: match pattern C --> Target Z
 ```
 
-| Thành phần | Trách nhiệm | Không bảo đảm |
+| Component | Responsibility | Does NOT guarantee |
 | --- | --- | --- |
-| **Event source** | Sinh/phát sự kiện từ ứng dụng hoặc dịch vụ | Sự kiện đã commit với DB nếu publisher thiết kế sai |
-| **Event bus** | Tiếp nhận và tổ chức luồng event cho routing | Lưu giữ như event store vô hạn |
-| **Event rule** | Lọc event theo pattern và gắn target | Business logic của consumer là đúng |
-| **Event pattern** | Nêu điều kiện match thuộc tính sự kiện | Mọi expression đều được hỗ trợ |
-| **Event target** | Hệ thống đích nhận event theo connector và permission | Xử lý DB side effects exactly once |
-| **Transformation** | Đổi payload/fields trước khi gửi đích khi supported | Bảo toàn schema/PII tự động |
-| **Retry/DLQ** | Cơ chế xử lý delivery fail khi product hỗ trợ | Message không thể mất dù retention hết |
-| **Event schema** | Hợp đồng cấu trúc và ngữ nghĩa sự kiện | Tự xử lý mọi schema evolution |
+| **Event source** | Generates/emits events from apps or services | DB commit alignment if publisher is poorly designed |
+| **Event bus** | Accepts and organizes event streams for routing | Infinite retention like a permanent event store |
+| **Event rule** | Filters events by pattern and binds targets | Correctness of consumer business logic |
+| **Event pattern** | Specifies matching conditions on event attributes | Support for arbitrary expressions |
+| **Event target** | Destination receiving events via connector & permissions | Exactly-once DB side effects |
+| **Transformation** | Reshapes payloads/fields before delivery when supported | Automatic schema/PII safety |
+| **Retry/DLQ** | Handles delivery failures where product-supported | Zero loss once retention expires |
+| **Event schema** | Structural and semantic contract | Automatic handling of all schema evolution |
 
-Những tên cấu phần EventBridge có thể đi kèm **custom bus, default bus, system sources, custom sources, event stream** tùy cấu hình hiện hành.
+EventBridge components may involve **custom buses, default buses, system sources, custom sources, and event streams** depending on active configuration.
 
-## 5. Event bus và event stream là hai abstraction khác nhau
+## 5. Event bus and event stream are two different abstractions
 
-Alibaba Cloud EventBridge có thể thể hiện cả **event bus** và các mô hình **event stream** trong tài liệu sản phẩm.
+Alibaba Cloud EventBridge documents both **event bus** and **event stream** models:
 
-- **Event bus:** xử lý các event để match rules và phân phối tới targets theo abstraction routing.
-- **Event stream:** một luồng vận chuyển/synchronization từ source đến target theo connector và cơ chế processing tương ứng.
-- **Message queue/streaming broker:** cung cấp storage/delivery/consumer group/offset/partition semantics tùy RocketMQ/Kafka/SMQ product.
-- **Orchestrator:** điều phối trạng thái một quy trình nhiều bước, với timeout/retry/compensation mà bus rules không tự giải quyết.
+- **Event bus:** evaluates events against rules and distributes matches to targets via a routing abstraction.
+- **Event stream:** a point-to-point transport/synchronization pipeline from a source to a target via connectors and stream processors.
+- **Message queue/streaming broker:** provides storage/delivery/consumer group/offset/partition semantics per RocketMQ/Kafka/SMQ.
+- **Orchestrator:** manages multi-step workflow state with timeouts/retries/compensations that bus rules do not natively solve.
 
-| Câu hỏi thiết kế | Thành phần nên xem xét |
+| Design question | Component to consider |
 | --- | --- |
-| Một event cần kích hoạt nhiều chức năng theo điều kiện | EventBridge event bus + rules |
-| Cần worker xử lý nhiều jobs với consumer offset/backpressure | RocketMQ/Kafka/SMQ theo semantics phù hợp |
-| Cần đưa một stream sự kiện từ một nguồn đến một sink có connector | EventBridge event stream hoặc công cụ truyền dữ liệu |
-| Cần điều phối 7 bước có bù trừ và timeout nghiệp vụ | Workflow engine / saga coordinator |
-| Cần xử lý request đồng bộ có kết quả ngay | REST/gRPC/API Gateway + service |
-| Cần atomicity giữa RDS commit và event publish intent | Transactional outbox / transactional message theo thiết kế |
+| One event triggers multiple functions conditionally | EventBridge event bus + rules |
+| Workers processing jobs with consumer offsets/backpressure | RocketMQ/Kafka/SMQ per required semantics |
+| Streaming events 1:1 from source to sink with a connector | EventBridge event stream or data transfer tool |
+| Orchestrating 7 steps with compensation and business timeouts | Workflow engine / saga coordinator |
+| Synchronous request needing immediate result | REST/gRPC/API Gateway + service |
+| Atomicity between RDS commit and event publish intent | Transactional outbox / transactional messages per design |
 
-**Không coi EventBridge là thay thế mặc định cho RocketMQ** trong workload cần queue backlog được giữ lâu, ordering và consumer offset cụ thể. Trước khi chọn cần đọc semantics về **retention, retry, durability, throughput và quota** của đúng sản phẩm.
+**Do not treat EventBridge as a drop-in replacement for RocketMQ** on workloads requiring long-lived queue backlogs, strict ordering, and consumer offsets. Always check **retention, retry, durability, throughput, and quota** semantics for the exact product first.
 
-## 6. Default bus, custom bus và nguồn sự kiện
+## 6. Default bus, custom bus, and event sources
 
-Trong hệ sinh thái event bus, có thể phân loại:
+Within the event bus ecosystem, components fall into:
 
-- **Default bus / service event source:** nhận các sự kiện được nhà cung cấp cloud tích hợp theo catalog hỗ trợ.
-- **Custom bus:** do tổ chức tạo để nhận event từ ứng dụng hoặc integration được hỗ trợ.
-- **Custom source:** nguồn ứng dụng hay hệ thống bên ngoài gửi event, cần authorization.
-- **Event rules:** dùng pattern để chọn event và target.
+- **Default bus / service event source:** receives cloud-provider events from supported catalog integrations.
+- **Custom bus:** created by your organization to receive application or supported integration events.
+- **Custom source:** application or external event source requiring authorization.
+- **Event rules:** use patterns to select events and targets.
 
-### 6.1. Nên đặt custom bus thế nào?
+### 6.1. How to organize custom buses
 
-Một nền tảng có các bounded contexts:
+A platform with multiple bounded contexts:
 
 ```text
 Bus: commerce-business-prod
@@ -179,43 +179,43 @@ Bus: commerce-business-staging
   source: staging application identities
 ```
 
-Đây là **ví dụ naming architecture**, không đảm bảo product cho phép nguyên dạng tên hoặc namespace. Kiểm tra naming quotas, bus types, account/Region scope và IAM thực tế.
+This is a **naming architecture example**; verify product-allowed character rules, namespaces, naming quotas, bus types, account/Region scopes, and IAM policies.
 
-### 6.2. Tách production và staging
+### 6.2. Separate production and staging
 
-Không publish test event vào production bus chỉ vì filter có `environment=staging`. Phân tách môi trường bằng **resource boundaries, credentials, account/Region khi cần, IAM**; field `environment` chỉ hỗ trợ filtering chứ không phải security boundary.
+Never publish test events to a production bus relying on a filter like `environment=staging`. Separate environments via **resource boundaries, credentials, accounts/Regions when needed, and IAM**; an `environment` field aids filtering, not security isolation.
 
-### 6.3. Hệ quả của shared bus
+### 6.3. Consequences of a shared bus
 
-Dùng một bus chung nhiều team giúp giảm số tài nguyên, nhưng:
+Sharing one bus across many teams cuts resource count, but:
 
-- Dễ tạo rule vô tình match events của team khác.
-- Team A thay schema ảnh hưởng team B.
-- Quota và cost ownership khó phân bổ.
-- Sai RAM policy có thể lộ event payload.
-- Blast radius khi cấu hình sai nhiều targets.
+- Rules can accidentally match another team's events.
+- Team A changing a schema can break Team B.
+- Quotas and cost ownership become murky.
+- Misconfigured RAM policies can leak event payloads.
+- Misconfigured rules with many targets widen the blast radius.
 
-Cân nhắc bus theo domain, security classification, owner và môi trường; không nhất thiết một bus cho mỗi microservice hoặc một bus duy nhất cho toàn công ty.
+Scope buses by domain, security classification, owner, and environment—neither one bus per microservice nor one monolithic bus for the whole company.
 
-## 7. CloudEvents: event envelope tiêu chuẩn
+## 7. CloudEvents: standard event envelope
 
-EventBridge trong một số tích hợp dùng thông điệp theo định dạng **CloudEvents**. Để thiết kế contract nhất quán, tham khảo các thuộc tính chuẩn:
+EventBridge uses **CloudEvents** formatting in several integrations. For consistent contracts, reference the standard attributes:
 
-| Thuộc tính | Mục đích | Ví dụ |
+| Attribute | Purpose | Example |
 | --- | --- | --- |
-| `specversion` | Phiên bản đặc tả CloudEvents | `1.0` |
-| `id` | ID duy nhất trong phạm vi của source | UUID/ULID ổn định |
-| `source` | Định danh ngữ cảnh phát event | `/commerce/order-service` |
-| `type` | Loại event có version | `com.shop.order.paid.v1` |
-| `subject` | Đối tượng sự kiện, nếu dùng | `orders/9001001` |
-| `time` | Thời điểm event xảy ra theo nguồn | `2026-11-29T03:10:00Z` |
-| `datacontenttype` | Media type của dữ liệu | `application/json` |
-| `data` | Nội dung nghiệp vụ đã định schema | Object JSON |
-| Extension attributes | Metadata bổ sung theo hợp đồng | `tenantid`, `correlationid` |
+| `specversion` | CloudEvents spec version | `1.0` |
+| `id` | Unique ID within the source's scope | Stable UUID/ULID |
+| `source` | Identifies event-emitting context | `/commerce/order-service` |
+| `type` | Versioned event type | `com.shop.order.paid.v1` |
+| `subject` | Event subject, if used | `orders/9001001` |
+| `time` | When event occurred at the source | `2026-11-29T03:10:00Z` |
+| `datacontenttype` | Media type of `data` | `application/json` |
+| `data` | Schema-defined business payload | JSON object |
+| Extension attributes | Additional contract metadata | `tenantid`, `correlationid` |
 
-**Quan trọng:** CloudEvents yêu cầu `id`, `source`, `specversion`, `type` theo quy tắc đặc tả; các thuộc tính khác thường tùy chọn. JSON event gửi lên EventBridge có thể cần các trường bổ sung/format adapter riêng theo SDK/endpoint; không coi ví dụ raw CloudEvents là payload API `PutEvents` có thể gửi thẳng ở mọi version.
+**Important:** CloudEvents requires `id`, `source`, `specversion`, and `type` per spec; other attributes are typically optional. JSON sent to EventBridge may need extra fields or SDK/endpoint-specific adapters; never assume a raw CloudEvents sample works directly as a `PutEvents` API payload across all versions.
 
-### 7.1. Ví dụ envelope cho OrderPaid
+### 7.1. Sample OrderPaid envelope
 
 ```json
 {
@@ -240,19 +240,19 @@ EventBridge trong một số tích hợp dùng thông điệp theo định dạn
 }
 ```
 
-Đây là **mẫu contract CloudEvents JSON**; không đưa email, số thẻ, password hoặc địa chỉ khách hàng vào event nếu consumer không thực sự cần. Payload shape và naming convention là do đội ứng dụng định nghĩa.
+This is a **CloudEvents JSON contract example**; omit emails, card numbers, passwords, or customer addresses unless consumers truly require them. Payload shape and naming conventions are defined by the application team.
 
-### 7.2. `id` dùng cho dedup, không phải identity của request
+### 7.2. `id` is for dedup, not request identity
 
-- Event `id` phải ổn định qua retry cùng một nghiệp vụ.
-- Event mới cho một state transition mới có ID mới, ngay cả khi cùng `subject`.
-- HTTP idempotency key bảo vệ create order; nó không thay event ID.
-- `correlationid` dùng tracing, có thể đại diện một request/workflow.
-- `tenantid` là dữ liệu để routing/diagnostics, **không tự là bằng chứng quyền**.
+- Event `id` must remain stable across retries of the same business fact.
+- A new event for a subsequent state transition gets a new ID, even for the same `subject`.
+- HTTP idempotency keys protect order creation; they do not replace event IDs.
+- `correlationid` supports tracing across a request/workflow.
+- `tenantid` aids routing/diagnostics, **never acting as authorization proof**.
 
-## 8. Định nghĩa thời điểm và timezone
+## 8. Timestamps and timezone definitions
 
-Có thể có nhiều timestamps:
+Multiple timestamps may coexist:
 
 ```text
 business_occurred_at_utc: when payment was confirmed by authoritative system
@@ -262,11 +262,11 @@ target_delivered_at_utc: when target delivery acknowledged
 business_processed_at_utc: when consumer effect committed
 ```
 
-Một EventBridge target nhận event trễ không làm `time` tự chuyển thành thời điểm nhận. SLO phải phân biệt event-time latency và publish/delivery latency.
+Late delivery to an EventBridge target does not change `time` into arrival time. SLOs must separate event-time latency from publish/delivery latency.
 
-### 8.1. Dùng UTC trong event envelope
+### 8.1. Using UTC in event envelopes
 
-Ví dụ Java:
+Java example:
 
 ```java
 import java.time.Instant;
@@ -276,30 +276,30 @@ import java.time.ZonedDateTime;
 Instant occurredAt = Instant.parse("2026-11-29T03:10:00Z");
 ZonedDateTime vietnamTime =
         occurredAt.atZone(ZoneId.of("Asia/Ho_Chi_Minh"));
-// Sự kiện ghi UTC, UI mới hiển thị theo múi giờ người dùng.
+// Record events in UTC; convert to user timezone only for UI display.
 ```
 
-Không hardcode cộng 7 giờ cho mọi quốc gia. Dùng `Instant` cho thời điểm tuyệt đối, `ZoneId` khi quy đổi lịch nghiệp vụ và kiểm thử bằng timezone thực.
+Never hardcode `+7 hours` across regions. Use `Instant` for absolute instants, `ZoneId` for business calendar conversions, and test with real timezones.
 
-## 9. Event contract là giao diện công khai giữa các team
+## 9. Event contracts are public team interfaces
 
-Schema tốt cần có:
+A solid schema documents:
 
-1. **Owner và bounded context** phát event.
-2. **Business semantics:** điều kiện event được phát, trạng thái đã commit, các trường có nghĩa gì.
-3. **Schema version:** tương thích giữa producer/consumer.
-4. **Identity và keys:** event ID, aggregate ID, aggregate version.
-5. **Data classification:** PII, secrets, retention và data residency.
-6. **Ordering contract:** có cần thứ tự theo order hay không.
+1. **Owner and bounded context** emitting the event.
+2. **Business semantics:** emission preconditions, committed state, field meanings.
+3. **Schema version:** producer/consumer compatibility rules.
+4. **Identities and keys:** event ID, aggregate ID, aggregate version.
+5. **Data classification:** PII, secrets, retention, and data residency.
+6. **Ordering contract:** whether per-order ordering is required.
 7. **Delivery/replay assumptions:** duplicates, timeouts, late events, retention.
-8. **Consumer expectations:** có thể bỏ qua unknown fields? Trường nào required?
-9. **Test vectors:** JSON mẫu, missing/null, large payload, enum mở rộng.
-10. **Deprecation policy:** thông báo các đội trước khi xóa field/type.
+8. **Consumer expectations:** ignore unknown fields? Which fields are required?
+9. **Test vectors:** sample JSON, missing/null cases, large payloads, expanded enums.
+10. **Deprecation policy:** notice window before removing fields/types.
 
-### 9.1. Metadata schema dạng YAML nội bộ
+### 9.1. Internal YAML schema metadata
 
 ```yaml
-# DATA CONTRACT MINH HỌA, KHÔNG PHẢI CONFIG EVENTBRIDGE API.
+# ILLUSTRATIVE DATA CONTRACT, NOT AN EVENTBRIDGE API CONFIG.
 event_type: com.shop.order.paid.v1
 owner: commerce-platform
 source: /commerce/order-service
@@ -326,11 +326,11 @@ consumers:
   - analytics
 ```
 
-Không đặt contract YAML này vào EventBridge Console như thể đó là rule import hợp lệ. Nó là artifact review trong repo/tài liệu API của đội ứng dụng.
+Do not paste this YAML into the EventBridge Console as an importable rule. It is a repository/API documentation review artifact.
 
-## 10. Quy hoạch event types và schema evolution
+## 10. Planning event types and schema evolution
 
-Một sơ đồ đặt tên nhất quán:
+Consistent naming scheme:
 
 ```text
 com.shop.order.created.v1
@@ -340,18 +340,18 @@ com.shop.invoice.generated.v1
 com.shop.inventory.reservation-rejected.v1
 ```
 
-Version trong tên loại event giúp phân biệt thay đổi phá vỡ contract. Tuy vậy, có thể quản lý version qua schema registry/version field; quan trọng là **chính sách nhất quán**, không phải bắt buộc luôn nhúng `v1` vào `type`.
+Embedding versions in event types separates breaking contracts cleanly. Alternatively, manage versions via a schema registry/version field; **policy consistency** matters more than mandating `v1` in `type`.
 
-### 10.1. Thay đổi tương thích
+### 10.1. Compatible changes
 
-- Thêm trường optional với default/fallback được review.
-- Không đổi ý nghĩa của một trường đã có.
-- Không chuyển số tiền từ minor units sang major units mà giữ tên/contract cũ.
-- Không ép consumer cũ phải hiểu enum mới khi chưa có xử lý unknown.
-- Giữ các event historical version có thể replay.
-- Đổi field `orderId` sang `id` có thể phá rule filters/transformations ngay cả khi ứng dụng producer vẫn build.
+- Add optional fields with reviewed defaults/fallbacks.
+- Never alter the meaning of an existing field.
+- Never switch money from minor units to major units under the same name/contract.
+- Never force old consumers to handle new enum values without unknown-value handling.
+- Keep historical event versions replayable.
+- Renaming `orderId` to `id` can break rule filters/transformations even while the producer still builds.
 
-### 10.2. Expand–contract cho event payload
+### 10.2. Expand–contract for event payloads
 
 ```text
 Phase A: Producer emits v1
@@ -361,22 +361,22 @@ Phase D: Metrics confirm v1 no longer required
 Phase E: Retire v1 after replay/retention horizon
 ```
 
-Không xóa type `v1` trước khi rà DLQ, archived events và hệ thống tiêu thụ còn chậm.
+Never delete `v1` types before checking DLQs, archived events, and lagging consumers.
 
-## 11. Rule và event pattern: cách suy nghĩ trước khi cấu hình
+## 11. Rules and event patterns: thinking before configuring
 
-Một rule nhận event matching pattern và chuyển đến một hoặc nhiều target **theo chức năng product thực tế**.
+A rule captures events matching a pattern and routes them to one or more targets **per actual product capabilities**.
 
-Ví dụ điều kiện:
+Condition example:
 
-> Chỉ nhận event có `type=com.shop.order.paid.v1`, `source=/commerce/order-service`, `data.currency=VND` và tổng tiền vượt ngưỡng được phê duyệt.
+> Accept only events with `type=com.shop.order.paid.v1`, `source=/commerce/order-service`, `data.currency=VND`, and total above an approved threshold.
 
-Nên chia hai lớp:
+Split into two layers:
 
-- **Transport/routing filtering:** type, source, tenant class, event category, một số field được hỗ trợ.
-- **Business validation:** trạng thái thanh toán thật, currency/amount hợp lệ, customer eligibility, quyền, chống trùng, fraud policy — do service owner quản lý.
+- **Transport/routing filtering:** type, source, tenant class, event category, supported fields.
+- **Business validation:** real payment status, valid currency/amount, customer eligibility, permissions, deduplication, fraud policy—owned by the service owner.
 
-### 11.1. Mẫu pattern pseudo-configuration
+### 11.1. Pseudo-configuration pattern sample
 
 ```json
 {
@@ -389,29 +389,29 @@ Nên chia hai lớp:
 }
 ```
 
-Dùng pattern trên **chỉ để thảo luận ý nghĩa**. Alibaba Cloud EventBridge có **event pattern syntax và operators** riêng cho các tình huống như exact match, prefix, suffix, numeric comparisons hoặc các trường có khả năng lọc khác; cần kiểm tra tài liệu product version trước khi tạo rule. Trường `_note` không phải field cấu hình rule thực.
+Use this pattern **strictly to discuss intent**. Alibaba Cloud EventBridge defines its own **event pattern syntax and operators** for exact match, prefix, suffix, numeric comparisons, or filterable fields; verify against product-version docs before creating rules. `_note` is not a real rule field.
 
-### 11.2. Filter pattern không phải kiểm tra quyền
+### 11.2. Filter patterns are not permission checks
 
-Nếu pattern có `tenantid=tenant-a`, publisher độc hại vẫn có thể gửi field đó nếu có quyền publish, trừ khi còn kiểm soát producer identity/source trust. IAM/bus ACL và consumer business authorization là bắt buộc. Không dùng field `tenantid` chưa xác thực để cấp quyền đọc dữ liệu tenant.
+If a pattern matches `tenantid=tenant-a`, a malicious publisher with publish rights can forge that field unless producer identity and source trust are enforced. IAM/bus ACLs and consumer business authorization are mandatory. Never trust an unverified `tenantid` field to grant tenant data access.
 
-## 12. Rule matching: nguy cơ match quá rộng hoặc quá hẹp
+## 12. Rule matching: risks of overly broad or overly narrow matches
 
-| Lỗi | Hậu quả | Cách phòng |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Chỉ filter `type=OrderPaid`, thiếu source | Event cùng tên từ nguồn khác có thể được đưa đến target | Type namespace + source allowlist |
-| Filter field sai path | Không match event nào | Test bằng event mẫu thực |
-| Filter numeric như string | Chọn sai ngưỡng | Xác minh semantics operator và type |
-| Filter thiếu null/missing policy | Bỏ sót event version cũ | Schema evolution tests |
-| Rule match mọi event | Target bị flood, tăng bill | Explicit patterns + quotas |
-| Nhiều rules trùng | Nhiều target deliveries | Inventory rules và cost ownership |
-| Rule cập nhật không qua review | Định tuyến sai production | Git-based change control/audit |
-| Event type đổi nhưng rule cũ | Message không đi tới consumer | Contract test và dual rule migration |
-| Rule filter amount trực tiếp từ untrusted source | Fraud/permission bypass | Consumer xác minh authoritative state |
+| Filtering only `type=OrderPaid` without source | Same-named events from another source hit target | Type namespaces + source allowlists |
+| Wrong nested field path | Zero events match | Test with real sample events |
+| Filtering numbers as strings | Threshold mismatches | Verify operator and data type semantics |
+| Missing null/missing field policy | Old-version events silently dropped | Schema evolution tests |
+| Rule matching every event | Target flooded, bill spikes | Explicit patterns + quotas |
+| Overlapping rules | Duplicate target deliveries | Rule inventory and cost ownership |
+| Unreviewed rule edits | Production misrouting | Git-based change control/audit |
+| Event type renamed with stale rule | Messages stop reaching consumers | Contract tests and dual-rule migration |
+| Filtering amount directly from untrusted source | Fraud/permission bypass | Consumer verifies authoritative state |
 
-### 12.1. Rule match nên được kiểm thử như code
+### 12.1. Test rule matching like code
 
-Lập bộ test:
+Build a test suite:
 
 ```text
 Event 1: OrderPaid VND -> notifications=true, loyalty=true
@@ -422,11 +422,11 @@ Event 5: Old schema version -> route according to compatibility policy
 Event 6: Untrusted source spoofed tenant -> denied by access/auth layer
 ```
 
-Lưu expected matching decisions ở repo và test staging **trước** khi đổi rule production. Nếu API/EventBridge Console hỗ trợ test pattern, dùng công cụ thật; nếu không, test bằng publisher/target test có giới hạn.
+Store expected match decisions in the repo and test in staging **before** changing production rules. If the Console/API supports pattern testing, use the official tool; otherwise test with scoped test publishers/targets.
 
-## 13. Fan-out: một sự kiện, nhiều target
+## 13. Fan-out: one event, multiple targets
 
-Một event `OrderPaid` có thể kích hoạt:
+A single `OrderPaid` event can trigger:
 
 ```mermaid
 flowchart TD
@@ -438,11 +438,11 @@ flowchart TD
     R2 --> Fraud["Risk workflow\nhuman approval when needed"]
 ```
 
-**Fan-out không đồng nghĩa một transaction chung.** Notification target thành công nhưng analytics target thất bại là trạng thái hợp lệ trong một thời gian; cần quan sát và retry độc lập theo cơ chế target.
+**Fan-out does not create a shared transaction.** Notification succeeding while analytics fails is a valid transient state; monitor and retry each target independently.
 
-### 13.1. Có cần một rule cho mỗi target?
+### 13.1. One rule per target or multiple targets per rule?
 
-Tùy EventBridge API khả năng mỗi rule gắn nhiều target và giới hạn. Dù product cho phép nhiều targets/rule, việc tách rule theo **owner, business policy, failure isolation và change cadence** có thể dễ review. Đặt tên rõ:
+Subject to EventBridge API limits on targets per rule. Even when multiple targets/rule are allowed, splitting rules by **owner, business policy, failure isolation, and change cadence** eases review. Name clearly:
 
 ```text
 order-paid-notification
@@ -451,49 +451,49 @@ order-paid-finance-analytics
 order-paid-fraud-screening
 ```
 
-Không tự tạo hàng nghìn rules cho mỗi tenant nếu có thể routing theo logic được kiểm soát và hạn mức cho phép.
+Do not create thousands of rules per tenant when controlled routing logic and quotas work within limits.
 
-### 13.2. Consumer mới không nên yêu cầu sửa producer
+### 13.2. New consumers should not require producer edits
 
-Nếu event contract ổn định, onboarding `loyalty-service` thường chỉ cần:
+With a stable event contract, onboarding `loyalty-service` typically requires only:
 
-1. Phê duyệt quyền/nguồn event và purpose.
-2. Tạo rule và target có giới hạn.
-3. Kiểm tra event schema compatibility.
-4. Test delivery/retry/idempotency.
-5. Thiết lập alert, dashboard và owner.
-6. Đặt ngân sách/quota phù hợp.
-7. Cập nhật inventory/lineage.
+1. Approving event access/source and business purpose.
+2. Creating a scoped rule and target.
+3. Checking event schema compatibility.
+4. Testing delivery/retry/idempotency.
+5. Configuring alerts, dashboards, and ownership.
+6. Setting appropriate budgets/quotas.
+7. Updating inventory/lineage.
 
-Nhưng nếu event không chứa dữ liệu mà loyalty cần, phải review event contract hoặc API enrichment; **không được phát thêm PII toàn hệ thống** chỉ vì một subscriber mới.
+If the event lacks data loyalty needs, review the event contract or call an enrichment API; **never start broadcasting extra PII system-wide** just for one new subscriber.
 
-## 14. Target integration: thiết kế đường đến đích
+## 14. Target integration: designing the path to the destination
 
-Targets có thể là dịch vụ serverless, messaging, HTTP/API hoặc các dịch vụ khác **khi phiên bản EventBridge hỗ trợ**. Mỗi target phải có contract riêng:
+Targets may be serverless, messaging, HTTP/API, or other services **where supported by your EventBridge version**. Each target requires its own contract:
 
-| Target type | Dùng cho | Cần thiết kế |
+| Target type | Used for | Must design |
 | --- | --- | --- |
-| Function Compute | Xử lý event ngắn, chuyển đổi, gọi dịch vụ | Concurrency, timeout, retry, IAM, idempotency |
-| RocketMQ/SMQ/Kafka (supported integration) | Worker queues và buffering | Retention, groups, ordering, lag, DLQ |
-| Serverless Workflow / orchestration | Quy trình nhiều bước, approvals, timeouts | State, compensations, SLO |
-| HTTP/API endpoint | Gửi event tới service bên ngoài | Auth/signature, timeout, retry, rate limit |
-| Logging/analytics sink | Audit, telemetry, processing | PII, schema, retention, data volume |
-| Custom adapter | Tích hợp hệ thống đặc thù | Ops ownership, error handling, isolation |
+| Function Compute | Short event processing, transforms, downstream calls | Concurrency, timeouts, retries, IAM, idempotency |
+| RocketMQ/SMQ/Kafka (supported integration) | Worker queues and buffering | Retention, groups, ordering, lag, DLQs |
+| Serverless Workflow / orchestration | Multi-step flows, approvals, timeouts | State, compensations, SLOs |
+| HTTP/API endpoint | Delivering events to external services | Auth/signatures, timeouts, retries, rate limits |
+| Logging/analytics sink | Auditing, telemetry, processing | PII, schemas, retention, data volume |
+| Custom adapter | Specialized system integration | Ops ownership, error handling, isolation |
 
-Không đảm bảo mọi hàng trong bảng là **direct target** được EventBridge hỗ trợ tại tất cả Region; có thể cần **Function Compute adapter hoặc queue trung gian**.
+Never assume every row in the table is a directly supported **direct target** in all Regions; you may need a **Function Compute adapter or intermediate queue**.
 
-### 14.1. Đặt một target adapter khi phù hợp
+### 14.1. Inserting a target adapter when appropriate
 
-Ví dụ analytics cần đưa dữ liệu vào OSS theo schema riêng, nhưng EventBridge không có direct connector mong muốn. Có thể định tuyến tới Function Compute để validate/transform và ghi OSS/queue được phép. Tuy nhiên:
+Suppose analytics needs data written to OSS in a custom format, and EventBridge lacks that direct connector. Route to Function Compute to validate/transform and write to permitted OSS/queues. However:
 
-- Adapter trở thành service cần HA/retry/observability.
-- Phải hạn chế payload size/timeout và cost.
-- Dùng IAM/role tối thiểu để ghi bucket/prefix.
-- Không để object storage PUT thất bại mà vẫn ACK message như hoàn tất nghiệp vụ.
+- The adapter becomes a service needing HA/retries/observability.
+- Bound payload size, timeouts, and cost.
+- Grant minimal IAM/roles for the target bucket/prefix.
+- Never let a failed OSS PUT still ACK the message as business-complete.
 
-## 15. Content transformation: chọn đúng mức thay đổi
+## 15. Content transformation: choosing the right level of change
 
-Một rule có thể chuyển event thành dạng target mong muốn khi có chức năng transformation:
+A rule can reshape an event into the format a target expects where transformation is supported:
 
 ```text
 CloudEvents:
@@ -507,40 +507,40 @@ Target payload (pseudo):
   template = ORDER_PAID
 ```
 
-**Lợi ích:** consumer có thể nhận payload ít field và không phải hiểu toàn bộ event envelope.
+**Benefit:** consumers receive fewer fields and need not parse the entire event envelope.
 
-**Rủi ro:**
+**Risks:**
 
-- Rule transformation có thể phá contract nếu đổi mapping không qua versioning.
-- Field thiếu/null hoặc number/string mismatch làm target lỗi.
-- Lộ field nhạy cảm qua logs khi transform sai.
-- Business logic phức tạp không nên nằm trong mapping không có tests.
-- Mapping theo schema v1 có thể hỏng khi producer chuyển v2.
-- Không nên đưa password/API key vào target template.
+- Rule transformations can break contracts if edited without versioning.
+- Missing/null fields or number/string mismatches break targets.
+- Misconfigured transforms can expose sensitive fields in logs.
+- Complex business logic should not live in untested mapping expressions.
+- Mappings written for v1 can break when producers shift to v2.
+- Never inject passwords or API keys into target templates.
 
-### 15.1. Chọn EventBridge transformation hay Function Compute?
+### 15.1. EventBridge transformation vs Function Compute
 
-- Đổi tên/trích field đơn giản, bảo toàn contract: cân nhắc built-in transformation **nếu supported**.
-- Cần network calls, business verification, cryptographic validation, lookup từ RDS, enrichment có side effects: dùng service/Function Compute có code, tests, auth và SLO rõ.
-- Một transformation nhiều nhánh nghiệp vụ tốt hơn đưa thành code có version/audit thay vì tạo hàng loạt rules khó giải thích.
+- Simple field renaming/extraction preserving contracts: consider built-in transformation **if supported**.
+- Network calls, business verification, cryptographic validation, RDS lookups, or side-effectful enrichment: use a service/Function Compute with tested code, auth, and clear SLOs.
+- Multi-branch business transformations belong in versioned, audited code rather than sprawling hard-to-explain rules.
 
-## 16. Spring Boot producer: ranh giới transaction và event publication
+## 16. Spring Boot producer: transaction boundaries and event publication
 
-Ví dụ sai:
+Wrong example:
 
 ```java
 @Transactional
 public void payOrder(...) {
     orderRepository.markPaid(...);
-    eventBridgePublisher.publish(...);  // Không thuộc cùng JDBC transaction.
+    eventBridgePublisher.publish(...);  // NOT part of the same JDBC transaction.
 }
 ```
 
-`@Transactional` của Spring **không làm remote EventBridge API trở thành một phần của RDS transaction**. Nếu publish thành công nhưng DB rollback, downstream nhận event “ma”. Nếu DB commit nhưng publish timeout/crash, event có thể thiếu.
+Spring's `@Transactional` **does not enroll remote EventBridge API calls in the RDS transaction**. If publish succeeds and the DB rolls back, downstreams receive a "ghost" event. If the DB commits and publish times out or crashes, the event is lost.
 
-**Giải pháp trọng tâm:** **Transactional outbox** ghi trạng thái nghiệp vụ và event envelope trong cùng transaction RDS, relay publish tới EventBridge sau commit.
+**Core solution:** **Transactional outbox** records business state and the event envelope in the same RDS transaction, and a relay publishes to EventBridge after commit.
 
-## 17. Transactional outbox với EventBridge
+## 17. Transactional outbox with EventBridge
 
 ```mermaid
 sequenceDiagram
@@ -562,12 +562,12 @@ sequenceDiagram
     Target->>Target: Idempotent processing
 ```
 
-**Điểm nguyên tử:** `UPDATE orders` và `INSERT outbox` nằm trong **một DB transaction**. EventBridge publish nằm ngoài transaction này và có thể lặp, trễ, thất bại; relay phải retry và consumer phải idempotent.
+**Atomicity point:** `UPDATE orders` and `INSERT outbox` occur inside **one DB transaction**. EventBridge publishing happens outside that transaction and may duplicate, lag, or fail; the relay must retry and consumers must be idempotent.
 
-### 17.1. Sample schema MySQL
+### 17.1. Sample MySQL schema
 
 ```sql
--- Ví dụ lab MySQL tương thích RDS engine/version thích hợp.
+-- Lab MySQL example compatible with appropriate RDS engine/version.
 CREATE TABLE event_outbox (
     event_id CHAR(36) NOT NULL PRIMARY KEY,
     aggregate_type VARCHAR(80) NOT NULL,
@@ -589,21 +589,21 @@ CREATE TABLE event_outbox (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 ```
 
-Không mặc định bảng trên áp dụng nguyên xi cho PostgreSQL: `JSON`/`DATETIME`/index/timezone syntax khác nhau. Phân loại payload PII, dùng encryption/retention và không giữ tất cả outbox rows trên RDS vô thời hạn.
+Do not assume this table works unmodified on PostgreSQL: `JSON`/`DATETIME`/index/timezone syntax differs. Classify payload PII, enforce encryption/retention, and avoid keeping outbox rows in RDS indefinitely.
 
-### 17.2. Bất biến của outbox
+### 17.2. Outbox invariants
 
-1. Business row và outbox event cùng DataSource/transaction manager.
-2. Event ID tạo một lần, không thay sau retry.
-3. Cập nhật outbox state **chỉ sau khi hiểu rõ publish result**.
-4. API có thể commit trong lúc EventBridge unavailable, nhưng phải giám sát disk/backlog.
-5. Không xóa `NEW/RETRY/CLAIMED` khi thiếu không gian; cần backpressure.
-6. Event schema và business state phải tương thích tại thời điểm commit.
-7. Nếu user yêu cầu write synchronous completion across downstream, outbox là eventual consistency, không đáp ứng ngay yêu cầu đó.
+1. Business rows and outbox events share the same DataSource/transaction manager.
+2. Event IDs are generated once and never changed on retry.
+3. Update outbox state **only after clearly understanding the publish outcome**.
+4. The API can keep committing while EventBridge is down, provided disk/backlog are monitored.
+5. Never delete `NEW/RETRY/CLAIMED` rows when space runs low; apply backpressure instead.
+6. Event schema and business state must align at commit time.
+7. If a user requires synchronous completion across downstreams, outbox provides eventual consistency and cannot immediately satisfy that requirement.
 
-## 18. Ví dụ Java/Spring Boot ghi outbox
+## 18. Java/Spring Boot example writing to outbox
 
-Dưới đây là **cốt lõi có thể kiểm tra transaction**, nhưng `OrderEventEncoder` là interface do dự án tự triển khai, chưa phải một project build hoàn chỉnh.
+Below is the **transactionally testable core**, though `OrderEventEncoder` is a project-implemented interface rather than a complete buildable project.
 
 ```java
 import java.math.BigDecimal;
@@ -628,7 +628,7 @@ public class PayOrderService {
     @Transactional
     public String markPaid(
             long orderId, String trustedTenantId, BigDecimal paidAmount) {
-        // Business state transition phải có guards/idempotency riêng.
+        // Business state transitions require dedicated guards/idempotency.
         int changed = jdbc.update("""
             UPDATE orders
                SET status = 'PAID',
@@ -647,9 +647,9 @@ public class PayOrderService {
         String eventJson = encoder.orderPaid(
                 eventId, orderId, trustedTenantId, paidAmount);
 
-        // Ví dụ simplification: aggregate_version phải lấy chính xác từ
-        // transaction vừa commit; ở production nên query/version-return
-        // theo SQL engine, không gán số 1 cho mọi lần thanh toán.
+        // Simplification example: aggregate_version must be read accurately from
+        // the committed transaction; in production query or return version
+        // per SQL engine rather than hardcoding 1 for every payment.
         Long version = jdbc.queryForObject("""
             SELECT aggregate_version FROM orders
              WHERE id = :id AND tenant_id = :tenant
@@ -676,27 +676,27 @@ public class PayOrderService {
 }
 ```
 
-**Giả định:** `orders` có cột `aggregate_version`, `tenant_id`, `status`, `updated_at_utc` và transaction manager đúng; `OrderEventEncoder` serialize JSON có validate schema. Khi update outbox fail, transaction phải rollback thay đổi order. Nếu người dùng gọi lại API sau timeout, cần **HTTP/payment idempotency key riêng**, không coi `UUID.randomUUID()` của mỗi lần gọi là chống duplicate business transactions.
+**Assumptions:** `orders` has `aggregate_version`, `tenant_id`, `status`, `updated_at_utc` and the right transaction manager; `OrderEventEncoder` serializes schema-validated JSON. If outbox insertion fails, the transaction rolls back the order update. When callers retry after timeouts, use a **dedicated HTTP/payment idempotency key** rather than relying on a per-call `UUID.randomUUID()` to stop duplicate business transactions.
 
-### 18.1. Không phát event trước khi RDS commit
+### 18.1. Never emit events before RDS commits
 
-Nếu gọi EventBridge trong transaction khi DB còn pending:
+Calling EventBridge inside an open DB transaction risks:
 
-- Target có thể xử lý trước khi DB commit.
-- DB có thể rollback sau khi EventBridge đã accept.
-- Network timeout làm transaction giữ DB row locks lâu.
-- App lặp request có thể tạo event trùng.
+- Targets processing before DB commit completes.
+- DB rolling back after EventBridge already accepted the event.
+- Network timeouts holding DB row locks open.
+- Retried app requests generating duplicate events.
 
-Vì vậy sử dụng outbox relay hoặc một mô hình transactional messaging được hỗ trợ và chứng minh rõ failure semantics.
+Therefore use an outbox relay or a supported transactional messaging model with proven failure semantics.
 
-## 19. Relay publisher tới EventBridge
+## 19. Relay publisher to EventBridge
 
-Vì không thể khẳng định SDK EventBridge endpoint/method/class cố định giữa các version, nên định nghĩa adapter:
+Because exact EventBridge SDK endpoints/methods/classes vary across versions, define an adapter:
 
 ```java
 public interface EventBusPublisher {
-    // Adapter dùng Alibaba Cloud EventBridge SDK đúng version thực tế.
-    // Chỉ trả thành công khi API contract chứng minh event accepted.
+    // Adapter uses the Alibaba Cloud EventBridge SDK matching your real version.
+    // Return success ONLY when the API contract confirms event accepted.
     PublishResult publish(PublishableEvent event);
 }
 
@@ -713,18 +713,18 @@ public record PublishResult(
         String errorCode) { }
 ```
 
-Phần implement phải:
+The implementation must:
 
-1. Dùng endpoint Region và bus name được phê duyệt.
-2. Sử dụng credential chain/temporary credentials theo Alibaba Cloud SDK và RAM role khi phù hợp.
-3. Serialize request đúng SDK/OpenAPI (không chỉ gửi nguyên JSON ví dụ CloudEvents nếu API yêu cầu object khác).
-4. Giới hạn batch size, payload bytes, rate, timeout và retry.
-5. Phân biệt **accepted events** với **partial failures** nếu API batch có per-entry results.
-6. Lưu provider request ID và event ID cho audit/tracing.
-7. Dùng cùng event ID trên retry; consumer có inbox/dedup.
-8. Không tự đổi sang EventBridge Region khác khi lỗi nếu data residency và DR chưa được thiết kế.
+1. Target the approved Region endpoint and bus name.
+2. Use the Alibaba Cloud SDK credential chain/temporary credentials and RAM roles where appropriate.
+3. Serialize per the exact SDK/OpenAPI format (do not blindly pass raw CloudEvents JSON if the API expects a different object).
+4. Enforce batch size, payload bytes, rate, timeout, and retry bounds.
+5. Distinguish **accepted events** from **partial failures** if batch APIs return per-entry results.
+6. Log provider request ID and event ID for audit/tracing.
+7. Reuse the same event ID across retries; consumers maintain inboxes/dedup.
+8. Never fail over to another EventBridge Region automatically without approved data residency and DR designs.
 
-### 19.1. At-least-once và cửa sổ trùng
+### 19.1. At-least-once and the duplicate window
 
 ```text
 T0: DB event E state=NEW
@@ -735,49 +735,49 @@ T4: Relay retries same E
 T5: Downstream receives duplicates of E
 ```
 
-Trường hợp ngược — mark `PUBLISHED` trước EventBridge ACK — còn nguy hiểm hơn: nếu publish thật sự fail, không còn sự kiện chờ retry. Dùng **acknowledgement boundary đúng** và chấp nhận duplicate có kiểm soát.
+The opposite bug—marking `PUBLISHED` before EventBridge ACKs—is worse: if publishing genuinely failed, the event is lost from retries. Enforce the **proper acknowledgement boundary** and accept controlled duplicates.
 
-### 19.2. Claim/lease khi nhiều relay instances
+### 19.2. Claim/lease with multiple relay instances
 
-Một relay có thể claim một batch outbox bằng transaction DB ngắn, commit lease, **rồi mới gọi EventBridge**. Nếu worker crash, lease hết hạn và worker khác tiếp tục. Với MySQL/PostgreSQL phù hợp, `FOR UPDATE SKIP LOCKED` có thể hỗ trợ claim mà không chặn worker khác. Kiểm tra engine version/permissions/isolation và cơ chế ownership/fencing; không giữ DB transaction trong lúc gọi EventBridge.
+A relay can claim an outbox batch via a short DB transaction, commit the lease, **and then call EventBridge**. If a worker crashes, the lease expires and another worker resumes. On compatible MySQL/PostgreSQL, `FOR UPDATE SKIP LOCKED` claims rows without blocking peers. Verify engine versions/permissions/isolation and ownership/fencing; never hold DB transactions open across EventBridge network calls.
 
-## 20. Retry, DLQ và failure handling
+## 20. Retries, DLQs, and failure handling
 
-**Hai tầng retry riêng biệt**:
+**Three distinct retry layers**:
 
-- **Publisher retry:** từ outbox → EventBridge khi EventBridge chưa xác nhận event accepted.
-- **EventBridge/target delivery retry:** từ event bus/rule → target khi target không trả kết quả chấp nhận theo định nghĩa connector.
-- **Consumer/business retry:** bên trong target khi business side effect/DB/API downstream lỗi.
+- **Publisher retry:** outbox → EventBridge until EventBridge confirms acceptance.
+- **EventBridge/target delivery retry:** event bus/rule → target when target rejects per connector semantics.
+- **Consumer/business retry:** inside the target when business side effects/DBs/downstream APIs fail.
 
-Mỗi tầng có thể tạo thêm lần gọi và chi phí; không đặt cả ba thành retry vô hạn rồi gây bão.
+Each layer adds calls and cost; never configure infinite retries across all three and trigger a storm.
 
-| Failure | Ví dụ | Hành động |
+| Failure | Example | Action |
 | --- | --- | --- |
-| RDS commit failed | Deadlock/constraint | Rollback business+outbox; retry API bằng idempotency |
-| EventBridge publish timeout | ACK uncertain | Retry stable event ID, có thể duplicate |
-| Rule không match | Pattern sai | Test routing/reconcile, không chỉ retry publisher |
-| Target auth denied | RAM/role/signature sai | Cảnh báo, sửa quyền đúng scope |
+| RDS commit failed | Deadlock/constraint | Roll back business+outbox; retry API via idempotency |
+| EventBridge publish timeout | Uncertain ACK | Retry stable event ID; duplicates possible |
+| Rule unmatched | Wrong pattern | Test routing/reconcile; don't just retry publisher |
+| Target auth denied | Bad RAM/role/signature | Alert, fix scoped permissions |
 | Target throttling | Function Compute concurrency/quota | Backoff/jitter, queue buffering |
-| Target permanent validation error | Schema mismatch | Quarantine/DLQ nếu supported, sửa contract |
+| Permanent target validation error | Schema mismatch | Quarantine/DLQ if supported, fix contract |
 | Consumer DB unavailable | RDS failover | Consumer retry/idempotency |
-| DLQ retention sắp hết | Chưa xử lý poison event | Escalation và archive/reconcile |
-| Outbox backlog tăng nhanh | Bus outage hoặc quota | Capacity/backpressure, không xóa unsent |
-| Misconfigured loop | Event route quay lại bus liên tục | Disable rule gây vòng lặp và điều tra |
+| DLQ retention expiring | Unhandled poison events | Escalate and archive/reconcile |
+| Outbox backlog growing fast | Bus outage or quota | Capacity/backpressure; never delete unsent rows |
+| Misconfigured loop | Events route back into bus endlessly | Disable looping rule and investigate |
 
-**Tính năng retry/DLQ của EventBridge** và hành vi HTTP success/error phải kiểm tra theo loại target và product docs. Không hứa EventBridge sẽ retry một event mãi mãi, hoặc có DLQ tự động cho mọi target.
+**EventBridge retry/DLQ capabilities** and HTTP success/error semantics depend on target type and product docs. Never promise EventBridge retries forever or provides automatic DLQs for every target.
 
-## 21. Tính đúng đắn ở target: idempotent consumer
+## 21. Correctness at targets: idempotent consumers
 
-Ngay cả khi event bus chỉ gửi một event, target có thể xử lý lại vì:
+Even when the event bus sends an event once, a target may reprocess it due to:
 
-- ACK bị mất.
-- EventBridge delivery retry.
+- Lost ACK.
+- EventBridge delivery retries.
 - Function Compute cold start/error/restart.
 - Operator replay.
-- App nhận event hai lần sau relay republish.
-- Consumer đã commit DB nhưng response tới EventBridge bị timeout.
+- App receiving the event twice after relay republish.
+- Consumer committing to DB before its response to EventBridge times out.
 
-Nếu target cập nhật RDS, nên dùng **consumer inbox** cùng local transaction.
+If the target updates RDS, use a **consumer inbox** in the same local transaction.
 
 ```sql
 CREATE TABLE event_inbox (
@@ -802,17 +802,17 @@ BEGIN
 return successful delivery acknowledgment
 ```
 
-### 21.1. ACK phải sau business commit
+### 21.1. ACK must follow business commit
 
-Nếu target báo thành công trước khi DB commit, EventBridge có thể không gửi lại trong khi DB effect chưa tồn tại. Nếu commit DB xong nhưng ACK mất, event sẽ được giao lại; inbox ngăn double effect. **Đây là at-least-once delivery + exactly-once local business effect theo unique constraint**, không phải exactly-once toàn hệ thống.
+If a target returns success before DB commit, EventBridge stops retrying while the DB effect never happened. If the DB commits and the ACK is lost, EventBridge redelivers and the inbox prevents duplicate effects. **This achieves at-least-once delivery + exactly-once local business effects via unique constraints**, not global system-wide exactly-once.
 
-### 21.2. Event ID chưa đủ cho mọi use case
+### 21.2. Event ID alone is not enough for every use case
 
-Hai event IDs khác nhau có thể cùng yêu cầu charge một order do producer retry sai. Inbox theo event ID chỉ chống **redelivery cùng ID**. Payment/inventory cần thêm **business operation ID**, unique constraints, external provider idempotency và reconciliation.
+Two distinct event IDs might request charging the same order due to a buggy producer retry. An event-ID inbox only blocks **redelivery of the same ID**. Payments/inventory also require **business operation IDs**, unique constraints, external provider idempotency, and reconciliation.
 
-## 22. Event ordering: bus routing không bảo đảm toàn cục
+## 22. Event ordering: bus routing gives no global guarantee
 
-Các events của một order:
+Events for a single order:
 
 ```text
 OrderCreated(orderId=9001001, aggregateVersion=1)
@@ -820,23 +820,23 @@ OrderPaid(orderId=9001001, aggregateVersion=2)
 OrderCancelled(orderId=9001001, aggregateVersion=3)
 ```
 
-Nếu events có nhiều producers/rules/targets/retries, một target có thể nhận version 3 trước version 2, tùy semantics transport.
+Across multiple producers, rules, targets, or retries, a target can receive version 3 before version 2 depending on transport semantics.
 
-### 22.1. Những câu hỏi cần trả lời
+### 22.1. Questions to answer
 
-- Có yêu cầu **per-aggregate ordering** hay chỉ xử lý event snapshots theo version?
-- Event có là **delta** (cộng trừ) hay **full current state**?
-- Một event đến muộn có thể đảo ngược business state không?
-- Target có durable `last_version` hoặc event inbox không?
-- Replay cũ từ DLQ sẽ được xử lý thế nào?
-- Nếu strict ordering cần thiết, có phải chuyển đích sang queue/topic ordered với routing key theo aggregate?
+- Is **per-aggregate ordering** required, or can snapshots be applied by version?
+- Are events **deltas** (increment/decrement) or **full current state**?
+- Could a late event revert a newer business state?
+- Does the target maintain durable `last_version` or an event inbox?
+- How will old replays from DLQs be handled?
+- If strict ordering is required, should targets route via an ordered queue/topic partitioned by aggregate key?
 
-**Không mặc định EventBridge cung cấp ordering toàn cục hoặc FIFO giữa tất cả targets.** Nếu cần thứ tự mạnh, xem đúng capabilities của RocketMQ ordered messages hoặc thiết kế serial processing/inbox/version check.
+**Never assume EventBridge guarantees global ordering or FIFO across all targets.** If strict ordering is needed, check RocketMQ ordered message capabilities or implement serial processing/inboxes/version checks.
 
 ### 22.2. Optimistic compare-and-set
 
 ```sql
--- SQL khung MySQL; placeholders bind qua JDBC.
+-- MySQL skeleton; placeholders bound via JDBC.
 UPDATE order_projection
 SET status = :new_status,
     last_version = :incoming_version
@@ -844,11 +844,11 @@ WHERE order_id = :order_id
   AND last_version = :previous_version;
 ```
 
-Nếu cập nhật 0 rows, consumer cần phân biệt duplicate/stale, missing prerequisite, gap hay concurrent transaction. Không cứ retry liên tục khi thiếu version trung gian do route rule sai.
+If 0 rows update, distinguish duplicate/stale, missing prerequisite, version gap, or concurrent transaction. Never retry endlessly on missing intermediate versions caused by a misconfigured rule.
 
-## 23. Event loop và routing recursion
+## 23. Event loops and routing recursion
 
-Một sai lầm nguy hiểm:
+A dangerous mistake:
 
 ```text
 Bus A rule 1 -> Function F
@@ -857,58 +857,58 @@ Bus A rule 1 -> Function F
 ...
 ```
 
-Hệ quả: runaway event volume, tăng cost, throttling, vô tình DDoS service của chính mình.
+Consequences: runaway event volume, ballooning costs, throttling, and self-inflicted DDoS.
 
-### 23.1. Phòng ngừa
+### 23.1. Prevention
 
-1. Quy định events mới phải có `type/source` khác hoặc causal marker rõ.
-2. Rule pattern hạn chế source/type, không match mọi event.
-3. Có **hop count / max propagation depth** trong contract nơi có vòng routing.
-4. Service adapters không republish nguyên envelope khi không có lý do.
-5. Test topology bằng graph và synthetic events.
-6. Alert surge event ingress/target invocations/retries.
-7. Có runbook **disable rule hoặc target** đúng quyền khi xuất hiện loop.
-8. Nếu dùng dead letter/replay, không tự replay về nguồn đang gây loop.
+1. Require derived events to carry a distinct `type/source` or clear causal marker.
+2. Restrict rule patterns to exact source/type rather than matching everything.
+3. Include **hop count / max propagation depth** in contracts wherever cycles could form.
+4. Service adapters must never republish envelopes verbatim without clear justification.
+5. Validate topology graphs and run synthetic event tests.
+6. Alert on surges in event ingress, target invocations, and retries.
+7. Maintain a runbook to **disable the looping rule or target** under proper permissions.
+8. When using dead-letter/replay, never replay back into the loop-generating source.
 
-`hopcount` là field do ứng dụng định nghĩa; EventBridge không tự enforce hop count nếu không có feature tương ứng.
+`hopcount` is application-defined; EventBridge does not automatically enforce hop counts without an explicit feature.
 
-## 24. Multi-tenant và bounded context isolation
+## 24. Multi-tenant and bounded-context isolation
 
-Một bus có thể chứa events của nhiều tenants, nhưng:
+One bus can carry events from many tenants, yet:
 
-- `tenantid` trong payload không phải cơ chế authorization.
-- Rules nhiều tenants cần guardrail tránh cross-tenant data leakage.
-- Consumer phải validate tenant/source và quyền theo domain.
-- Nếu payload chứa PII, tenant-level routing không thay encryption/access control.
-- Trường `source` cần được gắn với trust/credentials/role thực tế, không tin string do bất kỳ caller tự ghi.
-- Một tenant noisy có thể tiêu thụ quota/throughput của tenants khác nếu shared bus.
-- Cross-account publish cần phê duyệt và resource-based/RAM authorization theo tính năng được hỗ trợ.
+- `tenantid` in payload is not an authorization mechanism.
+- Multi-tenant rules require guardrails against cross-tenant data leakage.
+- Consumers must validate tenant/source and domain permissions.
+- When payloads carry PII, tenant-level routing does not replace encryption or access control.
+- `source` must tie to real trust/credentials/roles, not arbitrary strings written by callers.
+- A noisy tenant can exhaust quotas/throughput for other tenants on a shared bus.
+- Cross-account publishing requires approval and supported resource-based/RAM authorization.
 
-### 24.1. Phương án phân vùng
+### 24.1. Partitioning options
 
-| Cách tách | Ưu điểm | Đánh đổi |
+| Split strategy | Pros | Trade-offs |
 | --- | --- | --- |
-| Một bus cho tất cả tenants | Ít tài nguyên/quản trị | Blast radius, quyền và quota phức tạp |
-| Một bus theo bounded context | Ownership và contracts rõ | Cross-domain rules/permissions |
-| Một bus theo classification | Tách dữ liệu restricted/public | Cần pipeline mapping chính xác |
-| Một bus mỗi môi trường | Giảm rủi ro test→prod | Thêm resource và IaC quản lý |
-| Một bus mỗi tenant quan trọng | Isolation mạnh hơn nếu platform hỗ trợ | Số buses/rules/quota/cost tăng |
+| One bus for all tenants | Fewer resources/admin overhead | Larger blast radius, complex permissions/quotas |
+| One bus per bounded context | Clear ownership and contracts | Cross-domain rules/permissions needed |
+| One bus by classification | Isolates restricted vs public data | Needs accurate pipeline mapping |
+| One bus per environment | Reduces test→prod risk | More resources and IaC to manage |
+| One bus per major tenant | Stronger isolation if platform supports | Higher bus/rule counts, quotas, and costs |
 
-Lựa chọn dựa trên số tenants, mức nhạy cảm, Region, quota, ownership và mô hình IAM chứ không chỉ số lượng microservices.
+Choose based on tenant count, sensitivity, Region, quotas, ownership, and IAM model—not just microservice count.
 
-## 25. API Gateway, Function Compute và Serverless Workflow
+## 25. API Gateway, Function Compute, and Serverless Workflow
 
-EventBridge phù hợp để **route events**; các thành phần khác đảm nhiệm nhiệm vụ chuyên biệt:
+EventBridge excels at **routing events**; other services handle specialized roles:
 
-- **API Gateway:** bảo vệ/làm cổng HTTP API; nếu HTTP endpoint phát event, cần auth, validation, rate limits và idempotency.
-- **Function Compute:** xử lý event ngắn/transform/call downstream; cần timeout, concurrency, retry và billing guardrails.
-- **Serverless Workflow / orchestration:** chạy workflow có trạng thái, nhiều bước, errors/compensation khi phù hợp.
-- **SAE/ACK/ECS Spring Boot services:** business logic, DB transactions, status endpoints, consumers lâu dài.
-- **RocketMQ/SMQ:** buffer và consumer-group processing theo semantics tương ứng.
+- **API Gateway:** secures/serves HTTP APIs; if an HTTP endpoint emits events, enforce auth, validation, rate limits, and idempotency.
+- **Function Compute:** short event handlers/transforms/downstream calls; enforce timeouts, concurrency, retries, and billing guardrails.
+- **Serverless Workflow / orchestration:** stateful multi-step workflows with errors/compensations where appropriate.
+- **SAE/ACK/ECS Spring Boot services:** business logic, DB transactions, status endpoints, long-lived consumers.
+- **RocketMQ/SMQ:** buffering and consumer-group processing per semantics.
 
-### 25.1. Một case cụ thể
+### 25.1. Concrete case
 
-Sự kiện `InvoiceRequested` sau RDS commit:
+`InvoiceRequested` event after RDS commit:
 
 ```mermaid
 flowchart LR
@@ -920,24 +920,24 @@ flowchart LR
     WF --> API["Invoice status service"]
 ```
 
-Sơ đồ là **lựa chọn kiến trúc khi connector hỗ trợ**, không khẳng định direct EventBridge → mọi dịch vụ. Nếu Function Compute tạo invoice là side effect quan trọng, dùng idempotency `invoice_id` và durable state; retry từ EventBridge không được tạo nhiều hóa đơn hợp lệ cùng ID.
+This diagram is an **architectural option where connectors support it**, not a claim of direct EventBridge → every service. When Function Compute generates invoices as a critical side effect, enforce idempotent `invoice_id` and durable state so EventBridge retries never issue duplicate valid invoices.
 
-## 26. Schema validation ở biên EventBridge
+## 26. Schema validation at the EventBridge boundary
 
-Thực hành tốt:
+Best practices:
 
-1. Producer encode JSON theo schema đã version.
-2. Validate required fields, types, size và business constraints trước publish.
-3. Bus rules chỉ filter fields được hiểu theo contract.
-4. Target adapter validate lại envelope/schema trước xử lý.
-5. Consumer xử lý unknown fields, missing optional fields và unsupported schema versions có policy.
-6. Không log nguyên raw payload khi chứa PII.
-7. Nếu schema không hợp lệ, ghi reason code và đưa vào quarantine/DLQ nếu infrastructure hỗ trợ.
-8. Không bỏ event quan trọng chỉ vì dữ liệu xấu mà không có reconciliation path.
+1. Producers encode JSON matching a versioned schema.
+2. Validate required fields, types, sizes, and business constraints prior to publish.
+3. Bus rules filter only contract-defined fields.
+4. Target adapters re-validate envelope/schema before processing.
+5. Consumers handle unknown fields, missing optional fields, and unsupported schema versions by policy.
+6. Never log raw payloads containing PII.
+7. On invalid schemas, log a reason code and route to quarantine/DLQ if supported.
+8. Never silently drop critical events for bad data without a reconciliation path.
 
-### 26.1. Trường decimal và currency
+### 26.1. Decimal and currency fields
 
-Không dùng `double`/`float` để biểu diễn số tiền trong event. Dùng decimal string hoặc minor units cùng currency/scale contract. Ví dụ:
+Never use `double`/`float` for money in events. Use decimal strings or minor units paired with explicit currency/scale contracts. Example:
 
 ```json
 {
@@ -946,28 +946,28 @@ Không dùng `double`/`float` để biểu diễn số tiền trong event. Dùng
 }
 ```
 
-Consumer cần biết `125000.00` là đơn vị nào, thuế/refund đã tính chưa và phép round nào áp dụng. JSON field đúng type **chưa đủ** chứng minh business correctness.
+Consumers must know what units `125000.00` uses, whether taxes/refunds are included, and what rounding applies. Valid JSON field types alone **do not** guarantee business correctness.
 
-## 27. Chọn granularity: event quá nhỏ hay quá lớn?
+## 27. Choosing granularity: events too small or too large?
 
-| Thiết kế | Ví dụ | Rủi ro |
+| Design | Example | Risk |
 | --- | --- | --- |
-| Quá nhỏ | `OrderAmountFieldChanged` cho từng cột | Lượng events lớn, khó consumer semantics |
-| Vừa đủ | `OrderPaid`, `InventoryReserved` | Thể hiện business state transition rõ |
-| Quá lớn | `EntireOrderGraphUpdated` chứa mọi record/PII | Payload/size/privacy/coupling |
-| Batch event | `DailyOrdersReady` với manifest reference | Latency theo batch, cần external storage |
-| Reference event | `InvoiceObjectCreated` với OSS object reference | Consumer phải được cấp quyền đọc đúng object/version |
+| Too small | `OrderAmountFieldChanged` per column | Event flood, weak consumer semantics |
+| Just right | `OrderPaid`, `InventoryReserved` | Expresses clear business state transitions |
+| Too large | `EntireOrderGraphUpdated` containing all records/PII | Payload size, privacy, and coupling issues |
+| Batch event | `DailyOrdersReady` with manifest reference | Batch latency; needs external storage |
+| Reference event | `InvoiceObjectCreated` with OSS object reference | Consumers need scoped read permissions for exact object/version |
 
-### 27.1. Event carrying state hay event notification?
+### 27.1. Event-carried state vs event notification
 
-- **Event-carried state transfer:** chứa đủ fields để consumer cập nhật projection mà không gọi source.
-- **Notification event:** chỉ chứa ID/type/version và yêu cầu consumer fetch dữ liệu mới nếu cần.
+- **Event-carried state transfer:** embeds enough fields for consumers to update projections without calling back to the source.
+- **Notification event:** carries only ID/type/version, prompting consumers to fetch fresh data if needed.
 
-Event-carried state giảm phụ thuộc runtime nhưng tăng coupling, PII và payload size; notification giảm dữ liệu được phát nhưng có thể gây thác lũ GET tới source hoặc đọc state đã đổi. Quyết định theo SLA, quyền, mô hình consistency và số consumers.
+Event-carried state lowers runtime coupling yet increases payload coupling, PII exposure, and size; notification events minimize broadcast data yet can trigger GET storms against the source or read mutated state. Decide based on SLA, permissions, consistency model, and subscriber count.
 
-## 28. Event bus topology: hub-and-spoke hay domain buses
+## 28. Event bus topology: hub-and-spoke vs domain buses
 
-Hai cách:
+Two approaches:
 
 ```mermaid
 flowchart TB
@@ -990,50 +990,50 @@ flowchart LR
     B2 --> A["analytics consumers"]
 ```
 
-**Central bus** đơn giản lúc đầu nhưng có blast radius và governance/cost ownership khó. **Domain buses** tách ownership và classification, nhưng cross-domain bridging thêm complexity, duplicate deliveries và IAM links. Không định tuyến vòng vô ý giữa buses.
+A **central bus** is simpler initially, yet widens blast radius and muddles governance/cost ownership. **Domain buses** separate ownership and data classification, while cross-domain bridging adds complexity, potential duplicate deliveries, and IAM links. Avoid unintentional cross-bus routing loops.
 
-### 28.1. Bridge giữa buses có bảo đảm gì?
+### 28.1. What do cross-bus bridges guarantee?
 
-Nếu cần chuyển một event từ bus A sang bus B, không mặc định direct bus-to-bus target supported. Có thể dùng adapter/Function Compute hoặc connector được hỗ trợ. Mỗi hop thêm failure/ACK boundary, latency và chi phí; phải giữ stable event ID, correlation ID và idempotency.
+To forward events from bus A to bus B, do not assume direct bus-to-bus targets are universally supported. You may use an adapter/Function Compute or a supported connector. Every hop adds a failure/ACK boundary, latency, and cost; preserve stable event IDs, correlation IDs, and idempotency.
 
-### 28.2. Data residency và Region
+### 28.2. Data residency and Regions
 
-Đừng route dữ liệu có PII sang Region khác chỉ để tiện analytics. Kiểm tra policy dữ liệu, khả năng cross-Region connector, phí network và encryption. EventBridge Region A khác EventBridge Region B về nguồn, quyền, target và durability contract; không giả định replication tự động.
-## 29. Quy trình triển khai một custom event bus
+Never route PII across Regions purely for analytics convenience. Verify data governance policies, cross-Region connector availability, network egress fees, and encryption. EventBridge in Region A is independent from Region B in sources, permissions, targets, and durability; never assume automatic replication.
+## 29. Procedure for deploying a custom event bus
 
-Quy trình thực tế phải thực hiện trên **Alibaba Cloud EventBridge Console/OpenAPI/SDK đúng Region và edition**; các bước dưới đây là checklist, không phải tên nút giao diện cố định.
+Actual deployment must follow **Alibaba Cloud EventBridge Console/OpenAPI/SDK for your exact Region and edition**; the steps below are a checklist, not fixed UI button names.
 
-1. **Preflight:** chọn account, Region, environment, owner, classification và budget.
-2. **Xác nhận tính năng:** custom bus, custom source, rule type, target connector, retries/DLQ được hỗ trợ chưa?
-3. **Tạo bus:** đặt tên đủ phân biệt domain/prod/staging; ghi description, tags nếu supported.
-4. **Đăng ký nguồn:** gắn publisher identity/authorized source và bus scope theo product capability.
-5. **Cấp quyền:** RAM role/policy cho publisher chỉ publish đúng phạm vi; role gọi target chỉ đủ quyền đích.
-6. **Tạo rule:** định nghĩa pattern rõ `source` + `type` và field lọc thích hợp.
-7. **Gắn target:** Function Compute/message queue/HTTP hoặc connector được hỗ trợ; kiểm tra endpoint, role, timeout, transformation.
-8. **Cấu hình failure:** retries, dead-letter handling/fallback và retention khi có.
-9. **Bật observability:** metric, delivery logs/traces, audit changes và cảnh báo.
-10. **Test synthetic event:** gồm match, non-match, duplicate, target unavailable và permission denied.
-11. **Kiểm tra downstream:** consumer idempotency, business result, log/tracing và latency.
-12. **Ghi version/config:** source, rule, target, IAM, event schema và owner cùng change ticket.
-13. **Cutover:** chuyển producer traffic từng phần theo khả năng ứng dụng; không đồng thời đổi tất cả rules/targets.
-14. **Cleanup:** xóa test resources và kiểm tra không còn billable endpoint/compute/log giữ dài hạn.
+1. **Preflight:** select account, Region, environment, owner, classification, and budget.
+2. **Verify capabilities:** confirm custom buses, custom sources, rule types, target connectors, and retries/DLQs are supported.
+3. **Create bus:** name clearly distinguishing domain/prod/staging; add description and tags if supported.
+4. **Register source:** attach authorized publisher identity/source and bus scope per product capabilities.
+5. **Grant permissions:** RAM roles/policies allowing publishers to emit only to their bus, and target roles scoped strictly to the target.
+6. **Create rules:** define explicit `source` + `type` patterns and safe filters.
+7. **Bind targets:** Function Compute/message queue/HTTP or supported connectors; verify endpoints, roles, timeouts, and transforms.
+8. **Configure failure handling:** retries, dead-letter handling/fallbacks, and retention where available.
+9. **Enable observability:** metrics, delivery logs/traces, change auditing, and alerts.
+10. **Test synthetic events:** cover match, non-match, duplicate, unavailable target, and permission denied.
+11. **Verify downstream:** consumer idempotency, business outcomes, logs/tracing, and latency.
+12. **Version configs:** store source, rule, target, IAM, event schema, and owner with change tickets.
+13. **Cut over:** migrate producer traffic gradually as app readiness permits; avoid flipping all rules/targets at once.
+14. **Clean up:** remove test resources and ensure no billable endpoints/compute/logs linger unintentionally.
 
-### 29.1. Không dùng wildcard roles chỉ để lab chạy được
+### 29.1. Do not use wildcard roles just to make labs pass
 
-Nếu khi gắn Function Compute target bị lỗi `AccessDenied`, kiểm tra service role/trust policy, Region, resource scope, policy action, source bus/rule và function alias; không cấp quyền `*` toàn account hoặc mở public endpoint như một shortcut.
+If binding a Function Compute target returns `AccessDenied`, check the service role/trust policy, Region, resource scope, policy actions, source bus/rule, and function alias; never attach `*` across the account or open public endpoints as a shortcut.
 
-### 29.2. Phân biệt resource creation và business validation
+### 29.2. Resource creation differs from business validation
 
-Bus/rule/target hiển thị “enabled” chỉ chứng minh control plane cấu hình được. Cần **end-to-end test** từ producer được phép → rule match → target được gọi → business effect commit; ghi event ID, request ID, target execution status và retry behavior.
+Seeing a bus/rule/target marked "enabled" only proves control-plane configuration succeeded. Run **end-to-end tests** from authorized producer → rule match → target invocation → committed business effect; capture event ID, request ID, target status, and retry behavior.
 
-## 30. Infrastructure as Code và quản lý thay đổi rule
+## 30. Infrastructure as Code and rule change management
 
-Có thể quản lý event buses, rules, IAM và targets bằng **Terraform/Alibaba Cloud Resource Orchestration Service (ROS)** hoặc phương thức IaC mà tổ chức và product version hỗ trợ. Không giả định mọi setting của EventBridge có sẵn trong mọi provider version.
+Event buses, rules, IAM, and targets can be managed via **Terraform/Alibaba Cloud Resource Orchestration Service (ROS)** or other organization-approved IaC tools. Do not assume every EventBridge setting exists in every provider version.
 
-### 30.1. Mẫu manifest nội bộ
+### 30.1. Internal manifest template
 
 ```yaml
-# KIẾN TRÚC MONG MUỐN, KHÔNG PHẢI TERRAFORM/ROS CONFIG HỢP LỆ.
+# INTENDED ARCHITECTURE, NOT A VALID TERRAFORM/ROS CONFIG.
 environment: staging
 region: <approved-region>
 bus:
@@ -1059,26 +1059,26 @@ operations:
   budget_owner: commerce-platform
 ```
 
-Đây là **thiết kế kiểm soát**, không thể copy thẳng vào Alibaba Cloud API. Khi hiện thực, dùng schema provider, validate qua staging và xác minh diff của IAM/targets trước apply.
+This is a **governance design**; never copy it straight to Alibaba Cloud APIs. When implementing, use the provider schema, validate in staging, and inspect IAM/target diffs prior to apply.
 
-### 30.2. Quy trình review một rule
+### 30.2. Rule peer-review checklist
 
-- Ai yêu cầu? Vì business requirement nào?
-- Source/type nào match? Có thể vô tình match mọi event không?
-- Target identity có quyền quá rộng không?
-- Field transformation có chứa PII/secret không?
-- Có ảnh hưởng tới billing volume và quota không?
-- Có vòng routing ngược trở lại bus không?
-- Có test samples positive/negative không?
-- Nếu rule bị lỗi có nút disable/rollback và owner chịu trách nhiệm không?
-- Có thay đổi contract producer/consumer cùng lúc không?
-- Sự cố target có làm nghẽn các target khác không, theo semantics product?
+- Who requested it and for what business requirement?
+- Which sources/types match? Could it accidentally match every event?
+- Does the target identity have overly broad permissions?
+- Do field transformations include PII or secrets?
+- How does it impact billing volume and quotas?
+- Could it form a routing loop back to the bus?
+- Are positive and negative test vectors included?
+- If the rule breaks, is there a disable/rollback switch and accountable owner?
+- Are producer/consumer contracts changing simultaneously?
+- Could one failing target stall other targets under product semantics?
 
-Một thay đổi pattern nhỏ có thể tăng số events match lên hàng nghìn lần. Coi rule như code production cần peer review.
+A tiny pattern edit can multiply matched events a thousandfold. Treat rules like production code requiring peer review.
 
-## 31. Java/Spring Boot: publisher adapter và tính tương thích SDK
+## 31. Java/Spring Boot: publisher adapters and SDK compatibility
 
-Một cách tổ chức source code:
+One way to structure source code:
 
 ```text
 order-service
@@ -1097,9 +1097,9 @@ order-service
       └── EventEnvelopeV1
 ```
 
-Trong đó `EventBridgePublisherAdapter` là lớp duy nhất biết **Alibaba Cloud SDK**, Region, credential chain, endpoint và request/response structure. Business code không phụ thuộc SDK-specific classes.
+Here `EventBridgePublisherAdapter` is the sole class aware of the **Alibaba Cloud SDK**, Region, credential chain, endpoint, and request/response shapes. Business code remains independent of SDK-specific classes.
 
-### 31.1. Java envelope DTO (mô hình nội bộ)
+### 31.1. Java envelope DTO (internal model)
 
 ```java
 import java.time.Instant;
@@ -1132,7 +1132,7 @@ public record IntegrationEvent(
 }
 ```
 
-Ví dụ là DTO cho chương trình Java, không đại diện toàn bộ validation của CloudEvents spec: `source` có định dạng URI-reference, `time` phải định dạng RFC 3339 khi serialize, `type` và extension attributes có quy tắc riêng. Trong production dùng CloudEvents SDK hoặc validation library đã được kiểm thử nếu phù hợp, và không serialize `Map<String,Object>` tùy tiện từ user input.
+This is a Java DTO illustrating structure, not complete CloudEvents spec validation: `source` follows URI-reference rules, `time` serializes as RFC 3339, and `type`/extension attributes carry formatting constraints. In production, use a tested CloudEvents SDK/validation library if appropriate and avoid serializing arbitrary user-controlled `Map<String,Object>` structures.
 
 ### 31.2. Adapter responsibilities
 
@@ -1147,22 +1147,22 @@ public record PublishReceipt(
         String failureReason) {}
 ```
 
-Lớp thực thi EventBridge cần:
+The EventBridge implementation must:
 
-- Credential policy dựa RAM role/temporary credentials và SDK credential chain.
-- Bus/Region/endpoint cấu hình qua environment/secret manager, không hardcode prod.
-- Đúng serialization cho `PutEvents` hoặc API được product hỗ trợ.
-- Timeout, retries/backoff có giới hạn và biết partial batch acceptance.
-- Stable `event.id` qua retries.
-- Metrics/logs đủ correlation, tránh lộ payload.
-- Distinguish transient vs permanent validation/auth/quota errors.
-- Không đánh dấu outbox `PUBLISHED` khi `accepted=false` hoặc outcome không biết.
+- Authenticate via RAM roles/temporary credentials and the SDK credential chain.
+- Load bus/Region/endpoints from environment/secret managers, never hardcoded prod values.
+- Serialize strictly for `PutEvents` or the product-supported API.
+- Bound timeouts, retries/backoff, and handle partial batch acceptance.
+- Keep `event.id` stable across retries.
+- Emit correlated metrics/logs without leaking payloads.
+- Distinguish transient failures from permanent validation/auth/quota errors.
+- Never mark outbox rows `PUBLISHED` when `accepted=false` or the outcome is unknown.
 
-**Không dùng một code sample SDK version cũ không rõ nguồn để tạo Java class/method chưa được xác minh.** Với dự án thật, pin version trong Maven/Gradle, đọc official SDK docs và triển khai adapter có integration tests.
+**Never rely on an unverified legacy SDK code sample to invent Java classes or methods.** In real projects, pin SDK versions in Maven/Gradle, consult official SDK docs, and write adapter integration tests.
 
-## 32. Relay scheduler: polling, lease và backpressure
+## 32. Relay scheduler: polling, leasing, and backpressure
 
-Một relay đơn giản dùng Spring scheduler:
+A simple Spring-scheduled relay:
 
 ```java
 import org.springframework.scheduling.annotation.Scheduled;
@@ -1190,9 +1190,9 @@ public class OutboxRelayJob {
 }
 ```
 
-**Các type** `OutboxClaimService`, `OutboxPublishService` và DTO được đội ứng dụng triển khai; ví dụ chưa build độc lập. `@EnableScheduling`/Spring Boot setup cần đúng. Nếu có nhiều instances, `@Scheduled` chạy trên nhiều replicas: **claim/lease phải an toàn tại DB**, không dựa vào assumption chỉ có một pod.
+`OutboxClaimService`, `OutboxPublishService`, and DTOs are implemented by the application team; this snippet is not standalone-compilable. Ensure `@EnableScheduling`/Spring Boot configuration matches. With multiple replicas, `@Scheduled` runs concurrently across pods: **claim/lease logic must be DB-safe**, never assuming a single pod.
 
-### 32.1. Đừng giữ DB transaction trong lúc network publish
+### 32.1. Never hold a DB transaction during network publishing
 
 ```text
 Transaction 1:
@@ -1209,35 +1209,35 @@ Transaction 2:
   COMMIT
 ```
 
-Nếu relay crash sau EventBridge accepted nhưng trước transaction 2, event sẽ retry và có thể duplicate. Đây là behavior dự kiến; consumer inbox giải quyết business idempotency.
+If the relay crashes after EventBridge accepts the event but before Transaction 2 commits, the event will be retried and possibly duplicated. That is expected; consumer inboxes ensure business idempotency.
 
-### 32.2. Tránh retry storm
+### 32.2. Preventing retry storms
 
-Giới hạn số events/giây và số attempts đồng thời theo EventBridge API quota, target capacity và RDS write IOPS. Sử dụng exponential backoff + jitter, kiểm soát oldest event age và max backlog. Nếu database gần full disk do pending events, **giảm tốc nghiệp vụ hoặc mở capacity theo runbook**, không xóa event chưa publish.
+Cap events/second and concurrent attempts to respect EventBridge API quotas, target capacity, and RDS write IOPS. Use exponential backoff + jitter, tracking oldest pending event age and max backlog. If pending events threaten DB disk space, **throttle business ingress or expand capacity per runbook**—never delete unpublished events.
 
-### 32.3. Một relay mỗi bus hay mỗi domain?
+### 32.3. One relay per bus or per domain?
 
-Một publisher adapter có thể chia sẻ hạ tầng nhưng nên giữ isolation theo owner/tenant/resource limits. Nếu một domain phát message 1000x nhiều hơn domain khác, shared relay queue có thể starve events quan trọng. Cân nhắc sharding outbox, topic/bus ownership, weighted scheduling hoặc priority queues có kiểm chứng.
+One publisher adapter can share infrastructure yet preserve isolation across owners/tenants/resource limits. If one domain emits 1,000x more events than another, a shared relay queue can starve critical events. Consider outbox sharding, topic/bus ownership, weighted scheduling, or verified priority queues.
 
-## 33. Content validation và target dedup trong Function Compute
+## 33. Content validation and target dedup in Function Compute
 
-Với Function Compute làm target, handler nên:
+With Function Compute as target, handlers should:
 
-1. Xác thực request context/origin theo **EventBridge → Function Compute integration security** được hỗ trợ.
-2. Parse envelope/version một cách an toàn.
-3. Validate event `source`/`type` và business fields.
-4. Bắt đầu transaction của target DB nếu có side effect.
-5. Insert inbox unique `(consumer_name,event_id)` trong cùng transaction.
-6. Apply effect, commit.
-7. Chỉ trả success/ACK sau commit theo connector contract.
-8. Nếu duplicate, no-op và trả success.
-9. Nếu schema vĩnh viễn sai, đi vào failure/quarantine workflow, không tạo vòng retry vô hạn.
-10. Log outcome với event ID, không dump PII.
+1. Verify request context/origin per supported **EventBridge → Function Compute integration security**.
+2. Parse envelope/version safely.
+3. Validate `source`/`type` and business fields.
+4. Begin a target DB transaction if writing side effects.
+5. Insert unique `(consumer_name, event_id)` into the inbox inside the same transaction.
+6. Apply effects and commit.
+7. Return success/ACK only after commit per connector contract.
+8. On duplicate, no-op and return success.
+9. On permanent schema error, route to a failure/quarantine workflow rather than retrying forever.
+10. Log outcomes with event IDs without dumping PII.
 
-### 33.1. Ví dụ handler logic (pseudocode)
+### 33.1. Handler logic example (pseudocode)
 
 ```java
-// PSEUDOCODE: không phải Function Compute Java handler signature.
+// PSEUDOCODE: NOT a Function Compute Java handler signature.
 void handle(EventEnvelope event) {
     validateSupportedVersionAndSource(event);
     tx.execute(() -> {
@@ -1247,23 +1247,23 @@ void handle(EventEnvelope event) {
         loyalty.applyPointsWithBusinessOperationKey(
             event.data().orderId(), event.data().paymentId());
     });
-    // ACK theo adapter/connector contract khi transaction đã commit.
+    // ACK per adapter/connector contract once transaction commits.
 }
 ```
 
-Điều này ngăn cùng event ID cộng điểm hai lần trong DB transaction; nếu `loyalty.applyPoints...` gọi external service, cần idempotency ở external boundary nữa.
+This prevents the same event ID from awarding points twice in the DB transaction; if `loyalty.applyPoints...` calls an external service, also enforce idempotency across that external boundary.
 
-### 33.2. Không đánh đồng HTTP 200 với effect đúng
+### 33.2. Do not equate HTTP 200 with a committed effect
 
-Nếu HTTP target nhận event, trả 200 trước khi ghi DB và sau đó crash, bus có thể coi delivery thành công trong khi dữ liệu mất. Nếu trả 500 sau khi DB commit, bus retry dẫn tới duplicate. Cần inbox và acknowledgement **sau durable commit**, cộng với contract target HTTP/gateway được xác minh.
+If an HTTP target receives an event, returns 200 before writing to its DB, and crashes, the bus treats delivery as successful while the data is lost. If it returns 500 after DB commit, the bus retries and creates a duplicate. Use an inbox and send acknowledgements **only after durable commit**, aligned with a verified HTTP/gateway target contract.
 
-## 34. Security: ba đường quyền riêng biệt
+## 34. Security: three separate permission paths
 
-Trong EventBridge, có thể có ba quyền khác nhau:
+EventBridge spans three distinct permission boundaries:
 
-1. **Publisher → EventBridge bus:** ai có quyền phát event nào.
-2. **EventBridge → target:** role/credential để invoke Function Compute/HTTP/queue hay dịch vụ khác.
-3. **Target → business resource:** function/service có quyền đọc/ghi RDS/OSS/queue nào.
+1. **Publisher → EventBridge bus:** who may emit which events.
+2. **EventBridge → target:** role/credentials to invoke Function Compute/HTTP/queues/services.
+3. **Target → business resources:** which RDS/OSS/queues the function/service may read or write.
 
 ```mermaid
 flowchart TD
@@ -1275,86 +1275,86 @@ flowchart TD
     IAM -. "Function identity" .-> F
 ```
 
-### 34.1. Least privilege checklist
+### 34.1. Least-privilege checklist
 
-- App identity không có `AdministratorAccess`/quyền mọi bus.
-- Event bus không nhận event từ nguồn không được cho phép.
-- Rule/target invoke role không cho phép invoke bất kỳ function trong account.
-- Function có quyền đọc chính xác secret/OSS prefix/DB schema cần thiết.
-- Credentials không nằm trong event payload, Git, Docker image hoặc SLS logs.
-- Cross-account publish/target invocation cần trust/resource permissions rõ.
-- Credential rotation có runbook và metrics auth failures.
-- IAM và event rules changes có audit; operator không thể vừa sửa policy vừa xóa audit theo ý muốn.
-- Test **deny** action từ identity không được phép, không chỉ test allow.
+- App identities never carry `AdministratorAccess` or unrestricted access to all buses.
+- Event buses reject events from unauthorized sources.
+- Rule/target invoke roles cannot invoke arbitrary functions across the account.
+- Functions can read only the specific secrets, OSS prefixes, and DB schemas needed.
+- Credentials never appear in event payloads, Git, Docker images, or SLS logs.
+- Cross-account publishing/target invocation requires explicit trust and resource permissions.
+- Credential rotation has a runbook and auth-failure metrics.
+- IAM and event rule edits are audited; operators cannot both alter policies and erase audit trails.
+- Test **deny** paths with unauthorized identities, not just positive allow paths.
 
-### 34.2. EventBridge không phải firewall cho target
+### 34.2. EventBridge is not a firewall for targets
 
-Nếu target là HTTP endpoint công khai, người khác có thể gửi request trực tiếp, bypass bus rules, trừ khi target có signature/token validation, gateway/allowlist và authorization hợp lệ. Không chỉ tin `source` JSON hoặc header tự khai báo. Thiết kế chống replay và kiểm tra thời gian/nonce/chữ ký nếu phù hợp giao thức.
+If a target is a public HTTP endpoint, third parties can send requests directly and bypass bus rules unless the target enforces signatures/tokens, gateway/allowlists, and authorization. Never trust JSON `source` fields or self-declared headers alone. Add anti-replay checks (timestamps/nonces/signatures) as appropriate for the protocol.
 
-## 35. Data privacy và quản trị nội dung event
+## 35. Data privacy and event payload governance
 
-Một event thường được nhân tới nhiều consumers. Một payload chứa PII có thể trở thành **bản sao dữ liệu nhạy cảm ở nhiều hệ thống**.
+Because events fan out to many consumers, payloads carrying PII create **replicated copies of sensitive data across multiple systems**.
 
 ### 35.1. Data minimization
 
-| Trường | Nên nằm trong event? | Lý do |
+| Field | Include in event? | Reason |
 | --- | --- | --- |
-| `eventId` | Có | Dedup/reconcile |
-| `orderId` | Có nếu cần | Business correlation |
-| `orderVersion` | Thường nên có | Ordering/state transitions |
-| `tenantId` | Theo scope và policy | Multi-tenant routing |
-| `totalAmount` | Chỉ cho consumer có lý do | Business-sensitive |
-| Email/phone | Thường hạn chế | PII không cần phát toàn bus |
-| Card/PAN/CVV | Không | Cực kỳ nhạy cảm/PCI controls |
-| Access token/secret | Không | Không được lan truyền |
-| OSS private object URL | Cân nhắc object reference | Tránh public signed URLs lưu dài hạn |
-| `traceId` | Có điều kiện | Diagnostics, không phải auth |
+| `eventId` | Yes | Dedup/reconciliation |
+| `orderId` | Yes if needed | Business correlation |
+| `orderVersion` | Usually yes | Ordering/state transitions |
+| `tenantId` | Per scope and policy | Multi-tenant routing |
+| `totalAmount` | Only for authorized consumers | Business-sensitive |
+| Email/phone | Generally restrict | Avoid broadcasting PII bus-wide |
+| Card/PAN/CVV | Never | Highly sensitive/PCI controls |
+| Access token/secret | Never | Must never propagate |
+| OSS private object URL | Prefer object reference | Avoid long-lived public signed URLs |
+| `traceId` | Conditionally | Diagnostics, never auth |
 
-### 35.2. Enrichment theo quyền
+### 35.2. Authorized enrichment
 
-Thay vì đưa toàn bộ customer profile vào `OrderPaid`, event chứa `orderId` và consumer notification được cấp quyền gọi một API riêng để lấy contact fields cần thiết. Điều này giảm PII trên bus nhưng tăng dependency và đọc state có thể mới hơn event; dùng version/as-of semantics hoặc snapshot field phù hợp nghiệp vụ.
+Instead of embedding full customer profiles in `OrderPaid`, include `orderId` and let the notification consumer call a dedicated authorized API for needed contact details. This keeps PII off the bus while adding a runtime dependency and potentially reading newer state; use version/as-of semantics or scoped snapshot fields as business rules dictate.
 
-### 35.3. Quyền xóa và retention
+### 35.3. Right to erasure and retention
 
-Xóa order từ RDS không tự xóa lịch sử event trong EventBridge, DLQ, target queues, OSS archives hoặc logs. Tổ chức phải có retention/deletion policy theo pháp lý; business audit ledger có thể cần lưu theo thời hạn bắt buộc. Không thực hiện blanket-delete khi chưa đối chiếu nghĩa vụ lưu trữ.
+Deleting an order from RDS does not erase event history in EventBridge, DLQs, target queues, OSS archives, or logs. Organizations need legal retention/deletion policies; financial audit ledgers may mandate fixed retention periods. Never blanket-delete without checking statutory retention obligations.
 
-## 36. Availability, reliability và giới hạn durability
+## 36. Availability, reliability, and durability limits
 
-**Định nghĩa chính xác ranh giới ACK**:
+**Define exact ACK boundaries**:
 
-- Spring Boot API trả 200/201 sau RDS commit.
-- Outbox row lưu bền vững trong RDS.
-- EventBridge publish API trả accepted.
-- EventBridge rule attempt target delivery thành công/thất bại theo connector.
-- Consumer ghi state thành công trong DB.
-- Business workflow được hoàn thành.
+- Spring Boot API returns 200/201 after RDS commit.
+- Outbox row is durably persisted in RDS.
+- EventBridge publish API returns accepted.
+- EventBridge rule attempts target delivery and succeeds/fails per connector.
+- Consumer commits state to its DB.
+- Business workflow completes.
 
-Một ACK ở bước trước không tự chứng minh bước sau đã xảy ra.
+An ACK at an earlier stage never proves a later stage succeeded.
 
 ### 36.1. Failure matrix
 
-| Sự cố | Trạng thái có thể xảy ra | Biện pháp |
+| Failure | Possible state | Mitigation |
 | --- | --- | --- |
-| API crash trước RDS commit | Order không commit | HTTP idempotency và retry |
-| API crash sau RDS commit trước EventBridge publish | Order/outbox còn | Relay publish sau restart |
-| Relay crash sau EventBridge ACK | Duplicate event khi retry | Stable event ID, inbox |
-| Rule không match | Event accepted nhưng consumer không nhận | Contract/rule tests, route monitor |
-| Target disabled hoặc permission denied | Delivery lỗi | Alert, restore role/target, retry/reconcile |
-| Function Compute code lỗi | Retry/DLQ theo policy | Fix/deploy + replay có kiểm soát |
-| Consumer DB commit rồi ACK mất | Duplicate delivery | Inbox local transaction |
-| Target backlog quá lớn | Event latency tăng, retention nguy cơ hết | Capacity/queue/backpressure |
-| Misconfigured recursive routing | Event storm và chi phí | Disable rule, loop protection |
-| Region outage | Bus/target/DB cùng gián đoạn | DR + reconcile theo logical cutoff |
+| API crash before RDS commit | Order uncommitted | HTTP idempotency and retry |
+| API crash after RDS commit before EventBridge publish | Order/outbox intact | Relay publishes after restart |
+| Relay crash after EventBridge ACK | Duplicate event on retry | Stable event ID, inbox |
+| Rule unmatched | Event accepted yet consumer receives nothing | Contract/rule tests, route monitoring |
+| Target disabled or permission denied | Delivery fails | Alert, restore role/target, retry/reconcile |
+| Function Compute code bug | Retries/DLQ per policy | Fix/deploy + controlled replay |
+| Consumer DB commit followed by lost ACK | Duplicate delivery | Local-transaction inbox |
+| Target backlog surges | Rising event latency, retention expiry risk | Capacity/queues/backpressure |
+| Misconfigured recursive routing | Event storm and cost spike | Disable rule, loop protection |
+| Region outage | Bus/target/DB disrupted together | DR + logical-cutoff reconciliation |
 
-### 36.2. Retention không đồng nghĩa backup nghiệp vụ
+### 36.2. Retention is not a business backup
 
-EventBridge event bus không nên bị coi là event store vô hạn. Nếu cần replay lịch sử hàng tháng, giữ **business source of truth trong RDS** và **outbox/archive/event log có retention rõ** ở một nơi phù hợp (ví dụ OSS hoặc dedicated broker theo thiết kế). Tạo replay tool phải khôi phục đúng event contract và xử lý duplicates, không chỉ gửi lại mọi JSON một cách mù quáng.
+Never treat an EventBridge event bus as an infinite event store. If months-long historical replay is needed, keep **business truth in RDS** and maintain **outbox/archive/event logs with explicit retention** in a suitable store (e.g., OSS or dedicated brokers). Replay tooling must enforce current event contracts and deduplication rather than blindly re-injecting raw JSON.
 
-### 36.3. At-least-once và eventual consistency
+### 36.3. At-least-once and eventual consistency
 
-Nếu EventBridge hoặc một target có khả năng retry, duplicate delivery là tình huống phải chuẩn bị. **Không mặc định exactly-once end-to-end**, kể cả khi EventBridge có dedup hoặc broker phía sau có cơ chế delivery đặc biệt theo một mode nào đó.
+Whenever EventBridge or a target can retry, prepare for duplicate deliveries. **Never assume end-to-end exactly-once**, even when EventBridge or downstream brokers advertise specific dedup modes.
 
-## 37. Observability: ba tầng đo và event tracing
+## 37. Observability: three measurement layers and event tracing
 
 ```mermaid
 sequenceDiagram
@@ -1373,62 +1373,62 @@ sequenceDiagram
 
 ### 37.1. Producer/outbox metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `outbox_pending_count` | Số events còn chờ |
-| `outbox_oldest_age_seconds` | Tuổi event chờ lâu nhất |
-| `outbox_publish_attempts_total` | Số attempts, gồm retries |
-| `outbox_publish_errors_total` | Lỗi theo nhóm, không dùng error string làm label |
-| `outbox_accepted_total` | Số events producer nhận accepted |
-| `outbox_blocked_count` | Events lỗi vĩnh viễn chờ xử lý |
-| `outbox_commit_to_accept_seconds` | Latency tới điểm EventBridge accepted |
-| `outbox_storage_bytes` | RDS size tăng vì events |
+| `outbox_pending_count` | Events waiting to publish |
+| `outbox_oldest_age_seconds` | Age of oldest waiting event |
+| `outbox_publish_attempts_total` | Publish attempts, including retries |
+| `outbox_publish_errors_total` | Errors by category (never raw error strings as labels) |
+| `outbox_accepted_total` | Events confirmed accepted by bus |
+| `outbox_blocked_count` | Permanently failed events awaiting intervention |
+| `outbox_commit_to_accept_seconds` | Latency until EventBridge accepts |
+| `outbox_storage_bytes` | RDS storage consumed by outbox |
 
 ### 37.2. EventBridge/rule/target signals
 
-Khi dịch vụ công bố:
+Where published by the service:
 
 - Events received/accepted.
 - Matched vs unmatched rules.
 - Rule invocation count/target attempts.
-- Target delivery success/failure/throttling.
-- Retry volume và DLQ/quarantine count.
-- Latency từ source/bus đến target khi metric có.
+- Target delivery successes/failures/throttling.
+- Retry volume and DLQ/quarantine counts.
+- Latency from source/bus to target where available.
 - API errors/quota/auth failures.
-- Rule configuration changes và audit events.
+- Rule configuration changes and audit events.
 
-**Tên metric ở trên là nhóm tín hiệu cần tìm**, không cam kết Alibaba Cloud CloudMonitor/EventBridge cung cấp đúng từng tên hay từng chiều đo. Nếu thiếu, phát custom metrics từ relay/target và dùng audit/log/SDK requests.
+**These metric names represent signal categories to look for**, not a promise that Alibaba Cloud CloudMonitor/EventBridge exposes those exact names or dimensions. Where missing, emit custom metrics from relays/targets and inspect audit/log/SDK telemetry.
 
 ### 37.3. Consumer business metrics
 
 - Inbox duplicate no-op rate.
 - Business processing p95/p99 latency.
 - RDS transaction errors.
-- Payment/inventory reconciliation failures.
+- Payment/inventory reconciliation mismatches.
 - Target idempotency violation count.
-- Event schema version unsupported.
+- Unsupported event schema versions.
 - Per-aggregate version gap count.
 - Last successfully processed event time/source cutoff.
 
-**Một target invocation thành công chưa chắc customer workflow đã hoàn thành**. Đo business state ở consumer DB.
+**A successful target invocation does not confirm the customer workflow succeeded.** Measure business state inside consumer DBs.
 
-## 38. SLO của hệ thống xử lý sự kiện
+## 38. SLOs for event-processing systems
 
-Đặt SLO có mẫu số rõ.
+Define SLOs with clear denominators.
 
-Ví dụ:
+Examples:
 
-1. 99,9% business events **đã commit outbox** được EventBridge chấp nhận trong 2 phút.
-2. 99% `OrderPaid` được `loyalty-service` xử lý/chấp nhận hợp lệ trong 60 giây.
-3. Không có event `BLOCKED` quá 15 phút mà không cảnh báo.
-4. Không có business operation bị áp hai lần dù cùng event được deliver lại.
-5. Độ trễ báo cáo analytics có contract riêng, không đồng nhất với loyalty latency.
+1. 99.9% of **outbox-committed** business events accepted by EventBridge within 2 minutes.
+2. 99% of `OrderPaid` events validly processed/accepted by `loyalty-service` within 60 seconds.
+3. Zero `BLOCKED` events left unalerted past 15 minutes.
+4. Zero business operations applied twice despite redeliveries.
+5. Analytics reporting freshness carries its own contract, distinct from loyalty latency.
 
-**Đây là SLO minh họa nội bộ**, không phải SLA của Alibaba Cloud.
+**These are illustrative internal SLOs**, not Alibaba Cloud SLAs.
 
-### 38.1. Mẫu số không nên bắt đầu từ event đã vào bus
+### 38.1. Do not set the denominator at bus arrival
 
-Nếu outbox relay ngừng hoạt động, EventBridge không nhận event. Một dashboard chỉ đo “% target delivery success among events received by bus” có thể vẫn 100% nhưng nghiệp vụ mất toàn bộ event mới. Do đó business delivery SLO phải lấy mẫu số từ **RDS committed outbox events** hoặc một log nguồn tin cậy.
+If the outbox relay stalls, EventBridge receives zero events. A dashboard measuring "% target delivery success out of events received by bus" would still read 100% while the business loses all new events. Anchor business delivery SLOs on **RDS-committed outbox events** or another authoritative source log.
 
 ### 38.2. Latency breakdown
 
@@ -1444,30 +1444,30 @@ apply_lag   = t3 - t2
 end_to_end  = t3 - t0
 ```
 
-Không cộng p95 của các stage rồi gọi p95 end-to-end; percentile cần đo theo correlation event ID/transaction với timestamps thống nhất. NTP clock skew và delayed source time cũng phải được xét.
+Never sum individual stage p95s to claim an end-to-end p95; compute percentiles across correlated event/transaction IDs using consistent timestamps, accounting for NTP clock skew and delayed source clocks.
 
-## 39. Dashboard cho on-call và platform owner
+## 39. Dashboards for on-call and platform owners
 
-| Khu vực | Widget | Quyết định |
+| Area | Widgets | Decision |
 | --- | --- | --- |
-| EventBridge API | Accepted/error/throttling rate | Bus/publisher có hoạt động không |
-| Routing | Matched rule count theo source/type | Rule có match sai hay quá rộng |
-| Delivery | Target success/failure/retries | Target nào đang lỗi |
-| Outbox | Pending/oldest event, blocked count | Có events chưa từng tới bus không |
-| Consumer | Processed/error/duplicate/version gap | Side effects có đúng không |
-| Business | Order → loyalty/notification latency | Người dùng bị ảnh hưởng thế nào |
-| Security | Failed auth, IAM/rule changes | Có misconfiguration hoặc abuse |
-| Capacity | Publish QPS, target concurrency, DB IOPS | Cần rate limit/scale |
-| Cost | Event count, match fan-out, retry ratio, downstream compute | Bill tăng vì đâu |
-| DR | Last restored checkpoint, replay gap | Có thể khôi phục sau lỗi Region không |
+| EventBridge API | Accepted/error/throttling rates | Are buses/publishers healthy? |
+| Routing | Matched rule counts by source/type | Mis-matched or overly broad rules? |
+| Delivery | Target success/failure/retries | Which target is degraded? |
+| Outbox | Pending/oldest event, blocked count | Are committed events stuck before the bus? |
+| Consumer | Processed/error/duplicate/version gaps | Are side effects correct? |
+| Business | Order → loyalty/notification lag | How are users impacted? |
+| Security | Auth failures, IAM/rule changes | Misconfiguration or abuse? |
+| Capacity | Publish QPS, target concurrency, DB IOPS | Need rate limits or scaling? |
+| Cost | Event volume, match fan-out, retry ratios, compute | Why did the bill spike? |
+| DR | Last restored checkpoint, replay gap | Can we recover from a Region outage? |
 
-### 39.1. Tags và dimensions
+### 39.1. Tags and dimensions
 
-Nên có `environment`, `domain`, `bus`, `rule`, `target`, `event_type`, `error_class` ở mức cardinality có giới hạn. Không gắn `event_id`, `order_id` hoặc `email` vào metric labels của time series; lưu chi tiết đó trong logs/audit/traces có retention và permissions.
+Use bounded-cardinality labels: `environment`, `domain`, `bus`, `rule`, `target`, `event_type`, `error_class`. Never put `event_id`, `order_id`, or `email` into time-series metric labels; keep those in access-controlled, retention-bounded logs/audits/traces.
 
-## 40. Logging, tracing và audit
+## 40. Logging, tracing, and auditing
 
-Một log structure tối thiểu:
+Minimum structured log shape:
 
 ```json
 {
@@ -1486,157 +1486,157 @@ Một log structure tối thiểu:
 }
 ```
 
-Đây là **log JSON do ứng dụng tự thiết kế**, không phải output mặc định EventBridge. Không log raw payment payload, AccessKeys, secrets hoặc PII.
+This is an **application-defined JSON log**, not default EventBridge output. Never log raw payment payloads, AccessKeys, secrets, or PII.
 
-### 40.1. Audit IAM và rule mutations
+### 40.1. Auditing IAM and rule mutations
 
-Theo tính năng Alibaba Cloud ActionTrail, DMS hoặc log dịch vụ hỗ trợ, kiểm tra thay đổi:
+Using Alibaba Cloud ActionTrail, DMS, or supported service logs, track changes to:
 
-- Create/update/delete event bus.
-- Create/update/enable/disable rule.
-- Add/remove target.
-- IAM role/policy/grant changes.
-- Credential rotation và failed access.
-- DLQ/replay/manual redrive activities.
+- Creating/updating/deleting event buses.
+- Creating/updating/enabling/disabling rules.
+- Adding/removing targets.
+- IAM role/policy/grant updates.
+- Credential rotation and failed access attempts.
+- DLQ/replay/manual redrive operations.
 - Region/endpoint or environment changes.
 
-**Không mặc định ActionTrail lưu mọi event payload và mọi target invocation.** Event payload/log data plane có thể được thu bằng cơ chế khác, chịu giới hạn riêng và chi phí.
+**Do not assume ActionTrail captures every event payload or every target invocation.** Data-plane event logs use separate collection mechanisms with distinct limits and costs.
 
-## 41. Runbook: publisher không gửi được EventBridge
+## 41. Runbook: publisher fails to reach EventBridge
 
-### 41.1. Nhận diện
+### 41.1. Identification
 
-1. Lấy thời điểm UTC, bus/Region/instance, producer app version, RDS/outbox state.
-2. Kiểm tra publish errors: `AccessDenied`, invalid event schema, quota/throttling, network/DNS/TLS, server unavailable.
-3. Xác định tỷ lệ events từ RDS commit chưa được bus accept.
-4. Xem pending count/oldest age/disk usage.
-5. Kiểm tra mọi thay đổi IAM/endpoint/rule gần đây.
-6. Phân biệt EventBridge API không nhận với EventBridge nhận nhưng rule/target không deliver.
+1. Capture UTC timestamp, bus/Region/instance, producer app version, and RDS/outbox state.
+2. Check publish errors: `AccessDenied`, invalid event schema, quota/throttling, network/DNS/TLS, server unavailable.
+3. Measure the share of RDS-committed events not yet accepted by the bus.
+4. Check pending count, oldest age, and disk usage.
+5. Review recent IAM, endpoint, or rule changes.
+6. Separate EventBridge API rejection from EventBridge accepting yet rule/target failing delivery.
 
-### 41.2. Ổn định
+### 41.2. Stabilization
 
-- Với auth lỗi: khôi phục đúng role/credential, không cấp quyền root.
-- Với quota: bounded retry/backoff và thảo luận tăng quota/capacity.
-- Với invalid payload: chặn poison event và giữ audit/reprocess.
-- Với outage: bảo vệ RDS khỏi backlog tăng không kiểm soát; áp admission control theo business SLA.
-- Không sửa event ID khi retry và không phát event mới với business effect khác.
-- Không cho outbox publisher bypass review rồi gửi tới public HTTP URL không được phê duyệt.
+- Auth error: restore proper role/credentials; never grant root.
+- Quota: bounded retry/backoff and evaluate quota/capacity increases.
+- Invalid payload: quarantine poison events and preserve audit/reprocessing path.
+- Outage: protect RDS against runaway backlog growth; apply business-SLA admission control.
+- Never change event IDs on retry or emit new events for altered effects.
+- Never bypass review to point outbox publishers at unapproved public HTTP URLs.
 
-### 41.3. Khôi phục
+### 41.3. Recovery
 
-1. Xác minh connection/rights trên **test event source** được phép.
-2. Giảm retries/traffic để tránh thêm tải đột biến.
-3. Drain backlog theo tốc độ phù hợp target.
-4. Kiểm tra matching rules và consumer effects.
-5. Tính end-to-end lag và kiểm tra không có missing committed event.
-6. Lưu incident timeline, nguyên nhân, chi phí và corrective action.
+1. Verify connectivity/permissions using an authorized **test event source**.
+2. Throttle retries/traffic to avoid overwhelming recovering systems.
+3. Drain backlog at a target-safe rate.
+4. Verify rule matches and consumer business effects.
+5. Check end-to-end lag and confirm zero missing committed events.
+6. Document incident timeline, root cause, cost, and corrective actions.
 
-## 42. Runbook: rule match sai hoặc không có target invocation
+## 42. Runbook: rule mismatches or missing target invocations
 
-### 42.1. Case rule không match
+### 42.1. Rule does not match
 
-1. Ghi event envelope thực (redact payload nhạy cảm).
-2. So `type`/`source`/`subject` và các fields với rule pattern.
-3. Kiểm tra schema version, numeric/string, missing/null và case sensitivity theo syntax.
-4. Kiểm tra rule enabled, đúng bus và Region.
-5. Dùng event synthetic positive/negative để xác định match.
-6. Nếu thay rule, có review và rollback plan; không đổi mọi pattern sang wildcard trên production.
+1. Capture actual event envelope (redacting sensitive payload fields).
+2. Compare `type`/`source`/`subject` and fields against the rule pattern.
+3. Check schema version, numeric vs string types, missing/null values, and case sensitivity.
+4. Confirm the rule is enabled, on the right bus, and in the right Region.
+5. Test matching with synthetic positive/negative events.
+6. Put any rule edit through peer review with a rollback plan; never switch production patterns to wildcards.
 
-### 42.2. Case match nhưng target không chạy
+### 42.2. Rule matches yet target does not execute
 
-1. Kiểm tra target connector identity/role và endpoint.
-2. Check function/queue/HTTP target logs, errors và throttling.
-3. Check retry/DLQ/backoff/retention theo product.
-4. Kiểm tra content transformation, payload size và schema.
-5. Có thể disable target sai cấu hình để tránh loop/overload, nhưng phải giữ đường phục hồi event nếu business quan trọng.
-6. Replay có kiểm soát từ outbox/backup khi source có evidence, tránh duplicate side effects.
+1. Verify target connector identity/role and endpoint.
+2. Inspect function/queue/HTTP target logs, errors, and throttling.
+3. Check retry/DLQ/backoff/retention settings per product.
+4. Inspect content transformations, payload sizes, and schemas.
+5. Disable a misconfigured target if needed to stop loops/overload, keeping an event recovery path if business-critical.
+6. Perform controlled replay from outbox/backups with evidence, preventing duplicate side effects.
 
-### 42.3. Event được accepted nhưng “mất tích”
+### 42.3. Event accepted yet seemingly "missing"
 
-Không kết luận dữ liệu đã biến mất chỉ vì target log không có. Có thể:
+Never conclude data vanished merely because target logs look empty. Causes include:
 
-- Không match rule theo thiết kế.
-- Rule disabled/được đổi sau thời điểm publish.
-- Transformation lỗi.
-- Target throttling và retry đang chờ.
-- Target đã xử lý nhưng logs chưa đồng bộ.
-- Consumer event ID dedup no-op.
-- Retention/expiry theo service policy.
+- Intentionally unmatched by rule design.
+- Rule disabled or modified after publish.
+- Transformation failure.
+- Target throttled and queued in retries.
+- Target already processed yet logs lagged.
+- Consumer inbox deduped as a no-op.
+- Retention/TTL expired per service policy.
 
-Cần điều tra **route decision, target result và business DB** theo cùng event ID.
+Trace **route decisions, target execution outcomes, and business DBs** under the exact event ID.
 
-## 43. Runbook: target retries, DLQ và poison events
+## 43. Runbook: target retries, DLQs, and poison events
 
-1. Xác định target, rule, event type/schema version và failure code.
-2. Phân biệt transient (timeout, 429, RDS failover) với permanent (unsupported schema, bad signature).
-3. Kiểm tra retry count, next retry window, DLQ/failed delivery destination nếu supported.
-4. Đánh giá payload có nhạy cảm không trước khi trích xuất để debug.
-5. Tạo sửa lỗi trong staging với payload synthetic cùng schema.
-6. Đưa target release/permission fix qua change control.
-7. Redrive replay nhóm nhỏ, có dedup và đo business effect.
-8. Với event cũ, kiểm tra last aggregate version/inbox retention.
-9. Không replay tự động cả DLQ khi có side effects như payment/refund.
-10. Ghi tổng số events restored, duplicates no-op, unresolved và remediation.
+1. Identify target, rule, event type/schema version, and failure code.
+2. Separate transient errors (timeouts, 429, RDS failovers) from permanent errors (unsupported schemas, bad signatures).
+3. Inspect retry count, next retry window, and DLQ/failed delivery destination if supported.
+4. Check payload sensitivity before extracting samples for debugging.
+5. Develop and test fixes in staging with synthetic payloads matching the schema.
+6. Ship target code/permission fixes via change control.
+7. Canary-redrive a small batch with deduplication and measure business effects.
+8. For aged events, verify last aggregate versions and inbox retention.
+9. Never blindly auto-replay an entire DLQ carrying payment/refund side effects.
+10. Record restored event counts, dedup no-ops, unresolved items, and remediation.
 
-**DLQ không phải giải pháp lưu trữ vô hạn.** Nếu retention kết thúc, việc khôi phục dựa vào durable source (RDS outbox, event archive) mới có thể bảo vệ nghiệp vụ.
+**DLQs are not infinite storage.** Once retention expires, durable business recovery depends on the source of truth (RDS outbox, event archives).
 
-## 44. Runbook: event storm và vòng lặp routing
+## 44. Runbook: event storms and routing loops
 
-### 44.1. Dấu hiệu
+### 44.1. Symptoms
 
-- EventBridge inbound volume tăng bất thường so với committed business events.
-- Rule match/target invocations tăng theo cấp số nhân.
-- Một source/type lặp với cùng correlation ID/hop count.
-- Function Compute concurrency và request billing tăng nhanh.
-- RDS/queue bị overload dù traffic user không tăng.
-- Thêm rules gần đây hoặc adapter republish same event.
+- EventBridge inbound volume spikes sharply compared to committed business events.
+- Rule matches/target invocations grow exponentially.
+- Same source/type repeats with identical correlation IDs or growing hop counts.
+- Function Compute concurrency and request billing surge rapidly.
+- RDS/queues overload despite flat user traffic.
+- Recent rule additions or adapters republishing incoming events.
 
-### 44.2. Cách xử lý
+### 44.2. Mitigation
 
-1. Xác định bus/rule/target vòng lặp bằng logs/traces/config graph.
-2. Tạm **disable rule/target liên quan** theo quyền change/incident đã duyệt.
-3. Giới hạn producer rate và invocation concurrency, không dùng tài khoản root.
-4. Kiểm tra những events chưa đến consumer và business effects đã thực hiện.
-5. Sửa source/type/hopcount guard và test staging.
-6. Bật lại từng phần với quota/alerts, không replay tràn ngập.
-7. Đánh giá cost impact, billing anomalies và security blast radius.
-8. Viết postmortem, thêm loop detection trong IaC review.
+1. Pinpoint the looping bus/rule/target from logs/traces/config graphs.
+2. Temporarily **disable the offending rule/target** under approved change/incident authority.
+3. Cap producer rates and invocation concurrency; never use root credentials.
+4. Audit events not yet delivered and business effects already committed.
+5. Fix source/type/hopcount guards and test in staging.
+6. Re-enable incrementally with quotas and alerts; avoid flood replays.
+7. Assess cost impact, billing anomalies, and security blast radius.
+8. Write a postmortem and add loop detection to IaC reviews.
 
-## 45. HA, RPO/RTO và Disaster Recovery
+## 45. HA, RPO/RTO, and Disaster Recovery
 
-### 45.1. Những gì cần phục hồi
+### 45.1. What must be recovered
 
-- RDS business rows và outbox events.
+- RDS business rows and outbox events.
 - EventBridge buses/rules/targets/schema configs.
-- RAM roles, trust policies và secrets.
-- Function Compute/SAE/ACK consumer code và runtime configs.
-- Target databases/inbox/dedup state.
-- Broker queues/DLQ/retention và archived event payload nếu có.
-- Network routes, VPC endpoints và DNS.
-- Dashboards, alerts và audit retention.
+- RAM roles, trust policies, and secrets.
+- Function Compute/SAE/ACK consumer code and runtime configs.
+- Target databases/inboxes/dedup state.
+- Broker queues/DLQs/retention and archived event payloads if kept.
+- Network routes, VPC endpoints, and DNS.
+- Dashboards, alerts, and audit retention.
 
-Nếu chỉ phục hồi EventBridge bus mà thiếu RDS/outbox, không có bằng chứng events nào đã commit. Nếu chỉ phục hồi RDS nhưng rule/target khác môi trường, có thể gửi nhầm sự kiện sang production/staging.
+Restoring EventBridge buses without RDS/outbox leaves no proof of committed events. Restoring RDS while rules/targets point to the wrong environment risks cross-contaminating production and staging.
 
 ### 45.2. Cross-Region consistency
 
-Một Region A có order committed và EventBridge accepted, trong khi DR Region B chỉ có RDS snapshot cũ. Sau failover, target B nhận event cho order chưa có trong RDS B, hoặc ngược lại RDS B có order mà EventBridge B không có event. Thiết kế logical cutoff, event IDs, outbox reconciliation và idempotent replay là bắt buộc.
+Suppose Region A committed an order and EventBridge accepted the event, while DR Region B holds an older RDS snapshot. After failover, Region B's target may receive an event for an order absent from RDS B, or RDS B may hold orders never emitted to EventBridge B. Logical cutoffs, event IDs, outbox reconciliation, and idempotent replay are mandatory.
 
-**Multi-zone availability không tự bằng cross-Region zero-data-loss.** Không hứa RPO=0 nếu chưa có durability/replication architecture và test failure modes.
+**Multi-zone availability does not equal cross-Region zero data loss.** Never promise RPO=0 without explicit replication/durability architecture and failure-mode testing.
 
 ### 45.3. DR drill
 
-1. Clone synthetic RDS/outbox state ở Region/staging lab khác được phép.
-2. Tạo bus/rules/targets từ IaC đã review.
-3. Khôi phục credential/trust policy/KMS phù hợp.
-4. Publish từ checkpoint đã chọn, giữ event IDs ổn định.
-5. Consumer inbox dedup.
-6. So sánh business state và số events với source manifest.
-7. Đo recovery time và data gap.
-8. Cleanup lab resources và ghi chi phí thực.
+1. Clone synthetic RDS/outbox state in an authorized DR Region/staging lab.
+2. Provision buses/rules/targets from reviewed IaC.
+3. Restore matching credentials/trust policies/KMS keys.
+4. Publish from the chosen checkpoint while keeping event IDs stable.
+5. Verify consumer inbox deduplication.
+6. Reconcile business state and event counts against source manifests.
+7. Measure recovery time and data gaps.
+8. Clean up lab resources and log actual costs.
 
-## 46. Chi phí: một event có thể tạo nhiều lần tính phí
+## 46. Cost: a single event can generate multiple billable charges
 
-Ví dụ 1.000 `OrderPaid` events:
+Example with 1,000 `OrderPaid` events:
 
 ```text
 1,000 source events accepted
@@ -1656,9 +1656,9 @@ Add:
   cross-Zone/Region network if applicable
 ```
 
-Đây là **mô hình khối lượng**, không phải hóa đơn EventBridge: cách tính billable event, matching, target invocation, retry, region/edition và free quotas phải đọc bảng giá hiện hành. EventBridge và Function Compute có thể có pricing model khác nhau.
+This is a **volume model**, not an EventBridge invoice: exact billable events, matching rules, target invocations, retries, region/edition pricing, and free tiers come from current price sheets. EventBridge and Function Compute bill under separate models.
 
-### 46.1. Mẫu cost estimate
+### 46.1. Cost estimate template
 
 ```text
 Total event-driven platform cost ≈
@@ -1673,31 +1673,31 @@ Total event-driven platform cost ≈
 + incident and operational overhead
 ```
 
-### 46.2. Các nguyên nhân bill shock
+### 46.2. Causes of bill shock
 
-- Một rule mới match **mọi** event.
-- Một event bị fan-out 20 targets không cần thiết.
-- Content transformation lỗi khiến delivery retry hàng loạt.
-- Recursive routing loop.
-- DLQ/replay không có rate limit.
-- Function Compute target timeout/retry làm duration tăng.
-- SLS logs chứa mọi payload, retention dài.
-- Cross-region fan-out không được tính vào budget.
-- Tạo bus per tenant quá nhiều so với quota/chi phí quản lý.
+- A new rule matches **every** event.
+- One event fans out to 20 unnecessary targets.
+- Broken content transformation causes mass delivery retries.
+- Recursive routing loops.
+- Unthrottled DLQ replays.
+- Function Compute target timeouts/retries inflating billed duration.
+- SLS logs capturing full payloads with long retention.
+- Unbudgeted cross-region fan-out.
+- Creating too many per-tenant buses exceeding management quotas/costs.
 
 ### 46.3. Guardrails
 
-- Budget owner, quota/rate limit, alarms theo event volume và target errors.
-- Labels low-cardinality để phân bổ chi phí theo domain/owner.
-- Concurrency caps tại target, bulkhead/circuit breaker.
-- Giới hạn retries và backfill/replay được phê duyệt.
-- Event schema tối thiểu, payload limit, không gửi object lớn trực tiếp.
-- Có runbook dừng rule gây loop.
-- Kiểm tra giá và quota của **mọi dịch vụ downstream**, không chỉ EventBridge.
+- Assign budget owners, quotas/rate limits, and alarms on event volumes and target errors.
+- Use low-cardinality labels to allocate costs by domain/owner.
+- Enforce target concurrency caps, bulkheads, and circuit breakers.
+- Cap retries and require approval for backfills/replays.
+- Keep event schemas lean with payload caps; never embed huge objects directly.
+- Maintain runbooks to kill looping rules immediately.
+- Check pricing and quotas of **all downstream services**, not just EventBridge.
 
-## 47. Capacity sizing: fan-out và downstream bottleneck
+## 47. Capacity sizing: fan-out and downstream bottlenecks
 
-Giả sử:
+Suppose:
 
 ```text
 OrderPaid ingress:         500 events/second
@@ -1708,39 +1708,39 @@ Loyalty capacity:         300 per second
 Analytics capacity:       2,000 per second
 ```
 
-Ở lưu lượng này, **loyalty** không theo kịp (`300 < 500`) nếu mỗi event cần một effect; backlog/retries/throttling tăng tùy integration. Dù EventBridge có thể route 500 events/s, business SLO loyalty vẫn không đạt.
+At this rate, **loyalty** falls behind (`300 < 500`) if every event needs an effect; backlogs/retries/throttling accumulate per integration. Even when EventBridge routes 500 events/s smoothly, loyalty's business SLO still breaks.
 
-### 47.1. Nâng capacity ở đâu?
+### 47.1. Where to scale capacity?
 
-- Nếu publisher/outbox chậm: scale relay hoặc tối ưu DB index/poll, kiểm tra EventBridge quota.
-- Nếu rule/target throttled: kiểm tra connector limits, target concurrency và retry policy.
-- Nếu consumer DB nghẽn: tối ưu transactions, indexes, sharding hoặc admission control.
-- Nếu Function Compute cold starts làm latency tăng: đánh giá runtime/instance/concurrency options theo product support.
-- Nếu hot aggregate cần ordering: thêm replicas có thể không tăng throughput vì phải xử lý serial theo key.
-- Nếu payload lớn: dùng OSS object reference có quyền hạn/TTL và kiểm chứng integrity, không gửi hàng MB event body vô điều kiện.
+- Slow publisher/outbox: scale relays or tune DB indexes/polling; check EventBridge quotas.
+- Throttled rule/target: check connector limits, target concurrency, and retry policies.
+- Saturated consumer DB: optimize transactions, indexes, sharding, or admission control.
+- Function Compute cold-start latency: evaluate runtime/instance/concurrency options per product support.
+- Hot ordered aggregates: adding replicas may not boost throughput if processing must serialize by key.
+- Large payloads: use scoped/TTL-bounded OSS object references with integrity checks instead of multi-MB event bodies.
 
-### 47.2. Đặt bulkhead theo target
+### 47.2. Isolate bulkheads per target
 
-Analytics xử lý chậm không nên làm notification hoặc inventory bị kẹt nếu routing/integration hỗ trợ isolation. Tách consumer groups/queues/targets/resource quotas khi phù hợp, không gom mọi business action vào một function đơn nhiệm với một lỗi làm chết cả fan-out.
+Slow analytics should never stall notifications or inventory if routing/integrations support isolation. Separate consumer groups, queues, targets, and resource quotas rather than cramming every business action into one shared monolithic function where a single bug breaks the entire fan-out.
 
-## 48. Lab 1 — Tạo custom event bus và rule lọc OrderPaid
+## 48. Lab 1 — Create a custom event bus and OrderPaid filter rule
 
-**Phạm vi:** chỉ staging/lab, tài khoản Alibaba Cloud có quyền EventBridge và target được cấp phép. Không dùng production bus, customer data thật hoặc credentials chia sẻ trong code.
+**Scope:** staging/lab only, using an Alibaba Cloud account authorized for EventBridge and permitted targets. Never use production buses, real customer data, or shared credentials in code.
 
-### 48.1. Kịch bản
+### 48.1. Scenario
 
-1. Chọn Region/edition có custom bus, custom source và target được hỗ trợ.
-2. Tạo bus `commerce-business-lab` và source `/commerce/order-service-lab` theo naming rules sản phẩm.
-3. Tạo Function Compute handler lab hoặc target giả có cơ chế log được phê duyệt.
-4. Tạo rule chỉ nhận `com.shop.order.paid.v1` từ nguồn lab.
-5. Test `OrderCreated` và `OrderPaid` synthetic.
-6. Xác minh chỉ event match đúng đi tới target.
-7. Kiểm tra IAM: identity không có quyền publish phải bị từ chối.
-8. Ghi event ID, source/type, bus/rule/target, thời điểm và kết quả delivery.
-9. Kiểm tra negative test với source không hợp lệ.
-10. Dọn rule/target/bus test và Function Compute/logs theo chính sách.
+1. Choose a Region/edition supporting custom buses, custom sources, and targets.
+2. Create bus `commerce-business-lab` and source `/commerce/order-service-lab` per product naming rules.
+3. Create a lab Function Compute handler or approved mock logging target.
+4. Create a rule matching only `com.shop.order.paid.v1` from the lab source.
+5. Send synthetic `OrderCreated` and `OrderPaid` events.
+6. Verify only matching events reach the target.
+7. Test IAM: an identity lacking publish permission must be rejected.
+8. Record event IDs, source/type, bus/rule/target, timestamps, and delivery results.
+9. Run a negative test with an invalid source.
+10. Clean up test rules, targets, buses, Function Compute resources, and logs per policy.
 
-### 48.2. Mẫu dữ liệu
+### 48.2. Sample payload
 
 ```json
 {
@@ -1759,60 +1759,60 @@ Analytics xử lý chậm không nên làm notification hoặc inventory bị k�
 }
 ```
 
-Đây là CloudEvents JSON sample. Để gửi bằng EventBridge, **chuyển theo đúng request format/SDK chính thức** và nguồn được đăng ký. Không gửi JSON này tới URL tùy ý với giả định EventBridge API tự nhận.
+This is a CloudEvents JSON sample. To publish to EventBridge, **convert into the official request format/SDK** using your registered source. Never send this raw JSON to an arbitrary URL assuming EventBridge accepts it directly.
 
-### 48.3. Bằng chứng nộp
+### 48.3. Evidence to submit
 
-- Sơ đồ bus/source/rule/target.
-- Pattern thực đã xác minh trên EventBridge edition.
-- Event mẫu match và không match.
-- Delivery log/metric có source/target rõ ràng.
-- Positive và negative IAM authorization tests.
-- Không còn tài nguyên lab tính phí sau cleanup.
+- Diagram of bus/source/rule/target.
+- Verified pattern from your EventBridge edition.
+- Matching and non-matching sample events.
+- Delivery logs/metrics clearly showing source and target.
+- Positive and negative IAM authorization tests.
+- Confirmation of zero billable lab resources remaining after cleanup.
 
-## 49. Lab 2 — Fan-out đến hai targets độc lập
+## 49. Lab 2 — Fan-out to two independent targets
 
-**Mục tiêu:** kiểm chứng một event có thể kích hoạt hai chức năng, đồng thời một target lỗi không làm tự động rollback business transaction.
+**Objective:** verify one event can trigger two functions while one target failing does not automatically roll back the business transaction.
 
-1. Dùng bus đã tạo hoặc bus lab riêng được phép.
-2. Cấu hình rule/targets theo khả năng EventBridge: target A log/order notification, target B aggregate metrics.
-3. Gửi `OrderPaid` synthetic có stable event ID.
-4. Kiểm tra cả A và B nhận đúng contract.
-5. Mô phỏng target A tạm unavailable trong lab.
-6. Quan sát EventBridge delivery/retry theo product policy, target B vẫn có thể thành công nếu routing hỗ trợ tách biệt.
-7. Khôi phục A và kiểm tra duplicate delivery/inbox.
-8. Thay schema thêm field optional, kiểm chứng không làm rule B mất match.
-9. Đo target invocations/attempts và tính khối lượng fan-out.
-10. Dọn test resources.
+1. Reuse your lab bus or create an authorized lab bus.
+2. Configure rules/targets per EventBridge capability: target A logs/order notifications, target B aggregates metrics.
+3. Send a synthetic `OrderPaid` event with a stable event ID.
+4. Verify both A and B receive the expected contract.
+5. Simulate temporary unavailability on target A in the lab.
+6. Observe EventBridge delivery/retries per policy while target B still succeeds under isolated routing.
+7. Restore A and verify duplicate delivery/inbox handling.
+8. Add an optional field to the schema and confirm rule B still matches.
+9. Measure target invocations/attempts and calculate fan-out volume.
+10. Clean up test resources.
 
-**Nếu EventBridge edition chỉ cho phép một target trên mỗi rule**, tạo hai rules độc lập theo capabilities thực thay vì giả định target array luôn được hỗ trợ.
+**If your EventBridge edition allows only one target per rule**, create two separate rules matching actual capabilities rather than assuming multi-target arrays are always supported.
 
-## 50. Lab 3 — Transactional outbox với RDS và Spring Boot
+## 50. Lab 3 — Transactional outbox with RDS and Spring Boot
 
-**Mục tiêu:** chứng minh DB commit và event intent atomically persisted, dù EventBridge unavailable.
+**Objective:** demonstrate atomic persistence of DB commits and event intent, even while EventBridge is unavailable.
 
 ### 50.1. Setup
 
-- RDS MySQL lab, schema `orders` và `event_outbox`.
-- Spring Boot với một DataSource/transaction manager.
-- Một `DomainEventPublisher` fake hoặc EventBridge lab adapter.
-- Synthetic events, không chứa PII.
+- Lab RDS MySQL with `orders` and `event_outbox` schemas.
+- Spring Boot sharing one DataSource/transaction manager.
+- A mock `DomainEventPublisher` or EventBridge lab adapter.
+- Synthetic events free of PII.
 
 ### 50.2. Test cases
 
-| Case | Kỳ vọng |
+| Case | Expected |
 | --- | --- |
-| Business row commit + outbox insert | Cả hai tồn tại |
-| Outbox insert fail | Business row rollback |
-| App crash sau DB commit | Outbox `NEW` còn |
-| EventBridge unavailable | API policy có thể vẫn commit; outbox backlog tăng |
-| EventBridge accepted nhưng relay crash | Retry stable ID, có thể duplicate |
-| Relay mark published trước accepted | Không được phép |
-| Target consumer receive duplicate | Inbox local transaction no-op |
-| DDL/schema mismatch trong payload | `BLOCKED` + alert/reconciliation |
-| Outbox disk gần đầy | Backpressure/capacity plan, không xóa event chưa publish |
+| Business row commit + outbox insert | Both persist |
+| Outbox insert fails | Business row rolls back |
+| App crashes after DB commit | Outbox `NEW` row remains |
+| EventBridge unavailable | API may still commit per policy; outbox backlog grows |
+| EventBridge accepted then relay crashes | Retries stable ID; duplicate possible |
+| Relay marks published before acceptance | Disallowed |
+| Target consumer receives duplicate | Local-transaction inbox no-ops |
+| DDL/schema mismatch in payload | `BLOCKED` + alert/reconciliation |
+| Outbox disk nearly full | Backpressure/capacity plan; never delete unpublished events |
 
-### 50.3. DDL kiểm tra
+### 50.3. Verification SQL
 
 ```sql
 SELECT state, COUNT(*) AS event_count
@@ -1826,24 +1826,24 @@ ORDER BY created_at_utc
 LIMIT 100;
 ```
 
-Các rows `RETRY` cần một worker scheduler thật sự chọn lại theo `next_attempt_at_utc`. Đừng có code chuyển `state='RETRY'` nhưng query relay chỉ đọc `state='NEW'`: event sẽ bị bỏ quên dù chưa hết retention.
+`RETRY` rows require the scheduler query to actually pick them up by `next_attempt_at_utc`. Never write code transitioning rows to `state='RETRY'` while the relay polls only `state='NEW'`, stranding events until retention expires.
 
-## 51. Lab 4 — Retry/DLQ và idempotency của target
+## 51. Lab 4 — Retries/DLQs and target idempotency
 
-**Môi trường lab chỉ dùng test data.**
+**Lab environment uses test data only.**
 
-1. Tạo event `InvoiceRequested` synthetic với `eventId` ổn định.
-2. Function Compute/consumer đọc event và ghi `event_inbox` + business row trong một RDS transaction.
-3. Gửi cùng event hai lần; kiểm tra business effect chỉ commit một lần.
-4. Giả lập consumer crash sau DB commit trước ACK; bus/adapter có thể retry.
-5. Kiểm tra duplicate no-op và success response.
-6. Gửi payload sai schema/unsupported version; ghi error code.
-7. Nếu target integration hỗ trợ DLQ, thử chuyển message tới dead-letter path theo policy được cấp.
-8. Sửa adapter và replay event có idempotency.
-9. Kiểm tra inbox retention đủ cho replay horizon.
-10. Không tạo duplicate invoice/order dù event giao lại.
+1. Create a synthetic `InvoiceRequested` event with a stable `eventId`.
+2. Function Compute/consumer reads the event and writes `event_inbox` + business row in one RDS transaction.
+3. Deliver the same event twice; verify the business effect commits only once.
+4. Simulate consumer crash after DB commit before ACK; bus/adapter retries.
+5. Verify duplicate no-op and success response.
+6. Send a malformed schema/unsupported version payload; log error codes.
+7. If the target integration supports DLQs, test routing failed events to the dead-letter path per policy.
+8. Fix the adapter and replay the event idempotently.
+9. Confirm inbox retention covers the replay horizon.
+10. Verify zero duplicate invoices/orders despite redelivery.
 
-### 51.1. Kết quả cần quan sát
+### 51.1. Observations to record
 
 ```text
 event_id             d3ed...e97f
@@ -1854,11 +1854,11 @@ business_effect      once
 final_status         accepted/processed
 ```
 
-Không coi một log “duplicate skipped” đủ bằng chứng; đối chiếu DB state và unique constraints sau integration test.
+Do not treat a log line saying "duplicate skipped" as sufficient proof; verify DB row counts and unique constraints after integration tests.
 
-## 52. Lab 5 — Quan sát SLO và tính chi phí giả định
+## 52. Lab 5 — Observing SLOs and calculating assumed costs
 
-### 52.1. Dataset giả
+### 52.1. Synthetic dataset
 
 ```text
 Committed outbox events:          10,000
@@ -1868,26 +1868,26 @@ Average matching targets:          3
 Retry rate per target attempt:      8% (simplified)
 ```
 
-Yêu cầu:
+Tasks:
 
-1. Tính publish SLI = 9.970/10.000 = **99,7%**.
-2. Tính consumer SLI = 9.900/10.000 = **99%**, với giả định mỗi event cần consumer này và cùng cutoff.
-3. Với trung bình 3 targets, có khoảng **30.000 baseline deliveries**.
-4. Nếu 8% baseline target attempts được retry đúng một lần, **2.400 extra attempts**, tổng **32.400**.
-5. Nếu có recursive rule tăng 10 lần, tính lại volume và nhận diện nguy cơ bill shock.
-6. Tạo dashboard biểu diễn outbox lag, match rate, retries, target errors và business processing latency.
-7. Đề xuất alert trước khi outbox oldest age vượt 2 phút.
-8. Viết plan capacity/backpressure khi một target chỉ xử lý 70% inbound events.
-9. Phân biệt số phép tính giả định với bảng giá Alibaba Cloud thực.
-10. Kết luận SLO nào đạt/chưa đạt dựa ngưỡng tự chọn được business owner chấp thuận.
+1. Compute publish SLI = 9,970/10,000 = **99.7%**.
+2. Compute consumer SLI = 9,900/10,000 = **99%**, assuming every event requires this consumer on the same cutoff.
+3. With 3 targets on average, baseline deliveries ≈ **30,000**.
+4. If 8% of baseline target attempts retry once, **2,400 extra attempts**, totaling **32,400**.
+5. If a recursive rule amplifies 10x, recalculate volume and identify the bill-shock risk.
+6. Design dashboards showing outbox lag, match rates, retries, target errors, and business processing latency.
+7. Propose an alert firing before outbox oldest age exceeds 2 minutes.
+8. Write a capacity/backpressure plan when one target handles only 70% of inbound events.
+9. Contrast these assumed figures against real Alibaba Cloud pricing.
+10. Determine which SLOs pass/fail against thresholds approved by the business owner.
 
-### 52.2. Không lấy accepted count làm đầy đủ dữ liệu
+### 52.2. Never rely on accepted counts alone
 
-Nếu 30 events đã commit outbox không được bus accept, dashboard EventBridge có thể không nhìn thấy 30 events đó. Phải lấy denominator từ nguồn RDS/outbox, không chỉ logs đã accept của bus.
+If 30 outbox-committed events never reached the bus, EventBridge dashboards won't show those 30 missing events. Always anchor denominators on the RDS/outbox source rather than bus-accepted logs alone.
 
-## 53. Lab 6 — Cross-service workflow và event loop protection
+## 53. Lab 6 — Cross-service workflows and event-loop protection
 
-Một workflow giả:
+Sample workflow:
 
 ```text
 OrderPaid -> EventBridge
@@ -1896,197 +1896,195 @@ OrderPaid -> EventBridge
   -> Analytics Function -> DailyMetricsUpdated
 ```
 
-Bài tập:
+Exercise:
 
-1. Xác định event types và sources khác nhau cho từng step.
-2. Thiết kế rules chỉ match exact source/type, tránh self-trigger.
-3. Vẽ graph và xác định nơi nào có thể xảy ra cycle.
-4. Thêm hop count/causation ID do app enforce.
-5. Mô phỏng Function phát nhầm `OrderPaid` lần nữa.
-6. Dùng quota/rate limit và rule disable để chặn loop trong lab.
-7. Test duplicates/out-of-order cùng aggregate.
-8. Thiết kế compensation nếu tạo invoice thành công nhưng loyalty fail.
-9. Đo time-to-recover và cost của retries.
-10. Viết runbook và cleanup resources.
+1. Define distinct event types and sources for every step.
+2. Design rules matching exact sources/types to prevent self-triggering.
+3. Draw the topology graph and identify potential cycle points.
+4. Add app-enforced hop counts and causation IDs.
+5. Simulate a Function accidentally re-emitting `OrderPaid`.
+6. Use quotas/rate limits and rule disabling to break the loop in the lab.
+7. Test duplicates and out-of-order arrivals for the same aggregate.
+8. Design compensation when invoicing succeeds while loyalty fails.
+9. Measure time-to-recover and retry costs.
+10. Write a runbook and clean up resources.
 
-Đối với bước cần workflow state/timeout/human approvals, cân nhắc orchestrator thực thụ thay vì cố lập trình tất cả bằng event rules.
+For flows requiring persistent workflow state, long timeouts, or human approvals, consider a true orchestrator instead of encoding everything in event rules.
 
-## 54. Ma trận nghiệm thu hệ thống event bus
+## 54. Event bus system acceptance matrix
 
-| Hạng mục | Bằng chứng |
+| Item | Evidence |
 | --- | --- |
-| Kiến trúc | Source/bus/rules/targets có owner và phạm vi rõ |
-| Contract | CloudEvents/envelope + schema version + business semantics |
-| Publisher correctness | RDS+outbox commit atomically nếu dùng mô hình này |
-| Routing | Positive/negative tests cho type/source/fields |
-| Fan-out | Targets nhận event độc lập theo thiết kế |
-| IAM | Publisher/target roles least privilege, negative access tests |
-| Idempotency | Stable IDs + target inbox + business key |
-| Ordering | Có policy theo aggregate, out-of-order test |
-| Retry/DLQ | Sửa lỗi transient/permanent và replay có kiểm soát |
-| Availability | Outbox backlog/oldest age được giám sát |
-| Business SLO | Denominator từ committed events, đo consumer effect |
-| Schema evolution | Producer/consumers/rules compatibility tests |
-| Security | No secrets/PII leak, source trust và auth |
-| Multi-tenant | Không rò sự kiện giữa tenants |
-| Observability | Correlation ID, provider request IDs, logs/traces |
-| Cost | Fan-out, retries, compute, networking, logs và archive |
-| DR | Restore bus/IAM/RDS/outbox/target inbox, replay/reconcile |
-| Change control | Rule/target/IAM diffs có review và rollback |
-| Cleanup | Xóa đúng tài nguyên lab sau thử |
+| Architecture | Clear owners and scopes for sources/buses/rules/targets |
+| Contract | CloudEvents/envelope + schema versions + business semantics |
+| Publisher correctness | Atomic RDS+outbox commit if using outbox |
+| Routing | Positive/negative tests for types/sources/fields |
+| Fan-out | Targets receive events independently as designed |
+| IAM | Least-privilege publisher/target roles, negative access tests |
+| Idempotency | Stable IDs + target inbox + business keys |
+| Ordering | Aggregate ordering policy and out-of-order tests |
+| Retry/DLQ | Transient/permanent handling and controlled replay |
+| Availability | Monitored outbox backlog/oldest age |
+| Business SLO | Denominator from committed events; measures consumer effects |
+| Schema evolution | Producer/consumer/rule compatibility tests |
+| Security | Zero secrets/PII leaks, source trust, and auth |
+| Multi-tenant | Zero cross-tenant event leakage |
+| Observability | Correlation IDs, provider request IDs, logs/traces |
+| Cost | Estimates covering fan-out, retries, compute, networking, logs, archives |
+| DR | Restore bus/IAM/RDS/outbox/target inboxes; replay/reconcile |
+| Change control | Reviewed rule/target/IAM diffs with rollback |
+| Cleanup | Lab resources properly torn down post-testing |
 
 ## 55. Production checklist
 
-- [ ] Xác nhận Alibaba Cloud EventBridge edition/Region và capabilities thực tế.
-- [ ] Phân biệt event bus, event stream, message queue và workflow engine.
-- [ ] Mỗi bus có owner, environment, classification và budget.
-- [ ] Custom source/publisher identity được giới hạn quyền.
-- [ ] Default/system event bus không bị dùng như custom business bus nếu không đúng capability.
-- [ ] Bus/rule/target/IAM được version hóa và review theo IaC hoặc change control.
-- [ ] Rules có filter rõ source/type, test positive/negative.
-- [ ] Không dùng pattern `all events` khi không thật sự cần.
-- [ ] Content transformation có schema/version tests và PII review.
-- [ ] Có guard chống loop/recursive routing.
-- [ ] Event IDs ổn định, không đổi sau retry.
-- [ ] Contract gồm event type, source, subject, occurred_at_utc, schema version, payload tối thiểu.
-- [ ] Có compatibility/deprecation policy cho schema và replay cũ.
-- [ ] RDS write/event publish dual-write problem đã được giải quyết hoặc chấp nhận rủi ro rõ.
-- [ ] Nếu dùng outbox: business state + event row cùng một local DB transaction.
-- [ ] Relay mark published chỉ sau API acceptance được xác nhận.
-- [ ] Relay xử lý partial batch failures/ambiguous timeouts, retries và lease expiry.
-- [ ] Target consumer có inbox hoặc idempotency phù hợp side effects.
-- [ ] Payment/inventory có business operation key và reconciliation ngoài event ID.
-- [ ] Không giả định global event ordering/FIFO.
-- [ ] Có chính sách xử lý out-of-order/version gaps.
-- [ ] ACK target sau durable effect theo connector contract.
-- [ ] Kiểm tra retry/DLQ/retention theo target type/edition thực.
-- [ ] Có quarantine và manual replay workflow cho poison events.
-- [ ] HTTP target có authentication/signature và authorization.
-- [ ] RAM publisher, invoke role, target runtime role tách quyền và least privilege.
-- [ ] VPC/private connectivity/TLS/KMS được xem xét theo supported options.
-- [ ] Không phát secrets, card details hoặc PII không cần thiết.
-- [ ] Tenant boundaries được kiểm tra ở consumer, không tin tenant field đơn độc.
-- [ ] EventBridge accepted events được đối chiếu với RDS committed outbox count.
-- [ ] Metrics matched/unmatched, target failures, retries, oldest age, SLO và cost được theo dõi.
-- [ ] Metrics không gắn high-cardinality event IDs hoặc email làm labels.
-- [ ] Có alerts auth/quota/loop/DLQ/broker outage/backlog.
-- [ ] Bus/rules/targets/credentials/consumer state có backup/DR runbook.
-- [ ] Business RPO/RTO không bị suy từ cloud provider HA mặc định.
-- [ ] Cost model tính fan-out và downstream, không chỉ số events gốc.
-- [ ] Có guardrails chống event storm và replay không giới hạn.
-- [ ] Đã test staging source→rule→target→durable business effect.
-- [ ] Đã test producer crash, relay crash, target retry và idempotent no-op.
-- [ ] Đã test misconfigured rule, schema mismatch và target permission denied.
-- [ ] Có on-call owner, change ticket và postmortem process.
-- [ ] Lab resources không dùng đến đã được cleanup.
+- [ ] Verified actual Alibaba Cloud EventBridge edition/Region and capabilities.
+- [ ] Separated event buses, event streams, message queues, and workflow engines.
+- [ ] Every bus has an owner, environment, classification, and budget.
+- [ ] Custom source/publisher identities have tightly scoped permissions.
+- [ ] Default/system bus is not misused as a custom business bus without matching capability.
+- [ ] Buses/rules/targets/IAM are versioned and reviewed via IaC or change control.
+- [ ] Rules filter explicit sources/types with positive/negative tests.
+- [ ] Never use match-all `all events` patterns unnecessarily.
+- [ ] Content transformations pass schema/version tests and PII reviews.
+- [ ] Loop/recursive-routing guards are in place.
+- [ ] Event IDs stay stable across retries.
+- [ ] Contracts specify event type, source, subject, `occurred_at_utc`, schema version, minimal payload.
+- [ ] Compatibility/deprecation policies cover schemas and historical replays.
+- [ ] RDS write/event publish dual-write gap resolved or risk explicitly accepted.
+- [ ] If using outbox: business state and event row commit in the same local DB transaction.
+- [ ] Relays mark published only after confirmed API acceptance.
+- [ ] Relays handle partial batch failures, ambiguous timeouts, retries, and lease expiry.
+- [ ] Target consumers implement inboxes or side-effect idempotency.
+- [ ] Payments/inventory enforce business operation keys and reconciliation beyond event IDs.
+- [ ] No assumption of global event ordering/FIFO.
+- [ ] Out-of-order arrivals and version gaps have explicit handling policies.
+- [ ] Targets ACK only after durable commit per connector contract.
+- [ ] Verified retry/DLQ/retention behavior for actual target types and editions.
+- [ ] Quarantine and manual replay workflows exist for poison events.
+- [ ] HTTP targets enforce authentication/signatures and authorization.
+- [ ] RAM publisher, invoke role, and target runtime roles are separated with least privilege.
+- [ ] VPC/private connectivity/TLS/KMS evaluated against supported options.
+- [ ] No secrets, card details, or unnecessary PII emitted.
+- [ ] Consumers verify tenant boundaries rather than trusting raw tenant fields.
+- [ ] EventBridge accepted events reconciled against RDS committed outbox counts.
+- [ ] Metrics track matched/unmatched, target failures, retries, oldest age, SLOs, and cost.
+- [ ] Metrics avoid high-cardinality event IDs or emails as labels.
+- [ ] Alerts cover auth/quotas/loops/DLQs/broker outages/backlogs.
+- [ ] Backup/DR runbooks cover buses/rules/targets/credentials/consumer state.
+- [ ] Business RPO/RTO never inferred blindly from provider default HA.
+- [ ] Cost models include fan-out and downstreams, not just source event counts.
+- [ ] Guardrails block event storms and unbounded replays.
+- [ ] Tested staging end-to-end: source→rule→target→durable business effect.
+- [ ] Tested producer crashes, relay crashes, target retries, and idempotent no-ops.
+- [ ] Tested misconfigured rules, schema mismatches, and target permission denials.
+- [ ] On-call owners, change tickets, and postmortem processes established.
+- [ ] Unused lab resources cleaned up.
 
-## 56. Câu hỏi ôn tập
+## 56. Review questions
 
-1. Event bus giải quyết coupling giữa các microservices như thế nào?
-2. Event khác command và request/response ở điểm nào?
-3. Vì sao không nên phát `OrderPaid` trước khi payment commit?
-4. Vai trò khác nhau của EventBridge, RocketMQ, Function Compute, Serverless Workflow và RDS?
-5. Event bus và event stream có cùng semantics về retention/offset không?
-6. Vì sao một custom bus không nên gộp tất cả dữ liệu PII của mọi team?
-7. CloudEvents yêu cầu những context attributes nào?
-8. `id` khác `subject` và `correlationid` thế nào?
-9. `time` là business event time hay delivery time?
-10. Tại sao nên dùng UTC và `ZoneId`?
-11. Event contract cần owner, schema version và semantics gì?
-12. Vì sao event schema evolution có thể làm rule không match nữa?
-13. Rule pattern khác business authorization thế nào?
-14. Khi nào numeric filter có thể match sai?
-15. Fan-out có biến các target thành một distributed transaction không?
-16. Vì sao một target HTTP trả 200 không chứng minh side effect đã commit?
-17. Khi nào dùng content transformation thay Function Compute adapter?
-18. Vì sao `@Transactional` không bao trùm EventBridge API?
-19. Outbox bảo đảm atomicity ở ranh giới nào?
-20. Relay crash sau EventBridge accepted có thể dẫn đến điều gì?
-21. Vì sao event ID phải ổn định qua retry?
-22. Consumer inbox cần transaction nào?
-23. Inbox đủ bảo vệ payment external API chưa?
-24. Vì sao event bus không mặc định bảo đảm global ordering?
-25. Aggregate version giải quyết vấn đề nào và không giải quyết vấn đề nào?
-26. Event routing loop có dấu hiệu và hậu quả chi phí gì?
-27. Tại sao `tenantid` trong event không phải là authorization proof?
-28. Cần những quyền RAM nào trên ba đường publisher/bus/target?
-29. Vì sao HTTP target có thể bị gọi bypass EventBridge?
-30. Khi nào nên dùng OSS object reference thay vì phát full object?
-31. Tại sao metrics ở event bus có thể vẫn bình thường khi outbox relay bị dừng và sự kiện mới chưa tới bus?
-32. Delivery ACK và business processing success khác nhau như thế nào?
-33. Làm sao đo business SLO nếu 30 events chưa từng vào bus?
-34. Quota/throttling của Function Compute làm fan-out bị ảnh hưởng ra sao?
-35. Vì sao cần DLQ/replay có operator approval với payment events?
-36. Outbox/inbox/target queue retention phải liên quan nhau như thế nào?
-37. Nếu Region outage, bus được dựng lại nhưng RDS snapshot cũ thì phải làm gì?
-38. Tại sao cost tăng hơn ba lần khi ba targets và retry rate cao?
-39. Khi nào tách buses theo domain và khi nào dùng shared bus?
-40. Tiêu chí nào đủ để kết luận EventBridge architecture sẵn sàng production?
+1. How does an event bus resolve coupling between microservices?
+2. How does an event differ from a command and a request/response?
+3. Why shouldn't `OrderPaid` be emitted before payment commits?
+4. What are the distinct roles of EventBridge, RocketMQ, Function Compute, Serverless Workflow, and RDS?
+5. Do event buses and event streams share identical retention and offset semantics?
+6. Why shouldn't one custom bus aggregate PII across every team?
+7. Which context attributes does CloudEvents require?
+8. How does `id` differ from `subject` and `correlationid`?
+9. Does `time` represent business occurrence time or delivery time?
+10. Why use UTC and `ZoneId`?
+11. What ownership, schema version, and semantics must an event contract define?
+12. How can event schema evolution silently break rule matching?
+13. How do rule patterns differ from business authorization?
+14. When can a numeric filter fail to match?
+15. Does fan-out turn multiple targets into a single distributed transaction?
+16. Why doesn't an HTTP 200 from a target prove a side effect committed?
+17. When choose built-in content transformation over a Function Compute adapter?
+18. Why doesn't `@Transactional` wrap EventBridge API calls?
+19. At which boundary does an outbox guarantee atomicity?
+20. What happens if the relay crashes right after EventBridge accepts an event?
+21. Why must event IDs stay stable across retries?
+22. Which transaction must enclose a consumer inbox write?
+23. Is an event-ID inbox alone enough to protect external payment APIs?
+24. Why doesn't an event bus guarantee global ordering by default?
+25. What does an aggregate version solve, and what doesn't it solve?
+26. What are the symptoms and cost impacts of an event routing loop?
+27. Why isn't `tenantid` inside an event proof of authorization?
+28. Which RAM permissions apply along the publisher, bus, and target paths?
+29. How can an HTTP target be invoked bypassing EventBridge?
+30. When should an OSS object reference replace embedding the full object?
+31. Why can event bus metrics look healthy when a stalled outbox relay stops sending new events?
+32. How do delivery ACKs differ from business processing success?
+33. How do you compute business SLOs when 30 events never reached the bus?
+34. How do Function Compute quotas/throttling impact fan-out?
+35. Why must DLQ replays of payment events require operator approval?
+36. How should outbox, inbox, and target queue retentions relate?
+37. After a Region outage where the bus is rebuilt against an older RDS snapshot, what is needed?
+38. Why can costs multiply past 3x with three targets and high retry rates?
+39. When should buses be split by domain vs shared?
+40. What criteria prove an EventBridge architecture is production-ready?
 
-## 57. Đồ án tổng hợp: event bus cho nền tảng bán hàng
+## 57. Capstone project: event bus for an e-commerce platform
 
-**Bối cảnh:** `order-service` (Spring Boot trên SAE/ACK/ECS) ghi RDS MySQL. Sau khi order đã PAID, cần kích hoạt thông báo, loyalty, hóa đơn và analytics. Hệ thống dùng Alibaba Cloud EventBridge custom event bus, Function Compute và message queue/Serverless Workflow **khi phiên bản/Region hỗ trợ**. Dữ liệu phân tích cuối cùng có thể về OSS, tích hợp các lớp data governance theo module.
+**Context:** `order-service` (Spring Boot on SAE/ACK/ECS) writes to RDS MySQL. Once an order is PAID, it must trigger notifications, loyalty, invoicing, and analytics. The system uses an Alibaba Cloud EventBridge custom event bus, Function Compute, and message queues/Serverless Workflow **where supported by edition/Region**. Analytics data ultimately lands in OSS, integrating the module's data governance layers.
 
-### 57.1. Yêu cầu đầu ra
+### 57.1. Required deliverables
 
-1. Vẽ kiến trúc nguồn → outbox → relay → bus → rules/targets.
-2. Giải thích lý do chọn EventBridge thay direct synchronous API calls.
-3. So sánh bus với RocketMQ/SMQ và workflow coordinator.
-4. Định nghĩa JSON CloudEvents `OrderPaid` và schema version.
-5. Xây contract gồm owner, source, business semantics, PII classification.
-6. Đề xuất bus naming theo môi trường/domain và account.
-7. Tạo rule chỉ match order paid từ source hợp lệ.
-8. Thiết kế fan-out tới notification, loyalty và analytics; xác minh supported targets.
-9. Dùng Spring Boot RDS transaction + outbox có event ID ổn định.
-10. Viết publisher adapter outline qua SDK chính thức, có retry/partial failure.
-11. Thiết kế target consumer inbox và external payment idempotency.
-12. Mô tả cách ngăn order version cũ ghi đè order mới.
-13. Thiết kế event schema evolution v1 → v2 an toàn.
-14. Viết IAM matrix cho producer, EventBridge invoke role và targets.
-15. Thiết kế HTTP callback auth nếu có external endpoint.
-16. Xác định logging/trace fields và dashboard SLO end-to-end.
-17. Dự toán event volume, fan-out attempts, retries, Function Compute duration và RDS costs.
-18. Thử một misconfigured rule có thể gây loop và nêu remediation.
-19. Xây retry/DLQ/replay runbook với không trừ loyalty hai lần.
-20. Thiết kế DR/reconciliation nếu EventBridge Region và RDS bị hỏng.
-21. Có staging integration tests positive/negative/race/crash.
-22. Cung cấp production checklist và change approval evidence.
+1. Diagram source → outbox → relay → bus → rules/targets.
+2. Justify choosing EventBridge over direct synchronous API calls.
+3. Compare the bus against RocketMQ/SMQ and a workflow coordinator.
+4. Define the CloudEvents `OrderPaid` JSON and schema version.
+5. Write a contract covering owner, source, business semantics, and PII classification.
+6. Propose bus naming by environment/domain and account.
+7. Author rules matching paid orders from valid sources only.
+8. Design fan-out to notifications, loyalty, and analytics; verify supported targets.
+9. Implement Spring Boot RDS transaction + outbox with stable event IDs.
+10. Outline a publisher adapter using official SDKs with retries/partial failure handling.
+11. Design target consumer inboxes and external payment idempotency.
+12. Describe how to prevent stale order versions from overwriting newer states.
+13. Design safe v1 → v2 event schema evolution.
+14. Write an IAM matrix for producers, EventBridge invoke roles, and targets.
+15. Design HTTP callback auth if using external endpoints.
+16. Define logging/trace fields and end-to-end SLO dashboards.
+17. Estimate event volumes, fan-out attempts, retries, Function Compute duration, and RDS costs.
+18. Simulate a misconfigured looping rule and document remediation.
+19. Write a retry/DLQ/replay runbook guaranteeing loyalty points are never deducted/awarded twice.
+20. Design DR/reconciliation when both the EventBridge Region and RDS suffer faults.
+21. Include staging integration tests for positive/negative/race/crash cases.
+22. Deliver a production checklist and change-approval evidence.
 
-### 57.2. Tiêu chí đánh giá
+### 57.2. Evaluation rubric
 
-| Năng lực | Đạt khi |
+| Competency | Passing standard |
 | --- | --- |
-| Decoupling | Producer không hardcode danh sách downstream endpoints |
-| Contract | Envelope/schema version rõ, business semantics chính xác |
-| Reliability | Không thiếu ý định phát event sau RDS commit do crash |
-| Routing | Rules match đúng và không phát nhầm type/source |
-| Idempotency | Duplicate delivery không tạo duplicate business effect |
-| Security | RAM/target credentials hạn chế; no PII leak |
-| Observability | End-to-end SLI đo từ RDS commit tới consumer DB |
-| Cost | Có fan-out, retry và downstream compute estimate |
-| Operations | Có runbook/alerts, owner và DR recovery plan |
-| Verification | Có test failure/rollback và readback metadata/resource state |
+| Decoupling | Producer hardcodes no downstream endpoint lists |
+| Contract | Explicit envelope/schema version and accurate business semantics |
+| Reliability | Zero lost event intents after RDS commits despite crashes |
+| Routing | Rules match accurately without misrouting types/sources |
+| Idempotency | Duplicate deliveries yield zero duplicate business effects |
+| Security | Scoped RAM/target credentials; zero PII leaks |
+| Observability | End-to-end SLIs measured from RDS commit to consumer DB |
+| Cost | Includes fan-out, retries, and downstream compute estimates |
+| Operations | Runbooks/alerts, owners, and DR recovery plans present |
+| Verification | Includes failure/rollback tests and readback of metadata/resource states |
 
-**Chứng minh quan trọng:** nếu producer crash sau RDS commit trước EventBridge API call, outbox row còn và relay có thể phát lại. Nếu relay crash sau acceptance, event có thể xuất hiện hai lần; consumer inbox và business key ngăn effect trùng.
+**Key proof:** if a producer crashes after RDS commit before calling EventBridge, the outbox row persists and the relay recovers it. If the relay crashes after acceptance, duplicates may occur; consumer inboxes and business keys prevent duplicate effects.
 
-## 58. Tài liệu chính thức cần đối chiếu
+## 58. Official documentation to cross-check
 
-Trước khi triển khai thật trên Alibaba Cloud, đọc tài liệu đúng **product, edition, Region, API/SDK version và pricing model**:
+Before deploying on Alibaba Cloud, consult official documentation for your **product, edition, Region, API/SDK version, and pricing model**:
 
-- **Alibaba Cloud EventBridge — Overview / Event Buses:** mô hình event bus, custom/default buses, event sources, supported features và hạn mức.
-- **Alibaba Cloud EventBridge — Event Rules / Event Patterns:** cú pháp match, supported operators, filtering semantics, rule/target limits và examples.
-- **Alibaba Cloud EventBridge — Event Targets / Content Transformation:** target connectors được hỗ trợ, quyền invoke, payload mappings, retries, dead-letter/failure handling, quotas.
-- **Alibaba Cloud EventBridge — Event Streams:** phân biệt event streams và event buses, connector versions, data delivery semantics.
-- **Alibaba Cloud EventBridge — OpenAPI / SDK:** tạo bus/source/rule/target, phát events, request/response formats, partial errors và auth.
-- **Alibaba Cloud EventBridge — Monitoring / Tracing / Billing:** metrics, quotas, logs, audit, usage units và bảng giá theo Region.
-- **Alibaba Cloud Function Compute / Serverless Workflow / API Gateway:** invocation/auth/concurrency/retry/timeouts/billing và workflow orchestration semantics.
-- **Alibaba Cloud Cloud Message Queue for Apache RocketMQ / SMQ / Kafka:** delivery/ordering/consumer groups, retry/DLQ, retention và endpoint limitations.
-- **Alibaba Cloud ApsaraDB RDS for MySQL/PostgreSQL:** transactions, outbox schema, read replica lag, backups/PITR và locks.
-- **Alibaba Cloud RAM/VPC/KMS/ActionTrail/CloudMonitor/SLS/ARMS:** least privilege, encryption, audit, metrics, alerts và tracing.
-- **CloudEvents Specification 1.0:** required context attributes, JSON event format, extensions và semantic rules.
-- **Spring Framework / Spring Boot / JDBC:** `@Transactional` boundaries, proxy behavior, DataSource/transaction managers, scheduling, idempotent DB effects.
-- **Microservices patterns — Transactional Outbox / Idempotent Consumer / Saga:** consistency, duplicate delivery, replay và compensating actions.
+- **Alibaba Cloud EventBridge — Overview / Event Buses:** event bus models, custom/default buses, event sources, supported features, and quotas.
+- **Alibaba Cloud EventBridge — Event Rules / Event Patterns:** matching syntax, supported operators, filtering semantics, rule/target caps, and examples.
+- **Alibaba Cloud EventBridge — Event Targets / Content Transformation:** supported target connectors, invoke permissions, payload mappings, retries, dead-letter/failure handling, and quotas.
+- **Alibaba Cloud EventBridge — Event Streams:** differences between event streams and event buses, connector versions, and delivery semantics.
+- **Alibaba Cloud EventBridge — OpenAPI / SDK:** creating buses/sources/rules/targets, publishing events, request/response formats, partial errors, and auth.
+- **Alibaba Cloud EventBridge — Monitoring / Tracing / Billing:** metrics, quotas, logs, auditing, usage units, and regional pricing.
+- **Alibaba Cloud Function Compute / Serverless Workflow / API Gateway:** invocation/auth/concurrency/retries/timeouts/billing and workflow orchestration semantics.
+- **Alibaba Cloud Cloud Message Queue for Apache RocketMQ / SMQ / Kafka:** delivery/ordering/consumer groups, retries/DLQs, retention, and endpoint constraints.
+- **Alibaba Cloud ApsaraDB RDS for MySQL/PostgreSQL:** transactions, outbox schemas, read replica lag, backups/PITR, and locking.
+- **Alibaba Cloud RAM/VPC/KMS/ActionTrail/CloudMonitor/SLS/ARMS:** least privilege, encryption, auditing, metrics, alerts, and tracing.
+- **CloudEvents Specification 1.0:** required context attributes, JSON event format, extensions, and semantic rules.
+- **Spring Framework / Spring Boot / JDBC:** `@Transactional` boundaries, proxy behavior, DataSource/transaction managers, scheduling, and idempotent DB effects.
+- **Microservices patterns — Transactional Outbox / Idempotent Consumer / Saga:** consistency, duplicate deliveries, replay, and compensating actions.
 
-**Nguyên tắc cuối cùng:** **EventBridge giúp định tuyến sự kiện theo source, type, rules và targets — nó không tự bảo đảm giao dịch xuyên RDS và downstream, không tự bảo đảm exactly-once, ordering hoặc giữ sự kiện vĩnh viễn.** Hãy bắt đầu từ một event contract rõ, bus ownership và permissions; dùng outbox khi cần bảo vệ sự kiện sau DB commit, idempotent consumers cho duplicate delivery, quan sát từ nguồn tới business effect, thử các failure windows và kiểm soát fan-out/retry costs trước khi phục vụ production.
-
-
+**Final principle:** **EventBridge routes events by source, type, rules, and targets—it does not automatically make RDS and downstream changes transactional, guarantee exactly-once delivery, preserve global order, or retain events forever.** Start with clear event contracts, bus ownership, and permissions; use outboxes to safeguard post-commit events, idempotent consumers for duplicate deliveries, end-to-end observability from source to business effect, failure-window tests, and strict fan-out/retry cost controls before going live in production.

@@ -1,64 +1,64 @@
-# Đổi tên nguyên tử, fsync tệp, fsync thư mục và công bố tệp an toàn
+# Atomic Rename, File fsync, Directory fsync, and Safe File Publishing
 
-Trong mô-đun **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, người học tìm hiểu cách các thành phần của hệ thống máy tính phối hợp để bảo đảm hiệu năng, đồng bộ và độ tin cậy. Trong chương **Hệ thống tệp**, bài này tập trung vào một tình huống phổ biến: chương trình tạo hoặc cập nhật một tệp mà tiến trình khác có thể đọc cùng lúc, chẳng hạn tệp cấu hình, chỉ mục, manifest hay checkpoint.
+In the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, learners study how components of a computer system coordinate to ensure performance, synchronization, and reliability. In the **File Systems** chapter, this lesson focuses on a common scenario: a program creates or updates a file that other processes may read concurrently, such as configuration files, indexes, manifests, or checkpoints.
 
-Nếu chương trình ghi đè trực tiếp lên tệp đang được sử dụng, một tiến trình đọc có thể nhìn thấy nội dung mới chỉ được ghi một phần. Nếu chương trình chỉ đổi tên tệp tạm mà không đồng bộ dữ liệu và thư mục, tên mới có thể đã xuất hiện trong lúc hệ thống đang chạy nhưng thay đổi chưa được lưu bền vững sau sự cố mất điện. Để công bố tệp an toàn, cần kết hợp ba cơ chế: **đổi tên nguyên tử (atomic rename)**, **đồng bộ tệp bằng fsync**, và **đồng bộ thư mục bằng fsync**.
+If a program overwrites an in-use file directly, a reading process may see partially written new content. If a program merely renames a temporary file without synchronizing data and the directory, the new name may appear while the system is running yet the change is not durably saved across a power failure. To publish a file safely, three mechanisms must be combined: **atomic rename**, **file fsync**, and **directory fsync**.
 
-Bài viết mô tả hành vi phổ biến trên hệ thống tệp POSIX, đặc biệt là Linux. Một số chi tiết về tính bền vững phụ thuộc hệ điều hành, hệ thống tệp, thiết bị lưu trữ và cấu hình triển khai.
+This article describes common behavior on POSIX file systems, especially Linux. Some durability details depend on the operating system, file system, storage device, and deployment configuration.
 
-## 1. Vấn đề khi cập nhật trực tiếp một tệp đang được sử dụng
+## 1. The problem with updating an in-use file directly
 
-Giả sử một dịch vụ đọc cấu hình từ tệp settings.json. Một tiến trình triển khai phiên bản mới cần thay nội dung cấu hình. Cách đơn giản là mở tệp cũ để ghi, xóa nội dung cũ rồi ghi nội dung mới.
+Suppose a service reads configuration from `settings.json`. A deployment process needs to replace the configuration content. The naive approach is opening the old file for writing, erasing the old content, and writing the new content.
 
-Cách làm này tạo ra một khoảng thời gian mà tệp có thể rỗng hoặc chỉ chứa một phần dữ liệu. Nếu một tiến trình khác đọc đúng lúc đó, nó có thể nhận được dữ liệu không hoàn chỉnh, lỗi cú pháp hoặc trạng thái cấu hình không hợp lệ. Nếu tiến trình ghi bị dừng giữa chừng, tệp cũ đã bị phá hủy trong khi tệp mới chưa hoàn thành.
+This creates a window during which the file can be empty or contain only partial data. If another process reads at that moment, it may receive incomplete data, syntax errors, or invalid configuration state. If the writing process stops mid-way, the old file has already been destroyed while the new file is unfinished.
 
-Một giải pháp tốt hơn là tạo nội dung hoàn chỉnh ở một tệp tạm, sau đó thay thế tên đích bằng một thao tác đổi tên. Người đọc mở tệp trước thời điểm đổi tên có thể tiếp tục đọc phiên bản cũ; người đọc mở sau thao tác đổi tên sẽ thấy phiên bản mới. Nhờ vậy, người đọc không phải quan sát một tệp đang được ghi dở.
+A better solution is to build the complete content in a temporary file and then replace the target name with a rename operation. Readers that opened the file before the rename can continue reading the old version; readers that open after the rename will see the new version. Thus, readers do not observe a half-written file.
 
-Tuy nhiên, để hiểu đầy đủ giải pháp, cần phân biệt hai thuộc tính:
+However, to understand the solution fully, two properties must be distinguished:
 
-- **Tính nguyên tử (atomicity):** một thay đổi tên tệp được quan sát như một thao tác trọn vẹn trong không gian tên. Người đọc không nhìn thấy một trạng thái trung gian do thao tác đổi tên tạo ra.
-- **Tính bền vững (durability):** sau khi thao tác được xác nhận thành công, dữ liệu và thay đổi tên vẫn còn sau khi hệ thống khởi động lại do sự cố.
+- **Atomicity:** a filename change is observed as an all-or-nothing operation in the namespace. Readers do not see an intermediate state created by the rename operation.
+- **Durability:** once an operation is confirmed successful, the data and name change survive when the system restarts after a failure.
 
-Đổi tên nguyên tử giúp bảo vệ cách các tiến trình đang chạy nhìn thấy tên tệp. Nó không tự bảo đảm nội dung và tên mới đã được lưu bền vững trên thiết bị.
+Atomic rename protects how running processes observe the filename. It does not by itself guarantee that the content and new name have been durably saved on the device.
 
-## 2. Đổi tên nguyên tử hoạt động như thế nào?
+## 2. How does atomic rename work?
 
-Trên POSIX, lời gọi hệ thống **rename** thay đổi một entry trong thư mục: một tên cũ được đổi thành tên mới, hoặc tên đích được thay thế bằng entry đang được đổi tên. Khi nguồn và đích nằm trên cùng một hệ thống tệp, thao tác rename được thực hiện nguyên tử đối với các tiến trình quan sát không gian tên.
+On POSIX, the **`rename`** system call changes an entry in a directory: an old name is changed to a new name, or the target name is replaced by the renamed entry. When source and target reside on the same file system, the `rename` operation is performed atomically with respect to processes observing the namespace.
 
-Ví dụ, một chương trình có thể tạo tệp mới tên settings.json.tmp, ghi đầy đủ nội dung, rồi đổi tên nó thành settings.json. Nếu tệp đích đã tồn tại và việc thay thế được hệ thống tệp hỗ trợ, người đọc sẽ thấy tên settings.json trỏ tới phiên bản cũ hoặc phiên bản mới. Họ không nhìn thấy nội dung được sao chép từng phần vào tên đích.
+For example, a program can create a new file named `settings.json.tmp`, write the complete content, and then rename it to `settings.json`. If the target file already exists and replacement is supported by the file system, readers will see the name `settings.json` point to either the old version or the new version. They do not see contents being copied piecemeal into the target name.
 
-### Điều gì được bảo đảm?
+### What is guaranteed?
 
-Đổi tên nguyên tử có một số hệ quả quan trọng:
+Atomic rename has several important consequences:
 
-- Các tiến trình tra cứu tên tệp trong lúc rename không nhìn thấy một trạng thái mà thao tác rename mới thực hiện được một nửa.
-- Khi thay thế một tệp đích, tên đích được chuyển sang entry mới như một thao tác nguyên tử trong phạm vi hệ thống tệp.
-- Một tiến trình đã mở tệp cũ vẫn có thể tiếp tục đọc qua file descriptor của nó. File descriptor tham chiếu tới đối tượng tệp đã mở, không tự chuyển sang phiên bản mới chỉ vì tên trong thư mục đã đổi.
-- Một tiến trình mở tên đích sau khi rename hoàn tất sẽ nhận được phiên bản mới.
+- Processes looking up the filename during `rename` do not see a state where the rename is only half done.
+- When replacing an existing target file, the target name is switched to the new entry as an atomic operation within the scope of the file system.
+- A process that already opened the old file can continue reading through its file descriptor. The file descriptor references the open file object; it does not automatically switch to the new version just because the name in the directory changed.
+- A process opening the target name after `rename` completes will receive the new version.
 
-Điểm thứ ba giải thích vì sao một số dịch vụ không thấy thay đổi ngay lập tức: chúng giữ file descriptor mở từ trước. Muốn tải lại cấu hình, dịch vụ cần mở lại tên tệp hoặc có cơ chế phát hiện thay đổi phù hợp.
+The third point explains why some services do not see changes immediately: they keep an already-open file descriptor. To reload configuration, the service must reopen the filename or have an appropriate change-detection mechanism.
 
-### Điều kiện cùng hệ thống tệp
+### Same-file-system requirement
 
-Tính nguyên tử của rename thông thường yêu cầu nguồn và đích nằm trên cùng một hệ thống tệp. Đặt tệp tạm trong cùng thư mục với tệp đích là cách đơn giản để đáp ứng điều kiện này.
+Atomicity of `rename` normally requires the source and destination to reside on the same file system. Placing the temporary file in the same directory as the target file is a simple way to satisfy this condition.
 
-Nếu nguồn và đích ở hai hệ thống tệp khác nhau, lời gọi rename thường thất bại với lỗi EXDEV. Chương trình có thể sao chép dữ liệu sang hệ thống tệp đích rồi xóa nguồn, nhưng quy trình sao chép và xóa không có tính nguyên tử tương đương. Người đọc có thể nhìn thấy tệp đích đang được sao chép.
+If source and destination are on two different file systems, `rename` usually fails with `EXDEV`. The program could copy the data to the destination file system and delete the source, yet a copy-and-delete workflow lacks equivalent atomicity. Readers may see the target file mid-copy.
 
-Ngay cả khi hai thư mục khác nhau nhưng cùng một hệ thống tệp, cần kiểm tra các điều kiện cụ thể của hệ điều hành và loại entry. Đối với quy trình công bố tệp thông thường, dùng một thư mục cho cả tệp tạm và tên đích giúp đơn giản hóa việc đồng bộ.
+Even when using two different directories on the same file system, check specific operating system conditions and entry types. For normal file-publishing workflows, using one directory for both the temporary file and the target name simplifies synchronization.
 
-### Rename không đồng nghĩa với lưu bền vững
+### Rename is not synonymous with durable storage
 
-Sau khi rename trả về thành công, các tiến trình đang chạy có thể quan sát tên mới. Nhưng nếu hệ thống mất điện ngay sau đó, thay đổi thư mục có thể chưa được ghi bền vững. Khi khởi động lại, hệ thống tệp có thể phục hồi trạng thái tên cũ hoặc một trạng thái khác tùy hệ thống tệp và thời điểm dữ liệu được đồng bộ.
+After `rename` returns successfully, running processes can observe the new name. However, if the system loses power immediately afterward, the directory change may not yet be durably written. Upon restart, the file system may recover the old name state or another state depending on the file system and when data was synchronized.
 
-Do đó, rename giải quyết vấn đề công bố nguyên tử trong lúc hệ thống hoạt động. Để xây dựng quy trình có thể chịu được sự cố, chương trình còn phải đồng bộ nội dung tệp và entry trong thư mục.
+Therefore, `rename` solves atomic publication while the system is running. To build a crash-resilient workflow, the program must also synchronize file content and directory entries.
 
-## 3. fsync tệp: làm bền vững nội dung và metadata của tệp
+## 3. File fsync: making file content and metadata durable
 
-Khi chương trình gọi write, dữ liệu thường được chuyển vào bộ đệm của thư viện hoặc cache của hệ điều hành trước khi được ghi xuống thiết bị lưu trữ. Việc write trả về thành công thường chỉ cho biết hệ thống đã tiếp nhận số byte tương ứng; nó không tự khẳng định dữ liệu đã nằm trên phương tiện lưu trữ bền vững.
+When a program calls `write`, data is typically moved into a library buffer or OS cache before being written down to the storage device. A successful `write` return usually only indicates the system accepted those bytes; it does not assert that the data resides on durable storage media.
 
-Trên POSIX, **fsync(file_descriptor)** yêu cầu đồng bộ dữ liệu đã sửa đổi và metadata cần thiết của tệp xuống thiết bị lưu trữ theo hợp đồng của hệ điều hành. Ví dụ, kích thước tệp là metadata cần thiết để đọc được phần dữ liệu mới. Lời gọi chỉ trả về thành công sau khi hệ điều hành hoàn thành yêu cầu đồng bộ theo quy tắc nền tảng.
+On POSIX, **`fsync(file_descriptor)`** requests synchronizing modified data and necessary metadata of the file down to the storage device according to the operating system's contract. For example, file size is metadata needed to read the newly written data. The call returns success only after the operating system completes the synchronization request according to platform rules.
 
-Trong Python, đối tượng tệp có thể còn giữ dữ liệu trong bộ đệm ở tầng thư viện. Vì vậy, trước khi gọi os.fsync, cần gọi flush để chuyển dữ liệu từ bộ đệm của Python tới hệ điều hành.
+In Python, a file object may still hold data in library-level buffers. Therefore, before calling `os.fsync`, call `flush` to transfer data from Python's buffer to the operating system.
 
 ~~~python
 stream.write(content)
@@ -66,81 +66,81 @@ stream.flush()
 os.fsync(stream.fileno())
 ~~~
 
-Ba thao tác này có vai trò khác nhau:
+These three operations have distinct roles:
 
-| Thao tác | Vai trò |
+| Operation | Role |
 |---|---|
-| write | Ghi dữ liệu qua giao diện của chương trình |
-| flush | Đẩy dữ liệu trong bộ đệm của thư viện xuống hệ điều hành |
-| fsync | Yêu cầu hệ điều hành đồng bộ dữ liệu và metadata của tệp xuống lưu trữ bền vững |
+| `write` | Writes data through the program's interface |
+| `flush` | Pushes data in library buffers down to the operating system |
+| `fsync` | Requests the operating system to sync file data and metadata to durable storage |
 
-Đóng tệp là bước quản lý vòng đời file descriptor và có thể báo lỗi ghi còn tồn đọng, nhưng không nên xem close như một cam kết thay thế cho fsync khi ứng dụng cần bảo đảm độ bền sau sự cố.
+Closing a file is a file descriptor lifecycle step and can report remaining write errors, yet `close` should not be treated as a substitute guarantee for `fsync` when the application needs crash durability.
 
-### fsync và fdatasync
+### fsync and fdatasync
 
-Trên nhiều hệ thống POSIX có **fdatasync**, một lời gọi tập trung đồng bộ dữ liệu và metadata cần thiết để truy xuất dữ liệu, trong khi có thể bỏ qua một số metadata không ảnh hưởng đến khả năng đọc nội dung. **fsync** yêu cầu đồng bộ dữ liệu và metadata của tệp đầy đủ hơn.
+Many POSIX systems provide **`fdatasync`**, a call focused on synchronizing data and metadata needed to retrieve that data, while potentially skipping certain metadata that does not affect content readability. **`fsync`** requests synchronizing file data and metadata more completely.
 
-Đối với quy trình công bố tệp mới, fsync là lựa chọn dễ hiểu và thường được dùng vì chương trình muốn bảo đảm nội dung cùng các metadata cần thiết của phiên bản mới đã được ghi trước khi công bố tên tệp. Nếu tối ưu bằng fdatasync, cần hiểu rõ hợp đồng của nền tảng và metadata nào được bảo đảm.
+For publishing a new file, `fsync` is the straightforward and commonly used choice because the program wants to ensure the new version's content and necessary metadata are written before publishing the filename. If optimizing with `fdatasync`, understand the platform contract and which metadata is guaranteed.
 
-### Metadata phải được thiết lập trước khi đồng bộ
+### Metadata must be set before synchronizing
 
-Nếu tệp mới cần quyền truy cập, chủ sở hữu, ACL hoặc extended attributes cụ thể, chương trình nên thiết lập các thuộc tính đó trước lần fsync cuối cùng của tệp. Như vậy, nội dung và metadata mà ứng dụng dự định công bố được đồng bộ cùng nhau trước khi đổi tên.
+If the new file needs specific permissions, owner, ACLs, or extended attributes, the program should set those attributes before the final `fsync` of the file. That way, the content and metadata the application intends to publish are synchronized together before renaming.
 
-Ví dụ, tệp tạm do một API tạo ra có thể có quyền truy cập mặc định chỉ dành cho chủ sở hữu. Nếu phiên bản cuối cần quyền đọc cho một nhóm dịch vụ, chương trình phải thiết lập quyền thích hợp trước khi công bố. Việc thay đổi metadata sau rename sẽ tạo thêm một thay đổi cần đồng bộ và có thể để lộ một khoảng thời gian với quyền truy cập chưa đúng.
+For example, a temporary file created by an API may have default permissions restricted to the owner only. If the final version needs read permission for a service group, the program must set the appropriate permissions before publishing. Changing metadata after `rename` introduces an extra change needing synchronization and can expose a window with incorrect permissions.
 
-## 4. fsync thư mục: làm bền vững thay đổi tên tệp
+## 4. Directory fsync: making filename changes durable
 
-Một thư mục cũng là một đối tượng của hệ thống tệp. Nội dung logic của thư mục là tập hợp các entry ánh xạ tên sang đối tượng tệp hoặc thư mục con. Khi chương trình tạo, xóa hoặc đổi tên một entry, metadata của thư mục thay đổi.
+A directory is also a file system object. The logical content of a directory is the set of entries mapping names to file objects or subdirectories. When a program creates, deletes, or renames an entry, the directory's metadata/content changes.
 
-**fsync trên file descriptor của thư mục** yêu cầu hệ điều hành đồng bộ những thay đổi liên quan đến thư mục đó theo hỗ trợ của nền tảng. Trên Linux, chương trình thường mở thư mục bằng open với O_RDONLY và O_DIRECTORY, sau đó gọi fsync trên descriptor nhận được.
+**`fsync` on a directory file descriptor** asks the operating system to synchronize changes related to that directory according to platform support. On Linux, programs typically open the directory using `open` with `O_RDONLY` and `O_DIRECTORY`, then call `fsync` on the resulting descriptor.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~c
 int dir_fd = open("/srv/app/config", O_RDONLY | O_DIRECTORY);
 if (dir_fd == -1) {
-    /* Xử lý lỗi mở thư mục */
+    /* Handle directory open error */
 }
 
-/* Thực hiện rename tệp trong thư mục này. */
+/* Perform file rename inside this directory. */
 
 if (fsync(dir_fd) == -1) {
-    /* Thay đổi tên chưa được xác nhận bền vững. */
+    /* Name change is not confirmed durable. */
 }
 
 close(dir_fd);
 ~~~
 
-Đồng bộ file descriptor của tệp và đồng bộ file descriptor của thư mục bảo vệ hai loại trạng thái khác nhau:
+Syncing the file descriptor of the file and syncing the file descriptor of the directory protect two different kinds of state:
 
-- **fsync tệp:** bảo đảm nội dung và metadata của đối tượng tệp được đồng bộ.
-- **fsync thư mục:** bảo đảm thay đổi entry, chẳng hạn tên mới sau rename, được đồng bộ.
+- **File `fsync`:** ensures the file object's content and metadata are synchronized.
+- **Directory `fsync`:** ensures entry changes, such as the new name after `rename`, are synchronized.
 
-Nếu chỉ fsync tệp mới, nội dung của inode có thể đã bền vững nhưng entry tên mới vẫn chưa được xác nhận bền vững. Nếu chỉ fsync thư mục, entry mới có thể được lưu nhưng dữ liệu tệp chưa chắc đã được đồng bộ đầy đủ. Quy trình công bố an toàn cần cả hai, theo đúng thứ tự.
+If you only `fsync` the new file, the inode's content may be durable while the new name entry is not yet confirmed durable. If you only `fsync` the directory, the new entry may be saved while the file data is not yet fully synchronized. A safe publishing workflow needs both, in the proper order.
 
-### Đồng bộ một hay hai thư mục?
+### Sync one directory or two?
 
-Nếu tệp tạm và tên đích nằm trong cùng một thư mục, sau rename chỉ cần đồng bộ descriptor của thư mục đó.
+If the temporary file and the target name reside in the same directory, only that directory's descriptor needs to be synced after `rename`.
 
-Nếu rename di chuyển entry từ một thư mục nguồn sang một thư mục đích khác nhưng vẫn trên cùng hệ thống tệp, hai thư mục đều thay đổi: entry bị xóa khỏi thư mục nguồn và được thêm vào thư mục đích. Để yêu cầu tính bền vững cho cả hai thay đổi, chương trình cần fsync cả thư mục nguồn và thư mục đích sau rename.
+If `rename` moves an entry from a source directory to a different destination directory while still on the same file system, both directories change: the entry is removed from the source directory and added to the destination directory. To request durability for both changes, the program must `fsync` both the source directory and the destination directory after `rename`.
 
-Việc fsync thư mục có thể không được hỗ trợ giống nhau trên mọi hệ điều hành hoặc mọi loại hệ thống tệp. Một số nền tảng có thể trả lỗi khi fsync descriptor thư mục. Chương trình cần xác định hợp đồng hỗ trợ của môi trường triển khai thay vì bỏ qua lỗi này.
+Directory `fsync` may not be supported identically on every operating system or file system type. Some platforms can return an error when calling `fsync` on a directory descriptor. Programs need to verify the support contract of the deployment environment rather than ignoring this error.
 
-## 5. Quy trình công bố tệp an toàn
+## 5. Safe file-publishing workflow
 
-Một quy trình phổ biến để thay thế một tệp là tạo tệp tạm trong cùng thư mục, ghi dữ liệu, đồng bộ tệp, đổi tên tệp tạm sang tên đích và cuối cùng đồng bộ thư mục.
+A common workflow to replace a file is creating a temporary file in the same directory, writing data, syncing the file, renaming the temporary file to the target name, and finally syncing the directory.
 
-1. **Tạo tệp tạm trong thư mục đích.** Dùng tên duy nhất, tạo độc quyền để tránh đụng tên với tiến trình khác. Tệp tạm nằm cùng hệ thống tệp với tên đích.
-2. **Ghi toàn bộ nội dung.** Xử lý việc ghi thiếu byte hoặc lỗi giữa chừng. Thiết lập quyền, chủ sở hữu và metadata cần thiết trước khi công bố.
-3. **Đồng bộ tệp tạm.** Gọi fsync trên file descriptor sau khi đẩy bộ đệm thư viện xuống hệ điều hành. Kiểm tra lỗi trả về.
-4. **Đổi tên nguyên tử.** Dùng rename hoặc API tương đương để thay thế tên đích bằng tệp đã hoàn chỉnh.
-5. **Đồng bộ thư mục cha.** Gọi fsync trên descriptor của thư mục chứa entry vừa thay đổi để yêu cầu lưu bền vững việc công bố tên mới.
+1. **Create a temporary file in the target directory.** Use a unique name and exclusive creation to avoid name collisions with other processes. The temporary file resides on the same file system as the target name.
+2. **Write all content.** Handle short writes or mid-way errors. Set required permissions, owner, and metadata before publishing.
+3. **Sync the temporary file.** Call `fsync` on the file descriptor after flushing library buffers to the operating system. Check the return error.
+4. **Atomic rename.** Use `rename` or an equivalent API to replace the target name with the completed file.
+5. **Sync the parent directory.** Call `fsync` on the descriptor of the directory containing the changed entry to request durable storage of the newly published name.
 
-Thứ tự là quan trọng. Nếu đổi tên trước khi fsync tệp, người đọc có thể nhìn thấy tên mới trong khi nội dung chưa được yêu cầu đồng bộ. Nếu bỏ qua fsync thư mục, tên mới có thể chưa bền vững sau khi hệ thống gặp sự cố.
+Order matters. If you rename before syncing the file, readers may see the new name while the contents have not yet been requested to sync. If you skip syncing the directory, the new name may not survive a system crash.
 
-### Ví dụ Python trên Linux
+### Python example on Linux
 
-Ví dụ sau minh họa thay thế một tệp trong cùng thư mục. Nó dùng tempfile để tạo tệp tạm duy nhất, os.fsync để đồng bộ nội dung và metadata, os.replace để thay thế entry đích, rồi đồng bộ thư mục cha.
+The following example illustrates replacing a file in the same directory. It uses `tempfile` to create a unique temporary file, `os.fsync` to synchronize content and metadata, `os.replace` to replace the target entry, and then syncs the parent directory.
 
 ~~~python
 import os
@@ -163,7 +163,7 @@ def publish_atomically(path, content, mode=0o644):
         tmp_name = os.path.basename(tmp_path)
 
         stream = os.fdopen(tmp_fd, "wb")
-        tmp_fd = None  # stream chịu trách nhiệm đóng descriptor
+        tmp_fd = None  # stream is responsible for closing the descriptor
 
         with stream:
             stream.write(content)
@@ -193,93 +193,93 @@ def publish_atomically(path, content, mode=0o644):
         os.close(dir_fd)
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- **mkstemp** tạo và mở tệp tạm với tên duy nhất trong thư mục được chỉ định.
-- **flush** đẩy dữ liệu từ bộ đệm của Python xuống hệ điều hành.
-- **fchmod** thiết lập quyền của tệp trước khi đồng bộ và công bố.
-- **fsync(stream.fileno())** yêu cầu đồng bộ nội dung và metadata của tệp tạm.
-- **os.replace** thay entry đích bằng entry tệp tạm. Hai tên được thao tác tương đối với cùng directory descriptor.
-- **fsync(dir_fd)** yêu cầu đồng bộ thay đổi trong thư mục sau khi đổi tên.
-- Khối finally đóng descriptor và xóa tệp tạm nếu quy trình dừng trước khi rename hoàn tất. Nếu rename đã thành công, tên tạm không còn tồn tại nên thao tác xóa được bỏ qua.
+- **`mkstemp`** creates and opens a temporary file with a unique name in the specified directory.
+- **`flush`** pushes data from Python's buffer down to the operating system.
+- **`fchmod`** sets the file's permissions prior to synchronization and publication.
+- **`fsync(stream.fileno())`** requests syncing the temporary file's content and metadata.
+- **`os.replace`** replaces the target entry with the temporary file entry. Both names are operated on relative to the same directory descriptor.
+- **`fsync(dir_fd)`** requests syncing directory changes after the rename.
+- The `finally` block closes descriptors and deletes the temporary file if the workflow stops before `rename` completes. If `rename` succeeded, the temporary name no longer exists, so the unlink is skipped.
 
-Đây là ví dụ dành cho môi trường Unix/Linux có hỗ trợ directory descriptor và fsync thư mục. Trong chương trình thực tế, cần bổ sung xử lý lỗi theo nghiệp vụ, kiểm tra kiểu dữ liệu đầu vào, bảo toàn ACL/chủ sở hữu/xattr nếu cần và quyết định cách báo trạng thái khi fsync thư mục thất bại.
+This example targets Unix/Linux environments supporting directory descriptors and directory `fsync`. In production programs, add business-appropriate error handling, input validation, preservation of ACLs/ownership/xattrs if needed, and decide how to report status if directory `fsync` fails.
 
-Một điểm cần chú ý: nếu os.replace đã thành công nhưng fsync thư mục trả lỗi, phiên bản mới có thể đang hiển thị cho các tiến trình khác. Chương trình không thể giả định rằng thao tác chưa xảy ra hoặc tự động quay lại phiên bản cũ. Kết quả về độ bền lúc này chưa được xác nhận; ứng dụng cần báo trạng thái không chắc chắn, ghi nhận lỗi và có chiến lược kiểm tra hoặc phục hồi.
+One point to note: if `os.replace` succeeded yet directory `fsync` returns an error, the new version may already be visible to other processes. The program cannot assume the operation never happened or automatically roll back to the old version. Durability status is uncertain at that point; the application must report an uncertain state, log the error, and have an inspection or recovery strategy.
 
-## 6. Điều gì xảy ra nếu hệ thống gặp sự cố giữa quy trình?
+## 6. What happens if the system crashes mid-workflow?
 
-Một quy trình an toàn cần xem xét thời điểm mất điện hoặc kernel crash có thể xảy ra. Bảng sau mô tả trạng thái có thể quan sát sau khi khởi động lại. Kết quả chính xác còn phụ thuộc hệ thống tệp và thiết bị lưu trữ, nhưng các mốc đồng bộ giúp xác định điều gì đã được yêu cầu lưu bền vững.
+A safe workflow must consider when power loss or a kernel crash can occur. The following table describes observable states after restart. Exact outcomes still depend on the file system and storage device, yet synchronization milestones help determine what was requested to be stored durably.
 
-| Thời điểm xảy ra sự cố | Ý nghĩa đối với tệp đích |
+| Crash timing | Meaning for the target file |
 |---|---|
-| Trước khi ghi xong tệp tạm | Tệp tạm có thể thiếu dữ liệu hoặc không tồn tại; tên đích cũ chưa bị thay thế |
-| Sau fsync tệp tạm, trước rename | Nội dung tệp tạm đã được yêu cầu đồng bộ; tên đích cũ vẫn được giữ. Tệp tạm có thể còn lại để dọn dẹp |
-| Sau rename, trước fsync thư mục | Tiến trình đang chạy đã quan sát tên mới, nhưng thay đổi entry chưa được xác nhận bền vững; sau sự cố có thể mất hoặc quay lại trạng thái trước đó tùy hệ thống tệp |
-| Sau fsync thư mục thành công | Nội dung tệp đã được đồng bộ trước rename và thay đổi entry đã được yêu cầu đồng bộ; đây là điểm công bố có cam kết bền vững theo hợp đồng của nền tảng |
+| Before finishing writing the temporary file | The temporary file may lack data or not exist; the old target name has not been replaced |
+| After temporary file `fsync`, before `rename` | Temporary file contents have been requested to sync; the old target name is preserved. The temporary file may remain to be cleaned up |
+| After `rename`, before directory `fsync` | Running processes observed the new name, yet the entry change was not confirmed durable; after a crash it may be lost or revert to the previous state depending on the file system |
+| After successful directory `fsync` | File content was synced before `rename` and the entry change was requested to sync; this is the publication point with durability commitment per platform contract |
 
-Sự khác biệt giữa hai mốc cuối rất quan trọng. Sau rename, người đọc đang chạy có thể thấy phiên bản mới. Nhưng chỉ sau khi fsync thư mục thành công, chương trình mới có cơ sở để coi việc công bố tên mới đã được đồng bộ bền vững theo quy tắc của hệ điều hành và hệ thống tệp.
+The difference between the last two milestones is crucial. After `rename`, running readers can see the new version. Only after directory `fsync` succeeds does the program have grounds to consider the publication of the new name durably synchronized according to OS and file system rules.
 
-### Khi fsync trả lỗi
+### When fsync returns an error
 
-Không được bỏ qua lỗi từ fsync. Lỗi có thể cho biết dữ liệu chưa được đồng bộ như yêu cầu, thiết bị lưu trữ gặp vấn đề hoặc hệ thống tệp không hỗ trợ thao tác đó.
+Do not ignore errors from `fsync`. An error can indicate that data was not synchronized as requested, the storage device encountered a problem, or the file system does not support the operation.
 
-Cách xử lý tùy thuộc thời điểm:
+How to handle depends on timing:
 
-- Nếu fsync tệp tạm lỗi trước rename, không công bố tệp đó. Đóng và xóa tệp tạm nếu có thể; giữ nguyên tên đích cũ.
-- Nếu rename lỗi, kiểm tra nguyên nhân. Ví dụ, EXDEV cho biết nguồn và đích nằm trên các hệ thống tệp khác nhau; chương trình cần bố trí lại tệp tạm.
-- Nếu fsync thư mục lỗi sau rename, tên mới có thể đã được công bố trong bộ nhớ hệ thống. Không được tuyên bố cập nhật đã bền vững. Cần ghi nhận trạng thái không chắc chắn và thực hiện quy trình phục hồi phù hợp.
+- If temporary file `fsync` fails before `rename`, do not publish that file. Close and delete the temporary file if possible; keep the old target name intact.
+- If `rename` fails, check the cause. For example, `EXDEV` indicates source and destination reside on different file systems; the program needs to relocate the temporary file.
+- If directory `fsync` fails after `rename`, the new name may already have been published in system memory. Do not claim the update is durable. Record an uncertain state and perform an appropriate recovery procedure.
 
-Không phải mọi lỗi đều có thể khắc phục bằng cách gọi lại một cách mù quáng. Nếu thiết bị báo lỗi I/O, việc retry có thể tiếp tục thất bại; ứng dụng nên chuyển trạng thái hệ thống sang chế độ cần kiểm tra hoặc phục hồi.
+Not every error can be fixed by blindly retrying. If the device reports an I/O error, retrying may keep failing; the application should transition system state to a mode requiring inspection or recovery.
 
-## 7. Các lỗi thiết kế thường gặp
+## 7. Common design mistakes
 
-| Cách làm sai | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Ghi trực tiếp vào tệp đang được đọc | Người đọc có thể nhận nội dung rỗng hoặc một phần | Ghi tệp tạm hoàn chỉnh rồi rename |
-| Tạo tệp tạm trên hệ thống tệp khác | Rename có thể lỗi EXDEV; sao chép thay thế không còn nguyên tử | Tạo tệp tạm trong thư mục đích |
-| Chỉ gọi flush hoặc close | Dữ liệu có thể mới được chuyển vào cache của hệ điều hành | Gọi fsync khi cần độ bền |
-| Chỉ fsync tệp mà bỏ qua thư mục | Nội dung có thể bền vững nhưng entry mới chưa được xác nhận bền vững | fsync thư mục cha sau rename |
-| Chỉ fsync thư mục mà bỏ qua tệp | Tên mới có thể được lưu nhưng dữ liệu của tệp chưa được đồng bộ đầy đủ | fsync tệp trước rename |
-| Gọi rename rồi mới fsync tệp | Tên mới được công bố trước khi nội dung được yêu cầu đồng bộ | fsync tệp trước rename |
-| Bỏ qua lỗi fsync | Ứng dụng báo thành công dù độ bền chưa được xác nhận | Kiểm tra và xử lý mọi lỗi đồng bộ |
-| Dùng tên tệp tạm cố định | Hai tiến trình ghi có thể đụng nhau hoặc xóa nhầm tệp | Dùng tên duy nhất và tạo độc quyền |
-| Giả định rename giải quyết mọi cập nhật đồng thời | Hai writer vẫn có thể ghi đè kết quả của nhau | Dùng khóa, phiên bản hoặc cơ chế kiểm tra xung đột |
+| Writing directly to an in-use file | Readers may get empty or partial content | Write a complete temporary file then `rename` |
+| Creating the temporary file on another file system | `rename` can fail with `EXDEV`; copy-replace is not atomic | Create the temporary file in the target directory |
+| Calling only `flush` or `close` | Data may only have moved into OS cache | Call `fsync` when durability is required |
+| Syncing only the file and skipping the directory | Content may be durable, yet the new entry is not confirmed durable | `fsync` the parent directory after `rename` |
+| Syncing only the directory and skipping the file | New name may be saved, yet file data is not fully synced | `fsync` the file before `rename` |
+| Calling `rename` first and `fsync` on the file afterward | New name is published before content sync is requested | `fsync` the file before `rename` |
+| Ignoring `fsync` errors | Application reports success despite unconfirmed durability | Check and handle all sync errors |
+| Using a fixed temporary filename | Two writers can collide or delete each other's file | Use a unique name and exclusive creation |
+| Assuming `rename` resolves all concurrent updates | Two writers can still overwrite each other's result | Use locks, versions, or conflict checks |
 
-### Tính nguyên tử không giải quyết xung đột giữa nhiều writer
+### Atomicity does not resolve conflicts among multiple writers
 
-Giả sử hai tiến trình cùng đọc phiên bản cấu hình số 10, rồi mỗi tiến trình tạo một bản mới. Tiến trình A công bố phiên bản 11A; sau đó tiến trình B công bố phiên bản 11B. Mỗi lần rename đều nguyên tử, nhưng kết quả cuối cùng chỉ còn phiên bản của B. Thay đổi của A đã bị ghi đè.
+Suppose two processes both read configuration version 10, and each builds a new version. Process A publishes version 11A; then process B publishes version 11B. Each `rename` is atomic, yet the final result retains only B's version. A's change was overwritten.
 
-Nếu cần tránh mất cập nhật, ứng dụng phải có cơ chế phối hợp writer, chẳng hạn khóa tệp, một tiến trình ghi duy nhất, số phiên bản hoặc thao tác kiểm tra phiên bản hiện tại trước khi công bố. Atomic rename chỉ bảo vệ việc chuyển đổi một entry tên tệp.
+To avoid lost updates, the application must have writer coordination, such as file locks, a single writer process, version numbers, or checking the current version before publishing. Atomic `rename` only protects switching one filename entry.
 
-### Một lần rename không tạo giao dịch cho nhiều tệp
+### A single rename does not form a multi-file transaction
 
-Nếu một phiên bản ứng dụng gồm ba tệp cần được cập nhật cùng lúc, rename từng tệp riêng lẻ không tạo ra một giao dịch nguyên tử cho cả bộ ba. Người đọc có thể thấy hai tệp mới và một tệp cũ.
+If an application release consists of three files that must be updated together, renaming each file individually does not create an atomic transaction for all three. Readers may see two new files and one old file.
 
-Một thiết kế phổ biến là ghi mỗi phiên bản vào một thư mục riêng, đồng bộ các tệp và thư mục cần thiết, sau đó cập nhật một entry tham chiếu duy nhất như current hoặc manifest để chỉ tới phiên bản đã hoàn chỉnh. Điểm công bố cuối cùng trở thành một thay đổi tên duy nhất. Thiết kế này vẫn cần xác định chính xác thứ tự fsync cho các tệp, thư mục con và thư mục cha.
+A common design is to write each version into a separate directory, sync the required files and directories, and then update a single reference entry such as `current` or `manifest` to point to the completed version. The final publication point becomes one single name change. This design still requires determining the exact `fsync` ordering for the files, subdirectories, and parent directory.
 
-## 8. Giới hạn của bảo đảm độ bền
+## 8. Limits of durability guarantees
 
-fsync là yêu cầu đồng bộ qua hệ điều hành, nhưng kết quả cuối cùng còn phụ thuộc toàn bộ đường đi lưu trữ:
+`fsync` is a synchronization request through the operating system, yet the final outcome still depends on the entire storage path:
 
-- Hệ thống tệp phải triển khai đúng hợp đồng đồng bộ và xử lý metadata.
-- Bộ điều khiển lưu trữ, ổ đĩa hoặc thiết bị flash phải thực thi các lệnh flush/barrier theo đúng cam kết.
-- Lớp ảo hóa, RAID, cache ghi hoặc thiết bị mạng không được xác nhận hoàn tất trước khi dữ liệu thực sự đủ bền vững theo hợp đồng.
-- Hệ thống tệp mạng có thể có ngữ nghĩa khác với hệ thống tệp cục bộ; cần kiểm tra tài liệu của giao thức và máy chủ.
-- Một số nền tảng không hỗ trợ fsync thư mục hoặc có cách bảo đảm khác. Không nên mang nguyên giả định Linux sang mọi hệ điều hành.
+- The file system must properly implement synchronization and metadata handling contracts.
+- Storage controllers, drives, or flash devices must execute flush/barrier commands as promised.
+- Virtualization layers, RAID, write caches, or network devices must not acknowledge completion before data is genuinely durable per contract.
+- Network file systems can have different semantics from local file systems; check protocol and server documentation.
+- Some platforms do not support directory `fsync` or provide different guarantees. Do not carry Linux assumptions wholesale to every operating system.
 
-Độ bền cũng không đồng nghĩa với khả năng chống mọi loại mất dữ liệu. fsync không thay thế sao lưu, nhân bản, kiểm tra checksum hay cơ chế phục hồi ứng dụng. Nó giúp yêu cầu hệ thống lưu dữ liệu và thay đổi namespace theo đúng thứ tự cần thiết.
+Durability is also not synonymous with immunity to all forms of data loss. `fsync` does not replace backups, replication, checksum verification, or application recovery mechanisms. It helps instruct the system to store data and namespace changes in the required order.
 
-## 9. Khi nào nên dùng quy trình công bố tệp an toàn?
+## 9. When should safe file publishing be used?
 
-Mẫu tệp tạm, fsync và rename hữu ích khi một phiên bản hoàn chỉnh cần xuất hiện dưới một tên ổn định:
+The temporary file, `fsync`, and `rename` pattern is useful whenever a complete version needs to appear under a stable name:
 
-- **Tệp cấu hình:** dịch vụ chỉ đọc cấu hình cũ hoặc mới, tránh đọc nội dung đang ghi dở.
-- **Manifest triển khai:** một manifest mới chỉ được công bố sau khi tất cả tài nguyên mà nó tham chiếu đã sẵn sàng.
-- **Checkpoint:** tiến trình tính toán ghi trạng thái hoàn chỉnh rồi công bố checkpoint để có thể phục hồi sau sự cố.
-- **Chỉ mục hoặc metadata:** một chỉ mục mới được tạo ở nơi tạm rồi thay thế bản đang dùng.
-- **Tệp kết quả xử lý:** người tiêu thụ chỉ nhìn thấy kết quả khi chương trình đã ghi xong toàn bộ nội dung.
+- **Configuration files:** services read only the old or new configuration, avoiding half-written content.
+- **Deployment manifests:** a new manifest is published only after all resources it references are ready.
+- **Checkpoints:** compute processes write complete state and publish a checkpoint for crash recovery.
+- **Indexes or metadata:** a new index is built in a temporary location and then replaces the active one.
+- **Processed output files:** consumers see the result only when the program has finished writing all content.
 
-Trong mọi trường hợp, hãy xác định rõ điều gì cần được bảo vệ: người đọc không thấy dữ liệu dở dang, dữ liệu phải tồn tại sau sự cố, nhiều writer không được ghi đè lẫn nhau, hay một nhóm nhiều tệp phải được công bố đồng bộ. Mỗi yêu cầu cần cơ chế tương ứng.
+In all cases, clearly define what needs protection: readers never seeing partial data, data surviving crashes, multiple writers not overwriting each other, or a multi-file group being published together. Each requirement calls for a corresponding mechanism.
 
-Đổi tên nguyên tử cung cấp điểm chuyển đổi rõ ràng trong không gian tên. fsync tệp bảo vệ nội dung và metadata của phiên bản mới; fsync thư mục bảo vệ entry công bố phiên bản đó. Kết hợp đúng thứ tự, ba cơ chế tạo thành nền tảng cho việc cập nhật tệp tin cậy trên các hệ thống tệp hỗ trợ ngữ nghĩa tương ứng.
+Atomic rename provides a clean transition point in the namespace. File `fsync` protects the content and metadata of the new version; directory `fsync` protects the entry publishing that version. Combined in the right order, these three mechanisms form the foundation for reliable file updates on file systems supporting those semantics.

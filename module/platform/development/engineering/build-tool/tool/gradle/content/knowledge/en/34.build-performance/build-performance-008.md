@@ -1,39 +1,39 @@
-# Tối ưu pipeline theo module bị ảnh hưởng và dependency thực tế
+# Optimizing Pipelines by Impacted Modules and Real Dependencies
 
-**Chủ đề:** Build Tool Gradle  
-**Nhóm kiến thức:** Hiệu năng build
+**Topic:** Build Tool Gradle  
+**Knowledge Group:** Build Performance
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao **chỉ build module có file thay đổi** là chưa đủ khi module đó có **các module phụ thuộc phía sau (downstream consumers)**.
-2. Phân biệt đồ thị **project dependencies** với đồ thị **task execution dependencies**, và hai chiều **dependencies (upstream)**, **dependents (downstream)**.
-3. Tính **tập module bị ảnh hưởng** bằng cách kết hợp files thay đổi, module sở hữu files và **reverse transitive closure** của đồ thị phụ thuộc.
-4. Hiểu vì sao khi chạy **:app:check**, Gradle có thể xây outputs của thư viện upstream nhưng **không tự chạy mọi bài test của các thư viện đó**; pipeline phải chọn đúng check/test tasks.
-5. Phân biệt **api** và **implementation** trong java-library, **compile avoidance** và **incremental compilation** với việc chọn module để chạy regression tests.
-6. Thiết kế chính sách **fail closed** cho thay đổi toàn cục: settings.gradle, root Gradle config, buildSrc/build-logic, Gradle Wrapper, version catalogs, dependency locks, CI scripts, generated code và các file ngoài bản đồ modules.
-7. Tạo một **multi-project Gradle Groovy DSL + Java 17** với năm module: :contracts, :billing, :notifications, :app và :tools độc lập; chạy ứng dụng và kiểm tra các module bằng task thật.
-8. Viết một script Python 3 chỉ dùng standard library để chọn **Gradle task paths** cần chạy từ Git diff và đồ thị phụ thuộc, hỗ trợ xóa/đổi tên file và fallback an toàn.
-9. Chạy pipeline bằng một shell script có xử lý lỗi đúng, không bỏ qua failure của impact analyzer và không tạo false-green khi kết quả chọn task rỗng bất thường.
-10. Phối hợp lựa chọn module với **--parallel**, **Build Cache**, **Configuration Cache**, up-to-date checks, Java toolchains, các tests và chất lượng build.
-11. Thiết kế kiểm thử ở nhiều lớp: fast PR impacted checks, smoke/integration tests của downstream consumers, full scheduled/regression build và release gates.
-12. Đo **độ đúng trước thời gian tiết kiệm**: false negatives, số tasks được chọn, cache hit, thời gian critical path, chi phí phân tích diff và tốc độ feedback.
-13. Nhận diện những tình huống bắt buộc chọn thêm modules hoặc chạy full: API change, runtime behavior, public resources, dependency substitution, testFixtures, annotation processors, schema contracts, plugin/settings changes.
+1. Explain why **building only the module with changed files** is insufficient when that module has **downstream consumers**.
+2. Distinguish the **project dependency** graph from the **task execution dependency** graph, as well as the two directions: **dependencies (upstream)** and **dependents (downstream)**.
+3. Compute the **impacted module set** by combining changed files, file-owning modules, and the **reverse transitive closure** of the dependency graph.
+4. Understand why running **:app:check** causes Gradle to build upstream library outputs **without automatically running all tests of those upstream libraries**; the pipeline must select the right check/test tasks explicitly.
+5. Distinguish **api** vs. **implementation** in `java-library`, and separate **compile avoidance** / **incremental compilation** from choosing which modules require regression tests.
+6. Design a **fail-closed** policy for global changes: `settings.gradle`, root Gradle config, `buildSrc`/`build-logic`, Gradle Wrapper, version catalogs, dependency locks, CI scripts, generated code, and unmapped files.
+7. Build a **multi-project Gradle Groovy DSL + Java 17** repository with five modules (`:contracts`, `:billing`, `:notifications`, `:app`, and independent `:tools`), run the application, and verify modules with real tasks.
+8. Write a Python 3 script using only the standard library to select **Gradle task paths** from a Git diff and dependency graph, supporting file deletions/renames and safe fallbacks.
+9. Run the pipeline via a shell script with proper error handling that never swallows impact-analyzer failures or produces false-greens on unexpected empty task lists.
+10. Combine module selection with **--parallel**, **Build Cache**, **Configuration Cache**, up-to-date checks, Java toolchains, tests, and build quality checks.
+11. Structure layered verification: fast PR impacted checks, downstream consumer smoke/integration tests, scheduled full/regression builds, and release gates.
+12. Measure **correctness before time saved**: false negatives, selected task count, cache hits, critical-path duration, diff-analysis overhead, and feedback speed.
+13. Identify scenarios requiring wider module selection or full runs: API changes, runtime behavior, public resources, dependency substitution, `testFixtures`, annotation processors, schema contracts, and plugin/settings changes.
 
-**Nguyên tắc:** Gradle có khả năng chỉ thực thi những task outputs thật sự cần thiết bên trong một graph đã được yêu cầu, nhờ dependency graph, up-to-date checks, incremental compilation và Build Cache. **Pipeline chọn phạm vi QA** lại là một lớp quyết định khác: bạn phải chọn các module có khả năng chịu tác động, không chỉ những thư mục chứa file thay đổi. Một chiến lược impact sai có thể chạy rất nhanh nhưng bỏ sót regression.
+**Guiding principle:** Gradle executes only the task outputs genuinely needed inside a requested graph, thanks to its dependency graph, up-to-date checks, incremental compilation, and Build Cache. **Pipeline QA scoping** is a separate decision layer: you must select every module potentially impacted by a change, not merely directories containing edited files. A flawed impact strategy can run very fast while missing regressions.
 
-## 1. Hai câu hỏi khác nhau trong một pipeline
+## 1. Two Different Questions in a Pipeline
 
-Khi có thay đổi Git, hãy tách hai câu hỏi:
+On a Git change, separate two questions:
 
-**Câu hỏi A — Module nào có thể bị ảnh hưởng về behavior?**
+**Question A — Which modules could be affected in behavior?**
 
-Ví dụ thư viện :contracts thay đổi một loại dữ liệu public được :billing và :notifications dùng. :app sử dụng hai module này. Như vậy :billing, :notifications và :app đều có thể chịu tác động, dù Git diff chỉ có files dưới contracts/.
+For instance, library `:contracts` modifies a public data type used by `:billing` and `:notifications`. `:app` uses both of those modules. Thus `:billing`, `:notifications`, and `:app` are all potentially impacted, even though the Git diff only touches files under `contracts/`.
 
-**Câu hỏi B — Task nào Gradle phải chạy để hoàn thành check đã chọn?**
+**Question B — Which tasks must Gradle execute to satisfy the selected checks?**
 
-Sau khi pipeline yêu cầu :app:check, Gradle tự tính những compilation/processing outputs upstream cần để biên dịch/chạy các kiểm tra của :app. Chúng được nối bằng task dependencies hoặc variant-aware project dependency. Tuy nhiên điều đó **không đồng nghĩa** :contracts:check hoặc :billing:check cũng đã được yêu cầu.
+Once the pipeline requests `:app:check`, Gradle determines which upstream compilation/processing outputs are needed to compile and test `:app`. They are wired via task dependencies or variant-aware project dependencies. However, that **does not mean** `:contracts:check` or `:billing:check` was requested.
 
 ~~~text
 Git diff
@@ -55,8 +55,8 @@ Reverse dependency closure  ─────→ Impacted modules
                                      |
                          +-----------+-----------+
                          |                       |
-                   Upstream outputs        Tests/checks của
-                   cần để tiêu thụ       các module đã chọn
+                   Upstream outputs        Tests/checks of
+                   needed to consume       selected modules
                          |                       |
                          +-----------+-----------+
                                      |
@@ -64,33 +64,33 @@ Reverse dependency closure  ─────→ Impacted modules
                         Actual QA / task outcomes
 ~~~
 
-**Đừng nhầm một lớp thay cho lớp kia.** Gradle task graph không tự biết team muốn chạy regression tests của mọi downstream consumer; Git diff theo thư mục lại không tự biết hệ thống phụ thuộc thực tế.
+**Do not confuse one layer with the other.** Gradle's task graph does not automatically know your team wants regression tests run for every downstream consumer; conversely, a directory-based Git diff does not know your actual project dependency topology.
 
-### 1.1. Bốn khái niệm dễ nhầm
+### 1.1. Four easily confused concepts
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question answered | Example |
 |---|---|---|
-| Changed module | File thay đổi thuộc module nào? | contracts/src/main/java/... |
-| Upstream dependency | Module đang xét cần module nào? | :billing cần :contracts |
-| Downstream dependent | Module nào cần module đang xét? | :app cần :billing |
-| Task dependency | Task nào phải hoàn thành trước task đã chọn? | :app:compileJava cần classes/variant của :billing |
+| Changed module | Which module owns the edited file? | `contracts/src/main/java/...` |
+| Upstream dependency | Which module does this module need? | `:billing` needs `:contracts` |
+| Downstream dependent | Which module needs this module? | `:app` needs `:billing` |
+| Task dependency | Which task must finish before the selected task? | `:app:compileJava` needs classes/variant from `:billing` |
 
-**Ví dụ không chính xác:** “Thay file trong :contracts thì chỉ cần :contracts:check vì Gradle tự build mọi thứ liên quan.” Gradle chỉ chạy những tasks nằm trong graph được yêu cầu, không tự chọn mọi regression suite ở downstream.
+**Incorrect assumption:** “We edited a file in `:contracts`, so running `:contracts:check` alone is enough because Gradle builds everything related.” Gradle only runs tasks within the requested graph; it does not automatically trigger every downstream regression suite.
 
-### 1.2. “Bị ảnh hưởng” có nhiều cấp độ
+### 1.2. “Impacted” has multiple dimensions
 
-1. **Compile affected:** Đổi public API/ABI, classpath, type signature hoặc annotation có thể làm consumer phải recompile.
-2. **Runtime affected:** Không đổi ABI nhưng đổi method behavior, kết quả/side effects hoặc runtime resources.
-3. **Test affected:** Consumer tests kiểm tra behavior tích hợp hoặc assumptions có thể thất bại.
-4. **Packaging affected:** Thay manifest, assets, service loader files, native libraries, dependency versions.
-5. **Build configuration affected:** Đổi plugin, settings, Gradle properties, task wiring, generated sources hoặc CI scripts.
-6. **Deployment/release affected:** Artifact coordinates, publication metadata, container image, migration scripts và quality gates.
+1. **Compile affected:** Changing public API/ABI, classpath, type signatures, or annotations can force consumers to recompile.
+2. **Runtime affected:** Keeping the ABI intact while changing method behavior, outputs/side effects, or runtime resources.
+3. **Test affected:** Consumer tests asserting integrated behavior or assumptions may fail.
+4. **Packaging affected:** Changing manifests, assets, service loader files, native libraries, or dependency versions.
+5. **Build configuration affected:** Editing plugins, settings, Gradle properties, task wiring, generated sources, or CI scripts.
+6. **Deployment/release affected:** Artifact coordinates, publication metadata, container images, migration scripts, and quality gates.
 
-Một thay đổi có thể không làm Gradle recompile consumer nhờ **compile avoidance**, nhưng vẫn làm **consumer integration tests cần chạy** vì runtime behavior đã thay.
+A change can let Gradle skip recompiling a consumer via **compile avoidance** yet still require **running consumer integration tests** because runtime behavior changed.
 
-## 2. Đồ thị module: đọc đúng chiều
+## 2. The Module Graph: Reading Direction Properly
 
-Xét năm modules:
+Consider five modules:
 
 ~~~text
 :contracts
@@ -99,10 +99,10 @@ Xét năm modules:
     |                             |
     +----------> :notifications --+--> :app
 
-:tools                            (độc lập)
+:tools                            (independent)
 ~~~
 
-Mũi tên **producer → consumer**. Trong build.gradle, chiều khai báo ngược:
+Arrows point **producer → consumer**. In `build.gradle`, dependencies are declared in the reverse direction:
 
 ~~~groovy
 // billing/build.gradle
@@ -122,18 +122,18 @@ dependencies {
 }
 ~~~
 
-Vì vậy:
+Thus:
 
-- **upstream(:app)** gồm :billing, :notifications và qua chúng là :contracts.
-- **downstream(:contracts)** gồm :billing, :notifications và :app.
-- **downstream(:billing)** gồm :app.
-- **downstream(:notifications)** gồm :app.
-- **downstream(:app)** không có project consumer nào trong ví dụ.
-- **:tools** không liên quan những module trên.
+- **upstream(:app)** includes `:billing`, `:notifications`, and transitively `:contracts`.
+- **downstream(:contracts)** includes `:billing`, `:notifications`, and `:app`.
+- **downstream(:billing)** includes `:app`.
+- **downstream(:notifications)** includes `:app`.
+- **downstream(:app)** has no downstream project consumers in this example.
+- **:tools** is unrelated to the modules above.
 
 ### 2.1. Reverse transitive closure
 
-Giả sử:
+Suppose:
 
 ~~~text
 DEPENDS_ON[:billing]       = {:contracts}
@@ -143,49 +143,49 @@ DEPENDS_ON[:contracts]     = {}
 DEPENDS_ON[:tools]         = {}
 ~~~
 
-Nếu changed modules là **C = {:contracts}**, impacted modules an toàn theo mô hình conservative:
+If changed modules are **C = {:contracts}**, the conservative impacted set is:
 
 ~~~text
 I = C ∪ downstream(C)
   = {:contracts, :billing, :notifications, :app}
 ~~~
 
-Đây là **reverse transitive closure**. Nó tính cả module tự thay đổi và mọi module sử dụng trực tiếp/gián tiếp nó.
+This is the **reverse transitive closure**. It includes the changed module itself plus every module directly or indirectly depending on it.
 
-Nếu changed modules là {:billing, :tools}:
+If changed modules are `{:billing, :tools}`:
 
 ~~~text
 I = {:billing, :app, :tools}
 ~~~
 
-Không chạy :notifications:check chỉ vì cùng repo nếu giả định đồ thị đầy đủ, không có thay đổi global và tests/behavior độc lập. Nhưng các producer tasks upstream có thể vẫn xuất hiện trong Gradle task graph để :billing/:app compile/run.
+`:notifications:check` is skipped despite sharing the repo, assuming the dependency graph is complete, no global files changed, and tests/behavior are independent. Note that upstream producer tasks may still appear in Gradle's task graph so `:billing`/`:app` can compile and run.
 
-### 2.2. Ma trận tác động của lab
+### 2.2. Lab impact matrix
 
-| Files/module thay đổi | Module cần kiểm tra | Module có thể chỉ cần build output upstream |
+| Changed files / module | Modules requiring checks | Modules that may only provide upstream build outputs |
 |---|---|---|
-| :contracts source | contracts, billing, notifications, app | Không cần tools |
-| :billing source | billing, app | contracts có thể cần để compile/chạy |
-| :notifications source | notifications, app | contracts có thể cần để compile/chạy |
-| :app source | app | billing, notifications, contracts là upstream producers |
-| :tools source | tools | Không cần app graph |
-| :billing và :tools | billing, app, tools | Upstream của billing/app nếu cần |
-| Root settings/plugin/wrapper thay đổi | **Full suite** | Toàn bộ modules |
-| Không xác định owner hoặc graph không đáng tin | **Full suite** | Toàn bộ modules |
+| `:contracts` source | contracts, billing, notifications, app | `:tools` not needed |
+| `:billing` source | billing, app | `:contracts` may be needed to compile/run |
+| `:notifications` source | notifications, app | `:contracts` may be needed to compile/run |
+| `:app` source | app | billing, notifications, contracts are upstream producers |
+| `:tools` source | tools | App graph not needed |
+| `:billing` and `:tools` | billing, app, tools | Upstreams of billing/app if needed |
+| Root settings/plugin/wrapper changed | **Full suite** | All modules |
+| Unknown owner or untrusted graph | **Full suite** | All modules |
 
-**Lưu ý:** Cột kiểm tra nói về **QA task selection**, không hứa module không được nhắc đến sẽ không bị Gradle cấu hình. Chọn tasks hẹp không đồng nghĩa Gradle chỉ cấu hình những projects đó trong mọi Gradle mode.
+**Note:** The check column refers to **QA task selection**, not a promise that unmentioned modules won't be configured by Gradle. Selecting a narrow set of tasks does not guarantee Gradle configures only those projects in every Gradle mode.
 
-## 3. Gradle task graph không phải bản đồ kiểm thử downstream
+## 3. Gradle's Task Graph Is Not a Downstream Test Map
 
-Nếu chạy:
+If you run:
 
 ~~~bash
 ./gradlew :app:check --console=plain
 ~~~
 
-Gradle sẽ chạy task **:app:check** và prerequisites. Nếu :app có tests, những tests này cần outputs thư viện từ :billing/:notifications/:contracts qua classpath. Nhưng task **:billing:check** và **:notifications:check** không nhất thiết nằm trong graph, vì Java plugin không tự chuyển mọi project dependency thành dependency đến *test suite của producer*.
+Gradle runs **:app:check** and its prerequisites. If `:app` has tests, they need compiled library outputs from `:billing`/`:notifications`/`:contracts` on the classpath. However, **:billing:check** and **:notifications:check** are not automatically in the graph, because the Java plugin does not turn a project dependency into a dependency on *the producer's test suite*.
 
-**Đó là lý do pipeline phải chủ động chọn:**
+**That is why the pipeline must explicitly select:**
 
 ~~~bash
 ./gradlew \
@@ -196,57 +196,57 @@ Gradle sẽ chạy task **:app:check** và prerequisites. Nếu :app có tests, 
   --console=plain
 ~~~
 
-Các tasks này có thể chia sẻ compilation dependencies; Gradle quản lý để producer outputs không bị xây lặp vô ích.
+These tasks share upstream compilation dependencies; Gradle ensures producer outputs are not rebuilt redundantly.
 
-### 3.1. Task selector khác task path tuyệt đối
+### 3.1. Task selectors vs. absolute task paths
 
-Trong một Gradle multi-project build:
+In a Gradle multi-project build:
 
 ~~~bash
 ./gradlew check
 ~~~
 
-Tên task **không có dấu : đầu** là **task selector**: từ root, Gradle chọn các tasks có tên check trong root và các subprojects phù hợp. Nó thường là cách thuận tiện để chạy **full-module check suite**.
+An **unqualified name without a leading colon** is a **task selector**: invoked from root, Gradle selects `check` across root and all matching subprojects. It is the standard way to run the **full-module check suite**.
 
-Nhưng:
+By contrast:
 
 ~~~bash
 ./gradlew :check
 ~~~
 
-là **task path của riêng root project**. Nếu root không có check task, lệnh có thể không tìm được. Kể cả khi root có check, nó không mặc nhiên là aggregator cho mọi child check.
+is the **task path on the root project alone**. If the root project defines no `check` task, the command fails. Even if root defines `check`, it is not automatically an aggregator for child checks.
 
-Và:
+And:
 
 ~~~bash
 ./gradlew :app:check
 ~~~
 
-chỉ chọn check của :app cùng task prerequisites, **không có nghĩa test của mọi dependency modules cũng chạy**.
+selects only `:app`'s `check` plus its task prerequisites—**it does not run tests of dependency modules**.
 
-**Trong CI:** Ghi rõ bạn muốn full task selector hay một danh sách absolute task paths. Không thay **check** bằng **:check** tùy tiện.
+**In CI:** Be explicit about whether you want the full task selector or a list of absolute task paths. Never replace `check` with `:check` carelessly.
 
-### 3.2. --dry-run không chạy test
+### 3.2. --dry-run does not run tests
 
 ~~~bash
 ./gradlew :app:check --dry-run --console=plain
 ./gradlew :app:check :billing:check --dry-run --console=plain
 ~~~
 
---dry-run hiển thị graph/tasks dự kiến, **không thực thi actions**. Nó hữu ích để xác nhận scope nhưng **không phải QA PASS**. Cần chạy lệnh thật, kiểm tra reports/outcomes.
+`--dry-run` prints the planned task graph **without executing actions**. It helps verify task scope, but it is **not a QA PASS**. Run the real command and inspect reports and task outcomes.
 
-### 3.3. --continue vẫn fail CI nếu tests fail
+### 3.3. --continue still fails CI if tests fail
 
 ~~~bash
 ./gradlew :billing:check :app:check \
   --continue --console=plain
 ~~~
 
-Nếu một task fail, --continue cho Gradle thử chạy những tasks còn lại **không phụ thuộc vào task đã fail**. Nó không biến failure thành success; build vẫn failed nếu có failure. Điều này giúp thu thêm feedback từ những modules độc lập.
+If one task fails, `--continue` allows Gradle to proceed with remaining tasks **that do not depend on the failed task**. It never turns a failure into a success; the build still exits non-zero if anything failed. This maximizes feedback from independent modules in one pass.
 
-## 4. api và implementation: tối ưu compile, không tự thay thế regression QA
+## 4. `api` and `implementation`: Compile Optimization, Not a Substitute for Regression QA
 
-Gradle **java-library** phân biệt:
+Gradle's **java-library** distinguishes:
 
 ~~~groovy
 dependencies {
@@ -255,12 +255,12 @@ dependencies {
 }
 ~~~
 
-- **api**: dependency types cần có trên compile classpath của consumers vì public API của library expose chúng.
-- **implementation**: dependency phục vụ nội bộ library; consumer thông thường không nhìn thấy trên compile classpath qua dependency này, nhưng runtime variant có thể cần.
-- **runtimeOnly**: chỉ runtime.
-- **compileOnly**: cần lúc compile riêng, không mặc nhiên runtime.
+- **api**: dependency types needed on consumers' compile classpaths because the library's public API exposes them.
+- **implementation**: internal dependency of the library; regular consumers do not see it on their compile classpath, though runtime variants still include it.
+- **runtimeOnly**: runtime only.
+- **compileOnly**: compile time only, not automatically included at runtime.
 
-Ví dụ :billing công khai method trả kiểu Invoice của :contracts:
+For example, `:billing` exposes a public method returning `Invoice` from `:contracts`:
 
 ~~~java
 public static Invoice invoice(String sku, int cents) {
@@ -268,78 +268,78 @@ public static Invoice invoice(String sku, int cents) {
 }
 ~~~
 
-Do public signature có **Invoice**, :billing nên dùng **api project(':contracts')**. :app có thể compile code dùng Invoice qua public API của Billing.
+Because the public signature uses **Invoice**, `:billing` must declare **api project(':contracts')**. `:app` can then compile code referencing `Invoice` via `:billing`'s exported API classpath.
 
-Ngược lại, :notifications chỉ dùng **RecipientNames** của :contracts bên trong method body. Public API chỉ trả String, vì vậy **implementation project(':contracts')** phù hợp.
+By contrast, `:notifications` uses **RecipientNames** from `:contracts` strictly inside a method body. Its public API returns only `String`, so **implementation project(':contracts')** fits.
 
-### 4.1. Compile avoidance và ABI
+### 4.1. Compile avoidance and ABI
 
-Gradle Java compile avoidance có thể tránh recompile downstream consumers nếu **ABI** của dependency không đổi, ví dụ sửa logic trong body của một method nhưng giữ nguyên public method signature/return types. Đây là một tối ưu task compilation.
+Gradle Java compile avoidance skips recompiling downstream consumers when a dependency's **ABI** stays intact—such as changing logic inside a method body without modifying public signatures or return types. This is a compilation-task optimization.
 
-Tuy nhiên:
-- Consumer runtime behavior có thể đổi dù ABI giữ nguyên.
-- Integration tests dùng public behavior vẫn có thể fail.
-- Generated resources/annotation processors có thể làm dependency rộng hơn ABI thường thấy.
-- Public constants, annotations, records, sealed types, generated clients và reflection có các tình huống đặc biệt.
-- Một public API change có thể tác động sâu đến modules downstream.
+However:
+- Consumer runtime behavior can still change even with an unchanged ABI.
+- Integration tests relying on public behavior can still fail.
+- Generated resources/annotation processors can create broader coupling than standard ABIs reflect.
+- Public constants, annotations, records, sealed types, generated clients, and reflection carry special cases.
+- Public API changes propagate deeply to downstream modules.
 
-**Quy tắc an toàn:** ABI-based compile avoidance là việc Gradle giúp giảm compiler work; pipeline impact analyzer **không nên tự bỏ downstream tests chỉ vì source diff có vẻ nằm trong method body**.
+**Safety rule:** ABI-based compile avoidance helps Gradle cut compiler work; a pipeline impact analyzer **must not skip downstream tests merely because a source diff appears confined to a method body**.
 
-### 4.2. Không suy luận dependency chỉ từ import statements
+### 4.2. Never infer dependencies solely from import statements
 
-Một module có thể phụ thuộc:
-- API classes qua compileClasspath.
-- Runtime service providers qua ServiceLoader.
-- Reflection/class names trong config.
-- JSON schemas, SQL migrations hoặc protocol definitions.
-- Generated sources từ annotation processors.
-- Resources được copy/package.
+A module can depend on another via:
+- API classes on `compileClasspath`.
+- Runtime service providers loaded via `ServiceLoader`.
+- Reflection or class names in configuration.
+- JSON schemas, SQL migrations, or protocol definitions.
+- Generated sources from annotation processors.
+- Packaged/copied resources.
 - Native libraries.
-- Test fixtures và integration test setups.
+- Test fixtures and integration test setups.
 - Shared test utilities, Gradle plugins, version catalogs.
-- External published modules hoặc composite builds.
+- External published modules or composite builds.
 
-Nếu impact graph chỉ quét Java imports, nó dễ bỏ sót **runtime-only hoặc resource dependencies**. Hãy dùng Gradle dependency declarations/variants, cộng thêm các quan hệ non-code được tổ chức ghi rõ.
+An impact graph built only by scanning Java `import` statements easily misses **runtime-only or resource dependencies**. Base it on Gradle dependency declarations/variants plus explicitly documented non-code edges.
 
-### 4.3. Test fixtures và test-only changes
+### 4.3. Test fixtures and test-only changes
 
-Một thay đổi dưới module/src/test có thể chỉ ảnh hưởng tests của module ấy. Nhưng nếu module công bố **test fixtures** cho consumers, test fixture API/runtime behavior có thể làm downstream tests bị ảnh hưởng.
+An edit under `module/src/test` might affect only that module's tests. However, if the module exposes **test fixtures** to consumers, changing fixture API or runtime behavior can impact downstream tests.
 
-Chính sách đơn giản nhất cho PR ban đầu: **mọi thay đổi trong thư mục module đều chọn module đó và downstream**. Sau khi đo dữ liệu đủ tốt, có thể tối ưu riêng test-only changes với rules được kiểm chứng; không nên mặc định loại downstream quá sớm.
+The simplest initial PR policy: **any change inside a module directory selects that module and its downstream consumers**. Once you have reliable telemetry, you can refine rules for verified private test-only edits; never drop downstream checks prematurely.
 
-## 5. Thiết kế pipeline theo nhiều lớp chất lượng
+## 5. Designing a Multi-Layered Quality Pipeline
 
-Một pipeline thực tế cần cân bằng latency và confidence:
+A practical pipeline balances latency and confidence:
 
-| Lớp | Trigger | Phạm vi | Mục tiêu |
+| Layer | Trigger | Scope | Goal |
 |---|---|---|---|
-| Lint/format/secret scanning | Mọi PR | Thay đổi tương ứng, policy chung | Phản hồi sớm |
-| **Impacted module checks** | Mọi PR | Changed + reverse downstream closure | Phát hiện nhanh các regression liên quan |
-| Integration/contract tests | PR có giao diện hoặc subsystem liên quan | Consumer scenarios, DB/API/service contracts | Đảm bảo hành vi xuyên module |
-| Full checks | Scheduled, main branch, release hoặc policy | **./gradlew check** | Bắt false negatives của impact rules |
-| Build artifact/release | Main/release | Các artifacts cần công bố | Reproducibility/provenance |
-| Deployment smoke/end-to-end | Staging/release | Hệ thống thực hoặc môi trường gần thật | Phát hiện hỏng khi tích hợp thực tế |
+| Lint/format/secret scanning | Every PR | Relevant changes, global policy | Fast feedback |
+| **Impacted module checks** | Every PR | Changed + reverse downstream closure | Rapidly catch relevant regressions |
+| Integration/contract tests | PRs touching relevant interfaces/subsystems | Consumer scenarios, DB/API/service contracts | Verify cross-module behavior |
+| Full checks | Scheduled, main branch, release, or policy | **./gradlew check** | Catch impact-rule false negatives |
+| Build artifact/release | Main/release | Published artifacts | Reproducibility/provenance |
+| Deployment smoke/end-to-end | Staging/release | Live or staging-like environment | Catch real integration failures |
 
-**Không thể thay các gates liên quan security, database migration và release bằng một phép chọn source modules đơn giản.** Những gates có phạm vi ngoài Gradle project dependency graph cần giữ policy riêng.
+**Never replace security, database migration, or release gates with simple source-module selection.** Gates spanning outside Gradle's project dependency graph require their own dedicated policies.
 
-### 5.1. Fail closed khi không chắc
+### 5.1. Fail closed when uncertain
 
-Một impact analyzer nên ưu tiên **full checks** khi:
-- Không lấy được Git diff/merge-base.
-- Có file ngoài bản đồ modules mà policy chưa phân loại.
-- Đổi settings.gradle, root build.gradle hoặc gradle.properties.
-- Đổi Wrapper/plugin versions/version catalogs/dependency locking.
-- Đổi code buildSrc, build-logic, convention plugins hoặc init scripts.
-- Đổi CI pipeline hoặc impact analyzer chính nó.
-- Đổi file cấu hình shared có thể ảnh hưởng nhiều projects.
-- Thêm project mới hoặc thay dependency edges mà đồ thị tĩnh chưa cập nhật.
-- Gặp branch lịch sử khó so sánh hoặc cơ chế checkout thiếu lịch sử.
+An impact analyzer should default to **full checks** when:
+- It cannot obtain a Git diff or merge-base.
+- Any changed file lies outside the mapped module layout without explicit classification.
+- `settings.gradle`, root `build.gradle`, or `gradle.properties` changes.
+- Wrapper, plugin versions, version catalogs, or dependency locks change.
+- `buildSrc`, `build-logic`, convention plugins, or init scripts change.
+- The CI pipeline or the impact analyzer itself changes.
+- Shared config files affecting multiple projects change.
+- A new project is added or dependency edges change before the static graph updates.
+- Unusual branch history or shallow checkouts lack diff history.
 
-**Fail closed** ở đây nghĩa là chạy full checks hoặc làm CI fail có thông báo cần cập nhật graph, **không** im lặng chọn zero tasks.
+**Fail closed** means running full checks or failing CI with a clear message to update the graph—**never** silently selecting zero tasks.
 
-### 5.2. Global change khác module-local change
+### 5.2. Global changes vs. module-local changes
 
-Ví dụ:
+Examples:
 
 ~~~text
 settings.gradle                          -> FULL
@@ -349,35 +349,35 @@ buildSrc/src/main/java/...               -> FULL
 build-logic/src/main/...                  -> FULL
 ci/impacted_tasks.py                     -> FULL
 .github/workflows/build.yml              -> FULL
-billing/build.gradle                     -> FULL (policy conservative)
+billing/build.gradle                     -> FULL (conservative policy)
 billing/src/main/java/...                -> billing + downstream
 billing/src/test/java/...                -> billing + downstream (conservative)
 tools/src/main/java/...                  -> tools
 unknown-new-module/src/main/...          -> FULL
 ~~~
 
-Vì một thay đổi build.gradle trong module có thể sửa **dependency declarations**, script ở bài lab sẽ chọn full khi gặp *.gradle hoặc *.gradle.kts bất cứ nơi đâu. Một hệ thống mature có thể làm tinh vi hơn nếu chứng minh được graph metadata chính xác, nhưng không nên ưu tiên tốc độ khi graph chưa đáng tin.
+Because editing a module's `build.gradle` can alter **dependency declarations**, our lab script selects full checks whenever any `*.gradle` or `*.gradle.kts` file changes anywhere. A mature system can narrow this if backed by verified graph metadata, yet speed must never outrank graph trustworthiness.
 
-## 6. Bài lab chạy được: năm module Gradle + Java 17
+## 6. Runnable Lab: Five Gradle Modules + Java 17
 
-Ta tạo một ứng dụng nhỏ có đúng đồ thị ở mục 2. Mỗi module sở hữu một task **smokeTest** chạy một class Java có phương thức main và assertions thuần JDK; task **check** của module dependsOn smokeTest. Điều này giúp bài lab **không cần tải JUnit dependencies**, nhưng vẫn có real verification tasks thay vì một bộ tests NO-SOURCE.
+We build a small application matching the graph in section 2. Each module defines a **smokeTest** task executing a Java `main` class with pure-JDK assertions; the module's **check** task depends on `smokeTest`. That lets the lab **avoid downloading JUnit dependencies** while still running genuine verification tasks instead of `NO-SOURCE` tests.
 
-**Lưu ý:** Đây là smoke checks bằng JavaExec, **không phải JUnit Test task**. Trong production nên dùng test suites JUnit/Jupiter/TestNG cùng integration/contract tests phù hợp; các smoke checks ở đây chỉ giúp kiểm chứng được pipeline bằng Java 17 và Gradle core plugins.
+**Note:** These are `JavaExec` smoke checks, **not JUnit `Test` tasks**. In production, use JUnit/Jupiter/TestNG suites alongside appropriate integration/contract tests; these smoke checks let us verify the pipeline cleanly using Java 17 and Gradle core plugins.
 
-### 6.1. Yêu cầu
+### 6.1. Requirements
 
-- JDK 17 để chạy Gradle/JVM hoặc Java toolchain 17 được cài; nên đặt Gradle runtime trên JDK 17+.
-- Gradle Wrapper tương thích với JDK 17. Các ví dụ dùng Groovy DSL và Gradle APIs lâu đời, phù hợp các phiên bản Gradle hiện hành.
-- Git và Python 3 để chạy impact script ở mục 8 (Gradle/Java lab vẫn chạy không cần Python).
-- POSIX shell cho ci/check-impacted.sh; Windows dùng PowerShell hoặc chạy trong Git Bash/WSL/CI Linux.
-- Không cần mạng để tải library Java ngoài JDK; cần tải Gradle distribution lần đầu nếu Wrapper chưa có trong cache.
+- JDK 17 for running Gradle/JVMs or an installed Java 17 toolchain; running Gradle on JDK 17+ is recommended.
+- A Gradle Wrapper compatible with JDK 17. Examples use Groovy DSL and long-standing Gradle APIs suitable for current Gradle releases.
+- Git and Python 3 to run the impact script in section 8 (the Gradle/Java lab itself runs without Python).
+- POSIX shell for `ci/check-impacted.sh`; on Windows use PowerShell or run inside Git Bash/WSL/Linux CI.
+- No internet needed for external Java libraries; the Wrapper needs its Gradle distribution downloaded once if not yet cached.
 
-### 6.2. Cây thư mục
+### 6.2. Directory tree
 
 ~~~text
 impact-pipeline-lab/
 ├── settings.gradle
-├── gradlew                           # Gradle Wrapper nếu có
+├── gradlew                           # Gradle Wrapper if present
 ├── gradlew.bat
 ├── gradle/wrapper/...
 ├── ci/
@@ -407,7 +407,7 @@ impact-pipeline-lab/
     └── src/test/java/demo/tools/ToolsCheck.java
 ~~~
 
-**Trong cấu trúc này, :tools thực sự độc lập**, giúp minh họa không chạy nhầm modules khi thay đổi :billing. Cần tạo đúng tên class/file/path, kể cả chữ hoa.
+**In this structure, `:tools` is genuinely independent**, demonstrating how editing `:billing` avoids running `:tools`. Create exact class names, filenames, and paths, preserving capitalization.
 
 ### 6.3. settings.gradle
 
@@ -417,7 +417,7 @@ rootProject.name = 'impact-pipeline-lab'
 include 'contracts', 'billing', 'notifications', 'app', 'tools'
 ~~~
 
-Không cần root subprojects { ... } để âm thầm áp plugin cho mọi module. Ví dụ viết rõ build.gradle của từng module nhằm quan sát ownership; trong repo lớn, có thể chia sẻ cấu hình Java toolchain/smokeTest thông qua convention plugins được áp trực tiếp ở từng module.
+No root `subprojects { ... }` silently injecting plugins everywhere is needed. Each module's `build.gradle` is written explicitly to clarify ownership; in larger repos, Java toolchain/`smokeTest` settings can be shared via convention plugins applied explicitly per module.
 
 ### 6.4. contracts/build.gradle
 
@@ -444,7 +444,7 @@ tasks.named('check') {
 }
 ~~~
 
-**Ý nghĩa:** java-library tạo Java component. JavaExec lấy **test source set runtimeClasspath**, gồm classes test và những runtime dependencies cần thiết; Gradle biết các tasks compile classes để chuẩn bị. check lifecycle task bao gồm smokeTest vì explicit dependsOn.
+**Meaning:** `java-library` creates the Java component. `JavaExec` takes the **test source set's `runtimeClasspath`**, including test classes and needed runtime dependencies; Gradle automatically schedules upstream compile tasks. The `check` lifecycle task includes `smokeTest` via explicit `dependsOn`.
 
 ### 6.5. contracts/src/main/java/demo/contracts/Invoice.java
 
@@ -474,7 +474,7 @@ public record Invoice(String sku, int cents) {
 }
 ~~~
 
-Java **record** là tính năng chuẩn trong Java 17. Public API của :billing sẽ trả một Invoice, vì vậy dependency :billing→:contracts phải được phân loại **api**.
+Java **record** is standard in Java 17. `:billing`'s public API returns an `Invoice`, so `:billing → :contracts` must be declared **api**.
 
 ### 6.6. contracts/src/main/java/demo/contracts/RecipientNames.java
 
@@ -497,7 +497,7 @@ public final class RecipientNames {
 }
 ~~~
 
-Class này chỉ được :notifications dùng bên trong implementation, không hiện trong public signature của :notifications.Notifier.
+This class is used solely inside `:notifications`'s implementation and never appears in `:notifications.Notifier`'s public signatures.
 
 ### 6.7. contracts/src/test/java/demo/contracts/ContractsCheck.java
 
@@ -521,7 +521,7 @@ public final class ContractsCheck {
 }
 ~~~
 
-**Nếu assertion fail**, JavaExec task trả lỗi và :contracts:check thất bại. Đây là một smoke check không dùng JUnit runner, nhưng có exit status và điều kiện kiểm tra thực.
+**If an assertion fails**, the `JavaExec` task throws and `:contracts:check` fails. Though it does not use a JUnit runner, it still enforces exit codes and real checks.
 
 ### 6.8. billing/build.gradle
 
@@ -537,7 +537,7 @@ java {
 }
 
 dependencies {
-    // Invoice xuất hiện trong public method return type.
+    // Invoice appears in public method return type.
     api project(':contracts')
 }
 
@@ -553,7 +553,7 @@ tasks.named('check') {
 }
 ~~~
 
-**api** là cần thiết vì method public Billing.invoice trả Invoice thuộc :contracts. Consumer :app có thể compile khi tham chiếu Invoice qua export compile classpath của :billing.
+**api** is required because public method `Billing.invoice` returns `Invoice` from `:contracts`. Consumer `:app` can compile references to `Invoice` via `:billing`'s exported compile classpath.
 
 ### 6.9. billing/src/main/java/demo/billing/Billing.java
 
@@ -607,7 +607,7 @@ java {
 }
 
 dependencies {
-    // RecipientNames chỉ được dùng trong method body.
+    // RecipientNames is only used inside the method body.
     implementation project(':contracts')
 }
 
@@ -623,7 +623,7 @@ tasks.named('check') {
 }
 ~~~
 
-**implementation** phù hợp vì API công khai của Notifier chỉ dùng java.lang.String, không expose Invoice hay RecipientNames trong public parameters/return types.
+**implementation** fits because `Notifier`'s public API uses only `java.lang.String`, exposing neither `Invoice` nor `RecipientNames` in public parameters or return types.
 
 ### 6.12. notifications/src/main/java/demo/notifications/Notifier.java
 
@@ -725,7 +725,7 @@ public final class Main {
 }
 ~~~
 
-App imports Invoice dù không khai báo trực tiếp implementation project(':contracts'). Điều này hợp lệ trong lab vì :billing xuất public API dependency **api project(':contracts')**.
+`App` imports `Invoice` without declaring `implementation project(':contracts')` directly. This works in the lab because `:billing` exports **api project(':contracts')**.
 
 ### 6.16. app/src/test/java/demo/app/AppCheck.java
 
@@ -749,7 +749,7 @@ public final class AppCheck {
 }
 ~~~
 
-App smoke test kiểm tra một hành vi xuyên module **Billing + Notifier + Contracts**, nên thay đổi behavior ở :contracts có thể làm test này fail dù :app không có file source thay đổi.
+The app smoke test checks cross-module behavior spanning **Billing + Notifier + Contracts**, so a behavioral change in `:contracts` can fail this test even if no source file inside `:app` changed.
 
 ### 6.17. tools/build.gradle
 
@@ -810,11 +810,11 @@ public final class ToolsCheck {
 }
 ~~~
 
-Không module nào phụ thuộc :tools, nên khi sửa riêng :tools/src/main/java, pipeline có thể chọn **:tools:check** mà không yêu cầu tests của :app/:billing/:notifications.
+No module depends on `:tools`, so editing only `tools/src/main/java` lets the pipeline select **:tools:check** without running tests for `:app`/`:billing`/`:notifications`.
 
-### 6.20. Chạy ứng dụng
+### 6.20. Running the application
 
-Từ project root trên Linux/macOS:
+From the project root on Linux/macOS:
 
 ~~~bash
 ./gradlew :app:run --quiet
@@ -826,22 +826,22 @@ Windows PowerShell:
 .\gradlew.bat :app:run --quiet
 ~~~
 
-**Stdout do Main.main in, chính xác hai dòng:**
+**Exact two-line stdout printed by `Main.main`:**
 
 ~~~text
 invoice=BOOK:120
 notification=Hello, Mai!
 ~~~
 
-Nếu Gradle Java toolchain 17 không khả dụng, build sẽ lỗi trước khi chạy Main. Cần cài JDK/toolchain hoặc cho phép toolchain provisioning theo policy; không sửa dependency graph để né lỗi môi trường.
+If Gradle's Java 17 toolchain is unavailable, the build fails before running `Main`. Install the JDK/toolchain or enable toolchain provisioning per policy; never alter the dependency graph to work around environment errors.
 
-### 6.21. Chạy toàn bộ checks
+### 6.21. Running all checks
 
 ~~~bash
 ./gradlew check --console=plain
 ~~~
 
-Đây là task selector gọi những **check tasks của các modules** trong multi-project build. Các smokeTest tasks in những dòng marker như:
+This task selector runs the **`check` tasks across all modules** in the multi-project build. The `smokeTest` tasks print marker lines such as:
 
 ~~~text
 check=contracts-pass
@@ -851,17 +851,17 @@ check=app-pass
 check=tools-pass
 ~~~
 
-**Không cam kết thứ tự console line** khi --parallel hoặc log buffering được bật. Lỗi ở một task làm build fail; marker chỉ được in nếu class main của task ấy chạy tới đoạn System.out.println.
+**Console line ordering is not guaranteed** when `--parallel` or log buffering is active. Any failing task fails the build; markers only print if each `main` class reaches `System.out.println`.
 
-Nếu bạn chỉ gọi:
+If you run only:
 
 ~~~bash
 ./gradlew :app:check --console=plain
 ~~~
 
-thì có thể chỉ thấy **check=app-pass**; upstream Java compilation vẫn được xử lý khi cần, nhưng **check=contracts-pass** hoặc **check=billing-pass** không được bảo đảm xuất hiện.
+you may see only **check=app-pass**; upstream Java compilation still runs as needed, yet **check=contracts-pass** or **check=billing-pass** is not guaranteed to appear.
 
-### 6.22. Kiểm tra dependency graph thực
+### 6.22. Inspecting the real dependency graph
 
 ~~~bash
 ./gradlew projects --console=plain
@@ -873,19 +873,19 @@ thì có thể chỉ thấy **check=app-pass**; upstream Java compilation vẫn 
 ./gradlew :contracts:outgoingVariants --console=plain
 ~~~
 
-Quan sát:
-- :billing compileClasspath có :contracts như API dependency.
-- :notifications compileClasspath có :contracts để module tự compile.
-- :app compileClasspath nhận :contracts thông qua API variant của :billing.
-- Runtime variant truyền những implementation dependencies cần chạy.
-- :app:check graph có producers cần thiết, **không tự có toàn bộ upstream :module:smokeTest**.
-- outgoingVariants cho thấy các variants Gradle cung cấp cho Java library.
+Observations:
+- `:billing` `compileClasspath` includes `:contracts` as an API dependency.
+- `:notifications` `compileClasspath` includes `:contracts` so the module compiles.
+- `:app` `compileClasspath` receives `:contracts` via `:billing`'s API variant.
+- The runtime variant carries implementation dependencies needed at runtime.
+- `:app:check`'s graph includes required producers, **not all upstream `:module:smokeTest` tasks**.
+- `outgoingVariants` shows the variants exported by the Java library.
 
-## 7. Kiểm thử trực tiếp bằng javac/java không dùng Gradle
+## 7. Direct Verification with `javac`/`java` Without Gradle
 
-Để kiểm chứng mã Java 17 và thứ tự classpath một cách độc lập, có thể compile các Java source files bằng JDK. Đoạn sau **không thay thế Gradle dependency/variant resolution**, nhưng là bài thực hành hữu ích.
+To verify the Java 17 code and classpath order independently, compile the Java files directly with the JDK. This **does not replace Gradle dependency/variant resolution**, though it is a useful check.
 
-### 7.1. Linux/macOS, từ project root
+### 7.1. Linux/macOS, from the project root
 
 ~~~bash
 mkdir -p build/manual/contracts build/manual/billing \
@@ -919,7 +919,7 @@ invoice=BOOK:120
 notification=Hello, Mai!
 ~~~
 
-Lưu ý cách dùng **-cp** ở đây tự chuyển classpath thủ công; với Gradle build thực, Gradle quản lý classpath qua api/implementation và variants.
+Notice how **`-cp`** supplies the classpath manually here; in real Gradle builds, Gradle manages classpaths via `api`/`implementation` and variants.
 
 ### 7.2. Windows PowerShell
 
@@ -932,17 +932,17 @@ javac --release 17 -cp "build\manual\contracts;build\manual\billing;build\manual
 java -cp "build\manual\contracts;build\manual\billing;build\manual\notifications;build\manual\app" demo.app.Main
 ~~~
 
-Windows classpath entries được ngăn bằng **dấu chấm phẩy**, Linux/macOS dùng **dấu hai chấm**. Đây là sự khác biệt của java -cp, không liên quan Gradle project graph.
+Windows separates classpath entries with **semicolons**, whereas Linux/macOS uses **colons**. That is a `java -cp` detail, unrelated to Gradle's project graph.
 
-## 8. Script chọn impacted Gradle checks từ Git diff
+## 8. Script Selecting Impacted Gradle Checks from a Git Diff
 
-Một impact analyzer trong CI không nên chỉ hardcode một danh sách changed directory rồi chạy tests ở đó. Cần **reverse transitive closure** và fallback an toàn cho global/unknown changes.
+A CI impact analyzer must not simply map changed directories to tests in those directories. It needs **reverse transitive closure** and safe fallbacks for global or unknown changes.
 
-**Mục tiêu script ở đây:** Không dùng third-party Python packages, không gọi Gradle trong lúc phân tích diff, và chỉ phát task names an toàn:
+**Goals for this script:** Use zero third-party Python packages, avoid invoking Gradle during diff analysis, and output only safe task selectors:
 - **:contracts:check**, **:billing:check**, ...
-- Hoặc **check** (task selector cho full suite) khi không chắc.
+- Or **check** (the full-suite task selector) when uncertain.
 
-**Giới hạn minh bạch:** Dependency graph dưới đây là một **snapshot tĩnh được duy trì cùng source**; nó không tự parse Gradle project dependencies. Vì vậy cần review/drift checks khi module dependencies đổi. Để bảo toàn correctness, script chọn full suite khi có bất kỳ *.gradle, *.gradle.kts, gradle.properties hoặc gradle.lockfile thay đổi.
+**Transparent limitation:** The dependency graph below is a **static snapshot maintained alongside the source**; it does not parse Gradle project dependencies dynamically. Therefore you need reviews/drift checks whenever module dependencies change. To protect correctness, the script falls back to the full suite whenever any `*.gradle`, `*.gradle.kts`, `gradle.properties`, or `gradle.lockfile` changes.
 
 ### 8.1. ci/impacted_tasks.py
 
@@ -1096,57 +1096,57 @@ if __name__ == "__main__":
     sys.exit(main())
 ~~~
 
-### 8.2. Tại sao dùng git merge-base?
+### 8.2. Why use git merge-base?
 
-Giả sử một PR branch tách từ main ở commit M; main tiến thêm commit khác sau đó. Khi xét thay đổi của PR, ta thường muốn so **merge-base(M) → head của PR**, thay vì chỉ diff hai HEAD trực tiếp và vô tình bao gồm những commits mới trên main.
+Suppose a PR branch forked off `main` at commit M, and `main` advances afterward. To inspect the PR's changes, we want **merge-base(M) → PR head**, rather than diffing both branch tips directly and accidentally including unrelated commits landed on `main`.
 
-Do đó:
+Hence:
 
 ~~~bash
 git merge-base BASE_REF HEAD_REF
 git diff --name-only -z --no-renames MERGE_BASE HEAD_REF --
 ~~~
 
-là hướng tiếp cận phù hợp cho diff của PR. Trong pipeline push hoặc release, policy diff có thể khác; phải xác định base cần so theo ngữ cảnh.
+is the right approach for PR diffs. On push or release pipelines, diff policy may differ; pick the appropriate base per workflow.
 
-**Lưu ý:** CI checkout cần đủ Git history để tìm merge-base. Với shallow clone không có merge-base, script ở trên chọn **full suite** thay vì bỏ qua tests.
+**Note:** CI checkouts need enough Git history to compute `merge-base`. On a shallow clone lacking `merge-base`, this script falls back to the **full suite** instead of skipping tests.
 
-### 8.3. Vì sao --no-renames?
+### 8.3. Why --no-renames?
 
-Khi rename/move file:
-- Nếu chỉ nhìn path mới, module cũ có thể bị bỏ sót.
-- **--no-renames** làm Git báo old path như deletion và new path như addition.
-- **-z** dùng NUL separators, xử lý file names có spaces/newlines chính xác hơn line-separated diff.
+When renaming/moving a file:
+- Looking only at the new path can miss the old module.
+- **--no-renames** makes Git report the old path as a deletion and the new path as an addition.
+- **-z** uses NUL delimiters, handling filenames with spaces or newlines more reliably than line-based output.
 
-Trên hệ thống thực, rename giữa modules có thể thay cả public API ownership, nên lựa chọn **tập union của module cũ và mới** là conservative.
+In real codebases, moving a file across modules can alter public API ownership, so selecting the **union of old and new modules** is appropriately conservative.
 
-### 8.4. Vì sao unknown file → check?
+### 8.4. Why unknown file → check?
 
-Ví dụ có file:
+Suppose there is a file:
 
 ~~~text
 schema/contracts/payment.json
 ~~~
 
-Dù không nằm dưới contracts/src, nó có thể được app/code generator dùng. Nếu script mặc định skip unknown path, CI có thể xanh giả.
+Even though it sits outside `contracts/src`, `app` or a code generator may consume it. If the script skipped unknown paths by default, CI could go falsely green.
 
-Trong script, unknown root sẽ in:
+Our script prints for any unknown root:
 
 ~~~text
 check
 ~~~
 
-Từ root Gradle build, lệnh **./gradlew check** là full task selector cho các subprojects. Nếu repo có thêm service integration tests ngoài Gradle, pipeline phải chạy những gates đó riêng.
+From the Gradle root, **./gradlew check** is the full task selector for subprojects. If the repo also has non-Gradle service integration tests, the pipeline must run those gates separately.
 
-### 8.5. Script mô hình hóa downstream transitive như thế nào?
+### 8.5. How the script computes transitive downstream closure
 
-Nếu changed set chỉ có contracts:
-- reverse[contracts] = billing, notifications.
-- billing dẫn đến app.
-- notifications cũng dẫn đến app, nhưng set loại trùng.
-- tools không được thêm.
+If the changed set contains only `contracts`:
+- `reverse[contracts]` = `billing`, `notifications`.
+- `billing` reaches `app`.
+- `notifications` also reaches `app`, deduplicated by the set.
+- `tools` is not added.
 
-Stdout sẽ là:
+Stdout will be:
 
 ~~~text
 :contracts:check
@@ -1155,37 +1155,37 @@ Stdout sẽ là:
 :app:check
 ~~~
 
-Nếu chỉ thay tools:
+If only `tools` changed:
 
 ~~~text
 :tools:check
 ~~~
 
-Nếu chỉ thay billing:
+If only `billing` changed:
 
 ~~~text
 :billing:check
 :app:check
 ~~~
 
-Nếu sửa settings.gradle hoặc ci/impacted_tasks.py:
+If `settings.gradle` or `ci/impacted_tasks.py` changed:
 
 ~~~text
 check
 ~~~
 
-**Đây là kỳ vọng của thuật toán với đồ thị đã khai báo**, không phải kết quả được đọc từ Git repository thật của người học.
+**These are the algorithm's expected outputs for the declared graph**, not output captured from a learner's actual Git repository.
 
-## 9. Script chạy Gradle không nuốt lỗi phân tích impact
+## 9. Shell Wrapper That Never Swallows Impact Analysis Failures
 
-Một script pipeline thiếu cẩn thận có thể tạo false-green:
-- Git diff fail nhưng danh sách tasks rỗng và job exit 0.
-- Analyzer stdout chứa log hoặc thông báo, bị truyền thành task name.
-- Không dùng quote khi có arguments.
-- Pipeline chạy check selector sai path.
-- Gradle fail nhưng shell tiếp tục và cuối cùng exit 0.
+A careless pipeline script can create false-greens:
+- `git diff` fails, yielding an empty task list and exit code 0.
+- Analyzer stdout includes logs/warnings that get passed to Gradle as task names.
+- Unquoted argument expansion.
+- Running `check` selector on the wrong path.
+- Gradle fails yet the shell continues and exits 0.
 
-Để giảm rủi ro, tạo **ci/check-impacted.sh**:
+To reduce those risks, create **ci/check-impacted.sh**:
 
 ~~~bash
 #!/bin/sh
@@ -1202,10 +1202,10 @@ head_ref="$2"
 tasks_file="$(mktemp)"
 trap 'rm -f "$tasks_file"' EXIT HUP INT TERM
 
-# Nếu Python exit khác 0, 'set -e' làm CI fail.
+# If Python exits non-zero, 'set -e' fails CI.
 python3 ci/impacted_tasks.py "$base_ref" "$head_ref" > "$tasks_file"
 
-# Build danh sách positional args mà không dùng eval.
+# Build positional args list without eval.
 set --
 while IFS= read -r task || [ -n "$task" ]; do
     if [ -n "$task" ]; then
@@ -1220,22 +1220,22 @@ fi
 
 echo "Running selected Gradle check tasks: $*"
 
-# Cần thực thi với Gradle Wrapper và Java 17+.
+# Must execute with Gradle Wrapper and Java 17+.
 ./gradlew "$@" --parallel --build-cache --continue --console=plain
 ~~~
 
-**Giải thích:**
-- **set -eu**: lỗi lệnh được quản lý, biến chưa gán báo lỗi.
-- Python stderr hiển thị diagnostics; stdout chỉ có task names.
-- **mktemp/trap** tránh để file tạm tồn tại lâu.
-- **set --** xây arguments an toàn; không dùng eval.
-- **"$@"** giữ mỗi task selector thành một argument.
-- **--continue** thu nhiều failures nhưng không biến status thành success.
-- Nếu diff hợp lệ thực sự không có changed files, script có thể skip; CI policy có thể yêu cầu vẫn chạy cheap smoke checks hoặc full gates cho empty/metadata-only pipeline tùy tính chất repo.
+**Explanation:**
+- **set -eu**: stops on command failures and errors on unset variables.
+- Python writes diagnostics to stderr; stdout emits only task names.
+- **mktemp/trap** ensures temp files are cleaned up.
+- **set --** builds arguments safely without `eval`.
+- **"$@"** preserves each task selector as a separate argument.
+- **--continue** collects additional failures without masking non-zero exit status.
+- If a valid diff genuinely contains zero changed files, the script skips; CI policy may still require running cheap smoke checks or full gates on empty/metadata-only PRs depending on the repository.
 
-**Chú ý thực tế:** File shell script này chạy từ **project root**. Nếu CI đang đứng ở thư mục khác, cần cd đúng root trước. Nếu chạy Windows, dùng Git Bash/WSL hoặc chuyển logic sang PowerShell tương đương, không dùng cmd.exe trực tiếp với syntax POSIX.
+**Practical note:** This shell script runs from the **project root**. If CI starts elsewhere, `cd` to root first. On Windows, run via Git Bash/WSL or translate into equivalent PowerShell rather than feeding POSIX syntax to `cmd.exe`.
 
-### 9.1. Cấp quyền chạy shell script
+### 9.1. Setting executable permissions
 
 Unix:
 
@@ -1243,27 +1243,27 @@ Unix:
 chmod +x ci/check-impacted.sh
 ~~~
 
-Chạy ví dụ sau khi đã có hai Git refs hợp lệ và đủ history:
+Example run once two valid Git refs and sufficient history exist:
 
 ~~~bash
 ./ci/check-impacted.sh origin/main HEAD
 ~~~
 
-Lệnh không nên giả định origin/main luôn tồn tại trong mọi CI provider. Nếu đang ở GitHub Actions, hãy cấu hình checkout fetch-depth đủ để có base commit/merge-base và truyền base SHA/head SHA chính xác từ event payload, không dựa mù quáng vào PR merge checkout HEAD.
+Do not assume `origin/main` always exists across all CI providers. On GitHub Actions, set checkout `fetch-depth` high enough to fetch base commits/`merge-base`, and pass exact base/head SHAs from the event payload rather than blindly diffing against PR merge-commit `HEAD`.
 
-### 9.2. Kiểm tra analyzer bằng Git diff thật
+### 9.2. Testing the analyzer on a real Git diff
 
-Khi có commit changes phù hợp, chạy:
+With real commit changes:
 
 ~~~bash
 python3 ci/impacted_tasks.py origin/main HEAD
 ~~~
 
-Lệnh chỉ in task names; muốn chạy thật, dùng wrapper shell. Bạn có thể dùng **git diff --name-only** để xác định Git thấy files nào, rồi so với selected modules dự kiến.
+This only prints task names; use the shell wrapper to run them. Use **git diff --name-only** to inspect which files Git sees, and compare against the selected modules.
 
-### 9.3. Kiểm thử thuật toán độc lập với Git
+### 9.3. Unit-testing the algorithm independently of Git
 
-Trong Python, có thể import module và đưa danh sách paths giả định:
+In Python, import the module and pass synthetic path lists:
 
 ~~~bash
 python3 -c "from ci.impacted_tasks import impacted_tasks; print(impacted_tasks(['contracts/src/main/java/demo/contracts/Invoice.java']))"
@@ -1275,7 +1275,7 @@ python3 -c "from ci.impacted_tasks import impacted_tasks; print(impacted_tasks([
 [':contracts:check', ':billing:check', ':notifications:check', ':app:check']
 ~~~
 
-Ví dụ tools:
+Tools example:
 
 ~~~bash
 python3 -c "from ci.impacted_tasks import impacted_tasks; print(impacted_tasks(['tools/src/main/java/demo/tools/AuditLabel.java']))"
@@ -1287,7 +1287,7 @@ python3 -c "from ci.impacted_tasks import impacted_tasks; print(impacted_tasks([
 [':tools:check']
 ~~~
 
-Ví dụ global:
+Global example:
 
 ~~~bash
 python3 -c "from ci.impacted_tasks import impacted_tasks; print(impacted_tasks(['settings.gradle']))"
@@ -1299,33 +1299,33 @@ python3 -c "from ci.impacted_tasks import impacted_tasks; print(impacted_tasks([
 ['check']
 ~~~
 
-Đây là unit-like kiểm tra hàm selection, **không** phải Gradle task execution. Python import dạng namespace package trong Python 3 có thể dùng thư mục ci không có __init__.py khi project root nằm trong sys.path; nếu môi trường import đặc biệt, tạo một ci/__init__.py rỗng. Việc thêm file ci/__init__.py cũng được script xếp global change trong Git diff — phù hợp chính sách fail closed.
+This is a unit-like test of the selection function, **not** Gradle task execution. Python 3 supports namespace packages for `ci` without `__init__.py` when the project root is on `sys.path`; in stricter import setups, add an empty `ci/__init__.py`. Adding `ci/__init__.py` is itself classified as a global change in Git diffs—matching our fail-closed policy.
 
-### 9.4. Production cần chống graph drift
+### 9.4. Production pipelines must prevent graph drift
 
-Script dùng DEPENDS_ON tĩnh. Nếu một developer thêm:
+The script relies on a static `DEPENDS_ON` map. If a developer adds:
 
 ~~~groovy
-// tools/build.gradle, về sau:
+// tools/build.gradle, later on:
 dependencies {
     implementation project(':contracts')
 }
 ~~~
 
-mà quên cập nhật DEPENDS_ON, lần PR **thêm** dòng này được fallback full vì build.gradle đổi. Nhưng những PR **sau đó** chỉ sửa contracts source có thể bỏ :tools nếu map vẫn sai.
+and forgets to update `DEPENDS_ON`, the PR **adding** that line falls back to full because `build.gradle` changed. However, **subsequent** PRs editing only `contracts` sources would miss `:tools` while the map stays stale.
 
-Vì vậy, trong pipeline thật cần một kiểm thử **graph integrity**:
-- Đọc/thu thập project dependency edges từ Gradle model/variants bằng một report task có hợp đồng rõ.
-- So sánh edges với impact mapping đã check-in.
-- Hoặc sinh mapping tự động từ model đáng tin cậy trong một bước có kiểm soát.
-- Fail job nếu mapping stale/thiếu module mới, không âm thầm tiếp tục chọn nhỏ.
-- Scheduled full checks vẫn cần để bắt những quan hệ non-declarative hoặc graph analysis bugs.
+Therefore, real pipelines need a **graph integrity** check:
+- Extract project dependency edges from the Gradle model/variants using a well-defined report task.
+- Compare extracted edges against the checked-in impact mapping.
+- Or generate the mapping automatically from a trusted model in a controlled step.
+- Fail the job if the mapping is stale or missing a new module—never silently under-select.
+- Retain scheduled full checks to catch non-declarative relationships or graph-analysis bugs.
 
-**Đừng coi bài lab script là một plugin phân tích Gradle tổng quát**. Nó mô hình hóa chính xác đồ thị của ví dụ; production nhiều included builds, flavors/variants/testFixtures, dynamic includes sẽ cần model mạnh hơn.
+**Do not treat the lab script as a general-purpose Gradle dependency analyzer.** It models the example's graph cleanly; production repos with included builds, flavors/variants/`testFixtures`, and dynamic includes need a stronger model.
 
-## 10. Tối ưu task execution sau khi chọn module
+## 10. Optimizing Task Execution After Module Selection
 
-Một impact analyzer chỉ quyết định **cần chạy QA ở đâu**. Sau đó hãy để Gradle tối ưu những công việc thật sự cần thiết.
+An impact analyzer decides only **where QA must run**. Let Gradle optimize the actual work required within that scope.
 
 ### 10.1. --parallel
 
@@ -1335,16 +1335,16 @@ Một impact analyzer chỉ quyết định **cần chạy QA ở đâu**. Sau �
   --parallel --console=plain
 ~~~
 
-Gradle có thể chạy tasks từ những projects độc lập song song nếu dependency graph cho phép. Nhưng :app vẫn phải đợi outputs upstream mà nó cần; --parallel **không bỏ qua dependencies**.
+Gradle runs tasks across independent projects concurrently when the dependency graph permits. `:app` still waits for needed upstream outputs; `--parallel` **never skips dependencies**.
 
-Độ lợi phụ thuộc:
-- Số modules độc lập.
-- CPU/memory/disk throughput và worker count.
-- Số test forks và external service contention.
-- Gradle build script/custom tasks có shared state hay không.
-- Network dependency resolution/remote cache latency.
+Gains depend on:
+- Number of independent modules.
+- CPU/memory/disk throughput and worker count.
+- Test forks and external service contention.
+- Whether build scripts/custom tasks share mutable state.
+- Network dependency resolution and remote cache latency.
 
-**Không đặt --max-workers quá lớn** rồi mong build luôn nhanh; quá nhiều Java compilers/test JVMs có thể làm máy swap và tăng latency.
+**Never crank `--max-workers` up blindly** expecting guaranteed speedups; too many Java compilers or test JVMs can force swapping and raise latency.
 
 ### 10.2. Build Cache
 
@@ -1352,9 +1352,9 @@ Gradle có thể chạy tasks từ những projects độc lập song song nếu
 ./gradlew :app:check --build-cache --console=plain
 ~~~
 
-Build Cache lưu outputs của những cacheable tasks theo cache key, có thể dùng lại trong checkout/machine khác nếu inputs, implementation và normalization phù hợp.
+The Build Cache stores outputs of cacheable tasks by cache key, allowing reuse across checkouts/machines when inputs, implementation, and normalization match.
 
-**Build Cache khác chọn impact modules.** Có thể bạn chọn cả bốn module downstream nhưng Gradle phục hồi nhiều compile/test outputs FROM-CACHE hoặc đánh dấu UP-TO-DATE. Đây là cách **conservative QA selection** vẫn đạt tốc độ tốt mà không loại bỏ checks cần thiết.
+**Build Cache differs from impacted-module selection.** You may select all four downstream modules yet have Gradle restore many compile/test outputs `FROM-CACHE` or mark them `UP-TO-DATE`. This lets **conservative QA selection** remain fast without dropping necessary checks.
 
 ### 10.3. Configuration Cache
 
@@ -1362,23 +1362,23 @@ Build Cache lưu outputs của những cacheable tasks theo cache key, có thể
 ./gradlew :app:check --configuration-cache --console=plain
 ~~~
 
-Configuration Cache lưu configured task graph khi build/configuration inputs phù hợp. Nếu CI luôn yêu cầu một tập task thay đổi theo từng PR, số cache entries có thể phân tán; cần đo khả năng reuse. Không coi Configuration Cache là cách tự động biết impacted modules.
+Configuration Cache stores the configured task graph when build/configuration inputs match. If CI requests a different subset of tasks on every PR, cache entries can spread out; measure reuse rates. Never mistake Configuration Cache for an automatic Git impact analyzer.
 
-**Trong Gradle 9.9, Configuration Cache là chế độ được khuyến nghị nhưng vẫn có các yêu cầu tương thích plugin/build logic**. Hãy bật có kiểm soát, kiểm tra violations và benchmark thực tế trước khi dùng rộng trong pipeline.
+**In Gradle 9.9, Configuration Cache is the recommended mode, though plugins and build logic still have compatibility requirements.** Enable it incrementally, fix violations, and benchmark empirically before rolling it out pipeline-wide.
 
-### 10.4. Incremental compilation/compile avoidance
+### 10.4. Incremental compilation and compile avoidance
 
-JavaCompile task có thể:
-- Chỉ recompile những sources thật sự chịu tác động.
-- Tránh recompile downstream khi upstream ABI không đổi.
-- Dùng cached outputs khi inputs/implementation tương đương.
-- Bỏ qua work khi outputs UP-TO-DATE.
+`JavaCompile` can:
+- Recompile only genuinely affected source files.
+- Skip downstream recompilation when upstream ABIs stay unchanged.
+- Reuse cached outputs when inputs/implementation match.
+- Skip work when outputs are `UP-TO-DATE`.
 
-Nhưng cần phân biệt:
-- **Không recompile :app** không đồng nghĩa **không chạy :app tests**.
-- **Thay implementation code của :contracts** có thể làm runtime behavior thay đổi ở :app.
-- **api vs implementation** giảm compile classpath exposure, không thay đổi contract kiểm thử business.
-- Nếu có annotation processors/generation, compile avoidance có thể bị hạn chế và cần cấu hình processor đúng.
+Keep the distinctions clear:
+- **Skipping `:app` recompilation** does not mean **skipping `:app` tests**.
+- **Changing `:contracts` implementation code** can still alter runtime behavior in `:app`.
+- **`api` vs. `implementation`** trims compile classpath exposure, not business test contracts.
+- Annotation processors/code generation can restrict compile avoidance and require proper processor configuration.
 
 ### 10.5. --continue
 
@@ -1387,500 +1387,500 @@ Nhưng cần phân biệt:
   --continue --parallel --console=plain
 ~~~
 
-Nếu billing smokeTest fail nhưng tools độc lập cũng được chọn, Gradle có thể vẫn chạy tools checks rồi báo tổng failures. Tuy nhiên các tasks phụ thuộc vào task đã fail không thể chạy đầy đủ. **Không xem --continue là “ignore failures”.**
+If `billing`'s `smokeTest` fails while independent `tools` checks are also selected, Gradle still runs `tools` checks before reporting all failures. Tasks depending on the failed task cannot run completely. **Never treat `--continue` as “ignore failures”.**
 
-### 10.6. Tránh clean trong every PR pipeline
+### 10.6. Avoid `clean` in every PR pipeline
 
-Lệnh:
+Running:
 
 ~~~bash
 ./gradlew clean check
 ~~~
 
-có thể làm mất nhiều up-to-date benefits do xóa outputs. Nếu team không có lý do cần clean, thường chạy:
+wipes outputs and forfeits local up-to-date reuse. Unless there is a specific reason to clean, running:
 
 ~~~bash
 ./gradlew check --build-cache --parallel
 ~~~
 
-sẽ có cơ hội reuse local outputs/build cache hơn. Dù vậy, CI với ephemeral runners có thể vốn là clean checkout; remote cache vẫn hữu ích. Scheduled/release jobs có thể chủ động chạy clean để phát hiện hidden state.
+gives local outputs and the build cache a chance to reuse prior work. Even on ephemeral CI runners starting from fresh checkouts, a remote cache still helps. Scheduled/release jobs can still run `clean` intentionally to expose hidden state.
 
-**Chọn chính sách theo mục tiêu QA**, không đặt clean mặc định chỉ vì thói quen.
+**Base cleaning policies on QA goals**, not habit.
 
-## 11. Tối ưu CI mà không bỏ sót kiểm thử
+## 11. Optimizing CI Without Missing Tests
 
-### 11.1. PR fast checks
+### 11.1. Fast PR checks
 
-Đầu vào:
-- Merge-base/main/head chính xác.
-- Git diff có cả deletes/renames.
-- Impact mapping được verify.
-- Risk policy cho global changes.
+Inputs:
+- Accurate merge-base/main/head refs.
+- Git diff including deletions and renames.
+- Verified impact mapping.
+- Risk policy for global changes.
 
-Đầu ra:
-- Absolute task paths :module:check hoặc full selector **check**.
-- Logs công bố changed paths/selected modules.
-- Lưu task outcomes và summary, không chỉ status BUILD SUCCESSFUL.
+Outputs:
+- Absolute task paths `:module:check` or full selector **check**.
+- Logs listing changed paths and selected modules.
+- Preserved task outcomes and summaries, not just `BUILD SUCCESSFUL`.
 
 ### 11.2. Scheduled full check
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew check --parallel --build-cache --continue --console=plain
 ~~~
 
-Mục tiêu là bắt:
+Goal is catching:
 - Mapping drift.
-- Runtime dependencies ngoài static graph.
+- Runtime dependencies outside the static graph.
 - Platform-specific failures.
-- Tests bỏ sót trong PR selection.
-- Shared resources/configuration changes.
-- Non-deterministic tests và CI environment issues.
+- Tests missed by PR selection.
+- Shared resource/configuration changes.
+- Nondeterministic tests and CI environment issues.
 
-**Scheduled full suite không thay release QA**, nhưng là vòng phản hồi quan trọng để đo độ chính xác của impact selector.
+**A scheduled full suite does not replace release QA**, yet it serves as an essential feedback loop for measuring impact-selector accuracy.
 
 ### 11.3. Main/release gates
 
-Main/release nên có policies rõ:
-- Build và test theo phạm vi mà tổ chức yêu cầu, thường full hoặc mandatory core gates.
-- Integration/contract/E2E tests đối với hệ thống tích hợp.
-- Dependency vulnerability/license policies.
-- Signing/publication, binary provenance, SBOM khi cần.
-- Artifact consistency và clean environment.
-- Không sử dụng PR impact selection để tự bỏ qua các mandatory release checks.
+Main/release branches need clear policies:
+- Build and test the full or mandatory core scope required by the organization.
+- Integration/contract/E2E tests for integrated systems.
+- Dependency vulnerability and license checks.
+- Signing/publication, binary provenance, and SBOMs where needed.
+- Artifact consistency and clean-environment verification.
+- Never allow PR impact selection to bypass mandatory release checks.
 
-Một release có thể fail dù impacted module checks trước đó PASS; điều này không nhất thiết chứng minh script sai, vì release có phạm vi kiểm thử rộng hơn.
+A release can fail even after impacted module checks passed earlier; that does not automatically mean the script is broken, because release verification covers a broader scope.
 
-### 11.4. Dữ liệu quan sát phải thể hiện scope
+### 11.4. Observability must state the scope
 
-Một báo cáo QA có ích nêu:
-- Git base/head và merge-base.
-- Changed files/module owners.
-- Impact policy version/graph version.
-- Chọn **module check tasks** nào, vì sao.
-- Full fallback trigger nếu có.
-- Gradle Wrapper/JDK versions.
-- Task outcomes executed, UP-TO-DATE, FROM-CACHE, NO-SOURCE.
-- Test counts/failures và reports.
+A useful QA report documents:
+- Git base/head and merge-base.
+- Changed files and module owners.
+- Impact policy/graph version.
+- Which **module check tasks** ran and why.
+- Any full-fallback trigger.
+- Gradle Wrapper and JDK versions.
+- Task outcomes (`executed`, `UP-TO-DATE`, `FROM-CACHE`, `NO-SOURCE`).
+- Test counts/failures and reports.
 - Duration, cache hit rate, CPU/resources.
-- Whether full suite/scheduled run also passed.
+- Whether the full suite / scheduled run also passed.
 
-**Đừng chỉ ghi “all tests passed” nếu thực tế chỉ chạy một tập impacted modules**. Hãy ghi rõ phạm vi QA.
+**Never report “all tests passed” if only a subset of impacted modules ran.** State QA scope explicitly.
 
-## 12. Những trường hợp đặc biệt cần xem xét
+## 12. Special Edge Cases to Account For
 
-### 12.1. Version catalog hoặc dependency lock đổi
+### 12.1. Version catalog or dependency lock changes
 
-Dù chỉ thay một dòng trong gradle/libs.versions.toml hoặc gradle.lockfile:
-- Một dependency version có thể phục vụ nhiều modules.
-- Plugin version có thể đổi behavior task registration/configuration.
-- Runtime transitive dependencies có thể đổi.
-- Bản đồ source module có thể không phản ánh ảnh hưởng.
+Even a one-line change in `gradle/libs.versions.toml` or `gradle.lockfile`:
+- A dependency version may affect many modules.
+- A plugin version may alter task registration/configuration behavior.
+- Runtime transitive dependencies may shift.
+- A source-module map will not reflect these effects.
 
-**Policy conservative:** full suite cho shared version catalog hoặc lockfile; sau này có thể phân loại cụ thể nếu trace dependencies đáng tin.
+**Conservative policy:** run the full suite on shared version catalogs or lockfiles; narrow only if backed by verified dependency-graph resolution tracing.
 
-### 12.2. Shared schema, resources và generated code
+### 12.2. Shared schemas, resources, and generated code
 
-File schema ngoài module root có thể được consumer codegen tasks ở nhiều modules dùng. Nếu impact analyzer chỉ nhìn src/main/java, nó sẽ bỏ sót.
+A schema file outside module roots can feed codegen tasks across multiple modules. An impact analyzer watching only `src/main/java` will miss it.
 
-Đưa schema vào:
-- Một producer Gradle project với outgoing artifact/variant.
-- Hoặc dependency mapping theo tài nguyên rõ ràng.
-- Hoặc fallback full khi thay schema root.
+Handle schemas by:
+- Placing them in a producer Gradle project exposing an outgoing artifact/variant.
+- Or maintaining explicit resource dependency mappings.
+- Or falling back to full whenever schema roots change.
 
-**Không định nghĩa unknown file = safe to skip**.
+**Never define “unknown file = safe to skip”.**
 
-### 12.3. Composite builds và included builds
+### 12.3. Composite builds and included builds
 
-Một included build build-logic cung cấp Gradle convention plugin hoặc custom task types. Nếu nó thay đổi, nhiều projects trong main build có thể bị ảnh hưởng dù không có project dependency declaration đến build-logic bằng implementation project('...').
+An included `build-logic` build provides Gradle convention plugins or custom task types. Editing it can affect many projects in the main build even though none declare `implementation project('...')` on `build-logic`.
 
-Do đó:
-- buildSrc/build-logic changes → full suite.
-- Plugin dependency/Gradle init scripts → full suite hoặc policy riêng đầy đủ.
-- Nếu production có nhiều included builds, impact graph phải thể hiện cả build-tree dependencies, không chỉ subproject paths của main build.
+Therefore:
+- `buildSrc`/`build-logic` edits → full suite.
+- Plugin dependencies / Gradle init scripts → full suite or dedicated comprehensive policy.
+- In production repos with multiple included builds, the impact graph must cover build-tree dependencies, not only subproject paths in the main build.
 
-### 12.4. Monorepo có shared E2E tests ngoài Gradle
+### 12.4. Monorepos with non-Gradle E2E tests
 
-Nếu repo còn:
+If a repository also contains:
 - Node frontend,
 - Python backend,
 - Container Dockerfiles,
-- Database migration,
+- Database migrations,
 - Terraform,
-- Mobile app,
+- Mobile apps,
 
-thì Gradle project graph không mô hình hóa hết các quan hệ. CI impact engine cần phối hợp các đồ thị/tasks ngoài Gradle hoặc giữ mandatory E2E/integration gates.
+the Gradle project graph does not capture those relationships. The CI impact engine must coordinate non-Gradle dependency graphs/tasks or retain mandatory E2E/integration gates.
 
-Không vì Gradle script chạy nhanh mà tuyên bố hệ thống end-to-end đã được kiểm tra.
+Never assume a green fast Gradle run proves the whole end-to-end system works.
 
-### 12.5. Files chỉ sửa comment/docs
+### 12.5. Comment-only or docs-only edits
 
-Có thể tối ưu riêng docs-only changes **sau khi** phân biệt:
-- README nội bộ không được package/run.
-- Code examples trong documentation có tests hoặc không.
-- Generated API docs thay đổi artifact.
-- Release notes có ảnh hưởng publication.
-- License/security policy ảnh hưởng release.
+You can optimize docs-only changes **only after** distinguishing:
+- Internal READMEs that are neither packaged nor executed.
+- Code examples in docs that have automated tests.
+- Generated API docs that alter build artifacts.
+- Release notes affecting publication.
+- License/security policies affecting releases.
 
-Bài lab chọn conservative fallback cho path không nằm trong modules. Có thể sau này thêm allowlist docs-only có owner reviews; phải có tests chứng minh nó không che functional changes.
+The lab falls back conservatively for paths outside modules. You can later add an owner-reviewed docs-only allowlist backed by tests proving it never masks functional edits.
 
-### 12.6. Test-only changes trong module
+### 12.6. Test-only changes inside a module
 
-Nếu chỉ sửa :billing/src/test:
-- Ít nhất phải chạy :billing checks.
-- Trong lab conservative selector cũng chạy :app checks.
-- Nếu suite dùng testFixtures/shared testing libs, downstream có thể cần thật.
-- Nếu test hoàn toàn private và không thay product behavior, một analyzer trưởng thành có thể chỉ chọn billing tests.
+If only `:billing/src/test` changes:
+- At minimum, `:billing` checks must run.
+- Our lab's conservative selector also runs `:app` checks.
+- If the suite uses `testFixtures` or shared test libraries, downstream modules genuinely need testing.
+- If tests are strictly private and never touch product behavior, a mature analyzer may run only `:billing` tests.
 
-**Không mặc định tối ưu sâu hơn khi chưa xác minh coupling.**
+**Never optimize deeper before verifying actual coupling.**
 
 ### 12.7. Dynamic runtime integration
 
-Một dependency có thể chỉ xuất hiện qua:
+A dependency may exist purely via:
 - Reflection,
 - Classpath scanning,
 - Environment-based module loading,
-- Configuration file,
-- Database schema,
+- Configuration files,
+- Database schemas,
 - Feature flags.
 
-Nó có thể không nằm trong compileClasspath graph. Hãy duy trì **runtime/contract dependency edges** cho impact analyzer hoặc dùng full/integration fallback.
+These may not appear on `compileClasspath`. Maintain **runtime/contract dependency edges** in the impact analyzer or fall back to full/integration runs.
 
-## 13. Đo hiệu quả một cách đáng tin
+## 13. Measuring Effectiveness Reliably
 
-### 13.1. Phép đo
+### 13.1. Metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| PR feedback latency P50/P95 | Developer nhận QA nhanh đến đâu |
-| Analyzer time | Git diff + graph lookup tốn bao lâu |
-| Selected modules/tasks | Có chọn quá nhiều hoặc quá ít không |
-| Full fallback rate | Bao nhiêu PR bị mở rộng scope |
-| False-negative incidents | Có lỗi mà impacted check không phát hiện nhưng full check có không |
-| Gradle config time | Chi phí cấu hình cho các task sets |
-| Task execution critical path | Đường phụ thuộc dài nhất giới hạn duration |
-| Parallel CPU utilization | Có thật sự tận dụng workers không |
-| Build cache hit ratio | Bao nhiêu tasks eligible nhận cached outputs |
-| Avoided recompile | Downstream compilation nào được bỏ do ABI ổn định |
-| Test duration by module | Modules nào là bottleneck |
-| Flake rate | Rerun failures/noise có làm phép đo sai lệch không |
-| Full suite delta | Impacted pipeline tiết kiệm bao nhiêu so với full |
-| Defect escape rate | Lỗi nào vẫn lọt qua PR selection |
+| PR feedback latency P50/P95 | How fast developers receive QA results |
+| Analyzer time | Time spent on Git diff + graph lookup |
+| Selected modules/tasks | Whether selection is too broad or too narrow |
+| Full fallback rate | Share of PRs expanding to full scope |
+| False-negative incidents | Failures caught by full checks that impacted checks missed |
+| Gradle config time | Configuration cost for selected task sets |
+| Task execution critical path | Longest dependency chain bounding duration |
+| Parallel CPU utilization | Whether workers are actually kept busy |
+| Build cache hit ratio | Share of eligible tasks receiving cached outputs |
+| Avoided recompiles | Downstream compilations skipped via stable ABIs |
+| Test duration by module | Which modules form bottlenecks |
+| Flake rate | Whether reruns/noise skew measurements |
+| Full suite delta | Time saved by impacted pipeline vs. full |
+| Defect escape rate | Bugs slipping past PR selection |
 
-**Một pipeline rất nhanh nhưng false-negative rate cao là tối ưu thất bại.** Hãy đo correctness và confidence, không chỉ số tasks bỏ qua.
+**A fast pipeline with a high false-negative rate is a failed optimization.** Measure correctness and confidence, not merely skipped task counts.
 
-### 13.2. Kịch bản đo thực tế
+### 13.2. Practical measurement scenarios
 
-Chọn các PR samples:
-- Thay một method body trong :contracts.
-- Thay public return type của :billing.
-- Thay :notifications internal helper.
-- Chỉ sửa :tools.
-- Sửa version catalog.
-- Thêm dependency project mới.
-- Di chuyển file source giữa modules.
-- Sửa shared resource hoặc buildSrc plugin.
+Sample PR scenarios:
+- Edit a method body in `:contracts`.
+- Change a public return type in `:billing`.
+- Edit `:notifications` internal helper.
+- Edit only `:tools`.
+- Edit a version catalog.
+- Add a new project dependency.
+- Move a source file between modules.
+- Edit a shared resource or `buildSrc` plugin.
 
-Với mỗi trường hợp:
-1. Dự đoán impacted modules theo policy.
-2. Chạy impact analyzer.
-3. Xem Gradle selected task graph.
-4. Chạy impacted checks.
-5. Chạy full check trong controlled comparison.
-6. So failures/task outcomes/outputs.
-7. Nếu full fail mà impacted pass do scope, sửa mapping/policy ngay.
-8. Đo duration trên cùng loại CI agents, cùng Gradle/JDK/cache conditions khi có thể.
+For each case:
+1. Predict impacted modules per policy.
+2. Run the impact analyzer.
+3. Inspect Gradle's selected task graph.
+4. Run impacted checks.
+5. Run the full check in a controlled comparison.
+6. Compare failures, task outcomes, and outputs.
+7. If full fails while impacted passes due to scope, fix the mapping/policy immediately.
+8. Measure durations on matching CI agent types with identical Gradle/JDK/cache conditions wherever possible.
 
-Đừng so một impacted run warm cache với full run cold cache rồi kết luận tỷ lệ tiết kiệm chỉ do impact selection.
+Never compare a warm-cache impacted run against a cold-cache full run and credit the whole savings to impact selection.
 
-### 13.3. Quan sát CPU và critical path
+### 13.3. Observing CPU and the critical path
 
-Nếu :contracts:check mất 4 phút còn :billing và :notifications mỗi module mất 1 phút, tổng wall time phụ thuộc task graph và resources; --parallel không thể làm một upstream bottleneck biến mất. Có thể tối ưu:
-- Test sharding của module lớn nếu tool/framework hỗ trợ.
-- Tránh expensive project configuration và dependency resolution sớm.
-- Build Cache và remote caches cho CI.
-- Tách codegen tasks quá lớn thành inputs/outputs rõ hơn.
-- Giảm unnecessary dependencies và compile classpath size.
-- Tối ưu test forks, heap và Docker startup.
-- Không tăng số CI jobs quá nhiều nếu startup/cache warmup overhead lớn.
+If `:contracts:check` takes 4 minutes while `:billing` and `:notifications` take 1 minute each, total wall time is bound by the task graph and resources; `--parallel` cannot erase an upstream bottleneck. Optimizations include:
+- Test sharding on large modules where frameworks/tools support it.
+- Avoiding expensive project configuration and premature dependency resolution.
+- Build Cache and remote caches in CI.
+- Splitting oversized codegen tasks with clearer inputs/outputs.
+- Trimming unnecessary dependencies and compile classpath bloat.
+- Tuning test forks, heap, and Docker startup.
+- Avoiding excessive CI job splitting when startup/cache-warmup overhead dominates.
 
 ## 14. Troubleshooting
 
-### Lỗi 1 — PR sửa :contracts nhưng CI chỉ chạy :contracts:check
+### Issue 1 — PR edits `:contracts` yet CI runs only `:contracts:check`
 
-**Nguyên nhân:** Selector chỉ lấy changed module, không tính downstream reverse closure.
+**Cause:** Selector took only the changed module without computing downstream reverse closure.
 
-**Cách xử lý:** Từ project graph, thêm :billing, :notifications, :app vào impacted set; kiểm tra mapping drift.
+**Fix:** Using the project graph, include `:billing`, `:notifications`, and `:app` in the impacted set; check for mapping drift.
 
-### Lỗi 2 — :app:check thành công dù :billing:check đang fail
+### Issue 2 — `:app:check` passes even though `:billing:check` is failing
 
-**Nguyên nhân:** :app:check không tự phụ thuộc vào :billing:check; Gradle chỉ cần producers của billing để chạy app checks.
+**Cause:** `:app:check` does not depend on `:billing:check`; Gradle only needs `:billing`'s library outputs to run `:app` checks.
 
-**Cách xử lý:** Chọn :billing:check riêng trong CI khi policy yêu cầu.
+**Fix:** Explicitly select `:billing:check` in CI when policy requires it.
 
-### Lỗi 3 — :tools:check không chạy khi sửa :contracts
+### Issue 3 — `:tools:check` does not run when editing `:contracts`
 
-**Giải thích:** Trong lab, :tools độc lập. Nếu graph đúng, đó là tối ưu an toàn; không phải thiếu task.
+**Explanation:** In the lab, `:tools` is independent. If the graph is accurate, skipping it is a safe optimization, not a missing task.
 
-**Cách xử lý:** Nếu thực tế tools mới phụ thuộc contracts, cập nhật DEPENDS_ON và graph validation.
+**Fix:** If `tools` actually gains a dependency on `contracts`, update `DEPENDS_ON` and graph validation.
 
-### Lỗi 4 — Thay build.gradle nhưng selector không chạy full suite
+### Issue 4 — `build.gradle` changed yet selector did not run the full suite
 
-**Nguyên nhân:** Impact filter phân loại build.gradle như source file thông thường, không phát hiện dependency graph/tool change.
+**Cause:** Impact filter treated `build.gradle` like a regular source file instead of detecting dependency-graph/tooling edits.
 
-**Cách xử lý:** Global fallback cho Gradle scripts/locks, hoặc hệ thống graph diff có kiểm thử chính xác.
+**Fix:** Add global fallback for Gradle scripts/locks, or a thoroughly tested graph-diff system.
 
-### Lỗi 5 — Thêm module mới rồi impact script bỏ qua nó
+### Issue 5 — A new module is added and the impact script ignores it
 
-**Nguyên nhân:** MODULES constant chưa cập nhật. Script chỉ biết mô hình cũ.
+**Cause:** `MODULES` constant was not updated; the script only knows the old layout.
 
-**Cách xử lý:** Fail closed cho settings.gradle/unknown paths, và thêm CI contract test so list MODULES với Gradle projects thực tế. Full selector **check** tốt hơn một full list hardcode vì tự chọn check của module mới nếu nó khai báo task.
+**Fix:** Fail closed on `settings.gradle`/unknown paths, and add a CI contract test comparing `MODULES` against live Gradle projects. The full selector **`check`** beats a hardcoded task list because it automatically covers new modules defining `check`.
 
-### Lỗi 6 — CI shallow checkout không tìm thấy merge-base
+### Issue 6 — Shallow CI checkout cannot find `merge-base`
 
-**Nguyên nhân:** Git history thiếu base commit.
+**Cause:** Git history lacks the base commit.
 
-**Cách xử lý:** Fetch đủ refs/history; khi chưa đủ, full fallback hoặc fail có diagnostics, không silently select empty tasks.
+**Fix:** Fetch sufficient refs/history; when unavailable, fall back to full or fail with diagnostics—never silently select empty tasks.
 
-### Lỗi 7 — Rename file giữa modules chỉ chọn module mới
+### Issue 7 — Moving a file across modules selects only the new module
 
-**Nguyên nhân:** Diff parser chỉ đọc destination path.
+**Cause:** Diff parser read only destination paths.
 
-**Cách xử lý:** --no-renames để xét deletion + addition, hoặc parse name-status -z đúng cặp old/new.
+**Fix:** Use `--no-renames` to emit delete + add, or parse `name-status -z` with both old and new paths.
 
-### Lỗi 8 — app không compile được vì Invoice class missing
+### Issue 8 — `app` fails to compile due to missing `Invoice` class
 
-**Nguyên nhân:** billing khai implementation project(':contracts') nhưng public Billing.invoice trả Invoice, không export compile API dependency cho app.
+**Cause:** `billing` declared `implementation project(':contracts')` even though public `Billing.invoice` returns `Invoice`, failing to export the compile API dependency to `app`.
 
-**Cách xử lý:** Dùng **api project(':contracts')** tại billing, không thêm Project.tasks hack.
+**Fix:** Use **api project(':contracts')** in `billing`, not a `Project.tasks` hack.
 
-### Lỗi 9 — Đổi code body của contracts, app compile không chạy lại
+### Issue 9 — Edited `contracts` method body and `app` compile did not re-run
 
-**Giải thích:** Nếu ABI không đổi, Gradle compile avoidance có thể tránh downstream compile. Không tự suy rằng :app tests được skip an toàn.
+**Explanation:** With an unchanged ABI, Gradle compile avoidance can skip downstream compilation. Never infer from this that `:app` tests can also be skipped safely.
 
-**Cách xử lý:** Chọn downstream checks, để Gradle quyết định tasks thực sự cần chạy.
+**Fix:** Still select downstream checks and let Gradle decide which tasks must run.
 
-### Lỗi 10 — Chạy ./gradlew :check nhưng không có các subproject tests
+### Issue 10 — Running `./gradlew :check` skips subproject tests
 
-**Nguyên nhân:** :check là path chỉ root project, không phải multi-project task selector.
+**Cause:** `:check` is the root project's task path, not a multi-project task selector.
 
-**Cách xử lý:** Dùng **./gradlew check** từ root hoặc danh sách absolute :module:check tasks.
+**Fix:** Run **./gradlew check** from root or pass explicit `:module:check` task paths.
 
-### Lỗi 11 — Chạy ./gradlew :app:check chỉ in check=app-pass
+### Issue 11 — Running `./gradlew :app:check` prints only `check=app-pass`
 
-**Giải thích:** Expected trong lab: app checks không bao gồm smokeTest của các producer modules.
+**Explanation:** Expected in the lab: app checks do not invoke upstream modules' `smokeTest` tasks.
 
-**Cách xử lý:** Chọn impacted closure checks như bảng.
+**Fix:** Select the full impacted closure checks per the matrix.
 
-### Lỗi 12 — Script impact in danh sách trống dù diff tool lỗi
+### Issue 12 — Impact script prints an empty list when the diff tool fails
 
-**Nguyên nhân:** Lỗi subprocess bị nuốt, hoặc shell process substitution không kiểm tra exit code analyzer.
+**Cause:** Subprocess error was swallowed, or shell process substitution ignored the analyzer's exit code.
 
-**Cách xử lý:** Phân biệt diff hợp lệ empty và error; error → full fallback hoặc fail CI. Script lab đã làm vậy.
+**Fix:** Distinguish a valid empty diff from an error; errors must trigger full fallback or CI failure, as the lab script does.
 
-### Lỗi 13 — Impacted tasks có đúng nhưng Gradle vẫn cấu hình nhiều projects
+### Issue 13 — Impacted tasks are narrow yet Gradle still configures many projects
 
-**Nguyên nhân:** Gradle mode, plugin application và configuration model không đồng nghĩa with selected task scope.
+**Cause:** Gradle mode, plugin application, and configuration model are not identical to selected task scope.
 
-**Cách xử lý:** Đo config time, dùng Configuration Cache và chia sẻ build logic đúng cách; không hứa chỉ cấu hình modules được chọn trong mọi mode.
+**Fix:** Measure config time, adopt Configuration Cache and clean build-logic separation; never promise only selected modules are configured in all modes.
 
-### Lỗi 14 — --parallel không giúp tăng tốc
+### Issue 14 — `--parallel` does not speed up the build
 
-**Nguyên nhân:** Graph critical path dài, CPU/memory bottleneck, tasks tranh tài nguyên hoặc runner quá nhỏ.
+**Cause:** Long critical path in the graph, CPU/memory bottleneck, resource contention, or undersized runner.
 
-**Cách xử lý:** Phân tích timeline/critical path, điều chỉnh workers/test forks, tách tasks độc lập và cache outputs.
+**Fix:** Analyze timeline/critical path, tune workers/test forks, decouple tasks, and cache outputs.
 
-### Lỗi 15 — --continue làm một số tasks không chạy
+### Issue 15 — `--continue` leaves some tasks unexecuted
 
-**Nguyên nhân:** Các tasks đó phụ thuộc vào prerequisite đã fail; --continue không thể chạy chúng an toàn.
+**Cause:** Those tasks depended on a failed prerequisite; `--continue` cannot safely run them.
 
-**Cách xử lý:** Xem Gradle failure graph; không coi --continue là ignore dependencies.
+**Fix:** Inspect Gradle's failure graph; never treat `--continue` as ignoring dependencies.
 
-### Lỗi 16 — Dùng Configuration Cache nhưng cache hit thấp
+### Issue 16 — Configuration Cache hit rate is low
 
-**Nguyên nhân:** Tập selected tasks đổi thường xuyên, build logic/configuration inputs đổi hoặc plugin không tương thích.
+**Cause:** Selected task combinations vary constantly, build logic/config inputs change, or incompatible plugins exist.
 
-**Cách xử lý:** Đo config cache entries, ổn định task groupings khi có ý nghĩa, xử lý violations; không bật/tắt mù quáng.
+**Fix:** Measure config cache entries, stabilize task groupings where sensible, fix violations; don't toggle blindly.
 
-### Lỗi 17 — Tests local pass nhưng CI fail do JDK khác
+### Issue 17 — Tests pass locally but fail on CI due to different JDK
 
-**Nguyên nhân:** JDK/toolchain/Gradle Wrapper/locale/environment khác, hoặc dependency resolution khác.
+**Cause:** Differing JDK/toolchain/Gradle Wrapper/locale/environment or dependency resolution.
 
-**Cách xử lý:** Pin Gradle Wrapper, Java 17 toolchain, versions/locks, charset và CI environment; dùng same toolchains cho so sánh.
+**Fix:** Pin Gradle Wrapper, Java 17 toolchain, versions/locks, charset, and CI environment; compare on identical toolchains.
 
-### Lỗi 18 — Build Cache FROM-CACHE bị hiểu là test chạy hôm nay
+### Issue 18 — Build Cache `FROM-CACHE` mistaken for tests running today
 
-**Nguyên nhân:** Task output được restore, task action không thực thi trong invocation đó.
+**Cause:** Task output was restored; the task action did not execute in this run.
 
-**Cách xử lý:** Báo đúng outcomes; nếu policy yêu cầu fresh execution, dùng flags phù hợp với những tasks cần.
+**Fix:** Report outcomes accurately; if policy requires fresh execution, apply appropriate flags to those tasks.
 
-### Lỗi 19 — Thay schema nhưng không module nào bị chọn
+### Issue 19 — Schema edited yet no module selected
 
-**Nguyên nhân:** Schema nằm ngoài mapped module directories; impact script default skip unknown.
+**Cause:** Schema sits outside mapped module directories; impact script skipped unknown paths.
 
-**Cách xử lý:** Unknown/global fallback như lab, hoặc khai báo schema producer/dependency graph có kiểm thử.
+**Fix:** Unknown/global fallback as in the lab, or declare tested schema producer/dependency edges.
 
-### Lỗi 20 — Một module có nhiều variants/platforms nhưng graph chỉ có project name
+### Issue 20 — A module has multiple variants/platforms while the graph tracks only project names
 
-**Nguyên nhân:** Static graph mất thông tin variant-specific dependencies.
+**Cause:** Static project-level graph loses variant-specific dependency edges.
 
-**Cách xử lý:** Tăng độ chính xác ở mức variant/configuration hoặc chọn superset an toàn; không bỏ variants chưa rõ.
+**Fix:** Increase precision to variant/configuration level or pick a safe superset; never drop unclear variants.
 
-### Lỗi 21 — Task test của module fail nhưng shell script vẫn exit 0
+### Issue 21 — Module test task fails yet shell script exits 0
 
-**Nguyên nhân:** Shell pipeline nuốt exit code, đặt || true, hoặc một lệnh echo chạy cuối mà không propagate Gradle status.
+**Cause:** Shell pipeline swallowed the exit code, `|| true` was used, or a trailing `echo` overwrote Gradle's exit status.
 
-**Cách xử lý:** set -e, không ignore Gradle failure, giữ command cuối là Gradle như script lab.
+**Fix:** Use `set -e`, never ignore Gradle failures, and keep Gradle as the final command as in the lab script.
 
-### Lỗi 22 — Mọi PR đều chạy full vì unknown paths quá nhiều
+### Issue 22 — Every PR runs full because of too many unknown paths
 
-**Nguyên nhân:** Chính sách conservative đúng về correctness nhưng chưa phân loại tài nguyên/docs.
+**Cause:** Conservative policy protects correctness but hasn't yet classified resources/docs.
 
-**Cách xử lý:** Thu thập telemetry, thêm verified mappings/allowlist theo module owners từng loại file, test policy bằng mutation scenarios, không xóa fallback hàng loạt.
+**Fix:** Gather telemetry, add verified file-type allowlists/mappings reviewed by module owners, test with mutation scenarios, and never strip fallbacks wholesale.
 
-### Lỗi 23 — CI mất nhiều thời gian compile upstream hơn chạy module QA
+### Issue 23 — CI spends more time compiling upstreams than running module QA
 
-**Nguyên nhân:** Upstream producer outputs chưa có cache, compile classpath quá rộng, Gradle Wrapper/toolchain khác, hoặc remote Build Cache miss.
+**Cause:** Upstream producer outputs uncached, bloated compile classpaths, Wrapper/toolchain mismatch, or remote Build Cache misses.
 
-**Cách xử lý:** Pin toolchain, bật Build Cache, giảm unnecessary dependencies và đo critical path; không tự loại upstream producer tasks khỏi graph.
+**Fix:** Pin toolchains, enable Build Cache, trim unnecessary dependencies, and inspect the critical path; never drop upstream producer tasks from the graph.
 
-### Lỗi 24 — Full scheduled suite fail nhưng PR impacted suite pass
+### Issue 24 — Scheduled full suite fails while PR impacted suite passed
 
-**Nguyên nhân có thể:** Impact mapping thiếu runtime edge, test-only fixture dependency, resource relationship hoặc flakiness.
+**Possible causes:** Missing runtime edge in impact map, test-only fixture dependency, resource relationship, or flakiness.
 
-**Cách xử lý:** Reproduce với same SHA/env, so selected tasks, xác định root cause; sửa graph/policy nếu false negative, điều tra flake nếu nondeterministic.
+**Fix:** Reproduce on the exact SHA/environment, compare selected tasks, find root cause; update graph/policy if false negative, investigate flake if nondeterministic.
 
-## 15. Checklist CI impact analysis trước khi dùng production
+## 15. Pre-Production CI Impact Analysis Checklist
 
-1. Đã phân biệt changed module và downstream dependents chưa?
-2. Project dependency graph có phản ánh api/implementation/runtime/testFixtures/generation quan trọng?
-3. Reverse transitive closure đã bao gồm module tự thay đổi?
-4. Selected modules có chạy **check/test của chính chúng**, không chỉ compile?
-5. Root task selector **check** khác **:check** đã được hiểu đúng?
-6. Git diff base/head/merge-base được xác định theo workflow PR/push đúng?
-7. Có đủ Git history để tìm merge-base?
-8. Renames/deletions được xét cả old/new owners?
-9. Files ngoài known module roots có safe fallback?
-10. Settings/Wrapper/buildSrc/build-logic/CI scripts/dependency locks có full fallback?
-11. Các file .gradle/.gradle.kts được coi là graph-affecting trừ khi đã có validated diff?
-12. Graph mapping có CI integrity test với actual Gradle model?
-13. New modules/configurations/variants được phát hiện?
-14. Test fixture và runtime-only edges có được kiểm tra?
-15. Non-Gradle E2E/contract/deploy gates không bị skip?
-16. Analyzer failure không biến thành empty list và PASS?
-17. Chọn task args mà không dùng eval/injection?
-18. Gradle Wrapper/JDK pinned và môi trường consistent?
-19. --parallel không tạo race/shared resources?
-20. Build Cache/Configuration Cache đã được đo và xử lý compatibility?
-21. Task outcome reports phân biệt executed/UP-TO-DATE/FROM-CACHE?
-22. Có scheduled full checks và release gates?
-23. Có log selected modules và lý do full fallback?
-24. Có so impacted vs full failures trên sample PRs?
-25. Có đo false-negative rate, task duration, cache misses, P95 latency?
-26. Khi phát hiện graph drift, pipeline fail closed?
-27. Có runbook cho “module bị bỏ sót” và “CI false green”?
-28. Mỗi tối ưu thêm vào impact selection có tests trước khi triển khai rộng?
+1. Have you distinguished changed modules from downstream dependents?
+2. Does the project dependency graph reflect important `api`/`implementation`/runtime/`testFixtures`/codegen edges?
+3. Does the reverse transitive closure include the changed module itself?
+4. Do selected modules run **their own `check`/test tasks**, not just compilation?
+5. Is the root task selector **`check`** clearly distinguished from **`:check`**?
+6. Are Git diff base/head/`merge-base` properly defined for PR vs. push workflows?
+7. Is enough Git history fetched to resolve `merge-base`?
+8. Do renames/deletions consider both old and new owners?
+9. Do files outside known module roots have a safe fallback?
+10. Do Settings/Wrapper/`buildSrc`/`build-logic`/CI scripts/dependency locks trigger full fallback?
+11. Are `.gradle`/`.gradle.kts` files treated as graph-affecting unless validated diff analysis proves otherwise?
+12. Does the graph mapping have a CI integrity test against the real Gradle model?
+13. Are new modules, configurations, and variants detected?
+14. Are test fixtures and runtime-only edges checked?
+15. Are non-Gradle E2E/contract/deploy gates preserved?
+16. Are analyzer failures prevented from returning an empty list and passing?
+17. Are task arguments constructed safely without `eval`/injection?
+18. Are Gradle Wrapper/JDK pinned and environments consistent?
+19. Does `--parallel` avoid races and shared-resource conflicts?
+20. Have Build Cache and Configuration Cache been measured and checked for compatibility?
+21. Do task outcome reports distinguish `executed`, `UP-TO-DATE`, and `FROM-CACHE`?
+22. Are scheduled full checks and release gates in place?
+23. Are selected modules and full-fallback reasons logged?
+24. Have impacted vs. full failures been compared across sample PRs?
+25. Are false-negative rate, task duration, cache misses, and P95 latency measured?
+26. Does the pipeline fail closed when graph drift is detected?
+27. Is there a runbook for “missed module” and “CI false green”?
+28. Does every refinement to impact selection have tests before broad rollout?
 
-## 16. Bài tập
+## 16. Exercises
 
-**Bài 1.** Trong đồ thị lab, thay code :contracts/src/main/java nên chọn các module check nào?
+**Exercise 1.** In the lab graph, editing `:contracts/src/main/java` should select which module checks?
 
-**Bài 2.** Thay riêng :tools/src/main/java cần chọn app checks không? Giải thích.
+**Exercise 2.** Editing only `:tools/src/main/java`—do `app` checks need to run? Explain.
 
-**Bài 3.** Vì sao :app:check không tự chứng minh :billing:check đã chạy?
+**Exercise 3.** Why does `:app:check` not prove `:billing:check` ran?
 
-**Bài 4.** Nếu chỉ đổi :billing, impacted set conservative là gì?
+**Exercise 4.** If only `:billing` changes, what is the conservative impacted set?
 
-**Bài 5.** Thay settings.gradle được chọn impacted closure của một module hay full suite?
+**Exercise 5.** Should editing `settings.gradle` select one module's impacted closure or the full suite?
 
-**Bài 6.** Đổi version catalog tại gradle/libs.versions.toml nên xử lý ra sao?
+**Exercise 6.** How should an edit to the version catalog `gradle/libs.versions.toml` be handled?
 
-**Bài 7.** Vì sao đổi một method body mà ABI không đổi vẫn có thể yêu cầu :app integration tests?
+**Exercise 7.** Why might an ABI-preserving method-body edit still require `:app` integration tests?
 
-**Bài 8.** Billing.invoice trả Invoice của :contracts; dependency phải dùng api hay implementation?
+**Exercise 8.** `Billing.invoice` returns `Invoice` from `:contracts`; should the dependency use `api` or `implementation`?
 
-**Bài 9.** Notifier.hello chỉ dùng RecipientNames bên trong body; dependency nên dùng gì?
+**Exercise 9.** `Notifier.hello` uses `RecipientNames` only inside its body; which dependency scope should it use?
 
-**Bài 10.** Trong multi-project build, ./gradlew check và ./gradlew :check khác nhau thế nào?
+**Exercise 10.** In a multi-project build, how do `./gradlew check` and `./gradlew :check` differ?
 
-**Bài 11.** Task selector check có tự kiểm thử những service E2E ngoài Gradle không?
+**Exercise 11.** Does the `check` task selector automatically test non-Gradle E2E services?
 
-**Bài 12.** Khi Git merge-base fail do shallow clone, lựa chọn an toàn là gì?
+**Exercise 12.** When `git merge-base` fails due to a shallow clone, what is the safe action?
 
-**Bài 13.** Rename source file từ contracts/ sang tools/ có nên xét cả owner cũ và owner mới?
+**Exercise 13.** Moving a source file from `contracts/` to `tools/`—should both the old and new owners be checked?
 
-**Bài 14.** Vì sao dùng --no-renames trong script lab?
+**Exercise 14.** Why does the lab script pass `--no-renames`?
 
-**Bài 15.** Script impact có nên skip file root không xác định không?
+**Exercise 15.** Should the impact script skip an unknown root file?
 
-**Bài 16.** CI dùng --continue, vậy nếu billing:check fail thì job có thành công không?
+**Exercise 16.** CI passes `--continue`; if `:billing:check` fails, will the job succeed?
 
-**Bài 17.** --parallel có thể chạy app compile trước khi billing producer output được tạo không?
+**Exercise 17.** Can `--parallel` run `app` compilation before `billing`'s producer output is built?
 
-**Bài 18.** Build Cache có tự chọn impacted modules theo Git diff không?
+**Exercise 18.** Does Build Cache automatically select impacted modules from a Git diff?
 
-**Bài 19.** Configuration Cache có đồng nghĩa chỉ cấu hình impacted projects không?
+**Exercise 19.** Does Configuration Cache mean configuring only impacted projects?
 
-**Bài 20.** Nếu :contracts internal implementation đổi và Gradle tránh recompile app, pipeline có thể bỏ app checks luôn không?
+**Exercise 20.** If `:contracts` internal implementation changes and Gradle skips recompiling `app`, can the pipeline drop `app` checks permanently?
 
-**Bài 21.** Khi thêm tools implementation project(':contracts') nhưng quên đổi impact map, rủi ro lâu dài là gì?
+**Exercise 21.** Adding `tools` `implementation project(':contracts')` without updating the impact map—what is the long-term risk?
 
-**Bài 22.** Vì sao cần scheduled full suite dù impact selector đã có unit tests?
+**Exercise 22.** Why keep a scheduled full suite even if the impact selector has unit tests?
 
-**Bài 23.** Nếu CI checkout HEAD là PR merge commit, tham số base/head cần xác định thế nào?
+**Exercise 23.** If CI checks out `HEAD` as a PR merge commit, how should base/head parameters be chosen?
 
-**Bài 24.** Nếu chỉ sửa comments trong Java source, có thể bỏ mọi checks không?
+**Exercise 24.** If only comments in a Java source file changed, can all checks be skipped?
 
-**Bài 25.** Vì sao fail-closed fallback làm pipeline chậm hơn nhưng vẫn là lựa chọn tốt khi không có owner?
+**Exercise 25.** Why is a fail-closed fallback still the right choice for unowned files even though it slows the pipeline?
 
-**Bài 26.** Hãy đề xuất ba metrics để chứng minh tối ưu không làm giảm chất lượng.
+**Exercise 26.** Propose three metrics to prove an optimization did not degrade quality.
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. **contracts, billing, notifications, app**; không cần tools trong đồ thị lab.
-2. **Không**, :tools độc lập và không có downstream consumers theo model.
-3. Project dependency truyền compile/runtime outputs, không mặc định truyền producer check/test tasks.
+1. **contracts, billing, notifications, app**; `tools` is unnecessary in the lab graph.
+2. **No**, `:tools` is independent with no downstream consumers in the model.
+3. Project dependencies propagate compile/runtime outputs, not producer `check`/test tasks by default.
 4. **billing, app**.
-5. **Full suite**, vì project graph/configuration có thể đổi.
-6. **Full suite** hoặc policy có graph resolution đủ mạnh để chứng minh scope; lab chọn full.
-7. Runtime behavior/integration contract có thể thay dù public signatures không đổi.
-8. **api project(':contracts')**, vì Invoice nằm trong public return type.
-9. **implementation project(':contracts')**, vì đó là internal helper.
-10. check không qualified là multi-project task selector; :check chỉ root task path.
-11. **Không**, phải có CI gates riêng cho tests ngoài Gradle.
-12. Fetch đủ lịch sử; nếu không thể, full fallback hoặc CI failure, không skip.
-13. **Có**, vì cả module cũ/mới có thể chịu ảnh hưởng.
-14. Để diff ghi delete+add và nhận cả old/new paths.
-15. **Không**, unknown path thường dẫn đến full fallback.
-16. **Không**, --continue thu failures khác nhưng build vẫn fail.
-17. **Không**, Gradle task graph giữ producer prerequisites.
-18. **Không**, Build Cache reuse outputs theo inputs/cache key.
-19. **Không**, nó tối ưu configuration state reuse, không phân tích Git module impact.
-20. **Không tự động**, vì runtime regression tests có thể vẫn liên quan.
-21. PR sau này đổi contracts có thể bỏ tools checks; cần graph integrity verification.
-22. Để phát hiện graph drift, non-code dependencies, test policy bugs và defects escape.
-23. Dùng base/head SHAs của PR event đúng ngữ cảnh và merge-base; không mù quáng lấy HEAD.
-24. Có thể tối ưu khi có analysis chứng minh nonfunctional, nhưng conservative baseline vẫn chạy scope; không mặc định skip.
-25. Nó tránh false-green nghiêm trọng hơn chi phí chạy thêm tests.
-26. Ví dụ **P95 latency**, **false-negative incidents**, **cache hit/avoided tasks**; phải đọc cùng test outcomes.
+5. **Full suite**, because project graph/configuration may change.
+6. **Full suite**, or a policy backed by strong graph resolution proving exact scope; the lab chooses full.
+7. Runtime behavior or integration contracts can change even when public signatures stay intact.
+8. **api project(':contracts')**, because `Invoice` appears in the public return type.
+9. **implementation project(':contracts')**, because it is an internal helper.
+10. Unqualified `check` is a multi-project task selector; `:check` is only the root project's task path.
+11. **No**, separate CI gates are required for non-Gradle tests.
+12. Fetch sufficient history; if impossible, fall back to full or fail CI—never skip.
+13. **Yes**, since both old and new modules may be affected.
+14. So the diff reports delete + add, capturing both old and new paths.
+15. **No**, unknown paths normally trigger full fallback.
+16. **No**, `--continue` runs other independent tasks to collect failures, yet the build still fails.
+17. **No**, Gradle's task graph enforces producer prerequisites.
+18. **No**, Build Cache reuses outputs keyed by inputs/cache keys.
+19. **No**, it optimizes configuration-state reuse, not Git module impact analysis.
+20. **Not automatically**, because runtime regression tests may still apply.
+21. Future PRs editing `contracts` may omit `tools` checks; graph integrity verification is essential.
+22. To catch graph drift, non-code dependencies, test policy bugs, and escaped defects.
+23. Use the PR event's exact base/head SHAs and `merge-base`, never `HEAD` blindly.
+24. Possible once verified non-functional analysis exists, yet the conservative baseline keeps scope; never skip by default.
+25. It prevents severe false-greens, which outweigh the cost of running extra tests.
+26. For example **P95 latency**, **false-negative incidents**, and **cache hit/avoided tasks**, always read alongside task outcomes.
 
-## 17. Tài liệu chính thức
+## 17. Official Documentation
 
-- [Gradle User Manual — Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html): project paths, project dependency và task selection.
-- [Gradle User Manual — Declaring Dependencies Between Subprojects](https://docs.gradle.org/current/userguide/declaring_dependencies_between_subprojects.html): dependency edges, variant-aware resolution và module outputs.
-- [Gradle User Manual — The Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): api/implementation, ABI, consumer compileClasspath và compile avoidance.
-- [Gradle User Manual — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): multi-project task selectors, task paths và execution flags.
-- [Gradle User Manual — Gradle Command Line](https://docs.gradle.org/current/userguide/gradle_command_line.html): --continue, --dry-run, --parallel, --build-cache và --rerun-tasks.
-- [Gradle User Manual — Improving Gradle Performance](https://docs.gradle.org/current/userguide/performance.html): parallelism, Build Cache, Configuration Cache, dependency resolution và Java compilation.
-- [Gradle User Manual — Best Practices for Performance](https://docs.gradle.org/current/userguide/best_practices_performance.html): giảm configuration time/IO, cache và incremental build.
-- [Gradle User Manual — Incremental Builds](https://docs.gradle.org/current/userguide/incremental_build.html): input/output snapshots và task avoidance.
+- [Gradle User Manual — Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html): project paths, project dependencies, and task selection.
+- [Gradle User Manual — Declaring Dependencies Between Subprojects](https://docs.gradle.org/current/userguide/declaring_dependencies_between_subprojects.html): dependency edges, variant-aware resolution, and module outputs.
+- [Gradle User Manual — The Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): `api`/`implementation`, ABI, consumer `compileClasspath`, and compile avoidance.
+- [Gradle User Manual — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): multi-project task selectors, task paths, and execution flags.
+- [Gradle User Manual — Gradle Command Line](https://docs.gradle.org/current/userguide/gradle_command_line.html): `--continue`, `--dry-run`, `--parallel`, `--build-cache`, and `--rerun-tasks`.
+- [Gradle User Manual — Improving Gradle Performance](https://docs.gradle.org/current/userguide/performance.html): parallelism, Build Cache, Configuration Cache, dependency resolution, and Java compilation.
+- [Gradle User Manual — Best Practices for Performance](https://docs.gradle.org/current/userguide/best_practices_performance.html): reducing configuration time/I/O, caching, and incremental builds.
+- [Gradle User Manual — Incremental Builds](https://docs.gradle.org/current/userguide/incremental_build.html): input/output snapshots and task avoidance.
 - [Gradle User Manual — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): local/remote task output reuse.
-- [Gradle User Manual — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): configuration model reuse và limitations.
-- [Gradle User Manual — Java Testing](https://docs.gradle.org/current/userguide/java_testing.html): Test tasks, test suites và việc tổ chức unit/integration tests.
-- [Gradle User Manual — Testing JVM Projects](https://docs.gradle.org/current/userguide/jvm_test_suite_plugin.html): JVM Test Suite Plugin cho test topology nhiều suite.
-- [Gradle User Manual — Troubleshooting Builds](https://docs.gradle.org/current/userguide/troubleshooting.html): failure diagnostics, --continue và task reports.
-- [Git Documentation — git-diff](https://git-scm.com/docs/git-diff): --name-only, --no-renames, -z, diff ranges.
-- [Git Documentation — git-merge-base](https://git-scm.com/docs/git-merge-base): merge-base của hai refs trong PR workflows.
+- [Gradle User Manual — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): configuration model reuse and limitations.
+- [Gradle User Manual — Java Testing](https://docs.gradle.org/current/userguide/java_testing.html): `Test` tasks, test suites, and organizing unit/integration tests.
+- [Gradle User Manual — Testing JVM Projects](https://docs.gradle.org/current/userguide/jvm_test_suite_plugin.html): JVM Test Suite Plugin for multi-suite topologies.
+- [Gradle User Manual — Troubleshooting Builds](https://docs.gradle.org/current/userguide/troubleshooting.html): failure diagnostics, `--continue`, and task reports.
+- [Git Documentation — git-diff](https://git-scm.com/docs/git-diff): `--name-only`, `--no-renames`, `-z`, diff ranges.
+- [Git Documentation — git-merge-base](https://git-scm.com/docs/git-merge-base): `merge-base` of two refs in PR workflows.
 
-**Ghi nhớ:** Tối ưu pipeline không phải “chỉ build thư mục có Git diff”. Hãy tính **changed modules + downstream transitive consumers**, chọn **check tasks của chính những modules ấy**, để Gradle xây upstream producers cần thiết theo task graph, rồi tận dụng **parallelism, incremental compilation, UP-TO-DATE và Build Cache**. **Compile avoidance không thay thế runtime tests**. Khi graph/configuration không chắc, chạy **full selector check** và giữ scheduled/release full gates. Một pipeline nhanh chỉ có ý nghĩa khi không làm giảm khả năng phát hiện regression.
+**Key takeaway:** Optimizing a pipeline is not “building only the directory with a Git diff”. Compute **changed modules + downstream transitive consumers**, select **the `check` tasks of those modules**, let Gradle build needed upstream producers via its task graph, and leverage **parallelism, incremental compilation, `UP-TO-DATE`, and Build Cache**. **Compile avoidance does not replace runtime tests.** When graph or configuration state is uncertain, fall back to the **full selector `check`** and maintain scheduled/release full gates. A fast pipeline only has value when it preserves regression detection.

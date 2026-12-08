@@ -1,64 +1,64 @@
-# Tiếp tục từ một mô-đun bằng -rf và những đầu vào phải còn sẵn trong Maven Reactor
+# Resuming from a Module with `-rf` and Which Inputs Must Still Be Available in the Maven Reactor
 
-## 1. Bài toán: build nhiều mô-đun thất bại ở giữa
+## 1. The Problem: A Multi-Module Build Fails in the Middle
 
-Một dự án Maven có thể có parent/aggregator POM và nhiều mô-đun phụ thuộc nhau:
+A Maven project may have a parent/aggregator POM and multiple interdependent modules:
 
 ```text
 reactor-resume-lab (aggregator, packaging=pom)
-    ├── core-lib        -> thư viện lõi
-    ├── service-app     -> phụ thuộc core-lib
-    └── ops-cli         -> phụ thuộc service-app
+    ├── core-lib        -> core library
+    ├── service-app     -> depends on core-lib
+    └── ops-cli         -> depends on service-app
 ```
 
-Khi chạy từ thư mục gốc:
+When running from the root directory:
 
 ```bash
 mvn clean verify
 ```
 
-Maven **Reactor** thu thập, sắp xếp rồi build những mô-đun đã chọn theo quan hệ phụ thuộc. Giả sử `core-lib` thành công nhưng unit test tại `service-app` thất bại. Với chế độ mặc định fail-fast, mô-đun `ops-cli` sau đó không được build.
+Maven **Reactor** collects, sorts, and builds the selected modules according to dependency relationships. Suppose `core-lib` succeeds, yet a unit test in `service-app` fails. Under default fail-fast mode, module `ops-cli` afterward is not built.
 
-Maven thường gợi ý:
+Maven typically suggests:
 
 ```text
 After correcting the problems, you can resume the build with the command
   mvn <args> -rf :service-app
 ```
 
-Bạn sửa lỗi rồi chạy:
+You fix the error and run:
 
 ```bash
 mvn verify -rf :service-app
 ```
 
-Thoạt nhìn có vẻ đủ: không tốn thời gian chạy lại `core-lib`. Nhưng ở **Maven 3.x**, lệnh này có thể thất bại ngay tại bước resolve dependency:
+At first glance it looks sufficient: no time wasted re-running `core-lib`. Yet in **Maven 3.x**, this command can fail immediately during dependency resolution:
 
 ```text
 Could not find artifact com.example:core-lib:jar:1.0-SNAPSHOT
 ```
 
-Tại sao? Vì `-rf` **bỏ các dự án ở trước điểm bắt đầu khỏi tập build**, trong khi `service-app` **vẫn cần artifact** do `core-lib` cung cấp. Nếu trước đó bạn chỉ chạy `verify` hoặc `package`, artifact của `core-lib` có thể nằm trong `core-lib/target/` nhưng **chưa được cài vào local Maven repository**. Khi `core-lib` không còn là thành viên active reactor, Maven không tự dùng đường dẫn `target/core-lib-1.0-SNAPSHOT.jar` thay cho dependency resolution theo tọa độ.
+Why? Because `-rf` **excludes projects prior to the starting point from the build set**, while `service-app` **still needs the artifact** provided by `core-lib`. If earlier you only ran `verify` or `package`, `core-lib`'s artifact may sit in `core-lib/target/` yet **not be installed into the local Maven repository**. When `core-lib` is no longer an active reactor member, Maven does not automatically use `target/core-lib-1.0-SNAPSHOT.jar` instead of coordinate-based dependency resolution.
 
-**Thông điệp chính: `-rf` tiết kiệm công sức build lại các dự án phía trước, nhưng không lưu trạng thái của chúng và không tự chuẩn bị các đầu vào còn thiếu.** Tất cả đầu vào mà dự án tiếp theo cần phải đã có sẵn qua Maven reactor, repository, filesystem hoặc hạ tầng tương ứng.
+**Core message: `-rf` saves the effort of rebuilding earlier projects, yet does not save their state and does not prepare missing inputs automatically.** Every input needed by subsequent projects must already be available via the Maven reactor, repository, filesystem, or corresponding infrastructure.
 
-Bài này tập trung vào:
-1. `--resume-from`/`-rf` chọn tập mô-đun thế nào.
-2. Khác biệt giữa `-rf`, `-pl`, `-am`, `-amd`, `-N` và các chế độ failure.
-3. Những đầu vào phải có sẵn: JAR/POM nội bộ, parent, plugins, generated resources, external services.
-4. Lý do `target/*.jar` khác với `~/.m2/repository` và reactor-resolved artifacts.
-5. Điểm hạn chế của **Maven 3** khi ghép `-rf` với `-am` và cải tiến của **Maven 4**.
-6. Ví dụ Java 17 nhiều mô-đun đầy đủ, cố ý làm fail test, sửa lỗi, tiếp tục đúng cách.
-7. Cách dùng `verify`, `install`, local repository cô lập và CI một cách an toàn.
-8. Troubleshooting, checklist và bài tập kiểm chứng.
+This lesson focuses on:
+1. How `--resume-from`/`-rf` selects the module set.
+2. Differences among `-rf`, `-pl`, `-am`, `-amd`, `-N`, and failure modes.
+3. Which inputs must remain available: internal JARs/POMs, parent, plugins, generated resources, external services.
+4. Why `target/*.jar` differs from `~/.m2/repository` and reactor-resolved artifacts.
+5. **Maven 3**'s limitation when combining `-rf` with `-am`, and **Maven 4**'s improvements.
+6. A complete multi-module Java 17 example: intentionally failing a test, fixing it, and resuming properly.
+7. Using `verify`, `install`, isolated local repositories, and CI safely.
+8. Troubleshooting, checklist, and verification exercises.
 
-Ví dụ chính sử dụng **Maven 3.9.x**, **JDK 17+**, Maven Compiler Plugin 3.13.0, Surefire 3.5.2 và JUnit Jupiter 5.11.4. Maven 4 được trình bày riêng vì thứ tự chọn subprojects, `--resume` và kết hợp `--also-make` có khác biệt.
+The primary examples use **Maven 3.9.x**, **JDK 17+**, Maven Compiler Plugin 3.13.0, Surefire 3.5.2, and JUnit Jupiter 5.11.4. Maven 4 is covered separately because subproject selection order, `--resume`, and `--also-make` combinations differ.
 
-## 2. Reactor là gì và Maven quyết định thứ tự ra sao?
+## 2. What Is the Reactor and How Does Maven Decide Order?
 
-### 2.1. Aggregation không phải inheritance
+### 2.1. Aggregation Is Not Inheritance
 
-Một POM có:
+A POM with:
 
 ```xml
 <packaging>pom</packaging>
@@ -69,9 +69,9 @@ Một POM có:
 </modules>
 ```
 
-đóng vai trò **aggregator**: Maven thấy danh sách modules để build chung.
+acts as an **aggregator**: Maven sees the list of modules to build together.
 
-Một POM con có:
+A child POM with:
 
 ```xml
 <parent>
@@ -81,27 +81,27 @@ Một POM con có:
 </parent>
 ```
 
-là quan hệ **inheritance**: con kế thừa properties, pluginManagement và các cấu hình được phép từ parent. Hai khái niệm thường kết hợp, nhưng **không đồng nghĩa**. Có dự án aggregator không phải parent hoặc parent nằm ngoài source tree. Khi resume, việc aggregator/parent POM có thể được **đọc để dựng model** khác với chuyện parent được **thực thi như một project ở lifecycle phases**.
+is an **inheritance** relationship: the child inherits properties, `pluginManagement`, and allowed configurations from the parent. The two concepts are often combined, yet **are not synonymous**. Projects exist where an aggregator is not the parent or the parent lives outside the source tree. When resuming, having the aggregator/parent POM **read to construct the model** differs from having the parent **executed as a project through lifecycle phases**.
 
-Trong bài thực hành, root POM vừa là aggregator vừa là parent để đơn giản. `<modules>` xác định các thư mục có module; `<parent>` trong mỗi con cho Maven biết POM kế thừa.
+In the lab, the root POM acts as both aggregator and parent for simplicity. `<modules>` specifies module directories; `<parent>` in each child tells Maven which POM to inherit from.
 
-### 2.2. Reactor collection, sorting và selection
+### 2.2. Reactor Collection, Sorting, and Selection
 
-Tài liệu Maven mô tả ba công việc cốt lõi của Reactor:
-1. **Thu thập** các modules được khai báo trong aggregator.
-2. **Sắp xếp** để dự án cung cấp dependency được build trước dự án dùng nó.
-3. **Thực thi** các project đã chọn theo thứ tự phù hợp.
+Maven documentation describes three core tasks of the Reactor:
+1. **Collect** modules declared in the aggregator.
+2. **Sort** so a project providing a dependency builds before a project using it.
+3. **Execute** selected projects in the proper order.
 
-Những quan hệ có ảnh hưởng sorting gồm:
-- Dependency từ module này tới module khác trong reactor.
-- Plugin declaration sử dụng plugin được xây trong reactor.
-- Plugin dependency và build extension thuộc reactor.
-- Các quan hệ parent/subproject tương ứng theo mô hình và phiên bản Maven.
-- Thứ tự `<modules>` khi không có quan hệ mạnh hơn để sắp xếp.
+Relationships influencing sorting include:
+- A dependency from one module to another in the reactor.
+- A plugin declaration using a plugin built in the reactor.
+- A plugin dependency and build extension belonging to the reactor.
+- Parent/subproject relationships per Maven model and version.
+- `<modules>` order when no stronger relationship determines order.
 
-**Chỉ có tên xuất hiện trong `dependencyManagement` hoặc `pluginManagement` chưa tạo quan hệ build-order instantiated.** Nếu muốn `service-app` thực sự phụ thuộc `core-lib`, phải khai báo dependency trong `<dependencies>` (hoặc có quan hệ plugin/build extension thực sự), không chỉ đặt version ở `dependencyManagement`.
+**Merely appearing in `dependencyManagement` or `pluginManagement` does not create an instantiated build-order relationship.** To make `service-app` actually depend on `core-lib`, declare the dependency in `<dependencies>` (or an actual plugin/build extension relationship), not merely a version in `dependencyManagement`.
 
-Trong project minh họa:
+In the example project:
 
 ```text
 reactor-resume-lab
@@ -116,9 +116,9 @@ reactor-resume-lab
     ops-cli
 ```
 
-Mũi tên biểu diễn **thứ tự cần có**: `service-app` cần `core-lib`; `ops-cli` cần `service-app`. Dù `<modules>` liệt kê theo thứ tự khác, Reactor vẫn phải sắp theo dependency relationships.
+Arrows represent **required order**: `service-app` needs `core-lib`; `ops-cli` needs `service-app`. Even if `<modules>` lists them in another order, the Reactor must still sort by dependency relationships.
 
-### 2.3. Failure mode ảnh hưởng dự án sau lỗi
+### 2.3. Failure Modes Affect Projects After an Error
 
 ```bash
 mvn -ff verify
@@ -126,99 +126,99 @@ mvn -fae verify
 mvn -fn verify
 ```
 
-- `-ff`/`--fail-fast`: dừng tại failure đầu tiên, là default thường gặp.
-- `-fae`/`--fail-at-end`: tiếp tục những modules có thể build độc lập, rồi báo thất bại ở cuối.
-- `-fn`/`--fail-never`: tiếp tục và không trả mã lỗi thất bại như thông thường; rất dễ làm CI hiểu nhầm kết quả.
+- `-ff`/`--fail-fast`: stops at the first failure; typical default.
+- `-fae`/`--fail-at-end`: continues modules that can build independently, then reports failures at the end.
+- `-fn`/`--fail-never`: continues and does not return a failing exit status as usual; very easy for CI to misinterpret.
 
-Sau `-fae`, Reactor Summary có thể có **FAILURE**, **SUCCESS** và **SKIPPED** ở các vị trí khác nhau; không thể coi `-rf` là “chạy đúng những modules đã fail”. Nó chỉ chọn **một đoạn từ điểm bắt đầu trong reactor order**. Các module độc lập nằm trước điểm chọn nhưng từng thất bại có thể không được chạy lại.
+After `-fae`, the Reactor Summary can contain **FAILURE**, **SUCCESS**, and **SKIPPED** at various positions; `-rf` cannot be treated as "re-run only the failed modules." It selects **a slice from a starting point in reactor order**. Independent modules earlier than the selected point that had failed will not be re-run.
 
-Trong pipeline kiểm tra chất lượng, thường nên giữ fail-fast hoặc fail-at-end theo chính sách; đừng dùng fail-never để che test failures.
+In quality-check pipelines, normally keep fail-fast or fail-at-end per policy; never use fail-never to mask test failures.
 
-## 3. -rf / --resume-from thực sự làm gì?
+## 3. What Does `-rf` / `--resume-from` Actually Do?
 
-### 3.1. Cú pháp
+### 3.1. Syntax
 
-Hai cách tương đương:
+Two equivalent forms:
 
 ```bash
 mvn verify -rf :service-app
 mvn verify --resume-from :service-app
 ```
 
-Selector `:service-app` trỏ đến project có `artifactId=service-app` trong reactor; dạng `groupId:artifactId` hoặc đường dẫn tương đối cũng hữu ích khi tên trùng nhau. Ví dụ:
+Selector `:service-app` targets the project with `artifactId=service-app` in the reactor; `groupId:artifactId` or a relative path is also helpful when names collide. For example:
 
 ```bash
 mvn verify -rf com.example:service-app
 mvn verify -rf service-app
 ```
 
-Trong lệnh từ aggregator root có module directory `service-app`, ba dạng trên có thể trỏ cùng module. Tuy nhiên **đừng đoán selector khi monorepo có nhiều module trùng artifactId**: dùng đầy đủ groupId:artifactId hoặc đường dẫn và xem Reactor Build Order.
+When run from an aggregator root containing module directory `service-app`, all three forms target the same module. However, **do not guess selectors when a monorepo has duplicate `artifactId`s**: use full `groupId:artifactId` or paths and verify Reactor Build Order.
 
-Ở Maven 3, chạy từ **root aggregator** là cách ít nhầm nhất. Nếu bạn đang ở thư mục khác, dùng `-f path/to/root/pom.xml` hoặc chuyển về root để bảo đảm Reactor thấy tập dự án mong muốn.
+In Maven 3, running from the **root aggregator** is least error-prone. If inside another directory, use `-f path/to/root/pom.xml` or switch back to root so the Reactor sees the intended project set.
 
-### 3.2. Resume “từ” nghĩa là bao gồm module bắt đầu
+### 3.2. Resuming "From" Means Including the Starting Module
 
-Giả sử thứ tự sau sorting là:
+Suppose the post-sorting order is:
 
 ```text
 1. reactor-resume-lab (parent)
 2. core-lib
-3. service-app      <- lỗi
+3. service-app      <- failed
 4. ops-cli
 ```
 
-Lệnh:
+The command:
 
 ```bash
 mvn verify -rf :service-app
 ```
 
-chọn các module từ `service-app` trở đi trong reactor order:
+selects modules from `service-app` onward in reactor order:
 
 ```text
 service-app
 ops-cli
 ```
 
-**Không chọn core-lib**, cũng không chạy lifecycle trên parent aggregator. Điều này chính là tối ưu của `-rf`: **không làm lại phần phía trước**. Nhưng những phần phía trước vẫn có thể cung cấp dependencies, plugin JARs, generated code, files hoặc services cần thiết cho hai module sau.
+**Does not select `core-lib`**, nor run lifecycles on the parent aggregator. That is the optimization of `-rf`: **not redoing earlier modules**. Yet those earlier parts may still supply dependencies, plugin JARs, generated code, files, or services needed by the later two modules.
 
-`-rf` **không tự mở lại một Maven process đã dừng**, không giữ dependency graph đã nằm trong bộ nhớ, không snapshot `target`, và không lưu kết quả unit test đã chạy. Mỗi lệnh Maven là một lần khởi tạo reactor/project session mới.
+`-rf` **does not reopen a stopped Maven process**, does not keep an in-memory dependency graph, does not snapshot `target`, and does not save unit test results already run. Each Maven command starts a fresh reactor/project session.
 
-### 3.3. Đừng hiểu -rf là incremental build hoặc cache
+### 3.3. Do Not Mistake `-rf` for Incremental Build or Cache
 
-Nếu bạn chạy:
+If you run:
 
 ```bash
 mvn clean verify -rf :service-app
 ```
 
-`clean` sẽ áp dụng cho **các project thực sự nằm trong lần build được chọn**, không chạy `clean` trên `core-lib` đã bị bỏ qua. Nhưng cũng không khiến Maven tự “ghi nhớ” `core-lib` lần trước đã compile thành công theo cách dependency resolver có thể dùng.
+`clean` applies to **the projects actually included in the selected build**, not running `clean` on skipped `core-lib`. Yet it also does not make Maven "remember" that `core-lib` compiled cleanly last time in a way the dependency resolver can consume.
 
-Tương tự, nếu bạn thay đổi source của `core-lib` sau lần build thất bại mà chỉ resume từ `service-app`, phiên bản JAR cũ trong local repository có thể được sử dụng, làm build **xanh nhưng kiểm tra với code cũ**. Khi source upstream thay đổi, hãy chọn lại upstream vào reactor bằng `-pl ... -am` hoặc build đầy đủ.
+Similarly, if you edit `core-lib`'s source after a failed build and only resume from `service-app`, an old JAR version in the local repository can be picked up, making the build **green while testing against old code**. Whenever upstream source changes, re-include upstream in the reactor with `-pl ... -am` or run a full build.
 
-### 3.4. -rf chọn một đoạn, không chọn riêng một module
+### 3.4. `-rf` Selects a Suffix, Not a Single Module Alone
 
-Khi `ops-cli` đứng sau `service-app`, `-rf :service-app` chạy **cả hai** (nếu không có filter khác). Nếu chỉ muốn chạy `service-app` và dependencies cần thiết, dùng:
+When `ops-cli` follows `service-app`, `-rf :service-app` runs **both** (unless filtered otherwise). If you only want to run `service-app` and its required dependencies, use:
 
 ```bash
 mvn -pl :service-app -am verify
 ```
 
-Lệnh này chọn module mục tiêu và những upstream reactor dependencies cần thiết, chứ không tự lấy tất cả downstream modules. Khi muốn kiểm tra thay đổi trong `core-lib` ảnh hưởng cả `service-app`/`ops-cli`, có thể build full reactor hoặc chọn downstream đích rồi `-am`:
+This command selects the target module and required upstream reactor dependencies without pulling in all downstream modules. When checking how a change in `core-lib` affects both `service-app`/`ops-cli`, you can run the full reactor or select the final downstream target with `-am`:
 
 ```bash
 mvn -pl :ops-cli -am verify
 ```
 
-Lệnh này rất hữu ích cho bài thực hành, vì module `ops-cli` phụ thuộc `service-app` rồi `core-lib`; Maven sẽ đưa các prerequisites cần thiết vào reactor selection.
+This command is very useful for our lab, since `ops-cli` depends on `service-app` and then `core-lib`; Maven puts all needed prerequisites into the reactor selection.
 
-## 4. Những đầu vào nào phải còn sẵn khi dùng -rf?
+## 4. Which Inputs Must Remain Available When Using `-rf`?
 
-Không phải mọi module chạy sau đều chỉ cần bytecode của chính nó. Một module có thể cần **nhiều kiểu đầu vào**, và `-rf` bỏ những projects phía trước nên bạn phải phân biệt nguồn nào còn có thể resolve được.
+Not every downstream module needs only its own bytecode. A module can require **multiple kinds of inputs**, and since `-rf` drops earlier projects, you must identify which sources remain resolvable.
 
-### 4.1. Artifact nội bộ của upstream module
+### 4.1. Internal Artifacts of Upstream Modules
 
-Ví dụ `service-app` khai báo:
+For example, `service-app` declares:
 
 ```xml
 <dependency>
@@ -228,18 +228,18 @@ Ví dụ `service-app` khai báo:
 </dependency>
 ```
 
-Khi chạy **full reactor**, Maven có project `core-lib` trong session, có thể dùng **reactor workspace resolution** cho tọa độ `com.example:core-lib:1.0-SNAPSHOT`. Không cần cài module vào `~/.m2` chỉ để full-reactor `verify` hoạt động.
+When running the **full reactor**, Maven has project `core-lib` in the session and can use **reactor workspace resolution** for `com.example:core-lib:1.0-SNAPSHOT`. No installation into `~/.m2` is needed for a full-reactor `verify` to work.
 
-Khi chạy `-rf :service-app` trên Maven 3, `core-lib` bị loại khỏi active build selection. Maven sẽ cần một artifact có thể resolve theo tọa độ, thường là:
-- Local repository: `~/.m2/repository/com/example/core-lib/1.0-SNAPSHOT/...jar` và POM liên quan, được cài qua `mvn install` từ lần trước.
-- Remote repository/mirror, nếu artifact đã được publish và phù hợp dependency version.
-- Một workspace/custom resolver có chủ đích khác, nếu môi trường hỗ trợ.
+When running `-rf :service-app` on Maven 3, `core-lib` is excluded from active build selection. Maven needs an artifact resolvable by coordinates, typically from:
+- Local repository: `~/.m2/repository/com/example/core-lib/1.0-SNAPSHOT/...jar` and related POM, installed via a previous `mvn install`.
+- Remote repository/mirror, if the artifact was published at a matching dependency version.
+- Another intentional workspace/custom resolver, if supported by the environment.
 
-**File `core-lib/target/core-lib-1.0-SNAPSHOT.jar` còn nằm trong source tree không tự đủ.** `package` tạo output trong `target`; `install` thêm artifact và metadata thích hợp vào local repository. Đừng nhầm `BUILD SUCCESS ở core-lib package` với việc consumer ngoài active reactor có thể resolve tọa độ đó.
+**Having `core-lib/target/core-lib-1.0-SNAPSHOT.jar` sitting in the source tree is not enough on its own.** `package` produces outputs in `target`; `install` adds artifacts and metadata into the local repository. Never mistake `BUILD SUCCESS` on `core-lib package` for consumers outside the active reactor being able to resolve those coordinates.
 
-### 4.2. Parent POM và imported BOM
+### 4.2. Parent POM and Imported BOMs
 
-Các module con có parent:
+Child modules have parent:
 
 ```xml
 <parent>
@@ -250,139 +250,139 @@ Các module con có parent:
 </parent>
 ```
 
-Maven có thể dùng parent POM ở `../pom.xml` để dựng effective project model dù parent không được thực thi ở đoạn `-rf`. Tuy nhiên, nếu parent chỉ có trong repository, `relativePath` sai, hoặc parent là artifact của một module nằm ngoài lần build, việc resolve model/plugin versions có thể thất bại.
+Maven can read the parent POM at `../pom.xml` to construct the effective project model even though the parent is not executed in the `-rf` slice. However, if the parent resides only in a repository, `relativePath` is wrong, or the parent is an artifact of a module outside the current build, resolving model/plugin versions can fail.
 
-Nếu parent đã được install trong một lần `mvn install` trước đó thì dependency resolution ổn định hơn, nhưng **đừng lấy một parent POM sẵn có thay cho artifacts cần thiết khác**. Cấu hình parent và việc biên dịch/đóng gói libraries là hai nhiệm vụ riêng.
+If the parent was installed in a prior `mvn install`, model resolution is more stable, yet **never treat an existing parent POM as a substitute for other required artifacts**. Parent config and compiling/packaging libraries are two separate tasks.
 
-Với BOM import hoặc plugins dùng trong build, Maven vẫn cần POM/JAR tương ứng từ local/remote repo hoặc reactor nếu có. `-rf` không biến một Maven offline cache chưa đầy đủ thành cache đầy đủ.
+For BOM imports or plugins used in the build, Maven still needs the corresponding POMs/JARs from local/remote repos or the reactor if present. `-rf` does not turn an incomplete Maven offline cache into a complete one.
 
-### 4.3. Output sinh từ upstream
+### 4.3. Generated Outputs from Upstream
 
-Một số dự án dùng plugin để tạo:
-- Java sources hoặc bytecode trước `compile`;
-- schema OpenAPI/Protobuf/Avro, generated classes;
-- shared test fixtures/test-jar artifact có classifier `tests`;
-- resource bundles/config đã được filtering;
-- WAR, ZIP, Docker image, database migrations hoặc deployment descriptors;
-- artifact build bởi plugin do module khác phát hành.
+Some projects use plugins to produce:
+- Java sources or bytecode before `compile`;
+- OpenAPI/Protobuf/Avro schemas, generated classes;
+- shared test fixtures/`test-jar` artifacts with classifier `tests`;
+- filtered resource bundles/configs;
+- WARs, ZIPs, Docker images, database migrations, or deployment descriptors;
+- artifacts built by a plugin published by another module.
 
-Nếu `service-app` cần `core-lib` tạo `core-lib-1.0-SNAPSHOT-tests.jar`, thì **JAR tests với classifier** cũng phải đã được build/resolve, không chỉ main JAR. Nếu build plugin ở module trước ghi file vào một path ngoài module của chính nó, `-rf` không bảo đảm file còn hoặc tương ứng đúng version.
+If `service-app` needs `core-lib` to produce `core-lib-1.0-SNAPSHOT-tests.jar`, then the **`tests`-classifier JAR** must also be built/resolved, not just the main JAR. If a build plugin in an earlier module writes files to a path outside its own module, `-rf` does not guarantee those files remain or match the right version.
 
-Cần kiểm tra thực tế:
-1. **Đầu vào là Maven artifact?** GAV + packaging + classifier có thể resolve trong reactor/repository không?
-2. **Đầu vào là file path?** File còn tồn tại đúng vị trí, đúng version, đúng checksum không?
-3. **Đầu vào là external state?** Service/container/db/environment variables có còn và được khởi tạo lại idempotently không?
-4. **Đầu vào là plugin/build extension?** Artifact plugin, plugin dependencies và generated metadata có được Maven resolver tìm thấy không?
-5. **Đầu vào là secret/toolchain?** Settings, profiles, JDK, Maven Wrapper, certificates, credentials có giống lần chạy đầu không?
+Check in practice:
+1. **Is the input a Maven artifact?** Can `GAV + packaging + classifier` be resolved in the reactor/repository?
+2. **Is the input a file path?** Does the file still exist at the right path, version, and checksum?
+3. **Is the input external state?** Is the service/container/db/environment variable still alive and idempotently initialized?
+4. **Is the input a plugin/build extension?** Can the Maven resolver locate the plugin artifact, plugin dependencies, and generated metadata?
+5. **Is the input a secret/toolchain?** Are settings, profiles, JDK, Maven Wrapper, certificates, and credentials identical to the initial run?
 
-### 4.4. Install, deploy, package và local repository
+### 4.4. Install, Deploy, Package, and Local Repository
 
-| Phase/lệnh | Đầu ra điển hình | Ý nghĩa với resume |
+| Phase/Command | Typical Output | Meaning for Resume |
 | --- | --- | --- |
-| `mvn compile` | `target/classes` | Classfiles cho module; không tự tạo resolvable JAR trong local repo |
-| `mvn package` | `target/*.jar` | Đóng gói artifact; không tự cài vào `~/.m2` |
-| `mvn verify` | Artifact đã qua các checks tới verify | Thường chưa cài artifact vào local repo |
-| `mvn install` | JAR/POM được cài vào local repo | Upstream modules đã install có thể được đoạn `-rf` sau resolve |
-| `mvn deploy` | Artifact được publish vào remote repo | Có thể được phiên chạy sau tải qua repository/mirror |
-| `mvn clean` | Xóa `target` của các modules được chọn | Không phải lệnh xóa `~/.m2` |
+| `mvn compile` | `target/classes` | Classfiles for the module; does not create a resolvable JAR in local repo |
+| `mvn package` | `target/*.jar` | Packages artifact; does not install into `~/.m2` |
+| `mvn verify` | Artifact passed checks through `verify` | Normally has not installed artifact into local repo |
+| `mvn install` | JAR/POM installed into local repo | Installed upstream modules can be resolved by a later `-rf` slice |
+| `mvn deploy` | Artifact published to remote repo | Can be downloaded by later runs via repository/mirror |
+| `mvn clean` | Deletes `target` of selected modules | Does not clean `~/.m2` |
 
-**Không mặc định nên chạy `install` mọi lần.** Nhiều nhóm muốn `mvn verify` để không đưa SNAPSHOT đang phát triển vào local repo, tránh che lỗi bằng artifact cũ. `install` chỉ hữu ích khi bạn **có lý do** cần consumer ngoài active reactor resolve artifact theo tọa độ.
+**Do not default to running `install` every time.** Many teams prefer `mvn verify` to avoid pushing work-in-progress SNAPSHOTs into the local repo, preventing masking bugs with stale artifacts. `install` is only useful when you **have a reason** for consumers outside the active reactor to resolve artifacts by coordinates.
 
-### 4.5. SNAPSHOT cũ: build xanh vẫn có thể sai
+### 4.5. Stale SNAPSHOTs: A Green Build Can Still Be Wrong
 
-Giả sử trong `~/.m2` đã có:
+Suppose `~/.m2` already contains:
 
 ```text
-com.example:core-lib:1.0-SNAPSHOT  (bản hôm qua)
+com.example:core-lib:1.0-SNAPSHOT  (yesterday's build)
 ```
 
-Hôm nay bạn thay `core-lib/NumberRules.java` nhưng chỉ chạy `mvn verify -rf :service-app`. Nếu Maven resolve lại bản SNAPSHOT hôm qua, `service-app` có thể compile/test với API cũ hoặc xảy ra `NoSuchMethodError` lúc runtime.
+Today you edit `core-lib/NumberRules.java` yet run only `mvn verify -rf :service-app`. If Maven resolves yesterday's SNAPSHOT, `service-app` may compile/test against the old API or hit `NoSuchMethodError` at runtime.
 
-Đừng sử dụng `-U` như câu thần chú để giải quyết mọi tình huống:
-- `-U` tác động tới việc kiểm tra/cập nhật artifacts/SNAPSHOT từ remote repository theo policy và Maven version.
-- Nó **không biên dịch source core-lib mới nhất** nếu core-lib không nằm trong reactor và không được publish.
-- Nếu remote repository có snapshot cũ, `-U` còn có thể tải chính bản đó thay vì code trong working tree.
+Do not use `-U` as a magic wand for every situation:
+- `-U` controls checking/updating remote repository artifacts/SNAPSHOTs per policy and Maven version.
+- It **does not compile the latest `core-lib` source** if `core-lib` is absent from the reactor and unpublished.
+- If the remote repository holds an old snapshot, `-U` could even download that stale build instead of working-tree code.
 
-Đầu vào cần đúng **source revision + artifact version + configuration**, chứ không chỉ “resolve được gì đó cùng GAV”.
+Inputs must match the right **source revision + artifact version + configuration**, not just "resolve anything with the same GAV."
 
-## 5. Phân biệt -rf, -pl, -am và -amd
+## 5. Distinguishing `-rf`, `-pl`, `-am`, and `-amd`
 
-### 5.1. Bảng so sánh Maven 3
+### 5.1. Maven 3 Comparison Table
 
-| Tham số | Tên đầy đủ | Tác dụng |
+| Parameter | Full Name | Effect |
 | --- | --- | --- |
-| `-rf :service-app` | `--resume-from` | Bắt đầu tại service-app trong reactor order và đi tiếp các modules phía sau |
-| `-pl :service-app` | `--projects` | Chỉ chọn module nêu ra (khi không kết hợp tùy chọn khác) |
-| `-pl :service-app -am` | `--also-make` | Chọn service-app **và upstream prerequisites** trong reactor |
-| `-pl :core-lib -amd` | `--also-make-dependents` | Chọn core-lib **và các modules phụ thuộc vào nó** |
-| `-pl :ops-cli -am` | `--projects` + `--also-make` | Chọn ops-cli và các module nó cần: core-lib, service-app, parent/model khi cần |
-| `-N` | `--non-recursive` | Chỉ build project hiện tại thay vì đi vào modules |
-| `-ff` | `--fail-fast` | Dừng khi có failure đầu tiên |
-| `-fae` | `--fail-at-end` | Tiếp tục những modules còn có thể build, báo fail sau |
+| `-rf :service-app` | `--resume-from` | Starts at `service-app` in reactor order and continues through following modules |
+| `-pl :service-app` | `--projects` | Selects only the named module (when not combined with other options) |
+| `-pl :service-app -am` | `--also-make` | Selects `service-app` **and upstream prerequisites** in the reactor |
+| `-pl :core-lib -amd` | `--also-make-dependents` | Selects `core-lib` **and modules depending on it** |
+| `-pl :ops-cli -am` | `--projects` + `--also-make` | Selects `ops-cli` and modules it needs: `core-lib`, `service-app`, parent/model as needed |
+| `-N` | `--non-recursive` | Builds only the current project instead of entering modules |
+| `-ff` | `--fail-fast` | Stops at the first failure |
+| `-fae` | `--fail-at-end` | Continues buildable modules, reports failure afterward |
 
-Trong Maven 3, với project đang đứng ở **root**, dạng `-pl :artifactId` rõ hơn đường dẫn tương đối; dạng `-pl module-dir` cũng hoạt động khi directory hợp lệ. Trong Maven 4 selection có thêm các thay đổi cho subproject discovery/aggregators, nên hãy xem guide đúng major version.
+In Maven 3, when standing at **root**, `:artifactId` is clearer than relative paths; `-pl module-dir` also works when the directory is valid. In Maven 4, selection introduces changes for subproject discovery/aggregators, so consult the guide for your major version.
 
-### 5.2. Không đánh đồng -am và -amd
+### 5.2. Do Not Equate `-am` and `-amd`
 
-`-am` chọn **dependencies đi ngược lên** từ module mục tiêu: khi chọn ops-cli, Maven cần service-app và core-lib.
+`-am` selects **dependencies walking upward** from the target module: selecting `ops-cli` includes `service-app` and `core-lib`.
 
-`-amd` chọn **dependents đi xuôi xuống**: khi chọn core-lib, những module dùng nó (trực tiếp hoặc gián tiếp) có thể được thêm vào tập build.
+`-amd` selects **dependents walking downward**: selecting `core-lib` adds modules that use it (directly or indirectly) to the build set.
 
-Một trong các lệnh an toàn khi sửa `core-lib` và muốn kiểm tra tất cả module liên quan là:
+One of the safest commands when modifying `core-lib` and testing all related modules is:
 
 ```bash
 mvn -pl :ops-cli -am verify
 ```
 
-Nó xây lại đủ tuyến phụ thuộc để kiểm tra cuối `ops-cli`. Nếu dự án có nhiều nhánh downstream không đi qua ops-cli, build đầy đủ hoặc `-amd` từ core-lib sẽ thích hợp hơn.
+It rebuilds the full dependency chain up through the final `ops-cli` check. If the project has multiple downstream branches not passing through `ops-cli`, a full build or `-amd` from `core-lib` is more suitable.
 
-### 5.3. Maven 3: -rf và -am có bẫy đã được ghi nhận
+### 5.3. Maven 3: `-rf` and `-am` Have a Documented Trap
 
-Maven 3 có hạn chế/bug lâu năm **MNG-6863**: kết hợp `--resume-from` với `--also-make` không tạo lại upstream modules như một số người kỳ vọng.
+Maven 3 has a long-standing limitation/bug **MNG-6863**: combining `--resume-from` with `--also-make` does not rebuild upstream modules as some users expect.
 
-Lệnh:
+The command:
 
 ```bash
 mvn verify -rf :service-app -am
 ```
 
-**không phải cách chữa đáng tin** khi `core-lib` trước đó chưa được install và đang bị loại khỏi đoạn resume. Nó có thể vẫn thiếu artifact của `core-lib`. Nếu bạn cần upstream code hiện hành, trên Maven 3 hãy ưu tiên:
+**is not a reliable fix** when `core-lib` was not previously installed and is excluded from the resume slice. It can still miss `core-lib`'s artifact. When current upstream code is needed, on Maven 3 prefer:
 
 ```bash
 mvn -pl :ops-cli -am verify
 ```
 
-hoặc full reactor:
+or the full reactor:
 
 ```bash
 mvn verify
 ```
 
-Tài liệu chính thức Maven 4 nêu cải tiến Reactors: bug MNG-6863 được sửa, và `-rf ... -am` có thể chọn lại các upstream dependencies theo quy tắc mới. Không áp lời giải Maven 4 cho những môi trường CI vẫn chạy Maven 3.
+Official Maven 4 documentation notes reactor improvements: MNG-6863 is fixed, and `-rf ... -am` can re-select upstream dependencies under the new rules. Do not apply Maven 4 solutions to CI environments still running Maven 3.
 
-### 5.4. Maven 4: thêm --resume/-r
+### 5.4. Maven 4: Adding `--resume`/`-r`
 
-Maven 4 bổ sung:
+Maven 4 adds:
 
 ```bash
 mvn verify --resume
 mvn verify -r
 ```
 
-để tiếp tục từ subproject thất bại trong lần build trước theo khả năng của Maven 4. Trên Maven 4, docs còn minh họa:
+to resume from the failed subproject of the previous build per Maven 4 capabilities. On Maven 4, the docs also illustrate:
 
 ```bash
 mvn verify -rf :service-app -am
 mvn verify -r -am
 ```
 
-Những lựa chọn này **không nên được copy nguyên sang Maven 3**. Trong bài thực hành dưới đây, ta chủ động dùng Maven **3.9.x** và `-rf` có chỉ định module, rồi bảo đảm upstream artifacts có sẵn hoặc rebuild bằng `-pl/-am`.
+These options **should not be copied verbatim to Maven 3**. In the hands-on lab below, we deliberately use Maven **3.9.x** and `-rf` naming a module, ensuring upstream artifacts are available or rebuilt with `-pl/-am`.
 
-## 6. Ví dụ đầy đủ Java 17: một root và ba module
+## 6. Complete Java 17 Example: One Root and Three Modules
 
-Ví dụ không dùng Spring, database hay dịch vụ ngoài để tập trung vào **reactor dependency resolution**. Có một thư viện tính toán, một service format chuỗi, một CLI in output. Module giữa chứa một JUnit test có thể đổi assertion để **cố ý làm build fail ở giữa**.
+The example avoids Spring, databases, or external services to focus on **reactor dependency resolution**. It has a math library, a string-formatting service, and a printing CLI. The middle module contains a JUnit test whose assertion we can edit to **intentionally fail the build mid-reactor**.
 
-### 6.1. Cấu trúc thư mục
+### 6.1. Directory Structure
 
 ```text
 reactor-resume-lab/
@@ -405,9 +405,9 @@ reactor-resume-lab/
 ops-cli -> service-app -> core-lib
 ```
 
-Trong `<modules>` của root, ta sẽ **cố ý liệt kê ngược thứ tự dependency**, để chứng minh Reactor sắp lại đúng bằng các quan hệ instantiated dependency.
+In root's `<modules>`, we **intentionally list dependency order in reverse** to prove the Reactor reorders properly using instantiated dependency relationships.
 
-### 6.2. Root `pom.xml` đầy đủ
+### 6.2. Complete Root `pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -420,7 +420,7 @@ Trong `<modules>` của root, ta sẽ **cố ý liệt kê ngược thứ tự d
     <version>1.0-SNAPSHOT</version>
     <packaging>pom</packaging>
 
-    <!-- Cố ý liệt kê ngược dependency order -->
+    <!-- Intentionally list dependency order in reverse -->
     <modules>
         <module>ops-cli</module>
         <module>service-app</module>
@@ -461,13 +461,13 @@ Trong `<modules>` của root, ta sẽ **cố ý liệt kê ngược thứ tự d
 </project>
 ```
 
-**Phân tích:**
-- Root vừa aggregate vừa làm parent.
-- `<modules>` liệt kê ops-cli trước core-lib, nhưng Reactor phải dùng dependency graph để sắp `core-lib` trước `service-app` trước `ops-cli`.
-- `pluginManagement` ở root quản lý versions cho các goal được lifecycle mapping dùng; nó **không tự tạo dependency relationship giữa các modules**.
-- `project.build.sourceEncoding` và Java `release=17` được con kế thừa.
-- Các plugins được ghim để build không phụ thuộc quá nhiều vào super POM/default versions; `mvn -version` vẫn cần cho biết JDK hợp lệ.
-- `1.0-SNAPSHOT` cùng tọa độ được giữ nhất quán ở cả bốn POM. Khi thay version, cập nhật toàn bộ các references đúng cách.
+**Analysis:**
+- Root both aggregates and acts as parent.
+- `<modules>` lists `ops-cli` before `core-lib`, yet the Reactor uses the dependency graph to order `core-lib` before `service-app` before `ops-cli`.
+- `pluginManagement` in root manages versions for goals used by lifecycle mappings; it **does not create dependency relationships between modules**.
+- `project.build.sourceEncoding` and Java `release=17` are inherited by children.
+- Plugins are pinned so the build relies less on Super POM/default versions; `mvn -version` still must show a valid JDK.
+- `1.0-SNAPSHOT` coordinates stay consistent across all four POMs. When changing version, update all references properly.
 
 ### 6.3. `core-lib/pom.xml`
 
@@ -487,7 +487,7 @@ Trong `<modules>` của root, ta sẽ **cố ý liệt kê ngược thứ tự d
 </project>
 ```
 
-Vì đã có parent, module kế thừa groupId/version. Nếu cần deploy module độc lập mà parent không nằm tại `../pom.xml`, phải cung cấp parent theo repository hoặc chỉnh `relativePath` phù hợp. Ví dụ này giữ parent trên filesystem để dễ kiểm chứng.
+Because it has a parent, the module inherits `groupId`/`version`. If deploying the module standalone without the parent at `../pom.xml`, the parent must be provided via repository or `relativePath` adjusted. This example keeps the parent on the filesystem for easy verification.
 
 ### 6.4. `core-lib/src/main/java/com/example/core/NumberRules.java`
 
@@ -504,7 +504,7 @@ public final class NumberRules {
 }
 ```
 
-Đây là code thư viện không cần dependency ngoài. `NumberRules.twice(4)` trả `8`, là đầu vào của service module.
+This is library code needing no external dependencies. `NumberRules.twice(4)` returns `8`, which is the input to the service module.
 
 ### 6.5. `service-app/pom.xml`
 
@@ -538,7 +538,7 @@ public final class NumberRules {
 </project>
 ```
 
-**Lưu ý:** Trong POM này, dependency `core-lib` là quan hệ **thực tế** trong `<dependencies>`, không phải một quản lý version chưa được dùng. Nó buộc Reactor sắp core-lib trước service-app. JUnit Jupiter chỉ là test-scope dependency và không tham gia runtime classpath của service.
+**Note:** In this POM, the `core-lib` dependency is an **actual** relationship in `<dependencies>`, not unused version management. It forces the Reactor to order `core-lib` before `service-app`. JUnit Jupiter is strictly a test-scope dependency and does not enter `service`'s runtime classpath.
 
 ### 6.6. `service-app/src/main/java/com/example/service/ReportService.java`
 
@@ -557,7 +557,7 @@ public final class ReportService {
 }
 ```
 
-Service có tham chiếu trực tiếp tới class của core-lib. Nếu `core-lib` bị thiếu trên **compile classpath**, Maven Compiler Plugin không thể biên dịch. Nếu compile thành công nhưng runtime classpath thiếu core-lib, việc gọi `render` có thể gây `NoClassDefFoundError`/`ClassNotFoundException`.
+`service` directly references `core-lib`'s class. If `core-lib` is missing from the **compile classpath**, the Maven Compiler Plugin cannot compile. If compile passes yet runtime classpath lacks `core-lib`, calling `render` causes `NoClassDefFoundError`/`ClassNotFoundException`.
 
 ### 6.7. `service-app/src/test/java/com/example/service/ReportServiceTest.java`
 
@@ -576,9 +576,9 @@ final class ReportServiceTest {
 }
 ```
 
-Test này **mặc định PASS**. Để **tái hiện lỗi giữa reactor**, ta sẽ tạm đổi expected value `"value=8"` thành `"value=9"`. Không giữ assertion sai trong code cuối; nó chỉ phục vụ thí nghiệm thất bại và tiếp tục.
+This test **PASSES by default**. To **reproduce a mid-reactor failure**, we will temporarily change expected value `"value=8"` to `"value=9"`. Do not leave the wrong assertion in final code; it is solely for the failure-and-resume experiment.
 
-Vì Surefire 3.5.2 hỗ trợ JUnit Jupiter và tên class kết thúc `Test`, test này sẽ được phát hiện khi chạy phase `test` trong `service-app`.
+Because Surefire 3.5.2 supports JUnit Jupiter and the class name ends with `Test`, this test is discovered when running the `test` phase in `service-app`.
 
 ### 6.8. `ops-cli/pom.xml`
 
@@ -606,7 +606,7 @@ Vì Surefire 3.5.2 hỗ trợ JUnit Jupiter và tên class kết thúc `Test`, t
 </project>
 ```
 
-`ops-cli` phụ thuộc trực tiếp `service-app` và nhận `core-lib` như một transitive dependency khi phạm vi phù hợp. Việc dùng transitive dependency không thay đổi yêu cầu: khi chạy thật phải có cả service-app và core-lib trong runtime classpath. Phần demo CLI dùng cả ba thư mục `target/classes` để lệnh chạy độc lập với việc JAR có được install hay không.
+`ops-cli` directly depends on `service-app` and receives `core-lib` as a transitive dependency where scopes apply. Using a transitive dependency does not alter runtime needs: when actually running, both `service-app` and `core-lib` must be on the runtime classpath. The CLI demo uses all three `target/classes` directories so the command runs independently of whether JARs are installed.
 
 ### 6.9. `ops-cli/src/main/java/com/example/cli/CliApp.java`
 
@@ -625,18 +625,18 @@ public final class CliApp {
 }
 ```
 
-Đây là executable class giản lược, không có manifest Main-Class. Vì thế ví dụ chạy bằng `java -cp`, **không** dùng `java -jar ops-cli/target/ops-cli-1.0-SNAPSHOT.jar` rồi trông đợi nó có entry point.
+This is a minimal executable class without a `Main-Class` manifest entry. Hence the example runs via `java -cp`; do **not** run `java -jar ops-cli/target/ops-cli-1.0-SNAPSHOT.jar` expecting an entry point.
 
-### 6.10. Tạo project và kiểm tra baseline
+### 6.10. Creating the Project and Checking the Baseline
 
-Từ thư mục `reactor-resume-lab`:
+From the `reactor-resume-lab` directory:
 
 ```bash
 mvn -version
 mvn clean verify
 ```
 
-Kỳ vọng Maven Reactor Summary sau khi test đúng:
+Expected Maven Reactor Summary when tests pass:
 
 ```text
 reactor-resume-lab .................... SUCCESS
@@ -646,71 +646,71 @@ ops-cli ............................... SUCCESS
 BUILD SUCCESS
 ```
 
-Thời gian, đường kẻ và log đầy đủ có thể khác. Điều cần quan sát là **thứ tự thực thi** không trùng với thứ tự `<modules>` được liệt kê ngược. Surefire chạy **1 test, 0 failures** ở service-app; core-lib và ops-cli không có test.
+Timings, lines, and full logs may differ. What to observe is that **execution order** differs from the reverse-listed `<modules>` order. Surefire runs **1 test, 0 failures** in `service-app`; `core-lib` and `ops-cli` have no tests.
 
-Chạy CLI từ **root** trên Linux/macOS:
+Run the CLI from **root** on Linux/macOS:
 
 ```bash
 java -cp "ops-cli/target/classes:service-app/target/classes:core-lib/target/classes" com.example.cli.CliApp
 ```
 
-Hoặc Windows PowerShell/CMD:
+Or Windows PowerShell/CMD:
 
 ```powershell
 java -cp "ops-cli/target/classes;service-app/target/classes;core-lib/target/classes" com.example.cli.CliApp
 ```
 
-**Stdout chính xác của chương trình Java:**
+**Exact stdout of the Java program:**
 
 ```text
 value=8
 ```
 
-Đây là stdout của `CliApp.main`, không phải toàn bộ Maven log. Trong project thực tế, có thể dùng dependency plugin hoặc exec plugin để xây classpath nhưng phải cấu hình chính xác để tránh nhầm với deployment artifact.
+This is stdout from `CliApp.main`, not the full Maven log. In real projects, you can use the dependency plugin or exec plugin to construct classpaths, configured carefully to avoid confusion with deployment artifacts.
 
-## 7. Thí nghiệm A: verify fail, -rf thiếu upstream artifact
+## 7. Experiment A: `verify` Fails, `-rf` Lacks Upstream Artifact
 
-### 7.1. Chuẩn bị một local repository riêng (tùy chọn nhưng giúp kiểm chứng)
+### 7.1. Preparing an Isolated Local Repository (Optional, Helpful for Verification)
 
-Nếu bạn đã từng `install` cùng tọa độ `com.example:core-lib:1.0-SNAPSHOT` vào `~/.m2`, một lệnh resume có thể “tình cờ” thành công nhờ bản cũ. Để quan sát đúng cơ chế mà không xóa dữ liệu dùng chung, có thể dùng một **local repo thử nghiệm riêng**. Trên các lệnh minh họa, truyền cùng một option:
+If you have previously run `install` with `com.example:core-lib:1.0-SNAPSHOT` into `~/.m2`, a resume command might "accidentally" succeed using the old copy. To observe the true mechanism without deleting shared data, use an **isolated test local repo**. Pass the same option on all illustrative commands:
 
 ```bash
 -Dmaven.repo.local=./.m2-reactor-demo
 ```
 
-Đây là một directory mới nằm dưới thư mục root **do chính bạn chọn**; Maven có thể tải lại plugins/dependencies cần thiết trong repo này. **Không xóa `~/.m2` hoặc repository làm việc thật để tái hiện lỗi.** Nếu không cần isolation, bỏ option này khỏi các lệnh và ghi nhận rằng kết quả chịu ảnh hưởng cache/local repository hiện có.
+This is a new directory under root **of your own choosing**; Maven can re-download required plugins/dependencies into this repo. **Do not delete `~/.m2` or your real working repository to reproduce errors.** If isolation is unnecessary, omit this option and note that results depend on your existing local repository/cache.
 
-Khi dùng repo riêng, **giữ nguyên property ở mọi lần chạy trong chuỗi thí nghiệm**, tránh một lệnh nhìn repo A, lệnh sau nhìn repo B.
+When using an isolated repo, **keep the same property across every run in the experiment sequence**, avoiding one command reading repo A and the next reading repo B.
 
-### 7.2. Cố ý làm test fail
+### 7.2. Intentionally Failing the Test
 
-Trong `ReportServiceTest.java`, tạm sửa:
+In `ReportServiceTest.java`, temporarily change:
 
 ```java
 assertEquals("value=8", ReportService.render(4));
 ```
 
-thành:
+to:
 
 ```java
 assertEquals("value=9", ReportService.render(4));
 ```
 
-Chạy từ root:
+Run from root:
 
 ```bash
 mvn -Dmaven.repo.local=./.m2-reactor-demo clean verify
 ```
 
-Kỳ vọng (sau khi tải đủ plugins/dependencies):
+Expected (after downloading required plugins/dependencies):
 - Root aggregator `SUCCESS`.
 - `core-lib` compile/package `SUCCESS`.
-- `service-app` test FAIL vì expected `value=9` nhưng actual `value=8`.
-- `ops-cli` `SKIPPED` do fail-fast.
-- Có file `core-lib/target/core-lib-1.0-SNAPSHOT.jar` vì `verify` đi qua `package`.
-- **Không có core-lib JAR mới được install vào local repo thử nghiệm chỉ nhờ `verify`**.
+- `service-app` test FAILS because expected `value=9` vs. actual `value=8`.
+- `ops-cli` `SKIPPED` due to fail-fast.
+- `core-lib/target/core-lib-1.0-SNAPSHOT.jar` exists because `verify` passes through `package`.
+- **No new `core-lib` JAR is installed into the test local repo solely from `verify`**.
 
-Tóm tắt:
+Summary:
 
 ```text
 reactor-resume-lab ............... SUCCESS
@@ -720,71 +720,71 @@ ops-cli .......................... SKIPPED
 BUILD FAILURE
 ```
 
-**Không nhầm nguyên nhân lỗi:** trong lần chạy đầu, service-app đã dùng core-lib ở reactor, nên dependency có sẵn. Lỗi chủ động là **assertion mismatch**, chưa phải lỗi dependency resolution.
+**Do not misdiagnose the cause:** in the initial run, `service-app` used `core-lib` from the reactor, so the dependency was available. The intentional error was an **assertion mismatch**, not a dependency resolution error.
 
-### 7.3. Sửa test rồi thử resume
+### 7.3. Fixing the Test and Trying to Resume
 
-Khôi phục assertion đúng:
+Restore the correct assertion:
 
 ```java
 assertEquals("value=8", ReportService.render(4));
 ```
 
-Sau đó:
+Then run:
 
 ```bash
 mvn -Dmaven.repo.local=./.m2-reactor-demo verify -rf :service-app
 ```
 
-Với **Maven 3** và **repo cô lập chưa cài core-lib**, lệnh này có thể fail trước khi chạy test:
+With **Maven 3** and an **isolated repo without `core-lib` installed**, this command fails before running tests:
 
 ```text
 Could not resolve dependencies for project com.example:service-app...
 Could not find artifact com.example:core-lib:jar:1.0-SNAPSHOT
 ```
 
-Đây là **dạng lỗi dự kiến**; phần plugin/stack trace, URL repository và thông báo chi tiết thay đổi theo Maven/settings. Maven không lấy lại core-lib từ reactor vì nó nằm **trước** `service-app` và đã bị `-rf` loại khỏi active reactor selection. File `core-lib/target/...jar` chỉ là output workspace, chưa được install.
+This is the **expected error form**; plugin/stack traces, repository URLs, and exact wording vary by Maven/settings. Maven does not pull `core-lib` from the reactor because it precedes `service-app` and was excluded by `-rf` from the active reactor selection. `core-lib/target/...jar` is only workspace output, not installed.
 
-**Không giải quyết bằng `-rf :core-lib -am` rồi tin Maven 3 sẽ tự làm mọi upstream như ý.** Đơn giản và chắc chắn nhất ở đây là chọn một tập dự án chứa cả các prerequisites:
+**Do not try `-rf :core-lib -am` expecting Maven 3 to handle every upstream as desired.** The simplest, most reliable fix here is selecting a project set containing prerequisites:
 
 ```bash
 mvn -Dmaven.repo.local=./.m2-reactor-demo -pl :ops-cli -am verify
 ```
 
-hoặc full reactor:
+or the full reactor:
 
 ```bash
 mvn -Dmaven.repo.local=./.m2-reactor-demo verify
 ```
 
-Cả hai đều đưa core-lib vào active reactor, nên service-app có thể resolve dependency từ project đang được build. Với code đã khôi phục, test pass và ops-cli cũng hoàn tất.
+Both include `core-lib` in the active reactor, so `service-app` resolves the dependency from the project currently being built. With the restored code, tests pass and `ops-cli` completes.
 
-### 7.4. Vì sao không khuyên đổi mọi lần verify thành install?
+### 7.4. Why Not Recommend Turning Every `verify` into `install`?
 
-Một cách khác là install upstream vào local repository. Nhưng nếu áp dụng `mvn install` cho mọi build trong ngày, local repo có thể chứa nhiều `SNAPSHOT` cũ, tăng nguy cơ consumer resolve bản khác với working tree. Maven 4 cải thiện reactor behaviors và khuyến nghị `verify` cho những build thông thường khi có thể.
+Another approach is installing upstream into the local repository. However, running `mvn install` for every build during the day can leave stale `SNAPSHOT`s in the local repo, raising the risk of consumers resolving code different from the working tree. Maven 4 improves reactor behaviors and recommends `verify` for ordinary builds when possible.
 
-Lời khuyên thực tế:
-- **Phát triển và kiểm tra trong cùng reactor:** `verify` hoặc `-pl ... -am verify`.
-- **Cần dùng -rf trên Maven 3:** chỉ làm khi upstream artifacts đã sẵn có theo đúng version, hoặc chuẩn bị chúng có chủ đích.
-- **Cần consumer ngoài reactor dùng artifact nội bộ:** `install` có thể phù hợp, nhưng cần kiểm soát freshness, repository và CI.
+Practical advice:
+- **Developing and testing within the same reactor:** `verify` or `-pl ... -am verify`.
+- **Needing `-rf` on Maven 3:** do so only when upstream artifacts are already available at the exact version, or prepared intentionally.
+- **Needing consumers outside the reactor to use an internal artifact:** `install` may fit, yet manage freshness, repositories, and CI carefully.
 
-## 8. Thí nghiệm B: install fail, -rf dùng lại upstream đã cài
+## 8. Experiment B: `install` Fails, `-rf` Reuses Installed Upstream
 
-### 8.1. Tạo lỗi rồi chạy install
+### 8.1. Triggering the Failure and Running `install`
 
-Để tách với Thí nghiệm A, đưa assertion về `"value=9"` một lần nữa (chỉ trong thí nghiệm), và chạy:
+To contrast with Experiment A, set the assertion back to `"value=9"` once more (only for the experiment), and run:
 
 ```bash
 mvn -Dmaven.repo.local=./.m2-reactor-demo clean install
 ```
 
-Khi build theo thứ tự:
-1. Root aggregator được `install` vào local repo (POM).
-2. `core-lib` compile, package, **install** main JAR + POM vào local repo.
-3. `service-app` compile được vì reactor có core-lib, nhưng test fail.
-4. `service-app` chưa đi tới install phase; `ops-cli` bị skip.
+Building in order:
+1. Root aggregator is `install`ed into the local repo (POM).
+2. `core-lib` compiles, packages, and **installs** its main JAR + POM into the local repo.
+3. `service-app` compiles because the reactor has `core-lib`, yet the test fails.
+4. `service-app` does not reach the `install` phase; `ops-cli` is skipped.
 
-Kết quả vẫn `BUILD FAILURE`, nhưng khác thí nghiệm A ở chỗ **artifact core-lib đã được cài vào local repository**. Trong repo thử nghiệm, đường dẫn dạng:
+The result is still `BUILD FAILURE`, yet differs from Experiment A because the **`core-lib` artifact was installed into the local repository**. Inside the test repo, paths look like:
 
 ```text
 .m2-reactor-demo/
@@ -793,30 +793,30 @@ Kết quả vẫn `BUILD FAILURE`, nhưng khác thí nghiệm A ở chỗ **arti
   com/example/core-lib/1.0-SNAPSHOT/...pom
 ```
 
-Dấu `...` trong sơ đồ là tên tệp metadata/SNAPSHOT do Maven tạo; không phải một file phải tự tay viết. Đừng chỉnh/sao chép ngẫu nhiên các file trong local repo để sửa resolution.
+The `...` in the diagram denotes metadata/SNAPSHOT filenames generated by Maven; not files to write manually. Never manually edit or copy files inside a local repo to fix resolution.
 
-### 8.2. Sửa lỗi và resume đúng
+### 8.2. Fixing the Error and Resuming Properly
 
-Khôi phục assertion:
+Restore the assertion:
 
 ```java
 assertEquals("value=8", ReportService.render(4));
 ```
 
-Chạy:
+Run:
 
 ```bash
 mvn -Dmaven.repo.local=./.m2-reactor-demo install -rf :service-app
 ```
 
-Trong Maven 3, lúc này:
-- Root/core-lib không được build lại vì bị `-rf` loại.
-- `service-app` vẫn có thể resolve `com.example:core-lib:1.0-SNAPSHOT` từ local repo mà install trước đó đã tạo.
-- `service-app` test pass và được install.
-- `ops-cli` chạy sau, resolve service-app trong active reactor và core-lib qua dependency resolution.
-- Cả hai modules trong đoạn resumed đạt `SUCCESS` khi code được khôi phục.
+In Maven 3, now:
+- Root/`core-lib` are not rebuilt because `-rf` skips them.
+- `service-app` resolves `com.example:core-lib:1.0-SNAPSHOT` from the local repo populated by the earlier `install`.
+- `service-app` passes its test and is installed.
+- `ops-cli` runs next, resolving `service-app` from the active reactor and `core-lib` via dependency resolution.
+- Both modules in the resumed slice reach `SUCCESS` once code is restored.
 
-Kỳ vọng Reactor Summary của **lần resume**:
+Expected Reactor Summary of the **resume run**:
 
 ```text
 service-app ...................... SUCCESS
@@ -824,128 +824,128 @@ ops-cli .......................... SUCCESS
 BUILD SUCCESS
 ```
 
-Đây là minh họa hiệu quả của `-rf` khi prerequisites **đã có sẵn**. Không nên hiểu rằng Maven luôn nhớ module trước đã thành công từ một kết quả lưu trong thư mục `target`.
+This demonstrates `-rf` working when prerequisites **are already available**. Do not assume Maven remembers earlier succeeding modules from results stored in `target`.
 
-### 8.3. Nếu initial build là verify, có thể chuẩn bị upstream bằng install riêng
+### 8.3. If the Initial Build Was `verify`, You Can Prepare Upstreams via Targeted `install`
 
-Thay vì chạy full reactor install trước đó, bạn có thể chủ động install đúng upstream cần thiết:
+Instead of running a full reactor install beforehand, you can selectively install the exact needed upstream:
 
 ```bash
 mvn -Dmaven.repo.local=./.m2-reactor-demo -pl :core-lib -am install
 mvn -Dmaven.repo.local=./.m2-reactor-demo -rf :service-app verify
 ```
 
-Lệnh đầu chọn core-lib và các prerequisites reactor của nó, gồm parent khi cần, rồi install artifact. Lệnh thứ hai bắt đầu từ service-app. Cách này có thể hữu ích khi downstream build rất nặng và upstream artifact đã được kiểm soát.
+The first command selects `core-lib` and its reactor prerequisites, including parent when needed, and installs the artifact. The second starts from `service-app`. This can be useful when downstream builds are heavy and upstream artifacts are well-controlled.
 
-Nhưng để CI/PR dễ tái lập, `mvn -pl :ops-cli -am verify` hoặc full `mvn verify` thường rõ ràng hơn, không phụ thuộc local install state.
+Still, for reproducible CI/PRs, `mvn -pl :ops-cli -am verify` or full `mvn verify` is clearer and avoids local install state.
 
-## 9. Thế nào là “đầu vào còn sẵn” và “đầu vào đúng”?
+## 9. What Counts as "Input Still Available" vs. "Right Input"?
 
-### 9.1. Sẵn có không đồng nghĩa đúng phiên bản
+### 9.1. Available Does Not Mean Right Version
 
-Khi kiểm tra trước khi resume, hãy trả lời bốn câu:
+Before resuming, answer four questions:
 
-1. **Cùng tọa độ?** Artifact có đúng `groupId:artifactId:version:type:classifier` không?
-2. **Cùng nội dung nguồn?** Nó được build từ commit/source revision hiện tại hay bản cũ?
-3. **Cùng build config?** Có cùng profile, JDK/toolchain, filter properties và annotation processors không?
-4. **Cùng môi trường?** Có credentials/settings/repos giống CI? External services còn đúng schema/version không?
+1. **Same coordinates?** Does the artifact match exact `groupId:artifactId:version:type:classifier`?
+2. **Same source content?** Was it built from the current commit/source revision or an older one?
+3. **Same build config?** Same profiles, JDK/toolchain, filter properties, and annotation processors?
+4. **Same environment?** Same credentials/settings/repos as CI? Are external services still on the right schema/version?
 
-Một `core-lib:1.0-SNAPSHOT` trong local repo có thể được cài từ commit cũ với API tương thích tình cờ. Resume chạy xanh không bảo đảm bạn đã kiểm thử đúng thay đổi upstream của working tree.
+A `core-lib:1.0-SNAPSHOT` in the local repo might have been installed from an old commit with an accidentally compatible API. A green resume does not guarantee you tested the working tree's upstream edits.
 
-### 9.2. Generated outputs và idempotency
+### 9.2. Generated Outputs and Idempotency
 
-Với source generation, một module trước có thể tạo schema/code vào `target/generated-sources`. `-rf` không chạy các goals sinh mã ở module trước. Nếu downstream tham chiếu file qua path tương đối thay vì qua Maven artifact được version hóa, việc còn tồn tại file cũ có thể tạo build thành công sai.
+With source generation, an earlier module may generate schemas/code into `target/generated-sources`. `-rf` does not run code-generation goals in earlier modules. If downstream references files by relative path instead of a versioned Maven artifact, leftover old files can yield a false-green build.
 
-Nên ưu tiên:
-- Đóng generated code/resources vào artifact có tọa độ rõ thay vì tham chiếu thẳng `../other-module/target`.
-- Tạo inputs theo các phase chuẩn (`generate-sources`, `generate-resources`) trong đúng module chịu trách nhiệm.
-- Làm startup/migrations/teardown scripts idempotent nếu cần resume.
-- Xem README của build pipeline về generated metadata, container images, database schema và external state.
-- Khi không chắc artifact tương ứng revision nào, **chạy lại full reactor hoặc `-pl ... -am`**.
+Prefer:
+- Packaging generated code/resources into an artifact with clear coordinates instead of referencing `../other-module/target` directly.
+- Generating inputs in standard phases (`generate-sources`, `generate-resources`) inside the owning module.
+- Making startup/migration/teardown scripts idempotent if resuming is needed.
+- Checking the build pipeline README regarding generated metadata, container images, database schemas, and external state.
+- When unsure which revision an artifact came from, **re-running the full reactor or `-pl ... -am`**.
 
-### 9.3. Plugin/build extension module
+### 9.3. Plugin/Build Extension Modules
 
-Không chỉ Java libraries mới là prerequisites. Một module có thể tạo custom Maven plugin hoặc build extension mà các modules sau sử dụng. Reactor sorting có xét instantiated plugin/build-extension relationships. Nếu plugin module đứng trước `-rf` và artifact plugin chưa được install/resolve, resume có thể fail ngay trong build setup chứ không chờ compile.
+Not only Java libraries are prerequisites. A module may produce a custom Maven plugin or build extension used by later modules. Reactor sorting considers instantiated plugin/build-extension relationships. If a plugin module precedes `-rf` and the plugin artifact is not installed/resolved, resuming can fail right during build setup rather than waiting for compilation.
 
-Khi thấy `PluginResolutionException`, `PluginDescriptorParsingException`, hoặc lỗi tải build extension, đừng mặc định đó là cùng loại với core-lib JAR thiếu. Xác định **artifact plugin/extension** cần ở repo/active reactor và cách Maven load nó.
+When seeing `PluginResolutionException`, `PluginDescriptorParsingException`, or build extension loading errors, do not lump them with a missing `core-lib` JAR. Identify the **plugin/extension artifact** needed in the repo/active reactor and how Maven loads it.
 
-### 9.4. External infrastructure và CI cache
+### 9.4. External Infrastructure and CI Cache
 
-`-rf` không biết container database có chạy, queue đã được khởi tạo, test service có tồn tại hay secret token còn hợp lệ. Một pipeline có thể:
-- chạy migration ở module trước rồi test ở module sau;
-- tạo Docker image cho integration tests;
-- viết fixture vào directory dùng chung;
-- upload một artifact vào internal registry và tải ở bước sau.
+`-rf` does not know whether a database container is running, a queue is initialized, a test service exists, or a secret token is still valid. A pipeline might:
+- run migrations in an earlier module and tests in a later module;
+- build a Docker image for integration tests;
+- write fixtures to a shared directory;
+- upload an artifact to an internal registry and download it later.
 
-Khi resume, các prerequisites ấy phải được **khôi phục từ artifact cache/registry** hoặc **chạy lại bước chuẩn bị** có chủ đích. Không nên dựa vào một container còn sống từ lần chạy trước như điều kiện ngầm để build pass.
+When resuming, such prerequisites must be **restored from artifact caches/registries** or have their **setup steps re-run** intentionally. Never rely on a container left alive from a previous run as an implicit condition for a passing build.
 
-**CI runner mới thường có workspace/local repository/cache khác.** Lệnh `-rf` thành công trên laptop nhờ `~/.m2` có sẵn không có nghĩa nó sẽ thành công trên runner sạch. CI nên truyền artifacts giữa jobs theo cơ chế rõ ràng hoặc build đủ dependency closure trong cùng job.
+**Fresh CI runners often have different workspaces/local repositories/caches.** A `-rf` command passing on a laptop thanks to `~/.m2` does not mean it succeeds on a clean runner. CI should pass artifacts across jobs explicitly or build the full dependency closure within one job.
 
-### 9.5. Điều gì xảy ra với -o và -U?
+### 9.5. What Happens with `-o` and `-U`?
 
 ```bash
 mvn -o verify -rf :service-app
 mvn -U verify -rf :service-app
 ```
 
-- `-o`/`--offline` chỉ dùng những artifact/metadata đã sẵn local; nếu core-lib chưa cài, resume càng rõ ràng thất bại.
-- `-U` kiểm tra các snapshots/updates theo chính sách Maven Resolver; nó **không biến file `core-lib/target/*.jar` thành artifact đã install**.
+- `-o`/`--offline` uses only artifacts/metadata already cached locally; if `core-lib` is not installed, resume fails even more clearly.
+- `-U` checks snapshot/update metadata per Maven Resolver policy; it **does not turn `core-lib/target/*.jar` into an installed artifact**.
 
-Không sửa lỗi thiếu reactor dependency bằng cách chỉ tăng mức log `-X`, đổi `-U` hoặc xóa cache. Các lệnh đó không xây lại upstream source. Thường cần sửa **tập reactor được chọn** hoặc chuẩn bị artifact đúng cách.
+Never try to fix missing reactor dependencies solely by turning on `-X`, passing `-U`, or deleting caches. Those commands do not rebuild upstream source. Usually you must fix the **selected reactor set** or prepare artifacts properly.
 
-## 10. Lựa chọn lệnh theo tình huống
+## 10. Choosing Commands by Scenario
 
-| Tình huống | Lệnh Maven 3 phù hợp | Lý do |
+| Scenario | Suitable Maven 3 Command | Reason |
 | --- | --- | --- |
-| Muốn build/test toàn bộ | `mvn clean verify` | Reactor có mọi modules và source hiện hành |
-| Chỉ kiểm tra service-app và upstream | `mvn -pl :service-app -am verify` | core-lib tham gia active reactor |
-| Kiểm tra tới ops-cli, bao gồm prerequisites | `mvn -pl :ops-cli -am verify` | Có cả core-lib và service-app |
-| Đã install upstream đúng version, muốn tiếp tục từ service-app | `mvn verify -rf :service-app` | Local repo cung cấp core-lib |
-| Đã chạy install và service-app thất bại | `mvn install -rf :service-app` | Tránh chạy lại root/core-lib nếu vẫn đúng |
-| Mới chạy verify/package rồi fail, core-lib chưa install | `mvn -pl :ops-cli -am verify` hoặc full verify | Không phụ thuộc artifact upstream trong repo |
-| Chỉ muốn install upstream để resume sau | `mvn -pl :core-lib -am install` | Cài core-lib/parent như prerequisites |
-| Source core-lib vừa đổi | `mvn -pl :ops-cli -am verify` hoặc full verify | Không dùng SNAPSHOT cũ |
-| Có nhiều module độc lập sau failure | Xem Reactor Summary trước khi chọn `-rf` | -rf chọn suffix, không phải danh sách modules cần retry |
-| Maven 4 và muốn resume với prerequisites | `mvn verify -rf :service-app -am` hoặc `mvn verify -r -am` | Maven 4 xử lý reactor selection khác Maven 3 |
+| Build/test everything | `mvn clean verify` | Reactor includes all modules and current source |
+| Check only `service-app` and upstream | `mvn -pl :service-app -am verify` | `core-lib` joins the active reactor |
+| Check through `ops-cli`, including prerequisites | `mvn -pl :ops-cli -am verify` | Includes both `core-lib` and `service-app` |
+| Upstream installed at right version, resume from `service-app` | `mvn verify -rf :service-app` | Local repo supplies `core-lib` |
+| Ran `install` and `service-app` failed | `mvn install -rf :service-app` | Avoids re-running root/`core-lib` if still valid |
+| Ran only `verify`/`package` then failed; `core-lib` not installed | `mvn -pl :ops-cli -am verify` or full verify | Does not rely on upstream artifacts in repo |
+| Want to install only upstream to resume later | `mvn -pl :core-lib -am install` | Installs `core-lib`/parent as prerequisites |
+| `core-lib` source just changed | `mvn -pl :ops-cli -am verify` or full verify | Avoids stale SNAPSHOTs |
+| Multiple independent modules after failure | Check Reactor Summary before picking `-rf` | `-rf` selects a suffix, not a list of modules to retry |
+| Maven 4 and wanting resume with prerequisites | `mvn verify -rf :service-app -am` or `mvn verify -r -am` | Maven 4 handles reactor selection differently from Maven 3 |
 
-**Lưu ý mọi lệnh phải chạy với cùng Maven major version, đúng root POM/settings/profiles và local repo dự kiến.** Một ví dụ sử dụng `-rf` trong Maven 4 không chứng minh sẽ hoạt động tương tự trên Maven 3.9.x.
+**Remember every command must run with the same Maven major version, right root POM/settings/profiles, and expected local repo.** A `-rf` example working in Maven 4 does not prove it works the same way on Maven 3.9.x.
 
-## 11. Troubleshooting khi resume bị lỗi
+## 11. Troubleshooting When Resume Fails
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | Fix |
 | --- | --- | --- |
-| `Could not find artifact ...:core-lib` | core-lib ở trước -rf và chưa install/publish | Dùng `-pl ... -am` hoặc install đúng upstream |
-| `Could not resolve parent POM` | parent không có trong repo/relativePath sai | Kiểm tra parent coordinate, relativePath, install parent |
-| `core-lib/target/*.jar` có nhưng Maven báo thiếu | target output không phải local repository | `install` hoặc đưa module vào active reactor |
-| -rf chạy thành công với code cũ | SNAPSHOT/POM cũ trong local repo | Rebuild upstream, kiểm tra nguồn/version |
-| `-rf ... -am` vẫn không thêm prerequisites | Maven 3 bug MNG-6863 | Dùng `-pl ... -am`; Maven 4 có fix |
-| `-r` không hoạt động như ví dụ | Đang dùng Maven 3, không phải Maven 4 | Dùng `-rf :artifactId` hoặc lệnh Maven 3 tương ứng |
-| `-rf :module` báo không tìm thấy project | Selector sai hoặc root reactor khác | Chạy từ root, xác minh `<modules>` và GAV |
-| Module bị chạy sau -rf dù đã SUCCESS trước đó | -rf chọn suffix theo reactor order | Chọn `-pl`/`-am` nếu muốn tập khác |
-| Module trước đã FAIL nhưng không được retry | Fail-at-end tạo nhiều failures, -rf chọn sau một điểm | Đọc Reactor Summary, chọn lại phạm vi đủ rộng |
-| `NoClassDefFoundError` trong test | Classpath dùng artifact khác version/thiếu runtime dependency | Kiểm tra dependency:tree, jar, reactor selection |
-| `PluginResolutionException` | Plugin artifact/build extension phía trước không resolve | Xem plugin graph, repo, cached artifact |
-| Generated source thiếu | Generator ở module bị bỏ qua | Chạy upstream goal hoặc build prerequisites |
-| CI mới fail trong khi laptop pass | Runner mới không có local repo/install state | Build full reactor hoặc cache/publish dependency đúng cách |
-| `-o` làm lỗi resolve | Artifact chưa có trong local repo | Bỏ offline khi được phép hoặc chuẩn bị local artifacts |
-| `-U` không giúp | Source upstream chưa build/install | Đưa upstream vào reactor hoặc install |
-| Build order không giống `<modules>` | Maven sort theo instantiated dependencies | Đây là hành vi đúng |
-| Build xanh nhưng không test module phụ thuộc | `-pl` chọn quá hẹp | Chọn downstream goal với `-am` hoặc build full reactor |
-| `-N` khiến module con không build | Không recursive | Bỏ `-N` hoặc dùng lệnh root reactor đúng |
-| Test report cũ khiến bạn nghĩ pass | Không clean/đọc sai module | Xem timestamp, Surefire reports theo từng module |
+| `Could not find artifact ...:core-lib` | `core-lib` precedes `-rf` and is not installed/published | Use `-pl ... -am` or install the right upstream |
+| `Could not resolve parent POM` | Parent missing from repo/wrong `relativePath` | Check parent coordinates, `relativePath`, install parent |
+| `core-lib/target/*.jar` exists yet Maven says missing | `target` output is not the local repository | `install` or include module in active reactor |
+| `-rf` succeeds against old code | Old SNAPSHOT/POM in local repo | Rebuild upstream; check source/version |
+| `-rf ... -am` still omits prerequisites | Maven 3 bug MNG-6863 | Use `-pl ... -am`; fixed in Maven 4 |
+| `-r` does not work like examples | Running Maven 3, not Maven 4 | Use `-rf :artifactId` or corresponding Maven 3 command |
+| `-rf :module` reports project not found | Wrong selector or different root reactor | Run from root, check `<modules>` and GAV |
+| Module runs after `-rf` despite earlier `SUCCESS` | `-rf` selects a suffix in reactor order | Use `-pl`/`-am` if a different set is wanted |
+| Earlier module `FAIL`ed yet wasn't retried | Fail-at-end produced multiple failures; `-rf` picks after one point | Read Reactor Summary, pick a wide enough scope |
+| `NoClassDefFoundError` in tests | Classpath uses different artifact version/lacks runtime dep | Inspect `dependency:tree`, JAR, reactor selection |
+| `PluginResolutionException` | Earlier plugin/build extension artifact unresolved | Check plugin graph, repos, cached artifacts |
+| Missing generated source | Generator in skipped earlier module | Run upstream goal or build prerequisites |
+| Clean CI fails while laptop passes | Fresh runner lacks local repo/install state | Build full reactor or cache/publish dependencies properly |
+| `-o` causes resolution failure | Artifact absent from local repo | Drop offline mode where allowed or prepare local artifacts |
+| `-U` does not help | Upstream source not built/installed | Bring upstream into reactor or install |
+| Build order differs from `<modules>` | Maven sorts by instantiated dependencies | Expected behavior |
+| Green build yet dependent module untested | `-pl` selected too narrowly | Select downstream target with `-am` or build full reactor |
+| `-N` prevents child modules from building | Non-recursive | Drop `-N` or run proper root reactor command |
+| Old test report tricks you into thinking pass | Forgot `clean` or read wrong module | Check timestamps, per-module Surefire reports |
 
-### 11.1. Bước xác định module lỗi
+### 11.1. Steps to Identify the Failing Module
 
-1. Đọc Maven **Reactor Summary** từ lần fail thật, ghi project/artifactId thất bại và những module đã SUCCESS/SKIPPED.
-2. Ghi lại **lệnh ban đầu**, đặc biệt lifecycle goal (`package`, `verify`, `install`), `-P`, `-D`, `-s`, `-o`, `-U` và `-Dmaven.repo.local`.
-3. Xác định module đích cần resume theo **artifactId/GAV hoặc đường dẫn thực**.
-4. Liệt kê dependency/plugin/extension prerequisites của module ấy.
-5. Kiểm tra chúng đang nằm trong active reactor, local/remote repository hay đường dẫn do plugin tạo.
-6. Nếu có source upstream mới, ưu tiên build lại upstream thay vì dùng local SNAPSHOT cũ.
-7. Chọn lệnh tối thiểu nhưng **đủ các modules liên quan**.
-8. Kiểm tra test report, build output và runtime path sau lần chạy thành công.
+1. Read Maven's **Reactor Summary** from the actual failure, noting the failed project/`artifactId` and which modules were `SUCCESS`/`SKIPPED`.
+2. Record the **original command**, especially lifecycle goal (`package`, `verify`, `install`), `-P`, `-D`, `-s`, `-o`, `-U`, and `-Dmaven.repo.local`.
+3. Identify the target module to resume by **`artifactId`/GAV or actual path**.
+4. List dependency/plugin/extension prerequisites of that module.
+5. Check whether they reside in the active reactor, local/remote repository, or a plugin-generated path.
+6. If upstream source changed, prefer rebuilding upstream rather than relying on an old local SNAPSHOT.
+7. Pick the minimal command that **includes all relevant modules**.
+8. Inspect test reports, build outputs, and runtime paths after a successful run.
 
-### 11.2. Các lệnh hỗ trợ
+### 11.2. Helper Commands
 
 ```bash
 mvn -version
@@ -955,80 +955,80 @@ mvn -pl :service-app -am verify
 mvn -pl :ops-cli -am verify
 ```
 
-- `help:effective-pom` giúp kiểm tra parent, dependencyManagement và pluginManagement đã có hiệu lực.
-- `dependency:tree` giúp xem các dependencies Maven resolver thấy trong module; với multi-module, nên chỉ định `-pl`/cấu hình phù hợp và nhớ rằng CLI goal trực tiếp có thể cần upstream artifacts đã resolve.
-- `mvn -X ...` cho debug resolution/classpath nhưng log có thể chứa đường dẫn nội bộ, credentials, repository endpoints; không chia sẻ log thô khi chưa lọc dữ liệu nhạy cảm.
+- `help:effective-pom` verifies parent, `dependencyManagement`, and `pluginManagement` in effect.
+- `dependency:tree` displays dependencies seen by the Maven resolver per module; in multi-module builds, specify `-pl`/appropriate config and remember direct plugin goals may require upstream artifacts to already be resolved.
+- `mvn -X ...` provides resolution/classpath debug info, yet logs may expose internal paths, credentials, and repository endpoints; never share raw debug logs without redacting sensitive data.
 
-## 12. Những ngộ nhận dễ dẫn tới lỗi
+## 12. Common Misconceptions That Lead to Errors
 
-**“`-rf` sẽ ghi nhớ output của các modules đã build thành công.”** Sai. Nó chỉ chọn vị trí bắt đầu của reactor, không lưu snapshot in-memory hay automatically install artifacts.
+**"`-rf` remembers outputs of previously succeeded modules."** False. It only picks the reactor starting position; it does not keep an in-memory snapshot or automatically install artifacts.
 
-**“Có `target/core-lib.jar` thì mọi module sau resolve được.”** Sai. Maven dependency resolution thông thường dùng reactor workspace hoặc repositories theo tọa độ, không tự tìm mọi file `target` lân cận.
+**"Having `target/core-lib.jar` lets every later module resolve it."** False. Normal Maven dependency resolution uses the reactor workspace or repositories by coordinates, not arbitrary neighboring `target` files.
 
-**“`verify` và `install` để lại đầu vào như nhau cho lần Maven process kế tiếp.”** Sai. `install` đưa JAR/POM vào local repository, còn `verify` không.
+**"`verify` and `install` leave the same inputs for the next Maven process."** False. `install` places JAR/POM into the local repository, whereas `verify` does not.
 
-**“Thêm `-am` vào `-rf` luôn giải quyết upstream dependencies.”** Sai với Maven 3 do limitation MNG-6863. Maven 4 đã thay đổi hành vi.
+**"Adding `-am` to `-rf` always resolves upstream dependencies."** False in Maven 3 due to limitation MNG-6863. Maven 4 changed this behavior.
 
-**“`-pl :service-app -am` chỉ chạy service-app.”** Sai. `-am` thêm dependencies cần build trong reactor, giúp tránh phụ thuộc local install state.
+**"`-pl :service-app -am` runs only `service-app`."** False. `-am` adds dependencies that need building in the reactor, avoiding reliance on local install state.
 
-**“`-rf` nghĩa là chỉ chạy lại đúng module từng fail.”** Sai. Nó chạy từ module đó tới cuối tập reactor đã chọn, có thể gồm nhiều modules không trực tiếp phụ thuộc.
+**"`-rf` means re-running only the single failed module."** False. It runs from that module to the end of the selected reactor, which may include modules not directly dependent.
 
-**“Build xanh sau -rf chứng minh source upstream mới nhất đã được kiểm thử.”** Sai. Nếu core-lib ở trước điểm resume đã đổi hoặc SNAPSHOT cũ còn ở local repo, test có thể chạy trên artifact không đúng commit.
+**"A green build after `-rf` proves the latest upstream source was tested."** False. If `core-lib` before the resume point changed or an old SNAPSHOT sat in the local repo, tests may run against an artifact from the wrong commit.
 
-**“Maven 4 -r và Maven 3 -rf là một.”** Sai. Maven 4 thêm `--resume/-r` dựa vào failure state; `-rf` luôn chỉ định module, và Maven 3 không có cùng semantics của Maven 4 `-r`.
+**"Maven 4 `-r` and Maven 3 `-rf` are the same."** False. Maven 4 adds `--resume/-r` based on failure state; `-rf` always specifies a module, and Maven 3 lacks Maven 4's `-r` semantics.
 
-**“Cứ dùng -U hay xóa ~/.m2 là chữa được.”** Sai. `-U` không build source. Xóa local repo có thể phá những bước cần artifact đã install, làm build chậm và phức tạp hơn.
+**"Just passing `-U` or deleting `~/.m2` fixes it."** False. `-U` does not build source. Deleting the local repo can break steps needing installed artifacts, slowing and complicating the build.
 
-**“Resume tự khôi phục external database, generated files và plugins.”** Sai. Các đầu vào đó phải được tái tạo/resolve độc lập theo contract của pipeline.
+**"Resuming automatically restores external databases, generated files, and plugins."** False. Those inputs must be recreated/resolved independently per pipeline contract.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-**Bài 1 — nhận diện suffix.** Reactor có root → core-lib → service-app → ops-cli. Nếu dùng `mvn verify -rf :service-app`, modules nào được thực thi? **service-app, ops-cli**; root/core-lib ở trước bị bỏ khỏi lần execution.
+**Exercise 1 — Identify the suffix.** Reactor has `root → core-lib → service-app → ops-cli`. If you run `mvn verify -rf :service-app`, which modules execute? **`service-app`, `ops-cli`**; `root`/`core-lib` before it are excluded from the execution.
 
-**Bài 2 — lỗi thiếu artifact.** `core-lib` đã chạy `package`, file JAR nằm trong `target`. Vì sao `-rf :service-app` còn có thể fail? Vì artifact chưa có trong local/remote repo khi core-lib bị loại khỏi active reactor.
+**Exercise 2 — Missing artifact error.** `core-lib` ran `package` and its JAR sits in `target`. Why can `-rf :service-app` still fail? Because the artifact is not in local/remote repos once `core-lib` is excluded from the active reactor.
 
-**Bài 3 — giải pháp không phụ thuộc local repo.** Muốn chạy ops-cli và toàn bộ prerequisites trên Maven 3, chọn `mvn -pl :ops-cli -am verify`.
+**Exercise 3 — Solution independent of local repo.** To run `ops-cli` and all prerequisites on Maven 3, choose `mvn -pl :ops-cli -am verify`.
 
-**Bài 4 — khi nào -rf thành công?** Initial build `mvn clean install`, root/core-lib đã INSTALL thành công, service-app test FAIL. Sửa test rồi dùng `mvn install -rf :service-app` nếu upstream artifacts vẫn đúng revision/version.
+**Exercise 4 — When does `-rf` succeed?** Initial build `mvn clean install`, `root`/`core-lib` `INSTALL`ed cleanly, `service-app` test FAILS. Fix the test and run `mvn install -rf :service-app` provided upstream artifacts still match the right revision/version.
 
-**Bài 5 — cùng source, khác cache.** Laptop `-rf` pass, CI runner sạch fail missing core-lib. Tại sao? Laptop có local artifact, CI không. Cần build đủ upstream trong reactor hoặc cấp artifact chính xác cho CI.
+**Exercise 5 — Same source, different cache.** Laptop `-rf` passes, clean CI runner fails missing `core-lib`. Why? Laptop has local artifacts, CI does not. Build required upstreams in the reactor or provide exact artifacts to CI.
 
-**Bài 6 — sai dùng -am.** Vì sao `mvn verify -rf :service-app -am` không nên dùng làm giải pháp mặc định trên Maven 3? Vì known issue MNG-6863 và selection rules có thể vẫn bỏ prerequisites phía trước.
+**Exercise 6 — Misusing `-am`.** Why shouldn't `mvn verify -rf :service-app -am` be used as a default solution on Maven 3? Because known issue MNG-6863 and selection rules can still omit earlier prerequisites.
 
-**Bài 7 — Maven 4.** Maven 4 có lựa chọn nào để resume failure trước đó? `mvn verify -r`/`--resume`, và có thể kết hợp `-am` để thêm prerequisites; không áp điều này cho Maven 3.
+**Exercise 7 — Maven 4.** Which option does Maven 4 provide to resume the previous failure? `mvn verify -r`/`--resume`, which can also combine with `-am` to add prerequisites; do not apply this to Maven 3.
 
-**Bài 8 — thay source upstream.** Bạn sửa NumberRules.java sau khi install core-lib nhưng chỉ resume service-app. Rủi ro? Service-app dùng JAR cũ từ local repo; nên rebuild upstream bằng `-pl ... -am`.
+**Exercise 8 — Editing upstream source.** You modify `NumberRules.java` after installing `core-lib`, yet only resume `service-app`. Risk? `service-app` uses the stale JAR from the local repo; rebuild upstream using `-pl ... -am`.
 
-**Bài 9 — test fixture classifier.** Module sau cần một `tests` classifier artifact của module trước. Chỉ install main JAR có đủ không? **Không chắc**: classifier artifact tương ứng cũng phải được build/resolve.
+**Exercise 9 — Test fixture classifier.** A later module needs a `tests`-classifier artifact from an earlier module. Is installing only the main JAR enough? **Not necessarily**: the corresponding classifier artifact must also be built/resolved.
 
-**Bài 10 — -fae.** Hai modules độc lập cùng fail ở vị trí khác nhau. Có nên chỉ `-rf` từ module lỗi sau cùng để chắc retry cả hai? **Không**. Cần đọc Reactor Summary và chọn đủ modules hoặc full reactor.
+**Exercise 10 — `-fae`.** Two independent modules fail at different positions. Should you just run `-rf` from the later failed module to retry both? **No**. Read the Reactor Summary and select enough modules or the full reactor.
 
-**Bài 11 — generated source.** Module trước tạo file ở `target/generated-sources`, module sau đọc trực tiếp. `-rf` bảo đảm file đã được tạo lại từ source mới không? **Không**.
+**Exercise 11 — Generated source.** An earlier module generates files in `target/generated-sources` and a later module reads them directly. Does `-rf` guarantee the files were regenerated from fresh source? **No**.
 
-**Bài 12 — package vs install.** File JAR sau `package` và sau `install` khác nhau như thế nào đối với lần Maven CLI tiếp theo? `install` bổ sung bản JAR/POM trong local repository có thể resolve theo Maven coordinates.
+**Exercise 12 — `package` vs. `install`.** How does a JAR after `package` differ from `install` for the next Maven CLI run? `install` places the JAR/POM into the local repository so it can be resolved by Maven coordinates.
 
-## 14. Checklist trước khi bấm resume trên dự án thật
+## 14. Checklist Before Running Resume on a Real Project
 
-- [ ] Đã biết Maven **3.x hay 4.x** và không dùng flag theo sai major version.
-- [ ] Đã lưu lệnh build ban đầu, Maven/settings/profiles/JDK/repository tương ứng.
-- [ ] Đã đọc Reactor Summary để biết chính xác failure và skipped modules.
-- [ ] Đã biết `-rf` chọn suffix, không tự build lại upstream.
-- [ ] Đã xác định direct/transitive dependencies của module bắt đầu.
-- [ ] Các module ở trước vẫn cung cấp artifacts phù hợp qua repo/active reactor khi cần.
-- [ ] Parent POMs, imported BOMs và plugin dependencies có thể resolve đúng.
-- [ ] Không chỉ thấy `target/*.jar` rồi mặc định artifact đã cài vào local repo.
-- [ ] Đã kiểm tra không dùng SNAPSHOT cũ khác source revision hiện tại.
-- [ ] Nếu upstream code thay đổi, ưu tiên `-pl :downstream -am verify` hoặc full reactor.
-- [ ] Nếu dùng Maven 3, không phụ thuộc `-rf ... -am` để tự khôi phục upstream.
-- [ ] Generated sources/resources, test classifiers, build extensions và external services đã sẵn sàng.
-- [ ] CI/cache không bị coi là nguồn dữ liệu bảo đảm nếu chưa version hóa/kiểm tra.
-- [ ] Nếu dùng `-fae`, không bỏ sót những modules thất bại ở trước resume point.
-- [ ] Đã chạy test và xác minh artifacts/runtime của những modules cần phát hành.
-- [ ] Với pipeline release, có một bước full-build/full-tests đáng tin cậy, không chỉ resume từ trạng thái cũ.
+- [ ] Know whether Maven is **3.x or 4.x** and do not use flags from the wrong major version.
+- [ ] Saved the original build command and its Maven/settings/profiles/JDK/repository flags.
+- [ ] Read the Reactor Summary to know exact failed and skipped modules.
+- [ ] Know that `-rf` selects a suffix and does not rebuild upstreams automatically.
+- [ ] Identified direct/transitive dependencies of the starting module.
+- [ ] Earlier modules still supply matching artifacts via repos/active reactor when needed.
+- [ ] Parent POMs, imported BOMs, and plugin dependencies can resolve properly.
+- [ ] Not assuming `target/*.jar` automatically means the artifact is installed in the local repo.
+- [ ] Verified no stale SNAPSHOT differing from the current source revision is used.
+- [ ] If upstream code changed, prefer `-pl :downstream -am verify` or full reactor.
+- [ ] If using Maven 3, do not rely on `-rf ... -am` to recover upstreams.
+- [ ] Generated sources/resources, test classifiers, build extensions, and external services are ready.
+- [ ] CI/cache is not treated as a guaranteed source unless versioned/verified.
+- [ ] If using `-fae`, did not overlook modules failing before the resume point.
+- [ ] Ran tests and verified artifacts/runtime of modules to be released.
+- [ ] Release pipelines include a reliable full-build/full-test step rather than resuming only from old state.
 
-**Kết luận:** `-rf`/`--resume-from` giúp **bắt đầu từ một module trong Reactor** thay vì build lại tất cả. Nhưng các module phía trước không tự trở lại active reactor ở Maven 3, và output còn trong `target` không nhất thiết đủ cho Maven resolve dependency. Hãy coi **“đầu vào còn sẵn và đúng version”** là điều kiện tiên quyết. Nếu không thể chứng minh, dùng **`-pl :module-cuối -am verify`** hoặc full build; nếu upstream đã được **install** đúng cách, `-rf` mới là tối ưu hợp lý. Maven 4 đã cải thiện vấn đề `-rf/-am` và thêm `--resume`, vì vậy luôn đối chiếu tài liệu đúng Maven major version.
+**Conclusion:** `-rf`/`--resume-from` lets you **start from a module in the Reactor** instead of rebuilding everything. However, earlier modules do not automatically rejoin the active reactor in Maven 3, and outputs remaining in `target` are not enough for Maven dependency resolution. Treat **"inputs still available and at the right version"** as a prerequisite. When unprovable, use **`-pl :final-module -am verify`** or a full build; when upstreams have been properly **install**ed, `-rf` is a sensible optimization. Maven 4 improves `-rf/-am` and adds `--resume`, so always verify docs for your Maven major version.
 
-### Tài liệu và nguồn tham khảo
+### References and Official Sources
 
 - [Apache Maven 3 — Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html)
 - [Apache Maven 4 — Guide to Working with Multiple Subprojects](https://maven.apache.org/guides/mini/guide-multiple-subprojects-4.html)

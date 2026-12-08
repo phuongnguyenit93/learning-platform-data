@@ -1,32 +1,32 @@
-# Nhận, giải mã và phản hồi thông điệp
+# Receiving, Decoding, and Responding to Messages
 
-> **Chương: TCP server**  
-> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — xây dựng client/server mạng bất đồng bộ với Netty, hiểu `EventLoop`, `ChannelPipeline`, handler, codec và transport TCP/UDP; thực hành quản lý `ByteBuf`, reference counting, backpressure, TLS, kiểm thử `EmbeddedChannel` và tránh chặn EventLoop.  
-> Bài học đi theo một request từ lúc TCP server nhận bytes, tách frame, giải mã nội dung, xử lý nghiệp vụ đến khi encode và gửi response. Trọng tâm là phân biệt trách nhiệm của transport, framing, codec và business handler; hiểu chiều inbound/outbound; quản lý Channel lifecycle, lỗi và áp lực ghi.
+> **Chapter: TCP server**  
+> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — build asynchronous network clients/servers with Netty, understand `EventLoop`, `ChannelPipeline`, handlers, codecs, and TCP/UDP transports; practice managing `ByteBuf`, reference counting, backpressure, TLS, `EmbeddedChannel` testing, and avoiding blocking the EventLoop.  
+> This lesson follows a request from the moment the TCP server receives bytes, splits frames, decodes content, processes business logic, until encoding and sending the response. The focus is on separating responsibilities of transport, framing, codecs, and business handlers; understanding inbound/outbound directions; managing Channel lifecycle, errors, and write pressure.
 
-## 1. Một TCP server Netty làm những việc gì?
+## 1. What Does a Netty TCP Server Do?
 
-Một TCP server cần thực hiện một chuỗi bước có thứ tự:
+A TCP server needs to perform an ordered sequence of steps:
 
-1. Mở socket lắng nghe tại địa chỉ/port.
-2. Chấp nhận kết nối TCP mới.
-3. Tạo một `Channel` cho mỗi kết nối đã được accept.
-4. Gắn pipeline handler cho Channel đó.
-5. Nhận bytes từ socket và tích lũy dữ liệu.
-6. Tách bytes thành message theo framing protocol.
-7. Decode payload thành kiểu dữ liệu ứng dụng.
-8. Xử lý request và tạo response.
-9. Encode response thành bytes, thêm framing rồi ghi ra socket.
-10. Xử lý timeout, exception, đóng kết nối và shutdown server.
+1. Open a listening socket at an address/port.
+2. Accept new TCP connections.
+3. Create a `Channel` for each accepted connection.
+4. Attach a handler pipeline to that Channel.
+5. Receive bytes from the socket and accumulate data.
+6. Split bytes into messages according to the framing protocol.
+7. Decode payloads into application data types.
+8. Process requests and generate responses.
+9. Encode responses into bytes, add framing, and write to the socket.
+10. Handle timeouts, exceptions, connection closures, and server shutdown.
 
-Netty cung cấp các thành phần bất đồng bộ để tổ chức công việc này. Một Channel không cần một thread riêng; nhiều Channel có thể được một `EventLoop` phục vụ.
+Netty provides asynchronous components to organize this work. A Channel does not require a dedicated thread; many Channels can be served by one `EventLoop`.
 
 ~~~mermaid
 flowchart TD
-    A["Client TCP kết nối"] --> B["ServerBootstrap / boss EventLoop"]
-    B --> C["Accept và tạo child Channel"]
+    A["TCP client connects"] --> B["ServerBootstrap / boss EventLoop"]
+    B --> C["Accept and create child Channel"]
     C --> D["worker EventLoop + ChannelPipeline"]
-    D --> E["Nhận ByteBuf"]
+    D --> E["Receive ByteBuf"]
     E --> F["Frame Decoder"]
     F --> G["Message Decoder"]
     G --> H["Business Handler"]
@@ -35,17 +35,17 @@ flowchart TD
     J --> K["Outbound bytes / socket"]
 ~~~
 
-Một lần đọc TCP có thể chứa nhiều message hoặc chỉ một phần message. Vì vậy, server phải có framing decoder trước khi chuyển dữ liệu thành object nghiệp vụ.
+A single TCP read may contain multiple messages or only part of a message. Therefore, the server must have a framing decoder before turning data into business objects.
 
-## 2. ServerBootstrap, boss group và worker group
+## 2. ServerBootstrap, Boss Group, and Worker Group
 
-`ServerBootstrap` cấu hình server socket và các child Channel được accept.
+`ServerBootstrap` configures the server socket and accepted child Channels.
 
-- **Boss EventLoopGroup:** nhận kết nối mới trên listening Channel.
-- **Worker EventLoopGroup:** xử lý I/O của các child Channel sau khi accept.
-- **Listening Channel:** đại diện socket server đang bind.
-- **Child Channel:** đại diện kết nối TCP cụ thể với một client.
-- **ChannelInitializer:** thiết lập pipeline cho từng child Channel.
+- **Boss EventLoopGroup:** accepts new connections on the listening Channel.
+- **Worker EventLoopGroup:** handles I/O of child Channels after acceptance.
+- **Listening Channel:** represents the bound server socket.
+- **Child Channel:** represents a specific TCP connection with one client.
+- **ChannelInitializer:** sets up the pipeline for each child Channel.
 
 ~~~java
 EventLoopGroup bossGroup = new NioEventLoopGroup(1);
@@ -62,45 +62,45 @@ ServerBootstrap bootstrap = new ServerBootstrap()
     });
 ~~~
 
-Đoạn code là khung cấu hình tối thiểu; server thực tế cần framing, codec, giới hạn kích thước, lifecycle và xử lý lỗi.
+This snippet is a minimal configuration skeleton; a real server needs framing, codecs, size limits, lifecycle management, and error handling.
 
-### 2.1. Không phải một thread cho mỗi client
+### 2.1. Not One Thread per Client
 
-Một `EventLoop` thường gắn với một thread và có thể phục vụ nhiều Channel. Các callback I/O của một Channel thường được thực thi tuần tự trên EventLoop sở hữu Channel đó, giúp đơn giản hóa state theo kết nối.
+An `EventLoop` is typically bound to one thread and can serve many Channels. I/O callbacks for a given Channel are normally executed sequentially on the EventLoop owning that Channel, simplifying per-connection state.
 
-Điều này có nghĩa:
+This means:
 
-- Không tạo một thread mới cho mỗi connection.
-- Handler không được block EventLoop bằng JDBC, HTTP đồng bộ, file I/O chậm, sleep hoặc chờ Future.
-- Một callback nặng có thể làm chậm các Channel khác cùng EventLoop.
-- Nếu cần offload công việc, dùng executor có giới hạn và quản lý kết quả quay lại Channel đúng lifecycle.
+- Do not create a new thread for every connection.
+- Handlers must not block the EventLoop with JDBC, synchronous HTTP, slow file I/O, sleep, or waiting on Futures.
+- One heavy callback can slow down other Channels sharing the same EventLoop.
+- If work must be offloaded, use a bounded executor and manage returning results to the Channel according to its lifecycle.
 
-### 2.2. Các Channel option thường gặp
+### 2.2. Common Channel Options
 
-| Option | Mục đích | Ghi chú |
+| Option | Purpose | Notes |
 |---|---|---|
-| `SO_BACKLOG` | Hàng đợi kết nối chờ accept | Giá trị thực tế còn phụ thuộc hệ điều hành |
-| `TCP_NODELAY` | Tắt Nagle để giảm độ trễ cho write nhỏ | Có thể tăng số segment nhỏ |
-| `SO_KEEPALIVE` | Bật TCP keepalive ở hệ điều hành | Không thay application heartbeat/idle timeout |
-| `WRITE_BUFFER_WATER_MARK` | Ngưỡng low/high cho outbound buffer | Hỗ trợ phát hiện Channel không writable |
-| `AUTO_READ` | Bật/tắt đọc tự động | Có thể dùng trong backpressure có kiểm soát |
+| `SO_BACKLOG` | Queue of connections awaiting accept | Actual value also depends on the OS |
+| `TCP_NODELAY` | Disables Nagle to reduce latency for small writes | May increase the number of small segments |
+| `SO_KEEPALIVE` | Enables OS-level TCP keepalive | Does not replace application heartbeats/idle timeouts |
+| `WRITE_BUFFER_WATER_MARK` | Low/high thresholds for the outbound buffer | Helps detect non-writable Channels |
+| `AUTO_READ` | Toggles automatic reading | Can be used in controlled backpressure |
 
-Đừng bật mọi option theo một cấu hình mẫu mà không hiểu workload và hành vi của transport.
+Do not enable every option from a template configuration without understanding your workload and transport behavior.
 
-## 3. Xác định protocol trước khi viết handler
+## 3. Define the Protocol Before Writing Handlers
 
-Ví dụ trong bài dùng protocol đơn giản:
+The example in this lesson uses a simple protocol:
 
 ~~~text
-Frame = [4 byte payload length, big-endian][payload UTF-8]
+Frame = [4-byte payload length, big-endian][UTF-8 payload]
 
-- Length tính số byte payload, không tính 4 byte header.
-- Payload tối đa 64 KiB.
-- Mỗi frame chứa một request text.
-- Response cũng dùng cùng cấu trúc length-prefix.
+- Length counts payload bytes, excluding the 4-byte header.
+- Maximum payload is 64 KiB.
+- Each frame contains one text request.
+- Responses also use the same length-prefix structure.
 ~~~
 
-Ví dụ request `"ping"`:
+Example request `"ping"`:
 
 ~~~text
 00 00 00 04 70 69 6E 67
@@ -114,26 +114,26 @@ Response `"ACK:ping"`:
 └─ length=8 ─┘ └──── ACK:ping ─────┘
 ~~~
 
-Một protocol cần xác định rõ:
+A protocol must clearly specify:
 
-- Header layout, byte order và ý nghĩa length;
-- Giới hạn frame;
-- Charset của payload text;
-- Cách biểu diễn lỗi;
-- Request/response correlation nếu có nhiều request đồng thời;
-- Timeout và quy tắc đóng kết nối;
-- Versioning, authentication và TLS nếu cần.
+- Header layout, byte order, and length semantics;
+- Frame size limits;
+- Payload text charset;
+- How errors are represented;
+- Request/response correlation if multiple concurrent requests exist;
+- Timeouts and connection closure rules;
+- Versioning, authentication, and TLS if needed.
 
-Không để business handler tự đoán ranh giới message từ mỗi lần `channelRead`.
+Do not let business handlers guess message boundaries from each `channelRead`.
 
-## 4. Pipeline: inbound và outbound đi theo hai chiều
+## 4. Pipeline: Inbound and Outbound Flow in Opposite Directions
 
-Pipeline là chuỗi handler gắn với một Channel. Cùng một pipeline phục vụ cả inbound và outbound events, nhưng hướng đi khác nhau.
+A pipeline is a chain of handlers attached to a Channel. The same pipeline serves both inbound and outbound events, but in opposite directions.
 
-Với protocol length-prefix UTF-8:
+For the length-prefixed UTF-8 protocol:
 
 ~~~text
-Thứ tự addLast:
+addLast order:
 1. frameIn
 2. textIn
 3. frameOut
@@ -141,25 +141,25 @@ Thứ tự addLast:
 5. business
 ~~~
 
-**Inbound đi từ head đến tail:**
+**Inbound flows from head to tail:**
 
 ~~~text
 Socket
-  → frameIn: ByteBuf stream thành từng payload frame
-  → textIn: ByteBuf payload thành String
-  → business: xử lý từng request
+  → frameIn: ByteBuf stream into individual payload frames
+  → textIn: ByteBuf payload into String
+  → business: process each request
 ~~~
 
-**Outbound đi từ tail về head:**
+**Outbound flows from tail back to head:**
 
 ~~~text
 business
-  → textOut: String thành UTF-8 ByteBuf
-  → frameOut: thêm length header
+  → textOut: String into UTF-8 ByteBuf
+  → frameOut: prepend length header
   → Socket
 ~~~
 
-Do outbound đi ngược pipeline, handler được đăng ký sau sẽ được gọi trước. Vì vậy outbound từ business phải gặp **StringEncoder trước**, rồi mới gặp **LengthFieldPrepender**. Danh sách `addLast` đặt `frameOut` trước `textOut`, sau đó đến business:
+Because outbound travels backward through the pipeline, handlers registered later are invoked earlier. Thus, outbound writes from `business` must hit **StringEncoder first**, and then **LengthFieldPrepender**. The `addLast` list places `frameOut` before `textOut`, followed by `business`:
 
 ~~~java
 pipeline.addLast("frameIn", frameDecoder);
@@ -169,19 +169,19 @@ pipeline.addLast("textOut", new StringEncoder(StandardCharsets.UTF_8));
 pipeline.addLast("business", new RequestHandler());
 ~~~
 
-Đây là một điểm dễ nhầm khi cấu hình pipeline hai chiều. Nên kiểm thử định dạng bytes outbound thay vì chỉ nhìn tên handler.
+This is an easy place to make mistakes when configuring a bidirectional pipeline. Test the outbound wire byte format rather than just looking at handler names.
 
-### 4.1. ctx.write và channel.write bắt đầu ở đâu?
+### 4.1. Where Do ctx.write and channel.write Start?
 
-`ctx.write(msg)` bắt đầu outbound traversal từ context hiện tại và đi về phía head. `channel.write(msg)` bắt đầu từ tail của pipeline. Cách gọi trong business handler ảnh hưởng handler outbound nào được đi qua.
+`ctx.write(msg)` starts outbound traversal from the current context and moves toward the head. `channel.write(msg)` starts from the tail of the pipeline. How you invoke write in the business handler determines which outbound handlers are traversed.
 
-Trong ví dụ, business gọi `ctx.writeAndFlush(response)`; do đó encoder phải nằm **trước business handler** trong pipeline.
+In the example, `business` calls `ctx.writeAndFlush(response)`; therefore, encoders must be placed **before the business handler** in the pipeline.
 
-## 5. Tách frame trước khi decode text
+## 5. Split Frames Before Decoding Text
 
-`StringDecoder` chỉ đổi một `ByteBuf` thành `String`. Nó không xác định ranh giới message TCP.
+`StringDecoder` only converts a `ByteBuf` into a `String`. It does not determine TCP message boundaries.
 
-Pipeline đúng cho protocol của bài:
+Correct pipeline for the lesson's protocol:
 
 ~~~java
 pipeline.addLast(
@@ -197,29 +197,29 @@ pipeline.addLast(
 );
 ~~~
 
-`LengthFieldBasedFrameDecoder` tích lũy bytes qua nhiều lần đọc, đọc length field và phát từng frame hoàn chỉnh. Nếu một lần nhận chứa ba frame, decoder có thể phát ba payload riêng. Nếu frame chưa đủ, nó giữ phần dư cho lần nhận tiếp.
+`LengthFieldBasedFrameDecoder` accumulates bytes across multiple reads, parses the length field, and emits complete frames one by one. If a single receive holds three frames, the decoder can emit three separate payloads. If a frame is incomplete, it retains the remainder for the next receive.
 
-`StringDecoder` nhận mỗi payload frame và chuyển thành String bằng UTF-8.
+`StringDecoder` receives each payload frame and converts it into a String using UTF-8.
 
-### 5.1. Ý nghĩa tham số length decoder
+### 5.1. Meaning of Length Decoder Parameters
 
-| Tham số | Giá trị | Ý nghĩa |
+| Parameter | Value | Meaning |
 |---|---:|---|
-| `maxFrameLength` | `MAX_PAYLOAD_BYTES + 4` | Giới hạn toàn frame, gồm header |
-| `lengthFieldOffset` | 0 | Length bắt đầu ở byte đầu frame |
-| `lengthFieldLength` | 4 | Length chiếm 4 byte |
-| `lengthAdjustment` | 0 | Length chỉ đếm payload |
-| `initialBytesToStrip` | 4 | Bỏ header khỏi frame output |
+| `maxFrameLength` | `MAX_PAYLOAD_BYTES + 4` | Limit for the entire frame, including header |
+| `lengthFieldOffset` | 0 | Length starts at the first byte of the frame |
+| `lengthFieldLength` | 4 | Length occupies 4 bytes |
+| `lengthAdjustment` | 0 | Length counts payload only |
+| `initialBytesToStrip` | 4 | Strips the header from the output frame |
 
-Nếu layout protocol thay đổi, phải tính lại các tham số. Không lấy `String.length()` làm payload byte length; UTF-8 có ký tự nhiều byte.
+If the protocol layout changes, these parameters must be recalculated. Do not use `String.length()` as the payload byte length; UTF-8 has multi-byte characters.
 
-### 5.2. Giới hạn inbound trước khi tạo String
+### 5.2. Bound Inbound Data Before Creating Strings
 
-Frame decoder phải đặt max size. Điều này ngăn peer gửi header khai báo frame quá lớn khiến server giữ cumulation vô hạn hoặc tạo payload lớn. Tuy nhiên, giới hạn một frame chưa đủ: còn cần quota tổng theo Channel, số request đang xử lý, timeout và memory budget toàn server.
+The frame decoder must set a maximum size. This prevents a peer from sending a header declaring an oversized frame, causing the server to accumulate infinitely or allocate huge payloads. However, a single-frame limit is not enough: you also need per-Channel total quotas, limits on in-flight requests, timeouts, and a server-wide memory budget.
 
-## 6. Cấu hình TCP server hoàn chỉnh
+## 6. Complete TCP Server Configuration
 
-Ví dụ dưới đây dùng Netty 4.1.x và Java 11+. Server bind loopback `127.0.0.1:9000`. Mỗi child Channel có pipeline riêng; server giữ nhóm child Channel để đóng khi shutdown.
+The example below uses Netty 4.1.x and Java 11+. The server binds loopback `127.0.0.1:9000`. Each child Channel gets its own pipeline; the server tracks the child Channel group to close them on shutdown.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -263,7 +263,7 @@ public final class TextTcpServer {
 
         @Override
         public void channelActive(ChannelHandlerContext ctx) {
-            // Handler này được tạo riêng cho mỗi child Channel.
+            // This handler is created separately for each child Channel.
             requestSequence = 0;
             ctx.fireChannelActive();
         }
@@ -277,26 +277,26 @@ public final class TextTcpServer {
             String response =
                 "ACK:" + requestSequence + ":" + request;
 
-            // Giới hạn theo byte UTF-8, không dùng String.length().
+            // Bound by UTF-8 byte count, do not use String.length().
             if (ByteBufUtil.utf8Bytes(response) > MAX_RESPONSE_BYTES) {
                 response = "ERROR:response-too-large";
             }
 
-            // Outbound ownership được chuyển vào pipeline.
+            // Outbound ownership is handed over to the pipeline.
             ctx.writeAndFlush(response)
                .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
         }
 
         @Override
         public void channelInactive(ChannelHandlerContext ctx) {
-            // Dọn state riêng của kết nối tại đây nếu có.
+            // Clean up per-connection state here if any.
             ctx.fireChannelInactive();
         }
 
         @Override
         public void exceptionCaught(
                 ChannelHandlerContext ctx, Throwable cause) {
-            // Production: log exception có kiểm soát, không log payload.
+            // Production: controlled exception logging, do not log payload.
             ctx.close();
         }
     }
@@ -331,13 +331,13 @@ public final class TextTcpServer {
                             // Inbound text decoding.
                             .addLast("textIn",
                                 new StringDecoder(StandardCharsets.UTF_8))
-                            // Outbound framing: được chạy sau StringEncoder.
+                            // Outbound framing: runs after StringEncoder.
                             .addLast("frameOut",
                                 new LengthFieldPrepender(4))
                             // Outbound text encoding.
                             .addLast("textOut",
                                 new StringEncoder(StandardCharsets.UTF_8))
-                            // Business handler ở cuối pipeline.
+                            // Business handler at the end of the pipeline.
                             .addLast("business", new RequestHandler());
                     }
                 });
@@ -348,14 +348,14 @@ public final class TextTcpServer {
                 "TCP server listening on " + serverChannel.localAddress()
             );
 
-            // Chờ ở main thread; không chờ đồng bộ trong EventLoop.
+            // Wait on the main thread; never wait synchronously inside an EventLoop.
             serverChannel.closeFuture().sync();
         } finally {
             if (serverChannel != null) {
                 serverChannel.close().syncUninterruptibly();
             }
 
-            // Đóng cả các kết nối đã accept.
+            // Close accepted connections as well.
             CHILD_CHANNELS.close().awaitUninterruptibly();
 
             bossGroup.shutdownGracefully().syncUninterruptibly();
@@ -365,26 +365,26 @@ public final class TextTcpServer {
 }
 ~~~
 
-### 6.1. Vì sao giữ ChannelGroup?
+### 6.1. Why Keep a ChannelGroup?
 
-Đóng listening Channel chỉ ngừng nhận kết nối mới. Những child Channel đã accept có thể vẫn đang hoạt động. `ChannelGroup` cho phép server đóng các child Channel khi shutdown hoặc khi cần áp dụng chính sách toàn hệ thống.
+Closing the listening Channel only stops accepting new connections. Already-accepted child Channels may still be active. `ChannelGroup` lets the server close child Channels on shutdown or when applying a system-wide policy.
 
-Trong server lớn, có thể cần thêm drain deadline: ngừng nhận request mới, cho request đang chạy hoàn tất trong thời hạn, sau đó đóng child Channel còn lại.
+In larger servers, a drain deadline may also be needed: stop accepting new requests, let in-flight requests complete within the deadline, and then close remaining child Channels.
 
-### 6.2. Handler được tạo riêng theo Channel
+### 6.2. Handler Created per Channel
 
-`ChannelInitializer` chạy cho từng child Channel và tạo `new RequestHandler()` riêng. Field `requestSequence` vì vậy thuộc một kết nối. Nếu dùng chung một handler có mutable state cho nhiều Channel, phải xử lý thread-safety và phân tách state; không thêm `@Sharable` chỉ để tái sử dụng object.
+`ChannelInitializer` runs for each child Channel and instantiates a dedicated `new RequestHandler()`. The `requestSequence` field therefore belongs to one connection. If sharing a handler with mutable state across multiple Channels, you must handle thread safety and state isolation; never add `@Sharable` merely to reuse objects.
 
-## 7. Từ bytes đến business request
+## 7. From Bytes to Business Request
 
-Luồng inbound của server:
+Inbound flow of the server:
 
 ~~~text
 TCP socket
   ↓
 LengthFieldBasedFrameDecoder
   ↓
-ByteBuf payload hoàn chỉnh
+Complete payload ByteBuf
   ↓
 StringDecoder(UTF-8)
   ↓
@@ -393,31 +393,31 @@ String request
 RequestHandler.channelRead0(...)
 ~~~
 
-### 7.1. Nhiều frame trong một lần đọc
+### 7.1. Multiple Frames in One Read
 
-Nếu TCP deliver ba frame trong một buffer, framing decoder có thể phát ba payload. StringDecoder chuyển từng payload thành String, và business handler được gọi ba lần.
+If TCP delivers three frames in a single buffer, the framing decoder can emit three payloads. `StringDecoder` converts each payload into a String, and the business handler is invoked three times.
 
-Không giả định một lần `channelRead` của transport chỉ có một request. Business handler nhận message sau framing nên có thể tập trung vào logic ứng dụng.
+Do not assume a single transport `channelRead` contains only one request. The business handler receives messages post-framing and can focus on application logic.
 
-### 7.2. Một frame bị chia qua nhiều lần đọc
+### 7.2. One Frame Split Across Multiple Reads
 
-Nếu header hoặc payload chưa đủ, framing decoder giữ cumulation và đợi bytes tiếp theo. Business handler không được nhận một String nửa chừng chỉ vì socket vừa có một chunk.
+If the header or payload is incomplete, the framing decoder keeps the cumulation and waits for subsequent bytes. The business handler will not receive a half-baked String just because the socket delivered a partial chunk.
 
-### 7.3. Không decode text trước framing
+### 7.3. Do Not Decode Text Before Framing
 
-Nếu đặt StringDecoder ngay sau socket, chunk có thể chứa nhiều message ghép liền hoặc cắt giữa một ký tự UTF-8 nhiều byte. Vì vậy, framing phải hoàn tất trước khi decode text theo từng message.
+If `StringDecoder` is placed immediately after the socket, a chunk may contain multiple concatenated messages or split in the middle of a multi-byte UTF-8 character. Therefore, framing must complete before decoding text per message.
 
-## 8. Xử lý request và tạo response
+## 8. Processing Requests and Producing Responses
 
-`SimpleChannelInboundHandler<String>` phù hợp khi business handler tiêu thụ String trong callback. Handler chỉ cần:
+`SimpleChannelInboundHandler<String>` fits well when the business handler consumes the String during the callback. The handler only needs to:
 
-- Xác thực request theo schema/giới hạn nghiệp vụ;
-- Gọi logic nghiệp vụ không blocking;
-- Tạo response;
-- Gửi response qua outbound pipeline;
-- Xử lý lỗi và đóng Channel khi cần.
+- Validate the request against schema/business limits;
+- Invoke non-blocking business logic;
+- Build a response;
+- Send the response through the outbound pipeline;
+- Handle errors and close the Channel when necessary.
 
-Ví dụ tối giản:
+Minimal example:
 
 ~~~java
 @Override
@@ -433,71 +433,71 @@ protected void channelRead0(
 }
 ~~~
 
-String là immutable nên có thể chuyển sang worker thread mà không cần reference counting. Tuy nhiên, queue chứa String vẫn tiêu tốn heap; phải giới hạn queue và kích thước request.
+Strings are immutable so they can be passed to worker threads without reference counting. However, queues holding Strings still consume heap; you must bound queue depth and request sizes.
 
-### 8.1. Response phải đúng protocol
+### 8.1. Responses Must Match the Protocol
 
-Nếu inbound dùng length-prefix, outbound cũng phải thêm length-prefix. Chỉ gọi `ctx.writeAndFlush("pong")` sẽ đúng khi pipeline đã có `StringEncoder` và `LengthFieldPrepender` đúng thứ tự. Nếu thiếu framing encoder, client sẽ không biết response kết thúc ở đâu.
+If inbound uses length-prefixing, outbound must also add a length prefix. Simply calling `ctx.writeAndFlush("pong")` works when the pipeline already has `StringEncoder` and `LengthFieldPrepender` in the proper order. Without a framing encoder, the client will not know where the response ends.
 
-### 8.2. Response có thể lớn hơn request
+### 8.2. Responses Can Be Larger Than Requests
 
-Không suy ra response luôn nhỏ hơn request. Business có thể tạo response lớn, serialize nested objects hoặc trả dữ liệu từ database. Cần giới hạn byte length outbound trước khi encode và quản lý pending writes.
+Do not assume responses are always smaller than requests. Business logic can produce large responses, serialize nested objects, or return database records. Bound outbound byte length before encoding and manage pending writes.
 
-## 9. ByteBuf ownership trong đường xử lý request
+## 9. ByteBuf Ownership Along the Request Path
 
-Với pipeline trong ví dụ:
+In the example pipeline:
 
-- `LengthFieldBasedFrameDecoder` tạo frame `ByteBuf` có giới hạn.
-- `StringDecoder` decode ByteBuf thành String và quản lý input message theo contract của decoder.
-- Business handler nhận String, không giữ inbound ByteBuf.
-- `StringEncoder` tạo outbound ByteBuf.
-- `LengthFieldPrepender` thêm header và chuyển message qua outbound pipeline.
-- Transport/Netty quản lý buffer outbound sau khi write được bàn giao.
+- `LengthFieldBasedFrameDecoder` produces a bounded frame `ByteBuf`.
+- `StringDecoder` decodes the ByteBuf into a String and manages the input message per the decoder's contract.
+- The business handler receives a String, holding no inbound ByteBuf.
+- `StringEncoder` allocates an outbound ByteBuf.
+- `LengthFieldPrepender` adds the header and passes the message through the outbound pipeline.
+- Transport/Netty manages the outbound buffer once the write is handed off.
 
-### 9.1. Không release buffer đã chuyển cho outbound
+### 9.1. Do Not Release a Buffer Handed Off Outbound
 
-Sai:
+Incorrect:
 
 ~~~java
 ByteBuf response = ctx.alloc().buffer();
 response.writeBytes(payload);
 
 ctx.writeAndFlush(response);
-response.release(); // Sai: ownership đã chuyển cho pipeline.
+response.release(); // Wrong: ownership was already transferred to the pipeline.
 ~~~
 
-Sau `writeAndFlush(response)`, caller không được dùng hay release buffer đó. Nếu business handler làm việc với String, thường để codec tạo ByteBuf giúp giảm code quản lý ownership thủ công.
+After `writeAndFlush(response)`, the caller must not use or release that buffer. Working with Strings in the business handler usually lets codecs create ByteBufs and reduces manual ownership boilerplate.
 
-### 9.2. Nếu handler nhận ByteBuf trực tiếp
+### 9.2. If the Handler Receives ByteBuf Directly
 
-Với `SimpleChannelInboundHandler<ByteBuf>` mặc định auto-release sau callback. Nếu xử lý tại chỗ, không cần release thủ công. Nếu chuyển cho worker sau callback, phải copy hoặc retain một quyền riêng và có cleanup cho task reject/cancel/shutdown.
+With `SimpleChannelInboundHandler<ByteBuf>`, auto-release happens by default after the callback. If processed inline, manual release is not needed. If handed off to a worker beyond the callback, you must copy or retain a dedicated reference and ensure cleanup on task rejection/cancellation/shutdown.
 
-Với `ChannelInboundHandlerAdapter`, nếu handler tiêu thụ message thì phải release; nếu forward bằng `ctx.fireChannelRead(msg)` thì không release sau handoff.
+With `ChannelInboundHandlerAdapter`, if the handler consumes the message it must release it; if forwarding via `ctx.fireChannelRead(msg)`, do not release after handoff.
 
-## 10. EventLoop: xử lý ngắn và không block
+## 10. EventLoop: Keep Handling Short and Non-Blocking
 
-Các callback như `channelRead0` chạy trên EventLoop của Channel. Trong đó phù hợp để:
+Callbacks such as `channelRead0` run on the Channel's EventLoop. Inside them, it is appropriate to:
 
-- Kiểm tra cấu trúc request nhỏ;
-- Chuyển đổi state nhẹ;
-- Ghi response đã sẵn sàng;
-- Đăng ký listener cho Future;
-- Lập lịch công việc bất đồng bộ.
+- Perform small structural request checks;
+- Perform lightweight state transitions;
+- Write ready responses;
+- Register Future listeners;
+- Schedule asynchronous work.
 
-Không phù hợp để:
+It is inappropriate to:
 
-- Chạy JDBC đồng bộ;
-- Gọi HTTP client blocking;
-- Đọc file chậm;
-- `Thread.sleep`;
-- Chờ `future.sync()` hoặc `await()`;
-- Giải nén/parse CPU-heavy không có giới hạn.
+- Run synchronous JDBC;
+- Make blocking HTTP client calls;
+- Perform slow file reads;
+- Call `Thread.sleep`;
+- Wait on `future.sync()` or `await()`;
+- Run unbounded CPU-heavy decompression/parsing.
 
-Một handler blocking có thể làm chậm tất cả Channel cùng EventLoop, không chỉ client gửi request đó.
+A blocking handler can slow down all Channels on the same EventLoop, not just the client that sent the request.
 
-### 10.1. Offload công việc nặng bằng bounded executor
+### 10.1. Offload Heavy Work with a Bounded Executor
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 private final ThreadPoolExecutor businessPool =
@@ -532,7 +532,7 @@ protected void channelRead0(
                     }
                 });
             } catch (RejectedExecutionException shuttingDown) {
-                // EventLoop đã shutdown; bỏ kết quả của request này.
+                // EventLoop already shut down; drop the result for this request.
             }
         });
     } catch (RejectedExecutionException overloaded) {
@@ -541,37 +541,37 @@ protected void channelRead0(
 }
 ~~~
 
-`service.handle` là công việc ứng dụng. Executor có queue giới hạn; khi quá tải, `RejectedExecutionException` cho phép server áp chính sách reject/backpressure. Không dùng một thread pool có queue vô hạn cho mỗi request.
+`service.handle` represents application work. The executor has a bounded queue; under overload, `RejectedExecutionException` lets the server apply a rejection/backpressure policy. Do not use a thread pool with an unbounded queue for requests.
 
-### 10.2. Giữ thứ tự response khi xử lý song song
+### 10.2. Preserve Response Ordering During Parallel Processing
 
-Nếu nhiều request cùng Channel được xử lý song song, response có thể hoàn tất khác thứ tự request. Nếu protocol yêu cầu thứ tự, dùng request ID/correlation ID hoặc serialize xử lý theo Channel. Không giả định worker pool hoàn tất task theo thứ tự submit.
+If multiple requests on the same Channel are processed in parallel, responses can finish out of order relative to requests. If the protocol requires ordering, use a request ID/correlation ID or serialize processing per Channel. Do not assume a worker pool finishes tasks in submission order.
 
-### 10.3. Kiểm tra Channel còn sống trước khi gửi kết quả
+### 10.3. Check Channel Liveness Before Sending Results
 
-Worker có thể hoàn tất sau khi client đã disconnect. Khi quay lại EventLoop, kiểm tra `ctx.channel().isActive()` và session/request identity nếu có reconnect. Không ghi response của một request cũ sang một kết nối mới chỉ vì application tái sử dụng một đối tượng session.
+A worker may complete after the client has already disconnected. Upon returning to the EventLoop, check `ctx.channel().isActive()` and session/request identity if reconnects occur. Do not write a stale request's response to a new connection just because the application reused a session object.
 
-## 11. write, flush và ChannelFuture
+## 11. write, flush, and ChannelFuture
 
-Netty tách thao tác xếp message vào outbound buffer và đẩy dữ liệu xuống transport:
+Netty separates queuing a message into the outbound buffer from pushing data down to the transport:
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| `ctx.write(msg)` | Đưa message vào outbound pipeline/buffer, chưa yêu cầu flush ngay |
-| `ctx.flush()` | Flush các message đã được ghi |
-| `ctx.writeAndFlush(msg)` | Write rồi flush |
-| `channel.isWritable()` | Cho biết outbound buffer còn dưới ngưỡng high watermark |
-| `ChannelFuture` | Kết quả bất đồng bộ của thao tác I/O |
+| `ctx.write(msg)` | Puts message into outbound pipeline/buffer without flushing immediately |
+| `ctx.flush()` | Flushes previously written messages |
+| `ctx.writeAndFlush(msg)` | Writes and then flushes |
+| `channel.isWritable()` | Indicates outbound buffer is below the high watermark |
+| `ChannelFuture` | Asynchronous result of an I/O operation |
 
-### 11.1. Không chờ Future đồng bộ trong handler
+### 11.1. Do Not Synchronously Await Futures Inside Handlers
 
-Sai:
+Incorrect:
 
 ~~~java
 ctx.writeAndFlush(response).sync();
 ~~~
 
-Nếu gọi trên EventLoop của Channel, chờ đồng bộ có thể block thread cần thực hiện I/O hoàn tất. Dùng listener:
+If invoked on the Channel's EventLoop, waiting synchronously can block the thread needed to complete the I/O itself. Use a listener:
 
 ~~~java
 ctx.writeAndFlush(response)
@@ -582,17 +582,17 @@ ctx.writeAndFlush(response)
    });
 ~~~
 
-Hoặc `ChannelFutureListener.CLOSE_ON_FAILURE` khi chính sách là đóng Channel nếu write thất bại.
+Or `ChannelFutureListener.CLOSE_ON_FAILURE` when the policy is to close the Channel if the write fails.
 
-### 11.2. Khi nào batching write/flush?
+### 11.2. When to Batch write/flush?
 
-Nếu một lần đọc sinh nhiều request và mỗi request có response nhỏ, có thể gọi `ctx.write(response)` cho từng request rồi `ctx.flush()` trong `channelReadComplete`. Cách này có thể giảm số lần flush.
+If a single read yields multiple requests and each has a small response, you can call `ctx.write(response)` for each request and then `ctx.flush()` in `channelReadComplete`. This can reduce flush calls.
 
-Tuy nhiên, `channelReadComplete` là mốc hoàn thành một đợt đọc, không phải ranh giới business transaction. Với response được tạo từ worker pool sau callback, cần flush khi kết quả sẵn sàng hoặc dùng một cơ chế batching có deadline. Không để response nằm trong outbound buffer vô thời hạn.
+However, `channelReadComplete` marks the end of a read batch, not a business transaction boundary. For responses produced from a worker pool after the callback, flush when the result is ready or use a deadline-bounded batching mechanism. Do not leave responses sitting in the outbound buffer indefinitely.
 
-## 12. Backpressure: client đọc chậm thì server phải phản ứng
+## 12. Backpressure: How the Server Must React to Slow-Reading Clients
 
-Nếu server ghi nhanh hơn tốc độ client đọc, outbound buffer có thể tăng. Netty cung cấp write buffer watermarks:
+If the server writes faster than the client reads, the outbound buffer can grow. Netty provides write buffer watermarks:
 
 ~~~java
 .childOption(
@@ -601,30 +601,30 @@ Nếu server ghi nhanh hơn tốc độ client đọc, outbound buffer có thể
 )
 ~~~
 
-- Khi pending outbound bytes vượt high watermark, Channel có thể trở thành non-writable.
-- Khi giảm xuống dưới low watermark, Channel trở lại writable.
-- `channelWritabilityChanged` thông báo trạng thái thay đổi.
+- When pending outbound bytes exceed the high watermark, the Channel can become non-writable.
+- When dropping below the low watermark, the Channel becomes writable again.
+- `channelWritabilityChanged` notifies when writable status changes.
 
-Ví dụ quan sát:
+Example observation:
 
 ~~~java
 @Override
 public void channelWritabilityChanged(ChannelHandlerContext ctx) {
     if (!ctx.channel().isWritable()) {
-        // Tạm dừng producer hoặc giảm tốc độ tạo response.
+        // Pause producer or slow down response generation.
     } else {
-        // Có thể tiếp tục drain bounded outbound queue.
+        // Resume draining bounded outbound queue.
     }
 
     ctx.fireChannelWritabilityChanged();
 }
 ~~~
 
-Watermark không tự giới hạn mọi queue do ứng dụng tạo. Nếu ứng dụng giữ response trong một queue riêng, queue đó cũng phải có max size/bytes.
+Watermarks do not automatically bound every queue created by the application. If the application holds responses in its own queue, that queue must also enforce max size/bytes.
 
-### 12.1. Tạm dừng đọc khi không thể xử lý thêm
+### 12.1. Pause Reading When Unable to Process More
 
-Một chính sách có thể tạm tắt `AUTO_READ` khi outbound quá tải:
+One policy can temporarily turn off `AUTO_READ` when outbound is overloaded:
 
 ~~~java
 if (!ctx.channel().isWritable()) {
@@ -632,7 +632,7 @@ if (!ctx.channel().isWritable()) {
 }
 ~~~
 
-Khi Channel writable trở lại, ứng dụng có thể bật đọc:
+When the Channel becomes writable again, the application can re-enable reading:
 
 ~~~java
 if (ctx.channel().isWritable()) {
@@ -640,11 +640,11 @@ if (ctx.channel().isWritable()) {
 }
 ~~~
 
-Đây là ví dụ đơn giản; production cần tránh nhiều thành phần cùng bật/tắt AUTO_READ không phối hợp. Cần tính cả request đang in-flight, giới hạn pending response và đảm bảo không làm đói các Channel khác.
+This is a simple example; production systems need to avoid multiple components toggling `AUTO_READ` without coordination. Account for in-flight requests, cap pending responses, and ensure other Channels are not starved.
 
-## 13. Channel lifecycle và xử lý lỗi
+## 13. Channel Lifecycle and Error Handling
 
-Một child Channel thường trải qua:
+A child Channel typically goes through:
 
 ~~~text
 REGISTERED
@@ -658,35 +658,35 @@ INACTIVE
 UNREGISTERED
 ~~~
 
-Các callback thường gặp:
+Common callbacks:
 
-| Callback | Ý nghĩa |
+| Callback | Meaning |
 |---|---|
-| `channelRegistered` | Channel được đăng ký vào EventLoop |
-| `channelActive` | Kết nối đã active |
-| `channelRead` / `channelRead0` | Nhận message inbound |
-| `channelReadComplete` | Hoàn tất một đợt đọc |
-| `channelWritabilityChanged` | Trạng thái writable thay đổi |
-| `exceptionCaught` | Exception được truyền trong pipeline |
-| `channelInactive` | Channel không còn active |
+| `channelRegistered` | Channel is registered with an EventLoop |
+| `channelActive` | Connection is active |
+| `channelRead` / `channelRead0` | Inbound message received |
+| `channelReadComplete` | Completed a read batch |
+| `channelWritabilityChanged` | Writable status changed |
+| `exceptionCaught` | Exception propagated through the pipeline |
+| `channelInactive` | Channel is no longer active |
 
-### 13.1. Lỗi framing và protocol
+### 13.1. Framing and Protocol Errors
 
-Nếu client gửi length vượt giới hạn, `LengthFieldBasedFrameDecoder` có thể ném `TooLongFrameException`. Nếu decoder đặt trước business handler, exception tiếp tục lan trong pipeline đến `exceptionCaught`. Server thường đóng child Channel bị vi phạm protocol.
+If a client sends a length exceeding the limit, `LengthFieldBasedFrameDecoder` may throw `TooLongFrameException`. If the decoder sits before the business handler, the exception propagates through the pipeline to `exceptionCaught`. The server typically closes the child Channel that violated the protocol.
 
-Không nên log toàn bộ payload để chẩn đoán. Log exception class, connection identifier phù hợp, remote address theo chính sách và metric; tránh lộ thông tin xác thực hoặc dữ liệu cá nhân.
+Do not log entire payloads for diagnostics. Log the exception class, an appropriate connection identifier, remote address per policy, and metrics; avoid leaking credentials or personal data.
 
-### 13.2. Client disconnect giữa frame
+### 13.2. Client Disconnects Mid-Frame
 
-Khi peer đóng socket giữa header/payload, decoder có thể còn cumulation chưa đủ. Server cần dọn Channel state, task pending và retained buffers thuộc ứng dụng khi Channel inactive. Không cố xử lý partial frame như message hoàn chỉnh.
+When the peer closes the socket mid-header/payload, the decoder may hold incomplete cumulation. The server needs to clean up Channel state, pending tasks, and application-owned retained buffers when the Channel becomes inactive. Never try to process a partial frame as a complete message.
 
-### 13.3. Timeout khác TCP keepalive
+### 13.3. Timeouts Differ from TCP Keepalive
 
-`SO_KEEPALIVE` là cơ chế ở tầng TCP/OS và thường có chu kỳ dài tùy hệ điều hành. Nó không thay application idle timeout, request deadline hoặc heartbeat. Nếu protocol cần phát hiện client không hoàn thành frame, đặt deadline cho frame/request cụ thể.
+`SO_KEEPALIVE` is a TCP/OS-layer mechanism and typically uses long OS-dependent intervals. It does not replace application idle timeouts, request deadlines, or heartbeats. If the protocol needs to detect clients failing to finish a frame, set a specific frame/request deadline.
 
-## 14. Client TCP nhỏ để kiểm tra server
+## 14. Small TCP Client to Test the Server
 
-Dùng Java Socket để gửi hai frame length-prefixed và đọc hai response. Client này giúp kiểm tra protocol ở mức wire bytes:
+Use a Java Socket to send two length-prefixed frames and read two responses. This client verifies the protocol at the wire-byte level:
 
 ~~~java
 import java.io.DataInputStream;
@@ -730,7 +730,7 @@ public final class TextTcpClient {
             DataInputStream in =
                 new DataInputStream(socket.getInputStream());
 
-            // Hai frame được ghi trước một lần flush.
+            // Two frames written before a single flush.
             writeFrame(out, "ping");
             writeFrame(out, "Xin chào 🙂");
             out.flush();
@@ -742,15 +742,15 @@ public final class TextTcpClient {
 }
 ~~~
 
-Không dùng `DataOutputStream.writeUTF` cho protocol này: `writeUTF` dùng modified UTF-8 và format length riêng, không tương đương `[4-byte length][UTF-8 bytes]` đã định nghĩa.
+Do not use `DataOutputStream.writeUTF` for this protocol: `writeUTF` uses modified UTF-8 and its own length format, which is not equivalent to the defined `[4-byte length][UTF-8 bytes]`.
 
-Client đọc theo length-prefix; nó không giả định một lần `InputStream.read` trả về đúng một frame.
+The client reads by length-prefix; it does not assume a single `InputStream.read` returns exactly one frame.
 
-## 15. Kiểm thử server handler với EmbeddedChannel
+## 15. Testing Server Handlers with EmbeddedChannel
 
-`EmbeddedChannel` giúp kiểm thử pipeline mà không cần socket thật. Ví dụ dưới đây kiểm tra một buffer chứa hai request frames, business handler nhận hai request và outbound tạo hai response frames.
+`EmbeddedChannel` helps test pipelines without needing real sockets. The example below tests a buffer containing two request frames, verifying the business handler receives two requests and outbound produces two response frames.
 
-### 15.1. Test nhiều request và parse response bytes
+### 15.1. Testing Multiple Requests and Parsing Response Bytes
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -806,8 +806,8 @@ final class TcpRequestResponseTest {
             channel.writeInbound(wire);
             assertEquals(List.of("one", "two"), received);
 
-            // LengthFieldPrepender có thể phát header và payload
-            // thành các ByteBuf riêng. Nối lại để kiểm tra wire format.
+            // LengthFieldPrepender may emit header and payload
+            // as separate ByteBufs. Concatenate them to verify wire format.
             ByteBuf part;
             while ((part = channel.readOutbound()) != null) {
                 try {
@@ -852,15 +852,15 @@ final class TcpRequestResponseTest {
 }
 ~~~
 
-### 15.2. Vì sao phải release outbound parts?
+### 15.2. Why Must Outbound Parts Be Released?
 
-`channel.readOutbound()` bàn giao từng outbound object cho test. Khi object là `ByteBuf`, test nhận ownership và phải release. `combinedOutbound` là buffer do test cấp phát nên cũng phải release.
+`channel.readOutbound()` hands each outbound object over to the test. When the object is a `ByteBuf`, the test receives ownership and must release it. `combinedOutbound` is allocated by the test so it must also be released.
 
-`wire` đã được bàn giao vào `EmbeddedChannel.writeInbound`; không release lại từ caller sau handoff. `finishAndReleaseAll` dọn những message còn nằm trong queue của EmbeddedChannel.
+`wire` was handed over to `EmbeddedChannel.writeInbound`; do not release it again from the caller after handoff. `finishAndReleaseAll` cleans up messages still sitting in EmbeddedChannel's queues.
 
-### 15.3. Test frame bị chia
+### 15.3. Testing Split Frames
 
-Có thể gửi header/payload thành nhiều lần `writeInbound`:
+You can feed header/payload across multiple `writeInbound` calls:
 
 ~~~java
 @Test
@@ -897,125 +897,125 @@ void waitsForTheRestOfAFrame() {
 }
 ~~~
 
-Test chứng minh framing decoder giữ phần header chưa đủ và chỉ phát message khi có đủ payload.
+The test proves the framing decoder retains an incomplete header and only emits the message once the full payload arrives.
 
-### 15.4. Test protocol violation
+### 15.4. Testing Protocol Violations
 
-Thêm test gửi length lớn hơn max frame và xác minh decoder từ chối. Trong integration test, xác minh server đóng child Channel bị lỗi mà listening Channel vẫn hoạt động và tiếp tục accept client khác.
+Add a test sending a length larger than the max frame and verify the decoder rejects it. In an integration test, verify the server closes the faulty child Channel while the listening Channel remains active and continues accepting other clients.
 
-## 16. Vận hành: quan sát đúng tầng
+## 16. Operations: Observing the Right Layer
 
-Một TCP server cần metrics phân biệt transport, framing và business:
+A TCP server needs metrics distinguishing transport, framing, and business layers:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Active child Channels | Số kết nối đang hoạt động |
-| Accept rate / connection failures | Tình trạng nhận kết nối |
-| Inbound bytes và decoded frames | Lưu lượng và số message thực |
-| Frame too large / malformed count | Vi phạm protocol |
-| Request latency | Thời gian xử lý nghiệp vụ |
-| Response write failures | Lỗi ghi outbound |
-| Channel non-writable duration | Client đọc chậm hoặc server ghi quá nhanh |
-| Pending queue bytes/tasks | Áp lực bộ nhớ và executor |
-| EventLoop task latency | Phát hiện callback/blocking quá lâu |
-| Disconnect reason / idle timeout | Chất lượng kết nối và hành vi peer |
+| Active child Channels | Number of currently active connections |
+| Accept rate / connection failures | Status of accepting connections |
+| Inbound bytes and decoded frames | Traffic volume and actual message count |
+| Frame too large / malformed count | Protocol violations |
+| Request latency | Business processing duration |
+| Response write failures | Outbound write errors |
+| Channel non-writable duration | Slow-reading clients or server writing too fast |
+| Pending queue bytes/tasks | Memory and executor pressure |
+| EventLoop task latency | Detecting overly long callbacks/blocking |
+| Disconnect reason / idle timeout | Connection quality and peer behavior |
 
-Không dùng remote address hoặc request ID làm metric label có cardinality vô hạn. Không ghi payload nhạy cảm vào log.
+Do not use remote addresses or request IDs as metric labels with unbounded cardinality. Do not write sensitive payloads to logs.
 
-### 16.1. Graceful shutdown
+### 16.1. Graceful Shutdown
 
-Một trình tự shutdown hợp lý:
+A sensible shutdown sequence:
 
-1. Ngừng nhận kết nối mới bằng cách đóng listening Channel.
-2. Ngừng nhận request mới hoặc đánh dấu server đang drain.
-3. Chờ request đang xử lý trong một deadline hữu hạn.
-4. Đóng child Channels còn lại.
-5. Dừng business executor và dọn task chưa chạy.
-6. Gọi `shutdownGracefully` cho boss/worker EventLoopGroup.
-7. Quan sát kết quả shutdown và log lỗi còn lại.
+1. Stop accepting new connections by closing the listening Channel.
+2. Stop accepting new requests or mark the server as draining.
+3. Wait for in-flight requests within a finite deadline.
+4. Close remaining child Channels.
+5. Shut down the business executor and clean up unstarted tasks.
+6. Call `shutdownGracefully` on boss/worker EventLoopGroups.
+7. Observe shutdown results and log any remaining errors.
 
-Đóng listener mà không đóng child Channels sẽ để kết nối hiện hữu tiếp tục sống. Dừng executor trước khi task đã nhận hoàn tất cũng có thể làm mất response hoặc bỏ sót cleanup.
+Closing the listener without closing child Channels leaves existing connections alive. Stopping the executor before accepted tasks finish can also drop responses or miss cleanup.
 
-## 17. Những lỗi thường gặp
+## 17. Common Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Một `channelRead` được xem là một request | Mất hoặc gộp message | Framing decoder |
-| StringDecoder đứng trước frame decoder | Header lẫn vào text, split Unicode | Framing trước, StringDecoder sau |
-| Thiếu LengthFieldPrepender outbound | Client không biết response kết thúc ở đâu | Thêm framing encoder |
-| Đặt outbound encoder sai thứ tự | Handler nhận sai kiểu message | Xét chiều tail → head và test wire bytes |
-| Block trong `channelRead0` | EventLoop lag, nhiều Channel bị ảnh hưởng | Offload bounded executor |
-| Gọi `sync()` trên EventLoop | Deadlock/đóng băng I/O | Future listener |
-| Không giới hạn frame | Memory DoS | Max frame, timeout và quota |
-| Không quản lý child Channels | Shutdown còn connection | ChannelGroup hoặc registry |
-| Không xử lý write failure | Lỗi outbound bị bỏ qua | ChannelFuture listener |
-| Queue nghiệp vụ không giới hạn | Heap/direct memory tăng | Bounded queue, reject/backpressure |
-| Không kiểm tra Channel active khi task hoàn tất | Ghi response vào connection đã đóng | Quay lại EventLoop và kiểm tra state |
-| Dùng handler stateful chung cho nhiều Channel | Race/trộn state | Handler riêng hoặc state map thread-safe |
-| Nhầm keepalive với request timeout | Connection treo lâu | Application deadline/idle timeout |
-| Test chỉ kiểm tra String handler | Không phát hiện sai framing | Kiểm tra bytes inbound/outbound |
+| Treating one `channelRead` as one request | Dropped or merged messages | Framing decoder |
+| Placing StringDecoder before frame decoder | Header mixed into text, split Unicode | Framing first, StringDecoder after |
+| Missing outbound LengthFieldPrepender | Client cannot tell where response ends | Add framing encoder |
+| Ordering outbound encoders incorrectly | Handler receives wrong message type | Trace tail → head and test wire bytes |
+| Blocking inside `channelRead0` | EventLoop lag affecting multiple Channels | Offload to bounded executor |
+| Calling `sync()` on EventLoop | Deadlock/frozen I/O | Future listener |
+| Unbounded frame size | Memory DoS | Max frame, timeouts, and quotas |
+| Not managing child Channels | Lingering connections on shutdown | ChannelGroup or registry |
+| Ignoring write failures | Silent outbound errors | ChannelFuture listener |
+| Unbounded business queue | Heap/direct memory growth | Bounded queue, reject/backpressure |
+| Not checking Channel active when task finishes | Writing response to closed connection | Return to EventLoop and check state |
+| Sharing stateful handler across Channels | Races/mixed state | Per-Channel handler or thread-safe state map |
+| Confusing keepalive with request timeout | Connections hang indefinitely | Application deadlines/idle timeouts |
+| Testing only the String handler | Fails to catch framing bugs | Test inbound/outbound wire bytes |
 
-## 18. Bài tập thực hành
+## 18. Practical Exercises
 
-### Bài tập 1 — Vẽ pipeline hai chiều
+### Exercise 1 — Draw the Bidirectional Pipeline
 
-Với `LengthFieldBasedFrameDecoder`, `StringDecoder`, `LengthFieldPrepender`, `StringEncoder` và business handler, vẽ thứ tự addLast và đường đi inbound/outbound. Giải thích tại sao outbound đi ngược.
+Given `LengthFieldBasedFrameDecoder`, `StringDecoder`, `LengthFieldPrepender`, `StringEncoder`, and a business handler, draw the `addLast` order and inbound/outbound paths. Explain why outbound traverses in reverse.
 
-### Bài tập 2 — Xử lý nhiều request
+### Exercise 2 — Handling Multiple Requests
 
-Một lần TCP read chứa ba request frames. Mô tả số lần framing decoder emit, số lần business handler nhận request và số response được tạo. Vì sao không dựa vào số lần socket read?
+One TCP read contains three request frames. Describe how many times the framing decoder emits, how many times the business handler receives requests, and how many responses are produced. Why should you never rely on socket read counts?
 
-### Bài tập 3 — Thiết kế ServerBootstrap
+### Exercise 3 — Designing ServerBootstrap
 
-Viết server bind loopback, cấu hình boss/worker, backlog, TCP_NODELAY, child initializer và shutdown. Giải thích nhiệm vụ của listening Channel và child Channel.
+Write a server binding loopback, configuring boss/worker, backlog, `TCP_NODELAY`, child initializer, and shutdown. Explain the responsibilities of the listening Channel and child Channels.
 
-### Bài tập 4 — Giới hạn payload
+### Exercise 4 — Limiting Payloads
 
-Cấu hình max payload 64 KiB cho protocol 4-byte length-prefix. Nêu vì sao maxFrameLength phải cộng header, và server cần xử lý ra sao khi nhận length vượt giới hạn.
+Configure a 64 KiB max payload for a 4-byte length-prefix protocol. Explain why `maxFrameLength` must include the header, and how the server should behave upon receiving an oversized length.
 
-### Bài tập 5 — ByteBuf ownership
+### Exercise 5 — ByteBuf Ownership
 
-Nếu business handler nhận String thì ai quản lý ByteBuf inbound? Nếu đổi handler sang nhận ByteBuf, phân biệt SimpleChannelInboundHandler auto-release và ChannelInboundHandlerAdapter manual release. Sau writeAndFlush có được release outbound buffer không?
+If the business handler receives a String, who manages the inbound ByteBuf? If changing the handler to receive ByteBuf directly, contrast `SimpleChannelInboundHandler` auto-release with `ChannelInboundHandlerAdapter` manual release. Can you release an outbound buffer after `writeAndFlush`?
 
-### Bài tập 6 — Offload nghiệp vụ
+### Exercise 6 — Offloading Business Work
 
-Một request cần gọi dịch vụ blocking. Thiết kế bounded worker pool, xử lý queue reject, trả kết quả về EventLoop và kiểm tra Channel active. Nêu cách giữ thứ tự response khi nhiều request chạy song song.
+A request needs to call a blocking service. Design a bounded worker pool, handle queue rejection, return results to the EventLoop, and check Channel active. Explain how to preserve response ordering when multiple requests run concurrently.
 
-### Bài tập 7 — Backpressure
+### Exercise 7 — Backpressure
 
-Client đọc rất chậm, Channel trở thành non-writable. Thiết kế chính sách giới hạn pending response, tạm dừng producer hoặc AUTO_READ, và tiếp tục xử lý khi writable trở lại.
+A client reads very slowly and the Channel becomes non-writable. Design a policy to bound pending responses, pause the producer or `AUTO_READ`, and resume processing when writable again.
 
-### Bài tập 8 — Lifecycle
+### Exercise 8 — Lifecycle
 
-Client disconnect giữa frame. Nêu callback nào được gọi, cumulation được quản lý ra sao, task đang chạy cần cleanup gì và server có cần đóng listening Channel không.
+A client disconnects mid-frame. State which callbacks are invoked, how cumulation is managed, what cleanup running tasks need, and whether the server should close the listening Channel.
 
-### Bài tập 9 — Kiểm thử EmbeddedChannel
+### Exercise 9 — EmbeddedChannel Testing
 
-Viết test một inbound ByteBuf chứa hai frames, business nhận hai request và outbound tạo hai response frames. Ghép các ByteBuf outbound để kiểm tra length-prefix và payload.
+Write a test where one inbound ByteBuf contains two frames, business logic receives two requests, and outbound produces two response frames. Combine the outbound ByteBufs to verify length-prefixes and payloads.
 
-### Bài tập 10 — Integration test
+### Exercise 10 — Integration Testing
 
-Dùng Java Socket gửi hai frame trong một lần flush, đọc hai response. Bổ sung test client gửi frame quá lớn, disconnect sớm, slow reader và server shutdown trong lúc có kết nối.
+Use a Java Socket to send two frames in a single flush and read two responses. Add tests for a client sending oversized frames, early disconnect, slow reader, and server shutdown while connections are open.
 
-## 19. Checklist trước khi đưa TCP server vào vận hành
+## 19. Pre-Production TCP Server Checklist
 
-- [ ] Dùng `ServerBootstrap` và tách boss/worker EventLoopGroup đúng vai trò.
-- [ ] Listening Channel và child Channels có lifecycle riêng.
-- [ ] Mỗi child Channel được cài pipeline phù hợp.
-- [ ] Framing decoder đứng trước String/JSON/protocol decoder.
-- [ ] Max frame và byte length được kiểm tra trước xử lý payload.
-- [ ] Hiểu một read có thể chứa nhiều frame hoặc một phần frame.
-- [ ] Outbound encoder đúng thứ tự theo chiều tail → head.
-- [ ] Business handler xử lý nhanh và không block EventLoop.
-- [ ] Công việc blocking dùng bounded executor, có chính sách reject/cancel.
-- [ ] Future I/O được xử lý bất đồng bộ; không gọi sync trong EventLoop.
-- [ ] ByteBuf ownership rõ ràng, không release sau khi handoff.
-- [ ] Response có giới hạn kích thước và write failure handling.
-- [ ] Watermarks, writable state và application queues có backpressure.
-- [ ] Exception/protocol violation chỉ ảnh hưởng child Channel phù hợp.
-- [ ] ChannelInactive dọn state, task và buffer thuộc ứng dụng.
-- [ ] Shutdown đóng listener, child Channels, executor và EventLoopGroup.
-- [ ] EmbeddedChannel kiểm tra framing, codec và response bytes.
-- [ ] Integration test xác minh TCP thật, fragmentation, coalescing, disconnect và slow reader.
+- [ ] Use `ServerBootstrap` and separate boss/worker EventLoopGroups properly.
+- [ ] Listening Channel and child Channels have separate lifecycles.
+- [ ] Each child Channel is configured with an appropriate pipeline.
+- [ ] Framing decoder sits before String/JSON/protocol decoders.
+- [ ] Max frame and byte length are checked before processing payloads.
+- [ ] Understand that one read may hold multiple frames or a partial frame.
+- [ ] Outbound encoders are ordered properly along tail → head.
+- [ ] Business handler runs fast and never blocks the EventLoop.
+- [ ] Blocking work uses a bounded executor with reject/cancel policies.
+- [ ] I/O Futures are handled asynchronously; never call sync inside an EventLoop.
+- [ ] ByteBuf ownership is explicit; never release after handoff.
+- [ ] Responses have size limits and write failure handling.
+- [ ] Watermarks, writable state, and application queues enforce backpressure.
+- [ ] Exceptions/protocol violations affect only the offending child Channel.
+- [ ] `channelInactive` cleans up application-owned state, tasks, and buffers.
+- [ ] Shutdown closes the listener, child Channels, executors, and EventLoopGroups.
+- [ ] EmbeddedChannel tests verify framing, codecs, and response bytes.
+- [ ] Integration tests verify real TCP, fragmentation, coalescing, disconnects, and slow readers.
 
-**Kết luận:** Một TCP server Netty đáng tin cậy tổ chức rõ từng bước: accept kết nối, nhận byte stream, tách frame, decode payload, xử lý request, encode response và ghi bất đồng bộ. `ServerBootstrap` cùng boss/worker EventLoopGroup quản lý transport; `ChannelPipeline` kết hợp framing và message codec; business handler giữ callback ngắn, xử lý lỗi và phản hồi qua Future. Khi quản lý đúng lifecycle, ByteBuf ownership, backpressure và shutdown, server có thể xử lý nhiều client đồng thời mà không phụ thuộc vào ranh giới TCP read/write.
+**Conclusion:** A reliable Netty TCP server organizes each step cleanly: accept connections, receive byte streams, split frames, decode payloads, process requests, encode responses, and write asynchronously. `ServerBootstrap` with boss/worker EventLoopGroups manages transport; `ChannelPipeline` combines framing and message codecs; business handlers keep callbacks short, handle errors, and respond via Futures. When lifecycle, ByteBuf ownership, backpressure, and shutdown are managed properly, the server can handle many concurrent clients without depending on TCP read/write boundaries.

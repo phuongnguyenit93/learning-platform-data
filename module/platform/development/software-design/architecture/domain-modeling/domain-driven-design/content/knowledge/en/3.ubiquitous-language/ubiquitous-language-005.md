@@ -1,255 +1,255 @@
-# Xây dựng bảng thuật ngữ gắn với ngữ cảnh và ví dụ sử dụng
+# Building a Glossary Tied to Context and Usage Examples
 
-Trong một tổ chức, cùng một từ có thể được dùng bởi nhiều nhóm nhưng mang những ý nghĩa khác nhau. Nhóm bán hàng nói đến “đơn hàng” như một cam kết mua bán với khách hàng. Nhóm kho vận có thể dùng “đơn” để chỉ yêu cầu lấy hàng, đóng gói và giao hàng. Nhóm thanh toán lại quan tâm đến khoản tiền cần thu, lần thử thanh toán và giao dịch hoàn tiền. Nếu đội phát triển đưa tất cả những cách hiểu này vào một mô hình chung mà không làm rõ ranh giới, các quy tắc nghiệp vụ dễ bị trộn lẫn.
+In an organization, the same word can be used by multiple teams while carrying different meanings. The sales team refers to an "order" as a purchase commitment with a customer. The warehouse team might use "order" to mean a request to pick, pack, and ship goods. The payments team cares about the amount to collect, payment attempts, and refund transactions. If the development team puts all these interpretations into a single shared model without clarifying boundaries, business rules easily get tangled together.
 
-Trong Domain-Driven Design (DDD), *Ubiquitous Language* (ngôn ngữ chung) là ngôn ngữ được chuyên gia nghiệp vụ và đội phát triển cùng sử dụng khi trao đổi, mô hình hóa, viết tài liệu và đặt tên trong mã nguồn. Một bảng thuật ngữ (*glossary*) giúp ghi lại những từ quan trọng, định nghĩa đã thống nhất và ví dụ cho thấy cách dùng từ trong một tình huống cụ thể.
+In Domain-Driven Design (DDD), *Ubiquitous Language* is the language shared by domain experts and the development team when communicating, modeling, writing documentation, and naming things in source code. A *glossary* captures key words, agreed definitions, and examples showing how a word is used in a concrete situation.
 
-Tuy nhiên, bảng thuật ngữ của DDD phải gắn với phạm vi ngữ cảnh. Một thuật ngữ có ý nghĩa rõ ràng trong một *Bounded Context* (ranh giới ngữ cảnh) có thể mang ý nghĩa khác trong ngữ cảnh khác. Mục tiêu của bảng thuật ngữ là giúp mọi người hiểu và dùng đúng từ trong phạm vi đang làm việc, đồng thời nhận biết nơi cần chuyển đổi cách hiểu khi các ngữ cảnh giao tiếp với nhau.
+However, a DDD glossary must be tied to a contextual scope. A term with a clear meaning in one *Bounded Context* can carry a different meaning in another context. The goal of the glossary is to help everyone understand and use the right words within the scope they are working in, while identifying where meanings must be translated when contexts communicate with one another.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao một bảng thuật ngữ cần ghi rõ ngữ cảnh sử dụng.
-- Xác định những thuật ngữ, định nghĩa, ví dụ và quan hệ cần có trong một mục từ.
-- Xây dựng bảng thuật ngữ từ trao đổi với chuyên gia nghiệp vụ và các tình huống thực tế.
-- Phát hiện từ mơ hồ, từ đồng nghĩa và trường hợp một từ có nghĩa khác nhau giữa các Bounded Context.
-- Duy trì bảng thuật ngữ đồng bộ với mô hình, mã nguồn và giao tiếp giữa các nhóm.
+- Explain why a glossary must specify the context of use.
+- Identify the terms, definitions, examples, and relationships required in an entry.
+- Build a glossary from conversations with domain experts and real scenarios.
+- Spot ambiguous words, synonyms, and cases where a word means different things across Bounded Contexts.
+- Keep the glossary synchronized with the model, source code, and inter-team communication.
 
-## 1. Bảng thuật ngữ trong DDD giải quyết vấn đề gì?
+## 1. What Problems Does a Glossary Solve in DDD?
 
-Ngôn ngữ là công cụ để con người trao đổi về domain. Khi mỗi người dùng một từ theo cách hiểu riêng, cuộc trao đổi có thể nghe có vẻ thống nhất nhưng dẫn đến những quyết định khác nhau.
+Language is the tool people use to talk about a domain. When each person uses a word according to their own understanding, a conversation can sound aligned while leading to different decisions.
 
-Ví dụ, trong một cuộc họp về thương mại điện tử, một người nói: “Đơn đã hoàn tất”. Câu nói này có thể được hiểu theo nhiều cách:
+For example, in an e-commerce meeting, someone says: "The order is completed." This sentence can be interpreted in several ways:
 
-- Đơn hàng đã được khách hàng đặt thành công.
-- Đơn hàng đã được thanh toán đủ.
-- Hàng đã được đóng gói và bàn giao cho đơn vị vận chuyển.
-- Khách hàng đã nhận hàng.
-- Thời hạn đổi trả đã kết thúc và đơn được đóng hồ sơ.
+- The order has been successfully placed by the customer.
+- The order has been paid in full.
+- The goods have been packed and handed over to the carrier.
+- The customer has received the goods.
+- The return window has ended and the order record is closed.
 
-Nếu đội phát triển chỉ tạo một trạng thái `COMPLETED`, phần mềm sẽ không thể hiện rõ người nói đang đề cập đến mốc nào. Các nhóm có thể cùng dùng một từ nhưng mong đợi những hành vi khác nhau.
+If the development team only creates a single `COMPLETED` status, the software will not clearly show which milestone the speaker is referring to. Teams may use the same word while expecting different behaviors.
 
-Bảng thuật ngữ giúp:
+A glossary helps:
 
-**Thống nhất ý nghĩa.** Mỗi thuật ngữ quan trọng có một định nghĩa được xác nhận trong phạm vi cụ thể. Khi trao đổi về thuật ngữ đó, mọi người có một điểm tham chiếu chung.
+**Align meaning.** Each important term has a confirmed definition within a specific scope. When discussing that term, everyone has a common reference point.
 
-**Làm rõ ranh giới.** Bảng ghi nhận thuật ngữ thuộc Bounded Context nào. Điều này giúp tránh giả định rằng mô hình của một nhóm phải được dùng nguyên vẹn bởi mọi nhóm khác.
+**Clarify boundaries.** The glossary records which Bounded Context a term belongs to. This helps avoid assuming that one team's model must be used verbatim by every other team.
 
-**Gắn từ với hành vi.** Ví dụ sử dụng cho thấy thuật ngữ xuất hiện trong câu nói, quy trình, quyết định, sự kiện hoặc quy tắc nào. Định nghĩa vì vậy dễ kiểm chứng hơn một câu mô tả trừu tượng.
+**Tie words to behavior.** Usage examples show which sentences, workflows, decisions, events, or rules the term appears in. Definitions are therefore easier to verify than an abstract description.
 
-**Phát hiện mâu thuẫn sớm.** Từ đồng nghĩa, từ đa nghĩa, cách gọi không thống nhất và những khác biệt giữa các nhóm được đưa ra thảo luận trước khi trở thành lỗi trong thiết kế.
+**Detect conflicts early.** Synonyms, polysemes, inconsistent phrasing, and differences between teams are surfaced for discussion before becoming design flaws.
 
-**Giữ mô hình và mã nguồn dễ hiểu.** Khi thuật ngữ được thống nhất, tên lớp, thuộc tính, phương thức, sự kiện domain và API có thể phản ánh đúng cách tổ chức hiểu về nghiệp vụ.
+**Keep models and source code understandable.** When terms are agreed upon, class names, attributes, methods, domain events, and APIs can reflect how the organization actually understands the business.
 
-Bảng thuật ngữ không thay thế cuộc trao đổi với chuyên gia nghiệp vụ. Nó lưu lại kết quả đã được làm rõ để nhóm có thể sử dụng nhất quán và tiếp tục điều chỉnh khi hiểu biết về domain thay đổi.
+A glossary does not replace conversations with domain experts. It records what has been clarified so the team can use it consistently and continue refining it as domain understanding evolves.
 
-## 2. Vì sao phải gắn thuật ngữ với ngữ cảnh?
+## 2. Why Must Terms Be Tied to Context?
 
-Trong DDD, *Bounded Context* là ranh giới mà bên trong đó một mô hình domain và ngôn ngữ của nó có ý nghĩa nhất quán. Ranh giới này thường gắn với một năng lực nghiệp vụ, trách nhiệm của nhóm hoặc một phần hệ thống. Một tổ chức có thể có nhiều Bounded Context, mỗi context giải quyết một phần bài toán với mô hình riêng.
+In DDD, a *Bounded Context* is a boundary within which a domain model and its language have consistent meaning. This boundary is often aligned with a business capability, team responsibility, or part of a system. An organization can have multiple Bounded Contexts, each solving part of the problem with its own model.
 
-Do đó, không nên mặc định rằng một thuật ngữ chỉ có một định nghĩa duy nhất cho toàn doanh nghiệp. Ví dụ, từ “Sản phẩm” có thể được hiểu như sau:
+Therefore, do not assume a term has only one definition across the entire enterprise. For example, the word "Product" can be understood as follows:
 
-| Ngữ cảnh | Thuật ngữ | Ý nghĩa trong ngữ cảnh |
+| Context | Term | Meaning in Context |
 |---|---|---|
-| Product Catalog | Product (Sản phẩm) | Định nghĩa mặt hàng được doanh nghiệp cung cấp, gồm tên, mô tả, thuộc tính và các lựa chọn bán |
-| Sales | Order Line Product (Sản phẩm trên dòng đơn hàng) | Thông tin sản phẩm được ghi nhận tại thời điểm khách mua, có thể bao gồm tên và giá đã chốt |
-| Fulfillment | Stock Item (Mặt hàng tồn kho) | Đơn vị vật lý hoặc mã hàng mà kho cần tìm, lấy và đóng gói |
+| Product Catalog | Product | Definition of an item offered by the business, including name, description, attributes, and selling options |
+| Sales | Order Line Product | Product information recorded at the time of purchase, potentially including locked-in name and price |
+| Fulfillment | Stock Item | Physical unit or item code the warehouse needs to locate, pick, and pack |
 
-Ba cách hiểu có liên quan đến cùng một mặt hàng nhưng phục vụ các quyết định khác nhau. Catalog quan tâm đến thông tin được công bố và khả năng bán. Sales cần biết khách đã đồng ý mua thứ gì với mức giá nào. Fulfillment cần xác định chính xác mặt hàng vật lý cần lấy khỏi kho.
+These three interpretations relate to the same item yet serve different decisions. Catalog cares about published information and sellability. Sales needs to know what the customer agreed to buy at what price. Fulfillment needs to identify the exact physical item to retrieve from the warehouse.
 
-Tương tự, “Đơn hàng” có thể chỉ một cam kết mua bán trong Sales Context, trong khi Fulfillment Context có một yêu cầu thực hiện việc giao hàng. Hai đối tượng có quan hệ với nhau nhưng không nhất thiết có cùng vòng đời hoặc cùng quy tắc.
+Similarly, "Order" may refer to a purchase commitment in the Sales Context, whereas Fulfillment Context has a request to carry out delivery. The two objects are related but do not necessarily share the same lifecycle or rules.
 
-### Phân biệt bảng thuật ngữ, từ điển dữ liệu và tài liệu API
+### Distinguishing a Glossary, Data Dictionary, and API Documentation
 
-Các loại tài liệu này có thể liên kết với nhau nhưng trả lời những câu hỏi khác nhau:
+These document types can link to one another while answering different questions:
 
-| Tài liệu | Câu hỏi chính | Nội dung điển hình |
+| Document | Primary Question | Typical Content |
 |---|---|---|
-| Bảng thuật ngữ domain | Từ này có nghĩa gì trong ngữ cảnh nghiệp vụ? | Định nghĩa, ngữ cảnh, ví dụ, thuật ngữ liên quan và cách dùng được chấp nhận |
-| Từ điển dữ liệu | Trường dữ liệu này lưu giá trị gì và có cấu trúc ra sao? | Tên cột, kiểu dữ liệu, miền giá trị, ràng buộc và nguồn dữ liệu |
-| Tài liệu API | Thành phần khác gọi giao diện này như thế nào? | Endpoint, request, response, mã lỗi, xác thực và phiên bản |
+| Domain glossary | What does this word mean in the business context? | Definition, context, examples, related terms, and accepted usage |
+| Data dictionary | What value does this data field store and what is its structure? | Column name, data type, value domain, constraints, and data source |
+| API documentation | How do other components call this interface? | Endpoints, requests, responses, error codes, authentication, and versioning |
 
-Ví dụ, bảng thuật ngữ giải thích “Ngày giao thành công” là thời điểm đơn vị vận chuyển xác nhận đã bàn giao hàng cho người nhận theo quy tắc của Fulfillment Context. Từ điển dữ liệu có thể mô tả trường `delivered_at` là thời điểm UTC được lưu trong cơ sở dữ liệu. Tài liệu API mô tả trường này được trả về trong response nào và có thể vắng mặt khi nào.
+For example, the domain glossary explains "Delivered Date" as the timestamp when the carrier confirms handing over goods to the recipient under Fulfillment Context rules. The data dictionary might describe field `delivered_at` as a UTC timestamp stored in the database. API documentation describes which response returns this field and when it can be absent.
 
-Nếu chỉ có tên trường `status` hoặc `delivered_at`, người đọc vẫn có thể không hiểu ý nghĩa nghiệp vụ của dữ liệu. Bảng thuật ngữ bổ sung phần ý nghĩa đó.
+With only a field name like `status` or `delivered_at`, readers may still fail to understand the business meaning of the data. The glossary supplies that meaning.
 
-## 3. Một mục từ nên có những thông tin nào?
+## 3. What Information Should an Entry Contain?
 
-Không cần biến bảng thuật ngữ thành một bộ tài liệu nặng nề. Một mục từ tốt cần đủ thông tin để người đọc hiểu thuật ngữ được dùng ở đâu, có nghĩa gì và nên sử dụng như thế nào.
+There is no need to turn a glossary into a heavy document set. A good entry needs enough information for readers to understand where the term is used, what it means, and how it should be applied.
 
-Có thể bắt đầu với cấu trúc sau:
+You can start with the following structure:
 
-| Trường | Nội dung cần ghi | Mục đích |
+| Field | Content to Record | Purpose |
 |---|---|---|
-| Thuật ngữ chuẩn | Tên được nhóm thống nhất sử dụng | Tạo một cách gọi nhất quán trong context |
-| Ngữ cảnh | Tên Bounded Context hoặc phạm vi nghiệp vụ | Giới hạn nơi định nghĩa có hiệu lực |
-| Định nghĩa | Ý nghĩa nghiệp vụ ngắn gọn, rõ ràng | Trả lời thuật ngữ đại diện cho điều gì |
-| Ví dụ sử dụng | Câu nói, tình huống, quy tắc hoặc sự kiện có dùng thuật ngữ | Kiểm tra định nghĩa trong thực tế |
-| Không bao gồm / phân biệt | Khái niệm dễ nhầm hoặc trường hợp không thuộc định nghĩa | Tránh mở rộng nghĩa ngoài ý muốn |
-| Thuật ngữ liên quan | Các khái niệm có quan hệ trực tiếp | Giúp hiểu thuật ngữ trong mô hình |
-| Tên trong mã nguồn (nếu có) | Tên lớp, kiểu, phương thức hoặc event đã thống nhất | Kết nối ngôn ngữ nghiệp vụ với mã nguồn |
+| Canonical term | Name agreed upon by the team | Establish consistent phrasing in the context |
+| Context | Bounded Context or business scope name | Bound where the definition is valid |
+| Definition | Concise, clear business meaning | Answer what the term represents |
+| Usage examples | Spoken sentences, scenarios, rules, or events using the term | Test the definition in practice |
+| Exclusions / distinctions | Easily confused concepts or cases not covered by the definition | Prevent unintended meaning drift |
+| Related terms | Directly related concepts | Help understand the term within the model |
+| Name in source code (if any) | Agreed class, type, method, or event name | Connect business language with source code |
 
-Với nhóm nhỏ, có thể chỉ cần bốn trường đầu tiên và bổ sung các trường còn lại khi có nhu cầu. Không phải thuật ngữ nào cũng cần có tên lớp hoặc event tương ứng.
+For small teams, the first four fields may suffice, adding the remaining fields as needed. Not every term needs a corresponding class or event name.
 
-### Mẫu một mục từ
+### Sample Entry
 
 ```text
-Thuật ngữ: Order (Đơn hàng)
-Ngữ cảnh: Sales
-Định nghĩa:
-  Cam kết mua bán được ghi nhận khi hệ thống chấp nhận
-  yêu cầu đặt mua của khách hàng theo chính sách bán hàng.
+Term: Order
+Context: Sales
+Definition:
+  A purchase commitment recorded when the system accepts a customer's
+  purchase request according to sales policy.
 
-Ví dụ sử dụng:
-  "Order ORD-1042 đã được xác nhận với hai dòng hàng."
-  "Đơn hàng chỉ được hủy khi chưa chuyển sang trạng thái xử lý
-   mà chính sách bán hàng không cho phép hủy."
+Usage examples:
+  "Order ORD-1042 has been confirmed with two order lines."
+  "An order may only be cancelled if it has not entered a processing
+   state where sales policy disallows cancellation."
 
-Không bao gồm:
-  Yêu cầu lấy hàng và giao hàng thuộc Fulfillment Context.
+Exclusions:
+  Picking and shipping requests belong to the Fulfillment Context.
 
-Thuật ngữ liên quan:
+Related terms:
   Order Line, Order Placed, Order Cancellation.
 
-Tên trong mã nguồn:
+Name in source code:
   Order, OrderPlaced.
 ```
 
-Định nghĩa trên là ví dụ minh họa. Một tổ chức cần điều chỉnh nó theo chính sách và cách vận hành thực tế của mình. Điểm quan trọng là định nghĩa có ranh giới: Order thuộc Sales Context và có điều kiện được chấp nhận cụ thể.
+The definition above is an illustrative example. An organization must adjust it to its actual policies and operations. The key point is that the definition has boundaries: Order belongs to the Sales Context and has concrete acceptance conditions.
 
-## 4. Xây dựng bảng thuật ngữ từ trao đổi nghiệp vụ
+## 4. Building a Glossary from Business Conversations
 
-Bảng thuật ngữ nên được hình thành từ ngôn ngữ mà chuyên gia và đội phát triển thực sự sử dụng. Nếu chỉ một kỹ sư tự đặt tên rồi ghi vào tài liệu, kết quả có thể nhất quán về mặt kỹ thuật nhưng không phản ánh đúng cách nghiệp vụ hoạt động.
+A glossary should emerge from the language experts and developers actually use. If an engineer invents names alone and writes them into a document, the result may look technically consistent yet fail to reflect how the business operates.
 
-### Bước 1: Chọn ngữ cảnh và phạm vi
+### Step 1: Select the Context and Scope
 
-Trước tiên, xác định nhóm đang mô hình hóa phần nghiệp vụ nào. Phạm vi có thể là Sales, Payment, Fulfillment hoặc một Bounded Context cụ thể khác.
+First, determine which part of the business the team is modeling. Scope might be Sales, Payment, Fulfillment, or another specific Bounded Context.
 
-Không nên bắt đầu bằng yêu cầu “lập từ điển cho toàn công ty” khi chưa xác định được ai sử dụng mô hình và quyết định nào cần hỗ trợ. Một phạm vi rõ giúp cuộc thảo luận đi sâu vào thuật ngữ và quy tắc thực tế.
+Do not start with a mandate to "build a company-wide dictionary" before identifying who uses the model and which decisions need support. A clear scope helps discussions go deep into real terms and rules.
 
-Hãy ghi nhận:
+Record:
 
-- Bounded Context đang được xem xét.
-- Năng lực nghiệp vụ hoặc quy trình mà context chịu trách nhiệm.
-- Những nhóm và chuyên gia tham gia xác nhận thuật ngữ.
-- Những ngữ cảnh bên ngoài có trao đổi dữ liệu hoặc sự kiện với context này.
+- The Bounded Context under examination.
+- Business capabilities or workflows the context is responsible for.
+- Teams and experts participating in confirming terms.
+- External contexts exchanging data or events with this context.
 
-### Bước 2: Thu thập từ trong các tình huống thực tế
+### Step 2: Collect Words in Real Scenarios
 
-Hãy quan sát cách chuyên gia mô tả công việc, xử lý ngoại lệ và giải thích quyết định. Có thể dùng phỏng vấn, workshop, Event Storming, phân tích quy trình, câu chuyện người dùng và ví dụ từ các giao dịch đã xảy ra.
+Observe how experts describe work, handle exceptions, and explain decisions. You can use interviews, workshops, Event Storming, workflow analysis, user stories, and examples from past transactions.
 
-Đừng chỉ thu thập danh từ. Ngôn ngữ domain còn bao gồm:
+Do not collect only nouns. Domain language also includes:
 
-- **Danh từ:** Order, Customer, Shipment, Invoice.
-- **Hành động:** Place Order, Capture Payment, Dispatch Shipment.
-- **Trạng thái:** Pending Approval, Paid, Dispatched, Delivered.
-- **Sự kiện:** Order Placed, Payment Captured, Shipment Delivered.
-- **Chính sách và quy tắc:** Return Policy, Credit Limit, Free Shipping Eligibility.
-- **Đơn vị và khái niệm đo lường:** Billable Weight, Available Quantity, Settlement Amount.
+- **Nouns:** Order, Customer, Shipment, Invoice.
+- **Actions:** Place Order, Capture Payment, Dispatch Shipment.
+- **States:** Pending Approval, Paid, Dispatched, Delivered.
+- **Events:** Order Placed, Payment Captured, Shipment Delivered.
+- **Policies and rules:** Return Policy, Credit Limit, Free Shipping Eligibility.
+- **Units and measurement concepts:** Billable Weight, Available Quantity, Settlement Amount.
 
-Các động từ đặc biệt hữu ích vì chúng thể hiện hành vi và quyết định. Nếu mọi người chỉ thống nhất danh từ nhưng không làm rõ “xác nhận”, “chấp thuận”, “ghi nhận” hay “hoàn tất” có nghĩa gì, mô hình vẫn dễ mơ hồ.
+Verbs are particularly useful because they express behavior and decisions. If people only agree on nouns without clarifying what "confirm", "approve", "record", or "complete" mean, the model remains ambiguous.
 
-### Bước 3: Phát hiện từ mơ hồ và cách gọi khác nhau
+### Step 3: Spot Ambiguous Words and Alternative Phrasings
 
-Khi một thuật ngữ xuất hiện, hãy hỏi:
+When a term appears, ask:
 
-- Người nói đang dùng từ này để chỉ đối tượng, hành động, trạng thái hay sự kiện nào?
-- Từ này có nghĩa giống nhau trong mọi tình huống không?
-- Nhóm khác có dùng một từ khác cho cùng khái niệm không?
-- Có từ nào giống nhau nhưng đại diện cho hai khái niệm khác nhau không?
-- Có trường hợp nào mà thuật ngữ này không áp dụng không?
+- Is the speaker using this word to refer to an object, action, state, or event?
+- Does this word mean the same thing in every scenario?
+- Does another team use a different word for the same concept?
+- Is there a word that looks identical yet represents two different concepts?
+- Are there cases where this term does not apply?
 
-Ví dụ, “khách hàng” có thể là người đặt mua, người thanh toán hoặc người nhận hàng. Trong một giao dịch mua quà tặng, ba vai trò này có thể thuộc về ba người khác nhau. Nếu hệ thống chỉ có một trường `customer`, định nghĩa nghiệp vụ cần được làm rõ trước khi chọn mô hình dữ liệu.
+For example, "customer" can mean the buyer, the payer, or the recipient. In a gift purchase, these three roles can belong to three different people. If the system only has one `customer` field, the business definition must be clarified before choosing a data model.
 
-### Bước 4: Viết định nghĩa có ranh giới
+### Step 4: Write Bounded Definitions
 
-Một định nghĩa nên ngắn nhưng phải chỉ ra được bản chất và giới hạn của thuật ngữ. Tránh dùng một từ mơ hồ khác để giải thích từ đang được định nghĩa.
+A definition should be short yet point out the essence and limits of the term. Avoid using another vague word to explain the term being defined.
 
-Ví dụ chưa đủ rõ:
+An insufficiently clear example:
 
-> Đơn hàng là một đơn được khách hàng tạo ra.
+> An order is an order created by a customer.
 
-Định nghĩa này lặp lại chính thuật ngữ cần giải thích và không cho biết khi nào một yêu cầu trở thành đơn hàng.
+This definition repeats the term being explained and does not say when a request becomes an order.
 
-Ví dụ rõ hơn trong Sales Context:
+A clearer example in the Sales Context:
 
-> Đơn hàng là cam kết mua bán được hệ thống ghi nhận sau khi yêu cầu đặt mua vượt qua các kiểm tra và được chấp nhận theo chính sách bán hàng.
+> An order is a purchase commitment recorded by the system after a purchase request passes checks and is accepted under sales policy.
 
-Định nghĩa thứ hai làm rõ thời điểm hình thành Order và liên hệ của nó với chính sách chấp nhận đơn. Nếu trong doanh nghiệp có nhiều loại đơn với quy tắc khác nhau, cần ghi rõ loại đơn hoặc tạo thuật ngữ cụ thể hơn.
+The second definition clarifies when an Order comes into existence and its connection to order acceptance policy. If the business has multiple order types with different rules, specify the order type or create more specific terms.
 
-### Bước 5: Thêm ví dụ và phản ví dụ
+### Step 5: Add Examples and Counter-Examples
 
-Ví dụ sử dụng kiểm tra xem định nghĩa có phù hợp với tình huống thật hay không. Phản ví dụ giúp chỉ ra điều không thuộc khái niệm, nhất là với những từ thường bị dùng lẫn.
+Usage examples check whether the definition fits real scenarios. Counter-examples help show what does not belong to the concept, especially for words frequently confused.
 
-Ví dụ với thuật ngữ `Shipment` trong Fulfillment Context:
+Example with the term `Shipment` in the Fulfillment Context:
 
-- Ví dụ: “Shipment SH-902 đã được bàn giao cho hãng vận chuyển và có mã theo dõi.”
-- Phản ví dụ: “Order ORD-1042 đã được thanh toán” không chứng minh shipment đã được tạo hoặc đã rời kho.
+- Example: "Shipment SH-902 has been handed over to the carrier and has a tracking number."
+- Counter-example: "Order ORD-1042 has been paid" does not prove a shipment has been created or left the warehouse.
 
-Nếu một thuật ngữ không thể tạo ra câu ví dụ mà các thành viên đều hiểu giống nhau, hãy tiếp tục thảo luận thay vì vội đưa nó vào danh sách thuật ngữ đã thống nhất.
+If a term cannot produce an example sentence that team members interpret the same way, continue discussing instead of rushing it into the agreed-terms list.
 
-### Bước 6: Xác nhận bằng kịch bản và mô hình
+### Step 6: Verify Using Scenarios and the Model
 
-Đọc lại các mục từ cùng chuyên gia nghiệp vụ bằng một quy trình cụ thể. Hãy kiểm tra cả luồng bình thường lẫn ngoại lệ. Sau đó xem các thuật ngữ có phù hợp với:
+Read through the entries with domain experts using a concrete workflow. Check both normal flows and exceptions. Then verify whether the terms align with:
 
-- Quy tắc và quyết định nghiệp vụ.
-- Trạng thái và chuyển đổi trạng thái.
-- Tên lệnh, sự kiện domain và các đối tượng trong mô hình.
-- Tài liệu và hợp đồng giao tiếp giữa các Bounded Context.
+- Business rules and decisions.
+- States and state transitions.
+- Command names, domain events, and objects in the model.
+- Documentation and communication contracts between Bounded Contexts.
 
-Nếu định nghĩa nói “Order chỉ được tạo sau khi thanh toán thành công” nhưng kịch bản cho phép đặt hàng trước rồi thanh toán sau, định nghĩa hoặc mô hình đang mâu thuẫn với thực tế. Nhóm cần sửa và xác nhận lại.
+If a definition says "an Order is only created after payment succeeds" while scenarios allow placing an order first and paying later, either the definition or the model contradicts reality. The team needs to revise and reconfirm.
 
-## 5. Ví dụ bảng thuật ngữ cho hệ thống thương mại điện tử
+## 5. Example Glossary for an E-Commerce System
 
-Giả sử một doanh nghiệp thương mại điện tử tổ chức công việc thành ba Bounded Context minh họa: Sales, Payment và Fulfillment. Đây chỉ là một cách phân chia để giải thích; ranh giới thực tế phụ thuộc vào tổ chức và trách nhiệm của từng nhóm.
+Suppose an e-commerce business organizes its work into three illustrative Bounded Contexts: Sales, Payment, and Fulfillment. This is just one way to divide things for explanation; actual boundaries depend on the organization and each team's responsibilities.
 
-### 5.1. Các thuật ngữ trong Sales Context
+### 5.1. Terms in the Sales Context
 
-| Thuật ngữ | Định nghĩa | Ví dụ sử dụng |
+| Term | Definition | Usage Example |
 |---|---|---|
-| Order (Đơn hàng) | Cam kết mua bán được ghi nhận khi yêu cầu đặt mua được chấp nhận theo chính sách bán hàng | “Order ORD-1042 gồm hai dòng hàng và có tổng tiền đã chốt.” |
-| Order Line (Dòng đơn hàng) | Một dòng hàng trong Order, ghi nhận mặt hàng, số lượng và điều kiện giá đã chấp nhận | “Order Line 2 có số lượng là hai.” |
-| Order Placed (Đơn hàng được đặt) | Sự kiện cho biết hệ thống đã chấp nhận và ghi nhận một Order | “OrderPlaced được phát ra sau khi đơn vượt qua các kiểm tra cần thiết.” |
-| Order Cancellation (Hủy đơn hàng) | Quy trình kết thúc cam kết mua bán theo điều kiện hủy của Sales | “Yêu cầu hủy bị từ chối vì đơn đã qua mốc không thể hủy.” |
+| Order | Purchase commitment recorded when a purchase request is accepted per sales policy | "Order ORD-1042 consists of two lines and has a locked-in total." |
+| Order Line | A line item in an Order, recording the item, quantity, and accepted pricing terms | "Order Line 2 has a quantity of two." |
+| Order Placed | Event indicating the system accepted and recorded an Order | "OrderPlaced is emitted after the order passes required checks." |
+| Order Cancellation | Workflow terminating a purchase commitment per Sales cancellation conditions | "Cancellation request was rejected because the order passed the non-cancellable milestone." |
 
-### 5.2. Các thuật ngữ trong Payment Context
+### 5.2. Terms in the Payment Context
 
-| Thuật ngữ | Định nghĩa | Ví dụ sử dụng |
+| Term | Definition | Usage Example |
 |---|---|---|
-| Payment (Thanh toán) | Hồ sơ xử lý việc thu tiền cho một nghĩa vụ thanh toán được tham chiếu từ giao dịch bán hàng | “Payment PAY-81 đang chờ kết quả từ nhà cung cấp.” |
-| Payment Attempt (Lần thử thanh toán) | Một lần gửi yêu cầu xử lý thanh toán đến phương thức hoặc nhà cung cấp thanh toán | “Payment PAY-81 có lần thử thứ hai sau khi lần đầu bị từ chối.” |
-| Capture (Thu tiền) | Hành động ghi nhận việc thu một khoản tiền đã được cho phép theo quy trình thanh toán | “Payment đã được capture với số tiền 500.000 đồng.” |
-| Refund (Hoàn tiền) | Giao dịch trả lại toàn bộ hoặc một phần khoản tiền đã thu theo điều kiện hoàn tiền | “Refund RF-18 hoàn lại 100.000 đồng cho giao dịch ban đầu.” |
+| Payment | Record processing money collection for a payment obligation referenced from a sales transaction | "Payment PAY-81 is awaiting a result from the provider." |
+| Payment Attempt | A single submission of a payment processing request to a payment method or provider | "Payment PAY-81 has a second attempt after the first was declined." |
+| Capture | Action recording collection of an authorized amount according to the payment workflow | "Payment was captured for 500,000 VND." |
+| Refund | Transaction returning all or part of a collected amount according to refund conditions | "Refund RF-18 returns 100,000 VND for the original transaction." |
 
-Trong ví dụ này, một Payment có thể có nhiều Payment Attempt. Vì vậy, không nên dùng hai thuật ngữ này thay thế cho nhau. Một lần thử thất bại không nhất thiết có nghĩa toàn bộ nghĩa vụ thanh toán đã thất bại vĩnh viễn.
+In this example, one Payment can have multiple Payment Attempts. Therefore, the two terms should not be used interchangeably. One failed attempt does not necessarily mean the entire payment obligation has permanently failed.
 
-### 5.3. Các thuật ngữ trong Fulfillment Context
+### 5.3. Terms in the Fulfillment Context
 
-| Thuật ngữ | Định nghĩa | Ví dụ sử dụng |
+| Term | Definition | Usage Example |
 |---|---|---|
-| Fulfillment Order (Yêu cầu thực hiện đơn) | Yêu cầu nội bộ để chuẩn bị và giao một phần hoặc toàn bộ hàng đã bán | “Fulfillment Order FO-32 được phân công cho kho phía Bắc.” |
-| Picking (Lấy hàng) | Hoạt động tìm và lấy đúng mặt hàng, số lượng theo yêu cầu thực hiện | “Picking hoàn tất khi các mặt hàng trong danh sách đã được lấy đủ hoặc ghi nhận thiếu hàng.” |
-| Shipment (Lô giao hàng) | Đơn vị hàng hóa được đóng gói và bàn giao để vận chuyển, có thông tin theo dõi riêng | “Shipment SH-902 đã được bàn giao cho hãng vận chuyển.” |
-| Delivered (Đã giao) | Trạng thái xác nhận hàng đã được bàn giao cho người nhận theo bằng chứng giao hàng được chấp nhận | “Shipment chuyển sang Delivered sau khi nhận xác nhận giao thành công.” |
+| Fulfillment Order | Internal request to prepare and deliver part or all of sold goods | "Fulfillment Order FO-32 was assigned to the North warehouse." |
+| Picking | Activity of locating and retrieving the exact items and quantities per the fulfillment request | "Picking completes when listed items are fully picked or shortage is recorded." |
+| Shipment | Unit of goods packed and handed over for transport, with its own tracking details | "Shipment SH-902 was handed over to the carrier." |
+| Delivered | State confirming goods have been handed over to the recipient per accepted delivery proof | "Shipment transitions to Delivered after receiving successful delivery confirmation." |
 
-Các mục từ trên cho thấy một Order trong Sales có thể dẫn đến một hoặc nhiều Fulfillment Order, và một Fulfillment Order có thể được thực hiện qua một hoặc nhiều Shipment tùy cách vận hành. Những quan hệ này cần được xác nhận trong domain thực tế; không nên suy ra từ tên gọi.
+The entries above show that one Order in Sales can lead to one or more Fulfillment Orders, and one Fulfillment Order can be fulfilled via one or more Shipments depending on operations. These relationships must be confirmed in the real domain; they should not be inferred solely from names.
 
-### 5.4. Bảng đối chiếu thuật ngữ giữa các ngữ cảnh
+### 5.4. Cross-Context Term Mapping Table
 
-Một số từ xuất hiện ở nhiều nơi nhưng không có cùng định nghĩa. Bảng đối chiếu giúp các nhóm hiểu dữ liệu và thông điệp khi trao đổi qua ranh giới context.
+Some words appear in multiple places without sharing the same definition. A mapping table helps teams understand data and messages when communicating across context boundaries.
 
-| Từ thường gặp | Sales | Payment | Fulfillment |
+| Common Word | Sales | Payment | Fulfillment |
 |---|---|---|---|
-| Order | Cam kết mua bán được chấp nhận | Tham chiếu đến nghĩa vụ cần thu tiền | Nguồn tạo yêu cầu thực hiện và giao hàng |
-| Customer | Người hoặc tổ chức thực hiện giao dịch mua | Bên có nghĩa vụ hoặc phương thức thanh toán được đăng ký | Có thể là người đặt yêu cầu; người nhận hàng có thể khác |
-| Amount | Giá trị bán hàng hoặc số tiền khách phải trả theo Order | Số tiền được yêu cầu thu, đã thu hoặc hoàn | Có thể không phải khái niệm chính; Fulfillment quan tâm đến số lượng và mặt hàng |
+| Order | Accepted purchase commitment | Reference to an obligation requiring collection | Source generating fulfillment and delivery requests |
+| Customer | Person or organization making the purchase | Obligated party or registered payment method holder | May be the requester; recipient may differ |
+| Amount | Sales value or amount customer owes per Order | Amount requested to collect, collected, or refunded | May not be a primary concept; Fulfillment cares about quantities and items |
 
-Đây là bảng đối chiếu cách hiểu, không phải yêu cầu mọi context phải chia sẻ cùng một lớp `Order`, `Customer` hoặc `Amount`. Khi trao đổi, mỗi context cần xác định rõ dữ liệu nào được gửi, dữ liệu nào được tiếp nhận và cách diễn giải chúng trong mô hình của mình.
+This is a table aligning interpretations, not a requirement that every context share the same `Order`, `Customer`, or `Amount` class. When exchanging data, each context must clearly define what data is sent, what is received, and how to interpret it in its own model.
 
-## 6. Biến ngôn ngữ đã thống nhất thành tên trong mô hình và mã nguồn
+## 6. Turning Agreed Language into Names in the Model and Source Code
 
-Một bảng thuật ngữ chỉ có ích lâu dài khi ngôn ngữ đó được sử dụng trong công việc hằng ngày. Đội phát triển nên dùng các thuật ngữ đã xác nhận khi đặt tên đối tượng, hành vi, trạng thái và sự kiện domain.
+A glossary is only useful long-term when that language is used in daily work. The development team should use confirmed terms when naming objects, behaviors, states, and domain events.
 
-Ví dụ, trong Sales Context:
+For example, in the Sales Context:
 
 ```java
 public class Order {
@@ -258,14 +258,14 @@ public class Order {
     private OrderStatus status;
 
     public void cancel(CancellationReason reason) {
-        // Kiểm tra chính sách và điều kiện hủy của Order.
+        // Check Order cancellation policy and conditions.
     }
 }
 ```
 
-Tên `Order`, `OrderLine`, `OrderStatus` và `CancellationReason` thể hiện các khái niệm đã được xác định trong ngữ cảnh Sales. Tên phương thức `cancel` diễn đạt hành động nghiệp vụ mà đối tượng hỗ trợ. Phần thân mã chỉ mang tính minh họa; quy tắc cụ thể phải đến từ chính sách thực tế.
+The names `Order`, `OrderLine`, `OrderStatus`, and `CancellationReason` express concepts defined in the Sales context. The method name `cancel` expresses the business action the object supports. The method body is illustrative only; concrete rules must come from actual policies.
 
-Khi một sự kiện được phát ra, tên sự kiện nên mô tả sự việc đã xảy ra:
+When an event is emitted, the event name should describe what happened:
 
 ```text
 OrderPlaced
@@ -276,121 +276,121 @@ ShipmentDispatched
 ShipmentDelivered
 ```
 
-Những tên này giúp người đọc nhận ra sự kiện thuộc về hành vi nào. Cần phân biệt sự kiện đã xảy ra với yêu cầu thực hiện hành động. Ví dụ, `CancelOrder` có thể là một command yêu cầu hủy đơn; `OrderCancelled` là sự kiện xác nhận đơn đã được hủy. Đổi hai tên này cho nhau sẽ làm mờ khác biệt giữa ý định và kết quả.
+These names help readers recognize which behavior the event belongs to. Distinguish an occurred event from a request to perform an action. For example, `CancelOrder` can be a command requesting cancellation; `OrderCancelled` is the event confirming the order was cancelled. Swapping these two names blurs the difference between intent and outcome.
 
-Khi tên trong mã nguồn khác với thuật ngữ trong bảng, hãy kiểm tra xem đó là khác biệt có chủ đích hay dấu hiệu của ngôn ngữ chưa thống nhất. Không nhất thiết mọi từ nghiệp vụ phải được ánh xạ một-một thành một lớp. Tuy vậy, nếu một khái niệm quan trọng được gọi bằng nhiều tên trong cùng context, nhóm nên thống nhất cách gọi hoặc ghi rõ lý do.
+When a name in source code differs from the term in the glossary, check whether it is an intentional distinction or a sign of unaligned language. Not every business word must map one-to-one to a class. However, if an important concept is called by multiple names within the same context, the team should unify the naming or document the reason.
 
-## 7. Xử lý từ đồng nghĩa, từ đa nghĩa và thuật ngữ thay đổi
+## 7. Handling Synonyms, Polysemes, and Evolving Terms
 
-### Từ đồng nghĩa trong cùng một ngữ cảnh
+### Synonyms Within the Same Context
 
-Một khái niệm có thể được gọi bằng nhiều từ như “hủy đơn”, “xóa đơn” và “bỏ đơn”. Những từ này nghe gần giống nhau nhưng có thể mô tả hành vi khác nhau:
+A concept may be called by several phrases like "cancel order", "delete order", and "drop order". These sound similar yet may describe different behaviors:
 
-- Hủy đơn: kết thúc một Order đã được ghi nhận theo chính sách, đồng thời giữ lại lịch sử.
-- Xóa bản nháp: loại bỏ một đối tượng chưa trở thành Order chính thức.
-- Bỏ qua dòng hàng: loại một Order Line khỏi bản nháp trước khi đặt mua.
+- Cancel order: terminate a recorded Order according to policy while retaining history.
+- Delete draft: remove an object that has not yet become an official Order.
+- Remove order line: take an Order Line out of a draft prior to placing the order.
 
-Nếu các hành vi khác nhau, hãy dùng thuật ngữ riêng và ghi rõ định nghĩa. Nếu chúng thực sự cùng chỉ một khái niệm, chọn một thuật ngữ chuẩn; các cách gọi khác được ghi ở phần từ đồng nghĩa để người đọc tra cứu, nhưng không dùng lẫn trong mô hình và trao đổi thường ngày.
+If behaviors differ, use separate terms and write clear definitions. If they truly refer to a single concept, choose one canonical term; list the other phrasings under synonyms for reference, but do not mix them in the model and everyday communication.
 
-### Một từ có nhiều nghĩa
+### One Word with Multiple Meanings
 
-Các từ như “hoàn tất”, “xác nhận”, “đã xử lý” hoặc “thành công” thường quá rộng. Hãy hỏi trạng thái nào đã thay đổi, sự kiện nào đã xảy ra và ai xác nhận kết quả.
+Words like "complete", "confirm", "processed", or "success" are often too broad. Ask which state changed, which event occurred, and who confirmed the outcome.
 
-Thay vì ghi `Completed`, có thể cần các thuật ngữ cụ thể hơn như `PaymentCaptured`, `ShipmentDispatched`, `ShipmentDelivered` hoặc `ReturnClosed`, tùy domain. Không nên chọn tên mới chỉ để làm mã nguồn dài hơn; tên phải phân biệt được các mốc có ý nghĩa nghiệp vụ khác nhau.
+Instead of writing `Completed`, you may need more specific terms such as `PaymentCaptured`, `ShipmentDispatched`, `ShipmentDelivered`, or `ReturnClosed`, depending on the domain. Do not invent new names merely to make code longer; names must distinguish milestones that carry different business meanings.
 
-### Thuật ngữ khác nhau giữa các ngữ cảnh
+### Different Terms Across Contexts
 
-Nếu Sales gọi là `Order` và Fulfillment gọi là `Fulfillment Order`, điều đó có thể phản ánh đúng trách nhiệm riêng của mỗi context. Không cần ép hai nhóm dùng chung một định nghĩa. Thay vào đó, bảng thuật ngữ ghi rõ mối quan hệ và tài liệu tích hợp giải thích cách chuyển thông tin giữa hai mô hình.
+If Sales calls it `Order` and Fulfillment calls it `Fulfillment Order`, that may accurately reflect each context's distinct responsibility. There is no need to force both teams to share one definition. Instead, the glossary documents the relationship and integration docs explain how information translates between the two models.
 
-Khi có thay đổi, hãy xác định phạm vi ảnh hưởng:
+When changes happen, determine the scope of impact:
 
-1. Định nghĩa mới áp dụng cho một context hay nhiều context?
-2. Đây là thay đổi tên gọi hay thay đổi ý nghĩa nghiệp vụ?
-3. Mô hình, dữ liệu, API hoặc sự kiện đã phát hành có cần tương thích với cách hiểu cũ không?
-4. Những nhóm nào cần xác nhận và cập nhật tài liệu?
+1. Does the new definition apply to one context or multiple contexts?
+2. Is this a name change or a change in business meaning?
+3. Do models, data, APIs, or already-published events need compatibility with the old understanding?
+4. Which teams need to confirm and update documentation?
 
-Thay đổi định nghĩa thường có ảnh hưởng lớn hơn thay đổi cách viết. Nếu “Customer” từ nay chỉ người trả tiền thay vì người đặt mua, các quy tắc và dữ liệu liên quan có thể cần xem xét lại.
+A change in definition usually has a broader impact than a spelling change. If "Customer" from now on refers to the payer instead of the buyer, related rules and data may need re-evaluation.
 
-## 8. Dùng bảng thuật ngữ tại ranh giới giữa các Bounded Context
+## 8. Using the Glossary at Boundaries Between Bounded Contexts
 
-Khi hai context trao đổi, thuật ngữ của context gửi không tự động mang cùng ý nghĩa trong context nhận. Ví dụ, Sales có thể phát sự kiện `OrderPlaced` với mã đơn, các dòng hàng và địa chỉ giao hàng. Fulfillment tiếp nhận thông tin đó để tạo yêu cầu thực hiện theo mô hình riêng.
+When two contexts communicate, terms from the sending context do not automatically carry the same meaning in the receiving context. For instance, Sales might emit an `OrderPlaced` event with order ID, order lines, and shipping address. Fulfillment receives that information to create a fulfillment request in its own model.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```text
 Sales Context
-  Order được chấp nhận
+  Order is accepted
        |
        | OrderPlaced
        v
 Integration Boundary
-  Kiểm tra và chuyển đổi thông tin cần thiết
+  Validate and translate necessary information
        |
        v
 Fulfillment Context
-  Tạo Fulfillment Order
-  Phân công kho và chuẩn bị hàng
+  Create Fulfillment Order
+  Assign warehouse and prepare goods
 ```
 
-Ở ranh giới này, nhóm cần làm rõ:
+At this boundary, the team needs to clarify:
 
-- `OrderPlaced` biểu thị sự kiện nào và điều kiện phát ra là gì?
-- Mã Order có ý nghĩa gì trong Sales và được Fulfillment lưu làm tham chiếu như thế nào?
-- Sales gửi địa chỉ giao hàng đã chốt hay chỉ gửi mã tham chiếu đến địa chỉ?
-- Fulfillment có thể từ chối hoặc chỉ thực hiện một phần yêu cầu trong trường hợp nào?
-- Nếu thông tin được thay đổi sau khi sự kiện phát ra, context nhận được thông báo bằng cách nào?
+- What event does `OrderPlaced` signify, and what are its emission conditions?
+- What does the Order ID mean in Sales, and how does Fulfillment store it as a reference?
+- Does Sales send a snapshot of the finalized shipping address or only a reference ID to an address?
+- Under what circumstances can Fulfillment reject or only partially fulfill the request?
+- If details change after the event is emitted, how is the receiving context notified?
 
-Việc chuyển đổi có thể được thực hiện qua một lớp dịch, adapter hoặc cơ chế tích hợp phù hợp với Context Map. Bảng thuật ngữ giúp các nhóm biết từ nào thuộc mô hình nguồn, từ nào thuộc mô hình đích và quan hệ giữa chúng. Nó không tự thay thế hợp đồng tích hợp, nhưng làm cho hợp đồng đó dễ hiểu hơn.
+Translation can be handled through a translation layer, adapter, or integration mechanism fitting the Context Map. The glossary helps teams know which words belong to the source model, which belong to the target model, and how they relate. It does not replace the integration contract itself, but makes that contract easier to understand.
 
-## 9. Duy trì bảng thuật ngữ như một phần của công việc
+## 9. Maintaining the Glossary as Part of the Workflow
 
-Bảng thuật ngữ là tài liệu sống. Domain có thể thay đổi khi doanh nghiệp bổ sung sản phẩm, chính sách hoặc quy trình. Nếu thuật ngữ thay đổi nhưng bảng không được cập nhật, tài liệu sẽ nhanh chóng mất giá trị.
+A glossary is a living document. The domain can change as the business adds products, policies, or workflows. If terms change while the glossary goes un-updated, the document quickly loses value.
 
-Một số thực hành hữu ích:
+Helpful practices include:
 
-- **Có người chịu trách nhiệm:** mỗi Bounded Context nên có người điều phối việc cập nhật và người có thẩm quyền nghiệp vụ xác nhận định nghĩa.
-- **Cập nhật khi mô hình thay đổi:** khi thêm trạng thái, quy tắc, command hoặc domain event mới, kiểm tra xem có thuật ngữ nào cần bổ sung hoặc điều chỉnh.
-- **Đưa thuật ngữ vào thảo luận:** trong refinement, review thiết kế và review mã nguồn, hỏi xem tên gọi có phản ánh đúng định nghĩa đã thống nhất không.
-- **Giữ lịch sử thay đổi:** với thuật ngữ quan trọng, ghi ngày thay đổi, lý do và context bị ảnh hưởng để giải thích các quyết định cũ.
-- **Dễ tìm và dễ sửa:** đặt bảng ở nơi các thành viên sử dụng hằng ngày, hỗ trợ tìm kiếm và cho phép đề xuất thay đổi.
-- **Không ghi mọi từ thông thường:** ưu tiên thuật ngữ ảnh hưởng đến quy tắc, quyết định, trạng thái, sự kiện hoặc giao tiếp giữa các nhóm.
+- **Assign ownership:** each Bounded Context should have someone coordinating updates and a business authority confirming definitions.
+- **Update when the model changes:** when adding a new state, rule, command, or domain event, check if any term needs adding or adjusting.
+- **Bring terms into discussions:** during refinement, design reviews, and code reviews, ask whether names reflect agreed definitions.
+- **Keep change history:** for important terms, record change dates, reasons, and affected contexts to explain past decisions.
+- **Easy to find and edit:** place the glossary where members use it daily, support search, and allow proposing edits.
+- **Do not record every ordinary word:** prioritize terms affecting rules, decisions, states, events, or cross-team communication.
 
-Trong thực tế, một thuật ngữ có thể đang ở trạng thái đề xuất, đang được thảo luận hoặc đã thống nhất. Việc phân biệt trạng thái này giúp tránh xem một cách gọi tạm thời là quyết định chính thức.
+In practice, a term may be in a proposed, under-discussion, or agreed state. Distinguishing this status helps avoid treating a temporary phrasing as an official decision.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Mistakes
 
-**Tạo một từ điển chung cho toàn hệ thống.** Cách làm này dễ ép các nhóm vào một mô hình thống nhất giả tạo. Hãy gắn định nghĩa với Bounded Context và ghi nhận sự khác biệt giữa các context.
+**Creating one shared dictionary for the entire system.** This approach easily forces teams into an artificial unified model. Tie definitions to Bounded Contexts and document differences across contexts.
 
-**Chỉ ghi tên và định nghĩa ngắn.** Nếu thiếu ví dụ, nhóm khó biết thuật ngữ có được hiểu đúng trong tình huống thật hay không. Hãy thêm ít nhất một câu sử dụng có ngữ cảnh.
+**Recording only names and short definitions.** Without examples, teams struggle to verify whether a term is understood properly in real scenarios. Add at least one contextual usage sentence.
 
-**Định nghĩa bằng thuật ngữ chưa được giải thích.** Ví dụ, định nghĩa “Capture là xử lý thanh toán” không giúp làm rõ capture là bước nào. Hãy mô tả hành động, điều kiện và kết quả.
+**Defining using unexplained terms.** For example, defining "Capture is processing a payment" fails to clarify which step capture is. Describe the action, conditions, and outcome.
 
-**Để kỹ sư tự quyết định ngôn ngữ nghiệp vụ.** Đội phát triển có thể đề xuất cách diễn đạt, nhưng chuyên gia nghiệp vụ cần xác nhận ý nghĩa và ngoại lệ.
+**Letting engineers decide business language alone.** The development team can propose phrasing, but domain experts must confirm meanings and exceptions.
 
-**Đưa mọi từ vào bảng.** Danh sách quá dài và chứa nhiều từ không có ý nghĩa domain khiến tài liệu khó tra cứu. Hãy tập trung vào các từ có khả năng gây hiểu nhầm hoặc chi phối mô hình.
+**Putting every word into the glossary.** An overly long list containing words without domain significance makes the document hard to search. Focus on words likely to cause misunderstandings or govern the model.
 
-**Không đồng bộ với mã nguồn.** Bảng ghi `Payment Attempt` nhưng mã dùng `Transaction`, trong khi hai khái niệm có phạm vi khác nhau. Khi phát hiện lệch nghĩa, cần xác định và sửa một cách có chủ đích.
+**Failing to sync with source code.** The glossary says `Payment Attempt` while code uses `Transaction`, when the two concepts have different scopes. When meaning drift is detected, resolve and fix it intentionally.
 
-**Coi bảng thuật ngữ là tài liệu bất biến.** Khi chính sách và mô hình thay đổi, định nghĩa cũng cần được xem xét lại. Hãy đưa việc cập nhật vào quy trình làm việc của nhóm.
+**Treating the glossary as an immutable document.** As policies and models evolve, definitions need re-examination too. Integrate updating into the team's workflow.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercise
 
-Một nền tảng đặt lịch khám có ba nhóm: Booking, Billing và Clinic Operations. Các thành viên thường sử dụng những từ “Lịch hẹn”, “Bệnh nhân”, “Thanh toán” và “Hoàn tất” nhưng chưa thống nhất ý nghĩa.
+An appointment booking platform has three teams: Booking, Billing, and Clinic Operations. Members frequently use the words "Appointment", "Patient", "Payment", and "Completed" without agreeing on their meanings.
 
-Hãy chọn một Bounded Context, sau đó xây dựng ít nhất năm mục từ. Mỗi mục cần có thuật ngữ chuẩn, ngữ cảnh, định nghĩa và một ví dụ sử dụng. Trong số đó, hãy chọn ít nhất hai từ có khả năng mang nghĩa khác nhau giữa các context.
+Choose one Bounded Context, then build at least five glossary entries. Each entry should include a canonical term, context, definition, and one usage example. Among them, select at least two words likely to have different meanings across contexts.
 
-Gợi ý để bắt đầu:
+Starting hints:
 
-| Ngữ cảnh | Câu hỏi cần làm rõ |
+| Context | Questions to Clarify |
 |---|---|
-| Booking | Khi nào một yêu cầu trở thành lịch hẹn đã được xác nhận? Đổi lịch và hủy lịch khác nhau ra sao? |
-| Billing | “Thanh toán” là nghĩa vụ phải trả, yêu cầu thu tiền hay khoản tiền đã thu thành công? |
-| Clinic Operations | “Bệnh nhân đã đến” được xác nhận bởi ai và có khác với “đã đăng ký tiếp nhận” không? |
+| Booking | When does a request become a confirmed appointment? How do rescheduling and cancelling differ? |
+| Billing | Does "Payment" mean an amount owed, a collection request, or a successfully collected amount? |
+| Clinic Operations | Who confirms "Patient arrived", and is it different from "checked in"? |
 
-Sau khi viết, hãy nhờ một người không tham gia soạn bảng đọc các mục từ và áp dụng vào một tình huống giả định. Nếu người đó không thể xác định thuật ngữ nào được dùng hoặc hiểu kết quả khác với nhóm, hãy sửa định nghĩa và ví dụ.
+After writing, ask someone who did not participate in drafting the glossary to read the entries and apply them to a hypothetical scenario. If that person cannot tell which term applies or interprets the outcome differently from the team, refine the definitions and examples.
 
-## Kết luận
+## Conclusion
 
-Bảng thuật ngữ trong DDD ghi lại ngôn ngữ chung của chuyên gia nghiệp vụ và đội phát triển. Mỗi mục từ cần gắn với Bounded Context, có định nghĩa rõ ràng và ví dụ thể hiện cách dùng trong tình huống thực tế. Cách làm này giúp phát hiện từ mơ hồ, phân biệt những khái niệm gần nhau và bảo vệ ý nghĩa của domain trong mô hình cũng như mã nguồn.
+A glossary in DDD records the shared language of domain experts and the development team. Each entry should be tied to a Bounded Context, have a clear definition, and include examples showing usage in real scenarios. This approach helps surface ambiguous words, distinguish close concepts, and protect domain meaning in both the model and source code.
 
-Một tổ chức có thể có nhiều cách hiểu hợp lệ cho cùng một từ ở những ngữ cảnh khác nhau. Khi ghi rõ phạm vi và cách chuyển đổi giữa các cách hiểu, các nhóm có thể phối hợp mà vẫn giữ được mô hình phù hợp với trách nhiệm nghiệp vụ của mình. Hãy xây dựng bảng thuật ngữ cùng chuyên gia, kiểm chứng bằng kịch bản thực tế và cập nhật nó mỗi khi ngôn ngữ hoặc mô hình domain thay đổi.
+An organization can have multiple valid interpretations of the same word in different contexts. By specifying scope and how translations occur between interpretations, teams can collaborate while maintaining models suited to their own business responsibilities. Build the glossary together with experts, verify it with real scenarios, and update it whenever the domain language or model changes.

@@ -1,94 +1,94 @@
-# Đặt mô hình tải trước khi chọn cấu hình
+# Model the Load Before Choosing Configurations
 
-> **Chương:** Hiệu năng  
-> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — xây dựng client/server mạng bất đồng bộ bằng Netty, hiểu `EventLoop`, `Channel`, pipeline handler, codec, TCP/UDP; thực hành `ByteBuf`, reference counting, backpressure, TLS, `EmbeddedChannel` và tránh chặn event loop.  
-> **Trọng tâm:** Chọn cấu hình Netty từ **mô hình tải định lượng** và **mục tiêu dịch vụ**, không đoán số thread, kích thước buffer hoặc timeout theo một benchmark echo không đại diện cho production.
+> **Chapter:** Performance  
+> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — building asynchronous network clients/servers with Netty, understanding `EventLoop`, `Channel`, pipeline handlers, codecs, TCP/UDP; practicing `ByteBuf`, reference counting, backpressure, TLS, `EmbeddedChannel`, and avoiding blocking the event loop.  
+> **Focus:** Choose Netty configurations from a **quantitative load model** and **service objectives**, rather than guessing thread counts, buffer sizes, or timeouts based on an echo benchmark that does not represent production.
 
-## 1. Vì sao phải mô hình hóa tải trước khi tuning?
+## 1. Why Model the Load Before Tuning?
 
-Cùng một server có thể đáp ứng 50.000 kết nối nhàn rỗi nhưng gặp quá tải khi chỉ 500 kết nối đồng thời gửi nhiều request lớn. Một benchmark echo trên localhost có thể báo throughput rất cao nhưng vẫn không dự báo được latency sản phẩm khi đi qua TLS, database, broker và mạng di động. Ngược lại, tăng số `NioEventLoopGroup` từ 4 lên 32 không cải thiện được một database đã bão hòa; tăng `WRITE_BUFFER_WATER_MARK` có thể chỉ giữ thêm bytes của client đọc chậm.
+The same server may handle 50,000 idle connections yet overload when just 500 concurrent connections send many large requests. A localhost echo benchmark can report very high throughput and still fail to predict production latency when traffic goes through TLS, databases, brokers, and mobile networks. Conversely, increasing `NioEventLoopGroup` from 4 to 32 cannot improve an already saturated database; increasing `WRITE_BUFFER_WATER_MARK` may only buffer more bytes for slow-reading clients.
 
-Một quyết định cấu hình có căn cứ phải trả lời ba câu:
+A well-founded configuration decision must answer three questions:
 
-1. **Tải nào?** Có bao nhiêu kết nối, request/s, message/s, kích thước payload, kiểu burst, vòng đời kết nối, tỷ lệ lỗi, TLS handshake và tốc độ downstream?
-2. **Chất lượng nào?** p95/p99 end-to-end latency, tỷ lệ thành công, giới hạn bộ nhớ/CPU, throughput mục tiêu, thời gian phục hồi sau burst và hành vi khi quá tải?
-3. **Bằng chứng nào?** Benchmark tái lập được, đo cả phía client và server, load generator đủ mạnh, so sánh một thay đổi mỗi lần và kiểm tra cả overload.
+1. **What load?** How many connections, requests/s, messages/s, payload sizes, burst patterns, connection lifecycles, error rates, TLS handshakes, and downstream speeds?
+2. **What quality?** p95/p99 end-to-end latency, success rate, memory/CPU limits, target throughput, post-burst recovery time, and overload behavior?
+3. **What evidence?** Reproducible benchmarks, measuring both client and server sides, a sufficiently capable load generator, comparing one change at a time, and testing overload as well.
 
-Không có “cấu hình Netty nhanh nhất” cho mọi ứng dụng. Netty là bộ khung I/O bất đồng bộ; bottleneck thực tế có thể nằm ở socket, `EventLoop`, codec, allocator, TLS, worker pool, database hoặc chính máy phát tải.
+There is no "fastest Netty configuration" for every application. Netty is an asynchronous I/O framework; the actual bottleneck may lie in the socket, `EventLoop`, codec, allocator, TLS, worker pool, database, or the load generator itself.
 
-**Kết quả mong đợi:** sau bài này người học có thể viết một *workload contract*, ước lượng sơ bộ ngân sách CPU/network/memory/concurrency, chuyển workload thành giả thuyết cấu hình Netty và lập phép thử xác nhận/loại bỏ từng giả thuyết.
+**Expected outcomes:** after this lesson, learners can write a *workload contract*, roughly estimate CPU/network/memory/concurrency budgets, translate a workload into Netty configuration hypotheses, and design tests to confirm or refute each hypothesis.
 
-## 2. Những số liệu phải định nghĩa riêng
+## 2. Metrics That Must Be Defined Separately
 
-### 2.1. Không đánh đồng kết nối với request
+### 2.1. Do Not Equate Connections with Requests
 
-| Đại lượng | Đơn vị | Ý nghĩa |
+| Metric | Unit | Meaning |
 | --- | --- | --- |
-| `open_connections` | TCP Channels | Tổng kết nối đang mở; nhiều kết nối có thể idle |
-| `connection_arrival_rate` | Connections/s | Tốc độ tạo kết nối mới, ảnh hưởng accept, TLS và auth |
-| `offered_load` | Requests/s | Tốc độ nguồn **muốn gửi**, kể cả khi server không theo kịp |
-| `attempted_load` | Requests/s | Tốc độ client thực sự phát, có thể thấp hơn scheduled |
-| `admitted_load` | Requests/s | Tốc độ server chấp nhận vào xử lý |
-| `completed_throughput` | Requests/s | Request hoàn tất theo tiêu chí đã định |
-| `in_flight_requests` | Requests | Đã gửi/chấp nhận nhưng chưa có kết quả cuối |
-| `message_rate` | Frames/s | Số frame qua giao thức; không nhất thiết bằng requests/s |
-| `service_time` | ms | Thời gian một tài nguyên xử lý công việc, không tính mọi chờ đợi |
-| `response_time` | ms | Tổng thời gian theo ranh giới đo, có thể gồm queue/network |
+| `open_connections` | TCP Channels | Total open connections; many connections may be idle |
+| `connection_arrival_rate` | Connections/s | Rate of new connection creation, affecting accept, TLS, and auth |
+| `offered_load` | Requests/s | Rate the source **wants to send**, even if the server cannot keep up |
+| `attempted_load` | Requests/s | Rate the client actually emits, which may be lower than scheduled |
+| `admitted_load` | Requests/s | Rate the server accepts into processing |
+| `completed_throughput` | Requests/s | Requests completed according to defined criteria |
+| `in_flight_requests` | Requests | Sent/accepted but without a final result yet |
+| `message_rate` | Frames/s | Number of frames across the protocol; not necessarily equal to requests/s |
+| `service_time` | ms | Time a resource spends processing work, excluding all waiting |
+| `response_time` | ms | Total time across the measurement boundary, which may include queue/network |
 
-Ví dụ 10.000 Channels mỗi kết nối phát một message/phút tạo trung bình khoảng 167 message/s. Cùng 10.000 Channels ấy nếu phát đồng loạt một message trong 0,1 giây sẽ tạo burst tương đương 100.000 message/s trong cửa sổ ngắn. Một con số “10.000 concurrent clients” không biểu đạt được khác biệt này.
+For example, 10,000 Channels each sending one message per minute produce an average of about 167 messages/s. Those same 10,000 Channels sending one message simultaneously within 0.1 seconds create a burst equivalent to 100,000 messages/s in a short window. A single number like "10,000 concurrent clients" cannot express this difference.
 
-Tương tự, không thể khẳng định “chịu được 3.000 RPS” nếu thực tế máy phát tải định gửi 3.000 RPS nhưng server chỉ hoàn tất 1.500 RPS, còn lại timeout hoặc bị từ chối.
+Similarly, you cannot claim "handles 3,000 RPS" if the load generator intended to send 3,000 RPS but the server only completed 1,500 RPS while the rest timed out or were rejected.
 
-### 2.2. Phân biệt các loại latency
+### 2.2. Distinguishing Types of Latency
 
-Một request có thể trải qua: queue client → network → TLS/decode → queue business → CPU/DB/RPC → encode/write buffer → network → nhận response. Đo toàn tuyến từ client khác đo riêng thời gian handler:
+A request may pass through: client queue → network → TLS/decode → business queue → CPU/DB/RPC → encode/write buffer → network → response receipt. Measuring end-to-end from the client differs from measuring handler duration alone:
 
-- **End-to-end latency:** từ thời điểm request được lên lịch/phát tại client đến lúc client nhận đủ response, theo mô hình tải đã chọn.
-- **Server application latency:** từ khi message được handler chấp nhận đến khi xử lý xong ở server.
-- **Queue wait:** từ lúc task vào hàng đợi đến khi worker bắt đầu.
-- **Write-future completion:** Netty đã hoàn tất/thất bại thao tác ghi theo transport; **không chứng minh peer đã đọc hoặc nghiệp vụ đã commit**.
-- **Downstream latency:** thời gian thực tế trong DB, API, cache hoặc broker.
+- **End-to-end latency:** from the time the request is scheduled/emitted at the client until the client receives the complete response, under the chosen load model.
+- **Server application latency:** from when the message is accepted by the handler until server-side processing finishes.
+- **Queue wait:** from when a task enters the queue until a worker starts it.
+- **Write-future completion:** Netty has completed or failed the write operation at the transport layer; **this does not prove the peer has read it or business logic has committed**.
+- **Downstream latency:** actual time spent in the DB, API, cache, or broker.
 
-Đo phân phối p50/p95/p99 và tỷ lệ timeout/từ chối. Chỉ công bố thời gian trung bình của những request thành công có thể che giấu tail latency. Không cộng trực tiếp p99 của từng tầng rồi gọi đó là p99 end-to-end: phân phối và tương quan giữa các tầng khác nhau.
+Measure the p50/p95/p99 distribution along with timeout/rejection rates. Reporting only the average time of successful requests can hide tail latency. Do not directly sum the p99 of individual layers and call it end-to-end p99: distributions and correlations across layers differ.
 
-Một SLO ví dụ: “ở 3.000 request/s và 10.000 kết nối thường trú, p99 end-to-end dưới 200 ms, ít nhất 99,9% request thành công; hệ thống phục hồi sau burst trong 30 giây”. Đây là **giả định bài học**, không phải chuẩn chung.
+An example SLO: "at 3,000 requests/s and 10,000 persistent connections, end-to-end p99 is under 200 ms, at least 99.9% of requests succeed; the system recovers from a burst within 30 seconds." This is a **lesson assumption**, not a universal standard.
 
-### 2.3. Workload cần bao gồm phân phối chứ không chỉ số trung bình
+### 2.3. Workload Must Include Distributions, Not Just Averages
 
-Đừng ghi `payload = 2 KiB` nếu thực tế 70% request 256 B, 25% 4 KiB và 5% 64 KiB. Payload lớn có thể làm thay đổi chi phí cấp phát `ByteBuf`, direct memory, mã hóa TLS, write buffer và TCP segmentation.
+Do not write `payload = 2 KiB` if in reality 70% of requests are 256 B, 25% are 4 KiB, and 5% are 64 KiB. Large payloads can change `ByteBuf` allocation cost, direct memory, TLS encryption, write buffering, and TCP segmentation.
 
-Cũng cần biết request mix (đọc/ghi/streaming/heartbeat), có cần thứ tự response không, deadline của từng loại tác vụ, tỷ lệ retry, số request trên một Channel, nhóm client nhanh/chậm và tình huống nguồn phát đồng bộ.
+You also need to know the request mix (read/write/streaming/heartbeat), whether response ordering is required, per-task deadlines, retry rates, requests per Channel, fast/slow client cohorts, and synchronized emission scenarios.
 
-## 3. Bảng workload contract cho một Netty service
+## 3. Workload Contract Table for a Netty Service
 
-| Nhóm tải | Phải khai báo | Vì sao quan trọng |
+| Load Group | Must Declare | Why It Matters |
 | --- | --- | --- |
-| Kết nối sống lâu | Tổng Channel, thời gian sống, tỷ lệ nhàn rỗi | Chi phí FD, socket/Channel state, timers |
-| Kết nối mới | New connections/s, TLS handshakes/s, reconnect burst | CPU handshake, accept backlog, giới hạn OS |
-| Request-response | Offered RPS, mix, phân phối payload và response | CPU/codec, queue, bandwidth |
-| Streaming | Frames/s, chiều dữ liệu, tốc độ consumer đọc | Backpressure, outbound pending bytes |
-| Lệnh ghi | Tỷ lệ write, DB commit, idempotency | Downstream bottleneck và replay |
-| Heartbeat | Interval, số Channel, frame size | Scheduler, connection liveness, overhead |
-| Tải đỉnh/burst | Hệ số peak/average, thời gian và đồng bộ | Admission, queue và thời gian phục hồi |
-| Tải sai/không tin cậy | Frame quá dài, parser errors, AUTH sai | Giới hạn frame, CPU và thời gian đóng |
-| Mạng bất thường | RTT, jitter, packet loss, client đọc chậm | p99, write backlog và timeout |
-| Phụ thuộc downstream | Service time, concurrency, timeout, pool size | Năng lực thực thường nằm ngoài Netty |
+| Long-lived connections | Total Channels, lifetime, idle ratio | FD cost, socket/Channel state, timers |
+| New connections | New connections/s, TLS handshakes/s, reconnect burst | Handshake CPU, accept backlog, OS limits |
+| Request-response | Offered RPS, mix, payload and response distributions | CPU/codec, queues, bandwidth |
+| Streaming | Frames/s, data direction, consumer read rate | Backpressure, outbound pending bytes |
+| Write commands | Write ratio, DB commit, idempotency | Downstream bottlenecks and replay |
+| Heartbeat | Interval, Channel count, frame size | Scheduler, connection liveness, overhead |
+| Peak/burst load | Peak/average factor, duration, and synchronization | Admission, queues, and recovery time |
+| Malformed/untrusted load | Oversized frames, parser errors, bad AUTH | Frame limits, CPU, and close time |
+| Abnormal network | RTT, jitter, packet loss, slow-reading clients | p99, write backlog, and timeouts |
+| Downstream dependencies | Service time, concurrency, timeout, pool size | Actual capacity often lies outside Netty |
 
-Nên xây dựng ít nhất ba kịch bản: **steady state**, **peak theo kế hoạch** và **overload/recovery**. Nếu production có TLS/mTLS thì benchmark phải dùng cấu hình xác minh chứng chỉ thật; không dùng kết quả plaintext thay cho TLS.
+At least three scenarios should be built: **steady state**, **planned peak**, and **overload/recovery**. If production uses TLS/mTLS, the benchmark must use real certificate verification configuration; do not substitute plaintext results for TLS.
 
-### 3.1. Ví dụ workload giả định
+### 3.1. Hypothetical Workload Example
 
-Một server nhận thông điệp từ thiết bị:
+A server receiving messages from devices:
 
-- 8.000 kết nối thường trú; 80% chỉ heartbeat 30 giây một lần.
-- 20% hoạt động, mỗi thiết bị gửi 5 frame/s, kích thước 512 B.
-- ACK mỗi frame 64 B; 200 kết nối/s được thiết lập lại trong các thời điểm xấu.
-- 70% frame xử lý đơn giản, 30% cần gọi downstream.
-- P99 latency mục tiêu 150 ms trong giờ cao điểm; không được bỏ lệnh nghiệp vụ đã ACK.
+- 8,000 persistent connections; 80% only send a heartbeat once every 30 seconds.
+- 20% active, each device sending 5 frames/s, size 512 B.
+- 64 B ACK per frame; 200 connections/s re-established during bad intervals.
+- 70% of frames have simple processing, 30% require downstream calls.
+- Target peak p99 latency of 150 ms; already-ACKed business commands must not be dropped.
 
-Tải message trung bình sơ bộ: 6.400 thiết bị idle / 30 giây ≈ 213 heartbeat/s; 1.600 thiết bị active × 5 = 8.000 frame/s. Tổng ít nhất ≈ 8.213 frame/s theo giả định; nếu heartbeat của active devices cũng phát riêng, phải cộng nó vào. Đây chỉ là thông số khởi đầu: cần bổ sung burst, response distribution, TLS handshake, CPU cost, số lệnh cần DB và retry behavior.
+Preliminary average message load: 6,400 idle devices / 30 seconds ≈ 213 heartbeats/s; 1,600 active devices × 5 = 8,000 frames/s. Total at least ≈ 8,213 frames/s under the assumption; if heartbeats from active devices are also emitted separately, they must be added. This is only a starting baseline: burst, response distribution, TLS handshakes, CPU cost, DB-bound command ratio, and retry behavior still need to be added.
 
-### 3.2. Tài nguyên bị ảnh hưởng bởi loại tải
+### 3.2. Resources Affected by Load Type
 
 ```mermaid
 flowchart LR
@@ -100,151 +100,151 @@ flowchart LR
     F --> G["Client-perceived latency & success"]
 ```
 
-Tăng khả năng của tầng trước không giúp toàn hệ nếu tầng sau vẫn là điểm nghẽn. Ví dụ tăng threads đọc socket khi DB đã bão hòa chỉ có thể làm tích lũy nhiều request hơn.
+Increasing the capacity of an earlier layer does not help the whole system if a downstream layer remains the bottleneck. For example, increasing socket-reading threads when the DB is already saturated may only accumulate more requests.
 
-## 4. Mô hình phát tải: open-loop, closed-loop và coordinated omission
+## 4. Load Generation Models: Open-Loop, Closed-Loop, and Coordinated Omission
 
-### 4.1. Closed-loop: mỗi client chờ response mới gửi tiếp
+### 4.1. Closed-Loop: Each Client Waits for a Response Before Sending Next
 
 ```text
 Client A: send → wait → receive → think → send
 Client B: send → wait → receive → think → send
 ```
 
-Tốc độ request thường tự giảm khi server chậm, vì client phải chờ. Mô hình này có thể phù hợp với người dùng tương tác hoặc hệ thống có giới hạn concurrency thực sự, nhưng không đại diện cho nguồn telemetry phát theo đồng hồ độc lập.
+The request rate naturally drops when the server slows down because the client must wait. This model may fit interactive users or systems with genuine concurrency limits, but does not represent telemetry sources emitting on an independent clock.
 
-### 4.2. Open-loop: phát theo lịch, không phụ thuộc response
+### 4.2. Open-Loop: Scheduled Emission Independent of Responses
 
 ```text
 t = 0 ms:  send scheduled request 1
 t = 1 ms:  send scheduled request 2
 t = 2 ms:  send scheduled request 3
-... response có thể đến muộn, không quyết định lịch phát.
+... response may arrive late, does not dictate emission schedule.
 ```
 
-Open-loop dùng một lịch arrival rate độc lập với latency server, phù hợp khi production nhận sự kiện theo lịch/từ nhiều nguồn độc lập. Máy phát tải cần đủ mạnh để không tự làm mất lịch phát; đo riêng thời điểm dự kiến, thời điểm thực gửi và khả năng chậm lịch.
+Open-loop uses an arrival rate schedule independent of server latency, suitable when production receives events on a schedule or from many independent sources. The load generator must be strong enough not to fall behind its own schedule; measure scheduled time, actual send time, and schedule lag separately.
 
-### 4.3. Coordinated omission: đo thiếu những khoảng thời gian xấu
+### 4.3. Coordinated Omission: Missing Bad Intervals in Measurements
 
-Khi server chậm, một client closed-loop ngừng gửi request mới và chỉ ghi latency của những request đã thực sự phát. Những request **lẽ ra xuất hiện** nếu nguồn phát độc lập sẽ biến mất khỏi tập đo, khiến p99 nhìn đẹp giả tạo.
+When the server slows down, a closed-loop client stops sending new requests and only records the latency of requests actually emitted. Requests that **would have arrived** under an independent source vanish from the dataset, making p99 look artificially good.
 
-Để tránh kết luận sai:
+To avoid wrong conclusions:
 
-1. Lưu đủ scheduled, attempted, admitted, completed, failed và timed out.
-2. Định nghĩa latency từ thời điểm lên lịch khi đánh giá open-loop, hoặc báo riêng scheduling delay.
-3. Không lọc timeout khỏi báo cáo độ tin cậy rồi gọi phần còn lại là “toàn bộ workload”.
-4. Đo CPU, NIC và queue của máy phát tải; khi generator quá tải, offered load thực không còn như yêu cầu.
-5. Giữ nguyên mô hình phát tải khi so sánh cấu hình; không trộn kết quả open-loop với closed-loop.
+1. Record all of scheduled, attempted, admitted, completed, failed, and timed out.
+2. Define latency from the scheduled timestamp when evaluating open-loop, or report scheduling delay separately.
+3. Do not filter timeouts out of the reliability report and call the remainder "the entire workload".
+4. Measure CPU, NIC, and queues of the load generator; when the generator overloads, actual offered load no longer matches the target.
+5. Keep the load generation model unchanged when comparing configurations; do not mix open-loop and closed-loop results.
 
-**Kết luận bước mô hình:** Nếu chưa biết traffic phát ra theo quy luật nào và giới hạn nào khiến client ngừng gửi, chưa thể tin một biểu đồ throughput/latency.
-## 5. Ước lượng ngân sách trước khi tăng tham số
+**Modeling step conclusion:** If you do not yet know the traffic arrival pattern and what limits cause clients to stop sending, you cannot trust a throughput/latency chart.
+## 5. Estimating Budgets Before Increasing Parameters
 
-### 5.1. Little's Law cho lượng request in-flight
+### 5.1. Little's Law for In-Flight Requests
 
-Ở trạng thái ổn định, trong cùng một ranh giới đo:
+In steady state, within the same measurement boundary:
 
 \[
 L = \lambda W
 \]
 
-Trong đó `L` là số request trung bình đang trong hệ, `λ` là throughput hoàn tất trung bình và `W` là response time trung bình (đơn vị giây).
+Where `L` is the average number of requests in the system, `λ` is the average completed throughput, and `W` is the average response time (in seconds).
 
-Ví dụ `λ = 3.000 request/s`, `W = 25 ms = 0,025 s` thì:
+For example, if `λ = 3,000 requests/s`, `W = 25 ms = 0.025 s`, then:
 
 \[
 L = 3000 \times 0.025 = 75
 \]
 
-Trung bình có khoảng 75 request in-flight trong ranh giới này. **Không thay p99 vào công thức trên để tính “p99 concurrency”**: Little's Law sử dụng các đại lượng trung bình và giả định phù hợp. Burst và phân phối tail cần được đo thêm.
+On average there are about 75 in-flight requests within this boundary. **Do not substitute p99 into the formula above to compute "p99 concurrency"**: Little's Law uses averages and appropriate stationarity assumptions. Bursts and tail distributions must be measured separately.
 
-Đừng đánh đồng `L` với số TCP Channels. Một Channel có thể có 0 hoặc nhiều request outstanding tùy protocol, multiplexing và giới hạn per-channel.
+Do not equate `L` with the number of TCP Channels. A Channel can have 0 or many outstanding requests depending on protocol, multiplexing, and per-channel limits.
 
-### 5.2. Tính CPU demand sơ bộ
+### 5.2. Preliminary CPU Demand Calculation
 
-Nếu request cần trung bình `0,5 ms` CPU server, với 3.000 request/s, nhu cầu CPU xấp xỉ:
+If a request requires an average of `0.5 ms` of server CPU, at 3,000 requests/s, the CPU demand is approximately:
 
 \[
 3000 \times 0.0005 = 1.5 \ \text{CPU-seconds/second}
 \]
 
-Tức tương đương 1,5 logical cores chạy bận 100% chỉ cho phần CPU đó, chưa tính TLS, GC, kernel, logging, monitoring và các loại request khác. Với mục tiêu không vượt quá 60% utilization, phần việc này cần xấp xỉ `1,5 / 0,6 = 2,5` logical cores trước overhead.
+That is equivalent to 1.5 logical cores running 100% busy for that CPU portion alone, excluding TLS, GC, kernel, logging, monitoring, and other request types. With a target of not exceeding 60% utilization, this work requires approximately `1.5 / 0.6 = 2.5` logical cores before overhead.
 
-**Đây không phải công thức chọn số EventLoop.** Khi xử lý có blocking, CPU còn có thể rảnh nhưng tail latency vẫn tăng. Cần đo `EventLoop` lag, CPU per-thread, runnable tasks, thread states và downstream latency để quyết định.
+**This is not a formula for choosing the EventLoop count.** When processing involves blocking, CPU may still have idle headroom while tail latency climbs. You need to measure `EventLoop` lag, per-thread CPU, runnable tasks, thread states, and downstream latency to decide.
 
-### 5.3. Tính lưu lượng theo chiều và kích thước frame
+### 5.3. Calculating Traffic by Direction and Frame Size
 
-Với 3.000 request/s, request 1 KiB và response 4 KiB trung bình:
+With 3,000 requests/s, average 1 KiB request and 4 KiB response:
 
-- Inbound payload ≈ 3.000 KiB/s ≈ **2,93 MiB/s**.
-- Outbound payload ≈ 12.000 KiB/s ≈ **11,72 MiB/s**.
+- Inbound payload ≈ 3,000 KiB/s ≈ **2.93 MiB/s**.
+- Outbound payload ≈ 12,000 KiB/s ≈ **11.72 MiB/s**.
 
-Đây mới là application payload, chưa có overhead TCP/IP, TLS records, ACK, retransmission, keepalive và mã hóa framing. Kích thước peak/burst có thể lớn hơn trung bình nhiều lần; traffic UDP lại có overhead datagram/drop khác TCP.
+This is only application payload, excluding TCP/IP overhead, TLS records, ACKs, retransmissions, keepalives, and framing encoding. Peak/burst sizes can be several times larger than the average; UDP traffic also has datagram/drop overhead different from TCP.
 
-Với hàng trăm nghìn messages rất nhỏ mỗi giây, overhead *số frame/packets* có thể nổi bật hơn bandwidth tính bằng byte. Do đó benchmark phải ghi cả requests/s, messages/s, packets/s và bytes/s khi thích hợp.
+With hundreds of thousands of very small messages per second, *frame/packet rate* overhead can dominate over byte bandwidth. Therefore benchmarks should record requests/s, messages/s, packets/s, and bytes/s when appropriate.
 
-### 5.4. Suy nghĩ về memory trên mỗi Channel và mỗi request
+### 5.4. Reasoning About Memory per Channel and per Request
 
-Một ngân sách tư duy:
+A mental budget:
 
 \[
 M_{total} \approx M_{JVM} + N_{conn}M_{conn}
 + N_{inflight}M_{request} + M_{outbound} + M_{TLS}
 \]
 
-Tùy công cụ đo, các nhóm có thể chồng nhau; đây là cách liệt kê chi phí, **không phải phép cộng chính xác nếu các nhóm đã tính trùng**. Theo dõi cả heap, direct memory, native allocator, thread stack, kernel socket memory và cgroup RSS.
+Depending on measurement tools, groups may overlap; this is a way to enumerate costs, **not an exact sum if groups double-count**. Track heap, direct memory, native allocator, thread stacks, kernel socket memory, and cgroup RSS.
 
-Ví dụ 10.000 Channels có trung bình 12 KiB state/buffer liên quan mỗi Channel đã tiêu tốn khoảng 117 MiB trước các phần khác. Lấy số thực từ profiling và metrics, không coi 12 KiB là hằng số của Netty.
+For example, 10,000 Channels with an average of 12 KiB of per-Channel state/buffers already consume about 117 MiB before other components. Take real numbers from profiling and metrics; do not treat 12 KiB as a Netty constant.
 
-Với retained `ByteBuf` và business queue: một queue 2.000 phần tử × 64 KiB/frame có thể giữ gần 125 MiB payload, chưa tính worker đang chạy, buffers, object graph và những message đang chờ write. Bounded queue theo **số request** nên đi kèm giới hạn tổng **số byte** nếu payload phân phối rộng.
+For retained `ByteBuf`s and business queues: a queue of 2,000 elements × 64 KiB/frame can hold nearly 125 MiB of payload, excluding active workers, buffers, object graphs, and messages waiting to be written. A queue bounded by **request count** should be paired with a total **byte limit** if payloads have a wide size distribution.
 
-### 5.5. Queue budget theo deadline, không theo giá trị “rộng rãi”
+### 5.5. Queue Budget by Deadline, Not "Generous" Values
 
-Nếu mục tiêu p99 end-to-end 200 ms, ứng dụng không thể tiếp nhận một request có khả năng phải nằm trong queue hàng giây mà vẫn hứa đạt SLO. Cần:
+If the end-to-end p99 target is 200 ms, the application cannot admit a request that may sit in a queue for seconds and still promise to meet the SLO. You must:
 
-1. Đo riêng `queue_wait` và `business_duration` theo phân phối.
-2. Đặt deadline từng loại request, tính thời gian còn lại ngay lúc admission.
-3. Giới hạn global/per-channel WIP và kích thước queue theo khả năng hoàn tất, không theo số kết nối.
-4. Từ chối sớm hoặc tạm dừng nguồn phát khi không còn capacity; không âm thầm giữ request đến khi hết hạn.
-5. Kiểm thử tail latency và tỷ lệ từ chối trong overload, đồng thời kiểm tra thời gian hệ thống trở lại bình thường sau burst.
+1. Measure `queue_wait` and `business_duration` distributions separately.
+2. Set deadlines per request type and compute remaining time right at admission.
+3. Bound global/per-channel WIP and queue size according to completion capacity, not connection count.
+4. Reject early or pause the producer when no capacity remains; do not silently hold requests until they expire.
+5. Test tail latency and rejection rate under overload, and check the time it takes the system to return to normal after a burst.
 
-Có thể dùng `L_q = \lambda W_q` cho **trung bình** ở đoạn queue khi hệ ổn định và ranh giới đo nhất quán; không dùng công thức này để tự suy ngưỡng p99.
+You can use `L_q = \lambda W_q` for the **average** at the queue segment when the system is stable and measurement boundaries are consistent; do not use this formula to derive p99 thresholds.
 
-## 6. Chuyển workload thành giả thuyết cấu hình Netty
+## 6. Translating Workload into Netty Configuration Hypotheses
 
-Mỗi tham số nên gắn với **một bottleneck và phép đo có thể bác bỏ giả thuyết**.
+Each parameter should be tied to **a bottleneck and a measurement that can falsify the hypothesis**.
 
-| Hiện tượng quan sát | Đặt câu hỏi trước khi chỉnh | Nhóm cấu hình/thiết kế |
+| Observed Symptom | Question to Ask Before Tuning | Configuration/Design Group |
 | --- | --- | --- |
-| EventLoop CPU cao, lag tăng | Có CPU-bound/blocking code trong handler không? | Offload nghiệp vụ, cân nhắc số EventLoop |
-| EventLoop rảnh nhưng p99 cao | DB/RPC chậm hay queue đã đầy? | Bounded business pool, downstream timeout/quota |
-| Nhiều Channel idle, bộ nhớ cao | Per-channel state, TLS và socket buffers lớn bao nhiêu? | Connection lifecycle, timers, buffer budget |
-| TLS handshakes/s cao | Kết nối churn hay client reconnect storm? | Reuse connection, TLS config, handshake capacity |
-| Frame nhỏ, tốc độ message lớn | Overhead decoder/syscall/flush chiếm bao nhiêu? | Framing, batching phù hợp, pipeline tối giản |
-| Payload lớn và direct memory tăng | Giữ `ByteBuf` bao lâu, release đúng không? | Allocator, copy/retain, byte budget, leak checks |
-| Client đọc chậm, outbound ùn lại | `isWritable()` có giảm, pending bytes tăng? | Write buffer watermarks và inbound pause |
-| Burst 5x làm queue tăng mãi | Có admission limit/deadline không? | Global/per-channel WIP, reject policy |
-| Nhiều TCP connect lỗi | Kernel, FD, backlog hay TLS? | `SO_BACKLOG`, connect timeout, socket limits |
-| UDP nhiều drop | Kernel receive buffer, packet rate? | Packet sizing, receive budget, drop policy |
+| High EventLoop CPU, increasing lag | Is there CPU-bound/blocking code in handlers? | Offload business work, consider EventLoop count |
+| Idle EventLoop but high p99 | Is DB/RPC slow or is the queue full? | Bounded business pool, downstream timeout/quota |
+| Many idle Channels, high memory | How large are per-channel state, TLS, and socket buffers? | Connection lifecycle, timers, buffer budget |
+| High TLS handshakes/s | Connection churn or client reconnect storm? | Connection reuse, TLS config, handshake capacity |
+| Small frames, high message rate | How much overhead is from decoder/syscall/flush? | Framing, appropriate batching, minimal pipeline |
+| Large payloads and growing direct memory | How long are `ByteBuf`s held, are they released properly? | Allocator, copy/retain, byte budget, leak checks |
+| Slow-reading client, outbound backing up | Does `isWritable()` drop, do pending bytes grow? | Write buffer watermarks and inbound pause |
+| 5x burst makes queue grow indefinitely | Is there an admission limit/deadline? | Global/per-channel WIP, reject policy |
+| Many TCP connect errors | Kernel, FD, backlog, or TLS? | `SO_BACKLOG`, connect timeout, socket limits |
+| Heavy UDP drops | Kernel receive buffer, packet rate? | Packet sizing, receive budget, drop policy |
 
-### 6.1. Số EventLoop không tương ứng số connection
+### 6.1. EventLoop Count Does Not Correspond to Connection Count
 
-`NioEventLoopGroup` multiplex nhiều `Channel` lên một số luồng event loop. Không tạo một thread per connection. Số luồng cần xét CPU quota/cgroup, blocking trong pipeline, network syscall load, crypto/codec cost và phân bố channel.
+`NioEventLoopGroup` multiplexes many `Channel`s onto a number of event loop threads. Do not create one thread per connection. Thread count needs to account for CPU quota/cgroup, blocking in the pipeline, network syscall load, crypto/codec cost, and channel distribution.
 
-Một kế hoạch thử hợp lý có thể là 2, 4, 8 EventLoop trên **cùng máy và cùng workload**; đây là mức so sánh minh họa, không phải khuyến nghị mặc định. Chỉ tăng nếu số liệu cho thấy EventLoop đang là bottleneck và CPU còn headroom.
+A reasonable experiment plan might be 2, 4, 8 EventLoops on **the same machine and same workload**; these are illustrative comparison points, not default recommendations. Increase only if metrics show the EventLoop is the bottleneck and CPU headroom remains.
 
-**Không gọi** `Thread.sleep()`, `Future.get()`, blocking DB/RPC hoặc `sync()` trong handler chạy trên EventLoop. Đẩy việc chậm sang worker bounded hoặc API I/O bất đồng bộ. Tránh `CallerRunsPolicy` nếu nó có thể khiến task blocking chạy ngay trên EventLoop lúc worker pool đầy.
+**Do not call** `Thread.sleep()`, `Future.get()`, blocking DB/RPC, or `sync()` inside handlers running on an EventLoop. Offload slow work to a bounded worker pool or use asynchronous I/O APIs. Avoid `CallerRunsPolicy` if it can execute blocking tasks directly on the EventLoop when the worker pool is full.
 
-### 6.2. `ByteBuf`, codec và batching
+### 6.2. `ByteBuf`, Codecs, and Batching
 
-- `LineBasedFrameDecoder(maxLength)` hoặc `LengthFieldBasedFrameDecoder(maxFrameLength, ...)` phải có giới hạn; không bỏ validation để lấy throughput cao.
-- Tải nhiều frame nhỏ khác rất nhiều với tải ít frame lớn: frame nhỏ nhạy callback/flush overhead; frame lớn nhạy copy, direct-memory retention và bandwidth.
-- Copy dữ liệu sang DTO nhỏ đôi khi an toàn/dễ kiểm soát hơn giữ `ByteBuf` qua queue. `retainedDuplicate()` tránh copy nhưng phải có owner release rõ ràng ở success/reject/cancel.
-- `writeAndFlush()` cho từng thông điệp có thể tốn nhiều flush; batching hợp lý giúp throughput nhưng tăng chờ và cần tôn trọng deadline.
-- TLS/mTLS làm thay đổi CPU, handshake latency, buffering và memory; **không dùng benchmark plaintext để suy hiệu năng TLS production**.
+- `LineBasedFrameDecoder(maxLength)` or `LengthFieldBasedFrameDecoder(maxFrameLength, ...)` must have limits; do not remove validation just to get higher throughput.
+- Workloads with many small frames differ greatly from workloads with few large frames: small frames are sensitive to callback/flush overhead; large frames are sensitive to copying, direct-memory retention, and bandwidth.
+- Copying data into a small DTO is sometimes safer and easier to control than passing a `ByteBuf` through queues. `retainedDuplicate()` avoids copying but must have a clear release owner across success/reject/cancel paths.
+- Calling `writeAndFlush()` for every single message can incur many flushes; sensible batching helps throughput but increases wait time and must respect deadlines.
+- TLS/mTLS changes CPU, handshake latency, buffering, and memory; **do not use plaintext benchmarks to infer production TLS performance**.
 
-### 6.3. `autoRead` và `isWritable` không thay thế admission control
+### 6.3. `autoRead` and `isWritable` Do Not Replace Admission Control
 
-`Channel.isWritable()` phản ánh tình trạng outbound write buffer và writability flags; không cho biết database có thể nhận thêm request. `channel.config().setAutoRead(false)` giảm số lượt đọc tiếp theo, nhưng không hủy frame đã decode hoặc task đã vào queue. Cần kết hợp:
+`Channel.isWritable()` reflects the outbound write buffer and writability flags; it does not tell you whether the database can accept more requests. `channel.config().setAutoRead(false)` reduces subsequent read attempts, but does not cancel already-decoded frames or tasks already queued. Combine:
 
 ```text
 Global WIP <= global admission limit
@@ -256,24 +256,24 @@ Frame length <= protocol maximum
 Each request <= deadline / resource budget
 ```
 
-Khi vượt hạn mức, định nghĩa trả lỗi, tạm dừng hoặc đóng kết nối theo giao thức. Không tạo hàng đợi vô hạn để “tránh lỗi”, vì như thế thường đổi failure nhanh thành timeout chậm và memory pressure.
+When limits are exceeded, define whether to return an error, pause, or close the connection per protocol. Do not create unbounded queues to "avoid errors," because that typically turns fast failures into slow timeouts and memory pressure.
 
-### 6.4. Những tham số transport thường bị hiểu sai
+### 6.4. Frequently Misunderstood Transport Parameters
 
-| Tùy chọn | Tác dụng chính | Không được suy rằng |
+| Option | Primary Effect | Must Not Assume That |
 | --- | --- | --- |
-| `SO_BACKLOG` | Gợi ý backlog listen TCP, còn phụ thuộc OS | Tăng backlog sẽ tăng business throughput |
-| `TCP_NODELAY` | Tác động lên Nagle's algorithm | Bật luôn tốt hơn trong mọi workload |
-| `SO_KEEPALIVE` | TCP keepalive kernel | Có sẵn heartbeat ứng dụng hoặc request timeout |
-| `SO_RCVBUF`/`SO_SNDBUF` | Socket buffers, chịu ảnh hưởng OS | Giá trị lớn luôn giảm tail latency |
-| `CONNECT_TIMEOUT_MILLIS` | Timeout kết nối TCP | Đã giới hạn TLS handshake và app auth |
-| `WRITE_BUFFER_WATER_MARK` | Low/high threshold trạng thái outbound writability | Giới hạn business queue hoặc tổng memory toàn tiến trình |
+| `SO_BACKLOG` | TCP listen backlog hint, still OS-dependent | Increasing backlog increases business throughput |
+| `TCP_NODELAY` | Affects Nagle's algorithm | Enabling it is always better for every workload |
+| `SO_KEEPALIVE` | Kernel TCP keepalive | It replaces application heartbeats or request timeouts |
+| `SO_RCVBUF`/`SO_SNDBUF` | Socket buffers, influenced by OS | Larger values always reduce tail latency |
+| `CONNECT_TIMEOUT_MILLIS` | TCP connect timeout | It also bounds TLS handshake and app auth |
+| `WRITE_BUFFER_WATER_MARK` | Low/high thresholds for outbound writability state | It bounds the business queue or total process memory |
 
-Đối với TLS phải có timeout riêng cho handshake, kiểm tra certificate chain/hostname theo chính sách; không dùng trust-all chỉ để “lấy benchmark đẹp”.
+For TLS, set a separate handshake timeout and verify certificate chain/hostname according to policy; do not use trust-all just to "get a nice benchmark."
 
-## 7. Biến mô hình thành kịch bản benchmark tái lập
+## 7. Turning the Model into a Reproducible Benchmark Scenario
 
-Ví dụ **load contract** bằng YAML để minh họa cách đặc tả, không phải một file cần tạo thêm:
+An example **load contract** in YAML to illustrate specification style, not an extra file you must create:
 
 ```yaml
 scenario: netty-scenario-v1
@@ -317,39 +317,39 @@ measure:
   - active_connections_and_tls_handshakes
 ```
 
-Con số trong ví dụ chỉ dành cho bài học; cần điền từ yêu cầu thực tế. Phải lưu phiên bản Netty/JDK chính xác, TLS cipher/provider, JVM flags, hardware, số server instances, dataset/cache state và địa hình mạng.
+The numbers in the example are for the lesson only; fill them in from actual requirements. Record exact Netty/JDK versions, TLS cipher/provider, JVM flags, hardware, number of server instances, dataset/cache state, and network topology.
 
-### 7.1. Bộ kịch bản ít nhất cần có
+### 7.1. Minimum Suite of Scenarios Needed
 
-| Kịch bản | Cách chạy | Đo điều gì |
+| Scenario | How to Run | What It Measures |
 | --- | --- | --- |
-| Baseline | Tải thấp, ổn định | Chi phí handler không nghẽn |
-| Step load | Tăng offered RPS theo từng bước đủ dài | Điểm saturation và p99 |
-| Soak | Peak dự kiến trong nhiều giờ | Leak, GC, FD/direct memory |
-| Burst | Tải 5× trong 10 giây | Queue/reject và time-to-recover |
-| Connection churn | Mở/đóng TCP + TLS nhiều | Accept, handshake CPU, cleanup |
-| Slow reader | Client gửi nhanh nhưng đọc response chậm | `isWritable()`, pending bytes |
-| Slow downstream | Giả lập DB/RPC chậm | Queue wait, admission, timeouts |
-| Malformed input | Oversized/invalid frames | Decoder limits và resource safety |
-| Failure/reconnect | Restart upstream/cắt network | Retry storm, idempotency, phục hồi |
+| Baseline | Low, steady load | Uncontended handler cost |
+| Step load | Increase offered RPS in sufficiently long steps | Saturation point and p99 |
+| Soak | Expected peak for many hours | Leaks, GC, FD/direct memory |
+| Burst | 5× load for 10 seconds | Queue/reject and time-to-recover |
+| Connection churn | Frequent TCP + TLS open/close | Accept, handshake CPU, cleanup |
+| Slow reader | Client sends fast but reads responses slowly | `isWritable()`, pending bytes |
+| Slow downstream | Simulated slow DB/RPC | Queue wait, admission, timeouts |
+| Malformed input | Oversized/invalid frames | Decoder limits and resource safety |
+| Failure/reconnect | Restart upstream / cut network | Retry storm, idempotency, recovery |
 
-### 7.2. Vòng lặp benchmark có ý nghĩa
+### 7.2. A Meaningful Benchmark Loop
 
-1. **Chuẩn hóa máy và dataset:** cố định topology, CPU quota, memory, JVM version, GC, TLS settings và trạng thái cache cần kiểm soát.
-2. **Warmup:** để JIT và connection pools ổn định; có bài cold-start riêng nếu cần.
-3. **Phát tải đúng lịch:** phân biệt scheduled vs actual sends, không để generator nghẽn mà không báo.
-4. **Đo hai phía:** client end-to-end latency, server metrics và downstream metrics có cùng cửa sổ thời gian.
-5. **Giữ nguyên biến nền:** cùng kịch bản/máy/dataset khi thay tham số; lặp lại nhiều lần để kiểm tra nhiễu.
-6. **Kiểm chứng overload:** không chỉ đo điểm throughput đẹp nhất; xem memory, reject rate, backlog và recovery khi burst kết thúc.
-7. **Ghi kết quả lẫn lỗi:** báo percentile, sample count, timeout, failed, rejected, offered/admitted/completed, resource peaks.
-8. **Đặt điều kiện rollback:** nếu throughput cải thiện nhưng lỗi hoặc p99 vượt SLO, thay đổi có thể không chấp nhận.
+1. **Standardize machine and dataset:** fix topology, CPU quota, memory, JVM version, GC, TLS settings, and controlled cache state.
+2. **Warmup:** allow JIT and connection pools to stabilize; run a separate cold-start test if needed.
+3. **Emit load on schedule:** distinguish scheduled vs actual sends; do not let the generator bottleneck silently.
+4. **Measure both sides:** client end-to-end latency, server metrics, and downstream metrics over the same time window.
+5. **Hold background variables constant:** same scenario/machine/dataset when changing a parameter; repeat multiple times to check variance.
+6. **Verify overload:** do not measure only the prettiest throughput point; inspect memory, reject rate, backlog, and recovery after the burst ends.
+7. **Record results including errors:** report percentiles, sample counts, timeouts, failed, rejected, offered/admitted/completed, and resource peaks.
+8. **Define rollback criteria:** if throughput improves but errors or p99 violate the SLO, the change may be unacceptable.
 
-**Tín hiệu cần giữ riêng:** write future của Netty thành công không chứng minh client đọc xong response; chỉ client mới đo được latency end-to-end theo hợp đồng dịch vụ.
-## 8. Ví dụ Java Netty: đặt điểm đo tối thiểu trước khi tuning
+**Signal to keep separate:** a successful Netty write future does not prove the client finished reading the response; only the client can measure end-to-end latency per the service contract.
+## 8. Java Netty Example: Placing Minimal Measurement Points Before Tuning
 
-Mẫu dưới dùng **Netty 4.1.x, JDK 17**, TCP line protocol để minh họa cách ghi nhận các bộ đếm ở những ranh giới có nghĩa. Ví dụ **không chạy TLS hay nghiệp vụ thực**, do đó không được dùng throughput của nó để tuyên bố năng lực của một service production dùng TLS, database hoặc payload lớn.
+The sample below uses **Netty 4.1.x, JDK 17** with a TCP line protocol to illustrate recording counters at meaningful boundaries. The example **does not run TLS or real business logic**, so its throughput must not be used to claim capacity for a production service using TLS, databases, or large payloads.
 
-### 8.1. TCP line server có giới hạn frame và metrics
+### 8.1. TCP Line Server with Frame Limits and Metrics
 
 ```java
 // MeasuredLineServer.java -- Netty 4.1.x / JDK 17
@@ -375,7 +375,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.LongAdder;
 
 public final class MeasuredLineServer {
-    // Các counter dùng chung giữa nhiều EventLoop.
+    // Counters shared across multiple EventLoops.
     private static final LongAdder OPEN_CONNECTIONS = new LongAdder();
     private static final LongAdder RECEIVED_FRAMES = new LongAdder();
     private static final LongAdder WRITE_OK = new LongAdder();
@@ -386,7 +386,7 @@ public final class MeasuredLineServer {
         NioEventLoopGroup boss = new NioEventLoopGroup(1);
         NioEventLoopGroup io = new NioEventLoopGroup();
 
-        // Reporter không chạy trên Netty EventLoop.
+        // Reporter does not run on the Netty EventLoop.
         ScheduledExecutorService reporter =
                 Executors.newSingleThreadScheduledExecutor();
         try {
@@ -428,7 +428,7 @@ public final class MeasuredLineServer {
                         OVERLOADED.sum());
             }, 5, 5, TimeUnit.SECONDS);
 
-            // Chờ ngoài EventLoop; server chạy tới khi listener đóng.
+            // Wait outside the EventLoop; server runs until the listener closes.
             server.closeFuture().sync();
         } finally {
             reporter.shutdownNow();
@@ -458,15 +458,15 @@ public final class MeasuredLineServer {
                 ChannelHandlerContext ctx, String request) {
             RECEIVED_FRAMES.increment();
 
-            // Đây chỉ là tín hiệu outbound Netty, không phải
-            // bằng chứng business worker/DB còn capacity.
+            // This is only a Netty outbound signal, not
+            // proof that business workers/DB still have capacity.
             if (!ctx.channel().isWritable()) {
                 OVERLOADED.increment();
-                ctx.close(); // Demo: không tích lũy response thêm.
+                ctx.close(); // Demo: do not accumulate more responses.
                 return;
             }
 
-            // Giả lập response cố định, không blocking EventLoop.
+            // Simulate a fixed response without blocking the EventLoop.
             ctx.writeAndFlush("OK\n")
                     .addListener((ChannelFutureListener) future -> {
                         if (future.isSuccess()) {
@@ -488,145 +488,142 @@ public final class MeasuredLineServer {
 }
 ```
 
-Trong ví dụ:
+In the example:
 
-- `RECEIVED_FRAMES` đếm **frame đã qua decoder**, không đếm byte TCP hay request nghiệp vụ hoàn chỉnh theo contract thực.
-- `WRITE_OK` đếm thành công của write future Netty, không đếm số response client đã nhận/đọc.
-- `OPEN_CONNECTIONS` đếm socket active theo handler, không phải số request in-flight.
-- `OVERLOADED` chỉ đo một tình huống outbound không writable. Nó không đo worker queue, database pool hay overall admission.
-- `LongAdder.sum()` là snapshot trong môi trường đa luồng, thích hợp quan sát; **không dùng** làm cơ chế admission nguyên tử.
-- `LineBasedFrameDecoder(4096)` chặn frame quá giới hạn. Không bỏ max frame length để benchmark throughput.
-- Không có phép đo p95/p99. Muốn làm benchmark thật phải thêm histogram và client-observed latency, không đo bằng cách in log từng request trên EventLoop.
+- `RECEIVED_FRAMES` counts **frames that passed the decoder**, not TCP bytes or complete business requests under a real contract.
+- `WRITE_OK` counts successes of the Netty write future, not the number of responses the client received/read.
+- `OPEN_CONNECTIONS` counts sockets active at the handler, not in-flight requests.
+- `OVERLOADED` only measures one non-writable outbound condition. It does not measure worker queues, database pools, or overall admission.
+- `LongAdder.sum()` is a snapshot in a multithreaded environment, suitable for observation; **do not use** it as an atomic admission mechanism.
+- `LineBasedFrameDecoder(4096)` blocks oversized frames. Do not remove the max frame length to benchmark throughput.
+- There is no p95/p99 measurement. For a real benchmark, add a histogram and client-observed latency; do not measure by logging every request on the EventLoop.
 
-Việc server trả một `OK` cực ngắn giúp cô lập chi phí I/O và một phần codec, nhưng để đo ứng dụng thật phải thay thế workload bằng request/response mix, business service time, TLS và các tình huống failure tương ứng. Khi muốn đánh giá khả năng chịu tải thực, cần benchmark với **client workload generator độc lập**, không tự suy từ tốc độ bộ đếm của echo server.
+Returning a tiny `OK` helps isolate I/O and partial codec costs, but to measure a real application you must replace the workload with the actual request/response mix, business service time, TLS, and corresponding failure scenarios. When evaluating real load capacity, benchmark with an **independent client workload generator**, rather than extrapolating from echo server counter rates.
 
-### 8.2. Một bản ghi kết quả benchmark có ý nghĩa
+### 8.2. A Meaningful Benchmark Result Record
 
 ```text
 Scenario:          netty-scenario-v1
 Scheduled load:    3000 requests/s
-Actual send rate:  (phải đo)
-Server admitted:   (phải đo)
-Client completed:  (phải đo)
-Client timeout:    (phải đo)
-Rejected:          (phải đo)
-Client E2E p50:    (phải đo)
-Client E2E p95:    (phải đo)
-Client E2E p99:    (phải đo)
-EventLoop lag p99: (phải đo)
-Worker queue p99:  (phải đo)
-Heap/direct peak:  (phải đo)
-TLS handshake p99: (phải đo)
-Time-to-recover:   (phải đo)
+Actual send rate:  (must measure)
+Server admitted:   (must measure)
+Client completed:  (must measure)
+Client timeout:    (must measure)
+Rejected:          (must measure)
+Client E2E p50:    (must measure)
+Client E2E p95:    (must measure)
+Client E2E p99:    (must measure)
+EventLoop lag p99: (must measure)
+Worker queue p99:  (must measure)
+Heap/direct peak:  (must measure)
+TLS handshake p99: (must measure)
+Time-to-recover:   (must measure)
 ```
 
-Các dấu “phải đo” là chỗ trống có chủ đích, **không phải số liệu thực tế**. Báo cáo phải chứa số lượng sample, khoảng thời gian đo và latency của request lỗi/timeout được xử lý trong thống kê thế nào.
+The "(must measure)" markers are intentional placeholders, **not actual data**. Reports must include sample counts, measurement duration, and how error/timeout request latencies are handled in statistics.
 
-## 9. Đọc số liệu để xác định bottleneck
+## 9. Reading Metrics to Identify Bottlenecks
 
-### 9.1. Các nhóm metrics cần thu
+### 9.1. Metric Groups to Collect
 
-| Nhóm | Metric | Dấu hiệu cần chú ý |
+| Group | Metrics | Signals to Watch For |
 | --- | --- | --- |
-| Transport | active connections, connect rate/failures, packet/byte rate | Connect surge, chạm FD/kernel limits |
-| EventLoop | thread CPU, event-loop lag, handler execution time | Loop bị blocking/hot spot |
-| Decoder | frame size, reject size, decode errors, allocations | Input xấu hoặc payload lớn |
-| Memory | heap, direct memory, RSS, GC pauses, leak reports | Giữ `ByteBuf` quá lâu, cấp phát nhiều |
-| Business | active workers, queue depth, queue wait, completion rate | Worker saturation hoặc WIP bão hòa |
-| Downstream | DB/RPC latency, pool wait, timeout/retry | Bottleneck nằm ngoài Netty |
-| Outbound | `isWritable()` transitions, pending write bytes | Client đọc chậm hoặc network nghẽn |
-| TLS | handshake rate/time/failures, cipher/provider | CPU/latency tăng theo connection churn |
-| Client | scheduled/attempted/completed, p50/p95/p99, timeout | End-to-end SLO có đạt không |
-| Stability | time-to-recovery, reconnects, reject/drop rates | Phục hồi sau peak và failure |
+| Transport | active connections, connect rate/failures, packet/byte rate | Connect surge, hitting FD/kernel limits |
+| EventLoop | thread CPU, event-loop lag, handler execution time | Loop blocked or hot spot |
+| Decoder | frame size, reject size, decode errors, allocations | Malformed input or large payloads |
+| Memory | heap, direct memory, RSS, GC pauses, leak reports | `ByteBuf` held too long, excessive allocations |
+| Business | active workers, queue depth, queue wait, completion rate | Worker saturation or WIP saturation |
+| Downstream | DB/RPC latency, pool wait, timeout/retry | Bottleneck lies outside Netty |
+| Outbound | `isWritable()` transitions, pending write bytes | Slow-reading client or congested network |
+| TLS | handshake rate/time/failures, cipher/provider | CPU/latency scaling with connection churn |
+| Client | scheduled/attempted/completed, p50/p95/p99, timeout | Whether end-to-end SLO is met |
+| Stability | time-to-recovery, reconnects, reject/drop rates | Recovery after peaks and failures |
 
-Lưu ý chi phí metrics: histogram, tracing hoặc logging chi tiết có thể ảnh hưởng kết quả khi số message rất lớn. Kiểm soát label cardinality; không gắn request ID/Channel ID duy nhất vào mọi series. Có thể lấy mẫu trace để phân tích thay vì log toàn bộ payload.
+Note metric overhead: detailed histograms, tracing, or logging can skew results at very high message rates. Control label cardinality; do not attach a unique request ID or Channel ID to every series. Sample traces for analysis instead of logging entire payloads.
 
-### 9.2. Đọc một số dấu hiệu đối nghịch
+### 9.2. Interpreting Counterintuitive Signals
 
-- **CPU EventLoop thấp nhưng p99 cao:** có thể DB, lock, network hoặc client chậm. Đừng tăng số EventLoop trước khi thấy bằng chứng.
-- **Throughput đứng lại, queue chờ tăng:** service rate đã gần trần. Tăng queue length chủ yếu làm tail latency tệ hơn; cần giảm tải, tăng năng lực phần nghẽn hoặc từ chối.
-- **Direct memory tăng dù heap ổn:** kiểm tra `ByteBuf.retain()/release()`, queued payloads, TLS buffering và số Channel; không chỉ xem heap chart.
-- **Server write/s cao nhưng client success thấp:** nhiều write không được peer nhận, client timeout hoặc lỗi format/framing; phải đo phía client và trace request IDs.
-- **p99 trông rất thấp trong lúc nhiều request timeout:** báo cáo có thể loại request lỗi khỏi tập latency hoặc mắc coordinated omission. Đối chiếu với offered load và toàn bộ số lượng request.
-- **Tăng số EventLoop nhưng CPU không giảm:** phần bottleneck có thể nằm tại tài nguyên dùng chung, GC, TLS provider hoặc downstream.
-- **Hệ thống không sụp nhưng phục hồi rất chậm sau burst:** có thể do backlog quá lớn. Đặt giới hạn WIP/queue wait budget và chính sách fail fast.
+- **Low EventLoop CPU but high p99:** could be DB, locks, network, or slow clients. Do not increase EventLoops before seeing evidence.
+- **Throughput plateaus while queues grow:** service rate is near its ceiling. Increasing queue length mainly worsens tail latency; reduce load, increase capacity of the bottleneck, or reject.
+- **Direct memory grows while heap is stable:** inspect `ByteBuf.retain()/release()`, queued payloads, TLS buffering, and Channel count; do not look only at the heap chart.
+- **High server writes/s but low client success:** many writes are not received by the peer, clients are timing out, or there are format/framing errors; measure on the client side and trace request IDs.
+- **p99 looks very low while many requests time out:** the report may exclude failed requests from the latency set or suffer from coordinated omission. Cross-check against offered load and total request counts.
+- **Increasing EventLoop count does not reduce CPU:** the bottleneck may be shared resources, GC, the TLS provider, or downstream.
+- **The system does not crash but recovers very slowly after a burst:** likely due to an oversized backlog. Set WIP limits, queue wait budgets, and a fail-fast policy.
 
-### 9.3. Thử một thay đổi và dự kiến kết quả
+### 9.3. Testing One Change with Expected Outcomes
 
-Thay vì “tăng buffer vì latency cao”, hãy lập một thí nghiệm có thể bác bỏ:
+Instead of "increase buffer because latency is high," formulate a falsifiable experiment:
 
-> Ở open-loop 3.000 RPS, queue wait p99 lớn trong khi EventLoop lag thấp và worker pool đầy. Giả thuyết là throughput bị giới hạn bởi downstream. Nếu thêm concurrency downstream đã được kiểm chứng an toàn và giới hạn queue theo deadline, completion rate sẽ tăng hoặc thời gian chờ giảm mà không làm DB bão hòa.
+> Under open-loop 3,000 RPS, worker queue wait p99 is high while EventLoop lag is low and the worker pool is full. The hypothesis is that throughput is constrained by downstream. If we add safely verified downstream concurrency and bound the queue by deadline, completion rate will increase or wait time will drop without saturating the DB.
 
-Sau khi thay đổi, chạy lại **cùng** workload, so sánh client p99, success rate, queue wait, CPU, memory và downstream health. Nếu throughput tăng nhưng lỗi hoặc tail latency vượt SLO, phải đánh giá lại thay đổi. Không sửa đồng thời worker count, queue capacity, EventLoop count và TCP buffers rồi gán lợi ích cho một yếu tố.
+After the change, re-run the **same** workload and compare client p99, success rate, queue wait, CPU, memory, and downstream health. If throughput increases but errors or tail latency violate the SLO, the change must be re-evaluated. Do not change worker count, queue capacity, EventLoop count, and TCP buffers simultaneously and attribute the benefit to a single factor.
 
-## 10. Các sai lầm phổ biến
+## 10. Common Mistakes
 
-| Cách làm sai | Hệ quả | Cách khắc phục |
+| Wrong Practice | Consequence | Fix |
 | --- | --- | --- |
-| Chọn thread count theo số Channel | Quá nhiều threads, context switching | Đo event-loop CPU/lag trên workload thật |
-| Benchmark chỉ một frame 16 B | Che giấu payload/allocator/TLS cost | Dùng phân phối frame và response thật |
-| Chỉ đo request thành công | Giấu timeout/reject và tail | Báo offered/admitted/completed/failed |
-| Dùng closed-loop cho nguồn phát theo lịch | Tự giảm tải khi server chậm | Dùng open-loop và phát hiện coordinated omission |
-| Dùng queue gần như vô hạn | Heap/direct memory và latency tăng | Bounded queue, deadline, admission |
-| Tăng `SO_BACKLOG` để chữa database chậm | Sai lớp bottleneck | Đo accept path và downstream tách biệt |
-| Tăng `WRITE_BUFFER_WATER_MARK` để chữa client chậm | Giữ nhiều bytes outbound hơn | Giới hạn writes, backpressure |
-| `isWritable()==true` được coi như DB còn capacity | Không kiểm soát business queue | Downstream quota và WIP limit |
-| Tắt TLS trong benchmark production | Bỏ qua CPU/handshake/latency thật | Test TLS/mTLS đúng chính sách |
-| Dùng TLS trust-all cho nhanh | Làm sai thuộc tính bảo mật | Giữ certificate validation |
-| Chọn max throughput ngay trước OOM | Không có headroom, không phục hồi tốt | Chọn vùng healthy theo SLO |
-| Đổi nhiều tham số trong một lần | Không biết thay đổi nào gây hiệu ứng | Giữ điều kiện cố định, mỗi lần một giả thuyết |
-| Không đo load generator | RPS thực tế thấp hơn target | Quan sát CPU/GC/client scheduling delay |
-| Nhầm server write success là business success | Sai end-to-end kết quả | Client ACK/transaction-aware instrumentation |
+| Sizing thread count by Channel count | Too many threads, context switching | Measure event-loop CPU/lag under realistic load |
+| Benchmarking only a single 16 B frame | Hides payload/allocator/TLS costs | Use realistic frame and response distributions |
+| Measuring only successful requests | Hides timeouts/rejects and tail | Report offered/admitted/completed/failed |
+| Using closed-loop for scheduled sources | Load self-throttles when server slows | Use open-loop and detect coordinated omission |
+| Using nearly unbounded queues | Heap/direct memory and latency grow | Bounded queues, deadlines, admission control |
+| Increasing `SO_BACKLOG` to cure a slow DB | Wrong bottleneck layer | Measure accept path and downstream separately |
+| Increasing `WRITE_BUFFER_WATER_MARK` to cure slow clients | Retains more outbound bytes | Limit writes, apply backpressure |
+| Treating `isWritable()==true` as DB capacity | Uncontrolled business queue | Downstream quotas and WIP limits |
+| Disabling TLS in production benchmarks | Misses real CPU/handshake/latency | Test TLS/mTLS per actual policy |
+| Using TLS trust-all for convenience | Invalidates security properties | Keep certificate validation |
+| Picking max throughput right before OOM | No headroom, poor recovery | Choose healthy operating region within SLO |
+| Changing multiple parameters at once | Cannot tell which change caused the effect | Hold conditions fixed, one hypothesis at a time |
+| Not measuring the load generator | Actual RPS is lower than target | Observe generator CPU/GC/client scheduling delay |
+| Confusing server write success with business success | Wrong end-to-end conclusions | Client ACK/transaction-aware instrumentation |
 
-### Checklist trước khi chốt cấu hình
+### Checklist Before Finalizing Configuration
 
-- [ ] Workload mix, connection churn, payload distribution và burst đã được ghi thành contract.
-- [ ] Có SLO cho throughput hoàn tất, p95/p99, tỷ lệ lỗi, resource cap và time-to-recovery.
-- [ ] Chọn rõ open-loop/closed-loop; mọi số liệu đều có offered/attempted/completed.
-- [ ] Có phép đo từ client và server, không bỏ timeout trong báo cáo.
-- [ ] Frame/body limits, TLS authentication, ByteBuf ownership và backpressure vẫn được giữ.
-- [ ] Có bài soak, slow-reader, overload và reconnect ngoài steady state.
-- [ ] Load generator không chạm bottleneck hoặc mọi giới hạn generator đã được báo.
-- [ ] Mỗi thay đổi cấu hình có giả thuyết, baseline, điều kiện rollback và kết quả lặp lại.
+- [ ] Workload mix, connection churn, payload distribution, and bursts are documented as a contract.
+- [ ] SLOs exist for completed throughput, p95/p99, error rate, resource caps, and time-to-recovery.
+- [ ] Open-loop/closed-loop choice is explicit; all metrics include offered/attempted/completed.
+- [ ] Measurements exist from both client and server, without excluding timeouts from reports.
+- [ ] Frame/body limits, TLS authentication, ByteBuf ownership, and backpressure remain intact.
+- [ ] Soak, slow-reader, overload, and reconnect tests are included alongside steady state.
+- [ ] Load generator hits no bottleneck, or any generator limits are reported.
+- [ ] Every configuration change has a hypothesis, baseline, rollback condition, and reproducible results.
 
-## 11. Bài tập áp dụng
+## 11. Practice Exercises
 
-### Bài 1 — Xây một workload model cho IoT
+### Exercise 1 — Build an IoT Workload Model
 
-Service có 8.000 Channels, 80% heartbeat mỗi 30 giây, 20% gửi 5 telemetry frames/s. Frame 512 B, ACK 64 B. Hãy tính message/s và payload inbound/outbound trung bình theo giả định, rồi nêu điều gì cần bổ sung để ước lượng TLS, reconnect surge và peak.
+A service has 8,000 Channels: 80% send a heartbeat every 30 seconds, 20% send 5 telemetry frames/s. Frames are 512 B and ACKs are 64 B. Calculate the average messages/s and inbound/outbound payload rates under these assumptions, then state what else is needed to estimate TLS, reconnect surges, and peaks.
 
-### Bài 2 — Dùng Little's Law đúng chỗ
+### Exercise 2 — Apply Little's Law Properly
 
-Hệ hoàn tất trung bình 2.000 request/s, response time trung bình 40 ms. Tính số request trung bình trong hệ thống. Vì sao số này **không** phải p99 concurrency và không nên dùng trực tiếp làm queue capacity?
+A system completes an average of 2,000 requests/s with an average response time of 40 ms. Calculate the average number of requests in the system. Why is this number **not** p99 concurrency, and why should it not be used directly as queue capacity?
 
-### Bài 3 — Nhận diện coordinated omission
+### Exercise 3 — Identify Coordinated Omission
 
-Benchmark đặt target 3.000 RPS nhưng trong lúc server chậm, máy phát tải chỉ gửi được 2.100 RPS và báo p99 = 20 ms cho request thành công. Hãy giải thích vì sao chưa thể kết luận hệ thống đạt 3.000 RPS với p99 đó, và chỉ ra cần báo thêm các số nào.
+A benchmark targets 3,000 RPS, but while the server slows down, the load generator only sends 2,100 RPS and reports p99 = 20 ms for successful requests. Explain why you cannot conclude the system sustains 3,000 RPS at that p99, and specify which additional numbers must be reported.
 
-### Bài 4 — Tìm bottleneck trước khi tăng threads
+### Exercise 4 — Locate the Bottleneck Before Adding Threads
 
-Ở 3.000 RPS, EventLoop CPU 40%, DB p99 = 800 ms, worker queue tăng đều và request timeout tăng. Đề xuất ba phép đo/kiểm thử để xác định nguyên nhân. Liệu tăng NioEventLoopGroup có giúp không? Khi nào cần admission limit?
+At 3,000 RPS, EventLoop CPU is 40%, DB p99 = 800 ms, the worker queue grows steadily, and request timeouts increase. Propose three measurements/tests to identify the cause. Would increasing `NioEventLoopGroup` help? When is an admission limit needed?
 
-### Bài 5 — Kiểm tra slow reader và recovery
+### Exercise 5 — Test Slow Readers and Recovery
 
-Client vẫn gửi request nhưng đọc response rất chậm. Thiết kế kịch bản đo `Channel.isWritable()`, outbound pending bytes, WIP, direct memory, p99 và overload error. Khi dừng burst, điều gì chứng minh hệ thống đã phục hồi? Vì sao tăng write buffer không tự sửa nghẽn?
+Clients continue sending requests but read responses very slowly. Design a scenario measuring `Channel.isWritable()`, outbound pending bytes, WIP, direct memory, p99, and overload errors. Once the burst stops, what proves the system has recovered? Why does increasing the write buffer not fix congestion by itself?
 
-### Bài 6 — Quyết định kỹ thuật có thể review
+### Exercise 6 — Reviewable Engineering Decision
 
-Chọn hai mức cấu hình khác nhau cho một giả thuyết Netty (ví dụ số EventLoop hoặc queue capacity). Viết một trang mô tả: workload cố định, SLO, cách phát tải, metrics, kiểm thử lặp lại, dữ liệu so sánh cần có và điều kiện không chấp nhận cấu hình mới.
+Choose two different configuration values for a Netty hypothesis (for example, EventLoop count or queue capacity). Write a one-page specification: fixed workload, SLO, load generation method, metrics, repeat runs, required comparison data, and conditions for rejecting the new configuration.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao 10.000 kết nối có thể tạo ra nhiều mức tải khác nhau?
-2. Offered load, admitted load và completed throughput khác nhau thế nào?
-3. Khi nào open-loop phù hợp hơn closed-loop?
-4. Vì sao không thể lấy p99 latency thay cho thời gian trung bình trong Little's Law?
-5. `WriteBufferWaterMark` và `SO_BACKLOG` giới hạn những tầng nào?
-6. Khi nào nên tăng EventLoop và khi nào cần tối ưu downstream?
-7. Benchmark không có TLS có áp dụng cho TLS/mTLS production không?
-8. Vì sao time-to-recovery quan trọng khi hệ thống có backpressure?
+1. Why can 10,000 connections generate vastly different levels of load?
+2. How do offered load, admitted load, and completed throughput differ?
+3. When is open-loop more appropriate than closed-loop?
+4. Why can't p99 latency replace average time in Little's Law?
+5. Which layers do `WriteBufferWaterMark` and `SO_BACKLOG` bound?
+6. When should you increase EventLoops versus optimizing downstream?
+7. Do non-TLS benchmarks apply to production TLS/mTLS?
+8. Why does time-to-recovery matter when a system uses backpressure?
 
-**Điểm cốt lõi:** Mô hình tải là đầu vào của mọi quyết định tối ưu Netty. Hãy định lượng connection lifecycle, request arrival, message mix, kích thước payload, service time, TLS, burst và SLO trước; đo end-to-end từ client cùng tài nguyên server; xác định bottleneck rồi mới chỉnh `EventLoop`, worker pool, decoder, `ByteBuf` và buffer/watermarks. Cấu hình tốt là cấu hình **đạt mục tiêu dưới tải đại diện và phục hồi có kiểm soát**, không phải cấu hình có số thread hoặc buffer lớn nhất.
-
-
-
+**Core takeaway:** The load model is the input to every Netty tuning decision. Quantify connection lifecycles, request arrivals, message mix, payload sizes, service times, TLS, bursts, and SLOs first; measure end-to-end from the client alongside server resources; identify the bottleneck before adjusting `EventLoop`, worker pools, decoders, `ByteBuf`, and buffers/watermarks. A good configuration is one that **meets objectives under representative load and recovers in a controlled manner**, not the one with the largest thread count or buffer size.

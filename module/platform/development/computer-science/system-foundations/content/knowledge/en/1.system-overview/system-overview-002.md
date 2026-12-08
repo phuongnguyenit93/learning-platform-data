@@ -1,29 +1,29 @@
-# Các lớp trừu tượng: mạch số, tập lệnh, hệ điều hành và ứng dụng
+# Abstraction Layers: Digital Circuits, Instruction Sets, Operating Systems, and Applications
 
-## 1. Vì sao máy tính được tổ chức thành nhiều lớp trừu tượng?
+## 1. Why Are Computers Organized into Multiple Abstraction Layers?
 
-Một ứng dụng có thể hiển thị trang web, chỉnh sửa ảnh hoặc tính toán dữ liệu mà không cần biết transistor trong CPU chuyển trạng thái như thế nào. Khi chương trình đọc một tệp, nó thường dùng tên tệp và lời gọi thư viện; khi cần bộ nhớ, nó làm việc với địa chỉ ảo; khi cần thực hiện phép cộng, trình biên dịch tạo lệnh máy để bộ xử lý thực thi. Mỗi bước dựa trên một lớp trừu tượng do phần cứng hoặc phần mềm cung cấp.
+An application can display a web page, edit an image, or compute data without knowing how transistors inside the CPU switch states. When a program reads a file, it typically uses a file name and library calls; when it needs memory, it works with virtual addresses; when it needs to perform addition, the compiler emits machine instructions for the processor to execute. Each step relies on an abstraction layer provided by hardware or software.
 
-**Lớp trừu tượng (abstraction layer)** là một mô hình và tập giao diện che giấu một phần chi tiết bên dưới, đồng thời quy định cách lớp bên trên sử dụng dịch vụ. Nhờ đó, người thiết kế có thể giải quyết một phần bài toán tại một thời điểm. Người viết ứng dụng tập trung vào chức năng; người phát triển hệ điều hành quản lý tiến trình và tài nguyên; người thiết kế bộ xử lý triển khai tập lệnh bằng các mạch điện tử.
+An **abstraction layer** is a model and set of interfaces that hides part of the underlying detail while defining how the layer above uses its services. Thanks to this, designers can solve one piece of the problem at a time. Application developers focus on features; operating system engineers manage processes and resources; processor architects implement instruction sets using electronic circuits.
 
-Trong phạm vi nền tảng hệ thống máy tính, có thể xem xét bốn lớp chính:
+Within computer system foundations, four main layers can be examined:
 
-1. **Mạch số và phần cứng:** biểu diễn bit, thực hiện phép toán logic, lưu trạng thái và truyền dữ liệu.
-2. **Tập lệnh kiến trúc (Instruction Set Architecture, ISA):** quy định các lệnh máy, thanh ghi, kiểu dữ liệu và hành vi mà phần mềm nhìn thấy từ bộ xử lý.
-3. **Hệ điều hành:** cung cấp tiến trình, luồng, bộ nhớ ảo, tệp, thiết bị và các dịch vụ hệ thống để quản lý tài nguyên.
-4. **Ứng dụng:** sử dụng ngôn ngữ lập trình, thư viện, runtime và giao diện hệ điều hành để thực hiện nhu cầu của người dùng.
+1. **Digital circuits and hardware:** represent bits, perform logic operations, store state, and transfer data.
+2. **Instruction Set Architecture (ISA):** defines machine instructions, registers, data types, and behavior visible to software from the processor.
+3. **Operating system:** provides processes, threads, virtual memory, files, devices, and system services to manage resources.
+4. **Applications:** use programming languages, libraries, runtimes, and OS interfaces to fulfill user needs.
 
-Đây là cách phân chia để học và phân tích. Trong hệ thống thật, các lớp có thể tương tác qua nhiều giao diện và không phải mọi thao tác đều đi qua tuần tự tất cả các lớp.
+This division is for study and analysis. In real systems, layers can interact across multiple interfaces and not every operation passes sequentially through every layer.
 
-## 2. Lớp mạch số: biến bit thành thao tác vật lý
+## 2. The Digital Circuit Layer: Turning Bits into Physical Operations
 
-Ở mức thấp nhất, máy tính điện tử biểu diễn thông tin bằng các trạng thái vật lý có thể phân biệt. Trong mạch số, hai mức logic thường được quy ước thành 0 và 1. Điện áp, dòng điện hoặc trạng thái của phần tử lưu trữ được diễn giải thành các bit theo thiết kế mạch.
+At the lowest level, electronic computers represent information using distinguishable physical states. In digital circuits, two logic levels are conventionally mapped to 0 and 1. Voltage, current, or the state of a storage element is interpreted as bits according to circuit design.
 
-### 2.1. Cổng logic và mạch tổ hợp
+### 2.1. Logic Gates and Combinational Circuits
 
-Các cổng logic như AND, OR, NOT, XOR nhận một hoặc nhiều đầu vào nhị phân và tạo đầu ra theo quy tắc Boolean. Ghép nhiều cổng tạo thành mạch thực hiện các chức năng như so sánh, cộng nhị phân, chọn dữ liệu và giải mã lệnh.
+Logic gates such as AND, OR, NOT, and XOR take one or more binary inputs and produce an output according to Boolean rules. Combining many gates builds circuits that perform comparison, binary addition, data selection, and instruction decoding.
 
-Ví dụ, bộ cộng toàn phần (full adder) nhận hai bit A, B và bit nhớ vào Cin, tạo bit tổng S và bit nhớ ra Cout:
+For example, a full adder takes two bits A and B plus a carry-in bit Cin, and produces a sum bit S and carry-out bit Cout:
 
 | A | B | Cin | S | Cout |
 |---:|---:|---:|---:|---:|
@@ -32,244 +32,243 @@ Ví dụ, bộ cộng toàn phần (full adder) nhận hai bit A, B và bit nh�
 | 1 | 1 | 0 | 0 | 1 |
 | 1 | 1 | 1 | 1 | 1 |
 
-Một bộ cộng nhiều bit được tạo bằng cách kết hợp các phần tử cộng và đường truyền bit nhớ. Ở mức phần mềm, phép cộng có thể chỉ là toán tử `+`; ở mức mạch, nó cần các cổng và đường tín hiệu thực hiện phép toán trên bit.
+A multi-bit adder is built by combining adder cells and carry propagation paths. At the software level, addition may be just the `+` operator; at the circuit level, it requires gates and signal wires performing operations on bits.
 
-### 2.2. Mạch tuần tự và lưu trạng thái
+### 2.2. Sequential Circuits and State Storage
 
-Mạch tổ hợp chỉ phụ thuộc vào đầu vào hiện tại. Để lưu trạng thái, máy tính dùng các phần tử tuần tự như chốt (latch), flip-flop và các cấu trúc bộ nhớ. Thanh ghi CPU được xây dựng từ các phần tử lưu trữ này, cho phép giữ một nhóm bit để CPU sử dụng nhanh.
+Combinational circuits depend only on current inputs. To store state, computers use sequential elements such as latches, flip-flops, and memory structures. CPU registers are built from these storage elements, holding groups of bits for fast CPU access.
 
-Xung nhịp (clock) phối hợp thời điểm cập nhật trạng thái trong nhiều mạch đồng bộ. Trong mỗi chu kỳ, tín hiệu điều khiển và dữ liệu đi qua các khối logic; tại thời điểm thích hợp, kết quả được chốt vào thanh ghi. Thiết kế thực tế còn phải xử lý độ trễ lan truyền, vi phạm thời gian setup/hold và các miền xung nhịp khác nhau.
+A clock signal coordinates when state updates occur in many synchronous circuits. In each cycle, control signals and data flow through logic blocks; at the appropriate moment, results are latched into registers. Practical designs must also handle propagation delay, setup/hold timing violations, and multiple clock domains.
 
-### 2.3. Từ mạch đến các khối chức năng của CPU
+### 2.3. From Circuits to CPU Functional Blocks
 
-Một CPU hiện đại có thể gồm các khối như:
+A modern CPU may include blocks such as:
 
-- **ALU (Arithmetic Logic Unit):** thực hiện phép toán số học và logic.
-- **Thanh ghi:** lưu toán hạng, địa chỉ, kết quả và trạng thái điều khiển.
-- **Bộ điều khiển:** điều phối việc lấy lệnh, giải mã và thực thi.
-- **Đường dữ liệu:** kết nối thanh ghi, ALU và các khối chức năng.
-- **Bộ nhớ đệm (cache):** giữ bản sao dữ liệu/lệnh thường dùng để giảm độ trễ truy cập bộ nhớ chính.
+- **ALU (Arithmetic Logic Unit):** performs arithmetic and logic operations.
+- **Registers:** store operands, addresses, results, and control state.
+- **Control unit:** coordinates instruction fetch, decode, and execution.
+- **Datapath:** connects registers, the ALU, and functional blocks.
+- **Cache:** keeps copies of frequently used data/instructions to reduce main memory access latency.
 
-Ở lớp này, các khái niệm quen thuộc như cộng hai số, nạp dữ liệu hay so sánh được triển khai bằng tín hiệu, cổng logic, thanh ghi và đường dữ liệu. Tuy nhiên, người viết phần mềm không cần điều khiển trực tiếp từng cổng logic vì lớp ISA cung cấp giao diện ở mức cao hơn.
+At this layer, familiar concepts like adding two numbers, loading data, or comparing values are implemented using signals, logic gates, registers, and datapaths. However, software authors do not need to control individual logic gates directly because the ISA layer provides a higher-level interface.
 
-## 3. Lớp tập lệnh: hợp đồng giữa phần mềm và bộ xử lý
+## 3. The Instruction Set Layer: Contract Between Software and Processor
 
-**Tập lệnh kiến trúc (ISA)** mô tả giao diện mà phần mềm có thể dựa vào khi chạy trên một họ bộ xử lý. ISA thường quy định:
+The **Instruction Set Architecture (ISA)** describes the interface software can rely on when running on a processor family. An ISA typically specifies:
 
-- Các lệnh máy và ý nghĩa của chúng, chẳng hạn cộng, tải, lưu, nhảy và so sánh.
-- Các thanh ghi mà chương trình có thể truy cập và vai trò của chúng.
-- Kiểu dữ liệu, kích thước toán hạng và cách biểu diễn số.
-- Các chế độ định địa chỉ và quy tắc truy cập bộ nhớ.
-- Hành vi ngoại lệ, ngắt và một số trạng thái kiến trúc.
-- Quy tắc đặc quyền và các lệnh chỉ được phép ở mức quyền phù hợp.
+- Machine instructions and their semantics, such as add, load, store, branch, and compare.
+- Program-accessible registers and their roles.
+- Data types, operand sizes, and number representations.
+- Addressing modes and memory access rules.
+- Exception, interrupt, and certain architectural state behaviors.
+- Privilege rules and instructions permitted only at appropriate privilege levels.
 
-ISA là một **hợp đồng kiến trúc**. Phần mềm được biên dịch cho một ISA có thể chạy trên các bộ xử lý khác nhau nếu chúng triển khai đúng ISA và môi trường phần mềm tương thích. Ví dụ, nhiều bộ xử lý có thể thực hiện cùng một ISA nhưng có thiết kế nội bộ và hiệu năng rất khác nhau.
+An ISA is an **architectural contract**. Software compiled for an ISA can run across different processors if they faithfully implement that ISA and compatible software environments exist. For instance, multiple processors may implement the same ISA while having vastly different internal designs and performance.
 
-### 3.1. ISA khác với vi kiến trúc
+### 3.1. ISA vs. Microarchitecture
 
-Cần phân biệt hai khái niệm:
+Two concepts must be distinguished:
 
-- **ISA (Instruction Set Architecture):** mô tả hành vi được công khai cho phần mềm, gồm tập lệnh, thanh ghi và mô hình kiến trúc.
-- **Vi kiến trúc (microarchitecture):** mô tả cách một thiết kế CPU cụ thể thực hiện ISA, chẳng hạn độ rộng pipeline, bộ dự đoán nhánh, số đơn vị thực thi, cache và cách xử lý lệnh nội bộ.
+- **ISA (Instruction Set Architecture):** describes the behavior exposed to software, including instructions, registers, and architectural model.
+- **Microarchitecture:** describes how a specific CPU design implements the ISA, such as pipeline width, branch predictor, number of execution units, caches, and internal instruction handling.
 
-Hai CPU có thể cùng hỗ trợ một ISA nhưng khác vi kiến trúc. Một CPU có thể thực hiện lệnh theo cách đơn giản tuần tự; CPU khác có thể giải mã lệnh thành vi thao tác, thực thi ngoài thứ tự và hoàn tất kết quả theo quy tắc kiến trúc. Miễn là hành vi nhìn thấy phù hợp với ISA, phần mềm không cần biết chi tiết triển khai nội bộ.
+Two CPUs can support the same ISA while having different microarchitectures. One CPU may execute instructions sequentially in a simple pipeline; another may decode instructions into micro-operations, execute out of order, and commit results according to architectural rules. As long as observable behavior conforms to the ISA, software does not need to know internal implementation details.
 
-### 3.2. Một lệnh máy được thực thi như thế nào?
+### 3.2. How Is a Machine Instruction Executed?
 
-Xét lệnh giả định:
+Consider a hypothetical instruction:
 
 ```asm
 ADD R1, R2, R3
 ```
 
-Có thể hiểu lệnh này là cộng nội dung R2 và R3 rồi ghi kết quả vào R1. Ở mức ISA, đây là một thao tác có ngữ nghĩa xác định. Ở mức vi kiến trúc, CPU có thể thực hiện các bước như:
+This instruction can be understood as adding the contents of R2 and R3 and writing the result into R1. At the ISA level, this is an operation with defined semantics. At the microarchitectural level, the CPU may perform steps such as:
 
-1. Lấy mã lệnh từ cache lệnh hoặc bộ nhớ.
-2. Giải mã mã lệnh và xác định toán hạng.
-3. Đọc các thanh ghi nguồn.
-4. Đưa toán hạng qua đơn vị số học.
-5. Ghi kết quả vào thanh ghi đích theo quy tắc của ISA.
+1. Fetch the instruction encoding from instruction cache or memory.
+2. Decode the instruction and identify operands.
+3. Read source registers.
+4. Pass operands through an arithmetic unit.
+5. Write the result to the destination register according to ISA rules.
 
-Đây là mô hình đơn giản để hiểu. CPU hiện đại có thể chồng lấp các giai đoạn, thực thi nhiều lệnh đồng thời hoặc thực thi ngoài thứ tự; cơ chế nội bộ phức tạp hơn nhưng vẫn phải bảo đảm kết quả kiến trúc đúng.
+This is a simplified model for understanding. Modern CPUs can overlap stages, execute multiple instructions concurrently, or execute out of order; internal mechanics are more complex while still preserving correct architectural outcomes.
 
-### 3.3. Vì sao ISA tạo tính di động?
+### 3.3. Why Does the ISA Shape Portability?
 
-Một chương trình biên dịch thành mã máy cho ISA x86-64 không thể mặc nhiên chạy trực tiếp trên bộ xử lý chỉ hỗ trợ AArch64, vì mã lệnh và quy tắc kiến trúc khác nhau. Để chạy trên nền tảng khác, chương trình cần được biên dịch lại, thông dịch hoặc dịch mã động; môi trường thư viện và hệ điều hành cũng phải tương thích.
+A program compiled to x86-64 machine code cannot natively run directly on a processor supporting only AArch64 because the instruction encodings and architectural rules differ. To run on another platform, the program must be recompiled, interpreted, or dynamically translated; libraries and the operating system must also be compatible.
 
-Do đó, tính di động luôn có phạm vi. Mã nguồn ở ngôn ngữ cấp cao có thể được biên dịch cho nhiều ISA, nhưng tệp thực thi nhị phân thường gắn với một kiến trúc, hệ điều hành và ABI cụ thể.
+Therefore, portability always has a scope. High-level source code can be compiled for multiple ISAs, whereas a binary executable is usually tied to a specific architecture, operating system, and ABI.
 
-## 4. Lớp hệ điều hành: biến phần cứng thành tài nguyên có thể quản lý
+## 4. The Operating System Layer: Turning Hardware into Manageable Resources
 
-ISA cho phép phần mềm yêu cầu CPU thực hiện lệnh máy, nhưng ứng dụng vẫn cần cách tạo tiến trình, cấp phát bộ nhớ, đọc tệp và trao đổi dữ liệu qua mạng. Hệ điều hành cung cấp các trừu tượng và dịch vụ để quản lý những hoạt động đó.
+The ISA lets software ask the CPU to execute machine instructions, yet applications still need ways to create processes, allocate memory, read files, and exchange network data. The operating system provides abstractions and services to manage these activities.
 
-### 4.1. Tiến trình và luồng
+### 4.1. Processes and Threads
 
-**Tiến trình (process)** là môi trường thực thi có trạng thái và tài nguyên được hệ điều hành quản lý, thường gồm không gian địa chỉ ảo, các tệp đang mở và thông tin bảo mật. **Luồng (thread)** là dòng thực thi bên trong tiến trình; các luồng cùng tiến trình thường chia sẻ không gian địa chỉ và nhiều tài nguyên, nhưng có trạng thái thực thi riêng.
+A **process** is an execution environment with state and resources managed by the operating system, typically including a virtual address space, open files, and security context. A **thread** is an execution stream inside a process; threads in the same process generally share the address space and many resources while having their own execution state.
 
-Bộ lập lịch chọn luồng sẵn sàng để CPU thực thi. Trên một lõi, hệ điều hành chuyển đổi giữa các luồng để tạo cảm giác đồng thời; trên nhiều lõi, nhiều luồng có thể thực thi song song.
+The scheduler selects ready threads for CPU execution. On a single core, the OS switches between threads to create concurrency; across multiple cores, multiple threads can execute in parallel.
 
-### 4.2. Bộ nhớ ảo
+### 4.2. Virtual Memory
 
-Ứng dụng thường thao tác với địa chỉ ảo thay vì địa chỉ RAM vật lý. MMU phối hợp với hệ điều hành và bảng trang để ánh xạ địa chỉ ảo sang bộ nhớ vật lý, đồng thời áp dụng quyền đọc, ghi và thực thi.
+Applications usually operate on virtual addresses rather than physical RAM addresses. The MMU cooperates with the OS and page tables to map virtual addresses to physical memory while enforcing read, write, and execute permissions.
 
-Không gian địa chỉ riêng giúp tiến trình được cô lập. Một tiến trình không thể tùy ý đọc hoặc sửa bộ nhớ của tiến trình khác nếu không đi qua cơ chế chia sẻ được thiết lập và kiểm soát. Nhờ đó, lập trình viên có thể sử dụng con trỏ và vùng nhớ theo mô hình nhất quán mà không cần tự quản lý vị trí RAM vật lý.
+Private address spaces keep processes isolated. One process cannot arbitrarily read or modify another process's memory without going through an explicitly established and controlled sharing mechanism. Consequently, programmers can use pointers and memory regions under a consistent model without manually managing physical RAM locations.
 
-### 4.3. Tệp, thiết bị và mạng
+### 4.3. Files, Devices, and Networking
 
-Hệ điều hành cung cấp các giao diện như mở/đọc/ghi/đóng tệp, thao tác với thiết bị và socket mạng. Trình điều khiển chuyển yêu cầu ở mức giao diện hệ điều hành thành thao tác phù hợp với thiết bị cụ thể.
+The operating system provides interfaces for opening/reading/writing/closing files, interacting with devices, and using network sockets. Drivers translate OS-interface requests into operations tailored to a specific device.
 
-Một ứng dụng có thể mở tệp theo đường dẫn, đọc một vùng dữ liệu rồi đóng tệp. Hệ điều hành và hệ thống tệp xử lý quyền truy cập, siêu dữ liệu, bộ đệm và các yêu cầu tới thiết bị lưu trữ. Tương tự, ứng dụng có thể gửi dữ liệu qua socket mà không phải tự lập trình thanh ghi của card mạng.
+An application can open a file by path, read a range of data, and close the file. The OS and file system handle access permissions, metadata, caching, and requests to the storage device. Similarly, an application can send data over a socket without programming the network card's registers directly.
 
-### 4.4. Lời gọi hệ thống: ranh giới giữa ứng dụng và nhân
+### 4.4. System Calls: The Boundary Between Application and Kernel
 
-Khi ứng dụng cần thao tác được bảo vệ, nó sử dụng **lời gọi hệ thống (system call)**. CPU chuyển sang chế độ đặc quyền qua điểm vào được kiểm soát; nhân kiểm tra tham số và quyền rồi thực hiện dịch vụ hoặc trả về lỗi.
+When an application needs a protected operation, it uses a **system call**. The CPU transitions into privileged mode through a controlled entry point; the kernel validates arguments and permissions, then performs the service or returns an error.
 
 ```text
-Ứng dụng
+Application
    |
-   | API thư viện / runtime
+   | Library / runtime API
    v
-Lời gọi hệ thống (system call)
+System call
    |
    v
-Nhân hệ điều hành
+Operating system kernel
    |
-   | quản lý tiến trình, bộ nhớ, tệp, thiết bị
+   | manages processes, memory, files, devices
    v
-Phần cứng và trình điều khiển
+Hardware and drivers
 ```
 
-Không phải mọi hàm thư viện đều dẫn tới system call. Một phép cộng số nguyên hoặc thao tác trên cấu trúc dữ liệu trong bộ nhớ có thể được thực hiện hoàn toàn ở user mode. System call chỉ cần thiết khi ứng dụng yêu cầu dịch vụ thuộc quyền quản lý của nhân.
+Not every library function triggers a system call. Integer addition or manipulating in-memory data structures can execute entirely in user mode. System calls are only needed when the application requests services controlled by the kernel.
 
-## 5. Lớp ứng dụng: giải quyết nhu cầu của người dùng
+## 5. The Application Layer: Solving User Needs
 
-Ứng dụng là lớp mà người dùng thường tương tác trực tiếp. Ứng dụng kết hợp mã chương trình, thư viện, runtime và dịch vụ hệ điều hành để thực hiện một chức năng như duyệt web, chỉnh sửa tài liệu, phát nhạc hoặc xử lý dữ liệu.
+The application is the layer users typically interact with directly. Applications combine program code, libraries, runtimes, and OS services to perform tasks such as web browsing, document editing, music playback, or data processing.
 
-Các lớp hỗ trợ ứng dụng gồm:
+Layers supporting applications include:
 
-- **Ngôn ngữ lập trình:** cung cấp cú pháp và cấu trúc như biến, hàm, kiểu dữ liệu, vòng lặp và mô-đun.
-- **Trình biên dịch (compiler):** chuyển mã nguồn thành mã máy, mã trung gian hoặc một dạng khác tùy nền tảng.
-- **Trình thông dịch và runtime:** thực thi mã trung gian, quản lý bộ nhớ, tải thư viện hoặc cung cấp dịch vụ thời gian chạy.
-- **Thư viện (library):** cung cấp các hàm dùng lại được, chẳng hạn xử lý chuỗi, phân tích JSON, mã hóa và giao tiếp mạng.
-- **API (Application Programming Interface):** định nghĩa cách một thành phần phần mềm yêu cầu dịch vụ từ thành phần khác.
+- **Programming languages:** provide syntax and constructs such as variables, functions, data types, loops, and modules.
+- **Compilers:** translate source code into machine code, intermediate code, or another form depending on the platform.
+- **Interpreters and runtimes:** execute intermediate code, manage memory, load libraries, or provide runtime services.
+- **Libraries:** provide reusable functions, such as string processing, JSON parsing, cryptography, and network communication.
+- **APIs (Application Programming Interfaces):** define how one software component requests services from another component.
 
-Ứng dụng thường dùng API thư viện trước. Thư viện có thể xử lý một phần công việc trong user mode rồi mới gọi system call khi cần. Vì vậy, API và system call có liên quan nhưng không đồng nghĩa: API là giao diện phần mềm nói chung; system call là giao diện vào nhân hệ điều hành.
+Applications usually call library APIs first. A library may do part of the work in user mode and only invoke system calls when required. Thus, APIs and system calls are related but not synonymous: an API is a general software interface; a system call is an interface into the OS kernel.
 
-## 6. Một thao tác đi qua các lớp như thế nào?
+## 6. How Does an Operation Flow Across Layers?
 
-Xét đoạn mã đơn giản:
+Consider a simple snippet:
 
 ```c
 int total = a + b;
 ```
 
-Nếu chương trình cần cộng hai số nguyên, các lớp có thể phối hợp như sau:
+If a program needs to add two integers, the layers may coordinate as follows:
 
-1. **Lớp ứng dụng và ngôn ngữ:** lập trình viên viết biểu thức `a + b`; trình biên dịch kiểm tra kiểu và chuyển biểu thức thành mã máy phù hợp.
-2. **Lớp ISA:** mã máy có thể chứa một lệnh cộng với toán hạng nằm trong thanh ghi hoặc bộ nhớ, tùy kiến trúc và cách tối ưu.
-3. **Lớp vi kiến trúc và mạch số:** CPU giải mã lệnh, đưa dữ liệu tới đơn vị số học và dùng mạch logic để tính kết quả.
-4. **Lớp hệ điều hành:** với phép cộng thông thường, hệ điều hành có thể không tham gia trực tiếp. Tiến trình đã được lập lịch chạy và có các trang bộ nhớ hợp lệ để CPU truy cập.
-5. **Kết quả ở ứng dụng:** CPU ghi kết quả theo quy tắc ISA; chương trình tiếp tục sử dụng biến `total`.
+1. **Application and language layer:** the programmer writes `a + b`; the compiler type-checks and translates the expression into appropriate machine code.
+2. **ISA layer:** the machine code may contain an add instruction with operands in registers or memory, depending on architecture and optimization.
+3. **Microarchitecture and digital circuit layer:** the CPU decodes the instruction, routes data to an arithmetic unit, and uses logic circuits to compute the result.
+4. **OS layer:** for ordinary addition, the OS may not participate directly. The process is already scheduled and holds valid memory pages accessible by the CPU.
+5. **Result in the application:** the CPU stores the result per ISA rules; the program continues using `total`.
 
-Ví dụ này cho thấy không phải mọi thao tác đều phải gọi hệ điều hành. Phần lớn phép tính thông thường được thực thi trực tiếp bởi CPU trong chế độ người dùng.
+This example shows that not every operation calls into the operating system. Most ordinary computations execute directly on the CPU in user mode.
 
-Xét một thao tác khác: ứng dụng đọc nội dung tệp `data.txt`. Đường đi có thêm dịch vụ hệ điều hành:
+Now consider another operation: an application reads the contents of `data.txt`. The path involves OS services:
 
-1. Ứng dụng gọi hàm thư viện như `fopen` và `fread` hoặc API tương đương.
-2. Thư viện có thể gọi system call để yêu cầu nhân mở và đọc tệp.
-3. Nhân kiểm tra đường dẫn, quyền truy cập và trạng thái tệp, sau đó làm việc với hệ thống tệp.
-4. Trình điều khiển và thiết bị lưu trữ cung cấp dữ liệu; hệ điều hành có thể phục vụ từ cache nếu dữ liệu đã có trong bộ nhớ.
-5. Dữ liệu được đưa vào bộ đệm của tiến trình và ứng dụng tiếp tục xử lý.
+1. The application calls library functions such as `fopen` and `fread`, or equivalent APIs.
+2. The library may issue system calls asking the kernel to open and read the file.
+3. The kernel checks the path, permissions, and file state, then interacts with the file system.
+4. Drivers and the storage device supply the data; the OS may serve it from cache if already resident in memory.
+5. Data is copied into the process's buffer and the application resumes processing.
 
-Hai ví dụ có đường đi khác nhau vì chúng sử dụng các dịch vụ khác nhau. Trừu tượng hóa cho phép lập trình viên sử dụng một giao diện ổn định trong khi hệ thống quyết định cách thực hiện bên dưới.
+The two examples follow different paths because they use different services. Abstraction lets programmers rely on a stable interface while the system decides how to fulfill it underneath.
 
-## 7. Các lớp trừu tượng phối hợp và phụ thuộc lẫn nhau
+## 7. Abstraction Layers Cooperate and Depend on One Another
 
-Có thể mô tả mối quan hệ tổng quát như sau:
+The overall relationship can be depicted as follows:
 
 ```text
 +--------------------------------------+
-| ỨNG DỤNG                             |
-| Chức năng người dùng, logic nghiệp vụ|
+| APPLICATION                          |
+| User features, business logic        |
 +-------------------+------------------+
-                    | API, thư viện
+                    | APIs, libraries
 +-------------------v------------------+
-| HỆ ĐIỀU HÀNH                         |
-| Tiến trình, bộ nhớ ảo, tệp, thiết bị  |
+| OPERATING SYSTEM                     |
+| Processes, virtual memory, files, I/O|
 +-------------------+------------------+
-                    | System call, driver
+                    | System calls, drivers
 +-------------------v------------------+
-| TẬP LỆNH KIẾN TRÚC (ISA)             |
-| Lệnh máy, thanh ghi, trạng thái       |
+| INSTRUCTION SET ARCHITECTURE (ISA)   |
+| Machine instructions, registers, state|
 +-------------------+------------------+
-                    | Triển khai ISA
+                    | ISA implementation
 +-------------------v------------------+
-| VI KIẾN TRÚC VÀ MẠCH SỐ              |
-| ALU, thanh ghi, cache, cổng logic     |
+| MICROARCHITECTURE & DIGITAL CIRCUITS |
+| ALU, registers, caches, logic gates  |
 +--------------------------------------+
 ```
 
-Sơ đồ là mô hình khái niệm. Trong thực tế, ứng dụng gọi thư viện; thư viện có thể gọi nhân, nhưng mã ứng dụng và thư viện cũng có thể thực thi trực tiếp các lệnh ISA. Nhân điều khiển tài nguyên bằng các lệnh đặc quyền và giao tiếp với thiết bị qua trình điều khiển. Phần cứng có thể cung cấp cơ chế như MMU, ngắt và chế độ đặc quyền để hỗ trợ hệ điều hành.
+This diagram is a conceptual model. In practice, applications call libraries; libraries may call the kernel, yet application and library code also execute ISA instructions directly. The kernel controls resources using privileged instructions and communicates with devices through drivers. Hardware can provide mechanisms like the MMU, interrupts, and privilege modes to support the operating system.
 
-Mỗi lớp dựa trên hợp đồng của lớp bên dưới:
+Each layer relies on the contract of the layer beneath it:
 
-- Phần mềm dựa vào ISA để biết lệnh máy có hành vi gì.
-- Hệ điều hành dựa vào cơ chế CPU và MMU để cách ly tiến trình và quản lý bộ nhớ.
-- Ứng dụng dựa vào API, thư viện và dịch vụ hệ điều hành để thao tác với tệp, mạng và thiết bị.
-- Các lớp bên dưới không cần biết toàn bộ mục đích nghiệp vụ của ứng dụng.
+- Software relies on the ISA to know how machine instructions behave.
+- The operating system relies on CPU and MMU mechanisms to isolate processes and manage memory.
+- Applications rely on APIs, libraries, and OS services to interact with files, networks, and devices.
+- Lower layers do not need to know the full business purpose of the application.
 
-Sự phụ thuộc này cũng có chiều ngược lại trong vận hành: ứng dụng có thể tạo tải CPU, bộ nhớ và mạng; hệ điều hành phân bổ tài nguyên để đáp ứng; phần cứng thực hiện các lệnh và thao tác vào ra tương ứng.
+This dependency also operates in reverse during execution: applications generate CPU, memory, and network load; the OS allocates resources to meet demand; hardware executes the corresponding instructions and I/O operations.
 
-## 8. Lợi ích và giới hạn của trừu tượng hóa
+## 8. Benefits and Limits of Abstraction
 
-### 8.1. Lợi ích
+### 8.1. Benefits
 
-**Giảm độ phức tạp.** Người phát triển ứng dụng không cần thiết kế cổng logic, quản lý từng chu kỳ CPU hay điều khiển trực tiếp thiết bị.
+**Complexity reduction.** Application developers do not need to design logic gates, manage individual CPU cycles, or directly drive hardware devices.
 
-**Tăng khả năng thay thế.** Một hệ điều hành có thể chạy trên nhiều thiết kế CPU cùng hỗ trợ ISA tương thích. Một ứng dụng có thể dùng API tệp thống nhất trên nhiều thiết bị lưu trữ.
+**Substitutability.** An operating system can run on many CPU designs that share a compatible ISA. An application can use a uniform file API across diverse storage devices.
 
-**Hỗ trợ chia sẻ và bảo vệ.** Hệ điều hành quản lý quyền, cô lập tiến trình và điều phối tài nguyên thay cho từng ứng dụng tự cạnh tranh.
+**Sharing and protection.** The OS manages permissions, isolates processes, and coordinates resources instead of letting applications compete unchecked.
 
-**Tạo điều kiện phát triển độc lập.** Người thiết kế CPU có thể thay đổi vi kiến trúc mà vẫn giữ tương thích ISA; nhà phát triển ứng dụng có thể nâng cấp thư viện mà không phải thay đổi mạch phần cứng.
+**Independent evolution.** CPU designers can change microarchitectures while preserving ISA compatibility; application developers can upgrade libraries without changing hardware circuits.
 
-### 8.2. Chi phí và giới hạn
+### 8.2. Costs and Limits
 
-Trừu tượng hóa có thể tạo thêm chi phí. Chuyển ngữ cảnh, system call, sao chép dữ liệu hoặc đi qua nhiều lớp phần mềm đều có thể tăng độ trễ và tiêu thụ tài nguyên. Các hệ thống hiệu năng cao đôi khi cần giảm số lần chuyển lớp, dùng I/O bất đồng bộ, bộ nhớ ánh xạ hoặc giao diện phần cứng chuyên dụng.
+Abstraction can introduce overhead. Context switches, system calls, data copying, or traversing multiple software layers can add latency and consume resources. High-performance systems sometimes need to reduce layer crossings, use asynchronous I/O, memory-mapped files, or specialized hardware interfaces.
 
-Trừu tượng cũng có thể che đi đặc điểm quan trọng của lớp bên dưới. Ví dụ:
+Abstractions can also hide important characteristics of underlying layers. For example:
 
-- Địa chỉ ảo làm bộ nhớ có vẻ liên tục, nhưng truy cập trang chưa có trong RAM có thể gây lỗi trang và độ trễ lớn.
-- Tệp tạo cảm giác dữ liệu được truy cập theo tên, nhưng hiệu năng phụ thuộc cache, hệ thống tệp và thiết bị lưu trữ.
-- Một API mạng thống nhất không loại bỏ độ trễ, mất gói, giới hạn băng thông và lỗi kết nối.
-- Cùng ISA không bảo đảm mọi CPU có hiệu năng, mức tiêu thụ điện hoặc tập phần mở rộng giống nhau.
+- Virtual addresses make memory look contiguous, yet accessing a page not in RAM can trigger a page fault and high latency.
+- Files give the illusion of accessing data by name, yet performance depends on caches, the file system, and the storage device.
+- A uniform network API does not eliminate latency, packet loss, bandwidth limits, or connection failures.
+- Sharing an ISA does not guarantee every CPU has identical performance, power consumption, or extension sets.
 
-Hiện tượng lớp bên trên vẫn chịu ảnh hưởng từ chi tiết của lớp dưới thường được gọi là **trừu tượng bị rò rỉ (leaky abstraction)**. Khi điều tra hiệu năng hoặc lỗi hệ thống, cần biết lúc nào mô hình đơn giản không còn đủ và phải xem xét cơ chế bên dưới.
+The phenomenon where an upper layer remains affected by details of lower layers is often called a **leaky abstraction**. When investigating performance or system failures, it is important to recognize when a simple model is no longer sufficient and underlying mechanisms must be inspected.
 
-## 9. Những ranh giới cần phân biệt
+## 9. Boundaries to Distinguish
 
-| Cặp khái niệm | Khác biệt cốt lõi |
+| Concept Pair | Core Difference |
 |---|---|
-| Mạch số và ISA | Mạch số là cách triển khai vật lý; ISA là hành vi kiến trúc mà phần mềm nhìn thấy. |
-| ISA và vi kiến trúc | ISA là hợp đồng lệnh; vi kiến trúc là cách một CPU cụ thể thực hiện hợp đồng đó. |
-| API và system call | API là giao diện phần mềm nói chung; system call là yêu cầu dịch vụ vào nhân hệ điều hành. |
-| Tiến trình và chương trình | Chương trình là mã và dữ liệu được lưu; tiến trình là một lần thực thi có trạng thái và tài nguyên. |
-| Địa chỉ ảo và địa chỉ vật lý | Địa chỉ ảo thuộc không gian địa chỉ của tiến trình; địa chỉ vật lý xác định vị trí trong hệ thống bộ nhớ. |
-| Đồng thời và song song | Đồng thời là nhiều công việc cùng tiến triển theo thời gian; song song là thực thi thực sự cùng lúc trên nhiều đơn vị xử lý. |
+| Digital circuits vs. ISA | Digital circuits are the physical implementation; ISA is the architectural behavior seen by software. |
+| ISA vs. microarchitecture | ISA is the instruction contract; microarchitecture is how a specific CPU implements that contract. |
+| API vs. system call | API is a general software interface; a system call is a service request into the OS kernel. |
+| Process vs. program | A program is stored code and data; a process is a running instance with state and resources. |
+| Virtual vs. physical address | Virtual addresses belong to a process's address space; physical addresses identify locations in memory hardware. |
+| Concurrency vs. parallelism | Concurrency means multiple tasks making progress over time; parallelism means executing truly simultaneously on multiple processing units. |
 
-Khi đọc tài liệu kỹ thuật, hãy xác định khái niệm đang được mô tả thuộc lớp nào. Câu hỏi “lệnh ADD có ý nghĩa gì?” thuộc ISA; “CPU có bao nhiêu đơn vị cộng?” thuộc vi kiến trúc; “tiến trình được cấp bao nhiêu thời gian CPU?” thuộc hệ điều hành; “ứng dụng tính tổng các mặt hàng trong giỏ?” thuộc lớp ứng dụng.
+When reading technical documentation, identify which layer a concept belongs to. "What does the ADD instruction mean?" belongs to the ISA; "How many adders does the CPU have?" belongs to microarchitecture; "How much CPU time is the process granted?" belongs to the OS; "Does the app sum items in the cart?" belongs to the application layer.
 
-## 10. Kết nối với các chủ đề nền tảng hệ thống máy tính
+## 10. Connecting to Computer System Foundations Topics
 
-Các lớp trừu tượng liên kết những kiến thức khác nhau thành một bức tranh thống nhất:
+Abstraction layers tie diverse topics together into a unified picture:
 
-- **Biểu diễn nhị phân và logic số** giải thích cách thông tin và phép toán được biểu diễn ở mức bit.
-- **CPU và tập lệnh** giải thích cách chương trình được biểu diễn thành lệnh và cách bộ xử lý thực thi chúng.
-- **Bộ nhớ và hệ thống lưu trữ** giải thích cách dữ liệu được giữ trong thanh ghi, cache, RAM và thiết bị lưu trữ.
-- **Biên dịch và runtime** giải thích cách mã nguồn trở thành mã máy hoặc mã trung gian có thể thực thi.
-- **Tiến trình, luồng và hệ điều hành** giải thích cách nhiều chương trình chia sẻ CPU, bộ nhớ và thiết bị.
-- **Mạng máy tính** cho thấy socket và giao thức tạo trừu tượng cho việc trao đổi dữ liệu qua các liên kết vật lý.
-- **Ảo hóa và container** bổ sung các lớp trừu tượng để phân chia tài nguyên và môi trường thực thi.
-- **Hệ phân tán** mở rộng tư duy lớp và giao diện sang nhiều máy tính, nơi độ trễ, lỗi mạng, đồng bộ và độ tin cậy trở thành vấn đề trung tâm.
+- **Binary representation and digital logic** explain how information and operations are represented at the bit level.
+- **CPUs and instruction sets** explain how programs become instructions and how processors execute them.
+- **Memory and storage systems** explain how data is held in registers, caches, RAM, and storage devices.
+- **Compilation and runtime** explain how source code becomes executable machine code or intermediate code.
+- **Processes, threads, and operating systems** explain how multiple programs share CPU, memory, and devices.
+- **Computer networking** shows how sockets and protocols abstract data exchange across physical links.
+- **Virtualization and containers** add abstraction layers to partition resources and execution environments.
+- **Distributed systems** extend layered thinking and interfaces across multiple computers, where latency, network failures, synchronization, and reliability become central concerns.
 
-Khi một chương trình chậm hoặc gặp lỗi, có thể lần theo các lớp: logic ứng dụng có làm quá nhiều việc không; thư viện có cách dùng tài nguyên hiệu quả không; hệ điều hành có phải chờ bộ nhớ hoặc thiết bị không; mã máy có thực thi nhiều lệnh không; CPU và bộ nhớ có giới hạn vật lý nào? Tư duy theo lớp giúp đặt câu hỏi đúng vị trí và kết nối hành vi phần mềm với cơ chế thực thi bên dưới.
-
+When a program is slow or fails, you can trace down the layers: is application logic doing too much work; is a library using resources inefficiently; is the OS waiting on memory or devices; is machine code executing too many instructions; do the CPU and memory hit physical limits? Layered thinking helps place questions at the right boundary and link software behavior to underlying execution mechanisms.

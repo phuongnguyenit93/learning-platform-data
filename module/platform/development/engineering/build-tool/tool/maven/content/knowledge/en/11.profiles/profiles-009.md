@@ -1,15 +1,15 @@
-# Thiết kế profile cho kiểm chứng hoặc công cụ tùy chọn trong Maven
+# Designing Profiles for Verification or Optional Tooling in Maven
 
-## 1. Mục đích: giữ build mặc định ổn định, bật công cụ khi cần
+## 1. Purpose: Keep the Default Build Stable, Enable Tools When Needed
 
-**Maven build profile** là cơ chế áp dụng một tập cấu hình có điều kiện lên mô hình POM đang được xây dựng. Profile có thể bổ sung property, dependency, plugin, plugin execution, repository hoặc một số cấu hình build mà không phải duy trì nhiều bản pom.xml cho cùng dự án.
+A **Maven build profile** is a mechanism for applying a conditional set of configurations to the POM model being built. Profiles can add properties, dependencies, plugins, plugin executions, repositories, or certain build settings without maintaining multiple `pom.xml` files for the same project.
 
-Trong thực tế, nhóm phát triển thường cần hai loại hoạt động:
+In practice, development teams often need two categories of activities:
 
-- **Kiểm chứng (verification):** chỉ chạy thêm các quy tắc chất lượng hoặc điều kiện môi trường khi review pull request, chạy pipeline chuyên biệt, nâng phiên bản công cụ hoặc chuẩn bị phát hành.
-- **Công cụ tùy chọn (optional tooling):** tạo báo cáo coverage, phân tích code, kiểm tra dependencies hoặc sinh một artifact phụ cho người đang điều tra; không làm mọi lượt build thông thường tốn thời gian.
+- **Verification:** running additional quality rules or environment checks only during pull request reviews, specialized pipelines, tool upgrades, or release preparation.
+- **Optional tooling:** generating coverage reports, analyzing code, inspecting dependencies, or producing auxiliary artifacts for investigation without slowing down every regular build.
 
-Ví dụ với cùng một dự án:
+Example using the same project:
 
 ~~~bash
 mvn clean verify
@@ -18,15 +18,15 @@ mvn -Pcoverage-report clean verify
 mvn -Pquality-gate,coverage-report clean verify
 ~~~
 
-Bốn lệnh dùng cùng POM và lifecycle **default**, nhưng ba lệnh sau kích hoạt thêm plugin execution theo **ID profile**. Mục tiêu thiết kế là **một đường build nền tảng đáng tin cậy**, còn các bước tùy chọn có tên, đầu ra và điều kiện kích hoạt rõ ràng.
+All four commands use the same POM and **default** lifecycle, while the last three activate additional plugin executions by **profile ID**. The design goal is **a reliable baseline build path**, while optional steps have clear names, outputs, and activation conditions.
 
-**Lưu ý an toàn chất lượng:** Không nên giấu những kiểm tra **bắt buộc** sau một profile mà CI có thể quên bật. Nếu test, license, bảo mật hoặc quy tắc phát hành là điều kiện bắt buộc với mọi bản phát hành, hãy bind chúng trong cấu hình build nền hoặc buộc CI thực thi một lệnh chuẩn có kiểm tra. Profile là phương tiện điều phối công cụ, không phải lý do để bỏ qua chất lượng.
+**Quality safety note:** Do not hide **mandatory** checks behind a profile that CI might forget to enable. If tests, licenses, security, or release rules are required for every release, bind them in the baseline build configuration or force CI to execute a standard command that runs the checks. Profiles are a tool-orchestration mechanism, not a reason to skip quality.
 
-## 2. Profile hoạt động ở bước nào của Maven?
+## 2. At Which Step of Maven Do Profiles Operate?
 
-Maven đọc POM, xử lý inheritance và các profile đang kích hoạt để dựng **mô hình hiệu lực (effective project model)**. Sau đó các lifecycle phase như **validate**, **compile**, **test** và **verify** mới thực thi các plugin goal đã được bind.
+Maven reads the POM, resolves inheritance and active profiles, and builds the **effective project model**. Only afterward do lifecycle phases such as **validate**, **compile**, **test**, and **verify** execute the bound plugin goals.
 
-Một profile được khai báo trong POM thường có dạng:
+A profile declared in a POM typically looks like:
 
 ~~~xml
 <profiles>
@@ -34,59 +34,59 @@ Một profile được khai báo trong POM thường có dạng:
         <id>my-optional-tool</id>
         <build>
             <plugins>
-                <!-- plugin chỉ thêm vào mô hình khi profile này active -->
+                <!-- plugin added to the model only when this profile is active -->
             </plugins>
         </build>
     </profile>
 </profiles>
 ~~~
 
-Đây chỉ là **đoạn cấu trúc**, không phải POM hoàn chỉnh. ID **my-optional-tool** có thể được kích hoạt tường minh bằng **-Pmy-optional-tool**.
+This is only a **structural snippet**, not a complete POM. The ID **my-optional-tool** can be activated explicitly with **-Pmy-optional-tool**.
 
-| Thành phần | Vai trò |
+| Element | Role |
 | --- | --- |
-| **profiles/profile/id** | Tên profile để bật, tắt và chẩn đoán. |
-| **profiles/profile/activation** | Điều kiện tự kích hoạt, nếu dự án chủ động sử dụng. |
-| **profiles/profile/properties** | Giá trị áp dụng khi profile hoạt động. |
-| **profiles/profile/dependencies** | Dependency bổ sung cho biến thể build. |
-| **profiles/profile/build/plugins** | Plugin và execution bổ sung/hợp nhất vào cấu hình hiệu lực. |
-| **-Pprofile-id** | Yêu cầu Maven kích hoạt profile có ID tương ứng. |
-| **help:active-profiles** | Kiểm tra profile nào đang được kích hoạt. |
-| **help:effective-pom** | Xem cấu hình đã hợp nhất sau khi các profile có hiệu lực. |
+| **profiles/profile/id** | Profile name for enabling, disabling, and diagnostics. |
+| **profiles/profile/activation** | Condition for automatic activation, if intentionally used by the project. |
+| **profiles/profile/properties** | Values applied when the profile is active. |
+| **profiles/profile/dependencies** | Additional dependencies for the build variant. |
+| **profiles/profile/build/plugins** | Plugins and executions added/merged into the effective configuration. |
+| **-Pprofile-id** | Instructs Maven to activate the profile with the matching ID. |
+| **help:active-profiles** | Checks which profiles are currently activated. |
+| **help:effective-pom** | Inspects the merged configuration after active profiles take effect. |
 
-**Profile không phải một lifecycle mới.** Lệnh **mvn -Pcoverage-report verify** vẫn chạy lifecycle thông thường tới phase **verify**; khác biệt là có thêm goal từ JaCoCo ở các phase thích hợp.
+**A profile is not a new lifecycle.** Running **mvn -Pcoverage-report verify** still runs the standard lifecycle through the **verify** phase; the difference is adding JaCoCo goals at the appropriate phases.
 
-**Khai báo plugin không đồng nghĩa plugin tự chạy.** Một goal chỉ chạy trong lifecycle khi được bound bởi packaging/default lifecycle, execution có phase hoặc cơ chế binding tương ứng. Với công cụ tùy chọn, nên khai báo rõ execution, goal và phase để mọi người biết công cụ sẽ chạy khi nào.
+**Declaring a plugin does not mean the plugin runs automatically.** A goal runs during the lifecycle only when bound by packaging/default lifecycle mappings, an execution with a phase, or an equivalent binding mechanism. For optional tooling, explicitly declare executions, goals, and phases so everyone knows when the tool runs.
 
-## 3. Nguyên tắc chọn điều gì vào profile
+## 3. Principles for Deciding What Goes into a Profile
 
-Một profile phù hợp khi cấu hình phụ thuộc vào **mục đích thực thi**, không phải do dự án cần các phiên bản POM riêng cho mỗi môi trường.
+A profile fits when configuration depends on **execution intent**, rather than because a project needs separate POM versions for every environment.
 
-| Cần thực hiện | Đặt ở đâu thường hợp lý? | Vì sao |
+| What Needs to Happen | Where Does It Usually Belong? | Why |
 | --- | --- | --- |
-| Biên dịch Java 17 | Cấu hình **build** nền. | Tất cả developer/CI cần kết quả Java tương thích. |
-| Chạy unit test cơ bản ở **test** | Surefire trong build nền hoặc binding mặc định có version được quản lý. | Test nền không nên vô tình bị bỏ qua. |
-| Ràng buộc version của plugin quan trọng | **pluginManagement** hoặc plugin nền. | Giữ build ổn định và tái lập. |
-| Chạy thêm rule về duplicate dependency/JDK trong pipeline chuyên biệt | Profile **quality-gate** nếu thực sự tùy chọn; hoặc build nền nếu bắt buộc. | Kiểm soát chi phí và mục đích chạy. |
-| Thu thập unit-test coverage bằng agent | Profile **coverage-report**. | Không phải lượt build nào cũng cần instrument JVM và sinh report. |
-| Chạy one-off **dependency:tree** | Gọi goal trực tiếp khi cần. | Không nhất thiết thêm profile chỉ cho một lệnh thủ công. |
-| Đổi database/credentials runtime theo dev/prod | Thường dùng cấu hình ứng dụng/secret management ở runtime. | Tránh đóng secrets vào JAR và tránh artifact khác nhau khó kiểm soát. |
-| Bật thư viện tối quan trọng cho code production | Dependency nền, không để tùy chọn tùy tiện. | Thiếu dependency có thể khiến build/ứng dụng chạy sai. |
+| Compile Java 17 | Baseline **build** configuration. | All developers/CI need compatible Java outputs. |
+| Run basic unit tests in **test** | Surefire in baseline build or default binding with managed version. | Baseline tests should not be skipped accidentally. |
+| Pin versions of critical plugins | **pluginManagement** or baseline plugins. | Keeps builds stable and reproducible. |
+| Run extra duplicate dependency/JDK rules in dedicated pipelines | **quality-gate** profile if truly optional; or baseline build if mandatory. | Controls cost and execution purpose. |
+| Collect unit-test coverage via an agent | **coverage-report** profile. | Not every build needs JVM instrumentation and report generation. |
+| Run one-off **dependency:tree** | Invoke the goal directly when needed. | No need to add a profile just for a manual command. |
+| Swap runtime database/credentials for dev/prod | Usually runtime application config / secret management. | Avoids baking secrets into JARs and hard-to-track artifact differences. |
+| Enable a critical production library | Baseline dependency, never arbitrarily optional. | Missing dependencies break the build or application at runtime. |
 
-Một profile tốt có **tên diễn đạt tác dụng**, **đầu ra quan sát được**, **không tự bật bất ngờ**, và **không thay đổi version/logic sản phẩm ngoài phạm vi cần thiết**.
+A good profile has a **descriptive name**, **observable output**, **no unexpected auto-activation**, and **does not change product versions/logic beyond its intended scope**.
 
-Trong bài, ta dùng hai profile độc lập:
+In this lesson, we use two independent profiles:
 
-- **quality-gate**: Maven Enforcer kiểm tra version Maven/JDK và dependency khai báo trùng ở phase **validate**.
-- **coverage-report**: JaCoCo chuẩn bị agent ở **initialize**, thu dữ liệu khi test chạy và tạo báo cáo ở **verify**.
+- **quality-gate**: Maven Enforcer checks Maven/JDK versions and duplicate declared dependencies in the **validate** phase.
+- **coverage-report**: JaCoCo prepares the agent in **initialize**, collects data when tests run, and generates the report in **verify**.
 
-Hai profile không sửa code Java, không đổi dependency runtime của ứng dụng và có thể bật cùng nhau.
+Neither profile modifies Java code or runtime application dependencies, and both can be enabled together.
 
-## 4. Dự án mẫu Java 17 hoàn chỉnh
+## 4. Complete Java 17 Sample Project
 
-Cần JDK 17+, Maven 3.9+ (hoặc phiên bản Maven tương thích với các plugin đã chọn), kết nối tải plugin/dependency từ repository được cấu hình. Các version sau được **chốt cụ thể cho ví dụ**, không khẳng định là phiên bản mới nhất của mọi plugin.
+Requires JDK 17+, Maven 3.9+ (or a Maven version compatible with the chosen plugins), and connectivity to download plugins/dependencies from configured repositories. The versions below are **pinned specifically for the example**, without claiming to be the latest versions of every plugin.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 optional-profile-demo/
@@ -100,7 +100,7 @@ optional-profile-demo/
             └── vn/example/profile/NumberLabelTest.java
 ~~~
 
-### 4.1. Tệp pom.xml
+### 4.1. The pom.xml File
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -213,18 +213,18 @@ optional-profile-demo/
 </project>
 ~~~
 
-**Giải thích POM:**
+**POM explanation:**
 
-1. Phần **build/plugins** ngoài profiles cấu hình compiler, Surefire và JAR Plugin dùng cho mọi build. JUnit Jupiter với **scope=test** chỉ phục vụ kiểm thử.
-2. **quality-gate** không có **activation/activeByDefault**, nên không được bật chỉ vì POM được đọc. Khi được bật, Enforcer chạy **enforce** tại **validate** và có thể làm build thất bại nếu không đáp ứng rule.
-3. **requireMavenVersion** yêu cầu Maven tối thiểu 3.9 theo version range **[3.9,)**; **requireJavaVersion** yêu cầu Java tối thiểu 17 theo range **[17,)**. Trường hợp dùng Maven 4 nên kiểm tra tính tương thích của chính phiên bản Enforcer đã chọn trong môi trường thực tế.
-4. **banDuplicatePomDependencyVersions** phát hiện dependency trực tiếp bị khai báo trùng theo khóa của Maven. Nó không thay thế kiểm tra xung đột dependency bắc cầu hoặc mọi bài kiểm tra mã nguồn.
-5. **coverage-report** bật JaCoCo tại **initialize** để chuẩn bị **argLine** chứa Java agent cho tiến trình test. Sau khi test chạy, goal **report** tại **verify** đọc dữ liệu coverage và tạo báo cáo.
-6. JaCoCo **report** tạo báo cáo, **không tự đặt ngưỡng coverage bắt buộc**. Muốn fail build nếu tỷ lệ dưới ngưỡng, cần cấu hình goal **jacoco:check** và các rules thích hợp, thông thường tại **verify**.
+1. **build/plugins** outside profiles configures compiler, Surefire, and JAR Plugin for every build. JUnit Jupiter with **scope=test** serves testing only.
+2. **quality-gate** has no **activation/activeByDefault**, so it does not turn on merely by reading the POM. When enabled, Enforcer runs **enforce** at **validate** and can fail the build if rules are violated.
+3. **requireMavenVersion** requires Maven at least 3.9 via version range **[3.9,)**: **requireJavaVersion** requires Java at least 17 via range **[17,)**. When using Maven 4, verify compatibility of the selected Enforcer version in the actual environment.
+4. **banDuplicatePomDependencyVersions** detects direct dependencies declared multiple times by Maven key. It does not replace transitive dependency conflict checks or source code checks.
+5. **coverage-report** enables JaCoCo at **initialize** to prepare **argLine** with the Java agent for the test process. After tests run, the **report** goal at **verify** reads coverage data and generates reports.
+6. JaCoCo **report** generates reports and **does not enforce a mandatory coverage threshold**. To fail the build below a threshold, configure the **jacoco:check** goal and appropriate rules, normally at **verify**.
 
-Mẫu POM dùng **maven-surefire-plugin** với version cụ thể và **không tự đặt argLine** nên JaCoCo có thể truyền agent qua property **argLine** cho test JVM. Nếu dự án đã có cấu hình Surefire **argLine** riêng, xem mục troubleshooting về cách giữ tham số JaCoCo.
+The sample POM uses **maven-surefire-plugin** with a specific version and **does not set a custom argLine**, allowing JaCoCo to pass the agent via the **argLine** property to the test JVM. If your project already configures a custom Surefire **argLine**, see the troubleshooting section on preserving JaCoCo arguments.
 
-### 4.2. Tệp src/main/java/vn/example/profile/NumberLabel.java
+### 4.2. File src/main/java/vn/example/profile/NumberLabel.java
 
 ~~~java
 package vn.example.profile;
@@ -246,9 +246,9 @@ public final class NumberLabel {
 }
 ~~~
 
-Đây là class Java độc lập. Phương thức **label** có hai nhánh để test và báo cáo coverage có nội dung quan sát được. Java main không cần JUnit.
+This is a standalone Java class. The **label** method has two branches so tests and the coverage report have observable content. Java's main method does not require JUnit.
 
-### 4.3. Tệp src/test/java/vn/example/profile/NumberLabelTest.java
+### 4.3. File src/test/java/vn/example/profile/NumberLabelTest.java
 
 ~~~java
 package vn.example.profile;
@@ -269,11 +269,11 @@ class NumberLabelTest {
 }
 ~~~
 
-Tên **NumberLabelTest** phù hợp mẫu test được Surefire nhận diện; Surefire 3.2.5 hỗ trợ JUnit Platform/JUnit Jupiter. Hai bài test xác nhận hai nhánh của **label**; chúng không in ra stdout và không cần chạy **main** của NumberLabel.
+The name **NumberLabelTest** matches the test pattern recognized by Surefire; Surefire 3.2.5 supports JUnit Platform/JUnit Jupiter. Two tests verify both branches of **label**; they print nothing to stdout and do not need to invoke NumberLabel's **main**.
 
-### 4.4. Chạy và xem kết quả
+### 4.4. Running and Observing Results
 
-Từ thư mục chứa **pom.xml**:
+From the directory containing **pom.xml**:
 
 ~~~bash
 mvn --version
@@ -281,29 +281,29 @@ mvn -B clean verify
 java -cp target/classes vn.example.profile.NumberLabel
 ~~~
 
-Lệnh **mvn -B clean verify** chạy các pha build thông thường, biên dịch Java và test. **Stdout chính xác của riêng lệnh java thứ ba**:
+**mvn -B clean verify** runs normal build phases, compiles Java, and runs tests. **Exact stdout of just the third java command**:
 
 ~~~text
 Nhóm số: âm
 ~~~
 
-Vì không có profile nào được bật, lệnh build nền **không yêu cầu Enforcer quality-gate** và **không tạo báo cáo JaCoCo theo profile**. Nếu đã từng chạy một lượt coverage mà không dùng **clean**, file báo cáo cũ có thể còn; dùng **clean** khi muốn quan sát lượt chạy độc lập.
+Because no profiles are enabled, the baseline build **does not invoke Enforcer quality-gate** and **does not generate the profile's JaCoCo report**. If a prior coverage run was performed without **clean**, old report files may linger; use **clean** when you want to observe an isolated run.
 
-Để bật riêng kiểm chứng:
+To enable verification alone:
 
 ~~~bash
 mvn -B -Pquality-gate clean verify
 ~~~
 
-Enforcer được gọi ở **validate**. Nếu Maven đang chạy là 3.9+ với JDK 17+ và POM không có duplicate dependency, các rule ở ví dụ này dự kiến vượt qua. **BUILD SUCCESS** vẫn phụ thuộc các pha/plugin khác và môi trường tải artifact.
+Enforcer is invoked at **validate**. If Maven is 3.9+ on JDK 17+ and the POM has no duplicate dependencies, the rules in this example are expected to pass. **BUILD SUCCESS** still depends on other phases/plugins and artifact resolution.
 
-Để bật riêng công cụ coverage:
+To enable coverage tooling alone:
 
 ~~~bash
 mvn -B -Pcoverage-report clean verify
 ~~~
 
-Bên cạnh build/test bình thường, JaCoCo thiết lập agent, ghi dữ liệu sau khi JVM test kết thúc và tạo báo cáo. Với cấu hình mặc định và test chạy thành công, các đầu ra thường có:
+Alongside the normal build/tests, JaCoCo configures the agent, writes execution data when the test JVM exits, and generates the report. With default settings and passing tests, outputs typically include:
 
 ~~~text
 target/jacoco.exec
@@ -312,34 +312,34 @@ target/site/jacoco/jacoco.xml
 target/site/jacoco/jacoco.csv
 ~~~
 
-**target/jacoco.exec** là dữ liệu coverage thô; **index.html** là báo cáo xem bằng trình duyệt; XML/CSV có thể dùng cho công cụ tổng hợp nếu được bật. Danh sách phụ thuộc JaCoCo/plugin và việc test JVM thực sự có chạy.
+**target/jacoco.exec** is raw coverage data; **index.html** is the browser-viewable report; XML/CSV can be consumed by aggregators if enabled. The exact list depends on JaCoCo/plugin versions and the test JVM actually running.
 
-Để bật cả hai:
+To enable both:
 
 ~~~bash
 mvn -B -Pquality-gate,coverage-report clean verify
 ~~~
 
-Enforcer kiểm tra ở **validate**; JaCoCo agent được chuẩn bị ở **initialize**; Maven biên dịch/chạy test ở các phase tương ứng; JaCoCo report chạy tại **verify**. Đây là ví dụ hai profile độc lập **có thể kết hợp**.
+Enforcer checks at **validate**; the JaCoCo agent is prepared at **initialize**; Maven compiles/tests in the respective phases; JaCoCo report runs at **verify**. This demonstrates two independent profiles that **can be combined**.
 
-## 5. Đối chiếu bốn chế độ build
+## 5. Comparing the Four Build Modes
 
-| Lệnh | Enforcer ở validate | Test JUnit | JaCoCo agent | Báo cáo coverage mới |
+| Command | Enforcer at validate | JUnit Tests | JaCoCo Agent | Fresh Coverage Report |
 | --- | --- | --- | --- | --- |
-| **mvn clean verify** | Không, nếu không có cấu hình khác | Có, theo Surefire mặc định | Không | Không |
-| **mvn -Pquality-gate clean verify** | Có | Có | Không | Không |
-| **mvn -Pcoverage-report clean verify** | Không | Có | Có | Có, khi có dữ liệu test |
-| **mvn -Pquality-gate,coverage-report clean verify** | Có | Có | Có | Có, khi có dữ liệu test |
+| **mvn clean verify** | No, unless configured elsewhere | Yes, via default Surefire | No | No |
+| **mvn -Pquality-gate clean verify** | Yes | Yes | No | No |
+| **mvn -Pcoverage-report clean verify** | No | Yes | Yes | Yes, when test data exists |
+| **mvn -Pquality-gate,coverage-report clean verify** | Yes | Yes | Yes | Yes, when test data exists |
 
-Bảng nói về **chính dự án mẫu**. Trong một dự án khác, parent POM hoặc settings có thể kích hoạt thêm plugin hoặc profile; luôn kiểm tra **effective POM** và log thực tế.
+This table describes **this specific sample project**. In another project, a parent POM or settings might activate extra plugins or profiles; always check the **effective POM** and actual logs.
 
-Quan trọng: lệnh **mvn -Pcoverage-report package** có thể chuẩn bị agent và chạy test, nhưng **không tới verify**, nên execution JaCoCo **report** ở verify chưa chạy. Cần gọi **verify** hoặc goal report riêng khi thích hợp.
+Important: **mvn -Pcoverage-report package** may prepare the agent and run tests, but **does not reach verify**, so JaCoCo's **report** execution at verify will not run. Invoke **verify** or the report goal separately as appropriate.
 
-Lệnh **mvn -Pcoverage-report verify -DskipTests** có thể đi qua các phase nhưng không chạy test, khiến JaCoCo không có dữ liệu mới và bỏ qua tạo báo cáo. **Đã kích hoạt profile** không có nghĩa **báo cáo chắc chắn tồn tại**.
+**mvn -Pcoverage-report verify -DskipTests** passes through the phases without running tests, leaving JaCoCo with no fresh data and skipping report generation. **Activating a profile** does not guarantee **the report exists**.
 
-## 6. Xác nhận profile nào đã bật và cấu hình nào đã áp dụng
+## 6. Verifying Which Profiles Enabled and Which Configurations Applied
 
-Đừng chỉ dựa vào tên profile trên lệnh người dùng gõ. Maven có thể kích hoạt profile từ CLI, settings hoặc activation condition.
+Do not rely solely on profile names typed by a user. Maven can activate profiles from CLI, settings, or activation conditions.
 
 ### 6.1. help:active-profiles
 
@@ -349,7 +349,7 @@ mvn -Pquality-gate help:active-profiles
 mvn -Pquality-gate,coverage-report help:active-profiles
 ~~~
 
-Trong dự án mẫu không có activation khác, lệnh thứ nhất không liệt kê hai profile tùy chọn; lệnh thứ hai liệt kê **quality-gate**, lệnh thứ ba liệt kê cả **quality-gate** và **coverage-report**. Định dạng dòng log phụ thuộc phiên bản Help Plugin, nên cần đọc ID thay vì so khớp nguyên văn stdout.
+In the sample project with no other activations, the first command lists neither optional profile; the second lists **quality-gate**; the third lists both **quality-gate** and **coverage-report**. Log line formatting depends on the Help Plugin version, so look for the IDs rather than exact stdout text matching.
 
 ### 6.2. help:effective-pom
 
@@ -359,25 +359,25 @@ mvn -Pcoverage-report help:effective-pom -Doutput=effective-coverage-pom.xml
 mvn -Pquality-gate,coverage-report help:effective-pom -Doutput=effective-all-pom.xml
 ~~~
 
-So sánh phần **build/plugins** trong các effective POM; bản coverage phải có cấu hình **jacoco-maven-plugin** tương ứng, còn bản bật cả hai có Enforcer và JaCoCo. Các file effective POM chỉ dùng **chẩn đoán**, không phải nơi để sửa cấu hình dự án. Nếu plugin ở parent hoặc pluginManagement, Maven có thể hợp nhất cấu hình khác trực quan ban đầu; đọc theo ngữ cảnh model hiệu lực.
+Compare **build/plugins** across the effective POMs; the coverage output must include the **jacoco-maven-plugin** config, while the combined output includes both Enforcer and JaCoCo. Effective POM files are **for diagnostics only**, not places to edit project settings. If plugins live in a parent or pluginManagement, Maven may merge configurations differently than expected at first glance; read them in the effective model context.
 
-### 6.3. Log goal thực tế
+### 6.3. Actual Goal Logs
 
 ~~~bash
 mvn -B -ntp -Pquality-gate,coverage-report clean verify
 ~~~
 
-Tìm log chứa các goal như **maven-enforcer-plugin:enforce**, **jacoco-maven-plugin:prepare-agent**, **maven-surefire-plugin:test**, **jacoco-maven-plugin:report**. Nếu cần điều tra sâu có thể dùng:
+Look for log lines containing goals such as **maven-enforcer-plugin:enforce**, **jacoco-maven-plugin:prepare-agent**, **maven-surefire-plugin:test**, and **jacoco-maven-plugin:report**. For deeper investigation, run:
 
 ~~~bash
 mvn -X -Pcoverage-report verify
 ~~~
 
-**-X** tạo log debug nhiều thông tin hệ thống; không chia sẻ nguyên log nếu có đường dẫn nội bộ, token hoặc dữ liệu nhạy cảm. Phân biệt **goal đã được gọi** với **goal tạo ra file mới**: ví dụ JaCoCo report có thể được gọi nhưng skip do thiếu dữ liệu.
+**-X** produces debug logs containing extensive system details; never share raw logs if they contain internal paths, tokens, or sensitive data. Distinguish **a goal was invoked** from **a goal generated new files**: for example, JaCoCo report may be invoked yet skip due to missing data.
 
-## 7. Cách bật profile bằng -P và vô hiệu hóa khi cần
+## 7. Enabling Profiles with -P and Deactivating When Needed
 
-**-P** nhận danh sách ID phân cách bằng dấu phẩy. Những kiểu dùng phổ biến:
+**-P** accepts a comma-separated list of IDs. Common forms:
 
 ~~~bash
 mvn -Pquality-gate verify
@@ -385,25 +385,25 @@ mvn -Pcoverage-report verify
 mvn -Pquality-gate,coverage-report verify
 ~~~
 
-Không chèn khoảng trắng tùy tiện bên trong danh sách ID để tránh shell tách đối số. ID phải được khai báo trong POM/settings phù hợp; dùng tên ổn định, không đánh dấu bằng version tùy tiện hoặc tên người phát triển.
+Do not put arbitrary spaces inside the ID list so the shell does not split arguments. IDs must be declared in the appropriate POM/settings; use stable names rather than arbitrary versions or developer names.
 
-**Tắt một profile đang được kích hoạt** (ví dụ được chọn từ settings hoặc activation) có thể dùng cú pháp dấu trừ:
+**Disabling an activated profile** (e.g., selected from settings or activation) can be done with minus syntax:
 
 ~~~bash
 mvn -P=-coverage-report verify
 ~~~
 
-Một số shell xử lý dấu **!** khác nhau, nên tài liệu Maven khuyến nghị cách dùng **-P=-profile-id** để tránh lỗi shell. Không cần tắt profile tùy chọn của ví dụ nếu nó không có activation và không được nêu trong **-P**.
+Some shells handle **!** differently, so Maven docs recommend **-P=-profile-id** to avoid shell issues. There is no need to disable the example's optional profiles if they have no activation block and are not listed in **-P**.
 
-**Maven 4** nghiêm ngặt hơn với ID profile không tồn tại: có thể từ chối build khi nhận profile không giải quyết được. Maven 4 cho phép đánh dấu ID tùy chọn bằng tiền tố **?** khi cố tình chấp nhận thiếu profile trong một reactor đa module hoặc lệnh chung. Đừng dùng tùy chọn này để che lỗi gõ sai; với build CI quan trọng, nên yêu cầu profile cần thiết thực sự tồn tại.
+**Maven 4** is stricter about nonexistent profile IDs: it may reject builds receiving unresolvable profiles. Maven 4 allows marking an ID optional with the **?** prefix when intentionally tolerating missing profiles in a multi-module reactor or shared command. Do not use this option to mask typos; for critical CI builds, require needed profiles to exist.
 
-## 8. Activation tự động: khi nào nên dùng?
+## 8. Automatic Activation: When Should You Use It?
 
-Có thể tự kích hoạt profile dựa trên **JDK**, **hệ điều hành**, **property**, **file có/không có**, hoặc một số điều kiện mới hơn tùy phiên bản Maven. Điều này hữu ích khi profile phản ánh **điều kiện khách quan**, nhưng dễ tạo build khác nhau giữa local và CI.
+Profiles can auto-activate based on **JDK**, **OS**, **properties**, **file presence/absence**, or newer conditions depending on Maven version. This is useful when a profile reflects **objective conditions**, though it easily creates build differences between local and CI.
 
-### 8.1. Kích hoạt khi có property -D
+### 8.1. Activating When a -D Property Is Present
 
-Ví dụ một **đoạn profile trong pom.xml** (không thay POM mẫu nếu không muốn đổi cách bật):
+Example **profile snippet in pom.xml** (do not replace the sample POM unless you want to change its activation method):
 
 ~~~xml
 <profile>
@@ -414,19 +414,19 @@ Ví dụ một **đoạn profile trong pom.xml** (không thay POM mẫu nếu kh
             <value>true</value>
         </property>
     </activation>
-    <!-- giữ các plugin/rule của profile tương ứng -->
+    <!-- keep the profile's plugins/rules -->
 </profile>
 ~~~
 
-Khi đặt **-Drun.quality=true**, Maven có thể kích hoạt profile này mà không cần ghi **-Pquality-gate**:
+When setting **-Drun.quality=true**, Maven can activate this profile without passing **-Pquality-gate**:
 
 ~~~bash
 mvn -Drun.quality=true clean verify
 ~~~
 
-**-P** chọn profile theo ID; **-D** đặt user property. Hai cơ chế khác nhau và có thể dùng kết hợp. Trong tài liệu dự án, nên chọn **một cách bật chuẩn** để tránh CI và developer dùng lẫn lộn.
+**-P** selects a profile by ID; **-D** sets a user property. These are two distinct mechanisms and can be combined. In project docs, pick **one standard activation method** so CI and developers do not mix them inconsistently.
 
-### 8.2. activeByDefault là một bẫy thường gặp
+### 8.2. activeByDefault Is a Common Trap
 
 ~~~xml
 <profile>
@@ -440,13 +440,13 @@ mvn -Drun.quality=true clean verify
 </profile>
 ~~~
 
-Đây là **đoạn profile độc lập minh họa**, không có trong POM mẫu. Một profile **activeByDefault** trong một POM thường sẽ **tự bị vô hiệu hóa khi profile khác thuộc cùng POM được kích hoạt**. Nếu đặt các kiểm tra bắt buộc trong profile activeByDefault và sau đó chạy **-Pcoverage-report**, chúng có thể vô tình biến mất.
+This is an **illustrative standalone profile snippet**, not present in the sample POM. An **activeByDefault** profile in a POM will normally **turn off automatically when another profile in the same POM is activated**. If mandatory checks live in an activeByDefault profile and someone later runs **-Pcoverage-report**, those checks may quietly disappear.
 
-Vì vậy **không sử dụng activeByDefault như cơ chế bảo đảm một quality gate bắt buộc luôn chạy**. Đặt các kiểm tra bắt buộc ngoài profiles hoặc cấu hình CI rõ ràng.
+Therefore **never use activeByDefault to guarantee a mandatory quality gate runs**. Put mandatory checks outside profiles or in explicit CI configuration.
 
-### 8.3. Điều kiện file, JDK và OS
+### 8.3. File, JDK, and OS Conditions
 
-Ví dụ một profile chỉ bật khi file marker tồn tại:
+Example profile enabling only when a marker file exists:
 
 ~~~xml
 <profile>
@@ -456,33 +456,33 @@ Ví dụ một profile chỉ bật khi file marker tồn tại:
             <exists>.enable-local-tools</exists>
         </file>
     </activation>
-    <!-- cấu hình plugin tùy chọn -->
+    <!-- optional plugin configuration -->
 </profile>
 ~~~
 
-Điều kiện file thích hợp cho công cụ tùy chọn **trên máy cá nhân**, nhưng không nên dùng làm điều kiện bí mật khiến CI chạy thêm bước không được ghi trong pipeline. Maven xử lý activation từ rất sớm; các giá trị do chính POM định nghĩa như **${project.build.directory}** không phải lúc nào dùng được để nội suy điều kiện file. Tài liệu Maven chỉ bảo đảm những nguồn phù hợp như Java system properties và environment variables trong ngữ cảnh file activation.
+File conditions fit optional tooling **on a personal machine**, but should not serve as a hidden condition causing CI to run undocumented steps. Maven evaluates activation very early; POM-defined values like **${project.build.directory}** are not always available to interpolate file conditions. Maven docs guarantee only eligible sources such as Java system properties and environment variables in file activation contexts.
 
-Điều kiện **<jdk>[17,)</jdk>** có thể bật profile theo JDK đang chạy Maven; điều kiện **<os>** có thể match platform. Không nên bật quality gate chỉ ở một hệ điều hành nếu mục tiêu là bảo đảm chất lượng trên mọi nền tảng.
+**<jdk>[17,)</jdk>** can enable a profile based on the JDK running Maven; **<os>** can match the platform. Do not restrict a quality gate to a single OS if the goal is ensuring quality across all platforms.
 
-**Thực hành khuyến nghị:** cho công cụ **tùy chọn do ý định con người quyết định**, ưu tiên **-Pprofile-id** tường minh. Dùng activation khi một điều kiện môi trường là chủ đích thiết kế và được kiểm thử.
+**Recommended practice:** for optional tools **chosen by human intent**, prefer explicit **-Pprofile-id**. Use activation when an environmental condition is an intentional design choice and tested.
 
-## 9. POM profiles, settings profiles và inheritance
+## 9. POM Profiles, Settings Profiles, and Inheritance
 
-Maven có các nơi khai báo profile khác nhau:
+Maven has different places for declaring profiles:
 
-- **POM profiles** trong **pom.xml**: có thể cấu hình plugin execution, dependencies và những phần model được phép theo ngữ cảnh project. Phù hợp cho **quality-gate** và **coverage-report** vì cấu hình này được version-control cùng mã nguồn.
-- **Settings profiles** trong **~/.m2/settings.xml** hoặc global settings: chỉ hỗ trợ một tập giới hạn như **repositories**, **pluginRepositories**, **properties**; **không phải nơi đặt toàn bộ build/plugins tùy chỉnh giống POM profile**.
-- **Settings activeProfiles** có thể chỉ định ID profile cần kích hoạt, bao gồm profile trong POM khi resolution phù hợp, nhưng không nên dùng cấu hình cá nhân bí mật để định nghĩa tiêu chuẩn chất lượng của nhóm.
+- **POM profiles** in **pom.xml**: can configure plugin executions, dependencies, and model sections allowed in project context. Suitable for **quality-gate** and **coverage-report** because this configuration is version-controlled alongside source code.
+- **Settings profiles** in **~/.m2/settings.xml** or global settings: support only a limited subset such as **repositories**, **pluginRepositories**, **properties**; **not a place for arbitrary custom build/plugins like POM profiles**.
+- **Settings activeProfiles** can specify profile IDs to activate, including POM profiles when resolution applies, but private personal settings should not define team quality standards.
 
-**Profiles không được kế thừa nguyên vẹn như một danh sách ID có thể tự kích hoạt xuyên module.** Maven xử lý các profile sớm trong POM chứa chúng; **tác động của profile đã active** (ví dụ plugin configuration) có thể được kế thừa. Một activation ngầm định chỉ áp dụng trong nơi profile được khai báo, không tự kích hoạt profile cùng ID ở một module khác.
+**Profiles are not inherited verbatim as a list of IDs that auto-activate across modules.** Maven processes profiles early inside the POM containing them; **effects of active profiles** (such as plugin configurations) can be inherited. Implicit activation applies only where the profile is declared and does not auto-activate a profile with the same ID in another module.
 
-Trong multi-module, nếu muốn coverage của toàn reactor, không nên tin rằng bật profile ở POM gốc là mọi module đều được instrument chính xác. Xem nơi plugin đã được kế thừa, packaging của từng module, cấu hình Surefire và mục tiêu **jacoco:report-aggregate** nếu cần báo cáo tổng. **jacoco:report** trong ví dụ chủ yếu là báo cáo cho module đang build; báo cáo tổng multi-module cần thiết kế riêng.
+In multi-module projects, to get reactor-wide coverage, do not assume enabling a profile on the root POM instruments every module properly. Check where the plugin is inherited, each module's packaging, Surefire config, and the **jacoco:report-aggregate** goal for aggregated reports. **jacoco:report** in the example primarily generates per-module reports; multi-module aggregated reports need dedicated setup.
 
-## 10. Tách pluginManagement khỏi việc kích hoạt goal
+## 10. Separating pluginManagement from Goal Activation
 
-**pluginManagement** thường dùng để quản lý version/configuration tập trung. Một entry ở đây **không tự thực thi mọi goal** của plugin.
+**pluginManagement** is commonly used for centralized version/configuration management. An entry there **does not automatically execute all goals** of that plugin.
 
-Ví dụ POM cha có thể quản lý version JaCoCo:
+For instance, a parent POM might manage the JaCoCo version:
 
 ~~~xml
 <build>
@@ -498,15 +498,15 @@ Ví dụ POM cha có thể quản lý version JaCoCo:
 </build>
 ~~~
 
-Đoạn trên **chỉ minh họa quản lý version**, không tự khiến báo cáo coverage xuất hiện. Profile **coverage-report** vẫn cần một plugin execution hiệu lực trong **build/plugins**. Khi đã quản lý version ở parent, module có thể không cần lặp version trong plugin nếu kế thừa đúng. Tránh tạo hai entry cùng plugin trong một danh sách **plugins** chỉ để gắn thêm execution; hãy gộp chúng theo cơ chế Maven.
+This snippet **only illustrates version management** and does not produce coverage reports by itself. The **coverage-report** profile still needs an effective plugin execution inside **build/plugins**. Once the version is managed in the parent, modules may omit repeating the plugin version when inheritance applies. Avoid creating two entries for the same plugin in one **plugins** list just to attach extra executions; merge them using Maven's mechanism.
 
-Nếu project có parent/BOM hoặc nhiều profile cùng sửa cùng cấu hình, Maven sẽ hợp nhất model theo các quy tắc inheritance/profile. Có thể xuất hiện xung đột property, execution ID hoặc configuration. Hãy dùng **help:effective-pom** để xem kết quả, thay vì suy luận rằng profile sau luôn “ghi đè toàn bộ plugin” hay profile trước luôn thắng.
+If a project has a parent/BOM or multiple profiles editing the same config, Maven merges the model according to inheritance/profile rules. Property, execution ID, or configuration conflicts may arise. Use **help:effective-pom** to inspect the result instead of assuming a later profile always "overwrites the whole plugin" or an earlier profile always wins.
 
-## 11. Báo cáo JaCoCo không đồng nghĩa quality gate coverage
+## 11. JaCoCo Report Is Not the Same as a Coverage Quality Gate
 
-**JaCoCo prepare-agent** tạo thiết lập để test JVM thu dữ liệu. **JaCoCo report** đọc dữ liệu và tạo HTML/XML/CSV. Hai goal này khác với **JaCoCo check**, goal có thể làm build thất bại khi coverage không đạt ngưỡng.
+**JaCoCo prepare-agent** configures the test JVM to collect execution data. **JaCoCo report** reads that data and generates HTML/XML/CSV. Both goals differ from **JaCoCo check**, which can fail the build if coverage falls below a threshold.
 
-Nếu tổ chức muốn kiểm tra coverage **bắt buộc** trong pipeline, có thể thiết kế một profile riêng như **coverage-gate**, hoặc thêm **jacoco:check** vào profile coverage đã bảo đảm luôn được bật trong CI. Ví dụ cấu hình check sau chỉ là **đoạn execution minh họa** đặt bên trong plugin JaCoCo đã có:
+If an organization wants **mandatory** coverage checks in the pipeline, you can design a separate profile like **coverage-gate**, or add **jacoco:check** to a coverage profile guaranteed to run in CI. This check config is an **illustrative execution snippet** placed inside the existing JaCoCo plugin:
 
 ~~~xml
 <execution>
@@ -532,91 +532,91 @@ Nếu tổ chức muốn kiểm tra coverage **bắt buộc** trong pipeline, c�
 </execution>
 ~~~
 
-**0.80** là ngưỡng minh họa, không mặc định của Maven/JaCoCo. Đặt ngưỡng phải tính đến dự án, module, cách test thực thi, code sinh tự động và chính sách kiểm thử. Với ứng dụng nhỏ ở mục 4, hai nhánh đã được test; việc coverage theo bytecode vẫn phụ thuộc quá trình instrument và chạy test thực tế.
+**0.80** is an illustrative threshold, not a Maven/JaCoCo default. Setting thresholds must account for the project, module, test execution, generated code, and testing policy. For the small app in Section 4, both branches are tested; bytecode coverage still depends on instrumentation and actual test execution.
 
-Nếu muốn báo cáo nhưng không muốn fail build vì coverage, chỉ cần **prepare-agent + report** như POM mẫu. Ngược lại, nếu muốn fail khi thấp ngưỡng, thêm **check** và xác nhận CI không skip test.
+If you want reports without failing the build on coverage, **prepare-agent + report** as in the sample POM suffices. Conversely, to fail below a threshold, add **check** and verify CI does not skip tests.
 
-## 12. Các tác động của profile tới khả năng tái lập build
+## 12. Impact of Profiles on Build Reproducibility
 
-Profile là một nguồn khác biệt giữa các môi trường. Một số nguyên tắc quan trọng:
+Profiles are a source of differences across environments. Several key principles:
 
-1. **Không tạo artifact ứng dụng khác nhau tùy ý** chỉ vì local bật profile còn CI không bật. Nếu profile thay dependencies, compiler version hoặc resource filtering, hãy xem liệu hai kết quả có còn tương đương về chức năng hay không.
-2. **Pin phiên bản plugin** quan trọng trong pluginManagement hoặc build/plugins để tránh thay đổi không chủ đích do Super POM/Maven/plugin resolution.
-3. **Giữ credentials ngoài POM**. Profile không phải nơi lưu token hoặc mật khẩu; settings/secret store hoặc environment của CI phù hợp hơn.
-4. **Giữ tên profile nhất quán** trong developer docs, script và pipeline; dùng lệnh Wrapper khi repository có **mvnw/mvnw.cmd**.
-5. **Kiểm thử tổ hợp profile** nếu tổ hợp được hỗ trợ, ít nhất baseline, từng profile độc lập và tổ hợp trên CI.
-6. **Không dùng activeByDefault cho kiểm tra bắt buộc** vì profile mặc định có thể bị tắt khi một profile cùng POM được active.
-7. **Đảm bảo công cụ tùy chọn có thể được bỏ qua mà không làm hỏng runtime chính.** Nếu ứng dụng chỉ chạy khi profile được bật, đó không còn là công cụ tùy chọn đúng nghĩa.
-8. **Cân nhắc tốc độ CI**. Coverage instrumentation, static analysis và report generation có chi phí; chỉ đưa vào job/cadence thực sự cần.
-9. **Khi nâng Maven 3 lên Maven 4**, kiểm tra cú pháp profile, ID không tồn tại, version plugin và inheritance. Không giả định mọi hành vi cũ giống hoàn toàn.
-10. **Tài liệu hóa đầu ra** như **target/site/jacoco/index.html** để người dùng biết công cụ đang tạo gì, không chỉ biết lệnh có BUILD SUCCESS.
+1. **Do not arbitrarily produce different application artifacts** just because local enables a profile and CI does not. If a profile alters dependencies, compiler version, or resource filtering, verify whether both outputs remain functionally equivalent.
+2. **Pin versions of key plugins** in pluginManagement or build/plugins to avoid unintended changes from Super POM/Maven/plugin resolution.
+3. **Keep credentials out of the POM.** Profiles are not a place to store tokens or passwords; settings/secret stores or CI environment variables are more appropriate.
+4. **Keep profile names consistent** across developer docs, scripts, and pipelines; use Wrapper commands when the repository provides **mvnw/mvnw.cmd**.
+5. **Test profile combinations** when combinations are supported—at minimum baseline, each profile individually, and the CI combination.
+6. **Never use activeByDefault for mandatory checks** because the default profile can be disabled when another profile in the same POM activates.
+7. **Ensure optional tooling can be omitted without breaking main runtime.** If the application only runs when a profile is enabled, it is no longer truly optional tooling.
+8. **Consider CI speed.** Coverage instrumentation, static analysis, and report generation have overhead; run them only on jobs/cadences that actually need them.
+9. **When upgrading Maven 3 to Maven 4**, verify profile syntax, missing IDs, plugin versions, and inheritance. Do not assume all legacy behaviors remain identical.
+10. **Document outputs** such as **target/site/jacoco/index.html** so users know what the tool produces, not just whether the command printed BUILD SUCCESS.
 
-## 13. Ví dụ CI dùng profile có chủ đích
+## 13. Example of Intentional Profile Usage in CI
 
-Một workflow CI đơn giản cho repository đã có Maven Wrapper có thể tổ chức hai đường:
+A simple CI workflow for a repository with Maven Wrapper can organize two paths:
 
-**Job kiểm tra nhanh** (tên và cú pháp lệnh minh họa trong shell POSIX):
+**Fast check job** (job name and command syntax illustrated in POSIX shell):
 
 ~~~bash
 ./mvnw -B -ntp clean verify
 ~~~
 
-**Job kiểm tra sâu hơn** (chạy Enforcer và sinh coverage):
+**Deeper check job** (runs Enforcer and generates coverage):
 
 ~~~bash
 ./mvnw -B -ntp -Pquality-gate,coverage-report clean verify
 ~~~
 
-Với Windows PowerShell, dùng script tương ứng:
+On Windows PowerShell, use the corresponding script:
 
 ~~~powershell
 .\mvnw.cmd -B -ntp -Pquality-gate,coverage-report clean verify
 ~~~
 
-Nếu job thứ hai là điều kiện bắt buộc để merge, **CI phải yêu cầu job đó thành công**. Đừng chỉ định nghĩa profile mà không đưa vào pipeline bắt buộc. Nếu chạy CI với settings riêng, lưu ý những settings profiles đang active có thể ảnh hưởng mô hình; phải kiểm tra và cố định môi trường cần thiết.
+If the second job is required to merge, **CI must mark that job as required to pass**. Do not merely define a profile without wiring it into a required pipeline check. If CI runs with custom settings, remember active settings profiles can affect the model; inspect and stabilize the required environment.
 
-Khi tải báo cáo coverage lên hệ thống CI, lấy output từ **target/site/jacoco/** sau job coverage; kết quả chỉ có ý nghĩa khi test thực sự chạy và JaCoCo thu được dữ liệu. Đừng coi một báo cáo cũ còn trong cache là bằng chứng của lượt build mới.
+When uploading coverage reports to CI, collect outputs from **target/site/jacoco/** after the coverage job; results are meaningful only when tests actually ran and JaCoCo captured data. Never treat a stale report left in cache as proof of a new build.
 
-Trong pipeline release, những kiểm chứng mang tính bắt buộc có thể được chuyển ra build nền hoặc gắn vào bước release riêng được quản lý tập trung; quyết định theo chính sách nhóm thay vì để developer tùy ý bỏ qua.
+In release pipelines, mandatory verifications can be moved into the baseline build or attached to a centrally managed release step, decided by team policy rather than letting developers skip them arbitrarily.
 
-## 14. Khi gặp lỗi, chẩn đoán như thế nào?
+## 14. When Errors Occur, How Should You Diagnose Them?
 
-| Hiện tượng | Nguyên nhân phổ biến | Kiểm tra/sửa |
+| Symptom | Common Cause | Check/Fix |
 | --- | --- | --- |
-| Chạy **-Pquality-gate** nhưng không thấy Enforcer | Nhầm ID, profile không active ở module cần xét, pha chưa tới validate hoặc settings/reactor khác. | Chạy **help:active-profiles**, kiểm tra **effective-pom** và log goal. |
-| Enforcer fail version Maven/JDK | Bản Maven/JDK không đạt rule. | Chạy **mvn --version**; dùng Maven Wrapper/toolchain phù hợp, không âm thầm bỏ rule. |
-| Build nền tạo JaCoCo report dù không bật coverage | Profile được active bởi settings/activation, có JaCoCo ở build nền, hoặc file cũ còn lại. | Kiểm tra active profiles, effective POM, thử **clean**. |
-| **target/jacoco.exec** không tồn tại | Test bị skip, fork/JVM test không chạy, agent không được truyền vào Surefire hoặc plugin không active. | Kiểm tra log **prepare-agent**, Surefire, **argLine**, **skipTests**. |
-| JaCoCo report được gọi nhưng không có HTML | Không có dữ liệu execution, chưa tới verify, source/classes thiếu hoặc report bị skip. | Chạy **-Pcoverage-report clean verify**, kiểm tra **target/jacoco.exec** và log. |
-| Surefire cấu hình **argLine** riêng khiến coverage bằng 0 | Cấu hình Surefire ghi đè tham số Java agent. | Kết hợp JaCoCo property bằng cú pháp late evaluation như **@{argLine}** trong cấu hình Surefire, tránh ghi đè. |
-| Test không chạy khi bật profile | **-DskipTests**, **-Dmaven.test.skip=true**, profile thay Surefire hoặc pattern test không khớp. | Đọc log test, xác minh test names và profile đã active. |
-| **-Pcoverage-report** làm mất “default profile” | Profile activeByDefault cùng POM bị tự tắt. | Đưa cấu hình bắt buộc ra build nền; bỏ lạm dụng activeByDefault. |
-| Hai profile cùng sửa một property/plugin | Cấu hình bị merge/override không như dự đoán. | So sánh effective POM của từng tổ hợp profile. |
-| POM parent có profile nhưng child không active tương ứng | Profile không được kế thừa dưới dạng ID; chỉ tác động của profile active được kế thừa. | Kiểm tra POM khai báo và effective POM của từng module. |
-| Build khác CI dù cùng lệnh -P | Khác Maven/JDK, settings, environment, repository hoặc profile activation. | Đồng bộ Wrapper/JDK, xem active profiles và effective settings. |
-| JaCoCo lỗi JVM khi dùng **@{argLine}** ngoài profile | Late evaluation chưa có property khi agent không active. | Xác định giá trị mặc định rỗng cho **argLine** hoặc cấu hình Surefire phù hợp với cả hai chế độ. |
+| Running **-Pquality-gate** shows no Enforcer execution | Typo in ID, profile inactive on target module, phase did not reach validate, or different settings/reactor | Run **help:active-profiles**, inspect **effective-pom** and goal logs |
+| Enforcer fails Maven/JDK version | Maven/JDK version violates rule | Run **mvn --version**; use matching Maven Wrapper/toolchain, do not silently drop the rule |
+| Baseline build produces JaCoCo report without enabling coverage | Profile activated by settings/activation, JaCoCo exists in baseline build, or stale files remain | Check active profiles, effective POM, try **clean** |
+| **target/jacoco.exec** does not exist | Tests skipped, forked test JVM did not run, agent not passed to Surefire, or plugin inactive | Check **prepare-agent** logs, Surefire, **argLine**, **skipTests** |
+| JaCoCo report invoked yet no HTML exists | No execution data, did not reach verify, missing sources/classes, or report skipped | Run **-Pcoverage-report clean verify**, check **target/jacoco.exec** and logs |
+| Custom Surefire **argLine** yields 0% coverage | Surefire config overwrites Java agent args | Combine JaCoCo property using Surefire late evaluation syntax like **@{argLine}** instead of overwriting |
+| Tests do not run when profile enabled | **-DskipTests**, **-Dmaven.test.skip=true**, profile modifies Surefire, or test pattern mismatch | Read test logs, verify test names and active profiles |
+| **-Pcoverage-report** disables "default profile" | Same-POM activeByDefault profile auto-disabled | Move mandatory config to baseline build; stop misusing activeByDefault |
+| Two profiles modify the same property/plugin | Configuration merged/overridden unexpectedly | Diff effective POMs for each profile combination |
+| Parent POM has profile yet child does not activate it | Profiles are not inherited as IDs; only effects of active profiles are inherited | Inspect declaring POM and effective POM of each module |
+| Build differs from CI despite identical `-P` flag | Different Maven/JDK, settings, environment, repository, or profile activation | Sync Wrapper/JDK; inspect active profiles and effective settings |
+| JaCoCo JVM fails when using **@{argLine}** outside profile | Late evaluation property undefined when agent is inactive | Define an empty default **argLine** property or configure Surefire for both modes |
 
-**Lưu ý về @{argLine}:** trong cấu hình Surefire, đây là cú pháp **late evaluation** riêng của Surefire để nhận property được JaCoCo điền sau khi Maven khởi tạo plugin. Nếu thêm **<argLine>@{argLine} ...</argLine>** vào POM mà không bật JaCoCo, cần khai báo property **argLine** rỗng hoặc cung cấp giá trị thích hợp để tránh JVM hiểu nguyên văn placeholder. POM mẫu cố ý không tự cấu hình argLine nên không gặp tình huống đó.
+**Note on @{argLine}:** in Surefire configuration, this is Surefire's own **late evaluation** syntax to pick up properties populated by JaCoCo after Maven initializes the plugin. If you add **<argLine>@{argLine} ...</argLine>** to the POM without enabling JaCoCo, declare an empty **argLine** property or supply an appropriate value so the JVM does not receive the literal placeholder text. The sample POM intentionally avoids custom argLine configuration and therefore avoids this issue.
 
-## 15. Checklist thiết kế profile cho công cụ mới
+## 15. Checklist for Designing a Profile for a New Tool
 
-Khi định thêm một công cụ vào Maven, hãy trả lời lần lượt:
+When planning to add a tool to Maven, answer each question in turn:
 
-1. **Công cụ có thật sự tùy chọn không?** Nếu là cổng chất lượng bắt buộc, cấu hình nền hoặc CI bắt buộc có thể phù hợp hơn.
-2. **Công cụ tạo giá trị gì?** Phát hiện lỗi, sinh report, xuất artifact phụ, hay chỉ hỗ trợ chẩn đoán tạm thời? Đầu ra nằm đâu?
-3. **Cần goal nào và chạy ở phase nào?** Ví dụ JaCoCo prepare-agent trước test và report sau test, còn Enforcer có thể chạy ở validate.
-4. **Cần nguồn/test/dependency nào?** Có làm thay đổi runtime classpath hoặc artifact chính không? Có thể chỉ bật khi cần không?
-5. **Cần pin plugin/JDK/Maven version nào?** Có tương thích với Maven Wrapper của dự án không?
-6. **Bật/tắt thế nào?** Có ID rõ ràng và lệnh **-P** minh bạch, tránh tự kích hoạt do máy người dùng?
-7. **Tổ hợp với profile khác ra sao?** Có đè property hoặc plugin execution ID không? Kiểm tra effective POM.
-8. **Mất profile có nguy hiểm không?** Nếu có, đây là dấu hiệu kiểm tra nên nằm ngoài profile tùy chọn hoặc CI phải bắt buộc chạy.
-9. **Làm sao kiểm chứng?** Dùng **help:active-profiles**, effective POM, log goal, artifact/report và mã thoát của lần chạy.
-10. **Có cần secrets/settings riêng không?** Không hardcode token vào POM/profile; dùng secret store phù hợp.
-11. **Có tài liệu hoá quy trình cho đội không?** Cho biết lệnh baseline, lệnh nâng cao, nơi xem kết quả và xử lý lỗi.
+1. **Is the tool truly optional?** If it is a mandatory quality gate, baseline configuration or required CI may fit better.
+2. **What value does the tool produce?** Detecting errors, generating reports, producing secondary artifacts, or temporary diagnostics? Where do outputs go?
+3. **Which goals are needed and in which phases?** E.g., JaCoCo prepare-agent before test and report after test, while Enforcer can run at validate.
+4. **Which sources/tests/dependencies does it need?** Does it alter the runtime classpath or main artifact? Can it safely run only when requested?
+5. **Which plugin/JDK/Maven versions must be pinned?** Are they compatible with the project's Maven Wrapper?
+6. **How is it toggled?** Does it have a clear ID and transparent **-P** command, avoiding unexpected auto-activation on user machines?
+7. **How does it combine with other profiles?** Does it overwrite properties or plugin execution IDs? Inspect the effective POM.
+8. **Is losing the profile dangerous?** If yes, that signals the check should live outside optional profiles or be enforced by CI.
+9. **How is it verified?** Use **help:active-profiles**, effective POM, goal logs, artifacts/reports, and exit codes.
+10. **Does it require separate secrets/settings?** Never hardcode tokens into POMs/profiles; use an appropriate secret store.
+11. **Is the workflow documented for the team?** Document baseline commands, advanced commands, where to inspect outputs, and troubleshooting.
 
-**Tóm lại:** profile Maven phù hợp để **bổ sung có kiểm soát** một tập plugin goal hoặc điều chỉnh build cho trường hợp cụ thể. Thiết kế tốt giữ nền tảng build ổn định, bật công cụ bằng ID dễ hiểu, đặt goal đúng phase, có kết quả kiểm chứng được và tránh để các kiểm tra bắt buộc biến mất chỉ vì profile khác được kích hoạt.
+**In summary:** Maven profiles are well suited for **controlled additions** of plugin goals or build adjustments for specific cases. Good design keeps the build baseline stable, activates tools via intuitive IDs, binds goals to proper phases, produces verifiable outputs, and prevents mandatory checks from vanishing simply because another profile was activated.
 
-### Tài liệu chính thức
+### Official Documentation
 
 - [Apache Maven — Introduction to Build Profiles](https://maven.apache.org/guides/introduction/introduction-to-profiles.html)
 - [Apache Maven — POM Reference: profiles](https://maven.apache.org/pom.html#profiles)

@@ -1,156 +1,156 @@
-# Phân tích ảnh hưởng từ thay đổi mã, cấu hình, dữ liệu và thành phần phụ thuộc
+# Impact Analysis from Code, Configuration, Data, and Dependency Changes
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vì sao phân tích ảnh hưởng là bước quan trọng để lựa chọn kiểm thử hồi quy sau mỗi thay đổi.
-- Xác định phạm vi thay đổi trực tiếp và các thành phần, hành vi, dữ liệu hoặc hệ thống có thể bị ảnh hưởng gián tiếp.
-- Phân tích ảnh hưởng của thay đổi mã nguồn, cấu hình, schema/dữ liệu, API và thành phần phụ thuộc.
-- Sử dụng sơ đồ phụ thuộc, truy vết yêu cầu, lịch sử lỗi, luồng dữ liệu và dấu vết thực thi để xây dựng giả thuyết ảnh hưởng.
-- Đánh giá rủi ro theo khả năng xảy ra, mức độ tác động, độ lan truyền và khả năng phát hiện.
-- Chọn tập kiểm thử hồi quy theo phạm vi ảnh hưởng và mức rủi ro thay vì chỉ chạy các test gần với file vừa sửa.
-- Ghi nhận giả định, khoảng trống, quyết định kiểm thử và bằng chứng còn thiếu.
-- Cập nhật phân tích khi thay đổi hoặc kết quả kiểm thử cho thấy phạm vi ảnh hưởng khác dự kiến.
+- Explain why impact analysis is a critical step for selecting regression tests after each change.
+- Identify direct change scope and components, behaviors, data, or systems that may be indirectly affected.
+- Analyze the impact of source code, configuration, schema/data, API, and dependency changes.
+- Use dependency graphs, requirements traceability, defect history, data flows, and execution traces to form impact hypotheses.
+- Assess risk by likelihood, impact severity, propagation, and detectability.
+- Select a regression test set based on impact scope and risk level rather than running only tests near the modified files.
+- Document assumptions, gaps, testing decisions, and missing evidence.
+- Update the analysis when changes or test results show a different impact scope than expected.
 
-## 1. Vì sao cần phân tích ảnh hưởng trước khi kiểm thử hồi quy?
+## 1. Why Conduct Impact Analysis Before Regression Testing?
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, kiểm thử hồi quy xác minh rằng thay đổi mới không làm hỏng hành vi đã hoạt động đúng hoặc tạo ra lỗi ở các phần liên quan. Tuy nhiên, một thay đổi thường không chỉ tác động đến dòng mã được chỉnh sửa. Nó có thể ảnh hưởng đến thành phần gọi nó, dữ liệu được đọc hoặc ghi, cấu hình runtime, hợp đồng API, quy trình bất đồng bộ và dịch vụ phụ thuộc.
+Within **VALIDATION_TESTING_STRATEGY**, regression testing verifies that a new change does not break previously working behavior or introduce defects in related areas. However, a change rarely affects only the edited lines of code. It can affect callers, read or written data, runtime configuration, API contracts, asynchronous workflows, and dependent services.
 
-Ví dụ, thay đổi cách tính phí vận chuyển có thể chỉ sửa một hàm trong Order service, nhưng tác động có thể lan sang tổng tiền đơn hàng, thanh toán, hóa đơn, hoàn tiền, báo cáo doanh thu và thông điệp gửi đến hệ thống kho. Nếu chỉ chạy test của hàm vừa sửa, nhóm có thể bỏ sót lỗi do các thành phần khác sử dụng kết quả theo giả định cũ.
+For example, changing shipping fee calculation might modify only one function in the Order service, yet the impact can propagate to order totals, payments, invoices, refunds, revenue reports, and messages sent to the warehouse system. Running only tests for the modified function may miss defects caused by other components using the result under old assumptions.
 
-Phân tích ảnh hưởng (impact analysis) là quá trình xác định những phần có thể bị tác động bởi một thay đổi, đánh giá mức độ và đường lan truyền của tác động, rồi dùng kết quả đó để lựa chọn bằng chứng kiểm thử phù hợp. Phân tích không cần dự đoán chắc chắn mọi lỗi; nó cần tạo ra giả thuyết có căn cứ, chỉ ra vùng cần kiểm tra và làm rõ phần chưa biết.
+Impact analysis is the process of identifying parts that may be affected by a change, assessing the severity and propagation paths of that impact, and using the findings to select appropriate test evidence. The analysis does not need to predict every defect with certainty; it must produce grounded hypotheses, highlight areas needing verification, and clarify unknowns.
 
-Phân tích ảnh hưởng giúp:
+Impact analysis helps:
 
-- Chọn đúng test cần chạy và tránh bỏ sót hành vi có liên quan.
-- Ưu tiên kiểm thử ở các ranh giới và luồng có rủi ro cao.
-- Phát hiện phụ thuộc ngầm giữa mã, cấu hình, dữ liệu và dịch vụ.
-- Giải thích vì sao một thay đổi nhỏ có thể cần phạm vi hồi quy rộng.
-- Giảm thời gian chạy toàn bộ suite khi có thể chứng minh một tập con đủ phù hợp.
-- Ghi nhận lý do cho quyết định bỏ qua hoặc trì hoãn một nhóm test.
-- Hỗ trợ review, kế hoạch phát hành và đánh giá rủi ro còn lại.
+- Select the right tests to run and avoid missing related behaviors.
+- Prioritize testing at high-risk boundaries and flows.
+- Uncover hidden dependencies across code, configuration, data, and services.
+- Explain why a small change may require a broad regression scope.
+- Reduce full-suite execution time when a subset can be justified as sufficient.
+- Document rationale for skipping or deferring a test group.
+- Support reviews, release planning, and residual risk assessment.
 
-Không nên xem số file thay đổi là đại diện cho phạm vi ảnh hưởng. Một dòng sửa trong thư viện xác thực có thể ảnh hưởng đến nhiều ứng dụng; một thay đổi lớn trong tài liệu hoặc mã không được sử dụng có thể có ảnh hưởng runtime rất thấp.
+Do not treat the number of modified files as a proxy for impact scope. A single-line fix in an authentication library can affect multiple applications; a large change in documentation or unused code may have very low runtime impact.
 
-## 2. Phân biệt phạm vi thay đổi và phạm vi ảnh hưởng
+## 2. Distinguishing Change Scope from Impact Scope
 
-Hai phạm vi này liên quan nhưng không giống nhau.
+These two scopes are related but not identical.
 
-- **Phạm vi thay đổi (change scope)** là những phần được chỉnh sửa trực tiếp: file mã, cấu hình, schema, migration, dependency manifest, pipeline hoặc tài nguyên triển khai.
-- **Phạm vi ảnh hưởng (impact scope)** là những phần có thể thay đổi hành vi hoặc kết quả do thay đổi trực tiếp hay gián tiếp, kể cả phần không bị sửa.
+- **Change scope** comprises the parts directly modified: code files, configuration, schemas, migrations, dependency manifests, pipelines, or deployment resources.
+- **Impact scope** comprises the parts whose behavior or results may change directly or indirectly, including unmodified parts.
 
-Ví dụ, một thay đổi trong thư viện định dạng ngày có thể ảnh hưởng đến API nhận ngày, bộ lọc báo cáo, tác vụ lập lịch và thông báo. Các thành phần đó nằm trong phạm vi ảnh hưởng dù không có file nào của chúng thay đổi.
+For instance, a change in a date-formatting library can affect date-accepting APIs, report filters, scheduled jobs, and notifications. Those components fall within the impact scope even though none of their files changed.
 
-### 2.1. Các lớp ảnh hưởng
+### 2.1. Impact Layers
 
-| Lớp | Nội dung | Ví dụ |
+| Layer | Content | Examples |
 |---|---|---|
-| Trực tiếp | Mã hoặc cấu hình được sửa | Hàm tính giá, biến môi trường, schema cột. |
-| Người gọi / người tiêu thụ | Thành phần sử dụng giao diện đã thay đổi | Service gọi hàm, API client đọc response, consumer nhận event. |
-| Dữ liệu | Bản ghi, cấu trúc, trạng thái và quy tắc lưu trữ | Migration, index, kiểu dữ liệu, dữ liệu mặc định. |
-| Tích hợp | Hệ thống giao tiếp qua API, queue, file hoặc giao thức | Payment provider, warehouse service, identity provider. |
-| Vận hành | Triển khai, khởi động, giám sát, phục hồi và mở rộng | Health check, autoscaling, secret, timeout. |
-| Nghiệp vụ | Hành trình, quy tắc và quyết định người dùng nhìn thấy | Đặt hàng, hoàn tiền, phân quyền, báo cáo. |
-| Tuân thủ và bảo mật | Kiểm soát quyền, dữ liệu nhạy cảm và audit | Quyền truy cập, lưu trữ, mã hóa, audit trail. |
+| Direct | Modified code or configuration | Pricing function, environment variable, column schema. |
+| Callers / consumers | Components using the changed interface | Service calling a function, API client reading a response, consumer receiving an event. |
+| Data | Records, structures, states, and storage rules | Migrations, indexes, data types, default values. |
+| Integration | Systems communicating via APIs, queues, files, or protocols | Payment provider, warehouse service, identity provider. |
+| Operations | Deployment, startup, monitoring, recovery, and scaling | Health checks, autoscaling, secrets, timeouts. |
+| Business | User-visible journeys, rules, and decisions | Ordering, refunds, authorization, reporting. |
+| Compliance and security | Access control, sensitive data, and auditing | Access permissions, retention, encryption, audit trail. |
 
-### 2.2. Phân biệt thay đổi có chủ đích và tác động ngoài ý muốn
+### 2.2. Distinguishing Intentional Changes from Unintended Side Effects
 
-Thay đổi có thể làm thay đổi hành vi theo yêu cầu, chẳng hạn thêm một trạng thái đơn hàng mới. Phân tích ảnh hưởng cần xác định cả hành vi dự kiến lẫn những hành vi phải giữ nguyên.
+Changes may alter behavior intentionally per requirements, such as adding a new order status. Impact analysis must identify both expected changes and behaviors that must remain unchanged.
 
-Hãy ghi rõ:
+Clearly specify:
 
-- Hành vi nào được phép thay đổi?
-- Hành vi nào phải tiếp tục hoạt động như trước?
-- Hợp đồng hoặc dữ liệu nào phải tương thích ngược?
-- Những thành phần nào cần được cập nhật đồng bộ?
-- Có thay đổi nào chỉ áp dụng cho một tenant, vùng, phiên bản hoặc feature flag không?
+- Which behaviors are allowed to change?
+- Which behaviors must continue working as before?
+- Which contracts or data must remain backward compatible?
+- Which components need synchronized updates?
+- Does any change apply only to a specific tenant, region, version, or feature flag?
 
-Điều này giúp phân biệt lỗi hồi quy với khác biệt được chấp nhận theo yêu cầu mới.
+This helps distinguish regression bugs from accepted differences under new requirements.
 
-## 3. Bắt đầu từ mô tả thay đổi và mục đích
+## 3. Starting from the Change Description and Purpose
 
-Phân tích ảnh hưởng tốt bắt đầu bằng việc hiểu thay đổi đang giải quyết vấn đề gì. Chỉ đọc diff có thể không đủ nếu không biết mục đích, yêu cầu và hành vi kỳ vọng.
+Good impact analysis starts by understanding what problem the change solves. Reading the diff alone may be insufficient without knowing the purpose, requirements, and expected behavior.
 
-### 3.1. Thu thập thông tin thay đổi
+### 3.1. Gathering Change Information
 
-Với mỗi thay đổi, hãy xác định:
+For each change, identify:
 
-- Mục đích nghiệp vụ hoặc kỹ thuật.
-- Yêu cầu, defect hoặc sự cố liên quan.
-- Hành vi trước và sau thay đổi.
-- Các thành phần và giao diện được sửa.
-- Dữ liệu hoặc cấu hình cần cập nhật.
-- Dependency được thêm, nâng cấp, thay thế hoặc gỡ bỏ.
-- Kế hoạch rollout, migration và rollback.
-- Giới hạn đã biết và giả định của người thực hiện.
+- Business or technical purpose.
+- Related requirements, defects, or incidents.
+- Behavior before and after the change.
+- Modified components and interfaces.
+- Data or configuration requiring updates.
+- Added, upgraded, replaced, or removed dependencies.
+- Rollout, migration, and rollback plans.
+- Known limitations and author assumptions.
 
-Nguồn thông tin có thể gồm pull request, commit diff, ticket, thiết kế, API specification, migration script, cấu hình triển khai và trao đổi với người sở hữu thành phần. Nếu mô tả thay đổi mâu thuẫn với mã hoặc thiết kế, cần làm rõ trước khi chốt phạm vi kiểm thử.
+Information sources may include pull requests, commit diffs, tickets, designs, API specifications, migration scripts, deployment configs, and discussions with component owners. If the change description conflicts with the code or design, clarify it before finalizing test scope.
 
-### 3.2. Tạo bản tóm tắt thay đổi
+### 3.2. Creating a Change Summary
 
-Một bản tóm tắt ngắn có thể theo mẫu:
+A brief summary can follow this template:
 
-> Thay đổi **[thành phần]** để **[mục đích]**. Hành vi trực tiếp thay đổi là **[trước/sau]**. Các giao diện, dữ liệu và cấu hình liên quan gồm **[danh sách]**. Hành vi phải giữ nguyên gồm **[danh sách]**. Rủi ro chính là **[rủi ro]**.
+> Modify **[component]** to **[purpose]**. The direct behavior change is **[before/after]**. Related interfaces, data, and configurations include **[list]**. Behaviors that must remain unchanged include **[list]**. Primary risks are **[risks]**.
 
-Ví dụ:
+Example:
 
-> Thay đổi Payment adapter để hỗ trợ phiên bản API mới của nhà cung cấp. Request thêm trường `captureMode`, response có thể trả trạng thái `PENDING`. Cần giữ tương thích với các giao dịch cũ và bảo đảm Order service không đánh dấu đơn đã thanh toán trước khi nhận trạng thái hoàn tất.
+> Modify the Payment adapter to support the provider's new API version. Requests add the `captureMode` field, and responses may return a `PENDING` status. Compatibility with legacy transactions must be maintained, and the Order service must not mark an order as paid before receiving a completed status.
 
-### 3.3. Phân loại loại thay đổi
+### 3.3. Classifying the Change Type
 
-Một thay đổi có thể thuộc nhiều loại:
+A single change may belong to multiple categories:
 
-- Thay đổi logic hoặc thuật toán.
-- Thay đổi cấu trúc, module hoặc ranh giới service.
-- Thay đổi API, event, schema hoặc hợp đồng dữ liệu.
-- Thay đổi cấu hình, feature flag hoặc secret.
-- Thay đổi database, migration hoặc dữ liệu seed.
-- Thay đổi thư viện, runtime, image hoặc dịch vụ bên ngoài.
-- Thay đổi pipeline, script build, test hoặc triển khai.
-- Thay đổi bảo mật, quyền, mã hóa hoặc xử lý dữ liệu.
+- Logic or algorithm change.
+- Structural, module, or service boundary change.
+- API, event, schema, or data contract change.
+- Configuration, feature flag, or secret change.
+- Database, migration, or seed data change.
+- Library, runtime, image, or external service change.
+- Pipeline, build script, test, or deployment change.
+- Security, authorization, encryption, or data processing change.
 
-Phân loại giúp xác định phương pháp phân tích phù hợp. Ví dụ, thay đổi dependency cần xem release notes và tương thích phiên bản; thay đổi migration cần xem dữ liệu hiện có, rollback và khả năng chạy trên nhiều phiên bản ứng dụng.
+Classification helps identify the appropriate analysis method. For example, dependency changes require checking release notes and version compatibility; migration changes require checking existing data, rollback, and compatibility across multiple application versions.
 
-## 4. Dùng đồ thị phụ thuộc để lần theo ảnh hưởng
+## 4. Using Dependency Graphs to Trace Impact
 
-Đồ thị phụ thuộc mô tả thành phần nào sử dụng hoặc phụ thuộc vào thành phần nào. Nó có thể được xây dựng từ kiến trúc, import/call graph, service map, API contract, schema, event flow hoặc cấu hình triển khai.
+A dependency graph describes which components use or depend on which other components. It can be built from architecture docs, import/call graphs, service maps, API contracts, schemas, event flows, or deployment configurations.
 
-### 4.1. Các loại quan hệ phụ thuộc
+### 4.1. Types of Dependencies
 
-- **Gọi hàm hoặc module**: một hàm, class hoặc package sử dụng thành phần khác.
-- **API**: consumer gửi request hoặc đọc response từ provider.
-- **Dữ liệu**: thành phần đọc/ghi cùng bảng, view, cache hoặc object store.
-- **Sự kiện**: producer phát event và consumer xử lý event.
-- **Cấu hình**: nhiều thành phần dùng chung key, secret, feature flag hoặc biến môi trường.
-- **Runtime**: thành phần phụ thuộc phiên bản runtime, image, driver hoặc thư viện.
-- **Vận hành**: service phụ thuộc network, DNS, identity, queue, storage hoặc hạ tầng.
+- **Function or module calls**: a function, class, or package uses another component.
+- **API**: a consumer sends requests to or reads responses from a provider.
+- **Data**: components read/write the same table, view, cache, or object store.
+- **Events**: a producer emits events and consumers process them.
+- **Configuration**: multiple components share keys, secrets, feature flags, or environment variables.
+- **Runtime**: components depend on runtime versions, images, drivers, or libraries.
+- **Operational**: services depend on network, DNS, identity, queues, storage, or infrastructure.
 
-Một dependency graph cần phân biệt quan hệ đồng bộ và bất đồng bộ. Khi service A gọi trực tiếp service B, lỗi có thể truyền qua call chain. Khi A phát event cho queue và B xử lý sau, tác động có thể xuất hiện trễ và khó quan sát hơn.
+A dependency graph should distinguish synchronous and asynchronous relationships. When service A calls service B directly, errors can propagate through the call chain. When A emits an event to a queue and B processes it later, the impact may surface with delay and be harder to observe.
 
-### 4.2. Lần theo chiều đi và chiều về
+### 4.2. Tracing Outgoing and Incoming Directions
 
-Khi một thành phần thay đổi, cần xem:
+When a component changes, examine:
 
-- **Chiều đi (outgoing dependencies)**: thành phần đó gọi hoặc sử dụng những gì; thay đổi có làm thay đổi cách nó tương tác với dependency không?
-- **Chiều về (incoming dependents)**: thành phần nào gọi hoặc tiêu thụ nó; các consumer có còn tương thích không?
+- **Outgoing dependencies**: what does that component call or use; does the change alter how it interacts with its dependencies?
+- **Incoming dependents**: what calls or consumes it; do consumers remain compatible?
 
-Ví dụ, khi thay đổi response của Customer API, cần kiểm tra cả Customer service với database và mọi consumer đọc response. Chỉ kiểm tra API provider có thể bỏ sót client đang giả định trường cũ luôn tồn tại.
+For example, when changing a Customer API response, check both Customer service with its database and every consumer reading the response. Testing only the API provider can miss clients assuming an old field always exists.
 
-### 4.3. Xác định blast radius
+### 4.3. Determining Blast Radius
 
-Blast radius là phạm vi thành phần, người dùng, dữ liệu hoặc hoạt động có thể bị ảnh hưởng nếu thay đổi gây lỗi. Có thể đánh giá theo:
+Blast radius is the scope of components, users, data, or operations that could be affected if the change causes a failure. It can be assessed by:
 
-- Số lượng consumer và service liên quan.
-- Mức độ dùng chung của thành phần.
-- Số tenant, vùng hoặc phiên bản bị tác động.
-- Mức độ quan trọng của luồng nghiệp vụ.
-- Khả năng lỗi lan truyền hoặc làm gián đoạn hệ thống khác.
-- Khả năng cô lập hoặc rollback thay đổi.
+- Number of related consumers and services.
+- Degree of component sharing.
+- Number of affected tenants, regions, or versions.
+- Criticality of the business flow.
+- Likelihood of failure propagation or disruption to other systems.
+- Ability to isolate or roll back the change.
 
-Một thư viện dùng chung cho nhiều service thường có blast radius lớn hơn một module chỉ được sử dụng trong một tính năng. Tuy nhiên, mức độ quan trọng của hành vi cũng cần được xét: một hàm trong module nhỏ có thể điều khiển quyền truy cập hoặc ghi nhận tiền.
+A library shared across many services generally has a larger blast radius than a module used in only one feature. However, behavior criticality also matters: a function in a small module might govern access control or financial recording.
 
-### 4.4. Sơ đồ luồng phụ thuộc minh họa
+### 4.4. Illustrative Dependency Flow Diagram
 
 ```mermaid
 flowchart LR
@@ -165,489 +165,489 @@ flowchart LR
     Q --> NOTI[Notification Service]
 ```
 
-Nếu thay đổi `Pricing Module`, vùng cần phân tích có thể gồm Order service, API trả tổng tiền, Payment adapter nhận số tiền, dữ liệu đơn hàng và event gửi sang Inventory/Notification nếu payload chứa giá trị bị thay đổi. Không phải mọi thành phần đều cần cùng một mức test; cần xác định đường ảnh hưởng thực tế và mức rủi ro.
+If `Pricing Module` changes, areas to analyze may include the Order service, APIs returning order totals, the Payment adapter receiving the amount, order data, and events sent to Inventory/Notification if the payload contains modified values. Not every component requires the same testing level; determine actual impact paths and risk levels.
 
-## 5. Phân tích ảnh hưởng từ thay đổi mã nguồn
+## 5. Impact Analysis from Source Code Changes
 
-Thay đổi mã có thể tác động trực tiếp đến logic, luồng điều khiển, trạng thái, hiệu năng hoặc hợp đồng nội bộ.
+Code changes can directly affect logic, control flow, state, performance, or internal contracts.
 
-### 5.1. Thay đổi logic và điều kiện
+### 5.1. Logic and Condition Changes
 
-Khi sửa điều kiện, phép tính hoặc thứ tự xử lý, hãy xác định:
+When modifying conditions, calculations, or processing order, identify:
 
-- Đầu vào nào làm kết quả thay đổi?
-- Các nhánh true/false và điều kiện kết hợp nào bị tác động?
-- Giá trị biên và dữ liệu bất thường nào liên quan?
-- Hành vi lỗi, exception và fallback có thay đổi không?
-- Có quy tắc nào đang dựa vào thứ tự thực thi không?
-- Kết quả được dùng bởi thành phần nào?
+- Which inputs cause the output to change?
+- Which true/false branches and combined conditions are impacted?
+- Which boundary values and unusual data are relevant?
+- Do error, exception, and fallback behaviors change?
+- Do any rules rely on execution order?
+- Which components use the output?
 
-Một thay đổi `>` thành `>=` có vẻ nhỏ nhưng thay đổi hành vi đúng tại biên. Cần test giá trị ngay dưới, bằng và ngay trên ngưỡng, rồi xác minh các consumer sử dụng kết quả theo cùng quy tắc.
+Changing `>` to `>=` looks minor yet alters behavior right at the boundary. Test values just below, equal to, and just above the threshold, then verify that consumers use the result according to the same rule.
 
-### 5.2. Thay đổi chữ ký hàm hoặc giao diện module
+### 5.2. Function Signature or Module Interface Changes
 
-Khi thêm, xóa hoặc đổi kiểu tham số, kiểu trả về, exception hoặc visibility, cần kiểm tra:
+When adding, removing, or changing parameter types, return types, exceptions, or visibility, check:
 
-- Tất cả caller và implementation.
-- Mock, fake, test fixture và adapter.
-- Serialization hoặc mapping ở ranh giới.
-- API public và các module khác dùng chung.
-- Khả năng tương thích nhị phân hoặc source nếu là thư viện.
+- All callers and implementations.
+- Mocks, fakes, test fixtures, and adapters.
+- Serialization or mapping at boundaries.
+- Public APIs and other shared modules.
+- Binary or source compatibility if it is a library.
 
-Việc build thành công không bảo đảm consumer bên ngoài vẫn hoạt động nếu hợp đồng runtime hoặc ngữ nghĩa đã thay đổi.
+A passing build does not guarantee external consumers still work if runtime contracts or semantics changed.
 
-### 5.3. Refactor và thay đổi cấu trúc
+### 5.3. Refactoring and Structural Changes
 
-Refactor được kỳ vọng giữ nguyên hành vi, nhưng có thể thay đổi thứ tự gọi, transaction boundary, lazy loading, xử lý exception, concurrency hoặc vòng đời object. Cần xác định các bất biến phải giữ và chạy test bảo vệ hành vi trước/sau.
+Refactoring is expected to preserve behavior, yet it can alter call order, transaction boundaries, lazy loading, exception handling, concurrency, or object lifecycles. Identify invariants that must hold and run tests protecting before/after behavior.
 
-Không nên coi refactor là rủi ro bằng không chỉ vì không có yêu cầu nghiệp vụ mới. Nếu thay đổi ranh giới module hoặc cách quản lý trạng thái, có thể cần integration test và kiểm tra hiệu năng.
+Do not treat refactoring as zero-risk just because there are no new business requirements. Changing module boundaries or state management may require integration tests and performance checks.
 
-### 5.4. Thay đổi xử lý bất đồng bộ và đồng thời
+### 5.4. Asynchronous and Concurrency Changes
 
-Khi thay đổi thread, executor, queue consumer, retry hoặc lock, cần xem:
+When changing threads, executors, queue consumers, retries, or locks, examine:
 
-- Thứ tự sự kiện và tính idempotent.
-- Race condition và lost update.
-- Timeout, retry, backoff và duplicate delivery.
-- Deadlock, starvation và giới hạn thread/connection.
-- Tính nhất quán giữa database và message broker.
-- Trạng thái khi tiến trình dừng giữa chừng.
+- Event ordering and idempotency.
+- Race conditions and lost updates.
+- Timeouts, retries, backoff, and duplicate delivery.
+- Deadlocks, starvation, and thread/connection limits.
+- Consistency between databases and message brokers.
+- State when a process stops midway.
 
-Test tuần tự đơn giản có thể không phát hiện lỗi đồng thời. Cần chọn kiểm thử cạnh tranh có điểm đồng bộ và quan sát trạng thái cuối.
+Simple sequential tests may fail to detect concurrency bugs. Select contention tests with synchronization points and observe final state.
 
-### 5.5. Thay đổi bảo mật
+### 5.5. Security Changes
 
-Thay đổi xác thực, phân quyền, mã hóa, xử lý token hoặc audit cần đánh giá cả đường truy cập được phép và bị từ chối. Kiểm tra vai trò, tenant, scope, thời hạn, thu hồi quyền, dữ liệu cũ và client tương thích.
+Changes to authentication, authorization, encryption, token handling, or auditing must evaluate both permitted and denied access paths. Check roles, tenants, scopes, expiration, permission revocation, legacy data, and client compatibility.
 
-Không chỉ kiểm tra người dùng hợp lệ truy cập được; cần xác minh người dùng không có quyền không thể đọc hoặc thay đổi tài nguyên. Nếu chính sách thay đổi, xác định rõ hành vi mới được chấp nhận và hành vi cũ cần bị loại bỏ.
+Do not check only that valid users can access resources; verify that unauthorized users cannot read or modify them. If policies change, clearly define accepted new behaviors and old behaviors that must be removed.
 
-## 6. Phân tích ảnh hưởng từ thay đổi cấu hình
+## 6. Impact Analysis from Configuration Changes
 
-Cấu hình có thể làm thay đổi hành vi mà không cần sửa mã. Một key đổi giá trị có thể thay đổi timeout, endpoint, giới hạn, quyền, thuật toán hoặc bật/tắt chức năng.
+Configuration can alter behavior without changing code. Changing a single key's value can modify timeouts, endpoints, limits, permissions, algorithms, or toggle features on/off.
 
-### 6.1. Phân loại cấu hình
+### 6.1. Configuration Categories
 
-- Biến môi trường và tham số runtime.
-- Feature flag và cấu hình rollout.
-- Timeout, retry, pool size và giới hạn tài nguyên.
-- Endpoint, DNS, TLS và chứng thư.
-- Cấu hình database, cache và message broker.
-- Cấu hình xác thực, phân quyền và secret.
-- Cấu hình logging, metrics, tracing và alert.
-- Cấu hình build, deploy, autoscaling và health check.
+- Environment variables and runtime parameters.
+- Feature flags and rollout configurations.
+- Timeouts, retries, pool sizes, and resource limits.
+- Endpoints, DNS, TLS, and certificates.
+- Database, cache, and message broker configurations.
+- Authentication, authorization, and secret configurations.
+- Logging, metrics, tracing, and alerting configurations.
+- Build, deploy, autoscaling, and health check configurations.
 
-### 6.2. Tác động của thay đổi giá trị
+### 6.2. Impact of Value Changes
 
-Với mỗi key thay đổi, hãy xác định:
+For each modified key, determine:
 
-- Thành phần nào đọc key đó?
-- Giá trị mặc định và giá trị khi thiếu là gì?
-- Đơn vị đo và cách parse có rõ không?
-- Giá trị hợp lệ, biên và không hợp lệ là gì?
-- Cấu hình có được reload động hay chỉ đọc lúc khởi động?
-- Môi trường nào, tenant nào hoặc phiên bản nào nhận thay đổi?
-- Có ảnh hưởng đến tương thích với cấu hình cũ không?
+- Which components read that key?
+- What are the default value and missing-key behavior?
+- Are units of measurement and parsing unambiguous?
+- What are valid, boundary, and invalid values?
+- Is configuration reloaded dynamically or read only at startup?
+- Which environments, tenants, or versions receive the change?
+- Does it affect compatibility with old configurations?
 
-Ví dụ, giảm HTTP timeout từ 30 giây xuống 5 giây có thể làm tăng số request thất bại khi provider phản hồi chậm. Tăng retry có thể làm tải lên dependency và tạo giao dịch trùng nếu thao tác không idempotent. Vì vậy, cần kiểm tra cả kết quả trực tiếp lẫn hiệu ứng dây chuyền.
+For example, lowering an HTTP timeout from 30 seconds to 5 seconds can increase failed requests when a provider responds slowly. Increasing retries can add load to dependencies and create duplicate transactions if operations are not idempotent. Therefore, check both direct outcomes and cascading effects.
 
-### 6.3. Feature flag và rollout
+### 6.3. Feature Flags and Rollouts
 
-Feature flag tạo ra nhiều cấu hình hành vi cùng tồn tại. Phạm vi test cần xét:
+Feature flags create multiple coexisting behavior configurations. Test scope should consider:
 
-- Flag bật và tắt.
-- Flag theo tenant, nhóm người dùng hoặc vùng.
-- Giá trị mặc định khi flag không có hoặc không đọc được.
-- Thay đổi flag trong lúc hệ thống đang chạy.
-- Rollout từng phần và rollback.
-- Tương tác giữa flag mới và flag cũ.
+- Flag enabled and disabled.
+- Flags per tenant, user group, or region.
+- Default value when the flag is absent or unreadable.
+- Changing flags while the system is running.
+- Partial rollout and rollback.
+- Interactions between new and old flags.
 
-Không cần kiểm tra mọi tổ hợp flag nếu số lượng quá lớn. Hãy chọn tổ hợp có khả năng tương tác hoặc tác động cao, đồng thời kiểm tra cấu hình mặc định và đường rollback.
+There is no need to test every flag combination if the count is huge. Choose combinations with likely interaction or high impact, while testing default configurations and rollback paths.
 
-### 6.4. Secret và chứng thư
+### 6.4. Secrets and Certificates
 
-Thay secret, key mã hóa hoặc chứng thư có thể ảnh hưởng đến xác thực, kết nối và khả năng giải mã dữ liệu cũ. Cần kiểm tra quy trình rotation, thời gian chồng lấp key, client cũ, kết nối mới và phục hồi nếu cập nhật thất bại.
+Rotating secrets, encryption keys, or certificates can affect authentication, connections, and decryption of legacy data. Check rotation procedures, key overlap windows, legacy clients, new connections, and recovery if updates fail.
 
-Không đưa giá trị secret vào test report. Chỉ ghi nhận phiên bản hoặc định danh không nhạy cảm cần thiết để truy nguyên.
+Do not include secret values in test reports. Record only versions or non-sensitive identifiers needed for traceability.
 
-## 7. Phân tích ảnh hưởng từ thay đổi dữ liệu và schema
+## 7. Impact Analysis from Data and Schema Changes
 
-Thay đổi dữ liệu thường có rủi ro cao vì tác động có thể kéo dài sau khi mã được rollback. Migration có thể thay đổi cấu trúc, kiểu dữ liệu, index, constraint, quan hệ hoặc cách diễn giải bản ghi hiện có.
+Data changes often carry high risk because impacts can persist even after code is rolled back. Migrations can alter structures, data types, indexes, constraints, relationships, or how existing records are interpreted.
 
-### 7.1. Thay đổi schema
+### 7.1. Schema Changes
 
-Với thêm, xóa hoặc đổi cột, bảng, index, constraint hoặc kiểu dữ liệu, hãy xem:
+When adding, deleting, or modifying columns, tables, indexes, constraints, or data types, check:
 
-- Ứng dụng phiên bản cũ có còn đọc/ghi được không?
-- Ứng dụng phiên bản mới có xử lý dữ liệu cũ không?
-- Consumer, báo cáo, ETL và job nền có dùng schema đó không?
-- Dữ liệu null, default và giá trị hiện hữu được xử lý ra sao?
-- Truy vấn, index và transaction có thay đổi hiệu năng không?
-- Migration có khóa bảng hoặc gây gián đoạn không?
-- Rollback có thể khôi phục cấu trúc và dữ liệu không?
+- Can older application versions still read/write?
+- Can the new application version handle legacy data?
+- Do consumers, reports, ETL pipelines, and background jobs use that schema?
+- How are null, default, and existing values handled?
+- Do queries, indexes, and transactions change performance?
+- Does the migration lock tables or cause downtime?
+- Can rollback restore structure and data?
 
-### 7.2. Chiến lược expand-and-contract
+### 7.2. Expand-and-Contract Strategy
 
-Với thay đổi schema có yêu cầu tương thích nhiều phiên bản, có thể chia thành các bước:
+For schema changes requiring multi-version compatibility, work can be divided into steps:
 
-1. **Expand**: thêm cấu trúc mới theo cách tương thích, chẳng hạn thêm cột nullable hoặc bảng mới.
-2. **Migrate**: chuyển đổi hoặc backfill dữ liệu theo lô và có thể tiếp tục phục vụ ứng dụng cũ.
-3. **Switch**: triển khai ứng dụng đọc/ghi cấu trúc mới, có kiểm tra dữ liệu và theo dõi.
-4. **Contract**: chỉ xóa cấu trúc cũ sau khi không còn consumer sử dụng và đã có xác nhận.
+1. **Expand**: add new structures compatibly, such as adding nullable columns or new tables.
+2. **Migrate**: transform or backfill data in batches while continuing to serve older applications.
+3. **Switch**: deploy applications reading/writing the new structure, with data checks and monitoring.
+4. **Contract**: remove old structures only after no consumers use them and verification is complete.
 
-Đây là một mẫu triển khai phổ biến, không phải cách duy nhất. Với từng bước, cần kiểm tra tương thích giữa phiên bản ứng dụng, schema và dữ liệu. Không xóa cột cũ ngay khi phiên bản mới vừa được triển khai nếu còn instance hoặc job cũ đang sử dụng.
+This is a common deployment pattern, not the only approach. At each step, verify compatibility between application versions, schemas, and data. Do not drop old columns immediately upon deploying the new version if older instances or jobs still use them.
 
-### 7.3. Backfill và chuyển đổi dữ liệu
+### 7.3. Backfills and Data Transformations
 
-Backfill cần được kiểm tra về:
+Backfills need verification for:
 
-- Tính đầy đủ: mọi bản ghi thuộc phạm vi đã được xử lý.
-- Tính chính xác: giá trị mới được tính đúng theo quy tắc.
-- Idempotency: chạy lại không làm hỏng hoặc nhân đôi dữ liệu.
-- Khả năng tiếp tục: có thể tiếp tục sau khi job bị gián đoạn.
-- Hiệu năng: không gây khóa hoặc tải quá mức.
-- Đối soát: số lượng và tổng hợp trước/sau có thể so sánh.
-- Dữ liệu lỗi: bản ghi không hợp lệ được phát hiện và xử lý rõ.
+- Completeness: all in-scope records are processed.
+- Accuracy: new values are computed accurately per rules.
+- Idempotency: re-running does not corrupt or duplicate data.
+- Resumability: can resume after job interruption.
+- Performance: does not cause excessive locking or load.
+- Reconciliation: before/after counts and totals can be compared.
+- Bad data: invalid records are detected and handled explicitly.
 
-### 7.4. Thay đổi dữ liệu seed hoặc fixture
+### 7.4. Seed or Fixture Data Changes
 
-Thay đổi dữ liệu chuẩn có thể ảnh hưởng nhiều test cùng lúc. Cần xác định test nào dựa vào ID, số lượng, thứ tự hoặc trạng thái cố định. Fixture nên được version hóa và test cần tự chuẩn bị dữ liệu khi có thể, tránh phụ thuộc vào một seed dùng chung bị thay đổi ngoài ý muốn.
+Changing standard data can affect many tests simultaneously. Identify which tests rely on fixed IDs, counts, ordering, or states. Fixtures should be versioned, and tests should prepare their own data when possible to avoid depending on shared seeds modified unintentionally.
 
-### 7.5. Dữ liệu và quyền riêng tư
+### 7.5. Data and Privacy
 
-Thay đổi cách thu thập, ẩn danh, lưu trữ hoặc xóa dữ liệu có thể ảnh hưởng đến test và nghĩa vụ xử lý dữ liệu. Cần xác định trường nào được lưu, thời hạn lưu, quyền truy cập, cơ chế xóa và các bản sao ở cache, log, backup hoặc hệ thống phân tích.
+Changing how data is collected, anonymized, stored, or deleted can affect tests and data-handling obligations. Identify which fields are stored, retention periods, access permissions, deletion mechanisms, and copies in caches, logs, backups, or analytics systems.
 
-## 8. Phân tích ảnh hưởng từ thành phần phụ thuộc
+## 8. Impact Analysis from Dependency Changes
 
-Dependency có thể là thư viện, runtime, dịch vụ nội bộ, API đối tác, database driver, container image, plugin hoặc nền tảng cloud. Nâng cấp dependency có thể thay đổi hành vi mặc định, giao thức, hiệu năng, bảo mật và khả năng tương thích.
+Dependencies may be libraries, runtimes, internal services, partner APIs, database drivers, container images, plugins, or cloud platforms. Upgrading dependencies can change default behaviors, protocols, performance, security, and compatibility.
 
-### 8.1. Xác định thay đổi dependency
+### 8.1. Identifying Dependency Changes
 
-Ghi nhận:
+Record:
 
-- Dependency được thêm, nâng cấp, thay thế hoặc gỡ bỏ.
-- Phiên bản cũ và mới, phạm vi phiên bản được hỗ trợ.
-- Breaking changes, deprecation và thay đổi mặc định.
-- Thay đổi API, schema, giao thức hoặc định dạng dữ liệu.
-- Thay đổi transitive dependency.
-- Thay đổi license, lỗ hổng bảo mật hoặc yêu cầu runtime.
-- Ảnh hưởng đến build, package, container và môi trường triển khai.
+- Added, upgraded, replaced, or removed dependencies.
+- Old and new versions, and supported version ranges.
+- Breaking changes, deprecations, and changed defaults.
+- API, schema, protocol, or data format changes.
+- Transitive dependency changes.
+- License changes, security vulnerabilities, or runtime requirements.
+- Impacts on builds, packages, containers, and deployment environments.
 
-### 8.2. Kiểm tra tương thích
+### 8.2. Checking Compatibility
 
-Không chỉ kiểm tra ứng dụng build được. Cần xem:
+Do not merely verify that the application builds. Check:
 
-- Source và binary compatibility.
-- Protocol/API compatibility giữa provider và consumer.
-- Tương thích schema và dữ liệu cũ.
-- Tương thích runtime, hệ điều hành, driver và container.
-- Hành vi mặc định, timeout, retry và xử lý exception.
-- Tương thích khi triển khai rolling hoặc chạy nhiều phiên bản đồng thời.
+- Source and binary compatibility.
+- Protocol/API compatibility between providers and consumers.
+- Compatibility with legacy schemas and data.
+- Runtime, OS, driver, and container compatibility.
+- Default behaviors, timeouts, retries, and exception handling.
+- Compatibility during rolling deployments or running multiple versions concurrently.
 
-### 8.3. Dịch vụ bên ngoài
+### 8.3. External Services
 
-Với API đối tác hoặc SaaS, thay đổi có thể đến từ phía nhà cung cấp mà không có commit trong repository. Cần theo dõi phiên bản API, sandbox, giới hạn rate, schema, thông báo deprecation và thay đổi SLA. Test contract và integration có thể giúp phát hiện sai lệch, nhưng cần phân biệt lỗi sản phẩm với sự cố nhà cung cấp.
+For partner APIs or SaaS, changes may come from the provider side without commits in your repository. Monitor API versions, sandboxes, rate limits, schemas, deprecation notices, and SLA changes. Contract and integration tests help detect discrepancies, but distinguish product defects from provider incidents.
 
-### 8.4. Dependency dùng chung
+### 8.4. Shared Dependencies
 
-Một thư viện xác thực, serialization hoặc logging được nhiều service sử dụng có thể có blast radius rộng. Khi nâng cấp, lập danh sách consumer và kiểm tra các hành vi quan trọng ở từng loại consumer. Không nhất thiết chạy tất cả test của mọi repository nếu có thể phân nhóm theo cách sử dụng, nhưng cần có bằng chứng rằng các kiểu tích hợp quan trọng đã được kiểm tra.
+An authentication, serialization, or logging library used by multiple services can have a wide blast radius. When upgrading, list consumers and test critical behaviors in each consumer category. You do not necessarily have to run every test in every repository if you can group by usage patterns, but you must have evidence that critical integration patterns have been verified.
 
-## 9. Phân tích ảnh hưởng xuyên ranh giới dữ liệu và sự kiện
+## 9. Impact Analysis Across Data and Event Boundaries
 
-Nhiều lỗi hồi quy xảy ra khi một thành phần thay đổi cách tạo hoặc diễn giải dữ liệu nhưng consumer khác vẫn dùng giả định cũ.
+Many regression defects occur when one component changes how data is produced or interpreted while other consumers still rely on old assumptions.
 
-### 9.1. API contract
+### 9.1. API Contracts
 
-Khi thay đổi request hoặc response, hãy xem:
+When modifying requests or responses, examine:
 
-- Thêm trường bắt buộc có làm client cũ gửi thiếu dữ liệu không?
-- Xóa hoặc đổi tên trường có phá consumer không?
-- Kiểu dữ liệu, đơn vị, nullability hoặc enum có đổi không?
-- Mã lỗi và ngữ nghĩa response có thay đổi không?
-- Consumer có bỏ qua trường mới hoặc xử lý giá trị không biết không?
-- Có cần hỗ trợ song song hai phiên bản API không?
+- Does adding a required field cause older clients to omit data?
+- Does removing or renaming fields break consumers?
+- Have data types, units, nullability, or enums changed?
+- Have error codes and response semantics changed?
+- Do consumers ignore new fields or handle unknown values?
+- Do two API versions need to be supported in parallel?
 
-### 9.2. Event và message schema
+### 9.2. Event and Message Schemas
 
-Với event-driven system, kiểm tra:
+For event-driven systems, verify:
 
-- Producer có phát đúng schema và version không?
-- Consumer cũ có đọc được event mới không?
-- Consumer mới có xử lý event cũ còn nằm trong queue không?
-- Thứ tự, duplicate, retry và dead-letter có thay đổi không?
-- Event có chứa trường nhạy cảm hoặc dữ liệu không còn được phép chia sẻ không?
-- Idempotency key và correlation ID có được giữ đúng không?
+- Does the producer emit the correct schema and version?
+- Can older consumers read new events?
+- Can new consumers process older events still sitting in queues?
+- Have ordering, duplicates, retries, and dead-letter handling changed?
+- Do events contain sensitive fields or data no longer permitted to be shared?
+- Are idempotency keys and correlation IDs preserved accurately?
 
-### 9.3. File, batch và trao đổi dữ liệu
+### 9.3. Files, Batches, and Data Exchange
 
-Thay đổi delimiter, encoding, header, thứ tự cột, tên file, compression hoặc lịch gửi có thể ảnh hưởng đến hệ thống nhận. Cần test file rỗng, file lớn, dòng lỗi, ký tự đặc biệt, dữ liệu thiếu và xử lý gửi lại. Xác minh cả số lượng bản ghi và kết quả đối soát.
+Changes to delimiters, encoding, headers, column order, filenames, compression, or delivery schedules can affect receiving systems. Test empty files, large files, malformed rows, special characters, missing data, and resend handling. Verify both record counts and reconciliation results.
 
-## 10. Kết hợp nhiều nguồn để tìm vùng ảnh hưởng
+## 10. Combining Multiple Sources to Find Impact Areas
 
-Không có một công cụ hoặc tài liệu nào luôn cho biết toàn bộ phạm vi. Nên kết hợp nhiều nguồn bằng chứng.
+No single tool or document always reveals the full scope. Combine multiple sources of evidence.
 
-### 10.1. Diff và phân tích mã
+### 10.1. Diffs and Code Analysis
 
-Diff cho biết dòng và file thay đổi. Có thể dùng tìm kiếm tham chiếu, call graph, type analysis hoặc static analysis để xác định caller, implementation và dữ liệu liên quan. Tuy nhiên, phân tích tĩnh có thể bỏ sót dependency được tạo động, reflection, cấu hình hoặc tương tác runtime.
+Diffs show changed lines and files. Reference search, call graphs, type analysis, or static analysis can identify callers, implementations, and related data. However, static analysis can miss dynamically created dependencies, reflection, configuration, or runtime interactions.
 
-### 10.2. Truy vết yêu cầu và test
+### 10.2. Requirements and Test Traceability
 
-Liên kết thay đổi với requirement, acceptance criteria, defect và test case. Từ yêu cầu bị tác động, tìm các test xác minh nó và các yêu cầu liên quan. Truy vết hai chiều giúp phát hiện cả test bị ảnh hưởng lẫn yêu cầu chưa có bằng chứng.
+Link changes to requirements, acceptance criteria, defects, and test cases. From impacted requirements, locate the tests verifying them and related requirements. Bidirectional traceability helps identify both affected tests and requirements lacking evidence.
 
-### 10.3. Lịch sử lỗi và thay đổi
+### 10.3. Defect and Change History
 
-Lịch sử defect, incident, hotfix và rollback cho biết vùng nào dễ phát sinh lỗi. Nếu một module từng gây lỗi khi thay đổi schema hoặc timezone, các thay đổi mới trong vùng đó nên được đánh giá cẩn thận hơn.
+Defect, incident, hotfix, and rollback histories reveal areas prone to failures. If a module previously caused defects during schema or timezone changes, new changes in that area should be evaluated more carefully.
 
-### 10.4. Code ownership và chuyên gia thành phần
+### 10.4. Code Ownership and Component Experts
 
-Người sở hữu module thường biết phụ thuộc ngầm, dữ liệu đặc biệt và giới hạn vận hành. Hãy tham khảo owner khi thay đổi chạm vào API, schema, security boundary hoặc thành phần dùng chung. Review của chuyên gia bổ sung thông tin mà đồ thị phụ thuộc tự động có thể không thể hiện.
+Module owners often know hidden dependencies, special data cases, and operational limits. Consult owners when changes touch APIs, schemas, security boundaries, or shared components. Expert reviews supplement details that automated dependency graphs may not capture.
 
-### 10.5. Coverage và dấu vết thực thi
+### 10.5. Coverage and Execution Traces
 
-Coverage, test execution trace hoặc telemetry có thể cho biết test nào đã đi qua vùng mã liên quan. Tuy nhiên, việc một test từng thực thi một file không chứng minh test đó xác minh đúng hành vi bị thay đổi. Dùng dữ liệu này để thu hẹp ứng viên, sau đó xem assertion và mục tiêu của test.
+Coverage, test execution traces, or telemetry can show which tests traversed related code regions. However, the fact that a test executed a file does not prove it verified the changed behavior. Use this data to narrow candidates, then inspect the test's assertions and objectives.
 
-### 10.6. Cấu hình triển khai và sơ đồ vận hành
+### 10.6. Deployment Configuration and Operational Maps
 
-Manifest, deployment chart, pipeline, service map và cấu hình runtime giúp xác định thành phần cùng môi trường chịu ảnh hưởng. Một thay đổi config có thể không xuất hiện trong call graph nhưng vẫn thay đổi endpoint, quota hoặc quyền của service.
+Manifests, deployment charts, pipelines, service maps, and runtime configurations help identify co-located components affected in the environment. A config change may not appear in a call graph yet still alter a service's endpoint, quota, or permissions.
 
-## 11. Đánh giá rủi ro của vùng ảnh hưởng
+## 11. Assessing Risk of Impacted Areas
 
-Sau khi lập danh sách thành phần có thể bị tác động, cần ưu tiên theo rủi ro. Không phải mọi dependency đều có xác suất và hậu quả như nhau.
+After listing potentially impacted components, prioritize by risk. Not every dependency carries equal probability and consequence.
 
-### 11.1. Các yếu tố rủi ro
+### 11.1. Risk Factors
 
-- **Khả năng xảy ra**: độ phức tạp thay đổi, mức mới, số tương tác và lịch sử lỗi.
-- **Mức độ tác động**: hậu quả đối với người dùng, tiền, dữ liệu, bảo mật, an toàn hoặc hoạt động.
-- **Độ lan truyền**: số consumer, tenant, service và quy trình có thể bị ảnh hưởng.
-- **Khả năng phát hiện**: lỗi có dễ nhận biết qua monitoring hoặc test không?
-- **Khả năng khôi phục**: rollback, feature flag hoặc phục hồi dữ liệu có dễ thực hiện không?
-- **Tính khó đảo ngược**: migration, xóa dữ liệu hoặc thao tác bên ngoài có thể không hoàn tác được.
-- **Độ không chắc chắn**: thiếu tài liệu, dependency động hoặc thay đổi chưa được hiểu rõ.
+- **Likelihood**: change complexity, novelty, number of interactions, and defect history.
+- **Impact severity**: consequences for users, money, data, security, safety, or operations.
+- **Propagation**: number of consumers, tenants, services, and workflows potentially affected.
+- **Detectability**: can defects be easily spotted via monitoring or tests?
+- **Recoverability**: are rollback, feature flags, or data recovery easy to execute?
+- **Irreversibility**: migrations, data deletions, or external actions that cannot be undone.
+- **Uncertainty**: missing documentation, dynamic dependencies, or poorly understood changes.
 
-### 11.2. Ma trận ưu tiên tham khảo
+### 11.2. Reference Priority Matrix
 
-| Mức | Đặc điểm | Hướng kiểm thử |
+| Level | Characteristics | Testing direction |
 |---|---|---|
-| Thấp | Phạm vi cô lập, ít consumer, hậu quả nhỏ và dễ khôi phục | Test trực tiếp và một số kiểm tra liên quan. |
-| Trung bình | Có dependency nội bộ hoặc ảnh hưởng một hành trình quan trọng nhưng phạm vi kiểm soát được | Unit/component cộng integration hoặc contract test phù hợp. |
-| Cao | Ảnh hưởng nhiều consumer, dữ liệu quan trọng, giao dịch, quyền hoặc thành phần dùng chung | Mở rộng test ở ranh giới, hồi quy hành trình và kiểm tra vận hành. |
-| Rất cao | Có thể gây mất dữ liệu, lỗi bảo mật, gián đoạn diện rộng hoặc thay đổi khó đảo ngược | Review chuyên gia, kiểm thử sâu, rollout có kiểm soát, kế hoạch rollback và bằng chứng phát hành. |
+| Low | Isolated scope, few consumers, minor consequence, easy to recover | Direct tests and a few related checks. |
+| Medium | Internal dependencies or affects a key journey with controllable scope | Unit/component plus appropriate integration or contract tests. |
+| High | Affects many consumers, critical data, transactions, permissions, or shared components | Expand boundary tests, journey regression, and operational checks. |
+| Very high | May cause data loss, security flaws, widespread outage, or hard-to-reverse changes | Expert review, deep testing, controlled rollout, rollback plan, and release evidence. |
 
-Ma trận chỉ là khung hỗ trợ. Quy định của tổ chức hoặc tiêu chuẩn chuyên ngành có thể yêu cầu kiểm tra bắt buộc. Không nên hạ mức rủi ro chỉ vì test tốn thời gian.
+The matrix is only a supporting framework. Organizational policies or industry standards may mandate specific checks. Do not lower a risk rating simply because testing is time-consuming.
 
-### 11.3. Phân biệt rủi ro thay đổi và rủi ro còn lại
+### 11.3. Distinguishing Change Risk from Residual Risk
 
-Rủi ro thay đổi là nguy cơ do bản sửa gây ra. Rủi ro còn lại là nguy cơ vẫn tồn tại sau khi đã thực hiện review, test và biện pháp kiểm soát. Báo cáo cần ghi rõ phần nào đã có bằng chứng, phần nào chưa thể kiểm tra và ai chịu trách nhiệm chấp nhận rủi ro còn lại.
+Change risk is the risk introduced by the modification. Residual risk is the risk remaining after reviews, tests, and controls have been performed. Reports must clearly specify what has evidence, what could not be tested, and who is accountable for accepting residual risk.
 
-## 12. Chuyển phân tích ảnh hưởng thành lựa chọn kiểm thử hồi quy
+## 12. Translating Impact Analysis into Regression Test Selection
 
-Kết quả phân tích cần dẫn đến một kế hoạch kiểm thử cụ thể. Mỗi vùng ảnh hưởng nên gắn với hành vi, rủi ro, loại test và lý do lựa chọn.
+Analysis results must lead to a concrete test plan. Each impact area should map to behaviors, risks, test types, and selection rationale.
 
-### 12.1. Chọn test theo lớp
+### 12.1. Selecting Tests by Layer
 
-- **Unit**: logic, điều kiện, giá trị biên và thuật toán bị sửa.
-- **Component**: tương tác giữa các lớp nội bộ hoặc module trong cùng thành phần.
-- **Contract**: request/response, event schema và tương thích consumer/provider.
-- **Integration**: database, queue, cache, API và transaction thật.
-- **System/E2E**: hành trình nghiệp vụ xuyên nhiều thành phần bị ảnh hưởng.
-- **Non-functional**: hiệu năng, bảo mật, độ tin cậy hoặc khả năng phục hồi khi thay đổi tác động đến thuộc tính đó.
-- **Migration/data validation**: cấu trúc, dữ liệu hiện có, backfill và đối soát.
+- **Unit**: modified logic, conditions, boundary values, and algorithms.
+- **Component**: interactions among internal classes or modules within the same component.
+- **Contract**: request/response, event schemas, and consumer/provider compatibility.
+- **Integration**: real databases, queues, caches, APIs, and transactions.
+- **System/E2E**: affected business journeys spanning multiple components.
+- **Non-functional**: performance, security, reliability, or resilience when changes affect those attributes.
+- **Migration/data validation**: structure, existing data, backfills, and reconciliation.
 
-Chọn cấp thấp nhất có thể chứng minh hành vi một cách đáng tin cậy, sau đó bổ sung test ở ranh giới nơi tương tác thực sự tạo ra rủi ro. Không chuyển mọi ảnh hưởng thành E2E vì chi phí và độ khó chẩn đoán có thể tăng không cần thiết.
+Choose the lowest layer that reliably proves the behavior, then add boundary tests where interactions genuinely create risk. Do not turn every impact into an E2E test, as cost and diagnostic difficulty can increase unnecessarily.
 
-### 12.2. Tập kiểm thử hồi quy theo mức
+### 12.2. Tiered Regression Test Sets
 
-Có thể tổ chức:
+These can be organized into:
 
-1. **Smoke/regression nhanh**: xác minh build, khởi động, health check và hành vi cốt lõi.
-2. **Tập test liên quan trực tiếp**: kiểm tra mã, config, schema hoặc dependency vừa thay đổi.
-3. **Tập test theo đường ảnh hưởng**: kiểm tra caller, consumer, luồng dữ liệu và tích hợp liên quan.
-4. **Tập test rủi ro cao**: bảo mật, dữ liệu, giao dịch, migration hoặc hiệu năng khi cần.
-5. **Regression rộng**: chạy toàn bộ hoặc tập lớn hơn trước phát hành, theo lịch hoặc khi blast radius không thể giới hạn đáng tin cậy.
+1. **Fast smoke/regression**: verify build, startup, health checks, and core behaviors.
+2. **Directly related test set**: verify modified code, config, schemas, or dependencies.
+3. **Impact-path test set**: verify callers, consumers, data flows, and related integrations.
+4. **High-risk test set**: security, data, transactions, migrations, or performance when needed.
+5. **Broad regression**: run the full or larger set before release, on schedule, or when blast radius cannot be reliably bounded.
 
-### 12.3. Khi nào cần chạy toàn bộ suite?
+### 12.3. When Must the Full Suite Run?
 
-Cân nhắc chạy suite rộng khi:
+Consider running a broad suite when:
 
-- Thay đổi ảnh hưởng thư viện hoặc thành phần dùng chung nhiều nơi.
-- Không có dependency map đáng tin cậy.
-- Thay đổi cấu hình toàn cục hoặc runtime.
-- Migration hoặc thay đổi dữ liệu có phạm vi rộng.
-- Có thay đổi ranh giới kiến trúc hoặc giao thức.
-- Test chọn lọc không thể xác định đủ consumer.
-- Mức rủi ro cao hoặc yêu cầu phát hành bắt buộc.
+- Changes affect widely shared libraries or components.
+- No reliable dependency map exists.
+- Global or runtime configuration changes.
+- Migrations or data changes have broad scope.
+- Architectural boundaries or protocols change.
+- Selective tests cannot adequately identify all consumers.
+- Risk is high or release policies mandate it.
 
-Nếu chọn chỉ chạy một tập con, cần ghi lý do và giả định. Không nên dùng việc test chọn lọc Pass làm bằng chứng cho phần chưa chạy.
+If running only a subset, document the rationale and assumptions. Do not use passing selective tests as evidence for untested parts.
 
-## 13. Ma trận truy vết thay đổi – ảnh hưởng – kiểm thử
+## 13. Change–Impact–Test Traceability Matrix
 
-Ma trận giúp biến suy luận thành kế hoạch có thể review.
+A matrix turns reasoning into a reviewable plan.
 
-| Thay đổi | Vùng ảnh hưởng dự kiến | Rủi ro | Bằng chứng kiểm thử phù hợp |
+| Change | Expected impact area | Risk | Appropriate test evidence |
 |---|---|---|---|
-| Sửa điều kiện tính phí | Pricing, tổng đơn, payment amount, hóa đơn | Tính sai tiền ở biên | Unit boundary, component, E2E đặt hàng đại diện. |
-| Đổi response API | Provider, consumer, SDK và client cũ | Consumer lỗi hoặc diễn giải sai | Contract compatibility, integration với phiên bản consumer. |
-| Thêm cột bắt buộc | Schema, ứng dụng cũ/mới, ETL và báo cáo | Migration lỗi hoặc ghi thiếu dữ liệu | Migration test, backward compatibility, data reconciliation. |
-| Giảm timeout | HTTP client, retry, queue và trải nghiệm người dùng | Timeout tăng, retry gây tải hoặc duplicate | Integration fault test, timeout/retry test, observability. |
-| Nâng cấp thư viện xác thực | Nhiều service dùng chung | Đăng nhập hoặc phân quyền sai | Unit, contract, integration, security regression theo consumer. |
-| Đổi feature flag mặc định | Nhóm người dùng, tenant và rollout | Hành vi mới bật ngoài dự kiến | Test bật/tắt, mặc định, rollout và rollback. |
-| Thay event schema | Producer, consumer, queue backlog và replay | Consumer cũ không đọc được event | Schema/contract test, consumer integration, replay dữ liệu cũ. |
+| Modify fee calculation condition | Pricing, order total, payment amount, invoice | Mispricing at boundaries | Unit boundary, component, representative order E2E. |
+| Change API response | Provider, consumers, SDKs, legacy clients | Consumer errors or misinterpretation | Contract compatibility, integration with consumer versions. |
+| Add required column | Schema, old/new apps, ETL, reports | Migration failure or missing writes | Migration test, backward compatibility, data reconciliation. |
+| Reduce timeout | HTTP client, retries, queues, user experience | Increased timeouts, retry load or duplicates | Integration fault test, timeout/retry test, observability. |
+| Upgrade auth library | Multiple shared services | Broken login or authorization | Unit, contract, integration, consumer-based security regression. |
+| Change default feature flag | User groups, tenants, rollout | New behavior enabled unexpectedly | Toggle on/off, default, rollout, and rollback tests. |
+| Change event schema | Producers, consumers, queue backlog, replay | Old consumers fail to parse events | Schema/contract tests, consumer integration, legacy data replay. |
 
-Mỗi dòng có thể được mở rộng với mã test, người sở hữu, môi trường, trạng thái và liên kết bằng chứng. Nếu chưa biết consumer hoặc rủi ro, ghi “chưa xác định” để điều tra, không tự xem như không có ảnh hưởng.
+Each row can be expanded with test IDs, owners, environments, statuses, and evidence links. If consumers or risks are unknown, mark "unidentified" for investigation rather than assuming no impact.
 
-## 14. Ví dụ xuyên suốt: thay đổi Payment adapter
+## 14. End-to-End Example: Modifying the Payment Adapter
 
-Giả sử nhóm nâng cấp Payment adapter để dùng API mới của nhà cung cấp. API mới yêu cầu trường `captureMode`, trả thêm trạng thái `PENDING` và thay đổi quy tắc retry khi timeout.
+Suppose the team upgrades the Payment adapter to use a provider's new API. The new API requires a `captureMode` field, adds a `PENDING` response status, and changes timeout retry rules.
 
-### 14.1. Phạm vi thay đổi trực tiếp
+### 14.1. Direct Change Scope
 
-- Mapping request từ Order service sang Payment provider.
-- Parsing response và enum trạng thái.
-- Cấu hình timeout và retry.
-- Test fixture, mock và sandbox scenario.
-- Có thể có migration nếu cần lưu thêm trạng thái hoặc mã tham chiếu.
+- Request mapping from Order service to Payment provider.
+- Response parsing and status enums.
+- Timeout and retry configuration.
+- Test fixtures, mocks, and sandbox scenarios.
+- Possible migration if additional statuses or reference codes must be persisted.
 
-### 14.2. Vùng ảnh hưởng
+### 14.2. Impact Areas
 
-- Order service sử dụng kết quả thanh toán để cập nhật trạng thái đơn.
-- Web/mobile hiển thị trạng thái cho người mua.
-- Webhook handler nhận callback hoàn tất hoặc từ chối.
-- Reconciliation job đối soát giao dịch `PENDING`.
-- Notification service gửi thông báo theo trạng thái.
-- Báo cáo doanh thu và dashboard vận hành tổng hợp giao dịch.
-- Hỗ trợ khách hàng tra cứu mã tham chiếu.
+- Order service uses payment results to update order status.
+- Web/mobile displays status to buyers.
+- Webhook handler receives completion or rejection callbacks.
+- Reconciliation job reconciles `PENDING` transactions.
+- Notification service sends status-based notifications.
+- Revenue reports and operations dashboards aggregate transactions.
+- Customer support looks up reference codes.
 
-### 14.3. Rủi ro chính
+### 14.3. Primary Risks
 
-- Đơn hàng bị đánh dấu đã thanh toán khi provider mới chỉ trả `PENDING`.
-- Retry sau timeout tạo giao dịch thanh toán trùng.
-- Callback đến trước hoặc sau response làm trạng thái bị ghi đè sai.
-- Consumer cũ không hiểu trạng thái mới.
-- Báo cáo doanh thu tính giao dịch chờ như giao dịch hoàn tất.
-- Cấu hình timeout mới làm tăng lỗi hoặc backlog.
+- Orders marked paid when the provider only returned `PENDING`.
+- Retries after timeouts create duplicate payment transactions.
+- Callbacks arriving before or after responses overwrite state incorrectly.
+- Legacy consumers do not understand the new status.
+- Revenue reports count pending transactions as completed.
+- New timeout settings increase errors or backlog.
 
-### 14.4. Lựa chọn kiểm thử
+### 14.4. Test Selection
 
-| Mục tiêu | Kiểm thử |
+| Objective | Tests |
 |---|---|
-| Mapping request/response đúng | Unit test cho mapper và parser với response cũ/mới. |
-| Hợp đồng provider tương thích | Contract test hoặc sandbox verification với API version mới. |
-| `PENDING` không bị coi là `PAID` | Component/integration test cho chuyển trạng thái và dữ liệu đơn hàng. |
-| Retry không tạo giao dịch trùng | Integration test với timeout giả lập và idempotency key. |
-| Callback đến sai thứ tự vẫn nhất quán | Test sự kiện trễ/lặp, xác minh trạng thái cuối và audit. |
-| Consumer hiển thị đúng trạng thái | API/UI regression cho hành trình thanh toán đang chờ. |
-| Đối soát xử lý giao dịch chờ | Test job với dữ liệu cũ, mới, thành công và thất bại. |
-| Cấu hình timeout phù hợp | Test timeout/fault và theo dõi metric khi tải đại diện. |
+| Accurate request/response mapping | Unit tests for mappers and parsers with old/new responses. |
+| Compatible provider contract | Contract tests or sandbox verification against the new API version. |
+| `PENDING` not treated as `PAID` | Component/integration tests for state transitions and order data. |
+| Retries do not duplicate transactions | Integration tests with simulated timeouts and idempotency keys. |
+| Out-of-order callbacks remain consistent | Delayed/duplicate event tests verifying final state and audit. |
+| Consumers display status accurately | API/UI regression for pending payment journeys. |
+| Reconciliation handles pending transactions | Job tests with old, new, succeeded, and failed data. |
+| Appropriate timeout configuration | Timeout/fault tests and metric monitoring under representative load. |
 
-### 14.5. Tiêu chí kết luận
+### 14.5. Conclusion Criteria
 
-Nhóm chỉ kết luận thay đổi an toàn trong phạm vi đã kiểm tra khi request đúng hợp đồng, trạng thái `PENDING` không bị nhầm với hoàn tất, retry không tạo giao dịch trùng, callback không làm sai trạng thái cuối và các consumer quan trọng vẫn hoạt động. Nếu chưa kiểm tra được hành vi của nhà cung cấp production, báo cáo cần nêu rõ sandbox hoặc fake đã được sử dụng và phần rủi ro còn lại.
+The team concludes the change is safe within the tested scope only when requests match the contract, `PENDING` status is not confused with completion, retries do not duplicate transactions, callbacks do not corrupt final state, and critical consumers still work. If production provider behavior could not be tested, the report must explicitly note that sandboxes or fakes were used along with residual risks.
 
-## 15. Phân tích ảnh hưởng trong CI/CD và quy trình review
+## 15. Impact Analysis in CI/CD and Review Workflows
 
-Phân tích ảnh hưởng nên diễn ra sớm và được cập nhật khi diff thay đổi.
+Impact analysis should happen early and be updated as diffs evolve.
 
-### 15.1. Trước khi merge
+### 15.1. Before Merging
 
-- Người thực hiện mô tả mục đích và phạm vi thay đổi.
-- Xác định API, schema, config và dependency bị tác động.
-- Liên kết test hiện có và đề xuất test mới.
-- Chạy tập test nhanh và các test theo vùng ảnh hưởng.
-- Review dependency, migration và rủi ro rollback.
+- Authors describe the purpose and scope of changes.
+- Identify affected APIs, schemas, configs, and dependencies.
+- Link existing tests and propose new ones.
+- Run fast tests and impact-area tests.
+- Review dependencies, migrations, and rollback risks.
 
-### 15.2. Trong CI
+### 15.2. In CI
 
-Pipeline có thể sử dụng metadata thay đổi, dependency graph hoặc tag test để chọn tập liên quan. Tuy nhiên, việc chọn test tự động cần được kiểm tra độ chính xác. Nếu mapping giữa file và test không đáng tin, pipeline có thể bỏ sót test quan trọng.
+Pipelines may use change metadata, dependency graphs, or test tags to select relevant sets. However, automated test selection must be verified for accuracy. If file-to-test mappings are unreliable, pipelines can miss critical tests.
 
-Nên ghi lại:
+Record:
 
-- Commit và diff đã phân tích.
-- Quy tắc chọn test hoặc dependency map version.
-- Danh sách test được chạy và test bị bỏ qua.
-- Lý do chọn hoặc loại trừ.
-- Kết quả và artifact của từng test.
-- Các vùng ảnh hưởng chưa có test tương ứng.
+- Analyzed commits and diffs.
+- Selection rules or dependency map versions.
+- Executed tests and skipped tests.
+- Rationale for inclusion or exclusion.
+- Results and artifacts for each test.
+- Impacted areas lacking corresponding tests.
 
-### 15.3. Trước phát hành
+### 15.3. Before Release
 
-Với thay đổi rủi ro cao, cần xác minh:
+For high-risk changes, verify:
 
-- Kết quả hồi quy trên môi trường đại diện.
-- Tương thích phiên bản và rollout nhiều giai đoạn.
-- Migration, backfill và đối soát dữ liệu.
-- Monitoring, alert và khả năng phát hiện lỗi sau triển khai.
-- Feature flag, rollback và quy trình phục hồi.
-- Rủi ro còn lại được ghi nhận và có người chịu trách nhiệm.
+- Regression results in representative environments.
+- Version compatibility and multi-stage rollouts.
+- Migrations, backfills, and data reconciliation.
+- Monitoring, alerts, and post-deploy error detection.
+- Feature flags, rollbacks, and recovery procedures.
+- Residual risks documented with accountable owners.
 
-### 15.4. Sau triển khai
+### 15.4. Post-Deployment
 
-Monitoring production có thể cung cấp tín hiệu về tác động mà môi trường test không tái hiện được. Theo dõi error rate, latency, trạng thái nghiệp vụ, queue, dữ liệu đối soát và phản hồi người dùng. Nếu xuất hiện khác biệt ngoài dự kiến, cập nhật phân tích ảnh hưởng và bổ sung regression test để ngăn tái diễn.
+Production monitoring provides signals about impacts that test environments may not reproduce. Track error rates, latency, business states, queues, reconciliation data, and user feedback. If unexpected discrepancies occur, update the impact analysis and add regression tests to prevent recurrence.
 
-## 16. Giới hạn và sai lầm thường gặp
+## 16. Limitations and Common Mistakes
 
-- **Chỉ nhìn file thay đổi**: bỏ sót consumer và dữ liệu liên quan. Hãy lần theo dependency theo cả hai chiều.
-- **Chỉ chạy test gần mã vừa sửa**: bỏ sót ảnh hưởng xuyên service. Hãy liên kết thay đổi với hành trình và ranh giới tích hợp.
-- **Giả định dependency graph đầy đủ**: reflection, cấu hình động hoặc event có thể không hiện trong sơ đồ. Hãy kết hợp tài liệu, runtime trace và owner review.
-- **Bỏ qua thay đổi cấu hình**: hành vi runtime thay đổi dù mã không đổi. Hãy kiểm tra giá trị, default, môi trường và rollout.
-- **Chỉ kiểm tra migration trên database rỗng**: bỏ sót dữ liệu cũ, khóa bảng và tương thích nhiều phiên bản. Hãy dùng dữ liệu đại diện và kiểm tra nâng cấp thực tế.
-- **Chỉ kiểm tra consumer mới**: consumer cũ vẫn có thể chạy trong rollout. Hãy kiểm tra tương thích phiên bản và event backlog.
-- **Coi build Pass là đủ**: lỗi runtime, dữ liệu và hành vi nghiệp vụ vẫn có thể tồn tại. Hãy chọn test theo vùng ảnh hưởng.
-- **Chạy toàn bộ suite nhưng không xem assertion**: test đã chạy chưa chắc xác minh rủi ro. Hãy xem mục tiêu và kết quả mong đợi.
-- **Bỏ qua phần chưa chạy**: kết luận quá rộng từ bằng chứng chọn lọc. Hãy nêu rõ phạm vi và giới hạn.
-- **Không cập nhật khi diff thay đổi**: phân tích ban đầu trở nên lỗi thời. Hãy tính lại vùng ảnh hưởng khi có commit mới.
-- **Không giữ lại lỗi đã phát hiện**: lỗi hồi quy có thể tái xuất hiện. Hãy bổ sung test ở cấp phù hợp và liên kết với defect.
+- **Looking only at modified files**: misses consumers and related data. Trace dependencies in both directions.
+- **Running only tests near edited code**: misses cross-service impacts. Link changes to journeys and integration boundaries.
+- **Assuming dependency graphs are complete**: reflection, dynamic configs, or events may not appear in graphs. Combine documentation, runtime traces, and owner reviews.
+- **Ignoring configuration changes**: runtime behavior changes even when code does not. Check values, defaults, environments, and rollouts.
+- **Testing migrations only on empty databases**: misses legacy data, table locks, and multi-version compatibility. Use representative data and test realistic upgrades.
+- **Testing only new consumers**: old consumers may still run during rollouts. Check version compatibility and event backlogs.
+- **Treating a passing build as sufficient**: runtime, data, and business behavior bugs can still exist. Select tests by impact area.
+- **Running the whole suite without checking assertions**: an executed test does not necessarily verify the risk. Review objectives and expected results.
+- **Ignoring skipped tests**: overgeneralizing conclusions from selective evidence. Clearly state scope and limitations.
+- **Failing to update when diffs change**: initial analysis becomes stale. Recalculate impact areas on new commits.
+- **Failing to retain tests for discovered defects**: regressions may reappear. Add tests at appropriate layers and link them to defects.
 
-## 17. Hồ sơ phân tích ảnh hưởng
+## 17. Impact Analysis Record
 
-Một hồ sơ có thể dùng để review và truy nguyên quyết định kiểm thử:
+A record can be used to review and trace testing decisions:
 
-| Trường | Nội dung cần ghi |
+| Field | Content to record |
 |---|---|
-| Change ID | Commit, pull request, ticket hoặc release. |
-| Mục đích | Vấn đề và hành vi dự kiến thay đổi. |
-| Thành phần trực tiếp | File, module, config, schema hoặc dependency được sửa. |
-| Vùng ảnh hưởng | Caller, consumer, dữ liệu, service, hành trình và môi trường liên quan. |
-| Đường phụ thuộc | Call/API/event/data/config/runtime relationship. |
-| Hành vi phải giữ | Tương thích và bất biến không được phá vỡ. |
-| Rủi ro | Khả năng, tác động, blast radius, khả năng phát hiện và rollback. |
-| Test được chọn | Test ID, cấp test, môi trường và lý do lựa chọn. |
-| Test chưa chạy | Phạm vi, lý do, giới hạn và người chấp nhận rủi ro. |
-| Bằng chứng | Kết quả, log, trace, report, migration reconciliation. |
-| Kế hoạch rollout | Feature flag, canary, monitoring và rollback. |
-| Người sở hữu | Người phân tích, reviewer và owner thành phần. |
+| Change ID | Commit, pull request, ticket, or release. |
+| Purpose | Problem and expected behavior change. |
+| Direct components | Modified files, modules, configs, schemas, or dependencies. |
+| Impact areas | Related callers, consumers, data, services, journeys, and environments. |
+| Dependency paths | Call/API/event/data/config/runtime relationships. |
+| Preserved behaviors | Compatibility and invariants that must not break. |
+| Risks | Likelihood, impact, blast radius, detectability, and rollback. |
+| Selected tests | Test IDs, test levels, environments, and selection rationale. |
+| Tests not run | Scope, rationale, limitations, and risk acceptor. |
+| Evidence | Results, logs, traces, reports, migration reconciliation. |
+| Rollout plan | Feature flags, canary, monitoring, and rollback. |
+| Owners | Analyst, reviewers, and component owners. |
 
-Hồ sơ không cần dài nếu thay đổi nhỏ và cô lập. Với thay đổi rủi ro cao, migration hoặc dependency dùng chung, cần đủ chi tiết để người review hiểu phạm vi và lý do kiểm thử.
+The record does not need to be long if the change is small and isolated. For high-risk changes, migrations, or shared dependencies, include enough detail for reviewers to understand the testing scope and rationale.
 
-## 18. Quy trình phân tích ảnh hưởng và lập kế hoạch hồi quy
+## 18. Impact Analysis and Regression Planning Workflow
 
-Nhóm có thể áp dụng trình tự sau:
+Teams can apply the following sequence:
 
-1. **Hiểu mục đích thay đổi**: đọc yêu cầu, defect, thiết kế và mô tả trước/sau.
-2. **Lập danh sách thay đổi trực tiếp**: mã, cấu hình, schema, dữ liệu, dependency và pipeline.
-3. **Lần theo dependency**: tìm caller, consumer, service, bảng, event và môi trường liên quan theo cả hai chiều.
-4. **Xác định hành vi và bất biến**: nêu điều được phép thay đổi và điều phải giữ nguyên.
-5. **Đánh giá blast radius và rủi ro**: xem tác động, khả năng, độ lan truyền, rollback và độ không chắc chắn.
-6. **Chọn bằng chứng kiểm thử**: map từng rủi ro sang unit, component, contract, integration, system, non-functional hoặc migration test.
-7. **Quyết định phạm vi chạy**: chọn tập nhanh, tập liên quan, tập rủi ro cao hoặc regression rộng; ghi rõ lý do.
-8. **Thực thi và quan sát**: lưu test result, log, trace, dữ liệu đối soát và phiên bản môi trường.
-9. **Cập nhật phân tích**: điều chỉnh khi diff, dependency hoặc kết quả test thay đổi giả thuyết.
-10. **Báo cáo rủi ro còn lại**: nêu phần chưa kiểm tra, giới hạn và người chịu trách nhiệm chấp nhận.
+1. **Understand change purpose**: read requirements, defects, designs, and before/after descriptions.
+2. **List direct changes**: code, configuration, schemas, data, dependencies, and pipelines.
+3. **Trace dependencies**: find related callers, consumers, services, tables, events, and environments in both directions.
+4. **Identify behaviors and invariants**: specify what may change and what must stay unchanged.
+5. **Assess blast radius and risk**: examine impact, likelihood, propagation, rollback, and uncertainty.
+6. **Select test evidence**: map each risk to unit, component, contract, integration, system, non-functional, or migration tests.
+7. **Determine run scope**: choose fast, relevant, high-risk, or broad regression; document rationale.
+8. **Execute and observe**: save test results, logs, traces, reconciliation data, and environment versions.
+9. **Update analysis**: adjust when diffs, dependencies, or test results change hypotheses.
+10. **Report residual risk**: state untested parts, limitations, and the person accountable for acceptance.
 
-## 19. Tự kiểm tra
+## 19. Self-Check
 
-Trước khi chốt kế hoạch hồi quy cho một thay đổi, hãy tự hỏi:
+Before finalizing a regression plan for a change, ask yourself:
 
-- Mục đích và hành vi trước/sau đã rõ chưa?
-- Phạm vi thay đổi trực tiếp và phạm vi ảnh hưởng đã được phân biệt chưa?
-- Đã lần theo caller, consumer, dữ liệu, event, config và runtime dependency chưa?
-- Có hành vi hoặc bất biến nào phải giữ nguyên dù không nằm trong diff không?
-- Thay đổi có ảnh hưởng đến phiên bản cũ, rollout, migration hoặc rollback không?
-- Blast radius và hậu quả khi lỗi xảy ra đã được đánh giá chưa?
-- Mỗi rủi ro quan trọng có test hoặc bằng chứng phù hợp không?
-- Tập test chọn lọc có bỏ sót vùng phụ thuộc chưa được lập bản đồ không?
-- Những test chưa chạy và giả định chưa xác minh có được ghi rõ không?
-- Kết quả có gắn với commit, cấu hình, dữ liệu và môi trường đã kiểm tra không?
-- Có kế hoạch quan sát sau triển khai và bổ sung regression test nếu phát hiện lỗi không?
+- Are the purpose and before/after behaviors clear?
+- Have direct change scope and impact scope been distinguished?
+- Have callers, consumers, data, events, configs, and runtime dependencies been traced?
+- Are there behaviors or invariants that must stay intact even though they are not in the diff?
+- Does the change affect old versions, rollouts, migrations, or rollbacks?
+- Have blast radius and failure consequences been evaluated?
+- Does every significant risk have appropriate tests or evidence?
+- Does the selective test set miss unmapped dependency areas?
+- Are skipped tests and unverified assumptions clearly recorded?
+- Are results tied to the tested commit, configuration, data, and environment?
+- Is there a plan for post-deployment observation and adding regression tests if defects are found?
 
-## Kết luận
+## Conclusion
 
-Phân tích ảnh hưởng giúp chuyển một diff thành phạm vi kiểm thử hồi quy có căn cứ. Nhóm cần hiểu mục đích thay đổi, phân biệt phần sửa trực tiếp với các caller, consumer, dữ liệu, cấu hình và dependency có thể bị tác động. Đồ thị phụ thuộc, truy vết yêu cầu, lịch sử lỗi, cấu hình triển khai và dấu vết thực thi cung cấp những góc nhìn bổ sung để xác định blast radius và rủi ro. Khi mỗi rủi ro được gắn với test phù hợp, quyết định chạy hoặc bỏ qua được ghi rõ và phần chưa được chứng minh được công khai, kiểm thử hồi quy có thể tập trung vào những nơi thay đổi dễ gây lỗi nhất mà vẫn giữ được giới hạn kết luận chính xác.
+Impact analysis translates a diff into a well-founded regression testing scope. Teams need to understand the change's purpose and distinguish direct edits from callers, consumers, data, configurations, and dependencies that could be affected. Dependency graphs, requirements traceability, defect histories, deployment configs, and execution traces provide complementary perspectives to determine blast radius and risk. When each risk is paired with appropriate tests, run/skip decisions are documented, and unproven areas are made transparent, regression testing can focus where changes are most likely to cause defects while maintaining accurate conclusion boundaries.

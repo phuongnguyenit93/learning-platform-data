@@ -1,32 +1,32 @@
-# Mã hóa tập trạng thái bằng mặt nạ bit
+# Encoding State Sets with Bitmasks
 
-Trong nhiều bài **quy hoạch động cấu trúc**, thông tin quyết định bước tiếp theo không chỉ là một chỉ số hay một tổng tiền, mà là **những đối tượng nào đã được chọn, đã thăm hoặc đã sử dụng**. Ví dụ: đã giao những công việc nào cho nhân viên, đã ghé những thành phố nào, hay những phần tử nào đã nằm trong tập con đang xét. Nếu chỉ có một số nhỏ đối tượng (thường vài chục hoặc ít hơn), ta có thể biểu diễn toàn bộ tập đó bằng các bit của một số nguyên. Kỹ thuật này gọi là **mặt nạ bit (bitmask)**.
+In many **structural dynamic programming** problems, the information deciding the next step is not just an index or a sum of money, but **which items have already been selected, visited, or used**. For example: which tasks have been assigned to workers, which cities have been visited, or which elements belong to the current subset. When there is only a small number of items (typically around twenty or fewer), we can represent the entire set using the bits of an integer. This technique is called a **bitmask**.
 
-Mỗi bit tương ứng một đối tượng; bit bằng **1** nghĩa là đối tượng thuộc tập, bit bằng **0** nghĩa là chưa thuộc tập. Một tập con được mã hóa thành một số nguyên, nên ta có thể kiểm tra, thêm, bớt phần tử hoặc truy cập trạng thái DP rất nhanh.
+Each bit corresponds to an item; a bit equal to **1** means the item is in the set, and **0** means it is not yet in the set. A subset is encoded as a single integer, letting us test, add, remove elements, or index DP states very quickly.
 
-**Cảnh báo quan trọng:** Bitmask **không tự động** làm bài toán chạy nhanh theo đa thức. Có `2^n` tập con của `n` đối tượng, nên DP trên mọi mask thường là thuật toán **hàm mũ theo `n`**. Bitmask giúp tổ chức trạng thái rõ, tiết kiệm bộ nhớ so với lưu tập đối tượng tùy ý và giảm hằng số thao tác; phải luôn đánh giá ngưỡng `n` thực tế.
+**Important warning:** Bitmasks do **not automatically** make a problem run in polynomial time. There are `2^n` subsets of `n` items, so DP over all masks is typically an **exponential-time algorithm in `n`**. Bitmasks organize states cleanly, save memory compared to storing arbitrary object sets, and reduce constant factors; you must always evaluate the practical `n` threshold.
 
-Bài học này giải thích cách mã hóa tập, các phép toán bit cốt lõi trong Java 17+, cách duyệt tập con, công thức DP theo tập đã chọn, bài **phân công công việc tối ưu**, **đường Hamilton ngắn nhất**, **tổng trên mọi tập con (SOS DP)**, chứng minh tính đúng và kiểm thử độc lập.
+This lesson explains how to encode sets, core bit operations in Java 17+, how to iterate over subsets, DP recurrences over selected sets, **optimal job assignment**, **shortest Hamiltonian path**, **sum over subsets (SOS DP)**, correctness proofs, and independent testing.
 
-## 1. Một tập hợp có thể biến thành một số nguyên như thế nào?
+## 1. How Does a Set Become an Integer?
 
-Cho tập đối tượng có chỉ số từ `0` đến `n−1`:
+Given a universe of items indexed `0` through `n−1`:
 
 ```text
 U = {0, 1, ..., n-1}
 ```
 
-Với tập con `S⊆U`, đặt:
+For a subset `S⊆U`, define:
 
 ```text
-mask(S) = sum(2^i), với mọi i thuộc S
+mask(S) = sum(2^i), over all i in S
 ```
 
-Bit thứ `i` (tính từ phải sang trái, bắt đầu ở 0) là 1 **nếu và chỉ nếu** `i∈S`.
+Bit `i` (counting from right to left, starting at 0) is 1 **if and only if** `i∈S`.
 
-Ví dụ `n=4`:
+Example for `n=4`:
 
-| Tập con `S` | Nhị phân 4 bit | Số nguyên mask |
+| Subset `S` | 4-bit binary | Integer mask |
 | --- | --- | ---: |
 | `{}` | `0000` | `0` |
 | `{0}` | `0001` | `1` |
@@ -35,109 +35,109 @@ Ví dụ `n=4`:
 | `{0,2,3}` | `1101` | `13` |
 | `{0,1,2,3}` | `1111` | `15` |
 
-Với `n` bit, số mask hợp lệ là từ **`0` đến `(1<<n)−1`** (trong biểu thức Java, chỉ dùng trực tiếp công thức đó khi `n` đủ nhỏ để phép dịch không tràn kiểu số). Tổng số mask là **`2^n`** vì mỗi trong `n` bit có hai lựa chọn độc lập: 0 hoặc 1.
+With `n` bits, valid masks range from **`0` to `(1<<n)−1`** (in Java expressions, only use that formula directly when `n` is small enough not to overflow the shift). The total number of masks is **`2^n`**, because each of the `n` bits has two independent choices: 0 or 1.
 
-**Ánh xạ là một-một:** Hai tập con khác nhau phải khác ở ít nhất một phần tử, nên khác ở ít nhất một bit và có mask khác nhau. Ngược lại, đọc các vị trí bit bằng 1 sẽ khôi phục đúng tập ban đầu. Đây là cơ sở để dùng `dp[mask]` làm **mảng trạng thái theo tập con**.
+**The mapping is one-to-one:** two distinct subsets differ in at least one element, so they differ in at least one bit and have different masks. Conversely, reading the positions of 1-bits uniquely recovers the original set. This is the foundation for using `dp[mask]` as a **subset-indexed state array**.
 
-### Mask là tập, không phải thứ tự
+### A Mask Is a Set, Not an Order
 
-`{1,3}` và `{3,1}` có cùng mask vì **tập không mang thứ tự**. Nếu bài toán còn cần biết **đối tượng nào được chọn cuối cùng** (đường đi, chuỗi thao tác), mask **một mình không đủ**; thường phải có thêm một biến như `last`:
+`{1,3}` and `{3,1}` share the same mask because **sets are unordered**. If a problem also needs to know **which item was chosen last** (paths, operation sequences), a mask **alone is not enough**; you usually need an extra dimension such as `last`:
 
 ```text
 dp[mask][last]
 ```
 
-Nếu bài cần ghi lại **thứ tự đầy đủ của lựa chọn**, có thể dựng lại từ thông tin cha (`parent`) hoặc dùng trạng thái khác. **Không nhầm tập đã chọn với hoán vị đã chọn.**
+If a problem requires recording the **full selection order**, you can reconstruct it from `parent` pointers or use another state representation. **Do not confuse the selected set with the selected permutation.**
 
-## 2. Các phép toán bit thiết yếu
+## 2. Essential Bit Operations
 
-Đặt `bit(i)=1<<i` với `i` là chỉ số bit hợp lệ và dùng `int` an toàn khi `0≤i≤30` cho mask không âm. Trong code Java ở bài này, các thuật toán dùng `n≤20` hoặc `n≤15` để hạn chế **số trạng thái cần cấp phát**, thấp hơn nhiều so với giới hạn kiểu số.
+Let `bit(i)=1<<i` for a valid bit index `i`, safely using `int` when `0≤i≤30` for nonnegative masks. In the Java code in this lesson, algorithms cap `n≤20` or `n≤15` to bound **the number of allocated states**, well below integer width limits.
 
-| Mục đích | Biểu thức Java | Diễn giải |
+| Purpose | Java expression | Meaning |
 | --- | --- | --- |
-| Kiểm tra phần tử `i` thuộc tập | `(mask & (1 << i)) != 0` | Lấy AND để xét bit `i` |
-| Thêm phần tử `i` | `mask \| (1 << i)` | OR đặt bit thành 1 |
-| Xóa phần tử `i` | `mask & ~(1 << i)` | AND với bit bổ sung để xóa |
-| Đảo trạng thái của `i` | `mask ^ (1 << i)` | XOR làm 0→1, 1→0 |
-| Đếm số phần tử | `Integer.bitCount(mask)` | Số bit 1 trong `int` |
-| Tập rỗng | `mask == 0` | Không có bit 1 |
-| Tập đầy đủ của `n` phần tử | `(1 << n) - 1` | `n` bit thấp nhất đều là 1 |
-| Phần tử còn lại | `fullMask & ~mask` | Lấy các bit thuộc miền `U` nhưng chưa chọn |
-| Lấy bit 1 thấp nhất | `mask & -mask` | Chỉ giữ bit 1 thấp nhất khi `mask!=0` |
-| Xóa bit 1 thấp nhất | `mask & (mask - 1)` | Giảm số bit 1 đi một |
-| Lấy chỉ số bit 1 thấp nhất | `Integer.numberOfTrailingZeros(mask)` | Chỉ dùng làm chỉ số khi `mask!=0` |
-| Kiểm tra `A` là tập con của `B` | `(A & B) == A` | Mọi bit 1 của `A` cũng có trong `B` |
-| Giao của hai tập | `A & B` | Bit xuất hiện trong cả hai |
-| Hợp của hai tập | `A \| B` | Bit xuất hiện ở ít nhất một tập |
-| Hiệu `A\B` | `A & ~B` | Giữ bit của A không thuộc B |
+| Test if item `i` is in set | `(mask & (1 << i)) != 0` | AND to inspect bit `i` |
+| Add item `i` | `mask \| (1 << i)` | OR sets bit to 1 |
+| Remove item `i` | `mask & ~(1 << i)` | AND with complement to clear |
+| Toggle state of `i` | `mask ^ (1 << i)` | XOR flips 0→1, 1→0 |
+| Count elements | `Integer.bitCount(mask)` | Number of 1-bits in `int` |
+| Empty set | `mask == 0` | No 1-bits |
+| Full set of `n` elements | `(1 << n) - 1` | Lowest `n` bits are 1 |
+| Remaining elements | `fullMask & ~mask` | Bits in universe `U` not yet chosen |
+| Extract lowest 1-bit | `mask & -mask` | Keeps only lowest 1-bit when `mask!=0` |
+| Clear lowest 1-bit | `mask & (mask - 1)` | Decrements number of 1-bits by one |
+| Index of lowest 1-bit | `Integer.numberOfTrailingZeros(mask)` | Use as index only when `mask!=0` |
+| Test if `A` is a subset of `B` | `(A & B) == A` | Every 1-bit of `A` is also in `B` |
+| Intersection of two sets | `A & B` | Bits set in both |
+| Union of two sets | `A \| B` | Bits set in at least one |
+| Difference `A\B` | `A & ~B` | Keeps bits of A not in B |
 
-Khi viết Markdown, ký hiệu `\|` trong cột biểu thức là toán tử **bitwise OR** của Java; không phải phép OR logic `||`. Trong mã Java thực tế dùng ký hiệu `|` bình thường.
+In Markdown tables, `\|` in the expression column denotes Java's **bitwise OR** operator; it is not logical OR `||`. In actual Java code, write `|` normally.
 
-### Ví dụ với `mask=13`
+### Example with `mask=13`
 
-`13=1101₂` biểu diễn tập `{0,2,3}`:
+`13=1101₂` represents `{0,2,3}`:
 
 ```text
 mask = 13                    // 1101
-mask & (1 << 2) != 0         // true, có phần tử 2
-mask | (1 << 1)             // 1111 = 15, thêm phần tử 1
-mask & ~(1 << 2)            // 1001 = 9, xóa phần tử 2
-mask ^ (1 << 1)             // 1111 = 15, đảo bit 1
+mask & (1 << 2) != 0         // true, contains element 2
+mask | (1 << 1)             // 1111 = 15, adds element 1
+mask & ~(1 << 2)            // 1001 = 9, removes element 2
+mask ^ (1 << 1)             // 1111 = 15, toggles bit 1
 Integer.bitCount(mask)      // 3
-mask & -mask                // 0001 = 1, bit thấp nhất
-mask & (mask-1)             // 1100 = 12, bỏ bit thấp nhất
-fullMask & ~mask            // 0010 = 2, phần tử chưa chọn
+mask & -mask                // 0001 = 1, lowest set bit
+mask & (mask-1)             // 1100 = 12, drops lowest set bit
+fullMask & ~mask            // 0010 = 2, unselected elements
 ```
 
-**Xóa và toggle khác nhau:** `mask & ~(1<<i)` đảm bảo bit `i` bằng 0, kể cả khi nó đã bằng 0. `mask ^ (1<<i)` **đảo** bit: nếu bit đang bằng 0, nó trở thành 1. Không dùng toggle để “xóa” khi chưa chứng minh bit đang có trong mask.
+**Removal and toggle are different:** `mask & ~(1<<i)` guarantees bit `i` becomes 0, even if it was already 0. `mask ^ (1<<i)` **flips** the bit: if the bit was 0, it becomes 1. Never use toggle to "remove" an element unless you have proven the bit is currently set in the mask.
 
-### Đừng quên giới hạn kiểu số và toán tử dịch của Java
+### Remember Java Type Limits and Shift Semantics
 
-Java `int` có **32 bit**, `long` có **64 bit**. Các phép dịch `int` chỉ dùng 5 bit thấp của số vị trí dịch (tương đương modulo 32), còn với `long` chỉ dùng 6 bit thấp (modulo 64):
+Java `int` has **32 bits**, and `long` has **64 bits**. Shift operators on `int` use only the lowest 5 bits of the shift distance (effectively modulo 32), while on `long` they use only the lowest 6 bits (modulo 64):
 
 ```java
-1 << 32     // Bằng 1 << 0, không phải 2^32.
-1L << 64    // Bằng 1L << 0.
-1 << 31     // Bit dấu bật; kết quả int âm.
-1L << 31    // long dương, khác 1 << 31.
+1 << 32     // Equals 1 << 0, not 2^32.
+1L << 64    // Equals 1L << 0.
+1 << 31     // Sign bit set; negative int result.
+1L << 31    // Positive long, distinct from 1 << 31.
 ```
 
-Vì vậy phải **xác thực `n` trước khi tạo `1<<n`**, không dùng `1<<n` khi `n≥31` để cấp phát một mảng `2^n` phần tử. Ngay cả `n=30`, một mảng hàng tỷ phần tử cũng thường **không khả thi về RAM**.
+Therefore, **validate `n` before computing `1<<n`**, and never use `1<<n` when `n≥31` to allocate a `2^n`-element array. Even at `n=30`, an array of over a billion elements is usually **infeasible in RAM**.
 
-Nếu muốn lưu tối đa khoảng **63 bit không dấu theo tập hợp** bằng `long`, phải lập trình rõ tình huống bit dấu và các giới hạn dịch; dễ hiểu nhất là giữ `n≤62` nếu cần mask long **không âm** và công thức `(1L<<n)-1`. Nếu `n` lớn hơn, cân nhắc `BitSet` hoặc cấu trúc tập thích hợp. **`BitSet` không giải quyết được bài toán số lượng `2^n` trạng thái** nếu DP vẫn cần duyệt mọi tập con.
+If you want to store up to about **63 unsigned set bits** in a `long`, handle the sign bit and shift limits explicitly; the clearest boundary is keeping `n≤62` if you want nonnegative `long` masks and `(1L<<n)-1`. For larger `n`, consider `BitSet` or another set representation. **`BitSet` does not solve the `2^n` state-count explosion** if DP still has to visit every subset.
 
-Khi thao tác độ ưu tiên dễ nhầm, dùng ngoặc:
+When operator precedence is easy to misread, use parentheses:
 
 ```java
 boolean selected = (mask & (1 << i)) != 0;
 int remaining = fullMask & ~mask;
 ```
 
-Không viết công thức thiếu ngoặc rồi dựa vào trí nhớ về độ ưu tiên của toán tử `&`, `==`, `<<` hoặc `^`.
+Never omit parentheses and rely on memory for precedence among `&`, `==`, `<<`, or `^`.
 
-## 3. Duyệt các bit 1 và các tập con của một mask
+## 3. Iterating Over Set Bits and Submasks
 
-### 3.1. Duyệt từng phần tử đã chọn
+### 3.1. Iterating Over Selected Elements
 
-Cách đơn giản duyệt mọi chỉ số từ `0..n−1` và kiểm tra bit; thời gian `O(n)` kể cả khi tập chỉ có một phần tử. Khi mask thưa, dùng kỹ thuật lấy bit 1 thấp nhất:
+The simple approach loops `0..n−1` and checks each bit; this takes `O(n)` even when the set has one element. When masks are sparse, iterate over lowest set bits:
 
 ```java
 int remaining = mask;
 while (remaining != 0) {
     int bit = remaining & -remaining;
     int index = Integer.numberOfTrailingZeros(bit);
-    // Xử lý phần tử index.
+    // Process element index.
     remaining &= remaining - 1;
 }
 ```
 
-Đoạn trên có **số vòng đúng bằng `popcount(mask)`**. Toán tử `remaining & -remaining` dựa trên biểu diễn bù hai, hoạt động với số nguyên trong Java; ví dụ code chỉ dùng mask không âm.
+This loop executes **exactly `popcount(mask)` iterations**. `remaining & -remaining` relies on two's complement representation, which Java integers guarantee; the code examples use nonnegative masks.
 
-### 3.2. Duyệt các phần tử chưa chọn
+### 3.2. Iterating Over Unselected Elements
 
-Nếu `full=(1<<n)-1` và `mask` chứa các bit đã chọn, đặt `available=full & ~mask`. Duyệt các bit 1 trong `available` để sinh **các đối tượng có thể chọn tiếp**.
+If `full=(1<<n)-1` and `mask` holds already-chosen bits, set `available=full & ~mask`. Iterate over the 1-bits in `available` to enumerate **items eligible to be chosen next**.
 
-Đây là lõi của nhiều công thức DP:
+This forms the core of many DP transitions:
 
 ```text
 for each mask:
@@ -147,32 +147,32 @@ for each mask:
         relax(dp[next], dp[mask] + cost(mask,i))
 ```
 
-**Bất biến:** `next` có đúng **một phần tử mới** so với `mask`, do `i` chỉ được chọn từ các bit đang bằng 0. Vì vậy `popcount(next)=popcount(mask)+1`. Các cạnh phụ thuộc đi từ tập nhỏ sang tập lớn, tạo **DAG trạng thái**; có thể duyệt `mask` tăng dần vì thêm một bit 1 luôn làm số mask tăng.
+**Invariant:** `next` has exactly **one new element** compared to `mask`, because `i` is picked solely from 0-bits. Hence `popcount(next)=popcount(mask)+1`. Dependency edges point strictly from smaller sets to larger sets, forming a **state DAG**; we can iterate `mask` upward because turning a 0-bit into a 1-bit always increases the integer value of the mask.
 
-### 3.3. Duyệt mọi tập con không rỗng của một mask
+### 3.3. Iterating Over All Nonempty Submasks of a Mask
 
-Đoạn mã kinh điển:
+The classic idiom:
 
 ```java
 for (int sub = mask; sub != 0; sub = (sub - 1) & mask) {
-    // sub là một tập con không rỗng của mask.
+    // sub is a nonempty subset of mask.
 }
 ```
 
-Với `mask=13` (`1101₂`, ba bit 1), các `sub` lần lượt là:
+For `mask=13` (`1101₂`, three 1-bits), `sub` visits:
 
 ```text
 13 (1101) -> 12 (1100) -> 9 (1001) -> 8 (1000)
            -> 5 (0101) -> 4 (0100) -> 1 (0001)
 ```
 
-Có đúng **`2^3−1=7` tập con không rỗng**, gồm cả chính `mask`. Nếu muốn tính cả tập rỗng, xử lý `sub=0` **riêng**; không viết vòng tự giảm từ 0 rồi AND mask vì có thể quay lại mask và tạo vòng vô hạn.
+There are **`2^3−1=7` nonempty subsets**, including `mask` itself. If you also need the empty set, handle `sub=0` **separately**; never let the loop decrement from 0 and AND with `mask`, or it will wrap back to `mask` and loop forever.
 
-**Không được gọi các giá trị `sub` trên là “tập con thực sự (proper subset)”** nếu vòng bắt đầu từ `mask`, vì có chứa chính `mask`. Một tập con thực sự phải khác `mask` và có thể bao gồm tập rỗng tùy định nghĩa toán học.
+**Do not call these `sub` values "proper subsets"** when the loop starts at `mask`, because `mask` itself is included. A proper subset must differ from `mask` and may include the empty set depending on mathematical convention.
 
-### Vì sao duyệt mọi cặp (mask, submask) có thể là `O(3^n)`?
+### Why Can Iterating Over All `(mask, submask)` Pairs Cost `O(3^n)`?
 
-Nếu chạy:
+Suppose you run:
 
 ```text
 for every mask in [0,2^n):
@@ -180,29 +180,29 @@ for every mask in [0,2^n):
         process(mask,sub)
 ```
 
-Với mỗi phần tử trong `U`, có **ba trạng thái** trong một cặp `(mask,sub)`: nằm ngoài `mask`, nằm trong `mask` nhưng ngoài `sub`, hoặc nằm trong cả hai. Do đó số cặp `sub⊆mask⊆U` đúng bằng **`3^n`** khi bao gồm tập rỗng. Nếu chỉ duyệt `sub` khác rỗng, số cặp là **`3^n−2^n`**, vì có `2^n` cặp với `sub=0`.
+For each item in `U`, there are **three possibilities** in a pair `(mask,sub)`: outside `mask`, inside `mask` but outside `sub`, or inside both. Thus the number of pairs `sub⊆mask⊆U` including the empty subset is **`3^n`**. If iterating only nonempty `sub`, the count is **`3^n−2^n`**, since there are `2^n` pairs with `sub=0`.
 
-**Đánh đổi:** Dùng bitmask không làm vòng lặp submask lồng trong mọi mask thành `O(n2^n)`. Phải phân biệt `2^n` mask, `n2^n` chuyển trạng thái thêm một bit và `3^n` cặp mask/submask.
+**Trade-off:** using bitmasks does not make nested submask iteration over all masks `O(n2^n)`. Always distinguish `2^n` masks, `n2^n` single-bit-addition transitions, and `3^n` mask/submask pairs.
 
-## 4. Thiết kế DP theo tập: ý nghĩa trạng thái quyết định chiều chuyển
+## 4. Subset DP Design: State Meaning Determines Transitions
 
-Mẫu phổ biến:
+Common pattern:
 
 ```text
-dp[mask] = đáp án tốt nhất sau khi đã chọn đúng tập mask.
+dp[mask] = best answer after selecting exactly the set mask.
 ```
 
-Ví dụ `n` công việc khác nhau, ở mỗi bước chọn một công việc chưa dùng. Nếu số bước đã hoàn thành là `k=popcount(mask)`, ta biết bước kế tiếp là `k` mà không cần lưu `k` trong state. Cần chứng minh:
+For example, with `n` distinct tasks, pick one unused task at each step. If `k=popcount(mask)` steps are complete, the next step is `k` without storing `k` separately in the state. You must verify:
 
-1. Mọi đường đi tới cùng `mask` có cùng số bước `popcount(mask)`.
-2. Những lựa chọn hợp lệ tương lai chỉ phụ thuộc vào `mask` (và dữ liệu cố định), **không phụ thuộc thứ tự quá khứ**.
-3. Giá trị tốt nhất ở `mask` có thể kết hợp với mọi lựa chọn tiếp theo theo một công thức cộng chi phí, `min` hoặc `max` phù hợp.
+1. Every path reaching the same `mask` has the same step count `popcount(mask)`.
+2. Valid future choices depend only on `mask` (and fixed input), **not on past ordering**.
+3. The best value at `mask` combines cleanly with every next choice via addition, `min`, or `max`.
 
-Khi ba điều trên đúng, có thể **gộp các đường đi có cùng mask** vào một ô DP mà vẫn giữ tối ưu. Nếu tương lai còn phụ thuộc **đỉnh cuối**, **thời điểm**, **năng lượng** hoặc biến nào khác, phải **mở rộng state** tương ứng.
+When all three hold, paths reaching the same `mask` can be **merged** into one DP cell while preserving optimality. If the future also depends on the **last vertex**, **current time**, **remaining energy**, or another variable, you must **expand the state** accordingly.
 
-### Khởi tạo đúng cho bài toán tối ưu
+### Proper Initialization for Optimization Problems
 
-Ví dụ tìm chi phí tối thiểu:
+For minimum cost:
 
 ```text
 dp[0] = 0
@@ -213,40 +213,40 @@ for each reachable mask:
         dp[nextMask] = min(dp[nextMask], dp[mask] + transitionCost)
 ```
 
-Ở đây `INF` là giá trị **không thể đạt được**, không phải đáp án 0. Với chi phí có thể bằng 0, khởi tạo mọi ô bằng 0 sẽ cho kết quả sai vì trạng thái chưa từng đạt được có vẻ có chi phí bằng 0. Khi dùng `long`, chọn sentinel đủ lớn và **không cộng chi phí nếu trạng thái là `INF`** để tránh overflow.
+Here `INF` denotes **unreachable**, not cost 0. When zero-cost transitions are possible, initializing every cell to 0 yields wrong results because unreachable states look like zero-cost states. With `long`, choose a large sentinel and **never add costs to `INF`** to prevent overflow.
 
-Với bài **đếm số cách**, dùng `ways[0]=1` và cộng số cách từ mỗi trạng thái. Với bài **khả thi**, dùng `boolean` và OR. Toán tử kết hợp phụ thuộc đúng câu hỏi; “bitmask DP” chỉ nói về **mã hóa state**, không quyết định hàm mục tiêu.
+For **counting**, initialize `ways[0]=1` and sum counts across transitions. For **feasibility**, use `boolean` and logical OR. The combination operator depends on the problem; "bitmask DP" describes **state encoding**, not the objective function.
 
-### Tại sao thường duyệt mask tăng dần?
+### Why Usually Iterate `mask` Upward?
 
-Nếu mỗi chuyển tiếp thêm ít nhất một bit `0→1` và không xóa bit, thì `nextMask > mask` theo giá trị nguyên không âm. Duyệt `mask=0..full` bảo đảm nguồn được tính trước đích trong DAG. Nếu công thức chuyển tiếp **xóa phần tử**, nên duyệt chiều ngược hoặc dùng thứ tự theo số bit/quan hệ phụ thuộc đã chứng minh. Không đảo chiều tùy ý.
+If every transition turns at least one `0→1` bit and clears no bits, then `nextMask > mask` as nonnegative integers. Looping `mask=0..full` ensures sources precede targets in the DAG. If transitions **clear bits**, reverse the loop or follow a proven bit-count/dependency order. Never reverse loop direction arbitrarily.
 
-## 5. Bài toán phân công công việc tối ưu: một chiều `dp[mask]`
+## 5. Optimal Task Assignment: 1D `dp[mask]`
 
-Có `n` người `0..n−1` và `n` công việc `0..n−1`. Mỗi người nhận **đúng một** công việc, mỗi công việc giao cho **đúng một** người. Biết chi phí `cost[person][job]≥0`. Tìm tổng chi phí nhỏ nhất.
+Given `n` workers `0..n−1` and `n` jobs `0..n−1`. Each worker receives **exactly one** job, and each job goes to **exactly one** worker. Costs `cost[person][job]≥0` are given. Find the minimum total cost.
 
 ### State
 
 ```text
-dp[mask] = chi phí nhỏ nhất để giao k người đầu tiên
-           (người 0..k-1) cho đúng tập công việc mask,
-           với k = popcount(mask).
+dp[mask] = minimum cost to assign the first k workers
+           (workers 0..k-1) to the exact job set mask,
+           where k = popcount(mask).
 ```
 
-Không cần lưu `k` riêng: mọi cách tới `mask` có đúng `k` công việc đã giao, nên người tiếp theo luôn là người `k`.
+No separate `k` dimension is needed: every path reaching `mask` has assigned `k` jobs, so the next worker is always `k`.
 
-**Cơ sở:** `dp[0]=0`, còn các mask khác ban đầu `INF`.
+**Base case:** `dp[0]=0`; all other masks start at `INF`.
 
-**Chuyển tiếp:** Nếu `k<n`, chọn một công việc `job` chưa thuộc mask:
+**Transition:** while `k<n`, pick an unassigned `job` not in `mask`:
 
 ```text
 next = mask | (1 << job)
 dp[next] = min(dp[next], dp[mask] + cost[k][job])
 ```
 
-**Đáp án:** `dp[(1<<n)-1]`, khi mọi công việc đã được giao.
+**Answer:** `dp[(1<<n)-1]`, when all jobs are assigned.
 
-### Ví dụ có ba người
+### Three-Worker Example
 
 ```text
            job0 job1 job2
@@ -255,66 +255,66 @@ person1:     6    4    3
 person2:     5    8    1
 ```
 
-Một cách tối ưu:
+An optimal assignment:
 
 ```text
 person0 -> job1, cost 2
 person1 -> job0, cost 6
 person2 -> job2, cost 1
 
-Tổng = 2 + 6 + 1 = 9
+Total = 2 + 6 + 1 = 9
 ```
 
-Các mask đi qua:
+Masks visited:
 
 ```text
-000 (0): chưa giao ai; dp=0
-010 (2): giao người 0 cho job1; dp=2
-011 (3): giao người 1 cho job0; dp=8
-111 (7): giao người 2 cho job2; dp=9
+000 (0): nobody assigned; dp=0
+010 (2): assign person 0 to job1; dp=2
+011 (3): assign person 1 to job0; dp=8
+111 (7): assign person 2 to job2; dp=9
 ```
 
-Trong bài này, lưu thêm `parentMask[next]` và `parentJob[next]` khi một chuyển tiếp **cải thiện** `dp[next]`. Từ mask đầy đủ, lần ngược các parent cho phép khôi phục công việc của từng người.
+Here we also store `parentMask[next]` and `parentJob[next]` whenever a transition **improves** `dp[next]`. Tracing back from the full mask recovers each worker's assigned job.
 
-### Tính đúng và độ phức tạp
+### Correctness and Complexity
 
-- Bất biến: `dp[mask]` là chi phí nhỏ nhất trong tất cả cách gán **`popcount(mask)` người đầu** vào đúng các job có bit 1. Đúng ở mask rỗng; thêm một job chưa dùng tạo đúng cách gán hợp lệ cho người tiếp theo.
-- Mọi cách gán đầy đủ đều có thể được tạo bằng chuỗi thêm từng job theo thứ tự người. Vì mỗi bước giữ **min** của mọi nguồn có thể, nghiệm `dp[full]` là tối ưu.
-- Có `2^n` mask. Mỗi mask xét tối đa `n` job, nên **`O(n2^n)` thời gian**; mảng `dp` và parent chiếm **`O(2^n)` bộ nhớ** (cộng ma trận cost `O(n²)` được cho sẵn).
-- Khi `n=0`, có đúng một cách gán rỗng với chi phí `0`. Với các chi phí không âm, không có trạng thái bất khả thi vì ma trận vuông đầy đủ và mọi job được phép gán.
+- Invariant: `dp[mask]` equals the minimum cost over all assignments of the **first `popcount(mask)` workers** to the jobs whose bits are 1. Exact at empty mask; adding an unused job yields a valid assignment for the next worker.
+- Every complete assignment can be built by adding one job per worker in index order. Keeping the **min** across all predecessors ensures `dp[full]` is optimal.
+- There are `2^n` masks. Each mask checks up to `n` jobs, giving **`O(n2^n)` time**; `dp` and parent arrays use **`O(2^n)` space** (plus the `O(n²)` input cost matrix).
+- When `n=0`, there is one empty assignment with cost `0`. With nonnegative costs on a full square matrix, no full-mask state is infeasible.
 
-Mô hình này đặc biệt phù hợp khi `n` nhỏ (ví dụ không vượt quá khoảng 20 tùy RAM/thời gian). Với `n` lớn, thuật toán phân công có các phương pháp chuyên biệt như **Hungarian algorithm** chạy trong thời gian đa thức; không nên dùng `2^n` chỉ vì bitmask dễ hiểu.
+This formulation shines when `n` is small (roughly up to 20 depending on RAM/time limits). For large `n`, assignment has specialized polynomial-time algorithms such as the **Hungarian algorithm**; never use `2^n` DP merely because bitmasks are easy to write.
 
-## 6. Vì sao đường đi Hamilton cần `dp[mask][last]`?
+## 6. Why Does Hamiltonian Path Need `dp[mask][last]`?
 
-Một **đường Hamilton (Hamiltonian path)** đi qua mỗi đỉnh của đồ thị **đúng một lần**; thứ tự đỉnh có ý nghĩa vì cạnh nối phụ thuộc vào **đỉnh cuối hiện tại**.
+A **Hamiltonian path** visits every vertex of the graph **exactly once**; vertex order matters because outgoing edges depend on the **current ending vertex**.
 
-Xét hai đường đã đi qua cùng tập `{0,1,2}`:
+Consider two paths having visited the exact same set `{0,1,2}`:
 
 ```text
-0 -> 1 -> 2      kết thúc ở 2
-2 -> 1 -> 0      kết thúc ở 0
+0 -> 1 -> 2      ends at 2
+2 -> 1 -> 0      ends at 0
 ```
 
-Cả hai có cùng mask `111₂`, nhưng **các cạnh có thể đi tiếp** và chi phí nối đến đỉnh mới phụ thuộc `last`. Nếu gộp vào một `dp[mask]` duy nhất, ta có thể giữ đường rẻ hơn hiện tại nhưng kết thúc ở đỉnh bất lợi cho phần còn lại, và bỏ lỡ nghiệm tối ưu.
+Both share mask `111₂`, yet **eligible next edges** and extension costs depend on `last`. Merging them into a single `dp[mask]` could keep a cheaper prefix ending at a dead-end vertex and miss the globally optimal path.
 
-### State và công thức đúng
+### Correct State and Recurrence
 
-Với đồ thị có `n` đỉnh, cạnh `w[u][v]≥0` nếu tồn tại; trong ví dụ, `−1` là **không có cạnh**:
+Given an `n`-vertex graph with edge weights `w[u][v]≥0` where present, and `−1` indicating **no edge**:
 
 ```text
 dp[mask][last] =
-   chi phí thấp nhất của một đường đi qua đúng các đỉnh mask,
-   mỗi đỉnh một lần, và kết thúc ở đỉnh last thuộc mask.
+   minimum cost of a path visiting the exact vertices in mask,
+   each once, and ending at vertex last in mask.
 ```
 
-Nếu **cho phép bắt đầu ở bất kỳ đỉnh nào**:
+If **starting at any vertex is allowed**:
 
 ```text
-dp[1<<v][v] = 0, với mọi v
+dp[1<<v][v] = 0, for all v
 ```
 
-Các ô khác là `INF`. Từ trạng thái đạt được `(mask,last)`, chọn `next` chưa thăm **và có cạnh** `last→next`:
+All other cells start at `INF`. From any reachable `(mask,last)`, pick an unvisited `next` **with an edge** `last→next`:
 
 ```text
 nextMask = mask | (1 << next)
@@ -324,25 +324,25 @@ dp[nextMask][next] =
         dp[mask][last] + w[last][next])
 ```
 
-Đáp án đường Hamilton ngắn nhất là:
+The shortest Hamiltonian path cost is:
 
 ```text
-min(dp[full][last]), với mọi last
+min(dp[full][last]), over all last
 ```
 
-Nếu tất cả đều `INF` thì **không tồn tại đường Hamilton** theo hướng cạnh được phép; API mẫu trả `−1` và thứ tự rỗng. Đường Hamilton khác với **chu trình Hamilton**: chu trình còn phải có cạnh **quay về đỉnh xuất phát**, và bài toán người du lịch (**TSP tour**) thường cố định điểm xuất phát để tránh đếm lặp các phép quay vòng.
+If all are `INF`, **no Hamiltonian path exists** respecting edge directions; the sample API returns `−1` and an empty order. A Hamiltonian path differs from a **Hamiltonian cycle**: a cycle must also include an edge **returning to the start vertex**, and a **TSP tour** typically fixes the start vertex to avoid counting cyclic rotations repeatedly.
 
-### Chi phí và phát biểu đúng
+### Cost and Valid Specification
 
-- Có nhiều nhất `n·2^n` cặp `(mask,last)`, trong đó các cặp `last∉mask` là không hợp lệ.
-- Mỗi cặp có thể xét tối đa `n` ứng viên `next`.
-- Thời gian **`O(n²2^n)`**, bộ nhớ bảng và parent **`O(n2^n)`**.
-- Đường đầu tiên gồm một đỉnh có chi phí 0; với `n=0`, ví dụ quy ước đường rỗng có chi phí 0.
-- Nếu có cạnh âm nhưng đồ thị và số bước vẫn hữu hạn, công thức DP có thể cần phân tích lại sentinel/giới hạn số học; chương trình minh họa chủ động chỉ chấp nhận **chi phí không âm** hoặc `−1` báo thiếu cạnh.
+- At most `n·2^n` pairs `(mask,last)`, of which pairs with `last∉mask` are invalid.
+- Each pair checks up to `n` candidates `next`.
+- Time **`O(n²2^n)`**, table and parent space **`O(n2^n)`**.
+- A single-vertex path has cost 0; for `n=0`, the demo adopts the convention that an empty path has cost 0.
+- If negative edges exist while graph and step count remain finite, sentinels and arithmetic bounds require re-analysis; the demo intentionally allows only **nonnegative costs** or `−1` for missing edges.
 
-### Minh họa trên 4 đỉnh
+### Four-Vertex Illustration
 
-Giả sử đồ thị vô hướng (lưu dưới dạng hai cạnh có hướng bằng trọng số) có:
+Suppose an undirected graph (stored as symmetric directed weights) has:
 
 ```text
       0   1   2   3
@@ -352,42 +352,42 @@ Giả sử đồ thị vô hướng (lưu dưới dạng hai cạnh có hướng
 3:    7   6   1  -1
 ```
 
-Đường `3→2→1→0` có chi phí `1+2+3=6`; đường ngược `0→1→2→3` cũng có chi phí `6`. Nếu bộ quy tắc phá hòa chọn **đỉnh kết thúc nhỏ nhất**, một cách giải có thể trả `[3,2,1,0]`. Không được mặc định mọi đồ thị vô hướng đều có đường Hamilton hoặc đường Hamilton bằng TSP tour.
+Path `3→2→1→0` has cost `1+2+3=6`; the reverse `0→1→2→3` also costs `6`. If tie-breaking picks the **smallest ending vertex**, a solver can return `[3,2,1,0]`. Never assume every undirected graph has a Hamiltonian path or that Hamiltonian path equals TSP tour cost.
 
-## 7. Duyệt mọi submask và tổng trên mọi tập con (SOS DP)
+## 7. Iterating All Submasks and Sum Over Subsets (SOS DP)
 
-Một bài khác thường gặp là: đã cho giá trị `f[mask]` cho **mỗi mask**, cần tính:
+Another common task: given values `f[mask]` for **every mask**, compute:
 
 ```text
-F[mask] = sum(f[sub]) trên mọi sub ⊆ mask,
-          bao gồm cả sub = 0 và sub = mask.
+F[mask] = sum(f[sub]) over all sub ⊆ mask,
+          including sub = 0 and sub = mask.
 ```
 
-Nếu với mỗi `mask` ta duyệt mọi `sub` rồi cộng trực tiếp, tổng số cặp có thể tới `3^n`. Khi yêu cầu **tính tất cả `F[mask]`**, có thể dùng **sum over subsets DP (SOS DP)** theo từng bit trong **`O(n2^n)`**:
+Looping over every `sub` for each `mask` directly takes `3^n` pairs. When **all `F[mask]`** are needed, **sum over subsets DP (SOS DP)** processes one bit at a time in **`O(n2^n)`**:
 
 ```text
-F = bản sao của f
+F = copy of f
 
 for bit = 0 .. n-1:
     for mask = 0 .. 2^n-1:
-        if mask có bit:
+        if mask has bit set:
             F[mask] += F[mask ^ (1<<bit)]
 ```
 
-### Giải thích vì sao công thức SOS đúng
+### Why SOS Works
 
-Sau khi xử lý một nhóm các bit đầu, `F[mask]` chứa tổng `f[sub]` của những `sub` có thể có hoặc bỏ **các bit đã xử lý**, nhưng bắt buộc giữ nguyên những bit chưa xử lý đang hiện diện trong `mask`.
+After processing the first group of bits, `F[mask]` holds the sum of `f[sub]` over subsets `sub` allowed to include or drop **already-processed bits**, while matching `mask` on all unprocessed bits.
 
-Khi xử lý bit `b` có trong mask, tách các submask theo hai nhóm **rời nhau**:
+When processing bit `b` set in `mask`, partition those submasks into two **disjoint** groups:
 
-- Có chứa bit `b`: đang nằm ở `F[mask]`.
-- Không chứa bit `b`: lấy từ `F[mask ^ (1<<b)]`.
+- Those with bit `b` set: already stored in `F[mask]`.
+- Those without bit `b`: retrieved from `F[mask ^ (1<<b)]`.
 
-Cộng hai nhóm đúng một lần. Sau khi xử lý đủ `n` bit, mọi bit đang bật trong mask đều có thể được giữ hoặc bỏ, nên `F[mask]` là tổng trên **toàn bộ các submask**.
+Adding both adds every submask once. After all `n` bits are processed, every 1-bit in `mask` may independently be kept or dropped, so `F[mask]` sums over **all submasks**.
 
-### Ví dụ
+### Example
 
-Với `n=3`, lấy `f[mask]=Integer.bitCount(mask)`:
+With `n=3`, let `f[mask]=Integer.bitCount(mask)`:
 
 ```text
 f[0..7] = [0,1,1,2,1,2,2,3]
@@ -395,67 +395,67 @@ f[0..7] = [0,1,1,2,1,2,2,3]
 F[5] = f[0]+f[1]+f[4]+f[5]
      = 0+1+1+2 = 4
 
-F[7] = tổng f[0..7] = 12
+F[7] = sum of f[0..7] = 12
 ```
 
-SOS DP tổng quát hóa nhiều công thức kết hợp các tập con. Tùy phép toán, có các biến thể đếm trên **supermask**, dùng min/max hay phép kết hợp khác. Không tự thay phép cộng bằng mọi toán tử mà chưa chứng minh thuộc tính và bất biến của phép đó.
+SOS DP generalizes to many subset-aggregation formulas. Depending on the operation, there are variants summing over **supermasks**, or using `min`/`max` or other associative operators. Never replace addition with an arbitrary operator without verifying its properties and invariants.
 
-**Độ phức tạp:** `O(n2^n)` phép cộng và `O(2^n)` vị trí lưu. Với `long`, phải đảm bảo tổng không tràn nếu bài cần chính xác; chương trình mẫu chỉ kiểm thử các giá trị nhỏ.
+**Complexity:** `O(n2^n)` additions and `O(2^n)` storage slots. With `long`, ensure sums cannot overflow if exact results are needed; the sample tests small values.
 
-## 8. Các lựa chọn biểu diễn state khác và ranh giới thực tế
+## 8. Alternative State Representations and Practical Limits
 
-| Tình huống | Cách thường hợp lý | Nhận xét |
+| Scenario | Reasonable choice | Remarks |
 | --- | --- | --- |
-| `n≤20`, cần xét nhiều tập con | `int mask` + `long[]/int[] dp` | `2^20=1.048.576` trạng thái; vẫn phải dự toán RAM |
-| `n≈25..30`, chỉ vài trạng thái reachable | `int mask` + `HashMap<Integer,...>` | Tránh cấp phát mọi mask, nhưng **không** làm số trạng thái tiềm năng nhỏ đi |
-| `n≤62`, chỉ cần biểu diễn một tập | `long mask` không âm | Dùng `1L<<i`; không thể cấp phát `dp[1L<<n]` một cách máy móc |
-| `n` rất lớn, ít bit bật | `BitSet` hoặc tập hợp thưa | Thao tác tập có thể hiệu quả, nhưng DP trên mọi tập con vẫn thường bất khả thi |
-| Bài có thêm `last`, `capacity`, `turn` | `dp[mask][last]` hoặc trạng thái tổ hợp | Không được bỏ thông tin làm thay đổi tương lai |
-| Bài phân công `n` lớn | Thuật toán đa thức chuyên biệt | Bitmask DP tăng theo `2^n`, không phù hợp mọi kích thước |
-| Bài đường đi gần Hamilton trên `n` lớn | Ràng buộc/thủ thuật cắt nhánh, meet-in-the-middle, thuật toán đặc thù | Cần đánh giá đúng đắn và giới hạn riêng |
+| `n≤20`, many subsets needed | `int mask` + `long[]/int[] dp` | `2^20=1,048,576` states; still budget RAM |
+| `n≈25..30`, few reachable states | `int mask` + `HashMap<Integer,...>` | Avoids allocating all masks, yet **does not** shrink worst-case reachable states |
+| `n≤62`, only representing a single set | Nonnegative `long mask` | Use `1L<<i`; cannot blindly allocate `dp[1L<<n]` |
+| Very large `n`, sparse set bits | `BitSet` or sparse set | Set operations work, yet DP over all subsets remains infeasible |
+| Extra `last`, `capacity`, `turn` | `dp[mask][last]` or composite state | Never drop info that affects future choices |
+| Assignment with large `n` | Specialized polynomial algorithm | Bitmask DP scales as `2^n`, unsuitable for large sizes |
+| Near-Hamiltonian paths for large `n` | Pruning, meet-in-the-middle, specialized algorithms | Analyze correctness and bounds separately |
 
-Để hình dung sự tăng trưởng:
+Visualizing exponential growth:
 
-| `n` | Số mask `2^n` |
+| `n` | Number of masks `2^n` |
 | ---: | ---: |
-| 10 | 1.024 |
-| 15 | 32.768 |
-| 20 | 1.048.576 |
-| 25 | 33.554.432 |
-| 30 | 1.073.741.824 |
+| 10 | 1,024 |
+| 15 | 32,768 |
+| 20 | 1,048,576 |
+| 25 | 33,554,432 |
+| 30 | 1,073,741,824 |
 
-Số mask tăng gấp đôi với mỗi đối tượng mới. Nếu `dp[mask][last]` còn lưu `n` giá trị cho mỗi mask, số ô bậc `n·2^n`, chưa kể parent hoặc phần overhead của mảng Java. Vì vậy việc “mask nằm vừa trong `int`” **không có nghĩa DP sẽ nằm vừa trong bộ nhớ**.
+Masks double with every added item. If `dp[mask][last]` stores `n` values per mask, table size scales as `n·2^n`, before counting `parent` tables or Java array overhead. Thus "the mask fits in an `int`" **does not mean the DP fits in memory**.
 
-### Top-down memoization hay bottom-up?
+### Top-Down Memoization or Bottom-Up?
 
-Có thể viết top-down:
+Top-down can be written as:
 
 ```text
 solve(mask, last):
-    nếu trạng thái đã có trong memo: trả kết quả
-    nếu đạt điều kiện kết thúc: trả base
-    đáp án = kết hợp từ các lựa chọn bit chưa dùng
-    lưu đáp án theo (mask,last)
-    trả kết quả
+    if state in memo: return result
+    if base condition met: return base
+    answer = combine choices over unused bits
+    store answer for (mask,last)
+    return answer
 ```
 
-Ưu điểm: chỉ mở những trạng thái reachable và diễn đạt trực tiếp ý tưởng đệ quy. Nhược điểm: cần cache, xử lý trạng thái không thể đạt, có stack đệ quy và có thể tràn stack khi độ sâu lớn. Bottom-up phù hợp khi các trạng thái tăng theo `popcount(mask)` hoặc phép thêm bit, và có đủ RAM cho bảng.
+Pros: visits only reachable states and expresses recursion directly. Cons: needs memoization lookup, unreachable-state handling, and risks stack overflow at large depth. Bottom-up works well when states progress by `popcount(mask)` or bit addition and the table fits comfortably in RAM.
 
-**Một mask có thể đại diện cho state đã chọn hoặc state còn lại.** Cả hai đúng nếu định nghĩa nhất quán; sai lầm là lập công thức trên “đã chọn” rồi khi cài đặt lại hiểu mask như “chưa chọn”, dẫn đến đảo điều kiện bit.
+**A mask can represent either selected items or remaining items.** Both are valid if used consistently; a common bug is deriving transitions for "selected" while coding base cases as "remaining", inverting every bit check.
 
-## 9. Chương trình Java 17+ đầy đủ
+## 9. Complete Java 17+ Program
 
-Ví dụ **BitmaskStateDemo.java** bao gồm:
+**BitmaskStateDemo.java** includes:
 
-1. Các phép tập hợp bit cơ bản: thêm, xóa, kiểm tra, duyệt các phần tử và submask.
-2. **Minimum assignment** bằng `dp[mask]`, trả chi phí tối ưu và mảng `jobForPerson` truy vết.
-3. **Minimum Hamiltonian path** bằng `dp[mask][last]`, cho phép bắt đầu ở bất kỳ đỉnh nào, dùng `−1` cho cạnh không tồn tại, trả một đường đi tối ưu.
-4. **SOS DP**: tính tổng của `f[sub]` trên các submask của từng mask.
-5. **Kiểm thử đối chiếu độc lập**: nghiệm phân công với liệt kê hoán vị, đường Hamilton với liệt kê hoán vị đỉnh, SOS với duyệt submask thô, và tính chất vòng lặp submask.
+1. Core bitset helpers: add, remove, test, iterate members, and iterate submasks.
+2. **Minimum assignment** via `dp[mask]`, returning optimal cost and reconstructed `jobForPerson`.
+3. **Minimum Hamiltonian path** via `dp[mask][last]`, allowing any start vertex, using `−1` for missing edges, and returning an optimal path.
+4. **SOS DP**: summing `f[sub]` over all submasks of every mask.
+5. **Independent verification**: assignment against all job permutations, Hamiltonian path against all vertex permutations, SOS against direct submask enumeration, and submask loop properties.
 
-Các hàm có giới hạn số đỉnh **cố ý** để tránh cấp phát `2^n` quá lớn trong ví dụ; `n=0` được hỗ trợ với quy ước nghiệm rỗng có chi phí 0.
+Functions enforce vertex-count caps **deliberately** to prevent huge `2^n` allocations in the demo; `n=0` is supported with an empty-solution cost of 0.
 
-### Mã nguồn hoàn chỉnh
+### Complete Source Code
 
 ```java
 import java.util.ArrayDeque;
@@ -511,7 +511,7 @@ public class BitmaskStateDemo {
         return result;
     }
 
-    // cost[person][job] >= 0; n<=20 để giới hạn 2^n trạng thái.
+    // cost[person][job] >= 0; n<=20 to bound 2^n states.
     static Assignment minAssignment(int[][] cost) {
         if (cost == null) {
             throw new IllegalArgumentException("null cost");
@@ -568,8 +568,8 @@ public class BitmaskStateDemo {
         return new Assignment(dp[full], jobForPerson);
     }
 
-    // Đường Hamilton ngắn nhất; mọi đỉnh có thể là điểm đầu.
-    // -1 nghĩa là không có cạnh; trọng số còn lại >=0.
+    // Shortest Hamiltonian path; any vertex may be the start.
+    // -1 means no edge; all other weights >= 0.
     static Path minHamiltonianPath(int[][] edge) {
         if (edge == null) {
             throw new IllegalArgumentException("null graph");
@@ -650,7 +650,7 @@ public class BitmaskStateDemo {
         return new Path(best, order);
     }
 
-    // F[mask] = tổng base[sub] với mọi sub ⊆ mask.
+    // F[mask] = sum of base[sub] over all sub <= mask.
     static long[] subsetSumsSOS(long[] base, int n) {
         checkN(n, 20);
         if (base == null || base.length != (1 << n)) {
@@ -668,7 +668,7 @@ public class BitmaskStateDemo {
         return result;
     }
 
-    // Oracle phân công: liệt kê các hoán vị công việc.
+    // Assignment oracle: enumerate all job permutations.
     static long bruteAssignment(int[][] cost,
                                 int person, int used) {
         if (person == cost.length) {
@@ -686,7 +686,7 @@ public class BitmaskStateDemo {
         return best;
     }
 
-    // Oracle đường Hamilton: xét mọi hoán vị đỉnh.
+    // Hamiltonian path oracle: try all vertex permutations.
     static long brutePath(int[][] edge, int[] permutation,
                           int depth, int used, long running) {
         if (depth == edge.length) {
@@ -763,7 +763,7 @@ public class BitmaskStateDemo {
         int sosMasks = 0;
         int submaskMasks = 0;
 
-        // 6 độ dài 0..5 x 50 ma trận = 300 ca.
+        // 6 lengths 0..5 x 50 matrices = 300 cases.
         for (int n = 0; n <= 5; n++) {
             for (int trial = 0; trial < 50; trial++) {
                 int[][] cost = new int[n][n];
@@ -782,7 +782,7 @@ public class BitmaskStateDemo {
             }
         }
 
-        // 6 độ dài 0..5 x 25 đồ thị có hướng = 150 ca.
+        // 6 lengths 0..5 x 25 directed graphs = 150 cases.
         for (int n = 0; n <= 5; n++) {
             for (int trial = 0; trial < 25; trial++) {
                 int[][] edge = new int[n][n];
@@ -803,7 +803,7 @@ public class BitmaskStateDemo {
             }
         }
 
-        // Mọi mask ở các kích thước n=0..5: 63 mask SOS.
+        // All masks for sizes n=0..5: 63 SOS masks.
         for (int n = 0; n <= 5; n++) {
             int states = 1 << n;
             long[] base = new long[states];
@@ -824,7 +824,7 @@ public class BitmaskStateDemo {
             }
         }
 
-        // Mọi mask của n=0..6: 127 mask.
+        // All masks for n=0..6: 127 masks.
         for (int n = 0; n <= 6; n++) {
             for (int mask = 0; mask < (1 << n); mask++) {
                 int[] subs = nonEmptySubmasksDescending(mask);
@@ -911,14 +911,14 @@ public class BitmaskStateDemo {
 }
 ```
 
-Biên dịch/chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ```bash
 javac -encoding UTF-8 BitmaskStateDemo.java
 java BitmaskStateDemo
 ```
 
-Stdout dự kiến:
+Expected stdout:
 
 ```text
 Mask: 13 | members=[0, 2, 3] | count=3
@@ -935,135 +935,135 @@ Empty assignment: 0
 Verified: 300 assignments, 150 paths, 63 SOS masks, 127 submask masks
 ```
 
-### Giải thích kết quả và kiểm thử
+### Explaining Results and Verification
 
-- Mask `13` biểu diễn tập `{0,2,3}`. Khi xóa phần tử `2` còn mask `9`, và phần còn thiếu trong miền 4 phần tử là mask `2`, tức `{1}`.
-- Vòng submask của mask `13` tạo đúng **7 tập con không rỗng**, theo thứ tự số nguyên giảm, và không lặp.
-- Phân công ba người chọn các job `[1,0,2]`, tổng `2+6+1=9`. Mảng `jobForPerson` sắp theo **chỉ số người**, không phải theo thứ tự trị giá của job.
-- Đường Hamilton `[3,2,1,0]` thăm mỗi đỉnh đúng một lần, có tổng chi phí `1+2+3=6`. Nếu nhiều đường đạt cùng chi phí, quy tắc cập nhật chỉ khi **nhỏ hơn nghiêm ngặt** cùng thứ tự duyệt xác định **một** nghiệm hợp lệ; không khẳng định mọi thuật toán sẽ trả cùng thứ tự.
-- `SOS(mask=5)` cộng giá trị cho các submask `0,1,4,5`; `SOS(mask=7)` cộng cả 8 submask. Đáp án `4` và `12` kiểm tra công thức tổng trên tập.
-- Đồ thị không có cạnh giữa các đỉnh (với `n=3`) không có đường Hamilton, nên API trả chi phí `−1`; bài toán n=0 có nghiệm phân công rỗng giá 0.
-- Bộ kiểm thử tạo **300 ma trận chi phí** của kích thước `0..5`, đối chiếu nghiệm DP với **duyệt toàn bộ hoán vị công việc**; **150 đồ thị có hướng** kích thước `0..5`, so với duyệt hoán vị đỉnh; **63 mask SOS** so với cộng mọi submask trực tiếp; **127 mask** để kiểm số lượng, tính thuộc tập và thứ tự duyệt submask. Mã còn kiểm chứng rằng bản truy vết assignment/path thực sự có tổng chi phí được báo.
-- Các kiểm thử trên miền nhỏ là **thực nghiệm xác nhận**, không thay thế chứng minh quy hoạch động bằng bất biến và quan hệ phụ thuộc ở phần trước. Trong chương trình thật cần kiểm tra thêm giới hạn RAM và độ lớn số học trên kích thước tối đa.
+- Mask `13` represents `{0,2,3}`. Removing element `2` leaves mask `9`, and the remaining element in the 4-item universe is mask `2`, i.e., `{1}`.
+- The submask loop for mask `13` produces **7 nonempty subsets**, in strictly descending integer order without duplicates.
+- The three-worker assignment picks jobs `[1,0,2]`, totaling `2+6+1=9`. `jobForPerson` is indexed by **worker index**, not sorted by job cost.
+- Hamiltonian path `[3,2,1,0]` visits each vertex once with total cost `1+2+3=6`. When multiple paths tie, updating only on **strict inequality** combined with traversal order selects **one** valid solution; do not expect all solvers to pick the same tied order.
+- `SOS(mask=5)` sums submasks `0,1,4,5`; `SOS(mask=7)` sums all 8 submasks. Answers `4` and `12` verify the subset-sum formula.
+- An edgeless graph (with `n=3`) has no Hamiltonian path, so the API returns cost `−1`; `n=0` returns an empty assignment with cost 0.
+- The test harness generates **300 cost matrices** of sizes `0..5` verified against **all job permutations**; **150 directed graphs** of sizes `0..5` verified against vertex permutations; **63 SOS masks** verified against direct submask summation; and **127 masks** verifying submask counts, subset membership, and descending order. It also verifies that reconstructed assignments/paths actually achieve the reported cost.
+- Exhaustive checks on small domains are **empirical verification**, not a replacement for the invariant and dependency proofs earlier. Real programs must still verify RAM budgets and arithmetic bounds at maximum scale.
 
-### Chi tiết kỹ thuật đáng chú ý
+### Notable Technical Details
 
-**Không sửa dữ liệu caller:** `minAssignment` chỉ đọc `cost[][]` và `minHamiltonianPath` chỉ đọc `edge[][]`. Các mảng `dp`, `parent` và kết quả truy vết được cấp phát mới. `subsetSumsSOS` dùng `base.clone()` nên không biến đổi giá trị đầu vào.
+**No mutation of caller inputs:** `minAssignment` only reads `cost[][]` and `minHamiltonianPath` only reads `edge[][]`. `dp`, `parent`, and reconstructed arrays are freshly allocated. `subsetSumsSOS` calls `base.clone()`, leaving caller data intact.
 
-**Độ an toàn số học:** Chi phí input là `int` không âm, cộng trong `long` và `INF=Long.MAX_VALUE/4`. Với giới hạn `n≤20` hoặc `15`, tổng của tối đa `n` số `int` không âm không vượt `INF`. Dùng `dp==INF` để bỏ qua trạng thái không đạt, tránh cộng thêm chi phí vào sentinel.
+**Arithmetic safety:** input costs are nonnegative `int`s, summed in `long` with `INF=Long.MAX_VALUE/4`. Under `n≤20` or `15`, summing up to `n` nonnegative `int`s never reaches `INF`. Checking `dp==INF` skips unreachable states so costs are never added to the sentinel.
 
-**Cấu trúc mảng:** Mỗi ô `long[][]` và `int[][]` trong Java còn có overhead cấp phát mảng con. Việc lưu cả bảng và parent của Hamilton `n=15` cần RAM đáng kể, nhưng hợp lý hơn rất nhiều so với cố tính `n=30`. Ngưỡng `n≤20` và `n≤15` là **guard của ví dụ**, không phải giới hạn tuyệt đối của thuật toán.
+**Array overhead:** each `long[][]` and `int[][]` in Java allocates sub-arrays with object overhead. Storing both DP and parent tables for Hamilton `n=15` uses noticeable RAM, yet remains far more reasonable than attempting `n=30`. Limits `n≤20` and `n≤15` are **demo guards**, not absolute theoretical limits.
 
-**Bit count và thứ tự mask:** Hàm phân công lấy `person=Integer.bitCount(mask)` để xác định người kế tiếp; các trạng thái chỉ chuyển bằng **thêm một bit**. Vì vậy duyệt mask tăng dần bảo đảm các trạng thái nguồn đã được xét trước, dù không được sắp theo số bit.
+**Bit count and mask ordering:** assignment computes `person=Integer.bitCount(mask)` to find the next worker; transitions always **turn on one new bit**. Iterating `mask` upward guarantees every source state precedes its targets, even without grouping masks by popcount.
 
-**Tổng SOS có thể âm:** Chương trình kiểm thử sử dụng cả giá trị `base[mask]` âm, chứng tỏ công thức SOS ở đây là tổng đại số, không chỉ đếm số phần tử. Bản chương trình vẫn cần `long` đủ lớn để tổng không tràn nếu dùng dữ liệu thật.
+**SOS sums can be negative:** tests include negative `base[mask]` entries, confirming SOS computes algebraic sums rather than just counting elements. Production code must still ensure `long` does not overflow.
 
-## 10. Tính đúng và phân tích chi phí theo từng lớp
+## 10. Correctness and Per-Layer Cost Analysis
 
-Một cách tự đánh giá bài toán bitmask DP:
+A quick reference for evaluating bitmask DP costs:
 
-| Kỹ thuật | Số trạng thái | Số chuyển tiếp/công việc | Bộ nhớ |
+| Technique | Number of states | Transitions / work | Memory |
 | --- | ---: | ---: | ---: |
-| Đọc/thêm/bỏ một bit | 1 | `O(1)` | `O(1)` |
-| Duyệt toàn bộ `n` bit của một mask | 1 | `O(n)` | `O(1)` |
-| Duyệt bit 1 của mask | 1 | `O(popcount(mask))` | `O(1)` |
-| Liệt kê mọi submask của một mask có `k` bit 1 | `2^k` | `O(2^k)` | `O(1)` phụ nếu xử lý trực tiếp từng submask |
-| Duyệt mọi cặp (mask, submask) | `2^n` mask | `Θ(3^n)` cặp nếu gồm sub rỗng | `O(1)` phụ cho vòng lặp, không tính dữ liệu kết quả |
-| Minimum assignment DP | `2^n` mask | `O(n2^n)` | `O(2^n)` cho dp + parent |
+| Read/set/clear a single bit | 1 | `O(1)` | `O(1)` |
+| Scan all `n` bits of a mask | 1 | `O(n)` | `O(1)` |
+| Scan 1-bits of a mask | 1 | `O(popcount(mask))` | `O(1)` |
+| Enumerate all submasks of a mask with `k` 1-bits | `2^k` | `O(2^k)` | `O(1)` extra if processed inline |
+| Iterate all `(mask, submask)` pairs | `2^n` masks | `Θ(3^n)` pairs including empty sub | `O(1)` loop extra, excluding output storage |
+| Minimum assignment DP | `2^n` masks | `O(n2^n)` | `O(2^n)` for dp + parent |
 | Hamiltonian path DP | `O(n2^n)` | `O(n²2^n)` | `O(n2^n)` |
 | SOS subset sums | `2^n` | `O(n2^n)` | `O(2^n)` |
 
-### Cách tính tổng số chuyển tiếp “thêm một bit”
+### Counting Total "Add-One-Bit" Transitions
 
-Với mỗi phần tử `i`, có `2^(n−1)` mask **không chứa `i`**. Khi thêm `i` từ các mask đó, có đúng:
+For each item `i`, there are `2^(n−1)` masks **without `i`**. Adding `i` from each of those masks creates exactly:
 
 ```text
 n * 2^(n-1)
 ```
 
-cạnh chuyển tiếp trong **toàn bộ đồ thị tập con** khi chỉ xét phép thêm đúng một bit. Đây là `Θ(n2^n)`, không phải `Θ(n²2^n)`. Bài Hamilton thêm một biến `last`, làm số cặp phải xét lớn hơn một cấp `n`, nên thời gian bậc `O(n²2^n)`.
+transition edges across the **entire subset hypercube** when adding one bit at a time. That is `Θ(n2^n)`, not `Θ(n²2^n)`. Hamiltonian path adds a `last` dimension, multiplying both states and transitions by `n` to give `O(n²2^n)`.
 
-### Vì sao thuật toán dừng?
+### Why Do the Algorithms Terminate?
 
-Khi chuyển trạng thái bằng cách thêm đúng một bit chưa bật, `popcount(mask)` tăng **nghiêm ngặt**. Không thể thêm quá `n` bit, do đó không có vòng phụ thuộc. Base case là mask rỗng (assignment) hoặc các mask chỉ gồm một bit (Hamilton). Mọi trạng thái có thể nhận giá trị chỉ từ các trạng thái nhỏ hơn theo số bit.
+When transitions turn on one previously 0 bit, `popcount(mask)` increases **strictly**. At most `n` bits can be turned on, preventing cyclic dependencies. Base cases are the empty mask (assignment) or single-bit masks (Hamiltonian path). Every reachable state depends strictly on states with fewer set bits.
 
-SOS DP không “thêm đối tượng được chọn” theo cùng nghĩa; nó có **vòng ngoài theo vị trí bit**, mỗi bước tổng hợp hai lớp submask rời nhau. Bất biến đúng nằm ở **những bit đã xử lý**, không phải số đối tượng được chọn.
+SOS DP does not "add selected items" in the same sense; it runs an **outer loop over bit positions**, combining two disjoint submask classes at each step. Its invariant tracks **processed bits**, not item count.
 
-## 11. Các lỗi phổ biến và cách tránh
+## 11. Common Mistakes and How to Avoid Them
 
-**1. Nhầm bit thứ `i` với `2*i` hoặc `i`.** Muốn bật bit thứ `i` phải dùng `1<<i`, không phải `mask|i` hay `mask+(i)`. Khi thêm phần tử vào set, dùng OR; phép cộng chỉ tương đương khi đã chắc bit chưa bật.
+**1. Confusing bit `i` with `2*i` or `i`.** To set bit `i`, use `1<<i`, not `mask|i` or `mask+i`. To add an element, use OR; addition matches OR only when the bit is guaranteed to be 0.
 
-**2. Dùng `1<<n` với n lớn mà không kiểm tra.** `int` shift theo modulo 32; `1<<31` âm và `1<<32` quay về 1. Dùng ràng buộc và kiểm tra bộ nhớ trước khi cấp phát DP.
+**2. Using `1<<n` for large `n` without bounds checks.** `int` shifts modulo 32; `1<<31` is negative and `1<<32` wraps to 1. Validate bounds and memory before allocating DP tables.
 
-**3. Dùng `^` để xóa phần tử không chắc có.** XOR đảo bit, có thể vô tình **thêm** phần tử chưa có. Xóa bằng `mask & ~(1<<i)`.
+**3. Using `^` to remove an item whose presence is uncertain.** XOR flips the bit, accidentally **adding** a missing item. Remove safely with `mask & ~(1<<i)`.
 
-**4. Quên giới hạn full mask khi lấy phần bù.** `~mask` đảo **mọi bit của int**, kể cả các bit ngoài miền `n`. Dùng `full & ~mask`.
+**4. Forgetting to mask complements with `fullMask`.** `~mask` flips **all bits of `int`**, including bits outside the `n`-element universe. Use `full & ~mask`.
 
-**5. Duyệt submask khi mask=0 sai cách.** Vòng `sub=(sub−1)&mask` phải có điều kiện kết thúc và xử lý `0` riêng nếu cần; tránh vòng vô hạn.
+**5. Mishandling `mask=0` in submask loops.** The loop `sub=(sub−1)&mask` must terminate properly and handle `0` separately when needed to avoid infinite loops.
 
-**6. Gọi `Integer.numberOfTrailingZeros(0)` rồi dùng làm chỉ số.** Trên `int`, hàm trả `32` cho 0; đó không phải chỉ số phần tử hợp lệ trong mask. Chỉ dùng trong vòng đảm bảo `rest!=0`.
+**6. Calling `Integer.numberOfTrailingZeros(0)` and indexing with it.** For `int`, it returns `32` on 0—not a valid element index. Only call it inside loops where `rest!=0`.
 
-**7. Dùng mỗi `dp[mask]` cho bài còn phụ thuộc đỉnh cuối.** Tập đã thăm không mô tả đủ hướng đi tiếp trong Hamilton; cần `dp[mask][last]`.
+**7. Using `dp[mask]` alone when the last vertex matters.** The visited set alone cannot determine legal outgoing edges in Hamiltonian path; use `dp[mask][last]`.
 
-**8. Khởi tạo mọi DP bằng 0 cho bài tìm min.** Giá trị 0 là chi phí có nghĩa; trạng thái chưa đạt phải là `INF` hoặc có cờ reachable.
+**8. Initializing DP tables to 0 for minimization.** Cost 0 is a valid cost; unreachable states must use `INF` or a reachability flag.
 
-**9. Duyệt theo thứ tự không tôn trọng phụ thuộc.** Khi thêm bit, mask tăng; khi bớt bit, hướng duyệt phải phù hợp. Không đọc trạng thái chưa được tính xong.
+**9. Iterating in an order violating dependencies.** When adding bits, iterate `mask` upward; when clearing bits, ensure order matches dependencies. Never read unfinished states.
 
-**10. Sai kích thước state.** Với `n` đối tượng có `2^n` mask, chỉ số từ `0..2^n−1`. Không cấp phát `new long[n]` rồi truy cập bằng mask.
+**10. Mis-sizing the state array.** For `n` items there are `2^n` masks indexed `0..2^n−1`. Never allocate `new long[n]` and index by `mask`.
 
-**11. Nhầm Hamilton path với Hamilton cycle/TSP tour.** Đường đi không cần quay về điểm đầu; TSP tour cần khép vòng và thường cố định start. Kết quả và công thức khác nhau.
+**11. Confusing Hamiltonian path with Hamiltonian cycle / TSP tour.** A path does not return to the start; a TSP tour closes the cycle and usually fixes a start vertex. Answers and recurrences differ.
 
-**12. Quên đồ thị có hướng hoặc thiếu cạnh.** Với ma trận `w[u][v]`, không tự suy ra `w[v][u]` bằng nhau nếu đề là đồ thị có hướng. Sentinel `−1` phải được kiểm tra trước khi cộng.
+**12. Forgetting directed graphs or missing edges.** On matrix `w[u][v]`, do not assume `w[v][u]` is identical if the graph is directed. Check missing-edge sentinel `−1` before adding.
 
-**13. Sai khi truy vết.** Parent phải được lưu khi `dp[next]` cải thiện. Nếu chỉ lưu chi phí mà không lưu đường đi, không thể dựng lại bằng cách đọc giá trị trả về một cách tùy ý.
+**13. Reconstruction bugs.** Update `parent` whenever `dp[next]` improves. Storing only costs without paths makes reconstruction impossible from the final scalar alone.
 
-**14. Bỏ qua tràn `long` trong tổng SOS hoặc điểm tối ưu.** `long` rộng hơn `int` nhưng không vô hạn. Cần ràng buộc input hoặc `BigInteger` tùy đặc tả.
+**14. Ignoring `long` overflow in SOS sums or optimal scores.** `long` is wider than `int`, not infinite. Enforce input bounds or use `BigInteger` as specified.
 
-**15. Khẳng định bitmask DP là “nhanh” cho n=30 vì mask vừa int.** `2^30` trạng thái quá lớn cho đa số ứng dụng. Tối ưu kiểu dữ liệu không đổi bản chất tăng trưởng hàm mũ.
+**15. Claiming bitmask DP is "fast" for `n=30` because masks fit in `int`.** `2^30` states exceed typical RAM budgets. Packing bits into a primitive does not eliminate exponential growth.
 
-**16. Quên phân biệt “tập” và “dãy chọn”.** Mask `{0,2,3}` không lưu thứ tự `0→2→3`; nếu thứ tự ảnh hưởng tương lai hoặc kết quả, cần bổ sung biến hoặc parent.
+**16. Confusing a "set" with an "ordered sequence".** Mask `{0,2,3}` does not distinguish `0→2→3` from other orders; if order affects future transitions or output, add `last` or `parent`.
 
-**17. Tưởng duyệt submask lồng nhau chỉ `O(n2^n)`.** Trường hợp tổng quát duyệt mọi cặp mask/submask có `3^n` cặp; dùng SOS DP hoặc công thức khác khi phù hợp.
+**17. Thinking nested submask loops cost only `O(n2^n)`.** Iterating all `(mask, submask)` pairs generally costs `3^n`; use SOS DP or another technique when appropriate.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-**Bài 1 — Đọc và thao tác mask.** Với `n=5`, mã hóa `S={0,2,4}` thành số nguyên và chuỗi bit. Thêm phần tử 1, xóa phần tử 2, tìm phần tử còn thiếu trong tập đầy đủ. Tại sao `mask^bit(2)` không phải phép xóa an toàn?
+**Exercise 1 — Reading and manipulating masks.** For `n=5`, encode `S={0,2,4}` as an integer and binary string. Add 1, remove 2, and find remaining elements in the full set. Why is `mask^bit(2)` unsafe as a general remove operation?
 
-**Bài 2 — Liệt kê tập con.** Với `mask=13`, viết lần lượt tất cả submask khác 0 được tạo bởi `(sub−1)&mask`. Vì sao có đúng 7 giá trị? Nếu cần cả tập rỗng, bổ sung nó ở đâu?
+**Exercise 2 — Enumerating submasks.** For `mask=13`, list all nonzero submasks generated by `(sub−1)&mask` in order. Why are there 7 values? Where should the empty set be handled if needed?
 
-**Bài 3 — Số cặp mask/submask.** Chứng minh bằng ba lựa chọn trên mỗi phần tử rằng số cặp `sub⊆mask⊆U` bằng `3^n`. Số cặp khi cấm sub rỗng là bao nhiêu?
+**Exercise 3 — Counting `(mask, submask)` pairs.** Prove using three choices per item that there are `3^n` pairs `sub⊆mask⊆U`. How many pairs exist if empty `sub` is excluded?
 
-**Bài 4 — Phân công.** Cho ba người và chi phí `[[9,2,7],[6,4,3],[5,8,1]]`. Liệt kê sáu hoán vị job và tổng chi phí của từng cái; đối chiếu với `dp[mask]` và một nghiệm tối ưu `[1,0,2]` giá 9.
+**Exercise 4 — Assignment.** Given 3 workers and cost matrix `[[9,2,7],[6,4,3],[5,8,1]]`, list all 6 job permutations and their total costs; compare against `dp[mask]` and optimal solution `[1,0,2]` with cost 9.
 
-**Bài 5 — Thiết kế state.** Hai đường cùng ghé `{0,1,2}` nhưng kết thúc ở 0 và 2. Vì sao `dp[mask]` không đủ để tìm đường Hamilton ngắn nhất? Viết một chuyển tiếp đúng bằng `dp[mask][last]`.
+**Exercise 5 — Designing states.** Two paths visit `{0,1,2}` ending at 0 and 2 respectively. Why is `dp[mask]` insufficient for shortest Hamiltonian path? Write a valid transition using `dp[mask][last]`.
 
-**Bài 6 — Đồ thị không có đường Hamilton.** Với ba đỉnh và chỉ một cạnh `0→1`, tính kết quả min Hamiltonian path. Vì sao trả `−1` khác với đường đi có chi phí 0?
+**Exercise 6 — Graph with no Hamiltonian path.** Given 3 vertices with only edge `0→1`, find the minimum Hamiltonian path result. Why does returning `−1` differ from a zero-cost path?
 
-**Bài 7 — SOS DP.** Đặt `n=3`, `f[mask]=popcount(mask)`. Viết `F[mask]` cho mọi mask theo cách duyệt submask thô và theo ba lượt xử lý bit. Kiểm chứng `F[5]=4`, `F[7]=12`.
+**Exercise 7 — SOS DP.** Let `n=3` and `f[mask]=popcount(mask)`. Compute `F[mask]` for all masks both by direct submask enumeration and via three bit passes. Verify `F[5]=4` and `F[7]=12`.
 
-**Bài 8 — Chênh lệch độ phức tạp.** So sánh `n2^n` với `n²2^n` và `3^n` cho `n=10,15,20`. Vì sao không thể chỉ nhìn số trạng thái mà bỏ qua số cạnh chuyển tiếp?
+**Exercise 8 — Comparing complexities.** Compare `n2^n`, `n²2^n`, and `3^n` for `n=10,15,20`. Why must you count transition edges instead of only counting states?
 
-**Bài 9 — Giới hạn Java.** Thử dự đoán kết quả `1<<31`, `1<<32`, `1L<<31` và `1L<<64`. Vì sao phải phân biệt `int` với `long`? Khi nào `BitSet` giúp biểu diễn tập nhưng không cứu được việc lưu `2^n` ô DP?
+**Exercise 9 — Java shift limits.** Predict the values of `1<<31`, `1<<32`, `1L<<31`, and `1L<<64`. Why must `int` and `long` shifts be distinguished? When does `BitSet` help represent sets without solving the `2^n` DP storage problem?
 
-**Bài 10 — Thay đổi mục tiêu.** Chuyển assignment tìm min sang đếm số cách giao việc thỏa điều kiện cho phép của mỗi người. Viết `ways[0]=1` và chuyển tiếp cộng số cách cho job chưa dùng; khi nào hai đường gán có cùng mask được phép cộng?
+**Exercise 10 — Changing the objective.** Adapt assignment from min cost to counting valid assignments where each worker has a set of allowed jobs. Write `ways[0]=1` and transitions summing counts for unused jobs; why can two assignments reaching the same `mask` be summed?
 
-**Bài 11 — TSP chu trình.** Từ DP Hamilton path, cố định điểm xuất phát `s` và thêm cạnh quay về `s` để tạo tour. Chỉ ra những thay đổi trong base case và cách tính đáp án; không nhầm chi phí tour với path.
+**Exercise 11 — TSP cycle.** Starting from Hamiltonian path DP, fix start `s` and add the return edge to `s` to form a tour. Identify changes to base cases and final answer; do not confuse tour cost with path cost.
 
-**Bài 12 — Kiểm thử độc lập.** Sinh ma trận chi phí `n≤5` và đồ thị có hướng `n≤5`, so sánh bitmask DP với liệt kê mọi hoán vị. Với SOS, so sánh trên mọi mask với duyệt submask trực tiếp; kiểm tra cả tập rỗng.
+**Exercise 12 — Independent verification.** Generate random cost matrices for `n≤5` and directed graphs for `n≤5`, comparing bitmask DP against exhaustive permutations. For SOS, verify every mask against direct submask summation, including the empty set.
 
-## 13. Checklist trước khi dùng bitmask DP
+## 13. Pre-Implementation Checklist for Bitmask DP
 
-1. **State là tập gì?** Bit 1 nghĩa là đã chọn, đã thăm hay đang còn? Mọi phép toán và base case dùng nhất quán không?
-2. **Có cần nhớ thêm lịch sử?** Nếu đỉnh cuối/biến tài nguyên ảnh hưởng tương lai, `dp[mask]` có đủ không?
-3. **Miền mask được giới hạn?** `n` là bao nhiêu; `1<<n` có an toàn và khả thi về RAM không?
-4. **Phép toán bit đúng?** Có dùng AND/OR/XOR theo đúng ý nghĩa; phần bù có được chặn bằng `fullMask` không?
-5. **Bất biến DP rõ?** Giá trị `dp[mask]` hoặc `dp[mask][last]` đại diện cho những lời giải nào?
-6. **Chuyển tiếp chỉ tới trạng thái hợp lệ?** Chọn bit chưa bật, không lặp đối tượng, kiểm tra điều kiện cạnh và chi phí?
-7. **Khởi tạo đúng?** Có base state, `INF` cho unreachable, quy ước với tập rỗng/đồ thị rỗng?
-8. **Thứ tự tính tôn trọng phụ thuộc?** Thêm bit, bớt bit, hay SOS theo vòng bit; có chu trình phụ thuộc không?
-9. **Độ phức tạp tính cả transitions?** `O(n2^n)`, `O(n²2^n)` hoặc `O(3^n)` tùy công thức thật?
-10. **Đủ bộ nhớ và đúng kiểu số?** Bảng `long[]`, `long[][]`, parent, overhead Java, nguy cơ overflow?
-11. **Có cần đường đi/nghiệm cụ thể?** Nếu có, lưu parent và kiểm tra truy vết với đầu vào gốc.
-12. **Kiểm thử bằng oracle độc lập?** Assignment/Hamilton bằng hoán vị, SOS bằng duyệt submask thô, các trường hợp biên `n=0`, `n=1` và không có cạnh.
+1. **What set does the state represent?** Does bit 1 mean selected, visited, or remaining? Are all bit operations and base cases consistent?
+2. **Is extra history needed?** If the last vertex or a resource affects future steps, is `dp[mask]` sufficient?
+3. **Is the mask domain bounded?** What is `n`; is `1<<n` shift-safe and feasible in RAM?
+4. **Are bit operations exact?** Are AND/OR/XOR used properly, and complements masked with `fullMask`?
+5. **Is the DP invariant clear?** What exact set of solutions does `dp[mask]` or `dp[mask][last]` optimize/count?
+6. **Do transitions reach only valid states?** Unset bits only, no duplicate items, valid edges and costs?
+7. **Is initialization accurate?** Base state set, `INF` for unreachable, empty-set/empty-graph conventions handled?
+8. **Does evaluation order respect dependencies?** Adding bits, clearing bits, or SOS bit loops; no cyclic dependencies?
+9. **Does complexity include transitions?** `O(n2^n)`, `O(n²2^n)`, or `O(3^n)` matching the actual loops?
+10. **Are memory and numeric types sufficient?** `long[]`, `long[][]`, `parent`, Java array overhead, overflow risk?
+11. **Is solution reconstruction needed?** If yes, store `parent` and verify reconstructed output against original input.
+12. **Tested against independent oracles?** Permutations for assignment/Hamiltonian path, direct submasks for SOS, plus `n=0`, `n=1`, and edgeless cases.
 
-**Tiêu chí hoàn thành:** Bạn có thể chuyển qua lại giữa tập con và mặt nạ bit, dùng chính xác các phép toán cơ bản, duyệt tập con và bit chưa chọn, thiết kế `dp[mask]` hoặc `dp[mask][last]` theo thông tin thực sự ảnh hưởng đến tương lai, chứng minh các chuyển tiếp không thiếu/trùng, phân tích `2^n`/`n2^n`/`3^n` và xây một chương trình Java 17+ có kiểm thử độc lập phù hợp với ngân sách RAM.
+**Completion criteria:** You can convert fluently between subsets and bitmasks, apply core bit operations accurately, iterate over subsets and unset bits, design `dp[mask]` or `dp[mask][last]` based on what truly affects future steps, prove transitions neither miss nor double-count solutions, analyze `2^n`/`n2^n`/`3^n` bounds, and build a Java 17+ implementation verified against independent oracles within RAM limits.

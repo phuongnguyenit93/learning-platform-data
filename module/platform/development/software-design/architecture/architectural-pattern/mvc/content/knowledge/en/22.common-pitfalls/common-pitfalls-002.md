@@ -1,61 +1,61 @@
-# Model bị thu hẹp thành thực thể cơ sở dữ liệu
+# Model Reduced to a Database Entity
 
-Trong ứng dụng MVC, một sai lầm phổ biến là xem Model chỉ là tập hợp các lớp ánh xạ với bảng cơ sở dữ liệu. Mỗi bảng có một Entity, mỗi Entity có getter/setter, Controller nhận Entity từ form, Service cập nhật các trường rồi Repository lưu lại. Cách làm này có thể hoạt động với CRUD đơn giản, nhưng khi quy tắc nghiệp vụ, nhiều loại giao diện và yêu cầu bảo mật phát triển, mô hình ứng dụng dần bị chi phối bởi cấu trúc lưu trữ.
+In an MVC application, a common mistake is treating the Model as merely a collection of classes mapped to database tables. Each table gets an Entity, each Entity has getters/setters, the Controller receives the Entity from a form, the Service updates the fields, and the Repository saves it. This approach can work for simple CRUD, but as business rules, interface types, and security requirements grow, the application model gradually becomes dominated by storage structure.
 
-Một thực thể cơ sở dữ liệu mô tả cách dữ liệu được lưu. Model của ứng dụng còn phải diễn đạt ý nghĩa của dữ liệu, hành vi hợp lệ, trạng thái, quan hệ và cách thông tin được trình bày cho từng người dùng. Nếu chỉ có ORM Entity, các quy tắc thường trôi sang Controller hoặc Service, API vô tình công khai cấu trúc bảng, dữ liệu nhạy cảm dễ bị binding/serialization, và thay đổi schema có thể làm ảnh hưởng trực tiếp đến giao diện.
+A database entity describes how data is stored. The application's Model must also express the meaning of the data, valid behaviors, states, relationships, and how information is presented to each user. If there are only ORM Entities, rules tend to drift into Controllers or Services, APIs inadvertently expose table structures, sensitive data becomes vulnerable to binding/serialization issues, and schema changes can directly break the UI.
 
-Bài học này phân tích vì sao thu hẹp Model thành database entity là một vấn đề, nhận diện các triệu chứng thường gặp và cách tổ chức lại mô hình theo trách nhiệm. Trọng tâm là giữ đúng ranh giới giữa nghiệp vụ, persistence và presentation mà không tạo thêm lớp một cách máy móc.
+This lesson analyzes why reducing the Model to a database entity is problematic, identifies common symptoms, and shows how to reorganize models by responsibility. The focus is on maintaining clear boundaries between business logic, persistence, and presentation without mechanically multiplying classes.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao Model trong MVC rộng hơn thực thể ORM hoặc bảng database.
-- Phân biệt Domain Model, Persistence Entity, Request DTO, Response DTO và View Model.
-- Nhận diện dấu hiệu schema-first và Anemic Domain Model.
-- Phân tích rủi ro khi bind request trực tiếp vào JPA Entity.
-- Tránh lộ dữ liệu và lỗi serialization do quan hệ ORM.
-- Đặt hành vi và bất biến vào đúng nơi.
-- Tách read model khỏi write model khi nhu cầu hiển thị khác nghiệp vụ ghi.
-- Chọn mức độ mapping phù hợp với độ phức tạp của ứng dụng.
-- Refactor một Controller CRUD đang thao tác trực tiếp trên database entity.
+- Explain why the Model in MVC is broader than an ORM entity or database table.
+- Distinguish among Domain Model, Persistence Entity, Request DTO, Response DTO, and View Model.
+- Recognize signs of schema-first design and an Anemic Domain Model.
+- Analyze risks when binding requests directly into a JPA Entity.
+- Prevent data exposure and serialization bugs caused by ORM relationships.
+- Place behaviors and invariants in the right locations.
+- Separate read models from write models when display needs differ from write logic.
+- Choose a level of mapping proportional to application complexity.
+- Refactor a CRUD Controller operating directly on database entities.
 
-## 2. Model trong MVC không đồng nghĩa với database entity
+## 2. Model in MVC Is Not Synonymous with Database Entity
 
-Trong MVC, Model là phần biểu diễn dữ liệu và trạng thái mà ứng dụng làm việc cùng, bao gồm cả quy tắc và hành vi liên quan đến nghiệp vụ. Trong Spring MVC, org.springframework.ui.Model lại là một abstraction cụ thể để Controller đưa thuộc tính sang View. Nó không phải Domain Model. Cùng một từ Model có thể chỉ những thứ khác nhau, vì vậy cần làm rõ ngữ cảnh khi thiết kế.
+In MVC, the Model represents the data and state that the application works with, including business-related rules and behaviors. In Spring MVC, `org.springframework.ui.Model` is a specific abstraction for the Controller to pass attributes to the View. It is not the Domain Model. The same word "Model" can refer to different things, so context must be clarified during design.
 
-| Loại mô hình | Trách nhiệm | Ví dụ |
+| Model Type | Responsibility | Example |
 |---|---|---|
-| Domain Model | Biểu diễn khái niệm, hành vi và bất biến nghiệp vụ | Order, Money, OrderLine |
-| Persistence Entity | Biểu diễn dữ liệu theo cách ORM lưu/đọc | OrderJpaEntity |
-| Request DTO / Form | Nhận dữ liệu theo hợp đồng đầu vào | CreateOrderRequest |
-| Response DTO | Trả dữ liệu qua API | OrderResponse |
-| View Model | Chuẩn bị dữ liệu cho một màn hình cụ thể | OrderDetailView |
-| Query / Read Model | Tối ưu dữ liệu để đọc và tìm kiếm | OrderSummaryRow |
-| Spring MVC Model | Chuyển thuộc tính từ Controller sang template | model.addAttribute(...) |
+| Domain Model | Express business concepts, behaviors, and invariants | `Order`, `Money`, `OrderLine` |
+| Persistence Entity | Represent data according to how the ORM stores/reads it | `OrderJpaEntity` |
+| Request DTO / Form | Receive data according to the input contract | `CreateOrderRequest` |
+| Response DTO | Return data via API | `OrderResponse` |
+| View Model | Prepare data for a specific screen | `OrderDetailView` |
+| Query / Read Model | Optimize data for reading and searching | `OrderSummaryRow` |
+| Spring MVC Model | Pass attributes from Controller to template | `model.addAttribute(...)` |
 
-Một lớp có thể đảm nhiệm nhiều vai trò trong ứng dụng nhỏ, nhưng các vai trò đó vẫn khác nhau về mục đích. Khi một lớp bắt đầu phải đáp ứng nhiều hợp đồng cùng lúc, đó là dấu hiệu nên xem xét tách mô hình.
+A single class can take on multiple roles in a small application, yet those roles remain distinct in purpose. When one class begins having to satisfy multiple contracts simultaneously, that is a sign to consider splitting the models.
 
-### 2.1. Mô hình nghiệp vụ trả lời câu hỏi khác mô hình lưu trữ
+### 2.1. Business Models Answer Different Questions Than Storage Models
 
-Giả sử nghiệp vụ có khái niệm đơn hàng:
+Suppose the business has the concept of an order:
 
-- Đơn hàng chỉ được xác nhận khi có ít nhất một dòng.
-- Đơn đã xác nhận không được tùy ý sửa giá.
-- Đơn đã giao không thể bị hủy theo quy trình thông thường.
-- Tổng tiền phải được tính từ dòng hàng, thuế và giảm giá theo chính sách.
+- An order can only be confirmed when it has at least one line item.
+- A confirmed order cannot have its prices arbitrarily edited.
+- A delivered order cannot be cancelled through the normal workflow.
+- The total amount must be calculated from line items, taxes, and discounts according to policy.
 
-Domain Model phải diễn đạt các quy tắc đó.
+The Domain Model must express those rules.
 
-Database entity có thể chứa các cột như id, customer_id, status, total_amount, created_at, updated_at và version. Những cột này cho biết dữ liệu được lưu ra sao. Chúng không tự mô tả đầy đủ hành vi xác nhận, hủy hoặc tính tổng tiền. Cột status là một giá trị; quy tắc chuyển trạng thái phải được bảo vệ ở nơi có ngữ nghĩa nghiệp vụ.
+A database entity might contain columns like `id`, `customer_id`, `status`, `total_amount`, `created_at`, `updated_at`, and `version`. Those columns tell you how the data is stored. They do not fully describe the behaviors of confirming, cancelling, or calculating totals. The `status` column is just a value; state transition rules must be protected where business semantics live.
 
-## 3. Dấu hiệu Model đang bị thu hẹp thành database entity
+## 3. Signs the Model Is Being Reduced to a Database Entity
 
-Một hoặc nhiều dấu hiệu sau thường xuất hiện khi mô hình bị thiết kế xoay quanh schema.
+One or more of the following symptoms often appear when models are designed around the schema.
 
-### 3.1. Mỗi bảng tương ứng đúng một lớp và lớp chỉ có getter/setter
+### 3.1. One-to-One Table-to-Class Mapping with Only Getters/Setters
 
-Các lớp chỉ chứa field, getter, setter và annotation ORM. Service thực hiện mọi phép tính và chuyển trạng thái.
+Classes contain only fields, getters, setters, and ORM annotations. Services perform all calculations and state transitions.
 
 ~~~java
 @Entity
@@ -95,67 +95,67 @@ public class OrderEntity {
 }
 ~~~
 
-Lớp này không diễn đạt đơn hàng có thể làm gì. Bất kỳ đoạn code nào có tham chiếu đến entity đều có thể gọi setter và đưa nó vào trạng thái không hợp lệ.
+This class does not express what an order can do. Any code holding a reference to the entity can call a setter and put it into an invalid state.
 
-### 3.2. Controller biết tên cột và tự cập nhật trạng thái
+### 3.2. Controller Knows Column Names and Updates State Directly
 
-Nếu Controller tự gán status = "CONFIRMED" hoặc tự tính totalAmount, giao diện đã biết quá nhiều về cách nghiệp vụ được lưu.
+If the Controller sets `status = "CONFIRMED"` itself or calculates `totalAmount`, the UI knows too much about how business data is stored.
 
-### 3.3. Form và API dùng trực tiếp entity
+### 3.3. Forms and APIs Use the Entity Directly
 
-Một form sửa hồ sơ có thể bind thẳng vào JPA Entity. Khi entity thêm trường mới, trường đó có thể vô tình trở thành dữ liệu client được phép gửi lên. Đây là nguy cơ over-posting/mass assignment.
+A profile edit form might bind straight to a JPA Entity. When a new field is added to the entity, that field can unintentionally become data the client is allowed to submit. This is an over-posting/mass assignment risk.
 
-### 3.4. Response API serialize toàn bộ object graph ORM
+### 3.4. API Responses Serialize the Entire ORM Object Graph
 
-Một entity có thể có quan hệ hai chiều như Order -> Customer -> Orders. Serialize trực tiếp có thể gây vòng lặp, tải lazy relation, truy vấn N+1 hoặc lộ trường nội bộ.
+An entity may have bidirectional relationships such as `Order -> Customer -> Orders`. Direct serialization can cause infinite loops, trigger lazy relationships, cause N+1 queries, or leak internal fields.
 
-### 3.5. Thay đổi schema kéo theo thay đổi giao diện
+### 3.5. Schema Changes Force UI Changes
 
-Một cột kỹ thuật được thêm, đổi tên hoặc chuẩn hóa có thể làm vỡ form và response vì cùng một class đang được dùng ở tất cả các tầng.
+Adding, renaming, or normalizing a technical column can break forms and responses because the exact same class is being used across all layers.
 
-### 3.6. Quy tắc bị lặp ở nhiều điểm vào
+### 3.6. Rules Are Duplicated Across Multiple Entry Points
 
-HTML Controller, REST Controller và job nền tự kiểm tra trạng thái hoặc tự tính giá. Vì không có mô hình nghiệp vụ bảo vệ quy tắc, mỗi điểm vào có thể cho kết quả khác nhau.
+An HTML Controller, a REST Controller, and a background job check states or calculate prices on their own. Because there is no business model protecting the rules, each entry point can produce different results.
 
-### 3.7. Test phải khởi động database để kiểm tra quy tắc đơn giản
+### 3.7. Tests Must Boot the Database to Verify Simple Rules
 
-Nếu muốn kiểm tra một đơn rỗng không thể xác nhận mà phải chạy cả Spring context và database, logic nghiệp vụ có thể đang gắn quá chặt với persistence.
+If testing that an empty order cannot be confirmed requires starting the full Spring context and database, business logic may be too tightly coupled to persistence.
 
-## 4. Vì sao cách thiết kế này gây vấn đề?
+## 4. Why Does This Design Cause Problems?
 
-### 4.1. Database trở thành ngôn ngữ của ứng dụng
+### 4.1. The Database Becomes the Language of the Application
 
-Schema được tạo để lưu trữ hiệu quả và bảo đảm tính toàn vẹn dữ liệu. Nó có thể chứa khóa ngoại, cột audit, mã trạng thái, cờ kỹ thuật hoặc cấu trúc chuẩn hóa. Người dùng và nghiệp vụ không nhất thiết suy nghĩ bằng những khái niệm đó.
+Schemas are created for efficient storage and data integrity. They may contain foreign keys, audit columns, status codes, technical flags, or normalized tables. Users and business stakeholders do not necessarily think in those terms.
 
-Nếu class name và method name chỉ phản chiếu bảng/cột, code thường nói về cách lưu thay vì hành vi mà hệ thống cần thực hiện.
+If class names and method names merely mirror tables and columns, the code talks about how things are stored rather than what behaviors the system must perform.
 
-Ví dụ, updateOrderStatus(String status) mô tả thao tác ghi một giá trị. confirm() diễn đạt hành động nghiệp vụ và có thể bảo vệ điều kiện xác nhận.
+For example, `updateOrderStatus(String status)` describes writing a value. `confirm()` expresses a business action and can enforce confirmation preconditions.
 
-### 4.2. Bất biến không có nơi sở hữu
+### 4.2. Invariants Have No Clear Owner
 
-Nếu bất kỳ nơi nào cũng có thể thay đổi status, totalAmount hoặc quantity, quy tắc bị phân tán. Một luồng cập nhật có thể kiểm tra trước khi ghi; luồng khác có thể quên. Khi quy tắc thay đổi, nhóm phải tìm mọi chỗ đã tự triển khai nó.
+If anywhere in the codebase can change `status`, `totalAmount`, or `quantity`, rules become scattered. One update flow might check before writing; another might forget. When a rule changes, the team has to hunt down every place that implemented it manually.
 
-### 4.3. Giao diện bị khóa vào schema
+### 4.3. The UI Is Locked to the Schema
 
-Form có thể chỉ cần tên hiển thị và một số trường được phép chỉnh sửa. API có thể cần hợp đồng ổn định cho client. Màn hình quản trị có thể cần thêm thông tin tổng hợp. Database entity lại chứa các cột phục vụ lưu trữ.
+A form might only need a display name and a few editable fields. An API might need a stable contract for clients. An admin screen might need aggregated information. Meanwhile, the database entity contains columns for storage purposes.
 
-Dùng cùng một lớp cho tất cả khiến thay đổi ở một mục đích tác động tới những mục đích khác.
+Using the same class for all of them causes changes in one concern to impact all others.
 
-### 4.4. Tăng rủi ro bảo mật
+### 4.4. Increased Security Risks
 
-Entity thường chứa trường không nên nhận từ client hoặc không nên trả ra ngoài. Nếu binding và serialization trực tiếp, việc thêm trường có thể làm mở rộng bề mặt tấn công mà không có thay đổi rõ ràng trong Controller.
+Entities often contain fields that should neither be accepted from clients nor returned externally. With direct binding and serialization, adding a field can expand the attack surface without any visible change in the Controller.
 
-### 4.5. Phụ thuộc ORM lan sang nghiệp vụ
+### 4.5. ORM Dependencies Leak into Business Logic
 
-Lazy loading, proxy, transaction, annotation và lifecycle callback có thể ảnh hưởng cách dùng đối tượng. Nếu Domain Model phụ thuộc các chi tiết này, việc kiểm thử hoặc thay đổi persistence trở nên khó khăn hơn.
+Lazy loading, proxies, transactions, annotations, and lifecycle callbacks can affect how objects behave. If the Domain Model depends on these details, testing or changing persistence becomes harder.
 
-### 4.6. Hiệu năng khó kiểm soát
+### 4.6. Performance Becomes Hard to Control
 
-Một entity graph được serialize có thể kéo theo nhiều truy vấn. Màn hình chỉ cần ba trường nhưng ứng dụng tải cả quan hệ Customer, Items, Payments và AuditHistory. Query model hoặc projection giúp tải đúng dữ liệu cần đọc.
+Serializing an entity graph can trigger numerous queries. A screen might need only three fields, yet the application loads `Customer`, `Items`, `Payments`, and `AuditHistory` relationships. Query models or projections help load only the data needed for reading.
 
-## 5. Một ví dụ sai: bind trực tiếp JPA Entity
+## 5. A Flawed Example: Binding a JPA Entity Directly
 
-Giả sử endpoint cho phép cập nhật địa chỉ giao hàng. Một cách triển khai rủi ro:
+Suppose an endpoint allows updating the shipping address. A risky implementation:
 
 ~~~java
 @PostMapping("/orders/{id}")
@@ -175,20 +175,20 @@ public String update(
 }
 ~~~
 
-Vấn đề:
+Problems:
 
-- form được tạo từ request và có cùng cấu trúc với entity.
-- Client có thể gửi thêm status hoặc totalAmount.
-- Controller phải tự biết trường nào được phép sửa.
-- Không có hành vi domain xác định khi địa chỉ thay đổi.
-- Việc thêm trường vào entity có thể tạo thêm khả năng bind.
-- Không có sự phân biệt giữa dữ liệu client đề xuất và dữ liệu server đã xác minh.
+- `form` is constructed from the request and has the exact same structure as the entity.
+- The client can submit `status` or `totalAmount`.
+- The Controller itself has to know which fields are allowed to be edited.
+- There is no defined domain behavior when the address changes.
+- Adding a field to the entity can introduce additional bindable fields.
+- There is no distinction between client-proposed data and server-verified data.
 
-Chỉ kiểm tra các trường bị cấm bằng một danh sách blocklist không bền vững. Khi thêm thuộc tính mới, lập trình viên có thể quên cập nhật danh sách.
+Checking forbidden fields only via a blocklist is fragile. When adding a new attribute, developers may forget to update the list.
 
-## 6. Tách hợp đồng đầu vào khỏi thực thể lưu trữ
+## 6. Separating the Input Contract from the Persistence Entity
 
-Request DTO xác định rõ client được phép gửi gì:
+A Request DTO explicitly defines what the client is permitted to send:
 
 ~~~java
 public record ChangeShippingAddressRequest(
@@ -199,7 +199,7 @@ public record ChangeShippingAddressRequest(
 ) {}
 ~~~
 
-Controller nhận DTO và gọi application use case:
+The Controller receives the DTO and calls the application use case:
 
 ~~~java
 @PostMapping("/orders/{id}/shipping-address")
@@ -221,7 +221,7 @@ public String changeAddress(
 }
 ~~~
 
-Application Service tải aggregate và gọi hành vi:
+The Application Service loads the aggregate and invokes its behavior:
 
 ~~~java
 public class ChangeShippingAddressService {
@@ -248,7 +248,7 @@ public class ChangeShippingAddressService {
 }
 ~~~
 
-Domain Model tự bảo vệ quy tắc:
+The Domain Model protects the rule itself:
 
 ~~~java
 public void changeShippingAddress(ShippingAddress address) {
@@ -265,15 +265,15 @@ public void changeShippingAddress(ShippingAddress address) {
 }
 ~~~
 
-Đoạn mã là phần hành vi của Order Aggregate: Order sở hữu trường shippingAddress kiểu ShippingAddress và chỉ cho phép thay đổi khi trạng thái phù hợp.
+This snippet is part of the `Order` Aggregate's behavior: `Order` owns the `shippingAddress` field of type `ShippingAddress` and only permits changes when in an appropriate state.
 
-Nhờ đó, một client không thể thay đổi trạng thái hoặc tổng tiền chỉ bằng cách thêm field vào request. DTO là allowlist của dữ liệu đầu vào; Domain Model quyết định hành động đó có hợp lệ hay không.
+As a result, a client cannot alter the status or total amount merely by adding fields to the request. The DTO acts as an allowlist for input data; the Domain Model decides whether the action is valid.
 
-Ví dụ trên giả định các kiểu OrderId, OrderRepository, ShippingAddress, command và exception đã được định nghĩa. Trong hệ thống thật, phone number và địa chỉ cần được chuẩn hóa theo quy tắc nghiệp vụ, còn quyền sửa đơn cần được kiểm tra ở application policy.
+The example above assumes types such as `OrderId`, `OrderRepository`, `ShippingAddress`, commands, and exceptions are already defined. In a real system, phone numbers and addresses must be normalized according to business rules, and permission to edit the order must be checked in an application policy.
 
-## 7. Tách Domain Model khỏi Persistence Entity khi cần
+## 7. Separating the Domain Model from the Persistence Entity When Needed
 
-Persistence Entity là adapter của mô hình lưu trữ. Nó có thể dùng annotation JPA, quan hệ ORM, version và các trường phục vụ database.
+The Persistence Entity is an adapter for the storage model. It can use JPA annotations, ORM relationships, version fields, and database-oriented columns.
 
 ~~~java
 @Entity
@@ -306,7 +306,7 @@ public class OrderJpaEntity {
 }
 ~~~
 
-Domain Model có thể tập trung vào hành vi:
+The Domain Model can focus on behavior:
 
 ~~~java
 public final class Order {
@@ -361,9 +361,9 @@ public final class Order {
 }
 ~~~
 
-Các đoạn ví dụ dùng những kiểu domain như OrderId, CustomerId, Money, OrderStatus và OrderRuleViolation. Money cung cấp amount() để adapter đọc giá trị lưu trữ; các import được lược bỏ để tập trung vào ranh giới giữa hai mô hình.
+The example snippets use domain types such as `OrderId`, `CustomerId`, `Money`, `OrderStatus`, and `OrderRuleViolation`. `Money` provides `amount()` for the adapter to read the stored value; imports are omitted to focus on the boundary between the two models.
 
-Persistence adapter chuyển đổi giữa hai mô hình:
+The persistence adapter translates between the two models:
 
 ~~~java
 public interface SpringDataOrderRepository
@@ -408,22 +408,22 @@ public class JpaOrderRepository implements OrderRepository {
 }
 ~~~
 
-Đây là ví dụ minh họa; factory reconstitute thuộc Domain Model, còn getter/setter và repository Spring Data thuộc persistence adapter. Ví dụ lược bỏ optimistic locking để tập trung vào ranh giới mô hình; hệ thống có cập nhật đồng thời cần thiết kế version hoặc cơ chế khóa phù hợp và ánh xạ conflict thành kết quả rõ ràng.
+This is an illustrative example; the `reconstitute` factory belongs to the Domain Model, while getters/setters and the Spring Data repository belong to the persistence adapter. The example omits optimistic locking to focus on the model boundary; systems with concurrent updates need a `version` field or appropriate locking mechanism and must map conflicts into clear outcomes.
 
-Không phải lúc nào cũng cần tách hai class. Với ứng dụng CRUD nhỏ, ít quy tắc, dùng cùng một class có thể là lựa chọn hợp lý. Việc tách đáng giá khi domain có hành vi, schema thay đổi độc lập với nghiệp vụ, nhiều giao diện dùng chung quy tắc hoặc ORM làm mô hình khó kiểm soát.
+Separating into two classes is not always necessary. For a small CRUD application with few rules, using a single class can be a reasonable choice. Splitting is worthwhile when the domain has behavior, the schema changes independently of business logic, multiple interfaces share the same rules, or the ORM makes the model hard to control.
 
-## 8. Domain Model không phải View Model
+## 8. Domain Model Is Not View Model
 
-Một Domain Model thể hiện ý nghĩa nghiệp vụ; View Model được thiết kế theo nhu cầu hiển thị. Một màn hình chi tiết đơn hàng có thể cần:
+A Domain Model expresses business meaning; a View Model is designed around display needs. An order detail screen might require:
 
-- Mã đơn đã định dạng.
-- Tên khách hàng.
-- Nhãn trạng thái bằng ngôn ngữ giao diện.
-- Tổng tiền đã định dạng.
-- Số lượng sản phẩm.
-- Các thao tác người dùng hiện có quyền thực hiện.
+- Formatted order number.
+- Customer name.
+- Status label in the UI language.
+- Formatted total amount.
+- Line items and quantities.
+- Actions the current user is permitted to perform.
 
-View Model có thể được định nghĩa:
+A View Model can be defined as:
 
 ~~~java
 public record OrderDetailView(
@@ -436,19 +436,19 @@ public record OrderDetailView(
 ) {}
 ~~~
 
-Một View Model không cần giống cấu trúc Domain Model. Nó có thể gộp dữ liệu từ nhiều aggregate hoặc dịch vụ đọc, và có thể chứa các trường chỉ phục vụ hiển thị.
+A View Model does not need to mirror the structure of the Domain Model. It can combine data from multiple aggregates or read services, and can contain fields purely for display.
 
-Không đưa formattedTotal vào Domain Model vì định dạng phụ thuộc locale và giao diện. Domain giữ Money; presenter hoặc mapper chuyển thành chuỗi theo ngôn ngữ và định dạng phù hợp.
+Do not put `formattedTotal` into the Domain Model because formatting depends on locale and the UI. The domain holds `Money`; a presenter or mapper converts it into a string according to the appropriate language and format.
 
-### 8.1. Dữ liệu hiển thị không phải trạng thái nghiệp vụ
+### 8.1. Display Data Is Not Business State
 
-Trường canCancel trong View Model có thể được tính từ policy để giao diện ẩn/hiện nút. Đây chỉ là gợi ý trải nghiệm. Application Service vẫn phải kiểm tra quyền và Domain Model vẫn phải kiểm tra trạng thái khi nhận lệnh hủy.
+The `canCancel` field in the View Model can be computed from a policy so the UI can show or hide a button. This is only a UX hint. The Application Service must still check permissions and the Domain Model must still check state when receiving a cancel command.
 
-## 9. Read Model và Write Model có thể khác nhau
+## 9. Read Model and Write Model Can Differ
 
-Một truy vấn danh sách thường cần dữ liệu đã tổng hợp, trong khi thao tác cập nhật cần aggregate có hành vi. Ép cả hai dùng cùng một entity graph có thể gây tải thừa và mapping phức tạp.
+A list query often needs aggregated data, whereas an update operation needs a behavioral aggregate. Forcing both to use the same entity graph can cause over-fetching and complex mapping.
 
-Ví dụ read model:
+Example read model:
 
 ~~~java
 public record OrderSummaryRow(
@@ -460,7 +460,7 @@ public record OrderSummaryRow(
 ) {}
 ~~~
 
-Query service có thể dùng projection trực tiếp:
+A query service can use projections directly:
 
 ~~~java
 public interface OrderQueries {
@@ -469,7 +469,7 @@ public interface OrderQueries {
 }
 ~~~
 
-Write use case vẫn tải Domain Aggregate qua repository:
+Write use cases still load the Domain Aggregate via a repository:
 
 ~~~java
 public interface OrderRepository {
@@ -478,30 +478,30 @@ public interface OrderRepository {
 }
 ~~~
 
-Cách tách read/write model không bắt buộc phải triển khai CQRS đầy đủ. Có thể chỉ dùng DTO projection cho truy vấn và Domain Model cho lệnh ghi trong cùng một ứng dụng, cùng database.
+Separating read and write models does not require implementing full CQRS. You can simply use DTO projections for queries and a Domain Model for write commands within the same application and the same database.
 
-Chỉ áp dụng CQRS tách biệt hoặc read store riêng khi độ phức tạp truy vấn, tải đọc hoặc nhu cầu mở rộng thực sự cần đến. Không nên thêm message broker, eventual consistency và nhiều database chỉ để tránh một DTO mapping đơn giản.
+Only adopt separate CQRS or a dedicated read store when query complexity, read load, or scaling needs genuinely require it. Do not introduce message brokers, eventual consistency, and multiple databases just to avoid a simple DTO mapping.
 
-## 10. Tránh serialize trực tiếp ORM Entity
+## 10. Avoid Serializing ORM Entities Directly
 
-Trả JPA Entity trực tiếp từ REST Controller có thể tạo ra một số vấn đề.
+Returning a JPA Entity directly from a REST Controller can create several issues.
 
-### 10.1. Lộ trường nội bộ
+### 10.1. Exposing Internal Fields
 
-Entity có thể chứa:
+An entity may contain:
 
-- Password hash hoặc token.
-- Cờ nội bộ.
-- Trạng thái phê duyệt.
-- Khóa ngoại hoặc thông tin tenant.
-- Ghi chú vận hành.
-- Version và metadata persistence.
+- Password hashes or tokens.
+- Internal flags.
+- Approval states.
+- Foreign keys or tenant information.
+- Operational notes.
+- Versions and persistence metadata.
 
-Một field mới được thêm vào entity có thể xuất hiện trong JSON mà không có quyết định API rõ ràng.
+A new field added to an entity can appear in JSON without an explicit API decision.
 
-### 10.2. Vòng lặp quan hệ hai chiều
+### 10.2. Bidirectional Relationship Cycles
 
-Ví dụ:
+Example:
 
 ~~~java
 @Entity
@@ -517,22 +517,22 @@ public class OrderEntity {
 }
 ~~~
 
-Serialize Customer có thể đi sang orders, mỗi order lại serialize customer và tiếp tục lặp. Annotation JSON để bỏ một phía có thể giải quyết một vòng lặp cụ thể nhưng không tạo ra API contract ổn định.
+Serializing `Customer` can traverse into `orders`, each order serializes `customer`, and the loop continues. JSON annotations to ignore one side can solve a specific cycle, but they do not produce a stable API contract.
 
-### 10.3. Lazy loading và N+1
+### 10.3. Lazy Loading and N+1 Queries
 
-Serializer có thể gọi getter của quan hệ lazy sau khi Controller đã trả object. Tùy transaction và cấu hình Open Session in View, việc này có thể gây:
+The serializer may invoke getters on lazy relationships after the Controller returns the object. Depending on transaction boundaries and Open Session in View configuration, this can cause:
 
-- LazyInitializationException.
-- Truy vấn phát sinh trong lúc serialize.
-- N+1 query khi serialize danh sách.
-- Response latency khó dự đoán.
+- `LazyInitializationException`.
+- Additional queries fired during serialization.
+- N+1 queries when serializing lists.
+- Unpredictable response latency.
 
-### 10.4. Hợp đồng API bị phụ thuộc ORM
+### 10.4. API Contract Coupled to ORM
 
-Thay đổi FetchType, tên quan hệ hoặc cấu trúc entity có thể thay đổi JSON. API client không nên phụ thuộc vào cấu trúc nội bộ của JPA.
+Changing `FetchType`, relationship names, or entity structure can alter the JSON output. API clients should not depend on JPA internal structure.
 
-Cách xử lý là query đúng dữ liệu cần thiết, map sang Response DTO và kiểm soát rõ field công khai.
+The solution is to query only the needed data, map to a Response DTO, and explicitly control exposed fields.
 
 ~~~java
 public record OrderResponse(
@@ -559,46 +559,46 @@ public OrderResponse get(@PathVariable UUID id) {
 }
 ~~~
 
-## 11. Không để schema database quyết định hợp đồng form
+## 11. Do Not Let the Database Schema Dictate Form Contracts
 
-Một form cập nhật hồ sơ có thể chỉ cho phép đổi tên hiển thị và múi giờ. Persistence Entity có thể còn có role, locked, passwordHash, createdAt và tenantId.
+A profile update form might only allow changing the display name and time zone. The Persistence Entity might also have `role`, `locked`, `passwordHash`, `createdAt`, and `tenantId`.
 
-Không nên dùng entity làm form object. Dùng request DTO chỉ chứa trường được phép nhận, kiểm tra quyền ở server và lấy các trường quản trị từ nguồn đáng tin cậy.
+Do not use the entity as a form object. Use a request DTO containing only allowed input fields, check permissions on the server, and obtain administrative fields from trusted sources.
 
-| Dữ liệu | Nguồn phù hợp |
+| Data | Appropriate Source |
 |---|---|
-| Tên hiển thị người dùng nhập | Request DTO |
-| Vai trò tài khoản | Policy/quy trình quản trị phía server |
-| Tenant đang hoạt động | Security context đã xác thực |
-| Thời điểm tạo | Server/clock |
-| Tổng tiền đơn hàng | Domain calculation hoặc pricing policy |
-| Trạng thái duyệt | Hành vi nghiệp vụ được phép |
-| ID bản ghi | Path hoặc command, sau đó kiểm tra scope |
+| User-entered display name | Request DTO |
+| Account role | Server-side administrative policy/workflow |
+| Active tenant | Authenticated security context |
+| Creation timestamp | Server/clock |
+| Order total amount | Domain calculation or pricing policy |
+| Approval status | Permitted business behavior |
+| Record ID | Path or command, followed by scope check |
 
-Không coi hidden field là dữ liệu đáng tin cậy. Người dùng có thể sửa mọi giá trị client gửi lên.
+Never treat hidden fields as trusted data. Users can modify any value sent by the client.
 
-## 12. Validation không chỉ là kiểm tra cột NOT NULL
+## 12. Validation Is More Than Checking NOT NULL Columns
 
-Ràng buộc database như NOT NULL, UNIQUE, foreign key và check constraint rất quan trọng, nhưng không thay thế mô hình nghiệp vụ.
+Database constraints like `NOT NULL`, `UNIQUE`, foreign keys, and check constraints are very important, but they do not replace the business model.
 
-Các tầng validation có mục đích khác nhau:
+Validation layers serve different purposes:
 
-| Tầng | Ví dụ | Mục đích |
+| Layer | Example | Purpose |
 |---|---|---|
-| Request binding | JSON đúng kiểu, trường bắt buộc | Hợp đồng giao thức |
-| DTO validation | Chuỗi không rỗng, độ dài hợp lệ | Phản hồi lỗi đầu vào |
-| Value Object | Money không âm, EmailAddress hợp lệ | Bảo vệ giá trị có ý nghĩa |
-| Domain Entity/Aggregate | Đơn rỗng không thể xác nhận | Bảo vệ bất biến nghiệp vụ |
-| Application policy | Actor có quyền thay đổi đơn | Bảo vệ use case |
-| Database constraint | Khóa ngoại, unique, version | Bảo vệ tính toàn vẹn lưu trữ |
+| Request binding | Valid JSON types, required fields | Protocol contract |
+| DTO validation | Non-blank string, valid length | Input error feedback |
+| Value Object | Non-negative `Money`, valid `EmailAddress` | Protect meaningful values |
+| Domain Entity/Aggregate | Empty order cannot be confirmed | Protect business invariants |
+| Application policy | Actor has permission to modify order | Protect use case |
+| Database constraint | Foreign keys, unique, version | Protect storage integrity |
 
-Không nên đặt mọi quy tắc vào annotation trên JPA Entity rồi cho rằng domain đã được bảo vệ. Một tác vụ nền có thể tạo entity mà không đi qua Controller validation; một rule trạng thái cần được thực thi bởi hành vi Domain.
+Do not put all rules as annotations on JPA Entities and assume the domain is protected. A background job might create an entity without passing through Controller validation; a state rule must be enforced by Domain behavior.
 
-Database vẫn cần constraint vì ứng dụng có thể có nhiều process, nhiều request đồng thời hoặc lỗi ở tầng trên. Domain rule và database constraint bổ trợ nhau.
+The database still needs constraints because an application can have multiple processes, concurrent requests, or bugs in upper layers. Domain rules and database constraints complement each other.
 
-## 13. Không biến Service thành nơi chứa toàn bộ Model
+## 13. Do Not Turn Services into the Entire Model
 
-Khi entity chỉ có setter, Service thường phải tự chứa mọi hành vi:
+When entities only have setters, Services end up containing all the behavior:
 
 ~~~java
 public void confirm(UUID id) {
@@ -617,7 +617,7 @@ public void confirm(UUID id) {
 }
 ~~~
 
-Một rich Domain Model có thể biểu diễn hành vi:
+A rich Domain Model can express the behavior directly:
 
 ~~~java
 public void confirm() {
@@ -633,83 +633,83 @@ public void confirm() {
 }
 ~~~
 
-Application Service vẫn cần tồn tại để tải aggregate, gọi confirm(), lưu kết quả và điều phối transaction cùng các port bên ngoài. Điểm khác biệt là nó gọi hành vi nghiệp vụ thay vì tự thao tác từng cột.
+The Application Service still needs to exist to load the aggregate, call `confirm()`, save the result, and coordinate transactions and external ports. The difference is that it invokes business behavior instead of manually manipulating every column.
 
-Không cần đẩy mọi dòng logic vào Entity. Quy tắc liên quan đến nhiều đối tượng hoặc không có chủ thể tự nhiên có thể thuộc Domain Service. Việc chọn vị trí cần dựa trên ngôn ngữ và quyền sở hữu của quy tắc.
+Not every line of logic needs to be forced into an Entity. Rules spanning multiple objects or lacking a natural owner can belong in a Domain Service. Placement should be based on language and ownership of the rule.
 
-## 14. Khi nào nên dùng chung một class?
+## 14. When Should a Single Class Be Shared?
 
-Tách Domain Model và Persistence Entity có chi phí: mapping, nhiều file, constructor/factory và nguy cơ đồng bộ hai mô hình không đúng. Không nên biến việc tách lớp thành quy tắc tuyệt đối.
+Separating the Domain Model and Persistence Entity carries costs: mapping, more files, constructors/factories, and the risk of keeping two models out of sync. Do not turn class separation into an absolute rule.
 
-| Tình huống | Hướng phù hợp |
+| Situation | Appropriate Direction |
 |---|---|
-| CRUD nhỏ, ít quy tắc, một giao diện | Có thể dùng chung entity và DTO đơn giản |
-| Form chỉ cập nhật một tập field nhỏ | Dùng request DTO riêng |
-| API cần hợp đồng ổn định | Dùng Response DTO riêng |
-| Domain có trạng thái và bất biến phức tạp | Domain Model có hành vi |
-| ORM relation/lazy loading gây vấn đề | Query projection hoặc DTO |
-| Nhiều giao diện dùng chung nghiệp vụ | Tách use case và Domain Model |
-| Schema thay đổi độc lập với nghiệp vụ | Cân nhắc tách persistence model |
-| Báo cáo tổng hợp lớn | Read Model/projection |
+| Small CRUD, few rules, single interface | Sharing a simple entity and DTO may suffice |
+| Form updates only a small subset of fields | Use a dedicated request DTO |
+| API needs a stable contract | Use a dedicated Response DTO |
+| Domain has complex state and invariants | Domain Model with behavior |
+| ORM relationships/lazy loading cause issues | Query projection or DTO |
+| Multiple interfaces share business rules | Separate use cases and Domain Model |
+| Schema changes independently of business rules | Consider splitting the persistence model |
+| Large aggregated reports | Read Model/projection |
 
-Một class dùng chung có thể vẫn là lựa chọn hợp lý nếu các mục đích thực sự trùng nhau, không có dữ liệu nhạy cảm, không có mass assignment và không làm rò rỉ chi tiết ORM. Điều quan trọng là hiểu trade-off và có ranh giới bảo vệ.
+Sharing a single class can still be a reasonable choice if the purposes truly overlap, there is no sensitive data, no mass assignment risk, and no leaking of ORM details. What matters is understanding the trade-off and maintaining protective boundaries.
 
-## 15. Cách refactor khi Model đã bị thu hẹp
+## 15. How to Refactor When the Model Has Been Reduced
 
-Không cần viết lại toàn bộ ứng dụng cùng lúc. Có thể chuyển dần một use case có quy tắc rõ ràng.
+You do not need to rewrite the entire application at once. You can migrate gradually, starting with one use case that has clear rules.
 
-### Bước 1: Chọn một hành động nghiệp vụ
+### Step 1: Choose one business action
 
-Ví dụ: xác nhận đơn hàng. Tránh bắt đầu bằng việc tách mọi entity và repository cùng lúc.
+For example: confirming an order. Avoid starting by splitting every entity and repository simultaneously.
 
-### Bước 2: Ghi lại quy tắc
+### Step 2: Document the rules
 
-Xác định trạng thái hợp lệ, điều kiện xác nhận, dữ liệu được thay đổi và các trường hợp bị từ chối.
+Identify valid states, confirmation conditions, modified data, and rejection cases.
 
-### Bước 3: Tạo DTO đầu vào
+### Step 3: Create an input DTO
 
-Chỉ nhận những trường mà client được phép gửi. Không nhận status hoặc totalAmount nếu chúng do server quyết định.
+Accept only the fields the client is allowed to send. Do not accept `status` or `totalAmount` if they are determined by the server.
 
-### Bước 4: Đưa hành vi vào Domain Model
+### Step 4: Move behavior into the Domain Model
 
-Tạo phương thức confirm() để kiểm tra trạng thái và bất biến. Giới hạn setter hoặc không cung cấp setter cho các trường quan trọng.
+Create a `confirm()` method to check state and invariants. Restrict setters or avoid providing setters for critical fields.
 
-### Bước 5: Tạo Application Service
+### Step 5: Create an Application Service
 
-Service tải aggregate, gọi confirm(), lưu kết quả và điều phối event/port nếu cần.
+The Service loads the aggregate, calls `confirm()`, saves the result, and coordinates events/ports if needed.
 
-### Bước 6: Giữ persistence adapter
+### Step 6: Keep the persistence adapter
 
-Ban đầu có thể dùng cùng database và Spring Data JPA. Chỉ tách ORM Entity khi có lý do cụ thể; không cần thay database để cải thiện Domain Model.
+Initially, you can use the same database and Spring Data JPA. Only split out a separate ORM Entity when there is a concrete reason; you do not need to change databases to improve the Domain Model.
 
-### Bước 7: Tạo Response/View Model
+### Step 7: Create a Response/View Model
 
-Chọn đúng dữ liệu cho màn hình hoặc API. Không trả object graph ORM.
+Select only the data needed for the screen or API. Do not return an ORM object graph.
 
-### Bước 8: Viết test theo ranh giới
+### Step 8: Write tests by boundary
 
-Unit test Domain xác nhận quy tắc; application test xác nhận điều phối; integration test xác nhận mapping và transaction; MVC test xác nhận binding và response.
+Domain unit tests verify rules; application tests verify orchestration; integration tests verify mapping and transactions; MVC tests verify binding and responses.
 
 ~~~mermaid
 flowchart TD
-    A["Controller thao tác trực tiếp Entity"]
-    B["Xác định use case và bất biến"]
-    C["Tạo Request DTO / Command"]
-    D["Đưa hành vi vào Domain Model"]
-    E["Application Service điều phối"]
-    F["Persistence Adapter lưu aggregate"]
+    A["Controller manipulates Entity directly"]
+    B["Identify use case and invariants"]
+    C["Create Request DTO / Command"]
+    D["Move behavior into Domain Model"]
+    E["Application Service orchestrates"]
+    F["Persistence Adapter saves aggregate"]
     G["Response DTO / View Model"]
 
     A --> B --> C --> D --> E --> F --> G
 ~~~
 
-Refactor theo từng use case giúp giữ thay đổi nhỏ, có thể kiểm tra và triển khai dần.
+Refactoring one use case at a time keeps changes small, testable, and incrementally deployable.
 
-## 16. Kiểm thử khi đã tách mô hình
+## 16. Testing Once Models Are Separated
 
-### 16.1. Unit test Domain
+### 16.1. Domain Unit Tests
 
-Kiểm tra hành vi mà không cần database:
+Verify behavior without a database:
 
 ~~~java
 @Test
@@ -723,85 +723,84 @@ void confirmedOrderCannotChangeShippingAddress() {
 }
 ~~~
 
-### 16.2. Test DTO binding và mass assignment
+### 16.2. DTO Binding and Mass Assignment Tests
 
-Gửi request có thêm trường không nằm trong DTO, ví dụ status, role hoặc totalAmount. Xác nhận các trường đó không thể thay đổi trạng thái server.
+Send a request containing extra fields not in the DTO, such as `status`, `role`, or `totalAmount`. Verify that those fields cannot alter server state.
 
-Tùy framework và cấu hình JSON/form binding, trường không biết có thể bị bỏ qua hoặc bị từ chối. Dù hành vi nào được chọn, dữ liệu ngoài DTO không được tác động đến entity.
+Depending on the framework and JSON/form binding configuration, unknown fields may be ignored or rejected. Whichever behavior is chosen, data outside the DTO must not affect the entity.
 
-### 16.3. Test Response DTO
+### 16.3. Response DTO Tests
 
-Xác nhận response chỉ chứa field công khai và không lộ password hash, internal flag, tenant metadata hoặc quan hệ ORM không cần thiết.
+Verify that the response contains only public fields and does not leak password hashes, internal flags, tenant metadata, or unnecessary ORM relationships.
 
-### 16.4. Test query và số lượng truy vấn
+### 16.4. Query and Query-Count Tests
 
-Với màn hình danh sách, xác nhận query chỉ tải dữ liệu cần thiết và không phát sinh N+1 khi map/serialize. Có thể dùng integration test với SQL statistics hoặc công cụ quan sát query phù hợp.
+For list screens, verify that the query loads only needed data and does not trigger N+1 queries during mapping/serialization. You can use integration tests with SQL statistics or an appropriate query inspection tool.
 
-### 16.5. Test persistence mapping
+### 16.5. Persistence Mapping Tests
 
-Nếu Domain Model tách khỏi JPA Entity, kiểm tra round-trip mapping: lưu domain object, tải lại và xác nhận identity, state, value object và aggregate invariant vẫn được giữ.
+If the Domain Model is separated from the JPA Entity, test round-trip mapping: save a domain object, reload it, and verify that identity, state, value objects, and aggregate invariants are preserved.
 
-## 17. Những lỗi thường gặp khi sửa sai lầm này
+## 17. Common Pitfalls When Fixing This Mistake
 
-### Tách mọi class thành ba bản sao
+### Splitting every class into three identical copies
 
-Tạo Domain Entity, JPA Entity và DTO giống hệt nhau cho mọi bảng có thể tăng mapping mà không tăng giá trị. Chỉ tách khi có khác biệt trách nhiệm thực sự.
+Creating identical Domain Entities, JPA Entities, and DTOs for every table can increase mapping overhead without adding value. Only split when there is a real difference in responsibility.
 
-### Chỉ đổi tên Entity thành Domain Model
+### Only renaming the Entity to Domain Model
 
-Đổi tên không làm lớp có hành vi. Cần xác định bất biến, hành vi và quyền sở hữu trạng thái.
+Renaming does not give a class behavior. You must identify invariants, behaviors, and state ownership.
 
-### Đưa logic vào Controller để tránh anemic entity
+### Moving logic into the Controller to avoid anemic entities
 
-Controller vẫn là adapter giao thức. Đưa quy tắc vào use case và Domain Model để có thể dùng chung qua HTML, API và job.
+The Controller remains a protocol adapter. Put rules into use cases and the Domain Model so they can be shared across HTML, APIs, and jobs.
 
-### Dùng DTO nhưng vẫn tin dữ liệu client
+### Using DTOs while still trusting client data
 
-DTO giới hạn field được bind, nhưng giá, owner, tenant, role và trạng thái vẫn cần được xác định hoặc kiểm tra ở server.
+DTOs restrict bindable fields, yet prices, owners, tenants, roles, and statuses still need to be determined or verified on the server.
 
-### Dùng View Model làm Domain Model
+### Using a View Model as a Domain Model
 
-View Model có thể chứa chuỗi định dạng, cờ hiển thị hoặc dữ liệu tổng hợp. Không dùng nó để thay đổi trạng thái nghiệp vụ.
+A View Model may contain formatted strings, display flags, or aggregated data. Do not use it to mutate business state.
 
-### Tách persistence rồi để mapper quyết định nghiệp vụ
+### Separating persistence and letting mappers make business decisions
 
-Mapper chỉ chuyển đổi dữ liệu. Không đặt quy tắc xác nhận, tính giá hoặc quyền truy cập trong mapper.
+Mappers only convert data. Do not place confirmation rules, pricing calculations, or access permissions inside mappers.
 
-### Trả entity rồi dùng annotation để che field
+### Returning entities and using annotations to hide fields
 
-Annotation serialization có thể hữu ích trong trường hợp cụ thể nhưng không thay thế API DTO. Quan hệ và lazy loading vẫn có thể gây vấn đề.
+Serialization annotations can help in specific cases, but they do not replace API DTOs. Relationships and lazy loading can still cause issues.
 
-### Quên transaction và concurrency
+### Forgetting transactions and concurrency
 
-Domain Model trong bộ nhớ không tự bảo vệ hai request đồng thời. Dùng transaction, optimistic locking hoặc cơ chế phù hợp để bảo vệ cập nhật và bất biến liên quan.
+An in-memory Domain Model does not automatically protect against two concurrent requests. Use transactions, optimistic locking, or appropriate mechanisms to protect updates and related invariants.
 
-## 18. Quy trình lựa chọn mô hình cho một chức năng MVC
+## 18. Workflow for Choosing Models for an MVC Feature
 
-Trước khi tạo class, hãy trả lời các câu hỏi:
+Before creating classes, answer these questions:
 
-1. **Ai sử dụng dữ liệu này?** Domain, persistence, form, API hay một màn hình?
-2. **Dữ liệu có ý nghĩa nghiệp vụ gì?** Có hành vi hoặc bất biến nào phải được bảo vệ?
-3. **Client được phép gửi trường nào?** Có trường nào chỉ server được quyết định?
-4. **Màn hình cần dữ liệu gì?** Có cần tổng hợp hoặc định dạng riêng không?
-5. **ORM cần cấu trúc nào?** Có quan hệ hoặc lifecycle nào không nên rò ra ngoài?
-6. **Các điểm vào có dùng chung quy tắc không?** HTML, API, job và message có gọi cùng use case không?
-7. **Mức độ phức tạp có biện minh cho mapping không?** Tách lớp có tạo ranh giới hữu ích hay chỉ thêm boilerplate?
-8. **Kiểm thử ở đâu?** Quy tắc có thể test độc lập với database không?
+1. **Who uses this data?** Domain, persistence, form, API, or a specific screen?
+2. **What business meaning does the data carry?** Are there behaviors or invariants that must be protected?
+3. **Which fields is the client allowed to send?** Are there fields only the server may decide?
+4. **What data does the screen need?** Is aggregation or custom formatting required?
+5. **What structure does the ORM require?** Are there relationships or lifecycles that should not leak out?
+6. **Do multiple entry points share the rules?** Do HTML, APIs, jobs, and messages invoke the same use case?
+7. **Does complexity justify mapping?** Does splitting classes create a useful boundary or just add boilerplate?
+8. **Where is it tested?** Can rules be tested independently of the database?
 
-Một bảng quyết định ngắn:
+A quick decision table:
 
-| Nếu câu trả lời chủ yếu là... | Hãy cân nhắc... |
+| If the answer is primarily... | Consider... |
 |---|---|
-| “Lưu và tải dữ liệu” | Persistence Entity/Repository |
-| “Nhận dữ liệu client” | Request DTO/Form |
-| “Bảo vệ quy tắc và trạng thái” | Domain Model |
-| “Hiển thị cho một màn hình” | View Model |
-| “Truy vấn tổng hợp hiệu quả” | Read Model/Projection |
-| “Điều phối một hành động” | Application Service |
+| "Store and load data" | Persistence Entity/Repository |
+| "Receive client input" | Request DTO/Form |
+| "Protect rules and state" | Domain Model |
+| "Display on a single screen" | View Model |
+| "Efficient aggregated queries" | Read Model/Projection |
+| "Orchestrate an action" | Application Service |
 
-## 19. Kết luận
+## 19. Conclusion
 
-Model trong MVC không nên bị đồng nhất với thực thể cơ sở dữ liệu. ORM Entity mô tả cách lưu trữ; Domain Model diễn đạt ý nghĩa, hành vi và bất biến; Request/Response DTO xác định hợp đồng giao tiếp; View Model phục vụ một màn hình; Read Model tối ưu cho truy vấn. Những mô hình này có thể dùng chung class khi trách nhiệm thực sự trùng nhau, nhưng không nên bị ép dùng chung chỉ vì chúng có các field giống nhau.
+The Model in MVC should not be equated with a database entity. An ORM Entity describes how data is stored; the Domain Model expresses meaning, behaviors, and invariants; Request/Response DTOs define communication contracts; a View Model serves a specific screen; a Read Model optimizes queries. These models can share a class when responsibilities genuinely overlap, but they should not be forced together merely because they share similar fields.
 
-Khi Controller bind trực tiếp vào entity và Service tự sửa từng cột, quy tắc dễ phân tán, API dễ lộ schema và hệ thống khó thay đổi. Tách DTO đầu vào, đưa hành vi vào Domain Model, dùng Application Service điều phối và trả View Model phù hợp giúp giữ ranh giới rõ ràng. Hãy áp dụng mức tách vừa đủ với độ phức tạp thực tế: bảo vệ nghiệp vụ và hợp đồng giao tiếp trước, rồi chỉ tách persistence khi nó đem lại lợi ích cụ thể.
-
+When Controllers bind directly to entities and Services manually mutate columns, rules scatter, APIs easily leak schemas, and systems become hard to change. Separating input DTOs, placing behavior in the Domain Model, using Application Services for orchestration, and returning appropriate View Models keeps boundaries clear. Apply just enough separation for the actual complexity: protect business rules and communication contracts first, and separate persistence models only when doing so brings concrete benefits.

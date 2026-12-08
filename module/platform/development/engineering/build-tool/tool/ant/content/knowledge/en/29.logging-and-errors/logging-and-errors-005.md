@@ -1,12 +1,12 @@
-# Chẩn đoán target không tồn tại và phụ thuộc vòng trong Apache Ant
+# Diagnosing Non-Existent Targets and Circular Dependencies in Apache Ant
 
-Trong Apache Ant, một **target** là đơn vị công việc được khai báo bằng thẻ `<target>` trong `build.xml`. Một target có thể chạy các task như `<mkdir>`, `<javac>`, `<copy>`, `<jar>` hoặc `<echo>`; đồng thời có thể yêu cầu target khác chạy trước thông qua thuộc tính `depends`. Khi Ant báo **target không tồn tại** hoặc **phụ thuộc vòng**, vấn đề thường nằm ở cách Ant đọc tên target và quan hệ giữa các target, chưa phải ở mã Java cần biên dịch.
+In Apache Ant, a **target** is a unit of work declared with a `<target>` tag in `build.xml`. A target can run tasks such as `<mkdir>`, `<javac>`, `<copy>`, `<jar>`, or `<echo>`, and can require other targets to run beforehand via the `depends` attribute. When Ant reports a **non-existent target** or a **circular dependency**, the issue usually lies in how Ant resolves target names and relationships between targets, not yet in the Java code to be compiled.
 
-Bài học này hướng dẫn đọc log, truy ra vị trí khai báo gây lỗi, dựng lại quan hệ phụ thuộc và sửa cấu trúc build sao cho có thể chạy lại một cách có kiểm soát.
+This lesson shows how to read logs, trace back to the offending declaration, reconstruct the dependency relationships, and fix the build structure so it can run again predictably.
 
-## 1. Nắm mô hình thực thi target trước khi đọc lỗi
+## 1. Understand the Target Execution Model Before Reading Errors
 
-Một project Ant có thể khai báo target mặc định và các target phụ thuộc:
+An Ant project can declare a default target and dependent targets:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -16,41 +16,41 @@ Một project Ant có thể khai báo target mặc định và các target phụ
     </target>
 
     <target name="compile" depends="init">
-        <echo message="Đang biên dịch"/>
+        <echo message="Compiling"/>
     </target>
 
     <target name="package" depends="compile">
-        <echo message="Đang đóng gói"/>
+        <echo message="Packaging"/>
     </target>
 </project>
 ```
 
-Chạy:
+Run:
 
 ```bash
 ant -f build.xml package
 ```
 
-Ant xác định thứ tự `init` → `compile` → `package`. Nếu chỉ chạy `ant -f build.xml`, Ant sử dụng `default="package"` trong `<project>`. Thuộc tính `depends` nhận danh sách tên target phân cách bởi dấu phẩy, chẳng hạn `depends="init,compile"`.
+Ant determines the order `init` → `compile` → `package`. If you run only `ant -f build.xml`, Ant uses `default="package"` from `<project>`. The `depends` attribute accepts a comma-separated list of target names, such as `depends="init,compile"`.
 
-Có hai quy tắc quan trọng:
+There are two important rules:
 
-- **Tên target phải khớp chính xác.** `compile`, `Compile` và `compiles` là những tên khác nhau. Tên trong lệnh, `default`, `depends` và thuộc tính `target` của `<antcall>` đều cần được kiểm tra.
-- **Phụ thuộc phải tạo được thứ tự chạy hợp lệ.** Nếu A yêu cầu B, B yêu cầu C nhưng C lại yêu cầu A, Ant không thể sắp xếp các target thành một thứ tự tuyến tính.
+- **Target names must match exactly.** `compile`, `Compile`, and `compiles` are different names. Names in the command, `default`, `depends`, and the `target` attribute of `<antcall>` all need to be checked.
+- **Dependencies must form a valid execution order.** If A requires B, B requires C, and C requires A, Ant cannot arrange the targets into a linear order.
 
-Trong quan hệ phụ thuộc, `depends="init"` nghĩa là Ant cần hoàn thành target `init` trước khi xử lý target đang khai báo. Điều này không có nghĩa target `init` phải nằm trước target kia trong file XML: Ant tính thứ tự từ quan hệ `depends`, không từ thứ tự xuất hiện của các thẻ.
+In a dependency relationship, `depends="init"` means Ant must finish the `init` target before processing the declaring target. It does not mean `init` has to appear earlier in the XML file: Ant computes execution order from `depends` relationships, not from the order in which tags appear.
 
-## 2. Nhận diện hai nhóm lỗi trong log
+## 2. Recognizing the Two Error Groups in Logs
 
-Các câu thông báo có thể khác đôi chút giữa phiên bản Ant hoặc môi trường tích hợp, nhưng ý nghĩa cốt lõi thường như sau:
+Exact wording may vary slightly across Ant versions or IDE integrations, but the core meanings are typically as follows:
 
-| Dấu hiệu trong log | Ý nghĩa | Cần kiểm tra trước |
+| Sign in log | Meaning | What to check first |
 | --- | --- | --- |
-| `Target "release" does not exist in the project "sample".` | Có tham chiếu đến `release` nhưng Ant không có target tương ứng trong project đã nạp | Tên target, file build đang chạy, `default`, `depends`, `<antcall>` |
-| `Circular dependency: a <- b <- c <- a` | Chuỗi phụ thuộc quay lại target đã có trong đường đi | Toàn bộ quan hệ `depends` của các target xuất hiện trong chuỗi |
-| `BUILD FAILED` | Kết luận chung của Ant khi build thất bại | Dòng lỗi cụ thể phía trên, không chẩn đoán chỉ dựa vào dòng này |
+| `Target "release" does not exist in the project "sample".` | There is a reference to `release`, but Ant has no matching target in the loaded project | Target name, active buildfile, `default`, `depends`, `<antcall>` |
+| `Circular dependency: a <- b <- c <- a` | The dependency chain loops back to a target already on the path | All `depends` relationships of the targets appearing in the chain |
+| `BUILD FAILED` | Ant's general conclusion when the build fails | Specific error lines above, do not diagnose solely from this line |
 
-Một log điển hình có thể có phần đầu và cuối tương tự:
+A typical log might have a beginning and end similar to:
 
 ```text
 Buildfile: C:\work\demo\build.xml
@@ -59,9 +59,9 @@ BUILD FAILED
 Target "release" does not exist in the project "sample".
 ```
 
-Dòng `Buildfile` đặc biệt hữu ích: nó cho biết Ant đang đọc file nào. Trong workspace có nhiều `build.xml`, sửa đúng nội dung nhưng nhầm file được chạy sẽ khiến lỗi tiếp tục xuất hiện.
+The `Buildfile` line is especially helpful: it tells you which file Ant is reading. In workspaces with multiple `build.xml` files, editing the right content in the wrong file will leave the error unchanged.
 
-Để quan sát rõ hơn, dùng các lệnh sau tại thư mục chứa project:
+To inspect more clearly, run the following commands in the project directory:
 
 ```bash
 ant -f build.xml -projecthelp
@@ -69,21 +69,21 @@ ant -f build.xml -verbose package
 ant -f build.xml -debug package
 ```
 
-`-projecthelp` (viết tắt `-p`) trình bày thông tin target; thông thường các target có `description` sẽ nổi bật, nên **không coi danh sách rút gọn này là bằng chứng rằng mọi target khác đều không tồn tại**. `-verbose` cho thêm ngữ cảnh về file và bước thực thi. `-debug` chi tiết hơn nhưng có thể rất dài; chỉ dùng khi log thường chưa đủ xác định nguyên nhân.
+`-projecthelp` (abbreviated `-p`) displays target information; usually targets with a `description` are highlighted, so **do not treat this shortened list as proof that all other targets do not exist**. `-verbose` provides extra context about files and execution steps. `-debug` is more detailed but can be very long; use it only when normal logs are insufficient to identify the cause.
 
-Ví dụ lưu log để tra cứu về sau:
+Example of saving logs for later inspection:
 
 ```bash
 ant -f build.xml -verbose package > ant-build.log 2>&1
 ```
 
-Nếu build dùng biến môi trường, đường dẫn hay thông tin xác thực, cân nhắc ẩn dữ liệu nhạy cảm trước khi chia sẻ log, nhất là log chế độ `-debug`.
+If the build uses environment variables, paths, or credentials, consider redacting sensitive data before sharing logs, especially `-debug` logs.
 
-## 3. Lỗi target không tồn tại: nguyên nhân và cách lần theo
+## 3. Non-Existent Target Errors: Causes and How to Trace Them
 
-### 3.1. Gõ sai tên khi gọi Ant
+### 3.1. Typo When Invoking Ant
 
-Xét file:
+Consider the file:
 
 ```xml
 <project name="shop" default="release">
@@ -92,21 +92,21 @@ Xét file:
 </project>
 ```
 
-Lệnh sau sai chính tả:
+The following command has a spelling mistake:
 
 ```bash
 ant -f build.xml relase
 ```
 
-Ant tìm target tên `relase` và không thấy. Cách sửa là gọi đúng:
+Ant searches for a target named `relase` and does not find it. The fix is to invoke the correct name:
 
 ```bash
 ant -f build.xml release
 ```
 
-Kiểm tra cả chữ hoa/chữ thường, dấu gạch nối và khoảng trắng trong giá trị tên. Không nên tạo thêm một target tên sai chỉ để che lỗi đánh máy, trừ khi thực sự muốn cung cấp alias tương thích có chủ đích.
+Check uppercase/lowercase letters, hyphens, and spaces in name values. Do not create an extra target with the misspelled name just to mask a typo, unless you intentionally want to provide a compatibility alias.
 
-### 3.2. Giá trị `default` trỏ đến target đã đổi tên hoặc bị xóa
+### 3.2. `default` Value Points to a Renamed or Deleted Target
 
 ```xml
 <project name="shop" default="deploy">
@@ -116,13 +116,13 @@ Kiểm tra cả chữ hoa/chữ thường, dấu gạch nối và khoảng trắ
 </project>
 ```
 
-Ở ví dụ này, chỉ cần chạy `ant` cũng gây lỗi vì Ant cố chạy `deploy`, trong khi file chỉ khai báo `package`. Nếu bước cuối của build thực sự là đóng gói, hãy sửa thành `default="package"`. Nếu cần triển khai, hãy khai báo `deploy` thật sự và xác định quan hệ của nó với `package`.
+In this example, simply running `ant` triggers an error because Ant tries to run `deploy`, while the file only declares `package`. If the final build step is truly packaging, fix it to `default="package"`. If deployment is needed, define a real `deploy` target and specify its relationship to `package`.
 
-Đặc biệt lưu ý những dự án vừa đổi tên target từ `dist` thành `package` hoặc từ `build` thành `assemble`: phải cập nhật cả cấu hình mặc định và lệnh trong IDE/CI.
+Pay special attention to projects that recently renamed targets from `dist` to `package` or `build` to `assemble`: both default configurations and IDE/CI commands must be updated.
 
-### 3.3. `depends` trỏ đến target không được định nghĩa
+### 3.3. `depends` Points to an Undefined Target
 
-Đây là lỗi dễ bị nhầm vì target được gọi bằng lệnh có thể hoàn toàn hợp lệ:
+This error is easy to overlook because the target invoked by the command may be completely valid:
 
 ```xml
 <project name="shop" default="release">
@@ -133,9 +133,9 @@ Kiểm tra cả chữ hoa/chữ thường, dấu gạch nối và khoảng trắ
 </project>
 ```
 
-Người dùng gọi `release`, nhưng vấn đề nằm ở `depends="comiple"`. Ant phải giải quyết các phụ thuộc của `release` trước khi chạy nội dung target này; target `comiple` không tồn tại, còn target đúng là `compile`.
+The user calls `release`, yet the problem lies in `depends="comiple"`. Ant must resolve `release`'s dependencies before running its body; the `comiple` target does not exist, whereas the correct target is `compile`.
 
-Sửa đúng vị trí:
+Fix at the right place:
 
 ```xml
 <target name="release" depends="compile">
@@ -143,11 +143,11 @@ Sửa đúng vị trí:
 </target>
 ```
 
-Khi log đề cập một tên lạ, hãy tìm tên đó trong **tất cả nơi tham chiếu**: `default`, `depends`, lệnh chạy, `<antcall target="...">`, và các lệnh gọi build con. Chỉ nhìn danh sách tên `<target>` thường chưa đủ để xác định dòng gây ra lỗi.
+When the log mentions an unfamiliar name, search for that name across **all reference sites**: `default`, `depends`, run commands, `<antcall target="...">`, and child build calls. Looking only at the list of `<target>` names is often insufficient to locate the offending line.
 
-### 3.4. Chạy nhầm file build hoặc nhầm project con
+### 3.4. Running the Wrong Buildfile or Wrong Subproject
 
-Một repository có thể có cấu trúc:
+A repository might have the structure:
 
 ```text
 repository/
@@ -158,29 +158,29 @@ repository/
     └── build.xml
 ```
 
-Target `publish` có thể chỉ được định nghĩa trong `web/build.xml`. Nếu chạy `ant -f build.xml publish` tại gốc repository, Ant không tự tìm target của `web/build.xml`.
+The `publish` target might only be defined in `web/build.xml`. If you run `ant -f build.xml publish` at the repository root, Ant does not automatically search targets in `web/build.xml`.
 
-Hãy chỉ rõ file tương ứng:
+Specify the corresponding file explicitly:
 
 ```bash
 ant -f web/build.xml publish
 ```
 
-Đường dẫn trên giả định đang đứng tại thư mục gốc `repository`. Kiểm tra dòng `Buildfile:` trong log để xác nhận file đang nạp. Trong IDE hoặc CI, kiểm tra cả *working directory* và cấu hình `-f`/`-buildfile`; thay đổi nơi chạy lệnh có thể làm một đường dẫn tương đối trỏ đến file khác.
+The path above assumes you are at the `repository` root directory. Check the `Buildfile:` line in the log to verify which file is being loaded. In an IDE or CI, also check the *working directory* and `-f`/`-buildfile` settings; changing where the command runs can make a relative path point to a different file.
 
-### 3.5. Nhầm tên target được nhập từ file khác
+### 3.5. Mistaking Target Names Imported from Another File
 
-Ant có thể tổ chức cấu hình thành nhiều file qua `<import>` hoặc `<include>`. Tùy cơ chế và cách đặt tên, target được truy cập bằng tên đơn hoặc tên có tiền tố (ví dụ `common.init`). Nếu tham chiếu tên không khớp với các target thực tế đã được nạp, Ant báo target không tồn tại.
+Ant can organize configuration across multiple files via `<import>` or `<include>`. Depending on the mechanism and naming, targets are accessed by a simple name or a prefixed name (for example `common.init`). If the referenced name does not match the targets actually loaded, Ant reports a non-existent target.
 
-Khi gặp tình huống này:
+When encountering this situation:
 
-1. Tìm `import`/`include` trong file build đầu vào và xác định những file nào được nạp.
-2. Đọc các khai báo `<project name="...">`, `<target name="...">` và tên có tiền tố được dùng trong lệnh hoặc `depends`.
-3. Kiểm tra các thay đổi tên file, tên project và prefix; sau đó gọi lại bằng đúng tên đích.
+1. Find `import`/`include` in the entry buildfile and identify which files are loaded.
+2. Read the `<project name="...">`, `<target name="...">`, and prefixed names used in commands or `depends`.
+3. Check changes to filenames, project names, and prefixes; then invoke using the exact target name.
 
-Không mặc định rằng một target có trong *một file bất kỳ* của repository sẽ tự động có mặt trong project Ant hiện tại. Các target chỉ dùng được khi chúng thuộc cấu hình đang thực thi hoặc được gọi qua cơ chế build con phù hợp.
+Do not assume that a target existing in *any file* in the repository is automatically available in the current Ant project. Targets are usable only when they belong to the active configuration or are called through an appropriate sub-build mechanism.
 
-### 3.6. `<antcall>` gọi sai target hoặc tên target động
+### 3.6. `<antcall>` Calling the Wrong Target or a Dynamic Target Name
 
 ```xml
 <project name="shop" default="run">
@@ -194,30 +194,30 @@ Không mặc định rằng một target có trong *một file bất kỳ* của
 </project>
 ```
 
-Trong ví dụ này, `${phase}` được thay bằng `verify`, nhưng chỉ có target `test`. Cần sửa cấu hình `phase` thành `test` hoặc định nghĩa target `verify` với công việc đúng ý nghĩa. Khi `<antcall target="${...}">` xuất hiện, hãy kiểm tra **giá trị thuộc tính sau khi thay property**, không chỉ chữ được viết trong XML. Property có thể đến từ `-Dphase=...`, file `.properties` hoặc cấu hình môi trường.
+In this example, `${phase}` is substituted with `verify`, but only the `test` target exists. You must change the `phase` configuration to `test` or define a `verify` target with meaningful work. Whenever `<antcall target="${...}">` appears, check the **property value after substitution**, not just the literal text in XML. Properties can come from `-Dphase=...`, `.properties` files, or environment configuration.
 
-## 4. Quy trình chẩn đoán target không tồn tại
+## 4. Workflow for Diagnosing Non-Existent Targets
 
-Có thể xử lý theo một chuỗi ngắn, mỗi bước xác nhận một giả thuyết:
+You can work through a short sequence where each step validates one hypothesis:
 
-1. **Ghi lại chính xác tên target trong thông báo lỗi.** Không tự sửa tên đó trong đầu vì một chữ khác biệt cũng đủ gây lỗi.
-2. **Xác định file build thực sự được nạp.** Kiểm tra `Buildfile:` và chạy lại với `-f` chỉ rõ đường dẫn.
-3. **Xác định nơi tên được yêu cầu.** Kiểm tra đối số lệnh; nếu không có, kiểm tra `default`; sau đó tìm trong `depends`, `<antcall>` và build con.
-4. **Đối chiếu các khai báo target.** Kiểm tra chính tả, chữ hoa/thường, scope của file đã import/include và giá trị property khi có tên động.
-5. **Sửa một nguyên nhân cụ thể rồi gọi lại đúng target.** Dùng `-verbose` nếu cần nhìn bước nào vẫn tham chiếu tên cũ.
+1. **Record the exact target name in the error message.** Do not mentally autocorrect it, as even a single character difference causes the error.
+2. **Identify which buildfile is actually loaded.** Check `Buildfile:` and re-run with `-f` specifying the path explicitly.
+3. **Identify where the name is requested.** Check command arguments; if none, check `default`; then search `depends`, `<antcall>`, and sub-builds.
+4. **Cross-reference target declarations.** Check spelling, case sensitivity, scope of imported/included files, and property values when dynamic names are used.
+5. **Fix one concrete cause and re-invoke the exact target.** Use `-verbose` if you need to see which step still references the old name.
 
-Ví dụ với một lỗi sau khi refactor:
+Example with a post-refactoring error:
 
 ```text
-Trước: <target name="compile-java">
-Sau:   <target name="compile">
+Before: <target name="compile-java">
+After:  <target name="compile">
 ```
 
-Nếu `test` vẫn có `depends="compile-java"`, chỉ đổi tên target khai báo sẽ chưa đủ. Cần sửa các lời gọi và quan hệ liên quan. Tránh chữa lỗi bằng cách thêm nhiều target rỗng vì chúng làm build có vẻ thành công trong khi bỏ qua công việc bắt buộc.
+If `test` still has `depends="compile-java"`, renaming only the target declaration is not enough. You must update the callers and related dependencies. Avoid fixing errors by adding empty targets, as they make the build appear to succeed while skipping required work.
 
-## 5. Lỗi phụ thuộc vòng: Ant không thể chọn thứ tự chạy
+## 5. Circular Dependency Errors: Ant Cannot Pick an Execution Order
 
-Một chu trình phụ thuộc hình thành khi theo các cạnh `depends` rồi quay lại đúng target ban đầu. Ví dụ:
+A dependency cycle forms when following `depends` edges leads back to the starting target. Example:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -236,28 +236,28 @@ Một chu trình phụ thuộc hình thành khi theo các cạnh `depends` rồi
 </project>
 ```
 
-Phân tích đúng theo câu “A phụ thuộc B”:
+Analyze accurately following "A depends on B":
 
 ```text
 verify  --depends on--> compile
 compile --depends on--> prepare
 prepare --depends on--> verify
           ^                    |
-          +------ vòng --------+
+          +------ cycle -------+
 ```
 
-Khi chạy `ant -f build.xml verify`, Ant không có target hợp lệ để hoàn tất trước toàn bộ các target còn lại. Log thường chứa `Circular dependency:` cùng đường đi qua các target, chẳng hạn:
+When running `ant -f build.xml verify`, Ant has no valid target that can finish before all remaining targets. The log typically contains `Circular dependency:` along with the path through the targets, such as:
 
 ```text
 BUILD FAILED
 Circular dependency: verify <- prepare <- compile <- verify
 ```
 
-Thứ tự tên và cách hiển thị mũi tên có thể khác; thông tin cần giữ lại là **nhóm target tạo thành vòng**. Với phụ thuộc tĩnh khai báo bằng `depends`, Ant kiểm tra thứ tự thực thi trước khi chạy các task của chuỗi đó, nên việc chỉnh sửa source Java hay tăng bộ nhớ JVM không giải quyết được lỗi.
+Name order and arrow formatting may vary; the key information to keep is the **group of targets forming the cycle**. For static dependencies declared via `depends`, Ant checks execution order before running tasks in that chain, so editing Java source files or increasing JVM memory will not resolve the error.
 
-### 5.1. Sửa đúng quan hệ thay vì xóa bừa một `depends`
+### 5.1. Fix the Right Relationship Instead of Blindly Deleting a `depends`
 
-Ở ví dụ trên, `prepare` được dùng để chuẩn bị thư mục hay dữ liệu, vì vậy nó không hợp lý khi phải chờ `verify`. Nếu quy trình mong muốn là chuẩn bị → biên dịch → kiểm tra, có thể sửa thành:
+In the example above, `prepare` is meant for preparing directories or data, so it makes no sense for it to wait for `verify`. If the intended flow is prepare → compile → verify, fix it to:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -276,7 +276,7 @@ Thứ tự tên và cách hiển thị mũi tên có thể khác; thông tin c�
 </project>
 ```
 
-Kết quả dự kiến khi chạy `ant -f build.xml verify`:
+Expected output when running `ant -f build.xml verify`:
 
 ```text
 prepare:
@@ -291,11 +291,11 @@ verify:
 BUILD SUCCESSFUL
 ```
 
-Mối quan hệ mới có một hướng rõ ràng: `verify → compile → prepare` khi đọc theo chiều “phụ thuộc vào”; thứ tự thực thi ngược lại là `prepare → compile → verify`. Một target chỉ nên phụ thuộc vào công đoạn phải hoàn thành **trước nó**.
+The new relationship has a clear single direction: `verify → compile → prepare` when read in the "depends on" direction; the reverse execution order is `prepare → compile → verify`. A target should only depend on stages that must complete **before it**.
 
-### 5.2. Vòng phụ thuộc gián tiếp thường khó thấy hơn
+### 5.2. Indirect Dependency Cycles Are Harder to Spot
 
-Trong build thực tế, vòng có thể đi qua nhiều target hoặc file khác nhau:
+In real builds, a cycle can pass through several different targets or files:
 
 ```xml
 <target name="all" depends="package"/>
@@ -305,23 +305,23 @@ Trong build thực tế, vòng có thể đi qua nhiều target hoặc file khá
 <target name="init" depends="all"/>
 ```
 
-Nếu chỉ kiểm tra `package` và `test`, sẽ không thấy vòng. Phải truy theo `depends` qua `compile`, `init`, rồi quay lại `all`. Cách làm thủ công hiệu quả là lập bảng:
+Inspecting only `package` and `test` will not reveal the cycle. You must trace `depends` through `compile`, `init`, and back to `all`. An effective manual technique is making a table:
 
-| Target | `depends` trực tiếp | Vai trò mong muốn |
+| Target | Direct `depends` | Intended role |
 | --- | --- | --- |
-| `all` | `package` | Điểm vào tổng hợp |
-| `package` | `test` | Đóng gói sau kiểm tra |
-| `test` | `compile` | Kiểm tra sau biên dịch |
-| `compile` | `init` | Biên dịch sau chuẩn bị |
-| `init` | `all` | Chuẩn bị nhưng đang gọi ngược điểm vào |
+| `all` | `package` | Aggregate entry point |
+| `package` | `test` | Package after testing |
+| `test` | `compile` | Test after compiling |
+| `compile` | `init` | Compile after preparation |
+| `init` | `all` | Preparation, yet calling back to entry point |
 
-Quan hệ `init → all` là điểm bất thường. Target khởi tạo thường không cần phụ thuộc vào target tổng hợp; xóa quan hệ đó sau khi đã xác nhận công việc bên trong `init` không cần đầu ra của `all`.
+The `init → all` relationship is the anomaly. An initialization target rarely needs to depend on an aggregate target; remove that dependency after confirming that work inside `init` does not need outputs from `all`.
 
-Đối với project nhiều file, có thể vẽ sơ đồ theo tên target đầy đủ (kể cả prefix của target từ file include/import). Mỗi cạnh biểu thị **target đang xét yêu cầu target khác chạy trước**. Nếu có đường quay về nút cũ, cần thiết kế lại quan hệ.
+For multi-file projects, you can draw a diagram using full target names (including prefixes from included/imported files). Each edge indicates **the target under consideration requires another target to run first**. If there is a path returning to an earlier node, redesign the relationships.
 
-### 5.3. Đừng nhầm điều kiện `if`/`unless` với việc loại bỏ phụ thuộc
+### 5.3. Do Not Confuse `if`/`unless` Conditions with Eliminating Dependencies
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="conditional-cycle" default="a">
@@ -330,11 +330,11 @@ Ví dụ:
 </project>
 ```
 
-Ngay cả khi property `run.a` chưa được đặt, quan hệ `a ↔ b` vẫn được khai báo trong `depends`. Trong Ant, điều kiện `if`/`unless` của target được xét đối với việc thực thi phần thân target; các target phụ thuộc vẫn được xử lý. Vì vậy thêm `if` hay `unless` không phải cách hợp lệ để phá chu trình tĩnh. Cần sửa quan hệ phụ thuộc hoặc tách công việc thành target khác.
+Even when the `run.a` property is unset, the `a ↔ b` relationship is still declared in `depends`. In Ant, a target's `if`/`unless` condition applies to executing that target's body; dependent targets are still processed. Therefore, adding `if` or `unless` is not a valid way to break a static cycle. You must fix the dependency relationship or split the work into another target.
 
-### 5.4. Tách công đoạn nền tảng khỏi target tổng hợp
+### 5.4. Separate Foundational Stages from Aggregate Targets
 
-Một nguyên nhân kiến trúc phổ biến là target mức thấp phụ thuộc ngược lại target mức cao. Cấu trúc dễ duy trì hơn thường là:
+A common architectural mistake is having low-level targets depend back on high-level targets. A more maintainable structure is usually:
 
 ```text
 init
@@ -348,7 +348,7 @@ package
 release
 ```
 
-Ở sơ đồ này, mũi tên chỉ **thứ tự công việc**, không phải chiều viết của `depends`. Một cấu hình tương ứng:
+In this diagram, arrows denote **work order**, not the written direction of `depends`. A corresponding configuration:
 
 ```xml
 <project name="pipeline" default="release">
@@ -360,17 +360,17 @@ release
 </project>
 ```
 
-Nếu một target tổng hợp như `all` hoặc `release` cần mọi bước, hãy để nó phụ thuộc vào các bước tiền nhiệm. Tránh để các bước nền tảng như `init` hoặc `compile` phụ thuộc vào chính target tổng hợp đó.
+If an aggregate target like `all` or `release` needs every step, let it depend on the prerequisite steps. Avoid making foundational steps like `init` or `compile` depend on that aggregate target.
 
-## 6. Phân biệt chu trình `depends` với gọi lặp bằng `<antcall>`
+## 6. Distinguishing `depends` Cycles from Recursive `<antcall>` Invocations
 
-Hai kiểu gọi target có cơ chế khác nhau:
+The two ways of invoking targets use different mechanisms:
 
 ```xml
 <target name="build" depends="compile"/>
 ```
 
-`depends` tạo cạnh trong đồ thị phụ thuộc của project. Ant có thể phát hiện chu trình trong đồ thị này.
+`depends` creates an edge in the project's dependency graph. Ant can detect cycles in this graph.
 
 ```xml
 <target name="first">
@@ -382,13 +382,13 @@ Hai kiểu gọi target có cơ chế khác nhau:
 </target>
 ```
 
-`<antcall>` gọi target thông qua một lời gọi Ant mới. Hai target gọi lẫn nhau theo cách này có thể gây đệ quy thực thi, lặp việc hoặc lỗi tràn ngăn xếp, thay vì báo chính xác lỗi `Circular dependency` của `depends`. Vì vậy không nên thay một cạnh `depends` gây vòng bằng `<antcall>` chỉ để tránh thông báo lỗi: hành vi thực thi có thể còn khó kiểm soát hơn.
+`<antcall>` invokes a target via a new Ant invocation. Two targets calling each other this way can cause execution recursion, repeated work, or stack overflow errors, rather than cleanly reporting a `depends` `Circular dependency` error. Therefore, never replace a cyclic `depends` edge with `<antcall>` just to silence the error message: runtime behavior can become even harder to control.
 
-Khi log không xuất hiện `Circular dependency` nhưng liên tục lặp các tên target hoặc các lần khởi động build con, hãy kiểm tra `<antcall>`, `<ant>` và `<subant>` theo đường đi thực tế. Những lời gọi giữa các project/file build riêng không nhất thiết nằm trong cùng một đồ thị phụ thuộc tĩnh.
+When the log does not show `Circular dependency` but repeatedly prints target names or sub-build startups, trace `<antcall>`, `<ant>`, and `<subant>` along the actual execution path. Calls across separate projects/buildfiles are not necessarily part of the same static dependency graph.
 
-## 7. Ví dụ xử lý một sự cố có cả hai loại lỗi
+## 7. Example Troubleshooting an Issue with Both Error Types
 
-Giả sử nhóm phát triển đổi tên target `unit-test` thành `test`, rồi chỉnh thêm thứ tự đóng gói:
+Suppose a development team renames the `unit-test` target to `test`, then adjusts the packaging order:
 
 ```xml
 <project name="demo" default="package">
@@ -399,9 +399,9 @@ Giả sử nhóm phát triển đổi tên target `unit-test` thành `test`, r�
 </project>
 ```
 
-**Lần chạy đầu**, Ant có thể báo không tìm thấy `unit-test`, vì `package` vẫn tham chiếu tên cũ. Sửa `depends="unit-test"` thành `depends="test"` sẽ xử lý lỗi tên, nhưng chưa giải quyết được toàn bộ cấu trúc.
+**On the first run**, Ant may report that `unit-test` cannot be found because `package` still references the old name. Fixing `depends="unit-test"` to `depends="test"` resolves the naming error, but does not yet fix the overall structure.
 
-**Lần chạy sau**, chuỗi phụ thuộc trở thành `package → test → compile → init → package`: một chu trình. Phải bỏ quan hệ ngược `init depends="package"` để target `init` đứng độc lập. Cấu hình cuối cùng:
+**On the subsequent run**, the dependency chain becomes `package → test → compile → init → package`: a cycle. You must remove the backward dependency `init depends="package"` so the `init` target stands independently. Final configuration:
 
 ```xml
 <project name="demo" default="package">
@@ -412,21 +412,21 @@ Giả sử nhóm phát triển đổi tên target `unit-test` thành `test`, r�
 </project>
 ```
 
-Trường hợp này cho thấy một log mới sau khi sửa lỗi trước không nhất thiết có nghĩa đã sửa sai: các lỗi cấu hình có thể che lấp nhau. Mỗi lần cần đọc thông báo mới, xác định nguyên nhân mới rồi chỉnh chính xác quan hệ tương ứng.
+This case illustrates that seeing a new error log after fixing an earlier error does not necessarily mean the previous fix was wrong: configuration errors can mask one another. Each time, read the new message, identify the new cause, and adjust the exact corresponding relationship.
 
-## 8. Khi build vẫn thất bại sau khi sửa target
+## 8. When the Build Still Fails After Fixing Targets
 
-Sau khi không còn lỗi tên target hoặc phụ thuộc vòng, Ant có thể bắt đầu thực hiện các task thực tế và báo lỗi khác, chẳng hạn classpath thiếu thư viện, Java biên dịch lỗi, không tìm thấy thư mục nguồn, hoặc quyền ghi file không đủ. Đây là bước chẩn đoán mới.
+Once target naming and circular dependency errors are resolved, Ant can begin executing actual tasks and report other errors, such as missing classpath libraries, Java compilation failures, missing source directories, or insufficient file write permissions. That is a new phase of diagnosis.
 
-Nên phân biệt ba giai đoạn:
+Distinguish three stages:
 
-| Giai đoạn | Dấu hiệu | Hướng giải quyết |
+| Stage | Sign | Resolution direction |
 | --- | --- | --- |
-| Xác định target | `Target ... does not exist` | Kiểm tra tên tham chiếu và project được nạp |
-| Sắp thứ tự phụ thuộc | `Circular dependency` | Tìm và loại bỏ chu trình trong đồ thị `depends` |
-| Chạy task trong target | Thông báo lỗi từ `javac`, `copy`, `jar`, `exec`... | Dựa vào task thất bại và thông tin môi trường, không tiếp tục thay tên target tùy ý |
+| Target resolution | `Target ... does not exist` | Check referenced names and loaded project |
+| Dependency ordering | `Circular dependency` | Find and remove cycles in the `depends` graph |
+| Running tasks in target | Error messages from `javac`, `copy`, `jar`, `exec`... | Follow the failing task and environment details; stop randomly changing target names |
 
-Một cách xác nhận cấu trúc đã hợp lý là chạy target nhỏ trước, rồi mở rộng lên target cao hơn:
+One way to verify the structure is sound is to run smaller targets first, then expand to higher-level targets:
 
 ```bash
 ant -f build.xml init
@@ -435,15 +435,15 @@ ant -f build.xml test
 ant -f build.xml package
 ```
 
-Các lệnh này minh họa phương pháp khoanh vùng; dùng các tên có thật trong project của bạn. Trong một lần gọi Ant, phụ thuộc của target được xử lý theo thứ tự cần thiết. Chạy từng lệnh tách biệt có thể thực thi lại các công đoạn, vì vậy tránh áp dụng nguyên xi nếu target gây tác động ngoài như triển khai hoặc xóa dữ liệu.
+These commands illustrate the isolation method; use the actual names present in your project. In a single Ant invocation, target dependencies are processed in the required order. Running separate commands may re-execute stages, so avoid applying this verbatim if targets have external side effects like deploying or deleting data.
 
-## 9. Thói quen giúp phòng ngừa lỗi
+## 9. Habits to Prevent Errors
 
-- Đặt tên target nhất quán, dễ hiểu (`init`, `compile`, `test`, `package`, `release`), và cập nhật tất cả tham chiếu khi đổi tên.
-- Chọn `default` là một target tồn tại thật, có vai trò rõ ràng; mô tả các target sử dụng thường xuyên bằng thuộc tính `description` để hỗ trợ `ant -p`.
-- Giữ quan hệ phụ thuộc hướng từ công đoạn sau về công đoạn trước. Target tổng hợp gọi những bước thành phần, không để bước nền tảng phụ thuộc ngược vào target tổng hợp.
-- Với build nhiều module, dùng `-f` và xác nhận `Buildfile:` khi đọc log; rà soát tên có tiền tố sau khi thay đổi `import` hoặc `include`.
-- Khi xuất hiện `Circular dependency`, ghi lại chuỗi target trong log, liệt kê `depends` của từng target và xác định cạnh nào trái với quy trình nghiệp vụ trước khi sửa.
-- Dùng `<antcall>` khi thật sự cần lời gọi target riêng, không dùng để che chu trình của `depends`.
+- Name targets consistently and clearly (`init`, `compile`, `test`, `package`, `release`), and update all references when renaming.
+- Choose a `default` target that actually exists and has a clear role; document frequently used targets with the `description` attribute to support `ant -p`.
+- Keep dependency direction pointing from later stages toward earlier stages. Aggregate targets call component steps; never make foundational steps depend back on aggregate targets.
+- For multi-module builds, use `-f` and verify `Buildfile:` when reading logs; review prefixed names after changing `import` or `include`.
+- When `Circular dependency` appears, write down the target chain from the log, list each target's `depends`, and determine which edge violates the workflow before editing.
+- Use `<antcall>` only when a separate target invocation is genuinely required, never to mask a `depends` cycle.
 
-**Điểm mấu chốt khi chẩn đoán:** `Target ... does not exist` là lỗi **tham chiếu đến tên không được định nghĩa trong project đang chạy**; `Circular dependency` là lỗi **cấu trúc quan hệ giữa những target đã được định nghĩa**. Xác định đúng loại từ log rồi sửa nguồn gốc trong `build.xml` sẽ giúp tránh các bản vá tạm khiến quy trình build khó hiểu về sau.
+**Key diagnostic takeaway:** `Target ... does not exist` is an error of **referencing an undefined name in the running project**; `Circular dependency` is a **structural relationship error among already-defined targets**. Identifying the right category from the log and fixing the root cause in `build.xml` prevents temporary workarounds that make the build process hard to understand later.

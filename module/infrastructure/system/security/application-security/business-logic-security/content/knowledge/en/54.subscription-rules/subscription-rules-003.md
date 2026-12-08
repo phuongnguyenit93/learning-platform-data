@@ -1,101 +1,101 @@
-# Plan transition: chuyển gói thuê bao an toàn theo quy tắc nghiệp vụ
+# Plan transition: safely switching subscription plans per business rules
 
-## 1. Chuyển gói là một quy trình nghiệp vụ
+## 1. Plan transition is a business workflow
 
-Trong chương **Subscription Rules**, plan transition là quá trình đưa một thuê bao từ cấu hình gói hiện tại sang cấu hình gói đích. Quá trình này có thể thay đổi giá, chu kỳ tính phí, số lượng thành viên, hạn mức sử dụng, quyền truy cập tính năng và thời điểm có hiệu lực.
+In the **Subscription Rules** chapter, a plan transition is the process of moving a subscription from its current plan configuration to a target plan configuration. This process can change price, billing cycle, member count, usage limits, feature access, and effective timing.
 
-Một API chỉ thực hiện `subscription.plan = request.plan` thường bỏ qua các điều kiện quyết định tính hợp lệ của thay đổi: ai được đổi, gói nào được mua, thanh toán đã được xác nhận chưa, tài nguyên hiện có có phù hợp với gói đích không và một yêu cầu gửi lại có tạo thêm quyền lợi không.
+An API that merely executes `subscription.plan = request.plan` typically skips the conditions determining whether the change is valid: who is allowed to change it, which plans may be purchased, whether payment has been confirmed, whether existing resources fit the target plan, and whether a replayed request grants extra benefits.
 
-Ví dụ xuyên suốt:
+Running example:
 
-| Thuộc tính | Starter | Pro |
+| Attribute | Starter | Pro |
 | --- | --- | --- |
-| Số thành viên tối đa | 10 | 50 |
-| Tính năng xuất báo cáo nâng cao | Không | Có |
-| Giá một kỳ minh họa | 100.000 đơn vị tiền tệ nhỏ nhất | 300.000 đơn vị tiền tệ nhỏ nhất |
-| Chu kỳ | Cùng một loại chu kỳ trong ví dụ | Cùng một loại chu kỳ trong ví dụ |
+| Maximum members | 10 | 50 |
+| Advanced report export feature | No | Yes |
+| Illustrative cycle price | 100,000 minor currency units | 300,000 minor currency units |
+| Billing cycle | Same cycle type in this example | Same cycle type in this example |
 
-Chính sách tham chiếu trong bài:
+Reference policy in this lesson:
 
-- Thuê bao đang `ACTIVE` mới được đổi gói qua luồng này.
-- Nâng cấp có khoản phải trả chỉ có hiệu lực sau khi xác nhận khoản thanh toán phù hợp.
-- Hạ cấp được lên lịch cuối kỳ và phải qua kiểm tra khả năng áp dụng tại thời điểm đó.
-- Mỗi thuê bao chỉ có một transition chưa kết thúc.
-- Thay đổi quyền có hiệu lực và trạng thái transition được commit cùng một transaction cục bộ.
-- Đổi gói không tự đặt lại lượng sử dụng, quyền dùng thử hoặc ưu đãi đã nhận.
+- Only `ACTIVE` subscriptions may switch plans through this flow.
+- Upgrades with an amount due take effect only after confirming the appropriate payment.
+- Downgrades are scheduled for period end and must pass eligibility checks at that time.
+- Each subscription may have at most one unfinished transition.
+- Effective entitlement changes and transition status are committed in the same local transaction.
+- Switching plans does not automatically reset usage, trials, or already claimed promotions.
 
-Đây là một chính sách ví dụ để học bảo mật logic nghiệp vụ. Sản phẩm khác có thể chọn thời điểm áp dụng hoặc cách xử lý chênh lệch giá khác, nhưng phải mô hình hóa chúng thành quy tắc rõ ràng.
+This is an example policy for learning business logic security. Other products may choose different effective timings or proration rules, but must model them as explicit rules.
 
-## 2. Phân biệt các khái niệm dễ bị gộp sai
+## 2. Distinguishing concepts often mistakenly merged
 
-### 2.1. Gói, giá, thuê bao và quyền sử dụng
+### 2.1. Plan, price, subscription, and entitlements
 
-**Plan version** là phiên bản bất biến của một cấu hình gói. Nó xác định tính năng và giới hạn. Nếu sửa chính sách bán cho khách mới, tạo phiên bản mới thay vì âm thầm đổi nội dung mà các giao dịch trước đó đã tham chiếu.
+**Plan version** is an immutable version of a plan configuration. It defines features and limits. If sales policy changes for new customers, create a new version instead of silently modifying the contents referenced by prior transactions.
 
-**Price version** xác định giá, đơn vị tiền tệ, chu kỳ, số lượng tính phí và các điều kiện thương mại tương ứng. Hai khách có cùng tên gói chưa chắc có cùng price version.
+**Price version** defines the price, currency, cycle, billable quantity, and corresponding commercial terms. Two customers with the same plan name do not necessarily share the same price version.
 
-**Subscription** là quan hệ thuê bao của một chủ thể trong một tenant, bao gồm gói đang có hiệu lực, trạng thái thanh toán, kỳ hiện tại và phiên bản trạng thái nghiệp vụ.
+**Subscription** is a principal's subscription relationship within a tenant, including the active plan, billing status, current period, and business state version.
 
-**Transition** là một yêu cầu thay đổi có định danh, trạng thái và lịch sử riêng. Nó có thể đang chờ thanh toán hoặc chờ thời điểm áp dụng, trong khi subscription vẫn dùng gói cũ.
+**Transition** is a change request with its own identifier, status, and history. It may be awaiting payment or awaiting its effective time while the subscription still runs on the old plan.
 
-**Entitlements** là tập quyền thực tế hệ thống cho phép tại thời điểm xử lý: tính năng, hạn mức, số thành viên và các quyền tài nguyên liên quan.
+**Entitlements** are the actual permissions the system allows at processing time: features, quotas, member counts, and related resource rights.
 
-Không dùng tên hiển thị như “Pro” làm định danh giá hoặc bằng chứng quyền truy cập. Không suy quyền từ gói mà người dùng vừa chọn trên giao diện.
+Never use a display name like "Pro" as a price identifier or proof of access. Never infer permissions from the plan a user just selected in the UI.
 
-### 2.2. Được tiếp nhận chưa có nghĩa là đã áp dụng
+### 2.2. Accepted does not mean applied
 
-Một response `202 Accepted` có thể chỉ xác nhận transition đã được ghi nhận. Nó không chứng minh thanh toán thành công hoặc quyền đã thay đổi.
-
-~~~text
-Người dùng chọn Pro
-    → Server kiểm tra và tạo transition
-    → Chờ thanh toán
-    → Xác nhận thanh toán có thẩm quyền
-    → Áp dụng quyền Pro
-~~~
-
-Với hạ cấp cuối kỳ:
+A `202 Accepted` response may only confirm that the transition has been recorded. It does not prove payment succeeded or that entitlements have changed.
 
 ~~~text
-Người dùng chọn Starter
-    → Server kiểm tra và tạo lịch
-    → Thuê bao vẫn dùng Pro trong phần kỳ còn lại
-    → Đến thời điểm hiệu lực, kiểm tra lại điều kiện
-    → Áp dụng Starter và phối hợp cập nhật kỳ tính phí
+User selects Pro
+    → Server validates and creates transition
+    → Wait for payment
+    → Confirm authoritative payment
+    → Apply Pro entitlements
 ~~~
 
-Phải cho client thấy rõ `currentPlan`, `pendingPlan`, `transitionStatus` và `effectiveAt`. Một trường `plan` duy nhất dùng cho cả “đã chọn”, “đã thanh toán” và “đang có hiệu lực” rất dễ tạo lỗi quyền.
-
-## 3. Business invariants của chuyển gói
-
-### 3.1. Một trạng thái có hiệu lực tại một thời điểm
-
-Đối với mỗi subscription:
+For an end-of-period downgrade:
 
 ~~~text
-Tại một thời điểm quyết định:
-  Có đúng một phiên bản gói đang có hiệu lực.
-  Có tối đa một transition chưa kết thúc.
-  Quyền truy cập được suy từ trạng thái có hiệu lực và chính sách hiện hành.
+User selects Starter
+    → Server validates and schedules transition
+    → Subscription keeps using Pro for remainder of current period
+    → At effective time, re-check preconditions
+    → Apply Starter and coordinate billing-cycle update
 ~~~
 
-Nếu quyền được lưu ở bảng hoặc cache khác, phải có cơ chế liên kết phiên bản để tránh đọc gói mới với quyền cũ hoặc ngược lại.
+Clients must clearly see `currentPlan`, `pendingPlan`, `transitionStatus`, and `effectiveAt`. A single `plan` field serving as "selected," "paid," and "active" easily creates authorization bugs.
 
-Hai nâng cấp đồng thời không được cùng tính toán từ một trạng thái cũ rồi mỗi lần ghi đè kết quả của lần kia. Một yêu cầu hạ cấp đang chờ cũng không được tự động bị thay thế bởi một request khác nếu sản phẩm chưa có quy tắc hủy hoặc thay lịch.
+## 3. Business invariants of plan transitions
 
-### 3.2. Chuyển từ nguồn đúng sang đích đúng
+### 3.1. One active state at a time
 
-Một transition cần gắn với:
+For each subscription:
 
-- Tenant và subscription cụ thể.
-- Phiên bản trạng thái nguồn, gói nguồn và kỳ nguồn.
-- Gói đích cùng phiên bản giá đã được chấp nhận.
-- Chế độ áp dụng: ngay hoặc tại ranh giới kỳ.
-- Người yêu cầu, quyền hoặc phê duyệt cần thiết.
-- Báo giá có hiệu lực và định danh nghiệp vụ.
-- Khoản thanh toán hoặc điều chỉnh tài chính liên quan, nếu có.
+~~~text
+At any decision point:
+  Exactly one plan version is currently in effect.
+  At most one transition is unfinished.
+  Access rights are derived from the effective state and current policy.
+~~~
 
-Điều kiện áp dụng có thể diễn đạt:
+If entitlements are stored in another table or cache, a version linking mechanism is required to avoid reading the new plan with old entitlements or vice versa.
+
+Two concurrent upgrades must not both calculate from an old state and each overwrite the other's result. A pending downgrade request must also not be silently replaced by another request if the product has no cancellation or rescheduling rule.
+
+### 3.2. Transitioning from the right source to the right target
+
+A transition needs to bind:
+
+- Specific tenant and subscription.
+- Source state version, source plan, and source period.
+- Target plan along with the accepted price version.
+- Application mode: immediate or at period boundary.
+- Requester, required permissions, or approvals.
+- Valid quote and business identifier.
+- Related payment or financial adjustment, if any.
+
+Application preconditions can be expressed as:
 
 ~~~text
 transition.tenant = subscription.tenant
@@ -103,48 +103,48 @@ transition.subscription = subscription.id
 transition.source_revision = subscription.effective_revision
 transition.source_plan_version = subscription.current_plan_version
 
-target_plan được phép cho tenant và chủ thể
-subscription đang ở trạng thái được phép
-thời điểm áp dụng và điều kiện thanh toán đều hợp lệ
+target_plan is permitted for tenant and principal
+subscription is in a permitted state
+application timing and payment conditions are valid
 ~~~
 
-Trong bài, `effective_revision` tăng khi có thay đổi ảnh hưởng quyết định nghiệp vụ như gói hiệu lực, trạng thái thuê bao, kỳ hoặc số lượng tính phí. Việc chỉ ghi một transition đang chờ chưa làm đổi gói nên không tự tăng revision này; hàng subscription vẫn được khóa để bảo vệ thao tác.
+In this lesson, `effective_revision` increments when changes affect business decisions such as the effective plan, subscription status, period, or billable quantity. Merely recording a pending transition does not change the plan and thus does not increment this revision; the subscription row is still locked to protect the operation.
 
-Mọi đường ghi thay đổi dữ kiện liên quan phải tăng revision hoặc tham gia một cơ chế kiểm tra tương đương. Một bộ đếm được bỏ qua bởi tác vụ gia hạn hoặc endpoint quản trị không còn bảo vệ được báo giá và transition.
+Every write path modifying relevant facts must increment the revision or participate in an equivalent check mechanism. A counter bypassed by a renewal job or admin endpoint no longer protects quotes and transitions.
 
-### 3.3. Quyền cao hơn phải có căn cứ hợp lệ
+### 3.3. Higher entitlements require valid grounds
 
-Nếu chính sách yêu cầu thanh toán trước:
+If policy requires upfront payment:
 
 ~~~text
-Quyền mới có hiệu lực
-  ⇒ Có transition hợp lệ
-  ∧ Có xác nhận thanh toán khớp transition
-  ∧ Transition được áp dụng đúng một lần
+New effective entitlements
+  ⇒ Valid transition exists
+  ∧ Payment confirmation matches transition
+  ∧ Transition is applied exactly once
 ~~~
 
-Thông báo “thanh toán thành công” từ trình duyệt không phải xác nhận có thẩm quyền. Tham số trên URL chuyển hướng, một nút “Tôi đã thanh toán” hoặc một trường `paymentStatus` từ client đều không đủ.
+A "payment successful" notification from the browser is not authoritative confirmation. Redirect URL parameters, an "I paid" button, or a `paymentStatus` field from the client are all insufficient.
 
-Ngược lại, một giao dịch tiền đã được nhà cung cấp xác nhận nhưng chưa áp dụng quyền không được bỏ quên. Hệ thống phải có trạng thái và quy trình phục hồi hoặc bù trừ phù hợp.
+Conversely, a payment confirmed by the provider whose entitlements have not yet been applied must not be abandoned. The system must have appropriate state and recovery or compensation workflows.
 
-### 3.4. Không nhân bản quyền lợi theo số lần đổi gói
+### 3.4. Do not multiply benefits with plan-switch count
 
-Đổi gói không tự tạo một người dùng mới hoặc một kỳ ưu đãi mới. Những bất biến bổ sung có thể là:
+Switching plans does not create a new user or a new promotional period. Additional invariants may include:
 
 ~~~text
-Một quyền dùng thử chỉ được cấp theo danh tính đủ điều kiện của chương trình.
-Một transition chỉ tạo tối đa một hiệu ứng cấp quyền.
-Lượng đã sử dụng trong kỳ không giảm chỉ vì đổi tên gói.
-Một khoản thanh toán không bảo chứng cho nhiều transition độc lập.
+A trial right is granted only per eligible program identity.
+A transition produces at most one entitlement-grant effect.
+Usage consumed in the period does not drop just by changing plan labels.
+One payment does not back multiple independent transitions.
 ~~~
 
-Nếu gói Pro có hạn mức 1.000 lượt và khách đã dùng 400 lượt trong kỳ, chuyển giữa các gói không được mặc nhiên đưa `used` về 0. Phải định nghĩa cách tính quyền còn lại theo cùng kỳ hoặc theo giao dịch cấp bổ sung có nguồn rõ ràng.
+If the Pro plan has a 1,000-unit quota and the customer already used 400 units in the period, switching between plans must not reset `used` to 0 by default. Remaining allowance must be defined per the same period or via explicitly sourced top-up transactions.
 
-## 4. Ranh giới tin cậy và phân quyền theo đối tượng
+## 4. Trust boundaries and object-level authorization
 
-### 4.1. Client gửi ý định, server quyết định điều kiện
+### 4.1. Client sends intent, server determines conditions
 
-Payload yêu cầu báo giá có thể chỉ chứa:
+A quote request payload might contain only:
 
 ~~~json
 {
@@ -153,7 +153,7 @@ Payload yêu cầu báo giá có thể chỉ chứa:
 }
 ~~~
 
-Payload chấp nhận một báo giá có thể là:
+A quote acceptance payload might be:
 
 ~~~http
 POST /subscriptions/{subscriptionId}/transitions
@@ -167,11 +167,11 @@ Content-Type: application/json
 }
 ~~~
 
-Server phải đọc các dữ kiện có thẩm quyền thay vì nhận chúng như sự thật từ request:
+The server must read authoritative facts instead of accepting them as truth from the request:
 
 ~~~json
 {
-  "tenantId": "tenant-khac",
+  "tenantId": "other-tenant",
   "currentPlan": "Starter",
   "newPrice": 1,
   "alreadyPaid": true,
@@ -181,21 +181,21 @@ Server phải đọc các dữ kiện có thẩm quyền thay vì nhận chúng 
 }
 ~~~
 
-Không bind payload tùy ý vào entity subscription. DTO chỉ nên cho phép các trường biểu đạt ý định; giá, quyền, trạng thái và mốc kỳ phải được xác định tại server.
+Never bind arbitrary payloads onto the subscription entity. DTOs should only allow fields expressing intent; price, entitlements, status, and period boundaries must be determined server-side.
 
-`expectedRevision` do client gửi là một điều kiện lạc quan cần so sánh với dữ liệu hiện tại, không phải quyền thay thế revision trong cơ sở dữ liệu.
+`expectedRevision` sent by the client is an optimistic condition to compare against current data, not permission to overwrite the database revision.
 
-### 4.2. Phân quyền phải gắn với subscription cụ thể
+### 4.2. Authorization must bind to a specific subscription
 
-Role `BILLING_ADMIN` có thể là điều kiện cần, nhưng còn phải kiểm tra:
+The `BILLING_ADMIN` role may be a necessary condition, but you must also check:
 
-- Actor đang thao tác trong tenant đã được xác thực.
-- Subscription thuộc tenant đó.
-- Actor được quản lý thanh toán cho subscription hoặc tài khoản liên quan.
-- Gói đích được bán cho nhóm khách và khu vực kinh doanh tương ứng.
-- Nếu phải phê duyệt, actor và quyết định phê duyệt thỏa mãn chính sách.
+- The actor is operating within the authenticated tenant.
+- The subscription belongs to that tenant.
+- The actor is authorized to manage billing for that subscription or related account.
+- The target plan is sold to the corresponding customer segment and business region.
+- If approval is required, the actor and approval decision satisfy policy.
 
-Ví dụ truy vấn lấy đối tượng:
+Example object lookup query:
 
 ~~~sql
 SELECT *
@@ -204,168 +204,168 @@ WHERE tenant_id = :verified_tenant_id
   AND subscription_id = :subscription_id;
 ~~~
 
-Không truy vấn chỉ bằng ID rồi cho rằng UUID khó đoán sẽ chống thao tác sai quyền. Các API tạo quote, chấp nhận quote, xem transition, hủy lịch và đọc kết quả idempotency đều cần kiểm tra quyền trên đối tượng.
+Never query by ID alone and assume unpredictable UUIDs stop unauthorized operations. APIs for creating quotes, accepting quotes, viewing transitions, canceling schedules, and reading idempotency results all require object-level authorization checks.
 
-Nếu quyền có thể bị thu hồi trong lúc lệnh chờ, phải định nghĩa thời điểm quyết định và điểm đồng bộ. Kiểm tra role ở controller rồi chờ nhiều giây không chứng minh rằng actor vẫn có quyền khi thay đổi được chấp nhận.
+If permissions can be revoked while a command is pending, define the decision point and synchronization point. Checking a role in a controller and then waiting several seconds does not prove the actor still has permission when the change is accepted.
 
-### 4.3. Gói đích cũng là một đối tượng được bảo vệ
+### 4.3. The target plan is also a protected object
 
-Không phải mọi plan ID hợp lệ đều là gói người dùng được mua. Có thể tồn tại gói thử nghiệm, gói nhân viên, gói cũ chỉ dành cho khách giữ hợp đồng hoặc gói yêu cầu ký kết riêng.
+Not every valid plan ID is purchasable by users. There may be experimental plans, employee plans, legacy plans restricted to existing contract holders, or plans requiring separate agreements.
 
-Server phải kiểm tra khả năng chuyển **từ nguồn sang đích**. Một danh sách gói hiển thị trên UI không thay thế kiểm tra ở endpoint ghi.
+The server must check transition eligibility **from source to target**. A plan list displayed on the UI does not replace checks at the write endpoint.
 
-Quyền mua gói, quyền thay giá và quyền cấp ưu đãi là các quyền khác nhau. Cho phép quản lý thuê bao không có nghĩa cho phép tự sửa giá gói.
+Permission to purchase a plan, permission to override pricing, and permission to grant promotions are distinct permissions. Being allowed to manage a subscription does not mean being allowed to alter plan prices.
 
-## 5. Báo giá phải gắn với trạng thái và thời gian
+## 5. Quotes must bind to state and time
 
-### 5.1. Nội dung một quote có thể kiểm chứng
+### 5.1. Contents of a verifiable quote
 
-Một quote dùng để chấp nhận chuyển gói nên lưu tối thiểu:
+A quote used to accept a plan change should persist at least:
 
-| Nhóm dữ liệu | Ví dụ |
+| Data group | Examples |
 | --- | --- |
-| Chủ thể | Tenant, subscription, đối tượng thanh toán |
-| Nguồn | Effective revision, gói nguồn, kỳ nguồn, số lượng đang tính phí |
-| Đích | Plan version, price version, số lượng đích |
-| Thời điểm | Thời điểm tính, thời điểm hiệu lực, thời hạn chấp nhận |
-| Tài chính | Đơn vị tiền tệ, khoản ghi nợ, khoản ghi có, số tiền cần thanh toán |
-| Chính sách | Phiên bản chính sách tính chênh lệch, ưu đãi và điều kiện phê duyệt |
-| Kiểm soát lặp | Quote ID, trạng thái chấp nhận, transition đã liên kết |
+| Principal | Tenant, subscription, billing entity |
+| Source | Effective revision, source plan, source period, current billable quantity |
+| Target | Plan version, price version, target quantity |
+| Timing | Calculation time, effective time, acceptance deadline |
+| Financials | Currency unit, debits, credits, amount due |
+| Policy | Proration policy version, promotion rules, and approval requirements |
+| Replay control | Quote ID, acceptance status, linked transition |
 
-Nếu báo giá được ký để client mang theo, chữ ký chỉ bảo vệ tính toàn vẹn của nội dung. Server vẫn phải kiểm tra tenant, quyền, trạng thái nguồn, thời hạn và việc quote đã được sử dụng.
+If a quote is signed for the client to carry, the signature only protects content integrity. The server must still verify tenant, authorization, source state, expiration, and whether the quote has already been used.
 
-### 5.2. Tính chênh lệch tại server
+### 5.2. Server-side proration calculation
 
-Với ví dụ đơn giản, cùng đơn vị và chu kỳ, không xét các thành phần tài chính khác:
+With a simple example, same currency and cycle, ignoring other financial components:
 
 ~~~text
-Giá Starter: 100.000
-Giá Pro:     300.000
-Tỷ lệ thời gian còn lại: 12/30
+Starter price: 100,000
+Pro price:     300,000
+Remaining time ratio: 12/30
 
-Chênh lệch minh họa:
-  (300.000 - 100.000) × 12/30 = 80.000
+Illustrative difference:
+  (300,000 - 100,000) × 12/30 = 80,000
 ~~~
 
-Không triển khai tính chênh lệch bằng cách tin số tiền client gửi. Trong sản phẩm thật cần định nghĩa cách đo phần kỳ còn lại, giá đang được áp dụng cho khách, số lượng, ưu đãi, khoản ghi có và cách làm tròn.
+Never implement proration by trusting an amount sent by the client. Real products must define how remaining period fraction is measured, the customer's active price, quantities, promotions, credits, and rounding rules.
 
-Lưu số tiền bằng số nguyên theo đơn vị tiền tệ nhỏ nhất phù hợp, hoặc kiểu thập phân chính xác theo miền nghiệp vụ. Không dùng `double` cho phép tính tiền cần chính xác. Kiểm tra tràn số trước khi nhân, chia và cộng các thành phần.
+Store monetary amounts as integers in the appropriate minor currency unit, or an exact decimal type suitable for the business domain. Never use `double` for financial math requiring precision. Check for overflow before multiplying, dividing, and summing components.
 
-Nếu giá thay đổi sau khi quote được tạo, chính sách phải chọn rõ: giữ giá đã báo trong thời hạn, hoặc yêu cầu báo giá mới. Không thu một giá nhưng cấp quyền hoặc ghi sổ theo giá khác mà không có quyết định minh bạch.
+If prices change after a quote is created, policy must choose explicitly: honor the quoted price until expiration, or require a new quote. Never charge one price while granting entitlements or posting ledger entries at another without a transparent decision.
 
-### 5.3. Quote cũ phải thất bại có kiểm soát
+### 5.3. Stale quotes must fail predictably
 
-Sau khi tạo quote, các sự kiện sau có thể làm nó không còn áp dụng được:
+After creating a quote, the following events can render it inapplicable:
 
-- Subscription đã đổi gói qua một lệnh khác.
-- Kỳ hiện tại đã kết thúc hoặc chuyển sang kỳ mới.
-- Số lượng tính phí đã thay đổi.
-- Ưu đãi hết hiệu lực hoặc đã được dùng.
-- Trạng thái chuyển sang quá hạn thanh toán.
-- Gói đích không còn được bán theo chính sách đã chọn.
+- The subscription already switched plans via another command.
+- The current period ended or rolled over into a new period.
+- Billable quantity changed.
+- A promotion expired or was already consumed.
+- Status moved to past-due payment.
+- The target plan is no longer sold under the chosen policy.
 
-Lúc chấp nhận quote, khóa subscription và quote, rồi so sánh các điều kiện nguồn. Nếu không khớp, trả lỗi yêu cầu báo giá lại; không tự chuyển quote sang trạng thái nguồn mới để làm cho nó “hợp lệ”.
+When accepting a quote, lock the subscription and quote, then compare source conditions. If mismatched, return an error requiring a fresh quote; never silently rebase the quote onto the new source state to make it "valid."
 
-Đối với thời hạn, dùng đồng hồ server hoặc cơ sở dữ liệu và kiểm tra tại thời điểm quyết định sau khi chờ khóa. Không sử dụng thời gian do client khai báo. Cần quy định rõ mốc cuối là bao gồm hay loại trừ, ví dụ chấp nhận khi `now < expires_at`.
+For expiration, use the server or database clock and evaluate at the decision point after acquiring locks. Never use client-declared time. Specify whether the boundary is inclusive or exclusive, e.g., accepted when `now < expires_at`.
 
-## 6. State machine cho transition
+## 6. State machine for transitions
 
-Trạng thái subscription và trạng thái transition là hai trục khác nhau. Một subscription `ACTIVE` có thể có transition `WAITING_PAYMENT`; điều đó không cho phép cấp quyền đích ngay.
+Subscription state and transition state are two separate axes. An `ACTIVE` subscription may have a `WAITING_PAYMENT` transition; that does not allow granting target entitlements immediately.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> WAITING_PAYMENT: Cần thanh toán trước
-    REQUESTED --> SCHEDULED: Hạ cấp cuối kỳ
-    REQUESTED --> APPLIED: Được phép áp dụng ngay và không cần thu thêm
-    WAITING_PAYMENT --> READY: Xác nhận thanh toán phù hợp
-    WAITING_PAYMENT --> FAILED: Xác nhận thất bại cuối cùng
-    READY --> APPLIED: Kiểm tra lại và commit quyền
-    READY --> REVIEW_REQUIRED: Nguồn hoặc điều kiện đã thay đổi
-    SCHEDULED --> APPLIED: Đến hạn và đủ điều kiện
-    SCHEDULED --> CANCELLED: Hủy hợp lệ trước khi áp dụng
-    SCHEDULED --> REVIEW_REQUIRED: Không thể áp dụng an toàn
+    REQUESTED --> WAITING_PAYMENT: Upfront payment required
+    REQUESTED --> SCHEDULED: End-of-period downgrade
+    REQUESTED --> APPLIED: Immediate apply permitted and no extra charge needed
+    WAITING_PAYMENT --> READY: Matching payment confirmed
+    WAITING_PAYMENT --> FAILED: Final failure confirmed
+    READY --> APPLIED: Re-check and commit entitlements
+    READY --> REVIEW_REQUIRED: Source or conditions changed
+    SCHEDULED --> APPLIED: Due and eligible
+    SCHEDULED --> CANCELLED: Validly canceled before application
+    SCHEDULED --> REVIEW_REQUIRED: Cannot safely apply
     APPLIED --> [*]
     FAILED --> [*]
     CANCELLED --> [*]
 ~~~
 
-`REVIEW_REQUIRED` chặn việc cấp quyền tự động cho đến khi một quy trình đối soát hoặc xử lý có thẩm quyền giải quyết. Nó không có nghĩa được bỏ qua tiền đã thu hoặc giữ khách vô thời hạn mà không có hướng xử lý.
+`REVIEW_REQUIRED` blocks automatic entitlement granting until an authoritative reconciliation or resolution process settles it. It does not mean collected funds can be ignored or customers left hanging indefinitely without resolution.
 
-### 6.1. Mỗi cạnh có điều kiện riêng
+### 6.1. Each edge has its own conditions
 
-Ví dụ:
+Examples:
 
-- `REQUESTED → WAITING_PAYMENT`: quote được chấp nhận hợp lệ và cần một khoản thanh toán.
-- `WAITING_PAYMENT → READY`: khoản thanh toán có thẩm quyền khớp chủ thể, transition, số tiền, đơn vị và mục đích.
-- `READY → APPLIED`: revision nguồn còn đúng, quyền đích được phép và transition chưa áp dụng.
-- `SCHEDULED → APPLIED`: đã đến hạn, hạ cấp khả thi và cập nhật chu kỳ được phối hợp đúng.
-- `SCHEDULED → CANCELLED`: actor có quyền, thao tác hủy được cho phép và chưa bị worker áp dụng trước đó.
+- `REQUESTED → WAITING_PAYMENT`: quote validly accepted and a payment is required.
+- `WAITING_PAYMENT → READY`: authoritative payment matches principal, transition, amount, currency, and purpose.
+- `READY → APPLIED`: source revision still matches, target entitlements are allowed, and transition has not yet been applied.
+- `SCHEDULED → APPLIED`: due time reached, downgrade is feasible, and cycle update is properly coordinated.
+- `SCHEDULED → CANCELLED`: actor is authorized, cancellation is allowed, and worker has not already applied it.
 
-Không cung cấp một API chung cho phép client tùy ý gán `status`.
+Do not expose a generic API allowing clients to assign `status` arbitrarily.
 
-### 6.2. Timeout và hủy phải có ngữ nghĩa rõ
+### 6.2. Timeouts and cancellations need clear semantics
 
-Timeout mạng khi gọi nhà cung cấp không chứng minh thanh toán thất bại. Để transition chờ đối soát và truy vấn lại bằng định danh thao tác ổn định. Chỉ chuyển `FAILED` khi có căn cứ thất bại cuối cùng theo hợp đồng tích hợp.
+A network timeout calling the payment provider does not prove payment failed. Leave the transition awaiting reconciliation and query back using a stable operation identifier. Only transition to `FAILED` when final failure is confirmed per the integration contract.
 
-Trong chính sách ví dụ, người dùng được hủy lịch hạ cấp chưa áp dụng. Hủy một transition đang có khả năng thu tiền là quy trình khác: cần xác định khoản thu đã xảy ra chưa, có thể hủy ở provider không và có phải hoàn tiền không.
+In the example policy, users may cancel an unapplied scheduled downgrade. Canceling a transition that may already be collecting payment is a different workflow: determine whether capture occurred, whether it can be canceled at the provider, and whether a refund is needed.
 
-Nếu một khoản thu đến muộn cho transition đã kết thúc, phải đưa vào đối soát và xử lý bù phù hợp. Không chỉ bỏ qua sự kiện vì trạng thái hiện tại là `FAILED` hoặc `CANCELLED`.
+If a payment arrives late for an already terminated transition, route it to reconciliation and appropriate compensation. Do not simply drop the event because the current status is `FAILED` or `CANCELLED`.
 
-### 6.3. Gia hạn và chuyển gói tại cùng ranh giới kỳ
+### 6.3. Renewals and plan switches at the same period boundary
 
-Gia hạn và áp dụng hạ cấp không được là hai tác vụ độc lập cùng ghi kỳ hoặc gói mà không phối hợp.
+Renewal and downgrade application must not be two independent jobs both writing the period or plan without coordination.
 
-Một cách triển khai là một lệnh tại ranh giới kỳ: khóa subscription, xem lịch chuyển hợp lệ, xác định gói cho kỳ tiếp theo rồi cập nhật kỳ, gói, quyền và nghĩa vụ thanh toán theo cùng quyết định nghiệp vụ.
+One implementation pattern is a single boundary command: lock the subscription, inspect valid scheduled changes, determine the plan for the next period, and update period, plan, entitlements, and billing obligations under the same business decision.
 
-Nếu lệnh gia hạn cập nhật revision trước, worker hạ cấp không được bỏ qua xung đột revision để tiếp tục. Nó phải đi qua quy trình đánh giá lại đã được thiết kế. Không tự sửa `source_revision` của transition để tránh lỗi.
+If a renewal command updates the revision first, the downgrade worker must not bypass the revision conflict to continue. It must pass through the designed re-evaluation flow. Never overwrite `source_revision` on the transition to suppress the error.
 
-## 7. Hạ cấp và bảo vệ tài nguyên hiện có
+## 7. Downgrades and protecting existing resources
 
-### 7.1. Giới hạn mới không làm tài nguyên cũ tự biến mất
+### 7.1. Lower limits do not make old resources vanish
 
-Một tenant Pro có 40 thành viên yêu cầu xuống Starter với giới hạn 10. Hệ thống phải chọn chính sách cụ thể, chẳng hạn:
+A Pro tenant with 40 members requests a downgrade to Starter with a limit of 10. The system must pick an explicit policy, such as:
 
-- Yêu cầu giảm số thành viên trước thời điểm áp dụng.
-- Cho phép trạng thái vượt giới hạn có kiểm soát, chặn tạo mới nhưng vẫn cho đọc và xử lý tài nguyên cũ.
-- Yêu cầu quyết định chọn tài nguyên giữ lại qua một luồng riêng có quyền phù hợp.
+- Require reducing member count before the effective time.
+- Allow a controlled over-limit state, blocking new creations while still allowing reads and handling of old resources.
+- Require selecting retained resources through a separate appropriately authorized workflow.
 
-Bài này chọn cách đầu tiên: có thể ghi nhận lịch hạ cấp, nhưng chỉ áp dụng khi số thành viên và các tài nguyên liên quan đã phù hợp. Không tự xóa ngẫu nhiên 30 thành viên.
+This lesson chooses the first option: a downgrade schedule may be recorded, but is only applied once member count and related resources comply. Never randomly delete 30 members automatically.
 
-Nếu đến hạn vẫn vượt giới hạn, chuyển sang trạng thái xử lý theo chính sách và giữ dữ liệu. Đồng thời phải phối hợp việc tính phí: không cứ phát hành hóa đơn Starter trong khi giữ quyền Pro vô thời hạn, cũng không tự thu thêm một khoản ngoài quyết định đã được chấp nhận. Quy trình thương mại khi hạ cấp không thực hiện được cần được xác định rõ.
+If still over the limit when due, transition to a policy-defined handling state and preserve data. Billing must also be coordinated: do not issue Starter invoices while keeping Pro rights indefinitely, nor arbitrarily charge extra outside the approved decision. The commercial workflow when a downgrade cannot proceed must be explicitly defined.
 
-### 7.2. Kiểm tra tại lúc áp dụng và lúc tạo tài nguyên
+### 7.2. Checking at apply time and resource-creation time
 
-Kiểm tra số thành viên khi lập lịch chưa đủ. Tenant có thể thêm thành viên trước thời điểm hạ cấp.
+Checking member count when scheduling is not enough. The tenant can add members before the downgrade takes effect.
 
-Để không có race:
+To prevent races:
 
-1. Lệnh áp dụng hạ cấp và lệnh thêm thành viên dùng chung điểm đồng bộ trên subscription hoặc bản ghi hạn mức.
-2. Lệnh hạ cấp đọc lại lượng sử dụng dưới khóa.
-3. Sau khi Starter có hiệu lực, lệnh thêm thành viên kiểm tra giới hạn Starter hiện hành.
-4. Một lệnh thêm thành viên đã chờ khóa phải đánh giá lại gói sau khi lấy được khóa.
+1. The downgrade-apply command and add-member command share the same synchronization point on the subscription or quota record.
+2. The downgrade-apply command re-reads usage under the lock.
+3. Once Starter takes effect, the add-member command enforces the active Starter limit.
+4. An add-member command that waited on a lock must re-evaluate the plan after acquiring the lock.
 
-Truy vấn `COUNT(*)` trong một transaction không tự ngăn transaction khác thêm thành viên. Có thể dùng bộ đếm được cập nhật nguyên tử hoặc một giao thức khóa thống nhất cho tất cả đường tạo và xóa thành viên.
+A `COUNT(*)` query inside one transaction does not stop another transaction from adding members. Use an atomically updated counter or a unified locking protocol across all member creation and deletion paths.
 
-### 7.3. Chặn vòng lặp nâng cấp, dùng quyền rồi hạ cấp
+### 7.3. Blocking the upgrade, use-rights, then downgrade loop
 
-Một hành vi lạm dụng là nâng cấp để chạy tác vụ đắt, rồi hạ cấp hoặc hủy trước khi thanh toán được xác nhận. Biện pháp cốt lõi là chỉ cấp quyền theo điều kiện thanh toán và thời điểm hiệu lực đã định.
+One abuse pattern is upgrading to run expensive workloads, then downgrading or canceling before payment is confirmed. The core defense is granting entitlements strictly per payment conditions and defined effective timing.
 
-Các biện pháp khác tùy chính sách:
+Additional measures depending on policy:
 
-- Không hoàn lại phần tài nguyên đã tiêu thụ bằng việc thay gói.
-- Không cấp lại trial, coupon hoặc credit chào mừng mỗi lần quay lại gói.
-- Gắn ưu đãi với danh tính quyền lợi bền vững.
-- Ghi nhận tiêu thụ theo kỳ hoặc nguồn cấp, không theo nhãn gói hiện tại.
-- Nếu áp dụng thời gian chờ hoặc giới hạn số lần đổi, kiểm tra tại server và không dùng chúng thay cho tính đúng của transaction.
+- Do not refund already consumed resources via plan switching.
+- Do not re-issue trials, coupons, or welcome credits on every return to a plan.
+- Bind promotions to a durable benefit identity.
+- Track consumption by period or grant source, not by current plan label.
+- If cooldowns or switch-frequency limits are applied, enforce them server-side and never substitute them for transactional correctness.
 
-Một thao tác hợp lệ riêng lẻ vẫn có thể trở thành lạm dụng khi kết hợp thành chuỗi. Vì vậy cần kiểm tra cả hành trình nâng cấp → sử dụng → hạ cấp → nâng cấp lại.
+An individually valid operation can still become abusive when chained in sequence. Therefore, test the entire journey: upgrade → consume → downgrade → re-upgrade.
 
-## 8. Transaction cục bộ và kiểm soát đồng thời
+## 8. Local transactions and concurrency control
 
-### 8.1. Một điểm tuần tự hóa trên subscription
+### 8.1. A single serialization point on the subscription
 
-Một chiến lược tham chiếu là mọi lệnh ảnh hưởng việc chuyển gói đều khóa hàng subscription trước khi đọc và sửa trạng thái nghiệp vụ:
+A reference strategy is for every command affecting plan transitions to lock the subscription row before reading and mutating business state:
 
 ~~~sql
 SELECT *
@@ -375,15 +375,15 @@ WHERE tenant_id = :tenant_id
 FOR UPDATE;
 ~~~
 
-Các luồng chấp nhận quote, áp dụng transition, hủy lịch, thay số lượng tính phí và gia hạn phải có thứ tự khóa tương thích. Nếu có thêm các hàng liên quan, có thể thống nhất thứ tự subscription → quote/transition → hạn mức → bản ghi tài chính cục bộ.
+Flows for accepting quotes, applying transitions, canceling schedules, changing billable quantities, and renewals must use compatible lock ordering. If additional related rows are involved, standardize an order such as subscription → quote/transition → quota → local financial records.
 
-Đây không phải yêu cầu rằng mọi hệ thống phải dùng khóa bi quan. Optimistic locking hoặc isolation phù hợp cũng có thể đúng nếu bảo vệ đủ dữ kiện và xử lý xung đột toàn lệnh. Mục đích là xác định rõ request nào thắng và request nào phải đọc lại trạng thái.
+This does not mandate that every system use pessimistic locking. Optimistic locking or suitable isolation can also be correct if they protect all relevant facts and handle whole-command conflicts. The goal is to determine unambiguously which request wins and which must re-read state.
 
-Đừng giữ khóa cơ sở dữ liệu trong lúc chờ API thanh toán. Lời gọi mạng có độ trễ và kết quả không chắc chắn; nó không thể được rollback bằng transaction SQL.
+Never hold database locks while awaiting a payment API. Network calls have latency and uncertain outcomes; they cannot be rolled back by a SQL transaction.
 
-### 8.2. Constraint bảo vệ các điểm quan trọng
+### 8.2. Constraints protecting critical invariants
 
-Với bảng transition đã có các cột tương ứng, có thể dùng ràng buộc:
+Assuming the transition table has the corresponding columns, constraints can be used:
 
 ~~~sql
 CREATE UNIQUE INDEX one_open_transition_per_subscription
@@ -400,15 +400,15 @@ CREATE UNIQUE INDEX one_transition_per_quote
 ON subscription_transition (tenant_id, quote_id);
 ~~~
 
-Index đầu bảo đảm không có hai transition đang mở cho cùng subscription. Index sau ngăn một quote được chấp nhận thành nhiều transition độc lập.
+The first index guarantees no two open transitions exist for the same subscription. The second prevents one quote from being accepted into multiple independent transitions.
 
-Trong lược đồ đầy đủ, khóa ngoại ghép phải liên kết subscription, quote và transition theo tenant. Cần thêm các kiểm tra miền trạng thái, số tiền, đơn vị, mốc thời gian và tham chiếu provider phù hợp.
+In a full schema, composite foreign keys must link subscription, quote, and transition by tenant. Add domain checks for statuses, amounts, currencies, timestamps, and provider references as appropriate.
 
-Constraint không tự quyết định actor có quyền hay giá có hợp lệ. Nó là lớp bảo vệ bổ sung cho các bất biến có thể biểu diễn ở cơ sở dữ liệu.
+Constraints do not decide whether an actor is authorized or whether a price is valid. They serve as an additional layer of defense for invariants expressible in the database.
 
-### 8.3. Chấp nhận yêu cầu không có side effect mạng trong transaction
+### 8.3. Accepting requests with no network side effects inside the transaction
 
-Phác thảo Java sau là mã giả, không phải triển khai hoàn chỉnh:
+The following Java outline is pseudocode, not a complete implementation:
 
 ~~~java
 TransitionResult accept(
@@ -468,22 +468,22 @@ TransitionResult accept(
 }
 ~~~
 
-Nếu chính sách yêu cầu quyền thu hồi có hiệu lực ngay khi transaction thu hồi commit, `requireCurrentBillingAuthority` phải dùng một cơ chế đồng bộ tương ứng với luồng thu hồi. Chỉ gọi một cache role cũ không đáp ứng yêu cầu đó.
+If policy requires permission revocation to take effect as soon as the revocation transaction commits, `requireCurrentBillingAuthority` must use a synchronization mechanism coordinated with the revocation flow. Reading only a stale role cache does not satisfy that requirement.
 
-Mọi lỗi sau khi ghi một phần phải làm rollback toàn transaction. Không bắt exception rồi trả lỗi bình thường mà vô tình commit transition, quote hoặc outbox dở dang.
+Any error after partial writes must roll back the entire transaction. Never catch an exception and return a normal error response while accidentally committing half-written transitions, quotes, or outbox entries.
 
-### 8.4. Áp dụng phải là một phép chuyển có điều kiện
+### 8.4. Application must be a conditional state transition
 
-Worker hoặc handler xác nhận thanh toán không được chỉ ghi gói mới. Nó cần:
+The worker or payment-confirmation handler must not merely write the new plan. It needs to:
 
-1. Khóa subscription và transition theo thứ tự chung.
-2. Nếu transition đã `APPLIED`, trả kết quả đã có, không tạo thêm hiệu ứng.
-3. Kiểm tra trạng thái cho phép, điều kiện thời gian và xác nhận thanh toán nếu cần.
-4. Kiểm tra nguồn, revision, tài nguyên và chính sách hiện tại.
-5. Cập nhật gói, giá, quyền và revision cùng trạng thái transition trong một transaction.
-6. Ghi audit và outbox để cập nhật các hệ thống phụ trợ sau commit.
+1. Lock the subscription and transition in the shared order.
+2. If the transition is already `APPLIED`, return the existing result and produce no extra side effects.
+3. Verify permitted state, timing conditions, and payment confirmation if required.
+4. Verify source, revision, resources, and current policy.
+5. Update plan, price, entitlements, revision, and transition status in a single transaction.
+6. Write audit and outbox records to update downstream systems after commit.
 
-Ví dụ phần cập nhật có điều kiện:
+Example conditional update:
 
 ~~~sql
 UPDATE subscription
@@ -498,171 +498,171 @@ WHERE tenant_id = :tenant_id
 RETURNING effective_revision;
 ~~~
 
-Phải có đúng một hàng được cập nhật. Giá trị đích và revision nguồn lấy từ transition đã được xác thực dưới khóa, không lấy trực tiếp từ webhook hoặc request.
+Exactly one row must be updated. Target values and source revision are taken from the locked, verified transition—never directly from a webhook or request.
 
-Đây chỉ là phần SQL minh họa. Các thay đổi quyền được vật chất hóa, dữ liệu kỳ khi cần, trạng thái transition và bằng chứng ghi sổ vẫn phải thuộc cùng transaction. Nếu một bước thất bại, tất cả rollback.
+This is only the illustrative SQL portion. Materialized entitlement changes, period data if needed, transition status, and ledger evidence must still belong to the same transaction. If any step fails, all roll back.
 
-Không coi việc câu `UPDATE` trả 0 hàng là thành công. Nếu đã thu tiền nhưng nguồn thay đổi, chuyển quy trình sang đối soát theo thiết kế; không tự áp dụng gói đích trên một nguồn khác.
+Never treat an `UPDATE` returning 0 rows as success. If funds were already collected but the source changed, route the workflow to reconciliation per design; never force-apply the target plan onto a different source.
 
-### 8.5. Quyền đọc phải thống nhất sau commit
+### 8.5. Read permissions must be consistent after commit
 
-Nếu hệ thống có bảng entitlement, dùng cùng transaction để cập nhật nó và ghi `effective_revision` tương ứng. Nếu quyền được suy trực tiếp từ plan version bất biến, quyết định truy cập cần đọc một trạng thái subscription nhất quán.
+If the system maintains an entitlements table, update it in the same transaction and record the corresponding `effective_revision`. If entitlements are derived directly from immutable plan versions, access decisions must read a consistent subscription state.
 
-Cache và token dài hạn có thể giữ quyền Pro sau khi Starter đã có hiệu lực. Với thao tác cần thu hồi quyền ngay theo chính sách, hãy kiểm tra phiên bản hiện hành ở nguồn tin cậy hoặc dùng cơ chế vô hiệu hóa có bảo đảm phù hợp. Không coi việc đã phát một sự kiện là bằng chứng mọi cache đã được cập nhật.
+Caches and long-lived tokens may still retain Pro access after Starter has taken effect. For operations requiring immediate revocation per policy, check the current revision at the source of truth or use an invalidation mechanism with matching guarantees. Never treat merely publishing an event as proof that all caches have updated.
 
-Client có thể hiển thị tiến độ từ dữ liệu cache, nhưng API thực thi tài nguyên phải quyết định theo quyền có hiệu lực.
+Clients may display progress from cached data, but resource-enforcing APIs must decide based on effective entitlements.
 
-## 9. Idempotency và danh tính nghiệp vụ
+## 9. Idempotency and business identity
 
-### 9.1. Retry cùng ý định
+### 9.1. Retrying the same intent
 
-Tình huống:
+Scenario:
 
 ~~~text
-Server tạo transition T và commit.
-Kết nối đứt trước khi response tới client.
-Client gửi lại cùng yêu cầu.
+Server creates transition T and commits.
+Connection drops before response reaches client.
+Client resends the same request.
 ~~~
 
-Nếu server tạo transition mới, có thể tạo thêm phiên thanh toán hoặc thêm nghĩa vụ thu tiền. Một idempotency key bền vững cần gắn với:
+If the server creates a new transition, it could create an extra payment session or extra billing obligation. A durable idempotency key should bind:
 
 ~~~text
 tenant + actor + operation_version + idempotency_key
 ~~~
 
-Fingerprint của yêu cầu bao gồm subscription, quote, expected revision và các trường ảnh hưởng hiệu ứng. Cần canonicalize dữ liệu trước khi hash; không dùng JSON thô có thứ tự thuộc tính không ổn định.
+The request fingerprint includes subscription, quote, expected revision, and effect-bearing fields. Canonicalize data before hashing; never hash raw JSON with unstable property ordering.
 
-Cùng key và cùng fingerprint: trả lại kết quả đã lưu. Cùng key nhưng khác fingerprint: báo xung đột, không thực hiện nội dung mới.
+Same key and same fingerprint: return the stored result. Same key but different fingerprint: report conflict and execute nothing new.
 
-Bản ghi idempotency cho việc tiếp nhận phải commit cùng transition và outbox. Một cache riêng không đủ chứng minh transition đã được tạo hoặc chưa.
+The intake idempotency record must commit alongside the transition and outbox. A separate cache alone does not reliably prove whether a transition was created.
 
-### 9.2. Response được phát lại có thể là trạng thái ban đầu
+### 9.2. Replayed responses may reflect the initial state
 
-Nếu lần đầu trả `202` với transition đang `WAITING_PAYMENT`, lần retry có thể phát lại đúng response đã lưu dù transition hiện đã `APPLIED`. Response nên chứa transition ID và đường dẫn tra trạng thái hiện tại.
+If the initial call returned `202` with the transition in `WAITING_PAYMENT`, a retry may replay that exact stored response even if the transition is now `APPLIED`. The response should include the transition ID and a status lookup URL.
 
-Không chạy lại toàn bộ thanh toán chỉ vì response idempotency mô tả trạng thái đang chờ. Idempotency bảo vệ hiệu ứng của lệnh tiếp nhận; API đọc phản ánh tiến độ hiện tại.
+Never re-run the entire payment simply because the idempotency response describes a pending state. Idempotency protects the side effects of the intake command; read APIs reflect current progress.
 
-Khi trả kết quả cũ, vẫn kiểm tra actor, tenant và quyền đọc đối tượng. Khóa không phải token trao quyền truy cập vĩnh viễn.
+When returning a stored result, still verify the actor, tenant, and object read permissions. A key is not a perpetual access token.
 
-### 9.3. Khác key vẫn không được nhận lại cùng quyền lợi
+### 9.3. Different keys still must not claim the same benefit twice
 
-Idempotency không ngăn người dùng gửi cùng quote với hai key mới. Vì vậy còn cần:
+Idempotency does not prevent a user from submitting the same quote with two different keys. Therefore, you also need:
 
-- Một quote chỉ liên kết một transition.
-- Một subscription chỉ có một transition mở.
-- Transition áp dụng có điều kiện theo trạng thái và revision.
-- Một thao tác thanh toán có khóa ổn định theo transition, không theo mỗi lần worker chạy.
-- Ưu đãi hoặc quyền dùng thử có định danh quyền lợi riêng.
+- One quote linked to at most one transition.
+- One subscription having at most one open transition.
+- Conditional transition application based on state and revision.
+- Payment operations keyed stably by transition, not per worker attempt.
+- Promotions or trials tracked by dedicated benefit identifiers.
 
-Nếu bản ghi idempotency được dọn sau một khoảng thời gian, các bằng chứng nghiệp vụ còn hiệu lực vẫn phải ngăn một quote hoặc khoản thanh toán cũ được sử dụng lại.
+If idempotency records are pruned after a retention period, valid business records must continue preventing an old quote or payment from being reused.
 
-### 9.4. Hủy lịch và áp dụng cũng cần chống lặp
+### 9.4. Schedule cancellation and application also need deduplication
 
-Lệnh hủy hạ cấp nên cập nhật có điều kiện từ `SCHEDULED` sang `CANCELLED`. Lặp lại lệnh hủy không được hoàn tiền hoặc cấp ưu đãi nhiều lần.
+A downgrade cancellation command should conditionally transition from `SCHEDULED` to `CANCELLED`. Repeating the cancel command must not trigger multiple refunds or promotions.
 
-Nếu worker áp dụng và người dùng hủy cùng lúc, khóa subscription và transition giúp chỉ một nhánh thắng:
+If the apply worker and user cancellation run concurrently, locking the subscription and transition ensures only one branch wins:
 
 ~~~text
-Hủy thắng:
-  Transition CANCELLED; worker không được áp dụng.
+Cancel wins:
+  Transition CANCELLED; worker must not apply.
 
-Áp dụng thắng:
-  Transition APPLIED; hủy không được biến lịch sử thành chưa từng áp dụng.
-  Muốn quay lại gói cũ phải tạo một quyết định chuyển mới theo chính sách.
+Apply wins:
+  Transition APPLIED; canceling cannot rewrite history as unapplied.
+  Returning to the old plan requires creating a new transition decision per policy.
 ~~~
 
-## 10. Phối hợp với hệ thống thanh toán
+## 10. Coordinating with the payment system
 
-### 10.1. Không có một transaction SQL bao trùm nhà cung cấp
+### 10.1. No single SQL transaction spans the provider
 
-Luồng tham chiếu dùng các bước bền vững:
+The reference flow uses durable steps:
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant A as API
-    participant D as Cơ sở dữ liệu
+    participant D as Database
     participant W as Worker
-    participant P as Nhà cung cấp
+    participant P as Provider
 
-    C->>A: Chấp nhận quote và gửi key
-    A->>D: Ghi transition, idempotency, outbox
+    C->>A: Accept quote with key
+    A->>D: Write transition, idempotency, outbox
     D-->>A: Commit
-    A-->>C: 202 và transition ID
-    W->>D: Nhận tác vụ outbox
-    W->>P: Tạo hoặc tra khoản thanh toán bằng khóa ổn định
-    P-->>W: Kết quả hoặc trạng thái chưa rõ
+    A-->>C: 202 and transition ID
+    W->>D: Claim outbox task
+    W->>P: Create or look up payment with stable key
+    P-->>W: Result or uncertain outcome
     P->>A: Webhook
-    A->>D: Ghi inbox và đối chiếu transition
-    W->>D: Áp dụng sau xác nhận hợp lệ
+    A->>D: Write inbox and reconcile transition
+    W->>D: Apply after valid confirmation
 ~~~
 
-Đây là phối hợp qua nhiều transaction và một hệ thống ngoài. Mục tiêu là các bước có thể retry, tìm lại kết quả và phục hồi, không phải hứa rằng mọi tác động xảy ra tức thời cùng nhau.
+This coordinates across multiple transactions and an external system. The goal is for steps to be retryable, queryable, and recoverable—not promising that all effects occur instantaneously together.
 
-### 10.2. Khóa thanh toán ổn định theo thao tác
+### 10.2. Payment keys stable per operation
 
-Worker có thể nhận cùng outbox nhiều lần. Khóa gửi provider nên xuất phát từ danh tính thao tác, ví dụ:
+A worker may receive the same outbox item multiple times. The key sent to the provider should derive from the operation identity, for example:
 
 ~~~text
 plan-transition:{transition-id}:payment:v1
 ~~~
 
-Cùng một bước retry dùng lại khóa đó. Không tạo khóa mới theo timestamp mỗi lần thử vì provider có thể hiểu là một khoản thu mới.
+Retries of the same step reuse that key. Never generate a new key from a timestamp on every attempt, as the provider may treat it as a new charge.
 
-Phải hiểu phạm vi và thời hạn idempotency của hệ thống ngoài khi tích hợp. Khi kết quả chưa rõ hoặc thời hạn khóa đã qua, tra đối tượng liên quan và đối soát trước khi tạo khoản thu mới.
+Understand the external system's idempotency scope and retention window when integrating. When an outcome is uncertain or the key window has passed, look up the related object and reconcile before creating a new charge.
 
-Định danh provider, liên kết transition và trạng thái xử lý phải được lưu bền vững. Nếu provider đã tạo đối tượng nhưng worker chết trước khi lưu ID, lần chạy sau cần tìm lại theo định danh đã được thiết kế; không mặc định rằng “không có ID cục bộ” nghĩa là “chưa có khoản thu”.
+Provider identifiers, transition links, and processing statuses must be persisted durably. If the provider created an object but the worker crashed before saving the ID, the next run must look it up using the designed identifier; never assume "no local ID" means "no charge occurred."
 
-### 10.3. Webhook hợp lệ chưa chắc đủ điều kiện đổi gói
+### 10.3. A valid webhook may not suffice to switch plans
 
-Trình tự xử lý cần bao gồm:
+Processing order should include:
 
-1. Xác minh nguồn webhook theo cơ chế của provider, đúng tài khoản tích hợp và dữ liệu gốc được yêu cầu.
-2. Ghi hoặc nhận diện event bằng một inbox có ràng buộc duy nhất trong phạm vi provider account.
-3. Đối chiếu đối tượng thanh toán với liên kết đã lưu phía server.
-4. Xác định trạng thái thanh toán có thẩm quyền; nếu cần, truy vấn lại đối tượng provider.
-5. So subscription, chủ thể thanh toán, transition, số tiền, đơn vị và mục đích.
-6. Chỉ thực hiện chuyển trạng thái được phép.
-7. Ghi kết quả xử lý bền vững rồi phản hồi theo hợp đồng retry của tích hợp.
+1. Verify webhook origin per the provider's mechanism, matching the exact integration account and raw request payload.
+2. Record or identify the event using an inbox uniquely constrained within the provider account scope.
+3. Reconcile the payment object against the link stored server-side.
+4. Determine authoritative payment status; if needed, re-query the provider object.
+5. Verify matching subscription, billing principal, transition, amount, currency, and purpose.
+6. Perform only permitted state transitions.
+7. Persist the processing outcome durably before responding per the integration's retry contract.
 
-Chữ ký đúng chỉ chứng minh sự kiện đến từ nguồn được xác thực theo cơ chế đó. Một sự kiện thật về hóa đơn kỳ trước không phải căn cứ nâng cấp cho transition kỳ này.
+A valid signature only proves the event came from the source authenticated by that mechanism. A genuine event about last period's invoice is not grounds to upgrade this period's transition.
 
-Metadata hoặc một transition ID trong sự kiện cũng không đủ nếu không đối chiếu với liên kết đã được server thiết lập. Không cho phép một khoản thanh toán của tenant khác bảo chứng cho transition hiện tại.
+Metadata or a transition ID inside the event is also insufficient without reconciling against the server-established link. Never allow a payment from another tenant to back the current transition.
 
-### 10.4. Sự kiện có thể trùng hoặc đến sai thứ tự
+### 10.4. Events may be duplicated or arrive out of order
 
-Các tình huống phải dự kiến:
+Scenarios to anticipate:
 
-| Tình huống | Cách bảo vệ |
+| Scenario | Protection |
 | --- | --- |
-| Cùng event ID được gửi lại | Unique inbox và xử lý có thể retry |
-| Hai event ID khác nhau cùng nói về một khoản thanh toán | Chuyển trạng thái có điều kiện và liên kết thanh toán duy nhất |
-| Event thất bại cũ đến sau xác nhận thành công | Đối chiếu trạng thái có thẩm quyền, không ghi đè mù |
-| Webhook đến trước khi worker lưu provider object ID | Giữ sự kiện để đối soát hoặc liên kết qua tham chiếu server được kiểm chứng |
-| Event đúng chữ ký nhưng sai số tiền hoặc đơn vị | Không cấp quyền; đưa vào điều tra hoặc đối soát |
-| Thanh toán thành công nhưng áp dụng quyền bị lỗi | Giữ bằng chứng đã thu và retry bước áp dụng an toàn |
-| Hoàn tiền hoặc tranh chấp thực sự xảy ra sau đó | Đi qua quy trình tài chính và thu hồi quyền riêng |
+| Same event ID redelivered | Unique inbox and retryable processing |
+| Two different event IDs referring to the same payment | Conditional state transitions and unique payment linkage |
+| Stale failure event arriving after success confirmation | Reconcile authoritative state; never overwrite blindly |
+| Webhook arrives before worker saves provider object ID | Hold event for reconciliation or link via verified server reference |
+| Validly signed event with wrong amount or currency | Do not grant entitlements; route to investigation or reconciliation |
+| Payment succeeds but applying entitlements fails | Preserve payment evidence and safely retry the apply step |
+| Genuine refund or dispute occurs later | Flow through financial workflow and separate entitlement revocation |
 
-Không coi mọi event thất bại đến muộn là vô nghĩa: nó có thể mô tả một sự kiện tài chính mới. Cần phân biệt một thông báo cũ với một hành động đảo ngược mới có thẩm quyền.
+Do not treat every late failure event as meaningless: it could describe a new financial event. Distinguish a stale notification from a new authoritative reversal action.
 
-Nếu inbox được ghi nhận ở transaction đầu rồi xử lý sau, phải có trạng thái như received/processing/handled và cơ chế phục hồi. Không đánh dấu “đã xử lý” chỉ vì đã nhận webhook rồi bỏ mất bước áp dụng khi process chết.
+If the inbox is recorded in a first transaction and processed later, maintain states like received/processing/handled with a recovery mechanism. Never mark "processed" simply upon receiving a webhook and then drop the apply step if the process crashes.
 
-### 10.5. Tiền đã thu nhưng transition không thể áp dụng
+### 10.5. Payment collected but transition cannot be applied
 
-Ví dụ thanh toán thành công trong lúc subscription bị đình chỉ vì một lý do khác. Không tự ghi đè trạng thái đình chỉ để cấp Pro.
+For example, payment succeeds while the subscription is suspended for another reason. Never silently overwrite the suspension status to grant Pro.
 
-Có thể:
+Options include:
 
-- Retry áp dụng nếu lỗi chỉ là tạm thời và mọi điều kiện còn đúng.
-- Đưa vào `REVIEW_REQUIRED` khi trạng thái nguồn hoặc chính sách đã thay đổi.
-- Thực hiện hoàn tiền hoặc điều chỉnh bằng một workflow có định danh và chống lặp riêng.
-- Thông báo tiến độ cho người dùng qua trạng thái transition.
+- Retry application if the error is transient and all preconditions still hold.
+- Route to `REVIEW_REQUIRED` when source state or policy has changed.
+- Issue a refund or adjustment via a separate workflow with its own identifier and deduplication.
+- Surface progress to the user via the transition status.
 
-Mọi bù trừ đều cần bằng chứng và tính idempotent. Không “rollback” một khoản thanh toán ngoài hệ thống bằng cách chỉ xóa transition cục bộ.
+Every compensation requires evidence and idempotency. Never "roll back" an external payment simply by deleting the local transition.
 
-## 11. Hợp đồng API và quan sát vận hành
+## 11. API contract and operational observability
 
-### 11.1. Response thể hiện trạng thái thực
+### 11.1. Responses reflect true state
 
 ~~~json
 {
@@ -677,201 +677,201 @@ Mọi bù trừ đều cần bằng chứng và tính idempotent. Không “roll
 }
 ~~~
 
-Trong response này, `IMMEDIATE` nghĩa là áp dụng ngay khi đủ điều kiện, không có nghĩa đã được phép dùng Pro ngay lúc đọc response. `effectiveAt` thực tế chỉ được chốt theo chính sách sau khi điều kiện đã đạt.
+In this response, `IMMEDIATE` means applied immediately once conditions are satisfied—not that Pro is already usable when reading this response. Actual `effectiveAt` is only finalized per policy once conditions are met.
 
-Một số lỗi minh họa:
+Illustrative error codes:
 
-| Lỗi | Ý nghĩa | Hành vi client |
+| Error | Meaning | Client behavior |
 | --- | --- | --- |
-| `QUOTE_EXPIRED` | Quá thời hạn chấp nhận | Lấy quote mới |
-| `SOURCE_REVISION_CHANGED` | Nguồn không còn khớp | Đọc trạng thái rồi báo giá lại |
-| `TRANSITION_ALREADY_OPEN` | Có quy trình đang diễn ra | Theo dõi hoặc hủy theo quyền |
-| `TARGET_PLAN_NOT_ALLOWED` | Không được chuyển sang đích này | Chọn gói được phép |
-| `IDEMPOTENCY_KEY_REUSED` | Cùng key nhưng khác nội dung | Không retry nội dung mới bằng key cũ |
-| `DOWNGRADE_USAGE_CONFLICT` | Tài nguyên chưa phù hợp gói đích | Xử lý tài nguyên theo chính sách |
-| `PAYMENT_STATE_UNCERTAIN` | Chưa xác định được kết quả bên ngoài | Theo dõi, không tạo khoản thu khác tùy tiện |
+| `QUOTE_EXPIRED` | Past acceptance deadline | Request a new quote |
+| `SOURCE_REVISION_CHANGED` | Source no longer matches | Read current state and re-quote |
+| `TRANSITION_ALREADY_OPEN` | A workflow is already in progress | Monitor or cancel per permissions |
+| `TARGET_PLAN_NOT_ALLOWED` | Cannot transition to this target | Choose an allowed plan |
+| `IDEMPOTENCY_KEY_REUSED` | Same key with different payload | Do not retry new payload with old key |
+| `DOWNGRADE_USAGE_CONFLICT` | Resources do not fit target plan | Adjust resources per policy |
+| `PAYMENT_STATE_UNCERTAIN` | External result undetermined | Monitor; do not arbitrarily trigger another charge |
 
-Mã HTTP cụ thể là hợp đồng của sản phẩm. Có thể dùng `409` cho xung đột trạng thái và `403` hoặc `404` cho đối tượng ngoài quyền theo chính sách che giấu tồn tại; không để thông báo lỗi tiết lộ dữ liệu tenant khác.
+Specific HTTP status codes are part of the product contract. You may use `409` for state conflicts and `403` or `404` for out-of-scope objects per existence-hiding policy; never let error messages leak another tenant's data.
 
-### 11.2. Audit cần tái dựng được quyết định
+### 11.2. Audits must reconstruct decisions
 
-Một bản ghi chuyển gói nên liên kết được:
+A plan-transition record should link:
 
-- Actor hoặc service identity, tenant và subscription.
-- Transition, quote và idempotency request.
-- Gói nguồn, gói đích, revision và phiên bản chính sách.
-- Thời điểm yêu cầu, thời điểm đủ điều kiện và thời điểm áp dụng.
-- Tham chiếu khoản thanh toán cùng kết quả đối soát.
-- Lý do từ chối, hủy hoặc đưa sang xử lý bổ sung.
-- Các sự kiện cập nhật quyền và phiên bản quyền đã commit.
+- Actor or service identity, tenant, and subscription.
+- Transition, quote, and idempotency request.
+- Source plan, target plan, revision, and policy version.
+- Request time, eligibility-met time, and application time.
+- Payment reference along with reconciliation result.
+- Reason for rejection, cancellation, or escalation to manual handling.
+- Committed entitlement-update events and entitlement versions.
 
-Không ghi token xác thực hoặc thông tin thanh toán bí mật không cần thiết vào log.
+Never log authentication tokens or unnecessary sensitive payment details.
 
-### 11.3. Đối soát và cảnh báo theo bất biến
+### 11.3. Reconciliation and invariant-based alerting
 
-Theo dõi các trường hợp như:
+Monitor cases such as:
 
-- Có thanh toán đã xác nhận nhưng transition chưa áp dụng quá thời gian xử lý dự kiến.
-- Transition `APPLIED` nhưng subscription không mang gói hoặc revision đã ghi nhận.
-- Có hai transition mở cho cùng subscription.
-- Quote đã được dùng nhưng không có transition tương ứng.
-- Khoản thu được liên kết với nhiều transition ngoài mô hình cho phép.
-- Webhook hoặc outbox liên tục retry.
-- Lịch hạ cấp quá hạn mà chưa có kết quả rõ ràng.
-- Số lần đổi gói, hủy, hoàn tiền hoặc nhận ưu đãi bất thường.
+- Confirmed payment exists, but transition remains unapplied past expected processing time.
+- Transition is `APPLIED`, but subscription does not carry the recorded plan or revision.
+- Two open transitions exist for the same subscription.
+- A quote is marked used, yet no corresponding transition exists.
+- A payment is linked to more transitions than the model permits.
+- Webhooks or outbox entries continuously retry.
+- An overdue downgrade schedule lacks a clear outcome.
+- Unusual rates of plan switches, cancellations, refunds, or promotion claims.
 
-Đọc dữ liệu đối soát trong snapshot nhất quán khi so nhiều bảng. Phát hiện sai lệch không được dẫn đến việc sửa trực tiếp số tiền hoặc quyền để làm các bảng trông khớp; cần quy trình điều chỉnh có thẩm quyền và dấu vết.
+Read reconciliation data in a consistent snapshot when comparing multiple tables. Detecting drift must never lead to directly editing amounts or entitlements to make tables appear consistent; an authorized, audited adjustment workflow is required.
 
-## 12. Kiểm thử theo tình huống tấn công logic
+## 12. Business logic attack test scenarios
 
-### 12.1. Quyền, báo giá và dữ liệu đầu vào
+### 12.1. Permissions, quotes, and input data
 
-| Ca kiểm thử | Hành vi tấn công | Kết quả cần chứng minh |
+| Test case | Attack behavior | Outcome to prove |
 | --- | --- | --- |
-| Subscription ngoài tenant | Đổi ID trên URL | Không đọc hoặc sửa đối tượng ngoài phạm vi |
-| Quote của subscription khác | Giữ URL nhưng thay quote ID | Từ chối trước hiệu ứng |
-| Gói nội bộ | Gửi trực tiếp ID không xuất hiện trên UI | Không mua được gói ngoài chính sách |
-| Sửa giá hoặc hạn mức | Thêm trường giá, seat limit, paid flag | Không ảnh hưởng quyết định của server |
-| Quote hết hạn | Chấp nhận tại và sau mốc hết hạn | Tuân thủ chính xác quy tắc thời gian |
-| Quote cũ sau gia hạn | Dùng revision hoặc kỳ trước | Yêu cầu đánh giá lại, không áp dụng mù |
-| Thay số lượng tính phí | Sửa seats sau khi lấy quote | Không thu giá cũ cho cấu hình mới |
-| Mất quyền trong lúc chờ | Thu hồi quyền trước điểm quyết định | Kết quả theo cơ chế đồng bộ đã công bố |
-| Sửa ưu đãi | Dùng mã hoặc quyền lợi đã tiêu thụ | Không nhận lại quyền lợi |
-| Tràn hoặc làm tròn bất lợi | Dùng lượng lớn, phần kỳ rất nhỏ, đổi chu kỳ nhiều lần | Số tiền theo chính sách, không wrap-around |
+| Cross-tenant subscription | Swap ID in URL | Cannot read or modify out-of-scope object |
+| Another subscription's quote | Keep URL but swap quote ID | Rejected before side effects |
+| Internal plan | Directly submit ID hidden from UI | Cannot purchase out-of-policy plan |
+| Tamper price or limits | Add price, seat limit, or paid flag | Server decision unaffected |
+| Expired quote | Accept at and after expiration timestamp | Exact boundary rule respected |
+| Stale quote after renewal | Use prior revision or period | Requires re-evaluation; never blindly applied |
+| Change billable quantity | Edit seats after obtaining quote | Never charges old price for new configuration |
+| Permission lost while pending | Revoke permission before decision point | Outcome matches published synchronization mechanism |
+| Tamper promotions | Reuse already consumed code or benefit | Benefit not granted again |
+| Overflow or favorable rounding | Huge quantities, tiny period fractions, frequent cycle switches | Amounts follow policy with no wrap-around |
 
-### 12.2. Đồng thời và retry
+### 12.2. Concurrency and retries
 
-**Ca A — Hai quote khác nhau cùng được chấp nhận**
+**Case A — Two different quotes accepted concurrently**
 
 ~~~text
-Ban đầu:
+Initial state:
   Subscription ACTIVE, effective_revision = 7
-  Không có transition mở
-  Hai quote đều tính từ revision 7
+  No open transition
+  Two quotes both computed from revision 7
 
-Chạy hai lệnh chấp nhận đồng thời với hai key khác nhau.
+Execute two accept commands concurrently with different keys.
 
-Kỳ vọng:
-  Tối đa một transition mở được tạo.
-  Lệnh còn lại nhận xung đột hoặc bị yêu cầu đọc lại.
-  Không có hai yêu cầu thu tiền độc lập.
+Expected:
+  At most one open transition is created.
+  The other command receives a conflict or must re-read state.
+  Never two independent charge requests.
 ~~~
 
-Nếu lệnh đầu là thay đổi không cần thanh toán và áp dụng ngay, lệnh thứ hai phải thất bại do revision nguồn đã thay đổi, dù không còn transition mở.
+If the first command is a zero-payment change applied immediately, the second command must fail because the source revision changed, even though no open transition remains.
 
-**Ca B — Cùng key, cùng nội dung**
+**Case B — Same key, same payload**
 
-Gửi nhiều request cùng key và fingerprint. Sau khi xử lý retry tạm thời theo hợp đồng, chỉ có một transition, một liên kết quote và một ý định thanh toán.
+Send multiple requests with the same key and fingerprint. After handling transient retries per contract, only one transition, one quote link, and one payment intent exist.
 
-**Ca C — Cùng key, khác nội dung**
+**Case C — Same key, different payload**
 
-Tranh chấp cùng key nhưng khác quote hoặc subscription. Chỉ một nội dung có thể gắn với hiệu ứng thành công; nội dung còn lại bị xung đột.
+Race the same key with a different quote or subscription. Only one payload can attach to the successful effect; the other receives a conflict.
 
-**Ca D — Khác key, cùng quote**
+**Case D — Different keys, same quote**
 
-Dùng hai actor đều có quyền hoặc hai key khác nhau để chấp nhận cùng quote. Unique theo quote và kiểm tra trạng thái phải ngăn tạo transition thứ hai.
+Have two authorized actors or two different keys accept the same quote. Per-quote uniqueness and state checks must prevent creating a second transition.
 
-**Ca E — Hủy cạnh tranh với áp dụng**
+**Case E — Cancellation racing with application**
 
-Cho worker đến hạn và lệnh hủy lấy khóa cạnh tranh. Kết quả cuối là `CANCELLED` hoặc `APPLIED` đúng theo nhánh thắng, không đồng thời có audit “đã hủy” và hiệu ứng đổi gói chưa được giải thích.
+Have the due-time worker and cancel command contend on the lock. The final state is either `CANCELLED` or `APPLIED` strictly matching the winning branch—never simultaneously an audit saying "canceled" and an unexplained plan switch.
 
-**Ca F — Thêm thành viên cạnh tranh với hạ cấp**
+**Case F — Adding members racing with downgrade**
 
 ~~~text
-Ban đầu:
-  Pro có 9 thành viên.
-  Starter giới hạn 10.
-  Có lịch hạ cấp đến hạn.
+Initial state:
+  Pro has 9 members.
+  Starter limits to 10.
+  Downgrade schedule is due.
 
-Đồng thời:
-  Một luồng thêm nhiều thành viên theo chính sách tạo tài nguyên.
-  Một luồng áp dụng Starter.
+Concurrently:
+  One thread adds multiple members per resource-creation policy.
+  One thread applies Starter.
 
-Kỳ vọng:
-  Không thể commit Starter với tài nguyên vượt giới hạn
-  nếu chính sách không cho phép trạng thái vượt giới hạn.
-  Lệnh chờ khóa đánh giá lại quyền hoặc số lượng sau khi được tiếp tục.
+Expected:
+  Starter cannot commit with resources exceeding the limit
+  if policy forbids an over-limit state.
+  Commands waiting on locks re-evaluate permissions or counts once resumed.
 ~~~
 
-Dùng latch hoặc barrier để tạo điểm tranh chấp có kiểm soát. Kiểm thử trên cơ sở dữ liệu có semantics khóa như môi trường thực; mock repository không đủ để chứng minh chống race.
+Use latches or barriers to create controlled contention. Test against a database with production-like locking semantics; mock repositories do not prove race protection.
 
-### 12.3. Sự kiện và lỗi giữa các bước
+### 12.3. Events and mid-step failures
 
-Các điểm chèn lỗi hữu ích:
+Useful fault-injection points:
 
-| Điểm lỗi | Kết quả cần có |
+| Failure point | Required outcome |
 | --- | --- |
-| Sau ghi transition, trước ghi outbox | Rollback toàn bộ transaction tiếp nhận |
-| Sau commit, trước trả response | Retry trả lại transition gốc |
-| Provider đã tạo khoản thu, worker chưa lưu ID | Tìm lại bằng định danh ổn định, không thu lần hai |
-| Webhook đến trước response tạo payment | Không mất sự kiện hoặc cấp quyền sai liên kết |
-| Cùng webhook lặp nhiều lần | Một hiệu ứng chuyển trạng thái |
-| Hai event khác nhau cho cùng payment | Một lần áp dụng quyền |
-| Xác nhận thành công đến trước thông báo thất bại cũ | Không hạ trạng thái mù; xác định trạng thái có thẩm quyền |
-| Sau đổi plan, trước cập nhật entitlement | Transaction áp dụng rollback, không commit trạng thái pha trộn |
-| Đã thu tiền nhưng nguồn thay đổi | Có đối soát hoặc bù trừ, không tự áp dụng trên nguồn khác |
-| Cache chưa nhận sự kiện hạ cấp | API nhạy cảm không cấp quyền đã bị thu hồi trái chính sách |
+| After writing transition, before writing outbox | Entire intake transaction rolls back |
+| After commit, before returning response | Retry returns original transition |
+| Provider created charge, worker did not save ID | Recover via stable identifier; never charge twice |
+| Webhook arrives before payment-creation response | Event is not lost and rights are not mislinked |
+| Same webhook replayed multiple times | Single state-transition effect |
+| Two different events for the same payment | Single entitlement application |
+| Success confirmation arrives before stale failure notice | Do not blindly downgrade status; resolve authoritative state |
+| After updating plan, before updating entitlements | Apply transaction rolls back; no mixed state committed |
+| Payment collected but source changed | Reconciled or compensated; never auto-applied to mismatched source |
+| Cache has not received downgrade event | Sensitive APIs do not honor revoked rights against policy |
 
-Ngoài response, phải kiểm tra số transition, ý định thanh toán, lần thu thực tế trong môi trường kiểm thử tích hợp, bản ghi audit, quyền hiện hành và trạng thái quote.
+Beyond responses, verify transition count, payment intents, actual charges in integration tests, audit records, current entitlements, and quote status.
 
-### 12.4. Chuỗi hành động để phát hiện lạm dụng
+### 12.4. Action sequences to uncover abuse
 
-Ví dụ một chuỗi kiểm thử:
+Example test sequence:
 
 ~~~text
-Lấy quote
-→ Nâng cấp
-→ Retry sau timeout
-→ Dùng tài nguyên
-→ Lập lịch hạ cấp
-→ Hủy lịch
-→ Lập lịch lại
-→ Gia hạn
-→ Gửi lại webhook kỳ cũ
-→ Nâng cấp lại
+Fetch quote
+→ Upgrade
+→ Retry after timeout
+→ Consume resources
+→ Schedule downgrade
+→ Cancel schedule
+→ Reschedule
+→ Renew
+→ Replay old period webhook
+→ Upgrade again
 ~~~
 
-Sau từng bước đã commit, kiểm tra:
+After each committed step, verify:
 
-- Chỉ có một gói có hiệu lực và tối đa một transition mở.
-- Không có quyền mới trước điều kiện thanh toán.
-- Không có khoản thu hoặc ưu đãi bị nhân bản.
-- Lượng sử dụng không tự giảm vì đổi gói.
-- Quyền và revision nhất quán.
-- Lệnh thất bại không để lại dữ liệu dở dang.
-- Sự kiện cũ không ghi đè một trạng thái mới mà không qua đánh giá hợp lệ.
+- Only one effective plan and at most one open transition exist.
+- No new entitlements before payment conditions are met.
+- No duplicated charges or promotions.
+- Usage never drops simply due to plan switching.
+- Entitlements and revision remain consistent.
+- Failed commands leave no half-written data.
+- Stale events never overwrite newer state without valid evaluation.
 
-Có thể áp dụng kiểm thử dựa trên mô hình hoặc thuộc tính cho các chuỗi trạng thái này. Điều cần chứng minh là bất biến qua cả hành trình, không chỉ từng endpoint riêng lẻ trả mã HTTP đúng.
+Model-based or property-based testing can be applied to these state sequences. What must be proved are invariants across the entire journey, not just individual endpoints returning expected HTTP codes.
 
-## 13. Các lỗi thiết kế cần nhận ra khi review
+## 13. Design flaws to spot during review
 
-| Thiết kế có vấn đề | Hậu quả | Hướng xử lý |
+| Problematic design | Consequence | Fix |
 | --- | --- | --- |
-| Gán plan trực tiếp từ request | Bỏ qua quyền, giá, thời điểm và thanh toán | Lệnh transition với điều kiện cụ thể |
-| Dùng success URL để cấp quyền | Client có thể giả hoặc phát lại | Xác nhận từ nguồn thanh toán có thẩm quyền |
-| Ghi target plan vào current plan khi còn chờ | Dùng quyền cao hơn trước điều kiện | Tách current và pending |
-| Chỉ chống trùng theo event ID | Event khác ID vẫn tạo thêm hiệu ứng | State machine và định danh thao tác |
-| Tạo payment key mới mỗi lần retry | Có thể thu nhiều lần | Khóa provider ổn định theo bước nghiệp vụ |
-| Chỉ kiểm tra quota lúc lên lịch | Tài nguyên có thể tăng trước lúc hạ cấp | Kiểm tra và đồng bộ tại lúc áp dụng |
-| Reset usage khi đổi gói | Tạo vòng lặp lấy lại hạn mức | Bảo toàn tiêu thụ theo kỳ và nguồn |
-| Giữ khóa SQL khi gọi provider | Khóa kéo dài nhưng không có tính nguyên tử phân tán | Outbox và bước xử lý có thể khôi phục |
-| Bỏ qua source revision sau khi đã thu tiền | Áp dụng quyết định cũ trên nguồn mới | Đối soát, đánh giá lại hoặc bù trừ |
-| Để token chứa quyền cũ quyết định mãi | Hạ cấp không có hiệu lực ở API tài nguyên | Kiểm tra phiên bản hoặc thu hồi theo chính sách |
-| Sửa lịch sử để chữa lỗi tài chính | Mất bằng chứng về nghĩa vụ và quyền | Điều chỉnh có tham chiếu và thẩm quyền |
+| Assigning plan directly from request | Bypasses permissions, pricing, timing, and payment | Explicit conditional transition command |
+| Using success URL to grant rights | Clients can forge or replay it | Confirm from authoritative payment source |
+| Writing target plan into current plan while pending | Higher entitlements used before conditions are met | Separate current and pending |
+| Deduplicating only by event ID | Different event IDs still trigger extra effects | State machine and operation identifiers |
+| Generating a new payment key per retry | Risk of charging multiple times | Stable provider key per business step |
+| Checking quota only when scheduling | Resources may grow before downgrade applies | Check and synchronize at application time |
+| Resetting usage on plan switch | Creates an infinite quota-reset loop | Preserve consumption by period and source |
+| Holding SQL locks during provider calls | Long locks without distributed atomicity | Outbox and recoverable processing steps |
+| Ignoring source revision after collecting payment | Applies old decision onto a new source | Reconcile, re-evaluate, or compensate |
+| Letting tokens with old permissions decide forever | Downgrade ineffective at resource APIs | Check revision or revoke per policy |
+| Mutating history to fix financial errors | Destroys evidence of obligations and rights | Referenced, authorized adjustment entries |
 
-## 14. Tiêu chí hoàn thành thiết kế
+## 14. Design completion criteria
 
-Một luồng chuyển gói cần trả lời được:
+A plan-transition flow must answer:
 
-- Ai được đổi subscription này và ai được duyệt điều kiện đặc biệt?
-- Gói và giá nào được phép chuyển từ trạng thái nguồn hiện tại?
-- Quote gắn với revision, kỳ, số lượng và thời hạn nào?
-- Quyền đích có hiệu lực ngay, sau thanh toán hay ở ranh giới kỳ?
-- Điểm nào tuần tự hóa hai request hoặc worker cùng tác động?
-- Cùng key, cùng quote và cùng payment được chống lặp ở những lớp nào?
-- Nếu thanh toán thành công nhưng cập nhật quyền thất bại, hệ thống phục hồi ra sao?
-- Gia hạn, hạ cấp và thay đổi tài nguyên phối hợp thế nào?
-- Đổi gói có giữ đúng tiêu thụ, ưu đãi và quyền dùng thử đã nhận không?
-- Audit và đối soát có tái dựng được quyết định cùng hiệu ứng đã commit không?
+- Who may change this subscription and who approves special conditions?
+- Which plans and prices are allowed from the current source state?
+- Which revision, period, quantity, and deadline does a quote bind to?
+- Do target entitlements take effect immediately, after payment, or at a period boundary?
+- What serializes two competing requests or workers?
+- At which layers are duplicate keys, duplicate quotes, and duplicate payments blocked?
+- If payment succeeds but entitlement update fails, how does the system recover?
+- How do renewals, downgrades, and resource changes coordinate?
+- Does switching plans preserve consumption, promotions, and claimed trials?
+- Can audits and reconciliation reconstruct the decision and committed effects?
 
-Chuyển gói an toàn đòi hỏi một quyết định có thẩm quyền về **nguồn, đích, chi phí, thời điểm và quyền sử dụng**, được áp dụng theo state machine có kiểm soát. Transaction giữ trạng thái cục bộ nhất quán; idempotency và định danh nghiệp vụ ngăn tác động trùng; quy trình đối soát giữ thanh toán và quyền không bị tách rời khi có lỗi.
+Safe plan transitions require an authoritative decision over **source, target, cost, timing, and entitlements**, applied via a controlled state machine. Transactions keep local state consistent; idempotency and business identifiers prevent duplicate effects; reconciliation prevents payments and entitlements from drifting apart on failures.

@@ -1,71 +1,71 @@
-# Biểu diễn nén CSR, CSC và đánh đổi khi cập nhật
+# Compressed Representations CSR, CSC, and Update Trade-offs
 
-Đồ thị thưa có số cạnh nhỏ hơn rất nhiều so với số cặp đỉnh có thể có. Nếu lưu toàn bộ ma trận kề V × V, ta phải dành chỗ cho cả những vị trí không có cạnh. **Compressed Sparse Row (CSR)** và **Compressed Sparse Column (CSC)** lưu chủ yếu các phần tử khác 0 cùng các mốc phân chia hàng hoặc cột, nhờ đó bộ nhớ giảm từ O(V²) xuống O(V+E) khi đồ thị thưa.
+Sparse graphs have far fewer edges than possible vertex pairs. Storing a full V × V adjacency matrix wastes space on every absent edge. **Compressed Sparse Row (CSR)** and **Compressed Sparse Column (CSC)** store primarily non-zero entries alongside row or column delimiters, reducing memory from O(V²) down to O(V+E) for sparse graphs.
 
-CSR và CSC chứa cùng thông tin về một ma trận kề, nhưng sắp xếp dữ liệu theo hai hướng khác nhau. CSR gom các cạnh theo đỉnh nguồn, thuận cho việc duyệt láng giềng đi ra. CSC gom theo đỉnh đích, thuận cho việc duyệt các cạnh đi vào. Đổi lại, cả hai đều tối ưu cho đọc và tính toán theo cấu trúc đã nén; chèn hoặc xóa cạnh tùy ý thường đắt vì các mảng liên tục phải dịch chuyển hoặc được xây dựng lại.
+CSR and CSC contain the exact same information about an adjacency matrix, yet arrange data along two different axes. CSR groups edges by source vertex, favoring outgoing-neighbor iteration. CSC groups by target vertex, favoring incoming-edge iteration. In return, both are optimized for reading and computing over the compressed structure; arbitrary edge insertions or deletions are typically expensive because contiguous arrays must be shifted or rebuilt.
 
-Bài thuộc chương **Biểu diễn đồ thị** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; trọng tâm là **bất biến, thao tác và độ phức tạp thời gian/bộ nhớ**. Bài này giải thích cấu trúc ba mảng của CSR/CSC, cách xây dựng và chuyển đổi, truy vấn cạnh, xử lý cạnh trọng số 0 và cạnh song song, cùng đánh đổi giữa truy cập tuần tự và cập nhật động.
+This lesson belongs to the **Graph Representations** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, focusing on **invariants, operations, and time/space complexity**. This lesson explains the three-array structure of CSR/CSC, construction and conversion, edge queries, zero-weight and parallel edges, and the trade-off between sequential access and dynamic updates.
 
-## 1. Vì sao cần biểu diễn đồ thị thưa?
+## 1. Why Do We Need Compressed Sparse Graph Representations?
 
-Với V đỉnh, ma trận kề có V² ô. Trong đồ thị có hướng, mỗi ô A[u,v] biểu diễn cung từ u tới v; trong đồ thị vô hướng, ma trận đối xứng.
+With V vertices, an adjacency matrix has V² cells. In a directed graph, each cell `A[u,v]` represents an arc from u to v; in an undirected graph, the matrix is symmetric.
 
-Nếu V = 100.000 nhưng chỉ có E = 400.000 cạnh, ma trận đặc cần khoảng 10¹⁰ ô, trong khi danh sách cạnh hoặc CSR chỉ cần bộ nhớ tỷ lệ với V+E.
+If V = 100,000 yet there are only E = 400,000 edges, a dense matrix requires roughly 10¹⁰ cells, whereas an edge list or CSR needs space proportional to V+E.
 
-**Đồ thị thưa** là đồ thị có E nhỏ so với V². Không có một ngưỡng mật độ cố định cho mọi hệ thống; lựa chọn phụ thuộc kiểu dữ liệu, kích thước chỉ số, chi phí cấp phát và phần cứng.
+A **sparse graph** has E small relative to V². There is no fixed density threshold across all systems; the choice depends on data types, index width, allocation costs, and hardware.
 
-CSR/CSC là các định dạng lưu ma trận thưa dạng nén. Chúng tránh lưu các ô không có cạnh, đồng thời giữ dữ liệu trong các mảng liên tục nên thường có locality tốt khi duyệt.
+CSR/CSC are compressed sparse matrix formats. They avoid storing empty cells while keeping data in contiguous arrays, often yielding strong cache locality during traversal.
 
-## 2. Quy ước ma trận kề dùng trong bài
+## 2. Adjacency Matrix Convention Used in This Lesson
 
-Để tránh nhầm chiều, bài dùng ma trận A với quy ước:
+To avoid directional confusion, this lesson uses matrix A with the convention:
 
 \[
-A[u,v] = \text{trọng số của cung }u\rightarrow v.
+A[u,v] = \text{weight of arc }u\rightarrow v.
 \]
 
-- Hàng u chứa các cung đi ra từ u.
-- Cột v chứa các cung đi vào v.
-- Nếu không có cung u → v, vị trí đó không được lưu.
-- Nếu đồ thị không trọng số, có thể bỏ mảng giá trị và chỉ lưu chỉ số đỉnh kề.
-- Nếu đồ thị vô hướng, mỗi cạnh không phải khuyên thường được biểu diễn ở cả A[u,v] và A[v,u].
+- Row u holds arcs leaving u.
+- Column v holds arcs entering v.
+- If no arc u → v exists, that position is not stored.
+- If the graph is unweighted, the values array can be omitted, storing only adjacent vertex indices.
+- If the graph is undirected, each non-loop edge is typically represented in both `A[u,v]` and `A[v,u]`.
 
-Với quy ước này:
+Under this convention:
 
-- **CSR** nén theo hàng, nên hàng u là danh sách các đỉnh mà u đi tới.
-- **CSC** nén theo cột, nên cột v là danh sách các đỉnh đi vào v.
+- **CSR** compresses by rows, so row u is the list of vertices reachable from u.
+- **CSC** compresses by columns, so column v is the list of vertices entering v.
 
-Một số thư viện gọi chiều ma trận hoặc quy ước nguồn/đích khác nhau. Khi dùng API cụ thể, luôn xác nhận hàng và cột đang biểu diễn hướng nào.
+Some libraries invert matrix orientation or source/target conventions. When using a specific API, always verify which direction rows and columns represent.
 
-## 3. CSR gồm ba mảng nào?
+## 3. What Three Arrays Make Up CSR?
 
-CSR thường dùng ba mảng:
+CSR typically uses three arrays:
 
-- **indptr**: mảng con trỏ, có độ dài V+1; xác định đoạn dữ liệu của từng hàng.
-- **indices**: chỉ số cột/đỉnh đích của từng phần tử được lưu.
-- **data**: giá trị hoặc trọng số tương ứng với từng chỉ số trong indices.
+- **indptr**: pointer array of length V+1; delimits the data slice for each row.
+- **indices**: column/target vertex index of each stored entry.
+- **data**: value or weight corresponding to each index in `indices`.
 
-Với hàng u, các phần tử của hàng nằm trong đoạn:
+For row u, the row's entries reside in the slice:
 
 \[
 p\in[indptr[u],indptr[u+1]).
 \]
 
-Các đỉnh đích là indices[p], còn trọng số là data[p].
+Target vertices are `indices[p]`, and weights are `data[p]`.
 
-Mảng indptr có V+1 phần tử vì cần cả điểm bắt đầu và điểm kết thúc của hàng cuối cùng. Hai giá trị liên tiếp cho biết số phần tử trong hàng:
+The `indptr` array has V+1 elements because both the start and end bounds of the final row are needed. Two consecutive values give the number of entries in the row:
 
 \[
 outdegree(u)=indptr[u+1]-indptr[u]
 \]
 
-nếu mỗi cung được lưu một lần trong hàng nguồn và các cung song song được giữ thành các entry riêng.
+provided each arc is stored once in its source row and parallel arcs are kept as separate entries.
 
-### 3.1. Ví dụ CSR
+### 3.1. CSR Example
 
-Xét đồ thị có hướng với các cung có trọng số:
+Consider a directed graph with weighted arcs:
 
-| Nguồn | Đích | Trọng số |
+| Source | Target | Weight |
 |---|---|---:|
 | 0 | 1 | 4 |
 | 0 | 3 | 2 |
@@ -74,26 +74,26 @@ Xét đồ thị có hướng với các cung có trọng số:
 | 2 | 3 | 1 |
 | 3 | 2 | 6 |
 
-Ma trận kề:
+Adjacency matrix:
 
 ~~~text
-       cột 0  1  2  3
-hàng 0       0  4  0  2
-hàng 1       0  0  5  0
-hàng 2       7  0  0  1
-hàng 3       0  0  6  0
+       col 0  1  2  3
+row 0      0  4  0  2
+row 1      0  0  5  0
+row 2      7  0  0  1
+row 3      0  0  6  0
 ~~~
 
-Các hàng có dữ liệu:
+Non-empty rows:
 
 ~~~text
-hàng 0: (1,4), (3,2)
-hàng 1: (2,5)
-hàng 2: (0,7), (3,1)
-hàng 3: (2,6)
+row 0: (1,4), (3,2)
+row 1: (2,5)
+row 2: (0,7), (3,1)
+row 3: (2,6)
 ~~~
 
-Từ đó:
+Resulting arrays:
 
 ~~~text
 indptr  = [0, 2, 3, 5, 6]
@@ -101,57 +101,57 @@ indices = [1, 3, 2, 0, 3, 2]
 data    = [4, 2, 5, 7, 1, 6]
 ~~~
 
-Đọc hàng 2:
+Reading row 2:
 
-- indptr[2] = 3.
-- indptr[3] = 5.
-- Lấy indices[3:5] = [0, 3].
-- Lấy data[3:5] = [7, 1].
+- `indptr[2] = 3`.
+- `indptr[3] = 5`.
+- Slice `indices[3:5] = [0, 3]`.
+- Slice `data[3:5] = [7, 1]`.
 
-Nghĩa là có cung 2 → 0 trọng số 7 và cung 2 → 3 trọng số 1.
+This means arc 2 → 0 has weight 7 and arc 2 → 3 has weight 1.
 
-### 3.2. Các bất biến CSR
+### 3.2. CSR Invariants
 
-Một CSR hợp lệ cần thỏa:
+A valid CSR must satisfy:
 
-1. indptr có độ dài V+1.
-2. indptr[0] = 0.
-3. indptr không giảm.
-4. indptr[V] = len(indices).
-5. Nếu có data thì len(data) = len(indices).
-6. Mọi chỉ số trong indices thuộc [0,V).
-7. Hàng u chính xác là đoạn từ indptr[u] tới indptr[u+1].
-8. Nếu yêu cầu chỉ số cột đã sắp xếp, indices trong mỗi hàng phải không giảm.
-9. Nếu cần đồ thị đơn, không có hai entry cùng đích trong một hàng; nếu cho phép cạnh song song, phải có chính sách multiplicity rõ ràng.
+1. `indptr` has length V+1.
+2. `indptr[0] = 0`.
+3. `indptr` is non-decreasing.
+4. `indptr[V] = len(indices)`.
+5. If `data` is present, `len(data) = len(indices)`.
+6. Every index in `indices` lies in `[0, V)`.
+7. Row u is exactly the slice from `indptr[u]` to `indptr[u+1]`.
+8. If sorted column indices are required, `indices` within each row must be non-decreasing.
+9. For simple graphs, no two entries in one row share the same target; if parallel edges are allowed, an explicit multiplicity policy is required.
 
-## 4. CSC gồm ba mảng nào?
+## 4. What Three Arrays Make Up CSC?
 
-CSC dùng cùng ý tưởng nhưng gom phần tử theo **cột**:
+CSC uses the same idea but groups entries by **column**:
 
-- **indptr**: mảng con trỏ tới đoạn dữ liệu của từng cột.
-- **indices**: chỉ số hàng của mỗi phần tử được lưu.
-- **data**: giá trị tương ứng.
+- **indptr**: pointer array to each column's data slice.
+- **indices**: row index of each stored entry.
+- **data**: corresponding values.
 
-Với cột v, các phần tử nằm trong:
+For column v, entries lie in:
 
 \[
 p\in[indptr[v],indptr[v+1]).
 \]
 
-Vì cột v chứa các cung đi vào v, số phần tử trong cột là indegree(v) nếu mỗi cung được lưu một lần.
+Because column v holds arcs entering v, the number of entries in column v is `indegree(v)` when each arc is stored once.
 
-### 4.1. Ví dụ CSC của cùng đồ thị
+### 4.1. CSC Example of the Same Graph
 
-Dùng đúng ma trận ở mục trước, gom theo cột:
+Using the same matrix from the previous section, grouped by column:
 
 ~~~text
-cột 0: (hàng 2, 7)
-cột 1: (hàng 0, 4)
-cột 2: (hàng 1, 5), (hàng 3, 6)
-cột 3: (hàng 0, 2), (hàng 2, 1)
+col 0: (row 2, 7)
+col 1: (row 0, 4)
+col 2: (row 1, 5), (row 3, 6)
+col 3: (row 0, 2), (row 2, 1)
 ~~~
 
-Các mảng CSC:
+CSC arrays:
 
 ~~~text
 indptr  = [0, 1, 2, 4, 6]
@@ -159,41 +159,41 @@ indices = [2, 0, 1, 3, 0, 2]
 data    = [7, 4, 5, 6, 2, 1]
 ~~~
 
-Đọc cột 2:
+Reading column 2:
 
-- indptr[2] = 2.
-- indptr[3] = 4.
-- indices[2:4] = [1, 3].
-- data[2:4] = [5, 6].
+- `indptr[2] = 2`.
+- `indptr[3] = 4`.
+- `indices[2:4] = [1, 3]`.
+- `data[2:4] = [5, 6]`.
 
-Nghĩa là có hai cung đi vào đỉnh 2: 1 → 2 trọng số 5 và 3 → 2 trọng số 6.
+This means two arcs enter vertex 2: 1 → 2 with weight 5 and 3 → 2 with weight 6.
 
-## 5. So sánh CSR và CSC
+## 5. Comparing CSR and CSC
 
-| Đặc điểm | CSR | CSC |
+| Feature | CSR | CSC |
 | --- | --- | --- |
-| Nhóm dữ liệu | Theo hàng | Theo cột |
-| Mảng indices | Chỉ số cột | Chỉ số hàng |
-| Một đoạn indptr | Các phần tử trong một hàng | Các phần tử trong một cột |
-| Đồ thị có hướng | Cạnh đi ra từ một đỉnh | Cạnh đi vào một đỉnh |
-| Truy vấn tự nhiên | Duyệt successors/out-neighbors | Duyệt predecessors/in-neighbors |
-| Bậc lấy trực tiếp | Out-degree | In-degree |
-| Hợp với phép nhân | A × x | Aᵀ × x thường thuận tiện |
-| Cập nhật cấu trúc | Tốn kém | Tốn kém tương tự |
+| Data grouping | By row | By column |
+| `indices` array | Column indices | Row indices |
+| One `indptr` slice | Entries in one row | Entries in one column |
+| Directed graph | Edges leaving a vertex | Edges entering a vertex |
+| Natural query | Iterate successors / out-neighbors | Iterate predecessors / in-neighbors |
+| Directly read degree | Out-degree | In-degree |
+| Suited for product | A × x | Aᵀ × x is typically convenient |
+| Structural updates | Expensive | Comparably expensive |
 
-CSR không nhanh hơn CSC trong mọi tác vụ. Mỗi định dạng tối ưu cho chiều mà nó gom dữ liệu. Nếu workload cần duyệt cả cạnh đi ra và cạnh đi vào thường xuyên, có thể giữ cả hai định dạng hoặc xây index phụ, đổi lại bộ nhớ tăng.
+CSR is not faster than CSC for every task. Each format optimizes the axis along which it groups data. If a workload frequently needs both outgoing and incoming edges, keeping both formats or building an auxiliary index trades higher memory for speed.
 
-## 6. Xây CSR từ edge list
+## 6. Building CSR from an Edge List
 
-Một cách xây CSR trong O(V+E) là đếm số entry mỗi hàng, tính prefix sum để tạo indptr, rồi điền indices và data.
+One way to build CSR in O(V+E) is counting entries per row, computing prefix sums for `indptr`, and then filling `indices` and `data`.
 
-Các bước:
+Steps:
 
-1. Tạo counts[u] bằng số cung có nguồn u.
-2. Tính indptr[0] = 0 và indptr[u+1] = indptr[u] + counts[u].
-3. Sao chép indptr[0:V] thành con trỏ ghi cursor.
-4. Với mỗi cạnh (u,v,w), ghi v và w tại cursor[u], rồi tăng cursor[u].
-5. Kết quả mỗi hàng nằm đúng đoạn của nó.
+1. Compute `counts[u]` equal to the number of arcs with source u.
+2. Compute `indptr[0] = 0` and `indptr[u+1] = indptr[u] + counts[u]`.
+3. Copy `indptr[0:V]` into write cursors `cursor`.
+4. For each edge `(u,v,w)`, write `v` and `w` at `cursor[u]`, then increment `cursor[u]`.
+5. Each row lands cleanly in its slice.
 
 Pseudocode:
 
@@ -216,9 +216,9 @@ for (u, v, w) in edges:
     cursor[u] += 1
 ~~~
 
-Thuật toán đi qua edge list một số lần cố định nên O(V+E). Nó giữ được cạnh song song nếu mỗi bản ghi đầu vào được ghi thành một entry riêng. Thứ tự đích trong từng hàng phụ thuộc thứ tự edge list đầu vào; nếu cần binary search theo đích, phải sắp xếp từng hàng sau đó.
+The algorithm makes a fixed number of passes over the edge list, taking O(V+E). It preserves parallel edges because each input record is written as a separate entry. Target order within each row depends on input edge list order; if binary search by target is needed, sort each row afterward.
 
-### 6.1. Cài đặt Python
+### 6.1. Python Implementation
 
 ~~~python
 def build_csr(vertex_count, edges):
@@ -227,7 +227,7 @@ def build_csr(vertex_count, edges):
         or isinstance(vertex_count, bool)
         or vertex_count < 0
     ):
-        raise ValueError("vertex_count phải là số nguyên không âm")
+        raise ValueError("vertex_count must be a non-negative integer")
 
     edge_list = list(edges)
     counts = [0] * vertex_count
@@ -239,9 +239,9 @@ def build_csr(vertex_count, edges):
             or not isinstance(v, int)
             or isinstance(v, bool)
         ):
-            raise TypeError("vertex ID phải là số nguyên")
+            raise TypeError("vertex ID must be an integer")
         if not (0 <= u < vertex_count and 0 <= v < vertex_count):
-            raise IndexError("đỉnh nằm ngoài phạm vi")
+            raise IndexError("vertex out of range")
         counts[u] += 1
 
     indptr = [0] * (vertex_count + 1)
@@ -261,13 +261,13 @@ def build_csr(vertex_count, edges):
     return indptr, indices, data
 ~~~
 
-Hàm này xây CSR cho cung có hướng theo quy ước nguồn là hàng. Nó giữ các entry trùng đích như những cung riêng biệt; nó không tự cộng trọng số hoặc loại cạnh trùng.
+This function builds CSR for directed arcs using source-as-row. It preserves duplicate-target entries as distinct arcs; it does not automatically sum weights or deduplicate edges.
 
-Nếu vertex_count bằng 0, indptr là [0], indices và data rỗng. Nếu một đỉnh không có cạnh đi ra, hai mốc indptr của hàng đó bằng nhau.
+If `vertex_count` is 0, `indptr` is `[0]` and `indices` and `data` are empty. If a vertex has no outgoing edges, its two `indptr` delimiters are equal.
 
-### 6.2. Sắp xếp chỉ số trong từng hàng
+### 6.2. Sorting Indices Within Each Row
 
-Nếu cần binary search hoặc muốn biểu diễn chuẩn hóa, có thể sắp xếp các entry theo đích trong từng hàng:
+If binary search or canonical representation is needed, entries within each row can be sorted by target:
 
 ~~~python
 def sort_csr_rows(indptr, indices, data):
@@ -284,19 +284,19 @@ def sort_csr_rows(indptr, indices, data):
         data[start:end] = [weight for _, weight in pairs]
 ~~~
 
-Bước xây CSR bằng đếm và điền là O(V+E). Sắp xếp thêm có chi phí:
+Counting and filling takes O(V+E). Additional sorting costs:
 
 \[
 O\left(\sum_{u\in V} degree^+(u)\log degree^+(u)\right).
 \]
 
-Nếu có cạnh song song, sắp xếp theo đích vẫn có thể để nhiều entry cùng đích; muốn ổn định thứ tự giữa chúng thì cần thêm edge ID làm tiêu chí phụ.
+If parallel edges exist, sorting by target can still leave multiple entries with the same target; keeping relative order deterministic among them requires an edge ID as a tie-breaker.
 
-## 7. Xây CSC và chuyển đổi giữa hai định dạng
+## 7. Building CSC and Converting Between Both Formats
 
-CSC có thể được xây trực tiếp bằng cách đếm số cung đi vào mỗi đỉnh, sau đó điền theo cột. Cũng có thể xem CSC của A chính là CSR của ma trận chuyển vị Aᵀ.
+CSC can be built directly by counting incoming arcs per vertex and filling by columns. Alternatively, CSC of A is structurally identical to CSR of the transpose matrix Aᵀ.
 
-Với mỗi cung u → v trong A, khi tạo CSR cho Aᵀ, ta thêm cung v → u với cùng giá trị. Khi đó hàng v của Aᵀ tương ứng cột v của A.
+For each arc u → v in A, when building CSR for Aᵀ, we add arc v → u with the same value. Row v of Aᵀ then corresponds to column v of A.
 
 ~~~python
 def csr_to_csc(vertex_count, indptr, indices, data):
@@ -307,23 +307,23 @@ def csr_to_csc(vertex_count, indptr, indices, data):
             v = indices[p]
             transposed_edges.append((v, u, data[p]))
 
-    # CSR của A^T có cấu trúc chính là CSC của A.
+    # CSR of A^T has the exact structure of CSC of A.
     return build_csr(vertex_count, transposed_edges)
 ~~~
 
-Việc chuyển đổi duyệt V hàng và E entry, sau đó xây định dạng đích, nên O(V+E) nếu không sắp xếp thêm. Kết quả CSC có cùng edge values và multiplicity với CSR ban đầu.
+Conversion scans V rows and E entries, then builds the target format, taking O(V+E) without sorting. The resulting CSC keeps the same edge values and multiplicity as the original CSR.
 
-### 7.1. Không nhầm chuyển vị với đảo ngược dữ liệu tùy tiện
+### 7.1. Do Not Confuse Format Transposition with Arbitrarily Reversing Graph Semantics
 
-Đối với đồ thị có hướng, chuyển CSR sang CSC không xóa cạnh và cũng không đảo nghĩa đồ thị. Nó đổi cách nhóm cùng một ma trận A. Chỉ khi xây CSR của Aᵀ mới đổi mỗi cung u → v thành v → u.
+For directed graphs, converting CSR to CSC neither deletes edges nor changes graph meaning. It re-groups the exact same matrix A. Only building CSR of Aᵀ flips each arc u → v to v → u.
 
-CSC của A là cách lưu theo cột của A; về cấu trúc mảng, nó tương đương CSR của Aᵀ.
+CSC of A is column-grouped storage of A; in array structure, it mirrors CSR of Aᵀ.
 
-## 8. Truy vấn trên CSR và CSC
+## 8. Querying on CSR and CSC
 
-### 8.1. Duyệt các cạnh đi ra
+### 8.1. Iterating Outgoing Edges
 
-Với CSR, tất cả cạnh đi ra từ u nằm liên tục:
+With CSR, all outgoing edges from u lie contiguously:
 
 ~~~python
 def outgoing_edges(u, indptr, indices, data):
@@ -331,11 +331,11 @@ def outgoing_edges(u, indptr, indices, data):
         yield indices[p], data[p]
 ~~~
 
-Chi phí là O(outdegree(u)) vì chỉ duyệt đúng đoạn của hàng u.
+Cost is O(outdegree(u)) because only row u's slice is scanned.
 
-### 8.2. Duyệt các cạnh đi vào
+### 8.2. Iterating Incoming Edges
 
-Với CSC, tất cả cạnh đi vào v nằm liên tục:
+With CSC, all incoming edges to v lie contiguously:
 
 ~~~python
 def incoming_edges(v, indptr, indices, data):
@@ -343,219 +343,219 @@ def incoming_edges(v, indptr, indices, data):
         yield indices[p], data[p]
 ~~~
 
-Chi phí là O(indegree(v)).
+Cost is O(indegree(v)).
 
-### 8.3. Kiểm tra một cạnh có tồn tại không?
+### 8.3. Checking Whether an Edge Exists
 
-Nếu chỉ cần kiểm tra u → v:
+To check u → v:
 
-- CSR chưa sắp xếp: quét hàng u, O(outdegree(u)).
-- CSR đã sắp xếp theo đích: binary search, O(log outdegree(u)).
-- CSC chưa sắp xếp: quét cột v để tìm nguồn u.
-- Ma trận kề đặc: đọc A[u,v] trong O(1), nhưng tốn O(V²) bộ nhớ.
+- Unsorted CSR: scan row u, O(outdegree(u)).
+- Target-sorted CSR: binary search, O(log outdegree(u)).
+- Unsorted CSC: scan column v for source u.
+- Dense adjacency matrix: read `A[u,v]` in O(1), at O(V²) space cost.
 
-Nếu có cạnh song song, câu hỏi “có cạnh không?” khác với “có bao nhiêu cạnh?” và “cạnh nào?”. Binary search có thể tìm một entry; muốn lấy tất cả entry trùng đích, cần xác định cả đoạn bằng nhau hoặc dùng edge ID/index phụ.
+With parallel edges, "does an edge exist?" differs from "how many edges?" and "which edges?". Binary search finds one matching entry; finding all duplicate-target entries requires identifying the full equal range or using edge IDs/auxiliary indices.
 
-### 8.4. Đếm bậc
+### 8.4. Counting Degree
 
-Với CSR của đồ thị có hướng, outdegree(u) là indptr[u+1] - indptr[u] nếu mỗi cung được lưu một entry.
+In CSR for a directed graph, `outdegree(u)` is `indptr[u+1] - indptr[u]` when each arc has one entry.
 
-Với CSC, indegree(v) là indptr[v+1] - indptr[v].
+In CSC, `indegree(v)` is `indptr[v+1] - indptr[v]`.
 
-Với đồ thị vô hướng, nếu lưu mỗi cạnh không phải khuyên ở cả hai chiều, mỗi hàng chứa các incidence đi ra từ đỉnh. Khuyên cần một quy ước nhất quán: lưu hai incidence tại cùng hàng để degree bằng độ dài hàng, hoặc lưu một entry đường chéo và cộng thêm một khi tính degree chuẩn. Không được trộn hai quy ước.
+For undirected graphs, if each non-loop edge is stored in both directions, each row holds outgoing incidences from that vertex. Self-loops need a consistent convention: store two incidences in the same row so degree equals row length, or store one diagonal entry and add one extra when computing standard degree. Never mix conventions.
 
-## 9. Cạnh song song, khuyên và giá trị trọng số 0
+## 9. Parallel Edges, Self-Loops, and Weight-0 Values
 
-CSR/CSC là định dạng ma trận thưa, nên cách diễn giải entry trùng tọa độ cần được quyết định rõ.
+CSR/CSC are sparse matrix formats, so handling entries at duplicate coordinates must be explicitly decided.
 
-### 9.1. Cạnh song song
+### 9.1. Parallel Edges
 
-Có hai cung u → v có thể được lưu theo hai cách:
+Two arcs u → v can be stored in two ways:
 
-- **Giữ từng cạnh:** hai entry có cùng chỉ số v trong hàng u, mỗi entry giữ trọng số hoặc edge ID riêng.
-- **Gộp thành một tọa độ ma trận:** cộng, lấy min/max hoặc áp dụng phép tổng hợp phù hợp với bài toán.
+- **Keep each edge:** two entries with index v in row u, each holding its own weight or edge ID.
+- **Coalesce into one matrix coordinate:** sum, take min/max, or apply an aggregation fitting the problem.
 
-Nếu cần xóa đúng một cạnh hoặc phân biệt từng tuyến, phải giữ từng cạnh bằng edge ID hoặc edge record. Nhiều thư viện sparse matrix cho phép duplicate indices tạm thời nhưng có thể coalesce chúng trong một số phép toán; phải đọc semantics của thư viện trước khi dựa vào duplicate entry.
+If a specific edge must be deleted or routes distinguished, keep individual edges via edge IDs or edge records. Many sparse matrix libraries temporarily allow duplicate indices yet coalesce them in certain operations; check library semantics before relying on duplicate entries.
 
-### 9.2. Khuyên
+### 9.2. Self-Loops
 
-Với cung có hướng u → u, CSR lưu một entry có chỉ số cột u trong hàng u; CSC lưu entry tương ứng trong cột u.
+For directed arc u → u, CSR stores an entry with column index u in row u; CSC stores the matching entry in column u.
 
-Với đồ thị vô hướng, khuyên có hai đầu mút trùng nhau. Nếu mô hình lưu adjacency incidence hai lần để degree chuẩn đóng góp 2, cần hai entry hoặc một metadata riêng. Nếu dùng ma trận kề, một ô đường chéo thường biểu diễn một khuyên, nhưng khi tính degree phải tính khuyên hai lần.
+For undirected graphs, a self-loop has coinciding endpoints. If the model stores adjacency incidences twice so standard degree counts 2, you need two entries or separate metadata. In an adjacency matrix, one diagonal cell typically represents one self-loop, yet degree counts that loop twice.
 
-### 9.3. Cạnh trọng số 0
+### 9.3. Weight-0 Edges
 
-Không được mặc định data[p] = 0 có nghĩa là không có cạnh. Một cạnh hợp lệ có thể có trọng số 0. Trong CSR/CSC, sự hiện diện của cạnh được xác định bởi vị trí trong indices và indptr, không phải bởi giá trị data.
+Never assume `data[p] = 0` means no edge. A valid edge can have weight 0. In CSR/CSC, edge presence is determined by entries in `indices` and `indptr`, not by `data` values.
 
-Một số thư viện sparse có thao tác loại bỏ explicit zeros. Nếu zero-weight edge có ý nghĩa, không gọi thao tác đó một cách mù quáng; có thể giữ edge list/edge ID riêng hoặc dùng cấu trúc phân biệt presence với value.
+Some sparse libraries provide operations to eliminate explicit zeros. If zero-weight edges are meaningful, never invoke those operations blindly; keep a separate edge list/edge ID or use a structure separating presence from value.
 
-## 10. Thuật toán nào hợp với CSR, thuật toán nào hợp CSC?
+## 10. Which Algorithms Fit CSR, and Which Fit CSC?
 
-### 10.1. CSR cho duyệt từ đỉnh nguồn
+### 10.1. CSR for Traversing from Source Vertices
 
-CSR thuận lợi khi thuật toán thường xuyên hỏi “từ u đi tới đâu?”:
+CSR is advantageous when algorithms frequently ask "where can we go from u?":
 
-- BFS/DFS theo cạnh đi ra.
-- Dijkstra với adjacency theo nguồn.
-- PageRank dạng push, phát đóng góp từ u tới các đích.
-- Tính tổng trọng số hoặc số láng giềng đi ra của mỗi đỉnh.
-- Nhân ma trận A × x theo từng hàng.
+- BFS/DFS along outgoing edges.
+- Dijkstra using source-indexed adjacency.
+- Push-style PageRank distributing contributions from u to targets.
+- Summing outgoing weights or counting out-neighbors per vertex.
+- Row-wise matrix-vector multiplication A × x.
 
-Khi duyệt BFS/DFS, mỗi hàng được quét đúng một lần khi đỉnh được xử lý; tổng số entry được duyệt là O(E), nên tổng thời gian O(V+E) với adjacency CSR.
+In BFS/DFS, each row is scanned once when its vertex is processed; total entries inspected are O(E), giving O(V+E) total time on CSR adjacency.
 
-### 10.2. CSC cho truy vấn cạnh đi vào
+### 10.2. CSC for Incoming Edge Queries
 
-CSC thuận lợi khi thuật toán cần biết “ai trỏ tới v?”:
+CSC is advantageous when algorithms need to ask "who points to v?":
 
-- Duyệt predecessors của một đỉnh.
-- Tìm cạnh đi vào trong đồ thị có hướng.
-- Thuật toán dạng pull, mỗi đỉnh thu thập đóng góp từ các nguồn.
-- Nhân Aᵀ × x hoặc các phép tính theo cột.
-- Duyệt đồ thị ngược mà không cần xây thêm adjacency list.
+- Iterating predecessors of a vertex.
+- Finding incoming edges in directed graphs.
+- Pull-style algorithms where each vertex gathers contributions from sources.
+- Aᵀ × x multiplication or column-wise computations.
+- Reverse graph traversal without building a separate adjacency list.
 
-Nếu chỉ có CSR, tìm tất cả cạnh đi vào v có thể phải quét toàn bộ E cạnh. CSC biến thao tác đó thành O(indegree(v)).
+With only CSR, finding all edges entering v can require scanning all E edges. CSC reduces that operation to O(indegree(v)).
 
-### 10.3. Giữ cả CSR và CSC
+### 10.3. Keeping Both CSR and CSC
 
-Nếu workload cần duyệt cả chiều đi ra và đi vào thường xuyên, có thể giữ cả hai. Khi đó:
+If a workload frequently traverses both outgoing and incoming directions, both can be stored. Then:
 
-- Bộ nhớ tăng gần gấp đôi phần indices/data.
-- Mỗi cập nhật cấu trúc phải cập nhật cả hai bản.
-- Dễ phát sinh bất nhất nếu chỉ một định dạng được sửa.
-- Cần edge ID chung để đối chiếu cạnh giữa hai bản.
+- Memory for `indices`/`data` nearly doubles.
+- Every structural update must update both copies.
+- Inconsistency risks arise if only one format is modified.
+- A shared edge ID is needed to reconcile edges between both copies.
 
-Một lựa chọn khác là giữ CSR làm nguồn chuẩn và xây CSC theo lô khi cần truy vấn ngược.
+Another option is keeping CSR as the canonical source and building CSC in batches when reverse queries are needed.
 
-## 11. Cập nhật dữ liệu: nơi CSR/CSC phải đánh đổi
+## 11. Updating Data: Where CSR/CSC Make Trade-offs
 
-CSR và CSC rất hiệu quả khi cấu trúc ít thay đổi. Nhưng chèn/xóa cạnh tùy ý khó vì dữ liệu của các hàng/cột được đóng gói liên tục.
+CSR and CSC excel when structure rarely changes. Arbitrary edge insertions/deletions are hard because row/column data are packed contiguously.
 
-### 11.1. Thay đổi trọng số của cạnh đã tồn tại
+### 11.1. Modifying the Weight of an Existing Edge
 
-Nếu đã biết chính xác vị trí p trong data, cập nhật data[p] = new_weight là O(1).
+If exact position `p` in `data` is known, updating `data[p] = new_weight` is O(1).
 
-Nếu chỉ biết u và v:
+If only u and v are known:
 
-- Hàng CSR của u có thể phải quét O(outdegree(u)).
-- Nếu indices trong hàng đã sắp xếp, binary search tìm vị trí trong O(log outdegree(u)).
-- Nếu có cạnh song song, cần edge ID hoặc chính sách chọn đúng entry.
-- CSC tương tự nhưng tìm trong cột v.
+- CSR row of u may need an O(outdegree(u)) scan.
+- If `indices` in the row are sorted, binary search locates the position in O(log outdegree(u)).
+- If parallel edges exist, an edge ID or selection policy is needed to pick the right entry.
+- CSC behaves symmetrically by searching column v.
 
-Cập nhật giá trị không đổi cấu trúc nếu cạnh vẫn tồn tại.
+Updating values does not alter structure as long as the edge still exists.
 
-### 11.2. Chèn một cạnh mới
+### 11.2. Inserting a New Edge
 
-Giả sử muốn thêm u → v vào CSR:
+Suppose we want to add u → v to CSR:
 
-- Entry mới phải nằm trong đoạn hàng u.
-- Chèn vào mảng indices và data có thể phải dịch chuyển các entry phía sau.
-- Các mốc indptr của các hàng tiếp theo phải tăng.
-- Nếu mảng là vùng nhớ cố định như NumPy array, thường phải cấp phát mảng mới hoặc rebuild.
+- The new entry belongs inside row u's slice.
+- Inserting into `indices` and `data` may shift all trailing entries.
+- `indptr` delimiters of subsequent rows must be incremented.
+- If arrays are fixed-size buffers like NumPy arrays, reallocation or rebuilding is usually required.
 
-Với mảng liên tục, một lần chèn có thể tốn O(E+V) trong trường hợp xấu. Nếu luôn append ở cuối, vẫn không tự động đúng CSR vì entry mới có thể thuộc hàng ở giữa; phải duy trì vùng riêng hoặc rebuild.
+With contiguous arrays, a single insertion can cost O(E+V) worst-case. Appending at the end does not automatically produce valid CSR if the new entry belongs in a middle row; you must maintain a separate staging area or rebuild.
 
-CSC có vấn đề đối xứng: cạnh mới phải được chèn vào cột v và làm thay đổi mốc các cột sau.
+CSC has the symmetric issue: a new edge must be inserted into column v and shifts delimiters of later columns.
 
-### 11.3. Xóa một cạnh
+### 11.3. Removing an Edge
 
-Xóa entry ở giữa mảng cần dồn các entry phía sau để không có khoảng trống và cập nhật indptr. Chi phí worst-case O(E+V).
+Deleting an entry from the middle of an array requires compacting trailing entries to leave no gaps and updating `indptr`. Worst-case cost is O(E+V).
 
-Nếu dùng tombstone hoặc đánh dấu cạnh đã xóa, có thể tránh dịch chuyển ngay nhưng truy vấn phải bỏ qua entry chết; bộ nhớ sẽ chứa rác cho tới khi compact/rebuild.
+Using tombstones or marking edges deleted avoids immediate shifting yet forces queries to skip dead entries; memory retains garbage until compaction/rebuild.
 
-Nếu có cạnh song song, xóa theo cặp (u,v) chưa đủ để xác định cạnh nào. Cần edge ID hoặc semantics xóa tất cả cạnh cùng cặp đầu mút.
+With parallel edges, deleting by pair `(u,v)` cannot identify which edge. You need an edge ID or delete-all semantics for the endpoint pair.
 
-### 11.4. Cập nhật theo lô
+### 11.4. Batch Updates
 
-Nếu có nhiều cạnh mới/xóa cùng lúc, thường tốt hơn khi:
+When many edges are added or removed together, it is usually better to:
 
-1. Thu thập delta edges.
-2. Áp dụng chính sách duplicate/delete theo edge ID.
-3. Xây lại CSR/CSC một lần.
-4. Hoán đổi sang phiên bản mới sau khi hoàn tất.
+1. Collect delta edges.
+2. Apply duplicate/delete policies by edge ID.
+3. Rebuild CSR/CSC once.
+4. Swap to the new version once complete.
 
-Rebuild từ edge list mất O(V+E) sau khi dữ liệu đã được chuẩn bị; nếu cần sort từng hàng, cộng thêm chi phí sắp xếp. Một batch lớn thường hiệu quả hơn nhiều lần chèn/xóa riêng lẻ làm dịch chuyển mảng lặp đi lặp lại.
+Rebuilding from an edge list takes O(V+E) once data is prepared; sorting individual rows adds sorting cost. One large batch is typically far more efficient than repeated single insertions/deletions shifting arrays.
 
-## 12. Các cấu trúc hỗ trợ cập nhật động
+## 12. Structures Supporting Dynamic Updates
 
-Nếu đồ thị thay đổi liên tục, có thể dùng cấu trúc khác cho giai đoạn cập nhật rồi chuyển sang CSR/CSC cho giai đoạn đọc/tính toán.
+If the graph changes continuously, use a different structure during the update phase and convert to CSR/CSC for the read/compute phase.
 
-### 12.1. Adjacency list động
+### 12.1. Dynamic Adjacency List
 
-Danh sách kề dùng vector/list cho mỗi đỉnh cho phép append cạnh tương đối thuận tiện. Xóa theo edge ID vẫn cần tìm entry hoặc dùng index phụ; xóa khỏi mảng có thể dịch chuyển phần tử trong hàng.
+An adjacency list using a vector/list per vertex allows appending edges fairly conveniently. Deleting by edge ID still needs locating the entry or using an auxiliary index; removing from an array shifts elements within that single row.
 
-Ưu điểm là chỉ sửa hàng/cột liên quan, không phải dồn toàn bộ E cạnh. Nhược điểm là nhiều object/list nhỏ, locality và overhead bộ nhớ có thể kém hơn CSR.
+The advantage is modifying only the affected row/column rather than shifting all E edges. The downside is many small objects/lists, yielding worse locality and higher memory overhead than CSR.
 
-### 12.2. COO hoặc edge list
+### 12.2. COO or Edge List
 
-Coordinate format (COO) lưu mỗi entry bằng bộ ba (row, column, value). Nó tiện cho việc thu thập cạnh mới và nối các batch. Để tính toán lặp lại hiệu quả, có thể sort/coalesce rồi chuyển sang CSR hoặc CSC.
+Coordinate format (COO) stores each entry as a triple `(row, column, value)`. It is convenient for accumulating new edges and concatenating batches. For efficient repeated computation, sort/coalesce and convert to CSR or CSC.
 
-COO không tối ưu cho duyệt toàn bộ hàng của một đỉnh nếu chưa có index phụ.
+COO is not optimal for iterating a vertex's full row without an auxiliary index.
 
-### 12.3. LIL và DOK
+### 12.3. LIL and DOK
 
-Một số thư viện sparse cung cấp:
+Some sparse libraries provide:
 
-- **LIL (List of Lists):** mỗi hàng là một danh sách entry; thuận tiện hơn cho chỉnh sửa theo hàng.
-- **DOK (Dictionary of Keys):** map tọa độ (u,v) tới giá trị; thuận tiện cho tra cứu/cập nhật một tọa độ, nhưng không tự giữ nhiều cạnh cùng tọa độ nếu key chỉ là (u,v).
+- **LIL (List of Lists):** each row is a list of entries; more convenient for row-wise edits.
+- **DOK (Dictionary of Keys):** maps `(u,v)` coordinates to values; convenient for single-coordinate lookup/update, though unable to hold multiple edges at the same coordinate if keys are strictly `(u,v)`.
 
-Các định dạng này thường phù hợp giai đoạn xây dựng/cập nhật. Khi cấu trúc ổn định, chuyển sang CSR/CSC để tính toán.
+These formats usually fit construction/editing phases. Once structure stabilizes, convert to CSR/CSC for computation.
 
-### 12.4. Delta + base CSR
+### 12.4. Delta + Base CSR
 
-Một thiết kế lai:
+A hybrid design:
 
-- Base CSR là snapshot lớn, ít thay đổi.
-- Delta adjacency lưu cạnh mới kể từ lần compact gần nhất.
-- Tombstone hoặc tập edge ID lưu cạnh đã xóa.
-- Truy vấn kết hợp base với delta rồi loại tombstone.
-- Định kỳ compact bằng cách áp dụng delta vào base và xây CSR mới.
+- Base CSR is a large, infrequently changing snapshot.
+- Delta adjacency stores new edges added since the last compaction.
+- Tombstones or an edge-ID set track deleted edges.
+- Queries combine base with delta while filtering tombstones.
+- Periodically compact by applying delta to base and building a new CSR.
 
-Cách này tránh rebuild sau từng cập nhật nhưng làm truy vấn phức tạp hơn và cần quản lý trùng lặp giữa base/delta.
+This avoids rebuilding after every update yet complicates queries and requires managing duplicates between base and delta.
 
-## 13. Bộ nhớ và locality
+## 13. Memory and Locality
 
-Với CSR có V đỉnh và E entry:
+For a CSR with V vertices and E entries:
 
-- indptr có V+1 chỉ số.
-- indices có E chỉ số.
-- data có E giá trị nếu có trọng số.
-- Bộ nhớ xấp xỉ O(V+E).
+- `indptr` has V+1 indices.
+- `indices` has E indices.
+- `data` has E values if weighted.
+- Approximate space is O(V+E).
 
-Nếu chỉ số dùng 32 bit và trọng số dùng 64 bit, phần indices và data chiếm khoảng 12E byte, cộng khoảng 4(V+1) byte cho indptr, chưa tính object/header và alignment. Nếu V hoặc E vượt giới hạn 32 bit, cần kiểu chỉ số rộng hơn.
+With 32-bit indices and 64-bit weights, `indices` and `data` occupy roughly 12E bytes, plus about 4(V+1) bytes for `indptr`, excluding object/header overhead and alignment. If V or E exceeds 32-bit limits, wider index types are required.
 
-CSC có cùng bậc bộ nhớ. Giữ cả hai có thể gần gấp đôi chi phí lưu cạnh.
+CSC has the same space order. Keeping both nearly doubles edge storage costs.
 
-### 13.1. Locality và cache
+### 13.1. Locality and Cache
 
-Trong CSR, hàng của một đỉnh nằm liên tục trong bộ nhớ. Thuật toán quét các láng giềng đọc tuần tự, giảm pointer chasing so với cấu trúc nhiều object/list rời rạc.
+In CSR, a vertex's row lies contiguously in memory. Algorithms scanning neighbors read sequentially, reducing pointer chasing compared to scattered object/list structures.
 
-CSR đặc biệt phù hợp với:
-- Lặp qua mọi cạnh.
-- Tính toán tuyến tính trên hàng.
-- Batch processing và sparse matrix-vector multiplication.
-- Đồ thị lớn cần giảm overhead mỗi cạnh.
+CSR is especially well suited for:
+- Iterating through all edges.
+- Linear computations over rows.
+- Batch processing and sparse matrix-vector multiplication.
+- Large graphs needing minimal per-edge overhead.
 
-CSC có locality tương tự khi quét cột. Đổi lại, chèn/xóa trong vùng liên tục đắt hơn cấu trúc động.
+CSC offers similar locality when scanning columns. In return, inserting/deleting in contiguous memory costs more than in dynamic structures.
 
-### 13.2. CSR không phải lúc nào cũng nhỏ hơn adjacency list
+### 13.2. CSR Is Not Always Smaller Than an Adjacency List
 
-CSR thường tiết kiệm overhead vì dùng mảng đặc và ít object. Nhưng nếu đồ thị cực nhỏ, ma trận đặc có thể đơn giản và nhanh hơn; nếu mỗi đỉnh có rất ít cạnh và runtime có cấu trúc vector tối ưu, khác biệt bộ nhớ phụ thuộc cách cài đặt. Không nên chọn chỉ theo tên định dạng; hãy so sánh kích thước thực tế và workload.
+CSR usually saves overhead by using dense arrays and fewer objects. However, on tiny graphs, a dense matrix can be simpler and faster; if vertices have very few edges and the runtime uses optimized vectors, memory differences depend on implementation. Do not pick solely by format name; compare actual sizes and workloads.
 
-## 14. Kiểm tra bất biến CSR/CSC
+## 14. Checking CSR/CSC Invariants
 
-Validator CSR cần kiểm tra:
+A CSR validator should verify:
 
-1. indptr có V+1 phần tử.
-2. indptr bắt đầu từ 0 và không giảm.
-3. indptr[-1] bằng số entry.
-4. indices nằm trong miền đỉnh.
-5. data có cùng số entry nếu tồn tại.
-6. Các hàng được phân đoạn đúng.
-7. Nếu yêu cầu sorted indices, mỗi hàng không giảm.
-8. Nếu đồ thị đơn, duplicate destination trong một hàng bị từ chối.
-9. Nếu đồ thị vô hướng, các entry đối xứng phải khớp theo chính sách trọng số/multiplicity.
+1. `indptr` has V+1 elements.
+2. `indptr` starts at 0 and is non-decreasing.
+3. `indptr[-1]` equals the entry count.
+4. `indices` values lie within the vertex range.
+5. `data`, if present, has the same entry count.
+6. Rows are properly segmented.
+7. If sorted indices are required, each row is non-decreasing.
+8. For simple graphs, duplicate destinations in a row are rejected.
+9. For undirected graphs, symmetric entries match according to weight/multiplicity policy.
 
-Ví dụ validator cơ bản:
+Basic validator example:
 
 ~~~python
 def validate_csr(vertex_count, indptr, indices, data=None,
@@ -602,19 +602,19 @@ def validate_csr(vertex_count, indptr, indices, data=None,
     return True
 ~~~
 
-Validator CSC có cùng kiểm tra cấu trúc mảng; khác biệt là indices là chỉ số hàng thay vì chỉ số cột. Nếu cần bảo đảm đồ thị vô hướng, phải kiểm tra thêm tính đối xứng giữa các cặp (u,v) và (v,u), đồng thời xác định rõ cách xử lý khuyên và cạnh song song.
+A CSC validator performs the exact same array-structure checks, except `indices` holds row indices rather than column indices. To verify an undirected graph, additionally check symmetry between pairs `(u,v)` and `(v,u)` and specify rules for self-loops and parallel edges.
 
-## 15. Kiểm thử CSR và CSC với mô hình tham chiếu
+## 15. Testing CSR and CSC Against a Reference Model
 
-Một edge list đơn giản có thể làm nguồn tham chiếu. Sau khi xây CSR:
+A simple edge list can act as a reference oracle. After building CSR:
 
-- Mỗi hàng CSR phải chứa đúng các cung có nguồn tương ứng.
-- Tổng số entry phải bằng số cung đầu vào nếu giữ từng cạnh.
-- Tổng độ dài các hàng bằng E.
-- Chuyển CSR sang CSC rồi duyệt theo cột phải thu lại cùng tập cung và trọng số.
-- Với đồ thị có hướng, tổng out-degree bằng E và tổng in-degree bằng E.
+- Each CSR row must contain exactly the arcs with that source.
+- Total entries must match the input arc count if every edge is kept.
+- Sum of row lengths equals E.
+- Converting CSR to CSC and iterating by columns must recover the exact same set of arcs and weights.
+- For directed graphs, total out-degree equals E and total in-degree equals E.
 
-Ví dụ:
+Example:
 
 ~~~python
 edges = [
@@ -643,110 +643,110 @@ assert csc_rows == [2, 0, 1, 3, 0, 2]
 assert csc_data == [7, 4, 5, 6, 2, 1]
 ~~~
 
-Nếu có cạnh song song, kiểm thử phải so sánh multiplicity hoặc edge ID, không chuyển mọi hàng thành set rồi so sánh vì set sẽ làm mất duplicate.
+If parallel edges exist, tests must compare multiplicities or edge IDs rather than turning rows into sets, which drops duplicates.
 
-### 15.1. Các trường hợp biên
+### 15.1. Edge Cases
 
-- Đồ thị rỗng V=0, E=0.
-- Có đỉnh cô lập, hàng/cột có độ dài 0.
-- Chỉ một đỉnh và không có cạnh.
-- Một khuyên.
-- Nhiều cạnh song song.
-- Cạnh có trọng số 0.
-- Trọng số âm nếu thuật toán phía trên cho phép.
-- Chỉ có cạnh đi ra hoặc chỉ có cạnh đi vào tại một đỉnh.
-- Chỉ số đỉnh ở biên 0 và V-1.
-- Hàng/cột rỗng ở đầu, giữa và cuối indptr.
+- Empty graph V=0, E=0.
+- Isolated vertices with zero-length rows/columns.
+- Single vertex with no edges.
+- Self-loop.
+- Multiple parallel edges.
+- Edge with weight 0.
+- Negative weights if permitted by downstream algorithms.
+- Vertex with only outgoing or only incoming edges.
+- Boundary vertex indices 0 and V-1.
+- Empty rows/columns at the start, middle, and end of `indptr`.
 
-## 16. Chọn CSR, CSC hay cấu trúc động?
+## 16. Choosing CSR, CSC, or Dynamic Structures?
 
-| Workload | Lựa chọn phù hợp | Lý do |
+| Workload | Suitable choice | Reason |
 | --- | --- | --- |
-| Đồ thị ổn định, duyệt cạnh đi ra nhiều | CSR | Mỗi hàng liên tục |
-| Đồ thị ổn định, truy vấn cạnh đi vào nhiều | CSC | Mỗi cột liên tục |
-| Cần cả hai chiều thường xuyên | CSR + CSC | Tránh quét toàn bộ cạnh để tìm chiều ngược |
-| Cập nhật cạnh liên tục | Adjacency list/LIL/DOK hoặc delta | Chỉ sửa vùng liên quan |
-| Xây dữ liệu theo batch | COO/edge list, sau đó CSR/CSC | Dễ thu thập rồi nén |
-| Ma trận rất dày | Dense adjacency matrix | Truy cập O(1), có thể hiệu quả hơn |
-| Cần giữ edge ID và nhiều cạnh song song | Edge list + CSR/CSC có edge ID phụ | Phân biệt từng cạnh |
-| Nhân A × x nhiều lần | CSR | Duyệt theo hàng |
-| Nhân Aᵀ × x nhiều lần | CSC hoặc CSR của Aᵀ | Duyệt theo cột của A |
+| Stable graph, heavy outgoing edge traversal | CSR | Each row is contiguous |
+| Stable graph, heavy incoming edge queries | CSC | Each column is contiguous |
+| Need both directions frequently | CSR + CSC | Avoids scanning all edges for reverse direction |
+| Continuous edge updates | Adjacency list/LIL/DOK or delta | Modifies only affected regions |
+| Batch data construction | COO/edge list, then CSR/CSC | Easy to collect then compress |
+| Very dense matrix | Dense adjacency matrix | O(1) access, may be more efficient |
+| Need edge IDs and many parallel edges | Edge list + CSR/CSC with auxiliary edge IDs | Distinguishes individual edges |
+| Repeated A × x multiplications | CSR | Iterates by row |
+| Repeated Aᵀ × x multiplications | CSC or CSR of Aᵀ | Iterates by column of A |
 
-Một hệ thống thực tế có thể dùng nhiều representation ở các giai đoạn khác nhau: cập nhật bằng adjacency list hoặc COO, sau đó đóng băng thành CSR/CSC để phân tích.
+A real-world system can use different representations across stages: update with adjacency lists or COO, then freeze into CSR/CSC for analysis.
 
-## 17. Những lỗi thường gặp
+## 17. Common Mistakes
 
-1. **Nhầm CSR và CSC.** CSR gom theo hàng, CSC gom theo cột.
-2. **Đọc indices như chỉ số đỉnh nguồn trong CSR.** Với ma trận A[u,v], indices trong hàng u là đỉnh đích v.
-3. **Tạo indptr chỉ dài V.** Cần V+1 mốc để biểu diễn cả điểm kết thúc.
-4. **Quên mốc cuối indptr[V] bằng E.** Dữ liệu cuối có thể bị bỏ sót hoặc vượt đoạn.
-5. **Coi data bằng 0 là không có cạnh.** Một cạnh trọng số 0 vẫn có thể là entry hợp lệ.
-6. **Dùng set khi cần giữ cạnh song song.** Duplicate destination bị gộp.
-7. **Giả định mọi thư viện giữ duplicate indices qua mọi phép toán.** Một số thao tác sẽ coalesce hoặc chuẩn hóa chúng.
-8. **Dùng CSR cho truy vấn incoming thường xuyên.** Có thể phải quét toàn bộ E cạnh nếu không có CSC.
-9. **Chèn giữa mảng mà quên cập nhật các indptr phía sau.** Phân đoạn hàng sẽ sai.
-10. **Xóa một entry nhưng không dồn dữ liệu hoặc cập nhật indptr.** Các hàng tiếp theo đọc sai vùng.
-11. **Giữ cả CSR và CSC nhưng chỉ cập nhật một bản.** Hai representation mất đồng bộ.
-12. **Cho rằng chuyển CSR sang CSC là đảo hướng đồ thị.** CSC của A vẫn biểu diễn A; CSR của Aᵀ mới biểu diễn ma trận chuyển vị.
-13. **Quên quy ước khuyên trong đồ thị vô hướng.** Có thể làm bậc bị thiếu hoặc bị đếm gấp đôi.
-14. **Dùng binary search khi indices chưa sắp xếp.** Kết quả không đáng tin cậy.
-15. **Bỏ qua chi phí sort khi báo thời gian xây dựng.** Counting/prefix/fill là O(V+E), sort từng hàng cần chi phí thêm.
+1. **Confusing CSR and CSC.** CSR groups by row; CSC groups by column.
+2. **Reading `indices` as source vertex indices in CSR.** With `A[u,v]`, `indices` in row u are target vertices v.
+3. **Making `indptr` length V.** You need V+1 delimiters to mark the final end bound.
+4. **Forgetting `indptr[V]` equals E.** Trailing entries can be missed or overflow bounds.
+5. **Treating `data` equal to 0 as no edge.** A weight-0 edge can still be a valid entry.
+6. **Using sets when parallel edges must be kept.** Duplicate destinations get collapsed.
+7. **Assuming every library preserves duplicate indices across all operations.** Some operations coalesce or canonicalize them.
+8. **Using CSR for frequent incoming queries.** Can force scanning all E edges without CSC.
+9. **Inserting mid-array while forgetting to update subsequent `indptr` entries.** Row slicing breaks.
+10. **Deleting an entry without compacting data or updating `indptr`.** Subsequent rows read wrong slices.
+11. **Keeping both CSR and CSC while updating only one copy.** Both representations fall out of sync.
+12. **Thinking CSR-to-CSC conversion reverses graph direction.** CSC of A still represents A; CSR of Aᵀ represents the transpose matrix.
+13. **Forgetting self-loop conventions in undirected graphs.** Degrees can be undercounted or double-counted.
+14. **Using binary search when `indices` are unsorted.** Results are unreliable.
+15. **Omitting sorting costs when reporting build time.** Counting/prefix/fill is O(V+E); sorting each row adds extra cost.
 
-## 18. Bài tập tự luyện và gợi ý
+## 18. Practice Exercises and Hints
 
-**Bài 1.** Với CSR của đồ thị có 5 đỉnh, indptr = [0, 2, 2, 4, 5, 5]. Mỗi đỉnh có bao nhiêu cạnh đi ra?
+**Exercise 1.** For CSR of a 5-vertex graph, `indptr = [0, 2, 2, 4, 5, 5]`. How many outgoing edges does each vertex have?
 
-*Gợi ý:* Lấy hiệu hai mốc liên tiếp: 2, 0, 2, 1, 0.
+*Hint:* Subtract consecutive delimiters: 2, 0, 2, 1, 0.
 
-**Bài 2.** Vì sao indptr cần V+1 phần tử thay vì V?
+**Exercise 2.** Why does `indptr` need V+1 elements instead of V?
 
-*Gợi ý:* Mỗi hàng cần điểm bắt đầu và điểm kết thúc; mốc cuối cùng xác định điểm kết thúc của hàng cuối.
+*Hint:* Each row needs a start and an end index; the last element marks the end of the final row.
 
-**Bài 3.** Với quy ước A[u,v] là cung u → v, indices trong hàng u của CSR biểu diễn gì?
+**Exercise 3.** Under the convention that `A[u,v]` is arc u → v, what do `indices` in row u of CSR represent?
 
-*Gợi ý:* Các đỉnh đích v của cung đi ra từ u.
+*Hint:* Target vertices v of arcs leaving u.
 
-**Bài 4.** CSC thuận lợi cho thao tác nào mà CSR không thuận lợi trực tiếp?
+**Exercise 4.** Which operation is CSC suited for that CSR does not support directly?
 
-*Gợi ý:* Liệt kê các nguồn có cung đi vào một đỉnh v.
+*Hint:* Listing sources with arcs entering a vertex v.
 
-**Bài 5.** Chuyển CSR của A sang CSC của A có cần đảo hướng từng cạnh không?
+**Exercise 5.** Does converting CSR of A to CSC of A require reversing edge directions?
 
-*Gợi ý:* Không. Về cấu trúc, đó là CSR của Aᵀ nhưng dùng để lưu theo cột của A; chỉ xây CSR của Aᵀ mới đổi nguồn/đích trong ma trận.
+*Hint:* No. Structurally it matches CSR of Aᵀ yet stores A by columns; only building CSR of Aᵀ swaps source and target in the matrix.
 
-**Bài 6.** Một cạnh u → v có trọng số 0 có được lưu trong CSR không?
+**Exercise 6.** Is an edge u → v with weight 0 stored in CSR?
 
-*Gợi ý:* Có. Sự tồn tại được xác định bởi entry trong indices/indptr, không phải data khác 0.
+*Hint:* Yes. Existence is determined by entries in `indices`/`indptr`, not by non-zero `data`.
 
-**Bài 7.** Một hàng CSR đã sắp xếp có 20 láng giềng. Tìm một đích cụ thể bằng binary search tốn bao nhiêu theo bậc tăng trưởng?
+**Exercise 7.** A sorted CSR row has 20 neighbors. What is the asymptotic cost of finding a specific target with binary search?
 
-*Gợi ý:* O(log 20), tổng quát O(log outdegree(u)).
+*Hint:* O(log 20), generally O(log outdegree(u)).
 
-**Bài 8.** Vì sao chèn một cạnh vào giữa CSR có thể tốn O(E+V)?
+**Exercise 8.** Why can inserting an edge into the middle of CSR cost O(E+V)?
 
-*Gợi ý:* Mảng liên tục phải dịch chuyển entry phía sau và cập nhật các mốc indptr của những hàng sau.
+*Hint:* Contiguous arrays must shift trailing entries and update `indptr` delimiters of later rows.
 
-**Bài 9.** Một ứng dụng vừa chạy BFS theo cạnh đi ra vừa thường xuyên tìm tất cả predecessor. Nên giữ cấu trúc nào?
+**Exercise 9.** An application runs BFS along outgoing edges while also frequently finding all predecessors. Which structures should be maintained?
 
-*Gợi ý:* CSR cho BFS/outgoing và CSC cho incoming; cân nhắc bộ nhớ tăng và đồng bộ cập nhật.
+*Hint:* CSR for BFS/outgoing and CSC for incoming; account for increased memory and update synchronization.
 
-**Bài 10.** Nếu CSR chứa hai entry cùng đích trong một hàng, có thể kết luận dữ liệu sai không?
+**Exercise 10.** If CSR contains two entries with the same target in one row, can we conclude the data is wrong?
 
-*Gợi ý:* Không nhất thiết. Có thể đó là cạnh song song được giữ riêng; cần biết semantics duplicate của graph và thư viện.
+*Hint:* Not necessarily. They could be separate parallel edges; check the graph's and library's duplicate semantics.
 
-## 19. Ghi nhớ trọng tâm
+## 19. Key Takeaways
 
-- CSR và CSC là định dạng lưu trữ ma trận thưa bằng các mảng liên tục, giúp tránh lưu V² ô của ma trận đặc.
-- CSR gồm **indptr, indices, data**; indptr chia dữ liệu thành các hàng.
-- CSC cũng có ba mảng nhưng indptr chia dữ liệu thành các cột.
-- Với A[u,v] biểu diễn u → v, CSR thuận cho outgoing và CSC thuận cho incoming.
-- indptr có V+1 phần tử, bắt đầu từ 0 và kết thúc ở E; đoạn của hàng/cột i là [indptr[i], indptr[i+1]).
-- Xây CSR/CSC bằng đếm, prefix sum và điền mảng mất O(V+E); sắp xếp từng hàng/cột cần chi phí bổ sung.
-- CSR của Aᵀ có cấu trúc tương ứng CSC của A; chuyển định dạng không đồng nghĩa đổi hướng dữ liệu.
-- Cạnh song song cần chính sách giữ duplicate hoặc coalesce rõ ràng; cạnh trọng số 0 vẫn là entry nếu indices lưu nó.
-- Cập nhật giá trị đã biết vị trí có thể O(1), nhưng chèn/xóa cấu trúc tùy ý thường cần dịch chuyển hoặc rebuild O(V+E).
-- CSR phù hợp đọc theo hàng, CSC phù hợp đọc theo cột; nếu cần cả hai chiều có thể giữ cả hai với chi phí bộ nhớ và đồng bộ.
-- Khi cập nhật liên tục, cân nhắc adjacency list, COO, LIL, DOK hoặc delta + base CSR rồi compact theo lô.
-- Validator phải kiểm tra độ dài indptr, tính đơn điệu, mốc cuối, miền indices, data và các quy ước cạnh của đồ thị.
+- CSR and CSC store sparse matrices in contiguous arrays, avoiding the V² cells of dense matrices.
+- CSR consists of **indptr, indices, data**; `indptr` slices data into rows.
+- CSC also uses three arrays, with `indptr` slicing data into columns.
+- With `A[u,v]` representing u → v, CSR suits outgoing edges and CSC suits incoming edges.
+- `indptr` has V+1 elements starting at 0 and ending at E; row/column i spans `[indptr[i], indptr[i+1])`.
+- Building CSR/CSC via counting, prefix sum, and array fill takes O(V+E); sorting each row/column adds extra cost.
+- CSR of Aᵀ shares structure with CSC of A; converting formats does not reverse data direction.
+- Parallel edges require explicit duplicate-keeping or coalescing policies; weight-0 edges remain entries if `indices` stores them.
+- Updating a value at a known position can be O(1), whereas arbitrary structural inserts/deletes typically require shifting or O(V+E) rebuilds.
+- CSR fits row reads, CSC fits column reads; keeping both supports both directions at higher memory and sync cost.
+- Under continuous updates, consider adjacency lists, COO, LIL, DOK, or delta + base CSR with batch compaction.
+- Validators must check `indptr` length, monotonicity, final delimiter, `indices` bounds, `data`, and graph edge conventions.
 
-Hãy chọn CSR khi phần lớn công việc là đọc và duyệt cạnh đi ra theo từng đỉnh; chọn CSC khi cần đọc các cạnh đi vào theo từng đỉnh. Nếu cấu trúc cạnh thay đổi liên tục, dùng representation thuận cập nhật trong giai đoạn biến động rồi nén lại thành CSR/CSC khi cần quét và tính toán.
+Choose CSR when work is dominated by reading and traversing outgoing edges per vertex; choose CSC when reading incoming edges per vertex. If edge structure changes continually, use an update-friendly representation during mutation phases and compress into CSR/CSC for scanning and computation.

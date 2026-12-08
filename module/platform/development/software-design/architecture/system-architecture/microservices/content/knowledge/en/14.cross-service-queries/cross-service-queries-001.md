@@ -1,23 +1,23 @@
-# Nhận diện nhu cầu đọc dữ liệu từ nhiều dịch vụ
+# Identifying Cross-Service Query Requirements
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices  
-> **Nhóm kiến thức:** Truy vấn liên dịch vụ
+> **Topic:** Software Design Architecture → System Architecture → Microservices  
+> **Knowledge Area:** Cross-Service Queries
 
-## 1. Bài toán: một màn hình nghiệp vụ, nhiều nguồn dữ liệu
+## 1. The Problem: One Business Screen, Multiple Data Sources
 
-Trong kiến trúc microservices, mỗi dịch vụ nên có trách nhiệm rõ ràng đối với dữ liệu và quy tắc nghiệp vụ của mình. Nhưng một người dùng thường không thao tác với “dịch vụ” theo cách các lập trình viên phân chia. Họ nhìn thấy **một màn hình, một báo cáo, một thao tác nghiệp vụ** và mong có đủ thông tin để hiểu hoặc quyết định.
+In a microservices architecture, each service should have clear responsibility for its own data and business rules. However, an end user does not interact with "services" the way developers partition them. They see **a single screen, a report, or a business action** and expect sufficient information to understand or make a decision.
 
-Ví dụ màn hình “Chi tiết đơn hàng” cần:
+For example, an "Order Details" screen needs:
 
-- Thông tin đơn và danh sách dòng hàng từ Ordering.
-- Trạng thái thanh toán từ Payment.
-- Thông tin giao hàng từ Shipping.
-- Tên và ảnh của sản phẩm từ Catalog.
-- Thông tin chăm sóc khách hàng hoặc địa chỉ giao nhận theo quyền truy cập phù hợp.
+- Order information and line items from Ordering.
+- Payment status from Payment.
+- Shipping information from Shipping.
+- Product names and images from Catalog.
+- Customer support details or delivery addresses according to appropriate access permissions.
 
-Nếu dữ liệu nằm ở nhiều service, câu hỏi kiến trúc không chỉ là “gọi REST endpoint nào?”. Trước tiên cần **nhận diện chính xác nhu cầu đọc**: ai cần, để làm gì, dữ liệu nào bắt buộc, độ mới ra sao, phản hồi cần trong bao lâu, và kết quả đọc có được dùng để thực hiện một quyết định nghiệp vụ hay không.
+When data resides across multiple services, the architectural question is not merely "which REST endpoint should we call?". First, you must **accurately identify the read requirement**: who needs it, for what purpose, which data is mandatory, what freshness is required, how fast the response must be, and whether the read result will be used to make a business decision.
 
-Một mô hình minh họa:
+An illustrative model:
 
 ```text
 Browser / Mobile
@@ -32,73 +32,73 @@ Order Overview / BFF
       '-------> Catalog: display information
       |
       v
-Một mô hình đọc phục vụ giao diện
+A read model serving the UI
 ```
 
-**Mối quan tâm cốt lõi:** dữ liệu được sở hữu theo **ranh giới nghiệp vụ**, còn nhu cầu đọc được xác định theo **use case**. Hai cách chia này thường không trùng nhau.
+**Core tension:** data is owned along **business boundaries**, whereas read requirements are defined by **use cases**. These two ways of partitioning rarely align.
 
-Mục tiêu của bài là phát hiện nhu cầu đọc liên dịch vụ một cách có hệ thống, trước khi quyết định dùng API composition, batch API, cache, read model, CQRS projection, search index, reporting store hay phương án khác.
+The goal of this lesson is to systematically identify cross-service read requirements before deciding on API composition, batch APIs, caching, read models, CQRS projections, search indexes, reporting stores, or other approaches.
 
-## 2. Định nghĩa: thế nào là một truy vấn liên dịch vụ?
+## 2. Definition: What Is a Cross-Service Query?
 
-**Truy vấn liên dịch vụ (cross-service query)** là nhu cầu lấy thông tin cho một use case mà dữ liệu cần thiết do hai hoặc nhiều service độc lập sở hữu.
+A **cross-service query** is the need to retrieve information for a use case where the required data is owned by two or more independent services.
 
-Ví dụ:
+Examples:
 
-1. **Order Overview:** hiển thị đơn, thanh toán và giao hàng.
-2. **Product Search:** tìm kiếm sản phẩm với tên, giá, tình trạng sẵn bán và tiêu chí lọc.
-3. **Customer 360:** hỗ trợ viên cần xem thông tin khách, đơn hàng và các yêu cầu chăm sóc.
-4. **Sales Dashboard:** tổng hợp số lượng đơn, thanh toán thành công và hoàn tiền.
-5. **Checkout:** cần một số thông tin từ Catalog, Pricing, Inventory và Payment để xác định bước tiếp theo.
+1. **Order Overview:** displays order, payment, and shipping details.
+2. **Product Search:** searches products with name, price, availability status, and filter criteria.
+3. **Customer 360:** support agents need to view customer info, orders, and support tickets.
+4. **Sales Dashboard:** aggregates order counts, successful payments, and refunds.
+5. **Checkout:** requires certain information from Catalog, Pricing, Inventory, and Payment to determine the next step.
 
-Không phải mọi ví dụ trên đều nên xử lý giống nhau. Màn hình phân tích có thể chấp nhận dữ liệu trễ vài phút; thao tác xác nhận thanh toán có thể đòi tính đúng đắn tại thời điểm thực hiện; màn hình chi tiết có thể chấp nhận thiếu một ảnh sản phẩm nhưng không được bịa tình trạng thanh toán.
+Not all of these examples should be handled the same way. An analytics screen can tolerate data delayed by several minutes; a payment confirmation action may require accuracy at the time of execution; a detail screen can tolerate a missing product image but must not fabricate a payment status.
 
-### 2.1. Phân biệt “đọc” với “phối hợp thay đổi trạng thái”
+### 2.1. Distinguishing "Reading" from "Coordinating State Changes"
 
-Một API đọc đơn hàng có thể hỏi ba service rồi ghép response. Nhưng một API “đặt hàng” phải giữ tồn kho và xác nhận thanh toán không chỉ là bài toán read composition. Nó là quy trình thay đổi trạng thái, có invariant, transaction hoặc saga tùy thiết kế.
+An order read API can query three services and assemble a response. However, a "place order" API that must reserve inventory and confirm payment is not just a read composition problem. It is a state-changing workflow with invariants, transactions, or sagas depending on the design.
 
 ```text
 GET /orders/{id}/overview
-    -> truy vấn/tổng hợp để hiển thị
+    -> query/aggregation for display
 
 POST /orders/{id}/confirm
-    -> command cần bảo vệ bất biến nghiệp vụ
+    -> command that must protect business invariants
 ```
 
-Không nên biến một command quan trọng thành “chạy mấy GET rồi quyết định ở gateway” nếu dữ liệu có thể thay đổi giữa lúc kiểm tra và lúc ghi.
+Do not turn a critical command into "run several GETs and decide at the gateway" if the data can change between the check and the write.
 
-### 2.2. Truy vấn liên dịch vụ không đồng nghĩa với distributed SQL JOIN
+### 2.2. Cross-Service Queries Do Not Mean Distributed SQL JOINs
 
-Nếu Ordering và Payment có database riêng, phép JOIN trực tiếp giữa bảng của hai service không phải là lựa chọn mặc định. Shared database, cross-database JOIN hoặc đọc bảng nội bộ của service khác có thể tạo coupling mạnh với schema, quyền truy cập, migration và vòng đời triển khai.
+If Ordering and Payment each have their own database, a direct JOIN across the two services' tables is not the default choice. Shared databases, cross-database JOINs, or reading another service's internal tables can create tight coupling to schemas, access permissions, migrations, and deployment lifecycles.
 
-**Quyền sở hữu dữ liệu** không biến mất chỉ vì người dùng cần một màn hình tổng hợp. Có thể kết hợp dữ liệu ở tầng API hoặc xây một mô hình đọc riêng mà không cho service khác tự ý ghi/đọc sâu vào cấu trúc lưu trữ nội bộ.
+**Data ownership** does not disappear just because users need an aggregated screen. Data can be combined at the API layer or by building a dedicated read model without allowing other services to arbitrarily read from or write deep into internal storage structures.
 
-## 3. Khi nào cần nhận diện nhu cầu này?
+## 3. When Do You Need to Identify This Requirement?
 
-Những dấu hiệu thường xuất hiện trong backlog, thiết kế UX hoặc code:
+Common signs that appear in backlogs, UX designs, or code:
 
-| Dấu hiệu | Ví dụ | Câu hỏi cần đặt |
+| Sign | Example | Question to Ask |
 | --- | --- | --- |
-| Một màn hình ghép nhiều khối | Đơn, thanh toán, vận chuyển | Mỗi khối thuộc service nào? |
-| API client gọi nhiều endpoint rồi join | Mobile gọi 8 endpoint để dựng 1 trang | Có cần BFF/API composition không? |
-| UI có bộ lọc qua nhiều domain | Lọc đơn theo trạng thái thanh toán và khu vực giao hàng | Filter/sort/pagination được thực hiện ở đâu? |
-| Một endpoint gọi N lần cùng service | Mỗi sản phẩm lại gọi Catalog một lần | Có thể bulk/batch hoặc dùng projection không? |
-| Dashboard yêu cầu dữ liệu nhiều nguồn | Doanh thu, hủy đơn, hoàn tiền | Có chấp nhận eventual consistency và warehouse không? |
-| Service muốn đọc database service khác | SupportService JOIN bảng Payment | Có contract công khai hoặc read model không? |
-| Mọi request đều gọi nhiều service đồng bộ | Một trang phải đợi 6 downstream | Đâu là critical path và điểm nghẽn? |
-| Dữ liệu hiển thị không khớp sau cập nhật | Đơn “PAID” nhưng giao hàng chưa cập nhật | Có cần một snapshot nhất quán hay chỉ cần hiển thị trạng thái theo từng nguồn? |
+| One screen combines multiple blocks | Order, payment, shipping | Which service owns each block? |
+| API client calls multiple endpoints and joins them | Mobile calls 8 endpoints to render 1 page | Is a BFF/API composition needed? |
+| UI has filters spanning multiple domains | Filter orders by payment status and delivery region | Where are filtering/sorting/pagination executed? |
+| One endpoint calls the same service N times | Calls Catalog once per product | Can a bulk/batch API or projection be used? |
+| Dashboard requires multi-source data | Revenue, cancellations, refunds | Are eventual consistency and a warehouse acceptable? |
+| A service wants to read another service's database | SupportService JOINs Payment tables | Is there a public contract or read model? |
+| Every request calls multiple services synchronously | A page waits on 6 downstreams | What is the critical path and bottleneck? |
+| Displayed data mismatches after an update | Order is "PAID" but shipping has not updated | Is a consistent snapshot needed, or just per-source status display? |
 
-Nếu chưa thấy dấu hiệu, không nên xây sẵn một “generic query engine” phức tạp. Một dịch vụ có thể phục vụ phần lớn thao tác độc lập; chỉ những use case thực sự cần nhiều nguồn mới cần thiết kế liên dịch vụ.
+If none of these signs appear, do not pre-build a complex "generic query engine." A single service can serve most independent operations; only use cases that genuinely require multiple sources need cross-service query design.
 
-## 4. Bắt đầu từ câu hỏi của người dùng, không từ endpoint
+## 4. Start from the User's Question, Not from Endpoints
 
-Lấy ví dụ một nhân viên chăm sóc khách hàng hỏi:
+Take an example where a customer support agent asks:
 
-> “Đơn ORD-1042 đã thanh toán chưa và kiện hàng đang ở đâu?”
+> "Has order ORD-1042 been paid, and where is the package?"
 
-Hãy phân tích câu hỏi thay vì mở IDE và bắt đầu thêm `GET /everything`.
+Analyze the question instead of opening the IDE and adding `GET /everything`.
 
-**Đầu ra cần thiết:**
+**Required output:**
 
 ```json
 {
@@ -116,129 +116,129 @@ Hãy phân tích câu hỏi thay vì mở IDE và bắt đầu thêm `GET /every
 }
 ```
 
-Dữ liệu trên chỉ để minh họa, không mô tả một đơn hàng có thật.
+The data above is illustrative only and does not describe a real order.
 
-Các câu hỏi thiết kế cần trả lời:
+Design questions to answer:
 
-- `orderStatus`, `payment.status`, `shipment.status` do ai sở hữu?
-- Có cần đọc theo cùng một mốc thời gian hay có thể dùng giá trị ở các thời điểm khác nhau?
-- Nếu ShippingService lỗi, support có thể vẫn xem thanh toán không?
-- Nếu PaymentService lỗi, có được kết luận đơn “chưa thanh toán” không? **Không**, nếu trạng thái thực chưa biết.
-- Có cần độ trễ dưới 500 ms, 1 giây hay có thể đợi vài giây?
-- Người gọi có được quyền đọc mã vận đơn và thông tin khách hàng không?
-- Truy vấn một đơn hay truy vấn hàng nghìn đơn có filter/sort/pagination?
+- Who owns `orderStatus`, `payment.status`, and `shipment.status`?
+- Must they be read at the same point in time, or can values from different timestamps be used?
+- If ShippingService fails, can support still view the payment?
+- If PaymentService fails, can we conclude the order is "unpaid"? **No**, if the actual status is unknown.
+- Is latency required to be under 500 ms, 1 second, or can it wait a few seconds?
+- Is the caller authorized to read the tracking code and customer information?
+- Is this querying a single order or thousands of orders with filtering/sorting/pagination?
 
-Những câu hỏi này quyết định mô hình đọc; tên công nghệ chỉ đến sau.
+These questions determine the read model; technology names come later.
 
-## 5. Sáu chiều phân loại một nhu cầu đọc
+## 5. Six Dimensions for Classifying a Read Requirement
 
-### 5.1. Mục đích: hiển thị, phân tích hay ra quyết định?
+### 5.1. Purpose: Display, Analytics, or Decision-Making?
 
-**Hiển thị:** dữ liệu phục vụ UX, thường có thể chấp nhận phần tùy chọn thiếu hoặc đọc cache nếu mức độ mới được nêu rõ.
+**Display:** data serving UX, which can often tolerate missing optional parts or reading from cache if freshness is clearly stated.
 
-**Phân tích:** truy vấn qua nhiều miền, thường theo thời gian dài và có tổng hợp; có thể chuyển sang warehouse/reporting store, batch hoặc read projection.
+**Analytics:** queries spanning multiple domains, often over long time ranges with aggregations; can be offloaded to a warehouse/reporting store, batch jobs, or read projections.
 
-**Ra quyết định:** dữ liệu là điều kiện cho command như thanh toán, cấp quyền, giữ hàng. Lúc này đọc một snapshot cũ có thể gây sai lệch. Cần giữ quyền xác nhận invariant tại service authoritative hoặc quy trình nghiệp vụ phù hợp.
+**Decision-making:** data acts as a precondition for commands such as payment, granting access, or reserving stock. Here, reading a stale snapshot can cause errors. Invariant verification must remain at the authoritative service or appropriate business workflow.
 
-Đặt một truy vấn vào đúng nhóm giúp tránh việc dùng dashboard cache để kiểm tra tồn kho thực khi khách đặt hàng.
+Placing a query in the right category prevents using a dashboard cache to check actual inventory when a customer places an order.
 
-### 5.2. Tính cấp thiết của từng phần dữ liệu
+### 5.2. Criticality of Each Data Piece
 
-Một kết quả có thể gồm:
+A result may consist of:
 
-- **Required:** thiếu thì phản hồi không còn đúng hợp đồng.
-- **Optional:** thiếu thì vẫn có câu trả lời hữu ích và được công bố partial.
-- **Can-be-stale:** chấp nhận giá trị đã lưu trong giới hạn rõ.
-- **Can-load-later:** có thể tải riêng sau khi màn hình hiển thị phần chính.
+- **Required:** if missing, the response no longer satisfies the contract.
+- **Optional:** if missing, a useful answer can still be returned and explicitly marked as partial.
+- **Can-be-stale:** a stored value within clearly defined bounds is acceptable.
+- **Can-load-later:** can be loaded separately after the main screen is rendered.
 
-Ví dụ tên sản phẩm trong lịch sử đơn có thể lấy từ snapshot đã ghi lúc mua. Hình ảnh gợi ý có thể bỏ qua khi Catalog chậm. Trạng thái thu tiền không nên được bịa thành `PAID` hoặc `UNPAID` khi Payment không trả lời.
+For example, product names in order history can come from a snapshot recorded at purchase time. Recommended images can be omitted when Catalog is slow. Payment collection status must not be fabricated as `PAID` or `UNPAID` when Payment does not respond.
 
-### 5.3. Mức độ mới (freshness)
+### 5.3. Freshness
 
-Hãy diễn đạt một yêu cầu có thể kiểm chứng:
+Express requirements in verifiable terms:
 
-- “Giá trị mới nhất tại thời điểm người dùng gửi request, theo owner” là yêu cầu mạnh và có thể khó đạt tuyệt đối trong hệ phân tán.
-- “Chấp nhận thông tin chậm tối đa 30 giây” là một điều kiện rõ hơn cho projection.
-- “Báo cáo cập nhật vào cuối ngày” có thể phù hợp với batch.
-- “Giá sản phẩm đúng lúc tạo đơn” là **snapshot theo thời điểm giao dịch**, khác với giá hiện tại ở Catalog.
+- "Latest value at the moment the user sends the request, according to the owner" is a strong requirement and may be difficult to guarantee absolutely in a distributed system.
+- "Tolerates data delayed by at most 30 seconds" is a clearer condition for a projection.
+- "Reports updated at end of day" may fit batch processing.
+- "Product price at the exact time of order creation" is a **transaction-time snapshot**, distinct from the current price in Catalog.
 
-**Freshness** không đồng nghĩa **consistency**. Một read model cập nhật nhanh chưa chắc bảo đảm phản ánh các thay đổi của hai nguồn trong cùng một transaction toàn hệ thống.
+**Freshness** does not mean **consistency**. A fast-updating read model does not necessarily guarantee reflecting changes from two sources within a single system-wide transaction.
 
-### 5.4. Cardinality, lượng dữ liệu và cách lọc
+### 5.4. Cardinality, Data Volume, and Filtering
 
-Truy vấn một `orderId` đơn giản khác hoàn toàn:
+Querying a single `orderId` is completely different from:
 
 ```text
-Liệt kê 100.000 đơn hàng
+List 100,000 orders
   where paymentStatus = CAPTURED
     and shippingRegion = NORTH
   order by confirmedAt desc
   limit 50 offset 1000
 ```
 
-Ở tình huống thứ hai, dữ liệu lọc và sắp xếp thuộc nhiều service. Nếu chỉ lấy 50 đơn trước rồi gọi Payment/Shipping để lọc sau, kết quả phân trang có thể sai. Cần xem xét **một mô hình đọc tích hợp có index phù hợp**, hoặc một query service chuyên trách và quy tắc độ mới dữ liệu.
+In the second scenario, filtering and sorting fields span multiple services. Fetching 50 orders first and then calling Payment/Shipping to filter afterward can produce incorrect pagination. You should consider **an integrated read model with appropriate indexes**, or a dedicated query service with defined data freshness rules.
 
-Cần phân tích:
+Analyze:
 
-- Tập dữ liệu lớn bao nhiêu và tăng như thế nào?
-- Filter/sort thực hiện trước hay sau khi ghép dữ liệu?
-- Pagination có chính xác và ổn định không?
-- Có nhiều-to-many joins hoặc dữ liệu lặp không?
-- Có nhu cầu tìm kiếm full-text, thống kê, aggregation hay group-by không?
+- How large is the dataset and how does it grow?
+- Are filtering/sorting applied before or after combining the data?
+- Is pagination accurate and stable?
+- Are there many-to-many joins or duplicate records?
+- Are full-text search, statistics, aggregation, or group-by operations required?
 
-### 5.5. Độ trễ và độ sẵn sàng
+### 5.5. Latency and Availability
 
-Một trang cá nhân phải hiển thị nhanh; một báo cáo phân tích có thể chạy nền. Nhu cầu về p95/p99 latency và availability ảnh hưởng lớn đến việc chọn API composition hay projection.
+A user-facing page must render quickly; an analytical report can run in the background. Requirements for p95/p99 latency and availability heavily influence whether to choose API composition or a projection.
 
-Nếu một request cần tất cả bốn downstream đồng bộ cùng sẵn sàng, xác suất thành công toàn hành trình có thể thấp hơn từng nhánh. Trong trường hợp giả định **độc lập** và mỗi nhánh có xác suất thành công 0,99:
+If a request requires all four synchronous downstreams to be available simultaneously, the overall success probability can be lower than any individual branch. Assuming **independence** and a 0.99 success probability per branch:
 
 ```text
 P(all 4 required calls succeed) = 0.99 ^ 4 ≈ 0.9606
 ```
 
-Con số chỉ minh họa giả định đơn giản; thực tế lỗi có tương quan do mạng, hạ tầng chung hoặc tải. Nhưng nó cho thấy thêm một dependency required vào critical path có thể làm giảm độ sẵn sàng của endpoint tổng hợp.
+This number only illustrates a simplified assumption; in reality, failures are correlated due to network, shared infrastructure, or load. Still, it shows that adding a required dependency to the critical path can lower the composite endpoint's availability.
 
-### 5.6. Bảo mật, tenant và quyền sử dụng
+### 5.6. Security, Tenancy, and Access Permissions
 
-Service tổng hợp dữ liệu phải kiểm tra:
+A data aggregation service must verify:
 
-- Quyền truy cập trên từng `orderId`, `customerId`, `paymentId`.
-- Dữ liệu nào được phép xuất hiện ở client/role cụ thể.
-- Có được cache theo tenant/user hay không.
-- Có cần che thông tin định danh cá nhân, địa chỉ hoặc dữ liệu giao dịch.
-- Có nguy cơ truy vấn nhiều service làm rò rỉ sự tồn tại của resource bị cấm xem.
+- Access permissions on each `orderId`, `customerId`, and `paymentId`.
+- Which data is permitted to appear for a specific client/role.
+- Whether caching per tenant/user is allowed.
+- Whether PII, addresses, or transaction data must be masked.
+- Whether querying multiple services risks leaking the existence of unauthorized resources.
 
-**“Có thể truy vấn” không đồng nghĩa “được phép hiển thị”.** Query facade không tự có quyền truy cập mọi data chỉ vì nó ở lớp tổng hợp.
+**"Queryable" does not mean "authorized to display."** A query facade does not automatically gain access to all data merely because it sits at the aggregation layer.
 
-## 6. Lập bản đồ quyền sở hữu dữ liệu (data ownership map)
+## 6. Building a Data Ownership Map
 
-Trước khi thiết kế endpoint, tạo ma trận ngắn:
+Before designing endpoints, create a concise matrix:
 
-| Dữ liệu cần | Service sở hữu | Định danh công khai | Độ mới yêu cầu | Mục đích |
+| Required Data | Owning Service | Public Identifier | Required Freshness | Purpose |
 | --- | --- | --- | --- | --- |
-| Đơn và dòng hàng | Ordering | `orderId` | Hiển thị hiện tại hoặc snapshot lịch sử | Order detail |
-| Trạng thái payment | Payment | `paymentId`/`orderId` qua contract | Theo thời điểm truy vấn | Trạng thái thu tiền |
-| Kiện và mã vận đơn | Shipping | `shipmentId`/`orderId` | Trễ ngắn có thể chấp nhận khi hiển thị | Tracking |
-| Tên/ảnh sản phẩm | Catalog | `productId` | Có thể dùng snapshot/cache theo use case | UX |
-| Tình trạng giữ hàng | Inventory | `sku`, `reservationId` | Quyết định phải theo owner | Command |
-| Số liệu lịch sử | Reporting/Analytics | Batch key, date range | Theo lịch đồng bộ | Dashboard |
+| Order and line items | Ordering | `orderId` | Current display or historical snapshot | Order detail |
+| Payment status | Payment | `paymentId`/`orderId` via contract | As of query time | Collection status |
+| Package and tracking code | Shipping | `shipmentId`/`orderId` | Short delay acceptable for display | Tracking |
+| Product name/image | Catalog | `productId` | Snapshot/cache usable per use case | UX |
+| Stock reservation state | Inventory | `sku`, `reservationId` | Decisions must consult owner | Command |
+| Historical metrics | Reporting/Analytics | Batch key, date range | Per sync schedule | Dashboard |
 
-Ma trận làm rõ hai vấn đề dễ bị bỏ qua:
+This matrix clarifies two easily overlooked issues:
 
-1. **Ai có thẩm quyền xác định giá trị?** Một bản copy `paymentStatus` ở Ordering có thể chỉ là snapshot, không phải sự thật authoritative của Payment.
-2. **Có khóa liên hệ công khai và ổn định không?** Một phép ghép dùng `dbRowId` hoặc khóa ngoại nội bộ từ database service khác làm tăng coupling. Nên dùng business identifier được định nghĩa trong integration contract.
+1. **Who has authority to determine the value?** A copy of `paymentStatus` in Ordering may only be a snapshot, not Payment's authoritative truth.
+2. **Is there a stable public correlation key?** Joining on a `dbRowId` or internal foreign key from another service's database increases coupling. Use business identifiers defined in integration contracts.
 
-### 6.1. Không ép các bounded context dùng chung entity
+### 6.1. Do Not Force Bounded Contexts to Share Entities
 
-Một customer trong CRM và buyer trong Ordering có thể có vòng đời, ý nghĩa và dữ liệu khác nhau. Một `customerId` không nhất thiết đủ để chứng minh mọi record đều một-một. Có thể cần mapping, snapshot hoặc quy tắc hợp nhất định danh.
+A customer in CRM and a buyer in Ordering may have different lifecycles, semantics, and data. A single `customerId` does not necessarily prove every record is one-to-one. Mapping, snapshots, or identity resolution rules may be needed.
 
-Mô hình đọc có thể tạo một **view theo nhu cầu** nhưng không nên buộc các service đồng bộ database schema hoặc cùng triển khai một class domain chung.
+A read model can create an **on-demand view**, but should not force services to synchronize database schemas or deploy a shared domain class.
 
-## 7. Khi nào dùng API composition trực tiếp?
+## 7. When to Use Direct API Composition?
 
-**API composition** là cách gọi các service có dữ liệu cần thiết trong lúc request đang được xử lý rồi ghép response.
+**API composition** is the approach of calling the services that hold the required data while a request is being processed and assembling the response.
 
-Ví dụ:
+Example:
 
 ```text
 GET /orders/ORD-1042/overview
@@ -253,26 +253,26 @@ OrderOverviewBFF
 Combine -> Response
 ```
 
-**Thường phù hợp khi:**
+**Usually suitable when:**
 
-- Chủ yếu truy vấn một entity hoặc một tập dữ liệu nhỏ.
-- Cần thông tin tương đối mới tại thời điểm request.
-- Số downstream nhỏ và có thể quản lý deadline.
-- Những lời gọi có contract rõ, có thể thực hiện song song khi độc lập.
-- Lỗi của từng nhánh được định nghĩa theo required/optional.
-- Chưa có lý do chịu chi phí xây read projection riêng.
+- Primarily querying a single entity or a small dataset.
+- Relatively fresh information at request time is needed.
+- The number of downstreams is small and deadlines can be managed.
+- Calls have clear contracts and can execute in parallel when independent.
+- Per-branch failures are defined as required/optional.
+- There is not yet a compelling reason to incur the cost of a separate read projection.
 
-**Ít phù hợp hơn khi:**
+**Less suitable when:**
 
-- Mỗi request phải gọi hàng trăm service/record.
-- Cần lọc/sắp xếp/trang hóa trên dữ liệu của nhiều service.
-- Truy vấn analytic nặng và chạy thường xuyên.
-- Nhiều màn hình đều lặp lại cùng tổ hợp dữ liệu.
-- Độ trễ hoặc availability của nhiều downstream không đáp ứng SLO.
+- Each request must call hundreds of services/records.
+- Cross-service filtering/sorting/pagination is required.
+- Analytical queries are heavy and run frequently.
+- Many screens repeatedly query the same data combination.
+- Latency or availability of multiple downstreams fails to meet SLOs.
 
-### 7.1. Tính gần đúng độ trễ
+### 7.1. Approximating Latency
 
-Nếu ba lời gọi độc lập có thời gian minh họa:
+If three independent calls have illustrative latencies:
 
 ```text
 Ordering:  100 ms
@@ -280,13 +280,13 @@ Payment:   180 ms
 Shipping:  140 ms
 ```
 
-Nối tiếp: gần `100 + 180 + 140 = 420 ms` chưa gồm overhead.
+Sequential: roughly `100 + 180 + 140 = 420 ms` excluding overhead.
 
-Song song: gần `max(100, 180, 140) = 180 ms` cộng scheduling, mạng và ghép dữ liệu.
+Parallel: roughly `max(100, 180, 140) = 180 ms` plus scheduling, network, and data assembly.
 
-Đây là thời gian một lần quan sát, **không có nghĩa p99 aggregator bằng max p99 của từng nhánh**. Tail latency cần đo trên request end-to-end, vì tương quan, queue, retry và pool contention có thể thay đổi kết quả.
+This is a single observed duration; **it does not mean the aggregator's p99 equals the max p99 of the individual branches**. Tail latency must be measured end-to-end, as correlation, queuing, retries, and pool contention can alter the result.
 
-### 7.2. Required và optional phải xuất hiện trong contract
+### 7.2. Required and Optional Must Appear in the Contract
 
 ```json
 {
@@ -306,11 +306,11 @@ Song song: gần `max(100, 180, 140) = 180 ms` cộng scheduling, mạng và gh�
 }
 ```
 
-Với màn hình đọc, Shipping có thể optional. Nếu Payment là required, không được trả `CAPTURED` giả để tránh lỗi. Một partial response 200 có thể hợp lệ **nếu hợp đồng endpoint định nghĩa nó như một kết quả đúng**; không nên âm thầm biến một nguồn không có dữ liệu thành “đơn không có thanh toán”.
+For a read screen, Shipping can be optional. If Payment is required, do not return a fake `CAPTURED` to avoid an error. A 200 partial response can be valid **if the endpoint contract defines it as a valid outcome**; never silently turn an unavailable data source into "order has no payment."
 
-## 8. Nhận diện N+1 và gọi dịch vụ quá nhiều
+## 8. Identifying N+1 and Excessive Service Calls
 
-Một vấn đề phổ biến:
+A common problem:
 
 ```text
 Ordering.listOrders(customerId) -> 50 orders
@@ -319,45 +319,45 @@ For each order:
     Shipping.getByOrder(orderId) -> 50 calls
 ```
 
-Một màn hình “50 đơn gần đây” có thể tạo 101 lời gọi outbound (1 cho danh sách, 50 payment, 50 shipment). Với 200 client request/giây, số lời gọi tăng rất mạnh. Nếu retry hoặc fan-out tiếp diễn ở service đích, tải có thể khuếch đại tiếp.
+A "50 recent orders" screen can generate 101 outbound calls (1 for the list, 50 payment, 50 shipment). At 200 client requests/second, the call volume escalates sharply. If retries or further fan-out occur at target services, load can amplify even more.
 
-Các dấu hiệu N+1:
+Signs of N+1:
 
-- Một vòng lặp qua danh sách rồi gọi HTTP/gRPC.
-- Trace có nhiều span giống nhau chỉ khác ID.
-- Số remote calls/request tỉ lệ với số item trong trang.
-- Trang 10 item nhanh, trang 100 item rất chậm.
-- Downstream nhận đột biến request đồng thời khi user tải danh sách.
+- A loop over a list making HTTP/gRPC calls.
+- Traces showing many identical spans differing only by ID.
+- Remote calls per request proportional to the number of items on the page.
+- A 10-item page is fast; a 100-item page is very slow.
+- Downstreams receive spikes in concurrent requests when users load lists.
 
-### 8.1. Giảm số calls trước khi tăng concurrency
+### 8.1. Reduce Calls Before Increasing Concurrency
 
-Phương án có thể là:
+Possible approaches:
 
-- **Batch API:** `POST /payments/statuses:batch` nhận danh sách order IDs và trả mapping.
-- **Bulk endpoint theo business use case:** Owner cung cấp truy vấn hữu ích ở mức domain, không chỉ từng row.
-- **Read model:** duy trì projection cho màn hình list.
-- **Snapshot:** lưu một số thông tin hiển thị khi giao dịch diễn ra nếu domain cho phép.
-- **Lazy loading:** tải widget ít quan trọng khi cần.
-- **Pagination hợp lý:** giới hạn tập bản ghi ban đầu và kích thước payload.
+- **Batch API:** `POST /payments/statuses:batch` accepts a list of order IDs and returns a mapping.
+- **Business-use-case bulk endpoint:** The owner provides useful domain-level queries rather than only single-row lookups.
+- **Read model:** maintain a projection for list screens.
+- **Snapshot:** store certain display information at transaction time if the domain permits.
+- **Lazy loading:** load less critical widgets only when needed.
+- **Reasonable pagination:** limit initial record sets and payload size.
 
-Nếu downstream không hỗ trợ batch, có thể dùng concurrency có giới hạn và deadline trong giai đoạn chuyển tiếp, nhưng nó **không xóa bản chất N+1**. Một lớp thread pool lớn không thay thế thiết kế query phù hợp.
+If a downstream does not support batching, bounded concurrency and deadlines can be used during a transition period, but that **does not eliminate the underlying N+1 nature**. A large thread pool is no substitute for proper query design.
 
-### 8.2. Batch API cũng cần hợp đồng
+### 8.2. Batch APIs Also Need Contracts
 
-Với batch API, phải rõ:
+For a batch API, specify:
 
-- Số ID tối đa trong một batch.
-- Có giữ thứ tự request hay trả theo key?
-- Một ID không tồn tại hoặc không có quyền thì biểu diễn thế nào?
-- Một ID lỗi có làm cả batch lỗi hay trả partial per-item?
-- Có giới hạn payload, deadline và deduplication?
-- Có thể bị lợi dụng để truy vấn dữ liệu của nhiều tenant không?
+- Maximum IDs per batch.
+- Whether request order is preserved or returned keyed by ID.
+- How a nonexistent or unauthorized ID is represented.
+- Whether one failing ID fails the whole batch or returns per-item partial results.
+- Payload limits, deadlines, and deduplication.
+- Whether it could be abused to query data across multiple tenants.
 
-Một batch endpoint không nên vô tình cho phép client gửi hàng trăm ID bất kỳ để vượt qua kiểm tra authorization theo từng resource.
+A batch endpoint must not inadvertently allow a client to submit hundreds of arbitrary IDs to bypass per-resource authorization checks.
 
-## 9. Khi nào dùng CQRS read model hoặc materialized projection?
+## 9. When to Use a CQRS Read Model or Materialized Projection?
 
-**CQRS (Command Query Responsibility Segregation)** phân tách mô hình xử lý thay đổi trạng thái khỏi mô hình phục vụ truy vấn khi lợi ích vượt chi phí. Trong bối cảnh liên dịch vụ, một **read model/projection** có thể gom những trường dữ liệu đã công bố từ nhiều nguồn vào một cấu trúc tối ưu cho việc đọc.
+**CQRS (Command Query Responsibility Segregation)** separates the state-changing model from the query-serving model when the benefits outweigh the costs. In a cross-service context, a **read model/projection** can consolidate published fields from multiple sources into a structure optimized for reading.
 
 ```text
 Ordering -- OrderConfirmed ---------+
@@ -374,7 +374,7 @@ Shipping -- ShipmentDispatched -----+       v
                                          Client
 ```
 
-Một record đọc có thể chứa:
+A read record might contain:
 
 ```json
 {
@@ -386,219 +386,219 @@ Một record đọc có thể chứa:
 }
 ```
 
-**Thường phù hợp khi:**
+**Usually suitable when:**
 
-- Query rất thường xuyên, lặp lại một tổ hợp dữ liệu.
-- Cần filter/sort/pagination qua nhiều miền.
-- Fan-out đồng bộ quá tốn hoặc không đáp ứng p95/p99.
-- Chấp nhận dữ liệu hội tụ sau một độ trễ được công bố.
-- Có năng lực vận hành event schema, consumer, replay, đối soát và rebuild projection.
-- Use case đọc có vòng đời/khả năng mở rộng khác với thao tác ghi.
+- Queries are very frequent and repeat the same data combination.
+- Cross-domain filtering/sorting/pagination is required.
+- Synchronous fan-out is too expensive or misses p95/p99 targets.
+- Data converging after a published delay is acceptable.
+- The team can operate event schemas, consumers, replay, reconciliation, and projection rebuilds.
+- Read use cases have different lifecycles/scaling needs from writes.
 
-**Đánh đổi:** read model tăng độ phức tạp, vì tồn tại bản sao dữ liệu, lag, event có thể đến trễ/trùng, schema thay đổi và khả năng sai lệch tạm thời. Nó không miễn trừ trách nhiệm bảo vệ dữ liệu cá nhân hoặc quyền sở hữu nguồn dữ liệu.
+**Trade-offs:** read models increase complexity due to data copies, lag, delayed/duplicate events, schema changes, and temporary inconsistencies. They do not exempt the system from protecting personal data or respecting source data ownership.
 
-### 9.1. Read model không phải nguồn thẩm quyền cho mọi quyết định
+### 9.1. A Read Model Is Not Authoritative for All Decisions
 
-Nếu `paymentStatus=CAPTURED` trong projection trễ 5 giây, có thể đủ cho trang lịch sử, nhưng không nhất thiết đủ cho lệnh hoàn tiền. Một command nhạy cảm phải hỏi hoặc giao quyền quyết định cho owner của invariant.
+If `paymentStatus=CAPTURED` in a projection lags by 5 seconds, it may be fine for a history page, but not necessarily sufficient for a refund command. Sensitive commands must query or delegate decisions to the invariant owner.
 
-Nên xác định rõ:
+Clearly distinguish:
 
-- **Authoritative state:** trạng thái do service sở hữu.
-- **Derived state:** bản sao dùng để đọc.
-- **Staleness:** thời gian từ nguồn phát tới khi projection cập nhật.
-- **Repair strategy:** cách phát hiện và sửa projection lệch nguồn.
+- **Authoritative state:** state owned by the source service.
+- **Derived state:** copy used for reading.
+- **Staleness:** time from source emission to projection update.
+- **Repair strategy:** how to detect and fix projections that drift from the source.
 
-### 9.2. Event không nhất thiết mang đủ data để dựng projection
+### 9.2. Events Do Not Necessarily Carry Enough Data to Build a Projection
 
-Nếu event chỉ có `orderId`, consumer có thể phải gọi API nguồn để lấy thêm dữ liệu. Nhiều event dồn tới cùng lúc tạo event-triggered N+1. Có thể chọn **event-carried state transfer có chọn lọc**, tức công bố những trường nghiệp vụ ổn định cần cho projection mà không serialize toàn bộ database entity.
+If an event only contains `orderId`, the consumer may need to call the source API for additional data. Many events arriving simultaneously can create event-triggered N+1 calls. You can choose **selective event-carried state transfer**, publishing stable business fields needed for projections without serializing the entire database entity.
 
-Điều cần cân bằng:
+Factors to balance:
 
-- Payload nhỏ và contract đơn giản.
-- Tải query bổ sung về nguồn.
-- Dữ liệu nhạy cảm và quyền truy cập.
-- Khả năng tái dựng lịch sử chính xác.
-- Thay đổi schema và tính tương thích consumer.
+- Small payloads and simple contracts.
+- Additional query load on the source.
+- Sensitive data and access permissions.
+- Ability to accurately reconstruct history.
+- Schema changes and consumer compatibility.
 
-## 10. Những thách thức của một projection liên dịch vụ
+## 10. Challenges of a Cross-Service Projection
 
-### 10.1. Event trùng
+### 10.1. Duplicate Events
 
-At-least-once delivery có thể khiến một event được xử lý lại. Nếu consumer dùng event `PaymentCaptured` để cộng tổng doanh thu hoặc tạo record, phải có idempotency theo `eventId` hoặc business key phù hợp.
+At-least-once delivery can cause an event to be processed more than once. If a consumer uses `PaymentCaptured` to add to total revenue or create a record, idempotency by `eventId` or an appropriate business key is required.
 
-Một projection kiểu overwrite trạng thái có thể tự chịu lặp tốt hơn phép tăng counter, nhưng vẫn cần chú ý event cũ đến sau.
+A state-overwriting projection may tolerate duplicates better than a counter increment, though late-arriving older events still require attention.
 
-### 10.2. Event đến sai thứ tự
+### 10.2. Out-of-Order Events
 
 ```text
 OrderConfirmed (version 7)
 OrderCancelled (version 8)
 ```
 
-Nếu consumer nhận version 8 trước rồi version 7, việc “ghi đè bằng event đến sau” có thể làm projection trở về CONFIRMED. Nếu domain công bố aggregate version, consumer có thể chỉ chấp nhận sự kiện mới hơn theo quy ước; nếu thiếu phiên bản, cần cách xử lý/reconciliation khác.
+If a consumer receives version 8 before version 7, "overwriting with the latest-arriving event" can revert the projection back to CONFIRMED. If the domain publishes an aggregate version, the consumer can accept only newer events by convention; if versions are missing, another handling/reconciliation mechanism is needed.
 
-Không mặc định có total ordering giữa các topic/partition/producer. Thứ tự của nhiều domain như Payment và Shipping có thể độc lập.
+Do not assume total ordering across topics/partitions/producers. Ordering across different domains like Payment and Shipping can be independent.
 
-### 10.3. Event bị thiếu
+### 10.3. Missing Events
 
-Khi consumer ngừng quá lâu, broker retention có thể hết. Hoặc lỗi schema khiến event vào DLQ và projection thiếu bản cập nhật. Cần có khả năng:
+When a consumer is down too long, broker retention may expire. Or schema errors may send events to a DLQ, leaving the projection missing updates. You need the ability to:
 
-- Quan sát consumer lag và DLQ.
-- Replay từ vị trí còn hợp lệ.
-- Rebuild projection từ nguồn dữ liệu/snapshot và các sự kiện còn lưu.
-- Đối soát theo khóa nghiệp vụ để phát hiện sai lệch.
-- Đánh dấu projection `STALE` hoặc `DEGRADED` khi không bảo đảm mức độ mới.
+- Observe consumer lag and DLQs.
+- Replay from a still-valid offset.
+- Rebuild the projection from source data/snapshots and retained events.
+- Reconcile by business key to detect discrepancies.
+- Mark the projection `STALE` or `DEGRADED` when freshness cannot be guaranteed.
 
-### 10.4. Đồng bộ dữ liệu giữa nhiều miền không phải transaction toàn cục
+### 10.4. Cross-Domain Data Synchronization Is Not a Global Transaction
 
-Payment và Shipping có thể thay đổi ở các thời điểm khác nhau. Projection đọc được `PaymentCaptured` trước khi `ShipmentDispatched`, hoặc ngược lại. Một màn hình tổng quan có thể hiển thị tổ hợp trạng thái được cập nhật ở các mốc khác nhau.
+Payment and Shipping may change at different times. A projection might process `PaymentCaptured` before `ShipmentDispatched`, or vice versa. An overview screen may display a combination of states updated at different timestamps.
 
-Đừng mặc định dữ liệu trong một row projection phản ánh một snapshot transaction nguyên tử của toàn hệ thống. Nếu use case đòi một bất biến liên miền, cần mô hình hóa workflow/orchestration hoặc ranh giới ownership để tạo một trạng thái nghiệp vụ được chốt rõ ràng.
+Do not assume fields in a single projection row reflect an atomic system-wide transactional snapshot. If a use case requires a cross-domain invariant, model a workflow/orchestration or adjust ownership boundaries to produce a clearly finalized business state.
 
-## 11. Cache, snapshot và dữ liệu có thể cũ: ba chiến lược khác nhau
+## 11. Caching, Snapshots, and Potentially Stale Data: Three Different Strategies
 
-### 11.1. Cache query
+### 11.1. Query Cache
 
-Lưu tạm kết quả từ source hoặc query composition để giảm latency và tải.
+Temporarily store results from a source or query composition to reduce latency and load.
 
-Có thể dùng cache khi:
+Caching is appropriate when:
 
-- Thông tin thường được đọc nhiều và ít thay đổi.
-- Tolerated staleness được định nghĩa.
-- Cache key bảo vệ tenant/user/permission.
-- Có TTL, invalidation và observability.
+- Information is read frequently and changes rarely.
+- Tolerated staleness is defined.
+- Cache keys protect tenant/user/permission boundaries.
+- TTL, invalidation, and observability are in place.
 
-**Rủi ro:** cache stampede, stale data, cache poisoning, trả dữ liệu sai quyền và kích thước bộ nhớ quá lớn.
+**Risks:** cache stampede, stale data, cache poisoning, returning data with wrong permissions, and excessive memory footprint.
 
-### 11.2. Snapshot tại thời điểm nghiệp vụ
+### 11.2. Business-Time Snapshot
 
-Một đơn hàng nên giữ số tiền/đơn giá/địa chỉ giao hàng theo những quy tắc snapshot của giao dịch. Nếu luôn đọc giá hiện tại của Catalog để hiển thị lịch sử, đơn hàng hôm qua có thể bị thể hiện bằng giá hôm nay.
+An order should preserve amounts/unit prices/shipping addresses according to transaction snapshot rules. Always reading current Catalog prices for order history would display yesterday's order with today's price.
 
-Snapshot không phải là cache cần refresh liên tục. Nó là **bằng chứng của trạng thái ở một thời điểm nghiệp vụ** do domain quyết định.
+A snapshot is not a cache that needs continuous refreshing. It is **evidence of state at a business point in time** determined by the domain.
 
-### 11.3. Materialized read model
+### 11.3. Materialized Read Model
 
-Đây là bản sao được cập nhật qua event, CDC đã thiết kế hoặc job đồng bộ để phục vụ truy vấn cụ thể. Nó có vòng đời, schema, versioning và cơ chế rebuild riêng; không chỉ là cache “đặt TTL 10 phút”.
+This is a copy updated via events, designed CDC, or sync jobs to serve specific queries. It has its own lifecycle, schema, versioning, and rebuild mechanism; it is not merely a cache with a "10-minute TTL."
 
-Bảng so sánh:
+Comparison table:
 
-| Cơ chế | Dùng cho | Điều cần kiểm soát |
+| Mechanism | Used For | What Must Be Controlled |
 | --- | --- | --- |
-| Cache | Giảm tải/latency của dữ liệu có thể tải lại | TTL, invalidation, quyền, cache stampede |
-| Snapshot | Giữ giá trị đúng tại mốc nghiệp vụ | Quy tắc thời điểm, nguồn gốc, bất biến |
-| Projection | Tối ưu truy vấn qua nhiều domain | Event/schema, lag, replay, đối soát |
-| API composition | Lấy dữ liệu hiện tại theo request | Fan-out, timeout, availability, partial |
+| Cache | Reducing load/latency for reloadable data | TTL, invalidation, permissions, cache stampede |
+| Snapshot | Preserving accurate values at a business milestone | Point-in-time rules, provenance, invariants |
+| Projection | Optimizing queries across multiple domains | Events/schemas, lag, replay, reconciliation |
+| API composition | Fetching current data per request | Fan-out, timeouts, availability, partial results |
 
-Các cơ chế có thể được kết hợp. Ví dụ BFF có thể dùng projection cho danh sách đơn, rồi gọi service authoritative khi người dùng mở một hành động nhạy cảm.
+Mechanisms can be combined. For example, a BFF can use a projection for order lists, then call the authoritative service when a user initiates a sensitive action.
 
-## 12. Filter, sort và pagination qua nhiều nguồn dữ liệu
+## 12. Filtering, Sorting, and Pagination Across Multiple Data Sources
 
-Đây là một dấu hiệu mạnh cho thấy việc ghép một vài API response đơn giản có thể chưa đủ.
+This is a strong indicator that simply combining a few API responses may not be enough.
 
-### 12.1. Vì sao “paginate trước rồi filter sau” có thể sai?
+### 12.1. Why "Paginate First, Filter Later" Fails
 
-Yêu cầu:
+Requirement:
 
-> “Lấy 20 đơn đã thanh toán và đã giao, mới nhất trước.”
+> "Get the 20 most recent paid and delivered orders."
 
-Nếu Ordering trả 20 đơn mới nhất rồi BFF gọi Payment/Shipping để lọc, có thể chỉ 3 đơn đáp ứng điều kiện. Nhưng phía sau còn hàng trăm đơn cũ hơn cũng đáp ứng. Phản hồi “3 đơn” không hẳn là trang đầu đúng nghĩa, và `totalCount` thường sẽ sai.
+If Ordering returns the 20 newest orders and the BFF calls Payment/Shipping to filter them, perhaps only 3 orders match. Yet hundreds of older orders behind them also match. A "3 orders" response is not a true first page, and `totalCount` will usually be wrong.
 
-Tương tự, nếu sort theo `paidAt` mà dữ liệu này nằm ở Payment, lấy một trang theo `createdAt` của Ordering trước rồi sort lại sẽ không tạo thứ tự toàn cục đúng.
+Similarly, if sorting by `paidAt` which lives in Payment, fetching a page by Ordering's `createdAt` first and re-sorting will not produce the correct global order.
 
-### 12.2. Những lựa chọn có thể cân nhắc
+### 12.2. Options to Consider
 
-1. **Read projection có index phù hợp:** chứa `orderId`, `paidAt`, `deliveredAt`, `customerId` và các khóa lọc đã công bố; query một mô hình đọc tối ưu.
-2. **Search index:** phù hợp truy vấn nhiều filter/full text nhưng cần chấp nhận độ trễ cập nhật và kế hoạch rebuild.
-3. **Analytics warehouse:** phù hợp các báo cáo scan/aggregation lớn, không nhất thiết dùng cho traffic request thời gian thực.
-4. **Query service chuyên dụng:** nhận trách nhiệm phục vụ use case với contract ổn định và cơ chế đọc được phép, không tự truy vấn DB nội bộ service khác.
-5. **Composition với tập nhỏ:** nếu caller đã có danh sách rất nhỏ xác định rõ và không cần tổng số hoặc phân trang toàn cục, ghép trực tiếp có thể chấp nhận.
+1. **Properly indexed read projection:** contains `orderId`, `paidAt`, `deliveredAt`, `customerId`, and published filter keys; queries an optimized read model.
+2. **Search index:** suited for multi-filter/full-text queries, while accepting update lag and planning for rebuilds.
+3. **Analytics warehouse:** suited for large scan/aggregation reports, not necessarily for real-time request traffic.
+4. **Dedicated query service:** takes responsibility for serving the use case with a stable contract and permitted read mechanisms, without directly querying other services' internal DBs.
+5. **Composition on small sets:** if the caller already has a small, well-defined list and does not need total counts or global pagination, direct composition may be acceptable.
 
-### 12.3. Keyset pagination và dữ liệu động
+### 12.3. Keyset Pagination and Dynamic Data
 
-Khi dữ liệu liên tục đổi, offset pagination có thể làm bản ghi bị lặp hoặc bỏ sót giữa các trang. Keyset/cursor pagination có thể giảm một số vấn đề và cải thiện hiệu năng, nhưng khi sort/filter liên miền và projection đang cập nhật vẫn cần chính sách consistency, mốc đọc hoặc cách xử lý cursor.
+When data changes continuously, offset pagination can duplicate or skip records across pages. Keyset/cursor pagination can mitigate some issues and improve performance, but when sorting/filtering across domains while a projection is updating, consistency policies, read watermarks, or cursor handling rules are still needed.
 
-Không dùng một cursor được tạo ở Ordering rồi giả định nó cũng định nghĩa thứ tự trên trạng thái Payment nếu hai domain chưa thống nhất ý nghĩa.
+Do not take a cursor generated in Ordering and assume it defines ordering over Payment states unless both domains agree on the semantics.
 
-## 13. Độ nhất quán của một màn hình tổng hợp
+## 13. Consistency of an Aggregated Screen
 
-Một màn hình ghép dữ liệu từ nhiều service thường không phải “ảnh chụp tại cùng một thời điểm”. Xét:
+A screen combining data from multiple services is rarely a "point-in-time snapshot." Consider:
 
 ```text
 T0: Order = CONFIRMED
 T1: Payment = CAPTURED
 T2: Shipping = IN_TRANSIT
 
-Request bắt đầu gần T1, gọi các service với độ trễ khác nhau.
+Request starts near T1, calling services with varying latencies.
 ```
 
-Response có thể chứa `orderStatus=CONFIRMED`, `paymentStatus=CAPTURED`, `shippingStatus=CREATED`. Đây có thể là trạng thái hợp lệ trong một hành trình đang chuyển tiếp.
+The response might contain `orderStatus=CONFIRMED`, `paymentStatus=CAPTURED`, `shippingStatus=CREATED`. This can be a valid state in an ongoing transition.
 
-Để hiểu kết quả cần xác định:
+To interpret the result, determine:
 
-- Mỗi field là “giá trị hiện tại khi service đích xử lý” hay một snapshot?
-- Có metadata `asOf`, `lastUpdatedAt`, version hoặc watermark không?
-- Có cần **read-your-writes**, tức người vừa thao tác thấy ngay cập nhật của chính mình?
-- Có thể trả PENDING khi dữ liệu chưa hội tụ không?
-- Có business invariant nào không được suy luận từ trạng thái của nhiều service chưa đồng bộ?
+- Is each field the "current value when the target service processed the request" or a snapshot?
+- Is there metadata such as `asOf`, `lastUpdatedAt`, version, or watermark?
+- Is **read-your-writes** required—meaning a user who just acted immediately sees their own update?
+- Can PENDING be returned while data has not converged?
+- Are there business invariants that must not be inferred from unsynchronized multi-service states?
 
-### 13.1. Read-your-writes khi dùng projection
+### 13.1. Read-Your-Writes When Using Projections
 
-Sau khi người dùng hủy đơn, query từ projection có thể vẫn hiển thị CONFIRMED trong một khoảng ngắn. Một số cách xử lý:
+After a user cancels an order, querying a projection may still show CONFIRMED briefly. Ways to handle this:
 
-- Trả trạng thái `CANCELLATION_REQUESTED` hoặc result token từ command.
-- Client giữ trạng thái optimistic có nhãn “đang xử lý” khi phù hợp.
-- BFF hỏi trực tiếp Ordering cho chính đơn vừa thay đổi trong một khoảng chuyển tiếp.
-- Dùng version/watermark để chờ projection bắt kịp **trong giới hạn deadline**.
-- Thể hiện rõ sự chậm hội tụ nếu quá deadline.
+- Return `CANCELLATION_REQUESTED` or a result token from the command.
+- Have the client hold an optimistic state labeled "processing" where appropriate.
+- Have the BFF query Ordering directly for the recently modified order during a transition window.
+- Use a version/watermark to wait for the projection to catch up **within a bounded deadline**.
+- Clearly indicate delayed convergence if the deadline expires.
 
-Không cố tạo read-your-writes bằng cách chờ vô hạn hoặc coi projection đã cập nhật khi chưa có bằng chứng.
+Do not attempt read-your-writes by waiting indefinitely or assuming a projection has updated without proof.
 
-### 13.2. Consistent snapshot qua nhiều service là yêu cầu khác
+### 13.2. Consistent Snapshots Across Services Are a Different Requirement
 
-Nếu báo cáo kiểm toán yêu cầu dữ liệu tại thời điểm đóng sổ, có thể cần một cơ chế batch/snapshot theo watermark hoặc transaction boundary được thiết kế riêng. Gọi nhiều GET đồng bộ trong vài mili giây không bảo đảm dữ liệu được chụp cùng một thời điểm toàn cục.
+If an audit report requires data as of book close, a dedicated watermark-based batch/snapshot mechanism or transaction boundary may be required. Calling multiple GETs synchronously within a few milliseconds does not guarantee a globally simultaneous snapshot.
 
-## 14. Quyền truy cập và bảo vệ thông tin liên dịch vụ
+## 14. Access Control and Cross-Service Information Protection
 
-Khi tổng hợp dữ liệu, quyền cần được đánh giá theo use case và ranh giới service.
+When aggregating data, permissions must be evaluated according to the use case and service boundaries.
 
-### 14.1. Không dùng service account toàn quyền để bỏ qua authorization
+### 14.1. Do Not Use a Privileged Service Account to Bypass Authorization
 
-Một BFF có thể gọi Payment bằng danh tính máy. Nhưng nó vẫn phải bảo đảm người dùng được phép xem payment tương ứng với đơn của mình. Một service account mạnh không chứng minh end-user có quyền.
+A BFF may call Payment using a machine identity. However, it must still ensure the user is authorized to view the payment corresponding to their order. A powerful service account does not prove the end user has access.
 
-Có thể cần kết hợp:
+A combination may be needed:
 
 - End-user identity / delegated claims.
-- Resource-level authorization ở owner.
-- Scope/audience của access token.
-- Kiểm tra quan hệ giữa `orderId` và `customerId`.
-- Audit log cho truy vấn dữ liệu nhạy cảm.
+- Resource-level authorization at the owner.
+- Access token scopes/audiences.
+- Verification of the relationship between `orderId` and `customerId`.
+- Audit logs for sensitive data queries.
 
-### 14.2. Cache isolation
+### 14.2. Cache Isolation
 
-Với query cá nhân hóa:
+For personalized queries:
 
 ```text
-Cache key nguy hiểm:
+Dangerous cache key:
   "order-overview:ORD-1042"
 
-Cache key cần xét:
+Cache key to consider:
   tenant + authorized subject / access policy
   + orderId + relevant representation version
 ```
 
-Không phải lúc nào cũng đặt user ID vào mọi cache key; điều quan trọng là chính sách cache phải bảo đảm dữ liệu không được chia cho chủ thể không có quyền, và việc thu hồi quyền được xử lý theo yêu cầu.
+User ID does not always need to be in every cache key; what matters is that the cache policy ensures data is never shared with an unauthorized subject and permission revocations are handled as required.
 
-### 14.3. Projection sao chép dữ liệu làm tăng bề mặt bảo mật
+### 14.3. Projections Replicating Data Increase the Security Surface
 
-Một read projection có tên, email, địa chỉ, số tiền và lịch sử giao hàng của nhiều bounded context có thể nhạy cảm hơn từng nguồn riêng. Cần phân loại PII, thời hạn lưu, mã hóa, masking, kiểm soát quyền query, quyền quản trị, backup và cách xử lý yêu cầu xóa/giới hạn dữ liệu.
+A read projection containing names, emails, addresses, amounts, and delivery histories across bounded contexts can be more sensitive than any individual source. Classify PII, retention periods, encryption, masking, query access controls, admin privileges, backups, and handling of deletion/restriction requests.
 
-Không đưa toàn bộ entity lên broker hoặc warehouse chỉ để tiện JOIN. Tập trường công bố phải có lý do và quyền sử dụng rõ.
+Do not put entire entities onto a broker or warehouse just for convenient JOINs. Published fields must have clear justification and usage permissions.
 
-## 15. API Gateway, BFF và GraphQL có giúp giải quyết bài toán không?
+## 15. Do API Gateway, BFF, and GraphQL Solve the Problem?
 
-**API Gateway** thường tập trung vào routing, auth, rate limiting và các chính sách biên. **BFF** có thể cung cấp API phù hợp với một màn hình hoặc loại client. **GraphQL** cho phép client khai báo tập trường cần truy vấn, nhưng bản thân GraphQL không tự giải quyết data ownership, N+1, timeout hoặc nhất quán.
+An **API Gateway** typically focuses on routing, auth, rate limiting, and edge policies. A **BFF** can provide an API tailored to a specific screen or client type. **GraphQL** lets clients declare the fields they need, but GraphQL itself does not solve data ownership, N+1, timeouts, or consistency.
 
-Ví dụ:
+Example:
 
 ```graphql
 query OrderOverview($id: ID!) {
@@ -611,40 +611,40 @@ query OrderOverview($id: ID!) {
 }
 ```
 
-Nếu resolver của `payment` và `shipment` gọi riêng service tương ứng cho mỗi order, GraphQL chỉ thay đổi **hình dạng API**, còn fan-out vẫn có thể rất lớn. DataLoader/batching, caching, concurrency limits và permission checks vẫn cần thiết.
+If the `payment` and `shipment` resolvers call their respective services separately per order, GraphQL only changes the **API shape** while fan-out can remain massive. DataLoader/batching, caching, concurrency limits, and permission checks are still needed.
 
-**Chọn BFF hoặc GraphQL khi nó phù hợp với trải nghiệm và hợp đồng client**, không vì kỳ vọng nó biến một truy vấn liên dịch vụ thành một transaction nhất quán.
+**Choose BFF or GraphQL when it fits the client experience and contract**, not out of an expectation that it turns a cross-service query into a consistent transaction.
 
-### 15.1. Chống tạo “god aggregator”
+### 15.1. Avoid Creating a "God Aggregator"
 
-Một aggregator có thể dần biết mọi bảng, enum và quy tắc business của mọi domain. Khi đó nó trở thành monolith điều phối mọi thay đổi, và mỗi service phải đồng bộ với nó.
+An aggregator can gradually become aware of every table, enum, and business rule across all domains. It then becomes a monolith coordinating every change, forcing every service to stay in lockstep with it.
 
-Để tránh:
+To avoid this:
 
-- BFF sở hữu **presentation/query contract**, không sở hữu invariant của Payment hay Inventory.
-- Gọi các API công khai có ý nghĩa, không truy vấn thẳng bảng.
-- Dùng DTO riêng cho view, mapping rõ từ contract.
-- Tách endpoint theo use case khi hợp lý, không xây `GET /all-data` vô hạn.
-- Đưa logic tính toán authoritative về đúng domain owner.
+- The BFF owns the **presentation/query contract**, not Payment or Inventory invariants.
+- Call meaningful public APIs, not raw tables directly.
+- Use dedicated view DTOs with explicit mappings from contracts.
+- Split endpoints by use case where sensible instead of building an unbounded `GET /all-data`.
+- Keep authoritative calculation logic in the respective domain owner.
 
-## 16. Case study A: trang chi tiết đơn hàng
+## 16. Case Study A: Order Detail Page
 
-### 16.1. Xác định nhu cầu
+### 16.1. Identifying Requirements
 
-Người dùng xem đơn `ORD-1042`. Cần thông tin cốt lõi về đơn, trạng thái thanh toán, giao hàng; ảnh sản phẩm là yếu tố phụ trợ.
+A user views order `ORD-1042`. Core order info, payment status, and shipping are needed; product images are secondary.
 
-Bảng yêu cầu:
+Requirements table:
 
-| Phần | Owner | Required? | Freshness | Gợi ý |
+| Part | Owner | Required? | Freshness | Suggestion |
 | --- | --- | --- | --- | --- |
-| Order header/items | Ordering | Có | Current/snapshot theo contract | Gọi Ordering |
-| Payment status | Payment | Có với nghiệp vụ cụ thể | Tương đối mới; không được bịa | Gọi Payment hoặc projection có quy tắc rõ |
-| Shipping status | Shipping | Có thể tùy chọn ở view | Chấp nhận trễ ngắn | API/cache/projection |
-| Product images | Catalog | Không | Có thể cache | Batch API/cache |
+| Order header/items | Ordering | Yes | Current/snapshot per contract | Call Ordering |
+| Payment status | Payment | Yes for specific operations | Relatively fresh; must not fabricate | Call Payment or projection with clear rules |
+| Shipping status | Shipping | Can be optional in view | Short delay acceptable | API/cache/projection |
+| Product images | Catalog | No | Cacheable | Batch API/cache |
 
-Nếu số downstream nhỏ, API composition ở BFF có thể là cách khởi đầu.
+With a small number of downstreams, API composition in a BFF can be a reasonable starting point.
 
-### 16.2. Luồng minh họa
+### 16.2. Illustrative Flow
 
 ```text
 Client GET /orders/ORD-1042/overview
@@ -663,7 +663,7 @@ Client GET /orders/ORD-1042/overview
        Response
 ```
 
-Ví dụ response:
+Example response:
 
 ```json
 {
@@ -675,21 +675,21 @@ Ví dụ response:
 }
 ```
 
-BFF không coi `shipment.available=false` là “đơn chưa giao”; nó nói rõ dữ liệu vận chuyển chưa sẵn sàng. Contract phải xác định khi nào được trả HTTP 200 với `partial=true`, khi nào phải trả lỗi.
+The BFF does not treat `shipment.available=false` as "order not shipped"; it explicitly states shipping data is unavailable. The contract must specify when HTTP 200 with `partial=true` is allowed and when an error must be returned.
 
-### 16.3. Khi lượng truy vấn tăng
+### 16.3. As Query Volume Grows
 
-Nếu 10 triệu lượt xem mỗi ngày đều gọi bốn service, cần đo QPS, latency, cache hit, downstream saturation và số lần request cần dữ liệu thực sự mới. Có thể chuyển một phần sang projection/caching mà không thay đổi ý nghĩa nghiệp vụ của API.
+If 10 million daily views each call four services, measure QPS, latency, cache hit rates, downstream saturation, and how often requests actually need fresh data. Parts can be moved to projections/caching without changing the business meaning of the API.
 
-## 17. Case study B: màn hình danh sách đơn có filter xuyên miền
+## 17. Case Study B: Order List Screen with Cross-Domain Filters
 
-Yêu cầu nhân viên vận hành:
+Operations staff request:
 
-> “Cho tôi 50 đơn đặt trong tuần này, đã thu tiền, giao thất bại, sắp xếp theo thời gian thu tiền giảm dần.”
+> "Give me 50 orders placed this week, payment captured, delivery failed, sorted by payment capture time descending."
 
-Thông tin nằm ở Ordering, Payment và Shipping. Nếu Ordering tự lấy 50 đơn rồi BFF lọc theo Payment/Shipping, có thể không tìm được đúng 50 kết quả cũng như tổng số.
+The information resides in Ordering, Payment, and Shipping. If Ordering fetches 50 orders and the BFF filters by Payment/Shipping, it may fail to find 50 matching results or compute the total count.
 
-Ở đây cần một query model có thể filter/sort trên các trường đã đồng bộ:
+Here, a query model capable of filtering/sorting over synchronized fields is needed:
 
 ```text
 Ordering event ----+
@@ -703,66 +703,66 @@ Shipping event ----+       |
                  &limit=50
 ```
 
-Cần quy định độ trễ index, cách phát hiện lag và cơ chế cập nhật/tái dựng. Nếu vận hành cần quyết định hoàn tiền từ một record đã chọn, hành động phải được validate lại ở Payment/Ordering theo invariant của họ.
+Define the index lag target, lag detection, and update/rebuild mechanisms. If operations staff initiate a refund from a selected record, that action must be revalidated by Payment/Ordering according to their invariants.
 
-**Dấu hiệu chọn projection:** filter/sort/pagination phụ thuộc nhiều nguồn, kết quả cần đúng ở quy mô lớn và truy vấn lặp lại thường xuyên.
+**Signals for choosing a projection:** filtering/sorting/pagination depend on multiple sources, results must be accurate at scale, and queries repeat frequently.
 
-## 18. Case study C: checkout và dữ liệu đọc trước khi command
+## 18. Case Study C: Checkout and Pre-Command Reads
 
-Khách đặt hàng cần biết giá và khả năng giữ hàng. Client có thể đọc:
+A customer placing an order needs to know the price and whether stock can be reserved. The client may read:
 
 ```text
-Catalog: tên sản phẩm
-Pricing: giá hiển thị
-Inventory: chỉ báo sẵn bán
+Catalog: product name
+Pricing: display price
+Inventory: availability indicator
 ```
 
-Nhưng thông tin “còn hàng” trên màn hình có thể cũ khi khách bấm xác nhận. Do đó không nên để BFF tự quyết định giữ hàng chỉ dựa trên lần đọc trước đó.
+However, "in stock" on the screen may be stale by the time the customer clicks confirm. Therefore, the BFF must not decide stock reservation solely based on that prior read.
 
-Luồng hợp lý có thể là:
+A sensible flow:
 
-1. Client hiển thị một bản dự kiến về giá và tồn kho.
-2. Khi xác nhận, gửi **command** với idempotency key.
-3. Owner của Pricing/Inventory thực hiện kiểm tra authoritative trong phần trách nhiệm của họ.
-4. Workflow Ordering điều phối kết quả, có thể trả `CONFIRMED`, `PENDING` hoặc từ chối theo business rule.
-5. Client đọc trạng thái cuối theo contract.
+1. Client displays an estimated preview of price and stock.
+2. On confirmation, send a **command** with an idempotency key.
+3. Pricing/Inventory owners perform authoritative checks within their domains.
+4. The Ordering workflow coordinates the outcome, returning `CONFIRMED`, `PENDING`, or rejection per business rules.
+5. Client reads the final status per contract.
 
-**Đọc liên dịch vụ để hỗ trợ quyết định của người dùng khác với cam kết rằng quyết định nghiệp vụ đã được bảo toàn.** Đừng tự làm hai thao tác GET + POST thành một transaction ảo.
+**Cross-service reads to assist user decisions are different from guaranteeing that a business decision has been preserved.** Do not turn two GET + POST calls into an imaginary transaction.
 
-## 19. Case study D: báo cáo doanh thu và dữ liệu lớn
+## 19. Case Study D: Revenue Reporting and Large Datasets
 
-Một dashboard tài chính cần tổng hợp đơn được xác nhận, tiền đã thu, hoàn tiền và phí. Nếu mỗi lần mở dashboard đều gọi Ordering, Payment và Refund trên hàng triệu bản ghi, hệ thống tạo tải lớn và khó đạt độ trễ phù hợp.
+A finance dashboard needs to aggregate confirmed orders, captured payments, refunds, and fees. If opening the dashboard calls Ordering, Payment, and Refund across millions of records every time, it creates heavy load and struggles to meet latency targets.
 
-Một giải pháp có thể là:
+A possible solution:
 
-- Producer phát integration events đã được định nghĩa với số tiền và thời điểm nghiệp vụ có ý nghĩa.
-- Reporting pipeline ingest, kiểm tra trùng, xác định watermark và aggregate.
-- Warehouse/OLAP store phục vụ truy vấn theo ngày, khu vực, sản phẩm hoặc thị trường.
-- Có đối soát số liệu và chính sách chốt kỳ báo cáo.
+- Producers emit defined integration events with meaningful business amounts and timestamps.
+- A reporting pipeline ingests, deduplicates, tracks watermarks, and aggregates.
+- A warehouse/OLAP store serves queries by date, region, product, or market.
+- Data reconciliation and period-closing policies are in place.
 
-**Không tự đồng nhất `OrderConfirmed` với doanh thu đã thu.** Payment capture, refund và accounting recognition có thể khác nhau. Ngay cả schema event đúng kiểu vẫn cần domain semantic để tính KPI đúng.
+**Do not automatically equate `OrderConfirmed` with collected revenue.** Payment capture, refunds, and accounting recognition may differ. Even properly typed event schemas require domain semantics to compute KPIs accurately.
 
-Báo cáo có thể cần dữ liệu “as of cuối ngày” thay vì “mọi nguồn vừa trả tại thời điểm request”. Đây là nhu cầu consistency khác với trang chi tiết đơn.
+Reports may require "as of end of day" data rather than "whatever every source returned at request time." This is a different consistency need from an order detail page.
 
-## 20. Quyết định phương án theo đặc tính truy vấn
+## 20. Choosing an Approach by Query Characteristics
 
-| Đặc tính | API composition | Cache / snapshot | Read projection / CQRS | Analytics store |
+| Characteristic | API Composition | Cache / Snapshot | Read Projection / CQRS | Analytics Store |
 | --- | --- | --- | --- | --- |
-| Truy vấn một ID, vài nguồn | Thường phù hợp | Có thể hỗ trợ | Có thể chưa cần | Thường quá nặng |
-| Đòi phản ánh dữ liệu nguồn gần thời điểm request | Có lợi nếu các nguồn đáp ứng | Phụ thuộc độ mới | Phụ thuộc lag | Thường không phù hợp |
-| Nhiều filter/sort xuyên miền | Dễ phức tạp/sai phân trang | Hạn chế | Phù hợp | Phù hợp cho thống kê |
-| Đọc nhiều và lặp lại | Fan-out tốn chi phí | Có lợi | Có lợi | Tùy workload |
-| Query analytic khối lượng lớn | Thường không phù hợp | Hạn chế | Có thể | Thường phù hợp |
-| Có thể chịu eventual consistency | Không bắt buộc | Có | Có | Có |
-| Chi phí vận hành | Tương đối thấp lúc đầu | Cần invalidation | Cần event, replay, reconciliation | Cần pipeline, governance |
-| Khả năng trả partial | Tự nhiên theo contract | Theo nguồn | Cần trạng thái lag/độ mới | Theo kỳ cập nhật |
-| Độ sẵn sàng phụ thuộc runtime downstream | Cao khi mọi nhánh required | Có thể giảm | Có thể giảm | Giảm trên đường đọc trực tuyến |
+| Single-ID query across a few sources | Often suitable | Can assist | May not be needed yet | Usually too heavy |
+| Requires near-request-time source data | Beneficial if sources meet SLOs | Depends on freshness | Depends on lag | Usually unsuitable |
+| Multiple cross-domain filters/sorts | Easily complex / breaks pagination | Limited | Suitable | Suitable for statistics |
+| Frequent, repeated reads | Expensive fan-out | Beneficial | Beneficial | Workload-dependent |
+| High-volume analytical queries | Usually unsuitable | Limited | Possible | Usually suitable |
+| Can tolerate eventual consistency | Not required | Yes | Yes | Yes |
+| Operational cost | Relatively low initially | Requires invalidation | Requires events, replay, reconciliation | Requires pipelines, governance |
+| Partial-result capability | Natural per contract | Per source | Requires lag/freshness status | Per update cycle |
+| Runtime downstream availability coupling | High when all branches required | Can be reduced | Can be reduced | Decoupled from online read path |
 
-Bảng không phải “luật chọn công nghệ”. Một hệ thống có thể dùng projection cho danh sách, API composition cho trang chi tiết, snapshot cho lịch sử đơn và warehouse cho dashboard. **Đừng chọn một phương án duy nhất cho tất cả truy vấn.**
+This table is not a "technology selection law." A system can use projections for lists, API composition for detail pages, snapshots for order history, and a warehouse for dashboards. **Do not pick a single approach for every query.**
 
-## 21. Phác thảo một BFF tổng hợp có giới hạn
+## 21. Sketching a Bounded Aggregator BFF
 
-Ví dụ pseudo-Java, tập trung vào tư duy thiết kế:
+Pseudo-Java example focusing on design thinking:
 
 ```java
 OrderOverview getOverview(String orderId, RequestContext ctx) {
@@ -785,61 +785,61 @@ OrderOverview getOverview(String orderId, RequestContext ctx) {
         () -> shippingClient.getByOrder(orderId, deadline.child(200))
     );
 
-    // Hai nhánh cốt lõi; lỗi được xử lý theo contract.
+    // Two core branches; errors are handled per contract.
     Order o = awaitRequired(order, deadline);
     PaymentView p = awaitRequired(payment, deadline);
 
-    // Nhánh tùy chọn: lỗi có thể tạo partial response.
+    // Optional branch: errors can produce a partial response.
     Optional<ShipmentView> s = awaitOptional(shipping, deadline);
 
     return OrderOverview.from(o, p, s);
 }
 ```
 
-`Deadline`, `boundedAsync`, `awaitRequired` và `awaitOptional` chỉ là abstraction minh họa, không phải thư viện có sẵn hay code hoàn chỉnh. Triển khai thật phải giới hạn executor/queue, transport timeout, connection pool và đối chiếu quyền; `CompletableFuture.orTimeout` không tự dừng một HTTP request bên dưới.
+`Deadline`, `boundedAsync`, `awaitRequired`, and `awaitOptional` are illustrative abstractions, not a built-in library or complete code. Real implementations must bound executors/queues, transport timeouts, connection pools, and permission checks; `CompletableFuture.orTimeout` does not automatically abort an underlying HTTP request.
 
-Một lưu ý nữa: `authorizeOrderRead` trong BFF không nhất thiết thay thế resource-level authorization ở service đích. Nếu owner cần kiểm tra quyền cuối cùng, hãy đảm bảo context được truyền phù hợp.
+Another note: `authorizeOrderRead` in the BFF does not necessarily replace resource-level authorization at the target service. If the owner needs to perform the final permission check, ensure context is propagated appropriately.
 
-## 22. Deadline, timeout và partial response trong truy vấn liên dịch vụ
+## 22. Deadlines, Timeouts, and Partial Responses in Cross-Service Queries
 
-Giả sử client cần phản hồi trong 900 ms, gateway/BFF dùng 100 ms cho auth/routing và cần 100 ms cho response. Ngân sách downstream còn tối đa khoảng 700 ms, chưa kể buffer khác.
+Suppose the client expects a response within 900 ms, the gateway/BFF uses 100 ms for auth/routing and needs 100 ms for serialization. The downstream budget is at most ~700 ms, excluding other buffers.
 
-Nếu một nhánh optional có p99 cao, không hợp lý để nó chặn phần cốt lõi tới hết deadline. Có thể cho nhánh đó budget riêng 200 ms rồi trả partial nếu không kịp.
+If an optional branch has a high p99, it makes no sense to let it block core parts until the overall deadline. Give that branch its own 200 ms budget and return a partial response if it misses it.
 
-Các câu hỏi bắt buộc:
+Mandatory questions:
 
-- Request tổng có deadline không?
-- Có truyền thời gian còn lại xuống mỗi downstream không?
-- Nhánh required và optional được chờ khác nhau không?
-- Khi timeout, có hủy/bỏ công việc còn lại khi có thể không?
-- Có retry nhiều tầng gây khuếch đại request không?
-- Client có hiểu trạng thái thiếu dữ liệu không?
-- Với side effect, timeout có bị diễn giải sai thành “chưa thực hiện” không?
+- Does the overall request have a deadline?
+- Is remaining time propagated down to each downstream?
+- Are required and optional branches awaited differently?
+- On timeout, is remaining work canceled/aborted where possible?
+- Do multi-layer retries cause request amplification?
+- Does the client understand missing-data states?
+- When side effects exist, could a timeout be misinterpreted as "not executed"?
 
-Một truy vấn đọc thuần có thể retry có giới hạn theo policy, nhưng vẫn cần tôn trọng deadline. Với command có tác dụng phụ trong cùng hành trình, idempotency và trạng thái không chắc chắn phải được thiết kế riêng.
+A pure read query may retry within policy bounds while respecting the deadline. For commands with side effects in the same journey, idempotency and uncertain states must be designed explicitly.
 
-## 23. Observability: nhận biết nhu cầu bằng số liệu, không chỉ code
+## 23. Observability: Identifying Needs Through Metrics, Not Just Code
 
-Distributed tracing cho thấy một request đã gọi những service nào, bao nhiêu lần, chờ ở đâu. Metrics giúp nhận diện truy vấn tổng hợp thật sự trở thành bottleneck.
+Distributed tracing reveals which services a request called, how many times, and where it waited. Metrics help identify when composite queries genuinely become bottlenecks.
 
-### 23.1. Các chỉ số nên theo dõi
+### 23.1. Metrics to Track
 
-| Nhóm | Chỉ số hữu ích |
+| Group | Useful Metrics |
 | --- | --- |
-| Request tổng hợp | QPS, p50/p95/p99 latency, success rate |
-| Fan-out | Số outbound calls/request, fan-out depth, số downstream khác nhau |
-| Dependency | Latency và error rate theo service/method |
+| Composite request | QPS, p50/p95/p99 latency, success rate |
+| Fan-out | Outbound calls/request, fan-out depth, distinct downstreams |
+| Dependency | Latency and error rate per service/method |
 | Bounded concurrency | In-flight requests, queue depth, rejections, pool wait |
-| Degradation | Partial-response rate, fallback rate, số nhánh thiếu |
+| Degradation | Partial-response rate, fallback rate, missing branch count |
 | Cache | Hit ratio, miss rate, staleness, invalidation lag |
 | Projection | Consumer lag, update latency, event age, rebuild progress |
-| Truy vấn | Rows examined, query time, index usage, page size |
-| Nghiệp vụ | Tỷ lệ mismatch, trạng thái UNKNOWN, tác động của dữ liệu stale |
-| Bảo mật | Unauthorized access attempts, anomalous broad queries, cross-tenant rejects |
+| Query | Rows examined, query time, index usage, page size |
+| Business | Mismatch rate, UNKNOWN state rate, impact of stale data |
+| Security | Unauthorized access attempts, anomalous broad queries, cross-tenant rejects |
 
-Các metrics phải được gắn nhãn có giới hạn cardinality; không đưa raw `orderId` hoặc PII vào label có cardinality lớn.
+Metrics must use bounded-cardinality labels; never put raw `orderId` or PII into high-cardinality labels.
 
-### 23.2. Trace mẫu
+### 23.2. Sample Trace
 
 ```text
 GET /orders/ORD-1042/overview  520 ms
@@ -851,144 +851,144 @@ GET /orders/ORD-1042/overview  520 ms
     Serialize                   35 ms
 ```
 
-Các span thể hiện Payment là nhánh chậm nhất trên critical path. Nhưng một trace không đủ kết luận kiến trúc sai; cần xem tần suất, phân bố latency, mức độ bắt buộc của nhánh và yêu cầu use case. Có thể chỉ cần tối ưu Payment endpoint, thêm cache đúng chỗ hoặc tách phần Payment thành widget tải sau—không nhất thiết xây event-driven projection ngay.
+The spans show Payment is the slowest branch on the critical path. However, one trace is not enough to conclude the architecture is wrong; check frequency, latency distribution, whether the branch is required, and use case needs. You might only need to optimize the Payment endpoint, add targeted caching, or load Payment in a separate widget—not immediately build an event-driven projection.
 
-## 24. Những sai lầm kiến trúc thường gặp
+## 24. Common Architectural Mistakes
 
-### 24.1. Mỗi service đọc trực tiếp database của service khác
+### 24.1. Services Reading Each Other's Databases Directly
 
-Làm như vậy có thể tạo cross-schema coupling, phá ownership, khó nâng version và khó bảo vệ quyền. Query model dùng chung có thể hợp lệ khi đó là **hệ thống đọc được sở hữu và vận hành rõ**, không phải lời mời cho các service tự cập nhật bảng của nhau.
+This creates cross-schema coupling, breaks ownership, complicates upgrades, and weakens access protection. A shared query model can be valid when it is **an explicitly owned and operated read system**, not an invitation for services to query each other's tables freely.
 
-### 24.2. Dùng mọi API GET để quyết định command
+### 24.2. Using Any GET API to Drive Commands
 
-Hai bước `GET inventory` rồi `POST reserve` có một cửa sổ cạnh tranh. Nếu có nhiều khách cùng đặt, dữ liệu đọc có thể cũ ngay sau khi nhận. Bất biến giữ hàng phải được thực thi tại owner, bằng cơ chế đồng thời và transaction phù hợp.
+A two-step `GET inventory` followed by `POST reserve` has a race window. With concurrent customers, read data can go stale immediately upon receipt. Reservation invariants must be enforced at the owner via appropriate concurrency control and transactions.
 
-### 24.3. Lấy trang trước, lọc/sort theo service khác sau
+### 24.3. Paginating First, Filtering/Sorting by Another Service Later
 
-Kết quả có thể thiếu, sai thứ tự và sai tổng số. Khi filter xuyên miền ở quy mô lớn, phải xem một projection/index được thiết kế cho query.
+Results may be incomplete, misordered, and have wrong total counts. For cross-domain filtering at scale, evaluate a projection/index designed for the query.
 
-### 24.4. Gọi N+1 rồi tăng thread pool
+### 24.4. Making N+1 Calls and Increasing Thread Pools
 
-Song song hóa có thể giảm latency của một request nhưng làm tăng in-flight load và saturation. Cần giảm số calls bằng batch, cache hoặc projection trước khi chỉ tăng concurrency.
+Parallelism can reduce single-request latency while increasing in-flight load and saturation. Reduce call counts via batching, caching, or projections before merely raising concurrency.
 
-### 24.5. Dùng cache không rõ độ mới và không tách tenant
+### 24.5. Caching Without Clear Freshness or Tenant Isolation
 
-Cache giúp nhanh hơn nhưng có thể trả dữ liệu sai quyền hoặc tạo quyết định sai. Cache key, freshness, invalidation và authorization phải là phần thiết kế.
+Caching improves speed but can return unauthorized data or cause bad decisions. Cache keys, freshness, invalidation, and authorization must be part of the design.
 
-### 24.6. Dùng event stream như bản sao toàn bộ entity
+### 24.6. Using Event Streams as Full-Entity Replicas
 
-Phát nguyên domain entity/ORM object làm consumer phụ thuộc schema nội bộ, tăng payload và phơi bày dữ liệu. Nên dùng integration event hoặc state transfer được thiết kế có chủ đích.
+Publishing raw domain entities or ORM objects couples consumers to internal schemas, bloats payloads, and exposes sensitive data. Use intentionally designed integration events or state transfers.
 
-### 24.7. Coi read model là nhất quán tức thời
+### 24.7. Treating Read Models as Immediately Consistent
 
-Eventual consistency có nghĩa có khoảng trễ và có thể nhận event trùng/sai thứ tự. Đừng dùng projection trễ làm chứng cứ cuối cùng cho thao tác nhạy cảm.
+Eventual consistency entails lag and potential duplicate/out-of-order events. Never use a lagging projection as final evidence for sensitive operations.
 
-### 24.8. BFF tự làm business rule của mọi domain
+### 24.8. Letting the BFF Implement Business Rules Across Domains
 
-BFF đọc Payment và Inventory rồi tự phê duyệt giao dịch, bỏ qua owner. Điều này tạo một nguồn logic thứ hai, dễ khác phiên bản và làm sai bất biến.
+The BFF reads Payment and Inventory and approves transactions itself, bypassing owners. This creates a second source of logic that easily drifts in version and violates invariants.
 
-### 24.9. Coi GraphQL tự loại bỏ N+1
+### 24.9. Assuming GraphQL Eliminates N+1
 
-GraphQL giúp client chọn trường nhưng resolver có thể tạo đúng dạng N+1 như REST. Cần batching/limits và thiết kế nguồn đọc đúng.
+GraphQL lets clients pick fields, yet resolvers can trigger the exact same N+1 pattern as REST. Batching/limits and proper read-source design are still required.
 
-### 24.10. Không phân biệt “không có dữ liệu” và “không đọc được dữ liệu”
+### 24.10. Failing to Distinguish "No Data" from "Unable to Read Data"
 
-Trả `paymentStatus=UNPAID` vì Payment timeout gây hiểu sai nghiệp vụ. `NOT_FOUND`, `UNAVAILABLE`, `PENDING` và `UNKNOWN` có ý nghĩa khác nhau, cần được xác định trong contract.
+Returning `paymentStatus=UNPAID` because Payment timed out causes business misinterpretation. `NOT_FOUND`, `UNAVAILABLE`, `PENDING`, and `UNKNOWN` have distinct meanings and must be defined in the contract.
 
-### 24.11. Tạo read projection khi chưa đo tải
+### 24.11. Building Read Projections Before Measuring Load
 
-Projection mang chi phí event contract, consumer, lag, backup và rebuild. Với một màn hình nhỏ, ít traffic và hai nguồn ổn định, API composition có thể đơn giản và phù hợp hơn.
+Projections carry costs for event contracts, consumers, lag, backups, and rebuilds. For a small screen with low traffic and two stable sources, API composition may be simpler and more appropriate.
 
-## 25. Checklist nhận diện trước khi thiết kế giải pháp
+## 25. Identification Checklist Before Designing a Solution
 
-Hãy tạo một **query requirement card** cho mỗi use case có dấu hiệu cần nhiều nguồn:
+Create a **query requirement card** for every use case showing signs of needing multiple sources:
 
-| Thuộc tính | Câu hỏi cần ghi |
+| Attribute | Question to Document |
 | --- | --- |
-| Business question | Người dùng thật sự muốn biết hoặc quyết định điều gì? |
-| Consumer | Web, mobile, backoffice, batch, partner hay service khác? |
-| Data fields | Trường nào bắt buộc; trường nào tùy chọn? |
-| Data owners | Ai sở hữu từng field và nghĩa của nó? |
-| Join keys | Có business ID ổn định và quyền liên hệ dữ liệu không? |
-| Consistency | Cần ảnh chụp thống nhất, read-your-writes hay eventual consistency? |
-| Freshness | Dữ liệu cũ tối đa bao lâu được chấp nhận? |
-| Scale | Một ID, danh sách nhỏ, hàng triệu record hay aggregate? |
-| Query shape | Filter/sort/page theo trường của những owner nào? |
-| Latency & availability | SLO p95/p99, yêu cầu phần nào bắt buộc? |
-| Failure behavior | Khi một nguồn lỗi, trả partial, cache hay fail? |
-| Authorization | Ai được xem dữ liệu; có multi-tenant không? |
-| Operations | Ai sở hữu, giám sát và sửa projection/BFF? |
-| Evolution | Hợp đồng và schema thay đổi độc lập ra sao? |
+| Business question | What does the user actually want to know or decide? |
+| Consumer | Web, mobile, backoffice, batch, partner, or another service? |
+| Data fields | Which fields are required; which are optional? |
+| Data owners | Who owns each field and its semantics? |
+| Join keys | Are there stable business IDs and permission to correlate data? |
+| Consistency | Consistent snapshot, read-your-writes, or eventual consistency? |
+| Freshness | What maximum staleness is acceptable? |
+| Scale | Single ID, small list, millions of records, or aggregates? |
+| Query shape | Which owners' fields are filtered/sorted/paginated? |
+| Latency & availability | p95/p99 SLOs, which parts are mandatory? |
+| Failure behavior | When a source fails, return partial, cache, or fail? |
+| Authorization | Who may view the data; is it multi-tenant? |
+| Operations | Who owns, monitors, and repairs the projection/BFF? |
+| Evolution | How do contracts and schemas evolve independently? |
 
-Sau khi điền đầy đủ, viết một câu quyết định:
+Once filled out, write a decision statement:
 
-> “Use case **[X]** cần đọc dữ liệu từ **[A, B, C]**, để phục vụ **[hiển thị/ra quyết định/báo cáo]**, với mức độ mới **[T]**, độ trễ **[SLO]** và phép lọc **[F]**; vì vậy chúng tôi chọn **[API composition/batch/projection/warehouse]** và xử lý lỗi theo **[contract]**.”
+> "Use case **[X]** needs to read data from **[A, B, C]** for **[display/decision-making/reporting]**, with freshness **[T]**, latency **[SLO]**, and filters **[F]**; therefore we choose **[API composition/batch/projection/warehouse]** and handle errors according to **[contract]**."
 
-Nếu chưa thể trả lời, tranh luận REST hay Kafka, GraphQL hay CQRS thường đang đi trước vấn đề thực tế.
+If you cannot answer these yet, debating REST vs. Kafka or GraphQL vs. CQRS is putting the cart before the horse.
 
-## 26. Quy trình quyết định theo từng bước
+## 26. Step-by-Step Decision Process
 
-1. **Tìm hiểu use case** bằng lời của người dùng, không theo endpoint đã tồn tại.
-2. **Liệt kê field cần xuất hiện** và tách required/optional.
-3. **Xác định service owner** cho từng field, không suy từ bảng hiện có.
-4. **Định nghĩa business keys** để liên kết dữ liệu mà không lộ cấu trúc lưu trữ.
-5. **Phân loại query:** single-entity, list, cross-filter, analytics, command prerequisite.
-6. **Ghi yêu cầu freshness/consistency** bằng tiêu chí có thể kiểm chứng.
-7. **Đặt SLO và failure semantics:** khi thiếu nguồn, kết quả nào còn đúng?
-8. **Ước lượng fan-out và cardinality:** outbound calls, rows, payload, QPS.
-9. **Chọn giải pháp đơn giản nhất:** composition hoặc batch trước khi thêm projection nếu đủ.
-10. **Nếu cần projection:** định nghĩa event contract, lag budget, dedup, replay, rebuild, auth và đối soát.
-11. **Kiểm chứng bằng load/failure test:** latency, error, partial, cache staleness, downstream saturation.
-12. **Quan sát và điều chỉnh:** thay đổi workload hoặc UX có thể làm lựa chọn ban đầu không còn phù hợp.
+1. **Understand the use case** in the user's words, not via existing endpoints.
+2. **List required output fields** and separate required from optional.
+3. **Identify the service owner** for each field, not inferred from current tables.
+4. **Define business keys** to correlate data without exposing storage structures.
+5. **Classify the query:** single-entity, list, cross-filter, analytics, or command prerequisite.
+6. **Document freshness/consistency requirements** using verifiable criteria.
+7. **Set SLOs and failure semantics:** when a source is missing, what results remain valid?
+8. **Estimate fan-out and cardinality:** outbound calls, rows, payload size, QPS.
+9. **Choose the simplest solution:** composition or batching before adding projections if sufficient.
+10. **If a projection is needed:** define event contracts, lag budgets, deduplication, replay, rebuilds, auth, and reconciliation.
+11. **Verify via load/failure tests:** latency, errors, partial responses, cache staleness, downstream saturation.
+12. **Observe and adjust:** changing workloads or UX may outgrow the initial choice.
 
-Không bắt buộc đi hết tất cả bước bằng một tài liệu lớn. Một trang thiết kế đủ rõ và số liệu đo đáng tin cậy thường giá trị hơn một sơ đồ microservices phức tạp không gắn với nhu cầu cụ thể.
+You do not need a massive document for every step. A clear one-page design backed by reliable measurements is usually worth more than a complex microservices diagram disconnected from concrete needs.
 
-## 27. Bài tập thực hành
+## 27. Practical Exercises
 
-Một nền tảng thương mại có các service: Catalog, Pricing, Ordering, Payment, Inventory, Shipping, Notification và Analytics.
+An e-commerce platform has these services: Catalog, Pricing, Ordering, Payment, Inventory, Shipping, Notification, and Analytics.
 
-Hãy phân loại sáu nhu cầu:
+Classify six requirements:
 
-**A. Trang chi tiết đơn:** lấy đơn, trạng thái thanh toán, giao hàng, ảnh sản phẩm. Dữ liệu trạng thái quan trọng cần có, ảnh có thể thiếu.
+**A. Order detail page:** fetch order, payment status, shipping, and product images. Status data is critical; images may be missing.
 
-**B. Tìm kiếm sản phẩm:** lọc hàng nghìn sản phẩm theo tên, khoảng giá, tình trạng hàng, sắp xếp giá tăng dần và phân trang 20 sản phẩm.
+**B. Product search:** filter thousands of products by name, price range, stock status, sorted by ascending price, paginated 20 per page.
 
-**C. Màn hình checkout:** hiển thị tổng giá ước tính và khả năng đặt, sau đó cần xác nhận giữ hàng và thanh toán khi khách bấm đặt.
+**C. Checkout screen:** display estimated total price and orderability, then confirm stock reservation and payment when the customer submits.
 
-**D. Dashboard doanh thu:** thống kê doanh thu đã thu, hoàn tiền và số đơn theo ngày, với độ trễ cập nhật cho phép 15 phút.
+**D. Revenue dashboard:** report captured revenue, refunds, and daily order counts with an allowed 15-minute update delay.
 
-**E. Danh sách đơn gần đây:** hiển thị 10 đơn và trạng thái vận chuyển; số lượt truy cập rất thấp.
+**E. Recent orders list:** display 10 orders and shipping status; very low traffic.
 
-**F. Backoffice:** tìm 50 đơn đã thanh toán, giao thất bại, sắp xếp theo `paidAt` và có tổng số kết quả đúng.
+**F. Backoffice:** find 50 paid orders with failed delivery, sorted by `paidAt`, with an accurate total count.
 
-Với từng trường hợp, hãy trả lời:
+For each case, answer:
 
-1. Field nào thuộc về service nào?
-2. Có business key nào ghép dữ liệu an toàn không?
-3. Query là hiển thị, phân tích hay tiền đề của command?
-4. Cần độ mới bao nhiêu? Có chấp nhận eventual consistency không?
-5. Có filter/sort/pagination xuyên domain không?
-6. Cần API composition, batch, projection, warehouse hay một workflow command khác?
-7. Khi một dependency lỗi, có thể trả partial hay phải ngừng?
-8. Làm sao tránh N+1, data leak và trạng thái nghiệp vụ giả?
-9. Cần metrics nào để chứng minh giải pháp đáp ứng SLO?
-10. Khi schema/event version thay đổi, consumer có vẫn đọc được dữ liệu cũ không?
+1. Which field belongs to which service?
+2. Is there a business key to safely join the data?
+3. Is the query for display, analytics, or a command prerequisite?
+4. How fresh must the data be? Is eventual consistency acceptable?
+5. Are there cross-domain filters/sorts/pagination?
+6. Is API composition, batching, a projection, a warehouse, or another command workflow needed?
+7. If a dependency fails, can it return partial results or must it fail?
+8. How do you prevent N+1 calls, data leaks, and fabricated business states?
+9. Which metrics prove the solution meets its SLO?
+10. When schema/event versions change, can consumers still read older data?
 
-### Định hướng thảo luận
+### Discussion Guidance
 
-- **A:** API composition/BFF có thể phù hợp lúc đầu; optional image có thể cache hoặc trả partial.
-- **B:** Tìm kiếm xuyên Catalog/Pricing/Inventory ở quy mô lớn gợi ý search index/read model, với quy tắc cập nhật và độ mới rõ.
-- **C:** Việc đọc dữ liệu chỉ hỗ trợ hiển thị; bước xác nhận là command cần invariant, không đơn thuần là ghép GET.
-- **D:** Reporting pipeline/warehouse và watermark phù hợp hơn việc fan-out hàng triệu request đồng bộ.
-- **E:** Một BFF nhỏ hoặc batch API có thể đủ; không cần projection khi chưa có bằng chứng.
-- **F:** Filter/sort/pagination xuyên miền là dấu hiệu mạnh cho một projection/index chuyên dụng.
+- **A:** API composition/BFF may fit initially; optional images can be cached or returned partially.
+- **B:** Searching across Catalog/Pricing/Inventory at scale suggests a search index/read model with clear update and freshness rules.
+- **C:** Reading data only supports display; confirmation is a command requiring invariants, not simply combining GETs.
+- **D:** A reporting pipeline/warehouse with watermarks fits better than synchronous fan-out across millions of records.
+- **E:** A small BFF or batch API may suffice; no projection is needed without evidence.
+- **F:** Cross-domain filtering/sorting/pagination is a strong signal for a dedicated projection/index.
 
-Đây không phải đáp án duy nhất. Cần biện minh dựa trên contract nghiệp vụ, cardinality, độ mới và vận hành.
+These are not the only answers. Justify choices based on business contracts, cardinality, freshness, and operations.
 
-## 28. Kết luận
+## 28. Conclusion
 
-**Nhận diện nhu cầu đọc liên dịch vụ** là bước xác định chính xác một use case cần những thông tin gì, do ai sở hữu, theo thời điểm nào và với hợp đồng lỗi nào. Đó là công việc đi trước quyết định về API Gateway, GraphQL, CQRS, Kafka, cache hoặc database.
+**Identifying cross-service query requirements** is the step of determining precisely what information a use case needs, who owns it, as of when, and under what failure contract. It precedes decisions about API Gateways, GraphQL, CQRS, Kafka, caches, or databases.
 
-Một truy vấn một ID qua vài service có thể bắt đầu bằng **API composition** và batch calls. Một danh sách có filter/sort/pagination xuyên miền có thể cần **read projection hoặc search index**. Một dashboard phân tích khối lượng lớn có thể cần **reporting store/warehouse**. Một thao tác giữ hàng hoặc thu tiền phải dựa vào **quy trình command và invariant authoritative**, không thể an toàn chỉ nhờ kết hợp dữ liệu đọc.
+A single-ID query across a few services can start with **API composition** and batch calls. A list with cross-domain filtering/sorting/pagination may require a **read projection or search index**. A high-volume analytical dashboard may require a **reporting store/warehouse**. Reserving inventory or capturing payment must rely on **command workflows and authoritative invariants**, never safely on combined read data alone.
 
-Điều quan trọng là bảo vệ ranh giới sở hữu, tránh N+1, công bố mức độ mới và trạng thái thiếu dữ liệu, giữ quyền truy cập đúng, cùng khả năng đo lường và sửa sai lệch. **Kiến trúc đọc tốt không gom tất cả dữ liệu vào một nơi bằng mọi giá; nó cung cấp đúng góc nhìn cần thiết với mức nhất quán, chi phí và độ tin cậy phù hợp cho từng use case.**
+What matters is protecting ownership boundaries, avoiding N+1 calls, declaring freshness and missing-data states, enforcing proper access control, and having the ability to measure and repair drift. **Good read architecture does not force all data into one place at all costs; it provides the right view with the appropriate consistency, cost, and reliability for each use case.**

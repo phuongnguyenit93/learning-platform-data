@@ -1,99 +1,99 @@
-# Độ lệch, độ trôi, đồng bộ NTP và giới hạn của dấu thời gian vật lý
+# Skew, Drift, NTP Synchronization, and Limits of Physical Timestamps
 
-Một máy chủ ghi log lúc 10:00:00.120, máy chủ khác ghi log lúc 10:00:00.095. Có thể kết luận sự kiện ở máy thứ hai xảy ra trước không? Chưa chắc. Hai máy có thể đang hiển thị giờ khác nhau vì đồng hồ lệch nhau, mạng truyền gói tin không đối xứng hoặc một máy vừa điều chỉnh đồng hồ. Ngay cả khi cả hai đều đồng bộ với một nguồn thời gian chuẩn, độ chính xác vẫn có giới hạn.
+One server logs an event at 10:00:00.120, and another server logs an event at 10:00:00.095. Can we conclude that the event on the second machine happened first? Not necessarily. The two machines may display different times because their clocks are skewed, network packets travel asymmetrically, or one machine just adjusted its clock. Even when both synchronize with a standard time source, accuracy still has limits.
 
-Trong một máy tính, thời gian được dùng để lập lịch, đo timeout, ghi log, hết hạn chứng chỉ và lưu dấu thời gian tệp. Trong hệ phân tán, nhiều máy cần phối hợp các sự kiện nhưng mỗi máy có bộ dao động và đồng hồ riêng. Vì thế, cần phân biệt **thời gian lịch (wall-clock time)** với **thời gian đơn điệu (monotonic time)**, hiểu **độ lệch (offset/skew)** và **độ trôi (drift)**, biết cách NTP ước lượng và hiệu chỉnh đồng hồ, đồng thời nhận thức rằng dấu thời gian vật lý không tự bảo đảm thứ tự nhân quả.
+On a single computer, time is used for scheduling, measuring timeouts, logging, certificate expiration, and recording file timestamps. In a distributed system, multiple machines need to coordinate events, yet each machine has its own oscillator and clock. Therefore, it is necessary to distinguish **wall-clock time** from **monotonic time**, understand **offset/skew** and **drift**, know how NTP estimates and adjusts clocks, and recognize that physical timestamps do not guarantee causal order on their own.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt đồng hồ lịch và đồng hồ đơn điệu, chọn đúng loại cho timestamp hoặc đo khoảng thời gian.
-2. Giải thích offset, clock skew, clock drift, sai số tần số và độ không chắc chắn.
-3. Mô tả cách NTP trao đổi bốn mốc thời gian để ước lượng offset và round-trip delay.
-4. Giải thích vai trò của máy chủ thời gian, stratum, lọc mẫu và cơ chế slew/step.
-5. Nhận diện các yếu tố làm NTP không đạt độ chính xác tuyệt đối.
-6. Giải thích vì sao timestamp vật lý có thể trùng, đảo thứ tự hoặc không phản ánh quan hệ nhân quả.
-7. Chọn chiến lược phù hợp giữa đồng hồ đơn điệu, timestamp UTC, Lamport clock và vector clock trong các bài toán khác nhau.
+1. Distinguish wall clocks from monotonic clocks, and choose the right type for timestamps or measuring time intervals.
+2. Explain offset, clock skew, clock drift, frequency error, and uncertainty.
+3. Describe how NTP exchanges four timestamps to estimate offset and round-trip delay.
+4. Explain the roles of time servers, strata, sample filtering, and slew/step mechanisms.
+5. Identify factors that prevent NTP from achieving absolute accuracy.
+6. Explain why physical timestamps can collide, reverse order, or fail to reflect causality.
+7. Choose an appropriate strategy among monotonic clocks, UTC timestamps, Lamport clocks, and vector clocks for different problems.
 
-## 1. Máy tính đo thời gian bằng cách nào?
+## 1. How Do Computers Measure Time?
 
-### 1.1. Bộ dao động và bộ đếm phần cứng
+### 1.1. Oscillators and Hardware Counters
 
-Máy tính cần một nguồn dao động để tạo nhịp. Bộ dao động thạch anh hoặc nguồn clock tương tự tạo tín hiệu có tần số gần ổn định. Bộ đếm phần cứng tăng theo các xung hoặc theo bộ chia tần số; kernel đọc và kết hợp các bộ đếm này để cung cấp thời gian cho phần mềm.
+A computer needs an oscillation source to generate ticks. A quartz crystal oscillator or similar clock source produces a signal with a nearly stable frequency. Hardware counters increment on ticks or via frequency dividers; the kernel reads and combines these counters to provide time to software.
 
-Một số nguồn thời gian thường gặp:
+Common time sources include:
 
-- **RTC (Real-Time Clock):** đồng hồ thời gian thực, thường có pin để giữ thời gian khi máy tắt. Firmware hoặc hệ điều hành có thể đọc RTC lúc khởi động.
-- **TSC (Time Stamp Counter):** bộ đếm trong CPU trên các kiến trúc x86; đặc tính và độ tin cậy phụ thuộc CPU, nền tảng và chế độ vận hành.
-- **HPET, ACPI PM timer và timer phần cứng khác:** nguồn đếm có độ phân giải và đặc tính riêng.
-- **Timer interrupt / clock event:** cơ chế để hệ điều hành lập lịch tác vụ theo thời điểm hoặc khoảng thời gian.
+- **RTC (Real-Time Clock):** a real-time clock, usually battery-backed to keep time when the machine is powered off. Firmware or the OS may read the RTC at boot.
+- **TSC (Time Stamp Counter):** a CPU counter on x86 architectures; its characteristics and reliability depend on the CPU, platform, and operating mode.
+- **HPET, ACPI PM timer, and other hardware timers:** counter sources with distinct resolutions and characteristics.
+- **Timer interrupt / clock event:** mechanisms allowing the OS to schedule tasks by instant or interval.
 
-Hệ điều hành thường không cần đọc RTC cho mọi lần gọi lấy giờ. Nó có thể dùng một nguồn đếm đơn điệu và duy trì mô hình thời gian trong kernel, cập nhật khi có đồng bộ hoặc điều chỉnh.
+The operating system typically does not need to read the RTC on every time query. It can use a monotonic counter source and maintain a time model in the kernel, updating it when synchronization or adjustments occur.
 
-### 1.2. Độ phân giải không đồng nghĩa độ chính xác
+### 1.2. Resolution Does Not Equal Accuracy
 
-Hai khái niệm dễ nhầm:
+Two easily confused concepts:
 
-- **Độ phân giải (resolution):** bước nhỏ nhất mà giao diện hoặc bộ đếm có thể biểu diễn.
-- **Độ chính xác (accuracy):** mức gần với thời gian tham chiếu thực tế.
+- **Resolution:** the smallest step an interface or counter can represent.
+- **Accuracy:** how close the value is to the actual reference time.
 
-Một API có thể trả timestamp với đơn vị nanosecond nhưng đồng hồ vật lý chỉ chính xác trong vài millisecond. Việc có nhiều chữ số thập phân không có nghĩa mọi chữ số đều đúng.
+An API may return timestamps in nanoseconds while the physical clock is only accurate within several milliseconds. Having many decimal digits does not mean every digit is accurate.
 
-Cần phân biệt thêm:
+It is also helpful to distinguish:
 
-- **Precision (độ chụm):** các phép đo lặp lại gần nhau đến mức nào.
-- **Accuracy (độ đúng):** phép đo gần giá trị tham chiếu đến mức nào.
-- **Uncertainty (độ không chắc chắn):** phạm vi sai số mà ta ước lượng cho kết quả.
+- **Precision:** how close repeated measurements are to one another.
+- **Accuracy:** how close a measurement is to the reference value.
+- **Uncertainty:** the estimated error range for the result.
 
-Ví dụ, một máy luôn nhanh hơn UTC khoảng 80 ms nhưng rất ổn định có thể có độ chụm cao và độ đúng thấp. Một máy dao động quanh UTC lúc nhanh lúc chậm có thể có độ đúng trung bình khá nhưng độ chụm kém.
+For example, a machine that is consistently 80 ms ahead of UTC yet very stable can have high precision and low accuracy. A machine oscillating fast and slow around UTC can have decent average accuracy but poor precision.
 
-## 2. Hai loại đồng hồ quan trọng trong hệ điều hành
+## 2. Two Important Clock Types in the Operating System
 
-### 2.1. Đồng hồ lịch (wall clock)
+### 2.1. Wall Clock
 
-Đồng hồ lịch biểu diễn thời điểm theo một thang thời gian có thể quy đổi sang ngày, giờ, phút, giây, thường là UTC hoặc giờ địa phương sau khi áp dụng múi giờ. Trong Linux, giao diện phổ biến là CLOCK_REALTIME; trong nhiều ngôn ngữ, hàm lấy Unix timestamp cũng dựa trên đồng hồ lịch.
+A wall clock represents an instant on a timescale convertible to date, hours, minutes, and seconds—usually UTC or local time after applying a timezone. In Linux, the common interface is CLOCK_REALTIME; in many languages, functions returning Unix timestamps also rely on the wall clock.
 
-Dùng wall clock khi cần:
+Use a wall clock when you need to:
 
-- Ghi thời điểm sự kiện để con người đối chiếu với lịch.
-- Lưu thời điểm tạo/cập nhật dữ liệu.
-- Hiển thị ngày giờ cho người dùng.
-- So sánh thời điểm với lịch hẹn hoặc hạn chót.
-- Gắn thời điểm vào log hoặc audit record.
+- Record the time of an event for human correlation with a calendar.
+- Store data creation/update timestamps.
+- Display date and time to users.
+- Compare an instant against an appointment or scheduled deadline.
+- Attach instants to logs or audit records.
 
-Đồng hồ lịch có thể được điều chỉnh bởi NTP, người quản trị, hệ thống ảo hóa hoặc dịch vụ đồng bộ. Vì vậy, nó **có thể nhảy tiến hoặc lùi**. Ví dụ, nếu đồng hồ đang nhanh hơn tham chiếu 2 giây và được hiệu chỉnh bằng cách đặt lại, một chuỗi timestamp có thể bị giảm.
+The wall clock can be adjusted by NTP, an administrator, virtualization systems, or sync services. Therefore, it **can jump forward or backward**. For instance, if a clock is 2 seconds ahead of the reference and is corrected by stepping it back, a sequence of timestamps can decrease.
 
-### 2.2. Đồng hồ đơn điệu (monotonic clock)
+### 2.2. Monotonic Clock
 
-Đồng hồ đơn điệu cung cấp giá trị tăng theo thời gian và không bị đặt lại theo ngày/giờ lịch. Nó phù hợp để đo khoảng thời gian và triển khai timeout.
+A monotonic clock provides values that increase over time and are not reset by calendar date/time changes. It is appropriate for measuring time intervals and implementing timeouts.
 
-Ví dụ:
+Examples:
 
-- Đo thời gian một truy vấn cơ sở dữ liệu mất bao lâu.
-- Đặt deadline cho một tác vụ trong 5 giây.
-- Đo thời gian chờ I/O.
-- Tính thời gian chạy của một đoạn mã.
-- Lập lịch retry sau một khoảng chờ.
+- Measuring how long a database query takes.
+- Setting a 5-second deadline for a task.
+- Measuring I/O wait time.
+- Computing the execution time of a code block.
+- Scheduling a retry after a wait interval.
 
-Trong Linux, CLOCK_MONOTONIC là giao diện phổ biến. Nó không lùi theo điều chỉnh wall clock, nhưng tốc độ của nó có thể được hiệu chỉnh nhẹ để bám theo tần số tham chiếu. CLOCK_MONOTONIC thường không tính thời gian hệ thống bị suspend; CLOCK_BOOTTIME có thể được dùng khi cần tính cả khoảng suspend. Trên nền tảng khác, tên API và semantics có thể khác.
+In Linux, CLOCK_MONOTONIC is a common interface. It does not jump backward on wall-clock adjustments, though its rate may be slightly slewed to track a reference frequency. CLOCK_MONOTONIC typically does not count time while the system is suspended; CLOCK_BOOTTIME can be used when suspend duration must be included. On other platforms, API names and semantics may differ.
 
-**Không nên dùng wall clock để đo elapsed time.** Giả sử ứng dụng lấy giờ bắt đầu bằng 10:00:00, sau đó đồng hồ bị chỉnh lùi 3 giây. Khi lấy giờ kết thúc, phép trừ có thể cho kết quả âm dù tác vụ đã chạy bình thường. Dùng monotonic clock tránh loại sai lệch này.
+**Do not use a wall clock to measure elapsed time.** Suppose an application captures a start time of 10:00:00, and then the clock is stepped back 3 seconds. When capturing the end time, subtraction can yield a negative result even though the task ran normally. Using a monotonic clock avoids this error.
 
-### 2.3. So sánh nhanh
+### 2.3. Quick Comparison
 
-| Tiêu chí | Wall clock | Monotonic clock |
+| Criterion | Wall clock | Monotonic clock |
 | --- | --- | --- |
-| Biểu diễn ngày/giờ có ý nghĩa lịch | Có | Không |
-| Có thể được đặt lại hoặc nhảy lùi | Có | Không lùi theo điều chỉnh lịch thông thường |
-| Phù hợp đo elapsed time | Không nên dùng | Có |
-| Phù hợp timestamp log đối chiếu UTC | Có | Không trực tiếp |
-| Bị ảnh hưởng bởi hiệu chỉnh tần số | Có thể | Có thể được điều chỉnh tần số để giữ nhịp ổn định |
-| Dùng cho timeout/deadline tương đối | Không nên dùng | Có |
+| Represents calendar date/time | Yes | No |
+| Can be reset or jump backward | Yes | Does not step backward on normal calendar adjustments |
+| Suitable for measuring elapsed time | Do not use | Yes |
+| Suitable for log timestamps correlated with UTC | Yes | Not directly |
+| Affected by frequency calibration | Possibly | May have frequency adjusted to maintain a steady rate |
+| Used for relative timeouts/deadlines | Do not use | Yes |
 
-### 2.4. Ví dụ Python: đo thời gian chạy đúng cách
+### 2.4. Python Example: Measuring Runtime Correctly
 
-Python cung cấp time.time() cho thời gian lịch dạng Unix timestamp và time.monotonic() cho đồng hồ đơn điệu. Để đo khoảng thời gian, dùng monotonic:
+Python provides `time.time()` for calendar time as a Unix timestamp and `time.monotonic()` for the monotonic clock. To measure intervals, use monotonic:
 
 ~~~python
 import time
@@ -106,441 +106,441 @@ print(f"Elapsed: {elapsed:.3f} seconds")
 print("Wall-clock timestamp:", time.time())
 ~~~
 
-Kết quả elapsed gần 0,25 giây, có thể chênh do lập lịch và tải hệ thống. Timestamp wall clock là một số giây tính từ epoch theo quy ước của nền tảng; nó không phải đồng hồ đo khoảng thời gian.
+The `elapsed` result is close to 0.25 seconds, varying slightly due to scheduling and system load. The wall-clock timestamp is seconds since the platform's conventional epoch; it is not an interval-measuring clock.
 
-Nếu cần độ phân giải biểu diễn cao hơn, Python có time.monotonic_ns() và time.time_ns(). Đơn vị nanosecond trong tên hàm nói về đơn vị biểu diễn, không cam kết độ chính xác vật lý một nanosecond.
+If higher representation resolution is needed, Python provides `time.monotonic_ns()` and `time.time_ns()`. The nanosecond unit in the function name refers to the representation unit, not a guarantee of one-nanosecond physical accuracy.
 
-## 3. Offset, skew và drift
+## 3. Offset, Skew, and Drift
 
-### 3.1. Offset: đồng hồ đang lệch bao nhiêu?
+### 3.1. Offset: How Far Off Is the Clock?
 
-Giả sử tại cùng một thời điểm thực, đồng hồ A chỉ 12:00:00.100 còn đồng hồ B chỉ 12:00:00.160. Hiệu số hiển thị là 60 ms. Nếu lấy B trừ A, offset tương đối của B so với A là +60 ms.
+Suppose at the same real instant, clock A reads 12:00:00.100 while clock B reads 12:00:00.160. The displayed difference is 60 ms. Subtracting A from B gives a relative offset of B with respect to A of +60 ms.
 
-Với một nguồn tham chiếu R, có thể định nghĩa:
+Relative to a reference source R, we can define:
 
 \[
 \text{offset}_A(t) = C_A(t) - C_R(t)
 \]
 
-Trong đó \(C_A(t)\) là thời gian máy A chỉ tại thời điểm thực t và \(C_R(t)\) là thời gian tham chiếu. Offset dương nghĩa đồng hồ A chạy trước tham chiếu; offset âm nghĩa nó chạy sau.
+Where \(C_A(t)\) is the time machine A displays at real instant t and \(C_R(t)\) is the reference time. A positive offset means clock A is ahead of the reference; a negative offset means it is behind.
 
-Trong hệ phân tán, **clock skew** thường được dùng để chỉ sự khác biệt giữa các đồng hồ hoặc mức lệch giữa hai đồng hồ tại một thời điểm. Tài liệu khác nhau đôi khi dùng skew theo nghĩa rộng hơn, nên cần nói rõ đang chỉ chênh lệch tức thời hay chênh lệch tốc độ chạy.
+In distributed systems, **clock skew** is commonly used to mean the difference between clocks or the discrepancy between two clocks at a given instant. Different texts occasionally use skew more broadly, so be clear whether you mean instantaneous difference or rate difference.
 
-### 3.2. Drift: đồng hồ nhanh/chậm dần theo thời gian
+### 3.2. Drift: Clocks Running Gradually Fast or Slow Over Time
 
-Đồng hồ vật lý dựa trên bộ dao động không hoàn hảo. Tần số thực có thể lệch so với tần số danh định do sai số linh kiện, nhiệt độ, điện áp, tuổi thọ và điều kiện vận hành. Khi tốc độ đồng hồ khác tốc độ tham chiếu, offset thay đổi theo thời gian; đó là hiện tượng **clock drift**.
+Physical clocks rely on imperfect oscillators. The actual frequency can deviate from the nominal frequency due to component tolerances, temperature, voltage, aging, and operating conditions. When a clock's rate differs from the reference rate, the offset changes over time; this phenomenon is **clock drift**.
 
-Nếu đồng hồ nhanh hơn tham chiếu 20 phần triệu (20 ppm), nó tích lũy khoảng:
+If a clock runs 20 parts per million (20 ppm) faster than the reference, it accumulates roughly:
 
 \[
-20 \times 10^{-6} \times 3600\ \text{giây}
-= 0{,}072\ \text{giây}
+20 \times 10^{-6} \times 3600\ \text{seconds}
+= 0.072\ \text{seconds}
 = 72\ \text{ms}
 \]
 
-trong một giờ nếu không được hiệu chỉnh và giả sử sai số tần số giữ nguyên.
+in one hour if uncorrected and assuming constant frequency error.
 
-Với sai số tần số tương đối \(\rho\), độ lệch tăng xấp xỉ:
+With relative frequency error \(\rho\), the offset grows by approximately:
 
 \[
 \Delta t \approx \rho \times \Delta T
 \]
 
-Ví dụ 50 ppm tương ứng khoảng 50 microsecond mỗi giây, hay 180 ms mỗi giờ.
+For example, 50 ppm corresponds to about 50 microseconds per second, or 180 ms per hour.
 
-### 3.3. Phân biệt các thuật ngữ
+### 3.3. Distinguishing the Terms
 
-| Thuật ngữ | Câu hỏi nó trả lời | Ví dụ |
+| Term | Question it answers | Example |
 | --- | --- | --- |
-| **Offset** | Đồng hồ lệch bao nhiêu so với tham chiếu ở thời điểm này? | Nhanh hơn UTC 12 ms |
-| **Clock skew** | Hai đồng hồ đang khác nhau bao nhiêu? | Đồng hồ A chỉ 10:00:00.010, B chỉ 10:00:00.025 |
-| **Drift** | Tốc độ đồng hồ sai khác thế nào, khiến offset thay đổi ra sao? | Nhanh hơn tham chiếu 15 ppm |
-| **Jitter** | Offset/độ trễ dao động nhanh giữa các lần đo ra sao? | Độ trễ mạng thay đổi từ 2 đến 12 ms |
-| **Uncertainty** | Ta không chắc đồng hồ lệch chính xác bao nhiêu trong phạm vi nào? | Offset ước lượng +3 ms, sai số ±2 ms |
+| **Offset** | How far is the clock from the reference right now? | 12 ms ahead of UTC |
+| **Clock skew** | How much do two clocks currently differ? | Clock A reads 10:00:00.010, B reads 10:00:00.025 |
+| **Drift** | How does the clock's rate differ, causing the offset to change? | 15 ppm faster than reference |
+| **Jitter** | How rapidly does offset/latency fluctuate across measurements? | Network latency varies between 2 and 12 ms |
+| **Uncertainty** | Within what bounds are we unsure of the exact clock offset? | Estimated offset +3 ms, error ±2 ms |
 
-Không nên dùng các từ trên như thể chúng đồng nghĩa. Một máy có offset lớn nhưng drift nhỏ có thể giữ nguyên mức lệch trong một thời gian; một máy vừa được chỉnh đúng giờ nhưng drift lớn sẽ nhanh chóng lệch trở lại.
+Do not treat these terms as synonyms. A machine with a large offset but tiny drift can maintain a steady discrepancy for some time; a machine just set to the exact time but with large drift will quickly diverge again.
 
-### 3.4. Vì sao đồng hồ trôi?
+### 3.4. Why Do Clocks Drift?
 
-Các nguyên nhân thường gặp:
+Common causes include:
 
-- Sai số tần số bộ dao động so với danh định.
-- Nhiệt độ thay đổi làm đặc tính dao động thay đổi.
-- Điện áp và điều kiện nguồn không ổn định.
-- Tuổi thọ và chất lượng linh kiện.
-- Nền tảng ảo hóa hoặc hypervisor phải mô phỏng/điều chỉnh bộ đếm thời gian.
-- Máy ngủ, suspend, resume hoặc thay đổi trạng thái năng lượng.
-- Lịch trình CPU và tải hệ thống ảnh hưởng đến thời điểm ứng dụng quan sát đồng hồ, dù nguồn thời gian trong kernel vẫn tiếp tục chạy.
+- Oscillator frequency deviation from its nominal value.
+- Temperature changes altering oscillation characteristics.
+- Unstable voltage and power conditions.
+- Component aging and manufacturing quality.
+- Virtualization platforms or hypervisors emulating/adjusting timers.
+- Machine sleep, suspend, resume, or power-state transitions.
+- CPU scheduling and system load affecting when an application observes the clock, even though the kernel's time source keeps running.
 
-Drift là hiện tượng tự nhiên của đồng hồ vật lý. NTP và các giao thức khác giúp ước lượng và giảm sai số, chứ không biến mọi máy thành một đồng hồ vật lý hoàn hảo chung.
+Drift is a natural property of physical clocks. NTP and other protocols estimate and reduce errors rather than turning all machines into one perfect shared physical clock.
 
-## 4. NTP giải quyết vấn đề đồng bộ đồng hồ như thế nào?
+## 4. How Does NTP Solve Clock Synchronization?
 
-### 4.1. NTP là gì?
+### 4.1. What Is NTP?
 
-**Network Time Protocol (NTP)** là giao thức đồng bộ đồng hồ qua mạng IP. Client trao đổi gói tin với một hoặc nhiều máy chủ thời gian để ước lượng offset và độ trễ đường truyền, sau đó điều chỉnh đồng hồ hệ thống theo thuật toán của phần mềm đồng bộ.
+**Network Time Protocol (NTP)** is a protocol for synchronizing clocks over IP networks. Clients exchange packets with one or more time servers to estimate offset and transmission delay, then adjust the system clock according to the synchronization software's algorithm.
 
-NTP thường dùng UDP cổng 123. Các hệ thống có thể đồng bộ với máy chủ nội bộ, máy chủ của nhà cung cấp dịch vụ, máy chủ trong mạng doanh nghiệp hoặc nguồn thời gian chuyên dụng như GPS/PPS.
+NTP typically uses UDP port 123. Systems can synchronize with internal servers, provider servers, enterprise network servers, or dedicated time sources such as GPS/PPS.
 
-NTP không đơn giản hỏi máy chủ “bây giờ là mấy giờ?” rồi đặt đồng hồ bằng giá trị trả về. Nếu làm vậy, thời gian truyền gói tin sẽ tạo sai số. NTP dùng nhiều mốc thời gian để ước lượng ảnh hưởng của đường truyền.
+NTP does not simply ask a server "what time is it?" and set the clock to the returned value. Doing so would introduce packet transmission time as error. NTP uses multiple timestamps to estimate path delay effects.
 
-### 4.2. Bốn timestamp của một lần trao đổi
+### 4.2. Four Timestamps of One Exchange
 
-Trong một lượt trao đổi NTP cơ bản, có bốn mốc thời gian:
+In a basic NTP exchange, there are four timestamps:
 
-- \(T_1\): client gửi yêu cầu.
-- \(T_2\): server nhận yêu cầu.
-- \(T_3\): server gửi phản hồi.
-- \(T_4\): client nhận phản hồi.
+- \(T_1\): client sends request.
+- \(T_2\): server receives request.
+- \(T_3\): server sends reply.
+- \(T_4\): client receives reply.
 
 ~~~text
 Client                                      Server
   |                                            |
-  | T1: gửi request -------------------------->|
-  |                                            | T2: nhận request
-  |                                            | xử lý
-  |<-------------------------- T3: gửi reply   |
-  | T4: nhận reply                             |
+  | T1: send request ------------------------->|
+  |                                            | T2: receive request
+  |                                            | process
+  |<------------------------- T3: send reply   |
+  | T4: receive reply                          |
   |                                            |
 ~~~
 
-Giả sử đồng hồ client và server chạy gần cùng thang thời gian, nhưng server lệch so với client một lượng \(\theta\). NTP ước lượng offset:
+Assuming client and server clocks run on nearly the same timescale, but the server is offset from the client by \(\theta\), NTP estimates the offset:
 
 \[
 \theta \approx
 \frac{(T_2-T_1)+(T_3-T_4)}{2}
 \]
 
-Và ước lượng round-trip delay:
+And estimates the round-trip delay:
 
 \[
 \delta \approx
 (T_4-T_1)-(T_3-T_2)
 \]
 
-Trong đó:
+Where:
 
-- \(T_2-T_1\) bao gồm thời gian client gửi đến server và ảnh hưởng offset.
-- \(T_3-T_4\) phản ánh chiều server về client với dấu ngược.
-- \(T_3-T_2\) là thời gian server xử lý yêu cầu.
-- Phần còn lại của round trip là ước lượng tổng độ trễ truyền hai chiều.
+- \(T_2-T_1\) includes the client-to-server transit time plus the offset effect.
+- \(T_3-T_4\) reflects the server-to-client direction with opposite sign.
+- \(T_3-T_2\) is the server's request processing time.
+- The remainder of the round trip estimates total two-way propagation delay.
 
-Công thức offset ở đây lấy chiều **server trừ client**. Nếu quy ước dấu ngược, biểu thức cũng đổi dấu. Khi triển khai, cần biết thư viện hoặc công cụ đang định nghĩa offset theo chiều nào.
+The offset formula here uses the **server minus client** sign convention. With the opposite sign convention, the expression flips sign. When implementing or reading tools, know which direction the library or tool defines as offset.
 
-### 4.3. Ví dụ số
+### 4.3. Numerical Example
 
-Giả sử bốn timestamp được biểu diễn trong cùng một thang thời gian:
+Suppose four timestamps are expressed on the same timescale:
 
-- \(T_1 = 100{,}000\) s
-- \(T_2 = 100{,}030\) s
-- \(T_3 = 100{,}031\) s
-- \(T_4 = 100{,}051\) s
+- \(T_1 = 100.000\) s
+- \(T_2 = 100.030\) s
+- \(T_3 = 100.031\) s
+- \(T_4 = 100.051\) s
 
-Offset ước lượng server so với client:
+Estimated server offset relative to client:
 
 \[
 \theta =
-\frac{(100{,}030-100{,}000)+(100{,}031-100{,}051)}{2}
-=\frac{0{,}030-0{,}020}{2}
-=0{,}005\ \text{s}
+\frac{(100.030-100.000)+(100.031-100.051)}{2}
+=\frac{0.030-0.020}{2}
+=0.005\ \text{s}
 \]
 
-Server được ước lượng là nhanh hơn client khoảng 5 ms.
+The server is estimated to be about 5 ms ahead of the client.
 
 Round-trip delay:
 
 \[
 \delta =
-(100{,}051-100{,}000)-(100{,}031-100{,}030)
-=0{,}051-0{,}001
-=0{,}050\ \text{s}
+(100.051-100.000)-(100.031-100.030)
+=0.051-0.001
+=0.050\ \text{s}
 \]
 
-Độ trễ hai chiều ước lượng là 50 ms. NTP không thể chỉ từ một lượt trao đổi này xác định chính xác độ trễ chiều đi và chiều về nếu mạng bất đối xứng.
+Estimated two-way delay is 50 ms. From this single exchange alone, NTP cannot determine the exact outbound and inbound delays if the network is asymmetric.
 
-### 4.4. Giả định đối xứng và sai số đường truyền
+### 4.4. Symmetry Assumption and Path Error
 
-Công thức offset thường dựa trên giả định rằng độ trễ truyền từ client đến server gần bằng độ trễ từ server về client. Nếu một chiều mất 5 ms và chiều kia mất 35 ms, sai số offset có thể xấp xỉ một nửa phần chênh lệch, tùy quy ước và điều kiện đo.
+The offset formula relies on the assumption that client-to-server delay roughly equals server-to-client delay. If one direction takes 5 ms and the other takes 35 ms, the offset error can be roughly half the difference, depending on conventions and measurement conditions.
 
-Các yếu tố ảnh hưởng:
+Contributing factors:
 
-- Định tuyến khác nhau giữa hai chiều.
-- Hàng đợi mạng, congestion và bufferbloat.
-- Wi-Fi hoặc mạng di động có jitter lớn.
-- Máy chủ xử lý phản hồi chậm hoặc timestamp không chính xác ở tầng phần cứng.
-- Virtualization và lịch trình hệ thống làm mốc thời gian gửi/nhận bị trễ.
-- Gói tin mất và phải trao đổi lại.
+- Asymmetric routing between the two directions.
+- Network queuing, congestion, and bufferbloat.
+- Wi-Fi or cellular networks with high jitter.
+- Slow server response handling or inaccurate software/hardware-layer timestamping.
+- Virtualization and OS scheduling delaying send/receive timestamping.
+- Packet loss requiring retransmission.
 
-Vì thế, NTP thường thu thập nhiều mẫu, đánh giá độ trễ và tính nhất quán, loại bỏ mẫu bất thường và kết hợp nhiều nguồn thời gian thay vì tin vào một gói tin đơn lẻ.
+Consequently, NTP collects multiple samples, evaluates delay and consistency, filters out outliers, and combines multiple time sources rather than trusting a single packet.
 
-## 5. Stratum và kiến trúc phân cấp NTP
+## 5. Stratum and NTP Hierarchy
 
-NTP tổ chức nguồn thời gian theo cấu trúc phân cấp gọi là **stratum**:
+NTP organizes time sources into a hierarchy called **stratum**:
 
-| Stratum | Ý nghĩa khái quát |
+| Stratum | General meaning |
 | --- | --- |
-| **Stratum 0** | Nguồn tham chiếu thời gian như đồng hồ nguyên tử, GPS hoặc nguồn PPS; thường không phải máy chủ NTP thông thường |
-| **Stratum 1** | Máy chủ NTP kết nối trực tiếp với nguồn tham chiếu |
-| **Stratum 2** | Máy chủ đồng bộ với một hoặc nhiều máy stratum 1 |
-| **Stratum 3 trở lên** | Các tầng tiếp theo trong cấu trúc đồng bộ |
+| **Stratum 0** | Reference time sources such as atomic clocks, GPS, or PPS sources; usually not ordinary NTP servers |
+| **Stratum 1** | NTP servers directly connected to a reference source |
+| **Stratum 2** | Servers synchronizing with one or more stratum 1 servers |
+| **Stratum 3 and above** | Subsequent tiers in the synchronization hierarchy |
 
-Stratum biểu thị khoảng cách phân cấp đến nguồn tham chiếu theo mô hình NTP, **không phải thước đo đầy đủ về độ chính xác**. Một máy stratum 2 với đường truyền ổn định có thể có ước lượng tốt hơn một máy stratum 1 đang lỗi nguồn hoặc kết nối kém. Cần xem thêm offset, delay, dispersion, jitter, trạng thái chọn nguồn và độ tin cậy của nguồn gốc.
+Stratum indicates hierarchical distance from a reference source in the NTP model, **not a complete measure of accuracy**. A stratum 2 server over a stable path can yield a better estimate than a stratum 1 server with a faulty reference or poor connectivity. You must also inspect offset, delay, dispersion, jitter, source selection status, and origin reliability.
 
-Một máy có thể đồng bộ với nhiều nguồn để so sánh và phát hiện nguồn bất thường. Phần mềm NTP lựa chọn nguồn phù hợp theo thuật toán, không nhất thiết lấy máy có stratum thấp nhất một cách máy móc.
+A machine can synchronize with multiple sources to compare them and detect faulty clocks ("falsetickers"). NTP software selects suitable sources algorithmically rather than mechanically picking the lowest stratum.
 
-### 5.1. NTP client, server và peer
+### 5.1. NTP Client, Server, and Peer
 
-- **Client:** gửi yêu cầu và đồng bộ với nguồn thời gian.
-- **Server:** cung cấp thời gian cho client khác; bản thân server cũng thường đồng bộ với nguồn cấp trên.
-- **Peer:** hai máy có thể trao đổi thông tin thời gian theo quan hệ ngang hàng trong một số cấu hình.
+- **Client:** sends requests and synchronizes with time sources.
+- **Server:** provides time to other clients; servers themselves typically synchronize with upstream sources.
+- **Peer:** two machines can exchange time information symmetrically in certain configurations.
 
-Trong mạng doanh nghiệp, có thể đặt một số máy chủ thời gian nội bộ đồng bộ với nguồn ngoài, sau đó các máy trạm và máy chủ nội bộ dùng chúng. Mô hình này giảm số kết nối ra ngoài và giúp quản trị chính sách thời gian tập trung.
+In enterprise networks, internal time servers can synchronize with external sources, and internal workstations and servers synchronize with them. This reduces external connections and centralizes time policy management.
 
-## 6. NTP điều chỉnh đồng hồ ra sao?
+## 6. How Does NTP Adjust the Clock?
 
-### 6.1. Step và slew
+### 6.1. Step and Slew
 
-Khi phát hiện offset, phần mềm đồng bộ cần quyết định cách điều chỉnh:
+When an offset is detected, synchronization software decides how to adjust:
 
-- **Step:** đặt lại đồng hồ nhảy đến thời gian mới. Điều này sửa offset nhanh nhưng có thể làm wall clock nhảy tiến hoặc lùi.
-- **Slew:** điều chỉnh tốc độ đồng hồ nhanh hơn hoặc chậm hơn một chút trong một khoảng thời gian để offset giảm dần. Cách này tránh bước nhảy đột ngột nhưng cần thời gian hội tụ.
+- **Step:** jumps the clock immediately to the new time. This fixes large offsets quickly, but can make the wall clock jump forward or backward.
+- **Slew:** adjusts the clock rate slightly faster or slower over a period so the offset gradually shrinks. This avoids sudden jumps, though convergence takes longer.
 
-Ví dụ, nếu đồng hồ chậm 200 ms:
+For example, if the clock is 200 ms behind:
 
-- Step có thể tăng wall clock ngay khoảng 200 ms.
-- Slew có thể chạy nhanh hơn tham chiếu một tỷ lệ nhỏ trong một khoảng thời gian cho đến khi bù đủ.
+- Stepping immediately advances the wall clock by about 200 ms.
+- Slewing runs the clock slightly faster than the reference for a period until the discrepancy is eliminated.
 
-Chính sách phụ thuộc phần mềm đồng bộ, kích thước offset và cấu hình. Một số daemon như chronyd hoặc ntpd có quy tắc riêng về ngưỡng step và thời gian hoạt động. Không nên giả định mọi NTP client đều xử lý offset theo cùng một cách.
+Policy depends on the sync software, offset magnitude, and configuration. Daemons such as `chronyd` or `ntpd` have their own step thresholds and operating rules. Do not assume all NTP clients handle offsets identically.
 
-### 6.2. Vì sao slew có thể tốt cho ứng dụng?
+### 6.2. Why Can Slewing Be Better for Applications?
 
-Nếu wall clock nhảy lùi, ứng dụng có thể gặp các hiện tượng:
+If the wall clock steps backward, applications can experience issues such as:
 
-- Log xuất hiện timestamp giảm.
-- Timer dựa trên wall clock bị kéo dài hoặc hết hạn bất thường.
-- So sánh hạn chót hoặc thời điểm hết hiệu lực bị sai.
-- Hệ thống giám sát thấy chuỗi thời gian không đơn điệu.
+- Decreasing timestamps appearing in logs.
+- Wall-clock-based timers stretching or expiring unexpectedly.
+- Incorrect deadline or expiration comparisons.
+- Monitoring systems observing non-monotonic time series.
 
-Slew giảm khả năng tạo bước nhảy, nhưng không loại bỏ mọi vấn đề về thời gian. Nó làm tốc độ đồng hồ khác một chút trong giai đoạn hiệu chỉnh. Các phép đo elapsed time vẫn nên dùng monotonic clock.
+Slewing reduces the likelihood of jumps, but does not eliminate all timing issues. It slightly alters the clock rate during the adjustment window. Elapsed time measurements should still use a monotonic clock.
 
-### 6.3. NTP không đồng nghĩa đồng bộ tức thời
+### 6.3. NTP Does Not Mean Instant Synchronization
 
-Một máy mới khởi động có thể chưa có đủ mẫu để xác định offset đáng tin cậy. Mạng có thể chưa sẵn sàng, DNS chưa hoạt động hoặc nguồn thời gian không truy cập được. Hệ thống có thể bắt đầu bằng RTC hoặc thời gian ước lượng, sau đó điều chỉnh khi kết nối được nguồn.
+A newly booted machine may not yet have enough samples to determine a reliable offset. The network may not be ready, DNS may not be working, or time sources may be unreachable. The system may start with the RTC or an estimated time, then adjust once sources become reachable.
 
-Các hệ thống cần timestamp chính xác ngay từ đầu có thể dùng RTC được hiệu chỉnh, nguồn thời gian phần cứng, GPS/PPS, PTP hoặc quy trình khởi động chuyên biệt. Mức yêu cầu chính xác phải được xác định theo ứng dụng.
+Systems requiring accurate timestamps from the very start can use a calibrated RTC, hardware time sources, GPS/PPS, PTP, or specialized startup procedures. Required accuracy must be defined by the application.
 
-## 7. NTP, SNTP và PTP
+## 7. NTP, SNTP, and PTP
 
-NTP có nhiều phiên bản và cấu hình. **SNTP (Simple Network Time Protocol)** dùng định dạng gói và cơ chế trao đổi cơ bản tương thích NTP nhưng triển khai thuật toán đơn giản hơn, thường dành cho thiết bị có nhu cầu đồng bộ ít phức tạp.
+NTP has multiple versions and profiles. **SNTP (Simple Network Time Protocol)** uses a basic packet format and exchange compatible with NTP, but implements a simpler algorithm, typically intended for devices with less demanding synchronization needs.
 
-**PTP (Precision Time Protocol, IEEE 1588)** được thiết kế cho đồng bộ thời gian chính xác trong mạng, đặc biệt khi thiết bị mạng và NIC hỗ trợ timestamp phần cứng. PTP thường được dùng trong tự động hóa công nghiệp, viễn thông, tài chính hoặc hệ thống đo lường cần độ chính xác cao.
+**PTP (Precision Time Protocol, IEEE 1588)** is designed for high-precision network time synchronization, especially when network devices and NICs support hardware timestamping. PTP is commonly used in industrial automation, telecommunications, finance, or measurement systems requiring high precision.
 
-| Đặc điểm | NTP | PTP |
+| Characteristic | NTP | PTP |
 | --- | --- | --- |
-| Mục tiêu thường gặp | Đồng bộ thời gian phổ thông qua mạng IP | Đồng bộ chính xác cao trong miền mạng được quản lý |
-| Cơ chế timestamp | Có thể dùng timestamp phần mềm hoặc phần cứng tùy nền tảng | Thường tận dụng timestamp phần cứng ở NIC/switch khi cần độ chính xác cao |
-| Độ chính xác thực tế | Từ mức ms đến tốt hơn tùy mạng, nguồn và cấu hình | Có thể đạt mức microsecond hoặc tốt hơn trong mạng được thiết kế phù hợp |
-| Triển khai | Rộng rãi trên máy chủ, máy trạm và Internet | Cần hạ tầng và cấu hình phù hợp hơn |
-| Hạn chế | Độ trễ bất đối xứng, jitter và nguồn tham chiếu | Phụ thuộc topology, thiết bị hỗ trợ, cấu hình boundary/transparent clock và miền đồng bộ |
+| Typical goal | General-purpose time synchronization over IP networks | High-precision synchronization within a managed network domain |
+| Timestamping mechanism | Can use software or hardware timestamps depending on platform | Typically leverages hardware timestamping in NICs/switches when high precision is needed |
+| Practical accuracy | Millisecond-level or better depending on network, source, and config | Can achieve microsecond-level or better in appropriately designed networks |
+| Deployment | Widespread on servers, workstations, and the Internet | Requires more specialized infrastructure and configuration |
+| Limitations | Asymmetric latency, jitter, and reference source quality | Depends on topology, supported hardware, boundary/transparent clock config, and sync domain |
 
-Không có một con số độ chính xác cố định cho mọi NTP hoặc PTP. Độ chính xác phụ thuộc nguồn tham chiếu, đường truyền, timestamp phần cứng/phần mềm, tải thiết bị và cách đánh giá.
+There is no single fixed accuracy number for every NTP or PTP setup. Accuracy depends on reference sources, network paths, hardware/software timestamping, device load, and evaluation methodology.
 
-## 8. Leap second, UTC và thời gian hệ thống
+## 8. Leap Seconds, UTC, and System Time
 
-### 8.1. UTC và Unix timestamp
+### 8.1. UTC and Unix Timestamps
 
-UTC là thang thời gian chuẩn được dùng rộng rãi để biểu diễn thời điểm toàn cầu. Hệ điều hành thường biểu diễn wall clock bằng số giây kể từ một epoch, ví dụ Unix epoch bắt đầu tại 1970-01-01 00:00:00 UTC theo quy ước POSIX time.
+UTC is the standard timescale widely used to represent global instants. Operating systems typically represent wall-clock time as seconds since an epoch, such as the Unix epoch starting at `1970-01-01 00:00:00 UTC` under POSIX time conventions.
 
-Unix timestamp không phải là cách biểu diễn hoàn hảo mọi chi tiết của UTC. Quy tắc leap second và cách ánh xạ thời gian phụ thuộc nền tảng. Một số hệ thống biểu diễn, lặp lại, bỏ qua hoặc smear khoảng thời gian liên quan leap second theo chính sách riêng.
+Unix timestamps do not perfectly represent every detail of UTC. Leap second rules and time mapping depend on the platform. Some systems represent, repeat, skip, or smear leap-second intervals according to their own policies.
 
-### 8.2. Leap second
+### 8.2. Leap Seconds
 
-Do Trái Đất quay không đều tuyệt đối so với thang thời gian nguyên tử, UTC từng được điều chỉnh bằng cách thêm leap second để giữ quan hệ với thời gian thiên văn trong giới hạn quy định. Việc xử lý leap second có thể khiến đồng hồ hệ thống cần điều chỉnh đặc biệt.
+Because Earth's rotation is not perfectly uniform relative to atomic time, UTC has historically been adjusted by inserting leap seconds to keep it within specified bounds of astronomical time. Handling a leap second can require special system clock adjustments.
 
-Các cách triển khai có thể gồm:
+Implementations may include:
 
-- Chèn giây nhuận theo cách hệ thống hỗ trợ.
-- Lặp lại hoặc xử lý một giây theo semantics của hệ điều hành.
-- **Leap smear:** phân bố điều chỉnh trên một khoảng thời gian để tránh một bước nhảy đột ngột, theo chính sách của nhà cung cấp.
+- Inserting the leap second via OS-supported mechanisms.
+- Repeating or handling a second according to OS semantics.
+- **Leap smear:** spreading the adjustment across a window of time to avoid a sudden jump, according to provider policy.
 
-Nếu các máy dùng nguồn thời gian có chính sách smear khác nhau, timestamp giữa chúng có thể lệch trong khoảng smear. Không nên trộn các nguồn thời gian không rõ chính sách trong hệ thống cần độ chính xác cao.
+If machines use time sources with different smear policies, their timestamps can diverge during the smear window. Do not mix time sources with unknown leap-second policies in systems requiring high accuracy.
 
-### 8.3. Múi giờ không phải đồng bộ đồng hồ
+### 8.3. Timezones Are Not Clock Synchronization
 
-UTC là thang thời gian tham chiếu; múi giờ là quy tắc chuyển thời điểm sang giờ địa phương để hiển thị. Đặt múi giờ Asia/Ho_Chi_Minh không làm đồng hồ vật lý chính xác hơn. Nó chỉ thay đổi cách diễn giải/hiển thị thời điểm.
+UTC is the reference timescale; a timezone is a rule for converting an instant to local time for display. Setting the timezone to `Asia/Ho_Chi_Minh` does not make the physical clock more accurate. It only changes how instants are interpreted/displayed.
 
-Một log lưu UTC có thể được hiển thị thành giờ địa phương. Với hệ thống đa vùng, lưu timestamp UTC thường giúp tránh nhầm lẫn do múi giờ và thay đổi giờ mùa hè (DST) ở một số quốc gia. Khi cần lịch địa phương, lưu thêm thông tin múi giờ hoặc quy tắc lịch phù hợp.
+A log stored in UTC can be rendered in local time. For multi-region systems, storing UTC timestamps generally avoids confusion from timezones and Daylight Saving Time (DST) transitions in certain countries. When local schedules matter, also store the timezone identifier or appropriate calendar rules.
 
-## 9. Giới hạn của timestamp vật lý trong hệ phân tán
+## 9. Limits of Physical Timestamps in Distributed Systems
 
-### 9.1. Đồng bộ tốt không tạo ra một đồng hồ toàn cục hoàn hảo
+### 9.1. Good Synchronization Does Not Create a Perfect Global Clock
 
-Giả sử hai máy đều đồng bộ NTP và mỗi máy có sai số tối đa 5 ms so với nguồn tham chiếu. Chênh lệch giữa hai máy có thể lên tới khoảng 10 ms nếu một máy nhanh 5 ms và máy kia chậm 5 ms, chưa tính sai số nguồn và điều kiện đo.
+Suppose two machines both synchronize via NTP and each has a maximum error of 5 ms relative to the reference source. The difference between the two machines can reach roughly 10 ms if one is 5 ms fast and the other is 5 ms slow, not counting reference errors and measurement conditions.
 
-Nếu sự kiện A xảy ra trên máy 1 lúc timestamp 10:00:00.004 và sự kiện B trên máy 2 lúc 10:00:00.008, không thể chắc B xảy ra sau A nếu khoảng chênh nhỏ hơn độ không chắc chắn tổng hợp. Hai sự kiện có thể xảy ra đồng thời, hoặc A thực sự xảy ra sau nhưng đồng hồ máy 1 đang chậm hơn.
+If event A occurs on machine 1 at timestamp 10:00:00.004 and event B on machine 2 at 10:00:00.008, you cannot be certain B happened after A if the gap is smaller than the combined uncertainty. The two events could be concurrent, or A could actually have happened after B while machine 1's clock was running behind.
 
-Vì vậy, timestamp vật lý thường hỗ trợ **ước lượng thời điểm**, chứ không đủ để chứng minh thứ tự sự kiện trong mọi trường hợp.
+Thus, physical timestamps generally support **approximating instants**, not proving event ordering in all cases.
 
-### 9.2. Timestamp có thể trùng hoặc đảo thứ tự
+### 9.2. Timestamps Can Collide or Reverse Order
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- Hai sự kiện khác nhau được ghi trong cùng một đơn vị phân giải timestamp.
-- Đồng hồ wall clock bị step lùi sau đồng bộ.
-- Một máy có drift khác máy còn lại.
-- Log được gom từ nhiều máy và đến nơi lưu trữ theo thứ tự mạng, không theo thứ tự xảy ra.
-- Đồng hồ ảo bị điều chỉnh khi VM di chuyển giữa host hoặc resume.
-- Sự kiện được ghi timestamp ở các lớp khác nhau: lúc gửi, lúc nhận, lúc xử lý hoặc lúc commit.
+- Two distinct events are recorded within the same timestamp resolution unit.
+- The wall clock steps backward after synchronization.
+- One machine has different drift from another.
+- Logs are collected from multiple machines and arrive at storage in network arrival order rather than occurrence order.
+- Virtual clocks are adjusted during VM migration across hosts or resume.
+- Events are timestamped at different layers: send time, receive time, processing time, or commit time.
 
-Nếu hai bản ghi có cùng timestamp, không có nghĩa chúng là cùng sự kiện. Nếu timestamp tăng, không có nghĩa sự kiện sau phụ thuộc nhân quả vào sự kiện trước.
+Two records having the same timestamp does not mean they are the same event. Increasing timestamps do not mean the later event causally depends on the earlier one.
 
-### 9.3. Thứ tự thời gian và quan hệ nhân quả khác nhau
+### 9.3. Chronological Order and Causality Are Different
 
-Trong hệ phân tán, **quan hệ nhân quả (causality)** mô tả sự kiện nào có thể ảnh hưởng đến sự kiện nào. Ví dụ:
+In distributed systems, **causality** describes which event can influence another. For example:
 
-1. Máy A tạo yêu cầu.
-2. A gửi thông điệp cho B.
-3. B nhận thông điệp.
-4. B xử lý và trả kết quả.
+1. Machine A creates a request.
+2. A sends a message to B.
+3. B receives the message.
+4. B processes it and returns a result.
 
-Sự kiện gửi xảy ra trước sự kiện nhận theo quan hệ nhân quả, bất kể đồng hồ vật lý hai máy chỉ thời gian nào. Nhưng hai sự kiện độc lập trên hai máy có thể không có quan hệ nhân quả; chúng được gọi là **concurrent events** theo mô hình quan hệ nhân quả.
+The send event causally precedes the receive event, regardless of what the two machines' physical clocks display. However, two independent events on two machines may have no causal relationship; they are called **concurrent events** in the causal model.
 
-Một timestamp UTC gần nhau không tự tạo quan hệ nhân quả. Để theo dõi thứ tự logic, cần thêm thông tin từ giao thức hoặc cơ chế đồng hồ logic.
+Close UTC timestamps do not establish causality by themselves. To track logical ordering, you need protocol metadata or logical clock mechanisms.
 
-## 10. Đồng hồ logic: Lamport và vector clock
+## 10. Logical Clocks: Lamport and Vector Clocks
 
-### 10.1. Lamport clock
+### 10.1. Lamport Clock
 
-**Lamport logical clock** gán một bộ đếm logic cho sự kiện. Nó không biểu diễn giờ thực mà bảo đảm một tính chất thứ tự:
+A **Lamport logical clock** assigns a logical counter to events. It does not represent real time, but guarantees an ordering property:
 
-Nếu sự kiện A có quan hệ nhân quả xảy ra trước B, thì:
+If event A causally happens before B, then:
 
 \[
 L(A) < L(B)
 \]
 
-Quy tắc cơ bản:
+Basic rules:
 
-1. Mỗi tiến trình duy trì bộ đếm \(L\), khởi tạo bằng 0.
-2. Trước mỗi sự kiện cục bộ, tăng \(L := L+1\).
-3. Khi gửi thông điệp, đính kèm giá trị \(L\).
-4. Khi nhận thông điệp có timestamp \(t\), cập nhật \(L := \max(L,t)+1\).
+1. Each process maintains a counter \(L\), initialized to 0.
+2. Before each local event, increment \(L := L+1\).
+3. When sending a message, attach the value \(L\).
+4. When receiving a message with timestamp \(t\), update \(L := \max(L,t)+1\).
 
-Ví dụ:
+Example:
 
 ~~~text
-Tiến trình A                  Tiến trình B
+Process A                     Process B
 L=0                           L=0
-sự kiện a: L=1
-gửi m, timestamp=1  -------->
-                              nhận m: L=max(0,1)+1=2
-                              sự kiện b: L=3
+event a: L=1
+send m, timestamp=1  -------->
+                              receive m: L=max(0,1)+1=2
+                              event b: L=3
 ~~~
 
-Lamport clock bảo đảm thứ tự nhân quả theo chiều cần thiết: nếu A xảy ra trước B thì L(A) nhỏ hơn L(B). Chiều ngược lại không luôn đúng: L(A) nhỏ hơn L(B) không chứng minh A có quan hệ nhân quả với B. Hai sự kiện độc lập vẫn có thể nhận giá trị Lamport khác nhau.
+A Lamport clock preserves causal order in the required direction: if A happens before B, then L(A) is less than L(B). The converse does not always hold: L(A) < L(B) does not prove A is causally related to B. Two independent events can still receive different Lamport values.
 
-Nếu cần tạo một thứ tự toàn phần để sắp xếp log, có thể kết hợp timestamp Lamport với định danh tiến trình làm khóa phụ, nhưng thứ tự đó là quy ước sắp xếp, không biến các sự kiện độc lập thành có quan hệ nhân quả.
+If you need a total order to sort logs, you can pair the Lamport timestamp with a process identifier as a tie-breaker, though that order is a sorting convention and does not make independent events causally related.
 
-### 10.2. Vector clock
+### 10.2. Vector Clock
 
-**Vector clock** lưu một vector bộ đếm, mỗi thành phần đại diện tiến độ logic của một tiến trình (hoặc một nhóm tiến trình). Khi một tiến trình tạo sự kiện, nó tăng thành phần của mình; khi nhận thông điệp, nó hợp nhất vector bằng phép lấy max từng thành phần rồi tăng bộ đếm của mình.
+A **vector clock** stores a vector of counters, each component representing the logical progress of a process (or group of processes). When a process generates an event, it increments its own component; when receiving a message, it merges vectors by taking the element-wise maximum and then increments its own counter.
 
-Với hai vector \(V_a\) và \(V_b\):
+For two vectors \(V_a\) and \(V_b\):
 
-- \(V_a < V_b\) nếu mọi thành phần của \(V_a\) không lớn hơn thành phần tương ứng của \(V_b\), và có ít nhất một thành phần nhỏ hơn.
-- Nếu \(V_a < V_b\), sự kiện tương ứng với \(V_a\) có thể được xác định là xảy ra trước sự kiện \(V_b\) theo quan hệ nhân quả được vector clock ghi nhận.
-- Nếu không vector nào nhỏ hơn vector kia, hai sự kiện là concurrent theo thông tin nhân quả được mô hình hóa.
+- \(V_a < V_b\) if every component of \(V_a\) is less than or equal to the corresponding component of \(V_b\), and at least one component is strictly smaller.
+- If \(V_a < V_b\), the event corresponding to \(V_a\) is determined to happen before event \(V_b\) according to the causality tracked by the vector clock.
+- If neither vector is less than the other, the two events are concurrent according to the modeled causal information.
 
-Ví dụ:
+Example:
 
 \[
 V_a=(2,1), \qquad V_b=(2,3)
 \]
 
-Ta có \(V_a < V_b\), nên a có trước b theo quan hệ được vector clock biểu diễn.
+We have \(V_a < V_b\), so a precedes b in the relation represented by the vector clock.
 
-Ngược lại:
+Conversely:
 
 \[
 V_c=(3,1), \qquad V_d=(2,2)
 \]
 
-Không vector nào nhỏ hơn vector kia; chúng không có quan hệ trước/sau được suy ra từ vector, nên được xem là concurrent trong mô hình.
+Neither vector is less than the other; they have no before/after relation derivable from the vectors, so they are considered concurrent in the model.
 
-Vector clock giàu thông tin nhân quả hơn Lamport clock nhưng tốn bộ nhớ và chi phí trao đổi tăng theo số tiến trình hoặc định danh được theo dõi. Hệ thống lớn có thể dùng các biến thể, epoch, causal context rút gọn hoặc cơ chế chuyên biệt.
+Vector clocks carry richer causal information than Lamport clocks, at the cost of memory and message overhead growing with the number of tracked processes or identifiers. Large systems may use variants, epochs, compact causal contexts, or specialized mechanisms.
 
-### 10.3. So sánh đồng hồ vật lý và đồng hồ logic
+### 10.3. Comparing Physical Clocks and Logical Clocks
 
-| Cơ chế | Trả lời câu hỏi | Không giải quyết được |
+| Mechanism | Question it answers | What it cannot solve |
 | --- | --- | --- |
-| Wall clock / UTC | Sự kiện được ước lượng xảy ra vào thời điểm lịch nào? | Không bảo đảm thứ tự nhân quả giữa các máy |
-| Monotonic clock | Một khoảng thời gian trong cùng miền đồng hồ kéo dài bao lâu? | Không dùng trực tiếp để so sánh thời điểm giữa các máy |
-| Lamport clock | Có một thứ tự logic phù hợp với quan hệ nhân quả hay không? | Không phát hiện chính xác mọi cặp sự kiện concurrent chỉ từ chiều timestamp |
-| Vector clock | Hai sự kiện có quan hệ trước/sau hay concurrent theo lịch sử thông điệp được theo dõi? | Không cung cấp thời gian UTC và có chi phí metadata |
+| Wall clock / UTC | Approximately what calendar instant did the event occur? | Does not guarantee causal order across machines |
+| Monotonic clock | How long did an interval last within the same clock domain? | Cannot be used directly to compare instants across machines |
+| Lamport clock | Is there a logical order consistent with causality? | Cannot reliably detect every pair of concurrent events from timestamps alone |
+| Vector clock | Do two events have a before/after relationship or are they concurrent given tracked message history? | Does not provide UTC time and carries metadata overhead |
 
-Trong thực tế, hệ thống có thể kết hợp nhiều loại: UTC timestamp cho log và audit, monotonic clock cho timeout/đo độ trễ, Lamport hoặc vector clock cho thứ tự logic và phát hiện xung đột.
+In practice, systems combine multiple types: UTC timestamps for logs and audits, monotonic clocks for timeouts/latency measurement, and Lamport or vector clocks for logical ordering and conflict detection.
 
-## 11. Đồng bộ thời gian trong thực tế: quan sát và cấu hình
+## 11. Practical Time Synchronization: Observation and Configuration
 
-### 11.1. Kiểm tra trạng thái trên Linux
+### 11.1. Checking Status on Linux
 
-Các công cụ dưới đây có thể được dùng để quan sát cấu hình và trạng thái đồng bộ, tùy bản phân phối:
+The commands below can inspect synchronization configuration and status, depending on the distribution:
 
 ~~~sh
-# Xem giờ hệ thống và RTC, múi giờ, trạng thái đồng bộ
+# View system time, RTC, timezone, and sync status
 timedatectl status
 
-# Nếu hệ thống dùng chrony:
+# If the system uses chrony:
 chronyc tracking
 chronyc sources -v
 
-# Nếu dùng systemd-timesyncd:
+# If using systemd-timesyncd:
 timedatectl timesync-status
 
-# Xem thông tin thời gian trong kernel log (tùy hệ thống)
+# Inspect time-related messages in kernel logs (varies by system)
 dmesg | grep -i -E 'clock|time'
 ~~~
 
-Một số lệnh không tồn tại nếu dịch vụ tương ứng chưa được cài hoặc không được dùng. chrony, ntpd và systemd-timesyncd là các lựa chọn phần mềm khác nhau; không nên bật nhiều daemon cùng lúc để cùng điều khiển một đồng hồ nếu không có cấu hình phối hợp được hỗ trợ.
+Some commands will not exist if the corresponding service is not installed or used. `chrony`, `ntpd`, and `systemd-timesyncd` are different software choices; do not run multiple daemons simultaneously managing the same clock unless a supported coordination setup is configured.
 
-### 11.2. Đọc kết quả chrony ở mức khái niệm
+### 11.2. Reading `chrony` Output Conceptually
 
-chronyc tracking có thể hiển thị các thông tin như:
+`chronyc tracking` can display information such as:
 
-- **Reference ID:** nguồn thời gian đang được chọn.
-- **Stratum:** tầng phân cấp của nguồn.
-- **System time:** độ lệch ước lượng giữa đồng hồ hệ thống và nguồn.
-- **Last offset:** offset ước lượng ở lần cập nhật gần nhất.
-- **RMS offset:** mức offset bình phương trung bình theo thống kê của chrony.
-- **Frequency:** ước lượng sai số tần số mà chrony cần bù.
-- **Root delay / root dispersion:** thông tin về độ trễ và độ phân tán sai số tích lũy đến nguồn gốc.
+- **Reference ID:** the currently selected time source.
+- **Stratum:** hierarchical tier of the source.
+- **System time:** estimated offset between the system clock and the source.
+- **Last offset:** estimated offset at the most recent update.
+- **RMS offset:** statistical root-mean-square offset tracked by chrony.
+- **Frequency:** estimated frequency error chrony is compensating for.
+- **Root delay / root dispersion:** accumulated delay and error dispersion back to the root source.
 
-Tên trường và cách diễn giải chi tiết có thể thay đổi theo phiên bản. Các giá trị này là ước lượng của phần mềm đồng bộ, không phải phép đo tuyệt đối không sai số.
+Field names and detailed interpretations may vary across versions. These values are estimates produced by the synchronization software, not zero-error absolute measurements.
 
-### 11.3. Kiểm tra đồng bộ không có nghĩa tự ý thay đổi giờ
+### 11.3. Checking Sync Does Not Mean Arbitrarily Changing the Time
 
-Trong môi trường sản xuất, cấu hình NTP ảnh hưởng log, chứng chỉ, xác thực, cơ sở dữ liệu và đối chiếu sự kiện. Trước khi đổi nguồn thời gian hoặc chính sách step/slew, cần biết máy đang dùng dịch vụ nào, nguồn nào được phép truy cập và hệ thống có yêu cầu chính xác cụ thể hay không.
+In production environments, NTP configuration affects logs, certificates, authentication, databases, and event correlation. Before changing time sources or step/slew policies, know which daemon a machine uses, which sources are permitted, and whether the system has specific accuracy requirements.
 
-Với máy chủ nội bộ, nên dùng nguồn thời gian ổn định và thống nhất chính sách giữa các máy. Với cụm phân tán, theo dõi offset và uncertainty quan trọng hơn chỉ kiểm tra một cờ “synchronized”.
+For internal servers, use stable time sources and uniform policies across machines. In distributed clusters, tracking offset and uncertainty matters more than checking a single "synchronized" flag.
 
-## 12. Thiết kế ứng dụng không phụ thuộc vào đồng hồ hoàn hảo
+## 12. Designing Applications Without Depending on Perfect Clocks
 
-### 12.1. Dùng đúng đồng hồ cho đúng việc
+### 12.1. Use the Right Clock for the Right Job
 
-| Nhu cầu | Nên dùng | Lý do |
+| Need | Recommended | Reason |
 | --- | --- | --- |
-| Đo thời gian xử lý hàm | Monotonic clock | Không bị wall clock nhảy làm sai phép trừ |
-| Timeout 3 giây | Deadline dựa trên monotonic clock | Hạn chế timeout bị kéo dài/rút ngắn do chỉnh lịch |
-| Ghi thời điểm tạo bản ghi | Wall clock UTC | Có thể đối chiếu với hệ thống khác và lịch |
-| Hiển thị giờ địa phương | UTC timestamp + timezone rules | Tách thời điểm khỏi quy tắc hiển thị |
-| Sắp thứ tự sự kiện có quan hệ nhân quả | Sequence number, Lamport/vector clock hoặc log offset phù hợp | Thể hiện quan hệ logic thay vì suy từ giờ vật lý |
-| Đối chiếu sự kiện giữa các máy | UTC timestamp kèm uncertainty/host ID/request ID | Cho biết thời điểm ước lượng và ngữ cảnh nguồn |
+| Measure function execution time | Monotonic clock | Subtraction is not broken by wall-clock jumps |
+| 3-second timeout | Monotonic-clock deadline | Avoids timeouts stretching or shortening due to calendar adjustments |
+| Record record creation instant | UTC wall clock | Can be correlated across systems and calendars |
+| Display local time | UTC timestamp + timezone rules | Separates the instant from display rules |
+| Order causally related events | Sequence number, Lamport/vector clock, or appropriate log offset | Captures logical relationships rather than inferring from physical time |
+| Correlate events across machines | UTC timestamp plus uncertainty/host ID/request ID | Provides estimated instant and source context |
 
-### 12.2. Timeout nên dùng deadline đơn điệu
+### 12.2. Timeouts Should Use Monotonic Deadlines
 
-Một lỗi thường gặp là tính thời điểm hết hạn bằng wall clock, rồi kiểm tra giờ hiện tại đã vượt chưa. Nếu đồng hồ bị chỉnh lùi, timeout có thể kéo dài; nếu bị chỉnh tiến, timeout có thể hết quá sớm.
+A common bug is computing an expiration time using the wall clock, then checking whether current wall time has passed it. If the clock steps backward, the timeout can stretch; if stepped forward, it can expire prematurely.
 
-Cách tốt hơn là lấy một monotonic deadline ngay khi bắt đầu:
+A better approach is capturing a monotonic deadline at the start:
 
 ~~~python
 import time
@@ -554,162 +554,162 @@ while True:
         print("Timeout")
         break
 
-    # Chờ sự kiện tối đa trong khoảng remaining.
-    # Trong ứng dụng thật, truyền remaining cho socket/select/event wait.
+    # Wait for an event up to remaining seconds.
+    # In real applications, pass remaining to socket/select/event wait.
     time.sleep(min(0.1, remaining))
 ~~~
 
-Trong hệ thống bất đồng bộ, dùng API timeout/deadline của runtime nếu nó dựa trên monotonic clock. Tránh tự tính lại timeout từ wall clock ở mỗi vòng.
+In asynchronous systems, use the runtime's timeout/deadline APIs if they are backed by a monotonic clock. Avoid recomputing timeouts from the wall clock on every iteration.
 
-### 12.3. Log nên có thêm ngữ cảnh
+### 12.3. Logs Should Include Additional Context
 
-Timestamp UTC rất hữu ích, nhưng để điều tra hệ phân tán nên ghi thêm:
+UTC timestamps are useful, but investigating distributed systems works much better if you also log:
 
 - Host/service/instance ID.
-- Request ID hoặc trace ID.
-- Sequence number hoặc offset của log.
-- Thời gian monotonic tương đối trong cùng tiến trình khi cần đo duration.
-- Nguồn thời gian và trạng thái đồng bộ nếu độ chính xác là yêu cầu nghiệp vụ.
-- Thời điểm nhận, thời điểm bắt đầu xử lý và thời điểm hoàn tất nếu cần phân biệt các pha.
+- Request ID or trace ID.
+- Sequence number or log offset.
+- Relative monotonic time within the same process when measuring duration.
+- Time source and sync state if accuracy is a business requirement.
+- Receive time, processing start time, and completion time when distinguishing phases.
 
-Ví dụ, một log có thể gồm UTC timestamp, instance ID, request ID và elapsed duration. Khi tổng hợp từ nhiều máy, trace ID và quan hệ gửi/nhận giúp tái dựng luồng xử lý tốt hơn việc chỉ sắp xếp timestamp.
+For instance, a log record might include a UTC timestamp, instance ID, request ID, and elapsed duration. When aggregating across machines, trace IDs and send/receive relationships reconstruct flows far better than sorting timestamps alone.
 
-### 12.4. Không dùng timestamp làm bộ đếm duy nhất
+### 12.4. Do Not Use Timestamps as Unique Counters
 
-Nếu nhiều client tạo bản ghi trong cùng một millisecond, timestamp có thể trùng. Nếu đồng hồ bị điều chỉnh, timestamp có thể giảm. Nếu nhiều máy cùng ghi vào một bảng, timestamp không tạo được thứ tự toàn cục đáng tin cậy.
+If multiple clients create records within the same millisecond, timestamps can collide. If clocks are adjusted, timestamps can go backward. If multiple machines write to a table, timestamps do not establish a reliable global order.
 
-Tùy bài toán, có thể dùng:
+Depending on the problem, you can use:
 
-- ID duy nhất được sinh độc lập (UUID hoặc ID có cấu trúc phù hợp).
-- Sequence number do một nguồn có thẩm quyền cấp.
-- Offset tăng dần trong log hoặc partition.
-- Lamport/vector clock để biểu diễn quan hệ logic.
-- Cơ chế commit/transaction của cơ sở dữ liệu khi cần thứ tự theo nghiệp vụ.
+- Independently generated unique IDs (UUIDs or structured IDs).
+- Sequence numbers issued by an authoritative source.
+- Monotonically increasing offsets in a log or partition.
+- Lamport/vector clocks to express logical relationships.
+- Database commit/transaction mechanisms when business ordering is required.
 
-Timestamp vẫn có giá trị để tìm kiếm theo thời gian, phân tích xu hướng và hỗ trợ vận hành. Chỉ cần tránh coi nó là bằng chứng duy nhất cho thứ tự nhân quả.
+Timestamps remain valuable for time-range queries, trend analysis, and operational support. Just avoid treating them as sole proof of causal order.
 
-## 13. Tình huống phân tích
+## 13. Case Studies
 
-### Tình huống A: log trên máy B sớm hơn máy A
+### Case A: Log on Machine B Appears Earlier Than Machine A
 
-**Quan sát:** A gửi request lúc 12:00:00.100 theo log của A. B ghi nhận request lúc 12:00:00.085 theo log của B. Có phải B nhận request trước khi A gửi không?
+**Observation:** A sends a request at 12:00:00.100 according to A's log. B records receiving the request at 12:00:00.085 according to B's log. Did B receive the request before A sent it?
 
-**Phân tích:** Không. Nếu đồng hồ B chậm hơn A 30 ms, timestamp nhận ở B có thể nhỏ hơn timestamp gửi ở A dù quan hệ nhân quả bắt buộc gửi trước nhận.
+**Analysis:** No. If B's clock is 30 ms behind A's, the receive timestamp on B can be smaller than the send timestamp on A even though causality requires send before receive.
 
-**Cách xử lý:** kiểm tra offset/uncertainty của hai máy, dùng request ID/trace ID để ghép sự kiện và dựa vào quan hệ gửi/nhận. Không kết luận thứ tự từ timestamp đơn lẻ.
+**Resolution:** check the offset/uncertainty of both machines, use request ID/trace ID to correlate events, and rely on send/receive relationships. Never infer order from standalone timestamps.
 
-### Tình huống B: tác vụ báo thời gian chạy âm
+### Case B: Task Reports Negative Execution Duration
 
-**Quan sát:** Chương trình lấy wall clock trước và sau khi gọi API. Kết quả phép trừ là -1,8 giây.
+**Observation:** A program reads the wall clock before and after an API call. The subtraction yields -1.8 seconds.
 
-**Phân tích:** Có thể đồng hồ lịch bị step lùi trong lúc tác vụ chạy. API vẫn có thể hoàn thành bình thường.
+**Analysis:** The wall clock may have stepped backward while the task ran. The API call may still have completed normally.
 
-**Cách xử lý:** đo elapsed time bằng monotonic clock; chỉ dùng wall clock để ghi thời điểm lịch.
+**Resolution:** measure elapsed time with a monotonic clock; use wall clocks only to record calendar instants.
 
-### Tình huống C: hai máy đều báo NTP synchronized nhưng vẫn lệch
+### Case C: Two Machines Both Report "NTP Synchronized" Yet Still Differ
 
-**Quan sát:** Cả hai máy đều hiển thị trạng thái đồng bộ, nhưng timestamp lệch nhau 8 ms.
+**Observation:** Both machines report synchronized status, yet their timestamps differ by 8 ms.
 
-**Phân tích:** “Synchronized” chỉ cho biết phần mềm đồng bộ đang có nguồn và trạng thái theo ngưỡng/chính sách của nó. Độ trễ bất đối xứng, sai số nguồn, jitter và uncertainty vẫn tồn tại.
+**Analysis:** "Synchronized" only indicates that the sync software has a source and status meeting its configured thresholds/policies. Asymmetric delays, source errors, jitter, and uncertainty still exist.
 
-**Cách xử lý:** xem offset, delay, dispersion, nguồn được chọn và đường truyền; xác định yêu cầu ứng dụng có thực sự cần dưới 8 ms hay không. Nếu cần độ chính xác cao hơn, xem xét PTP, timestamp phần cứng và hạ tầng mạng phù hợp.
+**Resolution:** inspect offset, delay, dispersion, selected sources, and network paths; determine whether the application actually needs sub-8 ms precision. If higher accuracy is required, consider PTP, hardware timestamping, and suitable network infrastructure.
 
-### Tình huống D: bản ghi cập nhật bị ghi đè dù timestamp mới hơn
+### Case D: Newer Timestamp Update Gets Overwritten
 
-**Quan sát:** hai dịch vụ đọc cùng phiên bản bản ghi, sửa song song rồi ghi lại. Dịch vụ có timestamp lớn hơn được ghi trước, nhưng dữ liệu cũ hơn lại ghi sau do mạng chậm.
+**Observation:** Two services read the same record version, edit concurrently, and write back. The service with the larger timestamp writes first, while older data arrives later due to slow network transit.
 
-**Phân tích:** Timestamp tạo bởi hai đồng hồ không xác định thứ tự commit. Một ghi cũ có thể đến cơ sở dữ liệu sau ghi mới và ghi đè dữ liệu.
+**Analysis:** Timestamps generated by two clocks do not define commit order. An older write can arrive at the database after a newer write and overwrite it.
 
-**Cách xử lý:** dùng optimistic concurrency/version number, compare-and-swap, transaction hoặc sequence do nguồn có thẩm quyền quản lý. Không dựa riêng vào timestamp client để giải quyết xung đột.
+**Resolution:** use optimistic concurrency/version numbers, compare-and-swap, transactions, or sequences managed by an authoritative source. Do not rely solely on client timestamps to resolve conflicts.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-### Bài 1: chọn loại đồng hồ
+### Exercise 1: Choosing a Clock Type
 
-Bạn cần đo thời gian một hàm chạy trong 400 ms. Nên dùng wall clock hay monotonic clock? Vì sao?
+You need to measure how long a function runs around 400 ms. Should you use a wall clock or a monotonic clock? Why?
 
-**Gợi ý:** Dùng monotonic clock vì mục tiêu là đo elapsed time, không phải thời điểm lịch. Wall clock có thể bị step hoặc thay đổi do đồng bộ.
+**Hint:** Use a monotonic clock because the goal is measuring elapsed time, not calendar instants. A wall clock can step or change due to synchronization.
 
-### Bài 2: tính drift
+### Exercise 2: Computing Drift
 
-Một đồng hồ nhanh hơn tham chiếu 30 ppm. Nếu không hiệu chỉnh trong 2 giờ, offset tăng xấp xỉ bao nhiêu?
+A clock runs 30 ppm faster than the reference. If uncorrected for 2 hours, approximately how much does the offset grow?
 
-**Gợi ý:**
+**Hint:**
 
 \[
 30 \times 10^{-6} \times 7200\ \text{s}
-= 0{,}216\ \text{s}
+= 0.216\ \text{s}
 = 216\ \text{ms}
 \]
 
-Đây là ước lượng nếu sai số tần số giữ ổn định.
+This is an estimate assuming the frequency error remains constant.
 
-### Bài 3: tính NTP offset
+### Exercise 3: Computing NTP Offset
 
-Một lượt trao đổi có T1=10,000 s, T2=10,018 s, T3=10,019 s, T4=10,041 s. Offset server so với client là bao nhiêu?
+An exchange has T1=10.000 s, T2=10.018 s, T3=10.019 s, T4=10.041 s. What is the server offset relative to the client?
 
-**Gợi ý:**
+**Hint:**
 
 \[
-\theta = \frac{(10{,}018-10{,}000)+(10{,}019-10{,}041)}{2}
-=\frac{0{,}018-0{,}022}{2}
-=-0{,}002\ \text{s}
+\theta = \frac{(10.018-10.000)+(10.019-10.041)}{2}
+=\frac{0.018-0.022}{2}
+=-0.002\ \text{s}
 \]
 
-Server được ước lượng chậm hơn client khoảng 2 ms theo quy ước dấu đã dùng.
+The server is estimated to be about 2 ms behind the client under the sign convention used.
 
-### Bài 4: NTP có chứng minh thứ tự nhân quả không?
+### Exercise 4: Does NTP Prove Causality?
 
-Máy A ghi event X lúc 09:00:00.010; máy B ghi event Y lúc 09:00:00.015. Có thể kết luận X xảy ra trước Y không?
+Machine A logs event X at 09:00:00.010; machine B logs event Y at 09:00:00.015. Can you conclude X happened before Y?
 
-**Gợi ý:** Chỉ khi biết độ không chắc chắn đủ nhỏ và có thêm quan hệ nghiệp vụ/nhân quả phù hợp. Timestamp vật lý riêng lẻ không chứng minh quan hệ nhân quả; cần message trace, sequence hoặc logical clock.
+**Hint:** Only if uncertainty bounds are known to be small enough and matching business/causal relationships exist. Standalone physical timestamps do not prove causality; message traces, sequences, or logical clocks are needed.
 
-### Bài 5: Lamport clock
+### Exercise 5: Lamport Clock
 
-Tiến trình A có L=4 và gửi thông điệp mang timestamp 5. Tiến trình B đang có L=2 nhận thông điệp. B cập nhật L thành bao nhiêu theo quy tắc Lamport?
+Process A has L=4 and sends a message carrying timestamp 5. Process B currently has L=2 when it receives the message. What does B update L to under Lamport's rules?
 
-**Gợi ý:**
+**Hint:**
 
 \[
 L_B := \max(2,5)+1=6
 \]
 
-Sự kiện nhận có timestamp 6, lớn hơn timestamp sự kiện gửi.
+The receive event gets timestamp 6, greater than the send event's timestamp.
 
-### Bài 6: vector clock
+### Exercise 6: Vector Clock
 
-Hai vector là A=(3,1,2) và B=(3,2,2). Chúng có quan hệ nào?
+Two vectors are A=(3,1,2) and B=(3,2,2). What is their relationship?
 
-**Gợi ý:** A nhỏ hơn B theo từng thành phần và nhỏ hơn nghiêm ngặt ở thành phần thứ hai, nên A có trước B theo quan hệ nhân quả mà vector clock biểu diễn. Nếu mỗi vector có thành phần tăng ở các vị trí khác nhau, chúng có thể không so sánh được và biểu thị concurrent.
+**Hint:** A is component-wise less than or equal to B and strictly smaller in the second component, so A precedes B according to the causal relationship represented by the vector clock. If each vector had increments at different positions, they could be incomparable, indicating concurrency.
 
-### Bài 7: chọn cơ chế thời gian cho log
+### Exercise 7: Choosing Timing Fields for Logs
 
-Một dịch vụ có 20 instance trên nhiều máy, cần tìm các request chậm và tái dựng luồng xử lý. Nên ghi những trường nào ngoài timestamp UTC?
+A service has 20 instances across multiple machines and needs to find slow requests and reconstruct execution flows. What fields should be logged besides UTC timestamps?
 
-**Gợi ý:** Request/trace ID, instance ID, thời điểm nhận/bắt đầu/kết thúc, elapsed duration dựa trên monotonic clock, sequence hoặc span relationship, và trạng thái đồng bộ/uncertainty khi cần. Timestamp hỗ trợ tìm kiếm theo lịch; trace thể hiện quan hệ giữa các bước.
+**Hint:** Request/trace ID, instance ID, receive/start/end times, monotonic elapsed duration, sequence or span relationships, and sync status/uncertainty when needed. Timestamps help calendar-based searching; traces express relationships among steps.
 
-## 15. Thuật ngữ cốt lõi
+## 15. Core Glossary
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Wall clock** | Đồng hồ biểu diễn thời điểm lịch, có thể được hiệu chỉnh |
-| **Monotonic clock** | Đồng hồ tăng đơn điệu, phù hợp đo khoảng thời gian và timeout |
-| **RTC** | Đồng hồ thời gian thực có thể giữ giờ khi máy tắt |
-| **Resolution** | Bước biểu diễn nhỏ nhất của đồng hồ/API |
-| **Accuracy / precision** | Độ gần giá trị tham chiếu / độ chụm giữa các phép đo |
-| **Offset** | Chênh lệch thời gian giữa đồng hồ và nguồn tham chiếu |
-| **Clock skew** | Mức khác biệt giữa các đồng hồ tại một thời điểm |
-| **Clock drift** | Sai khác tốc độ chạy khiến offset thay đổi theo thời gian |
-| **Jitter** | Dao động của độ trễ hoặc offset giữa các lần đo |
-| **Uncertainty** | Phạm vi sai số ước lượng của thời gian |
-| **NTP / SNTP** | Giao thức đồng bộ thời gian qua mạng / phiên bản đơn giản hơn |
-| **Stratum** | Tầng phân cấp của nguồn thời gian trong mô hình NTP |
-| **Slew / step** | Điều chỉnh tốc độ từ từ / đặt lại đồng hồ bằng bước nhảy |
-| **UTC / Unix timestamp** | Thang thời gian chuẩn / biểu diễn số giây từ epoch theo quy ước POSIX |
-| **Leap second / smear** | Giây nhuận / phân bố điều chỉnh trên một khoảng thời gian |
-| **PTP** | Giao thức đồng bộ thời gian chính xác cao trong mạng phù hợp |
-| **Lamport clock** | Đồng hồ logic bảo toàn thứ tự nhân quả theo chiều một chiều |
-| **Vector clock** | Đồng hồ logic dùng vector để phân biệt quan hệ trước/sau và sự kiện concurrent |
-| **Causality** | Quan hệ một sự kiện có thể ảnh hưởng đến sự kiện khác |
+| **Wall clock** | Clock representing calendar instants; can be adjusted |
+| **Monotonic clock** | Monotonically increasing clock suitable for intervals and timeouts |
+| **RTC** | Real-Time Clock capable of keeping time while powered off |
+| **Resolution** | Smallest representable step of a clock/API |
+| **Accuracy / precision** | Closeness to reference value / closeness among repeated measurements |
+| **Offset** | Time discrepancy between a clock and a reference source |
+| **Clock skew** | Difference between clocks at a given instant |
+| **Clock drift** | Rate discrepancy causing offset to change over time |
+| **Jitter** | Fluctuation in delay or offset across measurements |
+| **Uncertainty** | Estimated error bound of a time reading |
+| **NTP / SNTP** | Network Time Protocol / simpler protocol variant |
+| **Stratum** | Hierarchical tier of a time source in the NTP model |
+| **Slew / step** | Gradual rate adjustment / jumping the clock |
+| **UTC / Unix timestamp** | Standard timescale / seconds since epoch per POSIX convention |
+| **Leap second / smear** | Intercalary second / spreading adjustment over an interval |
+| **PTP** | Precision Time Protocol for high-accuracy sync on suitable networks |
+| **Lamport clock** | Logical clock preserving causal order in one direction |
+| **Vector clock** | Logical clock using vectors to distinguish before/after and concurrent events |
+| **Causality** | Relationship where one event can influence another |
 
-Khi thiết kế hệ thống, hãy chọn đồng hồ theo câu hỏi cần trả lời: **thời điểm lịch là khi nào, một thao tác kéo dài bao lâu, hay sự kiện nào có quan hệ nhân quả với sự kiện nào?** Wall clock và NTP giúp các máy gần cùng một thang thời gian; monotonic clock giúp đo khoảng thời gian ổn định trong một miền đồng hồ; Lamport/vector clock giúp mô tả thứ tự logic. Kết hợp đúng các cơ chế này giúp log đáng tin hơn, timeout chính xác hơn và tránh suy luận sai về thứ tự sự kiện trong hệ phân tán.
+When designing a system, choose a clock according to the question you need to answer: **at what calendar instant did it occur, how long did an operation last, or which event causally precedes another?** Wall clocks and NTP keep machines close to a shared timescale; monotonic clocks measure intervals stably within one clock domain; Lamport/vector clocks describe logical order. Combining these mechanisms properly makes logs more trustworthy, timeouts more accurate, and prevents false inferences about event ordering in distributed systems.

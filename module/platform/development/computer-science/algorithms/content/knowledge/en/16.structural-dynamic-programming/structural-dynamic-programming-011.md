@@ -1,109 +1,109 @@
-# Tách trạng thái cấu trúc khỏi trạng thái tài nguyên
+# Separating Structural States from Resource States
 
-Trong **quy hoạch động trên cấu trúc** (*structural dynamic programming*), một bài toán con thường được xác định bởi hai nhóm thông tin khác nhau:
+In **structural dynamic programming**, a subproblem is frequently determined by two distinct kinds of information:
 
-- **Trạng thái cấu trúc**: ta đang giải bài toán tại **vị trí, đỉnh, cây con, đoạn hoặc phần cấu trúc nào**?
-- **Trạng thái tài nguyên**: ta đã dùng hoặc còn **bao nhiêu ngân sách, bước đi, lựa chọn, dung lượng hay quyền thao tác**?
+- **Structural state**: which **position, vertex, subtree, interval, or structural component** are we currently solving?
+- **Resource state**: how much **budget, steps, choices, capacity, or operations** have we used or do we have remaining?
 
-Thay vì gộp hai ý nghĩa vào một biến khó hiểu, ta mô hình hóa rõ ràng một **trạng thái tích**:
+Instead of cramming both meanings into one confusing variable, we model an explicit **product state**:
 
 \[
 dp[\text{structuralState}][\text{resourceState}].
 \]
 
-Ví dụ `dp[u][k]` có thể là kết quả tốt nhất **bên trong cây con gốc u** khi chọn **đúng k đỉnh**. Ở một bài khác, `dp[v][t]` có thể là điểm số tốt nhất khi đến **đỉnh v** sau **đúng t cạnh**. Hai chiều này phối hợp khi chuyển trạng thái nhưng phải được định nghĩa độc lập, rõ đơn vị và phạm vi.
+For example, `dp[u][k]` can represent the best result **inside the subtree rooted at `u`** when selecting **exactly `k` vertices**. In another problem, `dp[v][t]` can represent the best score upon reaching **vertex `v`** after **exactly `t` edges**. These two dimensions interact during transitions, yet must be defined independently with clear units and bounds.
 
-**Tách chiều trạng thái không có nghĩa hai chiều không tương tác.** Kết quả tại `dp[u][k]` vẫn phụ thuộc vào cách phân bổ k cho những cây con của u; điểm lợi là ta có thể mô tả và kiểm tra rành mạch **cấu trúc nào đã xử lý**, **tài nguyên đã tiêu hao bao nhiêu**, rồi thiết kế phép gộp đúng.
+**Separating dimensions does not mean the dimensions do not interact.** `dp[u][k]` still depends on how `k` is split across `u`'s subtrees; the benefit is cleanly specifying and verifying **which structure is processed** and **how much resource is consumed**, and then writing the right combination rule.
 
-Bài học trình bày phương pháp phân tách, chứng minh tính đúng, ví dụ **tree knapsack** có ràng buộc chọn tổ tiên, mô hình **đồ thị với giới hạn số bước**, thứ tự phụ thuộc, tối ưu bộ nhớ, phản ví dụ và chương trình **Java 17+** chạy độc lập.
+This lesson covers state separation, correctness proofs, a **tree knapsack** example with ancestor dependencies, a **step-limited graph** model, dependency ordering, memory optimizations, counterexamples, and a standalone **Java 17+** program.
 
-## 1. Vì sao một chỉ số cấu trúc thường chưa đủ?
+## 1. Why Is a Single Structural Index Often Insufficient?
 
-Xét cây có mỗi đỉnh mang một giá trị. Ta muốn chọn một số đỉnh sao cho tập chọn **liên thông và chứa gốc 0**, đồng thời số đỉnh chọn **không vượt quá B**. Mục tiêu là tối đa tổng giá trị.
+Consider a tree where each vertex has a value. We want to pick a subset of vertices that is **connected and contains root 0**, while picking **at most `B` vertices**, maximizing total value.
 
-Nếu chỉ định nghĩa:
-
-\[
-best[u]=\text{tổng giá trị tốt nhất trong cây con gốc u},
-\]
-
-ta **chưa nói đã dùng bao nhiêu đỉnh**. Khi ghép các cây con, ta không thể biết chọn cả lời giải tốt nhất ở mỗi bên có vượt ngân sách B hay không. Một lời giải dùng 3 đỉnh và một lời giải dùng 1 đỉnh không thể so sánh và ghép tùy tiện nếu mục tiêu tổng cho phép nhiều nhất 3 đỉnh.
-
-Cần ghi thêm số lượng:
+If we only define:
 
 \[
-dp[u][k]=\text{giá trị tốt nhất tại cây con u khi dùng đúng k đỉnh}.
+best[u]=\text{best total value in the subtree rooted at }u,
 \]
 
-Lúc này:
+we **have not recorded how many vertices were used**. When merging child subtrees, we cannot tell whether combining the best solutions from each child exceeds budget `B`. A 3-vertex solution and a 1-vertex solution cannot be arbitrarily compared or merged when total budget caps at 3 vertices.
 
-- `u` trả lời **“ở cây con nào?”**.
-- `k` trả lời **“đã dùng bao nhiêu đỉnh?”**.
-- Giá trị `dp[u][k]` trả lời **“được tổng giá trị tối đa là bao nhiêu?”**.
+We must record the count:
 
-Phân tách giúp **không trộn một đơn vị tài nguyên với một vị trí cấu trúc**. Nó cũng làm rõ điều kiện chuyển: nếu lời giải tại u đã dùng a đỉnh, còn lời giải được chọn trong cây con v dùng b đỉnh, tổng tài nguyên mới là **a+b**, không phải `a+v` hay một chỉ số tùy ý.
+\[
+dp[u][k]=\text{best value in subtree }u\text{ using exactly }k\text{ vertices}.
+\]
 
-### Một số cặp chiều thường gặp
+Now:
 
-| Bài toán | Chiều cấu trúc | Chiều tài nguyên | Ý nghĩa trạng thái |
+- `u` answers **"which subtree?"**.
+- `k` answers **"how many vertices used?"**.
+- `dp[u][k]` answers **"what is the maximum total value?"**.
+
+Separation prevents **mixing a resource unit with a structural index**. It also clarifies transitions: if the partial solution at `u` uses `a` vertices and the chosen solution in child subtree `v` uses `b` vertices, the new resource count is **`a+b`**, never `a+v` or an arbitrary index.
+
+### Common Dimension Pairs
+
+| Problem | Structural dimension | Resource dimension | State value meaning |
 |---|---|---|---|
-| Chọn đỉnh trong cây với ngân sách số lượng | Gốc cây con `u` | Số đỉnh đã chọn `k` | Tổng giá trị lớn nhất |
-| Đường đi bị giới hạn số cạnh | Đỉnh `v` | Số cạnh đã đi `t` | Điểm số tốt nhất |
-| Chọn phần tử của dãy với giới hạn số lần chọn | Chỉ số `i` | Số lựa chọn `k` | Tổng lợi ích/chi phí |
-| Bài toán mang năng lượng trên đồ thị | Vị trí `v` | Năng lượng còn lại `e` | Kết quả tối ưu theo ràng buộc |
-| DP theo đoạn có giới hạn thao tác | Hai biên `[l,r]` | Số thao tác `k` | Lợi ích tối ưu trên đoạn |
-| Ghép nhiều nhánh cây có số nhóm tối đa | Đỉnh/cây con `u` | Số nhóm hoặc số đơn vị ngân sách | Kết quả có thể đạt |
+| Selecting tree vertices within a count budget | Subtree root `u` | Vertices chosen `k` | Maximum total value |
+| Path with bounded edge count | Vertex `v` | Edges traversed `t` | Best score |
+| Sequence selection with selection limit | Index `i` | Picks made `k` | Total profit / cost |
+| Graph traversal with energy | Position `v` | Remaining energy `e` | Optimal result under constraints |
+| Interval DP with operation cap | Endpoints `[l,r]` | Operations `k` | Optimal benefit on interval |
+| Merging tree branches with max groups | Vertex/subtree `u` | Groups or budget units | Achievable optimum |
 
-**Không phải cứ thêm một chiều là đúng.** Định nghĩa phải bảo đảm rằng mọi lời giải có cùng cặp trạng thái đều có **cùng thông tin cần cho tương lai**. Nếu việc tiếp tục còn phụ thuộc một yếu tố khác (ví dụ những đỉnh đặc biệt nào đã đi qua), chỉ `(v,t)` có thể chưa đủ. Đó là yêu cầu **tính đầy đủ của trạng thái**.
+**Simply adding another dimension is not automatically enough.** The state definition must guarantee that every solution sharing the same pair carries **all information needed for future decisions**. If continuation depends on another factor (such as which special vertices were visited), `(v,t)` alone may still be insufficient—this is the **state-sufficiency** requirement.
 
-## 2. Chọn quy ước “dùng đúng” hay “dùng tối đa” trước khi lập công thức
+## 2. Choose "Exact" vs. "At-Most" Before Writing Any Formula
 
-Có hai định nghĩa khác nhau:
+There are two distinct conventions:
 
 \[
-exact[u][k]=\text{giá trị tốt nhất dùng \textbf{đúng} k đơn vị tài nguyên},
+exact[u][k]=\text{best value using \textbf{exactly} }k\text{ resource units},
 \]
 
 \[
-atMost[u][k]=\text{giá trị tốt nhất dùng \textbf{không quá} k đơn vị}.
+atMost[u][k]=\text{best value using \textbf{at most} }k\text{ units}.
 \]
 
-Chúng liên hệ qua:
+They relate via:
 
 \[
 \boxed{atMost[u][k]=\max_{0\le j\le k}exact[u][j]}
 \]
 
-nếu mọi trạng thái `exact[u][j]` hợp lệ được xem là ứng viên và cho phép dùng 0 tài nguyên.
+when all valid `exact[u][j]` states are candidates and using 0 resources is permitted.
 
-**“Đúng k” thường thuận tiện hơn khi ghép tài nguyên**, vì tổng lượng dùng là phép cộng chính xác `a+b=k`. Sau khi đã tính bảng exact, có thể trả truy vấn “không quá k” bằng cách lấy max các giá trị có tài nguyên nhỏ hơn hoặc bằng k.
+**"Exactly `k`" is usually cleaner when merging resources**, because combined consumption adds directly as `a+b=k`. Once the `exact` table is computed, an "at-most `k`" query simply takes the maximum over resource counts `≤ k`.
 
-Cần phân biệt hai điều:
+Distinguish two situations carefully:
 
-- **Không thể đạt** đúng k đơn vị: đó là trạng thái **không hợp lệ**, không phải điểm 0.
-- **Đạt được và có điểm 0**: đó là một lời giải hợp lệ, khác với không thể đạt.
+- **Unreachable** to use exactly `k` units: an **invalid** state, not score 0.
+- **Reachable with score 0**: a valid solution, fundamentally different from unreachable.
 
-Nếu cho phép giá trị âm, nhầm “không thể đạt” với 0 sẽ cực kỳ nguy hiểm. Ví dụ chỉ có một đỉnh gốc giá trị **-5**:
+When negative values are possible, confusing "unreachable" with 0 is dangerous. For instance, on a single-vertex tree with value **-5**:
 
-- Chọn **đúng 1** đỉnh: đáp án **-5**.
-- Chọn **không quá 1** đỉnh và cho phép chọn rỗng: đáp án **0**.
+- Selecting **exactly 1** vertex: answer **-5**.
+- Selecting **at most 1** vertex with empty selection allowed: answer **0**.
 
-Nếu điền 0 vào mọi ô DP chưa xét, thuật toán có thể bỏ qua một trạng thái âm hợp lệ hoặc sử dụng một trạng thái không tồn tại như thể nó có giá trị 0.
+Pre-filling DP cells with 0 can skip valid negative solutions or treat nonexistent states as having value 0.
 
-Trong Java, ví dụ sẽ dùng **`Long` bằng `null`** cho trạng thái **không đạt được**. `0L` mang nghĩa chính xác là **tổng giá trị bằng 0 của một phương án hợp lệ**; hai tình huống không bị nhập nhằng.
+In Java, the demo uses **`Long` equal to `null`** for **unreachable** states. `0L` strictly means **a valid solution whose value sum is 0**; the two cases are never conflated.
 
-## 3. Ví dụ chính: chọn cây con liên thông với ngân sách k đỉnh
+## 3. Main Example: Connected Rooted Subtree with a `k`-Vertex Budget
 
-Cho một **cây có gốc 0**. Mỗi đỉnh u có giá trị `value[u]`, có thể âm. Cần chọn một tập đỉnh `S` thỏa:
+Given a **tree rooted at 0**. Each vertex `u` has value `value[u]`, possibly negative. Select a subset `S` satisfying:
 
-1. `S` rỗng; hoặc nếu không rỗng thì **S chứa gốc 0**.
-2. `S` **liên thông** theo các cạnh của cây.
-3. Số đỉnh chọn `|S|` không quá ngân sách B.
-4. Tổng giá trị các đỉnh được chọn là lớn nhất.
+1. `S` is empty; or if nonempty, **`S` contains root 0**.
+2. `S` is **connected** along tree edges.
+3. Subset size `|S|` is at most budget `B`.
+4. Total value of selected vertices is maximized.
 
-Điều kiện liên thông và chứa gốc tương đương: **nếu chọn một đỉnh thì cũng phải chọn tất cả tổ tiên của nó trên đường về gốc**. Không thể chọn một đỉnh cháu mà bỏ qua cha của nó.
+Connectedness plus containing the root is equivalent to: **selecting any vertex requires selecting all of its ancestors along the path to the root**. You cannot take a grandchild while skipping its parent.
 
-Xét cây:
+Consider the tree:
 
 ~~~text
                  0 (5)
@@ -113,101 +113,101 @@ Xét cây:
           3 (7)  4 (3)    5 (6)
 ~~~
 
-Bảng dữ liệu:
+Data table:
 
-| Đỉnh | Cha | Giá trị |
+| Vertex | Parent | Value |
 |---:|---:|---:|
-| 0 | -1 (gốc) | 5 |
+| 0 | -1 (root) | 5 |
 | 1 | 0 | 4 |
 | 2 | 0 | -2 |
 | 3 | 1 | 7 |
 | 4 | 1 | 3 |
 | 5 | 2 | 6 |
 
-Với ngân sách **B=3**, có thể chọn `{0,1,3}` để được \(5+4+7=16\). Không được chọn ba giá trị lớn nhất `7,6,5` (tổng 18), vì chọn đỉnh 3 yêu cầu đỉnh 1, còn chọn đỉnh 5 yêu cầu đỉnh 2. Tập `{0,3,5}` không thỏa ràng buộc kết nối/tổ tiên.
+With budget **`B=3`**, we can pick `{0,1,3}` for \(5+4+7=16\). We cannot pick the three largest values `7,6,5` (sum 18), because taking vertex 3 requires vertex 1 and taking vertex 5 requires vertex 2. `{0,3,5}` violates the connectivity/ancestor constraint.
 
-Vì vậy, **cấu trúc cây** quyết định những tổ hợp có thể chọn, còn **ngân sách B** quyết định số đỉnh cho phép. Bài toán đòi hỏi lưu đồng thời hai chiều này.
+Hence **tree structure** governs valid combinations while **budget `B`** bounds vertex count. Both dimensions must be tracked together.
 
-### 3.1. Định nghĩa trạng thái vừa đủ
+### 3.1. Sufficient State Definition
 
-Đặt:
+Define:
 
 \[
-F_u[k]=\text{tổng giá trị lớn nhất khi chọn đúng k đỉnh trong cây con gốc u},
+F_u[k]=\text{maximum total value when picking exactly }k\text{ vertices in subtree }u,
 \]
 
-với hợp đồng bổ sung:
+with the additional contract:
 
-- Nếu **k=0**, chọn **không đỉnh nào** của cây con, nên \(F_u[0]=0\).
-- Nếu **k>0**, tập chọn phải **liên thông và chứa đỉnh u**.
-- Nếu không có lựa chọn nào thỏa yêu cầu, \(F_u[k]=\text{UNREACHABLE}\).
+- If **`k=0`**, pick **no vertices** in the subtree, so \(F_u[0]=0\).
+- If **`k>0`**, the chosen set must be **connected and contain `u`**.
+- If no valid selection satisfies this, \(F_u[k]=\text{UNREACHABLE}\).
 
-Chính câu **“k>0 thì bắt buộc chứa u”** làm công thức ghép cây con đúng. Nếu chỉ nói “chọn k đỉnh liên thông ở đâu đó trong cây con u”, một lời giải con có thể chọn các cháu mà không chứa u, khiến việc ghép với cây cha không tự động liên thông.
+The clause **"`k>0` forces `u` to be included"** makes subtree merging exact. Defining `F_u[k]` merely as "pick `k` connected vertices somewhere inside `u`'s subtree" would allow picking grandchildren without `u`, breaking connectedness when attaching to `u`'s parent.
 
-Tập trạng thái của cây con u có tối đa:
+Subtree `u`'s valid state range is at most:
 
 \[
 0\le k\le\min(B,\ size[u]),
 \]
 
-trong đó `size[u]` là số đỉnh của cây con u. Không cần cấp phát hàng nghìn ô cho một cây con chỉ có hai đỉnh.
+where `size[u]` is the number of vertices in `u`'s subtree. There is no need to allocate thousands of slots for a two-vertex subtree.
 
-### 3.2. Cơ sở
+### 3.2. Base Cases
 
-Khi mới xét riêng u, chưa ghép con nào:
+For `u` alone, before merging any children:
 
 \[
 F_u[0]=0,\qquad F_u[1]=value[u].
 \]
 
-Mọi \(F_u[k]\) với \(k>1\) lúc này chưa hợp lệ. Nếu B=0, chỉ cần trạng thái k=0.
+All \(F_u[k]\) for \(k>1\) are initially invalid. If `B=0`, only `k=0` is needed.
 
-Đối với một đỉnh lá, đây cũng là trạng thái cuối của nó: chọn rỗng hoặc chọn chính lá. Nếu `value[u]` âm, trạng thái k=1 **vẫn hợp lệ** và phải giữ giá trị âm.
+For a leaf, those are already its final states: empty or the leaf itself. Even if `value[u]` is negative, state `k=1` **is valid** and must keep its negative value.
 
-### 3.3. Ghép lần lượt từng cây con
+### 3.3. Merging Child Subtrees One by One
 
-Giả sử ta đã xử lý một số con của u và giữ mảng `current[a]`. Bây giờ muốn ghép cây con của v, có mảng `F_v[b]` đã tính xong.
+Suppose some children of `u` have been merged into `current[a]`. Next, merge child `v` whose array `F_v[b]` is already computed.
 
-Để chọn tổng cộng **a+b** đỉnh, ta có:
+To obtain **`a+b`** total vertices:
 
-- Chọn **a** đỉnh từ phần đã xử lý thuộc u.
-- Chọn **b** đỉnh từ cây con v.
-- Nếu b=0, bỏ toàn bộ cây con v.
-- Nếu b>0, `F_v[b]` **chứa v** và được nối với u qua cạnh u-v, với điều kiện **a>0** để u đã được chọn.
+- Take **`a`** vertices from `u`'s already-processed part.
+- Take **`b`** vertices from child subtree `v`.
+- If `b=0`, skip `v`'s entire subtree.
+- If `b>0`, `F_v[b]` **contains `v`** and connects to `u` via edge `u-v`, requiring **`a>0`** so `u` itself is selected.
 
-Chuyển:
+Transition:
 
 \[
 next[a+b]=\max\bigl(next[a+b],current[a]+F_v[b]\bigr)
 \]
 
-cho mọi cặp **a>0**, **b≥0**, cả hai trạng thái hợp lệ và \(a+b\le B\).
+for all valid pairs **`a>0`**, **`b≥0`** with \(a+b\le B\).
 
-Giữ riêng:
+Keep separately:
 
 \[
 next[0]=0.
 \]
 
-**Không cho a=0, b>0.** Nếu làm vậy, ta sẽ chọn đỉnh từ cây con v trong khi không chọn u; kết quả `F_u[k]` có thể không chứa u, trái với định nghĩa trạng thái và điều kiện gắn với cha.
+**Never allow `a=0, b>0`.** Doing so picks vertices inside `v` without picking `u`, producing `F_u[k]` that omits `u`—violating the state definition and breaking parent connectivity.
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 solve(u):
     current[0] = 0
-    current[1] = value[u]     // nếu B >= 1
-    những k khác: UNREACHABLE
+    current[1] = value[u]     // if B >= 1
+    other k: UNREACHABLE
 
-    for từng con v của u:
+    for each child v of u:
         child = solve(v)
         next[*] = UNREACHABLE
         next[0] = 0
 
-        for a = 1 .. số đỉnh hợp lệ đã xử lý:
-            if current[a] không hợp lệ: continue
-            for b = 0 .. số đỉnh hợp lệ của v:
-                if child[b] không hợp lệ: continue
+        for a = 1 .. max valid vertices processed so far:
+            if current[a] invalid: continue
+            for b = 0 .. max valid vertices in v:
+                if child[b] invalid: continue
                 if a+b > B: continue
                 next[a+b] = max(next[a+b],
                                 current[a] + child[b])
@@ -217,168 +217,168 @@ solve(u):
     return current
 ~~~
 
-**Trật tự phụ thuộc:** phải tính mảng DP của **mọi con v trước khi tính xong u**. Đây là **duyệt hậu thứ tự** (*postorder*) trên cây. Trong phạm vi mỗi u, lần lượt gộp các con; không được lấy `F_v[b]` từ con chưa xử lý.
+**Dependency order:** DP arrays for **all children `v` must finish before `u` finishes**. This is **postorder** traversal on the tree. Within `u`, merge children sequentially; never read `F_v[b]` from an unprocessed child.
 
-## 4. Mô phỏng tree knapsack
+## 4. Tracing Tree Knapsack
 
-Trong cây ví dụ:
+On the example tree:
 
-- Cây con gốc **1** gồm các đỉnh `1,3,4` với giá trị `4,7,3`.
-- Cây con gốc **2** gồm các đỉnh `2,5` với giá trị `-2,6`.
+- Subtree rooted at **1** contains `1,3,4` with values `4,7,3`.
+- Subtree rooted at **2** contains `2,5` with values `-2,6`.
 
-Các trạng thái:
+States:
 
-| k | \(F_1[k]\) | Lý do |
+| `k` | \(F_1[k]\) | Reason |
 |---:|---:|---|
-| 0 | 0 | Bỏ toàn bộ cây con 1 |
-| 1 | 4 | Chỉ chọn đỉnh 1 |
-| 2 | 11 | Chọn 1 và 3 |
-| 3 | 14 | Chọn 1,3,4 |
+| 0 | 0 | Skip entire subtree 1 |
+| 1 | 4 | Pick only vertex 1 |
+| 2 | 11 | Pick 1 and 3 |
+| 3 | 14 | Pick 1, 3, 4 |
 
-Tương tự:
+Similarly:
 
-| k | \(F_2[k]\) | Lý do |
+| `k` | \(F_2[k]\) | Reason |
 |---:|---:|---|
-| 0 | 0 | Bỏ toàn bộ cây con 2 |
-| 1 | -2 | Chỉ chọn đỉnh 2 |
-| 2 | 4 | Chọn 2 và 5, tổng -2+6 |
+| 0 | 0 | Skip entire subtree 2 |
+| 1 | -2 | Pick only vertex 2 |
+| 2 | 4 | Pick 2 and 5, sum `-2+6` |
 
-Bây giờ ghép hai con với gốc 0 (giá trị 5). Với ngân sách tối đa **4**:
+Now merge both children into root 0 (value 5). With max budget **4**:
 
-| Số đỉnh k chính xác | \(F_0[k]\) | Một tập đỉnh đạt giá trị |
+| Exact count `k` | \(F_0[k]\) | Achieving vertex set |
 |---:|---:|---|
-| 0 | 0 | Tập rỗng |
-| 1 | 5 | {0} |
-| 2 | 9 | {0,1} |
-| 3 | **16** | {0,1,3} |
-| 4 | **19** | {0,1,3,4} |
+| 0 | 0 | Empty set |
+| 1 | 5 | `{0}` |
+| 2 | 9 | `{0,1}` |
+| 3 | **16** | `{0,1,3}` |
+| 4 | **19** | `{0,1,3,4}` |
 
-Ví dụ với k=3:
+For example, at `k=3`:
 
 \[
 \begin{aligned}
-F_0[3]&=\max(\text{các cách ghép hợp lệ với tổng 3 đỉnh})\\
+F_0[3]&=\max(\text{valid merges totaling 3 vertices})\\
 &=\max(5+11,\ 5+4,\ 5+4+(-2),\ldots)\\
 &=16.
 \end{aligned}
 \]
 
-Cách chọn **đỉnh 5** phải trả thêm chi phí cấu trúc là **đỉnh 2**. Vì thế tập `{0,2,5}` dùng đúng 3 đỉnh nhưng có giá trị \(5-2+6=9\), không thể giả vờ dùng giá trị 6 mà không tốn tài nguyên chọn đỉnh 2.
+Picking **vertex 5** must pay the structural cost of **vertex 2**. Hence `{0,2,5}` uses 3 vertices and scores \(5-2+6=9\); you cannot take 6 without paying the resource cost of selecting vertex 2.
 
-**Truy vấn “đúng 4 đỉnh”** trả \(F_0[4]=19\). **Truy vấn “không quá 3 đỉnh”** trả \(\max(F_0[0],F_0[1],F_0[2],F_0[3])=16\). Không được thay hai yêu cầu này bằng nhau khi có giá trị âm hoặc ràng buộc chọn đủ số lượng.
+**"Exactly 4 vertices"** returns \(F_0[4]=19\). **"At most 3 vertices"** returns \(\max(F_0[0],F_0[1],F_0[2],F_0[3])=16\). Never treat those two queries as interchangeable when negative values or exact-count rules apply.
 
-## 5. Bất biến ghép cây và chứng minh tính đúng
+## 5. Tree-Merging Invariant and Proof of Correctness
 
-### 5.1. Bất biến trong một đỉnh u
+### 5.1. Invariant at Vertex `u`
 
-Giả sử đã gộp xong một tập các cây con đầu tiên của u. Với mọi k>0, `current[k]` là giá trị lớn nhất của một tập **chứa u, liên thông, dùng đúng k đỉnh**, chỉ được lấy từ u và những cây con đã gộp. `current[0]=0` đại diện cho tập rỗng. Các trạng thái không thể đạt được phải giữ **UNREACHABLE**.
+Suppose the first group of child subtrees of `u` has been merged. For every `k>0`, `current[k]` equals the maximum value of a set **containing `u`, connected, using exactly `k` vertices**, drawn solely from `u` and already-merged subtrees. `current[0]=0` represents the empty set. Unreachable counts remain **UNREACHABLE**.
 
-**Cơ sở:** trước khi ghép con, `current[0]=0`, `current[1]=value[u]`. Đây chính xác là các tập có thể chọn từ một đỉnh u.
+**Base case:** before merging any children, `current[0]=0`, `current[1]=value[u]`. Those are precisely all valid sets drawable from `u` alone.
 
-**Bước ghép con v:** Mọi tập chọn hợp lệ sau khi thêm v thuộc một trong hai loại:
+**Merging child `v`:** any valid selection after incorporating `v` falls into one of two cases:
 
-1. **Không chọn đỉnh của cây con v:** b=0; giữ lời giải hiện tại với a đỉnh.
-2. **Chọn một số đỉnh trong cây con v:** phải chọn v và phần chọn trong cây con v liên thông, đồng thời đã chọn u ở phần hiện tại. Phần tại v dùng b>0 đỉnh và có giá trị tốt nhất \(F_v[b]\), phần tại u dùng a>0 đỉnh và có giá trị tốt nhất `current[a]`.
+1. **Take nothing from `v`'s subtree:** `b=0`; keep the current solution of `a` vertices.
+2. **Take at least one vertex from `v`'s subtree:** must include `v` and be connected in `v`'s subtree, while `u` must also be taken in `current`. The `v` side uses `b>0` vertices with best value \(F_v[b]\), and the `u` side uses `a>0` vertices with best value `current[a]`.
 
-Hai phần nằm trong **những cây con rời nhau**, nên số lượng và tổng giá trị cộng được: a+b, `current[a]+F_v[b]`. Lấy max qua mọi cách chia k cho a,b là đủ và không bỏ sót lời giải hợp lệ.
+The two parts lie in **disjoint subtrees**, so vertex counts and values add cleanly: `a+b` and `current[a]+F_v[b]`. Taking the max over all splits `(a,b)` summing to `k` covers every valid solution.
 
-**Kết luận:** Sau khi gộp mọi con, `F_u[k]` đúng cho cây con u. Duyệt cây từ lá lên gốc cho phép dùng giả thiết quy nạp rằng mọi `F_v[b]` của con đã đúng. Từ đó `F_0[k]` đúng cho toàn cây.
+**Conclusion:** after merging all children, `F_u[k]` is exact for subtree `u`. Processing bottom-up gives the inductive hypothesis that all child `F_v[b]` are exact, proving `F_0[k]` exact for the entire tree.
 
-### 5.2. Tại sao cùng một đơn vị tài nguyên không bị tính hai lần?
+### 5.2. Why Is No Resource Unit Double-Counted?
 
-Mỗi đỉnh cây thuộc đúng **một** cây con trực tiếp của u, ngoại trừ chính u. Các tập đỉnh của những con khác nhau **không giao nhau**. Khi ghép con v vào phần đã xử lý, ta phân bổ tài nguyên **a** và **b** cho hai phần rời nhau; không có đỉnh nào xuất hiện ở cả hai bên.
+Every tree vertex other than `u` belongs to **at most one** direct child subtree of `u`. Subtrees of distinct children are **disjoint**. When merging child `v` into `current`, resources **`a`** and **`b`** allocate across disjoint vertex sets; no vertex appears on both sides.
 
-Điều này phụ thuộc vào giả thiết **cấu trúc là cây**. Trong một DAG tổng quát, hai nhánh có thể chia sẻ một hậu duệ. Nếu mượn nguyên công thức ghép cây con và cộng số đỉnh của hai nhánh đó, một đỉnh chung có thể bị **đếm hai lần**. Khi đó cần đổi định nghĩa trạng thái, tách phần giao, dùng decomposition phù hợp hoặc thuật toán khác. Không phải mọi DAG đều có các cây con độc lập.
+This relies critically on the **tree assumption**. In a general DAG, two branches can share a descendant. Copying the tree-merging formula verbatim to sum vertex counts across two DAG branches can **double-count** a shared vertex. Handling shared descendants requires changing state definitions, decomposing differently, or using another algorithm. Not every DAG has independent subtrees.
 
-## 6. Thứ tự tính: cấu trúc trước, phân bổ tài nguyên sau
+## 6. Evaluation Order: Structure First, Resource Allocation Second
 
-Tại mỗi đỉnh u, quan hệ phụ thuộc là:
+At each vertex `u`, dependencies flow as:
 
 ~~~text
-Kết quả của con v
+Child v results
       |
       v
-Bảng F_v[b] đã hoàn tất
+F_v[b] completed
       |
       v
-Ghép từng con vào current[a] của u
+Merge each child into current[a] of u
       |
       v
-Bảng F_u[k] hoàn tất
+F_u[k] completed
 ~~~
 
-Từ đó có hai tầng thứ tự:
+This yields two ordering layers:
 
-- **Tầng cấu trúc:** các đỉnh con phải xong trước cha ⇒ **postorder**.
-- **Tầng tài nguyên:** tại một phép ghép, xét **cặp (a,b)** và ghi kết quả vào **mảng next mới**.
+- **Structural layer:** children must finish before parents ⇒ **postorder**.
+- **Resource layer:** within one merge, inspect **pairs `(a,b)`** and write into a **fresh `next` array**.
 
-Tạo `next` riêng giúp tránh đọc một giá trị đã cập nhật từ **cùng cây con v** rồi vô tình dùng cây con đó nhiều lần. Nếu cập nhật `current` tại chỗ mà duyệt không đúng, có thể biến một phép ghép 0/1 thành phép ghép cho phép chọn lại cùng nhánh.
+Using a fresh `next` array prevents reading a value just written from **the same child `v`** and accidentally reusing that subtree multiple times. Updating `current` in-place in the wrong direction turns a 0/1 subtree merge into an unbounded knapsack allowing repeated copies of the same branch.
 
-Đối với tree knapsack, cách dễ chứng minh nhất là **hai mảng current và next** cho mỗi phép ghép con. Có thể tối ưu cấp phát hoặc nén thêm nhưng phải chứng minh rằng mỗi cây con chỉ được ghép **một lần**.
+For tree knapsack, using **two arrays `current` and `next`** per child merge is the cleanest to verify. Further allocation optimizations are possible, provided you prove each child subtree is merged **at most once**.
 
-### Tại sao cần cả u và k?
+### Why Are Both `u` and `k` Needed?
 
-- Nếu chỉ lưu **u**: không thể phân biệt lời giải dùng 1 đỉnh với lời giải dùng 4 đỉnh; khó chia ngân sách giữa con.
-- Nếu chỉ lưu **k**: mất thông tin cây con nào được phép chọn, không thể biết lựa chọn cần tổ tiên gì.
-- Nếu lưu **(u,k)**: nhận dạng đúng bài toán con và lượng tài nguyên, sau đó phép chuyển mới quyết định cách ghép những phần cấu trúc.
+- Storing only **`u`**: cannot distinguish a 1-vertex solution from a 4-vertex solution; cannot split budget among children.
+- Storing only **`k`**: loses which subtree is allowed, making ancestor constraints unenforceable.
+- Storing **`(u,k)`**: uniquely identifies both the structural subproblem and resource budget, leaving transitions to combine disjoint structural pieces.
 
-Mấu chốt không phải tăng số chiều cho đẹp: **hai chiều lưu đúng hai loại thông tin không thể suy ra từ nhau**.
+The point is not adding dimensions arbitrarily: **the two dimensions store two independent pieces of information that cannot be inferred from each other**.
 
-## 7. Ví dụ thứ hai: đỉnh đồ thị và số cạnh đã đi
+## 7. Second Example: Graph Vertex and Edge Count Traversed
 
-Một bài toán tương tự nhưng có **chuyển trạng thái theo cạnh** thay vì ghép cây con: cho đồ thị có hướng và mỗi cạnh mang một điểm số, tìm **tổng điểm tối đa** của một hành trình bắt đầu tại s, đến đỉnh v và dùng **đúng t cạnh**.
+A related pattern uses **edge transitions** instead of subtree merging: given a directed graph with edge scores, find the **maximum total score** of a walk starting at `s`, ending at `v`, and using **exactly `t` edges**.
 
-Đặt:
+Define:
 
 \[
-D[t][v]=\text{tổng điểm lớn nhất của một hành trình từ s tới v, dùng đúng t cạnh}.
+D[t][v]=\text{maximum total score of a walk from }s\text{ to }v\text{ using exactly }t\text{ edges}.
 \]
 
-Ở đây:
+Here:
 
-- **Chiều cấu trúc:** đỉnh **v** đang đứng.
-- **Chiều tài nguyên:** **t** cạnh đã dùng.
-- **Giá trị trạng thái:** điểm lớn nhất, có thể âm; `UNREACHABLE` nếu không có hành trình đúng t cạnh.
+- **Structural dimension:** current vertex **`v`**.
+- **Resource dimension:** **`t`** edges used.
+- **State value:** maximum score, possibly negative; `UNREACHABLE` if no walk of exactly `t` edges exists.
 
-Cơ sở:
+Base case:
 
 \[
 D[0][s]=0,\qquad D[0][v\ne s]=\text{UNREACHABLE}.
 \]
 
-Với cạnh \(u\to v\) có điểm \(w(u,v)\), khi t≥1:
+For edge \(u\to v\) with score \(w(u,v)\), when `t≥1`:
 
 \[
 \boxed{D[t][v]=\max_{u\to v}
 \bigl(D[t-1][u]+w(u,v)\bigr)}
 \]
 
-chỉ xét những `D[t-1][u]` hợp lệ.
+considering only valid `D[t-1][u]`.
 
-### Tại sao t phải tăng?
+### Why Must `t` Increase?
 
-Mỗi trạng thái lớp t **chỉ phụ thuộc lớp t-1**, nên thứ tự tính phải là **t=0,1,2,...,K**. Trong mỗi lớp, ta có thể quét toàn bộ danh sách cạnh; không được dùng giá trị của lớp t vừa cập nhật để tạo thêm một cạnh ngay trong **cùng** lớp, vì như vậy tài nguyên “số cạnh đã đi” sẽ bị ghi sai.
+Every state in layer `t` **depends strictly on layer `t-1`**, so evaluation must proceed **`t=0,1,2,...,K`**. Within each layer, we can scan all edges in any order; never read a newly updated value from layer `t` to extend another edge in **the same** layer, as that miscounts edges traversed.
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 D[*][*] = UNREACHABLE
 D[0][source] = 0
 
 for t = 1 .. K:
-    for mỗi cạnh (u -> v, score):
-        if D[t-1][u] hợp lệ:
+    for each edge (u -> v, score):
+        if D[t-1][u] is valid:
             D[t][v] = max(D[t][v],
                           D[t-1][u] + score)
 ~~~
 
-Điều thú vị: khi tính **hành trình có đúng t cạnh**, mở rộng trạng thái bằng t khiến **đồ thị trạng thái (v,t)** là DAG theo chiều t tăng, **ngay cả nếu đồ thị vị trí gốc có chu trình**. Mỗi chuyển trạng thái tăng t một đơn vị nên không thể quay về một trạng thái cũ có cùng t.
+Notable property: when optimizing **walks of exactly `t` edges**, expanding the state by `t` turns the **expanded state graph `(v,t)`** into a DAG along increasing `t`, **even if the underlying vertex graph has cycles**. Each transition increments `t` by 1, so it can never revisit a state at the same `t`.
 
-Nhưng phải chốt từ ngữ: với đồ thị có chu trình, cách trên đếm/tối ưu **walks** (hành trình có thể lặp lại đỉnh hoặc cạnh), **không bảo đảm đường đi đơn không lặp đỉnh**. Nếu đề yêu cầu đường đi đơn, trạng thái (v,t) có thể **không đủ**, vì cần biết những đỉnh đã thăm hoặc áp dụng cấu trúc/thuật toán phù hợp. Với DAG, mọi hành trình theo chiều cạnh tự động không lặp đỉnh.
+Be precise with terminology: on cyclic graphs, this optimizes **walks** (which may repeat vertices or edges), **not simple paths**. If simple paths are required, `(v,t)` is generally **insufficient**, because visited vertices must be tracked or another method used. On a DAG, every forward walk automatically avoids repeating vertices.
 
-### Ví dụ có giới hạn cạnh
+### Edge-Limited Example
 
-Xét DAG:
+Consider the DAG:
 
 ~~~text
 0 --4--> 1 --5--> 3
@@ -388,9 +388,9 @@ Xét DAG:
     >---- 2 --3--> 3
 ~~~
 
-Bảng cạnh chính xác:
+Exact edge table:
 
-| Cạnh | Điểm |
+| Edge | Score |
 |---|---:|
 | 0 → 1 | 4 |
 | 0 → 2 | 2 |
@@ -398,36 +398,36 @@ Bảng cạnh chính xác:
 | 2 → 3 | 3 |
 | 1 → 2 | 1 |
 
-Nguồn s=0, đích v=3:
+Source `s=0`, target `v=3`:
 
-- Dùng **đúng 1 cạnh:** không có cạnh trực tiếp 0→3 ⇒ **không thể đạt**.
-- Dùng **đúng 2 cạnh:** chọn `0→1→3`, điểm **9**.
-- Dùng **đúng 3 cạnh:** chọn `0→1→2→3`, điểm **8**.
-- Dùng **không quá 3 cạnh:** chọn giá trị tốt nhất trong các lớp 0..3 ⇒ **9**.
+- Using **exactly 1 edge:** no direct `0→3` edge ⇒ **unreachable**.
+- Using **exactly 2 edges:** `0→1→3`, score **9**.
+- Using **exactly 3 edges:** `0→1→2→3`, score **8**.
+- Using **at most 3 edges:** take the best across layers `0..3` ⇒ **9**.
 
-Giới hạn “không quá K” được trả bằng cách xét **tất cả lớp t≤K** ở đích, không chỉ đọc `D[K][target]`. Trong ví dụ, đọc đúng lớp 3 cho 8, còn yêu cầu không quá 3 phải trả 9.
+An "at-most `K`" query checks **all layers `t≤K`** at the target, not solely `D[K][target]`. Here layer 3 gives 8, while "at most 3" returns 9.
 
-So với tree knapsack, chiều tài nguyên ở đây chỉ tăng **một** mỗi lần đi qua cạnh, nên không cần chia ngân sách giữa nhiều cây con. **Công thức chuyển khác nhau vì cấu trúc khác nhau**, dù mô hình chung vẫn là tách **địa điểm** khỏi **mức tiêu hao**.
+Unlike tree knapsack, the resource here increases by **one** per edge, needing no budget split across branches. **Transitions differ because structures differ**, even though both separate **location** from **resource consumption**.
 
-## 8. Java 17+: một chương trình cho tree knapsack và DP giới hạn cạnh
+## 8. Java 17+: One Program for Tree Knapsack and Edge-Limited DP
 
-Mã Java sau minh họa **hai loại cấu trúc khác nhau** với cùng tư duy tách chiều trạng thái.
+The Java code below demonstrates **two different structures** sharing the same state-separation pattern.
 
-**Phần cây:**
+**Tree part:**
 
-- Cây được cho bằng mảng `parent`, gốc là đỉnh 0 và `parent[0] = -1`.
-- `bestTreeExact[k]` giữ **giá trị lớn nhất khi chọn đúng k đỉnh**, thỏa điều kiện liên thông chứa gốc nếu k>0.
-- `null` biểu thị trạng thái không thể đạt. `0L` ở k=0 là tập rỗng hợp lệ.
-- Duyệt cây **không đệ quy**, lấy thứ tự rồi đảo để mọi con được xử lý trước cha; tránh phụ thuộc vào độ sâu call stack.
-- Ghép từng con bằng **mảng mới** để không dùng nhầm một cây con nhiều lần.
+- Tree given by `parent` array, root 0 with `parent[0] = -1`.
+- `bestTreeExact[k]` stores **maximum value using exactly `k` vertices**, connected to root if `k>0`.
+- `null` marks unreachable states. `0L` at `k=0` is the valid empty set.
+- **Iterative** tree traversal builds parent-before-child order and reverses it to process children before parents, avoiding call-stack overflow.
+- Merges each child using a **fresh `next` array** so no subtree is used twice.
 
-**Phần đồ thị:**
+**Graph part:**
 
-- `byEdges[t][v]` là điểm lớn nhất khi đến v bằng đúng t cạnh.
-- Mỗi lớp t chỉ đọc **lớp t-1**; giá trị âm và trạng thái chưa tới được được xử lý riêng.
-- Phương thức này tối ưu **walks** với giới hạn cạnh; ví dụ đầu vào được chọn là DAG.
+- `byEdges[t][v]` is the maximum score reaching `v` in exactly `t` edges.
+- Layer `t` reads only **layer `t-1`**; negative scores and unreachable states are kept distinct.
+- Optimizes **walks** with bounded edge count; the sample graph is a DAG.
 
-Lưu tệp **StructuralResourceDpDemo.java**:
+Save as **`StructuralResourceDpDemo.java`**:
 
 ~~~java
 import java.util.ArrayDeque;
@@ -643,14 +643,14 @@ public class StructuralResourceDpDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac StructuralResourceDpDemo.java
 java StructuralResourceDpDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Tree exact 0: 0
@@ -668,224 +668,224 @@ DAG exact 1 edge: unreachable
 Invalid tree: invalid parent
 ~~~
 
-### Cách đọc và kiểm chứng mã
+### Reading and Verifying the Code
 
-**Cây:** Mã duyệt từ gốc, thu danh sách theo thứ tự cha trước con, rồi đảo thứ tự để ghép **con trước cha**. Vì mỗi đỉnh khác gốc có đúng một cha, nếu tất cả n đỉnh tới được từ gốc thì dữ liệu tạo thành cây có gốc; nếu không, mã từ chối. Nó không đọc/ghi đè mảng giá trị và mảng cha từ phía gọi.
+**Tree:** traverses from root 0 in parent-before-child order, then reverses to merge **children before parents**. Since every non-root vertex has one parent, reaching all `n` vertices from root 0 proves a valid rooted tree; otherwise it throws. Caller arrays are never mutated.
 
-**Trạng thái không hợp lệ:** `Long[]` giữ `null` cho các mức k không thể đạt; Java không dùng `0` để “giả vờ có” một tập đỉnh. Nhờ thế trạng thái `k=1` giá trị **-5** vẫn tồn tại và được trả đúng khi chọn chính xác 1 đỉnh.
+**Invalid states:** `Long[]` uses `null` for unreachable `k`; Java never uses `0` to fake a vertex selection. Thus state `k=1` with value **-5** remains valid and is returned for exact count 1.
 
-**Cây con chỉ được dùng một lần:** Khi ghép child v, mã chỉ đọc `current` và `dp[v]` cũ, ghi vào `next` mới. Đây là kiểm soát cập nhật tương tự ý tưởng “lớp trước và lớp sau” trong ba lô 0/1.
+**Single-use subtrees:** when merging child `v`, the code reads only old `current` and `dp[v]`, writing into a fresh `next`. This mirrors the "previous layer vs. next layer" discipline of 0/1 knapsack.
 
-**Budget rất lớn:** Nếu ngân sách lớn hơn số đỉnh có thể lấy, mảng thực tế chỉ tạo tới số đỉnh của cây con. Nếu muốn truy vấn k vượt kích thước mảng trả về, nó là không thể đạt; không được truy cập chỉ số ngoài mảng.
+**Large budgets:** if `budget` exceeds subtree size, the allocated array caps at subtree size. Queries for `k` past the returned array length are unreachable; never index out of bounds.
 
-**Đồ thị:** `paths[t][v]` ở hàng t chỉ đọc `paths[t-1]`, nên không thể sử dụng một cạnh hai lần **trong cùng một đơn vị tài nguyên**. Nó không yêu cầu graph phải là DAG vì mô hình tính hành trình có số cạnh hữu hạn; nếu graph có chu trình, kết quả có thể chứa lặp đỉnh. Mỗi cạnh mang điểm dạng `long`; `Math.addExact` phát hiện tổng bị tràn.
+**Graph:** `paths[t][v]` at layer `t` reads strictly from `paths[t-1]`, so an edge cannot be traversed twice **within one resource step**. It does not require the graph to be a DAG because walk length is bounded by `t`; on cyclic graphs, walks may revisit vertices. Edge gains are `long`, with `Math.addExact` catching sum overflow.
 
-**Kết quả lớp và kết quả gộp:** `paths[3][3]=8` là “đến đỉnh 3 bằng đúng 3 cạnh”; `bestDestinationAtMost(paths,3)=9` là “đến đỉnh 3 bằng không quá 3 cạnh”. Hai con số khác nhau nhưng đều đúng theo hợp đồng tương ứng.
+**Exact layer vs. prefix max:** `paths[3][3]=8` answers "reach vertex 3 in exactly 3 edges", while `bestDestinationAtMost(paths,3)=9` answers "reach vertex 3 in at most 3 edges". Both numbers differ and both match their contracts.
 
-**Nhớ giới hạn cấp phát:** `Long[][]` có overhead của đối tượng boxed `Long`; ví dụ ưu tiên sự rõ ràng của trạng thái. Dữ liệu rất lớn có thể dùng `long[]` kèm `boolean[]` hợp lệ, tối ưu bộ nhớ, hoặc lưu trạng thái thưa. Tránh cấp phát `maxEdges+1` với ngân sách vượt miền int/không đủ RAM; cần áp giới hạn đầu vào thực tế.
+**Memory allocation note:** `Long[][]` carries boxed `Long` object overhead; this demo prioritizes clarity of `null` vs. `0L`. Very large inputs can switch to primitive `long[]` plus `boolean[]` validity flags, or sparse storage. Never allocate `maxEdges+1` rows when `maxEdges` exceeds practical RAM; enforce input limits.
 
-## 9. Độ phức tạp: tích số trạng thái chưa đủ để tính thời gian
+## 9. Complexity: Multiplying State Dimensions Alone Underestimates Time
 
-Với cây n đỉnh và ngân sách tối đa B:
+For an `n`-vertex tree and max budget `B`:
 
-- Có tối đa **\(n(B+1)\)** trạng thái `(u,k)`.
-- Mỗi phép **ghép một cây con** có thể xét mọi cặp `(a,b)` với a,b tới B, tức \(O(B^2)\) trong cận trên đơn giản.
-- Cây có n-1 cạnh cha-con, mỗi cạnh tương ứng một lần ghép con.
+- There are at most **`n(B+1)`** states `(u,k)`.
+- Each **subtree merge** can inspect all pairs `(a,b)` up to `B`, costing \(O(B^2)\) in a simple upper bound.
+- The tree has `n-1` parent–child edges, each corresponding to one child merge.
 
-Do đó:
+Hence:
 
 \[
 \boxed{T_{\text{tree}}=O(nB^2),\qquad
 S_{\text{tree}}=O(nB)}
 \]
 
-là các **cận trên** của cách làm minh họa (chưa tính vài hằng số cấp phát). Thực tế nhanh hơn nếu giới hạn `a,b` theo **kích thước cây con** và bỏ các trạng thái null.
+are **upper bounds** for this approach (excluding minor allocation constants). In practice it runs faster when `a, b` are bounded by **subtree sizes** and `null` states are skipped.
 
-**Không được suy ra thời gian chỉ là O(nB)** từ việc có nB ô: mỗi ô `F_u[k]` có thể phải xét **nhiều cách chia ngân sách** giữa các nhánh. Cần đếm cả số **cặp phân bổ (a,b)**, không chỉ số ô.
+**Never claim time is `O(nB)` merely because there are `nB` cells:** each `F_u[k]` evaluates **many budget splits** across branches. You must count **allocation pairs `(a,b)`**, not just DP table cells.
 
-Với đồ thị `V` đỉnh, `E` cạnh, giới hạn số cạnh K:
+For a graph with `V` vertices, `E` edges, and edge limit `K`:
 
-- Bảng `D[t][v]` có \((K+1)V\) ô.
-- Mỗi lớp t quét E cạnh đúng một lần.
-- Thời gian \(O((K+1)V+KE)\), thường viết \(O(K(V+E))\) khi K≥1.
-- Bộ nhớ \(O((K+1)V)\), vì mã giữ mọi lớp để trả nhiều truy vấn chính xác theo số cạnh.
+- Table `D[t][v]` has \((K+1)V\) cells.
+- Each layer `t` scans all `E` edges once.
+- Time is \(O((K+1)V+KE)\), commonly written \(O(K(V+E))\) for `K≥1`.
+- Space is \(O((K+1)V)\) when keeping all layers to answer exact-step queries.
 
-Nếu chỉ cần kết quả ở **lớp K**, và phép chuyển chỉ đọc **lớp K-1**, có thể dùng hai mảng `previous` và `current` để giảm bộ nhớ trạng thái xuống **O(V)**. Nếu muốn câu trả lời “không quá K”, có thể duy trì thêm mảng/tổng tối ưu theo tất cả lớp đã tính mà không nhất thiết lưu toàn bộ bảng.
+If only **layer `K`** is needed and transitions read only **layer `K-1`**, two rolling arrays `previous` and `current` reduce state space to **O(V)**. For "at most `K`", you can maintain a running best array across processed layers without storing every layer.
 
-**Quy tắc chung:**
+**General rule:**
 
 \[
-\text{Thời gian DP}
-\approx \text{số trạng thái được tính}
-+\text{tổng công việc chuyển trạng thái}.
+\text{DP time}
+\approx \text{states computed}
++\text{total transition work}.
 \]
 
-Số chiều giúp đánh giá không gian, nhưng độ phức tạp thời gian còn tùy **mỗi trạng thái được tổng hợp từ bao nhiêu lựa chọn**.
+State dimensionality bounds space, whereas time complexity also depends on **how many transitions each state evaluates**.
 
-## 10. Chọn biểu diễn trạng thái tài nguyên phù hợp
+## 10. Choosing the Right Resource Representation
 
-Bài toán có thể mô tả tài nguyên theo các cách khác nhau:
+Problems express resources in several ways:
 
-| Kiểu tài nguyên | Ví dụ | Câu hỏi cần chốt |
+| Resource type | Example | Key question to fix |
 |---|---|---|
-| **Đã dùng** | Số đỉnh chọn `k`, số bước `t` | “Đúng k” hay “không quá k”? |
-| **Còn lại** | Năng lượng `e`, số lượt sửa `r` | Khi chuyển trạng thái thì trừ bao nhiêu? |
-| **Ngân sách tối đa** | Dung lượng `B` | Có được để dư ngân sách không? |
-| **Số lượt theo lớp** | Thời điểm `t`, số cạnh đã đi | Có trạng thái cơ sở ở lớp t=0 không? |
-| **Nhiều tài nguyên** | `dp[v][fuel][coupons]` | Tích số chiều có vượt bộ nhớ/thời gian? |
+| **Used** | Vertices picked `k`, steps `t` | "Exactly `k`" or "at most `k`"? |
+| **Remaining** | Energy `e`, edits left `r` | How much is subtracted per transition? |
+| **Max budget** | Capacity `B` | Is leftover capacity allowed? |
+| **Layered step** | Time `t`, edges traversed | Is there a base state at `t=0`? |
+| **Multiple resources** | `dp[v][fuel][coupons]` | Does the product of dimensions fit in time/RAM? |
 
-Một cách định nghĩa nhất quán có thể dùng:
+A consistent definition might read:
 
 \[
-dp[v][used]=\text{điểm tốt nhất đến v sau khi đã dùng đúng used}.
+dp[v][used]=\text{best score reaching }v\text{ having used exactly }used.
 \]
 
-Khi sử dụng thêm c đơn vị:
+When consuming `c` more units:
 
 \[
 dp[v][used+c]\leftarrow
 \operatorname{best}(dp[v][used+c],dp[u][used]+gain).
 \]
 
-Nếu đổi sang **remaining**, chuyển tài nguyên lại thành `remaining-c`. Cả hai cách có thể đúng nhưng **không được thay đổi ý nghĩa ở giữa thuật toán**.
+If framed as **remaining**, update to `remaining-c`. Either framing works, provided you **never switch conventions mid-algorithm**.
 
-Nếu c=0 hoặc có phép thao tác hoàn lại tài nguyên, một quan hệ phụ thuộc **không tự bảo đảm tài nguyên tăng/giảm nghiêm ngặt**. Khi đó phải xem thêm thứ tự của cấu trúc hoặc một đại lượng tiến triển khác. Chẳng hạn nếu có các cạnh tiêu tốn 0 trên một graph có chu trình, đồ thị trạng thái `(v,resource)` vẫn có thể chứa chu trình; không thể áp dụng một lượt topo mà không kiểm tra.
+If `c=0` or operations replenish resources, dependencies **do not automatically enforce strict resource progress**. You must then inspect structural ordering or another progress metric. For example, zero-cost edges on a cyclic graph can still create cycles in `(v,resource)` space; you cannot run a single topological pass without checking.
 
-### Tài nguyên có thực sự cần lưu nguyên giá trị?
+### Must the Exact Resource Value Always Be Stored?
 
-Đôi khi có thể **nén** số trạng thái bằng loại bỏ phương án bị **chi phối** (*dominance*): tại cùng trạng thái cấu trúc v, phương án A dùng không nhiều tài nguyên hơn B và có điểm số không kém B thì B có thể vô ích nếu các lựa chọn tương lai phụ thuộc tài nguyên theo cách đơn điệu thích hợp.
+Sometimes states can be **pruned** via **dominance**: at the same structural state `v`, if option A uses no more resource than B and scores at least as well as B, then B can be discarded whenever future choices behave monotonically in the resource.
 
-Nhưng không được loại bỏ tùy tiện khi:
+Never prune arbitrarily when:
 
-- Bài toán yêu cầu dùng **đúng k** tài nguyên.
-- Mỗi mức tài nguyên cho phép một loại hành động riêng.
-- Điều kiện tương lai phụ thuộc cách tiêu hao tài nguyên, không chỉ số lượng còn lại.
-- Có ràng buộc không đơn điệu hoặc mục tiêu nhiều chiều.
+- The problem requires **exact `k`** resource usage.
+- Different resource levels unlock distinct action types.
+- Future legality depends on *how* resources were spent, not just the remaining amount.
+- Constraints are non-monotonic or multi-objective.
 
-Trước khi tối ưu bằng dominance, cần chứng minh **loại bỏ trạng thái không làm mất lời giải khả thi hoặc tối ưu**.
+Before applying dominance pruning, prove that **dropping dominated states never eliminates feasible or optimal solutions**.
 
-## 11. Tránh nhầm lẫn giữa cấu trúc, tài nguyên và giá trị tối ưu
+## 11. Avoid Mixing Structure, Resource, and Objective Value
 
-Ba thành phần của một trạng thái DP có vai trò riêng:
+The three pieces of a DP entry have distinct roles:
 
 ~~~text
 dp[struct][resource] = optimum
     |        |            |
-    |        |            +-- giá trị kết quả (score/cost/count)
-    |        +--------------- lượng tài nguyên đã dùng/còn lại
-    +------------------------ phần cấu trúc đang xử lý
+    |        |            +-- output value (score/cost/count)
+    |        +--------------- resource used/remaining
+    +------------------------ structural component
 ~~~
 
-Ví dụ:
+Examples:
 
-- `dp[u][k]=17`: u và k là **nhãn trạng thái**; 17 là **giá trị**.
-- `dp[v][t]=-4`: v và t là nhãn; -4 là điểm tối ưu âm, **không phải trạng thái không hợp lệ**.
-- `dp[v][t]=null`: không có hành trình đúng t cạnh tới v; **không được sử dụng trong phép cộng**.
+- `dp[u][k]=17`: `u` and `k` are **state indices**; `17` is the **value**.
+- `dp[v][t]=-4`: `v` and `t` are indices; `-4` is a negative optimal score, **not an invalid state**.
+- `dp[v][t]=null`: no walk of `t` edges reaches `v`; **must not be used in addition**.
 
-Lỗi thường gặp là **gộp giá trị tối ưu với số tài nguyên**: ví dụ `dp[u]=số đỉnh tốt nhất` nhưng sau đó cộng nó như thể là tổng giá trị; hoặc `dp[v][k]` lúc đầu có nghĩa “dùng đúng k” nhưng sau một vòng chuyển lại hiểu “dùng không quá k”.
+A common bug is **conflating the optimal value with the resource count**: e.g., defining `dp[u]=best vertex count` and then adding it as if it were total value, or defining `dp[v][k]` initially as "exactly `k`" and later reading it as "at most `k`".
 
-Một cách phát hiện lỗi là thử diễn đạt bằng câu hoàn chỉnh:
+A quick sanity check is stating the invariant as a full sentence:
 
-> “Tại cấu trúc **X**, với tài nguyên **R** theo quy ước **chính xác/tối đa/còn lại**, `dp[X][R]` là **giá trị tốt nhất của mọi phương án hợp lệ**.”
+> "At structure **`X`**, with resource **`R`** under the **exact/at-most/remaining** convention, `dp[X][R]` equals **the optimal value over all valid solutions**."
 
-Nếu không thể viết câu đó nhất quán cho mọi ô, cần sửa định nghĩa trước khi viết code.
+If you cannot write that sentence consistently for every cell, fix the definition before coding.
 
-## 12. Trường hợp biên và kiểm thử
+## 12. Edge Cases and Testing
 
-| Ca kiểm thử | Kỳ vọng |
+| Test case | Expected behavior |
 |---|---|
-| Cây một đỉnh, giá trị dương | Exact 0 = 0, exact 1 = giá trị đỉnh |
-| Cây một đỉnh, giá trị âm | Exact 1 âm; at-most 1 = 0 nếu cho phép bỏ chọn |
-| Budget B=0 | Chỉ có phương án rỗng hợp lệ nếu đề cho phép |
-| B lớn hơn số đỉnh | Không có trạng thái chọn đúng nhiều hơn số đỉnh |
-| Cây nhiều nhánh | Ghép bằng phép chia ngân sách a+b và giữ kết nối qua cha |
-| Chọn cháu mà không chọn cha | **Không hợp lệ** trong tree-knapsack có điều kiện tổ tiên |
-| Cây đầu vào có chu trình cha hoặc không kết nối gốc | Báo dữ liệu không phải cây có gốc hợp lệ |
-| Nhiều giá trị âm | Không được giả định mọi trạng thái hợp lệ ≥0 |
-| DAG nguồn s không có cạnh ra | Chỉ có trạng thái `D[0][s]=0`; lớp t>0 có thể không tới được |
-| Đồ thị không có hành trình đúng K cạnh tới đích | `D[K][target]` = không thể đạt, dù at-most K có thể đạt |
-| Đồ thị có cạnh điểm âm | Điểm âm là ứng viên hợp lệ, không bị thay bằng 0 |
-| Đồ thị có chu trình, K hữu hạn | DP t-layer tính **walks** đúng; không tự đảm bảo đường đi đơn |
-| Tài nguyên tiêu hao 0 và chu trình trạng thái | Cần kiểm tra thứ tự phụ thuộc, không chỉ tăng ngân sách |
-| Tràn phép cộng `long` | Mã dùng `Math.addExact`; có thể đổi BigInteger/modulo nếu đặc tả yêu cầu |
+| Single-vertex tree, positive value | Exact 0 = 0, exact 1 = vertex value |
+| Single-vertex tree, negative value | Exact 1 negative; at-most 1 = 0 if empty allowed |
+| Budget `B=0` | Only empty selection valid if permitted |
+| `B` larger than vertex count | No valid exact states beyond vertex count |
+| Multi-branch tree | Merge via `a+b` splits preserving parent inclusion |
+| Picking grandchild without parent | **Invalid** in ancestor-constrained tree knapsack |
+| Input tree with parent cycle or disconnected vertex | Reject as invalid rooted tree |
+| All negative values | Never assume valid states must be `≥0` |
+| DAG source `s` with no outgoing edges | Only `D[0][s]=0`; `t>0` unreachable |
+| Graph with no walk of exact length `K` to target | `D[K][target]` unreachable, even if at-most `K` is reachable |
+| Graph with negative edge gains | Negative gains are valid candidates, not replaced by 0 |
+| Cyclic graph, finite `K` | `t`-layer DP computes **walks** accurately; does not enforce simple paths |
+| Zero resource cost and state cycles | Verify dependency order, not merely budget increments |
+| `long` addition overflow | Code uses `Math.addExact`; switch to `BigInteger`/modulo if spec requires |
 
-Để kiểm thử tính đúng, có thể dùng một **oracle vét cạn trên cây rất nhỏ**: liệt kê mọi tập đỉnh, chỉ giữ các tập rỗng hoặc kết nối chứa gốc, tính tổng và số đỉnh, rồi so kết quả tốt nhất của từng k với `F_0[k]`. Với đồ thị nhỏ và K thấp, liệt kê mọi walk có đúng t cạnh rồi so với `D[t][v]`. Không nên dùng vét cạn trên dữ liệu lớn vì số tập/đường đi có thể tăng theo hàm mũ.
+To verify correctness, build a **brute-force oracle on tiny trees**: enumerate all vertex subsets, keep only empty or root-connected subsets, compute total value and size, and compare the best per `k` against `F_0[k]`. On small graphs and low `K`, enumerate all walks of `t` edges and compare with `D[t][v]`. Never run brute force on large inputs since subset/walk counts grow exponentially.
 
-Bộ kiểm thử nên tập trung vào **sự khác biệt giữa tầng cấu trúc và tầng tài nguyên**: một phương án có điểm cao nhưng dùng thêm tổ tiên; một lớp t có kết quả tốt hơn lớp t+1; và những mức k/t không thể đạt.
+Tests should stress **the separation between structure and resource**: a high-value node gated behind negative-value ancestors; a layer `t` outperforming `t+1`; and unreachable `k`/`t` values.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-1. **Chỉ lưu trạng thái cấu trúc** mà quên số lượng tài nguyên đã dùng, làm ghép nhánh vượt ngân sách.
-2. **Chỉ lưu tài nguyên** mà quên vị trí/cây con, làm áp dụng những phép chọn không tương thích với cấu trúc.
-3. **Định nghĩa trạng thái không đầy đủ:** `dp[u][k]` không nói “đúng k” hay “không quá k”, hoặc không nói chọn u có bắt buộc không.
-4. **Nhầm không thể đạt với giá trị 0**, đặc biệt khi giá trị thực có thể âm.
-5. **Chọn đỉnh cháu mà bỏ cha** trong bài toán cần tập liên thông chứa gốc.
-6. **Cho phép a=0, b>0 khi ghép cây con**, làm lời giải của u không chứa u dù k>0.
-7. **Dùng một cây con nhiều lần trong phép ghép** vì cập nhật tại chỗ không có mảng `next` hoặc duyệt sai.
-8. **Xử lý cha trước con** trong DP cây khi công thức của cha cần DP hoàn chỉnh của từng con.
-9. **Áp nguyên phép cộng ngân sách của cây cho DAG có hậu duệ chung**, làm trùng lặp phần cấu trúc được tính.
-10. **Trả `exact[K]` cho câu hỏi “at most K”** mà không lấy max các lớp nhỏ hơn.
-11. **Gộp điểm số thành tài nguyên hoặc ngược lại**, khiến giá trị/đơn vị không nhất quán qua các phép chuyển.
-12. **Dùng cùng hàng t để cập nhật một đường có thêm cạnh** trong DP đếm bước, làm sai số cạnh đã dùng.
-13. **Không xét đủ cạnh khi duyệt lớp t**, làm bỏ sót một đường tới cùng đỉnh từ các tiền nhiệm khác nhau.
-14. **Bỏ qua trạng thái nguồn t=0**, khiến toàn bộ DP hành trình không có điểm khởi đầu hợp lệ.
-15. **Đồng nhất walk và đường đi đơn** khi graph có chu trình.
-16. **Nói time O(nB) chỉ vì có nB trạng thái tree DP**, trong khi ghép các cây con có thể cần O(B²).
-17. **Không giới hạn chỉ số tài nguyên** theo budget và kích thước cây con, gây truy cập ngoài mảng hoặc cấp phát thừa.
-18. **Quên dữ liệu âm và tràn số**, khiến phép `max` chọn trạng thái giả hoặc số bị overflow.
-19. **Nén bộ nhớ quá sớm** và ghi đè dữ liệu của lớp trước mà công thức còn cần.
-20. **Thêm nhiều chiều tài nguyên mà không kiểm tra kích thước tích**, làm thuật toán chính xác về toán học nhưng vượt giới hạn bộ nhớ.
+1. **Storing only structural state** without resource usage, exceeding the budget when merging branches.
+2. **Storing only resource state** without location/subtree, making illegal structural picks.
+3. **Incomplete state definition:** `dp[u][k]` leaves unclear whether `k` is "exact" or "at most", or whether `u` is mandatory.
+4. **Confusing unreachable with 0**, especially when real values can be negative.
+5. **Picking grandchildren without their parent** in root-connected tree knapsack.
+6. **Allowing `a=0, b>0` when merging subtrees**, omitting `u` from `F_u[k>0]`.
+7. **Reusing the same subtree multiple times during merge** via in-place updates without a `next` array or proper loop order.
+8. **Processing parents before children** in tree DP when parents need finalized child tables.
+9. **Applying tree budget addition directly to a DAG with shared descendants**, double-counting shared nodes.
+10. **Returning `exact[K]` for an "at most `K`" query** without taking the max over smaller layers.
+11. **Mixing score into resource or vice versa**, breaking units across transitions.
+12. **Updating within the same layer `t`** in step-limited DP, miscounting edges traversed.
+13. **Scanning insufficient edges per layer `t`**, missing paths from other predecessors.
+14. **Skipping source initialization at `t=0`**, leaving all walks uninitialized.
+15. **Confusing walks with simple paths** on cyclic graphs.
+16. **Claiming `O(nB)` time just because tree DP has `nB` states**, ignoring the `O(B²)` merge cost.
+17. **Failing to cap resource loops** by budget and subtree size, causing out-of-bounds access or wasted allocations.
+18. **Ignoring negative inputs and overflow**, letting `max` pick bogus states or wrapped values.
+19. **Compressing memory too early**, overwriting prior-layer states still needed by transitions.
+20. **Stacking multiple resource dimensions without checking their product**, exceeding memory budgets despite mathematical correctness.
 
-## 14. Cách thiết kế trạng thái cho bài toán mới
+## 14. Designing States for a New Problem
 
-Khi gặp một bài toán DP vừa có cấu trúc vừa có ràng buộc tài nguyên, hãy làm theo quy trình:
+When facing a DP problem combining structure and resource constraints:
 
-1. **Gọi tên phần cấu trúc**: đỉnh v, cây con u, đoạn [l,r], vị trí i, thành phần cấu trúc nào có thể xử lý độc lập?
-2. **Gọi tên tài nguyên**: số đỉnh đã chọn, dung lượng, năng lượng, số bước, số lượt thao tác; đơn vị là gì?
-3. **Chốt quy ước**: dùng đúng, dùng tối đa hay còn lại? Có cho phép dùng 0 không?
-4. **Định nghĩa tính hợp lệ**: ví dụ ở cây, chọn k>0 bắt buộc có u; ở đồ thị, phải có walk từ s tới v đúng t cạnh.
-5. **Viết trạng thái cơ sở**: tập rỗng, nguồn ở t=0, các trường hợp lá hoặc không tới được.
-6. **Xác định cạnh phụ thuộc**: con→cha khi ghép cây; lớp t-1→t khi thêm cạnh; các chiều khác phải có lịch tính riêng.
-7. **Viết chuyển trạng thái cùng phép tính tài nguyên**: phân bổ a+b khi ghép nhánh; t→t+1 khi đi thêm một cạnh.
-8. **Chứng minh không vi phạm cấu trúc**: không chọn cháu thiếu cha, không dùng lại cùng nhánh, không phát sinh walk ngoài định nghĩa.
-9. **Chứng minh tối ưu**: mọi lời giải hợp lệ được tách theo cách chuyển, phép max/min chọn đúng lời giải tốt nhất.
-10. **Xử lý không thể đạt** bằng sentinel/cờ/nullable rõ ràng, đặc biệt với điểm âm.
-11. **Xác định đầu ra theo đúng quy ước**: exact[K] hoặc max over 0..K; trả không thể đạt khi thật sự không có phương án.
-12. **Tính chi phí thực**: số trạng thái nhân với số cách chuyển, đồng thời xét chi phí bộ nhớ của tích các chiều.
-13. **Thử phản ví dụ**: ngân sách 0, điểm âm, chọn cháu thiếu cha, đồ thị có đường tốt hơn ở lớp t<K, và trạng thái không tới được.
+1. **Name the structural part**: vertex `v`, subtree `u`, interval `[l,r]`, index `i`—which pieces decompose cleanly?
+2. **Name the resource**: chosen count, capacity, energy, steps, operations—what are its units?
+3. **Fix the convention**: exact, at most, or remaining? Is zero allowed?
+4. **Define validity**: e.g., on trees `k>0` forces `u`; on graphs a walk from `s` to `v` of exactly `t` edges.
+5. **Write base cases**: empty set, source at `t=0`, leaf or unreachable states.
+6. **Identify dependency edges**: child→parent in trees; layer `t-1`→`t` for edges; ensure acyclic order for other dimensions.
+7. **Write transitions with resource updates**: split `a+b` for branch merges; `t→t+1` across edges.
+8. **Prove structural validity**: no orphan grandchildren, no repeated subtree merges, no invalid walks.
+9. **Prove optimality**: every valid solution decomposes along transitions, and `max`/`min` picks the optimum.
+10. **Handle unreachable states** via explicit sentinel, flag, or `null`, especially with negative scores.
+11. **Return output matching the convention**: `exact[K]` or `max` over `0..K`; report unreachable when no solution exists.
+12. **Compute true cost**: states times transition work, plus memory of the full dimension product.
+13. **Test counterexamples**: zero budget, negative scores, ancestor-gated high nodes, better solutions at `t<K`, and unreachable targets.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-**Bài 1 — Ý nghĩa hai chiều.** Trong `dp[u][k]` của tree knapsack, u và k lần lượt biểu thị gì? Vì sao không thể chỉ giữ `dp[u]`?
+**Exercise 1 — Meaning of both dimensions.** In `dp[u][k]` for tree knapsack, what do `u` and `k` represent? Why isn't `dp[u]` alone sufficient?
 
-*Đáp án:* u xác định **cây con gốc u**; k là **số đỉnh đã chọn chính xác**. Nếu chỉ giữ một giá trị `dp[u]`, ta không thể chia ngân sách giữa các cây con và kiểm soát số đỉnh của lời giải hợp lệ.
+*Answer:* `u` identifies the **subtree rooted at `u`**; `k` is the **exact number of vertices chosen**. Keeping only `dp[u]` makes it impossible to split budget across child subtrees and respect the total vertex cap.
 
-**Bài 2 — Chọn cháu.** Cho gốc 0 (giá trị 2), con 1 (giá trị -10), cháu 2 (giá trị 100). Với budget 2 và điều kiện chọn liên thông chứa gốc, có được chọn `{0,2}` để nhận 102 không?
+**Exercise 2 — Ancestor gating.** Given root 0 (value 2), child 1 (value -10), grandchild 2 (value 100), budget 2, and root-connected requirement, can we pick `{0,2}` for 102?
 
-*Đáp án:* **Không.** Muốn chọn 2 phải chọn tổ tiên 1. Với tối đa 2 đỉnh, chỉ có tập rỗng (0), `{0}` (2), `{0,1}` (-8); đáp án **2**. Chọn đủ 3 đỉnh mới nhận \(2-10+100=92\).
+*Answer:* **No.** Picking 2 requires picking ancestor 1. With at most 2 vertices, only empty (0), `{0}` (2), and `{0,1}` (-8) are valid; answer is **2**. Only budget `≥3` unlocks \(2-10+100=92\).
 
-**Bài 3 — Tập rỗng và giá trị âm.** Cây có một đỉnh gốc giá trị -5, budget 1. Kết quả “đúng 1” và “không quá 1” khác nhau thế nào?
+**Exercise 3 — Empty set and negative values.** A single-vertex tree has root value -5 and budget 1. How do "exact 1" and "at most 1" differ?
 
-*Đáp án:* **Đúng 1 = -5**; **không quá 1 = 0** nếu cho phép chọn rỗng. Vì vậy không thể mặc nhiên trả exact[1] cho truy vấn at-most.
+*Answer:* **Exact 1 = -5**; **at most 1 = 0** when empty selection is allowed. Never return `exact[1]` blindly for an at-most query.
 
-**Bài 4 — Ghép nhánh.** Vì sao khi ghép `F_v[b]` vào `current[a]` của u chỉ cho phép b>0 nếu a>0?
+**Exercise 4 — Branch merging.** Why does merging `F_v[b]` into `current[a]` allow `b>0` only when `a>0`?
 
-*Đáp án:* Khi b>0, phần chọn trong cây con v chứa v. Để nó nối với phần ở u qua cạnh u-v, phải chọn u; điều đó được bảo đảm khi a>0. Nếu a=0, ta sẽ có tập không chứa u, trái định nghĩa `F_u[k>0]`.
+*Answer:* When `b>0`, `v`'s selection includes `v`. Connecting it to `u` via edge `u-v` requires `u` to be chosen, which holds iff `a>0`. Allowing `a=0` would produce a set omitting `u`, violating `F_u[k>0]`.
 
-**Bài 5 — Mức số cạnh.** Trên DAG ví dụ phần 7, điểm tốt nhất khi dùng đúng 2 cạnh tới đỉnh 3 là 9, còn đúng 3 cạnh là 8. Với giới hạn **không quá 3**, phải trả gì?
+**Exercise 5 — Edge layers.** In the Section 7 DAG, best score to vertex 3 in exactly 2 edges is 9, and in exactly 3 edges is 8. What must **"at most 3 edges"** return?
 
-*Đáp án:* **9**, là max của các lớp có t≤3. Không được trả 8 chỉ vì K=3.
+*Answer:* **9**, the max across layers `t≤3`. Do not return 8 simply because `K=3`.
 
-**Bài 6 — Chu trình.** Tại sao `D[t][v]` với chuyển từ t-1 sang t vẫn có thứ tự tính nếu đồ thị gốc có chu trình?
+**Exercise 6 — Cycles.** Why does `D[t][v]` transitioning from `t-1` to `t` still have a valid evaluation order even if the original graph has cycles?
 
-*Đáp án:* Mỗi phép chuyển làm **số cạnh đã dùng tăng 1**, nên đồ thị **trạng thái mở rộng (v,t)** không thể quay trở lại một trạng thái có cùng t. Tuy nhiên kết quả mô tả **walks có thể lặp đỉnh**, không phải đường đi đơn.
+*Answer:* Every transition **increments `t` by 1**, so the **expanded state graph `(v,t)`** can never revisit a state at the same `t`. However, it optimizes **walks that may repeat vertices**, not simple paths.
 
-**Bài 7 — Độ phức tạp.** Tree DP có n đỉnh và B+1 mức tài nguyên. Vì sao phép ghép khiến thời gian có cận O(nB²) thay vì O(nB)?
+**Exercise 7 — Complexity.** Tree DP has `n` vertices and `B+1` resource levels. Why is the time bound `O(nB²)` rather than `O(nB)`?
 
-*Đáp án:* Với mỗi lần ghép một con, phải xét nhiều cách chia ngân sách thành hai phần a+b; cận trên số cặp là O(B²). Tổng số phép ghép theo số cạnh cây là O(n), nên O(nB²).
+*Answer:* Each child merge checks multiple budget splits `a+b`, bounded by `O(B²)`. There are `O(n)` parent–child merges across the tree, giving `O(nB²)`.
 
-**Bài 8 — Chia sẻ hậu duệ.** Hai nhánh của một DAG dùng chung một hậu duệ x. Có thể cộng số đỉnh chọn từ hai nhánh như ghép các cây con của cây không?
+**Exercise 8 — Shared descendants.** Two branches of a DAG share a descendant `x`. Can you sum vertex counts from both branches like merging subtrees of a tree?
 
-*Đáp án:* **Không được tự động.** Các nhánh DAG có thể **giao nhau** ở x, nên cộng hai số lượng/tổng giá trị có thể đếm x hai lần. Cần mô hình trạng thái/thuật toán xử lý phần giao hoặc cấu trúc decomposition khác.
+*Answer:* **Not automatically.** DAG branches can **overlap** at `x`, so summing counts or values may double-count `x`. You need a different state model or decomposition handling shared intersections.
 
-**Tổng kết:** **Tách trạng thái cấu trúc khỏi trạng thái tài nguyên** giúp DP giữ đồng thời thông tin **đang xử lý phần cấu trúc nào** và **đã dùng bao nhiêu đơn vị ràng buộc**. Tree knapsack dùng `F_u[k]`, duyệt **con trước cha** và **chia ngân sách a+b** khi ghép các nhánh rời nhau; DP đường đi bị giới hạn số cạnh dùng `D[t][v]`, duyệt **t tăng** và chuyển từ **lớp t-1**. Muốn kết quả đúng phải phân biệt **exact / at-most**, **trạng thái không thể đạt / giá trị 0**, và bảo đảm quan hệ phụ thuộc không bị phá khi nén hoặc cập nhật bảng.
+**Summary:** **Separating structural states from resource states** lets DP track simultaneously **which structure is being solved** and **how many resource units are consumed**. Tree knapsack uses `F_u[k]`, processes **children before parents**, and **splits budgets `a+b`** across disjoint branches; step-limited path DP uses `D[t][v]`, iterates **increasing `t`**, and transitions from **layer `t-1`**. Correctness depends on distinguishing **exact vs. at-most**, **unreachable vs. 0**, and ensuring dependencies remain intact when compressing or updating tables.

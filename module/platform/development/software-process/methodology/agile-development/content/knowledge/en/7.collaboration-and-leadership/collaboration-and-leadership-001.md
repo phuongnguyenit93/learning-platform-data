@@ -1,454 +1,454 @@
-# Nhóm đa chức năng và khả năng tạo kết quả xuyên suốt
+# Cross-Functional Teams and End-to-End Outcome Capability
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **nhóm đa chức năng (cross-functional team)** là gì và vì sao Agile cần nhóm có khả năng tạo ra một phần sản phẩm có giá trị từ đầu đến cuối.
-- Phân biệt **có đủ năng lực trong nhóm** với yêu cầu **mỗi cá nhân phải biết làm mọi việc**.
-- Nhận diện những điểm bàn giao, hàng đợi, phụ thuộc và cách tổ chức theo chuyên môn khiến việc giao sản phẩm chậm, dù từng bộ phận đều làm việc hiệu quả.
-- Xây dựng một lát cắt chức năng xuyên suốt từ nhu cầu người dùng đến phần mềm có thể kiểm chứng; làm rõ trách nhiệm chất lượng và tiêu chí hoàn thành.
-- Vận dụng backlog, Scrum, Kanban và các thực hành XP để tổ chức cộng tác, hạn chế công việc dở dang và cải tiến dòng giá trị.
-- Đề xuất cách lãnh đạo tạo điều kiện cho nhóm tự quản, xử lý phụ thuộc bên ngoài và đánh giá kết quả bằng giá trị người dùng cùng các thước đo dòng công việc.
+- Explain what a **cross-functional team** is and why Agile requires a team capable of creating a valuable part of a product from start to finish.
+- Distinguish **having sufficient capabilities within the team** from requiring **every individual to know how to do everything**.
+- Identify the handoffs, queues, dependencies, and specialty-based organizational structures that slow product delivery even when each function works efficiently.
+- Build a cross-cutting functional slice from user need to verifiable software; clarify shared responsibility for quality and completion criteria.
+- Apply backlogs, Scrum, Kanban, and XP practices to organize collaboration, limit work in progress, and improve the value stream.
+- Propose how leadership can enable self-managing teams, handle external dependencies, and evaluate outcomes using user value and workflow metrics.
 
-## 1. Kết quả xuyên suốt là gì?
+## 1. What Is an End-to-End Outcome?
 
-Trong phát triển phần mềm, một công việc chỉ thật sự có ý nghĩa với khách hàng khi họ có thể sử dụng hoặc kiểm chứng **một kết quả đủ hoàn chỉnh**. Việc riêng lẻ hoàn tất bản thiết kế, API, giao diện hay bộ kiểm thử chưa bảo đảm khách hàng đạt được mục đích.
+In software development, work only becomes truly meaningful to customers when they can use or verify **a sufficiently complete result**. Finishing a design specification, an API, a UI, or a test suite in isolation does not guarantee the customer achieves their goal.
 
-Xét một nền tảng học trực tuyến. Người học muốn **đăng ký một khóa học**. Để đáp ứng nhu cầu đó, sản phẩm có thể cần:
+Consider an online learning platform. A learner wants to **enroll in a course**. To fulfill that need, the product may require:
 
-1. Làm rõ điều kiện đăng ký và các trường hợp ngoại lệ của nghiệp vụ.
-2. Thiết kế thao tác chọn khóa học, hiển thị thông báo và xử lý lỗi.
-3. Lưu dữ liệu đăng ký đúng cách, bảo vệ dữ liệu cá nhân và tránh đăng ký trùng.
-4. Kết nối giao diện, xử lý phía máy chủ và hệ thống dữ liệu.
-5. Kiểm thử luồng chính, tình huống lỗi, phân quyền và hành vi trên thiết bị cần hỗ trợ.
-6. Cung cấp một bản phần mềm sử dụng được, đồng thời có cách quan sát và khắc phục sự cố thích hợp.
+1. Clarifying enrollment conditions and business edge cases.
+2. Designing course selection, confirmation messages, and error handling.
+3. Storing enrollment data properly, protecting personal data, and preventing duplicate enrollments.
+4. Connecting the UI, server-side processing, and data systems.
+5. Testing the main flow, error scenarios, authorization, and behavior on supported devices.
+6. Delivering usable software along with appropriate observability and incident recovery capabilities.
 
-Nếu các bước được thực hiện bởi những bộ phận riêng biệt và chỉ được nối lại ở cuối, nhóm rất dễ phát hiện muộn rằng màn hình không phản ánh quy tắc nghiệp vụ, API thiếu dữ liệu hay luồng đăng ký chưa xử lý tình huống lỗi. Mỗi bộ phận có thể báo “đã xong”, nhưng **khả năng đăng ký khóa học chưa sẵn sàng**.
+If these steps are performed by separate departments and only connected at the end, the team can easily discover too late that the screen does not reflect business rules, the API lacks required data, or the enrollment flow does not handle error cases. Each department can report "done," yet **the ability to enroll in a course is not ready**.
 
-**Kết quả xuyên suốt (end-to-end outcome)** là một kết quả phục vụ nhu cầu người dùng hoặc mục tiêu kinh doanh, đi qua những công việc cần thiết để được kiểm chứng và sử dụng trong bối cảnh thực tế. Khái niệm này khác với “hoàn thành một tác vụ kỹ thuật”: tác vụ là phần việc; kết quả là điều sản phẩm cho phép người dùng làm được hoặc thay đổi có thể quan sát được.
+An **end-to-end outcome** is an outcome that serves a user need or business goal, passing through all necessary work to be verified and used in a real-world context. This concept differs from "completing a technical task": a task is a piece of work; an outcome is what the product enables users to do or an observable change.
 
-Cần phân biệt ba mức:
+Three levels must be distinguished:
 
-| Mức | Ví dụ | Câu hỏi kiểm chứng |
+| Level | Example | Verification Question |
 | --- | --- | --- |
-| **Hoạt động** | Viết mã cho API đăng ký; tạo mẫu giao diện; soạn test case. | Nhóm đã thực hiện công việc gì? |
-| **Đầu ra (output)** | Hoàn tất một chức năng đăng ký chạy được và đạt tiêu chí chất lượng. | Sản phẩm đã tạo ra khả năng nào? |
-| **Kết quả (outcome)** | Người học đăng ký đúng khóa, ít gặp lỗi hoặc phải nhờ hỗ trợ hơn. | Cuộc sống người dùng hay hiệu quả kinh doanh thay đổi ra sao? |
+| **Activity** | Writing code for the enrollment API; creating UI mockups; authoring test cases. | What work did the team perform? |
+| **Output** | Completing a working enrollment feature that meets quality criteria. | What capability did the product produce? |
+| **Outcome** | Learners enroll in the right course, encountering fewer errors or needing less support. | How did users' lives or business effectiveness change? |
 
-Một đầu ra dùng được tạo điều kiện để kiểm chứng kết quả, nhưng **không tự chứng minh kết quả kinh doanh đã tốt hơn**. Nhóm phải quan sát phản hồi và dữ liệu sau khi người dùng tiếp cận sản phẩm.
+A usable output creates the conditions to verify an outcome, but **does not by itself prove that business results have improved**. The team must observe feedback and data after users access the product.
 
-## 2. Nhóm đa chức năng là gì?
+## 2. What Is a Cross-Functional Team?
 
-**Nhóm đa chức năng** tập hợp hoặc có quyền chủ động huy động **những năng lực cần thiết để cùng tạo ra giá trị**, từ hiểu bài toán đến xây dựng, kiểm chứng và hỗ trợ sản phẩm. Thay vì chỉ sở hữu một công đoạn, nhóm phối hợp để hoàn thành một đơn vị công việc có ý nghĩa đối với người dùng.
+A **cross-functional team** brings together—or has the authority to proactively mobilize—**the capabilities needed to co-create value**, from understanding the problem to building, verifying, and supporting the product. Rather than owning only a single stage, the team coordinates to complete a unit of work that is meaningful to users.
 
-Trong **Scrum Guide 2020**, Scrum Team được mô tả là *cross-functional*: các thành viên, xét như một tập thể, có những kỹ năng cần để tạo giá trị trong mỗi Sprint. Nhóm cũng *self-managing*: tự quyết định ai làm gì, khi nào và làm như thế nào trong phạm vi trách nhiệm của mình. Hai đặc tính hỗ trợ nhau nhưng không đồng nghĩa:
+In the **Scrum Guide 2020**, a Scrum Team is described as *cross-functional*: the members, as a collective, have all the skills necessary to create value each Sprint. The team is also *self-managing*: internally deciding who does what, when, and how within their scope of responsibility. These two traits reinforce each other but are not synonymous:
 
-- **Đa chức năng:** nhóm có đủ khả năng xử lý những công việc cần thiết để tạo ra một Increment hữu dụng.
-- **Tự quản:** nhóm chủ động tổ chức công việc, điều chỉnh cách phối hợp và ra quyết định chuyên môn trong những giới hạn minh bạch.
+- **Cross-functional:** the team has sufficient capability to handle the work needed to produce a useful Increment.
+- **Self-managing:** the team proactively organizes work, adjusts collaboration, and makes professional decisions within transparent boundaries.
 
-Một nhóm có đủ người thiết kế, viết mã và kiểm thử nhưng mọi quyết định phải đi qua các quản lý chức năng có thể **chưa tự quản**. Ngược lại, một nhóm được tự tổ chức nhưng thiếu khả năng kiểm thử hoặc không có cách tiếp cận chuyên gia bảo mật cần thiết vẫn **chưa đủ năng lực** để hoàn tất kết quả một cách an toàn.
+A team with enough designers, coders, and testers where every decision must pass through functional managers may **not yet be self-managing**. Conversely, a team that is allowed to self-organize but lacks testing capability or access to needed security specialists still **lacks sufficient capability** to complete outcomes safely.
 
-### 2.1. Không phải ai cũng phải trở thành “người làm được mọi thứ”
+### 2.1. Not Everyone Has to Become a "Person Who Does Everything"
 
-Một hiểu lầm phổ biến là nhóm đa chức năng đòi hỏi mỗi lập trình viên đều phải thành thạo UX, phân tích nghiệp vụ, cơ sở dữ liệu, vận hành, bảo mật và kiểm thử. Điều đó không thực tế.
+A common misconception is that a cross-functional team requires every developer to master UX, business analysis, databases, operations, security, and testing. That is unrealistic.
 
-Nhóm có thể gồm những người có chuyên môn sâu khác nhau. Ví dụ:
+A team can consist of people with different deep specializations. For example:
 
-| Năng lực | Đóng góp vào kết quả chung | Cách phối hợp cần có |
+| Capability | Contribution to Shared Outcome | Required Collaboration |
 | --- | --- | --- |
-| Khám phá sản phẩm và nghiệp vụ | Xác định vấn đề, giá trị mong muốn, quy tắc và thứ tự ưu tiên. | Trao đổi liên tục với người triển khai và người dùng. |
-| Thiết kế trải nghiệm | Làm rõ hành trình, khả năng tiếp cận và tình huống tương tác. | Kiểm chứng luồng với nghiệp vụ, kỹ thuật và người dùng. |
-| Phát triển giao diện và phía máy chủ | Hiện thực hóa hành vi, dữ liệu và các tích hợp cần thiết. | Cùng làm rõ hợp đồng dữ liệu và kiểm thử luồng đầy đủ. |
-| Kiểm thử và kỹ thuật chất lượng | Nhận diện rủi ro, xây dựng chiến lược kiểm thử, hỗ trợ tự động hóa. | Tham gia sớm khi xác định ví dụ và tiêu chí chấp nhận. |
-| Hạ tầng và vận hành | Bảo đảm môi trường, khả năng triển khai, quan sát và khôi phục. | Phối hợp từ lúc thiết kế thay vì chỉ ở ngày phát hành. |
-| Bảo mật, dữ liệu và tuân thủ | Làm rõ ràng buộc, bảo vệ dữ liệu và đánh giá trường hợp rủi ro cao. | Cung cấp hướng dẫn, tiêu chuẩn và điểm tham vấn kịp thời. |
+| Product and business discovery | Identify problems, desired value, rules, and priorities. | Continuous dialogue with implementers and users. |
+| Experience design | Clarify user journeys, accessibility, and interaction scenarios. | Validate flows with business, engineering, and users. |
+| Frontend and backend development | Implement behavior, data, and required integrations. | Jointly clarify data contracts and test full flows. |
+| Testing and quality engineering | Identify risks, build test strategies, support automation. | Join early when defining examples and acceptance criteria. |
+| Infrastructure and operations | Ensure environments, deployability, observability, and recovery. | Collaborate from design time rather than only on release day. |
+| Security, data, and compliance | Clarify constraints, protect data, and assess high-risk cases. | Provide timely guidance, standards, and consultation points. |
 
-**Một người có thể đảm nhiệm nhiều năng lực; một năng lực có thể do nhiều người cùng phát triển.** Chuyên gia không mất đi vai trò chuyên môn. Sự thay đổi quan trọng là họ cùng chịu trách nhiệm với kết quả sản phẩm, chủ động giúp nhau hoàn tất phần việc còn thiếu và không dùng ranh giới chức danh để đẩy trách nhiệm cho người khác.
+**One person can cover multiple capabilities; one capability can be developed by multiple people.** Specialists do not lose their professional role. The crucial shift is that they share responsibility for product outcomes, proactively help one another finish remaining work, and do not use job title boundaries to push responsibility onto others.
 
-Ví dụ, người thiên về kiểm thử có thể giúp nhóm viết ví dụ nghiệp vụ trước khi lập trình; lập trình viên có thể học cách chạy kiểm thử giao diện; người thiết kế có thể cùng theo dõi việc người dùng sử dụng tính năng sau phát hành. Những hoạt động này mở rộng năng lực phối hợp, không xóa bỏ chuyên môn sâu.
+For example, someone focused on testing can help the team write business examples before coding; a developer can learn how to run UI tests; a designer can co-monitor how users use a feature after release. These activities expand collaborative capability without erasing deep expertise.
 
-### 2.2. Kỹ năng hình chữ T và năng lực tập thể
+### 2.2. T-Shaped Skills and Collective Capability
 
-Mô hình **kỹ năng hình chữ T (T-shaped skills)** giúp diễn giải một cách phát triển năng lực: chiều dọc là chuyên môn sâu; chiều ngang là khả năng hiểu và hỗ trợ những lĩnh vực gần kề. Chẳng hạn, một lập trình viên backend chuyên về thanh toán vẫn có thể hiểu kiểm thử giao diện, giao tiếp API, logging và hành trình người dùng.
+The **T-shaped skills** model helps illustrate one way to develop capability: the vertical bar is deep expertise; the horizontal bar is the ability to understand and support adjacent areas. For example, a backend developer specializing in payments can still understand UI testing, API contracts, logging, and user journeys.
 
-Mục tiêu không phải buộc mọi người thành “full-stack” như nhau. Mục tiêu là tạo đủ **năng lực tập thể và khả năng hỗ trợ chéo** để nhóm không bị tê liệt chỉ vì một cá nhân vắng mặt hoặc một công đoạn đang quá tải.
+The goal is not to force everyone into the same "full-stack" mold. The goal is to build enough **collective capability and cross-support capacity** so the team is not paralyzed simply because one individual is absent or one stage is overloaded.
 
-Dùng ma trận kỹ năng đơn giản để thấy chỗ cần hỗ trợ:
+Use a simple skills matrix to see where support is needed:
 
-| Năng lực | Người có thể làm độc lập | Người có thể hỗ trợ | Rủi ro hiện tại |
+| Capability | People Who Can Work Independently | People Who Can Support | Current Risk |
 | --- | --- | --- | --- |
-| Nghiệp vụ ghi danh | Đại diện sản phẩm, phân tích nghiệp vụ | Lập trình viên, kiểm thử viên | Quy tắc mới chỉ một người biết. |
-| Kiểm thử hồi quy | Kỹ sư chất lượng, một lập trình viên | Các thành viên khác | Bộ kiểm thử chạy thủ công mất nhiều thời gian. |
-| Triển khai và quan sát | Kỹ sư vận hành, lập trình viên backend | Nhóm phát triển | Phụ thuộc một người để xử lý sự cố. |
+| Enrollment business rules | Product representative, business analyst | Developers, testers | New rules are known by only one person. |
+| Regression testing | Quality engineer, one developer | Other team members | Manual test suite takes a long time to run. |
+| Deployment and observability | Operations engineer, backend developer | Development team | Dependent on one person to handle incidents. |
 
-Ma trận chỉ có ích khi dẫn đến hành động: ghép cặp để chuyển giao kiến thức, lưu tài liệu vừa đủ, tự động hóa thao tác lặp lại, cải thiện quyền truy cập và thiết kế cách hỗ trợ khi người phụ trách vắng mặt. Không nên dùng nó để chấm điểm cá nhân hoặc áp đặt mọi người phải học tất cả kỹ năng.
+A matrix is only useful when it leads to action: pairing to transfer knowledge, keeping just-enough documentation, automating repetitive tasks, improving access permissions, and designing backup plans when an owner is away. It should not be used to grade individuals or force everyone to learn every skill.
 
-## 3. Vì sao làm theo phòng ban dễ tạo nhiều chờ đợi?
+## 3. Why Does Working by Department Easily Create Delays?
 
-Cách tổ chức theo chuyên môn thường gom các nhà phân tích vào một nhóm, thiết kế vào một nhóm, backend vào một nhóm, kiểm thử vào một nhóm và vận hành vào một nhóm khác. Mỗi nhóm có lịch ưu tiên riêng, vì vậy một tính năng phải chờ để đi qua nhiều hàng đợi.
+Organizing by specialty typically groups analysts into one team, designers into another, backend into another, testing into another, and operations into yet another. Each group has its own priority schedule, so a feature must wait to pass through multiple queues.
 
-Một chuỗi bàn giao điển hình:
+A typical handoff chain:
 
 ```mermaid
 flowchart TD
-    A[Đề xuất nghiệp vụ] --> B[Chờ nhóm phân tích]
-    B --> C[Đặc tả]
-    C --> D[Chờ nhóm thiết kế]
-    D --> E[Thiết kế]
-    E --> F[Chờ nhóm phát triển]
-    F --> G[Mã nguồn]
-    G --> H[Chờ nhóm kiểm thử]
-    H --> I{Kiểm thử đạt?}
-    I -->|Không| F
-    I -->|Có| J[Chờ triển khai]
-    J --> K[Người dùng trải nghiệm]
+    A[Business Proposal] --> B[Wait for Analysis Team]
+    B --> C[Specification]
+    C --> D[Wait for Design Team]
+    D --> E[Design]
+    E --> F[Wait for Development Team]
+    F --> G[Source Code]
+    G --> H[Wait for Testing Team]
+    H --> I{Tests Passed?}
+    I -->|No| F
+    I -->|Yes| J[Wait for Deployment]
+    J --> K[User Experience]
 ```
 
-Sơ đồ này minh họa một **nguy cơ tổ chức**, không phải định nghĩa bắt buộc của phòng ban chức năng. Các phòng ban vẫn có thể phối hợp hiệu quả nếu thống nhất mục tiêu, giảm chờ đợi và làm việc đồng thời ở mức phù hợp.
+This diagram illustrates an **organizational risk**, not a mandatory definition of functional departments. Departments can still coordinate effectively if they align on goals, reduce waiting, and work concurrently at an appropriate level.
 
-Các vấn đề thường xuất hiện:
+Common issues that emerge:
 
-1. **Tối ưu cục bộ:** nhóm thiết kế tối đa số mẫu hoàn thành; nhóm backend tối đa số API; nhóm kiểm thử tối đa số test case. Không chỉ số nào bảo đảm tính năng dùng được sớm.
-2. **Hàng đợi giữa các công đoạn:** việc chuyển giao sang bộ phận kế tiếp phụ thuộc lịch ưu tiên riêng, làm tăng thời gian chờ.
-3. **Phản hồi đến muộn:** hiểu sai nghiệp vụ chỉ được phát hiện khi đã thực hiện nhiều bước và việc sửa chữa ảnh hưởng rộng.
-4. **Chi phí chuyển ngữ cảnh:** chuyên gia phải xử lý yêu cầu từ nhiều dự án cùng lúc, khó tập trung để hoàn thành một kết quả.
-5. **Trách nhiệm phân mảnh:** khi sự cố xảy ra, các bộ phận có thể cho rằng “phần của tôi đã xong”, nhưng không ai nhìn thấy toàn bộ hành trình.
+1. **Local optimization:** the design team maximizes completed mockups; the backend team maximizes APIs built; the testing team maximizes test cases written. None of these metrics guarantee the feature is usable early.
+2. **Queues between stages:** handing off to the next department depends on its separate priority queue, increasing wait time.
+3. **Late feedback:** business misunderstandings are discovered only after many steps are done and fixes have wide impact.
+4. **Context-switching cost:** specialists must handle requests from multiple projects at once, making it hard to focus on completing one outcome.
+5. **Fragmented accountability:** when an incident occurs, departments may claim "my part was done," while no one sees the entire journey.
 
-Điểm quan trọng là **thời gian làm việc thực tế chỉ chiếm một phần của thời gian từ lúc yêu cầu được nhận đến lúc khách hàng có giá trị**. Rút ngắn chờ đợi, làm rõ quyết định sớm và giảm số lần bàn giao có thể cải thiện tốc độ hơn việc yêu cầu từng cá nhân làm nhanh hơn.
+The key point is that **actual work time accounts for only a fraction of the total time from receiving a request to delivering customer value**. Shortening waits, clarifying decisions early, and reducing handoffs can improve speed more than asking individuals to work faster.
 
-### 3.1. Nhóm đa chức năng thay đổi dòng chảy thế nào?
+### 3.1. How Does a Cross-Functional Team Change the Flow?
 
-Khi những người có năng lực cần thiết cùng hướng tới một kết quả, họ có thể trao đổi các chi tiết ngay lúc cần, phát hiện rủi ro sớm và kết hợp phần việc theo một lát cắt nhỏ:
+When people with the necessary capabilities align on an outcome, they can discuss details right when needed, detect risks early, and combine work into small slices:
 
 ```mermaid
 flowchart LR
-    A[Nhu cầu người học] --> B[Nhóm cùng làm rõ và chọn lát cắt]
-    B --> C[Thiết kế + mã + kiểm thử + vận hành phối hợp]
-    C --> D[Phần mềm hữu dụng]
-    D --> E[Phản hồi và quan sát]
-    E --> F[Điều chỉnh backlog]
+    A[Learner Need] --> B[Team Clarifies Together and Selects Slice]
+    B --> C[Design + Code + Testing + Ops Collaborate]
+    C --> D[Usable Software]
+    D --> E[Feedback and Observation]
+    E --> F[Adjust Backlog]
     F --> B
 ```
 
-Tính đa chức năng **không tự động tạo ra năng suất**. Nếu nhóm vẫn duy trì nhiều hàng đợi nội bộ, chờ một người ký duyệt mọi chi tiết, làm quá nhiều việc cùng lúc hoặc chỉ tích hợp mã ở cuối chu kỳ, các vấn đề ban đầu vẫn tồn tại. Cần thay đổi cả cách cộng tác và chính sách công việc.
+Cross-functionality **does not automatically create productivity**. If the team still maintains internal queues, waits for one person to sign off on every detail, works on too many items at once, or only integrates code at the end of a cycle, the original problems remain. Both collaboration habits and work policies must change.
 
-## 4. Từ user story đến lát cắt giá trị xuyên suốt
+## 4. From User Story to Cross-Cutting Value Slice
 
-Một cách thực hành cụ thể là tổ chức backlog quanh **nhu cầu người dùng**, thay vì chỉ có các nhóm việc “thiết kế UI”, “xây API”, “viết test” tách rời nhau.
+A concrete practice is to organize the backlog around **user needs**, rather than having separate "design UI," "build API," and "write tests" task buckets.
 
-### 4.1. Ví dụ: người học ghi danh khóa học
+### 4.1. Example: Learner Enrolls in a Course
 
 **User story**:
 
-> Là một học viên đã đăng nhập, tôi muốn ghi danh một khóa học đang mở để có thể bắt đầu học mà không cần gửi yêu cầu thủ công.
+> As a logged-in learner, I want to enroll in an open course so that I can start learning without submitting a manual request.
 
-**Giá trị mong muốn:** học viên chủ động ghi danh hợp lệ và nhìn thấy khóa học trong danh sách đang học.
+**Desired value:** the learner proactively completes a valid enrollment and sees the course in their active learning list.
 
-**Tiêu chí chấp nhận minh họa:**
+**Illustrative acceptance criteria:**
 
 ```gherkin
-Tính năng: Ghi danh một khóa học đang mở
+Feature: Enroll in an open course
 
-Tình huống: Ghi danh thành công
-  Cho trước học viên đã đăng nhập
-  Và khóa học còn mở ghi danh
-  Và học viên chưa ghi danh khóa học đó
-  Khi học viên xác nhận ghi danh
-  Thì hệ thống ghi nhận một lượt ghi danh hợp lệ
-  Và hiển thị xác nhận thành công
-  Và khóa học xuất hiện trong danh sách đang học
+Scenario: Successful enrollment
+  Given the learner is logged in
+  And the course is open for enrollment
+  And the learner is not yet enrolled in that course
+  When the learner confirms enrollment
+  Then the system records a valid enrollment
+  And displays a success confirmation
+  And the course appears in the active learning list
 
-Tình huống: Tránh ghi danh trùng
-  Cho trước học viên đã ghi danh khóa học
-  Khi học viên gửi lại yêu cầu ghi danh
-  Thì hệ thống không tạo bản ghi ghi danh trùng
-  Và cho biết học viên đã ghi danh
+Scenario: Prevent duplicate enrollment
+  Given the learner is already enrolled in the course
+  When the learner submits another enrollment request
+  Then the system does not create a duplicate enrollment record
+  And informs the learner that they are already enrolled
 ```
 
-Các ví dụ này là điểm khởi đầu để thảo luận; nhóm vẫn phải làm rõ khóa học có mất phí không, có giới hạn chỗ hay yêu cầu tiên quyết không, quyền truy cập được cấp khi nào và hành vi khi mạng lỗi ra sao. Nếu có thanh toán, nhóm cần tách một lát cắt xử lý thanh toán an toàn với phạm vi kiểm chứng phù hợp.
+These examples are a starting point for discussion; the team must still clarify whether the course is paid, whether there are seat limits or prerequisites, when access is granted, and how the system behaves on network errors. If payment is involved, the team needs to separate out a slice that handles payment safely with appropriate verification scope.
 
-### 4.2. Cắt theo chiều ngang và chiều dọc
+### 4.2. Horizontal vs. Vertical Slicing
 
-Cách chia **theo tầng kỹ thuật** có thể tạo ra các hạng mục:
+Splitting **by technical layer** can produce items like:
 
-- Sprint hoặc giai đoạn 1: thiết kế toàn bộ cơ sở dữ liệu.
-- Giai đoạn 2: xây toàn bộ API cho việc ghi danh.
-- Giai đoạn 3: xây toàn bộ giao diện.
-- Giai đoạn 4: kiểm thử và tích hợp.
+- Sprint or phase 1: design the entire database.
+- Phase 2: build all APIs for enrollment.
+- Phase 3: build the entire UI.
+- Phase 4: testing and integration.
 
-Sau ba giai đoạn, người dùng có thể **vẫn chưa ghi danh được khóa học nào**.
+After three phases, the user may **still be unable to enroll in any course**.
 
-Cách chia **theo lát cắt dọc (vertical slice)** sẽ tạo một luồng nhỏ nhưng đi qua đủ các lớp liên quan:
+Splitting **by vertical slice** creates a small flow that passes through all relevant layers:
 
-| Lát cắt | Kết quả người dùng có thể kiểm chứng | Giới hạn chủ đích |
+| Slice | Verifiable User Outcome | Intentional Scope Limit |
 | --- | --- | --- |
-| 1. Ghi danh khóa miễn phí, đang mở | Người học ghi danh và thấy khóa trong danh sách của mình. | Chưa có thanh toán, chưa hỗ trợ khóa có điều kiện đặc biệt. |
-| 2. Xử lý điều kiện tiên quyết | Người học đủ điều kiện được ghi danh; người không đủ điều kiện nhận giải thích. | Áp dụng cho tập điều kiện đã làm rõ. |
-| 3. Xử lý số lượng chỗ hoặc danh sách chờ | Người học biết khóa đã đầy và được xử lý đúng quy tắc. | Chỉ triển khai nếu có nhu cầu thực tế. |
-| 4. Ghi danh khóa có phí | Người học hoàn tất luồng thanh toán và có quyền truy cập theo trạng thái giao dịch. | Yêu cầu bổ sung kiểm soát bảo mật và xử lý giao dịch. |
+| 1. Enroll in a free, open course | The learner enrolls and sees the course in their list. | No payment yet; no special-condition courses yet. |
+| 2. Handle prerequisites | Eligible learners enroll; ineligible learners receive an explanation. | Applies to the clarified set of conditions. |
+| 3. Handle seat capacity or waitlist | Learners know the course is full and are handled per rules. | Implemented only if there is real demand. |
+| 4. Enroll in a paid course | Learners complete payment flow and gain access based on transaction status. | Requires additional security controls and transaction handling. |
 
-**Lát cắt dọc không có nghĩa chất lượng bị bỏ qua**. Mỗi lát cắt đã chọn phải tuân thủ tiêu chí hoàn thành, bảo mật và các ràng buộc bắt buộc trong phạm vi chức năng đó. Nó cũng không đồng nghĩa tất cả lát cắt đều phải được phát hành ra toàn bộ người dùng ngay khi hoàn tất.
+**Vertical slicing does not mean skipping quality.** Every selected slice must adhere to completion criteria, security, and mandatory constraints within that feature's scope. Nor does it mean every slice must be released to all users immediately upon completion.
 
-### 4.3. Cộng tác từ lúc làm rõ yêu cầu
+### 4.3. Collaborating from Requirements Clarification
 
-Để hạn chế sai lệch giữa ý tưởng và sản phẩm, đại diện nghiệp vụ, lập trình viên và người quan tâm đến kiểm thử có thể cùng thảo luận **ba góc nhìn**: nhu cầu, cách hiện thực và các ví dụ chứng minh hành vi đúng. Cách làm thường được gọi là *Three Amigos* trong thực hành phát triển dựa trên ví dụ.
+To reduce misalignment between intent and product, business representatives, developers, and people focused on testing can jointly discuss **three perspectives**: need, implementation, and examples proving correct behavior. This practice is commonly called *Three Amigos* in example-based development.
 
-Cuộc trao đổi nên trả lời:
+The conversation should answer:
 
-- Người dùng muốn đạt mục đích nào? Trường hợp nào thực sự tạo giá trị?
-- Hành vi đúng là gì khi đầu vào hợp lệ, không hợp lệ, thiếu quyền hoặc có sự cố?
-- Ràng buộc kiến trúc, dữ liệu và bảo mật nào ảnh hưởng giải pháp?
-- Ví dụ tối thiểu nào đủ để nhóm triển khai, kiểm thử và trình diễn một luồng hoàn chỉnh?
-- Sau phát hành, nhóm cần quan sát tín hiệu nào để biết giả thuyết sản phẩm có đúng?
+- What goal does the user want to achieve? Which cases truly create value?
+- What is the right behavior when inputs are valid, invalid, unauthorized, or fail?
+- Which architectural, data, and security constraints affect the solution?
+- What minimal examples suffice for the team to implement, test, and demonstrate a complete flow?
+- After release, what signals should the team observe to know whether the product hypothesis is valid?
 
-Một buổi làm rõ kéo dài vừa đủ có thể tránh nhiều ngày sửa sai ở giai đoạn tích hợp. Không cần tổ chức một cuộc họp lớn với mọi người cho mọi chi tiết; chỉ mời những góc nhìn thực sự cần thiết để quyết định.
+A right-sized clarification session can prevent many days of rework during integration. There is no need for a huge meeting with everyone for every detail; invite only the perspectives truly needed to decide.
 
-## 5. Trách nhiệm chung đối với chất lượng và trạng thái hoàn thành
+## 5. Shared Responsibility for Quality and Done Status
 
-Trong nhóm đa chức năng, chất lượng là **trách nhiệm của cả nhóm**, dù từng người có thế mạnh riêng. Kiểm thử viên không phải “cửa kiểm soát cuối cùng” để sửa toàn bộ lỗi do nhóm khác để lại; vận hành không phải nơi tiếp nhận một sản phẩm không thể theo dõi; nhà thiết kế không chỉ bàn giao một tệp giao diện rồi rời khỏi công việc.
+In a cross-functional team, quality is **the whole team's responsibility**, even though each person has distinct strengths. Testers are not the "final inspection gate" to fix all defects left by others; operations is not a dumping ground for an unobservable product; designers do not just hand off a UI file and walk away.
 
 ### 5.1. Definition of Done
 
-**Definition of Done (DoD)** là mô tả minh bạch về trạng thái cần đạt để một phần công việc được xem là hoàn thành theo tiêu chuẩn chất lượng của sản phẩm. Trong Scrum, Increment phải đáp ứng DoD để được coi là hoàn thành; công việc chưa đạt DoD chưa được tính vào Increment.
+**Definition of Done (DoD)** is a transparent description of the state required for a piece of work to be considered complete according to the product's quality standards. In Scrum, an Increment must meet the DoD to be considered done; work not meeting the DoD is not counted as part of the Increment.
 
-Với tính năng ghi danh, một DoD minh họa có thể gồm:
+For the enrollment feature, an illustrative DoD might include:
 
-- Hành vi đáp ứng tiêu chí chấp nhận đã thỏa thuận, bao gồm tình huống lỗi quan trọng.
-- Mã đã được tích hợp; kiểm thử tự động và kiểm thử bổ sung phù hợp với rủi ro đều đạt.
-- Quyền truy cập, kiểm soát ghi danh trùng và dữ liệu nhạy cảm được xử lý theo yêu cầu.
-- Hợp đồng API, hướng dẫn vận hành hoặc tài liệu nghiệp vụ quan trọng đã cập nhật khi cần.
-- Có log/metric và hướng xử lý sự cố tương xứng với bối cảnh triển khai.
-- Bản phần mềm có thể sử dụng được và không còn lỗi nghiêm trọng ngăn cản mục tiêu của lát cắt.
+- Behavior meets agreed acceptance criteria, including critical error scenarios.
+- Code is integrated; automated tests and additional risk-appropriate tests pass.
+- Access permissions, duplicate-enrollment controls, and sensitive data are handled as required.
+- API contracts, operational runbooks, or key business documentation are updated when needed.
+- Logs/metrics and incident response guidance match the deployment context.
+- The software is usable and free of severe defects blocking the slice's goal.
 
-Đây chỉ là ví dụ; DoD thực tế phải phù hợp tiêu chuẩn tổ chức và tính chất sản phẩm. **“Done” không luôn đồng nghĩa “đã phát hành ra production”**. Scrum cho phép có Increment hữu dụng trước một quyết định phát hành; cách triển khai thực tế phụ thuộc chính sách sản phẩm. Tuy vậy, một hạng mục “code xong” nhưng chưa tích hợp hoặc chưa kiểm thử cần thiết không nên được báo là đã tạo xong Increment hữu dụng.
+This is only an example; the real DoD must match organizational standards and product nature. **"Done" does not always mean "released to production."** Scrum allows a usable Increment before a release decision; actual deployment depends on product policy. However, an item that is "code complete" but not yet integrated or adequately tested should not be reported as producing a usable Increment.
 
-### 5.2. Phát hiện lỗi càng sớm càng tốt
+### 5.2. Detecting Defects as Early as Possible
 
-Thay vì có chuỗi “dev giao cho QA kiểm tra → QA trả lại → dev sửa → QA kiểm tra lại” kéo dài, nhóm có thể:
+Instead of a long "dev hands off to QA -> QA sends back -> dev fixes -> QA retests" loop, the team can:
 
-- Thảo luận ví dụ kiểm thử ngay khi làm rõ yêu cầu.
-- Viết kiểm thử ở cấp phù hợp trước hoặc cùng lúc hiện thực hành vi.
-- Tích hợp mã thường xuyên và chạy kiểm tra tự động trên nhánh tích hợp.
-- Ghép cặp để giải quyết phần khó hoặc truyền hiểu biết giữa các vai trò.
-- Xem xét thiết kế, an toàn và khả năng vận hành trước khi các quyết định trở nên khó đảo ngược.
-- Thực hiện đánh giá sau phát hành dựa trên dữ liệu thật và xử lý phản hồi.
+- Discuss test examples right during requirements clarification.
+- Write tests at the appropriate level before or alongside implementing behavior.
+- Integrate code frequently and run automated checks on the integration branch.
+- Pair up to solve hard parts or transfer understanding across roles.
+- Review design, safety, and operability before decisions become hard to reverse.
+- Conduct post-release reviews based on real data and act on feedback.
 
-Những thực hành của **Extreme Programming (XP)** như TDD, lập trình cặp, tích hợp liên tục, tái cấu trúc mã và thiết kế đơn giản đặc biệt hữu ích khi nhóm cần thường xuyên điều chỉnh theo phản hồi. Chúng giúp giảm nguy cơ rằng mỗi thay đổi nhỏ lại gây lỗi dây chuyền.
+**Extreme Programming (XP)** practices such as TDD, pair programming, continuous integration, refactoring, and simple design are especially useful when a team must frequently adapt to feedback. They reduce the risk that every small change causes cascading failures.
 
-## 6. Tổ chức cộng tác hằng ngày
+## 6. Organizing Daily Collaboration
 
-Nhóm đa chức năng vẫn cần làm rõ ai chịu trách nhiệm quyết định sản phẩm, ai làm công việc kỹ thuật và làm sao giải quyết bất đồng. **Trách nhiệm chung với kết quả không có nghĩa trách nhiệm cá nhân và quyền quyết định bị xóa nhòa**.
+A cross-functional team still needs clarity on who makes product decisions, who does technical work, and how disagreements are resolved. **Shared responsibility for outcomes does not mean individual accountability and decision rights are blurred.**
 
-### 6.1. Một số thực hành hữu ích
+### 6.1. Useful Practices
 
-| Thực hành | Khi nào hữu ích? | Tác dụng chính |
+| Practice | When Is It Useful? | Primary Effect |
 | --- | --- | --- |
-| Cùng làm rõ backlog | Trước khi chọn và triển khai hạng mục. | Giảm hiểu sai nhu cầu, nhìn thấy phụ thuộc và chọn lát cắt nhỏ. |
-| Trao đổi ngắn về tiến độ hướng tới mục tiêu | Khi công việc đã bắt đầu, có khó khăn hoặc cần phối hợp. | Phát hiện việc bị chặn, điều chỉnh kế hoạch của nhóm. |
-| Ghép cặp hoặc cùng giải quyết việc khó | Khi thay đổi chạm nhiều chuyên môn hoặc có rủi ro cao. | Chia sẻ kiến thức và phát hiện vấn đề sớm. |
-| Đánh giá bản chạy được với người liên quan | Khi có phần sản phẩm đủ để kiểm chứng. | Xác nhận giá trị và điều chỉnh backlog. |
-| Nhìn lại cách làm của nhóm | Sau một chu kỳ hoặc khi có vấn đề kéo dài. | Chọn một cải tiến cụ thể và kiểm tra tác động. |
-| Trực quan hóa luồng và giới hạn WIP | Khi nhiều việc cùng mở hoặc thường xuyên mắc kẹt. | Tập trung hoàn thành và giảm thời gian chờ. |
+| Collaborative backlog refinement | Before selecting and implementing items. | Reduces misunderstandings of need, reveals dependencies, and picks small slices. |
+| Brief sync on progress toward goal | When work has started, difficulties arise, or coordination is needed. | Surfaces blockers and adjusts the team's plan. |
+| Pairing or swarming on hard work | When changes span multiple specialties or carry high risk. | Shares knowledge and catches issues early. |
+| Reviewing working software with stakeholders | When there is enough product to verify. | Validates value and adjusts the backlog. |
+| Reflecting on how the team works | After a cycle or when persistent issues appear. | Selects one concrete improvement and checks its impact. |
+| Visualizing flow and limiting WIP | When too many items are open or items frequently stall. | Focuses on finishing and reduces wait time. |
 
-Những hoạt động này không phải càng nhiều càng tốt. Nhóm cần chọn hình thức phối hợp giúp giải quyết trở ngại thực tế, đồng thời bảo vệ thời gian tập trung.
+More of these activities is not automatically better. The team should choose coordination forms that solve real obstacles while protecting focus time.
 
-### 6.2. Scrum: cùng tạo một Increment hữu dụng
+### 6.2. Scrum: Co-Creating a Usable Increment
 
-Trong Scrum, **Product Owner** chịu trách nhiệm tối đa hóa giá trị sản phẩm và quản lý hiệu quả Product Backlog. **Developers** chịu trách nhiệm tạo ra các khía cạnh của Increment hữu dụng mỗi Sprint, bảo đảm chất lượng qua DoD, điều chỉnh kế hoạch hằng ngày hướng tới Sprint Goal và chịu trách nhiệm với nhau với tư cách đồng đội. **Scrum Master** chịu trách nhiệm về hiệu quả của Scrum Team, hỗ trợ nhóm và tổ chức áp dụng Scrum.
+In Scrum, the **Product Owner** is accountable for maximizing product value and effective Product Backlog management. **Developers** are accountable for creating any aspect of a usable Increment each Sprint, ensuring quality via the DoD, adapting their daily plan toward the Sprint Goal, and holding each other accountable as professionals. The **Scrum Master** is accountable for the Scrum Team's effectiveness, supporting the team and organization in applying Scrum.
 
-Ba trách nhiệm này thuộc cùng một **Scrum Team**, không phải ba bộ phận chuyển giao việc theo từng giai đoạn. Một thành viên có thể có chuyên môn UX, kiểm thử hoặc vận hành trong nhóm Developers; Scrum không đòi hỏi chức danh “Developer” phải đồng nghĩa chỉ viết mã.
+These three accountabilities belong to one **Scrum Team**, not three departments handing work off stage by stage. A member can have UX, testing, or operations expertise within Developers; Scrum does not require the title "Developer" to mean writing code only.
 
-Một Sprint Goal minh họa:
+An illustrative Sprint Goal:
 
-> Người học có thể tự ghi danh một khóa miễn phí và bắt đầu học mà không cần hỗ trợ thủ công.
+> Learners can self-enroll in a free course and start learning without manual support.
 
-Để đạt mục tiêu này, nhóm có thể cùng chọn và triển khai các Product Backlog Items như hiển thị điều kiện ghi danh, thực hiện hành vi ghi danh, xử lý trùng và hiển thị trạng thái. Điều quyết định Sprint thành công là giá trị và Increment đạt mục tiêu, không phải từng vai trò đều hoàn thành “phần của mình” trên bảng công việc.
+To achieve this goal, the team may select and implement Product Backlog Items such as displaying enrollment conditions, executing enrollment, handling duplicates, and showing status. What determines Sprint success is value and an Increment achieving the goal, not each role finishing "their part" on a task board.
 
-### 6.3. Kanban: tối ưu dòng công việc của cả nhóm
+### 6.3. Kanban: Optimizing the Team's Workflow
 
-Kanban giúp nhìn thấy đường đi của công việc qua hệ thống. Nhóm thống nhất **workflow**, chính sách chuyển trạng thái và giới hạn **WIP (work in progress)** phù hợp. Một bảng minh họa:
+Kanban makes the path of work through the system visible. The team agrees on a **workflow**, transition policies, and appropriate **WIP (work in progress)** limits. An illustrative board:
 
 ```text
-Sẵn sàng → Đang thực hiện → Đang kiểm chứng → Hoàn thành
-                 WIP <= 3        WIP <= 2
+Ready -> In Progress -> Verifying -> Done
+           WIP <= 3      WIP <= 2
 ```
 
-Các giới hạn chỉ là ví dụ, cần được thiết lập và điều chỉnh theo thực tế. Nếu cột “Đang kiểm chứng” chạm giới hạn, thay vì mọi người tiếp tục kéo thêm hạng mục mới, nhóm có thể cùng hỗ trợ kiểm thử hoặc làm rõ nguyên nhân tắc nghẽn.
+These limits are only examples and must be set and adjusted to reality. If the "Verifying" column hits its limit, rather than pulling more new items, team members can help with testing or clarify the root cause of the bottleneck.
 
-Các câu hỏi nên cùng trả lời trong buổi xem dòng công việc:
+Questions to answer together during workflow reviews:
 
-- Công việc nào đang bị chặn lâu nhất và ai cần giúp để mở chặn?
-- Có hạng mục nào gần hoàn thành mà nhóm có thể cùng dứt điểm?
-- Vì sao yêu cầu thường chờ tại cùng một trạng thái?
-- Chính sách nhận việc mới có làm tăng quá nhiều WIP không?
-- Có phụ thuộc bên ngoài nào cần giải quyết ở cấp nhóm hoặc tổ chức?
+- Which work item has been blocked the longest, and who needs help unblocking it?
+- Is there an item close to completion that the team can finish together?
+- Why do requests frequently wait in the same state?
+- Is the intake policy creating too much WIP?
+- Are there external dependencies that need resolution at the team or organizational level?
 
-**Kanban không yêu cầu các thành viên phải đổi chuyên môn**; nó làm cho giới hạn của hệ thống trở nên rõ ràng để nhóm đưa ra lựa chọn cải tiến.
+**Kanban does not require members to change specialties**; it makes system constraints visible so the team can choose improvements.
 
-## 7. Lãnh đạo tạo điều kiện cho nhóm đa chức năng
+## 7. Leadership Enabling Cross-Functional Teams
 
-Chỉ ghép nhân sự từ nhiều phòng ban vào cùng một nhóm chưa đủ. Nếu mục tiêu vẫn bị chia theo từng bộ phận, quyền quyết định mơ hồ, thành viên phải liên tục phục vụ dự án khác hoặc mọi thay đổi đều cần nhiều cấp phê duyệt, nhóm khó tạo kết quả xuyên suốt.
+Simply putting staff from different departments into one team is not enough. If goals remain split by department, decision rights are ambiguous, members are constantly pulled onto other projects, or every change needs multi-level approval, the team will struggle to deliver end-to-end outcomes.
 
-### 7.1. Vai trò của người lãnh đạo
+### 7.1. Role of Leaders
 
-Người lãnh đạo có thể hỗ trợ bằng những quyết định cụ thể:
+Leaders can help through concrete decisions:
 
-1. **Làm rõ mục tiêu sản phẩm:** mô tả kết quả mong muốn và ràng buộc, tránh chỉ giao một danh sách tính năng cố định.
-2. **Trao quyền có giới hạn minh bạch:** đội tự chọn giải pháp và cách thực hiện trong giới hạn bảo mật, ngân sách, kiến trúc hoặc tuân thủ đã xác định.
-3. **Bố trí năng lực tương đối ổn định:** giảm việc điều chuyển người liên tục và giúp nhóm có thời gian xây dựng hiểu biết về sản phẩm.
-4. **Tạo đường tiếp cận chuyên gia:** có cơ chế hỗ trợ nhanh cho lĩnh vực hiếm, như bảo mật chuyên sâu hoặc pháp chế.
-5. **Đo thành công theo kết quả chung:** không khuyến khích các chỉ tiêu khiến từng vai trò tối ưu riêng nhưng luồng giá trị bị tắc.
-6. **Bảo vệ môi trường trao đổi an toàn:** khuyến khích nêu sớm rủi ro, bất đồng và điều chưa biết, tránh quy trách nhiệm cá nhân vội vàng.
+1. **Clarify product goals:** describe desired outcomes and constraints rather than handing down only a fixed feature list.
+2. **Empower within transparent boundaries:** let the team choose solutions and execution within defined security, budget, architectural, or compliance limits.
+3. **Provide relatively stable capacity:** reduce constant reassignment and give the team time to build product understanding.
+4. **Create pathways to specialists:** establish fast support mechanisms for scarce skills, such as deep security or legal counsel.
+5. **Measure success by shared outcomes:** discourage metrics that push roles to optimize locally while the value stream stalls.
+6. **Protect a safe discussion environment:** encourage early surfacing of risks, disagreements, and unknowns without hasty personal blame.
 
-### 7.2. Tự quản không phải tự quyết mọi thứ
+### 7.2. Self-Management Does Not Mean Deciding Everything Alone
 
-Tự quản tập trung vào cách **nhóm tổ chức công việc cần làm**. Quyết định về chiến lược sản phẩm, pháp lý, phân bổ nguồn lực hoặc chấp nhận rủi ro vượt thẩm quyền vẫn cần người có trách nhiệm phù hợp. Nhóm nên biết rõ:
+Self-management focuses on how **the team organizes the work to be done**. Decisions on product strategy, legal compliance, resource allocation, or accepting risk beyond authority still belong to appropriate accountable roles. The team should clearly know:
 
-- **Quyết định nhóm được tự đưa ra:** cách phân chia công việc, lựa chọn kỹ thuật trong chuẩn chung, phối hợp kiểm thử, cải tiến workflow.
-- **Quyết định cần người chịu trách nhiệm sản phẩm:** mục tiêu giá trị, thứ tự ưu tiên backlog, đánh đổi phạm vi sản phẩm.
-- **Quyết định cần tham vấn hoặc phê duyệt ngoài nhóm:** ngoại lệ bảo mật trọng yếu, chính sách dữ liệu, hợp đồng đối tác, yêu cầu pháp lý hoặc ngân sách vượt quyền.
+- **Decisions the team makes autonomously:** how to split work, technical choices within shared standards, test coordination, workflow improvements.
+- **Decisions needing the product accountable role:** value goals, backlog priority order, product scope trade-offs.
+- **Decisions needing external consultation or approval:** critical security exceptions, data policy, partner contracts, legal requirements, or over-budget spending.
 
-Tránh rơi vào hai cực đoan: mọi việc đều chờ cấp quản lý, hoặc “tự quản” bị hiểu là ai cũng có quyền thay đổi các ràng buộc của tổ chức.
+Avoid two extremes: waiting on management for everything, or interpreting "self-management" as anyone having the right to alter organizational constraints.
 
-### 7.3. Xử lý bất đồng giữa các chuyên môn
+### 7.3. Resolving Disagreements Across Specialties
 
-Giả sử người thiết kế muốn bỏ bước xác nhận để giảm thao tác, còn kỹ sư bảo mật nhận thấy thao tác đó giúp ngăn hành vi ghi danh trái phép. Thay vì để một bộ phận “thắng” bộ phận còn lại, nhóm nên làm rõ:
+Suppose a designer wants to remove a confirmation step to reduce clicks, while a security engineer sees that step as preventing unauthorized enrollments. Instead of letting one department "win" over the other, the team should clarify:
 
-- Nguy cơ cần ngăn chặn là gì, xác suất và mức ảnh hưởng ra sao?
-- Bước xác nhận có phải phương án duy nhất không?
-- Có thể dùng phiên đăng nhập hiện tại, kiểm tra quyền hoặc cơ chế an toàn khác để đạt cả hai mục tiêu không?
-- Ai có thẩm quyền chấp nhận rủi ro còn lại?
+- What threat needs prevention, and what are its likelihood and impact?
+- Is the confirmation step the only option?
+- Can existing login sessions, permission checks, or another safe mechanism achieve both goals?
+- Who has authority to accept residual risk?
 
-Quyết định cuối cần dựa trên **giá trị người dùng và các ràng buộc bắt buộc**, có ghi nhận lý do để tránh tranh luận lặp lại.
+The final decision should rest on **user value and mandatory constraints**, with rationale recorded to avoid repeating the debate.
 
-## 8. Khi năng lực cần thiết nằm ngoài nhóm
+## 8. When Needed Capabilities Sit Outside the Team
 
-Không tổ chức nào có thể đưa mọi chuyên gia vào từng nhóm sản phẩm toàn thời gian. Các kỹ năng như rà soát pháp lý, đánh giá an ninh chuyên sâu hoặc vận hành hạ tầng dùng chung có thể được cung cấp bởi nhóm chuyên trách bên ngoài. Điều này không tự làm một nhóm mất tính đa chức năng; điểm cần xem là **nhóm có thể tiếp cận năng lực cần thiết kịp thời để tạo ra Increment hữu dụng hay không**.
+No organization can embed every specialist full-time in every product team. Skills such as legal review, deep security assessment, or shared infrastructure operations may be provided by dedicated external groups. This does not automatically make a team non-cross-functional; what matters is **whether the team can access needed capabilities in time to create a usable Increment**.
 
-Ví dụ một nhóm làm chức năng chứng chỉ học tập cần rà soát chính sách dữ liệu người học. Nếu phải chờ hai tuần mới được xem xét, hạng mục có thể bị chặn dù nhóm đã hoàn thành mọi công việc khác. Các biện pháp hữu ích:
+For example, a team building course certificates needs a learner data policy review. If they must wait two weeks for review, the item can be blocked even after all other work is done. Helpful measures:
 
-- Mời chuyên gia tham gia sớm khi xác định phạm vi và rủi ro thay vì chỉ ở bước duyệt cuối.
-- Thống nhất **tiêu chuẩn, checklist và ví dụ quyết định được phê duyệt sẵn** cho trường hợp thường gặp.
-- Công khai thời gian phản hồi và kênh xử lý trường hợp khẩn cấp.
-- Tự động hóa các kiểm tra phù hợp, như kiểm tra phụ thuộc bảo mật hoặc quy tắc dữ liệu.
-- Theo dõi thời gian chờ phụ thuộc, định kỳ cùng bộ phận liên quan cải thiện giao diện phối hợp.
-- Cân nhắc đưa một năng lực vào nhóm hoặc đào tạo chéo nếu nhu cầu lặp lại thường xuyên và gây tắc nghẽn đáng kể.
+- Involve specialists early when scoping and assessing risks instead of only at a final approval gate.
+- Agree on **standards, checklists, and pre-approved decision examples** for common cases.
+- Publish response times and an escalation channel for urgent cases.
+- Automate suitable checks, such as security dependency scanning or data rule checks.
+- Track dependency wait times and periodically improve coordination interfaces with the relevant group.
+- Consider embedding a capability into the team or cross-training if demand is frequent and causes major bottlenecks.
 
-Đừng giải quyết phụ thuộc chỉ bằng cách “xin chuyên gia làm nhanh hơn”. Cần hỏi liệu cách phân chia trách nhiệm, chính sách ưu tiên và quyền tự phục vụ của nhóm có đang tạo ra hàng đợi không cần thiết hay không.
+Do not solve dependencies merely by "asking specialists to work faster." Ask whether the division of responsibilities, priority policies, and team self-service capabilities are creating unnecessary queues.
 
-### 8.1. Ranh giới nhóm theo giá trị sản phẩm
+### 8.1. Team Boundaries Aligned to Product Value
 
-Một nhóm thường dễ chịu trách nhiệm xuyên suốt hơn khi có **phạm vi sản phẩm hoặc luồng giá trị tương đối rõ**. Nếu cùng lúc sở hữu quá nhiều hệ thống không liên quan, nhu cầu thay đổi liên tục giữa các bên có thể khiến nhóm không thể tập trung.
+A team generally finds end-to-end accountability easier when it has a **relatively clear product scope or value stream**. If it simultaneously owns too many unrelated systems, shifting demands across stakeholders can prevent focus.
 
-Ngược lại, nếu một hành trình người dùng luôn phải trải qua năm nhóm sản phẩm với các lịch ưu tiên khác nhau, tổ chức cần xem lại ranh giới trách nhiệm và cách cộng tác giữa các nhóm. Có thể cần giao diện kỹ thuật ổn định, hợp đồng tích hợp rõ ràng, cách phối hợp có thời hạn hoặc điều chỉnh trách nhiệm sản phẩm. Không có một cấu trúc tổ chức duy nhất phù hợp với mọi quy mô.
+Conversely, if one user journey must always traverse five product teams with different priority schedules, the organization should revisit team boundaries and inter-team collaboration. Stable technical interfaces, clear integration contracts, time-boxed coordination, or adjusted product ownership may be needed. No single organizational structure fits every scale.
 
-## 9. Đo khả năng tạo giá trị xuyên suốt
+## 9. Measuring End-to-End Value Delivery
 
-Khi chuyển sang nhóm đa chức năng, đừng chỉ hỏi từng người có bận rộn không. Hãy đo **dòng công việc**, **chất lượng** và **kết quả sản phẩm**.
+When transitioning to cross-functional teams, do not ask only whether everyone looks busy. Measure **workflow**, **quality**, and **product outcomes**.
 
-| Góc nhìn | Chỉ số hoặc tín hiệu | Ý nghĩa và giới hạn |
+| Perspective | Metric or Signal | Meaning and Limits |
 | --- | --- | --- |
-| Dòng công việc | **Lead time** từ mốc đã thống nhất tới khi hoàn thành; **cycle time** từ khi bắt đầu xử lý tới khi hoàn thành. | Cho thấy thời gian khách hàng hoặc nhóm phải chờ. Cần thống nhất rõ các mốc đo. |
-| Lượng việc | **WIP**, throughput (số hạng mục hoàn thành trong kỳ), tuổi công việc đang làm. | Giúp phát hiện dàn trải, tồn đọng và tắc nghẽn; không tự nói lên giá trị. |
-| Phụ thuộc | Thời gian bị chặn, số lần bàn giao, nguyên nhân chờ. | Cho biết hệ thống phối hợp có đang làm giảm tốc độ hay không. |
-| Chất lượng | Lỗi lọt ra môi trường dùng thực, sự cố, thời gian khôi phục, mức độ kiểm thử có ý nghĩa. | Ngăn việc tăng tốc bằng cách đánh đổi độ tin cậy. |
-| Giá trị người dùng | Tỷ lệ ghi danh thành công, thời gian ghi danh, tỷ lệ phải nhờ hỗ trợ, tỷ lệ bắt đầu học sau ghi danh. | Kiểm tra giả thuyết sản phẩm; cần phân tích theo ngữ cảnh thực tế. |
-| Khả năng cộng tác | Mức độ chia sẻ kiến thức, điểm nghẽn chỉ một người có thể giải quyết, phản hồi từ nhóm. | Là tín hiệu cải tiến, tránh dùng làm bảng xếp hạng cá nhân. |
+| Workflow | **Lead time** from an agreed point to completion; **cycle time** from starting work to completion. | Shows how long customers or the team wait. Measurement points must be clearly agreed. |
+| Workload | **WIP**, throughput (items completed in a period), work item age. | Helps detect spreading thin, backlogs, and bottlenecks; does not by itself prove value. |
+| Dependencies | Blocked time, number of handoffs, wait reasons. | Indicates whether coordination systems are slowing delivery. |
+| Quality | Escaped defects in production, incidents, recovery time, meaningful test coverage. | Prevents trading reliability for speed. |
+| User value | Enrollment completion rate, time to enroll, support contact rate, post-enrollment learning start rate. | Tests product hypotheses; must be analyzed in real context. |
+| Collaboration | Knowledge sharing level, single-person bottlenecks, team feedback. | An improvement signal; avoid turning into individual rankings. |
 
-**Lead time và cycle time có nhiều quy ước đo**. Một nhóm cần ghi rõ trạng thái bắt đầu/kết thúc của mình và giữ nhất quán qua thời gian; không nên lấy số từ những nhóm có cách định nghĩa khác nhau để kết luận nhóm nào làm việc tốt hơn.
+**Lead time and cycle time have multiple measurement conventions.** A team should specify its start/end states and keep them consistent over time; numbers from teams with different definitions should not be compared to conclude which team performs better.
 
-### 9.1. Một ví dụ đánh giá thay đổi
+### 9.1. An Example of Evaluating Change
 
-Giả sử nhóm đặt mục tiêu rút ngắn thời gian giao một lát cắt sản phẩm. Trước khi thay đổi cách làm, họ ghi nhận rằng phần lớn thời gian hạng mục nằm ở trạng thái chờ thiết kế và chờ kiểm thử. Nhóm thử phối hợp từ khi làm rõ yêu cầu, giảm số lượng việc mở cùng lúc và đưa kiểm thử vào quá trình phát triển.
+Suppose a team aims to shorten delivery time for a product slice. Before changing how they work, they record that items spend most of their time waiting for design and waiting for testing. The team tries collaborating from requirements clarification, reducing concurrently open items, and integrating testing into development.
 
-Sau vài chu kỳ, họ so sánh **phân bố lead time**, thời gian bị chặn, số lỗi sau phát hành và mức độ hoàn thành mục tiêu người dùng. Nếu thời gian giảm nhưng lỗi tăng mạnh, nhóm chưa thể coi thử nghiệm thành công. Nếu số hạng mục hoàn thành tăng nhưng không cải thiện trải nghiệm người học, nhóm cần xem lại thứ tự ưu tiên sản phẩm.
+After several cycles, they compare **lead time distribution**, blocked time, post-release defects, and user goal attainment. If time drops while defects spike, the experiment cannot yet be deemed a success. If completed items rise without improving the learner experience, the team must revisit product priorities.
 
-Không nên biến số lượng story points, số dòng mã hoặc thời gian từng cá nhân online thành thước đo kết quả của nhóm đa chức năng. Những con số này dễ thúc đẩy tối ưu cục bộ và làm giảm chia sẻ kiến thức.
+Do not turn story point counts, lines of code, or individual online hours into performance measures for a cross-functional team. Those numbers easily drive local optimization and reduce knowledge sharing.
 
-## 10. Các tình huống thường gặp và lựa chọn xử lý
+## 10. Common Scenarios and Resolution Options
 
-### Tình huống A: “Backend đã xong, việc tiếp theo là của frontend”
+### Scenario A: "Backend is done; next is frontend's turn"
 
-**Dấu hiệu:** hạng mục bị chuyển qua nhiều cột, một nhóm tiếp tục mở API mới trong khi phần giao diện cũ còn chờ tích hợp.
+**Signs:** items move across many columns; one group keeps opening new APIs while older UI parts still wait for integration.
 
-**Cách xử lý:** xác định lại hạng mục theo luồng người dùng; cùng cam kết hoàn thành một lát cắt dọc; hỗ trợ tích hợp và kiểm thử phần đang dở trước khi bắt đầu quá nhiều việc mới. Vẫn có thể tạo các tác vụ con backend/frontend, nhưng **trạng thái hạng mục gốc chỉ hoàn thành khi luồng đạt điều kiện chung**.
+**How to address:** redefine items around user flows; commit together to completing a vertical slice; support integrating and testing work in progress before starting too many new items. Backend/frontend subtasks can still exist, but **the parent item is only complete when the flow meets shared conditions**.
 
-### Tình huống B: “Chỉ kiểm thử viên mới được kiểm thử”
+### Scenario B: "Only testers are allowed to test"
 
-**Dấu hiệu:** kiểm thử trở thành hàng đợi cuối, lỗi nghiệp vụ được phát hiện rất muộn.
+**Signs:** testing becomes a trailing queue; business logic bugs are caught very late.
 
-**Cách xử lý:** cùng xây tiêu chí chấp nhận trước khi viết mã; lập trình viên tự động hóa kiểm tra phù hợp; kiểm thử viên tập trung vào rủi ro, tình huống biên và hỗ trợ chất lượng trong toàn bộ quá trình. Tránh hiểu rằng kỹ sư chất lượng không còn cần thiết; chuyên môn kiểm thử sâu vẫn có giá trị.
+**How to address:** co-author acceptance criteria before coding; developers automate appropriate checks; testers focus on risks, edge cases, and supporting quality throughout the process. Avoid thinking quality engineers are no longer needed; deep testing expertise remains valuable.
 
-### Tình huống C: “Nhóm tự quản nhưng không thể triển khai”
+### Scenario C: "The team is self-managing but cannot deploy"
 
-**Dấu hiệu:** mọi phiên bản phải chờ một nhóm vận hành hoặc một người quản trị, kể cả thay đổi đã qua kiểm tra.
+**Signs:** every release must wait for an operations team or an administrator, even for verified changes.
 
-**Cách xử lý:** cùng vận hành xác định chính sách phát hành, quyền hạn, tự động hóa pipeline và khả năng quay lui. Trao quyền triển khai trong phạm vi an toàn, đồng thời giữ các điểm phê duyệt có căn cứ với hệ thống rủi ro cao.
+**How to address:** work with operations to define release policies, permissions, pipeline automation, and rollback capability. Grant deployment authority within safe bounds while keeping justified approval gates for high-risk systems.
 
-### Tình huống D: “Một chuyên gia phục vụ năm đội”
+### Scenario D: "One specialist serves five teams"
 
-**Dấu hiệu:** mọi hạng mục liên quan tới dữ liệu, bảo mật hoặc UX đều xếp hàng đợi cùng một người.
+**Signs:** every item touching data, security, or UX queues up behind the same individual.
 
-**Cách xử lý:** phân loại nhu cầu nào cần chuyên gia trực tiếp; tạo hướng dẫn để nhóm tự xử lý trường hợp thông thường; ghép cặp và truyền kiến thức; thảo luận ưu tiên và năng lực cung cấp với quản lý liên quan. Nếu nhu cầu liên tục lớn, xem xét thay đổi cách phân bổ nhân sự.
+**How to address:** triage which needs require the specialist directly; create guidelines so teams handle routine cases themselves; pair and transfer knowledge; discuss priorities and supply capacity with relevant managers. If demand stays high, consider changing staffing allocation.
 
-### Tình huống E: “Mọi người đều làm đủ việc nhưng không thấy giá trị”
+### Scenario E: "Everyone is doing plenty of work, but no value appears"
 
-**Dấu hiệu:** rất nhiều tác vụ hoàn thành, nhưng tính năng ít được sử dụng hoặc mục tiêu kinh doanh không cải thiện.
+**Signs:** many tasks are completed, yet features are rarely used or business goals do not improve.
 
-**Cách xử lý:** đưa người dùng và người phụ trách sản phẩm vào vòng phản hồi; chọn lát cắt để kiểm chứng giả thuyết; xem lại tác động sau phát hành. **Đa chức năng là phương tiện tạo giá trị, không phải thành tích tổ chức nhân sự.**
+**How to address:** bring users and product owners into the feedback loop; choose slices to test hypotheses; review post-release impact. **Cross-functionality is a means to create value, not an organizational staffing trophy.**
 
-## 11. Lộ trình thực hành cho một nhóm Agile
+## 11. Practice Roadmap for an Agile Team
 
-Một nhóm đang quen làm theo các bộ phận chức năng có thể cải tiến từng bước:
+A team accustomed to working by functional departments can improve step by step:
 
-1. **Chọn một hành trình giá trị cụ thể.** Ví dụ: từ lúc học viên chọn khóa đến lúc ghi danh thành công và có thể bắt đầu học.
-2. **Vẽ luồng công việc hiện tại.** Ghi trạng thái, người/nhóm tham gia, chỗ chờ, bước phê duyệt, tác vụ quay lại vì lỗi và khoảng thời gian bị chặn.
-3. **Xác định năng lực cần thiết.** Liệt kê ai có thể hỗ trợ nghiệp vụ, UX, dữ liệu, mã, kiểm thử, bảo mật và vận hành; nhận diện phụ thuộc khó xử lý.
-4. **Chọn một lát cắt dọc nhỏ và DoD chung.** Làm rõ ví dụ chấp nhận, giới hạn phạm vi, rủi ro và cách quan sát kết quả.
-5. **Thử cộng tác xuyên vai trò.** Cùng làm rõ trước, ghép cặp khi cần, tích hợp và kiểm thử sớm, hạn chế WIP, hỗ trợ hoàn thành việc đang dở.
-6. **Đánh giá và cải tiến.** Xem phản hồi người dùng, lead time, chỗ chờ và chất lượng; chọn một thay đổi thực tế cho vòng tiếp theo.
+1. **Pick one concrete value journey.** For example: from when a learner selects a course until enrollment succeeds and learning can begin.
+2. **Map the current workflow.** Record statuses, participating people/groups, wait points, approval steps, defect rework loops, and blocked durations.
+3. **Identify required capabilities.** List who can support business rules, UX, data, code, testing, security, and operations; spot hard dependencies.
+4. **Select a small vertical slice and a shared DoD.** Clarify acceptance examples, scope limits, risks, and how outcomes will be observed.
+5. **Try cross-role collaboration.** Clarify together upfront, pair when needed, integrate and test early, limit WIP, and help finish open work.
+6. **Evaluate and improve.** Inspect user feedback, lead time, wait points, and quality; pick one practical change for the next cycle.
 
-Không cần tái tổ chức toàn bộ doanh nghiệp trong một lần. Có thể bắt đầu với **một hành trình người dùng, một nhóm, một thử nghiệm** để hiểu nút thắt, sau đó mở rộng cách làm có bằng chứng.
+There is no need to reorganize the entire enterprise at once. You can start with **one user journey, one team, one experiment** to understand bottlenecks, then expand evidence-backed practices.
 
-### Bảng tự đánh giá nhanh
+### Quick Self-Assessment Table
 
-| Câu hỏi | Dấu hiệu cần lưu ý |
+| Question | Warning Sign |
 | --- | --- |
-| Nhóm có tự tạo được một phần mềm hữu dụng từ backlog item đã chọn không? | Nếu không, thiếu năng lực nào hoặc đang chờ ai? |
-| Nhóm có một mục tiêu sản phẩm chung và DoD minh bạch không? | Nếu không, mỗi người sẽ báo hoàn thành theo tiêu chuẩn nào? |
-| Có nhiều hạng mục “gần xong” nhưng ít hạng mục thực sự xong không? | Có thể đang quá nhiều WIP hoặc vướng hàng đợi. |
-| Phản hồi nghiệp vụ, UX, kiểm thử và vận hành đến vào lúc nào? | Đến cuối mới phát hiện vấn đề thường dẫn tới sửa lại. |
-| Khi có thay đổi, nhóm chủ động trao đổi và điều chỉnh được không? | Quyền quyết định hoặc trách nhiệm sản phẩm có rõ không? |
-| Nhóm có biết kết quả sau khi người dùng trải nghiệm không? | Thiếu dữ liệu có thể khiến nhóm chỉ tối ưu đầu ra. |
+| Can the team independently build usable software from selected backlog items? | If not, which capability is missing or who are they waiting on? |
+| Does the team share a product goal and a transparent DoD? | If not, by whose standard does each person report completion? |
+| Are many items "almost done" while few are truly done? | There may be excessive WIP or queue bottlenecks. |
+| When does feedback from business, UX, testing, and ops arrive? | Discovering issues at the end usually leads to rework. |
+| When change occurs, can the team proactively discuss and adapt? | Are decision rights or product ownership clear? |
+| Does the team know the outcome after users experience the feature? | Lack of data can trap the team into optimizing outputs only. |
 
-## 12. Bài tập vận dụng
+## 12. Applied Exercise
 
-**Bối cảnh:** Một nền tảng học trực tuyến đang bổ sung tính năng “Tiếp tục học từ bài học đang dở”. Tổ chức có nhóm phân tích nghiệp vụ, nhóm frontend, nhóm backend, nhóm kiểm thử và nhóm vận hành riêng. Các nhóm báo cáo tiến độ độc lập. Sau ba tuần, backend hoàn thành API, frontend hoàn thành màn hình mẫu, nhưng chưa có bản tích hợp; kiểm thử viên chưa biết chính xác “bài đang dở” được xác định thế nào.
+**Context:** An online learning platform is adding a "Continue learning from unfinished lesson" feature. The organization has separate business analysis, frontend, backend, testing, and operations teams. Teams report progress independently. After three weeks, backend finished the API and frontend finished mockup screens, yet there is no integrated build; testers still do not know exactly how an "unfinished lesson" is defined.
 
-Hãy thảo luận:
+Discuss:
 
-1. Người học mong đợi **kết quả xuyên suốt** gì? Có thể tách thành lát cắt nhỏ nào đủ để kiểm chứng?
-2. Những hiểu lầm nghiệp vụ nào cần làm rõ trước khi viết tiếp mã? Ai nên tham gia cuộc trao đổi?
-3. Những loại công việc nào đang chờ, và vì sao việc “từng bộ phận hoàn thành” chưa tạo được giá trị?
-4. Bạn sẽ tổ chức cộng tác như thế nào để có một bản chạy được sớm? Phần việc nào có thể làm chung hoặc hỗ trợ chéo?
-5. DoD cho lát cắt đầu tiên nên bao gồm những gì về hành vi, kiểm thử, dữ liệu và khả năng vận hành?
-6. Sau khi phát hành thử nghiệm, bạn muốn xem **thước đo dòng công việc** và **tín hiệu người dùng** nào?
-7. Nếu một chuyên gia bảo mật ngoài nhóm phải phê duyệt cách lưu tiến độ học, bạn sẽ xử lý phụ thuộc ấy như thế nào?
+1. What **end-to-end outcome** do learners expect? What small slice can be split out that is sufficient for verification?
+2. What business misunderstandings need clarification before writing more code? Who should join that conversation?
+3. What types of work are waiting, and why has "each department finishing its part" not created value?
+4. How would you organize collaboration to get a working build early? Which work can be done jointly or cross-supported?
+5. What should the DoD for the first slice include regarding behavior, testing, data, and operability?
+6. After a trial release, which **workflow metrics** and **user signals** would you inspect?
+7. If an external security specialist must approve how learning progress is stored, how would you handle that dependency?
 
-**Gợi ý hướng giải:** Bắt đầu với một khóa học và một người học đã đăng nhập; hiển thị đúng bài chưa hoàn tất gần nhất theo quy tắc nghiệp vụ đã thỏa thuận. Mời đại diện nghiệp vụ, người phát triển và người kiểm thử cùng xác định ví dụ, kể cả trường hợp chưa có tiến độ hoặc nhiều bài được xem trên các thiết bị khác nhau. Kết nối giao diện, API, dữ liệu và kiểm thử trong cùng lát cắt. Đưa yêu cầu bảo mật vào cuộc trao đổi từ đầu. Theo dõi thời gian chờ, lỗi và tỷ lệ người dùng quay lại bài thành công; mở rộng trường hợp phức tạp dựa trên phản hồi.
+**Suggested solution approach:** Start with one course and one logged-in learner; accurately display the most recent unfinished lesson according to agreed business rules. Invite business, development, and testing representatives to co-define examples, including cases with no prior progress or lessons viewed across different devices. Connect UI, API, data, and testing within the same slice. Bring security requirements into the conversation from the start. Track wait times, defects, and the rate at which users successfully resume lessons; expand complex cases based on feedback.
 
-## 13. Tổng kết
+## 13. Summary
 
-**Nhóm đa chức năng** có đủ năng lực tập thể để biến nhu cầu thành một phần sản phẩm hữu dụng; **khả năng tạo kết quả xuyên suốt** thể hiện ở việc nhóm cùng chịu trách nhiệm từ hiểu bài toán đến kiểm chứng giá trị. Chuyên môn sâu vẫn quan trọng, nhưng các chuyên môn cần phối hợp theo một mục tiêu chung thay vì chỉ giao sản phẩm trung gian cho nhau.
+A **cross-functional team** has the collective capability to turn a need into a usable piece of product; **end-to-end outcome capability** shows when the team shares responsibility from understanding the problem to verifying value. Deep expertise remains important, but specialties must coordinate around a shared goal rather than merely passing intermediate artifacts to one another.
 
-Agile khuyến khích nhóm giao sản phẩm tăng dần, nhận phản hồi sớm và cải tiến liên tục. **Scrum** tạo khung cộng tác hướng tới Sprint Goal và Increment; **Kanban** giúp nhìn thấy và cải thiện dòng công việc; **XP** củng cố chất lượng kỹ thuật để nhóm thay đổi an toàn. Lãnh đạo hỗ trợ bằng mục tiêu rõ ràng, quyền chủ động phù hợp, năng lực ổn định và cơ chế xử lý phụ thuộc.
+Agile encourages teams to deliver product incrementally, gather early feedback, and continuously improve. **Scrum** provides a collaborative frame toward a Sprint Goal and Increment; **Kanban** makes workflow visible and improvable; **XP** strengthens technical quality so teams can change safely. Leaders support this through clear goals, appropriate autonomy, stable capacity, and dependency resolution mechanisms.
 
-Câu hỏi đáng đặt sau mỗi chu kỳ là: **“Người dùng đã nhận được và kiểm chứng giá trị gì, còn điều gì đang ngăn nhóm tạo ra giá trị tiếp theo?”** Câu trả lời thực tế hơn nhiều so với việc chỉ đếm mỗi vai trò đã hoàn thành bao nhiêu tác vụ.
+The question worth asking after every cycle is: **"What value have users received and verified, and what is still blocking the team from creating the next value?"** The answer is far more practical than merely counting how many tasks each role finished.
 
-## Nguồn tham khảo
+## References
 
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/) — các giá trị Agile về con người, phần mềm chạy được, cộng tác với khách hàng và thích ứng.
-- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — các nguyên tắc về cộng tác, giao phần mềm thường xuyên, thiết kế tốt, nhóm tự tổ chức và cải tiến.
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — Scrum Team đa chức năng và tự quản, các trách nhiệm, Sprint Goal, Increment, Definition of Done.
-- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/) — định nghĩa workflow, WIP và đo lường dòng công việc.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/) — Agile values on individuals, working software, customer collaboration, and responding to change.
+- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — principles on collaboration, frequent software delivery, good design, self-organizing teams, and continuous improvement.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — cross-functional and self-managing Scrum Teams, accountabilities, Sprint Goal, Increment, Definition of Done.
+- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/) — definitions of workflow, WIP, and flow metrics.

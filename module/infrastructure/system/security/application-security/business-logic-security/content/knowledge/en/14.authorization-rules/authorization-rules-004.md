@@ -1,244 +1,244 @@
-# Contextual authorization — Cấp quyền theo ngữ cảnh nghiệp vụ
+# Contextual authorization — Authorizing by business context
 
-## 1. Vì sao có role vẫn chưa đủ?
+## 1. Why having a role is still not enough
 
-Giả sử một nhân viên có role xử lý hoàn tiền. Role đó không có nghĩa người này được hoàn bất kỳ giao dịch nào, với bất kỳ số tiền nào, vào bất kỳ thời điểm nào.
+Suppose an employee has the refund-processing role. That role does not mean they can refund any transaction, for any amount, at any time.
 
-Một yêu cầu hoàn tiền còn phụ thuộc vào nhiều điều kiện:
+A refund request depends on many additional conditions:
 
-- Giao dịch thuộc tenant và đơn vị mà nhân viên được giao phụ trách hay không?
-- Khoản thanh toán đã được ghi nhận thành công chưa?
-- Số tiền đề nghị có vượt phần còn được hoàn và hạn mức của người thao tác không?
-- Người thao tác có đang tự xử lý một giao dịch mà chính sách yêu cầu người độc lập kiểm tra không?
-- Bằng chứng xác thực tăng cường có còn đủ mới không?
-- Tín hiệu rủi ro có đủ tin cậy và còn phù hợp với đúng nội dung yêu cầu không?
-- Trong lúc chờ xử lý, quyền hoặc trạng thái giao dịch có thay đổi không?
+- Does the transaction belong to the tenant and unit the employee is assigned to manage?
+- Has the payment already been recorded as successfully captured?
+- Does the proposed amount exceed the remaining refundable balance and the operator's limit?
+- Is the operator trying to handle a transaction where policy requires review by an independent person?
+- Is step-up authentication evidence still sufficiently fresh?
+- Is the risk signal trustworthy and bound to the exact request content?
+- While waiting for processing, did permissions or transaction state change?
 
-**Contextual authorization** là việc đánh giá quyền thực hiện một hành động bằng ngữ cảnh đáng tin cậy tại điểm cấp quyền, thay vì chỉ dựa vào một role hoặc một quyết định đã được tính từ trước.
+**Contextual authorization** is evaluating permission to perform an action using trusted context at the authorization point, rather than relying only on a role or a precomputed decision.
 
-Trong bảo vệ logic nghiệp vụ, cách tiếp cận này giúp ngăn việc dùng một quyền hợp lệ trong sai đối tượng, sai trạng thái, sai phạm vi, sai thời điểm hoặc sai điều kiện thực hiện.
+In business logic security, this approach helps prevent using a valid permission on the wrong object, wrong state, wrong scope, wrong time, or wrong execution conditions.
 
-## 2. Mô hình quyết định: chủ thể, hành động, đối tượng và môi trường
+## 2. Decision model: subject, action, object, and environment
 
-Một mô hình dễ sử dụng là:
+A practical model is:
 
 ```text
 decision = authorize(subject, action, resource, environment, policy)
 ```
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to answer | Example |
 | --- | --- | --- |
-| Chủ thể | Ai đang yêu cầu và hành động thay cho ai? | Nhân viên, dịch vụ gọi thay, quan hệ ủy nhiệm |
-| Hành động | Ý định nghiệp vụ chính xác là gì? | `REFUND_REQUEST`, `REFUND_APPROVE`, `REFUND_EXECUTE` |
-| Đối tượng | Hành động tác động lên dữ liệu nào? | Payment, tài khoản, hồ sơ hoặc đơn hàng |
-| Môi trường | Điều kiện đáng tin cậy tại lúc kiểm tra là gì? | Thời gian server, mức xác thực, tín hiệu rủi ro, kênh truy cập |
-| Chính sách | Những điều kiện và nghĩa vụ nào áp dụng? | Phạm vi đơn vị, hạn mức, phân tách nhiệm vụ, audit bắt buộc |
+| Subject | Who is requesting and on whose behalf? | Employee, calling service, delegation relationship |
+| Action | What is the exact business intent? | `REFUND_REQUEST`, `REFUND_APPROVE`, `REFUND_EXECUTE` |
+| Object | Which data does the action affect? | Payment, account, case, or order |
+| Environment | What are the trusted conditions at check time? | Server time, authentication level, risk signal, access channel |
+| Policy | Which conditions and obligations apply? | Unit scope, limits, separation of duties, mandatory audit |
 
-Không phải mọi thuộc tính đều cần cho mọi hành động. Mục tiêu là chọn đủ điều kiện có ý nghĩa nghiệp vụ và xác định rõ nguồn của chúng, không phải gom thật nhiều thông tin rồi viết một biểu thức khó kiểm soát.
+Not every attribute is needed for every action. The goal is choosing sufficient business-meaningful conditions and clearly identifying their sources, rather than collecting excessive inputs and writing an unmaintainable expression.
 
-### 2.1. Quan hệ với RBAC, ABAC và quyền theo quan hệ
+### 2.1. Relationship with RBAC, ABAC, and relationship-based access
 
-Các cách mô hình hóa có thể bổ sung cho nhau:
+Modeling approaches complement each other:
 
-- RBAC cho biết chủ thể có nhóm năng lực nào, chẳng hạn nhân viên hoàn tiền.
-- Thuộc tính giúp giới hạn theo số tiền, đơn vị, thời gian hoặc trạng thái giao dịch.
-- Quan hệ giúp xác định chủ thể có được giao xử lý đối tượng này hay không.
-- Quy tắc nghiệp vụ quyết định hành động có hợp lệ trong tình trạng hiện tại không.
+- RBAC indicates which capability groups a subject holds, such as refund staff.
+- Attributes constrain by amount, unit, time, or transaction state.
+- Relationships determine whether the subject is assigned to handle this object.
+- Business rules decide whether the action is valid in the current situation.
 
-Contextual authorization thường kết hợp các nguồn đó. Đổi tên một role thành `ADMIN` không giải quyết được quyền theo đối tượng hoặc điều kiện trạng thái.
+Contextual authorization typically combines those sources. Renaming a role to `ADMIN` does not resolve object-level permissions or state conditions.
 
-### 2.2. Quyền và bất biến nghiệp vụ phải cùng được bảo vệ
+### 2.2. Permissions and business invariants must be protected together
 
-“Người này được phép yêu cầu hoàn tiền” và “giao dịch này còn đủ số tiền để hoàn” là hai điều kiện khác nhau. Cả hai phải đúng khi hệ thống nhận nghĩa vụ hoàn tiền.
+“This person is allowed to request a refund” and “this transaction still has enough refundable balance” are two distinct conditions. Both must hold when the system accepts a refund obligation.
 
-Có thể tách chúng thành các thành phần code để dễ hiểu, nhưng không được tách thành một lần kiểm tra cũ và một lần ghi dữ liệu không còn được bảo vệ trước thay đổi đồng thời.
+They can be separated into code components for clarity, but never separated into a stale check and a data write unprotected against concurrent changes.
 
-## 3. Ví dụ xuyên suốt: nhận yêu cầu hoàn tiền thủ công
+## 3. Running example: accepting a manual refund request
 
-Xét nghiệp vụ hoàn tiền cho một payment đã thu thành công. Server luôn hoàn về phương thức gốc theo hợp đồng ví dụ; client không được chỉ định một tài khoản nhận tùy ý.
+Consider refunding a payment that has been successfully captured. Per the example contract, the server always refunds to the original payment method; the client cannot specify an arbitrary recipient account.
 
-Chính sách minh họa:
+Illustrative policy:
 
-1. Chủ thể phải còn hoạt động và có quyền yêu cầu hoàn tiền trong đơn vị sở hữu payment.
-2. Tenant của payment phải nằm trong phạm vi đã xác thực.
-3. Payment phải ở trạng thái đã thu thành công, trong ví dụ gọi là `SETTLED`.
-4. Số tiền phải dương, đúng tiền tệ, không vượt hạn mức từng lệnh của chủ thể.
-5. Tổng tiền đã hoàn cộng tiền đang được nhận xử lý không được vượt khoản được phép hoàn.
-6. Nếu thuộc trường hợp cần độc lập, chủ thể không được là người có xung đột nhiệm vụ.
-7. Phải có bằng chứng xác thực tăng cường đáp ứng chính sách và còn đủ mới.
-8. Bằng chứng rủi ro bắt buộc phải đúng nội dung, đúng đối tượng, còn hạn và có nguồn hợp lệ.
-9. Nhận yêu cầu phải giữ chỗ số tiền hoàn, ghi audit và tạo lệnh bền vững trong cùng transaction.
+1. Subject must be active and hold permission to request refunds in the unit owning the payment.
+2. Payment's tenant must lie within the verified scope.
+3. Payment must be in the successfully captured state, called `SETTLED` in the example.
+4. Amount must be positive, match currency, and not exceed the subject's per-command limit.
+5. Total already refunded plus pending accepted refunds must not exceed the refundable balance.
+6. If independence is required, the subject must have no conflict of duties.
+7. Step-up authentication evidence meeting policy must exist and be sufficiently fresh.
+8. Mandatory risk evidence must match the content, match the object, be unexpired, and come from a valid source.
+9. Accepting the request must reserve the refund amount, write audit, and create a durable command in the same transaction.
 
-Các ngưỡng thời gian hoặc mức tiền cụ thể thuộc cấu hình chính sách của hệ thống. Không lấy các con số trong ví dụ làm chuẩn chung cho mọi dịch vụ.
+Specific time thresholds or monetary limits belong to system policy configuration. Do not treat numbers in examples as universal standards for every service.
 
-Một biểu thức tổng quát:
+A general expression:
 
 ```text
-được_nhận_hoàn =
-    danh_tính_hợp_lệ
-    AND có_quyền_trên_payment
-    AND đúng_phạm_vi_tenant_và_đơn_vị
-    AND trạng_thái_cho_phép
-    AND số_tiền_và_tiền_tệ_hợp_lệ
-    AND còn_ngân_sách_hoàn
-    AND thỏa_phân_tách_nhiệm_vụ
-    AND xác_thực_đủ_mạnh_và_đủ_mới
-    AND bằng_chứng_rủi_ro_còn_dùng_được
+refund_accepted =
+    valid_identity
+    AND permitted_on_payment
+    AND valid_tenant_and_unit_scope
+    AND permitted_state
+    AND valid_amount_and_currency
+    AND sufficient_refund_budget
+    AND satisfies_separation_of_duties
+    AND strong_and_fresh_authentication
+    AND usable_risk_evidence
 ```
 
-Đây là chính sách của ví dụ, chưa phải biểu thức có thể sao chép nguyên vẹn cho mọi nghiệp vụ hoàn tiền.
+This is the example's policy, not an expression to copy verbatim into every refund workflow.
 
-## 4. Nguồn gốc của ngữ cảnh quan trọng hơn tên thuộc tính
+## 4. The provenance of context matters more than attribute names
 
-Một request có thể gửi `trusted=true`, `role=finance` hoặc `risk=low`. Các trường đó không trở thành ngữ cảnh đáng tin cậy chỉ vì có tên giống dữ liệu bảo mật.
+A request might send `trusted=true`, `role=finance`, or `risk=low`. Those fields do not become trusted context merely because they share names with security data.
 
-| Thuộc tính | Nguồn phù hợp | Nguồn không đủ tin cậy để tự cấp quyền |
+| Attribute | Appropriate source | Source not trustworthy enough to self-authorize |
 | --- | --- | --- |
-| Danh tính và tenant | Kết quả xác thực đã được server kiểm tra | `actorId`, `tenantId` tùy ý trong body |
-| Quyền hiệu lực | Nguồn cấp quyền và quan hệ được hệ thống tin cậy | Danh sách role do client tự khai |
-| Đơn vị sở hữu payment | Dữ liệu nghiệp vụ có thẩm quyền | `departmentId` gửi kèm để được chọn policy nhẹ hơn |
-| Trạng thái và số tiền còn được hoàn | Dữ liệu hiện tại được đọc theo giao thức transaction | Snapshot trên trình duyệt |
-| Thời điểm kiểm tra | Nguồn thời gian server được chọn rõ ràng | Đồng hồ hoặc timestamp do client gửi |
-| Mức và thời điểm xác thực | Bằng chứng xác thực đã được kiểm tra ngữ nghĩa | Header `X-MFA: true` do client đặt |
-| Kết quả rủi ro | Dịch vụ đánh giá được tin cậy, ràng buộc đúng input | Một giá trị `riskScore` trong request |
-| Kênh truy cập | Ngữ cảnh kết nối hoặc định tuyến đã được xác thực | Header tùy ý như `X-Trusted-Channel` |
+| Identity and tenant | Server-verified authentication result | Arbitrary `actorId`, `tenantId` in body |
+| Effective permissions | Trusted authority and relationship store | Self-declared role list from client |
+| Unit owning payment | Authoritative business data | Accompanying `departmentId` attempting to select a looser policy |
+| State and refundable balance | Current data read under transaction protocol | Browser snapshot |
+| Check timestamp | Clearly chosen authoritative server clock | Client-sent clock or timestamp |
+| Authentication level and time | Semantically verified authentication evidence | Client-set `X-MFA: true` header |
+| Risk outcome | Trusted evaluation service bound to exact inputs | A `riskScore` value in the request |
+| Access channel | Authenticated connection or routing context | Arbitrary header like `X-Trusted-Channel` |
 
-Với mỗi thuộc tính quan trọng, nên xác định được:
+For each critical attribute, identify:
 
 ```text
-giá_trị
-nguồn_phát_hành
-phạm_vi_áp_dụng
-thời_điểm_đánh_giá
-hạn_sử_dụng
-phiên_bản_dữ_liệu_hoặc_chính_sách
-cơ_chế_kiểm_tra_tính_toàn_vẹn
+value
+issuing_source
+applicable_scope
+evaluation_time
+expiration_time
+data_or_policy_version
+integrity_verification_mechanism
 ```
 
-Nếu một thuộc tính bắt buộc không có hoặc không xác định được nguồn, không nên suy diễn một giá trị thuận lợi để tiếp tục cho phép.
+If a required attribute is missing or its source cannot be verified, never infer a favorable value to continue permitting.
 
-### 4.1. Proxy và header mạng
+### 4.1. Proxies and network headers
 
-Địa chỉ IP hoặc thông tin kết nối chỉ có ý nghĩa khi server hiểu rõ đường đi qua proxy. Cần phân biệt metadata do proxy được tin cậy cung cấp với header mà client có thể tự gửi.
+IP addresses or connection details are meaningful only when the server understands the proxy path. Distinguish metadata supplied by a trusted proxy from headers the client can set itself.
 
-Một hệ thống có thể yêu cầu truy cập từ một kênh quản trị được bảo vệ như điều kiện bổ sung. Điều kiện đó không thay thế xác thực người dùng, quyền trên payment và các bất biến tiền tệ.
+A system may require access from a protected admin channel as an additional condition. That condition does not replace user authentication, payment permissions, and monetary invariants.
 
-### 4.2. Không để ngữ cảnh được xác thực cho một đối tượng dùng cho đối tượng khác
+### 4.2. Never reuse context verified for one object on another object
 
-Kết quả rủi ro cho payment A không cấp quyền với payment B. Bằng chứng xác thực hoặc phê duyệt cho số tiền nhỏ cũng không mặc nhiên cho phép số tiền lớn hơn.
+A risk result for payment A does not grant permission for payment B. Authentication or approval evidence for a small amount also does not implicitly permit a larger amount.
 
-Các chứng cứ có phạm vi hẹp cần ràng buộc với những dữ liệu quyết định ý nghĩa: hành động, tenant, đối tượng, chủ thể, số tiền, tiền tệ và phiên bản nội dung theo chính sách.
+Narrowly scoped evidence must bind to the data determining its meaning: action, tenant, object, subject, amount, currency, and content version per policy.
 
-## 5. Mô hình kết quả: cho phép, từ chối và chưa xác định
+## 5. Outcome model: permit, deny, and indeterminate
 
-Một bộ đánh giá nên phân biệt ít nhất:
+An evaluator should distinguish at least:
 
-| Kết quả | Ý nghĩa | Hành vi của đường thực thi |
+| Outcome | Meaning | Execution path behavior |
 | --- | --- | --- |
-| `PERMIT` | Đã đáp ứng các điều kiện được yêu cầu | Chỉ thực hiện nếu các nghĩa vụ bắt buộc cũng được bảo đảm |
-| `DENY` | Có điều kiện rõ ràng không thỏa | Không tạo hiệu ứng nghiệp vụ |
-| `INDETERMINATE` | Không thể đánh giá đủ vì thiếu, lỗi hoặc bằng chứng không dùng được | Không thực thi hành động cần điều kiện đó; trả lỗi phù hợp |
+| `PERMIT` | Required authorization conditions satisfied | Execute only if mandatory obligations are also guaranteed |
+| `DENY` | Explicit condition failed | Produce no business effect |
+| `INDETERMINATE` | Cannot fully evaluate due to missing data, error, or unusable evidence | Do not execute actions requiring that condition; return appropriate error |
 
-Thiếu kết quả rủi ro không tương đương rủi ro thấp. Timeout khi lấy quyền không tương đương còn quyền. Một loại hành động chưa có rule không được tự rơi vào nhánh cho phép.
+A missing risk outcome does not equal low risk. A timeout fetching permissions does not equal still having permission. An action type without rules must not fall into an allow branch.
 
-Nếu có nhiều rule, phải xác định cách kết hợp rõ ràng. Ví dụ có thể yêu cầu mọi điều kiện bắt buộc đều đạt và mọi điều kiện cấm đều không xuất hiện. Không giả định mọi thư viện policy đều có cùng cách xử lý khi một rule cho phép nhưng rule khác từ chối.
+With multiple rules, define combining behavior explicitly. For instance, require all mandatory conditions to pass and no prohibition condition to trigger. Do not assume every policy library behaves the same when one rule permits while another denies.
 
-### 5.1. Nghĩa vụ đi kèm quyết định
+### 5.1. Obligations attached to a decision
 
-Một quyết định có thể đòi hỏi:
+A decision may require:
 
-- Giữ chỗ số tiền hoàn trong cùng transaction.
-- Ghi audit bắt buộc với bằng chứng đã dùng.
-- Chỉ xuất các trường dữ liệu được phép đọc.
-- Phải đi qua phê duyệt độc lập trước khi thực thi.
+- Reserving the refund amount in the same transaction.
+- Writing mandatory audit with the evidence used.
+- Returning only fields permitted for reading.
+- Going through independent approval before execution.
 
-Những yêu cầu này phải được đường thực thi hiểu và thực hiện. Nếu không hỗ trợ một nghĩa vụ bắt buộc, không thể coi `PERMIT` là cho phép bỏ qua nghĩa vụ đó.
+These requirements must be understood and executed by the enforcement path. If a mandatory obligation is unsupported, `PERMIT` cannot be treated as permission to skip that obligation.
 
-Với yêu cầu xác thực tăng cường, thường cần lấy thêm bằng chứng rồi đánh giá lại. Không trả `PERMIT` chỉ vì đã gửi một thông báo yêu cầu xác thực nhưng người dùng chưa hoàn tất.
+For step-up authentication requirements, gather additional evidence and re-evaluate. Never return `PERMIT` merely because an authentication prompt was sent while the user has not completed it.
 
-## 6. Xác thực đủ mới khác với token mới được cấp
+## 6. Fresh authentication differs from a newly issued token
 
-Một access token vừa được làm mới không chứng minh người dùng vừa thực hiện xác thực tăng cường. Cần dựa trên bằng chứng và ngữ nghĩa của hệ thống xác thực, không chỉ thời điểm phát hành token.
+A recently refreshed access token does not prove the user recently performed step-up authentication. Decisions must rely on evidence and semantics from the authentication system, not solely token issuance time.
 
-Ví dụ chính sách yêu cầu một phương thức xác thực đủ mạnh được thực hiện trong khoảng thời gian gần đây. Điều kiện có thể có dạng:
+For example, policy requires a sufficiently strong authentication method completed recently. The condition might look like:
 
 ```text
-phương_thức_xác_thực_thỏa_chính_sách
+auth_method_meets_policy
 AND authn_time <= checked_at
 AND checked_at - authn_time <= max_authn_age
 ```
 
-Server phải kiểm tra nguồn và cách diễn giải bằng chứng. Một tên phương thức hoặc mức bảo đảm trong claim chỉ có ý nghĩa theo hợp đồng với bên phát hành đã được cấu hình tin cậy.
+The server must verify the source and interpretation of the evidence. A method name or assurance level in a claim has meaning only under the contract with a trusted configured issuer.
 
-Nếu thời điểm xác thực nằm trong tương lai ngoài giới hạn sai lệch cho phép, không được coi tuổi xác thực âm là bằng chứng rất mới. Cần xử lý như dữ liệu không hợp lệ hoặc chưa xác định theo chính sách.
+If the authentication timestamp lies in the future beyond allowed clock skew, never treat a negative authentication age as very fresh evidence. Handle it as invalid or indeterminate data per policy.
 
-Độ mới cũng cần kiểm tra ở đúng điểm nhận hành động. Người dùng có thể hoàn tất xác thực rồi để màn hình mở rất lâu; UI vẫn hiện biểu tượng đã xác thực không giữ quyền mãi.
+Freshness must also be checked at the exact point of accepting the action. A user may complete authentication and leave the screen open for hours; an authenticated badge still visible in the UI does not preserve permission forever.
 
-## 7. Thời điểm quyết định và tính nhất quán
+## 7. Decision timing and consistency
 
-### 7.1. Đừng kiểm tra một ngữ cảnh rồi ghi trên ngữ cảnh khác
+### 7.1. Do not check one context and write against another
 
-Một cuộc đua đơn giản:
-
-```text
-T1 đọc payment còn được hoàn 1 triệu.
-T2 nhận một khoản hoàn khác, giữ hết 1 triệu.
-T1 dùng kết quả cũ để nhận thêm 1 triệu.
-```
-
-Người dùng có quyền hợp lệ ở cả hai request, nhưng bất biến tài chính bị phá. Contextual authorization không giải quyết concurrency nếu dữ liệu và quyền không được bảo vệ tại lúc nhận hiệu ứng.
-
-Một cuộc đua khác:
+A simple race:
 
 ```text
-T1 kiểm tra nhân viên thuộc đơn vị A.
-T2 chuyển payment sang đơn vị B hoặc thu hồi phạm vi quyền.
-T1 vẫn ghi thay đổi dựa trên kết quả cũ.
+T1 reads payment with 1 million refundable remaining.
+T2 accepts another refund, reserving the full 1 million.
+T1 uses stale result to accept another 1 million.
 ```
 
-Cần xác định phần ngữ cảnh nào được giữ ổn định bằng transaction, khóa, phiên bản hoặc giao thức kiểm tra lại.
+The user holds valid permission on both requests, yet the financial invariant breaks. Contextual authorization does not solve concurrency if data and permissions are unprotected when effects are accepted.
 
-### 7.2. Điểm cấp quyền phải được định nghĩa
-
-Trong ví dụ của bài, quyền được đánh giá tại một gate cục bộ: sau khi khóa trạng thái cấp quyền và payment, service lấy thời gian kiểm tra mới, đánh giá policy và nhận yêu cầu trong cùng transaction.
-
-Nếu transaction commit thành công, một refund command bền vững được tạo. Nếu transaction thất bại, không có lần nhận hoàn tiền thành công.
-
-Đây không phải cam kết rằng mọi thuộc tính tiếp tục đúng mãi về sau. Cần định nghĩa command đã được nhận được phép tiếp tục trong điều kiện nào, có deadline riêng hay phải đánh giá lại trước dispatch.
-
-### 7.3. Ngữ cảnh từ hệ thống ngoài có giới hạn nhất quán
-
-Một annotation transaction không làm cơ sở dữ liệu nghiệp vụ, IAM và dịch vụ rủi ro trở thành một transaction chung.
-
-Với mỗi nguồn ngoài, cần chọn rõ:
-
-- Snapshot đã xác thực nào được chấp nhận và trong bao lâu.
-- Những trường nào phải khớp dữ liệu hiện tại.
-- Thay đổi hoặc thu hồi có độ trễ tối đa theo hợp đồng nào.
-- Khi không đáp ứng được giới hạn đó thì từ chối hay chuyển bước xác minh khác.
-
-Nếu yêu cầu bắt buộc thu hồi quyền có hiệu lực tức thời tại mọi điểm thực thi, một role cũ trong token tự chứa không tự đáp ứng yêu cầu ấy. Phải có cơ chế cấp quyền và thu hồi phù hợp với mức bảo đảm mong muốn.
-
-## 8. Chuẩn bị ngữ cảnh mà không giữ transaction qua lời gọi mạng
-
-Một quy trình thực tế có thể tách thành hai giai đoạn:
+Another race:
 
 ```text
-Trước transaction:
-  lấy hoặc chuẩn bị bằng chứng rủi ro từ nguồn được tin cậy
-  kiểm tra nguồn phát hành và lưu bằng chứng bất biến nếu cần
-
-Trong transaction:
-  khóa dữ liệu quyền và đối tượng theo thứ tự thống nhất
-  đọc dữ liệu hiện tại
-  kiểm tra bằng chứng vẫn khớp input và còn hiệu lực
-  đánh giá policy
-  nhận hiệu ứng, ghi audit và outbox
+T1 checks employee belongs to unit A.
+T2 moves payment to unit B or revokes scope.
+T1 still writes change based on stale result.
 ```
 
-Nếu payment thay đổi sau khi đánh giá rủi ro, bằng chứng cũ có thể không còn dùng được. Server phải yêu cầu đánh giá lại thay vì giữ kết quả “rủi ro thấp” cho một nội dung khác.
+Identify which parts of context are stabilized via transactions, locks, versions, or re-verification protocols.
 
-Một bằng chứng rủi ro minh họa:
+### 7.2. The authorization point must be defined
+
+In this lesson's example, permissions are evaluated at a local gate: after locking authorization state and the payment, the service acquires a fresh check timestamp, evaluates policy, and accepts the request within the same transaction.
+
+If the transaction commits, a durable refund command is created. If the transaction fails, no accepted refund exists.
+
+This does not guarantee every attribute remains true forever afterward. Define under what conditions an accepted command may continue, whether it has a separate deadline, or whether it must be re-evaluated before dispatch.
+
+### 7.3. Context from external systems has consistency limits
+
+A transaction annotation does not unify the business database, IAM, and risk service into one shared transaction.
+
+For each external source, decide explicitly:
+
+- Which verified snapshot is acceptable and for how long.
+- Which fields must match current data.
+- What maximum delay applies to changes or revocations under the contract.
+- When limits cannot be met, whether to reject or route to another verification step.
+
+If policy requires permission revocation to take effect immediately at every execution point, an outdated role inside a self-contained token cannot meet that requirement on its own. Provisioning and revocation mechanisms matching the desired assurance are required.
+
+## 8. Preparing context without holding transactions across network calls
+
+A practical workflow can split into two stages:
+
+```text
+Before transaction:
+  fetch or prepare risk evidence from trusted source
+  verify issuer and store immutable evidence if needed
+
+Inside transaction:
+  lock permission data and object in consistent order
+  read current data
+  verify evidence still matches inputs and remains valid
+  evaluate policy
+  accept effect, write audit and outbox
+```
+
+If the payment changes after risk assessment, stale evidence may no longer be usable. The server must require re-evaluation rather than keeping a “low risk” outcome for different content.
+
+An illustrative risk evidence record:
 
 ```text
 RiskEvidence = {
@@ -256,43 +256,43 @@ RiskEvidence = {
 }
 ```
 
-`input_digest` do server tính từ dữ liệu canonical cần bảo vệ. Nếu thời hạn của bằng chứng hoặc hạn tuổi dữ liệu không còn thỏa tại gate, bằng chứng phải bị từ chối dù chữ ký vẫn đúng.
+`input_digest` is computed by the server from canonical protected data. If evidence expiration or data age no longer satisfies the gate, the evidence must be rejected even if its signature is still valid.
 
-Kết quả rủi ro là một đầu vào của quyết định, không phải một quyền tổng quát có thể thay thế tenant, quan hệ đối tượng hoặc hạn mức.
+A risk result is one decision input, never a blanket permission able to replace tenant, object relationship, or limits.
 
-## 9. Ví dụ Java: nhận hoàn tiền bằng ngữ cảnh đáng tin cậy
+## 9. Java example: accepting a refund with trusted context
 
-### 9.1. Giả định
+### 9.1. Assumptions
 
-Ví dụ dùng Spring transaction và một cơ sở dữ liệu chung cho dữ liệu cấp quyền cục bộ, payment, refund command, audit và outbox.
+The example uses Spring transactions and a shared database for local authorization state, payment, refund commands, audit, and outbox.
 
-- Mọi thay đổi quyền cục bộ của chủ thể tuân theo giao thức khóa tương ứng.
-- Mọi thao tác nhận hoặc thay đổi số tiền hoàn của payment khóa cùng bản ghi payment.
-- Thứ tự khóa nhất quán là quyền chủ thể trước, payment sau; các đường liên quan phải tuân thủ để giảm nguy cơ deadlock.
-- Risk evidence đã được lấy và xác thực trước; trong transaction chỉ kiểm tra bản bất biến và mức phù hợp hiện tại.
-- Ví dụ có hạn mức từng lệnh và ngân sách hoàn của payment; chưa triển khai hạn mức tổng theo ngày.
-- Số tiền dùng đơn vị nhỏ nhất cùng mã tiền tệ, không dùng số thực nhị phân để so sánh hạn mức.
+- All changes to a subject's local permissions follow the corresponding locking protocol.
+- All operations accepting or altering a payment's refund amount lock the same payment record.
+- Consistent lock order is subject authorization first, payment second; related paths must obey this to reduce deadlock risk.
+- Risk evidence was fetched and verified beforehand; inside the transaction only immutable records and current suitability are checked.
+- The example has per-command limits and a payment refund budget; aggregate daily limits are not yet implemented.
+- Monetary amounts use minor units with matching currency codes, never binary floating-point numbers for limit comparisons.
 
-### 9.2. Trình tự xử lý
+### 9.2. Processing sequence
 
 ```text
 BEGIN
-  1. Khóa trạng thái cấp quyền cục bộ của chủ thể.
-  2. Khóa payment trong tenant.
-  3. Kiểm tra quyền đọc lại kết quả của request thuộc phạm vi này.
-  4. Nếu có idempotency thành công cùng nội dung: trả biên nhận cũ.
-  5. Kiểm tra version và dựng ngữ cảnh từ dữ liệu hiện tại.
-  6. Lấy thời điểm gate và đánh giá policy.
-  7. Nếu cho phép và hỗ trợ đủ nghĩa vụ:
-       giữ chỗ số tiền hoàn
-       tạo refund command
-       ghi audit, outbox và biên nhận idempotency
+  1. Lock subject's local authorization state.
+  2. Lock payment within tenant.
+  3. Check permission to re-read this request's outcome within scope.
+  4. If completed idempotency exists with same content: return old receipt.
+  5. Check version and build context from current data.
+  6. Capture gate timestamp and evaluate policy.
+  7. If permitted and all obligations are supported:
+       reserve refund amount
+       create refund command
+       write audit, outbox, and idempotency receipt
 COMMIT
 ```
 
-### 9.3. Service minh họa
+### 9.3. Illustrative service
 
-Các repository, policy và kiểu dữ liệu trong ví dụ cần được triển khai cho hệ thống cụ thể. Constructor injection được lược bỏ; đây không phải ứng dụng hoàn chỉnh có thể chạy độc lập.
+Repositories, policies, and types in the example need implementation for a specific system. Constructor injection is omitted; this is not a standalone runnable application.
 
 ```java
 @Service
@@ -326,8 +326,8 @@ public class ContextualRefundService {
                 actor.tenantId(), command.paymentId())
             .orElseThrow(PaymentNotFoundException::new);
 
-        // Quyền đọc biên nhận hiện tại khác với việc cấp quyền
-        // nhận một khoản hoàn mới. Cả hai đều kiểm tra theo đối tượng.
+        // Permission to read current receipt differs from permission
+        // to accept a new refund. Both are checked per object.
         policy.requireReceiptAccess(actor, authorization, payment);
 
         CommandScope scope = new CommandScope(
@@ -351,7 +351,7 @@ public class ContextualRefundService {
         RiskEvidence evidence = riskEvidence.loadImmutable(
                 command.riskEvidenceId());
 
-        // Lấy thời gian sau khi đã qua các điểm chờ khóa cần thiết.
+        // Capture timestamp after passing required lock waits.
         Instant checkedAt = databaseTime.currentInstant();
 
         RefundContext context = contexts.fromTrustedSources(
@@ -391,15 +391,15 @@ public class ContextualRefundService {
 }
 ```
 
-Các dependency `final` phải được khởi tạo qua constructor trong mã thực tế. Với Spring transaction qua proxy thông thường, lời gọi phải đi qua bean được quản lý để annotation có hiệu lực. Tất cả repository phải tham gia đúng transaction manager đã giả định.
+`final` dependencies must be initialized via constructor in real code. With standard proxy-based Spring transactions, calls must pass through a managed bean for the annotation to take effect. All repositories must participate in the assumed transaction manager.
 
-`fromTrustedSources()` không có nghĩa mọi trường trong command đều đáng tin. Command cung cấp ý định như số tiền đề nghị; factory phải kiểm tra phạm vi evidence, lấy dữ liệu sở hữu từ payment và không cho client ghi đè thuộc tính do server quản lý.
+`fromTrustedSources()` does not mean every field in the command is trusted. The command supplies intents like the proposed amount; the factory must verify evidence scope, fetch ownership data from the payment, and prevent clients from overriding server-managed properties.
 
-`requireAllSupported()` chỉ kiểm tra khả năng thực hiện các nghĩa vụ. Service vẫn phải thực hiện chúng thật sự. Trong mẫu này, giữ chỗ, ghi audit và tạo outbox là những bước bắt buộc trong cùng transaction; nếu một bước thất bại, toàn bộ lần nhận hoàn phải rollback.
+`requireAllSupported()` only checks capability to fulfill obligations. The service must still actually execute them. In this pattern, reserving balance, writing audit, and creating outbox entries are mandatory steps in the same transaction; if one fails, the entire refund acceptance must roll back.
 
-### 9.4. Cập nhật ngân sách hoàn có điều kiện
+### 9.4. Conditional refund budget update
 
-Ví dụ SQL minh họa:
+Illustrative SQL example:
 
 ```sql
 UPDATE payment
@@ -416,271 +416,271 @@ WHERE tenant_id = :tenantId
       captured_minor - refunded_minor - refund_reserved_minor;
 ```
 
-Các dấu `:` biểu diễn tham số bind của lớp truy cập dữ liệu. Số dòng cập nhật phải bằng 1. Schema và các đường ghi liên quan phải giữ các số tiền không âm, giới hạn biểu diễn hợp lệ và nhất quán với số tiền đã thu.
+Colons `:` represent bound parameters in the data access layer. Affected rows must equal 1. Schema and related write paths must keep amounts non-negative, within valid representation bounds, and consistent with captured amounts.
 
-Điều kiện SQL này bảo vệ ngân sách của payment. Nó không thay thế kiểm tra quyền theo đơn vị, độ mới xác thực, phân tách nhiệm vụ hoặc risk evidence. Ngược lại, một kết quả `PERMIT` cũng không thay thế điều kiện ngân sách tại cập nhật.
+This SQL condition protects the payment's budget. It does not replace unit-permission checks, authentication freshness, separation of duties, or risk evidence. Conversely, a `PERMIT` outcome does not replace the budget condition at update time.
 
-### 9.5. Giới hạn của ví dụ
+### 9.5. Limitations of the example
 
-Hai refund command khác key vẫn có thể cùng hợp lệ nếu còn ngân sách. Nếu nghiệp vụ quy định chỉ một khoản hoàn cho một yêu cầu hỗ trợ hoặc một refund intent, cần thêm định danh nghiệp vụ ổn định, kiểm tra quan hệ và ràng buộc duy nhất tương ứng.
+Two refund commands with different keys can still both succeed if sufficient budget remains. If business rules specify only one refund per support ticket or refund intent, add a stable business identifier, relationship check, and corresponding uniqueness constraint.
 
-Không được suy ra “không hoàn trùng theo mọi ý nghĩa nghiệp vụ” chỉ từ idempotency key của API. Idempotency chống retry của một command; quy tắc duy nhất theo vụ việc là một bất biến khác.
+Never infer “no duplicate refunds in every business sense” solely from the API idempotency key. Idempotency prevents retries of one command; case-level uniqueness is a separate invariant.
 
-## 10. Hạn mức, tiền tệ và ngữ cảnh sử dụng chung
+## 10. Limits, currencies, and shared contexts
 
-### 10.1. Hạn mức của chủ thể phải có phạm vi và đơn vị
+### 10.1. Subject limits must carry scope and units
 
-Một giá trị `limit=1000000` thiếu mã tiền tệ hoặc loại hành động có thể bị áp dụng sai. Cần biết hạn mức dành cho hành động nào, trong đơn vị nào, theo loại tiền nào và tại phiên bản chính sách nào.
+A value `limit=1000000` lacking a currency code or action type can be misapplied. You must know which action the limit applies to, in which unit, in which currency, and under which policy version.
 
-Nếu hệ thống hỗ trợ chuyển đổi tiền tệ, cần nguồn tỷ giá và quy tắc làm tròn theo chính sách. Không lấy tỷ giá từ client để so sánh hạn mức nhạy cảm.
+If the system supports currency conversion, specify the exchange-rate source and rounding rules per policy. Never take exchange rates from the client for sensitive limit comparisons.
 
-### 10.2. Hạn mức tổng không chỉ là một thuộc tính để đọc
+### 10.2. Aggregate limits are not just a read-only attribute
 
-Giả sử một người còn được nhận xử lý 5 triệu trong ngày. Hai request đồng thời cùng thấy số còn lại là 5 triệu có thể nhận tổng cộng 10 triệu nếu không giữ chỗ hạn mức.
+Suppose an operator has 5 million remaining daily refund capacity. Two concurrent requests both seeing 5 million remaining could accept 10 million total if capacity is not reserved.
 
-Khi áp dụng hạn mức tổng, việc nhận command cần giữ chỗ phần sử dụng trong cùng giao thức concurrency với các request khác. Việc hoàn trả quota sau thất bại cũng phải có điều kiện và chống xử lý lặp.
+When enforcing aggregate limits, accepting a command must reserve usage within the same concurrency protocol across requests. Releasing quota after failure must also be conditional and protected against duplicate processing.
 
-### 10.3. Ranh giới kỳ hạn mức phải được xác định
+### 10.3. Limit period boundaries must be defined
 
-“Theo ngày” cần múi giờ hoặc kỳ tính cụ thể. Nếu giao dịch chờ khóa qua nửa đêm, phải biết nó thuộc bucket nào tại gate, và kiểm tra lại khi bucket hoặc chính sách không còn khớp.
+“Daily” requires a specific time zone or accounting period. If a transaction waits on a lock across midnight, know which bucket it belongs to at the gate, and re-verify when the bucket or policy no longer matches.
 
-Không chọn bucket theo thời gian client gửi rồi dùng một mốc server khác để cấp quyền mà không kiểm tra sự nhất quán.
+Do not pick a bucket using client-supplied time and authorize against a different server timestamp without checking consistency.
 
-## 11. Quyền của dịch vụ và quyền được ủy nhiệm
+## 11. Service permissions and delegated permissions
 
-Khi dịch vụ gọi thay người dùng, có ít nhất hai câu hỏi:
+When a service calls on a user's behalf, there are at least two questions:
 
-- Dịch vụ có được phép thực hiện loại lời gọi này không?
-- Người dùng hoặc chủ thể ủy nhiệm có quyền trên đối tượng và hành động cụ thể không?
+- Is the service allowed to make this kind of call?
+- Does the user or delegator have permission on the specific object and action?
 
-Trong mô hình gọi thay, quyền kết quả thường cần bị giới hạn bởi cả hai phạm vi, thay vì lấy hợp của quyền người dùng và toàn bộ quyền của service account.
+In an act-on-behalf model, effective permissions typically must be bounded by both scopes, rather than taking the union of user permissions and the service account's full privileges.
 
-Ví dụ một worker có quyền kỹ thuật gọi nhà cung cấp hoàn tiền không được dùng quyền đó để chấp nhận tùy ý một refund request từ người không có quyền trên payment.
+For example, a worker holding technical permission to call the refund provider must not use that privilege to arbitrarily accept a refund request from someone lacking permissions on the payment.
 
-Một thông điệp bền vững nên tham chiếu refund command đã được nhận và dữ liệu được ràng buộc. Không để payload queue tùy ý thay amount, currency hoặc payment ID rồi dựa vào quyền rộng của worker để thực thi.
+A durable message should reference an accepted refund command and its bound data. Never let an arbitrary queue payload change amount, currency, or payment ID and rely on the worker's broad authority to execute it.
 
-Nếu phát hành một decision token hoặc permit nội bộ, cần giới hạn rõ:
+If issuing an internal decision token or permit, explicitly constrain:
 
 ```text
-chủ thể và chuỗi gọi thay
-dịch vụ được phép dùng
-hành động
-tenant và đối tượng
-digest hoặc version nội dung
-thời hạn
+subject and act-on-behalf chain
+permitted calling services
+action
+tenant and object
+content digest or version
+expiration
 policy revision
-command hoặc intent liên quan
-các nghĩa vụ bắt buộc
+related command or intent
+mandatory obligations
 ```
 
-Chữ ký hợp lệ chỉ bảo vệ những gì được ký theo hợp đồng; nó không tự biến permit thành quyền dùng trên mọi đối tượng hoặc mọi thời điểm.
+A valid signature only protects what is signed under the contract; it does not turn a permit into authority for any object or any time.
 
-## 12. Công việc bất đồng bộ: đánh giá ở lúc nhận hay lúc chạy?
+## 12. Asynchronous work: evaluate at acceptance or execution?
 
-Một refund command có thể được nhận lúc người dùng còn quyền nhưng được worker xử lý sau đó. Chính sách phải trả lời việc thu hồi quyền trong khoảng đó ảnh hưởng ra sao.
+A refund command may be accepted while the user still has permission and then processed by a worker later. Policy must answer how revoking permission in that interval affects it.
 
-### 12.1. Quyền được xác lập khi nhận command
+### 12.1. Permission established at command acceptance
 
-Theo lựa chọn này, command đã được nhận hợp lệ trở thành nghĩa vụ hệ thống. Worker xử lý đúng command trong phạm vi được cấp, dù phiên đăng nhập người dùng đã kết thúc.
+Under this choice, a validly accepted command becomes a system obligation. The worker processes the exact command within granted scope even after the user's login session ends.
 
-Cần bảo vệ nội dung command, định danh hiệu ứng, thời hạn riêng nếu có và điều kiện hủy. Việc token người dùng hết hạn không tự chứng minh phải bỏ một khoản hoàn đã được nhận.
+Protect command contents, effect identifier, any separate deadline, and cancellation conditions. A user token expiring does not automatically justify dropping an accepted refund.
 
-### 12.2. Bắt buộc đánh giá lại trước bước nhạy cảm
+### 12.2. Mandatory re-evaluation before sensitive steps
 
-Một số nghiệp vụ yêu cầu quyền, hạn mức hoặc tín hiệu rủi ro phải còn phù hợp trước dispatch. Khi đó worker phải lấy ngữ cảnh mới theo giao thức, xử lý trường hợp thiếu quyền và theo dõi việc giải phóng reservation an toàn.
+Some workflows require permissions, limits, or risk signals to remain valid before dispatch. The worker must then fetch fresh context per protocol, handle missing permissions, and safely track reservation release.
 
-Không tạo command mới chỉ vì phải đánh giá lại. Nếu lệnh trước đã được gửi nhưng chưa rõ kết quả, phải đối soát trước khi mở đường thực hiện một hiệu ứng khác.
+Never create a new command simply because re-evaluation was required. If a prior instruction was already sent with an unknown outcome, reconcile before opening a path to another effect.
 
-### 12.3. Đánh giá lại cũng có ranh giới
+### 12.3. Re-evaluation also has boundaries
 
-Kiểm tra trạng thái rồi gọi HTTP vẫn có khoảng đua với thay đổi quyền hoặc hủy. Nếu hợp đồng cần kiểm soát đến điểm bên ngoài chấp nhận, cần giao thức hỗ trợ ở ranh giới đó, không chỉ một kiểm tra thêm trong worker.
+Checking state and then making an HTTP call still has a race window against permission changes or cancellation. If the contract requires control up to the point the external party accepts, protocols supporting that boundary are needed, not just an extra check inside the worker.
 
-Không tuyên bố một lần `authorize()` làm cho mọi hệ thống liên quan giữ nguyên ngữ cảnh đến khi xử lý hoàn tất.
+Never claim a single `authorize()` call freezes context across all connected systems until processing finishes.
 
-## 13. Cache, phiên bản chính sách và điểm thực thi
+## 13. Caching, policy versions, and enforcement points
 
-### 13.1. Không cache quyết định quá rộng
+### 13.1. Do not cache decisions too broadly
 
-Cache theo `userId + role` có thể tái sử dụng quyết định cho tenant, payment, số tiền hoặc hành động khác. Cache theo user và object nhưng bỏ qua version cũng có thể giữ một quyền đã không còn phù hợp.
+Caching by `userId + role` can reuse a decision for a different tenant, payment, amount, or action. Caching by user and object while ignoring version can also preserve stale permissions.
 
-Nếu cache một phần quyết định, cần xác định đầy đủ khóa, thời hạn và cách xử lý thay đổi quyền, nội dung, risk evidence hoặc policy revision. Chỉ giảm TTL không bảo đảm thu hồi tức thời.
+If caching partial decisions, define complete keys, expiration, and handling of changes to permissions, content, risk evidence, or policy revisions. Reducing TTL alone does not guarantee immediate revocation.
 
-Đường nhận hiệu ứng nhạy cảm thường cần kiểm tra nguồn dữ liệu có mức nhất quán phù hợp. Cache để hiển thị nút không được trở thành bằng chứng cuối cùng cho việc thực thi.
+Paths accepting sensitive effects generally need to read data sources at an appropriate consistency level. Caches used to display UI buttons must never become final proof for execution.
 
-### 13.2. Chính sách cũng là dữ liệu cần được quản lý
+### 13.2. Policies are also managed data
 
-Thay rule có thể làm tăng hoặc giảm quyền thực tế. Cần quản lý phiên bản, kiểm tra trước khi áp dụng, phân quyền thay đổi và ghi audit.
+Changing rules can widen or narrow effective permissions. Versioning, pre-rollout testing, change authorization, and auditing are required.
 
-Một decision nên ghi policy revision đã dùng. Nếu đang triển khai nhiều phiên bản service, cần xác định phiên bản policy nào có thẩm quyền tại gate; không để hai đường thực hiện cùng một hành động dùng các mặc định trái nhau.
+A decision should record the policy revision used. When deploying multiple service versions, define which policy version is authoritative at the gate; do not let two paths executing the same action apply conflicting defaults.
 
-Nếu thuộc tính hoặc obligation mới chưa được phiên bản cũ hiểu, phải có hành vi tương thích an toàn theo thiết kế. Không bỏ qua dữ liệu chưa hiểu rồi coi như đã đáp ứng điều kiện.
+If a new attribute or obligation is not yet understood by an older version, design safe compatibility behavior. Never ignore unrecognized data and treat the condition as satisfied.
 
-### 13.3. Điểm áp dụng quyết định phải bao phủ mọi đường vào
+### 13.3. Decision enforcement points must cover every entry path
 
-Controller HTTP không phải đường vào duy nhất. Cần bảo vệ cả API quản trị, consumer queue, batch job, import và công cụ hỗ trợ có thể tạo cùng hiệu ứng nghiệp vụ.
+HTTP controllers are not the only entry point. Admin APIs, queue consumers, batch jobs, imports, and support tools capable of producing the same business effect must all be protected.
 
-Không cho một đường “nội bộ” tự bỏ kiểm tra chỉ vì request đến từ một service account có quyền rộng. Phạm vi và ngữ cảnh ủy nhiệm vẫn phải được xác thực theo hợp đồng của đường đó.
+Never let an “internal” path skip checks merely because the request arrives from a broadly privileged service account. Scope and delegation context must still be verified per that path's contract.
 
-## 14. Batch, danh sách và dữ liệu đầu ra
+## 14. Batch, lists, and output data
 
-### 14.1. Không cấp quyền cả batch bằng một phần tử đại diện
+### 14.1. Do not authorize an entire batch using one representative item
 
-Một batch có thể chứa payment thuộc nhiều tenant, đơn vị, trạng thái hoặc mức tiền. Quyền trên payment đầu tiên không bao phủ phần còn lại.
+A batch may contain payments across different tenants, units, states, or amounts. Permission on the first payment does not cover the rest.
 
-Cần định nghĩa batch thành công toàn bộ hay cho kết quả từng phần. Với mỗi phần tử vẫn phải kiểm tra đối tượng và ngữ cảnh; với hạn mức tổng còn phải bảo vệ tổng phần được nhận theo cơ chế concurrency phù hợp.
+Define whether the batch succeeds atomically or produces per-item results. Each item must still pass object and context checks; with aggregate limits, total accepted amounts must be protected via an appropriate concurrency mechanism.
 
-Không kiểm tra toàn bộ batch ở một thời điểm rồi ghi từng phần rất lâu sau đó mà không kiểm tra lại điều kiện cần thiết.
+Do not validate an entire batch at one time and then persist items piecemeal much later without re-checking necessary conditions.
 
-### 14.2. Quyền đọc có thể phụ thuộc loại dữ liệu được trả
+### 14.2. Read permissions may depend on returned data type
 
-Một chủ thể có thể được xem trạng thái hoàn tiền nhưng không được xem toàn bộ thông tin thanh toán. Có thể mô hình hóa hành động riêng như `READ_REFUND_SUMMARY` và `READ_PAYMENT_DETAILS`, hoặc nghĩa vụ lọc trường do server thực thi.
+A subject may be permitted to view refund status without viewing full payment details. Model distinct actions like `READ_REFUND_SUMMARY` and `READ_PAYMENT_DETAILS`, or server-enforced field-filtering obligations.
 
-Không tải toàn bộ dữ liệu nhạy cảm về client rồi chỉ ẩn bằng CSS. Bộ đếm, export và endpoint tìm kiếm cũng phải tuân thủ phạm vi, nếu không người dùng có thể suy ra hoặc tải dữ liệu ngoài quyền qua đường khác.
+Never load all sensitive data to the client and hide it only with CSS. Counts, exports, and search endpoints must also honor scope; otherwise users can infer or extract unauthorized data via alternative paths.
 
-### 14.3. Phản hồi từ chối không nên làm lộ ngữ cảnh nhạy cảm
+### 14.3. Denial responses must not leak sensitive context
 
-Backend cần đủ reason code để điều tra, nhưng không nhất thiết trả toàn bộ rule, risk score hoặc thông tin đối tượng của người khác cho client.
+The backend needs sufficient reason codes for investigation, yet it should not return full rules, risk scores, or another user's object info to the client.
 
-Có thể trả thông tin hành động được phép tiếp theo cho người có quyền, chẳng hạn yêu cầu xác thực lại. Với truy cập sai đối tượng, phản hồi phải theo chính sách không tiết lộ của hệ thống.
+Next valid actions may be returned to authorized users, such as requesting re-authentication. For out-of-scope object access, responses must follow the system's non-disclosure policy.
 
-## 15. Audit quyết định theo ngữ cảnh
+## 15. Auditing contextual decisions
 
-Một dấu vết hữu ích nên liên kết được:
+A useful trail should link:
 
-- Chủ thể chuẩn hóa, tài khoản, dịch vụ gọi thay và bằng chứng ủy nhiệm liên quan.
-- Action, tenant, đối tượng và version dữ liệu đã đánh giá.
-- Số tiền và tiền tệ theo mức cần cho audit, tránh sao chép dữ liệu nhạy cảm không cần thiết.
-- Policy revision, thời điểm gate và decision ID.
-- Tham chiếu risk evidence và bằng chứng xác thực, không ghi token nguyên văn.
-- Kết quả, reason code và những nghĩa vụ đã được thực hiện.
-- Refund command hoặc business intent được nhận nếu có.
+- Canonical subject, account, acting service, and relevant delegation evidence.
+- Action, tenant, object, and evaluated data version.
+- Amount and currency to the level needed for audit, avoiding unnecessary copies of sensitive data.
+- Policy revision, gate timestamp, and decision ID.
+- References to risk evidence and authentication evidence, never raw tokens.
+- Outcome, reason code, and executed obligations.
+- Accepted refund command or business intent if any.
 
-Không chỉ ghi `allowed=true`. Khi điều tra một khoản hoàn sai, cần giải thích vì sao quyền được cấp theo dữ liệu nào tại thời điểm đó.
+Never log only `allowed=true`. When investigating a wrongful refund, you must explain why permission was granted based on which data at that moment.
 
-Audit thành công bắt buộc cần commit cùng transaction nhận hiệu ứng. Lần thử bị từ chối hoặc lỗi xác thực có thể cần đường ghi riêng, vì transaction nghiệp vụ bị rollback sẽ hủy các bản ghi cùng transaction.
+Mandatory success audits must commit in the same transaction accepting the effect. Denied attempts or authentication errors may need a separate write path, because rolled-back business transactions discard records within them.
 
-Các tín hiệu có ích gồm:
+Useful operational signals include:
 
-| Tín hiệu | Điều cần kiểm tra |
+| Signal | What to inspect |
 | --- | --- |
-| Nhiều request sai tenant hoặc đơn vị | Dò ID, client lỗi hoặc nguồn scope sai |
-| Risk evidence liên tục không khớp digest | Người dùng đổi nội dung sau đánh giá hoặc cố tái sử dụng chứng cứ |
-| Nhiều lần dùng xác thực quá cũ | UX giữ phiên quá lâu hoặc có replay |
-| Nhiều `INDETERMINATE` | Nguồn thuộc tính đang lỗi, quá hạn hoặc cấu hình policy thiếu |
-| Nhiều xung đột ngân sách sau `PERMIT` | Có đường ghi cạnh tranh hoặc thiếu giao thức khóa |
-| Một service account gọi nhiều đối tượng ngoài chuỗi ủy nhiệm | Có thể có quyền quá rộng hoặc hành vi lạm dụng dịch vụ gọi thay |
-| Khác biệt quyết định giữa các phiên bản service | Policy rollout hoặc điểm thực thi chưa nhất quán |
+| Repeated requests with wrong tenant or unit | ID probing, broken client, or wrong scope source |
+| Risk evidence repeatedly failing digest match | User altering content after evaluation or trying to reuse evidence |
+| Frequent use of stale authentication | UX holding sessions too long or replay attempts |
+| High rate of `INDETERMINATE` | Attribute source failing, timing out, or missing policy config |
+| Frequent budget conflicts after `PERMIT` | Competing write path or missing locking protocol |
+| Service account accessing many objects outside delegation chain | Overly broad privileges or abuse of act-on-behalf service |
+| Decision divergence across service versions | Inconsistent policy rollout or enforcement points |
 
-## 16. Kiểm thử tình huống tấn công logic
+## 16. Testing logic attack scenarios
 
-### 16.1. Kiểm thử nguồn thuộc tính và phạm vi
+### 16.1. Testing attribute provenance and scope
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | What must be proven |
 | --- | --- |
-| Role đúng nhưng payment thuộc tenant khác | Không đọc hoặc nhận hoàn ngoài phạm vi |
-| Cùng tenant nhưng khác đơn vị được giao | Không coi role chung là quyền trên mọi payment |
-| Client tự gửi `risk=low`, `mfa=true` hoặc `trusted=true` | Không làm thay đổi ngữ cảnh tin cậy |
-| Risk evidence của payment A dùng cho B | Không cấp quyền |
-| Evidence cho số tiền nhỏ được dùng cho số tiền lớn | Bị từ chối vì không khớp input hoặc policy |
-| Evidence đúng chữ ký nhưng quá hạn | Không cấp quyền chỉ vì tính toàn vẹn còn đúng |
-| Action chưa có policy hoặc có obligation chưa hỗ trợ | Không tự cho phép |
-| IAM hoặc nguồn thuộc tính bắt buộc không có dữ liệu | Không mặc định thành đủ quyền |
-| Service account gọi thay người không có quyền | Không dùng quyền kỹ thuật để vượt phạm vi người ủy nhiệm |
+| Valid role, payment in different tenant | Cannot read or accept refund outside scope |
+| Same tenant, different assigned unit | Generic role does not grant access to all payments |
+| Client injects `risk=low`, `mfa=true`, or `trusted=true` | Does not alter trusted context |
+| Risk evidence from payment A used for B | Does not grant permission |
+| Evidence for small amount used for large amount | Rejected due to input mismatch or policy |
+| Evidence with valid signature but expired | Does not grant permission solely on integrity |
+| Action lacking policy or having unsupported obligation | Never auto-permits |
+| IAM or mandatory attribute source lacks data | Never defaults to sufficient permission |
+| Service account acting for unauthorized user | Cannot use technical privileges to bypass delegator scope |
 
-### 16.2. Kiểm thử xác thực và thời gian
+### 16.2. Testing authentication and time
 
-Kiểm tra các mốc ngay trước, đúng và sau hạn theo độ chính xác của hệ thống. Với logic thuần Java, dùng `Clock` hoặc abstraction thời gian có thể điều khiển; không dựa vào đồng hồ thật và `sleep`.
+Test immediately before, at, and after boundaries according to system precision. For pure Java logic, use a controllable `Clock` or time abstraction; avoid real wall clocks and `sleep`.
 
-Các trường hợp quan trọng:
+Critical cases:
 
-1. Access token được refresh nhưng xác thực tăng cường đã quá cũ.
-2. Thời điểm xác thực hoặc đánh giá rủi ro nằm trong tương lai ngoài mức cho phép.
-3. Request bắt đầu khi bằng chứng còn hạn nhưng chờ khóa đến sau hạn.
-4. Đồng hồ client đổi hoặc client gửi timestamp lùi về quá khứ.
-5. Giao dịch đi qua ranh giới kỳ hạn mức hoặc khung giờ nghiệp vụ.
+1. Access token refreshed, yet step-up authentication is too old.
+2. Authentication or risk evaluation timestamp lies in the future beyond allowed skew.
+3. Request starts while evidence is valid, but waits on locks past expiration.
+4. Client clock shifts or client sends backdated timestamps.
+5. Transaction crosses limit period boundaries or business hours.
 
-Nếu dùng PostgreSQL, lưu ý `now()` và `CURRENT_TIMESTAMP` phản ánh thời điểm bắt đầu transaction. Một gate yêu cầu thời gian thực sau chờ khóa cần chọn nguồn thời gian phù hợp, chẳng hạn lấy một mốc mới từ `clock_timestamp()` sau khi đã lấy các khóa cần thiết. Test tích hợp cần kiểm tra đúng ngữ nghĩa thời gian của cơ sở dữ liệu, không chỉ mock `Clock` ở Java.
+When using PostgreSQL, note that `now()` and `CURRENT_TIMESTAMP` reflect transaction start time. A gate requiring real time after acquiring locks must pick an appropriate time source, such as taking a fresh timestamp from `clock_timestamp()` after holding needed locks. Integration tests must verify actual database time semantics, not merely mock `Clock` in Java.
 
-### 16.3. Kiểm thử concurrency
+### 16.3. Testing concurrency
 
-Dùng hai transaction độc lập và barrier hoặc latch để điều khiển lịch:
+Use two independent transactions and barriers or latches to control scheduling:
 
 ```text
-A. Hai request cùng muốn nhận phần ngân sách hoàn còn lại.
-   Kết quả: tổng đã hoàn và đang giữ chỗ không vượt số được phép.
+A. Two requests concurrently try to claim remaining refund budget.
+   Outcome: total refunded and reserved never exceeds allowed balance.
 
-B. Quyền cục bộ bị thu hồi cạnh tranh với nhận hoàn.
-   Kết quả: theo thứ tự hợp lệ của giao thức khóa;
-   không dùng một snapshot cũ ngoài hợp đồng đã định nghĩa.
+B. Local permission revoked concurrently with refund acceptance.
+   Outcome: follows a valid serialization order of the locking protocol;
+   never uses a stale snapshot outside the defined contract.
 
-C. Payment đổi trạng thái hoặc đơn vị trong lúc request chờ.
-   Kết quả: gate đánh giá dữ liệu hiện tại sau khi lấy khóa.
+C. Payment changes state or unit while request waits.
+   Outcome: gate evaluates current data after acquiring locks.
 
-D. Risk evidence hết hạn trong lúc chờ khóa.
-   Kết quả: không dùng mốc thời gian lấy trước khi chờ để cấp quyền.
+D. Risk evidence expires while waiting on locks.
+   Outcome: never uses a timestamp captured before waiting to grant permission.
 ```
 
-Không chỉ kiểm tra số tiền cuối cùng; cần kiểm tra refund command, reservation, audit, outbox và lý do từ chối hoặc xung đột liên quan.
+Check not just final balances; verify refund commands, reservations, audits, outbox entries, and related denial or conflict reasons.
 
-### 16.4. Kiểm thử retry và ranh giới commit
+### 16.4. Testing retries and commit boundaries
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | What must be proven |
 | --- | --- |
-| Cùng key và nội dung được gửi lại | Trả command cũ, không giữ chỗ thêm |
-| Cùng key nhưng số tiền hoặc payment khác trong cùng phạm vi key | Xung đột theo hợp đồng idempotency, không diễn giải thành ý định mới |
-| Key mới nhưng cùng intent nghiệp vụ chỉ được hoàn một lần | Ràng buộc intent ngăn tạo hiệu ứng trùng |
-| Audit hoặc outbox bắt buộc ghi lỗi | Không commit phần nhận hoàn còn lại |
-| Response mất sau commit | Retry tìm được biên nhận đã lưu |
-| Provider timeout khi hoàn | Không giải phóng rồi tạo lệnh mới khi kết quả cũ chưa rõ |
-| Quyền thực thi mới bị mất nhưng còn quyền đọc biên nhận | Replay chỉ đọc kết quả cũ theo chính sách, không tạo quyền mới |
-| Quyền đọc biên nhận cũng bị mất | Key không trở thành đường truy cập trái phép |
+| Same key and content replayed | Returns old command, creates no extra reservation |
+| Same key, different amount or payment within key scope | Conflict per idempotency contract, not treated as new intent |
+| New key, same business intent limited to one refund | Intent constraint prevents duplicate effects |
+| Mandatory audit or outbox write fails | Remaining refund acceptance does not commit |
+| Response lost after commit | Retry retrieves saved receipt |
+| Provider timeout during refund | Never releases and creates a new instruction while old outcome is unknown |
+| Execution permission lost, receipt-read permission remains | Replay only reads old outcome per policy, grants no new permission |
+| Receipt-read permission also lost | Key does not become an unauthorized access path |
 
-Trong ví dụ, key có phạm vi theo payment. Nếu cùng chuỗi key dùng trên payment khác, đó là phạm vi khác. Nếu API chọn phạm vi rộng hơn, ràng buộc và test phải phản ánh đúng lựa chọn đó.
+In the example, keys are scoped by payment. Using the same key string on another payment is a different scope. If an API chooses a broader scope, constraints and tests must reflect that choice accurately.
 
-### 16.5. Kiểm thử bằng cách chỉ thay một yếu tố
+### 16.5. Testing by varying a single factor at a time
 
-Từ một ngữ cảnh được cho phép, thay lần lượt từng điều kiện bắt buộc:
+Starting from a permitted context, alter one mandatory condition at a time:
 
-- Đổi sang tenant hoặc đơn vị không được giao.
-- Tăng số tiền vượt hạn mức trong khi giữ các yếu tố khác.
-- Làm bằng chứng xác thực hoặc risk evidence quá hạn.
-- Thay phiên bản nội dung của đối tượng.
-- Bỏ một nghĩa vụ bắt buộc hoặc làm nó thất bại.
+- Switch to an unassigned tenant or unit.
+- Increase amount above limit while keeping other factors constant.
+- Make authentication or risk evidence expired.
+- Change the object's content version.
+- Omit a mandatory obligation or cause it to fail.
 
-Kết quả phải thay đổi theo chính sách mong đợi. Cách kiểm tra này giúp phát hiện rule bị bỏ quên hoặc nhánh `OR` vô tình cho phép một điều kiện yếu thay thế các điều kiện bắt buộc khác.
+Outcomes must shift per expected policy. This test strategy catches forgotten rules or `OR` branches accidentally letting one weak condition override other mandatory ones.
 
-Không phải mọi policy đều đơn điệu trên mọi thuộc tính; ví dụ có thể có phân tầng quyền theo số tiền. Điều cần chứng minh là hành vi phù hợp quy tắc được công bố, không tự đặt một tính chất chung trái với chính sách.
+Not every policy is monotonic across every attribute; for example, tiered permissions may exist by amount. What must be proven is behavior matching published rules, without assuming universal properties contradicting policy.
 
-## 17. Các lỗi thiết kế cần tránh
+## 17. Design mistakes to avoid
 
-| Cách làm | Vì sao tạo lỗ hổng logic | Hướng thay thế |
+| Practice | Why it creates a logic flaw | Alternative |
 | --- | --- | --- |
-| Chỉ kiểm tra role | Không giới hạn đối tượng, trạng thái hoặc điều kiện | Đánh giá chủ thể, action, resource và môi trường |
-| Tin thuộc tính do client tự khai | Người gọi tự tạo điều kiện được phép | Nguồn thuộc tính có thẩm quyền và kiểm tra phạm vi |
-| Xác thực mới bằng cách nhìn thời điểm phát hành token | Token mới không chứng minh người dùng vừa xác thực tăng cường | Bằng chứng xác thực có ngữ nghĩa được kiểm tra |
-| Lỗi lấy policy thì cho chạy tiếp | Thiếu dữ liệu bị biến thành đủ quyền | Kết quả chưa xác định không thực thi hành động cần dữ liệu đó |
-| Kiểm tra một lần trước khi chờ khóa | Ngữ cảnh có thể đã thay đổi tại lúc ghi | Gate với dữ liệu và thời gian phù hợp |
-| `PERMIT` rồi bỏ qua nghĩa vụ | Quyết định bị tách khỏi điều kiện bảo đảm | Thực hiện bắt buộc hoặc từ chối |
-| Cache theo user và role | Tái dùng quyền cho đối tượng hoặc số tiền khác | Khóa cache, version và giới hạn hiệu lực đúng phạm vi |
-| Quyền service account thay mọi quyền người dùng | Dịch vụ trở thành đường vượt quyền | Ràng buộc chuỗi gọi thay và đối tượng |
-| Dùng bằng chứng rủi ro của input cũ | Quyết định thuận lợi áp dụng lên nội dung mới | Digest, version và hạn hiệu lực được đối chiếu |
-| Chỉ kiểm tra refund đã hoàn tất | Lệnh đồng thời vượt ngân sách | Tính cả phần đang được nhận xử lý |
-| Cho rằng idempotency là mọi quy tắc chống trùng | Key mới có thể tạo thêm ý định tương đương | Ràng buộc nghiệp vụ theo intent hoặc vụ việc |
-| Bảo vệ controller nhưng bỏ consumer hoặc batch | Cùng hiệu ứng đi vào qua đường yếu hơn | Cùng chính sách và giao thức ở mọi điểm thực thi |
+| Check only role | Does not constrain object, state, or conditions | Evaluate subject, action, resource, and environment |
+| Trust client-declared attributes | Caller fabricates allow conditions | Authoritative attribute sources and scope checks |
+| Check auth freshness via token issuance time | Fresh token does not prove recent step-up auth | Semantically verified authentication evidence |
+| Proceed when policy fetch fails | Missing data turns into full permission | Indeterminate outcome never executes dependent actions |
+| Check once before waiting on locks | Context may change by write time | Gate with current data and time |
+| `PERMIT` then skip obligations | Decision decoupled from safety guarantees | Mandatory execution or rejection |
+| Cache by user and role | Reuses permissions across objects or amounts | Properly scoped cache keys, versions, and expiration |
+| Service account overrides all user permissions | Service becomes a privilege-escalation path | Constrain act-on-behalf chain and target object |
+| Use risk evidence from old inputs | Favorable outcome applied to new content | Match digest, version, and validity window |
+| Check only completed refunds | Concurrent commands exceed budget | Account for pending accepted reservations |
+| Assume idempotency covers all deduplication | New keys create equivalent duplicate intents | Business constraints by intent or case |
+| Protect controller while skipping consumer or batch | Same effect enters via weaker path | Same policy and protocol at every enforcement point |
 
-## 18. Bài tập thiết kế
+## 18. Design exercise
 
-Thiết kế API hoàn tiền thủ công cho một hệ thống nhiều tenant. Nhân viên chỉ xử lý các payment của đơn vị được giao, có hạn mức từng lệnh và tổng hạn mức theo kỳ. Khoản nhạy cảm cần xác thực tăng cường gần đây và một đánh giá rủi ro ràng buộc với nội dung hoàn.
+Design a manual refund API for a multi-tenant system. Staff handle payments only in assigned units, with per-command limits and periodic aggregate limits. Sensitive amounts require recent step-up authentication and a risk assessment bound to refund contents.
 
-Hãy mô tả:
+Describe:
 
-1. Những thuộc tính nào dùng để cấp quyền, nguồn nào có thẩm quyền cho từng thuộc tính?
-2. Action yêu cầu, phê duyệt và thực thi hoàn tiền khác nhau ra sao?
-3. Gate nằm ở đâu và những dữ liệu nào phải được giữ nhất quán tại gate?
-4. Risk evidence được ràng buộc với payment, số tiền và phiên bản dữ liệu như thế nào?
-5. Hạn mức tổng được giữ chỗ và giải phóng an toàn ra sao khi có concurrency hoặc timeout?
-6. Worker được xử lý command đã nhận theo quyền tại lúc nhận hay phải đánh giá lại? Chính sách xử lý thu hồi quyền là gì?
-7. Retry được phép đọc biên nhận trong điều kiện nào và điều gì ngăn nó tạo một khoản hoàn mới?
-8. Những test nào chứng minh thay tenant, đổi số tiền hoặc dùng bằng chứng quá hạn không thể đi qua một đường nhập khác như batch hoặc queue?
+1. Which attributes are used for authorization, and which source is authoritative for each?
+2. How do request, approve, and execute refund actions differ?
+3. Where is the gate placed, and what data must stay consistent at the gate?
+4. How is risk evidence bound to payment, amount, and data version?
+5. How are aggregate limits safely reserved and released under concurrency or timeouts?
+6. Should workers execute accepted commands using acceptance-time permissions or re-evaluate? What is the policy for permission revocation?
+7. Under what conditions may a retry read a receipt, and what prevents it from creating a new refund?
+8. Which tests prove that switching tenants, altering amounts, or using expired evidence cannot slip through an alternate entry path like batch or queue?
 
-Một thiết kế đạt yêu cầu phải giải thích được vì sao đúng chủ thể được phép làm đúng hành động trên đúng đối tượng trong đúng điều kiện, đồng thời giữ các điều kiện cần thiết nhất quán khi hệ thống thực sự nhận hiệu ứng nghiệp vụ.
+A sound design must explain why the right subject is permitted to perform the right action on the right object under the right conditions, while keeping required conditions consistent when the system actually accepts the business effect.

@@ -1,318 +1,318 @@
-# Cố định phiên bản ứng dụng, công cụ, thành phần phụ thuộc và cấu hình
+# Pinning Application, Tooling, Dependency, and Configuration Versions
 
-Trong chiến lược kiểm thử `VALIDATION_TESTING_STRATEGY`, kết quả kiểm thử chỉ có ý nghĩa khi nhóm biết chính xác phần mềm đã được kiểm tra trong điều kiện nào. Cùng một mã nguồn có thể cho kết quả khác nhau nếu chạy bằng phiên bản runtime khác, thư viện khác, trình duyệt khác, database khác hoặc cấu hình khác. Một lỗi có thể xuất hiện trên máy của một thành viên nhưng không tái hiện được trên CI; một bộ test có thể pass ở staging nhưng thất bại ở production vì hai môi trường đã lệch nhau.
+Within the `VALIDATION_TESTING_STRATEGY` testing strategy, test results are only meaningful when the team knows the exact conditions under which the software was tested. The same source code can yield different outcomes if run on a different runtime version, library, browser, database, or configuration. A bug might reproduce on one developer's machine yet not on CI; a test suite might pass on staging yet fail in production because the two environments drifted apart.
 
-Vì vậy, nhóm cần **cố định và ghi nhận phiên bản ứng dụng, công cụ, thành phần phụ thuộc và cấu hình** trong môi trường kiểm thử. Mục tiêu là làm cho môi trường có thể tái lập, giúp so sánh kết quả giữa các lần chạy, phát hiện thay đổi gây lỗi và điều tra sự cố với đủ bằng chứng. Cố định phiên bản không có nghĩa giữ mọi thành phần cũ mãi mãi. Nhóm cần có cách nâng cấp có chủ đích, kiểm tra tương thích và cập nhật baseline khi thay đổi được phê duyệt.
+Therefore, the team must **pin and record application, tooling, dependency, and configuration versions** in test environments. The goal is making environments reproducible, enabling comparison across runs, detecting breaking changes, and investigating incidents with sufficient evidence. Version pinning does not mean keeping every component outdated forever. The team needs intentional upgrade workflows, compatibility testing, and baseline updates upon approval.
 
-## 1. Vì sao cần cố định môi trường kiểm thử?
+## 1. Why Pin Test Environments?
 
-Môi trường kiểm thử là tập hợp các yếu tố ảnh hưởng đến việc thực thi phần mềm và kết quả kiểm tra. Nó có thể bao gồm:
+A test environment is the set of factors influencing software execution and test outcomes. It may include:
 
-- Artifact hoặc phiên bản ứng dụng đang được kiểm tra.
-- Ngôn ngữ, compiler, runtime, framework và thư viện.
-- Công cụ build, test runner, browser automation và thiết bị.
-- Database, message broker, cache, API và dịch vụ phụ thuộc.
-- Hệ điều hành, container image, hạ tầng và topology mạng.
-- Biến cấu hình, feature flag, locale, timezone và quyền truy cập.
-- Dữ liệu kiểm thử, trạng thái ban đầu và cơ chế tạo/dọn dữ liệu.
+- The application artifact or version under test.
+- Language, compiler, runtime, framework, and libraries.
+- Build tools, test runners, browser automation, and devices.
+- Databases, message brokers, caches, APIs, and dependent services.
+- Operating systems, container images, infrastructure, and network topology.
+- Configuration variables, feature flags, locales, timezones, and access permissions.
+- Test data, initial state, and data creation/cleanup mechanisms.
 
-Nếu những yếu tố này thay đổi mà không được ghi nhận, nhóm khó biết nguyên nhân của một kết quả khác thường. Ví dụ, test API có thể bắt đầu thất bại vì thư viện JSON được nâng cấp tự động; test giao diện có thể thay đổi kết quả do trình duyệt cập nhật; test ngày tháng có thể khác nhau do timezone của máy chạy.
+If these factors change unrecorded, the team struggles to pinpoint why an unusual result occurred. For instance, an API test may start failing because a JSON library upgraded automatically; a UI test's outcome may shift due to a browser update; a date test may differ because of the runner machine's timezone.
 
-Cố định môi trường giúp:
+Pinning environments helps:
 
-- **Tái lập lỗi:** người khác có thể dựng lại các phiên bản và cấu hình tương ứng để xác minh lỗi.
-- **So sánh đáng tin cậy:** thay đổi kết quả giữa hai lần chạy có thể được liên hệ với thay đổi cụ thể.
-- **Phát hiện hồi quy:** giảm nhiễu do môi trường thay đổi ngoài ý muốn.
-- **Phân tích nguyên nhân:** xác định lỗi đến từ mã nguồn, thư viện, công cụ, cấu hình hay hạ tầng.
-- **Kiểm soát phát hành:** biết artifact đã kiểm thử là artifact nào và điều kiện kiểm tra có đại diện cho môi trường đích không.
-- **Hỗ trợ kiểm toán:** cung cấp bằng chứng về phiên bản, nguồn gốc và điều kiện thực hiện kiểm thử.
+- **Reproduce bugs:** others can reconstruct the corresponding versions and configuration to verify defects.
+- **Compare reliably:** outcome differences between two runs can be traced to specific changes.
+- **Detect regressions:** reduces noise from unintended environment changes.
+- **Root-cause analysis:** determines whether a defect originates from source code, libraries, tools, configuration, or infrastructure.
+- **Release control:** knows exactly which artifact was tested and whether test conditions represent the target environment.
+- **Support audits:** provides evidence of versions, provenance, and test execution conditions.
 
-Môi trường ổn định không tự chứng minh phần mềm đúng. Nó làm cho bằng chứng dễ diễn giải hơn. Nhóm vẫn phải kiểm tra các phiên bản và cấu hình được hỗ trợ, thay đổi có chủ đích và hành vi trong điều kiện thực tế.
+A stable environment does not by itself prove software correctness. It makes evidence easier to interpret. Teams still must test supported versions and configurations, intentional changes, and behavior under real conditions.
 
-## 2. Phân biệt cố định phiên bản, tái lập và tương thích
+## 2. Distinguishing Version Pinning, Reproducibility, and Compatibility
 
-Ba khái niệm này liên quan nhưng không đồng nghĩa.
+These three concepts are related but not synonymous.
 
-- **Cố định phiên bản (version pinning):** chỉ định rõ phiên bản hoặc định danh bất biến của một thành phần được sử dụng, ví dụ JDK 21.0.x, phiên bản Playwright, digest của container image hoặc phiên bản API.
-- **Tái lập môi trường (environment reproducibility):** có thể tạo lại môi trường với cùng các thành phần, phiên bản, cấu hình và điều kiện cần thiết để chạy kiểm thử.
-- **Tương thích (compatibility):** các phiên bản thành phần có thể hoạt động cùng nhau theo hợp đồng và giới hạn đã xác định.
+- **Version pinning:** explicitly specifying the version or immutable identifier of a component used, e.g., JDK 21.0.x, Playwright version, container image digest, or API version.
+- **Environment reproducibility:** the ability to recreate an environment with the exact same components, versions, configuration, and conditions needed to run tests.
+- **Compatibility:** component versions being able to work together within defined contracts and limits.
 
-Một file khai báo phiên bản không đảm bảo môi trường tái lập nếu nó bỏ qua hệ điều hành, kiến trúc CPU, biến cấu hình, dịch vụ ngoài hoặc dữ liệu. Tương tự, hai thành phần đều được pin không có nghĩa chúng tương thích với nhau. Nhóm cần kiểm soát cả danh mục thành phần, cấu hình và ma trận tương thích.
+A version manifest file does not guarantee environment reproducibility if it omits the OS, CPU architecture, configuration variables, external services, or data. Likewise, pinning two components does not automatically mean they are compatible with each other. Teams must manage the component inventory, configuration, and compatibility matrix together.
 
-### Ví dụ về môi trường không được cố định
+### Example of an Unpinned Environment
 
-Giả sử dự án khai báo dependency `library-x:2.+`. Máy của lập trình viên tải phiên bản 2.4.1 vào đầu tuần, còn CI tải 2.5.0 vài ngày sau. Nếu bản mới thay đổi cách xử lý null hoặc serialization, cùng mã nguồn có thể cho kết quả khác nhau. Việc pin chính xác phiên bản và dùng lockfile giúp tránh tự động nhận một phiên bản mới giữa hai lần chạy.
+Suppose a project declares dependency `library-x:2.+`. A developer's machine downloads version 2.4.1 early in the week, while CI downloads 2.5.0 a few days later. If the new release alters null handling or serialization, identical source code can produce different results. Pinning exact versions and using a lockfile prevents silently pulling a new version between runs.
 
-Tuy nhiên, khi nhóm chủ động nâng library lên 2.5.0, cần chạy test tương thích, đánh giá thay đổi và cập nhật lockfile có review. Cố định phiên bản nhằm kiểm soát thời điểm thay đổi, không ngăn tổ chức cập nhật.
+However, when the team intentionally upgrades the library to 2.5.0, compatibility tests must run, changes evaluated, and the lockfile updated under review. Version pinning controls when changes happen, rather than blocking updates.
 
-## 3. Xác định những gì cần được quản lý phiên bản
+## 3. Identifying What Needs Version Management
 
-Không chỉ ứng dụng có version. Mỗi thành phần có thể ảnh hưởng đến kết quả test cần được nhận diện và ghi nhận ở mức phù hợp.
+Applications are not the only things with versions. Every component capable of influencing test results must be identified and recorded at an appropriate level.
 
-### Ứng dụng và artifact
+### Application and Artifacts
 
-Ghi nhận release version, build number, commit SHA hoặc artifact digest. Với container, nên sử dụng image tag bất biến hoặc image digest để xác định chính xác nội dung image. Tag như `latest` có thể trỏ đến image khác theo thời gian nên không đủ để tái lập.
+Record the release version, build number, commit SHA, or artifact digest. For containers, use immutable image tags or image digests to pinpoint exact image contents. Tags like `latest` can point to different images over time and are insufficient for reproducibility.
 
-Nếu pipeline build lại cùng source ở nhiều môi trường, artifact có thể khác do thời điểm build, dependency hoặc tham số build. Nên tạo artifact một lần, xác minh và đưa cùng artifact qua các môi trường; cấu hình môi trường được cung cấp riêng theo quy trình kiểm soát.
+If a pipeline rebuilds the same source across multiple environments, artifacts may differ due to build timestamps, dependencies, or build parameters. Build the artifact once, verify it, and promote that same artifact across environments; environment-specific configuration is supplied separately through a controlled process.
 
-### Ngôn ngữ, compiler và runtime
+### Languages, Compilers, and Runtimes
 
-Ghi nhận phiên bản JDK, .NET runtime, Node.js, Python, compiler hoặc runtime tương ứng. Một thay đổi runtime có thể ảnh hưởng đến garbage collection, TLS, encoding, timezone database, API có sẵn hoặc hành vi thư viện.
+Record the exact JDK, .NET runtime, Node.js, Python, compiler, or corresponding runtime version. A runtime change can affect garbage collection, TLS, encoding, timezone databases, available APIs, or library behavior.
 
-Với ứng dụng Java, cần phân biệt JDK dùng để build với JRE/runtime dùng để chạy. Một dự án có thể compile bằng JDK 21 nhưng chạy production trên runtime khác; cần xác định cấu hình mục tiêu và kiểm tra tương thích.
+For Java applications, distinguish the JDK used to build from the JRE/runtime used to run. A project may compile with JDK 21 while running production on a different runtime; identify the target configuration and run compatibility tests.
 
-### Công cụ build và test
+### Build and Test Tools
 
-Quản lý phiên bản Maven/Gradle, wrapper, test framework, plugin, browser driver, Playwright/Selenium, linter, static analyzer, code generator và công cụ migration. Phiên bản plugin build cũng có thể ảnh hưởng đến artifact dù dependency ứng dụng không đổi.
+Manage versions of Maven/Gradle, wrappers, test frameworks, plugins, browser drivers, Playwright/Selenium, linters, static analyzers, code generators, and migration tools. Build plugin versions can alter artifacts even when application dependencies remain unchanged.
 
-Nên dùng wrapper của dự án khi công cụ hỗ trợ, vì wrapper giúp nhóm và CI dùng cùng phiên bản build tool. Tuy nhiên, cần kiểm soát cả phiên bản runtime cần thiết để chạy wrapper.
+Use project wrappers when tools support them, since wrappers keep teams and CI on the same build tool version. Still, control the runtime version required to execute the wrapper itself.
 
-### Thư viện và dependency bắc cầu
+### Libraries and Transitive Dependencies
 
-Ghi nhận dependency trực tiếp và dependency bắc cầu (transitive dependencies). Một thư viện trực tiếp có thể kéo theo hàng chục thư viện khác; nếu chỉ pin dependency trực tiếp, đồ thị phụ thuộc vẫn có thể thay đổi.
+Record both direct dependencies and transitive dependencies. A single direct library can pull in dozens of other libraries; if only direct dependencies are pinned, the dependency graph can still shift.
 
-Dùng lockfile hoặc cơ chế dependency locking phù hợp với hệ sinh thái để ghi lại phiên bản được giải quyết đầy đủ. Review thay đổi lockfile như một phần của thay đổi mã nguồn.
+Use a lockfile or ecosystem-appropriate dependency locking mechanism to capture the fully resolved versions. Review lockfile changes as part of code changes.
 
-### Dịch vụ và hạ tầng phụ thuộc
+### Dependent Services and Infrastructure
 
-Ghi nhận phiên bản database engine, message broker, cache, search engine, service emulator, API contract và container image. Với dịch vụ được quản lý mà không kiểm soát được patch version, cần ghi nhận phiên bản hoặc release channel được nhà cung cấp công bố, cùng giới hạn và thời điểm kiểm tra.
+Record database engine, message broker, cache, search engine, service emulator, API contract, and container image versions. For managed services where patch versions cannot be controlled, record the provider-published version or release channel along with limits and test timestamps.
 
-### Hệ điều hành, browser và thiết bị
+### Operating Systems, Browsers, and Devices
 
-Ghi nhận hệ điều hành, kiến trúc CPU, browser/version, browser engine, độ phân giải, thiết bị và driver khi chúng ảnh hưởng đến hành vi. Với kiểm thử giao diện, browser auto-update có thể làm thay đổi kết quả hoặc screenshot baseline. Nhóm cần xác định ma trận browser được hỗ trợ và lịch nâng cấp.
+Record the OS, CPU architecture, browser/version, browser engine, resolution, device, and driver whenever they influence behavior. For UI testing, browser auto-updates can break assertions or screenshot baselines. Teams must define a supported browser matrix and upgrade schedule.
 
-### Cấu hình và dữ liệu
+### Configuration and Data
 
-Phiên bản không chỉ là số version. Giá trị feature flag, timezone, locale, cấu hình retry, timeout, endpoint, schema, quyền và dữ liệu ban đầu đều có thể thay đổi hành vi. Cần lưu định danh hoặc snapshot cấu hình không nhạy cảm và cách tạo dữ liệu để có thể tái lập.
+Versioning is not just version numbers. Feature flag values, timezone, locale, retry/timeout settings, endpoints, schemas, permissions, and initial data can all alter behavior. Save non-sensitive configuration identifiers or snapshots and data generation setups so runs are reproducible.
 
-## 4. Chọn cách cố định phiên bản phù hợp
+## 4. Choosing Appropriate Version Pinning Methods
 
-Không phải mọi thành phần đều được pin theo cùng một cách. Chọn cơ chế dựa trên đặc tính của thành phần và khả năng quản lý của tổ chức.
+Not every component is pinned the same way. Choose mechanisms based on component characteristics and organizational control.
 
-### Phiên bản chính xác
+### Exact Versions
 
-Khai báo một phiên bản cụ thể, chẳng hạn `2.4.1`, giúp tránh tự động nhận bản mới. Cách này phù hợp với thư viện, plugin, runtime và công cụ có version rõ ràng.
+Declaring a specific version, such as `2.4.1`, avoids automatically picking up newer releases. This suits libraries, plugins, runtimes, and tools with explicit versions.
 
-Tuy nhiên, số phiên bản có thể không xác định đầy đủ nội dung. Một nhà cung cấp có thể thay đổi artifact phía sau cùng một tag trong một số hệ thống. Với thành phần đóng gói, định danh digest thường mạnh hơn tag.
+However, a version number may not fully identify contents. In some systems, a publisher can mutate the artifact behind an existing tag. For packaged components, a digest identifier is usually stronger than a tag.
 
-### Lockfile và dependency locking
+### Lockfiles and Dependency Locking
 
-Manifest mô tả dependency mong muốn; lockfile ghi lại phiên bản cụ thể đã được giải quyết, thường bao gồm cả dependency bắc cầu và checksum. Ví dụ, hệ sinh thái Node.js dùng `package-lock.json`, Yarn dùng lockfile riêng, Python có thể dùng lock/constraints theo công cụ, còn Gradle/Maven có các cơ chế quản lý dependency tương ứng.
+Manifests describe desired dependencies; lockfiles record the exact resolved versions, typically including transitive dependencies and checksums. For instance, the Node.js ecosystem uses `package-lock.json`, Yarn uses its own lockfile, Python uses tool-specific lock/constraints files, and Gradle/Maven provide corresponding dependency locking mechanisms.
 
-Quy tắc thực hành:
+Practical rules:
 
-- Commit lockfile vào repository nếu dự án và công cụ khuyến nghị.
-- Dùng chế độ cài đặt tôn trọng lockfile trong CI.
-- Không xóa và tạo lại lockfile tùy tiện để “sửa” lỗi dependency.
-- Review thay đổi phiên bản, checksum và dependency bắc cầu.
-- Cập nhật lockfile cùng với thay đổi dependency có chủ đích.
+- Commit lockfiles to the repository when recommended by the project and tooling.
+- Use lockfile-enforcing install modes in CI.
+- Do not delete and regenerate lockfiles arbitrarily to "fix" dependency errors.
+- Review changes to versions, checksums, and transitive dependencies.
+- Update lockfiles alongside intentional dependency changes.
 
-### Container image và digest
+### Container Images and Digests
 
-Container giúp đóng gói runtime, thư viện hệ thống và ứng dụng. Để tái lập, cần pin base image và image được triển khai bằng digest khi phù hợp, ví dụ `image@sha256:...`. Chỉ pin tag như `stable` hoặc `latest` có thể vẫn cho kết quả khác nếu tag được cập nhật.
+Containers package runtimes, system libraries, and applications. For reproducibility, pin base images and deployed images by digest when appropriate, e.g., `image@sha256:...`. Pinning mutable tags like `stable` or `latest` can still yield different outcomes if the tag updates.
 
-Container không đóng gói mọi thứ. Kernel, CPU, mount, network, secret, volume, timezone hoặc dịch vụ ngoài vẫn có thể khác giữa môi trường. Vì vậy, cần ghi nhận cả cấu hình runtime và hạ tầng.
+Containers do not encapsulate everything. Kernels, CPUs, mounts, networks, secrets, volumes, timezones, or external services can still differ across environments. Thus, record runtime and infrastructure configuration as well.
 
-### Toolchain wrapper và version manager
+### Toolchain Wrappers and Version Managers
 
-Dùng Maven Wrapper, Gradle Wrapper hoặc công cụ quản lý runtime như SDKMAN, asdf, mise hay file version của dự án để thống nhất công cụ. File cấu hình cần được review và CI phải kiểm tra đúng phiên bản.
+Use Maven Wrapper, Gradle Wrapper, or runtime managers like SDKMAN, asdf, mise, or project version files to standardize tools. Configuration files must be reviewed and CI must verify exact versions.
 
-Tránh phụ thuộc vào phiên bản cài sẵn trên máy của một người. Tài liệu setup nên nêu rõ phiên bản, lệnh khởi tạo và cách xác nhận công cụ.
+Avoid relying on pre-installed versions on an individual's machine. Setup documentation should state versions, initialization commands, and tool verification steps.
 
-### Ma trận tương thích
+### Compatibility Matrix
 
-Với hệ thống hỗ trợ nhiều phiên bản runtime, browser hoặc database, lập ma trận để chỉ ra các tổ hợp cần kiểm tra. Ví dụ, sản phẩm có thể hỗ trợ JDK 17 và 21, PostgreSQL 15 và 16, hoặc nhiều browser được khách hàng sử dụng.
+For systems supporting multiple runtime, browser, or database versions, build a matrix showing combinations to test. For example, a product may support JDK 17 and 21, PostgreSQL 15 and 16, or multiple customer browsers.
 
-Không nhất thiết kiểm tra mọi tổ hợp Cartesian product nếu chi phí quá lớn. Có thể chọn tổ hợp đại diện, phiên bản cũ nhất được hỗ trợ, phiên bản mới nhất được hỗ trợ và những kết hợp có rủi ro cao. Cần ghi rõ phạm vi chưa kiểm tra.
+Testing every Cartesian product combination is unnecessary if cost is prohibitive. Select representative combinations, the oldest supported version, the newest supported version, and high-risk pairings. Explicitly document untested scope.
 
-## 5. Quản lý phiên bản ứng dụng và artifact
+## 5. Managing Application and Artifact Versions
 
-Một nguyên tắc quan trọng là phân biệt source code, build và artifact.
+A key principle is distinguishing source code, builds, and artifacts.
 
-- **Source revision:** commit hoặc revision của mã nguồn.
-- **Build:** lần tạo artifact, có thể phụ thuộc toolchain, dependency và tham số build.
-- **Artifact:** gói thực thi được triển khai, ví dụ JAR, package, image hoặc bundle frontend.
-- **Release:** phiên bản được phát hành cùng cấu hình và thông tin triển khai.
+- **Source revision:** source code commit or revision.
+- **Build:** an artifact creation run, which may depend on toolchain, dependencies, and build flags.
+- **Artifact:** the deployable executable package, e.g., JAR, package, image, or frontend bundle.
+- **Release:** the published version along with configuration and deployment metadata.
 
-Để tái lập, cần liên kết các định danh này. Chỉ ghi version `1.8.0` có thể chưa đủ nếu có nhiều build cùng version hoặc artifact được build lại.
+To reproduce results, link these identifiers. Recording version `1.8.0` alone may be insufficient if multiple builds share that version or artifacts are rebuilt.
 
-### Build một lần, triển khai nhiều môi trường
+### Build Once, Deploy Across Environments
 
-Một cách làm đáng tin cậy là:
+A reliable practice is:
 
-1. Build artifact từ commit và toolchain đã xác định.
-2. Chạy kiểm tra chất lượng và lưu checksum/digest.
-3. Đưa cùng artifact qua môi trường tích hợp, staging và production theo quy trình.
-4. Cung cấp cấu hình môi trường riêng, có kiểm soát và không nhúng secret vào artifact.
-5. Ghi lại release record gồm artifact, commit, cấu hình, thời điểm và kết quả kiểm tra.
+1. Build the artifact from a defined commit and toolchain.
+2. Run quality checks and record checksums/digests.
+3. Promote the exact same artifact across integration, staging, and production via controlled workflow.
+4. Supply per-environment configuration separately, under control, without baking secrets into the artifact.
+5. Record a release entry containing the artifact, commit, configuration, timestamp, and test results.
 
-Cách này giảm rủi ro “đã test một bản, triển khai một bản khác”. Nếu có lý do phải build khác theo môi trường, cần ghi rõ và có bằng chứng kiểm tra tương đương.
+This reduces the risk of "tested one build, deployed another." If separate builds per environment are justified, document why and obtain equivalent verification evidence.
 
-### Versioning và tương thích ngược
+### Versioning and Backward Compatibility
 
-Semantic Versioning (SemVer) dùng dạng `MAJOR.MINOR.PATCH` với quy ước về thay đổi tương thích trong API công khai. Tuy nhiên, không phải mọi dependency hoặc nhà cung cấp đều tuân thủ SemVer đúng như mong đợi. Không nên chỉ dựa vào số version để kết luận an toàn; cần đọc release notes, kiểm tra contract và chạy test.
+Semantic Versioning (SemVer) uses `MAJOR.MINOR.PATCH` conventions for public API compatibility changes. However, not every dependency or vendor follows SemVer strictly. Do not rely on version numbers alone to conclude safety; read release notes, check contracts, and run tests.
 
-Với API hoặc message schema, cần xem xét phiên bản consumer/provider có thể cùng tồn tại trong giai đoạn triển khai. Với database, cần kiểm tra ứng dụng cũ và mới có thể cùng hoạt động trong thời gian migration hay không.
+For APIs or message schemas, evaluate whether consumer/provider versions can coexist during rollout windows. For databases, verify whether old and new application versions can operate concurrently during migrations.
 
-## 6. Cố định cấu hình môi trường
+## 6. Pinning Environment Configuration
 
-Phiên bản ứng dụng giống nhau vẫn có thể hoạt động khác nhau nếu cấu hình khác. Cấu hình cần được quản lý có kiểm soát, phân biệt giá trị theo môi trường và có khả năng truy vết.
+Identical application versions can behave differently if configurations differ. Configuration must be managed under control, distinguish per-environment values, and maintain traceability.
 
-### Tách cấu hình khỏi artifact
+### Separate Configuration from Artifacts
 
-Không nên build một artifact riêng chỉ để nhúng URL, cờ tính năng hoặc thông số cho từng môi trường. Nên giữ artifact bất biến và cung cấp cấu hình khi chạy hoặc triển khai.
+Do not build a separate artifact merely to embed per-environment URLs, feature flags, or parameters. Keep artifacts immutable and inject configuration at runtime or deployment.
 
-Những giá trị thường cần cấu hình gồm:
+Values that commonly require configuration include:
 
-- Endpoint của database, API và message broker.
-- Timeout, retry, pool size và giới hạn tài nguyên.
-- Feature flag và rollout percentage.
-- Locale, timezone, định dạng tiền tệ và encoding.
-- Chế độ log, mức log và sampling.
-- Quyền, role, certificate và thông tin xác thực.
-- Tùy chọn cache, hàng đợi và xử lý bất đồng bộ.
+- Database, API, and message broker endpoints.
+- Timeouts, retries, pool sizes, and resource limits.
+- Feature flags and rollout percentages.
+- Locale, timezone, currency formatting, and encoding.
+- Logging mode, log levels, and sampling.
+- Permissions, roles, certificates, and authentication details.
+- Cache, queue, and asynchronous processing options.
 
-### Quản lý cấu hình như mã nguồn
+### Manage Configuration as Code
 
-Với cấu hình không nhạy cảm, có thể lưu trong repository hoặc hệ thống quản lý cấu hình có version history. Mỗi thay đổi cần review, kiểm tra schema/validation và gắn với release hoặc môi trường áp dụng.
+Store non-sensitive configuration in repositories or configuration management systems with version history. Every change should undergo review, schema/validation checks, and link to an applicable release or environment.
 
-Cần tránh cấu hình thủ công không được ghi lại trên máy chủ. Nếu phải có thao tác khẩn cấp, ghi nhận người thực hiện, thời điểm, giá trị thay đổi và kế hoạch đưa trạng thái về cấu hình được quản lý.
+Avoid undocumented manual configuration on servers. If emergency edits are required, record who made the change, when, what changed, and the plan to reconcile back to managed configuration.
 
-### Quản lý secret riêng biệt
+### Manage Secrets Separately
 
-Mật khẩu, token, private key và connection string có thông tin xác thực không được lưu trong file cấu hình thông thường, log hoặc repository. Dùng secret manager hoặc cơ chế bảo vệ được tổ chức phê duyệt. Môi trường kiểm thử nên dùng credential riêng, quyền tối thiểu và có vòng đời rõ.
+Passwords, tokens, private keys, and connection strings containing credentials must not be stored in plain configuration files, logs, or repositories. Use a secret manager or organization-approved protection mechanism. Test environments should use dedicated credentials with least privilege and clear lifecycles.
 
-Không đưa secret thật vào snapshot cấu hình hoặc báo cáo test. Có thể lưu tên tham chiếu secret, version/rotation identifier hoặc trạng thái đã cấu hình mà không lưu giá trị bí mật.
+Do not include real secrets in configuration snapshots or test reports. Save secret reference names, version/rotation identifiers, or configured status without storing secret values.
 
-### Cố định các giá trị dễ gây sai lệch
+### Pin Drift-Prone Values
 
-Đặc biệt chú ý:
+Pay special attention to:
 
-- **Timezone:** đặt rõ UTC hoặc timezone nghiệp vụ; không dựa vào mặc định máy chạy.
-- **Locale:** định dạng số, ngày, dấu thập phân và sắp xếp chuỗi có thể thay đổi.
-- **Encoding:** xác định UTF-8 hoặc định dạng cần dùng cho dữ liệu.
-- **Feature flags:** ghi nhận giá trị và đối tượng áp dụng tại thời điểm test.
-- **Timeout/retry:** thay đổi nhỏ có thể làm khác kết quả bất đồng bộ.
-- **Random seed:** cố định seed khi test cần tái lập dữ liệu ngẫu nhiên; không dùng seed cố định cho mục tiêu cần kiểm tra tính khó đoán trong môi trường bảo mật.
-- **Clock:** dùng thời gian có thể điều khiển cho test logic phụ thuộc thời điểm.
+- **Timezone:** set UTC or business timezone explicitly; do not rely on runner host defaults.
+- **Locale:** number, date, decimal separator, and string sorting formats can change.
+- **Encoding:** specify UTF-8 or the required data encoding.
+- **Feature flags:** record values and target audiences at test time.
+- **Timeouts/retries:** small adjustments can alter asynchronous outcomes.
+- **Random seeds:** pin seeds when tests need reproducible random data; avoid fixed seeds where unpredictability is tested in security contexts.
+- **Clock:** use controllable clocks for testing time-dependent logic.
 
-## 7. Quản lý dữ liệu và trạng thái môi trường
+## 7. Managing Environment Data and State
 
-Một môi trường có cùng phiên bản nhưng dữ liệu ban đầu khác nhau vẫn có thể cho kết quả khác. Vì vậy, cần quản lý fixture, seed data, schema và quy trình reset.
+An environment with identical versions yet different initial data can still produce different outcomes. Therefore, manage fixtures, seed data, schemas, and reset procedures.
 
-### Dữ liệu seed và fixture
+### Seed Data and Fixtures
 
-Ghi lại cách tạo dữ liệu, phiên bản fixture, quan hệ giữa bản ghi và trạng thái ban đầu. Dữ liệu cần đại diện cho luồng nghiệp vụ và các trường hợp biên. Tránh phụ thuộc vào một tập dữ liệu được tạo thủ công từ lâu mà không ai biết nguồn gốc.
+Document how data is generated, fixture versions, relationships between records, and initial states. Data should represent business flows and edge cases. Avoid relying on an old manually created dataset of unknown provenance.
 
-### Migration và schema
+### Migrations and Schemas
 
-Ghi nhận phiên bản schema database và migration đã áp dụng. Một test cần biết đang chạy trên schema nào, có migration pending hay không và dữ liệu có tương thích với ứng dụng đang kiểm tra không.
+Record database schema versions and applied migrations. Tests need to know which schema they run against, whether pending migrations exist, and whether data matches the application under test.
 
-### Reset và cô lập dữ liệu
+### Data Reset and Isolation
 
-Chọn cơ chế reset phù hợp như tạo database riêng cho test, transaction rollback, namespace riêng, tenant riêng hoặc fixture có ID duy nhất. Không để test chạy song song ghi vào cùng bản ghi dùng chung nếu không có cơ chế cô lập.
+Choose suitable reset mechanisms such as per-test databases, transaction rollbacks, isolated namespaces, dedicated tenants, or uniquely ID-prefixed fixtures. Never allow parallel tests to mutate shared records without isolation mechanisms.
 
-### Dữ liệu nhạy cảm
+### Sensitive Data
 
-Ưu tiên dữ liệu tổng hợp hoặc đã được ẩn danh theo quy định. Nếu dữ liệu từ production được sử dụng cho kiểm thử, phải có căn cứ, kiểm soát truy cập, giảm thiểu trường dữ liệu và quy trình xử lý được phê duyệt. Không sao chép bí mật hoặc thông tin cá nhân vào môi trường kém bảo vệ chỉ để tái hiện lỗi.
+Prefer synthetic or properly anonymized data. If production-derived data is used for testing, require justification, access controls, field minimization, and approved handling procedures. Never copy secrets or personal data into poorly protected environments just to reproduce a defect.
 
-## 8. Kiểm soát phiên bản của công cụ và dịch vụ phụ thuộc
+## 8. Version Control of Tooling and Dependent Services
 
-### Công cụ kiểm thử
+### Test Tooling
 
-Browser automation, test runner, mocking library, coverage tool và static analyzer đều có thể ảnh hưởng kết quả. Cần pin phiên bản và ghi nhận plugin, driver hoặc browser binary liên quan.
+Browser automation, test runners, mocking libraries, coverage tools, and static analyzers can all affect outcomes. Pin their versions and record associated plugins, drivers, or browser binaries.
 
-Ví dụ, khi dùng Playwright, phiên bản package và browser binaries cần tương thích. Chỉ pin package nhưng cho phép browser tự cập nhật có thể tạo sai lệch. Khi nâng cấp, chạy bộ test giao diện đại diện và cập nhật baseline có review.
+For example, when using Playwright, package and browser binary versions must align. Pinning the package while allowing browsers to auto-update creates drift. When upgrading, run representative UI suites and update baselines under review.
 
-### Database và message broker
+### Databases and Message Brokers
 
-Phiên bản database có thể ảnh hưởng SQL, query planner, collation, transaction và extension. Phiên bản broker có thể ảnh hưởng delivery, ordering, retry hoặc cấu hình bảo mật. Nên chạy test tích hợp với phiên bản tương ứng môi trường mục tiêu và các phiên bản được hỗ trợ.
+Database versions affect SQL, query planners, collations, transactions, and extensions. Broker versions affect delivery, ordering, retries, or security settings. Run integration tests against versions matching the target environment and supported versions.
 
-### API và dịch vụ bên ngoài
+### External APIs and Services
 
-Với API ngoài, ghi nhận API version, endpoint, schema, contract và chế độ sandbox/production. Nhà cung cấp có thể thay đổi hành vi phía server mà không thay client package; cần contract test, kiểm tra thông báo thay đổi và theo dõi phụ thuộc.
+For external APIs, record API version, endpoint, schema, contract, and sandbox/production mode. Providers may alter server-side behavior without changing client packages; use contract tests, monitor deprecation notices, and track dependencies.
 
-Nếu dịch vụ ngoài không thể pin, ghi rõ điều gì nằm ngoài quyền kiểm soát và cách phát hiện thay đổi. Có thể dùng simulator hoặc recorded response cho test lặp lại, đồng thời duy trì một số kiểm tra tích hợp định kỳ với sandbox hoặc endpoint được phê duyệt.
+If an external service cannot be pinned, document what lies outside your control and how changes are detected. Simulators or recorded responses can support repeatable tests, while maintaining periodic integration checks against sandboxes or approved endpoints.
 
-### Hệ điều hành và môi trường thực thi
+### Operating Systems and Execution Environments
 
-Ghi nhận container base image, OS package, CPU architecture và kernel khi có ảnh hưởng. Một image giống nhau chạy trên kiến trúc CPU khác hoặc kernel khác vẫn có thể có hành vi khác, đặc biệt với native library, filesystem, networking hoặc concurrency.
+Record container base images, OS packages, CPU architectures, and kernels when relevant. The same image running on different CPU architectures or kernels can behave differently, especially with native libraries, filesystems, networking, or concurrency.
 
-## 9. Phát hiện và quản lý environment drift
+## 9. Detecting and Managing Environment Drift
 
-**Environment drift** là hiện tượng các môi trường hoặc cấu hình lệch nhau theo thời gian ngoài kế hoạch. Ví dụ, staging được cập nhật thư viện TLS nhưng production vẫn dùng bản cũ; một biến môi trường được sửa thủ công trên server; hoặc database staging đã áp dụng migration mới nhưng môi trường kiểm thử khác chưa áp dụng.
+**Environment drift** is the unplanned divergence of environments or configurations over time. For example, staging updates a TLS library while production stays on an older version; an environment variable is edited manually on a server; or staging's database applies a new migration not yet applied in another test environment.
 
-Drift có thể đến từ:
+Drift can stem from:
 
-- Cập nhật tự động của OS, browser, runtime hoặc package.
-- Thao tác thủ công ngoài pipeline.
-- Cấu hình được sao chép giữa môi trường nhưng không cập nhật đồng bộ.
-- Secret rotation hoặc chứng thư hết hạn.
-- Dependency được giải quyết động hoặc lockfile không được dùng.
-- Dịch vụ ngoài thay đổi phiên bản hoặc chính sách.
-- Hạ tầng được thay đổi mà không cập nhật Infrastructure as Code.
+- Automatic updates of OS, browsers, runtimes, or packages.
+- Manual operations outside pipelines.
+- Configurations copied between environments without synchronized updates.
+- Secret rotation or certificate expiration.
+- Dynamically resolved dependencies or bypassed lockfiles.
+- External services changing versions or policies.
+- Infrastructure modified without updating Infrastructure as Code.
 
-### Cách phát hiện drift
+### How to Detect Drift
 
-- So sánh manifest/version inventory giữa các môi trường.
-- Kiểm tra checksum hoặc digest của artifact và container image.
-- So sánh cấu hình đã khai báo với cấu hình đang chạy.
-- Dùng IaC plan hoặc công cụ phát hiện thay đổi ngoài quản lý.
-- Kiểm tra phiên bản runtime, browser, database và service endpoint trong pipeline.
-- Lưu release record và lịch sử cấu hình để biết thay đổi xảy ra khi nào.
-- Chạy smoke/compatibility test sau khi có cập nhật nền tảng.
+- Compare manifest/version inventories across environments.
+- Check checksums or digests of artifacts and container images.
+- Compare declared configuration against running configuration.
+- Use IaC plans or drift detection tools to spot unmanaged changes.
+- Verify runtime, browser, database, and service endpoint versions in pipelines.
+- Save release records and configuration history to pinpoint when changes occurred.
+- Run smoke/compatibility tests after platform updates.
 
-### Cách xử lý drift
+### How to Handle Drift
 
-1. Xác định thành phần hoặc giá trị đang lệch và phạm vi ảnh hưởng.
-2. Phân biệt thay đổi được phê duyệt với thay đổi ngoài quy trình.
-3. Đánh giá rủi ro và quyết định đưa môi trường về baseline hay cập nhật baseline.
-4. Thực hiện thay đổi qua quy trình được kiểm soát.
-5. Chạy lại kiểm tra phù hợp và ghi bằng chứng.
-6. Cập nhật manifest, lockfile, tài liệu và kế hoạch nâng cấp.
+1. Identify the drifting component or value and its impact scope.
+2. Distinguish approved changes from out-of-process changes.
+3. Assess risk and decide whether to restore the baseline or update the baseline.
+4. Execute changes through a controlled workflow.
+5. Rerun appropriate checks and record evidence.
+6. Update manifests, lockfiles, documentation, and upgrade plans.
 
-Không phải mọi khác biệt giữa môi trường đều là drift cần xóa bỏ. Dev, test, staging và production có thể cần endpoint, quy mô hoặc quyền khác nhau. Điều cần kiểm soát là khác biệt có chủ đích, được ghi nhận và không làm mất giá trị của phép kiểm thử.
+Not every difference between environments is drift to eliminate. Dev, test, staging, and production may legitimately require different endpoints, scales, or permissions. What must be controlled is that intentional differences are documented and do not invalidate tests.
 
-## 10. Cố định môi trường nhưng vẫn cập nhật an toàn
+## 10. Pinning Environments While Updating Safely
 
-Pin phiên bản quá lâu có thể giữ lại lỗ hổng bảo mật, lỗi đã biết hoặc thành phần hết hỗ trợ. Do đó, nhóm cần cân bằng tính tái lập với việc cập nhật bảo mật và tương thích.
+Pinning versions for too long can retain security vulnerabilities, known bugs, or end-of-life components. Teams must therefore balance reproducibility with security and compatibility updates.
 
-### Thiết lập chính sách nâng cấp
+### Establishing an Upgrade Policy
 
-Chính sách có thể xác định:
+A policy can define:
 
-- Ai sở hữu dependency, runtime, browser và base image.
-- Tần suất kiểm tra bản cập nhật và cảnh báo bảo mật.
-- Thời hạn xử lý lỗ hổng theo mức độ nghiêm trọng.
-- Cách đánh giá release notes và breaking changes.
-- Bộ test phải chạy khi nâng cấp từng nhóm thành phần.
-- Cách phê duyệt, rollout và rollback thay đổi.
-- Khi nào cần nâng cấp khẩn cấp ngoài chu kỳ.
+- Who owns dependencies, runtimes, browsers, and base images.
+- Frequency of checking updates and security advisories.
+- Remediation SLAs for vulnerabilities by severity.
+- How release notes and breaking changes are evaluated.
+- Which test suites must run when upgrading each component category.
+- How changes are approved, rolled out, and rolled back.
+- When out-of-cycle emergency upgrades are required.
 
-### Nâng cấp có kiểm soát
+### Controlled Upgrades
 
-Một quy trình điển hình:
+A typical workflow:
 
-1. Xác định lý do nâng cấp: bảo mật, lỗi, tính năng, hỗ trợ hoặc chuẩn hóa.
-2. Xem release notes, dependency tree và cảnh báo tương thích.
-3. Tạo nhánh hoặc thay đổi riêng, cập nhật version/lockfile có review.
-4. Chạy unit, integration, contract, security và regression test phù hợp.
-5. Kiểm tra build/artifact, cấu hình và môi trường đại diện.
-6. Triển khai thử hoặc canary nếu thay đổi ảnh hưởng runtime/service.
-7. Theo dõi metric và lỗi; dừng hoặc khôi phục nếu vượt tiêu chí.
-8. Cập nhật baseline và tài liệu phiên bản sau khi phê duyệt.
+1. Identify the upgrade reason: security, bugfix, feature, support, or standardization.
+2. Review release notes, dependency trees, and compatibility warnings.
+3. Create an isolated branch or change, updating versions/lockfiles under review.
+4. Run appropriate unit, integration, contract, security, and regression tests.
+5. Verify builds/artifacts, configuration, and representative environments.
+6. Deploy to canary or trial environments if the change affects runtime/services.
+7. Monitor metrics and errors; halt or roll back if thresholds are breached.
+8. Update baselines and version documentation after approval.
 
-### Không cập nhật mọi thứ cùng lúc
+### Do Not Update Everything at Once
 
-Khi nhiều thành phần thay đổi đồng thời, nếu test thất bại sẽ khó xác định nguyên nhân. Với thay đổi lớn, nên nâng cấp theo nhóm hoặc tách commit để dễ quy kết. Tuy nhiên, với lỗ hổng bảo mật nghiêm trọng, tổ chức có thể cần cập nhật nhiều thành phần nhanh hơn; khi đó cần tăng cường kiểm tra và ghi nhận quyết định rủi ro.
+When multiple components change simultaneously, test failures become hard to attribute. For large changes, upgrade in batches or split commits for clear attribution. However, for critical security vulnerabilities, organizations may need to update multiple components faster; in such cases, increase verification and document the risk decision.
 
-## 11. Tự động hóa việc tái lập môi trường
+## 11. Automating Environment Reproducibility
 
-Môi trường nên được mô tả bằng file và script có thể review, thay vì dựa vào ghi nhớ hoặc thao tác thủ công.
+Environments should be described in reviewable files and scripts rather than relying on memory or manual steps.
 
-### Environment manifest
+### Environment Manifest
 
-Một manifest có thể ghi nhận các thành phần và phiên bản. Ví dụ minh họa:
+A manifest can record components and versions. Illustrative example:
 
 ```yaml
 application:
@@ -340,154 +340,154 @@ configuration:
   featureSet: checkout-v3-test
 ```
 
-Các giá trị trong ví dụ chỉ minh họa định dạng, không phải khuyến nghị phiên bản cho mọi dự án. Trong triển khai thực tế, container image nên được pin bằng digest nếu cần định danh bất biến; secret chỉ tham chiếu qua secret manager, không ghi giá trị thật vào manifest.
+Values in this example only illustrate format, not universal version recommendations. In actual deployments, container images should be pinned by digest when immutable identity is needed; secrets should only be referenced via a secret manager, never placing real values inside manifests.
 
-### Tạo môi trường bằng script hoặc container
+### Provisioning Environments via Scripts or Containers
 
-Có thể dùng Docker Compose, devcontainer, Kubernetes manifests, Terraform, Ansible hoặc công cụ tương đương để tạo hạ tầng và dịch vụ phụ thuộc. Script cần có thể chạy lặp, xử lý lỗi rõ ràng và không để lại tài nguyên ngoài ý muốn.
+Docker Compose, devcontainers, Kubernetes manifests, Terraform, Ansible, or equivalent tools can provision infrastructure and dependent services. Scripts should be idempotent, handle errors clearly, and leave no stray resources behind.
 
-### Kiểm tra manifest trong CI
+### Validating Manifests in CI
 
-CI có thể xác nhận:
+CI can verify:
 
-- Toolchain đúng phiên bản được khai báo.
-- Lockfile được sử dụng và không bị bỏ qua.
-- Artifact có digest và nguồn build.
-- Container image dùng tag/digest được phê duyệt.
-- Schema/configuration hợp lệ.
-- Dịch vụ phụ thuộc sẵn sàng và đúng phiên bản.
-- Kết quả test gắn với manifest hoặc release record.
+- Toolchain matches declared versions.
+- Lockfiles are used and not bypassed.
+- Artifacts have digests and build provenance.
+- Container images use approved tags/digests.
+- Schemas/configurations are valid.
+- Dependent services are ready and at expected versions.
+- Test results are linked to the manifest or release record.
 
-### Ghi nhận môi trường thực tế
+### Recording Actual Environment State
 
-Manifest mô tả trạng thái mong muốn; cần có cách xác minh trạng thái đang chạy. Pipeline có thể tạo báo cáo version inventory, image digest, runtime, schema và config reference. Nếu trạng thái thực tế khác manifest, phát cảnh báo hoặc chặn bước phát hành theo chính sách.
+A manifest describes the desired state; a mechanism is needed to verify running state. Pipelines can generate version inventory reports, image digests, runtimes, schemas, and config references. If actual state differs from the manifest, raise alerts or block releases per policy.
 
-## 12. Bằng chứng cần lưu cho mỗi lần kiểm thử
+## 12. Evidence to Save for Each Test Run
 
-Một báo cáo test có thể pass nhưng khó tái lập nếu không biết nó chạy trên môi trường nào. Với các lần chạy quan trọng, lưu:
+A passing test report is hard to reproduce if the environment it ran on is unknown. For significant runs, store:
 
-- Commit SHA, build ID, artifact version và digest.
-- Phiên bản runtime, compiler, build tool và test runner.
-- Dependency lockfile hoặc dependency inventory.
-- Container image digest, OS/architecture và phiên bản dịch vụ phụ thuộc.
-- Browser/driver/device và cấu hình hiển thị khi kiểm thử giao diện.
-- Phiên bản schema database, migration và trạng thái dữ liệu ban đầu.
-- Config manifest, feature flags, locale, timezone và các giá trị không nhạy cảm.
-- Tham chiếu secret/config version mà không lưu bí mật.
-- Thời điểm chạy, môi trường, người hoặc pipeline thực hiện.
-- Kết quả test, log, trace, lỗi và liên kết đến bằng chứng.
+- Commit SHA, build ID, artifact version, and digest.
+- Runtime, compiler, build tool, and test runner versions.
+- Dependency lockfile or dependency inventory.
+- Container image digests, OS/architecture, and dependent service versions.
+- Browser/driver/device and viewport configuration for UI tests.
+- Database schema version, migrations, and initial data state.
+- Config manifest, feature flags, locale, timezone, and non-sensitive values.
+- Secret/config version references without storing secrets.
+- Execution timestamp, environment, and triggering user or pipeline.
+- Test results, logs, traces, errors, and links to evidence.
 
-Không nhất thiết chép mọi thông tin vào từng test case. Có thể lưu một environment manifest gắn với test run ID, rồi liên kết từ báo cáo. Quan trọng là người điều tra có thể truy ngược từ kết quả đến đúng môi trường.
+You do not have to duplicate all metadata into every single test case. An environment manifest tied to a test run ID can be stored and linked from the report. What matters is that an investigator can trace back from a result to the exact environment.
 
-## 13. Ví dụ xuyên suốt: chuẩn hóa môi trường kiểm thử cho ứng dụng Java
+## 13. End-to-End Example: Standardizing a Java Application Test Environment
 
-Giả sử một dịch vụ thương mại điện tử được phát triển bằng Java, build bằng Gradle, lưu dữ liệu trong PostgreSQL, dùng Redis để cache và chạy test API/UI qua CI.
+Suppose an e-commerce service is built in Java with Gradle, stores data in PostgreSQL, uses Redis for caching, and runs API/UI tests via CI.
 
-### Vấn đề ban đầu
+### Initial Problems
 
-- Máy lập trình viên dùng JDK 21, nhưng CI lấy JDK mặc định của runner.
-- Gradle Wrapper không được dùng nhất quán; mỗi máy cài một phiên bản Gradle.
-- Dependency có khai báo version range và không có dependency locking.
-- PostgreSQL chạy bằng tag image có thể thay đổi.
-- Browser trên máy cá nhân tự cập nhật, trong khi browser trên CI khác phiên bản.
-- Timezone của máy chạy test khác nhau.
-- Một số feature flag được chỉnh trực tiếp trong staging nhưng không ghi lại.
+- Developer machines used JDK 21, while CI picked the runner's default JDK.
+- Gradle Wrapper was not used consistently; each machine installed a different Gradle version.
+- Dependencies declared version ranges without dependency locking.
+- PostgreSQL ran using a mutable image tag.
+- Browsers on personal machines auto-updated while CI ran a different browser version.
+- Runner timezones differed across machines.
+- Several feature flags were tweaked directly in staging without logging.
 
-Kết quả là test ngày tháng và UI có lúc pass, lúc fail; lỗi không tái hiện được giữa máy cá nhân và CI.
+As a result, date and UI tests passed intermittently; failures could not be reproduced between local machines and CI.
 
-### Biện pháp chuẩn hóa
+### Standardization Measures
 
-1. Chỉ định JDK và Gradle Wrapper version, xác minh trong CI.
-2. Khóa dependency và commit lockfile phù hợp với dự án.
-3. Pin PostgreSQL/Redis image theo phiên bản và digest được quản lý.
-4. Pin browser automation package và browser binary tương thích.
-5. Thiết lập timezone/locale rõ ràng cho test; dùng Clock injection cho logic phụ thuộc thời gian.
-6. Đưa feature flag và cấu hình không nhạy cảm vào manifest có version; secret lấy từ secret manager.
-7. Tạo môi trường dịch vụ phụ thuộc bằng script/container có thể chạy lặp.
-8. Gắn manifest, artifact digest và kết quả test vào mỗi CI run.
+1. Specify JDK and Gradle Wrapper versions, verified in CI.
+2. Lock dependencies and commit the project-appropriate lockfile.
+3. Pin PostgreSQL/Redis images by managed version and digest.
+4. Pin compatible browser automation packages and browser binaries.
+5. Set timezone/locale explicitly for tests; use Clock injection for time-dependent logic.
+6. Put feature flags and non-sensitive config into versioned manifests; pull secrets from a secret manager.
+7. Provision dependent services using repeatable scripts/containers.
+8. Attach the manifest, artifact digest, and test results to every CI run.
 
-### Xác minh sau chuẩn hóa
+### Verification After Standardization
 
-Nhóm chạy cùng commit và manifest trên máy phát triển được hỗ trợ và CI. Kết quả test cần ổn định; khi cố tình đổi một dependency hoặc browser version, pipeline phải thể hiện rõ thay đổi trong manifest và chạy bộ test tương thích. Nhóm cũng kiểm tra việc dựng môi trường mới từ đầu để xác nhận không còn bước thủ công bị bỏ sót.
+The team runs the same commit and manifest on supported developer machines and CI. Test results stabilize; when intentionally changing a dependency or browser version, the pipeline clearly reflects the change in the manifest and runs compatibility suites. The team also tests spinning up a fresh environment from scratch to verify no manual steps were overlooked.
 
-### Duy trì baseline
+### Maintaining the Baseline
 
-Khi có bản cập nhật JDK hoặc PostgreSQL, nhóm tạo thay đổi riêng, đọc release notes, chạy test tương thích và cập nhật manifest sau khi phê duyệt. Baseline mới được lưu cùng release record để lần sau có thể xác định môi trường đã dùng.
+When JDK or PostgreSQL updates arrive, the team creates a dedicated change, reads release notes, runs compatibility tests, and updates the manifest after approval. The new baseline is saved alongside the release record so future runs know which environment was used.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-**Chỉ pin dependency trực tiếp.** Dependency bắc cầu vẫn có thể thay đổi. Dùng lockfile hoặc dependency locking để ghi lại toàn bộ đồ thị phiên bản được giải quyết.
+**Pinning only direct dependencies.** Transitive dependencies can still shift. Use lockfiles or dependency locking to capture the entire resolved version graph.
 
-**Dùng tag động như `latest`.** Tag có thể trỏ đến nội dung khác theo thời gian. Với artifact/container cần tái lập, dùng version cụ thể và digest khi phù hợp.
+**Using dynamic tags like `latest`.** Tags can point to different contents over time. For reproducible artifacts/containers, use explicit versions and digests where appropriate.
 
-**Cho rằng cùng mã nguồn nghĩa là cùng ứng dụng.** Compiler, runtime, plugin, dependency và tham số build có thể làm artifact khác nhau. Gắn commit với build và artifact digest.
+**Assuming same source code equals same application.** Compilers, runtimes, plugins, dependencies, and build flags can produce different artifacts. Tie commits to build IDs and artifact digests.
 
-**Build riêng artifact cho mỗi môi trường.** Điều này có thể khiến production chạy thứ chưa được test. Ưu tiên build một lần, promote cùng artifact và quản lý cấu hình riêng.
+**Building separate artifacts per environment.** This can leave production running untested code. Prefer building once, promoting the same artifact, and managing configuration separately.
 
-**Chỉ ghi version mà không ghi cấu hình.** Timezone, feature flag, timeout, locale và dữ liệu ban đầu cũng ảnh hưởng kết quả. Ghi manifest cấu hình không nhạy cảm và tham chiếu secret an toàn.
+**Recording versions without recording configuration.** Timezone, feature flags, timeouts, locales, and initial data also alter outcomes. Record non-sensitive config manifests and safe secret references.
 
-**Cố định phiên bản nhưng không cập nhật.** Pin quá lâu làm tăng rủi ro bảo mật và hết hỗ trợ. Có chính sách nâng cấp định kỳ, đánh giá lỗ hổng và kiểm tra tương thích.
+**Pinning versions without updating.** Pinning too long raises security and end-of-life risks. Maintain periodic upgrade policies, vulnerability reviews, and compatibility checks.
 
-**Cho rằng container giải quyết mọi khác biệt.** Kernel, CPU, network, mount, secret và dịch vụ ngoài vẫn có thể khác. Ghi nhận những yếu tố ngoài container có ảnh hưởng.
+**Assuming containers eliminate all differences.** Kernels, CPUs, networks, mounts, secrets, and external services can still vary. Record impactful factors outside the container.
 
-**Bỏ qua browser và driver.** UI test có thể thay đổi do browser binary hoặc driver khác. Pin và nâng cấp chúng có kiểm soát theo ma trận hỗ trợ.
+**Ignoring browsers and drivers.** UI tests can change due to differing browser binaries or drivers. Pin and upgrade them under control per the support matrix.
 
-**Sao chép cấu hình production vào test không kiểm soát.** Có thể làm lộ secret hoặc dữ liệu cá nhân. Dùng cấu hình riêng, credential riêng và dữ liệu tổng hợp/đã xử lý.
+**Uncontrolled copying of production config into tests.** Can expose secrets or personal data. Use separate configurations, separate credentials, and synthetic/processed data.
 
-**Không phát hiện thay đổi thủ công.** Môi trường có thể lệch manifest mà không ai biết. Dùng version inventory, IaC drift detection và kiểm tra sau triển khai.
+**Failing to detect manual changes.** Environments can diverge from manifests unnoticed. Use version inventories, IaC drift detection, and post-deployment checks.
 
-**Coi môi trường giống hệt nhau là mục tiêu tuyệt đối.** Các môi trường có thể cần quy mô, endpoint và quyền khác nhau. Hãy quản lý khác biệt có chủ đích và xác minh những đặc tính cần tương đương.
+**Treating identical environments as an absolute goal.** Environments legitimately need different scales, endpoints, and permissions. Manage intentional differences and verify attributes requiring parity.
 
-## 15. Checklist cố định và tái lập môi trường kiểm thử
+## 15. Checklist for Pinning and Reproducing Test Environments
 
-### Thành phần và phiên bản
+### Components and Versions
 
-- [ ] Ứng dụng có commit, build ID, version và artifact digest.
-- [ ] Runtime, compiler, build tool và plugin được chỉ định rõ.
-- [ ] Dependency trực tiếp và bắc cầu được khóa bằng cơ chế phù hợp.
-- [ ] Container image, database, broker, cache và dịch vụ phụ thuộc có version/digest được ghi nhận.
-- [ ] Browser, driver, thiết bị và OS được quản lý theo ma trận hỗ trợ.
+- [ ] Application has commit, build ID, version, and artifact digest.
+- [ ] Runtime, compiler, build tool, and plugins are explicitly specified.
+- [ ] Direct and transitive dependencies are locked via appropriate mechanisms.
+- [ ] Container images, databases, brokers, caches, and dependent services have recorded versions/digests.
+- [ ] Browsers, drivers, devices, and OS are managed per the support matrix.
 
-### Cấu hình và dữ liệu
+### Configuration and Data
 
-- [ ] Cấu hình không nhạy cảm có version hoặc manifest.
-- [ ] Secret được quản lý riêng và không xuất hiện trong repository/log.
-- [ ] Timezone, locale, encoding, feature flag, timeout và retry được xác định.
-- [ ] Dữ liệu seed/fixture, schema và migration có thể tái tạo.
-- [ ] Trạng thái được cô lập và có quy trình reset/dọn dẹp.
+- [ ] Non-sensitive configuration is versioned or manifested.
+- [ ] Secrets are managed separately and absent from repositories/logs.
+- [ ] Timezone, locale, encoding, feature flags, timeouts, and retries are defined.
+- [ ] Seed/fixture data, schemas, and migrations are reproducible.
+- [ ] State is isolated and reset/cleanup procedures exist.
 
-### Tự động hóa và drift
+### Automation and Drift
 
-- [ ] Có script/container/IaC để tạo môi trường lặp lại.
-- [ ] CI xác minh đúng toolchain, lockfile, artifact và dịch vụ phụ thuộc.
-- [ ] Có version inventory hoặc báo cáo trạng thái thực tế.
-- [ ] Thay đổi thủ công và drift được phát hiện, review và xử lý.
-- [ ] Có lịch và chủ sở hữu cho việc nâng cấp dependency, runtime và image.
+- [ ] Scripts/containers/IaC exist to create environments repeatably.
+- [ ] CI verifies exact toolchains, lockfiles, artifacts, and dependent services.
+- [ ] Version inventory or actual-state reports exist.
+- [ ] Manual changes and drift are detected, reviewed, and addressed.
+- [ ] Schedules and owners exist for upgrading dependencies, runtimes, and images.
 
-### Bằng chứng và tương thích
+### Evidence and Compatibility
 
-- [ ] Test run liên kết được với manifest, commit, artifact và cấu hình.
-- [ ] Có ma trận tương thích cho các phiên bản cần hỗ trợ.
-- [ ] Các bản nâng cấp được kiểm tra bằng test phù hợp trước khi cập nhật baseline.
-- [ ] Giới hạn do dịch vụ ngoài hoặc môi trường không thể pin được ghi rõ.
-- [ ] Kết quả và rủi ro tồn dư được lưu cùng release record.
+- [ ] Test runs link to manifests, commits, artifacts, and configuration.
+- [ ] Compatibility matrix exists for supported versions.
+- [ ] Upgrades are tested appropriately before updating baselines.
+- [ ] Limits caused by unpinnable external services or environments are clearly documented.
+- [ ] Results and residual risks are saved with the release record.
 
-## 16. Tự kiểm tra mức độ hiểu
+## 16. Self-Check Scenarios
 
-**Tình huống 1:** CI và máy lập trình viên dùng cùng commit nhưng khác phiên bản JDK. Test serialization chỉ thất bại trên CI. Cần so sánh toolchain và runtime thực tế, chuẩn hóa phiên bản, sau đó chạy lại để xác định ảnh hưởng của runtime.
+**Scenario 1:** CI and a developer's machine use the same commit but different JDK versions. Serialization tests fail only on CI. Compare actual toolchains and runtimes, standardize the version, and rerun to isolate runtime impact.
 
-**Tình huống 2:** Container test dùng `postgres:latest`. Một lần chạy mới có hành vi query khác. Cần pin phiên bản image và digest được phê duyệt, ghi nhận database version và có quy trình nâng cấp riêng.
+**Scenario 2:** A test container uses `postgres:latest`. A new run exhibits different query behavior. Pin an approved image version and digest, record the database version, and maintain a separate upgrade workflow.
 
-**Tình huống 3:** `package.json` chỉ định một khoảng phiên bản nhưng lockfile không được dùng trong CI. Dependency bắc cầu thay đổi theo thời điểm. Cần commit lockfile và cấu hình CI cài đặt theo lockfile; review thay đổi khi nâng cấp.
+**Scenario 3:** `package.json` specifies a version range, but the lockfile is ignored in CI. Transitive dependencies shift over time. Commit the lockfile and configure CI to install strictly from the lockfile; review changes on upgrades.
 
-**Tình huống 4:** Staging và production dùng cùng artifact nhưng khác feature flag. Đây có thể là khác biệt có chủ đích, nhưng cần ghi lại giá trị, nhóm người dùng áp dụng và kiểm tra nhánh hành vi tương ứng. Cùng artifact không đồng nghĩa cùng cấu hình.
+**Scenario 4:** Staging and production share the same artifact but differ in feature flags. This may be an intentional difference, yet values, target user segments, and corresponding behavior branches must be logged and tested. Same artifact does not mean same configuration.
 
-**Tình huống 5:** Nhóm pin mọi thư viện trong hai năm để giữ test ổn định, nhưng một dependency có lỗ hổng nghiêm trọng. Cần áp dụng chính sách nâng cấp bảo mật, đánh giá release notes và chạy test tương thích; không nên dùng tính ổn định làm lý do trì hoãn vô thời hạn.
+**Scenario 5:** The team pins all libraries for two years to keep tests stable, leaving a dependency with a critical vulnerability. Apply security upgrade policies, review release notes, and run compatibility tests; never use stability as an excuse to defer indefinitely.
 
-**Tình huống 6:** Test lỗi chỉ tái hiện được trên môi trường có locale `vi-VN`. Báo cáo trước đó không lưu locale. Cần bổ sung locale vào manifest và xem đây là một phần của điều kiện tái lập.
+**Scenario 6:** A bug test reproduces only in environments set to locale `vi-VN`. Earlier reports omitted locale. Add locale to the manifest and treat it as part of reproduction conditions.
 
-Khi đánh giá một lần chạy test, hãy tự hỏi: **đã kiểm tra artifact nào, bằng toolchain và dependency phiên bản nào, trên dịch vụ và dữ liệu nào, với cấu hình gì?** Nếu không thể trả lời hoặc tái tạo các điều kiện này, kết quả kiểm thử chưa có đủ ngữ cảnh để điều tra và so sánh đáng tin cậy.
+When evaluating any test run, ask: **which artifact was tested, with what toolchain and dependency versions, against which services and data, under what configuration?** If you cannot answer or recreate those conditions, the test results lack sufficient context for reliable investigation and comparison.
 
-## Kết luận
+## Conclusion
 
-Cố định phiên bản ứng dụng, công cụ, thành phần phụ thuộc và cấu hình giúp môi trường kiểm thử có thể tái lập, giảm nhiễu do thay đổi ngoài ý muốn và hỗ trợ điều tra lỗi. Nhóm cần quản lý artifact và toolchain, khóa dependency trực tiếp lẫn bắc cầu, ghi nhận dịch vụ/hạ tầng, kiểm soát cấu hình và dữ liệu, phát hiện environment drift, đồng thời duy trì chính sách nâng cấp an toàn. Khi mỗi test run được liên kết với manifest và bằng chứng môi trường thực tế, kết quả trở nên dễ diễn giải, so sánh và sử dụng trong quyết định chất lượng.
+Pinning application, tooling, dependency, and configuration versions makes test environments reproducible, reduces noise from unintended changes, and aids defect investigation. Teams must manage artifacts and toolchains, lock both direct and transitive dependencies, record services/infrastructure, control configuration and data, detect environment drift, and maintain safe upgrade policies. When every test run links to a manifest and actual environment evidence, results become easy to interpret, compare, and apply to quality decisions.

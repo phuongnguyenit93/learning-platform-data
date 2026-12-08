@@ -1,110 +1,110 @@
-# Vòng lặp sự kiện và mô hình xử lý dựa trên thông báo
+# Event Loops and the Message-Driven Processing Model
 
-Trong một ứng dụng reactive, dữ liệu thường đến từ nhiều nguồn và vào những thời điểm không thể dự đoán: socket nhận dữ liệu, bộ hẹn giờ phát tín hiệu, người dùng gửi yêu cầu hoặc một dịch vụ khác phát sinh sự kiện. Nếu mỗi thao tác đều phải chờ thao tác trước hoàn tất, ứng dụng dễ lãng phí tài nguyên và phản hồi chậm khi tải tăng.
+In a reactive application, data often arrives from many sources at unpredictable times: sockets receive data, timers emit signals, users send requests, or another service generates events. If every operation had to wait for the previous one to complete, the application could easily waste resources and respond slowly as load grows.
 
-Hai cách tổ chức xử lý bất đồng bộ thường gặp là **vòng lặp sự kiện (event loop)** và **mô hình xử lý dựa trên thông báo (message-driven)**. Vòng lặp sự kiện quyết định cách một luồng thực thi tiếp nhận và phân phối công việc. Mô hình dựa trên thông báo quyết định cách các thành phần gửi, nhận và xử lý công việc thông qua thông điệp. Chúng có thể được dùng cùng nhau: một event loop có thể phân phối các thông điệp đến handler, còn một consumer xử lý thông điệp có thể chạy trên worker thread.
+Two common ways to structure asynchronous processing are the **event loop** and the **message-driven processing model**. An event loop determines how an execution thread accepts and dispatches work. A message-driven model determines how components send, receive, and process work through messages. They can be used together: an event loop can dispatch messages to handlers, while a consumer processing messages can run on a worker thread.
 
-Trong hệ sinh thái Java, các khái niệm này xuất hiện trong Java NIO, Netty, Vert.x, Spring WebFlux và các hệ thống dùng message broker. Hiểu đúng vai trò của chúng giúp ta tổ chức pipeline reactive, tránh chặn luồng xử lý I/O và kiểm soát lượng công việc đang chờ.
+In the Java ecosystem, these concepts appear in Java NIO, Netty, Vert.x, Spring WebFlux, and systems built around message brokers. Understanding their roles properly helps structure reactive pipelines, avoid blocking I/O threads, and control pending work.
 
-## 1. Vì sao cần tổ chức xử lý bất đồng bộ?
+## 1. Why Structure Asynchronous Processing?
 
-Giả sử một máy chủ đang phục vụ hàng nghìn kết nối. Một yêu cầu có thể phải chờ dữ liệu từ mạng, gọi dịch vụ khác hoặc ghi kết quả xuống kho dữ liệu. Thời gian chờ I/O thường dài hơn nhiều so với thời gian CPU thực hiện một phép tính đơn giản.
+Suppose a server is handling thousands of connections. A request might wait on network data, call another service, or write results to a data store. I/O wait time is usually much longer than the CPU time needed for a simple calculation.
 
-Nếu giữ một thread riêng cho mỗi kết nối và để thread đó chờ I/O, số thread có thể tăng cao. Mỗi thread tiêu tốn bộ nhớ stack và tạo thêm chi phí lập lịch cho hệ điều hành. Một hướng tiếp cận khác là đăng ký thao tác I/O không chặn, rồi tiếp tục xử lý khi hệ điều hành báo rằng thao tác đã sẵn sàng hoặc hoàn tất.
+Holding a dedicated thread for every connection and letting that thread wait on I/O can drive thread counts high. Every thread consumes stack memory and adds OS scheduling overhead. Another approach is to register non-blocking I/O operations and continue processing when the operating system notifies that an operation is ready or completed.
 
-Mô hình event loop tận dụng cách tiếp cận này. Thay vì để thread ngồi chờ từng kết nối, một hoặc một nhóm event loop theo dõi nhiều nguồn sự kiện và gọi handler khi có công việc cần xử lý. Mô hình message-driven bổ sung cách tách bên gửi khỏi bên nhận: bên gửi đưa thông điệp vào một kênh, bên nhận lấy thông điệp và xử lý theo khả năng của mình.
+The event loop model builds on this approach. Instead of leaving threads sitting idle waiting on individual connections, one or a group of event loops monitors many event sources and invokes handlers when work is ready. The message-driven model adds a way to decouple senders from receivers: senders place messages onto a channel, and receivers take messages and process them according to their own capacity.
 
-Hai mô hình giải quyết các phần khác nhau của bài toán:
+The two models address different parts of the problem:
 
-- Event loop tổ chức việc thực thi các callback hoặc task trên một hay nhiều luồng.
-- Message-driven tổ chức việc trao đổi công việc và dữ liệu giữa các thành phần.
-- Reactive Streams quy định hợp đồng truyền tín hiệu giữa Publisher và Subscriber, trong đó Subscription.request(n) cho phép bên nhận biểu thị nhu cầu.
+- An event loop organizes the execution of callbacks or tasks on one or more threads.
+- A message-driven model organizes the exchange of work and data between components.
+- Reactive Streams specifies the signal-passing contract between Publisher and Subscriber, where Subscription.request(n) lets the receiver express demand.
 
-## 2. Vòng lặp sự kiện hoạt động như thế nào?
+## 2. How Does an Event Loop Work?
 
-Một event loop là một vòng lặp liên tục nhận biết công việc đã sẵn sàng, chọn công việc cần chạy và gọi handler tương ứng. Tùy framework, nguồn công việc có thể là sự kiện socket, timer, callback được đưa vào hàng đợi hoặc task được gửi từ thread khác.
+An event loop is a continuous loop that detects ready work, picks work to run, and invokes the corresponding handler. Depending on the framework, sources of work can be socket events, timers, queued callbacks, or tasks submitted from other threads.
 
-Một chu kỳ điển hình có thể diễn ra như sau:
+A typical cycle may unfold as follows:
 
-1. Đăng ký các nguồn sự kiện, chẳng hạn socket hoặc timer.
-2. Chờ hoặc kiểm tra sự kiện I/O bằng cơ chế không chặn của nền tảng.
-3. Đưa những callback hoặc task đã sẵn sàng vào hàng đợi thực thi.
-4. Lấy task ra và chạy handler trên event loop thread.
-5. Handler xử lý nhanh, đăng ký thao tác tiếp theo hoặc chuyển công việc phù hợp sang worker.
-6. Quay lại theo dõi sự kiện mới.
+1. Register event sources, such as sockets or timers.
+2. Wait for or poll I/O events using the platform's non-blocking mechanism.
+3. Place ready callbacks or tasks into an execution queue.
+4. Dequeue a task and run its handler on the event loop thread.
+5. The handler executes quickly, registers the next operation, or offloads suitable work to a worker.
+6. Return to monitoring new events.
 
-Luồng khái quát: **Socket / Timer / Task → Sự kiện sẵn sàng → Hàng đợi callback hoặc task → Event loop thread → Handler ngắn, không chặn → Đăng ký I/O hoặc gửi task → Theo dõi sự kiện tiếp theo.** Nếu handler cần thao tác chặn, công việc đó được chuyển sang worker phù hợp.
+High-level flow: **Socket / Timer / Task → Ready event → Callback or task queue → Event loop thread → Short, non-blocking handler → Register I/O or submit task → Monitor next event.** If a handler needs a blocking operation, that work is offloaded to an appropriate worker.
 
-### 2.1. Event loop thread và handler
+### 2.1. Event Loop Threads and Handlers
 
-Trong một event loop đơn, các handler thường được chạy tuần tự trên cùng một thread. Khi handler đang chạy, event loop đó chưa thể chạy handler tiếp theo. Vì vậy, handler cần hoàn tất nhanh và tránh chờ một thao tác chặn.
+Within a single event loop, handlers typically execute sequentially on the same thread. While one handler is running, that event loop cannot run the next handler yet. Therefore, handlers must finish quickly and avoid waiting on blocking operations.
 
-Điều này không có nghĩa toàn bộ ứng dụng chỉ có một thread. Một framework có thể tạo nhiều event loop thread, mỗi thread quản lý một nhóm kết nối. Ứng dụng cũng có thể có worker pool cho công việc cần chờ hoặc cần nhiều CPU. Ranh giới quan trọng là thread nào đang sở hữu event loop và công việc nào được phép chạy trên thread đó.
+This does not mean the entire application has only one thread. A framework may create multiple event loop threads, each managing a subset of connections. An application may also have a worker pool for tasks that need to wait or consume significant CPU. The critical boundary is which thread owns the event loop and what work is permitted to run on that thread.
 
-Ví dụ, một handler nhận yêu cầu HTTP có thể kiểm tra dữ liệu đầu vào, gọi một API bất đồng bộ và đăng ký callback xử lý kết quả. Trong thời gian chờ phản hồi mạng, event loop tiếp tục phục vụ kết nối khác.
+For example, an HTTP request handler can validate input data, invoke an asynchronous API, and register a callback to handle the result. While waiting on the network response, the event loop continues serving other connections.
 
-### 2.2. Vì sao không được chặn event loop?
+### 2.2. Why Must You Never Block the Event Loop?
 
-Giả sử một handler gọi Thread.sleep, thực hiện truy vấn JDBC đồng bộ hoặc đọc một file lớn theo cách chặn. Event loop thread sẽ bị giữ lại cho đến khi thao tác đó kết thúc. Trong thời gian này, những kết nối khác được quản lý bởi cùng event loop có thể phải chờ dù dữ liệu của chúng đã sẵn sàng.
+Suppose a handler calls Thread.sleep, executes a synchronous JDBC query, or reads a large file in a blocking manner. The event loop thread will be held until that operation finishes. During that time, other connections managed by the same event loop may have to wait even though their data is already ready.
 
-Hậu quả thường thấy là độ trễ tăng đồng loạt, thông lượng giảm và hàng đợi task phình to. Một thao tác chặn kéo dài có thể ảnh hưởng đến nhiều request không liên quan.
+Common consequences include across-the-board latency spikes, dropping throughput, and growing task queues. A single prolonged blocking operation can affect many unrelated requests.
 
-Các công việc nên giữ ngoài event loop gồm:
+Work that should be kept off the event loop includes:
 
-- Gọi API hoặc cơ sở dữ liệu bằng client đồng bộ.
-- Đọc/ghi file theo API chặn.
-- Chờ khóa có khả năng tranh chấp hoặc chờ Future.get() / Thread.join().
-- Tính toán CPU nặng kéo dài.
+- Calling APIs or databases with synchronous clients.
+- Reading/writing files using blocking APIs.
+- Waiting on contended locks or waiting on Future.get() / Thread.join().
+- Prolonged heavy CPU computations.
 
-Với I/O chặn, hãy chuyển thao tác sang worker phù hợp. Với phép tính CPU, dùng pool dành cho công việc tính toán. Sau khi hoàn tất, kết quả có thể được đưa trở lại pipeline để xử lý tiếp. Việc chuyển luồng cần có chủ đích vì nó cũng tạo thêm chi phí lập lịch và truyền dữ liệu giữa các thread.
+For blocking I/O, offload the operation to an appropriate worker. For CPU work, use a pool dedicated to computation. Once finished, the result can be fed back into the pipeline for further processing. Thread switching should be intentional because it also introduces scheduling overhead and cross-thread data transfer.
 
-### 2.3. Event loop trong Java
+### 2.3. Event Loops in Java
 
-Java NIO cung cấp Selector để một thread theo dõi trạng thái sẵn sàng của nhiều channel. Các framework như Netty xây dựng event loop trên những cơ chế I/O này và tổ chức việc đăng ký channel, nhận sự kiện cùng thực thi task.
+Java NIO provides Selector so a single thread can monitor the readiness of multiple channels. Frameworks such as Netty build event loops on top of these I/O primitives and organize channel registration, event reception, and task execution.
 
-Trong Netty, một EventLoopGroup quản lý nhiều EventLoop. Một channel thường được gắn với một event loop trong suốt vòng đời đăng ký của nó, nhờ vậy các sự kiện của channel được xử lý có trật tự trên event loop tương ứng. Một event loop có thể phục vụ nhiều channel.
+In Netty, an EventLoopGroup manages multiple EventLoops. A channel is typically bound to one event loop for the lifetime of its registration, so events for that channel are processed in order on its assigned event loop. One event loop can serve many channels.
 
-Vert.x cũng sử dụng event loop để thực thi handler. Spring WebFlux khi chạy trên Reactor Netty thường dùng các event loop thread để xử lý I/O mạng. Trong khi đó, ứng dụng Spring MVC truyền thống thường xử lý request trên servlet thread. Lựa chọn framework không tự động làm cho mọi đoạn code trở thành bất đồng bộ: một lời gọi đồng bộ vẫn có thể chặn thread đang thực thi nó.
+Vert.x also uses event loops to execute handlers. Spring WebFlux running on Reactor Netty typically uses event loop threads for network I/O. By contrast, traditional Spring MVC applications usually handle requests on servlet threads. Choosing a framework does not automatically make all code asynchronous: a synchronous call can still block whichever thread executes it.
 
-## 3. Mô hình xử lý dựa trên thông báo
+## 3. The Message-Driven Processing Model
 
-Trong mô hình message-driven, thành phần gửi tạo một thông điệp và chuyển nó vào một kênh nhận. Thành phần nhận lấy thông điệp rồi thực hiện công việc. Hai phía giao tiếp thông qua hợp đồng của thông điệp thay vì gọi trực tiếp phương thức nội bộ của nhau.
+In the message-driven model, a sender constructs a message and puts it into a receiving channel. A receiver pulls the message and performs the work. Both sides communicate via the message contract rather than calling each other's internal methods directly.
 
-Các vai trò cơ bản gồm:
+The core roles include:
 
-- **Producer** tạo và gửi thông điệp.
-- **Channel, queue hoặc broker** tiếp nhận, lưu tạm, định tuyến và có thể lưu bền vững thông điệp.
-- **Consumer** nhận thông điệp và thực hiện công việc.
-- **Handler** chứa logic xử lý một loại thông điệp.
+- **Producer** creates and sends messages.
+- **Channel, queue, or broker** accepts, buffers, routes, and optionally persists messages.
+- **Consumer** receives messages and performs work.
+- **Handler** contains the logic to process a specific message type.
 
-Kênh có thể chỉ là một hàng đợi trong bộ nhớ của một tiến trình, hoặc là hệ thống trung gian như Apache Kafka, RabbitMQ hay một dịch vụ messaging khác. Hàng đợi trong bộ nhớ thường đơn giản và nhanh nhưng không tự bảo đảm thông điệp tồn tại sau khi tiến trình dừng. Broker có thể cung cấp lưu trữ bền vững, phân phối giữa nhiều tiến trình và cơ chế xác nhận, tùy cấu hình.
+A channel can be as simple as an in-memory queue inside one process, or an intermediary system like Apache Kafka, RabbitMQ, or another messaging service. An in-memory queue is usually simple and fast, yet does not inherently guarantee messages survive process termination. A broker can provide durable storage, distribution across multiple processes, and acknowledgment mechanisms depending on configuration.
 
-### 3.1. Phân biệt command, event và message
+### 3.1. Distinguishing Command, Event, and Message
 
-Message là khái niệm chung cho dữ liệu được gửi qua một kênh. Hai loại thông điệp thường gặp là:
+Message is the general term for data sent through a channel. Two common kinds of messages are:
 
-- **Command** yêu cầu một thành phần thực hiện hành động, ví dụ ChargePayment. Command thường hướng đến một nơi xử lý có trách nhiệm thực hiện yêu cầu.
-- **Event** mô tả một sự việc đã xảy ra, ví dụ OrderPlaced. Event thường được phát ra để các thành phần quan tâm có thể phản ứng.
+- **Command** asks a component to perform an action, such as ChargePayment. A command is typically directed to a single handler responsible for fulfilling the request.
+- **Event** describes something that has happened, such as OrderPlaced. An event is typically emitted so interested components can react.
 
-Tên và nội dung nên thể hiện rõ ý nghĩa nghiệp vụ. CreateOrder thường là command vì nó yêu cầu tạo đơn. OrderCreated là event vì nó ghi nhận đơn đã được tạo thành công.
+Names and payloads should reflect business intent clearly. CreateOrder is usually a command because it requests creating an order. OrderCreated is an event because it records that the order was successfully created.
 
-Một thông điệp thực tế có thể có các trường như:
+A practical message may include fields such as:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| messageId | Nhận diện duy nhất một thông điệp |
-| type / schemaVersion | Xác định loại và phiên bản cấu trúc |
-| key | Chọn nhóm xử lý hoặc phân vùng có thứ tự |
-| payload | Dữ liệu nghiệp vụ |
-| occurredAt | Thời điểm sự kiện xảy ra |
-| correlationId | Liên kết các thông điệp trong cùng một luồng nghiệp vụ |
-| headers | Metadata phục vụ định tuyến, tracing hoặc chính sách xử lý |
+| messageId | Uniquely identifies a message |
+| type / schemaVersion | Identifies the message type and structure version |
+| key | Selects a processing group or ordered partition |
+| payload | Business data |
+| occurredAt | Timestamp when the event occurred |
+| correlationId | Links messages belonging to the same business flow |
+| headers | Metadata for routing, tracing, or processing policies |
 
-Không phải hệ thống nào cũng cần đủ các trường trên. Hãy xác định hợp đồng tối thiểu mà producer và consumer cùng hiểu, đồng thời có kế hoạch tương thích khi cấu trúc thông điệp thay đổi.
+Not every system needs all of these fields. Define a minimal contract understood by both producer and consumer, and plan for compatibility as message schemas evolve.
 
-### 3.2. Ví dụ hàng đợi trong bộ nhớ bằng Java
+### 3.2. In-Memory Queue Example in Java
 
-Ví dụ sau minh họa producer gửi sự kiện đơn hàng vào một hàng đợi có giới hạn và consumer xử lý tuần tự. Đây là cách minh họa message-driven trong một tiến trình; nó chưa phải một broker phân tán và không có lưu trữ bền vững.
+The example below illustrates a producer sending order events into a bounded queue and a consumer processing them sequentially. This illustrates message-driven flow inside a single process; it is not yet a distributed broker and provides no durable storage.
 
     import java.math.BigDecimal;
     import java.util.concurrent.ArrayBlockingQueue;
@@ -114,17 +114,17 @@ Ví dụ sau minh họa producer gửi sự kiện đơn hàng vào một hàng 
 
     BlockingQueue<OrderPlaced> inbox = new ArrayBlockingQueue<>(1024);
 
-    // Producer: offer không chờ nếu hàng đợi đã đầy.
+    // Producer: offer does not wait if the queue is already full.
     boolean accepted = inbox.offer(
         new OrderPlaced("order-42", new BigDecimal("125.00"))
     );
 
     if (!accepted) {
-        // Chọn chính sách phù hợp: từ chối, thử lại có giới hạn,
-        // hoặc lưu bền vững để xử lý sau.
+        // Choose an appropriate policy: reject, bounded retry,
+        // or persist durably for later processing.
     }
 
-    // Consumer: chạy đoạn này trên một worker thread.
+    // Consumer: run this block on a worker thread.
     try {
         while (!Thread.currentThread().isInterrupted()) {
             OrderPlaced event = inbox.take();
@@ -134,59 +134,59 @@ Ví dụ sau minh họa producer gửi sự kiện đơn hàng vào một hàng 
         Thread.currentThread().interrupt();
     }
 
-ArrayBlockingQueue giới hạn số thông điệp đang chờ. offer cho phép producer biết ngay khi hàng đợi không nhận thêm được; take chờ trên worker thread cho đến khi có thông điệp. Trong ứng dụng thực tế, consumer cần xử lý lỗi từng thông điệp, ghi nhận kết quả và có chiến lược thử lại hoặc đưa thông điệp lỗi sang nơi cách ly. Không nên để một ngoại lệ ngoài dự kiến âm thầm kết thúc worker.
+ArrayBlockingQueue bounds the number of queued messages. offer lets the producer know immediately when the queue cannot accept more items; take waits on the worker thread until a message is available. In a real application, the consumer must handle per-message errors, record outcomes, and have a strategy to retry or move failing messages to quarantine. An unexpected exception should never silently terminate the worker.
 
-### 3.3. Tách rời producer và consumer
+### 3.3. Decoupling Producer and Consumer
 
-Producer không cần biết consumer đang chạy ở máy nào, có bao nhiêu instance hoặc xử lý mất bao lâu. Consumer có thể tăng số lượng instance khi lượng thông điệp tăng. Kênh trung gian giúp hấp thụ những đợt tải ngắn và cho phép hai phía triển khai độc lập hơn.
+The producer does not need to know which machine the consumer runs on, how many instances exist, or how long processing takes. Consumers can scale out when message volume rises. An intermediary channel absorbs short traffic bursts and allows both sides to deploy more independently.
 
-Sự tách rời này cũng tạo ra các vấn đề cần thiết kế:
+This decoupling also introduces design challenges:
 
-- **Thông điệp trùng lặp:** một consumer có thể nhận lại thông điệp nếu lần xử lý trước đã thành công nhưng xác nhận chưa được ghi nhận.
-- **Thứ tự:** nhiều consumer hoặc nhiều partition có thể xử lý song song; không nên mặc định mọi thông điệp đều có thứ tự toàn cục.
-- **Lỗi tạm thời:** cần retry có giới hạn và khoảng lùi phù hợp để tránh tạo vòng lặp quá tải.
-- **Thông điệp lỗi lâu dài:** có thể chuyển sang dead-letter queue để điều tra và xử lý riêng.
-- **Tương thích dữ liệu:** producer và consumer có thể được triển khai ở những thời điểm khác nhau, nên cần quản lý phiên bản schema.
+- **Duplicate messages:** a consumer may receive a message again if prior processing succeeded before acknowledgment was recorded.
+- **Ordering:** multiple consumers or partitions may process in parallel; do not assume all messages have global ordering.
+- **Transient failures:** bounded retries with appropriate backoff are needed to avoid creating overload loops.
+- **Persistent failures:** messages can be routed to a dead-letter queue for isolated investigation and handling.
+- **Data compatibility:** producers and consumers may deploy at different times, requiring schema version management.
 
-Với mô hình giao nhận at-least-once, consumer phải sẵn sàng nhận một thông điệp nhiều lần. Một cách phổ biến là xử lý idempotent: cùng một messageId được gửi lại không làm nghiệp vụ bị thực hiện lặp. Có thể lưu dấu thông điệp đã xử lý cùng thay đổi nghiệp vụ trong một transaction phù hợp. Tính nhất quán đầu-cuối giữa nhiều hệ thống không tự xuất hiện chỉ vì dùng broker; cần thiết kế transaction, outbox/inbox hoặc cơ chế tương đương theo yêu cầu.
+Under at-least-once delivery, consumers must be prepared to receive the same message multiple times. A common practice is idempotent processing: redelivering the same messageId does not repeat the business effect. You can record processed message markers alongside business changes in an appropriate transaction. End-to-end consistency across multiple systems does not emerge automatically just from using a broker; transactions, outbox/inbox patterns, or equivalent mechanisms must be designed as required.
 
-## 4. Event loop và message-driven khác nhau ở đâu?
+## 4. How Do Event Loops and Message-Driven Models Differ?
 
-| Khía cạnh | Event loop | Message-driven |
+| Aspect | Event loop | Message-driven |
 |---|---|---|
-| Trọng tâm | Lập lịch và thực thi sự kiện/task | Trao đổi công việc qua thông điệp |
-| Đơn vị xử lý | Callback, handler hoặc task | Message, command hoặc event |
-| Thành phần chính | Event loop thread, bộ theo dõi I/O, task queue | Producer, channel/broker, consumer |
-| Mục tiêu thường gặp | Phục vụ nhiều I/O đồng thời với ít thread chờ | Giảm phụ thuộc trực tiếp và phân phối công việc |
-| Cách mở rộng | Thêm event loop hoặc worker phù hợp | Thêm consumer, partition hoặc năng lực broker |
-| Rủi ro cần quản lý | Handler chặn loop, task queue tăng, tranh chấp tài nguyên | Message trùng lặp, thứ tự, retry, schema và tồn đọng queue |
+| Focus | Scheduling and executing events/tasks | Exchanging work via messages |
+| Unit of work | Callback, handler, or task | Message, command, or event |
+| Key components | Event loop thread, I/O poller, task queue | Producer, channel/broker, consumer |
+| Common goal | Serving many concurrent I/O operations with fewer waiting threads | Reducing direct coupling and distributing work |
+| Scaling approach | Adding event loops or suitable workers | Adding consumers, partitions, or broker capacity |
+| Risks to manage | Handlers blocking the loop, growing task queues, resource contention | Duplicate messages, ordering, retries, schemas, queue backlogs |
 
-Một hệ thống có thể kết hợp cả hai. Chẳng hạn, Reactor Netty nhận dữ liệu socket trên event loop, sau đó pipeline chuyển một số công việc sang scheduler phù hợp. Ở một tầng khác, ứng dụng phát OrderPlaced lên broker để dịch vụ hóa đơn và dịch vụ kho xử lý độc lập.
+A system can combine both. For example, Reactor Netty reads socket data on an event loop, then a pipeline offloads some work onto an appropriate scheduler. At another layer, the application publishes OrderPlaced to a broker so billing and inventory services process it independently.
 
-## 5. Liên hệ với Reactive Streams, Publisher và Subscriber
+## 5. Connection to Reactive Streams, Publisher, and Subscriber
 
-Reactive Streams định nghĩa hợp đồng truyền tín hiệu bất đồng bộ có kiểm soát nhu cầu. Bốn thành phần cốt lõi là:
+Reactive Streams defines a demand-controlled asynchronous signaling contract. The four core elements are:
 
-- Publisher<T> phát dữ liệu.
-- Subscriber<T> nhận dữ liệu.
-- Subscription nối hai phía và cho phép subscriber gọi request(n) hoặc cancel().
-- onNext, onError và onComplete là các tín hiệu mà publisher gửi đến subscriber sau khi thiết lập subscription.
+- Publisher<T> emits data.
+- Subscriber<T> receives data.
+- Subscription connects both sides and lets the subscriber call request(n) or cancel().
+- onNext, onError, and onComplete are the signals a publisher sends to a subscriber after establishing the subscription.
 
-Sau onSubscribe, subscriber có thể yêu cầu số phần tử mà nó sẵn sàng nhận. Publisher chỉ được phát tối đa lượng phần tử đã được yêu cầu cho subscription đó. Cơ chế này gọi là **backpressure**. Nó giúp pipeline phối hợp tốc độ giữa bên phát và bên nhận, thay vì mặc định đẩy dữ liệu không giới hạn.
+After onSubscribe, the subscriber can request the number of items it is ready to receive. The publisher may emit at most the requested number of items for that subscription. This mechanism is called **backpressure**. It lets the pipeline coordinate rates between producer and consumer rather than pushing unbounded data by default.
 
-Event loop, message queue và Reactive Streams có liên quan nhưng không đồng nghĩa:
+Event loops, message queues, and Reactive Streams are related but not synonymous:
 
-- Event loop quyết định callback hoặc task chạy trên thread nào và vào thời điểm nào.
-- Message queue giữ thông điệp chờ consumer; giới hạn dung lượng queue là một cách kiểm soát lượng dữ liệu đang tồn đọng.
-- Backpressure là giao thức nhu cầu giữa publisher và subscriber. Nó chỉ kiểm soát nguồn bên ngoài khi adapter hoặc connector chuyển tiếp được nhu cầu đó đến nguồn.
+- An event loop decides which thread executes a callback or task and when.
+- A message queue holds messages waiting for a consumer; bounding queue capacity is one way to control backlogged data.
+- Backpressure is a demand protocol between publisher and subscriber. It only regulates an external source when an adapter or connector can propagate that demand upstream to the source.
 
-Nếu một nguồn sự kiện không thể tạm dừng, ứng dụng phải chọn chính sách khi subscriber tiêu thụ chậm: buffer có giới hạn, bỏ phần tử, giữ phần tử mới nhất, từ chối hoặc ghi dữ liệu ra nơi lưu trữ khác. Buffer không giới hạn có thể biến tình trạng consumer chậm thành lỗi cạn bộ nhớ.
+If an event source cannot pause, the application must pick a policy when the subscriber consumes slowly: bounded buffering, dropping items, keeping only the latest item, rejecting, or writing data to external storage. Unbounded buffering can turn a slow consumer into an out-of-memory failure.
 
-### 5.1. Chọn scheduler trong pipeline Reactor
+### 5.1. Choosing Schedulers in a Reactor Pipeline
 
-Trong Reactor, publishOn chuyển việc xử lý các tín hiệu ở phía sau toán tử đó sang scheduler được chọn. subscribeOn ảnh hưởng đến nơi thực hiện quá trình subscribe và việc khởi chạy nguồn. Chúng không phải tên gọi khác của event loop; chúng là cách điều khiển thực thi trong pipeline.
+In Reactor, publishOn shifts signal processing downstream of that operator to the chosen scheduler. subscribeOn affects where subscription occurs and where source execution starts. They are not alternative names for an event loop; they are ways to control execution within a pipeline.
 
-Ví dụ dưới đây giả sử paymentEvents() phát các sự kiện thanh toán, legacyRiskClient.check là lời gọi đồng bộ có thể chặn, còn decisionRepository.save trả về Mono và thực hiện I/O bất đồng bộ:
+The example below assumes paymentEvents() emits payment events, legacyRiskClient.check is a synchronous call that may block, and decisionRepository.save returns a Mono performing asynchronous I/O:
 
     Flux<PaymentEvent> paymentEvents = paymentEvents();
 
@@ -206,40 +206,40 @@ Ví dụ dưới đây giả sử paymentEvents() phát các sự kiện thanh t
             error -> log.error("Payment pipeline failed", error)
         );
 
-Trong ví dụ:
+In this example:
 
-- Mono.fromCallable biến lời gọi đồng bộ thành một nguồn Mono.
-- subscribeOn(Schedulers.boundedElastic()) đưa lời gọi có khả năng chặn sang scheduler phù hợp cho tác vụ blocking.
-- flatMap giới hạn tối đa 32 tác vụ kiểm tra rủi ro đồng thời; tham số 8 đặt mức prefetch cho mỗi inner publisher.
-- publishOn(Schedulers.parallel()) chuyển các bước phía sau sang scheduler dành cho công việc tính toán.
-- flatMap(decisionRepository::save) ghép các thao tác lưu bất đồng bộ vào pipeline.
+- Mono.fromCallable wraps the synchronous call into a Mono source.
+- subscribeOn(Schedulers.boundedElastic()) moves the potentially blocking call onto a scheduler suited for blocking tasks.
+- flatMap caps concurrent risk checks at 32; the parameter 8 sets prefetch per inner publisher.
+- publishOn(Schedulers.parallel()) moves subsequent steps onto a scheduler intended for computational work.
+- flatMap(decisionRepository::save) integrates asynchronous persistence operations into the pipeline.
 
-Nếu nguồn ban đầu được gọi từ một event loop, đoạn blocking được bọc trong fromCallable sẽ chạy trên boundedElastic thay vì giữ event loop chờ kết quả. Các bước khác vẫn cần được đánh giá theo bản chất của chúng: không nên chuyển một lời gọi blocking sang parallel rồi xem như đã giải quyết vấn đề. Trong ứng dụng thực tế, cần quản lý vòng đời của subscription, giới hạn concurrency theo năng lực hệ thống và xác định chính sách retry/lỗi cho từng loại nghiệp vụ.
+If the initial source is invoked from an event loop, the blocking section wrapped in fromCallable will run on boundedElastic instead of holding the event loop waiting for the result. Other steps still need evaluation based on their nature: you should not move a blocking call onto parallel and consider the problem solved. In a real application, manage subscription lifecycles, bound concurrency to system capacity, and define retry/error policies per business case.
 
-## 6. Kiểm soát tải và lỗi trong hai mô hình
+## 6. Controlling Load and Errors in Both Models
 
-Khi tốc độ tạo công việc cao hơn tốc độ xử lý, công việc sẽ tích tụ ở task queue, message queue hoặc buffer của pipeline. Nếu không có giới hạn, bộ nhớ và độ trễ có thể tăng liên tục.
+When work generation outpaces processing speed, work accumulates in task queues, message queues, or pipeline buffers. Without bounds, memory usage and latency can climb continuously.
 
-Một số nguyên tắc thực hành:
+Several practical principles:
 
-1. Đặt giới hạn cho queue và buffer; xác định rõ hành vi khi đạt giới hạn.
-2. Giới hạn số tác vụ đồng thời theo khả năng của downstream, chẳng hạn connection pool hoặc dịch vụ được gọi.
-3. Giữ handler trên event loop ngắn; chuyển tác vụ blocking sang worker.
-4. Dùng timeout cho thao tác I/O và retry có giới hạn, có backoff.
-5. Thiết kế consumer idempotent nếu thông điệp có thể được giao lại.
-6. Theo dõi queue depth, thời gian chờ, thời gian xử lý, số lần retry và số thông điệp bị loại bỏ.
-7. Gắn correlation ID để lần theo một luồng xử lý qua nhiều thành phần.
+1. Set bounds on queues and buffers; clearly define behavior when bounds are reached.
+2. Cap concurrent tasks according to downstream capacity, such as connection pools or target services.
+3. Keep handlers on the event loop short; offload blocking tasks to workers.
+4. Use timeouts for I/O operations and bounded retries with backoff.
+5. Design idempotent consumers if messages may be redelivered.
+6. Monitor queue depth, wait time, processing time, retry counts, and dropped message counts.
+7. Attach a correlation ID to trace a processing flow across multiple components.
 
-Với Reactor, có thể chọn các toán tử backpressure như onBackpressureBuffer, onBackpressureDrop hoặc onBackpressureLatest tùy ý nghĩa dữ liệu. Nếu dùng buffer, nên đặt giới hạn và định nghĩa rõ cách xử lý khi buffer đầy. Bỏ dữ liệu phù hợp với một số luồng cập nhật trạng thái mà chỉ giá trị mới nhất quan trọng; nó không phù hợp với sự kiện nghiệp vụ cần được lưu nhận đầy đủ.
+With Reactor, you can choose backpressure operators such as onBackpressureBuffer, onBackpressureDrop, or onBackpressureLatest depending on data semantics. If buffering, set a capacity bound and define what happens when the buffer fills. Dropping data suits some state-update streams where only the latest value matters; it is unsuitable for business events that must be persisted completely.
 
-Khi consumer xử lý lỗi, hãy phân biệt lỗi tạm thời (có thể retry) và lỗi dữ liệu hoặc nghiệp vụ (cần cách ly hoặc trả kết quả lỗi). Retry vô hạn có thể giữ một thông điệp lỗi trong hệ thống và làm tăng tải. Với event loop, một exception trong handler cần được xử lý tại ranh giới phù hợp để không làm hỏng vòng đời của luồng xử lý. Với Reactor, lỗi thường là tín hiệu kết thúc pipeline; muốn tiếp tục theo chính sách cụ thể, hãy đặt toán tử xử lý lỗi ở đúng phạm vi.
+When consumers handle errors, distinguish transient errors (retryable) from data or business errors (needing quarantine or error responses). Infinite retries can keep a failing message cycling in the system and amplify load. With an event loop, an exception inside a handler must be caught at the proper boundary so it does not corrupt the loop thread's lifecycle. With Reactor, an error is normally a terminal pipeline signal; to continue under a specific policy, place error-handling operators at the right scope.
 
-## 7. Cách chọn mô hình cho một tình huống
+## 7. Choosing a Model for a Scenario
 
-Hãy dùng event loop khi bài toán chủ yếu là quản lý nhiều kết nối hoặc nguồn I/O không chặn, và handler có thể hoàn thành nhanh. Đây là lựa chọn phù hợp cho máy chủ mạng, gateway hoặc tầng nhận request có lưu lượng lớn.
+Use an event loop when the problem primarily involves managing many connections or non-blocking I/O sources and handlers can finish quickly. This fits network servers, gateways, or high-traffic request ingress layers.
 
-Hãy dùng message-driven khi các thành phần cần độc lập về thời điểm triển khai, tốc độ xử lý hoặc khả năng mở rộng; khi công việc có thể được xếp hàng và xử lý sau; hoặc khi nhiều consumer cần phản ứng với cùng một event. Đây là lựa chọn phổ biến cho xử lý đơn hàng, gửi thông báo, cập nhật kho và tích hợp giữa dịch vụ.
+Use a message-driven model when components need independence in deployment timing, processing speed, or scalability; when work can be queued and processed later; or when multiple consumers need to react to the same event. This is common for order processing, sending notifications, inventory updates, and cross-service integration.
 
-Kết hợp cả hai khi ứng dụng vừa cần xử lý I/O hiệu quả vừa cần phân phối công việc qua các thành phần. Ví dụ: API nhận yêu cầu trên event loop, kiểm tra dữ liệu nhanh, phát command vào broker, sau đó consumer xử lý nghiệp vụ và phát event kết quả. Mỗi tầng cần giới hạn tải và hợp đồng lỗi riêng.
+Combine both when an application needs both efficient I/O handling and work distribution across components. For example: an API receives requests on an event loop, validates data quickly, emits a command to a broker, and consumers execute business logic and emit result events. Each tier requires its own load limits and error contracts.
 
-Khi thiết kế, hãy trả lời ba câu hỏi: công việc đang chờ ở đâu, thread nào thực thi handler, và cơ chế nào ngăn lượng công việc vượt quá khả năng xử lý? Ba câu trả lời này giúp xác định event loop, queue và backpressure đang phối hợp ra sao trong toàn bộ luồng bất đồng bộ.
+When designing, answer three questions: where is work waiting, which thread executes the handler, and what mechanism prevents workload from exceeding processing capacity? These three answers clarify how event loops, queues, and backpressure work together across the entire asynchronous flow.

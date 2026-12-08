@@ -1,111 +1,111 @@
-# Kiểm thử hiệu năng, bảo mật và chi phí sau migration lên Alibaba Cloud
+# Post-Migration Performance, Security, and Cost Testing on Alibaba Cloud
 
-## 1. Mục tiêu bài học và tình huống thực tế
+## 1. Lesson Objectives and Real-World Scenario
 
-Trong mô-đun **CLOUD_PROVIDERS_ALIBABA**, người học tìm hiểu cách xây dựng và vận hành hệ thống trên Alibaba Cloud từ tài khoản, RAM, VPC, ECS, OSS, cơ sở dữ liệu đến container, serverless, tích hợp sự kiện, giám sát và quản lý chi phí. Chương **Di chuyển hệ thống lên Alibaba Cloud** không kết thúc khi máy ảo khởi động hoặc ứng dụng trả HTTP 200. Sau khi chuyển đổi, hệ thống phải được **nghiệm thu bằng số đo** để biết liệu mục tiêu kinh doanh, độ tin cậy, bảo mật và kinh tế có thực sự đạt được hay không.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners study how to build and operate systems on Alibaba Cloud from accounts, RAM, VPC, ECS, OSS, and databases to containers, serverless, event integration, monitoring, and cost management. The **Migrating Systems to Alibaba Cloud** chapter does not end when VMs boot or apps return HTTP 200. Post-cutover, the system must undergo **evidence-based acceptance testing** to verify whether business, reliability, security, and economic targets are actually met.
 
-Đề bài trực tiếp của bài là **Kiểm thử hiệu năng, bảo mật và chi phí sau migration**. Ba phép kiểm phải cùng dùng **một phạm vi ứng dụng, một thời kỳ quan sát và một tập giả định có thể đối chiếu**. Một deployment chạy nhanh hơn nhưng để lộ RDS ra Internet, hoặc giảm chi phí compute nhưng khiến API 5xx tăng, không phải một cuộc migration thành công.
+This lesson directly addresses **Post-Migration Performance, Security, and Cost Testing**. All three test pillars must share **the same application scope, observation window, and comparable assumptions**. A deployment that runs faster yet exposes RDS to the Internet, or cuts compute costs while spiking API 5xx errors, is not a successful migration.
 
-**Tình huống xuyên suốt:** hệ thống bán hàng `learning-shop` đã di chuyển từ môi trường cũ sang Alibaba Cloud:
+**Running Scenario:** the retail system `learning-shop` has migrated from its legacy environment to Alibaba Cloud:
 
-- `order-service` Spring Boot chạy trên ECS Auto Scaling hoặc ACK, phía sau Application Load Balancer (ALB).
-- ApsaraDB RDS for MySQL lưu đơn hàng, trạng thái thanh toán và transactional outbox.
-- OSS lưu hóa đơn, ảnh sản phẩm; có thể dùng CDN để phân phối nội dung.
-- RAM/STS và KMS kiểm soát danh tính, API access và mã hóa.
-- CloudMonitor, ARMS Application Monitoring, Simple Log Service (SLS) cung cấp quan sát.
-- Expenses and Costs cung cấp bảng giá, hóa đơn, Cost Analysis, ngân sách và cost allocation.
+- `order-service` (Spring Boot) runs on ECS Auto Scaling or ACK behind an Application Load Balancer (ALB).
+- ApsaraDB RDS for MySQL stores orders, payment state, and the transactional outbox.
+- OSS stores invoices and product images; CDN may distribute content.
+- RAM/STS and KMS control identity, API access, and encryption.
+- CloudMonitor, ARMS Application Monitoring, and Simple Log Service (SLS) provide observability.
+- Expenses and Costs provides pricing, billing, Cost Analysis, budgets, and cost allocation.
 
-### 1.1. Kết quả người học cần đạt
+### 1.1. Expected Learner Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Xác định **đường cơ sở trước migration** và điều kiện nghiệm thu sau migration, không so sánh hai tập số liệu không tương đương.
-2. Thiết kế **smoke, load, stress, spike, soak, failover** và kiểm thử tính đúng đắn dữ liệu; lựa chọn tải theo RPS hoặc concurrent virtual users.
-3. Dùng **Performance Testing Service (PTS)** cùng **ARMS, CloudMonitor, RDS diagnostics và SLS** để đo p95/p99, throughput, error rate và xác định điểm nghẽn.
-4. Xây dựng ma trận kiểm thử bảo mật trên **RAM, VPC/security groups, ALB/WAF, ECS/ACK, RDS, OSS, KMS, backup** và quyền thực thi của pipeline.
-5. Kết hợp **Security Center, Cloud Config, ActionTrail** với thử nghiệm ứng dụng có phạm vi, không suy ra “không có cảnh báo = an toàn”.
-6. Phân tích **chi phí trước/sau** có chuẩn hóa theo traffic, số đơn hàng thành công, region và các khoản phí mạng, logs, database, backup, DR.
-7. Thiết lập **go/no-go gate**, canary, cảnh báo, rollback và bản báo cáo chứng minh migration thành công hoặc còn rủi ro.
+1. Establish a **pre-migration baseline** and post-migration acceptance criteria, avoiding apples-to-oranges comparisons.
+2. Design **smoke, load, stress, spike, soak, and failover** tests plus data-correctness checks; choose load models by RPS or concurrent virtual users.
+3. Use **Performance Testing Service (PTS)** alongside **ARMS, CloudMonitor, RDS diagnostics, and SLS** to measure p95/p99, throughput, error rates, and isolate bottlenecks.
+4. Build a security testing matrix across **RAM, VPC/security groups, ALB/WAF, ECS/ACK, RDS, OSS, KMS, backups**, and pipeline execution permissions.
+5. Combine **Security Center, Cloud Config, and ActionTrail** with scoped application testing instead of assuming "no alerts = secure."
+6. Analyze **before/after costs** normalized by traffic, successful orders, region, and charges for networking, logs, databases, backups, and DR.
+7. Establish **go/no-go gates**, canary checks, alerts, rollback paths, and a report proving migration success or remaining risks.
 
-### 1.2. Định nghĩa “xong migration”
+### 1.2. Defining "Migration Done"
 
-Ba cấp độ cần phân biệt:
+Three levels to distinguish:
 
-| Cấp độ | Bằng chứng | Chưa chứng minh |
+| Level | Evidence | What It Does Not Prove |
 | --- | --- | --- |
-| **Resource ready** | ECS/ACK/RDS/OSS tồn tại, health check cơ bản pass | Hiệu năng giờ cao điểm, quyền tối thiểu, phí |
-| **Application functional** | API cơ bản, đơn hàng mẫu và truy xuất hóa đơn hoạt động | Tải peak, lỗi bảo mật, tính nhất quán sau failover |
-| **Production accepted** | SLO/performance gates, security review, cost baseline, backup/DR drills và owner ký nhận | Không có nghĩa hệ thống sẽ không bao giờ gặp sự cố |
+| **Resource ready** | ECS/ACK/RDS/OSS exist; basic health checks pass | Peak-hour performance, least privilege, cost |
+| **Application functional** | Core APIs, sample orders, and invoice retrieval work | Peak load, security flaws, failover consistency |
+| **Production accepted** | SLO/performance gates, security review, cost baseline, backup/DR drills, and owner sign-off | Does not mean the system will never have incidents |
 
-**Nguyên tắc:** hoạt động nghiệm thu phải ghi được **ai kiểm tra, lúc nào, trên môi trường nào, theo bản release/migration nào, số đo và bằng chứng ra sao**.
+**Principle:** acceptance activities must record **who tested, when, in which environment, against which release/migration ID, with what measurements and evidence**.
 
-## 2. Khung nghiệm thu ba trụ cột
+## 2. Three-Pillar Acceptance Framework
 
 ```mermaid
 flowchart TD
-  Migration["Migration/cutover lên Alibaba Cloud"] --> Freeze["Chốt revision, account/region, baseline và scope"]
+  Migration["Migration/cutover to Alibaba Cloud"] --> Freeze["Lock revision, account/region, baseline, and scope"]
   Freeze --> Perf["Performance: PTS + ARMS + CloudMonitor + RDS"]
   Freeze --> Sec["Security: RAM + VPC/WAF + Security Center + Cloud Config"]
   Freeze --> Cost["Cost: Billing Details + Cost Analysis + tags + forecasts"]
-  Perf --> Gate{"Acceptance board: mọi gate đạt?"}
+  Perf --> Gate{"Acceptance board: all gates pass?"}
   Sec --> Gate
   Cost --> Gate
-  Gate -->|"Đạt"| Accept["Go-live accepted + hypercare + ownership"]
-  Gate -->|"Lỗi chặn"| Contain["Pause cutover / rollback có kiểm soát / fix forward"]
-  Gate -->|"Rủi ro chấp thuận có thời hạn"| Waiver["Waiver có owner, hạn khắc phục, compensating controls"]
+  Gate -->|"Pass"| Accept["Go-live accepted + hypercare + ownership"]
+  Gate -->|"Blocking error"| Contain["Pause cutover / controlled rollback / fix forward"]
+  Gate -->|"Time-bound accepted risk"| Waiver["Waiver with owner, fix deadline, compensating controls"]
   Waiver --> Accept
 ```
 
-Một **acceptance contract** tốt cần gồm những phần sau.
+A strong **acceptance contract** covers the following areas.
 
-| Nhóm | Bằng chứng bắt buộc | Ví dụ tiêu chí *giả định* |
+| Category | Mandatory Evidence | Example *Hypothetical* Criterion |
 | --- | --- | --- |
-| Hiệu năng | Throughput, p95/p99, error rate, saturation dưới tải đại diện | Đạt ≥ 200 successful RPS, p95 API đặt hàng ≤ 350 ms, lỗi ứng dụng ≤ 0,5% |
-| Khả dụng/khôi phục | Multi-AZ health, backup/restore, RTO/RPO nếu trong scope | Restore test và failover staging thành công |
-| Bảo mật | Inventory, IAM, network exposure, encryption, vuln scan, audit | Không còn phát hiện Critical/High **chưa có xử lý/waiver được phê duyệt** |
-| Dữ liệu | Row counts/checkpoints, giao dịch nghiệp vụ, object accessibility | Không mất đơn đã được xác nhận; idempotency hoạt động |
-| Chi phí | Fully loaded forecast và actual bill, cost per business transaction | Chi phí/đơn thành công không cao hơn giới hạn đã duyệt |
-| Vận hành | Dashboards, alerts, on-call, runbook, rollback plan | Owner xác nhận có thể tái hiện và khôi phục |
-| Tuân thủ | Residency, retention, logging và controls theo chính sách | Không vi phạm ràng buộc pháp lý đã xác định |
+| Performance | Throughput, p95/p99, error rate, saturation under representative load | Achieves ≥ 200 successful RPS, order API p95 ≤ 350 ms, app errors ≤ 0.5% |
+| Availability/recovery | Multi-AZ health, backup/restore, RTO/RPO if in scope | Staging restore test and failover succeed |
+| Security | Inventory, IAM, network exposure, encryption, vuln scans, audit | Zero **unremediated/unwaived** Critical/High findings |
+| Data | Row counts/checkpoints, business transactions, object accessibility | Zero lost confirmed orders; idempotency works |
+| Cost | Fully loaded forecast and actual bill, cost per business transaction | Cost per successful order within approved limit |
+| Operations | Dashboards, alerts, on-call, runbooks, rollback plan | Owners confirm ability to reproduce and recover |
+| Compliance | Residency, retention, logging, and policy controls | Zero violations of defined legal constraints |
 
-**Các ngưỡng trong bảng là số học tập, không phải SLA do Alibaba Cloud cam kết.** Chọn ngưỡng từ dữ liệu trước migration, SLO đã công bố và mức độ quan trọng của nghiệp vụ. Không nên “điều chỉnh ngưỡng cho pass” sau khi đã biết kết quả.
+**Thresholds in this table are learning numbers, not Alibaba Cloud SLAs.** Derive thresholds from pre-migration baselines, published SLOs, and business criticality. Never "adjust thresholds to pass" after seeing bad test results.
 
-## 3. Xây đường cơ sở (baseline) có thể so sánh
+## 3. Building a Comparable Baseline
 
-### 3.1. Baseline trước migration gồm những gì?
+### 3.1. What Belongs in a Pre-Migration Baseline?
 
-Nếu chưa có số đo trước cutover, việc kết luận “nhanh hơn” hay “rẻ hơn” gần như chỉ là cảm giác. Chụp baseline từ môi trường cũ ở **cùng phiên bản ứng dụng hoặc ghi rõ khác biệt**, trong khoảng đại diện đủ dài cho ngày thường, sale peak, batch và deployment.
+Without pre-cutover measurements, concluding "faster" or "cheaper" is guesswork. Capture the baseline from the old environment on **the same application version (or note differences)** over a window long enough to cover normal days, sales peaks, batches, and deployments.
 
-| Nhóm | Trường nên giữ | Nguồn ví dụ |
+| Group | Fields to Capture | Example Sources |
 | --- | --- | --- |
-| Traffic | Requests/s, transactions/s, mix các API, region người dùng | Gateway, ALB cũ, access logs |
-| Latency | p50, p95, p99, average, timeout, queue time | APM, distributed tracing |
-| Errors | HTTP 4xx/5xx, business failure, retry, timeout | Logs, API monitoring |
-| Resource | CPU, RSS/heap, GC, I/O, network, connection count | Host metrics/JVM |
+| Traffic | Requests/s, transactions/s, API mix, user regions | Gateway, old ALB, access logs |
+| Latency | p50, p95, p99, mean, timeouts, queue time | APM, distributed tracing |
+| Errors | HTTP 4xx/5xx, business failures, retries, timeouts | Logs, API monitoring |
+| Resources | CPU, RSS/heap, GC, I/O, network, connection counts | Host/JVM metrics |
 | Database | QPS/TPS, slow SQL, deadlocks, CPU/IOPS, disk, replica lag | DB monitoring |
-| Data | Số rows theo bảng, checksum theo range, object count, schema version | SQL, storage inventory |
-| Security | Mạng public exposure, tài khoản/quyền, TLS, patch, backup status | CMDB, scanners |
-| Cost | Compute, storage, network, DB, logs, license, ops | Invoice/TCO |
+| Data | Per-table row counts, range checksums, object counts, schema version | SQL, storage inventory |
+| Security | Public network exposure, accounts/roles, TLS, patches, backup status | CMDB, scanners |
+| Cost | Compute, storage, network, DB, logs, licenses, ops | Invoices/TCO |
 | Business | Successful orders, payment success rate, revenue events | Business analytics |
 
-Trước/sau có thể khác về **user geography, data volume, payload size, promotion/campaign, cache warm state và version code**. Báo cáo phải ghi các khác biệt, không trộn tất cả thành một số duy nhất.
+Before and after environments can differ in **user geography, data volume, payload sizes, promotions/campaigns, cache warm state, and code version**. Reports must document those differences rather than blending everything into one number.
 
-### 3.2. Cách so sánh công bằng
+### 3.2. Making Fair Comparisons
 
-Đặt cùng:
+Align:
 
-1. **Business mix**: tỷ lệ xem catalog, tìm sản phẩm, tạo đơn, thanh toán như lúc production peak.
-2. **Dữ liệu**: số rows RDS, index, phân bố khóa, kích thước OSS objects, cache working set gần tương đương.
-3. **Mốc tải**: ví dụ đều đo ở 100/150/200 RPS, hoặc ở cùng users concurrency.
-4. **Phạm vi đo**: client→DNS/ALB→application→RDS/OSS; nếu môi trường cũ đo từ client mà mới đo nội bộ pod, kết quả không so trực tiếp.
-5. **Độ ấm hệ thống**: báo cáo riêng cold start/warm cache, JDBC connection pools và autoscaler steady state.
-6. **Time window**: cùng thời lượng, ngày trong tuần hoặc có điều chỉnh theo seasonality.
-7. **Chính sách lỗi**: phân biệt “HTTP 200” với giao dịch nghiệp vụ thực sự thành công.
+1. **Business mix**: ratio of catalog browsing, product search, order creation, and checkout matching production peaks.
+2. **Data**: comparable RDS row counts, indexes, key distributions, OSS object sizes, and cache working sets.
+3. **Load points**: e.g., both measured at 100/150/200 RPS, or identical concurrent users.
+4. **Measurement scope**: client → DNS/ALB → application → RDS/OSS; measuring old at client and new inside the pod cannot be compared directly.
+5. **Warm state**: report cold starts/warm caches, JDBC connection pools, and steady-state autoscaling separately.
+6. **Time windows**: equal duration, matching day of week, or adjusted for seasonality.
+7. **Error definitions**: distinguish "HTTP 200" from an actually committed business transaction.
 
-### 3.3. Baseline report mẫu
+### 3.3. Sample Baseline Report
 
 ```yaml
-# Mẫu nội bộ phục vụ nghiệm thu; KHÔNG phải định dạng cấu hình Alibaba Cloud.
+# Internal acceptance template; NOT an Alibaba Cloud configuration format.
 migration_id: MIG-2026-ALIBABA-009
 system: learning-shop
 baseline:
@@ -138,92 +138,92 @@ owners:
   finance: "FinOps team"
 ```
 
-Tên ngày, version, SLO và owner trong YAML là **dữ liệu giả lập** để minh họa sự minh bạch. Những trường này cần được ký duyệt trước test, không để script tự sửa ngưỡng khi kết quả xấu.
+Dates, versions, SLOs, and owners in this YAML are **mock data** illustrating transparency. Sign off on these fields prior to testing rather than letting scripts rewrite thresholds when results fail.
 
-## 4. Ma trận kiểm thử sau cutover
+## 4. Post-Cutover Testing Matrix
 
-Không phải phép thử nào cũng nên chạy trên production. Phân tách môi trường:
+Not every test belongs in production. Separate environments:
 
-| Loại kiểm thử | Nên chạy ở đâu? | Mục tiêu | Rủi ro cần kiểm |
+| Test Type | Where to Run | Objective | Risks to Control |
 | --- | --- | --- | --- |
-| Smoke & synthetic business test | Production với dữ liệu thử hợp lệ, giới hạn | Xác nhận luồng chính hoạt động | Tạo đơn/charge giả và event side effects |
-| Performance baseline | Staging tương đương production; production có approval | So tốc độ từng API | Test không đại diện nếu dữ liệu nhỏ |
-| Load test | Dedicated/perf environment; prod khi đã được duyệt | Đạt tải mục tiêu ổn định | Tắc DB, hàng đợi, WAF/rate-limit |
-| Stress/capacity limit | Staging cô lập | Tìm điểm bão hòa và cơ chế hồi phục | Làm đứt dịch vụ nếu trên prod |
-| Spike test | Staging hoặc production có guardrails | Khả năng hấp thụ burst | Scale chậm, cold start, connection storm |
-| Soak/endurance | Staging/perf window dài | Memory leak, GC, connection leak | Tốn chi phí và log trong nhiều giờ |
-| Failover/chaos | Staging/DR drill có kế hoạch | Phục hồi sau lỗi AZ/instance/dependency | Split-brain hoặc mất dữ liệu nếu thao tác production |
-| Security scanning/DAST | Staging có quyền, prod scan an toàn giới hạn | Tìm misconfig và lỗ hổng | Intrusive scan, false positive, ghi log/traffic lớn |
-| Restore/data consistency | Restore vào tài nguyên cô lập | Chứng minh dữ liệu và RTO/RPO | Ghi đè database production nếu thao tác sai |
-| Cost review | Actual billing + forecast sau migration | Unit economics, bill anomalies | Dữ liệu hóa đơn có độ trễ |
+| Smoke & synthetic business tests | Production with valid bounded test data | Confirm core journeys work | Fake charges/orders and event side effects |
+| Performance baseline | Production-equivalent staging; prod with approval | Compare per-API speed | Unrepresentative if dataset is tiny |
+| Load test | Dedicated/perf environment; prod when approved | Sustain target load stably | Saturating DB, queues, WAF/rate limits |
+| Stress/capacity limit | Isolated staging | Find saturation point and recovery | Causing outages if run in prod |
+| Spike test | Staging or prod with guardrails | Burst absorption capability | Slow scaling, cold starts, connection storms |
+| Soak/endurance | Staging/long perf window | Catch memory leaks, GC, connection leaks | Multi-hour cost and log volume |
+| Failover/chaos | Planned staging/DR drills | Recover from AZ/instance/dependency loss | Split-brain or data loss if mishandled in prod |
+| Security scanning/DAST | Authorized staging; safe bounded prod scans | Uncover misconfigs and flaws | Intrusive scans, false positives, heavy logs/traffic |
+| Restore/data consistency | Restore into isolated resources | Prove data integrity and RTO/RPO | Overwriting prod DB if mis-targeted |
+| Cost review | Post-migration actual bills + forecasts | Unit economics, billing anomalies | Billing data delay |
 
-Từng test cần **test owner, start/end time, allowed target IDs, data-safety policy, stop conditions, expected load và rollback**. Không cho phép một performance test ngẫu nhiên nhắm vào website thật ngoài scope.
+Each test requires a **test owner, start/end time, allowed target IDs, data-safety policy, stop conditions, expected load, and rollback**. Never allow ad-hoc performance tests against a live site out of scope.
 
-## 5. Kiểm thử hiệu năng: lựa chọn loại tải phù hợp
+## 5. Performance Testing: Choosing the Right Load Model
 
-### 5.1. Ba thành phần cần đo cùng lúc
+### 5.1. Three Layers Measured Simultaneously
 
-**Application-level:** request throughput, p95/p99 latency, application errors, thread pool/GC và queue backlog.
+**Application-level:** request throughput, p95/p99 latency, app errors, thread pools/GC, and queue backlogs.
 
 **Platform-level:** ECS/ACK/SAE/FC instances, CPU/memory, network, ALB target health, scaling time, RDS CPU/IOPS/slow SQL, OSS latency.
 
-**Business-level:** số đơn đã lưu đúng, payment idempotency, thời gian hoàn thành checkout, lỗi trả kết quả sai nhưng HTTP 200.
+**Business-level:** persisted order counts, payment idempotency, checkout completion time, silent wrong results returning HTTP 200.
 
-Một test đạt 200 RPS với 0 lỗi HTTP nhưng **bỏ qua bước ghi DB hoặc xử lý bất đồng bộ** không chứng minh checkout production đạt mục tiêu.
+A test achieving 200 RPS with 0 HTTP errors that **skips DB persistence or async processing** fails to prove production checkout readiness.
 
-### 5.2. Những loại tải cần phân biệt
+### 5.2. Load Test Types to Distinguish
 
-| Test | Biểu diễn tải | Cần xem |
+| Test | Load Profile | What to Inspect |
 | --- | --- | --- |
-| **Baseline** | Một API riêng ở tải thấp và vừa | Chi phí mỗi request, latency theo endpoint |
-| **Mixed load** | Mô hình nghiệp vụ nhiều API theo tỷ lệ thật | Capacity ứng dụng dưới workload tương tự thực |
-| **Stress** | Tăng tải vượt capacity | Điểm gãy, backpressure, bảo vệ DB, graceful errors |
-| **Spike** | Tăng nhanh từ baseline lên peak | Autoscaler reaction, cold start, queueing |
-| **Soak** | Tải ổn định nhiều giờ | Heap/GC, memory leak, connection leak, disk/log growth |
-| **Failover** | Giết pod, rút ECS/ALB target, mô phỏng AZ fail | Error budget và khả năng hồi phục |
-| **Data-heavy** | Bảng/OSS gần production size, key distribution realistic | Slow SQL, N+1 queries, throughput theo kích thước payload |
+| **Baseline** | Single API at low and moderate load | Per-request cost, per-endpoint latency |
+| **Mixed load** | Multi-API business model in real proportions | App capacity under realistic workload |
+| **Stress** | Ramp load past capacity | Breaking point, backpressure, DB protection, graceful errors |
+| **Spike** | Sudden jump from baseline to peak | Autoscaler reaction, cold starts, queueing |
+| **Soak** | Steady load for many hours | Heap/GC, memory leaks, connection leaks, disk/log growth |
+| **Failover** | Kill pods, drain ECS/ALB targets, simulate AZ loss | Error budget and recovery behavior |
+| **Data-heavy** | Near-production table/OSS sizes, realistic key skew | Slow SQL, N+1 queries, throughput across payload sizes |
 
-Nên chạy **từ ít rủi ro tới nhiều rủi ro** và chặn nếu hệ thống đã vượt error budget. Tài liệu PTS 3.0 khuyến nghị mixed transaction load/stability ở tỷ lệ nghiệp vụ thực, đồng thời yêu cầu xác định ngưỡng trước khi bắt đầu.
+Run **from lowest risk to highest risk** and abort if error budgets are breached. PTS 3.0 docs recommend mixed transaction load/stability tests at real business ratios while defining thresholds beforehand.
 
-## 6. Dùng Performance Testing Service (PTS)
+## 6. Using Performance Testing Service (PTS)
 
-### 6.1. RPS mode và VU/concurrency mode
+### 6.1. RPS Mode vs. VU/Concurrency Mode
 
-Theo hướng dẫn PTS 3.0 (cập nhật 03/2026):
+Per PTS 3.0 guidelines (updated 03/2026):
 
-- **RPS mode** là mô hình **open workload**: công cụ cố phát request theo tốc độ dự kiến bất kể response time. Phù hợp API Internet mà số người dùng đến không tự giảm khi hệ thống chậm.
-- **VU mode** là mô hình **closed workload**: cố định số người dùng ảo; mỗi người thường chờ response/think time trước bước tiếp theo. Nếu hệ thống chậm, lượng request phát ra có thể **tự giảm**, vô tình che vấn đề tải quá mức.
-- PTS có session chaining, parameterized data và ramp-up; phải đảm bảo các luồng test hợp lệ với business funnel.
+- **RPS mode** is an **open workload** model: the generator attempts to send requests at the target rate regardless of response time. Fits Internet APIs where user arrivals do not slow down when the backend slows down.
+- **VU mode** is a **closed workload** model: fixes virtual user count; each user waits for responses/think time before the next step. If the system slows down, request rate **drops automatically**, inadvertently masking overload.
+- PTS supports session chaining, parameterized data, and ramp-up; ensure test flows honor real business funnels.
 
-Ví dụ giả định traffic peak tổng **200 RPS**:
+Hypothetical example for **200 RPS** peak traffic:
 
-| API | Tỷ lệ | RPS test | Bất biến nghiệp vụ |
+| API | Share | Test RPS | Business Invariant |
 | --- | ---: | ---: | --- |
-| `GET /products` | 60% | 120 | Kết quả đúng SKU, không trả cache stale ngoài policy |
-| `GET /search` | 25% | 50 | Query kết quả đúng/đủ, không 500 |
-| `POST /cart` | 10% | 20 | Cart update đúng, không ghi trùng ngoài yêu cầu |
-| `POST /orders` | 5% | 10 | Có đơn/idempotency key duy nhất, RDS commit |
-| **Tổng** | **100%** | **200** | Test đúng tỷ lệ luồng |
+| `GET /products` | 60% | 120 | Accurate SKU data; no stale cache outside policy |
+| `GET /search` | 25% | 50 | Accurate/complete results, zero 500s |
+| `POST /cart` | 10% | 20 | Accurate cart updates, no unintended duplicate writes |
+| `POST /orders` | 5% | 10 | Unique order/idempotency key, committed to RDS |
+| **Total** | **100%** | **200** | Tested at realistic funnel ratios |
 
-Bài này dùng các API/tỷ lệ **tự đặt**, không phải PTS preset. Khi kiểm thử **session checkout nhiều bước**, không thể tùy ý phát `POST /orders` mà thiếu auth/cart hợp lệ; dùng PTS business sessions, token/session variables và test data phù hợp.
+These APIs/ratios are **lesson-created**, not a PTS preset. When testing **multi-step checkout sessions**, never fire `POST /orders` randomly without valid auth/carts; use PTS business sessions, token/session variables, and matching test data.
 
-### 6.2. Quy trình tạo PTS scenario
+### 6.2. Workflow to Create a PTS Scenario
 
-1. Xác định endpoint của **môi trường được phép** và boundary: ALB/CNAME domain, WAF policies, rate-limit và loại dữ liệu.
-2. Tạo PTS scenario với các API/business sessions, auth test accounts, input parameterization và correlation IDs.
-3. Chọn **RPS mode** nếu cần mô phỏng arrival rate cố định; **VU mode** nếu mô phỏng một số người dùng có hành vi tuần tự.
-4. Đặt ramp-up ví dụ 50 → 100 → 150 → 200 RPS, mỗi mức có warm-up và measurement window.
-5. Đặt **stop conditions**: lỗi/timeout cao, CPU/IOPS vượt an toàn, RDS connections cạn, queue tăng không phục hồi.
-6. Chạy thử **một user / một flow** để xác minh script và test data; nếu API thực sự gửi email/hóa đơn, chặn side effects sang hệ thống thật.
-7. Chạy test chính, lưu PTS report ID, start/end UTC, version, output p95/p99/TPS, error details và server metrics.
-8. So sánh với cùng load ở baseline; phân tích bottlenecks trước khi tăng giới hạn.
+1. Confirm the **authorized environment** endpoint and boundaries: ALB/CNAME domain, WAF policies, rate limits, and data types.
+2. Build the PTS scenario with APIs/business sessions, test auth accounts, parameterized inputs, and correlation IDs.
+3. Pick **RPS mode** for fixed arrival rates; **VU mode** for fixed sequential user concurrency.
+4. Configure ramp-up such as 50 → 100 → 150 → 200 RPS, giving each step warm-up and measurement windows.
+5. Set **stop conditions**: high errors/timeouts, unsafe CPU/IOPS, exhausted RDS connections, unrecovering queue growth.
+6. Run **one user / one flow** first to validate scripts and test data; block side effects to real external systems if APIs send emails/invoices.
+7. Run the main test; save PTS report ID, start/end UTC, version, p95/p99/TPS outputs, error breakdowns, and server metrics.
+8. Compare against baseline at equal load; analyze bottlenecks before raising limits.
 
-**An toàn:** PTS là công cụ tạo lưu lượng có thể gây gián đoạn. Chỉ chạy trên hạ tầng bạn sở hữu hoặc có quyền kiểm thử, theo cửa sổ được phê duyệt; ưu tiên môi trường staging và dữ liệu giả.
+**Safety:** PTS generates disruptive traffic. Run it only against infrastructure you own or have permission to test within an approved window; prefer staging and synthetic data.
 
-### 6.3. Ví dụ test plan (không phải PTS YAML import)
+### 6.3. Example Test Plan (Not a PTS YAML Import)
 
 ```yaml
-# Đây là mô tả kế hoạch cho người kiểm thử, không phải cấu hình PTS.
+# Test plan description for engineers, NOT a PTS config file.
 plan: post-migration-checkout
 environment: staging
 mode: RPS
@@ -246,57 +246,57 @@ record:
   - JVM_heap_GC_and_connection_pool
 ```
 
-Giá trị stop conditions là **minh họa cần hiệu chỉnh**. Điều kiện về RDS connections/disk cần tính theo engine, instance class, workload và người quản trị phê duyệt, không lấy mặc định cho mọi ứng dụng.
+Stop condition numbers are **illustrative and need tuning**. RDS connection/disk thresholds depend on engine, instance class, workload, and admin sign-off—never apply defaults blindly.
 
-### 6.4. Tính concurrency và cảnh báo về mô hình tải
+### 6.4. Calculating Concurrency and Load Model Caveats
 
-Từ Little's Law, ở trạng thái tương đối ổn định:
+From Little's Law, at rough steady state:
 
 ```text
 Average concurrency ≈ Arrival rate (requests/s) × Mean response time (s)
 
-Ví dụ:
+Example:
   200 requests/s × 0.2 s/request = 40 in-flight requests
 ```
 
-**40 in-flight không có nghĩa 40 vCPU hoặc 40 pods.** Một request có thể chủ yếu chờ RDS/OSS; số thread, virtual thread, connection pool và CPU time/request phải đo riêng. Khi response time tăng, ở RPS mode PTS có thể tạo thêm VUs để giữ tốc độ, dẫn tới tải dồn, nên thiết lập ngưỡng dừng.
+**40 in-flight requests does not mean 40 vCPUs or 40 pods.** Requests may spend most of their time waiting on RDS/OSS; thread counts, virtual threads, connection pools, and CPU time per request must be measured separately. As response times rise in RPS mode, PTS may spin up extra VUs to hold the target rate, compounding load—hence set stop thresholds.
 
-### 6.5. Kết quả PTS cần xem gì?
+### 6.5. What to Inspect in PTS Reports
 
-Không kết luận chỉ bằng một con số average latency. Lưu:
+Never conclude from average latency alone. Capture:
 
-- Requested RPS và **achieved RPS**, successful RPS, business TPS.
-- p50/p95/p99 response time **từng API**, latency end-to-end user journey.
-- HTTP 4xx/5xx, timeouts, validation/business errors, retry rate.
+- Requested RPS vs. **achieved RPS**, successful RPS, business TPS.
+- **Per-API** p50/p95/p99 response times and end-to-end user journey latency.
+- HTTP 4xx/5xx, timeouts, validation/business errors, retry rates.
 - CPU, memory, GC, RDS QPS/slow queries, ALB backend errors.
-- Autoscale latency, maximum replicas/nodes và thời gian scale-in.
-- Top error samples đã che thông tin nhạy cảm.
-- Dấu vết môi trường: region, instance class, JVM version, schema/index, app image digest.
+- Autoscale reaction time, peak replicas/nodes, and scale-in timing.
+- Redacted top error samples.
+- Environment fingerprint: region, instance class, JVM version, schema/indexes, app image digest.
 
-Nếu tool gửi 200 RPS nhưng backend chỉ xử lý thành công 150 RPS, phải báo **thành công 150 RPS** và loại lỗi, không gọi kết quả “đạt 200 RPS”.
+If the tool sends 200 RPS while the backend succeeds on only 150 RPS, report **150 successful RPS** and the failure types—never report "passed 200 RPS."
 
-## 7. Quan sát hiệu năng bằng ARMS, CloudMonitor, SLS và RDS
+## 7. Performance Observability with ARMS, CloudMonitor, SLS, and RDS
 
-### 7.1. Chức năng từng lớp
+### 7.1. Role of Each Layer
 
-| Công cụ | Thông tin chính | Dùng để tìm |
+| Tool | Primary Telemetry | Used to Find |
 | --- | --- | --- |
-| **ARMS Application Monitoring** | Request count, latency p90/p99, error count, traces, slow transactions, JVM/GC | Chậm ở controller, HTTP client, SQL hay dependency |
-| **CloudMonitor** | CPU, memory/IO, network, load balancer, RDS và hạ tầng | Bão hòa ở ECS/ALB/DB/storage |
-| **SLS** | Structured logs, access logs, exceptions, query/report | Lỗi theo releaseId/traceId, 4xx/5xx, audit |
-| **PTS report** | Throughput/latency/error từ phía load generator | Có phát được tải và hoàn thành giao dịch không |
-| **RDS diagnostics / slow SQL** | Query latency, locks, CPU/IOPS, connections | Index thiếu, lock contention, pool starvation |
-| **ACK metrics (nếu có)** | Pod restarts, OOM, HPA/node scaling, allocatable | Pod healthy, quota, scheduler/auto-scaler |
-| **Business dashboard** | Orders completed, payment success, invoice availability | HTTP 200 nhưng không có kết quả nghiệp vụ |
+| **ARMS Application Monitoring** | Request counts, p90/p99 latency, error counts, traces, slow transactions, JVM/GC | Delays in controllers, HTTP clients, SQL, or dependencies |
+| **CloudMonitor** | CPU, memory/IO, network, load balancers, RDS, and infrastructure | Saturation on ECS/ALB/DB/storage |
+| **SLS** | Structured logs, access logs, exceptions, queries/reports | Errors by `releaseId`/`traceId`, 4xx/5xx, audit |
+| **PTS reports** | Load-generator throughput/latency/errors | Whether load was generated and transactions completed |
+| **RDS diagnostics / slow SQL** | Query latency, locks, CPU/IOPS, connections | Missing indexes, lock contention, pool starvation |
+| **ACK metrics (if used)** | Pod restarts, OOMs, HPA/node scaling, allocatable resources | Pod health, quotas, scheduler/autoscaler |
+| **Business dashboards** | Completed orders, payment success, invoice availability | HTTP 200 without actual business outcome |
 
-Theo tài liệu ARMS cập nhật 08/2026, Application Overview hiển thị request count, error count, average/p90/p99 latency và instance-level insight khi agent/probe được tích hợp. **Phải cài ARMS agent hoặc OpenTelemetry integration phù hợp trước khi chờ có traces**; không có dữ liệu chưa chắc nghĩa là app không có lỗi.
+Per ARMS docs updated 08/2026, Application Overview shows request counts, error counts, mean/p90/p99 latency, and instance-level insights once agents/probes are integrated. **Install the ARMS agent or OpenTelemetry instrumentation before expecting traces**; missing telemetry does not mean zero errors.
 
-### 7.2. Spring Boot instrumentation có kiểm soát
+### 7.2. Controlled Spring Boot Instrumentation
 
-Để kiểm tra Kubernetes readiness/liveness, có thể dùng Spring Boot Actuator:
+To expose Kubernetes readiness/liveness, configure Spring Boot Actuator:
 
 ```yaml
-# application.yml minh họa; bảo vệ /actuator bằng network/RBAC.
+# Illustrative application.yml; protect /actuator via network/RBAC.
 management:
   endpoint:
     health:
@@ -317,11 +317,11 @@ server:
   shutdown: graceful
 ```
 
-**Không public** `/actuator/env`, `/actuator/configprops`, `/actuator/heapdump` hoặc debug endpoints để phục vụ phép đo. Actuator readiness pass không thay thế synthetic checkout; nó chứng minh một phần trạng thái ứng dụng, không chứng minh transaction đã commit và hóa đơn xuất đúng.
+**Never expose** `/actuator/env`, `/actuator/configprops`, `/actuator/heapdump`, or debug endpoints publicly for measurement convenience. Passing Actuator readiness does not replace synthetic checkout; it proves partial app health, not committed transactions or valid invoices.
 
-Với ARMS Java Agent/SDK, giữ **trace ID** chạy qua HTTP→JDBC→OSS/queue, sample có giới hạn để tránh tăng chi phí telemetry và tải hệ thống. Nếu không có phân quyền xem traces hoặc dữ liệu chứa PII, cần mask/redact phù hợp.
+With ARMS Java Agent/SDK, propagate **trace IDs** across HTTP → JDBC → OSS/queues with bounded sampling to limit telemetry fees and overhead. If viewers lack access to trace payloads or PII appears, mask/redact appropriately.
 
-### 7.3. Chẩn đoán sau migration theo đường đi request
+### 7.3. Post-Migration Troubleshooting Along the Request Path
 
 ```mermaid
 flowchart LR
@@ -336,74 +336,74 @@ flowchart LR
   APP -. "logs" .-> SLS["SLS"]
 ```
 
-Ví dụ p95 tăng từ 180 ms lên 420 ms sau migration. Kiểm tra theo thứ tự:
+Suppose p95 rises from 180 ms to 420 ms post-migration. Check in order:
 
-1. PTS generator có gửi cùng mix, RPS và địa lý chưa?
-2. ALB có tăng 502/504 hay backend connection errors không?
-3. ARMS traces cho thấy tăng thời gian `orderService.create()` hay **JDBC spans**?
-4. RDS CPU/IOPS hoặc slow SQL/lock waits tăng không? Có thiếu index do migration schema?
-5. App có CPU throttle, GC pause, thiếu RDS connections hoặc JVM memory limit sai không?
-6. Network RTT từ app đến RDS có tăng vì **khác region/VPC** hoặc đi qua NAT công khai không?
-7. Có retry/backoff tạo vòng lặp làm mỗi request thực tế gọi DB nhiều lần không?
+1. Did the PTS generator send the exact same mix, RPS, and geography?
+2. Did ALB see higher 502/504 rates or backend connection errors?
+3. Do ARMS traces show increased time in `orderService.create()` or **JDBC spans**?
+4. Did RDS CPU/IOPS or slow SQL/lock waits spike? Were indexes dropped during schema migration?
+5. Is the app suffering CPU throttling, GC pauses, exhausted RDS connections, or wrong JVM memory limits?
+6. Did network RTT between app and RDS grow due to **cross-region/VPC routing** or public NAT traversal?
+7. Are retry/backoff loops causing each request to call the DB multiple times?
 
-Không “mua thêm ECS” trước khi biết điểm nghẽn. Nếu bottleneck là RDS locks, tăng số pods có thể làm tình hình tệ hơn.
+Never "buy more ECS" before pinpointing the bottleneck. If RDS locks are the bottleneck, adding more pods can make things worse.
 
-## 8. Hiệu năng lớp compute, container và autoscaling
+## 8. Compute, Container, and Autoscaling Performance
 
 ### 8.1. ECS / Auto Scaling
 
-Kiểm tra instance family, vCPU/memory, CPU credits của các loại burstable (nếu dùng), disk throughput/IOPS, ENI bandwidth và placement qua AZ. Nếu app mới có ít CPU hơn môi trường cũ, phải kiểm soát sự thay đổi đó khi so benchmark.
+Verify instance family, vCPU/memory, burstable CPU credits (if used), disk throughput/IOPS, ENI bandwidth, and AZ placement. If the new app has fewer CPUs than before, account for that change in benchmark comparisons.
 
-Chạy:
+Run:
 
-- **Steady test** để biết throughput mỗi ECS instance.
-- **Scale-out test** để đo số phút từ alarm/metric vượt ngưỡng đến backend mới healthy.
-- **Instance failure test** để xác minh ALB loại unhealthy target, requests retry an toàn.
-- **Scale-in test** để chứng minh graceful shutdown và session/connection draining.
+- **Steady tests** to measure per-ECS throughput.
+- **Scale-out tests** to time minutes from alarm/metric trigger to a healthy new backend.
+- **Instance failure tests** to verify ALB drains unhealthy targets and retries stay safe.
+- **Scale-in tests** to verify graceful shutdown and session/connection draining.
 
-Auto Scaling **không đảm bảo cấp instance ngay** nếu account quota hoặc capacity AZ bị giới hạn; giữ headroom cho peak và một AZ mất khả dụng.
+Auto Scaling **cannot guarantee instant instance creation** if account quotas or AZ capacity run short; hold headroom for peaks and single-AZ loss.
 
-### 8.2. ACK / container workloads
+### 8.2. ACK / Container Workloads
 
-Đối với Java trên ACK:
+For Java on ACK:
 
-- So `requests`/`limits` với CPU/memory thực và JVM heap/native memory.
-- Quan sát `OOMKilled`, container restart count, CPU throttling, pod eviction và node memory pressure.
-- Xem HPA target metric, node autoscaler timing, image pull latency và PodDisruptionBudget.
-- Trải replicas qua AZ bằng topology spread/anti-affinity theo capacity thật.
-- Đảm bảo ALB backend/Ingress readiness phù hợp, không gửi traffic đến pod mới khi còn warm-up.
-- Kiểm tra scheduling và namespace ResourceQuota, đặc biệt sau migration nhiều services vào cùng cluster.
+- Compare `requests`/`limits` against real CPU/memory and JVM heap/native memory.
+- Watch `OOMKilled`, container restart counts, CPU throttling, pod evictions, and node memory pressure.
+- Check HPA target metrics, node autoscaler lag, image pull times, and PodDisruptionBudgets.
+- Spread replicas across AZs via topology spread/anti-affinity aligned with real capacity.
+- Align ALB backend/Ingress readiness so new pods do not take traffic before warm-up completes.
+- Audit scheduling and namespace `ResourceQuota`, especially after consolidating multiple services into one cluster.
 
-Lưu ý: HPA tăng pods **không tự đồng nghĩa** tăng số worker nodes nếu node pool hết chỗ; cũng không chứng minh RDS đủ connection capacity.
+Note: HPA adding pods **does not automatically add worker nodes** if the node pool hits limits, nor does it prove RDS has spare connection capacity.
 
-### 8.3. SAE, FC hoặc serverless container
+### 8.3. SAE, FC, or Serverless Containers
 
-Nếu ứng dụng được replatform:
+If the app was replatformed:
 
-- **SAE**: đo số app instances, startup time, min/max scaling, RDS connection count và PaaS ingress.
-- **Function Compute**: đo cold starts, active/idle duration, concurrency, retries, OSS/EventBridge triggers và giới hạn runtime.
-- **ECI/ACS**: đo pod creation/pending/image pull time, số pods billable, disk/CPU/memory actual provisioned.
-- Đặt tiêu chí **cost–performance**, ví dụ cost per successful 1.000 orders dưới ngưỡng khi p95 đã đạt; không chỉ chọn rẻ nhất khi latency hỏng.
+- **SAE**: measure app instances, startup times, min/max scaling, RDS connection counts, and PaaS ingress.
+- **Function Compute**: measure cold starts, active/idle durations, concurrency, retries, OSS/EventBridge triggers, and runtime limits.
+- **ECI/ACS**: measure pod creation/pending/image pull times, billable pod seconds, and provisioned/rounded disk/CPU/memory.
+- Set **cost–performance** criteria, e.g., cost per 1,000 successful orders under cap while meeting p95—never pick the cheapest option if latency breaks.
 
-Các sản phẩm có mô hình tính phí khác nhau; không dùng cùng một đơn giá vCPU-hour để kết luận mọi nền tảng.
+Products use distinct billing models; never apply one vCPU-hour unit price across every runtime.
 
-## 9. Kiểm thử RDS, dữ liệu, OSS và network sau migration
+## 9. Testing RDS, Data, OSS, and Networking Post-Migration
 
-### 9.1. Đúng dữ liệu trước rồi mới benchmark
+### 9.1. Right Data First, Benchmark Second
 
-Đối với migration DB bằng DTS hoặc phương pháp khác:
+For DB migrations using DTS or another tool:
 
-1. Xác định **thời điểm cutover** và checkpoint/watermark cuối của đồng bộ.
-2. So các bảng trọng yếu bằng row counts, totals/checksum theo range, schema version/index và khóa chính.
-3. So business invariants như `paid_orders ≤ placed_orders`, tiền thanh toán khớp trạng thái, outbox không mất event.
-4. Kiểm tra identity/sequence, timezone/collation/charset, `AUTO_INCREMENT`, triggers, stored procedures và privileges.
-5. Kiểm tra app không còn viết vào nguồn cũ sau cutover; tránh **split-brain**.
-6. Kiểm tra retries/idempotency khi request mất kết nối ở ranh giới migration.
+1. Identify the **cutover timestamp** and final sync checkpoint/watermark.
+2. Compare critical tables by row counts, range totals/checksums, schema versions/indexes, and primary keys.
+3. Verify business invariants like `paid_orders ≤ placed_orders`, payment totals matching states, and zero lost outbox events.
+4. Check identities/sequences, timezones/collations/charsets, `AUTO_INCREMENT`, triggers, stored procedures, and privileges.
+5. Confirm the app no longer writes to the old source post-cutover; prevent **split-brain**.
+6. Test retries/idempotency when requests drop at the migration boundary.
 
-**Ví dụ SQL chỉ đọc trong môi trường lab**, các bảng/fields là giả định:
+**Read-only lab SQL example** (tables/fields are hypothetical):
 
 ```sql
--- Giả định schema shopdb và bảng orders có trường id, status, total_amount.
+-- Assumes schema shopdb and table orders with id, status, total_amount.
 SELECT COUNT(*) AS order_count
 FROM shopdb.orders;
 
@@ -413,7 +413,7 @@ SELECT status,
 FROM shopdb.orders
 GROUP BY status;
 
--- Xem index metadata, tránh quét hàng triệu dòng khi không cần.
+-- Inspect index metadata rather than scanning millions of rows unnecessarily.
 SELECT INDEX_NAME, COLUMN_NAME, SEQ_IN_INDEX
 FROM information_schema.STATISTICS
 WHERE TABLE_SCHEMA = 'shopdb'
@@ -421,35 +421,35 @@ WHERE TABLE_SCHEMA = 'shopdb'
 ORDER BY INDEX_NAME, SEQ_IN_INDEX;
 ```
 
-Các phép `COUNT(*)`/`GROUP BY` trên bảng lớn vẫn có thể gây tải I/O; chạy ngoài giờ hoặc theo primary-key partitions và so dữ liệu **ở cùng mốc logic**. Đừng so source lúc 10:00 với destination lúc 10:05 đang nhận ghi rồi kết luận “lệch dữ liệu”.
+`COUNT(*)`/`GROUP BY` on huge tables still adds I/O load; run off-peak or by PK partitions and compare data **at the same logical point**. Never compare source at 10:00 with a live destination at 10:05 and claim "data drift."
 
-### 9.2. Đo DB dưới tải thật
+### 9.2. Measuring DB Under Realistic Load
 
-Theo dõi:
+Track:
 
-- RDS CPU, memory, storage IOPS/latency, free disk và network.
+- RDS CPU, memory, storage IOPS/latency, free disk, and network.
 - Connection utilization: `max_connections`, pool active/idle/wait, refused connections.
-- Slow SQL/Top SQL, missing indexes, execution plans, full table scan.
-- Lock wait, deadlocks, long-running transactions, binlog/replica lag.
-- Backup window và khả năng PITR sau cutover.
-- RDS Multi-zone failover/reconnect khi có yêu cầu HA trong scope.
+- Slow SQL/Top SQL, missing indexes, execution plans, full table scans.
+- Lock waits, deadlocks, long-running transactions, binlog/replica lag.
+- Backup windows and PITR capability post-cutover.
+- RDS Multi-zone failover/reconnection when HA is in scope.
 
-Một lý do phổ biến của performance regression: ứng dụng đã chuyển sang ECS/ACK ở region B nhưng vẫn truy vấn **database ở region A**, làm tăng RTT theo mỗi SQL. Sửa network topology hoặc data placement trước khi chỉ tăng CPU.
+A common cause of performance regressions: the app moved to ECS/ACK in Region B while still querying a **database in Region A**, adding RTT to every SQL call. Fix network topology or data placement before adding CPU.
 
-### 9.3. OSS và dữ liệu phi cấu trúc
+### 9.3. OSS and Unstructured Data
 
-Sau chuyển tệp từ file system cũ sang OSS:
+After moving files from the legacy filesystem to OSS:
 
-- Đối chiếu số objects, size, checksum/hash (theo khả năng API và multipart), metadata, content type, encoding và quyền đọc.
-- Kiểm thử **403 vs 404**, expired signed URL, CORS, bucket policy, server-side encryption và download range.
-- Đo latency GET/PUT/HEAD, hiệu năng với small/large objects, multipart upload và throughput.
-- Nếu dùng CDN, so cache-hit/cache-miss, latency địa lý và hiệu quả TTL.
-- Kiểm tra object lớp Archive/Cold Archive/Deep Cold Archive có thể cần restore trước khi truy xuất; đừng tính chúng như Standard latency.
-- Nếu dùng OSS CRR, kiểm tra replication lag và delete propagation; bản sao mới nhất **không thay backup lịch sử**.
+- Compare object counts, sizes, checksums/hashes (per API and multipart rules), metadata, content types, encoding, and read rights.
+- Test **403 vs. 404**, expired signed URLs, CORS, bucket policies, server-side encryption, and range downloads.
+- Measure GET/PUT/HEAD latency, small/large object throughput, and multipart upload performance.
+- If using CDN, compare cache-hit/cache-miss, geographic latency, and TTL effectiveness.
+- Check whether Archive/Cold Archive/Deep Cold Archive objects require restore before reading; do not expect Standard latency for them.
+- If using OSS CRR, monitor replication lag and delete propagation; the latest replica **does not replace historical backups**.
 
-### 9.4. Network path và bảo vệ ingress
+### 9.4. Network Paths and Ingress Protection
 
-Đo tối thiểu các đường:
+Measure at minimum these paths:
 
 ```text
 Client/HCMC ----TLS----> ALB/region target ----> Spring Boot ----> RDS
@@ -459,276 +459,276 @@ Container image pull ----> ACR / registry endpoint
 Outbound third party ----> NAT/EIP/CDT
 ```
 
-Với mỗi đường đo DNS lookup, TLS handshake, round-trip time, TCP connection reuse, transfer rate, packet loss và timeout. Nếu một service dùng private endpoint, đảm bảo VPC route/security groups chính xác, không lộ database/OSS sang Internet chỉ để “sửa lỗi kết nối”.
+For each path, measure DNS lookup, TLS handshake, round-trip time, TCP connection reuse, transfer rate, packet loss, and timeouts. When using private endpoints, verify VPC routes/security groups cleanly rather than exposing DB/OSS to the Internet to "fix connectivity."
 
-## 10. Khung kiểm thử bảo mật sau migration
+## 10. Post-Migration Security Testing Framework
 
-### 10.1. Vì sao bảo mật cần test lại?
+### 10.1. Why Security Must Be Retested
 
-Migration thường thay đổi:
+Migration typically alters:
 
-- Mô hình identity: từ service account hoặc user local thành **RAM users, roles, STS**.
-- Network boundary: VPC, vSwitch, SG, NAT, ALB, EIP, WAF.
-- Data security: từ encryption cũ thành OSS SSE/RDS TDE/ECS encrypted disks và **KMS key policies**.
-- Execution: ECS, containers, SAE, FC, CI/CD roles.
-- Observability: logs, ActionTrail, security audit và retention.
-- Backup/DR: vùng lưu, principal có quyền xóa hoặc khôi phục.
+- Identity models: from local users/service accounts to **RAM users, roles, STS**.
+- Network boundaries: VPC, vSwitch, SGs, NAT, ALB, EIP, WAF.
+- Data protection: from old encryption to OSS SSE/RDS TDE/encrypted ECS disks and **KMS key policies**.
+- Execution layers: ECS, containers, SAE, FC, CI/CD roles.
+- Observability: logs, ActionTrail, security audits, and retention.
+- Backup/DR: storage locations and principals permitted to delete or restore.
 
-Một cấu hình hợp lệ trước migration có thể thiếu an toàn sau khi lên cloud. Ví dụ database cũ chỉ có private LAN nhưng RDS mới được bật public endpoint; endpoint làm ứng dụng “kết nối được” không chứng minh nó an toàn.
+A setting that was safe pre-migration can become unsafe on the cloud. For example, an old database sat on a private LAN, whereas the new RDS had its public endpoint enabled; the app "connecting successfully" does not prove it is secure.
 
-### 10.2. Threat model và kiểm thử theo lớp
+### 10.2. Threat Model and Layered Testing
 
-| Lớp | Tình huống đe dọa | Kiểm thử/đối chứng |
+| Layer | Threat Scenario | Verification / Evidence |
 | --- | --- | --- |
-| Identity & control plane | Admin token bị lộ, RAM permission rộng | Least privilege, MFA/STS, ActionTrail, break-glass |
-| Internet ingress | WAF rule thiếu, SQLi/XSS, open admin endpoint | WAF coverage, TLS, API authorization, DAST có giới hạn |
-| VPC networking | RDS/Redis/SSH public, SG `0.0.0.0/0` | Inventory EIP/public exposure, SG/route/NACL review |
-| Host/containers | Lỗ hổng image/OS, privileged pod, root container | Security Center, image scan, Pod Security |
-| Data | OSS public ACL, thiếu encryption, DB grants rộng | Bucket/RDS policy, KMS permissions, DB account audit |
-| Secrets | Password trong Git/log/ENV public | Secret scanning, rotation, runtime access controls |
-| Supply chain | CI role có quyền prod tràn lan, image không pin | Signed/digest images, build provenance, approval |
-| Backup | Principal app có thể xóa cả backup và KMS key | Restore drill, immutability/retention, separation of duties |
-| Audit | Thiếu data-event logging, SLS retention ngắn | ActionTrail trail/OSS data events, alerts và restore logs |
+| Identity & control plane | Leaked admin token, overly broad RAM permissions | Least privilege, MFA/STS, ActionTrail, break-glass |
+| Internet ingress | Missing WAF rules, SQLi/XSS, open admin endpoints | WAF coverage, TLS, API authZ, bounded DAST |
+| VPC networking | Public RDS/Redis/SSH, SG `0.0.0.0/0` | EIP/public exposure inventory, SG/route/NACL review |
+| Host/containers | OS/image CVEs, privileged pods, root containers | Security Center, image scans, Pod Security |
+| Data | Public OSS ACLs, unencrypted stores, broad DB grants | Bucket/RDS policies, KMS permissions, DB account audit |
+| Secrets | Passwords in Git/logs/public ENVs | Secret scanning, rotation, runtime access controls |
+| Supply chain | CI role with broad prod rights, unpinned images | Signed/digest images, build provenance, approvals |
+| Backups | App principal can delete both backups and KMS keys | Restore drills, immutability/retention, separation of duties |
+| Audit | Missing data-event logging, short SLS retention | ActionTrail trails/OSS data events, alerts, restore logs |
 
-## 11. RAM, STS, network boundary và least privilege
+## 11. RAM, STS, Network Boundaries, and Least Privilege
 
-### 11.1. IAM review có chứng cứ
+### 11.1. Evidence-Based IAM Review
 
-Kiểm tra:
+Verify:
 
-1. **Root/primary account** không được dùng làm credentials của ứng dụng, runner hoặc developer.
-2. RAM users cho người thật áp MFA và quyền theo role; workload dùng RAM role/STS khi khả năng sản phẩm cho phép.
-3. Tách **dev/staging/prod** bằng account/resource group/role và policy boundaries phù hợp.
-4. ECS instance roles, ACK service accounts/RRSA và function execution roles được cấp đúng API permissions.
-5. RDS application user chỉ có DML cần thiết; **migration runner/DBA role** mới có DDL.
-6. Terraform/ROS/GitOps pipeline role không tự có AdministratorAccess production nếu không cần.
-7. RAM policy không chứa wildcard `Action:*` và `Resource:*` nếu có thể hạ quyền theo API/resource scope.
-8. Cơ chế break-glass có phê duyệt, lưu audit và thu hồi quyền sau sự cố.
+1. **Root/primary accounts** are never used as credentials for apps, runners, or developers.
+2. Human RAM users enforce MFA and role-based access; workloads use RAM roles/STS where supported.
+3. **Dev/staging/prod** are isolated via accounts/resource groups/roles and policy boundaries.
+4. ECS instance roles, ACK service accounts/RRSA, and function execution roles carry only needed API permissions.
+5. RDS app users have DML only; **migration runner/DBA roles** hold DDL.
+6. Terraform/ROS/GitOps pipeline roles do not hold production `AdministratorAccess` unnecessarily.
+7. RAM policies avoid `Action:*` and `Resource:*` wildcards whenever API/resource scoping is possible.
+8. Break-glass mechanisms require approval, emit audit logs, and revoke privileges afterward.
 
-**Kiểm thử âm (negative testing)** rất quan trọng: thử bằng role staging gọi API mutate resource production hoặc thử đọc OSS bucket ngoài scope; kết quả mong đợi là **AccessDenied**. Không thực hiện API delete thật để thử xem có quyền hay không; dùng policy simulation hoặc safe dry run khi hỗ trợ.
+**Negative testing** is vital: test with a staging role trying to mutate production resources or read an out-of-scope OSS bucket; expected result is **`AccessDenied`**. Never perform real API deletes to test permissions; use policy simulation or safe dry runs where supported.
 
-### 11.2. VPC/SG/ALB/WAF kiểm tra gì?
+### 11.2. What to Check in VPC/SG/ALB/WAF
 
-**Network acceptance matrix** mẫu:
+Example **network acceptance matrix**:
 
-| Nguồn | Đích | Cổng | Phải cho phép? |
+| Source | Destination | Port | Should Be Allowed? |
 | --- | --- | --- | --- |
-| Internet | ALB public HTTPS | 443 | Có, theo domain/WAF policy |
-| Internet | ECS SSH 22 | 22 | Không công khai; dùng Bastion/VPN/Cloud Assistant |
-| Internet | RDS MySQL | 3306 | Không |
-| ALB backend | Spring Boot pods/ECS | App port | Có, chỉ source/target cần thiết |
-| Spring Boot | RDS private endpoint | 3306/TLS | Có, đúng VPC/allowlist |
-| Spring Boot | OSS API | HTTPS 443 | Có, qua endpoint phù hợp |
-| CI/CD runner | Prod DB DDL | 3306 | Chỉ migrator role và cửa sổ phê duyệt |
-| Public | Actuator debug/heapdump | App admin path | Không |
-| ACK workload | Kubernetes API | Control port | Theo cluster RBAC và network policy |
+| Internet | ALB public HTTPS | 443 | Yes, per domain/WAF policy |
+| Internet | ECS SSH 22 | 22 | Never public; use Bastion/VPN/Cloud Assistant |
+| Internet | RDS MySQL | 3306 | No |
+| ALB backend | Spring Boot pods/ECS | App port | Yes, required sources/targets only |
+| Spring Boot | RDS private endpoint | 3306/TLS | Yes, matching VPC/allowlist |
+| Spring Boot | OSS API | HTTPS 443 | Yes, via appropriate endpoint |
+| CI/CD runner | Prod DB DDL | 3306 | Migrator role during approved window only |
+| Public | Actuator debug/heapdump | App admin paths | No |
+| ACK workloads | Kubernetes API | Control port | Per cluster RBAC and network policy |
 
-Không khẳng định mọi tình huống dùng cùng cổng/endpoint; ví dụ private DNS, service mesh và TLS backend có thể thay đổi. Review toàn bộ network và IAM **trên đúng account/region production**, không chỉ staging.
+Not all deployments use identical ports/endpoints; private DNS, service meshes, and backend TLS vary. Review full network and IAM configs **on the actual production account/region**, not just staging.
 
-**WAF**: xác nhận protected hostname/ALB backend và rule set ở region mới, đặt mode monitoring/defense theo chiến lược, kiểm tra false positives bằng traffic nghiệp vụ hợp lệ và kiểm tra detection của request thử được phê duyệt. Không đổi từ monitor sang block toàn production mà chưa kiểm tra rule impact.
+**WAF**: verify protected hostnames/ALB backends and rule sets in the new region, set monitor/block modes per rollout strategy, test for false positives using valid business traffic, and confirm detection on authorized test payloads. Never switch all of production from monitor to block without evaluating rule impact.
 
-### 11.3. DAST có điều kiện
+### 11.3. Conditional DAST
 
-Có thể dùng OWASP ZAP/Burp hoặc DAST scanner **trong phạm vi staging/được ủy quyền**, rate-limited và không chứa dữ liệu khách hàng thật. Tập trung:
+You may run OWASP ZAP/Burp or DAST scanners **within authorized staging scope**, rate-limited and free of real customer data. Focus on:
 
-- Broken object level authorization (BOLA): user A không thể lấy order của user B.
-- Authentication/session handling, password reset và token expiry.
-- XSS, SQL injection, path traversal và SSRF theo mức độ an toàn đã định.
-- Security headers, TLS protocol/cert chain và redirects.
-- File upload/download restrictions, content type, signed URL expiry.
-- Rate limits và brute-force protection không làm chặn người dùng hợp lệ.
+- Broken object level authorization (BOLA): User A cannot fetch User B's orders.
+- Authentication/session handling, password resets, and token expiry.
+- XSS, SQL injection, path traversal, and SSRF at approved safety levels.
+- Security headers, TLS protocols/cert chains, and redirects.
+- File upload/download restrictions, content types, signed URL expiry.
+- Rate limits and brute-force protection without blocking legitimate users.
 
-**Không tự động chạy destructive fuzzing, password spraying hoặc DoS trên production.** Security test phải có kế hoạch, owner, backup/rollback và cơ chế dừng.
+**Never run destructive fuzzing, password spraying, or DoS against production.** Security tests require plans, owners, backup/rollback, and kill switches.
 
-## 12. Mã hóa, dữ liệu và khả năng khôi phục
+## 12. Encryption, Data, and Recoverability
 
-### 12.1. Encryption controls
+### 12.1. Encryption Controls
 
-- **OSS:** xác nhận bucket/object private, bucket policies, encryption SSE-OSS/SSE-KMS theo chính sách, HTTPS-only, versioning/lifecycle và audit truy cập khi cần.
-- **RDS:** xác nhận private endpoint/allowlist, TLS ở client, TDE/disk encryption nếu hỗ trợ/được yêu cầu, DB audit và backup/log backup.
-- **ECS/ESSD:** kiểm tra encrypted disks/snapshots, RAM role và KMS key policy.
-- **KMS:** key còn Enabled, key lifecycle và người có quyền ScheduleDeletion, backup/DR site có thể giải mã theo chính sách.
-- **Secrets:** mật khẩu RDS/OSS access keys không hardcode trong config image; có rotation/revocation và least privilege.
-- **Data residency:** xác nhận region lưu dữ liệu, backup/cross-region replication phù hợp pháp lý.
+- **OSS:** confirm private buckets/objects, bucket policies, SSE-OSS/SSE-KMS encryption per policy, HTTPS-only, versioning/lifecycle, and access auditing as needed.
+- **RDS:** confirm private endpoints/allowlists, client TLS, TDE/disk encryption if supported/required, DB auditing, and data/log backups.
+- **ECS/ESSD:** check encrypted disks/snapshots, RAM roles, and KMS key policies.
+- **KMS:** verify keys are Enabled, lifecycle rules, who holds `ScheduleDeletion`, and whether backup/DR regions can decrypt per policy.
+- **Secrets:** ensure RDS passwords/OSS keys are not hardcoded in images/configs; enforce rotation/revocation and least privilege.
+- **Data residency:** confirm data storage regions, backups, and cross-region replication satisfy legal rules.
 
-Một checkbox “Encryption enabled” chưa đủ: **restore backup mã hóa** phải có quyền decrypt và key còn hoạt động. Tài sản lưu tại OSS Standard/IA/Archive có cơ chế truy cập/khôi phục khác nhau.
+An "Encryption enabled" checkbox is not enough: **restoring encrypted backups** requires active keys and decrypt permissions. OSS Standard/IA/Archive storage classes have distinct retrieval workflows.
 
-### 12.2. Backup/PITR restore test
+### 12.2. Backup/PITR Restore Testing
 
-Sau migration phải thử ít nhất:
+Post-migration, test at minimum:
 
-1. RDS data/log backup và PITR thuộc recovery window, nếu engine/edition hỗ trợ.
-2. Restore vào **instance mới cô lập**, kiểm tra schema, row count, ứng dụng đọc được dữ liệu.
-3. Khôi phục object OSS từ version/backup trước lỗi xóa, kiểm tra checksum và ACL.
-4. ECS snapshot → disk mới hoặc instance clone test; kiểm tra dữ liệu guest filesystem.
-5. IAM/secret/KMS và VPC network để chạy app với data restored.
-6. Ghi RPO/RTO đo thực tế và các bước cần thiết để reconcile giao dịch mới.
+1. RDS data/log backups and PITR within the recovery window, if supported by engine/edition.
+2. Restore into an **isolated new instance**; verify schemas, row counts, and app reads.
+3. Restore an OSS object from prior version/backup after simulated deletion; verify checksums and ACLs.
+4. Clone an ECS snapshot → new disk or instance; inspect guest filesystem integrity.
+5. Verify IAM/secrets/KMS and VPC networking needed to run the app against restored data.
+6. Record measured RPO/RTO and steps required to reconcile newer transactions.
 
-Replica hay OSS CRR **không thay backup lịch sử**: lỗi `DROP TABLE`, ghi dữ liệu sai hoặc xóa object có thể lan sang replica/đích.
+Replicas or OSS CRR **do not replace historical backups**: accidental `DROP TABLE`, bad writes, or object deletions propagate to replicas/targets.
 
-## 13. Security Center, Cloud Config, ActionTrail và audit
+## 13. Security Center, Cloud Config, ActionTrail, and Auditing
 
 ### 13.1. Security Center
 
-**Security Center** có vulnerability management, baseline risk checks và khả năng quét host/container tùy **edition, license và CSPM quota**. Tài liệu cập nhật 09–10/2026 lưu ý phạm vi baseline check khác nhau giữa editions.
+**Security Center** provides vulnerability management, baseline checks, and host/container scanning depending on **edition, license, and CSPM quotas**. Docs updated 09–10/2026 note baseline check coverage varies across editions.
 
-Sau migration:
+Post-migration:
 
-- Inventory các ECS/servers đang được agent/quản lý; đừng kết luận host không có lỗ hổng khi nó **chưa được onboard**.
-- Chạy vulnerability scan có phạm vi được phép; phân loại Critical/High theo **khả năng khai thác và exposure**.
-- Kiểm tra baseline về OS accounts, weak passwords, SSH, firewall, database/middleware.
-- Đối với container, kiểm tra image/base OS, privileged/root, capabilities, mount secrets và pod configs theo công cụ được cấp.
-- Lập remediation ticket với owner, deadline, compensating controls và re-scan evidence.
+- Inventory ECS/servers onboarded with agents; never assume a host is clean if it was **never onboarded**.
+- Run authorized vulnerability scans; prioritize Critical/High findings by **exploitability and exposure**.
+- Run baseline checks on OS accounts, weak passwords, SSH, firewalls, databases/middleware.
+- For containers, scan images/base OS, privileged/root flags, capabilities, mounted secrets, and pod specs using licensed tools.
+- Open remediation tickets with owners, deadlines, compensating controls, and re-scan proof.
 
-Không auto-fix mọi cảnh báo trên production: một số security hardening có thể phá đường kết nối hoặc ứng dụng legacy; phải thử staging và có rollback.
+Never auto-apply all hardening fixes blindly in production: some changes break network paths or legacy apps; test in staging with rollback first.
 
 ### 13.2. Cloud Config
 
-**Cloud Config** theo dõi cấu hình tài nguyên được hỗ trợ, đánh giá tuân thủ với rule templates, custom rules hoặc compliance packages. Ví dụ controls:
+**Cloud Config** tracks supported resource configurations and evaluates compliance via rule templates, custom rules, or compliance packages. Example controls:
 
-- Security groups không mở RDS/SSH public.
-- OSS bucket private/encrypted/HTTPS-only theo policy.
-- ECS disks mã hóa và backup/snapshot policy phù hợp.
-- RDS không mở internet tràn lan và có backup/TLS theo yêu cầu.
-- RAM policies không quá rộng, resource có tagging/ownership.
+- Security groups never expose RDS/SSH publicly.
+- OSS buckets are private/encrypted/HTTPS-only per policy.
+- ECS disks are encrypted with proper backup/snapshot policies.
+- RDS is not broadly public and enables required backups/TLS.
+- RAM policies stay least-privilege; resources carry tags/owners.
 
-Theo tài liệu 06/2026, Cloud Config có độ trễ phát hiện thay đổi theo chu kỳ; thay đổi ngắn có thể không được ghi đầy đủ, nên không dùng nó làm **cơ chế duy nhất để phát hiện mọi cuộc tấn công**. Kết quả **Compliant** cũng không chứng minh code ứng dụng không có SQL injection.
+Per 06/2026 docs, Cloud Config has periodic detection latency; short-lived changes may go unrecorded, so never use it as **the sole attack-detection mechanism**. A **Compliant** status also does not prove application code is free of SQL injection.
 
-### 13.3. ActionTrail và dữ liệu audit
+### 13.3. ActionTrail and Audit Data
 
-Theo tài liệu ActionTrail cập nhật 06/2026:
+Per ActionTrail docs updated 06/2026:
 
-- Management events (ví dụ tạo/sửa/xóa ECS, SG, RDS, RAM) mặc định có lịch sử tra cứu **90 ngày**.
-- **Data events** như truy cập OSS object **không được thu thập mặc định**; muốn audit theo loại data event, phải cấu hình trail và đích SLS/OSS phù hợp.
-- Nếu cần retention dài hơn, cấu hình event delivery tới SLS/OSS, phân quyền và lifecycle riêng.
+- Management events (e.g., create/modify/delete ECS, SG, RDS, RAM) retain **90 days** of query history by default.
+- **Data events** such as OSS object access are **not collected by default**; to audit supported data events, configure dedicated trails delivering to SLS/OSS.
+- For longer retention, configure event delivery to SLS/OSS with proper permissions and lifecycles.
 
-Kiểm tra xem audit thực sự ghi được:
+Verify audit logs actually capture:
 
-1. Ai đã sửa SG/WAF policy sau migration?
-2. Ai sửa RAM role của ứng dụng?
-3. Ai tạo/xóa snapshot/backup?
-4. Ai đọc/xóa object nhạy cảm, nếu loại data event đã được bật?
-5. Có phát cảnh báo khi KMS key bị disable/scheduled deletion?
+1. Who modified SG/WAF policies post-migration?
+2. Who edited the application's RAM role?
+3. Who created/deleted snapshots/backups?
+4. Who read/deleted sensitive objects, if data events are enabled?
+5. Do alerts fire if a KMS key is disabled or scheduled for deletion?
 
-**Audit event retention và billing** phải là một phần kế hoạch bảo mật và chi phí. Không log plaintext customer PII hoặc secrets để “dễ điều tra”.
+**Audit event retention and billing** belong in both security and cost plans. Never log plaintext customer PII or secrets "to make debugging easier."
 
-## 14. Thử nghiệm bảo mật ứng dụng và chuỗi cung ứng
+## 14. Application and Supply-Chain Security Testing
 
-### 14.1. Các kiểm thử Spring Boot API bắt buộc
+### 14.1. Mandatory Spring Boot API Security Tests
 
-| Phép kiểm | Kịch bản | Kết quả mong đợi |
+| Check | Scenario | Expected Result |
 | --- | --- | --- |
-| Authorization | User A gọi `GET /orders/{id-of-B}` | 403/404 phù hợp, không lộ dữ liệu |
-| Session/token | Token hết hạn, token sửa payload | Bị từ chối, audit không lộ token |
-| Input validation | Số lượng âm, tên quá dài, JSON malformed | 4xx có kiểm soát, không 500 |
-| Idempotency | `POST /orders` lặp cùng key | Một order hợp lệ, không double charge |
-| Error handling | DB timeout/OSS 503 | Retry có giới hạn, không lộ stacktrace/secrets |
-| Rate limiting | Burst ngoài quota hợp lệ | 429/chính sách phù hợp, không collapse DB |
-| TLS | Hết hạn cert, HTTP redirect, weak protocols | HTTPS theo policy, cert chain hợp lệ |
-| Actuator | Truy cập `/actuator/env` từ Internet | Bị chặn |
-| File object | Signed URL expiry, CORS, authorization | Không đọc invoice khác owner |
-| Outbound | SSRF thử bằng URL nội bộ nhạy cảm | Egress/URL validation chặn theo thiết kế |
+| Authorization | User A calls `GET /orders/{id-of-B}` | Appropriate 403/404, zero data leaked |
+| Sessions/tokens | Expired token, tampered payload | Rejected; audit logs do not leak tokens |
+| Input validation | Negative quantity, oversized strings, malformed JSON | Controlled 4xx, never 500 |
+| Idempotency | Repeated `POST /orders` with same key | Single valid order, no double charge |
+| Error handling | DB timeout/OSS 503 | Bounded retries, no leaked stack traces/secrets |
+| Rate limiting | Burst above valid quota | 429/policy response without crashing DB |
+| TLS | Expired cert, HTTP redirect, weak ciphers | Policy-compliant HTTPS, valid cert chain |
+| Actuator | Access `/actuator/env` from Internet | Blocked |
+| File objects | Signed URL expiry, CORS, authorization | Cannot read another owner's invoice |
+| Outbound | SSRF test with sensitive internal URL | Egress/URL validation blocks per design |
 
-Những kết quả 403/404/429 là **kỳ vọng theo contract**; không đánh đồng 4xx cố ý với lỗi ứng dụng trong báo cáo load test. Ghi riêng **error_rate_system** và **business_rejection_rate**.
+Expected 403/404/429 responses are **contract successes**; never lump intentional 4xx rejections into application errors in load reports. Track **`error_rate_system`** and **`business_rejection_rate`** separately.
 
-### 14.2. Container/IaC/GitOps
+### 14.2. Containers / IaC / GitOps
 
-Khi chuyển sang ACK:
+When moving to ACK:
 
-- Scan dependencies và container images trong CI; pin base image/digest, quản lý SBOM khi phù hợp.
-- Kiểm tra image registry authentication, pull permissions theo namespace.
-- Không dùng privileged pods, hostNetwork/hostPath hay root user nếu không cần.
-- Kiểm tra Kubernetes RBAC, service accounts, NetworkPolicy, ingress, Secrets và admission policy.
-- Review manifests/Terraform/ROS trước khi áp; Cloud Config dùng cho kiểm tra drift tài nguyên.
-- Chặn promote nếu image có lỗ hổng nghiêm trọng chưa được xử lý/waiver.
-- Chỉ cho CI/CD role sản xuất có quyền tối thiểu, yêu cầu approval với network/security policy change.
+- Scan dependencies and container images in CI; pin base images/digests and maintain SBOMs as needed.
+- Audit image registry auth and per-namespace pull permissions.
+- Disallow privileged pods, `hostNetwork`/`hostPath`, or root users unless justified.
+- Audit Kubernetes RBAC, service accounts, NetworkPolicies, ingresses, Secrets, and admission policies.
+- Review manifests/Terraform/ROS before applying; use Cloud Config for resource drift checks.
+- Block promotion if images carry unaddressed/unwaived critical vulnerabilities.
+- Grant production CI/CD roles least privilege, requiring approval for network/security policy edits.
 
-Một production deployment “thành công” nhưng image chưa qua scanning hoặc CI runner giữ key admin dài hạn không đạt security gate.
+A production deployment that "succeeded" with unscanned images or long-lived CI admin keys fails the security gate.
 
-### 14.3. Thiết kế phát hiện false positives
+### 14.3. Handling False Positives Properly
 
-Cloud security tools có thể báo một cổng mở đúng theo nghiệp vụ hoặc flag một package chưa thực sự reachable. Quy trình triage:
+Cloud security tools may flag an intentionally open port or an unreachable dependency CVE. Triage process:
 
-1. Xác minh asset và scope, không bỏ qua vì “chắc false positive”.
-2. Kiểm tra impact, exposure, exploitability và business need.
-3. Ghi evidence/exception owner, hạn hết hạn, compensating control và ngày recheck.
-4. Cập nhật rule/policy theo chuẩn, không chỉ xóa cảnh báo.
-5. Re-scan để chứng minh thay đổi hoặc chấp thuận rủi ro có kiểm soát.
+1. Verify asset and scope; never dismiss blindly as "probably a false positive."
+2. Assess impact, exposure, exploitability, and business need.
+3. Record evidence/exception owner, expiration date, compensating controls, and recheck date.
+4. Tune policies/rules properly rather than merely muting alerts.
+5. Re-scan to verify fixes or controlled risk acceptance.
 
-## 15. Ước lượng và đo **chi phí thực** sau migration
+## 15. Estimating and Measuring **Actual Cost** Post-Migration
 
-### 15.1. Tách ba góc nhìn
+### 15.1. Separate Three Perspectives
 
 - **Compute-only:** ECS/ACK nodes, SAE instances, FC invocations/CU, ECI/ACS pod seconds.
 - **Fully loaded cloud bill:** compute + ALB/NAT/EIP/CDT + RDS + OSS + NAS/disks/backups + ACR + SLS/ARMS + KMS/WAF + DR region.
-- **Total Cost of Ownership (TCO):** fully loaded bill + vận hành, licenses, support, on-call, migration amortization, vận hành bảo mật và DR drills.
+- **Total Cost of Ownership (TCO):** fully loaded bill + operations, licenses, support, on-call, migration amortization, security ops, and DR drills.
 
-Không so **compute-only cloud** với **total data-center TCO** khi không ghi rõ phạm vi. Và cũng không so một tháng sau migration có đợt sale với tháng trước migration bình thường rồi kết luận chắc chắn cấu hình cloud đắt hơn.
+Never compare **compute-only cloud** to **total data-center TCO** without stating scope. And never compare a promotional sale month post-migration against an ordinary pre-migration month and declare cloud inherently pricier.
 
-### 15.2. Chi phí chuẩn hóa theo kết quả nghiệp vụ
+### 15.2. Costs Normalized by Business Outcome
 
-Một phép so sánh minh họa:
+Illustrative comparison:
 
-| Chỉ số | Legacy (trước) | Alibaba Cloud (sau) |
+| Metric | Legacy (Before) | Alibaba Cloud (After) |
 | --- | ---: | ---: |
-| Fully loaded operational cost/tháng | USD 600 | USD 750 |
-| Đơn hàng thành công/tháng | 100.000 | 150.000 |
-| Chi phí/đơn thành công | **USD 0,0060** | **USD 0,0050** |
-| Tổng phí tuyệt đối | Baseline | **Tăng 25%** |
-| Chi phí/đơn | Baseline | **Giảm 16,7%** |
+| Fully loaded operational cost/month | $600 USD | $750 USD |
+| Successful orders/month | 100,000 | 150,000 |
+| Cost per successful order | **$0.0060 USD** | **$0.0050 USD** |
+| Absolute total bill | Baseline | **+25%** |
+| Unit cost per order | Baseline | **-16.7%** |
 
-Cách tính:
+Calculation:
 
 ```text
-Unit cost trước = $600 / 100,000 = $0.0060 / successful order
-Unit cost sau   = $750 / 150,000 = $0.0050 / successful order
+Unit cost before = $600 / 100,000 = $0.0060 / successful order
+Unit cost after  = $750 / 150,000 = $0.0050 / successful order
 
-Raw cost delta  = ($750 - $600) / $600 = +25%
-Unit cost delta = ($0.0050 - $0.0060) / $0.0060 ≈ -16.7%
+Raw cost delta   = ($750 - $600) / $600 = +25%
+Unit cost delta  = ($0.0050 - $0.0060) / $0.0060 ≈ -16.7%
 ```
 
-**Các số đều là giả định.** Tổng phí tăng không nhất thiết là thất bại nếu số đơn tăng nhanh hơn; nhưng cũng cần xét **gross margin/order, SLO và tỷ lệ lỗi**, không chỉ giá mỗi đơn.
+**Numbers are hypothetical.** Higher total spending is not necessarily bad if order volume grows faster—though **gross margin per order, SLOs, and error rates** must also be weighed alongside unit cost.
 
-Nếu số đơn thành công giảm do lỗi sau migration, unit cost có thể tăng mạnh dù compute bill không đổi. Do đó kết hợp tài chính và dữ liệu nghiệp vụ.
+If errors drop successful order counts post-migration, unit cost can surge even if the compute bill stays flat. Always combine financial and business data.
 
-### 15.3. Cost delta theo từng sản phẩm
+### 15.3. Cost Delta by Product Group
 
-| Nhóm phí | Trước migration | Sau migration (ví dụ nguồn phí) | Câu hỏi điều tra |
+| Cost Group | Pre-Migration | Post-Migration (Example Sources) | Investigation Questions |
 | --- | --- | --- | --- |
-| Compute | VM bare metal/license hoặc cloud cũ | ECS node-hours, SAE, FC CU, ACK fees | Node count/sizing có hợp lý? |
-| Database | DB license/server | RDS compute/storage/backup/read replicas | Replica nào thêm cho HA? |
-| Storage | NAS/SAN/local disk | OSS storage/requests, ESSD/NAS snapshots | Có bản copy/version thừa? |
-| Networking | MPLS/load balancer | ALB LCUs, EIP, NAT, CDT, inter-region transfer | Có hairpin/egress không cần thiết? |
-| Observability | App log server/APM | SLS ingest/index/retention, ARMS traces | Log volume tăng do debug? |
-| Security | Firewall, endpoint protection | WAF, Security Center, KMS, Cloud Config-related usage | Chính sách và edition đủ chưa? |
-| DR/Backup | Offsite tape/storage | RDS backup, OSS replication, second region | RPO/RTO đã được thử chưa? |
-| CI/CD | Build servers/tools | ACR, runners, GitOps controllers | Deploy/canary giữ tài nguyên quá lâu? |
+| Compute | Bare-metal/VM licenses or old cloud | ECS node-hours, SAE, FC CUs, ACK fees | Are node counts/sizing right? |
+| Database | DB licenses/servers | RDS compute/storage/backups/read replicas | Which replicas were added for HA? |
+| Storage | NAS/SAN/local disks | OSS storage/requests, ESSD/NAS snapshots | Any redundant copies/versions? |
+| Networking | MPLS/load balancers | ALB LCUs, EIP, NAT, CDT, inter-region transfer | Any unnecessary hairpinning/egress? |
+| Observability | App log servers/APM | SLS ingest/index/retention, ARMS traces | Did debug logging inflate log volume? |
+| Security | Firewalls, endpoint protection | WAF, Security Center, KMS, Cloud Config usage | Right policies and editions? |
+| DR/Backup | Offsite tapes/storage | RDS backups, OSS replication, second region | Were RPO/RTO actually tested? |
+| CI/CD | Build servers/tools | ACR, runners, GitOps controllers | Are deploy/canary resources lingering? |
 
-**Không bỏ** phí trial/credit trước đây; phải ghi riêng discount, savings plans, subscription amortization và resource plan để tránh nhầm số tiền đã trả trước với mức tiêu thụ thực.
+**Do not omit** prior trial credits or discounts; separate discounts, savings plans, subscription amortization, and resource plans so prepaid amounts are not confused with actual consumption.
 
-### 15.4. Từ forecast sang hóa đơn
+### 15.4. From Forecast to Finalized Bill
 
-Theo **Expenses and Costs – Cost Analysis** cập nhật 09/2026:
+Per **Expenses and Costs – Cost Analysis** updated 09/2026:
 
-- Cost Analysis lấy dữ liệu từ bill đã chốt và có **độ trễ**; không phải realtime.
-- Có thể lọc theo account, product, region, tag, billing item, instance và thời kỳ.
-- Cost Analysis không bao gồm mọi khoản chưa được xuất hóa đơn trong kỳ; tổng chi phí hiện tại có thể thay đổi khi finalized.
-- Các loại cost allocation/tags chỉ xuất hiện khi đã bật và dữ liệu bill mới được ghi nhận.
-- Budget forecast là tham khảo; **Budget Management alert không phải hard spending cap**.
+- Cost Analysis pulls settled billing data and has **latency**; it is not real-time.
+- Filterable by account, product, region, tag, billing item, instance, and period.
+- Unbilled charges within an open cycle may be excluded; current totals can shift upon finalization.
+- Cost allocation tags appear only after being enabled and applied to newly generated bills.
+- Budget forecasts are advisory; **Budget Management alerts are not hard spending caps**.
 
-**Chu kỳ kiểm soát:**
+**Control cadence:**
 
-1. **Trước cutover:** forecast TCO 30 ngày, assumptions và plan/discount.
-2. **T+1/T+2:** kiểm tra bills hiện có, peak resource usage, khoản phí bất thường; chấp nhận dữ liệu có độ trễ.
-3. **T+7:** so normalized cost per successful order, đối chiếu product/billing items.
-4. **T+30:** kết luận sau ít nhất một chu kỳ đại diện, điều chỉnh theo seasonality và campaign.
-5. **Cuối kỳ:** dùng finalized bill/export để reconciliation tài chính, ghi variance với forecast.
+1. **Pre-cutover:** 30-day TCO forecast, assumptions, and plans/discounts.
+2. **T+1/T+2:** inspect available bills, peak usage, and billing anomalies, accounting for billing lag.
+3. **T+7:** compare normalized cost per successful order across products/billing items.
+4. **T+30:** conclude after at least one representative cycle, adjusting for seasonality and campaigns.
+5. **Cycle close:** use finalized bills/exports for financial reconciliation and variance logging.
 
-Không dừng production chỉ vì dashboard chưa cập nhật ngay sau một thay đổi — xác minh usage và quyền trước.
+Never shut down production merely because a dashboard has not refreshed right after a config edit—verify real usage and permissions first.
 
-### 15.5. Cost allocation tags
+### 15.5. Cost Allocation Tags
 
-Ví dụ taxonomy:
+Example taxonomy:
 
 ```text
 project       = learning-shop
@@ -741,9 +741,9 @@ owner         = commerce-sre
 lifecycle     = persistent | temporary
 ```
 
-Trong Expenses and Costs, **bật các tag keys làm cost allocation tags**; theo tài liệu 09/2026, dữ liệu bill phát hành **trước khi bật key** không được tái phân bổ hồi tố. Chi phí chung (ALB, NAT, shared ACK cluster, RDS) cần quy tắc phân bổ rõ, không chỉ gắn tag vào app pod rồi coi đã đủ TCO.
+In Expenses and Costs, **activate tag keys as cost allocation tags**; per 09/2026 docs, bills issued **before enabling a key are not retroactively re-allocated**. Shared infrastructure (ALB, NAT, shared ACK clusters, RDS) needs clear split rules rather than tagging only app pods and calling that complete TCO.
 
-### 15.6. Dự toán theo thời gian và chuẩn hóa
+### 15.6. Time-Based Forecasting and Normalization
 
 ```text
 Estimated_monthly_cloud_cost =
@@ -762,110 +762,110 @@ Performance_per_cost =
   / total_incremental_compute_and_platform_cost_per_second
 ```
 
-Ghi assumptions: region/zone, billing period, reserved/subscription rates, storage class, traffic mix, price changes, taxes và discount; không cộng hai lần egress của cùng lưu lượng.
+Record assumptions: region/zone, billing cycle, reserved/subscription rates, storage classes, traffic mix, price updates, taxes, and discounts; never double-count egress for the same traffic flow.
 
-## 16. Hóa đơn bất thường: chẩn đoán theo loại tài nguyên
+## 16. Billing Anomalies: Diagnosing by Resource Type
 
 ### 16.1. Compute
 
-- **ACK/ECS:** HPA giảm pods nhưng ECS nodes còn; tính node-hours tiếp tục.
-- **SAE:** min instances giữ chạy suốt tháng, không phải mọi Java microservice đều scale-to-zero.
-- **FC:** invocation retries, provisioned/minimum instances, cold/warm activity và log volume tăng.
-- **ECI/ACS:** pod billable time, Pending/image pull, tài nguyên được provisioned/rounded chứ không phải CPU usage.
-- **Blue/green/canary:** hai versions chạy cùng lúc lâu hơn dự kiến.
-- **DR warm standby:** resource vùng B phát sinh phí dù không nhận khách hàng.
+- **ACK/ECS:** HPA scales down pods while ECS nodes remain up, continuing node-hour charges.
+- **SAE:** minimum instances run all month; not every Java microservice scales to zero.
+- **FC:** invocation retries, provisioned/minimum instances, cold/warm activity, and rising log volume.
+- **ECI/ACS:** billable pod runtime, Pending/image pull time, provisioned/rounded specs rather than actual CPU used.
+- **Blue/green/canary:** two versions left running side by side longer than planned.
+- **DR warm standby:** Region B resources bill continuously even with zero user traffic.
 
-### 16.2. Network và storage
+### 16.2. Network and Storage
 
-- NAT Gateway và CDT egress tăng do app gọi API Internet hay kéo image công khai.
-- ALB/NLB LCU tăng vì connection/traffic pattern, không chỉ request count.
-- RDS cross-region sync/backup copy và OSS CRR tạo storage và transfer charges.
-- OSS versioning/lifecycle giữ nhiều versions, backup/snapshot retention chưa dọn.
-- SLS ingest/retention/index và ARMS tracing sampling tăng quá mức.
-- RDS class tăng do connection storms hoặc SQL regression sau cutover.
+- NAT Gateway and CDT egress rise from apps calling Internet APIs or pulling public images.
+- ALB/NLB LCU charges climb due to connection/traffic patterns, not just request count.
+- RDS cross-region sync/backup copies and OSS CRR incur storage and transfer fees.
+- OSS versioning/lifecycles retaining many versions, plus uncleaned backups/snapshots.
+- Over-aggressive SLS ingest/retention/indexing and ARMS trace sampling.
+- RDS class upsized due to connection storms or SQL regressions post-cutover.
 
-### 16.3. Mẫu RCA chi phí
+### 16.3. Cost RCA Sample
 
 ```text
-Event: Chi phí tăng từ forecast $600 -> actual $900 (giả định)
-Thời điểm: 48 giờ sau migration
-Billable item thay đổi lớn:
+Event: Cost rose from $600 forecast -> $900 actual (hypothetical)
+Time: 48 hours post-migration
+Major billable deltas:
   + ACK ECS worker nodes: $150
   + NAT outbound traffic: $90
   + SLS ingest: $60
 
-Nguyên nhân:
-  - HPA đã giảm pods, Cluster Autoscaler chưa giảm 2 nodes do PDB
-  - Image pull từ registry public qua NAT trong mỗi deployment
-  - Debug logs vẫn bật sau soak test
+Root causes:
+  - HPA scaled down pods, yet Cluster Autoscaler kept 2 nodes due to PDBs
+  - Images pulled from public registry over NAT on every deployment
+  - Debug logging left enabled after soak test
 
-Hành động:
-  - Điều chỉnh PDB/autoscaler trong giới hạn HA; xác minh nodes được release
-  - Dùng registry/private endpoint phù hợp
-  - Đặt retention và logging level; giữ audit logs cần thiết
-  - Quan sát 7 ngày, xác minh actual bill giảm chứ không chỉ resource count
+Actions:
+  - Tune PDBs/autoscaler within HA bounds; verify nodes actually scale in
+  - Use private registry/VPC endpoints appropriately
+  - Set retention and log levels; keep required audit logs
+  - Observe 7 days, verifying actual bill drops rather than just resource counts
 ```
 
-Đây là ví dụ **suy luận**, không phải sự kiện/giá thật. Đừng đưa ra giải pháp giảm tài nguyên nếu nó khiến pod không còn khả năng chịu lỗi AZ.
+This is a **hypothetical reasoning example**, not real events or prices. Never apply cost-cutting tweaks that break a pod's AZ fault tolerance.
 
-## 17. Bộ go/no-go sau migration và quyền quyết định
+## 17. Post-Migration Go/No-Go Board and Decision Authority
 
-### 17.1. Màu trạng thái và hành động
+### 17.1. Status Colors and Actions
 
-| Trạng thái | Điều kiện | Quyết định |
+| Status | Condition | Decision |
 | --- | --- | --- |
-| **Pass** | Tất cả blocking gates đạt, không còn rủi ro không chấp thuận | Hoàn tất cutover, chuyển sang hypercare |
-| **Pass with waiver** | Có issue không chặn, owner/compensating control/deadline rõ | Chấp thuận có điều kiện và theo dõi |
-| **Hold** | Kết quả chưa đủ, metric chưa ổn định, chưa có bill data | Không mở rộng traffic; thu thập thêm bằng chứng |
-| **Fail** | Lỗi dữ liệu, vi phạm security critical, p95/error không đạt, backup không restore | Tạm dừng hoặc rollback/forward fix theo runbook |
+| **Pass** | All blocking gates pass; zero unacceptable risks remain | Complete cutover, enter hypercare |
+| **Pass with waiver** | Non-blocking issue with clear owner/compensating control/deadline | Conditional sign-off with tracking |
+| **Hold** | Incomplete results, unstable metrics, billing data pending | Freeze traffic expansion; gather missing evidence |
+| **Fail** | Data errors, critical security violation, p95/error breaches, un-restorable backup | Pause or roll back/fix forward per runbook |
 
-Cần người có thẩm quyền ở **SRE/Application, Security, DBA/Data và FinOps** cùng ký nhận phần tương ứng. Một nhóm không được tự công bố thành công chỉ vì “hệ thống chạy trên cloud rồi”.
+Authorized leads across **SRE/Application, Security, DBA/Data, and FinOps** must each sign their domain. No single team can unilaterally declare success because "it runs in the cloud now."
 
-### 17.2. Ma trận trigger xử lý sự cố
+### 17.2. Incident Response Trigger Matrix
 
-| Điều kiện | Ví dụ giả định | Hành động an toàn |
+| Condition | Hypothetical Example | Safe Action |
 | --- | --- | --- |
-| API 5xx tăng mạnh | > 2% trong 5 phút dưới load thực | Tạm dừng traffic expansion, xem ARMS/ALB/RDS, rollback app tương thích |
-| p95 tăng ngoài budget | > 350 ms ở 200 RPS (baseline đã chốt) | Điều tra DB/network/GC, không vội scale vô hạn |
-| Data mismatch | Đơn đã confirmed nhưng không tồn tại trên RDS mới | **Block write path**, kiểm tra source/destination, reconcile |
-| RDS public exposure | 3306 mở Internet không có phê duyệt | Contain ở SG/endpoint, xác minh không gián đoạn app |
-| Critical vulnerability exploitable | Host/image/app bị phơi nhiễm thực | Chặn go-live hoặc risk acceptance theo thẩm quyền |
-| Backup restore fail | KMS key/permission thiếu | Không ký nghiệm thu data recovery |
-| Billing forecast vượt trần | Fully loaded cost/đơn vượt ngưỡng | RCA tài chính, không tắt production máy móc |
-| Monitoring mất dữ liệu | ARMS/SLS không thấy traces/alarms | Hold nếu không thể chứng minh gate performance/security |
+| API 5xx spikes | > 2% for 5 min under real load | Halt traffic expansion, inspect ARMS/ALB/RDS, roll back compatible app |
+| p95 breaches budget | > 350 ms at 200 RPS (locked baseline) | Investigate DB/network/GC; do not scale blindly |
+| Data mismatch | Confirmed order missing on new RDS | **Block write path**, inspect source/target, reconcile |
+| Public RDS exposure | 3306 open to Internet unapproved | Contain SG/endpoint without breaking app unnecessarily |
+| Exploitable critical vuln | Host/image/app actively exposed | Block go-live or require executive risk acceptance |
+| Backup restore fails | Missing KMS key/permissions | Withhold sign-off on data recovery |
+| Billing forecast breaches cap | Fully loaded cost/order exceeds threshold | Run financial RCA; never kill production mechanically |
+| Missing monitoring data | ARMS/SLS missing traces/alarms | Hold if performance/security gates cannot be proven |
 
-**Rollback không đồng nghĩa database auto-rollback.** Sau cutover có giao dịch mới vào RDS/OSS, việc đổi DNS về môi trường cũ có thể làm mất đơn hoặc tạo split-brain. Phải phân biệt **application rollback** với **data cutback**, có fencing writers và reconciliation.
+**Rollback does not mean automatic database rollback.** Once new transactions hit RDS/OSS, flipping DNS back to the old environment can lose orders or create split-brain. Separate **application rollback** from **data cutback** with write fencing and reconciliation.
 
-### 17.3. Các bước rollback/cutback có kiểm soát
+### 17.3. Controlled Rollback / Cutback Steps
 
-1. Ghi incident timestamp, last good point, migration revision và dữ liệu đã nhận từ người dùng.
-2. Dừng promotion/CI/CD/GitOps auto-sync tiếp tục đẩy thay đổi.
-3. Nếu lỗi chỉ thuộc app và schema tương thích, rollback image/manifests bằng canary.
-4. Nếu cần chuyển traffic về hệ cũ, **fence writers trên hệ mới** và chọn authoritative data; không chạy đồng thời hai writable databases.
-5. Đồng bộ/reconcile giao dịch mới, events và OSS object changes theo runbook đã kiểm thử.
-6. Kiểm tra API 5xx, successful orders, payment idempotency và dữ liệu hóa đơn.
-7. Ghi RTO/RPO thực, cost impact và bài học; quay lại go/no-go sau khi fix.
+1. Record incident timestamp, last good point, migration revision, and user data received.
+2. Pause promotions/CI/CD/GitOps auto-sync from pushing further changes.
+3. If the bug is app-only and schema remains compatible, canary-roll back images/manifests.
+4. If traffic must return to the old system, **fence writers on the new system** and establish authoritative data; never run two writable databases simultaneously.
+5. Sync/reconcile new transactions, events, and OSS object changes per tested runbook.
+6. Verify API 5xx, successful orders, payment idempotency, and invoice integrity.
+7. Log actual RTO/RPO, cost impact, and lessons learned; return to go/no-go after fixing.
 
-## 18. Hypercare 72 giờ, 7 ngày và 30 ngày
+## 18. 72-Hour, 7-Day, and 30-Day Hypercare
 
-Một lần test load/snapshot tại T0 chưa đủ chứng minh hệ thống ổn trong chu kỳ hoạt động. **Hypercare** là giai đoạn giám sát tăng cường có trách nhiệm rõ:
+A single T0 load/snapshot check does not prove stability over a full operating cycle. **Hypercare** is an intensified monitoring phase with explicit accountability:
 
-| Mốc gợi ý | Nội dung trọng tâm | Kết quả |
+| Suggested Milestone | Primary Focus | Outcome |
 | --- | --- | --- |
-| **T0–2 giờ** | Smoke, error spikes, DB connections, IAM/network gates | Cutover an toàn |
-| **T0–24 giờ** | Traffic peak thực, logs/traces, batch đầu tiên, backups | Không còn lỗi ẩn ngay sau cutover |
-| **T+72 giờ** | Pattern theo ngày, autoscaling, queue backlog, DAST/baseline remediation | Các vấn đề chính có owner |
-| **T+7 ngày** | So sánh normalized performance/cost, security re-scan, restore drill | Chấp thuận ban đầu có căn cứ |
-| **T+30 ngày** | Một chu kỳ bill/traffic, unit cost, DR/SLO review | Báo cáo sau migration tổng kết |
+| **T0–2 hours** | Smoke tests, error spikes, DB connections, IAM/network gates | Safe cutover |
+| **T0–24 hours** | Real peak traffic, logs/traces, first nightly batches, backups | No hidden immediate post-cutover bugs |
+| **T+72 hours** | Daily patterns, autoscaling, queue backlogs, DAST/baseline remediation | Key issues assigned to owners |
+| **T+7 days** | Normalized performance/cost comparison, security re-scans, restore drills | Evidence-backed initial acceptance |
+| **T+30 days** | Full billing/traffic cycle, unit costs, DR/SLO review | Final post-migration summary report |
 
-Thời hạn là **gợi ý học tập**; hệ thống có monthly batch hoặc peak theo quý phải theo dõi dài hơn. Giao on-call trực, on-call escalation và kinh phí cho logs/traces trong giai đoạn hypercare.
+These durations are **learning suggestions**; systems with monthly batches or quarterly peaks require longer observation. Assign dedicated on-call, escalation paths, and budget for logs/traces during hypercare.
 
-### 18.1. Dashboard mẫu
+### 18.1. Sample Dashboard
 
 ```text
 Migration SLO Dashboard
   Traffic:
-    RPS total, successful orders, payment success, geo latency
+    Total RPS, successful orders, payment success, geo latency
   Performance:
     p50/p95/p99 per endpoint, 4xx/5xx, timeouts, trace errors
   Platform:
@@ -876,67 +876,67 @@ Migration SLO Dashboard
     Security Center critical/high findings, Cloud Config compliance,
     ActionTrail alerts, WAF blocks vs false positives
   FinOps:
-    actual vs budget, forecast monthly, cost per successful order,
+    Actual vs budget, monthly forecast, cost per successful order,
     NAT/CDT, OSS, RDS, SLS/ARMS breakdown
   Recovery:
-    last restore test result, RTO/RPO measured, on-call owner
+    Last restore test result, measured RTO/RPO, on-call owner
 ```
 
-Có dashboard nhưng không ai chịu trách nhiệm và không có ngưỡng/hành động thì giá trị vận hành rất thấp. Mỗi biểu đồ phải có **owner và cảnh báo hoặc chu kỳ review**.
+A dashboard without owners, thresholds, and actions has low operational value. Every chart needs an **owner and either an alert or review cadence**.
 
-## 19. Bài thực hành tổng hợp: nghiệm thu learning-shop
+## 19. Comprehensive Lab Exercise: Accepting `learning-shop`
 
-### 19.1. Chuẩn bị lab
+### 19.1. Lab Preparation
 
-Dùng **tài nguyên staging/test thuộc quyền quản lý**, không dùng thông tin khách hàng thật:
+Use **authorized staging/test resources under your control**, never real customer data:
 
-- `order-service` Spring Boot phiên bản đã migrate chạy trên 2 ECS instances hoặc 2–4 pods ACK, phía sau ALB.
-- RDS MySQL staging có dữ liệu đơn hàng giả, schema và indexes tương đương workload.
-- OSS bucket private có file hóa đơn giả.
-- ARMS agent/probe hoặc OpenTelemetry instrumentation, CloudMonitor metrics, SLS logs hoạt động.
-- PTS được phép tạo load vào endpoint staging; Security Center/Cloud Config/ActionTrail sẵn sàng theo edition.
-- Chi phí giả lập hoặc billing account được phép xem (không cần phát sinh tiền để tính bài toán).
+- Migrated `order-service` Spring Boot running on 2 ECS instances or 2–4 ACK pods behind ALB.
+- Staging RDS MySQL with dummy order data, matching schemas and indexes.
+- Private OSS bucket containing dummy invoice files.
+- ARMS agent/probe or OpenTelemetry instrumentation, CloudMonitor metrics, and SLS logs working.
+- PTS authorized to send load to the staging endpoint; Security Center/Cloud Config/ActionTrail ready per edition.
+- Simulated costs or an authorized billing view (no need to spend real money just to practice the calculations).
 
-### 19.2. Bài A – Baseline và smoke test
+### 19.2. Task A – Baseline and Smoke Test
 
-1. Ghi revision, image digest, account/region và tài nguyên hiện tại.
-2. Lập baseline cũ: throughput, p95/p99, error rate, CPU/RDS và business transactions.
-3. Tạo một đơn hàng giả bằng API, đọc lại, kiểm tra row RDS, xác minh file OSS test.
-4. Kiểm thử token của hai tài khoản khác nhau; user A không đọc order của B.
-5. Chốt acceptance gates trong báo cáo mẫu, đánh dấu giả định rõ ràng.
+1. Record revision, image digest, account/region, and current resources.
+2. Establish old baseline: throughput, p95/p99, error rate, CPU/RDS, and business transactions.
+3. Place a dummy order via API, read it back, inspect the RDS row, and verify the test OSS file.
+4. Test tokens of two separate accounts; User A cannot read User B's order.
+5. Lock acceptance gates into the sample report, marking assumptions clearly.
 
-**Bằng chứng:** test IDs, timestamps UTC, API status/body đã che PII, số đơn thực sự commit.
+**Evidence:** test IDs, UTC timestamps, PII-redacted API statuses/bodies, actually committed order counts.
 
-### 19.3. Bài B – PTS performance test
+### 19.3. Task B – PTS Performance Test
 
-1. Tạo test plan tải theo RPS từ mục 6, cho `order-service` và APIs hỗ trợ.
-2. Warm-up, đo 50/100/150/200 RPS; nếu xuất hiện lỗi/đạt stop condition thì **ngừng**.
-3. Ghi PTS report, achieved vs requested RPS, p95/p99, failed calls.
-4. Đối chiếu ARMS traces, JVM heap/GC, CloudMonitor ALB/ECS, RDS metrics.
-5. Chỉ rõ bottleneck đầu tiên và đề xuất **một** thay đổi có thể đo (index, pool, node sizing).
-6. Lặp lại test **cùng plan** để chứng minh cải thiện hoặc rollback thay đổi nếu xấu.
+1. Build an RPS load test plan from Section 6 for `order-service` and supporting APIs.
+2. Warm up, measure 50/100/150/200 RPS; **stop immediately** if errors or stop conditions trip.
+3. Save PTS report, achieved vs. requested RPS, p95/p99, failed calls.
+4. Correlate ARMS traces, JVM heap/GC, CloudMonitor ALB/ECS, and RDS metrics.
+5. Identify the first bottleneck and propose **one** measurable change (index, pool, node sizing).
+6. Repeat the test with the **exact same plan** to prove improvement, or revert the change if worse.
 
-**Bằng chứng:** trước/sau ở cùng RPS, cùng dữ liệu, cùng request mix và log không chứa secrets.
+**Evidence:** before/after at identical RPS, data, and request mix, with secret-free logs.
 
-### 19.4. Bài C – Security review
+### 19.4. Task C – Security Review
 
-1. Kiểm tra SG/ALB: RDS 3306 không mở Internet, app backend chỉ nhận request từ nguồn được phép.
-2. Thử truy cập `/actuator/env` từ nguồn không được ủy quyền; phải bị chặn.
-3. Thử truy cập order của user khác bằng một tài khoản test; API không trả dữ liệu.
-4. Kiểm tra OSS bucket privacy, HTTPS, encryption policy và signed URL expiry.
-5. Security Center: ghi số vulnerabilities/baseline risks theo edition, owner và remediation.
-6. Cloud Config: bật phù hợp các rules về SG/RDS/OSS, ghi kết quả và giới hạn detection.
-7. ActionTrail: xác nhận management events và cấu hình data events khi scope yêu cầu.
-8. Thử restore backup vào môi trường cô lập và xác minh key/permission.
-9. Tổng hợp Critical/High đã xử lý, còn mở và waiver có hạn.
+1. Check SG/ALB: RDS 3306 closed to Internet; app backend accepts requests only from allowed sources.
+2. Try accessing `/actuator/env` from an unauthorized source; must be blocked.
+3. Try accessing another user's order with a test account; API must return no data.
+4. Check OSS bucket privacy, HTTPS, encryption policy, and signed URL expiry.
+5. Security Center: record vulnerabilities/baseline risks per edition, owners, and remediation.
+6. Cloud Config: enable suitable SG/RDS/OSS rules; log results and detection-latency limits.
+7. ActionTrail: confirm management events and data-event configuration where in scope.
+8. Test restoring a backup into an isolated environment and verify keys/permissions.
+9. Summarize remediated, open, and time-bound waived Critical/High findings.
 
-**Bằng chứng:** ảnh/exports của console hoặc event IDs có timestamp, loại finding, resource ID, owner và remediation evidence (không công khai secrets).
+**Evidence:** console exports/screenshots or event IDs with timestamps, finding types, resource IDs, owners, and remediation proof (no secrets exposed).
 
-### 19.5. Bài D – Chi phí
+### 19.5. Task D – Cost
 
-Giả định đầy đủ bảng:
+Assume the following table:
 
-| Hạng mục | Chi phí tháng ước tính USD | Cách lấy |
+| Item | Estimated Monthly Cost (USD) | Source |
 | --- | ---: | --- |
 | ECS/ACK compute + management | 220 | Node hours/cluster |
 | RDS compute/storage | 170 | Instance/storage |
@@ -944,142 +944,141 @@ Giả định đầy đủ bảng:
 | OSS/storage/requests | 30 | Class/requests |
 | SLS/ARMS/monitoring | 50 | Ingest/traces |
 | Backup/security/DR allocation | 50 | Retention/standby |
-| **Tổng giả định** | **600** | Fully loaded minh họa |
+| **Assumed Total** | **600** | Illustrative fully loaded |
 
-Đây là **giả định USD không gắn với giá hiện hành**, để học tính toán. Giả sử có **100.000 đơn hàng thành công**:
+These are **hypothetical USD numbers untied to live pricing** for learning math. Assume **100,000 successful orders**:
 
 ```text
 Fully loaded cost/order = $600 / 100,000 = $0.006
-Forecast nếu volume tăng lên 150,000 đơn
-và tổng phí tăng thành $750:
+Forecast if volume grows to 150,000 orders
+and total cost rises to $750:
   Cost/order = $750 / 150,000 = $0.005
   Unit cost delta = -16.7%
 ```
 
-Yêu cầu học viên thực hiện:
+Learner tasks:
 
-1. Phân bổ phí shared ALB/RDS/NAT cho `order-service` và `invoice-generator` theo quy tắc công khai.
-2. So compute-only và fully loaded.
-3. Tạo base/peak/DR scenarios có số instances khác nhau; ước lượng incremental costs.
-4. Đặt Cost Allocation Tags, budget và cảnh báo nếu có tài khoản lab được phép.
-5. Sau khi có Bill Details, ghi estimate-to-actual variance và lý do; **không khẳng định Cost Analysis realtime**.
+1. Allocate shared ALB/RDS/NAT costs to `order-service` and `invoice-generator` using a transparent rule.
+2. Compare compute-only vs. fully loaded.
+3. Build base/peak/DR scenarios with varying instance counts; estimate incremental costs.
+4. Configure Cost Allocation Tags, budgets, and alerts if an authorized lab account is available.
+5. Once Bill Details arrive, log estimate-to-actual variance and reasons; **never claim Cost Analysis is real-time**.
 
-### 19.6. Bài E – Go/no-go và postmortem giả lập
+### 19.6. Task E – Go/No-Go and Simulated Postmortem
 
-Giả sử kết quả (dữ liệu học tập):
+Assume these results (learning data):
 
-| Gate | Kỳ vọng | Kết quả mô phỏng | Trạng thái |
+| Gate | Expected | Simulated Result | Status |
 | --- | --- | --- | --- |
 | API successful RPS | ≥ 200 | 205 | Pass |
 | `POST /orders` p95 | ≤ 350 ms | 415 ms | **Fail** |
-| Error rate | ≤ 0,5% | 0,3% | Pass |
-| RDS exposure | Không public | Chỉ private endpoint | Pass |
-| Critical security findings | 0 chưa xử lý/waiver | 1 finding Critical chưa phân loại | **Fail/Hold** |
-| Backup restore | Pass | Chưa chạy | **Hold** |
-| Cost/order | ≤ USD 0,006 (minh họa) | USD 0,005 | Pass |
+| Error rate | ≤ 0.5% | 0.3% | Pass |
+| RDS exposure | Not public | Private endpoint only | Pass |
+| Critical security findings | 0 unremediated/unwaived | 1 untriaged Critical finding | **Fail/Hold** |
+| Backup restore | Pass | Not yet executed | **Hold** |
+| Cost/order | ≤ $0.006 USD (illustrative) | $0.005 USD | Pass |
 
-**Quyết định đúng:** **không kết luận migration đã hoàn tất** chỉ vì cost/order tốt và tổng RPS đạt. Cần sửa latency p95, triage finding và thực hiện restore test; sau đó chạy nghiệm thu lại. Nếu có nguy cơ dữ liệu/khả năng khai thác đang phơi nhiễm, áp containment và phương án rollback/forward fix theo thẩm quyền.
+**Right decision:** **do not declare migration finished** just because cost/order looks good and total RPS passed. Fix p95 latency, triage the finding, and run the restore test; then re-run acceptance. If an exploitable data exposure exists, apply containment and authorized rollback/fix-forward.
 
-### 19.7. Tiêu chí chấm bài
+### 19.7. Grading Rubric
 
-| Năng lực | Bằng chứng đạt |
+| Competency | Passing Evidence |
 | --- | --- |
-| Baseline | Cùng traffic mix và tải; có version/schema/data volume |
-| PTS | Chọn đúng RPS/VU, có load plan, achieved TPS và stop conditions |
-| Telemetry | Đối chiếu ít nhất PTS + ARMS + một hạ tầng metric |
-| RDS/OSS | Có kiểm tra dữ liệu, latency, quyền và backup |
-| Security | RAM/SG/OSS/KMS, scan, Cloud Config và ActionTrail được phân biệt |
-| Cost | Có fully loaded forecast, actual-vs-estimate, unit economics |
-| Governance | Owner, evidence, waiver và escalation |
-| Rollback | Nhận thức application rollback khác database cutback |
-| Kết luận | Có go/no-go dựa trên ngưỡng trước test, không suy đoán |
-| An toàn | Không stress/scan tài nguyên ngoài phạm vi được phép |
+| Baseline | Same traffic mix and load; version/schema/data volume documented |
+| PTS | Proper RPS/VU choice, load plan, achieved TPS, and stop conditions |
+| Telemetry | Correlates at least PTS + ARMS + one infrastructure metric |
+| RDS/OSS | Checks data, latency, permissions, and backups |
+| Security | Distinguishes RAM/SG/OSS/KMS, scans, Cloud Config, and ActionTrail |
+| Cost | Fully loaded forecast, actual-vs-estimate, unit economics |
+| Governance | Owners, evidence, waivers, and escalation |
+| Rollback | Recognizes app rollback differs from database cutback |
+| Conclusion | Go/no-go based strictly on pre-test thresholds, no guesswork |
+| Safety | Zero stress/scans against unauthorized resources |
 
-### 19.8. Câu hỏi tự kiểm tra
+### 19.8. Self-Check Questions
 
-1. Vì sao HTTP 200 và ECS `Running` không chứng minh migration thành công?
-2. Có thể so p95 của môi trường cũ đo tại client với p95 môi trường mới đo trong pod không?
-3. Trong PTS, RPS mode và VU mode khác nhau về cách phản ứng khi response time tăng?
-4. Vì sao achieved RPS và successful business TPS phải báo riêng?
-5. Bài stress test nên chạy ở đâu và cần những stop conditions nào?
-6. Với Spring Boot, vì sao tăng pods có thể khiến lỗi RDS connection tăng?
-7. Phân biệt CloudMonitor CPU metric và ARMS JDBC span trong truy tìm p95 regression.
-8. Vì sao Cloud Config Compliant không chứng minh không có SQL injection?
-9. ActionTrail có thu thập OSS data events mặc định không?
-10. Khi Security Center không báo vulnerability, cần kiểm điều kiện onboarding/license nào?
-11. Vì sao một OSS object `403` có thể là lỗi bucket policy, KMS key hoặc signed URL, không nhất thiết thiếu object?
-12. Khi restore RDS PITR về thời điểm cũ, làm sao tránh mất những đơn hợp lệ được tạo sau đó?
-13. Có thể dùng `cost/order` để chứng minh hiệu quả dù tổng bill tăng không? Cần điều kiện gì?
-14. Vì sao không so compute-only ở một nền tảng với fully loaded ở nền tảng khác?
-15. Cost Allocation Tags bật sau khi đã phát hành bill có phân bổ lại hóa đơn cũ không?
-16. Budget alert có thay thế hard cost quota không?
-17. Việc giảm HPA replicas có làm chi phí ECS nodes ngay lập tức giảm không?
-18. Khi nào cần rollback application và khi nào cần data reconciliation/cutback?
-19. Một finding Critical chưa được triage có thể cho Go-live không và ai có quyền quyết định?
-20. Vì sao cần theo dõi ít nhất một chu kỳ chi phí thực và traffic peak sau migration?
+1. Why do HTTP 200 and ECS `Running` fail to prove a successful migration?
+2. Can you compare pre-migration p95 measured at the client with post-migration p95 measured inside a pod?
+3. In PTS, how do RPS mode and VU mode differ in response when latency rises?
+4. Why must achieved RPS and successful business TPS be reported separately?
+5. Where should stress tests run, and what stop conditions are needed?
+6. In Spring Boot, why can scaling up pods increase RDS connection errors?
+7. Distinguish CloudMonitor CPU metrics from ARMS JDBC spans when tracking down a p95 regression.
+8. Why does Cloud Config `Compliant` not prove code is free of SQL injection?
+9. Does ActionTrail collect OSS data events by default?
+10. When Security Center shows zero vulnerabilities, which onboarding/licensing conditions must be checked?
+11. Why can an OSS `403` indicate a bucket policy, KMS key, or signed URL error rather than a missing object?
+12. When restoring RDS PITR to an earlier timestamp, how do you avoid losing valid orders created afterward?
+13. Can `cost/order` prove efficiency even when the total bill increases? Under what conditions?
+14. Why never compare compute-only on one platform against fully loaded costs on another?
+15. Do Cost Allocation Tags enabled after a bill is issued retroactively allocate old bills?
+16. Does a budget alert replace a hard spending quota?
+17. Does scaling down HPA replicas immediately cut ECS node charges?
+18. When is an application rollback enough vs. requiring data reconciliation/cutback?
+19. Can an untriaged Critical finding pass Go-live, and who holds decision authority?
+20. Why monitor at least one full billing cycle and traffic peak post-migration?
 
-## 20. Những sai lầm thường gặp
+## 20. Common Mistakes
 
-**Sai lầm 1 – Chạy app trả 200 là ký nghiệm thu.** Bỏ qua traffic peak, security boundary, tính toàn vẹn dữ liệu và chi phí.
+**Mistake 1 – Signing off once the app returns 200.** Ignores peak traffic, security boundaries, data integrity, and costs.
 
-**Sai lầm 2 – Đo tải mới bằng plan khác traffic cũ.** Mix API, cache, dữ liệu và địa lý khác làm so sánh vô nghĩa.
+**Mistake 2 – Load-testing the new platform with a different plan than old traffic.** Differing API mixes, caches, data, and geography invalidate comparisons.
 
-**Sai lầm 3 – Dùng VU cố định cho traffic Internet không kiểm soát.** Backend chậm có thể làm RPS phát ra giảm, che vấn đề; dùng RPS model khi phù hợp.
+**Mistake 3 – Using fixed VUs for unbounded Internet traffic.** Slow backends shrink sent RPS, hiding problems; use RPS mode where appropriate.
 
-**Sai lầm 4 – Chỉ xem average latency.** p95/p99, timeout và business failures mới cho thấy trải nghiệm xấu của nhóm người dùng.
+**Mistake 4 – Looking only at average latency.** p95/p99, timeouts, and business failures expose poor user experience.
 
-**Sai lầm 5 – Gửi stress test lên production không có phê duyệt.** Có thể gây downtime thật, tăng chi phí và side effects. Luôn scope, guardrail và stop.
+**Mistake 5 – Firing stress tests at production without approval.** Can cause real outages, surprise bills, and side effects. Always scope, guard, and set stops.
 
-**Sai lầm 6 – Đổ lỗi cho ECS CPU khi p95 SQL tăng.** Dùng traces + DB metrics để xác định nguyên nhân trước khi scale.
+**Mistake 6 – Blaming ECS CPU when SQL p95 spikes.** Use traces + DB metrics to isolate root causes before scaling.
 
-**Sai lầm 7 – Dùng RDS công khai để sửa nhanh connection error.** Lỗ hổng mạng không chấp nhận được; sửa VPC, SG, endpoint và role.
+**Mistake 7 – Making RDS public as a quick fix for connection errors.** Unacceptable network exposure; fix VPC, SG, endpoints, and roles.
 
-**Sai lầm 8 – Security Center/Cloud Config không cảnh báo nghĩa là an toàn.** Chúng cần scope, license/agent/rules phù hợp và không thay app security testing.
+**Mistake 8 – Assuming zero Security Center/Cloud Config alerts means safe.** They require proper scope, licenses/agents/rules and do not replace app security testing.
 
-**Sai lầm 9 – Cho rằng ActionTrail tự lưu mọi data-plane event.** Data events không được bật mặc định; cần cấu hình riêng nếu phải audit OSS reads/writes.
+**Mistake 9 – Assuming ActionTrail logs every data-plane event automatically.** Data events are off by default; configure trails explicitly to audit OSS reads/writes.
 
-**Sai lầm 10 – Bật encryption rồi xóa KMS key.** Không có key/permission giải mã thì backup/dữ liệu mã hóa có thể không sử dụng được.
+**Mistake 10 – Enabling encryption and deleting KMS keys.** Without decrypt keys/permissions, encrypted backups/data become unusable.
 
-**Sai lầm 11 – Coi replica là backup.** Lỗi logic/xóa nhầm có thể lan sang đích, cần PITR/retention độc lập.
+**Mistake 11 – Treating a replica as a backup.** Logic bugs/accidental drops replicate to the target; maintain independent PITR/retention.
 
-**Sai lầm 12 – So tổng bill hai tháng không cùng số đơn.** Dùng normalized cost per successful outcome, traffic/seasonality và cùng phạm vi phí.
+**Mistake 12 – Comparing total bills of two months with different order volumes.** Use normalized cost per successful outcome, matching seasonality and fee scope.
 
-**Sai lầm 13 – Chỉ cộng tiền ECS/FC, bỏ NAT/CDT/RDS/SLS/backup.** Mô hình fully loaded phải đủ các dịch vụ phụ.
+**Mistake 13 – Summing only ECS/FC charges and skipping NAT/CDT/RDS/SLS/backups.** Fully loaded models must include supporting services.
 
-**Sai lầm 14 – Xem Budget Management là hard spending cap.** Billing và alert có độ trễ, phải kết hợp ownership, policy và quota hợp lý.
+**Mistake 14 – Treating Budget Management as a hard spending cap.** Billing and alerts lag; combine ownership, policies, and quotas.
 
-**Sai lầm 15 – Hạ requests/limits quá thấp để tiết kiệm.** OOM/CPU throttling làm SLO và tỉ lệ đơn thành công giảm; unit cost có thể tăng.
+**Mistake 15 – Setting requests/limits too low to save money.** OOMs/CPU throttling degrade SLOs and order completion, raising unit cost.
 
-**Sai lầm 16 – Đổi DNS về hệ cũ mà không reconcile dữ liệu.** Có thể tạo hai nguồn ghi và làm mất giao dịch sau cutover.
+**Mistake 16 – Pointing DNS back to the old system without reconciling data.** Creates dual writers and loses post-cutover transactions.
 
-**Sai lầm 17 – Waiver không có owner/hạn.** Một ngoại lệ bảo mật hoặc SLO kéo dài vô hạn làm biến dạng acceptance contract.
+**Mistake 17 – Issuing waivers without owners or deadlines.** Endless security or SLO exceptions hollow out the acceptance contract.
 
-**Sai lầm 18 – Không có hypercare.** Memory leak, batch mỗi đêm, bill mới và security drift thường chỉ lộ sau nhiều ngày.
+**Mistake 18 – Skipping hypercare.** Memory leaks, nightly batches, delayed bills, and security drift often surface days later.
 
-## 21. Tài liệu tham khảo chính thức Alibaba Cloud
+## 21. Official Alibaba Cloud References
 
-Trước khi áp dụng, xác minh phiên bản sản phẩm, edition, region, hướng dẫn console và chính sách giá mới nhất. Các liên kết sau dùng để kiểm tra tính năng tại thời điểm triển khai:
+Verify latest product versions, editions, regions, console instructions, and pricing policies before implementation. Links below help confirm capabilities at deployment time:
 
-1. [PTS 3.0 – Technical guide for performance testing](https://www.alibabacloud.com/help/en/pts/performance-test-pts-3-0/product-overview/technical-guide-for-performance-testing) – môi trường test, mô hình RPS/VU, mixed business sessions và metrics.
-2. [PTS – RPS and virtual user load modes](https://www.alibabacloud.com/help/en/pts/performance-test-pts-3-0/user-guide/pressure-model) – open/closed load và cách chọn target.
-3. [PTS – Product overview](https://www.alibabacloud.com/help/en/pts/performance-test-pts-3-0/product-overview/pts-3-0-overview) – khả năng stress test, reports và JMeter.
-4. [ARMS Application Monitoring – Application Overview](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/new-application-overview) – request count, errors, latency, instance metrics.
-5. [ARMS – Application topology and analysis](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/application-overview) – slow SQL, GC, app events và dependencies.
-6. [Security Center – Baseline check overview](https://www.alibabacloud.com/help/en/security-center/user-guide/baseline-check/) – OS, database, middleware và edition restrictions.
-7. [Security Center – Manage vulnerabilities](https://www.alibabacloud.com/help/en/security-center/user-guide/view-and-handle-vulnerabilities) – vulnerability triage và remediation.
-8. [Security Center – Security check](https://www.alibabacloud.com/help/en/security-center/use-the-security-check-feature) – host scan và yêu cầu edition.
-9. [Cloud Config – What is Cloud Config](https://www.alibabacloud.com/help/en/cloud-config/latest/what-is-cloud-config) – configuration change, compliance và remediation.
-10. [Cloud Config – Rule definition and triggers](https://www.alibabacloud.com/help/en/cloud-config/latest/rule-definition-and-implementation) – rules và limitations.
+1. [PTS 3.0 – Technical guide for performance testing](https://www.alibabacloud.com/help/en/pts/performance-test-pts-3-0/product-overview/technical-guide-for-performance-testing) – test environments, RPS/VU models, mixed business sessions, and metrics.
+2. [PTS – RPS and virtual user load modes](https://www.alibabacloud.com/help/en/pts/performance-test-pts-3-0/user-guide/pressure-model) – open/closed loads and target selection.
+3. [PTS – Product overview](https://www.alibabacloud.com/help/en/pts/performance-test-pts-3-0/product-overview/pts-3-0-overview) – stress testing capabilities, reports, and JMeter.
+4. [ARMS Application Monitoring – Application Overview](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/new-application-overview) – request counts, errors, latency, instance metrics.
+5. [ARMS – Application topology and analysis](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/application-overview) – slow SQL, GC, app events, and dependencies.
+6. [Security Center – Baseline check overview](https://www.alibabacloud.com/help/en/security-center/user-guide/baseline-check/) – OS, databases, middleware, and edition restrictions.
+7. [Security Center – Manage vulnerabilities](https://www.alibabacloud.com/help/en/security-center/user-guide/view-and-handle-vulnerabilities) – vulnerability triage and remediation.
+8. [Security Center – Security check](https://www.alibabacloud.com/help/en/security-center/use-the-security-check-feature) – host scans and edition requirements.
+9. [Cloud Config – What is Cloud Config](https://www.alibabacloud.com/help/en/cloud-config/latest/what-is-cloud-config) – configuration changes, compliance, and remediation.
+10. [Cloud Config – Rule definition and triggers](https://www.alibabacloud.com/help/en/cloud-config/latest/rule-definition-and-implementation) – rules and limitations.
 11. [Cloud Config – Compliance packages](https://www.alibabacloud.com/help/en/cloud-config/latest/compliance-packages-overview) – network/data security templates.
 12. [ActionTrail – What is ActionTrail](https://www.alibabacloud.com/help/en/actiontrail/product-overview/what-is-actiontrail) – 90-day management events, data events/trails.
-13. [Expenses and Costs – Cost Analysis](https://www.alibabacloud.com/help/en/user-center/cost-analysis/) – data lag, cost dimensions và forecast.
-14. [Expenses and Costs – Cost Allocation Tags](https://www.alibabacloud.com/help/en/user-center/cost-label) – cách enable và thời điểm bill được phân bổ.
-15. [Expenses and Costs – Budget Management](https://www.alibabacloud.com/help/en/user-center/how-to-manage-a-budget) – alert actual/forecast, estimate-to-actual.
-16. [Expenses and Costs – Cost Details](https://www.alibabacloud.com/help/en/user-center/cost-breakdown) – amortized charges, subscription và thời điểm dữ liệu được finalized.
-17. [Expenses and Costs – Financial units/cost centers](https://www.alibabacloud.com/help/en/user-center/cost-center-1) – phân bổ shared costs cho đội/dự án.
-18. [Resource Management – Use tags to allocate costs](https://www.alibabacloud.com/help/en/resource-management/tag/use-cases/use-tags-to-allocate-costs) – tagging và owner mapping.
-19. [Spring Boot – Actuator endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html) – probes và bảo vệ endpoints.
-20. [Spring Boot – Kubernetes probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes) – liveness/readiness khi chạy container.
+13. [Expenses and Costs – Cost Analysis](https://www.alibabacloud.com/help/en/user-center/cost-analysis/) – data lag, cost dimensions, and forecasts.
+14. [Expenses and Costs – Cost Allocation Tags](https://www.alibabacloud.com/help/en/user-center/cost-label) – how to enable and when bills are allocated.
+15. [Expenses and Costs – Budget Management](https://www.alibabacloud.com/help/en/user-center/how-to-manage-a-budget) – actual/forecast alerts, estimate-to-actual.
+16. [Expenses and Costs – Cost Details](https://www.alibabacloud.com/help/en/user-center/cost-breakdown) – amortized charges, subscriptions, and when data finalizes.
+17. [Expenses and Costs – Financial units/cost centers](https://www.alibabacloud.com/help/en/user-center/cost-center-1) – allocating shared costs across teams/projects.
+18. [Resource Management – Use tags to allocate costs](https://www.alibabacloud.com/help/en/resource-management/tag/use-cases/use-tags-to-allocate-costs) – tagging and owner mapping.
+19. [Spring Boot – Actuator endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html) – probes and endpoint protection.
+20. [Spring Boot – Kubernetes probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes) – liveness/readiness when running in containers.
 
-**Thông điệp kết thúc:** **migration được nghiệm thu bằng bằng chứng, không bằng cảm giác**. Một hệ thống tốt sau khi chuyển lên Alibaba Cloud phải phục vụ đúng nghiệp vụ ở tải dự kiến, không mở rộng bề mặt tấn công vượt chính sách, có khả năng khôi phục và có chi phí minh bạch theo kết quả kinh doanh. Hãy thiết kế performance, security và cost gates cùng lúc; nếu một gate chặn chưa đạt, không đánh đổi nó bằng hai gate còn lại.
-
+**Closing message:** **migrations are accepted by evidence, not feelings**. A sound system on Alibaba Cloud must serve business workflows properly at expected load, avoid expanding the attack surface beyond policy, remain recoverable, and demonstrate transparent costs relative to business outcomes. Design performance, security, and cost gates together; never trade off a failing gate against the other two.

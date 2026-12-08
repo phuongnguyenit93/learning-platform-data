@@ -1,14 +1,14 @@
-# Đưa dữ liệu inbound và kiểm tra thông điệp đã giải mã
+# Feeding Inbound Data and Verifying Decoded Messages
 
-Khi kiểm thử một pipeline Netty, điều cần xác nhận là dữ liệu byte đi qua đúng các handler và tạo ra đúng thông điệp mà tầng ứng dụng mong đợi. Một lần đọc từ TCP có thể chỉ chứa một phần frame, cũng có thể chứa nhiều frame nối tiếp nhau. Vì vậy, kiểm thử chỉ với một buffer chứa trọn một thông điệp chưa đủ để chứng minh decoder hoạt động đúng.
+When testing a Netty pipeline, you need to verify that raw bytes pass through the right handlers and produce the exact messages expected by the application layer. A single TCP read may contain only part of a frame, or it may contain multiple consecutive frames. Therefore, testing only with a buffer containing a single complete message is not enough to prove that a decoder works properly.
 
-Bài này sử dụng `EmbeddedChannel` để đưa dữ liệu inbound trực tiếp vào pipeline trong bộ nhớ. Ví dụ xây dựng một giao thức đơn giản có trường độ dài 4 byte ở đầu frame, sau đó giải mã phần nội dung UTF-8 thành đối tượng `Command`. Các bài kiểm thử xác nhận trường hợp frame đầy đủ, frame bị phân mảnh và nhiều frame được gộp trong cùng một buffer.
+This lesson uses `EmbeddedChannel` to feed inbound data directly into an in-memory pipeline. The example builds a simple protocol with a 4-byte length field at the start of each frame, then decodes the UTF-8 payload into a `Command` object. The tests verify complete frames, fragmented frames, and multiple frames coalesced into the same buffer.
 
-## 1. Dữ liệu inbound đi qua pipeline như thế nào?
+## 1. How does inbound data flow through the pipeline?
 
-Với một kết nối TCP, ứng dụng nhận được một luồng byte. TCP không giữ ranh giới thông điệp của tầng ứng dụng. Nếu phía gửi ghi một thông điệp thành một lần, phía nhận vẫn có thể đọc thành nhiều phần. Ngược lại, nhiều lần ghi ở phía gửi có thể được gom vào một lần đọc ở phía nhận.
+On a TCP connection, the application receives a stream of bytes. TCP does not preserve application-layer message boundaries. Even if the sender writes a message in one call, the receiver may still read it in multiple chunks. Conversely, multiple writes on the sender side may be coalesced into a single read on the receiver side.
 
-Netty xử lý việc này bằng pipeline. Các handler inbound nhận sự kiện theo thứ tự chúng được thêm vào pipeline, từ đầu đến cuối:
+Netty handles this with the pipeline. Inbound handlers receive events in the order they were added to the pipeline, from head to tail:
 
 ```text
 writeInbound(ByteBuf)
@@ -26,39 +26,39 @@ inbound message queue
 readInbound() -> Command
 ```
 
-Trong ví dụ:
+In the example:
 
-- Bốn byte đầu frame biểu diễn độ dài phần nội dung, theo thứ tự byte big-endian.
-- Phần nội dung là chuỗi UTF-8, ví dụ `PING:42`.
-- `LengthFieldBasedFrameDecoder` chờ đủ byte, tách frame và loại bỏ trường độ dài.
-- `CommandDecoder` chuyển phần nội dung còn lại thành một đối tượng `Command`.
+- The first four bytes of the frame represent the payload length in big-endian byte order.
+- The payload is a UTF-8 string, such as `PING:42`.
+- `LengthFieldBasedFrameDecoder` waits for enough bytes, extracts the frame, and strips the length field.
+- `CommandDecoder` converts the remaining payload into a `Command` object.
 
-Một lần gọi `writeInbound()` có thể chưa tạo ra thông điệp nào nếu decoder mới nhận được một phần frame. Một lần gọi khác có thể làm decoder tạo ra một hoặc nhiều thông điệp.
+A single `writeInbound()` call might produce no messages yet if the decoder has only received part of a frame. Another call might cause the decoder to produce one or more messages.
 
-## 2. Dùng EmbeddedChannel để kiểm thử inbound
+## 2. Using EmbeddedChannel for inbound testing
 
-`EmbeddedChannel` tạo một channel trong bộ nhớ với pipeline Netty thực. Nó cho phép kiểm thử handler và codec mà không cần mở socket hoặc khởi động server.
+`EmbeddedChannel` creates an in-memory channel with a real Netty pipeline. It lets you test handlers and codecs without opening a socket or starting a server.
 
-Các thao tác thường dùng:
+Common operations:
 
-| API | Mục đích |
+| API | Purpose |
 |---|---|
-| `new EmbeddedChannel(handler...)` | Tạo channel và cài các handler theo thứ tự inbound |
-| `writeInbound(message...)` | Đưa message vào đầu inbound pipeline |
-| `readInbound()` | Lấy message mà pipeline đã chuyển tới inbound queue |
-| `finish()` | Kết thúc channel và xử lý các sự kiện đóng |
-| `finishAndReleaseAll()` | Kết thúc channel và giải phóng message còn nằm trong queue |
-| `checkException()` | Kiểm tra exception chưa được xử lý mà channel ghi nhận |
-| `runPendingTasks()` | Chạy các task đang chờ trong event loop của channel |
-| `runScheduledPendingTasks()` | Chạy các scheduled task đã đến hạn |
+| `new EmbeddedChannel(handler...)` | Creates a channel and installs handlers in inbound order |
+| `writeInbound(message...)` | Feeds messages into the head of the inbound pipeline |
+| `readInbound()` | Retrieves messages forwarded by the pipeline to the inbound queue |
+| `finish()` | Marks the channel finished and processes close events |
+| `finishAndReleaseAll()` | Marks the channel finished and releases messages remaining in queues |
+| `checkException()` | Checks for unhandled exceptions recorded by the channel |
+| `runPendingTasks()` | Runs pending tasks in the channel's event loop |
+| `runScheduledPendingTasks()` | Runs scheduled tasks that have become due |
 
-`writeInbound()` trả về `true` khi có message được chuyển tới inbound queue của `EmbeddedChannel`; trả về `false` thường có nghĩa pipeline chưa tạo ra message để đọc. Giá trị này hữu ích để kiểm tra decoder có đang chờ thêm dữ liệu hay không, nhưng bài kiểm thử vẫn cần đọc message và xác nhận nội dung thực tế.
+`writeInbound()` returns `true` when at least one message has been forwarded to the `EmbeddedChannel` inbound queue; returning `false` typically means the pipeline has not yet produced a readable message. This return value is useful for checking whether a decoder is waiting for more data, though tests must still read the message and assert its actual contents.
 
-Nếu một handler nghiệp vụ ở cuối pipeline đã tiêu thụ message, inbound queue có thể không còn message để đọc. Khi đó hãy kiểm tra kết quả quan sát được của handler, chẳng hạn danh sách message đã nhận, lời gọi collaborator hoặc trạng thái nghiệp vụ.
+If a business handler at the end of the pipeline consumes the message, the inbound queue may have no message left to read. In that case, assert the observable outcome of the handler, such as a list of received messages, collaborator calls, or business state.
 
-## 3. Xây dựng pipeline mẫu
+## 3. Building a sample pipeline
 
-Ví dụ dưới đây dùng giao thức có cấu trúc:
+The example below uses a protocol with the structure:
 
 ```text
 +----------------------+--------------------------+
@@ -68,17 +68,17 @@ Ví dụ dưới đây dùng giao thức có cấu trúc:
 +----------------------+--------------------------+
 ```
 
-Giá trị độ dài là số byte của payload, không bao gồm bốn byte trường độ dài. Với payload `PING:42`, độ dài là 7.
+The length value is the payload byte count, excluding the four-byte length field. For the payload `PING:42`, the length is 7.
 
-Cấu hình `LengthFieldBasedFrameDecoder(1024, 0, 4, 0, 4)` có ý nghĩa:
+Configuring `LengthFieldBasedFrameDecoder(1024, 0, 4, 0, 4)` means:
 
-- `maxFrameLength = 1024`: giới hạn tổng độ dài frame, gồm cả trường độ dài.
-- `lengthFieldOffset = 0`: trường độ dài bắt đầu tại byte đầu tiên.
-- `lengthFieldLength = 4`: trường độ dài chiếm bốn byte.
-- `lengthAdjustment = 0`: không cần điều chỉnh thêm vào giá trị độ dài.
-- `initialBytesToStrip = 4`: bỏ bốn byte header trước khi chuyển frame cho handler tiếp theo.
+- `maxFrameLength = 1024`: maximum total frame length, including the length field.
+- `lengthFieldOffset = 0`: the length field begins at the first byte.
+- `lengthFieldLength = 4`: the length field occupies four bytes.
+- `lengthAdjustment = 0`: no extra adjustment is needed for the length value.
+- `initialBytesToStrip = 4`: strips the four header bytes before passing the frame to the next handler.
 
-Handler thứ hai chuyển payload thành đối tượng miền:
+The second handler converts the payload into a domain object:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -129,13 +129,13 @@ final class CommandDecoder extends MessageToMessageDecoder<ByteBuf> {
 }
 ```
 
-`MessageToMessageDecoder` phù hợp khi một message đầu vào được chuyển thành một hoặc nhiều message đầu ra. Với kiểu decoder này, Netty tự giải phóng message đầu vào sau khi `decode()` hoàn tất. Đối tượng `Command` đầu ra là POJO thông thường nên không có reference count.
+`MessageToMessageDecoder` is suitable when one input message is converted into one or more output messages. With this decoder type, Netty automatically releases the input message after `decode()` completes. The output `Command` object is a plain POJO, so it is not reference-counted.
 
-Trong ứng dụng thực tế, hãy đặt hai handler vào đúng thứ tự: frame decoder trước, message decoder sau. Nếu đảo thứ tự, `CommandDecoder` sẽ nhận cả header độ dài và có thể diễn giải sai payload.
+In a real application, place the two handlers in the right order: frame decoder first, message decoder second. If you reverse the order, `CommandDecoder` will receive the length header as well and may misinterpret the payload.
 
-## 4. Viết kiểm thử với JUnit 5
+## 4. Writing tests with JUnit 5
 
-Các bài kiểm thử sau có thể đặt trong source set test. Hai handler mẫu có thể nằm trong cùng file kiểm thử để minh họa; trong ứng dụng, hãy đặt chúng ở package production phù hợp.
+The following tests can live in the test source set. The two sample handlers can reside in the same test file for illustration; in an application, place them in an appropriate production package.
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -191,7 +191,7 @@ class CommandDecoderTest {
         EmbeddedChannel channel = newChannel();
 
         try {
-            // Header khai báo payload dài 7 byte, nhưng hiện mới có "PI".
+            // Header declares a 7-byte payload, but only "PI" has arrived so far.
             ByteBuf firstPart = Unpooled.buffer();
             firstPart.writeInt(7);
             firstPart.writeBytes("PI".getBytes(StandardCharsets.UTF_8));
@@ -199,7 +199,7 @@ class CommandDecoderTest {
             assertFalse(channel.writeInbound(firstPart));
             assertNull(channel.readInbound());
 
-            // Phần còn lại hoàn tất payload "PING:42".
+            // Remaining bytes complete the "PING:42" payload.
             ByteBuf secondPart = Unpooled.wrappedBuffer(
                     "NG:42".getBytes(StandardCharsets.UTF_8)
             );
@@ -244,36 +244,36 @@ class CommandDecoderTest {
 }
 ```
 
-Ba kiểm thử trên xác nhận ba hành vi quan trọng:
+The three tests above verify three important behaviors:
 
-1. **Frame đầy đủ:** pipeline phát ra đúng một `Command` với các trường chính xác.
-2. **Frame phân mảnh:** decoder giữ phần dữ liệu chưa đủ, không phát message sớm; khi nhận phần còn lại, decoder mới phát ra `Command`.
-3. **Nhiều frame trong một buffer:** decoder tách từng frame và phát ra hai message theo đúng thứ tự.
+1. **Complete frame:** the pipeline emits exactly one `Command` with accurate fields.
+2. **Fragmented frame:** the decoder retains incomplete data without emitting early; when the remaining bytes arrive, it emits `Command`.
+3. **Multiple frames in one buffer:** the decoder splits each frame and emits two messages in the right order.
 
-Trong kiểm thử phân mảnh, payload có bảy byte. Phần đầu chứa header và hai byte `PI`; phần sau chứa năm byte còn lại `NG:42`. Đây là cách mô phỏng việc ranh giới lần đọc TCP không trùng với ranh giới frame của giao thức.
+In the fragmentation test, the payload is seven bytes long. The first part contains the header and the two bytes `PI`; the second part contains the remaining five bytes `NG:42`. This simulates TCP read boundaries not aligning with protocol frame boundaries.
 
-## 5. Mở rộng bộ trường hợp kiểm thử
+## 5. Expanding the test cases
 
-Một bộ kiểm thử decoder đáng tin cậy nên bao phủ các tình huống biên của giao thức. Có thể bổ sung các trường hợp sau vào cùng pipeline:
+A reliable decoder test suite should cover protocol edge cases. You can add the following cases to the same pipeline:
 
-| Trường hợp | Dữ liệu đưa vào | Điều cần xác nhận |
+| Case | Input data | What to assert |
 |---|---|---|
-| Header bị phân mảnh | Gửi lần lượt từng phần của bốn byte độ dài | Decoder không đọc độ dài khi header chưa đủ |
-| Payload bị phân mảnh | Header đầy đủ, payload đến thành nhiều phần | Không phát message trước khi đủ payload |
-| Hai frame liền nhau | Một buffer chứa hai frame hoàn chỉnh | Nhận đủ hai message và đúng thứ tự |
-| Frame quá lớn | Trường độ dài vượt giới hạn cấu hình | Decoder từ chối frame, thường bằng `TooLongFrameException` |
-| Payload sai định dạng | Frame hợp lệ nhưng payload thiếu dấu phân cách hoặc sai cấu trúc | Decoder phát lỗi giao thức phù hợp |
-| Frame rỗng | Độ dài payload bằng 0 | Hành vi tuân theo quy ước giao thức đã định nghĩa |
-| Dữ liệu thừa cuối buffer | Một frame hoàn chỉnh theo sau bởi một phần frame khác | Phát frame hoàn chỉnh và giữ phần còn lại để chờ |
-| Đóng channel khi còn dữ liệu dở dang | Đưa vào một phần frame rồi kết thúc channel | Hành vi khi đóng được xác định rõ, không làm rò rỉ buffer |
+| Fragmented header | Send parts of the four-byte length field sequentially | Decoder does not read the length until the header is complete |
+| Fragmented payload | Complete header, payload arrives in multiple parts | No message emitted before the full payload arrives |
+| Two consecutive frames | One buffer containing two complete frames | Both messages received in the correct order |
+| Oversized frame | Length field exceeds configured limit | Decoder rejects the frame, typically with `TooLongFrameException` |
+| Malformed payload | Valid frame, but payload lacks separator or has invalid structure | Decoder emits the appropriate protocol error |
+| Empty frame | Payload length is 0 | Behavior follows the defined protocol convention |
+| Trailing partial data | One complete frame followed by part of another frame | Emits the complete frame and keeps the remainder waiting |
+| Channel close with partial data | Feed part of a frame then finish the channel | Close behavior is well-defined and does not leak buffers |
 
-Với frame quá lớn, hãy kiểm tra giới hạn ở tầng framing trước khi cấp phát hoặc tích lũy payload lớn. Với payload sai định dạng, nên phân biệt lỗi cấu trúc frame với lỗi nội dung ứng dụng: frame decoder chịu trách nhiệm ranh giới và độ dài; message decoder chịu trách nhiệm cú pháp thông điệp.
+For oversized frames, check limits at the framing layer before allocating or accumulating large payloads. For malformed payloads, separate framing structure errors from application content errors: the frame decoder is responsible for boundaries and lengths; the message decoder is responsible for message syntax.
 
-Nếu handler có xử lý `exceptionCaught()`, hãy kiểm tra cả đường đi của lỗi. Một handler có thể ghi nhận lỗi và không truyền tiếp exception; trong trường hợp đó, bài kiểm thử cần xác nhận trạng thái lỗi mà handler công bố. Nếu exception không được xử lý, dùng `assertThrows` quanh `writeInbound()` hoặc gọi `checkException()` để xác nhận lỗi được EmbeddedChannel ghi nhận.
+If a handler implements `exceptionCaught()`, test the error path as well. A handler might record the error and swallow the exception; in that case, the test should verify the error state exposed by the handler. If the exception is unhandled, use `assertThrows` around `writeInbound()` or call `checkException()` to verify the error recorded by `EmbeddedChannel`.
 
-## 6. Kiểm tra handler nghiệp vụ nhận đúng message
+## 6. Verifying that business handlers receive the right message
 
-Khi pipeline có handler nghiệp vụ ở cuối, handler đó thường tiêu thụ message nên message không còn xuất hiện trong kết quả `readInbound()`. Hãy gắn một handler quan sát trong kiểm thử để thu thập các message đã nhận:
+When a pipeline has a business handler at the end, that handler usually consumes the message so it no longer appears in `readInbound()`. Attach an observer handler in tests to collect received messages:
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -297,42 +297,41 @@ final class RecordingCommandHandler
 }
 ```
 
-Tạo channel với thứ tự `LengthFieldBasedFrameDecoder`, `CommandDecoder`, rồi `RecordingCommandHandler`. Sau khi gọi `writeInbound(frame("PING:42"))`, kiểm tra danh sách `received()` có đúng một phần tử và các trường của phần tử đó chính xác. Cách này kiểm tra cả đường đi từ byte đầu vào tới handler nghiệp vụ.
+Create the channel in order: `LengthFieldBasedFrameDecoder`, `CommandDecoder`, then `RecordingCommandHandler`. After calling `writeInbound(frame("PING:42"))`, assert that `received()` contains one element and its fields are accurate. This tests the entire path from raw input bytes to the business handler.
 
-Handler ghi nhận trong ví dụ chỉ phục vụ kiểm thử. Không dùng một instance handler có trạng thái dùng chung cho nhiều channel trong ứng dụng nếu handler đó không được thiết kế để chia sẻ. Mỗi channel nên có state riêng hoặc dùng handler stateless có chủ đích.
+The recording handler in the example is for testing only. Do not share a stateful handler instance across multiple channels in an application unless it is explicitly designed to be shared. Each channel should have its own state or intentionally use stateless handlers.
 
-## 7. Quản lý ByteBuf và vòng đời EmbeddedChannel
+## 7. Managing ByteBuf and the EmbeddedChannel lifecycle
 
-Kiểm thử pipeline cũng phải tuân thủ quy tắc sở hữu message của Netty.
+Pipeline tests must also follow Netty's message ownership rules.
 
-- Khi truyền một `ByteBuf` vào `writeInbound()`, hãy xem quyền sở hữu đã được chuyển cho pipeline. Không gọi `release()` lần nữa trên cùng buffer sau khi đã chuyển vào channel.
-- `ByteToMessageDecoder` quản lý buffer tích lũy khi nhận dữ liệu phân mảnh. Không tự giải phóng buffer đầu vào trong handler kế thừa decoder trừ khi hợp đồng API yêu cầu rõ điều đó.
-- `MessageToMessageDecoder` giải phóng message đầu vào sau khi decode. Message được thêm vào danh sách đầu ra được chuyển tiếp cho handler kế tiếp.
-- Nếu `readInbound()` trả về một `ByteBuf` hoặc một đối tượng có reference count, quyền sở hữu message đó chuyển sang mã kiểm thử. Hãy giải phóng nó bằng `ReferenceCountUtil.release(message)` trong khối `finally`.
-- `finishAndReleaseAll()` giải phóng message còn nằm trong queue của channel. Nó không thể giải phóng một message mà bài kiểm thử đã lấy ra bằng `readInbound()` và đang giữ.
+- When passing a `ByteBuf` to `writeInbound()`, treat ownership as transferred to the pipeline. Do not call `release()` again on the same buffer after feeding it to the channel.
+- `ByteToMessageDecoder` manages the cumulation buffer when receiving fragmented data. Do not manually release the input buffer inside a subclass decoder unless the API contract explicitly requires it.
+- `MessageToMessageDecoder` releases the input message after decoding. Messages added to the output list are forwarded to the next handler.
+- If `readInbound()` returns a `ByteBuf` or a reference-counted object, ownership of that message transfers to the test code. Release it with `ReferenceCountUtil.release(message)` in a `finally` block.
+- `finishAndReleaseAll()` releases messages remaining in the channel's queues. It cannot release a message that the test already pulled via `readInbound()` and is still holding.
 
-Các ví dụ ở trên đọc ra đối tượng `Command` không có reference count, nhưng vẫn gọi `finishAndReleaseAll()` trong `finally` để dọn dẹp channel và mọi message còn sót lại nếu assertion thất bại.
+The examples above read non-reference-counted `Command` objects, yet still call `finishAndReleaseAll()` in `finally` to clean up the channel and any leftover messages if an assertion fails.
 
-Không nên kiểm thử bằng cách đọc `refCnt()` của mọi buffer nội bộ decoder. Hãy kiểm tra quyền sở hữu tại ranh giới mà mã của bạn kiểm soát: buffer được chuyển vào channel, message được đọc ra, và tài nguyên được giải phóng khi test kết thúc. Chỉ viết assertion về reference count khi nó là một phần rõ ràng của hợp đồng mà handler cần bảo đảm.
+Avoid testing by inspecting `refCnt()` on every internal decoder buffer. Verify ownership at boundaries your code controls: buffers passed into the channel, messages read out, and resources released when the test finishes. Only assert reference counts when it is an explicit part of the contract that a handler must uphold.
 
-## 8. Task trong event loop và giới hạn của EmbeddedChannel
+## 8. Event loop tasks and limitations of EmbeddedChannel
 
-`EmbeddedChannel` phù hợp để kiểm thử logic đồng bộ của handler và codec. Nếu handler lên lịch công việc trong event loop, gọi `runPendingTasks()` sau khi đưa dữ liệu vào để thực thi các task đang chờ. Với tác vụ có lịch, dùng `runScheduledPendingTasks()` khi thời điểm thực thi đã đến theo đồng hồ của EmbeddedChannel. Tránh dùng `Thread.sleep()` để chờ trong kiểm thử; cách đó làm test chậm và dễ dao động.
+`EmbeddedChannel` is well-suited for synchronous handler and codec logic. If a handler schedules work on the event loop, call `runPendingTasks()` after feeding data to execute queued tasks. For scheduled tasks, use `runScheduledPendingTasks()` once their execution time has arrived on the `EmbeddedChannel` clock. Avoid using `Thread.sleep()` to wait in tests; it makes tests slow and flaky.
 
-EmbeddedChannel không mở kết nối TCP/UDP thật, không mô phỏng đầy đủ hành vi của hệ điều hành, áp lực ghi trên socket, TLS handshake hay tranh chấp giữa nhiều event loop. Các bài kiểm thử này chứng minh logic pipeline và codec với chuỗi message được cấp vào. Hãy bổ sung kiểm thử tích hợp bằng socket khi cần xác nhận tương tác transport, TLS hoặc hành vi vận hành thực tế.
+`EmbeddedChannel` does not open real TCP/UDP connections, nor does it fully simulate OS behavior, socket write pressure, TLS handshakes, or contention between multiple event loops. These tests prove pipeline and codec logic against the supplied sequence of messages. Add socket-based integration tests when you need to validate transport interaction, TLS, or real operational behavior.
 
-Với UDP, message inbound thường là `DatagramPacket` mang một datagram có ranh giới riêng. Hãy đưa đúng kiểu message mà handler UDP mong đợi vào EmbeddedChannel; không áp dụng giả định phân mảnh luồng byte TCP cho ranh giới datagram.
+For UDP, inbound messages are typically `DatagramPacket` instances carrying discrete datagrams with their own boundaries. Feed the exact message type expected by your UDP handler into `EmbeddedChannel`; do not apply TCP byte-stream fragmentation assumptions to datagram boundaries.
 
-## 9. Quy trình đọc kết quả khi test thất bại
+## 9. Troubleshooting guide when a test fails
 
-Khi một assertion không đạt, lần lượt kiểm tra:
+When an assertion fails, check in order:
 
-1. **Không có message sau `writeInbound()`:** xác nhận dữ liệu đã đủ header và payload chưa; kiểm tra giá trị độ dài có tính đúng số byte hay không.
-2. **Message có nhưng sai nội dung:** kiểm tra thứ tự handler, số byte header bị loại bỏ, charset và cách parse payload.
-3. **Nhận ít hoặc nhiều message hơn dự kiến:** kiểm tra trường hợp nhiều frame trong một buffer, phần frame còn dang dở và việc handler có tiêu thụ message hay không.
-4. **Xuất hiện `TooLongFrameException` hoặc `CorruptedFrameException`:** kiểm tra giới hạn frame và hợp đồng định dạng của payload.
-5. **Xuất hiện `IllegalReferenceCountException`:** rà soát nơi chuyển quyền sở hữu, nơi gọi `release()`, và message đã được đọc khỏi inbound queue.
-6. **Test phụ thuộc thứ tự hoặc thời gian:** kiểm tra task đã được chạy bằng `runPendingTasks()` chưa; tránh chờ bằng sleep hoặc dùng chung handler có state giữa nhiều test.
+1. **No message after `writeInbound()`:** verify whether the data has a complete header and payload; check whether the length value counts the right number of bytes.
+2. **Message exists but content is wrong:** check handler order, number of stripped header bytes, charset, and payload parsing logic.
+3. **Fewer or more messages than expected:** check multiple frames in one buffer, partial trailing frames, and whether a downstream handler consumed the message.
+4. **`TooLongFrameException` or `CorruptedFrameException` thrown:** check frame limits and payload format contracts.
+5. **`IllegalReferenceCountException` thrown:** audit ownership transfers, `release()` sites, and messages read from the inbound queue.
+6. **Tests depend on order or timing:** check whether pending tasks were executed via `runPendingTasks()`; avoid sleeping or sharing stateful handlers across tests.
 
-Một bài kiểm thử inbound tốt luôn xác nhận cả hai điều: pipeline chỉ phát message khi đã có đủ dữ liệu theo giao thức, và message được phát ra chứa đúng thông tin mà tầng ứng dụng cần. Khi kết hợp frame hoàn chỉnh, frame phân mảnh, nhiều frame liền nhau, dữ liệu sai định dạng và kiểm tra vòng đời buffer, bạn có thể phát hiện phần lớn lỗi thường gặp trong quá trình xây dựng codec và handler Netty.
-
+A solid inbound test always proves two things: the pipeline emits a message only when enough protocol bytes have arrived, and the emitted message contains the exact data required by the application layer. Combining complete frames, fragmented frames, coalesced frames, malformed inputs, and buffer lifecycle checks catches most common bugs when building Netty codecs and handlers.

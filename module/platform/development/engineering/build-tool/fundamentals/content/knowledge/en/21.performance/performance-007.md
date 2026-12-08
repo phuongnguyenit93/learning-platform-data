@@ -1,28 +1,28 @@
-# Tránh tác vụ không cần thiết và đầu vào quá rộng
+# Avoiding Unnecessary Tasks and Overly Broad Inputs
 
-Gradle có thể build nhanh khi chỉ thực hiện những công việc cần thiết và mỗi task chỉ theo dõi đúng dữ liệu có ảnh hưởng tới kết quả. Một build chậm thường không chỉ do compiler hoặc test chạy lâu; nó còn có thể cấu hình quá nhiều project, tạo task sớm, quét hàng nghìn file không liên quan, đưa cả thư mục gốc vào input, hoặc buộc một task phụ thuộc vào toàn bộ lifecycle task của module khác.
+Gradle can build fast when it performs only necessary work and each task tracks only the data that actually affects its result. A slow build is not only caused by slow compilation or tests; it can also result from configuring too many projects, creating tasks eagerly, scanning thousands of unrelated files, passing an entire root directory as an input, or forcing a task to depend on an entire lifecycle task of another module.
 
-Hai nguyên tắc quan trọng là **chỉ đưa công việc cần thiết vào task graph** và **khai báo đầu vào đủ chính xác nhưng không rộng hơn mức cần thiết**. Khi task graph nhỏ và input/output rõ ràng, Gradle có thể tránh tạo task không dùng tới, bỏ qua task không đổi, xử lý incremental và tái sử dụng build cache an toàn hơn.
+Two key principles are **including only necessary work in the task graph** and **declaring inputs accurately without making them broader than needed**. When the task graph is lean and inputs/outputs are clear, Gradle can avoid creating unused tasks, skip unchanged tasks, process incrementally, and reuse the build cache more safely.
 
-Bài học này tập trung vào cách thiết kế build script và custom task để giảm công việc thừa mà vẫn giữ dependency chính xác.
+This lesson focuses on designing build scripts and custom tasks to eliminate redundant work while preserving accurate dependencies.
 
-## 1. Hiệu năng build bắt đầu từ phạm vi công việc
+## 1. Build Performance Starts with Work Scope
 
-Một Gradle invocation thường trải qua các giai đoạn:
+A Gradle invocation typically proceeds through these phases:
 
-1. Khởi tạo build và đọc settings.
-2. Cấu hình project và plugin cần thiết.
-3. Tạo task graph từ các task được yêu cầu và dependency của chúng.
-4. Thực thi các task theo quan hệ prerequisite và giới hạn worker.
+1. Initializing the build and reading settings.
+2. Configuring required projects and plugins.
+3. Constructing the task graph from requested tasks and their dependencies.
+4. Executing tasks according to prerequisite relationships and worker limits.
 
-Một build có thể tốn thời gian ở nhiều nơi:
+A build can waste time in several places:
 
-- Configuration phase cấu hình quá nhiều project hoặc chạy logic nặng.
-- Task graph kéo theo những task không cần cho mục tiêu hiện tại.
-- Task thực thi dù input không thay đổi.
-- Task quét thư mục lớn hoặc xử lý file không liên quan.
-- Task custom không khai báo input/output đúng nên Gradle không thể bỏ qua hoặc tái sử dụng kết quả.
-- Task phụ thuộc vào lifecycle task như build hoặc check dù chỉ cần một file output nhỏ.
+- The configuration phase configures too many projects or runs heavy logic.
+- The task graph pulls in tasks unnecessary for the current goal.
+- Tasks execute even when inputs have not changed.
+- Tasks scan large directories or process unrelated files.
+- Custom tasks fail to declare inputs/outputs properly, preventing Gradle from skipping or reusing results.
+- Tasks depend on lifecycle tasks such as `build` or `check` when they only need a small output file.
 
 ~~~mermaid
 flowchart TD
@@ -36,19 +36,19 @@ flowchart TD
     D --> I[Task reruns caused by broad inputs]
 ~~~
 
-Muốn tối ưu, cần xác định giai đoạn đang tạo công việc thừa. Chỉ tăng số worker hoặc bật parallel execution không giải quyết được một task graph quá rộng hay input không chính xác.
+To optimize, identify which phase generates unnecessary work. Merely increasing workers or enabling parallel execution will not fix an overly broad task graph or inaccurate inputs.
 
-## 2. Chỉ đăng ký task khi cần: configuration avoidance
+## 2. Registering Tasks Only When Needed: Configuration Avoidance
 
-Gradle cung cấp API lazy để đăng ký và cấu hình task. Task chỉ được cấu hình sâu khi Gradle cần sử dụng nó.
+Gradle provides lazy APIs for registering and configuring tasks. A task is configured deeply only when Gradle needs to use it.
 
-Ưu tiên:
+Prefer:
 
-- tasks.register(...) thay cho tasks.create(...).
-- tasks.named(...) để tham chiếu task đã biết.
-- tasks.withType(...).configureEach { } để áp dụng cấu hình theo kiểu task một cách lazy.
+- `tasks.register(...)` instead of `tasks.create(...)`.
+- `tasks.named(...)` to reference a known task.
+- `tasks.withType(...).configureEach { }` to apply configuration lazily by task type.
 
-Ví dụ Kotlin DSL:
+Kotlin DSL example:
 
 ~~~kotlin
 tasks.register("generateDocs") {
@@ -60,7 +60,7 @@ tasks.register("generateDocs") {
 }
 ~~~
 
-Ví dụ Groovy DSL:
+Groovy DSL example:
 
 ~~~groovy
 tasks.register('generateDocs') {
@@ -72,37 +72,37 @@ tasks.register('generateDocs') {
 }
 ~~~
 
-Các API eager như tasks.create, tasks.getByName, tasks.all hoặc một số cách truy cập task ngay lập tức có thể khiến task được tạo/cấu hình sớm hơn cần thiết. Trong build lớn, lặp lại hành vi eager ở nhiều project làm configuration phase tốn thời gian.
+Eager APIs such as `tasks.create`, `tasks.getByName`, `tasks.all`, or immediate task lookups can cause tasks to be created/configured earlier than needed. In large builds, repeating eager behavior across many projects slows down the configuration phase.
 
-Ví dụ nên tránh:
+Examples to avoid:
 
 ~~~kotlin
 tasks.create("generateDocs") {
-    // Task được tạo ngay khi đoạn cấu hình chạy.
+    // Task is created immediately when this configuration block runs.
 }
 
 tasks.getByName("test") {
-    // Truy cập task ngay lập tức có thể khiến task được realize.
+    // Immediate task lookup can force the task to be realized.
 }
 ~~~
 
-Cách lazy tương ứng:
+Corresponding lazy approach:
 
 ~~~kotlin
 tasks.register("generateDocs") {
-    // Đăng ký task; cấu hình được trì hoãn.
+    // Registers task; configuration is deferred.
 }
 
 tasks.named("test") {
-    // Cấu hình task theo tên qua provider.
+    // Configures task by name via provider.
 }
 ~~~
 
-Đăng ký task không có nghĩa task sẽ chạy. Task chỉ được thực thi nếu được yêu cầu trực tiếp hoặc được đưa vào graph bởi dependency/finalizer/order logic thích hợp.
+Registering a task does not mean the task will run. A task executes only when requested directly or brought into the graph by an appropriate dependency, finalizer, or ordering relationship.
 
-## 3. Dùng configureEach thay cho cấu hình eager hàng loạt
+## 3. Using `configureEach` Instead of Eager Bulk Configuration
 
-Khi cần áp dụng cấu hình cho mọi task thuộc một type, dùng configureEach:
+When applying configuration to all tasks of a given type, use `configureEach`:
 
 ~~~kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -120,9 +120,9 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-configureEach đăng ký hành động cấu hình lazy cho những task phù hợp. Cách này phù hợp với plugin hoặc convention plugin cần áp dụng cùng quy tắc cho task được tạo sau đó.
+`configureEach` registers a lazy configuration action for matching tasks. This suits plugins or convention plugins that need to apply consistent rules even to tasks registered later.
 
-Tránh duyệt toàn bộ task để cấu hình ngay:
+Avoid iterating all tasks to configure immediately:
 
 ~~~groovy
 tasks.withType(JavaCompile).all {
@@ -130,13 +130,13 @@ tasks.withType(JavaCompile).all {
 }
 ~~~
 
-Trong build lớn, các thao tác eager có thể làm nhiều task được realize chỉ vì một đoạn cấu hình chung. Ưu tiên API lazy và chỉ truy cập task khi thực sự cần.
+In large builds, eager operations can realize numerous tasks just for a shared configuration snippet. Prefer lazy APIs and access tasks only when truly necessary.
 
-## 4. Không thực hiện công việc nặng trong configuration phase
+## 4. Do Not Perform Heavy Work in the Configuration Phase
 
-Configuration phase nên mô tả build: plugin, dependency, task, input/output và quan hệ giữa chúng. Không nên dùng giai đoạn này để chạy công việc mà chỉ một task cụ thể mới cần.
+The configuration phase should describe the build: plugins, dependencies, tasks, inputs/outputs, and their relationships. It should not run work needed only by one specific task.
 
-Ví dụ không tốt:
+Bad example:
 
 ~~~groovy
 def schemaText = new URL('https://example.com/schema.json').text
@@ -148,9 +148,9 @@ tasks.register('generateClient') {
 }
 ~~~
 
-Chỉ cần cấu hình build, Gradle đã truy cập mạng. Ngay cả khi người dùng chỉ chạy task không liên quan, request vẫn có thể diễn ra.
+Merely configuring the build makes Gradle access the network. Even when the user runs an unrelated task, the request can still happen.
 
-Cách tốt hơn là đưa việc lấy dữ liệu vào một task riêng với input/output rõ ràng, hoặc chuẩn bị file đầu vào trước build:
+A better approach moves data retrieval into a dedicated task with explicit inputs/outputs, or prepares input files before the build:
 
 ~~~kotlin
 abstract class GenerateClient : DefaultTask() {
@@ -165,7 +165,7 @@ abstract class GenerateClient : DefaultTask() {
         val schema = schemaFile.get().asFile
         val outputDir = outputDirectory.get().asFile
         outputDir.mkdirs()
-        // Đọc schema và sinh source vào outputDir.
+        // Read schema and generate sources into outputDir.
     }
 }
 
@@ -175,17 +175,17 @@ tasks.register<GenerateClient>("generateClient") {
 }
 ~~~
 
-Task chỉ thực hiện generator khi được yêu cầu. Configuration phase không cần tải hoặc xử lý schema.
+The task runs the generator only when requested. The configuration phase does not need to download or process the schema.
 
-Tránh các thao tác nặng trong afterEvaluate, khối cấu hình root hoặc plugin apply nếu chúng không cần thiết. afterEvaluate cũng làm logic khó dự đoán hơn và có thể cản trở configuration avoidance.
+Avoid heavy operations in `afterEvaluate`, root configuration blocks, or plugin application when unnecessary. `afterEvaluate` also makes logic harder to predict and can hinder configuration avoidance.
 
-## 5. Task graph chỉ nên chứa prerequisite thực sự
+## 5. Task Graphs Should Contain Only True Prerequisites
 
-Task graph được tạo từ task người dùng yêu cầu và các quan hệ dependency. Nếu task A cần output của task B, hãy khai báo quan hệ producer/consumer chính xác.
+The task graph is built from user-requested tasks and dependency relationships. If task A needs outputs from task B, declare an exact producer/consumer relationship.
 
-Không nên phụ thuộc vào lifecycle task rộng nếu chỉ cần một output nhỏ.
+Avoid depending on a broad lifecycle task when only a small output is needed.
 
-Ví dụ quá rộng:
+Overly broad example:
 
 ~~~kotlin
 tasks.register("collectApi") {
@@ -193,9 +193,9 @@ tasks.register("collectApi") {
 }
 ~~~
 
-build thường kéo theo compile, test, check, assemble và các công việc khác. Nếu task chỉ cần JAR của module api, phụ thuộc vào build có thể chạy nhiều việc không liên quan.
+`build` typically pulls in compilation, tests, checks, assembly, and other tasks. If the task only needs the JAR of the `api` module, depending on `build` runs unrelated work.
 
-Hãy phụ thuộc vào output cụ thể của task producer:
+Depend on the specific output of the producer task instead:
 
 ~~~kotlin
 val apiJar = project(":api").tasks.named<Jar>("jar")
@@ -206,35 +206,35 @@ tasks.register<Copy>("collectApi") {
 }
 ~~~
 
-Provider output của task JAR được dùng làm input cho task Copy. Gradle có thể suy ra quan hệ producer/consumer từ provider đó và lên lịch task tạo JAR trước task Copy.
+The output provider of the `Jar` task is wired as input to the `Copy` task. Gradle infers the producer/consumer relationship from that provider and schedules the JAR task before `Copy`.
 
-Nếu task thực sự cần kiểm thử của module api, hãy khai báo dependency tới task test phù hợp. Không cần kéo cả build chỉ để bảo đảm một bước cụ thể đã chạy.
+If the task truly requires testing of the `api` module, declare a dependency on the appropriate `test` task. There is no need to pull in the entire `build` task just to ensure one specific step ran.
 
-### Chọn task theo mục tiêu
+### Choosing Tasks by Goal
 
-| Mục tiêu | Task thường phù hợp | Quan hệ nên dùng |
+| Goal | Typical Suitable Task | Relationship to Use |
 |---|---|---|
-| Biên dịch Java của module | compileJava | Project dependency/compile classpath |
-| Tạo resource output | processResources | Input resource của source set |
-| Tạo JAR | jar | Output của source set và resource tasks |
-| Chạy unit test | test | Test runtime/compile dependencies |
-| Kiểm tra chất lượng theo lifecycle | check | Các verification task đã gắn với check |
-| Tạo artifact và các bước build liên quan | assemble hoặc build tùy mục tiêu | Lifecycle task khi thực sự cần |
+| Compile a module's Java | `compileJava` | Project dependency / compile classpath |
+| Produce resource outputs | `processResources` | Source set resource inputs |
+| Build a JAR | `jar` | Outputs of source set and resource tasks |
+| Run unit tests | `test` | Test runtime/compile dependencies |
+| Run lifecycle quality checks | `check` | Verification tasks attached to `check` |
+| Build artifacts and related steps | `assemble` or `build` per goal | Lifecycle task when truly needed |
 
-Đừng thay một dependency dữ liệu bằng ordering rule. Nếu consumer cần output của producer, dùng input/output provider hoặc dependency rõ ràng.
+Do not replace a data dependency with an ordering rule. If a consumer needs a producer's output, use an input/output provider or an explicit dependency.
 
-## 6. Phân biệt dependsOn với ordering rule
+## 6. Distinguishing `dependsOn` from Ordering Rules
 
-Các quan hệ task có ý nghĩa khác nhau:
+Task relationships have distinct meanings:
 
-| Cơ chế | Đưa task prerequisite vào graph? | Dùng khi |
+| Mechanism | Adds Prerequisite Task to Graph? | When to Use |
 |---|---|---|
-| dependsOn | Có | Task hiện tại cần task kia hoàn tất |
-| mustRunAfter | Không | Cả hai task đã được chọn và cần thứ tự bắt buộc |
-| shouldRunAfter | Không | Muốn gợi ý thứ tự khi có thể |
-| finalizedBy | Có, qua finalizer | Cần dọn dẹp hoặc thu thập dữ liệu sau task |
+| `dependsOn` | Yes | Current task requires the other task to complete |
+| `mustRunAfter` | No | Both tasks are already selected and strict ordering is needed |
+| `shouldRunAfter` | No | Advises preferred ordering when possible |
+| `finalizedBy` | Yes, via finalizer | Cleanup or data collection needed after a task |
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 tasks.named("integrationTest") {
@@ -242,9 +242,9 @@ tasks.named("integrationTest") {
 }
 ~~~
 
-Cấu hình này không làm test tự chạy khi người dùng chỉ yêu cầu integrationTest.
+This configuration does not automatically run `test` when a user requests only `integrationTest`.
 
-Nếu integration test cần một task chuẩn bị môi trường, khai báo dependency thực sự:
+If integration tests require an environment setup task, declare a real dependency:
 
 ~~~kotlin
 tasks.named("integrationTest") {
@@ -253,11 +253,11 @@ tasks.named("integrationTest") {
 }
 ~~~
 
-Không thêm dependsOn("build") chỉ để ép thứ tự. Hãy xác định đúng task prerequisite.
+Do not add `dependsOn("build")` simply to enforce ordering. Identify the exact prerequisite task.
 
-## 7. Tránh quét toàn bộ project directory làm input
+## 7. Avoid Scanning the Entire Project Directory as Input
 
-Một lỗi thường gặp trong custom task là dùng toàn bộ project directory làm input:
+A common mistake in custom tasks is passing the entire project directory as an input:
 
 ~~~kotlin
 tasks.register("indexProject") {
@@ -265,7 +265,7 @@ tasks.register("indexProject") {
 }
 ~~~
 
-Hoặc:
+Or:
 
 ~~~groovy
 tasks.register('indexProject') {
@@ -273,21 +273,21 @@ tasks.register('indexProject') {
 }
 ~~~
 
-Project directory có thể chứa:
+The project directory can contain:
 
-- .git
-- .gradle
-- build
-- out
-- node_modules
+- `.git`
+- `.gradle`
+- `build`
+- `out`
+- `node_modules`
 - IDE metadata
-- log và file tạm
-- generated output
-- tài liệu hoặc tài nguyên không liên quan đến task
+- logs and temporary files
+- generated outputs
+- documentation or assets unrelated to the task
 
-Khi bất kỳ file nào thay đổi, task có thể bị coi là out-of-date. Tệ hơn, nếu task đọc cả output của chính nó, có thể tạo vòng lặp input/output hoặc làm cache key biến động.
+Whenever any file changes, the task can be treated as out-of-date. Worse, if the task also reads its own outputs, it can create an input/output feedback loop or churn cache keys.
 
-Thay vào đó, chọn đúng thư mục và pattern:
+Instead, select the exact directory and patterns:
 
 ~~~kotlin
 tasks.register("indexJavaSources") {
@@ -300,7 +300,7 @@ tasks.register("indexJavaSources") {
 }
 ~~~
 
-Nếu task cần cả resources:
+If the task also needs resources:
 
 ~~~kotlin
 val sourceInputs = files(
@@ -313,13 +313,13 @@ val sourceInputs = files(
 )
 ~~~
 
-Chỉ thêm các loại file mà task thực sự đọc. Một task xử lý Java source không nên bị đánh dấu out-of-date chỉ vì README hoặc ảnh trong thư mục tài liệu thay đổi.
+Include only the file types the task actually reads. A task processing Java sources should not become out-of-date just because a README or image in the docs directory changed.
 
-## 8. Thu hẹp fileTree bằng include và exclude
+## 8. Narrowing `fileTree` with `include` and `exclude`
 
-fileTree cho phép mô tả tập file theo pattern. Dùng include để chọn chính xác loại dữ liệu cần thiết và exclude để loại file không liên quan.
+`fileTree` lets you specify file sets by pattern. Use `include` to pick exact required data and `exclude` to drop unrelated files.
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 val schemaFiles = fileTree("src/main/schema") {
@@ -341,17 +341,17 @@ def schemaFiles = fileTree('src/main/schema') {
 }
 ~~~
 
-Không nên chỉ dùng exclude cho một thư mục root rộng nếu có thể chọn đúng source root ngay từ đầu. Input tốt thường bắt đầu từ thư mục nhỏ nhất có chứa dữ liệu task cần.
+Do not rely solely on `exclude` on a broad root directory when you can select the narrowest source root from the start. Good inputs begin from the smallest directory containing the task's data.
 
-Nếu task xử lý một file cấu hình duy nhất, dùng InputFile thay vì InputFiles trỏ tới cả cây thư mục.
+If a task processes a single configuration file, use `InputFile` instead of `InputFiles` pointing at an entire directory tree.
 
-Nếu task cần nhiều file trong một thư mục chuyên biệt, dùng InputFiles hoặc InputDirectory tùy yêu cầu. Việc chọn annotation phù hợp giúp Gradle xác định rõ loại input và cách theo dõi nó.
+If a task needs multiple files in a dedicated directory, use `InputFiles` or `InputDirectory` as appropriate. Choosing the right annotation helps Gradle identify the input type and track it properly.
 
-## 9. Tránh đưa build output vào input của chính task
+## 9. Avoid Including Build Outputs in a Task's Own Inputs
 
-Một input directory không nên chứa output directory của cùng task hoặc output của task khác không liên quan.
+An input directory should not contain the same task's output directory or unrelated outputs from other tasks.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~kotlin
 tasks.register("scanEverything") {
@@ -360,9 +360,9 @@ tasks.register("scanEverything") {
 }
 ~~~
 
-Khi task chạy, output được tạo trong build/, nhưng build/ cũng nằm bên trong projectDir. Lần sau, task có thể đọc chính output cũ của mình như input. Mỗi lần chạy lại có thể tạo thêm dữ liệu hoặc làm input snapshot thay đổi.
+When the task runs, outputs are written under `build/`, which sits inside `projectDir`. On the next run, the task can read its own previous outputs as inputs. Each subsequent run may generate additional data or alter the input snapshot.
 
-Thiết kế tốt hơn:
+Better design:
 
 ~~~kotlin
 abstract class ScanSources : DefaultTask() {
@@ -377,7 +377,7 @@ abstract class ScanSources : DefaultTask() {
     fun scan() {
         val outputDir = reportDirectory.get().asFile
         outputDir.mkdirs()
-        // Chỉ quét sourceFiles và ghi report vào outputDir.
+        // Scan only sourceFiles and write reports into outputDir.
     }
 }
 
@@ -389,29 +389,29 @@ tasks.register<ScanSources>("scanSources") {
 }
 ~~~
 
-Input và output nằm ở hai vùng tách biệt. Task không đọc lại report do chính nó tạo.
+Inputs and outputs live in separate locations. The task does not re-read reports it generated itself.
 
-## 10. Khai báo input theo loại dữ liệu
+## 10. Declaring Inputs by Data Type
 
-Custom task nên mô tả input bằng property có kiểu thay vì dùng đường dẫn global hoặc truy cập file tùy tiện trong action.
+Custom tasks should describe inputs using typed properties rather than global paths or ad-hoc file reads inside actions.
 
-Các annotation thường gặp:
+Common annotations:
 
-| Annotation | Ý nghĩa |
+| Annotation | Meaning |
 |---|---|
-| Input | Giá trị scalar hoặc property ảnh hưởng output |
-| InputFile | Một file đầu vào |
-| InputFiles | Tập file đầu vào |
-| InputDirectory | Thư mục đầu vào |
-| OutputFile | Một file được task tạo |
-| OutputFiles | Tập file output |
-| OutputDirectory | Thư mục output |
-| Classpath | File collection được xem xét theo ngữ nghĩa classpath |
-| CompileClasspath | Classpath đầu vào với snapshot phù hợp cho compile classpath |
-| Nested | Object chứa các property input/output lồng nhau |
-| Internal | Property không tham gia kiểm tra up-to-date/cache key |
+| `Input` | Scalar value or property affecting output |
+| `InputFile` | A single input file |
+| `InputFiles` | A collection of input files |
+| `InputDirectory` | An input directory |
+| `OutputFile` | A single file created by the task |
+| `OutputFiles` | A collection of output files |
+| `OutputDirectory` | An output directory |
+| `Classpath` | File collection treated with classpath semantics |
+| `CompileClasspath` | Input classpath with snapshotting suited for compile classpaths |
+| `Nested` | Object containing nested input/output properties |
+| `Internal` | Property excluded from up-to-date/cache key checks |
 
-Ví dụ task đọc một file cấu hình:
+Example task reading a config file:
 
 ~~~kotlin
 abstract class GenerateCatalog : DefaultTask() {
@@ -450,13 +450,13 @@ tasks.register<GenerateCatalog>("generateCatalog") {
 }
 ~~~
 
-Gradle có thể theo dõi file cấu hình và boolean property. Khi một input thay đổi, task có lý do để chạy lại. Khi không đổi và output hợp lệ, task có thể được bỏ qua.
+Gradle tracks both the config file and the boolean property. When an input changes, the task has a reason to re-run. When unchanged and outputs remain valid, the task can be skipped.
 
-## 11. Path sensitivity và input không phụ thuộc đường dẫn tuyệt đối
+## 11. Path Sensitivity and Avoiding Absolute-Path Coupling
 
-Với file input, đường dẫn có thể tham gia vào việc xác định trạng thái task. Nếu nội dung giống nhau nhưng workspace ở đường dẫn khác, absolute path có thể khiến snapshot khác nhau không cần thiết.
+For file inputs, file paths can participate in determining task state. If contents match yet workspaces sit at different paths, absolute paths can cause unnecessary snapshot mismatches.
 
-PathSensitive(PathSensitivity.RELATIVE) nói rằng task quan tâm tới đường dẫn tương đối trong input root thay vì toàn bộ đường dẫn tuyệt đối của máy.
+`PathSensitive(PathSensitivity.RELATIVE)` states that the task cares about relative paths within the input root rather than full machine absolute paths.
 
 ~~~kotlin
 @get:InputFiles
@@ -464,20 +464,20 @@ PathSensitive(PathSensitivity.RELATIVE) nói rằng task quan tâm tới đườ
 abstract val sourceFiles: ConfigurableFileCollection
 ~~~
 
-Các lựa chọn path sensitivity cần phản ánh hành vi thực tế:
+Path sensitivity options should reflect real behavior:
 
-- ABSOLUTE: dùng khi đường dẫn tuyệt đối thực sự ảnh hưởng kết quả.
-- RELATIVE: phù hợp khi cấu trúc tương đối của file quan trọng, còn workspace root không quan trọng.
-- NAME_ONLY: chỉ tên file ảnh hưởng kết quả.
-- NONE: nội dung file được theo dõi nhưng đường dẫn không ảnh hưởng kết quả.
+- `ABSOLUTE`: use when full absolute paths genuinely affect output.
+- `RELATIVE`: suitable when relative file layout matters while workspace root does not.
+- `NAME_ONLY`: only filenames affect output.
+- `NONE`: file contents are tracked, while paths do not affect output.
 
-Không chọn NONE hoặc NAME_ONLY chỉ để làm cache hit nhiều hơn nếu task thực sự phụ thuộc đường dẫn hoặc cấu trúc thư mục. Khai báo sai có thể khiến Gradle tái sử dụng output không đúng.
+Do not pick `NONE` or `NAME_ONLY` merely to increase cache hits if the task actually depends on paths or directory structure. Incorrect declarations can make Gradle reuse wrong outputs.
 
-## 12. Dùng SkipWhenEmpty và Incremental khi phù hợp
+## 12. Using `SkipWhenEmpty` and `Incremental` Appropriately
 
-Một task xử lý tập file có thể không cần chạy khi tập input rỗng. Gradle cung cấp SkipWhenEmpty cho một số file input property.
+A task processing a set of files may not need to run when the input set is empty. Gradle provides `SkipWhenEmpty` for certain file input properties.
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 abstract class ProcessSchemas : DefaultTask() {
@@ -491,14 +491,14 @@ abstract class ProcessSchemas : DefaultTask() {
 
     @TaskAction
     fun process() {
-        // Xử lý các schema hiện có.
+        // Process available schemas.
     }
 }
 ~~~
 
-Khi input rỗng, task có thể được đánh dấu NO-SOURCE và action không cần chạy. Dùng annotation này khi không có input thật sự nghĩa là không có công việc.
+When inputs are empty, the task can be marked `NO-SOURCE` and its action skipped. Use this annotation when zero inputs truly means zero work.
 
-Incremental kết hợp InputChanges cho phép task xử lý phần input đã thêm, sửa hoặc xóa thay vì xử lý lại toàn bộ tập file:
+`Incremental` combined with `InputChanges` lets tasks process only added, modified, or removed inputs rather than reprocessing the entire file set:
 
 ~~~kotlin
 abstract class IndexSources : DefaultTask() {
@@ -519,10 +519,10 @@ abstract class IndexSources : DefaultTask() {
             when (change.changeType) {
                 ChangeType.ADDED,
                 ChangeType.MODIFIED -> {
-                    // Index file change.file.
+                    // Index change.file.
                 }
                 ChangeType.REMOVED -> {
-                    // Xóa index tương ứng với file đã bị xóa.
+                    // Remove index entry corresponding to deleted file.
                 }
             }
         }
@@ -530,15 +530,15 @@ abstract class IndexSources : DefaultTask() {
 }
 ~~~
 
-Task incremental phải xử lý đầy đủ cả ADDED, MODIFIED và REMOVED. Nếu chỉ xử lý file mới/sửa mà bỏ qua file bị xóa, output cũ có thể còn sót. Ngoài ra, incremental task cần có chiến lược khôi phục output khi Gradle không thể dùng incremental state và phải thực hiện lại toàn bộ.
+An incremental task must handle `ADDED`, `MODIFIED`, and `REMOVED` completely. Handling only added/modified files while ignoring deleted files leaves stale outputs behind. In addition, incremental tasks need a strategy to rebuild outputs cleanly when Gradle cannot use incremental state and must perform a full re-run.
 
-Không thêm Incremental nếu task không thể xử lý thay đổi chính xác. Xử lý toàn bộ input có thể chậm hơn nhưng đơn giản và đúng; chỉ tối ưu incremental khi khối lượng công việc đáng kể và logic được thiết kế phù hợp.
+Do not add `Incremental` if the task cannot handle changes accurately. Processing all inputs may be slower yet simpler and right; optimize incrementally only when workload is significant and logic is properly designed.
 
-## 13. Không khai báo input rộng để “cho chắc”
+## 13. Do Not Over-Declare Inputs "Just to Be Safe"
 
-Đưa thêm nhiều file vào input không làm task chính xác hơn nếu task không đọc chúng. Ngược lại, input quá rộng làm task chạy lại khi thay đổi không liên quan.
+Adding extra files to inputs does not make a task more accurate if the task never reads them. Instead, overly broad inputs cause the task to re-run on unrelated edits.
 
-Ví dụ task chỉ đọc file OpenAPI nhưng lại khai báo cả src:
+For example, a task reading only an OpenAPI file yet declaring all of `src`:
 
 ~~~groovy
 tasks.register('generateApi') {
@@ -546,9 +546,9 @@ tasks.register('generateApi') {
 }
 ~~~
 
-Thay đổi một file Java không liên quan cũng có thể làm task bị coi là out-of-date.
+Editing an unrelated Java file can mark the task out-of-date.
 
-Nên khai báo đúng file:
+Declare the exact file instead:
 
 ~~~groovy
 tasks.register('generateApi') {
@@ -556,15 +556,15 @@ tasks.register('generateApi') {
 }
 ~~~
 
-Với custom task, ưu tiên property typed như RegularFileProperty, DirectoryProperty và ConfigurableFileCollection. Chúng giúp người đọc hiểu task tiêu thụ gì và giúp Gradle theo dõi dữ liệu rõ hơn.
+In custom tasks, prefer typed properties such as `RegularFileProperty`, `DirectoryProperty`, and `ConfigurableFileCollection`. They clarify what the task consumes and help Gradle track data cleanly.
 
-Tương tự, không nên khai báo cả thư mục root là InputDirectory nếu task chỉ cần một thư mục con. Thu hẹp input giúp giảm filesystem snapshot, giảm công việc hashing và giảm số lần task chạy lại.
+Similarly, do not declare an entire root directory as `InputDirectory` if the task only needs one subdirectory. Narrowing inputs reduces filesystem snapshotting, hashing work, and unnecessary re-runs.
 
-## 14. Tránh task chạy vì một file không liên quan thay đổi
+## 14. Preventing Task Reruns from Unrelated File Changes
 
-Giả sử task tạo tài liệu API từ api/openapi.yml. Nếu input là cả project directory, thay đổi README, ảnh, file test hoặc output JAR đều có thể làm task chạy lại.
+Suppose a task generates API docs from `api/openapi.yml`. If the input is the entire project directory, modifying READMEs, images, tests, or output JARs can re-trigger the task.
 
-Thiết kế tốt:
+Good design:
 
 ~~~kotlin
 abstract class GenerateApiDocs : DefaultTask() {
@@ -577,7 +577,7 @@ abstract class GenerateApiDocs : DefaultTask() {
 
     @TaskAction
     fun generate() {
-        // Generator đọc specification và ghi vào destination.
+        // Generator reads specification and writes to destination.
     }
 }
 
@@ -587,15 +587,15 @@ tasks.register<GenerateApiDocs>("generateApiDocs") {
 }
 ~~~
 
-Task chỉ cần chạy lại khi OpenAPI specification hoặc cấu hình input khác của nó thay đổi. File README không liên quan sẽ không làm task bị invalid.
+The task only needs to re-run when the OpenAPI specification or other configured inputs change. An unrelated README edit will not invalidate the task.
 
-Nếu generator cần thêm version của generator hoặc option, hãy khai báo chúng thành Input hoặc tool classpath phù hợp. Không đọc version từ executable trong PATH mà không đưa version đó vào build model.
+If the generator also depends on a generator version or options, declare them as `Input` or a suitable tool classpath. Do not read a version from an executable on `PATH` without modeling that version in the build model.
 
-## 15. Tránh dependency lên toàn bộ project hoặc lifecycle task
+## 15. Avoiding Dependencies on Entire Projects or Lifecycle Tasks
 
-Trong multi-project build, các task lifecycle như build, check và assemble gom nhiều task. Chúng tiện cho mục tiêu tổng thể nhưng có thể quá rộng cho một bước chuyên biệt.
+In multi-project builds, lifecycle tasks like `build`, `check`, and `assemble` aggregate multiple tasks. They are convenient for top-level goals yet overly broad for a specialized step.
 
-Ví dụ không nên dùng nếu chỉ cần compile output:
+Example to avoid if only compile outputs are needed:
 
 ~~~groovy
 tasks.register('verifyGeneratedApi') {
@@ -603,9 +603,9 @@ tasks.register('verifyGeneratedApi') {
 }
 ~~~
 
-Task build có thể kéo theo test, verification và packaging. Nếu task kiểm tra chỉ cần source/class output, hãy nối nó với output cụ thể của producer hoặc task compile tương ứng.
+`build` can trigger tests, verification, and packaging. If the inspection task only needs source/class outputs, wire it to the specific producer output or compile task.
 
-Ví dụ phụ thuộc vào output của task compile:
+Example depending on compile task output:
 
 ~~~kotlin
 val compileApi = project(":api").tasks.named<JavaCompile>("compileJava")
@@ -615,45 +615,45 @@ tasks.register("inspectApiClasses") {
 }
 ~~~
 
-Trong custom task thực tế, nên dùng typed property để nhận output directory/file provider. Khi task producer được tham chiếu qua provider output, Gradle có thể suy ra dependency mà không cần thêm một dependsOn rộng.
+In real custom tasks, use typed properties to accept output directory/file providers. When a producer task is referenced via its output provider, Gradle infers the dependency without adding a broad `dependsOn`.
 
-Đồng thời, tránh cấu hình root script theo kiểu mọi subproject đều áp dụng mọi plugin hoặc đăng ký mọi task dù không sử dụng. Hãy để project opt-in qua convention plugin phù hợp.
+At the same time, avoid configuring root scripts so that every subproject applies every plugin or registers every task regardless of use. Let projects opt in via appropriate convention plugins.
 
-## 16. Chỉ cấu hình project cần thiết
+## 16. Configure Only Necessary Projects
 
-Build lớn có thể có hàng chục hoặc hàng trăm project. Một số thao tác root-level có thể làm toàn bộ project được cấu hình dù invocation chỉ cần một module.
+Large builds may have dozens or hundreds of projects. Certain root-level operations can force every project to configure even when an invocation targets one module.
 
-Tránh truy cập tất cả project eagerly chỉ để tìm một task:
+Avoid accessing all projects eagerly just to look up a task:
 
 ~~~groovy
 subprojects.each { subproject ->
     subproject.tasks.getByName('jar') {
-        // Cấu hình eagerly từng project.
+        // Eagerly configures each project.
     }
 }
 ~~~
 
-Ưu tiên convention plugin áp dụng tại project cần dùng hoặc API lazy phù hợp. Ví dụ, module library áp dụng convention plugin library; module documentation không cần tạo task Java compile.
+Prefer convention plugins applied where needed or appropriate lazy APIs. For example, a library module applies the library convention plugin; a documentation module does not need Java compile tasks created.
 
-Cũng tránh gọi evaluationDependsOn chỉ để ép project evaluation order. Configuration order không phải task execution order và thường che giấu dependency model chưa rõ.
+Also avoid calling `evaluationDependsOn` merely to force project evaluation order. Configuration order is not task execution order and often hides an unclear dependency model.
 
-Khi build chỉ cần :app:compileJava, không nên buộc mọi module không liên quan chạy task compile hoặc test.
+When a build needs only `:app:compileJava`, unrelated modules should not be forced to run compile or test tasks.
 
-## 17. Tách task nhỏ theo trách nhiệm
+## 17. Splitting Large Tasks by Responsibility
 
-Một task làm quá nhiều việc thường có input rộng và khó cache:
+A single task doing too much usually ends up with broad inputs and poor cacheability:
 
-- Đọc source Java.
-- Đọc schema.
-- Gọi service từ xa.
-- Sinh source.
-- Copy resources.
-- Tạo archive.
-- Gửi artifact lên server.
+- Reading Java sources.
+- Reading schemas.
+- Calling a remote service.
+- Generating sources.
+- Copying resources.
+- Creating archives.
+- Uploading artifacts to a server.
 
-Nếu mọi bước nằm trong một task, bất kỳ input nào thay đổi cũng có thể buộc toàn bộ quy trình chạy lại. Khó xác định bước nào có thể tái sử dụng kết quả.
+If all steps sit in one task, any single input change forces the whole pipeline to re-run. It becomes hard to tell which step could reuse prior results.
 
-Tách theo trách nhiệm:
+Split by responsibility:
 
 ~~~mermaid
 flowchart LR
@@ -665,15 +665,15 @@ flowchart LR
     F --> G[Publish artifact]
 ~~~
 
-Khi schema không đổi nhưng resource thay đổi, task generator có thể vẫn up-to-date; resource task chạy lại và archive được tạo lại. Khi chỉ metadata publication thay đổi, không cần chạy lại generator/compiler nếu graph và input được mô tả chính xác.
+When the schema is unchanged while resources change, the generator task stays up-to-date; the resource task re-runs and the archive is rebuilt. When only publication metadata changes, neither generator nor compiler needs to re-run if the graph and inputs are accurately modeled.
 
-Tách task không có nghĩa chia mọi dòng code thành một task riêng. Task cần đại diện cho một bước có output, input và vòng đời có ý nghĩa.
+Splitting tasks does not mean turning every line of code into its own task. A task should represent a step with meaningful inputs, outputs, and lifecycle.
 
-## 18. Đăng ký task lazy và nối provider output
+## 18. Registering Tasks Lazily and Wiring Output Providers
 
-Provider API giúp nối task producer với consumer mà không cần lấy giá trị output quá sớm.
+The Provider API wires producer tasks to consumers without resolving output values prematurely.
 
-Ví dụ task tạo file báo cáo:
+Example task creating a report file:
 
 ~~~kotlin
 abstract class GenerateReport : DefaultTask() {
@@ -693,7 +693,7 @@ val reportTask = tasks.register<GenerateReport>("generateReport") {
 }
 ~~~
 
-Task khác tiêu thụ file đó:
+Another task consuming that file:
 
 ~~~kotlin
 tasks.register<Copy>("archiveReport") {
@@ -702,15 +702,15 @@ tasks.register<Copy>("archiveReport") {
 }
 ~~~
 
-flatMap lấy provider của output file. Gradle biết file này được tạo bởi generateReport, do đó có thể đưa producer vào task graph trước archiveReport.
+`flatMap` obtains the output file provider. Gradle knows the file is produced by `generateReport` and therefore brings the producer into the task graph ahead of `archiveReport`.
 
-Cách này rõ hơn việc hard-code đường dẫn output rồi thêm dependsOn("generateReport") ở nhiều nơi. Nếu output provider được khai báo đúng, quan hệ producer/consumer được thể hiện ngay tại nơi dữ liệu được truyền.
+This is cleaner than hard-coding output paths and scattering `dependsOn("generateReport")` everywhere. When output providers are properly declared, producer/consumer links are expressed right where data flows.
 
-Không gọi get() của provider trong configuration phase nếu chưa cần giá trị. Truy cập eager có thể buộc Gradle resolve hoặc realize dữ liệu sớm hơn cần thiết.
+Do not call `.get()` on a provider during the configuration phase unless its value is needed then. Eager access can force Gradle to resolve or realize data earlier than necessary.
 
-## 19. Không dùng onlyIf để thay thế task graph chính xác
+## 19. Do Not Use `onlyIf` as a Substitute for an Accurate Task Graph
 
-onlyIf cho phép bỏ qua action của task theo điều kiện:
+`onlyIf` conditionally skips a task's action:
 
 ~~~kotlin
 tasks.register("publishDocs") {
@@ -723,19 +723,19 @@ tasks.register("publishDocs") {
 }
 ~~~
 
-Task vẫn có thể được đăng ký và xuất hiện trong graph, dù action bị skip. Nếu task có prerequisite, những prerequisite đó vẫn có thể được đưa vào graph và chạy.
+The task can still be registered and appear in the graph even when its action is skipped. If the task has prerequisites, those prerequisites can still enter the graph and execute.
 
-Vì vậy, nếu một công việc hoàn toàn không cần trong invocation hiện tại, hãy tránh yêu cầu task đó hoặc tránh thêm dependency tới nó. onlyIf phù hợp khi task thuộc graph nhưng action chỉ nên chạy khi điều kiện runtime được thỏa mãn.
+Therefore, if work is completely unneeded in the current invocation, avoid requesting that task or adding dependencies to it. `onlyIf` fits when a task belongs in the graph yet its action should run only if a runtime condition holds.
 
-Không dùng onlyIf như cách che một dependency rộng không cần thiết. Ví dụ task publish bị skip nhưng vẫn phụ thuộc vào build có thể khiến compile/test chạy dù không publish gì.
+Do not use `onlyIf` to mask an unnecessary broad dependency. For example, a skipped publish task that still depends on `build` can force compile/test to run even when nothing is published.
 
-## 20. Up-to-date checks và output khai báo đầy đủ
+## 20. Up-to-Date Checks and Fully Declared Outputs
 
-Gradle có thể bỏ qua task nếu input không đổi và output được theo dõi vẫn hợp lệ. Điều này dựa vào khai báo task.
+Gradle can skip a task when inputs have not changed and tracked outputs remain valid. This relies on task declarations.
 
-Task chỉ khai báo input mà không khai báo output thường không có đủ thông tin để Gradle biết kết quả nào cần được giữ lại và khi nào task có thể up-to-date.
+A task declaring inputs without declaring outputs typically lacks enough information for Gradle to track what results to preserve and when the task can be `UP-TO-DATE`.
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 abstract class GenerateIndex : DefaultTask() {
@@ -764,13 +764,13 @@ tasks.register<GenerateIndex>("generateIndex") {
 }
 ~~~
 
-Khi source file thay đổi, task chạy lại. Khi source không đổi và output còn hợp lệ, task có thể được đánh dấu UP-TO-DATE.
+When source files change, the task re-runs. When sources are unchanged and outputs remain valid, the task can be marked `UP-TO-DATE`.
 
-Không khai báo output giả chỉ để ép Gradle skip task. Output phải là sản phẩm thực sự của action và cần được cập nhật đúng khi input thay đổi.
+Do not declare fake outputs just to force Gradle to skip a task. Outputs must be genuine products of the action and update accurately whenever inputs change.
 
-## 21. Build cache cần input chính xác
+## 21. Build Cache Requires Accurate Inputs
 
-Task có thể được đánh dấu CacheableTask nếu output của nó có thể tái sử dụng an toàn dựa trên input đã khai báo và action có tính xác định.
+A task can be annotated with `CacheableTask` when its outputs can be safely reused from declared inputs and its action is deterministic.
 
 ~~~kotlin
 @CacheableTask
@@ -793,17 +793,17 @@ abstract class NormalizeConfig : DefaultTask() {
 }
 ~~~
 
-Không đánh dấu cacheable nếu task phụ thuộc vào thời gian, random, trạng thái máy, network hoặc dữ liệu không được khai báo. Nếu output không thể tái sử dụng an toàn, không bật caching cho task đó.
+Do not mark a task cacheable if it depends on timestamps, randomness, machine state, network calls, or undeclared data. If outputs cannot be reused safely, leave caching disabled for that task.
 
-Input quá rộng cũng làm giảm cache hit: một file không liên quan thay đổi sẽ đổi cache key và buộc task chạy lại hoặc cache miss. Input quá hẹp lại nguy hiểm hơn vì Gradle có thể tái sử dụng output cũ dù dữ liệu thật sự ảnh hưởng kết quả đã đổi.
+Overly broad inputs also hurt cache hits: an unrelated file edit changes the cache key and forces a task rerun or cache miss. Overly narrow inputs are even more dangerous because Gradle may reuse stale outputs even though data affecting the result changed.
 
-Mục tiêu là input **đầy đủ và tối thiểu**: có mọi dữ liệu ảnh hưởng output, không có dữ liệu không liên quan.
+The goal is **complete and minimal** inputs: include everything affecting outputs, exclude everything unrelated.
 
-## 22. File collection nên dùng đúng phạm vi
+## 22. File Collections Should Be Scoped Properly
 
-Các collection như sourceSets.main.allSource, sourceSets.main.output hoặc configurations.runtimeClasspath có thể tiện, nhưng cũng có thể rộng hơn task cần.
+Collections such as `sourceSets.main.allSource`, `sourceSets.main.output`, or `configurations.runtimeClasspath` are convenient, yet may be broader than a task needs.
 
-Ví dụ task chỉ phân tích Java source không cần toàn bộ output/resource/runtime classpath:
+For example, a task analyzing only Java sources does not need full outputs, resources, or the runtime classpath:
 
 ~~~kotlin
 val mainJava = sourceSets.main.get().allJava
@@ -813,27 +813,27 @@ tasks.register("countJavaFiles") {
 }
 ~~~
 
-allJava tập trung vào Java source của source set. Nếu task cần resources, thêm chúng một cách tường minh.
+`allJava` focuses on Java sources of the source set. If the task also needs resources, add them explicitly.
 
-Nếu task chỉ cần API classpath để compile hoặc phân tích type, dùng classpath phù hợp thay vì toàn bộ runtime configuration khi không cần runtime-only dependency.
+If a task needs only the API classpath for compilation or type analysis, use the appropriate classpath rather than the full runtime configuration when runtime-only dependencies are unneeded.
 
-Ví dụ, compile task của Java Plugin đã quản lý compile classpath. Custom task phân tích bytecode có thể cần một classpath riêng được khai báo rõ; đừng đưa toàn bộ repository hoặc tất cả JAR trong cache vào input.
+For instance, the Java Plugin's compile task already manages the compile classpath. A custom bytecode analysis task may need its own explicitly declared classpath; never feed the whole repository or every JAR in the cache as input.
 
-Cần hiểu ý nghĩa của collection được dùng:
+Understand what each collection represents:
 
-- allSource: source files của source set, có thể gồm nhiều loại.
-- allJava: Java source files.
-- output: compiled classes và resources của source set.
-- compileClasspath: dependency cần cho compile.
-- runtimeClasspath: dependency cần cho runtime.
+- `allSource`: source files of a source set, potentially spanning multiple languages/types.
+- `allJava`: Java source files.
+- `output`: compiled classes and resources of a source set.
+- `compileClasspath`: dependencies needed for compilation.
+- `runtimeClasspath`: dependencies needed at runtime.
 
-Chọn collection theo dữ liệu task thực sự đọc.
+Choose collections matching what the task actually reads.
 
-## 23. Tránh fileTree quá rộng trong task kiểm tra hoặc đóng gói
+## 23. Avoid Overly Broad `fileTree` in Inspection or Packaging Tasks
 
-Một số task tự viết quét tất cả file để tìm resource hoặc đóng gói output. Nếu không giới hạn, chúng có thể đưa vào archive file tạm, report hoặc file do chính task sinh ra.
+Some custom tasks scan all files to locate resources or package outputs. Without bounds, they can sweep temporary files, reports, or task-generated files into archives.
 
-Ví dụ nên giới hạn:
+Restricted example:
 
 ~~~kotlin
 tasks.register<Zip>("packageTemplates") {
@@ -847,50 +847,50 @@ tasks.register<Zip>("packageTemplates") {
 }
 ~~~
 
-Không dùng from(projectDir) cho archive trừ khi thật sự muốn đóng gói toàn bộ project. Thư mục project có thể chứa build output, .git, IDE files, secret local và file tạm.
+Do not use `from(projectDir)` for an archive unless you truly intend to package the entire project. The project directory may contain build outputs, `.git`, IDE files, local secrets, and temporary files.
 
-Với task copy/sync, chỉ chọn source directory chuyên biệt và output directory riêng. Nếu cần destination phản ánh chính xác tập input, Sync có thể xóa file thừa trong destination; hãy bảo đảm task sở hữu thư mục đó trước khi dùng.
+For copy/sync tasks, select dedicated source directories and separate output directories. When a destination must mirror exact inputs, `Sync` can delete extra files in the destination; ensure the task owns that directory before using it.
 
-## 24. Không tạo task cho mọi project nếu chỉ một số project cần
+## 24. Do Not Create Tasks for Every Project When Only Some Projects Need Them
 
-Plugin dùng chung đôi khi đăng ký task cho tất cả subproject dù chỉ một loại project cần chức năng đó. Điều này tăng số task và configuration work.
+Shared plugins sometimes register tasks for every subproject even when only one project type needs that feature. This inflates task counts and configuration work.
 
-Có thể dùng convention plugin theo loại project để opt-in:
+Use per-project-type convention plugins for opt-in:
 
 ~~~kotlin
-// Trong build script của module cần tài liệu
+// In the build script of a module needing documentation
 plugins {
     id("com.example.documentation-conventions")
 }
 ~~~
 
-Thay vì root script đăng ký task cho mọi project:
+Instead of a root script registering tasks on every project:
 
 ~~~groovy
 subprojects {
     tasks.register('generateDocs') {
-        // Mọi project đều nhận task dù có thể không cần.
+        // Every project gets this task even if unneeded.
     }
 }
 ~~~
 
-Nếu plugin cần tạo task dựa trên plugin khác, có thể phản ứng khi plugin được áp dụng:
+If a plugin must create tasks conditionally based on another plugin, react when that plugin is applied:
 
 ~~~kotlin
 pluginManager.withPlugin("java") {
     tasks.register("analyzeJavaSources") {
-        // Chỉ đăng ký khi Java Plugin được áp dụng.
+        // Registered only when the Java Plugin is applied.
     }
 }
 ~~~
 
-Cách này giúp module không phải project Java không nhận task phân tích Java. Cũng nên giữ task registration lazy và không thực hiện quét file trong callback cấu hình.
+This prevents non-Java modules from receiving Java analysis tasks. Also keep task registration lazy and avoid filesystem scanning inside configuration callbacks.
 
-## 25. Đo đúng trước khi tối ưu
+## 25. Measure Properly Before Optimizing
 
-Không phải task nào chạy cũng là task thừa. Một build cần compile source đã thay đổi, chạy test cần thiết và tạo artifact mục tiêu. Tối ưu dựa trên bằng chứng sẽ tránh làm mất kiểm tra quan trọng.
+Not every task that runs is unnecessary. A build must compile changed sources, run required tests, and produce target artifacts. Evidence-based optimization avoids dropping essential checks.
 
-Các cách quan sát:
+Ways to observe:
 
 ~~~bash
 ./gradlew :app:build --profile
@@ -900,36 +900,36 @@ Các cách quan sát:
 ./gradlew help --info
 ~~~
 
-- --profile tạo báo cáo hiệu năng build cục bộ.
-- --scan tạo Build Scan nếu môi trường và chính sách cho phép.
-- tasks --all liệt kê task có sẵn.
-- --dry-run hiển thị task graph dự kiến mà không thực thi task action.
-- --info cung cấp thêm thông tin về task được thực thi hoặc bỏ qua.
+- `--profile` creates a local build performance report.
+- `--scan` creates a Build Scan if environment and policy permit.
+- `tasks --all` lists available tasks.
+- `--dry-run` prints the planned task graph without executing task actions.
+- `--info` provides additional details on tasks executed or skipped.
 
-Khi đo, ghi lại invocation cụ thể, project path, task được yêu cầu và trạng thái task. So sánh trước/sau bằng cùng môi trường, cùng commit và cùng cache conditions.
+When measuring, record the exact invocation, project path, requested tasks, and task outcomes. Compare before/after using the same environment, same commit, and same cache conditions.
 
-Không tối ưu chỉ vì thấy một task trong graph. Hãy xác định nó được yêu cầu bởi dependency nào và có thực sự cần cho kết quả hay không.
+Do not optimize merely because a task appears in the graph. Determine which dependency pulled it in and whether it is genuinely required for the result.
 
-## 26. Quy trình thu hẹp task graph và inputs
+## 26. Workflow for Narrowing the Task Graph and Inputs
 
-Khi build chậm, có thể tiến hành theo thứ tự:
+When a build is slow, proceed in order:
 
-1. **Xác định mục tiêu:** người dùng cần compile module, chạy test, tạo JAR hay chạy toàn bộ verification?
-2. **Quan sát task graph:** dùng --dry-run và task path đầy đủ để biết task nào được chọn.
-3. **Tìm dependency rộng:** kiểm tra dependsOn("build"), root lifecycle task và task dependency không cần thiết.
-4. **Kiểm tra configuration phase:** tìm task eager, project traversal, afterEvaluate và công việc nặng khi cấu hình.
-5. **Kiểm kê task inputs:** xác định file, directory, classpath, environment và property thực sự ảnh hưởng output.
-6. **Thu hẹp file collection:** dùng source root cụ thể, include, exclude và path sensitivity phù hợp.
-7. **Khai báo output:** bảo đảm task có output thật và tách biệt với input.
-8. **Tận dụng provider:** nối output producer với input consumer để Gradle suy ra dependency chính xác.
-9. **Xem up-to-date/cache:** xác định vì sao task chạy lại hoặc không thể cache.
-10. **Đo lại:** so sánh task graph, task outcome và thời gian sau thay đổi.
+1. **Clarify the goal:** does the user need to compile a module, run tests, build a JAR, or run full verification?
+2. **Inspect the task graph:** use `--dry-run` and full task paths to see which tasks are selected.
+3. **Locate broad dependencies:** look for `dependsOn("build")`, root lifecycle tasks, and unneeded task dependencies.
+4. **Check the configuration phase:** find eager tasks, project traversals, `afterEvaluate`, and heavy configuration work.
+5. **Audit task inputs:** identify files, directories, classpaths, environment values, and properties that genuinely affect outputs.
+6. **Narrow file collections:** use specific source roots, `include`, `exclude`, and proper path sensitivity.
+7. **Declare outputs:** verify tasks have real outputs isolated from inputs.
+8. **Leverage providers:** wire producer outputs to consumer inputs so Gradle infers accurate dependencies.
+9. **Check up-to-date/caching:** determine why tasks re-run or cannot be cached.
+10. **Re-measure:** compare task graphs, task outcomes, and timings after changes.
 
-Thay đổi từng nhóm một để có thể biết cải tiến đến từ đâu. Không bỏ test hoặc verification cần thiết chỉ để giảm thời gian build.
+Change one group at a time so you can attribute improvements. Never drop required tests or verification just to shorten build time.
 
-## 27. Ví dụ tổng hợp: task phân tích source với input tối thiểu
+## 27. Comprehensive Example: Source Analysis Task with Minimal Inputs
 
-Giả sử module cần tạo danh sách Java source cho một công cụ kiểm tra. Task không cần đọc README, resources, test output hoặc dependency runtime.
+Suppose a module needs to list Java sources for an inspection tool. The task does not need to read READMEs, resources, test outputs, or runtime dependencies.
 
 ~~~kotlin
 abstract class ListJavaSources : DefaultTask() {
@@ -960,43 +960,42 @@ val listJavaSources = tasks.register<ListJavaSources>("listJavaSources") {
 }
 ~~~
 
-Task được đăng ký lazy, chỉ nhận Java source của source set main, dùng đường dẫn tương đối cho snapshot và ghi một output file dưới build/.
+The task is registered lazily, accepts only Java sources from the `main` source set, uses relative paths for snapshotting, and writes one output file under `build/`.
 
-Nếu công cụ tiếp theo cần file listing, nối provider output:
+If a downstream tool needs the listing file, wire the output provider:
 
 ~~~kotlin
 tasks.register("consumeJavaSourceList") {
     inputs.file(listJavaSources.flatMap { it.listingFile })
     doLast {
-        // Đọc file listing khi task thực sự chạy.
+        // Read listing file only when this task actually executes.
     }
 }
 ~~~
 
-Gradle có thể suy ra task listJavaSources là producer của input file. Không cần phụ thuộc vào build hoặc quét toàn bộ project.
+Gradle infers that `listJavaSources` is the producer of the input file. There is no need to depend on `build` or scan the entire project.
 
-## 28. Những nhầm lẫn thường gặp
+## 28. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 |---|---|
-| Đăng ký task nghĩa là task sẽ chạy | Task chỉ chạy khi được yêu cầu hoặc được đưa vào graph bởi quan hệ phù hợp. |
-| tasks.register tự động làm build nhanh dù task graph vẫn rộng | Lazy registration giúp tránh realize task không dùng; dependency graph vẫn cần được thiết kế đúng. |
-| mustRunAfter khiến prerequisite chạy | Nó chỉ sắp xếp task đã có trong graph, không thêm task vào graph. |
-| dependsOn("build") là cách an toàn để chắc chắn output tồn tại | Nó có thể kéo theo test, check và nhiều công việc không cần thiết; phụ thuộc output/task cụ thể. |
-| Đưa cả project directory vào input giúp task chính xác hơn | Nó làm input quá rộng, gây rerun và cache miss khi file không liên quan đổi. |
-| Input càng rộng thì cache càng an toàn | Input cần đầy đủ nhưng tối thiểu; dữ liệu không liên quan làm cache key thay đổi vô ích. |
-| Không khai báo output vẫn có thể tận dụng up-to-date checks như task chuẩn | Task cần mô tả output thực tế để Gradle quản lý trạng thái và cache đúng. |
-| onlyIf loại task khỏi task graph | Task vẫn có thể ở trong graph; action bị skip và prerequisite vẫn có thể chạy. |
-| --parallel sửa được task graph quá rộng | Parallel chỉ chạy đồng thời những task độc lập; nó không loại bỏ công việc thừa. |
-| Có thể dùng Incremental mà không xử lý file bị xóa | Task incremental phải xử lý cả ADDED, MODIFIED và REMOVED. |
-| Tắt cache là làm task hermetic | Tắt cache không loại bỏ input ẩn hoặc network access. |
-| Dùng fileTree ở project root luôn tiện và an toàn | Có thể vô tình quét .git, build, cache, IDE files và output của chính task. |
+| Registering a task means the task will run | A task runs only when requested or brought into the graph by an appropriate relationship. |
+| `tasks.register` automatically makes builds fast even with a broad task graph | Lazy registration avoids realizing unused tasks; the dependency graph must still be modeled properly. |
+| `mustRunAfter` forces prerequisites to run | It only orders tasks already in the graph without adding tasks to the graph. |
+| `dependsOn("build")` is a safe way to ensure outputs exist | It can pull in tests, checks, and unnecessary work; depend on specific outputs/tasks instead. |
+| Passing the entire project directory as input makes tasks more accurate | It makes inputs overly broad, causing reruns and cache misses on unrelated edits. |
+| Broader inputs make caching safer | Inputs should be complete yet minimal; unrelated data churns cache keys needlessly. |
+| Tasks without declared outputs can still use up-to-date checks like standard tasks | Tasks must model real outputs so Gradle can track state and cache properly. |
+| `onlyIf` removes a task from the task graph | The task can remain in the graph; its action is skipped while prerequisites may still run. |
+| `--parallel` fixes an overly broad task graph | Parallelism only runs independent tasks concurrently; it does not eliminate redundant work. |
+| `Incremental` works without handling deleted files | Incremental tasks must handle `ADDED`, `MODIFIED`, and `REMOVED`. |
+| Disabling cache makes a task hermetic | Disabling cache does not remove hidden inputs or network access. |
+| Using `fileTree` at the project root is always convenient and safe | It can accidentally scan `.git`, `build`, caches, IDE files, and the task's own outputs. |
 
-## 29. Nguyên tắc cần ghi nhớ
+## 29. Principles to Remember
 
-Build hiệu quả cần task graph vừa đủ và input/output chính xác. Dùng register, named và configureEach để trì hoãn việc tạo/cấu hình task; tránh công việc nặng trong configuration phase; không phụ thuộc lifecycle task rộng nếu chỉ cần một output cụ thể; dùng Provider API để nối producer với consumer.
+Efficient builds require lean task graphs and accurate inputs/outputs. Use `register`, `named`, and `configureEach` to defer task creation/configuration; avoid heavy work during the configuration phase; never depend on broad lifecycle tasks when a specific output suffices; and wire producers to consumers with the Provider API.
 
-Với custom task, khai báo đúng file, directory, classpath và property thực sự ảnh hưởng kết quả. Thu hẹp fileTree bằng source root, include/exclude và path sensitivity phù hợp; không đọc output của chính task như input; khai báo output riêng để Gradle hỗ trợ up-to-date và build cache. Chỉ dùng incremental processing khi xử lý chính xác cả file thêm, sửa và xóa.
+For custom tasks, declare the exact files, directories, classpaths, and properties that affect outputs. Narrow `fileTree` with specific source roots, `include`/`exclude`, and appropriate path sensitivity; never read a task's own outputs as inputs; declare isolated outputs so Gradle supports up-to-date checks and build caching. Use incremental processing only when additions, edits, and deletions are all handled accurately.
 
-Đo task graph và trạng thái task trước khi tối ưu. Mục tiêu không phải bỏ qua công việc cần thiết, mà là để Gradle chỉ thực hiện đúng công việc cần cho kết quả được yêu cầu, và chỉ chạy lại khi dữ liệu ảnh hưởng kết quả thực sự thay đổi.
-
+Inspect the task graph and task outcomes before optimizing. The goal is not skipping necessary work, but letting Gradle run only the work required for the requested outcome and re-run only when data affecting that outcome truly changes.

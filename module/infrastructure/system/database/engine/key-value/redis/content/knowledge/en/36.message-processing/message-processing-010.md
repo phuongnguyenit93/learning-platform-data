@@ -1,373 +1,373 @@
-# Đánh giá khi nên dùng hệ thống thông điệp chuyên dụng
+# Evaluating When to Use a Dedicated Messaging System
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Redis có thể phục vụ nhiều nhu cầu xử lý thông điệp: List cho queue đơn giản, Pub/Sub cho tín hiệu trực tiếp và Streams cho luồng dữ liệu có vị trí đọc, consumer group và pending. Khi yêu cầu mở rộng, câu hỏi cần trả lời là: **giữ Redis có còn đáp ứng hợp đồng dữ liệu và chi phí vận hành hay nên bổ sung một hệ thống thông điệp chuyên dụng?**
+Redis can serve many message-processing needs: List for simple queues, Pub/Sub for live signals, and Streams for data logs with read positions, consumer groups, and pending tracking. As requirements grow, the question to answer is: **does keeping Redis still satisfy the data contract and operational cost, or should a dedicated messaging system be added?**
 
-Trong chương **Xử lý thông điệp**, bài này cung cấp cách đánh giá thay vì xếp hạng sản phẩm. Sau bài học, bạn có thể:
+In the **Message Processing** chapter, this lesson provides an evaluation framework rather than product rankings. After this lesson, you will be able to:
 
-- Chuyển yêu cầu nghiệp vụ thành tiêu chí về mất dữ liệu, giao lại, thứ tự và lịch sử.
-- Nhận ra thời điểm chi phí tự xây chức năng quanh Redis trở nên đáng kể.
-- Phân biệt các hướng queue, event log và dịch vụ queue được quản lý.
-- Tính backlog, thiết kế thử nghiệm và lập một quyết định có thể kiểm chứng.
-- Lập kế hoạch chuyển đổi mà vẫn giữ định danh, chống trùng và khả năng đối soát.
+- Translate business requirements into criteria for data loss, redelivery, ordering, and history.
+- Recognize when the cost of building features around Redis becomes significant.
+- Distinguish queue models, event-log models, and managed queue services.
+- Calculate backlog, design experiments, and document a verifiable decision.
+- Plan a migration while preserving identifiers, deduplication, and reconciliation.
 
-RabbitMQ, Apache Kafka và Amazon SQS được dùng làm ví dụ cho các mô hình khác nhau. Sản phẩm, phiên bản, loại queue, chế độ consumer và gói dịch vụ có thể có khả năng khác nhau; cần đối chiếu đúng cấu hình sẽ triển khai. Bài không dùng một con số message/giây chung làm ranh giới bắt buộc chuyển công nghệ.
+RabbitMQ, Apache Kafka, and Amazon SQS serve as examples of different models. Specific products, versions, queue types, consumer modes, and service tiers offer differing capabilities; verify the exact configuration to be deployed. This lesson does not use a universal messages-per-second number as a mandatory threshold for switching technologies.
 
-## 1. Viết hợp đồng thông điệp trước khi chọn sản phẩm
+## 1. Write the Message Contract Before Picking a Product
 
-### 1.1. Phân biệt công việc, sự kiện và tín hiệu
+### 1.1. Distinguish Jobs, Events, and Notifications
 
-| Loại thông điệp | Ý nghĩa | Ví dụ | Điều cần xác định |
+| Message Type | Meaning | Example | What Must Be Defined |
 |---|---|---|---|
-| Command hoặc job | Yêu cầu một tác động được thực hiện | Tạo thumbnail, gửi báo cáo | Ai chịu trách nhiệm làm, khi nào thử lại? |
-| Event | Ghi nhận một việc đã xảy ra | Đơn đã xác nhận | Những dịch vụ nào cần biết, có đọc lại không? |
-| Notification | Tín hiệu có dữ liệu mới | Dashboard cần tải lại | Có được bỏ lỡ nếu sau đó đồng bộ lại được không? |
+| Command or job | Requests an action to be performed | Generate thumbnail, send report | Who owns execution, when to retry? |
+| Event | Records something that occurred | Order confirmed | Which services need to know, is replay needed? |
+| Notification | Signals that new data exists | Dashboard should reload | Can it be missed if state resyncs later? |
 
-Một thông điệp có thể được nhiều dịch vụ sử dụng, nhưng mỗi cách sử dụng phải có hợp đồng rõ. “Cần real-time” chưa nói được có được mất message, cần giữ bao lâu hoặc consumer dừng một ngày thì chuyện gì xảy ra.
+One message may serve multiple services, yet each usage needs a clear contract. "Needs real-time" does not state whether messages can be lost, how long to keep them, or what happens if a consumer stops for a day.
 
-### 1.2. Hồ sơ yêu cầu tối thiểu
+### 1.2. Minimum Requirements Profile
 
-| Nhóm yêu cầu | Câu hỏi cụ thể |
+| Requirement Group | Specific Questions |
 |---|---|
-| Mất dữ liệu | Sau khi producer thấy thành công, những lỗi nào được phép làm mất message? |
-| Khôi phục | Consumer ngừng bao lâu vẫn phải xử lý được phần thiếu? |
-| Đọc lại | Có cần chạy lại lịch sử để tạo projection hoặc thêm dịch vụ mới? |
-| Phân phối | Một worker nhận job hay nhiều nhóm nhận cùng event? |
-| Thứ tự | Cần toàn cục, theo partition hay theo `orderId`? |
-| Retry | Có backoff, giới hạn thử, DLQ và quy trình replay không? |
-| Tải | Tốc độ duy trì, đỉnh, kích thước payload và số nhóm đọc là bao nhiêu? |
-| Vận hành | Ai trực sự cố, nâng cấp, phục hồi, quản lý dung lượng và quyền truy cập? |
-| Tích hợp | Có connector, schema, nhiều ngôn ngữ hoặc nhiều nhóm phát triển không? |
-| Chi phí | Chấp nhận chi phí hạ tầng, dịch vụ và thời gian phát triển ở mức nào? |
+| Data loss | After the producer sees success, which failures are allowed to lose messages? |
+| Recovery | How long can a consumer be down and still process missed items? |
+| Replay | Must history be replayed to build projections or onboard new services? |
+| Distribution | Does one worker take a job, or do multiple groups receive the same event? |
+| Ordering | Is ordering global, per partition, or per `orderId`? |
+| Retry | Are backoff, attempt limits, DLQs, and replay workflows required? |
+| Load | What are sustained rate, peak rate, payload size, and reader group count? |
+| Operations | Who handles on-call, upgrades, recovery, capacity, and access control? |
+| Integration | Are connectors, schemas, multiple languages, or multiple teams involved? |
+| Cost | What infrastructure, managed service, and engineering time budgets are acceptable? |
 
-Tách điều kiện **bắt buộc** khỏi mục tiêu có thể thương lượng. Ví dụ “không bỏ sót sự kiện đã commit ở database nguồn” khác với “độ trễ thường dưới 200 ms”. Một phương án nhanh nhưng không có đường phục hồi sự kiện đã mất không đạt điều kiện đầu tiên.
+Separate **mandatory** conditions from negotiable targets. For example, "never miss events committed in the source database" differs from "latency typically under 200 ms". A fast option with no recovery path for lost events fails the first condition.
 
-### 1.3. Dùng tình huống lỗi để làm yêu cầu rõ hơn
+### 1.3. Use Failure Scenarios to Clarify Requirements
 
-Thay vì ghi “cần reliable”, hãy mô tả:
-
-```text
-Producer nhận phản hồi enqueue thành công.
-Ngay sau đó một node lưu message bị mất.
-Consumer đã dừng 2 giờ.
-Khi hệ thống hồi phục, message có phải còn đọc được không?
-```
-
-Hoặc:
+Instead of writing "must be reliable", specify:
 
 ```text
-Consumer đã gọi API tạo vận đơn thành công.
-Consumer chết trước ack.
-Một consumer khác nhận lại cùng message.
-Có được tạo thêm vận đơn không?
+Producer receives successful enqueue response.
+Immediately afterward a node storing the message is lost.
+Consumer was stopped for 2 hours.
+When the system recovers, must the message still be readable?
 ```
 
-Câu thứ nhất đánh giá lưu bền và phục hồi. Câu thứ hai đánh giá idempotency của tác động. Chọn broker khác có thể cải thiện cơ chế đầu tiên nhưng không tự giải quyết cơ chế thứ hai.
+Or:
 
-## 2. Khi Redis vẫn là lựa chọn phù hợp
+```text
+Consumer called the create-shipment API successfully.
+Consumer dies before ack.
+Another consumer receives the same message again.
+May a second shipment be created?
+```
 
-### 2.1. Phạm vi nhỏ, hợp đồng rõ và có khả năng kiểm chứng
+The first scenario evaluates durability and recovery. The second evaluates side-effect idempotency. Switching brokers may improve the first mechanism without automatically solving the second.
 
-Có thể tiếp tục dùng Redis khi các điều kiện thực tế phù hợp, chẳng hạn:
+## 2. When Redis Remains a Suitable Choice
 
-- Queue hoặc Stream có dung lượng đã đo, thời gian giữ dữ liệu đủ ngắn và ngân sách bộ nhớ phù hợp.
-- Số luồng, producer và nhóm consumer còn quản lý được.
-- Đội phát triển hiểu và vận hành được pending, retry, claim, retention và idempotency.
-- Cấu hình lưu bền, replication và khôi phục đã được thử theo lỗi cần hỗ trợ.
-- Workload được cách ly hoặc giới hạn để không làm hỏng các chức năng khác đang dùng Redis.
+### 2.1. Bounded Scope, Clear Contract, and Verifiable
 
-Đây là kết luận dựa trên bằng chứng vận hành, không phải lý do “Redis đã có sẵn nên miễn phí”. Cụm Redis hiện tại vẫn cần tài nguyên, cảnh báo và trách nhiệm trực sự cố khi thêm messaging.
+Redis remains viable when practical conditions align, such as:
 
-### 2.2. Chọn đúng cơ chế bên trong Redis
+- Queue or Stream volumes are measured, retention durations are short enough, and memory budgets fit.
+- Stream, producer, and consumer group counts remain manageable.
+- The engineering team understands and operates pending entries, retries, claiming, retention, and idempotency.
+- Persistence, replication, and recovery configurations have been tested against supported failures.
+- Workloads are isolated or bounded so they cannot break other features sharing Redis.
 
-| Nhu cầu | Cơ chế Redis có thể phù hợp |
+This conclusion rests on operational evidence, not "Redis is already running so it is free". An existing Redis cluster still incurs resource, alerting, and on-call costs when messaging is added.
+
+### 2.2. Pick the Right Mechanism Inside Redis
+
+| Need | Potentially Suitable Redis Mechanism |
 |---|---|
-| Tín hiệu cho dashboard, có thể tải lại trạng thái khi reconnect | Pub/Sub |
-| Công việc đơn giản, có nguồn tái tạo hoặc cơ chế processing List rõ ràng | List |
-| Cần backlog, nhiều nhóm đọc và phục hồi việc chưa ack | Streams |
+| Signal for dashboards able to reload state on reconnect | Pub/Sub |
+| Simple jobs with a regeneration source or explicit processing List | List |
+| Needs backlog, multiple reader groups, and recovery of unacked work | Streams |
 
-Pub/Sub có ngữ nghĩa at-most-once, không giữ message để subscriber quay lại đọc phần đã bỏ lỡ; xem [Redis Pub/Sub](https://redis.io/docs/latest/develop/pubsub/). Streams cung cấp nhật ký entry và cơ chế consumer group để xây xử lý có phục hồi; xem [Redis Streams](https://redis.io/docs/latest/develop/data-types/streams/).
+Pub/Sub has at-most-once semantics and does not hold messages for subscribers to catch up on missed items; see [Redis Pub/Sub](https://redis.io/docs/latest/develop/pubsub/). Streams offers an entry log and consumer groups for building recoverable processing; see [Redis Streams](https://redis.io/docs/latest/develop/data-types/streams/).
 
-Nếu đang dùng sai cơ chế, đổi từ Pub/Sub sang Streams có thể giải quyết yêu cầu trước mắt. Không phải mọi thiếu sót đều yêu cầu thêm một sản phẩm mới.
+If using the wrong mechanism, switching from Pub/Sub to Streams may satisfy immediate needs. Not every gap demands adding a new product.
 
-### 2.3. Cần biết phần nào ứng dụng đang tự gánh
+### 2.3. Know What the Application Carries on Its Own
 
-Với các API Streams cơ bản, nhóm phát triển thường vẫn phải định nghĩa chính sách retry, backoff, xử lý message lỗi, reclaim, lưu dấu chống trùng, retention và cảnh báo. Các phiên bản mới có thể bổ sung cơ chế; đánh giá trên đúng bản đang chạy, không giả định tất cả phiên bản đều giống nhau.
+With basic Streams APIs, engineering teams typically still define retry policies, backoff, poison-message handling, reclaiming, deduplication storage, retention, and alerting. Newer versions may add capabilities; evaluate on the exact running version rather than assuming all versions match.
 
-Tổng chi phí của phương án Redis gồm cả mã, công cụ và runbook bao quanh các lệnh. Một prototype ngắn chưa chứng minh được chi phí vận hành dài hạn thấp.
+Total cost of a Redis approach includes all code, tooling, and runbooks wrapped around the commands. A short prototype does not prove low long-term operational cost.
 
-## 3. Những dấu hiệu cần đánh giá hệ thống chuyên dụng
+## 3. Signs to Evaluate a Dedicated System
 
-| Dấu hiệu quan sát được | Vì sao cần xem lại kiến trúc? |
+| Observed Signal | Why Revisit the Architecture? |
 |---|---|
-| Backlog phải giữ nhiều ngày hoặc nhiều tuần | Dung lượng lưu dữ liệu trở thành thành phần chính của thiết kế |
-| Nhiều dịch vụ cần đọc lại độc lập | Retention, vị trí đọc và chính sách truy cập cần được quản lý có hệ thống |
-| Mã quanh queue ngày càng giống một broker tự xây | Đang tự gánh scheduling, routing, retry, DLQ và công cụ vận hành |
-| Dung lượng queue cạnh tranh với cache/session | Sự cố messaging có thể lan sang đường phục vụ người dùng |
-| Không chứng minh được mất dữ liệu sau failover | Hợp đồng lưu bền chưa phù hợp yêu cầu nghiệp vụ |
-| Nhiều nhóm tự tạo cách enqueue, ack và đặt tên | Thiếu chuẩn liên dịch vụ, khó thay đổi và hỗ trợ |
-| Cần routing, phân quyền hoặc quản trị nhiều tenant phức tạp | Có thể cần một lớp messaging chuyên biệt và công cụ tương ứng |
-| Khôi phục hoặc replay thường xuyên cần thao tác thủ công | Rủi ro vận hành và chi phí nhân lực đang tăng |
-| Một key nóng hoặc một phân vùng chậm giới hạn tăng trưởng | Cần đánh giá lại mô hình partition và phân phối |
+| Backlog must stay for days or weeks | Storage capacity becomes a primary design factor |
+| Many services need independent replay | Retention, read offsets, and access policies need systematic management |
+| Code around queues increasingly looks like a homegrown broker | Self-maintaining scheduling, routing, retries, DLQs, and ops tooling |
+| Queue capacity competes with cache/session | Messaging incidents can spill into user-serving paths |
+| Cannot verify zero loss after failover | Durability contract mismatches business requirements |
+| Teams invent custom enqueue, ack, and naming schemes | Lack of cross-service standards, hard to change and support |
+| Complex routing, ACLs, or multi-tenant governance needed | May require a dedicated messaging layer and matching tooling |
+| Recovery or replay routinely needs manual intervention | Operational risk and labor cost are climbing |
+| One hot key or slow partition caps growth | Partitioning and distribution model needs re-evaluation |
 
-Một dấu hiệu không tự quyết định phải chuyển. Nó kích hoạt việc đo và so sánh. Đôi khi tách Redis messaging khỏi Redis cache là đủ; đôi khi cần thay mô hình từ queue sang event log; đôi khi nên dùng dịch vụ được quản lý để giảm phần vận hành hạ tầng.
+One signal does not force a switch by itself. It triggers measurement and comparison. Sometimes separating messaging Redis from cache Redis suffices; sometimes shifting from a queue model to an event log is needed; sometimes a managed service reduces infrastructure toil.
 
-### Cache có thể tái tạo, công việc chưa xử lý có thể không
+### Caches Can Be Regenerated, Unprocessed Work Often Cannot
 
-Redis thường phục vụ cache với chính sách eviction. Khi queue quan trọng dùng chung tài nguyên, việc loại một khóa có thể làm mất công việc chứ không chỉ giảm tỷ lệ cache hit. Với `noeviction`, ứng dụng lại phải xử lý lỗi ghi khi thiếu bộ nhớ. Xem [Redis key eviction](https://redis.io/docs/latest/develop/reference/eviction/).
+Redis commonly serves caches with eviction policies. When critical queues share resources, evicting a key can lose jobs rather than merely lowering cache hit rates. Under `noeviction`, applications must handle out-of-memory write errors. See [Redis key eviction](https://redis.io/docs/latest/develop/reference/eviction/).
 
-Cần tính cả phạm vi ảnh hưởng của sự cố, không chỉ tốc độ enqueue lúc hệ thống nhàn.
+Account for incident blast radius, not only enqueue speed when the system is idle.
 
-## 4. Ba hướng thường được đem ra so sánh
+## 4. Three Models Commonly Compared
 
-Các nhóm dưới đây là cách nhìn theo workload, không phải ranh giới cứng của sản phẩm. RabbitMQ còn có Streams; Kafka có thêm các chế độ chia việc mới như share groups ở những phiên bản hỗ trợ. Chọn đúng loại dữ liệu và chế độ consumer quan trọng hơn chỉ chọn tên sản phẩm.
+The groupings below represent workload perspectives, not rigid product boundaries. RabbitMQ also offers Streams; Kafka adds job-sharing modes like share groups in supporting versions. Choosing the right data model and consumer mode matters more than product names alone.
 
-### 4.1. Queue và routing cho xử lý công việc
+### 4.1. Queues and Routing for Job Processing
 
-RabbitMQ là ví dụ thường dùng khi cần exchange, routing và queue. Producer publish tới exchange; binding và loại exchange quyết định message đi tới queue nào. Xem [RabbitMQ Exchanges](https://www.rabbitmq.com/docs/exchanges).
+RabbitMQ is a common example when exchanges, routing, and queues are needed. Producers publish to exchanges; bindings and exchange types determine which queues receive messages. See [RabbitMQ Exchanges](https://www.rabbitmq.com/docs/exchanges).
 
-Những điểm đáng đánh giá cho workload job gồm:
+Points worth evaluating for job workloads include:
 
-- Consumer acknowledgement và khả năng giao lại phần chưa hoàn tất.
-- Prefetch để kiểm soát số message đang giao nhưng chưa ack.
-- Quy tắc routing giữa nhiều producer và các queue.
-- Dead-lettering và cách quản trị message không xử lý được.
-- Loại queue, cơ chế replication và ý nghĩa publisher confirm.
+- Consumer acknowledgements and redelivery of unfinished work.
+- Prefetch to limit delivered-but-unacked messages.
+- Routing rules across multiple producers and queues.
+- Dead-lettering and management of unprocessable messages.
+- Queue types, replication mechanics, and publisher confirms.
 
-Consumer prefetch giúp giới hạn phần việc đang được giữ ở phía consumer; phải cấu hình theo năng lực xử lý, không tăng vô hạn. Xem [RabbitMQ Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch/).
+Consumer prefetch bounds in-flight work held on the consumer; size it to processing capacity rather than setting it unbounded. See [RabbitMQ Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch/).
 
-**Quorum queue** cung cấp queue bền, replicated theo Raft. Cần dùng publisher confirms và consumer ack đúng cách để hưởng bảo đảm tương ứng; không chỉ khai báo một queue rồi suy rằng mọi message đều an toàn trong mọi tình huống. Xem [RabbitMQ Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues).
+**Quorum queues** provide durable, Raft-replicated queues. Use publisher confirms and consumer acks properly to obtain corresponding guarantees; do not simply declare a queue and assume every message is safe under all failures. See [RabbitMQ Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues).
 
-Dead-lettering cũng có chính sách và giới hạn an toàn riêng, phụ thuộc loại queue và cấu hình. Không mặc định chuyển qua DLQ là một thao tác không thể mất hoặc không thể trùng; xem [RabbitMQ Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx).
+Dead-lettering also carries its own policies and safety limits depending on queue type and config. Never assume DLQ transfer is lossless or duplicate-free by default; see [RabbitMQ Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx).
 
-Lựa chọn này đáng thử khi trọng tâm là hoàn tất công việc, điều phối delivery và routing. Nếu yêu cầu chính là đọc lại một lịch sử lớn cho nhiều nhóm, cần đánh giá thêm mô hình log thay vì chỉ nhân bản nhiều queue.
+This option is worth testing when the focus is job completion, delivery coordination, and routing. If the primary need is replaying deep history for many groups, also evaluate log models instead of replicating many queues.
 
-### 4.2. Event log cho lịch sử, replay và nhiều nhóm đọc
+### 4.2. Event Logs for History, Replay, and Multiple Reader Groups
 
-Apache Kafka là ví dụ của nền tảng event streaming. Dữ liệu được tổ chức thành topic và partition; việc một consumer đã đọc không mặc định xóa record. Thời gian giữ được quyết định bằng chính sách retention. Xem [Apache Kafka Introduction](https://kafka.apache.org/intro/).
+Apache Kafka exemplifies an event streaming platform. Data is organized into topics and partitions; a consumer reading a record does not delete it by default. Retention duration is governed by retention policies. See [Apache Kafka Introduction](https://kafka.apache.org/intro/).
 
-Mô hình này đáng đánh giá khi:
+This model is worth evaluating when:
 
-- Nhiều nhóm cần tiến độ đọc riêng trên cùng một nguồn sự kiện.
-- Cần dựng lại projection, backfill hoặc thêm dịch vụ mới bằng dữ liệu còn giữ.
-- Cần kết nối dữ liệu với hệ sinh thái xử lý luồng và connector.
-- Cần thiết kế rõ partition để phân bố lưu trữ và đọc.
+- Multiple groups need independent read progress over the same event source.
+- Rebuilding projections, backfilling, or onboarding new services from retained data is required.
+- Data must connect into stream-processing ecosystems and connectors.
+- Explicit partition design is needed to spread storage and reads.
 
-Trong consumer group truyền thống, partition là đơn vị phân công quan trọng. Thứ tự được xem trong phạm vi partition; thêm nhiều partition không tạo thứ tự toàn cục. Nếu ứng dụng xử lý bất đồng bộ rồi commit vị trí đọc vượt qua phần chưa xong, vẫn có thể bỏ sót tác động khi crash. Broker không tự hiểu sự hoàn tất của mọi future trong Java.
+In traditional consumer groups, partitions are the key unit of assignment. Ordering is scoped within a partition; adding partitions does not create global order. If an application processes asynchronously and commits offsets past unfinished records, crashes can still miss side effects. The broker does not automatically track Java future completion.
 
-Kafka còn có share groups cho cách chia việc ở mức record trong những phiên bản hỗ trợ; đó là mô hình khác với consumer group truyền thống. Khi so sánh, phải ghi rõ API và chế độ đang chọn. Xem [Kafka Design](https://kafka.apache.org/44/design/design/).
+Kafka also provides share groups for record-level work sharing in supported versions; that model differs from traditional consumer groups. When comparing, state exact APIs and modes selected. See [Kafka Design](https://kafka.apache.org/44/design/design/).
 
-Một log dài hạn vẫn cần quy tắc retention, dung lượng, schema và quyền replay. Log compaction giữ trạng thái theo key theo một semantics khác với giữ toàn bộ lịch sử; không coi hai mục tiêu là một.
+Long-term logs still require retention, capacity, schema, and replay-permission rules. Log compaction retains per-key state with different semantics from retaining full history; do not conflate the two goals.
 
-### 4.3. Dịch vụ queue được quản lý
+### 4.3. Managed Queue Services
 
-Amazon SQS là ví dụ cho hướng giao phần lớn vận hành broker cho nhà cung cấp. Ứng dụng vẫn phải quản lý hợp đồng message, retry, DLQ, quyền truy cập, quota, chi phí API và idempotency.
+Amazon SQS illustrates offloading most broker operations to a provider. Applications still manage message contracts, retries, DLQs, permissions, quotas, API costs, and idempotency.
 
-SQS Standard có at-least-once delivery, nên consumer phải chịu được giao lại; xem [SQS at-least-once delivery](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/standard-queues-at-least-once-delivery.html).
+SQS Standard provides at-least-once delivery, so consumers must tolerate redeliveries; see [SQS at-least-once delivery](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/standard-queues-at-least-once-delivery.html).
 
-Visibility timeout tạm ẩn message sau khi nhận. Nếu consumer chưa xử lý và xóa trước thời hạn, message có thể được nhận lại. Đây không phải giao dịch với database nghiệp vụ hay cách hủy tác động của worker cũ. Xem [SQS visibility timeout](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-visibility-timeout.html).
+Visibility timeout temporarily hides a message upon receipt. If the consumer fails to process and delete it before timeout, the message becomes receivable again. This is neither a transaction with business databases nor a way to cancel an old worker's side effect. See [SQS visibility timeout](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-visibility-timeout.html).
 
-SQS FIFO bổ sung thứ tự theo message group và cơ chế deduplication khi gửi trong cửa sổ quy định. Ví dụ, cùng deduplication ID trong khoảng 5 phút được xử lý theo quy tắc chống gửi trùng của dịch vụ. Điều đó không tự bảo đảm một lời gọi API bên ngoài chỉ xảy ra một lần nếu consumer chết sau tác động nhưng trước xóa message. Xem [SQS FIFO deduplication](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/FIFO-queues-exactly-once-processing.html).
+SQS FIFO adds ordering per message group and deduplication within a defined send window. For instance, identical deduplication IDs within roughly 5 minutes follow the service's duplicate-send suppression rules. That does not guarantee an external API call runs once if a consumer dies after the call yet before deleting the message. See [SQS FIFO deduplication](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/FIFO-queues-exactly-once-processing.html).
 
-Hướng managed service đáng cân nhắc khi muốn giảm phần vận hành cluster và môi trường triển khai phù hợp. Vẫn cần thử độ trễ, giới hạn, đường mạng, chi phí và khả năng phục hồi của ứng dụng.
+Managed services deserve consideration when reducing cluster operations fits the deployment environment. Still test latency, limits, networking, cost, and application recovery.
 
-## 5. So sánh bảo đảm bằng điểm xác nhận
+## 5. Comparing Guarantees at Confirmation Points
 
-### 5.1. “Publish thành công” có ý nghĩa khác nhau
+### 5.1. "Publish Succeeded" Means Different Things
 
-| Phương án | Cần xác minh điều gì khi producer thấy thành công? |
+| Option | What Must Be Verified When Producer Sees Success? |
 |---|---|
-| Redis | Dữ liệu đã được primary nhận, đã lưu bền thế nào, replication tới đâu? |
-| RabbitMQ | Đã có publisher confirm chưa, message có route tới queue mong muốn không, loại queue gì? |
-| Kafka | `acks`, replication và các điều kiện replica đồng bộ đang được cấu hình ra sao? |
-| Queue được quản lý | API thành công mang bảo đảm gì, giới hạn và mô hình lỗi của dịch vụ là gì? |
+| Redis | Did the primary accept it, how is it persisted, how far did replication reach? |
+| RabbitMQ | Was a publisher confirm received, did the message route to intended queues, what queue type? |
+| Kafka | How are `acks`, replication, and in-sync replica conditions configured? |
+| Managed queue | What guarantees does API success carry, and what are service limits and failure modes? |
 
-Redis RDB/AOF có chính sách lưu khác nhau và cửa sổ mất dữ liệu khác nhau; xem [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/). Replication Redis mặc định bất đồng bộ, nên cần đánh giá failover riêng; xem [Redis replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/).
+Redis RDB/AOF carry differing save policies and data-loss windows; see [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/). Redis replication is asynchronous by default, so evaluate failover separately; see [Redis replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/).
 
-Trong RabbitMQ, publisher confirm khác consumer ack. Message không route tới queue nào vẫn có thể được confirm; nếu hợp đồng yêu cầu phát hiện việc không định tuyến được, phải xử lý cơ chế tương ứng như mandatory/return. Xem [RabbitMQ Publisher Confirms](https://www.rabbitmq.com/docs/confirms).
+In RabbitMQ, publisher confirms differ from consumer acks. A message routed to zero queues can still be confirmed; if the contract requires detecting unroutable messages, use corresponding mechanics like mandatory/return. See [RabbitMQ Publisher Confirms](https://www.rabbitmq.com/docs/confirms).
 
-Với Kafka, `acks=all` chờ xác nhận của các replica đang in-sync theo quy tắc của hệ thống. Cần đánh giá cùng replication và `min.insync.replicas`, không đọc một cấu hình riêng lẻ rồi kết luận an toàn. Xem [Kafka Producer Configs](https://kafka.apache.org/44/configuration/producer-configs/) và [Kafka Topic Configs](https://kafka.apache.org/44/configuration/topic-configs/).
+With Kafka, `acks=all` awaits acknowledgement from in-sync replicas per system rules. Evaluate alongside replication factor and `min.insync.replicas` rather than reading one setting in isolation and concluding safety. See [Kafka Producer Configs](https://kafka.apache.org/44/configuration/producer-configs/) and [Kafka Topic Configs](https://kafka.apache.org/44/configuration/topic-configs/).
 
-### 5.2. Ack không phải bằng chứng tự động của tác động ngoài broker
+### 5.2. Ack Is Not Automatic Proof of External Side Effects
 
-Cửa sổ lỗi này tồn tại ở nhiều công nghệ:
-
-```text
-nhận message
-    -> cập nhật database hoặc gọi dịch vụ khác thành công
-    -> consumer chết
-    -> chưa ack / chưa commit vị trí đọc / chưa xóa message
-    -> nhận lại
-```
-
-Cần thiết kế idempotency, inbox, ràng buộc duy nhất hoặc idempotency key ở nơi nhận tác động. Đổi broker không tự đóng được giao dịch giữa broker và mọi hệ thống bên ngoài.
-
-Kafka có transactional processing trong phạm vi phù hợp, chẳng hạn đọc và ghi giữa các Kafka topic với cấu hình tương ứng. Đối với đích bên ngoài, cần sự phối hợp của đích; xem [Kafka message delivery semantics](https://kafka.apache.org/44/design/design/).
-
-Khi gặp nhãn “exactly once”, hãy hỏi: một lần ở lớp nào, trong thời hạn nào, cho những lỗi nào, và có bao gồm tác động database/HTTP của ứng dụng không?
-
-## 6. Tính backlog và chi phí giữ dữ liệu
-
-### 6.1. Ước lượng từ tải duy trì
-
-Đặt:
+This failure window exists across technologies:
 
 ```text
-lambda = số message vào mỗi giây
-T      = thời gian consumer có thể ngừng, tính bằng giây
-s      = kích thước payload trung bình
+receive message
+    -> update database or call external service successfully
+    -> consumer dies
+    -> not yet acked / offset not committed / message not deleted
+    -> redelivered
 ```
 
-Ước lượng ban đầu:
+Design idempotency, an inbox, unique constraints, or idempotency keys at the side-effect target. Changing brokers does not automatically close transactions between the broker and external systems.
+
+Kafka supports transactional processing within appropriate scopes, such as reading and writing across Kafka topics with matching config. External targets still require target coordination; see [Kafka message delivery semantics](https://kafka.apache.org/44/design/design/).
+
+Whenever encountering the label "exactly once", ask: once at which layer, over what timeframe, for which failures, and does it cover application database/HTTP side effects?
+
+## 6. Estimating Backlog and Data Retention Costs
+
+### 6.1. Estimating from Sustained Load
+
+Let:
 
 ```text
-backlog_message = lambda × T
-payload_bytes  = backlog_message × s
+lambda = incoming messages per second
+T      = duration consumers may be down, in seconds
+s      = average payload size
 ```
 
-Ví dụ giả định tải duy trì 100 message/giây, payload trung bình 1 KiB và cần giữ 24 giờ:
+Initial estimate:
 
 ```text
-100 × 86.400 = 8.640.000 message
-8.640.000 × 1.024 = 8.847.360.000 byte payload
+backlog_messages = lambda × T
+payload_bytes    = backlog_messages × s
 ```
 
-Tức khoảng 8,85 GB thập phân chỉ riêng payload, chưa gồm metadata, chỉ mục, group, pending, bộ đệm, overhead lưu trữ, replication hoặc dự phòng. Đây không phải số RAM Redis thực tế và cũng không phải dung lượng đĩa chính xác của broker khác.
-
-Cần đo với kích thước thật, phân bố thật, chính sách lưu thật và công nghệ thật. Nếu có fan-out thành nhiều queue vật lý, mô hình lưu trữ khác với nhiều nhóm đọc cùng một log. Không nhân dung lượng một cách máy móc theo số consumer mà chưa hiểu cách sản phẩm lưu dữ liệu.
-
-### 6.2. Thời gian bắt kịp quan trọng ngang thời gian giữ
-
-Giả sử consumer ngừng 2 giờ, producer tiếp tục gửi 500 message/giây:
+Example assuming sustained 100 messages/sec, 1 KiB average payload, and 24-hour retention:
 
 ```text
-backlog = 500 × 7.200 = 3.600.000 message
+100 × 86,400 = 8,640,000 messages
+8,640,000 × 1,024 = 8,847,360,000 payload bytes
 ```
 
-Khi hồi phục, tổng tốc độ xử lý bền vững là 1.500 message/giây, còn producer vẫn vào 500 message/giây:
+That is roughly 8.85 decimal GB for payloads alone, before metadata, indexes, groups, pending entries, buffers, storage overhead, replication, or headroom. This is neither actual Redis RAM nor exact disk usage for another broker.
+
+Measure with real sizes, real distributions, real retention policies, and the actual technology. Fanning out into multiple physical queues differs in storage from multiple groups reading one log. Never multiply capacity mechanically by consumer count without understanding how the product stores data.
+
+### 6.2. Catch-Up Time Matters as Much as Retention Time
+
+Suppose consumers stop for 2 hours while producers continue sending 500 messages/sec:
 
 ```text
-tốc độ giảm backlog = 1.500 - 500 = 1.000 message/giây
-thời gian bắt kịp   = 3.600.000 / 1.000 = 3.600 giây
+backlog = 500 × 7,200 = 3,600,000 messages
 ```
 
-Cần khoảng một giờ trong giả định ổn định này. Nếu tốc độ xử lý chỉ bằng tốc độ vào, backlog không giảm. Broker mạnh hơn không tự làm database đích xử lý nhanh hơn.
+Upon recovery, sustained processing throughput is 1,500 messages/sec while ingress continues at 500 messages/sec:
 
-Retention phải tính cả gián đoạn, thời gian bắt kịp, retry và biên dự phòng. Chỉ giữ đúng hai giờ khi cho phép consumer dừng hai giờ có thể không đủ.
+```text
+backlog drain rate = 1,500 - 500 = 1,000 messages/sec
+catch-up time      = 3,600,000 / 1,000 = 3,600 seconds
+```
 
-### 6.3. Tổng chi phí cần tính
+About one hour is needed under these steady assumptions. If processing speed only matches ingress, backlog never shrinks. A faster broker does not make the destination database process faster.
 
-| Thành phần | Ví dụ cần đo hoặc ước lượng |
+Retention must cover the outage, catch-up duration, retries, and safety margin. Retaining exactly two hours when two-hour consumer outages are permitted may fall short.
+
+### 6.3. Total Costs to Account For
+
+| Component | Examples to Measure or Estimate |
 |---|---|
-| Hạ tầng | RAM, đĩa, network, replica và dự phòng |
-| Dịch vụ managed | Request, lưu trữ, truyền dữ liệu, tùy chọn bảo mật và quota |
-| Phát triển | Client, retry, reclaim, routing, công cụ replay và kiểm thử lỗi |
-| Vận hành | On-call, nâng cấp, thay node, backup, phục hồi và dung lượng |
-| Rủi ro | Thời gian mất dịch vụ, mất hoặc trùng tác động, đối soát thủ công |
-| Chuyển đổi | Bridge, chạy song song, kiểm chứng và đào tạo |
+| Infrastructure | RAM, disk, network, replicas, and headroom |
+| Managed services | Requests, storage, data transfer, security options, and quotas |
+| Engineering | Clients, retries, reclaiming, routing, replay tooling, and fault tests |
+| Operations | On-call, upgrades, node replacement, backups, recovery, and capacity |
+| Risk | Downtime, lost or duplicate side effects, manual reconciliation |
+| Migration | Bridges, parallel runs, verification, and training |
 
-Không cần dự đoán mọi chi phí tuyệt đối chính xác ngay từ đầu. Cần làm lộ giả định và so sánh cùng một hợp đồng. So Redis không bật lưu bền với một broker replicated nhiều node không phải phép so tương đương về mức an toàn dữ liệu.
+Exact costs need not be predicted upfront. Expose assumptions and compare under the same contract. Comparing Redis without persistence against a multi-node replicated broker is not an apples-to-apples data-safety comparison.
 
-## 7. Khung ra quyết định: điều kiện bắt buộc trước, điểm số sau
+## 7. Decision Framework: Mandatory Gates First, Scoring Second
 
-### 7.1. Bảng kiểm đạt hay chưa đạt
+### 7.1. Pass/Fail Gate Table
 
-| Điều kiện bắt buộc | Redis hiện tại | Phương án B | Bằng chứng cần có |
+| Mandatory Criterion | Current Redis | Option B | Evidence Needed |
 |---|---|---|---|
-| Giữ đủ dữ liệu sau gián đoạn quy định | PASS/FAIL/UNKNOWN | PASS/FAIL/UNKNOWN | Thử backlog và recovery |
-| Đáp ứng mô hình mất node cần hỗ trợ | PASS/FAIL/UNKNOWN | PASS/FAIL/UNKNOWN | Thử lỗi và đối soát ID |
-| Chống lặp tác động nghiệp vụ | PASS/FAIL/UNKNOWN | PASS/FAIL/UNKNOWN | Dừng consumer sau commit trước ack |
-| Đúng thứ tự trong phạm vi yêu cầu | PASS/FAIL/UNKNOWN | PASS/FAIL/UNKNOWN | Thử song song, retry và chuyển quyền |
-| Có người chịu trách nhiệm vận hành | PASS/FAIL/UNKNOWN | PASS/FAIL/UNKNOWN | Runbook, lịch trực và diễn tập |
+| Retain enough data across required outage | PASS/FAIL/UNKNOWN | PASS/FAIL/UNKNOWN | Backlog and recovery test |
+| Survive required node-loss model | PASS/FAIL/UNKNOWN | PASS/FAIL/UNKNOWN | Fault test and ID reconciliation |
+| Prevent duplicate business side effects | PASS/FAIL/UNKNOWN | PASS/FAIL/UNKNOWN | Stop consumer after commit before ack |
+| Correct ordering within required scope | PASS/FAIL/UNKNOWN | PASS/FAIL/UNKNOWN | Concurrency, retry, and handoff test |
+| Clear operational ownership | PASS/FAIL/UNKNOWN | PASS/FAIL/UNKNOWN | Runbooks, on-call rotation, and drills |
 
-`UNKNOWN` không được đổi thành PASS chỉ vì tài liệu quảng bá có từ “reliable”. Phương án không đạt điều kiện bắt buộc phải được sửa hoặc loại, dù điểm tốc độ hoặc chi phí cao.
+Never flip `UNKNOWN` to PASS just because marketing docs mention "reliable". Options failing mandatory gates must be fixed or eliminated, regardless of high speed or low cost scores.
 
-### 7.2. Sau đó mới chấm mức phù hợp
+### 7.2. Score Suitability Afterward
 
-Có thể chấm 1–5 với trọng số do nhóm thống nhất cho:
+You can score 1–5 with team-agreed weights on:
 
-- Chi phí lưu backlog và replay.
-- Độ phức tạp client Java và quy trình vận hành.
-- Tích hợp với hệ thống hiện có.
-- Khả năng mở rộng producer, consumer và nhóm phát triển.
-- Mức phụ thuộc nhà cung cấp, giao thức và dịch vụ.
-- Dễ kiểm tra, quan sát và sửa sai.
+- Backlog and replay storage cost.
+- Java client and operational workflow complexity.
+- Integration with existing systems.
+- Scaling across producers, consumers, and engineering teams.
+- Vendor, protocol, and service lock-in.
+- Ease of testing, observability, and remediation.
 
-Điểm số là cách ghi lại đánh giá, không phải bằng chứng toán học rằng sản phẩm nào tốt hơn. Mỗi điểm nên có ghi chú hoặc kết quả thử nghiệm; không dùng một bảng tổng điểm để che một điều kiện bắt buộc đã FAIL.
+Scores record judgment, not mathematical proof that one product is superior. Back each score with notes or test results; never use a weighted total to mask a failed mandatory gate.
 
-### 7.3. Sơ đồ định hướng
+### 7.3. Guidance Flowchart
 
 ```mermaid
 flowchart TD
-    A[Hợp đồng thông điệp đã rõ] --> B{Chỉ cần tín hiệu có thể bỏ lỡ?}
-    B -->|Có| C[Đánh giá Pub/Sub và đồng bộ lại từ nguồn]
-    B -->|Không| D{Redis đáp ứng lưu bền, backlog và phục hồi?}
-    D -->|Có, có bằng chứng| E[So tổng chi phí giữ Redis với lựa chọn khác]
-    D -->|Không hoặc chưa rõ| F{Nhu cầu chính là gì?}
-    F -->|Job, routing, delivery| G[Thử mô hình queue chuyên dụng]
-    F -->|Lịch sử, replay, nhiều nhóm| H[Thử mô hình event log]
-    F -->|Giảm vận hành cluster| I[Thử dịch vụ managed phù hợp]
-    G --> J[PoC cùng hợp đồng và thử lỗi]
+    A[Message contract clarified] --> B{Need only missable signals?}
+    B -->|Yes| C[Evaluate Pub/Sub plus source resync]
+    B -->|No| D{Does Redis meet durability, backlog, and recovery?}
+    D -->|Yes, with evidence| E[Compare total cost of keeping Redis vs alternatives]
+    D -->|No or unknown| F{What is the primary need?}
+    F -->|Jobs, routing, delivery| G[Test dedicated queue model]
+    F -->|History, replay, multiple groups| H[Test event-log model]
+    F -->|Lower cluster operations| I[Test suitable managed service]
+    G --> J[PoC with shared contract and fault tests]
     H --> J
     I --> J
     E --> J
 ```
 
-Sơ đồ định hướng tập thử nghiệm, không thay thế việc kiểm tra phiên bản, loại queue hoặc mô hình consumer cụ thể.
+The flowchart guides test selection; it does not replace checking exact versions, queue types, or consumer models.
 
-## 8. Proof of concept phải thử điều gì?
+## 8. What a Proof of Concept Must Test
 
-### 8.1. Dùng cùng workload và cùng mức an toàn
+### 8.1. Use Identical Workloads and Safety Levels
 
-Một PoC nên cố định hoặc công bố:
+A PoC should fix or publish:
 
-- Tốc độ duy trì, burst và thời gian chạy đủ dài.
-- Phân bố kích thước payload, key nóng và số nhóm đọc.
-- Retention, replication, cấu hình ack/confirm và durability.
-- Thời gian xử lý nghiệp vụ, pool database và giới hạn phụ thuộc.
-- Giới hạn batch, in-flight và hàng đợi trong JVM.
-- Điều kiện network và loại tài nguyên sử dụng.
+- Sustained rates, bursts, and sufficiently long run durations.
+- Payload size distributions, hot keys, and reader group counts.
+- Retention, replication, ack/confirm settings, and durability.
+- Business processing durations, database pools, and dependency limits.
+- Batch sizes, in-flight caps, and in-JVM queues.
+- Network conditions and resource types used.
 
-Đo riêng độ trễ publish được xác nhận, thời gian chờ, thời gian xử lý và thời gian từ tạo sự kiện tới tác động hoàn tất. Không lấy tốc độ enqueue trong vài giây làm toàn bộ tiêu chí.
+Measure confirmed publish latency, wait time, processing time, and event-creation-to-completion time separately. Never judge solely on a few seconds of enqueue throughput.
 
-### 8.2. Bộ thử lỗi có ý nghĩa
+### 8.2. Meaningful Fault-Injection Suite
 
-| Thử nghiệm | Câu hỏi cần được trả lời |
+| Test | Question to Answer |
 |---|---|
-| Producer timeout sau khi gửi | Retry có tạo bản sao, định danh còn giữ ổn định không? |
-| Consumer chết trước tác động | Message được nhận lại theo đường nào? |
-| Consumer chết sau commit trước ack | Tác động có bị lặp không? |
-| Một node lưu message bị mất | Message đã được xác nhận còn đọc được không theo hợp đồng? |
-| Consumer dừng lâu | Backlog tăng tới đâu và bắt kịp trong bao lâu? |
-| Phụ thuộc đích chậm | Có backpressure hay queue trong JVM tăng vô hạn? |
-| Message luôn lỗi | Có retry vô hạn, chặn thứ tự hoặc mất dấu lỗi không? |
-| Replay dữ liệu cũ | Có tạo lại tác động ra ngoài hoặc vượt thời gian giữ marker không? |
+| Producer timeout after sending | Do retries create duplicates, and do IDs stay stable? |
+| Consumer dies before side effect | Via which path is the message reclaimed? |
+| Consumer dies after commit before ack | Is the side effect duplicated? |
+| Node storing messages is lost | Are confirmed messages still readable per contract? |
+| Long consumer outage | How large does backlog grow and how fast does it drain? |
+| Slow downstream dependency | Does backpressure engage, or do JVM queues grow unbounded? |
+| Poison message | Does it retry infinitely, block order, or lose failure evidence? |
+| Replay old data | Does it repeat external side effects or exceed marker lifetimes? |
 
-Các thử lỗi hạ tầng chỉ thực hiện trên môi trường thử nghiệm được phép. Kết quả cần đối soát bằng tập event ID và trạng thái nghiệp vụ, không chỉ bằng “không thấy exception”.
+Perform infrastructure fault tests only in authorized test environments. Reconcile outcomes by event ID sets and business state, not merely "no exceptions seen".
 
-### 8.3. Phân biệt lỗi broker và lỗi consumer
+### 8.3. Distinguish Broker Failures from Consumer Failures
 
-Nếu database chỉ xử lý được 500 tác động/giây, đổi từ Redis sang một hệ thống có khả năng nhận hàng chục nghìn message/giây không làm backlog giảm khi producer gửi 1.000 message/giây.
+If the database processes only 500 writes/sec, switching from Redis to a broker ingesting tens of thousands of messages/sec will not shrink backlog while producers send 1,000 messages/sec.
 
-Nếu consumer ack trước commit, broker tốt hơn vẫn có thể nhận một lời xác nhận sai. Nếu định danh thay đổi mỗi lần retry, consumer vẫn khó khử trùng. PoC phải kiểm tra cả ứng dụng, không chỉ cụm lưu message.
+If consumers ack before commit, a better broker still receives false confirmations. If identifiers change per retry, consumers still struggle to deduplicate. A PoC must test the application as well, not just the message cluster.
 
-## 9. Ảnh hưởng tới ứng dụng Java
+## 9. Impact on Java Applications
 
-### 9.1. Các lệnh xác nhận không tương đương nhau
+### 9.1. Acknowledgement Commands Are Not Equivalent
 
-| Cơ chế | Điều consumer cần làm rõ |
+| Mechanism | What the Consumer Must Clarify |
 |---|---|
-| Redis Streams | Entry nào đã thành công để `XACK`, entry nào pending và ai reclaim? |
-| RabbitMQ | Delivery nào được ack/nack trên ngữ cảnh channel phù hợp? |
-| Kafka consumer group | Vị trí commit có vượt qua record chưa hoàn tất trong partition không? |
-| SQS | Khi nào xóa message, quản lý visibility và thông tin delivery ra sao? |
+| Redis Streams | Which entries succeeded for `XACK`, which are pending, and who reclaims? |
+| RabbitMQ | Which deliveries are acked/nacked on the matching channel context? |
+| Kafka consumer group | Can committed offsets jump past unfinished records in a partition? |
+| SQS | When to delete messages, manage visibility, and track delivery info? |
 
-Không viết một abstraction `ackAll()` chung rồi mặc định semantics giống nhau. Một batch có thể hoàn tất không theo thứ tự; checkpoint của log có ý nghĩa khác với ack từng entry. Khi dùng framework Java, cần đọc quy tắc retry, auto-ack/auto-commit, thread safety và lifecycle của đúng client.
+Never build a generic `ackAll()` abstraction assuming identical semantics. Batches can finish out of order; log checkpoints differ from per-entry acks. When using Java frameworks, read retry, auto-ack/auto-commit, thread safety, and lifecycle rules of the exact client.
 
-### 9.2. Giữ hợp đồng message độc lập với transport
+### 9.2. Keep the Message Contract Independent of Transport
 
-Một envelope có thể giữ các trường ổn định:
+An envelope can maintain stable fields:
 
 ```json
 {
@@ -382,110 +382,110 @@ Một envelope có thể giữ các trường ổn định:
 }
 ```
 
-Event ID phục vụ nhận diện nghiệp vụ qua retry và chuyển đổi. Stream ID, delivery tag, offset hoặc receipt là metadata vận chuyển với ý nghĩa riêng; không thay thế event ID bằng một giá trị mới mỗi khi chuyển broker.
+The event ID supports business recognition across retries and migrations. Stream IDs, delivery tags, offsets, or receipts are transport metadata with separate meanings; never replace the event ID with a new transport value whenever changing brokers.
 
-Cần quy tắc tương thích schema và kế hoạch cho consumer cũ. Có schema registry hoặc connector trong một hệ sinh thái không tự khiến payload của ứng dụng tương thích; vẫn cần quản trị hợp đồng.
+Define schema compatibility rules and plans for older consumers. Having a schema registry or connectors in an ecosystem does not automatically make application payloads compatible; contract governance remains required.
 
-### 9.3. Giới hạn tài nguyên ở cả hai phía
+### 9.3. Bound Resources on Both Sides
 
-Ứng dụng phải giới hạn số message nhận trước, tác vụ đang chạy, queue executor, thời gian chờ và kết nối database. Một broker giữ backlog an toàn không có nghĩa nên kéo toàn bộ backlog vào RAM JVM.
+Applications must bound prefetched messages, running tasks, executor queues, timeouts, and database connections. A broker holding backlog safely does not justify pulling all backlog into JVM RAM.
 
-Khi dừng ứng dụng, ngừng nhận mới, cho phần đã nhận hoàn tất trong hạn và xác nhận đúng phần thành công. Phần chưa rõ kết quả cần được phục hồi với cùng event ID và logic idempotent.
+On shutdown, stop fetching new items, finish in-flight items within bounds, and acknowledge only succeeded items. Ambiguous outcomes recover using the same event ID and idempotent logic.
 
-## 10. Chuyển từ Redis sang hệ thống khác mà không tạo khoảng trống
+## 10. Migrating from Redis to Another System Without Gaps
 
-### 10.1. Đừng bắt đầu bằng dual write thiếu điều phối
+### 10.1. Do Not Start with Uncoordinated Dual Writes
 
-Cách đơn giản nhưng có lỗi:
+A simple yet flawed approach:
 
 ```text
 commit database
-    -> gửi Redis
-    -> gửi broker mới
+    -> send to Redis
+    -> send to new broker
 ```
 
-Ứng dụng có thể chết giữa hai lần gửi, tạo dữ liệu chỉ có ở một nơi. Đảo thứ tự không xóa được cửa sổ đó.
+The application can crash between the two sends, leaving data in only one place. Swapping their order does not close that window.
 
-Một mẫu thường đánh giá là transactional outbox trong database nguồn: thay đổi nghiệp vụ và bản ghi cần phát được commit cùng nhau, sau đó dispatcher chuyển tiếp với retry. Dispatcher vẫn có thể gửi trùng khi phản hồi publish bị mất; giữ event ID ổn định và consumer idempotent.
+A commonly evaluated pattern is a transactional outbox in the source database: business changes and outbound records commit together, then a dispatcher forwards with retries. The dispatcher can still send duplicates if publish responses drop; keep event IDs stable and consumers idempotent.
 
-### 10.2. Bridge cần chuyển trách nhiệm rõ ràng
+### 10.2. Bridges Must Transfer Responsibility Explicitly
 
-Nếu dùng bridge từ Redis Streams tới broker mới:
+If running a bridge from Redis Streams to a new broker:
 
 ```text
-đọc entry Redis
-    -> publish sang đích và nhận xác nhận theo hợp đồng
-    -> lưu checkpoint hoặc ack Redis theo thiết kế
+read Redis entry
+    -> publish to target and receive confirmation per contract
+    -> persist checkpoint or ack Redis per design
 ```
 
-Bridge chết sau publish nhưng trước ack có thể gửi lại sang đích. Đích và consumer phải chấp nhận bản sao cùng event ID. Ack nguồn trước khi đích nhận trách nhiệm lại có thể tạo khoảng trống nếu gửi thất bại.
+A bridge dying after publish and before ack can resend to the target. Targets and consumers must tolerate duplicates sharing the same event ID. Conversely, acking the source before target confirmation risks gaps if forwarding fails.
 
-Không có một transaction liên broker tự xuất hiện chỉ vì bridge viết bằng một hàm Java. Phải xác định ý nghĩa publish thành công, durability của checkpoint và chính sách khi nguồn sắp hết retention.
+Writing a bridge in one Java method does not create a cross-broker transaction. Define what publish success means, checkpoint durability, and policy when the source approaches retention expiry.
 
-### 10.3. Lộ trình chuyển đổi tham khảo
+### 10.3. Reference Migration Roadmap
 
-1. Chốt hợp đồng message và định danh ổn định.
-2. Xác định nguồn chuẩn cùng cơ chế phát hoặc bridge có thể phục hồi.
-3. Tạo topology, quyền, retention và cảnh báo tại đích.
-4. Chạy consumer đích ở chế độ kiểm chứng không tạo tác động ngoài hoặc trên dữ liệu mô phỏng.
-5. Đối soát tập ID, payload, thứ tự cần giữ, lag và kết quả nghiệp vụ.
-6. Chuyển một phạm vi có kiểm soát, chẳng hạn một loại sự kiện hoặc nhóm tenant.
-7. Kiểm tra phần message đang chờ, pending, retry và DLQ trước khi mở rộng.
-8. Giữ đường đối soát và quy tắc rollback cho đến khi trách nhiệm ở nguồn đã kết thúc.
+1. Lock down the message contract and stable identifiers.
+2. Establish the source of truth and a recoverable publisher or bridge.
+3. Provision target topology, permissions, retention, and alerts.
+4. Run target consumers in dry-run mode without external side effects or on simulated data.
+5. Reconcile ID sets, payloads, required ordering, lag, and business outcomes.
+6. Cut over a controlled slice, such as one event type or tenant group.
+7. Verify queued, pending, retry, and DLQ items before expanding.
+8. Keep reconciliation paths and rollback rules until source responsibility concludes.
 
-“Chạy song song” không nên đồng nghĩa để hai consumer cùng gửi email hoặc cùng tạo vận đơn thật mà thiếu hàng rào chống trùng. Shadow consumer cần giới hạn tác động rõ ràng.
+"Running in parallel" must never mean letting two consumers both send real emails or create real shipments without deduplication barriers. Shadow consumers need clear side-effect boundaries.
 
-Nếu thay đổi partition hoặc key định tuyến, kiểm tra message cũ và mới có thể chạy đồng thời cho cùng aggregate. Khi rollback, không replay mù mọi message từ đầu; cần biết tác động nào đã commit ở đích.
+If changing partitions or routing keys, check whether old and new messages can execute concurrently for the same aggregate. When rolling back, never blindly replay everything from scratch; know which side effects already committed at the target.
 
-## 11. Ba tình huống ra quyết định
+## 11. Three Decision Scenarios
 
-### Tình huống A: tín hiệu cập nhật dashboard
+### Scenario A: Dashboard Update Signals
 
-Yêu cầu: client có thể offline, tải lại trạng thái khi reconnect; không cần lịch sử thông báo.
+Requirement: clients may go offline and reload state on reconnect; notification history is unnecessary.
 
-**Đánh giá:** Pub/Sub có thể phù hợp nếu bước đồng bộ lại được thiết kế đúng. Thêm một event platform chỉ để tránh bỏ lỡ tín hiệu mà ứng dụng vốn cho phép bỏ lỡ có thể tăng chi phí không cần thiết. Cần đo số reconnect và tính đúng của trạng thái sau đồng bộ.
+**Assessment:** Pub/Sub can fit if the resync step is well designed. Adding an event platform merely to avoid missing signals the app already tolerates missing can raise costs unnecessarily. Measure reconnect counts and post-sync state correctness.
 
-### Tình huống B: queue xử lý tài liệu với nhiều quy tắc delivery
+### Scenario B: Document-Processing Queue with Rich Delivery Rules
 
-Yêu cầu giả định: nhiều loại job, routing theo tenant và loại tác vụ, giới hạn in-flight, retry có chính sách, message lỗi cần công cụ xử lý, có yêu cầu replicated queue.
+Hypothetical requirement: multiple job types, routing by tenant and task type, in-flight bounds, policy-driven retries, tooling for failed messages, and replicated queues.
 
-**Đánh giá:** so Streams hiện tại cùng phần mã bổ sung với một queue chuyên dụng như cấu hình RabbitMQ phù hợp hoặc một managed queue. PoC tập trung vào confirm/ack, routing, dừng worker, message lỗi và công sức vận hành. Không kết luận chỉ bằng việc sản phẩm có chữ “queue”.
+**Assessment:** Compare existing Streams plus supporting code against a dedicated queue like properly configured RabbitMQ or a managed queue. Focus the PoC on confirms/acks, routing, worker shutdowns, poison messages, and operational effort. Never decide solely because a product has "queue" in its name.
 
-### Tình huống C: nguồn sự kiện cho nhiều nhóm dữ liệu
+### Scenario C: Event Source for Multiple Data Consumers
 
-Yêu cầu giả định: nhiều dịch vụ có tiến độ riêng, giữ lịch sử để dựng lại projection và tích hợp dữ liệu sang nhiều hệ thống.
+Hypothetical requirement: multiple services tracking independent progress, retaining history to rebuild projections, and integrating data across systems.
 
-**Đánh giá:** mô hình event log như Kafka đáng được thử. So retention, partition, replay, connector, schema và đội ngũ vận hành với Streams đã được đo. Nếu tải nhỏ và retention ngắn, Streams vẫn có thể đạt hợp đồng; nếu lịch sử và hệ sinh thái tích hợp là phần lớn bài toán, cần tính chi phí tự xây tương ứng.
+**Assessment:** An event-log model like Kafka merits testing. Compare retention, partitioning, replay, connectors, schemas, and operational staffing against measured Streams. With small loads and short retention, Streams may still meet the contract; if long history and integration ecosystems dominate, account for the corresponding self-build costs.
 
-Ba tình huống là minh họa cách suy luận, không phải khuyến nghị triển khai cho một tổ chức chưa có dữ liệu workload cụ thể.
+These three scenarios illustrate reasoning patterns, not deployment recommendations for an organization lacking concrete workload data.
 
-## 12. Ghi quyết định và điều kiện xem lại
+## 12. Documenting the Decision and Review Triggers
 
-Một bản ghi quyết định ngắn có thể theo mẫu:
+A concise decision record can follow this template:
 
 ```text
-Bối cảnh:
-  Loại message, producer, consumer và nguồn chuẩn.
+Context:
+  Message types, producers, consumers, and source of truth.
 
-Điều kiện bắt buộc:
-  Mất dữ liệu cho phép, thời gian offline, replay, thứ tự và idempotency.
+Mandatory requirements:
+  Acceptable loss, offline duration, replay, ordering, and idempotency.
 
-Các phương án đã thử:
-  Redis hiện tại, Redis tách cụm, queue/log/dịch vụ phù hợp.
+Options tested:
+  Current Redis, dedicated Redis, suitable queue/log/managed service.
 
-Bằng chứng:
-  Tải duy trì, backlog, thời gian bắt kịp, thử lỗi và đối soát event ID.
+Evidence:
+  Sustained load, backlog, catch-up time, fault tests, and event ID reconciliation.
 
-Quyết định:
-  Phương án, cấu hình quan trọng và lý do gắn với yêu cầu.
+Decision:
+  Chosen option, key configuration, and rationale tied to requirements.
 
-Chi phí và phần việc còn phải tự xây:
-  Vận hành, retry, DLQ, schema, replay và công cụ hỗ trợ.
+Cost and self-built scope:
+  Operations, retries, DLQ, schemas, replay, and supporting tooling.
 
-Điều kiện xem lại:
-  Backlog, retention, số nhóm, chi phí hoặc mục tiêu phục hồi thay đổi.
+Review triggers:
+  Changes in backlog, retention, group count, cost, or recovery targets.
 ```
 
-Bài thực hành: chọn một luồng Redis đang giả định trong dự án học tập, điền mẫu trên và thiết kế ba thử lỗi quan trọng nhất. Với mỗi phương án, nêu ít nhất một điều kiện khiến phương án đó không còn phù hợp.
+Practice exercise: choose a hypothetical Redis flow in a learning project, complete the template above, and design the three most important fault tests. For each option, state at least one condition under which it would no longer fit.
 
-Một quyết định tốt phải chỉ ra được hợp đồng nào đang được đáp ứng, bằng chứng nào hỗ trợ kết luận và ai chịu trách nhiệm khi xảy ra lỗi. Tên công nghệ là kết quả của quá trình đó.
+A sound decision proves which contract is satisfied, what evidence backs the conclusion, and who owns failures. The technology name is simply the outcome of that process.

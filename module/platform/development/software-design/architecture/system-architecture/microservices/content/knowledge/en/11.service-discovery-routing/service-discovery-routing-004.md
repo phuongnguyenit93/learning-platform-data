@@ -1,35 +1,35 @@
-# Cân bằng tải và phân phối yêu cầu đến các thể hiện khỏe mạnh trong Microservices
+# Load Balancing and Distributing Requests to Healthy Instances in Microservices
 
-## 1. Vì sao service discovery chưa đủ?
+## 1. Why Is Service Discovery Not Enough?
 
-Trong kiến trúc microservices, một dịch vụ logic như Order, Inventory hoặc Payment thường chạy dưới **nhiều thể hiện (instances/replicas)** để tăng năng lực xử lý và duy trì tính sẵn sàng. Một client không nên phải biết địa chỉ IP cố định của từng container hoặc pod vì các thể hiện có thể được tạo, xóa, khởi động lại, chuyển máy và triển khai phiên bản mới liên tục.
+In a microservices architecture, a logical service such as Order, Inventory, or Payment usually runs across **multiple instances/replicas** to increase processing capacity and maintain availability. A client should not have to know the fixed IP addresses of individual containers or pods because instances are continuously created, deleted, restarted, rescheduled, and deployed in new versions.
 
-**Service discovery** trả lời: “Hiện có những endpoint nào đại diện cho dịch vụ này?”
+**Service discovery** answers: “Which endpoints currently represent this service?”
 
-**Load balancing** trả lời: “Từ tập endpoint phù hợp, nên gửi yêu cầu tiếp theo đến endpoint nào?”
+**Load balancing** answers: “From the set of eligible endpoints, which endpoint should the next request go to?”
 
-**Health-aware routing** bổ sung điều kiện: “Endpoint nào còn đủ khỏe, đã sẵn sàng và có khả năng nhận yêu cầu đó ở thời điểm quyết định?”
+**Health-aware routing** adds the condition: “Which endpoints are healthy, ready, and capable of handling that request at the moment of decision?”
 
-Nếu discovery đúng nhưng load balancer tiếp tục gửi request đến instance đã crash, chưa khởi động xong hoặc đang quá tải, hệ thống vẫn trả lỗi cho người dùng. Nếu health check chính xác nhưng thuật toán phân phối đẩy quá nhiều request vào một replica, sẽ có instance nghẽn trong khi những instance khác rảnh.
+If discovery is accurate yet the load balancer keeps sending requests to a crashed, uninitialized, or overloaded instance, the system still returns errors to users. If health checks are accurate yet the distribution algorithm pushes too many requests to one replica, that instance bottlenecks while others sit idle.
 
-Mục tiêu là kết hợp **khám phá endpoint, nhận biết trạng thái, chính sách lựa chọn, kiểm soát lỗi và quan sát thực tế** để phân phối lưu lượng an toàn.
+The goal is to combine **endpoint discovery, state awareness, selection policies, fault control, and real-world observability** to distribute traffic safely.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt service discovery, load balancing, readiness, liveness và circuit breaker.
-2. Mô tả được luồng request từ client qua proxy/load balancer đến một instance đủ điều kiện.
-3. Chọn thuật toán cân bằng tải phù hợp với đồng nhất tài nguyên, chi phí xử lý, kết nối dài và yêu cầu affinity.
-4. Thiết kế health check, loại endpoint lỗi và cho endpoint hồi phục vào lại đúng thời điểm.
-5. Phân biệt tải lệch do connection pooling/HTTP2 với lỗi của thuật toán routing.
-6. Giải thích timeout, retry, failover, draining và cách tránh retry storm.
-7. Thiết lập ví dụ Kubernetes Service và probes, rồi quan sát phân bố request.
-8. Đề xuất chỉ số và kịch bản kiểm thử để xác nhận cân bằng tải có hiệu quả thực tế.
+1. Distinguish service discovery, load balancing, readiness, liveness, and circuit breakers.
+2. Describe the request flow from client through proxy/load balancer to an eligible instance.
+3. Choose a load balancing algorithm suited to resource homogeneity, processing cost, long-lived connections, and affinity needs.
+4. Design health checks, eject failing endpoints, and reintroduce recovered endpoints at the right time.
+5. Distinguish skewed load caused by connection pooling/HTTP2 from routing algorithm bugs.
+6. Explain timeouts, retries, failover, draining, and how to avoid retry storms.
+7. Set up a Kubernetes Service and probes example, then observe request distribution.
+8. Propose metrics and test scenarios to verify load balancing works effectively in practice.
 
-## 2. Mô hình cơ bản
+## 2. Basic Model
 
-Giả sử Inventory có ba replicas:
+Suppose Inventory has three replicas:
 
 ```mermaid
 flowchart LR
@@ -37,66 +37,66 @@ flowchart LR
     Discovery["Service discovery / Endpoint registry"] -. "Eligible endpoints" .-> LB
     LB --> A["Inventory A - Ready"]
     LB --> B["Inventory B - Ready"]
-    LB -. "Không chọn" .-> C["Inventory C - Not Ready"]
+    LB -. "Not selected" .-> C["Inventory C - Not Ready"]
 ```
 
-Trong mô hình này:
+In this model:
 
-- Order biết **tên dịch vụ logic** Inventory, chứ không cần biết IP của từng replica.
-- Discovery cung cấp danh sách endpoint và có thể kèm metadata vùng, phiên bản hoặc trạng thái.
-- Load balancer duy trì tập endpoint **eligible** theo chính sách health và routing.
-- Một request được gửi đến một endpoint đủ điều kiện; tùy giao thức, có thể tái sử dụng connection.
-- Instance đang Not Ready không được nhận **yêu cầu mới** theo cơ chế routing đã định, dù process vẫn còn chạy để hoàn thành những công việc đang xử lý.
+- Order knows the **logical service name** Inventory, without needing individual replica IPs.
+- Discovery provides the endpoint list and optionally zone, version, or status metadata.
+- The load balancer maintains the **eligible** endpoint set per health and routing policies.
+- A request goes to an eligible endpoint; depending on the protocol, connections may be reused.
+- An instance that is Not Ready receives no **new requests** per routing rules, even though its process remains running to finish in-flight work.
 
-Sơ đồ này đơn giản hóa thực tế: một số hệ thống dùng client-side balancing thay vì proxy tập trung; một số có nhiều tầng gateway, ingress, service mesh và load balancer hạ tầng. Vì thế phải xác định **tầng nào đang quyết định endpoint cuối cùng**.
+This diagram simplifies reality: some systems use client-side balancing instead of a central proxy; some have multiple layers of gateways, ingress, service mesh, and infrastructure load balancers. Hence you must identify **which layer actually decides the final endpoint**.
 
-### 2.1. Các khái niệm cần phân biệt
+### 2.1. Concepts to distinguish
 
-| Khái niệm | Câu hỏi | Ý nghĩa |
+| Concept | Question | Meaning |
 | --- | --- | --- |
-| Logical service | Client muốn gọi năng lực nào? | Ví dụ inventory-service |
-| Instance / replica | Có bao nhiêu bản đang chạy? | Pod, VM, process hoặc task |
-| Endpoint | Kết nối đến đâu? | IP:port, socket, URL phù hợp |
-| Service registry | Instance nào được đăng ký? | Danh sách và metadata để discovery |
-| Eligible endpoint | Endpoint nào được phép nhận yêu cầu mới? | Lọc theo readiness, health, subset, policy |
-| Active health check | Endpoint có đáp ứng probe không? | LB hoặc control plane chủ động thăm dò |
-| Passive health check | Traffic thực báo lỗi/timeout như thế nào? | Dựa vào kết quả request đang diễn ra |
-| Liveness | Có nên khởi động lại tiến trình không? | Một loại tín hiệu khác với readiness |
-| Readiness | Có nên đưa endpoint vào tập nhận tải không? | Quyết định định tuyến yêu cầu mới |
-| Load-balancing policy | Chọn endpoint bằng quy tắc nào? | Round robin, least requests, hash, locality |
-| Outlier ejection | Có tạm thời loại endpoint lỗi liên tiếp không? | Bảo vệ client, cần cấu hình tránh eject toàn bộ |
+| Logical service | Which capability does the client want to call? | For example, inventory-service |
+| Instance / replica | How many copies are running? | Pod, VM, process, or task |
+| Endpoint | Where to connect? | IP:port, socket, appropriate URL |
+| Service registry | Which instances are registered? | List and metadata for discovery |
+| Eligible endpoint | Which endpoints are permitted to receive new requests? | Filtered by readiness, health, subset, policy |
+| Active health check | Does the endpoint respond to probes? | LB or control plane actively probes |
+| Passive health check | What errors/timeouts does real traffic report? | Based on outcomes of live requests |
+| Liveness | Should the process be restarted? | A different signal from readiness |
+| Readiness | Should the endpoint enter the traffic-receiving pool? | Decides routing of new requests |
+| Load-balancing policy | By which rule is an endpoint chosen? | Round robin, least requests, hash, locality |
+| Outlier ejection | Temporarily eject an endpoint with consecutive errors? | Protects clients, configure to avoid ejecting all |
 
-**Healthy không có nghĩa luôn trả thành công.** Một instance có thể trả HTTP 409 vì xung đột nghiệp vụ và vẫn hoàn toàn khỏe. Ngược lại, instance có thể trả 200 cho endpoint /health trong khi đường nghiệp vụ bị nghẽn vì pool kết nối database cạn. Tín hiệu readiness phải thể hiện khả năng phục vụ yêu cầu trong phạm vi đã thiết kế, không chỉ “process còn chạy”.
+**Healthy does not mean always returning success.** An instance can return HTTP 409 due to a business conflict and still be completely healthy. Conversely, an instance can return 200 on `/health` while business paths are stalled because the database connection pool is exhausted. Readiness signals must reflect the ability to serve requests within the designed scope, not merely “the process is still running”.
 
-## 3. Luồng đầy đủ từ discovery đến routing
+## 3. Full Flow from Discovery to Routing
 
-Một vòng đời thông thường:
+A typical lifecycle:
 
-1. **Instance khởi động**: load cấu hình, tạo connection pool, chuẩn bị cache cần thiết, thực hiện startup tasks.
-2. **Đăng ký hoặc được phát hiện**: registry/control plane biết endpoint mới tồn tại.
-3. **Được đánh giá readiness**: endpoint chỉ đủ điều kiện sau khi vượt qua các kiểm tra phù hợp.
-4. **Load balancer nhận danh sách cập nhật**: endpoint set thay đổi theo cơ chế watch/push/poll, DNS hoặc service registry.
-5. **Client phát request**: hệ thống định tuyến lọc endpoint theo route, version, zone, health và chính sách.
-6. **Thuật toán chọn đích**: dùng round robin, weighted choice, least outstanding requests hoặc chính sách khác.
-7. **Gửi và theo dõi**: thiết lập hoặc tái sử dụng kết nối, quan sát duration, success/failure và dấu hiệu quá tải.
-8. **Xử lý sự cố**: timeout, retry tới endpoint khác khi an toàn, ejection hoặc giảm trọng số theo chính sách.
-9. **Instance sắp rời hệ thống**: chuyển Not Ready, dừng nhận request mới, drain request đang chạy rồi đóng kết nối.
-10. **Discovery cập nhật endpoint set**: các proxy/client ngừng dùng endpoint đã rời sau thời gian hội tụ.
+1. **Instance starts up**: loads config, creates connection pools, prepares needed caches, runs startup tasks.
+2. **Registers or is discovered**: registry/control plane learns the new endpoint exists.
+3. **Evaluated for readiness**: endpoint only becomes eligible after passing appropriate checks.
+4. **Load balancer receives updated list**: endpoint set changes via watch/push/poll, DNS, or service registry.
+5. **Client issues request**: routing system filters endpoints by route, version, zone, health, and policy.
+6. **Selection algorithm picks target**: uses round robin, weighted choice, least outstanding requests, or another policy.
+7. **Sends and observes**: establishes or reuses connection, tracks duration, success/failure, and overload signs.
+8. **Handles failures**: timeouts, retries to another endpoint when safe, ejection, or weight reduction per policy.
+9. **Instance prepares to leave**: transitions to Not Ready, stops accepting new requests, drains running requests, then closes connections.
+10. **Discovery updates endpoint set**: proxies/clients stop using the departed endpoint after convergence time.
 
-### 3.1. Control plane và data plane
+### 3.1. Control plane and data plane
 
-- **Control plane:** cung cấp cấu hình route, membership, endpoint discovery, chính sách và thông tin phiên bản.
-- **Data plane:** trực tiếp chuyển request/packet tới endpoint và thu thập kết quả.
+- **Control plane:** supplies route configs, membership, endpoint discovery, policies, and version info.
+- **Data plane:** directly forwards requests/packets to endpoints and collects outcomes.
 
-Ví dụ, Kubernetes control plane cập nhật đối tượng Service/EndpointSlice; các thành phần data plane như kube-proxy hoặc một implementation khác thực hiện chuyển tiếp lưu lượng. Với service mesh, control plane có thể phân phối endpoints và policy tới các sidecar/ambient proxies.
+For example, the Kubernetes control plane updates Service/EndpointSlice objects; data-plane components such as kube-proxy or another implementation forward traffic. In a service mesh, the control plane can distribute endpoints and policies to sidecar/ambient proxies.
 
-Phân biệt hai mặt phẳng giúp chẩn đoán: “pod Ready nhưng proxy chưa nhận endpoint mới” là vấn đề hội tụ discovery/config; “proxy biết endpoint nhưng luôn chọn instance nóng” lại có thể là thuật toán, connection pooling hoặc chỉ số tải.
+Separating the two planes helps diagnosis: “pod is Ready yet proxy hasn't received the new endpoint” is a discovery/config convergence issue; “proxy knows the endpoint yet always picks the hot instance” may be an algorithm, connection pooling, or load metric issue.
 
-## 4. Các vị trí triển khai load balancer
+## 4. Load Balancer Deployment Locations
 
 ### 4.1. Server-side load balancing
 
-Client gọi một địa chỉ logic/virtual IP/proxy. Load balancer đứng ở phía hạ tầng và chọn backend.
+Clients call a logical address/virtual IP/proxy. The load balancer sits in infrastructure and selects the backend.
 
 ```mermaid
 flowchart LR
@@ -107,13 +107,13 @@ flowchart LR
     LB --> S3["Service Replica 3"]
 ```
 
-**Ưu điểm:** client đơn giản, chính sách nhất quán ở proxy, hỗ trợ tập trung quan sát, TLS termination và routing.
+**Pros:** simple clients, consistent policies at the proxy, centralized observability, TLS termination, and routing.
 
-**Đánh đổi:** thêm hop và thành phần vận hành. Nếu triển khai một proxy duy nhất không có dự phòng, nó trở thành điểm lỗi đơn lẻ; cần kiến trúc HA phù hợp. Cấu hình sai ở LB tập trung có thể ảnh hưởng nhiều service.
+**Trade-offs:** extra hop and operational component. If deployed as a single proxy without redundancy, it becomes a single point of failure; proper HA architecture is needed. Misconfiguration in a centralized LB can impact multiple services.
 
 ### 4.2. Client-side load balancing
 
-Client hoặc thư viện SDK lấy danh sách endpoints và tự chọn một đích:
+The client or SDK library fetches the endpoint list and picks a target itself:
 
 ```mermaid
 flowchart LR
@@ -123,278 +123,278 @@ flowchart LR
     Client --> S3["Inventory 3"]
 ```
 
-**Ưu điểm:** không bắt buộc thêm hop qua proxy và có thể kết hợp metadata/cân bằng tải ngay ở caller.
+**Pros:** avoids a mandatory proxy hop and can combine metadata/load balancing right in the caller.
 
-**Đánh đổi:** logic health/routing nằm trong nhiều client; cần cập nhật thư viện và cấu hình nhất quán. Cần kiểm soát cache endpoint, version và cách xử lý khi registry không sẵn sàng.
+**Trade-offs:** health/routing logic lives across many clients; libraries and configs must stay consistent. Must manage endpoint caches, versions, and behavior when the registry is unavailable.
 
-### 4.3. Layer 4 (L4) và Layer 7 (L7)
+### 4.3. Layer 4 (L4) and Layer 7 (L7)
 
-| Đặc điểm | L4 | L7 |
+| Characteristic | L4 | L7 |
 | --- | --- | --- |
-| Đơn vị điều phối phổ biến | Kết nối/flow TCP hoặc UDP | HTTP/gRPC request/stream tùy proxy |
-| Thông tin có thể dùng | IP, port, protocol, connection state | Host, path, headers, method, status, metadata |
-| Routing theo HTTP path | Thường không | Có |
-| Health/rate limit theo ứng dụng | Hạn chế hoặc qua cơ chế bổ sung | Linh hoạt hơn |
-| Phù hợp | Chuyển tiếp kết nối hiệu quả, giao thức không cần inspect | API routing, canary, auth, header-based routing |
-| Cạm bẫy | Kết nối dài tạo phân phối request lệch | Chi phí xử lý cao hơn, cấu hình phức tạp |
+| Typical scheduling unit | TCP or UDP connection/flow | HTTP/gRPC request/stream depending on proxy |
+| Available information | IP, port, protocol, connection state | Host, path, headers, method, status, metadata |
+| Routing by HTTP path | Usually no | Yes |
+| App-level health/rate limiting | Limited or via add-ons | More flexible |
+| Best suited for | Efficient connection forwarding, protocols not needing inspection | API routing, canary, auth, header-based routing |
+| Pitfalls | Long-lived connections cause skewed request distribution | Higher processing cost, complex configuration |
 
-Một kết nối có thể mang nhiều requests. L4 chia kết nối đều **không bảo đảm requests đều** nếu một số kết nối gửi nhiều traffic hơn. HTTP/2/gRPC multiplexing có thể làm đặc điểm này rõ rệt.
+One connection can carry many requests. L4 splitting connections evenly **does not guarantee even requests** if some connections send more traffic. HTTP/2/gRPC multiplexing makes this trait pronounced.
 
-### 4.4. Nhiều tầng cân bằng tải
+### 4.4. Multiple load balancing layers
 
-Một luồng có thể đi qua Cloud LB → Ingress/API Gateway → Service Mesh → Backend. Mỗi tầng có mục đích khác nhau: external access, authentication, routing theo path/tenant, hay traffic nội bộ.
+A flow might pass through Cloud LB → Ingress/API Gateway → Service Mesh → Backend. Each layer serves a different purpose: external access, authentication, path/tenant routing, or internal traffic.
 
-Khi debug, hãy biết **tầng nào có quyền lựa chọn backend và health signal nào nó sử dụng**. Cùng một request có thể được cân bằng ở nhiều tầng; nếu hai tầng đều retry, số attempts có thể tăng khó kiểm soát.
+When debugging, know **which layer owns backend selection and which health signals it uses**. A single request can be balanced at multiple layers; if two layers both retry, attempts can multiply uncontrollably.
 
-## 5. Health-aware routing: “khỏe” gồm những tín hiệu nào?
+## 5. Health-Aware Routing: Which Signals Define “Healthy”?
 
-### 5.1. Liveness, readiness và startup
+### 5.1. Liveness, readiness, and startup
 
-Ba loại tín hiệu thường được dùng trong orchestration:
+Three signal types commonly used in orchestration:
 
-**Liveness probe** kiểm tra ứng dụng còn có thể tiến triển không. Thất bại có thể dẫn đến restart container. Không dùng nó để buộc restart mỗi khi một dependency bên ngoài chập chờn; nếu mọi pod đồng loạt restart do database tạm lỗi, sự cố có thể nặng hơn.
+**Liveness probe** checks whether the app can still make progress. Failure may trigger a container restart. Do not use it to force restarts whenever an external dependency flickers; if all pods restart simultaneously due to a brief database glitch, the incident worsens.
 
-**Readiness probe** kiểm tra ứng dụng có nên nhận request mới hay không. Thất bại nên khiến instance ra khỏi tập endpoint có thể định tuyến, trong khi process có thể tiếp tục chạy để tự hồi phục.
+**Readiness probe** checks whether the app should receive new requests. Failure should remove the instance from the routable endpoint set while letting the process keep running to recover.
 
-**Startup probe** bảo vệ ứng dụng khởi động chậm khỏi bị liveness/readiness đánh giá quá sớm theo cơ chế tương ứng trong Kubernetes. Khi startup chưa thành công, những probe liên quan không nên ép tiến trình xử lý như đã khởi động xong.
+**Startup probe** protects slow-starting apps from being evaluated too early by liveness/readiness per Kubernetes behavior. While startup has not succeeded, those probes should not treat the process as finished starting.
 
-| Tình huống | Liveness | Readiness | Giải thích |
+| Scenario | Liveness | Readiness | Explanation |
 | --- | --- | --- | --- |
-| Process khỏe, đã tải xong cấu hình | OK | OK | Có thể nhận tải |
-| Process đang warm up và chưa sẵn sàng | Có thể OK | Fail | Đợi trước khi đưa vào route |
-| Process deadlock, không còn tiến triển | Fail | Thường Fail | Cần restart sau ngưỡng phù hợp |
-| Một dependency không thiết yếu tạm lỗi | OK | Có thể OK | Hệ thống vẫn có thể phục vụ mức giảm chất lượng |
-| Dependency bắt buộc cho mọi request bị gián đoạn | Có thể OK | Có thể Fail | Tránh gửi request chắc chắn thất bại, nhưng phải cân nhắc outage toàn cục |
-| Instance đang draining khi rolling deploy | OK cho tới khi kết thúc | Fail | Không thêm request mới; hoàn thành in-flight |
+| Process healthy, config loaded | OK | OK | Can receive traffic |
+| Process warming up and not ready | May be OK | Fail | Wait before adding to routing |
+| Process deadlocked, making no progress | Fail | Usually Fail | Needs restart after threshold |
+| Non-essential dependency temporarily failing | OK | May be OK | System can still serve degraded |
+| Dependency mandatory for all requests disrupted | May be OK | May Fail | Avoid sending requests certain to fail, yet weigh global outage risk |
+| Instance draining during rolling deploy | OK until exit | Fail | No new requests; finish in-flight |
 
-**Không đồng nhất readiness với một truy vấn database đơn giản chạy mỗi giây**. Nếu một DB dùng chung lỗi làm tất cả instance đồng loạt Not Ready, load balancer có thể không còn upstream nào. Đôi khi trả lỗi có kiểm soát và giữ một số endpoint trong tập còn phù hợp hơn với yêu cầu phục hồi; tùy ứng dụng phải thiết kế readiness theo **khả năng phục vụ thật**, không theo một checklist máy móc.
+**Do not equate readiness with a simple database query run every second**. If a shared DB failure makes every instance Not Ready at once, the load balancer may have zero upstreams left. Sometimes returning controlled errors while keeping some endpoints in the set better supports recovery; design readiness around **true serving ability**, not a mechanical checklist.
 
 ### 5.2. Active health checks
 
-LB/proxy định kỳ gọi endpoint /health, /ready hoặc thực hiện TCP probe. Các tham số quan trọng:
+The LB/proxy periodically calls `/health`, `/ready`, or performs TCP probes. Important parameters:
 
-- Probe interval và timeout.
-- Ngưỡng thất bại liên tiếp để đánh dấu unhealthy.
-- Ngưỡng thành công liên tiếp để đưa trở lại.
-- Phân biệt lỗi kết nối với HTTP status nghiệp vụ.
-- Tần suất probe có phù hợp số replicas và quy mô cluster không.
-- Có xác thực/giới hạn truy cập health endpoint mà vẫn cho control plane truy cập hợp lệ.
+- Probe interval and timeout.
+- Consecutive failures threshold to mark unhealthy.
+- Consecutive successes threshold to restore.
+- Distinguishing connection errors from business HTTP statuses.
+- Whether probe frequency fits replica count and cluster scale.
+- Auth/access limits on health endpoints while allowing legitimate control-plane probes.
 
-Nếu probe quá thưa, endpoint lỗi có thể vẫn nhận traffic lâu. Nếu probe quá gắt, jitter mạng hoặc GC pause ngắn có thể làm instance bị eject liên tục.
+If probes are too infrequent, broken endpoints may keep receiving traffic for too long. If probes are too strict, network jitter or brief GC pauses can cause continuous endpoint ejection.
 
-### 5.3. Passive health và outlier detection
+### 5.3. Passive health and outlier detection
 
-Thay vì chỉ dựa vào probe, proxy có thể dùng quan sát từ request thật:
+Rather than relying solely on probes, proxies can use observations from live requests:
 
-- Connection failures hoặc reset.
-- Server errors thuộc loại phản ánh backend hỏng.
-- Timeout vượt ngưỡng.
-- Success rate bất thường so với nhóm.
-- Latency tăng cao có tương quan với saturation.
+- Connection failures or resets.
+- Server errors indicating a broken backend.
+- Timeouts exceeding threshold.
+- Abnormal success rate compared to the peer group.
+- Elevated latency correlated with saturation.
 
-**Cẩn thận với phân loại lỗi.** HTTP 4xx do client gửi dữ liệu không hợp lệ thường không phải lý do eject backend. Không gộp mọi lỗi nghiệp vụ vào tín hiệu instance unhealthy.
+**Be careful with error classification.** HTTP 4xx from invalid client input is generally not a reason to eject a backend. Do not lump all business errors into unhealthy-instance signals.
 
-Outlier ejection thường cần:
+Outlier ejection typically needs:
 
-- Cửa sổ quan sát và ngưỡng tối thiểu có đủ mẫu.
-- Thời gian eject có giới hạn.
-- Thử đưa lại sau khi nghỉ và quan sát phục hồi.
-- Giới hạn tỷ lệ endpoint được eject để tránh tự loại toàn bộ capacity.
-- Kết hợp active check khi phù hợp.
+- Observation window and minimum sample count.
+- Bounded ejection duration.
+- Re-entry trial after cooldown with recovery observation.
+- Cap on maximum percentage of endpoints ejected to avoid wiping out total capacity.
+- Combination with active checks where suitable.
 
-### 5.4. Hysteresis và flapping
+### 5.4. Hysteresis and flapping
 
-Một endpoint liên tục đổi Ready ↔ Not Ready có thể gây **flapping**: các LB cập nhật membership liên tục, tải dồn vào replica còn lại và làm tình hình xấu hơn. Dùng ngưỡng nhiều lần, thời gian ổn định và ramp-up có kiểm soát.
+An endpoint repeatedly flipping Ready ↔ Not Ready can cause **flapping**: LBs constantly update membership, load piles onto remaining replicas, and things worsen. Use multi-attempt thresholds, stabilization windows, and controlled ramp-up.
 
-Không nên dùng timeout probe cực ngắn nếu startup, mạng và GC có dao động bình thường cao hơn ngưỡng đó.
+Do not set ultra-short probe timeouts if normal startup, network, and GC jitter exceed that threshold.
 
-## 6. Các thuật toán cân bằng tải thường gặp
+## 6. Common Load Balancing Algorithms
 
 ### 6.1. Round robin
 
-Lần lượt chọn A, B, C rồi quay lại A trong tập endpoint đủ điều kiện.
+Cycles through A, B, C, then back to A within the eligible endpoint set.
 
-**Phù hợp:** backend tương đối đồng nhất, request có chi phí gần nhau và không cần session affinity.
+**Good fit:** relatively homogeneous backends, comparable request costs, no session affinity required.
 
-**Điểm yếu:** chỉ đếm số lượt chọn, không biết request nào tốn 2 ms và request nào tốn 20 giây. Nếu một instance xử lý chậm mà vẫn Ready, round robin có thể tiếp tục cấp nhiều request làm hàng đợi của instance đó tăng.
+**Weakness:** only counts turns, unaware which request takes 2 ms vs. 20 seconds. If an instance is slow yet still Ready, round robin keeps feeding it requests and grows its queue.
 
 ### 6.2. Weighted round robin
 
-Mỗi endpoint được cấp trọng số tương đối, ví dụ A:B:C = 2:1:1, vì A có năng lực xử lý cao hơn hoặc đang ở giai đoạn canary/ramp-up.
+Each endpoint gets a relative weight, e.g., A:B:C = 2:1:1, because A has higher capacity or is in canary/ramp-up.
 
-Trọng số không đảm bảo tỉ lệ request hoàn toàn chính xác ở mọi cửa sổ thời gian, nhất là khi thành phần tự cân bằng phân tán và lưu lượng nhỏ. Đừng dùng trọng số để che thiếu capacity kéo dài hoặc một instance thường xuyên lỗi.
+Weights do not guarantee exact request ratios over every time window, especially with distributed balancers and low traffic. Do not use weights to mask chronic under-capacity or a frequently failing instance.
 
 ### 6.3. Least connections / least outstanding requests
 
-Chọn endpoint có số kết nối hoặc yêu cầu đang xử lý ít hơn.
+Picks the endpoint with fewer active connections or in-flight requests.
 
-- **Least connections** hữu ích khi kết nối đại diện tương đối tốt cho tải.
-- **Least requests** phù hợp hơn nếu một kết nối có thể mang nhiều HTTP/2 requests.
+- **Least connections** helps when connections correlate well with load.
+- **Least requests** fits better when one connection carries many HTTP/2 requests.
 
-Các thuật toán này cần thống kê đang xử lý đúng và có thể bị ảnh hưởng bởi request dài, stream không kết thúc hoặc kết nối idle. Một endpoint có ít request đang xử lý **không nhất thiết khỏe** nếu nó vừa restart hoặc liên tục fail nhanh.
+These algorithms require accurate in-flight accounting and can be skewed by long requests, unclosed streams, or idle connections. An endpoint with few in-flight requests is **not necessarily healthy** if it just restarted or continuously fails fast.
 
 ### 6.4. Power of Two Choices (P2C)
 
-Chọn ngẫu nhiên hai endpoint từ tập hợp đủ điều kiện, rồi chọn endpoint có tải ước lượng thấp hơn. Đây là một chiến lược cân bằng tốt giữa khả năng phân phối và chi phí theo dõi tập backend, đặc biệt với số instance lớn.
+Randomly samples two endpoints from the eligible set, then selects the one with lower estimated load. This balances distribution quality and backend tracking cost well, especially with large instance counts.
 
-Ví dụ nếu lấy hai endpoint có outstanding requests lần lượt 4 và 11 thì chọn endpoint 4; ở lần tiếp theo chọn lại cặp khác. Cần bổ sung tie-breaker, weighting và tiêu chí eligibility theo hệ thống.
+For example, if two sampled endpoints have 4 and 11 outstanding requests respectively, select the one with 4; on the next request pick another pair. Add tie-breakers, weighting, and eligibility criteria per system needs.
 
-### 6.5. Random và weighted random
+### 6.5. Random and weighted random
 
-Chọn một endpoint ngẫu nhiên, có thể theo trọng số. Đơn giản, không cần state toàn cục, thường hoạt động ổn khi lưu lượng lớn và replicas đồng nhất. Với request rất ít hoặc workloads lệch, phân phối có thể không đều trong khoảng ngắn.
+Selects an endpoint randomly, optionally weighted. Simple, requires no global state, and usually works well under high traffic and homogeneous replicas. With very low traffic or skewed workloads, short-term distribution can be uneven.
 
 ### 6.6. Consistent hashing / rendezvous hashing
 
-Từ một khóa như tenantId hoặc sessionId, ánh xạ nhiều request về một endpoint tương đối ổn định. Hữu ích cho cache locality, session affinity hoặc workload cần giảm việc di chuyển key khi membership thay đổi.
+From a key like `tenantId` or `sessionId`, maps related requests to a relatively stable endpoint. Useful for cache locality, session affinity, or workloads minimizing key movement on membership changes.
 
-**Đánh đổi:** một tenant nóng có thể gây hotspot; replica rời hệ thống làm key phải chuyển, dữ liệu cache có thể lạnh. Không dùng hash pinning để thay thế thiết kế stateful persistence hoặc bảo đảm giao dịch. Nếu gắn session vào replica, cần chính sách failover khi replica ấy mất.
+**Trade-offs:** a hot tenant can create a hotspot; a departing replica shifts keys and causes cold caches. Do not use hash pinning to replace stateful persistence or transaction guarantees. If pinning sessions to replicas, define failover behavior when that replica is lost.
 
 ### 6.7. Latency-aware / EWMA
 
-Ước lượng latency gần đây hoặc sử dụng chỉ số tải để giảm chọn backend có tín hiệu xử lý chậm. Thường cần số lượng mẫu đủ, smoothing, giới hạn trọng số và phân biệt lỗi do network với backend.
+Estimates recent latency or uses load metrics to reduce picking slow backends. Usually requires sufficient samples, smoothing, weight bounds, and separating network errors from backend slowness.
 
-Không nên mặc định chọn endpoint có latency trung bình thấp nhất nếu đo trên request types khác nhau. Một instance nhận request nhẹ sẽ có latency thấp hơn dù không có capacity tốt hơn.
+Do not blindly pick the endpoint with the lowest average latency across heterogeneous request types. An instance handling lightweight requests will look faster without actually having better capacity.
 
-### 6.8. So sánh nhanh
+### 6.8. Quick comparison
 
-| Thuật toán | Ưu điểm | Rủi ro / điều kiện |
+| Algorithm | Pros | Risks / Conditions |
 | --- | --- | --- |
-| Round robin | Dễ hiểu, ít state | Không nhận biết độ dài request |
-| Weighted RR | Hỗ trợ capacity khác nhau | Trọng số cần đúng và được cập nhật |
-| Least connections | Cân bằng kết nối dài | Không phản ánh số request trên HTTP/2 |
-| Least outstanding | Xem số request đang xử lý | Cần accounting chính xác; có thể bị fast-failure đánh lừa |
-| P2C | Chi phí thấp, phân bố tốt | Cần tập chọn và load estimate hợp lý |
-| Random | Đơn giản, phân tán | Độ lệch ở traffic nhỏ |
-| Consistent hash | Duy trì locality/affinity | Hot keys, failover và tái phân phối |
-| Latency-aware | Thích nghi với performance | Phải tránh nhiễu và bias loại request |
+| Round robin | Easy to understand, minimal state | Unaware of request duration |
+| Weighted RR | Supports differing capacities | Weights must be accurate and kept current |
+| Least connections | Balances long-lived connections | Does not reflect request count on HTTP/2 |
+| Least outstanding | Accounts for active requests | Needs accurate accounting; can be fooled by fast-failures |
+| P2C | Low cost, good distribution | Needs valid candidate set and load estimate |
+| Random | Simple, distributed | Skew at low traffic |
+| Consistent hash | Preserves locality/affinity | Hot keys, failover, and redistribution |
+| Latency-aware | Adapts to performance | Must avoid noise and request-type bias |
 
-Không có thuật toán tốt nhất cho tất cả dịch vụ. Với API đồng nhất và stateless, round robin/P2C có thể đủ. Với xử lý yêu cầu có thời lượng biến động lớn, least outstanding thường đáng thử. Với sessions/tenants có locality, có thể cân nhắc hash và cơ chế chống hotspot.
+There is no best algorithm for all services. For homogeneous stateless APIs, round robin/P2C may suffice. For workloads with widely varying request durations, least outstanding is often worth trying. For sessions/tenants needing locality, consider hashing with hotspot protections.
 
-## 7. Ví dụ định lượng: ba replicas, một replica lỗi
+## 7. Quantitative Example: Three Replicas, One Replica Fails
 
-Giả sử Inventory nhận khoảng **600 requests/giây**, có ba instances A, B, C có năng lực tương đương trong điều kiện bình thường.
+Suppose Inventory receives around **600 requests/second**, with three instances A, B, C of equal capacity under normal conditions.
 
-Trước sự cố, round robin có thể hướng xấp xỉ 200 req/s tới mỗi instance. Nếu C chuyển Not Ready và bị loại kịp thời, hai instance A và B phải tiếp nhận tổng 600 req/s, tương đương xấp xỉ 300 req/s mỗi instance nếu tải và thuật toán cân bằng đều.
+Before the incident, round robin sends roughly 200 req/s to each instance. If C turns Not Ready and is removed promptly, A and B must absorb all 600 req/s, roughly 300 req/s each if load and the algorithm balance evenly.
 
-**Điểm rủi ro:** nếu mỗi instance chỉ duy trì được 250 req/s ở latency mục tiêu, hệ thống không đủ capacity sau khi mất một replica. Health-aware routing có thể tránh gửi traffic tới instance lỗi nhưng **không tạo ra capacity mới**. Cần dự phòng N+1, auto-scaling, rate limiting, graceful degradation hoặc giới hạn tải.
+**Risk point:** if each instance can only sustain 250 req/s at target latency, the system lacks enough capacity after losing one replica. Health-aware routing avoids sending traffic to the broken instance, yet **does not create new capacity**. You need N+1 headroom, auto-scaling, rate limiting, graceful degradation, or load shedding.
 
-Nếu C chưa bị loại, một phần request có thể tiếp tục timeout. Nếu mỗi request timeout rồi client retry qua A/B, tổng số attempts và độ trễ có thể tăng, khiến cả A/B quá tải. Vì vậy việc loại endpoint lỗi phải đi cùng chính sách **retry budget và overload protection**.
+If C has not been ejected yet, some requests may continue timing out. If every timed-out request is retried by clients onto A/B, total attempts and latency climb, overloading A and B as well. Thus failing-endpoint removal must be paired with **retry budgets and overload protection**.
 
-## 8. Chọn endpoint trước khi chọn thuật toán
+## 8. Filter Endpoints Before Running Selection
 
-Một bộ cân bằng tải tốt không nên chạy round robin trên **toàn bộ danh sách đã đăng ký** rồi mới kiểm tra health. Hãy xác định tập **eligible** trước:
+A good load balancer should not run round robin over **the entire registered list** and only check health afterward. Determine the **eligible** set first:
 
-1. Dịch vụ và route có khớp không?
-2. Endpoint có thuộc phiên bản/nhóm traffic được phép không?
-3. Có Ready/healthy theo tín hiệu phù hợp không?
-4. Có trong vùng/zone được ưu tiên và có đủ capacity không?
-5. Có đang draining, ejected hoặc bị giới hạn concurrency không?
-6. Có chính sách routing đặc biệt như sticky session, canary hoặc regulatory locality không?
+1. Do service and route match?
+2. Does the endpoint belong to an allowed version/traffic group?
+3. Is it Ready/healthy per appropriate signals?
+4. Is it in a preferred zone with available capacity?
+5. Is it draining, ejected, or concurrency-capped?
+6. Are there special routing policies like sticky sessions, canary, or regulatory locality?
 
-Sau khi lọc mới áp dụng lựa chọn có trọng số/tải.
+Apply weighted/load selection only after filtering.
 
-**Không phải mọi trạng thái đều nhị phân.** Một endpoint có thể healthy nhưng capacity thấp vì đang warm up; thay vì nhận full traffic ngay có thể tăng dần trọng số. Một endpoint đang drain vẫn có thể hoàn tất request cũ nhưng không nhận request mới.
+**Not every state is binary.** An endpoint may be healthy yet low-capacity while warming up; instead of taking full traffic immediately, ramp up its weight gradually. A draining endpoint can finish old requests while taking no new ones.
 
-### 8.1. Khi không còn endpoint nào eligible
+### 8.1. When no eligible endpoints remain
 
-Đây là một tình huống phải có chính sách rõ:
+This scenario requires an explicit policy:
 
-- **Fail closed / fast fail:** trả lỗi nhanh, chẳng hạn 503 khi không có backend; tránh tiếp tục gửi tới endpoint biết chắc hỏng.
-- **Fail open có giới hạn:** một số hệ thống cho phép thử lại endpoint đã bị đánh dấu unhealthy như biện pháp cuối cùng. Có thể giúp phục hồi khi health probe sai, nhưng cũng có thể trút tải vào backend thật sự hỏng.
-- **Fallback/degraded mode:** dùng cache, read-only path hoặc response giảm chức năng nếu nghiệp vụ cho phép.
-- **Queue/reject:** tiếp nhận bất đồng bộ hoặc từ chối có kiểm soát nếu không thể phục vụ ngay.
+- **Fail closed / fast fail:** return an error quickly, e.g., 503 when no backend exists; avoid continuing to send traffic to known broken endpoints.
+- **Bounded fail open:** some systems allow falling back to endpoints marked unhealthy as a last resort. This can recover from bad health probes, yet can also hammer genuinely broken backends.
+- **Fallback/degraded mode:** serve from cache, read-only path, or degraded response if business rules permit.
+- **Queue/reject:** accept asynchronously or reject cleanly if immediate serving is impossible.
 
-Chính sách này phải được quyết định theo **tính chất nghiệp vụ**, không chỉ theo cấu hình mặc định của proxy. Với thanh toán, “thử lại tất cả backend và nhân đôi requests” có thể nguy hiểm hơn trả trạng thái Pending/Unknown rồi đối soát.
+This policy must be chosen by **business semantics**, not just proxy defaults. For payments, “retry all backends and duplicate requests” can be far more dangerous than returning Pending/Unknown and reconciling.
 
-## 9. Health check phải phản ánh khả năng phục vụ thật
+## 9. Health Checks Must Reflect Real Serving Capability
 
-### 9.1. Endpoint trả 200 chưa chắc đủ khỏe
+### 9.1. An endpoint returning 200 is not necessarily healthy enough
 
-Giả sử /health trả 200 vì JVM vẫn sống, nhưng:
+Suppose `/health` returns 200 because the JVM is still alive, yet:
 
-- Thread pool nhận request đã cạn.
-- Database connection pool không còn connection khả dụng.
-- Event loop bị nghẽn.
-- Có hàng nghìn request chờ phía trước.
-- Instance bị memory pressure và liên tục GC pause.
-- Dependency bắt buộc cho use case cụ thể không sẵn sàng.
+- The request thread pool is exhausted.
+- The database connection pool has no available connections.
+- The event loop is blocked.
+- Thousands of requests are queued ahead.
+- The instance suffers memory pressure and constant GC pauses.
+- A dependency required for the specific use case is unavailable.
 
-Một readiness endpoint chỉ kiểm tra process có thể đưa traffic vào instance không còn capacity.
+A readiness endpoint that only checks process existence can keep routing traffic to an instance with zero capacity.
 
-Cần kết hợp active readiness với **passive metrics và overload protection**: concurrency limit, queue depth, error rate, timeout và một số tín hiệu saturation. Không phải đo mọi chỉ số trong một health endpoint; probe quá nặng hoặc phụ thuộc nhiều nơi có thể tự gây outage.
+Combine active readiness with **passive metrics and overload protection**: concurrency limits, queue depth, error rates, timeouts, and saturation signals. Do not measure every metric inside one health endpoint; overly heavy or wide-dependency probes can trigger outages themselves.
 
-### 9.2. Readiness theo chức năng
+### 9.2. Functional readiness
 
-Một instance có thể phục vụ read-only requests nhưng không xử lý write transactions. Nếu router và API contract hỗ trợ, có thể tạo pools hoặc routes riêng cho read/write. Nếu một readiness duy nhất cho toàn service, phải xác định **yêu cầu tối thiểu** mà service được coi là sẵn sàng phục vụ.
+An instance may serve read-only requests while unable to process write transactions. If routers and API contracts allow, separate pools or routes can exist for read/write. If one readiness signal covers the entire service, define the **minimum requirement** for the service to be deemed ready.
 
-Đừng định nghĩa readiness trả OK khi chỉ một endpoint tiện lợi còn hoạt động, trong khi phần lớn traffic trọng yếu sẽ lỗi.
+Do not define readiness as OK merely because one trivial endpoint works while most critical traffic will fail.
 
-### 9.3. Hysteresis và ramp-up
+### 9.3. Hysteresis and ramp-up
 
-Một điểm endpoint hồi phục có thể chưa đủ cache warm, connection pool còn lạnh và JIT chưa tối ưu. Đẩy ngay 100% tỷ lệ tải tương đương những replica lâu năm có thể làm nó timeout rồi bị eject lần nữa.
+A recovering endpoint may still have cold caches, cold connection pools, and unoptimized JIT. Immediately sending 100% of steady-state replica share can make it time out and get ejected again.
 
-Có thể áp dụng:
+Consider applying:
 
-- Một số lần probe thành công liên tiếp.
-- Slow start: trọng số từ nhỏ lên mức chuẩn.
-- Connection pool warm-up có giới hạn.
-- Khả năng ramp-up dựa trên latency/concurrency thực.
-- Thời gian eject tối thiểu và đưa trở lại có kiểm soát.
+- Multiple consecutive probe successes.
+- Slow start: ramping weight from low up to normal.
+- Bounded connection pool warm-up.
+- Ramp-up keyed to actual latency/concurrency.
+- Minimum ejection duration and controlled re-entry.
 
-Những cơ chế này giúp tránh **thundering herd** sau khi nhiều replicas khởi động lại đồng thời.
+These mechanisms help prevent **thundering herds** after multiple replicas restart simultaneously.
 
-## 10. Connection pooling, HTTP/2 và phân phối lệch
+## 10. Connection Pooling, HTTP/2, and Skewed Distribution
 
-Nhiều chẩn đoán “LB không đều” thực ra do **đơn vị cân bằng không trùng đơn vị đo**.
+Many “uneven LB” diagnoses are actually caused by **mismatch between the balancing unit and the measurement unit**.
 
-### 10.1. Balancing per connection và per request
+### 10.1. Balancing per connection vs. per request
 
-Một TCP connection có thể sống hàng phút và gửi hàng nghìn HTTP requests. Nếu L4 load balancer chọn backend **khi kết nối được tạo**, những requests trên kết nối ấy có thể tiếp tục đi cùng backend dù replicas mới xuất hiện.
+One TCP connection can live for minutes and carry thousands of HTTP requests. If an L4 load balancer picks a backend **when the connection opens**, requests over that connection continue hitting the same backend even when new replicas appear.
 
-Vì vậy:
+Therefore:
 
-- Phân phối số **TCP connections** không đồng nghĩa phân phối request/s.
-- Client có vài kết nối dài có thể ghim traffic vào vài backend.
-- HTTP/2 multiplexing và gRPC long-lived channels làm hiện tượng này rõ hơn.
-- Khi thêm replicas, backend mới có thể chưa nhận nhiều traffic nếu kết nối cũ không được tái cân bằng.
+- Balancing **TCP connection count** does not mean balancing requests/sec.
+- Clients with a few long-lived connections can pin traffic onto a few backends.
+- HTTP/2 multiplexing and long-lived gRPC channels accentuate this effect.
+- After adding replicas, new backends may receive little traffic unless older connections rebalance.
 
-### 10.2. gRPC và client-side balancing
+### 10.2. gRPC and client-side balancing
 
-Với gRPC, một channel có thể giữ nhiều HTTP/2 streams. Cấu hình resolver và LB policy quyết định có chọn nhiều subchannels/backend hay bám vào một kết nối. Nếu chỉ có một connection tới một virtual IP L4, phân phối thực có thể khác kỳ vọng.
+With gRPC, one channel can carry many HTTP/2 streams. Resolver and LB policy configs determine whether multiple subchannels/backends are used or traffic sticks to one connection. If there is only a single connection to an L4 virtual IP, actual distribution may diverge from expectations.
 
-Cần đo:
+Measure:
 
-- Số active connections/channels theo backend.
+- Active connections/channels per backend.
 - Requests/streams per backend.
-- Connection age và quá trình reconnect.
-- Endpoint set client đang dùng.
-- Policy (pick-first, round-robin hoặc policy khác nếu thư viện hỗ trợ).
+- Connection age and reconnect activity.
+- The endpoint set the client is using.
+- Policy (`pick-first`, `round-robin`, or another policy if supported by the library).
 
-Không thay đổi connection churn một cách tùy tiện: thiết lập kết nối/TLS mới quá thường xuyên cũng tạo overhead. Khi cần phân phối ở cấp request, chọn cơ chế hỗ trợ request-aware routing.
+Do not arbitrarily force high connection churn: establishing new connections/TLS sessions too frequently also adds overhead. When request-level distribution is needed, pick mechanisms supporting request-aware routing.
 
-### 10.3. DNS caching và endpoint staleness
+### 10.3. DNS caching and endpoint staleness
 
-Nếu client tự resolve DNS trả về nhiều IP nhưng chỉ dùng IP đầu tiên hoặc cache quá lâu, việc thêm/xóa instances không được phản ánh kịp.
+If a client resolves DNS returning multiple IPs yet only uses the first IP or caches too long, added/removed instances are not reflected promptly.
 
-Các yếu tố cần xem:
+Check:
 
-- DNS TTL và resolver behavior trong runtime.
-- Caching riêng của SDK, JVM hoặc HTTP client.
-- DNS trả về virtual IP hay danh sách pod/instance IP.
-- Cơ chế watch/refresh của service registry.
-- Thời gian hội tụ từ endpoint bị xóa đến khi client ngừng gọi.
+- DNS TTL and resolver behavior in the runtime.
+- Custom caching in the SDK, JVM, or HTTP client.
+- Whether DNS returns a virtual IP or a list of pod/instance IPs.
+- Watch/refresh mechanisms of the service registry.
+- Convergence time from endpoint removal until the client stops calling it.
 
-**DNS round robin không tự thay thế health-aware request balancing**. Nó phụ thuộc resolver, TTL, thứ tự IP, reuse connection và cách client xử lý IP lỗi.
+**DNS round robin does not replace health-aware request balancing**. It depends on resolvers, TTLs, IP ordering, connection reuse, and how clients handle failing IPs.
 
-## 11. Timeout, retry và failover
+## 11. Timeouts, Retries, and Failover
 
-### 11.1. Failover khác với retry vô hạn
+### 11.1. Failover differs from infinite retries
 
-**Failover** là chuyển request/lưu lượng sang instance phù hợp khác khi endpoint đang dùng không thể phục vụ. Có thể diễn ra ngay trước khi gửi do health state đã thay đổi, hoặc sau một lần request thất bại.
+**Failover** shifts requests/traffic to another suitable instance when the current endpoint cannot serve. It can occur before sending because health state changed, or after a request fails.
 
-**Retry** là thử lại một thao tác, có thể tới cùng hoặc khác instance. Hai khái niệm có liên quan nhưng không đồng nghĩa.
+**Retry** re-attempts an operation, potentially to the same or a different instance. The two concepts are related but not synonymous.
 
-Ví dụ:
+Example:
 
 ```mermaid
 sequenceDiagram
@@ -412,87 +412,87 @@ sequenceDiagram
     LB-->>Client: Result
 ```
 
-**Cảnh báo:** A có thể đã commit reservation trước khi timeout. Nếu LB retry B mà business command không idempotent, có thể giữ tồn hai lần. Một chính sách retry an toàn cần xem cả **giao thức, HTTP method, trạng thái đã commit và khóa idempotency nghiệp vụ**, không chỉ HTTP status.
+**Warning:** A may have committed the reservation before timing out. If the LB retries B and the business command is not idempotent, stock could be reserved twice. A safe retry policy must inspect **protocol, HTTP method, commit state, and business idempotency key**, not just HTTP status.
 
-### 11.2. Phân loại lỗi cho retry
+### 11.2. Error classification for retries
 
-| Kết quả | Có nên retry ngay? | Cân nhắc |
+| Outcome | Should retry immediately? | Considerations |
 | --- | --- | --- |
-| Không kết nối được đến endpoint | Có thể, tới backend khỏe khác | Kiểm soát tổng attempts/deadline |
-| HTTP 503 do overload tạm thời | Có thể, nếu có capacity nơi khác | Retry storm có thể làm nặng hơn |
-| HTTP 429 | Tùy chính sách, tôn trọng Retry-After | Dừng/giảm tải thay vì nhân traffic |
-| HTTP 409 do conflict nghiệp vụ | Thường không | Không phải instance unhealthy |
-| HTTP 400/422 do input | Không | Sửa request |
-| Timeout sau khi gửi write request | Nguy cơ outcome unknown | Cần idempotency/reconciliation |
-| GET idempotent gặp lỗi mạng | Thường có thể retry có giới hạn | Vẫn cần deadline/budget |
-| External payment charge | Không retry bừa bằng khóa mới | Idempotency key và đối soát |
+| Cannot connect to endpoint | Possibly, to another healthy backend | Control total attempts/deadline |
+| HTTP 503 from temporary overload | Possibly, if capacity exists elsewhere | Retry storm can worsen overload |
+| HTTP 429 | Per policy, respect Retry-After | Back off/reduce load instead of multiplying traffic |
+| HTTP 409 from business conflict | Usually no | Not an unhealthy instance |
+| HTTP 400/422 from bad input | No | Fix request |
+| Timeout after sending write request | Risk of unknown outcome | Needs idempotency/reconciliation |
+| Idempotent GET network failure | Usually safely retryable within limits | Still needs deadline/budget |
+| External payment charge | Do not blindly retry with new key | Idempotency key and reconciliation |
 
-### 11.3. Deadline tổng
+### 11.3. Overall deadline
 
-Một request có deadline 800 ms không nên cho phép các tầng gọi liên tiếp mỗi tầng timeout 800 ms riêng rồi mới retry thêm ba lần. Cần truyền **remaining deadline**, đồng thời đặt connect timeout, read/response timeout và retry policy sao cho tổng thời gian không vượt budget.
+A request with an 800 ms deadline should not allow consecutive layers to each wait 800 ms on their own and then retry three times. Propagate **remaining deadline**, and set connect timeouts, read/response timeouts, and retry policies so total time stays within budget.
 
-Các biện pháp:
+Measures:
 
-- Tổng số attempts hữu hạn.
-- Retry budget toàn hệ thống hoặc theo client/route.
-- Exponential backoff với jitter.
-- Per-try timeout nhỏ hơn deadline tổng khi thích hợp.
-- Hạn chế retry ở nhiều tầng cùng một lúc.
-- Propagate cancellation khi hệ thống hỗ trợ.
-- Circuit breaker và bulkhead để giới hạn lỗi dây chuyền.
+- Finite total attempts.
+- System-wide or per-client/route retry budgets.
+- Exponential backoff with jitter.
+- Per-try timeout smaller than the overall deadline when suitable.
+- Avoid simultaneous retries across multiple layers.
+- Propagate cancellation where supported by the system.
+- Circuit breakers and bulkheads to contain cascading failures.
 
-**Mỗi lần retry cũng là một request tải lên backend.** Khi đang thiếu capacity, retry có thể đẩy hệ thống vào trạng thái sụp đổ nếu không kiểm soát.
+**Every retry is also another request loading the backend.** During capacity shortages, uncontrolled retries can push the system into collapse.
 
-### 11.4. Hedging và speculative retries
+### 11.4. Hedging and speculative retries
 
-Một số hệ thống gửi thêm một request song song nếu request đầu quá chậm để giảm tail latency. Chiến lược này chỉ phù hợp với các operation an toàn và khi có capacity dư; với writes không idempotent có thể gây side effects trùng.
+Some systems issue a parallel request if the first one is slow to cut tail latency. This strategy only fits safe operations when spare capacity exists; for non-idempotent writes it can cause duplicate side effects.
 
-Không bật hedging cho payment, reservation hoặc mọi POST chỉ vì muốn giảm p99. Cần chứng minh semantics và hạn mức tải.
+Do not enable hedging for payments, reservations, or arbitrary POSTs just to chase lower p99. Prove semantics and load caps first.
 
-## 12. Graceful shutdown và connection draining
+## 12. Graceful Shutdown and Connection Draining
 
-Khi rolling deployment hoặc scale down, một instance không nên biến mất đột ngột trong khi vẫn đang xử lý requests.
+During rolling deployments or scale-downs, an instance should not vanish abruptly while still processing requests.
 
-Quy trình đề xuất:
+Recommended sequence:
 
-1. Nhận tín hiệu chuẩn bị dừng hoặc bắt đầu kế hoạch drain.
-2. Chuyển readiness sang **false**, hoặc để orchestrator cập nhật endpoint condition thích hợp.
-3. Chờ route/discovery/LB hội tụ để hạn chế request mới.
-4. Ngừng nhận request mới nếu có thể; tiếp tục hoàn thành in-flight requests trong thời hạn giới hạn.
-5. Dừng background consumers/schedulers theo chính sách, flush dữ liệu cần bền vững.
-6. Đóng connection và thoát trước khi vượt termination grace period.
+1. Receive termination notice or start drain plan.
+2. Flip readiness to **false**, or let the orchestrator update the appropriate endpoint condition.
+3. Wait for routes/discovery/LBs to converge and stop sending new requests.
+4. Stop accepting new requests where possible; finish in-flight requests within a bounded window.
+5. Stop background consumers/schedulers per policy and flush durable state.
+6. Close connections and exit before exceeding the termination grace period.
 
-Trong thực tế có **race window**: một proxy chưa nhận cập nhật endpoint có thể vẫn gửi request tới instance đang rời. App cần xử lý lịch sự bằng keepalive draining, connection close/GOAWAY (tùy giao thức), retry an toàn hoặc trả lỗi rõ ràng. Không thể trông chờ chỉ một lần đổi readiness tạo ra trạng thái toàn hệ thống đồng bộ ngay.
+In practice there is a **race window**: a proxy that has not yet received the endpoint update may still send requests to a departing instance. The app must handle this gracefully via keepalive draining, connection close/GOAWAY (depending on protocol), safe retries, or clear errors. Do not expect a single readiness flip to synchronize the whole distributed system instantaneously.
 
-### 12.1. Thời gian drain
+### 12.1. Drain duration
 
-Thời gian cần dựa trên:
+Required duration depends on:
 
-- Tần suất cập nhật EndpointSlice/discovery và data-plane propagation.
-- Thời lượng request p99 và số request đang xử lý.
-- Kết nối HTTP/2/gRPC streams lâu.
-- Thời gian shutdown của message consumer.
-- Grace period thực của orchestrator và tín hiệu SIGTERM.
+- EndpointSlice/discovery update cadence and data-plane propagation.
+- p99 request duration and active in-flight request count.
+- Long-lived HTTP/2/gRPC streams.
+- Shutdown time of message consumers.
+- Actual orchestrator grace period and SIGTERM signal timing.
 
-Đừng đặt sleep một giá trị tùy tiện rồi coi đó là bảo đảm. Đo thời gian hội tụ và deadline thực tế trong môi trường triển khai.
+Do not put an arbitrary `sleep` and treat it as a guarantee. Measure convergence times and actual deadlines in the deployment environment.
 
-### 12.2. Không nhận traffic trước khi warm-up xong
+### 12.2. Do not accept traffic before warm-up completes
 
-Trong chiều ngược lại, instance mới:
+In the reverse direction, a new instance:
 
-- Phải nạp cấu hình và hoàn thành migrations cần thiết.
-- Khởi tạo connection pools hoặc các tài nguyên bắt buộc.
-- Xác nhận endpoint/handler có thể xử lý request.
-- Vượt readiness khi đã sẵn sàng.
-- Có thể tăng tải dần bằng slow-start nếu cần.
+- Must load configs and complete needed migrations.
+- Initialize connection pools or mandatory resources.
+- Confirm endpoints/handlers can process requests.
+- Pass readiness once prepared.
+- Optionally ramp load gradually via slow-start if needed.
 
-Một replica “Running” nhưng “Not Ready” **không phải lỗi**; đó là cơ chế quan trọng để ngăn gửi traffic quá sớm.
+A replica that is “Running” yet “Not Ready” is **not a bug**; it is a critical mechanism preventing premature traffic.
 
-## 13. Ví dụ Kubernetes: Service, Deployment và probes
+## 13. Kubernetes Example: Service, Deployment, and Probes
 
-Kubernetes cung cấp service discovery và phân phối lưu lượng tới tập backend thông qua đối tượng Service và cơ chế data plane phù hợp. Những pod matching selector **và đủ điều kiện endpoint** sẽ được đưa vào routing tùy trạng thái/thiết lập.
+Kubernetes provides service discovery and traffic distribution to backends via the Service object and appropriate data-plane mechanisms. Pods matching the selector **and meeting endpoint conditions** enter routing depending on state/configuration.
 
-Ví dụ một Deployment chạy ba replicas của inventory-service:
+Example Deployment running three replicas of `inventory-service`:
 
 ```yaml
 apiVersion: apps/v1
@@ -552,24 +552,24 @@ spec:
       protocol: TCP
 ```
 
-**Ý nghĩa:**
+**Meaning:**
 
-- Deployment yêu cầu ba replicas.
-- Service inventory là địa chỉ logic để client trong cluster gọi.
-- Startup probe cho phép app có thời gian hoàn tất bootstrap trước khi những probe còn lại được thực thi bình thường.
-- Readiness probe quyết định instance có nên nhận traffic mới.
-- Liveness probe hướng tới phát hiện tiến trình không thể tiến triển và hỗ trợ restart.
-- Grace period dành thời gian cho shutdown có kiểm soát.
+- Deployment requests three replicas.
+- Service `inventory` is the logical address called by in-cluster clients.
+- Startup probe gives the app time to finish bootstrapping before remaining probes run normally.
+- Readiness probe decides whether the instance should receive new traffic.
+- Liveness probe aims to detect stalled processes and trigger restarts.
+- Grace period reserves time for controlled shutdown.
 
-Các path /health/startup, /health/ready và /health/live là **đường dẫn minh họa**. Ứng dụng phải thực sự cung cấp chúng; không chỉ đặt trong YAML. Health endpoint phải rẻ, an toàn và tránh lộ secret.
+The paths `/health/startup`, `/health/ready`, and `/health/live` are **illustrative paths**. The application must actually expose them, not just list them in YAML. Health endpoints must be cheap, safe, and avoid leaking secrets.
 
-### 13.1. EndpointSlice và readiness
+### 13.1. EndpointSlice and readiness
 
-Trong Kubernetes, EndpointSlice giúp công bố các endpoints của Service và điều kiện trạng thái của chúng. Các thành phần routing dựa trên Service/EndpointSlice và implementation data plane để đưa traffic tới backend thích hợp.
+In Kubernetes, EndpointSlices publish Service endpoints and their status conditions. Routing components use Service/EndpointSlice and data-plane implementations to send traffic to suitable backends.
 
-Đường truy cập qua ClusterIP có thể được thực hiện ở tầng kết nối, nên **không mặc nhiên có per-HTTP-request round robin**. Nếu client dùng connection lâu, distribution theo request còn phụ thuộc keepalive và connection behavior. Muốn L7 request-aware balancing, cần proxy/mesh/client policy thích hợp.
+Access through ClusterIP may operate at the connection level, so **per-HTTP-request round robin is not guaranteed by default**. If clients use long-lived connections, per-request distribution still depends on keepalive and connection behavior. For L7 request-aware balancing, use appropriate proxy/mesh/client policies.
 
-### 13.2. Lệnh quan sát thực tế
+### 13.2. Practical inspection commands
 
 ```bash
 kubectl get deployment inventory
@@ -582,13 +582,13 @@ kubectl describe service inventory
 kubectl top pods -l app=inventory
 ```
 
-Các lệnh dùng trong namespace hiện hành; khi cần thêm -n <namespace>. Lệnh kubectl top yêu cầu hệ thống có metrics API hoạt động. Khi kiểm tra EndpointSlice, xem endpoint conditions và liên kết với pod/IP; đừng chỉ đếm tổng pod đang Running.
+Commands apply to the current namespace; add `-n <namespace>` when needed. `kubectl top` requires an active metrics API. When inspecting EndpointSlices, check endpoint conditions and pod/IP bindings; do not just count total Running pods.
 
-### 13.3. Readiness và ứng dụng Java/Spring Boot
+### 13.3. Readiness and Java/Spring Boot applications
 
-Với Spring Boot Actuator có cấu hình health probes phù hợp, ứng dụng có thể phơi các endpoint liên quan liveness/readiness, thường theo cấu trúc /actuator/health/liveness và /actuator/health/readiness, tùy phiên bản và cấu hình.
+With Spring Boot Actuator properly configured for health probes, the app can expose liveness/readiness endpoints, typically under `/actuator/health/liveness` and `/actuator/health/readiness`, depending on version and configuration.
 
-Ví dụ tùy chọn:
+Example options:
 
 ```yaml
 management:
@@ -602,99 +602,99 @@ management:
         include: health,info
 ```
 
-Nếu map probe tới một port/quy tắc routing cụ thể, xác nhận các endpoint đó thực sự phản ánh khả năng phục vụ của **cổng ứng dụng chính**, không chỉ cổng quản trị đang khỏe. Cần định nghĩa readiness của service theo các phụ thuộc bắt buộc cho use case, tránh kiểm tra chuỗi quá nhiều downstream khiến một sự cố nhỏ biến thành toàn cluster Not Ready.
+If mapping probes to a specific port/routing rule, verify those endpoints actually reflect the serving health of the **main application port**, not just the management port. Define service readiness around dependencies mandatory for the use case, avoiding deep downstream chains that turn a minor outage into cluster-wide Not Ready.
 
-### 13.4. Kubernetes không giải quyết mọi chính sách ứng dụng
+### 13.4. Kubernetes does not handle every application policy
 
-Service/EndpointSlice và readiness giúp lọc backend, nhưng không tự xử lý:
+Service/EndpointSlice and readiness help filter backends, yet do not automatically handle:
 
 - Request idempotency.
-- Retry hoặc failover an toàn cho nghiệp vụ.
-- Kiểm soát concurrency tại application.
-- Sticky session theo business key.
-- Route canary theo header hoặc user segment.
-- Tương thích schema API khi rolling deploy.
-- HTTP/2 request skew khi connection reuse.
-- Outlier detection sâu theo loại request.
+- Business-safe retries or failover.
+- Application-level concurrency control.
+- Business-key sticky sessions.
+- Header- or user-segment canary routing.
+- API schema compatibility during rolling deploys.
+- HTTP/2 request skew under connection reuse.
+- Deep outlier detection by request type.
 
-Những yêu cầu này có thể nằm ở ingress, gateway, service mesh, client library hoặc chính ứng dụng. Tránh cấu hình trùng lặp giữa nhiều tầng.
+These requirements may belong in ingress, gateway, service mesh, client libraries, or the application itself. Avoid duplicating conflicting configs across layers.
 
-## 14. Phân phối theo zone, region và locality
+## 14. Distribution by Zone, Region, and Locality
 
-Khi hệ thống chạy trên nhiều availability zones hoặc regions, chọn endpoint còn phải xét **độ trễ mạng, chi phí truyền dữ liệu và khả năng chịu lỗi của vùng**.
+When systems run across multiple availability zones or regions, endpoint selection must also consider **network latency, data transfer cost, and regional fault tolerance**.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart TB
     A["Order client - Zone A"] --> LB["Locality-aware routing"]
     LB --> A1["Inventory A1 - Zone A"]
     LB --> A2["Inventory A2 - Zone A"]
-    LB -. "Failover khi cần" .-> B1["Inventory B1 - Zone B"]
-    LB -. "Failover khi cần" .-> B2["Inventory B2 - Zone B"]
+    LB -. "Failover when needed" .-> B1["Inventory B1 - Zone B"]
+    LB -. "Failover when needed" .-> B2["Inventory B2 - Zone B"]
 ```
 
-Locality-aware load balancing có thể ưu tiên backend cùng zone khi đủ capacity và policy cho phép, rồi dịch sang zone khác khi thiếu healthy endpoints. Tổ chức cần quyết định:
+Locality-aware load balancing can prefer backends in the same zone when capacity and policy allow, shifting to another zone when healthy endpoints run short. The organization must decide:
 
-- Mức dự phòng nếu mất toàn bộ một zone.
-- Có đủ capacity vùng còn lại để nhận traffic tăng đột biến không?
-- Có dữ liệu cần nhất quán/đặt đúng khu vực vì pháp lý không?
-- Cân bằng tải có vô tình làm bất đối xứng request giữa zones không?
-- Khi một zone có ít replicas hơn, có nên spillover sớm không?
-- Failover liên vùng có làm tăng p99 và phí egress đáng kể không?
+- Headroom level if an entire zone is lost.
+- Whether remaining zones have enough capacity for traffic bursts?
+- Whether any data must stay consistent/pinned to a region for legal reasons?
+- Could load balancing inadvertently create request asymmetry across zones?
+- When one zone has fewer replicas, should traffic spill over early?
+- Does cross-region failover significantly increase p99 and egress costs?
 
-**Locality không phải luôn ưu tiên tuyệt đối.** Đẩy tất cả traffic tới zone cục bộ đang gần quá tải có thể tệ hơn gửi một phần sang zone khác còn dư capacity.
+**Locality is not always an absolute priority.** Pushing all traffic to a near-overloaded local zone can be worse than sending part of it to another zone with spare capacity.
 
-### 14.1. Tránh failover làm sụp vùng còn lại
+### 14.1. Avoiding failover collapsing the remaining zone
 
-Nếu zone A có 50% tổng capacity và zone B có 50%, mất zone A có nghĩa B phải gánh toàn bộ traffic. Nếu B không có headroom, failover có thể dẫn đến cascading failure.
+If zone A holds 50% of total capacity and zone B holds 50%, losing zone A means B must carry 100% of traffic. If B lacks headroom, failover can trigger a cascading failure.
 
-Cần thiết kế theo capacity dự phòng, load shedding, rate limit, auto-scaling, phân bổ traffic và SLO. Cân bằng tải là **cơ chế phân phối**, không phải phép nhân capacity.
+Design with spare capacity, load shedding, rate limits, auto-scaling, traffic shaping, and SLOs. Load balancing is a **distribution mechanism**, not a capacity multiplier.
 
-## 15. Autoscaling không thay thế load balancing
+## 15. Autoscaling Does Not Replace Load Balancing
 
-Autoscaler tạo thêm hoặc loại bớt replicas theo tín hiệu CPU, memory, queue length, request rate hoặc custom metrics. Load balancer phân phối traffic tới **replicas đủ điều kiện tại thời điểm hiện tại**.
+Autoscalers add or remove replicas based on CPU, memory, queue length, request rate, or custom metrics. Load balancers distribute traffic across **currently eligible replicas**.
 
-Một vòng điều khiển:
+A control loop:
 
 ```mermaid
 flowchart LR
-    Load["Traffic tăng"] --> Metrics["CPU / RPS / Queue metrics"]
+    Load["Traffic increases"] --> Metrics["CPU / RPS / Queue metrics"]
     Metrics --> HPA["Autoscaler"]
-    HPA --> Pods["Tạo thêm replicas"]
+    HPA --> Pods["Create extra replicas"]
     Pods --> Ready["Startup + readiness"]
     Ready --> Pool["Eligible endpoint pool"]
     Pool --> LB["Load balancer"]
     LB --> Target["Service instances"]
 ```
 
-Trình tự quan trọng: replicas mới **không tăng capacity nhận request** cho tới khi chúng sẵn sàng và control/data plane đã thấy endpoints. Nếu traffic tăng nhanh hơn thời gian khởi động và scale-out, hệ thống vẫn cần queueing, backpressure hoặc load shedding.
+Critical sequence: new replicas **do not add request capacity** until they are ready and the control/data plane sees the endpoints. If traffic spikes faster than startup and scale-out times, the system still needs queueing, backpressure, or load shedding.
 
-### 15.1. Capacity planning với N+1
+### 15.1. Capacity planning with N+1
 
-Nếu một dịch vụ cần ba instances để phục vụ tải bình thường và yêu cầu chịu được mất một instance mà không vượt SLO, hãy tính headroom thay vì chỉ cấu hình replicas=3. N+1 nghĩa là có **capacity dự phòng có ý nghĩa**, không chỉ tăng số lượng pod.
+If a service needs three instances to handle normal load and must survive losing one instance without breaching SLOs, calculate true headroom rather than just setting `replicas=3`. N+1 means having **meaningful spare capacity**, not merely incrementing pod counts.
 
-Capacity phụ thuộc CPU, memory, connection pools, database capacity, độ dài requests và network, chứ không chỉ số replicas. Những pod mới có thể chia sẻ cùng database bottleneck, vì vậy scale-out app chưa chắc giải quyết được nguyên nhân tải cao.
+Capacity depends on CPU, memory, connection pools, database capacity, request duration, and networking—not just replica counts. New pods may share the same database bottleneck, so scaling out the app alone may not solve high load.
 
-## 16. Giữ an toàn cho API stateful và session affinity
+## 16. Keeping Stateful APIs and Session Affinity Safe
 
-Với stateless HTTP APIs, mọi replica thường có thể phục vụ request tương đương nhờ state được quản lý ở nơi phù hợp. Điều này đơn giản hóa load balancing và failover.
+For stateless HTTP APIs, any replica can usually serve requests equivalently because state is managed externally. This simplifies load balancing and failover.
 
-Với ứng dụng lưu session state trong memory của một replica, request sang replica khác có thể mất trạng thái. Session affinity/sticky routing có thể giải quyết tạm thời nhưng phát sinh:
+For apps keeping session state in a single replica's memory, routing a request to another replica can lose state. Session affinity/sticky routing offers a temporary fix yet introduces:
 
-- Replica bị lỗi khiến session bị mất hoặc phải khôi phục.
-- Các user nóng gây tải lệch.
-- Scale up/down phân phối lại key/connection.
-- Canary routing và rollback khó hơn.
-- Deployment mới có thể giữ state không tương thích.
+- A failed replica loses or forces rebuilding sessions.
+- Hot users skew load.
+- Scale up/down remaps keys/connections.
+- Canary routing and rollbacks become harder.
+- New deployments may hold incompatible state.
 
-Khi có thể, nên tách session state khỏi instance, dùng store/cơ chế chia sẻ phù hợp và thiết kế request idempotent. Nếu affinity là yêu cầu thật (ví dụ stream hoặc cache locality), ghi rõ khóa affinity, TTL, chiến lược failover và giới hạn hotspot.
+When possible, externalize session state into a shared store and design idempotent requests. If affinity is genuinely required (such as streams or cache locality), document the affinity key, TTL, failover strategy, and hotspot bounds.
 
-**Session affinity không bảo đảm transaction isolation hoặc consistency**; nó chỉ là policy định tuyến.
+**Session affinity does not guarantee transaction isolation or consistency**; it is purely a routing policy.
 
-## 17. Pseudocode: chọn instance khỏe bằng Power of Two Choices
+## 17. Pseudocode: Picking a Healthy Instance with Power of Two Choices
 
-Đoạn sau là pseudocode ở mức khái niệm, không phải implementation production hoàn chỉnh:
+The following is conceptual pseudocode, not a complete production implementation:
 
 ```text
 function chooseEndpoint(service, requestContext):
@@ -726,25 +726,25 @@ function afterRequest(selected, outcome, duration):
     maybeUpdateOutlierState(selected)
 ```
 
-Các lưu ý quan trọng:
+Important notes:
 
-1. “Reserve slot” phải đồng bộ/thân thiện với concurrency nếu có nhiều threads.
-2. Health state cập nhật liên tục; endpoint có thể rời pool ngay sau khi được chọn. Vì vậy vẫn cần handle connection failure.
-3. Outstanding requests nên được chuẩn hóa theo capacity/weight của instance nếu không đồng nhất.
-4. Lấy hai mẫu cần xử lý khi pool chỉ có một endpoint.
-5. Retry không nên tự động chạy với mọi operation; caller phải truyền request semantics/deadline.
-6. Không phải mọi hệ thống có quyền nhìn thấy queue/concurrency nội bộ của backend; đôi khi phải ước lượng qua số request đang xử lý ở proxy.
-7. Hệ thống lớn thường dùng implementation từ proxy/framework đã được kiểm chứng thay vì tự viết LB từ đầu.
+1. “Reserve slot” must be thread-safe/concurrency-safe across multiple threads.
+2. Health state updates continuously; an endpoint can leave the pool right after selection. Connection failures must still be handled.
+3. Outstanding requests should be normalized by instance capacity/weight if heterogeneous.
+4. Sampling two candidates must handle the edge case where the pool has only one endpoint.
+5. Retries should not run automatically for all operations; callers must supply request semantics/deadlines.
+6. Not every system can observe a backend's internal queue/concurrency; sometimes load must be estimated from active proxy requests.
+7. Large systems usually use proven proxy/framework implementations rather than writing LBs from scratch.
 
-### 17.1. Chiến lược khi một backend vừa lỗi
+### 17.1. Strategy when a backend starts failing
 
-Trong load balancer hiện đại, không nên chỉ đánh dấu backend unhealthy dựa trên **một** timeout đơn lẻ khi lưu lượng nhỏ. Có thể ghi nhận failure score, áp dụng liên tiếp nhiều lỗi, thử active probe, rồi mới eject. Khi đủ điều kiện, cho backend quay lại với slow-start.
+In modern load balancers, do not mark a backend unhealthy from **one** isolated timeout at low traffic. Accumulate failure scores, require consecutive errors, run active probes, and only then eject. Upon recovery, bring the backend back with slow-start.
 
-Nếu là lỗi cấp connection rõ ràng và xảy ra đồng loạt ở một pod vừa chết, loại nhanh có thể hợp lý. Độ nhạy cần điều chỉnh theo traffic và SLO.
+If there is an unambiguous connection failure across requests on a dead pod, fast removal can make sense. Sensitivity should be tuned to traffic and SLOs.
 
-## 18. Kiến trúc tham khảo: API Gateway và load balancing nội bộ
+## 18. Reference Architecture: API Gateway and Internal Load Balancing
 
-Một hệ thống thương mại điện tử giả định:
+A hypothetical e-commerce system:
 
 ```mermaid
 flowchart TB
@@ -760,263 +760,263 @@ flowchart TB
     PayLB --> P2["Payment 2 Ready"]
 ```
 
-### 18.1. Trách nhiệm
+### 18.1. Responsibilities
 
-- External LB bảo vệ/tuyến traffic công khai tới gateway instances đủ điều kiện.
-- Gateway làm authentication, route selection, rate limiting ở biên tùy kiến trúc.
-- Order có thể gọi logical Inventory và Payment qua proxy/service discovery.
-- Backend routing lọc endpoint theo health/readiness và chọn theo policy.
-- Mỗi service vẫn phải có timeout, concurrency limits và idempotency ở use case tương ứng.
+- External LB protects/routes public traffic to eligible gateway instances.
+- Gateway handles authentication, route selection, and edge rate limiting per architecture.
+- Order calls logical Inventory and Payment via proxy/service discovery.
+- Backend routing filters endpoints by health/readiness and selects per policy.
+- Each service still enforces timeouts, concurrency limits, and idempotency for its use cases.
 
-**Điểm đáng chú ý:** Order.reserve() có thể cần idempotency vì một timeout của Inventory không chứng minh rằng reservation chưa commit. Đưa request sang instance khác không giải quyết được việc cả hai replica cùng chia sẻ một database đã xử lý lệnh trước đó.
+**Notable point:** `Order.reserve()` may require idempotency because an Inventory timeout does not prove the reservation failed to commit. Routing to another instance does not undo a shared database already committing the earlier command.
 
-### 18.2. Thất bại một replica Inventory
+### 18.2. Failure of one Inventory replica
 
-Giả sử Inventory 3 mất mạng:
+Suppose Inventory 3 loses network connectivity:
 
-1. Các request mới tạm thời có thể vẫn bị gửi tới I3 trong khoảng hội tụ.
-2. Connection failures và readiness/proxy health đưa I3 ra khỏi eligible set.
-3. Request mới được phân phối tới I1 và I2 nếu còn capacity.
-4. Request cũ chưa biết kết quả phải retry **chỉ khi an toàn**, giữ reservationId/idempotency key.
-5. Khi I3 phục hồi, chờ startup/readiness, rồi cho vào pool có kiểm soát.
-6. Quan sát liệu p99 và error rate có trở lại mức chấp nhận hay không.
+1. New requests may briefly continue going to I3 during convergence.
+2. Connection failures and readiness/proxy health remove I3 from the eligible set.
+3. New requests distribute across I1 and I2 if capacity permits.
+4. Old requests with unknown outcomes must retry **only if safe**, preserving `reservationId`/idempotency key.
+5. When I3 recovers, wait for startup/readiness, then reintroduce it to the pool cleanly.
+6. Verify whether p99 and error rates return to acceptable thresholds.
 
-Một dashboard chỉ cho thấy “3 pods Running” không đủ xác nhận quá trình này.
+A dashboard showing merely “3 pods Running” is insufficient to confirm this process.
 
-## 19. Quan sát chất lượng phân phối
+## 19. Observing Distribution Quality
 
-### 19.1. Những chỉ số nên theo dõi
+### 19.1. Metrics to track
 
-| Chỉ số | Câu hỏi | Gợi ý đọc số liệu |
+| Metric | Question | Guidance on Reading Data |
 | --- | --- | --- |
-| Ready/eligible endpoints | Có bao nhiêu backend thật sự nhận được traffic? | So với số replicas mong muốn và available capacity |
-| Request rate per instance | Tải có lệch bất thường không? | Phân nhóm theo route/method và capacity |
-| In-flight requests / concurrency | Instance nào đang bão hòa? | So với concurrency limit và queue |
-| Connection count / age | Có ghim tải ở kết nối dài không? | So L4 connection balance với per-request balance |
-| p50/p95/p99 latency | Tải đang gây tail latency ở đâu? | Phân biệt end-to-end và per-upstream |
-| 5xx/connection errors | Backend nào lỗi thật? | Không gộp 4xx nghiệp vụ thành unhealthy |
-| Timeout/retry rate | Có retry amplification không? | Tổng attempts trên mỗi logical request |
-| Outlier ejection count | Endpoint bị loại và hồi phục ra sao? | Chú ý flapping và false positive |
-| Endpoint propagation delay | LB cập nhật membership chậm bao lâu? | Quan trọng khi scale/deploy/drain |
-| Queue depth / rejected requests | Có overload không? | Nên có load shedding trước khi sụp hệ thống |
-| Per-zone load | Có spillover hoặc imbalance không? | So traffic/capacity và lỗi zone |
-| Readiness failures | Probe có ổn định không? | Phân biệt warm-up với outage hệ thống |
+| Ready/eligible endpoints | How many backends are actually receiving traffic? | Compare against desired replicas and available capacity |
+| Request rate per instance | Is load skewed abnormally? | Group by route/method and capacity |
+| In-flight requests / concurrency | Which instance is saturated? | Compare against concurrency limits and queues |
+| Connection count / age | Is load pinned on long-lived connections? | Compare L4 connection balance vs. per-request balance |
+| p50/p95/p99 latency | Where is load causing tail latency? | Separate end-to-end vs. per-upstream |
+| 5xx/connection errors | Which backend is genuinely failing? | Do not conflate business 4xx with unhealthy |
+| Timeout/retry rate | Is retry amplification happening? | Total attempts per logical request |
+| Outlier ejection count | How are endpoints ejected and recovered? | Watch for flapping and false positives |
+| Endpoint propagation delay | How slowly does LB update membership? | Critical during scaling/deploys/draining |
+| Queue depth / rejected requests | Is overload occurring? | Shed load before system collapse |
+| Per-zone load | Is spillover or imbalance happening? | Compare traffic/capacity and zone failures |
+| Readiness failures | Are probes stable? | Distinguish warm-up from systemic outage |
 
-Không chỉ dùng trung bình toàn service. Nếu một instance có p99 cao gấp nhiều lần nhưng traffic ít, aggregate p99 có thể che vấn đề. Nhãn metrics phải có giới hạn cardinality, không đưa userId, token hay raw URL với IDs vào label.
+Do not look solely at service-wide averages. If one instance has multi-fold higher p99 yet low traffic, aggregate p99 can mask the problem. Metric labels must bound cardinality; avoid putting `userId`, tokens, or raw URLs with IDs into labels.
 
-### 19.2. Cách xác định load imbalance
+### 19.2. How to diagnose load imbalance
 
-Một cách điều tra:
+An investigation method:
 
-1. Chọn cùng một endpoint/route và cửa sổ thời gian đủ mẫu.
-2. Đếm eligible replicas thật sự ở từng thời điểm.
-3. So requests per backend, connection count, in-flight count và CPU.
-4. Xem requests có cùng chi phí không (GET nhẹ với POST nặng).
-5. Kiểm tra sticky policy, HTTP/2 connection pooling và routing weights.
-6. Xem replicas vừa được thêm có đang slow-start không.
-7. Xem liệu một backend lỗi nhanh nên nhìn có “ít in-flight” dù không khỏe.
-8. Kiểm tra chênh lệch theo zone/region/tenant.
+1. Pick the same endpoint/route and a time window with sufficient samples.
+2. Count truly eligible replicas at each timestamp.
+3. Compare requests per backend, connection counts, in-flight counts, and CPU.
+4. Check whether requests share similar costs (lightweight GET vs. heavy POST).
+5. Check sticky policies, HTTP/2 connection pooling, and routing weights.
+6. Check if newly added replicas are currently in slow-start.
+7. Check if a backend failing fast looks “low in-flight” despite being unhealthy.
+8. Check variations by zone/region/tenant.
 
-**Phân phối không đều không phải lúc nào cũng sai.** Nếu một replica gấp đôi CPU hoặc route theo affinity để tăng cache hit, số request khác nhau có thể là kết quả có chủ ý. Đánh giá theo **utilization, latency và success rate đã chuẩn hóa theo capacity**, không chỉ đòi mọi replica nhận đúng 1/N requests.
+**Uneven distribution is not always a bug.** If one replica has double the CPU or receives affinity routing to boost cache hits, different request counts may be intentional. Evaluate by **capacity-normalized utilization, latency, and success rate**, rather than demanding every replica receive exactly 1/N requests.
 
-## 20. Kịch bản kiểm thử quan trọng
+## 20. Essential Test Scenarios
 
-### 20.1. Một replica crash giữa lúc có traffic
+### 20.1. One replica crashes under traffic
 
-**Thao tác:** tạo tải ổn định; dừng một pod/instance bất ngờ.
+**Action:** apply steady load; abruptly terminate one pod/instance.
 
-**Quan sát:** thời gian phát hiện, số requests tới backend đã chết, tỷ lệ lỗi, p99, retry count và tốc độ ổn định lại sau khi bị loại.
+**Observe:** detection time, requests sent to dead backend, error rate, p99, retry count, and stabilization speed after removal.
 
-**Kỳ vọng:** không tiếp tục chọn backend đã biết không còn eligible sau khi trạng thái hội tụ. Request đang chạy có thể thất bại hoặc phải xử lý trạng thái không chắc chắn; không tuyên bố “zero error” nếu topology/protocol không hỗ trợ.
+**Expectation:** stop picking the known-ineligible backend once state converges. In-flight requests may fail or require handling uncertain states; do not claim “zero error” if topology/protocol cannot guarantee it.
 
-### 20.2. Replica đang startup chậm
+### 20.2. Replica starts up slowly
 
-**Thao tác:** chủ động làm startup kéo dài hoặc warm cache chậm.
+**Action:** intentionally prolong startup or delay cache warm-up.
 
-**Kỳ vọng:** pod Running nhưng chưa Ready không nhận yêu cầu mới, sau đó tham gia khi thực sự sẵn sàng; có thể ramp up từ từ.
+**Expectation:** pod that is Running yet Not Ready receives no new requests, then joins once genuinely ready; optionally ramps up gradually.
 
-### 20.3. Backend chậm nhưng vẫn trả 200
+### 20.3. Backend is slow yet still returns 200
 
-**Thao tác:** thêm latency vào một instance mà health endpoint vẫn OK.
+**Action:** inject latency into one instance while its health endpoint remains OK.
 
-**Quan sát:** thuật toán RR có tiếp tục đẩy traffic vào backend chậm không? Least outstanding/outlier policy có giảm tải không? Tín hiệu thụ động có nhầm latency cao do loại request không?
+**Observe:** does RR keep pushing traffic into the slow backend? Does least outstanding/outlier policy shed load? Do passive signals confuse high latency from heavy request types?
 
-### 20.4. Một zone mất hoặc bị partition
+### 20.4. A zone is lost or partitioned
 
-**Thao tác:** cách ly một zone/region hoặc giả lập mất liên lạc.
+**Action:** isolate a zone/region or simulate loss of connectivity.
 
-**Kỳ vọng:** failover theo policy nếu còn capacity, không vượt giới hạn load; timeout và lỗi có thể được kiểm soát. Xác định sự khác nhau giữa mất data-plane traffic và control-plane update.
+**Expectation:** failover per policy if capacity exists without exceeding load limits; timeouts and errors remain bounded. Separate loss of data-plane traffic from control-plane updates.
 
 ### 20.5. Rolling deployment
 
-**Thao tác:** thay phiên bản backend khi có requests đang xử lý.
+**Action:** swap backend versions while requests are in flight.
 
-**Quan sát:** readiness chuyển trạng thái đúng, old endpoints drain, new endpoints warm-up, không có kết nối gãy hàng loạt do shutdown thiếu grace. Kiểm tra tương thích API/schema giữa phiên bản cũ và mới.
+**Observe:** proper readiness transitions, old endpoints draining, new endpoints warming up, no mass broken connections from ungraceful shutdown. Verify API/schema compatibility between old and new versions.
 
-### 20.6. HTTP/2 connections tồn tại lâu
+### 20.6. Long-lived HTTP/2 connections
 
-**Thao tác:** client giữ vài gRPC channels trong lúc tăng replicas.
+**Action:** client holds a few long gRPC channels while replicas scale out.
 
-**Quan sát:** requests/instance sau scale-out có đổi không? Nếu không, xem LB ở tầng connection hay request, retry routing, connection age và resolver policy.
+**Observe:** do requests/instance change after scale-out? If not, inspect connection vs. request LB level, retry routing, connection age, and resolver policy.
 
 ### 20.7. Retry storm
 
-**Thao tác:** cho backend trả 503 hoặc timeout dưới tải cao.
+**Action:** make backends return 503 or time out under high load.
 
-**Quan sát:** tổng attempts/request, CPU, queue, 429/503 và circuit breaker; xác nhận retry budget ngăn lượng traffic nhân lên vô hạn.
+**Observe:** total attempts/request, CPU, queues, 429/503, and circuit breakers; confirm retry budgets prevent unbounded traffic multiplication.
 
-### 20.8. Không còn backend khỏe
+### 20.8. No healthy backends remain
 
-**Thao tác:** làm tất cả endpoints Not Ready.
+**Action:** force all endpoints Not Ready.
 
-**Kỳ vọng:** hệ thống có hành vi định nghĩa trước: fast fail, queue, degraded response hoặc fail-open có kiểm soát. Client nhìn thấy thông tin rõ, không quay vòng retry vô hạn.
+**Expectation:** the system executes predefined behavior: fast fail, queue, degraded response, or controlled fail-open. Clients receive clear errors rather than spinning in infinite retries.
 
-## 21. Những anti-pattern dễ mắc
+## 21. Easy-to-Hit Anti-Patterns
 
-### 21.1. Dùng liveness thay readiness
+### 21.1. Using liveness instead of readiness
 
-Một instance chưa warm-up vẫn được coi là khỏe chỉ vì process chạy, hoặc restart cả cluster khi database tạm lỗi. Hãy dùng readiness để quyết định nhận traffic; liveness để phát hiện process không thể tiến triển.
+An un-warmed instance is treated as healthy just because the process runs, or the entire cluster restarts on a brief database glitch. Use readiness to govern receiving traffic; liveness to detect non-progressing processes.
 
-### 21.2. Health check chỉ kiểm tra HTTP 200
+### 21.2. Health check only returns HTTP 200
 
-Endpoint /health luôn 200 kể cả khi thread pool đã bão hòa. Cần quan sát request errors, saturation, concurrency và quyết định probe hợp lý.
+`/health` always returns 200 even when the thread pool is saturated. Monitor request errors, saturation, concurrency, and design meaningful probes.
 
-### 21.3. Gửi request đến mọi instance đã đăng ký
+### 21.3. Sending requests to every registered instance
 
-Registry không đồng nghĩa eligible set. Phải lọc endpoint đang Not Ready/draining/ejected hoặc sai version trước khi cân bằng.
+Registered does not equal eligible. Filter out Not Ready/draining/ejected or wrong-version endpoints before balancing.
 
-### 21.4. Cứ retry sang replica khác khi timeout
+### 21.4. Blindly retrying another replica on timeout
 
-Timeout sau khi gửi write có thể là **unknown outcome**. Retry bừa tạo duplicate reservations/charges. Dùng stable idempotency key và giới hạn attempts.
+A timeout after sending a write can be an **unknown outcome**. Blind retries cause duplicate reservations/charges. Use stable idempotency keys and bounded attempts.
 
-### 21.5. Tất cả tầng đều retry
+### 21.5. Every layer retries
 
-Gateway retry ba lần, service client retry ba lần, SDK retry ba lần. Một logical request có thể tạo rất nhiều attempts. Cần phân quyền retry và budget toàn đường gọi.
+Gateway retries three times, service client retries three times, SDK retries three times. One logical request generates huge attempt amplification. Assign retry ownership and enforce path-wide budgets.
 
-### 21.6. Chỉ đếm số replicas Running
+### 21.6. Counting only Running replicas
 
-Ba replicas Running không chứng minh ba replicas Ready, nằm trong EndpointSlice hoặc nhận traffic. Cần xem eligible endpoints thực và metrics route.
+Three Running replicas do not prove three Ready replicas exist in EndpointSlices or receive traffic. Inspect actual eligible endpoints and routing metrics.
 
-### 21.7. Coi round robin là chia đều RPS tuyệt đối
+### 21.7. Assuming round robin yields exact equal RPS
 
-Cân bằng theo kết nối, request duration, sticky sessions, HTTP/2 channels, sampling và weights có thể khiến phân phối lệch. Đo đúng đơn vị thay vì chỉ nhìn số pod.
+Connection-level balancing, request duration, sticky sessions, HTTP/2 channels, sampling, and weights can skew distribution. Measure the right unit instead of just pod counts.
 
-### 21.8. Loại instance chỉ vì một HTTP 409
+### 21.8. Ejecting an instance over an HTTP 409
 
-409 có thể phản ánh business conflict, không phải backend unhealthy. Phân loại status/errors theo contract trước khi tính outlier.
+409 may indicate a business conflict, not an unhealthy backend. Classify statuses/errors by contract before counting outliers.
 
-### 21.9. Health probe phụ thuộc quá nhiều downstream
+### 21.9. Health probes depending on too many downstreams
 
-Database của một domain lỗi làm mọi service phụ thuộc nó đều tự báo Not Ready; hệ thống mất toàn bộ eligible endpoints và khó phục hồi. Thiết kế degradation và readiness theo năng lực thực.
+One domain database failing causes every dependent service to mark itself Not Ready; the system loses all eligible endpoints and struggles to recover. Design degradation and readiness around real serving capabilities.
 
-### 21.10. Scale-out để chữa database bottleneck
+### 21.10. Scaling out to fix a database bottleneck
 
-Tăng replicas ứng dụng nhưng tất cả vẫn cạnh tranh một DB connection pool nhỏ hoặc lock contention. Cần đo bottleneck end-to-end trước khi coi thêm replicas là giải pháp.
+Adding app replicas while all contend on one small DB connection pool or lock contention. Measure end-to-end bottlenecks before assuming more replicas solve the problem.
 
-### 21.11. Không drain khi shutdown
+### 21.11. Not draining on shutdown
 
-Gửi SIGTERM làm process thoát ngay, connection reset và requests đang chạy thất bại. Cần readiness propagation, graceful shutdown và grace period thực tế.
+SIGTERM terminates the process immediately, resetting connections and failing active requests. Use readiness propagation, graceful shutdown, and realistic grace periods.
 
-### 21.12. Đổi thuật toán không xem traffic semantics
+### 21.12. Changing algorithms without checking traffic semantics
 
-Chuyển sang least requests có thể cải thiện tải nhưng không giải quyết backend bị ghim bởi long-lived sticky session, tenant hot key hoặc request type rất nặng. Cần hiểu nguyên nhân mới chọn policy.
+Switching to least requests may help load, yet will not fix backends pinned by long-lived sticky sessions, hot tenant keys, or very heavy request types. Understand the root cause before picking a policy.
 
-## 22. Mẫu quyết định thiết kế cho một service
+## 22. Design Decision Template for a Service
 
-| Câu hỏi | Thông tin cần ghi |
+| Question | Information to Record |
 | --- | --- |
-| Service | Tên, owner, phạm vi nghiệp vụ |
-| Replica pattern | Stateless hay stateful; số instances, vùng |
+| Service | Name, owner, business scope |
+| Replica pattern | Stateless or stateful; instance counts, zones |
 | Entry point | HTTP, gRPC, TCP, message consumer |
 | Discovery | DNS, registry, Kubernetes Service/EndpointSlice, mesh |
-| Routing layer | Client SDK, L4, L7 proxy hoặc nhiều tầng |
+| Routing layer | Client SDK, L4, L7 proxy, or multi-tier |
 | Health semantics | Startup, liveness, readiness, active/passive |
 | Eligibility | Version, zone, drain, circuit, concurrency, traffic subset |
 | Balancing policy | RR, weighted, P2C, least outstanding, hash |
-| Retry/failover | Operation nào an toàn, max attempts, deadline, idempotency |
-| Shutdown | SIGTERM, endpoint removal, drain và connection behavior |
+| Retry/failover | Safe operations, max attempts, deadline, idempotency |
+| Shutdown | SIGTERM, endpoint removal, drain, and connection behavior |
 | Capacity | Headroom, autoscaling, zone failure, rate limits |
 | Metrics | Per-endpoint RPS, p99, errors, in-flight, skew, ejection |
 | Validation | Load test, kill pod, slow pod, rolling deploy, all-unhealthy |
 | Trade-off | Complexity, latency overhead, coupling, cost, SLO |
 
-Ví dụ:
+Example:
 
-> Inventory phục vụ HTTP stateless, chạy ba replicas trên Kubernetes. Client gọi DNS Service inventory; readiness chỉ OK sau warm-up và khi phần nghiệp vụ chính có khả năng nhận request. Phần route ứng dụng chọn backend theo năng lực sẵn có; với L4 Service phải chú ý reuse connection và skew theo request. Các command giữ hàng mang reservationId idempotent, retry tối đa theo deadline rõ; graceful shutdown chuyển Not Ready và drain trước khi thoát. Load test kiểm tra mất một replica có giữ p99/error budget hay không.
+> Inventory serves stateless HTTP across three replicas on Kubernetes. Clients call the `inventory` Service DNS; readiness turns OK only after warm-up and when core business handlers can accept requests. Routing selects backends with available capacity; with L4 Services, watch connection reuse and per-request skew. Stock reservation commands carry an idempotent `reservationId`, retrying strictly within a clear deadline; graceful shutdown flips Not Ready and drains before exiting. Load tests verify losing one replica stays within p99/error budgets.
 
-Đây là quyết định minh họa; cần thay các con số và giả định bằng dữ liệu production.
+This is an illustrative decision; replace numbers and assumptions with production data.
 
-## 23. Bài tập thực hành
+## 23. Practice Exercises
 
-### Bài 1: Ba instance và một instance Not Ready
+### Exercise 1: Three instances and one Not Ready
 
-Một API có ba replicas A, B, C, mỗi instance chịu được 250 requests/giây ở latency SLO. Tải hiện tại 600 req/s. C chuyển Not Ready.
+An API has three replicas A, B, C, each sustaining 250 requests/second at latency SLO. Current load is 600 req/s. C turns Not Ready.
 
-1. Sau khi C bị loại, A/B phải chia bao nhiêu req/s nếu thuật toán phân phối đều?
-2. Hệ thống còn đạt SLO theo capacity giả định không?
-3. Cần thêm bao nhiêu capacity tối thiểu hoặc giảm tải thế nào để không vượt giới hạn?
-4. Nếu client retry mọi lỗi 2 lần, mức tải thực tế có thể lớn hơn bao nhiêu so với 600 logical requests/giây?
+1. After C is removed, how many req/s must A/B handle each under even distribution?
+2. Does the system still meet SLO under the assumed capacity?
+3. How much minimum extra capacity or load shedding is needed to stay within bounds?
+4. If clients retry every error twice, how much higher than 600 logical requests/second can actual load get?
 
-**Gợi ý:** A/B xấp xỉ 300 req/s mỗi instance, cao hơn 250 req/s/instance. Chỉ loại C không đủ; cần headroom, tăng replicas sẵn sàng hoặc load shedding. Số attempts thực tế phụ thuộc tỷ lệ lỗi và retry policy, không luôn gấp ba.
+**Hint:** A/B handle roughly 300 req/s each, exceeding 250 req/s/instance. Simply ejecting C is insufficient; headroom, more ready replicas, or load shedding is required. Actual attempts depend on failure rates and retry policies, not always 3x.
 
-### Bài 2: Lệch tải sau scale-out gRPC
+### Exercise 2: Load skew after gRPC scale-out
 
-Inventory tăng từ 3 lên 6 replicas nhưng ba replicas mới nhận ít traffic. Ứng dụng dùng gRPC với vài channels dài tới Service IP.
+Inventory scales from 3 to 6 replicas yet the three new replicas receive very little traffic. The app uses gRPC with a few long-lived channels to the Service IP.
 
-1. Đơn vị L4 routing là connection hay từng HTTP/2 request?
-2. Vì sao connections cũ có thể tiếp tục ghim vào pod cũ?
-3. Những metrics và tracing nào giúp xác nhận giả thuyết?
-4. Khi nào nên dùng gRPC client-side policy hoặc request-aware proxy?
+1. Is L4's routing unit the connection or individual HTTP/2 requests?
+2. Why can old connections stay pinned to old pods?
+3. Which metrics and traces help confirm the hypothesis?
+4. When should a gRPC client-side policy or request-aware proxy be used?
 
-### Bài 3: Readiness gây outage toàn cục
+### Exercise 3: Readiness causing a global outage
 
-Tất cả replicas kiểm tra database chung bằng một query trong readiness. Database chậm 15 giây khiến toàn bộ pods chuyển Not Ready, dù một số API cache-only vẫn trả kết quả được.
+All replicas check a shared database via a query inside readiness. The database slows down for 15 seconds, flipping all pods Not Ready, even though several cache-only APIs could still respond.
 
-Hãy đề xuất:
+Propose:
 
-- Readiness có nên phụ thuộc database cho mọi route không?
-- Có thể tách read-only/cache endpoint hoặc degraded response không?
-- Cần tránh liveness restart toàn bộ pods thế nào?
-- Đặt ngưỡng probe và phục hồi ra sao để tránh flapping?
+- Should readiness depend on the database for every route?
+- Can read-only/cache endpoints or degraded responses be separated?
+- How to prevent liveness from restarting all pods?
+- How to set probe thresholds and recovery to avoid flapping?
 
-### Bài 4: Timeout của thao tác ghi
+### Exercise 4: Write operation timeout
 
-Order gọi Inventory.reserve(R-123), response bị timeout. Inventory A đã commit thành công nhưng caller không biết. Load balancer thử lại Inventory B.
+Order calls `Inventory.reserve(R-123)` and times out. Inventory A committed successfully, yet the caller does not know. The load balancer retries Inventory B.
 
-Hãy xác định:
+Identify:
 
-1. Vì sao retry có thể tạo tác dụng phụ trùng?
-2. ReservationId, unique constraint và transaction nào phải bảo vệ invariant?
-3. Client cần xử lý kết quả Unknown ra sao?
-4. Làm sao quan sát attempts, idempotency hits và business state?
+1. Why can a retry produce duplicate side effects?
+2. Which `reservationId`, unique constraint, and transaction must protect invariants?
+3. How should the client handle an Unknown outcome?
+4. How to observe attempts, idempotency hits, and business state?
 
-## 24. Checklist trước khi triển khai
+## 24. Pre-Deployment Checklist
 
-- [ ] Service có địa chỉ logic và cơ chế discovery phù hợp; client không phụ thuộc IP tĩnh.
-- [ ] Phân biệt rõ membership/registered endpoints với eligible/healthy endpoints.
-- [ ] Đã xác định tầng thực sự chọn backend (client-side, L4, L7, mesh).
-- [ ] Startup/liveness/readiness mang ý nghĩa khác nhau và được cấu hình phù hợp.
-- [ ] Readiness phản ánh khả năng nhận request, không chỉ process trả 200.
-- [ ] Có active và/hoặc passive health monitoring với ngưỡng hợp lý.
-- [ ] Outlier ejection tránh loại toàn bộ pool và có cơ chế phục hồi.
-- [ ] Chính sách balancing phù hợp request duration, capacity, statefulness và connection model.
-- [ ] Đã kiểm tra HTTP/2/gRPC connection pooling và skew khi scale-out.
-- [ ] Có chính sách khi không còn backend đủ điều kiện.
-- [ ] Retry/failover bị giới hạn bởi deadline, budget và idempotency nghiệp vụ.
-- [ ] Một lỗi backend không dễ gây retry storm hoặc thread/connection starvation.
-- [ ] Graceful shutdown/draining có thời gian đo được và ứng dụng xử lý SIGTERM.
-- [ ] New replicas chỉ nhận traffic sau khi warm-up và readiness thành công.
-- [ ] Có capacity dự phòng cho mất một replica/zone nếu SLO đòi hỏi.
-- [ ] Autoscaling được phối hợp với readiness, cooldown và headroom.
-- [ ] Metrics theo endpoint, p95/p99, error rate, in-flight, retry và ejection được thu thập.
-- [ ] Đã thực hành kill replica, slow replica, rolling deploy, all-unhealthy và tải đỉnh.
-- [ ] Document rõ owner của service/routing policy và quy trình rollback.
-- [ ] Không nhầm cân bằng traffic với bảo đảm nhất quán dữ liệu hay transaction.
+- [ ] Service has a logical address and discovery mechanism; clients do not rely on static IPs.
+- [ ] Clear distinction between registered/member endpoints and eligible/healthy endpoints.
+- [ ] Identified which layer actually picks the backend (client-side, L4, L7, mesh).
+- [ ] Startup/liveness/readiness have distinct semantics and appropriate configs.
+- [ ] Readiness reflects request-handling capability, not merely process returning 200.
+- [ ] Active and/or passive health monitoring configured with sensible thresholds.
+- [ ] Outlier ejection avoids wiping out the entire pool and supports recovery.
+- [ ] Balancing policy fits request duration, capacity, statefulness, and connection model.
+- [ ] Inspected HTTP/2/gRPC connection pooling and skew during scale-out.
+- [ ] Defined behavior when no eligible backends remain.
+- [ ] Retries/failover bounded by deadlines, budgets, and business idempotency.
+- [ ] One failing backend cannot easily trigger a retry storm or thread/connection starvation.
+- [ ] Graceful shutdown/draining uses measured intervals and the app handles SIGTERM.
+- [ ] New replicas take traffic only after warm-up and passing readiness.
+- [ ] Spare capacity covers losing a replica/zone if required by SLOs.
+- [ ] Autoscaling coordinates with readiness, cooldowns, and headroom.
+- [ ] Per-endpoint metrics, p95/p99, error rate, in-flight, retries, and ejections are collected.
+- [ ] Practiced replica kill, slow replica, rolling deploy, all-unhealthy, and peak load tests.
+- [ ] Documented owners of service/routing policies and rollback procedures.
+- [ ] Do not confuse traffic balancing with data consistency or transaction guarantees.
 
-## 25. Kết luận
+## 25. Conclusion
 
-Cân bằng tải là cơ chế **chọn một endpoint phù hợp cho từng request hoặc connection**, còn health-aware routing đảm bảo lựa chọn ấy dựa trên trạng thái sẵn sàng và khả năng nhận tải thực tế. Cần phối hợp service discovery, readiness, thuật toán phân phối, thời gian hội tụ, connection reuse, retry và graceful shutdown.
+Load balancing is the mechanism that **selects a suitable endpoint for each request or connection**, while health-aware routing ensures that selection reflects true readiness and load-handling capacity. Service discovery, readiness, distribution algorithms, convergence times, connection reuse, retries, and graceful shutdown must all work together.
 
-Một hệ thống có nhiều replicas chưa chắc sẵn sàng cao nếu load balancer cứ chọn endpoint lỗi hoặc dồn tải vào một số instance. Ngược lại, một router khéo đến đâu cũng không thay thế được capacity dự phòng, idempotency khi xử lý lệnh ghi và cơ chế khôi phục khi dependency không sẵn sàng.
+Running many replicas does not guarantee high availability if the load balancer picks broken endpoints or piles traffic onto a subset of instances. Conversely, no clever router can replace spare capacity, idempotency on write commands, and recovery mechanisms when dependencies go down.
 
-**Thiết kế đáng tin không chỉ trả lời “có bao nhiêu replicas đang chạy?”, mà còn trả lời “replicas nào thực sự phục vụ được, request đang được chọn theo tiêu chí gì, khi một replica rời pool thì hệ thống hội tụ nhanh và an toàn đến đâu?”.**
+**A reliable design does not merely answer “how many replicas are running?”, but also “which replicas can actually serve, by what criteria are requests chosen, and how fast and safely does the system converge when a replica leaves the pool?”.**

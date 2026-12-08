@@ -1,134 +1,134 @@
-# Ghi rõ giả thiết, bất biến và giới hạn sử dụng của lời giải
+# Documenting Assumptions, Invariants, and Usage Limits of a Solution
 
-Một lời giải thuật toán **không đúng vô điều kiện chỉ vì biên dịch được và chạy qua ví dụ mẫu**. Tìm kiếm nhị phân cần dữ liệu được sắp xếp; cửa sổ trượt tìm đoạn ngắn nhất đạt ngưỡng cần tính đơn điệu, chẳng hạn các phần tử không âm; Dijkstra cần trọng số cạnh không âm. Nếu các giả thiết ấy không được ghi rõ, lời giải dễ được tái sử dụng với đầu vào sai và trả kết quả sai mà không báo lỗi.
+An algorithmic solution **is not unconditionally correct just because it compiles and passes sample examples**. Binary search requires sorted inputs; a sliding window seeking the shortest segment meeting a threshold requires monotonicity, such as nonnegative elements; Dijkstra requires nonnegative edge weights. If those assumptions are left undocumented, the solution is easily reused on invalid inputs and silently returns wrong answers without raising errors.
 
-Bài thuộc nhóm **Cài đặt và kiểm thử**, tập trung vào cách mô tả và kiểm chứng **giả thiết (assumptions/preconditions)**, **bất biến (invariants)**, **hậu điều kiện (postconditions)** và **giới hạn sử dụng (limitations)**. Một README thuật toán tốt phải trả lời được: nhận input nào, trả output gì, tại sao đúng, khi nào dừng, chi phí tài nguyên bao nhiêu, số học có tràn không, và khi dữ liệu không thuộc miền hợp lệ chương trình xử lý ra sao.
+This lesson belongs to **Implementation and Testing**, focusing on how to document and verify **assumptions (preconditions)**, **invariants**, **postconditions**, and **usage limits (limitations)**. A well-written algorithm README must answer: what inputs it accepts, what outputs it returns, why it is correct, why it terminates, what resources it consumes, whether arithmetic can overflow, and how it behaves when data falls outside the valid domain.
 
-Bài dùng **ba ví dụ Java 17+ có thể chạy độc lập**: `lowerBoundAssumingSorted` (tìm ranh giới trong mảng sorted), `minimumWindowAtLeast` (cửa sổ trượt trên dãy không âm) và `dijkstra` (đồ thị trọng số không âm, sentinel `INF` dành riêng). Bộ kiểm thử so với oracle độc lập qua **800 dãy**, **600 bài cửa sổ** và **400 đồ thị**. Các kiểm thử củng cố bằng chứng thực nghiệm nhưng không thay thế chứng minh tính đúng bằng bất biến.
+The lesson uses **three standalone Java 17+ examples**: `lowerBoundAssumingSorted` (boundary search on sorted arrays), `minimumWindowAtLeast` (sliding window on nonnegative sequences), and `dijkstra` (nonnegative weighted graphs with reserved `INF` sentinel). Test suites compare against independent oracles across **800 arrays**, **600 window cases**, and **400 graphs**. Empirical tests strengthen confidence without replacing invariant-based correctness proofs.
 
-## 1. Bốn khái niệm không được đánh đồng
+## 1. Four Concepts That Must Not Be Conflated
 
-| Khái niệm | Thời điểm cần đúng | Câu hỏi | Ví dụ |
+| Concept | When It Must Hold | Question | Example |
 | --- | --- | --- | --- |
-| **Precondition** | Trước khi gọi | Input và môi trường phải thỏa điều gì? | Mảng đã sắp xếp không giảm |
-| **Invariant** | Tại các ranh giới trạng thái/vòng lặp | Điều gì luôn được bảo toàn? | Mọi vị trí trước `lo` nhỏ hơn target |
-| **Postcondition** | Khi hàm trả thành công | Kết quả cam kết điều gì? | Chỉ số đầu tiên có giá trị ≥ target |
-| **Limitation** | Trong thiết kế và lúc sử dụng | Thuật toán/biểu diễn không hỗ trợ gì? | Fast API không tự kiểm tra mảng sorted |
+| **Precondition** | Before the call | What must the input and environment satisfy? | Array is sorted nondecreasing |
+| **Invariant** | At state/loop boundaries | What is always preserved? | Every position before `lo` is `< target` |
+| **Postcondition** | Upon successful return | What does the output guarantee? | First index with value `≥ target` |
+| **Limitation** | In design and usage | What does the algorithm/representation not support? | Fast API does not check sortedness |
 
-Ví dụ câu “mảng đã được sắp xếp” là **tiền điều kiện**, không phải một bất biến mà tìm kiếm nhị phân tự tạo. Câu “hàm trả chỉ số trong `[0,n]`” là **hậu điều kiện**. Câu “mảng có thể chứa tối đa số phần tử vừa heap JVM” là **giới hạn tài nguyên**. Một chương trình có thể giữ bất biến vòng lặp nhưng vẫn sai nếu tiền điều kiện không thỏa hoặc phép cộng bị tràn kiểu nguyên.
+For instance, "the array is sorted" is a **precondition**, not an invariant created by binary search. "The function returns an index in `[0,n]`" is a **postcondition**. "The array can hold at most as many elements as fit in the JVM heap" is a **resource limit**. A program can preserve its loop invariant and still fail if preconditions are violated or integer addition overflows.
 
-### 1.1. Giả thiết phải kiểm tra hay chỉ được caller cam kết?
+### 1.1. Must Assumptions Be Checked or Promised by the Caller?
 
-Hai thiết kế API đều hợp lý:
+Both API designs are legitimate:
 
-- **Fast API**: caller phải đưa mảng sorted, hàm không quét kiểm tra lại; giữ độ phức tạp `O(log(n+1))`.
-- **Checked API**: kiểm tra tính sorted trong `O(n)`, sau đó tìm kiếm `O(log(n+1))`; toàn bộ chi phí là `O(n)`.
+- **Fast API**: the caller guarantees a sorted array, and the function skips scanning; preserves `O(log(n+1))` complexity.
+- **Checked API**: validates sortedness in `O(n)`, then searches in `O(log(n+1))`; total cost is `O(n)`.
 
-Không được viết README của Checked API là `O(log n)` vì bước kiểm tra làm tăng độ phức tạp. Ngược lại, không được quảng cáo Fast API là “tự phát hiện mọi đầu vào chưa sorted” khi không có validation. Hợp đồng nêu **ai chịu trách nhiệm bảo đảm precondition**.
+Never document a Checked API's complexity as `O(log n)` because validation raises the overall bound. Conversely, never advertise a Fast API as "catching all unsorted inputs" when no validation runs. The contract states **who is responsible for guaranteeing the precondition**.
 
-### 1.2. Đầu vào sai và “không có đáp án” khác nhau
+### 1.2. Invalid Input vs. "No Answer" Are Different
 
-Với `lower_bound`, nếu không có phần tử lớn hơn hoặc bằng target, trả **n** là một kết quả hợp lệ. Với `minimumWindowAtLeast`, không tồn tại cửa sổ thì trả **0**. Đồ thị có đỉnh không thể tới trả ký hiệu **INF** tại vị trí ấy. Những trạng thái này không phải lỗi input; cần phân biệt với `IllegalArgumentException` do mảng không sorted hoặc cạnh âm và `ArithmeticException` do tính toán ngoài miền số học.
+In `lower_bound`, when no element is ≥ target, returning **n** is a valid result. In `minimumWindowAtLeast`, when no qualifying window exists, returning **0** is valid. In graphs, unreachable vertices return **`INF`** in their slot. None of those are input errors; distinguish them from `IllegalArgumentException` on unsorted arrays or negative edges, and `ArithmeticException` on arithmetic outside representable bounds.
 
-## 2. Khuôn mẫu một đặc tả đủ để triển khai và review
+## 2. Template for an Implementation- and Review-Ready Specification
 
-Có thể dùng khuôn sau, điền bằng điều kiện thực sự của bài toán:
+Use this template filled with the problem's concrete conditions:
 
 ```text
 NAME/GOAL:
-    Bài toán toán học và ý nghĩa kết quả.
+    Mathematical problem and meaning of the result.
 
 INPUT:
-    Kiểu dữ liệu, chỉ số, rỗng/null, dấu, định dạng.
+    Data types, indexing, empty/null, signs, format.
 
 PRECONDITIONS:
-    Thứ tự / tính đơn điệu / cấu trúc / miền / tính bất biến.
-    Caller cam kết gì? API tự kiểm tra gì?
+    Ordering / monotonicity / structure / domain / immutability.
+    What does the caller promise? What does the API validate?
 
 STATE/INVARIANTS:
-    Trạng thái theo vòng lặp, ranh giới quan sát, mệnh đề bảo toàn.
+    Loop state, observation boundaries, preserved predicates.
 
 TERMINATION:
-    Đại lượng nào không âm và giảm đến khi dừng?
+    Which nonnegative quantity decreases until stopping?
 
 POSTCONDITIONS:
-    Đầu ra đúng chính xác thế nào?
-    Không có nghiệm, trùng nhau, hòa điểm được xử lý ra sao?
-    Đầu vào có bị thay đổi không?
+    Exact output specification.
+    How are no-solution, duplicates, and ties handled?
+    Is input mutated?
 
 NUMERIC/REPRESENTATION LIMITS:
     int/long/BigInteger, INF, overflow, modulo, precision.
 
 COMPLEXITY:
-    Thời gian, bộ nhớ phụ, recursion stack, I/O nếu liên quan.
-    Tính validation và preprocessing hay chưa?
+    Time, auxiliary space, recursion stack, I/O if applicable.
+    Are validation and preprocessing included?
 
 UNSUPPORTED/FAILURE:
-    Throw, return status, fallback hoặc trách nhiệm caller.
+    Throw, return status, fallback, or caller responsibility.
 
 TEST EVIDENCE:
-    Biên, invalid input, oracle độc lập, random seed.
+    Boundaries, invalid inputs, independent oracle, random seeds.
 ```
 
-Cấu trúc này hữu ích hơn một chú thích “works in most cases”, vì người khác có thể viết **test từ từng dòng hợp đồng**. Các tiền điều kiện quan trọng nên xuất hiện trong tài liệu public hoặc JavaDoc; chứng minh sâu hơn có thể nằm trong README.
+This structure is far more actionable than a vague comment like "works in most cases," because reviewers and tests can derive checks **directly from each contract clause**. Key preconditions belong in public docs or Javadoc; deeper proofs can live in the README.
 
-### 2.1. Cách viết có tính hình thức
+### 2.1. Formal Notation
 
-Trong Hoare logic, một đặc tả cơ bản có dạng:
+In Hoare logic, a basic specification reads:
 
 ```text
 {P} algorithm {Q}
 ```
 
-`P` là tiền điều kiện, `Q` là hậu điều kiện. Với một vòng lặp, viết thêm bất biến `I` và hàm giảm `V` (ranking function) để chứng minh:
+where `P` is the precondition and `Q` is the postcondition. For a loop, supply invariant `I` and ranking function `V` to establish:
 
-1. **Khởi tạo**: Từ P, trước vòng đầu tiên I đúng.
-2. **Bảo toàn**: Từ I và điều kiện lặp, sau mỗi nhánh cập nhật I vẫn đúng.
-3. **Kết thúc**: V là số nguyên không âm (hoặc thuộc tập có thứ tự tốt) và giảm nghiêm ngặt.
-4. **Đáp án**: Khi vòng lặp kết thúc, I cùng điều kiện dừng suy ra Q.
-5. **Hợp lệ của phép toán**: Mọi index và phép toán trung gian đều thuộc miền biểu diễn cho phép.
+1. **Initialization**: From `P`, `I` holds before the first iteration.
+2. **Maintenance**: From `I` and the loop guard, every update branch preserves `I`.
+3. **Termination**: `V` is a nonnegative integer (or well-founded value) that strictly decreases.
+4. **Correctness on exit**: On loop exit, `I` plus negated loop guard imply `Q`.
+5. **Operation validity**: Every index and intermediate arithmetic operation stays within representable bounds.
 
-Nếu chỉ có I mà không chứng minh termination, ta mới có **partial correctness**. Nếu chứng minh thuật toán toán học trên số nguyên không giới hạn nhưng Java dùng `long` có thể overflow, chứng minh chưa áp dụng cho implementation.
+Having `I` without a termination proof gives only **partial correctness**. Proving an algorithm on unbounded mathematical integers while implementing in overflow-prone Java `long` leaves the actual implementation unproved.
 
-## 3. Nhóm giả thiết cần rà soát trước khi chọn thuật toán
+## 3. Categories of Assumptions to Audit Before Choosing an Algorithm
 
-**Hình dạng và kích thước:** n có thể bằng 0? Có mảng jagged hay phải hình chữ nhật? Đồ thị có V=0, self-loop, nhiều cạnh hoặc đỉnh cô lập không? Mỗi record có null không?
+**Shape and size:** can `n` be 0? Can matrices be jagged or must they be rectangular? Can graphs have `V=0`, self-loops, parallel edges, or isolated vertices? Can records be null?
 
-**Thứ tự và tính đơn điệu:** Mảng có sorted theo comparator hiện hành? Khóa có trùng? Phép sliding window cần phần tử không âm hay chỉ cần tổng cửa sổ có tính đơn điệu khác? Heuristic dùng trong A* có thỏa điều kiện đủ để đạt optimality không?
+**Order and monotonicity:** is the array sorted under the active comparator? Are duplicate keys allowed? Does sliding window require nonnegative elements or a different form of window-sum monotonicity? Does an A* heuristic satisfy the conditions required for optimality?
 
-**Miền dấu và biểu diễn số:** Có số âm, zero, `Integer.MIN_VALUE`, `Long.MAX_VALUE`? Tổng và tích **trung gian** có vừa kiểu không? Có dùng modulo m, m có dương không? Giá trị vô cực được biểu diễn ra sao và có thể trùng đáp án hữu hạn không?
+**Signs and numeric representation:** can negatives, zeros, `Integer.MIN_VALUE`, or `Long.MAX_VALUE` occur? Do **intermediate** sums and products fit in the type? For modulo `m`, is `m` positive? How is infinity represented, and can it collide with finite answers?
 
-**Trạng thái dữ liệu:** Input bất biến trong quá trình xử lý hay có concurrent mutation? Có cho phép online updates? Cấu trúc chứa trong RAM hay cần thuật toán ngoài bộ nhớ?
+**Data mutability:** is input immutable during execution or can concurrent modifications happen? Are online updates needed? Does the structure fit in RAM or require external-memory algorithms?
 
-**Ngữ nghĩa kết quả:** Trả một nghiệm, nghiệm nhỏ nhất, tất cả nghiệm hay đếm số nghiệm? Trả phần tử đầu tiên hay bất kỳ phần tử nào? Tính đúng theo tập hợp hay đa tập? Khi không có đáp án trả gì?
+**Result semantics:** return one solution, the smallest solution, all solutions, or a count? First occurrence or any occurrence? Set semantics or multiset semantics? What represents "no solution"?
 
-**Nguồn tài nguyên:** Độ phức tạp tính cả bước kiểm tra input chưa? Bộ nhớ phụ khác với kích thước input ra sao? Đệ quy có thể gây stack overflow không? Tính toán song song có yêu cầu synchronization và điều kiện happens-before không?
+**Resource bounds:** does complexity include input validation? How does auxiliary memory scale with input size? Can recursion overflow the call stack? Does parallelism require synchronization and happens-before guarantees?
 
-Một thay đổi nhỏ ở đề bài có thể phá hợp đồng. Ví dụ chuyển “trọng số cạnh không âm” thành “có thể âm” là **thay đổi correctness domain của Dijkstra**, không phải chỉ là thêm một test.
+A tiny change in problem wording can shatter the contract. Changing "nonnegative edge weights" to "may be negative" **changes Dijkstra's correctness domain**, rather than merely requiring one extra test.
 
-## 4. Ví dụ 1: tìm kiếm nhị phân cần mảng sorted
+## 4. Example 1: Binary Search Requires a Sorted Array
 
-Bài toán: tìm chỉ số đầu tiên `i` có `a[i]>=target`; nếu không có, trả `n`. Mảng là `int[]` không giảm, có thể rỗng và chứa số âm/trùng nhau.
+Problem: find the smallest index `i` with `a[i]>=target`; if none exists, return `n`. Array is nondecreasing `int[]`, possibly empty and possibly containing negatives or duplicates.
 
-### 4.1. Đặc tả trước khi viết code
+### 4.1. Pre-Coding Specification
 
 ```text
 PRE:
   array != null.
-  array[i] <= array[i+1] với mọi i hợp lệ.
+  array[i] <= array[i+1] for all valid i.
 
 POST:
   0 <= result <= n.
-  Mọi i < result: array[i] < target.
-  Mọi i >= result: array[i] >= target.
+  For all i < result: array[i] < target.
+  For all i >= result: array[i] >= target.
 
 LIMITS:
-  Fast API tin sortedness của caller, không tự kiểm tra.
-  Checked wrapper quét O(n) trước khi tìm.
-  Không mutate input.
+  Fast API trusts caller sortedness without validating.
+  Checked wrapper scans O(n) before searching.
+  Does not mutate input.
 ```
 
-Với `[1,2,2,2,5]`:
+For `[1,2,2,2,5]`:
 
 ```text
 target=2 -> result=1
@@ -136,19 +136,19 @@ target=3 -> result=4
 target=7 -> result=5
 ```
 
-Nếu `n=0`, luôn trả `0`. Điều này vẫn phù hợp `0<=result<=n`.
+If `n=0`, always return `0`, still satisfying `0<=result<=n`.
 
-### 4.2. Bất biến vòng lặp
+### 4.2. Loop Invariant
 
-Ta duy trì:
+We maintain:
 
 ```text
 0 <= lo <= hi <= n.
-Mọi phần tử tại index < lo có giá trị < target.
-Mọi phần tử tại index >= hi có giá trị >= target.
+Every element at index < lo is < target.
+Every element at index >= hi is >= target.
 ```
 
-Ban đầu `lo=0`, `hi=n`; hai miền đã phân loại đều rỗng. Ở mỗi vòng:
+Initially `lo=0`, `hi=n`; both classified regions are empty. Each iteration:
 
 ```java
 int mid = lo + (hi - lo)/2;
@@ -156,95 +156,95 @@ if (array[mid] < target) lo = mid+1;
 else hi = mid;
 ```
 
-Nếu phần tử giữa nhỏ hơn target, **nhờ mảng sorted**, tất cả phần tử trước hoặc bằng giữa đều nhỏ hơn target, nên có thể tăng lo. Nếu phần tử giữa ≥ target, mọi phần tử từ mid trở đi đều ≥target, nên giảm hi. Bất biến vẫn đúng. `hi-lo` giảm nghiêm ngặt khi `lo<hi`, nên thuật toán kết thúc tại `lo==hi`; từ bất biến suy ra đó là ranh giới đầu tiên cần tìm.
+If `array[mid] < target`, **by sortedness** every element up through `mid` is `< target`, so raising `lo` is sound. If `array[mid] >= target`, every element from `mid` onward is `>= target`, so lowering `hi` is sound. The invariant holds. `hi-lo` shrinks strictly when `lo<hi`, terminating at `lo==hi`, which by the invariant is the exact first qualifying boundary.
 
-Công thức midpoint `lo+(hi-lo)/2` an toàn hơn `(lo+hi)/2` với chỉ số int không âm.
+`lo+(hi-lo)/2` avoids `(lo+hi)/2` overflow on nonnegative `int` indices.
 
-### 4.3. Phản ví dụ nếu bỏ precondition
+### 4.3. Counterexample Without the Precondition
 
-Với `[3,1,2]`, không tồn tại tính thứ tự cho phép kết luận từ phần tử ở giữa về toàn bộ nửa mảng. Binary search có thể loại sai nửa chứa đáp án, và invariant không còn được duy trì. Nếu input không tin cậy, wrapper kiểm tra từng cặp kề rồi ném `IllegalArgumentException` khi gặp cặp giảm.
+On `[3,1,2]`, no ordering allows inferring anything about half an array from its middle element. Binary search can discard the wrong half and break the invariant. For untrusted inputs, the checked wrapper scans adjacent pairs and throws `IllegalArgumentException` upon finding a decreasing pair.
 
-**Độ phức tạp:** Fast API `O(log(n+1))` thời gian và `O(1)` memory; Checked API `O(n)` tổng thời gian vì xác thực sortedness là O(n). Không được quảng cáo cả hai là O(log n).
+**Complexity:** Fast API is `O(log(n+1))` time and `O(1)` space; Checked API is `O(n)` total time due to the O(n) sortedness check. Never advertise both as O(log n).
 
-## 5. Ví dụ 2: cửa sổ trượt cần dữ liệu không âm
+## 5. Example 2: Sliding Window Requires Nonnegative Inputs
 
-Bài toán: tìm độ dài nhỏ nhất **của một đoạn con liên tiếp không rỗng** có tổng ≥ target. Phiên bản này yêu cầu:
+Problem: find the minimum length **of a nonempty contiguous subarray** with sum ≥ `target`. This version requires:
 
 ```text
 data != null.
 target > 0.
-Mọi data[i] >= 0.
-Mọi tổng trung gian tính bằng long phải nằm trong miền long.
+Every data[i] >= 0.
+All intermediate sums in long must fit within long.
 ```
 
-Nếu không có đoạn thỏa, hàm trả **0**. Nếu target=0, bài toán có thể cho phép đoạn rỗng hay yêu cầu đoạn không rỗng; thay vì đoán, phiên bản mẫu **từ chối ngưỡng không dương**. Nếu có số âm, thuật toán hai con trỏ này **từ chối**; muốn xử lý tổng quát cần thuật toán khác như prefix sums kết hợp deque đơn điệu.
+If no subarray qualifies, return **0**. If `target=0`, problems might permit empty subarrays or insist on nonempty ones; instead of guessing, the sample **rejects nonpositive thresholds**. On negative numbers, this two-pointer implementation **rejects**; supporting arbitrary signs requires a different algorithm such as prefix sums with a monotonic deque.
 
-### 5.1. Bất biến của hai con trỏ
+### 5.1. Two-Pointer Invariant
 
-Khi đã thêm phần tử `data[end]`, tổng `sum` mô tả đoạn `[start,end]` nếu không rỗng. Khi `sum>=target`, ghi nhận độ dài rồi bỏ phần tử ở `start` và tăng start. **Vì mọi phần tử không âm**, việc bỏ bên trái không thể làm tổng tăng. Khi vòng thu hẹp kết thúc:
+After adding `data[end]`, `sum` spans `[start,end]` when nonempty. Whenever `sum>=target`, record window length, subtract `data[start]`, and increment `start`. **Because every element is nonnegative**, dropping from the left cannot increase the sum. Once the shrinking loop stops:
 
 ```text
 sum < target.
-Các ứng viên có đầu trái trước start và đã đạt ngưỡng
-đều được ghi nhận khi chúng còn là một cửa sổ hợp lệ.
+All qualifying candidates starting before start
+were already recorded while still valid windows.
 ```
 
-Một con trỏ chỉ tăng, không quay lại; mỗi index được thêm nhiều nhất một lần và bị loại khỏi cửa sổ nhiều nhất một lần. Thời gian O(n), bộ nhớ O(1), cộng một lượt kiểm tra dấu cũng O(n).
+Both pointers advance monotonically; each index is added at most once and removed at most once. Time O(n), space O(1), plus an O(n) sign check.
 
-Ví dụ `[2,3,1,2,4,3]`, target=7, đáp án là 2 từ cửa sổ `[4,3]`.
+Example `[2,3,1,2,4,3]`, `target=7` yields length 2 from `[4,3]`.
 
-### 5.2. Tại sao số âm làm hỏng chứng minh?
+### 5.2. Why Do Negative Numbers Break the Proof?
 
-Với `data=[1,-1,5]`, target=5, đáp án thật là đoạn `[5]` dài 1. Thuật toán cửa sổ vốn dựa trên các số không âm có thể tăng right tới tổng 5 của cả ba phần tử, ghi độ dài 3, rồi bỏ số 1 làm tổng 4 và dừng thu hẹp. Nó bỏ lỡ đoạn `[5]`, vì **bỏ phần tử âm** ở đầu có thể làm tổng tăng, trái giả thiết đơn điệu.
+With `data=[1,-1,5]`, `target=5`, the true answer is `[5]` of length 1. A nonnegative-assuming window can expand right to sum 5 across all three elements, record length 3, drop `1` to get sum 4, and stop shrinking. It misses `[5]` because **dropping a negative element** from the left increases the sum, violating the monotonicity premise.
 
-Do đó phần tài liệu phải ghi rõ nonnegative, thay vì chỉ nêu “sliding window O(n) cho mọi mảng”.
+Hence documentation must state `nonnegative` explicitly rather than advertising "O(n) sliding window for any array."
 
-### 5.3. Giới hạn số học cũng thuộc hợp đồng
+### 5.3. Numeric Limits Belong in the Contract Too
 
-Mã dùng:
+The code uses:
 
 ```java
 sum = Math.addExact(sum, data[end]);
 ```
 
-và `Math.subtractExact` để tránh overflow bị che giấu. Với `data=[Long.MAX_VALUE-1,2]`, `target=Long.MAX_VALUE`, phép cộng ở phần tử thứ hai vượt long, hàm **ném `ArithmeticException`**. Điều này không có nghĩa bài toán không có nghiệm; nghĩa là triển khai đã **chạm giới hạn biểu diễn** mà README cam kết sẽ phát hiện. Nếu bài toán cần nhận tổng vượt long, phải dùng `BigInteger` hoặc một biểu diễn có chứng minh đúng khác.
+and `Math.subtractExact` to prevent silent wraparound. On `data=[Long.MAX_VALUE-1,2]`, `target=Long.MAX_VALUE`, adding the second element overflows `long` and the function **throws `ArithmeticException`**. That does not mean no mathematical window exists; it means the implementation hit **the representation limit** its README promised to detect. If sums exceeding `long` must work, use `BigInteger` or another proved representation.
 
-## 6. Ví dụ 3: Dijkstra cần trọng số không âm và INF hợp lệ
+## 6. Example 3: Dijkstra Requires Nonnegative Weights and Valid `INF`
 
-Bài toán: đồ thị **có hướng** biểu diễn bằng danh sách kề, mọi trọng số cạnh không âm. Tìm khoảng cách ngắn nhất từ nguồn tới mỗi đỉnh.
+Problem: **directed** graph represented as adjacency lists with nonnegative edge weights. Find shortest distances from `source` to every vertex.
 
-### 6.1. Tiền điều kiện
+### 6.1. Preconditions
 
 ```text
 graph != null; n=graph.size()>0.
 source in [0,n).
-Mọi adjacency list và Edge khác null.
-Mọi Edge.to in [0,n).
-Mọi Edge.weight >= 0 và < INF.
-Mọi phép relaxation được xử lý thành công tạo candidate < INF.
+Every adjacency list and Edge is non-null.
+Every Edge.to in [0,n).
+Every Edge.weight >= 0 and < INF.
+Every processed relaxation produces candidate < INF.
 ```
 
-Trong implementation:
+In the implementation:
 
 ```java
 static final long INF = Long.MAX_VALUE/4;
 ```
 
-`INF` có nghĩa **unreachable**, không phải khoảng cách thật. Mọi khoảng cách hữu hạn trong kết quả phải nằm ở `[0,INF)`. Nếu một candidate được xét đạt/vượt INF, code **fail-fast** bằng `ArithmeticException` thay vì trả khoảng cách giả. Giới hạn này hẹp hơn lý thuyết Dijkstra trên số nguyên toán học không giới hạn.
+`INF` means **unreachable**, not a real distance. Every finite distance in results lies in `[0,INF)`. If an inspected candidate reaches or exceeds `INF`, the code **fails fast** with `ArithmeticException` rather than returning a corrupt distance. This domain is stricter than theoretical Dijkstra on unbounded integers.
 
-### 6.2. Bất biến
+### 6.2. Invariants
 
-- Mọi nhãn `dist[v]` hữu hạn bằng độ dài một đường đi từ nguồn tới v đã tìm được.
-- Khi lấy một entry hiện hành có nhãn nhỏ nhất ra khỏi priority queue, trọng số không âm đảm bảo khoảng cách của đỉnh này là tối ưu.
-- Entry cũ khác `dist[v]` được bỏ qua.
-- Không tạo phép cộng với giá trị INF như số hữu hạn; không cho candidate đạt INF.
-- Các đỉnh không thể tới từ nguồn giữ nhãn INF.
+- Every finite `dist[v]` equals the length of an actual path discovered from `source` to `v`.
+- When popping the minimum-label current entry from the priority queue, nonnegative edge weights ensure its distance is optimal.
+- Stale queue entries differing from `dist[v]` are skipped.
+- Additions never treat `INF` as a finite value; candidates never reach `INF`.
+- Unreachable vertices retain label `INF`.
 
-**Phác thảo chứng minh:** Nếu đỉnh u được lấy ra với nhãn nhỏ nhất nhưng tồn tại đường ngắn hơn, xét đỉnh đầu tiên chưa được chốt trên đường ngắn hơn. Tiền tố dẫn đến nó qua một đỉnh đã được chốt sẽ được relaxation và do trọng số không âm tạo nhãn không lớn hơn độ dài tiền tố, mâu thuẫn với cách chọn u là nhỏ nhất. Vì vậy u có khoảng cách tối ưu.
+**Proof sketch:** if popped minimum vertex `u` had a shorter path, consider the first unfinalized vertex along that shorter path. The prefix reaching it from finalized vertices was already relaxed, and by nonnegative weights has a label no larger than the prefix length, contradicting `u` being minimum. Hence `u`'s distance is optimal.
 
-### 6.3. Ví dụ, INF và điều kiện lỗi
+### 6.3. Example, `INF`, and Error Conditions
 
-Đồ thị:
+Graph:
 
 ```text
 0 -> 1 (8)
@@ -252,79 +252,79 @@ static final long INF = Long.MAX_VALUE/4;
 2 -> 1 (2)
 1 -> 3 (1)
 2 -> 3 (10)
-đỉnh 4 không thể tới từ 0
+vertex 4 unreachable from 0
 ```
 
-Kết quả:
+Result:
 
 ```text
 [0, 3, 1, 4, INF]
 ```
 
-Cạnh âm `-1` bị từ chối; không chỉ cảnh báo. Nếu đường ứng viên có `dist=INF-1`, `weight=1` thì tổng bằng INF bị từ chối vì nó trùng sentinel dành riêng.
+A negative edge `-1` is rejected rather than warned. A candidate path with `dist=INF-1`, `weight=1` hits `INF` and is rejected because it collides with the reserved sentinel.
 
-**Giới hạn bổ sung:** Chương trình từ chối **mọi candidate được xử lý** mà tổng đạt/vượt INF, kể cả nếu đích đã có đường khác ngắn hơn. Đó là fail-fast theo hợp đồng, không phải điều kiện toán học bắt buộc. Muốn hỗ trợ mọi trọng số long không âm và mọi tổng lớn, có thể dùng `BigInteger` và trạng thái reachable riêng.
+**Additional limitation:** the program rejects **any inspected candidate** whose sum reaches/exceeds `INF`, even if the destination already has a shorter path. That is a deliberate fail-fast contract choice, not a mathematical necessity. To support arbitrary nonnegative `long` weights and huge sums, use `BigInteger` with a separate `reachable` flag.
 
-**Độ phức tạp:** Với V đỉnh, E cạnh, kiểm tra graph là O(V+E). Heap lazy insert có thể chứa O(E) entries, nên cận tổng quát `O((V+E)log(V+E))` thời gian, `O(V+E)` bộ nhớ phụ trong mô hình thao tác số nguyên O(1). Trên đồ thị đơn, thường rút cận thành `O((V+E)log V)`. Không dùng comparator trừ hai long vì có thể tràn; dùng `Comparator.comparingLong`.
+**Complexity:** with V vertices and E edges, graph validation takes O(V+E). A lazy-insertion heap can hold O(E) entries, giving `O((V+E)log(V+E))` time and `O(V+E)` auxiliary space under O(1) integer operations. On simple graphs, this simplifies to `O((V+E)log V)`. Never use subtraction comparators on `long`s due to overflow; use `Comparator.comparingLong`.
 
-## 7. Nhận diện giới hạn sử dụng theo bốn miền
+## 7. Identifying Usage Limits Across Four Domains
 
-### 7.1. Miền tính đúng
+### 7.1. Correctness Domain
 
-Một tiền đề toán học bị vi phạm thường làm hỏng chứng minh:
+Violating a mathematical premise usually breaks the proof:
 
-- Binary search cần sorted input.
-- Sliding window tổng ngưỡng dùng hai con trỏ cần tính đơn điệu; phần tử không âm là tiền đề đủ cho phiên bản này.
-- Dijkstra cần trọng số không âm.
-- Topological order chỉ tồn tại nếu đồ thị DAG; có chu trình cần báo không có thứ tự đầy đủ.
-- Một heuristic A* chỉ có các bảo đảm optimality tương ứng khi nó thỏa những điều kiện thuật toán yêu cầu.
-- Một thuật toán tham lam phải dựa trên tính chất lựa chọn tham lam đã chứng minh, không thể chỉ “trông hợp lý trên ví dụ”.
+- Binary search requires sorted input.
+- Two-pointer threshold sliding windows require monotonicity; nonnegative elements are a sufficient premise for this variant.
+- Dijkstra requires nonnegative weights.
+- Topological order exists iff the graph is a DAG; cyclic inputs must report absence of a full order.
+- An A* heuristic carries optimality guarantees only when meeting required algorithmic conditions.
+- A greedy algorithm must rest on a proved greedy-choice property rather than "looking right on small samples."
 
-### 7.2. Miền tài nguyên
+### 7.2. Resource Domain
 
-Một thuật toán vẫn đúng nhưng không phù hợp khi `O(n²)` quá chậm, recursion quá sâu làm tràn call stack, hoặc cấu trúc O(n) không vừa RAM. External-memory algorithms phải xét chi phí I/O theo khối, không chỉ CPU. Thuật toán song song phải xét thêm task creation, synchronization và data movement; tăng worker không tự tạo speedup tuyến tính.
+A mathematically right algorithm still fails practically when `O(n²)` is too slow, deep recursion overflows the call stack, or `O(n)` structures exceed RAM. External-memory algorithms must account for block I/O beyond CPU ops. Parallel algorithms incur task creation, synchronization, and data movement; more workers do not automatically yield linear speedup.
 
-Lời hứa “hỗ trợ 10 triệu bản ghi” cần dựa trên kiểu dữ liệu, byte/record, bộ nhớ thực, thời gian và benchmark đại diện, không chỉ suy từ Big-O.
+Promising "supports 10 million records" requires checking data types, bytes per record, actual memory, runtime, and representative benchmarks rather than inferring from Big-O alone.
 
-### 7.3. Miền số học và biểu diễn
+### 7.3. Arithmetic and Representation Domain
 
-- Phép `int*int` tràn **trước** khi gán kết quả sang long nếu không ép một toán hạng từ đầu.
-- Cộng khoảng cách với INF không hợp lý vì INF là trạng thái, không phải số.
-- Kết quả modulo không phải số đếm chính xác.
-- `double` có sai số, NaN và Infinity; không biểu diễn chính xác mọi số nguyên 64 bit.
-- Sentinel `-1`, `0` hoặc `INF` phải không lẫn với giá trị đáp án hợp lệ.
-- Nếu output có thể vượt long, dùng BigInteger hoặc ghi rõ giới hạn và throw.
+- `int*int` overflows **before** assignment to `long` unless an operand is widened upfront.
+- Adding weights to `INF` is invalid because `INF` denotes a state, not a number.
+- Modular counts are not exact counts.
+- `double` has rounding error, `NaN`, and `Infinity`; it cannot represent every 64-bit integer accurately.
+- Sentinels `-1`, `0`, or `INF` must never collide with valid outputs.
+- When outputs can exceed `long`, use `BigInteger` or document bounds and throw.
 
-### 7.4. Miền cập nhật và dữ liệu chia sẻ
+### 7.4. Mutation and Concurrency Domain
 
-Các hợp đồng thường bỏ sót: hàm có thay đổi input không, input có bị thay bởi thread khác trong lúc chạy không, dữ liệu có thể có duplicates/self-loops/multiple edges/null không, output có bảo toàn thứ tự và bag semantics không. Với nhiều thread, phải nêu điều kiện publication/happens-before hoặc dùng immutable input; một thuật toán đúng trong single-thread không tự động đúng khi có data race.
+Often-overlooked contracts: does the function mutate input, can another thread mutate input mid-run, are duplicates/self-loops/parallel edges/nulls allowed, and does output preserve order and multiset semantics? Under multithreading, state publication and happens-before requirements or require immutable inputs; single-threaded correctness does not survive data races automatically.
 
-## 8. Kiểm thử từ hợp đồng, thay vì chỉ chạy ví dụ thuận lợi
+## 8. Contract-Driven Testing Instead of Happy-Path Testing
 
-Mỗi precondition/hậu điều kiện phải gợi được ít nhất một test:
+Every pre/postcondition should motivate concrete tests:
 
-| Điều kiện | Test đúng hợp đồng | Test sai/cận biên |
+| Condition | Valid-Contract Test | Invalid / Boundary Test |
 | --- | --- | --- |
-| Mảng sorted | Rỗng, một phần tử, tất cả trùng | `[3,1,2]` |
-| Lower bound | Khóa nhỏ hơn min / lớn hơn max | Trả index n |
-| Window nonnegative | Có zero, target nhỏ/lớn | `[1,-1,5]` |
-| Window target>0 | target=1, mảng rỗng | target=0 |
-| Window long sum | Giá trị vừa long | `[MAX-1,2]` với target=MAX |
-| Dijkstra nonnegative | Cạnh 0, nhiều đường, rời rạc | Cạnh âm |
-| INF distinct | Khoảng cách nhỏ hơn INF | candidate bằng INF |
-| Output exact | Kết quả theo oracle | Phản ví dụ off-by-one |
+| Sorted array | Empty, singleton, all duplicates | `[3,1,2]` |
+| Lower bound | Key < min / key > max | Returns index `n` |
+| Nonnegative window | Contains zero, small/large target | `[1,-1,5]` |
+| Window `target>0` | `target=1`, empty array | `target=0` |
+| Window `long` sum | Values fitting in `long` | `[MAX-1,2]` with `target=MAX` |
+| Nonnegative Dijkstra | Zero-weight edges, multiple paths, disconnected | Negative edge |
+| Distinct `INF` | Distances `< INF` | Candidate `== INF` |
+| Exact output | Matches oracle | Off-by-one counterexamples |
 
-**Oracle độc lập:** Tìm kiếm nhị phân được so với **quét tuyến tính**. Sliding window được so với **liệt kê tất cả đoạn con O(n²)** trên input nhỏ. Dijkstra được so với **Bellman–Ford dùng BigInteger**. Không gọi lại cùng thuật toán tối ưu để tạo “kết quả kỳ vọng”, vì có thể cả hai cùng chứa cùng một lỗi.
+**Independent oracles:** binary search compares against **linear scan**. Sliding window compares against **O(n²) enumeration of all subarrays** on small inputs. Dijkstra compares against **`BigInteger` Bellman–Ford**. Never invoke the optimized algorithm itself to compute "expected" outputs, as both would share bugs.
 
-**Random có seed:** Sinh đầu vào nhỏ theo miền precondition, lưu seed và kiểm tra tính tái lập. 800 test binary, 600 test window và 400 đồ thị chỉ bao phủ những trường hợp đã sinh, **không phải bằng chứng rằng mọi input trong miền đều đã được kiểm chứng**.
+**Seeded random tests:** generate small valid inputs, archive the seed, and test reproducibility. 800 binary searches, 600 window tests, and 400 graphs cover only the generated samples — **not a proof that every input in the domain works**.
 
-**Test invalid input:** Kiểm tra exception được dự định xuất hiện thay vì chỉ nhìn xem mã có bị crash hay không. Nếu lời gọi phải từ chối cạnh âm, test nên xác nhận đúng loại exception. Nếu bài toán không có đáp án, test nên kiểm tra sentinel/status hợp lệ, không coi nó là exception.
+**Invalid-input tests:** assert the intended exception type instead of merely checking whether code crashes. If negative edges must be rejected, verify the exact exception type. If a valid input simply has no solution, verify the contracted sentinel/status rather than throwing.
 
-## 9. Java 17+ độc lập: hợp đồng được thể hiện ngay trong code
+## 9. Standalone Java 17+: Contracts Expressed Directly in Code
 
-Tệp `SolutionContractsDemo.java` dùng chuẩn Java 17, không cần thư viện ngoài. `lowerBoundAssumingSorted` đặt tiền điều kiện trong comment; `checkedLowerBound` minh họa trade-off validation/time. `minimumWindowAtLeast` có guard target/giá trị âm và arithmetic exact. `dijkstra` có guard chỉ số/trọng số/INF. Oracle `linearLowerBound`, `bruteWindow`, `bellmanFordOracle` cố ý dùng **cách tính khác** với phương pháp được kiểm thử.
+`SolutionContractsDemo.java` uses standard Java 17 with no external libraries. `lowerBoundAssumingSorted` states its precondition in comments; `checkedLowerBound` illustrates the validation/time trade-off. `minimumWindowAtLeast` guards target, negative values, and exact arithmetic. `dijkstra` guards indices, weights, and `INF`. Oracles `linearLowerBound`, `bruteWindow`, and `bellmanFordOracle` deliberately use **different algorithms** from the implementations under test.
 
-### 9.1. Mã đầy đủ
+### 9.1. Full Source Code
 
 ```java
 import java.math.BigInteger;
@@ -655,16 +655,16 @@ public class SolutionContractsDemo {
 }
 ```
 
-### 9.2. Cách chạy
+### 9.2. How to Run
 
-Lưu mã vào `SolutionContractsDemo.java` và chạy:
+Save the code in `SolutionContractsDemo.java` and run:
 
 ```bash
 javac SolutionContractsDemo.java
 java SolutionContractsDemo
 ```
 
-**Stdout chính xác với seed trong mã:**
+**Exact stdout with the seed in code:**
 
 ```text
 Lower bound: x=2 -> 1, x=3 -> 4
@@ -679,290 +679,290 @@ Nonpositive target rejected: true
 Random oracle QA: PASS (800 binary searches, 600 sliding windows, 400 graphs)
 ```
 
-### 9.3. Giải thích output
+### 9.3. Explaining the Output
 
-1. Lower bound của 2 trong `[1,2,2,2,5]` là 1, không phải vị trí số 2 bất kỳ. Lower bound của 3 là 4 vì giá trị tại index 4 là 5.
-2. Wrapper từ chối `[3,1,2]` bằng exception, không lặng lẽ chạy fast search.
-3. Window với target 7 cho độ dài tối thiểu 2, từ `[4,3]`.
-4. `[1,-1,5]` bị từ chối vì phần tử âm phá precondition nonnegative.
-5. `[Long.MAX_VALUE-1,2]` không được phép wrap; `Math.addExact` phát hiện overflow.
-6. Dijkstra trả `[0,3,1,4,INF]`; đỉnh cuối không có đường đi.
-7. Dijkstra từ chối cạnh âm thay vì trả đường đi không được chứng minh đúng.
-8. Candidate đạt đúng INF bị từ chối để không nhầm với unreachable.
-9. Target 0 bị từ chối vì miền target của thuật toán là dương.
-10. Random QA đã so **800 dãy**, **600 cửa sổ** và **400 đồ thị** với oracle độc lập.
+1. Lower bound of 2 in `[1,2,2,2,5]` is 1, not an arbitrary position holding 2. Lower bound of 3 is 4 because the value at index 4 is 5.
+2. The checked wrapper rejects `[3,1,2]` with an exception instead of silently running fast search.
+3. Window with target 7 gives minimum length 2, from `[4,3]`.
+4. `[1,-1,5]` is rejected because the negative element violates the nonnegative precondition.
+5. `[Long.MAX_VALUE-1,2]` cannot wrap; `Math.addExact` catches the overflow.
+6. Dijkstra returns `[0,3,1,4,INF]`; the last vertex has no path.
+7. Dijkstra rejects negative edges instead of returning an unproved path.
+8. A candidate reaching `INF` is rejected to avoid colliding with unreachable.
+9. Target 0 is rejected because the algorithm's target domain is positive.
+10. Random QA verified **800 arrays**, **600 windows**, and **400 graphs** against independent oracles.
 
-### 9.4. Độ phức tạp thực của mã
+### 9.4. Actual Complexity of the Code
 
-| Phương thức | Thời gian | Bộ nhớ phụ |
+| Method | Time | Auxiliary Space |
 | --- | --- | --- |
 | `lowerBoundAssumingSorted` | O(log(n+1)) | O(1) |
-| `checkedLowerBound` | O(n) gồm validation | O(1) |
+| `checkedLowerBound` | O(n) including validation | O(1) |
 | `minimumWindowAtLeast` | O(n) | O(1) |
 | `dijkstra` | O((V+E)log(V+E)) | O(V+E) |
 | `linearLowerBound` oracle | O(n) | O(1) |
 | `bruteWindow` oracle | O(n²) | O(1) |
-| `bellmanFordOracle` | O(VE) lần relaxation, cộng chi phí số lớn | O(V) ngoài graph |
-
-BigInteger trong oracle có chi phí phụ thuộc độ dài bit, không phải mọi phép cộng đều có chi phí O(1) trên số nguyên tùy ý dài. Các cận trên mô tả **đường chạy hợp lệ**, không tính một phép gọi thất bại ngay ở validation.
-
-## 10. Thực hành chứng minh vòng lặp và điều kiện dừng
-
-**Binary search:** Ranking function `hi-lo` không âm và giảm khi `lo<hi`; invariant phân hoạch hai miền đã xác định, khi lo==hi suy ra index đầu tiên ≥ target.
+| `bellmanFordOracle` | O(VE) relaxations, plus big-int cost | O(V) beyond graph |
+
+`BigInteger` inside the oracle incurs bit-length-dependent cost; not every addition is O(1) on arbitrary-precision integers. Upper bounds describe **valid runs**, excluding calls that fail immediately during input validation.
+
+## 10. Practicing Loop and Termination Proofs
+
+**Binary search:** ranking function `hi-lo` is nonnegative and strictly decreases when `lo<hi`; the invariant partitions the two settled regions, and `lo==hi` implies the first index ≥ target.
 
-**Sliding window:** `end` chỉ tăng; `start` chỉ tăng. Dù `sum` không giảm trên toàn vòng, mỗi phần tử được thêm và bỏ nhiều nhất một lần. Định lý dấu không âm bảo đảm bỏ bên trái không thể tăng tổng; khi `sum<target` cần mở thêm bên phải mới có thể đạt ngưỡng.
+**Sliding window:** `end` only advances; `start` only advances. Although `sum` is not globally nondecreasing, each element enters and leaves at most once. Nonnegativity guarantees shrinking left never increases `sum`; while `sum<target`, expanding right is needed to reach the threshold.
 
-**Dijkstra:** Mỗi lần lấy entry hiện hành nhỏ nhất, nhãn của đỉnh được xác định tối ưu nhờ trọng số không âm; relax không tạo nhãn giả khi số học chính xác. Với số đỉnh/cạnh hữu hạn, số entry/relaxation hữu hạn và queue cạn. Khi bỏ tiền điều kiện cạnh không âm hoặc cho overflow làm khoảng cách âm, lập luận không còn áp dụng.
+**Dijkstra:** whenever popping the minimum current entry, its label is finalized optimally thanks to nonnegative weights; safe arithmetic ensures relaxations never fabricate fake labels. With finite vertices/edges, entries and relaxations are finite and the queue empties. Dropping nonnegativity or letting overflow turn distances negative invalidates this argument.
 
-**Bất biến và mã phải thống nhất:** Nếu README viết cửa sổ `[start,end)` nhưng code cập nhật `data[end]` rồi xử lý `[start,end]` bao gồm end, chứng minh có lỗi ranh giới. Hãy nêu rõ 0-based indices, đoạn đóng/nửa mở và ý nghĩa của sentinel.
+**Invariants and code must match:** if a README writes `[start,end)` while code adds `data[end]` and treats `[start,end]` as closed, the proof has a boundary bug. State 0-based indices, closed/half-open intervals, and sentinel meanings explicitly.
 
-## 11. Vì sao cần ghi rõ hành vi lỗi
+## 11. Why Error Behavior Must Be Documented Explicitly
 
-Không có một chính sách duy nhất cho mọi API:
+No single policy fits every API:
 
-- **Fail-fast** bằng exception phù hợp với input vi phạm hợp đồng không thể sửa âm thầm.
-- **Validate and normalize** phù hợp khi dữ liệu đầu vào có thể chuyển về dạng hợp lệ mà không đổi ngữ nghĩa.
-- **Fallback** sang thuật toán tổng quát hơn là lựa chọn tốt khi yêu cầu mở rộng miền; complexity và test phải được cập nhật.
-- **Caller responsibility** hợp lý cho một primitive tối ưu chỉ được gọi sau validation ở tầng khác, nhưng phải ghi rõ.
+- **Fail-fast** with exceptions fits contract-violating inputs that cannot be repaired silently.
+- **Validate and normalize** fits inputs convertible to canonical form without altering semantics.
+- **Fallback** to a more general algorithm is great when broadening the domain; update complexity and tests too.
+- **Caller responsibility** is appropriate for optimized primitives called behind another layer's validation, provided it is clearly documented.
 
-Ví dụ lower bound không thể tự phát hiện unsorted mà vẫn luôn giữ O(log n), vì phát hiện tính sorted toàn cục trong trường hợp tổng quát cần quét nhiều phần tử. Ví dụ sliding window nếu muốn hỗ trợ số âm thực sự thì không chỉ bỏ guard mà phải dùng thuật toán tổng quát khác. Dijkstra nếu muốn hỗ trợ cạnh âm thì cần thay thuật toán, không chỉ tăng `INF`.
+For example, `lower_bound` cannot detect unsortedness while always guaranteeing O(log n), because verifying global sortedness in general requires inspecting many elements. Similarly, supporting negative numbers in sliding window requires a more general algorithm, not just deleting the guard. Supporting negative edges in shortest paths requires switching algorithms, not just raising `INF`.
 
-## 12. Những lỗi thường gặp khi viết assumptions, invariants, limits
+## 12. Common Mistakes When Documenting Assumptions, Invariants, and Limits
 
-1. Tuyên bố “đúng cho mọi input” nhưng không nêu miền.
-2. Chỉ nêu ý tưởng chung mà thiếu định nghĩa output.
-3. Nhầm precondition với invariant.
-4. Nhầm invariant với postcondition.
-5. Bất biến quá yếu không suy ra kết quả.
-6. Quên chứng minh khởi tạo bất biến.
-7. Quên chứng minh bất biến được duy trì qua từng nhánh.
-8. Không tìm ranking function để chứng minh dừng.
-9. Dùng chỉ số nửa mở/đóng lẫn lộn.
-10. Nhầm lower bound với tìm kiếm bằng target.
-11. Bỏ trường hợp không có phần tử thỏa.
-12. Bỏ trường hợp mảng rỗng hoặc có khóa trùng.
-13. Ghi fast binary search O(log n) nhưng tự xác thực sortedness O(n).
-14. Coi test chạy đúng nghĩa sortedness đã được kiểm chứng.
-15. Áp sliding window hai con trỏ lên mảng có số âm.
-16. Quên target>0 và đoạn con không rỗng.
-17. Dùng 0 đồng thời là độ dài hợp lệ và trạng thái không đáp án mà không định nghĩa.
-18. Không kiểm tra overflow của tổng trung gian.
-19. Ép int sang long sau khi phép nhân int đã overflow.
-20. Dùng INF như khoảng cách hữu hạn có thể cộng tùy ý.
-21. Cho phép đường hữu hạn bằng INF rồi đánh dấu unreachable.
-22. Dùng Dijkstra với cạnh âm.
-23. Không xác thực vertex IDs và null adjacency.
-24. Không bỏ stale priority queue entries theo triển khai lazy.
-25. Comparator trừ hai long gây overflow.
-26. Nhầm directed graph với undirected graph.
-27. Bỏ đỉnh cô lập khi test shortest path.
-28. Không ghi giới hạn thời gian/heap.
-29. Không tính recursion stack của DFS/DP.
-30. Không tính validation vào complexity.
-31. Dùng cùng thuật toán để xây oracle.
-32. Chỉ test happy path mà không test input sai.
-33. Nuốt exception và thay bằng giá trị giả.
-34. Coi 1000 random tests là chứng minh toán học.
-35. Không ghi seed để tái lập test random.
-36. Chạy oracle O(n²) trên input sản xuất khổng lồ.
-37. Không phân biệt resource limit với correctness limit.
-38. Không ghi liệu hàm mutate input.
-39. Bỏ giả thiết concurrent modification.
-40. Không nêu hành vi khi NaN/Infinity trong thuật toán số thực.
-41. Dùng assert có thể bị tắt thay vì validate public input.
-42. Bỏ tiền điều kiện khi copy code sang bài khác.
-43. Ghi “giới hạn dữ liệu lớn” quá mơ hồ, không có con số/mô hình.
-44. Không xác định n, V, E trong cận Big-O.
-45. Không phân biệt kết quả đúng theo dữ liệu logic và kết quả được kiểm thử trên mẫu.
-46. Không phân biệt lỗi caller và lỗi implementation.
-47. Không ghi rõ output tie-breaking/duplicates.
-48. Gọi wrapper checked là O(log n) dù có quét input.
-49. Tự động sửa input bằng sort mà không nói nó thay đổi bài toán và chi phí.
-50. Tuyên bố xử lý dữ liệu file lớn trong khi mã dùng array nằm trong RAM.
+1. Claiming "works for all inputs" without specifying the domain.
+2. Describing only the high-level idea while omitting output definitions.
+3. Confusing preconditions with invariants.
+4. Confusing invariants with postconditions.
+5. Writing an invariant too weak to imply the postcondition.
+6. Forgetting to prove invariant initialization.
+7. Forgetting to prove every update branch preserves the invariant.
+8. Omitting a ranking function to prove termination.
+9. Mixing half-open and closed indices.
+10. Confusing lower bound with exact-target search.
+11. Omitting the case where no element qualifies.
+12. Omitting empty arrays or duplicate keys.
+13. Documenting fast binary search as O(log n) while secretly running O(n) sortedness validation.
+14. Treating passing tests as proof that sortedness is checked.
+15. Applying nonnegative two-pointer sliding window to arrays with negatives.
+16. Forgetting `target>0` and nonempty window requirements.
+17. Using `0` for both a valid length and "no solution" without defining them.
+18. Failing to check intermediate sum overflow.
+19. Widening `int` to `long` after `int` multiplication already overflowed.
+20. Treating `INF` as a finite distance safe to add to arbitrarily.
+21. Allowing finite paths equal to `INF` and mislabeling them unreachable.
+22. Running Dijkstra with negative edges.
+23. Skipping vertex-ID and null-adjacency validation.
+24. Forgetting to skip stale priority-queue entries in lazy implementations.
+25. Subtracting two `long`s in a comparator, risking overflow.
+26. Confusing directed graphs with undirected graphs.
+27. Omitting isolated vertices when testing shortest paths.
+28. Omitting time/heap limits.
+29. Ignoring DFS/DP recursion stack depth.
+30. Omitting validation cost from complexity bounds.
+31. Reusing the same algorithm as its own oracle.
+32. Testing only happy paths while skipping invalid inputs.
+33. Swallowing exceptions and substituting fake values.
+34. Treating 1,000 passing random tests as a mathematical proof.
+35. Failing to record seeds for random test replay.
+36. Running O(n²) oracles on huge production inputs.
+37. Confusing resource limits with correctness limits.
+38. Omitting whether a function mutates its input.
+39. Ignoring concurrent-modification assumptions.
+40. Omitting `NaN`/`Infinity` policies in floating-point algorithms.
+41. Relying on disableable `assert` statements instead of public input validation.
+42. Dropping preconditions when copying code into another problem.
+43. Writing vague limits like "handles large data" without numbers or models.
+44. Leaving `n`, `V`, `E` undefined in Big-O bounds.
+45. Conflating logical data correctness with tested sample coverage.
+46. Confusing caller errors with implementation bugs.
+47. Leaving output tie-breaking and duplicates unspecified.
+48. Advertising a checked wrapper as O(log n) despite scanning input.
+49. Silently sorting input in-place without noting it alters the problem and cost.
+50. Claiming to stream huge files while loading the entire input into a RAM array.
 
-## 13. Bài tập tự luyện kèm đáp án
+## 13. Practice Exercises with Answers
 
-**Bài 1.** Precondition là gì?
+**Exercise 1.** What is a precondition?
 
-**Đáp án:** Điều phải đúng ở đầu lời gọi để lời cam kết tính đúng của thuật toán áp dụng.
+**Answer:** A condition that must hold at the start of a call for the algorithm's correctness guarantees to apply.
 
-**Bài 2.** Invariant là gì?
+**Exercise 2.** What is an invariant?
 
-**Đáp án:** Một mệnh đề trạng thái được bảo toàn tại những ranh giới lặp/trạng thái xác định.
+**Answer:** A state predicate preserved across defined loop or state boundaries.
 
-**Bài 3.** Postcondition là gì?
+**Exercise 3.** What is a postcondition?
 
-**Đáp án:** Điều được bảo đảm về kết quả/trạng thái khi hàm kết thúc thành công.
+**Answer:** What is guaranteed about the result and state upon successful return.
 
-**Bài 4.** Tại sao cần ranking function?
+**Exercise 4.** Why do we need a ranking function?
 
-**Đáp án:** Để chứng minh thuật toán kết thúc, thường dùng đại lượng nguyên không âm giảm nghiêm ngặt.
+**Answer:** To prove termination, typically using a strictly decreasing nonnegative integer quantity.
 
-**Bài 5.** Binary search lower bound cần precondition nào?
+**Exercise 5.** What precondition does binary search `lower_bound` require?
 
-**Đáp án:** Mảng sorted không giảm theo comparator phù hợp.
+**Answer:** Array sorted in nondecreasing order under the appropriate comparator.
 
-**Bài 6.** Lower bound của 2 trong `[1,2,2,2,5]`?
+**Exercise 6.** Lower bound of 2 in `[1,2,2,2,5]`?
 
-**Đáp án:** 1.
+**Answer:** 1.
 
-**Bài 7.** Lower bound của 3 trong mảng đó?
+**Exercise 7.** Lower bound of 3 in that array?
 
-**Đáp án:** 4.
+**Answer:** 4.
 
-**Bài 8.** Lower bound của 7 trong mảng đó?
+**Exercise 8.** Lower bound of 7 in that array?
 
-**Đáp án:** 5, bằng n.
+**Answer:** 5, equal to `n`.
 
-**Bài 9.** Lower bound trên mảng rỗng trả gì?
+**Exercise 9.** What does `lower_bound` return on an empty array?
 
-**Đáp án:** 0.
+**Answer:** 0.
 
-**Bài 10.** Viết invariant binary search lower bound.
+**Exercise 10.** Write the invariant for binary search `lower_bound`.
 
-**Đáp án:** `0<=lo<=hi<=n`; mọi phần tử trước lo nhỏ hơn target; mọi phần tử từ hi trở đi lớn hơn hoặc bằng target.
+**Answer:** `0<=lo<=hi<=n`; every element before `lo` is `< target`; every element from `hi` onward is `>= target`.
 
-**Bài 11.** Fast search khi caller đã bảo đảm sortedness có complexity nào?
+**Exercise 11.** What is the complexity of fast search when the caller guarantees sortedness?
 
-**Đáp án:** `O(log(n+1))` thời gian, `O(1)` bộ nhớ phụ.
+**Answer:** `O(log(n+1))` time, `O(1)` auxiliary space.
 
-**Bài 12.** Thêm validation sortedness làm complexity thành gì?
+**Exercise 12.** How does adding sortedness validation change complexity?
 
-**Đáp án:** `O(n)` tổng thời gian.
+**Answer:** `O(n)` total time.
 
-**Bài 13.** Vì sao `[3,1,2]` không hợp lệ cho fast binary search?
+**Exercise 13.** Why is `[3,1,2]` invalid for fast binary search?
 
-**Đáp án:** Nó không sorted; không thể loại nửa khoảng dựa trên giá trị giữa.
+**Answer:** It is unsorted; you cannot safely discard half the range from the middle element.
 
-**Bài 14.** Sliding window trong bài yêu cầu tính chất gì?
+**Exercise 14.** What properties does the lesson's sliding window require?
 
-**Đáp án:** Mọi phần tử không âm, target>0, phép cộng trung gian vừa long.
+**Answer:** All elements nonnegative, `target>0`, and intermediate sums fitting in `long`.
 
-**Bài 15.** Dãy `[2,3,1,2,4,3]`, target 7 có đáp án nào?
+**Exercise 15.** Sequence `[2,3,1,2,4,3]`, `target=7` yields what answer?
 
-**Đáp án:** Độ dài 2, đoạn `[4,3]`.
+**Answer:** Length 2, subarray `[4,3]`.
 
-**Bài 16.** `[1,-1,5]`, target 5 có đáp án toán học gì?
+**Exercise 16.** What is the mathematical answer for `[1,-1,5]`, `target=5`?
 
-**Đáp án:** 1, đoạn `[5]`; song hàm mẫu từ chối vì có số âm.
+**Answer:** 1, subarray `[5]`; however, the sample function rejects it due to the negative element.
 
-**Bài 17.** Vì sao số âm phá sliding window hai con trỏ này?
+**Exercise 17.** Why do negative numbers break this two-pointer sliding window?
 
-**Đáp án:** Bỏ phần tử âm có thể làm tổng tăng; mất tính đơn điệu của thao tác thu hẹp.
+**Answer:** Removing a negative element can increase the sum, breaking monotonicity of shrinking.
 
-**Bài 18.** Nếu mảng rỗng, target 7, hàm mẫu trả gì?
+**Exercise 18.** For an empty array and `target=7`, what does the sample function return?
 
-**Đáp án:** 0 vì không có cửa sổ không rỗng thỏa.
+**Answer:** 0, because no qualifying nonempty window exists.
 
-**Bài 19.** Nếu target=0?
+**Exercise 19.** What if `target=0`?
 
-**Đáp án:** `IllegalArgumentException`, vì hợp đồng yêu cầu target dương.
+**Answer:** `IllegalArgumentException`, since the contract requires positive `target`.
 
-**Bài 20.** Vì sao dùng `Math.addExact`?
+**Exercise 20.** Why use `Math.addExact`?
 
-**Đáp án:** Để phát hiện overflow thay vì âm thầm wrap và trả kết quả sai.
+**Answer:** To detect overflow instead of silently wrapping and returning wrong answers.
 
-**Bài 21.** Dãy `[Long.MAX_VALUE-1,2]` với target MAX gây điều gì?
+**Exercise 21.** What happens on `[Long.MAX_VALUE-1,2]` with `target=MAX`?
 
-**Đáp án:** `ArithmeticException` khi phép cộng vượt long.
+**Answer:** `ArithmeticException` when the addition overflows `long`.
 
-**Bài 22.** Dijkstra cần cạnh có trọng số dấu nào?
+**Exercise 22.** What edge-weight signs does Dijkstra require?
 
-**Đáp án:** Không âm; trọng số 0 được phép.
+**Answer:** Nonnegative; zero-weight edges are permitted.
 
-**Bài 23.** `INF=Long.MAX_VALUE/4` có nghĩa gì trong code?
+**Exercise 23.** What does `INF=Long.MAX_VALUE/4` mean in the code?
 
-**Đáp án:** Sentinel dành riêng cho đỉnh không thể tới, không phải khoảng cách hữu hạn.
+**Answer:** A reserved sentinel for unreachable vertices, not a finite distance.
 
-**Bài 24.** Candidate đúng bằng INF được xử lý ra sao?
+**Exercise 24.** How is a candidate equal to `INF` handled?
 
-**Đáp án:** Throw `ArithmeticException` theo giới hạn biểu diễn của demo.
+**Answer:** Throws `ArithmeticException` per the demo's representation limit.
 
-**Bài 25.** Dijkstra sample từ nguồn 0 có kết quả gì?
+**Exercise 25.** What does the sample Dijkstra return from source 0?
 
-**Đáp án:** `[0,3,1,4,INF]`.
+**Answer:** `[0,3,1,4,INF]`.
 
-**Bài 26.** Vì sao không dùng comparator bằng phép trừ long?
+**Exercise 26.** Why avoid `long`-subtraction comparators?
 
-**Đáp án:** Có thể overflow và sai thứ tự; dùng `Long.compare`/`comparingLong`.
+**Answer:** Subtraction can overflow and corrupt ordering; use `Long.compare`/`comparingLong`.
 
-**Bài 27.** Oracle độc lập đơn giản cho lower bound?
+**Exercise 27.** Simple independent oracle for lower bound?
 
-**Đáp án:** Quét tuyến tính tìm phần tử đầu tiên >=target.
+**Answer:** Linear scan finding the first element `>=target`.
 
-**Bài 28.** Oracle cho shortest qualifying window trên input nhỏ?
+**Exercise 28.** Oracle for shortest qualifying window on small inputs?
 
-**Đáp án:** Liệt kê tất cả đoạn con O(n²), chọn độ dài nhỏ nhất.
+**Answer:** Enumerate all subarrays in O(n²) and take the minimum length.
 
-**Bài 29.** Oracle cho Dijkstra mẫu?
+**Exercise 29.** Oracle for the sample Dijkstra?
 
-**Đáp án:** Bellman–Ford với `BigInteger` trên đồ thị nhỏ.
+**Answer:** Bellman–Ford with `BigInteger` on small graphs.
 
-**Bài 30.** Random test PASS có chứng minh mọi trường hợp đúng không?
+**Exercise 30.** Does a passing random test prove all cases work?
 
-**Đáp án:** Không; chỉ xác nhận các case đã chạy, còn cần invariant/chứng minh.
+**Answer:** No; it verifies only tested cases, still requiring invariants and proofs.
 
-**Bài 31.** Khi nào cần test input vi phạm precondition?
+**Exercise 31.** When should you test inputs violating preconditions?
 
-**Đáp án:** Khi code hứa validate/throw hoặc fallback, để xác nhận không im lặng trả sai.
+**Answer:** Whenever code promises to validate/throw or fall back, verifying it does not silently return wrong results.
 
-**Bài 32.** Nếu một thuật toán đúng nhưng O(n²) quá chậm với n lớn?
+**Exercise 32.** If a correct algorithm is O(n²) and too slow for large n?
 
-**Đáp án:** Đó là giới hạn tài nguyên chứ không tự biến thuật toán thành sai toán học.
+**Answer:** That is a resource limit, not a mathematical correctness error.
 
-**Bài 33.** Nếu bài mới cho phép số âm trong sliding window, có nên bỏ guard không?
+**Exercise 33.** If a new problem allows negatives in sliding window, should you simply delete the guard?
 
-**Đáp án:** Không; phải chọn thuật toán tổng quát hơn và chứng minh lại.
+**Answer:** No; switch to a more general algorithm and re-prove correctness.
 
-**Bài 34.** Nêu bốn mục luôn phải có trong mô tả giải pháp.
+**Exercise 34.** List four sections that must always appear in a solution description.
 
-**Đáp án:** Precondition, invariant/correctness, postcondition và limitation/complexity; nên thêm failure behavior và test evidence.
+**Answer:** Preconditions, invariants/correctness, postconditions, and limitations/complexity; failure behavior and test evidence are also recommended.
 
-**Bài 35.** Vì sao không ghi wrapper checked là O(log n)?
+**Exercise 35.** Why shouldn't a checked wrapper be documented as O(log n)?
 
-**Đáp án:** Nó quét toàn mảng O(n) trước khi tìm kiếm O(log n), nên tổng là O(n).
+**Answer:** It scans the entire array in O(n) before searching in O(log n), making total time O(n).
 
-**Bài 36.** Khi nào assert không thay thế được input validation?
+**Exercise 36.** When can `assert` not replace input validation?
 
-**Đáp án:** Khi assertion có thể tắt hoặc không bảo đảm phát hiện mọi input sai tại trust boundary.
+**Answer:** Whenever assertions can be disabled or fail to guard all untrusted inputs at trust boundaries.
 
-**Bài 37.** Đỉnh unreachable trong Dijkstra có được cộng trọng số như số thường không?
+**Exercise 37.** Can unreachable vertices in Dijkstra have weights added to them like normal numbers?
 
-**Đáp án:** Không; INF biểu thị trạng thái, không phải độ dài đường đi.
+**Answer:** No; `INF` denotes a state, not a path length.
 
-**Bài 38.** Nếu đồ thị có cạnh âm, điều kiện nào phải đổi?
+**Exercise 38.** If a graph has negative edges, what must change?
 
-**Đáp án:** Chọn thuật toán khác phù hợp như Bellman–Ford, sửa hợp đồng và complexity.
+**Answer:** Choose a suitable algorithm like Bellman–Ford, and update contracts and complexity.
 
-**Bài 39.** Khi copy code sang dự án khác, cần kiểm tra gì?
+**Exercise 39.** When copying code to another project, what must be checked?
 
-**Đáp án:** Miền input, output/sentinel, số học, giới hạn tài nguyên, concurrency và oracle trên workload mới.
+**Answer:** Input domain, output/sentinels, arithmetic bounds, resource limits, concurrency, and an oracle on the new workload.
 
-**Bài 40.** Vì sao hợp đồng giúp giảm lỗi tích hợp?
+**Exercise 40.** How do explicit contracts reduce integration bugs?
 
-**Đáp án:** Nó phân biệt dữ liệu sai, lỗi thuật toán và giới hạn tài nguyên, đồng thời quy định rõ cách caller diễn giải kết quả/lỗi.
+**Answer:** They separate bad data, algorithmic bugs, and resource limits, while defining exactly how callers must interpret results and errors.
 
-## 14. Checklist bàn giao lời giải
+## 14. Solution Handoff Checklist
 
-- [ ] Định nghĩa bài toán, input/output và chỉ số rõ?
-- [ ] Miền dấu, null, rỗng, trùng nhau và kích thước hợp lệ?
-- [ ] Precondition toán học đã ghi và xác thực/caller cam kết rõ?
-- [ ] Invariant đủ mạnh và đúng ở từng nhánh cập nhật?
-- [ ] Ranking function chứng minh kết thúc?
-- [ ] Hậu điều kiện mô tả đầy đủ cả không có đáp án?
-- [ ] Số học trung gian tránh overflow/sentinel collision?
-- [ ] Complexity gồm validation và preprocessing?
-- [ ] Bộ nhớ phụ, recursion stack và I/O đã tính khi cần?
-- [ ] Hàm có mutate input hoặc phụ thuộc concurrency không?
-- [ ] Failure behavior khi input sai/ngoài phạm vi có rõ?
-- [ ] Code, class name, lệnh `javac`/`java`, stdout đã chạy kiểm chứng?
-- [ ] Test empty, duplicates, negative, no solution, INF và overflow?
-- [ ] Oracle độc lập, seed và cỡ random cases có được ghi?
-- [ ] Không nhầm test PASS với chứng minh đúng tuyệt đối?
-- [ ] Khi mở rộng miền input, đã chọn lại thuật toán và proof?
+- [ ] Are problem definition, inputs/outputs, and indexing clear?
+- [ ] Are signs, null, empty, duplicates, and valid sizes specified?
+- [ ] Are mathematical preconditions stated and validation vs. caller responsibility separated?
+- [ ] Is the invariant strong enough and preserved on every update branch?
+- [ ] Does a ranking function prove termination?
+- [ ] Do postconditions cover the "no solution" case completely?
+- [ ] Does intermediate arithmetic avoid overflow and sentinel collisions?
+- [ ] Does complexity include validation and preprocessing?
+- [ ] Are auxiliary space, recursion stack, and I/O accounted for where relevant?
+- [ ] Is input mutation or concurrency dependence documented?
+- [ ] Is failure behavior on invalid/out-of-range inputs explicit?
+- [ ] Are code, class name, `javac`/`java` commands, and verified stdout documented?
+- [ ] Are empty, duplicates, negatives, no-solution, `INF`, and overflow tested?
+- [ ] Are independent oracles, seeds, and random test counts recorded?
+- [ ] Is it clear that passing tests do not equate to absolute mathematical proof?
+- [ ] When expanding the input domain, were the algorithm and proof revisited?
 
-## Kết luận
+## Conclusion
 
-**Một lời giải đáng tin phải có phạm vi và bằng chứng.** Giả thiết trả lời *khi nào được dùng*, bất biến trả lời *vì sao phép biến đổi đúng*, hậu điều kiện trả lời *đáp án nghĩa là gì*, còn giới hạn sử dụng cho biết *khi nào cần từ chối, đổi thuật toán hoặc thay biểu diễn*. Những công thức Big-O chỉ đúng khi tính đủ validation và mô hình tài nguyên đã nêu.
+**A trustworthy solution has explicit scope and evidence.** Assumptions answer *when it may be used*, invariants answer *why each transition works*, postconditions answer *what the answer means*, and usage limits tell you *when to reject inputs, switch algorithms, or change representations*. Big-O formulas hold only when accounting for validation and the stated resource model.
 
-Tìm kiếm nhị phân phải có sortedness; cửa sổ trượt hai con trỏ trong bài phải có số không âm; Dijkstra phải có cạnh không âm và khoảng cách biểu diễn an toàn. Những tiền đề này không thể bị xóa chỉ vì chương trình biên dịch được hoặc chạy qua ví dụ. Ghi rõ contract, chứng minh bất biến, kiểm thử bằng oracle độc lập và công khai giới hạn là các bước thiết yếu của **cài đặt và kiểm thử thuật toán**.
+Binary search requires sortedness; two-pointer sliding windows here require nonnegativity; Dijkstra requires nonnegative edges and safe distance representation. None of those premises vanish just because a program compiles or passes small samples. Writing explicit contracts, proving invariants, verifying against independent oracles, and stating limits openly are essential practices of **algorithm implementation and testing**.

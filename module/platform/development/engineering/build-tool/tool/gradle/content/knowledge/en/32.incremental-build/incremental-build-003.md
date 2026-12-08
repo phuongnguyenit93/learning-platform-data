@@ -1,39 +1,39 @@
-# Tác động của nội dung tệp, đường dẫn và thuộc tính đến trạng thái task trong Gradle
+# Impact of File Content, Paths, and Properties on Task State in Gradle
 
-## 1. Tổng quan trong chủ đề Build tăng dần
+## 1. Overview in the Incremental Build Topic
 
-**Build tăng dần** (*incremental build*) là khả năng Gradle tránh tính lại những kết quả còn hợp lệ. Một lần chạy Gradle có thể chứa task được thực thi, task `UP-TO-DATE`, task `FROM-CACHE`, task `NO-SOURCE` hoặc task `SKIPPED`. Điều quyết định không phải “source code trông có vẻ giống nhau” mà là **hợp đồng inputs/outputs** và thông tin thực thi Gradle lưu được.
+**Incremental build** is Gradle's ability to avoid recomputing results that are still valid. A single Gradle run can include executed tasks, `UP-TO-DATE` tasks, `FROM-CACHE` tasks, `NO-SOURCE` tasks, or `SKIPPED` tasks. What determines this is not whether “source code looks similar,” but the **inputs/outputs contract** and the execution information Gradle records.
 
-Khi tác giả custom task khai sai inputs, có hai nhóm lỗi:
-- **Chạy lại thừa:** sửa một file không liên quan hoặc chuyển checkout root path cũng làm task chạy lại.
-- **Bỏ qua sai:** file/flag ảnh hưởng output đã đổi nhưng task vẫn `UP-TO-DATE`, dẫn tới artifact cũ.
+When a custom task author declares inputs incorrectly, two error categories arise:
+- **Unnecessary re-runs:** editing an unrelated file or moving the checkout root path causes the task to re-run.
+- **False skips:** a file or flag affecting the output changed, yet the task stays `UP-TO-DATE`, producing stale artifacts.
 
-Bài này giải thích ba nguồn ảnh hưởng lớn nhất đến trạng thái task:
+This lesson explains the three biggest influences on task state:
 
-1. **Nội dung tệp:** bytes của source, template, config, resource hoặc JAR dependency.
-2. **Đường dẫn:** full path, relative path, file basename hoặc việc bỏ qua path.
-3. **Thuộc tính:** scalar value như `mode`, `recipient`, `targetJavaVersion`, compiler options, charset, environment-derived setting và tool version.
+1. **File content:** bytes of sources, templates, configs, resources, or JAR dependencies.
+2. **Paths:** full path, relative path, file basename, or ignoring the path.
+3. **Properties:** scalar values such as `mode`, `recipient`, `targetJavaVersion`, compiler options, charset, environment-derived settings, and tool versions.
 
-Các yếu tố khác cũng quan trọng: **task implementation**, task actions, declared outputs, build cache, Gradle history và điều kiện `onlyIf`.
+Other factors also matter: **task implementation**, task actions, declared outputs, build cache, Gradle history, and `onlyIf` conditions.
 
-### 1.1. Mục tiêu bài học
+### 1.1. Lesson Objectives
 
-Sau khi học, bạn sẽ:
-- Hiểu input/output fingerprint và dự đoán kết quả up-to-date checks.
-- Dùng đúng `@Input`, `@InputFile`, `@InputFiles`, `@InputDirectory`, `@OutputFile`, `@OutputDirectory`.
-- Chọn đúng `PathSensitivity.ABSOLUTE`, `PathSensitivity.RELATIVE`, `PathSensitivity.NAME_ONLY`, `PathSensitivity.NONE`.
-- Phân biệt file contents, file path và `Property<String>`; tránh undeclared inputs.
-- Hiểu normalization của line endings, empty directories và Java classpath.
-- Chạy ví dụ **Gradle Groovy DSL và Java 17** có kết quả stdout chính xác.
-- Dùng `InputChanges` để thực thi tăng dần từng file, bao gồm thêm/sửa/xóa.
-- Nhận diện `UP-TO-DATE`, `FROM-CACHE`, `NO-SOURCE`, `SKIPPED` và các nguyên nhân task chạy lại.
-- Debug bằng `--info`, `--rerun-tasks`, so sánh output contents và kiểm thử nhiều tình huống.
+After studying, you will:
+- Understand input/output fingerprints and predict up-to-date check outcomes.
+- Properly use `@Input`, `@InputFile`, `@InputFiles`, `@InputDirectory`, `@OutputFile`, and `@OutputDirectory`.
+- Choose properly among `PathSensitivity.ABSOLUTE`, `PathSensitivity.RELATIVE`, `PathSensitivity.NAME_ONLY`, and `PathSensitivity.NONE`.
+- Distinguish file contents, file paths, and `Property<String>`; avoid undeclared inputs.
+- Understand normalization of line endings, empty directories, and the Java classpath.
+- Run a **Gradle Groovy DSL and Java 17** example with exact stdout results.
+- Use `InputChanges` for per-file incremental execution, including adds/modifies/removals.
+- Recognize `UP-TO-DATE`, `FROM-CACHE`, `NO-SOURCE`, `SKIPPED`, and reasons tasks re-run.
+- Debug with `--info`, `--rerun-tasks`, compare output contents, and test multiple scenarios.
 
-Bài dùng Gradle Wrapper tương thích với JDK 17. Linux/macOS chạy `./gradlew`; Windows PowerShell chạy `.\gradlew.bat`.
+This lesson uses a JDK 17-compatible Gradle Wrapper. On Linux/macOS run `./gradlew`; on Windows PowerShell run `.\gradlew.bat`.
 
-## 2. Task inputs và outputs: mô hình đơn giản
+## 2. Task Inputs and Outputs: Simple Model
 
-Một task thường biến đổi:
+A task typically transforms:
 
 ~~~text
 Input files + input properties + implementation
@@ -45,7 +45,7 @@ Input files + input properties + implementation
               Output file / dir
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 inputs/template.txt          = "Hello, {name}!\n"
@@ -55,26 +55,26 @@ task                         = renderMessage
 build/generated/message.txt  = "Result: Hello, Gradle!\n"
 ~~~
 
-Gradle ghi input fingerprint trước khi chạy task, rồi output snapshot sau khi task hoàn thành thành công. Ở lần sau, Gradle so sánh:
-- Tên và giá trị input properties.
-- Input files và những thành phần path/content mà normalization policy yêu cầu.
+Gradle records input fingerprints before running the task, then output snapshots after the task finishes successfully. Next time, Gradle compares:
+- Input property names and values.
+- Input files and whichever path/content components the normalization policy specifies.
 - Task action/implementation fingerprint.
-- Output properties và trạng thái outputs đã có.
-- Điều kiện execution khác như forced rerun, skip predicates và cache.
+- Output properties and existing output states.
+- Other execution conditions such as forced reruns, skip predicates, and cache.
 
-Nếu còn tương đương, Gradle có thể không chạy TaskAction:
+If everything still matches, Gradle can skip running `TaskAction`:
 
 ~~~text
 > Task :renderMessage UP-TO-DATE
 ~~~
 
-**Đó không phải một bài kiểm thử nghiệp vụ.** Gradle tin vào hợp đồng bạn khai. Nếu task action đọc thứ gì đó không được khai input, snapshot không thể bảo đảm kết quả chính xác.
+**This is not a business-logic test.** Gradle trusts the contract you declare. If the task action reads something not declared as an input, snapshots cannot guarantee a correct result.
 
-### 2.1. Build tăng dần ở cấp task không đòi bật build cache
+### 2.1. Task-level Incremental Builds Do Not Require Enabling the Build Cache
 
-Gradle có up-to-date checking theo mặc định. Một custom task có input/output declarations hợp lệ có thể `UP-TO-DATE` dù bạn không chạy `--build-cache`.
+Gradle performs up-to-date checking by default. A custom task with valid input/output declarations can be `UP-TO-DATE` even if you do not pass `--build-cache`.
 
-### 2.2. Task không khai output
+### 2.2. Tasks Without Declared Outputs
 
 ~~~groovy
 tasks.register('printHello') {
@@ -84,59 +84,59 @@ tasks.register('printHello') {
 }
 ~~~
 
-Task này chỉ in console, không khai output. Gradle không có một output artifact để xác minh đã làm xong, nên task thường chạy mỗi lần được yêu cầu. Không khai một output file “giả” chỉ để ép nó `UP-TO-DATE`. Nếu có file thật được tạo, phải khai chính file đó.
+This task only prints to the console and declares no output. Gradle has no output artifact to verify completion, so the task typically runs every time it is requested. Do not declare a “fake” output file just to force it `UP-TO-DATE`. If a real file is generated, declare that exact file.
 
-### 2.3. Fingerprint không chỉ là file hash
+### 2.3. Fingerprints Are Not Just File Hashes
 
-Ngay cả khi input bytes không đổi, Gradle có thể thấy task implementation đã đổi do bạn sửa custom task source/build logic. Nếu output thiếu, bị sửa ngoài Gradle hoặc một configuration property đổi, task cũng có lý do chạy lại.
+Even when input bytes are unchanged, Gradle may see that the task implementation changed because you edited custom task source or build logic. If outputs are missing, altered outside Gradle, or a configuration property changes, the task also has reason to re-run.
 
-### 2.4. Tối ưu fingerprint dựa trên metadata
+### 2.4. Metadata-based Fingerprint Optimization
 
-Gradle snapshot file contents nhưng có thể tái sử dụng fingerprint cũ khi metadata như `lastModified` và `size` cho thấy file chưa thay. Nếu một công cụ sửa bytes mà cố giữ cả mtime/size không đổi, Gradle có thể không nhìn thấy thay đổi trong vài tình huống. **Không tự giả mạo mtime** để tránh Gradle kiểm tra file; điều đó làm build thiếu tin cậy.
+Gradle snapshots file contents yet can reuse old fingerprints when metadata such as `lastModified` and `size` indicate the file has not changed. If a tool edits bytes while deliberately preserving both mtime and size, Gradle might miss the change in some cases. **Never fake mtimes** to bypass Gradle file checks; doing so makes builds unreliable.
 
-## 3. Nội dung tệp thay đổi như thế nào?
+## 3. How Do File Contents Change?
 
-Giả sử file `inputs/template.txt` ban đầu có:
+Suppose `inputs/template.txt` initially contains:
 
 ~~~text
 Hello, {name}!
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 Result: Hello, Gradle!
 ~~~
 
-Sau khi sửa file thành:
+After editing the file to:
 
 ~~~text
 Welcome, {name}!
 ~~~
 
-thì task đọc nội dung mới phải tạo:
+the task reading the new content must produce:
 
 ~~~text
 Result: Welcome, Gradle!
 ~~~
 
-Nếu input được khai `@InputFile`, Gradle nhận diện input file content changed và xét task lại.
+If the input is declared `@InputFile`, Gradle detects the changed input file content and re-evaluates the task.
 
-| Thay đổi | Tác động điển hình |
+| Change | Typical Impact |
 | --- | --- |
-| Sửa text, thêm/xóa một dòng | File contents fingerprint khác, task phải xét lại |
-| Đổi charset bytes | Có thể khiến fingerprint khác |
-| Đổi CRLF↔LF | Thường là contents khác, trừ normalization đặc biệt |
-| Chỉ đổi mtime, bytes y hệt | Không nhất thiết out-of-date |
-| Xóa required input file | Input validation có thể fail |
-| Sửa file mà task action đọc nhưng không khai input | Gradle có thể `UP-TO-DATE` sai |
-| Copy file sang path khác với bytes giữ nguyên | Tùy path sensitivity |
-| Thêm file vào file collection | Tập inputs có thể đổi |
-| Thay đổi file ngoài declared input set | Không tự ảnh hưởng task |
+| Edit text, add/remove a line | File contents fingerprint differs, task must re-evaluate |
+| Change charset bytes | Can cause fingerprint to differ |
+| Change CRLF↔LF | Usually different contents, unless special normalization applies |
+| Touch mtime only, identical bytes | Not necessarily out-of-date |
+| Delete required input file | Input validation may fail |
+| Edit file read by task action without declaring input | Gradle may falsely report `UP-TO-DATE` |
+| Copy file to another path with same bytes | Depends on path sensitivity |
+| Add file to file collection | Input set changes |
+| Edit file outside declared input set | Does not automatically affect task |
 
-### 3.1. `@InputFile` không giống `@Input Property<String> path`
+### 3.1. `@InputFile` Is Not `@Input Property<String> path`
 
-**Đúng** khi action cần đọc bytes của template:
+**Correct** when the action reads the template's bytes:
 
 ~~~groovy
 @InputFile
@@ -144,47 +144,47 @@ Nếu input được khai `@InputFile`, Gradle nhận diện input file content 
 abstract RegularFileProperty getTemplateFile()
 ~~~
 
-**Sai** nếu chỉ theo dõi một chuỗi path:
+**Wrong** if tracking only a path string:
 
 ~~~groovy
 @Input
 abstract Property<String> getTemplatePath()
 ~~~
 
-Nếu `templatePath` vẫn là `inputs/template.txt` nhưng bytes bên trong thay đổi, `@Input` string value vẫn y như cũ. Gradle không tự snapshot file contents dựa trên một input string. Cần file-input property thích hợp.
+If `templatePath` remains `inputs/template.txt` while the bytes inside change, the `@Input` string value is identical. Gradle does not automatically snapshot file contents from a string input. An appropriate file-input property is required.
 
-**Không gắn `@Input` trực tiếp lên kiểu `File`** để thay thế file snapshot; dùng `@InputFile` hoặc `@InputDirectory`/`@InputFiles`.
+**Do not attach `@Input` directly to a `File` type** as a substitute for a file snapshot; use `@InputFile` or `@InputDirectory`/`@InputFiles`.
 
-### 3.2. Các annotations phổ biến
+### 3.2. Common Annotations
 
-| Annotation | Kiểu thường dùng | Ý nghĩa |
+| Annotation | Common Type | Meaning |
 | --- | --- | --- |
 | `@Input` | `Property<String>`/`Property<Boolean>`, number, enum | Scalar task input |
-| `@InputFile` | `RegularFileProperty` | Một file input |
+| `@InputFile` | `RegularFileProperty` | Single input file |
 | `@InputFiles` | `ConfigurableFileCollection` | File collection |
 | `@InputDirectory` | `DirectoryProperty` | Input tree |
 | `@OutputFile` | `RegularFileProperty` | Output file |
 | `@OutputDirectory` | `DirectoryProperty` | Output directory |
-| `@Nested` | Nested annotated bean | Nhóm input properties |
-| `@Internal` | Property không ảnh hưởng output | Không fingerprint |
-| `@Optional` | Input/output modifier | Cho phép thiếu khi hợp lệ |
-| `@Incremental` | File input/dir | Hỗ trợ InputChanges |
-| `@SkipWhenEmpty` | File input/dir | NO-SOURCE nếu trống theo rule |
+| `@Nested` | Nested annotated bean | Group of input properties |
+| `@Internal` | Property not affecting output | Not fingerprinted |
+| `@Optional` | Input/output modifier | Permits absence when valid |
+| `@Incremental` | File input/dir | Supports `InputChanges` |
+| `@SkipWhenEmpty` | File input/dir | `NO-SOURCE` if empty per rules |
 
-Khai dư một input cũng có hại: task sẽ chạy lại khi thứ không ảnh hưởng kết quả thay đổi. Hãy khai **đủ và đúng**, không phải “càng nhiều inputs càng tốt”.
+Over-declaring inputs is also harmful: the task will re-run whenever things that do not affect the result change. Declare **what is sufficient and accurate**, not “as many inputs as possible.”
 
-## 4. Đường dẫn và PathSensitivity
+## 4. Paths and `PathSensitivity`
 
-Gradle phân biệt path normalization với content hash. Mỗi file input có thể được so đường dẫn theo một trong bốn chính sách:
+Gradle separates path normalization from content hashing. Each input file can have its path compared under one of four policies:
 
-| Enum | Phần path quan tâm | Tình huống phù hợp |
+| Enum | Path Portion Considered | Appropriate Scenario |
 | --- | --- | --- |
-| `PathSensitivity.ABSOLUTE` | Toàn bộ absolute path | Rất hiếm, output thực sự phụ thuộc vị trí tuyệt đối |
-| `PathSensitivity.RELATIVE` | Relative path từ input root | Source/resources tree giữ hierarchy |
-| `PathSensitivity.NAME_ONLY` | Chỉ basename | Chỉ khi file/directory name đủ định danh |
-| `PathSensitivity.NONE` | Bỏ qua path, vẫn xét contents | Một template/config file không dùng path |
+| `PathSensitivity.ABSOLUTE` | Entire absolute path | Very rare; output genuinely depends on absolute location |
+| `PathSensitivity.RELATIVE` | Relative path from input root | Source/resources tree preserving hierarchy |
+| `PathSensitivity.NAME_ONLY` | Basename only | Only when file/directory name suffices for identity |
+| `PathSensitivity.NONE` | Path ignored, contents still checked | A template/config file whose path is unused |
 
-### 4.1. ABSOLUTE: làm project khó relocatable
+### 4.1. `ABSOLUTE`: Makes Projects Hard to Relocate
 
 ~~~groovy
 @InputFile
@@ -192,15 +192,15 @@ Gradle phân biệt path normalization với content hash. Mỗi file input có 
 abstract RegularFileProperty getConfig()
 ~~~
 
-Nếu cùng bytes nhưng đặt file tại:
+If identical bytes reside at:
 - `/home/alice/work/config.json`.
 - `/agent/project/config.json`.
 
-thì full paths khác nhau; task có thể out-of-date hoặc build cache key không tái sử dụng được giữa workspace roots. Default path sensitivity khi không khai annotation có thể là ABSOLUTE.
+then the full paths differ; the task can go out-of-date or the build cache key cannot be reused across workspace roots. The default path sensitivity when unannotated can be `ABSOLUTE`.
 
-**Chỉ dùng ABSOLUTE** khi output thật sự phụ thuộc absolute location. Thường tốt hơn là **bỏ đường dẫn tuyệt đối khỏi output** để cache relocatable và tránh lộ thông tin máy.
+**Use `ABSOLUTE` only** when the output genuinely depends on the absolute location. It is usually better to **keep absolute paths out of outputs** so caches are relocatable and machine details aren't leaked.
 
-### 4.2. RELATIVE: cấu trúc thư mục có nghĩa
+### 4.2. `RELATIVE`: Meaningful Directory Structure
 
 Input:
 
@@ -218,7 +218,7 @@ build/upper/
 └── guide/intro.txt
 ~~~
 
-Dù hai files có cùng basename `intro.txt`, directory path phân biệt chúng. Nếu move `docs/intro.txt` sang `archive/intro.txt` thì output mapping cũng phải đổi.
+Even though both files share the basename `intro.txt`, the directory path distinguishes them. Moving `docs/intro.txt` to `archive/intro.txt` must also change the output mapping.
 
 ~~~groovy
 @InputDirectory
@@ -226,15 +226,15 @@ Dù hai files có cùng basename `intro.txt`, directory path phân biệt chúng
 abstract DirectoryProperty getInputDirectory()
 ~~~
 
-Từ một checkout root khác nhưng giữ relative structure, normalized input paths có thể tương đương.
+From a different checkout root preserving the relative structure, normalized input paths can be equivalent.
 
-### 4.3. NAME_ONLY: đừng bỏ nhầm folder identity
+### 4.3. `NAME_ONLY`: Don't Accidentally Drop Folder Identity
 
-`PathSensitivity.NAME_ONLY` chỉ xét file/directory names, không xét full relative hierarchy. Nếu action tạo output file dựa trên relative path, NAME_ONLY là sai. Nó dễ tạo ambiguity khi hai files ở `a/config.yml` và `b/config.yml` có cùng basename.
+`PathSensitivity.NAME_ONLY` checks only file/directory names, ignoring full relative hierarchy. If the action creates output files based on relative paths, `NAME_ONLY` is wrong. It easily causes ambiguity when two files at `a/config.yml` and `b/config.yml` share a basename.
 
-Chỉ chọn NAME_ONLY khi **tên đơn** thật sự đủ thông tin để xác định output và file set không có xung đột có ý nghĩa.
+Choose `NAME_ONLY` only when the **bare name** truly provides enough information to determine output and the file set has no meaningful collisions.
 
-### 4.4. NONE: path-independent task
+### 4.4. `NONE`: Path-independent Tasks
 
 ~~~groovy
 @InputFile
@@ -242,29 +242,29 @@ Chỉ chọn NAME_ONLY khi **tên đơn** thật sự đủ thông tin để xá
 abstract RegularFileProperty getTemplateFile()
 ~~~
 
-Khi task chỉ đọc bytes của file, không dùng name/path cho output, NONE là lựa chọn tốt. Di chuyển file sang thư mục khác mà giữ cùng bytes **không phải** một input change có ý nghĩa.
+When a task only reads a file's bytes without using its name or path in the output, `NONE` is a good choice. Moving the file to another folder with identical bytes **is not** a meaningful input change.
 
-Nhưng **NONE không bỏ qua contents**: đổi file từ `Hello` sang `Welcome` vẫn phải xét lại.
+However, **`NONE` does not ignore contents**: changing the file from `Hello` to `Welcome` still requires re-evaluation.
 
-**Không chọn NONE** nếu:
-- Task đưa file name/path vào generated report.
-- Output directory tree phụ thuộc input relative path.
-- Tên resource là part of key.
-- Hai files cùng contents nhưng identity khác làm output khác.
+**Do not choose `NONE`** if:
+- The task inserts the file name/path into a generated report.
+- The output directory tree depends on the input relative path.
+- The resource name is part of a key.
+- Two files with identical contents but different identities produce different outputs.
 
-### 4.5. Quy tắc quyết định
+### 4.5. Decision Rules
 
-Với **một input file** chỉ dùng content → thường `NONE`.
+For **a single input file** whose content alone is used → usually `NONE`.
 
-Với **directory tree** cần giữ relative layout → thường `RELATIVE`.
+For a **directory tree** needing its relative layout preserved → usually `RELATIVE`.
 
-Với **Java classpath** → dùng `@Classpath`/`@CompileClasspath` chuyên dụng.
+For a **Java classpath** → use dedicated `@Classpath`/`@CompileClasspath`.
 
-Chỉ dùng `ABSOLUTE`/`NAME_ONLY` khi thật sự có semantics tương ứng. Path normalization không phải công cụ “bật tăng tốc”; nó là một phần của **hợp đồng kết quả**.
+Use `ABSOLUTE`/`NAME_ONLY` only when the corresponding semantics truly apply. Path normalization is not a “speed-up switch”; it is part of the **result contract**.
 
-## 5. Thuộc tính scalar thay đổi task state
+## 5. Scalar Properties Changing Task State
 
-Một task có thể cần các cấu hình:
+A task may require configurations such as:
 
 ~~~text
 recipient = "Gradle"
@@ -273,14 +273,14 @@ mode      = "normal"
 encoding  = "UTF-8"
 ~~~
 
-Một `Property<String>` ảnh hưởng output nên được annotate:
+A `Property<String>` affecting the output should be annotated:
 
 ~~~groovy
 @Input
 abstract Property<String> getRecipient()
 ~~~
 
-Với Gradle Provider API:
+With the Gradle Provider API:
 
 ~~~groovy
 recipient.set(
@@ -288,44 +288,44 @@ recipient.set(
 )
 ~~~
 
-Lệnh `-Precipient=Lan` làm input value khác baseline. Gradle có thể chạy lại task ngay cả khi input template bytes/path giữ nguyên.
+Passing `-Precipient=Lan` makes the input value differ from baseline. Gradle can re-run the task even when input template bytes and path remain unchanged.
 
-### 5.1. Input ẩn từ environment
+### 5.1. Hidden Inputs from Environment
 
-**Sai về input model:**
+**Wrong in the input model:**
 
 ~~~groovy
 doLast {
     def mode = System.getenv('BUILD_MODE')
-    // mode ảnh hưởng output nhưng không được khai task input.
+    // mode affects output but is not declared as a task input.
 }
 ~~~
 
-**Tốt hơn:** lấy mode bằng `providers.environmentVariable('BUILD_MODE')`, gán vào `@Input Property<String>` của typed task. Provider giúp giữ ngữ nghĩa lazy/configurable; điều kiện chính là **giá trị ảnh hưởng output được khai trong input model**.
+**Better:** retrieve `mode` via `providers.environmentVariable('BUILD_MODE')` and assign it to an `@Input Property<String>` on a typed task. Providers keep lazy/configurable semantics; the primary rule is that **values affecting output are declared in the input model**.
 
-### 5.2. Task property nào không là input?
+### 5.2. Which Task Properties Are Not Inputs?
 
-Nếu `verbose` chỉ thay logging verbosity nhưng không thay artifact bytes, khai nó `@Input` có thể gây rerun vô ích. Có thể dùng `@Internal`/`@Console` phù hợp. Ngược lại, đánh `@Internal` cho mode ảnh hưởng output tạo nguy cơ stale result.
+If `verbose` only alters logging verbosity without altering artifact bytes, declaring it `@Input` can cause pointless reruns. Use `@Internal`/`@Console` as appropriate. Conversely, marking an output-affecting `mode` as `@Internal` risks stale results.
 
-### 5.3. Nested properties và tính đầy đủ
+### 5.3. Nested Properties and Completeness
 
-Nếu task có nhiều options (language, compress, includeHeaders), có thể dùng `@Nested` bean với annotated getters bên trong. Đừng cho một arbitrary mutable object vào `@Input` mà không có serialization/fingerprint model đáng tin.
+If a task has many options (language, compress, includeHeaders), use a `@Nested` bean with annotated getters inside. Do not pass an arbitrary mutable object into `@Input` without a reliable serialization/fingerprint model.
 
-### 5.4. Task implementation cũng có dấu vân tay
+### 5.4. Task Implementation Is Also Fingerprinted
 
-Sửa class, task action hoặc implementation classpath có thể làm Gradle coi task khác logic trước đó. Đây là lý do khi debug cần xem `--info`: task re-execution có thể do implementation change chứ không do template content.
+Editing the class, task action, or implementation classpath can cause Gradle to treat the task logic as changed. That is why inspecting `--info` helps during debugging: task re-execution may stem from an implementation change rather than template content.
 
-## 6. Bài thực hành hoàn chỉnh: Groovy DSL và Java 17
+## 6. Complete Hands-on Lab: Groovy DSL and Java 17
 
-Bài lab gồm:
-- Một Gradle task tạo UTF-8 file từ template.
-- Input file `@PathSensitive(NONE)`.
-- Hai scalar `@Input` là recipient và prefix.
-- Output `@OutputFile`.
-- Một Java 17 program in chính xác output file.
-- Những thao tác có kiểm soát để đổi contents, path, properties.
+The lab includes:
+- A Gradle task generating a UTF-8 file from a template.
+- An input file with `@PathSensitive(NONE)`.
+- Two scalar `@Input` properties: `recipient` and `prefix`.
+- An `@OutputFile`.
+- A Java 17 program printing the exact output file.
+- Controlled steps to vary contents, paths, and properties.
 
-### 6.1. Cấu trúc
+### 6.1. Structure
 
 ~~~text
 incremental-lab/
@@ -340,7 +340,7 @@ incremental-lab/
     └── gradle-wrapper.properties
 ~~~
 
-Yêu cầu Gradle Wrapper tương thích JDK17. Nếu chưa có wrapper, sử dụng Gradle đã cài và chạy `gradle wrapper` để tạo bộ files rồi commit. Không cần external dependencies/plugins ngoài.
+Requires a JDK 17-compatible Gradle Wrapper. If missing, run `gradle wrapper` using an installed Gradle CLI to generate the files and commit them. No external dependencies or plugins are needed.
 
 ### 6.2. `settings.gradle`
 
@@ -354,9 +354,9 @@ rootProject.name = 'incremental-lab'
 Hello, {name}!
 ~~~
 
-Lưu UTF-8, có newline cuối file.
+Save as UTF-8 with a trailing newline.
 
-### 6.4. `build.gradle` — toàn bộ
+### 6.4. `build.gradle` — Complete File
 
 ~~~groovy
 import java.nio.charset.StandardCharsets
@@ -435,21 +435,21 @@ tasks.register('renderMessage', RenderMessageTask) {
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. Core plugin `base` cung cấp task `clean`, không cần tải external dependencies.
-2. `RenderMessageTask` là custom typed task.
-3. `@InputFile` khiến Gradle snapshot template bytes.
-4. `PathSensitivity.NONE` hợp lệ vì action không dùng file path/name khi tính result.
-5. `recipient` và `prefix` có `@Input`; đổi giá trị phải ảnh hưởng task state.
-6. `outputFile` là `@OutputFile` được Gradle theo dõi và tạo dưới `build/`.
-7. `Files.readString/writeString(...UTF_8)` bỏ phụ thuộc charset mặc định.
-8. `String.stripTrailing()` là Java 11+ API, chạy trên JDK17 và bỏ trailing whitespace trong template.
-9. TaskAction thêm đúng một `\n` ở cuối output.
-10. `tasks.register` không eager-create task.
-11. `templatePath` dùng chọn file input; output không nhúng source path.
-12. Không ghi source tree. Không có network/timestamp/random input ẩn.
-13. Không đánh dấu `@CacheableTask` chỉ vì muốn cache hits; phần này học up-to-date checking trước.
+1. Core plugin `base` provides the `clean` task without downloading external dependencies.
+2. `RenderMessageTask` is a custom typed task.
+3. `@InputFile` makes Gradle snapshot template bytes.
+4. `PathSensitivity.NONE` is valid because the action does not use the file path or name when computing the result.
+5. `recipient` and `prefix` carry `@Input`; changing values must affect task state.
+6. `outputFile` is an `@OutputFile` tracked by Gradle and created under `build/`.
+7. `Files.readString/writeString(...UTF_8)` removes default charset dependence.
+8. `String.stripTrailing()` is a Java 11+ API, running on JDK 17 and removing trailing whitespace from the template.
+9. `TaskAction` appends exactly one `\n` at the end of the output.
+10. `tasks.register` does not eagerly create the task.
+11. `templatePath` selects the input file; the output does not embed the source path.
+12. Does not write to the source tree. No hidden network/timestamp/random inputs.
+13. Does not mark `@CacheableTask` just to chase cache hits; this part teaches up-to-date checking first.
 
 ### 6.5. `src/main/java/demo/MessageViewer.java`
 
@@ -483,9 +483,9 @@ public final class MessageViewer {
 }
 ~~~
 
-Đây là Java 17 program độc lập với Gradle API. Nó in **đúng bytes được giải mã UTF-8** từ file output (không tự thêm newline), giúp kiểm tra kết quả mà không dự đoán Gradle log.
+This is a Java 17 program independent of the Gradle API. It prints **the exact UTF-8 decoded bytes** from the output file (without adding a newline itself), helping verify results without guessing Gradle log formats.
 
-### 6.6. Chạy đầu tiên
+### 6.6. First Run
 
 ~~~bash
 ./gradlew renderMessage --console=plain
@@ -493,84 +493,84 @@ javac --release 17 -encoding UTF-8 -d out src/main/java/demo/MessageViewer.java
 java -cp out demo.MessageViewer build/generated/message.txt
 ~~~
 
-**Stdout chính xác của Java program**:
+**Exact stdout of the Java program**:
 
 ~~~text
 Result: Hello, Gradle!
 ~~~
 
-Ở lần đầu khi output chưa có, Gradle thường chạy task để tạo `build/generated/message.txt`. File có LF cuối.
+On the first run when the output does not exist yet, Gradle normally runs the task to create `build/generated/message.txt`. The file ends with LF.
 
-### 6.7. Chạy lại với cùng inputs
+### 6.7. Re-run with Same Inputs
 
 ~~~bash
 ./gradlew renderMessage --console=plain
 ~~~
 
-Nếu task history/output hợp lệ, Gradle thường báo:
+If task history and output are valid, Gradle normally reports:
 
 ~~~text
 > Task :renderMessage UP-TO-DATE
 ~~~
 
-Task action không chạy. Điều này không đòi build cache.
+The task action does not run. This does not require the build cache.
 
-### 6.8. Sửa file contents, giữ path
+### 6.8. Modify File Contents, Keep Path
 
-Sửa `inputs/template.txt` thành:
+Edit `inputs/template.txt` to:
 
 ~~~text
 Welcome, {name}!
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew renderMessage --info
 java -cp out demo.MessageViewer build/generated/message.txt
 ~~~
 
-**Stdout Java**:
+**Java Stdout**:
 
 ~~~text
 Result: Welcome, Gradle!
 ~~~
 
-Bởi content input đổi, Gradle phải xét task lại.
+Because the input content changed, Gradle must re-evaluate the task.
 
-### 6.9. Đổi recipient property
+### 6.9. Change `recipient` Property
 
-Vẫn giữ template `Welcome, {name}!`:
+Keeping template `Welcome, {name}!`:
 
 ~~~bash
 ./gradlew renderMessage -Precipient=Lan --info
 java -cp out demo.MessageViewer build/generated/message.txt
 ~~~
 
-**Stdout Java**:
+**Java Stdout**:
 
 ~~~text
 Result: Welcome, Lan!
 ~~~
 
-Đổi prefix:
+Change `prefix`:
 
 ~~~bash
 ./gradlew renderMessage -Precipient=Lan -Pprefix=Note: --info
 java -cp out demo.MessageViewer build/generated/message.txt
 ~~~
 
-**Stdout Java**:
+**Java Stdout**:
 
 ~~~text
 Note: Welcome, Lan!
 ~~~
 
-Input file bytes/path không đổi; scalar `@Input` values đổi nên output cần được tạo lại.
+Input file bytes and path are unchanged; scalar `@Input` values changed so the output must be regenerated.
 
-### 6.10. Chuyển input path, giữ bytes
+### 6.10. Change Input Path, Keep Bytes
 
-Tạo `inputs/template-copy.txt` có cùng bytes:
+Create `inputs/template-copy.txt` with identical bytes:
 
 ~~~bash
 cp inputs/template.txt inputs/template-copy.txt
@@ -582,43 +582,43 @@ PowerShell:
 Copy-Item 'inputs/template.txt' 'inputs/template-copy.txt'
 ~~~
 
-Để đảm bảo so sánh chỉ là path change, chạy một lần với default recipient/prefix rồi chọn copy:
+To ensure the comparison isolates only the path change, run once with default recipient/prefix and then select the copy:
 
 ~~~bash
 ./gradlew renderMessage --info
 ./gradlew renderMessage -PtemplatePath=inputs/template-copy.txt --info
 ~~~
 
-Task có `@PathSensitive(NONE)`, action không in path/name vào output, hai files cùng content. Do đó path-only change **không nhất thiết** làm task chạy; với mọi yếu tố khác không đổi, task có thể `UP-TO-DATE`.
+The task has `@PathSensitive(NONE)`, the action does not print path/name into output, and both files have identical contents. Therefore, a path-only change **does not necessarily** run the task; with all other factors unchanged, the task can be `UP-TO-DATE`.
 
-Nếu sửa code task hoặc xóa output giữa hai lệnh, bạn đã đổi thêm yếu tố khác nên không được kết luận từ path sensitivity đơn thuần.
+If you edit task code or delete outputs between the two commands, you introduced another variable and cannot draw conclusions about path sensitivity alone.
 
-### 6.11. Xóa output
+### 6.11. Delete Output
 
 ~~~bash
 ./gradlew clean renderMessage
 ~~~
 
-Hoặc tự xóa riêng `build/generated/message.txt` (khi không có dữ liệu người dùng cần giữ). Gradle phải tạo output lại, hoặc phục hồi nếu task eligible cho cache và có hit. Task lab không bật cacheable opt-in nên thường thực thi.
+Or delete `build/generated/message.txt` alone (when there is no user data to keep). Gradle must recreate the output, or restore it if the task is cache-eligible and has a hit. The lab task does not opt into caching, so it normally executes.
 
-### 6.12. Bảng dự đoán của lab
+### 6.12. Lab Prediction Table
 
-| Hành động | Kết quả có ý nghĩa |
+| Action | Meaningful Result |
 | --- | --- |
-| Run đầu | File chứa `Result: Hello, Gradle!` |
-| Run lại nguyên trạng | `UP-TO-DATE` nếu history hợp lệ |
-| Đổi template thành Welcome | File chứa `Result: Welcome, Gradle!` |
-| `-Precipient=Lan` | File chứa `Result: Welcome, Lan!` |
-| `-Precipient=Lan -Pprefix=Note:` | File chứa `Note: Welcome, Lan!` |
-| `-PtemplatePath` chọn file cùng bytes | Có thể `UP-TO-DATE` với NONE |
-| Xóa output | Task chạy lại hoặc cache restore |
-| `--rerun-tasks` | Task action được chạy lại |
+| First run | File contains `Result: Hello, Gradle!` |
+| Re-run unchanged | `UP-TO-DATE` if history is valid |
+| Change template to Welcome | File contains `Result: Welcome, Gradle!` |
+| `-Precipient=Lan` | File contains `Result: Welcome, Lan!` |
+| `-Precipient=Lan -Pprefix=Note:` | File contains `Note: Welcome, Lan!` |
+| `-PtemplatePath` choosing file with identical bytes | Can be `UP-TO-DATE` with `NONE` |
+| Delete output | Task re-runs or restores from cache |
+| `--rerun-tasks` | Task action is re-executed |
 
-Không cần assert toàn bộ Gradle task logs là stdout cố định. Các chuỗi trên là **nội dung output file/Java MessageViewer**, không phải thông báo do Gradle tự in.
+Do not assert the entire Gradle task log as fixed stdout. The strings above are **contents of the output file / Java `MessageViewer`**, not messages printed by Gradle itself.
 
-## 7. File collection và input directory
+## 7. File Collections and Input Directories
 
-Task xử lý nhiều files thường cần `@InputFiles` hoặc `@InputDirectory`. Giả sử:
+Tasks processing multiple files typically need `@InputFiles` or `@InputDirectory`. Suppose:
 
 ~~~text
 inputs/pages/
@@ -630,7 +630,7 @@ build/upper/
 └── guides/setup.txt
 ~~~
 
-Vì output giữ relative paths, nên dùng:
+Because outputs preserve relative paths, use:
 
 ~~~groovy
 @InputDirectory
@@ -641,11 +641,11 @@ abstract DirectoryProperty getSourceDirectory()
 abstract DirectoryProperty getDestinationDirectory()
 ~~~
 
-**`@InputDirectory`** theo dõi directory contents; **`RELATIVE`** bảo toàn identity của nested files. Đổi `docs/intro.txt` thành `archive/intro.txt` là thay đổi có ý nghĩa dù bytes giống.
+**`@InputDirectory`** tracks directory contents; **`RELATIVE`** preserves the identity of nested files. Moving `docs/intro.txt` to `archive/intro.txt` is a meaningful change even if bytes match.
 
-### 7.1. Empty directories
+### 7.1. Empty Directories
 
-Nếu task chỉ quan tâm các files, thêm directory rỗng không ảnh hưởng output. Có thể dùng:
+If a task cares only about files, adding an empty directory does not affect output. You can use:
 
 ~~~groovy
 @InputDirectory
@@ -654,9 +654,9 @@ Nếu task chỉ quan tâm các files, thêm directory rỗng không ảnh hư�
 abstract DirectoryProperty getSourceDirectory()
 ~~~
 
-`@IgnoreEmptyDirectories` bỏ khác biệt empty dirs khi snapshot input. Nếu task cần sinh empty output dirs, dùng annotation này sẽ sai.
+`@IgnoreEmptyDirectories` omits empty directory differences when snapshotting inputs. If the task must create empty output directories, using this annotation would be wrong.
 
-### 7.2. No source
+### 7.2. No Source
 
 ~~~groovy
 @InputFiles
@@ -665,39 +665,39 @@ abstract DirectoryProperty getSourceDirectory()
 abstract ConfigurableFileCollection getSourceFiles()
 ~~~
 
-Với file collection trống, task có thể được skip với `NO-SOURCE`. `@SkipWhenEmpty` cũng hàm ý `@Incremental` behavior cho input ấy. Không dùng khi output rỗng vẫn là một artifact cần tạo.
+With an empty file collection, the task can be skipped with `NO-SOURCE`. `@SkipWhenEmpty` also implies `@Incremental` behavior for that input. Do not use it when an empty output is still an artifact that must be generated.
 
-### 7.3. Thứ tự file collection và classpath
+### 7.3. File Collection and Classpath Ordering
 
-`@InputFiles` thường không có semantics order như Java classpath. Nếu task concatenate nhiều files theo order, phải kiểm soát order deterministic và mô hình input order thích hợp. `@Classpath` thì **order-sensitive**, vì Java chọn class/resource dựa trên thứ tự entries.
+`@InputFiles` generally does not carry order semantics like a Java classpath. If a task concatenates multiple files in order, you must control deterministic ordering and model input order appropriately. `@Classpath`, on the other hand, is **order-sensitive**, because Java resolves classes/resources based on entry order.
 
-## 8. Java classpath normalization: `@Classpath` và `@CompileClasspath`
+## 8. Java Classpath Normalization: `@Classpath` and `@CompileClasspath`
 
-Không nên dùng `@InputFiles` chung khi input thật sự là Java classpath có semantics riêng.
+Do not use generic `@InputFiles` when the input is truly a Java classpath with distinct semantics.
 
-| Annotation | Dùng với | Điểm cần nhớ |
+| Annotation | Used With | Key Point |
 | --- | --- | --- |
-| `@InputFiles` | Generic file collection | File inputs/path normalization thông thường |
-| `@Classpath` | Runtime/test/tool classpath | Entry order ảnh hưởng; jar names/zip timestamps có thể bỏ qua khi không ảnh hưởng semantics |
-| `@CompileClasspath` | Java compile classpath | Có thể bỏ qua implementation-only changes không ảnh hưởng ABI |
+| `@InputFiles` | Generic file collection | Standard file inputs/path normalization |
+| `@Classpath` | Runtime/test/tool classpath | Entry order matters; JAR names/ZIP timestamps can be ignored when semantically irrelevant |
+| `@CompileClasspath` | Java compile classpath | Can ignore implementation-only changes that do not affect the ABI |
 
-### 8.1. Runtime classpath
+### 8.1. Runtime Classpath
 
-Thay thứ tự `a.jar:b.jar` thành `b.jar:a.jar` có thể đổi class/resource được JVM load. `@Classpath` nhận diện điều này là thay đổi có ý nghĩa.
+Changing order from `a.jar:b.jar` to `b.jar:a.jar` can change which class or resource the JVM loads. `@Classpath` recognizes this as a meaningful change.
 
-Gradle normalize classpath archives để những thay đổi ZIP timestamps/entry order không liên quan ít làm invalidation. Không đồng nhất điều đó với raw byte equivalence của JAR.
+Gradle normalizes classpath archives so irrelevant ZIP timestamps or internal archive entry ordering cause fewer invalidations. Do not equate that with raw byte equivalence of the JAR.
 
-### 8.2. Compile avoidance và ABI
+### 8.2. Compile Avoidance and ABI
 
-Một dependency chỉ đổi private implementation mà public ABI không đổi có thể không cần compile consumer Java lại. `@CompileClasspath` hỗ trợ ABI-oriented fingerprinting, giảm compile tasks bị invalidate vô ích.
+When a dependency changes only private implementation without changing its public ABI, Java consumers may not need to be recompiled. `@CompileClasspath` supports ABI-oriented fingerprinting, reducing pointless compile task invalidations.
 
-Tuy nhiên runtime reflection/resources, annotation processors và plugin-specific compiler behavior có thể có yêu cầu khác. Không tùy tiện gắn `@CompileClasspath` cho một tool đọc toàn bộ JAR contents.
+However, runtime reflection/resources, annotation processors, and plugin-specific compiler behavior can have different requirements. Do not arbitrarily attach `@CompileClasspath` to a tool that reads full JAR contents.
 
-## 9. Content normalization
+## 9. Content Normalization
 
 ### 9.1. `@NormalizeLineEndings`
 
-Nếu task phân tích text sau khi normalize CRLF/LF, có thể khai:
+If a task parses text after normalizing CRLF/LF, you can declare:
 
 ~~~groovy
 @InputFiles
@@ -706,15 +706,15 @@ Nếu task phân tích text sau khi normalize CRLF/LF, có thể khai:
 abstract ConfigurableFileCollection getTextFiles()
 ~~~
 
-Gradle có thể coi CRLF/LF là cùng input về mặt fingerprint. **Chỉ đúng khi output task không phụ thuộc bytes line endings gốc.** Nếu task copy raw bytes giữ CRLF/LF, dùng annotation này có thể dẫn đến stale output.
+Gradle can treat CRLF and LF as the same input for fingerprinting. **Valid only when task output does not depend on the original line-ending bytes.** If a task copies raw bytes preserving CRLF/LF, using this annotation can produce stale outputs.
 
 ### 9.2. `@IgnoreEmptyDirectories`
 
-Bỏ ảnh hưởng của empty directory nodes, nhưng không bỏ file contents hoặc relative file path. Nếu action tạo output dù chỉ có empty dirs, không được ignore.
+Ignores empty directory nodes, without ignoring file contents or relative file paths. If the action generates outputs even for empty directories alone, do not ignore them.
 
-### 9.3. Runtime classpath resource normalization
+### 9.3. Runtime Classpath Resource Normalization
 
-Snippet nâng cao:
+Advanced snippet:
 
 ~~~groovy
 normalization {
@@ -724,39 +724,39 @@ normalization {
 }
 ~~~
 
-Nó phù hợp nếu file build-info là metadata audit không ảnh hưởng kết quả runtime test. **Không dùng** nếu tests đọc build-info để quyết định behavior. Input normalization phải phản ánh ngữ nghĩa thật, không phải che mọi thay đổi để tăng cache hits.
+This fits if `build-info` is audit metadata that does not affect runtime test outcomes. **Do not use** if tests read `build-info` to govern behavior. Input normalization must reflect true semantics, not mask arbitrary changes just to raise cache hits.
 
-## 10. Task-level up-to-date khác xử lý tăng dần từng file
+## 10. Task-level Up-to-date vs Per-file Incremental Processing
 
-Một task có `@InputFile`/`@OutputFile` vẫn có thể hoạt động tăng dần ở **cấp task**: giữa hai builds không đổi, action được skip.
+A task with `@InputFile`/`@OutputFile` still behaves incrementally at the **task level**: between two unchanged builds, the action is skipped.
 
-Nhưng khi một input file đổi, task ấy vẫn xử lý toàn bộ file. Với hàng nghìn input files, muốn chỉ xử lý files mới/sửa/xóa cần dùng **`InputChanges` API**.
+However, when one input file changes, that task still processes all files. With thousands of input files, processing only added/modified/removed files requires the **`InputChanges` API**.
 
-Điều kiện:
-- Đánh dấu file input `@Incremental` hoặc `@SkipWhenEmpty`.
-- Một `@TaskAction` nhận `InputChanges`.
-- Gọi `inputChanges.getFileChanges(inputProperty)`.
-- Xử lý `ADDED`, `MODIFIED`, `REMOVED`.
-- Khi non-incremental, xử lý tất cả input files được báo là `ADDED`.
-- Có output mapping và cleanup cho removed files.
+Requirements:
+- Mark the file input `@Incremental` or `@SkipWhenEmpty`.
+- A `@TaskAction` accepts `InputChanges`.
+- Call `inputChanges.getFileChanges(inputProperty)`.
+- Handle `ADDED`, `MODIFIED`, `REMOVED`.
+- When non-incremental, process all input files reported as `ADDED`.
+- Have an output mapping and cleanup for removed files.
 
-### 10.1. Khi nào xử lý không incremental?
+### 10.1. When Is Processing Non-incremental?
 
-`InputChanges.isIncremental()` có thể false khi:
-- Chưa có execution history.
-- `--rerun-tasks`.
-- Gradle version thay đổi/history không tương thích.
-- Scalar `@Input` đổi.
-- Non-incremental input đổi.
-- Output bị xóa/chỉnh hoặc `upToDateWhen` buộc chạy.
+`InputChanges.isIncremental()` can be false when:
+- No execution history exists yet.
+- `--rerun-tasks` is used.
+- Gradle version changed / history is incompatible.
+- A scalar `@Input` changed.
+- A non-incremental input changed.
+- An output was deleted/edited or `upToDateWhen` forced execution.
 
-Khi false, `getFileChanges` báo mọi input file hiện tại như `ADDED` để task dựng lại output. Với `PathSensitivity.NONE`, thay file có thể cho cặp `REMOVED` + `ADDED` thay vì `MODIFIED` do path không được dùng làm identity.
+When false, `getFileChanges` reports every current input file as `ADDED` so the task rebuilds outputs. With `PathSensitivity.NONE`, replacing a file may yield a `REMOVED` + `ADDED` pair instead of `MODIFIED` since path is not used as identity.
 
-## 11. Ví dụ nâng cao `InputChanges` xử lý directory từng file
+## 11. Advanced `InputChanges` Example: Per-file Directory Processing
 
-Đây là **phần mở rộng** của lab, thêm imports vào đầu `build.gradle` và class/task sau `plugins {}`. Nó không thay thế `RenderMessageTask`.
+This is an **extension** to the lab, adding imports at the top of `build.gradle` and the class/task after `plugins {}`. It does not replace `RenderMessageTask`.
 
-### 11.1. Imports mở rộng
+### 11.1. Extended Imports
 
 ~~~groovy
 import java.nio.charset.StandardCharsets
@@ -777,9 +777,9 @@ import org.gradle.work.ChangeType
 import org.gradle.work.InputChanges
 ~~~
 
-Các imports đã có sẵn trong build.gradle chính không cần lặp.
+Imports already present in the main `build.gradle` do not need to be repeated.
 
-### 11.2. Typed task
+### 11.2. Typed Task
 
 ~~~groovy
 abstract class UppercaseDirectoryTask extends DefaultTask {
@@ -837,16 +837,16 @@ tasks.register('uppercasePages', UppercaseDirectoryTask) {
 }
 ~~~
 
-### 11.3. Cách chạy
+### 11.3. How to Run
 
-Tạo:
+Create:
 
 ~~~text
-inputs/pages/docs/intro.txt      (nội dung hello)
-inputs/pages/guides/setup.txt    (nội dung gradle)
+inputs/pages/docs/intro.txt      (content hello)
+inputs/pages/guides/setup.txt    (content gradle)
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew uppercasePages
@@ -855,24 +855,24 @@ Chạy:
 Outputs:
 
 ~~~text
-build/upper/docs/intro.txt       (nội dung HELLO)
-build/upper/guides/setup.txt     (nội dung GRADLE)
+build/upper/docs/intro.txt       (content HELLO)
+build/upper/guides/setup.txt     (content GRADLE)
 ~~~
 
-Đây là file content mô tả, không phải stdout của task.
+These describe file contents, not task stdout.
 
-**Cơ chế:**
-- `getFileChanges(getSourceDirectory())` dùng managed property đã annotate `@Incremental`.
-- `PathSensitivity.RELATIVE` giữ relative identity khi tính dest.
-- `FileType.DIRECTORY` được bỏ qua vì task chỉ xử lý files.
-- `ChangeType.REMOVED` xóa output file tương ứng.
-- `ADDED` và `MODIFIED` viết text uppercase bằng UTF-8.
-- `Locale.ROOT` không phụ thuộc default locale.
-- `startsWith(root)` kiểm tra một phần path traversal, nhưng không phải security sandbox chống symlink/untrusted filesystem.
+**Mechanism:**
+- `getFileChanges(getSourceDirectory())` uses the managed property annotated `@Incremental`.
+- `PathSensitivity.RELATIVE` preserves relative identity when computing `dest`.
+- `FileType.DIRECTORY` is skipped because the task processes files only.
+- `ChangeType.REMOVED` deletes the corresponding output file.
+- `ADDED` and `MODIFIED` write uppercase text using UTF-8.
+- `Locale.ROOT` is independent of default locale.
+- `startsWith(root)` checks partially against path traversal, though it is not a security sandbox against symlinks/untrusted filesystems.
 
-Thử sửa một input, thêm input khác, rồi xóa input thứ ba. Khi Gradle có đủ incremental history, task xử lý phần thay đổi thay vì mọi files. Nếu output dir bị xóa, Gradle phải rebuild và có thể báo toàn bộ files `ADDED`.
+Try editing one input, adding another, then deleting a third. When Gradle has sufficient incremental history, the task processes only the changed subset rather than all files. If the output dir is deleted, Gradle must rebuild and may report all files as `ADDED`.
 
-Nếu muốn log mỗi change, **đặt bên trong vòng lặp**:
+If you want to log each change, **put it inside the loop**:
 
 ~~~groovy
 logger.lifecycle(
@@ -880,49 +880,49 @@ logger.lifecycle(
 )
 ~~~
 
-Không mong đợi log events sẵn có nếu bạn chưa thêm đoạn log này. Khi task `UP-TO-DATE`, TaskAction không chạy nên cũng không có event log từ action.
+Do not expect built-in event logs if you haven't added this log statement. When the task is `UP-TO-DATE`, `TaskAction` does not run, so no action event logs appear either.
 
-## 12. Build cache, task outcomes và configuration cache
+## 12. Build Cache, Task Outcomes, and Configuration Cache
 
-| Nhãn | Ý nghĩa |
+| Label | Meaning |
 | --- | --- |
-| `UP-TO-DATE` | Task action bỏ qua nhờ local execution history và unchanged inputs/outputs |
-| `FROM-CACHE` | Output task được khôi phục từ cache |
-| `NO-SOURCE` | Không có source input cần xử lý |
-| `SKIPPED` | Task bị bỏ qua do điều kiện `onlyIf`/`enabled` hoặc tương đương |
-| `FAILED` | Task validation/action thất bại |
-| Không có skip label | Task đã thực thi |
+| `UP-TO-DATE` | Task action skipped via local execution history and unchanged inputs/outputs |
+| `FROM-CACHE` | Task output restored from cache |
+| `NO-SOURCE` | No source inputs to process |
+| `SKIPPED` | Task skipped due to `onlyIf`/`enabled` condition or equivalent |
+| `FAILED` | Task validation/action failed |
+| No skip label | Task executed |
 
-### 12.1. Build cache
+### 12.1. Build Cache
 
-Chạy một build có `build` task với:
+Run a build that has the `build` task with:
 
 ~~~bash
 ./gradlew build --build-cache
 ~~~
 
-Gradle có thể restore outputs của các tasks eligible và cacheable nếu cache hit. Custom task **không tự cache** chỉ vì có `@Input`/`@OutputFile`; thường phải opt-in caching bằng `@CacheableTask` sau khi review determinism, relocatability, side effects và output ownership.
+Gradle can restore outputs of eligible cacheable tasks on cache hits. Custom tasks **do not cache automatically** just by having `@Input`/`@OutputFile`; you must normally opt in with `@CacheableTask` after reviewing determinism, relocatability, side effects, and output ownership.
 
-`FROM-CACHE` khác `UP-TO-DATE`: cache restore không cần local execution history hợp lệ của workspace hiện tại. Task được reuse từ normalized inputs/implementation và cache key tương ứng.
+`FROM-CACHE` differs from `UP-TO-DATE`: cache restoration does not need valid local execution history in the current workspace. The task is reused from normalized inputs, implementation, and the matching cache key.
 
-### 12.2. Relocatability và path sensitivity
+### 12.2. Relocatability and Path Sensitivity
 
-Khi chuyển project sang workspace root khác:
-- `PathSensitivity.ABSOLUTE` có thể khiến input fingerprints khác.
-- `RELATIVE`/`NONE` có thể làm normalized fingerprints tương đương.
-- Nhưng workspace mới không tự có **local task history**, vì vậy không nhất thiết thấy `UP-TO-DATE` ngay lần đầu.
-- Với task cacheable và cache hit, có thể thấy `FROM-CACHE`.
+When moving a project to another workspace root:
+- `PathSensitivity.ABSOLUTE` can make input fingerprints differ.
+- `RELATIVE`/`NONE` can make normalized fingerprints equivalent.
+- However, the new workspace does not automatically have **local task history**, so you won't necessarily see `UP-TO-DATE` on the first run there.
+- For cacheable tasks with a cache hit, you may see `FROM-CACHE`.
 
-Đừng coi “cùng file bytes” là đảm bảo cache reuse nếu task implementation, scalar inputs hoặc output policy khác.
+Do not treat “same file bytes” as a guarantee of cache reuse if task implementation, scalar inputs, or output policy differ.
 
-### 12.3. Configuration cache
+### 12.3. Configuration Cache
 
-Configuration cache tái dùng configuration/task graph state, hoàn toàn khác với:
+Configuration cache reuses configuration/task graph state, completely separate from:
 - Up-to-date checks.
 - Build cache.
 - File-level incremental `InputChanges`.
 
-Một Gradle run có thể reuse configuration cache nhưng `recipient` mới khiến `renderMessage` chạy lại. Ngược lại, configuration cache miss không tự buộc task action chạy nếu inputs/outputs vẫn up-to-date.
+A Gradle run might reuse the configuration cache while a new `recipient` still causes `renderMessage` to re-run. Conversely, a configuration cache miss does not force the task action to run if inputs/outputs are still up-to-date.
 
 ### 12.4. `--rerun-tasks`
 
@@ -930,7 +930,7 @@ Một Gradle run có thể reuse configuration cache nhưng `recipient` mới kh
 ./gradlew renderMessage --rerun-tasks
 ~~~
 
-Forces task execution, không sửa model input thiếu. Với `InputChanges` task, có thể dẫn đến non-incremental full processing.
+Forces task execution without fixing missing input models. For `InputChanges` tasks, this can trigger non-incremental full processing.
 
 ### 12.5. `--dry-run`
 
@@ -938,55 +938,55 @@ Forces task execution, không sửa model input thiếu. Với `InputChanges` ta
 ./gradlew renderMessage --dry-run
 ~~~
 
-Chỉ cho thấy task graph, **không thực thi action và không kiểm tra output contents**. Nó không thay thế phép thử up-to-date hoặc Java viewer.
+Shows only the task graph, **does not execute actions and does not verify output contents**. It does not substitute for up-to-date experiments or the Java viewer.
 
-## 13. Undeclared inputs: vì sao task bị `UP-TO-DATE` sai?
+## 13. Undeclared Inputs: Why Is a Task Falsely `UP-TO-DATE`?
 
-Một số input ẩn hay gặp:
+Common hidden inputs:
 
-| Input ẩn | Hậu quả | Cách làm đúng |
+| Hidden Input | Consequence | Proper Practice |
 | --- | --- | --- |
-| File config action tự đọc | Sửa file nhưng Gradle không nhận | `@InputFile` hoặc runtime API `inputs.file` |
-| `System.getenv("MODE")` | Env thay đổi nhưng task không biết | Provider env → `@Input` |
-| System property | Mode/tool option bị ẩn | Gradle provider/input property phù hợp |
-| External tool version | Tool đổi output | Tool classpath/args/implementation tracked |
-| Network response | Không reproducible | Có artifact snapshot/version input rõ hoặc non-cacheable |
-| Clock/random | Output không ổn định | Tránh hoặc thiết kế execution semantics có chủ đích |
-| Default charset | Output khác OS | Pin UTF-8/JDK/toolchain |
-| Working directory | Relative path đổi theo caller | `layout.projectDirectory` và file property |
-| Relative source file path | Output path phụ thuộc path nhưng fingerprint bỏ | Dùng `PathSensitivity.RELATIVE` |
+| Config file read directly by action | File edited but Gradle unaware | `@InputFile` or runtime API `inputs.file` |
+| `System.getenv("MODE")` | Env changes without task knowing | Env Provider → `@Input` |
+| System property | Mode/tool option hidden | Appropriate Gradle provider/input property |
+| External tool version | Tool changes output | Tool classpath/args/implementation tracked |
+| Network response | Not reproducible | Explicit snapshot/versioned artifact input or non-cacheable |
+| Clock/random | Unstable output | Avoid or design intentional execution semantics |
+| Default charset | Output differs across OSes | Pin UTF-8/JDK/toolchain |
+| Working directory | Relative paths shift by caller | `layout.projectDirectory` and file properties |
+| Relative source file path | Output path depends on path yet fingerprint ignores it | Use `PathSensitivity.RELATIVE` |
 
-Dùng `@Internal` để che thiếu annotation không làm task đúng. Tăng cache hit bằng cách khai thiếu input có thể tạo **wrong output**, không phải optimization.
+Using `@Internal` to hide a missing annotation does not make a task correct. Increasing cache hits by under-declaring inputs can create **wrong outputs**, not optimizations.
 
-## 14. Những nguyên nhân chạy lại thừa
+## 14. Causes of Unnecessary Re-runs
 
-### 14.1. Input tree quá rộng
+### 14.1. Overly Broad Input Tree
 
-Task chỉ đọc `config.json` nhưng khai cả project root làm `@InputDirectory`. Mọi thay đổi source/README không liên quan đều có thể invalidation. Thu hẹp input files.
+A task only reads `config.json` yet declares the entire project root as `@InputDirectory`. Any unrelated source or `README` change can trigger invalidation. Narrow the input files.
 
-### 14.2. Default ABSOLUTE
+### 14.2. Default `ABSOLUTE`
 
-Cùng source nhưng hai checkout paths khác nhau. Nếu output không chứa absolute path, dùng NONE hoặc RELATIVE thích hợp.
+Identical sources in two different checkout paths. If the output does not contain absolute paths, use `NONE` or `RELATIVE` appropriately.
 
-### 14.3. Property thay mỗi invocation
+### 14.3. Property Changing Every Invocation
 
-Task có `@Input buildTimestamp` trong khi output không cần timestamp. Khi timestamp đổi, task luôn out-of-date. Bỏ property nếu không ảnh hưởng output hoặc thiết kế lại audit metadata.
+A task has `@Input buildTimestamp` while the output does not need a timestamp. When the timestamp changes, the task is always out-of-date. Remove the property if it does not affect outputs, or redesign audit metadata.
 
-### 14.4. Generator upstream không deterministic
+### 14.4. Nondeterministic Upstream Generator
 
-Một generated JSON có `generatedAt` thay mỗi run khiến downstream file contents đổi liên tục. Không dạy downstream ignore content; trước hết ổn định generator hoặc tách timestamp khỏi artifact mang ý nghĩa build.
+A generated JSON file with `generatedAt` changing every run causes downstream file contents to change constantly. Do not teach downstream tasks to ignore content; first stabilize the generator or separate timestamps from build-meaningful artifacts.
 
-### 14.5. Output bị ghi đè bởi task khác
+### 14.5. Output Overwritten by Another Task
 
-Task A sở hữu `build/generated`, task B cũng ghi vào đó, có thể khiến A thấy output changed/missing. Sửa ownership, không cố `upToDateWhen { true }`.
+Task A owns `build/generated`, and task B also writes there, causing A to see changed/missing outputs. Fix ownership instead of forcing `upToDateWhen { true }`.
 
-### 14.6. Implementation đổi
+### 14.6. Implementation Changed
 
-Custom plugin/task class thay đổi → Gradle có thể fingerprint task implementation khác. Đây không phải lỗi file contents/path.
+Custom plugin/task class changed → Gradle may fingerprint a different task implementation. This is not a file contents/path bug.
 
-## 15. Input/output ownership và producer-consumer dependencies
+## 15. Input/Output Ownership and Producer-Consumer Dependencies
 
-Một task khác có thể copy output của `renderMessage`:
+Another task can copy `renderMessage`'s output:
 
 ~~~groovy
 tasks.register('copyMessage', Copy) {
@@ -997,9 +997,9 @@ tasks.register('copyMessage', Copy) {
 }
 ~~~
 
-`Copy.from(taskProvider)` giúp Gradle tìm task output và suy ra producer-consumer dependency. Task downstream không cần hard-code input file path.
+`Copy.from(taskProvider)` helps Gradle locate task outputs and infer the producer-consumer dependency. The downstream task does not need to hard-code the input file path.
 
-**Thiếu an toàn:**
+**Unsafe:**
 
 ~~~groovy
 tasks.register('copyMessageBad', Copy) {
@@ -1008,17 +1008,17 @@ tasks.register('copyMessageBad', Copy) {
 }
 ~~~
 
-Không có producer relation trực tiếp; file có thể chưa tồn tại hoặc Gradle báo implicit dependency problem. `mustRunAfter` không thay thế data dependency.
+No direct producer relation exists; the file might not exist yet or Gradle may report an implicit dependency problem. `mustRunAfter` does not replace a data dependency.
 
-### 15.1. Không chồng lấn output
+### 15.1. Do Not Overlap Outputs
 
-Một task khai `@OutputDirectory build/generated` và task khác khai `@OutputFile build/generated/message.txt` có overlapping outputs. `Sync`/`clean`/parallel execution/cache snapshots dễ gây xung đột. Mỗi task nên có output directory/file riêng.
+One task declaring `@OutputDirectory build/generated` and another declaring `@OutputFile build/generated/message.txt` have overlapping outputs. `Sync`/`clean`/parallel execution/cache snapshots easily conflict. Each task should have its own output directory or file.
 
-### 15.2. Output content mới ảnh hưởng downstream
+### 15.2. New Output Content Affects Downstream
 
-Nếu producer chạy lại nhưng tạo cùng bytes, consumer có thể vẫn `UP-TO-DATE`. Nếu producer output bytes khác, downstream input snapshot khác nên phải được xét lại. Đây là cốt lõi của build tăng dần theo chuỗi tác vụ.
+If a producer re-runs yet produces identical bytes, the consumer can remain `UP-TO-DATE`. If producer output bytes differ, the downstream input snapshot changes and must be re-evaluated. This is the core of incremental builds across task chains.
 
-## 16. Chẩn đoán trạng thái task với công cụ Gradle
+## 16. Diagnosing Task State with Gradle Tools
 
 ~~~bash
 ./gradlew renderMessage --info
@@ -1029,182 +1029,182 @@ Nếu producer chạy lại nhưng tạo cùng bytes, consumer có thể vẫn `
 ./gradlew help --configuration-cache
 ~~~
 
-- `--info` thường cho thấy lý do task out-of-date, input property changed, file input changed, output missing hoặc implementation changed.
-- `--console=verbose` giúp xem task outcomes.
-- `--rerun-tasks` buộc task chạy, hữu ích khi nghi ngờ stale output nhưng không sửa input declaration.
-- `clean renderMessage` xóa outputs rồi tạo lại.
-- `tasks --all` kiểm tra tên task.
-- `--configuration-cache` kiểm tra configuration reuse, không thay up-to-date semantics.
+- `--info` typically shows why a task is out-of-date, which input property or file input changed, missing outputs, or implementation changes.
+- `--console=verbose` helps view task outcomes.
+- `--rerun-tasks` forces the task to run, useful when suspecting stale outputs without editing input declarations.
+- `clean renderMessage` deletes outputs and recreates them.
+- `tasks --all` checks task names.
+- `--configuration-cache` tests configuration reuse without replacing up-to-date semantics.
 
-Nên kiểm tra **nội dung file** bằng Java viewer, `sha256sum` hoặc PowerShell `Get-FileHash`, chứ không chỉ nhìn file mtime. Gradle `--debug` có thể in thông tin nhạy cảm; cẩn trọng khi chia sẻ logs/build scans.
+Verify **file contents** with the Java viewer, `sha256sum`, or PowerShell `Get-FileHash`, rather than looking solely at file mtimes. Gradle `--debug` can print sensitive info; be careful when sharing logs or build scans.
 
-### 16.1. Vì sao không nên luôn chạy clean?
+### 16.1. Why Shouldn't You Always Run `clean`?
 
-`clean build` hữu ích để xác minh reproducibility hoặc điều tra lỗi, nhưng xóa local outputs khiến Gradle không thể sử dụng nhiều cơ hội up-to-date. Trong CI, có thể kết hợp clean verification với build cache nếu policy cho phép; không dùng `--rerun-tasks` mọi lần khi không cần.
+`clean build` is useful for verifying reproducibility or investigating bugs, but deleting local outputs deprives Gradle of many up-to-date opportunities. In CI, you can combine clean verification with the build cache if policy permits; avoid using `--rerun-tasks` on every run unnecessarily.
 
-### 16.2. Output directory có file mới
+### 16.2. Output Directory with Newly Added Files
 
-Gradle có quy tắc đặc biệt: file được thêm bên ngoài vào output directory không phải lúc nào cũng làm task out-of-date, để tránh can thiệp không cần thiết giữa tasks. Điều này **không phải lời khuyên** cho phép nhiều task dùng chung một output directory. Giữ ownership duy nhất là chính sách an toàn hơn.
+Gradle has a special rule: files added externally to an output directory do not always make a task out-of-date, to avoid unnecessary interference between tasks. This is **not a recommendation** to let multiple tasks share one output directory. Maintaining sole ownership is the safer policy.
 
-## 17. Bảng tổng hợp các thay đổi và kết quả
+## 17. Summary Table of Changes and Results
 
-Giả sử task từng chạy thành công, output còn hợp lệ và không có cache restore khác:
+Assuming the task ran successfully previously, outputs remain valid, and no other cache restoration occurs:
 
-| Thay đổi | Tác động lên task |
+| Change | Impact on Task |
 | --- | --- |
-| Chạy lại không đổi gì | `UP-TO-DATE` |
-| Đổi template bytes | Task chạy |
-| Đổi `-Precipient` | Task chạy |
-| Đổi `-Pprefix` | Task chạy |
-| Đổi file path cùng bytes, `NONE` | Có thể `UP-TO-DATE` |
-| Đổi file path, `ABSOLUTE` | Task chạy |
-| Đổi relative path trong input directory với `RELATIVE` | Task chạy |
-| Chỉ touch mtime, contents không đổi | Thường `UP-TO-DATE` |
-| Xóa required input file | Validation fail |
-| Xóa output file | Task chạy hoặc cache restore |
+| Re-run with nothing changed | `UP-TO-DATE` |
+| Change template bytes | Task runs |
+| Change `-Precipient` | Task runs |
+| Change `-Pprefix` | Task runs |
+| Change file path with identical bytes, `NONE` | Can be `UP-TO-DATE` |
+| Change file path, `ABSOLUTE` | Task runs |
+| Change relative path in input directory with `RELATIVE` | Task runs |
+| Touch mtime only, unchanged contents | Usually `UP-TO-DATE` |
+| Delete required input file | Validation fails |
+| Delete output file | Task runs or restores from cache |
 | `--rerun-tasks` | Forced task execution |
-| Empty source collection với `@SkipWhenEmpty` | `NO-SOURCE` |
+| Empty source collection with `@SkipWhenEmpty` | `NO-SOURCE` |
 | `onlyIf { false }` | `SKIPPED` |
-| Cacheable task có cache hit nhưng thiếu local output | `FROM-CACHE` |
-| Implementation code đổi | Có thể chạy lại |
+| Cacheable task with cache hit and missing local output | `FROM-CACHE` |
+| Implementation code changed | Can re-run |
 
-Không có một outcome duy nhất cho mọi máy nếu build khác Gradle version/history, enabled caching, dependencies hoặc task implementation.
+There is no single outcome across all machines if builds differ in Gradle version/history, caching enabled, dependencies, or task implementation.
 
-## 18. Bài tập và đáp án
+## 18. Exercises and Answers
 
-### Bài 1 — File content
-**Hỏi:** `template.txt` giữ tên, đổi `Hello` thành `Welcome`. Gradle có cơ sở chạy lại không?
+### Exercise 1 — File Content
+**Question:** `template.txt` keeps its name, changing `Hello` to `Welcome`. Does Gradle have grounds to re-run?
 
-**Đáp án:** Có, `@InputFile` theo dõi contents.
+**Answer:** Yes, `@InputFile` tracks contents.
 
-### Bài 2 — Timestamp
-**Hỏi:** Chỉ `touch` input file, bytes y hệt. Chắc chắn task chạy lại?
+### Exercise 2 — Timestamp
+**Question:** Only `touch` the input file, leaving bytes identical. Will the task definitely re-run?
 
-**Đáp án:** Không, mtime có thể khiến rehash nhưng normalized content fingerprint không đổi.
+**Answer:** No, mtime may trigger a rehash, yet the normalized content fingerprint is unchanged.
 
-### Bài 3 — Property
-**Hỏi:** Recipient đổi `Gradle` → `Mai`, được annotate `@Input`. Kết quả?
+### Exercise 3 — Property
+**Question:** `recipient` changes `Gradle` → `Mai`, annotated with `@Input`. Result?
 
-**Đáp án:** Task bị xét out-of-date vì input scalar value đổi.
+**Answer:** The task is deemed out-of-date because the scalar input value changed.
 
-### Bài 4 — NONE
-**Hỏi:** Task đọc template, không quan tâm tên/path. Policy?
+### Exercise 4 — `NONE`
+**Question:** Task reads template without caring about name or path. Policy?
 
-**Đáp án:** `PathSensitivity.NONE`.
+**Answer:** `PathSensitivity.NONE`.
 
-### Bài 5 — RELATIVE
-**Hỏi:** Task tạo output folder structure theo relative input paths. Policy?
+### Exercise 5 — `RELATIVE`
+**Question:** Task creates output folder structure matching relative input paths. Policy?
 
-**Đáp án:** `PathSensitivity.RELATIVE`.
+**Answer:** `PathSensitivity.RELATIVE`.
 
-### Bài 6 — NAME_ONLY
-**Hỏi:** Có `a/x.txt` và `b/x.txt`, output giữ hai thư mục. Có nên dùng NAME_ONLY?
+### Exercise 6 — `NAME_ONLY`
+**Question:** There are `a/x.txt` and `b/x.txt`, and outputs preserve both folders. Should `NAME_ONLY` be used?
 
-**Đáp án:** Không, folder identity quan trọng.
+**Answer:** No, folder identity matters.
 
-### Bài 7 — ABSOLUTE
-**Hỏi:** Cùng file bytes nhưng CI checkout root khác, policy ABSOLUTE ảnh hưởng ra sao?
+### Exercise 7 — `ABSOLUTE`
+**Question:** Same file bytes, yet CI checkout root differs. How does `ABSOLUTE` policy affect it?
 
-**Đáp án:** Full path khác có thể invalidation/cache miss.
+**Answer:** Different full paths can cause invalidation/cache misses.
 
-### Bài 8 — Missing input
-**Hỏi:** Task đọc env MODE nhưng không khai. Nguy cơ?
+### Exercise 8 — Missing Input
+**Question:** Task reads env `MODE` without declaring it. Risk?
 
-**Đáp án:** Task có thể `UP-TO-DATE` sai; khai Provider + `@Input`.
+**Answer:** Task can falsely be `UP-TO-DATE`; declare Provider + `@Input`.
 
-### Bài 9 — Output mất
-**Hỏi:** Inputs không đổi, output bị xóa. Có giữ `UP-TO-DATE` không?
+### Exercise 9 — Missing Output
+**Question:** Inputs unchanged, output deleted. Does it stay `UP-TO-DATE`?
 
-**Đáp án:** Không theo history thông thường; task chạy hoặc cache restore.
+**Answer:** Not under normal history; task runs or restores from cache.
 
-### Bài 10 — Classpath
-**Hỏi:** Vì sao `@Classpath` quan tâm thứ tự entries?
+### Exercise 10 — Classpath
+**Question:** Why does `@Classpath` care about entry order?
 
-**Đáp án:** JVM class/resource lookup có thể phụ thuộc classpath order.
+**Answer:** JVM class/resource lookup can depend on classpath order.
 
-### Bài 11 — Compile ABI
-**Hỏi:** Dependency đổi private method body, public ABI giữ nguyên. `@CompileClasspath` có thể tránh rerun?
+### Exercise 11 — Compile ABI
+**Question:** Dependency changes private method body, preserving public ABI. Can `@CompileClasspath` avoid a rerun?
 
-**Đáp án:** Có trong những trường hợp compile-avoidance phù hợp.
+**Answer:** Yes, in valid compile-avoidance cases.
 
-### Bài 12 — Normalize line endings
-**Hỏi:** Task copy nguyên bytes input. Có nên ignore CRLF/LF?
+### Exercise 12 — Normalize Line Endings
+**Question:** Task copies raw input bytes verbatim. Should CRLF/LF be ignored?
 
-**Đáp án:** Không, output byte content khác.
+**Answer:** No, output byte content differs.
 
-### Bài 13 — InputChanges
-**Hỏi:** Task xử lý nhiều files và cần xóa output khi source bị xóa. Sử dụng gì?
+### Exercise 13 — `InputChanges`
+**Question:** Task processes many files and needs to delete output when source is deleted. What to use?
 
-**Đáp án:** `InputChanges.getFileChanges` và xử lý `ChangeType.REMOVED`.
+**Answer:** `InputChanges.getFileChanges` and handle `ChangeType.REMOVED`.
 
-### Bài 14 — Non-incremental
-**Hỏi:** Scalar property đổi trong incremental task. Chỉ xử lý file changed có đủ không?
+### Exercise 14 — Non-incremental
+**Question:** Scalar property changes in an incremental task. Is processing only changed files enough?
 
-**Đáp án:** Không. Task có thể phải full rebuild vì scalar đổi có thể ảnh hưởng mọi output.
+**Answer:** No. The task may need a full rebuild because a scalar change can affect every output.
 
-### Bài 15 — Build cache
-**Hỏi:** `FROM-CACHE` là TaskAction incremental?
+### Exercise 15 — Build Cache
+**Question:** Is `FROM-CACHE` an incremental `TaskAction`?
 
-**Đáp án:** Không. Gradle phục hồi cached outputs, thường không chạy TaskAction.
+**Answer:** No. Gradle restores cached outputs, normally without running `TaskAction`.
 
-### Bài 16 — Configuration cache
-**Hỏi:** Reuse configuration cache đồng nghĩa task `UP-TO-DATE`?
+### Exercise 16 — Configuration Cache
+**Question:** Does reusing configuration cache imply tasks are `UP-TO-DATE`?
 
-**Đáp án:** Không. Configuration reuse và task input/output fingerprints là hai vấn đề khác.
+**Answer:** No. Configuration reuse and task input/output fingerprints are two separate concerns.
 
-### Bài 17 — `@SkipWhenEmpty`
-**Hỏi:** No source files thì outcome thường gì?
+### Exercise 17 — `@SkipWhenEmpty`
+**Question:** With no source files, what is the typical outcome?
 
-**Đáp án:** `NO-SOURCE` khi thỏa empty-source conditions.
+**Answer:** `NO-SOURCE` when empty-source conditions hold.
 
-### Bài 18 — Thực hành
-1. Tạo lab Java 17 đầy đủ phần 6.
-2. Chạy Gradle task hai lần; kiểm tra lần hai `UP-TO-DATE`.
-3. Đổi file content; xem output Java17 đổi.
-4. Đổi recipient, prefix; so stdout.
-5. Copy template sang path mới cùng bytes; thử `-PtemplatePath`.
-6. Xóa output, chạy lại.
-7. Thử advanced `uppercasePages` với ADDED/MODIFIED/REMOVED.
-8. So sánh `@PathSensitive(NONE)` và `RELATIVE` trong các trường hợp có ý nghĩa.
-9. Kiểm tra `--info` khi có task rerun.
-10. Giải thích sự khác nhau giữa up-to-date, FROM-CACHE, configuration cache và file-level incremental processing.
+### Exercise 18 — Practice
+1. Build the complete Java 17 lab from Section 6.
+2. Run the Gradle task twice; verify the second run is `UP-TO-DATE`.
+3. Change file content; observe the Java 17 output change.
+4. Change `recipient` and `prefix`; compare stdout.
+5. Copy template to a new path with identical bytes; test `-PtemplatePath`.
+6. Delete output and re-run.
+7. Try the advanced `uppercasePages` with `ADDED`/`MODIFIED`/`REMOVED`.
+8. Compare `@PathSensitive(NONE)` and `RELATIVE` in meaningful scenarios.
+9. Check `--info` when a task reruns.
+10. Explain differences between up-to-date, `FROM-CACHE`, configuration cache, and file-level incremental processing.
 
-**Tiêu chí đạt:** Bạn có thể giải thích vì sao từng thay đổi content/path/property ảnh hưởng task state, chọn đúng annotations và có ví dụ Java17 chạy ra stdout dự kiến.
+**Success criteria:** You can explain why each content/path/property change affects task state, pick the right annotations, and have a Java 17 example printing expected stdout.
 
-## 19. Checklist trước khi dùng task trong dự án thật
+## 19. Checklist Before Using a Task in a Real Project
 
-- [ ] Input file contents được khai `@InputFile`/`@InputFiles`/`@InputDirectory`.
-- [ ] Scalar options ảnh hưởng output khai `@Input`/nested input đúng.
-- [ ] Path sensitivity hợp semantics: NONE cho file path-independent, RELATIVE cho directory tree.
-- [ ] Không bỏ file name/path nếu output phụ thuộc nó.
-- [ ] Không giữ ABSOLUTE mặc định khi không cần.
-- [ ] Dùng `@Classpath`/`@CompileClasspath` cho đúng JVM classpath behavior.
-- [ ] Nếu normalize CRLF/LF, output thật sự không phụ thuộc line endings gốc.
-- [ ] Nếu ignore empty dirs, task không cần tạo output empty folders.
-- [ ] Nếu skip when empty, không cần tạo artifact khi input trống.
-- [ ] `InputChanges` task xử lý ADDED/MODIFIED/REMOVED và non-incremental rebuild.
-- [ ] Outputs được khai rõ và có owner duy nhất.
-- [ ] Không có undeclared env/network/time/file input.
-- [ ] Inputs/outputs dùng Gradle Providers/task dependency wiring khi phù hợp.
-- [ ] Có tests thay content, path, property, xóa output, rerun.
-- [ ] Task implementation, compiler/toolchain versions và generator config được quản lý.
-- [ ] Không coi cache hits là bằng chứng đúng nghiệp vụ.
-- [ ] Không chữa thiếu input bằng `@Internal` hoặc `upToDateWhen { true }`.
-- [ ] Logs/Build Scans không lộ secrets.
-- [ ] Release/CI có artifact provenance và rebuild policy rõ.
+- [ ] Input file contents are declared with `@InputFile`/`@InputFiles`/`@InputDirectory`.
+- [ ] Scalar options affecting output are properly declared with `@Input`/nested input.
+- [ ] Path sensitivity matches semantics: `NONE` for path-independent single files, `RELATIVE` for directory trees.
+- [ ] File names/paths are not ignored if outputs depend on them.
+- [ ] Default `ABSOLUTE` is not kept unnecessarily.
+- [ ] `@Classpath`/`@CompileClasspath` are used for proper JVM classpath behavior.
+- [ ] If normalizing CRLF/LF, output genuinely does not depend on original line endings.
+- [ ] If ignoring empty dirs, the task does not need to generate empty output folders.
+- [ ] If skipping when empty, no artifact needs to be generated on empty input.
+- [ ] `InputChanges` tasks handle `ADDED`/`MODIFIED`/`REMOVED` and non-incremental rebuilds.
+- [ ] Outputs are clearly declared and have a single owner.
+- [ ] No undeclared env/network/time/file inputs exist.
+- [ ] Inputs/outputs use Gradle Providers/task dependency wiring where appropriate.
+- [ ] Tests cover changing content, path, properties, deleting output, and reruns.
+- [ ] Task implementation, compiler/toolchain versions, and generator configs are managed.
+- [ ] Cache hits are not treated as proof of business-logic correctness.
+- [ ] Missing inputs are not masked with `@Internal` or `upToDateWhen { true }`.
+- [ ] Logs/Build Scans do not expose secrets.
+- [ ] Release/CI has clear artifact provenance and rebuild policies.
 
-## 20. Tài liệu Gradle chính thức
+## 20. Official Gradle Documentation
 
 - [Gradle — Incremental Build](https://docs.gradle.org/current/userguide/incremental_build.html): input/output declarations, fingerprinting, path sensitivity, normalization.
 - [Gradle — Advanced Tasks](https://docs.gradle.org/current/userguide/custom_tasks.html): `InputChanges`/`FileChange`.
-- [Gradle — Build Cache Concepts](https://docs.gradle.org/current/userguide/build_cache_concepts.html): cache key, relocatability và content normalization.
+- [Gradle — Build Cache Concepts](https://docs.gradle.org/current/userguide/build_cache_concepts.html): cache keys, relocatability, and content normalization.
 - [Gradle — Incremental Builds and Build Caching Basic](https://docs.gradle.org/current/userguide/gradle_optimizations.html): `UP-TO-DATE`, `FROM-CACHE`, `NO-SOURCE`.
-- [Gradle — Best Practices for Tasks](https://docs.gradle.org/current/userguide/best_practices_tasks.html): NONE/RELATIVE recommendations.
-- [Gradle API — PathSensitivity](https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/PathSensitivity.html): ABSOLUTE/RELATIVE/NAME_ONLY/NONE.
+- [Gradle — Best Practices for Tasks](https://docs.gradle.org/current/userguide/best_practices_tasks.html): `NONE`/`RELATIVE` recommendations.
+- [Gradle API — PathSensitivity](https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/PathSensitivity.html): `ABSOLUTE`/`RELATIVE`/`NAME_ONLY`/`NONE`.
 - [Gradle API — InputChanges](https://docs.gradle.org/current/javadoc/org/gradle/work/InputChanges.html): incremental file event API.
 - [Gradle API — SkipWhenEmpty](https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/SkipWhenEmpty.html): no-source and incremental semantics.
-- [Gradle API — IgnoreEmptyDirectories](https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/IgnoreEmptyDirectories.html): bỏ empty directory changes.
-- [Gradle — Implementing Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html): typed task/annotations.
+- [Gradle API — IgnoreEmptyDirectories](https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/IgnoreEmptyDirectories.html): ignoring empty directory changes.
+- [Gradle — Implementing Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html): typed tasks/annotations.
 - [Gradle — Lazy Configuration](https://docs.gradle.org/current/userguide/lazy_configuration.html): managed properties/Providers.
 - [Gradle — Task Validation](https://docs.gradle.org/current/userguide/validation_problems.html): missing inputs/outputs and dependency diagnostics.
 - [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): configuration reuse.

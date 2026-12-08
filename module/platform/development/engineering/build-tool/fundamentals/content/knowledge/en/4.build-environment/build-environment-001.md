@@ -1,41 +1,41 @@
-# Tiến trình build chạy ở đâu và sử dụng môi trường nào
+# Where the Build Process Runs and What Environment It Uses
 
-Khi chạy một lệnh Gradle, máy tính phải khởi động một hoặc nhiều tiến trình để đọc cấu hình build, phân giải dependency và thực thi các task. Những tiến trình này sử dụng một môi trường cụ thể: hệ điều hành, JVM, JDK, thư mục làm việc, biến môi trường, quyền truy cập file, mạng và tài nguyên phần cứng.
+When running a Gradle command, the computer must start one or more processes to read the build configuration, resolve dependencies, and execute tasks. These processes use a specific environment: operating system, JVM, JDK, working directory, environment variables, file permissions, network, and hardware resources.
 
-Môi trường build có thể là máy của lập trình viên, máy chủ CI, máy ảo hoặc container. Điều quan trọng là xác định **tiến trình Gradle thực sự chạy ở đâu**, **JVM nào chạy Gradle**, **JDK nào được dùng để biên dịch/chạy test**, và **các task có tạo tiến trình riêng hay không**. Những câu hỏi này giúp giải thích vì sao một build chạy được trên máy này nhưng thất bại trên máy khác.
+The build environment can be a developer's machine, a CI server, a virtual machine, or a container. It is important to identify **where the Gradle process actually runs**, **which JVM runs Gradle**, **which JDK is used to compile/run tests**, and **whether tasks spawn their own processes**. These questions help explain why a build succeeds on one machine but fails on another.
 
-## 1. Build không chạy bên trong ứng dụng Java
+## 1. The Build Does Not Run Inside the Java Application
 
-Build là hoạt động phát triển phần mềm diễn ra trước khi ứng dụng được chạy hoặc triển khai. Khi gõ:
+A build is a software development activity that takes place before the application is run or deployed. When you type:
 
 ~~~shell
 ./gradlew clean build
 ~~~
 
-hoặc trên Windows:
+or on Windows:
 
 ~~~powershell
 .\gradlew.bat clean build
 ~~~
 
-lệnh này khởi chạy Gradle từ môi trường của máy đang thực hiện lệnh. Gradle đọc build script, tạo task graph, rồi thực hiện những công việc như biên dịch mã nguồn, chạy test và đóng gói artifact.
+this command launches Gradle from the environment of the machine executing the command. Gradle reads the build script, creates the task graph, and then performs work such as compiling source code, running tests, and packaging artifacts.
 
-Ứng dụng Java được tạo ra là một sản phẩm của quá trình đó. Sau khi build xong, ứng dụng có thể được chạy trong một JVM khác, trên một máy khác hoặc trong một container khác.
+The resulting Java application is an output of that process. After the build completes, the application can be run in a different JVM, on a different machine, or in a different container.
 
-Có thể phân biệt hai giai đoạn:
+Two phases can be distinguished:
 
-| Giai đoạn | Mục đích | Tiến trình điển hình |
+| Phase | Purpose | Typical Processes |
 |---|---|---|
-| Build time | Biên dịch, kiểm thử, đóng gói, tạo tài liệu hoặc sinh mã | Gradle daemon, compiler process, test worker, tiến trình công cụ ngoài |
-| Runtime | Chạy ứng dụng đã được đóng gói | JVM chạy ứng dụng, application server hoặc container runtime |
+| Build time | Compile, test, package, generate documentation, or generate code | Gradle daemon, compiler process, test worker, external tool process |
+| Runtime | Run the packaged application | Application JVM, application server, or container runtime |
 
-Ví dụ, Gradle có thể chạy trên máy phát triển để tạo `app.jar`. Sau đó `app.jar` được đưa lên máy chủ Linux và chạy bằng một JVM trên máy chủ. Hai môi trường này không cần giống nhau hoàn toàn. Chúng cần tương thích với yêu cầu của artifact và cách ứng dụng được triển khai.
+For example, Gradle can run on a development machine to produce `app.jar`. Then `app.jar` is copied to a Linux server and run using a JVM on that server. These two environments do not need to be completely identical. They need to be compatible with the artifact's requirements and how the application is deployed.
 
-Vì vậy, khi thấy lỗi build, cần điều tra môi trường chạy Gradle và các tiến trình con của nó trước. Không nên mặc định rằng lỗi đến từ JVM đang chạy ứng dụng ở môi trường production.
+Therefore, when you see a build error, investigate the environment running Gradle and its child processes first. Do not assume that the error comes from the JVM running the application in production.
 
-## 2. Những tiến trình tham gia khi chạy Gradle
+## 2. Processes Involved When Running Gradle
 
-Một lệnh Gradle thường đi qua một chuỗi tiến trình. Sơ đồ khái quát:
+A Gradle command usually goes through a chain of processes. Overview diagram:
 
 ~~~text
 Terminal / IDE / CI job
@@ -47,16 +47,16 @@ Gradle Wrapper script
 Gradle client process
         |
         v
-Gradle daemon (JVM chạy build)
+Gradle daemon (JVM running the build)
         |
         +-------------------------+
         |                         |
         v                         v
-Task chạy trong daemon      Tiến trình riêng
+Task running in daemon      Separate process
                             - test worker JVM
                             - JavaExec JVM
                             - worker process
-                            - lệnh hệ điều hành
+                            - OS command
         |                         |
         +------------+------------+
                      |
@@ -65,96 +65,96 @@ Task chạy trong daemon      Tiến trình riêng
           class / report / JAR / ZIP
 ~~~
 
-Không phải mọi build đều tạo ra đầy đủ mọi loại tiến trình trong sơ đồ. Cấu hình task và plugin quyết định tiến trình nào thực sự cần thiết.
+Not every build creates every type of process in the diagram. Task and plugin configurations determine which processes are actually needed.
 
-### Gradle Wrapper và client process
+### Gradle Wrapper and Client Process
 
-**Gradle Wrapper** là bộ script đi kèm repository, thường gồm `gradlew`, `gradlew.bat` và cấu hình trong `gradle/wrapper/`. Wrapper giúp dự án chọn một phiên bản Gradle cụ thể mà người dùng không cần tự cài phiên bản đó trên toàn máy.
+The **Gradle Wrapper** is a set of scripts included with the repository, usually consisting of `gradlew`, `gradlew.bat`, and configuration in `gradle/wrapper/`. The Wrapper helps a project select a specific Gradle version without requiring users to install that version system-wide.
 
-Khi chạy Wrapper:
+When running the Wrapper:
 
-1. Script xác định Java executable có thể dùng để khởi động Gradle.
-2. Nếu Gradle distribution được yêu cầu chưa có trong Gradle User Home, Wrapper tải distribution từ URL được cấu hình.
-3. Wrapper khởi chạy Gradle client và chuyển các tham số dòng lệnh cho Gradle.
-4. Gradle kết nối đến daemon phù hợp hoặc khởi động daemon mới để thực hiện build.
+1. The script identifies a Java executable that can be used to launch Gradle.
+2. If the requested Gradle distribution is not yet in Gradle User Home, the Wrapper downloads the distribution from the configured URL.
+3. The Wrapper launches the Gradle client and passes the command-line arguments to Gradle.
+4. Gradle connects to a compatible daemon or starts a new daemon to execute the build.
 
-Wrapper không phải là một máy chủ build độc lập. Nó là điểm khởi đầu giúp chọn và khởi chạy đúng Gradle distribution.
+The Wrapper is not a standalone build server. It is the entry point that helps select and launch the right Gradle distribution.
 
-### Gradle daemon
+### Gradle Daemon
 
-**Gradle daemon** là một tiến trình JVM chạy nền để thực hiện các build. Daemon có thể được tái sử dụng cho những lần chạy tiếp theo nếu phiên bản Gradle, JVM và các điều kiện tương thích phù hợp.
+The **Gradle daemon** is a background JVM process that executes builds. A daemon can be reused for subsequent runs if the Gradle version, JVM, and compatibility conditions match.
 
-Daemon giúp giảm thời gian khởi động vì Gradle không phải tạo lại toàn bộ JVM và nạp lại mọi thành phần từ đầu cho mỗi lệnh. Nó cũng có thể giữ một số dữ liệu trong bộ nhớ giữa các lần build.
+The daemon reduces startup time because Gradle does not have to recreate an entire JVM and reload every component from scratch for each command. It can also keep certain data in memory between builds.
 
-Một số điểm cần nhớ:
+Key points to remember:
 
-- Daemon thường chạy dưới tài khoản người dùng đã khởi chạy build.
-- Daemon chạy trên máy hoặc môi trường nơi Wrapper/Gradle được khởi chạy.
-- Daemon sử dụng một JVM riêng cho Gradle build.
-- Một daemon không nhất thiết được dùng chung cho mọi phiên bản Gradle hoặc mọi cấu hình JVM.
-- Daemon có thể dừng khi không còn được sử dụng trong thời gian cấu hình cho phép, hoặc được dừng chủ động.
+- The daemon typically runs under the user account that launched the build.
+- The daemon runs on the machine or environment where the Wrapper/Gradle was launched.
+- The daemon uses a separate JVM for the Gradle build.
+- A daemon is not necessarily shared across all Gradle versions or all JVM configurations.
+- The daemon can stop after being idle for the configured timeout, or be stopped explicitly.
 
-Lệnh kiểm tra các daemon của phiên bản Gradle hiện tại:
+Command to check the daemons for the current Gradle version:
 
 ~~~shell
 ./gradlew --status
 ~~~
 
-Dừng các daemon thuộc phiên bản Gradle hiện tại:
+Stop the daemons belonging to the current Gradle version:
 
 ~~~shell
 ./gradlew --stop
 ~~~
 
-Trên Windows, thay `./gradlew` bằng `gradlew.bat` hoặc `.\gradlew.bat` tùy shell.
+On Windows, replace `./gradlew` with `gradlew.bat` or `.\gradlew.bat` depending on the shell.
 
-### `--no-daemon` có nghĩa gì?
+### What Does `--no-daemon` Mean?
 
-Tùy chọn `--no-daemon` yêu cầu Gradle không tái sử dụng daemon nền theo cách thông thường. Tuy nhiên, khi build cần một bộ JVM argument khác với tiến trình client, Gradle vẫn có thể khởi chạy một **single-use daemon** để thực hiện build rồi kết thúc tiến trình đó sau khi hoàn tất.
+The `--no-daemon` option tells Gradle not to reuse a background daemon in the usual way. However, when the build requires a different set of JVM arguments than the client process, Gradle can still start a **single-use daemon** to execute the build and terminate that process after completion.
 
-Do đó, không nên hiểu `--no-daemon` là cam kết rằng toàn bộ task sẽ chạy ngay trong tiến trình terminal ban đầu. Mục đích chính của tùy chọn là tránh tái sử dụng daemon nền giữa các lần gọi.
+Therefore, `--no-daemon` should not be understood as a guarantee that all tasks will run directly inside the initial terminal process. The primary purpose of the option is to avoid reusing a background daemon across invocations.
 
-Trong CI, có thể lựa chọn daemon hoặc `--no-daemon` tùy chính sách và cách runner được quản lý. Nếu runner tồn tại lâu và chạy nhiều build tương thích, daemon có thể giúp tiết kiệm thời gian. Nếu mỗi job chạy trong một môi trường dùng một lần, lợi ích tái sử dụng daemon có thể nhỏ hơn.
+In CI, you can choose between using the daemon or `--no-daemon` depending on policy and how runners are managed. If a runner is long-lived and runs many compatible builds, the daemon can save time. If each job runs in a disposable environment, the benefit of reusing the daemon may be smaller.
 
-## 3. Phân biệt JVM chạy Gradle và JDK dùng cho project
+## 3. Distinguishing the JVM Running Gradle from the JDK Used for the Project
 
-Đây là một trong những điểm quan trọng nhất của môi trường build.
+This is one of the most important aspects of the build environment.
 
-Gradle cần một JVM để chạy chính nó. Trong khi đó, project Java có thể yêu cầu một JDK khác để biên dịch mã nguồn hoặc chạy test. Hai vai trò này có thể sử dụng cùng một JDK, nhưng không bắt buộc phải giống nhau.
+Gradle needs a JVM to run itself. Meanwhile, a Java project may require a different JDK to compile source code or run tests. These two roles can use the same JDK, but they are not required to be the same.
 
-| Thành phần | Dùng để làm gì? | Được chọn bởi |
+| Component | What Is It Used For? | Selected By |
 |---|---|---|
-| JVM chạy Gradle | Chạy Gradle client/daemon, build logic và phần lớn task action | Java dùng để khởi chạy Gradle, cấu hình JVM của Gradle |
-| Java toolchain | Cung cấp JDK/compiler phù hợp để biên dịch, chạy test hoặc chạy công cụ Java | Khai báo toolchain trong build script và các toolchain đã cài/có thể tải |
-| JVM chạy test | Chạy các test trong tiến trình test worker | Cấu hình test task và toolchain |
-| JVM chạy ứng dụng | Chạy artifact sau khi build | Môi trường triển khai và lệnh khởi động ứng dụng |
+| JVM running Gradle | Runs the Gradle client/daemon, build logic, and most task actions | Java used to launch Gradle, Gradle JVM configuration |
+| Java toolchain | Provides the appropriate JDK/compiler to compile, run tests, or run Java tools | Toolchain declaration in the build script and installed/downloadable toolchains |
+| JVM running tests | Runs tests inside test worker processes | Test task and toolchain configuration |
+| JVM running the application | Runs the artifact after building | Deployment environment and application startup command |
 
-Ví dụ, một dự án có thể chạy Gradle bằng JDK 21 nhưng dùng Java toolchain 17 để biên dịch và chạy test. Artifact được tạo ra khi đó cần tuân theo mức tương thích Java mà project đã cấu hình. Máy production có thể dùng một JVM tương thích với bytecode và thư viện của artifact.
+For example, a project can run Gradle with JDK 21 while using Java toolchain 17 to compile and run tests. The resulting artifact must then adhere to the Java compatibility level configured by the project. The production machine can use a JVM compatible with the artifact's bytecode and libraries.
 
-### Java dùng để khởi chạy Gradle
+### Java Used to Launch Gradle
 
-Gradle cần một JVM đáp ứng yêu cầu của phiên bản Gradle đang sử dụng. Java được chọn để khởi chạy Wrapper thường được xác định từ môi trường của tiến trình gọi, chẳng hạn `JAVA_HOME` hoặc `PATH`; cấu hình JVM của Gradle cũng có thể chỉ định JVM cho build daemon.
+Gradle needs a JVM that meets the requirements of the Gradle version being used. The Java chosen to launch the Wrapper is usually determined from the calling process's environment, such as `JAVA_HOME` or `PATH`; Gradle's JVM configuration can also specify the JVM for the build daemon.
 
-Một số nguồn cấu hình thường gặp:
+Common configuration sources:
 
-- `JAVA_HOME`: thường trỏ đến thư mục cài đặt JDK mà shell hoặc công cụ khởi chạy Java sử dụng.
-- `PATH`: giúp hệ điều hành tìm lệnh `java` nếu không dùng đường dẫn tuyệt đối.
-- `org.gradle.java.home`: có thể được cấu hình trong `gradle.properties` để chọn Java home cho Gradle build process.
-- `org.gradle.jvmargs`: cấu hình JVM argument cho Gradle daemon, chẳng hạn heap size hoặc encoding.
+- `JAVA_HOME`: usually points to the JDK installation directory used by the shell or Java launcher tools.
+- `PATH`: helps the operating system locate the `java` command when an absolute path is not used.
+- `org.gradle.java.home`: can be configured in `gradle.properties` to select the Java home for the Gradle build process.
+- `org.gradle.jvmargs`: configures JVM arguments for the Gradle daemon, such as heap size or encoding.
 
-Ví dụ một phần của `gradle.properties`:
+Example snippet in `gradle.properties`:
 
 ~~~properties
 org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
 ~~~
 
-Thiết lập này điều chỉnh JVM argument của Gradle daemon. Nó không tự động đặt Java toolchain cho mọi task biên dịch trong project.
+This setting adjusts the JVM arguments of the Gradle daemon. It does not automatically set the Java toolchain for every compilation task in the project.
 
-### Java toolchain
+### Java Toolchain
 
-**Java toolchain** cho phép project khai báo phiên bản Java cần dùng cho các công việc Java mà không buộc JVM chạy Gradle phải có cùng phiên bản đó.
+**Java toolchain** allows a project to declare the Java version needed for Java tasks without forcing the JVM running Gradle to have that same version.
 
-Ví dụ với Groovy DSL:
+Example with Groovy DSL:
 
 ~~~groovy
 java {
@@ -164,46 +164,46 @@ java {
 }
 ~~~
 
-Cấu hình này yêu cầu Gradle chọn toolchain Java 17 phù hợp cho các task tích hợp với Java toolchain. Gradle tìm các JDK phù hợp đã có trên máy; nếu project cấu hình thêm toolchain resolver thì Gradle có thể tải toolchain theo cơ chế đó. Nếu không tìm được toolchain phù hợp và không có cơ chế tải, task cần toolchain sẽ không thể chạy.
+This configuration tells Gradle to select a compatible Java 17 toolchain for tasks integrated with Java toolchains. Gradle looks for matching JDKs already installed on the machine; if the project also configures a toolchain resolver, Gradle can download the toolchain through that mechanism. If no matching toolchain is found and no download mechanism is configured, tasks requiring the toolchain will not be able to run.
 
-Toolchain có thể được dùng cho:
+A toolchain can be used for:
 
-- Biên dịch Java bằng compiler của JDK được chọn.
-- Chạy test trong JVM có phiên bản phù hợp.
-- Chạy Java application hoặc công cụ Java thông qua task được tích hợp với toolchain.
+- Compiling Java with the selected JDK's compiler.
+- Running tests in a JVM of the appropriate version.
+- Running a Java application or Java tool via a task integrated with toolchains.
 
-Cấu hình toolchain không có nghĩa là thay đổi JVM đang chạy Gradle daemon. Nếu Gradle daemon không tương thích với phiên bản Java cần thiết để chạy chính Gradle, việc khai báo toolchain không sửa được vấn đề đó.
+Configuring a toolchain does not change the JVM currently running the Gradle daemon. If the Gradle daemon is incompatible with the Java version required to run Gradle itself, declaring a toolchain will not fix that issue.
 
-### Source compatibility, target compatibility và toolchain
+### Source Compatibility, Target Compatibility, and Toolchain
 
-Ba khái niệm này liên quan nhưng không giống nhau:
+These three concepts are related but not identical:
 
-- **Toolchain** chọn JDK/công cụ Java dùng cho task.
-- **Source compatibility** quy định mức cú pháp/ngôn ngữ Java mà compiler chấp nhận.
-- **Target compatibility** quy định mức bytecode đích mà compiler tạo ra trong những trường hợp tương ứng.
+- **Toolchain** selects the JDK/Java tools used for a task.
+- **Source compatibility** specifies the Java syntax/language level accepted by the compiler.
+- **Target compatibility** specifies the target bytecode level generated by the compiler in the corresponding cases.
 
-Với compiler Java hiện đại, có thể dùng tùy chọn `--release` để kiểm soát đồng thời mức ngôn ngữ, bytecode và API Java chuẩn được phép sử dụng. Cần cấu hình phù hợp với phiên bản Gradle và plugin của project.
+With modern Java compilers, the `--release` option can be used to simultaneously control the language level, bytecode level, and standard Java APIs allowed. It should be configured appropriately for the project's Gradle and plugin versions.
 
-Một toolchain mới hơn không tự động có nghĩa artifact sẽ yêu cầu đúng phiên bản JDK mới đó khi chạy. Điều này phụ thuộc vào mức bytecode, API và thư viện mà project thực sự sử dụng.
+A newer toolchain does not automatically mean the artifact will require that exact newer JDK version at runtime. That depends on the bytecode level, APIs, and libraries the project actually uses.
 
-## 4. Task có thể chạy trong tiến trình nào?
+## 4. Which Processes Can Tasks Run In?
 
-Gradle daemon là môi trường thực thi chính cho phần lớn hoạt động cấu hình và điều phối build. Tuy nhiên, một số task có thể tạo tiến trình riêng hoặc dùng cơ chế cô lập để thực hiện công việc.
+The Gradle daemon is the primary execution environment for most build configuration and orchestration work. However, some tasks can spawn separate processes or use isolation mechanisms to perform their work.
 
-| Loại công việc | Môi trường thường gặp | Ví dụ |
+| Type of Work | Typical Environment | Example |
 |---|---|---|
-| Build logic và task action thông thường | JVM của Gradle daemon | Cấu hình task, xử lý dữ liệu nhỏ |
-| Java compilation | Compiler thuộc Java toolchain; mặc định thường được tích hợp với tiến trình build, tùy cấu hình fork | `compileJava` |
-| Kiểm thử | JVM test worker riêng | `test` |
-| Chạy ứng dụng Java | JVM riêng | `JavaExec`, task `run` |
-| Worker API | Có thể dùng cùng tiến trình, classloader cô lập hoặc process riêng tùy chế độ | Tác vụ xử lý song song |
-| Lệnh hệ điều hành | Tiến trình hệ điều hành con | `Exec`, gọi shell script hoặc công cụ ngoài |
+| Normal build logic and task actions | Gradle daemon JVM | Task configuration, small data processing |
+| Java compilation | Compiler from the Java toolchain; by default often integrated with the build process, depending on fork settings | `compileJava` |
+| Testing | Separate test worker JVM | `test` |
+| Running a Java application | Separate JVM | `JavaExec`, `run` task |
+| Worker API | Can use the same process, an isolated classloader, or a separate process depending on mode | Parallel processing tasks |
+| Operating system command | Child OS process | `Exec`, invoking a shell script or external tool |
 
-### Test worker
+### Test Worker
 
-Task `Test` của Gradle chạy test trong một hoặc nhiều JVM test worker riêng. Điều này giúp cô lập test khỏi JVM của Gradle daemon và cho phép cấu hình số tiến trình test song song.
+Gradle's `Test` task runs tests in one or more separate test worker JVMs. This isolates tests from the Gradle daemon's JVM and allows configuring the number of parallel test processes.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 tasks.test {
@@ -211,13 +211,13 @@ tasks.test {
 }
 ~~~
 
-Cấu hình trên cho phép tối đa hai test process chạy song song cho task tương ứng, tùy số worker và tài nguyên Gradle có thể cấp. Đây là số tiến trình test, không phải số Gradle daemon.
+The configuration above allows up to two test processes to run in parallel for the corresponding task, subject to the number of workers and resources Gradle can allocate. This is the number of test processes, not the number of Gradle daemons.
 
-Vì test chạy trong JVM riêng, lỗi chỉ xuất hiện khi chạy test có thể liên quan đến JVM của test worker, system property, environment variable hoặc classpath của test. Không phải mọi vấn đề test đều là lỗi JVM chạy Gradle.
+Because tests run in a separate JVM, errors that only appear when running tests may relate to the test worker's JVM, system properties, environment variables, or test classpath. Not every test issue is a Gradle JVM error.
 
-### JavaExec và tiến trình hệ điều hành
+### JavaExec and Operating System Processes
 
-Task `JavaExec` chạy một lớp Java main trong một JVM riêng. Ví dụ:
+The `JavaExec` task runs a Java main class in a separate JVM. Example:
 
 ~~~groovy
 tasks.register('runSample', JavaExec) {
@@ -226,116 +226,116 @@ tasks.register('runSample', JavaExec) {
 }
 ~~~
 
-Khi task này chạy, Gradle điều phối việc khởi động một Java process với classpath và tham số đã cấu hình. JVM của ứng dụng mẫu là tiến trình con, tách biệt với Gradle daemon.
+When this task runs, Gradle orchestrates launching a Java process with the configured classpath and arguments. The sample application's JVM is a child process, separate from the Gradle daemon.
 
-Task `Exec` có thể khởi chạy một chương trình bất kỳ của hệ điều hành, chẳng hạn script, compiler native hoặc công cụ đóng gói. Khả năng chạy thành công phụ thuộc vào executable có sẵn, quyền truy cập, biến môi trường và quy tắc của hệ điều hành.
+The `Exec` task can launch an arbitrary operating system program, such as a script, native compiler, or packaging tool. Successful execution depends on the executable being available, permissions, environment variables, and operating system rules.
 
 ### Worker API
 
-Gradle Worker API cho phép plugin thực hiện công việc theo các chế độ cô lập khác nhau:
+The Gradle Worker API allows plugins to execute work in different isolation modes:
 
-- **No isolation**: công việc chạy trong môi trường JVM hiện tại của Gradle.
-- **Classloader isolation**: công việc được cô lập bằng classloader riêng.
-- **Process isolation**: công việc chạy trong worker process riêng.
+- **No isolation**: work runs inside Gradle's current JVM environment.
+- **Classloader isolation**: work is isolated using its own classloader.
+- **Process isolation**: work runs in a separate worker process.
 
-Mức cô lập ảnh hưởng đến classpath, bộ nhớ, vòng đời tiến trình và cách chia sẻ trạng thái. Không nên giả định rằng mọi worker đều là một JVM mới; phải xem isolation mode mà plugin sử dụng.
+The isolation level affects the classpath, memory, process lifecycle, and how state is shared. Do not assume that every worker is a new JVM; check the isolation mode that the plugin uses.
 
-## 5. Môi trường build gồm những gì?
+## 5. What Makes Up the Build Environment?
 
-Môi trường build không chỉ là phiên bản Java. Nó là tập hợp các điều kiện mà Gradle và các task nhìn thấy trong lúc thực thi.
+The build environment is not just the Java version. It is the set of conditions that Gradle and tasks observe during execution.
 
-### Hệ điều hành và kiến trúc máy
+### Operating System and Machine Architecture
 
-Gradle chạy trong hệ điều hành nơi tiến trình được khởi chạy: Windows, Linux hoặc macOS. Các task cũng chịu ảnh hưởng từ kiến trúc CPU, filesystem và các công cụ có sẵn.
+Gradle runs on the operating system where the process is launched: Windows, Linux, or macOS. Tasks are also affected by CPU architecture, filesystem, and available tools.
 
-Một số khác biệt thường gây lỗi:
+Common differences that cause errors:
 
-- Đường dẫn Windows thường dùng dấu `\`, trong khi Linux/macOS thường dùng dấu `/`.
-- Hệ thống file có thể phân biệt chữ hoa/chữ thường khác nhau. Một tên file chỉ khác chữ hoa/chữ thường có thể hoạt động trên máy này nhưng xung đột trên máy khác.
-- Quyền thực thi script và quyền đọc/ghi file khác nhau giữa các hệ điều hành.
-- Script shell như `.sh` không tự chạy được bằng PowerShell nếu không có môi trường tương thích.
-- Native library hoặc executable được build cho một hệ điều hành/kiến trúc có thể không chạy ở môi trường khác.
-- Locale, timezone, charset và line ending có thể làm thay đổi output của một số task.
+- Windows paths typically use `\`, whereas Linux/macOS typically use `/`.
+- Filesystems may differ in case sensitivity. Filenames differing only in letter case can work on one machine but conflict on another.
+- Script execute permissions and file read/write permissions differ across operating systems.
+- Shell scripts like `.sh` do not run natively in PowerShell without a compatible environment.
+- Native libraries or executables built for one OS/architecture may not run in another environment.
+- Locale, timezone, charset, and line endings can change the output of certain tasks.
 
-Để build ổn định, nên dùng API và task của Gradle thay vì phụ thuộc không cần thiết vào một lệnh riêng chỉ có trên một hệ điều hành. Nếu phải gọi công cụ ngoài, cần xác định rõ công cụ đó được cài ở đâu và phiên bản nào.
+For stable builds, use Gradle's APIs and tasks instead of unnecessarily relying on an OS-specific command. If an external tool must be invoked, clearly determine where that tool is installed and which version it is.
 
-### Thư mục làm việc và filesystem
+### Working Directory and Filesystem
 
-Build sử dụng một số vùng lưu trữ có vai trò khác nhau:
+A build uses several storage areas with distinct roles:
 
-| Vị trí | Vai trò |
+| Location | Role |
 |---|---|
-| Thư mục project | Chứa source code, build script và tài nguyên do dự án quản lý |
-| `build/` | Chứa output sinh ra trong project, thường gồm class, report và archive |
-| Project `.gradle/` | Chứa dữ liệu Gradle gắn với project, chẳng hạn trạng thái và cache nội bộ |
-| Gradle User Home | Chứa Gradle distribution, dependency cache, daemon data, log, init script và cấu hình người dùng |
+| Project directory | Contains source code, build scripts, and resources managed by the project |
+| `build/` | Contains generated project outputs, typically classes, reports, and archives |
+| Project `.gradle/` | Contains Gradle data tied to the project, such as state and internal caches |
+| Gradle User Home | Contains Gradle distributions, dependency caches, daemon data, logs, init scripts, and user configuration |
 
-Gradle User Home mặc định thường là thư mục `.gradle` trong home directory của người dùng. Có thể đổi vị trí bằng biến môi trường `GRADLE_USER_HOME`.
+The default Gradle User Home is usually the `.gradle` directory inside the user's home directory. Its location can be changed using the `GRADLE_USER_HOME` environment variable.
 
-Trên Windows, home directory thường nằm dưới thư mục profile của người dùng; trên Linux/macOS thường là thư mục home. Không nên nhầm Gradle User Home với thư mục `build/` của project:
+On Windows, the home directory is usually under the user's profile folder; on Linux/macOS it is usually the home directory. Do not confuse Gradle User Home with the project's `build/` directory:
 
-- Xóa `build/` thường xóa output của project.
-- Xóa cache trong Gradle User Home có thể khiến Gradle phải tải lại distribution hoặc dependency.
-- Thay đổi Project `.gradle/` có thể làm mất trạng thái/cache gắn với project và khiến một số bước phải tính lại.
+- Deleting `build/` usually deletes project outputs.
+- Deleting caches in Gradle User Home may force Gradle to re-download distributions or dependencies.
+- Modifying Project `.gradle/` can discard project-specific state/cache and cause some steps to be recomputed.
 
-Đường dẫn tương đối trong build script thường được diễn giải theo project hoặc theo đối tượng file mà task sử dụng. Nếu task phụ thuộc vào current working directory của shell, hãy xác định rõ thư mục chạy lệnh. Có thể chọn project directory rõ ràng bằng tùy chọn `-p`/`--project-dir`.
+Relative paths in build scripts are usually resolved against the project or the file object used by the task. If a task depends on the shell's current working directory, explicitly establish the directory where the command is run. You can explicitly select the project directory with the `-p`/`--project-dir` option.
 
-### Biến môi trường và Gradle properties
+### Environment Variables and Gradle Properties
 
-Biến môi trường được tiến trình khởi chạy cung cấp cho Gradle và các tiến trình con theo quy tắc của hệ điều hành. Build script có thể đọc biến môi trường để lấy cấu hình như endpoint, chế độ chạy hoặc thông tin xác thực.
+Environment variables are passed by the launching process to Gradle and child processes according to operating system rules. Build scripts can read environment variables to obtain configuration such as endpoints, execution modes, or credentials.
 
-Các biến thường gặp:
+Common variables:
 
-| Biến | Vai trò thường gặp |
+| Variable | Common Role |
 |---|---|
-| `JAVA_HOME` | Chỉ định Java installation cho công cụ khởi chạy Java |
-| `PATH` | Danh sách thư mục để hệ điều hành tìm executable |
-| `GRADLE_USER_HOME` | Chọn Gradle User Home |
-| `CI` | Một số CI provider đặt biến này để nhận diện môi trường CI |
-| `ORG_GRADLE_PROJECT_name` | Cách truyền project property tên `name` qua environment variable |
+| `JAVA_HOME` | Specifies the Java installation for Java launcher tools |
+| `PATH` | List of directories for the OS to search for executables |
+| `GRADLE_USER_HOME` | Selects Gradle User Home |
+| `CI` | Set by some CI providers to identify a CI environment |
+| `ORG_GRADLE_PROJECT_name` | Way to pass a project property named `name` via an environment variable |
 
-Gradle còn có các cách truyền cấu hình riêng:
+Gradle also has its own ways to pass configuration:
 
-- `-Pname=value` truyền project property.
-- `-Dname=value` truyền system property cho JVM/Gradle theo quy tắc tương ứng.
-- `gradle.properties` lưu cấu hình Gradle hoặc project properties.
-- `ORG_GRADLE_PROJECT_name=value` có thể được dùng để cung cấp project property qua môi trường.
+- `-Pname=value` passes a project property.
+- `-Dname=value` passes a system property to the JVM/Gradle according to the corresponding rules.
+- `gradle.properties` stores Gradle configuration or project properties.
+- `ORG_GRADLE_PROJECT_name=value` can be used to supply a project property via the environment.
 
-Ví dụ:
+Example:
 
 ~~~shell
 ./gradlew -PdeploymentEnv=staging build
 ~~~
 
-Build script có thể đọc project property `deploymentEnv` để chọn cấu hình phù hợp. Với thông tin nhạy cảm, nên dùng secret store của CI hoặc cơ chế quản lý credential phù hợp, tránh ghi mật khẩu/token vào source code hoặc log.
+The build script can read the `deploymentEnv` project property to select the appropriate configuration. For sensitive information, use the CI secret store or an appropriate credential management mechanism, avoiding writing passwords/tokens into source code or logs.
 
-Cần phân biệt **environment variable**, **system property** và **project property**. Chúng có nguồn cung cấp và phạm vi khác nhau; tên giống nhau không làm chúng trở thành cùng một loại dữ liệu.
+Distinguish between **environment variables**, **system properties**, and **project properties**. They have different sources and scopes; having the same name does not make them the same type of data.
 
-### Mạng và dependency repository
+### Network and Dependency Repositories
 
-Khi build cần một dependency chưa có trong cache, Gradle phải truy cập repository để lấy metadata và artifact. Do đó môi trường build có thể cần:
+When a build needs a dependency not yet in the cache, Gradle must access repositories to fetch metadata and artifacts. Therefore, the build environment may need:
 
-- Kết nối mạng đến Maven repository hoặc plugin repository.
-- Proxy phù hợp nếu mạng nội bộ yêu cầu proxy.
-- Credential hợp lệ cho repository riêng.
-- Chứng chỉ TLS và cấu hình trust phù hợp.
-- Quyền truy cập các dịch vụ mà task tùy chỉnh gọi đến.
+- Network connectivity to Maven repositories or plugin repositories.
+- An appropriate proxy if the internal network requires a proxy.
+- Valid credentials for private repositories.
+- Proper TLS certificates and trust configuration.
+- Access to services called by custom tasks.
 
-Chế độ offline:
+Offline mode:
 
 ~~~shell
 ./gradlew --offline build
 ~~~
 
-yêu cầu Gradle chỉ dùng dependency đã có trong cache. Nếu một dependency hoặc metadata cần thiết chưa được cache, build có thể thất bại. Offline mode không tải dependency mới và cũng không đảm bảo mọi task tùy chỉnh đều chạy được, vì task có thể cần truy cập mạng riêng.
+instructs Gradle to use only dependencies already present in the cache. If a required dependency or metadata is not cached, the build may fail. Offline mode does not download new dependencies and does not guarantee every custom task will succeed, because tasks may require separate network access.
 
-## 6. Build chạy trên máy lập trình viên, IDE, CI hay container?
+## 6. Does the Build Run on a Developer Machine, IDE, CI, or Container?
 
-Cùng một repository có thể được build ở nhiều môi trường. Cách Gradle thực thi vẫn dựa trên process và JVM, nhưng máy chủ sở hữu các process và filesystem sẽ khác nhau.
+The same repository can be built in multiple environments. How Gradle executes still relies on processes and JVMs, but the host owning the processes and filesystem differs.
 
-### Máy lập trình viên
+### Developer Machine
 
-Khi chạy Wrapper từ terminal, build thường diễn ra trên máy cá nhân:
+When running the Wrapper from a terminal, the build usually takes place on a personal machine:
 
 ~~~text
 Laptop
@@ -347,15 +347,15 @@ Laptop
   └── build/
 ~~~
 
-Build sử dụng tài nguyên, quyền truy cập file, biến môi trường, cấu hình proxy và dependency cache của người dùng đó. Vì mỗi lập trình viên có thể cài JDK, IDE, shell và công cụ khác nhau, build chạy được trên một máy chưa chắc chạy được trên máy khác.
+The build uses that user's resources, file permissions, environment variables, proxy settings, and dependency cache. Because each developer may have different JDKs, IDEs, shells, and tools installed, a build that works on one machine may not work on another.
 
-Dùng Gradle Wrapper, Java toolchain và cấu hình dependency rõ ràng giúp giảm khác biệt giữa các máy.
+Using the Gradle Wrapper, Java toolchains, and explicit dependency configuration helps reduce differences across machines.
 
 ### IDE
 
-IntelliJ IDEA, Eclipse hoặc VS Code có thể gọi Gradle để đồng bộ project, chạy task hoặc kiểm thử. Khi dùng Gradle Wrapper, IDE có thể sử dụng Wrapper distribution của repository.
+IntelliJ IDEA, Eclipse, or VS Code can invoke Gradle to sync the project, run tasks, or execute tests. When using the Gradle Wrapper, the IDE can use the repository's Wrapper distribution.
 
-Ví dụ:
+Example:
 
 ~~~text
 IDE
@@ -367,13 +367,13 @@ IDE
                   +--> compile/test/package
 ~~~
 
-IDE là nơi người dùng khởi tạo thao tác; nó không nhất thiết là tiến trình thực hiện toàn bộ build. Gradle daemon vẫn có thể là tiến trình JVM riêng. IDE cũng có thể dùng một JDK riêng để chạy chính IDE; JDK đó không tự động đồng nghĩa với JDK của Gradle daemon hoặc Java toolchain.
+The IDE is where the user initiates the action; it is not necessarily the process executing the entire build. The Gradle daemon can still be a separate JVM process. The IDE may also use a separate JDK to run the IDE itself; that JDK does not automatically equal the Gradle daemon's JDK or the Java toolchain.
 
-Khi IDE báo lỗi khác terminal, hãy kiểm tra IDE đang chọn Gradle distribution nào, Gradle JVM nào, project JDK nào và có đang dùng Wrapper hay bản Gradle cài toàn máy hay không.
+When the IDE reports errors different from the terminal, check which Gradle distribution, which Gradle JVM, and which project JDK the IDE is using, and whether it is using the Wrapper or a globally installed Gradle.
 
-### CI runner
+### CI Runner
 
-Trong CI, build chạy trên máy hoặc môi trường runner do nền tảng CI cung cấp. Ví dụ tổng quát:
+In CI, builds run on a machine or runner environment provided by the CI platform. General example:
 
 ~~~text
 Git push / Pull request
@@ -382,35 +382,35 @@ Git push / Pull request
 CI workflow
         |
         v
-Runner được cấp phát
+Provisioned runner
         |
         +--> Checkout source
-        +--> Chọn JDK
-        +--> Chạy Gradle Wrapper
-        +--> Test và package
-        +--> Lưu artifact / report
+        +--> Select JDK
+        +--> Run Gradle Wrapper
+        +--> Test and package
+        +--> Save artifacts / reports
 ~~~
 
-Runner có thể là máy ảo dùng một lần, container hoặc máy tự quản lý (self-hosted runner). Khi job kết thúc, môi trường dùng một lần có thể bị hủy. Khi đó daemon, file tạm và cache cục bộ cũng không còn, trừ khi pipeline chủ động lưu hoặc khôi phục chúng.
+A runner can be an ephemeral virtual machine, a container, or a self-hosted runner. When the job ends, an ephemeral environment may be destroyed. At that point, the daemon, temporary files, and local cache are gone unless the pipeline actively saves or restores them.
 
-Một CI pipeline thường cần xác định rõ:
+A CI pipeline usually needs to specify clearly:
 
-1. Phiên bản JDK dùng để chạy Gradle.
-2. Phiên bản Gradle thông qua Wrapper.
-3. Toolchain cần cho compile/test.
-4. Dependency repository và credential.
-5. Biến môi trường, system property và project property.
-6. Số worker, heap và giới hạn CPU/RAM của runner.
-7. Những output nào cần lưu thành artifact hoặc báo cáo.
+1. The JDK version used to run Gradle.
+2. The Gradle version via the Wrapper.
+3. The toolchain required for compile/test.
+4. Dependency repositories and credentials.
+5. Environment variables, system properties, and project properties.
+6. Worker count, heap, and runner CPU/RAM limits.
+7. Which outputs need to be saved as artifacts or reports.
 
-Self-hosted runner có thể giữ lại cache và công cụ giữa các job, nhưng cũng có nguy cơ tích lũy trạng thái cũ hoặc cấu hình khác nhau giữa các lần chạy. Runner dùng một lần sạch hơn nhưng thường cần chiến lược cache để giảm thời gian tải dependency.
+Self-hosted runners can retain caches and tools across jobs, but they also risk accumulating stale state or differing configurations between runs. Ephemeral runners are cleaner but usually need a caching strategy to reduce dependency download times.
 
 ### Container
 
-Nếu lệnh Gradle được chạy bên trong container, các tiến trình Gradle và tiến trình con chạy trong môi trường container đó. Container cung cấp filesystem, process namespace, biến môi trường, user và giới hạn tài nguyên theo cấu hình container.
+If a Gradle command is run inside a container, Gradle processes and child processes run inside that container environment. The container provides the filesystem, process namespace, environment variables, user, and resource limits according to the container configuration.
 
 ~~~text
-Máy host
+Host machine
   |
   +--> Container runtime
           |
@@ -422,89 +422,89 @@ Máy host
                   └── build/
 ~~~
 
-Trong mô hình này, build không tự động sử dụng JDK đã cài trên host. Nó dùng JDK nhìn thấy bên trong container. Nếu source được mount từ host, output có thể xuất hiện trên filesystem host thông qua mount; nếu không, output có thể chỉ nằm trong filesystem container cho đến khi được copy ra hoặc đóng gói.
+In this model, the build does not automatically use the JDK installed on the host. It uses the JDK visible inside the container. If the source is mounted from the host, outputs may appear on the host filesystem through the mount; otherwise, outputs may exist only inside the container filesystem until copied out or packaged.
 
-Container giúp chuẩn hóa một phần môi trường như OS image, JDK và công cụ. Tuy nhiên, container vẫn cần được cấu hình rõ ràng: image tag hoặc digest, user, mount, network, proxy, credential và giới hạn tài nguyên. Dùng tag thay đổi theo thời gian có thể khiến cùng một pipeline nhận image khác ở những lần chạy khác nhau.
+Containers help standardize parts of the environment such as OS image, JDK, and tools. However, containers still need clear configuration: image tag or digest, user, mounts, network, proxy, credentials, and resource limits. Using a mutable tag over time can cause the same pipeline to pull different images on different runs.
 
-## 7. Remote cache không đồng nghĩa với remote build execution
+## 7. Remote Cache Does Not Mean Remote Build Execution
 
-Một build có thể tương tác với dịch vụ từ xa mà task vẫn chạy trên máy hiện tại. Cần phân biệt:
+A build can interact with remote services while tasks still run on the local machine. Distinguish between:
 
-- **Dependency repository** cung cấp dependency và plugin.
-- **Remote build cache** lưu hoặc cung cấp output task đã được cache.
-- **Remote build execution** chuyển việc thực thi task sang một môi trường máy khác thông qua hạ tầng hỗ trợ phù hợp.
+- **Dependency repository**: provides dependencies and plugins.
+- **Remote build cache**: stores or serves cached task outputs.
+- **Remote build execution**: offloads task execution to another machine environment through supporting infrastructure.
 
-Ví dụ, khi task có thể lấy output hợp lệ từ remote build cache, Gradle tải output đó về thay vì thực hiện lại action trên máy hiện tại. Điều này không có nghĩa task vừa được chạy trên máy chủ cache.
+For example, when a task can retrieve valid outputs from a remote build cache, Gradle downloads those outputs instead of re-executing the action on the current machine. This does not mean the task just ran on the cache server.
 
-Gradle hỗ trợ cơ chế build cache; hệ thống remote execution/distributed execution có thể cần nền tảng hoặc plugin bổ sung. Không nên mặc định rằng chỉ cần cấu hình một remote cache là toàn bộ build sẽ chạy trên server.
+Gradle supports the build cache mechanism; remote execution/distributed execution systems may require additional platforms or plugins. Do not assume that simply configuring a remote cache means the entire build runs on a server.
 
-Sự phân biệt này hữu ích khi điều tra hiệu năng:
+This distinction is useful when investigating performance:
 
-- Build nhanh vì dependency đã có cache: giảm thời gian tải dependency.
-- Task hiện `FROM-CACHE`: output được lấy từ build cache.
-- Task chạy trong worker process: vẫn có thể là process trên cùng máy.
-- Task được remote execution: cần có hạ tầng thực sự điều phối việc thực thi ở máy khác.
+- Build is fast because dependencies are cached: reduces dependency download time.
+- Task shows `FROM-CACHE`: outputs were retrieved from the build cache.
+- Task runs in a worker process: can still be a process on the same machine.
+- Task is remotely executed: requires infrastructure actually orchestrating execution on another machine.
 
-## 8. Tài nguyên và giới hạn của môi trường
+## 8. Environment Resources and Limits
 
-Build tiêu thụ CPU, RAM, dung lượng đĩa, file descriptor/handle và kết nối mạng. Khi build chạy trong container hoặc CI runner, các tài nguyên này có thể bị giới hạn bởi nền tảng.
+Builds consume CPU, RAM, disk space, file descriptors/handles, and network connections. When builds run in containers or CI runners, these resources may be capped by the platform.
 
-Một số cấu hình thường liên quan:
+Commonly relevant settings:
 
-| Cấu hình | Tác động |
+| Setting | Impact |
 |---|---|
-| `org.gradle.jvmargs` | Bộ nhớ và JVM argument của Gradle daemon |
-| `org.gradle.workers.max` | Giới hạn số worker lease Gradle sử dụng đồng thời |
-| `org.gradle.parallel` | Cho phép Gradle thực hiện một số công việc/project song song khi đủ điều kiện |
-| `maxParallelForks` | Số test process tối đa của một Test task |
-| Container CPU/memory limits | Giới hạn tài nguyên mà tiến trình trong container có thể dùng |
+| `org.gradle.jvmargs` | Memory and JVM arguments of the Gradle daemon |
+| `org.gradle.workers.max` | Limits the number of worker leases Gradle uses concurrently |
+| `org.gradle.parallel` | Allows Gradle to execute eligible work/projects in parallel |
+| `maxParallelForks` | Maximum number of test processes for a Test task |
+| Container CPU/memory limits | Limits the resources that processes inside the container can use |
 
-Tăng số worker không phải lúc nào cũng làm build nhanh hơn. Nếu runner thiếu RAM, nhiều compiler/test process có thể tranh chấp bộ nhớ và khiến build chậm hoặc bị hệ điều hành/container dừng. Nếu disk chậm hoặc thiếu dung lượng, các task tạo nhiều output cũng có thể thất bại.
+Increasing the number of workers does not always make a build faster. If a runner lacks RAM, multiple compiler/test processes can contend for memory and cause the build to slow down or be killed by the OS/container. If the disk is slow or out of space, tasks that produce large outputs can also fail.
 
-Khi gặp lỗi như `OutOfMemoryError`, process bị kill, timeout hoặc không thể tạo file, hãy đối chiếu giới hạn thực tế của môi trường với heap, số worker và số test process đang chạy. Không nên chỉ tăng `-Xmx` mà không kiểm tra tổng RAM mà tất cả process đang dùng.
+When encountering errors like `OutOfMemoryError`, killed processes, timeouts, or inability to create files, compare the environment's actual limits against the heap, worker count, and running test processes. Do not simply increase `-Xmx` without checking the total RAM used by all processes.
 
-## 9. Vì sao build chạy được trên máy này nhưng thất bại trên máy khác?
+## 9. Why Does a Build Work on One Machine but Fail on Another?
 
-Một build phụ thuộc vào nhiều điều kiện ngoài source code. Các nguyên nhân thường gặp gồm:
+A build depends on many conditions outside source code. Common causes include:
 
-| Khác biệt | Biểu hiện có thể gặp | Hướng kiểm tra |
+| Difference | Possible Symptom | Where to Check |
 |---|---|---|
-| Gradle version | Plugin hoặc DSL không tương thích | Kiểm tra Wrapper và `./gradlew --version` |
-| JVM chạy Gradle | Gradle không khởi động hoặc lỗi tương thích JVM | Kiểm tra `JAVA_HOME`, `org.gradle.java.home`, JVM daemon |
-| Java toolchain | Không tìm thấy compiler/JDK yêu cầu | Kiểm tra toolchain được khai báo và các JDK cài đặt |
-| Hệ điều hành | Script, path hoặc native executable không chạy | Kiểm tra lệnh, quyền file và đường dẫn |
-| Environment variable | Build chọn sai endpoint hoặc thiếu cấu hình | Kiểm tra biến môi trường trong đúng terminal/runner |
-| Credential/proxy | Không tải được plugin hoặc dependency riêng | Kiểm tra secret, proxy, TLS và repository |
-| Cache | Máy này có dependency/output cũ, máy kia chưa có | Thử build sạch hoặc offline/online có kiểm soát |
-| RAM/CPU/disk | Build timeout, bị kill hoặc thiếu bộ nhớ | Kiểm tra giới hạn runner/container và số worker |
-| Locale/timezone/charset | Test hoặc output khác nhau | Chuẩn hóa encoding, locale và timezone nếu task phụ thuộc chúng |
+| Gradle version | Incompatible plugin or DSL | Check Wrapper and `./gradlew --version` |
+| JVM running Gradle | Gradle fails to start or JVM compatibility error | Check `JAVA_HOME`, `org.gradle.java.home`, daemon JVM |
+| Java toolchain | Required compiler/JDK not found | Check declared toolchain and installed JDKs |
+| Operating system | Script, path, or native executable fails to run | Check command, file permissions, and paths |
+| Environment variables | Build selects wrong endpoint or missing config | Check environment variables in the exact terminal/runner |
+| Credentials/proxy | Unable to download plugins or private dependencies | Check secrets, proxy, TLS, and repositories |
+| Cache | One machine has old dependencies/outputs, the other does not | Try a clean build or controlled offline/online run |
+| RAM/CPU/disk | Build times out, gets killed, or runs out of memory | Check runner/container limits and worker count |
+| Locale/timezone/charset | Tests or outputs differ | Standardize encoding, locale, and timezone if tasks depend on them |
 
-Một build đáng tin cậy cần giảm phụ thuộc vào trạng thái ngầm của máy. Các biện pháp hữu ích gồm:
+A reliable build needs to reduce reliance on implicit machine state. Useful practices include:
 
-- Commit Gradle Wrapper và dùng Wrapper trong local/CI.
-- Khai báo Java toolchain cho các công việc cần JDK cụ thể.
-- Quản lý dependency version rõ ràng; cân nhắc dependency locking và dependency verification.
-- Khai báo repository rõ ràng, không dựa vào dependency chỉ có trong máy cá nhân.
-- Truyền cấu hình môi trường qua cơ chế có kiểm soát; không lưu secret trong source code.
-- Chuẩn hóa OS image/container khi cần môi trường hệ điều hành cố định.
-- Không dựa vào file tạm hoặc output chưa được khai báo của một lần build trước.
-- Lưu report và artifact của CI để có thể kiểm tra kết quả sau khi runner kết thúc.
+- Commit the Gradle Wrapper and use the Wrapper locally and in CI.
+- Declare Java toolchains for tasks that need a specific JDK.
+- Manage dependency versions explicitly; consider dependency locking and dependency verification.
+- Declare repositories explicitly; do not rely on dependencies only available on a personal machine.
+- Pass environment configuration through controlled mechanisms; do not store secrets in source code.
+- Standardize OS images/containers when a fixed OS environment is needed.
+- Do not rely on temporary files or undeclared outputs from a previous build.
+- Save CI reports and artifacts so results can be inspected after the runner exits.
 
-## 10. Cách xác định build đang dùng môi trường nào
+## 10. How to Determine Which Environment a Build Is Using
 
-Khi điều tra một build, nên xác định lần lượt phiên bản Gradle, JVM chạy Gradle, toolchain, daemon và môi trường của task bị lỗi.
+When investigating a build, inspect in order: Gradle version, JVM running Gradle, toolchain, daemon, and the failing task's environment.
 
-### Kiểm tra Gradle và JVM
+### Checking Gradle and JVM
 
 ~~~shell
 ./gradlew --version
 ~~~
 
-Lệnh này hiển thị phiên bản Gradle, JVM mà Gradle sử dụng và thông tin hệ điều hành. Đây là bước đầu tiên để biết build đang chạy bằng Gradle/JVM nào.
+This command displays the Gradle version, the JVM Gradle uses, and operating system information. This is the first step to know which Gradle/JVM the build is running with.
 
-Kiểm tra Java mà shell tìm thấy:
+Check the Java found by the shell:
 
-Trên macOS/Linux:
+On macOS/Linux:
 
 ~~~shell
 echo "$JAVA_HOME"
@@ -512,7 +512,7 @@ which java
 java -version
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 $env:JAVA_HOME
@@ -520,88 +520,88 @@ Get-Command java
 java -version
 ~~~
 
-Kết quả `java -version` cho biết Java được tìm thấy qua shell hiện tại. Nếu Gradle có `org.gradle.java.home` hoặc IDE chọn Gradle JVM riêng, JVM thực tế chạy build có thể khác; hãy đối chiếu với `./gradlew --version`.
+The output of `java -version` shows the Java found via the current shell. If Gradle has `org.gradle.java.home` or the IDE selects a separate Gradle JVM, the actual JVM running the build may differ; compare with `./gradlew --version`.
 
-### Kiểm tra daemon
+### Checking the Daemon
 
 ~~~shell
 ./gradlew --status
 ~~~
 
-Lệnh này hiển thị trạng thái các daemon thuộc phiên bản Gradle hiện tại. Nếu vừa đổi JDK hoặc cấu hình JVM và nghi ngờ daemon cũ còn được tái sử dụng, có thể dừng daemon rồi chạy lại:
+This command displays the status of daemons belonging to the current Gradle version. If you just changed JDKs or JVM settings and suspect an old daemon is still being reused, you can stop the daemons and run again:
 
 ~~~shell
 ./gradlew --stop
 ./gradlew --version
 ~~~
 
-### Kiểm tra Java toolchain
+### Checking Java Toolchains
 
-Với project đã áp dụng Java plugin, có thể xem các toolchain Gradle phát hiện:
+For a project with the Java plugin applied, you can view the toolchains Gradle detects:
 
 ~~~shell
 ./gradlew -q javaToolchains
 ~~~
 
-Lệnh này giúp xác định JDK nào có sẵn để Gradle lựa chọn. Nếu task compile/test vẫn chọn không đúng toolchain mong muốn, chạy task liên quan với log thông tin:
+This command helps identify which JDKs are available for Gradle to select. If a compile/test task still selects the wrong desired toolchain, run the relevant task with info logging:
 
 ~~~shell
 ./gradlew :app:compileJava --info
 ~~~
 
-Thay `:app` bằng project path thực tế. Log `--info` thường cung cấp thêm thông tin về lựa chọn toolchain và quá trình thực thi. Tránh chia sẻ log có chứa URL nội bộ, username hoặc thông tin nhạy cảm.
+Replace `:app` with the actual project path. `--info` logs typically provide additional details about toolchain selection and execution. Avoid sharing logs that contain internal URLs, usernames, or sensitive information.
 
-### Kiểm tra task và môi trường thực thi
+### Checking Tasks and Execution Environment
 
 ~~~shell
 ./gradlew :app:test --info
 ~~~
 
-Có thể dùng log để xem task nào chạy, task nào được lấy từ cache hoặc bỏ qua, và một số thông tin về tiến trình. Nếu lỗi chỉ xảy ra ở test, cần kiểm tra cấu hình Test task, toolchain, JVM argument, system property, environment variable và test worker.
+Logs can be used to see which tasks ran, which tasks were retrieved from cache or skipped, and some process details. If errors occur only in tests, check the Test task configuration, toolchain, JVM arguments, system properties, environment variables, and test worker.
 
-`--debug` tạo log chi tiết hơn, nhưng log debug có thể chứa dữ liệu nhạy cảm do plugin hoặc build script ghi ra. Chỉ sử dụng khi thật sự cần và phải kiểm tra log trước khi chia sẻ.
+`--debug` produces more detailed logs, but debug logs can contain sensitive data written by plugins or build scripts. Only use it when truly necessary and review logs before sharing.
 
-### Kiểm tra dependency và chế độ offline
+### Checking Dependencies and Offline Mode
 
-Nếu lỗi xảy ra khi tải plugin hoặc thư viện, hãy kiểm tra repository, mạng, proxy và credential. Có thể thử:
+If an error occurs while downloading plugins or libraries, check repositories, network, proxy, and credentials. You can try:
 
 ~~~shell
 ./gradlew --offline build
 ~~~
 
-Nếu offline build thành công, các dependency cần thiết đã có trong cache cho lần chạy đó; kết quả này không chứng minh repository hoặc kết nối mạng hiện tại hoạt động. Nếu offline build thất bại do thiếu dependency, hãy kiểm tra khả năng truy cập repository ở chế độ online.
+If the offline build succeeds, the required dependencies are already in the cache for that run; this result does not prove the repository or current network connection works. If the offline build fails due to missing dependencies, check repository accessibility in online mode.
 
-## 11. Một ví dụ đối chiếu local và CI
+## 11. An Example Comparison Between Local and CI
 
-Giả sử cùng một commit được build ở laptop và CI:
+Suppose the same commit is built on a laptop and on CI:
 
-| Thành phần | Laptop | CI runner |
+| Component | Laptop | CI Runner |
 |---|---|---|
-| Source code | Working tree local | Checkout commit |
-| Gradle | Wrapper của repository | Wrapper của repository |
-| JVM chạy Gradle | JDK đã chọn trên laptop | JDK được workflow cài/chọn |
-| Java toolchain | JDK được Gradle phát hiện hoặc tải | JDK được runner cài hoặc toolchain resolver cung cấp |
-| Gradle User Home | Cache của người dùng | Cache riêng của runner hoặc cache được khôi phục |
-| Credential | Credential local | CI secrets/service account |
-| Filesystem | Ổ đĩa local | Filesystem của runner/container |
-| Output | Project `build/` | Project `build/`, sau đó upload artifact nếu cần |
+| Source code | Local working tree | Checked-out commit |
+| Gradle | Repository Wrapper | Repository Wrapper |
+| JVM running Gradle | JDK selected on laptop | JDK installed/selected by workflow |
+| Java toolchain | JDK detected or downloaded by Gradle | JDK installed on runner or provided by toolchain resolver |
+| Gradle User Home | User's cache | Runner's own cache or restored cache |
+| Credentials | Local credentials | CI secrets/service account |
+| Filesystem | Local disk | Runner/container filesystem |
+| Output | Project `build/` | Project `build/`, then uploaded as artifacts if needed |
 
-Nếu laptop build thành công nhưng CI thất bại, hãy so sánh các cột theo thứ tự: commit/source, Wrapper, JVM, toolchain, repository/credential, OS và tài nguyên. Cách đối chiếu này thu hẹp phạm vi nguyên nhân nhanh hơn việc thay đổi ngẫu nhiên nhiều cấu hình.
+If the laptop build succeeds but CI fails, compare the columns in order: commit/source, Wrapper, JVM, toolchain, repository/credentials, OS, and resources. This comparison narrows down the root cause faster than randomly changing multiple configurations.
 
-Nếu cần tái hiện CI ở local, có thể dùng cùng JDK, cùng Wrapper và cùng container image với pipeline. Tuy vậy, cần nhớ rằng credential, network policy, CPU/RAM và filesystem vẫn có thể khác.
+If you need to reproduce CI locally, you can use the same JDK, the same Wrapper, and the same container image as the pipeline. Even so, remember that credentials, network policies, CPU/RAM, and filesystems may still differ.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-| Dễ nhầm | Cách hiểu đúng |
+| Easy to Misunderstand | Correct Understanding |
 |---|---|
-| Gradle chạy trong JVM của ứng dụng | Gradle chạy trong JVM của build process; ứng dụng được tạo ra có thể chạy trong JVM khác |
-| JDK của IDE luôn là JDK của Gradle | IDE có thể có JDK riêng, còn Gradle JVM được chọn theo cấu hình Gradle/Wrapper |
-| Java toolchain đổi JVM chạy Gradle | Toolchain chọn JDK cho các task được tích hợp; JVM chạy Gradle vẫn là cấu hình riêng |
-| `--no-daemon` luôn chạy build trong terminal process | Gradle có thể dùng single-use daemon để đáp ứng JVM argument |
-| Mọi task chạy trong Gradle daemon | Test, JavaExec, Exec và worker process có thể chạy trong tiến trình riêng |
-| Container dùng JDK của host | Tiến trình trong container nhìn thấy JDK trong container, trừ khi được cung cấp qua mount/cấu hình |
-| Remote build cache nghĩa là build chạy trên server | Cache có thể chỉ cung cấp output; task có thể không được thực thi lại |
-| Local build thành công chứng minh CI sẽ thành công | CI có OS, JDK, credential, filesystem, mạng và tài nguyên riêng |
-| Xóa `build/` là xóa toàn bộ Gradle cache | `build/`, project `.gradle/` và Gradle User Home là các vùng khác nhau |
+| Gradle runs inside the application's JVM | Gradle runs in the build process JVM; the produced application can run in a different JVM |
+| The IDE's JDK is always Gradle's JDK | The IDE can have its own JDK, while Gradle JVM is selected according to Gradle/Wrapper settings |
+| Java toolchain changes the JVM running Gradle | Toolchain selects the JDK for integrated tasks; the JVM running Gradle remains a separate setting |
+| `--no-daemon` always runs the build in the terminal process | Gradle may use a single-use daemon to satisfy JVM arguments |
+| Every task runs inside the Gradle daemon | Test, JavaExec, Exec, and worker processes can run in separate processes |
+| A container uses the host's JDK | Processes inside a container see the JDK inside the container, unless provided via mount/configuration |
+| Remote build cache means the build runs on the server | The cache may only supply outputs; tasks may not be re-executed |
+| A successful local build proves CI will succeed | CI has its own OS, JDK, credentials, filesystem, network, and resources |
+| Deleting `build/` deletes all Gradle caches | `build/`, project `.gradle/`, and Gradle User Home are different areas |
 
-Khi một task thất bại, hãy xác định process thực thi task đó trước. Sau đó xác định JVM/JDK mà process sử dụng, hệ điều hành và filesystem mà nó nhìn thấy, các biến môi trường cùng credential được cung cấp, rồi mới xem xét cấu hình task hoặc source code. Cách lần theo môi trường thực thi này giúp tìm ra nguyên nhân cụ thể và làm cho build nhất quán hơn giữa máy lập trình viên, IDE, CI và container.
+When a task fails, identify the process executing that task first. Then identify the JVM/JDK that process uses, the operating system and filesystem it sees, the environment variables and credentials provided to it, and only then examine the task configuration or source code. Tracing the execution environment this way helps pinpoint concrete causes and makes builds more consistent across developer machines, IDEs, CI, and containers.

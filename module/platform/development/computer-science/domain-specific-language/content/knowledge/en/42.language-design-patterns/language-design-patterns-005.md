@@ -1,12 +1,12 @@
-# Tách mô tả và thực thi
+# Separating Description and Execution
 
-## 1. Tách mô tả và thực thi là gì?
+## 1. What Is Separating Description and Execution?
 
-Tách mô tả và thực thi (separation of description and execution) là mẫu thiết kế trong đó DSL mô tả ý định, cấu trúc hoặc quy tắc cần thực hiện, còn một thành phần riêng chịu trách nhiệm diễn giải mô tả đó và thực thi hành vi tương ứng.
+Separating description and execution is a design pattern in which a DSL describes the intent, structure, or rules to be performed, while a separate component interprets that description and executes the corresponding behavior.
 
-Phần mô tả thường được viết bằng DSL và biểu diễn các khái niệm ở mức miền. Phần thực thi có thể là interpreter, compiler, query engine, workflow engine hoặc adapter kết nối tới hệ thống bên ngoài.
+The description part is typically written in the DSL and expresses domain-level concepts. The execution part can be an interpreter, compiler, query engine, workflow engine, or an adapter connecting to external systems.
 
-Ví dụ, một workflow DSL có thể khai báo:
+For example, a workflow DSL might declare:
 
 ~~~text
 workflow approveOrder {
@@ -24,36 +24,36 @@ workflow approveOrder {
 }
 ~~~
 
-Source mô tả các bước nghiệp vụ và quan hệ giữa chúng. Workflow engine quyết định cách schedule step, lưu trạng thái, retry, xử lý timeout và gọi service. Người viết workflow không cần tự quản lý thread, queue hoặc network connection trong từng dòng DSL.
+The source describes the business steps and relationships between them. The workflow engine decides how to schedule steps, persist state, retry, handle timeouts, and call services. Workflow authors do not manually manage threads, queues, or network connections in every line of DSL.
 
-Tách biệt này cho phép cùng một mô tả được kiểm tra, tối ưu, mô phỏng, chạy trên nhiều runtime hoặc chuyển sang backend khác. Nó cũng tạo ra một hợp đồng rõ ràng giữa tác giả DSL và execution engine.
+This separation allows the same description to be validated, optimized, simulated, run on multiple runtimes, or moved to another backend. It also creates a clear contract between DSL authors and the execution engine.
 
-## 2. Vì sao nên tách mô tả khỏi thực thi?
+## 2. Why Separate Description from Execution?
 
-Nếu DSL trộn cú pháp nghiệp vụ với chi tiết thực thi, source dễ phụ thuộc vào framework, database, thread model hoặc API cụ thể. Khi hạ tầng thay đổi, người dùng có thể phải sửa nhiều chương trình dù ý định nghiệp vụ không đổi.
+If a DSL mixes business syntax with execution details, source easily becomes coupled to a specific framework, database, threading model, or API. When infrastructure changes, users may have to modify many programs even though business intent remains unchanged.
 
-Tách mô tả và thực thi giúp:
+Separating description and execution helps:
 
-1. Giữ source tập trung vào ý định và quy tắc của miền.
-2. Thay đổi backend mà không phải viết lại toàn bộ DSL.
-3. Kiểm tra cú pháp, kiểu và policy trước khi thực thi.
-4. Tạo nhiều execution mode từ cùng một mô tả.
-5. Tối ưu plan mà không thay đổi source.
-6. Dễ mô phỏng và test bằng fake executor.
-7. Tách quyền authoring khỏi quyền thực thi.
-8. Lưu và version hóa định nghĩa một cách độc lập.
-9. Hỗ trợ audit, explain và visualization.
-10. Tạo ranh giới rõ giữa language model và infrastructure.
+1. Keep source focused on domain intent and rules.
+2. Swap backends without rewriting the entire DSL.
+3. Validate syntax, types, and policies before execution.
+4. Support multiple execution modes from the same description.
+5. Optimize plans without altering source.
+6. Simulate and test easily using fake executors.
+7. Separate authoring permissions from execution permissions.
+8. Store and version definitions independently.
+9. Support auditing, explainability, and visualization.
+10. Establish a clear boundary between the language model and infrastructure.
 
-Ví dụ, cùng một query DSL có thể được thực thi bằng SQL database trong production, in-memory engine trong test và mock repository trong unit test. Source mô tả dữ liệu cần lấy; executor quyết định cách truy cập dữ liệu.
+For example, the same query DSL can execute against a SQL database in production, an in-memory engine in tests, and a mock repository in unit tests. The source describes what data to retrieve; the executor decides how to access the data.
 
-## 3. Mô tả, mô hình trung gian và executor
+## 3. Description, Intermediate Model, and Executor
 
-Một kiến trúc điển hình có ba phần:
+A typical architecture has three parts:
 
-1. **Description:** DSL source hoặc cấu hình khai báo.
-2. **Model:** AST, typed AST, IR hoặc execution plan biểu diễn mô tả theo cấu trúc.
-3. **Execution:** engine hoặc adapter thực hiện model trên môi trường đích.
+1. **Description:** DSL source or declarative configuration.
+2. **Model:** AST, typed AST, IR, or execution plan representing the description structurally.
+3. **Execution:** engine or adapter executing the model in the target environment.
 
 ~~~mermaid
 flowchart TD
@@ -67,22 +67,22 @@ flowchart TD
     H --> I["Database / Services / Runtime"]
 ~~~
 
-Mỗi phần có trách nhiệm riêng:
+Each part has a distinct responsibility:
 
-- Parser xác định cấu trúc source.
-- Semantic analyzer resolve tên, type và constraint.
-- IR lưu mô hình đã chuẩn hóa.
-- Planner quyết định cách thực hiện.
-- Executor chạy plan.
-- Adapter kết nối tới API, database hoặc runtime cụ thể.
+- The parser determines source structure.
+- The semantic analyzer resolves names, types, and constraints.
+- The IR stores the normalized model.
+- The planner decides how to execute.
+- The executor runs the plan.
+- Adapters connect to concrete APIs, databases, or runtimes.
 
-Không phải DSL nào cũng cần mọi tầng. DSL nhỏ có thể diễn giải AST trực tiếp. Khi ngôn ngữ lớn hoặc có nhiều backend, mô hình trung gian giúp giảm sự phụ thuộc giữa parser và executor.
+Not every DSL needs all layers. A small DSL can interpret the AST directly. When a language grows large or targets multiple backends, an intermediate model reduces coupling between parser and executor.
 
-## 4. Description là hợp đồng khai báo
+## 4. Description as a Declarative Contract
 
-Description nên mô tả những gì người dùng muốn đạt được, các ràng buộc và dữ liệu cần thiết.
+The description should state what users want to achieve, constraints, and required data.
 
-Ví dụ:
+For example:
 
 ~~~text
 query highValueOrders {
@@ -93,22 +93,22 @@ query highValueOrders {
 }
 ~~~
 
-Mô tả không nhất thiết phải chỉ định:
+The description does not necessarily specify:
 
 - SQL dialect.
-- Index cụ thể.
-- Connection pool.
-- Thread hoặc worker nào chạy.
+- Specific indexes.
+- Connection pools.
+- Which thread or worker runs it.
 - Retry implementation.
-- Cách phân vùng dữ liệu vật lý.
+- Physical data partitioning.
 
-Các chi tiết này thuộc planner, executor hoặc deployment configuration, trừ khi chúng là một phần có chủ đích của DSL contract.
+These details belong to the planner, executor, or deployment configuration, unless they are an intentional part of the DSL contract.
 
-### 4.1. Declarative description
+### 4.1. Declarative Description
 
-Declarative DSL nói kết quả hoặc quan hệ cần có. Engine có quyền chọn cách thực hiện miễn là giữ semantics.
+A declarative DSL states the desired result or relationships. The engine is free to choose how to execute as long as semantics are preserved.
 
-Ví dụ:
+For example:
 
 ~~~text
 from Orders
@@ -117,11 +117,11 @@ order by createdAt descending
 limit 100
 ~~~
 
-Engine có thể dùng index, push filter xuống backend hoặc chọn execution strategy khác.
+The engine can use an index, push filters down to the backend, or choose another execution strategy.
 
-### 4.2. Imperative description
+### 4.2. Imperative Description
 
-Imperative DSL mô tả trình tự thao tác:
+An imperative DSL describes a sequence of operations:
 
 ~~~text
 open connection
@@ -131,19 +131,19 @@ write report
 close connection
 ~~~
 
-Ngay cả khi DSL imperative, vẫn có thể tách mô tả thành command model rồi để runtime quyết định cách schedule và quản lý tài nguyên.
+Even when a DSL is imperative, the description can still be decoupled into a command model while letting the runtime manage scheduling and resources.
 
-### 4.3. Không để description giả vờ là configuration thực thi
+### 4.3. Do Not Let Description Masquerade as Execution Configuration
 
-Nếu source khai báo timeout, consistency hoặc retry, cần xác định đó là semantics của DSL hay hint cho runtime. Ví dụ, timeout là một giới hạn có thể được bảo đảm; còn preferredWorker có thể chỉ là hint.
+If source declares timeout, consistency, or retry, clarify whether it is DSL semantics or a runtime hint. For instance, timeout is an enforceable limit, whereas `preferredWorker` may only be a hint.
 
-Tài liệu cần phân biệt constraint bắt buộc, preference và implementation detail.
+Documentation should distinguish mandatory constraints, preferences, and implementation details.
 
-## 5. AST và intermediate representation
+## 5. AST and Intermediate Representation
 
-AST là mô hình cấu trúc được tạo từ source. IR là mô hình trung gian đã chuẩn hóa hoặc bổ sung thông tin để compiler/planner xử lý thuận tiện hơn.
+The AST is the structural model built from source. IR is a normalized or enriched intermediate model designed for convenient processing by compilers and planners.
 
-Ví dụ source:
+Example source:
 
 ~~~text
 from Orders
@@ -151,7 +151,7 @@ where status == APPROVED
 select orderId, total
 ~~~
 
-AST khái niệm:
+Conceptual AST:
 
 ~~~text
 Query
@@ -165,7 +165,7 @@ Query
     Field(total)
 ~~~
 
-Typed IR có thể bổ sung:
+Typed IR can add:
 
 ~~~text
 QueryPlanInput
@@ -179,61 +179,61 @@ QueryPlanInput
     - Field(total, type=Money)
 ~~~
 
-IR giữ thông tin ngữ nghĩa mà executor cần, đồng thời loại bỏ một số chi tiết cú pháp như dấu ngoặc hoặc cách viết alias.
+IR retains semantic information needed by the executor while stripping syntactic details such as parentheses or alias phrasing.
 
-### 5.1. Vì sao cần IR?
+### 5.1. Why Is IR Needed?
 
-- Parser không phải biết backend.
-- Nhiều executor có thể dùng cùng một model.
-- Optimizer có thể biến đổi cấu trúc có kiểu.
-- Có thể serialize hoặc cache plan.
-- Dễ tạo explain output và diagnostics.
+- The parser does not need to know about backends.
+- Multiple executors can share the same model.
+- The optimizer can transform typed structures.
+- Plans can be serialized or cached.
+- Explain outputs and diagnostics are easier to generate.
 
-### 5.2. IR không phải public source format
+### 5.2. IR Is Not a Public Source Format
 
-IR có thể thay đổi giữa các compiler version. Nếu lưu IR lâu dài hoặc trao đổi giữa service, cần version format và compatibility policy. Không nên mặc định IR nội bộ là artifact ổn định.
+IR can change across compiler versions. If IR is persisted long-term or exchanged across services, version the format and define a compatibility policy. Never assume internal IR is a stable artifact by default.
 
-### 5.3. Preserve source mapping
+### 5.3. Preserve Source Mapping
 
-IR node nên giữ source span hoặc reference về AST để runtime error, diagnostics và debugger có thể trỏ về dòng DSL gốc.
+IR nodes should retain source spans or references back to the AST so runtime errors, diagnostics, and debuggers can point to original DSL lines.
 
-## 6. Semantic analysis trước khi thực thi
+## 6. Semantic Analysis Before Execution
 
-Tách mô tả và thực thi cho phép kiểm tra mô tả trước khi thực hiện side effect.
+Separating description and execution allows validating descriptions before triggering side effects.
 
-Semantic analysis có thể:
+Semantic analysis can:
 
-- Resolve symbol và module.
-- Kiểm tra type.
-- Kiểm tra field tồn tại.
-- Kiểm tra function và capability.
-- Kiểm tra quyền trên source.
-- Kiểm tra constraint của workflow.
-- Xác nhận backend có capability cần thiết.
-- Phát hiện cấu trúc không thể thực thi.
+- Resolve symbols and modules.
+- Check types.
+- Verify fields exist.
+- Check functions and capabilities.
+- Check permissions on sources.
+- Validate workflow constraints.
+- Confirm the backend supports required capabilities.
+- Detect unexecutable structures.
 
-Ví dụ:
+For example:
 
 ~~~text
 from Orders
 where total > "large"
 ~~~
 
-Nếu total là Money, validator có thể báo type mismatch trước khi gửi query tới database.
+If `total` is `Money`, the validator can report a type mismatch before sending a query to the database.
 
-### 6.1. Validation và execution là hai thời điểm khác nhau
+### 6.1. Validation and Execution Occur at Different Times
 
-Một mô tả hợp lệ vẫn có thể thất bại lúc chạy do network, dữ liệu hoặc dependency. Validation xác nhận các điều kiện có thể kiểm tra trước; executor vẫn cần xử lý runtime failure.
+A valid description can still fail at runtime due to network issues, data, or dependencies. Validation confirms statically checkable conditions; the executor still handles runtime failures.
 
-### 6.2. Validation không tạo side effect
+### 6.2. Validation Creates No Side Effects
 
-Thông thường, validate hoặc explain không nên gọi function có side effect. Nếu compile-time hook được phép thực thi code, nó cần được xem là một capability riêng và giới hạn quyền.
+Normally, `validate` or `explain` must not invoke side-effecting functions. If a compile-time hook is allowed to run code, treat it as a separate capability and restrict its permissions.
 
-## 7. Planner và execution strategy
+## 7. Planner and Execution Strategy
 
-Planner chuyển mô tả hoặc IR thành plan phù hợp với môi trường thực thi.
+The planner converts a description or IR into a plan tailored to the execution environment.
 
-Ví dụ một query plan:
+Example query plan:
 
 ~~~text
 Scan Orders
@@ -242,24 +242,24 @@ Scan Orders
   -> Return rows
 ~~~
 
-Planner có thể cân nhắc:
+The planner can consider:
 
-- Backend capability.
-- Index và statistics.
-- Cost estimate.
+- Backend capabilities.
+- Indexes and statistics.
+- Cost estimates.
 - Data locality.
 - Parallelism.
-- Memory budget.
-- Security policy.
-- Consistency requirement.
+- Memory budgets.
+- Security policies.
+- Consistency requirements.
 
-Một workflow planner có thể tạo dependency graph, xác định step song song, queue và retry policy. Một compiler planner có thể chọn bytecode hoặc native target.
+A workflow planner can construct a dependency graph, identify parallel steps, and configure queues and retry policies. A compiler planner can select bytecode or native targets.
 
-### 7.1. Logical plan và physical plan
+### 7.1. Logical Plan vs. Physical Plan
 
-Logical plan mô tả phép toán cần thực hiện. Physical plan mô tả cách triển khai chúng trên backend cụ thể.
+A logical plan describes the operations to perform. A physical plan describes how to implement them on a concrete backend.
 
-Ví dụ:
+For example:
 
 ~~~text
 Logical:
@@ -272,17 +272,17 @@ Physical B:
   Document collection scan with predicate
 ~~~
 
-Tách hai plan giúp cùng một query logic có thể chạy trên nhiều backend.
+Separating the two plans lets the same query logic run across multiple backends.
 
-### 7.2. Explain plan
+### 7.2. Explain Plan
 
-Executor hoặc planner có thể cung cấp explain để người dùng xem cách mô tả sẽ được thực hiện. Explain giúp kiểm tra cost và hiểu backend choice mà không cần chạy query đầy đủ.
+The executor or planner can provide an `explain` view showing how a description will run. `explain` helps inspect cost and understand backend choices without running the full query.
 
-## 8. Executor và adapter
+## 8. Executor and Adapter
 
-Executor nhận plan đã được kiểm tra và điều phối việc thực thi. Adapter ánh xạ operation của DSL sang API hoặc protocol cụ thể.
+The executor receives a validated plan and coordinates execution. Adapters map DSL operations to concrete APIs or protocols.
 
-Ví dụ:
+For example:
 
 ~~~text
 QueryExecutor
@@ -298,24 +298,24 @@ InMemoryAdapter
   evaluate(records, expression)
 ~~~
 
-Executor nên chịu trách nhiệm:
+The executor should be responsible for:
 
-- Nhận execution context.
-- Kiểm tra deadline và cancellation.
-- Gọi adapter.
-- Quản lý resource.
-- Chuẩn hóa result/error.
-- Ghi trace và metrics.
+- Receiving execution context.
+- Checking deadlines and cancellation.
+- Calling adapters.
+- Managing resources.
+- Normalizing results and errors.
+- Recording traces and metrics.
 
-Adapter nên chịu trách nhiệm ánh xạ operation sang backend và xử lý chi tiết giao thức.
+Adapters should be responsible for mapping operations to backends and handling protocol details.
 
-### 8.1. Adapter không được tự đổi semantics
+### 8.1. Adapters Must Not Alter Semantics
 
-Nếu SQL backend và document backend xử lý null khác nhau, adapter cần chuyển đổi hoặc từ chối operation không tương đương. Không nên âm thầm trả kết quả khác chỉ vì backend có behavior mặc định riêng.
+If a SQL backend and a document backend treat `null` differently, the adapter must translate or reject non-equivalent operations. Never silently return different results just because a backend has its own default behavior.
 
-### 8.2. Capability declaration
+### 8.2. Capability Declarations
 
-Backend có thể công bố:
+Backends can declare:
 
 ~~~text
 SqlAdapter:
@@ -332,17 +332,17 @@ DocumentAdapter:
     recursiveJoin
 ~~~
 
-Planner dùng capability để chọn plan hoặc báo unsupported feature trước khi execute.
+The planner uses capabilities to choose a plan or report unsupported features before execution.
 
-## 9. Ports and Adapters và Dependency Inversion
+## 9. Ports and Adapters and Dependency Inversion
 
-Mẫu Ports and Adapters (Hexagonal Architecture) giúp tách core language model khỏi infrastructure.
+The Ports and Adapters pattern (Hexagonal Architecture) separates the core language model from infrastructure.
 
-- Core định nghĩa port hoặc interface mà nó cần.
-- Adapter hiện thực interface cho database, filesystem, queue hoặc service.
-- Dependency hướng vào abstraction, không hướng trực tiếp vào implementation cụ thể.
+- The core defines the ports or interfaces it requires.
+- Adapters implement interfaces for databases, filesystems, queues, or services.
+- Dependencies point inward toward abstractions rather than directly toward concrete implementations.
 
-Ví dụ:
+For example:
 
 ~~~text
 interface OrderRepository {
@@ -356,29 +356,29 @@ SqlOrderRepository implements OrderRepository
 InMemoryOrderRepository implements OrderRepository
 ~~~
 
-Workflow source hoặc execution logic dùng OrderRepository. Test có thể inject InMemoryOrderRepository; production inject SQL adapter.
+Workflow source or execution logic uses `OrderRepository`. Tests can inject `InMemoryOrderRepository`; production injects the SQL adapter.
 
-### 9.1. Lợi ích
+### 9.1. Benefits
 
-- Test không cần database thật.
-- Thay backend ít ảnh hưởng core.
-- Có thể cung cấp adapter cho nhiều môi trường.
-- Domain logic không phụ thuộc framework.
+- Tests do not need a real database.
+- Swapping backends minimally impacts the core.
+- Adapters can be supplied for multiple environments.
+- Domain logic does not depend on frameworks.
 
-### 9.2. Giới hạn
+### 9.2. Limitations
 
-Interface quá tổng quát có thể che mất capability riêng của backend. Nếu abstraction cố giả vờ mọi database đều giống nhau, nó có thể giới hạn tính năng hoặc tạo semantics không chính xác.
+Overly generic interfaces can hide backend-specific capabilities. If an abstraction pretends all databases are identical, it can limit features or yield inaccurate semantics.
 
-Nên giữ core contract nhỏ và công bố capability extension khi cần.
+Keep the core contract small and publish capability extensions where needed.
 
-## 10. Command model và Query model
+## 10. Command Model and Query Model
 
-Một cách tách khác là phân biệt mô tả đọc dữ liệu và mô tả thay đổi trạng thái:
+Another separation distinguishes descriptions that read data from descriptions that change state:
 
-- Query mô tả dữ liệu cần đọc, không thay đổi state quan sát được.
-- Command mô tả hành động hoặc thay đổi state.
+- Queries describe data to read without altering observable state.
+- Commands describe actions or state changes.
 
-Ví dụ:
+For example:
 
 ~~~text
 query findOrder(orderId) {
@@ -393,36 +393,36 @@ command approveOrder(orderId) {
 }
 ~~~
 
-Query executor có thể tối ưu read path và cache phù hợp. Command executor cần authorization, transaction, idempotency và audit.
+The query executor can optimize read paths and cache appropriately. The command executor requires authorization, transactions, idempotency, and auditing.
 
 ### 10.1. CQRS
 
-Command Query Responsibility Segregation (CQRS) tách model xử lý command khỏi model phục vụ query. Đây là một lựa chọn kiến trúc, không phải yêu cầu bắt buộc của mọi DSL.
+Command Query Responsibility Segregation (CQRS) separates the command-handling model from the query-serving model. This is an architectural choice, not a mandatory requirement for every DSL.
 
-Nếu dùng CQRS, tài liệu cần mô tả consistency giữa write model và read model, đặc biệt khi read model được cập nhật bất đồng bộ.
+If CQRS is used, documentation must describe consistency between the write model and read model, especially when the read model updates asynchronously.
 
-## 11. Separation of concerns trong workflow DSL
+## 11. Separation of Concerns in a Workflow DSL
 
-Workflow description nên mô tả:
+A workflow description should state:
 
-- Step và dependency.
-- Condition và branch.
-- Retry/timeout policy.
-- Input/output mapping.
-- Compensation nếu có.
+- Steps and dependencies.
+- Conditions and branches.
+- Retry/timeout policies.
+- Input/output mappings.
+- Compensation if applicable.
 
-Workflow engine xử lý:
+The workflow engine handles:
 
 - Scheduling.
 - Durable state.
 - Worker assignment.
-- Timer.
-- Retry.
+- Timers.
+- Retries.
 - Event correlation.
 - Cancellation.
 - Recovery.
 
-Ví dụ:
+For example:
 
 ~~~text
 workflow shipOrder {
@@ -442,19 +442,19 @@ workflow shipOrder {
 }
 ~~~
 
-Source không cần biết queue implementation, worker thread hoặc database table dùng để lưu workflow state. Những chi tiết đó thuộc runtime.
+Source does not need to know about queue implementations, worker threads, or database tables storing workflow state. Those details belong to the runtime.
 
-### 11.1. Workflow versioning
+### 11.1. Workflow Versioning
 
-Definition có thể được compile hoặc lưu thành artifact. Instance đang chạy cần biết nó thuộc definition version nào. Nếu runtime thay đổi, engine cần policy để tiếp tục instance cũ hoặc migrate có kiểm soát.
+Definitions can be compiled or stored as artifacts. Running instances need to know which definition version they belong to. When runtime logic changes, the engine needs a policy to continue old instances or migrate in a controlled manner.
 
-### 11.2. Durable execution
+### 11.2. Durable Execution
 
-Engine có thể persist state và event history để khôi phục sau restart. Description không nên phụ thuộc vào biến process-local nếu workflow có thể tồn tại lâu.
+The engine can persist state and event history to recover after restarts. Descriptions should not rely on process-local variables if workflows can be long-lived.
 
-## 12. Separation trong query DSL
+## 12. Separation in a Query DSL
 
-Query DSL mô tả dữ liệu và phép biến đổi. Query planner/executor quyết định cách đọc dữ liệu:
+A query DSL describes data and transformations. The query planner/executor decides how to read the data:
 
 ~~~text
 from Orders
@@ -465,28 +465,28 @@ order by total descending
 limit 50
 ~~~
 
-Một engine có thể:
+An engine can:
 
-- Dịch sang SQL.
-- Tạo document aggregation pipeline.
-- Chạy trên in-memory collection.
-- Gọi data service có query API.
+- Translate to SQL.
+- Build a document aggregation pipeline.
+- Run over an in-memory collection.
+- Call a data service with a query API.
 
-### 12.1. Logical semantics phải ổn định
+### 12.1. Logical Semantics Must Remain Stable
 
-Cùng query nên giữ semantics đã công bố khi backend thay đổi. Các khác biệt như null, collation, timezone, ordering và numeric precision cần được xử lý rõ.
+The same query must preserve published semantics across backends. Differences in `null`, collation, timezone, ordering, and numeric precision must be explicitly handled.
 
-### 12.2. Parameter binding
+### 12.2. Parameter Binding
 
-Parameter được truyền riêng với query structure. Điều này tách mô tả khỏi dữ liệu đầu vào và giúp executor dùng prepared statement hoặc cơ chế tương đương.
+Parameters are passed separately from query structure. This separates description from input data and lets the executor use prepared statements or equivalents.
 
-### 12.3. Security policy
+### 12.3. Security Policies
 
-Executor hoặc trusted data adapter áp dụng authorization và row policy. Người viết query không được tự xóa security predicate bắt buộc.
+The executor or trusted data adapter enforces authorization and row-level policies. Query authors cannot remove mandatory security predicates.
 
-## 13. Separation trong build và deployment DSL
+## 13. Separation in Build and Deployment DSLs
 
-Một deployment DSL có thể mô tả:
+A deployment DSL might describe:
 
 ~~~text
 service pricing {
@@ -496,52 +496,52 @@ service pricing {
 }
 ~~~
 
-Deployment engine quyết định cách tạo resource trên Kubernetes, VM hoặc môi trường khác. Description có thể giữ ở mức service, replica và port; adapter ánh xạ sang API nền tảng.
+The deployment engine decides how to create resources on Kubernetes, VMs, or other environments. The description stays at the level of services, replicas, and ports; adapters map to platform APIs.
 
-Tách biệt giúp:
+Separation helps:
 
-- Review desired state trước khi apply.
-- Tạo plan/diff.
+- Review desired state before applying.
+- Generate plans/diffs.
 - Dry-run.
-- Chọn provider.
-- Test bằng mock infrastructure.
-- Lưu deployment definition có version.
+- Select providers.
+- Test with mock infrastructure.
+- Store versioned deployment definitions.
 
-Tuy nhiên, abstraction không nên che các khác biệt quan trọng như network policy, storage class hoặc availability guarantee. Các capability-specific setting cần được thể hiện rõ.
+However, abstractions must not hide critical differences such as network policies, storage classes, or availability guarantees. Capability-specific settings should be represented explicitly.
 
-## 14. Dry-run, simulation và preview
+## 14. Dry-Run, Simulation, and Preview
 
-Khi description tách khỏi execution, hệ thống có thể hỗ trợ mode không tạo side effect:
+When description is separated from execution, the system can support side-effect-free modes:
 
-- Validate: kiểm tra mô tả.
-- Explain: hiển thị plan.
-- Dry-run: mô phỏng thay đổi hoặc kiểm tra khả năng thực thi.
-- Preview: trả sample result hoặc diff.
-- Execute: thực hiện thật.
+- Validate: check the description.
+- Explain: show the plan.
+- Dry-run: simulate changes or verify executability.
+- Preview: return sample results or diffs.
+- Execute: perform real execution.
 
-Ví dụ:
+For example:
 
 ~~~text
 deploy plan pricing --dry-run
 ~~~
 
-Dry-run cần có contract rõ. Một số hệ thống có thể đọc metadata hoặc gọi API kiểm tra, nhưng không commit thay đổi. Không nên gọi một operation là dry-run nếu nó vẫn tạo side effect không thể đảo ngược.
+Dry-run requires a clear contract. Some systems may read metadata or call verification APIs without committing changes. Never call an operation a dry-run if it still creates irreversible side effects.
 
-## 15. Testability nhờ tách mô tả và thực thi
+## 15. Testability Through Separating Description and Execution
 
-Khi core logic phụ thuộc interface thay vì database hoặc network thật, có thể thay executor trong test.
+When core logic depends on interfaces rather than real databases or networks, the executor can be swapped in tests.
 
-Các loại test:
+Test categories:
 
-- Parser test: source tạo AST đúng.
-- Semantic test: AST hợp lệ theo type và rule.
-- Planner test: logical plan được tạo đúng.
-- Executor unit test: gọi adapter đúng.
-- Adapter integration test: protocol với backend đúng.
-- End-to-end test: toàn bộ source tới kết quả.
-- Contract test: nhiều adapter giữ cùng semantics.
+- Parser tests: source produces the right AST.
+- Semantic tests: AST conforms to types and rules.
+- Planner tests: logical plans are built properly.
+- Executor unit tests: adapters are invoked properly.
+- Adapter integration tests: backend protocols work properly.
+- End-to-end tests: full source to final result.
+- Contract tests: multiple adapters preserve identical semantics.
 
-Ví dụ:
+For example:
 
 ~~~text
 fakeRepository = InMemoryOrderRepository(fixtures)
@@ -552,31 +552,31 @@ result = executor.run(approveOrder(orderId))
 assert result.status == APPROVED
 ~~~
 
-Test có thể kiểm tra logic workflow mà không cần khởi tạo database production-like.
+Tests can verify workflow logic without spinning up a production-like database.
 
-### 15.1. Fake và mock
+### 15.1. Fakes and Mocks
 
-Fake là implementation đơn giản có hành vi thật trong phạm vi test. Mock xác minh interaction hoặc call expectation. Không nên mock mọi thứ nếu test chỉ xác nhận mock được gọi; cần integration test để kiểm tra adapter thật.
+A fake is a simple implementation with real behavior within test scope. A mock verifies interactions or call expectations. Do not mock everything if tests merely confirm mocks were called; integration tests are still needed for real adapters.
 
-### 15.2. Contract test
+### 15.2. Contract Tests
 
-Nếu có SQL adapter và in-memory adapter, chạy cùng contract suite trên cả hai để xác nhận semantics giống nhau trong phần capability chung.
+If both a SQL adapter and an in-memory adapter exist, run the same contract suite against both to confirm identical semantics across shared capabilities.
 
-## 16. Security boundary và quyền thực thi
+## 16. Security Boundaries and Execution Permissions
 
-Tách description khỏi execution giúp đặt authorization tại một nơi có thẩm quyền.
+Separating description from execution places authorization at a single authoritative boundary.
 
-Các câu hỏi:
+Key questions:
 
-- Ai được tạo hoặc sửa description?
-- Ai được approve và deploy?
-- Executor chạy bằng identity nào?
-- Function nào được phép gọi?
-- Connector nào được phép truy cập?
-- Secret được resolve ở đâu?
-- Resource limit được áp dụng thế nào?
+- Who can create or edit descriptions?
+- Who can approve and deploy?
+- Which identity does the executor run under?
+- Which functions are allowed to be called?
+- Which connectors are allowed to be accessed?
+- Where are secrets resolved?
+- How are resource limits enforced?
 
-Ví dụ:
+For example:
 
 ~~~text
 workflow refund {
@@ -584,23 +584,23 @@ workflow refund {
 }
 ~~~
 
-Việc source có thể parse không có nghĩa caller được phép refund. Executor cần kiểm tra capability và policy trước side effect.
+Just because source parses does not mean the caller is allowed to issue refunds. The executor must check capabilities and policies before side effects occur.
 
-### 16.1. Least privilege
+### 16.1. Least Privilege
 
-Parser không cần credential production. Planner thường không cần quyền ghi dữ liệu. Executor chỉ nên nhận capability cần thiết cho action đang chạy.
+The parser needs no production credentials. The planner usually needs no data write access. The executor should only receive capabilities needed for the currently running action.
 
-### 16.2. Untrusted description
+### 16.2. Untrusted Descriptions
 
-Description gửi từ người dùng cần được validate và giới hạn. Không deserialize object tùy ý hoặc chạy macro/plugin không tin cậy trong process có quyền rộng.
+User-submitted descriptions must be validated and bounded. Do not deserialize arbitrary objects or run untrusted macros/plugins in a highly privileged process.
 
-### 16.3. Secret reference
+### 16.3. Secret References
 
-Source nên tham chiếu secret bằng ID hoặc logical name. Executor lấy secret từ secret manager theo workload identity thay vì lưu literal trong DSL.
+Source should reference secrets by ID or logical name. The executor fetches secrets from a secret manager according to workload identity instead of embedding literals in the DSL.
 
-## 17. Versioning của description và execution engine
+## 17. Versioning Descriptions and Execution Engines
 
-Description có thể được lưu lâu hơn một phiên bản executor. Vì vậy cần version hóa:
+Descriptions can outlive a single version of an executor. Therefore, version:
 
 - Language version.
 - AST/IR format.
@@ -609,7 +609,7 @@ Description có thể được lưu lâu hơn một phiên bản executor. Vì v
 - Runtime API.
 - Execution plan format.
 
-Ví dụ:
+For example:
 
 ~~~yaml
 definition:
@@ -618,182 +618,182 @@ definition:
   executorContract: 5
 ~~~
 
-Khi load definition, engine kiểm tra version và chuyển đổi hoặc từ chối với lỗi rõ ràng. Không nên âm thầm diễn giải source cũ theo semantics mới nếu behavior đã thay đổi.
+When loading a definition, the engine checks versions and either converts or rejects with a clear error. Never silently interpret old source under new semantics if behavior changed.
 
-### 17.1. Recompile hay lưu plan?
+### 17.1. Recompile or Store Plans?
 
-Có thể lưu source và compile lại khi deploy, hoặc lưu compiled model/plan. Lưu plan giúp giảm startup nhưng tạo phụ thuộc vào format và compiler version. Lưu source linh hoạt hơn nhưng cần compiler tương thích và build reproducibility.
+You can store source and recompile on deploy, or store compiled models/plans. Storing plans reduces startup time but couples artifacts to format and compiler versions. Storing source is more flexible but requires compatible compilers and build reproducibility.
 
-### 17.2. Adapter contract
+### 17.2. Adapter Contracts
 
-Adapter contract nên được version hóa độc lập nếu method signature, error mapping hoặc capability thay đổi. Test contract giúp bảo đảm adapter cũ và mới thực hiện đúng behavior được yêu cầu.
+Adapter contracts should be versioned independently if method signatures, error mappings, or capabilities change. Contract tests verify old and new adapters uphold required behavior.
 
-## 18. Serialization và persistence của mô tả
+## 18. Serialization and Persistence of Descriptions
 
-Description có thể được lưu dưới dạng:
+Descriptions can be persisted as:
 
-- Source DSL.
+- DSL source.
 - AST/IR serialization.
-- Workflow definition record.
-- Query template.
-- Deployment manifest.
+- Workflow definition records.
+- Query templates.
+- Deployment manifests.
 
-Lưu source thường dễ review và di trú hơn. Lưu IR có thể load nhanh nhưng cần quản lý schema version.
+Storing source is usually easier to review and migrate. Storing IR can load faster but requires managing schema versions.
 
-Nếu serialized model được dùng qua network hoặc lưu từ nguồn không tin cậy, cần:
+If serialized models cross networks or come from untrusted sources, enforce:
 
 - Schema validation.
-- Version check.
+- Version checks.
 - Size/depth limits.
-- Integrity verification nếu phù hợp.
-- Tránh native object deserialization không an toàn.
+- Integrity verification where appropriate.
+- Avoiding unsafe native object deserialization.
 
-Không nên coi serialized AST là trusted chỉ vì nó được tạo từ một compiler ở thời điểm trước.
+Do not treat a serialized AST as trusted merely because it was produced by a compiler earlier in time.
 
-## 19. Error handling và observability
+## 19. Error Handling and Observability
 
-Tách biệt giúp phân loại lỗi theo tầng:
+Separation allows classifying errors by layer:
 
-| Tầng | Ví dụ lỗi |
+| Layer | Example Errors |
 |---|---|
 | Parse | Syntax error |
 | Semantic analysis | Unknown symbol, type mismatch |
-| Planning | Backend không hỗ trợ capability |
-| Authorization | Caller không có quyền |
+| Planning | Backend does not support capability |
+| Authorization | Caller lacks permission |
 | Execution | Timeout, database unavailable |
-| Adapter | Protocol hoặc serialization error |
-| Domain operation | Order không thể approve |
+| Adapter | Protocol or serialization error |
+| Domain operation | Order cannot be approved |
 
-Diagnostic nên chỉ rõ lỗi thuộc tầng nào và trỏ về source location nếu có thể.
+Diagnostics should clearly identify which layer raised the error and point to the source location whenever possible.
 
 ### 19.1. Explainability
 
-Engine có thể hiển thị:
+The engine can expose:
 
-- Description đã resolve.
+- Resolved description.
 - Logical plan.
 - Physical plan.
-- Adapter/backend được chọn.
-- Policy được áp dụng.
-- Thời gian từng phase.
+- Chosen adapter/backend.
+- Applied policies.
+- Phase timings.
 
 ### 19.2. Correlation
 
-Request ID, definition version, plan ID và execution ID giúp liên kết source với lần chạy cụ thể.
+Request ID, definition version, plan ID, and execution ID link source code to specific execution runs.
 
-### 19.3. Không làm lộ secret
+### 19.3. Do Not Leak Secrets
 
-Trace và error message không nên chứa credential hoặc payload nhạy cảm. Source mapping và observability cần tuân theo data classification.
+Traces and error messages must not contain credentials or sensitive payloads. Source mapping and observability must follow data classification policies.
 
-## 20. Trade-off của việc tách mô tả và thực thi
+## 20. Trade-Offs of Separating Description and Execution
 
-Tách biệt mang lại khả năng mở rộng nhưng cũng tạo thêm abstraction.
+Separation brings extensibility but also introduces extra abstractions.
 
-| Lợi ích | Chi phí hoặc rủi ro |
+| Benefit | Cost or Risk |
 |---|---|
-| Thay backend dễ hơn | Cần adapter và contract |
-| Test core không cần infrastructure | Cần integration test để xác nhận adapter thật |
-| Có thể optimize plan | Planner phức tạp hơn |
-| Description dễ review | Một số chi tiết backend phải được biểu diễn qua extension |
-| Có thể dry-run/explain | Cần định nghĩa chính xác mode không side effect |
-| Version hóa độc lập | Cần migration cho model và plan |
-| Security tập trung ở executor | Executor trở thành thành phần trọng yếu cần bảo vệ |
-| Reuse cùng description | Backend capability có thể khác nhau |
+| Easier backend swapping | Requires adapters and contracts |
+| Test core without infrastructure | Still needs integration tests for real adapters |
+| Enables plan optimization | More complex planner |
+| Descriptions easy to review | Some backend details need expression via extensions |
+| Enables dry-run/explain | Must accurately define side-effect-free modes |
+| Independent versioning | Requires model and plan migrations |
+| Centralized security at executor | Executor becomes a critical asset to protect |
+| Reuse same description | Backend capabilities may differ |
 
-### 20.1. Abstraction leak
+### 20.1. Abstraction Leaks
 
-Abstraction leak xảy ra khi chi tiết backend ảnh hưởng kết quả dù DSL cố che giấu nó. Ví dụ, database A phân biệt null với missing, còn database B không. Nếu DSL không định nghĩa semantics chung, người dùng sẽ thấy behavior khác nhau.
+Abstraction leaks occur when backend details affect results despite the DSL trying to hide them. For example, database A distinguishes `null` from missing while database B does not. If the DSL does not define shared semantics, users observe inconsistent behavior.
 
-Giải pháp là xác định portable core và công bố extension hoặc limitation.
+The solution is to define a portable core and publish extensions or limitations.
 
 ### 20.2. Overengineering
 
-DSL nhỏ chỉ có một executor có thể không cần nhiều tầng IR, planner và adapter. Chọn mức tách phù hợp với số backend, độ phức tạp và vòng đời sản phẩm.
+A small DSL with a single executor may not need multiple layers of IR, planners, and adapters. Choose a level of separation suited to the number of backends, complexity, and product lifecycle.
 
-### 20.3. Hidden execution cost
+### 20.3. Hidden Execution Costs
 
-Description cấp cao có thể che chi phí lớn như full scan hoặc workflow fan-out. Cần explain plan, cost budget và profile để người dùng hiểu tác động.
+High-level descriptions can hide expensive operations such as full table scans or workflow fan-out. Provide explain plans, cost budgets, and profiles so users understand impact.
 
-## 21. Khi nào nên dùng mẫu thiết kế này?
+## 21. When to Use This Pattern?
 
-Tách mô tả và thực thi đặc biệt hữu ích khi:
+Separating description and execution is especially useful when:
 
-- Cùng một DSL chạy trên nhiều backend.
-- Source cần được lưu, review và thực thi sau.
-- Có nhiều execution mode như test, dry-run và production.
-- Cần validate trước khi side effect xảy ra.
-- Muốn tối ưu plan độc lập với syntax.
-- Có plugin hoặc adapter do bên khác triển khai.
-- Workflow/query cần durable execution.
-- Cần audit và version hóa definition.
+- The same DSL runs across multiple backends.
+- Source must be saved, reviewed, and executed later.
+- Multiple execution modes exist, such as test, dry-run, and production.
+- Validation is needed before side effects occur.
+- Plans should be optimized independently of syntax.
+- Third parties implement plugins or adapters.
+- Workflows or queries require durable execution.
+- Auditing and versioning of definitions are required.
 
-Ít cần thiết hơn khi:
+It is less necessary when:
 
-- DSL chỉ là wrapper mỏng quanh một function.
-- Không có nhu cầu đổi backend hoặc test executor riêng.
-- Mô hình trung gian tạo nhiều chi phí hơn lợi ích.
-- Ngôn ngữ chủ yếu là imperative code và không có lợi ích rõ từ declarative model.
+- The DSL is only a thin wrapper around one function.
+- There is no need to swap backends or test executors separately.
+- Intermediate models cost more than they return.
+- The language is mainly imperative code with no clear benefit from a declarative model.
 
-Quyết định nên dựa trên nhu cầu thực tế, không phải vì kiến trúc nhiều tầng luôn tốt hơn.
+Decisions should rest on actual needs, not the belief that more architectural layers are always better.
 
-## 22. Những lỗi thiết kế thường gặp
+## 22. Common Design Mistakes
 
-### Trộn domain logic với database API
+### Mixing Domain Logic with Database APIs
 
-Source DSL phụ thuộc trực tiếp vào SQL connection hoặc ORM. Tách query model khỏi adapter nếu cần nhiều backend hoặc test độc lập.
+DSL source depends directly on SQL connections or ORMs. Separate the query model from adapters if multiple backends or independent testing are needed.
 
-### Để executor tự suy diễn semantics
+### Letting Executors Guess Semantics
 
-Mỗi adapter diễn giải null, ordering hoặc error khác nhau. Định nghĩa semantics ở core và yêu cầu adapter tuân thủ.
+Each adapter interprets `null`, ordering, or errors differently. Define semantics in the core and require adapters to conform.
 
-### IR không có version
+### Unversioned IR
 
-Artifact cũ không load được sau nâng compiler. Version hóa serialized model và cung cấp migration hoặc compatibility policy.
+Old artifacts fail to load after compiler upgrades. Version serialized models and provide migration or compatibility policies.
 
-### Cho phép side effect trong validation
+### Allowing Side Effects During Validation
 
-Một lần kiểm tra source có thể vô tình ghi dữ liệu. Giữ validation thuần hoặc cô lập compile-time capability.
+Validating source accidentally writes data. Keep validation pure or isolate compile-time capabilities.
 
-### Abstraction quá tổng quát
+### Overly Generic Abstractions
 
-Core API không thể biểu đạt capability riêng và buộc backend giả vờ hỗ trợ. Dùng portable core cộng capability extension.
+Core APIs fail to express distinct capabilities and force backends to pretend they support them. Use a portable core plus capability extensions.
 
-### Bỏ qua authorization ở executor
+### Skipping Authorization in the Executor
 
-Source đã validate nhưng caller không có quyền thực hiện. Kiểm tra policy tại execution boundary.
+Source passed validation, yet the caller lacks permission to execute. Enforce policies at the execution boundary.
 
-### Chỉ test mock
+### Testing Only with Mocks
 
-Mock pass nhưng adapter thật sai protocol. Bổ sung contract và integration test.
+Mocks pass while real adapters fail protocol checks. Add contract and integration tests.
 
-### Không quản lý lifecycle
+### Failing to Manage Lifecycle
 
-Connection, transaction hoặc cancellation không được đóng đúng. Executor cần ownership và cleanup contract rõ.
+Connections, transactions, or cancellations are not cleaned up properly. Executors need clear ownership and cleanup contracts.
 
-### Không quan sát physical plan
+### Not Observing Physical Plans
 
-Query hoặc workflow có chi phí lớn bị che giấu. Cung cấp explain và runtime metrics.
+Expensive queries or workflows remain hidden. Provide explain views and runtime metrics.
 
-## 23. Quy trình thiết kế và triển khai
+## 23. Design and Implementation Process
 
-Một quy trình thực tế:
+A practical process:
 
-1. **Xác định domain description.** Người dùng cần mô tả ý định và constraint nào?
-2. **Định nghĩa semantics.** Quy tắc kiểu, thứ tự, lỗi, side effect và consistency.
-3. **Thiết kế AST/IR.** Biểu diễn cấu trúc độc lập với backend.
-4. **Tạo validation pipeline.** Parse, resolve, type-check và authorize.
-5. **Tạo planner nếu cần.** Chuyển logical model thành physical plan.
-6. **Định nghĩa executor contract.** Input, output, error, cancellation và resource ownership.
-7. **Xây adapter.** Ánh xạ operation tới backend.
-8. **Quản lý capability.** Công bố phần backend hỗ trợ.
-9. **Version hóa model và contract.** Xử lý definition cũ.
-10. **Bổ sung explain/observability.** Liên kết source, plan và execution.
-11. **Kiểm thử nhiều tầng.** Unit, contract, integration và end-to-end.
-12. **Đo overhead.** Chỉ giữ tầng abstraction có lợi ích tương xứng.
+1. **Define domain descriptions.** What intents and constraints do users need to express?
+2. **Define semantics.** Rules for types, ordering, errors, side effects, and consistency.
+3. **Design AST/IR.** Backend-independent structural representations.
+4. **Build the validation pipeline.** Parse, resolve, type-check, and authorize.
+5. **Build a planner if needed.** Transform logical models into physical plans.
+6. **Define executor contracts.** Inputs, outputs, errors, cancellation, and resource ownership.
+7. **Build adapters.** Map operations to backends.
+8. **Manage capabilities.** Declare what backends support.
+9. **Version models and contracts.** Handle older definitions.
+10. **Add explain/observability.** Link source, plans, and executions.
+11. **Test across layers.** Unit, contract, integration, and end-to-end tests.
+12. **Measure overhead.** Retain only abstraction layers that provide proportional value.
 
-## 24. Ví dụ end-to-end: cùng query description, nhiều executor
+## 24. End-to-End Example: Same Query Description, Multiple Executors
 
-Giả sử DSL mô tả:
+Suppose the DSL describes:
 
 ~~~text
 query activeCustomers {
@@ -803,11 +803,11 @@ query activeCustomers {
 }
 ~~~
 
-### 24.1. Parse và typed model
+### 24.1. Parsing and Typed Model
 
-Parser tạo AST. Semantic analyzer resolve Customers, status, ACTIVE, customerId và name theo schema. Typed model xác nhận status là CustomerStatus và projection có hai field.
+The parser builds an AST. The semantic analyzer resolves `Customers`, `status`, `ACTIVE`, `customerId`, and `name` against the schema. The typed model confirms `status` is `CustomerStatus` and the projection has two fields.
 
-### 24.2. Logical plan
+### 24.2. Logical Plan
 
 ~~~text
 Scan(Customers)
@@ -815,7 +815,7 @@ Scan(Customers)
   -> Project(customerId, name)
 ~~~
 
-### 24.3. SQL executor
+### 24.3. SQL Executor
 
 ~~~sql
 SELECT customer_id, name
@@ -823,7 +823,7 @@ FROM customers
 WHERE status = :active_status
 ~~~
 
-### 24.4. In-memory executor
+### 24.4. In-Memory Executor
 
 ~~~text
 for customer in customers:
@@ -833,24 +833,24 @@ for customer in customers:
 
 ### 24.5. Contract
 
-Cả hai executor cần giữ semantics về:
+Both executors must preserve semantics for:
 
-- ACTIVE comparison.
-- Null status.
-- Projection type.
-- Ordering nếu DSL có yêu cầu ordering.
-- Authorization và tenant policy.
+- `ACTIVE` comparison.
+- `Null` status.
+- Projection types.
+- Ordering if the DSL requires ordering.
+- Authorization and tenant policies.
 
-Nếu một backend không hỗ trợ semantics cần thiết, planner phải từ chối hoặc dùng strategy khác đã được kiểm chứng.
+If a backend does not support required semantics, the planner must reject it or choose another verified strategy.
 
-### 24.6. Test
+### 24.6. Testing
 
-Chạy cùng fixture qua SQL adapter và in-memory adapter, so sánh kết quả theo contract. Integration test xác nhận SQL parameter binding và schema mapping thực tế.
+Run the same fixture through both the SQL adapter and the in-memory adapter and compare results against the contract. Integration tests verify SQL parameter binding and actual schema mapping.
 
-## 25. Kết luận
+## 25. Conclusion
 
-Tách mô tả và thực thi là mẫu thiết kế giúp DSL biểu đạt ý định bằng mô hình ổn định, trong khi compiler, planner, executor và adapter chịu trách nhiệm biến mô tả thành hành vi trên môi trường cụ thể. Nó tạo điều kiện cho nhiều backend, dry-run, explain, test độc lập, authorization tập trung và version hóa definition.
+Separating description and execution is a design pattern that lets a DSL express intent through a stable model while compilers, planners, executors, and adapters translate that description into behavior in concrete environments. It enables multiple backends, dry-runs, explainability, independent testing, centralized authorization, and versioned definitions.
 
-Một kiến trúc phù hợp thường có source DSL, AST/IR, semantic validation, planner và execution adapter. Không phải mọi DSL đều cần đầy đủ các tầng; mức tách nên dựa trên số backend, độ phức tạp, yêu cầu kiểm thử và vòng đời definition.
+A sound architecture typically includes DSL source, AST/IR, semantic validation, a planner, and execution adapters. Not every DSL requires every layer; the degree of separation should reflect the number of backends, complexity, testing requirements, and definition lifecycle.
 
-Điều quan trọng nhất là giữ semantics ở một nơi có thẩm quyền và yêu cầu mọi executor tuân thủ cùng contract. Khi có capability khác nhau, hãy công bố giới hạn thay vì che giấu khác biệt. Kết hợp contract test, integration test, versioning và observability giúp mô tả vẫn dễ đọc trong khi execution có thể thay đổi theo nhu cầu của hệ thống.
+Above all, keep semantics in one authoritative place and require all executors to follow the same contract. When capabilities differ, declare limits explicitly instead of hiding differences. Combining contract tests, integration tests, versioning, and observability keeps descriptions readable while allowing execution to evolve with system needs.

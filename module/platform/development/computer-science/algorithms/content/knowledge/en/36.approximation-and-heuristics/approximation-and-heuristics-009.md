@@ -1,151 +1,151 @@
-# Ủ mô phỏng (simulated annealing) và lịch giảm nhiệt
+# Simulated Annealing and Cooling Schedules
 
-**Ủ mô phỏng** (*simulated annealing*, SA) là một phương pháp tìm kiếm cục bộ ngẫu nhiên dành cho bài toán tối ưu, đặc biệt hữu ích khi không gian phương án quá lớn để duyệt toàn bộ. Khác với tìm kiếm tham lam chỉ nhận bước cải thiện, SA **đôi lúc chấp nhận bước làm lời giải xấu hơn** theo xác suất phụ thuộc vào độ xấu đi và một tham số gọi là **nhiệt độ** `T`. Khi nhiệt độ cao, thuật toán khám phá linh hoạt; khi nhiệt độ giảm, thuật toán dần ưu tiên khai thác vùng nghiệm tốt đã tìm.
+**Simulated annealing** (SA) is a randomized local search method for optimization problems, especially useful when the solution space is far too large to search exhaustively. Unlike greedy search that accepts only improving steps, SA **occasionally accepts steps that worsen the solution** with a probability depending on the degradation and a parameter called **temperature** `T`. At high temperature, the algorithm explores broadly; as temperature decreases, the algorithm gradually shifts toward exploiting good regions already found.
 
-Phần khó không chỉ là viết `exp(-delta/T)`. Một cài đặt đúng cần xác định **hàm mục tiêu**, **láng giềng hợp lệ**, **phân phối đề xuất**, **quy tắc chấp nhận**, **lịch giảm nhiệt** (*cooling schedule*), **ngân sách thời gian**, cách ghi nhớ **nghiệm tốt nhất từng gặp** và cách **đánh giá chất lượng mà không nhầm thực nghiệm với bảo đảm tối ưu**.
+The hard part is not merely writing `exp(-delta/T)`. A proper implementation must define the **objective function**, **valid neighborhood**, **proposal distribution**, **acceptance rule**, **cooling schedule**, **time/step budget**, tracking the **best solution seen so far**, and **evaluating quality without confusing empirical runs with optimality guarantees**.
 
-Bài thuộc chủ đề **Xấp xỉ và kinh nghiệm**. Ví dụ xuyên suốt là bài toán người du lịch **TSP** trên 9 thành phố, khoảng cách Manhattan, với phép hoán đổi hai vị trí trong hành trình. Chương trình Java 17+ chạy đầy đủ hai lịch **geometric** và **linear**, kiểm tra bằng **oracle vét cạn 40.320 thứ tự thăm** cùng các bài kiểm thử tái lập. Ví dụ cho thấy cả hai lịch có thể tìm nghiệm tối ưu trên một instance nhỏ, nhưng **không được suy ra SA bảo đảm tìm nghiệm tối ưu trên mọi instance**.
+This lesson belongs to **Approximation and Heuristics**. The running example is the **Traveling Salesperson Problem (TSP)** on 9 cities with Manhattan distance and two-position swap moves. The Java 17+ program runs both **geometric** and **linear** cooling schedules, checks against a **40,320-tour brute-force oracle**, and includes reproducible test suites. The example shows both schedules can find the optimal tour on a small instance, yet **one must never infer that SA guarantees optimality on all instances**.
 
-## 1. Mô hình tối ưu và trạng thái
+## 1. Optimization Model and States
 
-Cho một không gian trạng thái hữu hạn `S` gồm các nghiệm khả thi. Cần giải:
+Given a finite state space `S` of feasible solutions. We want to solve:
 
 ```text
-minimize E(s),  s thuộc S.
+minimize E(s),  s in S.
 ```
 
-`E(s)` thường được gọi là **năng lượng** (*energy*) hoặc **hàm chi phí** (*objective*). Nếu bài toán cần **maximize score(s)**, có thể chuyển sang `E(s)=-score(s)` để dùng quy tắc minimization một cách nhất quán.
+`E(s)` is often called the **energy** or **cost function** (*objective*). If a problem requires **maximizing score(s)**, one can convert it to `E(s)=-score(s)` to use the minimization rule consistently.
 
-Ví dụ:
+Examples:
 
-| Bài toán | Trạng thái s | Năng lượng E(s) | Láng giềng |
+| Problem | State s | Energy E(s) | Neighborhood |
 | --- | --- | --- | --- |
-| TSP | Một hoán vị thành phố | Tổng độ dài tour đóng | Đổi hai vị trí, đảo một đoạn (2-opt) |
-| Lập lịch | Phân công công việc | Tổng độ trễ/phạt | Đổi thứ tự, chuyển công việc |
-| Phân hoạch đồ thị | Gán nhóm cho đỉnh | Chi phí cạnh cắt/phạt | Di chuyển một đỉnh sang nhóm khác |
-| Bố trí vị trí | Ánh xạ đối tượng vào ô | Tổng khoảng cách/phạt | Hoán đổi hai đối tượng |
+| TSP | A city permutation | Total closed tour length | Swap two positions, reverse a segment (2-opt) |
+| Scheduling | Job assignment | Total tardiness / penalties | Reorder jobs, move a job |
+| Graph partitioning | Group assignment of vertices | Cut edge cost / penalties | Move a vertex to another group |
+| Facility layout | Mapping objects to slots | Total distance / penalties | Swap two objects |
 
-**Quan trọng:** Trạng thái phải đáp ứng ràng buộc, hoặc cơ chế tạo láng giềng/repair phải quản lý ràng buộc rõ ràng. Nếu hàm `neighbor(s)` sinh trạng thái không hợp lệ nhưng vẫn tính năng lượng và nhận, thuật toán có thể trả một “nghiệm tốt” không giải bài toán ban đầu.
+**Important:** States must satisfy constraints, or the neighbor generator / repair step must handle constraints explicitly. If `neighbor(s)` produces an invalid state yet evaluates energy and accepts it, the algorithm can return a “good solution” that does not solve the original problem.
 
-### 1.1. Láng giềng và cấu trúc không gian tìm kiếm
+### 1.1. Neighborhoods and Search-Space Structure
 
-Một phép biến đổi từ trạng thái s sang s' được gọi là **move**; tập các s' tạo được từ s là **láng giềng** `N(s)`. Với TSP, đổi hai vị trí là một move đơn giản: nó giữ đúng mỗi thành phố xuất hiện một lần, không làm hỏng tính hợp lệ của tour.
+A transition from state s to s' is a **move**; the set of s' reachable from s is the **neighborhood** `N(s)`. For TSP, swapping two positions is a simple move: it preserves each city appearing once, keeping tour validity intact.
 
-Các câu hỏi cần trả lời trước khi viết SA:
+Questions to answer before writing SA:
 
-- Move có **giữ tính khả thi** không?
-- Có thể đi từ mọi nghiệm tới mọi nghiệm khác bằng hữu hạn move không (không gian láng giềng **liên thông**)?
-- Phân phối chọn move có **đối xứng** không? Nếu không, công thức Metropolis đơn giản có thể cần điều chỉnh để bảo đảm một phân phối cân bằng mong muốn.
-- Một move tốn bao nhiêu thời gian để cập nhật chi phí?
-- Có cần giữ một điểm xuất phát cố định để tránh biểu diễn trùng do quay vòng tour?
+- Does the move **preserve feasibility**?
+- Can we reach every solution from every other solution in finitely many moves (is the neighborhood space **connected**)?
+- Is the move proposal distribution **symmetric**? If not, the simple Metropolis formula may need adjustment to target a desired equilibrium distribution.
+- How fast can cost be updated after a move?
+- Should a starting city be anchored to avoid duplicate representations from tour rotations?
 
-Ở chương trình mẫu, thành phố `0` luôn đứng đầu; mọi move **hoán đổi hai vị trí khác nhau trong các chỉ số từ 1 đến n−1**. Phép hoán đổi giữ nguyên một hoán vị và có thể sinh mọi thứ tự thăm còn lại qua một chuỗi hoán đổi, nên láng giềng liên thông trong không gian tour neo tại 0.
+In the sample program, city `0` is always placed first; every move **swaps two distinct positions among indices 1 to n−1**. Swapping preserves permutations and can generate every remaining visiting order via a sequence of swaps, so the neighborhood is connected over tours anchored at 0.
 
-## 2. Quy tắc chấp nhận Metropolis
+## 2. The Metropolis Acceptance Rule
 
-Tại bước t, trạng thái hiện tại s, một move tạo ứng viên s'. Đặt:
+At step t, from current state s, a move proposes candidate s'. Set:
 
 ```text
 delta = E(s') - E(s).
 ```
 
-Với bài toán **minimize** và nhiệt độ dương `T>0`:
+For **minimization** and positive temperature `T>0`:
 
 ```text
-Nếu delta <= 0: chấp nhận s' với xác suất 1.
+If delta <= 0: accept s' with probability 1.
 
-Nếu delta > 0:
-  chấp nhận s' với xác suất
+If delta > 0:
+  accept s' with probability
   p = exp(-delta/T).
 ```
 
-Tức là:
+That is:
 
 ```text
 accept(s -> s', T) = min(1, exp(-(E(s')-E(s))/T)).
 ```
 
-Đối với `delta<=0`, có thể trực tiếp trả true mà không gọi exp để tránh các bất tiện số học. Đối với `delta>0`, lấy `u` ngẫu nhiên đều trong `[0,1)` rồi nhận move khi `u<p`.
+For `delta<=0`, we can directly return `true` without calling `exp` to avoid numerical issues. For `delta>0`, draw `u` uniformly from `[0,1)` and accept when `u<p`.
 
-### 2.1. Vì sao đôi lúc chấp nhận một bước tệ hơn?
+### 2.1. Why Sometimes Accept a Worse Step?
 
-Một tìm kiếm tham lam có thể mắc tại **cực tiểu cục bộ**: không láng giềng nào tốt hơn, dù ở một nơi khác có nghiệm tốt hơn. Để thoát khỏi vùng đó, thuật toán có thể phải **tạm tăng chi phí** trước khi đi xuống một vùng sâu hơn. Với T cao, SA sẵn sàng nhận nhiều bước tăng chi phí; với T thấp, nó ngày càng giống tham lam.
+Greedy search can get stuck at a **local minimum**: no neighbor is better, even though a better solution exists elsewhere. To escape that basin, the algorithm may have to **temporarily increase cost** before descending into a deeper valley. At high T, SA readily accepts uphill moves; at low T, it behaves increasingly greedily.
 
-Đây là **chiến lược khám phá**, không phải một bảo đảm tự động: nếu các move không kết nối được không gian, hoặc lịch làm lạnh quá nhanh trước khi vượt rào cản năng lượng, thuật toán vẫn có thể bị kẹt.
+This is an **exploration strategy**, not an automatic guarantee: if moves do not connect the space, or cooling is too fast before crossing energy barriers, the algorithm can still get trapped.
 
-### 2.2. Ví dụ tính xác suất
+### 2.2. Probability Calculation Examples
 
-Với `delta=4`:
+For `delta=4`:
 
-| Nhiệt độ T | Xác suất chấp nhận tăng chi phí `exp(-4/T)` |
+| Temperature T | Acceptance probability for uphill move `exp(-4/T)` |
 | ---: | ---: |
-| 8 | Khoảng `0.606531` |
-| 2 | Khoảng `0.135335` |
-| 1 | Khoảng `0.018316` |
-| 0.5 | Khoảng `0.000335` |
+| 8 | About `0.606531` |
+| 2 | About `0.135335` |
+| 1 | About `0.018316` |
+| 0.5 | About `0.000335` |
 
-Khi **delta lớn hơn**, xác suất nhận nhỏ hơn tại cùng T; khi **T lớn hơn**, xác suất nhận lớn hơn đối với cùng `delta>0`.
+When **delta is larger**, acceptance probability is smaller at the same T; when **T is larger**, acceptance probability is larger for the same `delta>0`.
 
-Nếu `delta=0`, move ngang bằng được chấp nhận. Nếu `delta<0`, move cải thiện được chấp nhận chắc chắn. **Không được dùng `exp(+delta/T)`** cho bài toán minimization; dấu đảo sẽ làm tăng xác suất nhận move xấu và làm công thức vượt 1 nếu không chặn.
+If `delta=0`, equal-cost moves are accepted. If `delta<0`, improving moves are accepted deterministically. **Never use `exp(+delta/T)`** for minimization; flipping the sign raises the probability of accepting bad moves and exceeds 1 if uncapped.
 
-### 2.3. Đặt T=0 phải có nhánh riêng
+### 2.3. Setting T=0 Requires a Separate Branch
 
-Công thức dùng T **dương**. Trong chương trình, `Tmin=0.1` nên không có chia cho 0. Nếu một thuật toán muốn chuyển sang tối ưu tham lam khi nhiệt độ chạm 0, phải định nghĩa rõ:
+The formula uses **positive** T. In the program, `Tmin=0.1` so division by 0 never occurs. If an algorithm wants to switch to greedy optimization when temperature reaches 0, define it explicitly:
 
 ```text
 T <= 0:
   accept if delta<=0; otherwise reject.
 ```
 
-Không gọi `Math.exp(-delta/0)` rồi mong hành vi trên NaN/Infinity là một thiết kế tốt. Dùng một `Tmin>0` và kết thúc sau một số bước đã định thường đơn giản hơn.
+Calling `Math.exp(-delta/0)` and relying on NaN/Infinity behavior is poor design. Using a positive `Tmin>0` and stopping after a fixed step count is simpler.
 
-## 3. Trạng thái hiện tại khác nghiệm tốt nhất từng thấy
+## 3. Current State vs. Best-Seen Solution
 
-SA lưu ít nhất hai khái niệm:
+SA tracks at least two distinct states:
 
 ```text
-current: trạng thái đang được di chuyển
-best: nghiệm có chi phí thấp nhất từng gặp
+current: the state currently being moved
+best: the lowest-cost solution encountered so far
 ```
 
-Vì thuật toán **có thể nhận move xấu hơn**, sau một số bước:
+Because the algorithm **can accept worse moves**, after some steps:
 
 ```text
 E(current) > E(best).
 ```
 
-Nếu chỉ trả `current` cuối cùng, bạn có thể **đánh mất một nghiệm tốt đã tìm được từ trước**. Do đó mỗi khi nhận một trạng thái có năng lượng thấp hơn best, cần **sao chép** nghiệm vào `best` và ghi chi phí tương ứng.
+Returning only the final `current` can **lose a better solution found earlier**. Therefore, whenever an accepted state has lower energy than `best`, **clone** the solution into `best` and record its cost.
 
-**Bất biến:**
+**Invariants:**
 
 ```text
 E(best) <= E(current)
 E(best) <= E(initial)
 ```
 
-với quy ước best được cập nhật khi tìm được nghiệm tốt hơn. `bestCost` là một **cận trên** đối với giá trị tối ưu của bài toán minimize, vì nó là chi phí của một nghiệm khả thi đã tìm được. Nó **không phải** cận dưới và không tự chứng minh khoảng cách tới tối ưu.
+assuming `best` is updated whenever a better solution is found. `bestCost` is an **upper bound** on the optimal value for minimization, since it is the cost of an actual feasible solution found. It is **not** a lower bound and does not by itself prove proximity to optimum.
 
-### 3.1. Revert đúng khi từ chối
+### 3.1. Reverting Properly on Rejection
 
-Đối với phép swap trực tiếp trên một mảng:
+For an in-place swap on an array:
 
-1. Hoán đổi hai vị trí trong `current`.
-2. Tính `candidateCost`.
-3. Quyết định nhận hoặc từ chối theo delta/T.
-4. Nếu **nhận**: cập nhật `currentCost`, và `best` nếu tốt hơn.
-5. Nếu **từ chối**: **swap lại** để trả mảng về trạng thái trước move.
+1. Swap two positions in `current`.
+2. Compute `candidateCost`.
+3. Decide accept or reject using delta/T.
+4. If **accepted**: update `currentCost`, and `best` if improved.
+5. If **rejected**: **swap back** to restore the array to its pre-move state.
 
-Quên bước 5 sẽ khiến dữ liệu thực tế đã đổi dù chi phí/biến `current` vẫn ghi trạng thái cũ, phá hỏng kết quả. Chương trình Java ở dưới kiểm tra lại `cost(current)` và `cost(best)` để phát hiện lỗi này.
+Forgetting step 5 mutates the array while leaving `currentCost` at the old value, corrupting everything afterward. The Java program below re-checks `cost(current)` and `cost(best)` to catch this bug.
 
-## 4. “Nhiệt độ” không phải một đơn vị vật lý tùy ý
+## 4. “Temperature” Is Not an Arbitrary Physical Unit
 
-T trong SA là tham số số học có **cùng thang đo với delta của hàm mục tiêu**: với `p=exp(-delta/T)`, thương `delta/T` phải vô thứ nguyên. Nếu nhân tất cả chi phí với 100 nhưng giữ nguyên T, các xác suất chấp nhận thay đổi mạnh.
+T in SA is a numerical parameter on the **same scale as objective deltas**: in `p=exp(-delta/T)`, the ratio `delta/T` must be dimensionless. Multiplying all costs by 100 while keeping T fixed drastically changes acceptance probabilities.
 
-Ví dụ năng lượng là tổng **mét đường đi**, T có thang đo tương ứng với mét. Nếu năng lượng là **số vi phạm quy tắc**, T cần được hiệu chỉnh theo mức thay đổi số vi phạm. Không sao chép `T0=100` từ một bài khác rồi mặc định phù hợp.
+For instance, if energy is total **meters of path**, T scales with meters. If energy is **constraint violation count**, T must be calibrated to typical violation changes. Never copy `T0=100` from another problem assuming it fits.
 
-### 4.1. Hiệu chỉnh T0 từ mức tăng chi phí điển hình
+### 4.1. Calibrating T0 from Typical Cost Increases
 
-Giả sử một move xấu đi có mức tăng điển hình `delta0>0`, ta muốn xác suất chấp nhận lúc bắt đầu xấp xỉ `p0`, với `0<p0<1`:
+Suppose a typical uphill move increases cost by `delta0>0` and we want an initial acceptance probability around `p0`, with `0<p0<1`:
 
 ```text
 p0 = exp(-delta0/T0)
@@ -155,7 +155,7 @@ ln(p0) = -delta0/T0
 T0 = -delta0/ln(p0).
 ```
 
-Với:
+With:
 
 ```text
 delta0=8, p0=0.8
@@ -164,31 +164,31 @@ T0 = -8/ln(0.8)
    ≈ 35.851.
 ```
 
-Ở nhiệt độ này, **move cụ thể tăng đúng 8 đơn vị** được nhận với xác suất 0.8. Nó không có nghĩa **80% mọi move** được nhận: tỷ lệ nhận tổng thể còn phụ thuộc phân phối delta, số move cải thiện/ngang bằng, và trạng thái hiện tại.
+At this temperature, **a specific move increasing cost by exactly 8** is accepted with probability 0.8. It does not mean **80% of all moves** are accepted: overall acceptance also depends on the delta distribution, improving/neutral moves, and the current state.
 
-**Cách chọn delta0:** Có thể lấy mẫu các move hợp lệ từ vài trạng thái ban đầu, tính các delta dương, rồi chọn một thống kê như trung vị hoặc một phân vị phù hợp. Nếu gần như không có move tăng chi phí, cách hiệu chỉnh này không có dữ liệu đủ; cần chọn quy tắc khác.
+**Choosing delta0:** one can sample valid moves from several initial states, inspect positive deltas, and pick a statistic like the median or a percentile. If almost no uphill moves exist, this calibration lacks data and another rule is needed.
 
-## 5. Lịch giảm nhiệt là gì?
+## 5. What Is a Cooling Schedule?
 
-**Cooling schedule** là hàm cho biết nhiệt độ `T(t)` ở bước t. Một lịch cần nêu rõ:
+A **cooling schedule** is a function specifying temperature `T(t)` at step t. A schedule must specify:
 
-- `T0`: nhiệt độ bắt đầu;
-- `Tmin`: nhiệt độ kết thúc, thường **dương**;
-- `N`: tổng số lần **đề xuất move** hoặc số mức nhiệt nhân số move mỗi mức;
-- Công thức `T(t)` hoặc quy tắc điều chỉnh theo quan sát;
-- Tiêu chí dừng và chính sách có **hâm nóng** (*reheating*) hay không.
+- `T0`: starting temperature;
+- `Tmin`: ending temperature, usually **positive**;
+- `N`: total number of **move proposals**, or number of temperature levels times moves per level;
+- Formula `T(t)` or observation-driven adjustment rule;
+- Stopping criterion and whether **reheating** is used.
 
-Hai chương trình cùng ghi “alpha=0.99” vẫn có thể hành xử khác nếu một chương trình giảm nhiệt **mỗi move** còn chương trình kia giảm **mỗi 100 move**.
+Two programs both saying “alpha=0.99” can behave completely differently if one cools **every move** while the other cools **every 100 moves**.
 
-### 5.1. Lịch hình học (geometric cooling)
+### 5.1. Geometric Cooling
 
-Cách thường dùng:
+Common form:
 
 ```text
 T(t) = T0 * alpha^t,  0<alpha<1.
 ```
 
-Nếu có chính xác `N>=2` bước, đánh chỉ số `t=0..N−1`, muốn bước đầu là T0 và bước cuối là Tmin, chọn:
+With exact step count `N>=2` indexed `t=0..N−1`, wanting step 0 at T0 and the final step at Tmin, pick:
 
 ```text
 alpha = (Tmin/T0)^(1/(N-1)).
@@ -196,9 +196,9 @@ alpha = (Tmin/T0)^(1/(N-1)).
 T(t) = T0 * exp( ln(Tmin/T0) * t/(N-1) ).
 ```
 
-Đây là công thức dùng trong Java. T(t) luôn dương, giảm đều theo **tỷ lệ nhân**, chứ không giảm một lượng tuyệt đối cố định mỗi bước.
+This is the formula used in Java. `T(t)` stays positive, shrinking by a constant **multiplicative factor** rather than subtracting a fixed amount each step.
 
-**Ví dụ:** `T0=100`, `Tmin=1`, `N=5`:
+**Example:** `T0=100`, `Tmin=1`, `N=5`:
 
 ```text
 alpha=(1/100)^(1/4) ≈ 0.316228.
@@ -210,18 +210,18 @@ T(3)≈3.162
 T(4)=1.
 ```
 
-### 5.2. Lịch tuyến tính (linear cooling)
+### 5.2. Linear Cooling
 
-Với cùng giới hạn đầu và cuối:
+With the same endpoints:
 
 ```text
 T(t) = T0 + (Tmin-T0)*t/(N-1),
 t=0..N-1.
 ```
 
-Độ giảm tuyệt đối mỗi bước là `(T0−Tmin)/(N−1)`. Nếu người viết để `T(t)=T0−beta*t` mà không giới hạn số bước, T có thể âm; khi ấy cần dừng hoặc clamp theo hợp đồng. Trong ví dụ Java, bước cuối **đúng Tmin dương** nên không xảy ra T âm.
+The absolute drop per step is `(T0−Tmin)/(N−1)`. Writing `T(t)=T0−beta*t` without bounding steps can let T go negative, requiring stopping or clamping by contract. In the Java example, the last step lands **exactly at positive Tmin**, so negative T never occurs.
 
-**Ví dụ:** `T0=100`, `Tmin=1`, `N=5`:
+**Example:** `T0=100`, `Tmin=1`, `N=5`:
 
 ```text
 T(0)=100
@@ -231,45 +231,45 @@ T(3)=25.75
 T(4)=1.
 ```
 
-Dù cùng `T0`, `Tmin`, `N`, hình học và tuyến tính **không có nhiệt độ giữa kỳ giống nhau**. Với `T0>>Tmin`, lịch tuyến tính thường giữ nhiệt cao hơn ở phần lớn giai đoạn giữa so với lịch hình học hiệu chỉnh cùng endpoints.
+Even with identical `T0`, `Tmin`, `N`, geometric and linear cooling **do not share intermediate temperatures**. When `T0>>Tmin`, linear cooling stays warmer across most of the middle phase than geometric cooling matched to the same endpoints.
 
-### 5.3. Lịch logarithmic
+### 5.3. Logarithmic Cooling
 
-Một dạng lịch chậm thường được thảo luận trong phân tích lý thuyết:
+A slow schedule often discussed in theory:
 
 ```text
 T(t)=c/log(t+t0)
 ```
 
-với `t0>1`, `c>0`. Nó giảm rất chậm khi t lớn. Một số **định lý hội tụ tiệm cận** của simulated annealing trên không gian hữu hạn sử dụng lịch giảm nhiệt cỡ `c/log(t)`, với điều kiện về kết nối trạng thái, xác suất đề xuất, **hằng số c đủ lớn so với rào cản năng lượng**, và mô hình chuỗi Markov thích hợp.
+with `t0>1`, `c>0`. It decays very slowly as t grows. Certain **asymptotic convergence theorems** for simulated annealing on finite state spaces use cooling schedules around `c/log(t)`, subject to assumptions on state connectivity, proposal probabilities, **constant c sufficiently large relative to energy barriers**, and appropriate Markov chain properties.
 
-**Không được** viết “lịch log luôn tìm tối ưu sau N bước”. Định lý liên quan tới **giới hạn khi thời gian tiến tới vô hạn**, dưới giả thiết toán học cụ thể; không đem lại một deadline hữu hạn thực dụng và không tự áp dụng với mọi c hay mọi neighborhood.
+**Never** write “log cooling always finds the optimum in N steps”. Those theorems concern the **limit as time approaches infinity** under specific mathematical hypotheses; they give no practical finite deadline and do not apply automatically to arbitrary c or neighborhoods.
 
-### 5.4. Lịch nhiều mức nhiệt, thích nghi và hâm nóng
+### 5.4. Multi-Level, Adaptive, and Reheating Schedules
 
-Các biến thể thực tế có thể:
+Practical variants may:
 
-- Giữ một nhiệt độ trong L move để thực hiện nhiều bước tại cùng T, rồi mới giảm.
-- Thử **tăng L** khi T thấp để tìm kỹ vùng nghiệm.
-- Theo dõi tỷ lệ nhận move xấu để hiệu chỉnh nhịp giảm nhiệt.
-- **Reheat** khi không cải thiện sau một số bước, rồi tiếp tục giảm.
-- Dùng nhiều lần khởi tạo ngẫu nhiên (*multi-start*) và giữ best toàn cục.
-- Thử nhiều loại neighborhood: swap, insert, reverse, 2-opt.
+- Hold temperature constant for L moves before cooling.
+- Try **increasing L** at low T to search promising regions thoroughly.
+- Monitor uphill acceptance rate to adjust cooling speed.
+- **Reheat** after L steps without improvement, then resume cooling.
+- Use multiple random starts (*multi-start*) and keep the global best.
+- Mix multiple neighborhoods: swap, insert, reverse, 2-opt.
 
-Những chiến lược này có thể hiệu quả với bài toán cụ thể, nhưng **không có một bộ tham số tối ưu cho mọi bài**. Khi dùng adaptive schedule, cần mô tả rõ biến phản hồi, giới hạn thay đổi và điều kiện dừng; không thể suy trực tiếp tính chất của lịch hình học cố định cho lịch thích nghi.
+These strategies can work well on specific problems, yet **no parameter set is optimal for all problems**. With an adaptive schedule, document feedback variables, adjustment bounds, and stopping rules; properties of fixed geometric schedules do not carry over directly to adaptive ones.
 
-## 6. Chọn lịch nhiệt theo ngân sách
+## 6. Choosing a Schedule Under a Budget
 
-Giả sử chỉ được phép `N=2000` đề xuất move. Cần lựa chọn:
+Suppose the budget allows only `N=2000` move proposals. One must choose:
 
-1. **Thước đo chi phí:** một đề xuất move có độ phức tạp bao nhiêu?
-2. **T0:** đủ cao để tạo xác suất vượt rào cản cần thiết, nhưng không quá cao khiến duyệt ngẫu nhiên vô ích.
-3. **Tmin:** đủ thấp để gần hành vi tham lam, vẫn dương nếu dùng công thức Metropolis thông thường.
-4. **N:** cân bằng chất lượng và thời gian thực thi.
-5. **Lịch:** geometric thường giảm mạnh trong miền nhiệt thấp; linear giữ nhiệt tương đối cao tới muộn hơn khi hai endpoint cách xa.
-6. **Số lần restart và seed:** một nghiệm duy nhất dễ bị ảnh hưởng bởi vùng khởi tạo. Có thể chạy nhiều seed nếu thời gian cho phép.
+1. **Cost evaluation complexity:** how expensive is one move proposal?
+2. **T0:** high enough to cross necessary barriers, not so high as to waste budget on random walking.
+3. **Tmin:** low enough to approximate greedy descent, still positive for standard Metropolis.
+4. **N:** balance solution quality and execution time.
+5. **Schedule:** geometric drops rapidly into low temperatures; linear stays relatively hot until late when endpoints are far apart.
+6. **Restart count and seeds:** a single run depends strongly on its initial basin. Run multiple seeds when time permits.
 
-Với bài TSP mẫu:
+For the sample TSP instance:
 
 ```text
 delta0 = 8
@@ -281,35 +281,35 @@ N = 2000
 t = 0 ... 1999
 ```
 
-Ở bước 1000, nhiệt độ minh họa:
+At midpoint step 1000, illustrative temperatures:
 
 ```text
 GEOMETRIC ≈ 1.891
 LINEAR    ≈ 17.967.
 ```
 
-Vì tuyến tính còn nóng hơn rất nhiều ở giữa quá trình, các move tăng năng lượng có thể được chấp nhận nhiều hơn tại cùng delta. Đây là **hệ quả của hai công thức**, không phải khẳng định lịch tuyến tính luôn tốt hơn; một lịch giữ nhiệt quá cao còn có thể đi loanh quanh và làm nghiệm cuối kém, dù best-so-far vẫn được giữ.
+Because linear cooling stays much hotter midway, uphill moves are accepted more often for the same delta. That is a **consequence of the two formulas**, not a claim that linear cooling is always better; staying too hot can wander randomly and hurt the final state, even though best-so-far is preserved.
 
-### 6.1. Đừng chọn alpha mà bỏ N
+### 6.1. Do Not Pick Alpha Without Considering N
 
-Nếu geometric dùng `alpha=0.99`:
+If geometric cooling uses `alpha=0.99`:
 
 ```text
 T(100)=T0*0.99^100 ≈ 0.366*T0
 T(1000)=T0*0.99^1000 ≈ 0.000043*T0.
 ```
 
-Một lịch như thế có thể đông cứng gần như hoàn toàn trước khi hết ngân sách 10.000 bước. Ngược lại `alpha=0.9999` giữ nhiệt rất cao sau 1.000 bước. Vì thế nên **thiết kế từ T0, Tmin, N**, rồi suy alpha, thay vì bê nguyên alpha từ ví dụ không liên quan.
+Such a schedule freezes almost completely long before a 10,000-step budget ends. Conversely, `alpha=0.9999` stays very hot after 1,000 steps. Therefore **design from T0, Tmin, N** and derive alpha, instead of copying alpha from an unrelated example.
 
-## 7. Ví dụ TSP: trạng thái, năng lượng và neighbor
+## 7. TSP Example: State, Energy, and Neighbors
 
-Cho n thành phố với tọa độ nguyên `(x_i,y_i)` và khoảng cách **Manhattan**:
+Given n cities with integer coordinates `(x_i,y_i)` and **Manhattan** distance:
 
 ```text
 d(i,j)=|x_i-x_j|+|y_i-y_j|.
 ```
 
-Trạng thái là một hoán vị `tour=[v0,v1,...,v(n-1)]`; tour **đóng vòng** nên phải cộng cạnh cuối về thành phố đầu:
+A state is a permutation `tour=[v0,v1,...,v(n-1)]`; the tour is **closed**, so the return edge to the first city must be included:
 
 ```text
 E(tour) =
@@ -317,7 +317,7 @@ E(tour) =
     d(v(n-2),v(n-1))+d(v(n-1),v0).
 ```
 
-Ví dụ 4 thành phố tạo hình vuông cạnh 2:
+4-city square of side 2 example:
 
 ```text
 (0,0),(2,0),(2,2),(0,2)
@@ -329,40 +329,40 @@ Tour [0,2,1,3]:
   4+2+4+2 = 12.
 ```
 
-Nếu quên cạnh quay về điểm xuất phát, thuật toán tối ưu **Hamiltonian path**, không phải tour TSP. Điều này thay đổi bài toán.
+Forgetting the return edge optimizes a **Hamiltonian path**, not a TSP tour—changing the problem.
 
-### 7.1. Giữ thành phố 0 cố định
+### 7.1. Anchoring City 0
 
-Một chu trình không có điểm bắt đầu hình học duy nhất. Mã luôn đặt thành phố **0 ở vị trí đầu** để tránh biểu diễn lặp do quay chu trình. Vì khoảng cách Manhattan đối xứng, đi ngược hướng cũng có cùng chi phí; mã **không loại** đối xứng hướng ngược, nhưng điều đó không làm sai nghiệm, chỉ lặp một số tour tương đương trong oracle vét cạn.
+A cycle has no unique geometric starting city. The code always anchors **city 0 at index 0** to avoid cyclic-shift duplicates. Because Manhattan distance is symmetric, reversing a tour yields the same cost; the code **does not eliminate** reversal duplicates, which causes no error and simply checks equivalent tours in the brute-force oracle.
 
-Với n=9, sau khi cố định thành phố 0 còn:
+For n=9, after anchoring city 0 there remain:
 
 ```text
 (n-1)! = 8! = 40320
 ```
 
-thứ tự thăm các thành phố khác. Mã vét cạn tất cả để biết **optimum thật sự** của instance nhỏ. Trên n lớn, `(n-1)!` trở nên không thể chấp nhận, nên simulated annealing chỉ là phương pháp tìm một nghiệm tốt theo ngân sách.
+visiting orders. The code enumerates all of them to get the **true optimum** for the small instance. For large n, `(n-1)!` is prohibitive, so simulated annealing serves to find a good solution within budget.
 
-### 7.2. Move swap hai chỉ số khác nhau
+### 7.2. Swapping Two Distinct Indices
 
-Mã chọn đều hai **chỉ số khác nhau** trong 1..n−1, rồi đổi vị trí. Move này:
+The code picks two **distinct indices** uniformly in `1..n−1` and swaps them. This move:
 
-- Không đổi độ dài mảng.
-- Không làm mất hoặc lặp thành phố.
-- Không đổi vị trí đầu tiên 0.
-- Đảo move bằng chính phép swap ấy để backtrack khi từ chối.
-- Có phân phối đề xuất đối xứng giữa hai tour kề nhau theo phép swap.
-- Có thể kết nối mọi hoán vị của n−1 vị trí qua một chuỗi swap.
+- Keeps array length unchanged.
+- Never drops or duplicates a city.
+- Keeps city 0 anchored at index 0.
+- Undoes itself with the exact same swap on rejection.
+- Has a symmetric proposal distribution between swap-adjacent tours.
+- Connects all permutations of the n−1 positions via sequences of swaps.
 
-Vì n≥3, luôn có ít nhất hai vị trí khác nhau để đổi. Cách chọn trong Java lấy `i` đều từ 1..n−1, sau đó lấy `j` đều trong **các vị trí còn lại**; tránh vòng lặp “rút cho tới khi j≠i” nhưng vẫn có phân phối cặp vị trí hợp lệ.
+Since n≥3, there are always at least two distinct positions to swap. Java picks `i` uniformly from `1..n−1`, then `j` uniformly among the **remaining positions**, avoiding a “retry until j≠i” loop while keeping a uniform valid pair distribution.
 
-### 7.3. Swap khác 2-opt
+### 7.3. Swap vs. 2-opt
 
-**Swap** hoán đổi hai thành phố trong thứ tự thăm. **2-opt** chọn hai cạnh rồi đảo một đoạn thứ tự để loại giao cắt/tái nối tour. Hai neighborhood khác nhau có cảnh quan tối ưu cục bộ khác nhau; **không dùng công thức delta của 2-opt** cho swap.
+**Swap** exchanges two cities in the visiting order. **2-opt** picks two edges and reverses a segment to uncross/reconnect the tour. Different neighborhoods yield different local landscapes; **do not apply 2-opt's delta formula** to swap moves.
 
-Chương trình minh họa tính lại toàn bộ chi phí tour trong `O(n)` sau mỗi swap, dễ kiểm tra tính đúng. Có thể tối ưu với delta cục bộ theo các cạnh bị ảnh hưởng để đạt `O(1)` cho một số kiểu move và hàm chi phí thích hợp, nhưng phải xử lý các vị trí kề nhau, cạnh đóng vòng và việc đếm trùng cạnh. Khi dạy cơ chế SA, tính đúng rõ ràng quan trọng hơn một delta tối ưu hóa dễ sai.
+The demo recomputes full tour cost in `O(n)` after each swap for clarity and correctness. Incremental delta over affected edges can reach `O(1)` for suitable moves and cost functions, provided adjacent positions, wrap-around edges, and double-counted edges are handled carefully. When teaching SA mechanics, crystal-clear correctness beats error-prone delta optimizations.
 
-## 8. Pseudocode simulated annealing có lưu best
+## 8. Simulated Annealing Pseudocode Preserving Best
 
 ```text
 SIMULATED_ANNEALING(initial, N, T0, Tmin, schedule):
@@ -393,18 +393,18 @@ SIMULATED_ANNEALING(initial, N, T0, Tmin, schedule):
     return best, bestCost
 ```
 
-Điểm cần lưu ý:
+Key points:
 
-- `current` là trạng thái để tiếp tục khám phá; `best` là **kết quả sẽ trả**.
-- Phải có nghiệm **khả thi** ngay từ đầu; các move luôn giữ tính khả thi.
-- Với `N` cố định, thuật toán dừng đúng sau N đề xuất, nhưng có thể chưa tới tối ưu.
-- Không nhất thiết phải nhận một move chỉ vì nó chưa bị đề xuất trước đó.
-- Nếu dùng **in-place move**, khi từ chối phải đảo ngược thay đổi, không giữ candidate trong current.
-- Nếu hàm mục tiêu có nhiều thành phần với trọng số, scale của delta/T cần được hiểu đúng.
+- `current` is the exploration state; `best` is the **returned result**.
+- Initial state must be **feasible**; moves must preserve feasibility.
+- With fixed `N`, the algorithm halts after exactly N proposals, possibly before reaching optimality.
+- Never accept a move merely because it was not proposed before.
+- With **in-place moves**, roll back changes on rejection instead of leaving candidate in `current`.
+- When the objective combines weighted components, understand how delta and T scale.
 
-## 9. Metropolis, phân phối Boltzmann và phạm vi lý thuyết
+## 9. Metropolis, Boltzmann Distribution, and Theoretical Scope
 
-Với **nhiệt độ cố định** T>0, không gian trạng thái hữu hạn, và cơ chế đề xuất láng giềng **đối xứng** `q(s→s')=q(s'→s)`, quy tắc Metropolis có quan hệ chi tiết với phân phối Gibbs/Boltzmann:
+At a **fixed temperature** T>0, finite state space, and **symmetric** neighbor proposals `q(s→s')=q(s'→s)`, the Metropolis rule satisfies detailed balance with the Gibbs/Boltzmann distribution:
 
 ```text
 pi_T(s) =
@@ -413,9 +413,9 @@ pi_T(s) =
 Z(T) = sum_{x in S} exp(-E(x)/T).
 ```
 
-Giải thích: những trạng thái có năng lượng thấp được gán trọng số lớn hơn; khi T nhỏ, tỷ trọng nghiêng về các trạng thái tối ưu. Với các điều kiện về kết nối và tính chất chuỗi Markov thích hợp, phân phối có thể được xem là phân phối cân bằng khi giữ T cố định đủ lâu.
+Interpretation: low-energy states carry higher weight; as T shrinks, probability mass concentrates near optimal states. Under proper connectivity and Markov chain conditions, this is the stationary distribution when T is held fixed long enough.
 
-Một kiểm tra xác suất cặp láng giềng:
+Pairwise detailed-balance check:
 
 ```text
 If E(s')>E(s):
@@ -424,66 +424,66 @@ accept(s->s')=exp(-(E(s')-E(s))/T)
 accept(s'->s)=1.
 ```
 
-Khi nhân với trọng số `exp(-E/T)`, dòng xác suất qua hai chiều cân bằng vì:
+Multiplying by `exp(-E/T)`, probability flow balances across both directions because:
 
 ```text
 exp(-E(s)/T) * exp(-(E(s')-E(s))/T)
     = exp(-E(s')/T).
 ```
 
-**Giới hạn rất quan trọng:** Một thuật toán đang giảm T theo thời gian **không phải** một Markov chain đồng nhất tại T cố định. “Gibbs concentration near optimum” không chứng minh rằng một lịch làm lạnh bất kỳ với 2.000 bước sẽ tìm optimum. Lịch logarithmic có các định lý hội tụ tiệm cận dưới giả thiết nhất định; geometric/linear thường dùng theo thực nghiệm và **không tự mang bảo đảm tối ưu hữu hạn**.
+**Crucial limitation:** An algorithm lowering T over time is **not** a time-homogeneous Markov chain at fixed T. “Gibbs concentration near optimum” does not prove that an arbitrary 2,000-step cooling schedule finds the optimum. Logarithmic cooling has asymptotic convergence theorems under specific assumptions; geometric/linear schedules are empirical tools and **carry no finite-time optimality guarantee**.
 
-### 9.1. Tính liên thông và tính bất biến
+### 9.1. Connectivity and Invariance
 
-Nếu neighborhood tách không gian nghiệm thành hai vùng không thể chuyển qua lại, SA không thể tới nghiệm tối ưu ở vùng khác bất kể T cao bao nhiêu. T lớn chỉ giúp **chấp nhận move được đề xuất**, không tạo ra loại move mà bộ sinh hàng xóm không bao giờ sinh.
+If the neighborhood splits solution space into disconnected components, SA cannot reach an optimum in another component regardless of how high T is. High T only helps **accept proposed moves**, never inventing moves the generator cannot propose.
 
-Nếu phân phối đề xuất **không đối xứng**, để hướng tới phân phối mục tiêu có thể cần một quy tắc kiểu Metropolis–Hastings có thêm tỷ số proposal, thay vì tự động áp `exp(-delta/T)`. Trong thực hành heuristic, có thể chọn nhiều move không đối xứng mà không nhằm sampling chính xác, nhưng khi viện dẫn định lý Gibbs/detailed balance phải kiểm tra giả thiết.
+If the proposal distribution is **asymmetric**, targeting the Gibbs distribution requires a Metropolis–Hastings acceptance ratio with proposal probabilities rather than `exp(-delta/T)` alone. In heuristic practice, asymmetric moves may be used without aiming for exact sampling, yet invoking Gibbs/detailed-balance theorems requires checking the hypotheses.
 
-## 10. Ghi chẩn đoán để hiểu quá trình giảm nhiệt
+## 10. Logging Diagnostics to Understand Cooling
 
-Một lần chạy SA nên thu thập:
+Each SA run should collect:
 
-| Chỉ số | Ý nghĩa | Không được hiểu nhầm thành |
+| Metric | Meaning | Do Not Mistake For |
 | --- | --- | --- |
-| `initialCost` | Chi phí tour lúc bắt đầu | Chi phí tối ưu |
-| `current/finalCost` | Chi phí trạng thái cuối | Nghiệm tốt nhất từng gặp |
-| `bestCost` | Nhỏ nhất trong các nghiệm đã gặp | Giá trị optimum nếu chưa có oracle |
-| `accepted/N` | Tỷ lệ **mọi move được nhận** | Xác suất tối ưu |
-| `uphillAccepted/uphillProposed` | Tỷ lệ move tăng chi phí được nhận trong mẫu | Cùng một hằng số trên mọi nhiệt độ |
-| `bestImprovements` | Số lần best được cải thiện | Số cực tiểu toàn cục |
-| `temperature(t)` | Lịch nhiệt đã đặt | Nhiệt động lực học được đo từ dữ liệu |
+| `initialCost` | Starting tour cost | Optimal cost |
+| `current/finalCost` | Final state's cost | Best solution encountered |
+| `bestCost` | Lowest cost seen across run | Optimal value without an oracle |
+| `accepted/N` | Fraction of **all moves accepted** | Optimality probability |
+| `uphillAccepted/uphillProposed` | Fraction of uphill proposals accepted | A constant across all temperatures |
+| `bestImprovements` | Count of times `best` improved | Number of global minima |
+| `temperature(t)` | Prescribed schedule temperature | Measured data thermodynamics |
 
-Để so sánh các lịch công bằng, giữ **cùng mô hình chi phí, cùng tập thành phố, cùng số đề xuất, cùng nguồn seed/số lần thử**, và báo phân phối kết quả trên nhiều seed thay vì chỉ chọn một run thắng đẹp.
+To compare schedules fairly, keep **the same cost model, city set, proposal count, and seed/trial count**, reporting distributions across multiple seeds rather than cherry-picking one winning run.
 
-**Đọc đúng tỷ lệ:** `accepted/N` bao gồm move cải thiện và ngang bằng được chấp nhận; `uphillAccepted/uphillProposed` có mẫu số **chỉ những move đề xuất làm tăng chi phí**. Hai tỷ lệ có thể rất khác và không phải ước lượng trực tiếp của `p0` calibrate, vì nhiệt độ và phân phối delta thay đổi qua các bước.
+**Reading ratios accurately:** `accepted/N` includes improving and neutral moves; `uphillAccepted/uphillProposed` has **only cost-increasing proposals** in its denominator. Both ratios can differ greatly and do not directly estimate the calibrated `p0`, since temperature and the delta distribution evolve across steps.
 
-### 10.1. Chọn điểm dừng
+### 10.1. Choosing Stopping Rules
 
-Những quy tắc thường dùng:
+Common choices:
 
-- Ngân sách **N đề xuất** cố định, dễ so sánh và chặn thời gian.
-- Dừng khi đạt `Tmin` hoặc khi số mức nhiệt đạt giới hạn đã định.
-- Dừng nếu best không cải thiện sau L move, nhưng điều này **không chứng minh tối ưu**.
-- Dừng khi đã đạt một ngưỡng mục tiêu có xác minh hoặc lower bound thích hợp.
-- Dùng nhiều restart và lấy best cuối cùng, khi chi phí cho phép.
+- Fixed budget of **N proposals**, easy to compare and time-bound.
+- Stop upon reaching `Tmin` or a fixed number of temperature levels.
+- Stop if `best` fails to improve for L moves, though this **does not prove optimality**.
+- Stop upon meeting a verified target threshold or matching a valid lower bound.
+- Run multiple restarts and keep the overall best when budget permits.
 
-Trong mã Java, có đúng `N=2000` đề xuất cho mỗi lịch; không dừng sớm khi tìm nghiệm tốt và không hâm nóng.
+In the Java code, there are exactly `N=2000` proposals per schedule, with no early exit and no reheating.
 
-## 11. Java 17+ đầy đủ: geometric và linear trên TSP
+## 11. Complete Java 17+: Geometric vs. Linear Cooling on TSP
 
-Lưu chương trình vào **`SimulatedAnnealingCoolingDemo.java`**. Mỗi trạng thái là một tour đóng trên 9 thành phố với **đường đi Manhattan**. Chương trình:
+Save the program as **`SimulatedAnnealingCoolingDemo.java`**. Each state is a closed tour over 9 cities with **Manhattan distance**. The program:
 
-- Khởi tạo tour bằng Fisher–Yates với thành phố 0 cố định.
-- Tính tổng chi phí chính xác dưới dạng `long`.
-- Dùng Metropolis để quyết định nhận move xấu.
-- Lưu `bestTour` độc lập với `current`.
-- Triển khai geometric và linear với cùng điểm đầu, điểm cuối và số bước.
-- Hiệu chỉnh T0 từ `delta0=8`, xác suất mục tiêu `p0=0.8`.
-- Vét cạn 8! = **40.320** thứ tự thăm để tìm optimum của instance nhỏ, dùng làm oracle.
-- Kiểm thử 1.000 tour ngẫu nhiên với hai cách tính chi phí và 120 lượt chạy SA, kiểm tra tour luôn hợp lệ và không tốt hơn giá trị optimum thật.
-- Đối chiếu chạy lại cùng seed để kiểm tra tính tái lập; **không dùng một seed cố định để tuyên bố thuật toán tốt trên mọi trường hợp**.
+- Initializes tours via Fisher–Yates with city 0 anchored.
+- Computes exact total cost as `long`.
+- Uses Metropolis acceptance for uphill moves.
+- Stores `bestTour` independently of `current`.
+- Implements geometric and linear cooling with identical start, end, and step count.
+- Calibrates T0 from `delta0=8` and target probability `p0=0.8`.
+- Exhaustively enumerates 8! = **40,320** visiting orders to find the small instance's optimum as an oracle.
+- Cross-checks 1,000 random tours with two cost functions and 120 SA runs, verifying tours stay valid and never beat the true optimum.
+- Re-runs with the same seed to verify reproducibility; **never uses one fixed seed to claim the algorithm excels on all cases**.
 
-Mã chỉ nhận mảng thành phố có **n≥3** đối với hàm anneal; thành phố 0 phải neo ở vị trí đầu và các chỉ số khác xuất hiện đúng một lần. Tọa độ là số nguyên nhỏ; phép trừ khoảng cách được ép về `long` trước để tránh overflow do trừ `int`. Hàm `cost` tính lại `O(n)` ở mỗi đề xuất; tối ưu hóa delta không nằm trong ví dụ này.
+The `anneal` routine requires **n≥3** cities, with city 0 anchored first and remaining indices appearing once each. Coordinates are small integers; distance subtractions cast to `long` first to prevent `int` overflow. `cost` recomputes in `O(n)` per proposal; delta optimization is omitted here.
 
 ```java
 import java.util.*;
@@ -819,16 +819,16 @@ public class SimulatedAnnealingCoolingDemo {
 }
 ```
 
-### 11.1. Biên dịch và chạy
+### 11.1. Compiling and Running
 
-Với JDK 17 trở lên:
+Requires JDK 17 or higher:
 
 ```bash
 javac SimulatedAnnealingCoolingDemo.java
 java SimulatedAnnealingCoolingDemo
 ```
 
-**Stdout chính xác với seed trong chương trình:**
+**Exact stdout with the program's seeds:**
 
 ```text
 TSP: cities=9, exactOptimum=44, exactTours=40320
@@ -843,76 +843,76 @@ Same-seed reproducible: true
 QA: PASS (40320 exact tours, 1000 route checks, 120 annealing runs)
 ```
 
-### 11.2. Giải thích kết quả
+### 11.2. Interpreting the Results
 
-**`exactOptimum=44`:** Oracle độc lập liệt kê đủ 40.320 thứ tự thăm còn lại sau khi cố định thành phố 0, tính tour có cạnh trở về 0 và tìm chi phí tối thiểu **44**. Sự đảo chiều một tour có thể tạo biểu diễn khác cùng chi phí, nhưng không làm sai việc tìm cực tiểu.
+**`exactOptimum=44`:** The independent oracle enumerates all 40,320 remaining orders after anchoring city 0, adds the return edge to 0, and finds minimum cost **44**. Reversing a tour yields another representation of the same cost, without affecting the minimum.
 
-**`Initial...cost=78`:** Tour khởi tạo ngẫu nhiên được dùng chung cho cả hai lịch, nên so sánh hai lịch có cùng trạng thái ban đầu và cùng 2.000 move. Tuy nhiên, kết quả vẫn phụ thuộc vào seed và đặc tính instance, nên một lần so không đủ để chọn lịch tối ưu.
+**`Initial...cost=78`:** Both schedules share the same random starting tour and 2,000 moves, making the comparison fair on initial state and step count. Still, results depend on the seed and instance, so one comparison cannot declare an overall winner.
 
-**`T0=35.851`:** Dựa trên giả thiết move tăng điển hình 8 và xác suất mục tiêu 0.8. Đây là **calibration cho một delta**, không phải tỷ lệ nhận move thực tế toàn bộ thời gian.
+**`T0=35.851`:** Based on typical uphill increase 8 and target probability 0.8. This is a **calibration for one delta**, not the overall acceptance rate across the run.
 
-**`midpoint`:** Geometric ở giữa còn khoảng 1.891, linear còn khoảng 17.967. Vì vậy lịch linear có xu hướng chấp nhận nhiều move tăng chi phí ở giai đoạn giữa hơn khi các điều kiện khác tương đương.
+**`midpoint`:** Geometric is around 1.891 at midpoint, while linear is around 17.967. Thus linear cooling tends to accept more uphill moves midway when other factors are equal.
 
-**`GEOMETRIC`:** Nhận 698 trên 2.000 đề xuất, trong đó 270 move tăng chi phí được nhận trong 1.572 move tăng chi phí đã được đề xuất. Tour cuối cũng là best, chi phí 44; **gap=0 được biết là thật chỉ vì có oracle**.
+**`GEOMETRIC`:** Accepted 698 of 2,000 proposals, including 270 uphill moves accepted out of 1,572 uphill proposals. Final tour is also best, cost 44; **gap=0 is known true only because of the oracle**.
 
-**`LINEAR`:** Nhận 1.502 trên 2.000 đề xuất, trong đó 589 move tăng chi phí được nhận trong 1.087 move tăng chi phí đề xuất. Best có chi phí 44; tour tương đương tối ưu nhưng thứ tự khác. Lịch linear có tỷ lệ nhận cao hơn trong **lần chạy cụ thể này**, không chứng minh nó luôn tốt hơn cho mọi dữ liệu hoặc mọi ngân sách.
+**`LINEAR`:** Accepted 1,502 of 2,000 proposals, with 589 uphill accepted out of 1,087 uphill proposals. Best costs 44; an equivalent optimal tour in a different visiting order. Linear had a higher acceptance rate in **this particular run**, not proof it always beats geometric for every dataset or budget.
 
-**`Same-seed reproducible=true`:** Với cùng tour ban đầu, cùng lịch, cùng số bước và cùng seed PRNG, kết quả đã xác minh khớp nhau. Mục đích của seed cố định là **debug và kiểm thử**, không tạo chứng minh xác suất hoặc bảo mật.
+**`Same-seed reproducible=true`:** Given the same initial tour, schedule, step count, and PRNG seed, outputs match identically. Fixed seeds are for **debugging and testing**, not probabilistic or cryptographic claims.
 
-**`QA PASS`:** Chi phí route hình vuông kiểm tra bằng tay (8 và 12), hai lịch đều dương, giảm đơn điệu và khớp endpoints, công thức calibration khớp `exp(-8/T0)=0.8`; 1.000 tour được so hai cách tính cost; 120 lượt annealing được kiểm tra giá trị best nằm giữa optimum và initial, witness hợp lệ, thống kê uphill nhất quán. Không có phép kiểm thử nào được dùng để tuyên bố **mọi lần chạy** đều có gap=0.
+**`QA PASS`:** Square route costs checked by hand (8 and 12), both schedules positive, monotone non-increasing, and matching endpoints; calibration formula matches `exp(-8/T0)=0.8`; 1,000 tours cross-checked by two cost calculators; 120 annealing runs verified best between optimum and initial, valid witness, consistent uphill counters. None of these checks claim **every run** achieves gap=0.
 
-## 12. Phân tích độ phức tạp
+## 12. Complexity Analysis
 
-Gọi n là số thành phố, N là số move SA được đề xuất.
+Let n be the number of cities and N be the number of SA move proposals.
 
-Trong **chương trình minh họa**:
+In the **demo program**:
 
-| Phần | Thời gian | Bộ nhớ |
+| Component | Time | Space |
 | --- | --- | --- |
-| Sinh tour khởi tạo | `O(n)` Fisher–Yates | `O(n)` |
-| Đề xuất swap hai vị trí | `O(1)` | `O(1)` |
-| Tính lại chi phí một tour | `O(n)` | `O(1)` |
-| Một vòng Metropolis | `O(n)` do tính lại E | `O(1)`, trừ bản sao best khi cải thiện |
-| N bước annealing | `O(N*n)` | `O(n)` giữ current/best |
-| Oracle vét cạn | Tăng giai thừa theo n, cỡ `O(n!)` đối với duyệt permutation | `O(n)` stack/đánh dấu |
-| Bộ kiểm thử | Tăng theo số trường hợp test; không phải chi phí của bộ giải SA dùng thực tế | Tùy harness |
+| Generate initial tour | `O(n)` Fisher–Yates | `O(n)` |
+| Propose two-position swap | `O(1)` | `O(1)` |
+| Recompute full tour cost | `O(n)` | `O(1)` |
+| One Metropolis step | `O(n)` due to E recomputation | `O(1)`, excluding `best` clone on improvement |
+| N annealing steps | `O(N*n)` | `O(n)` for `current`/`best` |
+| Brute-force oracle | Factorial in n, around `O(n!)` over permutations | `O(n)` stack/visited |
+| Test harness | Scales with test count; not part of production SA cost | Harness-dependent |
 
-Chương trình `enumerate` tính tăng dần từng cạnh trong DFS, rồi đóng tour ở lá; số nút của cây hoán vị cùng bậc giai thừa. Nó chỉ dùng để **kiểm chứng n=9**, không phải thành phần cần có của SA đối với n lớn.
+`enumerate` accumulates edges incrementally in DFS and closes the tour at leaves; permutation tree size is factorial. It exists solely to **verify n=9**, not as part of SA for large n.
 
-Nếu tính **delta của swap bằng những cạnh bị ảnh hưởng**, một move có thể cập nhật chi phí trong `O(1)` đối với TSP với cấu trúc/điều kiện thích hợp, do chỉ vài cạnh thay đổi. Khi đó có thể gần `O(N+n)` cho phần annealing sau khởi tạo, nhưng phải xử lý đúng swap kề nhau và cạnh vòng; không áp cận ấy cho mã đang **tính lại O(n)**.
+If computing **swap delta using affected edges**, a move can update cost in `O(1)` for TSP under suitable structures/conditions since only a few edges change. Then annealing after initialization approaches `O(N+n)`, provided adjacent swaps and wrap-around edges are handled properly; never apply that bound to code **recomputing in O(n)**.
 
-### 12.1. Tối ưu hóa chất lượng khác giới hạn lý thuyết
+### 12.1. Quality Optimization vs. Theoretical Bounds
 
-SA trong N bước chặn được thời gian theo số move, nhưng **không có tỷ lệ xấp xỉ tổng quát** kiểu “luôn ≤1.1 lần optimum” cho mọi bài toán chỉ nhờ dùng lịch hình học hoặc tuyến tính. Nếu muốn một bảo đảm xấp xỉ đã được chứng minh, cần thuật toán thiết kế cho bài toán cụ thể với định lý phù hợp. Ví dụ `bestCost=44` bằng tối ưu trên instance nhỏ là một quan sát có oracle, **không phải định lý của SA**.
+SA in N steps bounds runtime by move count, yet **has no general approximation ratio** like “always ≤1.1×optimum” on all problems just from using geometric or linear cooling. To get a proven approximation guarantee, use an algorithm designed for the specific problem with a theorem. Seeing `bestCost=44` equal OPT on a small instance is an oracle observation, **not an SA theorem**.
 
-## 13. Chứng minh các bất biến của chương trình
+## 13. Proving the Program's Invariants
 
-### 13.1. Tính hợp lệ của tour
+### 13.1. Tour Validity
 
-Tour đầu là một hoán vị có đúng một thành phố 0 ở đầu. Swap hai vị trí trong 1..n−1 giữ nguyên đa tập phần tử và không đụng thành phố 0. Khi move bị từ chối, swap lại trả về tour trước đó. Vì vậy, bằng quy nạp theo số bước, `current` luôn là một tour hợp lệ.
+Initial tour is a permutation with city 0 first. Swapping two positions in `1..n−1` preserves the multiset of elements and never moves city 0. On rejection, swapping back restores the previous tour. By induction on steps, `current` is always a valid tour.
 
-### 13.2. Chi phí hiện tại khớp tour
+### 13.2. Current Cost Matches Tour
 
-Khởi tạo `currentCost=cost(current)`. Với move được nhận, `candidateCost` được tính từ tour sau swap rồi gán vào `currentCost`. Với move bị từ chối, mảng được hoàn nguyên và `currentCost` giữ nguyên. Do đó bất biến:
+Initialized `currentCost=cost(current)`. When accepted, `candidateCost` is computed from the post-swap tour and assigned to `currentCost`. When rejected, the array is rolled back and `currentCost` stays unchanged. Thus the invariant:
 
 ```text
 currentCost == cost(current)
 ```
 
-luôn đúng. Mã kiểm tra lại bất biến khi kết thúc một run.
+always holds. The code re-checks this invariant at the end of each run.
 
-### 13.3. Best không xấu hơn mọi trạng thái đã nhận
+### 13.3. Best Is No Worse Than Any Accepted State
 
-Khởi đầu `best=current` và `bestCost=currentCost`. Khi nhận một trạng thái có chi phí thấp hơn best, mã clone tour vào `best` và cập nhật `bestCost`; nếu không, giữ nguyên best. Vì vậy:
+Initially `best=current` and `bestCost=currentCost`. Whenever an accepted state has lower cost than `best`, the code clones `tour` into `best` and updates `bestCost`; otherwise `best` stays intact. Hence:
 
 ```text
 bestCost <= initialCost
 bestCost <= finalCost
 ```
 
-và best là một nghiệm khả thi đã gặp. Điều này **không chứng minh** best là nghiệm tối ưu; chỉ chứng minh thuật toán không quên nghiệm tốt nhất từng thấy.
+and `best` is a feasible solution encountered. This **does not prove** `best` is optimal; it only proves the algorithm never forgets the best solution it saw.
 
-### 13.4. Lịch nhiệt dương và endpoints
+### 13.4. Positive Schedules and Endpoints
 
 Geometric:
 
@@ -921,7 +921,7 @@ T(0)=T0
 T(N-1)=T0*exp(log(Tmin/T0))=Tmin.
 ```
 
-Với `Tmin<T0`, hàm log của tỷ số âm nên T giảm theo t và luôn dương.
+Since `Tmin<T0`, the log ratio is negative, so T decreases with t and remains positive.
 
 Linear:
 
@@ -930,226 +930,226 @@ T(0)=T0
 T(N-1)=T0+(Tmin-T0)=Tmin.
 ```
 
-Với cùng giả thiết, nhiệt giảm tuyến tính và vẫn dương. Mã kiểm thử **từng bước** tính nhiệt dương, không tăng và gần đúng endpoints tới sai số double.
+Under the same assumption, T decreases linearly and remains positive. The test checks **every step** is positive, non-increasing, and matches endpoints up to `double` tolerance.
 
-### 13.5. Vì sao QA không phải chứng minh tối ưu?
+### 13.5. Why QA Is Not an Optimality Proof
 
-Oracle vét cạn trên n=9 cho một **chứng cứ chính xác** rằng chi phí tối ưu của **instance này** là 44. Nó không chứng minh rằng SA trên **instance khác** hoặc seed khác sẽ tìm optimum. Bộ kiểm thử xác minh correctness của thao tác/chi phí và quan sát kết quả mẫu; bảo đảm xác suất hội tụ cần mô hình Markov và lịch làm lạnh riêng, không suy ra từ việc chạy test thành công.
+The brute-force oracle on n=9 gives an **exact certificate** that the optimal cost of **this instance** is 44. It does not prove SA finds the optimum on **other instances** or seeds. Tests verify correctness of moves/costs/schedules and observe sample quality; probabilistic convergence guarantees require specific Markov models and cooling schedules, never deduced from passing tests.
 
-## 14. Lỗi thường gặp và cách phòng tránh
+## 14. Common Mistakes and How to Avoid Them
 
-1. Nhầm simulated annealing với một thuật toán tối ưu chính xác luôn tìm optimum.
-2. Quên đặt bài toán là minimize hay maximize trước khi tính delta.
-3. Dùng dấu `exp(+delta/T)` cho bài toán minimize.
-4. Coi move tăng năng lượng là sai và cấm toàn bộ chúng, biến SA thành greedy.
-5. Tự động chấp nhận mọi move tăng năng lượng khi T cao mà không dùng xác suất Metropolis.
-6. Không kiểm tra T>0 trước khi tính `delta/T`.
-7. Đặt Tmin=0 nhưng không định nghĩa rõ hành vi greedy khi nhiệt về 0.
-8. Giữ `current` mà không lưu `best`, làm mất nghiệm tốt đã gặp.
-9. Quên clone mảng best, khiến sửa current làm đổi cả best.
-10. Quên rollback swap khi từ chối move.
-11. Cập nhật `currentCost` dù move đã bị từ chối.
-12. Tính delta dựa trên chi phí cũ không khớp tour sau swap.
-13. Dùng neighbor có thể làm lặp hoặc mất thành phố.
-14. Cho phép swap vị trí 0 nhưng vẫn giả định thành phố 0 luôn cố định.
-15. Dùng `rng.nextInt(0)` khi số vị trí hoán đổi không đủ.
-16. Không bảo đảm có thể đi giữa các thành phần của không gian nghiệm bằng neighborhood đã chọn.
-17. Suy phân phối Gibbs từ proposal không đối xứng mà không kiểm tra điều kiện.
-18. Đánh đồng T với xác suất chấp nhận; T là tham số scale của delta.
-19. Dùng T0 từ bài khác trong khi đơn vị/scale chi phí khác.
-20. Gọi `p0=0.8` là tỷ lệ nhận tổng thể 80% ở mọi bước.
-21. Giảm nhiệt mỗi move nhưng báo alpha như lịch giảm mỗi batch 100 move.
-22. Chọn alpha mà không quan tâm số bước N và Tmin thực tế.
-23. Dùng lịch tuyến tính cho T âm khi chạy quá số bước thiết kế.
-24. Coi lịch log bất kỳ có bảo đảm optimum sau hữu hạn lần thử.
-25. Coi geometric luôn tốt hơn linear hoặc ngược lại trên mọi bài toán.
-26. Đánh giá lịch chỉ bằng một seed và một instance.
-27. So hai lịch với số đề xuất move khác nhau rồi quy nguyên kết quả cho lịch.
-28. So kết quả final thay vì best-so-far trong bài minimize khi cho phép move xấu.
-29. Coi tỷ lệ accepted/N bằng tỷ lệ uphill accepted/uphill proposed.
-30. Quên cộng cạnh cuối về điểm đầu trong TSP.
-31. So sánh distance của đường Manhattan với oracle Euclidean và cho rằng kết quả sai.
-32. Tính khoảng cách với phép trừ int có thể tràn khi tọa độ cực trị.
-33. Tối ưu delta O(1) cho swap nhưng không xử lý các cạnh bị đếm trùng/kề nhau.
-34. Coi một chương trình seeded tái lập được là bằng chứng thuật toán luôn tìm optimum.
-35. Coi 40.320 tour của n=9 có thể vét cạn dễ dàng khi n tăng rất lớn.
-36. Đánh đồng một lần chạy có gap=0 với tỷ lệ xấp xỉ được chứng minh.
-37. Nhầm lỗi timeout/cutoff với kết luận không tồn tại nghiệm tốt.
-38. Đo sai số chi phí nhưng không kiểm tra nghiệm vẫn khả thi.
-39. Không thử các tour đơn giản có đáp án tính tay.
-40. Không kiểm tra lịch dương và khớp T0/Tmin ở hai đầu.
-41. Chỉ nhìn chất lượng cuối mà không theo dõi số move xấu được nhận.
-42. Dùng `Math.random` không kiểm soát seed trong QA rồi không tái lập được lỗi.
-43. Không thử nhiều khởi tạo khi bài có nhiều cực tiểu cục bộ.
-44. Coi nghiệm SA là cận dưới của optimum trong bài minimization; nó là **cận trên khả thi**.
-45. Hứa hẹn hội tụ lý thuyết nhưng không nêu tính liên thông, tính chất Markov và tốc độ giảm nhiệt.
+1. Mistaking simulated annealing for an exact optimization algorithm that always finds OPT.
+2. Forgetting whether the problem is minimization or maximization before computing delta.
+3. Using `exp(+delta/T)` for a minimization problem.
+4. Treating energy-increasing moves as bugs and banning all of them, reducing SA to greedy.
+5. Automatically accepting all uphill moves when T is high instead of using Metropolis probability.
+6. Not checking T>0 before computing `delta/T`.
+7. Setting Tmin=0 without clearly defining greedy behavior at zero temperature.
+8. Tracking `current` without storing `best`, losing earlier good solutions.
+9. Forgetting to clone `best`, so mutating `current` corrupts `best`.
+10. Forgetting to roll back a swap when rejecting a move.
+11. Updating `currentCost` even when the move was rejected.
+12. Computing delta from stale cost out of sync with the post-swap tour.
+13. Using neighbors that can duplicate or drop cities.
+14. Allowing index 0 to swap while still assuming city 0 is anchored.
+15. Calling `rng.nextInt(0)` when fewer than two swappable positions exist.
+16. Failing to ensure the neighborhood connects all components of the solution space.
+17. Invoking Gibbs distribution from asymmetric proposals without verifying conditions.
+18. Equating T with acceptance probability; T is a delta scale parameter.
+19. Copying T0 from another problem with different cost units/scale.
+20. Calling `p0=0.8` an overall 80% acceptance rate across all steps.
+21. Cooling every move while reporting alpha as if cooling every 100 moves.
+22. Picking alpha without accounting for actual step count N and Tmin.
+23. Letting linear cooling go negative when running past the planned step count.
+24. Treating any logarithmic schedule as guaranteeing OPT in finitely many trials.
+25. Assuming geometric always beats linear or vice versa on every problem.
+26. Evaluating schedules using a single seed and single instance.
+27. Comparing two schedules with different proposal counts and attributing the result to the schedule shape.
+28. Comparing `finalCost` instead of `bestCost` in minimization when uphill moves are allowed.
+29. Confusing `accepted/N` with `uphillAccepted/uphillProposed`.
+30. Forgetting the closing return edge in TSP.
+31. Comparing Manhattan tour length against a Euclidean oracle and thinking it is buggy.
+32. Computing coordinate differences in `int` when extreme coordinates can overflow.
+33. Optimizing O(1) swap delta while mishandling adjacent or overlapping edges.
+34. Treating a reproducible seeded run as proof the algorithm always finds OPT.
+35. Assuming 40,320 tours at n=9 means brute force scales to large n.
+36. Equating one run with gap=0 to a proven approximation ratio.
+37. Confusing timeout/cutoff with proving no good solution exists.
+38. Measuring cost errors without verifying solutions remain feasible.
+39. Skipping hand-calculated small tours.
+40. Not testing schedule positivity and exact T0/Tmin endpoints.
+41. Looking only at final quality without tracking uphill acceptance counts.
+42. Using unseeded `Math.random` in QA, making bugs non-reproducible.
+43. Skipping multiple initializations when a problem has many local minima.
+44. Treating an SA solution as a lower bound on OPT in minimization; it is a **feasible upper bound**.
+45. Promising theoretical convergence without stating connectivity, Markov properties, and cooling speed conditions.
 
-## 15. Bài tập tự luyện có đáp án
+## 15. Practice Exercises with Answers
 
-**Bài 1.** SA giải loại bài toán nào?
+**Exercise 1.** What kind of problems does SA solve?
 
-**Đáp án:** Là một metaheuristic tìm nghiệm tốt cho bài toán tối ưu trên không gian trạng thái có neighborhood; không có bảo đảm tìm optimum hữu hạn cho mọi bài toán.
+**Answer:** It is a metaheuristic finding good solutions for optimization over state spaces with neighborhoods; it does not guarantee finding OPT in finite time across all problems.
 
-**Bài 2.** Đối với minimize, định nghĩa delta?
+**Exercise 2.** For minimization, define delta.
 
-**Đáp án:** `delta=E(candidate)-E(current)`.
+**Answer:** `delta=E(candidate)-E(current)`.
 
-**Bài 3.** Nếu delta=-3, xác suất nhận move bằng bao nhiêu?
+**Exercise 3.** If delta=-3, what is the acceptance probability?
 
-**Đáp án:** 1, vì move cải thiện chi phí.
+**Answer:** 1, because the move improves cost.
 
-**Bài 4.** Nếu delta=0, theo quy tắc đang dùng thì sao?
+**Exercise 4.** If delta=0, under the rule here what happens?
 
-**Đáp án:** Chấp nhận chắc chắn.
+**Answer:** Accepted with probability 1.
 
-**Bài 5.** Nếu delta=4 và T=2, xác suất nhận?
+**Exercise 5.** If delta=4 and T=2, what is the acceptance probability?
 
-**Đáp án:** `exp(-2)≈0.135335`.
+**Answer:** `exp(-2)≈0.135335`.
 
-**Bài 6.** Nếu delta=4 và T=8?
+**Exercise 6.** If delta=4 and T=8?
 
-**Đáp án:** `exp(-0.5)≈0.606531`.
+**Answer:** `exp(-0.5)≈0.606531`.
 
-**Bài 7.** Cùng delta dương, khi T giảm thì xác suất chấp nhận đổi thế nào?
+**Exercise 7.** For the same positive delta, how does acceptance probability change as T decreases?
 
-**Đáp án:** Giảm; SA dần ưu tiên khai thác hơn khám phá.
+**Answer:** It decreases; SA shifts from exploration toward exploitation.
 
-**Bài 8.** Vì sao SA có thể chấp nhận move xấu?
+**Exercise 8.** Why can SA accept worse moves?
 
-**Đáp án:** Để vượt rào cản năng lượng và thoát khỏi một số cực tiểu cục bộ, dù không bảo đảm thành công.
+**Answer:** To cross energy barriers and escape some local minima, though without guarantee of success.
 
-**Bài 9.** Khi finalCost=60 nhưng từng có bestCost=50, nên trả gì?
+**Exercise 9.** When `finalCost=60` yet `bestCost=50` was seen earlier, what should be returned?
 
-**Đáp án:** Trả nghiệm bestCost=50 nếu mục tiêu là tìm tour tốt nhất.
+**Answer:** Return the `bestCost=50` solution if aiming for the best tour.
 
-**Bài 10.** Nếu current là mảng và best=current (không clone), nguy cơ?
+**Exercise 10.** If `current` is an array and `best=current` without cloning, what is the risk?
 
-**Đáp án:** Các swap trên current cũng sửa best, mất nghiệm tốt nhất.
+**Answer:** Swaps on `current` also mutate `best`, losing the best solution.
 
-**Bài 11.** Nếu move swap bị từ chối, cần làm gì?
+**Exercise 11.** If a swap move is rejected, what must be done?
 
-**Đáp án:** Swap lại hai vị trí để khôi phục trạng thái và giữ currentCost cũ.
+**Answer:** Swap the two positions back to restore the array and keep the old `currentCost`.
 
-**Bài 12.** Với delta0=8 và p0=0.8, tính T0?
+**Exercise 12.** With `delta0=8` and `p0=0.8`, compute T0.
 
-**Đáp án:** `T0=-8/ln(0.8)≈35.851`.
+**Answer:** `T0=-8/ln(0.8)≈35.851`.
 
-**Bài 13.** T0 ở bài 12 bảo đảm nhận 80% **mọi move** không?
+**Exercise 13.** Does T0 in Exercise 12 guarantee accepting 80% of **all moves**?
 
-**Đáp án:** Không; chỉ bảo đảm p=0.8 đối với move tăng đúng delta0=8 tại T0, trong mô hình rút ngẫu nhiên đồng đều.
+**Answer:** No; it only gives p=0.8 for an uphill move of exact cost increase delta0=8 at T0 under uniform sampling.
 
-**Bài 14.** Viết lịch hình học từ T0, Tmin, N.
+**Exercise 14.** Write the geometric schedule from T0, Tmin, N.
 
-**Đáp án:** `T(t)=T0*(Tmin/T0)^(t/(N-1))`, với `t=0..N−1`, `N>=2`.
+**Answer:** `T(t)=T0*(Tmin/T0)^(t/(N-1))`, for `t=0..N−1`, `N>=2`.
 
-**Bài 15.** Viết lịch tuyến tính từ T0, Tmin, N.
+**Exercise 15.** Write the linear schedule from T0, Tmin, N.
 
-**Đáp án:** `T(t)=T0+(Tmin−T0)*t/(N−1)`.
+**Answer:** `T(t)=T0+(Tmin−T0)*t/(N−1)`.
 
-**Bài 16.** T0=100, Tmin=1, N=5, nhiệt geometric ở t=2?
+**Exercise 16.** T0=100, Tmin=1, N=5: what is geometric temperature at t=2?
 
-**Đáp án:** 10.
+**Answer:** 10.
 
-**Bài 17.** Cùng ví dụ, nhiệt linear ở t=2?
+**Exercise 17.** In the same example, what is linear temperature at t=2?
 
-**Đáp án:** 50.5.
+**Answer:** 50.5.
 
-**Bài 18.** Với geometric, tính alpha từ endpoints?
+**Exercise 18.** For geometric cooling, compute alpha from the endpoints.
 
-**Đáp án:** `alpha=(Tmin/T0)^(1/(N−1))`.
+**Answer:** `alpha=(Tmin/T0)^(1/(N−1))`.
 
-**Bài 19.** Nếu `alpha=0.99` nhưng tăng N lên rất nhiều, chuyện gì xảy ra?
+**Exercise 19.** If `alpha=0.99` and N is increased vastly, what happens?
 
-**Đáp án:** Nhiệt có thể giảm xuống gần 0 quá sớm; cần thiết kế lại alpha theo N và Tmin.
+**Answer:** Temperature drops near 0 too early; redesign alpha from N and Tmin.
 
-**Bài 20.** Lịch `c/log(t+t0)` có chắc đạt optimum sau 2.000 bước?
+**Exercise 20.** Does `c/log(t+t0)` guarantee reaching OPT in 2,000 steps?
 
-**Đáp án:** Không; các kết quả hội tụ liên quan tới vô hạn thời gian và điều kiện kỹ thuật, không phải deadline hữu hạn.
+**Answer:** No; convergence results concern infinite time and technical hypotheses, not finite deadlines.
 
-**Bài 21.** Vì sao cần neighborhood liên thông?
+**Exercise 21.** Why is a connected neighborhood needed?
 
-**Đáp án:** Nếu một nghiệm tốt nằm ở thành phần không thể tới bằng move, tăng nhiệt cũng không giúp SA đi tới đó.
+**Answer:** If an optimal solution lies in a component unreachable by moves, raising temperature cannot get SA there.
 
-**Bài 22.** TSP 9 thành phố, cố định thành phố 0, có bao nhiêu thứ tự thăm còn lại?
+**Exercise 22.** 9-city TSP with city 0 anchored: how many visiting orders remain?
 
-**Đáp án:** `8!=40320` (gồm các hướng đảo tương đương về chi phí trong metric đối xứng).
+**Answer:** `8!=40320` (including reverse orders with equal cost under symmetric metrics).
 
-**Bài 23.** Tour Manhattan hình vuông cạnh 2 theo thứ tự quanh biên có cost?
+**Exercise 23.** On a square of side 2 under Manhattan distance, what is the perimeter tour's cost?
 
-**Đáp án:** 8.
+**Answer:** 8.
 
-**Bài 24.** Tour `[0,2,1,3]` của hình vuông mẫu có cost?
+**Exercise 24.** What is the cost of tour `[0,2,1,3]` on the sample square?
 
-**Đáp án:** 12.
+**Answer:** 12.
 
-**Bài 25.** Nếu tour ban đầu cost78, best44, oracle optimum44, gap?
+**Exercise 25.** If initial tour costs 78, best is 44, and oracle optimum is 44, what is the gap?
 
-**Đáp án:** `best-optimum=0`; chỉ instance đã có oracle mới xác nhận gap thật.
+**Answer:** `best-optimum=0`; true gap is known only when an oracle is available.
 
-**Bài 26.** Khi `accepted=698/2000`, đó có phải xác suất sai 34.9%?
+**Exercise 26.** When `accepted=698/2000`, is that a 34.9% error probability?
 
-**Đáp án:** Không; đó là tỷ lệ move được nhận trong một lần chạy, không liên quan trực tiếp đến lỗi thuật toán.
+**Answer:** No; that is the move acceptance rate in one run, unrelated to algorithm error.
 
-**Bài 27.** `uphill=270/1572` đo điều gì?
+**Exercise 27.** What does `uphill=270/1572` measure?
 
-**Đáp án:** Tỷ lệ các move tăng chi phí được chấp nhận trong số move tăng chi phí đã đề xuất của run đó.
+**Answer:** The fraction of proposed cost-increasing moves that were accepted in that run.
 
-**Bài 28.** Nếu linear giữ T cao ở giữa, nó luôn có best tốt hơn geometric không?
+**Exercise 28.** If linear keeps T higher midway, does it always achieve a better `best` than geometric?
 
-**Đáp án:** Không; phụ thuộc cảnh quan năng lượng, neighborhood, seed và ngân sách.
+**Answer:** No; it depends on the energy landscape, neighborhood, seed, and budget.
 
-**Bài 29.** Độ phức tạp của N bước SA khi tính lại toàn tour O(n) sau mỗi move?
+**Exercise 29.** What is the complexity of N SA steps when recomputing full tour cost in O(n) per move?
 
-**Đáp án:** `O(N*n)` thời gian, `O(n)` bộ nhớ cho current/best.
+**Answer:** `O(N*n)` time and `O(n)` space for `current`/`best`.
 
-**Bài 30.** Một run SA tìm optimum có chứng minh tỷ lệ xấp xỉ hữu hạn cho mọi input không?
+**Exercise 30.** Does one SA run finding OPT prove a finite approximation ratio for all inputs?
 
-**Đáp án:** Không; cần định lý riêng cho bài toán/thuật toán và phạm vi input.
+**Answer:** No; that requires a theorem specific to the problem/algorithm and input scope.
 
-**Bài 31.** Nếu proposal không đối xứng, có thể tự động viện dẫn detailed balance của quy tắc Metropolis đơn giản không?
+**Exercise 31.** If proposals are asymmetric, can you invoke detailed balance of the simple Metropolis rule automatically?
 
-**Đáp án:** Không; có thể cần tỷ số proposal kiểu Metropolis–Hastings và các giả thiết chuỗi Markov thích hợp.
+**Answer:** No; a Metropolis–Hastings proposal ratio and suitable Markov chain conditions may be needed.
 
-**Bài 32.** Độ dài tour Manhattan có bắt buộc là số thực không?
+**Exercise 32.** Must Manhattan tour lengths be floating-point numbers?
 
-**Đáp án:** Không; với tọa độ nguyên nhỏ, từng khoảng cách và tổng có thể tính chính xác bằng long.
+**Answer:** No; for small integer coordinates, distances and sums can be computed exactly in `long`.
 
-**Bài 33.** Vì sao phải giữ `Tmin>0` trong lịch của mã?
+**Exercise 33.** Why keep `Tmin>0` in the code's schedules?
 
-**Đáp án:** Để công thức `exp(-delta/T)` không có phép chia cho 0 và bảo đảm nhiệt dương.
+**Answer:** So `exp(-delta/T)` never divides by 0 and temperature stays positive.
 
-**Bài 34.** Nếu muốn dùng 2-opt thay swap, cần thay gì?
+**Exercise 34.** To use 2-opt instead of swap, what must change?
 
-**Đáp án:** Thay bộ sinh neighborhood và logic áp/revert move; nếu tối ưu delta, cần công thức cập nhật đúng cho 2-opt.
+**Answer:** Change the neighborhood generator and move apply/revert logic; if optimizing delta, use the proper 2-opt delta formula.
 
-**Bài 35.** Nêu hai mục tiêu độc lập khi kiểm thử SA.
+**Exercise 35.** State two independent goals when testing SA.
 
-**Đáp án:** Xác minh **tính đúng trạng thái/chi phí/lịch nhiệt**, và đánh giá **chất lượng nghiệm trên nhiều seed/instance**; không suy chất lượng tổng quát chỉ từ một run.
+**Answer:** Verify **state/cost/schedule correctness**, and evaluate **solution quality across multiple seeds/instances**; never infer general quality from a single run.
 
-## 16. Checklist trước khi áp dụng SA
+## 16. Checklist Before Applying SA
 
-- [ ] Hàm mục tiêu đang minimize hay maximize đã được quy đổi nhất quán?
-- [ ] Mọi trạng thái và láng giềng có hợp lệ không?
-- [ ] Neighborhood có thể tới những vùng nghiệm cần thiết không?
-- [ ] Đề xuất neighbor có đối xứng nếu dùng diễn giải Metropolis/Gibbs không?
-- [ ] Delta có đúng dấu và sử dụng đơn vị phù hợp với T không?
-- [ ] T>0, T0>Tmin, N≥2 và endpoints của lịch đúng không?
-- [ ] T0 đã được hiệu chỉnh theo mức tăng chi phí điển hình chưa?
-- [ ] Đã thống nhất giảm nhiệt mỗi move hay mỗi batch?
-- [ ] Move bị từ chối có rollback dữ liệu và giữ nguyên currentCost?
-- [ ] `best` được clone và cập nhật riêng current?
-- [ ] Cost có tính đúng cạnh đóng vòng/đủ ràng buộc bài toán?
-- [ ] Có test hand-calculated và test oracle cho instance nhỏ?
-- [ ] Có đo accepted, uphill acceptance, best vs final và nhiệt theo bước?
-- [ ] Đã dùng cùng ngân sách N khi so các lịch?
-- [ ] Có thử nhiều seed và nhiều instance nếu cần khuyến nghị lịch?
-- [ ] Có tách riêng quan sát thực nghiệm khỏi bảo đảm tối ưu/xấp xỉ?
-- [ ] Đã tính đúng độ phức tạp một move và ngân sách tổng?
-- [ ] Nếu dựa vào lý thuyết hội tụ, đã nêu đủ điều kiện về neighborhood, proposal và cooling?
+- [ ] Is the objective consistently converted to minimization or maximization?
+- [ ] Are all states and neighbors valid?
+- [ ] Can the neighborhood reach necessary regions of the solution space?
+- [ ] Are neighbor proposals symmetric if invoking Metropolis/Gibbs theory?
+- [ ] Does delta have the right sign and match the scale/units of T?
+- [ ] Are T>0, T0>Tmin, N≥2, and schedule endpoints exact?
+- [ ] Has T0 been calibrated to typical cost increases?
+- [ ] Is it clear whether temperature cools per move or per batch?
+- [ ] Do rejected moves roll back data and preserve `currentCost`?
+- [ ] Is `best` cloned and updated separately from `current`?
+- [ ] Does cost include the closing edge and all problem constraints?
+- [ ] Are there hand-calculated tests and small-instance oracle tests?
+- [ ] Are `accepted`, uphill acceptance, `best` vs. `final`, and temperature logged?
+- [ ] Was the same budget N used when comparing schedules?
+- [ ] Were multiple seeds and instances tested before recommending a schedule?
+- [ ] Are empirical observations separated from optimality/approximation guarantees?
+- [ ] Were per-move complexity and total budget calculated accurately?
+- [ ] If invoking convergence theory, were connectivity, proposal, and cooling hypotheses stated?
 
-## Kết luận
+## Conclusion
 
-**Ủ mô phỏng** là một chiến lược tối ưu hóa ngẫu nhiên kết hợp **bước cải thiện chắc chắn được nhận** với **bước xấu đi đôi khi được nhận**:
+**Simulated annealing** is a stochastic optimization strategy combining **guaranteed acceptance of improving steps** with **probabilistic acceptance of worsening steps**:
 
 ```text
 delta = E(candidate)-E(current)
@@ -1158,6 +1158,6 @@ accept = true                      if delta<=0
 accept with probability exp(-delta/T) if delta>0.
 ```
 
-Lịch **geometric**, **linear** hoặc **logarithmic** quyết định cách T giảm, từ đó ảnh hưởng trực tiếp đến cân bằng khám phá–khai thác. Không có lịch cố định nào tốt nhất cho mọi bài; thông số phải được chọn theo **scale hàm mục tiêu, neighborhood và ngân sách**.
+**Geometric**, **linear**, or **logarithmic** schedules determine how T decays, directly shaping the exploration–exploitation trade-off. No single schedule dominates all problems; parameters must match the **objective scale, neighborhood, and budget**.
 
-Trong ví dụ TSP 9 thành phố, cả hai lịch đã tìm được cost tối ưu **44** được xác nhận bằng vét cạn 40.320 thứ tự. Đây là một **kết quả kiểm thử trên một instance**, không phải bảo đảm SA luôn tối ưu. Muốn dùng SA đáng tin cậy, hãy giữ best-so-far, kiểm tra tính hợp lệ của move, hiệu chỉnh T theo delta, ghi chẩn đoán, thử nhiều seed và phân biệt rõ **heuristic tìm nghiệm tốt** với **thuật toán có chứng minh tỷ lệ xấp xỉ hoặc tính tối ưu**.
+In the 9-city TSP example, both schedules found the optimal cost **44** verified by enumerating 40,320 visiting orders. That is an **empirical test result on one instance**, not a guarantee that SA is always optimal. To use SA reliably, track best-so-far, validate moves, calibrate T to deltas, log diagnostics, test across multiple seeds, and distinguish **heuristics finding good solutions** from **algorithms with proven approximation ratios or optimality**.

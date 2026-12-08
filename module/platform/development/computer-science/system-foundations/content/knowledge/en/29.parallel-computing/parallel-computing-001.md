@@ -1,165 +1,165 @@
-# Phân rã tác vụ và phân rã dữ liệu để thực hiện song song
+# Task Decomposition and Data Decomposition for Parallel Execution
 
-Một chương trình có thể hoàn thành công việc nhanh hơn khi nhiều bộ xử lý cùng tham gia. Nhưng thêm lõi CPU không tự động làm chương trình nhanh lên. Trước hết, người thiết kế phải tìm ra phần việc nào có thể thực hiện đồng thời, chia phần việc đó thành các đơn vị phù hợp, phân phối cho các bộ xử lý, rồi phối hợp để tạo ra kết quả đúng.
+A program can finish work faster when multiple processors participate together. However, adding CPU cores does not automatically make a program faster. First, the designer must identify which parts of the work can run concurrently, divide that work into suitable units, distribute them across processors, and then coordinate them to produce the correct result.
 
-**Phân rã (decomposition)** là bước chia một bài toán thành những phần nhỏ hơn có thể được xử lý bởi các đơn vị thực thi khác nhau. Hai cách tiếp cận nền tảng là:
+**Decomposition** is the step of breaking a problem into smaller parts that can be processed by different execution units. The two foundational approaches are:
 
-- **Phân rã dữ liệu (data decomposition):** chia dữ liệu thành các phần; nhiều đơn vị thực thi áp dụng cùng một phép xử lý lên các phần khác nhau.
-- **Phân rã tác vụ (task decomposition):** chia công việc thành các tác vụ có chức năng hoặc trách nhiệm khác nhau; các tác vụ có thể chạy độc lập hoặc phụ thuộc lẫn nhau.
+- **Data decomposition:** splitting the data into parts; multiple execution units apply the same processing operation to different parts.
+- **Task decomposition:** dividing the work into tasks with different functions or responsibilities; tasks may run independently or depend on one another.
 
-Hai cách này thường được kết hợp. Ví dụ, hệ thống xử lý video có thể chia các khung hình thành nhiều nhóm (phân rã dữ liệu), đồng thời mỗi nhóm đi qua các bước giải mã, lọc và mã hóa (phân rã tác vụ). Chất lượng của cách phân rã quyết định mức song song khai thác được, chi phí giao tiếp, khả năng cân bằng tải và độ phức tạp đồng bộ.
+These two approaches are often combined. For example, a video processing system may divide frames into multiple groups (data decomposition), while each group goes through decoding, filtering, and encoding stages (task decomposition). The quality of the decomposition determines the exploitable parallelism, communication cost, load-balancing capability, and synchronization complexity.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt đồng thời với song song và giải thích vì sao cần phân rã trước khi tăng số bộ xử lý.
-2. Nhận diện bài toán phù hợp với phân rã dữ liệu, phân rã tác vụ hoặc mô hình kết hợp.
-3. Mô tả phụ thuộc dữ liệu và đồ thị tác vụ, xác định phần việc có thể chạy cùng lúc.
-4. Chọn cách chia dữ liệu và kích thước tác vụ phù hợp với đặc điểm workload.
-5. Giải thích ảnh hưởng của cân bằng tải, giao tiếp, đồng bộ và chi phí lập lịch.
-6. Đánh giá speedup, efficiency và khả năng mở rộng, đồng thời nhận diện giới hạn theo Amdahl.
-7. Đọc và vận dụng ví dụ phân chia dữ liệu thành các chunk để xử lý bằng nhiều tiến trình.
+1. Distinguish concurrency from parallelism and explain why decomposition is needed before increasing the number of processors.
+2. Identify problems suited for data decomposition, task decomposition, or a hybrid model.
+3. Describe data dependencies and task graphs, and identify parts of the work that can run concurrently.
+4. Choose data partitioning schemes and task sizes suited to workload characteristics.
+5. Explain the impact of load balancing, communication, synchronization, and scheduling overhead.
+6. Evaluate speedup, efficiency, and scalability, and recognize Amdahl's limits.
+7. Read and apply an example of splitting data into chunks for multi-process execution.
 
-## 1. Từ bài toán tuần tự đến bài toán song song
+## 1. From Sequential Problems to Parallel Problems
 
-### 1.1. Đồng thời và song song
+### 1.1. Concurrency and Parallelism
 
-**Đồng thời (concurrency)** là cách tổ chức nhiều công việc có tiến triển đan xen trong cùng một khoảng thời gian. Trên một lõi CPU, hệ điều hành có thể luân phiên cấp thời gian cho các luồng; tại mỗi thời điểm chỉ một luồng thực sự chạy trên lõi đó.
+**Concurrency** is organizing multiple pieces of work so they make interleaved progress over the same time period. On a single CPU core, the operating system can time-slice between threads; at any given instant, only one thread is actually executing on that core.
 
-**Song song (parallelism)** là việc nhiều phần công việc thực sự được thực hiện cùng lúc, chẳng hạn trên nhiều lõi CPU hoặc nhiều máy. Song song cần tài nguyên thực thi đồng thời và công việc có thể tách thành những phần độc lập đủ mức.
+**Parallelism** is actually executing multiple parts of the work at the same time, such as across multiple CPU cores or multiple machines. Parallelism requires concurrent execution hardware and work that can be separated into sufficiently independent parts.
 
 ~~~text
-Một lõi CPU — đồng thời bằng luân phiên:
+Single CPU core — concurrency via time-slicing:
 
-Thời gian ─────────────────────────────────────>
-Lõi 0:   [Tác vụ A][Tác vụ B][Tác vụ A][Tác vụ C][Tác vụ B]
+Time ─────────────────────────────────────────>
+Core 0:  [Task A][Task B][Task A][Task C][Task B]
 
 
-Nhiều lõi CPU — thực thi song song:
+Multiple CPU cores — parallel execution:
 
-Thời gian ─────────────────────────────────────>
-Lõi 0:   [──────── Tác vụ A ───────────────]
-Lõi 1:   [────── Tác vụ B ─────────]
-Lõi 2:   [────────── Tác vụ C ─────────────]
+Time ─────────────────────────────────────────>
+Core 0:  [──────── Task A ────────────────]
+Core 1:  [────── Task B ─────────]
+Core 2:  [────────── Task C ─────────────]
 ~~~
 
-Một chương trình đa luồng có thể chạy đồng thời mà không chạy song song nếu chỉ có một lõi khả dụng. Ngược lại, chương trình có nhiều phần độc lập được phân phối trên nhiều lõi có thể tận dụng song song. Hai khái niệm liên quan nhưng không đồng nghĩa.
+A multithreaded program can run concurrently without running in parallel if only one core is available. Conversely, a program with multiple independent parts distributed across multiple cores can take advantage of parallelism. The two concepts are related, not synonymous.
 
-### 1.2. Vì sao không thể chia tùy ý?
+### 1.2. Why Can't We Divide Arbitrarily?
 
-Hãy xét phép tính:
+Consider the computation:
 
 \[
 y = (a+b)\times(c+d)
 \]
 
-Hai phép cộng có thể được thực hiện đồng thời vì chúng không phụ thuộc kết quả của nhau. Phép nhân chỉ có thể bắt đầu sau khi hai phép cộng hoàn tất.
+The two additions can be performed concurrently because they do not depend on each other's results. The multiplication can only begin after both additions finish.
 
 ~~~mermaid
 flowchart TD
-    A["Tính a + b"] --> C["Nhân hai kết quả"]
-    B["Tính c + d"] --> C
-    C --> D["Kết quả y"]
+    A["Compute a + b"] --> C["Multiply the two results"]
+    B["Compute c + d"] --> C
+    C --> D["Result y"]
 ~~~
 
-Nếu chia phép nhân thành một tác vụ chạy trước khi có hai kết quả, chương trình phải chờ hoặc dùng dữ liệu chưa hợp lệ. Vì vậy, phân rã phải bảo toàn **quan hệ phụ thuộc** của bài toán.
+If the multiplication were scheduled as a task that runs before both results are ready, the program would have to wait or use invalid data. Therefore, decomposition must preserve the **dependency relationships** of the problem.
 
-Một cách chia tốt cần trả lời được:
+A good partitioning must answer:
 
-- Có thể thực hiện những phần nào độc lập?
-- Những phần nào cần kết quả của phần khác?
-- Dữ liệu nào phải được truyền giữa các phần?
-- Mỗi phần cần bao nhiêu công việc và tài nguyên?
-- Chi phí chia, gửi, đồng bộ và ghép kết quả là bao nhiêu?
+- Which parts can be executed independently?
+- Which parts require the results of other parts?
+- What data must be transferred between parts?
+- How much work and resources does each part require?
+- What are the costs of splitting, sending, synchronizing, and combining results?
 
-## 2. Phân rã dữ liệu (data decomposition)
+## 2. Data Decomposition
 
-### 2.1. Ý tưởng cốt lõi
+### 2.1. Core Idea
 
-Trong phân rã dữ liệu, bài toán có một tập dữ liệu đủ lớn. Ta chia tập đó thành các phần (partition/chunk), giao mỗi phần cho một worker thực hiện cùng một phép biến đổi hoặc phép tính. Cuối cùng, các kết quả cục bộ được ghép hoặc tổng hợp.
+In data decomposition, a problem has a sufficiently large dataset. We split that dataset into parts (partitions/chunks) and assign each part to a worker to apply the same transformation or computation. Finally, the local results are combined or aggregated.
 
-Ví dụ cần tính tổng một mảng gồm một triệu số:
+For example, suppose we need to sum an array of one million numbers:
 
 \[
 S = \sum_{i=0}^{n-1} x_i
 \]
 
-Có thể chia mảng thành bốn đoạn:
+We can split the array into four segments:
 
 \[
 S = S_0 + S_1 + S_2 + S_3
 \]
 
-trong đó mỗi worker tính tổng một đoạn. Bốn phép tính tổng cục bộ độc lập, sau đó một bước reduction cộng bốn kết quả.
+where each worker sums one segment. The four local sums are independent, followed by a reduction step that adds the four results.
 
 ~~~text
-Dữ liệu đầu vào: [x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11]
+Input data: [x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11]
 
-Worker 0:         [x0 x1 x2]       -> S0
-Worker 1:                     [x3 x4 x5]       -> S1
-Worker 2:                                     [x6 x7 x8]       -> S2
-Worker 3:                                                         [x9 x10 x11] -> S3
+Worker 0:   [x0 x1 x2]       -> S0
+Worker 1:               [x3 x4 x5]       -> S1
+Worker 2:                           [x6 x7 x8]       -> S2
+Worker 3:                                       [x9 x10 x11] -> S3
 
-Kết hợp: S = S0 + S1 + S2 + S3
+Combine: S = S0 + S1 + S2 + S3
 ~~~
 
-Mô hình thường gặp là **data parallelism**: nhiều worker chạy cùng một phép toán trên các phần dữ liệu khác nhau. Nó đặc biệt phù hợp khi:
+A common pattern is **data parallelism**: multiple workers execute the same operation on different portions of the data. It is particularly suitable when:
 
-- Các phần tử hoặc vùng dữ liệu có thể xử lý tương đối độc lập.
-- Mỗi phần có phép tính tương tự nhau.
-- Có thể xác định rõ cách tổng hợp kết quả.
-- Chi phí giao dữ liệu và kết hợp kết quả không lấn át phần tính toán.
+- Elements or data regions can be processed relatively independently.
+- Each part undergoes similar computation.
+- How to aggregate the results is clearly defined.
+- The cost of distributing data and combining results does not outweigh the computation itself.
 
-### 2.2. Các cách chia dữ liệu
+### 2.2. Data Partitioning Strategies
 
-Giả sử có \(N\) phần tử và \(P\) worker. Cách chia phụ thuộc việc dữ liệu được lưu ra sao, công việc mỗi phần tử có đều nhau không và có cần truy cập lân cận hay không.
+Suppose there are \(N\) elements and \(P\) workers. The partitioning strategy depends on how the data is stored, whether the work per element is uniform, and whether neighboring elements need to be accessed.
 
-| Cách chia | Cách thực hiện | Trường hợp phù hợp |
+| Partitioning Strategy | How It Works | Suitable Use Cases |
 | --- | --- | --- |
-| **Block partitioning** | Mỗi worker nhận một đoạn liên tiếp | Mảng, ảnh theo dải hàng, dữ liệu tuần tự |
-| **Cyclic partitioning** | Phân phối lần lượt từng phần tử hoặc đơn vị theo vòng | Công việc từng phần tử không đồng đều; muốn trải đều phần tử nặng/nhẹ |
-| **Block-cyclic partitioning** | Chia thành các block nhỏ rồi phân phối luân phiên | Ma trận lớn, workload có cấu trúc và cần cân bằng tải |
-| **Domain decomposition** | Chia miền không gian thành các vùng; mỗi worker xử lý một vùng và trao đổi dữ liệu biên | Mô phỏng vật lý, lưới 2D/3D, ảnh |
-| **Recursive partitioning** | Chia bài toán thành các bài toán con nhỏ hơn theo cấu trúc đệ quy | Divide-and-conquer, cây, tìm kiếm và sắp xếp |
+| **Block partitioning** | Each worker receives a contiguous segment | Arrays, image row strips, sequential data |
+| **Cyclic partitioning** | Distributes elements or units one by one in round-robin order | Non-uniform work per element; spreading heavy and light elements evenly |
+| **Block-cyclic partitioning** | Divides into small blocks and distributes them round-robin | Large matrices, structured workloads needing load balance |
+| **Domain decomposition** | Divides a spatial domain into regions; each worker processes a region and exchanges boundary data | Physics simulations, 2D/3D grids, images |
+| **Recursive partitioning** | Splits a problem into smaller subproblems recursively | Divide-and-conquer, trees, searching, and sorting |
 
-**Block partitioning** đơn giản và thường tận dụng tính cục bộ bộ nhớ tốt. Tuy nhiên, nếu một số đoạn chứa nhiều công việc hơn các đoạn khác, worker nhận đoạn nặng sẽ trở thành nút thắt.
+**Block partitioning** is simple and typically exhibits good memory locality. However, if some segments contain more work than others, the worker assigned a heavy segment becomes a bottleneck.
 
-**Cyclic partitioning** phân phối các phần tử xen kẽ. Ví dụ worker 0 nhận chỉ số 0, 4, 8; worker 1 nhận 1, 5, 9; worker 2 nhận 2, 6, 10; worker 3 nhận 3, 7, 11. Cách này có thể cân bằng khi chi phí mỗi phần tử biến thiên theo vị trí, nhưng làm truy cập bộ nhớ kém tuần tự hơn trong một số workload.
+**Cyclic partitioning** distributes elements in an interleaved fashion. For example, worker 0 gets indices 0, 4, 8; worker 1 gets 1, 5, 9; worker 2 gets 2, 6, 10; worker 3 gets 3, 7, 11. This helps balance load when per-element cost varies by position, though it makes memory access less sequential in some workloads.
 
-**Block-cyclic partitioning** dùng block nhỏ hơn một phân đoạn lớn rồi phân phối các block theo vòng. Nó dung hòa tính cục bộ và khả năng phân phối công việc.
+**Block-cyclic partitioning** uses blocks smaller than a full partition and distributes those blocks round-robin. It balances memory locality with work distribution.
 
-### 2.3. Ví dụ chia mảng theo block
+### 2.3. Array Block Partitioning Example
 
-Với \(N\) phần tử và \(P\) worker, một cách xác định đoạn thứ \(k\) là:
+With \(N\) elements and \(P\) workers, one way to define the \(k\)-th segment is:
 
 \[
 start_k = \left\lfloor \frac{kN}{P} \right\rfloor,\qquad
 end_k = \left\lfloor \frac{(k+1)N}{P} \right\rfloor
 \]
 
-Worker \(k\) xử lý các chỉ số từ start_k đến end_k - 1. Cách xác định này:
+Worker \(k\) processes indices from start_k to end_k - 1. This formulation:
 
-- Không bỏ sót phần tử.
-- Không xử lý trùng phần tử.
-- Cho độ dài các đoạn chênh lệch tối đa một phần tử.
-- Vẫn hoạt động khi \(N\) không chia hết cho \(P\), hoặc \(P\) lớn hơn \(N\) (một số đoạn rỗng).
+- Misses no elements.
+- Duplicates no elements.
+- Keeps segment lengths differing by at most one element.
+- Still works when \(N\) is not divisible by \(P\), or when \(P\) is greater than \(N\) (some segments are empty).
 
-Ví dụ \(N=10\), \(P=3\):
+Example with \(N=10\), \(P=3\):
 
-| Worker | start | end (không bao gồm) | Số phần tử |
+| Worker | start | end (exclusive) | Element Count |
 | --- | ---: | ---: | ---: |
 | 0 | 0 | 3 | 3 |
 | 1 | 3 | 6 | 3 |
 | 2 | 6 | 10 | 4 |
 
-Kết quả này chia thành các đoạn [0, 3), [3, 6), [6, 10). Dùng khoảng nửa mở giúp phép tính chỉ số dễ ghép và tránh lỗi lệch một phần tử (off-by-one).
+This divides the range into [0, 3), [3, 6), [6, 10). Using half-open intervals makes index arithmetic easy to compose and avoids off-by-one errors.
 
-### 2.4. Ví dụ thực hành Python: tính tổng theo chunk bằng nhiều tiến trình
+### 2.4. Python Hands-On Example: Chunked Summation Across Multiple Processes
 
-Đoạn mã sau minh họa phân rã dữ liệu: cùng một hàm tính tổng được chạy trên các chunk khác nhau. Dùng process pool để tạo nhiều tiến trình thực thi; cách này phù hợp để minh họa CPU parallelism trong Python và tránh phụ thuộc vào việc nhiều thread Python thuần có thể bị giới hạn bởi GIL của một số implementation phổ biến.
+The following code illustrates data decomposition: the same summation function runs on different chunks. A process pool is used to create multiple execution processes; this is suitable for demonstrating CPU parallelism in Python and avoids relying on pure Python threads that may be limited by the GIL in common implementations.
 
-Lưu thành data_decomposition.py:
+Save as data_decomposition.py:
 
 ~~~python
 import os
@@ -167,7 +167,7 @@ from concurrent.futures import ProcessPoolExecutor
 
 
 def sum_chunk(chunk):
-    # Mọi worker thực hiện cùng một phép tính trên dữ liệu riêng.
+    # Every worker performs the same computation on its own data.
     return sum(chunk)
 
 
@@ -188,253 +188,253 @@ if __name__ == "__main__":
         partial_sums = list(pool.map(sum_chunk, chunks))
 
     total = sum(partial_sums)
-    print("Số worker:", worker_count)
-    print("Tổng:", total)
+    print("Workers:", worker_count)
+    print("Total:", total)
 ~~~
 
-Chạy bằng Python 3:
+Run with Python 3:
 
 ~~~sh
 python data_decomposition.py
 ~~~
 
-Kết quả tổng mong đợi:
+Expected total output:
 
 ~~~text
-Tổng: 500000500000
+Total: 500000500000
 ~~~
 
-Số worker hiển thị tùy máy. Giải thích:
+The displayed worker count depends on the machine. Explanation:
 
-1. make_chunks chia danh sách thành các khoảng liên tiếp, không chồng lấn và phủ toàn bộ dữ liệu.
-2. pool.map gửi từng chunk cho worker thực hiện cùng hàm sum_chunk.
-3. Mỗi worker trả về tổng cục bộ; tiến trình chính cộng các tổng cục bộ thành kết quả cuối.
-4. if __name__ == "__main__": đặc biệt cần thiết trên môi trường khởi tạo tiến trình kiểu spawn, ví dụ Windows, để tránh chạy lại phần tạo pool khi module được import ở tiến trình con.
+1. make_chunks splits the list into contiguous, non-overlapping ranges covering all data.
+2. pool.map dispatches each chunk to a worker running the same sum_chunk function.
+3. Each worker returns a partial sum; the main process sums the partial sums into the final result.
+4. if __name__ == "__main__": is especially necessary in spawn-based process creation environments such as Windows, to avoid re-executing pool creation when the module is imported in child processes.
 
-Đây là ví dụ sư phạm về cách chia việc. Nó **không bảo đảm nhanh hơn** cách tính tuần tự: tạo process pool, tuần tự hóa và truyền các chunk, khởi động worker và ghép kết quả đều có chi phí. Với phép tính tổng đơn giản, phần chi phí đó có thể lớn hơn thời gian tính. Khi dữ liệu lớn hơn và phép xử lý trên mỗi phần tốn nhiều CPU, lợi ích song song mới có cơ hội vượt chi phí điều phối. Trong hệ thống thực tế có thể dùng mảng số liên tục, shared memory hoặc thư viện tối ưu để tránh sao chép payload lớn giữa các tiến trình.
+This is a pedagogical example of splitting work. It is **not guaranteed to be faster** than sequential summation: creating a process pool, serializing and transferring chunks, starting workers, and combining results all incur overhead. For a simple sum, that overhead can exceed the computation time. When datasets are larger and per-element processing is more CPU-intensive, parallel gains have a chance to outweigh coordination overhead. Real-world systems may use contiguous numeric arrays, shared memory, or optimized libraries to avoid copying large payloads between processes.
 
-### 2.5. Ranh giới dữ liệu và dữ liệu lân cận
+### 2.5. Data Boundaries and Neighboring Data
 
-Không phải mọi phần tử đều độc lập. Trong mô phỏng nhiệt trên lưới, giá trị của một ô ở bước tiếp theo có thể phụ thuộc các ô lân cận. Khi chia lưới thành vùng, worker phải trao đổi **vùng biên (halo/ghost cells)** với worker kế bên.
+Not every element is independent. In a grid-based heat simulation, a cell's value in the next step may depend on its neighboring cells. When dividing a grid into regions, workers must exchange **boundary regions (halo/ghost cells)** with adjacent workers.
 
 ~~~text
-Miền dữ liệu 1D chia cho hai worker:
+1D data domain split across two workers:
 
 Worker A                           Worker B
 ┌─────────────────────┐           ┌─────────────────────┐
-│ vùng sở hữu của A   │           │ vùng sở hữu của B   │
+│ A's owned region    │           │ B's owned region    │
 │ ... a-1 | a         │           │ a+1 | a+2 ...       │
 └───────────────┬─────┘           └─────┬───────────────┘
-                └──── trao đổi biên ────┘
+                └─── boundary exchange ─┘
 ~~~
 
-Nếu mỗi vòng lặp cần dữ liệu từ vòng lặp trước, phải xác định rõ khi nào worker trao đổi biên và khi nào được cập nhật bước tiếp theo. Nếu cập nhật tại chỗ mà worker này đọc giá trị mới trong khi worker khác vẫn cần giá trị cũ, kết quả có thể phụ thuộc thứ tự chạy. Một chiến lược phổ biến là dùng hai buffer: đọc từ trạng thái cũ, ghi sang trạng thái mới, đồng bộ rồi hoán đổi hai buffer.
+If each iteration requires data from the previous iteration, you must clearly specify when workers exchange boundaries and when they update to the next step. If updates happen in place and one worker reads a new value while another still needs the old value, the result can depend on execution order. A common strategy is double buffering: read from the old state, write to the new state, synchronize, and then swap the two buffers.
 
-## 3. Phân rã tác vụ (task decomposition)
+## 3. Task Decomposition
 
-### 3.1. Ý tưởng cốt lõi
+### 3.1. Core Idea
 
-Trong phân rã tác vụ, ta chia bài toán thành những **tác vụ có trách nhiệm khác nhau**. Một tác vụ có thể là đọc dữ liệu, giải mã, tính toán, kiểm tra, ghi kết quả hoặc gửi yêu cầu đến dịch vụ khác. Các tác vụ không nhất thiết dùng cùng một hàm hoặc xử lý những phần dữ liệu giống nhau.
+In task decomposition, we divide the problem into **tasks with distinct responsibilities**. A task might read data, decode, compute, validate, write results, or send requests to another service. Tasks do not necessarily execute the same function or process similar pieces of data.
 
-Ví dụ một pipeline xử lý ảnh:
+Consider an image processing pipeline:
 
-1. Tác vụ A đọc ảnh từ thiết bị.
-2. Tác vụ B giải mã ảnh.
-3. Tác vụ C áp dụng bộ lọc.
-4. Tác vụ D mã hóa và lưu ảnh.
+1. Task A reads an image from a device.
+2. Task B decodes the image.
+3. Task C applies a filter.
+4. Task D encodes and saves the image.
 
-Một ảnh riêng lẻ phải đi qua thứ tự các bước. Nhưng khi xử lý nhiều ảnh, các bước của những ảnh khác nhau có thể chồng lấp: trong khi ảnh 2 được giải mã, ảnh 1 có thể đang được lọc và ảnh 3 đang được đọc.
+An individual image must go through these steps in sequence. However, when processing many images, steps for different images can overlap: while image 2 is being decoded, image 1 can be filtered and image 3 can be read.
 
 ~~~mermaid
 flowchart LR
-    A["Đọc ảnh"] --> B["Giải mã"]
-    B --> C["Lọc ảnh"]
-    C --> D["Mã hóa và lưu"]
+    A["Read image"] --> B["Decode"]
+    B --> C["Filter image"]
+    C --> D["Encode and save"]
 ~~~
 
-Sơ đồ trên mô tả phụ thuộc trong một ảnh. Nếu có nhiều ảnh, pipeline có thể hoạt động như sau:
+The diagram above shows dependencies within a single image. With multiple images, the pipeline can operate as follows:
 
 ~~~text
-Thời gian ─────────────────────────────────────────────>
+Time ──────────────────────────────────────────────────>
 
-Đọc:       [Ảnh 1] [Ảnh 2] [Ảnh 3] [Ảnh 4]
-Giải mã:          [Ảnh 1] [Ảnh 2] [Ảnh 3] [Ảnh 4]
-Lọc:                     [Ảnh 1] [Ảnh 2] [Ảnh 3] [Ảnh 4]
-Mã hóa:                          [Ảnh 1] [Ảnh 2] [Ảnh 3] [Ảnh 4]
+Read:      [Img 1] [Img 2] [Img 3] [Img 4]
+Decode:            [Img 1] [Img 2] [Img 3] [Img 4]
+Filter:                    [Img 1] [Img 2] [Img 3] [Img 4]
+Encode:                            [Img 1] [Img 2] [Img 3] [Img 4]
 ~~~
 
-Pipeline khai thác song song giữa các giai đoạn và giữa các dữ liệu đang được xử lý. Nó khác với việc chia một mảng thành nhiều đoạn rồi áp dụng cùng một hàm.
+A pipeline exploits parallelism across stages and across items in flight. It differs from splitting an array into segments and applying the same function.
 
-### 3.2. Đồ thị tác vụ và phụ thuộc
+### 3.2. Task Graphs and Dependencies
 
-Một cách mô hình hóa phân rã tác vụ là dùng **đồ thị tác vụ (task graph)**. Mỗi đỉnh là một tác vụ; cạnh có hướng biểu thị quan hệ phụ thuộc. Nếu có cạnh A → B, B chỉ được bắt đầu khi điều kiện phụ thuộc từ A đã được thỏa mãn.
+One way to model task decomposition is using a **task graph**. Each vertex is a task; directed edges represent dependency relationships. If there is an edge A → B, B can only start once the dependency condition from A is satisfied.
 
-Ví dụ tạo báo cáo từ ba nguồn dữ liệu:
+Example of generating a report from three data sources:
 
 ~~~mermaid
 flowchart TD
-    A["Đọc nguồn A"] --> D["Hợp nhất dữ liệu"]
-    B["Đọc nguồn B"] --> D
-    C["Đọc nguồn C"] --> D
-    D --> E["Tính chỉ số"]
-    E --> F["Sinh báo cáo"]
+    A["Read source A"] --> D["Merge data"]
+    B["Read source B"] --> D
+    C["Read source C"] --> D
+    D --> E["Compute metrics"]
+    E --> F["Generate report"]
 ~~~
 
-Ba tác vụ đọc nguồn A, B, C có thể chạy đồng thời. Tác vụ hợp nhất phải chờ cả ba. Sau đó tính chỉ số và sinh báo cáo phụ thuộc theo chuỗi.
+The three tasks reading sources A, B, and C can run concurrently. The merge task must wait for all three. Then computing metrics and generating the report depend sequentially.
 
-Các tác vụ có thể có một số kiểu quan hệ:
+Tasks can have several types of relationships:
 
-- **Độc lập:** không cần dữ liệu hoặc trạng thái do tác vụ kia tạo ra; có thể chạy đồng thời nếu đủ tài nguyên.
-- **Phụ thuộc dữ liệu:** tác vụ sau cần kết quả của tác vụ trước.
-- **Phụ thuộc tài nguyên:** hai tác vụ có thể tính toán độc lập nhưng cùng cần một tài nguyên giới hạn như thiết bị ghi, kết nối hoặc khóa.
-- **Phụ thuộc điều khiển:** tác vụ sau chỉ được thực hiện nếu điều kiện hoặc nhánh quyết định trước đó cho phép.
+- **Independent:** do not require data or state produced by the other task; can run concurrently if resources are sufficient.
+- **Data dependency:** a later task requires the output of an earlier task.
+- **Resource dependency:** two tasks can compute independently but share a limited resource such as a storage device, connection, or lock.
+- **Control dependency:** a later task executes only if a preceding condition or decision branch permits it.
 
-### 3.3. Đường găng (critical path)
+### 3.3. Critical Path
 
-Trong đồ thị tác vụ, **đường găng** là đường phụ thuộc có tổng thời gian dài nhất từ đầu đến cuối, theo mô hình thời gian của bài toán. Đường này tạo ra giới hạn dưới cho thời gian hoàn thành vì các tác vụ trên đường đó không thể tùy ý chạy song song với tác vụ tiền nhiệm của chính chúng.
+In a task graph, the **critical path** is the dependency path with the longest total duration from start to finish, according to the problem's timing model. This path establishes a lower bound on completion time because tasks along it cannot arbitrarily run in parallel with their own predecessors.
 
-Ví dụ:
+Example:
 
-| Tác vụ | Thời gian | Phụ thuộc |
+| Task | Duration | Dependency |
 | --- | ---: | --- |
-| A: tải dữ liệu | 2 ms | Không |
-| B: tải cấu hình | 3 ms | Không |
-| C: phân tích dữ liệu | 5 ms | A |
-| D: kiểm tra quyền | 1 ms | B |
-| E: tạo kết quả | 2 ms | C và D |
+| A: load data | 2 ms | None |
+| B: load config | 3 ms | None |
+| C: parse data | 5 ms | A |
+| D: check permissions | 1 ms | B |
+| E: generate output | 2 ms | C and D |
 
-A và B chạy đồng thời; C và D có thể chạy đồng thời sau tiền nhiệm tương ứng; E chờ cả C và D. Thời gian lý tưởng khi đủ tài nguyên là:
+A and B run concurrently; C and D can run concurrently after their respective predecessors; E waits for both C and D. The ideal completion time with sufficient resources is:
 
 \[
 \max(2+5,\ 3+1)+2 = 9\ ms
 \]
 
-Nếu chạy tuần tự toàn bộ A, B, C, D, E thì tổng thời gian là 13 ms. Tăng số worker vượt quá số tác vụ sẵn sàng tại từng thời điểm không làm đường găng biến mất. Muốn giảm thời gian tối thiểu, cần rút ngắn tác vụ trên đường găng hoặc thay đổi phụ thuộc của thuật toán nếu có thể.
+If all of A, B, C, D, E run sequentially, total time is 13 ms. Increasing the number of workers beyond the number of ready tasks at any given time does not eliminate the critical path. To reduce the minimum completion time, you must shorten tasks on the critical path or change the algorithm's dependencies if possible.
 
-### 3.4. Mẫu phân rã tác vụ phổ biến
+### 3.4. Common Task Decomposition Patterns
 
-| Mẫu | Mô tả | Ví dụ |
+| Pattern | Description | Examples |
 | --- | --- | --- |
-| **Functional decomposition** | Chia theo chức năng hoặc trách nhiệm | Một worker nhận dữ liệu, một worker xác thực, một worker ghi |
-| **Pipeline decomposition** | Chia thành các giai đoạn có thứ tự; nhiều dữ liệu đi qua các giai đoạn cùng lúc | Đọc → giải mã → lọc → mã hóa |
-| **Divide-and-conquer** | Chia thành bài toán con cùng dạng, giải đệ quy rồi kết hợp | Merge sort, quicksort, tìm kiếm trên cây |
-| **Task graph / DAG** | Tổ chức tác vụ theo các phụ thuộc tổng quát, có thể có nhiều nhánh | Build system, workflow phân tích dữ liệu |
-| **Master-worker** | Một bộ điều phối giao các công việc cho worker và thu kết quả | Render các tile, xử lý batch |
+| **Functional decomposition** | Divides by function or responsibility | One worker receives data, one validates, one writes |
+| **Pipeline decomposition** | Divides into ordered stages; multiple items flow through stages concurrently | Read → decode → filter → encode |
+| **Divide-and-conquer** | Splits into smaller subproblems of the same form, solves recursively, then combines | Merge sort, quicksort, tree search |
+| **Task graph / DAG** | Organizes tasks by general dependencies, potentially with multiple branches | Build systems, data analytics workflows |
+| **Master-worker** | A coordinator assigns work items to workers and collects results | Tile rendering, batch processing |
 
-Pipeline là một dạng tổ chức tác vụ; DAG có thể mô tả pipeline nhưng cũng mô tả các phụ thuộc phức tạp hơn. Master-worker là một mẫu điều phối, không phải một loại phép chia dữ liệu riêng.
+A pipeline is a form of task organization; a DAG can describe pipelines as well as more complex dependencies. Master-worker is a coordination pattern, not a separate kind of data partitioning.
 
-## 4. So sánh phân rã dữ liệu và phân rã tác vụ
+## 4. Comparing Data Decomposition and Task Decomposition
 
-| Tiêu chí | Phân rã dữ liệu | Phân rã tác vụ |
+| Criterion | Data Decomposition | Task Decomposition |
 | --- | --- | --- |
-| Chia theo | Phần dữ liệu hoặc miền dữ liệu | Chức năng, bước xử lý hoặc đơn vị công việc |
-| Worker thường làm gì? | Cùng một phép xử lý trên dữ liệu khác nhau | Các tác vụ khác nhau, có thể dùng dữ liệu chung hoặc khác nhau |
-| Phụ thuộc điển hình | Trao đổi vùng biên, tổng hợp kết quả | Quan hệ trước/sau giữa các tác vụ |
-| Cách cân bằng tải | Chia chunk, block-cyclic, lập lịch động | Phân phối tác vụ theo thời gian, DAG scheduler, work stealing |
-| Điểm mạnh | Dễ mở rộng khi dữ liệu lớn và phần tử tương đối độc lập | Diễn đạt tự nhiên quy trình nhiều bước và công việc không đồng nhất |
-| Thách thức | Dữ liệu không đều, locality, chi phí phân vùng/ghép kết quả | Đồ thị phụ thuộc, tác vụ sẵn sàng không đều, điều phối phức tạp |
-| Ví dụ | Tính tổng các đoạn mảng, xử lý các tile ảnh | Pipeline giải mã–lọc–mã hóa, build các module |
+| Divided by | Data portions or data domain | Functions, processing steps, or work units |
+| What do workers usually do? | Same processing on different data | Different tasks, possibly using shared or different data |
+| Typical dependencies | Boundary exchange, result aggregation | Precedence relationships between tasks |
+| Load balancing methods | Chunking, block-cyclic, dynamic scheduling | Dynamic task dispatch, DAG scheduler, work stealing |
+| Strengths | Scales easily when data is large and elements are relatively independent | Naturally expresses multi-step workflows and heterogeneous work |
+| Challenges | Skewed data, locality, partitioning/merging overhead | Dependency graphs, uneven task readiness, complex coordination |
+| Examples | Summing array segments, processing image tiles | Decode–filter–encode pipeline, building modules |
 
-Không phải bài toán nào cũng nằm hoàn toàn trong một cột. Ví dụ render ảnh có thể chia ảnh thành các tile (data decomposition); mỗi tile lại được xử lý theo các tác vụ hình học, chiếu sáng và tô màu (task decomposition).
+Not every problem fits solely into one column. For example, image rendering may split an image into tiles (data decomposition); each tile is then processed through geometry, lighting, and shading tasks (task decomposition).
 
-## 5. Kết hợp hai cách phân rã
+## 5. Combining Both Decomposition Approaches
 
-Nhiều hệ thống hiệu quả kết hợp phân rã dữ liệu và tác vụ theo nhiều tầng.
+Many effective systems combine data and task decomposition across multiple layers.
 
-Ví dụ một hệ thống phân tích log:
+Example of a log analytics system:
 
-1. Chia tệp log thành các đoạn hoặc chia theo partition (phân rã dữ liệu).
-2. Mỗi worker phân tích cú pháp và lọc các dòng thuộc đoạn được giao.
-3. Các worker tính số liệu cục bộ như số lỗi, số request theo endpoint.
-4. Một bước reduce hợp nhất các kết quả.
-5. Một tác vụ khác tạo báo cáo và gửi thông báo.
+1. Split log files into segments or partitions (data decomposition).
+2. Each worker parses and filters lines within its assigned segment.
+3. Workers compute local metrics such as error counts and request counts per endpoint.
+4. A reduce step merges the results.
+5. Another task generates reports and sends notifications.
 
 ~~~mermaid
 flowchart TD
-    A["Tập log"] --> B["Chia partition"]
-    B --> C1["Worker 1: parse + thống kê"]
-    B --> C2["Worker 2: parse + thống kê"]
-    B --> C3["Worker 3: parse + thống kê"]
-    C1 --> D["Reduce / hợp nhất"]
+    A["Log dataset"] --> B["Split into partitions"]
+    B --> C1["Worker 1: parse + aggregate"]
+    B --> C2["Worker 2: parse + aggregate"]
+    B --> C3["Worker 3: parse + aggregate"]
+    C1 --> D["Reduce / merge"]
     C2 --> D
     C3 --> D
-    D --> E["Tạo báo cáo"]
-    E --> F["Xuất kết quả"]
+    D --> E["Generate report"]
+    E --> F["Output results"]
 ~~~
 
-Cách kết hợp cho phép tận dụng nhiều worker cho dữ liệu lớn, đồng thời giữ cấu trúc pipeline hoặc DAG để thể hiện các bước xử lý. Tuy nhiên, thiết kế cần quản lý việc một partition thất bại, gửi lại, kết quả trùng, và bước reduce có thể trở thành điểm nghẽn.
+Combining both approaches lets systems use many workers for large data while keeping a pipeline or DAG structure to express processing steps. However, the design must handle partition failures, retries, duplicate results, and the possibility that the reduce step becomes a bottleneck.
 
-## 6. Granularity: chia nhỏ đến mức nào?
+## 6. Granularity: How Fine Should We Split?
 
-**Granularity (độ hạt)** mô tả kích thước của đơn vị công việc được giao cho một worker. Tác vụ có thể rất nhỏ (một phần tử, một bản ghi) hoặc rất lớn (một file, một batch, một giai đoạn xử lý dài).
+**Granularity** describes the size of the work unit assigned to a worker. A task can be very small (one element, one record) or very large (one file, one batch, one long processing stage).
 
-- **Fine-grained:** nhiều tác vụ nhỏ, linh hoạt trong phân phối và cân bằng tải, nhưng tăng chi phí lập lịch, giao tiếp và đồng bộ.
-- **Coarse-grained:** ít tác vụ lớn, giảm overhead điều phối, nhưng dễ mất cân bằng nếu thời gian xử lý từng tác vụ chênh lệch hoặc có quá ít tác vụ để tận dụng các worker.
+- **Fine-grained:** many small tasks, flexible for distribution and load balancing, but increases scheduling, communication, and synchronization overhead.
+- **Coarse-grained:** fewer large tasks, lowers coordination overhead, but risks imbalance if task durations vary or if there are too few tasks to keep workers busy.
 
-Có thể hình dung tổng thời gian:
+Total execution time can be conceptualized as:
 
 \[
 T_p \approx T_{\text{compute}} + T_{\text{communication}} +
 T_{\text{synchronization}} + T_{\text{scheduling}} + T_{\text{imbalance}}
 \]
 
-Đây là mô hình khái quát để phân tích, không phải công thức chính xác cho mọi hệ thống; các thành phần có thể chồng lấp hoặc phụ thuộc lẫn nhau.
+This is a conceptual model for analysis, not an exact formula for every system; components may overlap or depend on each other.
 
-Một nguyên tắc hữu ích là **đơn vị công việc phải đủ lớn để chi phí điều phối không lấn át phần tính toán, nhưng đủ nhỏ để có thể phân phối và cân bằng tải**. Không có một kích thước chunk tối ưu chung; cần đo trên workload và nền tảng cụ thể.
+A useful rule of thumb is that **a unit of work must be large enough that coordination overhead does not overwhelm computation, yet small enough to allow distribution and load balancing**. There is no universal optimal chunk size; it must be measured on the specific workload and platform.
 
-### Ví dụ về granularity
+### Granularity Example
 
-Giả sử cần xử lý 10.000 ảnh:
+Suppose we need to process 10,000 images:
 
-- Giao mỗi ảnh thành một tác vụ có thể tạo hàng nghìn tác vụ nhỏ; điều này giúp phân phối linh hoạt nếu thời gian xử lý ảnh khác nhau, nhưng tạo overhead nếu mỗi ảnh chỉ mất vài microsecond.
-- Gộp 1.000 ảnh thành một batch tạo 10 tác vụ lớn; overhead thấp hơn, nhưng nếu một batch chứa toàn ảnh phức tạp thì worker đó có thể chạy lâu hơn nhiều.
-- Chia batch vừa phải hoặc dùng scheduler động có thể cân bằng giữa hai yếu tố.
+- Making each image a separate task creates thousands of tiny tasks; this allows flexible distribution if image processing times vary, but creates overhead if each image takes only a few microseconds.
+- Grouping 1,000 images into one batch creates 10 large tasks; overhead is lower, but if one batch happens to contain complex images, that worker may run much longer than the others.
+- Moderate batch sizes or a dynamic scheduler can balance both factors.
 
-## 7. Cân bằng tải (load balancing)
+## 7. Load Balancing
 
-**Cân bằng tải** là phân phối công việc để các worker có khối lượng và thời gian hoàn thành tương đối hợp lý. Nếu một worker phải xử lý phần lớn dữ liệu trong khi các worker khác đã rảnh, thời gian hoàn thành toàn bộ bị quyết định bởi worker chậm nhất.
+**Load balancing** is distributing work so that workers have reasonably balanced workloads and completion times. If one worker must process most of the data while others sit idle, total completion time is dictated by the slowest worker.
 
-### 7.1. Chia tĩnh (static scheduling)
+### 7.1. Static Scheduling
 
-Bộ điều phối phân công trước, chẳng hạn worker 0 nhận đoạn đầu, worker 1 nhận đoạn tiếp theo. Cách này đơn giản, chi phí lập lịch thấp và có thể cải thiện tính cục bộ dữ liệu.
+The coordinator assigns work upfront—for instance, worker 0 takes the first segment and worker 1 takes the next. This approach is simple, has low scheduling overhead, and can improve data locality.
 
-Phù hợp khi:
+Suitable when:
 
-- Kích thước công việc đã biết.
-- Chi phí mỗi phần gần như đồng đều.
-- Dữ liệu và tài nguyên tương đối ổn định.
+- Work sizes are known in advance.
+- Cost per unit is nearly uniform.
+- Data and resources are relatively stable.
 
-Nhược điểm là nếu thời gian xử lý không đều, một số worker rảnh sớm trong khi worker khác còn bận.
+The drawback is that if processing times vary, some workers finish early and wait while others remain busy.
 
-### 7.2. Chia động (dynamic scheduling)
+### 7.2. Dynamic Scheduling
 
-Worker nhận thêm công việc khi hoàn thành tác vụ hiện tại. Cách này hữu ích khi thời gian xử lý từng phần khó dự đoán, nhưng cần hàng đợi, bộ điều phối hoặc giao thức cấp phát công việc.
+Workers pull additional work when they finish their current task. This is useful when per-unit processing time is hard to predict, though it requires queues, a coordinator, or a work-allocation protocol.
 
-### 7.3. Work stealing
+### 7.3. Work Stealing
 
-Trong một số runtime, mỗi worker có hàng đợi tác vụ riêng. Khi worker hết việc, nó có thể lấy bớt tác vụ từ hàng đợi của worker khác. Cơ chế **work stealing** giúp tận dụng tài nguyên khi cấu trúc tác vụ không đều hoặc phát sinh động.
+In some runtimes, each worker maintains its own task queue. When a worker runs out of work, it can take tasks from another worker's queue. **Work stealing** helps utilize resources when task structures are irregular or generated dynamically.
 
-Đổi lại, work stealing cần đồng bộ hàng đợi, có thể tạo chi phí di chuyển dữ liệu và làm mất locality nếu tác vụ bị chuyển sang worker không gần dữ liệu.
+In return, work stealing requires queue synchronization, may incur data movement costs, and can lose locality when tasks move to workers far from the data.
 
-### 7.4. Chọn cách nào?
+### 7.4. Which Approach to Choose?
 
-| Đặc điểm workload | Chiến lược thường phù hợp |
+| Workload Characteristics | Commonly Suitable Strategy |
 | --- | --- |
-| Mỗi phần tử có chi phí gần như nhau | Chia block tĩnh |
-| Chi phí phần tử biến thiên theo vị trí | Cyclic hoặc block-cyclic |
-| Tác vụ phát sinh động, thời gian khó dự đoán | Hàng đợi động hoặc work stealing |
-| Tác vụ dài, dữ liệu gắn với worker | Chia tĩnh có locality, điều chỉnh số lượng tác vụ |
-| Có DAG với nhánh phụ thuộc | Scheduler chọn tác vụ đã sẵn sàng, kết hợp cân bằng tải |
+| Every element has nearly equal cost | Static block partitioning |
+| Element cost varies predictably by position | Cyclic or block-cyclic |
+| Tasks spawn dynamically with unpredictable durations | Dynamic queue or work stealing |
+| Long tasks with data bound to specific workers | Static partitioning with locality, tuning task counts |
+| DAG with dependency branches | Ready-task scheduler combined with load balancing |
 
-Cân bằng tải không chỉ là số lượng phần tử mỗi worker bằng nhau. Nếu một phần tử cần xử lý lâu gấp mười lần phần tử khác, chia đều số lượng vẫn có thể không đều về thời gian. Cần cân bằng theo **chi phí dự kiến**, hoặc để scheduler phân phối động khi chi phí không biết trước.
+Load balancing is not merely giving each worker an equal number of elements. If one element takes ten times longer to process than another, equal counts can still result in very unequal execution times. Balance by **estimated cost**, or let a scheduler distribute dynamically when costs are unknown beforehand.
 
-## 8. Giao tiếp và đồng bộ trong chương trình song song
+## 8. Communication and Synchronization in Parallel Programs
 
-### 8.1. Giao tiếp có thể trở thành nút thắt
+### 8.1. Communication Can Become a Bottleneck
 
-Khi chia dữ liệu, worker có thể cần gửi vùng biên hoặc kết quả cục bộ. Khi chia tác vụ, tác vụ sau cần nhận đầu ra của tác vụ trước. Dữ liệu di chuyển qua bộ nhớ chung, cache, bus, mạng hoặc hàng đợi đều có chi phí.
+When partitioning data, workers may need to exchange boundary regions or partial results. When partitioning tasks, downstream tasks need outputs from upstream tasks. Moving data across shared memory, caches, buses, networks, or queues always incurs cost.
 
-Một cách đánh giá sơ bộ:
+A rough evaluation model:
 
 \[
 T_{\text{total}} =
@@ -443,226 +443,226 @@ T_{\text{data movement}} +
 T_{\text{coordination}}
 \]
 
-Nếu mỗi worker chỉ thực hiện một phép cộng nhỏ nhưng phải gửi dữ liệu qua mạng và chờ barrier, việc dùng nhiều worker có thể chậm hơn chạy tuần tự.
+If each worker performs only a tiny addition but must send data over a network and wait at a barrier, using multiple workers can be slower than running sequentially.
 
-### 8.2. Đồng bộ và barrier
+### 8.2. Synchronization and Barriers
 
-**Barrier** là điểm đồng bộ: các worker phải đến điểm đó trước khi nhóm có thể tiếp tục. Ví dụ, sau mỗi bước mô phỏng, mọi worker cập nhật xong vùng của mình rồi mới bắt đầu bước tiếp theo.
+A **barrier** is a synchronization point: all workers must reach that point before the group can proceed. For example, after each simulation step, all workers finish updating their regions before starting the next step.
 
-Barrier dễ bảo đảm pha xử lý, nhưng worker nhanh phải chờ worker chậm. Nếu thời gian xử lý không đều, barrier thường khuếch đại vấn đề mất cân bằng tải.
+Barriers easily enforce processing phases, but fast workers must wait for the slowest worker. When processing times vary, barriers often amplify load-imbalance problems.
 
-Ngoài barrier, hệ thống còn có thể dùng:
+Beyond barriers, systems may also use:
 
-- Mutex/lock để bảo vệ trạng thái dùng chung.
-- Semaphore hoặc condition variable để phối hợp producer–consumer.
-- Atomic operation để cập nhật biến/cờ theo quy tắc an toàn.
-- Message passing hoặc future/promise để biểu diễn kết quả và phụ thuộc tác vụ.
+- Mutexes/locks to protect shared state.
+- Semaphores or condition variables for producer–consumer coordination.
+- Atomic operations to update variables or flags safely.
+- Message passing or futures/promises to represent results and task dependencies.
 
-Các cơ chế này có chi phí và nguy cơ deadlock/race nếu dùng sai. Tránh đồng bộ quá thường xuyên khi có thể gom nhiều đơn vị công việc vào một batch hoặc thiết kế dữ liệu ít cần chia sẻ.
+These mechanisms carry overhead and risks of deadlock or race conditions if misused. Avoid overly frequent synchronization by batching multiple work units or designing data layouts that minimize sharing.
 
-### 8.3. Race condition và giảm tranh chấp
+### 8.3. Race Conditions and Reducing Contention
 
-Nếu nhiều worker cùng ghi một biến tổng, kết quả có thể mất cập nhật. Một cách tốt hơn cho phép tính tổng là mỗi worker tính **partial sum riêng**, sau đó reduce các kết quả cục bộ. Cách này giảm số lần ghi vào một vị trí chung.
+If multiple workers write to the same sum variable simultaneously, updates can be lost. A better pattern for summation is having each worker compute a **private partial sum**, then reducing the local results. This reduces writes to a shared location.
 
-Với cấu trúc dữ liệu dùng chung, cần xác định quyền sở hữu. Nếu worker A sở hữu vùng dữ liệu A và worker B sở hữu vùng B, việc hạn chế ghi chéo có thể giảm lock và race. Trong một số workload, bố trí dữ liệu cũng cần tránh **false sharing**: hai worker sửa các biến khác nhau nhưng chúng nằm trên cùng cache line, khiến cache coherence tạo lưu lượng không cần thiết.
+With shared data structures, ownership must be clearly defined. If worker A owns data region A and worker B owns region B, restricting cross-writes reduces locking and races. In some workloads, data layout must also avoid **false sharing**: two workers modifying different variables that happen to reside on the same cache line, causing cache coherence to generate unnecessary traffic.
 
-## 9. Hiệu năng: speedup, efficiency và giới hạn song song
+## 9. Performance: Speedup, Efficiency, and Parallel Limits
 
 ### 9.1. Speedup
 
-**Speedup** cho biết chương trình song song nhanh hơn bao nhiêu so với phiên bản tuần tự:
+**Speedup** measures how much faster the parallel program runs compared to the sequential version:
 
 \[
 S_p = \frac{T_1}{T_p}
 \]
 
-Trong đó:
+Where:
 
-- \(T_1\): thời gian chạy trên một bộ xử lý hoặc phiên bản tuần tự tham chiếu.
-- \(T_p\): thời gian chạy với \(p\) bộ xử lý/worker.
+- \(T_1\): execution time on one processor or the reference sequential version.
+- \(T_p\): execution time with \(p\) processors/workers.
 
-Nếu chương trình tuần tự mất 100 giây và chương trình dùng 4 worker mất 30 giây:
+If the sequential program takes 100 seconds and the 4-worker program takes 30 seconds:
 
 \[
 S_4 = \frac{100}{30} \approx 3{,}33
 \]
 
-Đây là speedup 3,33 lần, thấp hơn mức lý tưởng 4 lần.
+This is a 3.33× speedup, below the ideal 4×.
 
 ### 9.2. Efficiency
 
-**Hiệu suất sử dụng song song (parallel efficiency)** thường được định nghĩa:
+**Parallel efficiency** is commonly defined as:
 
 \[
 E_p = \frac{S_p}{p}
 \]
 
-Với ví dụ trên:
+For the example above:
 
 \[
 E_4 = \frac{3{,}33}{4} \approx 0{,}833 = 83{,}3\%
 \]
 
-Efficiency giúp thấy mức tận dụng tài nguyên so với speedup lý tưởng. Tuy nhiên, chỉ số này không giải thích nguyên nhân overhead; cần đo thêm CPU, giao tiếp, thời gian chờ và tải từng worker.
+Efficiency shows how effectively resources are used relative to ideal speedup. However, this metric alone does not explain the source of overhead; you must also measure CPU time, communication, wait time, and per-worker load.
 
-### 9.3. Định luật Amdahl
+### 9.3. Amdahl's Law
 
-Một phần chương trình luôn phải thực hiện tuần tự, hoặc không thể chia hiệu quả. Gọi \(s\) là tỷ lệ thời gian tuần tự, phần còn lại \(1-s\) có thể song song hóa lý tưởng trên \(p\) worker. Định luật Amdahl cho giới hạn speedup:
+Part of a program must always execute sequentially or cannot be split effectively. Let \(s\) be the sequential time fraction, and the remaining \(1-s\) be ideally parallelizable across \(p\) workers. Amdahl's law gives the speedup limit:
 
 \[
 S_p = \frac{1}{s + \frac{1-s}{p}}
 \]
 
-Ví dụ 10% công việc phải tuần tự (\(s=0{,}1\)):
+For example, if 10% of the work must be sequential (\(s=0{,}1\)):
 
-| Số worker | Speedup tối đa theo Amdahl |
+| Workers | Max Speedup (Amdahl) |
 | ---: | ---: |
-| 1 | 1,00 |
-| 2 | 1,82 |
-| 4 | 3,08 |
-| 8 | 4,71 |
-| 16 | 6,40 |
-| Vô hạn | 10,00 |
+| 1 | 1.00 |
+| 2 | 1.82 |
+| 4 | 3.08 |
+| 8 | 4.71 |
+| 16 | 6.40 |
+| Infinite | 10.00 |
 
-Dù có vô hạn worker, phần tuần tự 10% vẫn giới hạn speedup ở 10 lần theo giả định của mô hình. Trong thực tế, giao tiếp và đồng bộ làm kết quả thấp hơn nữa.
+Even with infinite workers, a 10% sequential fraction caps speedup at 10× under the model's assumptions. In practice, communication and synchronization push results even lower.
 
-### 9.4. Strong scaling và weak scaling
+### 9.4. Strong Scaling and Weak Scaling
 
-- **Strong scaling:** giữ nguyên tổng kích thước bài toán, tăng số worker và đo thời gian giảm được bao nhiêu.
-- **Weak scaling:** tăng số worker đồng thời tăng kích thước bài toán tương ứng, giữ lượng việc trên mỗi worker gần như không đổi.
+- **Strong scaling:** keep total problem size fixed, increase the number of workers, and measure how much execution time decreases.
+- **Weak scaling:** increase the number of workers while scaling problem size proportionally, keeping the work per worker roughly constant.
 
-Strong scaling trả lời “cùng một bài toán có thể hoàn thành nhanh hơn đến đâu?”. Weak scaling trả lời “khi hệ thống lớn lên, có thể xử lý bài toán lớn hơn mà thời gian không tăng quá nhiều không?”.
+Strong scaling answers “how much faster can the same problem be solved?”. Weak scaling answers “as the system grows, can we solve larger problems without execution time growing excessively?”.
 
-Một hệ thống có thể strong scale kém vì phần tuần tự và giao tiếp chi phối, nhưng weak scale tốt nếu mỗi worker xử lý phần dữ liệu riêng với chi phí giao tiếp tương đối nhỏ.
+A system may strong-scale poorly because sequential work and communication dominate, yet weak-scale well if each worker processes its own data partition with relatively low communication cost.
 
-## 10. Quy trình phân rã một bài toán
+## 10. Process for Decomposing a Problem
 
-Một quy trình thực tế có thể đi theo các bước:
+A practical workflow can follow these steps:
 
-1. **Đo phiên bản tuần tự:** xác định thời gian, bộ nhớ, I/O và workload đại diện. Tránh tối ưu song song một phần không chiếm đáng kể thời gian.
-2. **Xác định đơn vị công việc:** phần dữ liệu, tác vụ chức năng, batch hay vùng không gian.
-3. **Lập bản đồ phụ thuộc:** ghi rõ tác vụ nào cần kết quả của tác vụ nào; xác định đường găng và các vùng chia sẻ.
-4. **Ước lượng chi phí:** tính toán, giao tiếp, đồng bộ, tạo worker và ghép kết quả.
-5. **Chọn granularity:** đủ lớn để amortize overhead, đủ nhỏ để cân bằng tải.
-6. **Chọn cách lập lịch:** tĩnh khi workload đều, động khi workload biến thiên.
-7. **Xác định quyền sở hữu dữ liệu:** tránh ghi đồng thời không cần thiết; quy định cách truyền và tổng hợp kết quả.
-8. **Kiểm tra tính đúng:** so kết quả song song với phiên bản tuần tự trên dữ liệu nhỏ, biên và trường hợp lỗi.
-9. **Đo và điều chỉnh:** đo speedup, efficiency, phân phối thời gian từng worker và độ trễ giao tiếp.
+1. **Measure the sequential version:** establish baseline time, memory, I/O, and a representative workload. Avoid parallelizing parts that account for negligible time.
+2. **Identify units of work:** data segments, functional tasks, batches, or spatial regions.
+3. **Map dependencies:** specify which tasks need results from which others; identify the critical path and shared regions.
+4. **Estimate costs:** computation, communication, synchronization, worker creation, and result merging.
+5. **Choose granularity:** large enough to amortize overhead, small enough for load balancing.
+6. **Choose scheduling strategy:** static when workload is uniform, dynamic when workload varies.
+7. **Define data ownership:** avoid unnecessary concurrent writes; specify how results are passed and aggregated.
+8. **Verify correctness:** compare parallel output against the sequential version on small inputs, edge cases, and error cases.
+9. **Measure and tune:** measure speedup, efficiency, per-worker time distribution, and communication latency.
 
-Không nên bắt đầu bằng cách tăng số worker tối đa. Nếu tác vụ quá nhỏ, dữ liệu phải sao chép nhiều hoặc một bước tuần tự chiếm phần lớn thời gian, thêm worker có thể làm hiệu năng giảm.
+Do not start by maximizing the number of workers. If tasks are too small, data must be copied excessively, or a sequential step dominates runtime, adding workers can degrade performance.
 
-## 11. Ví dụ phân tích: nhân ma trận
+## 11. Analytical Example: Matrix Multiplication
 
-Xét phép nhân ma trận \(C = A \times B\). Mỗi phần tử:
+Consider matrix multiplication \(C = A \times B\). Each element is:
 
 \[
 C_{ij} = \sum_{k=0}^{n-1} A_{ik}B_{kj}
 \]
 
-Các phần tử của ma trận kết quả có thể được tính độc lập nếu dữ liệu đầu vào A và B không thay đổi.
+Elements of the result matrix can be computed independently if input matrices A and B remain unchanged.
 
-**Phân rã dữ liệu:** chia các hàng của C cho nhiều worker. Worker 0 tính các hàng đầu, worker 1 tính nhóm hàng tiếp theo. Mỗi worker thực hiện cùng thuật toán cho các hàng được giao.
+**Data decomposition:** distribute rows of C across multiple workers. Worker 0 computes the first rows, worker 1 computes the next group of rows. Each worker executes the same algorithm for its assigned rows.
 
-**Phân rã tác vụ:** trong một phép tính phần tử, có thể mô hình hóa các công đoạn lấy dữ liệu, nhân từng cặp phần tử, cộng dồn và ghi kết quả. Tuy nhiên, tạo tác vụ riêng cho từng phép nhân nhỏ có thể quá mịn; chi phí lập lịch lớn hơn phép tính.
+**Task decomposition:** within an element computation, one could model fetching data, multiplying element pairs, accumulating, and writing results. However, creating separate tasks for individual tiny multiplications is far too fine-grained; scheduling overhead exceeds the computation.
 
-**Phân rã theo tile:** chia A, B, C thành các block/tile. Worker tính một tile của C từ các tile tương ứng của A và B. Cách này có thể tăng tính cục bộ cache và giảm lượng dữ liệu di chuyển so với truy cập từng phần tử không có cấu trúc.
+**Tile-based decomposition:** split A, B, and C into blocks/tiles. A worker computes a tile of C from corresponding tiles of A and B. This improves cache locality and reduces data movement compared to unstructured element-by-element access.
 
-| Cách chia | Ưu điểm | Thách thức |
+| Partitioning Approach | Advantages | Challenges |
 | --- | --- | --- |
-| Chia hàng của C | Đơn giản, ít tranh chấp khi mỗi worker sở hữu hàng riêng | Mỗi worker cần truy cập các vùng của B; locality phụ thuộc layout |
-| Chia tile | Tận dụng cache tốt, có thể phù hợp kiến trúc nhiều lõi/GPU | Cần quản lý tile và phụ thuộc khi tile kết quả cần nhiều tile đầu vào |
-| Tác vụ cho từng phần tử | Dễ mô tả tính độc lập ở mức logic | Granularity quá nhỏ, overhead điều phối cao |
+| Row partitioning of C | Simple, low contention when each worker owns distinct rows | Each worker needs access to regions of B; locality depends on layout |
+| Tile partitioning | Good cache utilization; suits multicore/GPU architectures | Requires tile management and dependency handling when an output tile needs multiple input tiles |
+| Per-element tasks | Easy to express logical independence | Granularity too fine, high coordination overhead |
 
-Đây là ví dụ cho thấy **đơn vị phân rã cần phù hợp với kiến trúc bộ nhớ và chi phí dữ liệu**, chứ không chỉ phù hợp với biểu thức toán học.
+This example demonstrates that **the unit of decomposition must fit the memory architecture and data costs**, not just the mathematical expression.
 
-## 12. Các lỗi thiết kế thường gặp
+## 12. Common Design Pitfalls
 
-| Lỗi | Hậu quả | Cách cải thiện |
+| Pitfall | Consequence | Improvement |
 | --- | --- | --- |
-| Chia quá nhỏ | Overhead lập lịch/giao tiếp lấn át tính toán | Gộp công việc thành chunk hoặc batch lớn hơn |
-| Chia quá lớn | Ít worker có việc, khó cân bằng tải | Chia nhỏ vừa phải hoặc lập lịch động |
-| Bỏ qua phụ thuộc | Đọc dữ liệu chưa sẵn sàng, kết quả sai | Mô hình hóa DAG và đồng bộ đúng |
-| Mọi worker ghi cùng một biến | Race condition, tranh chấp khóa | Kết quả cục bộ rồi reduce |
-| Truyền dữ liệu quá nhiều | Tốn băng thông, tăng latency | Đưa tính toán đến gần dữ liệu, giảm payload |
-| Barrier quá thường xuyên | Worker nhanh phải chờ worker chậm | Gom pha, giảm đồng bộ toàn cục |
-| Chỉ đo một lần | Kết quả chịu ảnh hưởng nhiễu/tải nền | Lặp nhiều lần, dùng workload đại diện, báo phân vị |
-| Chỉ đo tổng thời gian | Không biết worker nào hoặc pha nào là nút thắt | Đo riêng compute, communication, wait và scheduling |
+| Splitting too finely | Scheduling/communication overhead dominates computation | Group work into larger chunks or batches |
+| Splitting too coarsely | Few workers stay busy, hard to balance load | Split moderately or use dynamic scheduling |
+| Ignoring dependencies | Reading unready data, wrong results | Model the DAG and synchronize properly |
+| All workers writing one variable | Race conditions, lock contention | Compute local results then reduce |
+| Excessive data transfer | Wastes bandwidth, increases latency | Move computation closer to data, reduce payload |
+| Overly frequent barriers | Fast workers wait for slow workers | Batch phases, reduce global synchronization |
+| Measuring only once | Results affected by noise/background load | Repeat multiple times, use representative workloads, report percentiles |
+| Measuring only total time | Cannot identify which worker or phase is the bottleneck | Measure compute, communication, wait, and scheduling separately |
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Bài 1: chọn kiểu phân rã
+### Exercise 1: Choosing Decomposition Type
 
-Một tập dữ liệu gồm 100 triệu bản ghi; mỗi bản ghi có thể được kiểm tra độc lập bằng cùng một quy tắc. Bạn nên bắt đầu với loại phân rã nào?
+A dataset has 100 million records; each record can be validated independently using the same rule. Which type of decomposition should you start with?
 
-**Gợi ý:** Phân rã dữ liệu. Chia các bản ghi thành chunk và áp dụng cùng hàm kiểm tra. Nếu số bước kiểm tra hoặc kích thước bản ghi không đều, cần cân nhắc chia động hoặc chunk nhỏ hơn để cân bằng.
+**Hint:** Data decomposition. Split records into chunks and apply the same validation function. If validation steps or record sizes are uneven, consider dynamic scheduling or smaller chunks for balance.
 
-### Bài 2: xác định tác vụ song song
+### Exercise 2: Identifying Parallel Tasks
 
-Một báo cáo cần tải dữ liệu từ ba API độc lập, sau đó hợp nhất và tính tổng. Những bước nào có thể chạy song song?
+A report must fetch data from three independent APIs, then merge and compute a total. Which steps can run in parallel?
 
-**Gợi ý:** Ba thao tác tải API có thể chạy đồng thời. Hợp nhất chờ cả ba kết quả; tính tổng phụ thuộc dữ liệu đã hợp nhất. Nếu các bước sau có thể tính riêng từng nguồn, có thể thay đổi đồ thị để giảm thời gian chờ, miễn là giữ đúng ý nghĩa nghiệp vụ.
+**Hint:** The three API fetches can run concurrently. Merging waits for all three results; summing depends on the merged data. If downstream steps can compute per source independently, the graph can be restructured to reduce waiting as long as business semantics are preserved.
 
-### Bài 3: chia block khi N không chia hết P
+### Exercise 3: Block Partitioning When N Is Not Divisible by P
 
-Có 11 phần tử và 4 worker. Dùng công thức start/end ở mục 2.3 để xác định khoảng của mỗi worker.
+There are 11 elements and 4 workers. Use the start/end formula in Section 2.3 to determine each worker's range.
 
-**Gợi ý:**
+**Hint:**
 
 - Worker 0: [0, 2)
 - Worker 1: [2, 5)
 - Worker 2: [5, 8)
 - Worker 3: [8, 11)
 
-Mỗi phần tử xuất hiện đúng một lần; độ dài các đoạn là 2, 3, 3, 3.
+Every element appears exactly once; segment lengths are 2, 3, 3, 3.
 
-### Bài 4: đường găng
+### Exercise 4: Critical Path
 
-Một đồ thị có A (4 giây) và B (2 giây) chạy độc lập; C (3 giây) cần A; D (5 giây) cần B; E (1 giây) cần cả C và D. Với đủ worker và bỏ qua overhead, thời gian tối thiểu là bao nhiêu?
+A graph has A (4s) and B (2s) running independently; C (3s) requires A; D (5s) requires B; E (1s) requires both C and D. With enough workers and ignoring overhead, what is the minimum time?
 
-**Gợi ý:** Nhánh A → C mất 7 giây; nhánh B → D mất 7 giây; E cần cả hai rồi mất thêm 1 giây. Tổng thời gian lý tưởng là 8 giây.
+**Hint:** Branch A → C takes 7s; branch B → D takes 7s; E waits for both and takes 1s. Total ideal time is 8 seconds.
 
-### Bài 5: speedup và efficiency
+### Exercise 5: Speedup and Efficiency
 
-Chương trình tuần tự mất 120 giây, chương trình dùng 6 worker mất 30 giây. Tính speedup và efficiency.
+A sequential program takes 120 seconds, and a 6-worker program takes 30 seconds. Compute speedup and efficiency.
 
-**Gợi ý:**
+**Hint:**
 
 \[
 S_6 = \frac{120}{30}=4,\qquad
 E_6=\frac{4}{6}\approx 66{,}7\%
 \]
 
-Phần chênh so với lý tưởng có thể do tuần tự, giao tiếp, đồng bộ, mất cân bằng hoặc overhead khác.
+The gap from ideal can stem from sequential sections, communication, synchronization, imbalance, or other overhead.
 
-### Bài 6: chọn granularity
+### Exercise 6: Choosing Granularity
 
-Một hệ thống có 1 triệu tác vụ, mỗi tác vụ mất 2 microsecond nhưng cần 10 microsecond để đưa vào scheduler. Cần xem xét điều gì?
+A system has 1 million tasks, each taking 2 microseconds to compute but requiring 10 microseconds to enqueue into the scheduler. What should be considered?
 
-**Gợi ý:** Chi phí điều phối lớn hơn thời gian tính của từng tác vụ. Có thể gộp nhiều đơn vị nhỏ vào batch để giảm overhead trên mỗi đơn vị công việc. Sau khi gộp cần đo lại vì batch quá lớn có thể gây mất cân bằng tải.
+**Hint:** Coordination cost exceeds per-task computation time. Batching multiple small units together reduces per-unit overhead. After batching, re-measure because overly large batches can cause load imbalance.
 
-### Bài 7: pipeline hay data parallelism?
+### Exercise 7: Pipeline or Data Parallelism?
 
-Một hệ thống xử lý ảnh có các bước đọc, giải mã, lọc và mã hóa. Cách chia các bước cho worker là loại phân rã nào? Nếu chia tập ảnh thành các nhóm rồi mỗi worker chạy cả bốn bước thì sao?
+An image processing system has read, decode, filter, and encode stages. What kind of decomposition is assigning stages to workers? What if the image set is split into groups and each worker runs all four stages?
 
-**Gợi ý:** Chia theo các giai đoạn là phân rã tác vụ/pipeline. Chia tập ảnh thành nhóm và áp dụng cùng quy trình cho mỗi nhóm là phân rã dữ liệu. Hai cách có thể kết hợp.
+**Hint:** Splitting by stages is task/pipeline decomposition. Splitting the image set into groups and running the same pipeline per group is data decomposition. Both can be combined.
 
-## 14. Thuật ngữ cốt lõi
+## 14. Key Terminology
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Concurrency** | Nhiều công việc có tiến triển đan xen trong cùng khoảng thời gian |
-| **Parallelism** | Nhiều phần công việc thực sự chạy đồng thời trên nhiều tài nguyên thực thi |
-| **Decomposition** | Chia bài toán thành các phần có thể phân phối |
-| **Data decomposition** | Chia dữ liệu để các worker áp dụng phép xử lý tương tự lên các phần khác nhau |
-| **Task decomposition** | Chia công việc thành các tác vụ có chức năng/trách nhiệm khác nhau |
-| **Partition / chunk** | Phần dữ liệu hoặc công việc được chia ra |
-| **Task graph / DAG** | Đồ thị mô tả tác vụ và quan hệ phụ thuộc có hướng, không chu trình |
-| **Critical path** | Chuỗi phụ thuộc dài nhất giới hạn thời gian hoàn thành lý tưởng |
-| **Granularity** | Kích thước đơn vị công việc được giao |
-| **Load balancing** | Phân phối công việc để hạn chế worker rảnh và worker quá tải |
-| **Work stealing** | Worker rảnh lấy tác vụ từ hàng đợi của worker khác |
-| **Barrier** | Điểm đồng bộ yêu cầu các worker đến trước khi tiếp tục |
-| **Speedup / efficiency** | Mức tăng tốc / mức sử dụng tài nguyên so với lý tưởng |
-| **Strong / weak scaling** | Đo khả năng tăng tốc bài toán cố định / tăng kích thước bài toán theo số worker |
+| **Concurrency** | Multiple tasks making interleaved progress within the same time period |
+| **Parallelism** | Multiple parts of work actually executing simultaneously on multiple execution resources |
+| **Decomposition** | Dividing a problem into distributable parts |
+| **Data decomposition** | Splitting data so workers apply similar processing to different portions |
+| **Task decomposition** | Dividing work into tasks with distinct functions/responsibilities |
+| **Partition / chunk** | A divided portion of data or work |
+| **Task graph / DAG** | Directed acyclic graph describing tasks and dependency relationships |
+| **Critical path** | Longest dependency chain limiting ideal completion time |
+| **Granularity** | Size of a work unit assigned to a worker |
+| **Load balancing** | Distributing work to minimize idle and overloaded workers |
+| **Work stealing** | An idle worker taking tasks from another worker's queue |
+| **Barrier** | A synchronization point requiring all workers to arrive before continuing |
+| **Speedup / efficiency** | Speed improvement / resource utilization relative to ideal |
+| **Strong / weak scaling** | Measuring speedup on a fixed problem / scaling problem size with worker count |
 
-Khi thiết kế một chương trình song song, hãy bắt đầu từ **cấu trúc bài toán và dữ liệu**: phần nào độc lập, phần nào phụ thuộc, và dữ liệu cần di chuyển bao xa. Phân rã dữ liệu phù hợp khi nhiều phần dữ liệu có thể xử lý tương tự; phân rã tác vụ phù hợp khi bài toán gồm các bước hoặc trách nhiệm khác nhau. Kết hợp hai cách, chọn granularity và lịch phân phối hợp lý, rồi đo cả tính đúng lẫn hiệu năng sẽ giúp tận dụng nhiều lõi mà vẫn giữ được kết quả tin cậy.
+When designing a parallel program, start from **the structure of the problem and data**: what is independent, what is dependent, and how far data must move. Data decomposition fits when many data portions can be processed similarly; task decomposition fits when the problem consists of distinct steps or responsibilities. Combining both, choosing appropriate granularity and scheduling, and measuring both correctness and performance will help you leverage multiple cores while keeping results reliable.

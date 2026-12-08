@@ -1,60 +1,60 @@
-# Chọn kiểm thử bằng -Dit.test và dùng skipITs đúng phạm vi trong Maven
+# Selecting Tests with -Dit.test and Using skipITs Properly in Maven
 
-## 1. Mục tiêu: chỉ chạy IT cần thiết, hoặc bỏ IT mà không bỏ unit test
+## 1. Objective: run only the needed ITs, or skip ITs without skipping unit tests
 
-Trong dự án Java dùng Maven, một bộ kiểm thử thường được chia làm hai nhóm:
+In a Java project using Maven, a test suite is typically split into two groups:
 
-- **Unit test (UT):** kiểm tra một hàm/class hoặc hành vi nhỏ, thường không cần database, HTTP service hay filesystem bên ngoài.
-- **Integration test (IT):** kiểm tra các thành phần phối hợp: service ↔ repository, client ↔ HTTP endpoint, code ↔ filesystem, ứng dụng ↔ database/container và những ranh giới I/O thực tế.
+- **Unit test (UT):** verifies a small function/class or behavior, usually without needing a database, HTTP service, or external filesystem.
+- **Integration test (IT):** verifies collaborating components: service ↔ repository, client ↔ HTTP endpoint, code ↔ filesystem, application ↔ database/container, and real I/O boundaries.
 
-Trong Maven, **Maven Surefire Plugin** thường chạy UT ở phase `test`; **Maven Failsafe Plugin** chạy IT ở phase `integration-test` và kiểm tra kết quả ở phase `verify`. Nhiều người muốn chạy lại một IT đang lỗi thay vì toàn bộ suite:
+In Maven, **Maven Surefire Plugin** usually runs UTs in the `test` phase; **Maven Failsafe Plugin** runs ITs in `integration-test` and checks results in `verify`. Developers often want to re-run a single failing IT instead of the whole suite:
 
 ```bash
 mvn clean verify "-Dit.test=FileStoreIT"
 ```
 
-Một nhu cầu khác là kiểm tra unit tests, compilation và packaging mà tạm thời chưa chạy IT:
+Another common need is checking unit tests, compilation, and packaging while temporarily skipping ITs:
 
 ```bash
 mvn clean verify -DskipITs=true
 ```
 
-Hai lệnh này khác bản chất:
-- `-Dit.test=...` **chọn IT nào Failsafe sẽ chạy**.
-- `-DskipITs` **đề nghị Failsafe bỏ chạy IT**, không phải chỉ chọn một IT.
-- `-DskipITs` **không tự tắt Surefire unit tests** và **không mặc nhiên bỏ mọi plugin** gắn vào lifecycle.
+These two commands are fundamentally different:
+- `-Dit.test=...` **selects which ITs Failsafe will run**.
+- `-DskipITs` **instructs Failsafe to skip running ITs**, rather than selecting a single IT.
+- `-DskipITs` **does not automatically turn off Surefire unit tests** and **does not automatically skip every plugin** bound to the lifecycle.
 
-Bài này sử dụng **Maven 3.9.x**, **Maven Failsafe Plugin 3.5.2**, **Maven Surefire Plugin 3.5.2**, **Maven Compiler Plugin 3.13.0**, **Java 17** và **JUnit Jupiter 5.11.4**. Phiên bản được ghim vì semantics của `skipTests` trong các bản Failsafe mới **đã thay đổi**; không nên phát biểu một quy tắc áp dụng mãi mãi.
+This lesson uses **Maven 3.9.x**, **Maven Failsafe Plugin 3.5.2**, **Maven Surefire Plugin 3.5.2**, **Maven Compiler Plugin 3.13.0**, **Java 17**, and **JUnit Jupiter 5.11.4**. Versions are pinned because `skipTests` semantics in newer Failsafe releases **have changed**; do not state one rule as permanently universal.
 
-Bạn sẽ học:
-1. Cách dùng Failsafe trong default lifecycle và vì sao chạy `mvn verify`.
-2. Phân biệt `-Dtest` của Surefire với `-Dit.test` của Failsafe.
-3. Chọn một lớp IT, nhiều lớp, wildcard hoặc exclude pattern.
-4. Đọc giới hạn chọn method của từng test provider/version.
-5. Dùng `-DskipITs` để bỏ **chạy IT** mà giữ **biên dịch test và unit tests**.
-6. Phân biệt `skipITs`, `skipTests` và `maven.test.skip`.
-7. Viết POM và test files Java 17 hoàn chỉnh, thực hành từng lệnh và xem reports.
-8. Chẩn đoán lỗi selector không khớp, CI và multi-module builds.
+You will learn:
+1. How to use Failsafe in the default lifecycle and why to run `mvn verify`.
+2. How to distinguish Surefire's `-Dtest` from Failsafe's `-Dit.test`.
+3. How to select one IT class, multiple classes, wildcards, or exclude patterns.
+4. How to understand method-selection limits across test providers/versions.
+5. How to use `-DskipITs` to skip **running ITs** while keeping **test compilation and unit tests**.
+6. How to distinguish `skipITs`, `skipTests`, and `maven.test.skip`.
+7. How to write complete Java 17 POM and test files, practice each command, and inspect reports.
+8. How to diagnose unmatched selector errors, CI issues, and multi-module builds.
 
-## 2. Cơ chế: Surefire và Failsafe khác nhau ở đâu?
+## 2. Mechanism: where do Surefire and Failsafe differ?
 
-### 2.1. So sánh nhanh hai Maven plugins
+### 2.1. Quick comparison of the two Maven plugins
 
-| Nội dung | Surefire | Failsafe |
+| Aspect | Surefire | Failsafe |
 | --- | --- | --- |
-| Mục đích thường gặp | Unit tests | Integration tests |
-| Goal chạy test | `surefire:test` | `failsafe:integration-test` |
-| Goal xác nhận kết quả IT | Không có goal IT verify tương đương | `failsafe:verify` |
-| Lifecycle phase | `test` | `integration-test` và `verify` |
+| Common purpose | Unit tests | Integration tests |
+| Test execution goal | `surefire:test` | `failsafe:integration-test` |
+| IT result verification goal | No equivalent IT verify goal | `failsafe:verify` |
+| Lifecycle phase | `test` | `integration-test` and `verify` |
 | Default class patterns | `Test*.java`, `*Test.java`, `*Tests.java`, `*TestCase.java` | `IT*.java`, `*IT.java`, `*ITCase.java` |
-| Chọn test từ CLI | `-Dtest=CalculatorTest` | `-Dit.test=FileStoreIT` |
-| Thư mục báo cáo | `target/surefire-reports` | `target/failsafe-reports` |
+| CLI test selection | `-Dtest=CalculatorTest` | `-Dit.test=FileStoreIT` |
+| Report directory | `target/surefire-reports` | `target/failsafe-reports` |
 
-Pattern mặc định chỉ có hiệu lực nếu POM chưa override `includes`/`excludes`; Failsafe vẫn có thể nhận những class tên khác qua cấu hình. Test files của cả hai nhóm thường nằm ở `src/test/java` và đều được compiler:testCompile biên dịch vào `target/test-classes`. **Khác biệt chính là plugin phát hiện/chạy chúng trong phase nào**, không phải hai loại bytecode Java khác nhau.
+Default patterns apply only when the POM has not overridden `includes`/`excludes`; Failsafe can still pick up differently named classes via configuration. Test files of both groups normally reside in `src/test/java` and are both compiled by `compiler:testCompile` into `target/test-classes`. **The main difference is which plugin discovers/runs them in which phase**, not two different kinds of Java bytecode.
 
-### 2.2. Failsafe không tự chạy nếu chỉ khai báo version
+### 2.2. Failsafe does not run automatically if only the version is declared
 
-Trong `packaging=jar`, goal Surefire thường được Maven gắn vào phase `test` theo lifecycle mapping mặc định. Nhưng Failsafe IT cần được **cấu hình execution** rõ ràng trong `<build><plugins>`:
+With `packaging=jar`, Surefire's goal is bound by Maven to `test` via default lifecycle mapping. By contrast, Failsafe ITs require **explicit execution configuration** in `<build><plugins>`:
 
 ```xml
 <plugin>
@@ -72,173 +72,173 @@ Trong `packaging=jar`, goal Surefire thường được Maven gắn vào phase `
 </plugin>
 ```
 
-Đây là **POM fragment**, không phải file hoàn chỉnh. Cả hai goal có default lifecycle phase tương ứng nên không bắt buộc gắn `<phase>` riêng trong mẫu. Nếu không có execution đúng, `mvn verify` có thể không chạy Failsafe, dù POM có dependency JUnit và file tên `SomethingIT.java`.
+This is a **POM fragment**, not a complete file. Both goals have corresponding default lifecycle phases, so explicit `<phase>` tags are not strictly required in this sample. Without a proper execution, `mvn verify` may skip Failsafe even if the POM has a JUnit dependency and a file named `SomethingIT.java`.
 
-### 2.3. Vì sao phải chạy tới verify?
+### 2.3. Why must you run through verify?
 
-Một vòng đời build thông dụng có các bước:
+A typical build lifecycle includes:
 
 ```text
-compile                 -> biên dịch mã ứng dụng
-test-compile            -> biên dịch các test classes
-test                    -> Surefire chạy UT
-package                 -> tạo JAR/WAR
-pre-integration-test     -> có thể start server/database/container
-integration-test         -> Failsafe chạy IT
-post-integration-test    -> có thể stop/cleanup server, database
-verify                   -> Failsafe đọc summary, xác nhận IT PASS/FAIL
+compile                  -> compiles application code
+test-compile             -> compiles test classes
+test                     -> Surefire runs UTs
+package                  -> creates JAR/WAR
+pre-integration-test     -> can start server/database/container
+integration-test         -> Failsafe runs ITs
+post-integration-test    -> can stop/clean up server, database
+verify                   -> Failsafe reads summary, confirms IT PASS/FAIL
 ```
 
-Đây là sơ đồ rút gọn: Maven có thêm các phase khác và plugin executions tùy POM.
+This is an abbreviated diagram: Maven has additional phases and plugin executions depending on the POM.
 
-Failsafe thiết kế để khi test assertion fail, phần thực thi `integration-test` có thể **ghi lại kết quả** và cho lifecycle đi tiếp tới `post-integration-test` trước khi `failsafe:verify` quyết định build fail. Nếu chạy:
+Failsafe is designed so that when a test assertion fails, `integration-test` **records the result** and lets the lifecycle continue to `post-integration-test` before `failsafe:verify` decides the build failed. If you run:
 
 ```bash
 mvn integration-test
 ```
 
-Maven dừng trước cleanup và goal verify. **Không dùng BUILD SUCCESS tại mốc integration-test để chứng minh IT pass.** Chuẩn để chạy full pipeline là:
+Maven stops before cleanup and the `verify` goal. **Never use `BUILD SUCCESS` at `integration-test` to prove ITs passed.** The standard command for the full pipeline is:
 
 ```bash
 mvn clean verify
 ```
 
-Khi có startup/teardown hạ tầng, đây còn là cách tránh bỏ qua bước tắt service do bạn dừng lifecycle quá sớm.
+When infrastructure startup/teardown exists, this also avoids skipping service shutdown due to halting the lifecycle too early.
 
-### 2.4. Compile test không đồng nghĩa chạy test
+### 2.4. Compiling tests does not mean running tests
 
-`mvn test-compile` có thể tạo:
+`mvn test-compile` can produce:
 - `target/test-classes/com/example/itlab/FileStoreTest.class`;
 - `target/test-classes/com/example/itlab/FileStoreIT.class`;
 - `target/test-classes/com/example/itlab/UnicodeIT.class`.
 
-Những file bytecode này chỉ chứng minh Java test sources **đã biên dịch**, không chứng minh Surefire/Failsafe đã chạy assertion. Ngược lại, `-DskipITs` có thể khiến IT class được compile nhưng không có IT test method nào chạy trong lần build đó. Phải xem reports và số test executed.
+These bytecode files only prove Java test sources **compiled**, not that Surefire/Failsafe executed assertions. Conversely, `-DskipITs` can leave IT classes compiled while zero IT test methods executed in that build. Always inspect reports and executed test counts.
 
-## 3. -Dit.test: bộ lọc cho integration tests
+## 3. -Dit.test: filter for integration tests
 
-### 3.1. Cú pháp một class
+### 3.1. Single-class syntax
 
-Failsafe có parameter `test` với User Property `it.test`. Để chạy một IT class:
+Failsafe has parameter `test` with User Property `it.test`. To run one IT class:
 
 ```bash
 mvn clean verify "-Dit.test=FileStoreIT"
 ```
 
-Value có thể chỉ là tên class không đuôi `.java`. Trong trường hợp test nằm trong package hoặc source tree phức tạp, Failsafe cũng hỗ trợ tên/path patterns theo cú pháp tài liệu plugin. Đặt dấu nháy quanh toàn đối số giúp tránh vấn đề ký tự đặc biệt ở PowerShell và một số shells khác.
+The value can simply be the class name without `.java`. For tests in specific packages or complex source trees, Failsafe also supports name/path patterns per plugin docs. Quoting the entire argument avoids special-character parsing issues in PowerShell and other shells.
 
-**Lưu ý:** việc chọn Failsafe test class **không bỏ Surefire UT**. Khi Maven chạy đến phase `verify`, phase `test` đã diễn ra trước đó và Surefire vẫn có thể chạy UT theo cấu hình mặc định.
+**Note:** selecting a Failsafe test class **does not skip Surefire UTs**. As Maven runs up to `verify`, the `test` phase occurs earlier and Surefire still runs UTs per default configuration.
 
-### 3.2. Một, nhiều hoặc pattern
+### 3.2. One, multiple, or patterns
 
-| Yêu cầu | Lệnh thực hành |
+| Requirement | Practice command |
 | --- | --- |
-| Chỉ FileStoreIT | `mvn clean verify "-Dit.test=FileStoreIT"` |
-| Chỉ UnicodeIT | `mvn clean verify "-Dit.test=UnicodeIT"` |
-| Hai lớp IT | `mvn clean verify "-Dit.test=FileStoreIT,UnicodeIT"` |
-| Mọi lớp kết thúc IT | `mvn clean verify "-Dit.test=*IT"` |
-| Lớp có tiền tố File | `mvn clean verify "-Dit.test=File*IT"` |
-| Chọn tất cả IT trừ UnicodeIT | `mvn clean verify "-Dit.test=*IT,!UnicodeIT"` |
+| Only `FileStoreIT` | `mvn clean verify "-Dit.test=FileStoreIT"` |
+| Only `UnicodeIT` | `mvn clean verify "-Dit.test=UnicodeIT"` |
+| Two IT classes | `mvn clean verify "-Dit.test=FileStoreIT,UnicodeIT"` |
+| Any class ending in `IT` | `mvn clean verify "-Dit.test=*IT"` |
+| Classes prefixed with `File` | `mvn clean verify "-Dit.test=File*IT"` |
+| Select all ITs except `UnicodeIT` | `mvn clean verify "-Dit.test=*IT,!UnicodeIT"` |
 
-Theo tài liệu Failsafe, `it.test` hỗ trợ comma-separated class/pattern values, wildcard và exclusion với prefix `!`. Một selector `-Dit.test` thường có ưu tiên so với danh sách `includes/excludes` thông thường của Failsafe; các cơ chế bổ sung như TestNG suites, JUnit groups/tags và provider khác có thể có quy tắc riêng. Với filter phức tạp, cần đối chiếu docs đúng phiên bản và **đọc report** chứ không chỉ nhìn cú pháp.
+Per Failsafe documentation, `it.test` supports comma-separated class/pattern values, wildcards, and exclusions with the `!` prefix. An `-Dit.test` selector normally overrides Failsafe's regular `includes/excludes` list; additional mechanisms such as TestNG suites, JUnit groups/tags, and other providers may follow separate rules. For complex filters, consult docs for your exact version and **inspect the report** rather than relying solely on syntax.
 
-### 3.3. Chọn method bằng # cần kiểm tra provider
+### 3.3. Selecting methods with `#` requires checking the provider
 
-Failsafe có tài liệu về syntax:
+Failsafe documents syntax such as:
 
 ```bash
 mvn clean verify "-Dit.test=FileStoreIT#writesAndReads"
 ```
 
-Tuy nhiên, lịch sử hỗ trợ method filtering khác nhau giữa JUnit 4, TestNG và JUnit 5/JUnit Platform. Một số ví dụ trong tài liệu ghi chú riêng **JUnit 4 và TestNG**; với JUnit Jupiter còn cần kiểm tra behavior cho parameterized/dynamic tests và tên method hiển thị.
+However, method-filtering support has varied historically across JUnit 4, TestNG, and JUnit 5/JUnit Platform. Some examples in docs specifically note **JUnit 4 and TestNG**; with JUnit Jupiter you must also check behavior for parameterized/dynamic tests and display names.
 
-Vì vậy **phần demo runnable trong bài chỉ khẳng định chắc kết quả khi lọc theo class name**. Bạn có thể thử `#method` trên project của mình, nhưng hãy xác nhận qua Failsafe report xem đúng method đã chạy và kiểm tra provider/version. Đừng hứa mọi cú pháp phương thức của JUnit 4 hoạt động hoàn toàn giống nhau trên JUnit 5.
+Therefore **the runnable demo in this lesson only guarantees results when filtering by class name**. You can try `#method` on your project, yet confirm via the Failsafe report that the intended method actually ran and verify your provider/version. Never assume every JUnit 4 method syntax works identically on JUnit 5.
 
-### 3.4. Không có test khớp: đừng im lặng PASS
+### 3.4. No matching tests: do not silently PASS
 
-Nếu gõ sai:
+If you mistype:
 
 ```bash
 mvn clean verify "-Dit.test=FileStroeIT"
 ```
 
-thay vì `FileStoreIT`, Failsafe 3.5.2 có parameter `failIfNoSpecifiedTests`, mặc định `true`, giúp báo lỗi khi không test nào khớp selector. User Property tương ứng là `failsafe.failIfNoSpecifiedTests`.
+instead of `FileStoreIT`, Failsafe 3.5.2 has parameter `failIfNoSpecifiedTests` (defaulting to `true`), which raises an error when zero tests match the selector. The corresponding User Property is `failsafe.failIfNoSpecifiedTests`.
 
-Đừng vô hiệu hóa cờ này trên CI chỉ để tránh lỗi selector. Một job xanh nhưng **không có IT nào chạy** thường nguy hiểm hơn một job báo lỗi rõ. `failIfNoTests` (chạy IT không chỉ định selector) và `failIfNoSpecifiedTests` (đã yêu cầu một selector cụ thể) là hai trường hợp khác nhau.
+Do not disable this flag in CI just to avoid selector errors. A green job with **zero ITs executed** is far riskier than an explicit failure. `failIfNoTests` (running ITs with no selector specified) and `failIfNoSpecifiedTests` (when a specific selector was requested) cover two different cases.
 
-Khi không tìm thấy IT:
-1. Kiểm tra chính tả class/package/pattern và chữ hoa/thường.
-2. Kiểm tra Failsafe execution đã bind vào lifecycle chưa.
-3. Kiểm tra file trong `src/test/java` và class trong `target/test-classes`.
-4. Kiểm tra module nào chứa class trong reactor nhiều module.
-5. Kiểm tra JUnit engine/test provider và `@Test`.
-6. Xem plugin debug logs/`target/failsafe-reports` nếu cần.
-7. Chạy một lệnh base `mvn clean verify` không filter để xem convention ban đầu.
+When an IT is not found:
+1. Check spelling and case sensitivity of the class/package/pattern.
+2. Check whether Failsafe executions are bound to the lifecycle.
+3. Check the file in `src/test/java` and compiled class in `target/test-classes`.
+4. Check which module holds the class in a multi-module reactor.
+5. Check the JUnit engine/test provider and `@Test`.
+6. Inspect plugin debug logs/`target/failsafe-reports` if needed.
+7. Run a baseline `mvn clean verify` with no filter to verify the initial convention.
 
-### 3.5. Surefire dùng -Dtest, không dùng -Dit.test
+### 3.5. Surefire uses -Dtest, not -Dit.test
 
-Hai selector khác nhau:
+Two distinct selectors:
 
 ```bash
 mvn test "-Dtest=FileStoreTest"
 mvn verify "-Dit.test=FileStoreIT"
 ```
 
-- `-Dtest` dành cho **Surefire**.
-- `-Dit.test` dành cho **Failsafe**.
+- `-Dtest` is for **Surefire**.
+- `-Dit.test` is for **Failsafe**.
 
-Lệnh thứ hai không có nghĩa chỉ chạy FileStoreIT trên toàn build: unit test Surefire vẫn có thể chạy trước. Nếu muốn chọn chính xác một UT và một IT trong cùng vòng đời:
+The second command does not mean "run only `FileStoreIT` across the whole build": Surefire unit tests can still run beforehand. To select exactly one UT and one IT in the same lifecycle:
 
 ```bash
 mvn clean verify "-Dtest=FileStoreTest" "-Dit.test=FileStoreIT"
 ```
 
-Với project multi-module, một selector được truyền từ root có thể ảnh hưởng các module có plugin goal tương ứng. Nên giới hạn plugin execution vào module đúng hoặc dùng lệnh Maven chọn module có chủ đích.
+In a multi-module project, a selector passed at the root can affect other modules with matching plugin goals. Scope plugin executions to the right module or use Maven module-selection flags intentionally.
 
-## 4. skipITs chỉ bỏ Failsafe IT execution
+## 4. skipITs skips only Failsafe IT execution
 
-### 4.1. Lệnh chính
+### 4.1. Main command
 
 ```bash
 mvn clean verify -DskipITs=true
 ```
 
-Viết tắt cũng hợp lệ:
+Shorthand is also valid:
 
 ```bash
 mvn clean verify -DskipITs
 ```
 
-Trong Failsafe 3.5.2, `skipITs` là User Property của parameter `<skipITs>`. Khi true, Failsafe bỏ **chạy integration tests** và bỏ bước kiểm tra kết quả IT tương ứng theo cơ chế của plugin. Đây là lựa chọn đúng khi bạn muốn một build local nhanh hơn nhưng vẫn giữ Surefire unit tests.
+In Failsafe 3.5.2, `skipITs` is the User Property for parameter `<skipITs>`. When true, Failsafe skips **running integration tests** and skips the corresponding IT result verification step per plugin mechanics. This is the right option when you want a faster local build while keeping Surefire unit tests.
 
-Những gì thường **vẫn thực hiện**:
-- compile main Java;
-- compile test Java, gồm cả file `*IT.java`;
-- Surefire unit tests ở phase `test`;
-- đóng gói artifact và những phase/plugins khác không bị điều kiện skip tương ứng.
+What **still executes**:
+- compiling main Java sources;
+- compiling test Java sources, including `*IT.java` files;
+- Surefire unit tests in the `test` phase;
+- packaging artifacts and other phases/plugins without matching skip conditions.
 
-`skipITs` không đồng nghĩa với “skip toàn bộ Maven verify”. Build vẫn có thể fail vì unit test lỗi, compiler lỗi, JAR packaging lỗi hoặc plugin khác fail.
+`skipITs` does not mean "skip all of Maven `verify`". The build can still fail due to unit test errors, compiler errors, JAR packaging failures, or other plugin failures.
 
-### 4.2. skipITs không tắt plugin start container hoặc database
+### 4.2. skipITs does not disable plugins starting containers or databases
 
-Một project thật có thể cấu hình:
-- `pre-integration-test`: plugin start database, Jetty hoặc Docker;
-- `integration-test`: Failsafe chạy IT;
-- `post-integration-test`: plugin stop service;
-- `verify`: Failsafe kiểm tra result.
+A real project may configure:
+- `pre-integration-test`: plugin starts database, Jetty, or Docker;
+- `integration-test`: Failsafe runs ITs;
+- `post-integration-test`: plugin stops service;
+- `verify`: Failsafe checks results.
 
-Khi chạy `mvn verify -DskipITs`, **Failsafe biết bỏ IT**, nhưng plugin start/stop được gắn độc lập **không mặc nhiên nhận cờ này**. Nếu vẫn start container, đó không phải Failsafe “không nghe skipITs”.
+When running `mvn verify -DskipITs`, **Failsafe knows to skip ITs**, yet independently bound start/stop plugins **do not automatically honor this flag**. If containers still start, that is not Failsafe "ignoring `skipITs`".
 
-Giải pháp:
-- dùng profile chứa cả các plugin phục vụ integration tests;
-- hoặc truyền điều kiện skip phù hợp cho **từng plugin** start/stop và Failsafe;
-- bảo đảm cleanup vẫn đúng trong trường hợp test fail hoặc build bị dừng;
-- phân biệt job chỉ cần UT với job thực sự cần IT và hạ tầng.
+Solutions:
+- put all integration-testing plugins in a profile;
+- or pass matching skip conditions to **each** start/stop plugin and Failsafe;
+- ensure cleanup remains intact if tests fail or builds abort;
+- separate UT-only jobs from jobs truly needing ITs and infrastructure.
 
-Tự động “skip IT” trong Failsafe không có nghĩa Maven bỏ toàn bộ phase `pre-integration-test` hay `post-integration-test`.
+Automatically "skipping ITs" in Failsafe does not make Maven skip the `pre-integration-test` or `post-integration-test` phases.
 
-### 4.3. skipITs true có thể bị POM cố định
+### 4.3. skipITs=true can be hardcoded in a POM
 
-Một POM fragment như:
+A POM fragment like:
 
 ```xml
 <configuration>
@@ -246,9 +246,9 @@ Một POM fragment như:
 </configuration>
 ```
 
-đặt trong Failsafe plugin khiến IT bị bỏ mặc định trong module. Đừng đưa cấu hình này vào parent/release build mà không chủ đích; `-Dit.test=FileStoreIT` **không tự override** một cấu hình skip true.
+placed in the Failsafe plugin causes ITs to be skipped by default in that module. Do not put this in a parent/release build unintentionally; `-Dit.test=FileStoreIT` **does not automatically override** a `skipITs=true` setting.
 
-Nếu muốn điều khiển bằng một property có tên riêng, có thể dùng:
+To control it via a custom-named property, you can use:
 
 ```xml
 <properties>
@@ -256,7 +256,7 @@ Nếu muốn điều khiển bằng một property có tên riêng, có thể d�
 </properties>
 ```
 
-và Failsafe config:
+and Failsafe config:
 
 ```xml
 <configuration>
@@ -264,56 +264,56 @@ và Failsafe config:
 </configuration>
 ```
 
-Khi ấy CLI thích hợp để đổi property của POM là `-Dskip.integration.tests=true`. Đây là **ví dụ cấu hình thay thế**. POM runnable mục 6 không cần fragment này vì mặc định `skipITs=false` và có thể truyền `-DskipITs=true` trực tiếp.
+Then the CLI flag to toggle the POM property is `-Dskip.integration.tests=true`. This is an **alternative configuration example**. The runnable POM in section 6 does not need this fragment since `skipITs=false` by default and `-DskipITs=true` can be passed directly.
 
-## 5. Đừng nhầm skipITs, skipTests và maven.test.skip
+## 5. Do not confuse skipITs, skipTests, and maven.test.skip
 
-### 5.1. Semantics theo version Failsafe 3.5.2
+### 5.1. Semantics in Failsafe version 3.5.2
 
-Tài liệu chính thức Failsafe **3.5.2** ghi:
-- `-DskipITs`: chỉ skip Failsafe integration tests; **test classes vẫn được compile**.
-- `-DskipTests`: Surefire hiểu cờ này, và Failsafe 3.5.2 cũng nhận property này; do đó thường skip **cả UT và IT execution**.
-- `-Dmaven.test.skip=true`: Compiler Plugin, Surefire và Failsafe đều nhận; **bỏ cả test compilation** và test execution.
-- `-Dit.test=SomeIT`: lọc một hoặc nhiều IT classes, **không phải cờ skip**.
-- `-Dtest=SomeTest`: lọc Surefire unit tests, **không phải cờ skip IT**.
+Official Failsafe **3.5.2** documentation states:
+- `-DskipITs`: skips only Failsafe integration tests; **test classes are still compiled**.
+- `-DskipTests`: Surefire honors this flag, and Failsafe 3.5.2 also honors this property; thus it usually skips **both UT and IT execution**.
+- `-Dmaven.test.skip=true`: honored by Compiler Plugin, Surefire, and Failsafe; **skips both test compilation** and test execution.
+- `-Dit.test=SomeIT`: filters one or more IT classes; **not a skip flag**.
+- `-Dtest=SomeTest`: filters Surefire unit tests; **not an IT skip flag**.
 
-**Cảnh báo theo phiên bản:** từ **Failsafe 3.6.0**, tài liệu mới ghi Failsafe không còn bind parameter `skipTests` với user property `skipTests` như trước. Vì thế behavior `-DskipTests` có thể khác trong build dùng Failsafe mới hơn; dùng `-DskipITs` sẽ rõ ý định bỏ IT hơn.
+**Version warning:** starting with **Failsafe 3.6.0**, updated documentation notes Failsafe no longer binds the `skipTests` parameter to the `skipTests` user property as before. Thus `-DskipTests` behavior can differ in builds using newer Failsafe releases; using `-DskipITs` expresses the intent to skip ITs more clearly.
 
-### 5.2. Bảng quyết định trên project chuẩn có Surefire/Failsafe 3.5.2
+### 5.2. Decision table on a standard project with Surefire/Failsafe 3.5.2
 
-| Lệnh | Unit tests | Integration tests | Compile test sources |
+| Command | Unit tests | Integration tests | Compile test sources |
 | --- | --- | --- | --- |
-| `mvn clean verify` | Có | Có | Có |
-| `mvn clean verify "-Dit.test=FileStoreIT"` | Có | Chỉ FileStoreIT | Có |
-| `mvn clean verify -DskipITs` | **Có** | **Không** | **Có** |
-| `mvn clean verify -DskipTests` | Không | Không (Failsafe 3.5.2) | Có |
-| `mvn clean verify -Dmaven.test.skip=true` | Không | Không | **Không** |
-| `mvn clean test` | Có | Chưa đến phase IT | Có |
-| `mvn clean test-compile` | Chưa chạy | Chưa chạy | Có |
+| `mvn clean verify` | Yes | Yes | Yes |
+| `mvn clean verify "-Dit.test=FileStoreIT"` | Yes | Only `FileStoreIT` | Yes |
+| `mvn clean verify -DskipITs` | **Yes** | **No** | **Yes** |
+| `mvn clean verify -DskipTests` | No | No (Failsafe 3.5.2) | Yes |
+| `mvn clean verify -Dmaven.test.skip=true` | No | No | **No** |
+| `mvn clean test` | Yes | Not yet at IT phase | Yes |
+| `mvn clean test-compile` | Not run yet | Not run yet | Yes |
 
-Bảng mô tả các plugin chuẩn khi không có executions khác tự ý chạy test. Nếu project có custom integration plugins hoặc build profiles, chỉ đọc bảng là chưa đủ; cần đọc effective POM và plugin logs. **Đừng dùng `-Dmaven.test.skip` khi bạn vẫn muốn compiler phát hiện test sources bị lỗi.**
+The table describes standard plugins when no other executions run tests independently. If a project has custom integration plugins or build profiles, reading the table alone is insufficient; inspect the effective POM and plugin logs. **Do not use `-Dmaven.test.skip` when you still want the compiler to catch broken test sources.**
 
-### 5.3. Nếu vừa chọn IT vừa skipITs
+### 5.3. What if both an IT selector and skipITs are supplied?
 
 ```bash
 mvn clean verify "-Dit.test=FileStoreIT" -DskipITs=true
 ```
 
-Lệnh vừa yêu cầu selector vừa yêu cầu bỏ thực thi. `skipITs=true` làm Failsafe không chạy IT; không có “quy tắc selector tự bật lại test đã bị skip”. Muốn chạy FileStoreIT, bỏ cờ skip và xác nhận không có parent/profile nào hard-code skip true.
+The command supplies both a selector and an execution skip request. `skipITs=true` makes Failsafe skip running ITs; there is no "selector rule that re-enables skipped tests". To run `FileStoreIT`, remove the skip flag and verify no parent/profile hardcodes skip to true.
 
-### 5.4. CI phải phân biệt Skipped với Passed
+### 5.4. CI must distinguish Skipped from Passed
 
-Một job dùng `mvn clean verify -DskipITs` có thể thành công dù **0 IT được thực thi**. Không mô tả job này là “all unit and integration tests passed”. Nên có hai giai đoạn rõ:
-- Job phản hồi nhanh: compile + UT + các quality checks phù hợp, chủ động skipITs.
-- Job integration/release: chạy `mvn clean verify` với IT thật, collect Failsafe report và yêu cầu PASS.
+A job running `mvn clean verify -DskipITs` can succeed even though **0 ITs executed**. Never describe that job as "all unit and integration tests passed". Maintain two clear stages:
+- Fast feedback job: compile + UT + relevant quality checks, intentionally using `skipITs`.
+- Integration/release job: run `mvn clean verify` with real ITs, collect Failsafe reports, and require PASS.
 
-Nếu IT chậm, có thể chia suite theo tags/modules hoặc chọn test group theo policy, nhưng phải giữ một điểm kiểm soát cuối bao phủ integration behavior quan trọng.
+If ITs are slow, split suites by tags/modules or select test groups per policy, yet maintain a final checkpoint covering critical integration behavior.
 
-## 6. Ví dụ thực hành hoàn chỉnh: Java 17, JUnit 5, 1 UT và 3 IT
+## 6. Complete hands-on example: Java 17, JUnit 5, 1 UT, and 3 ITs
 
-Ta xây dựng một class ghi/đọc file UTF-8. UT kiểm tra validation mà không tạo file. IT thực sự ghi/đọc trong thư mục tạm của JUnit. Đây là một integration boundary với filesystem, đủ để quan sát Maven mà không cần Docker/database hoặc internet service. Trong dự án thực tế, IT thường kiểm tra network/database và có setup/teardown riêng.
+We will build a class that reads/writes UTF-8 files. The UT checks validation without creating files. The ITs actually read/write inside JUnit temporary directories. This establishes a filesystem integration boundary sufficient to observe Maven without needing Docker, a database, or an internet service. In real projects, ITs typically exercise networks/databases with separate setup/teardown.
 
-### 6.1. Bố cục dự án
+### 6.1. Project layout
 
 ```text
 failsafe-select-lab/
@@ -327,12 +327,12 @@ failsafe-select-lab/
         └── UnicodeIT.java
 ```
 
-- `FileStoreTest` có suffix `Test`, mặc định Surefire nhận.
-- `FileStoreIT`, `UnicodeIT` có suffix `IT`, mặc định Failsafe nhận.
-- Cả ba test files nằm dưới `src/test/java` và được testCompile biên dịch.
-- Không tạo separate test source roots tùy chỉnh để ví dụ dễ chạy lại trên IDE/CI.
+- `FileStoreTest` has the `Test` suffix, selected by Surefire by default.
+- `FileStoreIT` and `UnicodeIT` have the `IT` suffix, selected by Failsafe by default.
+- All three test files live under `src/test/java` and are compiled by `testCompile`.
+- No custom separate test source roots are created so the example runs easily in IDEs and CI.
 
-### 6.2. Tệp `pom.xml` hoàn chỉnh
+### 6.2. Complete `pom.xml` file
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -390,12 +390,12 @@ failsafe-select-lab/
 </project>
 ```
 
-Giải thích POM:
-1. `maven.compiler.release=17` yêu cầu Java compiler 17-compatible bytecode/API.
-2. JUnit Jupiter được khai báo `scope=test`; không thêm JUnit runtime dependency cho sản phẩm.
-3. Cả Surefire và Failsafe ghim bản `3.5.2`, đủ mới để chạy JUnit Jupiter, và dễ quan sát skip flags.
-4. Failsafe gắn hai goals vào lifecycle, đảm bảo `mvn verify` chạy IT và kiểm tra summary.
-5. Không đặt `<skipITs>true</skipITs>` hoặc selector cứng; mọi thí nghiệm sẽ điều khiển qua CLI.
+POM explanation:
+1. `maven.compiler.release=17` requests Java 17-compatible bytecode/APIs from the compiler.
+2. JUnit Jupiter is declared with `scope=test`; no JUnit runtime dependency is added to the product.
+3. Both Surefire and Failsafe are pinned to `3.5.2`, modern enough for JUnit Jupiter and clear for observing skip flags.
+4. Failsafe binds both goals into the lifecycle, ensuring `mvn verify` runs ITs and inspects the summary.
+5. No `<skipITs>true</skipITs>` or hardcoded selector; all experiments are controlled via CLI.
 
 ### 6.3. File `src/main/java/com/example/itlab/FileStore.java`
 
@@ -436,7 +436,7 @@ public final class FileStore {
 }
 ```
 
-`FileStore` kiểm tra key chỉ gồm chữ/số/underscore/dash trước khi tạo file; điều này tránh việc một key kiểu `../escape` trỏ ra ngoài thư mục lưu. `save` ghi chuỗi UTF-8 ra file thật, `load` đọc lại chuỗi UTF-8. Logic vừa đủ cho UT (validation) và IT (filesystem boundary), không cần framework khác.
+`FileStore` checks that the key contains only letters/digits/underscores/dashes before creating a file; this prevents a key like `../escape` from escaping the storage directory. `save` writes a UTF-8 string to a real file, and `load` reads the UTF-8 string back. The logic is just enough for UT (validation) and IT (filesystem boundary) without needing other frameworks.
 
 ### 6.4. File `src/test/java/com/example/itlab/FileStoreTest.java`
 
@@ -457,7 +457,7 @@ final class FileStoreTest {
 }
 ```
 
-Đây là **1 unit test method**. `pathFor` ném `IllegalArgumentException` ngay trước thao tác file; test không cần tạo file và không phụ thuộc môi trường. Tên class kết thúc `Test` nên Surefire chọn mặc định.
+This is **1 unit test method**. `pathFor` throws `IllegalArgumentException` right before any file operation; the test needs no file creation and has no environment dependency. The class name ends with `Test`, so Surefire selects it by default.
 
 ### 6.5. File `src/test/java/com/example/itlab/FileStoreIT.java`
 
@@ -491,7 +491,7 @@ final class FileStoreIT {
 }
 ```
 
-Hai integration test methods thật sự ghi/đọc file, được JUnit `@TempDir` cấp thư mục tạm cho test. `FileStoreIT` có suffix `IT`, nên Failsafe chọn mặc định. Kết quả khi chỉ chạy `-Dit.test=FileStoreIT` là **2 IT**, không phải 1 (vì một class có hai methods).
+Two integration test methods that genuinely write/read files inside a temporary directory supplied by JUnit `@TempDir`. `FileStoreIT` has the `IT` suffix, so Failsafe selects it by default. When running only `-Dit.test=FileStoreIT`, the count is **2 ITs**, not 1 (because one class has two methods).
 
 ### 6.6. File `src/test/java/com/example/itlab/UnicodeIT.java`
 
@@ -517,18 +517,18 @@ final class UnicodeIT {
 }
 ```
 
-Đây là **1 integration test method** độc lập, kiểm tra UTF-8 được giữ qua file I/O. Vì tên class `UnicodeIT` cũng có suffix `IT`, full Failsafe suite sẽ gồm 2 methods trong FileStoreIT và 1 method trong UnicodeIT, tổng 3.
+This is **1 independent integration test method** verifying UTF-8 is preserved across file I/O. Because `UnicodeIT` also has the `IT` suffix, the full Failsafe suite consists of 2 methods in `FileStoreIT` and 1 method in `UnicodeIT`, totaling 3.
 
-### 6.7. Lệnh baseline
+### 6.7. Baseline command
 
-Mở terminal trong thư mục `failsafe-select-lab` và kiểm tra:
+Open a terminal in `failsafe-select-lab` and verify:
 
 ```bash
 mvn -version
 mvn clean verify
 ```
 
-Yêu cầu Maven 3.9.x và JDK 17+ (hoặc compiler toolchain tương ứng). Lần đầu build Maven có thể tải plugins/JUnit từ repository. Sau khi hoàn tất, kết quả **mong đợi**:
+Requires Maven 3.9.x and JDK 17+ (or a matching compiler toolchain). On the first build, Maven may download plugins/JUnit from repositories. Once finished, the **expected** result:
 
 ```text
 Surefire: FileStoreTest -> 1 UT passed
@@ -537,7 +537,7 @@ Failsafe: UnicodeIT    -> 1 IT passed
 TOTAL: 1 UT and 3 IT, zero failures
 ```
 
-Đây là **tóm tắt diễn giải**, không phải toàn bộ Maven stdout chính xác. Các file report thường có:
+This is an **explanatory summary**, not verbatim full Maven stdout. Generated report files typically include:
 
 ```text
 target/surefire-reports/
@@ -545,23 +545,23 @@ target/failsafe-reports/
 target/failsafe-reports/failsafe-summary.xml
 ```
 
-Kiểm tra báo cáo sau lần chạy, không dựa vào output file cũ. `clean` giúp đảm bảo không dùng report của lần trước.
+Inspect reports after the run rather than relying on stale output files. `clean` guarantees no reports from a previous run remain.
 
-### 6.8. Chỉ chạy một IT class
+### 6.8. Running only a single IT class
 
 ```bash
 mvn clean verify "-Dit.test=FileStoreIT"
 ```
 
-Kỳ vọng:
-- Surefire chạy **1 UT** trong `FileStoreTest` như bình thường.
-- Failsafe chạy **2 methods** trong `FileStoreIT`.
-- `UnicodeIT` không chạy.
-- Goal `failsafe:verify` vẫn xác nhận summary của tập IT vừa được chọn.
+Expected:
+- Surefire runs **1 UT** in `FileStoreTest` as normal.
+- Failsafe runs **2 methods** in `FileStoreIT`.
+- `UnicodeIT` does not run.
+- `failsafe:verify` still verifies the summary of the selected IT subset.
 
-Chỉ định một class qua `it.test` không tương đương chạy “chính xác một test method”; nếu class có nhiều `@Test` thì thường tất cả những methods phù hợp trong class đó được chạy.
+Specifying a class via `it.test` is not equivalent to running "exactly one test method"; if the class has multiple `@Test` methods, all matching methods in that class normally run.
 
-### 6.9. Chọn hai classes, wildcard, hoặc exclude
+### 6.9. Selecting two classes, wildcards, or exclusions
 
 ```bash
 mvn clean verify "-Dit.test=FileStoreIT,UnicodeIT"
@@ -569,54 +569,54 @@ mvn clean verify "-Dit.test=*IT"
 mvn clean verify "-Dit.test=*IT,!UnicodeIT"
 ```
 
-- Hai lệnh đầu chọn cả FileStoreIT và UnicodeIT: **3 IT**.
-- Lệnh cuối chọn pattern `*IT` rồi loại UnicodeIT: thường còn **2 IT**.
-- Surefire vẫn chạy FileStoreTest trừ khi có cấu hình/selector UT riêng.
+- The first two commands select both `FileStoreIT` and `UnicodeIT`: **3 ITs**.
+- The last command selects the `*IT` pattern then excludes `UnicodeIT`: normally **2 ITs**.
+- Surefire still runs `FileStoreTest` unless a separate UT config/selector is supplied.
 
-Dấu phẩy và `!` thuộc syntax Failsafe test selection, không phải cú pháp Maven lifecycle. Quote nguyên đối số để shell không xử lý trước.
+The comma and `!` belong to Failsafe test-selection syntax, not Maven lifecycle syntax. Quote the whole argument so the shell does not interpret them first.
 
-### 6.10. Chỉ bỏ chạy integration tests
+### 6.10. Skipping only integration tests
 
 ```bash
 mvn clean verify -DskipITs=true
 ```
 
-Kỳ vọng:
-- **1 UT** của Surefire vẫn chạy.
+Expected:
+- Surefire's **1 UT** still runs.
 - **0 IT methods executed**.
-- Test source files vẫn được biên dịch vào `target/test-classes`.
-- Các bước package/verify khác vẫn chạy nếu không bị điều kiện khác bỏ qua.
+- Test source files are still compiled into `target/test-classes`.
+- Other packaging/verify steps still run unless skipped by other conditions.
 
-Khi đọc report phải ghi rõ **IT skipped/not executed**, không ghi “3 IT passed” vì chúng chưa chạy. Không bắt buộc có failsafe-summary mới nếu Failsafe skip; cách nhìn tốt là log plugin và sự có mặt/số lượng IT results sau clean build.
+When reading reports, explicitly record **IT skipped/not executed**, never "3 IT passed" because they did not run. A new `failsafe-summary` is not necessarily produced when Failsafe skips; check plugin logs and the presence/count of IT results after a clean build.
 
-### 6.11. Hai lệnh skip rộng hơn
+### 6.11. Two broader skip commands
 
 ```bash
 mvn clean verify -DskipTests=true
 mvn clean verify -Dmaven.test.skip=true
 ```
 
-Trong cấu hình Failsafe/Surefire **3.5.2**:
-- `skipTests` thường skip **cả UT và IT execution**, nhưng Java test sources vẫn được compile.
-- `maven.test.skip=true` skip **test compilation lẫn test execution** nhờ Compiler/Failsafe/Surefire.
+In Failsafe/Surefire **3.5.2**:
+- `skipTests` normally skips **both UT and IT execution**, while Java test sources are still compiled.
+- `maven.test.skip=true` skips **both test compilation and test execution** across Compiler/Failsafe/Surefire.
 
-Nội dung này có điều kiện version, đặc biệt khác so với Failsafe 3.6.x. Luôn ghim plugin versions và thử với effective POM đang dùng.
+This behavior is version-dependent, differing notably in Failsafe 3.6.x. Always pin plugin versions and verify against your effective POM.
 
-### 6.12. Thí nghiệm tạo lỗi để hiểu verify
+### 6.12. Failure-inducing experiment to understand verify
 
-Chỉ để thực hành, tạm sửa expected value trong `UnicodeIT` thành `"Sai"`, rồi chạy:
+For practice only, temporarily change the expected value in `UnicodeIT` to `"Wrong"`, then run:
 
 ```bash
 mvn clean verify "-Dit.test=UnicodeIT"
 ```
 
-IT sẽ fail assertion và Failsafe ghi kết quả; sau lifecycle cleanup (nếu có) `failsafe:verify` khiến build thất bại. Không dùng kết quả từ `mvn integration-test` dừng sớm để kết luận toàn bộ pipeline.
+The IT will fail its assertion and Failsafe records the result; after lifecycle cleanup (if any), `failsafe:verify` fails the build. Do not use an early stop from `mvn integration-test` to evaluate the whole pipeline.
 
-**Khôi phục assertion gốc** sau khi quan sát; không commit thí nghiệm gây lỗi vào nhánh dùng cho release.
+**Restore the original assertion** after observing; never commit failure-inducing experiments to a release branch.
 
-## 7. Multi-module: chỉ định đúng module có test
+## 7. Multi-module: targeting the right module containing tests
 
-Trong reactor nhiều module:
+In a multi-module reactor:
 
 ```text
 root/
@@ -626,66 +626,66 @@ root/
     └── src/test/java/.../FileStoreIT.java
 ```
 
-Nếu Failsafe executions được kế thừa cho tất cả modules, lệnh global:
+If Failsafe executions are inherited across all modules, a global command:
 
 ```bash
 mvn verify "-Dit.test=FileStoreIT"
 ```
 
-có thể gây lỗi **no matching tests** ở module không có FileStoreIT. Nguồn gốc không nhất thiết là class thiếu trong cả repository; có thể selector đang bị áp vào module không phù hợp.
+can fail with **no matching tests** in modules that lack `FileStoreIT`. The root cause is not necessarily that the class is missing from the repository; the selector is being applied to unsuitable modules.
 
-Thử chọn module:
+Try selecting the module:
 
 ```bash
 mvn -pl integration-tests -am verify "-Dit.test=FileStoreIT"
 ```
 
-Lưu ý `-am` còn build các module phụ thuộc, nên nếu Failsafe chạy ở các module ấy và nhận global selector, vẫn có thể fail. **Cách ổn định nhất là đặt Failsafe execution vào đúng module chứa IT**, hoặc thiết kế chuyên biệt cho integration module. Với những module cần cùng Failsafe nhưng không cùng test names, xét cấu hình per-module cẩn thận.
+Note that `-am` also builds dependency modules, so if Failsafe runs in those modules and receives the global selector, it can still fail. **The most reliable approach is placing the Failsafe execution in the module that actually contains ITs**, or creating a dedicated integration module. For modules sharing Failsafe yet having different test names, configure per-module carefully.
 
-Có thể điều chỉnh `failsafe.failIfNoSpecifiedTests` trong mô hình đã có coverage validation độc lập, nhưng **không tự tắt mặc định** chỉ để build xanh khi selector sai. Test-count reporting phải xác nhận lớp thực sự được chạy.
+You can tune `failsafe.failIfNoSpecifiedTests` in setups with independent coverage validation, but **do not disable it by default** just to make builds green when a selector is wrong. Test-count reporting must confirm the target class actually ran.
 
-### 7.1. Class selection không phải JUnit tag selection
+### 7.1. Class selection is not JUnit tag selection
 
-JUnit Jupiter có `@Tag("slow")`, `@Tag("db")`... Đó là metadata của JUnit Platform, không phải tên class pattern. `-Dit.test=slow` **không có nghĩa** chọn mọi method có `@Tag("slow")`. Muốn lọc tags, dùng cấu hình provider groups/excludedGroups phù hợp và đọc docs version.
+JUnit Jupiter has `@Tag("slow")`, `@Tag("db")`, etc. Those are JUnit Platform metadata, not class-name patterns. `-Dit.test=slow` **does not** select every method with `@Tag("slow")`. To filter by tags, configure provider `groups`/`excludedGroups` appropriately and consult your version's docs.
 
-Tương tự, TestNG suiteXmlFiles, includes/excludes files và regex filters có quy tắc ưu tiên riêng. Một ứng dụng dùng nhiều framework nên không suy từ một ví dụ class pattern rằng mọi filter khác hợp nhất theo cùng thuật toán.
+Similarly, TestNG `suiteXmlFiles`, `includes/excludes` files, and regex filters have their own precedence rules. Applications using multiple frameworks should not generalize from one class-pattern example that all filters merge identically.
 
-## 8. Troubleshooting và kiểm chứng
+## 8. Troubleshooting and verification
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| `-Dit.test` không chạy gì | Failsafe không được gắn goals, gọi `mvn test` chưa đến IT | Xem executions, chạy `mvn verify` |
-| `-Dtest` chỉ lọc UT | Đây là property của Surefire | Dùng `-Dit.test` để lọc Failsafe |
-| `-Dit.test=FileStoreIT` vẫn chạy UT | Surefire ở phase test trước Failsafe | Đây là hành vi đúng |
-| Selector sai báo no tests | Tên class/pattern/module sai | Kiểm tra typo, target/test-classes |
-| `-Dit.test` đi cùng `-DskipITs` không chạy IT | Skip execution đang bật | Tắt skip nếu muốn chạy |
-| `-DskipITs` mà UT vẫn chạy | Skip chỉ áp dụng Failsafe IT | Đây là phạm vi mong muốn |
-| `-DskipTests` bỏ cả UT/IT trên 3.5.2 | Cả hai plugins nhận cờ | Dùng `skipITs` nếu chỉ skip IT |
-| Failsafe version mới khác behavior skipTests | Plugin 3.6.0 thay đổi binding | Kiểm tra version và docs |
-| `maven.test.skip` không tạo test class | Compiler cũng nhận cờ này | Chỉ dùng khi chủ động bỏ test compilation |
-| `mvn integration-test` thành công dù IT fail | Chưa có failsafe:verify | Dùng `mvn verify` |
-| Failsafe không tìm thấy tests | Class naming, source roots, JUnit engine | Kiểm tra POM, naming convention, logs |
-| Method selection khác kỳ vọng | Provider/version/parameterized test | Xem Failsafe report và provider docs |
-| Có report cũ | Build không clean | Dùng `mvn clean verify` |
-| skipITs nhưng server vẫn start | Setup plugin riêng ở pre-integration-test | Đồng bộ profile/skip cho plugin đó |
-| CI xanh dù không có IT | Tests skipped mà không có coverage gate | Kiểm tra số test thực thi |
-| Multi-module selector lỗi module khác | Failsafe chạy rộng | Giới hạn execution đúng module |
-| UT/IT class có ở target nhưng chưa chạy | Chỉ mới testCompile | Xem surefire/failsafe-reports |
+| `-Dit.test` runs nothing | Failsafe has no bound goals, or `mvn test` did not reach IT | Check executions, run `mvn verify` |
+| `-Dtest` filters only UTs | That is Surefire's property | Use `-Dit.test` to filter Failsafe |
+| `-Dit.test=FileStoreIT` still runs UTs | Surefire runs in `test` before Failsafe | Expected behavior |
+| Wrong selector reports no tests | Wrong class/pattern/module name | Check spelling, `target/test-classes` |
+| `-Dit.test` combined with `-DskipITs` runs no ITs | Skip execution is enabled | Remove skip to run |
+| `-DskipITs` leaves UTs running | Skip applies only to Failsafe ITs | Intended scope |
+| `-DskipTests` skips both UT/IT on 3.5.2 | Both plugins honor the flag | Use `skipITs` when skipping ITs only |
+| Newer Failsafe version behaves differently on `skipTests` | Plugin 3.6.0 changed binding | Check version and docs |
+| `maven.test.skip` produces no test classes | Compiler also honors this flag | Use only when intentionally skipping test compilation |
+| `mvn integration-test` succeeds despite IT failing | `failsafe:verify` has not run | Use `mvn verify` |
+| Failsafe finds no tests | Class naming, source roots, JUnit engine | Check POM, naming convention, logs |
+| Method selection differs from expectations | Provider/version/parameterized tests | Check Failsafe report and provider docs |
+| Stale reports appear | Build ran without `clean` | Use `mvn clean verify` |
+| `skipITs` set yet server still starts | Separate setup plugin in `pre-integration-test` | Align profile/skip for that plugin |
+| CI green despite zero ITs | Tests skipped with no coverage gate | Check executed test count |
+| Multi-module selector fails on other modules | Failsafe runs too broadly | Scope execution to target module |
+| UT/IT class exists in `target` yet did not run | Only `testCompile` ran | Check `surefire`/`failsafe-reports` |
 
-### 8.1. Quy trình chẩn đoán có thể lặp lại
+### 8.1. Repeatable diagnostic workflow
 
-1. Chạy `mvn -version`, xác nhận Maven/JDK.
-2. Đọc Failsafe/Surefire plugin versions và executions trong `pom.xml`.
-3. Xem `mvn help:effective-pom` để kiểm tra parent, profile, skip settings.
-4. Xem class names và các file trong `target/test-classes` sau test compilation.
-5. Chạy `mvn clean test` để xác nhận UT.
-6. Chạy `mvn clean verify` làm baseline UT + IT.
-7. Chạy `mvn clean verify "-Dit.test=FileStoreIT"` và xem số IT thực chạy.
-8. Chạy `mvn clean verify -DskipITs` và chứng minh UT còn chạy.
-9. Khi có hạ tầng ngoài, kiểm tra executions ở pre/post-integration-test.
-10. Thu reports trong CI, cảnh báo nếu IT suite không chạy khi job phải chạy IT.
+1. Run `mvn -version` to confirm Maven/JDK.
+2. Read Failsafe/Surefire plugin versions and executions in `pom.xml`.
+3. Run `mvn help:effective-pom` to inspect parent, profiles, and skip settings.
+4. Check class names and files in `target/test-classes` after test compilation.
+5. Run `mvn clean test` to verify UTs.
+6. Run `mvn clean verify` as the UT + IT baseline.
+7. Run `mvn clean verify "-Dit.test=FileStoreIT"` and check actual executed IT count.
+8. Run `mvn clean verify -DskipITs` and prove UTs still run.
+9. When external infrastructure exists, check executions in `pre`/`post-integration-test`.
+10. Collect reports in CI and fail/alert if IT suites did not run when required.
 
-Metadata command hỗ trợ:
+Supporting metadata commands:
 
 ```bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom
@@ -693,50 +693,50 @@ mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:describe "-Dplugin=org.apac
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:describe "-Dplugin=org.apache.maven.plugins:maven-failsafe-plugin:3.5.2" -Dgoal=verify -Ddetail=true
 ```
 
-`help:describe` nói Failsafe goal có parameters nào; `help:effective-pom` nói project đang cấu hình gì. **Chỉ Failsafe report của lần chạy thật** cho bạn bằng chứng số tests chạy và status.
+`help:describe` tells you which parameters a Failsafe goal supports; `help:effective-pom` tells you what the project configures. **Only the Failsafe report from an actual run** provides evidence of executed test counts and status.
 
-## 9. Bài tập tự đánh giá
+## 9. Self-assessment exercises
 
-**Bài 1.** Project có FileStoreTest (1 UT), FileStoreIT (2 IT), UnicodeIT (1 IT). `mvn verify "-Dit.test=UnicodeIT"` chạy gì? **1 UT** ở Surefire và **1 IT** ở Failsafe.
+**Exercise 1.** A project has `FileStoreTest` (1 UT), `FileStoreIT` (2 ITs), `UnicodeIT` (1 IT). What does `mvn verify "-Dit.test=UnicodeIT"` run? **1 UT** in Surefire and **1 IT** in Failsafe.
 
-**Bài 2.** Chọn hai IT classes bằng một property? `mvn clean verify "-Dit.test=FileStoreIT,UnicodeIT"`.
+**Exercise 2.** How do you select two IT classes with a single property? `mvn clean verify "-Dit.test=FileStoreIT,UnicodeIT"`.
 
-**Bài 3.** `mvn clean verify "-Dit.test=FileStroeIT"` gõ sai. Nên mặc định fail hay success? **Fail** với `failsafe.failIfNoSpecifiedTests=true`, giúp không báo xanh giả.
+**Exercise 3.** `mvn clean verify "-Dit.test=FileStroeIT"` has a typo. Should the default fail or succeed? **Fail** via `failsafe.failIfNoSpecifiedTests=true`, preventing false greens.
 
-**Bài 4.** Muốn giữ UT nhưng bỏ Failsafe IT: `-DskipITs=true`, không dùng `-DskipTests` ở Failsafe 3.5.2.
+**Exercise 4.** To keep UTs yet skip Failsafe ITs: use `-DskipITs=true`, not `-DskipTests` in Failsafe 3.5.2.
 
-**Bài 5.** Bỏ test compilation khác bỏ IT execution thế nào? `maven.test.skip=true` bỏ cả compile tests; `skipITs` chỉ bỏ phần Failsafe IT.
+**Exercise 5.** How does skipping test compilation differ from skipping IT execution? `maven.test.skip=true` skips compiling tests too; `skipITs` skips only Failsafe IT execution.
 
-**Bài 6.** Tại sao `mvn integration-test` chưa bảo đảm IT pass? Vì chưa tới `post-integration-test` và `failsafe:verify`.
+**Exercise 6.** Why does `mvn integration-test` not prove ITs passed? Because it does not reach `post-integration-test` and `failsafe:verify`.
 
-**Bài 7.** Sau `mvn clean verify "-Dit.test=FileStoreIT"`, expected IT count là bao nhiêu? **2**, vì class có hai `@Test` methods.
+**Exercise 7.** After `mvn clean verify "-Dit.test=FileStoreIT"`, what is the expected IT count? **2**, because the class contains two `@Test` methods.
 
-**Bài 8.** Nếu plugin start Docker container ở pre-integration-test vẫn chạy khi `skipITs=true`, có sai không? **Không**: skipITs không điều khiển mọi plugin khác.
+**Exercise 8.** If a plugin starting a Docker container in `pre-integration-test` still runs when `skipITs=true`, is that a bug? **No**: `skipITs` does not control other plugins.
 
-**Bài 9.** `-Dit.test=FileStoreIT#writesAndReads` luôn chạy đúng một JUnit 5 method trong mọi plugin version? **Không bảo đảm**, phải kiểm tra provider/version và report.
+**Exercise 9.** Does `-Dit.test=FileStoreIT#writesAndReads` always run exactly one JUnit 5 method across all plugin versions? **Not guaranteed**; verify provider/version and inspect reports.
 
-**Bài 10.** CI bỏ IT và hiện thông báo “all integration tests passed”. Sai ở đâu? **Skipped không phải Passed**; phải báo rõ IT chưa được thực thi và có job bắt buộc chạy IT.
+**Exercise 10.** CI skips ITs and displays "all integration tests passed". What is wrong? **Skipped is not Passed**; report clearly that ITs did not run and keep a mandatory job that runs ITs.
 
-## 10. Checklist trước khi gửi PR hoặc thay pipeline
+## 10. Checklist before opening a PR or changing a pipeline
 
-- [ ] Surefire và Failsafe versions được xác định và ghim phù hợp.
-- [ ] Failsafe có **hai goals** `integration-test` và `verify`.
-- [ ] Dùng `mvn verify` cho full IT thay vì dừng ở integration-test.
-- [ ] Unit test theo `*Test` và IT theo `*IT` hoặc pattern được cấu hình rõ.
-- [ ] Dùng `-Dit.test` khi chọn IT, không nhầm `-Dtest`.
-- [ ] Đã quote selector trong shell và đối chiếu report.
-- [ ] Method filtering chỉ dùng khi đã xác minh provider/version.
-- [ ] Dùng `-DskipITs` để bỏ riêng Failsafe IT, không tắt UT ngoài ý muốn.
-- [ ] Không dùng `maven.test.skip` khi còn cần test compilation.
-- [ ] Skip cũng phải áp dụng có chủ đích cho external setup/teardown plugins nếu cần.
-- [ ] Không nhầm IT class đã compile với IT method đã thực thi.
-- [ ] Nếu build multi-module, giới hạn executions vào module phù hợp.
-- [ ] CI phân biệt IT skipped và IT passed, bắt buộc full IT theo quality gate.
-- [ ] Khi selector không tìm thấy test, không tắt fail/no-match vô điều kiện.
+- [ ] Surefire and Failsafe versions are identified and pinned appropriately.
+- [ ] Failsafe has **both goals** `integration-test` and `verify`.
+- [ ] Use `mvn verify` for full ITs rather than stopping at `integration-test`.
+- [ ] Unit tests follow `*Test` and ITs follow `*IT` or explicitly configured patterns.
+- [ ] Use `-Dit.test` when selecting ITs; do not confuse with `-Dtest`.
+- [ ] Quote selectors in the shell and verify against reports.
+- [ ] Use method filtering only after verifying provider/version support.
+- [ ] Use `-DskipITs` to skip Failsafe ITs alone without unintentionally disabling UTs.
+- [ ] Do not use `maven.test.skip` when test compilation is still needed.
+- [ ] Apply skips intentionally to external setup/teardown plugins if needed.
+- [ ] Do not confuse compiled IT classes with executed IT methods.
+- [ ] In multi-module builds, scope executions to appropriate modules.
+- [ ] CI distinguishes IT skipped from IT passed and enforces full ITs at quality gates.
+- [ ] When a selector matches no tests, do not unconditionally disable fail-on-no-match.
 
-**Kết luận:** `-Dit.test` là **bộ lọc lựa chọn integration tests của Maven Failsafe Plugin**. `-DskipITs` là cách **bỏ chạy IT mà vẫn giữ unit tests và test compilation** trong workflow thông dụng. Với Failsafe/Surefire 3.5.2, `-DskipTests` rộng hơn và có thể bỏ cả hai nhóm test, còn `-Dmaven.test.skip=true` bỏ luôn biên dịch test. Hãy chạy tới **`verify`**, kiểm tra số tests trong reports và mô tả rõ plugin version khi đưa quy tắc này vào CI.
+**Conclusion:** `-Dit.test` is the **integration-test selection filter of Maven Failsafe Plugin**. `-DskipITs` is how to **skip running ITs while preserving unit tests and test compilation** in standard workflows. With Failsafe/Surefire 3.5.2, `-DskipTests` is broader and can skip both test groups, while `-Dmaven.test.skip=true` skips test compilation altogether. Run up to **`verify`**, verify test counts in reports, and document exact plugin versions when codifying these rules in CI.
 
-### Tài liệu chính thức
+### Official documentation
 
 - [Maven Failsafe Plugin 3.5.2 — Skipping Tests](https://maven.apache.org/surefire-archives/surefire-3.5.2/maven-failsafe-plugin/examples/skipping-tests.html)
 - [Maven Failsafe Plugin — Running a Single Test](https://maven.apache.org/surefire/maven-failsafe-plugin/examples/single-test.html)

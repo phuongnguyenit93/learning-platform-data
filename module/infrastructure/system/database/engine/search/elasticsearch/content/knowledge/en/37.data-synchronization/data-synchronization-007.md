@@ -1,68 +1,68 @@
-# Backfill dữ liệu ban đầu song song với luồng cập nhật
+# Backfilling Initial Data in Parallel with Update Streams
 
-Khi đưa Elasticsearch vào một hệ thống đã có dữ liệu, thường phải nạp hàng triệu document ban đầu trong khi ứng dụng vẫn tiếp tục tạo, sửa và xóa dữ liệu nguồn. Công việc nạp lịch sử này gọi là **backfill**. Luồng thay đổi phát sinh sau đó thường được chuyển qua Change Data Capture (CDC), transactional outbox hoặc một cơ chế đồng bộ tương đương.
+When introducing Elasticsearch into a system that already holds data, millions of initial documents must often be loaded while the application continues creating, updating, and deleting source data. Loading this historical data is called **backfill**. Subsequent changes are typically forwarded via Change Data Capture (CDC), a transactional outbox, or an equivalent synchronization mechanism.
 
-Thách thức chính là giữ đúng trạng thái mới nhất của từng document trong lúc hai luồng cùng hoạt động. Nếu backfill ghi một bản chụp cũ sau khi CDC đã ghi bản cập nhật mới, dữ liệu mới có thể bị ghi đè. Nếu chỉ bắt đầu CDC sau khi backfill kết thúc, các thay đổi phát sinh trong thời gian nạp lịch sử có thể bị bỏ sót. Cần xác định một điểm nhất quán chung, duy trì thứ tự thay đổi theo từng thực thể, xử lý lặp an toàn và chỉ chuyển ứng dụng sang index mới khi đã kiểm chứng độ đầy đủ.
+The primary challenge is keeping each document's latest state accurate while both streams operate concurrently. If the backfill writes an older snapshot after CDC already wrote a newer update, fresh data gets overwritten. If CDC starts only after backfill finishes, changes occurring during the historical load can be missed. You must establish a common point of consistency, preserve per-entity change ordering, handle duplicates safely, and switch applications to the new index only after verifying completeness.
 
-## 1. Kiến trúc backfill kết hợp luồng cập nhật
+## 1. Architecture for Backfill Combined with Update Streams
 
-Một mô hình phổ biến có các thành phần:
+A typical architecture includes these components:
 
-- **Nguồn dữ liệu chuẩn:** database hoặc hệ thống nghiệp vụ đang sở hữu dữ liệu.
-- **Snapshot/backfill reader:** đọc trạng thái dữ liệu tại một thời điểm nhất quán và chia thành các batch.
-- **CDC/outbox reader:** thu thập insert, update và delete phát sinh sau điểm snapshot.
-- **Durable checkpoint:** lưu vị trí đã đọc và trạng thái xử lý để có thể tiếp tục sau sự cố.
-- **Elasticsearch bulk writer:** ghi document theo batch vào index đích.
-- **Validation và cutover:** so sánh dữ liệu, chờ CDC bắt kịp rồi chuyển alias hoặc cấu hình đọc.
+- **Source of truth:** The database or business system that owns the data.
+- **Snapshot/backfill reader:** Reads data state at a consistent point in time and splits it into batches.
+- **CDC/outbox reader:** Collects inserts, updates, and deletes occurring after the snapshot point.
+- **Durable checkpoint:** Stores read positions and processing progress so work can resume after failures.
+- **Elasticsearch bulk writer:** Writes documents in batches to the destination index.
+- **Validation and cutover:** Compares data, waits for CDC catch-up, and switches the alias or read configuration.
 
 ```mermaid
 flowchart TD
-    DB[(Database nguồn)] -->|consistent snapshot tại T0| BF[Backfill reader]
-    DB -->|CDC bắt đầu từ log position T0| CDC[CDC capture]
+    DB[(Source database)] -->|consistent snapshot at T0| BF[Backfill reader]
+    DB -->|CDC starting from log position T0| CDC[CDC capture]
     BF --> BQ[Backfill batches]
     CDC --> CQ[Durable CDC log / queue]
     BQ -->|bulk + source version| ES[(Elasticsearch index v2)]
     CQ -->|ordered events + source version| ES
     BQ --> CP[Checkpoint store]
     CQ --> CP
-    ES --> V[Validation và lag check]
+    ES --> V[Validation and lag check]
     CP --> V
-    V -->|đủ dữ liệu, lag gần 0| CUT[Atomic alias cutover]
-    CUT --> APP[Application đọc index mới]
+    V -->|complete data, lag near 0| CUT[Atomic alias cutover]
+    CUT --> APP[Application reads new index]
 ```
 
-Sơ đồ thể hiện hai luồng cùng hướng đến index đích. Để tránh backfill ghi đè cập nhật mới, phải có một trong hai cơ chế: giữ CDC trong durable queue rồi phát lại sau khi backfill xong, hoặc áp dụng source version/ordering guard để mọi lần ghi đều được so sánh theo phiên bản dữ liệu. Chỉ chạy hai writer song song mà không có cơ chế này là không an toàn.
+The diagram shows two streams targeting the destination index. To prevent backfill from overwriting newer updates, enforce one of two mechanisms: buffer CDC in a durable queue and replay it after backfill finishes, or apply a source version/ordering guard so every write is compared by data version. Running two writers concurrently without either mechanism is unsafe.
 
-## 2. Xác định điểm nhất quán T0
+## 2. Establishing the Consistency Point T0
 
-Trước khi đọc snapshot, cần xác định **watermark T0**: vị trí trong transaction log hoặc change stream mà tại đó snapshot nguồn có thể được xem là nhất quán. Tùy công nghệ, watermark có thể là database log sequence number (LSN), binlog file/position, SCN, offset hoặc checkpoint token.
+Before reading the snapshot, determine **watermark T0**: the position in the transaction log or change stream at which the source snapshot is consistent. Depending on the technology, this watermark may be a database log sequence number (LSN), binlog file/position, SCN, offset, or checkpoint token.
 
-Trình tự khái quát:
+High-level sequence:
 
-1. Khởi động CDC capture và ghi nhận vị trí log nhất quán T0 theo cơ chế snapshot của connector/database.
-2. Tạo consistent snapshot phản ánh trạng thái nguồn tại cùng điểm T0.
-3. Bắt đầu backfill từ snapshot đó.
-4. Tiếp tục lưu bền vững mọi CDC event sau T0 trong khi backfill chạy.
-5. Sau khi backfill hoàn tất, phát lại CDC từ T0 để đưa index đến trạng thái mới nhất; hoặc xử lý song song với backfill nếu có source version guard đáng tin cậy.
+1. Start CDC capture and record the consistent log position `T0` using the connector/database snapshot mechanism.
+2. Create a consistent snapshot reflecting source state at that exact `T0`.
+3. Begin backfilling from that snapshot.
+4. Keep durably storing all CDC events after `T0` while backfill runs.
+5. After backfill finishes, replay CDC from `T0` to bring the index to the latest state; or process concurrently with backfill if a reliable source version guard is in place.
 
-Không được tự suy ra T0 bằng cách đọc đồng hồ ứng dụng rồi lấy thời gian hiện tại làm ranh giới. Đồng hồ máy, transaction đang mở và độ trễ commit có thể khiến snapshot và CDC bị hở hoặc chồng lấn. Hãy dùng cơ chế consistent snapshot được connector/database hỗ trợ.
+Never derive `T0` by reading the application clock and using current wall-clock time as the boundary. Machine clocks, open transactions, and commit delays can leave gaps or overlaps between the snapshot and CDC. Always use the consistent snapshot mechanism supported by the connector/database.
 
-### Nếu nguồn không hỗ trợ snapshot gắn với log position
+### If the Source Does Not Support Log-Position-Aligned Snapshots
 
-Có thể cần một phương án khác:
+Alternative approaches may be needed:
 
-- Tạm dừng ghi trong khoảng thời gian ngắn để chụp snapshot và ghi nhận watermark.
-- Dùng transactional outbox được ghi cùng transaction nghiệp vụ, sau đó backfill và replay outbox theo sequence.
-- Dùng snapshot isolation/repeatable read cùng CDC protocol được tài liệu hóa cho database.
-- Chấp nhận một lần đối soát/catch-up bổ sung, nhưng phải xác định rõ cách phát hiện mọi thay đổi bị bỏ lỡ.
+- Pause writes briefly to take a snapshot and record a watermark.
+- Use a transactional outbox written within business transactions, then backfill and replay the outbox by sequence.
+- Use snapshot isolation / repeatable read alongside the documented CDC protocol for your database.
+- Accept an additional reconciliation/catch-up pass, while clearly defining how any missed changes are detected.
 
-Không nên coi một câu lệnh `SELECT` thông thường kéo dài nhiều giờ là snapshot nhất quán nếu database không bảo đảm isolation tương ứng.
+Never treat an ordinary multi-hour `SELECT` query as a consistent snapshot unless the database guarantees the corresponding isolation level.
 
-## 3. Chuẩn bị index đích trước khi backfill
+## 3. Preparing the Destination Index Before Backfill
 
-Tạo index đích với mapping, analyzer, shard/replica và lifecycle policy đã được xác định trước. Tránh để dynamic mapping suy luận kiểu từ những document đầu tiên vì batch đầu có thể không đại diện cho toàn bộ dữ liệu.
+Create the destination index with predefined mappings, analyzers, shards/replicas, and lifecycle policies. Avoid letting dynamic mapping infer types from the first few documents, because the initial batch may not represent all data.
 
-Ví dụ tạo index mới:
+Example creating a new index:
 
 ```http
 PUT products-v2
@@ -92,48 +92,48 @@ PUT products-v2
 }
 ```
 
-Các giá trị shard, replica và refresh interval chỉ là ví dụ; chọn theo dung lượng, throughput, khả năng chịu lỗi và yêu cầu search visibility. `source_version` là số phiên bản do nguồn cấp, dùng để so sánh thứ tự thay đổi của cùng một document. Không lấy Elasticsearch `_seq_no` thay cho version nguồn vì `_seq_no` chỉ phản ánh thứ tự thao tác trong shard Elasticsearch.
+The shard, replica, and refresh interval values are examples; choose them based on storage size, throughput, fault tolerance, and search visibility needs. `source_version` is a source-issued version number used to compare change ordering on the same document. Never substitute Elasticsearch's `_seq_no` for the source version, because `_seq_no` only reflects operation ordering inside an Elasticsearch shard.
 
-Tạo alias ổn định cho ứng dụng, ví dụ `products-read` và `products-write`. Ban đầu có thể để alias hiện tại trỏ đến index cũ; chỉ chuyển alias sau validation. Nếu cần ghi trực tiếp vào index v2 trong giai đoạn backfill, writer phải dùng tên index đích hoặc write alias riêng đã cấu hình rõ.
+Create stable aliases for the application, such as `products-read` and `products-write`. Initially, existing aliases can keep pointing to the old index; switch aliases only after validation. If direct writes must go to `v2` during backfill, writers must target the destination index name or a dedicated configured write alias.
 
-## 4. Thiết kế khóa document và source version
+## 4. Designing Document Keys and Source Versions
 
-Mỗi bản ghi nguồn cần ánh xạ đến một `_id` Elasticsearch ổn định. Ví dụ `product_id` từ database được dùng làm `_id`. Không tạo ID ngẫu nhiên mỗi lần backfill hoặc CDC phát lại, vì một thay đổi của cùng thực thể sẽ tạo nhiều document khác nhau.
+Every source record must map to a stable Elasticsearch `_id`. For instance, `product_id` from the database serves as `_id`. Never generate a random ID on each backfill or CDC replay, because separate changes to the same entity would produce separate documents.
 
-Ngoài ID, cần một version có thể so sánh:
+Alongside the ID, include a comparable version:
 
-| Trường | Yêu cầu |
+| Field | Requirement |
 |---|---|
-| Document ID | Ổn định và duy nhất cho thực thể trong index đích |
-| Source version | Tăng đơn điệu theo mỗi thay đổi của cùng thực thể |
-| Event ID | Duy nhất cho một sự kiện CDC/outbox để phát hiện duplicate và audit |
-| Event operation | Phân biệt insert, update và delete |
-| Source timestamp | Thời điểm thay đổi ở nguồn; hữu ích cho quan sát, không luôn đủ để quyết định thứ tự |
-| CDC checkpoint | Vị trí đã xử lý trong log/partition; dùng để tiếp tục luồng |
+| Document ID | Stable and unique per entity in the destination index |
+| Source version | Increases monotonically on every change to the same entity |
+| Event ID | Unique per CDC/outbox event for duplicate detection and auditing |
+| Event operation | Distinguishes inserts, updates, and deletes |
+| Source timestamp | Time of source change; useful for observability, not always sufficient for ordering |
+| CDC checkpoint | Processed position in log/partition; used to resume the stream |
 
-Thứ tự event nên dựa trên revision/sequence có ngữ nghĩa rõ. Timestamp không phải khóa thứ tự đáng tin cậy nếu nhiều event có cùng độ chính xác thời gian, clock lệch hoặc event được phát lại. Với Kafka nhiều partition, offset của hai partition không so sánh được như một sequence toàn cục; cần bảo đảm event của cùng entity đi cùng partition và có version per-entity, hoặc dùng một cơ chế ordering khác.
+Event ordering should rely on a revision/sequence with clear semantics. Timestamps are unreliable ordering keys if multiple events share precision, clocks skew, or events replay. In multi-partition Kafka topics, offsets across two partitions cannot be compared as a global sequence; ensure events for the same entity go to the same partition with per-entity versions, or use another ordering mechanism.
 
-Nếu nguồn không có revision per-row, có thể dùng log sequence có thể so sánh cho mọi thay đổi của cùng entity. Điều kiện là snapshot và CDC cùng dùng một hệ thứ tự, đồng thời version backfill phải đại diện chính xác cho trạng thái snapshot tại T0.
+If the source lacks per-row revisions, a comparable log sequence across all changes for the same entity can be used—provided both snapshot and CDC share the same ordering system and backfill versions accurately reflect snapshot state at `T0`.
 
-## 5. Hai cách chạy backfill song song với CDC
+## 5. Two Ways to Run Backfill Alongside CDC
 
-### Cách A: Buffer CDC rồi replay sau backfill
+### Approach A: Buffer CDC and Replay After Backfill
 
-Đây là cách dễ hiểu khi có durable log đủ dung lượng:
+This is straightforward when a durable log with sufficient capacity is available:
 
-1. Bắt đầu capture CDC tại T0 và ghi event vào queue/log bền vững.
-2. Chạy backfill snapshot vào index v2.
-3. Trong thời gian backfill, chưa áp dụng CDC vào cùng index; chỉ buffer và checkpoint capture an toàn.
-4. Khi backfill hoàn tất, phát lại CDC theo thứ tự từ T0.
-5. Khi consumer bắt kịp tail của log, tiếp tục xử lý event mới theo thời gian thực.
+1. Start CDC capture at `T0` and write events into a durable queue/log.
+2. Run snapshot backfill into index `v2`.
+3. During backfill, do not apply CDC to the same index yet; simply buffer and checkpoint capture safely.
+4. Once backfill finishes, replay CDC in order starting from `T0`.
+5. Once the consumer catches up to the log tail, continue processing new events in real time.
 
-Ưu điểm là backfill không thể ghi đè một event CDC đã áp dụng trước đó vì CDC chỉ được replay sau. Nhược điểm là queue phải giữ được toàn bộ thay đổi trong thời gian backfill và replay; cần giám sát retention, dung lượng và tốc độ catch-up.
+The advantage is that backfill can never overwrite a previously applied CDC event because CDC replays afterward. The disadvantage is that the queue must hold all changes during backfill and replay; monitor retention, disk capacity, and catch-up rate.
 
-### Cách B: Áp dụng đồng thời với source version guard
+### Approach B: Apply Concurrently with a Source Version Guard
 
-Khi CDC backlog lớn hoặc cần giảm thời gian catch-up, có thể cho backfill và CDC ghi song song nếu mỗi thao tác mang source version và Elasticsearch chỉ chấp nhận phiên bản mới hơn phiên bản hiện tại.
+When CDC backlogs are large or catch-up time must be minimized, backfill and CDC can write concurrently if every operation carries a source version and Elasticsearch accepts only versions newer than the current document.
 
-Ví dụ bulk index action dùng external version:
+Example bulk index action using external versioning:
 
 ```http
 POST _bulk
@@ -141,17 +141,17 @@ POST _bulk
 {"product_id":"p-100","name":"Keyboard","price":129.90,"source_version":42}
 ```
 
-Nếu CDC update version 43 đến trước, thao tác backfill version 42 đến sau sẽ bị từ chối do version cũ. Nếu backfill đến trước, CDC version 43 sẽ ghi đè đúng trạng thái mới hơn. `external_gte` chấp nhận version bằng nhau, hữu ích khi replay cùng một phiên bản; nếu muốn từ chối cả version trùng, cân nhắc `external` và thiết kế retry phù hợp.
+If CDC update version 43 arrives first, backfill version 42 arriving later is rejected as stale. If backfill arrives first, CDC version 43 overwrites it with the newer state. `external_gte` permits equal versions, helpful when replaying the same revision; if duplicate versions must also be rejected, consider `external` with an appropriate retry strategy.
 
-Chỉ dùng cách này khi version nguồn có thứ tự đơn điệu và chính xác theo từng document. Không dùng timestamp dạng milliseconds nếu hai thay đổi có thể xảy ra trong cùng một millisecond. Không dùng Kafka offset giữa các partition như một version toàn cục. Nếu không có version đủ tin cậy, dùng cách buffer/replay hoặc tuần tự hóa xử lý theo entity key.
+Use this approach only when source versions are monotonically ordered and exact per document. Never use millisecond timestamps if two changes can occur within the same millisecond. Never treat Kafka offsets across partitions as a global version. Without reliable versions, use buffer/replay or serialize processing per entity key.
 
-## 6. Backfill theo batch và checkpoint
+## 6. Batched Backfill and Checkpointing
 
-Không nên tải toàn bộ bảng vào bộ nhớ hoặc gửi một bulk request khổng lồ. Chia dữ liệu thành các batch có kích thước và concurrency được kiểm soát.
+Never load an entire table into memory or send a single gigantic bulk request. Split the data into batches with controlled size and concurrency.
 
-### Dùng keyset pagination
+### Using Keyset Pagination
 
-Với bảng lớn, keyset pagination thường ổn định hơn `OFFSET` sâu:
+For large tables, keyset pagination is usually much steadier than deep `OFFSET`:
 
 ```sql
 SELECT product_id, name, price, status, row_version, updated_at
@@ -161,13 +161,13 @@ ORDER BY product_id
 LIMIT :batch_size;
 ```
 
-Sau khi batch được ghi thành công, lưu `last_seen_id` vào checkpoint store. Primary key cần có thứ tự ổn định và query cần chạy trên cùng snapshot đã chọn. Nếu khóa là composite, checkpoint phải lưu đầy đủ các thành phần sort key.
+Once a batch succeeds, save `last_seen_id` to the checkpoint store. The primary key must have a deterministic sort order, and the query must execute against the chosen snapshot. For composite keys, checkpoints must store every sort-key column.
 
-`OFFSET` lớn thường khiến database phải bỏ qua nhiều row trước khi trả trang tiếp theo; khi dữ liệu nguồn biến động, offset pagination còn có thể bỏ sót hoặc đọc lặp tùy isolation và cách sắp xếp. Với nguồn hỗ trợ snapshot cursor hoặc streaming cursor, có thể dùng cơ chế đó theo đúng hướng dẫn database.
+Large `OFFSET` values force the database to scan and discard many rows before returning the next page; on changing data, offset pagination can also skip or duplicate rows depending on isolation and sorting. If the source supports snapshot cursors or streaming cursors, use them following database documentation.
 
-### Cấu trúc checkpoint
+### Checkpoint Structure
 
-Checkpoint backfill có thể lưu:
+A backfill checkpoint can store:
 
 ```json
 {
@@ -181,25 +181,25 @@ Checkpoint backfill có thể lưu:
 }
 ```
 
-Đây là ví dụ cấu trúc; checkpoint thực tế nên được lưu trong database/metadata store bền vững, không chỉ trong memory hoặc log. Chỉ tiến checkpoint sau khi mọi item trong batch đã được xác nhận thành công hoặc lỗi đã được ghi nhận vào durable retry/DLQ theo chính sách. Nếu checkpoint tiến trước khi ghi Elasticsearch xong, restart có thể làm mất document.
+This structure is an example; real checkpoints should be persisted in a durable database/metadata store, not merely in memory or logs. Advance the checkpoint only after every item in the batch is confirmed or errors are persisted to a durable retry/DLQ store per policy. Advancing the checkpoint before Elasticsearch writes finish risks losing documents on restart.
 
-### Batch size và concurrency
+### Batch Size and Concurrency
 
-Kích thước batch phụ thuộc document size, mapping, cluster capacity, network và bulk response. Bắt đầu bằng batch vừa phải, đo thời gian, heap, CPU, disk và rejection rồi tăng dần. Nhiều batch đồng thời có thể cải thiện throughput nhưng cũng làm tăng áp lực lên database và Elasticsearch.
+Batch size depends on document size, mappings, cluster capacity, network, and bulk latency. Start with a moderate batch size, measure latency, heap, CPU, disk, and rejections, and scale up gradually. Concurrent batches boost throughput but also increase pressure on both the database and Elasticsearch.
 
-Một chiến lược điều tiết:
+A throttling strategy:
 
-- Giới hạn số batch đang chạy đồng thời.
-- Đặt giới hạn byte/bulk request thay vì chỉ đếm document.
-- Giảm concurrency khi nhận `429` hoặc queue/rejection tăng.
-- Tăng dần khi cluster ổn định và CDC lag không tăng mất kiểm soát.
-- Tách tải backfill khỏi luồng truy vấn người dùng nếu có thể, bằng node pool hoặc lịch chạy phù hợp.
+- Cap the number of concurrent in-flight batches.
+- Enforce a byte-size limit per bulk request rather than counting documents alone.
+- Reduce concurrency when receiving `429` responses or rising queue/rejections.
+- Increase gradually when the cluster is healthy and CDC lag remains under control.
+- Isolate backfill load from user query traffic if possible using dedicated node pools or scheduling windows.
 
-## 7. Xử lý Bulk response và retry từng item
+## 7. Handling Bulk Responses and Per-Item Retries
 
-Bulk API có thể trả HTTP 200 nhưng một số item thất bại. Vì vậy, writer phải kiểm tra trường `errors` và từng phần tử trong `items`.
+The Bulk API can return HTTP 200 even when individual items fail. Therefore, the writer must check `errors` and every entry in `items`.
 
-Ví dụ response rút gọn:
+Abbreviated sample response:
 
 ```json
 {
@@ -212,37 +212,37 @@ Ví dụ response rút gọn:
 }
 ```
 
-Phân loại xử lý:
+Error handling classification:
 
-| Loại lỗi | Hành động |
+| Error Type | Action |
 |---|---|
-| `429` hoặc lỗi tạm thời | Retry item thất bại với exponential backoff, jitter và giới hạn số lần |
-| `502`, `503`, `504` hoặc network timeout | Retry có kiểm soát; xác minh idempotency/version trước khi gửi lại |
-| `400` mapping/parse error | Không retry nguyên trạng; đưa vào DLQ, sửa schema hoặc dữ liệu |
-| `401` / `403` | Dừng retry; sửa credential/privilege |
-| Version conflict | Đánh giá event có cũ hơn document hiện tại hay không; không coi mọi conflict là lỗi cần retry |
+| `429` or transient errors | Retry failed items with exponential backoff, jitter, and retry cap |
+| `502`, `503`, `504`, or network timeout | Controlled retries; verify idempotency/version before resending |
+| `400` mapping/parse error | Do not retry as-is; route to DLQ, fix schema or data |
+| `401` / `403` | Stop retrying; fix credentials/privileges |
+| Version conflict | Check whether the event is older than the current document; do not treat all conflicts as retryable errors |
 
-Chỉ checkpoint batch khi các item đã được xử lý theo chính sách. Nếu item lỗi đã được ghi vào DLQ, checkpoint có thể tiến nhưng phải lưu đủ event ID, document ID, source version và nguyên nhân để replay sau. Nếu không có DLQ bền vững, cần giữ batch trong trạng thái chưa hoàn tất.
+Checkpoint the batch only after items are handled per policy. If failed items were persisted to a DLQ, the checkpoint can advance, provided the DLQ retains event ID, document ID, source version, and failure reason for replay. Without a durable DLQ, keep the batch incomplete.
 
-## 8. Xử lý update, delete và tombstone
+## 8. Handling Updates, Deletes, and Tombstones
 
-Insert và update thường có thể biểu diễn bằng thao tác `index` với cùng `_id`, ghi đè document bằng trạng thái mới. Delete cần được xử lý cẩn thận hơn vì một event delete cũ có thể đến sau backfill hoặc update mới.
+Inserts and updates can generally be expressed as `index` operations with the same `_id`, overwriting the document with new state. Deletes require extra care because an older delete or backfill can collide with newer updates.
 
-Ví dụ delete có external version:
+Example delete with external versioning:
 
 ```http
 POST _bulk
 {"delete":{"_index":"products-v2","_id":"p-100","version":44,"version_type":"external"}}
 ```
 
-External version giúp Elasticsearch từ chối delete cũ hơn version hiện tại trong phạm vi cơ chế versioning được hỗ trợ. Tuy nhiên, Elasticsearch giữ metadata delete tombstone trong một khoảng thời gian hữu hạn (`index.gc_deletes`). Nếu một backfill cũ đến rất muộn sau khi tombstone đã được thu hồi, document có thể được tạo lại. Vì vậy:
+External versioning lets Elasticsearch reject deletes older than the current version within supported versioning bounds. However, Elasticsearch keeps delete tombstone metadata for a finite duration (`index.gc_deletes`). If an old backfill arrives very late after the tombstone has been garbage-collected, the document can be recreated. Therefore:
 
-- Không chạy backfill cũ sau khi đã hoàn tất delete replay nếu không có version guard đáng tin cậy.
-- Dùng source revision và bảo đảm thứ tự cho mọi thao tác của cùng entity.
-- Với quy trình replay kéo dài, có thể biểu diễn delete bằng soft-delete/tombstone document có `deleted=true` và source version, giữ đến khi chắc chắn không còn event cũ có thể đến.
-- Chỉ dọn tombstone sau khi checkpoint, retention và replay horizon đã được xác nhận.
+- Never run an old backfill after delete replays have finished without a reliable version guard.
+- Use source revisions and enforce per-entity operation ordering.
+- For extended replay workflows, represent deletes as soft-delete/tombstone documents with `deleted=true` and a source version, retaining them until older events can no longer arrive.
+- Purge tombstones only after checkpoints, retention windows, and replay horizons are confirmed.
 
-Ví dụ tombstone:
+Example tombstone:
 
 ```json
 {
@@ -253,17 +253,17 @@ Ví dụ tombstone:
 }
 ```
 
-Ứng dụng đọc cần lọc `deleted=false` hoặc dùng alias/filter phù hợp. Tombstone cho phép lưu version delete như một document thông thường, giúp chống phục hồi nhầm từ event cũ trong thời gian replay. Cần có chính sách cleanup sau khi các luồng cũ đã hết khả năng phát lại.
+Read applications must filter `deleted=false` or use a matching filtered alias. Tombstones store deletion versions like ordinary documents, preventing accidental resurrection by old events during replays. Establish a cleanup policy once older streams can no longer replay.
 
-## 9. Transactional outbox và tránh dual-write không nhất quán
+## 9. Transactional Outbox and Avoiding Inconsistent Dual Writes
 
-Một cách phổ biến để phát change event là ứng dụng ghi đồng thời database và Elasticsearch trong cùng request. Tuy nhiên, hai hệ thống không chia sẻ một transaction ACID thông thường. Có thể xảy ra:
+A common way to emit change events is having the application write to both the database and Elasticsearch in the same request. However, the two systems do not share an ordinary ACID transaction. The following can happen:
 
-1. Database commit thành công nhưng Elasticsearch ghi thất bại.
-2. Elasticsearch ghi thành công nhưng database rollback.
-3. Request timeout khiến ứng dụng không biết hệ thống nào đã hoàn tất.
+1. Database commits successfully, but Elasticsearch write fails.
+2. Elasticsearch write succeeds, but the database rolls back.
+3. A request timeout leaves the application unsure which system completed.
 
-Transactional outbox giảm khoảng trống này: trong cùng transaction nghiệp vụ, ứng dụng ghi thay đổi vào bảng chính và thêm một outbox event. Một publisher/CDC connector đọc outbox rồi chuyển event đến Elasticsearch. Vì bản ghi outbox commit cùng transaction, thay đổi nghiệp vụ và event được lưu bền vững cùng nhau.
+A transactional outbox closes this gap: within the same business transaction, the application updates the main table and inserts an outbox event. A publisher/CDC connector reads the outbox and delivers events to Elasticsearch. Because the outbox record commits in the same transaction, the business change and event persist together.
 
 ```mermaid
 flowchart LR
@@ -275,48 +275,48 @@ flowchart LR
     F --> G[(Elasticsearch index)]
 ```
 
-Outbox event nên có event ID, aggregate/document ID, operation, source version, payload hoặc thông tin đủ để đọc lại trạng thái nguồn. Consumer cần idempotency vì broker/CDC thường cung cấp at-least-once delivery. Nếu dùng event chứa full state, việc áp dụng có thể đơn giản hơn; nếu event chỉ chứa delta, cần bảo toàn thứ tự và xử lý gap.
+Outbox events should include event ID, aggregate/document ID, operation, source version, and payload or sufficient information to fetch source state. Consumers must be idempotent since brokers/CDC typically offer at-least-once delivery. Full-state events simplify application; delta-only events require preserving order and handling gaps.
 
-## 10. Theo dõi CDC lag và backfill progress
+## 10. Monitoring CDC Lag and Backfill Progress
 
-Hai chỉ số cần phân biệt:
+Two metrics must be distinguished:
 
-- **Backfill progress:** đã đọc/ghi bao nhiêu bản ghi snapshot, checkpoint đang ở đâu và còn bao nhiêu dữ liệu.
-- **CDC lag:** khoảng cách giữa vị trí event mới nhất ở nguồn và vị trí consumer đã áp dụng thành công vào Elasticsearch.
+- **Backfill progress:** How many snapshot records have been read/written, where the checkpoint stands, and how much remains.
+- **CDC lag:** The gap between the newest event position at the source and the position the consumer has successfully applied to Elasticsearch.
 
-Không chỉ đo lag bằng số event; event rate có thể thay đổi. Nên theo dõi cả thời gian trễ (ví dụ giây), log position/offset, queue depth, throughput và tuổi của event cũ nhất đang chờ.
+Do not measure lag solely by event count; event rates fluctuate. Track time lag (e.g., seconds), log position/offset, queue depth, throughput, and the age of the oldest pending event.
 
-Metric gợi ý:
+Suggested metrics:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| `backfill_documents_total` | Tổng số document đã xử lý |
-| `backfill_documents_failed_total` | Số document lỗi |
-| `backfill_last_key` hoặc checkpoint | Tiến độ theo khóa; thường phù hợp log/metadata hơn metric label |
-| `backfill_batch_duration` | Thời gian mỗi batch |
-| `cdc_consumer_lag_seconds` | Độ trễ của luồng CDC |
-| `cdc_queue_depth` | Số event đang chờ |
-| `cdc_events_applied_total` | Số event đã áp dụng |
-| `cdc_events_retried_total` | Số event được retry |
-| `cdc_events_dead_letter_total` | Số event chuyển DLQ |
-| `elasticsearch_bulk_item_failures_total` | Lỗi từng item trong bulk |
+| `backfill_documents_total` | Total documents processed |
+| `backfill_documents_failed_total` | Failed document count |
+| `backfill_last_key` or checkpoint | Key progress; generally better suited for logs/metadata than metric labels |
+| `backfill_batch_duration` | Duration per batch |
+| `cdc_consumer_lag_seconds` | Latency of the CDC stream |
+| `cdc_queue_depth` | Number of queued events |
+| `cdc_events_applied_total` | Applied event count |
+| `cdc_events_retried_total` | Retried event count |
+| `cdc_events_dead_letter_total` | Events routed to DLQ |
+| `elasticsearch_bulk_item_failures_total` | Per-item bulk failures |
 
-Đặt cảnh báo khi lag tăng liên tục, queue gần đầy, checkpoint không tiến, DLQ tăng hoặc lỗi mapping xuất hiện. Nếu CDC lag vượt retention của log nguồn, connector có thể không còn đọc được dữ liệu cũ và cần snapshot/recovery lại.
+Set alerts when lag climbs continuously, queues fill up, checkpoints stall, DLQ counts rise, or mapping errors appear. If CDC lag exceeds source log retention, the connector may lose access to old logs and require re-snapshotting/recovery.
 
-## 11. Validation trước khi cutover
+## 11. Validation Before Cutover
 
-Không chuyển ứng dụng sang index mới chỉ vì backfill job báo 100%. Cần xác nhận cả snapshot lẫn luồng thay đổi:
+Do not switch applications to the new index merely because the backfill job reports 100%. Validate both the snapshot and the change stream:
 
-1. **Đếm dữ liệu:** so sánh số record nguồn tại snapshot với số document đích, điều chỉnh cho delete/tombstone và filter có chủ đích.
-2. **Đối soát khóa:** kiểm tra các ID mẫu hoặc partition/hash để tìm document bị thiếu/trùng.
-3. **Đối soát nội dung:** so sánh field quan trọng, source version, trạng thái và timestamp.
-4. **Kiểm tra delete:** bảo đảm bản ghi đã xóa không xuất hiện lại sau backfill/replay.
-5. **Kiểm tra lỗi:** không còn bulk item lỗi chưa xử lý; DLQ đã được phân loại và có quyết định rõ.
-6. **Kiểm tra CDC lag:** consumer đã bắt kịp hoặc nằm trong ngưỡng được chấp nhận.
-7. **Kiểm tra mapping/query:** chạy truy vấn nghiệp vụ, sort, aggregation và kiểm tra analyzer.
-8. **Kiểm tra tải:** đo latency và error rate khi có cả backfill/CDC workload.
+1. **Record counts:** Compare source snapshot counts with destination document counts, adjusting for deletes/tombstones and intentional filters.
+2. **Key reconciliation:** Check sample IDs or partition/hashes to detect missing or duplicate documents.
+3. **Content reconciliation:** Compare key fields, source versions, statuses, and timestamps.
+4. **Delete checks:** Verify deleted records did not reappear after backfill/replay.
+5. **Error checks:** Confirm zero unhandled bulk item failures; DLQ items are triaged with clear dispositions.
+6. **CDC lag checks:** Consumer has caught up or lies within acceptable thresholds.
+7. **Mapping/query checks:** Run business queries, sorts, aggregations, and verify analyzers.
+8. **Load checks:** Measure latency and error rates under combined backfill/CDC workloads.
 
-Có thể dùng count API để đối chiếu sơ bộ:
+The Count API can give a preliminary check:
 
 ```http
 GET products-v2/_count
@@ -327,20 +327,20 @@ GET products-v2/_count
 }
 ```
 
-Count không chứng minh nội dung mọi document đều đúng. Nên kết hợp checksum/hash theo partition hoặc đối chiếu mẫu khóa có tính đại diện. Nếu dữ liệu nguồn có filter, soft-delete hoặc join/enrichment, phép so sánh phải áp dụng cùng quy tắc biến đổi ở hai phía.
+Counts alone do not prove every document's content is correct. Combine with partitioned checksums/hashes or representative key sampling. If the source applies filters, soft-deletes, or joins/enrichment, comparisons must apply identical transformation rules on both sides.
 
-## 12. Cutover bằng alias và kế hoạch rollback
+## 12. Alias Cutover and Rollback Plan
 
-Khi index mới đã được xác thực:
+Once the new index is validated:
 
-1. Giữ CDC tiếp tục chạy để index v2 luôn cập nhật.
-2. Đợi consumer lag về ngưỡng cutover và xác nhận không có event lỗi chưa xử lý.
-3. Nếu cần consistency nghiêm ngặt, tạm khóa ghi trong một khoảng ngắn, chờ event cuối cùng được áp dụng rồi mới chuyển alias.
-4. Chuyển alias đọc bằng một request atomic.
-5. Chuyển write alias nếu kiến trúc cho phép ghi trực tiếp vào Elasticsearch; nếu database vẫn là source of truth, tiếp tục ghi database và CDC cập nhật index.
-6. Theo dõi lỗi, latency, kết quả truy vấn và chênh lệch dữ liệu sau cutover.
+1. Keep CDC running so `v2` remains up to date.
+2. Wait for consumer lag to drop below the cutover threshold and confirm no unhandled failed events remain.
+3. If strict consistency is required, briefly pause writes, wait for the final event to apply, and then swap the alias.
+4. Switch the read alias in a single atomic request.
+5. Switch the write alias if the architecture permits direct writes to Elasticsearch; if the database remains the source of truth, keep writing to the database and let CDC update the index.
+6. Monitor errors, latency, query results, and data drift after cutover.
 
-Ví dụ chuyển read alias:
+Example switching the read alias:
 
 ```http
 POST _aliases
@@ -352,40 +352,40 @@ POST _aliases
 }
 ```
 
-Alias update được áp dụng nguyên tử trong cluster state. Tuy vậy, alias cutover không tự giải quyết consistency giữa database và Elasticsearch; cần bảo đảm CDC đã bắt kịp và luồng ghi tiếp tục hoạt động đúng.
+Alias updates apply atomically in cluster state. However, alias cutover alone does not guarantee consistency between the database and Elasticsearch; ensure CDC has caught up and writes keep flowing properly.
 
-Giữ index cũ trong thời gian rollback. Nếu phải quay lại, xác định cách đồng bộ các thay đổi đã phát sinh sau cutover để tránh đọc dữ liệu cũ. Không xóa index v1 ngay khi chuyển alias thành công.
+Retain the old index during the rollback window. If rolling back is necessary, define how post-cutover changes will sync back to avoid serving stale data. Never delete `v1` immediately upon a successful alias swap.
 
-## 13. Sự cố thường gặp và cách xử lý
+## 13. Common Incidents and Remediation
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Thiếu thay đổi phát sinh trong lúc backfill | CDC bắt đầu sau snapshot hoặc T0 không nhất quán | Kiểm tra snapshot protocol và log position; nếu có gap, chạy đối soát/catch-up hoặc backfill lại |
-| Dữ liệu mới bị ghi đè bởi bản cũ | Hai writer chạy song song không có version guard | Dùng source version, buffer/replay sau backfill hoặc tuần tự hóa theo key |
-| Document bị trùng | ID đích không ổn định hoặc mỗi lần retry sinh ID mới | Dùng source primary key làm `_id` |
-| Document đã xóa xuất hiện lại | Delete event bị bỏ lỡ hoặc backfill cũ chạy sau delete | Replay delete, dùng version/tombstone và kiểm tra replay horizon |
-| Backfill chậm, CDC lag tăng | Batch/concurrency thấp hoặc Elasticsearch quá tải | Điều chỉnh batch, concurrency, bulk byte size và throttle |
-| Bulk API báo 200 nhưng dữ liệu thiếu | Một số bulk item thất bại | Kiểm tra `errors` và từng item; retry hoặc DLQ |
-| Checkpoint tiến nhưng thiếu document | Lưu checkpoint trước khi xác nhận ghi thành công | Chỉ commit checkpoint sau xử lý bền vững; replay từ checkpoint an toàn |
-| Mapping exception tăng | Mapping không khớp dữ liệu hoặc dynamic inference sai | Chuẩn hóa schema, sửa mapping và xử lý DLQ |
-| CDC queue gần đầy | Backfill kéo dài hoặc consumer không theo kịp | Tăng năng lực consumer có kiểm soát, giảm backfill load hoặc tăng retention |
-| Cutover xong nhưng kết quả search lệch | Validation chưa đủ hoặc alias/read path sai | So sánh dữ liệu, query và alias; rollback theo runbook nếu cần |
+| Missing changes that occurred during backfill | CDC started after snapshot or `T0` was inconsistent | Check snapshot protocol and log position; if a gap exists, run reconciliation/catch-up or re-backfill |
+| Newer data overwritten by older rows | Two writers ran concurrently without a version guard | Use source versions, buffer/replay after backfill, or serialize by key |
+| Duplicate documents | Unstable target ID or new ID generated per retry | Use source primary key as `_id` |
+| Deleted documents reappear | Delete events missed or old backfill ran after delete | Replay deletes, use version/tombstones, and check replay horizon |
+| Slow backfill, rising CDC lag | Low batch/concurrency or overloaded Elasticsearch | Tune batch size, concurrency, bulk byte size, and throttling |
+| Bulk API returns 200 yet data missing | Individual bulk items failed | Inspect `errors` and each item; retry or DLQ |
+| Checkpoint advances despite missing documents | Checkpoint saved before confirming write success | Commit checkpoints only after durable processing; replay safely from checkpoint |
+| Mapping exceptions spike | Mapping mismatch or wrong dynamic inference | Normalize schema, fix mappings, and process DLQ |
+| CDC queue nearly full | Prolonged backfill or consumer falling behind | Scale consumers carefully, throttle backfill load, or extend retention |
+| Search results diverge after cutover | Insufficient validation or misconfigured alias/read path | Compare data, queries, and aliases; roll back per runbook if needed |
 
-## 14. Checklist triển khai
+## 14. Implementation Checklist
 
-- [ ] Xác định nguồn dữ liệu chuẩn và index đích có version.
-- [ ] Có consistent snapshot và watermark T0 được ghi nhận.
-- [ ] CDC capture bắt đầu từ T0 và log/queue đủ retention trong thời gian backfill.
-- [ ] Mỗi document có `_id` ổn định và source version có thể so sánh.
-- [ ] Chọn rõ chiến lược buffer/replay hoặc concurrent apply với version guard.
-- [ ] Backfill dùng keyset/cursor và checkpoint bền vững.
-- [ ] Checkpoint chỉ tiến sau khi batch được xử lý hoặc lỗi được lưu DLQ.
-- [ ] Bulk writer kiểm tra từng item và retry có giới hạn.
-- [ ] Insert/update/delete có ordering, idempotency và tombstone strategy.
-- [ ] Có throttle/backpressure để không làm quá tải database hoặc Elasticsearch.
-- [ ] Theo dõi backfill progress, CDC lag, queue depth, retries và DLQ.
-- [ ] Validation gồm count, key/hash, nội dung, delete, mapping và query.
-- [ ] Chỉ cutover khi CDC bắt kịp và không còn lỗi chưa xử lý.
-- [ ] Giữ index cũ và có rollback/catch-up plan.
+- [ ] Identify the source of truth and versioned destination index.
+- [ ] Capture a consistent snapshot with a recorded watermark `T0`.
+- [ ] Start CDC capture at `T0` with sufficient log/queue retention for backfill duration.
+- [ ] Give every document a stable `_id` and comparable source version.
+- [ ] Explicitly choose buffer/replay or concurrent apply with a version guard.
+- [ ] Run backfill with keyset/cursor pagination and durable checkpoints.
+- [ ] Advance checkpoints only after batches are processed or errors saved to DLQ.
+- [ ] Inspect every Bulk writer item and apply bounded retries.
+- [ ] Enforce ordering, idempotency, and tombstones for inserts/updates/deletes.
+- [ ] Apply throttling/backpressure so neither database nor Elasticsearch overloads.
+- [ ] Monitor backfill progress, CDC lag, queue depth, retries, and DLQ.
+- [ ] Validate counts, keys/hashes, content, deletes, mappings, and queries.
+- [ ] Cut over only when CDC has caught up and zero unhandled errors remain.
+- [ ] Retain the old index with a rollback/catch-up plan.
 
-Backfill và luồng cập nhật có thể chạy song song an toàn khi cả hai cùng dựa trên một điểm snapshot nhất quán, khóa document ổn định, source version có thứ tự và checkpoint bền vững. Nếu không thể bảo đảm version ordering, hãy buffer CDC rồi replay sau backfill. Kết hợp bulk item handling, tombstone cho delete, lag monitoring và validation trước alias cutover sẽ giúp index Elasticsearch phản ánh đầy đủ trạng thái nguồn trong suốt quá trình chuyển đổi.
+Backfill and live update streams can run concurrently and safely when both anchor on a consistent snapshot point, stable document keys, ordered source versions, and durable checkpoints. Whenever version ordering cannot be guaranteed, buffer CDC and replay it after backfill finishes. Combining per-item bulk handling, delete tombstones, lag monitoring, and pre-cutover validation ensures the Elasticsearch index accurately reflects source state throughout the transition.

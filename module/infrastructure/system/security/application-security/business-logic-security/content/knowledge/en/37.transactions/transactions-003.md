@@ -1,82 +1,82 @@
-# Commit failure behavior: xử lý khi chưa biết giao dịch đã commit hay chưa
+# Commit failure behavior: handling uncertainty about whether a transaction committed
 
-## 1. Vì sao lỗi commit là vấn đề bảo mật nghiệp vụ?
+## 1. Why is commit failure a business security issue?
 
-Trong chương **Transactions**, commit là bước chốt các thay đổi của một giao dịch. Một API có thể kiểm tra đúng quyền, tính đúng giá và cập nhật đúng số dư, nhưng vẫn gây trừ tiền hai lần nếu diễn giải mọi lỗi tại `commit()` thành “chưa có thay đổi nào”.
+In the **Transactions** chapter, commit is the step that finalizes a transaction's changes. An API can check permissions properly, compute the right price, and update balances accurately, yet still double-charge if it interprets every error at `commit()` as "no changes were made".
 
-Xét một lần mua bằng ví nội bộ:
+Consider an internal wallet purchase:
 
-1. Máy chủ kiểm tra đơn đủ điều kiện và số tiền phải trả là 100.000 đơn vị tiền đã quy ước.
-2. Trong một transaction, dịch vụ trừ ví, chuyển đơn sang `PAID` và lưu receipt của thao tác.
-3. Ứng dụng gửi `COMMIT`.
-4. Cơ sở dữ liệu commit thành công, nhưng kết nối đứt trước khi ứng dụng nhận phản hồi.
-5. Ứng dụng thấy exception. Nếu tự tạo một thao tác mới và trừ lại ví, khách có thể bị trừ hai lần cho cùng lần mua.
+1. The server verifies the order is eligible and the payable amount is 100,000 configured currency units.
+2. Inside a transaction, the service debits the wallet, transitions the order to `PAID`, and persists an operation receipt.
+3. The application sends `COMMIT`.
+4. The database commits successfully, but the connection drops before the application receives the response.
+5. The application sees an exception. If it creates a new operation and debits the wallet again, the customer can be charged twice for the same purchase.
 
-Trong phạm vi module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, lỗi này liên quan trực tiếp đến bất biến nghiệp vụ, state machine, quyền theo đối tượng và idempotency. Người dùng không cần khai thác SQL injection: gửi lại yêu cầu, gây tải hoặc tận dụng những lần timeout có thể làm lộ một quy trình xử lý lỗi thiếu an toàn.
+Within the scope of module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, this bug directly relates to business invariants, state machines, object-level authorization, and idempotency. A user does not need to exploit SQL injection: resending requests, inducing load, or leveraging timeouts can expose an unsafe error-handling flow.
 
-Mục tiêu của bài là xác định được **điều gì đã biết**, **điều gì chưa biết**, và cách để retry hội tụ về một kết quả nghiệp vụ mà không tạo thêm tác động.
+The goal of this lesson is to determine **what is known**, **what is unknown**, and how retries converge to a single business outcome without creating extra effects.
 
-## 2. Tách trạng thái thật của DB khỏi điều ứng dụng quan sát
+## 2. Separating true DB state from what the application observes
 
-Ở mức dữ liệu, một transaction có thể đã commit hoặc đã rollback. Khi mất kết nối đúng lúc commit, ứng dụng có thể chưa biết kết quả nào đã xảy ra.
+At the data layer, a transaction has either committed or rolled back. When the connection drops right at commit, the application may not know which outcome occurred.
 
-| Kết quả quan sát | Điều có thể khẳng định | Hành động chính |
-| --- | --- | --- |
-| `COMMITTED` | Đã nhận xác nhận commit thành công, hoặc đọc được receipt đã commit theo giao thức của hệ thống | Trả hoặc khôi phục kết quả đã lưu |
-| `NOT_COMMITTED` | Có bằng chứng đáng tin cậy rằng giao dịch không commit, chẳng hạn rollback đã được xác nhận trước khi có commit | Có thể kết thúc thất bại hoặc retry nếu lỗi cho phép |
-| `UNKNOWN` | Chưa đủ bằng chứng để kết luận commit hay rollback | Tra cứu và phân giải bằng cùng danh tính thao tác |
+| Observed outcome | What can be asserted | Primary action |
+|---|---|---|
+| `COMMITTED` | Commit acknowledgment was received, or a committed receipt was read per system protocol | Return or recover the persisted result |
+| `NOT_COMMITTED` | Reliable evidence shows the transaction did not commit, such as a confirmed rollback prior to any commit | May terminate as failed or retry if error permits |
+| `UNKNOWN` | Insufficient evidence to conclude commit or rollback | Query and resolve using the same operation identity |
 
-`UNKNOWN` là trạng thái hiểu biết của ứng dụng, không phải một nửa transaction được DB commit. Nếu mọi thay đổi đều nằm trong cùng một transaction đúng nghĩa, chúng vẫn cùng commit hoặc cùng rollback; bên gọi chỉ đang thiếu thông tin về kết quả đó.
+`UNKNOWN` is the application's state of knowledge, not half a transaction committed by the DB. If all changes truly belong to the same transaction, they still commit together or roll back together; the caller simply lacks information about that outcome.
 
 ```mermaid
 flowchart TD
-    A[Transaction đang thực hiện] --> B[Gửi COMMIT]
-    A --> C[Rollback được xác nhận]
-    B --> D[Nhận xác nhận thành công]
-    B --> E[DB từ chối với bảo đảm không commit]
-    B --> F[Mất phản hồi hoặc chưa phân loại được lỗi]
-    D --> G[Biết đã commit]
-    E --> H[Biết không commit]
+    A[Transaction in progress] --> B[Send COMMIT]
+    A --> C[Confirmed rollback]
+    B --> D[Receive success acknowledgment]
+    B --> E[DB rejects with non-commit guarantee]
+    B --> F[Lost response or unclassified error]
+    D --> G[Known committed]
+    E --> H[Known not committed]
     C --> H
-    F --> I[Chưa biết kết quả]
-    I --> J[Tra cứu receipt và phân giải cùng operation]
+    F --> I[Outcome unknown]
+    I --> J[Look up receipt and resolve same operation]
     J --> G
-    J --> K[Retry cùng danh tính dưới ràng buộc duy nhất]
+    J --> K[Retry same identity under unique constraint]
 ```
 
-Sơ đồ mô tả góc nhìn ứng dụng. Không có cạnh trực tiếp từ “không tìm thấy receipt ở một lần đọc” sang “chắc chắn rollback”, vì transaction đầu có thể còn đang xử lý hoặc nguồn đọc chưa phản ánh dữ liệu mới.
+The diagram illustrates the application's viewpoint. There is no direct edge from "receipt not found on a single read" to "definitely rolled back", because the first transaction may still be processing or the read source may not yet reflect recent data.
 
-Các bảo đảm trong bài giả định mọi bảng liên quan hỗ trợ transaction, dùng cùng một transaction cục bộ và không có tác động ngoài giao dịch bị che giấu. Autocommit, connection riêng hoặc lời gọi đến dịch vụ khác làm thay đổi phạm vi cần phân tích.
+Guarantees in this lesson assume all involved tables support transactions, share the same local transaction, and have no hidden out-of-transaction effects. Autocommit, separate connections, or calls to other services change the scope requiring analysis.
 
-## 3. Phân loại lỗi theo thời điểm và bằng chứng
+## 3. Classifying failures by timing and evidence
 
-### 3.1. Ma trận kết quả
+### 3.1. Outcome matrix
 
-| Điểm lỗi | Ví dụ | Cách diễn giải an toàn |
-| --- | --- | --- |
-| Trước khi ghi dữ liệu | Sai quyền, trạng thái đơn không cho phép | Không bắt đầu tác động; trả lỗi nghiệp vụ phù hợp |
-| Trong transaction, trước commit | Một câu SQL thất bại, ứng dụng rollback và nhận xác nhận | Giao dịch đã rollback; không còn tác động của lần thử trong transaction đó |
-| Tại commit, DB từ chối rõ ràng | Một ràng buộc được kiểm tra cuối giao dịch hoặc xung đột bị engine hủy | Chỉ kết luận không commit theo bảo đảm cụ thể của DB và driver |
-| Tại commit, mất kết nối | DB có thể đã xử lý commit nhưng phản hồi không tới | Kết quả chưa rõ; không tự tạo thao tác mới |
-| Timeout hoặc hủy ở phía gọi | Request hết hạn trong khi phía DB có thể còn chạy | Timeout không tự chứng minh giao dịch đã rollback |
-| Sau commit thành công | Lỗi dựng JSON, lỗi ghi log hoặc lỗi gửi HTTP | Giao dịch nghiệp vụ vẫn đã commit |
-| Sau commit khi gửi sự kiện | Publish hoặc gọi dịch vụ khác thất bại | Phải phục hồi bước sau commit; không mặc định hoàn tác dữ liệu đã commit |
+| Failure point | Example | Safe interpretation |
+|---|---|---|
+| Before writing data | Invalid permissions, disallowed order state | No effect started; return appropriate business error |
+| In transaction, before commit | An SQL statement fails, application rolls back and receives confirmation | Transaction rolled back; no remaining effect from that attempt in that transaction |
+| At commit, explicit DB rejection | Deferred constraint check or conflict aborted by the engine | Conclude non-commit only per specific DB and driver guarantees |
+| At commit, connection lost | DB may have processed commit while response never arrived | Outcome unknown; do not create a new operation |
+| Client-side timeout or cancellation | Request expires while DB side may still be running | Timeout does not prove the transaction rolled back |
+| After successful commit | JSON serialization error, logging error, or HTTP send error | Business transaction still committed |
+| Post-commit event emission | Publishing or calling another service fails | Must recover post-commit step; do not blindly undo committed data |
 
-Một số engine có thể báo lỗi serialization, constraint hoặc các lỗi khác tại ranh giới commit. Cần dùng tài liệu và phân loại lỗi của engine/driver đang triển khai. Không suy từ một chuỗi thông báo có chữ “commit failed” rằng mọi loại lỗi đều có cùng kết quả.
+Some engines can report serialization, constraint, or other errors at the commit boundary. Consult documentation and error classifications for the deployed engine/driver. Do not infer from a message string containing "commit failed" that every error type shares the same outcome.
 
-SQLState, mã lỗi của nhà cung cấp và loại exception là dữ liệu để phân loại. Chúng chỉ trở thành bằng chứng kết quả khi gắn với bảo đảm đã biết của hệ quản trị. Một nhãn “transient” hoặc một exception về kết nối không tự chứng minh thao tác chưa từng được chốt.
+SQLState, vendor error codes, and exception types are classification inputs. They become outcome evidence only when tied to known DBMS guarantees. A "transient" label or connection exception does not prove the operation was never finalized.
 
-### 3.2. Rollback sau lỗi commit không xóa được quá khứ
+### 3.2. Rollback after a commit error does not erase the past
 
-Sau khi `commit()` ném exception, ứng dụng thường thử `rollback()` để giải phóng transaction còn mở. Đó có thể là bước dọn dẹp hợp lý theo trạng thái connection, nhưng không phải phép kiểm chứng kết quả.
+After `commit()` throws an exception, applications often try `rollback()` to clear any still-open transaction. That can be reasonable cleanup for connection state, but it is not an outcome verification step.
 
-Nếu commit thật sự đã thành công ở DB, rollback sau đó không thể đảo ngược transaction đã kết thúc. Ngay cả khi lời gọi rollback trả về bình thường, nó không biến giao dịch trước thành “chưa commit”. Nếu rollback cũng lỗi, ứng dụng càng không có thêm bằng chứng về kết quả trước đó.
+If commit genuinely succeeded on the DB, a subsequent rollback cannot reverse the finished transaction. Even if the rollback call returns normally, it does not turn the previous transaction into "not committed". If rollback also errors, the application gains even less evidence about the prior outcome.
 
-Tương tự, đóng connection hoặc đánh dấu connection lỗi không chứng minh giao dịch chưa commit. Mục tiêu dọn tài nguyên và mục tiêu xác định kết quả nghiệp vụ là hai việc riêng.
+Similarly, closing or evicting a broken connection does not prove the transaction failed to commit. Resource cleanup and determining business outcomes are two separate tasks.
 
-## 4. Mẫu xử lý lỗi dễ tạo tác động trùng
+## 4. Error-handling patterns prone to duplicate effects
 
-Đoạn mã giả sau đánh đồng kết quả không rõ với thất bại đã được chứng minh:
+The following pseudocode equates an unknown outcome with proven failure:
 
 ```java
 try {
@@ -89,36 +89,36 @@ try {
 }
 ```
 
-Các vấn đề nằm ở hành vi sau exception:
+The problems lie in the behavior after the exception:
 
-- Lần commit đầu có thể đã thành công.
-- Operation ID mới khiến lần retry trông như một nghiệp vụ độc lập.
-- Nếu đơn hoặc khoản trừ không có ràng buộc nghiệp vụ, ví có thể bị trừ lại.
-- Lỗi rollback có thể che mất exception gốc và làm việc điều tra khó hơn.
-- Nếu khối `try` còn chứa thao tác sau commit, exception của thao tác đó có thể bị diễn giải nhầm thành lỗi transaction.
+- The first commit may have succeeded.
+- A new Operation ID makes the retry look like an independent business action.
+- Without business constraints on the order or debit, the wallet can be debited again.
+- A rollback error can mask the original exception and hinder investigation.
+- If the `try` block also contains post-commit operations, exceptions from those operations may be misinterpreted as transaction failures.
 
-Một cách sửa thiếu an toàn khác là tự cộng lại ví ngay khi `commit()` lỗi. Nếu lần đầu thật sự rollback, phép cộng bù sẽ tạo thêm tiền trong mô hình; nếu lần đầu commit nhưng tiến trình xử lý bù lặp, vẫn có thể cộng nhiều lần.
+Another unsafe fix is immediately crediting back the wallet whenever `commit()` errors. If the first attempt actually rolled back, the compensating credit creates phantom money in the model; if the first attempt committed but the compensation process repeats, it can credit multiple times.
 
-Bù trừ chỉ được thực hiện sau khi xác định đúng tác động cần bù, bằng một nghiệp vụ riêng có quyền, điều kiện trạng thái và khóa chống trùng. Không dùng bù trừ để thay thế việc tìm hiểu một kết quả còn chưa biết.
+Compensation may only run after accurately determining the effect to compensate, via a separate business operation with authorization, state checks, and deduplication locks. Never use compensation as a substitute for resolving an unknown outcome.
 
-## 5. Thiết kế receipt cùng bất biến nghiệp vụ
+## 5. Designing receipts alongside business invariants
 
-### 5.1. Bất biến cho một lần mua bằng ví
+### 5.1. Invariants for a wallet purchase
 
-Trong ví dụ, một đơn được trả toàn bộ bằng một ví, không có chia kỳ thanh toán hoặc hoàn tiền trong cùng luồng. Cần bảo vệ:
+In this example, one order is paid in full by one wallet, with no installments or refunds in the same flow. Protect:
 
 ```text
-Số dư ví không âm.
-Một purchase chỉ có một receipt trừ ví thành công.
-Receipt, số dư ví và trạng thái PAID của đơn cùng commit hoặc cùng rollback.
-Cùng idempotency key nhưng khác nội dung yêu cầu không được dùng lại.
-Chỉ chủ thể có quyền trên đơn và ví mới được thực hiện hoặc tra cứu kết quả.
-Số tiền và loại tiền lấy từ dữ liệu đơn có thẩm quyền.
+Wallet balance is non-negative.
+One purchase has at most one successful wallet debit receipt.
+Receipt, wallet balance, and order PAID state commit or roll back together.
+Same idempotency key with different request content cannot be reused.
+Only principals authorized on the order and wallet may execute or look up results.
+Amount and currency come from authoritative order data.
 ```
 
-Khóa idempotency định danh yêu cầu gửi lại. Khóa nghiệp vụ của đơn bảo vệ trường hợp client đổi key để yêu cầu thanh toán lại cùng purchase. Cần cả hai, vì một key mới không tạo ra quyền trừ tiền lần nữa.
+The idempotency key identifies a resent request. The business key on the order protects against a client changing keys to request paying the same purchase again. Both are needed, because a new key does not grant permission to debit funds a second time.
 
-### 5.2. Schema minh họa
+### 5.2. Illustrative schema
 
 ```sql
 CREATE TABLE wallet (
@@ -169,19 +169,19 @@ CREATE TABLE wallet_debit_receipt (
 );
 ```
 
-`balance_minor` và `amount_minor` biểu diễn lượng tiền nguyên theo đơn vị nhỏ nhất mà hệ thống đã quy định cho loại tiền tương ứng. Việc chuyển đổi, làm tròn và giới hạn phải được định nghĩa trước; không dùng số thực nhị phân để suy ra số tiền thanh toán.
+`balance_minor` and `amount_minor` represent integer monetary amounts in the minor unit defined by the system for the respective currency. Conversion, rounding, and limits must be predefined; do not use binary floating-point numbers to derive payment amounts.
 
-Receipt là bằng chứng thành công đã commit, không phải một dòng `PENDING` được ghi riêng trước khi bắt đầu trừ ví. Dòng receipt có thể được insert sớm trong transaction để giành khóa duy nhất, nhưng không được commit nếu các bước trừ ví hoặc đổi trạng thái đơn chưa thành công.
+The receipt is proof of committed success, not a `PENDING` row committed separately before starting the wallet debit. The receipt row may be inserted early in the transaction to claim the unique lock, but must not commit if debiting the wallet or changing the order state fails.
 
-`request_hash` được tính từ nội dung yêu cầu đã chuẩn hóa, chẳng hạn purchase ID, phiên bản được yêu cầu và loại thao tác. Danh tính actor/tenant lấy từ ngữ cảnh xác thực. Hash giúp phát hiện dùng lại key cho yêu cầu khác; hash không cấp quyền và không thay thế kiểm tra giá ở nguồn có thẩm quyền.
+`request_hash` is computed from normalized request content, such as purchase ID, requested version, and operation type. Actor/tenant identities come from the authentication context. The hash detects key reuse for a different request; it does not grant permission and does not replace checking the price at the authoritative source.
 
-Ví dụ chỉ lưu receipt thành công. Nếu sản phẩm muốn replay cả kết quả từ chối ban đầu, cần một mô hình lưu kết quả idempotency rộng hơn. Không tạo receipt trừ tiền thành công cho một yêu cầu bị từ chối vì thiếu số dư.
+The example stores only successful receipts. If a product wants to replay initial rejection outcomes as well, a broader idempotency outcome model is needed. Do not create a successful debit receipt for a request rejected due to insufficient balance.
 
-## 6. Luồng thanh toán trong một transaction
+## 6. Payment flow in a single transaction
 
-### 6.1. Kiểm tra kết quả cũ trước điều kiện của một lần mua mới
+### 6.1. Check prior outcome before new purchase conditions
 
-Luồng dưới đây là mã giả. Các hàm ghi dữ liệu đều dùng cùng connection và transaction; việc khóa dòng hoặc kiểm tra phiên bản cần phù hợp với DB đang dùng.
+The flow below is pseudocode. All data-writing functions share the same connection and transaction; row locking or version checks must fit the DB in use.
 
 ```text
 authenticate_request()
@@ -232,13 +232,13 @@ COMMIT
 return persisted_success_result
 ```
 
-`finish_read_path()` kết thúc transaction đọc theo cơ chế ứng dụng. Một receipt đã đọc và xác minh là dữ liệu của transaction trước đã commit; lỗi dọn connection hiện tại không làm transaction trước biến thành thất bại.
+`finish_read_path()` ends the read transaction per the application's mechanism. A read and verified receipt is data from a previously committed transaction; an error cleaning up the current connection does not turn the prior transaction into a failure.
 
-Không kiểm tra “đơn phải còn `OPEN`” trước khi tìm kết quả cùng key, vì lần thử đầu thành công đã chuyển đơn sang `PAID`. Replay phải có khả năng nhận lại kết quả của lần thử đó. Dù vậy, quyền truy cập kết quả vẫn phải được kiểm tra ở hiện tại.
+Do not check "order must still be `OPEN`" before looking up the same-key result, because the first successful attempt already moved the order to `PAID`. Replay must be able to return that attempt's result. Even so, permission to access the result must still be checked in the present.
 
-`purchase_receipt` bảo vệ đường dùng key khác trên cùng đơn. API có thể trả kết quả đã thanh toán hoặc một xung đột nghiệp vụ phù hợp, nhưng không trừ thêm ví. Không tạo một receipt thanh toán mới chỉ để phục vụ key mới.
+`purchase_receipt` protects the path of using a different key on the same order. The API can return the already-paid result or an appropriate business conflict, without debiting the wallet again. Never create a new payment receipt just to satisfy a new key.
 
-### 6.2. Trừ ví bằng điều kiện trên dữ liệu hiện tại
+### 6.2. Debiting the wallet conditionally on current data
 
 ```sql
 UPDATE wallet
@@ -251,11 +251,11 @@ WHERE tenant_id = :tenant_id
   AND balance_minor >= :amount_minor;
 ```
 
-Ví dụ chỉ cho chủ ví trực tiếp trả tiền. Nếu có ủy quyền hoặc tài khoản dịch vụ, cần mô hình quyền tương ứng; không bỏ điều kiện quyền mà không có một cơ chế thay thế.
+The example only lets the wallet owner pay directly. If delegation or service accounts exist, an appropriate authorization model is needed; do not drop the permission condition without an alternative mechanism.
 
-Ứng dụng phải kiểm tra đúng một dòng được cập nhật. Không đọc số dư trước rồi ghi một số dư mới đã tính từ snapshot cũ. Nhiều đơn khác nhau vẫn có thể cùng chi từ một ví, nên idempotency của từng đơn không tự bảo vệ quy tắc số dư không âm.
+The application must verify exactly one row was updated. Do not read the balance beforehand and write a new balance computed from an old snapshot. Multiple different orders can still spend from one wallet, so per-order idempotency does not automatically protect the non-negative balance rule.
 
-Chuyển trạng thái đơn cũng có điều kiện:
+Order state transition is also conditional:
 
 ```sql
 UPDATE purchase_order
@@ -268,17 +268,17 @@ WHERE tenant_id = :tenant_id
   AND version = :expected_version;
 ```
 
-Nếu phép chuyển không thành công, rollback cả receipt lẫn khoản trừ. Atomicity chỉ bao phủ các bước thực sự nằm trong transaction đó. Một repository tự mở connection khác hoặc tự commit sẽ phá vỡ giả định của luồng.
+If the transition does not succeed, roll back both the receipt and the debit. Atomicity only covers steps actually within that transaction. A repository opening another connection or committing independently breaks the flow's assumptions.
 
-### 6.3. Xung đột unique không phải lỗi có thể bỏ qua
+### 6.3. Unique conflicts are not errors to ignore
 
-Tra cứu receipt trước khi insert giúp phục vụ replay, nhưng unique constraint mới là chốt cuối khi hai request cạnh tranh. Khi gặp đúng xung đột trên khóa receipt, rollback transaction hiện tại rồi đọc kết quả đã commit trong transaction mới.
+Looking up the receipt before inserting serves replay, but the unique constraint is the final latch when two requests race. Upon hitting the exact conflict on the receipt key, roll back the current transaction and read the committed result in a new transaction.
 
-Phải phân biệt xung đột cùng key với xung đột cùng purchase. Cùng key nhưng hash khác là lỗi dùng lại danh tính yêu cầu; cùng purchase đã trả tiền là một tác động đã tồn tại. Các lỗi foreign key, lỗi kết nối hoặc unique constraint không liên quan không được coi như “đã thanh toán”.
+Distinguish between a same-key conflict and a same-purchase conflict. Same key with a different hash is an error reusing a request identity; an already-paid purchase is an existing effect. Foreign key errors, connection errors, or unrelated unique constraints must not be treated as "already paid".
 
-## 7. Quan sát commit trong Java mà không đoán kết quả
+## 7. Observing commit in Java without guessing outcomes
 
-Helper Java 17 sau chủ động bảo thủ: nếu không có phân loại đặc thù đã được kiểm chứng cho DB/driver, mọi `SQLException` từ commit được xem là chưa rõ kết quả.
+The Java 17 helper below is intentionally conservative: absent a verified classification specific to the DB/driver, every `SQLException` from commit is treated as an unknown outcome.
 
 ```java
 import java.sql.Connection;
@@ -307,64 +307,64 @@ public final class CommitObserver {
 }
 ```
 
-Đây là helper quan sát ranh giới commit, không phải implementation đầy đủ của payment service. Nó giả định connection đã ở chế độ transaction tường minh và toàn bộ thao tác nghiệp vụ trước đó đã hoàn tất hợp lệ. Tầng điều phối còn phải quản lý rollback cho lỗi trước commit, đóng hoặc loại bỏ connection lỗi theo chính sách driver/pool, phân giải kết quả và trả phản hồi.
+This is a commit-boundary observation helper, not a complete payment service implementation. It assumes the connection is already in explicit transaction mode and all prior business operations have completed validly. The orchestration layer must also manage rollbacks for pre-commit errors, closing or discarding broken connections per driver/pool policy, resolving outcomes, and returning responses.
 
-Nếu hệ thống có bộ phân loại lỗi chứng minh được một trường hợp commit bị DB hủy, có thể bổ sung kết quả `NOT_COMMITTED` cho đúng trường hợp đó. Không đánh dấu cả một nhóm lỗi kết nối là không commit chỉ để tự động retry nhanh hơn.
+If the system has an error classifier proving a specific commit case was aborted by the DB, a `NOT_COMMITTED` outcome can be added for that exact case. Do not label an entire class of connection errors as uncommitted just to retry automatically faster.
 
-Khi `UNKNOWN`:
+When `UNKNOWN`:
 
-- Giữ nguyên operation ID, key và request hash của lần thử.
-- Không trả trạng thái thành công nếu chưa có bằng chứng thành công.
-- Không trả một kết quả khẳng định “chưa trừ tiền” khi chưa có bằng chứng đó.
-- Dọn tài nguyên theo chính sách mà không làm mất exception gốc hoặc đổi trạng thái quan sát.
-- Chuyển sang tra cứu hoặc retry cùng thao tác dưới bảo vệ của receipt và khóa nghiệp vụ.
+- Preserve the operation ID, key, and request hash of the attempt.
+- Do not return a success status without evidence of success.
+- Do not return a result claiming "not debited" without evidence of that.
+- Clean up resources per policy without losing the original exception or altering the observed state.
+- Proceed to lookup or retry the same operation under the protection of receipts and business locks.
 
-Lỗi đóng connection sau một commit đã được xác nhận cần được ghi nhận như lỗi dọn tài nguyên. Nó không được ghi đè sự thật nghiệp vụ thành “thanh toán thất bại”. Cấu trúc `try`/`catch` và tầng quản lý transaction phải giữ được sự phân biệt này.
+An error closing a connection after an acknowledged commit should be recorded as a cleanup error. It must not overwrite the business truth as "payment failed". `try`/`catch` structure and transaction management layers must preserve this distinction.
 
-## 8. Phân giải kết quả commit chưa rõ
+## 8. Resolving an unknown commit outcome
 
-### 8.1. Đọc receipt bằng connection mới
+### 8.1. Reading the receipt via a new connection
 
-Không dùng connection vừa hỏng để xác nhận một kết quả mà chính nó không quan sát được. Mở một đường đọc mới có bảo đảm nhất quán phù hợp đến nguồn có thẩm quyền, tra theo `(tenant_id, actor_id, idempotency_key)` và kiểm tra hash.
+Do not use the broken connection to confirm an outcome it failed to observe. Open a new read path with appropriate consistency guarantees to the authoritative source, query by `(tenant_id, actor_id, idempotency_key)`, and verify the hash.
 
-| Kết quả tra cứu | Hành động |
-| --- | --- |
-| Có receipt phù hợp | Khôi phục kết quả thành công đã lưu; không trừ lại |
-| Có receipt nhưng hash hoặc đối tượng xung đột | Từ chối dùng lại key, ghi nhận bất thường |
-| Không thấy receipt nhưng có receipt của purchase | Không thanh toán thêm; xác minh và trả trạng thái đơn theo quyền |
-| Chưa thấy receipt nào | Chưa đủ chứng minh rollback; tiếp tục phân giải hoặc retry cùng danh tính |
-| Nguồn đọc không khả dụng | Giữ trạng thái chưa rõ; không tự suy ra thất bại nghiệp vụ |
+| Lookup result | Action |
+|---|---|
+| Matching receipt found | Recover the saved success result; do not debit again |
+| Receipt found with conflicting hash or target | Reject key reuse, log anomaly |
+| Key receipt absent, but purchase receipt exists | Do not pay again; verify and return order state per permissions |
+| No receipt found yet | Insufficient to prove rollback; continue resolving or retry same identity |
+| Read source unavailable | Keep outcome unknown; do not infer business failure |
 
-Một read replica chậm có thể chưa thấy receipt đã commit. Ngay cả trên nguồn có thẩm quyền, một lần đọc không thấy cũng có thể xảy ra khi transaction đầu chưa kết thúc. Vì vậy, “not found” là kết quả quan sát tại thời điểm đọc, không tự là bằng chứng “chưa từng trừ”.
+A lagging read replica may not yet see a committed receipt. Even on the authoritative source, a miss can happen while the first transaction is still finishing. Thus, "not found" is an observation at the time of reading, not proof of "never debited".
 
-### 8.2. Retry cùng danh tính để DB phân định
+### 8.2. Retrying with the same identity so the DB arbitrates
 
-Khi retry cùng key và cùng purchase:
+When retrying with the same key and same purchase:
 
-1. Nếu transaction đầu đã commit, receipt hoặc khóa nghiệp vụ đưa lần sau vào đường trả kết quả cũ.
-2. Nếu transaction đầu rollback, lần thử mới có thể thực hiện tác động.
-3. Nếu transaction đầu còn giữ khóa, lần thử mới có thể phải chờ hoặc gặp timeout/xung đột.
-4. Nếu lần thử mới cũng không xác định được kết quả, tiếp tục giữ cùng danh tính và trạng thái chưa rõ theo chính sách giới hạn.
+1. If the first transaction committed, the receipt or business lock routes the retry into returning the old result.
+2. If the first transaction rolled back, the new attempt can execute the effect.
+3. If the first transaction still holds locks, the new attempt may wait or hit a timeout/conflict.
+4. If the new attempt's outcome is also unknown, continue keeping the same identity and unknown state per bounded policy.
 
-Không có nhu cầu “thử một ID mới cho chắc”. ID mới chỉ làm khó việc nhận diện một tác động đã xảy ra. Unique constraint và transaction biến nhiều lần thử cùng nghiệp vụ thành tối đa một khoản trừ đã commit trong mô hình này.
+There is no reason to "try a new ID just to be sure". A new ID only makes it harder to recognize an effect that already occurred. Unique constraints and transactions turn multiple attempts of the same business action into at most one committed debit in this model.
 
 ```mermaid
 sequenceDiagram
-    participant A as Ứng dụng
+    participant A as Application
     participant D as Database
-    A->>D: Receipt + trừ ví + đơn PAID
+    A->>D: Receipt + debit wallet + order PAID
     A->>D: COMMIT
-    Note over D: Commit đã hoàn tất
-    D--xA: Phản hồi bị mất
+    Note over D: Commit completed
+    D--xA: Response lost
     Note over A: UNKNOWN
-    A->>D: Connection mới, tra cùng key
-    D-->>A: Receipt đã commit
-    Note over A: Khôi phục kết quả, không trừ lại
+    A->>D: New connection, query same key
+    D-->>A: Committed receipt
+    Note over A: Recover result, do not debit again
 ```
 
-### 8.3. Phản hồi HTTP và trạng thái đang phân giải
+### 8.3. HTTP responses and resolving state
 
-Nếu hợp đồng API có cơ chế theo dõi, có thể biểu diễn kết quả chưa rõ như:
+If the API contract includes a tracking mechanism, an unknown outcome can be represented as:
 
 ```json
 {
@@ -374,118 +374,118 @@ Nếu hợp đồng API có cơ chế theo dõi, có thể biểu diễn kết q
 }
 ```
 
-Ví dụ này không khẳng định đã trả tiền hay chưa trả tiền. Endpoint tra cứu phải xác thực, kiểm tra quyền theo purchase và trả trạng thái từ bằng chứng đã lưu. Nếu dùng HTTP `202`, cần có cơ chế phân giải và theo dõi thực sự, không chỉ trả `202` rồi bỏ mặc thao tác.
+This example asserts neither paid nor unpaid. The lookup endpoint must authenticate, check permissions on the purchase, and return state from stored evidence. If HTTP `202` is used, there must be real resolution and tracking mechanics, not just returning `202` and abandoning the operation.
 
-Với API dùng một mã lỗi tạm thời thay vì `202`, phản hồi và hướng dẫn retry vẫn phải nêu đúng hợp đồng: kết quả có thể đã được áp dụng, cần dùng cùng key hoặc tra cứu. Không hướng client tạo một lần thanh toán mới.
+For APIs returning a temporary error code instead of `202`, the response and retry guidance must still reflect the contract accurately: the outcome may already have been applied, so reuse the same key or poll status. Never instruct the client to create a new payment.
 
-Một trạng thái điều phối `RESOLVING` có thể được quản lý trong hệ thống theo dõi thao tác. Nếu ghi nó ở kho riêng, phải hiểu rằng đó là trạng thái điều phối, không phải bằng chứng transaction ví đã commit. Thiết kế một operation registry bền vững còn cần quy tắc giành quyền xử lý và phục hồi riêng.
+A `RESOLVING` orchestration state can be managed in an operation tracking system. If stored in a separate store, understand that it is an orchestration state, not proof that the wallet transaction committed. Designing a durable operation registry also requires its own claiming and recovery rules.
 
-## 9. Retry theo loại lỗi, không retry mọi thứ
+## 9. Retry by error type, do not retry everything
 
-| Nhóm kết quả | Chính sách phù hợp |
-| --- | --- |
-| Sai quyền, sai giá/phiên bản hoặc trạng thái cấm | Từ chối theo nghiệp vụ; không tự bỏ kiểm tra để retry |
-| Thiếu số dư đã được xác định và transaction đã rollback | Trả kết quả thiếu số dư; retry chỉ khi người dùng hoặc điều kiện đã thay đổi theo hợp đồng |
-| Deadlock hoặc serialization failure được DB xác nhận hủy | Retry toàn bộ transaction bằng connection/trạng thái mới phù hợp |
-| Cùng key, cùng nội dung và có receipt | Trả kết quả cũ |
-| Cùng key, khác nội dung | Từ chối xung đột; không dùng kết quả của thao tác khác |
-| Lỗi commit chưa rõ | Phân giải hoặc retry cùng thao tác có bảo vệ, không retry như một nghiệp vụ mới |
-| Lỗi cấu trúc dữ liệu hoặc constraint ngoài dự kiến | Điều tra và phân loại; không lặp vô hạn |
+| Outcome category | Appropriate policy |
+|---|---|
+| Wrong permissions, mismatched price/version, or forbidden state | Business rejection; never bypass checks to retry |
+| Confirmed insufficient balance and transaction rolled back | Return insufficient balance; retry only when user or conditions change per contract |
+| Deadlock or serialization failure confirmed aborted by DB | Retry entire transaction using an appropriate new connection/state |
+| Same key, same content, and receipt exists | Return old result |
+| Same key, different content | Reject conflict; do not use the result of another operation |
+| Unknown commit failure | Resolve or retry the protected same operation, never as a new business action |
+| Data structure error or unexpected constraint | Investigate and classify; do not loop infinitely |
 
-Retry cần giới hạn số lần, thời gian tổng và thời gian chờ. Chọn cách chờ phù hợp để tránh nhiều worker cùng dồn trở lại một bản ghi nóng. Khi vượt giới hạn, giữ khả năng tra cứu và chuyển xử lý vận hành; hết thời gian retry không tự biến `UNKNOWN` thành `NOT_COMMITTED`.
+Retries need bounds on attempts, total duration, and wait intervals. Choose appropriate backoff so multiple workers do not pile back onto a hot record simultaneously. Once bounds are exceeded, retain lookup capability and escalate operationally; exhausting retry time does not turn `UNKNOWN` into `NOT_COMMITTED`.
 
-Khi DB đã hủy transaction do xung đột, phải chạy lại cả phần đọc trạng thái, kiểm tra quyền thay đổi được và quyết định nghiệp vụ. Không chỉ chạy lại câu SQL cuối trên một transaction đã lỗi hoặc dùng lại snapshot giá, số dư cũ.
+When the DB aborts a transaction due to contention, re-run state reads, mutable permission checks, and business decisions. Do not re-run just the last SQL statement on a failed transaction or reuse a stale snapshot of prices and balances.
 
-## 10. Commit cục bộ không bao phủ tác động ngoài DB
+## 10. Local commit does not cover effects outside the DB
 
-### 10.1. Lỗi publish sau commit
+### 10.1. Post-commit publish failures
 
-Giả sử transaction ví đã commit nhưng dịch vụ không publish được `PurchasePaid`. Nếu ứng dụng báo thất bại rồi trả ví ngay, nó có thể tạo một lần hoàn không đúng quy trình trong khi đơn đã được thanh toán.
+Suppose the wallet transaction commits, but the service fails to publish `PurchasePaid`. If the application reports failure and immediately credits back the wallet, it can trigger an unauthorized refund while the order is paid.
 
-Một cách tổ chức là ghi outbox trong cùng transaction với receipt, khoản trừ và trạng thái đơn. Sau commit, relay gửi sự kiện với danh tính ổn định dẫn xuất từ operation đã lưu. Nếu relay gửi lại, phía nhận cần inbox hoặc khóa nghiệp vụ để tránh giao hàng hay cấp quyền hai lần.
+One way to organize this is to write an outbox record in the same transaction as the receipt, debit, and order state. Post-commit, a relay emits the event with a stable identity derived from the stored operation. If the relay redelivers, the recipient needs an inbox or business lock to prevent double fulfillment or double entitlement.
 
 ```text
-Transaction cục bộ:
+Local transaction:
   receipt + debit wallet + purchase PAID + outbox
   COMMIT
 
-Sau commit:
-  relay publish theo operation_id đã lưu
-  retry publish nếu cần
-  consumer nhận xử lý trùng theo quy tắc riêng
+Post-commit:
+  relay publishes by stored operation_id
+  retry publish if needed
+  consumer deduplicates per its own rules
 ```
 
-Outbox là phần mở rộng khi cần phát sự kiện, không nằm trong ba bảng tối thiểu của ví dụ. Nó bảo vệ việc lưu ý định phát cùng dữ liệu nghiệp vụ. Nó không tự bảo đảm một hệ thống ngoài chỉ nhận message một lần.
+Outbox is an extension when event emission is required, outside the minimal three tables of the example. It ensures the intent to publish is saved with business data. It does not guarantee an external system receives the message only once.
 
-### 10.2. Lời gọi thanh toán hoặc giao hàng bên ngoài
+### 10.2. External payment or fulfillment calls
 
-Nếu transaction của DB còn gọi một cổng thanh toán bên ngoài, rollback DB không tự rollback khoản thu ở cổng đó. Tình huống chưa rõ kết quả còn có thể xảy ra riêng tại lời gọi mạng bên ngoài.
+If a DB transaction also calls an external payment gateway, DB rollback does not roll back the charge at that gateway. Uncertainty can also occur specifically on the external network call.
 
-Mỗi ranh giới cần danh tính thao tác ổn định, cách tra cứu kết quả và cơ chế bù phù hợp. Không đặt lời gọi ngoài không có khả năng xử lý trùng vào thân transaction sẽ bị retry, rồi cho rằng retry DB không tạo thêm tác động.
+Each boundary needs a stable operation identity, a way to query results, and appropriate compensation mechanics. Do not place non-idempotent external calls inside a transaction body that gets retried and assume DB retries create no extra external effects.
 
-Nếu ví, đơn hàng và receipt nằm ở các cơ sở dữ liệu khác nhau, luồng transaction cục bộ trong bài không còn áp dụng nguyên trạng. Cần một thiết kế phối hợp phù hợp, với trạng thái trung gian, thông điệp bền vững và quy tắc bù. Hai lệnh `commit()` tuần tự trên hai connection không tạo thành một commit nguyên tử cho cả hai.
+If the wallet, order, and receipt sit in separate databases, the local transaction flow in this lesson no longer applies as-is. An appropriate coordination design is needed, with intermediate states, durable messages, and compensation rules. Two sequential `commit()` calls on two connections do not form an atomic commit across both.
 
-### 10.3. Bù trừ là một nghiệp vụ mới
+### 10.3. Compensation is a new business operation
 
-Khi đã xác định cần hoàn một khoản trừ đã commit, giao dịch hoàn phải tham chiếu operation gốc, kiểm tra quyền và trạng thái, có khóa duy nhất chống hoàn lặp, đồng thời cập nhật sổ và số dư nguyên tử.
+Once it is confirmed that a committed debit needs reversing, the refund transaction must reference the original operation, verify permissions and state, have a unique key preventing duplicate refunds, and update the ledger and balance atomically.
 
-Không xóa receipt cũ để “làm như giao dịch chưa xảy ra”. Receipt gốc và bằng chứng bù giúp phân biệt một lần thanh toán đã thành công rồi được hoàn với một lần chưa bao giờ thanh toán. Hai lịch sử có thể có cùng số dư cuối nhưng quyền giao hàng, audit và xử lý replay khác nhau.
+Do not delete the old receipt to "pretend the transaction never happened". The original receipt and compensation evidence distinguish a payment that succeeded and was refunded from one that was never paid. Both histories may share the same ending balance, yet fulfillment rights, audit trails, and replay behavior differ.
 
-## 11. Trạng thái lỗi và quyền của người gọi
+## 11. Failure states and caller permissions
 
-### 11.1. Timeout không cho phép bỏ qua state machine
+### 11.1. Timeouts do not allow bypassing the state machine
 
-Một request bị timeout không tạo ra cạnh mới từ `PAID` về `OPEN`, không cấp quyền sửa giá và không cho phép bỏ qua bước duyệt. Khi retry, hệ thống vẫn phải kiểm tra trạng thái có thẩm quyền và trả kết quả cũ nếu thao tác đã hoàn tất.
+A timed-out request creates no transition from `PAID` back to `OPEN`, grants no permission to alter prices, and allows no skipping of approvals. On retry, the system must still check authoritative state and return the prior result if the operation already finished.
 
-Nếu người dùng đổi ý khi kết quả thanh toán đang phân giải, luồng hủy phải chờ hoặc phối hợp với chính thao tác đó theo state machine. Không cùng lúc để một worker tiếp tục chốt đơn còn worker khác tự cộng lại ví vì thấy timeout.
+If the user changes their mind while a payment outcome is resolving, the cancellation flow must wait on or coordinate with that exact operation per the state machine. Do not let one worker finish confirming the order while another automatically credits back the wallet upon seeing a timeout.
 
-Tương tự, không cho phép client gửi `forceCommit`, `skipIdempotency` hoặc một trạng thái thành công tùy ý để đi vòng điều kiện. Quyền “thử lại request” không đồng nghĩa quyền tạo thêm tác động trên cùng purchase.
+Similarly, never let clients pass `forceCommit`, `skipIdempotency`, or an arbitrary success status to bypass conditions. Permission to "retry a request" does not mean permission to create an extra effect on the same purchase.
 
-### 11.2. Tra cứu kết quả cũng là truy cập đối tượng
+### 11.2. Result lookup is also object access
 
-Endpoint theo dõi cần giới hạn theo tenant và người gọi có quyền trên đơn. Biết operation ID hoặc key không tự cho phép đọc receipt của người khác. Không trả lại receipt chỉ vì tìm thấy một key trong không gian toàn cục.
+Tracking endpoints need scoping by tenant and callers authorized on the order. Knowing an operation ID or key does not automatically allow reading someone else's receipt. Never return a receipt merely because a key matched in a global namespace.
 
-Request hash phải được kiểm tra trước khi trả kết quả cùng key, tránh trường hợp dùng một key thành công cũ cho đơn mới rồi nhận phản hồi không tương ứng. Cùng key và cùng nội dung trả kết quả cũ; cùng key nhưng khác nội dung là xung đột, không phải một phương án retry.
+Request hashes must be verified before returning a same-key result, preventing an old successful key from being reused for a new order and returning an unrelated response. Same key and same content return the old result; same key with different content is a conflict, not a retry option.
 
-Khi client gửi lại giá hoặc số tiền khác, máy chủ không được lấy đó làm số tiền cần trừ mới. Giá và phiên bản đơn phải được xác lập theo quy tắc của hệ thống. Nếu giá đổi hợp lệ, cần một thao tác chấp thuận phiên bản mới; không sửa nội dung của thao tác đang chưa rõ kết quả.
+When a client resends a different price or amount, the server must not treat that as the new amount to debit. Order prices and versions must be established per system rules. If a price validly changes, a new approval action for the new version is needed; do not mutate the content of an operation whose outcome is currently unknown.
 
-### 11.3. Bảo đảm còn phụ thuộc chính sách lưu trữ và khôi phục
+### 11.3. Guarantees also depend on retention and recovery policies
 
-Receipt phải còn tồn tại trong khoảng thời gian mà hệ thống chấp nhận gửi lại thao tác. Nếu dọn receipt, cần giữ được dấu nghiệp vụ hoặc một cơ chế chống lặp tương đương; không chỉ dựa vào TTL tùy ý trong cache.
+Receipts must remain present for the window during which the system accepts operation retries. If receipts are purged, retain a business marker or equivalent deduplication mechanism; do not rely solely on an arbitrary cache TTL.
 
-Số dư, trạng thái đơn và receipt phải được sao lưu, phục hồi theo một điểm nhất quán. Khôi phục receipt về thời điểm cũ nhưng giữ số dư ở thời điểm mới có thể khiến thao tác đã trừ tiền trông như chưa từng xảy ra.
+Balances, order states, and receipts must be backed up and restored to a consistent point. Restoring receipts to an older point while keeping balances at a newer point can make an already-debited operation look like it never happened.
 
-Bảo đảm “đã commit và tồn tại bền vững” còn gắn với chính sách durability, failover và phục hồi của DB. Nếu hệ thống cho phép mất dữ liệu đã xác nhận trong một tình huống khôi phục cụ thể, cần đưa giới hạn đó vào thiết kế đối soát và phục hồi. Không hứa bảo đảm vô hạn chỉ từ việc method `commit()` từng trả về thành công.
+"Committed and durably persisted" guarantees also tie into DB durability, failover, and recovery policies. If the system permits losing acknowledged data in a specific recovery scenario, incorporate that limit into reconciliation and recovery design. Never promise unbounded guarantees solely because the `commit()` method once returned successfully.
 
-## 12. Kiểm thử ở ranh giới commit
+## 12. Testing at the commit boundary
 
-### 12.1. Ma trận tình huống cần bao phủ
+### 12.1. Scenario matrix to cover
 
-| Tình huống | Cách tạo điều kiện | Kết quả cần kiểm tra |
-| --- | --- | --- |
-| Thành công bình thường | Commit và phản hồi đều tới | Một receipt, đơn `PAID`, trừ đúng một lần |
-| Lỗi trước commit | Gây lỗi sau trừ ví, trước khi gửi commit; rollback được xác nhận | Không còn receipt, ví và đơn trở về trạng thái trước transaction |
-| Commit bị DB từ chối | Dùng một lỗi mà engine bảo đảm transaction không commit | Không có tác động; retry theo đúng phân loại lỗi |
-| Commit thành công nhưng mất phản hồi | Cho DB commit rồi làm ứng dụng không nhận được kết quả | Ban đầu `UNKNOWN`; tra cứu hoặc retry cùng key khôi phục thành công, không trừ thêm |
-| Rollback sau lỗi commit vẫn trả về | Mô phỏng lần commit thực tế đã xong rồi mới báo lỗi | Không coi rollback sau đó là bằng chứng chưa trừ tiền |
-| Lỗi đóng connection sau commit | Commit được xác nhận, cleanup ném lỗi | Kết quả nghiệp vụ vẫn là đã commit |
-| Lỗi dựng HTTP sau commit | Ném lỗi khi tạo hoặc gửi response | Replay cùng key trả receipt cũ |
-| Mất kết nối trong lúc tra cứu | Resolver chưa đọc được DB | Giữ chưa rõ kết quả; không tự hoàn hoặc tạo key mới |
-| Đọc replica chưa theo kịp | Receipt có ở nguồn ghi nhưng chưa có ở nguồn đọc chậm | Không suy ra rollback từ việc không thấy receipt |
-| Hai lần retry cùng key | Hai worker cạnh tranh sau timeout | Chỉ một receipt và một khoản trừ được commit |
-| Đổi key trên cùng purchase | Gửi lại cùng đơn dưới key mới | Không trừ ví lần hai |
-| Dùng lại key với nội dung khác | Đổi purchase hoặc phiên bản yêu cầu | Bị từ chối xung đột, không thay đổi kết quả cũ |
-| Sai quyền khi tra cứu | Dùng ID hoặc key của người khác | Không lộ receipt và không thay đổi dữ liệu |
-| Hai đơn dùng chung ví | Ví có 150.000, hai đơn mỗi đơn 100.000 tranh nhau | Không âm ví; chỉ một đơn được thanh toán trong fixture này |
-| Publish lỗi sau commit | Outbox còn, relay chưa gửi thành công | Không trừ lại ví; relay phục hồi bằng operation đã lưu |
+| Scenario | How to construct condition | Result to verify |
+|---|---|---|
+| Normal success | Both commit and response arrive | One receipt, order `PAID`, debited exactly once |
+| Pre-commit failure | Inject error after wallet debit, before sending commit; rollback confirmed | No receipt remains, wallet and order revert to pre-transaction state |
+| Commit rejected by DB | Use an error where engine guarantees transaction did not commit | No effect; retry per exact error classification |
+| Commit succeeds, response lost | Let DB commit then prevent application from receiving outcome | Initially `UNKNOWN`; lookup or same-key retry recovers success, no extra debit |
+| Rollback after commit error still returns | Simulate actual commit finishing before reporting error | Do not treat subsequent rollback as proof funds were not debited |
+| Connection close error post-commit | Commit acknowledged, cleanup throws error | Business outcome remains committed |
+| HTTP serialization error post-commit | Throw error while building or sending response | Same-key replay returns old receipt |
+| Connection lost during lookup | Resolver cannot read DB | Keep outcome unknown; do not auto-refund or generate a new key |
+| Lagging replica read | Receipt exists on primary but not yet on slow read source | Do not infer rollback from missing receipt |
+| Two same-key retries | Two workers race after timeout | Only one receipt and one debit committed |
+| Key changed on same purchase | Resend same order under a new key | Wallet not debited a second time |
+| Key reused with different content | Change purchase or requested version | Rejected as conflict, old result unchanged |
+| Unauthorized lookup | Use someone else's ID or key | Receipt not leaked and data unchanged |
+| Two orders sharing one wallet | Wallet has 150,000, two 100,000 orders contend | Wallet stays non-negative; only one order paid in this fixture |
+| Post-commit publish error | Outbox persists, relay hasn't sent successfully yet | Wallet not debited again; relay recovers via stored operation |
 
-Các bài có số tiền giả định cùng một loại tiền và đơn vị đã được cấu hình. Không trộn loại tiền hoặc phép quy đổi vào một assertion cộng trừ đơn giản.
+Tests involving money assume a single configured currency and unit. Do not mix currencies or conversions into simple addition/subtraction assertions.
 
-### 12.2. Tạo đúng tình huống “đã commit nhưng app không biết”
+### 12.2. Creating the true "committed, app unaware" situation
 
-Một test chỉ làm `commit()` ném exception trước khi DB nhận lệnh mới kiểm tra nhánh không commit, chưa kiểm tra kết quả chưa rõ sau commit.
+A test that only makes `commit()` throw an exception before the DB receives the command only tests the non-commit branch, not the unknown post-commit outcome.
 
-Có thể dùng connection wrapper dành riêng cho kiểm thử để cho connection thật commit trước, sau đó ném lỗi mô phỏng mất phản hồi:
+You can use a test-only connection wrapper to let the real connection commit first, then throw an exception simulating a lost response:
 
 ```text
 fault_injected_commit():
@@ -493,78 +493,78 @@ fault_injected_commit():
     throw simulated_connection_exception
 ```
 
-Sau đó gọi lại service bằng cùng idempotency key và cùng purchase. Cần kiểm tra dữ liệu DB thực, thay vì chỉ mock repository và đếm số lần gọi method.
+Then invoke the service again with the same idempotency key and same purchase. Inspect actual DB data, rather than merely mocking repositories and counting method calls.
 
-Ví dụ fixture:
-
-```text
-Ví ban đầu:                 1.000.000
-Đơn cần trả:                  100.000
-Sau commit bị mất phản hồi:    900.000
-Sau tra cứu và nhiều retry:    900.000
-Số receipt của purchase:             1
-Trạng thái đơn:                   PAID
-```
-
-Wrapper chỉ mô phỏng cách ứng dụng nhìn thấy lỗi. Kiểm thử với proxy mạng hoặc điểm gây lỗi thực tế có thể bổ sung để xác minh cấu hình driver, timeout và hành vi kết nối của môi trường triển khai. Cần biết rõ điểm gây lỗi nằm trước hay sau khi DB xử lý commit; ngắt mạng ngẫu nhiên rồi giả định kết quả sẽ làm assertion sai.
-
-### 12.3. Ép cạnh tranh và kiểm tra toàn bộ bất biến
-
-Để kiểm tra hai retry đồng thời, dùng hai connection và hai worker riêng, đưa cả hai đến barrier trước bước khóa hoặc giành danh tính thao tác. Chờ từng transaction có kết quả rồi đọc lại bằng nguồn có thẩm quyền.
-
-Không dùng một connection pool chỉ cho phép một connection rồi kết luận đã kiểm tra được cạnh tranh. Cũng không dựa riêng vào `sleep` để hy vọng chạm đúng cửa sổ lỗi. Barrier, điểm gây lỗi và timeout cho phép mô tả rõ lịch thực thi đang kiểm tra.
-
-Các assertion cần đồng thời xác minh:
-
-- Receipt thuộc đúng tenant, actor, purchase, ví và số tiền.
-- Chỉ có một receipt nghiệp vụ cho purchase.
-- Số dư thay đổi đúng bằng tổng các khoản trừ đã commit trong fixture.
-- Trạng thái đơn khớp với receipt; không có `PAID` do một transaction chỉ cập nhật được một phần.
-- Retry hoặc lỗi phản hồi không tạo một operation trừ mới cho cùng purchase.
-- Kết quả API phân biệt được lỗi nghiệp vụ đã xác định với trạng thái đang phân giải.
-
-Với các bài rollback, cần chờ DB xác định transaction đã kết thúc trước khi kết luận dữ liệu sau lỗi. Việc tiến trình ứng dụng đã ngừng không chứng minh ngay rằng mọi khóa đã được DB giải phóng.
-
-## 13. Quan sát và phục hồi khi vận hành
-
-Nhật ký nên liên kết được tenant, actor, purchase, operation ID, dấu nhận diện key phù hợp, request hash, thời điểm gửi commit, kết quả quan sát, mã lỗi DB/driver và kết quả phân giải. Không ghi token, thông tin xác thực hoặc dữ liệu nhạy cảm ngoài nhu cầu điều tra.
-
-Tách các chỉ số sau thay vì gộp mọi exception thành “payment failed”:
-
-- Số transaction rollback đã được xác nhận.
-- Số commit được xác nhận thành công.
-- Số lần kết quả commit chưa rõ và thời gian đến khi phân giải.
-- Số replay trả receipt cũ, xung đột key/hash và yêu cầu thanh toán lại purchase đã trả.
-- Số deadlock, serialization failure, thời gian chờ khóa và lần retry.
-- Số lỗi sau commit: cleanup, response, outbox relay hoặc thông báo.
-
-Một thao tác ở trạng thái chưa rõ quá lâu cần được điều tra dựa trên receipt, trạng thái đơn và sổ số dư. Không đánh dấu thành thất bại chỉ để làm hàng đợi theo dõi bớt tồn đọng.
-
-Đối soát cần đọc dữ liệu theo snapshot nhất quán. Trong fixture chỉ có trừ ví và số dư đầu đã biết:
+Fixture example:
 
 ```text
-số dư hiện tại
-  = số dư đầu
-  - tổng amount_minor của receipt đã commit thuộc ví
+Initial wallet:                 1,000,000
+Order to pay:                     100,000
+After commit with lost response:  900,000
+After lookup and retries:         900,000
+Receipts for purchase:                  1
+Order status:                        PAID
 ```
 
-Hệ thống có nạp tiền, hoàn hoặc điều chỉnh phải dùng toàn bộ sổ tác động tương ứng. Không áp dụng công thức chỉ trừ receipt cho một số dư bao gồm nhiều nghiệp vụ khác.
+The wrapper only simulates how the application perceives the error. Testing with a network proxy or real fault-injection points can supplement this to verify driver configuration, timeouts, and connection behavior in the deployment environment. Know clearly whether the fault occurs before or after the DB processes commit; randomly cutting the network and guessing outcomes will yield invalid assertions.
 
-Khi có sai lệch, xác định transaction hoặc đường ghi nào phá vỡ giả định trước khi sửa dữ liệu. Một lần cộng bù thủ công không tham chiếu operation gốc có thể che lỗi và khiến lần đối soát sau tiếp tục bù trùng.
+### 12.3. Forcing contention and checking all invariants
 
-## 14. Checklist áp dụng
+To test two concurrent retries, use two independent connections and two separate workers, bringing both to a barrier before the lock or operation-claiming step. Wait for each transaction to conclude, then read back from the authoritative source.
 
-- [ ] Đã phân biệt trạng thái DB với kết quả mà ứng dụng quan sát được.
-- [ ] Không diễn giải mọi exception từ commit thành “chưa có tác động”.
-- [ ] Rollback hoặc đóng connection sau lỗi commit không được dùng để phủ định một commit trước đó.
-- [ ] Có receipt bền vững cùng transaction với dữ liệu và trạng thái nghiệp vụ.
-- [ ] Có cả khóa idempotency và ràng buộc chống tác động trùng trên đối tượng nghiệp vụ.
-- [ ] Request hash, quyền theo tenant/đối tượng, giá và phiên bản vẫn được kiểm tra khi retry.
-- [ ] Có đường tra cứu bằng nguồn nhất quán phù hợp và không coi một lần không thấy receipt là bằng chứng rollback.
-- [ ] Retry giữ cùng danh tính thao tác, có giới hạn và phân loại lỗi rõ ràng.
-- [ ] Lỗi cleanup hoặc phản hồi sau commit không làm mất kết quả thành công đã biết.
-- [ ] Tác động ngoài DB có outbox, idempotency hoặc quy trình phối hợp phù hợp.
-- [ ] Có kiểm thử commit thật thành công nhưng ứng dụng nhận lỗi, cùng kiểm thử retry đồng thời.
-- [ ] Có theo dõi thao tác chưa rõ kết quả, đối soát và quy trình bù có tham chiếu.
+Do not use a connection pool limited to one connection and conclude concurrency was tested. Also do not rely solely on `sleep` hoping to hit the bug window. Barriers, fault points, and timeouts explicitly describe the execution schedule under test.
 
-Một lỗi tại commit cần được xử lý theo bằng chứng về kết quả giao dịch. Receipt, danh tính thao tác ổn định và ràng buộc nghiệp vụ giúp hệ thống phục hồi qua nhiều lần thử mà vẫn giữ đúng số tiền, quyền và trạng thái của lần mua.
+Assertions need to simultaneously verify:
+
+- The receipt belongs to the exact tenant, actor, purchase, wallet, and amount.
+- Only one business receipt exists for the purchase.
+- The balance change equals the exact sum of committed debits in the fixture.
+- Order status matches the receipt; no `PAID` order from a partially updating transaction.
+- Retries or response errors do not create a new debit operation for the same purchase.
+- API results distinguish confirmed business rejections from resolving states.
+
+For rollback tests, wait for the DB to finish terminating the transaction before asserting post-error data. The application process stopping does not immediately prove all locks have been released by the DB.
+
+## 13. Observability and operational recovery
+
+Logs should correlate tenant, actor, purchase, operation ID, an appropriate key identifier, request hash, commit send timestamp, observed outcome, DB/driver error code, and resolution outcome. Never log tokens, credentials, or sensitive data beyond investigative needs.
+
+Separate the following metrics instead of lumping every exception into "payment failed":
+
+- Confirmed rolled-back transactions.
+- Confirmed successful commits.
+- Unknown commit outcomes and time to resolution.
+- Replays returning old receipts, key/hash conflicts, and attempts to pay already-paid purchases.
+- Deadlocks, serialization failures, lock wait times, and retry counts.
+- Post-commit errors: cleanup, response, outbox relay, or notifications.
+
+An operation remaining in an unknown state too long must be investigated using receipts, order states, and balance ledgers. Never mark it failed merely to clear a monitoring queue backlog.
+
+Reconciliation must read data at a consistent snapshot. In a fixture with only wallet debits and a known starting balance:
+
+```text
+current balance
+  = starting balance
+  - sum of amount_minor of committed receipts for the wallet
+```
+
+Systems with top-ups, refunds, or adjustments must include the entire corresponding ledger of effects. Never apply a receipt-subtraction-only formula to a balance involving multiple business operations.
+
+When discrepancies occur, identify which transaction or write path broke assumptions before fixing data. A manual compensating credit that does not reference the original operation can mask the bug and cause subsequent reconciliations to compensate twice.
+
+## 14. Implementation checklist
+
+- [ ] Distinguished DB state from what the application observes.
+- [ ] Never interpret every exception from commit as "no effect occurred".
+- [ ] Rollback or closing connections after a commit error is never used to negate a prior commit.
+- [ ] Durable receipt shares the same transaction as business data and state.
+- [ ] Both idempotency keys and business-object deduplication constraints are in place.
+- [ ] Request hash, tenant/object permissions, price, and version are still verified on retry.
+- [ ] Lookup path uses an appropriately consistent source and never treats a missing receipt as proof of rollback.
+- [ ] Retries preserve the same operation identity, are bounded, and classify errors clearly.
+- [ ] Post-commit cleanup or response errors do not discard known successful outcomes.
+- [ ] Off-DB effects have outbox, idempotency, or appropriate coordination workflows.
+- [ ] Tests cover commits that succeed while the application sees an error, plus concurrent retries.
+- [ ] Monitoring tracks unknown outcomes, reconciliation, and referenced compensation workflows.
+
+A failure at commit must be handled based on evidence of the transaction outcome. Receipts, stable operation identities, and business constraints help the system recover across retries while preserving the purchase's exact amount, permissions, and state.

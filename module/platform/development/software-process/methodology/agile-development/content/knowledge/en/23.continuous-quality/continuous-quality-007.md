@@ -1,870 +1,870 @@
-# Ngăn tích tụ lỗi và công việc kiểm chứng ở cuối chu kỳ
+# Preventing End-of-Cycle Defect and Verification Pileups
 
-Một Scrum Team có Sprint dài hai tuần. Trong tám ngày đầu, bảng công việc đầy các thẻ “đã code xong”; đến ngày thứ chín, người kiểm thử mới nhận một lô lớn để xác minh. Lỗi nghiệp vụ, lỗi phân quyền và lỗi tích hợp bắt đầu xuất hiện. Developers vừa sửa lỗi cũ, vừa hỗ trợ kiểm thử, vừa chuẩn bị Sprint Review. Một số thẻ bị đánh dấu Done vì “chỉ còn kiểm thử”, nhưng thực tế chưa có Increment đủ chất lượng để giao cho người dùng.
+A Scrum Team runs two-week Sprints. During the first eight days, the board fills with "coding done" cards; on day nine, testers receive a huge batch to verify. Business bugs, authorization bugs, and integration errors start surfacing. Developers juggle fixing old bugs, supporting testing, and preparing Sprint Review. Several cards get marked Done because "only testing remains", yet no genuinely usable Increment exists to deliver to users.
 
-Đó là một dạng **tích tụ lỗi và công việc kiểm chứng ở cuối chu kỳ** (*end-of-cycle quality pileup*). Nhóm có vẻ làm nhanh ở đầu chu kỳ nhưng phải trả chi phí chờ đợi, chuyển ngữ cảnh, điều tra và làm lại ở cuối. Khi phát hiện vấn đề muộn, thông tin ban đầu đã phai, mã thay đổi nhiều lần và một lỗi có thể ảnh hưởng nhiều hạng mục.
+This is a form of **end-of-cycle quality pileup**. The team appears fast early in the cycle yet pays heavy costs in waiting, context switching, investigation, and rework at the end. When defects surface late, original context has faded, code has changed repeatedly, and one bug can ripple across multiple items.
 
-**Chất lượng liên tục** (*continuous quality*) không có nghĩa không còn lỗi, kiểm thử tất cả mọi thứ ngay lập tức hoặc bắt buộc mọi thành viên thành chuyên gia của mọi công cụ. Đó là cách **xây dựng chất lượng vào từng lát cắt công việc**, đưa phản hồi tới gần lúc tạo ra thay đổi, làm minh bạch phần chưa được kiểm chứng và cải tiến hệ thống để lỗi không tích lũy thành một hàng đợi khó kiểm soát.
+**Continuous quality** does not mean zero bugs, testing everything instantaneously, or forcing every member to master every tool. It means **building quality into every slice of work**, pulling feedback closer to where changes happen, making unverified work transparent, and improving the system so defects never accumulate into an unmanageable queue.
 
-Bài thuộc chương **Chất lượng liên tục** của module **AGILE_DEVELOPMENT**. Tinh thần Agile — phản hồi sớm, giao Increment tăng dần, cải tiến liên tục — được kết nối với **user story, Product Backlog, Scrum, Kanban, XP, kiểm thử theo rủi ro và đo lường dòng công việc**. Trọng tâm là hành động cụ thể để **không biến cuối Sprint, cuối timebox hoặc trước release thành “mùa sửa lỗi”**.
+This lesson belongs to the **Continuous Quality** chapter of **AGILE_DEVELOPMENT**. Agile principles—early feedback, incremental Increment delivery, continuous improvement—connect directly with **user stories, Product Backlog, Scrum, Kanban, XP, risk-based testing, and flow metrics**. The focus is concrete action so **Sprint end, timebox end, or pre-release never turns into "bug-fixing season."**
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện các dấu hiệu **lỗi, kiểm thử và tích hợp bị đẩy về cuối chu kỳ**.
-2. Phân biệt **code complete**, **đã kiểm chứng** và **Done** theo tiêu chuẩn hoàn tất.
-3. Thiết kế lát cắt user story có tiêu chí chấp nhận, kiểm thử và tích hợp ngay từ đầu.
-4. Chọn các vòng phản hồi sớm: làm rõ nghiệp vụ, review, kiểm thử tự động, CI và kiểm tra chuyên môn.
-5. Sử dụng WIP, work item age, cycle time, thời gian chờ và lượng lỗi tồn để phát hiện rủi ro tích tụ.
-6. Tổ chức việc sửa lỗi, kiểm thử và làm lại trong năng lực thực tế, không đẩy tất cả cho một vai trò QA.
-7. Áp dụng chính sách triage, Definition of Done, chất lượng phát hành và xử lý sự cố có thẩm quyền.
-8. Thiết kế thử nghiệm cải tiến trong một đến hai Sprint và đánh giá kết quả bằng dữ liệu, không chỉ cảm nhận.
+1. Recognize signs of **defects, testing, and integration piling up at cycle end**.
+2. Distinguish **code complete**, **verified**, and **Done** under completion standards.
+3. Design user-story slices carrying acceptance criteria, testing, and integration from the start.
+4. Select early feedback loops: business clarification, reviews, automated checks, CI, and specialist checks.
+5. Use WIP, work item age, cycle time, wait times, and open-defect counts to spot pileup risks.
+6. Organize bug fixing, testing, and rework within realistic capacity instead of dumping everything on a QA role.
+7. Apply triage policies, Definition of Done, release quality, and authorized incident response.
+8. Design a one-to-two-Sprint improvement experiment and evaluate outcomes with data rather than gut feelings.
 
-## 2. Tích tụ chất lượng cuối chu kỳ là gì?
+## 2. What Is an End-of-Cycle Quality Pileup?
 
-Một quy trình phổ biến nhưng nhiều rủi ro:
+A common yet risky workflow:
 
 ~~~mermaid
 flowchart LR
-    A["Phân tích nhiều yêu cầu"] --> B["Code một lô lớn"]
-    B --> C["Đẩy sang QA cuối Sprint"]
-    C --> D["Phát hiện nhiều lỗi"]
-    D --> E["Sửa gấp + kiểm thử lại"]
-    E --> F["Chờ tích hợp/phát hành"]
-    D -.->|"Lỗi quay lại"| B
+    A["Analyze many requirements"] --> B["Code a large batch"]
+    B --> C["Push to QA at Sprint end"]
+    C --> D["Find many bugs"]
+    D --> E["Rush fixes + retest"]
+    E --> F["Wait for integration/release"]
+    D -.->|"Bugs bounce back"| B
 ~~~
 
-Trong luồng này, **công việc kiểm chứng không biến mất**; nó chỉ bị đẩy sang một thời điểm và nhóm năng lực khác. Khi đến đó, hệ thống có thể nhận nhiều việc hơn tốc độ xử lý, tạo hàng đợi.
+In this flow, **verification work does not disappear**; it merely gets pushed to a later moment and another capability group. When it lands, the system can receive work faster than it can process it, forming queues.
 
-### 2.1. Bốn dạng tích tụ dễ gặp
+### 2.1. Four Common Pileup Forms
 
-| Dạng tích tụ | Dấu hiệu | Hậu quả |
-| --- | --- | --- |
-| **Yêu cầu chưa được làm rõ** | Story vào Sprint nhưng tiêu chí chấp nhận quan trọng còn mơ hồ | Developers phải đoán; phát hiện hiểu sai khi nghiệm thu |
-| **Kiểm thử và review bị trì hoãn** | Nhiều thẻ “Dev Done”, ít thẻ Done theo tiêu chuẩn | Hàng đợi kiểm chứng tăng, cycle time dài |
-| **Lỗi và làm lại dồn cuối kỳ** | Số bug mới tăng mạnh sát mốc giao; bug cũ chưa được xử lý | Phải chuyển ngữ cảnh, hạ độ tin cậy của dự báo |
-| **Tích hợp và vận hành bị bỏ sau** | Chỉ cuối Sprint mới chạy cùng database, API, môi trường phát hành | Lộ phụ thuộc, lỗi cấu hình, dữ liệu hoặc quyền truy cập muộn |
+| Pileup Type | Symptom | Consequence |
+|---|---|---|
+| **Unclarified requirements** | Stories enter Sprint with vague key acceptance criteria | Developers guess; misunderstandings surface at acceptance |
+| **Delayed testing and reviews** | Many "Dev Done" cards, few meeting Done criteria | Verification queues grow, cycle time stretches |
+| **Late bugs and rework surge** | New bug counts spike near delivery; older bugs stay unresolved | Context switching, eroded forecast reliability |
+| **Deferred integration & operations** | Running against real DB, API, release environments only at Sprint end | Dependencies, config, data, or permission bugs appear too late |
 
-**Không phải có lỗi là quy trình thất bại.** Phát hiện lỗi sớm khi thử một giả thuyết mới có thể là dấu hiệu tích cực. Vấn đề là **lỗi bị che, chờ xử lý quá lâu hoặc phát hiện muộn tới mức nhóm không còn đủ thời gian và thông tin để phản ứng an toàn**.
+**Having bugs does not mean the process failed.** Catching bugs early while testing a new hypothesis can be healthy. The problem is **hidden defects, long repair queues, or late discovery leaving the team too little time and context to react safely**.
 
-### 2.2. Chất lượng bị dồn khác với có bước kiểm soát cuối cùng
+### 2.2. Quality Pileup Differs From Final Control Gates
 
-Một sản phẩm có thể cần kiểm tra pháp lý, bảo mật hoặc chấp thuận phát hành trước production. Những bước ấy có thể là điều kiện kiểm soát hợp lý.
+A product may require legal, security, or release approvals before production. Those steps can be legitimate governance controls.
 
-**Sai lầm** là dùng bước cuối làm **lần đầu tiên** nhóm kiểm tra hành vi cốt lõi, quyền truy cập hoặc tính nhất quán dữ liệu. Chất lượng liên tục muốn **phần lớn rủi ro có thể kiểm chứng sớm được kiểm chứng sớm**, đồng thời giữ những kiểm soát chuyên sâu phù hợp ở thời điểm cần thiết.
+The **mistake** is using that final step as the **first time** the team checks core behaviors, access control, or data consistency. Continuous quality aims to **verify early whatever can be verified early**, while preserving specialized reviews when needed.
 
-## 3. Vì sao lỗi và kiểm chứng thường dồn về cuối?
+## 3. Why Do Bugs and Verification Pile Up at the End?
 
-### 3.1. Tối ưu công đoạn thay vì tối ưu dòng giá trị
+### 3.1. Optimizing Local Steps Instead of Value Flow
 
-Một nhóm có thể đo “Developers viết xong bao nhiêu story” và xem việc chuyển thẻ sang QA là hoàn tất. Nếu QA nhận công việc nhanh hơn khả năng kiểm chứng, **thời gian người dùng chờ không giảm**, dù số lượng thẻ Dev Done rất cao.
+A team might measure "how many stories Developers finished coding" and treat moving a card to QA as done. If QA receives work faster than verification capacity, **user wait time never shrinks**, even when Dev Done counts look high.
 
-Ví dụ:
+For example:
 
-- Development đưa trung bình **8 story/tuần** tới trạng thái chờ kiểm thử.
-- Năng lực kiểm chứng và sửa sai thực tế chỉ giúp **5 story/tuần** đạt điều kiện Done.
-- Nếu nhu cầu và điều kiện tương tự duy trì, hàng đợi trước Done có xu hướng tăng khoảng **3 story mỗi tuần**.
+- Development sends an average of **8 stories/week** to awaiting verification.
+- Verification and fixing capacity actually finishes **5 stories/week** to Done criteria.
+- Under steady conditions, the queue before Done grows by roughly **3 stories every week**.
 
-Con số chỉ là mô hình minh họa: kích thước item, lỗi làm lại và năng lực có thể thay đổi. Nhưng nó cho thấy **đẩy thêm việc tới bước bị nghẽn không tự làm tăng throughput của cả hệ thống**.
+Numbers here are an illustrative model: item sizes, rework, and capacity vary. Yet it shows **pushing more work into a bottleneck never increases whole-system throughput**.
 
-### 3.2. Story quá lớn và không có lát cắt dọc
+### 3.2. Oversized Stories Lacking Vertical Slices
 
-Một story “Xây toàn bộ quản lý workshop” chứa giao diện, API, database, email, hủy chỗ và báo cáo khiến kiểm thử đầu cuối chỉ khả thi sau nhiều ngày. Đến khi có thể thử, hàng loạt giả định đã được mã hóa.
+A story like "Build entire workshop management" spanning UI, API, database, email, cancellations, and reports delays meaningful end-to-end testing for days. By the time anyone tries it, piles of assumptions are baked into code.
 
-Tách theo các tầng **“làm API”, “làm UI”, “làm database”** có thể giúp phân việc, nhưng chưa chắc tạo phần mềm hoàn chỉnh để kiểm chứng với người dùng.
+Splitting into technical layers—**"build API", "build UI", "build database"**—can assign tasks, yet rarely yields usable software to verify with users.
 
-### 3.3. Chất lượng bị xem là trách nhiệm riêng của QA
+### 3.3. Treating Quality as Solely QA's Job
 
-Developers viết xong rồi “giao cho QA chịu trách nhiệm chất lượng”; QA chỉ tham gia sau khi tính năng đã xây. Điều này tạo hai vấn đề:
+Developers finish coding and "hand over to QA to own quality"; QA joins only after features are built. This causes two problems:
 
-1. Những câu hỏi nghiệp vụ quan trọng đến quá muộn.
-2. Các điều kiện kiểm thử và môi trường trở thành **phụ thuộc nối tiếp**.
+1. Critical business questions arrive too late.
+2. Test setup and environments turn into **serial dependencies**.
 
-**Người kiểm thử chuyên trách có giá trị lớn**, nhưng không nên là nơi duy nhất “sở hữu chất lượng”. Phát triển phần mềm chất lượng cần **cùng lập kế hoạch, xây, xem xét, kiểm thử và sửa lỗi**.
+**Dedicated testers add immense value**, yet should never be the lone "owners of quality." Building quality software requires **jointly planning, building, reviewing, testing, and fixing**.
 
-### 3.4. Khuyến khích bắt đầu hơn hoàn tất
+### 3.4. Rewarding Starting Over Finishing
 
-Nếu thành tích được đo bằng số task bắt đầu, số dòng code hoặc số story “Dev Done”, nhóm có xu hướng mở thêm việc thay vì giúp item cũ tới Done. **WIP tăng** làm việc bị chờ lâu hơn và nhiều phần ngữ cảnh bị quên.
+When performance tracks tasks started, lines of code, or stories "Dev Done", teams open more work instead of helping older items reach Done. **Rising WIP** stretches wait times and erases shared context.
 
-### 3.5. Công cụ phản hồi chậm hoặc thiếu tin cậy
+### 3.5. Slow or Unreliable Feedback Tools
 
-CI chạy một lần mỗi ngày, test flaky bị bỏ qua, môi trường staging thường xuyên hỏng hoặc dữ liệu test không tái lập được khiến Developers trì hoãn kiểm chứng. Lỗi chỉ được phát hiện khi có một đợt kiểm tra lớn.
+Once-daily CI, ignored flaky tests, broken staging environments, or irreproducible test data push Developers to postpone verification. Bugs stay hidden until one giant test sweep.
 
-### 3.6. Không có chính sách với lỗi đang mở
+### 3.6. No Policy for Open Defects
 
-Bug có thể tồn tại trong backlog nhiều tuần mà không có mức nghiêm trọng, người chịu trách nhiệm hoặc thời điểm xem lại. Khi sát mốc, mọi bug đều đột nhiên được gọi là “khẩn” và chen ngang kế hoạch.
+Bugs sit in the backlog for weeks lacking severity, owners, or review dates. Near deadlines, every bug suddenly becomes "urgent" and derails plans.
 
-## 4. Chuyển từ “kiểm tra chất lượng cuối kỳ” sang “xây chất lượng vào công việc”
+## 4. Shifting From "End-of-Cycle Inspection" to "Built-In Quality"
 
-Một luồng tốt hơn:
+A healthier flow:
 
 ~~~mermaid
 flowchart TD
-    A["Chọn lát cắt giá trị nhỏ"] --> B["Làm rõ ví dụ và rủi ro với cả nhóm"]
-    B --> C["Viết test/check phù hợp, chuẩn bị dữ liệu/môi trường"]
-    C --> D["Phát triển + review + tích hợp sớm"]
-    D --> E["Kiểm chứng theo lát cắt"]
-    E --> F{"Đạt tiêu chuẩn Done?"}
-    F -->|"Chưa"| G["Sửa ngay khi ngữ cảnh còn mới"]
+    A["Pick small value slice"] --> B["Clarify examples and risks together"]
+    B --> C["Write fitting tests/checks, prep data/environment"]
+    C --> D["Develop + review + integrate early"]
+    D --> E["Verify per slice"]
+    E --> F{"Meets Done standards?"}
+    F -->|"No"| G["Fix immediately while context is fresh"]
     G --> D
-    F -->|"Có"| H["Increment hoàn chỉnh"]
-    H --> I["Phản hồi từ người dùng/vận hành"]
+    F -->|"Yes"| H["Complete Increment"]
+    H --> I["User/operations feedback"]
     I --> A
 ~~~
 
-**Chất lượng liên tục không nhất thiết là mọi bước diễn ra theo thứ tự cứng**; trong thực tế làm rõ, lập trình, kiểm thử và review có thể lặp hoặc chồng lấn. Điều cần giữ là **lát cắt được kiểm chứng trước khi nhóm tuyên bố hoàn tất**.
+**Continuous quality does not force rigid waterfall micro-steps**; in practice, clarification, coding, testing, and review overlap and loop. What must hold is **each slice is verified before declaring completion**.
 
-### 4.1. Đổi câu hỏi quản lý
+### 4.1. Changing the Management Questions
 
-| Câu hỏi gây dồn cuối kỳ | Câu hỏi hướng tới dòng giá trị |
-| --- | --- |
-| Hôm nay có bao nhiêu story đã code xong? | Có bao nhiêu story **đạt Done** và sẵn sàng tạo giá trị? |
-| QA còn bao nhiêu việc, khi nào QA làm nhanh hơn? | Điểm chờ kiểm chứng xuất hiện ở đâu và nhóm hỗ trợ thế nào? |
-| Làm sao bắt đầu thêm ba story? | Có item nào gần Done mà cả nhóm có thể cùng hoàn tất? |
-| Có thể bỏ vài test để giữ lịch không? | Có thể **giảm phạm vi tùy chọn** nhưng giữ tiêu chuẩn chất lượng không? |
-| Bao nhiêu lỗi đã được đóng? | Những rủi ro trọng yếu đã được xử lý, kiểm chứng và không tái diễn chưa? |
-| Sprint Review có thể demo tính năng này không? | Increment này đã đáp ứng DoD và có thể trình bày trung thực tới đâu? |
+| Questions Driving End-of-Cycle Pileups | Questions Oriented Around Value Flow |
+|---|---|
+| How many stories finished coding today? | How many stories **reached Done** and are ready to deliver value? |
+| How much work does QA have left; when can QA go faster? | Where are verification waits forming, and how can the team help? |
+| How can we start three more stories? | Which items are closest to Done that the whole team can finish together? |
+| Can we skip a few tests to hold the date? | Can we **trim optional scope** while keeping quality standards intact? |
+| How many bugs were closed? | Were critical risks resolved, verified, and prevented from recurring? |
+| Can Sprint Review demo this feature? | Does this Increment meet DoD and can we present status truthfully? |
 
-## 5. Definition of Done bảo vệ tính trung thực của kết quả
+## 5. Definition of Done Protects Outcome Honesty
 
-Trong **Scrum**, **Definition of Done (DoD)** là cam kết gắn với Increment và mô tả trạng thái chất lượng phải đạt. PBI **không được tính là một phần của Increment** nếu chưa đáp ứng DoD. DoD phải tuân thủ tiêu chuẩn tổ chức nếu có; nếu không, Scrum Team tạo DoD phù hợp với sản phẩm.
+In **Scrum**, **Definition of Done (DoD)** is the commitment bound to the Increment describing the required quality state. A PBI **cannot count as part of an Increment** unless it meets DoD. DoD must comply with organizational standards if present; otherwise, the Scrum Team creates a product-appropriate DoD.
 
-**“Code complete” không phải tên gọi khác của Done.** Một tính năng đã merge nhưng chưa kiểm tra phân quyền cần thiết hoặc chưa qua tích hợp bắt buộc có thể vẫn là công việc chưa hoàn tất.
+**"Code complete" is not a synonym for Done.** Merged code lacking required authorization tests or mandatory integration remains unfinished work.
 
-### 5.1. Một DoD minh họa cho luồng đăng ký workshop
+### 5.1. Illustrative DoD for Workshop Registration
 
-| Điều kiện | Bằng chứng mong muốn |
-| --- | --- |
-| Quy tắc nghiệp vụ đã làm rõ | Ví dụ chấp nhận về đủ điều kiện, chỗ trống, đăng ký trùng, lỗi |
-| Mã đã tích hợp | Build và các check bắt buộc đạt trên đúng thay đổi |
-| Hành vi cốt lõi đã kiểm chứng | Unit, service hoặc integration test theo rủi ro |
-| Dữ liệu không bị mâu thuẫn | Kiểm tra đồng thời và tính toàn vẹn trên cơ chế phù hợp |
-| Quyền truy cập đúng | Không xem/sửa đăng ký của người khác trái phép |
-| Phản hồi cho người dùng rõ | Kết quả thành công/thất bại có trạng thái đáng tin |
-| Không còn vấn đề ngăn đạt tiêu chuẩn | Lỗi/rủi ro liên quan đã được sửa hoặc xử lý đúng chính sách |
-| Có khả năng vận hành tối thiểu | Log, cảnh báo, xử lý thất bại và tài liệu cần thiết phù hợp |
+| Condition | Expected Evidence |
+|---|---|
+| Business rules clarified | Acceptance examples for eligibility, capacity, duplicates, errors |
+| Code integrated | Build and mandatory checks pass on exact changes |
+| Core behavior verified | Risk-aligned unit, service, or integration tests |
+| Data consistency intact | Concurrency and integrity checks on fitting mechanisms |
+| Access permissions right | No unauthorized reading/editing of another's registration |
+| Clear user feedback | Success/failure outcomes show trustworthy states |
+| No blocking quality issues | Related bugs/risks fixed or handled per policy |
+| Minimum operability ready | Fitting logs, alerts, failure handling, and needed docs |
 
-Đây chỉ là ví dụ, không phải DoD bắt buộc cho mọi tổ chức. **Đừng kéo toàn bộ tiêu chí chi tiết của từng PBI vào DoD một cách máy móc**: DoD là tiêu chuẩn chung cho Increment; còn tiêu chí chấp nhận làm rõ hành vi cụ thể của từng PBI. Hai nhóm điều kiện bổ sung nhau.
+This is an example only, not a mandatory DoD for all organizations. **Do not mechanically stuff every PBI detail into DoD**: DoD sets shared Increment standards, while acceptance criteria clarify PBI-specific behavior. Both complement each other.
 
-### 5.2. Không viết lại DoD để “cứu” ngày giao
+### 5.2. Never Rewrite DoD to "Save" Delivery Day
 
-Giả sử hạng mục đăng ký chỗ cuối chưa qua kiểm thử đồng thời. Không nên đổi quy tắc Done thành “đã code + unit test” ngay trước Sprint Review để tăng số hạng mục hoàn tất.
+Suppose the last-seat registration item failed concurrency testing. Never rewrite Done rules to "coded + unit tested" right before Sprint Review just to boost completion stats.
 
-Nhóm có thể **thương lượng dời một chức năng tùy chọn**, thay cách thiết kế hoặc cập nhật dự báo, nhưng **không che phần chưa đạt chất lượng**. Nếu tiêu chuẩn thực sự cần được cải tiến, việc đó phải dựa trên rủi ro và sự thống nhất phù hợp, không phải một mẹo tăng số liệu.
+The team can **negotiate deferring an optional feature**, alter technical design, or update forecasts, yet **never mask unmet quality**. When standards genuinely need updating, base changes on risk and proper agreement—not metric tricks.
 
-## 6. Làm rõ yêu cầu và kiểm chứng trước khi bắt đầu code
+## 6. Clarify Requirements and Verification Before Coding Starts
 
-Nhiều lỗi được phát hiện ở cuối Sprint thực chất là **hiểu lầm yêu cầu từ đầu**. Cách ngăn tốt không chỉ là viết thêm test sau khi code, mà là **đưa người hiểu nghiệp vụ, người phát triển và người kiểm thử vào cuộc trao đổi sớm**.
+Many late-Sprint bugs stem from **early requirements misunderstandings**. Prevention requires more than extra post-coding tests—it requires **bringing business, development, and testing perspectives together early**.
 
-### 6.1. Ví dụ theo cách “ba góc nhìn”
+### 6.1. Three-Perspective Example
 
-**User story:** Là học viên, tôi muốn đăng ký workshop còn chỗ để giữ được một vị trí phù hợp.
+**User story:** As a learner, I want to register for an open workshop to reserve a valid seat.
 
-| Góc nhìn | Câu hỏi sớm cần làm rõ |
-| --- | --- |
-| **Nghiệp vụ/Product Owner** | Ai được đăng ký? Có hạn chót? Khi nào một đăng ký được coi là xác nhận? |
-| **Developers** | Cơ sở dữ liệu xử lý tranh chỗ cuối thế nào? API có idempotency? Các phụ thuộc nào? |
-| **Kiểm thử/chất lượng** | Hai yêu cầu đồng thời, đăng ký trùng, lỗi mạng, xem dữ liệu người khác, hủy ở hạn chót ra sao? |
+| Perspective | Early Questions to Clarify |
+|---|---|
+| **Business / Product Owner** | Who is eligible? Is there a deadline? When is a registration confirmed? |
+| **Developers** | How does the database handle last-seat contention? Is the API idempotent? What dependencies exist? |
+| **Testing / Quality** | Concurrent requests, duplicates, network failures, reading others' data, deadline-edge cancellations? |
 
-Một cuộc trao đổi ngắn có thể tạo ra nhiều giá trị hơn hàng chục trường hợp kiểm thử được viết **sau khi** giải pháp đã được đóng khung sai.
+A brief conversation delivers more value than dozens of test cases written **after** a flawed solution is already built.
 
-### 6.2. Ví dụ tiêu chí chấp nhận có thể kiểm chứng
+### 6.2. Verifiable Acceptance Criteria Example
 
 ~~~gherkin
-Feature: Dang ky workshop
+Feature: Workshop registration
 
-  Scenario: Dang ky khi con cho
-    Given hoc vien A du dieu kien tham gia W
-    And W con mot cho
-    When A dang ky W
-    Then A duoc thong bao trang thai xac nhan chinh xac
-    And so cho xac nhan khong vuot suc chua
+  Scenario: Register when seats are available
+    Given learner A is eligible to join W
+    And W has one available seat
+    When A registers for W
+    Then A receives an accurate confirmed status
+    And confirmed seats do not exceed capacity
 
-  Scenario: Hai hoc vien tranh cho cuoi
-    Given W chi con mot cho
-    When A va B gui yeu cau dang ky gan nhu dong thoi
-    Then khong qua mot dang ky moi duoc xac nhan
-    And moi yeu cau co ket qua ro rang
+  Scenario: Two learners compete for the last seat
+    Given W has only one seat remaining
+    When A and B submit registration requests near-simultaneously
+    Then at most one new registration is confirmed
+    And each request receives a clear outcome
 
-  Scenario: Bao ve du lieu ca nhan
-    Given A da dang ky W
-    When B khong co quyen xem dang ky cua A
-    Then he thong tu choi truy cap
+  Scenario: Protect personal data
+    Given A is registered for W
+    When B lacks permission to view A's registration
+    Then the system denies access
 ~~~
 
-Gherkin ở đây là **mô tả hành vi**, không tự trở thành một bộ test chạy được nếu thiếu step definitions, dữ liệu thử và cấu hình công cụ.
+Gherkin here is a **behavior description**, not an executable test suite without step definitions, test data, and tool configuration.
 
-### 6.3. Không cố làm rõ mọi thứ của tương lai
+### 6.3. Do Not Over-Specify the Distant Future
 
-Làm rõ sớm không có nghĩa đặc tả toàn bộ Product Backlog. Hãy ưu tiên **những PBI gần được chọn**, phụ thuộc lớn và rủi ro quan trọng. Những yêu cầu có thể thay đổi xa trong tương lai được cập nhật khi có thêm bằng chứng.
+Early clarification does not mean detailing the entire Product Backlog upfront. Prioritize **near-term PBIs**, major dependencies, and critical risks. Distant, shifting items refine as new evidence arrives.
 
-## 7. Chia nhỏ PBI để kiểm chứng được trong chu kỳ
+## 7. Slicing PBIs for Within-Cycle Verification
 
-Một PBI lớn chứa nhiều hành vi khiến kiểm thử chỉ có ý nghĩa khi cả chuỗi hoàn tất. **Chia thành lát cắt dọc có giá trị** giúp review và test diễn ra sớm hơn.
+An oversized PBI bundling many behaviors delays meaningful testing until everything is done. **Slicing into valuable vertical slices** enables earlier review and testing.
 
-### 7.1. Ví dụ chia lát cắt workshop
+### 7.1. Workshop Slicing Examples
 
-| PBI quá lớn | Các lát cắt hữu ích hơn |
-| --- | --- |
-| “Hoàn thiện hệ thống workshop” | Xem workshop còn chỗ; đăng ký một chỗ hợp lệ; xem đăng ký của mình; hủy theo chính sách; nhận nhắc lịch |
-| “Xây module tài khoản” | Đăng nhập an toàn cho một vai trò; xem dữ liệu chính mình; cập nhật thông tin được phép |
-| “Tích hợp dịch vụ bên ngoài” | Kiểm chứng hợp đồng API; thực hiện một hành vi thành công; xử lý lỗi quan trọng và retry an toàn |
+| Oversized PBI | More Useful Slices |
+|---|---|
+| "Complete workshop system" | Browse open workshops; register one valid seat; view my registrations; cancel per policy; reminders |
+| "Build account module" | Secure login for one role; view own data; update permitted profile fields |
+| "Integrate external service" | Verify API contract; complete one happy flow; handle key errors and safe retries |
 
-Mỗi lát cắt cần **đầy đủ hành vi, tích hợp và kiểm chứng tương xứng rủi ro**. Không nên gọi “xong giao diện” là Increment nếu người dùng chưa thể thực hiện hành vi có ích và sản phẩm chưa đạt DoD.
+Every slice needs **complete behavior, integration, and risk-fitting verification**. Never call "UI finished" an Increment if users cannot complete a useful action and the product fails DoD.
 
-### 7.2. Phân biệt chia nhỏ thật với chia giả
+### 7.2. Real Slicing vs. Fake Slicing
 
-**Chia nhỏ thật:** “Học viên xem được đăng ký của chính mình” có hành vi đầu cuối độc lập, đạt kiểm thử và chất lượng.
+**Real slice:** "Learner views own registrations" delivers independent end-to-end behavior passing tests and quality checks.
 
-**Chia giả:** “Viết controller”, “tạo entity”, “viết repository” là các task kỹ thuật cần phối hợp nhưng chưa riêng lẻ mang lại kết quả sử dụng.
+**Fake slice:** "Write controller", "create entity", "build repository" are technical tasks needing assembly before yielding usable results.
 
-Task kỹ thuật vẫn có thể xuất hiện trong Sprint Backlog, nhưng khi đo **story Done** hoặc throughput giá trị, phải biết chính sách đếm là gì.
+Technical tasks can live inside a Sprint Backlog, yet when tracking **Done stories** or value throughput, keep counting policies clear.
 
-### 7.3. Ưu tiên “hoàn tất trước khi bắt đầu thêm”
+### 7.3. Prioritize "Finishing Over Starting"
 
-Nếu một PBI đã qua phần code nhưng chờ kiểm chứng, nhóm nên xem có thể **cùng hoàn thành nó** trước khi mở thêm PBI mới. Giảm kích thước lô có thể giảm thời gian chờ review, phát hiện lỗi sớm và giữ ngữ cảnh.
+When a PBI finishes coding and waits for verification, the team should ask whether they can **finish it together** before pulling new PBIs. Smaller batch sizes cut review waits, catch bugs sooner, and keep context fresh.
 
-## 8. Phối hợp kiểm thử xuyên suốt một PBI
+## 8. Integrating Testing Throughout Each PBI
 
-Thay vì tuần tự “BA viết → Dev code → QA test”, các hoạt động có thể chồng lấn hợp lý:
+Instead of sequential "BA writes → Dev codes → QA tests", activities overlap cleanly:
 
-1. **Trước triển khai:** Làm rõ hành vi, giả định, rủi ro, dữ liệu và tiêu chí kiểm chứng.
-2. **Khi bắt đầu:** Xây test phù hợp hoặc chuẩn bị cách kiểm chứng; kiểm tra phụ thuộc sớm.
-3. **Trong triển khai:** Unit test, review, pairing, tích hợp liên tục, thử ở tầng phù hợp.
-4. **Khi có lát cắt:** Kiểm tra hành vi từ đầu tới cuối; sửa vấn đề khi người viết còn nhớ ngữ cảnh.
-5. **Trước Done:** Đánh giá DoD, vấn đề mở, độ tin cậy của check và sự sẵn sàng vận hành.
-6. **Sau giao:** Thu phản hồi thật, quan sát lỗi lọt và đưa bài học trở lại backlog.
+1. **Pre-implementation:** Clarify behavior, assumptions, risks, data, and test criteria.
+2. **At kickoff:** Build fitting tests or prep verification; check dependencies early.
+3. **During implementation:** Unit tests, reviews, pairing, continuous integration, layered probes.
+4. **Upon slice assembly:** Verify end-to-end behavior; fix issues while context is fresh.
+5. **Before Done:** Check DoD, open issues, check reliability, and operational readiness.
+6. **Post-delivery:** Gather real feedback, track escaped defects, feed lessons back into backlog.
 
-### 8.1. “Shift left” và “shift right” bổ trợ nhau
+### 8.1. "Shift Left" and "Shift Right" Complement Each Other
 
-**Shift left** là đưa việc học và phát hiện vấn đề tới sớm hơn: làm rõ yêu cầu, threat modeling, test và review ngay gần lúc tạo ra mã.
+**Shift left** moves learning and issue detection earlier: clarifying rules, threat modeling, tests, and reviews right alongside code creation.
 
-**Shift right** là tiếp tục kiểm chứng khi phần mềm được dùng trong điều kiện thực: giám sát, thử nghiệm có kiểm soát, phản hồi người dùng, cảnh báo và phân tích sự cố.
+**Shift right** keeps verifying under live usage: monitoring, controlled experiments, user feedback, alerts, and incident analysis.
 
-**Không nên hiểu shift right là cho phép bỏ test trước phát hành**. Những rủi ro quan trọng đã biết phải được kiểm soát trước khi đưa người dùng vào tình huống có thể gây hại. Quan sát sau giao nhằm **bổ sung bằng chứng và phát hiện điều chưa lường trước**, không thay thế những kiểm tra bắt buộc.
+**Never misread shift right as permission to skip pre-release tests**. Known high risks must be mitigated before exposing users to harm. Post-delivery observation **adds evidence and catches unforeseen edge cases**, never replacing mandatory checks.
 
-## 9. Chiến lược kiểm thử nhiều tầng và theo rủi ro
+## 9. Multi-Tier, Risk-Based Test Strategy
 
-Không có một tỷ lệ unit/integration/E2E bắt buộc cho tất cả nhóm. Nên chọn tầng kiểm thử theo **loại lỗi, tốc độ phản hồi, độ tin cậy và chi phí bảo trì**.
+No single unit/integration/E2E ratio fits all teams. Pick layers by **defect type, feedback speed, reliability, and maintenance cost**.
 
-| Tầng hoặc phương pháp | Kiểm chứng điều gì? | Ví dụ workshop | Giới hạn |
-| --- | --- | --- | --- |
-| **Unit test** | Logic nhỏ có đầu vào/kết quả rõ | Học viên có đủ điều kiện đăng ký? | Mock không chứng minh database thật đúng |
-| **Service/component test** | Một thành phần phối hợp đúng | Service trả trạng thái phù hợp | Có thể bỏ sót ranh giới ngoài |
-| **Integration test** | Dữ liệu, transaction, API thật | Hai yêu cầu tranh chỗ cuối không tạo hai xác nhận | Môi trường phức tạp hơn |
-| **Contract test** | Hai dịch vụ thống nhất giao diện | API gửi thông báo có payload đúng | Không thay kiểm thử toàn luồng |
-| **End-to-end test** | Hành trình người dùng | Đăng nhập → xem workshop → đăng ký → xem trạng thái | Chậm, dễ phụ thuộc môi trường |
-| **Security test** | Quyền, dữ liệu và cấu hình ở các ranh giới | B không đọc được đăng ký A | Không có bộ test bao phủ mọi lỗ hổng |
-| **Performance/load test** | Hệ thống chịu được tải dự kiến? | Đợt đăng ký đông người | Cần workload đại diện |
-| **Exploratory testing** | Điều bất ngờ qua khám phá có mục tiêu | Lỗi giao diện, tương tác ít gặp | Cần ghi phát hiện và học hỏi, khó tự động hóa toàn phần |
-| **Accessibility/usability** | Người dùng có thể thao tác đúng? | Thông báo lỗi rõ, hỗ trợ bàn phím | Thường cần phối hợp tự động và con người |
+| Layer or Method | What Does It Verify? | Workshop Example | Limitation |
+|---|---|---|---|
+| **Unit test** | Small logic with clear inputs/outputs | Is learner eligible to register? | Mocks do not prove real DB works |
+| **Service/component test** | One component's internal cooperation | Service returns fitting status | Can miss external boundary flaws |
+| **Integration test** | Data, transactions, real APIs | Concurrent last-seat requests yield one booking | More complex environment setup |
+| **Contract test** | Services agree on interface format | Notification API receives expected payload | Does not replace full flow checks |
+| **End-to-end test** | Real user journey | Log in → browse → register → view status | Slower, environment-sensitive |
+| **Security test** | Permissions, data, config at boundaries | B cannot read A's registration | No suite catches every vulnerability |
+| **Performance/load test** | Can system handle target traffic? | Peak registration opening rush | Needs representative workload |
+| **Exploratory testing** | Surprises via purposeful probing | UI glitches, rare sequences | Needs note-taking; cannot fully automate |
+| **Accessibility/usability** | Can diverse users operate cleanly? | Clear error messages, keyboard navigation | Usually needs automated + human checks |
 
-### 9.1. Phòng lỗi ở đúng tầng
+### 9.1. Catch Bugs at the Right Layer
 
-Nếu lỗi là **quy tắc tính điều kiện**, unit test có thể phát hiện rất sớm. Nếu lỗi là **giao dịch đồng thời**, cần test hoặc phân tích ở ranh giới database thật. Nếu lỗi là **đối tác hiểu khác schema**, contract test và một lần tích hợp thật có ích.
+If the bug is an **eligibility rule**, unit tests spot it instantly. If it is a **concurrent transaction**, test at the real database boundary. If it is **schema mismatch**, contract tests plus a real integration run catch it.
 
-**Thêm nhiều test cùng loại không giúp nếu loại đó không thấy được rủi ro đang gây lỗi.**
+**Adding more tests of one type helps nothing if that layer is blind to the failing risk.**
 
-### 9.2. Đừng biến E2E thành toàn bộ chiến lược kiểm thử
+### 9.2. Never Turn E2E Into the Entire Test Strategy
 
-Một bộ E2E lớn chạy một lần mỗi tối có thể phát hiện lỗi muộn, khó chẩn đoán và dễ chờ môi trường. Hãy giữ một số luồng E2E trọng yếu, đồng thời **đưa những kiểm chứng có thể nhanh và ổn định hơn xuống tầng thích hợp**.
+A giant nightly E2E suite catches bugs late, obscures root causes, and stalls on environments. Keep key E2E journeys while **pushing faster, steadier checks down to fitting layers**.
 
-## 10. Thực hành XP giảm lỗi và làm lại
+## 10. XP Practices That Reduce Bugs and Rework
 
-Những thực hành kỹ thuật từ **Extreme Programming** bổ trợ trực tiếp cho chất lượng liên tục.
+Engineering disciplines from **Extreme Programming** directly fuel continuous quality.
 
-### 10.1. TDD: phản hồi khi thay đổi còn nhỏ
+### 10.1. TDD: Feedback While Changes Are Small
 
-Chu trình **Red – Green – Refactor**:
+The **Red – Green – Refactor** loop:
 
-1. **Red:** Viết một test nhỏ cho hành vi cần có, thấy nó thất bại đúng lý do.
-2. **Green:** Viết mã vừa đủ để test đạt.
-3. **Refactor:** Cải thiện cấu trúc khi test vẫn bảo vệ hành vi.
+1. **Red:** Write one small test for desired behavior; verify it fails for the right reason.
+2. **Green:** Write minimal code to pass.
+3. **Refactor:** Improve internal design while tests guard behavior.
 
-TDD giúp phát hiện sai lệch sớm và giảm nỗi sợ refactor, nhưng **unit TDD không thay thế kiểm thử tích hợp hoặc thẩm định bảo mật theo rủi ro**.
+TDD catches drift early and lowers fear of refactoring, yet **unit TDD never replaces integration or risk-based security verification**.
 
-### 10.2. Pair programming và review sớm
+### 10.2. Pair Programming and Early Reviews
 
-Hai người cùng giải quyết phần rủi ro cao như quyền xem đăng ký hoặc giữ chỗ cuối có thể:
+Two people tackling high-risk areas like viewing permissions or last-seat locking can:
 
-- Làm rõ giả định ngay khi xuất hiện.
-- Phát hiện rủi ro thiết kế trước khi có PR rất lớn.
-- Chia sẻ kiến thức để giảm lệ thuộc vào một reviewer.
-- Viết kiểm thử có ý nghĩa và nhận phản hồi tức thì.
+- Expose hidden assumptions immediately.
+- Spot design flaws before huge PRs form.
+- Share knowledge, reducing single-reviewer bottlenecks.
+- Write meaningful tests with instant feedback.
 
-Pairing không bắt buộc mọi lúc; dùng theo **mục tiêu, độ phức tạp, năng lực và sự đồng thuận**.
+Pairing need not happen 100% of the time; apply per **goal, complexity, skill, and team agreement**.
 
 ### 10.3. Continuous Integration
 
-**CI** hướng nhóm tích hợp các thay đổi nhỏ, thường xuyên và **phản ứng với kết quả build/test**. Một pipeline chỉ chạy tối thứ Sáu không tự giúp phòng lỗi tích hợp từ thứ Hai.
+**CI** steers teams to integrate small changes frequently and **act on build/test results**. A pipeline running only Friday night cannot prevent integration bugs from Monday.
 
-Những điều cần có:
+Essentials:
 
-- Build và test trên **đúng commit** đang xét.
-- Các bước kiểm chứng bắt buộc hiển thị rõ pass/fail.
-- Thay đổi nhỏ để khi fail dễ xác định nguyên nhân.
-- Nhánh chung đang đỏ được xử lý kịp thời.
-- Báo cáo đủ để tái hiện, không lộ secret.
-- Suite kiểm thử rộng hơn chạy ở thời điểm phù hợp, không bị quên.
+- Build and test on the **exact commit** under review.
+- Mandatory verification steps display clear pass/fail outcomes.
+- Keep changes small so failures isolate quickly.
+- Broken shared branches get prompt attention.
+- Failure reports give enough detail to reproduce without exposing secrets.
+- Broader suites run on fitting schedules without being forgotten.
 
-### 10.4. Refactoring thường xuyên
+### 10.4. Frequent Refactoring
 
-**Refactoring** cải thiện cấu trúc bên trong mà không cố ý thay đổi hành vi quan sát được. Làm từng bước nhỏ có kiểm thử giúp tránh tích tụ thiết kế khó đổi; nhưng không nên lấy “refactor” làm lý do sửa toàn bộ hệ thống trong một lần thiếu bằng chứng.
+**Refactoring** improves internal structure without intentionally altering observable behavior. Small test-guarded steps prevent brittle designs; never invoke "refactoring" to justify sweeping, evidence-free rewrites.
 
-## 11. Chất lượng kiểm thử: test flaky làm lỗi bị che
+## 11. Test Quality: Flaky Tests Hide Real Bugs
 
-**Flaky test** là test có thể pass hoặc fail không ổn định trong những điều kiện mà nhóm mong đợi tương đương. Nó khiến Developers mất lòng tin vào tín hiệu và dễ chọn **retry tới khi xanh**, ngay cả khi có lỗi sản phẩm thật.
+A **flaky test** passes or fails inconsistently under conditions expected to be equivalent. It erodes Developer trust and tempts teams to **retry until green**, even when real product bugs exist.
 
-| Nguyên nhân khả dĩ | Cách kiểm tra/cải tiến |
-| --- | --- |
-| Thời gian bất đồng bộ | Chờ theo điều kiện với timeout hợp lý thay cho sleep cố định |
-| Dữ liệu dùng chung | Fixture độc lập, cleanup hoặc transaction đúng |
-| Thứ tự test phụ thuộc nhau | Làm test tự thiết lập tiền điều kiện |
-| Network/service ngoài thất thường | Tách test contract/mock phù hợp và kiểm tra tích hợp thật có lịch |
-| Race condition trong sản phẩm | Tái hiện có kiểm soát, kiểm tra giao dịch/dữ liệu và log |
-| CI runner quá tải | Đo thời gian chờ, năng lực và giới hạn tài nguyên |
-| Giờ thực, timezone, random | Kiểm soát clock, cấu hình và dữ liệu sinh theo cách phù hợp |
+| Possible Cause | Diagnostic / Improvement |
+|---|---|
+| Async timing | Poll/wait on real conditions with timeouts instead of fixed sleeps |
+| Shared test data | Isolated fixtures, proper cleanup, or transactions |
+| Order dependency | Make each test seed its own preconditions |
+| Unstable external network/service | Separate contract/mock tests; schedule real integration checks |
+| Real product race condition | Reproduce under control; inspect transactions/data and logs |
+| Overloaded CI runners | Measure wait times, capacity, and resource limits |
+| Wall clock, timezone, randomness | Inject controllable clocks, deterministic seeds, explicit config |
 
-### 11.1. Chính sách xử lý flaky
+### 11.1. Policy for Handling Flaky Tests
 
-1. Ghi lại test, dấu hiệu, tần suất và độ nghiêm trọng.
-2. Phân biệt lỗi sản phẩm với lỗi test hoặc hạ tầng dựa trên bằng chứng.
-3. Xác định người xử lý và mốc xem lại.
-4. Nếu cần cách ly test tạm, minh bạch phần bằng chứng bị mất và cách kiểm chứng thay thế.
-5. Sửa nguyên nhân, đưa test về luồng chính và theo dõi kết quả qua nhiều lần chạy.
+1. Log the test, symptoms, frequency, and severity.
+2. Separate product bugs from test or infra faults using evidence.
+3. Assign an owner and review deadline.
+4. If temporarily quarantined, document lost evidence and alternate verification.
+5. Fix root cause, restore to main suite, and monitor across multiple runs.
 
-**Không xóa test phân quyền hoặc giao dịch quan trọng chỉ vì nó làm pipeline đỏ.** Nếu không thể kiểm chứng rủi ro thiết yếu, hạng mục có thể chưa đáp ứng điều kiện Done.
+**Never delete critical authorization or transaction tests just because they turn the pipeline red.** If a vital risk cannot be verified, the item may fail Done criteria.
 
-## 12. Kanban giúp nhìn nơi kiểm chứng đang bị tắc
+## 12. Kanban Exposes Where Verification Stalls
 
-Kanban bổ sung khả năng **trực quan hóa dòng công việc, đặt giới hạn WIP, quản lý việc kéo và đo thời gian chờ**. Khi chất lượng bị dồn cuối Sprint, một bảng chỉ có To Do / In Progress / Done thường che mất hàng đợi.
+Kanban adds **workflow visualization, WIP limits, pull policies, and wait-time metrics**. When quality piles up at Sprint end, a simplistic To Do / In Progress / Done board hides queues.
 
-### 12.1. Bảng minh họa
+### 12.1. Illustrative Board
 
-| Sẵn sàng | Đang phát triển | Chờ review | Đang review | Chờ kiểm thử | Đang kiểm thử | Done |
+| Ready | Developing | Awaiting Review | In Review | Awaiting Test | In Testing | Done |
 | --- | --- | --- | --- | --- | --- | --- |
-| Nâng chất lượng tìm kiếm | Cập nhật quy tắc hủy | Xác nhận workshop | Kiểm tra quyền | Luồng giữ chỗ cuối | Test API hủy | Xem danh sách workshop |
+| Improve search quality | Update cancel rule | Confirm workshop | Check permissions | Last-seat flow | Test cancel API | View workshop list |
 
-Đây là trạng thái minh họa. Thực tế nhóm có thể gộp review với triển khai hoặc chia bước khác. **Nên mô tả các hàng đợi thực sự tồn tại**, không thêm cột chỉ để bảng phức tạp.
+These columns are illustrative. Real teams might merge review into development or tailor steps. **Model real queues that actually exist**, rather than adding columns purely for complexity.
 
-### 12.2. Quy tắc chuyển trạng thái
+### 12.2. State Transition Rules
 
-- **Chờ review:** Mã đã đủ điều kiện review nhưng chưa được reviewer bắt đầu.
-- **Đang review:** Có người thực sự kiểm tra và phản hồi.
-- **Chờ kiểm thử:** Hạng mục sẵn sàng kiểm chứng nhưng thiếu năng lực/môi trường.
-- **Đang kiểm thử:** Có công việc kiểm chứng thực tế đang diễn ra.
-- **Blocked:** Có rào cản ngăn bước tiếp theo; ghi lý do, tác động và hành động.
-- **Done:** Đáp ứng chính sách hoàn thành, không chỉ chuyển cột vì gần hết Sprint.
+- **Awaiting Review:** Code meets review entry criteria yet no reviewer has started.
+- **In Review:** Someone is actively inspecting and giving feedback.
+- **Awaiting Test:** Item ready to verify yet lacks capacity or environment.
+- **In Testing:** Active verification work is underway.
+- **Blocked:** Barrier halts next step; record reason, impact, and action.
+- **Done:** Satisfies completion policy, not moved merely because Sprint is ending.
 
-Nếu mọi thẻ “Chờ review” được kéo sang “Đang review” chỉ để bảng bớt đỏ, **dữ liệu không còn phản ánh thực tế**.
+If every "Awaiting Review" card gets dragged into "In Review" just to look active, **data stops reflecting reality**.
 
-### 12.3. Giới hạn WIP để tập trung hoàn tất
+### 12.3. Limiting WIP to Focus on Finishing
 
-Giả sử nhóm thử chính sách:
+Suppose a team experiments with:
 
-| Vùng | Giới hạn thử nghiệm | Mục đích |
-| --- | ---: | --- |
-| Đang phát triển | 3 | Tránh bắt đầu vô hạn việc mới |
-| Chờ + đang review | 2 | Khuyến khích review và xử lý phản hồi sớm |
-| Chờ + đang kiểm thử | 2 | Ngăn tạo lô kiểm thử lớn cuối kỳ |
+| Stage | Experimental Limit | Purpose |
+|---|---:|---|
+| Developing | 3 | Prevent starting endless new work |
+| Awaiting + In Review | 2 | Encourage prompt reviews and fixes |
+| Awaiting + In Testing | 2 | Prevent huge late testing batches |
 
-Các con số **chỉ là ví dụ**, không phải quy định Kanban. Khi một vùng chạm giới hạn, nhóm nên **giúp hoàn tất việc cũ, giải quyết trở ngại hoặc chia sẻ năng lực phù hợp** thay vì tự động mở việc mới. Không ép người chưa đủ kỹ năng phê duyệt thay đổi bảo mật quan trọng chỉ để giữ WIP.
+These numbers **are examples only**, not Kanban mandates. When a limit is hit, **help finish open work, clear impediments, or shift capacity** rather than pulling new items. Never pressure unqualified reviewers to approve critical security changes just to clear WIP.
 
-## 13. Thước đo báo hiệu chất lượng đang tích tụ
+## 13. Metrics Signaling Quality Pileups
 
-Đếm số lỗi cuối Sprint chỉ cho biết một phần tình hình. Cần kết hợp **dòng công việc, mức rủi ro và kết quả thực tế**.
+Counting end-of-Sprint bugs shows only part of the picture. Combine **workflow, risk level, and real outcomes**.
 
-| Tín hiệu | Cách hiểu | Cần thận trọng |
-| --- | --- | --- |
-| **WIP ở vùng chờ review/test** | Bao nhiêu item đã bắt đầu nhưng chưa được kiểm chứng? | Có thể do một đợt đến ngắn hoặc item khác kích thước |
-| **Work item age** | Item chưa Done đã tồn tại trong luồng bao lâu? | So với loại việc và chính sách bắt đầu tương ứng |
-| **Cycle time** | Thời gian từ bắt đầu tới Done | Dùng cùng ranh giới đo và DoD |
-| **Throughput** | Số item hoàn tất theo kỳ | Số lượng item không tự đồng nghĩa giá trị |
-| **Queue/blocked time** | Phần chờ review, môi trường, phê duyệt, phụ thuộc | Nhãn blocked chưa chắc ghi hết mọi kiểu chờ |
-| **Lỗi chưa xử lý theo mức nghiêm trọng** | Rủi ro còn mở và tuổi của lỗi | Đếm lỗi nhỏ như lỗi dữ liệu nghiêm trọng sẽ gây hiểu sai |
-| **Lỗi lọt sau giao** | Những khiếm khuyết người dùng phát hiện sau phát hành | Phụ thuộc mức sử dụng, cách báo và kênh phát hiện |
-| **Reopen/rework** | Công việc phải sửa hoặc test lại vì chưa đạt | Phải phân biệt phản hồi học hỏi bình thường với làm lại do lỗi |
-| **Kết quả test và CI** | Tốc độ, độ tin cậy, nơi kiểm chứng thiếu | Test pass chỉ có ý nghĩa trong phạm vi đã chạy |
-| **Giá trị người dùng** | Mức hoàn thành tác vụ, lỗi ảnh hưởng trải nghiệm, phản hồi | Outcome chịu ảnh hưởng nhiều yếu tố |
+| Signal | Interpretation | Caution |
+|---|---|---|
+| **WIP in review/test queues** | How many items started without verification? | Can spike briefly from batch arrivals or item sizes |
+| **Work item age** | How long has an open item been sitting in flow? | Compare against item type and start policies |
+| **Cycle time** | Elapsed time from start to Done | Keep start/Done boundaries and DoD consistent |
+| **Throughput** | Items completed per period | Item count does not automatically equal value |
+| **Queue/blocked time** | Waits on reviews, environments, approvals, dependencies | "Blocked" tags rarely capture every hidden wait |
+| **Open defects by severity** | Unresolved risks and defect age | Counting typos alongside data corruption misleads |
+| **Escaped defects** | Bugs users hit post-release | Depends on usage volume, reporting ease, and observability |
+| **Reopen/rework** | Work returning for fixes or retesting | Separate healthy learning feedback from failure rework |
+| **Test & CI health** | Speed, reliability, coverage gaps | Passing tests prove only what actually ran |
+| **User value** | Task completion, experience-hurting bugs, feedback | Outcomes reflect multiple factors beyond tests |
 
-### 13.1. Hai chỉ số cần nhìn cùng nhau
+### 13.1. Two Pairs of Signals to Read Together
 
-**Throughput tăng, lỗi sau phát hành cũng tăng:** Nhóm có thể đang rút ngắn kiểm thử sai cách; cần kiểm tra chính sách Done và rủi ro.
+**Throughput rises, post-release bugs also rise:** Team may be cutting testing Corners wrongly; audit Done adherence and risk coverage.
 
-**Lỗi được phát hiện trong Sprint tăng, lỗi lọt production giảm:** Có thể là dấu hiệu kiểm chứng sớm tốt hơn, không nhất thiết chất lượng xấu đi. Cần xem mức nghiêm trọng, phạm vi tính năng và dữ liệu nhiều chu kỳ.
+**In-Sprint bugs found rise, production escapes drop:** May signal sharper early verification rather than worsening code. Check severity, feature scope, and multi-cycle trends.
 
-Không nên thưởng/phạt cá nhân theo số bug “tạo ra” hay “tìm được”. Cơ chế đó khuyến khích che lỗi, giảm báo cáo và tranh cãi trách nhiệm thay vì cải tiến.
+Never reward/punish individuals based on bugs "created" or "found." That encourages hiding defects, under-reporting, and finger-pointing instead of improvement.
 
-## 14. Phân biệt lỗi phát hiện sớm và nợ lỗi tích tụ
+## 14. Separating Early-Caught Bugs From Accumulated Bug Debt
 
-Một lỗi vừa được phát hiện qua test khi đang code và sửa ngay **khác bản chất** với lỗi đã biết nhưng nằm chờ ba tháng, không có chủ sở hữu hoặc kế hoạch xử lý.
+A bug caught via tests during coding and fixed immediately **is fundamentally different** from a known bug sitting untouched for three months with no owner or plan.
 
-| Tình huống | Điều cần quan tâm |
-| --- | --- |
-| Test mới phát hiện logic đăng ký trùng ngay trong PBI đang làm | Sửa và kiểm chứng trước Done; học thêm test phù hợp |
-| Lỗi phân quyền của chức năng đang phát triển chưa được xử lý | Không coi chức năng là Done nếu chưa đạt chất lượng cần thiết |
-| Lỗi giao diện nhỏ trên tính năng đã phát hành | Triage theo ảnh hưởng người dùng, rủi ro, giá trị và ưu tiên |
-| Lỗi dữ liệu production có nguy cơ gây hại | Theo quy trình ứng phó sự cố, người có thẩm quyền và nghĩa vụ liên quan |
-| Bug từ hệ thống cũ ít ảnh hưởng nhưng tồn rất lâu | Cần quyền sở hữu và xem lại chi phí/giá trị, tránh để mốc thời gian mất nghĩa |
-| Lỗi được “đóng” chỉ vì không tái hiện trên một máy | Chưa chắc đã được xác minh; cần thu bằng chứng và ghi rõ điều kiện |
+| Situation | What Matters |
+|---|---|
+| New test catches duplicate-registration logic in active PBI | Fix and verify before Done; extract fitting test lessons |
+| Unresolved authorization flaw in feature under development | Do not mark feature Done while failing required quality |
+| Minor UI flaw in already-released feature | Triage by user impact, risk, value, and priority |
+| Production data bug threatening harm | Follow incident response policy, owners, and obligations |
+| Low-impact legacy bug sitting ages untouched | Assign ownership and weigh cost/value; avoid meaningless stale SLAs |
+| Bug "closed" simply because unreproduced on one laptop | Unverified; gather evidence and record conditions |
 
-**Chất lượng liên tục không có nghĩa mọi bug đều phải được sửa ngay theo thứ tự xuất hiện**. Nó cần triage theo rủi ro và **không che các lỗi làm phần mềm không đáp ứng tiêu chuẩn đã cam kết**.
+**Continuous quality does not mean fixing every bug strictly FIFO.** It demands risk-based triage and **never hiding bugs that breach committed quality**.
 
-## 15. Triage lỗi: ra quyết định bằng tác động, không chỉ số lượng
+## 15. Bug Triage: Decide by Impact, Not Raw Volume
 
-Một chính sách triage hữu ích giúp nhóm biết **lỗi nào cần xử lý khẩn, lỗi nào ngăn Done, lỗi nào đưa vào Product Backlog để cân nhắc**.
+A sound triage policy clarifies **which bugs are urgent, which block Done, and which enter the Product Backlog for prioritization**.
 
-### 15.1. Thông tin tối thiểu của một bug
+### 15.1. Minimum Information for a Bug Report
 
 ~~~text
-MA LOI / MUC DICH:
-HANH VI MONG DOI:
-HANH VI THUC TE:
-DIEU KIEN TAI HIEN / MOI TRUONG:
-DU LIEU MINH HOA KHONG NHAY CAM:
-PHAM VI NGUOI DUNG BI ANH HUONG:
-TAC DONG: AN TOAN / DU LIEU / NGHIEP VU / TRAI NGHIEM:
-MUC DO KHAN VA LY DO:
-HANG MUC / INCREMENT LIEN QUAN:
-LOG / TEST / BANG CHUNG:
-NGUOI CHIU TRACH NHIEM PHOI HOP:
-QUYET DINH: SUA NGAY / GAN PBI / THEO DOI / KHONG SUA:
-KHI NAO KIEM TRA LAI:
+ISSUE ID / SUMMARY:
+EXPECTED BEHAVIOR:
+ACTUAL BEHAVIOR:
+REPRO STEPS / ENVIRONMENT:
+NON-SENSITIVE SAMPLE DATA:
+AFFECTED USER SCOPE:
+IMPACT: SAFETY / DATA / BUSINESS / UX:
+URGENCY AND RATIONALE:
+RELATED ITEM / INCREMENT:
+LOGS / TESTS / EVIDENCE:
+COORDINATING OWNER:
+DECISION: FIX NOW / LINK PBI / MONITOR / WONTFIX:
+RE-VERIFY WHEN:
 ~~~
 
-Đây là mẫu giúp giao tiếp, **không phải artifact bắt buộc của Scrum**. Không cần điền đầy đủ cho một lỗi hiển thị nhỏ nếu nhóm đã có cách trao đổi rõ.
+This template aids communication, **not a mandatory Scrum artifact**. Skip full forms for trivial visual glitches when the team already communicates cleanly.
 
-### 15.2. Ma trận xử lý theo rủi ro
+### 15.2. Risk-Based Handling Matrix
 
-| Loại lỗi | Hành động thường phù hợp | Điều cần tránh |
-| --- | --- | --- |
-| **Mất dữ liệu/lộ thông tin/sự cố nghiêm trọng** | Bảo vệ người dùng, phản ứng sự cố và báo đúng thẩm quyền ngay | Chờ Sprint Planning tiếp theo mới xử lý |
-| **Lỗi làm PBI không đạt DoD** | Sửa và kiểm chứng trước khi tính Done, hoặc minh bạch PBI chưa hoàn tất | “Đóng như Done rồi mở bug riêng” để tăng báo cáo |
-| **Lỗi người dùng đáng kể của sản phẩm đang vận hành** | Product Owner và các bên liên quan xem giá trị/rủi ro; Developers đánh giá phương án | Chỉ nhìn độ lớn thay vì tác động |
-| **Lỗi nhỏ, có phương án chấp nhận được** | Backlog với mô tả và ưu tiên; xem lại theo chính sách | Giấu hoặc để không ai sở hữu đến vô hạn |
-| **Nghi ngờ lỗi nhưng chưa đủ bằng chứng** | Thu thông tin, thử tái hiện, giám sát có mục tiêu | Tuyên bố “không có lỗi” chỉ vì không thấy trong một lần chạy |
+| Defect Category | Fitting Action | What to Avoid |
+|---|---|---|
+| **Data loss / leak / severe incident** | Protect users, trigger incident response, escalate promptly | Waiting until next Sprint Planning |
+| **Defect breaking PBI's DoD** | Fix and verify before Done, or report PBI unfinished | "Close Done and spin off separate bug" to pad stats |
+| **Significant user-impacting live bug** | Product Owner & stakeholders weigh value/risk; Developers assess options | Sizing effort while ignoring impact |
+| **Minor bug with acceptable workaround** | Put in backlog with description & priority; review per policy | Hiding or leaving unowned forever |
+| **Suspected bug lacking proof** | Gather telemetry, reproduce, run targeted monitoring | Declaring "no bug" after one clean run |
 
-Các mức trong bảng là **ví dụ**, không phải phân loại mức nghiêm trọng chung cho mọi ngành. Phần mềm tài chính, y tế hoặc hệ thống có nghĩa vụ đặc thù có thể cần quy trình nghiêm ngặt hơn.
+These levels are **examples**, not universal industry severity standards. Finance, healthcare, or regulated software may enforce stricter processes.
 
-### 15.3. Lỗi tồn phải có chính sách tuổi và xem lại
+### 15.3. Open Bugs Need Aging and Review Policies
 
-Để tránh backlog lỗi tích tụ:
+To prevent bug backlog rot:
 
-- Thống nhất ai xem xét các lỗi còn mở và tần suất hợp lý.
-- Gắn mức ảnh hưởng, rủi ro, tính tái hiện và người chịu trách nhiệm.
-- Làm rõ lỗi nào **ngăn Done**, lỗi nào là công việc sản phẩm độc lập.
-- Theo dõi **tuổi của lỗi nghiêm trọng** thay vì chỉ tổng số bug.
-- Định kỳ xem lỗi còn giá trị sửa không, có phương án thay thế hợp lệ không.
-- Không tự xóa bug lịch sử hoặc hạ mức nghiêm trọng chỉ để báo cáo đẹp.
+- Agree who reviews open bugs and how often.
+- Tag impact, risk, reproducibility, and owner.
+- Separate bugs **blocking Done** from independent product work.
+- Track **age of severe bugs** rather than raw total bug count.
+- Periodically prune or re-evaluate stale bugs with valid workarounds.
+- Never silently delete history or downgrade severity just to pretty up charts.
 
-## 16. Kiểm chứng là công việc cần năng lực, không phải phần phụ không tính
+## 16. Verification Takes Real Capacity, Not Uncounted Spare Time
 
-Một nguyên nhân phổ biến của kiểm thử dồn cuối kỳ là **lập kế hoạch chỉ tính thời gian code**.
+A root cause of late-cycle pileups is **estimating only coding time**.
 
-Một PBI có thể cần:
+A PBI can demand:
 
-- Làm rõ ví dụ và tiêu chí chấp nhận.
-- Thiết kế test/fixture và dữ liệu.
-- Viết mã và unit tests.
-- Review và cập nhật theo phản hồi.
-- Tích hợp với database/dịch vụ ngoài.
-- Kiểm thử các nhánh lỗi, quyền và concurrency.
-- Sửa lỗi, regression và kiểm tra khả năng vận hành.
+- Clarifying examples and acceptance criteria.
+- Designing tests/fixtures and data.
+- Writing code and unit tests.
+- Reviewing and addressing feedback.
+- Integrating with DB/external services.
+- Testing error branches, permissions, and concurrency.
+- Fixing bugs, regression, and checking operability.
 
-Nếu chỉ ước lượng “hai ngày code”, nhóm có thể bỏ sót phần lớn **năng lực thực sự cần để tạo Increment hoàn chỉnh**.
+Estimating "two days to code" misses most of the **real capacity required to build a finished Increment**.
 
-### 16.1. Kế hoạch dựa trên năng lực thật
+### 16.1. Capacity-Grounded Planning
 
-Khi chọn PBI cho một Sprint, Developers cần xem **năng lực, kỹ năng, công việc hỗ trợ, sự cố, nghỉ phép, phụ thuộc và lịch sử hoàn tất**, không chỉ tổng số story point hoặc số giờ lập trình.
+When pulling PBIs for a Sprint, Developers weigh **capacity, skills, support load, incidents, leave, dependencies, and completion history**—not raw story points or coding hours.
 
-Trong Scrum, Developers chịu trách nhiệm tạo kế hoạch Sprint Backlog và Increment đạt DoD; Product Owner góp thông tin về giá trị và thứ tự Product Backlog; Scrum Master giúp nhóm cải thiện hiệu quả và xử lý trở ngại.
+In Scrum, Developers own creating the Sprint Backlog plan and DoD-compliant Increments; Product Owner brings value and Product Backlog order; Scrum Master helps improve effectiveness and clear impediments.
 
-**Không nên biến QA thành một “trạm cuối” nhận lượng việc không giới hạn**. Kiểm thử, review và vận hành cần tham gia từ khi làm rõ lát cắt để nhóm có cơ hội phối hợp, chia sẻ năng lực và chuẩn bị môi trường.
+**Never treat QA as an "end station" absorbing unlimited work.** Testing, review, and operations belong in slice refinement so the team coordinates capacity and prepares environments early.
 
-### 16.2. Phần dự phòng và bất định
+### 16.2. Buffers and Uncertainty
 
-Không có tỷ lệ dự phòng cố định hợp lý cho mọi nhóm. Nếu item mới lạ, có rủi ro tích hợp hoặc lịch sử nhiều lỗi, cần làm rõ **độ bất định và phương án giảm rủi ro sớm** như spike giới hạn thời gian, contract test, thử database hoặc lát cắt kỹ thuật nhỏ.
+No universal buffer percentage fits all teams. For unfamiliar items, integration risks, or bug-prone areas, surface **uncertainty and early risk-reduction options** like timeboxed spikes, contract tests, DB prototypes, or thinner technical slices.
 
-## 17. Ví dụ định lượng: hàng đợi kiểm thử phình ra như thế nào?
+## 17. Quantitative Example: How Testing Queues Balloon
 
-Giả sử một nhóm làm việc theo luồng ổn định tương đối, tính theo **story có kích thước gần tương đồng** và chính sách Done không đổi. Đây là mô hình học tập giả định, không phải dự báo cho dự án thật.
+Suppose a team runs a relatively steady flow with **roughly uniform story sizes** and a stable Done policy. This is a hypothetical teaching model, not a forecast for real projects.
 
-### 17.1. Kịch bản đẩy việc nhiều hơn năng lực kiểm chứng
+### 17.1. Scenario Pushing Faster Than Verification Capacity
 
-Trong bốn tuần:
+Across four weeks:
 
-- Development đưa **8 story/tuần** sang chờ kiểm chứng.
-- Luồng kiểm chứng và sửa sai hoàn tất trung bình **5 story/tuần**.
-- Đầu kỳ không có hàng đợi.
+- Development sends **8 stories/week** to Awaiting Verification.
+- Verification and rework finish an average of **5 stories/week**.
+- Starting queue is zero.
 
-| Cuối tuần | Story đến chờ kiểm chứng trong tuần | Story được hoàn tất trong tuần | Story còn trong hàng đợi (minh họa) |
+| Week End | Stories Arriving in Week | Stories Finished in Week | Stories Remaining in Queue (Illustrative) |
 | --- | ---: | ---: | ---: |
 | 1 | 8 | 5 | 3 |
 | 2 | 8 | 5 | 6 |
 | 3 | 8 | 5 | 9 |
 | 4 | 8 | 5 | 12 |
 
-Tổng **32 story chuyển sang kiểm chứng**, **20 story đạt Done**, còn **12 story đang chờ hoặc chưa hoàn tất** theo ranh giới đơn giản này.
+Total **32 stories sent to verification**, **20 stories reached Done**, leaving **12 stories waiting or incomplete** under this simple boundary.
 
 \[
-\text{Hàng đợi cuối tuần 4}=4\times(8-5)=12.
+\text{Queue at end of week 4}=4\times(8-5)=12.
 \]
 
-Tình huống trên cho thấy **việc bắt đầu nhanh không bù được khả năng hoàn tất thấp hơn**. Những story chờ lâu có thể phải cập nhật theo thay đổi của nhánh chung, làm chi phí làm lại tăng thêm.
+This demonstrates **starting fast never compensates for lower finishing capacity**. Waiting stories also drift behind mainline changes, multiplying rework costs.
 
-### 17.2. Kịch bản thử ưu tiên hoàn tất
+### 17.2. Experimenting With Finishing Priority
 
-Nhóm thử giảm số story mới đẩy vào vùng kiểm chứng xuống **5 mỗi tuần**, đồng thời cải thiện môi trường và tích hợp để **năng lực kiểm chứng hoàn tất 6 story/tuần** trong thời gian còn đủ việc tồn:
+The team limits new arrivals into verification to **5 per week**, while fixing environments and integration so **verification completes 6 stories/week** while backlog remains:
 
-- Nếu đầu kỳ còn **12 story** và luồng thật sự duy trì đầu vào 5, đầu ra 6, hàng đợi có thể giảm **1 story mỗi tuần**.
-- Sau bốn tuần trong mô hình đơn giản, hàng đợi còn **8 story**.
+- Starting from **12 queued stories**, maintaining 5 in / 6 out shrinks the queue by **1 story per week**.
+- After four weeks in this simple model, **8 stories** remain queued.
 
 \[
 12 + 4\times5 - 4\times6=8.
 \]
 
-**Cần thận trọng:** Giảm số story chuyển bước không phải là mục tiêu độc lập. Nhóm nên giảm **WIP và làm lại**, tăng khả năng hoàn tất **theo chính sách Done có chất lượng**, chứ không giữ mã dở ở trạng thái khác để bảng “Chờ QA” đẹp hơn.
+**Caution:** Cutting card handoffs is not an isolated goal. Lower **WIP and rework**, raising **quality Done capacity**—never stash half-baked code in hidden statuses just to make the "Awaiting QA" column look clean.
 
-### 17.3. Đếm số story có thể đánh lừa
+### 17.3. Raw Story Counts Can Mislead
 
-Nếu tuần 1 có tám PBI nhỏ và tuần 2 có tám PBI lớn gấp nhiều lần, **số đếm không còn đại diện cho cùng lượng việc**. Dùng thêm cycle time, work item age, phân nhóm theo loại việc và thông tin rủi ro trước khi kết luận.
+If week 1 had eight tiny PBIs and week 2 had eight huge ones, **counts no longer represent equal work**. Pair counts with cycle time, work item age, work-type grouping, and risk info before concluding.
 
-## 18. Vòng phản hồi tự động: giúp phát hiện lỗi khi ngữ cảnh còn mới
+## 18. Automated Feedback Loops: Catching Bugs While Context Is Fresh
 
-Để không dồn kiểm chứng cuối Sprint, CI và các công cụ kỹ thuật cần **chạy ở tần suất phù hợp với tốc độ thay đổi**.
+To avoid Sprint-end bottlenecks, CI and engineering checks must **run at a frequency matching change cadence**.
 
-### 18.1. Các lớp check có thể phối hợp
+### 18.1. Layered Checks Working Together
 
-| Giai đoạn | Check phù hợp | Quyết định được hỗ trợ |
-| --- | --- | --- |
-| **Ngay khi phát triển** | Unit test, formatter, lint nhanh, review/pairing | Có nên tiếp tục hoặc sửa ngay? |
-| **Pull request / trước merge** | Build, unit/component tests, static/security checks thích hợp | Thay đổi có đủ điều kiện tích hợp? |
-| **Trên nhánh chung** | Integration/contract tests và kiểm chứng artifact | Tích hợp có còn hoạt động? |
-| **Trước phát hành/theo rủi ro** | End-to-end nặng, performance, security review, dữ liệu migration | Sản phẩm có đủ điều kiện giao ở môi trường dự kiến? |
-| **Sau triển khai** | Smoke test, logs/metrics, quan sát người dùng và sự cố | Điều gì cần sửa và học thêm? |
+| Stage | Fitting Checks | Decision Supported |
+|---|---|---|
+| **While developing** | Unit tests, formatter, fast lint, review/pairing | Proceed or fix immediately? |
+| **Pull request / pre-merge** | Build, unit/component tests, fitting static/security checks | Safe to integrate change? |
+| **On shared branch** | Integration/contract tests, artifact verification | Does integration hold? |
+| **Pre-release / risk-based** | Heavy E2E, performance, security review, data migrations | Ready for target environment? |
+| **Post-deploy** | Smoke tests, logs/metrics, user/incident monitoring | What needs fixing or further learning? |
 
-**Không cần chạy mọi test trên mọi commit** nếu chi phí gây phản hồi quá chậm, nhưng cần chỉ rõ những bài kiểm tra nặng **được chạy khi nào, ai chịu trách nhiệm, kết quả nào chặn quyết định nào**.
+**There is no need to run every check on every commit** if runtime slows feedback down; just specify explicitly when heavy suites run, who owns them, and which gates block which decisions.
 
-### 18.2. Khi CI đỏ
+### 18.2. When CI Turns Red
 
-Một chính sách thực hành:
+A practical policy:
 
-1. Ghi nhận commit, test/check lỗi và log liên quan.
-2. Phân loại lỗi mã, test, dependency hoặc hạ tầng.
-3. Người phù hợp ưu tiên sửa, rollback hoặc giảm tác động lên nhánh chung.
-4. Chạy lại những check cần thiết sau thay đổi.
-5. Không chồng thêm nhiều thay đổi thiếu kiểm chứng lên nhánh chung đỏ lâu.
-6. Xem lại vì sao lỗi không được phát hiện sớm hơn.
+1. Capture commit, failing check, and safe logs.
+2. Classify code, test, dependency, or infra failure.
+3. Appropriate owner prioritizes fix, rollback, or containing impact on mainline.
+4. Re-run required checks post-fix.
+5. Do not stack unverified changes onto a chronically red shared branch.
+6. Inspect why the error escaped earlier checks.
 
-Mục đích là **giữ tín hiệu đáng tin và khả năng tích hợp**, không phải tìm cá nhân để phạt.
+The goal is **keeping signals reliable and mainline integratable**, never punishing individuals.
 
-### 18.3. Quality gate phải gắn với rủi ro
+### 18.3. Quality Gates Must Tie to Risk
 
-Ví dụ gate cho luồng đăng ký yêu cầu build, test phân quyền, test giao dịch, kiểm tra secret và review phù hợp. Chỉ số coverage cao không chứng minh luồng chống vượt sức chứa đúng nếu **test concurrency còn thiếu**.
+For example, the registration flow requires build, authorization tests, transaction tests, secret scanning, and review. High code coverage never proves capacity protection if **concurrency tests are absent**.
 
-Một ngoại lệ khi check hỏng cần **bằng chứng, phạm vi, người phê duyệt và cách khôi phục kiểm chứng**. Không âm thầm bỏ gate để đủ số story Done.
+Granting an exception for a failing gate needs **evidence, scope, authorized approver, and restoration plan**. Never quietly bypass gates just to hit Done story counts.
 
-## 19. Trách nhiệm phối hợp: chất lượng là việc của cả nhóm
+## 19. Collaborative Accountability: Quality Is Everyone's Job
 
-| Vai trò/góc nhìn | Trách nhiệm đóng góp điển hình | Không nên biến thành |
-| --- | --- | --- |
-| **Product Owner/người hiểu nghiệp vụ** | Làm rõ giá trị, ưu tiên và hành vi chấp nhận; nêu điều kiện người dùng cần | Người ký duyệt mọi dòng mã |
-| **Developers** | Xây Increment có chất lượng, test/review/tích hợp, tự quản kế hoạch và sửa lỗi phù hợp | “Chỉ viết code rồi chuyển trách nhiệm chất lượng cho QA” |
-| **Người chuyên môn kiểm thử** | Thiết kế kiểm chứng, khám phá rủi ro, dữ liệu/môi trường, hỗ trợ test automation | Cổng cuối phải nhận vô hạn việc dồn từ mọi người |
-| **Scrum Master** | Coaching tự quản, giúp Scrum hiệu quả, làm rõ trở ngại hệ thống | Người ra lệnh QA làm nhanh hoặc đổi DoD để giữ lịch |
-| **Bảo mật/vận hành/nhóm phụ thuộc** | Phản hồi sớm về quyền, log, khôi phục, cấu hình và phụ thuộc | Chỉ được hỏi khi sắp deploy |
-| **Stakeholder** | Cung cấp phản hồi sản phẩm, mục tiêu và ràng buộc thực | Người dùng chức vụ để ép tính Done phần chưa đạt chất lượng |
+| Role / Perspective | Typical Quality Contribution | Must Not Turn Into |
+|---|---|---|
+| **Product Owner / domain expert** | Clarifies value, priority, and acceptable behavior; states user constraints | Signing off every line of code |
+| **Developers** | Builds quality Increments, tests/reviews/integrates, self-manages plan and fixes | "Just write code and toss quality to QA" |
+| **Testing specialist** | Designs verification, explores risks, preps data/environments, supports automation | End-stage funnel absorbing endless handoffs |
+| **Scrum Master** | Coaches self-management, Scrum effectiveness, exposes systemic impediments | Ordering QA to go faster or lowering DoD to keep dates |
+| **Security / ops / dependencies** | Early feedback on permissions, logs, recovery, configs, dependencies | Consulted only right before deploy |
+| **Stakeholders** | Supplies product feedback, goals, and real constraints | Using authority to force incomplete work to Done |
 
-Trong Scrum, **Developers** là một nhóm trách nhiệm bao gồm những người tạo Increment, không chỉ lập trình viên viết mã. Những người có kỹ năng kiểm thử hoặc chuyên môn khác có thể cùng là Developers theo cấu trúc Scrum Team.
+In Scrum, **Developers** is the accountability comprising everyone creating the Increment, not merely code authors. Testing or other specialists may belong to Developers inside the Scrum Team structure.
 
-### 19.1. Không phải ai cũng phải làm mọi loại kiểm thử
+### 19.1. Not Everyone Needs to Perform Every Test Type
 
-Chia sẻ trách nhiệm chất lượng **không đồng nghĩa** ép một người chưa đủ kỹ năng phê duyệt kiểm tra bảo mật, dữ liệu hoặc tuân thủ phức tạp. Nhóm cần **phối hợp đúng chuyên môn, chia sẻ kiến thức và cải thiện khả năng kiểm chứng sớm**, thay vì tạo nút thắt chỉ có một người hoặc bỏ điều kiện cần thiết.
+Sharing quality ownership **does not mean** forcing unqualified people to sign off complex security, data, or compliance checks. Teams **pair across specialties, share knowledge, and move verification earlier**, avoiding single-person bottlenecks or dropped safeguards.
 
-### 19.2. Ngôn ngữ trao đổi tạo khác biệt
+### 19.2. Language Shapes Behavior
 
-Thay vì nói **“QA lại tìm quá nhiều bug nên trễ Sprint”**, hãy hỏi:
+Instead of saying **"QA found too many bugs so the Sprint is late"**, ask:
 
-> “Những lỗi này có thể được phát hiện ở bước nào sớm hơn? Vì sao các trường hợp chấp nhận chưa rõ? Hàng đợi kiểm chứng tăng ở giai đoạn nào? Nhóm cần đổi cách chia lát cắt, test và phối hợp ra sao để những lỗi tương tự không lặp lại?”
+> "Which earlier step could have caught these bugs? Why were acceptance cases unclear? Where did verification queues build? How should we adjust slicing, tests, and collaboration so similar bugs stop repeating?"
 
-Đó là **học hỏi nguyên nhân hệ thống**, không đổ lỗi cho người phát hiện sự thật.
+That is **systemic learning**, not blaming the messenger.
 
-## 20. Xử lý khi đến cuối Sprint vẫn có lỗi hoặc việc chưa kiểm chứng
+## 20. Handling Unfinished Work or Bugs at Sprint End
 
-Ngay cả khi nhóm làm tốt, một số PBI vẫn có thể chưa hoàn tất trong timebox. Scrum **không yêu cầu kéo dài Sprint để hoàn thành danh sách**, cũng không cho phép hạ DoD chỉ để kết quả đẹp.
+Even strong teams occasionally finish a timebox with undone PBIs. Scrum **neither extends Sprints to finish lists** nor permits lowering DoD for prettier reports.
 
-### 20.1. Phân loại trạng thái trung thực
+### 20.1. Honest Status Classification
 
-| Trạng thái thực tế | Cách xử lý |
-| --- | --- |
-| PBI đã đáp ứng DoD | Là phần của Increment; có thể được xem xét phát hành phù hợp |
-| Code đã viết nhưng chưa qua kiểm thử tích hợp bắt buộc | **Chưa Done**, không tính là Increment |
-| Lỗi nghiêm trọng làm tính năng không đáp ứng DoD | Sửa/kiểm chứng hoặc ghi rõ chưa hoàn tất |
-| Một phần của PBI lớn đã thành lát cắt độc lập, đáp ứng DoD | Có thể làm rõ cách ghi nhận phần giá trị hoàn chỉnh một cách trung thực |
-| Một tính năng chưa hoàn thành nhưng không còn giá trị | Đưa tình trạng cho Product Owner xem lại trong Product Backlog; có thể bỏ |
-| Hệ thống production có sự cố khẩn | Xử lý theo mức độ và quy trình sự cố ngay; không trì hoãn vì sự kiện Scrum |
+| Actual State | Fitting Handling |
+|---|---|
+| PBI meets DoD | Part of Increment; eligible for release review |
+| Code written yet lacks mandatory integration tests | **Not Done**, excluded from Increment |
+| Critical bug violates DoD | Fix/verify or honestly report unfinished |
+| Sub-slice of large PBI forms usable DoD-compliant slice | Clarify and report genuinely finished value honestly |
+| Unfinished feature no longer holds value | Surface to Product Owner in Product Backlog; may drop |
+| Urgent production incident | Handle immediately per incident process; never wait for Scrum event |
 
-Trong Scrum, **công việc chưa đáp ứng DoD trở về Product Backlog để xem xét**, không tự động được tính là Done hoặc mặc định phải vào Sprint sau. Product Owner quản lý thứ tự Product Backlog; Developers đóng góp thông tin về công việc còn lại, rủi ro và khả thi.
+In Scrum, **work failing DoD returns to the Product Backlog for reconsideration**, neither marked Done nor auto-pushed into next Sprint. Product Owner manages backlog ordering; Developers contribute estimates on remaining work, risk, and feasibility.
 
-### 20.2. Sprint Review và Retrospective không phải nơi hợp thức hóa lỗi
+### 20.2. Sprint Review and Retrospective Never Rubber-Stamp Bugs
 
-- **Sprint Review:** Kiểm tra Increment thực sự hoàn chỉnh, tiến độ tới Product Goal, phản hồi và bước tiếp theo. Không trình bày phần chưa đạt DoD như Increment Done.
-- **Sprint Retrospective:** Xem cách làm, luồng chờ, lỗi lặp và điều kiện chất lượng; chọn cải tiến nhỏ có thể kiểm chứng.
+- **Sprint Review:** Inspect genuinely complete Increments, Product Goal progress, feedback, and next steps. Never present non-DoD work as a Done Increment.
+- **Sprint Retrospective:** Inspect ways of working, wait queues, recurring defects, and quality policies; pick a small, verifiable improvement.
 
-Lỗi được nêu trong Sprint Review **không phải điều đáng xấu hổ**. Đáng lo là **che rủi ro, tuyên bố Done sai hoặc không tạo điều kiện sửa nguyên nhân**.
+Surfacing unfinished items at Sprint Review **is nothing to hide**. What harms teams is **masking risk, faking Done, or failing to fix root causes**.
 
-## 21. Tình huống thực tế: nhóm workshop dồn QA cuối Sprint
+## 21. Real-World Scenario: Workshop Team Bottlenecked at Sprint-End QA
 
-Một Scrum Team có Sprint hai tuần. Sprint Goal là:
+A Scrum Team runs two-week Sprints. Sprint Goal:
 
-> **Học viên đủ điều kiện đăng ký được workshop còn chỗ và nhìn thấy trạng thái đáng tin.**
+> **Eligible learners can register for open workshops and see trustworthy status.**
 
-Nhóm chọn bốn PBI:
+They select four PBIs:
 
-| PBI | Giá trị dự kiến | Rủi ro cần kiểm chứng |
-| --- | --- | --- |
-| A. Xem workshop còn chỗ | Người học tìm được buổi phù hợp | Dữ liệu còn chỗ không bị sai |
-| B. Đăng ký workshop | Người học tự đăng ký | Đăng ký trùng, tranh chỗ cuối, phân quyền |
-| C. Xem trạng thái đăng ký | Biết kết quả thực tế | Không lộ dữ liệu người khác |
-| D. Email xác nhận | Bớt phải kiểm tra thủ công | Không gửi sai trạng thái, xử lý thất bại |
+| PBI | Expected Value | Risks to Verify |
+|---|---|---|
+| A. Browse open workshops | Learners find suitable sessions | Seat counts accurate |
+| B. Register for workshop | Learners self-register | Duplicate signups, last-seat races, permissions |
+| C. View registration status | Confirm true outcome | Never leak others' data |
+| D. Confirmation email | Cuts manual checks | Never send false status; handle failures |
 
-### 21.1. Sprint trước: “dev xong hết” nhưng chưa Done
+### 21.1. Prior Sprint: "All Coded" Yet Not Done
 
-- **Ngày 1–3:** Developers bắt đầu cả bốn PBI, chưa thống nhất các ví dụ cạnh tranh.
-- **Ngày 4–6:** Nhiều phần code hoàn tất trên nhánh riêng, review bị trì hoãn.
-- **Ngày 7:** QA nhận một lô thay đổi lớn; môi trường test chưa sẵn sàng.
-- **Ngày 8:** Phát hiện hai học viên có thể xác nhận chỗ cuối.
-- **Ngày 9:** Phát hiện C lộ trạng thái đăng ký của người khác.
-- **Ngày 10:** Nhóm cố sửa cả lỗi, test lại và demo; D chưa kiểm chứng lỗi gửi mail.
-
-Nếu nhóm đánh dấu B, C, D Done chỉ để có kết quả Sprint, họ đang **che việc chưa đạt chất lượng**. Việc người dùng nhận một trạng thái sai có thể nguy hiểm hơn việc chưa có email xác nhận.
-
-### 21.2. Thử thay đổi trong Sprint kế tiếp
-
-Nhóm thống nhất:
-
-1. **Làm rõ A, B, C bằng ví dụ chấp nhận trước khi bắt đầu**, đặc biệt tình huống đồng thời và phân quyền.
-2. **Chia nhỏ lát cắt** để có thể review, tích hợp và kiểm thử ngay trong tuần đầu.
-3. **Giới hạn WIP**, ưu tiên giúp item cũ tới DoD trước khi mở thêm.
-4. **CI chạy unit/integration checks theo rủi ro** trên các thay đổi liên quan.
-5. **Kiểm thử tham gia từ sớm** để xác nhận dữ liệu thử và môi trường.
-6. **Daily Scrum nhìn Sprint Goal và các item đang chờ**, không chỉ báo cáo ai đã code xong.
-7. **Product Owner làm rõ ưu tiên**, có thể dời D nếu không phải điều kiện bắt buộc của Sprint Goal hoặc nghĩa vụ khác.
-
-### 21.3. Kế hoạch theo ngày minh họa
-
-| Thời điểm | Trọng tâm | Bằng chứng mong muốn |
-| --- | --- | --- |
-| Ngày 1 | Làm rõ hành vi và các rủi ro quan trọng | Ví dụ chấp nhận, tiêu chuẩn Done và dữ liệu thử |
-| Ngày 2–3 | Lát cắt A từ đầu tới cuối | Tích hợp, test, review và Done cho A |
-| Ngày 3–6 | Lát cắt B gồm quyền và xử lý đồng thời | Test unit + integration, phản hồi sớm khi lỗi |
-| Ngày 5–8 | Lát cắt C và xem lại trạng thái B | Kiểm chứng phân quyền và dữ liệu liên quan |
-| Ngày 8–9 | Cân nhắc D khi năng lực và ưu tiên cho phép | Không mở D nếu B/C còn bị chặn nghiêm trọng |
-| Ngày 10 | Review Increment và cải tiến cách làm | Chỉ tính Done phần thật sự đạt tiêu chuẩn |
-
-Đây **không phải lịch bắt buộc**, và các khoảng có thể chồng lấn. Nếu B bộc lộ vấn đề mới, kế hoạch phải điều chỉnh theo dữ liệu, không cố giữ mọi ngày bằng cách bỏ kiểm thử.
-
-### 21.4. Kết quả cần xem sau thử nghiệm
-
-Thay vì kết luận “đã cải tiến vì có nhiều test hơn”, nhóm hỏi:
-
-- Có hạng mục nào đạt DoD ngay giữa Sprint không?
-- Thời gian chờ review/kiểm thử có giảm?
-- Work item age của những PBI đang mở có giảm hoặc ổn định hơn?
-- Lỗi dữ liệu/phân quyền được phát hiện trước khi gần hết Sprint?
-- QA và Developers có phối hợp sớm hơn mà không tạo quá tải?
-- Người học thử lát cắt có nhận trạng thái đúng và hiểu cách sử dụng?
-- Nếu còn PBI chưa hoàn tất, lý do được ghi nhận có ích để quyết định tiếp không?
-
-## 22. Kế hoạch thử nghiệm cải tiến trong hai Sprint
-
-Chọn một cải tiến có thể quan sát, không bắt đầu đồng thời quá nhiều sáng kiến.
-
-### 22.1. Đường cơ sở
-
-Trong một đến vài Sprint trước, nhóm thu dữ liệu đủ tin:
-
-| Dữ liệu | Mục đích |
-| --- | --- |
-| Số PBI đạt DoD theo từng thời điểm trong Sprint | Thấy có thực sự hoàn tất tăng dần hay dồn cuối |
-| WIP ở review/test và work item age | Thấy hàng đợi và item có nguy cơ kéo dài |
-| Loại lỗi được phát hiện, thời điểm và mức độ | Biết lỗi thường lộ muộn ở đâu |
-| Thời gian chờ môi trường, phụ thuộc và reviewer | Tìm rào cản không nằm ở người viết code |
-| Lỗi lọt sau phát hành và phản hồi người dùng | Đảm bảo cải thiện không hy sinh chất lượng |
-
-Không nên dựng lại dữ liệu lịch sử theo cách suy đoán. Nếu trước đây không đo queue time, **bắt đầu thu từ hiện tại**, đồng thời ghi hạn chế khi so sánh.
-
-### 22.2. Giả thuyết thử nghiệm
-
-> **Nếu** nhóm thống nhất ví dụ chấp nhận sớm, chia PBI nhỏ và đặt giới hạn WIP tại vùng chờ kiểm chứng, **thì** nhiều lát cắt có thể đạt DoD sớm hơn và hàng đợi lỗi cuối Sprint sẽ giảm, **với điều kiện** các kiểm tra chất lượng cốt lõi vẫn được giữ.
-
-### 22.3. Trách nhiệm thực hiện
-
-- Developers tự điều chỉnh cách chia và hoàn tất PBI, tích hợp sớm.
-- Người có chuyên môn kiểm thử hỗ trợ thiết kế test và dữ liệu từ đầu.
-- Product Owner làm rõ giá trị, ưu tiên và điều kiện chấp nhận.
-- Scrum Master giúp nhóm xem trở ngại, phản hồi, tự quản và cải tiến.
-- Những nhóm phụ thuộc cung cấp môi trường, bảo mật hoặc quyền phù hợp.
-
-### 22.4. Tiêu chí kiểm chứng
-
-Sau hai Sprint, nhóm so sánh:
-
-1. Phần trăm PBI Done vào giữa Sprint **chỉ dùng để quan sát xu hướng**, không làm KPI ép đóng thẻ.
-2. Work item age và thời gian chờ review/test.
-3. Số lỗi nghiêm trọng phát hiện quá muộn.
-4. Lỗi lọt production và lượng công việc làm lại.
-5. Khả năng đạt Sprint Goal và chất lượng Increment.
-6. Trải nghiệm hợp tác và mức quá tải thực tế của nhóm.
-
-Nếu bảng QA trống hơn nhưng bug sản phẩm tăng, **cần xem lại cách đo và chính sách Done**. Nếu số lỗi phát hiện trước khi merge tăng nhưng lỗi lọt production giảm, đó có thể là tín hiệu tích cực của việc phản hồi sớm.
-
-## 23. Những sai lầm thường gặp
-
-| Hiểu lầm/sai lầm | Vì sao gây hại | Cách điều chỉnh |
-| --- | --- | --- |
-| “QA chịu trách nhiệm cuối cùng về mọi chất lượng” | Tạo hàng đợi và giao tiếp muộn | Chất lượng thuộc trách nhiệm cộng tác của nhóm tạo Increment |
-| “Dev Done nghĩa là Done” | Báo tiến độ sai, che công việc chưa kiểm chứng | Chính sách Done phản ánh trạng thái thật |
-| “Cứ đẩy nhiều story sang test là tiến độ tốt” | Tạo backlog kiểm chứng, WIP tăng | Theo dõi Done toàn luồng và thời gian chờ |
-| “Bỏ test để giữ deadline” | Chuyển rủi ro sang người dùng và làm lại | Dời phạm vi tùy chọn, không hạ chất lượng |
-| “Cuối Sprint mới tích hợp thì dễ quản lý” | Lỗi và xung đột xuất hiện khi đã quá muộn | Tích hợp và review thay đổi nhỏ thường xuyên |
-| “Càng nhiều E2E test càng an toàn” | Suite chậm, flaky, chưa chắc phủ đúng rủi ro | Phân tầng test theo loại lỗi và tốc độ phản hồi |
-| “100% coverage chứng minh chất lượng” | Có thể test không assert đúng hoặc thiếu tích hợp | Dùng coverage như tín hiệu, bổ sung kiểm chứng rủi ro |
-| “Flaky thì cứ retry tới xanh” | Che test không tin cậy và lỗi thật | Điều tra, sửa nguyên nhân, theo dõi ngoại lệ |
-| “Lỗi phát hiện sớm tăng là chất lượng đang tệ đi” | Trừng phạt việc tìm lỗi và giảm minh bạch | Xem thời điểm, mức độ và lỗi lọt sau giao |
-| “Bug nào cũng ưu tiên ngang nhau” | Lỗi nghiêm trọng không được xử lý đúng mức | Triage theo tác động và rủi ro |
-| “Số bug đóng là KPI cho từng Developer/QA” | Khuyến khích chia bug nhỏ, che lỗi và tranh trách nhiệm | Đo hệ thống, chất lượng và giá trị người dùng |
-| “Chỉ cần tăng thêm QA cuối Sprint” | Chưa xử lý nguyên nhân item lớn và yêu cầu sai | Cùng tham gia sớm, giới hạn WIP, cải thiện cách làm |
-| “Giới hạn WIP thì không được giúp nhau” | Mất mục đích pull và swarming | Ưu tiên giúp item tới Done trong ranh giới kỹ năng |
-| “Dời lỗi chưa sửa sang bug nhỏ là PBI đã Done” | Hợp thức hóa phần không đạt DoD | Minh bạch PBI chưa hoàn tất |
-| “Kiểm thử tự động thay thế mọi đánh giá con người” | Bỏ sót trải nghiệm, rủi ro không có test | Kết hợp tự động và thẩm định theo bối cảnh |
-| “Chờ review không phải WIP vì code đã xong” | Che thời gian đi qua luồng và tạo áp lực sai | Thống nhất ranh giới WIP tới Done |
-| “Thử một Sprint đã đủ kết luận cải tiến” | Bị ảnh hưởng ngẫu nhiên, loại việc thay đổi | Quan sát nhiều chu kỳ và nêu giới hạn |
-| “Người làm càng bận thì hệ thống càng nhanh” | WIP cao, chuyển ngữ cảnh và hàng đợi dài | Tập trung hoàn tất và giảm thời gian chờ |
-
-## 24. Checklist ngăn tồn đọng chất lượng
-
-Mẫu sau chỉ dùng cho **học tập và cải tiến cách làm**, không phải artifact bắt buộc của Scrum.
+- **Days 1–3:** Developers start all four PBIs without aligning concurrency examples.
+- **Days 4–6:** Code finishes on isolated branches; reviews stall.
+- **Day 7:** QA receives one massive batch; test environment is unready.
+- **Day 8:** Two learners book the same final seat.
+- **Day 9:** C leaks another user's registration status.
+- **Day 10:** Team scrambles to fix, retest, and demo; D lacks email-failure testing.
+
+Marking B, C, and D Done just for Sprint metrics would **mask unfinished quality**. Showing users false confirmation status can be worse than having no email yet.
+
+### 21.2. Experimenting in the Next Sprint
+
+The team agrees:
+
+1. **Clarify A, B, and C with acceptance examples upfront**, especially concurrency and permissions.
+2. **Slice vertically smaller** so reviews, integration, and testing occur within week one.
+3. **Limit WIP**, finishing older items to DoD before starting new ones.
+4. **CI runs risk-based unit/integration checks** on touched flows.
+5. **Testing engages early** to ready test data and environments.
+6. **Daily Scrum watches the Sprint Goal and aging items**, not who finished typing code.
+7. **Product Owner sharpens priorities**, potentially deferring D unless mandatory for Sprint Goal or obligations.
+
+### 21.3. Illustrative Daily Focus
+
+| Timeframe | Focus | Expected Evidence |
+|---|---|---|
+| Day 1 | Clarify behavior and top risks | Acceptance examples, DoD alignment, test data |
+| Days 2–3 | Slice A end-to-end | Integrated, tested, reviewed, and Done for A |
+| Days 3–6 | Slice B covering authz and concurrency | Unit + integration tests, fast failure feedback |
+| Days 5–8 | Slice C and re-verify B states | Permissions and related data checks |
+| Days 8–9 | Pull D only if capacity and priority allow | Never start D while B/C face severe blocks |
+| Day 10 | Increment review and process improvement | Count Done only where criteria genuinely pass |
+
+This is **not a rigid schedule**, and windows overlap. If B uncovers a new risk, adapt per evidence rather than skipping tests to stick to days.
+
+### 21.4. What to Check After the Experiment
+
+Instead of claiming "we improved because we wrote more tests", ask:
+
+- Did any items hit DoD mid-Sprint?
+- Did review/test wait times drop?
+- Did open PBI work item age shrink or stabilize?
+- Were data/permission bugs spotted before Sprint end?
+- Did QA and Developers collaborate earlier without overload?
+- Did trial learners receive accurate status and understand the UI?
+- For any unfinished PBIs, were logged reasons clear for next decisions?
+
+## 22. Two-Sprint Improvement Experiment Plan
+
+Pick one observable change rather than launching ten initiatives at once.
+
+### 22.1. Baseline
+
+Over one or a few recent Sprints, capture reliable baseline signals:
+
+| Data | Purpose |
+|---|---|
+| PBIs reaching DoD by Sprint day | Reveal incremental finish vs. end-loaded spikes |
+| Review/test WIP and work item age | Expose queues and aging work |
+| Defect types, detection time, severity | Spot where late failures hide |
+| Wait times for environments, dependencies, reviewers | Find non-coding bottlenecks |
+| Post-release escapes and user feedback | Ensure speed never sacrifices quality |
+
+Never guess historical numbers retroactively. If queue times weren't tracked, **start measuring now** and note comparison limits.
+
+### 22.2. Experiment Hypothesis
+
+> **If** we confirm acceptance examples early, slice PBIs smaller, and cap WIP in verification queues, **then** more slices will hit DoD earlier and Sprint-end defect pileups will shrink, **provided** core quality gates remain intact.
+
+### 22.3. Execution Responsibilities
+
+- Developers adapt slicing, finish work, and integrate early.
+- Testing specialists co-design checks and test data upfront.
+- Product Owner clarifies value, ordering, and acceptance criteria.
+- Scrum Master helps surface impediments, feedback, self-management, and learning.
+- Dependent teams supply needed environments, security guidance, or access.
+
+### 22.4. Evaluation Criteria
+
+After two Sprints, compare:
+
+1. Mid-Sprint Done percentage **used only to observe trends**, never as a card-closing quota.
+2. Work item age and review/test queue waits.
+3. Severe defects discovered late.
+4. Production escapes and rework volume.
+5. Sprint Goal attainment and Increment quality.
+6. Team collaboration experience and sustainable pace.
+
+If QA columns look emptier while production bugs climb, **audit metrics and Done adherence**. If pre-merge bugs detected rise while production escapes drop, early feedback may be working.
+
+## 23. Common Mistakes
+
+| Misconception / Mistake | Why It Harms | Remedy |
+|---|---|---|
+| "QA owns final responsibility for all quality" | Builds queues and late feedback | Quality is collaborative ownership across Increment creators |
+| "Dev Done means Done" | Distorts progress, hides unverified work | Done policy reflects real verified state |
+| "Pushing lots of stories to test shows great progress" | Builds verification backlog and WIP | Track whole-flow Done and wait times |
+| "Drop tests to hit deadline" | Shifts risk onto users and creates rework | Defer optional scope; never cut quality |
+| "Integrating at Sprint end is easier to manage" | Bugs and conflicts explode too late | Integrate and review small changes frequently |
+| "More E2E tests = safer software" | Slow, flaky suites missing core risks | Layer checks by defect mode and feedback speed |
+| "100% coverage proves quality" | Tests may lack real assertions or integration | Use coverage as signal alongside risk checks |
+| "Flaky? Just rerun until green" | Masks unreliable tests and real bugs | Investigate, fix root cause, track exceptions |
+| "More early bugs caught means quality is falling" | Punishes transparency and early detection | Inspect timing, severity, and post-release escapes |
+| "All bugs have equal priority" | Severe flaws get delayed behind cosmetics | Triage by impact and risk |
+| "Closed bugs as individual Developer/QA KPI" | Encourages trivial bug splitting and blame | Measure system flow, quality, and user value |
+| "Just add more QA staff at Sprint end" | Leaves oversized items and vague specs untouched | Engage early together, cap WIP, refine workflow |
+| "WIP limits forbid helping teammates" | Defeats pull and swarming | Swarm to push aging items to Done within skill bounds |
+| "Defer unfixed bugs as tiny tickets so PBI is Done" | Legitimizes non-DoD work | Be transparent that the PBI is incomplete |
+| "Automated tests replace all human judgment" | Misses UX and unscripted risks | Combine automation with context-rich evaluation |
+| "Waiting for review isn't WIP since coding finished" | Hides cycle time and pressures queues | Count WIP all the way to Done |
+| "One Sprint trial proves an improvement" | Skewed by luck and shifting item types | Observe multiple cycles and note limits |
+| "Keeping everyone 100% busy makes systems fast" | High WIP, context switching, long queues | Focus on finishing and cutting wait times |
+
+## 24. Checklist to Prevent Quality Pileups
+
+This template is strictly for **learning and workflow improvement**, not a mandatory Scrum artifact.
 
 ~~~text
-TRUOC KHI BAT DAU PBI
-[ ] Gia tri va hanh vi nguoi dung duoc lam ro
-[ ] Co vi du chap nhan va rui ro quan trong
-[ ] Co du lieu/moi truong kiem chung can thiet
-[ ] Item du nho de co the dat Done trong chu ky
-[ ] Tieu chuan hoan tat va phu thuoc da duoc hieu
+BEFORE STARTING A PBI
+[ ] User value and behavior clarified
+[ ] Acceptance examples and key risks defined
+[ ] Needed verification data/environment available
+[ ] Item small enough to reach Done within cycle
+[ ] Completion criteria and dependencies understood
 
-TRONG KHI THUC HIEN
-[ ] Test/review duoc bat dau som, khong doi cuoi chu ky
-[ ] Thay doi duoc tich hop va kiem chung thuong xuyen
-[ ] Loi phat hien duoc sua khi ngu canh con moi
-[ ] WIP va work item age duoc nhin thay
-[ ] Item bi chan co ly do, nguoi phoi hop va moc xem lai
-[ ] Khong bat dau them khi item cu co the duoc hoan tat truoc
+DURING EXECUTION
+[ ] Tests/reviews start early, not waiting for cycle end
+[ ] Changes integrate and verify frequently
+[ ] Discovered bugs fixed while context stays fresh
+[ ] WIP and work item age visible
+[ ] Blocked items log reason, collaborator, and review date
+[ ] Avoid starting new items while older ones can finish first
 
-TRUOC KHI DANH DAU DONE
-[ ] Hanh vi va kiem thu theo rui ro da duoc xac minh
-[ ] Khong con loi ngan dat chinh sach Done
-[ ] Tich hop, phan quyen, du lieu va van hanh phu hop
-[ ] Bang chung va ket qua kiem chung co the truy vet
-[ ] Phan chua hoan thanh duoc hien thi trung thuc
+BEFORE MARKING DONE
+[ ] Behavior and risk-based checks verified
+[ ] Zero remaining defects violating Done policy
+[ ] Integration, permissions, data, and operability checked
+[ ] Evidence and test outcomes traceable
+[ ] Unfinished work displayed honestly
 
-KHI KET THUC CHU KY
-[ ] Khong tinh PBI chua dat DoD la Increment
-[ ] Loi ton dong duoc triage theo tac dong va tuoi
-[ ] Product Backlog duoc xem lai theo gia tri/rui ro
-[ ] Retrospective chon cai tien nho co bang chung
-[ ] Khong dung cac chi so de phat nguoi phat hien loi
+AT CYCLE END
+[ ] Non-DoD PBIs excluded from Increment counts
+[ ] Backlog defects triaged by impact and age
+[ ] Product Backlog reviewed for value/risk
+[ ] Retrospective picks one small evidence-backed improvement
+[ ] Metrics never punish people for finding bugs
 
-THU NGHIEM CAI TIEN
-- Nut that dang nghi ngo:
-- Bang chung va rui ro:
-- Gia thuyet:
-- Thay doi nho:
-- Dieu kien chat luong khong duoc bo:
-- Moc xem lai va tieu chi danh gia:
+IMPROVEMENT EXPERIMENT
+- Suspected bottleneck:
+- Baseline evidence and risk:
+- Hypothesis:
+- Small change:
+- Non-negotiable quality guardrails:
+- Review point and evaluation criteria:
 ~~~
 
-Không cần biến checklist thành một thủ tục dài cho mọi thay đổi. Nó giúp nhóm nhớ **điều gì cần kiểm chứng sớm và điều gì không thể bỏ**, nhất là khi có áp lực tiến độ.
+Do not turn this checklist into heavy paperwork for minor changes. Use it to remember **what must be verified early and what must never be skipped**, especially under schedule pressure.
 
-## 25. Bài tập thực hành: tìm nguyên nhân chất lượng dồn cuối Sprint
+## 25. Practice Exercise: Diagnosing End-of-Sprint Pileup
 
-**Bối cảnh:** Một nhóm phát triển nền tảng học tập làm Sprint hai tuần để giao luồng “Học viên xem, đăng ký và hủy workshop”. Các PBI có tiêu chuẩn Done đòi hỏi kiểm thử quyền, trạng thái dữ liệu đúng và khả năng tích hợp.
+**Context:** A learning-platform team runs two-week Sprints delivering "Learner browses, registers, and cancels workshops." Done criteria require authorization checks, accurate data state, and integration.
 
-Cuối ngày thứ bảy, bảng có:
+End of day seven board snapshot:
 
-| Item | Trạng thái | Work item age | Rủi ro/chờ |
-| --- | --- | ---: | --- |
-| A. Xem workshop còn chỗ | Done | 3 ngày khi hoàn tất | Đã tích hợp và kiểm chứng |
-| B. Đăng ký chỗ cuối | Chờ integration test | 6 ngày | Chưa có test yêu cầu đồng thời |
-| C. Xem đăng ký của mình | Chờ review | 5 ngày | Một reviewer đang xử lý sự cố |
-| D. Tự hủy workshop | Đang phát triển | 4 ngày | Chưa rõ giới hạn thời gian hủy |
-| E. Email xác nhận | Chờ môi trường | 7 ngày | Dịch vụ thử của đối tác chưa sẵn |
-| F. Lọc workshop nâng cao | Đang phát triển | 2 ngày | Tùy chọn, chưa cốt lõi |
+| Item | Status | Work Item Age | Risk / Wait |
+|---|---|---:|---|
+| A. Browse open workshops | Done | 3 days at finish | Integrated and verified |
+| B. Last-seat registration | Awaiting integration test | 6 days | Lacks concurrent request test |
+| C. View my registrations | Awaiting review | 5 days | Only reviewer handling incident |
+| D. Self-cancel workshop | Developing | 4 days | Cancellation cutoff rule unclear |
+| E. Confirmation email | Awaiting environment | 7 days | Partner sandbox unready |
+| F. Advanced workshop filter | Developing | 2 days | Optional, non-core |
 
-Developers muốn bắt đầu thêm hai PBI nhỏ để “không lãng phí thời gian”, trong khi Product Owner muốn demo cả sáu tính năng vào ngày cuối. Một người đề xuất **đánh dấu B và C Done trước để số báo cáo đẹp, kiểm thử sau**.
+Developers want to pull two more small PBIs to "avoid wasting time", while the Product Owner wants all six demoed on the final day. Someone suggests **marking B and C Done upfront so metrics look good, then testing later**.
 
-### Câu hỏi
+### Questions
 
-1. Có những dấu hiệu **hàng đợi và lỗi/kiểm chứng tích tụ** nào?
-2. Trong sáu PBI, phần nào thực sự đã đạt Done theo dữ liệu đề bài?
-3. Vì sao B chưa Done dù code đã xong? Test nào cần bổ sung và tại sao?
-4. Với C, nhóm có thể hỗ trợ reviewer mà không giao quyền review cho người chưa đủ kỹ năng như thế nào?
-5. Với D, câu hỏi nghiệp vụ nào nên được làm rõ ngay?
-6. Với E, những phương án chia lát cắt hoặc kiểm chứng thay thế nào cần bàn với Product Owner và đối tác?
-7. Việc bắt đầu thêm hai PBI khi B/C/E đang chờ có thể gây tác động gì tới WIP và cycle time?
-8. Nếu F là tính năng tùy chọn, có thể thương lượng phạm vi ra sao để giữ chất lượng B/C/D?
-9. Vì sao đánh dấu B/C Done rồi mở bug mới không phù hợp với DoD?
-10. Nếu đã sát cuối Sprint, Scrum Team nên làm gì với PBI chưa đáp ứng DoD?
-11. Bạn sẽ chọn **một thử nghiệm cải tiến nhỏ** cho Sprint sau và đo bằng dữ liệu nào?
-12. Những loại lỗi nào cần xử lý ngay theo quy trình sự cố và không nên chờ Sprint Planning?
+1. What signs of **queues and quality pileups** appear?
+2. Among the six PBIs, which are genuinely Done per given facts?
+3. Why is B not Done even though code is written? Which test must run and why?
+4. For C, how can the team support review without handing approval to unqualified reviewers?
+5. For D, what business rule needs immediate clarification?
+6. For E, what slicing or alternate verification options belong in talks with PO and partner?
+7. How would pulling two extra PBIs affect WIP and cycle time while B/C/E wait?
+8. If F is optional, how might scope be negotiated to protect B/C/D quality?
+9. Why does marking B/C Done and opening separate bugs violate DoD?
+10. With Sprint end near, how must the Scrum Team handle non-DoD PBIs?
+11. Pick **one small improvement experiment** for next Sprint and state metrics to watch.
+12. Which bug types demand immediate incident handling instead of waiting for Sprint Planning?
 
-### Gợi ý giải
+### Suggested Analysis
 
-**B** có rủi ro tính nhất quán dữ liệu chưa được kiểm chứng; **C** bị chờ review; **D** mơ hồ nghiệp vụ; **E** phụ thuộc môi trường. Đây là các điểm khác nhau, không thể gộp thành “QA chậm”. **A** là PBI duy nhất được đề bài xác nhận Done; F đang thực hiện và không phải điều kiện của mục tiêu đăng ký tin cậy.
+**B** carries unverified data-consistency risk; **C** waits in review; **D** has business ambiguity; **E** waits on an environment. These have distinct root causes and cannot be lumped into "QA is slow." **A** is the sole confirmed Done PBI; F is in progress and unnecessary for trustworthy registration.
 
-Nhóm có thể:
+Actions the team can take:
 
-- Ưu tiên tạo và chạy integration test cho B với yêu cầu gần đồng thời, kiểm tra trạng thái cuối của database.
-- Review sớm C với người đủ thẩm quyền, chia sẻ kiến thức để giảm lệ thuộc.
-- Làm rõ với Product Owner quy tắc hủy cho D bằng ví dụ.
-- Làm rõ mức bắt buộc của E; kiểm thử phần độc lập, dùng stub/contract test khi phù hợp nhưng **không tuyên bố đã xác minh tích hợp thật**.
-- Hạn chế mở thêm việc, tập trung hoàn tất B/C/D trước F nếu phù hợp Sprint Goal và năng lực.
-- Giữ DoD; không gọi phần chưa kiểm chứng là Increment.
+- Prioritize writing and running concurrent-request integration tests for B, checking final database state.
+- Review C early with qualified peers, sharing knowledge to lower single-reviewer bottlenecks.
+- Clarify cancellation cutoff rules for D with the Product Owner using examples.
+- Confirm whether E is mandatory; verify isolated logic and stub/contract tests where useful, yet **never claim real integration is verified**.
+- Hold off pulling extra work; swarm to finish B/C/D before F per Sprint Goal and capacity.
+- Protect DoD; never call unverified work an Increment.
 
-**Khi hết timebox**, phần chưa đạt DoD quay về Product Backlog để xem xét trong Scrum; không kéo dài Sprint để làm đủ danh sách. Bên cạnh đó, nên xem lại policy WIP, dữ liệu chờ, cách chuẩn bị test và cách chia PBI trong Sprint Retrospective.
+**When the timebox ends**, non-DoD work returns to the Product Backlog in Scrum; never extend Sprints to finish lists. Meanwhile, review WIP policies, wait metrics, test readiness, and PBI slicing in Sprint Retrospective.
 
-## 26. Ghi nhớ và tự kiểm tra
+## 26. Key Takeaways and Self-Check
 
-**Ngăn tích tụ lỗi và công việc kiểm chứng ở cuối chu kỳ** không bắt đầu bằng việc yêu cầu QA “test nhanh hơn”. Nó bắt đầu từ **cách nhóm làm rõ yêu cầu, chia lát cắt, tích hợp, review, kiểm thử, sửa lỗi và định nghĩa hoàn tất**. Khi việc kiểm chứng được đưa vào từng PBI, nhóm có thể nhận phản hồi sớm, giảm hàng đợi, bảo vệ chất lượng và giao Increment thực sự có giá trị.
+**Preventing end-of-cycle defect and verification pileups** never starts by demanding QA "test faster." It starts with **how the team clarifies needs, slices work, integrates, reviews, tests, fixes, and defines Done**. When verification lives inside every PBI, teams receive early feedback, shrink queues, protect quality, and ship genuinely valuable Increments.
 
-Những nguyên tắc cần giữ:
+Principles to uphold:
 
-1. **Không tách chất lượng khỏi công việc phát triển:** Review, test, tích hợp và xử lý lỗi là một phần của việc hoàn thành lát cắt.
-2. **Không đánh dấu Done khi chưa đạt tiêu chuẩn:** “Code xong” và “Increment hoàn chỉnh” là hai trạng thái khác nhau.
-3. **Nhìn luồng toàn hệ thống:** Giảm WIP và điểm chờ, ưu tiên hoàn tất thay vì mở thêm việc chỉ để mọi người bận.
-4. **Phòng lỗi sớm theo rủi ro:** Ví dụ chấp nhận, TDD, CI, integration/security tests và chuyên môn phù hợp.
-5. **Triage minh bạch:** Không phải mọi bug giống nhau; lỗi nguy hiểm cần phản ứng ngay, lỗi ít ảnh hưởng cần người sở hữu và xem lại.
-6. **Đo để học, không để đổ lỗi:** Kết hợp thời gian chờ, tuổi công việc, lỗi lọt sau giao và phản hồi người dùng.
-7. **Cải tiến từng bước:** Dùng thử nghiệm nhỏ, dữ liệu trước/sau và không hy sinh chất lượng để làm đẹp số liệu.
+1. **Never separate quality from development:** Review, testing, integration, and bug fixing are part of finishing a slice.
+2. **Never mark Done before meeting standards:** "Code complete" and "completed Increment" are distinct states.
+3. **Watch whole-system flow:** Shrink WIP and wait times; prioritize finishing over starting just to keep people busy.
+4. **Prevent defects early by risk:** Acceptance examples, TDD, CI, integration/security tests, and fitting specialists.
+5. **Triage transparently:** Not all bugs are equal; dangerous bugs trigger immediate action, minor ones get owners and review dates.
+6. **Measure to learn, not blame:** Combine wait times, work item age, escaped bugs, and user feedback.
+7. **Improve incrementally:** Run small experiments with before/after data, never trading quality to polish charts.
 
-Tự kiểm tra:
+Self-check questions:
 
-1. Vì sao chuyển nhiều thẻ sang “Chờ QA” không đồng nghĩa giao giá trị nhanh?
-2. Những nguyên nhân nào thường khiến lỗi và kiểm thử dồn cuối Sprint?
-3. User story có tiêu chí chấp nhận rõ giúp phát hiện vấn đề sớm ra sao?
-4. Phân biệt task theo tầng kỹ thuật và lát cắt dọc có giá trị.
-5. DoD trong Scrum có vai trò gì đối với việc ngăn “Done giả”?
-6. Khi nào unit test không đủ, cần integration hoặc security test?
-7. TDD và CI giúp giảm làm lại, nhưng có giới hạn gì?
-8. WIP và work item age giúp phát hiện kiểm chứng tồn đọng thế nào?
-9. Tại sao một flaky test có thể là rủi ro chất lượng thật?
-10. Khi lỗi phát hiện trong Sprint tăng nhưng lỗi lọt production giảm, nên diễn giải thế nào?
-11. Vì sao việc đếm số bug đóng không phù hợp làm KPI cá nhân?
-12. Làm gì khi một PBI chưa qua kiểm thử bắt buộc vào cuối Sprint?
-13. Shift left và shift right bổ trợ nhau như thế nào?
-14. Một thử nghiệm nhỏ nào giúp giảm hàng đợi review/test mà vẫn giữ chất lượng?
-15. Ai cần tham gia để chất lượng là trách nhiệm hợp tác thay vì trạm QA cuối?
+1. Why does moving many cards to "Awaiting QA" not mean faster value delivery?
+2. What root causes typically push bugs and testing to Sprint end?
+3. How do user stories with crisp acceptance criteria uncover problems early?
+4. Contrast technical-layer tasks with vertical value slices.
+5. What role does Scrum's DoD play in preventing "fake Done"?
+6. When are unit tests insufficient, requiring integration or security tests?
+7. How do TDD and CI reduce rework, and what are their limits?
+8. How do WIP and work item age reveal verification backlogs?
+9. Why can a flaky test signal a real quality hazard?
+10. When bugs found in-Sprint rise yet production escapes fall, how should that be interpreted?
+11. Why are closed-bug counts unsuitable as individual KPIs?
+12. What happens when a PBI misses mandatory checks at Sprint end?
+13. How do shift left and shift right complement each other?
+14. Name one small experiment cutting review/test queues without lowering quality.
+15. Who must participate so quality becomes shared collaboration rather than a final QA gate?
 
-Trước khi bắt đầu thêm một PBI, hãy tự hỏi: **“Công việc nào đang chờ được kiểm chứng, điều gì ngăn nó đạt Done, và chúng ta có thể cùng hoàn tất một lát cắt có giá trị mà không đánh đổi chất lượng hay không?”** Trả lời câu hỏi ấy mỗi ngày giúp nhóm **giao phần mềm đáng tin cậy tăng dần, học từ phản hồi sớm và cải tiến liên tục**, thay vì chờ đến cuối chu kỳ mới phát hiện mình còn bao nhiêu việc chưa thực sự hoàn tất.
+Before pulling another PBI, ask: **"What work is currently waiting for verification, what blocks it from reaching Done, and can we finish one valuable slice together without sacrificing quality?"** Asking that daily helps teams **deliver trustworthy software incrementally, learn from early feedback, and improve continuously** instead of discovering mountains of unfinished work at cycle end.

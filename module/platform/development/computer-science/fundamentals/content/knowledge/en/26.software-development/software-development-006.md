@@ -1,68 +1,68 @@
-# Đọc mã, nhận xét mã và phối hợp thay đổi trong nhóm
+# Code Reading, Code Review, and Coordinating Changes in a Team
 
-Đọc mã (code reading), nhận xét mã (code review) và phối hợp thay đổi là ba kỹ năng gắn liền trong phát triển phần mềm. Một lập trình viên cần hiểu chương trình **đang làm gì**, đánh giá thay đổi **có đúng và an toàn không**, rồi trao đổi để cả nhóm tích hợp thay đổi mà vẫn giữ hệ thống hoạt động ổn định.
+Code reading, code review, and coordinating changes are three closely linked skills in software development. A programmer needs to understand **what a program is currently doing**, evaluate **whether a change is correct and safe**, and communicate so the whole team integrates changes while keeping the system stable.
 
-Chủ đề này liên hệ trực tiếp với nền tảng khoa học máy tính: cấu trúc dữ liệu cho biết thông tin được tổ chức thế nào; luồng điều khiển và logic cho biết điều kiện nào làm một nhánh chạy; thuật toán và độ phức tạp giúp dự đoán hiệu năng; hệ điều hành, mạng và cơ sở dữ liệu giải thích tác động ngoài phạm vi một hàm. Đọc mã tốt là kết nối những khái niệm đó với hành vi thực tế của phần mềm.
+This topic connects directly to computer science fundamentals: data structures tell how information is organized; control flow and logic tell which conditions execute a branch; algorithms and complexity help predict performance; operating systems, networking, and databases explain effects beyond the scope of a single function. Good code reading connects those concepts to actual software behavior.
 
-## 1. Đọc mã là xây dựng mô hình hành vi
+## 1. Code reading is building a behavioral model
 
-**Đọc mã không đồng nghĩa đọc tuần tự từng dòng.** Mục đích là hình thành mô hình đủ chính xác để trả lời một câu hỏi cụ thể, chẳng hạn: “Vì sao đơn hàng chưa thanh toán vẫn được cộng vào doanh thu?”, “Lời gọi API này có thể thất bại ở đâu?” hoặc “Thay đổi cấu trúc dữ liệu này ảnh hưởng những nơi nào?”.
+**Code reading does not mean reading line by line sequentially.** The goal is to form an accurate enough model to answer a specific question, such as: "Why are unpaid orders still counted toward revenue?", "Where can this API call fail?", or "Which places are affected by changing this data structure?"
 
-Nên phân biệt ba lớp thông tin:
+Three layers of information should be distinguished:
 
-| Lớp | Câu hỏi cần trả lời | Dấu hiệu trong mã |
+| Layer | Question to answer | Clues in code |
 | --- | --- | --- |
-| Ý định | Chức năng cần đạt kết quả gì? | Tên hàm, yêu cầu nghiệp vụ, mô tả API, kiểm thử |
-| Cơ chế | Chương trình hiện thực ý định bằng cách nào? | Điều kiện, vòng lặp, lời gọi hàm, cấu trúc dữ liệu |
-| Hành vi thực tế | Với dữ liệu và môi trường cụ thể, điều gì xảy ra? | Giá trị đầu vào, trạng thái, ngoại lệ, I/O, log, kết quả kiểm thử |
+| Intent | What outcome is the feature meant to achieve? | Function names, business requirements, API descriptions, tests |
+| Mechanism | How does the program implement that intent? | Conditionals, loops, function calls, data structures |
+| Actual behavior | Given concrete data and environment, what happens? | Input values, state, exceptions, I/O, logs, test results |
 
-Tên hàm và lời bình luận mô tả *ý định*, nhưng không chứng minh *hành vi*. Ngược lại, một dòng mã có vẻ hợp lý vẫn có thể sai khi đặt trong luồng xử lý lớn hơn. Vì thế, hãy đối chiếu mã với hợp đồng đầu vào–đầu ra và các tình huống biên.
+Function names and comments describe *intent*, but do not prove *behavior*. Conversely, a line of code that looks reasonable in isolation may still be wrong within a larger processing flow. Therefore, cross-check code against input–output contracts and boundary conditions.
 
-### 1.1. Quy trình đọc mã theo câu hỏi
+### 1.1. Question-driven code reading workflow
 
-1. **Xác định mục tiêu đọc.** Viết một câu hỏi có thể kiểm chứng, ví dụ: “Hàm tính tổng chỉ cộng đơn đã trả tiền không?”.
-2. **Tìm điểm vào (entry point).** Với ứng dụng web, đó có thể là route/controller; với thư viện là API công khai; với chương trình dòng lệnh là hàm xử lý lệnh.
-3. **Khoanh vùng phụ thuộc.** Theo dấu lời gọi đến hàm phục vụ trực tiếp, kiểu dữ liệu, nơi truy cập cơ sở dữ liệu và hệ thống bên ngoài. Chỉ mở rộng phạm vi khi cần.
-4. **Theo dấu dữ liệu và điều kiện.** Dữ liệu bắt đầu ở đâu, được biến đổi ra sao, nhánh nào có thể bỏ qua xử lý, nơi nào phát sinh tác dụng phụ?
-5. **Xác minh giả thuyết.** Dùng ví dụ nhỏ, kiểm thử hiện có, log phù hợp hoặc chạy từng bước bằng trình gỡ lỗi. Phân biệt quan sát được với điều mới suy đoán.
-6. **Ghi lại kết luận.** Nêu đầu vào, điều kiện, kết quả, nơi phát hiện và phần chưa xác minh để người khác có thể tái hiện.
+1. **Define the reading goal.** Write a verifiable question, e.g., "Does the summation function include only paid orders?"
+2. **Find the entry point.** For web apps, this may be a route/controller; for libraries, a public API; for CLI programs, a command handler.
+3. **Scope dependencies.** Trace calls to helper functions, data types, database accesses, and external systems. Expand scope only as needed.
+4. **Trace data and conditions.** Where does data originate, how is it transformed, which branches might skip processing, where do side effects occur?
+5. **Verify hypotheses.** Use small examples, existing tests, appropriate logs, or step through with a debugger. Distinguish what is observed from what is merely guessed.
+6. **Record conclusions.** State inputs, conditions, results, locations found, and unverified parts so others can reproduce them.
 
-Có thể hình dung đường đi điển hình của một yêu cầu:
+A typical request path can be pictured as follows:
 
 ```mermaid
 flowchart LR
-    A[Đầu vào hoặc yêu cầu] --> B[Kiểm tra và phân nhánh]
-    B --> C[Biến đổi dữ liệu]
-    C --> D[(Cơ sở dữ liệu hoặc dịch vụ)]
-    D --> E[Trả kết quả]
-    B --> F[Nhánh lỗi]
+    A[Input or request] --> B[Validation and branching]
+    B --> C[Data transformation]
+    C --> D[(Database or service)]
+    D --> E[Return result]
+    B --> F[Error branch]
     D --> F
 ```
 
-Sơ đồ giúp định vị điểm có thể kiểm thử: giá trị đầu vào, điều kiện lọc, biến đổi dữ liệu, kết quả I/O và cách xử lý lỗi. Trong hệ thống thực tế có thể còn hàng đợi, bộ nhớ đệm, tác vụ bất đồng bộ hoặc nhiều tiến trình; khi đó phải truy dấu cả ranh giới giữa các thành phần.
+This diagram helps locate testable points: input values, filtering conditions, data transformations, I/O outcomes, and error handling. Real systems may also include queues, caches, asynchronous tasks, or multiple processes; in those cases, boundaries between components must also be traced.
 
-### 1.2. Những câu hỏi kỹ thuật quan trọng
+### 1.2. Important technical questions
 
-- **Hợp đồng:** Kiểu dữ liệu và miền giá trị đầu vào là gì? Có thể rỗng, thiếu trường, âm, trùng lặp hoặc sai định dạng không? Đầu ra được đảm bảo điều gì?
-- **Bất biến (invariant):** Điều kiện nào phải luôn đúng, chẳng hạn số lượng hàng hóa dương, không truy cập dữ liệu người dùng khác, hoặc số dư không bị tính hai lần?
-- **Luồng điều khiển:** Có nhánh `if`, `return` sớm, ngoại lệ hay vòng lặp nào khiến đường đi khác dự kiến?
-- **Trạng thái và tác dụng phụ:** Hàm chỉ tính toán hay còn ghi tệp, cập nhật cơ sở dữ liệu, gọi API, tạo log, gửi thông báo?
-- **Độ phức tạp:** Nếu dữ liệu tăng 100 lần, chi phí xử lý tăng ra sao? Vòng lặp lồng nhau, tra cứu tuyến tính lặp lại hoặc truy vấn trong vòng lặp có thể làm chậm đáng kể.
-- **Đồng thời:** Nhiều yêu cầu chạy song song có tranh chấp trạng thái, cập nhật mất dữ liệu, gọi lại hai lần hay sai thứ tự không?
-- **Bảo mật và lỗi:** Đầu vào đã được kiểm tra ở ranh giới tin cậy chưa? Lỗi được xử lý và ghi nhận thế nào? Có vô tình ghi mật khẩu, token hoặc dữ liệu nhạy cảm vào log không?
+- **Contract:** What are the input data types and value domains? Can values be empty, missing fields, negative, duplicated, or malformed? What is guaranteed about the output?
+- **Invariants:** What conditions must always hold—such as positive item quantities, never accessing another user's data, or never double-counting a balance?
+- **Control flow:** Are there `if` branches, early `return`s, exceptions, or loops that make execution diverge from expectations?
+- **State and side effects:** Does the function only compute, or does it also write files, update databases, call APIs, emit logs, or send notifications?
+- **Complexity:** If data grows 100x, how does processing cost grow? Nested loops, repeated linear lookups, or queries inside loops can slow execution considerably.
+- **Concurrency:** Can parallel requests contend over state, lose updates, invoke operations twice, or execute out of order?
+- **Security and errors:** Are inputs validated at trust boundaries? How are errors handled and recorded? Could passwords, tokens, or sensitive data accidentally be logged?
 
-Ví dụ, tra cứu khóa trong `dict` của Python thường có chi phí trung bình gần `O(1)`, trong khi tìm phần tử bằng cách duyệt một danh sách có chi phí `O(n)`. Nhưng điều đó chỉ có ý nghĩa khi biết quy mô dữ liệu, cách xây dựng từ điển và tần suất thao tác. Không nên đề nghị tối ưu chỉ dựa trên ký hiệu độ phức tạp mà thiếu bằng chứng về nút thắt thực sự.
+For instance, key lookup in a Python `dict` typically has average cost near `O(1)`, whereas finding an element by scanning a list costs `O(n)`. Yet that matters only when knowing data size, how the dictionary is built, and operation frequency. Avoid suggesting optimizations based solely on complexity notation without evidence of an actual bottleneck.
 
-## 2. Ví dụ xuyên suốt: đọc mã và phát hiện vấn đề
+## 2. Running example: reading code and spotting issues
 
-Giả sử nhóm đang xây dựng báo cáo tổng tiền của các đơn hàng **đã thanh toán**. Quy ước đã thống nhất là:
+Suppose a team is building a total revenue report for **paid** orders. The agreed conventions are:
 
-- Chỉ lấy đơn có `status == "paid"`.
-- Mỗi mặt hàng có `unit_price` là chuỗi số thập phân không âm và `quantity` là số nguyên dương.
-- Kết quả là tổng tiền của các dòng hàng, làm tròn đến hai chữ số thập phân **một lần ở cuối phép tính**.
-- Ví dụ này giả định mọi đơn dùng cùng một đơn vị tiền tệ và chưa xét thuế, phí vận chuyển hoặc hoàn tiền.
+- Include only orders with `status == "paid"`.
+- Each line item has `unit_price` as a non-negative decimal string and `quantity` as a positive integer.
+- The result is the total amount across line items, rounded to two decimal places **once at the end of the calculation**.
+- This example assumes all orders share one currency and does not yet consider taxes, shipping fees, or refunds.
 
-Đây là đoạn mã được đưa lên để review:
+Here is the code submitted for review:
 
 ```python
 def total_revenue(orders):
@@ -74,16 +74,16 @@ def total_revenue(orders):
     return round(total, 2)
 ```
 
-Đoạn mã ngắn nhưng cần đặt các câu hỏi sau:
+The snippet is short, yet raises the following questions:
 
-| Quan sát | Tác động | Cách kiểm chứng |
+| Observation | Impact | How to verify |
 | --- | --- | --- |
-| Lọc mọi đơn trừ `cancelled` | Đơn `pending` cũng được tính, sai yêu cầu | Tạo một đơn `pending` và quan sát kết quả |
-| `unit_price` theo hợp đồng là chuỗi | Nhân chuỗi với số nguyên trong Python sẽ lặp chuỗi; phép cộng với số gây `TypeError` | Thử `"12.50" * 2` |
-| Biến `total` bắt đầu bằng số nguyên; không có quy tắc số tiền | Dễ xảy ra lỗi kiểu hoặc sai khác làm tròn khi chuyển sang số thực | Kiểm thử với số thập phân, đặc biệt giá trị cần làm tròn |
-| Không kiểm tra `quantity` | Giá trị 0, âm hoặc kiểu `bool` có thể lọt vào tính tổng | Kiểm thử các trường hợp dữ liệu không hợp lệ |
+| Filters everything except `cancelled` | `pending` orders are included too, violating requirements | Create a `pending` order and observe the result |
+| `unit_price` per contract is a string | Multiplying a string by an integer in Python repeats the string; adding to a number raises `TypeError` | Try `"12.50" * 2` |
+| `total` starts as an integer; no money rule | Prone to type errors or rounding discrepancies when converting to float | Test with decimals, especially values requiring rounding |
+| Does not validate `quantity` | `0`, negative values, or `bool` values can slip into the sum | Test with invalid data cases |
 
-Theo yêu cầu giả định, một cách sửa minh họa bằng Python là:
+Under the assumed requirements, an illustrative Python fix is:
 
 ```python
 from decimal import Decimal, ROUND_HALF_UP
@@ -116,9 +116,9 @@ def total_revenue(orders: list[dict]) -> Decimal:
     return total.quantize(CENT, rounding=ROUND_HALF_UP)
 ```
 
-Điểm mấu chốt không phải luôn phải dùng đoạn mã này. Cần kiểm tra xem hợp đồng có thực sự yêu cầu làm tròn ở cuối, xử lý giá trị sai bằng ngoại lệ, và bỏ qua các trạng thái khác `paid` hay không. Chẳng hạn, chính sách làm tròn từng dòng hàng trước khi cộng sẽ cho kết quả khác trong một số trường hợp. Nếu quy tắc chưa rõ, người review cần hỏi người phụ trách nghiệp vụ thay vì tự đoán.
+The key point is not always having to use this exact snippet. One must check whether the contract truly calls for rounding at the end, raising exceptions for bad values, and skipping statuses other than `paid`. For example, a policy of rounding each line item before summing gives different results in some cases. If rules are unclear, reviewers should ask the business owner rather than guessing.
 
-Một vài kiểm thử thể hiện hợp đồng:
+A few tests expressing the contract:
 
 ```python
 from decimal import Decimal
@@ -146,184 +146,184 @@ def test_reject_negative_quantity():
         total_revenue(orders)
 ```
 
-Kiểm thử giúp xác nhận một số hành vi cụ thể, nhưng không tự chứng minh rằng mọi đầu vào và tích hợp đều đúng. Ở sản phẩm thực, nên có kiểm thử ở ranh giới lấy dữ liệu từ cơ sở dữ liệu hoặc API, đặc biệt khi kiểu dữ liệu đầu vào và chính sách tiền tệ do thành phần khác quyết định.
+Tests verify several specific behaviors, but do not automatically prove all inputs and integrations are right. In a real product, tests should also cover boundaries fetching data from databases or APIs, especially when input types and currency policies are determined by another component.
 
-## 3. Nhận xét mã (code review) đánh giá những gì?
+## 3. What does code review evaluate?
 
-Code review là quá trình một hoặc nhiều người xem xét thay đổi trước khi hợp nhất vào nhánh chung. Nó tạo cơ hội tìm lỗi logic, bảo mật, hiệu năng, khả năng bảo trì và sự lệch nhau giữa yêu cầu với cách cài đặt. Đây cũng là phương thức chia sẻ hiểu biết về hệ thống.
+Code review is the process where one or more people inspect changes before merging into a shared branch. It creates an opportunity to catch logic errors, security issues, performance problems, maintainability issues, and mismatches between requirements and implementation. It is also a way to share knowledge about the system.
 
-Một review hiệu quả thường trả lời được năm nhóm câu hỏi:
+An effective review usually answers five groups of questions:
 
-1. **Đúng chức năng:** Thay đổi có đáp ứng yêu cầu, bao gồm dữ liệu biên và luồng lỗi?
-2. **Không gây hồi quy:** Phần hành vi đang hoạt động có bị phá vỡ? Có kiểm thử hoặc bằng chứng phù hợp?
-3. **Dễ hiểu và bảo trì:** Tên biến, cấu trúc hàm, xử lý lỗi, dữ liệu và ranh giới trách nhiệm có rõ ràng?
-4. **Đủ an toàn, đủ hiệu năng:** Quyền truy cập, đầu vào bên ngoài, dữ liệu nhạy cảm, truy vấn và tác vụ đồng thời đã được xem xét theo mức rủi ro?
-5. **Phù hợp với hệ thống:** Định dạng API, giao diện dữ liệu, quy tắc nghiệp vụ và cách triển khai có tương thích các thành phần liên quan?
+1. **Functional correctness:** Does the change satisfy requirements, including boundary data and error paths?
+2. **No regressions:** Is existing working behavior broken? Are there suitable tests or evidence?
+3. **Readability and maintainability:** Are variable names, function structure, error handling, data, and responsibility boundaries clear?
+4. **Adequate security and performance:** Have access permissions, external inputs, sensitive data, queries, and concurrency been examined proportional to risk?
+5. **System fit:** Are API formats, data interfaces, business rules, and deployment compatible with related components?
 
-Phân biệt mức độ nhận xét để người sửa biết ưu tiên:
+Distinguish review comment severity so the author knows what to prioritize:
 
-| Mức độ | Khi nào dùng | Ví dụ |
+| Severity | When to use | Example |
 | --- | --- | --- |
-| **Blocking / Cần sửa trước khi merge** | Có bằng chứng về lỗi đúng đắn, bảo mật hoặc nguy cơ nghiêm trọng | “Đơn `pending` đang bị cộng vào doanh thu. Cần lọc `paid` và thêm test.” |
-| **Suggestion / Đề xuất** | Cải tiến hữu ích nhưng không làm thay đổi bị sai | “Có thể tách phần kiểm tra dữ liệu thành hàm riêng nếu còn nhiều nơi dùng.” |
-| **Nit / Chi tiết nhỏ** | Cách đặt tên, trình bày hay phong cách mà công cụ chưa xử lý | “Tên `raw_price` giúp phân biệt dữ liệu thô với `Decimal`.” |
-| **Question / Cần làm rõ** | Yêu cầu hoặc quyết định thiết kế chưa đủ rõ | “Quy tắc làm tròn theo từng dòng hay toàn đơn?” |
+| **Blocking / Must fix before merge** | Evidence of correctness, security, or serious risk issues | "`pending` orders are currently added to revenue. Need to filter for `paid` and add a test." |
+| **Suggestion** | Useful improvement that does not make the change wrong | "Data validation could be extracted into a separate function if reused elsewhere." |
+| **Nit / Minor detail** | Naming, formatting, or style details not yet handled by tooling | "Naming it `raw_price` helps distinguish raw input from `Decimal`." |
+| **Question / Needs clarification** | Requirement or design decision is not clear enough | "Is rounding done per line item or for the entire order?" |
 
-Không nên dùng nhận xét cá nhân như “Viết khó hiểu quá” hay “Sao lại làm thế này?”. Một nhận xét có ích cần chỉ ra **vị trí, điều kiện tái hiện, hậu quả và hướng xử lý**.
+Avoid personal remarks like "This is so hard to read" or "Why did you do it like this?" A helpful comment identifies **location, reproduction condition, consequence, and suggested direction**.
 
-Ví dụ nhận xét trên pull request:
+Example pull request comment:
 
-> **Blocking — trong `total_revenue`:** Điều kiện `status != "cancelled"` hiện vẫn cộng các đơn `pending`. Theo yêu cầu báo cáo chỉ tính đơn đã thanh toán, đầu vào gồm một đơn `pending` giá 99.00 sẽ làm tổng tăng sai 99.00. Đề nghị đổi điều kiện sang `status == "paid"` và thêm một kiểm thử cho trường hợp này.
+> **Blocking — in `total_revenue`:** The condition `status != "cancelled"` currently still includes `pending` orders. Since the report requirement counts only paid orders, an input with a `pending` order priced at `99.00` incorrectly inflates the total by `99.00`. Suggest changing the condition to `status == "paid"` and adding a test for this case.
 
-Người viết mã có thể phản hồi bằng bằng chứng:
+The author can respond with evidence:
 
-> Đã đổi điều kiện lọc và thêm `test_only_paid_orders_count`. Kiểm thử mới thất bại với bản cũ và chạy thành công với bản sửa. Nhờ bạn xem lại quy tắc làm tròn trong cùng thay đổi.
+> Changed the filter condition and added `test_only_paid_orders_count`. The new test fails on the old code and passes on the fix. Could you also confirm the rounding rule within this same change?
 
-Nếu hai người chưa thống nhất vì thiếu yêu cầu, nên chốt hợp đồng với người phụ trách trước rồi mới quyết định cài đặt. Mục tiêu của review là chất lượng sản phẩm và kiến thức chung, không phải thắng một cuộc tranh luận.
+If two people disagree due to missing requirements, lock down the contract with the responsible stakeholder before deciding implementation. The goal of review is product quality and shared understanding, not winning an argument.
 
-### 3.1. Cách đọc một diff để review
+### 3.1. How to read a diff for review
 
-Một **diff** cho thấy phần thêm, xóa, sửa giữa hai phiên bản. Nó rất hữu ích để tập trung vào thay đổi nhưng thường thiếu ngữ cảnh; cần mở cả hàm, nơi gọi và kiểm thử liên quan.
+A **diff** shows additions, deletions, and modifications between two versions. It is helpful for focusing on changes but often lacks context; open the full function, call sites, and related tests.
 
-Trình tự hợp lý:
+A sensible sequence:
 
-1. Đọc tiêu đề và mô tả thay đổi: vấn đề gì được giải quyết, hành vi kỳ vọng và cách kiểm chứng?
-2. Xem danh sách tệp bị sửa, tìm các thay đổi ngoài phạm vi hoặc tệp được sinh tự động không mong đợi.
-3. Đọc thay đổi ở mức luồng dữ liệu: đầu vào → xử lý → tác dụng phụ → đầu ra.
-4. Tìm các nhánh thất bại, biên dữ liệu, tác động tới tính tương thích và quyền truy cập.
-5. Đọc kiểm thử mới và đánh giá xem chúng có kiểm chứng yêu cầu thay vì chỉ lặp lại cách cài đặt.
-6. Đưa nhận xét có mức độ, giải quyết trao đổi và xác nhận phiên bản cuối cùng trước khi chấp thuận.
+1. Read the title and change description: what problem is solved, what is expected behavior, and how was it verified?
+2. Inspect the list of modified files, checking for out-of-scope edits or unexpected auto-generated files.
+3. Read changes at the data-flow level: input → processing → side effects → output.
+4. Look for failure branches, data boundaries, compatibility impacts, and access permissions.
+5. Read new tests and evaluate whether they verify requirements rather than merely mirroring implementation.
+6. Leave prioritized comments, resolve discussions, and verify the final revision before approving.
 
-Các dòng không thay đổi vẫn có thể chứa nguyên nhân gốc của lỗi. Một thay đổi API có thể yêu cầu sửa mã gọi ở nơi khác, tài liệu hoặc cách xử lý lỗi. Do đó, đừng giới hạn review vào các dòng được tô màu.
+Unchanged lines can still contain the root cause of a bug. An API change may require updating calling code elsewhere, documentation, or error handling. Therefore, do not restrict review solely to highlighted lines.
 
-## 4. Phối hợp thay đổi qua Git và pull request
+## 4. Coordinating changes via Git and pull requests
 
-Khi nhiều thành viên cùng làm việc, hệ thống quản lý phiên bản như Git lưu lại lịch sử, xác định ai thay đổi phần nào và hỗ trợ tích hợp các nhánh công việc. Pull request (PR) hoặc merge request (MR) tập hợp các thay đổi để nhóm thảo luận và kiểm tra.
+When multiple members collaborate, a version control system like Git records history, identifies who changed what, and supports integrating work branches. A pull request (PR) or merge request (MR) gathers changes for the team to discuss and verify.
 
-Một luồng làm việc phổ biến:
+A common workflow:
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu và thống nhất phạm vi] --> B[Tạo nhánh công việc]
-    B --> C[Thay đổi nhỏ và tự kiểm tra]
-    C --> D[Commit và mở PR]
-    D --> E[Kiểm tra tự động và review]
-    E --> F{Đạt yêu cầu?}
-    F -- Chưa --> G[Sửa và phản hồi]
+    A[Receive requirement and agree on scope] --> B[Create working branch]
+    B --> C[Make small changes and self-check]
+    C --> D[Commit and open PR]
+    D --> E[Automated checks and review]
+    E --> F{Meets requirements?}
+    F -- Not yet --> G[Fix and respond]
     G --> E
-    F -- Rồi --> H[Hợp nhất theo quy tắc nhóm]
-    H --> I[Theo dõi sau khi triển khai]
+    F -- Yes --> H[Merge per team rules]
+    H --> I[Monitor after deployment]
 ```
 
-Ví dụ các lệnh thường dùng trong thư mục dự án (tên nhánh chỉ mang tính minh họa):
+Example commonly used commands in a project directory (branch name is illustrative):
 
 ```bash
 git switch -c fix/paid-order-total
 git status
 git diff
 git diff --check
-# Chạy bộ kiểm thử phù hợp của dự án tại đây
+# Run the project's appropriate test suite here
 git add path/to/revenue.py path/to/test_revenue.py
 git commit -m "Fix revenue calculation for paid orders"
 ```
 
-`git status` giúp biết các tệp đang thay đổi; `git diff` giúp tự review trước khi gửi; `git diff --check` phát hiện một số lỗi khoảng trắng. Lệnh kiểm thử phụ thuộc vào dự án, ví dụ `pytest` nếu nhóm dùng Python và đã cài đặt pytest. Khi mở PR, mô tả nên nêu tình huống gây lỗi, hành vi trước/sau và kết quả kiểm tra. Không nên đưa dữ liệu cá nhân, token hay bí mật vào commit hoặc log đính kèm.
+`git status` shows which files are modified; `git diff` helps self-review before submitting; `git diff --check` catches some whitespace errors. Test commands depend on the project, such as `pytest` if the team uses Python and has pytest installed. When opening a PR, the description should state the failure scenario, before/after behavior, and check results. Never include personal data, tokens, or secrets in commits or attached logs.
 
-### 4.1. Chia việc để giảm xung đột
+### 4.1. Dividing work to reduce conflicts
 
-Một nhóm có thể làm song song phần giao diện, xử lý nghiệp vụ và kiểm thử; tuy nhiên nếu cùng sửa một hàm hoặc cùng thay đổi kiểu dữ liệu chung, xung đột vẫn có thể xuất hiện.
+A team can work in parallel on UI, business logic, and tests; however, if people edit the same function or modify shared data types simultaneously, conflicts can still arise.
 
-Trước khi sửa một giao diện dùng chung, hãy thống nhất:
+Before modifying a shared interface, agree on:
 
-- **Ai chịu trách nhiệm** cho phần mã và quyết định cuối cùng.
-- **Hợp đồng nào thay đổi:** trường dữ liệu, tên hàm, kiểu trả về, mã lỗi, giao thức hay định dạng lưu trữ.
-- **Thứ tự tích hợp:** thành phần nào cần cập nhật trước, có phải hỗ trợ tương thích ngược không?
-- **Cách kiểm chứng chung:** kiểm thử đơn vị, tích hợp, di trú dữ liệu, kiểm tra triển khai.
-- **Cách thông báo:** nêu thay đổi ảnh hưởng người khác và thời điểm nên đồng bộ nhánh.
+- **Who owns** the code and final decision.
+- **Which contract changes:** data fields, function names, return types, error codes, protocols, or storage formats.
+- **Integration order:** which component must be updated first, and whether backward compatibility is needed.
+- **Shared verification:** unit tests, integration tests, data migration, deployment checks.
+- **Communication:** notify who is impacted and when branches should sync.
 
-Ví dụ, nếu `total_revenue` chuyển từ số thực sang `Decimal`, mọi nơi gọi dùng phép toán, tuần tự hóa JSON hoặc ghi cơ sở dữ liệu đều có thể cần cập nhật. Đây là thay đổi giao diện dữ liệu, không chỉ là sửa một dòng code.
+For example, if `total_revenue` changes from a float to a `Decimal`, every call site performing arithmetic, JSON serialization, or database writes may need updating. That is a data-interface change, not merely a one-line code edit.
 
-### 4.2. Khi có xung đột merge
+### 4.2. Handling merge conflicts
 
-Xung đột văn bản xảy ra khi Git không tự kết hợp được các thay đổi ở cùng vùng mã. Nhưng **không có xung đột văn bản** cũng không đảm bảo **không có xung đột ngữ nghĩa**. Hai nhánh có thể sửa những hàm khác nhau nhưng tạo ra giả định không tương thích.
+Textual conflicts occur when Git cannot automatically combine changes in the same region of code. Yet **having no textual conflicts** does not guarantee **having no semantic conflicts**. Two branches might edit different functions while introducing incompatible assumptions.
 
-Để xử lý:
+To handle conflicts:
 
-1. Xác định ý định của cả hai thay đổi và hợp đồng cuối cùng cần giữ.
-2. So sánh phiên bản gốc và hai phiên bản đang xung đột; hỏi tác giả khi chưa rõ.
-3. Chỉnh mã thành một phiên bản có hành vi nhất quán, thay vì máy móc chọn toàn bộ “ours” hoặc “theirs”.
-4. Kiểm tra lại các dấu xung đột, chạy kiểm thử liên quan, rồi để người có thẩm quyền review kết quả tích hợp.
+1. Identify the intent of both changes and the final contract to preserve.
+2. Compare the common ancestor and both conflicting versions; ask the authors if unclear.
+3. Edit the code into a single version with consistent behavior, rather than mechanically picking all "ours" or all "theirs."
+4. Re-check for remaining conflict markers, run relevant tests, and have an authorized reviewer inspect the integrated result.
 
-Nếu một nhánh đổi tên trường `price` thành `unit_price`, còn nhánh kia viết báo cáo vẫn đọc `price`, Git có thể merge thành công nhưng chương trình sẽ lỗi. Kiểm thử tích hợp và trao đổi thay đổi hợp đồng giúp phát hiện tình huống này.
+If one branch renames `price` to `unit_price` while another branch writing a report still reads `price`, Git may merge cleanly yet the program will fail. Integration tests and communicating contract changes help catch such situations.
 
-## 5. Cách giao tiếp trong quá trình review
+## 5. Communicating during review
 
-Một vòng review tốt cần giữ thời gian phản hồi ngắn và nội dung trao đổi có thể hành động.
+A good review cycle keeps turnaround short and feedback actionable.
 
-**Với người tạo PR:** Hãy giữ thay đổi vừa đủ nhỏ để người khác hiểu, giải thích lý do quyết định khó, gắn yêu cầu hoặc ví dụ tái hiện, mô tả kết quả kiểm thử. Khi nhận nhận xét, xác nhận đã hiểu vấn đề, sửa và trả lời bằng bằng chứng; nếu không đồng ý, nêu ràng buộc kỹ thuật hoặc yêu cầu cụ thể.
+**For PR authors:** Keep changes small enough for others to understand, explain reasons behind tricky decisions, attach requirements or reproduction examples, and describe test results. When receiving comments, acknowledge understanding, fix, and reply with evidence; if you disagree, explain the specific technical constraint or requirement.
 
-**Với người review:** Hãy đọc mục tiêu trước, đặt câu hỏi khi thiếu ngữ cảnh, phân biệt lỗi bắt buộc với sở thích cá nhân, và công nhận phần đã được xử lý. Nếu phát hiện vấn đề ngoài phạm vi PR mà không cản trở việc hợp nhất, có thể đề xuất tạo công việc riêng với người phụ trách.
+**For reviewers:** Read the goal first, ask questions when lacking context, distinguish mandatory bugs from personal preference, and acknowledge addressed items. If you spot issues outside the PR scope that do not block merging, suggest creating a separate work item with the owner.
 
-**Với người điều phối:** Hãy xác định người review có đủ ngữ cảnh, đảm bảo thay đổi ở giao diện chung được các nhóm liên quan xem xét, và có tiêu chí rõ để đóng các nhận xét. Khi có bất đồng kéo dài về nghiệp vụ hoặc kiến trúc, đưa quyết định về đúng người chịu trách nhiệm.
+**For maintainers/coordinators:** Ensure reviewers have sufficient context, make sure shared-interface changes are reviewed by affected teams, and keep clear criteria for resolving comments. When prolonged disagreements arise over business logic or architecture, escalate the decision to the accountable owner.
 
-Một trao đổi ngắn, hiệu quả thường theo mẫu:
+A concise, effective exchange often follows this template:
 
 ```text
-Quan sát: Đơn pending vẫn đi qua nhánh cộng tiền.
-Tác động: Báo cáo doanh thu cao hơn giá trị đã thanh toán.
-Bằng chứng: Với 1 đơn pending 99.00, tổng tăng thêm 99.00.
-Đề nghị: Chỉ tính status == "paid" và thêm test tương ứng.
-Trạng thái: Blocking đến khi hợp đồng và kiểm thử được đáp ứng.
+Observation: Pending orders still pass through the revenue addition branch.
+Impact: Revenue report is higher than the actually paid amount.
+Evidence: With 1 pending order of 99.00, the total increases erroneously by 99.00.
+Suggestion: Count only status == "paid" and add a corresponding test.
+Status: Blocking until the contract and test are satisfied.
 ```
 
-Thông tin này đủ để tác giả hiểu, thực hiện và chứng minh đã giải quyết.
+This information is enough for the author to understand, implement, and prove the resolution.
 
-## 6. Kiểm chứng thay đổi theo mức rủi ro
+## 6. Verifying changes proportionally to risk
 
-Không phải thay đổi nào cũng cần cùng một mức kiểm thử. Sửa tên biến nội bộ khác với sửa phép tính tiền, quy tắc phân quyền hoặc giao diện cơ sở dữ liệu.
+Not every change needs the same testing depth. Renaming a local variable differs from modifying money calculations, authorization rules, or database interfaces.
 
-| Loại thay đổi | Kiểm chứng phù hợp |
+| Change type | Appropriate verification |
 | --- | --- |
-| Chỉnh cách tổ chức mã nhưng giữ hành vi | Kiểm thử hành vi hiện có, kiểm tra các nơi gọi |
-| Sửa thuật toán hoặc điều kiện nghiệp vụ | Kiểm thử đầu vào điển hình, biên và tái hiện lỗi cũ |
-| Đổi cấu trúc dữ liệu hoặc API | Kiểm thử tương thích giữa bên cung cấp và bên sử dụng, định dạng lỗi |
-| Truy cập dữ liệu, quyền hạn, thông tin nhạy cảm | Kiểm thử quyền truy cập, dữ liệu không hợp lệ, đường lỗi và log |
-| Xử lý bất đồng bộ hoặc nhiều tiến trình | Kiểm thử lặp lại, xung đột cập nhật, tính lặp an toàn và thứ tự xử lý |
-| Thay đổi hiệu năng | Đo trước/sau bằng khối lượng dữ liệu đại diện, theo dõi bộ nhớ và thời gian |
+| Reorganizing code while preserving behavior | Existing behavioral tests, checking call sites |
+| Modifying algorithms or business conditions | Typical inputs, boundary inputs, and reproducing past bugs |
+| Changing data structures or APIs | Compatibility tests between providers and consumers, error formats |
+| Data access, permissions, sensitive info | Access control tests, invalid inputs, error paths, and logs |
+| Asynchronous or multi-process handling | Retries, update contention, idempotency, and processing order |
+| Performance changes | Before/after benchmarks with representative data volume, memory and timing tracking |
 
-**CI** (continuous integration) là cơ chế chạy tự động các bước như xây dựng chương trình, kiểm thử, lint và kiểm tra bảo mật theo cấu hình. CI có thể phát hiện nhiều lỗi sớm nhưng không thay thế việc hiểu yêu cầu và review. Một bộ kiểm thử xanh chỉ nói rằng *các phép kiểm đã chạy* đều đạt, không khẳng định tất cả tình huống đều đúng.
+**CI** (continuous integration) automatically runs steps such as building, testing, linting, and security checks as configured. CI catches many errors early but does not replace understanding requirements or review. A green test suite only means *the checks that ran* passed—not that every scenario is correct.
 
-Một quy trình hoàn thành review nên có: yêu cầu được đối chiếu; các vấn đề blocking đã đóng; các kiểm tra cần thiết đạt; thay đổi giao diện được thông báo; phương án theo dõi/khôi phục được tính đến nếu thay đổi có rủi ro lớn.
+A completed review workflow should ensure: requirements are checked; blocking issues are resolved; required checks pass; interface changes are communicated; and monitoring/rollback plans are considered for high-risk changes.
 
-## 7. Các sai lầm thường gặp và cách tránh
+## 7. Common mistakes and how to avoid them
 
-| Sai lầm | Vì sao gây hại | Thói quen thay thế |
+| Mistake | Why it is harmful | Better habit |
 | --- | --- | --- |
-| Đọc mọi tệp từ đầu mà không có câu hỏi | Tốn thời gian, dễ mất trọng tâm | Bắt đầu từ điểm vào và giả thuyết kiểm chứng |
-| Tin tên hàm hoặc bình luận hơn hành vi | Ý định và hiện thực có thể lệch nhau | Truy vết điều kiện, dữ liệu và kiểm thử |
-| Chỉ xem diff, bỏ qua các nơi gọi | Bỏ sót tác động liên thành phần | Xem hợp đồng và đường phụ thuộc |
-| Chỉ nhận xét định dạng, bỏ sót lỗi logic | Đánh giá sai mức rủi ro | Ưu tiên đúng đắn, bảo mật, dữ liệu, kiểm thử |
-| Nhận xét chung chung hoặc mang tính cá nhân | Khó thực hiện, dễ gây tranh cãi | Gắn vị trí, bằng chứng, hậu quả và đề nghị |
-| Merge ngay khi CI xanh | CI có thể thiếu trường hợp quan trọng | Kết hợp kiểm thử tự động, review và tiêu chí chấp nhận |
-| Sửa xung đột bằng cách chọn một phía | Có thể mất tính năng hoặc làm sai hợp đồng | Hiểu ý định hai phía, xác minh tích hợp |
-| Gộp nhiều công việc không liên quan trong một PR | Khó review, khó tìm nguyên nhân hồi quy | Chia thay đổi thành các bước có phạm vi rõ |
+| Reading every file from top to bottom without a question | Wastes time, easily loses focus | Start from entry points and testable hypotheses |
+| Trusting function names or comments over behavior | Intent and implementation may diverge | Trace conditions, data, and tests |
+| Looking only at the diff, ignoring call sites | Misses cross-component impact | Check contracts and dependency paths |
+| Commenting only on formatting, missing logic bugs | Misjudges risk levels | Prioritize correctness, security, data, and tests |
+| Giving vague or personal comments | Hard to act on, sparks arguments | Include location, evidence, impact, and suggestion |
+| Merging immediately once CI is green | CI may miss crucial scenarios | Combine automated tests, review, and acceptance criteria |
+| Resolving conflicts by blindly choosing one side | May drop features or break contracts | Understand both intents, verify integration |
+| Bundling unrelated tasks in one PR | Hard to review, hard to trace regressions | Split changes into clearly scoped steps |
 
-## 8. Bài tập thực hành
+## 8. Practice exercise
 
-Hãy thực hiện tình huống sau trên giấy hoặc một dự án thử nghiệm:
+Work through the following scenario on paper or in a test project:
 
-**Bối cảnh:** Hàm `total_revenue` ở ví dụ đầu đang được dùng cho báo cáo cuối ngày. Một thành viên thêm trạng thái `refunded` vào dữ liệu đơn hàng. Một thành viên khác đang chỉnh cách hiển thị tổng tiền trên giao diện.
+**Context:** The `total_revenue` function from the first example is used for an end-of-day report. One team member adds a `refunded` status to order data. Another member is updating how total revenue is displayed in the UI.
 
-1. Viết hợp đồng mới: đơn `refunded` cần bị loại hoàn toàn hay trừ giá trị hoàn? Hoàn một phần được biểu diễn thế nào? Ghi rõ điều chưa được quyết định.
-2. Dựng một bảng tối thiểu gồm các ca `paid`, `pending`, `cancelled`, `refunded`, số lượng âm và giá trị cần làm tròn. Ghi đầu ra kỳ vọng theo hợp đồng đã chọn.
-3. Viết hai nhận xét review: một **blocking** có ví dụ tái hiện, một **question** về nghiệp vụ chưa rõ.
-4. Chỉ ra nơi giao diện có thể bị ảnh hưởng nếu kiểu trả về đổi thành `Decimal`; đề xuất kiểm thử tích hợp.
-5. Mô tả thứ tự trao đổi và hợp nhất thay đổi để hai thành viên không dựa trên hai định dạng dữ liệu khác nhau.
+1. Write the updated contract: should `refunded` orders be excluded entirely or have refunded amounts subtracted? How are partial refunds represented? Explicitly note anything undecided.
+2. Build a minimal table covering `paid`, `pending`, `cancelled`, `refunded`, negative quantity, and values requiring rounding. Record expected outputs under the chosen contract.
+3. Write two review comments: one **blocking** with a reproduction example, and one **question** about unclear business logic.
+4. Identify where the UI could be affected if the return type changes to `Decimal`; propose an integration test.
+5. Describe the communication and merge sequence so the two members do not build against two different data formats.
 
-**Tiêu chí tự kiểm:** Người khác có thể đọc hợp đồng, tái hiện lỗi, hiểu vì sao một nhận xét là bắt buộc và xác định các thành phần cần kiểm thử trước khi merge. Nếu còn một quy tắc kinh doanh chưa có câu trả lời, hãy ghi rõ câu hỏi và người cần quyết định thay vì tự suy diễn.
+**Self-check criteria:** Someone else can read the contract, reproduce the bug, understand why a comment is mandatory, and identify components needing verification before merge. If a business rule remains unanswered, record the open question and decision-maker rather than guessing.
 
-## 9. Ghi nhớ khi làm việc với mã của người khác
+## 9. Reminders when working with others' code
 
-Khi nhận một đoạn mã lạ, hãy bắt đầu bằng một câu hỏi và chứng cứ, rồi lần theo dữ liệu, điều kiện và tác dụng phụ. Khi review, tập trung vào việc thay đổi có đáp ứng hợp đồng và không làm hỏng những phần đang phụ thuộc vào nó; diễn đạt nhận xét bằng ví dụ và mức độ ưu tiên. Khi phối hợp, duy trì giao diện thống nhất, thay đổi nhỏ có thể kiểm chứng, và chỉ hợp nhất sau khi những vấn đề quan trọng đã được giải quyết.
+When encountering unfamiliar code, start with a question and evidence, then trace data, conditions, and side effects. During review, focus on whether the change honors its contract without breaking dependents; phrase feedback with concrete examples and clear priority. When collaborating, keep interfaces consistent, make changes small and verifiable, and merge only once critical issues are resolved.
 
-Ba kỹ năng này bổ trợ nhau: **đọc mã** tạo hiểu biết, **review** biến hiểu biết thành phản hồi kiểm chứng được, còn **phối hợp thay đổi** giúp cả nhóm đưa giải pháp vào hệ thống một cách nhất quán.
+These three skills reinforce one another: **code reading** builds understanding, **review** turns understanding into verifiable feedback, and **change coordination** helps the team integrate solutions consistently into the system.

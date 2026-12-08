@@ -1,243 +1,243 @@
-# Lạm dụng tài nguyên, quota và dependency tính phí
+# Resource Abuse, Quotas, and Billable Dependencies
 
-## 1. Vì sao cần kiểm soát tài nguyên ở cấp API?
+## 1. Why Control Resources at the API Level?
 
-Một API có thể xác thực người gọi đúng, dùng HTTPS và vẫn bị khai thác để gây thiệt hại. Kẻ tấn công không nhất thiết phải chiếm tài khoản hay đọc dữ liệu trái phép. Chỉ cần gửi những yêu cầu hợp lệ về mặt cú pháp nhưng buộc hệ thống làm quá nhiều việc: chạy truy vấn lớn, tạo báo cáo nặng, giải nén tệp, gọi dịch vụ AI, gửi SMS, tra cứu địa chỉ hoặc kích hoạt nhiều dịch vụ phía sau.
+An API can authenticate callers properly, use HTTPS, and still be exploited to cause damage. Attackers do not necessarily need to take over an account or read unauthorized data. They only need to send syntactically valid requests that force the system to do too much work: running heavy queries, generating large reports, decompressing files, calling AI services, sending SMS, looking up addresses, or triggering multiple backend services.
 
-Đây là nhóm rủi ro lạm dụng tài nguyên. Hậu quả có thể là:
+This is the resource abuse risk category. Consequences can include:
 
-- CPU, bộ nhớ, kết nối cơ sở dữ liệu hoặc hàng đợi bị chiếm dụng, khiến người dùng bình thường không truy cập được.
-- Hóa đơn tăng do mỗi yêu cầu kích hoạt một hay nhiều dịch vụ tính phí.
-- Một khách hàng hoặc một API key tiêu thụ phần lớn năng lực dùng chung, làm giảm chất lượng dịch vụ của các tenant khác.
-- Hệ thống bên thứ ba bị gọi quá mức, khóa tài khoản tích hợp hoặc áp dụng phụ phí.
-- Các luồng nghiệp vụ bị nghẽn: đơn hàng, thông báo, xử lý tệp, thanh toán hoặc tác vụ nền không hoàn tất đúng hạn.
+- CPU, memory, database connections, or queues becoming exhausted, preventing legitimate users from accessing the service.
+- Bills spiking because each request triggers one or more billable services.
+- One customer or one API key consuming most of the shared capacity, degrading service quality for other tenants.
+- Third-party systems being over-called, suspending the integration account or charging overage fees.
+- Business workflows getting backed up: orders, notifications, file processing, payments, or background jobs failing to complete on time.
 
-Giới hạn tài nguyên vì thế là một phần của bảo mật API và bảo vệ nghiệp vụ. Nó cần được thiết kế theo endpoint, danh tính, đối tượng dữ liệu và chi phí thực tế của thao tác. Một giới hạn chung kiểu “mỗi IP được gọi 100 lần mỗi phút” thường không đủ: một yêu cầu tìm kiếm có thể rẻ, trong khi một yêu cầu xuất báo cáo có thể tạo hàng nghìn truy vấn và nhiều lần gọi dịch vụ tính phí.
+Resource limiting is therefore part of API security and business protection. It must be designed per endpoint, identity, data object, and actual operation cost. A generic limit like "each IP may call 100 times per minute" is usually insufficient: a search request might be cheap, whereas a report export request might trigger thousands of queries and multiple billable service calls.
 
-## 2. Phân biệt rate limit, quota, budget và concurrency limit
+## 2. Distinguishing Rate Limits, Quotas, Budgets, and Concurrency Limits
 
-Các khái niệm này liên quan nhưng giải quyết những vấn đề khác nhau.
+These concepts are related but solve different problems.
 
-| Cơ chế | Câu hỏi được trả lời | Ví dụ |
+| Mechanism | Question Answered | Example |
 |---|---|---|
-| Rate limit | Trong một khoảng thời gian ngắn, một chủ thể được gửi bao nhiêu yêu cầu? | Tối đa 20 yêu cầu/giây, cho phép burst ngắn |
-| Quota | Trong một chu kỳ, chủ thể được dùng tổng cộng bao nhiêu đơn vị? | 500 lần xuất báo cáo/tháng |
-| Budget / spending limit | Có thể phát sinh tối đa bao nhiêu chi phí? | Tối đa 50 USD chi phí nhà cung cấp mỗi ngày cho một tenant |
-| Concurrency limit | Có bao nhiêu thao tác được chạy đồng thời? | Tối đa 3 tác vụ xuất dữ liệu đang xử lý |
-| Capacity limit | Một thao tác được phép tiêu thụ tối đa bao nhiêu tài nguyên? | Tệp tải lên tối đa 10 MB, truy vấn tối đa 5.000 dòng |
+| Rate limit | Within a short window, how many requests can a principal send? | Maximum 20 requests/second, allowing a short burst |
+| Quota | Within a billing/time cycle, how many total units can a principal consume? | 500 report exports/month |
+| Budget / spending limit | What is the maximum monetary cost that can be incurred? | Maximum 50 USD in vendor costs per day per tenant |
+| Concurrency limit | How many operations can run simultaneously? | Maximum 3 data export jobs processing concurrently |
+| Capacity limit | How many resources can a single operation consume at most? | Uploaded file max 10 MB, query max 5,000 rows |
 
-Các con số trong ví dụ chỉ minh họa cách diễn đạt chính sách; giới hạn thực tế phải dựa trên năng lực hệ thống, hợp đồng dịch vụ và mô hình kinh doanh.
+Numbers in the examples only illustrate how to express policies; actual limits must be based on system capacity, service contracts, and business models.
 
-Rate limit bảo vệ hệ thống trước lưu lượng dồn dập. Quota kiểm soát mức sử dụng tích lũy. Budget bảo vệ chi phí tiền tệ, đặc biệt khi phụ thuộc nhà cung cấp tính phí theo lượt gọi, dung lượng, thời gian xử lý hoặc token. Concurrency limit ngăn nhiều công việc nặng cùng chiếm tài nguyên tại một thời điểm. Capacity limit chặn một yêu cầu đơn lẻ có kích thước hoặc độ phức tạp quá lớn.
+Rate limits protect the system against traffic spikes. Quotas control cumulative usage. Budgets protect monetary costs, especially when depending on providers billed per call, volume, processing time, or tokens. Concurrency limits prevent multiple heavy tasks from occupying resources at the same time. Capacity limits block a single request whose size or complexity is excessive.
 
-Một endpoint có rủi ro cao thường cần kết hợp nhiều cơ chế. Ví dụ, endpoint tạo bản tóm tắt bằng mô hình AI có thể giới hạn số yêu cầu mỗi phút, số tài liệu mỗi ngày, số tác vụ chạy đồng thời, độ dài đầu vào và tổng ngân sách của tenant.
+A high-risk endpoint often needs a combination of mechanisms. For example, an endpoint generating summaries via an AI model can limit requests per minute, documents per day, concurrent jobs, input length, and total tenant budget.
 
-## 3. Xác định đúng chủ thể và phạm vi áp dụng
+## 3. Identifying the Right Subject and Enforcement Scope
 
-Trước khi đặt một con số giới hạn, cần xác định ai đang tiêu thụ tài nguyên và tài nguyên nào đang được chia sẻ. Các khóa giới hạn thường gặp gồm:
+Before setting a numeric limit, identify who is consuming resources and which resources are shared. Common limit keys include:
 
-- **Tenant hoặc tổ chức:** phù hợp với quota hợp đồng, ngân sách và công bằng giữa khách hàng.
-- **Tài khoản người dùng:** kiểm soát mức sử dụng của từng người trong một tổ chức.
-- **API key hoặc client:** kiểm soát ứng dụng tích hợp và thông tin xác thực riêng.
-- **Địa chỉ IP hoặc dải mạng:** hữu ích cho lưu lượng chưa xác thực và lớp phòng vệ ở biên.
-- **Đối tượng nghiệp vụ:** giới hạn số lần thao tác trên một dự án, đơn hàng, hộp thư hoặc tài nguyên cụ thể.
-- **Endpoint và nhóm thao tác:** phân biệt API đọc nhẹ với API tìm kiếm, xuất dữ liệu, gửi thông báo hoặc xử lý AI.
-- **Nhà cung cấp hoặc tài khoản dependency:** bảo vệ hạn mức và ngân sách của dịch vụ bên ngoài.
+- **Tenant or organization:** suited for contractual quotas, budgets, and fairness across customers.
+- **User account:** controls usage per individual within an organization.
+- **API key or client:** controls integrated applications and individual credentials.
+- **IP address or network range:** useful for unauthenticated traffic and edge defense layers.
+- **Business object:** limits the number of operations on a specific project, order, mailbox, or resource.
+- **Endpoint and operation group:** distinguishes lightweight read APIs from search, export, notification, or AI-processing APIs.
+- **Provider or dependency account:** protects the quota and budget of external services.
 
-Không nên chỉ dựa vào IP. Nhiều người dùng hợp lệ có thể cùng đi qua NAT, proxy doanh nghiệp hoặc mạng di động; ngược lại, một tác nhân có thể đổi IP. IPv6 cũng khiến việc gom nhóm theo địa chỉ cần được cân nhắc cẩn thận. Với API đã xác thực, tenant, user và client thường là các khóa quan trọng hơn. IP nên là một tín hiệu bổ sung, đặc biệt ở lớp chống bot và bảo vệ trước xác thực.
+Do not rely solely on IP. Many legitimate users may share NAT, corporate proxies, or mobile carrier networks; conversely, one actor can rotate IPs. IPv6 also requires careful consideration when grouping by address. For authenticated APIs, tenant, user, and client are usually more important keys. IP should be a supplementary signal, especially in anti-bot and pre-authentication protection layers.
 
-Không nên chỉ dựa vào API key nếu nhiều người hoặc nhiều tenant dùng chung một key. Khi đó, một khách hàng có thể tiêu thụ hết hạn mức của người khác. Cần xác định danh tính nghiệp vụ từ thông tin đã được xác thực và kiểm tra quyền truy cập đối tượng trước khi cho phép thao tác. Không tin tenant ID, user ID hay owner ID do client tự gửi nếu server chưa đối chiếu với principal đã xác thực.
+Do not rely solely on API keys if multiple users or tenants share a single key. In that case, one customer can exhaust another's quota. Resolve business identity from authenticated credentials and verify object access permissions before allowing operations. Never trust client-sent tenant IDs, user IDs, or owner IDs unless the server cross-checks them against the authenticated principal.
 
-Một chính sách tốt có thể áp dụng đồng thời nhiều chiều: giới hạn tổng theo tenant, giới hạn riêng theo user, giới hạn burst theo client và giới hạn năng lực toàn hệ thống. Điều này giúp vừa công bằng giữa khách hàng vừa ngăn một người dùng trong cùng tổ chức tiêu thụ toàn bộ quota của tổ chức.
+A sound policy can apply multiple dimensions simultaneously: an overall tenant cap, a per-user cap, a per-client burst limit, and a system-wide capacity limit. This ensures fairness between customers while preventing a single user within an organization from consuming the organization's entire quota.
 
-## 4. Lập bản đồ tài nguyên và chi phí theo endpoint
+## 4. Mapping Resources and Costs per Endpoint
 
-Hãy liệt kê các endpoint và mô tả công việc thực tế mà mỗi endpoint kích hoạt. Không đánh giá độ đắt chỉ dựa trên số byte request hoặc số HTTP call.
+List endpoints and describe the actual work each endpoint triggers. Do not judge expense solely by request byte size or HTTP call count.
 
-| Nhóm endpoint | Tài nguyên cần đo | Biện pháp thường cần |
+| Endpoint Group | Resources to Measure | Measures Typically Needed |
 |---|---|---|
-| Đọc danh sách, tìm kiếm | Số dòng quét, độ sâu lọc, thời gian truy vấn, kích thước phản hồi | Pagination có giới hạn, timeout, giới hạn độ phức tạp |
-| Xuất báo cáo, tải dữ liệu | CPU, bộ nhớ, số dòng, dung lượng lưu trữ và băng thông | Hàng đợi, giới hạn kích thước, concurrency và quota |
-| Tải lên, giải nén tệp | Byte truyền, kích thước sau giải nén, số entry, thời gian quét | Giới hạn kích thước, kiểm tra định dạng, giới hạn giải nén |
-| Gửi email, SMS, thông báo | Số lần gửi, giá nhà cung cấp, giới hạn tài khoản | Quota theo tenant/người nhận, chống gửi lặp, budget |
-| Gọi AI hoặc dịch vụ tính phí | Token, số ảnh/tệp, thời gian xử lý, số lần gọi | Giới hạn đầu vào/đầu ra, weighted quota, budget |
-| Tạo tác vụ nền | Độ dài hàng đợi, thời gian chạy, số worker và số lần retry | Admission control, concurrency, timeout, retry budget |
-| Thanh toán hoặc thao tác có tác động tiền | Số giao dịch, số lần thử, chi phí xử lý | Idempotency, giới hạn nghiệp vụ, phát hiện bất thường |
+| List reads, search | Rows scanned, filter depth, query duration, response size | Bounded pagination, timeouts, complexity limits |
+| Report export, data download | CPU, memory, row count, storage size, and bandwidth | Queues, size limits, concurrency, and quotas |
+| File upload, decompression | Bytes transferred, decompressed size, entry count, scan duration | Size limits, format validation, decompression limits |
+| Email, SMS, notification sending | Send count, provider price, account limits | Per-tenant/per-recipient quotas, deduplication, budgets |
+| AI or billable service calls | Tokens, image/file count, processing time, call count | Input/output limits, weighted quotas, budgets |
+| Background job creation | Queue depth, execution time, worker count, and retry count | Admission control, concurrency, timeouts, retry budgets |
+| Payments or financial operations | Transaction count, attempt count, processing cost | Idempotency, business limits, anomaly detection |
 
-Với mỗi endpoint, ghi rõ:
+For each endpoint, document:
 
-1. Ai được gọi và đối tượng nào họ được phép thao tác?
-2. Một yêu cầu có thể kích hoạt bao nhiêu truy vấn, tác vụ nền hoặc lời gọi dependency?
-3. Có giới hạn kích thước, số lượng, độ sâu, thời gian và mức đồng thời chưa?
-4. Chi phí tăng tuyến tính hay có thể tăng theo cấp số nhân khi đầu vào lớn?
-5. Có thể cache, gom lô, trì hoãn hoặc từ chối sớm thao tác không?
-6. Khi dependency chậm hoặc hết hạn mức, hệ thống sẽ dừng, xếp hàng hay thử lại?
+1. Who is allowed to call it and which objects may they operate on?
+2. How many queries, background jobs, or dependency calls can one request trigger?
+3. Are size, count, depth, duration, and concurrency limits in place?
+4. Does cost grow linearly or can it grow exponentially with large inputs?
+5. Can operations be cached, batched, deferred, or rejected early?
+6. When a dependency is slow or out of quota, will the system fail fast, queue, or retry?
 
-Đặc biệt chú ý các dạng khuếch đại: một request tạo ra hàng trăm truy vấn; một bản ghi kích hoạt nhiều thông báo; một URL do người dùng cung cấp khiến server tải nhiều tài nguyên; hoặc một lần retry ở nhiều tầng nhân số lần gọi. Đo chi phí ở phía server và dependency adapter, không chỉ đếm request tại API gateway.
+Pay special attention to amplification patterns: one request generating hundreds of queries; one record triggering multiple notifications; a user-supplied URL causing the server to fetch large resources; or retries across multiple layers multiplying call counts. Measure costs at the server and dependency adapters, not just by counting requests at the API gateway.
 
-## 5. Chọn thuật toán giới hạn phù hợp
+## 5. Choosing the Right Limiting Algorithm
 
-### 5.1 Fixed window
+### 5.1 Fixed Window
 
-Fixed window đếm số yêu cầu trong từng cửa sổ cố định, ví dụ từ 10:00 đến 10:01. Cách này dễ triển khai và tiết kiệm bộ nhớ. Tuy nhiên, người gọi có thể gửi gần hết hạn mức ở cuối cửa sổ rồi gửi tiếp ngay đầu cửa sổ kế tiếp. Nếu giới hạn là 60 yêu cầu/phút, một chủ thể có thể gửi gần 120 yêu cầu trong một khoảng thời gian rất ngắn quanh ranh giới hai phút.
+Fixed window counts requests within fixed intervals, such as 10:00 to 10:01. It is simple to implement and memory-efficient. However, callers can send nearly the entire limit at the end of one window and immediately send more at the start of the next. If the limit is 60 requests/minute, one subject could send nearly 120 requests in a very short span across the two-minute boundary.
 
-### 5.2 Sliding log và sliding window counter
+### 5.2 Sliding Log and Sliding Window Counter
 
-Sliding log lưu thời điểm từng yêu cầu rồi đếm các yêu cầu trong khoảng thời gian trượt. Nó chính xác nhưng cần lưu và dọn nhiều mốc thời gian. Sliding window counter kết hợp bộ đếm cửa sổ hiện tại với cửa sổ trước đó để ước lượng số yêu cầu trong khoảng trượt; nó tiết kiệm hơn nhưng có sai số nhỏ.
+Sliding log records timestamps of each request and counts requests within a rolling time span. It is accurate but requires storing and pruning many timestamps. Sliding window counter combines the current window counter with the previous window's counter to estimate requests in the rolling span; it is more efficient with a small approximation error.
 
-### 5.3 Token bucket
+### 5.3 Token Bucket
 
-Token bucket phù hợp khi muốn giới hạn tốc độ trung bình nhưng vẫn cho phép burst ngắn. Bucket được nạp token theo tốc độ cố định đến một dung lượng tối đa. Mỗi yêu cầu tiêu thụ một hoặc nhiều token. Nếu không đủ token, yêu cầu bị từ chối hoặc trì hoãn.
+Token bucket is suitable when you want to cap average rate while still allowing short bursts. The bucket is refilled with tokens at a fixed rate up to a maximum capacity. Each request consumes one or more tokens. If there are not enough tokens, the request is rejected or delayed.
 
-Ví dụ: bucket có dung lượng 30 token và được nạp 10 token mỗi giây. Một client có thể gửi nhanh tối đa 30 yêu cầu khi bucket đầy; về lâu dài tốc độ trung bình không vượt quá mức nạp. Với endpoint đắt, mỗi yêu cầu có thể tiêu thụ số token theo trọng số thay vì luôn là một token.
+For example: a bucket has a capacity of 30 tokens and refills at 10 tokens per second. A client can quickly send up to 30 requests when the bucket is full; over the long run, the average rate does not exceed the refill rate. For expensive endpoints, each request can consume a weighted number of tokens rather than always one token.
 
-### 5.4 Leaky bucket và giới hạn đồng thời
+### 5.4 Leaky Bucket and Concurrency Limits
 
-Leaky bucket đưa công việc vào hàng đợi và xử lý với tốc độ ổn định. Nó hữu ích khi cần làm phẳng lưu lượng, nhưng hàng đợi phải có giới hạn. Hàng đợi không giới hạn chỉ chuyển tình trạng quá tải từ API sang bộ nhớ và thời gian chờ.
+Leaky bucket queues work and processes it at a steady rate. It helps smooth traffic, but the queue must be bounded. An unbounded queue merely shifts overload from the API into memory exhaustion and timeouts.
 
-Semaphore hoặc bộ đếm concurrency giới hạn số công việc đang chạy cùng lúc. Đây là biện pháp quan trọng với truy vấn lớn, xuất tệp, xử lý ảnh và gọi dependency chậm. Nên có cả giới hạn theo tenant lẫn giới hạn toàn hệ thống để một tenant không chiếm toàn bộ worker.
+Semaphores or concurrency counters limit how many jobs run simultaneously. This is an important safeguard for large queries, file exports, image processing, and slow dependency calls. Maintain both per-tenant limits and global system limits so one tenant cannot occupy all workers.
 
-### 5.5 Quota tích lũy và budget
+### 5.5 Cumulative Quotas and Budgets
 
-Quota theo ngày, tháng hoặc chu kỳ hợp đồng cần bộ đếm tích lũy. Với thao tác có chi phí biến thiên, không nên chỉ trừ một đơn vị cho mọi yêu cầu. Hãy ước tính mức tiêu thụ theo đầu vào, độ phức tạp hoặc số token; sau khi xử lý, đối soát với mức dùng thực tế.
+Daily, monthly, or contract-cycle quotas require cumulative counters. For operations with variable costs, do not deduct just one unit per request. Estimate consumption from inputs, complexity, or token counts; after processing, reconcile with actual usage.
 
-Với thao tác tốn phí, quy trình an toàn thường là **ước tính → giữ chỗ → thực hiện → quyết toán**:
+For billable operations, the safe workflow is typically **estimate → reserve → execute → settle**:
 
-1. Xác định principal, tenant, đối tượng và chính sách áp dụng.
-2. Ước tính mức tiêu thụ tối đa hoặc hợp lý từ đầu vào đã được xác thực và kiểm tra.
-3. Giữ chỗ quota/budget một cách nguyên tử trước khi gọi dependency.
-4. Thực hiện thao tác với timeout, giới hạn đầu ra và idempotency phù hợp.
-5. Ghi nhận mức sử dụng thực tế; hoàn lại phần giữ chỗ thừa nếu chính sách cho phép.
-6. Nếu thất bại, quyết định rõ trường hợp nào được hoàn quota. Không tự động hoàn mọi lỗi nếu nhà cung cấp vẫn tính phí cho yêu cầu đã nhận.
+1. Identify principal, tenant, object, and applicable policy.
+2. Estimate maximum or reasonable consumption from validated and checked inputs.
+3. Atomically reserve quota/budget before calling the dependency.
+4. Execute the operation with appropriate timeouts, output limits, and idempotency.
+5. Record actual usage; release excess reservation if policy allows.
+6. On failure, explicitly decide which cases refund quota. Do not automatically refund all errors if the provider still bills for received requests.
 
-Giữ chỗ giúp tránh nhiều request đồng thời cùng đọc một số dư rồi cùng tiêu vượt hạn mức. Việc quyết toán phải có mã giao dịch hoặc idempotency key để không ghi nhận chi phí hai lần khi callback hay retry được gửi lặp.
+Reserving prevents multiple concurrent requests from reading the same balance and overspending past the limit. Settlement must use a transaction ID or idempotency key so costs are not recorded twice when callbacks or retries arrive repeatedly.
 
-## 6. Thiết kế enforcement an toàn trong hệ thống phân tán
+## 6. Designing Safe Enforcement in Distributed Systems
 
-### 6.1 Đặt kiểm soát ở nhiều lớp
+### 6.1 Placing Controls at Multiple Layers
 
-- **API gateway:** chặn lưu lượng bất thường sớm, áp dụng giới hạn IP/client và giới hạn kích thước cơ bản.
-- **Application service:** áp dụng chính sách theo tenant, user, vai trò, đối tượng và nghiệp vụ. Đây là nơi có đủ ngữ cảnh để quyết định quota có ý nghĩa.
-- **Dependency adapter:** giới hạn số lần gọi, timeout, kích thước đầu vào/đầu ra và ngân sách theo từng nhà cung cấp.
-- **Worker và queue:** kiểm soát độ dài hàng đợi, concurrency, thời gian chạy, retry và công bằng giữa tenant.
-- **Hạ tầng:** giới hạn kết nối, CPU, bộ nhớ, dung lượng lưu trữ, egress và ngân sách tài nguyên cloud.
+- **API gateway:** block abnormal traffic early, apply IP/client limits and basic size limits.
+- **Application service:** enforce policies by tenant, user, role, object, and business context. This is where enough context exists for meaningful quota decisions.
+- **Dependency adapter:** limit call counts, timeouts, input/output sizes, and budgets per provider.
+- **Workers and queues:** control queue length, concurrency, run duration, retries, and cross-tenant fairness.
+- **Infrastructure:** limit connections, CPU, memory, storage capacity, egress, and cloud resource budgets.
 
-Các lớp phải thống nhất chính sách và không tạo đường vòng. Nếu gateway giới hạn nhưng endpoint nội bộ có thể bị gọi trực tiếp từ mạng khác, giới hạn có thể bị bỏ qua. Nếu application service kiểm tra quota nhưng worker không giới hạn concurrency, hàng đợi vẫn có thể làm cạn tài nguyên.
+Layers must enforce consistent policies and leave no bypass paths. If the gateway enforces limits but internal endpoints can be called directly from another network, limits can be bypassed. If the application service checks quotas but workers lack concurrency limits, queues can still exhaust resources.
 
-### 6.2 Cập nhật bộ đếm nguyên tử
+### 6.2 Atomic Counter Updates
 
-Trong môi trường nhiều instance, thao tác đọc số dư rồi ghi số dư mới không an toàn. Hai instance có thể cùng thấy còn một đơn vị quota và cùng chấp nhận yêu cầu. Dùng thao tác nguyên tử ở kho dữ liệu phù hợp: transaction với điều kiện cập nhật, atomic increment có kiểm tra ngưỡng, hoặc script nguyên tử trên hệ thống lưu trữ bộ đếm.
+In multi-instance environments, reading a balance and then writing the new balance is unsafe. Two instances can both see one remaining unit of quota and both accept a request. Use atomic operations in an appropriate data store: transactions with conditional updates, atomic increments with threshold checks, or atomic scripts on the counter store.
 
-Ví dụ logic giữ chỗ quota:
+Example quota reservation logic:
 
 ~~~text
 BEGIN TRANSACTION
-  đọc quota của tenant và chu kỳ hiện tại
-  nếu used + reserved + requested > limit:
-      ROLLBACK và từ chối
-  ngược lại:
+  read tenant quota and current cycle
+  if used + reserved + requested > limit:
+      ROLLBACK and reject
+  else:
       reserved = reserved + requested
-      ghi reservation_id duy nhất
+      record unique reservation_id
 COMMIT
 ~~~
 
-Đây là mô tả logic, không phải cú pháp SQL dùng trực tiếp. Cần bảo đảm việc kiểm tra và tăng bộ đếm nằm trong cùng transaction hoặc một thao tác nguyên tử tương đương. Khi dùng cache phân tán, phải xác định hành vi khi key hết hạn, node lỗi, đồng hồ lệch và dữ liệu phục hồi.
+This is a logical description, not direct SQL syntax. Ensure the check and counter increment occur within the same transaction or an equivalent atomic operation. When using distributed caches, define behavior for key expiration, node failures, clock skew, and data recovery.
 
-Không dùng số liệu phân tích có độ trễ làm nguồn quyết định quota tức thời. Dữ liệu analytics có thể tổng hợp bất đồng bộ; enforcement cần nguồn dữ liệu có tính nhất quán đủ mạnh cho chính sách đang áp dụng.
+Do not use delayed analytics metrics as the source for real-time quota decisions. Analytics data may be aggregated asynchronously; enforcement requires a data source with strong enough consistency for the policy being applied.
 
-### 6.3 Xác định hành vi khi bộ giới hạn lỗi
+### 6.3 Defining Behavior When the Limiter Fails
 
-Fail-open cho phép yêu cầu đi qua khi hệ thống quota lỗi; fail-closed từ chối yêu cầu. Không có lựa chọn duy nhất đúng cho mọi endpoint:
+Fail-open lets requests pass when the quota system fails; fail-closed rejects requests. There is no single choice right for every endpoint:
 
-- Với thao tác rẻ, ít rủi ro và cần tính sẵn sàng cao, có thể dùng hạn mức cục bộ dự phòng trong thời gian ngắn.
-- Với thao tác tạo chi phí lớn, gửi thông báo hàng loạt hoặc làm thay đổi trạng thái quan trọng, nên từ chối có kiểm soát hoặc đưa vào hàng đợi giới hạn khi không thể xác minh hạn mức.
-- Với giới hạn bảo vệ năng lực toàn hệ thống, cần cơ chế dự phòng để lỗi của dịch vụ quota không khiến toàn bộ bảo vệ biến mất.
+- For cheap, low-risk operations requiring high availability, short-term local fallback limits can be used.
+- For operations incurring high costs, sending bulk notifications, or modifying critical state, reject cleanly or route to a bounded queue when limits cannot be verified.
+- For limits protecting overall system capacity, maintain fallback mechanisms so a quota service outage does not eliminate all protection.
 
-Quyết định phải được ghi thành chính sách cho từng nhóm endpoint, có timeout và giới hạn chờ rõ ràng. Không để request chờ vô hạn chỉ vì dịch vụ quota không phản hồi.
+Decisions must be documented as policies per endpoint group, with explicit timeouts and wait bounds. Never let requests hang indefinitely just because the quota service is unresponsive.
 
-## 7. Kiểm soát dependency tính phí
+## 7. Controlling Billable Dependencies
 
-Dependency tính phí bao gồm dịch vụ AI, SMS/email, bản đồ, tìm kiếm, xác minh danh tính, xử lý tệp, lưu trữ, thanh toán và API dữ liệu bên ngoài. Rủi ro xuất hiện khi một endpoint cho phép người gọi kiểm soát số lần gọi, kích thước đầu vào hoặc số lượng kết quả mà server gửi tới nhà cung cấp.
+Billable dependencies include AI services, SMS/email, maps, search, identity verification, file processing, storage, payments, and external data APIs. Risk arises when an endpoint lets callers control call counts, input sizes, or result counts that the server sends to the provider.
 
-### 7.1 Tính chi phí khuếch đại
+### 7.1 Calculating Cost Amplification
 
-Giả sử một API nhận 1.000 yêu cầu. Mỗi yêu cầu gọi ba lần một dịch vụ bên ngoài; mỗi lần có giá 0,002 USD. Chi phí biến đổi ước tính là:
-
-\[
-1.000 \times 3 \times 0,002 = 6\ \text{USD}
-\]
-
-Nếu một lỗi thiết kế khiến mỗi request gọi 30 lần, chi phí tăng lên 60 USD với cùng số request đầu vào. Con số thực tế còn có thể phụ thuộc kích thước dữ liệu, token, thời gian xử lý, retry và giá theo bậc. Vì vậy, cần theo dõi cả request đầu vào lẫn số lần gọi và mức tiêu thụ ở dependency.
-
-Một mô hình đơn giản để lập ngân sách:
+Suppose an API receives 1,000 requests. Each request calls an external service three times; each call costs 0.002 USD. Estimated variable cost is:
 
 \[
-\text{Chi phí dự kiến}
-= \text{số request}
-\times \text{số lần gọi trung bình mỗi request}
-\times \text{chi phí trung bình mỗi lần gọi}
+1,000 \times 3 \times 0.002 = 6\ \text{USD}
 \]
 
-Với dịch vụ tính theo token hoặc dung lượng, thay “chi phí trung bình mỗi lần gọi” bằng mô hình tính phí tương ứng và đo đầu vào/đầu ra riêng.
+If a design flaw causes each request to call 30 times, cost rises to 60 USD for the same incoming request volume. Actual figures may also depend on data size, tokens, processing duration, retries, and tiered pricing. Therefore, monitor both incoming requests and dependency call counts and consumption.
 
-### 7.2 Giảm số lần gọi và giới hạn đầu vào
+A simple budgeting model:
 
-- Cache kết quả có thể tái sử dụng; xác định TTL, phạm vi tenant và quy tắc làm mới để tránh trả nhầm dữ liệu giữa khách hàng.
-- Gộp nhiều thao tác thành batch khi nhà cung cấp hỗ trợ và khi việc gộp không làm lộ dữ liệu giữa tenant.
-- Khử trùng lặp các yêu cầu giống nhau đang chạy; nhiều request đồng thời có thể cùng chờ một kết quả thay vì gọi nhà cung cấp nhiều lần.
-- Giới hạn kích thước prompt, số tài liệu, số ảnh, số trang, số người nhận, số địa chỉ và số kết quả.
-- Đặt giới hạn đầu ra; một request không được phép yêu cầu nhà cung cấp tạo kết quả không giới hạn.
-- Dùng model hoặc gói dịch vụ phù hợp với mức chất lượng cần thiết; không mặc định chuyển mọi yêu cầu sang lựa chọn đắt nhất.
-- Tách thao tác đồng bộ khỏi tác vụ dài. Trả mã tác vụ để client truy vấn trạng thái, thay vì giữ kết nối mở trong thời gian dài.
+\[
+\text{Expected cost}
+= \text{request count}
+\times \text{average calls per request}
+\times \text{average cost per call}
+\]
 
-Cache phải có khóa phù hợp với quyền truy cập và ngữ cảnh dữ liệu. Không dùng cache dùng chung chỉ theo URL hoặc prompt nếu kết quả có thể chứa dữ liệu riêng của tenant hay người dùng.
+For services billed by tokens or volume, replace "average cost per call" with the corresponding billing model and measure inputs/outputs separately.
 
-### 7.3 Timeout, retry và circuit breaker
+### 7.2 Reducing Call Counts and Bounding Inputs
 
-Retry giúp phục hồi lỗi tạm thời nhưng cũng có thể nhân chi phí và tạo retry storm. Cần:
+- Cache reusable results; define TTL, tenant scope, and refresh rules to avoid serving one customer's data to another.
+- Batch multiple operations when the provider supports it and when batching does not leak data across tenants.
+- Deduplicate identical in-flight requests; multiple concurrent requests can await a single result instead of calling the provider repeatedly.
+- Limit prompt size, document count, image count, page count, recipient count, address count, and result count.
+- Cap output size; one request must not ask a provider to generate unbounded output.
+- Use the model or service tier suited to the required quality; do not route every request to the most expensive option by default.
+- Decouple synchronous operations from long-running jobs. Return a job ID for the client to poll status rather than holding connections open for long periods.
 
-- Chỉ retry lỗi tạm thời có khả năng phục hồi; không retry lỗi xác thực, dữ liệu không hợp lệ hoặc quota đã hết.
-- Giới hạn số lần retry, tổng thời gian retry và tổng ngân sách retry cho mỗi request hoặc tác vụ.
-- Dùng exponential backoff kèm jitter để nhiều instance không thử lại cùng thời điểm.
-- Tôn trọng Retry-After của nhà cung cấp nếu có, đồng thời vẫn áp dụng giới hạn retry nội bộ.
-- Đặt timeout kết nối và timeout toàn thao tác; timeout ở client không có nghĩa nhà cung cấp đã hủy công việc.
-- Dùng circuit breaker để tạm ngừng gọi dependency đang lỗi liên tục, tránh làm cạn connection pool và chi phí vô ích.
-- Dùng bulkhead hoặc pool riêng để sự cố của một dependency không chiếm hết tài nguyên phục vụ các luồng khác.
+Caches must be keyed appropriately for access permissions and data context. Do not use a shared cache keyed only by URL or prompt if results could contain tenant-specific or user-specific data.
 
-Chỉ retry thao tác có ngữ nghĩa an toàn. Với thao tác tạo giao dịch, gửi tin nhắn hoặc tạo tài nguyên, dùng idempotency key và cơ chế đối soát để tránh tác động lặp. Nếu nhà cung cấp không hỗ trợ idempotency, cần lưu trạng thái yêu cầu và xử lý tình huống không rõ kết quả sau timeout trước khi gửi lại.
+### 7.3 Timeouts, Retries, and Circuit Breakers
 
-### 7.4 Bảo vệ đường gọi URL do người dùng cung cấp
+Retries help recover from transient errors but can also multiply costs and trigger retry storms. You should:
 
-Một endpoint tải ảnh, xem trước liên kết hoặc nhập dữ liệu từ URL có thể biến server thành công cụ gọi mạng và tiêu thụ băng thông, CPU hoặc dịch vụ tính phí. Chỉ cho phép scheme và đích đến cần thiết; ưu tiên danh sách host cho phép. Chặn địa chỉ loopback, private, link-local và metadata của cloud; kiểm tra lại địa chỉ sau phân giải DNS và tại thời điểm kết nối để hạn chế DNS rebinding. Giới hạn redirect, thời gian, số byte tải về và loại nội dung; kiểm soát egress ở tầng mạng.
+- Retry only recoverable transient errors; do not retry authentication failures, invalid inputs, or exhausted quotas.
+- Cap retry attempts, total retry duration, and overall retry budget per request or job.
+- Use exponential backoff with jitter so multiple instances do not retry simultaneously.
+- Honor the provider's `Retry-After` if present, while still enforcing internal retry limits.
+- Set connection timeouts and overall operation timeouts; a client timeout does not mean the provider canceled the work.
+- Use circuit breakers to temporarily halt calls to a consistently failing dependency, avoiding connection pool exhaustion and wasted cost.
+- Use bulkheads or separate pools so an outage in one dependency does not consume all resources serving other flows.
 
-Không chỉ kiểm tra chuỗi URL ban đầu rồi tin mọi redirect. Không cho phép URL tùy ý quyết định nơi server kết nối. Đây vừa là kiểm soát SSRF vừa là kiểm soát tài nguyên và chi phí dependency.
+Retry only operations with safe semantics. For operations that create transactions, send messages, or create resources, use idempotency keys and reconciliation mechanisms to prevent duplicate effects. If the provider does not support idempotency, persist request state and resolve ambiguous timeout outcomes before resending.
 
-## 8. Giới hạn kích thước và độ phức tạp của yêu cầu
+### 7.4 Protecting User-Supplied URL Outbound Calls
 
-Rate limit không thể thay thế giới hạn trên từng request. Một request duy nhất vẫn có thể làm cạn tài nguyên nếu đầu vào quá lớn hoặc biểu thức truy vấn quá phức tạp.
+An endpoint that fetches images, previews links, or imports data from a URL can turn the server into a network-calling tool consuming bandwidth, CPU, or billable services. Allow only required schemes and destinations; prefer an allowlist of permitted hosts. Block loopback, private, link-local, and cloud metadata addresses; re-validate addresses after DNS resolution and at connection time to mitigate DNS rebinding. Limit redirects, timeouts, downloaded bytes, and content types; enforce egress controls at the network layer.
 
-Với API danh sách và tìm kiếm:
+Do not merely check the initial URL string and then trust every redirect. Do not allow arbitrary URLs to dictate where the server connects. This serves both as SSRF control and as resource/dependency-cost control.
 
-- Giới hạn page size tối đa; không cho phép client yêu cầu toàn bộ dữ liệu bằng một tham số limit rất lớn.
-- Ưu tiên cursor pagination cho tập dữ liệu lớn hoặc thay đổi liên tục.
-- Giới hạn số bộ lọc, độ sâu quan hệ, số trường sắp xếp và thời gian truy vấn.
-- Kiểm soát GraphQL query depth, complexity, alias và số lượng node; giới hạn cả batch request.
-- Đặt timeout ở tầng ứng dụng và cơ sở dữ liệu; hủy công việc khi client ngắt kết nối nếu an toàn.
+## 8. Limiting Request Size and Complexity
 
-Với upload và xử lý tệp:
+Rate limits cannot substitute for per-request limits. A single request can still exhaust resources if the input is too large or the query expression is too complex.
 
-- Giới hạn byte nhận được và dung lượng sau giải nén; tệp nén nhỏ có thể bung ra rất lớn.
-- Giới hạn số entry trong archive, độ sâu thư mục, kích thước ảnh theo pixel và thời gian giải mã.
-- Kiểm tra loại nội dung thực tế, không chỉ tin phần mở rộng hoặc Content-Type do client gửi.
-- Xử lý theo luồng khi có thể; tránh đọc toàn bộ tệp lớn vào bộ nhớ.
-- Đưa quét virus hoặc chuyển đổi tệp vào worker có concurrency và timeout riêng.
-- Áp dụng quota lưu trữ, thời gian lưu và giới hạn tải xuống/egress.
+For list and search APIs:
 
-Với biểu thức tìm kiếm, bộ lọc và nội dung do người dùng cung cấp, tránh các thao tác có độ phức tạp không giới hạn, chẳng hạn regular expression dễ gây catastrophic backtracking. Nên giới hạn độ dài đầu vào, dùng engine an toàn hoặc timeout thực thi.
+- Enforce a maximum page size; do not let clients request all data via a huge `limit` parameter.
+- Prefer cursor pagination for large or rapidly changing datasets.
+- Limit filter count, relationship depth, sort field count, and query execution time.
+- Control GraphQL query depth, complexity, aliases, and node counts; limit batch requests as well.
+- Set timeouts at both the application and database layers; cancel work when clients disconnect if safe.
 
-## 9. Phản hồi API khi vượt giới hạn
+For file uploads and processing:
 
-Khi client vượt rate limit hoặc quota, có thể trả HTTP **429 Too Many Requests**. Nếu có thể, gửi Retry-After để client biết khi nào nên thử lại. Ví dụ:
+- Limit received bytes and decompressed size; small compressed files can expand massively.
+- Limit archive entry counts, directory depth, image pixel dimensions, and decoding duration.
+- Verify actual content type rather than trusting client-sent extensions or `Content-Type` headers.
+- Stream processing when possible; avoid loading entire large files into memory.
+- Offload virus scanning or file conversion to workers with dedicated concurrency and timeouts.
+- Enforce storage quotas, retention TTLs, and download/egress limits.
+
+For user-supplied search expressions, filters, and content, avoid operations with unbounded complexity, such as regular expressions prone to catastrophic backtracking. Bound input length, use safe engines, or enforce execution timeouts.
+
+## 9. API Responses When Limits Are Exceeded
+
+When a client exceeds a rate limit or quota, return HTTP **429 Too Many Requests**. When possible, include `Retry-After` so the client knows when to retry. For example:
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -248,129 +248,129 @@ Retry-After: 30
 ~~~json
 {
   "code": "RATE_LIMIT_EXCEEDED",
-  "message": "Bạn đã gửi quá nhiều yêu cầu. Vui lòng thử lại sau.",
+  "message": "You have sent too many requests. Please try again later.",
   "retryAfterSeconds": 30
 }
 ~~~
 
-Với quota theo chu kỳ đã dùng hết, thông điệp có thể giải thích chu kỳ hoặc hướng dẫn xem mức sử dụng nếu chính sách sản phẩm cho phép. Không trả thông tin nội bộ như số dư của tenant khác, ngưỡng chống gian lận, khóa dependency hoặc chi tiết cấu hình bảo vệ.
+When a periodic quota is exhausted, the message can explain the cycle or point to usage checking if product policy allows. Do not return internal details such as other tenants' balances, anti-fraud thresholds, dependency keys, or protection configuration details.
 
-Chọn mã trạng thái theo nguyên nhân:
+Choose status codes according to the cause:
 
-- **429:** chủ thể đã vượt giới hạn tần suất hoặc giới hạn sử dụng.
-- **413 Payload Too Large:** nội dung request vượt kích thước cho phép.
-- **503 Service Unavailable:** hệ thống tạm thời không đủ năng lực hoặc dependency không sẵn sàng và yêu cầu không thể được xử lý.
-- **408 Request Timeout:** thời gian nhận request đã vượt ngưỡng phù hợp.
+- **429:** the principal exceeded a rate limit or usage quota.
+- **413 Payload Too Large:** request payload exceeds allowed size.
+- **503 Service Unavailable:** the system temporarily lacks capacity or a dependency is unavailable and the request cannot be processed.
+- **408 Request Timeout:** receiving the request exceeded the allowed threshold.
 
-Không trả 200 với một kết quả thành công giả khi thao tác đã bị từ chối. Với tác vụ bất đồng bộ, chỉ trả 202 Accepted sau khi hệ thống đã chấp nhận và ghi nhận tác vụ vào hàng đợi bền vững; nếu hàng đợi đầy, từ chối có kiểm soát.
+Do not return `200` with a fake success result when an operation was rejected. For asynchronous tasks, return `202 Accepted` only after the system has accepted and durably enqueued the task; if the queue is full, reject gracefully.
 
-Client nên tôn trọng Retry-After, dùng backoff có jitter và tránh vòng lặp retry liên tục. API cần tài liệu hóa giới hạn, đơn vị quota và cách kiểm tra mức sử dụng để tích hợp có thể xử lý đúng.
+Clients should respect `Retry-After`, use backoff with jitter, and avoid tight retry loops. APIs should document limits, quota units, and how to inspect usage so integrations can handle them properly.
 
-## 10. Ví dụ thiết kế: API xuất báo cáo
+## 10. Design Example: Report Export API
 
-Giả sử endpoint POST /reports/exports cho phép người dùng tạo tệp CSV từ dữ liệu của một dự án. Một request có thể quét nhiều bảng, tạo tệp lớn, lưu tệp và gửi thông báo khi hoàn tất. Chính sách có thể gồm:
+Suppose `POST /reports/exports` lets users generate a CSV file from a project's data. One request may scan multiple tables, create a large file, store it, and send a notification upon completion. The policy may include:
 
-| Phạm vi | Kiểm soát |
+| Scope | Control |
 |---|---|
-| Người dùng | Xác thực và kiểm tra quyền truy cập dự án |
-| Tenant | Quota số lần xuất trong ngày và tổng dung lượng xuất |
-| Một request | Giới hạn bộ lọc, khoảng thời gian và số dòng |
-| Một tenant | Giới hạn số tác vụ xuất đồng thời |
-| Toàn hệ thống | Giới hạn tổng worker và độ dài hàng đợi |
-| Lưu trữ | TTL cho tệp, quota dung lượng và giới hạn tải xuống |
-| Thông báo | Chống gửi lặp, quota và giới hạn retry |
+| User | Authentication and project access permission check |
+| Tenant | Daily export count quota and total export volume quota |
+| Single request | Limits on filters, date range, and row count |
+| Single tenant | Limit on concurrent export jobs |
+| System-wide | Global worker cap and queue length cap |
+| Storage | File TTL, storage quota, and download limits |
+| Notification | Deduplication, quotas, and retry limits |
 
-Luồng xử lý:
+Processing flow:
 
-1. Xác thực người gọi; lấy tenant và user từ principal đáng tin cậy.
-2. Kiểm tra quyền trên dự án và xác thực các tham số truy vấn.
-3. Tính mức tiêu thụ ước tính từ khoảng thời gian, bộ lọc và số dòng tối đa.
-4. Giữ chỗ quota và một slot concurrency của tenant bằng thao tác nguyên tử.
-5. Ghi tác vụ cùng idempotency key vào hàng đợi có giới hạn. Nếu không ghi được, giải phóng reservation theo quy tắc đã định.
-6. Worker kiểm tra reservation, chạy truy vấn có timeout và giới hạn dòng, sau đó ghi tệp vào vùng lưu trữ riêng của tenant.
-7. Ghi nhận dung lượng và mức dùng thực tế; giải phóng slot concurrency.
-8. Gửi thông báo qua adapter có quota, timeout, idempotency và retry budget.
-9. Hết TTL thì xóa tệp và cập nhật dung lượng đã giải phóng.
+1. Authenticate caller; extract tenant and user from a trusted principal.
+2. Check project permissions and validate query parameters.
+3. Calculate estimated consumption from date range, filters, and maximum row count.
+4. Atomically reserve quota and one tenant concurrency slot.
+5. Enqueue the job with an idempotency key into a bounded queue. If enqueuing fails, release the reservation according to defined rules.
+6. Worker verifies the reservation, runs the query with timeout and row limit, then writes the file to tenant-isolated storage.
+7. Record file size and actual usage; release the concurrency slot.
+8. Send notification via an adapter with quotas, timeouts, idempotency, and a retry budget.
+9. When TTL expires, delete the file and update freed storage capacity.
 
-Luồng này xử lý cả quyền nghiệp vụ, quota tích lũy, concurrency, năng lực hệ thống, lưu trữ và chi phí thông báo. Nếu chỉ giới hạn số POST theo IP, một người dùng vẫn có thể tạo nhiều báo cáo lớn qua nhiều IP hoặc nhiều người dùng trong cùng tenant có thể làm cạn worker.
+This flow addresses business permissions, cumulative quotas, concurrency, system capacity, storage, and notification costs. If you only limit `POST` requests by IP, one user can still generate many large reports across multiple IPs, or multiple users in the same tenant can exhaust all workers.
 
-## 11. Kiểm thử kiểm soát tài nguyên
+## 11. Testing Resource Controls
 
-Kiểm thử cần xác nhận cả trường hợp bình thường, ranh giới và tình huống lỗi:
+Testing must verify normal cases, boundary cases, and failure scenarios:
 
-| Kiểu kiểm thử | Nội dung cần xác minh |
+| Test Type | What to Verify |
 |---|---|
-| Boundary test | Yêu cầu ngay dưới, đúng bằng và vượt ngưỡng được xử lý đúng |
-| Burst test | Burst được phép trong bucket; lưu lượng kéo dài không vượt tốc độ trung bình |
-| Concurrency test | Nhiều request đồng thời không vượt quota do race condition |
-| Tenant isolation | Tenant A không dùng hết quota hoặc đọc reservation của tenant B |
-| Identity test | Đổi IP, dùng chung NAT hoặc thay API key không làm sai phạm vi quota |
-| Input abuse | Page size, batch, query depth, upload và archive đều bị giới hạn |
-| Dependency failure | Timeout, 429, 5xx và mất kết nối không tạo retry vô hạn |
-| Idempotency test | Gửi lặp không tạo tác vụ, giao dịch hoặc khoản tính phí trùng |
-| Queue saturation | Hàng đợi đầy được từ chối có kiểm soát; không tăng bộ nhớ vô hạn |
-| Budget test | Reservation, settlement và refund không làm âm hoặc vượt ngân sách |
-| Failover test | Hành vi khi kho quota hoặc dịch vụ giới hạn không sẵn sàng đúng chính sách |
+| Boundary test | Requests just below, at, and above thresholds are handled properly |
+| Burst test | Bursts are permitted within bucket capacity; sustained traffic does not exceed average rate |
+| Concurrency test | Simultaneous requests do not exceed quota due to race conditions |
+| Tenant isolation | Tenant A cannot exhaust Tenant B's quota or read Tenant B's reservations |
+| Identity test | Rotating IPs, sharing NAT, or swapping API keys does not break quota scoping |
+| Input abuse | Page size, batch, query depth, upload, and archive limits are all enforced |
+| Dependency failure | Timeouts, 429s, 5xx responses, and dropped connections do not cause infinite retries |
+| Idempotency test | Resending does not create duplicate jobs, transactions, or charges |
+| Queue saturation | Full queues reject gracefully; memory does not grow unbounded |
+| Budget test | Reservation, settlement, and refunds never go negative or exceed budget |
+| Failover test | Behavior when the quota store or limiter service is unavailable matches policy |
 
-Trong kiểm thử tải, theo dõi số request đầu vào cùng số truy vấn, số lần gọi dependency, CPU, bộ nhớ, queue depth và chi phí ước tính. Một bài test chỉ xác nhận API trả 429 chưa chứng minh được hệ thống đã ngăn khuếch đại ở phía sau.
+During load testing, track incoming requests alongside query counts, dependency call counts, CPU, memory, queue depth, and estimated cost. A test that only checks the API returns 429 does not prove the system prevented backend amplification.
 
-## 12. Giám sát và phát hiện lạm dụng
+## 12. Monitoring and Abuse Detection
 
-Theo dõi theo endpoint, tenant, client, dependency và khoảng thời gian:
+Monitor by endpoint, tenant, client, dependency, and time window:
 
-- Tỷ lệ request được chấp nhận và bị từ chối; số phản hồi 429, 413 và 503.
-- Mức sử dụng quota, phần trăm budget đã tiêu thụ và tốc độ cạn ngân sách.
-- Số lần gọi dependency trên mỗi request nghiệp vụ; số token, byte hoặc đơn vị tính phí.
-- Chi phí trung bình và phân vị cao theo endpoint/tenant; phát hiện tenant có mức tăng đột biến.
-- Độ dài hàng đợi, tuổi tác vụ lâu nhất, concurrency và tỷ lệ tác vụ thất bại.
-- Số lần retry, circuit breaker mở, timeout và tỷ lệ lỗi theo nhà cung cấp.
-- CPU, bộ nhớ, connection pool, dung lượng lưu trữ và băng thông.
+- Accepted vs. rejected request rates; counts of 429, 413, and 503 responses.
+- Quota usage, percentage of budget consumed, and budget burn rate.
+- Dependency calls per business request; tokens, bytes, or billable units.
+- Average and high-percentile cost by endpoint/tenant; detect tenants with sudden spikes.
+- Queue depth, oldest job age, concurrency, and job failure rate.
+- Retry counts, open circuit breakers, timeouts, and error rates per provider.
+- CPU, memory, connection pools, storage usage, and bandwidth.
 
-Đặt cảnh báo theo ngưỡng và xu hướng, chẳng hạn budget sắp chạm trần, số lần gọi dependency trên mỗi request tăng bất thường, hàng đợi tăng liên tục hoặc một tenant chiếm tỷ lệ lớn năng lực dùng chung. Ngưỡng cần phù hợp với mô hình sử dụng bình thường để tránh cảnh báo giả.
+Set threshold and trend alerts, such as budget nearing ceiling, unusual spikes in dependency calls per request, continuously growing queues, or a single tenant occupying a large share of shared capacity. Thresholds should match normal usage patterns to avoid alert fatigue.
 
-Log nên có correlation ID, endpoint, tenant ID nội bộ, policy ID, reservation ID, số đơn vị tiêu thụ và kết quả quyết định. Không ghi API key, access token, prompt chứa dữ liệu nhạy cảm hoặc nội dung tệp vào log chỉ để phục vụ thống kê quota. Dùng metric có nhãn được kiểm soát; không đưa user ID, URL tùy ý hoặc giá trị đầu vào không giới hạn thành label vì cardinality cao cũng có thể gây quá tải hệ thống giám sát.
+Logs should include correlation ID, endpoint, internal tenant ID, policy ID, reservation ID, units consumed, and decision outcome. Do not log API keys, access tokens, prompts containing sensitive data, or file contents just for quota accounting. Use metrics with controlled labels; do not put user IDs, arbitrary URLs, or unbounded input values into metric labels, as high cardinality can overload the monitoring system too.
 
-Khi phát hiện lạm dụng, đội vận hành có thể hạ hạn mức tạm thời, tắt riêng tính năng đắt, chặn client bị xâm phạm, giảm concurrency, dừng retry hoặc chuyển sang chế độ suy giảm. Mỗi biện pháp nên có phạm vi, thời hạn, người chịu trách nhiệm và cách khôi phục rõ ràng.
+When abuse is detected, operations teams can temporarily lower limits, disable specific expensive features, block compromised clients, reduce concurrency, halt retries, or switch to degraded mode. Each measure should have a clear scope, duration, owner, and recovery procedure.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-1. **Chỉ giới hạn theo IP:** bỏ sót lạm dụng có xác thực và gây ảnh hưởng người dùng chung mạng.
-2. **Một giới hạn cho mọi endpoint:** không phản ánh chênh lệch chi phí giữa đọc dữ liệu và xử lý nặng.
-3. **Chỉ đếm request:** bỏ qua fan-out, số dòng quét, token, byte và retry ở phía sau.
-4. **Kiểm tra quota không nguyên tử:** nhiều request đồng thời cùng vượt ngưỡng.
-5. **Hàng đợi không có giới hạn:** chuyển quá tải sang bộ nhớ và worker.
-6. **Retry vô hạn hoặc retry ở nhiều tầng:** khuếch đại lưu lượng và hóa đơn khi dependency gặp sự cố.
-7. **Không có budget theo tenant:** một khách hàng có thể tiêu thụ ngân sách dùng chung.
-8. **Tin dữ liệu giới hạn do client gửi:** client có thể thay tenant ID, user ID hoặc mức tiêu thụ để né chính sách.
-9. **Không tính trường hợp timeout mơ hồ:** server có thể đã thực hiện thao tác dù client không nhận được phản hồi.
-10. **Không giám sát chi phí thực tế:** phát hiện sự cố khi hóa đơn hoặc hạn mức nhà cung cấp đã tăng mạnh.
+1. **Limiting only by IP:** misses authenticated abuse and penalizes users sharing networks.
+2. **One limit for all endpoints:** fails to reflect cost differences between data reads and heavy processing.
+3. **Counting only requests:** ignores fan-out, rows scanned, tokens, bytes, and backend retries.
+4. **Non-atomic quota checks:** multiple concurrent requests breach the threshold together.
+5. **Unbounded queues:** shifts overload onto memory and workers.
+6. **Infinite retries or multi-layer retries:** amplifies traffic and bills when dependencies degrade.
+7. **No per-tenant budget:** one customer can consume the shared budget.
+8. **Trusting client-sent limit data:** clients can alter tenant IDs, user IDs, or usage figures to evade policy.
+9. **Ignoring ambiguous timeouts:** the server may have already performed the work even though the client received no response.
+10. **No real-time cost monitoring:** incidents are discovered only after bills or vendor quotas surge.
 
-## 14. Quy trình xây dựng chính sách cho một endpoint
+## 14. Process for Building a Policy for an Endpoint
 
-Khi bổ sung hoặc rà soát endpoint, có thể dùng trình tự sau:
+When adding or reviewing an endpoint, follow this sequence:
 
-1. Mô tả hành động nghiệp vụ và dữ liệu mà endpoint truy cập; xác định principal và quyền trên từng đối tượng.
-2. Vẽ các bước xử lý phía sau, gồm truy vấn, queue, storage và dependency bên ngoài.
-3. Ước tính chi phí cho một request ở mức nhỏ, trung bình và cực đại; tìm các điểm có thể khuếch đại.
-4. Chọn đơn vị giới hạn phù hợp: request, token, byte, dòng dữ liệu, tác vụ, người nhận, tiền hoặc thời gian xử lý.
-5. Đặt rate limit, quota, budget, concurrency và capacity limit theo đúng chủ thể.
-6. Xác định cách giữ chỗ, quyết toán, hoàn quota, xử lý idempotency và lỗi của kho giới hạn.
-7. Quy định HTTP status, Retry-After và nội dung lỗi an toàn cho client.
-8. Kiểm thử burst, đồng thời, tenant isolation, dependency failure và tình huống vượt ngân sách.
-9. Thiết lập metric, cảnh báo, log và quy trình ứng phó khi có lạm dụng.
-10. Rà soát định kỳ dựa trên mức sử dụng thực tế, thay đổi hợp đồng nhà cung cấp và năng lực hệ thống.
+1. Describe the business action and data the endpoint accesses; identify principals and per-object permissions.
+2. Map downstream processing steps, including queries, queues, storage, and external dependencies.
+3. Estimate small, average, and peak request costs; identify potential amplification points.
+4. Choose appropriate limiting units: requests, tokens, bytes, data rows, jobs, recipients, currency, or processing time.
+5. Set rate limits, quotas, budgets, concurrency, and capacity limits on the right subjects.
+6. Define reservation, settlement, quota refunds, idempotency handling, and limiter store failure behavior.
+7. Specify HTTP status codes, `Retry-After`, and safe error payloads for clients.
+8. Test bursts, concurrency, tenant isolation, dependency failures, and budget-exceeded scenarios.
+9. Configure metrics, alerts, logs, and abuse response procedures.
+10. Review periodically based on actual usage, vendor contract changes, and system capacity.
 
-## 15. Checklist rà soát
+## 15. Review Checklist
 
-- [ ] Đã xác định principal, tenant, client và đối tượng nghiệp vụ cần áp dụng giới hạn.
-- [ ] Đã phân loại endpoint theo chi phí và mức độ ảnh hưởng khi bị lạm dụng.
-- [ ] Có giới hạn cho tần suất, tổng quota, chi phí, concurrency và kích thước/độ phức tạp khi cần.
-- [ ] Bộ đếm và reservation được cập nhật nguyên tử trong môi trường nhiều instance.
-- [ ] Có giới hạn cho queue, worker, timeout, retry và số lần gọi dependency.
-- [ ] Có idempotency hoặc cơ chế chống tác động lặp cho thao tác có side effect.
-- [ ] Có chính sách rõ khi dịch vụ quota hoặc dependency không sẵn sàng.
-- [ ] Phản hồi 429/413/503 phù hợp và client có hướng dẫn retry an toàn.
-- [ ] Có metric về mức tiêu thụ và chi phí thực tế; log không chứa bí mật.
-- [ ] Đã kiểm thử burst, race condition, tenant isolation, input cực đại và sự cố dependency.
+- [ ] Principals, tenants, clients, and business objects requiring limits are identified.
+- [ ] Endpoints are classified by cost and abuse impact.
+- [ ] Rate, cumulative quota, cost, concurrency, and size/complexity limits are in place as needed.
+- [ ] Counters and reservations update atomically in multi-instance environments.
+- [ ] Queues, workers, timeouts, retries, and dependency calls are bounded.
+- [ ] Idempotency or duplicate-prevention mechanisms exist for operations with side effects.
+- [ ] Clear policies exist for when quota services or dependencies are unavailable.
+- [ ] 429/413/503 responses are appropriate and clients have safe retry guidance.
+- [ ] Metrics track real consumption and cost; logs contain no secrets.
+- [ ] Bursts, race conditions, tenant isolation, extreme inputs, and dependency outages have been tested.
 
-Kiểm soát tài nguyên hiệu quả bắt đầu từ việc hiểu một endpoint thực sự tiêu thụ những gì. Khi giới hạn được gắn với đúng danh tính, đúng đối tượng, đúng đơn vị chi phí và được thực thi xuyên suốt gateway, service, worker cùng dependency adapter, API có thể duy trì tính sẵn sàng và công bằng ngay cả khi gặp lưu lượng bất thường hoặc hành vi cố ý lạm dụng.
+Effective resource control starts with understanding what an endpoint actually consumes. When limits are tied to the right identity, object, and cost unit—and enforced end-to-end across gateways, services, workers, and dependency adapters—an API can maintain availability and fairness even under abnormal traffic or deliberate abuse.

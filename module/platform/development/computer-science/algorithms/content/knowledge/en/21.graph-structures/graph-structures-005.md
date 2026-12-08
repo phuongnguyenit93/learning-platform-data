@@ -1,32 +1,32 @@
-# Thuật toán Kosaraju
+# Kosaraju's Algorithm
 
-**Thuật toán Kosaraju (Kosaraju–Sharir)** tìm **các thành phần liên thông mạnh** (*strongly connected components*, viết tắt **SCC**) của một **đồ thị có hướng**. Hai đỉnh thuộc cùng SCC khi mỗi đỉnh đều có một đường đi có hướng tới đỉnh kia. Kosaraju thực hiện **hai lượt duyệt DFS**: lượt đầu thu thứ tự **kết thúc** của đỉnh, lượt sau duyệt trên **đồ thị chuyển vị** (đảo chiều mọi cạnh) theo thứ tự kết thúc giảm dần. Mỗi lần bắt đầu một DFS mới trong lượt hai sẽ thu được **đúng một SCC**.
+**Kosaraju's algorithm (Kosaraju–Sharir)** finds **strongly connected components (SCCs)** of a **directed graph**. Two vertices belong to the same SCC when each has a directed path to the other. Kosaraju performs **two DFS passes**: the first records vertex **finish order**, and the second traverses the **transpose graph** (all edges reversed) in decreasing finish order. Each new DFS initiated in the second pass collects **exactly one SCC**.
 
-Đây là thuật toán tuyến tính theo quy mô đồ thị: **O(V+E)** thời gian với danh sách kề, gồm V đỉnh và E cạnh. Nó khác việc tìm thành phần liên thông trong đồ thị vô hướng: quan hệ đi tới trong đồ thị có hướng không đối xứng. Cũng không nên lẫn SCC với những đỉnh chỉ **cùng được truy cập từ một đỉnh gốc**.
+This algorithm runs in linear time relative to graph size: **O(V+E)** with an adjacency list for V vertices and E edges. It differs from finding connected components in undirected graphs because directed reachability is asymmetric. Nor should SCCs be confused with vertices merely **jointly reachable from one root**.
 
-Bài thuộc chủ đề **Cấu trúc đồ thị**. Ta sẽ giải thích định nghĩa SCC, đồ thị chuyển vị, lý do phải ghi đỉnh lúc DFS **kết thúc**, ví dụ hai lượt duyệt, chứng minh bằng **đồ thị co SCC** (condensation DAG), cài đặt Java 17+ **không dùng DFS đệ quy** để giảm rủi ro tràn ngăn xếp, cách dựng DAG các thành phần, độ phức tạp, ca biên, ứng dụng và kiểm thử độc lập.
+This lesson belongs to **Graph Structures**. We will cover SCC definitions, the transpose graph, why vertices must be recorded at DFS **finish time**, a two-pass walkthrough, a proof via the **condensation DAG**, a **non-recursive** Java 17+ implementation to reduce stack overflow risk, building the component DAG, complexity, edge cases, applications, and independent verification.
 
-**Mục tiêu:** tự phân nhóm SCC, hiểu thứ tự finishing time và transpose; chứng minh từng lượt DFS thứ hai không lọt sang SCC khác; cài đúng cả đỉnh chưa có cạnh, khuyên dùng adjacency list và visited riêng cho mỗi lượt; kiểm tra output bằng tính khả đạt hai chiều trên đồ thị nhỏ.
+**Goals:** partition SCCs manually, understand finish-time order and the transpose; prove why each second-pass DFS never leaks into another SCC; implement properly including edgeless vertices, adjacency lists, and separate `visited` state per pass; verify outputs via mutual reachability on small graphs.
 
-## 1. Liên thông mạnh nghĩa là gì?
+## 1. What Does Strongly Connected Mean?
 
-Với đồ thị có hướng `G=(V,E)`, ta viết `u ⇝ v` khi tồn tại đường đi **theo chiều mũi tên** từ u tới v. Hai đỉnh u,v **liên thông mạnh** nếu:
+In a directed graph `G=(V,E)`, we write `u ⇝ v` when a path **following arrow directions** exists from u to v. Two vertices u,v are **strongly connected** if:
 
-**`u ⇝ v` và `v ⇝ u`.**
+**`u ⇝ v` and `v ⇝ u`.**
 
-Một **thành phần liên thông mạnh** là một tập đỉnh lớn nhất theo quan hệ này: mọi cặp đỉnh trong tập đi tới nhau theo cả hai chiều, và không thể thêm đỉnh nào từ bên ngoài mà vẫn giữ tính chất đó.
+A **strongly connected component** is a maximal vertex set under this relation: every pair in the set reaches one another in both directions, and no outside vertex can be added while preserving this property.
 
-Quan hệ “liên thông mạnh” là quan hệ tương đương:
+"Strong connectivity" is an equivalence relation:
 
-- **Phản xạ:** mỗi đỉnh đạt tới chính nó bằng đường đi độ dài 0.
-- **Đối xứng:** định nghĩa đòi hai chiều.
-- **Bắc cầu:** nếu u đi tới v và ngược lại, v đi tới w và ngược lại, ghép đường đi cho u tới w và w tới u.
+- **Reflexive:** every vertex reaches itself via a length-0 path.
+- **Symmetric:** the definition requires both directions.
+- **Transitive:** if u reaches v and vice versa, and v reaches w and vice versa, concatenating paths gives u to w and w to u.
 
-Vì vậy các SCC **phân hoạch** V: mỗi đỉnh thuộc **đúng một** SCC, các SCC không giao nhau, và hợp của chúng bằng toàn bộ V.
+Hence SCCs **partition** V: every vertex belongs to **exactly one** SCC, SCCs are disjoint, and their union equals all of V.
 
-### Ví dụ cơ bản
+### Basic Example
 
-Xét cạnh có hướng:
+Consider directed edges:
 
 ~~~text
 0 -> 1 -> 2
@@ -40,38 +40,38 @@ Xét cạnh có hướng:
 5 -> 6 <-> 7
 ~~~
 
-Hiểu các chu trình theo danh sách cạnh đầy đủ:
+Trace the cycles from the full edge list:
 
-- `0→1, 1→2, 2→0` tạo SCC **{0,1,2}**.
-- `3→4, 4→5, 5→3` tạo SCC **{3,4,5}**.
-- `6→7, 7→6` tạo SCC **{6,7}**.
-- Cạnh `2→3` và `5→6` đi **giữa** các SCC, không có cạnh/đường đi ngược hoàn chỉnh đưa các SCC này hợp lại.
+- `0→1, 1→2, 2→0` form SCC **{0,1,2}**.
+- `3→4, 4→5, 5→3` form SCC **{3,4,5}**.
+- `6→7, 7→6` form SCC **{6,7}**.
+- Edges `2→3` and `5→6` go **between** SCCs, with no complete return path merging them.
 
-Kết quả: **[[0,1,2],[3,4,5],[6,7]]** (được sắp theo tên đỉnh để dễ đọc). Một đỉnh có self-loop vẫn có thể là SCC một đỉnh; một đỉnh cô lập cũng là SCC một đỉnh theo đường đi độ dài 0.
+Result: **[[0,1,2],[3,4,5],[6,7]]** (sorted by vertex ID for readability). A vertex with a self-loop can still be a single-vertex SCC; an isolated vertex is also a single-vertex SCC via a length-0 path.
 
-### Trường hợp không được nhầm
+### Cases Not to Confuse
 
-Nếu chỉ có cạnh `0→1`:
+If only edge `0→1` exists:
 
-- 0 tới được 1, nhưng 1 không tới được 0.
-- Kết quả phải là hai SCC **{0}** và **{1}**, **không phải {0,1}**.
-- Độ liên thông yếu (*weak connectivity*) bỏ qua hướng cạnh nên có thể xem hai đỉnh cùng một thành phần yếu; đó là định nghĩa khác.
+- 0 reaches 1, yet 1 cannot reach 0.
+- The result must be two SCCs **{0}** and **{1}**, **not {0,1}**.
+- *Weak connectivity* ignores edge direction and puts both in one weak component; that is a different definition.
 
-Trong đồ thị vô hướng, mỗi cạnh có thể đi hai chiều, nên thành phần liên thông vô hướng tương ứng SCC nếu biểu diễn mỗi cạnh bằng hai cung ngược nhau; nhưng Kosaraju chủ yếu được thiết kế để giải bài toán đồ thị **có hướng**.
+In undirected graphs, every edge can be traversed both ways, so undirected connected components match SCCs if each edge is represented by two opposite arcs; however, Kosaraju is primarily designed for **directed** graphs.
 
-## 2. Tại sao không dùng một lần DFS rồi gom mọi đỉnh đã thăm?
+## 2. Why Not Run One DFS and Group All Visited Vertices?
 
-Một DFS từ u tìm **tập các đỉnh u có thể đi tới**, không bảo đảm mỗi đỉnh trong tập quay trở lại u. Trong ví dụ `0→1`, DFS từ 0 thăm cả 0 và 1, nhưng chúng không cùng SCC.
+A single DFS from u finds **the set of vertices reachable from u**, without guaranteeing that every vertex in that set can return to u. In `0→1`, DFS from 0 visits both 0 and 1, yet they are not in the same SCC.
 
-Một cách đúng nhưng tốn kém là, với từng đỉnh, tính tập đỉnh có thể đạt tới; sau đó u,v cùng SCC khi **cả u tới v lẫn v tới u**. Chạy DFS/BFS từ mọi đỉnh có thể mất **O(V(V+E))** trong cách thông thường.
+A correct but expensive approach is to compute each vertex's reachable set; u,v share an SCC when **both u reaches v and v reaches u**. Running DFS/BFS from every vertex typically costs **O(V(V+E))**.
 
-Kosaraju tận dụng cấu trúc giữa các SCC để tránh lặp toàn bộ phép duyệt từ mọi đỉnh, chỉ cần **hai lượt DFS tổng thể**.
+Kosaraju exploits the inter-SCC structure to avoid repeating traversals from every vertex, needing only **two overall DFS passes**.
 
-## 3. Đồ thị chuyển vị là gì?
+## 3. What Is the Transpose Graph?
 
-**Đồ thị chuyển vị** `Gᵀ` có **cùng tập đỉnh** với G, nhưng mỗi cạnh `u→v` trong G được thay bằng cạnh **`v→u`** trong Gᵀ.
+The **transpose graph** `Gᵀ` has the **same vertex set** as G, with every edge `u→v` in G replaced by **`v→u`** in Gᵀ.
 
-Ví dụ:
+Example:
 
 ~~~text
 G:                 G^T:
@@ -81,15 +81,15 @@ G:                 G^T:
      3                  3
 ~~~
 
-Đảo cạnh không làm một SCC bị chia hay các SCC bị hợp:
+Reversing edges neither splits an SCC nor merges SCCs:
 
-**`u⇝v` trong G ⇔ `v⇝u` trong Gᵀ`**.
+**`u⇝v` in G ⇔ `v⇝u` in Gᵀ**.
 
-Do đó điều kiện khả đạt **hai chiều** giữa u,v được bảo toàn, nghĩa là **tập các SCC của G và Gᵀ giống nhau**. Điều thay đổi là **chiều các cạnh giữa SCC**.
+Thus **two-way** reachability between u,v is preserved, meaning **G and Gᵀ have the exact same set of SCCs**. What changes is the **direction of edges between SCCs**.
 
-### Xây transpose bằng danh sách kề
+### Building the Transpose with Adjacency Lists
 
-Nếu `graph[u]` chứa mọi v có cạnh u→v, thì:
+If `graph[u]` holds every v with edge `u→v`:
 
 ~~~text
 for every vertex u:
@@ -97,33 +97,33 @@ for every vertex u:
         transpose[v].add(u)
 ~~~
 
-Với danh sách kề, cần **O(V+E)** thời gian và bộ nhớ để xây transpose. Các đỉnh không có cạnh vẫn phải xuất hiện trong cả graph và transpose; đừng chỉ tạo danh sách cho những đỉnh từng xuất hiện ở cạnh.
+With adjacency lists, building the transpose takes **O(V+E)** time and space. Edgeless vertices must still appear in both `graph` and `transpose`; never allocate lists only for vertices seen in edges.
 
-**Cẩn thận:** không được “đảo thứ tự các đỉnh trong danh sách kề” rồi xem đó là transpose. Phải **đảo chiều của từng cạnh**, tức thêm u vào danh sách của v, không đảo mảng `graph[u]`.
+**Caution:** do not "reverse the order of vertices inside each adjacency list" and mistake that for the transpose. You must **reverse the direction of each edge**, adding u to v's list rather than reversing array `graph[u]`.
 
-## 4. Đồ thị co SCC: nền tảng của chứng minh
+## 4. The Condensation DAG: Foundation of the Proof
 
-Nếu co mỗi SCC thành một siêu đỉnh, và giữ cạnh `A→B` khi G có một cạnh từ một đỉnh của SCC A tới một đỉnh của SCC B (với A≠B), ta được **đồ thị co SCC (condensation graph)**.
+Contracting each SCC into a super-vertex and keeping edge `A→B` whenever G has an edge from a vertex in SCC A to a vertex in SCC B (`A≠B`) produces the **condensation graph**.
 
-Đồ thị co SCC **luôn là DAG** (*directed acyclic graph*, đồ thị có hướng không chu trình).
+The condensation graph is **always a DAG** (*directed acyclic graph*).
 
-**Vì sao?** Nếu các SCC A,B,C,... tạo một chu trình có hướng A⇝B⇝...⇝A trong đồ thị co, mọi SCC trên chu trình có thể đi tới nhau theo cả hai chiều. Chúng phải là **cùng một SCC lớn**, trái giả thiết đã co thành những SCC khác nhau.
+**Why?** If SCCs A,B,C,... formed a directed cycle `A⇝B⇝...⇝A` in the condensation graph, all SCCs on that cycle could reach each other in both directions. They would have to be **one larger SCC**, contradicting that we already contracted into maximal distinct SCCs.
 
-Với ví dụ ở mục 1, đồ thị co là:
+For the example in Section 1, the condensation graph is:
 
 ~~~text
 SCC 0: {0,1,2} -> SCC 1: {3,4,5} -> SCC 2: {6,7}
 ~~~
 
-Trong DAG này, **SCC nguồn** (*source SCC*) là thành phần không có cạnh đi vào từ SCC khác. **SCC đích** (*sink SCC*) là thành phần không có cạnh đi ra SCC khác.
+In this DAG, a **source SCC** has no incoming edges from other SCCs, and a **sink SCC** has no outgoing edges to other SCCs.
 
-Kosaraju sử dụng **thứ tự kết thúc DFS** để chọn một SCC nguồn thích hợp của đồ thị gốc, rồi ở **đồ thị đảo cạnh** SCC đó không thể đi sang một SCC chưa xử lý khác. Vì vậy một lượt DFS trên transpose chỉ thu đúng một nhóm.
+Kosaraju uses **DFS finish order** to select a suitable source SCC of the original graph, so that in the **edge-reversed graph** that SCC cannot escape into another unprocessed SCC. Thus a single DFS on the transpose collects exactly one group.
 
-## 5. Lượt DFS đầu: ghi thứ tự kết thúc, không phải thứ tự phát hiện
+## 5. First DFS Pass: Record Finish Order, Not Discovery Order
 
-Ta duyệt mọi đỉnh của **đồ thị gốc G**. Khi thăm v, DFS đi sâu theo các cạnh v→w tới những đỉnh chưa được thăm. Chỉ **sau khi đã xét hết các nhánh đi ra khỏi v**, ta mới đưa v vào danh sách `finishOrder`.
+Traverse all vertices of the **original graph G**. When visiting v, DFS follows edges `v→w` to unvisited vertices. Only **after finishing all branches leaving v** do we append v to `finishOrder`.
 
-Điều này tạo **postorder DFS**:
+This produces **DFS postorder**:
 
 ~~~text
 DFS1(v):
@@ -131,14 +131,14 @@ DFS1(v):
     for each edge v -> u:
         if u not visited:
             DFS1(u)
-    finishOrder.append(v)   // SAU khi xử lý các hàng xóm
+    finishOrder.append(v)   // AFTER processing neighbors
 ~~~
 
-Không được ghi v lúc vừa phát hiện: đó là **preorder**, không mang tính chất finishing time cần dùng cho Kosaraju.
+Never record v right upon discovery: that is **preorder**, lacking the finish-time property required by Kosaraju.
 
-### Vì sao phải bắt đầu DFS từ mọi đỉnh?
+### Why Must DFS Start from Every Vertex?
 
-Đồ thị có thể không liên thông, hoặc có nhiều SCC mà không có đường đi từ một gốc cố định. Chạy một DFS từ 0 rồi dừng có thể bỏ cả những đỉnh không đạt được từ 0. Vì vậy:
+The graph may be disconnected, or have multiple SCCs unreachable from a fixed root. Running one DFS from 0 and stopping can miss vertices unreachable from 0. Therefore:
 
 ~~~text
 for v from 0 to V-1:
@@ -146,40 +146,40 @@ for v from 0 to V-1:
         DFS1(v)
 ~~~
 
-Danh sách finishOrder phải có **đúng V đỉnh**, mỗi đỉnh xuất hiện một lần, kể cả đỉnh cô lập và đỉnh chỉ có cạnh đi vào.
+The `finishOrder` list must contain **exactly V vertices**, each appearing once, including isolated vertices and vertices with only incoming edges.
 
-### Ví dụ tính tay với sáu đỉnh
+### Hand-Traced Six-Vertex Example
 
-Xét `V={0,1,2,3,4,5}` và các cạnh đưa vào theo đúng thứ tự:
+Consider `V={0,1,2,3,4,5}` and edges added in exact order:
 
 `0→1, 1→2, 2→0, 2→3, 3→4, 4→3`.
 
-Đỉnh 5 cô lập.
+Vertex 5 is isolated.
 
-Nếu duyệt đỉnh bắt đầu 0..5 và duyệt danh sách kề theo thứ tự trên:
+Scanning start vertices 0..5 and neighbors in the order above:
 
-- DFS từ 0 đi lần lượt `0→1→2→3→4`.
-- Đỉnh 4 không có cạnh tới đỉnh chưa thăm ⇒ kết thúc 4.
-- Quay về 3, rồi 2, rồi 1, rồi 0 ⇒ kết thúc lần lượt 3,2,1,0.
-- Đỉnh 5 chưa được thăm ⇒ DFS riêng và kết thúc 5.
+- DFS from 0 traverses `0→1→2→3→4`.
+- Vertex 4 has no edges to unvisited vertices ⇒ finishes 4.
+- Backtracks to 3, 2, 1, 0 ⇒ finishes 3, 2, 1, 0 in turn.
+- Vertex 5 is unvisited ⇒ separate DFS finishes 5.
 
 **`finishOrder=[4,3,2,1,0,5]`.**
 
-Thứ tự dùng cho lượt hai là **đảo ngược**:
+The order used in pass 2 is **reversed**:
 
 **`[5,0,1,2,3,4]`.**
 
-Không cần tính số thời gian vào/ra tường minh; **danh sách append khi kết thúc** đã đủ. Nếu dùng stack, cũng có thể lần lượt pop theo thứ tự kết thúc giảm dần.
+Explicit numeric entry/exit timestamps are unnecessary; **appending upon finishing** suffices. If using a stack, popping gives decreasing finish order directly.
 
-## 6. Lượt DFS thứ hai: transpose + thứ tự kết thúc giảm dần
+## 6. Second DFS Pass: Transpose + Decreasing Finish Order
 
-Sau khi có finishOrder:
+Once `finishOrder` is ready:
 
-1. Tạo đồ thị chuyển vị **Gᵀ** (có thể tạo ngay lúc đọc cạnh).
-2. Dùng một mảng visited **mới**, hoặc đặt lại tất cả cờ visited=false.
-3. Duyệt các đỉnh trong **finishOrder từ cuối về đầu** (giá trị kết thúc lớn nhất trước).
-4. Nếu đỉnh đang xét chưa được duyệt trong lượt hai, chạy DFS trên **Gᵀ** từ đỉnh ấy, gom mọi đỉnh tìm được thành **một SCC**.
-5. Lặp cho tới hết danh sách.
+1. Build the transpose graph **Gᵀ** (which can be built while reading edges).
+2. Use a **fresh** `visited` array, or reset all `visited=false`.
+3. Iterate through **`finishOrder` from back to front** (largest finish time first).
+4. If the current vertex has not been visited in pass 2, run DFS on **Gᵀ** from it, collecting all reached vertices into **one SCC**.
+5. Repeat until the list is exhausted.
 
 Pseudocode:
 
@@ -199,174 +199,174 @@ for index from finishOrder.size - 1 down to 0:
 return components
 ~~~
 
-Điểm dễ nhầm là **đổi đúng một thứ nhưng không đổi thứ còn lại**:
+A common bug is **flipping one piece without flipping the other**:
 
-- Lượt một: **G gốc**, ghi finishing order.
-- Lượt hai: **Gᵀ**, duyệt **finishing order đảo ngược**.
+- Pass 1: **original G**, record finish order.
+- Pass 2: **Gᵀ**, iterate **reversed finish order**.
 
-Cũng tồn tại phương án tương đương: lượt một trên Gᵀ và lượt hai trên G, với thứ tự kết thúc tương ứng được tính từ Gᵀ. Nhưng **không được tự ý đảo đồ thị ở cả hai lượt** hoặc đổi orientation mà giữ nguyên một danh sách finishOrder không liên quan.
+An equivalent variant runs pass 1 on Gᵀ and pass 2 on G using the finish order from Gᵀ. Never blindly reverse the graph on both passes or swap orientation while keeping an unrelated `finishOrder`.
 
-### Truy vết ví dụ sáu đỉnh
+### Tracing the Six-Vertex Example
 
-Với `finishOrder=[4,3,2,1,0,5]`, xét lần lượt `[5,0,1,2,3,4]` trên Gᵀ:
+With `finishOrder=[4,3,2,1,0,5]`, scan `[5,0,1,2,3,4]` on Gᵀ:
 
-- **Bắt đầu 5:** không có cung nào, thu SCC **{5}**.
-- **Bắt đầu 0:** ở Gᵀ có thể đi theo các cạnh đảo trong chu trình 0,1,2; thu SCC **{0,1,2}**. Không đi sang 3 hoặc 4 vì cạnh `2→3` ở G đã đảo thành `3→2` trong Gᵀ.
-- **Bỏ qua 1,2** vì đã thuộc SCC vừa thu.
-- **Bắt đầu 3:** duyệt qua 3 và 4 theo các cạnh đảo trong chu trình `3↔4`, thu SCC **{3,4}**.
-- **Bỏ qua 4** vì đã xét.
+- **Start 5:** no arcs, collects SCC **{5}**.
+- **Start 0:** in Gᵀ, follows reversed cycle edges among 0,1,2; collects SCC **{0,1,2}**. Cannot reach 3 or 4 because `2→3` in G became `3→2` in Gᵀ.
+- **Skip 1,2** as already assigned.
+- **Start 3:** traverses 3 and 4 via reversed edges of `3↔4`, collects SCC **{3,4}**.
+- **Skip 4** as already processed.
 
-Lượt hai phát hiện SCC theo thứ tự **{5}, {0,1,2}, {3,4}**. Nếu chỉ muốn hiển thị các nhóm theo **đỉnh nhỏ nhất**, có thể sắp lại thành:
+Pass 2 discovers SCCs in order **{5}, {0,1,2}, {3,4}**. If you prefer displaying groups by **smallest vertex**, you can reorder them into:
 
 **`[[0,1,2],[3,4],[5]]`.**
 
-**Lưu ý:** thứ tự DFS tìm thấy SCC và thứ tự trình bày nhóm không bắt buộc giống nhau. Sắp theo đỉnh nhỏ nhất giúp output ổn định, nhưng **ID sau khi sắp không mặc nhiên là thứ tự tô-pô** của DAG các SCC.
+**Note:** DFS discovery order of SCCs and display order do not have to match. Sorting by smallest vertex stabilizes output, yet **sorted IDs are not automatically a topological order** of the SCC DAG.
 
-## 7. Vì sao thứ tự kết thúc giúp cô lập một SCC?
+## 7. Why Does Finish Order Isolate One SCC?
 
-Gọi `finish(C)` là **thời điểm kết thúc lớn nhất** trong những đỉnh của SCC C ở lượt DFS đầu trên G.
+Let `finish(C)` be the **maximum finish time** among vertices in SCC C during pass 1 DFS on G.
 
-Nếu giữa hai SCC **khác nhau** có cạnh `C→D` trong đồ thị co, ta có tính chất:
+Whenever an edge `C→D` exists between two **distinct** SCCs in the condensation graph, we have:
 
 **`finish(C)>finish(D)`.**
 
-Trực giác:
+Intuition:
 
-- Nếu DFS lần đầu chạm **C trước D**, do các đỉnh trong C thông nhau và có cạnh tới D, DFS có thể đi từ C sang D; D sẽ kết thúc trước khi những đỉnh trong C kết thúc.
-- Nếu DFS đã chạm **D trước C**, vì DAG co SCC **không có đường ngược từ D về C**, lượt DFS khởi đầu ở D không thể đi tới C. D kết thúc, rồi về sau một lượt DFS khác mới vào C và kết thúc muộn hơn.
+- If DFS first touches **C before D**, because vertices in C reach one another and an edge reaches D, DFS can travel from C to D; D finishes before vertices in C finish.
+- If DFS touches **D first**, because the condensation DAG has **no return path from D to C**, the DFS starting in D cannot reach C. D finishes first, and a later DFS enters C and finishes later.
 
-Do đó một SCC có finishing time lớn nhất trong các SCC chưa xét sẽ là một **SCC nguồn của phần DAG co còn lại**: không SCC chưa xử lý nào có cạnh đi tới nó.
+Therefore, an SCC with the largest finish time among unprocessed SCCs is a **source SCC of the remaining condensation DAG**: no unprocessed SCC has an edge into it.
 
-Khi chuyển sang **Gᵀ**, một SCC nguồn của G trở thành một SCC **không có cạnh đi ra** tới các SCC khác chưa xử lý. Bắt đầu DFS từ một đỉnh trong SCC ấy trên Gᵀ:
+In **Gᵀ**, a source SCC of G becomes an SCC with **no outgoing edges** to any other unprocessed SCC. Starting DFS from a vertex in that SCC on Gᵀ:
 
-- Có thể tới **mọi đỉnh của chính SCC ấy**, vì đảo cạnh không làm mất liên thông mạnh.
-- **Không thể lọt sang SCC chưa xử lý khác** qua một cạnh ra trong Gᵀ, vì đó sẽ tương ứng một cạnh đi vào SCC này trong G từ một SCC chưa xử lý.
-- Có thể có cạnh trong Gᵀ tới SCC **đã được xử lý trước đó**, nhưng visited ngăn việc gom lại; những cạnh ấy không làm lẫn nhóm.
+- Reaches **every vertex of that same SCC**, since reversing edges preserves strong connectivity.
+- **Cannot leak into another unprocessed SCC** via an outgoing edge in Gᵀ, since that would correspond to an edge into this SCC in G from an unprocessed SCC.
+- May have edges in Gᵀ to an SCC **already processed earlier**, yet `visited` prevents re-collecting them; those edges never merge groups.
 
-Vậy một DFS mới trên Gᵀ gom **đúng một SCC**. Loại SCC ấy và lặp lại lập luận theo thứ tự finish giảm dần để thu toàn bộ SCC.
+Hence one fresh DFS on Gᵀ collects **exactly one SCC**. Removing that SCC and repeating the argument in decreasing finish order extracts all SCCs.
 
-Đây là khác biệt giữa Kosaraju và “duyệt được gì gom hết thành một nhóm”: **thứ tự đặc biệt bảo đảm DFS trên transpose không vượt biên SCC chưa xử lý**.
+This is the difference between Kosaraju and "grab everything reachable": **the special ordering ensures DFS on the transpose never crosses an unprocessed SCC boundary**.
 
-## 8. Chứng minh tính đúng một cách có hệ thống
+## 8. Systematic Correctness Proof
 
-**Mệnh đề 1: SCC không đổi khi đảo tất cả cạnh.** Hai đỉnh u,v ở cùng SCC của G khi và chỉ khi có cả đường u⇝v và v⇝u. Đảo toàn bộ cạnh đổi mỗi đường thành một đường theo chiều ngược, nên hai điều kiện vẫn cùng đúng ở Gᵀ.
+**Proposition 1: SCCs remain unchanged when all edges are reversed.** Two vertices u,v share an SCC in G iff both `u⇝v` and `v⇝u` exist. Reversing every edge reverses each path, so both conditions hold identically in Gᵀ.
 
-**Mệnh đề 2: Đồ thị co SCC là DAG.** Nếu có chu trình qua các SCC khác nhau thì các thành phần trên chu trình đạt tới nhau theo hai chiều và phải gộp thành một SCC; mâu thuẫn.
+**Proposition 2: The condensation graph is a DAG.** Any cycle through distinct SCCs would allow components on the cycle to reach each other in both directions and force them into one SCC; contradiction.
 
-**Mệnh đề 3: Với mỗi cạnh C→D giữa các SCC khác nhau, `finish(C)>finish(D)`.** Lập luận bằng thời điểm DFS đầu tiên khám phá C hoặc D, như mục 7, dựa vào việc không có đường từ D quay về C trong DAG co SCC.
+**Proposition 3: For every edge `C→D` between distinct SCCs, `finish(C)>finish(D)`.** Proven by considering whether DFS enters C or D first, as in Section 7, relying on the absence of a path from D back to C in the condensation DAG.
 
-**Bước quy nạp của lượt hai:** giả sử một số SCC đã được thu đúng. Chọn đỉnh chưa thăm có finishing time lớn nhất; gọi SCC của nó là C. Do mệnh đề 3, C không có cạnh đi vào từ bất kỳ SCC **chưa xử lý** nào của G. Vì thế trong Gᵀ, C không có cạnh đi ra tới SCC chưa xử lý. DFS trên Gᵀ bắt đầu ở C không thể chạm một SCC mới khác C, còn tính liên thông mạnh bảo đảm nó đi qua hết C. Nó chỉ thu đúng C.
+**Inductive step for pass 2:** assume prior SCCs were extracted accurately. Pick the unvisited vertex with largest finish time; call its SCC C. By Proposition 3, C has no incoming edges from any **unprocessed** SCC of G. Thus in Gᵀ, C has no outgoing edges to unprocessed SCCs. DFS on Gᵀ starting at C cannot touch any new SCC other than C, while strong connectivity ensures it traverses all of C. It collects C and nothing else.
 
-**Kết thúc:** mỗi lượt gom làm giảm số đỉnh chưa xét ít nhất một, và mỗi đỉnh được thăm đúng một lần trong lượt hai. Tất cả đỉnh thuộc một và chỉ một SCC. Quy nạp bảo đảm kết quả là phân hoạch SCC thật sự của G.
+**Termination:** each collection removes at least one unvisited vertex, and every vertex is visited once in pass 2. Every vertex belongs to one and only one SCC. Induction ensures the output is the true SCC partition of G.
 
-**Điều kiện thuật toán:** đồ thị được biểu diễn đúng hướng cạnh; cả hai lượt duyệt phải bao phủ toàn bộ đỉnh; finishing order phải ghi **sau khi rời đỉnh**; phải đảo hướng cạnh giữa hai lượt.
+**Algorithmic preconditions:** the graph accurately preserves edge directions; both passes cover all vertices; `finishOrder` is recorded **after leaving a vertex**; edges are reversed between passes.
 
-## 9. Độ phức tạp thời gian và bộ nhớ
+## 9. Time and Space Complexity
 
-Với biểu diễn danh sách kề và V đỉnh, E cạnh:
+With an adjacency-list representation, V vertices, and E edges:
 
-| Pha | Thời gian | Bộ nhớ phụ chính |
+| Phase | Time | Key auxiliary memory |
 |---|---|---|
-| Đọc cạnh và dựng G | O(V+E) | O(V+E) |
-| Dựng transpose Gᵀ | O(V+E) | O(V+E) |
-| DFS lượt một, ghi finish | O(V+E) | O(V) visited, thứ tự, stack |
-| DFS lượt hai trên Gᵀ | O(V+E) | O(V) visited/stack/ID |
-| Gộp các SCC và mã hóa ID | O(V) | O(V) |
-| Dựng cạnh DAG SCC | O(E) kỳ vọng nếu khử trùng bằng hash set | O(E) cạnh DAG phân biệt |
+| Read edges and build G | O(V+E) | O(V+E) |
+| Build transpose Gᵀ | O(V+E) | O(V+E) |
+| Pass 1 DFS, record finish | O(V+E) | O(V) visited, order, stack |
+| Pass 2 DFS on Gᵀ | O(V+E) | O(V) visited/stack/ID |
+| Group SCCs and normalize IDs | O(V) | O(V) |
+| Build SCC DAG edges | O(E) expected if deduplicating via hash set | O(E) distinct DAG edges |
 
-Tổng cho **thuật toán Kosaraju cốt lõi**:
+Total for the **core Kosaraju algorithm**:
 
-**Thời gian `O(V+E)`; bộ nhớ `O(V+E)`** nếu tính cả hai danh sách kề.
+**Time `O(V+E)`; memory `O(V+E)`** counting both adjacency lists.
 
-Mỗi đỉnh được phát hiện một lần trong mỗi lượt; mỗi cạnh được xem số lần hằng định. Khi dùng DFS đệ quy, ngăn xếp hàm có thể sâu tới O(V). Mã Java ở phần 12 dùng **stack tường minh** và con trỏ cạnh để ghi postorder, tránh `StackOverflowError` do độ sâu DFS trên đồ thị dài; nhưng vẫn dùng bộ nhớ O(V) cho stack dữ liệu.
+Each vertex is discovered once per pass; each edge is inspected a constant number of times. Recursive DFS can reach call stack depth O(V). The Java code in Section 12 uses an **explicit stack** and edge cursor to record postorder, avoiding `StackOverflowError` on long path graphs while still using O(V) heap memory for the stack.
 
-**Về cận của chương trình trình bày:** mã còn gán ID để mỗi SCC được hiển thị theo **đỉnh nhỏ nhất** bằng hai lượt quét tuyến tính, không gọi sort. Nó dùng `LinkedHashSet` để khử cạnh trùng giữa các SCC; thao tác hash có chi phí **O(1) kỳ vọng**, do đó tổng thời gian vẫn **O(V+E) kỳ vọng** cho cả phần hiển thị DAG (không khẳng định cận trường hợp xấu O(1) cho mọi hash set).
+**Bounds of the presented program:** the code also renumbers IDs so each SCC is displayed by **smallest vertex** using two linear scans without sorting. It uses `LinkedHashSet` to deduplicate inter-SCC edges; hash operations take **expected O(1)** time, keeping total runtime **expected O(V+E)** including DAG display (without claiming worst-case O(1) for all hash sets).
 
-Nếu thay bằng `Collections.sort` trong từng nhóm hoặc `TreeSet` cho cạnh DAG, thời gian sẽ có thêm chi phí sắp xếp. Đó là chi phí phụ để trình bày/khử trùng, không phải bản chất của Kosaraju.
+Replacing that with `Collections.sort` inside each group or `TreeSet` for DAG edges adds sorting overhead. That is presentation/deduplication overhead, not intrinsic to Kosaraju.
 
-### Không nhầm số SCC với số đỉnh
+### Do Not Confuse SCC Count with Vertex Count
 
-Số SCC K thỏa `0≤K≤V`. Một DAG có V đỉnh và không có chu trình (không tính self-loop) có **V SCC đơn**; một đồ thị có hướng liên thông mạnh có thể chỉ có **1 SCC**, dù nhiều đỉnh/cạnh. Tất cả đỉnh cô lập tạo thành **V SCC đơn**, không phải một SCC chung.
+The SCC count K satisfies `0≤K≤V`. An acyclic DAG with V vertices has **V singleton SCCs**; a strongly connected directed graph may have just **1 SCC** regardless of how many vertices/edges it has. All isolated vertices form **V singleton SCCs**, not one shared SCC.
 
-## 10. Tại sao DFS iterative cần “đang duyệt cạnh nào”?
+## 10. Why Does Iterative DFS Need "Which Edge Is Current"?
 
-Một cách dùng stack dễ mắc lỗi là: khi pop một đỉnh từ stack, lập tức đưa nó vào `finishOrder`. Đó có thể chỉ là **thứ tự pop của một stack mô phỏng BFS/DFS**, không nhất thiết là **thời điểm DFS đệ quy thật sự hoàn thành tất cả nhánh con**.
+A common stack mistake is appending a vertex to `finishOrder` immediately upon popping it from a simple stack. That may reflect **stack pop order simulating BFS/DFS**, not necessarily **when recursive DFS truly finishes all child branches**.
 
-Muốn mô phỏng chính xác postorder, mỗi khung stack cần biết:
+To reproduce postorder accurately, each stack frame must track:
 
-- Đỉnh v đang xử lý.
-- Vị trí **cạnh kế tiếp chưa xem** trong `graph[v]`.
-- Chỉ pop và ghi finish(v) khi đã xử lý **tất cả các cạnh đi ra**.
+- The vertex v currently being processed.
+- The index of the **next unexamined edge** in `graph[v]`.
+- Only pop and record `finish(v)` once **all outgoing edges** have been processed.
 
-Có thể dùng một class Frame(v,nextIndex), hoặc dùng:
+You can use a `Frame(v,nextIndex)` class, or keep:
 
-- `ArrayDeque<Integer> stack` chứa các đỉnh của đường DFS hiện tại.
-- `int[] nextEdge` chứa vị trí cạnh kế tiếp cần duyệt cho mỗi đỉnh.
+- `ArrayDeque<Integer> stack` holding vertices on the active DFS path.
+- `int[] nextEdge` holding the next edge index to inspect for each vertex.
 
-Trong vòng while, nhìn đỉnh ở đầu stack:
+In the while loop, peek the top of the stack:
 
-1. Nếu còn cạnh chưa duyệt, lấy cạnh tiếp theo, tăng nextEdge[v], và push đỉnh mới nếu chưa visited.
-2. Nếu đã hết cạnh, pop v rồi append v vào finishOrder.
+1. If unexamined edges remain, take the next edge, increment `nextEdge[v]`, and push the target if unvisited.
+2. If all edges are exhausted, pop `v` and append `v` to `finishOrder`.
 
-Do vậy finishOrder đúng là postorder DFS với độ phức tạp O(V+E), không phải một heuristic đảo ngược thứ tự phát hiện.
+Thus `finishOrder` is true DFS postorder in O(V+E) time, not a reversed-discovery heuristic.
 
-### Duyệt DFS lượt hai đơn giản hơn
+### Pass 2 DFS Is Simpler
 
-Lượt hai chỉ cần **gom các đỉnh đạt tới** trong transpose; không cần thời điểm kết thúc. Có thể dùng stack đơn giản, mỗi lần pop thì thêm đỉnh vào nhóm; đánh dấu visited **khi push** để mỗi đỉnh không bị push lặp lại.
+Pass 2 only needs to **collect reachable vertices** in the transpose; no finish timestamps are needed. A simple stack works, adding a vertex to the group upon popping and marking `visited` **upon pushing** so no vertex is pushed twice.
 
-Mọi đỉnh được duyệt tối đa một lần trong mỗi lượt; đa cạnh chỉ làm thêm vòng lặp xét cạnh, không tạo trùng đỉnh trong SCC vì visited đã bảo vệ.
+Every vertex is visited at most once per pass; multiedges only trigger extra loop checks without duplicating vertices in an SCC because `visited` guards them.
 
-## 11. Biểu diễn output và dựng DAG của các SCC
+## 11. Output Representation and Building the SCC DAG
 
-Các SCC vốn là **tập đỉnh**, không có thứ tự tự nhiên. Kết quả có thể biểu diễn dưới hai dạng:
+SCCs are fundamentally **vertex sets**, with no inherent order. Results are commonly represented in two forms:
 
-1. **Danh sách nhóm:** `[[0,1,2],[3,4,5],[6,7]]`.
-2. **Mảng ID theo đỉnh:** `componentOf[v]`, ví dụ `[0,0,0,1,1,1,2,2]`.
+1. **List of groups:** `[[0,1,2],[3,4,5],[6,7]]`.
+2. **Per-vertex ID array:** `componentOf[v]`, e.g. `[0,0,0,1,1,1,2,2]`.
 
-Mảng ID rất hữu ích để tạo đồ thị co SCC: với mỗi cạnh `u→v` của G:
+The ID array makes building the condensation graph straightforward: for each edge `u→v` of G:
 
-- Nếu `componentOf[u]==componentOf[v]`, đây là cạnh **bên trong SCC**; không tạo cạnh DAG.
-- Nếu khác, thêm cạnh `componentOf[u]→componentOf[v]` vào đồ thị co.
-- Nếu đồ thị gốc có nhiều cạnh giữa cùng hai SCC, có thể loại trùng khi DAG yêu cầu **một cạnh đại diện**.
+- If `componentOf[u]==componentOf[v]`, the edge is **internal to an SCC**; add no DAG edge.
+- Otherwise, add edge `componentOf[u]→componentOf[v]` to the condensation graph.
+- If the original graph has multiple edges between the same two SCCs, deduplicate them when the DAG needs **one representative edge**.
 
-Cây DFS đầu không tự tạo DAG; DAG được suy ra từ mảng ánh xạ SCC.
+The first DFS tree does not directly yield the DAG; the DAG is derived from the SCC mapping array.
 
-### Về đánh số SCC trong mã mẫu
+### About SCC Numbering in the Sample Code
 
-Các SCC được **đổi ID theo thứ tự đỉnh nhỏ nhất**. Ta làm vậy trong O(V): quét v từ 0 tới V−1 và đặt ID mới cho SCC của v lần đầu gặp; quét lại các đỉnh v tăng dần để đưa chúng vào nhóm mới. Kết quả có:
+SCCs are **renumbered in order of their smallest vertex**. This runs in O(V): scan `v` from `0` to `V−1`, assigning a new ID the first time each SCC is encountered; scan vertices again in ascending order to populate the new groups. This yields:
 
-- Đỉnh trong từng nhóm **tăng dần**.
-- Các nhóm hiển thị theo **đỉnh nhỏ nhất tăng dần**.
-- ID nhất quán trong tất cả cạnh DAG.
+- Vertices inside each group in **ascending order**.
+- Groups listed by **ascending smallest vertex**.
+- Consistent IDs across all DAG arcs.
 
-**Nhưng ID này không phải topological order.** Nếu cần xử lý DP trên DAG các SCC, hãy chạy một thuật toán sắp xếp tô-pô như **Kahn** trên DAG sau khi co. Không dùng quy tắc “ID nhỏ hơn ⇒ đến trước” khi ID chỉ được chuẩn hóa để in đẹp.
+**However, these IDs are not a topological order.** If you need DP on the SCC DAG, run a topological sort such as **Kahn's algorithm** on the condensed DAG. Never assume "smaller ID ⇒ comes first" when IDs were merely normalized for clean display.
 
-### Ứng dụng của condensation DAG
+### Applications of the Condensation DAG
 
-Sau khi co SCC, các chu trình nội bộ biến thành một siêu đỉnh, và các cung giữa siêu đỉnh tạo DAG. Nhiều bài toán trên đồ thị có hướng trở nên dễ hơn:
+Once SCCs are contracted, internal cycles collapse into super-vertices and inter-group arcs form a DAG. Many directed graph problems become straightforward:
 
-- Đếm hoặc tìm **SCC nguồn/SCC đích** qua bậc vào/ra của DAG.
-- Tính đường đi hoặc tối ưu trọng số thành phần bằng DP trên DAG.
-- Nghiên cứu khả đạt giữa các thành phần mà không phải xử lý chu trình nội bộ.
-- Phân rã hệ phụ thuộc thành các khối có quan hệ vòng.
-- Giải hệ logic **2-SAT** qua đồ thị kéo theo với điều kiện một biến và phủ định của nó **không thuộc cùng SCC**.
+- Count or locate **source SCCs / sink SCCs** via DAG indegree/outdegree.
+- Optimize component weights or paths using DP on the DAG.
+- Analyze inter-component reachability without handling internal cycles.
+- Decompose dependency graphs into circularly dependent blocks.
+- Solve **2-SAT** via an implication graph checking that no variable and its negation **belong to the same SCC**.
 
-## 12. Java 17+ hoàn chỉnh: hai lượt DFS không đệ quy
+## 12. Complete Java 17+ Implementation: Two Non-Recursive DFS Passes
 
-Mã dưới đây:
+The code below:
 
-- Nhận số đỉnh `n≥0`, đánh số **0..n−1**, và mảng cạnh `int[][] edges`. Mỗi cạnh là cặp `{from,to}` theo hướng `from→to`.
-- Kiểm tra `n`, `edges`, từng cạnh và endpoint. Không đọc ngoài phạm vi.
-- Xây cả graph lẫn transpose ngay lúc đọc cạnh.
-- Lượt một dùng **stack + nextEdge** để có finishing order thực sự.
-- Lượt hai duyệt graph đảo chiều theo **finishing time giảm dần**, gán raw ID cho mỗi SCC.
-- Chuẩn hóa ID theo đỉnh nhỏ nhất bằng các lượt quét O(V), không sắp xếp O(V log V).
-- Tạo danh sách cạnh DAG không trùng qua `LinkedHashSet` theo thứ tự xuất hiện trong edges.
-- Chấp nhận self-loop, cạnh song song, đỉnh cô lập và đồ thị rỗng.
+- Accepts vertex count `n≥0`, numbered **0..n−1**, and edge array `int[][] edges`. Each edge is `{from,to}` meaning `from→to`.
+- Validates `n`, `edges`, each edge, and endpoints. No out-of-bounds access.
+- Builds both `graph` and `reverse` while reading edges.
+- Pass 1 uses **`stack + nextEdge`** for true finish order.
+- Pass 2 traverses the reversed graph in **decreasing finish time**, assigning raw IDs to each SCC.
+- Normalizes IDs by smallest vertex using O(V) linear scans without O(V log V) sorting.
+- Produces deduplicated DAG edges via `LinkedHashSet` preserving appearance order in `edges`.
+- Accepts self-loops, parallel edges, isolated vertices, and empty graphs.
 
-Hợp đồng: nếu đầu vào không hợp lệ, ném `IllegalArgumentException`. Mã không sửa mảng cạnh của người gọi. Chương trình in danh sách nhóm và cạnh DAG dưới dạng `fromID->toID`. Các nhóm được đánh số phục vụ hiển thị, **không bảo đảm ID tô-pô**.
+Contract: throws `IllegalArgumentException` on invalid input. Does not mutate the caller's `edges` array. Prints component groups and DAG edges formatted as `fromID->toID`. Groups are numbered for display, **without guaranteeing topological IDs**.
 
-Lưu thành **`KosarajuDemo.java`**:
+Save as **`KosarajuDemo.java`**:
 
 ~~~java
 import java.util.ArrayDeque;
@@ -536,14 +536,14 @@ public final class KosarajuDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng **JDK 17 hoặc mới hơn**:
+Compile and run with **JDK 17 or newer**:
 
 ~~~bash
 javac KosarajuDemo.java
 java KosarajuDemo
 ~~~
 
-**Kết quả đầu ra chuẩn:**
+**Expected standard output:**
 
 ~~~text
 Chain SCCs: [[0, 1, 2], [3, 4, 5], [6, 7]]
@@ -558,175 +558,175 @@ Empty: []
 Empty condensation: []
 ~~~
 
-### Giải thích kết quả
+### Output Explanation
 
-**Chain SCCs:** ba chu trình lần lượt tạo ba SCC. Cạnh `2→3` được khai báo hai lần nhưng trong condensation chỉ có **một** cạnh 0→1. Cạnh `7→7` là self-loop trong SCC, không tạo cạnh giữa các SCC. Cạnh từ nhóm {3,4,5} sang nhóm {6,7} thành 1→2.
+**Chain SCCs:** three cycles form three SCCs. Edge `2→3` appears twice, yet condensation holds only **one** arc `0->1`. Edge `7→7` is an intra-SCC self-loop, producing no inter-SCC arc. Edge from `{3,4,5}` to `{6,7}` becomes `1->2`.
 
-**DAG:** mọi đỉnh là SCC đơn vì không có chu trình có hướng giữa hai đỉnh khác nhau. Các cạnh trong condensation trùng với cấu trúc DAG gốc theo ID nhóm.
+**DAG:** every vertex is a singleton SCC since no directed cycle exists between two distinct vertices. Condensation arcs mirror the original DAG structure under group IDs.
 
-**Single SCC:** chu trình `0→1→2→0` khiến ba đỉnh đạt tới nhau. Self-loop `1→1` không làm thay đổi phân nhóm.
+**Single SCC:** cycle `0→1→2→0` makes all three vertices mutually reachable. Self-loop `1→1` does not change the grouping.
 
-**Isolated:** đỉnh 1 không có cạnh nào; các đỉnh 0,2 chỉ có self-loop. Không có đường đi giữa hai đỉnh khác nhau, nên có ba SCC đơn và DAG không có cạnh.
+**Isolated:** vertex 1 has no edges; vertices 0 and 2 have only self-loops. No paths connect distinct vertices, yielding three singleton SCCs and an edgeless DAG.
 
-**Empty:** n=0 và edges rỗng thì có 0 SCC, không có cung condensation; không được truy cập đỉnh 0.
+**Empty:** `n=0` with empty `edges` produces 0 SCCs and no condensation arcs; vertex 0 is never accessed.
 
-### Bốn điểm cần đọc kỹ trong mã
+### Four Code Details to Note
 
-1. **Finishing order là postorder thật.** Mảng `nextEdge[v]` bảo đảm chưa pop v trước khi xử lý hết cạnh trong graph[v].
-2. **Transpose được dựng đúng hướng:** khi nhận u→v, mã gọi `reverse.get(v).add(u)`.
-3. **ID raw được gán ngay khi push:** trong lượt hai, đỉnh chỉ được push một lần, tránh duplicate do các cạnh chồng lặp.
-4. **Chuẩn hóa ID không làm đổi SCC:** chỉ đổi tên nhóm cho dễ so sánh test và dựng DAG. Nó không bắt buộc bảo toàn thứ tự topo của raw SCC ID.
+1. **Finish order is true postorder.** The `nextEdge[v]` array guarantees `v` is never popped before exhausting all edges in `graph[v]`.
+2. **Transpose is oriented properly:** given `u→v`, the code executes `reverse.get(v).add(u)`.
+3. **Raw IDs are assigned on push:** in pass 2, each vertex is pushed once, avoiding duplicates from parallel edges.
+4. **ID normalization leaves SCCs unchanged:** it only renames groups for test readability and DAG construction without guaranteeing topological ordering of raw SCC IDs.
 
-## 13. Các ca biên và hành vi quan trọng
+## 13. Edge Cases and Important Behaviors
 
-| Tình huống | SCC mong đợi | Lưu ý |
+| Scenario | Expected SCCs | Note |
 |---|---|---|
-| V=0, E=0 | Không có SCC | Hai lượt DFS không chạy |
-| Một đỉnh, không cạnh | Một SCC {0} | Đường đi độ dài 0 là hợp lệ |
-| Một đỉnh, self-loop | Một SCC {0} | Self-loop không tạo SCC mới |
-| Hai đỉnh, một cạnh 0→1 | {0}, {1} | Không có đường về 0 |
-| Hai đỉnh, hai cạnh 0→1 và 1→0 | {0,1} | Có đường hai chiều |
-| Chu trình ba đỉnh | Một SCC ba đỉnh | Mọi đỉnh đi tới nhau |
-| DAG không có chu trình | Mỗi đỉnh một SCC | Đồ thị co chính là DAG |
-| Nhiều chu trình nối một chiều | Nhiều SCC | Cạnh một chiều không nhập SCC |
-| Có đỉnh cô lập | SCC một đỉnh | Không bỏ đỉnh không có cạnh |
-| Có cạnh trùng | Không đổi phân hoạch | Output condensation loại cạnh trùng |
-| Có self-loop | Không tự hợp với đỉnh khác | SCC một đỉnh vẫn có thể có chu trình |
-| Chỉ có các cạnh ngược chiều với DFS từ 0 | Vẫn phải xét mọi đỉnh | Không dừng ở một gốc |
-| Đồ thị rất sâu | Dùng DFS iterative | Tránh stack đệ quy Java |
-| Endpoint ngoài [0,V−1] | Từ chối | Mã ném IllegalArgumentException |
-| Dữ liệu null, n âm, cạnh thiếu endpoint | Từ chối | Không dùng dữ liệu lỗi để tạo graph |
+| V=0, E=0 | No SCCs | Neither DFS pass runs |
+| One vertex, no edges | One SCC `{0}` | Length-0 path is valid |
+| One vertex, self-loop | One SCC `{0}` | Self-loop creates no new SCC |
+| Two vertices, one edge 0→1 | `{0}`, `{1}` | No path back to 0 |
+| Two vertices, both 0→1 and 1→0 | `{0,1}` | Two-way path exists |
+| Three-vertex cycle | One 3-vertex SCC | All vertices reach one another |
+| Acyclic DAG | Each vertex is an SCC | Condensation is the DAG itself |
+| Multiple cycles linked one-way | Multiple SCCs | One-way edges do not merge SCCs |
+| Isolated vertices present | Single-vertex SCCs | Do not drop edgeless vertices |
+| Parallel edges present | Partition unchanged | Condensation output deduplicates arcs |
+| Self-loops present | Do not merge with other vertices | Single-vertex SCC can still have a cycle |
+| Only edges pointing opposite to DFS from 0 | Must inspect all vertices | Never stop after one root |
+| Very deep graph | Use iterative DFS | Avoid Java recursion stack overflow |
+| Endpoint outside `[0,V−1]` | Rejected | Code throws `IllegalArgumentException` |
+| Null data, negative n, malformed edge | Rejected | Do not construct graph from bad input |
 
-### Các tính chất kiểm thử
+### Testing Properties
 
-- Tổng kích thước các SCC đúng **V**.
-- Mỗi đỉnh xuất hiện trong **chính xác một** nhóm.
-- Trong một nhóm, mọi cặp đỉnh **đạt tới nhau theo hai chiều**.
-- Hai đỉnh khác nhóm không thể đồng thời đạt tới nhau theo hai chiều.
-- Đồ thị co giữa các nhóm phải **không có chu trình**.
-- Đảo tất cả cạnh không thay đổi tập SCC, dù thứ tự DFS/ID trung gian có thể khác.
-- Thêm self-loop hoặc một cạnh trùng với cạnh đã có không làm đổi SCC.
-- Đồ thị rỗng, các đỉnh cô lập không được gây ngoại lệ bất ngờ.
+- Sum of all SCC sizes equals **V**.
+- Each vertex appears in **exactly one** group.
+- Inside a group, every pair is **mutually reachable**.
+- Two vertices in different groups cannot simultaneously reach each other in both directions.
+- The condensation graph among groups must be **acyclic**.
+- Reversing all edges leaves the SCC partition unchanged, even though intermediate DFS order/IDs may differ.
+- Adding a self-loop or a duplicate edge leaves SCCs unchanged.
+- Empty graphs and isolated vertices must not raise unexpected exceptions.
 
-## 14. Kiểm thử độc lập bằng khả đạt hai chiều
+## 14. Independent Verification via Two-Way Reachability
 
-Với đồ thị nhỏ, một **oracle** dễ hiểu là tính reachability:
+For small graphs, a straightforward **oracle** computes reachability:
 
-1. Với mỗi đỉnh s, chạy BFS/DFS trên G để biết s đạt tới những đỉnh nào. Hoặc dùng **Floyd–Warshall** trên ma trận boolean khi V rất nhỏ.
-2. Với mọi u,v, kiểm tra `reach[u][v] && reach[v][u]`.
-3. Đưa u,v vào cùng SCC nếu điều kiện trên đúng.
-4. So tập các nhóm với output Kosaraju sau khi chuẩn hóa, không phụ thuộc thứ tự DFS.
+1. From every vertex `s`, run BFS/DFS on G to determine all vertices reachable from `s` (or use **Floyd–Warshall** on a boolean matrix for tiny V).
+2. For every `u,v`, check `reach[u][v] && reach[v][u]`.
+3. Place `u,v` in the same SCC whenever that holds.
+4. Compare normalized group sets with Kosaraju's output, independent of DFS order.
 
-Với BFS từ mỗi đỉnh, cách kiểm thử tốn O(V(V+E)) thời gian nhưng **độc lập với chứng minh finishing order của Kosaraju**. Trên V≤10, chi phí này thường nhỏ và rất hữu ích để bắt lỗi.
+Running BFS from every vertex takes O(V(V+E)) time, yet it is **independent of Kosaraju's finish-time proof**. For `V≤10`, this overhead is tiny and catches bugs effectively.
 
-### Gợi ý kiểm thử ngẫu nhiên
+### Randomized Testing Suggestions
 
-Sinh V từ 0..10, với mỗi cặp có thứ tự (u,v) ngẫu nhiên quyết định có cạnh u→v hay không. Cho phép cả:
+Generate V from 0..10, and for each ordered pair `(u,v)`, randomly decide whether edge `u→v` exists. Allow:
 
-- Cạnh một chiều và cạnh hai chiều.
-- Self-loop u→u.
-- Cạnh song song.
-- Đỉnh cô lập.
-- Đồ thị dày và đồ thị rất thưa.
+- One-way and two-way edges.
+- Self-loops `u→u`.
+- Parallel edges.
+- Isolated vertices.
+- Dense and sparse graphs.
 
-Mỗi lần thử, so các SCC với oracle reachability. Sau đó dựng condensation từ mảng component ID, xác nhận **mọi cạnh giữa nhóm được đại diện**, không có self-edge ở DAG và có thể topo-sort hết số nhóm.
+On each trial, compare SCCs against the reachability oracle. Then build the condensation from component IDs, verify **every inter-group edge is represented**, no self-edges appear in the DAG, and all groups can be topologically sorted.
 
-Nếu muốn kiểm thử **thứ tự output**, trước hết phải định nghĩa **quy tắc chuẩn hóa**. Bản Java ở đây sắp nhóm theo đỉnh nhỏ nhất bằng quét tuyến tính và để các đỉnh trong nhóm tăng dần. Nhưng thứ tự các cạnh condensation được bảo toàn theo lần xuất hiện trong danh sách cạnh gốc, không phải thứ tự từ điển/sắp tăng bắt buộc.
+To test **output ordering**, first specify a **normalization rule**. The Java version here sorts groups by smallest vertex via linear scans and keeps group elements ascending. Condensation arc order preserves appearance order in the original edge array rather than enforcing lexicographical sorting.
 
-### Oracle riêng cho condensation
+### Dedicated Oracle for Condensation
 
-Sau khi có ID nhóm chuẩn hóa, duyệt tất cả cạnh u→v của graph:
+Once normalized group IDs are computed, iterate over all edges `u→v`:
 
-- Nếu componentOf[u]≠componentOf[v], tập cạnh DAG chuẩn phải chứa chính xác cặp ID đó.
-- Nếu bằng nhau, không có cạnh liên SCC.
-- Tập cạnh DAG không chứa duplicate dù graph có cạnh song song.
-- Một chu trình trong DAG cho biết phân hoạch chưa phải SCC cực đại hoặc có lỗi dựng DAG.
+- If `componentOf[u]≠componentOf[v]`, the expected DAG arc set must contain that exact ID pair.
+- If equal, no inter-SCC edge should appear.
+- The DAG arc set contains no duplicates even when parallel edges exist.
+- A cycle in the DAG indicates non-maximal SCCs or a condensation bug.
 
-Để xác nhận DAG, dùng Kahn: tính indegree của mỗi thành phần, lần lượt lấy nhóm indegree=0, giảm bậc vào của các nhóm kề. Nếu không xử lý được tất cả K nhóm, DAG vẫn có chu trình ⇒ kết quả sai.
+To verify DAG status, run Kahn: compute each component's indegree, extract `indegree=0` groups, and decrement neighbors' indegrees. If fewer than K groups are extracted, the DAG still contains a cycle ⇒ incorrect result.
 
-## 15. Ứng dụng cụ thể của Kosaraju
+## 15. Concrete Applications of Kosaraju
 
-### 15.1. Kiểm tra toàn đồ thị có liên thông mạnh không
+### 15.1. Checking If the Entire Graph Is Strongly Connected
 
-Nếu V>0 và thuật toán trả **đúng một SCC có V đỉnh**, toàn đồ thị liên thông mạnh. Nếu V=0, cần định nghĩa riêng cho câu hỏi “toàn đồ thị có liên thông mạnh” vì nhiều đề bài không cho đồ thị rỗng.
+If `V>0` and the algorithm returns **a single SCC of size V**, the entire graph is strongly connected. If `V=0`, check the problem's specific convention for "is the empty graph strongly connected."
 
-### 15.2. Co đồ thị để xử lý chu trình
+### 15.2. Graph Condensation to Handle Cycles
 
-Một đồ thị tổng quát có thể chứa nhiều chu trình phức tạp. Co mỗi SCC thành một đỉnh biến quan hệ giữa các thành phần thành DAG. Có thể chạy DP theo tô-pô trên DAG đó, ví dụ tính đường đi giá trị lớn nhất khi mỗi SCC có trọng số được gộp thích hợp.
+A general directed graph may have complex overlapping cycles. Contracting each SCC into one node turns inter-component dependencies into a DAG. You can run topological DP on that DAG, such as finding the maximum-value path when each SCC's weight can be aggregated appropriately.
 
-**Chú ý:** một đường đi qua SCC có thể dùng đến nhiều đỉnh khác nhau; gộp trọng số cả SCC là đúng hay không phụ thuộc điều kiện bài toán (có được thăm lại đỉnh/cạnh, tính điểm ra sao). Đừng mặc định cứ co SCC là được cộng tất cả trọng số cho mọi bài đường đi.
+**Caution:** a path passing through an SCC may visit multiple vertices; whether summing the entire SCC's weight is valid depends on problem constraints (whether vertices/edges may repeat and how points are scored). Never assume SCC contraction allows summing all weights for arbitrary path problems.
 
-### 15.3. Bài toán 2-SAT
+### 15.3. The 2-SAT Problem
 
-Với mỗi biến boolean x, biểu diễn hai literal x và ¬x thành hai đỉnh. Mệnh đề `(a∨b)` tương đương hai kéo theo:
+For each boolean variable x, represent literals x and ¬x as two vertices. Clause `(a∨b)` is equivalent to two implications:
 
-`¬a→b` và `¬b→a`.
+`¬a→b` and `¬b→a`.
 
-Bài 2-SAT vô nghiệm nếu có biến x mà x và ¬x thuộc **cùng một SCC** trong đồ thị kéo theo; khi đó mỗi literal suy ra literal đối ngược, tạo mâu thuẫn. Nếu không có biến nào như vậy, tồn tại một phép gán thỏa; thứ tự SCC trên condensation có thể giúp dựng một phép gán.
+A 2-SAT instance is unsatisfiable if any variable x has x and ¬x in the **same SCC** of the implication graph; then each literal implies its opposite, creating a contradiction. If no such variable exists, a satisfying assignment exists, and condensation SCC order determines one.
 
-**Đừng** tự lấy ID SCC được **chuẩn hóa theo đỉnh nhỏ nhất** trong bài này để gán true/false: cần thứ tự tô-pô/phụ thuộc phù hợp, không phải chỉ số hiển thị.
+**Do not** assign true/false using SCC IDs **normalized by smallest vertex**: you need an actual topological/dependency order, not a display index.
 
-### 15.4. Phân tích phụ thuộc và mạng trạng thái
+### 15.4. Dependency Analysis and State Networks
 
-Trong đồ thị phụ thuộc giữa công việc, module hay trạng thái, một SCC gồm những nút phụ thuộc vòng nhau. Co SCC cho một DAG có thể cho biết nhóm nào phải xử lý như một đơn vị. Với luồng điều khiển hoặc automaton, SCC thể hiện vùng trạng thái có khả năng quay lại lẫn nhau.
+In task, module, or state dependency graphs, an SCC captures mutually dependent nodes. Contracting SCCs yields a DAG identifying which groups must be treated as single units. In control flow or automata, SCCs reveal regions of states capable of returning to each other.
 
-Không đồng nhất “có chu trình” với “SCC có hơn một đỉnh”: SCC một đỉnh có **self-loop** cũng tạo chu trình. Để nhận biết một SCC có chu trình, kiểm tra `size>1` **hoặc** một đỉnh có self-loop.
+Do not equate "contains a cycle" with "SCC size > 1": a single-vertex SCC with a **self-loop** also contains a cycle. To check whether an SCC contains a cycle, test `size>1` **or** whether any vertex has a self-loop.
 
-## 16. So sánh Kosaraju và Tarjan
+## 16. Comparing Kosaraju and Tarjan
 
-| Tiêu chí | Kosaraju | Tarjan |
+| Criterion | Kosaraju | Tarjan |
 |---|---|---|
-| Ý tưởng | Hai lượt DFS với finishing order và transpose | Một DFS với discovery index và low-link |
-| Thời gian | O(V+E) | O(V+E) |
-| Bộ nhớ | O(V+E), cần đồ thị đảo chiều trong cách thông thường | O(V+E) tính cả đồ thị, thêm stack/low-link |
-| Số lượt | DFS trên G rồi trên Gᵀ | Một lượt DFS trên G |
-| Dữ liệu phụ | visited, finish order, transpose | index, low-link, trạng thái trên stack |
-| Dễ chứng minh | Dựa vào DAG SCC và thứ tự finish | Dựa vào low-link và stack thành phần |
-| DFS iterative | Tương đối trực quan với nextEdge | Cần mô phỏng cập nhật low-link khi trả về |
-| Trả thứ tự SCC | Phụ thuộc hướng pass và DFS | Phụ thuộc quá trình pop SCC |
+| Core idea | Two DFS passes with finish order and transpose | Single DFS with discovery index and low-link |
+| Time | O(V+E) | O(V+E) |
+| Space | O(V+E), needs transpose graph in standard form | O(V+E) including graph, plus stack/low-link |
+| Passes | DFS on G then on Gᵀ | One DFS pass on G |
+| Auxiliary data | `visited`, finish order, transpose | `index`, `low-link`, `onStack` |
+| Proof clarity | Based on SCC DAG and finish times | Based on low-link and component stack |
+| Iterative DFS | Relatively straightforward via `nextEdge` | Must simulate low-link updates on return |
+| Output SCC order | Depends on pass direction and DFS | Depends on SCC pop order |
 
-Cả hai đều giải đúng bài SCC. Kosaraju có ưu điểm trực quan khi muốn dựng và hiểu đồ thị chuyển vị; Tarjan có thể tiết kiệm việc dựng transpose, nhưng cấu trúc low-link dễ cài sai hơn nếu chưa quen.
+Both solve SCCs accurately. Kosaraju has the advantage of being intuitive once the transpose graph is understood; Tarjan avoids building a transpose, though low-link updates are easier to misimplement if unfamiliar.
 
-**Lựa chọn kỹ thuật:** nếu đã có graph và reverse sẵn, Kosaraju rất thuận tiện. Nếu hạn chế bộ nhớ dành cho danh sách cạnh đảo, có thể cân nhắc Tarjan hoặc một phương pháp thích hợp khác. Dùng DFS iterative khi chuỗi cạnh có thể tạo đường sâu tới hàng trăm nghìn đỉnh và recursion limit của ngôn ngữ gây rủi ro.
+**Engineering choice:** if both `graph` and `reverse` are already available, Kosaraju is very convenient. If memory for reversed edge lists is tight, consider Tarjan or another single-pass method. Use iterative DFS whenever edge chains can reach hundreds of thousands of vertices and language recursion limits pose a risk.
 
-## 17. Các lỗi phổ biến cần tránh
+## 17. Common Pitfalls to Avoid
 
-1. **Dùng một DFS rồi gom tất cả đỉnh reachable:** reachable một chiều không phải SCC.
-2. **Nhầm SCC với thành phần yếu:** bỏ chiều cạnh làm phân nhóm sai.
-3. **Ghi finish khi phát hiện đỉnh:** đó là preorder, không dùng được thay postorder.
-4. **Dùng stack iterative nhưng pop v quá sớm:** không tái tạo đúng finishing time của DFS.
-5. **Chỉ DFS từ đỉnh 0:** bỏ đỉnh cô lập hoặc thành phần không đạt từ 0.
-6. **Quên reset visited giữa hai lượt:** lượt hai không thể gom SCC vì tất cả đã visited.
-7. **Quên chuyển vị:** lượt hai trên G với thứ tự sai có thể đi sang những SCC khác.
-8. **Đảo thứ tự danh sách kề thay vì đảo chiều cạnh:** đó không phải transpose.
-9. **Duyệt finishOrder từ đầu đến cuối:** chọn SCC sai và có thể gom nhiều SCC trên Gᵀ.
-10. **Đảo đồ thị trước cả hai lượt mà vẫn dùng chứng minh của bản gốc:** phải đồng bộ thứ tự finish với hướng của lượt đầu.
-11. **Quên một đỉnh không xuất hiện trong edges:** nó vẫn là một SCC nếu V bao gồm nó.
-12. **Không chống duplicate:** cạnh song song có thể làm push đỉnh nhiều lần nếu visited đánh dấu quá muộn.
-13. **Nhầm SCC đơn với đỉnh không có chu trình:** một đỉnh có self-loop vẫn là SCC đơn.
-14. **Cho rằng ID in ra luôn topo:** sau chuẩn hóa theo đỉnh nhỏ nhất có thể không còn thứ tự topo.
-15. **Dựng DAG còn self-edge:** cạnh nằm bên trong SCC không được biến thành cung liên SCC.
-16. **Không khử duplicate DAG khi cần cạnh duy nhất:** nhiều cạnh gốc có thể nối cùng cặp SCC.
-17. **Trả số SCC bằng số đỉnh đã duyệt ở lượt hai:** một DFS mới có thể thu nhiều đỉnh.
-18. **Dùng đồ thị vô hướng thay G có hướng:** đảo mỗi cạnh thành hai cung có thể hợp sai SCC.
-19. **DFS đệ quy trên đồ thị cực sâu mà bỏ qua stack:** Java có thể ném StackOverflowError.
-20. **Tin rằng thứ tự SCC là duy nhất:** chỉ tập các nhóm là duy nhất; cách đánh số/thứ tự DFS có thể khác nhau.
+1. **Using one DFS and grouping all reachable vertices:** one-way reachability is not an SCC.
+2. **Confusing SCCs with weak components:** ignoring edge direction produces wrong groupings.
+3. **Recording finish on discovery:** that is preorder, unusable in place of postorder.
+4. **Using iterative DFS but popping v too early:** fails to reproduce true DFS finish times.
+5. **Running DFS only from vertex 0:** misses isolated vertices or unreachable components.
+6. **Forgetting to reset `visited` between passes:** pass 2 finds no components because everything is already visited.
+7. **Forgetting the transpose:** running pass 2 on G with the wrong order leaks across SCCs.
+8. **Reversing adjacency list order instead of edge orientation:** that is not the transpose.
+9. **Scanning `finishOrder` front-to-back:** picks the wrong SCC and merges multiple SCCs on Gᵀ.
+10. **Reversing the graph before both passes while keeping the original proof:** finish order must align with pass 1's orientation.
+11. **Omitting vertices absent from `edges`:** they are still SCCs if V includes them.
+12. **Failing to prevent duplicates:** parallel edges can push vertices repeatedly if `visited` is marked too late.
+13. **Assuming singleton SCCs are cycle-free:** a vertex with a self-loop is still a singleton SCC.
+14. **Assuming printed IDs are topological:** smallest-vertex normalization does not preserve topological order.
+15. **Leaving self-edges in the condensation DAG:** intra-SCC edges must not become inter-SCC arcs.
+16. **Not deduplicating DAG arcs when single arcs are expected:** multiple original edges can connect the same pair of SCCs.
+17. **Counting SCCs as the number of vertices visited in pass 2:** one fresh DFS can collect many vertices.
+18. **Using an undirected graph instead of directed G:** turning each edge into two arcs can falsely merge SCCs.
+19. **Ignoring stack depth on recursive DFS for huge graphs:** Java may throw `StackOverflowError`.
+20. **Believing SCC ordering is unique:** only the partition of sets is unique; numbering and DFS order can vary.
 
-## 18. Checklist khi tự giải bài Kosaraju
+## 18. Checklist for Solving Kosaraju Problems
 
-- Bài toán cần **SCC của đồ thị có hướng**, không phải thành phần liên thông vô hướng?
-- Các đỉnh được đánh số thế nào? Có bao gồm đỉnh không xuất hiện ở bất kỳ cạnh nào?
-- Mọi cạnh u→v có được lưu trong graph[u] và đảo thành v→u trong transpose[v] không?
-- Lượt một có chạy DFS **mọi đỉnh**, và chỉ append vào finish khi **đã xử lý hết các cạnh đi ra** không?
-- Nếu dùng iterative DFS, stack có lưu được con trỏ cạnh đang xét để có postorder thật không?
-- Lượt hai có dùng **transpose** và **finishOrder giảm dần**, với visited/reset riêng không?
-- Mỗi lượt DFS lượt hai có thu đúng một nhóm; mỗi đỉnh xuất hiện trong đúng một nhóm không?
-- Đã phân biệt thứ tự DFS tìm SCC với quy tắc **đánh số SCC để in** chưa?
-- Nếu dựng DAG, đã bỏ cạnh nội SCC và khử các cặp SCC trùng khi đề yêu cầu không?
-- Condensation có thực sự là DAG, và có định dùng topological sort trước khi DP trên DAG không?
-- Độ phức tạp đã tính cả dựng transpose, các lượt DFS và dữ liệu phụ thành **O(V+E)** chưa?
-- Có tránh stack recursion quá sâu hoặc chọn biện pháp thích hợp cho V lớn không?
-- Đã thử đồ thị rỗng, singleton, self-loop, multi-edge, chu trình, DAG, thành phần cô lập và cạnh chỉ một chiều chưa?
-- Đã kiểm chứng trên đồ thị nhỏ bằng oracle **reach[u][v] && reach[v][u]** chưa?
+- Does the problem require **SCCs of a directed graph**, not undirected connected components?
+- How are vertices numbered? Are vertices absent from edges included?
+- Is every edge `u→v` stored in `graph[u]` and reversed to `v→u` in `transpose[v]`?
+- Does pass 1 run DFS across **all vertices**, appending to `finish` only **after processing all outgoing edges**?
+- If using iterative DFS, does the stack track the current edge cursor for genuine postorder?
+- Does pass 2 use the **transpose** and **decreasing `finishOrder`** with fresh/reset `visited` state?
+- Does each pass 2 DFS collect one group, with every vertex appearing in exactly one group?
+- Did you distinguish DFS SCC discovery order from **normalized printing IDs**?
+- When building the DAG, did you drop intra-SCC edges and deduplicate parallel inter-SCC pairs if required?
+- Is the condensation truly a DAG, and will you run topological sort before DP on it?
+- Does the complexity account for building transpose, both passes, and auxiliary state as **O(V+E)**?
+- Did you avoid excessive recursion depth or pick an iterative implementation for large V?
+- Have you tested empty, singleton, self-loop, multi-edge, cyclic, DAG, isolated components, and one-way edges?
+- Have you verified small graphs against the **`reach[u][v] && reach[v][u]`** oracle?
 
-**Kết luận:** Kosaraju phân rã đồ thị có hướng thành các SCC trong **O(V+E)** bằng hai lượt DFS. Lượt đầu trên G cung cấp **thứ tự kết thúc**, lượt sau trên Gᵀ theo thứ tự kết thúc giảm dần thu **một SCC mỗi lượt DFS mới**. Tính đúng đến từ việc đồ thị co SCC là DAG và finishing order đưa SCC nguồn của phần chưa xử lý lên trước, nên DFS trên transpose không chạy lọt sang một SCC chưa xử lý khác. Khi triển khai, cần đặc biệt chú ý **postorder, hướng đảo cạnh, reset visited và phạm vi tất cả đỉnh**.
+**Conclusion:** Kosaraju decomposes a directed graph into SCCs in **O(V+E)** using two DFS passes. Pass 1 on G provides **finish order**, and pass 2 on Gᵀ in decreasing finish order collects **one SCC per new DFS**. Correctness stems from the SCC condensation being a DAG and finish order placing source SCCs of the remaining graph first, preventing pass 2 DFS on the transpose from leaking into another unprocessed SCC. When implementing, pay special attention to **postorder, edge reversal, `visited` reset, and full vertex coverage**.

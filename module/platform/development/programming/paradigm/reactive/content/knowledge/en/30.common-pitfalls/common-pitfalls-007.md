@@ -1,14 +1,14 @@
-# Lưu trạng thái khả biến dùng chung giữa nhiều đăng ký
+# Storing Shared Mutable State Across Multiple Subscriptions
 
-Một pipeline Reactor thường được khai báo một lần rồi được nhiều request, subscriber hoặc tác vụ nền sử dụng. Nếu pipeline giữ một object mutable bên ngoài các operator, nhiều lần đăng ký có thể cùng thay đổi object đó. Kết quả là dữ liệu của request này ảnh hưởng request khác, bộ đếm không bắt đầu lại, danh sách tích lũy lớn dần hoặc các thao tác đồng thời tạo ra race condition.
+A Reactor pipeline is often declared once and then used by many requests, subscribers, or background tasks. If the pipeline holds a mutable object outside its operators, multiple subscriptions can modify that object concurrently. As a result, one request's data leaks into another's, counters fail to reset, lists grow unboundedly, or concurrent operations trigger race conditions.
 
-Lỗi này dễ bị bỏ qua vì publisher có thể là cold. Cold publisher thường chạy lại nguồn cho mỗi subscription, nhưng điều đó không tự tạo lại những object mutable đã được tạo khi lắp ráp pipeline. Một lambda map hoặc doOnNext có thể được dùng lại giữa nhiều subscription và tiếp tục đóng trên cùng một biến.
+This bug is easy to miss because the publisher may be cold. A cold publisher typically re-runs its source for each subscription, but that does not automatically recreate mutable objects constructed when the pipeline was assembled. A `map` or `doOnNext` lambda can be reused across multiple subscriptions and continue closing over the exact same variable.
 
-Trong lập trình reactive, cần xác định rõ trạng thái thuộc về ai và tồn tại trong bao lâu. Trạng thái có thể thuộc một phần tử, một subscription, một request nghiệp vụ hoặc toàn ứng dụng. Khi phạm vi sở hữu không rõ ràng, pipeline có thể cho kết quả sai dù không có lỗi biên dịch.
+In reactive programming, you must define clearly who owns state and how long it lives. State may belong to a single element, a single subscription, a business request, or the entire application. When ownership scope is unclear, a pipeline can produce wrong results without any compilation error.
 
-## 1. Vì sao trạng thái khả biến dễ bị chia sẻ?
+## 1. Why Does Mutable State Easily Become Shared?
 
-Xét một service tạo pipeline một lần:
+Consider a service that builds a pipeline once:
 
     class OrderService {
         private final Flux<Order> orders;
@@ -30,11 +30,11 @@ Xét một service tạo pipeline một lần:
 
     record SequencedOrder(long sequence, Order order) {}
 
-AtomicLong được tạo cùng service. Mỗi lần gọi sequencedOrders() tạo một Flux mới, nhưng tất cả Flux đều tham chiếu đến cùng bộ đếm. Nếu hai request subscribe, request thứ hai có thể tiếp tục từ số thứ tự mà request thứ nhất đã dùng.
+`AtomicLong` is created alongside the service. Each call to `sequencedOrders()` creates a new `Flux`, yet every `Flux` references the same counter. If two requests subscribe, the second request can continue from the sequence number already used by the first request.
 
-AtomicLong bảo đảm thao tác tăng là atomic khi nhiều thread cùng gọi, nhưng nó không thay đổi phạm vi sở hữu. Giá trị vẫn được chia sẻ giữa mọi subscription. Nếu yêu cầu nghiệp vụ là mỗi request bắt đầu từ 1, dùng AtomicLong chỉ che race condition mà không sửa lỗi ngữ nghĩa.
+`AtomicLong` guarantees that increments are atomic when multiple threads call it simultaneously, but it does not change ownership scope. The value is still shared across all subscriptions. If the business requirement is for each request to start at 1, using `AtomicLong` merely hides a race condition without fixing the semantic bug.
 
-Một ví dụ khác:
+Another example:
 
     List<Event> observed = new ArrayList<>();
 
@@ -42,16 +42,16 @@ Một ví dụ khác:
         eventSource.events()
             .doOnNext(observed::add);
 
-Danh sách observed được tạo bên ngoài pipeline. Mỗi subscriber có thể thêm phần tử vào cùng danh sách. Danh sách không có giới hạn nên có thể tăng mãi; nếu các subscription chạy đồng thời, ArrayList còn có thể bị cập nhật không an toàn.
+The `observed` list is created outside the pipeline. Every subscriber can append elements to the same list. The list has no bound and can grow indefinitely; if subscriptions run concurrently, `ArrayList` can also undergo unsafe concurrent mutations.
 
-## 2. Phân biệt assembly time và subscription time
+## 2. Distinguishing Assembly Time from Subscription Time
 
-Reactor xây dựng pipeline theo hai thời điểm:
+Reactor builds pipelines across two distinct phases:
 
-- Assembly time: các operator được nối với nhau, lambda và biến capture được tạo, publisher kết quả được mô tả.
-- Subscription time: subscriber đăng ký, nguồn được kích hoạt theo semantics của publisher, demand và tín hiệu bắt đầu đi qua pipeline.
+- Assembly time: operators are chained together, lambdas and captured variables are created, and the resulting publisher is described.
+- Subscription time: a subscriber registers, the source is activated per the publisher's semantics, and demand and signals begin flowing through the pipeline.
 
-Ví dụ:
+For example:
 
     AtomicInteger calls = new AtomicInteger();
 
@@ -62,7 +62,7 @@ Ví dụ:
                 return call * 100 + value;
             });
 
-    // Chưa có subscription, calls vẫn bằng 0.
+    // No subscription yet; calls is still 0.
 
     StepVerifier.create(pipeline)
         .expectNext(101, 202, 303)
@@ -72,15 +72,15 @@ Ví dụ:
         .expectNext(401, 502, 603)
         .verifyComplete();
 
-Flux.range là nguồn cold và phát lại các số 1, 2, 3 cho mỗi subscription. Tuy nhiên, biến calls được tạo bên ngoài operator và vẫn được dùng chung. Lần đăng ký thứ hai tiếp tục bộ đếm từ lần thứ nhất.
+`Flux.range` is a cold source and re-emits 1, 2, 3 for each subscription. However, the `calls` variable was created outside the operator and remains shared. The second subscription continues the counter from the first.
 
-Không phải mọi state bên trong Reactor đều bị chia sẻ. Các operator built-in thường tạo state nội bộ theo subscription. Rủi ro chính xuất hiện khi ứng dụng tự tạo object mutable bên ngoài operator rồi capture object đó trong lambda hoặc giữ nó trong field dùng chung.
+Not all state inside Reactor is shared. Built-in operators typically allocate internal state per subscription. The main risk appears when application code constructs a mutable object outside an operator and captures it inside a lambda or holds it in a shared field.
 
-## 3. Cold publisher không tự cô lập closure
+## 3. Cold Publishers Do Not Automatically Isolate Closures
 
-Cold publisher mô tả rằng mỗi subscription có thể kích hoạt một lần thực thi nguồn riêng. Nó không có nghĩa mọi object trong biểu thức Java đều được tạo lại cho mỗi subscription.
+A cold publisher means each subscription can trigger an independent execution of the source. It does not mean every object in the Java expression is recreated for every subscription.
 
-Ví dụ:
+For example:
 
     AtomicLong sharedCounter = new AtomicLong();
 
@@ -88,7 +88,7 @@ Ví dụ:
         Flux.range(1, 2)
             .map(ignored -> sharedCounter.incrementAndGet());
 
-Hai subscription đều kích hoạt Flux.range riêng, nhưng mapper dùng chung sharedCounter.
+Both subscriptions trigger separate `Flux.range` executions, yet the mapper shares `sharedCounter`.
 
     StepVerifier.create(values)
         .expectNext(1L, 2L)
@@ -98,11 +98,11 @@ Hai subscription đều kích hoạt Flux.range riêng, nhưng mapper dùng chun
         .expectNext(3L, 4L)
         .verifyComplete();
 
-Nếu muốn mỗi subscriber nhận 1, 2, cần tạo bộ đếm trong phạm vi subscription. Operator defer giải quyết đúng việc này.
+If each subscriber must receive 1, 2, the counter must be created within the subscription's scope. The `defer` operator solves this directly.
 
-## 4. Tạo state riêng bằng Flux.defer
+## 4. Creating Per-Subscription State with Flux.defer
 
-Flux.defer nhận một supplier được gọi khi có subscription. Đặt việc khởi tạo state bên trong supplier để mỗi subscription nhận object mới:
+`Flux.defer` accepts a supplier invoked on each subscription. Place state initialization inside the supplier so each subscription receives a fresh object:
 
     Flux<SequencedOrder> sequencedOrders =
         Flux.defer(() -> {
@@ -117,25 +117,25 @@ Flux.defer nhận một supplier được gọi khi có subscription. Đặt vi�
                 );
         });
 
-Mỗi subscription gọi supplier một lần, tạo một AtomicLong mới rồi xây dựng pipeline cho subscription đó. Các subscriber không dùng chung bộ đếm.
+Each subscription invokes the supplier once, creates a new `AtomicLong`, and builds the pipeline for that subscription. Subscribers do not share a counter.
 
-Nếu nguồn phát hai đơn hàng:
-
-    StepVerifier.create(sequencedOrders)
-        .expectNextMatches(item -> item.sequence() == 1)
-        .expectNextMatches(item -> item.sequence() == 2)
-        .verifyComplete();
+If the source emits two orders:
 
     StepVerifier.create(sequencedOrders)
         .expectNextMatches(item -> item.sequence() == 1)
         .expectNextMatches(item -> item.sequence() == 2)
         .verifyComplete();
 
-defer không tự biến nguồn hot thành cold. Nó trì hoãn việc gọi supplier cho từng subscription; publisher được supplier trả về vẫn giữ semantics riêng của nó. Nếu supplier trả về cùng một nguồn hot bên ngoài, các subscription vẫn tiêu thụ nguồn hot đó.
+    StepVerifier.create(sequencedOrders)
+        .expectNextMatches(item -> item.sequence() == 1)
+        .expectNextMatches(item -> item.sequence() == 2)
+        .verifyComplete();
 
-## 5. Dùng Mono.defer cho state của một kết quả
+`defer` does not turn a hot source into a cold one. It defers calling the supplier for each subscription; the publisher returned by the supplier keeps its own semantics. If the supplier returns the same external hot source, subscriptions still consume that hot source.
 
-Quy tắc tương tự áp dụng với Mono:
+## 5. Using Mono.defer for Single-Result State
+
+The same rule applies to `Mono`:
 
     Mono<RequestResult> result =
         Mono.defer(() -> {
@@ -148,13 +148,13 @@ Quy tắc tương tự áp dụng với Mono:
                 );
         });
 
-Mỗi subscription tạo một RequestContext mới. Đây là lựa chọn phù hợp khi context thuộc một lần thực thi, ví dụ correlation ID nội bộ, bộ đếm cục bộ hoặc accumulator của request.
+Each subscription creates a new `RequestContext`. This is the right choice when context belongs to a single execution, such as an internal correlation ID, local counter, or request accumulator.
 
-Không tạo context trong field của singleton service nếu nó phải riêng cho từng request. Spring service thường là singleton; field mutable trong service vì thế thường được chia sẻ giữa các request.
+Do not store context in a singleton service field if it must be isolated per request. Spring services are typically singletons; mutable fields in a service are therefore usually shared across requests.
 
-## 6. Đóng gói phép biến đổi có state bằng transformDeferred
+## 6. Encapsulating Stateful Transformations with transformDeferred
 
-Khi cần tái sử dụng một nhóm operator nhưng state phải riêng cho từng subscription, có thể dùng transformDeferred:
+When you need to reuse a group of operators while keeping state isolated per subscription, you can use `transformDeferred`:
 
     Function<Flux<Order>, Flux<SequencedOrder>> addSequence =
         flux -> {
@@ -171,9 +171,9 @@ Khi cần tái sử dụng một nhóm operator nhưng state phải riêng cho t
     Flux<SequencedOrder> sequenced =
         orderSource.transformDeferred(addSequence);
 
-transformDeferred áp dụng hàm biến đổi khi từng subscription bắt đầu. Vì AtomicLong được tạo bên trong hàm, mỗi subscription có một bộ đếm riêng.
+`transformDeferred` applies the transformation function when each subscription begins. Because `AtomicLong` is created inside the function, each subscription gets its own counter.
 
-Nếu dùng transform thay thế:
+If you use `transform` instead:
 
     Flux<SequencedOrder> sharedSequence =
         orderSource.transform(flux -> {
@@ -187,19 +187,19 @@ Nếu dùng transform thay thế:
             );
         });
 
-Hàm biến đổi được áp dụng lúc lắp ráp. Bộ đếm tạo trong hàm có thể được chia sẻ bởi các subscription của publisher kết quả. Hãy chọn theo thời điểm cần khởi tạo state:
+The transformation function is applied at assembly time. The counter created inside the function can be shared across subscriptions to the resulting publisher. Choose based on when state must be initialized:
 
-| Operator | Khi hàm biến đổi được áp dụng | State tạo bên trong hàm |
+| Operator | When Transformation Function Is Applied | State Created Inside Function |
 |---|---|---|
-| transform | Assembly time | Có thể dùng chung giữa subscription |
-| transformDeferred | Mỗi subscription | Riêng cho từng subscription |
-| defer | Mỗi subscription gọi supplier | Riêng nếu supplier tạo object mới |
+| `transform` | Assembly time | Can be shared across subscriptions |
+| `transformDeferred` | Each subscription | Isolated per subscription |
+| `defer` | Calls supplier per subscription | Isolated if supplier creates new objects |
 
-Nếu state cần đọc Reactor Context của từng subscriber, cân nhắc transformDeferredContextual để lấy ContextView trong lúc áp dụng phép biến đổi.
+If state needs to read each subscriber's Reactor Context, consider `transformDeferredContextual` to obtain `ContextView` when applying the transformation.
 
-## 7. Ưu tiên accumulator bất biến
+## 7. Prefer Immutable Accumulators
 
-Không phải lúc nào cũng cần mutable state. Với phép tính tích lũy, một accumulator bất biến thường dễ hiểu và an toàn hơn:
+Mutable state is not always necessary. For cumulative computations, an immutable accumulator is usually easier to reason about and safer:
 
     record Balance(long cents) {}
 
@@ -214,9 +214,9 @@ Không phải lúc nào cũng cần mutable state. Với phép tính tích lũy,
             )
             .skip(1);
 
-Mỗi bước tạo một Balance mới. Không có object accumulator bị thay đổi rồi chia sẻ giữa các tín hiệu hoặc subscription.
+Each step creates a new `Balance`. No accumulator object is mutated and shared across signals or subscriptions.
 
-Một ví dụ sai thường gặp:
+A common wrong example:
 
     List<Order> collected = new ArrayList<>();
 
@@ -227,9 +227,9 @@ Một ví dụ sai thường gặp:
                 return list;
             });
 
-Mỗi tín hiệu phát ra cùng một List đã bị thay đổi. Subscriber giữ tham chiếu đến snapshot cũ có thể thấy nội dung thay đổi về sau. Nhiều subscription cũng có thể cùng mutate danh sách đó.
+Every signal emits the exact same mutated `List`. A subscriber keeping a reference to an earlier snapshot may see its contents change later. Multiple subscriptions can also mutate that same list together.
 
-Nếu cần snapshot tích lũy, tạo danh sách mới hoặc dùng cấu trúc bất biến:
+If you need cumulative snapshots, create a new list or use an immutable structure:
 
     Flux<List<Order>> snapshots =
         orderSource.scan(
@@ -242,11 +242,11 @@ Nếu cần snapshot tích lũy, tạo danh sách mới hoặc dùng cấu trúc
             }
         ).skip(1);
 
-Ví dụ này an toàn về chia sẻ tham chiếu nhưng mỗi bước sao chép danh sách nên chi phí CPU và bộ nhớ tăng theo số phần tử. Với tập dữ liệu lớn, hãy chọn aggregate nhỏ, batch hoặc lưu trạng thái ở nơi phù hợp thay vì tạo snapshot đầy đủ sau mỗi tín hiệu.
+This example is safe from reference sharing, but copying the list at each step increases CPU and memory cost with element count. For large datasets, choose small aggregates, batching, or external state storage rather than building a full snapshot on every signal.
 
-## 8. reduce và collect: state nội bộ theo subscription
+## 8. reduce and collect: Built-In Per-Subscription State
 
-Các operator như collectList, collectMap và reduceWith được thiết kế để duy trì accumulator trong quá trình một subscription:
+Operators like `collectList`, `collectMap`, and `reduceWith` are designed to maintain an accumulator over the course of one subscription:
 
     Mono<Long> total =
         orderAmounts.reduce(0L, Long::sum);
@@ -256,9 +256,9 @@ Các operator như collectList, collectMap và reduceWith được thiết kế 
             .take(100)
             .collectList();
 
-collectList tạo danh sách cho subscription và chỉ phát nó khi nguồn hoàn tất. reduce giữ accumulator trong quá trình subscription. Chúng không giống việc ứng dụng tạo một List hoặc Map ở field rồi capture vào lambda.
+`collectList` allocates a list for the subscription and emits it only when the source completes. `reduce` holds the accumulator for the duration of the subscription. They are not like application code allocating a `List` or `Map` in a field and capturing it in a lambda.
 
-Nếu accumulator là mutable và cần tạo mới mỗi lần đăng ký, dùng supplier:
+If the accumulator is mutable and must be recreated per subscription, use a supplier:
 
     Mono<List<Order>> allOrders =
         orderSource.reduceWith(
@@ -269,13 +269,13 @@ Nếu accumulator là mutable và cần tạo mới mỗi lần đăng ký, dùn
             }
         );
 
-reduceWith gọi supplier để tạo accumulator theo subscription. Tuy nhiên, accumulator vẫn tăng theo số phần tử; tạo riêng không đồng nghĩa với giới hạn bộ nhớ. Hãy giới hạn nguồn hoặc dùng batch khi tập dữ liệu lớn.
+`reduceWith` calls the supplier to create a per-subscription accumulator. Still, the accumulator grows with element count; creating an isolated instance does not bound memory. Limit the source or use batching when datasets are large.
 
-## 9. Atomic không thay thế việc xác định ownership
+## 9. Atomic Types Do Not Replace Ownership Decisions
 
-Các lớp như AtomicInteger, AtomicLong, LongAdder và ConcurrentHashMap giúp bảo vệ một số thao tác khi nhiều thread truy cập cùng state. Chúng không quyết định state nên được chia sẻ hay cô lập.
+Classes like `AtomicInteger`, `AtomicLong`, `LongAdder`, and `ConcurrentHashMap` protect individual operations when multiple threads access the same state. They do not decide whether state should be shared or isolated.
 
-Ví dụ, đây là state dùng chung có chủ đích:
+For instance, here is intentionally shared state:
 
     private final AtomicLong totalRequests = new AtomicLong();
 
@@ -286,9 +286,9 @@ Ví dụ, đây là state dùng chung có chủ đích:
             );
     }
 
-Nếu mục tiêu là metric toàn service, bộ đếm dùng chung là hợp lý. Cần dùng metric library có lifecycle và cách export phù hợp trong ứng dụng thật.
+If the goal is a service-wide metric, a shared counter makes sense. Use a metrics library with proper lifecycle and export support in real applications.
 
-Ngược lại, đây là state thuộc request:
+By contrast, here is request-scoped state:
 
     Mono<Response> handle(Request request) {
         return Mono.defer(() -> {
@@ -301,17 +301,17 @@ Ngược lại, đây là state thuộc request:
         });
     }
 
-Không nên đưa localSteps thành field chỉ vì AtomicLong đã thread-safe. Việc đó sẽ biến state riêng request thành state toàn service.
+Do not promote `localSteps` to a field merely because `AtomicLong` is thread-safe. That would turn per-request state into service-wide state.
 
-Hãy tự hỏi: Nếu hai request chạy đồng thời, chúng có được phép nhìn thấy và thay đổi cùng giá trị này không? Nếu câu trả lời là không, hãy tạo state trong defer hoặc transformDeferred.
+Ask yourself: If two requests run concurrently, should they be allowed to see and modify this same value? If the answer is no, create the state inside `defer` or `transformDeferred`.
 
-## 10. Signals được tuần tự hóa trong một subscription, nhưng nhiều subscription có thể chạy đồng thời
+## 10. Signals Are Serialized Within One Subscription, Yet Multiple Subscriptions Can Run Concurrently
 
-Reactive Streams yêu cầu các tín hiệu tới một subscriber tuân theo quy tắc tuần tự hóa. Điều này giúp một state cục bộ được cập nhật bởi callback của cùng một subscription không bị gọi đồng thời theo cách tùy tiện.
+Reactive Streams requires signals delivered to a single subscriber to follow serialization rules. That prevents local state updated by callbacks within a single subscription from being invoked concurrently in arbitrary ways.
 
-Tuy nhiên, hai subscription khác nhau có thể chạy đồng thời trên các thread khác nhau. Nếu chúng capture cùng một ArrayList hoặc HashMap, các callback vẫn có thể mutate object cùng lúc.
+However, two distinct subscriptions can run concurrently on different threads. If they capture the same `ArrayList` or `HashMap`, callbacks can still mutate the object simultaneously.
 
-Ngoài ra, flatMap có thể chạy nhiều inner publisher đồng thời. Nếu mỗi inner publisher gọi một callback có side effect lên cùng object mutable, các thao tác đó có thể cạnh tranh:
+Furthermore, `flatMap` can run multiple inner publishers concurrently. If each inner publisher invokes a callback with side effects against the same mutable object, those operations can race:
 
     List<Receipt> receipts = new ArrayList<>();
 
@@ -321,7 +321,7 @@ Ngoài ra, flatMap có thể chạy nhiều inner publisher đồng thời. Nế
                 .doOnNext(receipts::add)
         );
 
-Nhiều inner publisher có thể phát trên các thread khác nhau. ArrayList không an toàn cho cập nhật đồng thời. Cách đơn giản hơn là để kết quả đi theo pipeline:
+Multiple inner publishers may emit on different threads. `ArrayList` is not safe for concurrent updates. A simpler approach is letting results flow through the pipeline:
 
     Flux<Receipt> receipts =
         orders.flatMap(
@@ -329,17 +329,17 @@ Nhiều inner publisher có thể phát trên các thread khác nhau. ArrayList 
             8
         );
 
-Nếu cần xử lý side effect sau khi có tất cả kết quả, đặt operator ở downstream:
+If you need a side effect after all results arrive, place the operator downstream:
 
     Mono<List<Receipt>> allReceipts =
         orders.flatMap(paymentClient::charge, 8)
             .collectList();
 
-collectList quản lý accumulator cho subscription hiện tại. Nếu cần giữ thứ tự theo đơn hàng đầu vào, dùng concatMap hoặc flatMapSequential tùy semantics và chi phí mong muốn.
+`collectList` manages the accumulator for the current subscription. If input order must be preserved, use `concatMap` or `flatMapSequential` depending on desired semantics and cost.
 
-## 11. State trong flatMap và mỗi inner publisher
+## 11. State Inside flatMap and Per Inner Publisher
 
-Đôi khi mỗi phần tử cần một accumulator riêng cho inner publisher. Hãy tạo state bên trong callback của flatMap hoặc dùng defer nếu việc tạo nguồn cần được trì hoãn:
+Sometimes each element needs its own accumulator for its inner publisher. Create state inside the `flatMap` callback or use `defer` if source creation must be delayed:
 
     Flux<ProcessedOrder> processed =
         orders.flatMap(order ->
@@ -357,13 +357,13 @@ collectList quản lý accumulator cho subscription hiện tại. Nếu cần gi
             8
         );
 
-Mỗi inner publisher có state riêng cho order tương ứng. Concurrency 8 cho phép tối đa tám inner publisher hoạt động cùng lúc; mỗi inner state vẫn thuộc một order, không dùng chung giữa các order.
+Each inner publisher has its own state for its corresponding order. Concurrency 8 allows up to eight inner publishers active at once; each inner state still belongs to one order and is not shared across orders.
 
-Không tạo một AtomicInteger bên ngoài flatMap nếu bộ đếm phải riêng từng order. Ngược lại, nếu cần đếm tổng số lần gọi cho toàn pipeline, một metric dùng chung có thể là đúng semantics.
+Do not create a single `AtomicInteger` outside `flatMap` if the counter must be per-order. Conversely, if you want to count total calls across the entire pipeline, a shared metric may reflect the right semantics.
 
-## 12. Retry và việc khởi tạo lại state
+## 12. Retries and Re-Initializing State
 
-Retry tạo subscription mới đến publisher upstream. State được capture bên ngoài defer có thể tồn tại qua các lần retry:
+`retry` creates a new subscription to the upstream publisher. State captured outside `defer` can persist across retry attempts:
 
     AtomicInteger attempts = new AtomicInteger();
 
@@ -374,9 +374,9 @@ Retry tạo subscription mới đến publisher upstream. State được capture
             )
             .retry(2);
 
-Ở đây attempts có thể tiếp tục tăng qua các lần subscribe do retry tạo ra. Nếu biến này là metric tổng số lần thử của request, điều đó có thể được chủ ý.
+Here `attempts` keeps incrementing across subscriptions triggered by retry. If this variable is a metric for total attempts of the request, that may be intentional.
 
-Nếu state phải được tạo lại cho mỗi lần subscription/retry, đặt nó bên trong defer:
+If state must be recreated for each subscription/retry, place it inside `defer`:
 
     Mono<Result> result =
         Mono.defer(() -> {
@@ -389,9 +389,9 @@ Nếu state phải được tạo lại cho mỗi lần subscription/retry, đ�
         })
         .retry(2);
 
-Vị trí của defer so với retry quyết định supplier có được gọi lại khi retry resubscribe hay không. Với ví dụ trên, retry resubscribe vào Mono.defer nên supplier chạy lại và tạo state mới cho mỗi lần thử. Nếu cần đếm số lần thử trong cùng một logical request, hãy đặt bộ đếm ở phạm vi request bên ngoài phần được retry và ghi rõ ownership đó.
+The position of `defer` relative to `retry` determines whether the supplier is called again when `retry` resubscribes. In the example above, `retry` resubscribes to `Mono.defer`, so the supplier runs again and creates fresh state for each attempt. If you need to count attempts within a single logical request, place the counter at the request scope outside the retried portion and make that ownership explicit.
 
-Có thể kết hợp hai lớp defer để state riêng cho một lần gọi bên ngoài nhưng được giữ qua các attempt retry:
+You can combine two layers of `defer` so state is isolated per outer call yet preserved across retry attempts:
 
     Mono<Result> logicalOperation =
         Mono.defer(() -> {
@@ -410,19 +410,19 @@ Có thể kết hợp hai lớp defer để state riêng cho một lần gọi b
                 );
         });
 
-Lớp defer ngoài tạo counter mới cho mỗi subscription của caller. Lớp defer trong tạo publisher remoteCall mới mỗi khi retry resubscribe. Counter được giữ qua các lần thử của cùng một logical operation, nhưng không bị chia sẻ với subscription tiếp theo.
+The outer `defer` creates a fresh counter for each caller subscription. The inner `defer` creates a new `remoteCall` publisher on each retry resubscription. The counter persists across attempts of the same logical operation without leaking into the next subscription.
 
-Đừng nhầm một subscription của caller với một subscription upstream. Retry, repeat, timeout fallback và một số operator chia nhánh có thể tạo thêm subscription ở phía trên. Xác định state thuộc logical operation hay thuộc từng attempt.
+Do not confuse a caller subscription with an upstream subscription. `retry`, `repeat`, timeout fallbacks, and certain branching operators can create additional subscriptions upstream. Clarify whether state belongs to the logical operation or to each attempt.
 
-## 13. share và cache làm thay đổi ranh giới chia sẻ
+## 13. share and cache Change Sharing Boundaries
 
-Các operator chia sẻ nguồn như share, publish().refCount() và cache làm thay đổi số subscription đến upstream:
+Source-sharing operators such as `share`, `publish().refCount()`, and `cache` alter how many subscriptions reach upstream:
 
-- share() multicast tín hiệu hiện tại cho các subscriber đang kết nối.
-- cache() lưu tín hiệu để subscriber đến sau có thể nhận lại theo chính sách cache.
-- publish().refCount() chia sẻ một kết nối upstream trong khi số subscriber đáp ứng điều kiện refCount.
+- `share()` multicasts live signals to currently connected subscribers.
+- `cache()` stores signals so later subscribers can replay them according to the cache policy.
+- `publish().refCount()` shares one upstream connection while subscriber count satisfies the refCount condition.
 
-Ví dụ:
+For example:
 
     AtomicLong sequence = new AtomicLong();
 
@@ -436,15 +436,15 @@ Ví dụ:
             )
             .share();
 
-Các subscriber đang cùng kết nối nhận cùng những tín hiệu đã được đánh số từ một upstream subscription. Bộ đếm thuộc luồng chia sẻ, không phải mỗi subscriber.
+Co-active subscribers receive the same numbered signals from one upstream subscription. The counter belongs to the shared stream, not to each subscriber.
 
-Nếu đặt map sau share, mỗi subscriber có subscription downstream riêng nhưng mapper lambda vẫn có thể capture cùng một bộ đếm đã tạo lúc assembly. Vì vậy, việc đặt operator trước hay sau share không tự làm object mutable trong closure trở nên riêng biệt.
+If `map` is placed after `share`, each subscriber has its own downstream subscription, yet the mapper lambda can still capture the same counter created at assembly time. Thus, placing an operator before or after `share` does not automatically isolate mutable objects in a closure.
 
-Hãy vẽ ranh giới chia sẻ của pipeline trước khi thêm state. Xác định state thuộc upstream dùng chung, từng downstream subscriber hay từng request nghiệp vụ.
+Draw the pipeline's sharing boundaries before adding state. Determine whether state belongs to the shared upstream, each downstream subscriber, or each business request.
 
-## 14. Reactor Context không phải nơi tự động clone object
+## 14. Reactor Context Does Not Automatically Clone Objects
 
-Reactor Context gắn metadata với subscription và phù hợp cho correlation ID, tenant ID hoặc thông tin xác thực bất biến:
+Reactor Context attaches metadata to a subscription and works well for correlation IDs, tenant IDs, or immutable authentication info:
 
     Mono<Response> response =
         service.call()
@@ -459,23 +459,23 @@ Reactor Context gắn metadata với subscription và phù hợp cho correlation
                 context.put("requestId", "req-123")
             );
 
-Context có tính bất biến ở cấu trúc key/value, nhưng value có thể là một object mutable. Nếu nhiều subscription cùng đưa vào một List hoặc Map rồi giữ tham chiếu đó trong Context, object vẫn có thể bị chia sẻ.
+Context is immutable in its key/value structure, but a value itself can be a mutable object. If multiple subscriptions put or keep a reference to a shared `List` or `Map` inside Context, that object can still be shared.
 
-Ưu tiên lưu giá trị bất biến trong Context. Nếu cần mutable state theo subscription, tạo nó bên trong deferContextual hoặc transformDeferredContextual và không đưa tham chiếu đó ra phạm vi dùng chung.
+Prefer storing immutable values in Context. If per-subscription mutable state is needed, create it inside `deferContextual` or `transformDeferredContextual` and do not expose that reference to a shared scope.
 
-## 15. Không dùng ThreadLocal để giả lập state theo subscription
+## 15. Do Not Use ThreadLocal to Simulate Per-Subscription State
 
-ThreadLocal gắn dữ liệu với thread, trong khi một pipeline reactive có thể chuyển qua nhiều thread vì publishOn, subscribeOn, connector hoặc scheduler. Một subscription cũng có thể tiếp tục trên thread khác ở những tín hiệu khác nhau.
+`ThreadLocal` binds data to a thread, whereas a reactive pipeline can switch across multiple threads due to `publishOn`, `subscribeOn`, connectors, or schedulers. A single subscription can also resume on different threads across different signals.
 
-Vì vậy, ThreadLocal không phải cách đáng tin cậy để lưu request state trong pipeline Reactor. Nó có thể gây mất context hoặc giữ dữ liệu cũ trên thread pool nếu không được dọn đúng lúc.
+Therefore, `ThreadLocal` is not a reliable way to hold request state in a Reactor pipeline. It can lose context or leave stale data on a thread pool if not cleaned up at the right moment.
 
-Dùng Reactor Context cho metadata theo subscription. Dùng defer để tạo object mutable theo subscription. Với logging context, dùng cơ chế context propagation tương thích với phiên bản Reactor/Spring của ứng dụng thay vì tự quản lý ThreadLocal trong operator.
+Use Reactor Context for per-subscription metadata. Use `defer` to create per-subscription mutable objects. For logging context, use a context-propagation mechanism compatible with your application's Reactor/Spring version instead of managing `ThreadLocal` manually inside operators.
 
-## 16. Quản lý vòng đời của state và tài nguyên
+## 16. Managing State and Resource Lifecycles
 
-State thuần như counter hoặc accumulator thường có thể được giải phóng khi subscription kết thúc và không còn tham chiếu. Nhưng nếu state giữ tài nguyên bên ngoài như file, socket, cursor hoặc session, cần gắn cleanup với lifecycle.
+Pure in-memory state such as counters or accumulators can typically be garbage-collected once the subscription ends and no references remain. However, if state holds external resources such as files, sockets, cursors, or sessions, cleanup must be tied to the lifecycle.
 
-Với tài nguyên đồng bộ, Reactor có using; với tài nguyên reactive có cleanup bất đồng bộ, cân nhắc usingWhen:
+For synchronous resources, Reactor offers `using`; for reactive resources with asynchronous cleanup, consider `usingWhen`:
 
     Mono<String> readFile() {
         return Mono.using(
@@ -485,13 +485,13 @@ Với tài nguyên đồng bộ, Reactor có using; với tài nguyên reactive 
         );
     }
 
-Ví dụ minh họa ownership tài nguyên; nếu readAll là blocking, cần chạy trên scheduler phù hợp cho tác vụ blocking. Cleanup phải được thực hiện khi complete, error hoặc cancel theo contract của API resource.
+This example illustrates resource ownership; if `readAll` is blocking, it must run on a scheduler suitable for blocking work. Cleanup must execute on complete, error, and cancel according to the resource API's contract.
 
-Không giữ tài nguyên trong field singleton rồi để từng subscription tự sử dụng nếu lifecycle và concurrency chưa được thiết kế. Một tài nguyên dùng chung cần có cơ chế đồng bộ, giới hạn và shutdown rõ ràng.
+Do not hold a resource in a singleton field and let individual subscriptions use it unless lifecycle and concurrency have been explicitly designed. A shared resource requires explicit synchronization, bounds, and shutdown handling.
 
-## 17. Kiểm thử state có bị chia sẻ ngoài ý muốn
+## 17. Testing Whether State Is Unintentionally Shared
 
-Một test tốt nên subscribe nhiều lần vào cùng publisher instance và xác minh state bắt đầu lại theo yêu cầu:
+A good test should subscribe multiple times to the same publisher instance and verify that state resets as required:
 
     AtomicLong shared = new AtomicLong();
 
@@ -507,7 +507,7 @@ Một test tốt nên subscribe nhiều lần vào cùng publisher instance và 
         .expectNext(3L, 4L)
         .verifyComplete();
 
-Test trên thể hiện hành vi state dùng chung. Nếu đó là bug, sửa bằng defer:
+This test demonstrates shared-state behavior. If that is a bug, fix it with `defer`:
 
     Flux<Long> isolated =
         Flux.defer(() -> {
@@ -524,45 +524,45 @@ Test trên thể hiện hành vi state dùng chung. Nếu đó là bug, sửa b�
         .expectNext(1L, 2L)
         .verifyComplete();
 
-Có thể kiểm tra subscription đồng thời bằng StepVerifier hoặc Flux.merge trên hai subscription. Dùng state mutable và counter trong test để xác minh chúng không ảnh hưởng lẫn nhau. Khi test race condition, ưu tiên stress test có kiểm soát hoặc công cụ concurrency chuyên biệt; một test tuần tự không chứng minh thread safety.
+You can test concurrent subscriptions using `StepVerifier` or `Flux.merge` across two subscriptions. Use mutable state and counters in tests to verify they do not interfere with one another. When testing race conditions, prefer controlled stress tests or specialized concurrency tools; a sequential test does not prove thread safety.
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-**Cho rằng cold publisher đồng nghĩa state được tạo lại.** Nguồn có thể chạy lại nhưng closure vẫn capture cùng object đã tạo lúc assembly.
+**Assuming a cold publisher means state is recreated.** The source may re-run while the closure still captures the same object created at assembly time.
 
-**Dùng AtomicLong để sửa state bị chia sẻ sai phạm vi.** Atomic bảo vệ phép tăng, không tạo counter riêng cho từng subscriber.
+**Using `AtomicLong` to fix mis-scoped shared state.** Atomics protect increments; they do not give each subscriber its own counter.
 
-**Đặt List hoặc Map mutable trong field singleton.** Nhiều request có thể cùng thay đổi và dữ liệu có thể tồn tại lâu hơn dự kiến.
+**Storing a mutable `List` or `Map` in a singleton field.** Multiple requests can mutate it simultaneously and data can outlive its intended scope.
 
-**Tạo accumulator mutable bên ngoài scan hoặc reduce.** Nhiều subscription có thể dùng chung seed hoặc cùng nhìn thấy một object đã bị mutate. Dùng accumulator bất biến hoặc supplier tạo mới như reduceWith.
+**Creating a mutable accumulator outside `scan` or `reduce`.** Multiple subscriptions can share the seed or observe an already-mutated object. Use immutable accumulators or a factory supplier like `reduceWith`.
 
-**Mutate cùng collection trong flatMap.** Inner publisher có thể chạy đồng thời. Trả kết quả qua pipeline rồi collect downstream, hoặc dùng cấu trúc concurrent khi chia sẻ là yêu cầu thực sự.
+**Mutating the same collection inside `flatMap`.** Inner publishers can run concurrently. Emit results through the pipeline and collect downstream, or use concurrent structures when sharing is genuinely required.
 
-**Dùng ThreadLocal làm request context.** Pipeline có thể đổi thread. Dùng Reactor Context và cơ chế context propagation.
+**Using `ThreadLocal` as request context.** Pipelines can switch threads. Use Reactor Context and context propagation mechanisms.
 
-**Không xét retry và repeat.** Chúng có thể resubscribe upstream; xác định state thuộc logical operation hay từng attempt.
+**Overlooking `retry` and `repeat`.** They can resubscribe upstream; decide whether state belongs to the logical operation or each attempt.
 
-**Quên ranh giới share/cache.** Nhiều subscriber có thể nhận cùng một upstream state hoặc capture cùng mapper closure dù operator được đặt sau share.
+**Forgetting `share`/`cache` boundaries.** Multiple subscribers may share upstream state or capture the same mapper closure even when an operator is placed after `share`.
 
-**Giữ collection không giới hạn để debug.** Side effect doOnNext có thể âm thầm giữ mọi phần tử. Dùng metric, sampling hoặc buffer có giới hạn.
+**Keeping unbounded collections for debugging.** `doOnNext` side effects can silently retain every element. Use metrics, sampling, or bounded buffers.
 
-**Không dọn tài nguyên khi cancel.** File, cursor và session cần cleanup theo lifecycle bằng using/usingWhen hoặc API quản lý phù hợp.
+**Failing to clean up resources on cancel.** Files, cursors, and sessions need lifecycle-aware cleanup via `using`/`usingWhen` or a suitable resource-management API.
 
-## 19. Checklist xác định ownership của state
+## 19. Checklist for Defining State Ownership
 
-Trước khi đưa state mutable vào pipeline, hãy trả lời:
+Before introducing mutable state into a pipeline, answer:
 
-1. State thuộc một phần tử, một inner publisher, một subscription, một request hay toàn service?
-2. Object được tạo ở assembly time hay subscription time?
-3. Lambda có capture field hoặc biến mutable bên ngoài không?
-4. Hai subscription có thể chạy đồng thời và cùng thay đổi object không?
-5. Atomic hoặc concurrent collection có giải quyết đúng race, hay chỉ che lỗi ownership?
-6. Có thể thay state mutable bằng record hoặc accumulator bất biến không?
-7. Có thể tạo state mới bằng defer, Mono.defer hoặc transformDeferred không?
-8. Retry/repeat có tạo subscription mới và cần reset state không?
-9. share, cache hoặc refCount có làm thay đổi ranh giới upstream dùng chung không?
-10. Reactor Context đang giữ value bất biến hay một object mutable được chia sẻ?
-11. State có giữ tài nguyên cần cleanup khi complete, error hoặc cancel không?
-12. Test đã subscribe nhiều lần và đồng thời để xác minh phạm vi state chưa?
+1. Does the state belong to one element, one inner publisher, one subscription, one request, or the whole service?
+2. Is the object created at assembly time or subscription time?
+3. Does the lambda capture an external mutable field or variable?
+4. Can two subscriptions run concurrently and mutate the object together?
+5. Do atomic or concurrent collections actually fix a race, or merely mask an ownership bug?
+6. Can mutable state be replaced with an immutable record or accumulator?
+7. Can fresh state be created using `defer`, `Mono.defer`, or `transformDeferred`?
+8. Do `retry`/`repeat` create new subscriptions that require resetting state?
+9. Do `share`, `cache`, or `refCount` change the shared upstream boundary?
+10. Does Reactor Context hold an immutable value or a shared mutable object?
+11. Does the state hold resources requiring cleanup on complete, error, or cancel?
+12. Do tests subscribe multiple times and concurrently to verify state scoping?
 
-Trạng thái khả biến không phải lúc nào cũng sai. Bộ đếm metric toàn service hoặc cache dùng chung có thể là thiết kế hợp lệ khi ownership, đồng bộ, giới hạn và invalidation được xác định. Lỗi xuất hiện khi state cần riêng cho từng subscription nhưng lại được tạo ở assembly time hoặc đặt trong field dùng chung. Hãy đặt state đúng phạm vi, ưu tiên giá trị bất biến, dùng defer hoặc transformDeferred để tạo state theo subscription và kiểm thử nhiều lần đăng ký trên cùng publisher instance.
+Mutable state is not always wrong. Service-wide metric counters or shared caches can be valid designs when ownership, synchronization, bounds, and invalidation are well-defined. Bugs arise when state must be isolated per subscription yet is created at assembly time or held in a shared field. Scope state properly, prefer immutable values, use `defer` or `transformDeferred` for per-subscription state, and test multiple subscriptions against the same publisher instance.

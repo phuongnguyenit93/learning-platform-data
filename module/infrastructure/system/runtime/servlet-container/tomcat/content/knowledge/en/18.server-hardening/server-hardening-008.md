@@ -1,101 +1,101 @@
-# Đường dẫn, chuẩn hóa URL và phòng ngừa truy cập vượt phạm vi
+# Paths, URL Normalization, and Preventing Out-of-Bounds Access
 
-Một ứng dụng web Java triển khai trên Apache Tomcat thường nhận nhiều kiểu đường dẫn: URL từ trình duyệt, đường dẫn Servlet mapping, giá trị `pathInfo`, tên file người dùng nhập, URL nội bộ được reverse proxy chuyển tiếp và đường dẫn file hệ điều hành. Những chuỗi này có thể trông giống nhau nhưng được diễn giải bởi các lớp khác nhau, theo những quy tắc khác nhau về percent encoding, dấu chấm, dấu phân cách, chữ hoa/thường và liên kết tượng trưng.
+A Java web application deployed on Apache Tomcat routinely handles several kinds of paths: browser URLs, Servlet mapping paths, `pathInfo` values, user-entered filenames, internal URLs forwarded by reverse proxies, and OS filesystem paths. These strings may look alike yet are interpreted by different layers under different rules for percent-encoding, dots, separators, case sensitivity, and symbolic links.
 
-Nếu hai lớp **không thống nhất cách chuẩn hóa**, một yêu cầu bị gateway coi là vô hại có thể được Tomcat diễn giải thành tài nguyên khác. Nếu application lấy chuỗi từ request rồi ghép trực tiếp vào đường dẫn file, người dùng có thể cố vượt khỏi thư mục được phép. Sự cố này thuộc nhóm **path traversal**, **path confusion** và đôi khi là **authorization bypass**.
+If two layers **disagree on normalization**, a request deemed harmless by a gateway may be resolved by Tomcat to a different resource. If an application takes a string from a request and concatenates it straight onto a file path, users can attempt to escape the allowed directory. These failures fall under **path traversal**, **path confusion**, and sometimes **authorization bypass**.
 
-Bài học nằm trong chương **Bảo vệ máy chủ** của module vận hành Apache Tomcat. Mục tiêu là hiểu đường đi của request URI qua Connector, Mapper, Servlet và filesystem; cấu hình Tomcat tránh các biến thể đường dẫn bất thường; xây dựng kiểm tra biên an toàn trong Java; phối hợp với reverse proxy; và kiểm thử thực tế bằng ma trận URL trước khi đưa hệ thống vào production.
+This lesson belongs to the **Server Hardening** chapter of the Apache Tomcat operations module. Its goal is to trace a request URI through Connector, Mapper, Servlet, and filesystem; configure Tomcat to reject abnormal path variants; build safe boundary checks in Java; align with reverse proxies; and test practically with a URL matrix before production rollout.
 
-> **Nguyên tắc chính:** Dữ liệu đường dẫn do client cung cấp là dữ liệu không đáng tin. Không dùng một phép `replace("../", "")` hoặc một bộ lọc chuỗi duy nhất để bảo vệ tài nguyên. Phải định nghĩa phạm vi được phép, xử lý đường dẫn bằng đúng API của từng lớp, kiểm tra authorization cho tài nguyên cuối cùng và giữ cấu hình URL parsing nhất quán trên mọi tầng.
+> **Core principle:** Client-supplied path data is untrusted data. Never rely on `replace("../", "")` or a single string filter to protect resources. Define allowed boundaries, process paths with the right API at every layer, enforce authorization on the final resolved resource, and keep URL parsing consistent across all tiers.
 
-## 1. Phân biệt URI, URL path và đường dẫn filesystem
+## 1. Distinguishing URIs, URL paths, and filesystem paths
 
-Trước khi chọn cách phòng vệ, cần phân biệt các khái niệm:
+Before choosing defenses, distinguish these concepts:
 
-| Khái niệm | Ví dụ | Bên diễn giải |
+| Concept | Example | Interpreting layer |
 |---|---|---|
-| Request target HTTP | `/portal/files/2026/report.pdf?download=1` | Proxy, Connector, Tomcat |
+| HTTP request target | `/portal/files/2026/report.pdf?download=1` | Proxy, Connector, Tomcat |
 | URI path | `/portal/files/2026/report.pdf` | URL parser, Tomcat Mapper |
 | Query string | `download=1` | Servlet/framework, parameter parser |
 | Context path | `/portal` | Tomcat Host/Context |
 | Servlet path | `/files` | Servlet mapping |
 | Path info | `/2026/report.pdf` | Servlet/framework |
 | Path parameter | `/files;v=1/report.pdf` | Container/Servlet normalization |
-| Filesystem path | `/srv/private/reports/2026/report.pdf` | Java NIO, hệ điều hành |
-| Resource nội bộ của WAR | `/WEB-INF/views/report.jsp` | Tomcat WebResourceRoot, ServletContext |
+| Filesystem path | `/srv/private/reports/2026/report.pdf` | Java NIO, operating system |
+| Internal WAR resource | `/WEB-INF/views/report.jsp` | Tomcat WebResourceRoot, ServletContext |
 
-Các giá trị này có thể được giải mã hoặc chuẩn hóa ở thời điểm khác nhau. Không thể lấy một biểu diễn đang dùng để route HTTP và mặc định nó là đường dẫn file đã được kiểm tra.
+These values can be decoded or normalized at different stages. Never take a string used for HTTP routing and assume it is already a validated file path.
 
-### 1.1. Đường đi thực tế của một request
+### 1.1. Actual journey of a request
 
 ~~~mermaid
 flowchart TD
-    A["Client gửi request target"] --> B["CDN / WAF / reverse proxy"]
+    A["Client sends request target"] --> B["CDN / WAF / reverse proxy"]
     B --> C["Tomcat HTTP/AJP Connector"]
-    C --> D["URI decoding và normalization"]
+    C --> D["URI decoding and normalization"]
     D --> E["Host / Context / Servlet mapping"]
     E --> F["Security constraint, Valve, Filter"]
-    F --> G["Servlet hoặc framework router"]
-    G --> H{"Có truy cập resource?"}
-    H -->|Trong WAR| I["ServletContext / WebResourceRoot"]
-    H -->|File ngoài WAR| J["Java NIO Path + access policy"]
+    F --> G["Servlet or framework router"]
+    G --> H{"Accesses resource?"}
+    H -->|Inside WAR| I["ServletContext / WebResourceRoot"]
+    H -->|File outside WAR| J["Java NIO Path + access policy"]
     I --> K["Response"]
     J --> K
 ~~~
 
-Đây là sơ đồ khái quát; trình tự chính xác của việc mapping, security constraint và các redirect tối ưu có thể khác nhau tùy cấu hình Tomcat. Một số redirect do Mapper thực hiện trước khi Filter hoặc Valve của ứng dụng có cơ hội chạy. Vì thế, chỉ kiểm tra URL trong một Filter không phải giải pháp hoàn chỉnh.
+This is an overview diagram; the exact sequence of mapping, security constraints, and optimization redirects can vary by Tomcat configuration. Certain redirects are performed by the Mapper before application Filters or Valves ever execute. Consequently, checking URLs only in a Filter is not a complete solution.
 
-### 1.2. Path traversal xảy ra tại đâu?
+### 1.2. Where does path traversal happen?
 
-Khi một tham số như `file` hoặc `pathInfo` được dùng để chọn tài nguyên trong filesystem:
+When a parameter such as `file` or `pathInfo` selects a resource on the filesystem:
 
 ~~~text
 Trusted root:      /srv/app/reports
 Client input:      ../secrets/config.yml
-Ghép chuỗi sai:    /srv/app/reports/../secrets/config.yml
-Kết quả sau normalize:
+Wrong concat:      /srv/app/reports/../secrets/config.yml
+Result after normalize:
                    /srv/app/secrets/config.yml
 ~~~
 
-Đường dẫn đã thoát khỏi `/srv/app/reports`. Kẻ tấn công không cần biết đường dẫn tuyệt đối nếu application tự ghép input chưa xác thực với một thư mục gốc.
+The path has escaped `/srv/app/reports`. An attacker does not need to know the absolute path if the application blindly joins unvalidated input onto a base directory.
 
-## 2. Chuẩn hóa URL gồm những bước nào?
+## 2. Which steps make up URL normalization?
 
-URL có thể trải qua nhiều thao tác khác nhau:
+A URL may undergo several distinct operations:
 
-1. **Percent decoding:** chuyển chuỗi dạng `%2e`, `%2f` hoặc `%5c` sang ký tự tương ứng theo quy tắc được cấu hình.
-2. **Path parameter handling:** diễn giải hoặc loại các tham số phân đoạn bắt đầu bằng dấu `;` khi chuẩn hóa cho Servlet mapping.
-3. **Dot-segment normalization:** xử lý phân đoạn `.` và `..`, đồng thời phát hiện ý định vượt root.
-4. **Separator normalization:** xử lý `/`, dấu gạch chéo lặp lại hoặc dấu `\` trên hệ thống có hỗ trợ.
-5. **Character decoding:** diễn giải byte đã encode thành ký tự theo encoding được chọn.
-6. **Servlet mapping:** tách Context path, Servlet path và path info để chọn Servlet.
-7. **Filesystem resolution:** diễn giải đường dẫn tương đối/tuyệt đối, symlink và quy tắc của hệ điều hành.
+1. **Percent decoding:** converts sequences like `%2e`, `%2f`, or `%5c` into their corresponding characters per configured rules.
+2. **Path parameter handling:** interprets or strips `;`-prefixed segment parameters when normalizing for Servlet mapping.
+3. **Dot-segment normalization:** resolves `.` and `..` segments and detects attempts to climb above root.
+4. **Separator normalization:** processes `/`, repeated slashes, or `\` on supporting systems.
+5. **Character decoding:** interprets decoded bytes into characters per selected encoding.
+6. **Servlet mapping:** splits Context path, Servlet path, and path info to select a Servlet.
+7. **Filesystem resolution:** resolves relative/absolute paths, symlinks, and OS rules.
 
-Các bước không giao hoán với nhau. Ví dụ, nếu một tầng kiểm tra traversal **trước khi decode**, tầng khác decode sau đó có thể nhìn thấy phân đoạn mà tầng đầu không nhìn thấy. Hai lần decode có thể tạo dấu phân cách mới từ chuỗi từng được coi là dữ liệu thường.
+These steps do not commute. For example, if one tier checks for traversal **before decoding**, a downstream tier decoding afterward may see segments the first tier missed. Two decoding passes can turn innocent-looking data into path separators.
 
-### 2.1. Các ví dụ cần kiểm tra
+### 2.1. Examples to test
 
-Các chuỗi dưới đây là input **thử nghiệm an toàn trong lab được cấp phép**, không phải URL nên cho phép trong ứng dụng production:
+The strings below are **safe test inputs for authorized labs**, not URLs to permit in production applications:
 
-| Dạng đầu vào | Điều cần lưu ý |
+| Input pattern | Point to note |
 |---|---|
-| `/docs/../admin` | Dot-segment rõ ràng |
-| `/docs/%2e%2e/admin` | Phân đoạn `..` được percent-encode |
-| `/docs/%2e./admin` | Encoding một phần của dấu chấm |
-| `/docs/..%2fadmin` | Encoded slash có thể làm lộ ranh giới segment sau decode |
-| `/docs/%5c..%5cadmin` | Encoded backslash; hệ điều hành và Tomcat có thể diễn giải khác |
-| `/docs/%252e%252e%252fadmin` | Percent bị encode thêm một lớp, dễ gây double-decode |
-| `/docs//admin` | Nhiều dấu slash có thể bị hợp nhất |
-| `/docs/..;v=1/admin` | Path parameter kết hợp dot-segment, dễ gây proxy mismatch |
-| `/docs/report%00.txt` | Null byte không hợp lệ trong nhiều ngữ cảnh |
-| `/docs/REPORT.pdf` | Phân biệt hoa/thường phụ thuộc filesystem |
-| `/docs/%2Fprivate` | Encoded solidus `%2f` có thể bị reject, decode hoặc passthrough |
+| `/docs/../admin` | Explicit dot-segment |
+| `/docs/%2e%2e/admin` | Percent-encoded `..` segment |
+| `/docs/%2e./admin` | Partially encoded dots |
+| `/docs/..%2fadmin` | Encoded slash can expose segment boundaries after decode |
+| `/docs/%5c..%5cadmin` | Encoded backslash; OS and Tomcat may interpret differently |
+| `/docs/%252e%252e%252fadmin` | Extra percent-encoding layer; prone to double-decode bugs |
+| `/docs//admin` | Multiple slashes may collapse |
+| `/docs/..;v=1/admin` | Path parameter combined with dot-segment; prone to proxy mismatch |
+| `/docs/report%00.txt` | Null byte invalid in many contexts |
+| `/docs/REPORT.pdf` | Case sensitivity depends on filesystem |
+| `/docs/%2Fprivate` | Encoded solidus `%2f` may be rejected, decoded, or passed through |
 
-Không thể nói tất cả ví dụ trên sẽ luôn trả cùng mã HTTP. Kết quả phụ thuộc phiên bản Tomcat, Connector, reverse proxy, route, authentication và cấu hình. Tiêu chí bảo mật là **không bao giờ truy cập được tài nguyên ngoài phạm vi**, không chỉ là mã 400/403/404 cụ thể.
+Not all of these examples will return the exact same HTTP status code everywhere. Outcomes depend on Tomcat version, Connector, reverse proxy, routes, authentication, and settings. The security criterion is **never granting access to an out-of-scope resource**, not merely a particular 400/403/404 code.
 
-## 3. Đường dẫn request trong Servlet API
+## 3. Request paths in the Servlet API
 
-Jakarta Servlet cung cấp nhiều phương thức có ý nghĩa khác nhau:
+Jakarta Servlet provides several methods with distinct meanings:
 
 ~~~java
 String uri = request.getRequestURI();
@@ -105,7 +105,7 @@ String pathInfo = request.getPathInfo();
 String query = request.getQueryString();
 ~~~
 
-Một request có thể có:
+A request might yield:
 
 ~~~text
 GET /portal/files/2026/plan.pdf?download=1 HTTP/1.1
@@ -117,37 +117,37 @@ pathInfo:    /2026/plan.pdf
 queryString: download=1
 ~~~
 
-Đây là ví dụ ứng với mapping kiểu `/files/*`; với mapping khác, `servletPath` và `pathInfo` có thể khác. Path info cũng có thể là `null`.
+This corresponds to a mapping like `/files/*`; under other mappings, `servletPath` and `pathInfo` differ. `pathInfo` may also be `null`.
 
-### 3.1. Không dùng các API như thể chúng là cùng một chuỗi
+### 3.1. Do not treat these APIs as interchangeable strings
 
-- `getRequestURI()` là request URI path theo biểu diễn mà Servlet API cung cấp, không bao gồm query. Đừng coi nó là tên file đã được canonicalize.
-- `getServletPath()` và `getPathInfo()` liên quan kết quả mapping/decoding của container; chúng không tự chứng minh người dùng có quyền xem resource.
-- `getQueryString()` không phải một path và không nên truyền vào `Path.resolve`.
-- `getParameter("name")` lấy tham số đã được Servlet container xử lý từ query/form; không nên gọi `URLDecoder.decode` lần nữa một cách tùy tiện.
-- `ServletContext.getRealPath()` có thể trả `null`, chẳng hạn khi WAR không được triển khai thành một thư mục filesystem thường. Không lấy nó làm nền tảng cho cơ chế bảo vệ file.
+- `getRequestURI()` is the request URI path as represented by the Servlet API, excluding the query string. Do not treat it as a canonicalized filename.
+- `getServletPath()` and `getPathInfo()` reflect container mapping/decoding results; they do not prove the user is authorized to view a resource.
+- `getQueryString()` is not a path and must never be passed to `Path.resolve`.
+- `getParameter("name")` returns parameters already decoded from query/form by the Servlet container; never call `URLDecoder.decode` on it again arbitrarily.
+- `ServletContext.getRealPath()` may return `null`, for example when a WAR is not deployed as an expanded filesystem directory. Do not build file security checks around it.
 
-### 3.2. Không tự decode URL path bằng URLDecoder
+### 3.2. Never decode URL paths yourself with URLDecoder
 
-`java.net.URLDecoder` được thiết kế cho `application/x-www-form-urlencoded`, trong đó ký tự `+` có ý nghĩa đặc biệt (thường thành dấu cách). Đây **không phải** bộ phân tích URI path tổng quát.
+`java.net.URLDecoder` is designed for `application/x-www-form-urlencoded`, where `+` has special meaning (typically decoded as space). It is **not** a general-purpose URI path parser.
 
 Anti-pattern:
 
 ~~~java
-// SAI: tự giải mã lần nữa một path do container đã xử lý.
+// WRONG: decoding again a path already handled by the container.
 String twiceDecoded = java.net.URLDecoder.decode(
     request.getPathInfo(),
     java.nio.charset.StandardCharsets.UTF_8
 );
 ~~~
 
-Nếu container/proxy đã decode trước, lời gọi này có thể làm xuất hiện dấu `/`, `\` hoặc `..` mà lớp kiểm tra trước đó không tính đến. Hãy để từng lớp tuân theo một contract decoding rõ ràng, và coi dữ liệu ứng dụng nhận là input chưa được cấp quyền.
+If the container/proxy already decoded once, this call can materialize `/`, `\`, or `..` missed by earlier checks. Let each tier follow a clear decoding contract, and treat everything the application receives as unauthorized input.
 
-## 4. Traversal và authorization bypass không giống nhau
+## 4. Traversal and authorization bypass are not the same
 
-**Path traversal** là vượt khỏi root hoặc phạm vi tài nguyên được cho phép do xử lý path không an toàn. **Authorization bypass** là truy cập một tài nguyên không có quyền, kể cả tài nguyên vẫn nằm trong root hợp lệ.
+**Path traversal** is escaping the root or permitted resource scope due to unsafe path handling. **Authorization bypass** is accessing an unauthorized resource even when it resides inside a valid root.
 
-Ví dụ:
+Example:
 
 ~~~text
 Root: /srv/docs
@@ -156,51 +156,51 @@ Tenant A: /srv/docs/tenant-a/invoice.pdf
 Tenant B: /srv/docs/tenant-b/invoice.pdf
 ~~~
 
-Nếu user A yêu cầu tài nguyên của tenant B, `Path.normalize()` và `startsWith(/srv/docs)` vẫn có thể trả kết quả “trong root”. Nhưng đây vẫn là **lỗi phân quyền**.
+If user A requests tenant B's resource, `Path.normalize()` and `startsWith(/srv/docs)` will still report "inside root." Yet this remains an **authorization bug**.
 
-Bảo vệ cần đồng thời:
+Defenses must enforce simultaneously:
 
-1. Giữ path trong thư mục gốc kỹ thuật.
-2. Kiểm tra tài nguyên đó có được phép truy cập bởi principal hiện tại không.
-3. Ngăn client tự quyết định tenant/owner của resource ngoài policy.
-4. Không tiết lộ tên file nội bộ, đường dẫn thật hoặc dữ liệu nhạy cảm trong lỗi.
+1. Confine the path within the technical root directory.
+2. Verify the current principal is permitted to access that specific resource.
+3. Prevent clients from specifying tenant/owner arbitrarily outside policy.
+4. Never expose internal filenames, real paths, or sensitive data in error messages.
 
-Phương án mạnh nhất thường là nhận **resource ID** từ client, xác minh ACL hoặc tenant trong database, rồi lấy đường dẫn đã được server quản lý. Không để client tự chỉ định toàn bộ filesystem path.
+The strongest pattern is accepting an opaque **resource ID** from the client, checking ACLs or tenant ownership in the database, and resolving a server-managed storage path. Never let clients dictate full filesystem paths.
 
-## 5. Biến thể percent encoding và double decoding
+## 5. Percent-encoding variants and double decoding
 
 ### 5.1. Encoded dot
 
-Dấu chấm có thể xuất hiện trong các dạng như `%2e`. Một chuỗi nhìn không giống `../` trước khi decode có thể trở thành dot-segment sau đó. Kiểm tra input bằng `contains("../")` không đủ.
+Dots can appear encoded as `%2e`. A string that does not look like `../` prior to decoding can become a dot-segment afterward. Filtering input with `contains("../")` is insufficient.
 
 ### 5.2. Encoded slash
 
-`%2f` đại diện cho dấu `/`. Nếu Connector cho phép decode, dữ liệu từng được xem như một segment có thể biến thành nhiều segment. Nếu proxy WAF kiểm tra biểu diễn trước decode còn Tomcat kiểm tra sau decode, ranh giới resource dễ bị hiểu khác nhau.
+`%2f` represents `/`. If a Connector decodes it, what looked like a single segment can split into multiple segments. If a proxy WAF inspects the pre-decode representation while Tomcat routes post-decode, resource boundaries diverge.
 
 ### 5.3. Encoded backslash
 
-`%5c` đại diện cho dấu `\`. Trên Windows, backslash là dấu phân tách filesystem thông thường. Với Tomcat, `allowBackslash` và `encodedReverseSolidusHandling` quyết định hành vi parsing tại Connector. Cấu hình nới lỏng dễ tạo khác biệt giữa proxy và backend.
+`%5c` represents `\`. On Windows, backslash is a normal filesystem separator. On Tomcat, `allowBackslash` and `encodedReverseSolidusHandling` govern Connector parsing behavior. Permissive settings invite proxy-backend discrepancies.
 
 ### 5.4. Double encoding
 
 ~~~text
-Một lớp:    %2e      -> .
-Hai lớp:    %252e    -> %2e -> .
+Single layer:  %2e      -> .
+Two layers:    %252e    -> %2e -> .
 ~~~
 
-Nếu lớp A decode một lần rồi lớp B decode thêm lần nữa, kiểm tra ở A có thể không còn tương ứng với tài nguyên B dùng. Đừng tự xây logic “decode đến khi hết ký tự %” — cách đó có thể tạo chính rủi ro muốn ngăn.
+If tier A decodes once and tier B decodes a second time, A's validation no longer matches the resource B accesses. Never write loops that "decode until no `%` remains"—that creates the very vulnerability you want to stop.
 
-### 5.5. Dấu chấm phẩy và path parameter
+### 5.5. Semicolons and path parameters
 
-Servlet specification xử lý path parameter trong quá trình normalization cho mapping; proxy thông thường có thể không xử lý giống hệt. Ví dụ kiểu `/..;a=b/` được tài liệu bảo mật Tomcat nêu là rủi ro khi proxy dùng một biểu diễn để chặn còn backend dùng biểu diễn khác.
+The Servlet specification handles path parameters during normalization for mapping; typical proxies may not treat them identically. Tomcat security documentation explicitly highlights patterns like `/..;a=b/` as a risk when proxies block based on one form while the backend resolves another.
 
-Điều quan trọng là **cùng một đường dẫn phải mang cùng ý nghĩa an ninh ở mọi tầng**, hoặc bị từ chối ở ranh giới. Không dựa vào WAF/proxy như lớp authorization duy nhất.
+What matters is that **a given path carries identical security meaning across every tier**, or is rejected at the boundary. Never rely on a WAF/proxy as your sole authorization layer.
 
-## 6. Cấu hình HTTP Connector để giảm path ambiguity
+## 6. Configuring the HTTP Connector to reduce path ambiguity
 
-Tomcat 10.1 cho phép cấu hình các thuộc tính liên quan đường dẫn trên HTTP Connector.
+Tomcat 10.1 exposes path-related attributes on the HTTP Connector.
 
-Ví dụ **fragment server.xml** ưu tiên chế độ nghiêm ngặt:
+Example **`server.xml` fragment** favoring strict mode:
 
 ~~~xml
 <Connector port="8080"
@@ -211,70 +211,70 @@ Ví dụ **fragment server.xml** ưu tiên chế độ nghiêm ngặt:
            encodedReverseSolidusHandling="reject" />
 ~~~
 
-Đây là fragment minh họa cho Tomcat 10.1, không phải toàn bộ `server.xml` có thể dùng độc lập. Nếu TLS kết thúc ở proxy, cần cấu hình thêm về Connector và địa chỉ bind theo kiến trúc. Không đưa Connector 8080 ra Internet công khai nếu chỉ intended phục vụ nội bộ.
+This is an illustrative fragment for Tomcat 10.1, not a standalone `server.xml`. If TLS terminates at a proxy, configure additional Connector and bind-address settings per your architecture. Never expose Connector 8080 to the public Internet if intended solely for internal proxy access.
 
-### 6.1. Ý nghĩa và mặc định cần nắm
+### 6.1. Meaning and defaults to know
 
-| Connector attribute | Giá trị Tomcat 10.1 mặc định | Khuyến nghị |
+| Connector attribute | Tomcat 10.1 default | Recommendation |
 |---|---|---|
-| `allowBackslash` | `false` | Giữ `false`; không xem `\` như slash hợp lệ nếu không có nhu cầu đặc biệt |
-| `encodedSolidusHandling` | `reject` | Giữ `reject` trừ khi có hợp đồng URL encoded-slash đặc thù đã được đánh giá |
-| `encodedReverseSolidusHandling` | `decode` | Cân nhắc đặt `reject` nghiêm ngặt nếu ứng dụng không cần encoded-backslash; kiểm thử compatibility |
-| `URIEncoding` | Thường `UTF-8` ở Tomcat hiện đại | Dùng encoding nhất quán với client, proxy và ứng dụng |
+| `allowBackslash` | `false` | Keep `false`; do not treat `\` as a valid slash unless specially required |
+| `encodedSolidusHandling` | `reject` | Keep `reject` unless an evaluated encoded-slash URL contract requires otherwise |
+| `encodedReverseSolidusHandling` | `decode` | Consider setting strictly to `reject` if encoded backslashes are unneeded; test compatibility |
+| `URIEncoding` | Usually `UTF-8` in modern Tomcat | Keep encoding aligned across clients, proxies, and applications |
 
-Giá trị được tài liệu Connector mô tả:
+Values documented by the Connector reference:
 
-- `reject`: từ chối request path có mã dấu phân cách tương ứng, thường với HTTP 400.
-- `decode`: chuyển `%2f` thành `/` hoặc `%5c` thành `\` khi xử lý.
-- `passthrough`: giữ nguyên mã percent đó; ứng dụng có trách nhiệm decode tiếp nếu cần.
+- `reject`: rejects request paths containing the corresponding encoded separator, typically with HTTP 400.
+- `decode`: converts `%2f` to `/` or `%5c` to `\` during processing.
+- `passthrough`: preserves the percent-encoded sequence; the application must handle decoding if needed.
 
-**Không coi `passthrough` là “an toàn mặc định”.** Nếu ứng dụng hoặc proxy decode sau khi kiểm tra ACL, có thể tạo path mới không được kiểm soát. Việc dùng `decode` cũng không nên bật chỉ để một test cũ chạy được; phải xem có ảnh hưởng tới route/security constraint hay không.
+**Do not assume `passthrough` is "safe by default."** If the application or proxy decodes after ACL checks, uncontrolled paths can emerge. Nor should `decode` be turned on solely to make a legacy test pass without checking effects on routes and security constraints.
 
-### 6.2. Ranh giới restart và thay đổi cấu hình
+### 6.2. Restart boundaries and config changes
 
-Connector là thành phần cấp Service. Thay đổi trực tiếp `server.xml` thường cần restart Tomcat để có hiệu lực theo quy trình quản trị. Đừng giả định reload một WAR đủ áp dụng thay đổi Connector. Với hệ thống nhiều node, triển khai theo rolling restart và kiểm tra từng node.
+A Connector is a Service-level component. Direct edits to `server.xml` generally require restarting Tomcat per administrative workflow. Do not assume reloading a WAR applies Connector changes. In multi-node clusters, perform rolling restarts and verify every node.
 
-### 6.3. HTTP/1.1, HTTP/2 và AJP
+### 6.3. HTTP/1.1, HTTP/2, and AJP
 
-Nếu ứng dụng dùng nhiều Connector hoặc có AJP, cần kiểm tra policy của **mọi đường vào**. Tránh chỉ siết Connector HTTPS nhưng để Connector nội bộ có parsing nới lỏng mà client vẫn có thể tiếp cận trực tiếp.
+If using multiple Connectors or AJP, check policies across **all entry points**. Avoid tightening the HTTPS Connector while leaving an internal Connector with looser parsing reachable by clients.
 
-AJP là giao thức thường dùng giữa reverse proxy và Tomcat, không nên expose ra mạng không tin cậy. Các attribute liên quan encoded path của AJP cần được đánh giá trên đúng phiên bản Tomcat, song song với `secret`, bind address và allowed request attributes.
+AJP is a protocol commonly used between reverse proxies and Tomcat and should never be exposed to untrusted networks. Evaluate encoded-path attributes on AJP for your exact Tomcat version alongside `secret`, bind address, and allowed request attributes.
 
-## 7. Connector path và RequestDispatcher path là hai bề mặt khác nhau
+## 7. Connector paths and RequestDispatcher paths are two distinct surfaces
 
-Tomcat còn có các thuộc tính **Context** liên quan đường dẫn truyền vào `ServletContext.getRequestDispatcher()` và các API dispatch tương tự.
+Tomcat also offers **Context** attributes governing paths passed into `ServletContext.getRequestDispatcher()` and similar dispatch APIs.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <Context encodedSolidusHandling="reject"
          encodedReverseSolidusHandling="reject" />
 ~~~
 
-Theo tài liệu Tomcat 10.1, mặc định `encodedSolidusHandling` và `encodedReverseSolidusHandling` ở **Context** đối với `RequestDispatcher` có thể là `decode`, trong khi `encodedSolidusHandling` của **Connector** mặc định `reject`. Đây không phải mâu thuẫn: chúng kiểm soát **hai luồng đường dẫn khác nhau**.
+Per Tomcat 10.1 documentation, defaults for `encodedSolidusHandling` and `encodedReverseSolidusHandling` on **Context** for `RequestDispatcher` may be `decode`, whereas the **Connector** default for `encodedSolidusHandling` is `reject`. This is not a contradiction: they govern **two separate path flows**.
 
-### 7.1. Vì sao cần tách biệt?
+### 7.1. Why distinguish them?
 
-- Connector xử lý request path từ client trước khi dispatch.
-- `RequestDispatcher` có thể nhận một path do application tạo, forward hoặc include nội bộ.
-- Một request bên ngoài đã đi qua Connector không có nghĩa mọi chuỗi do application đưa vào dispatcher được kiểm tra theo cùng quy tắc.
-- Nếu ứng dụng tạo dispatcher path từ input chưa kiểm soát, vẫn có rủi ro forward tới resource không phù hợp.
+- The Connector handles external request paths from clients prior to dispatch.
+- `RequestDispatcher` may receive application-constructed paths for internal forwards or includes.
+- That an external request passed the Connector does not mean every string an application feeds to a dispatcher obeys the same rules.
+- If an application constructs dispatcher paths from unvalidated input, internal forwards to unintended resources remain a risk.
 
-Chỉ đưa path vào `getRequestDispatcher` từ route allowlist hoặc path đã được ứng dụng kiểm tra. Không dùng dispatcher để vượt security constraint hoặc mở file ngoài root.
+Pass only allowlisted routes or application-validated paths into `getRequestDispatcher`. Never use a dispatcher to bypass security constraints or open files outside the root.
 
-### 7.2. Đừng sửa config nếu chưa biết luồng yêu cầu
+### 7.2. Do not alter configs without knowing request flows
 
-Thay `decode` thành `reject` có thể ảnh hưởng ứng dụng legacy dùng dấu slash được encode trong internal dispatch. Hãy xác định nguồn path, phạm vi ảnh hưởng, test forward/include và đừng coi một flag là thay thế authorization của ứng dụng.
+Changing `decode` to `reject` can break legacy applications relying on encoded slashes in internal dispatches. Trace path origins, assess impact, test forward/include flows, and never treat a config flag as a substitute for application authorization.
 
-## 8. Bảo vệ tài nguyên trong WAR với WebResourceRoot
+## 8. Protecting resources inside WARs with WebResourceRoot
 
-Tomcat `WebResourceRoot` phục vụ tài nguyên ứng dụng và các resource set như `PreResources`, `JarResources`, `PostResources`. Cấu hình này có thể mở rộng nguồn resource ngoài WAR.
+Tomcat's `WebResourceRoot` serves application resources and resource sets such as `PreResources`, `JarResources`, and `PostResources`. These settings can mount external resource sources outside the WAR.
 
-### 8.1. Không bật symlink tùy tiện
+### 8.1. Never enable symlinks casually
 
-Mặc định `allowLinking=false` đối với Resources. Nếu bật, symlink bên trong webapp có thể trỏ tới tài nguyên ngoài web application base. Trên Windows hoặc filesystem không phân biệt hoa/thường, tài liệu Tomcat cảnh báo **không được đặt `allowLinking=true`** do có thể làm vô hiệu các kiểm tra case sensitivity và dẫn đến lộ nội dung như JSP source.
+By default `allowLinking=false` on Resources. If enabled, symlinks inside a webapp can point to resources outside the web application base. On Windows or case-insensitive filesystems, Tomcat documentation warns **never to set `allowLinking=true`** because it can defeat case-sensitivity checks and expose contents like JSP source code.
 
-Ví dụ cấu hình hạn chế:
+Restrictive configuration example:
 
 ~~~xml
 <Context crossContext="false" privileged="false">
@@ -283,46 +283,46 @@ Ví dụ cấu hình hạn chế:
 </Context>
 ~~~
 
-Đây là fragment Context. `crossContext=false` và `privileged=false` vốn là các mặc định an toàn nên giữ, trừ khi có lý do rất cụ thể và kiểm chứng tác động.
+This is a Context fragment. `crossContext=false` and `privileged=false` are safe defaults to preserve unless there is a very specific, verified need.
 
-### 8.2. Vì sao case sensitivity quan trọng?
+### 8.2. Why does case sensitivity matter?
 
-Một hệ thống Linux có thể coi `WEB-INF` và `web-inf` là tên khác nhau, còn filesystem Windows thường không phân biệt như vậy. Nếu một layer dựa vào so sánh chữ hoa/thường để bảo vệ thư mục đặc biệt mà filesystem phía dưới lại không phân biệt, tài nguyên nhạy cảm có thể bị tìm thấy qua biến thể khác.
+Linux treats `WEB-INF` and `web-inf` as different names, whereas Windows filesystems typically do not. If a layer relies on case-sensitive matching to guard special folders while the underlying filesystem is case-insensitive, sensitive resources can be reached through casing variants.
 
-Tomcat có bảo vệ riêng cho `WEB-INF` và `META-INF`; không nên làm yếu các bảo vệ đó bằng cấu hình symlink/case-insensitive không cần thiết.
+Tomcat enforces built-in protections for `WEB-INF` and `META-INF`; do not weaken them with unnecessary symlink or case-insensitive setups.
 
 ### 8.3. External resource mounts
 
-Nếu cấu hình `PreResources`, `PostResources` hoặc custom `WebResourceSet` để mount thư mục ngoài WAR:
+When configuring `PreResources`, `PostResources`, or a custom `WebResourceSet` to mount directories outside the WAR:
 
-- Chỉ mount đúng directory đã được phê duyệt.
-- Hạn chế permission OS của tài khoản Tomcat.
-- Không map thư mục chứa secret, backup hoặc file quản trị vào web root.
-- Cân nhắc `readOnly=true` nếu tài nguyên chỉ cần đọc.
-- Kiểm tra symlink, canonical path và mapping `webAppMount`.
-- Thực hiện test URL traversal và đọc tài nguyên trong/ngoài scope sau khi deploy.
+- Mount only strictly approved directories.
+- Restrict OS permissions of the Tomcat service account.
+- Never map directories holding secrets, backups, or administrative files into the web root.
+- Consider `readOnly=true` if resources only need to be read.
+- Inspect symlinks, canonical paths, and `webAppMount` mappings.
+- Run URL traversal and in-scope/out-of-scope resource tests after deployment.
 
-Không dùng Resources mapping để bù cho việc lưu tài liệu nhạy cảm lẫn trong thư mục static public.
+Never use `Resources` mounts to compensate for mixing sensitive documents into public static folders.
 
-## 9. Authorization phải thực hiện trên tài nguyên cuối cùng
+## 9. Authorization must run on the final resolved resource
 
-Giả sử route:
+Consider routes:
 
 ~~~text
 GET /api/files/{fileName}
 GET /tenant/{tenantId}/documents/{documentId}
 ~~~
 
-Hai quy tắc tách biệt:
+Two separate rules:
 
-1. URL route hợp lệ, có thể được parse và map tới endpoint.
-2. Người dùng hiện tại **được phép** truy cập tài nguyên tương ứng.
+1. The URL route is syntactically valid and maps to an endpoint.
+2. The current user is **authorized** to access the target resource.
 
-Một request hợp lệ về mặt cú pháp vẫn có thể trỏ tới tài liệu của người dùng khác. Ngược lại, một URL có path syntax kỳ lạ có thể làm proxy và Servlet xử lý authorization trên các resource khác nhau.
+A syntactically valid request can still reference another user's document. Conversely, quirky path syntax can cause proxy and Servlet to evaluate authorization against different resources.
 
-### 9.1. Dùng ID thay vì relative filesystem path
+### 9.1. Use IDs instead of relative filesystem paths
 
-Thiết kế phù hợp:
+Suitable design:
 
 ~~~text
 GET /api/documents/8f9b3d42
@@ -333,7 +333,7 @@ GET /api/documents/8f9b3d42
     -> Stream file
 ~~~
 
-Không dùng:
+Avoid:
 
 ~~~text
 GET /download?path=../../tenant-b/private/contract.pdf
@@ -341,21 +341,21 @@ GET /download?path=../../tenant-b/private/contract.pdf
     -> stream
 ~~~
 
-Ngay cả khi `Path.normalize` giới hạn được root, client vẫn có thể chọn nhầm tenant hoặc file trong root. Authorization phải gắn với object ID hoặc resource metadata đã được kiểm tra.
+Even when `Path.normalize` confines the path within root, clients can still pick another tenant or file inside that root. Authorization must bind to checked object IDs or resource metadata.
 
-### 9.2. Defense in depth cho URL pattern
+### 9.2. Defense in depth for URL patterns
 
-Với `web.xml` security constraints, kiểm tra:
+With `web.xml` security constraints, check:
 
-- URL pattern bao phủ cả pathInfo và các route phụ được Servlet dùng để chọn resource.
-- Không có alias route tới cùng dữ liệu nhưng bỏ qua authorization.
-- Forward/include/error dispatch không tạo đường truy cập đặc quyền thiếu check.
-- Một số mapper redirect tối ưu của Tomcat có thể xảy ra trước Filter/Valve; đừng dựa hoàn toàn vào Filter của ứng dụng cho mọi loại request.
-- Authentication và authorization phải kiểm tra tại điểm phục vụ dữ liệu, không chỉ tại route đăng nhập.
+- URL patterns cover `pathInfo` and secondary routes used by Servlets to select resources.
+- No alias routes reach the same data while skipping authorization.
+- Forward/include/error dispatches do not open unauthenticated privileged paths.
+- Certain Tomcat Mapper optimization redirects may happen before Filters/Valves; do not rely solely on application Filters for every request type.
+- Authentication and authorization are checked where data is served, not merely at login routes.
 
-## 10. Đọc file từ Java: anti-pattern phổ biến
+## 10. Reading files in Java: common anti-patterns
 
-Ví dụ lỗi:
+Broken example:
 
 ~~~java
 String name = request.getParameter("file");
@@ -363,25 +363,25 @@ Path requested = Path.of("/srv/app/reports/" + name);
 byte[] data = Files.readAllBytes(requested);
 ~~~
 
-Lỗi của thiết kế:
+Design flaws:
 
-- Client trực tiếp quyết định một phần đường dẫn filesystem.
-- Không giới hạn phạm vi bằng `Path` đã chuẩn hóa.
-- Không xử lý absolute path, `..`, symlink hoặc filesystem khác nhau.
-- Không có ACL của tài liệu.
-- `readAllBytes` có thể làm tốn heap với file lớn.
+- The client directly supplies part of the filesystem path.
+- No boundary check using a normalized `Path`.
+- Ignores absolute paths, `..`, symlinks, and cross-filesystem differences.
+- No document ACL check.
+- `readAllBytes` can exhaust heap on large files.
 
-Một anti-pattern khác:
+Another anti-pattern:
 
 ~~~java
 String safe = name.replace("../", "");
 ~~~
 
-Nó không bảo vệ trước encoding, backslash, đường dẫn tuyệt đối, symlink, nhiều dạng path hoặc một bước decode khác ở phía sau. Hãy bỏ cách blacklist những chuỗi cụ thể để bảo vệ file.
+This fails against encodings, backslashes, absolute paths, symlinks, nested patterns (`....//`), or downstream decoding steps. Abandon blacklisting substrings to protect files.
 
-## 11. Đọc file an toàn hơn bằng java.nio.file.Path
+## 11. Safer file reading with java.nio.file.Path
 
-Ví dụ dành cho một endpoint **chỉ cho phép tải một file có tên đơn giản** từ một thư mục cố định, trên Java 17/Tomcat 10.1:
+Example for an endpoint **allowing only downloads of simple filenames** from a fixed directory, on Java 17/Tomcat 10.1:
 
 ~~~java
 package com.example.files;
@@ -406,7 +406,7 @@ public final class DownloadServlet extends HttpServlet {
     @Override
     public void init() throws ServletException {
         try {
-            // Thư mục do server config, không do client quyết định.
+            // Directory configured by server, never controlled by client.
             trustedRoot = Path.of("/srv/app/public-reports")
                               .toRealPath();
         } catch (IOException ex) {
@@ -423,7 +423,7 @@ public final class DownloadServlet extends HttpServlet {
 
         String name = request.getParameter("file");
 
-        // Trường hợp đơn giản: chỉ cho phép filename, không path.
+        // Simple case: allow filename only, no path separators.
         if (name == null
                 || !name.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,119}")
                 || name.equals(".")
@@ -447,7 +447,7 @@ public final class DownloadServlet extends HttpServlet {
             return;
         }
 
-        // Kiểm tra lại SAU khi filesystem đã resolve symlink.
+        // Re-check AFTER the filesystem resolves symlinks.
         if (!realFile.startsWith(trustedRoot)
                 || !Files.isRegularFile(
                     realFile, LinkOption.NOFOLLOW_LINKS)) {
@@ -455,7 +455,7 @@ public final class DownloadServlet extends HttpServlet {
             return;
         }
 
-        // Ví dụ public files: với tài liệu riêng vẫn cần ACL.
+        // Public files example: private documents still require ACL checks.
         response.setContentType("application/octet-stream");
 
         try (InputStream in = Files.newInputStream(realFile)) {
@@ -465,45 +465,45 @@ public final class DownloadServlet extends HttpServlet {
 }
 ~~~
 
-### 11.1. Mô hình bảo vệ của ví dụ
+### 11.1. Protection model of the example
 
-- Thư mục tin cậy được chọn từ server configuration.
-- Input giới hạn thành **một filename** không có slash/backslash/path expression.
-- `Path.resolve` rồi `normalize` tạo path theo API hệ điều hành.
-- `startsWith(Path)` kiểm tra theo thành phần path, không phải tiền tố chuỗi đơn thuần.
-- `toRealPath` đưa filesystem path tới dạng thực tế và giải quyết symlink.
-- Kiểm tra phạm vi **sau** `toRealPath` ngăn symlink trỏ ra ngoài root ở thời điểm kiểm tra.
-- Dùng stream thay cho đọc toàn bộ file vào RAM.
+- The trusted root comes from server configuration.
+- Input is restricted to **one filename** without slashes/backslashes/path expressions.
+- `Path.resolve` followed by `normalize` constructs the path using OS APIs.
+- `startsWith(Path)` compares path segments rather than naive string prefixes.
+- `toRealPath` resolves the actual filesystem path and any symlinks.
+- Containment re-checked **after** `toRealPath` blocks symlinks pointing outside root at check time.
+- Streams the file instead of reading it entirely into RAM.
 
-### 11.2. Giới hạn cần hiểu rõ
+### 11.2. Limitations to understand clearly
 
-Ví dụ này **chưa phải hàm truy cập file an toàn với mọi mô hình đe dọa**:
+This example **is not a universally safe file-access routine across every threat model**:
 
-- Nếu attacker có quyền sửa directory hoặc symlink trong lúc request đang chạy, có thể có race condition giữa `toRealPath` và `newInputStream` (TOCTOU).
-- Trên hệ thống multi-tenant hoặc thư mục user-writable, nên thiết kế storage immutable, cấm symlink, quản lý quyền OS và cân nhắc API như `SecureDirectoryStream` khi filesystem/provider hỗ trợ.
-- Pattern filename chỉ minh họa một chính sách hẹp; với tên Unicode hoặc thư mục con, phải xây model validation/ACL phù hợp thay vì tùy tiện nới regex.
-- Không phân quyền tài liệu trong đoạn này. Nếu file riêng tư, phải xác thực và kiểm tra owner/ACL trước khi stream.
-- `toRealPath` cần file tồn tại. Nếu đang tạo file mới, cần quy trình khác để kiểm tra root/parent và tạo file nguyên tử.
-- Không gửi exception stack hoặc absolute filesystem path trong response cho client.
+- If an attacker can alter directories or symlinks while a request runs, a race condition can occur between `toRealPath` and `newInputStream` (TOCTOU).
+- On multi-tenant systems or user-writable directories, design immutable storage, forbid symlinks, tighten OS permissions, and consider APIs like `SecureDirectoryStream` where supported by the filesystem/provider.
+- The filename regex demonstrates a narrow policy; for Unicode names or subdirectories, build proper validation/ACL models rather than loosely widening the regex.
+- No document authorization is shown here. For private files, authenticate and verify owner/ACL before streaming.
+- `toRealPath` requires the file to exist. When creating new files, use a workflow validating root/parent and creating files atomically.
+- Never return exception stacks or absolute filesystem paths in client responses.
 
-## 12. Đừng chỉ so sánh chuỗi đường dẫn
+## 12. Never compare path strings alone
 
-Hai lỗi phổ biến:
+Two common bugs:
 
 ~~~java
-// SAI: có thể coi /srv/reports-old là nằm trong /srv/reports.
+// WRONG: treats /srv/reports-old as inside /srv/reports.
 String root = "/srv/reports";
 boolean allowed = requestedPath.toString().startsWith(root);
 
-// SAI: Path có thể chứa ../ mà chưa được normalize.
+// WRONG: Path may still contain ../ before normalization.
 boolean assumedSafe = input.startsWith("reports/");
 ~~~
 
-Cách kiểm tra tốt hơn phải dùng đối tượng `Path` cùng filesystem, root đã được canonicalize và kiểm tra thực tế sau khi resolve. Tuy nhiên, điều này vẫn không thay thế authorization theo tenant/resource.
+Proper checks must use `Path` objects on the same filesystem, a canonicalized root, and actual post-resolution verification. Even then, this does not replace tenant/resource authorization.
 
-### 12.1. Relative và absolute paths
+### 12.1. Relative and absolute paths
 
-Nếu ứng dụng hỗ trợ tên file theo đường dẫn tương đối:
+If the application supports relative sub-paths for filenames:
 
 ~~~java
 Path userPart = Path.of(input);
@@ -519,38 +519,38 @@ if (!candidate.startsWith(trustedRoot)) {
 }
 ~~~
 
-Cần thêm kiểm tra:
+Additional checks needed:
 
-- Input có drive prefix như `C:\` hoặc UNC path không?
-- Số lượng segment và độ dài path có giới hạn không?
-- Có segment trống, `.`, `..` ngoài policy không?
-- Có symlink trong các thư mục trung gian không?
-- Có quyền truy cập đối tượng cuối cùng không?
-- Có input Unicode và case folding không khớp filesystem không?
+- Does the input have a drive prefix like `C:\` or a UNC path?
+- Are segment counts and path length bounded?
+- Are empty segments, `.`, or `..` disallowed by policy?
+- Could intermediate directories contain symlinks?
+- Does the principal have access to the final target?
+- Could Unicode input and case folding mismatch the filesystem?
 
-Nếu application chạy đa nền tảng, `Path.of` diễn giải theo hệ điều hành runtime. Một chuỗi trông như Windows path trên Linux có thể chỉ là tên file chứa dấu gạch chéo ngược. Đừng dựa vào một bộ lọc viết cho Linux để bảo đảm an toàn khi ứng dụng sẽ được triển khai trên Windows.
+If the app runs cross-platform, `Path.of` interprets according to the runtime OS. A string resembling a Windows path on Linux may just be a filename containing backslashes. Never rely on a filter written for Linux to protect deployments on Windows.
 
-## 13. Upload và extraction là bề mặt traversal riêng
+## 13. Uploads and archive extraction are separate traversal surfaces
 
-### 13.1. Tên file upload do client cung cấp
+### 13.1. Client-supplied upload filenames
 
-Trong multipart upload, tên file gốc có thể chứa separator hoặc ký tự đặc biệt. Không dùng `part.getSubmittedFileName()` làm đích ghi file trực tiếp.
+In multipart uploads, the original filename can contain separators or special characters. Never pass `part.getSubmittedFileName()` directly as a write destination.
 
-Cách thiết kế tốt:
+Sound design:
 
-1. Xác định file type và size theo policy.
-2. Tạo storage ID/tên file mới từ server, ví dụ UUID.
-3. Ghi vào thư mục riêng ngoài web root, quyền tối thiểu.
-4. Lưu tên hiển thị ban đầu ở metadata đã được xử lý an toàn.
-5. Không nối tên gốc vào đường dẫn đích.
-6. Scan nội dung theo policy, không tin MIME hoặc extension do client khai báo.
-7. Dùng ACL để kiểm tra quyền tải file về sau.
+1. Validate file type and size per policy.
+2. Generate a server-side storage ID/filename, e.g., a UUID.
+3. Write to a dedicated directory outside web root with minimal permissions.
+4. Store the original display name in safely sanitized metadata.
+5. Never concatenate the original name into destination paths.
+6. Scan content per policy; never trust client-declared MIME types or extensions.
+7. Enforce ACLs on subsequent downloads.
 
-### 13.2. Zip Slip khi giải nén
+### 13.2. Zip Slip during archive extraction
 
-WAR và file ZIP có thể chứa entry name dạng `../outside.txt` hoặc absolute path. Nếu code tự giải nén archive bằng cách nối entry name vào thư mục output, có thể ghi ra ngoài directory.
+WARs and ZIP files can contain entry names like `../outside.txt` or absolute paths. If code extracts archives by concatenating entry names onto the output directory, files can be written outside the directory.
 
-Nguyên tắc kiểm tra:
+Verification principle:
 
 ~~~java
 Path outRoot = Path.of("/srv/app/imports").toRealPath();
@@ -561,24 +561,24 @@ if (!target.startsWith(outRoot)) {
 }
 ~~~
 
-Đây chỉ là một bước. Khi giải nén archive không đáng tin, còn cần:
+This is only one step. When extracting untrusted archives, also:
 
-- Từ chối absolute path và entry trỏ ra ngoài.
-- Chặn symlink/hardlink hoặc xử lý theo policy an toàn.
-- Chống race khi ghi file và directory.
-- Giới hạn tổng kích thước giải nén, số lượng entry, độ sâu và tỷ lệ nén (zip bomb).
-- Không ghi đè file cấu hình/runtime.
-- Giải nén trong sandbox có quyền tối thiểu.
+- Reject absolute paths and entries pointing outside root.
+- Block symlinks/hardlinks or handle per safe policy.
+- Guard against races when creating directories and files.
+- Cap total extracted size, entry count, nesting depth, and compression ratio (zip bombs).
+- Never overwrite configuration/runtime files.
+- Extract inside a least-privilege sandbox.
 
-Không tự giải nén archive từ người dùng vào `webapps` hoặc `CATALINA_BASE/conf`.
+Never extract user-uploaded archives into `webapps` or `CATALINA_BASE/conf`.
 
-### 13.3. File write có rủi ro cao hơn file read
+### 13.3. File writes carry higher risk than file reads
 
-Khi ghi, check path trước không đủ nếu thư mục con có thể bị thay bằng symlink ngay trước thao tác open. Nên thiết kế storage mà client không thể đổi symlink/parent path, dùng tên server-generated và thao tác atomic với quyền truy cập phù hợp. Nếu dữ liệu đến từ người dùng không tin cậy, ưu tiên object storage hoặc service xử lý upload riêng.
+On writes, checking the path beforehand is insufficient if a subdirectory can be swapped for a symlink just before open. Design storage where clients cannot modify symlinks/parent paths, use server-generated names, and use atomic operations with proper permissions. For untrusted user data, prefer object storage or a dedicated upload service.
 
-## 14. Reverse proxy: khác biệt normalization có thể vượt quy tắc bảo vệ
+## 14. Reverse proxies: normalization differences can bypass rules
 
-Một hệ thống thực tế có thể là:
+A real-world architecture might look like:
 
 ~~~mermaid
 flowchart LR
@@ -591,107 +591,107 @@ flowchart LR
     T -. "Path parser C" .-> X
 ~~~
 
-Nếu WAF và proxy kiểm tra path trước decode còn Tomcat map path sau decode, quyết định “được phép” ở tầng trước có thể áp dụng cho tài nguyên khác với tài nguyên backend thực sự phục vụ.
+If the WAF and proxy inspect paths pre-decode while Tomcat maps paths post-decode, an "allowed" decision upstream may apply to a different resource than the one actually served by the backend.
 
-### 14.1. Các trường hợp phải thống nhất
+### 14.1. Cases that must align
 
-- Encoded slash và backslash.
-- `.` và `..`, kể cả phần được percent-encode.
-- Dấu slash lặp lại.
-- Path parameter phân đoạn với dấu `;`.
+- Encoded slashes and backslashes.
+- `.` and `..`, including percent-encoded variants.
+- Repeated slashes.
+- Semicolon-delimited path parameters.
 - Case sensitivity.
-- URL normalization/redirect, slash cuối.
-- Quy tắc decode một hay nhiều lần.
-- Prefix rewrite, context root và trailing slash.
-- Header chuyển tiếp như `X-Forwarded-Prefix` nếu framework dùng để xây URL.
+- URL normalization/redirects and trailing slashes.
+- Single vs. multiple decoding passes.
+- Prefix rewrites, context roots, and trailing slashes.
+- Forwarded headers such as `X-Forwarded-Prefix` if used by frameworks to build URLs.
 
-### 14.2. Đừng chỉ bảo vệ đường dẫn ở reverse proxy
+### 14.2. Never protect paths only at the reverse proxy
 
-Tài liệu bảo mật Tomcat cảnh báo proxy có thể bị vượt qua bởi chuỗi kiểu `/..;a=b/` khi khác biệt path-parameter handling. Vì vậy:
+Tomcat security documentation warns that proxies can be bypassed by sequences like `/..;a=b/` due to path-parameter differences. Therefore:
 
-- Kiểm soát bảo mật **ở cả Tomcat và ứng dụng**, dù proxy đã chặn.
-- Không đặt authorization độc nhất trong `location`/route của proxy nếu backend có URL alias.
-- Nếu dùng Apache httpd `mod_proxy`, đánh giá cấu hình mapping tương ứng với Servlet semantics (tài liệu Tomcat nêu `mapping=servlet` khi áp dụng).
-- Không dùng rewrite rule “giải mã hai lần rồi nối prefix” mà chưa có kiểm chứng.
-- Kiểm thử qua CDN, WAF, ingress và Connector cùng một bộ URI.
-- Không mở đường truy cập trực tiếp đến Connector backend cho client ngoài vùng tin cậy.
+- Enforce security controls **in both Tomcat and the application**, even if the proxy already blocks.
+- Do not place authorization exclusively in proxy `location`/route blocks when backend URL aliases exist.
+- When using Apache httpd `mod_proxy`, evaluate mapping settings aligned with Servlet semantics (Tomcat docs note `mapping=servlet` where applicable).
+- Avoid rewrite rules that "decode twice then prepend a prefix" without rigorous verification.
+- Test the same URI suite across CDN, WAF, ingress, and Connector.
+- Never allow direct access to the backend Connector from untrusted client zones.
 
-### 14.3. Ứng dụng nên từ chối đường dẫn mơ hồ
+### 14.3. Applications should reject ambiguous paths
 
-Một gateway có thể từ chối URI bất thường trước khi backend xử lý nếu chính sách ứng dụng không cần các dạng đó. Tuy nhiên blacklist ở gateway vẫn là lớp bổ sung: Servlet và file service phải kiểm tra resource cuối cùng và authorization độc lập.
+A gateway can reject abnormal URIs before the backend processes them if the application policy does not require those forms. Still, gateway blacklists remain supplementary: Servlets and file services must independently verify final resources and authorization.
 
-## 15. Vai trò của URL path parameters và session ID
+## 15. Role of URL path parameters and session IDs
 
-Tomcat có thể nhận path parameter như `;jsessionid=...` cho URL-based session tracking trong một số cấu hình. Đây không phải query parameter.
+Tomcat can accept path parameters like `;jsessionid=...` for URL-based session tracking in some configurations. These are not query parameters.
 
-Các hậu quả liên quan tới path security:
+Path security implications:
 
-- Proxy và Servlet có thể khác cách xử lý các đoạn có dấu `;`.
-- URL có `;jsessionid` có thể bị ghi vào log/Referrer nếu ứng dụng cho phép URL session tracking.
-- Security constraint cần được áp dụng theo diễn giải của container, không dựa vào kiểm tra chuỗi raw URI.
-- Không tự nối `;jsessionid` hoặc coi đó là cách xác thực user.
+- Proxies and Servlets may handle `;`-delimited segments differently.
+- URLs containing `;jsessionid` may end up in logs/Referrers if URL session tracking is enabled.
+- Security constraints must follow container interpretation rather than raw URI string matching.
+- Never manually parse `;jsessionid` or treat it as user authentication.
 
-Với web application hiện đại, ưu tiên `<tracking-mode>COOKIE</tracking-mode>` và thử nghiệm không chấp nhận mã phiên trong path. Tuy nhiên, ngăn lộ session ID và phòng traversal là hai bài toán riêng: COOKIE-only không sửa lỗi filesystem path concatenation.
+For modern web applications, prefer `<tracking-mode>COOKIE</tracking-mode>` and test rejecting session IDs in paths. Note that preventing session ID leakage and preventing traversal are distinct problems: COOKIE-only tracking does not fix filesystem path concatenation bugs.
 
-## 16. Mapping, request dispatch và resource routing
+## 16. Mapping, request dispatch, and resource routing
 
-### 16.1. PathInfo không phải đường dẫn file hợp lệ
+### 16.1. PathInfo is not a valid file path
 
-Một Servlet mapped `/files/*` có thể nhận `getPathInfo()` và dùng nó để tìm tài nguyên. Trước khi ánh xạ pathInfo đến filesystem:
+A Servlet mapped to `/files/*` may read `getPathInfo()` to look up a resource. Before mapping `pathInfo` to the filesystem:
 
-1. Xác định loại tài nguyên được phép truy cập.
-2. Đọc route/entity từ schema có giới hạn.
-3. Xác thực quyền trên resource cuối.
-4. Resolve path dưới trusted root.
-5. Kiểm tra containment và symlink theo filesystem.
-6. Stream data với giới hạn tài nguyên thích hợp.
+1. Restrict allowed resource types.
+2. Parse route/entity against a constrained schema.
+3. Authorize access to the final resource.
+4. Resolve path under the trusted root.
+5. Check filesystem containment and symlinks.
+6. Stream data within appropriate resource limits.
 
-### 16.2. RequestDispatcher không phải bộ lọc bảo mật
+### 16.2. RequestDispatcher is not a security filter
 
-`RequestDispatcher.forward()`, `include()` hoặc framework route remapping thay đổi nơi xử lý request. Nếu app dùng user-controlled string để tạo dispatch target, phải bảo đảm target nằm trong allowlist route hoặc được xác thực tương ứng.
+`RequestDispatcher.forward()`, `include()`, or framework route remapping changes where a request is handled. If an app builds the dispatch target from a user-controlled string, ensure the target belongs to an allowlist of routes or undergoes matching authorization.
 
-Không cho client trực tiếp chọn `/WEB-INF/views/admin.jsp` hoặc servlet nội bộ có thể thao tác với dữ liệu nhạy cảm chỉ vì đường dẫn bắt đầu bằng slash trong webapp. `WEB-INF` chặn truy cập HTTP trực tiếp theo Servlet semantics, nhưng app có thể truy cập nội bộ và phải tự chịu trách nhiệm authorization.
+Never let clients directly pick `/WEB-INF/views/admin.jsp` or an internal servlet acting on sensitive data just because paths start with a slash within the webapp. `WEB-INF` blocks direct HTTP access per Servlet semantics, yet internal app dispatches can still reach it and must enforce authorization themselves.
 
-### 16.3. Redirect trước Filter
+### 16.3. Redirects before Filters
 
-Tomcat có thể thực hiện một số redirect thêm trailing slash ở Mapper. Tài liệu security-howto cảnh báo có những trường hợp Filter/Valve không kịp xử lý redirect này. Không coi Filter là nơi duy nhất bảo vệ mọi đường dẫn, đặc biệt khi logic nhạy cảm với redirect/route.
+Tomcat may issue trailing-slash redirects in the Mapper. The security-howto documentation notes cases where Filters/Valves may not execute before such redirects. Do not rely on Filters as the sole guard for every path, especially when logic is sensitive to redirects/routing.
 
-## 17. Hardening filesystem và quyền tiến trình Tomcat
+## 17. Filesystem hardening and Tomcat process privileges
 
-Ngay cả ứng dụng có lỗi traversal, quyền OS tối thiểu giúp giảm thiệt hại.
+Even if an application has a traversal bug, minimal OS privileges limit the blast radius.
 
-### 17.1. Mô hình quyền tối thiểu
+### 17.1. Least-privilege model
 
-Tài khoản chạy Tomcat nên:
+The account running Tomcat should:
 
-- Không chạy bằng root/Administrator.
-- Không có quyền sửa `CATALINA_HOME`, `server.xml` hoặc WAR đã phát hành nếu không cần.
-- Chỉ có quyền ghi vào thư mục `logs`, `temp`, `work` và application storage được chỉ định.
-- Không đọc được secret của ứng dụng khác hoặc thư mục home của account vận hành.
-- Không ghi vào source code và thư mục deploy ngoài pipeline đã kiểm soát.
-- Không được truy cập network destination ngoài allowlist nếu kiến trúc cho phép giới hạn egress.
+- Not run as root/Administrator.
+- Lack write permission on `CATALINA_HOME`, `server.xml`, or deployed WARs when unnecessary.
+- Have write permission only on `logs`, `temp`, `work`, and designated application storage.
+- Be unable to read other apps' secrets or operator home directories.
+- Never write to source code or deploy directories outside controlled pipelines.
+- Have outbound network access restricted to an allowlist when architecture permits egress filtering.
 
-Thư mục tài liệu phục vụ người dùng nên nằm **ngoài web root**, có ACL rõ và không được mount public.
+Directories holding user-served documents should sit **outside the web root**, with explicit ACLs and no public mounts.
 
-### 17.2. Symlink và mount
+### 17.2. Symlinks and mounts
 
-- Không bật `allowLinking=true` nếu không có nhu cầu thật sự.
-- Kiểm tra symlink trong WAR exploded và các external resource set.
-- Nếu chạy trên Kubernetes, xác định mount path, `readOnlyRootFilesystem`, file permission và volume ownership.
-- Nếu chạy trên Windows, đặc biệt cẩn trọng với case-insensitive filesystem, UNC path và symlink/junction.
-- Nếu chạy trên Linux, không coi case-sensitive filesystem là bảo vệ đủ: symlink và path traversal vẫn tồn tại.
+- Never enable `allowLinking=true` without a genuine requirement.
+- Check for symlinks inside exploded WARs and external resource sets.
+- On Kubernetes, verify mount paths, `readOnlyRootFilesystem`, file permissions, and volume ownership.
+- On Windows, be especially careful with case-insensitive filesystems, UNC paths, and symlinks/junctions.
+- On Linux, do not treat a case-sensitive filesystem as enough protection: symlinks and traversal still apply.
 
-### 17.3. Upload/tmp có thể bị truy cập gián tiếp
+### 17.3. Upload/tmp areas can be exposed indirectly
 
-`java.io.tmpdir` và `$CATALINA_BASE/temp` thường được dùng cho file tạm. Hãy giới hạn quyền, dung lượng, retention và không expose qua static resource mapping. Không dùng đường dẫn upload dưới `webapps/ROOT` chỉ để dễ tạo URL tải.
+`java.io.tmpdir` and `$CATALINA_BASE/temp` are routinely used for temporary files. Restrict permissions, capacity, retention, and never expose them via static resource mappings. Never place upload paths beneath `webapps/ROOT` just to make download URLs convenient.
 
-## 18. Kiểm thử URL normalization trên staging
+## 18. Testing URL normalization in staging
 
-Bài kiểm thử cần chạy trên **môi trường do bạn sở hữu/được phép**, tránh gửi probe tới hệ thống bên thứ ba.
+Run tests only on **environments you own/are authorized to test**; never send probes to third-party systems.
 
-### 18.1. Chuẩn bị dữ liệu test
+### 18.1. Preparing test data
 
-Tạo ba tài nguyên giả:
+Create three dummy resources:
 
 ~~~text
 /srv/lab/public/report.txt
@@ -699,40 +699,40 @@ Tạo ba tài nguyên giả:
 /srv/lab/tenant-b/other-user.txt
 ~~~
 
-Cấu hình endpoint chỉ được đọc `/srv/lab/public`. Kiểm tra:
+Configure the endpoint to read only `/srv/lab/public`. Verify:
 
-- `report.txt` được đọc đúng.
-- `secret-test.txt` không thể đọc dù client dùng path khác thường.
-- `other-user.txt` không thể đọc dù vẫn nằm trong storage chung.
-- Lỗi không tiết lộ absolute path hoặc stack trace.
+- `report.txt` can be read properly.
+- `secret-test.txt` cannot be read even using unusual path variants.
+- `other-user.txt` cannot be read even though it sits in shared storage.
+- Errors disclose neither absolute paths nor stack traces.
 
-### 18.2. Ma trận URL
+### 18.2. URL matrix
 
-| Test | Input khái niệm | Kỳ vọng |
+| Test | Conceptual input | Expected |
 |---|---|---|
-| Normal path | `/files/report.txt` | Hoạt động khi có quyền |
-| Dot-segment | `/files/../private` | Không vượt phạm vi |
-| Encoded dot | `/files/%2e%2e/private` | Không vượt phạm vi |
-| Encoded slash | `/files/a%2fb` | Bị reject nếu Connector ở chế độ reject |
-| Encoded backslash | `/files/a%5cb` | Bị reject nếu đã cấu hình reject |
-| Double encoding | `/files/%252e%252e%252fprivate` | Không bị decode lại thành traversal |
-| Semicolon segment | `/files/..;x=y/private` | Không bypass auth/proxy |
-| Double slash | `/files//report.txt` | Hành vi nhất quán, không truy cập resource khác |
-| Case variant | `/files/REPORT.txt` | Hành vi theo policy và filesystem, không bypass `WEB-INF` |
-| Long path | Đường dẫn vượt policy | Từ chối có kiểm soát |
-| Null byte encoding | `%00` | Không được coi là tên file hợp lệ |
-| Absolute path | Tên file kiểu `C:\...` hoặc `/etc/...` | Không cho client chọn filesystem root |
-| Symlink ra ngoài | Link trong public trỏ tới private | Không mở được file ngoài root |
-| Tenant khác | ID tài nguyên của user khác | 403/404 theo policy, không lộ dữ liệu |
+| Normal path | `/files/report.txt` | Works when authorized |
+| Dot-segment | `/files/../private` | Cannot escape scope |
+| Encoded dot | `/files/%2e%2e/private` | Cannot escape scope |
+| Encoded slash | `/files/a%2fb` | Rejected if Connector is in reject mode |
+| Encoded backslash | `/files/a%5cb` | Rejected if configured to reject |
+| Double encoding | `/files/%252e%252e%252fprivate` | Never double-decoded into traversal |
+| Semicolon segment | `/files/..;x=y/private` | Does not bypass auth/proxy |
+| Double slash | `/files//report.txt` | Consistent behavior; never accesses another resource |
+| Case variant | `/files/REPORT.txt` | Follows policy and filesystem; never bypasses `WEB-INF` |
+| Long path | Path exceeding policy | Controlled rejection |
+| Null byte encoding | `%00` | Never accepted as a valid filename |
+| Absolute path | Paths like `C:\...` or `/etc/...` | Never lets client pick filesystem root |
+| External symlink | Link in public pointing to private | Cannot open file outside root |
+| Another tenant | Another user's resource ID | 403/404 per policy; no data leaked |
 
-Lưu ý: với URL chưa đi tới Servlet do Connector từ chối, status có thể là 400. Với route/resource bị che giấu, ứng dụng có thể trả 403 hoặc 404. Quan trọng nhất là kết quả không phục vụ nội dung cấm.
+Note: for URLs rejected by the Connector before reaching the Servlet, status may be 400. For hidden routes/resources, the application may return 403 or 404. What matters most is never serving restricted content.
 
-### 18.3. Dùng curl không tự chuẩn hóa path
+### 18.3. Using curl without automatic path normalization
 
-`curl` có thể xử lý dot-segment trong URL do cách xây request target. Để kiểm tra request path thô trên lab, dùng `--path-as-is`:
+`curl` normally resolves dot-segments in URLs when building the request target. To send raw request paths in the lab, pass `--path-as-is`:
 
 ~~~bash
-# Chỉ dùng trên staging / lab đã được cho phép.
+# Use only in authorized staging / lab environments.
 curl --path-as-is -i \
   'http://127.0.0.1:8080/portal/files/../private/secret-test.txt'
 
@@ -743,74 +743,74 @@ curl --path-as-is -i \
   'http://127.0.0.1:8080/portal/files/a%2fb'
 ~~~
 
-Có thể bổ sung các biến thể trong ma trận bằng một script test chạy dưới account kiểm thử. Không gửi request traversal vào hệ thống không thuộc quyền quản lý của bạn.
+Add the remaining matrix variants via a test script running under a test account. Never send traversal requests to systems outside your administrative control.
 
-### 18.4. So sánh qua nhiều tầng
+### 18.4. Comparing across multiple layers
 
-Chạy cùng test qua:
+Run the same tests through:
 
-1. Tomcat Connector trực tiếp trong lab.
-2. Reverse proxy trỏ vào Tomcat.
-3. Ingress/WAF/CDN nếu có staging tương đương.
+1. Tomcat Connector directly in the lab.
+2. Reverse proxy pointing to Tomcat.
+3. Ingress/WAF/CDN if staging equivalents exist.
 
-Ghi:
+Record:
 
-- Raw request target đầu vào, nhưng phải loại credential và token.
-- Status code từng tầng.
-- Route/Context/Servlet đã xử lý.
-- Resource ID được authorize.
-- Có redirect hoặc path rewrite không.
-- Dữ liệu trả về có thuộc phạm vi được phép không.
+- Raw input request target, stripping credentials and tokens.
+- Status code at each tier.
+- Route/Context/Servlet that handled it.
+- Resource ID authorized.
+- Whether any redirect or path rewrite occurred.
+- Whether returned data stays within permitted scope.
 
-Không dựa chỉ vào cùng status code: một layer có thể trả 404 do không tìm thấy file, trong khi layer khác thực sự đã tìm được file cấm rồi bị một chốt kiểm tra muộn chặn lại.
+Do not rely solely on matching status codes: one layer may return 404 because a file wasn't found, whereas another layer actually located the forbidden file and got stopped by a late check.
 
-## 19. Giám sát và phát hiện dấu hiệu bất thường
+## 19. Monitoring and anomaly detection
 
-### 19.1. Những chỉ số nên theo dõi
+### 19.1. Metrics to watch
 
-- Tỷ lệ HTTP 400 do Connector từ chối URI không hợp lệ.
-- Tỷ lệ 403/404 bất thường trên endpoint tải file.
-- Số request có `%2e`, `%2f`, `%5c`, dấu `;` hoặc slash lặp lại, theo mức độ cho phép của policy.
-- WAF rule matches về path normalization.
-- File read rejection vì containment/symlink/ACL.
-- Mismatch URL routing giữa proxy và backend trong test.
-- Số lần application trả lỗi 500 khi xử lý path.
+- Rate of HTTP 400s from Connector rejecting invalid URIs.
+- Unusual 403/404 rates on file download endpoints.
+- Requests containing `%2e`, `%2f`, `%5c`, `;`, or repeated slashes, relative to policy baselines.
+- WAF rule matches for path normalization.
+- File read rejections from containment/symlink/ACL checks.
+- URL routing mismatches between proxy and backend in tests.
+- Application 500 error counts during path handling.
 
-Không gắn full URL hoặc user-provided path làm label metric vì dễ tạo cardinality cao hoặc lộ credential.
+Never attach full URLs or user-supplied paths as metric labels, as this causes high cardinality and can leak credentials.
 
-### 19.2. Logging an toàn
+### 19.2. Safe logging
 
-Với lỗi path:
+For path errors:
 
-- Log request ID, endpoint/route, loại vi phạm và thời gian.
-- Có thể lưu raw path đã redacted trong hệ thống bảo mật để điều tra, theo retention policy.
-- Không log credential, session token hoặc file content.
-- Không trả filesystem path thật, cấu trúc directory hoặc exception stack cho client.
+- Log request ID, endpoint/route, violation type, and timestamp.
+- Redacted raw paths may be stored in restricted security logs per retention policy for investigation.
+- Never log credentials, session tokens, or file contents.
+- Never return real filesystem paths, directory layouts, or exception stacks to clients.
 
-Trong Tomcat, access log có thể lưu raw request line hoặc URI; một đường dẫn có token cũng có thể bị ghi lại. Cấu hình logging phải cân bằng khả năng phát hiện probe với bảo mật dữ liệu.
+In Tomcat, access logs may record the raw request line or URI; paths containing tokens could also be logged. Balance probe detection with data privacy in logging configs.
 
-## 20. Ứng phó khi phát hiện truy cập vượt phạm vi
+## 20. Responding when out-of-bounds access is detected
 
-Nếu có dấu hiệu đọc/ghi file ngoài root:
+If signs point to file reads/writes outside root:
 
-1. Hạn chế endpoint bị ảnh hưởng hoặc đặt ứng dụng ở chế độ an toàn theo runbook.
-2. Bảo vệ log, audit và bằng chứng truy cập; tránh phát tán credential.
-3. Xác định phiên bản Tomcat, Java, proxy và ứng dụng; thu thập cấu hình parsing đang hiệu lực.
-4. Xác định đường truy cập thực tế, tài nguyên đã đọc/ghi và account service có quyền nào.
-5. Thu hồi/rotate secret có nguy cơ bị đọc; kiểm tra log của database, object storage và secret store.
-6. Vá logic file access/authorization, không chỉ thêm một blacklist `../`.
-7. Căn chỉnh policy parsing giữa proxy, Connector và Servlet.
-8. Viết regression test cho biến thể đã phát hiện và các lớp encoding liên quan.
-9. Triển khai rolling release, kiểm tra không còn truy cập vượt phạm vi.
-10. Đánh giá quy trình backup/restore nếu file đã bị sửa hoặc xóa.
+1. Restrict the affected endpoint or place the application in safe mode per runbook.
+2. Preserve logs, audits, and access evidence; avoid spreading credentials.
+3. Record Tomcat, Java, proxy, and application versions; collect effective parsing configs.
+4. Identify the actual access path, which resources were read/written, and which permissions the service account held.
+5. Revoke/rotate secrets at risk of exposure; inspect database, object storage, and secret store logs.
+6. Patch file access/authorization logic—never just add another `../` blacklist.
+7. Align parsing policies across proxy, Connector, and Servlet.
+8. Write regression tests for the discovered variant and related encoding classes.
+9. Perform a rolling release and verify out-of-bounds access is closed.
+10. Review backup/restore procedures if files were altered or deleted.
 
-Một lỗi traversal có thể là một điểm vào để khai thác sâu hơn nếu service account có quyền đọc secret hoặc ghi configuration. Vì vậy root cause và quyền OS phải được đánh giá cùng nhau.
+A traversal bug can serve as a stepping stone to deeper compromise if the service account can read secrets or write configurations. Root cause and OS permissions must therefore be addressed together.
 
-## 21. Bài lab tổng hợp: bảo vệ endpoint tải tài liệu
+## 21. Capstone lab: securing a document download endpoint
 
-### Bước 1. Tạo môi trường
+### Step 1. Build the environment
 
-Dùng Tomcat 10.1 + Java 17 hoặc 21, reverse proxy tùy chọn và thư mục lab:
+Use Tomcat 10.1 + Java 17 or 21, an optional reverse proxy, and lab directories:
 
 ~~~text
 /srv/lab/public/
@@ -819,34 +819,34 @@ Dùng Tomcat 10.1 + Java 17 hoặc 21, reverse proxy tùy chọn và thư mục 
 /srv/lab/tenant-b/
 ~~~
 
-File trong `private` và tenant khác chỉ chứa dữ liệu giả.
+Files in `private` and other tenant folders contain only dummy data.
 
-### Bước 2. Viết endpoint lỗi để quan sát
+### Step 2. Write a vulnerable endpoint to observe
 
-Trong môi trường cô lập, xây endpoint dùng:
+In an isolated environment, build an endpoint using:
 
 ~~~java
-// Anti-pattern trong lab, KHÔNG dùng ở production.
+// Lab anti-pattern; NEVER use in production.
 Path file = Path.of("/srv/lab/public/" + request.getParameter("file"));
 return Files.readAllBytes(file);
 ~~~
 
-Dùng ma trận ở mục 18 để thấy lý do ghép chuỗi path là nguy hiểm. Không deploy phiên bản lỗi ra Internet.
+Run the matrix from section 18 to observe why string path concatenation is dangerous. Never deploy the vulnerable version to the Internet.
 
-### Bước 3. Thay bằng endpoint an toàn hơn
+### Step 3. Replace with a safer endpoint
 
-Áp dụng mô hình:
+Apply the model:
 
-- Chỉ cho phép filename hoặc resource ID theo policy.
-- Giới hạn root, chuẩn hóa bằng `Path`.
-- Resolve symlink và kiểm tra containment.
-- Phân quyền bằng owner/tenant của tài liệu.
-- Stream file, không dùng `readAllBytes` tùy tiện.
-- Thu hồi mọi quyền truy cập filesystem không cần thiết của Tomcat account.
+- Allow only a filename or resource ID per policy.
+- Confine to root and normalize using `Path`.
+- Resolve symlinks and verify containment.
+- Authorize by document owner/tenant.
+- Stream files rather than calling `readAllBytes` casually.
+- Revoke all unnecessary filesystem permissions from the Tomcat account.
 
-### Bước 4. Siết Connector
+### Step 4. Tighten the Connector
 
-Trong staging/lab, đặt:
+In staging/lab, configure:
 
 ~~~xml
 <Connector port="8080"
@@ -856,91 +856,90 @@ Trong staging/lab, đặt:
            encodedReverseSolidusHandling="reject" />
 ~~~
 
-Restart Tomcat theo quy trình kiểm thử và chạy lại ma trận.
+Restart Tomcat per test procedure and rerun the matrix.
 
-### Bước 5. Kiểm tra WebResourceRoot
+### Step 5. Verify WebResourceRoot
 
-Đảm bảo `allowLinking=false`, kiểm tra resource mount nếu có và thử một symlink trỏ ra ngoài thư mục public (chỉ trong lab). Không bật `allowLinking=true` trên Windows.
+Ensure `allowLinking=false`, check any resource mounts, and test a symlink pointing outside the public folder (lab only). Never enable `allowLinking=true` on Windows.
 
-### Bước 6. Kiểm tra qua reverse proxy
+### Step 6. Test through the reverse proxy
 
-Chạy cùng các request `--path-as-is` qua proxy và trực tiếp Tomcat. Xác nhận không có biến thể URI nào giúp vượt auth hoặc đọc file private.
+Run the same `--path-as-is` requests through the proxy and directly against Tomcat. Confirm no URI variant bypasses auth or reads private files.
 
-### Bước 7. Ghi kết quả
+### Step 7. Record results
 
-| Chỉ tiêu | Trước sửa | Sau sửa |
+| Criterion | Before fix | After fix |
 |---|---|---|
-| File hợp lệ trong root | Ghi thực tế | Hoạt động đúng |
-| Traversal `../` | Có thể lỗi | Không truy cập file ngoài root |
-| Encoded dot/slash/backslash | Ghi thực tế | Bị reject hoặc kiểm soát đúng |
-| Double-encoded path | Ghi thực tế | Không decode lại thành traversal |
-| Proxy semicolon bypass | Ghi thực tế | Không bypass route/security constraint |
-| Symlink ra ngoài | Ghi thực tế | Không được đọc |
-| Tenant khác | Ghi thực tế | Không đọc được, dù path vẫn trong root |
-| Error message | Có thể lộ path | Không tiết lộ file system |
-| Alert/log | Chưa có | Có bằng chứng redacted |
+| Valid file inside root | Record actual | Works properly |
+| `../` traversal | May fail/leak | Cannot access files outside root |
+| Encoded dot/slash/backslash | Record actual | Rejected or properly controlled |
+| Double-encoded path | Record actual | Never decoded into traversal |
+| Proxy semicolon bypass | Record actual | Does not bypass route/security constraint |
+| External symlink | Record actual | Cannot be read |
+| Other tenant | Record actual | Unreadable even though inside root |
+| Error message | May leak path | Discloses no filesystem layout |
+| Alert/log | Missing | Produces redacted evidence |
 
-Lab đạt khi chứng minh được tính nhất quán giữa URL parsing, filesystem containment và kiểm tra quyền trên resource cuối.
+The lab passes when consistency is proven across URL parsing, filesystem containment, and final-resource authorization.
 
-## 22. Checklist trước khi đưa Tomcat lên production
+## 22. Pre-production checklist for Tomcat
 
-### Tomcat và reverse proxy
+### Tomcat and reverse proxy
 
-- [ ] Đã kiểm tra phiên bản Tomcat/JDK và áp dụng bản vá bảo mật phù hợp.
-- [ ] `allowBackslash=false` trên các Connector liên quan.
-- [ ] `encodedSolidusHandling=reject` trừ khi có yêu cầu thật sự đã được đánh giá.
-- [ ] Đã xem xét `encodedReverseSolidusHandling=reject` và test compatibility.
-- [ ] Không có AJP/HTTP Connector phụ cho client truy cập trực tiếp ngoài kiểm soát.
-- [ ] Policy của proxy, WAF, ingress và Tomcat thống nhất về encoding, semicolon và path normalization.
-- [ ] Không dựa vào một proxy route/WAF rule như lớp authorization duy nhất.
-- [ ] Các Context dùng RequestDispatcher an toàn, không đưa raw user path vào internal forward.
+- [ ] Tomcat/JDK versions verified and security patches applied.
+- [ ] `allowBackslash=false` on relevant Connectors.
+- [ ] `encodedSolidusHandling=reject` unless an evaluated requirement dictates otherwise.
+- [ ] Reviewed `encodedReverseSolidusHandling=reject` and tested compatibility.
+- [ ] No secondary AJP/HTTP Connector exposed for uncontrolled direct client access.
+- [ ] Proxy, WAF, ingress, and Tomcat policies align on encoding, semicolons, and path normalization.
+- [ ] Proxy routes/WAF rules are not relied upon as the sole authorization layer.
+- [ ] Contexts use `RequestDispatcher` safely without passing raw user paths into internal forwards.
 
-### Tài nguyên và filesystem
+### Resources and filesystem
 
-- [ ] `allowLinking=false`, đặc biệt trên Windows/case-insensitive filesystem.
-- [ ] WebResourceRoot mounts không mở secret/backup/config ra web root.
-- [ ] `crossContext`/`privileged` không được nới khi không có nhu cầu.
-- [ ] File service dùng trusted root và `Path` API, không ghép chuỗi path.
-- [ ] Có containment check sau canonicalization và symlink resolution.
-- [ ] Với directory user-writable, có biện pháp chống race/TOCTOU phù hợp.
-- [ ] Upload dùng tên file do server sinh và storage ngoài web root.
-- [ ] Giải nén archive có kiểm tra Zip Slip và giới hạn tài nguyên.
-- [ ] Tài khoản Tomcat có quyền OS tối thiểu.
+- [ ] `allowLinking=false`, especially on Windows/case-insensitive filesystems.
+- [ ] `WebResourceRoot` mounts do not expose secrets/backups/configs into web root.
+- [ ] `crossContext`/`privileged` are not loosened without need.
+- [ ] File services use a trusted root and `Path` APIs, never string concatenation.
+- [ ] Containment check runs after canonicalization and symlink resolution.
+- [ ] Appropriate race/TOCTOU defenses exist for user-writable directories.
+- [ ] Uploads use server-generated filenames and storage outside web root.
+- [ ] Archive extraction enforces Zip Slip checks and resource caps.
+- [ ] Tomcat account runs with minimal OS privileges.
 
-### Phân quyền và kiểm thử
+### Authorization and testing
 
-- [ ] File/resource được kiểm tra ACL và tenant tại điểm phục vụ.
-- [ ] Không dùng path syntax như dấu `/` hoặc `;` để “chứng minh” được phép truy cập.
-- [ ] Security constraints bao phủ resource được Servlet chọn qua pathInfo.
-- [ ] Đã kiểm thử `..`, encoded dot, slash, backslash, double encoding, semicolon, symlink và case variants.
-- [ ] Đã chạy cùng test qua proxy và Connector trực tiếp.
-- [ ] Response lỗi không tiết lộ absolute file path hoặc secret.
-- [ ] Có metric, alert và log redaction cho path bất thường.
-- [ ] Có runbook xử lý traversal/authorization bypass và regression test.
+- [ ] Files/resources enforce ACL and tenant checks at serving time.
+- [ ] Path syntax like `/` or `;` is never treated as proof of authorized access.
+- [ ] Security constraints cover resources selected by Servlets via `pathInfo`.
+- [ ] Tested `..`, encoded dots, slashes, backslashes, double encoding, semicolons, symlinks, and case variants.
+- [ ] Ran identical tests through the proxy and directly on the Connector.
+- [ ] Error responses never expose absolute file paths or secrets.
+- [ ] Metrics, alerts, and log redaction cover abnormal path patterns.
+- [ ] Runbooks for traversal/authorization bypass and regression tests are in place.
 
-## 23. Kết quả cần đạt sau bài học
+## 23. Learning outcomes
 
-Sau bài học, người học cần:
+After this lesson, learners should be able to:
 
-1. Phân biệt URI path, Servlet path, pathInfo, query, path parameter và filesystem path.
-2. Giải thích rủi ro của các bước percent decoding, normalization và double decoding.
-3. Nhận diện traversal bằng `..`, encoded separator, backslash, semicolon và symlink.
-4. Biết rằng Connector và RequestDispatcher có thể có cấu hình xử lý encoded path khác nhau.
-5. Cấu hình và giải thích `allowBackslash`, `encodedSolidusHandling`, `encodedReverseSolidusHandling` trên Tomcat 10.1.
-6. Giữ `WebResourceRoot.allowLinking=false` và hiểu rủi ro trên Windows.
-7. Viết Java file access theo trusted root, Path normalization, real path và authorization.
-8. Giải thích vì sao kiểm tra path trong root không đủ để chống truy cập tài liệu của tenant khác.
-9. Tổ chức kiểm thử xuyên qua proxy/Tomcat/application và xử lý sự cố một cách có bằng chứng.
-10. Áp dụng checklist hardening cho máy chủ Java web trước khi production.
+1. Distinguish URI path, Servlet path, `pathInfo`, query, path parameter, and filesystem path.
+2. Explain risks across percent decoding, normalization, and double decoding steps.
+3. Identify traversal via `..`, encoded separators, backslashes, semicolons, and symlinks.
+4. Recognize that Connector and `RequestDispatcher` may have distinct encoded-path settings.
+5. Configure and explain `allowBackslash`, `encodedSolidusHandling`, and `encodedReverseSolidusHandling` on Tomcat 10.1.
+6. Keep `WebResourceRoot.allowLinking=false` and understand Windows-specific risks.
+7. Implement Java file access using trusted roots, `Path` normalization, real paths, and authorization.
+8. Explain why checking root containment alone is insufficient to stop cross-tenant document access.
+9. Organize cross-layer testing across proxy/Tomcat/application and conduct evidence-based incident handling.
+10. Apply the hardening checklist for Java web servers prior to production.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Tomcat 10.1 — HTTP Connector](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): `allowBackslash`, `encodedSolidusHandling` và `encodedReverseSolidusHandling`.
-- [Apache Tomcat 10.1 — Context](https://tomcat.apache.org/tomcat-10.1-doc/config/context.html): các thuộc tính Context liên quan RequestDispatcher và lifecycle resource.
-- [Apache Tomcat 10.1 — Resources](https://tomcat.apache.org/tomcat-10.1-doc/config/resources.html): `WebResourceRoot`, `allowLinking` và các mount resource.
-- [Apache Tomcat 10.1 — Security Considerations](https://tomcat.apache.org/tomcat-10.1-doc/security-howto.html): rủi ro reverse proxy normalization, path parameter, symlink và quản trị quyền.
-- [Jakarta Servlet Specification](https://jakarta.ee/specifications/servlet/6.0/): request URI, path parameters, mapping và security constraints.
+- [Apache Tomcat 10.1 — HTTP Connector](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): `allowBackslash`, `encodedSolidusHandling`, and `encodedReverseSolidusHandling`.
+- [Apache Tomcat 10.1 — Context](https://tomcat.apache.org/tomcat-10.1-doc/config/context.html): Context attributes for `RequestDispatcher` and resource lifecycles.
+- [Apache Tomcat 10.1 — Resources](https://tomcat.apache.org/tomcat-10.1-doc/config/resources.html): `WebResourceRoot`, `allowLinking`, and resource mounts.
+- [Apache Tomcat 10.1 — Security Considerations](https://tomcat.apache.org/tomcat-10.1-doc/security-howto.html): reverse proxy normalization risks, path parameters, symlinks, and privilege management.
+- [Jakarta Servlet Specification](https://jakarta.ee/specifications/servlet/6.0/): request URI, path parameters, mapping, and security constraints.
 - [Java SE — Path](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html): `resolve`, `normalize`, `startsWith`, `toRealPath`.
-- [Java SE — SecureDirectoryStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/SecureDirectoryStream.html): hỗ trợ thao tác filesystem giảm rủi ro race khi provider cung cấp.
-- [OWASP Path Traversal](https://owasp.org/www-community/attacks/Path_Traversal): mô hình traversal và cách phòng vệ.
-
+- [Java SE — SecureDirectoryStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/SecureDirectoryStream.html): filesystem operations reducing race risks when supported by the provider.
+- [OWASP Path Traversal](https://owasp.org/www-community/attacks/Path_Traversal): traversal patterns and defenses.

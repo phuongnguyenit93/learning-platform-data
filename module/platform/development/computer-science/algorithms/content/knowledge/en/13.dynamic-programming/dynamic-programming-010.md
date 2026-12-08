@@ -1,10 +1,10 @@
-# Đếm số lời giải tối ưu và xử lý trường hợp bằng nhau
+# Counting Optimal Solutions and Handling Ties
 
-## 1. Không chỉ tìm giá trị tối ưu, còn phải đếm nghiệm
+## 1. Beyond Finding the Optimal Value: Counting Optimal Solutions
 
-Trong quy hoạch động (dynamic programming, DP), nhiều bài toán không chỉ hỏi **giá trị lớn nhất/nhỏ nhất** mà còn hỏi **có bao nhiêu cách khác nhau đạt đúng giá trị đó**. Hai câu hỏi phải được xử lý song song; chỉ biết điểm tốt nhất không thể suy ra số nghiệm.
+In dynamic programming (DP), many problems ask not only for the **maximum/minimum value** but also **how many distinct ways achieve that exact value**. Both questions must be tracked together; knowing the best score alone cannot tell you how many solutions reach it.
 
-Ví dụ, trên lưới 2×3 có trọng số mọi ô bằng 1, xuất phát từ góc trái trên và đi sang phải (R) hoặc xuống (D) tới góc phải dưới. Mỗi đường đi thăm 4 ô, có tổng điểm 4. Có ba đường đi khác nhau:
+For example, on a `2×3` grid where every cell has weight `1`, starting top-left and moving right (`R`) or down (`D`) to bottom-right, every path visits 4 cells with total score `4`. There are three distinct paths:
 
 ~~~text
 1   1   1
@@ -14,208 +14,208 @@ RRD
 RDR
 DRR
 
-Giá trị tối ưu: 4
-Số lời giải tối ưu: 3
+Optimal value: 4
+Optimal solution count: 3
 ~~~
 
-Muốn trả cả hai kết quả, một trạng thái DP cần mang **cặp thông tin**: giá trị tối ưu và số cách đạt chính giá trị ấy. Ở mỗi lựa chọn, kết quả mới có thể tốt hơn, kém hơn hoặc **bằng** kết quả đang có. Xử lý đúng trường hợp bằng nhau là trung tâm của bài toán.
+To return both answers, each DP state must hold **a pair of values**: the optimal value and the number of ways achieving that exact value. At each choice, a candidate can be better, worse, or **tied** with the current best. Handling ties accurately is the heart of the problem.
 
-Cần nói rõ bài toán tối ưu hóa **min** hay **max**, điều kiện hợp lệ, trạng thái cơ sở, quy ước lời giải nào được tính là khác, và số cách cần chính xác hay theo một phép modulo. Nếu thiếu các điều kiện này, phép cộng số cách có thể sai dù giá trị tối ưu đúng.
+Always clarify whether optimization is **min** or **max**, validity rules, base states, when two solutions count as distinct, and whether the count should be exact or modulo some number. Without these, way counting can be wrong even when the optimal value is right.
 
-## 2. Hai lời giải khác nhau là như thế nào?
+## 2. What Makes Two Solutions Distinct?
 
-**Định danh nghiệm** phải được quy định trong hợp đồng:
+**Solution identity** must be specified in the contract:
 
-| Bài toán | Một nghiệm | Hai nghiệm được xem là khác khi |
+| Problem | One Solution | Two Solutions Differ When |
 | --- | --- | --- |
-| Đường đi lưới | Chuỗi bước phải/xuống từ nguồn tới đích | Khác ít nhất một bước |
-| Knapsack 0/1 | Tập **chỉ số** vật phẩm được chọn | Khác ít nhất một chỉ số |
-| Đổi tiền | Dãy đồng tiền *hoặc* đa tập đồng tiền, tùy đề | Theo thứ tự hoặc theo số lượng từng mệnh giá |
-| LCS | Chuỗi ký tự chung dài nhất | Khác chuỗi ký tự, không chỉ khác cách căn chỉnh |
-| Đường đi đồ thị | Chuỗi đỉnh hoặc chuỗi cạnh | Tùy cách xử lý đa cạnh song song |
-| Chia nhóm | Một phân hoạch | Có thể coi hoán vị tên/thứ tự nhóm là cùng nghiệm |
+| Grid paths | Sequence of right/down steps from start to end | Differ in at least one step |
+| 0/1 knapsack | Set of chosen item **indices** | Differ in at least one index |
+| Coin change | Coin sequence *or* coin multiset, per spec | By order or by denomination counts |
+| LCS | Longest common character string | Differ in string content, not just alignment |
+| Graph paths | Vertex sequence or edge sequence | Depends on how parallel multi-edges are handled |
+| Partitioning | A partition into groups | Group names/orders may be equivalent |
 
-Ví dụ đổi tiền bằng đồng 1 và 2 để được tổng 3, với yêu cầu **ít đồng nhất**:
+For example, making sum `3` from coins `1` and `2` with **minimum coins**:
 
-- Nếu nghiệm là chuỗi thao tác, [1,2] và [2,1] là **hai nghiệm** cùng dùng hai đồng.
-- Nếu nghiệm là đa tập mệnh giá, hai chuỗi trên biểu diễn **một nghiệm**: một đồng 1 và một đồng 2.
+- If a solution is an operation sequence, `[1,2]` and `[2,1]` are **two solutions** using two coins.
+- If a solution is a multiset of coins, both represent **one solution**: one `1`-coin and one `2`-coin.
 
-Vì vậy, công thức cộng số cách từ hai nhánh chỉ được dùng khi hai nhánh tạo thành các tập nghiệm **không giao nhau** theo định nghĩa đã chọn. Nếu hai nhánh cùng sinh một nghiệm, cộng trực tiếp sẽ **đếm trùng**.
+Therefore, adding way counts across two branches is valid only when those branches generate **disjoint** solution sets under the chosen definition. If two branches can produce the same solution, direct addition **double-counts**.
 
-Bài minh họa Java sau chọn nghiệm là **đường đi theo chuỗi bước** R/D. Với cách đi chỉ phải/xuống, mỗi đường đi kết thúc ở một ô khác gốc có bước cuối duy nhất, nên dễ chứng minh phép cộng của các nhánh hòa không bị đếm trùng.
+The Java example below defines a solution as an **`R`/`D` step sequence**. With right/down moves only, every path ending at a non-start cell has a unique final step, making it easy to prove tied branches do not double-count.
 
-## 3. Cặp trạng thái (best, ways) và trường hợp cơ sở
+## 3. State Pair `(best, ways)` and Base Cases
 
-Với trạng thái s:
+For state `s`:
 
 ~~~text
-best[s] = giá trị tối ưu có thể đạt tại s
-ways[s] = số nghiệm phân biệt đạt đúng best[s]
+best[s] = optimal value achievable at s
+ways[s] = number of distinct solutions achieving exact best[s]
 ~~~
 
-Nếu s không có nghiệm hợp lệ, `best[s]` **không có nghĩa**; phải biểu diễn bằng `reachable[s]=false` hoặc kiểu `Optional`/sentinel được chứng minh không xung đột. Với trạng thái đạt được, `ways[s]` là số cách tương ứng với **giá trị tốt nhất**, không phải tổng số cách hợp lệ.
+If `s` has no valid solution, `best[s]` is **meaningless**; represent this via `reachable[s]=false`, `Optional`, or a conflict-free sentinel. For reachable states, `ways[s]` counts solutions achieving **the best value**, not all feasible solutions.
 
-Trạng thái khởi đầu có một cách cơ sở, thường là một chuỗi lựa chọn rỗng trước khi thực hiện bước nào:
+The start state has one base way, usually the empty choice sequence before any step:
 
 ~~~text
 reachable[start] = true
-best[start] = điểm gốc, theo định nghĩa bài toán
+best[start] = origin score, per problem definition
 ways[start] = 1
 ~~~
 
-Một đường đi gồm riêng ô gốc là **một** đường, không phải không có đường. Nếu gốc bị chặn thì reachable=false và ways=0.
+A path consisting solely of the origin cell is **one** path, not zero paths. If the origin is blocked, `reachable=false` and `ways=0`.
 
-Trạng thái không thể đạt:
+Unreachable states:
 
 ~~~text
 reachable[s] = false
 ways[s] = 0
-best[s] = không so sánh / không sử dụng
+best[s] = never compared / never used
 ~~~
 
-Các trạng thái có thể **thật sự đạt giá trị 0 hoặc âm**. Vì vậy không được dùng `best==0` để biểu thị “chưa tính”; cũng không được dùng kết quả `ways mod M == 0` để kết luận “không có đường”, vì số cách thực tế có thể là bội của M.
+Reachable states can **genuinely have value `0` or negative**. Never use `best==0` to mean "uncomputed," and never infer "no path" from `ways mod M == 0`, since the true count may be a multiple of `M`.
 
-## 4. Ba nhánh cập nhật: lớn hơn, nhỏ hơn, bằng nhau
+## 4. Three Update Branches: Better, Worse, Tied
 
-Giả sử hai nhóm nghiệm **không giao nhau** có kết quả:
+Suppose two **disjoint** solution groups have outcomes:
 
 ~~~text
 A: (scoreA, countA)
 B: (scoreB, countB)
 ~~~
 
-Với bài toán **tối đa hóa**, quy tắc gộp đúng là:
+For **maximization**, the right merge rule is:
 
-| So sánh | best mới | ways mới | Vì sao? |
+| Comparison | New `best` | New `ways` | Why? |
 | --- | --- | --- | --- |
-| scoreA > scoreB | scoreA | countA | B kém, không đếm |
-| scoreA < scoreB | scoreB | countB | A kém, không đếm |
-| scoreA = scoreB | scoreA | countA + countB | Cả hai nhóm đều tối ưu |
+| `scoreA > scoreB` | `scoreA` | `countA` | `B` is worse, excluded |
+| `scoreA < scoreB` | `scoreB` | `countB` | `A` is worse, excluded |
+| `scoreA = scoreB` | `scoreA` | `countA + countB` | Both groups are optimal |
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 mergeMax((a, ca), (b, cb)):
     if a > b: return (a, ca)
     if a < b: return (b, cb)
-    return (a, ca + cb)    // chỉ nếu hai nhóm nghiệm rời nhau
+    return (a, ca + cb)    // only if the two solution groups are disjoint
 ~~~
 
-Với **tối thiểu hóa**, đảo chiều so sánh tốt/kém, nhưng khi hòa vẫn cộng số cách. Không được nhầm `ways` với số nhánh đã xét.
+For **minimization**, reverse the better/worse comparison, while still summing counts on ties. Never confuse `ways` with the number of branches inspected.
 
-Ví dụ các lựa chọn cho một trạng thái lần lượt là (12,2), (15,3) và (15,4):
+For example, suppose choices for a state yield `(12,2)`, `(15,3)`, and `(15,4)`:
 
-1. Sau lựa chọn đầu: best=12, ways=2.
-2. Lựa chọn thứ hai tốt hơn: **thay** best=15, ways=3.
-3. Lựa chọn thứ ba bằng 15: **cộng** ways=3+4=7.
+1. After first choice: `best=12, ways=2`.
+2. Second choice is better: **replace** `best=15, ways=3`.
+3. Third choice ties at `15`: **add** `ways=3+4=7`.
 
-Kết quả là (15,7), không phải (15,9) vì hai nghiệm đạt điểm 12 đã kém, và không phải (15,4) vì có hai nhóm cùng đạt điểm 15.
+The result is `(15,7)`, not `(15,9)` (the 2 solutions scoring 12 are suboptimal) and not `(15,4)` (two groups tied at 15).
 
-Đây là phép gộp cặp trạng thái tối ưu, không phải phép cộng mọi cách đi. **Tốt hơn thì thay, kém hơn thì bỏ, bằng nhau thì cộng** — sau khi đã bảo đảm các nhóm không trùng.
+This merges optimal state pairs rather than summing all paths. **Better replaces, worse is ignored, tie adds**—once disjointness is guaranteed.
 
-## 5. Công thức quy hoạch động trên lưới có ô chặn
+## 5. DP Recurrence on a Grid with Blocked Cells
 
-Cho lưới R hàng, C cột. Mỗi ô (r,c) có một trọng số nguyên `w[r][c]` (âm, 0 hoặc dương), hoặc bị chặn. Xuất phát tại (0,0), đến (R−1,C−1), chỉ đi **phải** hoặc **xuống**; tổng điểm là tổng trọng số các ô đã thăm, **kể cả gốc và đích**.
+Given a grid with `R` rows and `C` columns. Each cell `(r,c)` holds an integer weight `w[r][c]` (negative, zero, or positive) or is blocked. Start at `(0,0)`, go to `(R−1,C−1)`, moving **right** or **down** only; total score is the sum of visited cell weights, **including start and end**.
 
-Mục tiêu: trả (điểm tối đa, số đường đi tối ưu). Nếu không có đường hợp lệ, báo **không có đường**, không trả (0,0) như thể có một nghiệm điểm 0.
+Goal: return `(max score, optimal path count)`. If no valid path exists, report **no path**, never `(0,0)` as if a score-0 path existed.
 
-Trạng thái:
+State:
 
 ~~~text
-best[r][c] = tổng điểm lớn nhất từ gốc đến (r,c)
-ways[r][c] = số đường tới (r,c) đạt best[r][c]
+best[r][c] = maximum total score from origin to (r,c)
+ways[r][c] = number of paths to (r,c) achieving best[r][c]
 ~~~
 
-Nếu ô gốc hợp lệ:
+If origin is valid:
 
 ~~~text
 best[0][0] = w[0][0]
 ways[0][0] = 1
 ~~~
 
-Với ô không phải gốc, chỉ có tối đa hai tiền nhiệm:
+For non-origin cells, there are at most two predecessors:
 
 ~~~text
-up   = (r-1,c) nếu r > 0 và up đạt được
-left = (r,c-1) nếu c > 0 và left đạt được
+up   = (r-1,c) if r > 0 and up is reachable
+left = (r,c-1) if c > 0 and left is reachable
 ~~~
 
-Nếu ô hiện tại bị chặn hoặc không có tiền nhiệm đạt được: **unreachable**, ways=0. Ngược lại:
+If the current cell is blocked or has no reachable predecessor: **unreachable**, `ways=0`. Otherwise:
 
 ~~~text
-parentBest = max(best[p]) với p là tiền nhiệm đạt được
+parentBest = max(best[p]) over reachable predecessors p
 best[r][c] = w[r][c] + parentBest
 
 ways[r][c] =
-    tổng ways[p] với mọi tiền nhiệm p đạt được
-    và có best[p] == parentBest
+    sum of ways[p] over all reachable predecessors p
+    with best[p] == parentBest
 ~~~
 
-Vì mọi đường đi tới (r,c) đều cộng thêm **cùng trọng số ô hiện tại**, so sánh `best` của hai tiền nhiệm là đủ. Nếu hai tiền nhiệm hòa điểm tốt nhất, cộng số đường tối ưu từ cả hai.
+Because every path to `(r,c)` adds **the exact same weight for the current cell**, comparing `best` across the two predecessors suffices. If both predecessors tie for the best score, sum optimal ways from both.
 
-### Vì sao phép cộng ở đây không đếm trùng?
+### Why Does Addition Here Not Double-Count?
 
-Mỗi đường tới ô (r,c) khác gốc có **bước cuối duy nhất**: đi xuống từ `up` hoặc đi phải từ `left`. Một chuỗi bước không thể cùng lúc kết thúc bằng cả D và R, nên hai nhóm đường đi là **rời nhau**.
+Every path to any non-origin cell `(r,c)` has a **unique final step**: down from `up` or right from `left`. A move sequence cannot end with both `D` and `R` simultaneously, so the two path groups are **disjoint**.
 
-Nếu một tiền nhiệm có điểm thấp hơn, đường đi qua nó không thể bắt kịp tiền nhiệm tốt hơn khi cả hai phải cộng cùng `w[r][c]`. Chỉ cộng số cách từ các tiền nhiệm có **điểm tối ưu của ô hiện tại**.
+If one predecessor has a strictly lower score, paths through it cannot catch up when both add the same `w[r][c]`. Only predecessors achieving **the current cell's optimal predecessor score** contribute ways.
 
-## 6. Truy vết khi có nhiều trường hợp bằng nhau
+## 6. Tracing Ties Step by Step
 
-Với lưới 2×3 toàn số 1:
+For an all-ones `2×3` grid:
 
 ~~~text
 1   1   1
 1   1   1
 ~~~
 
-Mỗi trạng thái ghi `best/ways`:
+Each state records `best/ways`:
 
-| Ô | Các tiền nhiệm | best | ways | Giải thích |
+| Cell | Predecessors | `best` | `ways` | Explanation |
 | --- | --- | ---: | ---: | --- |
-| (0,0) | Gốc | 1 | 1 | Một đường cơ sở |
-| (0,1) | Trái (0,0) | 2 | 1 | Chỉ một cách đi |
-| (0,2) | Trái (0,1) | 3 | 1 | Chỉ một cách đi |
-| (1,0) | Trên (0,0) | 2 | 1 | Chỉ một cách đi |
-| (1,1) | Trên 2/1 và trái 2/1 | 3 | 2 | Hòa: cộng 1+1 |
-| (1,2) | Trên 3/1 và trái 3/2 | 4 | 3 | Hòa: cộng 1+2 |
+| `(0,0)` | Origin | 1 | 1 | One base path |
+| `(0,1)` | Left `(0,0)` | 2 | 1 | Single way |
+| `(0,2)` | Left `(0,1)` | 3 | 1 | Single way |
+| `(1,0)` | Up `(0,0)` | 2 | 1 | Single way |
+| `(1,1)` | Up `2/1` and left `2/1` | 3 | 2 | Tie: add `1+1` |
+| `(1,2)` | Up `3/1` and left `3/2` | 4 | 3 | Tie: add `1+2` |
 
-Bảng:
+Table:
 
 ~~~text
 1/1   2/1   3/1
 2/1   3/2   4/3
 ~~~
 
-Tổng tối đa ở đích là **4** với **3** đường tối ưu (RRD, RDR, DRR). Số 3 không phải số ô, mà là số nghiệm đường đi khác nhau.
+Maximum sum at destination is **4** with **3** optimal paths (`RRD`, `RDR`, `DRR`). Here 3 is the count of distinct paths, not cells.
 
-### Một nhánh tốt hơn: không cộng đường kém
+### One Strictly Better Branch: Do Not Add Inferior Paths
 
 ~~~text
 1   100
 1     1
 ~~~
 
-Đến góc phải dưới: đường qua ô 100 có tổng 102, đường còn lại có tổng 3. Kết quả là **best=102, ways=1**. Nếu chỉ cộng hai số cách vì có hai đường, sẽ sai bài toán đếm *đường tối ưu*.
+Reaching bottom-right: the path through `100` sums to `102`, while the other sums to `3`. Result is **`best=102, ways=1`**. Adding both counts simply because two paths exist would wrongly count non-optimal paths.
 
-### Trọng số âm
+### Negative Weights
 
 ~~~text
 -2   -3
 -1   -4
 ~~~
 
-Đường phải–xuống tổng −9, đường xuống–phải tổng −7. Vậy **best=−7, ways=1**. Một thuật toán khởi tạo mọi điểm bằng 0 rồi lấy max có thể tạo ra giá trị 0 từ một đường **không tồn tại**, sai hợp đồng.
+Right–down sums to `−9`; down–right sums to `−7`. Hence **`best=−7, ways=1`**. Initializing all scores to `0` and taking `max` would fabricate `0` from a **nonexistent** path, violating the contract.
 
-## 7. Ô bị chặn, trạng thái không thể đạt và điểm bằng 0
+## 7. Blocked Cells, Unreachable States, and Zero Scores
 
-Giả sử null biểu diễn ô bị chặn:
+Let `null` denote a blocked cell:
 
 ~~~text
 1   X   1
 1   1   1
 ~~~
 
-Dù ô (0,2) không bị chặn, nó **không đạt được** từ gốc vì (0,1) bị chặn. Đường duy nhất tới đích là:
+Even though `(0,2)` is unblocked, it is **unreachable** from the origin because `(0,1)` is blocked. The sole path to destination is:
 
 ~~~text
 (0,0) -> (1,0) -> (1,1) -> (1,2)
@@ -223,30 +223,30 @@ best = 4
 ways = 1
 ~~~
 
-Lưới khác:
+Another grid:
 
 ~~~text
 1   X
 X   2
 ~~~
 
-không có đường hợp lệ. Kết quả cần phân biệt với lưới toàn 0, trong đó có những đường đạt điểm 0. Quy ước nên là:
+has no valid path. This must be distinguished from an all-zeros grid, where valid paths exist scoring `0`. Conventions should be:
 
-- **Ô chặn:** reachable=false, ways=0.
-- **Ô không có tiền nhiệm đạt được:** reachable=false, ways=0.
-- **Ô đạt được với best=0:** reachable=true và có ways>0 khi đếm chính xác.
-- **Đếm modulo:** ways có thể bằng 0 theo modulo dù reachable=true.
+- **Blocked cell:** `reachable=false`, `ways=0`.
+- **Cell with no reachable predecessor:** `reachable=false`, `ways=0`.
+- **Reachable cell with `best=0`:** `reachable=true` and `ways>0` under exact counting.
+- **Modular counting:** `ways` may equal `0` mod `M` even when `reachable=true`.
 
-Không nên gán một sentinel điểm rất nhỏ như `Long.MIN_VALUE` rồi cộng trọng số mà không kiểm tra: phép cộng có thể tràn, và nếu điểm tối ưu hợp lệ cũng bằng sentinel thì không phân biệt được. Cờ reachable là phương án rõ ràng.
+Never assign a tiny sentinel like `Long.MIN_VALUE` and add weights without checking: addition can underflow, and if a valid optimal score equals the sentinel, the two become indistinguishable. A `reachable` flag is clean and explicit.
 
-## 8. Nén trạng thái xuống một hàng
+## 8. Compressing State to a Single Row
 
-Để tính (r,c), ta chỉ cần:
+To compute `(r,c)`, we need only:
 
-- Ô phía **trên** (r−1,c).
-- Ô bên **trái** (r,c−1).
+- The cell **above** `(r−1,c)`.
+- The cell **to the left** `(r,c−1)`.
 
-Vì vậy không nhất thiết cấp phát bảng R×C. Có thể dùng ba mảng chiều dài C:
+Hence an `R×C` table is unnecessary. Three arrays of length `C` suffice:
 
 ~~~text
 long[] best
@@ -254,33 +254,33 @@ BigInteger[] ways
 boolean[] reachable
 ~~~
 
-Duyệt **hàng từ trên xuống** và **cột từ trái sang phải**. Khi xử lý cột c:
+Scan **rows top-to-bottom** and **columns left-to-right**. When processing column `c`:
 
-- `best[c]`, `ways[c]`, `reachable[c]` trước ghi đè đang là trạng thái **ô trên**.
-- `best[c-1]`, `ways[c-1]`, `reachable[c-1]` đã được cập nhật ở hàng hiện tại nên là trạng thái **ô trái**.
-- Sau khi chọn tiền nhiệm tốt nhất, cộng trọng số ô hiện tại rồi ghi đè cột c.
+- `best[c]`, `ways[c]`, `reachable[c]` before overwriting hold the **cell above**.
+- `best[c-1]`, `ways[c-1]`, `reachable[c-1]` were already updated in the current row and hold the **cell to the left**.
+- After selecting the best predecessor(s), add the current cell's weight and overwrite column `c`.
 
-Nếu ô bị chặn, phải đặt reachable[c]=false và ways[c]=0 để không cho các ô phía dưới nhầm nó là một tiền nhiệm hợp lệ. Khi không có tiền nhiệm, xử lý tương tự.
+If a cell is blocked, explicitly set `reachable[c]=false` and `ways[c]=0` so cells below do not mistake it for a valid predecessor. Handle cells with no reachable predecessor the same way.
 
-**Đừng duyệt từ phải sang trái** với cùng công thức: lúc đó `c-1` có thể vẫn thuộc hàng trước, không còn là ô trái hiện tại. Cũng đừng khởi tạo ways=1 cho mọi cột, vì chỉ trạng thái gốc mới có một đường cơ sở độc lập.
+**Do not scan right-to-left** with this formula: `c-1` would still belong to the previous row instead of the left neighbor. Nor should `ways=1` be initialized for every column, since only the origin cell starts an independent base path.
 
-## 9. Java 17+ chạy độc lập: đếm đường đi tổng lớn nhất
+## 9. Standalone Java 17+: Counting Maximum-Sum Paths
 
-Chương trình dùng `Integer[][]`, trong đó `null` là ô chặn. Kết quả là `Optional<Answer>`:
+The program accepts `Integer[][]`, where `null` marks a blocked cell. It returns `Optional<Answer>`:
 
-- `Optional.empty()`: không có đường hợp lệ.
-- `Answer(bestSum, ways)`: tổng tốt nhất kiểu `long` và **số đường tối ưu chính xác** bằng `BigInteger`.
+- `Optional.empty()`: no valid path exists.
+- `Answer(bestSum, ways)`: maximum `long` sum and **exact optimal path count** via `BigInteger`.
 
-Hợp đồng Java:
+Java contract:
 
-1. `grid` không null; các hàng không null và **có cùng độ dài**. Mảng hàng không đều gây `IllegalArgumentException`.
-2. Lưới có 0 hàng hoặc 0 cột trả `Optional.empty()`.
-3. Ô null bị chặn; nếu nguồn hoặc đích bị chặn, không có đường.
-4. Điểm ô có thể âm, 0 hoặc dương; điểm hai đầu được tính.
-5. Không thay đổi mảng đầu vào; chỉ dùng bộ nhớ phụ theo chiều rộng.
-6. `Math.addExact` báo `ArithmeticException` nếu tổng vượt `long`, không âm thầm trả số sai.
+1. `grid` is non-null; rows are non-null and **equal in length**. Ragged arrays throw `IllegalArgumentException`.
+2. Zero-row or zero-column grids return `Optional.empty()`.
+3. `null` cells are blocked; if start or end is blocked, no path exists.
+4. Cell scores can be negative, zero, or positive; both endpoints are included.
+5. Input array is never mutated; auxiliary memory scales with width only.
+6. `Math.addExact` throws `ArithmeticException` if a sum overflows `long`, never silently wrapping.
 
-Lưu tệp **CountOptimalSolutions.java**:
+Save as **`CountOptimalSolutions.java`**:
 
 ~~~java
 import java.math.BigInteger;
@@ -427,14 +427,14 @@ public final class CountOptimalSolutions {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or newer:
 
 ~~~bash
 javac -encoding UTF-8 CountOptimalSolutions.java
 java CountOptimalSolutions
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 All ones: best=4, ways=3
@@ -449,216 +449,216 @@ Empty width: unreachable
 Ragged: IllegalArgumentException
 ~~~
 
-Với lưới 3×3 toàn 0, có đúng 6 chuỗi bước khác nhau gồm hai R và hai D; mọi chuỗi đều đạt tổng 0 nên số đường tối ưu bằng 6. Đây là phản ví dụ rõ ràng cho quy tắc sai “điểm bằng 0 tức là không có đường”.
+For the all-zero `3×3` grid, there are 6 distinct move sequences of two `R`s and two `D`s; all achieve sum `0`, so the optimal path count is `6`. This is a clear counterexample to the buggy rule "score equals 0 means no path."
 
-Chương trình chỉ lưu một hàng DP gồm ba mảng. `BigInteger` tránh tràn **số cách**; dùng `Math.addExact` để kiểm tra tràn **điểm tối ưu**. Hai đại lượng này độc lập.
+The program stores only one DP row across three arrays. `BigInteger` prevents overflow on **path counts**, while `Math.addExact` catches overflow on **optimal sums**. These two concerns are independent.
 
-## 10. Chứng minh tính đúng bằng quy nạp
+## 10. Inductive Proof of Correctness
 
-Ta chứng minh hai bất biến sau cho mỗi ô đã duyệt:
+We prove two invariants for every visited cell:
 
-1. Nếu `reachable` là false thì không có đường từ gốc tới ô; nếu true thì `best` là điểm lớn nhất của mọi đường hợp lệ tới ô.
-2. Nếu true, `ways` bằng đúng số đường đi phân biệt đạt điểm `best`.
+1. If `reachable` is false, no path leads from origin to this cell; if true, `best` is the maximum score across all valid paths to this cell.
+2. When true, `ways` equals the exact count of distinct paths achieving score `best`.
 
-### Cơ sở
+### Base Case
 
-Nếu ô (0,0) đi được, có đúng một đường gồm riêng ô này, điểm bằng trọng số của nó; do đó best=w[0][0] và ways=1 là đúng. Nếu ô bị chặn, không có đường, nên unreachable. Lưới rỗng/không có cột không có đích theo hợp đồng và trả empty.
+If `(0,0)` is open, there is one path consisting of just that cell, scoring its weight; hence `best=w[0][0]` and `ways=1` hold. If blocked, no path exists, so unreachable. Empty/zero-column grids have no destination per contract and return empty.
 
-### Bước quy nạp
+### Inductive Step
 
-Giả sử các trạng thái trên và trái (nếu tồn tại) đã đúng. Mọi đường tới ô hiện tại khác gốc đều có bước cuối từ **một trong hai tiền nhiệm ấy**. Nếu không có tiền nhiệm đạt được, ô không thể đạt. Nếu có, vì mọi đường tới ô đều phải cộng cùng điểm của ô, đường tốt nhất phải bắt nguồn từ tiền nhiệm có best lớn nhất.
+Assume the states above and to the left (if present) satisfy the invariants. Any path to a non-origin cell makes its final move from **one of those two predecessors**. If neither is reachable, the cell is unreachable. Otherwise, because every path to the cell adds the same cell weight, optimal paths must come from the predecessor(s) with largest `best`.
 
-Khi một tiền nhiệm kém hơn, đường qua nó không thể thành tối ưu. Khi hai tiền nhiệm bằng nhau, tập đường qua trên và tập đường qua trái **rời nhau theo bước cuối**, nên số đường tối ưu là tổng hai ways. Điều đó duy trì hai bất biến tại ô mới.
+When one predecessor is strictly worse, paths through it cannot be optimal. When both tie, paths arriving from above and from the left are **disjoint by their final step**, so optimal way count equals the sum of their `ways`. This preserves both invariants at the new cell.
 
-Thứ tự duyệt trên xuống, trái sang phải bảo đảm hai tiền nhiệm đã được tính. Mảng một chiều chỉ ghi đè sau khi đọc trạng thái trên, trong khi trạng thái trái đã được cập nhật cho hàng hiện tại, nên không thay đổi logic truy hồi.
+Top-to-bottom, left-to-right scanning guarantees both predecessors are already computed. The 1D array overwrites `c` only after reading the top state, while the left state is already updated for the current row, preserving the recurrence logic.
 
-Đến ô đích, hai bất biến cho đúng **giá trị tối ưu và số nghiệm tối ưu**. Vòng lặp hữu hạn R×C nên kết thúc.
+At the destination cell, both invariants yield **the exact optimal value and optimal solution count**. The finite `R×C` loop always terminates.
 
-## 11. Độ phức tạp và kích thước BigInteger
+## 11. Complexity and `BigInteger` Size
 
-Nếu xem cộng/so sánh các số nguyên là O(1):
+Treating integer additions and comparisons as `O(1)`:
 
-- Có R×C trạng thái.
-- Mỗi ô xét tối đa hai tiền nhiệm.
-- Thời gian **O(RC)**.
-- Ba mảng một chiều độ dài C cho bộ nhớ phụ **O(C) vị trí trạng thái**.
+- There are `R×C` states.
+- Each cell checks at most two predecessors.
+- Time is **`O(RC)`**.
+- Three length-`C` arrays give **`O(C)` state slots** of auxiliary space.
 
-Nhưng số đường có thể tăng rất nhanh. Với lưới R×C không có chướng ngại, số đường từ gốc tới đích là:
+However, path counts grow quickly. On an obstacle-free `R×C` grid, paths from start to end equal:
 
 ~~~text
 choose(R + C - 2, R - 1)
 ~~~
 
-vì mỗi đường dùng R−1 bước xuống và C−1 bước phải. Trong lưới toàn 0, **tất cả** đường đều tối ưu. Số này có thể vượt giới hạn 64-bit nên `BigInteger` là phù hợp khi bài yêu cầu đếm chính xác.
+since each path takes `R−1` down moves and `C−1` right moves. On an all-zero grid, **every** path is optimal. This exceeds 64-bit integers, making `BigInteger` appropriate when exact counts are required.
 
-Lưu một số BigInteger có b bit phải tốn O(b) bit; số cách tới một ô có nhiều nhất O(R+C) bit trong mô hình lưới phải/xuống. Do đó O(C) ô tham chiếu **không có nghĩa O(C) bit**; một cận bộ nhớ thô là O(C(R+C)) bit cho các giá trị cách đi, ngoài các mảng điểm/cờ. Phép cộng BigInteger cũng không phải O(1) theo mô hình chi phí bit; cận thô cho công việc cộng là O(RC(R+C)) phép toán bit.
+Storing a `b`-bit `BigInteger` requires `O(b)` bits; path counts up to a cell take at most `O(R+C)` bits in the right/down grid model. Thus `O(C)` array slots **do not mean `O(C)` bits**; a rough bit-memory bound is `O(C(R+C))` bits for way counts, besides score/flag arrays. `BigInteger` addition is also not `O(1)` in the bit-complexity model; a rough bound on addition bit-work is `O(RC(R+C))` bit operations.
 
-Trong DP tổng quát có S trạng thái và E chuyển tiếp, nếu mỗi lần xử lý trạng thái/chuyển tiếp mất O(1) phép toán số học, thường có cận O(S+E). Nếu số cách lưu bằng số nguyên lớn, cần tính thêm chi phí số học và bộ nhớ biểu diễn.
+In general DP with `S` states and `E` transitions, if each state/transition takes `O(1)` arithmetic operations, runtime is `O(S+E)`. When counts use big integers, account for representation size and arithmetic bit cost.
 
-## 12. Cẩn thận với đếm trùng khi cộng các nhánh hòa
+## 12. Beware of Double-Counting When Merging Ties
 
-Quy tắc **cộng ways khi bằng nhau** chỉ đúng nếu hai nhóm nghiệm không giao nhau. Đối với đường đi lưới, điều này đúng do bước cuối là duy nhất. Trong các bài toán khác phải chứng minh lại.
+The rule **add `ways` on ties** works only when the two solution groups are disjoint. For grid paths, this holds due to unique final steps. For other problems, it must be re-proven.
 
-### Đổi tiền: thứ tự có quan trọng không?
+### Coin Change: Does Order Matter?
 
-Mệnh giá {1,2}, tổng tiền 3, số đồng tối thiểu 2:
+Coins `{1,2}`, target `3`, fewest coins `2`:
 
-- Đếm **dãy thao tác**: [1,2] và [2,1] → 2 nghiệm.
-- Đếm **đa tập đồng tiền**: một đồng 1 và một đồng 2 → 1 nghiệm.
+- Counting **operation sequences**: `[1,2]` and `[2,1]` → 2 solutions.
+- Counting **coin multisets**: one `1` and one `2` → 1 solution.
 
-Một truy hồi chỉ theo tổng tiền rồi chọn đồng tiếp theo có thể đếm các hoán vị, không đúng nếu đề yêu cầu số **tổ hợp**. Có thể thêm trạng thái chỉ số loại tiền để buộc thứ tự chọn nhất quán.
+A recurrence indexed only by sum that tries any next coin counts permutations, which is wrong if asked for **combinations**. Add a coin-type index to enforce a canonical ordering.
 
-### LCS: khác căn chỉnh chưa chắc khác chuỗi
+### LCS: Different Alignments May Yield the Same String
 
-Với X="aa" và Y="a", độ dài LCS là 1. Có hai cách dùng hai vị trí "a" trong X để căn với Y, nhưng **chỉ một chuỗi LCS phân biệt là "a"**. Cộng ways hai nhánh DP có cùng độ dài mà không loại trùng sẽ đếm **hai căn chỉnh**, không phải một chuỗi.
+With `X="aa"` and `Y="a"`, LCS length is `1`. There are two ways to align an `"a"` in `X` with `Y`, yet **only one distinct LCS string `"a"`**. Summing `ways` across tied DP branches without deduplicating counts **two alignments**, not one string.
 
-Muốn đếm các chuỗi LCS phân biệt, cần một truy hồi/chính sách khử trùng thích hợp; công thức cộng số cách thông thường chỉ chứng minh đúng cho một định nghĩa nghiệm cụ thể.
+To count distinct LCS strings, use a deduplicating recurrence/policy; naive way-summing proves correct only for the alignment-based definition.
 
-### Đồ thị có cạnh song song
+### Graphs with Parallel Edges
 
-Nếu u và v được nối bằng hai cạnh e1 và e2, có hai đường **theo cạnh** nhưng có thể chỉ một đường **theo chuỗi đỉnh**. Một DP đếm qua từng cạnh có thể đếm e1 và e2 riêng biệt; hợp đồng phải nói rõ loại đường nào cần đếm.
+If `u` and `v` are connected by two edges `e1` and `e2`, there are two paths **by edge sequence** yet potentially one path **by vertex sequence**. A DP summing over edges counts `e1` and `e2` separately; the contract must specify which path definition applies.
 
-**Kết luận:** xử lý trường hợp bằng nhau không chỉ là cộng hai biến, mà là chứng minh rằng mỗi nghiệm tối ưu được tính **đúng một lần**.
+**Conclusion:** handling ties is not just adding two variables—it is proving every optimal solution is counted **exactly once**.
 
-## 13. Áp dụng sang những bài toán DP khác
+## 13. Applying This Pattern to Other DP Problems
 
-### Knapsack 0/1: tối đa giá trị và đếm tập chọn tối ưu
+### 0/1 Knapsack: Max Value and Optimal Selection Count
 
-Xét `dp[i][cap]` cho giá trị tốt nhất khi chỉ còn các vật phẩm từ i trở đi và dung lượng còn lại là cap. Có hai nhánh:
+Consider `dp[i][cap]` for best value using items `i` onward with remaining capacity `cap`. Two branches:
 
-- Không chọn vật phẩm i.
-- Chọn vật phẩm i (nếu còn dung lượng), cộng giá trị vật phẩm i với lời giải con.
+- Skip item `i`.
+- Take item `i` (if capacity permits), adding item `i`'s value to the sub-solution.
 
-Khi đếm theo **tập chỉ số được chọn**, hai nhánh rời nhau: một tập chứa i và tập kia không. Vì vậy có thể chọn giá trị tốt hơn hoặc cộng số cách khi hòa. Nếu cho phép chọn không vật phẩm nào, trạng thái cơ sở “không còn vật phẩm” có điểm 0 và **một** nghiệm tập rỗng.
+When counting **chosen index sets**, the two branches are disjoint: one contains `i` and the other does not. Hence we can replace on a better value or add counts on ties. If empty selection is allowed, the base state "no items left" has score `0` and **one** empty-set solution.
 
-Vật phẩm trọng lượng 0, giá trị 0 tạo hai tập chọn khác nhau (chọn/bỏ i) có cùng điểm, nên phải tính hai nếu nghiệm được định danh theo chỉ số. Nhưng nếu đề đếm tập **giá trị** sau khi bỏ nhãn chỉ số, hai lựa chọn có thể không tạo hai nghiệm phân biệt — cần đổi hợp đồng hoặc thuật toán.
+An item of weight `0` and value `0` creates two distinct index selections (take/skip `i`) with identical score, so both count when indexed by position. If counting distinct **value multisets** after dropping labels, those two choices may not yield distinct solutions—requiring a different contract or algorithm.
 
-### LIS: đếm dãy con tăng dài nhất theo vị trí
+### LIS: Counting Longest Increasing Subsequences by Position
 
-Cho mảng a, đặt `len[i]` là độ dài tốt nhất của dãy con tăng **kết thúc tại i**, `cnt[i]` là số dãy con theo **chỉ số** đạt độ dài ấy. Khởi tạo mỗi i bằng `len[i]=1, cnt[i]=1`. Với mọi j<i mà a[j]<a[i]:
+Given array `a`, let `len[i]` be the best length of an increasing subsequence **ending at `i`**, and `cnt[i]` be the number of **index-based** subsequences reaching that length. Initialize each `i` with `len[i]=1, cnt[i]=1`. For every `j<i` with `a[j]<a[i]`:
 
 ~~~text
 candidate = len[j] + 1
 
-Nếu candidate > len[i]:
+If candidate > len[i]:
     len[i] = candidate
     cnt[i] = cnt[j]
 
-Nếu candidate == len[i]:
+If candidate == len[i]:
     cnt[i] += cnt[j]
 ~~~
 
-Sau khi duyệt, lấy L=max len[i] rồi cộng cnt[i] cho những i có len[i]=L. Các nhóm kết thúc ở chỉ số i khác nhau được phân biệt, nên phép cộng đúng khi đếm **dãy con theo chỉ số**. Nếu đếm **dãy giá trị phân biệt**, các vị trí khác nhau có cùng giá trị có thể tạo trùng nghiệm, cần cách khác.
+After the scan, find `L = max len[i]` and sum `cnt[i]` across all `i` with `len[i]=L`. Subsequences ending at distinct indices `i` are disjoint, so addition is right when counting **index subsequences**. When counting **distinct value sequences**, equal values at different indices can collide and require deduplication.
 
-### Đường đi ngắn nhất trên DAG
+### Shortest Paths on a DAG
 
-Với đồ thị có hướng không chu trình và trọng số cạnh, cần đếm đường **có tổng chi phí nhỏ nhất**. Thay `max` bằng `min`, lưu (dist, ways), xét các cạnh tới một đỉnh theo thứ tự topo. Nếu một cạnh cho khoảng cách nhỏ hơn, thay cả dist và ways; nếu bằng nhau, cộng ways. Bước cuối theo **cạnh** tạo phân hoạch nghiệm nếu định danh đường theo cạnh.
+On a weighted directed acyclic graph, count **minimum-cost paths**. Replace `max` with `min`, store `(dist, ways)`, and scan vertices in topological order. If an edge yields a strictly smaller distance, replace both `dist` and `ways`; if equal, add `ways`. The final edge partitions paths disjointly when paths are defined by edge sequences.
 
-Không được áp dụng trật tự topo cho đồ thị có chu trình. Với chu trình trọng số 0, số **walk** tối ưu có thể là vô hạn; cần định nghĩa đường đơn hoặc giới hạn số bước trước khi bàn về “số lời giải tối ưu”.
+Never apply topological order to cyclic graphs. With zero-weight cycles, optimal **walks** can be infinite; require simple paths or bound step counts before counting optimal solutions.
 
-## 14. BigInteger, modulo và tràn số
+## 14. `BigInteger`, Modulo, and Overflow
 
-### Đếm chính xác
+### Exact Counting
 
-Số nghiệm tối ưu có thể lớn theo hàm tổ hợp. Nếu đề hỏi **toàn bộ số cách**, sử dụng `BigInteger` hoặc kiểu số nguyên lớn để không mất chữ số. `int` và `long` đều có giới hạn; không được lặng lẽ để phép cộng số cách tràn rồi báo một số âm hoặc nhỏ bất thường.
+Optimal solution counts can grow combinatorially. When asked for the **full count**, use `BigInteger` or arbitrary-precision integers so digits are never lost. `int` and `long` have finite ranges; never let count addition silently wrap negative or small.
 
-### Đếm modulo M
+### Counting Modulo `M`
 
-Nếu đề yêu cầu số cách `mod M`, khi hòa có thể cập nhật:
+If asked for counts `mod M`, update ties via:
 
 ~~~text
 ways = (ways + candidateWays) mod M
 ~~~
 
-Chỉ áp modulo lên **số cách**, không áp lên `best` nếu điểm tối ưu vẫn phải so sánh chính xác: modulo có thể đảo thứ tự lớn/nhỏ. Một trạng thái có `ways mod M == 0` có thể vẫn đạt được với **M hoặc 2M đường**; không dùng phần dư để quyết định reachable.
+Apply modulo **only to counts**, never to `best` if scores are still compared: modulo breaks ordering. A state with `ways mod M == 0` can still be reachable via **`M` or `2M` paths**; never use the remainder to determine `reachable`.
 
-Khi tính tổng hai phần dư trong Java `long`, vẫn phải đảm bảo **phép cộng trước modulo không tràn** đối với mô-đun đã chọn. Với M=1_000_000_007, tổng hai phần dư nhỏ hơn 2_000_000_014, an toàn trong long.
+When adding two remainders in Java `long`, verify **the pre-modulo sum does not overflow** for the chosen modulus. For `M=1_000_000_007`, the sum of two remainders is below `2_000_000_014`, safe in `long`.
 
-### Tràn giá trị tối ưu
+### Optimal Value Overflow
 
-`BigInteger ways` **không bảo vệ** `long best`. Nếu tổng điểm có thể vượt long, cần BigInteger cho điểm hoặc bắt tràn. Chương trình sử dụng `Math.addExact` để không âm thầm đổi dấu điểm khi vượt phạm vi.
+`BigInteger ways` **does not protect** `long best`. If total score can exceed `long`, use `BigInteger` for scores or detect overflow. The sample uses `Math.addExact` so sums never silently flip sign on overflow.
 
-### Chi phí bộ nhớ
+### Memory Cost
 
-Bộ nhớ O(C) trạng thái không có nghĩa O(C) bit khi dùng BigInteger. Cần nêu đúng mô hình phân tích và kích thước con số khi các giá trị rất lớn.
+`O(C)` state slots do not mean `O(C)` bits when using `BigInteger`. Report the exact cost model and number sizes when counts grow huge.
 
-## 15. Kiểm thử tính đúng bằng oracle liệt kê
+## 15. Testing Correctness via Exhaustive Enumeration Oracle
 
-Một phép thử đáng tin là so cặp **(best, ways)** với một thuật toán độc lập trên lưới nhỏ. Với lưới phải/xuống, có thể DFS liệt kê **mọi đường hợp lệ** từ gốc tới đích:
+A reliable test compares `(best, ways)` against an independent algorithm on small grids. For right/down grids, DFS can enumerate **every valid path** from start to destination:
 
 ~~~text
 scores = []
 
 DFS(r, c, currentSum):
-    nếu ngoài lưới hoặc ô bị chặn: return
+    if out of bounds or blocked: return
     currentSum += weight[r][c]
 
-    nếu (r,c) là đích:
-        thêm currentSum vào scores
+    if (r,c) is destination:
+        append currentSum to scores
         return
 
     DFS(r+1, c, currentSum)
     DFS(r, c+1, currentSum)
 
-Nếu scores rỗng: không có đường
-Ngược lại:
+If scores is empty: unreachable
+Else:
     best = max(scores)
-    ways = số phần tử scores có giá trị best
+    ways = count of elements in scores equal to best
 ~~~
 
-Đây là **oracle kiểm thử** cho đầu vào nhỏ, không phải lời giải hiệu quả cho lưới lớn: số đường đi có thể tăng theo tổ hợp.
+This is a **test oracle** for small inputs, not an efficient algorithm for large grids: path counts grow combinatorially.
 
-Các ca cố định cần có:
+Fixed test cases to include:
 
-| Đầu vào | Kết quả |
+| Input | Expected Output |
 | --- | --- |
-| 2×3 toàn 1 | best=4, ways=3 |
-| [[1,100],[1,1]] | best=102, ways=1 |
-| [[1,null,1],[1,1,1]] | best=4, ways=1 |
-| [[1,null],[null,2]] | Không có đường |
-| [[−2,−3],[−1,−4]] | best=−7, ways=1 |
-| 3×3 toàn 0 | best=0, ways=6 |
-| [[−7]] | best=−7, ways=1 |
-| [[null]] | Không có đường |
-| Lưới 0 hàng hoặc 0 cột | Không có đường |
-| Lưới có hàng dài khác nhau | IllegalArgumentException |
-| Lưới null hoặc hàng null | NullPointerException |
+| `2×3` all 1s | `best=4, ways=3` |
+| `[[1,100],[1,1]]` | `best=102, ways=1` |
+| `[[1,null,1],[1,1,1]]` | `best=4, ways=1` |
+| `[[1,null],[null,2]]` | Unreachable |
+| `[[−2,−3],[−1,−4]]` | `best=−7, ways=1` |
+| `3×3` all 0s | `best=0, ways=6` |
+| `[[−7]]` | `best=−7, ways=1` |
+| `[[null]]` | Unreachable |
+| 0-row or 0-column grid | Unreachable |
+| Ragged grid | `IllegalArgumentException` |
+| Null grid or null row | `NullPointerException` |
 
-Nên sinh nhiều lưới nhỏ có điểm âm/0/dương và ô chặn ngẫu nhiên, rồi so **cả điểm lẫn số cách** với oracle. Đặc biệt thử những ô có hai tiền nhiệm hòa điểm tốt nhất nhưng **ways khác nhau**, vì rất dễ viết nhầm thành gán đè thay vì cộng.
+Generate many small random grids with negative/zero/positive weights and random blocks, comparing **both score and count** against the oracle. Especially test cells where two predecessors tie in score yet have **different `ways`**, since overwriting instead of adding is a frequent bug.
 
-Những tính chất cần giữ: nếu trả kết quả chính xác thì ways>0; nếu không có đường thì DFS không tìm được đường; đầu vào không bị sửa; với lưới toàn 0 không chặn, số cách đúng bằng `choose(R+C−2,R−1)`.
+Properties to assert: whenever a result is returned, `ways>0`; whenever unreachable, DFS finds no paths; input remains unmodified; for an open all-zero grid, count equals `choose(R+C−2,R−1)`.
 
-## 16. Lỗi thường gặp và checklist
+## 16. Common Mistakes and Checklist
 
-Các lỗi thường gặp:
+Common mistakes:
 
-1. **Chỉ lưu best, không lưu ways.** Không thể suy ra số nghiệm tối ưu từ riêng điểm số.
-2. **Gặp lựa chọn tốt hơn vẫn cộng số cách cũ.** Các nghiệm kém hơn không còn tối ưu; phải thay best và ways.
-3. **Gặp lựa chọn bằng nhau nhưng ghi đè ways.** Phải cộng nếu các nhóm nghiệm không giao nhau.
-4. **Cộng cả những tiền nhiệm kém điểm.** Đó là đếm mọi nghiệm, không phải chỉ nghiệm tối ưu.
-5. **Khởi tạo ways=0 cho nguồn hợp lệ.** Trạng thái cơ sở có một đường hợp lệ, phải là 1.
-6. **Dùng best=0 làm dấu chưa đạt.** Có thể có đường điểm 0 hoặc âm; cần reachable riêng.
-7. **Dùng ways%M==0 để kết luận không có nghiệm.** Số nghiệm thật có thể là bội của M.
-8. **Cộng những nhánh tạo trùng nghiệm.** Thường gặp khi đếm chuỗi LCS phân biệt, đổi tiền không xét thứ tự và đồ thị đa cạnh.
-9. **Không xóa trạng thái khi gặp ô chặn.** Các ô phía dưới có thể nhận đường đi giả từ ô bị chặn.
-10. **Nén bảng và duyệt sai chiều.** Với phụ thuộc trên/trái, phải duyệt trái sang phải khi tái sử dụng hàng.
-11. **Dùng int/long cho số cách không có kiểm soát tràn.** Dùng BigInteger hoặc modulo theo hợp đồng.
-12. **Áp modulo lên điểm tối ưu.** Có thể làm sai so sánh tốt/kém.
-13. **Không tính bộ nhớ BigInteger khi phân tích bit.** O(C) vị trí trạng thái không phải O(C) bit.
-14. **Bỏ điều kiện dừng hoặc thứ tự phụ thuộc.** Với DP trên đồ thị có chu trình, cần thuật toán chuyên biệt.
-15. **Chỉ kiểm thử best.** Sai ở xử lý hòa có thể để best đúng nhưng ways sai.
+1. **Storing only `best` without `ways`.** Optimal count cannot be deduced from score alone.
+2. **Adding old counts when finding a strictly better option.** Inferior options are no longer optimal; replace both `best` and `ways`.
+3. **Overwriting `ways` on a tie.** Must add when solution groups are disjoint.
+4. **Adding inferior predecessors too.** That counts all solutions, not optimal solutions.
+5. **Initializing `ways=0` at a valid origin.** Base state has one valid path, so `ways=1`.
+6. **Using `best=0` as unreached.** Valid paths can score `0` or negative; use `reachable`.
+7. **Using `ways%M==0` to conclude no solution.** True count may be a multiple of `M`.
+8. **Adding branches that create duplicate solutions.** Common in distinct LCS counting, unordered coin change, and multi-edge graphs.
+9. **Failing to reset state at blocked cells.** Cells below can inherit phantom paths from blocked cells.
+10. **Compressing a table and scanning in the wrong direction.** With top/left dependencies, scan left-to-right when reusing a row.
+11. **Using `int`/`long` for counts without overflow protection.** Use `BigInteger` or contract-specified modulo.
+12. **Applying modulo to optimal scores.** Breaks better/worse comparisons.
+13. **Ignoring `BigInteger` memory in bit analysis.** `O(C)` slots is not `O(C)` bits.
+14. **Omitting stopping conditions or dependency order.** Cyclic graphs need specialized algorithms.
+15. **Testing only `best`.** Tie-handling bugs can leave `best` right while `ways` is wrong.
 
-Checklist trước khi nộp lời giải:
+Pre-submission checklist:
 
-- [ ] Đã định nghĩa một **nghiệm phân biệt** theo đúng đề?
-- [ ] Đã chọn rõ tối đa hóa hay tối thiểu hóa, trạng thái và trường hợp cơ sở?
-- [ ] Đã tách trạng thái không thể đạt khỏi trạng thái có điểm 0?
-- [ ] Nhánh tốt hơn **thay**, kém hơn **bỏ**, bằng nhau **cộng**?
-- [ ] Có chứng minh hai nhánh hòa đại diện cho **hai nhóm nghiệm không giao nhau**?
-- [ ] Thứ tự duyệt DP có bảo đảm các tiền nhiệm đã được tính?
-- [ ] Khi nén bộ nhớ, đã dùng đúng trạng thái của hàng trước/hàng hiện tại?
-- [ ] Đã chọn BigInteger hay modulo đúng yêu cầu và xử lý tràn điểm?
-- [ ] Đã kiểm thử bằng liệt kê nghiệm ở đầu vào nhỏ, kể cả trường hợp hòa và không thể đạt?
-- [ ] Đã báo cáo chi phí thời gian, số trạng thái và bộ nhớ đúng mô hình tính toán?
+- [ ] Defined **distinct solutions** precisely per problem spec?
+- [ ] Explicitly set max vs. min, state meaning, and base cases?
+- [ ] Separated unreachable states from score-`0` states?
+- [ ] Better branch **replaces**, worse is **ignored**, tie **adds**?
+- [ ] Proven tied branches represent **disjoint solution groups**?
+- [ ] DP scan order ensures all predecessors are already computed?
+- [ ] When compressing memory, verified reads hit the exact prior/current row?
+- [ ] Chosen `BigInteger` or modulo as required and guarded score overflow?
+- [ ] Verified against exhaustive enumeration on small inputs, including ties and unreachable cases?
+- [ ] Reported time, state count, and space under the accurate computation model?
 
-**Kết luận:** để đếm số lời giải tối ưu, trạng thái DP lưu **(giá trị tối ưu, số cách đạt giá trị ấy)**. Lựa chọn tốt hơn thay cả hai; lựa chọn kém hơn bị loại; lựa chọn bằng nhau cộng số cách — **chỉ khi các nhóm nghiệm không giao nhau**. Tách trạng thái không thể đạt, xử lý số đếm lớn và xác định rõ tính phân biệt của nghiệm là ba điều kiện giúp truy hồi đúng trên mọi trường hợp biên.
+**Conclusion:** to count optimal solutions, a DP state stores **(optimal value, number of ways achieving it)**. A strictly better choice replaces both; a worse choice is discarded; a tie adds counts—**only when solution groups are disjoint**. Separating unreachable states, handling large counts, and defining solution distinctness are the three pillars ensuring the recurrence holds across all edge cases.

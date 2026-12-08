@@ -1,76 +1,76 @@
-# Đưa adapter hạ tầng vào các cổng giao tiếp của nghiệp vụ
+# Plugging Infrastructure Adapters into Business Ports
 
-Một ứng dụng có thể lưu dữ liệu bằng file hôm nay, chuyển sang cơ sở dữ liệu ngày mai, hoặc gọi một API bên ngoài khi triển khai ở môi trường khác. Nếu lớp nghiệp vụ tự tạo `FileWriter`, `DataSource` hay HTTP client, mỗi thay đổi hạ tầng sẽ kéo theo thay đổi trong lớp nghiệp vụ.
+An application might store data in files today, switch to a database tomorrow, or call an external API when deployed in a different environment. If a business class creates `FileWriter`, `DataSource`, or an HTTP client itself, every infrastructure change forces changes inside the business class.
 
-Trong **Dependency Injection (DI)**, ta định nghĩa **cổng giao tiếp (port)** theo nhu cầu của nghiệp vụ, viết **adapter hạ tầng** để thực hiện cổng đó, rồi **lắp ghép** đối tượng tại một điểm khởi tạo tập trung gọi là **composition root**. Cách tổ chức này thể hiện **Inversion of Control (IoC)**: nghiệp vụ quyết định cần khả năng gì, còn bên ngoài quyết định cung cấp khả năng ấy bằng đối tượng cụ thể nào.
+In **Dependency Injection (DI)**, we define **ports** according to business needs, write **infrastructure adapters** to implement those ports, and then **wire** objects together at a centralized initialization point called the **composition root**. This organization demonstrates **Inversion of Control (IoC)**: business logic decides what capabilities it requires, while the outside decides which concrete objects supply those capabilities.
 
-Bài học thuộc chương **Điểm lắp ghép** của module **DEPENDENCY_INJECTION**. Ta sẽ thực hành bằng Java thuần, dùng constructor injection, xác định quyền sở hữu và vòng đời dependency, kiểm thử với fake trước khi cân nhắc dùng DI container.
+This lesson belongs to the **Composition Root** chapter of the **DEPENDENCY_INJECTION** module. We will practice in plain Java using constructor injection, define dependency ownership and lifecycles, and test with fakes before considering a DI container.
 
-## 1. Port, adapter và composition root làm những việc gì?
+## 1. What Do Ports, Adapters, and the Composition Root Do?
 
-Giả sử ứng dụng đặt lịch có tác vụ **tạo đặt chỗ và gửi thông báo**. Nghiệp vụ chỉ cần hai năng lực:
+Suppose a reservation application handles **creating a booking and sending a notification**. Business logic only needs two capabilities:
 
-- Lưu một đặt chỗ đã được tạo.
-- Gửi thông báo khi đặt chỗ được tạo thành công ở lớp lưu trữ.
+- Persist a newly created booking.
+- Send a notification once the booking has been persisted successfully in the storage layer.
 
-Nghiệp vụ không cần biết dữ liệu được lưu vào file, database hay dịch vụ đám mây. Cũng không cần biết thông báo đi qua console, email hay message queue.
+Business logic does not need to know whether data is written to a file, a database, or a cloud service. Nor does it need to know whether notifications travel through the console, email, or a message queue.
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 | --- | --- | --- |
-| **Port** | Mô tả thao tác và hợp đồng mà nghiệp vụ cần | `BookingRepository.save(...)`, `BookingNotifier.bookingCreated(...)` |
-| **Lớp nghiệp vụ** | Điều phối quy tắc và gọi các port | `BookingService.create(...)` |
-| **Adapter hạ tầng** | Thực hiện port bằng công nghệ cụ thể | `FileBookingRepository`, `ConsoleBookingNotifier` |
-| **Composition root** | Chọn adapter, tạo instance, truyền vào service và sắp xếp vòng đời | `BookingApp.main(...)` |
+| **Port** | Describes the operations and contract needed by business logic | `BookingRepository.save(...)`, `BookingNotifier.bookingCreated(...)` |
+| **Business class** | Orchestrates rules and invokes ports | `BookingService.create(...)` |
+| **Infrastructure adapter** | Implements a port using concrete technology | `FileBookingRepository`, `ConsoleBookingNotifier` |
+| **Composition root** | Selects adapters, creates instances, passes them to services, and arranges lifecycles | `BookingApp.main(...)` |
 
-Sơ đồ phụ thuộc giữa các **kiểu trong mã nguồn**:
+Dependency diagram among **types in source code**:
 
 ```mermaid
 flowchart TB
     Root["Composition root<br/>BookingApp.main"]
-    Service["BookingService<br/>nghiệp vụ"]
+    Service["BookingService<br/>business logic"]
     RepoPort["BookingRepository<br/>port"]
     NotifyPort["BookingNotifier<br/>port"]
-    FileAdapter["FileBookingRepository<br/>adapter hạ tầng"]
-    ConsoleAdapter["ConsoleBookingNotifier<br/>adapter hạ tầng"]
-    FileSystem["Hệ thống file"]
+    FileAdapter["FileBookingRepository<br/>infrastructure adapter"]
+    ConsoleAdapter["ConsoleBookingNotifier<br/>infrastructure adapter"]
+    FileSystem["File system"]
     Console["Console"]
 
-    Service -->|"sử dụng API"| RepoPort
-    Service -->|"sử dụng API"| NotifyPort
+    Service -->|"uses API"| RepoPort
+    Service -->|"uses API"| NotifyPort
     FileAdapter -.->|"implements"| RepoPort
     ConsoleAdapter -.->|"implements"| NotifyPort
     FileAdapter --> FileSystem
     ConsoleAdapter --> Console
 
-    Root -->|"new và inject"| Service
+    Root -->|"new and inject"| Service
     Root -->|"new"| FileAdapter
     Root -->|"new"| ConsoleAdapter
 ```
 
-**Hướng phụ thuộc quan trọng:** mã của `BookingService` biết các port, nhưng **không import hay gọi constructor của adapter**. Mã adapter có thể biết kiểu port để triển khai nó. Composition root được phép biết cả service và adapter vì nhiệm vụ của nó chính là nối những thành phần này.
+**Important dependency direction:** `BookingService` source code knows the ports, but **never imports or calls constructors of adapters**. Adapter code knows the port types in order to implement them. The composition root is allowed to know both services and adapters because its exact job is connecting them.
 
-Không có mâu thuẫn giữa hai điều:
+There is no contradiction between these two facts:
 
-- **Ở mức kiểu:** `BookingService` phụ thuộc vào interface `BookingRepository`.
-- **Ở lúc chạy:** một đối tượng `BookingService` giữ tham chiếu đến một instance `FileBookingRepository` đã được tạo ở bên ngoài.
+- **At the type level:** `BookingService` depends on the `BookingRepository` interface.
+- **At runtime:** a `BookingService` object holds a reference to an externally created `FileBookingRepository` instance.
 
-Port không tự tạo adapter. Việc adapter viết `implements BookingRepository` cũng không tự làm dependency được inject. Phải có mã hoặc container thực hiện **lắp ghép thực tế**.
+A port does not create an adapter on its own. Nor does writing `implements BookingRepository` inject a dependency automatically. Actual **wiring** must be performed by code or a container.
 
-## 2. Bắt đầu từ cổng do nghiệp vụ cần
+## 2. Start from the Ports Needed by Business Logic
 
-Một lỗi thiết kế thường gặp là tạo interface chỉ bằng cách sao chép API kỹ thuật của thư viện đang dùng:
+A common design mistake is creating an interface simply by copying the technical API of the library currently in use:
 
 ```java
-// Không lý tưởng cho một port của nghiệp vụ:
+// Not ideal for a business port:
 interface BookingRepository {
     java.sql.ResultSet executeQuery(String sql)
             throws java.sql.SQLException;
 }
 ```
 
-Interface này vẫn buộc service hiểu JDBC và SQL. Dù lớp nghiệp vụ không tự `new` database client, nó vẫn bị gắn với hạ tầng qua **kiểu dữ liệu và lỗi**.
+This interface still forces the service to understand JDBC and SQL. Even though the business class does not `new` a database client itself, it remains coupled to infrastructure via **data types and exceptions**.
 
-Thiết kế port theo cách nghiệp vụ nói về công việc:
+Design ports in the language of the business task:
 
 ```java
 interface BookingRepository {
@@ -82,20 +82,20 @@ interface BookingNotifier {
 }
 ```
 
-Hai hợp đồng trên tách những quyết định:
+These two contracts separate concerns:
 
-- `save(Booking)` mô tả việc **lưu** đặt chỗ; không hứa rằng dữ liệu nằm ở file, trong RAM hay database.
-- `bookingCreated(Booking)` mô tả việc **gửi thông báo**; không nhắc đến SMTP hay HTTP client.
-- Kiểu `Booking` thuộc mô hình ứng dụng, không phải `ResultSet` hoặc DTO của nhà cung cấp ngoài.
-- Hợp đồng cần giải thích khi nào `save` báo lỗi, khi nào `bookingCreated` có thể thất bại, và tính chất của tác dụng phụ.
+- `save(Booking)` describes **saving** a booking; it does not promise whether data lives in a file, RAM, or a database.
+- `bookingCreated(Booking)` describes **sending a notification**; it makes no mention of SMTP or HTTP clients.
+- The `Booking` type belongs to the application model, not a `ResultSet` or an external vendor DTO.
+- Contracts should explain when `save` reports errors, when `bookingCreated` may fail, and the nature of side effects.
 
-Trong ứng dụng lớn, port thường được định nghĩa ở module/lớp gần **consumer** hoặc tầng nghiệp vụ cần nó, để hạ tầng phụ thuộc ngược vào abstraction. Không nhất thiết tất cả port phải đặt trong một package tên `port`; điều cốt lõi là **quyền sở hữu hợp đồng và hướng phụ thuộc**.
+In large applications, ports are typically defined in a module/layer close to the **consumer** or business layer that needs them, so infrastructure depends inward on abstractions. Ports do not all have to sit inside a package literally named `port`; what matters is **contract ownership and dependency direction**.
 
-## 3. Ví dụ Java thuần hoàn chỉnh: lưu file và gửi thông báo
+## 3. Complete Plain Java Example: File Storage and Notification
 
-Để dễ sao chép và chạy, ví dụ đặt các lớp làm kiểu lồng nhau trong một file. Khi xây dựng dự án thực, nên tách service, port, adapter và composition root thành các package/module theo trách nhiệm.
+To make copying and running easy, the example places classes as nested types in a single file. When building a real project, split services, ports, adapters, and the composition root into packages/modules by responsibility.
 
-Tạo file `BookingApp.java`:
+Create `BookingApp.java`:
 
 ```java
 import java.io.BufferedWriter;
@@ -109,7 +109,7 @@ import java.util.Objects;
 
 public class BookingApp {
 
-    // Dữ liệu nghiệp vụ, độc lập với cơ chế lưu trữ.
+    // Business data, independent of persistence mechanism.
     static final class Booking {
         private final String id;
         private final String email;
@@ -128,7 +128,7 @@ public class BookingApp {
         }
     }
 
-    // Các port mà nghiệp vụ cần.
+    // Ports needed by business logic.
     interface BookingRepository {
         void save(Booking booking);
     }
@@ -137,14 +137,14 @@ public class BookingApp {
         void bookingCreated(Booking booking);
     }
 
-    // Loại lỗi ổn định ở ranh giới lưu trữ.
+    // Stable error type at the storage boundary.
     static final class BookingStorageException extends RuntimeException {
         BookingStorageException(String message, Throwable cause) {
             super(message, cause);
         }
     }
 
-    // Lớp nghiệp vụ: không biết File, Path, JDBC hoặc console.
+    // Business class: unaware of File, Path, JDBC, or console.
     static final class BookingService {
         private final BookingRepository repository;
         private final BookingNotifier notifier;
@@ -156,7 +156,7 @@ public class BookingApp {
         }
 
         Booking create(String id, String email) {
-            // Ràng buộc đơn giản để định dạng lưu demo theo tab an toàn.
+            // Simple constraint so tab-delimited demo storage stays safe.
             if (invalid(id) || invalid(email)) {
                 throw new IllegalArgumentException(
                         "id and email must be nonblank without tabs/newlines");
@@ -176,7 +176,7 @@ public class BookingApp {
         }
     }
 
-    // Adapter hạ tầng 1: lưu file UTF-8, mỗi dòng gồm ID + TAB + email.
+    // Infrastructure adapter 1: writes UTF-8 file, one line of ID + TAB + email.
     static final class FileBookingRepository
             implements BookingRepository, AutoCloseable {
 
@@ -211,69 +211,69 @@ public class BookingApp {
         }
     }
 
-    // Adapter hạ tầng 2: in thông báo vào console.
+    // Infrastructure adapter 2: prints notification to console.
     static final class ConsoleBookingNotifier implements BookingNotifier {
         @Override
         public void bookingCreated(Booking booking) {
             System.out.println(
-                    "Thong bao dat cho: " + booking.getId()
+                    "Booking notification: " + booking.getId()
                             + " -> " + booking.getEmail());
         }
     }
 
     public static void main(String[] args) throws IOException {
-        // COMPOSITION ROOT: chọn các adapter và quản lý vòng đời.
+        // COMPOSITION ROOT: select adapters and manage lifecycles.
         Path storage = Path.of("bookings.tsv");
 
         try (FileBookingRepository repository =
                 new FileBookingRepository(storage)) {
             BookingNotifier notifier = new ConsoleBookingNotifier();
 
-            // Constructor injection: service chỉ nhận các port.
+            // Constructor injection: service receives only ports.
             BookingService service = new BookingService(repository, notifier);
 
             service.create("B-001", "reader@example.test");
-        } // Repository được đóng sau khi service đã dùng xong.
+        } // Repository is closed after service finishes using it.
     }
 }
 ```
 
-Chạy với **JDK 11 trở lên**:
+Run with **JDK 11 or later**:
 
 ```bash
 javac BookingApp.java
 java BookingApp
 ```
 
-Console hiển thị:
+Console displays:
 
 ```text
-Thong bao dat cho: B-001 -> reader@example.test
+Booking notification: B-001 -> reader@example.test
 ```
 
-File `bookings.tsv` được tạo trong thư mục chạy (nếu chưa có) và nhận một dòng dạng:
+The file `bookings.tsv` is created in the working directory (if not present) and receives a line like:
 
 ```text
 B-001	reader@example.test
 ```
 
-Chạy nhiều lần sẽ thêm dòng vì adapter mở file với `CREATE` và `APPEND`. Đây là ví dụ học cách lắp ghép, **chưa phải kho lưu trữ production**: chưa có kiểm tra ID trùng, cơ chế transaction, chống ghi đồng thời, phục hồi sau ghi dở hoặc hệ thống gửi thông báo đáng tin cậy.
+Running multiple times appends lines because the adapter opens the file with `CREATE` and `APPEND`. This example teaches wiring and is **not a production storage engine**: it lacks duplicate ID checks, transaction support, concurrent write protection, partial-write recovery, or reliable notification delivery.
 
-### 3.1. Vai trò của từng đoạn mã
+### 3.1. Role of Each Piece of Code
 
-**`BookingRepository` và `BookingNotifier` là các port.** Chúng thể hiện hai khả năng mà nghiệp vụ cần. Không có import `java.nio.file` hoặc phụ thuộc vào thư viện gửi email trong các port.
+**`BookingRepository` and `BookingNotifier` are ports.** They express the two capabilities business logic needs. There are no `java.nio.file` imports or email-library dependencies inside the ports.
 
-**`BookingService` là consumer.** Hai dependency được khai báo trong constructor; service không có câu lệnh `new FileBookingRepository(...)` hay gọi `BookingRegistry.getInstance()`. Vì vậy, có thể thay adapter mà không sửa phương thức `create`.
+**`BookingService` is the consumer.** Both dependencies are declared in its constructor; the service has no `new FileBookingRepository(...)` or `BookingRegistry.getInstance()` call. Therefore, adapters can be swapped without editing `create`.
 
-**`FileBookingRepository` là adapter.** Nó biến lời gọi `save(Booking)` của port thành ghi file qua `BufferedWriter`. Nếu gặp `IOException`, adapter chuyển thành `BookingStorageException` và giữ nguyên `cause`. Logic sử dụng không cần biết lỗi API file.
+**`FileBookingRepository` is an adapter.** It translates port calls `save(Booking)` into file writes via `BufferedWriter`. If an `IOException` occurs, the adapter wraps it in `BookingStorageException` while preserving `cause`. Consuming logic does not need to know file-API exceptions.
 
-**`ConsoleBookingNotifier` là adapter khác.** Cùng port `BookingNotifier` có thể được triển khai bằng email, HTTP hoặc message queue trong ứng dụng thật.
+**`ConsoleBookingNotifier` is another adapter.** The same `BookingNotifier` port can be implemented via email, HTTP, or a message queue in a real application.
 
-**`BookingApp.main` là composition root.** Nó chọn `FileBookingRepository` và `ConsoleBookingNotifier`, tạo một instance mỗi adapter, truyền qua constructor và quản lý thời điểm đóng file.
+**`BookingApp.main` is the composition root.** It selects `FileBookingRepository` and `ConsoleBookingNotifier`, constructs one instance of each adapter, passes them via constructor, and manages when the file is closed.
 
-### 3.2. Đồ thị các đối tượng lúc chạy
+### 3.2. Object Graph at Runtime
 
-Sau bước lắp ghép, các tham chiếu quan trọng là:
+After assembly, the key references are:
 
 ```mermaid
 flowchart LR
@@ -283,19 +283,19 @@ flowchart LR
     Notifier["notifier#1<br/>ConsoleBookingNotifier"]
     Writer["writer#1<br/>BufferedWriter"]
 
-    Main -->|"tạo, giữ, quản lý"| Service
-    Main -->|"tạo, đóng"| Repo
-    Main -->|"tạo"| Notifier
-    Service -->|"field repository"| Repo
-    Service -->|"field notifier"| Notifier
-    Repo -->|"field writer"| Writer
+    Main -->|"creates, holds, manages"| Service
+    Main -->|"creates, closes"| Repo
+    Main -->|"creates"| Notifier
+    Service -->|"repository field"| Repo
+    Service -->|"notifier field"| Notifier
+    Repo -->|"writer field"| Writer
 ```
 
-`BookingService` giữ tham chiếu đến một **đối tượng cụ thể** nhưng vẫn được biên dịch theo **kiểu interface**. `FileBookingRepository` sở hữu writer và cung cấp thao tác `close()` để root đóng đúng lúc. Service chỉ thấy `BookingRepository.save`, không có trách nhiệm tự đóng repository.
+`BookingService` holds a reference to a **concrete object** while still compiling against an **interface type**. `FileBookingRepository` owns the writer and exposes `close()` so the root can close it at the right time. The service only sees `BookingRepository.save` and is not responsible for closing the repository itself.
 
-## 4. “Đưa adapter vào port” nghĩa là wiring tại composition root
+## 4. "Plugging Adapters into Ports" Means Wiring at the Composition Root
 
-Trọng tâm của DI nằm ở đoạn mã sau:
+The core of DI sits in these lines:
 
 ```java
 FileBookingRepository repository = new FileBookingRepository(storage);
@@ -303,16 +303,16 @@ BookingNotifier notifier = new ConsoleBookingNotifier();
 BookingService service = new BookingService(repository, notifier);
 ```
 
-- Dòng đầu **tạo implementation hạ tầng cụ thể**.
-- Dòng tiếp theo tạo adapter thông báo.
-- Dòng cuối **truyền các đối tượng cụ thể vào tham số kiểu port** của constructor.
+- The first line **creates a concrete infrastructure implementation**.
+- The next line creates the notification adapter.
+- The last line **passes concrete objects into port-typed parameters** of the constructor.
 
-Không có thao tác đăng ký “ma thuật” trong interface. Java cho phép dùng `FileBookingRepository` tại tham số kiểu `BookingRepository` vì adapter **implements** port. Tuy nhiên, **không có instance nào được tự động khởi tạo chỉ nhờ `implements`**.
+There is no "magic" registration inside an interface. Java allows passing `FileBookingRepository` to a parameter of type `BookingRepository` because the adapter **implements** the port. However, **no instance is ever created automatically merely via `implements`**.
 
-Trong một hệ thống có nhiều lớp, composition root sẽ nối một **đồ thị đối tượng**. Ví dụ:
+In a system with many classes, the composition root connects an **object graph**. For example:
 
 ```java
-// Minh họa khi ứng dụng phát triển thêm tầng điều phối.
+// Illustrative example as the application grows an orchestration layer.
 BookingRepository repository = createRepository(config);
 BookingNotifier notifier = createNotifier(config);
 
@@ -321,18 +321,18 @@ BookingController controller = new BookingController(service);
 ApplicationServer server = new ApplicationServer(controller);
 ```
 
-*Đây là sơ đồ bằng mã, không thuộc file `BookingApp.java` chạy ở trên; `config` và các lớp controller/server là những thành phần minh họa.*
+*This is a code sketch and is not part of the runnable `BookingApp.java` file above; `config`, controller, and server classes are illustrative components.*
 
-Composition root thường đặt gần **entry point** của ứng dụng: `main`, bootstrap của web server, điểm khởi tạo CLI hoặc nơi bắt đầu một request/scope. Trong một ứng dụng lớn có thể có root chính và các ranh giới tạo đối tượng con. Điều nên giữ là **quyết định chọn implementation được tập trung có chủ đích**, thay vì rải khắp các lớp nghiệp vụ.
+The composition root usually sits near the application's **entry point**: `main`, web server bootstrap, CLI initialization, or where a request/scope starts. In a large application there may be a main root and smaller nested creation boundaries. What to preserve is that **implementation choices are intentionally centralized**, rather than scattered across business classes.
 
-### Tránh tạo adapter trong lớp nghiệp vụ
+### Avoid Creating Adapters Inside Business Classes
 
-Đoạn sau gắn implementation hạ tầng vào mã nghiệp vụ:
+The snippet below hardwires infrastructure into business code:
 
 ```java
 final class TightlyCoupledBookingService {
     void create(/* ... */) throws java.io.IOException {
-        // Service tự quyết định công nghệ và thời điểm mở tài nguyên:
+        // Service chooses technology and when to open resources itself:
         var repository = new FileBookingRepository(
                 java.nio.file.Path.of("bookings.tsv"));
         // ...
@@ -340,13 +340,13 @@ final class TightlyCoupledBookingService {
 }
 ```
 
-Ở đây, service phải biết tên lớp hạ tầng, vị trí file và cách tạo tài nguyên. Nó cũng phải xử lý việc đóng tài nguyên đúng lúc, hoặc dễ gây rò rỉ nếu quên `close()`. Thay repository thành JDBC hoặc fake sẽ cần can thiệp vào chính service. Đoạn minh họa trên cũng cố ý **chưa hoàn chỉnh** phần đóng; nó cho thấy vấn đề trách nhiệm khi tự tạo resource trong consumer.
+Here, the service must know the infrastructure class name, file path, and how to instantiate the resource. It must also handle closing the resource properly or risk leaks if `close()` is forgotten. Swapping the repository to JDBC or a fake requires modifying the service itself. The snippet above is intentionally **incomplete** regarding closing; it illustrates the ownership issue when consumers instantiate resources themselves.
 
-Cách sửa là để service **nhận interface** và composition root **cấp implementation** như ví dụ đầy đủ ở mục 3.
+The fix is for the service to **accept interfaces** and for the composition root to **supply implementations**, as shown in the complete example in Section 3.
 
-## 5. Tổ chức package/module để thực thi hướng phụ thuộc
+## 5. Package/Module Layout to Enforce Dependency Direction
 
-Trong file học tập, mọi lớp được đặt chung để biên dịch đơn giản. Dự án thực nên biểu diễn ranh giới ngay trong cấu trúc mã. Một cách tổ chức có thể là:
+In the learning file, all classes sit together for simple compilation. A real project should reflect boundaries directly in its code structure. One possible layout is:
 
 ```text
 src/main/java/com/example/booking/
@@ -363,23 +363,23 @@ src/main/java/com/example/booking/
     └── Main.java
 ```
 
-Quy tắc phụ thuộc mong muốn:
+Desired dependency rules:
 
-- `app.BookingService` dùng `app.port.BookingRepository` và `app.port.BookingNotifier`.
-- Adapter trong `infrastructure` import các port và kiểu nghiệp vụ cần thiết để triển khai chúng.
-- `bootstrap.Main` biết cả service lẫn adapter để khởi tạo.
-- Package `app` không import từ `infrastructure`.
+- `app.BookingService` uses `app.port.BookingRepository` and `app.port.BookingNotifier`.
+- Adapters in `infrastructure` import the ports and business types needed to implement them.
+- `bootstrap.Main` knows both services and adapters in order to instantiate them.
+- Package `app` does not import from `infrastructure`.
 
-Không bắt buộc tạo module Java riêng cho từng package. Nhưng khi dự án lớn, tách module build và quy tắc dependency có thể ngăn việc import ngược một cách hiệu quả hơn so với chỉ ghi quy ước trong tài liệu.
+Separate Java modules are not strictly required for every package. However, as projects grow, splitting build modules and enforcing dependency rules prevents reverse imports more reliably than documented conventions alone.
 
-**Hướng phụ thuộc trong mã nguồn** khác với **hướng gọi khi chạy**. Khi chạy, `BookingService` gọi phương thức trên instance `FileBookingRepository`; điều này không làm mã `BookingService` cần import tên lớp cụ thể.
+**Source-code dependency direction** differs from **runtime call direction**. At runtime, `BookingService` invokes methods on a `FileBookingRepository` instance; that does not require `BookingService`'s source code to import the concrete class name.
 
-## 6. Đổi adapter chỉ bằng cách đổi lắp ghép
+## 6. Swapping Adapters Simply by Changing Wiring
 
-Giả sử muốn lưu đặt chỗ trong bộ nhớ khi chạy thử, ta có thể cung cấp một adapter khác:
+Suppose we want to store bookings in memory during test runs; we can supply another adapter:
 
 ```java
-// Ví dụ thêm vào bên trong BookingApp cho mục đích học tập.
+// Example added inside BookingApp for learning purposes.
 static final class InMemoryBookingRepository implements BookingRepository {
     private final java.util.List<Booking> saved =
             new java.util.ArrayList<>();
@@ -395,7 +395,7 @@ static final class InMemoryBookingRepository implements BookingRepository {
 }
 ```
 
-Composition root chuyển sang:
+The composition root changes to:
 
 ```java
 BookingRepository repository = new InMemoryBookingRepository();
@@ -405,16 +405,16 @@ BookingService service = new BookingService(repository, notifier);
 service.create("B-002", "reader@example.test");
 ```
 
-**Mã `BookingService` không đổi.** Adapter mới đáp ứng `BookingRepository` nên có thể đứng vào vị trí mà constructor yêu cầu. Đây là lợi ích của thiết kế **port do consumer xác định, adapter đáp ứng hợp đồng, composition root chọn instance**.
+**`BookingService` code does not change.** The new adapter satisfies `BookingRepository` and can step right into the constructor parameter slot. That is the payoff of **consumer-defined ports, contract-fulfilling adapters, and composition-root instance selection**.
 
-Điều này không có nghĩa các adapter có thể tùy ý hành xử khác nhau. Nếu port hứa rằng `save` thất bại thì phải báo lỗi thay vì âm thầm bỏ dữ liệu, mọi adapter phải tuân thủ. Nếu adapter bộ nhớ bỏ qua quy tắc phát hiện trùng ID trong khi database cưỡng chế, những test chỉ dùng fake có thể tạo cảm giác an toàn sai. Cần có kiểm thử hợp đồng hoặc integration test để xác minh adapter thật.
+This does not mean adapters may behave arbitrarily differently. If the port promises that a failed `save` throws an error instead of silently dropping data, every adapter must obey that promise. If an in-memory adapter ignores duplicate-ID rules enforced by a database, tests using only fakes can create a false sense of safety. Contract tests or integration tests are needed to verify real adapters.
 
-### Chọn implementation dựa trên cấu hình
+### Selecting Implementations Based on Configuration
 
-Khi có nhiều adapter, có thể tạo một phương thức ở vùng bootstrap:
+When multiple adapters exist, you can extract a method in the bootstrap region:
 
 ```java
-// Mã minh họa tại bootstrap, không thuộc ví dụ chạy ở mục 3.
+// Illustrative bootstrap code, not part of the runnable example in Section 3.
 BookingRepository createRepository(AppConfig config) {
     if (config.isLocalDemo()) {
         return new InMemoryBookingRepository();
@@ -423,15 +423,15 @@ BookingRepository createRepository(AppConfig config) {
 }
 ```
 
-Hai lớp `AppConfig` và `JdbcBookingRepository` là ví dụ về hướng mở rộng, chưa được định nghĩa trong file chạy độc lập. Cần đảm bảo nguồn cấu hình được kiểm tra sớm; nếu cấu hình sai, ứng dụng nên thất bại rõ ràng ở **giai đoạn khởi động** thay vì đợi đến lúc xử lý một yêu cầu.
+`AppConfig` and `JdbcBookingRepository` illustrate extension and are not defined in the standalone runnable file. Ensure configuration sources are validated early; if config is invalid, the application should fail clearly during **startup** rather than waiting until a request arrives.
 
-Nếu implementation cần tài nguyên có thể đóng, kiểu trả về `BookingRepository` **không tự biểu diễn ownership**. Root phải lưu riêng handle/đối tượng quản lý vòng đời, hoặc thiết kế một cấu trúc bootstrap giữ cả service lẫn resource để đóng sau. Không nên ép mọi port nghiệp vụ kế thừa `AutoCloseable` chỉ vì một adapter cụ thể có tài nguyên.
+If an implementation holds closeable resources, the `BookingRepository` return type **does not express ownership by itself**. The root must keep a separate handle/lifecycle manager, or design a bootstrap structure holding both the service and resources for later closing. Do not force every business port to extend `AutoCloseable` simply because one concrete adapter holds resources.
 
-## 7. Kiểm thử service với fake qua cùng các port
+## 7. Testing Services with Fakes Through the Same Ports
 
-Không cần mở file hay gửi thông báo thật để kiểm tra thứ tự xử lý của `BookingService`. Ta cung cấp fake triển khai các port qua constructor.
+You do not need to open files or send real notifications to test `BookingService`'s execution order. Provide fakes implementing the ports via the constructor.
 
-Tạo file `BookingAppTest.java` trong cùng thư mục với `BookingApp.java`:
+Create `BookingAppTest.java` in the same directory as `BookingApp.java`:
 
 ```java
 import java.util.ArrayList;
@@ -489,7 +489,7 @@ public class BookingAppTest {
             throw new AssertionError("Incorrect service/port interaction");
         }
 
-        // Nếu lưu thất bại, thông báo không được gửi tiếp.
+        // If saving fails, notification must not proceed.
         List<String> failedCalls = new ArrayList<>();
         BookingApp.BookingRepository failingRepository = booking -> {
             failedCalls.add("save-failed");
@@ -516,36 +516,36 @@ public class BookingAppTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac BookingApp.java BookingAppTest.java
 java BookingAppTest
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 PASS
 ```
 
-Bài test xác minh **hành vi ở ranh giới**: service gọi repository trước notifier, truyền cùng đối tượng `Booking` và dừng việc thông báo nếu lưu ném lỗi. Vì service chỉ dùng port, fake không phải kế thừa hoặc can thiệp vào `FileBookingRepository`.
+This test verifies **boundary behavior**: the service invokes the repository before the notifier, passes the same `Booking` object, and stops notification if saving throws an exception. Because the service uses only ports, fakes do not have to subclass or tamper with `FileBookingRepository`.
 
-Đây là unit test lớp nghiệp vụ, chưa xác nhận adapter file ghi đúng dữ liệu trong mọi tình huống. Một ứng dụng thật vẫn cần integration test cho adapter file/JDBC/HTTP, hợp đồng lỗi, khả năng đóng tài nguyên và đặc tính khi chạy đồng thời.
+This is a business-layer unit test; it does not confirm that the file adapter writes data properly in all conditions. A real application still needs integration tests for file/JDBC/HTTP adapters, error contracts, resource closing, and concurrent execution behavior.
 
-## 8. Composition root quản lý scope và vòng đời adapter
+## 8. The Composition Root Manages Adapter Scope and Lifecycle
 
-Câu hỏi “đưa adapter nào vào port?” cần đi kèm “**đối tượng ấy sống bao lâu?**”. Không có DI container, composition root vẫn phải quyết định khi nào tạo mới, dùng chung và đóng.
+The question "which adapter plugs into which port?" must go hand in hand with "**how long does that object live?**" Even without a DI container, the composition root must still decide when to instantiate fresh objects, share them, and close them.
 
-| Đặc điểm adapter | Cách lắp ghép thường phù hợp | Điểm cần bảo vệ |
+| Adapter characteristic | Typical suitable wiring | What to safeguard |
 | --- | --- | --- |
-| Cấu hình bất biến, service không có trạng thái mutable | Có thể dùng chung trong vòng đời ứng dụng | Xác minh thread safety nếu dùng đa luồng |
-| HTTP client hoặc connection pool dùng chung | Root tạo một instance và quản lý đóng khi ứng dụng dừng | Không đóng khi còn request đang dùng |
-| Đối tượng chứa trạng thái riêng của mỗi request | Tạo trong scope request và truyền vào consumer trong scope | Tránh để singleton giữ dependency sống ngắn |
-| Transaction hoặc stream dùng cho một thao tác | Factory/operation tạo và đóng trong phạm vi thao tác | Không tái sử dụng sau khi đã đóng |
-| Fake trong unit test | Tạo mới theo mỗi test khi cần cách ly trạng thái | Test không ảnh hưởng lẫn nhau |
+| Immutable config, service with no mutable state | Can be shared for the application lifetime | Verify thread safety if used concurrently |
+| Shared HTTP client or connection pool | Root creates one instance and manages closing at app shutdown | Do not close while requests are still using it |
+| Object holding per-request state | Create within request scope and pass to consumers in that scope | Avoid letting singletons hold short-lived dependencies |
+| Transaction or stream used for one operation | Factory/operation creates and closes within the operation's scope | Do not reuse after closing |
+| Fakes in unit tests | Create fresh per test when state isolation is needed | Tests must not affect one another |
 
-Ví dụ chính dùng:
+The main example uses:
 
 ```java
 try (FileBookingRepository repository =
@@ -556,13 +556,13 @@ try (FileBookingRepository repository =
 }
 ```
 
-Composition root **sở hữu** `FileBookingRepository` và đóng nó bằng `try-with-resources`. `BookingService` chỉ mượn giao diện `BookingRepository` để gọi `save`. Việc truyền object qua constructor không tự chuyển quyền sở hữu sang service.
+The composition root **owns** `FileBookingRepository` and closes it via `try-with-resources`. `BookingService` merely borrows the `BookingRepository` interface to call `save`. Passing an object through a constructor does not automatically transfer ownership to the service.
 
-Khi dùng một adapter lâu dài cho nhiều service, phải bảo đảm adapter có thể được sử dụng đồng thời nếu chương trình có nhiều luồng. `BufferedWriter` trong ví dụ **không được cung cấp cơ chế khóa hoặc transaction phù hợp cho nhiều luồng**; không nên dùng adapter demo này như một kho ghi đồng thời trong server thực.
+When sharing a long-lived adapter across multiple services, ensure the adapter supports concurrent use if the program has multiple threads. `BufferedWriter` in the example **is not equipped with locking or transactions suitable for multithreading**; do not use this demo adapter as a concurrent store in a real server.
 
-### Khi dependency cần được tạo theo thao tác
+### When Dependencies Must Be Created Per Operation
 
-Không phải tài nguyên nào cũng tạo ngay lúc khởi động. Một service có thể nhận một **factory port** đã được inject rồi yêu cầu tạo resource trong từng thao tác:
+Not every resource is created at startup. A service can accept an injected **factory port** and request resources during each operation:
 
 ```java
 interface ExportTargetFactory {
@@ -577,7 +577,7 @@ final class ExportService {
     }
 
     void write(String name, byte[] data) throws java.io.IOException {
-        // Hợp đồng: bên gọi sở hữu stream được trả về và phải đóng.
+        // Contract: caller owns the returned stream and must close it.
         try (java.io.OutputStream out = targets.open(name)) {
             out.write(data);
         }
@@ -585,85 +585,85 @@ final class ExportService {
 }
 ```
 
-Composition root quyết định implementation của `ExportTargetFactory`; service chỉ biết hợp đồng. Service gọi `open` trong phương thức không làm mất DI, vì **quyết định chọn cách mở stream** vẫn nằm ở adapter được cấp. Trong hợp đồng factory cần ghi rõ ai sở hữu stream trả về.
+The composition root decides the implementation of `ExportTargetFactory`; the service knows only the contract. Calling `open` inside the service method does not break DI, because **the decision of how to open streams** still resides in the supplied adapter. The factory contract must state clearly who owns the returned stream.
 
-Đây là cách tránh tình huống một singleton giữ một dependency chỉ hợp lệ trong một request (**captive dependency**) hoặc phải mở sẵn hàng loạt tài nguyên khi chưa cần.
+This is how you avoid a singleton holding a dependency valid for only one request (**captive dependency**), or opening a batch of resources prematurely before they are needed.
 
-## 9. Phân biệt lỗi adapter với kết quả nghiệp vụ
+## 9. Distinguishing Adapter Errors from Business Outcomes
 
-Port tốt phải bao gồm ngữ nghĩa của lỗi, không chỉ chữ ký Java.
+A good port must cover error semantics, not just Java method signatures.
 
-Ở ví dụ chính, `BookingRepository.save` có thể ném `BookingStorageException` khi không thể ghi file. Adapter giữ `IOException` làm `cause` để chẩn đoán, còn service không phụ thuộc trực tiếp vào kiểu ngoại lệ file.
+In the main example, `BookingRepository.save` can throw `BookingStorageException` when writing to the file fails. The adapter keeps `IOException` as `cause` for diagnostics, while the service does not depend directly on file exception types.
 
-Cần xem xét một tình huống phức tạp hơn:
+Consider a trickier scenario:
 
-1. `repository.save(booking)` thành công.
-2. `notifier.bookingCreated(booking)` thất bại.
+1. `repository.save(booking)` succeeds.
+2. `notifier.bookingCreated(booking)` fails.
 
-Lúc ấy, **dữ liệu đã được lưu nhưng thông báo chưa được gửi**. Hai lời gọi trên không tự tạo thành một transaction duy nhất chỉ vì chúng được thực thi liên tiếp. Nếu service thử lại từ đầu, có thể lưu trùng; nếu caller tin rằng toàn bộ thao tác đã hoàn thành, có thể mất thông báo.
+At that moment, **the data has been persisted, yet the notification has not been sent**. Two consecutive calls do not automatically form a single atomic transaction just because they run back to back. If the service retries from the start, it may create duplicates; if the caller believes the entire operation failed or succeeded, notifications may be lost.
 
-Với hệ thống thật, phải xác định hợp đồng và chính sách nhất quán:
+For real systems, define explicit contracts and consistency policies:
 
-- Có cần đảm bảo đặt chỗ chỉ được lưu một lần theo ID/idempotency key?
-- Thông báo có bắt buộc đồng bộ với thao tác tạo đặt chỗ hay có thể gửi sau?
-- Nếu gửi lỗi, có cơ chế retry, hàng đợi hoặc **transactional outbox** để phát lại an toàn không?
-- Adapter có thể khẳng định thao tác lưu đã thất bại hay kết quả chưa xác định do timeout?
+- Should bookings be guaranteed saved only once via ID/idempotency key?
+- Must notification be synchronous with booking creation, or can it be sent asynchronously later?
+- If sending fails, is there a retry mechanism, queue, or **transactional outbox** for safe replay?
+- Can the adapter confirm the save failed, or is the outcome indeterminate due to a timeout?
 
-Không nên bắt mọi ngoại lệ rồi trả “thành công” hoặc chuyển lỗi hạ tầng thành “không tìm thấy”. **Composition root quyết định implementation**, còn **hợp đồng port và nghiệp vụ quyết định ý nghĩa của kết quả và thất bại**.
+Do not catch every exception and return "success," or convert infrastructure failures into "not found." **The composition root chooses implementations**, while **port contracts and business logic define the meaning of results and failures**.
 
-## 10. Những lỗi lắp ghép dễ gặp
+## 10. Common Wiring Mistakes
 
-| Dấu hiệu | Vấn đề | Hướng chỉnh |
+| Sign | Problem | Corrective direction |
 | --- | --- | --- |
-| `BookingService` gọi `new FileBookingRepository(...)` | Nghiệp vụ bị gắn với hạ tầng và quyền sở hữu tài nguyên | Chuyển `new` về composition root, inject `BookingRepository` |
-| Port trả `ResultSet` hoặc nhận SQL | Port lộ API hạ tầng, consumer khó thay adapter | Dùng kiểu domain và thao tác theo nhu cầu consumer |
-| Adapter có `implements` nhưng chưa có nơi tạo | Không có instance thực để service sử dụng | Viết wiring rõ trong bootstrap/root |
-| Root tạo repository nhưng không đóng pool/writer | Rò rỉ tài nguyên hoặc kết thúc không đúng thứ tự | Xác định owner, dùng `try-with-resources` hoặc hook shutdown |
-| Root đóng adapter khi service vẫn chạy | Service giữ tham chiếu đến tài nguyên đã hết vòng đời | Căn scope của owner với mọi consumer |
-| Mỗi lần xử lý lại tạo HTTP client/pool tốn kém | Chi phí tạo lớn, khó quản lý kết nối | Cân nhắc dùng chung client ở scope thích hợp |
-| Singleton giữ adapter theo request | Giữ trạng thái request cũ hoặc tài nguyên đã hết hạn | Inject factory/provider hoặc truyền dependency theo thao tác |
-| Dùng singleton tĩnh/service locator trong nghiệp vụ | Dependency và cấu hình bị ẩn khỏi constructor | Constructor/method injection tường minh |
-| Adapter fake bỏ qua các quy tắc của port | Test qua fake thành công nhưng adapter thật sai | Dùng contract test và integration test |
-| Root biết mọi nghiệp vụ nhưng chứa cả business rules | Bootstrap phình to, khó thay đổi và kiểm thử | Root chỉ cấu hình/lắp ghép; quy tắc ở service/domain |
+| `BookingService` calls `new FileBookingRepository(...)` | Business logic coupled to infrastructure and resource ownership | Move `new` to composition root, inject `BookingRepository` |
+| Port returns `ResultSet` or accepts SQL | Port leaks infrastructure API, consumer cannot easily swap adapters | Use domain types and operations matching consumer needs |
+| Adapter has `implements` but nowhere is it instantiated | No real instance available for service to use | Write explicit wiring in bootstrap/root |
+| Root creates repository without closing pool/writer | Resource leaks or improper shutdown order | Define owner, use `try-with-resources` or shutdown hooks |
+| Root closes adapter while service is still running | Service holds references to expired-lifecycle resources | Align owner scope with all consumers |
+| Recreating expensive HTTP clients/pools on every call | High creation cost, hard to manage connections | Consider sharing clients at an appropriate scope |
+| Singleton holds a per-request adapter | Retains stale request state or expired resources | Inject factory/provider or pass dependency per operation |
+| Using static singletons / service locators inside business code | Dependencies and configuration are hidden from constructor | Explicit constructor/method injection |
+| Fake adapter ignores port rules | Tests with fakes pass while real adapters fail | Use contract tests and integration tests |
+| Root knows all business logic and contains business rules | Bootstrap bloats, hard to change and test | Root handles config/wiring only; rules live in services/domain |
 
-Một sai lầm ngược lại là đưa **mọi** lệnh `new` về composition root. Các đối tượng dữ liệu hoặc bộ đệm nhỏ như `new ArrayList<>()` bên trong phương thức thường là chi tiết triển khai bình thường. Những đối tượng nên được đưa vào cấu hình/lắp ghép là các **cộng tác viên** mà nghiệp vụ cần thay thế, chia sẻ, kiểm soát vòng đời hoặc kiểm thử độc lập.
+The opposite mistake is forcing **every** `new` statement into the composition root. Data objects or small internal buffers like `new ArrayList<>()` inside methods are normal implementation details. What belongs in configuration/wiring are **collaborators** that business logic needs to swap, share, lifecycle-manage, or test independently.
 
-## 11. Quy trình thiết kế một port và đưa adapter vào
+## 11. Process for Designing a Port and Plugging In an Adapter
 
-Khi tích hợp một phụ thuộc mới, có thể làm theo thứ tự:
+When integrating a new dependency, you can proceed in this order:
 
-1. **Xác định nhu cầu nghiệp vụ.** Service muốn “lưu đặt chỗ”, “tìm khách hàng”, “gửi thông báo” hay “lấy thời gian hiện tại”? Đặt tên thao tác theo nhu cầu đó.
-2. **Định nghĩa port ở phía consumer.** Chọn tham số và kiểu trả về có ý nghĩa nghiệp vụ; viết rõ dữ liệu thiếu, lỗi và trách nhiệm tài nguyên.
-3. **Đưa port vào constructor.** Service nhận abstraction và không tự tra implementation.
-4. **Viết adapter.** Adapter map thao tác port sang file/DB/HTTP, chuyển dữ liệu và lỗi hạ tầng phù hợp.
-5. **Lắp ghép tại composition root.** Tạo adapter với cấu hình đúng môi trường, truyền instance qua constructor, quyết định scope và nơi đóng tài nguyên.
-6. **Thử nghiệm bằng Java thuần.** Fake port để kiểm thử logic service; test adapter riêng để xác minh hợp đồng và tương tác với hạ tầng.
-7. **Mở rộng khi cần.** Khi dùng DI container, chuyển logic tạo/đăng ký và quản lý scope vào cấu hình container; giữ nguyên hướng phụ thuộc và hợp đồng của nghiệp vụ.
+1. **Identify the business need.** Does the service want to "save a booking," "find a customer," "send a notification," or "get the current time"? Name operations after that need.
+2. **Define the port on the consumer side.** Choose business-meaningful parameters and return types; specify missing data, errors, and resource responsibilities.
+3. **Pass the port into the constructor.** The service accepts the abstraction and never looks up implementations itself.
+4. **Write the adapter.** The adapter maps port operations to files/DB/HTTP, translating data and infrastructure errors appropriately.
+5. **Wire at the composition root.** Instantiate adapters with environment-appropriate configuration, pass instances via constructor, and define scope and closing locations.
+6. **Test in plain Java.** Fake ports to test service logic; test adapters separately to verify contracts and infrastructure interactions.
+7. **Scale when needed.** When introducing a DI container, move creation/registration and scope management into container configuration; keep dependency direction and business contracts unchanged.
 
-### Bài tập 1 — Thay hạ tầng không sửa nghiệp vụ
+### Exercise 1 — Swap Infrastructure Without Editing Business Logic
 
-Viết `NoOpBookingNotifier` triển khai `BookingNotifier` nhưng không in thông báo. Thay `ConsoleBookingNotifier` bằng adapter mới tại `main`. Kiểm tra rằng `BookingService` vẫn không thay đổi.
+Write `NoOpBookingNotifier` implementing `BookingNotifier` that prints no notifications. Replace `ConsoleBookingNotifier` with the new adapter in `main`. Verify `BookingService` remains completely unchanged.
 
-**Điểm cần quan sát:** root thay implementation, còn phương thức `create` chỉ cần port.
+**What to observe:** the root changes implementations, while `create` needs only the port.
 
-### Bài tập 2 — Xác định quyền sở hữu
+### Exercise 2 — Identify Ownership
 
-Giả sử `FileBookingRepository` được inject vào cả `BookingService` và một `ReportingService`. Nếu `BookingService` tự gọi `close()` sau mỗi lệnh `create`, rủi ro gì xảy ra?
+Suppose `FileBookingRepository` is injected into both `BookingService` and a `ReportingService`. If `BookingService` calls `close()` itself after every `create` call, what risk occurs?
 
-**Gợi ý:** service không phải owner của tài nguyên dùng chung. Root cần đóng sau khi **tất cả consumer** không còn sử dụng repository.
+**Hint:** the service is not the owner of a shared resource. The root must close it only after **all consumers** are done using the repository.
 
-### Bài tập 3 — Xử lý lỗi của hai port
+### Exercise 3 — Handle Failures Across Two Ports
 
-Tạo một `BookingNotifier` luôn ném ngoại lệ. Chạy `BookingService.create` với repository ghi file và quan sát tình trạng dữ liệu. Đề xuất cách đảm bảo gửi thông báo đáng tin cậy khi lưu đã thành công.
+Create a `BookingNotifier` that always throws an exception. Run `BookingService.create` with the file-writing repository and observe the state of persisted data. Propose how to ensure reliable notification once saving has succeeded.
 
-**Gợi ý:** xem sự khác biệt giữa “ghi thành công, gửi lỗi” và “chưa ghi”; cân nhắc outbox, idempotency hoặc một workflow retry có kiểm soát.
+**Hint:** examine the difference between "save succeeded, notify failed" and "nothing saved"; consider an outbox, idempotency, or a controlled retry workflow.
 
-### Bài tập 4 — Tìm phụ thuộc ngược
+### Exercise 4 — Spot Reverse Dependencies
 
-Trong một dự án mẫu, kiểm tra các import của `BookingService`. Nếu thấy import từ `infrastructure.file` hoặc gọi `GatewayRegistry.get()`, hãy mô tả chỗ đang lẫn trách nhiệm rồi đề xuất port và wiring tương ứng.
+In a sample project, inspect `BookingService`'s imports. If you see an import from `infrastructure.file` or a call to `GatewayRegistry.get()`, describe where responsibilities are mixed and propose the corresponding port and wiring.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-**Đưa adapter hạ tầng vào các cổng giao tiếp của nghiệp vụ** là một quá trình có ba phần gắn liền nhau: **nghiệp vụ định nghĩa port**, **hạ tầng triển khai port**, **composition root tạo và truyền adapter cụ thể vào consumer**. Constructor injection làm quan hệ này tường minh, còn IoC giúp lớp nghiệp vụ không phải tự quyết định cách tạo và lắp ghép phụ thuộc.
+**Plugging infrastructure adapters into business ports** is a three-part process working together: **business logic defines ports**, **infrastructure implements ports**, and the **composition root creates and passes concrete adapters into consumers**. Constructor injection makes these relationships explicit, while IoC keeps business classes from deciding how dependencies are created and wired.
 
-Composition root cũng là nơi thích hợp để quyết định phạm vi chia sẻ và quản lý vòng đời các dependency dùng chung. Khi dùng fake, Java thuần đã đủ để kiểm thử nghiệp vụ qua hợp đồng; sau đó DI container có thể tự động hóa khâu lắp ghép mà không cần thay đổi ý nghĩa của port hay hướng phụ thuộc.
+The composition root is also the right place to decide sharing scopes and manage the lifecycle of shared dependencies. Using fakes, plain Java suffices to test business logic against contracts; later, a DI container can automate assembly without changing the meaning of ports or dependency direction.

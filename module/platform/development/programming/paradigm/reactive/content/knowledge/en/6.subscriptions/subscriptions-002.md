@@ -1,38 +1,38 @@
-# Mỗi đăng ký tạo một lần thực thi hay dùng chung một nguồn
+# Does Each Subscription Create an Execution or Share One Source
 
-Trong Reactive Streams, mỗi lần gọi `subscribe` đều tạo một subscription riêng giữa publisher và subscriber tương ứng. Tuy nhiên, điều đó không có nghĩa mọi lần đăng ký đều khởi chạy một nguồn dữ liệu độc lập. Kết quả phụ thuộc vào cách publisher được xây dựng: nguồn *cold* thường tạo luồng dữ liệu mới cho từng subscriber, còn nguồn *hot* có thể phát một luồng sự kiện đang diễn ra cho nhiều subscriber cùng quan sát.
+In Reactive Streams, every call to `subscribe` creates a distinct subscription between the corresponding publisher and subscriber. However, that does not mean every subscription launches an independent data source. The outcome depends on how the publisher is constructed: a *cold* source usually creates a new data stream per subscriber, whereas a *hot* source can emit an ongoing stream of events for multiple subscribers to observe together.
 
-Sự khác biệt này ảnh hưởng trực tiếp đến số lần gọi dịch vụ, việc có nhận lại dữ liệu cũ hay không, cách hủy subscription và cách điều phối backpressure. Trong module `REACTIVE_PROGRAMMING`, người học thực hành các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams, đồng thời sử dụng `Mono`, `Flux`, operator, scheduler, xử lý lỗi và kiểm thử pipeline Java. Hiểu đúng vòng đời subscription giúp chọn được cách chia sẻ nguồn phù hợp cho từng pipeline.
+This difference directly affects the number of service calls, whether past data is replayed, how subscriptions are cancelled, and how backpressure is coordinated. In the `REACTIVE_PROGRAMMING` module, learners practice asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure, while using `Mono`, `Flux`, operators, schedulers, error handling, and Java pipeline testing. Understanding subscription lifecycles properly helps choose the right source-sharing strategy for each pipeline.
 
-## 1. Hai câu hỏi cần tách biệt
+## 1. Two Questions to Separate
 
-Khi có nhiều subscriber, hãy phân biệt hai điều:
+When multiple subscribers exist, distinguish two things:
 
-- **Subscription downstream:** mỗi subscriber có `Subscription` riêng, có thể gọi `request(n)` và `cancel()` độc lập.
-- **Subscription upstream:** publisher có thể tạo một lần đăng ký mới lên nguồn cho mỗi subscriber, hoặc chia sẻ một subscription upstream giữa nhiều subscriber.
+- **Downstream subscription:** each subscriber has its own `Subscription` and can call `request(n)` and `cancel()` independently.
+- **Upstream subscription:** the publisher may create a new subscription to the source for each subscriber, or share a single upstream subscription across multiple subscribers.
 
-Vì vậy, hai subscriber luôn có hai quan hệ downstream riêng, nhưng chúng có thể cùng nhận dữ liệu từ một lần thực thi upstream.
+Thus, two subscribers always have two separate downstream relationships, yet they can receive data together from a single upstream execution.
 
 ```text
-Cold: mỗi subscriber có một lần thực thi nguồn
+Cold: each subscriber has its own source execution
 
-Subscriber A <-- Subscription A <-- Nguồn chạy lần 1
-Subscriber B <-- Subscription B <-- Nguồn chạy lần 2
+Subscriber A <-- Subscription A <-- Source run 1
+Subscriber B <-- Subscription B <-- Source run 2
 
-Shared: nhiều subscriber dùng chung một lần thực thi nguồn
+Shared: multiple subscribers share one source execution
 
 Subscriber A <-- Subscription A --+
-                                  +--> Một subscription upstream --> Nguồn
+                                  +--> Single upstream subscription --> Source
 Subscriber B <-- Subscription B --+
 ```
 
-Sơ đồ shared mô tả cách chia sẻ một nguồn upstream. Mỗi subscriber vẫn có demand và vòng đời downstream riêng; publisher chịu trách nhiệm phân phối tín hiệu theo chính sách của operator hoặc sink.
+The shared diagram illustrates how an upstream source is shared. Each subscriber still maintains its own downstream demand and lifecycle; the publisher is responsible for distributing signals according to the policy of the operator or sink.
 
-## 2. Nguồn cold: mỗi subscriber có một luồng dữ liệu riêng
+## 2. Cold Sources: Each Subscriber Gets Its Own Data Stream
 
-Một publisher cold thường bắt đầu tạo hoặc lấy dữ liệu khi có subscriber. Mỗi lần đăng ký mới sẽ tạo một lần thực thi upstream mới và subscriber đó nhận chuỗi dữ liệu của riêng mình, thường bắt đầu từ đầu.
+A cold publisher typically begins creating or fetching data when a subscriber arrives. Each new subscription creates a new upstream execution, and that subscriber receives its own sequence of data, usually starting from the beginning.
 
-Các nguồn như `Flux.range`, `Flux.fromIterable` và `Mono.fromCallable` thường phù hợp với mô hình này. Ví dụ:
+Sources like `Flux.range`, `Flux.fromIterable`, and `Mono.fromCallable` usually fit this model. Example:
 
 ```java
 AtomicInteger execution = new AtomicInteger();
@@ -48,11 +48,11 @@ cold.subscribe(value -> System.out.println("A: " + value));
 cold.subscribe(value -> System.out.println("B: " + value));
 ```
 
-Mỗi lần `subscribe` gọi supplier bên trong `defer` một lần. Subscriber A nhận `11, 12, 13`; subscriber B nhận `21, 22, 23`. Nguồn được tạo riêng cho từng lần đăng ký.
+Each `subscribe` invokes the supplier inside `defer` once. Subscriber A receives `11, 12, 13`; subscriber B receives `21, 22, 23`. The source is created separately for each subscription.
 
-### `defer` và thời điểm tạo dữ liệu
+### `defer` and Data Creation Timing
 
-Không phải mọi biểu thức đặt cạnh `Mono` hoặc `Flux` đều được thực thi khi subscriber đăng ký. Ví dụ:
+Not every expression placed next to `Mono` or `Flux` executes when a subscriber subscribes. Example:
 
 ```java
 Mono<Profile> eager = Mono.just(loadProfile());
@@ -62,35 +62,35 @@ Mono<Profile> lazy = Mono.defer(() ->
 );
 ```
 
-`loadProfile()` trong `Mono.just(loadProfile())` được gọi ngay khi biểu thức tạo publisher được thực thi. Các subscriber sau đó nhận lại giá trị đã được chụp tại thời điểm assembly. `Mono.just` không gọi lại `loadProfile()` cho từng subscriber.
+`loadProfile()` inside `Mono.just(loadProfile())` is called immediately when the expression constructing the publisher runs. Subsequent subscribers receive the value captured at assembly time. `Mono.just` does not re-invoke `loadProfile()` for each subscriber.
 
-Với `Mono.defer`, supplier được gọi khi có subscription; mỗi subscription gọi supplier một lần. `Mono.fromCallable` cũng phù hợp khi muốn thực thi một lời gọi đồng bộ theo từng subscription:
+With `Mono.defer`, the supplier is called upon subscription; each subscription invokes the supplier once. `Mono.fromCallable` is also suitable when you want to execute a synchronous call per subscription:
 
 ```java
 Mono<Profile> lazyCall = Mono.fromCallable(this::loadProfile);
 ```
 
-Nếu `loadProfile` là thao tác blocking, hãy đặt nó trên scheduler dành cho tác vụ blocking, chẳng hạn:
+If `loadProfile` is a blocking operation, place it on a scheduler meant for blocking tasks, for example:
 
 ```java
 Mono<Profile> profile = Mono.fromCallable(this::loadProfile)
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-### Khi nào nên chọn cold?
+### When Should You Choose Cold?
 
-- Mỗi người dùng hoặc mỗi yêu cầu cần kết quả riêng.
-- Mỗi subscriber phải đọc lại toàn bộ dữ liệu từ đầu.
-- Một thao tác cần được thực thi lại cho mỗi lần đăng ký, chẳng hạn truy vấn theo ngữ cảnh riêng.
-- Muốn việc hủy một subscription chỉ ảnh hưởng đến lần thực thi tương ứng.
+- Each user or request needs its own result.
+- Each subscriber must read the entire data from the beginning.
+- An operation needs to re-execute per subscription, such as a query tied to an individual context.
+- Cancelling one subscription should only affect its corresponding execution.
 
-Hãy chú ý tác dụng phụ. Nếu một cold `Mono` bọc thao tác ghi cơ sở dữ liệu, hai lần đăng ký có thể thực hiện thao tác ghi hai lần. Nếu một cold `Flux` gọi API bên ngoài, mỗi subscriber có thể tạo thêm một yêu cầu mạng. Việc gọi `subscribe` nhiều lần vì thế có thể làm tăng chi phí hoặc lặp lại thao tác nghiệp vụ.
+Pay attention to side effects. If a cold `Mono` wraps a database write, subscribing twice may execute the write twice. If a cold `Flux` calls an external API, each subscriber may generate another network request. Calling `subscribe` multiple times can therefore increase cost or repeat business operations.
 
-## 3. Nguồn hot: subscriber tham gia vào luồng sự kiện đang diễn ra
+## 3. Hot Sources: Subscribers Join an Ongoing Event Stream
 
-Nguồn hot đại diện cho một luồng sự kiện tồn tại độc lập với từng subscriber. Một sự kiện có thể được phát ra khi chưa có subscriber hoặc trước khi một subscriber mới tham gia. Subscriber đến sau thường chỉ nhận các sự kiện từ thời điểm tham gia, trừ khi nguồn có cơ chế lưu và phát lại lịch sử.
+A hot source represents an event stream that exists independently of individual subscribers. An event may be emitted when no subscriber is present or before a new subscriber joins. Later subscribers typically only receive events from the time they join, unless the source has a mechanism to store and replay history.
 
-Ví dụ thường gặp là sự kiện chuột, cập nhật giá, thông báo trạng thái kết nối hoặc sự kiện từ message broker. Trong Reactor, có thể dùng `Sinks` để tạo một nguồn phát chủ động:
+Common examples include mouse events, price updates, connection status notifications, or events from a message broker. In Reactor, `Sinks` can be used to create an actively emitting source:
 
 ```java
 Sinks.Many<String> bus = Sinks.many()
@@ -114,11 +114,11 @@ if (second != Sinks.EmitResult.OK) {
 }
 ```
 
-Subscriber A nhận cả `order-created` và `order-shipped`. Subscriber B tham gia sau sự kiện đầu tiên nên chỉ nhận `order-shipped`. Sink multicast này phát đến các subscriber hiện tại; nó không tự phát lại toàn bộ lịch sử cho subscriber đến muộn.
+Subscriber A receives both `order-created` and `order-shipped`. Subscriber B joins after the first event and therefore only receives `order-shipped`. This multicast sink emits to current subscribers; it does not automatically replay the full history to late subscribers.
 
-### Hot không nhất thiết phải bỏ toàn bộ lịch sử
+### Hot Does Not Necessarily Mean Dropping All History
 
-Nếu subscriber mới cần một phần lịch sử gần nhất, có thể dùng replay sink:
+If new subscribers need a portion of the most recent history, a replay sink can be used:
 
 ```java
 Sinks.Many<String> recentEvents = Sinks.many()
@@ -132,15 +132,15 @@ recentEvents.tryEmitNext("shipped");
 recentEvents.asFlux().subscribe(System.out::println);
 ```
 
-Subscriber đăng ký sau sẽ nhận hai sự kiện gần nhất (`paid`, `shipped`) rồi tiếp tục nhận sự kiện mới. Giới hạn lịch sử giúp kiểm soát bộ nhớ và xác định rõ dữ liệu nào còn có thể được phát lại.
+A subscriber that subscribes later will receive the two most recent events (`paid`, `shipped`) and then continue receiving new events. Limiting history helps control memory usage and clearly defines which data can still be replayed.
 
-## 4. Chia sẻ một nguồn cold bằng `publish`, `share` và `cache`
+## 4. Sharing a Cold Source Using `publish`, `share`, and `cache`
 
-Một nguồn cold có thể được chuyển thành nguồn dùng chung. Khi đó, nhiều subscriber cùng tham gia một lần thực thi upstream thay vì mỗi người khởi chạy một lần riêng. Các operator chia sẻ có chính sách kết nối và lưu lịch sử khác nhau.
+A cold source can be turned into a shared source. In that case, multiple subscribers participate in a single upstream execution instead of each launching a separate run. Sharing operators have different connection and history-retention policies.
 
-### `publish`: chủ động quyết định thời điểm kết nối
+### `publish`: Proactively Deciding When to Connect
 
-`publish()` tạo một `ConnectableFlux`. Subscriber có thể đăng ký trước, sau đó ứng dụng gọi `connect()` để bắt đầu nguồn upstream:
+`publish()` creates a `ConnectableFlux`. Subscribers can subscribe beforehand, and then the application calls `connect()` to start the upstream source:
 
 ```java
 ConnectableFlux<Integer> connectable = Flux.range(1, 3)
@@ -153,13 +153,13 @@ connectable.subscribe(value -> System.out.println("B: " + value));
 connectable.connect();
 ```
 
-Nguồn chỉ được đăng ký khi `connect()` được gọi. Vì cả A và B đã đăng ký trước khi kết nối, cả hai nhận các giá trị `1, 2, 3` từ cùng một lần thực thi upstream. Nếu subscriber đến sau khi nguồn đã phát một số phần tử, `publish()` không tự phát lại các phần tử trước đó.
+The source is subscribed to only when `connect()` is called. Because both A and B subscribed before connecting, both receive values `1, 2, 3` from the same upstream execution. If a subscriber arrives after the source has already emitted some elements, `publish()` does not automatically replay earlier elements.
 
-`connect()` hữu ích khi ứng dụng cần kiểm soát chính xác thời điểm bắt đầu phát, chẳng hạn chờ đủ các subscriber quan sát đã sẵn sàng.
+`connect()` is useful when the application needs precise control over when emission begins, such as waiting until all observing subscribers are ready.
 
-### `share`: tự kết nối khi có subscriber
+### `share`: Auto-Connecting When a Subscriber Arrives
 
-`share()` chia sẻ một subscription upstream cho các subscriber cùng tham gia vào nguồn đang chạy. Nguồn được kết nối khi subscriber đầu tiên đến. Với nguồn đang hoạt động, subscriber đến sau tham gia vào luồng hiện tại và không nhận lại các sự kiện đã phát trước thời điểm đăng ký.
+`share()` shares an upstream subscription across subscribers joining a running source. The source connects when the first subscriber arrives. For an active source, late subscribers join the ongoing stream and do not receive events emitted prior to their subscription time.
 
 ```java
 Flux<Long> sharedClock = Flux.interval(Duration.ofMillis(500))
@@ -175,11 +175,11 @@ Disposable second = sharedClock.subscribe(value ->
 );
 ```
 
-Hai subscriber cùng quan sát một clock source đang chạy. Mỗi subscriber có thể hủy subscription của mình bằng `dispose()`. Khi subscriber cuối cùng rời khỏi một nguồn đang hoạt động, cơ chế `refCount` bên dưới `share()` có thể ngắt subscription upstream. Với nguồn hữu hạn đã kết thúc, cần xem xét riêng hành vi terminal signal và vòng đời của lần kết nối đó.
+Two subscribers observe a single running clock source together. Each subscriber can cancel its subscription via `dispose()`. When the last subscriber leaves an active source, the `refCount` mechanism underneath `share()` can disconnect the upstream subscription. For a finite source that has already terminated, the terminal signal behavior and lifecycle of that connection should be considered separately.
 
-### `autoConnect` và `refCount`: điều khiển vòng đời kết nối
+### `autoConnect` and `refCount`: Controlling Connection Lifecycle
 
-Có thể điều chỉnh số subscriber cần thiết trước khi nguồn bắt đầu:
+You can adjust the number of subscribers required before the source starts:
 
 ```java
 Flux<Event> sharedAfterTwoSubscribers = eventSource
@@ -187,9 +187,9 @@ Flux<Event> sharedAfterTwoSubscribers = eventSource
     .autoConnect(2);
 ```
 
-`autoConnect(2)` kết nối upstream khi có đủ hai subscriber. Sau khi kết nối, nó không tự ngắt chỉ vì số subscriber giảm xuống dưới hai.
+`autoConnect(2)` connects upstream once two subscribers are present. After connecting, it does not automatically disconnect just because the subscriber count drops below two.
 
-Nếu muốn kết nối và ngắt kết nối theo số subscriber đang hoạt động, dùng `refCount`:
+If you want to connect and disconnect based on the number of active subscribers, use `refCount`:
 
 ```java
 Flux<Event> sharedWhileObserved = eventSource
@@ -197,11 +197,11 @@ Flux<Event> sharedWhileObserved = eventSource
     .refCount(2);
 ```
 
-Với `refCount(2)`, nguồn được kết nối khi số subscriber đạt ngưỡng hai và bị ngắt khi số subscriber giảm xuống dưới ngưỡng. `share()` là cách viết ngắn cho trường hợp chia sẻ với ngưỡng một subscriber. Một số overload của `refCount` cho phép thêm khoảng chờ trước khi ngắt kết nối để tránh kết nối lại liên tục khi subscriber đến và rời đi sát nhau.
+With `refCount(2)`, the source connects when the subscriber count reaches two and disconnects when the subscriber count drops below the threshold. `share()` is shorthand for sharing with a one-subscriber threshold. Some `refCount` overloads allow adding a grace period before disconnecting to avoid repeated reconnections when subscribers arrive and leave closely together.
 
-### `cache`: thực thi một lần và phát lại kết quả
+### `cache`: Execute Once and Replay Results
 
-`cache()` giữ lại các tín hiệu đã nhận để subscriber đến sau có thể nhận lại chúng. Subscriber đầu tiên kích hoạt nguồn; các subscriber tiếp theo nhận dữ liệu đã cache và tiếp tục nhận tín hiệu mới nếu nguồn còn hoạt động.
+`cache()` retains received signals so later subscribers can receive them again. The first subscriber triggers the source; subsequent subscribers receive cached data and continue receiving new signals if the source is still active.
 
 ```java
 Mono<Configuration> cachedConfig = Mono.fromCallable(this::loadConfiguration)
@@ -211,52 +211,52 @@ cachedConfig.subscribe(config -> System.out.println("A: " + config));
 cachedConfig.subscribe(config -> System.out.println("B: " + config));
 ```
 
-Với `Mono.cache()`, kết quả terminal của nguồn được lưu để những lần đăng ký sau nhận lại. Điều này có thể tránh gọi lại một thao tác tải cấu hình, nhưng cũng có nghĩa dữ liệu có thể cũ nếu cấu hình thay đổi.
+With `Mono.cache()`, the terminal result of the source is stored so subsequent subscriptions receive it again. This can avoid re-invoking a configuration load operation, though it also means data can become stale if the configuration changes.
 
-Với `Flux`, có thể giới hạn số phần tử lịch sử được giữ:
+With `Flux`, you can bound the number of retained history elements:
 
 ```java
 Flux<Event> recent = eventSource.cache(100);
 ```
 
-Subscriber đến muộn nhận tối đa 100 phần tử đã lưu gần nhất rồi theo dõi các phần tử mới. Cần cân nhắc TTL hoặc giới hạn lịch sử khi dữ liệu có thể tăng liên tục. `cache()` không giới hạn trên một `Flux` dài vô hạn có thể giữ lại quá nhiều dữ liệu trong bộ nhớ.
+Late subscribers receive at most the 100 most recently stored elements and then follow new elements. Consider a TTL or history limit when data can grow continuously. An unbounded `cache()` on an infinitely long `Flux` can retain too much data in memory.
 
-## 5. So sánh các lựa chọn
+## 5. Comparing the Options
 
-| Cách tạo nguồn | Lần thực thi upstream | Subscriber đến muộn | Vòng đời chia sẻ |
+| Source creation approach | Upstream execution | Late subscriber | Shared lifecycle |
 |---|---|---|---|
-| Cold publisher | Mỗi subscriber thường tạo một lần thực thi riêng. | Nhận chuỗi dữ liệu riêng, thường từ đầu. | Mỗi subscription có vòng đời upstream riêng. |
-| Hot multicast | Nguồn phát theo dòng sự kiện đang diễn ra. | Thường chỉ nhận sự kiện từ lúc tham gia. | Nguồn có thể tiếp tục phát độc lập với một subscriber cụ thể. |
-| `publish().connect()` | Một lần cho mỗi lần kết nối. | Không tự nhận lại tín hiệu đã phát. | Ứng dụng chủ động gọi `connect()`. |
-| `share()` | Dùng chung lần upstream đang hoạt động. | Tham gia phần còn lại của luồng. | Tự kết nối; có thể ngắt khi subscriber cuối cùng rời nguồn đang chạy. |
-| `publish().autoConnect(n)` | Một lần sau khi đạt ngưỡng subscriber. | Nhận phần dữ liệu từ lúc tham gia. | Kết nối sau ngưỡng và giữ kết nối sau đó. |
-| `publish().refCount(n)` | Một lần trong mỗi giai đoạn kết nối. | Nhận phần dữ liệu từ lúc tham gia. | Kết nối khi đạt ngưỡng, ngắt khi số subscriber xuống dưới ngưỡng. |
-| `cache()` | Nguồn được kích hoạt để nạp cache; subscriber sau dùng dữ liệu đã lưu. | Nhận lại lịch sử trong phạm vi cache. | Lịch sử được giữ theo chính sách cache/TTL. |
+| Cold publisher | Each subscriber usually creates a separate execution. | Receives its own data sequence, usually from the start. | Each subscription has its own upstream lifecycle. |
+| Hot multicast | Source emits according to an ongoing event stream. | Usually only receives events from the moment of joining. | Source can continue emitting independently of a specific subscriber. |
+| `publish().connect()` | Once per connection. | Does not automatically receive previously emitted signals. | Application explicitly calls `connect()`. |
+| `share()` | Shares an active upstream run. | Joins the remainder of the stream. | Auto-connects; may disconnect when the last subscriber leaves a running source. |
+| `publish().autoConnect(n)` | Once after reaching the subscriber threshold. | Receives data from the moment of joining. | Connects after the threshold and stays connected afterward. |
+| `publish().refCount(n)` | Once during each connected phase. | Receives data from the moment of joining. | Connects upon reaching threshold, disconnects when subscriber count drops below threshold. |
+| `cache()` | Source is triggered to populate cache; later subscribers use stored data. | Replays history within cache bounds. | History is retained according to cache/TTL policy. |
 
-Không nên chọn chỉ dựa vào số lần thực thi. Hãy xác định subscriber cần nhận toàn bộ dữ liệu hay chỉ sự kiện mới, chi phí nguồn là bao nhiêu, và khi nào nguồn được phép dừng.
+Do not choose based solely on execution count. Determine whether subscribers need the full data or only new events, what the source cost is, and when the source is allowed to stop.
 
-## 6. Backpressure khi nhiều subscriber dùng chung nguồn
+## 6. Backpressure When Multiple Subscribers Share a Source
 
-Mỗi subscriber vẫn có demand riêng. Ví dụ, subscriber A gọi `request(10)` trong khi subscriber B mới gọi `request(1)`. Khi hai subscriber dùng chung một nguồn upstream, publisher phải phối hợp nhu cầu của chúng theo chính sách chia sẻ.
+Each subscriber still has its own demand. For example, subscriber A calls `request(10)` while subscriber B has only called `request(1)`. When two subscribers share one upstream source, the publisher must coordinate their demands according to the sharing policy.
 
-Với các operator multicast có hỗ trợ backpressure như `publish` và `share`, nhu cầu của các subscriber có thể ảnh hưởng đến tốc độ phát upstream. Một subscriber chậm có thể làm nguồn tạm dừng hoặc làm tăng lượng phần tử phải chờ, tùy operator và cấu hình. Với `Sinks`, hành vi còn phụ thuộc loại sink và chiến lược overflow.
+With backpressure-aware multicast operators like `publish` and `share`, subscriber demand can influence the upstream emission rate. A slow subscriber may cause the source to pause or increase the number of queued elements, depending on the operator and configuration. With `Sinks`, behavior also depends on the sink type and overflow strategy.
 
-Một số lựa chọn thường gặp:
+Common options include:
 
-- **Buffer:** giữ phần tử cho subscriber xử lý chậm; phải giới hạn dung lượng hoặc có chính sách quá tải.
-- **Drop:** bỏ phần tử không thể chuyển xuống theo chính sách đã chọn; chỉ phù hợp nếu mất sự kiện được nghiệp vụ chấp nhận.
-- **Latest:** giữ giá trị mới nhất, phù hợp với trạng thái có thể thay thế giá trị cũ như nhiệt độ hoặc vị trí hiện tại.
-- **Error:** báo lỗi khi không thể tiếp nhận thêm dữ liệu.
+- **Buffer:** holds elements for slow subscribers; capacity must be bounded or an overflow policy defined.
+- **Drop:** discards elements that cannot be delivered downstream according to the chosen policy; suitable only if event loss is acceptable to the business logic.
+- **Latest:** retains the most recent value, suitable for state where newer values supersede older ones such as temperature or current location.
+- **Error:** signals an error when no more data can be accepted.
 
-Đối với sự kiện đơn hàng, thanh toán hoặc kiểm toán, bỏ sự kiện có thể làm sai dữ liệu nghiệp vụ. Cần chọn buffer có giới hạn, lưu trữ bền vững hoặc điều tiết producer. Với dữ liệu trạng thái liên tục, `LATEST` đôi khi phù hợp hơn vì subscriber chỉ cần trạng thái mới nhất.
+For order, payment, or audit events, dropping events can corrupt business data. Choose a bounded buffer, durable storage, or producer throttling. For continuous state data, `LATEST` is sometimes preferable because the subscriber only needs the latest state.
 
-Hủy một subscription downstream cũng cần được hiểu trong bối cảnh chia sẻ. Với nguồn cold, hủy subscriber thường hủy lần thực thi upstream riêng của subscriber đó. Với `share`/`refCount`, hủy một subscriber không nên làm dừng nguồn khi các subscriber khác vẫn còn tham gia; nguồn được ngắt theo ngưỡng vòng đời đã cấu hình. Với `autoConnect`, kết nối có thể tiếp tục ngay cả khi không còn subscriber. Với cache, mục tiêu là giữ kết quả cho các lần đăng ký sau, nên chính sách hủy và lưu cache khác với chia sẻ trực tiếp.
+Cancelling a downstream subscription must also be understood in a shared context. With a cold source, cancelling a subscriber usually cancels that subscriber's own upstream execution. With `share`/`refCount`, cancelling one subscriber should not stop the source while other subscribers remain active; the source disconnects according to the configured lifecycle threshold. With `autoConnect`, the connection may continue even when no subscribers remain. With cache, the goal is to retain results for future subscriptions, so cancellation and caching policies differ from direct sharing.
 
-## 7. Kiểm thử số lần thực thi và hành vi phát lại
+## 7. Testing Execution Count and Replay Behavior
 
-Có thể dùng `AtomicInteger` để quan sát số lần supplier được gọi, kết hợp `StepVerifier` để kiểm tra kết quả.
+You can use `AtomicInteger` to observe how many times a supplier is invoked, combined with `StepVerifier` to verify the results.
 
-### Cold: mỗi subscription gọi supplier một lần
+### Cold: Each Subscription Calls the Supplier Once
 
 ```java
 AtomicInteger executions = new AtomicInteger();
@@ -276,9 +276,9 @@ StepVerifier.create(cold)
 assertEquals(2, executions.get());
 ```
 
-Hai lần verify tạo hai subscription, vì vậy supplier được gọi hai lần.
+Two verifications create two subscriptions, so the supplier is called twice.
 
-### Cache: các subscription dùng chung kết quả đã nạp
+### Cache: Subscriptions Share the Loaded Result
 
 ```java
 AtomicInteger loads = new AtomicInteger();
@@ -298,35 +298,35 @@ StepVerifier.create(cached)
 assertEquals(1, loads.get());
 ```
 
-Subscription đầu tiên kích hoạt supplier. Subscription thứ hai nhận kết quả đã cache, vì vậy `loads` vẫn bằng một.
+The first subscription triggers the supplier. The second subscription receives the cached result, so `loads` remains equal to one.
 
-Khi kiểm thử `share()` hoặc sink multicast, cần kiểm tra cả thời điểm subscriber tham gia. Một kiểm thử hữu ích nên xác minh subscriber đầu tiên nhận sự kiện nào, subscriber đến muộn bỏ lỡ sự kiện nào, và nguồn có dừng khi subscriber cuối cùng hủy hay không. Với nguồn bất đồng bộ, hãy dùng scheduler ảo hoặc tín hiệu đồng bộ hóa phù hợp để tránh phụ thuộc vào thời gian chạy ngẫu nhiên.
+When testing `share()` or a multicast sink, test subscriber join timing as well. A useful test should verify which events the first subscriber receives, which events a late subscriber misses, and whether the source stops when the last subscriber cancels. For asynchronous sources, use a virtual scheduler or appropriate synchronization signals to avoid depending on nondeterministic runtime timing.
 
-## 8. Tình huống thực tế: nhiều màn hình cùng theo dõi trạng thái đơn hàng
+## 8. Real-World Scenario: Multiple Screens Tracking Order Status Together
 
-Một dịch vụ nhận sự kiện trạng thái đơn hàng từ message broker. Nhiều màn hình quản trị cùng theo dõi một đơn hàng. Mỗi màn hình không cần tạo một kết nối broker riêng; chúng cần quan sát cùng một luồng cập nhật trong thời gian màn hình hoạt động.
+A service receives order status events from a message broker. Multiple admin screens track the same order simultaneously. Each screen does not need its own broker connection; they need to observe the same update stream while the screen is active.
 
-Một thiết kế có thể thực hiện như sau:
+One possible design is as follows:
 
-1. Tạo một nguồn adapter từ message broker, phát sự kiện theo cơ chế hot multicast.
-2. Chia sẻ subscription upstream trong phạm vi một đơn hàng hoặc một nhóm subscriber quan sát.
-3. Mỗi màn hình có subscription downstream riêng và có thể hủy khi người dùng rời màn hình.
-4. Nếu màn hình mới cần trạng thái hiện tại ngay khi mở, cung cấp một snapshot hoặc replay giới hạn trước khi tiếp tục nhận sự kiện mới.
-5. Chọn chính sách backpressure để subscriber chậm không làm mất dữ liệu quan trọng hoặc khiến bộ đệm tăng không kiểm soát.
+1. Create an adapter source from the message broker that emits events via hot multicast.
+2. Share the upstream subscription within the scope of an order or a group of observing subscribers.
+3. Each screen has its own downstream subscription and can cancel when the user leaves the screen.
+4. If a newly opened screen needs the current state immediately upon opening, provide a snapshot or bounded replay before continuing to receive new events.
+5. Choose a backpressure policy so a slow subscriber neither causes loss of critical data nor lets buffers grow unboundedly.
 
-Một lựa chọn khác là giữ nguồn repository ở dạng cold khi mỗi yêu cầu cần tải snapshot độc lập, sau đó kết hợp snapshot với một luồng hot chứa các cập nhật tiếp theo. Cách này tách rõ hai nhu cầu: lấy trạng thái hiện tại và theo dõi sự kiện mới.
+Another option is to keep the repository source cold when each request needs to load an independent snapshot, then combine the snapshot with a hot stream containing subsequent updates. This cleanly separates two needs: retrieving the current state and tracking new events.
 
-## 9. Quy trình chọn mô hình subscription
+## 9. Process for Choosing a Subscription Model
 
-Trước khi gọi `subscribe` ở nhiều nơi, hãy trả lời lần lượt:
+Before calling `subscribe` in multiple places, answer in order:
 
-1. Mỗi subscriber có cần nhận lại toàn bộ dữ liệu từ đầu không? Nếu có, giữ nguồn cold.
-2. Nguồn có đại diện cho sự kiện đang diễn ra mà subscriber chỉ cần quan sát từ lúc tham gia không? Nếu có, dùng hot multicast.
-3. Nhiều subscriber đồng thời có cần dùng chung một lần gọi upstream không? Cân nhắc `share`, `publish` hoặc `refCount`.
-4. Subscriber đến muộn có cần nhận lại lịch sử không? Cân nhắc `replay` hoặc `cache` với giới hạn/TTL phù hợp.
-5. Khi subscriber cuối cùng rời đi, nguồn phải tiếp tục hay dừng? Chọn `autoConnect`, `refCount` hoặc vòng đời sink tương ứng.
-6. Nếu một subscriber xử lý chậm, nguồn sẽ buffer, drop, giữ latest hay báo lỗi? Chọn chính sách theo yêu cầu dữ liệu và giới hạn tài nguyên.
+1. Does each subscriber need to receive all data from the beginning? If yes, keep the source cold.
+2. Does the source represent ongoing events that subscribers only need to observe from when they join? If yes, use hot multicast.
+3. Do multiple concurrent subscribers need to share a single upstream call? Consider `share`, `publish`, or `refCount`.
+4. Do late subscribers need to receive history? Consider `replay` or `cache` with an appropriate limit/TTL.
+5. When the last subscriber leaves, should the source continue or stop? Choose `autoConnect`, `refCount`, or the corresponding sink lifecycle.
+6. If a subscriber processes slowly, should the source buffer, drop, keep latest, or error? Choose a policy based on data requirements and resource limits.
 
-Một nguyên tắc thực hành quan trọng là chỉ gọi `subscribe` tại ranh giới thực sự cần bắt đầu xử lý hoặc kết nối với hệ thống bên ngoài. Ở phần lớn pipeline ứng dụng, nên trả về `Mono` hoặc `Flux` để tầng gọi quyết định thời điểm và số lần đăng ký. Việc gọi `subscribe` sớm bên trong service có thể làm mất quyền kiểm soát vòng đời, lỗi và backpressure của tầng sử dụng.
+An important practical principle is to call `subscribe` only at the boundary where processing truly needs to begin or connect to an external system. In most application pipelines, return `Mono` or `Flux` so the calling layer decides when and how many times to subscribe. Calling `subscribe` prematurely inside a service can take away lifecycle, error, and backpressure control from the consuming layer.
 
-Khi phân biệt rõ subscription downstream với subscription upstream, người thiết kế có thể quyết định chính xác lúc nào cần thực thi riêng, lúc nào nên chia sẻ nguồn và lúc nào phải phát lại lịch sử. Đây là nền tảng để quản lý chi phí, tính nhất quán và vòng đời của các pipeline reactive.
+By clearly distinguishing downstream subscriptions from upstream subscriptions, designers can decide precisely when separate execution is needed, when a source should be shared, and when history must be replayed. This forms the basis for managing cost, consistency, and lifecycles of reactive pipelines.

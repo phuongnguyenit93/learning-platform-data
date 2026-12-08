@@ -1,291 +1,291 @@
-# Ghi lại lý do lựa chọn và điều kiện cần xem xét lại
+# Documenting Selection Rationale and Re-Evaluation Conditions
 
-## 1. Vì sao cần ghi lại lý do lựa chọn cách tiếp cận?
+## 1. Why Document Approach Selection Rationale?
 
-Chiến lược kiểm thử có thể sử dụng nhiều cách tiếp cận: kiểm thử dựa trên rủi ro, kiểm thử theo yêu cầu, kiểm thử khám phá, tự động hóa ở các tầng khác nhau, xác nhận sớm trong quá trình phát triển, kiểm thử độc lập trước phát hành hoặc giám sát sau triển khai. Không có một cách tiếp cận duy nhất phù hợp với mọi sản phẩm, nhóm phát triển và mức rủi ro.
+A test strategy can draw on many approaches: risk-based testing, requirements-based testing, exploratory testing, automation across different layers, early in-development validation, pre-release independent testing, or post-deployment monitoring. No single approach suits every product, development team, and risk profile.
 
-Một quyết định có thể hợp lý trong bối cảnh hiện tại nhưng trở nên không phù hợp khi kiến trúc, yêu cầu, tải, nhóm người dùng hoặc năng lực vận hành thay đổi. Nếu chỉ lưu kết luận như “dùng kiểm thử tự động” hoặc “ưu tiên kiểm thử dựa trên rủi ro”, người thực hiện sau này sẽ không biết quyết định đó nhằm giải quyết vấn đề nào, dựa trên giả định gì và điều kiện nào khiến cần xem xét lại.
+A decision that makes sense in today's context may become unsuitable when architecture, requirements, traffic, user segments, or operational capabilities change. Recording only conclusions like "use automated testing" or "prioritize risk-based testing" leaves future practitioners unaware of what problem the decision solved, which assumptions underpinned it, and what conditions require revisiting it.
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, cần ghi lại cả lựa chọn lẫn lý do, bằng chứng và giới hạn của lựa chọn đó. Hồ sơ quyết định giúp:
+Within **VALIDATION_TESTING_STRATEGY**, both the choice itself and its rationale, supporting evidence, and boundaries must be documented. A decision record helps:
 
-- Giải thích vì sao cách tiếp cận hiện tại phù hợp với mục tiêu chất lượng và rủi ro.
-- Làm rõ các phương án đã cân nhắc và đánh đổi được chấp nhận.
-- Giữ tính nhất quán giữa các nhóm, phiên bản và giai đoạn vòng đời.
-- Tránh lặp lại thảo luận hoặc đưa ra quyết định trái ngược mà không hiểu bối cảnh trước đó.
-- Xác định tín hiệu và sự kiện buộc nhóm đánh giá lại cách tiếp cận.
-- Hỗ trợ kiểm toán, bàn giao, lập kế hoạch nguồn lực và cải tiến liên tục.
+- Explain why the current approach fits quality goals and risks.
+- Clarify alternatives considered and accepted trade-offs.
+- Maintain consistency across teams, versions, and lifecycle phases.
+- Prevent repetitive debates or contradictory choices made without past context.
+- Define signals and events compelling the team to re-evaluate the approach.
+- Support audits, handoffs, resource planning, and continuous improvement.
 
-Ghi lại lý do không nhằm tạo thêm thủ tục cho mọi lựa chọn nhỏ. Hãy tập trung vào các quyết định ảnh hưởng đáng kể đến phạm vi, độ sâu, thứ tự, mức tự động hóa, môi trường, dữ liệu, nguồn lực hoặc tiêu chí chấp nhận của hoạt động kiểm thử.
+Documenting rationale is not meant to create bureaucracy for every tiny choice. Focus on decisions that significantly impact testing scope, depth, sequence, automation level, environments, data, resources, or acceptance criteria.
 
-## 2. Phân biệt quyết định, lý do và bằng chứng
+## 2. Distinguishing Decision, Rationale, and Evidence
 
-Một hồ sơ tốt cần phân biệt rõ ba phần:
+A solid record clearly separates three elements:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to Answer | Example |
 |---|---|---|
-| Quyết định | Nhóm sẽ thực hiện điều gì? | Ưu tiên kiểm thử hợp đồng API và tích hợp cho các dịch vụ thanh toán |
-| Lý do | Vì sao lựa chọn này phù hợp với bối cảnh? | Nhiều nhóm phát triển dịch vụ độc lập; thay đổi giao diện có thể gây lỗi dây chuyền và ảnh hưởng giao dịch |
-| Bằng chứng | Dữ liệu nào hỗ trợ nhận định? | Sơ đồ phụ thuộc, lịch sử lỗi tích hợp, tần suất thay đổi API và kết quả kiểm thử trước đây |
+| Decision | What will the team do? | Prioritize API contract and integration testing for payment services |
+| Rationale | Why does this choice fit the context? | Multiple teams develop services independently; interface changes can trigger cascading failures affecting transactions |
+| Evidence | What data supports the reasoning? | Dependency diagrams, integration defect history, API change frequency, and prior test results |
 
-Không nên dùng một câu như “đây là thông lệ tốt” làm lý do duy nhất. Thông lệ hoặc kinh nghiệm có thể cung cấp định hướng, nhưng cần giải thích cách chúng liên quan đến sản phẩm cụ thể.
+Avoid using a phrase like "this is best practice" as the sole justification. Practices or experience provide guidance, yet their specific connection to the product must be explained.
 
-Ví dụ, quyết định “không tự động hóa toàn bộ kiểm thử giao diện đầu cuối” có thể dựa trên các bằng chứng: giao diện đang thay đổi thường xuyên, nhiều ca kiểm thử bị chập chờn do phụ thuộc môi trường, thời gian chạy dài và phần lớn quy tắc nghiệp vụ đã được kiểm tra ổn định ở tầng API. Lựa chọn này có thể ưu tiên kiểm thử đơn vị, thành phần, API và một tập nhỏ hành trình đầu cuối quan trọng. Hồ sơ cũng cần ghi rõ rủi ro còn lại và điều kiện khiến nhóm mở rộng tự động hóa giao diện.
+For instance, deciding "not to automate all end-to-end UI tests" can rest on evidence: the UI changes frequently, many UI tests flake due to environment dependencies, runtimes are long, and most business rules are already verified reliably at the API layer. This choice prioritizes unit, component, API tests, and a small set of critical end-to-end journeys. The record must also document residual risks and conditions for expanding UI automation later.
 
-## 3. Những yếu tố cần cân nhắc trước khi chọn cách tiếp cận
+## 3. Factors to Weigh Before Selecting an Approach
 
-Quyết định kiểm thử nên bắt đầu từ mục tiêu chất lượng và rủi ro, sau đó xét đến điều kiện thực hiện. Các yếu tố dưới đây giúp tránh chọn phương pháp chỉ vì nhóm quen dùng hoặc công cụ đang có sẵn.
+Testing decisions should begin from quality objectives and risks, then consider execution conditions. The factors below help avoid choosing methods merely out of team familiarity or existing tooling.
 
-| Yếu tố | Câu hỏi cần xem xét | Ảnh hưởng đến lựa chọn |
+| Factor | Questions to Examine | Impact on Selection |
 |---|---|---|
-| Mục tiêu kinh doanh và người dùng | Hành trình nào quan trọng? Hậu quả nếu thất bại là gì? | Xác định mức ưu tiên và độ sâu kiểm thử cho luồng quan trọng |
-| Rủi ro sản phẩm | Lỗi có thể gây mất dữ liệu, thiệt hại tài chính, gián đoạn hoặc vi phạm nghĩa vụ không? | Chọn kiểm thử phòng ngừa, phát hiện và phục hồi tương ứng; xác định điều kiện bắt buộc |
-| Vòng đời sản phẩm | Sản phẩm đang khám phá, ra mắt, tăng trưởng, duy trì hay kết thúc? | Điều chỉnh tỷ trọng kiểm thử khám phá, hồi quy, tương thích và vận hành |
-| Mức độ trưởng thành | Yêu cầu, kiến trúc, quy trình phát hành và giám sát ổn định đến đâu? | Quyết định mức tự động hóa, chuẩn hóa và khả năng dựa vào pipeline |
-| Tốc độ và phạm vi thay đổi | Thay đổi thường xuyên và ảnh hưởng bao nhiêu thành phần? | Điều chỉnh kiểm thử theo ảnh hưởng, kiểm thử hợp đồng và tần suất chạy |
-| Kiến trúc và phụ thuộc | Hệ thống phân tán, tích hợp ngoài hoặc có trạng thái phức tạp không? | Xác định ranh giới kiểm thử, mô phỏng phụ thuộc và kiểm thử đầu cuối cần thiết |
-| Dữ liệu và môi trường | Có dữ liệu đại diện, môi trường gần sản xuất và quyền truy cập phù hợp không? | Giới hạn hoặc bổ sung cách kiểm thử khi điều kiện chưa đáp ứng |
-| Năng lực nhóm | Nhóm có kỹ năng, thời gian và người chịu trách nhiệm duy trì không? | Chọn phương pháp có thể thực hiện và duy trì đáng tin cậy |
-| Công cụ và hạ tầng | Công cụ có hỗ trợ loại kiểm thử, tích hợp pipeline và thu thập bằng chứng không? | Đánh giá chi phí, độ tin cậy và khả năng mở rộng |
-| Ràng buộc bên ngoài | Có yêu cầu pháp lý, hợp đồng, tiêu chuẩn hoặc kiểm toán không? | Bổ sung bằng chứng, phê duyệt và kiểm tra bắt buộc |
+| Business and user goals | Which journeys matter? What happens if they fail? | Sets priority levels and test depth for critical flows |
+| Product risks | Can bugs cause data loss, financial harm, outages, or obligation breaches? | Guides preventive, detective, and recovery checks; defines mandatory conditions |
+| Product lifecycle | Is the product exploring, launching, scaling, sustaining, or sunsetting? | Balances exploratory, regression, compatibility, and operational testing |
+| Maturity level | How stable are requirements, architecture, release pipelines, and monitoring? | Drives automation levels, standardization, and pipeline reliance |
+| Change pace and scope | How frequent are changes and how many components are affected? | Shapes impact-based testing, contract testing, and run cadence |
+| Architecture and dependencies | Is the system distributed, externally integrated, or state-heavy? | Defines test boundaries, dependency mocking, and required end-to-end checks |
+| Data and environments | Are representative data, prod-like environments, and proper access available? | Constrains or supplements testing methods when conditions fall short |
+| Team capability | Does the team have the skills, time, and owners to maintain it? | Selects methods executable and maintainable reliably |
+| Tooling and infrastructure | Do tools support test types, pipeline integration, and evidence capture? | Evaluates cost, reliability, and scalability |
+| External constraints | Are there legal, contractual, standard, or audit requirements? | Adds mandatory evidence, approvals, and checks |
 
-Các yếu tố này có thể mâu thuẫn. Ví dụ, rủi ro cao yêu cầu kiểm thử sâu, trong khi môi trường dữ liệu thật không thể được dùng vì lý do riêng tư. Nhóm cần tìm cách tạo dữ liệu tổng hợp phù hợp, che dữ liệu hoặc dùng môi trường được kiểm soát; đồng thời ghi rõ giới hạn bằng chứng nếu chưa thể mô phỏng đầy đủ.
+These factors can conflict. For example, high risk demands deep testing, yet real production data cannot be used due to privacy rules. The team must arrange synthetic data, data masking, or controlled environments while documenting evidence gaps if full simulation is infeasible.
 
-### 3.1. Phân biệt điều kiện bắt buộc và tiêu chí ưu tiên
+### 3.1. Separating Mandatory Conditions from Prioritization Criteria
 
-Trước khi so sánh phương án, hãy tách:
+Before comparing options, separate:
 
-- **Điều kiện bắt buộc:** phải đáp ứng, ví dụ yêu cầu tuân thủ, bảo vệ dữ liệu, kiểm tra quyền truy cập hoặc mức chất lượng tối thiểu đã cam kết.
-- **Tiêu chí ưu tiên:** giúp lựa chọn giữa các phương án có thể chấp nhận, ví dụ thời gian phản hồi, chi phí vận hành, khả năng tái sử dụng, mức độ bao phủ và độ dễ bảo trì.
+- **Mandatory conditions:** must be satisfied, e.g., compliance mandates, data protection, access control checks, or committed minimum quality levels.
+- **Prioritization criteria:** help choose among acceptable options, e.g., feedback time, operating cost, reusability, coverage, and maintainability.
 
-Một phương án có chi phí thấp hoặc triển khai nhanh vẫn không phù hợp nếu vi phạm điều kiện bắt buộc. Có thể dùng bảng so sánh hoặc ma trận trọng số để thảo luận tiêu chí ưu tiên, nhưng không dùng điểm tổng để bù trừ cho yêu cầu bắt buộc chưa đạt.
+A low-cost or fast-to-build option remains unacceptable if it violates mandatory conditions. Comparison tables or weighted matrices can structure discussions around prioritization criteria, yet total scores must never compensate for unmet mandatory requirements.
 
-## 4. Cách lựa chọn và ghi nhận quyết định
+## 4. How to Select and Record a Decision
 
-### Bước 1: Nêu vấn đề cần quyết định
+### Step 1: State the Problem Requiring a Decision
 
-Viết ngắn gọn vấn đề mà nhóm phải giải quyết. Nêu phạm vi ảnh hưởng: sản phẩm, dịch vụ, hành trình, phiên bản, giai đoạn phát triển hoặc đợt phát hành. Câu hỏi cần đủ cụ thể để người đọc hiểu tại sao cần đưa ra quyết định.
+Summarize the problem the team must solve. Specify affected scope: product, service, journey, version, development phase, or release. The question must be concrete enough for readers to understand why a decision is required.
 
-Ví dụ: “Cần xác định cách xác nhận thay đổi API giữa ba dịch vụ thanh toán được triển khai độc lập, nhằm giảm lỗi không tương thích trước khi triển khai từng dịch vụ.”
+Example: "Need to determine how to validate API changes across three independently deployed payment services to cut incompatibilities before deploying each service."
 
-### Bước 2: Xác định mục tiêu và ràng buộc
+### Step 2: Identify Objectives and Constraints
 
-Liên kết vấn đề với mục tiêu chất lượng, rủi ro và tiêu chí chấp nhận. Ghi các ràng buộc về thời gian, ngân sách, dữ liệu, môi trường, công cụ, năng lực nhóm, bảo mật và hợp đồng. Phân biệt điều đã được xác nhận với giả định chưa có bằng chứng.
+Connect the problem to quality goals, risks, and acceptance criteria. Record constraints on time, budget, data, environments, tools, team skills, security, and contracts. Distinguish confirmed facts from unverified assumptions.
 
-### Bước 3: Thu thập bằng chứng và giả định
+### Step 3: Gather Evidence and Assumptions
 
-Xem xét dữ liệu kiểm thử, lỗi sản xuất, thay đổi yêu cầu, kiến trúc, thời gian pipeline, mức độ ổn định của môi trường, phản hồi người dùng và kết quả các đợt trước. Nếu chưa có dữ liệu, ghi rõ giả định và mức độ không chắc chắn; có thể thực hiện thử nghiệm nhỏ để so sánh phương án trước khi quyết định lâu dài.
+Inspect test metrics, production defects, requirement churn, architecture, pipeline runtimes, environment stability, user feedback, and prior run results. Where data is lacking, note assumptions and uncertainty; small pilots can compare options before committing long-term.
 
-### Bước 4: Liệt kê các phương án thực tế
+### Step 4: List Realistic Options
 
-Nêu các lựa chọn có thể thực hiện, kể cả phương án giữ nguyên cách làm hiện tại hoặc không triển khai thay đổi. Không cần liệt kê phương án không khả thi chỉ để làm hồ sơ dài hơn. Với mỗi phương án, mô tả phạm vi, điều kiện cần, lợi ích, hạn chế và chi phí duy trì.
+Outline feasible choices, including maintaining the status quo or taking no action. Do not pad the record with unviable options. For each option, describe scope, prerequisites, benefits, drawbacks, and maintenance cost.
 
-### Bước 5: So sánh và giải thích đánh đổi
+### Step 5: Compare and Explain Trade-Offs
 
-Đối chiếu phương án theo điều kiện bắt buộc và tiêu chí ưu tiên. Nêu phương án nào đáp ứng tốt mục tiêu, phương án nào có rủi ro hoặc chi phí không phù hợp và vì sao. Nếu có đánh đổi, nói rõ nhóm đang chấp nhận điều gì và biện pháp kiểm soát rủi ro tương ứng.
+Evaluate options against mandatory conditions and prioritization criteria. State which option best meets objectives, which carries unacceptable risk or cost, and why. Where trade-offs exist, clarify what the team accepts and corresponding risk mitigations.
 
-### Bước 6: Ghi quyết định và phạm vi áp dụng
+### Step 6: Record the Decision and Applicability Scope
 
-Nêu lựa chọn đã thống nhất, ngày quyết định, người tham gia và người phê duyệt. Xác định phạm vi, phiên bản, nhóm hoặc điều kiện áp dụng. Ghi rõ điều gì nằm ngoài quyết định để tránh mở rộng kết luận quá mức.
+State the agreed choice, decision date, participants, and approver. Define applicable scope, versions, teams, or conditions. Explicitly note what falls outside the decision to prevent over-generalizing conclusions.
 
-### Bước 7: Xác định cách đánh giá hiệu quả
+### Step 7: Define How Effectiveness Will Be Evaluated
 
-Chọn chỉ số hoặc bằng chứng cho biết lựa chọn có đạt mục tiêu không. Ví dụ: tỷ lệ lỗi giao diện được phát hiện trước triển khai, thời gian phản hồi của pipeline, tỷ lệ kiểm thử chập chờn, số lỗi lọt ra sản xuất hoặc chi phí duy trì. Ghi mức nền, mục tiêu, cửa sổ đo và chủ sở hữu.
+Pick metrics or evidence showing whether the choice meets objectives—for example, pre-deployment interface bug detection rate, pipeline feedback time, flaky test rate, production escapes, or maintenance cost. Record baselines, targets, measurement windows, and owners.
 
-### Bước 8: Đặt điều kiện và thời điểm xem xét lại
+### Step 8: Set Re-Evaluation Conditions and Timing
 
-Xác định sự kiện hoặc ngưỡng khiến quyết định cần được đánh giá lại. Có thể gồm thay đổi kiến trúc, tăng tải, thay đổi nhóm người dùng, vi phạm SLO, lỗi nghiêm trọng, thay đổi pháp lý, công cụ hết hỗ trợ hoặc chi phí duy trì vượt ngưỡng. Ghi người chịu trách nhiệm theo dõi và thời điểm rà soát định kỳ nếu cần.
+Specify events or thresholds triggering reassessment. Examples include architectural shifts, traffic spikes, new user groups, SLO breaches, severe defects, regulatory changes, tool end-of-life, or maintenance costs exceeding limits. Assign tracking owners and periodic review dates if needed.
 
-## 5. Cấu trúc một bản ghi quyết định
+## 5. Structure of a Decision Record
 
-Một bản ghi quyết định cách tiếp cận kiểm thử (test approach decision record) có thể ngắn hoặc dài tùy mức ảnh hưởng. Cấu trúc sau phù hợp cho quyết định quan trọng:
+A test approach decision record can be brief or detailed depending on impact. The following structure fits major decisions:
 
-| Trường | Nội dung cần ghi |
+| Field | Content to Record |
 |---|---|
-| ID và tiêu đề | Mã duy nhất và tên quyết định dễ tìm |
-| Trạng thái | Đề xuất, đã chấp thuận, bị thay thế hoặc bị từ chối |
-| Ngày và phiên bản | Ngày quyết định, phiên bản sản phẩm hoặc đợt áp dụng |
-| Người tham gia/phê duyệt | Vai trò đưa ra ý kiến và người có thẩm quyền quyết định |
-| Bối cảnh/vấn đề | Tình huống, nhu cầu và lý do cần quyết định |
-| Mục tiêu chất lượng/rủi ro | Mục tiêu được hỗ trợ và rủi ro cần kiểm soát |
-| Ràng buộc và giả định | Điều kiện bắt buộc, giới hạn và giả định chưa được xác nhận |
-| Phương án đã cân nhắc | Các lựa chọn thực tế cùng lợi ích, hạn chế và chi phí |
-| Quyết định | Cách tiếp cận được chọn và phạm vi áp dụng |
-| Lý do lựa chọn | Bằng chứng và tiêu chí giải thích vì sao phương án phù hợp |
-| Đánh đổi/rủi ro còn lại | Điều nhóm chấp nhận, phần chưa được bao phủ và biện pháp kiểm soát |
-| Kế hoạch thực hiện | Công việc, chủ sở hữu, nguồn lực và mốc thời gian |
-| Cách đo hiệu quả | Chỉ số, mức nền, mục tiêu và nguồn bằng chứng |
-| Điều kiện xem xét lại | Trigger, ngưỡng, thời điểm và người chịu trách nhiệm |
-| Liên kết | Yêu cầu, hồ sơ rủi ro, báo cáo kiểm thử, kiến trúc hoặc quyết định liên quan |
+| ID and title | Unique identifier and searchable decision name |
+| Status | Proposed, accepted, superseded, or rejected |
+| Date and version | Decision date, product version, or applicable release |
+| Participants / approver | Contributing roles and authorized decision maker |
+| Context / problem | Situation, need, and reason a decision is required |
+| Quality goals / risks | Supported objectives and risks to control |
+| Constraints and assumptions | Mandatory conditions, limits, and unconfirmed assumptions |
+| Options considered | Realistic alternatives with benefits, drawbacks, and costs |
+| Decision | Selected approach and applicability scope |
+| Selection rationale | Evidence and criteria explaining why the option fits |
+| Trade-offs / residual risks | What the team accepts, uncovered areas, and controls |
+| Execution plan | Tasks, owners, resources, and timeline |
+| Effectiveness measures | Metrics, baselines, targets, and evidence sources |
+| Re-evaluation conditions | Triggers, thresholds, dates, and responsible owner |
+| Links | Related requirements, risk logs, test reports, architecture docs, or decisions |
 
-Không cần sao chép toàn bộ tài liệu khác vào bản ghi. Dùng liên kết ổn định đến yêu cầu, hồ sơ rủi ro, kết quả kiểm thử hoặc tài liệu kiến trúc để giữ thông tin nhất quán. Nếu tài liệu liên kết thay đổi, cần ghi lại phiên bản hoặc thời điểm của bằng chứng đã dùng khi quyết định.
+Do not copy entire external docs into the record. Use stable links to requirements, risk profiles, test results, or architecture docs to maintain consistency. If linked docs evolve, record the version or timestamp of the evidence used when deciding.
 
-### 5.1. Ví dụ bản ghi ngắn
+### 5.1. Short Record Example
 
 ```yaml
 id: TAD-API-003
-title: "Dùng kiểm thử hợp đồng cho giao diện giữa các dịch vụ thanh toán"
+title: "Use contract testing for interfaces between payment services"
 status: accepted
-scope: "API giữa order-service, payment-service và notification-service"
-context: "Các dịch vụ được phát hành độc lập; lỗi thay đổi schema từng gây lỗi tích hợp."
+scope: "APIs between order-service, payment-service, and notification-service"
+context: "Services release independently; schema changes previously caused integration failures."
 quality_goals:
-  - "Phát hiện thay đổi không tương thích trước triển khai"
-  - "Giữ thời gian phản hồi pipeline trong giới hạn nhóm thống nhất"
+  - "Detect incompatible changes before deployment"
+  - "Keep pipeline feedback times within team-agreed limits"
 options_considered:
-  - "Chỉ kiểm thử đầu cuối sau khi triển khai tích hợp"
-  - "Kiểm thử hợp đồng trong pipeline của bên cung cấp và bên tiêu thụ"
-  - "Kết hợp kiểm thử hợp đồng với một tập kiểm thử đầu cuối trọng yếu"
-decision: "Kết hợp kiểm thử hợp đồng tự động và kiểm thử đầu cuối có chọn lọc"
-rationale: "Phát hiện sai lệch giao diện sớm; giảm phụ thuộc vào môi trường tích hợp chung."
+  - "End-to-end testing only after integration deployment"
+  - "Contract testing in provider and consumer pipelines"
+  - "Combining contract tests with a targeted critical end-to-end suite"
+decision: "Combine automated contract testing and selective end-to-end testing"
+rationale: "Detects interface mismatches early; reduces reliance on shared integration environments."
 tradeoffs:
-  - "Cần quản lý phiên bản hợp đồng và duy trì dữ liệu kiểm thử"
-  - "Không thay thế hoàn toàn kiểm thử luồng nghiệp vụ xuyên dịch vụ"
+  - "Requires managing contract versions and maintaining test data"
+  - "Does not fully replace cross-service business flow testing"
 success_measures:
-  - "Tỷ lệ thay đổi không tương thích được phát hiện trước triển khai"
-  - "Tỷ lệ lỗi tích hợp lọt ra môi trường thật"
+  - "Rate of incompatible changes caught pre-deployment"
+  - "Rate of integration defects escaping to production"
 revisit_when:
-  - "Bổ sung dịch vụ hoặc thay đổi mô hình giao tiếp"
-  - "Tỷ lệ lỗi lọt qua tăng trong hai chu kỳ rà soát liên tiếp"
+  - "New services are added or communication patterns change"
+  - "Escaped defect rate rises across two consecutive review cycles"
 owner: "Engineering and test leads"
 review_date: "2027-03-31"
 ```
 
-Đây là ví dụ minh họa cấu trúc, không phải cấu hình mặc định. Các ngưỡng và mốc thời gian thực tế phải được thống nhất theo nhịp phát hành và dữ liệu của sản phẩm.
+This illustrates structure rather than a default configuration. Real thresholds and dates must align with the product's release cadence and data.
 
-## 6. Ghi lại các phương án đã cân nhắc
+## 6. Documenting Options Considered
 
-Việc ghi phương án bị từ chối có giá trị khi nó giải thích một đánh đổi quan trọng hoặc ngăn nhóm lặp lại thử nghiệm không phù hợp. Không cần ghi mọi ý tưởng thoáng qua. Tập trung vào các phương án khả thi đã được đánh giá.
+Documenting rejected options adds value when it clarifies a major trade-off or keeps the team from repeating unsuitable experiments. Skip fleeting ideas; focus on feasible options that were evaluated.
 
-| Cách ghi chưa đủ | Cách ghi hữu ích hơn |
+| Insufficient Entry | More Useful Entry |
 |---|---|
-| “Không chọn kiểm thử thủ công vì tốn thời gian.” | “Kiểm thử thủ công toàn bộ hồi quy không đáp ứng nhịp phát hành hàng tuần; nhóm giữ kiểm thử khám phá cho thay đổi mới và tự động hóa các luồng ổn định, có rủi ro cao.” |
-| “Không dùng kiểm thử giao diện vì flaky.” | “Bộ kiểm thử giao diện hiện có tỷ lệ chập chờn cao do phụ thuộc dữ liệu và môi trường; nhóm ưu tiên xác nhận quy tắc ở API, sửa các điểm không ổn định và giữ một tập nhỏ luồng giao diện trọng yếu.” |
-| “Không kiểm thử tải vì chưa cần.” | “Tính năng chưa mở cho người dùng và chưa tạo tải đáng kể; trước khi mở rộng, nhóm sẽ kiểm thử tải ở ngưỡng dự báo và đặt điều kiện giới hạn lưu lượng trong giai đoạn thử nghiệm.” |
-| “Dùng công cụ X vì tốt hơn.” | “Công cụ X hỗ trợ tích hợp pipeline hiện tại, lưu được bằng chứng và đáp ứng kỹ năng nhóm; phương án Y cần hạ tầng riêng và tăng chi phí vận hành. Nhóm sẽ đánh giá lại khi số dịch vụ tăng.” |
+| "Rejected manual testing because it takes too long." | "Manual testing for full regression cannot keep pace with weekly releases; the team keeps exploratory testing for new changes and automates stable, high-risk flows." |
+| "Dropped UI testing because it is flaky." | "Current UI tests have high flakiness due to data and environment dependencies; the team prioritizes verifying rules at API layer, fixes instability, and keeps a small set of critical UI flows." |
+| "Skipped load testing because not needed yet." | "Feature is not yet user-facing and generates negligible load; before rollout expansion, the team will load-test at projected thresholds and enforce traffic limits during pilot." |
+| "Picked tool X because it is better." | "Tool X integrates with current pipelines, retains evidence, and fits team skills; option Y requires dedicated infra and raises operating costs. Team will reassess when service count grows." |
 
-Khi từ chối một phương án, nên ghi lý do gắn với tiêu chí đã thống nhất, không dùng nhận xét cảm tính về công cụ hoặc cá nhân. Nếu phương án có thể phù hợp trong tương lai, hãy ghi điều kiện khiến nhóm xem xét lại.
+When rejecting an option, tie reasons to agreed criteria rather than subjective opinions about tools or people. If an option might fit later, record the condition prompting re-evaluation.
 
-## 7. Điều kiện cần xem xét lại cách tiếp cận
+## 7. Conditions Requiring Approach Re-Evaluation
 
-Một quyết định cần có trigger rõ ràng. Trigger có thể là thay đổi trong bối cảnh, kết quả đo không đạt, sự kiện rủi ro hoặc giới hạn của phương pháp hiện tại.
+Every decision needs clear triggers. Triggers can be contextual shifts, missed metric targets, risk events, or limitations of the current method.
 
-| Nhóm trigger | Ví dụ sự kiện hoặc tín hiệu | Hướng xem xét lại |
+| Trigger Category | Example Events or Signals | Re-Evaluation Direction |
 |---|---|---|
-| Thay đổi sản phẩm/nghiệp vụ | Thêm hành trình quan trọng, đổi quy tắc tính toán, mở nhóm người dùng mới | Đánh giá lại mục tiêu chất lượng, phạm vi và độ sâu kiểm thử |
-| Thay đổi kiến trúc | Tách dịch vụ, chuyển cơ sở dữ liệu, đổi giao thức, bổ sung nhà cung cấp | Rà soát ranh giới kiểm thử, hợp đồng, tích hợp và phục hồi |
-| Tăng tải hoặc quy mô | Người dùng, giao dịch, dữ liệu hoặc khu vực triển khai tăng đáng kể | Bổ sung kiểm thử tải, khả năng mở rộng và giám sát |
-| Thay đổi rủi ro | Lỗi nghiêm trọng, sự cố bảo mật, lỗi dữ liệu hoặc vi phạm SLO | Đánh giá lại kiểm soát, kiểm thử âm tính, hồi quy và điều kiện phát hành |
-| Hiệu quả kiểm thử giảm | Lỗi lọt ra tăng, kiểm thử chập chờn, pipeline chậm hoặc bỏ qua cổng kiểm tra | Sửa tín hiệu kiểm thử, điều chỉnh tầng kiểm thử và đầu tư hạ tầng |
-| Thay đổi môi trường | Chuyển cloud, thay hệ điều hành, trình duyệt, thiết bị hoặc cấu hình | Cập nhật ma trận tương thích và môi trường đại diện |
-| Thay đổi công cụ/phụ thuộc | Công cụ hết hỗ trợ, giấy phép thay đổi, thư viện có lỗ hổng | Đánh giá công cụ thay thế, phạm vi tái xác nhận và kế hoạch chuyển đổi |
-| Thay đổi tổ chức | Nhóm sở hữu dịch vụ thay đổi, năng lực hoặc trách nhiệm vận hành thay đổi | Xác định lại trách nhiệm, kỹ năng, quy trình và khả năng duy trì |
-| Thay đổi nghĩa vụ | Quy định, hợp đồng, chính sách bảo mật hoặc yêu cầu kiểm toán mới | Bổ sung kiểm soát và bằng chứng bắt buộc |
-| Đến kỳ rà soát | Đến mốc xem xét đã ghi trong quyết định | Xác nhận các giả định còn đúng và chỉ số vẫn phản ánh mục tiêu |
+| Product / business changes | Major journey added, pricing rules changed, new user group opened | Reassess quality goals, scope, and test depth |
+| Architectural changes | Services split, database migrated, protocol changed, new provider added | Review test boundaries, contracts, integration, and recovery |
+| Load or scale growth | Significant jump in users, transactions, data, or deployment regions | Add load, scalability, and monitoring checks |
+| Risk shifts | Severe defect, security incident, data corruption, or SLO breach | Reassess controls, negative testing, regression, and release criteria |
+| Declining test effectiveness | Rising escapes, flaky tests, slow pipelines, or bypassed gates | Fix test signals, rebalance test layers, invest in infra |
+| Environment shifts | Cloud migration, OS, browser, device, or configuration changes | Update compatibility matrices and representative environments |
+| Tool / dependency changes | Tool end-of-life, license shifts, vulnerable libraries | Evaluate replacement tools, revalidation scope, migration plans |
+| Organizational shifts | Service ownership transfers, team capacity or ops responsibilities shift | Redefine ownership, skills, processes, and maintainability |
+| Obligation changes | New laws, contracts, security policies, or audit mandates | Add mandatory controls and evidence |
+| Scheduled review | Reaching the review milestone noted in the record | Verify assumptions still hold and metrics still reflect goals |
 
-Không phải mọi thay đổi đều bắt buộc thay cách tiếp cận. Trigger yêu cầu nhóm đánh giá lại, sau đó ghi kết luận “giữ nguyên”, “điều chỉnh”, “thử nghiệm phương án khác” hoặc “thay thế quyết định”. Nếu giữ nguyên, ghi bằng chứng cho thấy lựa chọn vẫn phù hợp.
+Not every change mandates altering the approach. Triggers prompt a reassessment, concluding with "retain," "adjust," "pilot alternative," or "supersede decision." If retained, log evidence showing the choice remains sound.
 
-### 7.1. Đặt trigger đo được
+### 7.1. Setting Measurable Triggers
 
-Trigger càng cụ thể càng dễ hành động. Thay vì ghi “xem xét khi hiệu năng xấu”, có thể ghi “xem xét khi p95 vượt mục tiêu trong ba cửa sổ đo liên tiếp hoặc khi error budget bị tiêu thụ nhanh hơn ngưỡng vận hành”. Thay vì “xem xét khi hệ thống thay đổi lớn”, có thể ghi “xem xét khi một dịch vụ mới tham gia luồng thanh toán hoặc schema dùng chung có thay đổi phá vỡ tương thích”.
+Concrete triggers are easier to act upon. Instead of "review when performance worsens," write "review when p95 exceeds target for three consecutive measurement windows or error budget burns faster than operational thresholds." Instead of "review on major system changes," write "review when a new service joins the payment flow or a shared schema undergoes breaking changes."
 
-Không nên đặt ngưỡng thiếu dữ liệu hoặc quá nhạy khiến nhóm phải đánh giá lại liên tục. Có thể bắt đầu bằng ngưỡng tạm thời, ghi rõ giả định, thu thập dữ liệu rồi hiệu chỉnh theo quy trình quản lý quyết định.
+Avoid setting data-starved or hyper-sensitive triggers causing constant churn. Start with provisional thresholds, state assumptions, gather data, and calibrate through decision governance.
 
-## 8. Theo dõi hiệu quả của quyết định
+## 8. Tracking Decision Effectiveness
 
-Sau khi áp dụng, cần kiểm tra lựa chọn có tạo ra kết quả dự kiến không. Chỉ số nên phản ánh mục tiêu của quyết định, không chỉ phản ánh số lượng hoạt động đã thực hiện.
+After adoption, verify whether the choice delivers intended outcomes. Metrics should reflect the decision's goals rather than raw activity counts.
 
-| Mục tiêu của cách tiếp cận | Chỉ số/bằng chứng có thể dùng | Cách diễn giải |
+| Approach Goal | Potential Metrics / Evidence | Interpretation Guidance |
 |---|---|---|
-| Phát hiện lỗi sớm | Tỷ lệ lỗi được tìm thấy trước khi triển khai, giai đoạn phát hiện lỗi | Đọc cùng mức độ nghiêm trọng và tổng số thay đổi; phát hiện nhiều lỗi nhỏ không nhất thiết tốt hơn |
-| Tăng độ tin cậy phát hành | Tỷ lệ thay đổi gây lỗi, lỗi lọt ra, thời gian khôi phục | Xem xét xu hướng cùng quy mô và tần suất phát hành |
-| Rút ngắn phản hồi | Thời gian pipeline, thời gian từ thay đổi đến kết quả kiểm thử | Đánh giá cả độ ổn định và chất lượng tín hiệu, tránh tối ưu tốc độ bằng cách bỏ kiểm tra cần thiết |
-| Tăng độ bao phủ rủi ro | Tỷ lệ rủi ro cao có kiểm thử và bằng chứng cập nhật | Xác định các rủi ro chưa được xác nhận, không chỉ đếm số ca kiểm thử |
-| Giảm chi phí duy trì | Thời gian bảo trì bộ kiểm thử, tỷ lệ chập chờn, công sức xử lý lỗi môi trường | Đọc cùng giá trị lỗi được phát hiện và mức độ tin cậy của bộ kiểm thử |
-| Cải thiện trải nghiệm người dùng | Tỷ lệ hoàn thành hành trình, lỗi người dùng gặp, phản hồi hỗ trợ | Kết hợp dữ liệu định lượng với quan sát và phản hồi trực tiếp |
+| Early defect detection | Pre-deployment detection rate, defect discovery phase | Read alongside severity and total change volume; catching many minor bugs is not inherently better |
+| Higher release reliability | Change failure rate, escaped defects, recovery time | Inspect trends alongside release size and frequency |
+| Faster feedback | Pipeline duration, time from change to test result | Weigh stability and signal quality; avoid chasing speed by skipping vital checks |
+| Broader risk coverage | Share of high risks with current tests and evidence | Identify unverified risks, do not just count test cases |
+| Lower maintenance cost | Suite maintenance hours, flakiness rate, env-triage effort | Read alongside value of caught bugs and suite trustworthiness |
+| Better user experience | Journey completion rate, user-facing errors, support feedback | Combine quantitative telemetry with direct observation and feedback |
 
-Định nghĩa chỉ số, nguồn dữ liệu, cửa sổ đo và mức nền trước khi triển khai nếu có thể. Nếu không có mức nền, ghi rõ thời điểm bắt đầu đo và tránh tuyên bố cải thiện chỉ từ một kết quả đơn lẻ.
+Define metrics, data sources, measurement windows, and baselines before rollout when possible. Without a baseline, note measurement start dates and avoid claiming improvement from a single data point.
 
-### 8.1. Đánh giá sau áp dụng
+### 8.1. Post-Adoption Review
 
-Sau một hoặc vài chu kỳ phù hợp, tổ chức một buổi xem xét ngắn:
+After one or several suitable cycles, conduct a brief review:
 
-1. Mục tiêu ban đầu có còn đúng không?
-2. Kết quả đo có đạt kỳ vọng không?
-3. Có rủi ro mới hoặc rủi ro cũ tăng lên không?
-4. Chi phí và công sức duy trì có đúng với dự tính không?
-5. Giả định nào đã được xác nhận hoặc bị bác bỏ?
-6. Cần giữ, điều chỉnh hay thay thế quyết định?
+1. Do the original objectives still hold?
+2. Do measured results match expectations?
+3. Have new risks emerged or old risks grown?
+4. Do maintenance costs and effort match projections?
+5. Which assumptions were confirmed or refuted?
+6. Should the decision be kept, adjusted, or superseded?
 
-Ghi lại kết quả và liên kết với quyết định ban đầu. Nếu quyết định mới thay thế quyết định cũ, giữ lịch sử để người đọc biết lựa chọn trước đó đã được áp dụng trong khoảng thời gian nào và vì sao thay đổi.
+Log outcomes and link back to the original decision. When a new decision replaces an old one, retain history so readers know when the prior choice applied and why it changed.
 
-## 9. Quản lý vòng đời của bản ghi quyết định
+## 9. Managing the Lifecycle of a Decision Record
 
-Hồ sơ quyết định cần dễ tìm, có phiên bản và phản ánh đúng trạng thái. Một quy trình đơn giản có thể gồm:
+Decision records must be discoverable, versioned, and accurately reflect current status. A simple lifecycle can include:
 
-- **Đề xuất:** vấn đề và các phương án đang được đánh giá; chưa được xem là quyết định có hiệu lực.
-- **Đã chấp thuận:** lựa chọn, phạm vi, người phê duyệt và điều kiện xem xét lại đã rõ.
-- **Đang rà soát:** trigger đã xuất hiện hoặc đến kỳ đánh giá; nhóm đang kiểm tra mức phù hợp.
-- **Được điều chỉnh:** lựa chọn hoặc điều kiện áp dụng đã thay đổi; ghi lại lý do và ngày hiệu lực.
-- **Bị thay thế:** có quyết định mới thay thế; liên kết đến bản ghi mới và giữ lịch sử.
-- **Bị từ chối/đóng:** phương án không được áp dụng hoặc vấn đề quyết định không còn tồn tại; ghi lý do đóng.
+- **Proposed:** problem and options under review; not yet active policy.
+- **Accepted:** choice, scope, approvers, and re-evaluation triggers finalized.
+- **Under review:** trigger fired or scheduled check arrived; assessing continued fit.
+- **Amended:** choice or applicability changed; rationale and effective date logged.
+- **Superseded:** replaced by a newer decision; links to successor while preserving history.
+- **Rejected / closed:** option not adopted or decision question obsolete; closure reason logged.
 
-Nên lưu bản ghi gần với tài liệu chiến lược kiểm thử, kiến trúc hoặc hệ thống quản lý quyết định của tổ chức. Dùng mã định danh ổn định và liên kết hai chiều với mục tiêu chất lượng, hồ sơ rủi ro, kế hoạch kiểm thử, kết quả xác nhận và quyết định phát hành.
+Store records near test strategy docs, architecture docs, or organizational decision trackers. Use stable IDs and bidirectional links across quality goals, risk registers, test plans, verification outcomes, and release decisions.
 
-Khi thay đổi quyết định, không sửa mất lý do lịch sử. Hãy ghi ngày thay đổi, bằng chứng mới, tác động của thay đổi và quyết định thay thế. Điều này giúp phân biệt thay đổi có chủ đích với sự thay đổi không được kiểm soát trong cách làm.
+When modifying a decision, never overwrite historical rationale. Record change date, new evidence, change impact, and replacement decisions. This distinguishes intentional evolution from uncontrolled drift in practices.
 
-## 10. Ví dụ thực tế
+## 10. Real-World Examples
 
-### Ví dụ A: Chọn kiểm thử hợp đồng cho kiến trúc dịch vụ
+### Example A: Choosing Contract Testing for Service Architectures
 
-Một nền tảng có nhiều dịch vụ do các nhóm khác nhau phát triển và triển khai độc lập. Lịch sử cho thấy thay đổi schema ở một dịch vụ có thể làm hỏng dịch vụ tiêu thụ. Nhóm cân nhắc chỉ kiểm thử đầu cuối trong môi trường tích hợp, kiểm thử hợp đồng độc lập hoặc kết hợp cả hai. Nhóm chọn kiểm thử hợp đồng trong pipeline của bên cung cấp và bên tiêu thụ, đồng thời duy trì một số hành trình đầu cuối quan trọng.
+A platform contains multiple services built and deployed independently by separate teams. History shows schema changes in one service can break consumers. The team weighed end-to-end testing only in integration environments, standalone contract testing, or combining both. They chose contract tests in provider and consumer pipelines while maintaining selected critical end-to-end journeys.
 
-Lý do là kiểm thử hợp đồng phản hồi sớm về sai lệch giao diện và giảm phụ thuộc vào môi trường tích hợp chung. Đánh đổi là phải quản lý phiên bản hợp đồng và xử lý các trường hợp tương thích ngược. Nhóm theo dõi lỗi tích hợp lọt ra, tỷ lệ hợp đồng không tương thích bị phát hiện trước triển khai và thời gian pipeline. Cần xem xét lại khi kiến trúc chuyển sang giao tiếp bất đồng bộ, có dịch vụ mới hoặc số lỗi lọt ra tăng.
+The rationale is early interface mismatch feedback and reduced dependence on shared integration environments. Trade-offs include managing contract versioning and handling backward-compatibility cases. The team tracks escaped integration bugs, pre-deployment incompatibility catch rates, and pipeline durations. Re-evaluation triggers when architecture adopts async messaging, services are added, or escaped bugs climb.
 
-### Ví dụ B: Chọn kiểm thử khám phá cho tính năng mới
+### Example B: Choosing Exploratory Testing for New Features
 
-Nhóm đang phát triển một tính năng có quy tắc nghiệp vụ chưa ổn định và người dùng chưa có thói quen sử dụng rõ ràng. Việc viết nhiều kiểm thử giao diện tự động ngay từ đầu có nguy cơ tạo chi phí sửa đổi lớn khi luồng thay đổi. Nhóm chọn kiểm thử khám phá có hướng dẫn, phiên thử nghiệm với người dùng đại diện và ghi nhận lỗi theo rủi ro; các quy tắc đã ổn định được tự động hóa ở tầng phù hợp.
+A team is building a feature with unstable business rules and unclear user habits. Writing heavy automated UI tests upfront risks costly rewrites as flows shift. They chose guided exploratory testing, pilot sessions with representative users, and risk-driven defect logging; stable rules are automated at appropriate layers.
 
-Lựa chọn này dựa trên mức độ chưa chắc chắn của yêu cầu và nhu cầu học nhanh từ phản hồi. Rủi ro còn lại là một số hành vi có thể không được lặp lại nếu không ghi lại phiên kiểm thử. Nhóm cần lưu charter, dữ liệu, phát hiện và quyết định sản phẩm. Khi quy tắc và luồng người dùng ổn định, nhóm xem xét chuyển các kịch bản quan trọng thành kiểm thử hồi quy tự động.
+This choice rests on requirement uncertainty and the need to learn rapidly from feedback. Residual risk is that certain behaviors might not be repeated without session records. The team retains charters, data, findings, and product decisions. Once rules and user flows stabilize, they consider converting key scenarios into automated regression tests.
 
-### Ví dụ C: Chọn kiểm thử hiệu năng theo hành trình quan trọng
+### Example C: Choosing Journey-Based Performance Testing
 
-Một hệ thống có nhiều API nhưng chỉ một số hành trình ảnh hưởng trực tiếp đến doanh thu và trải nghiệm. Nhóm cân nhắc chạy tải đồng đều trên tất cả API hoặc mô phỏng tải theo hành trình người dùng thực tế. Nhóm chọn mô hình tải theo hành trình, bổ sung kiểm tra riêng cho API có rủi ro tài nguyên cao.
+A system exposes many APIs, yet only a few journeys directly drive revenue and UX. The team weighed uniform load across all APIs versus traffic modeled after real user journeys. They chose journey-based load profiles supplemented with targeted checks on resource-heavy APIs.
 
-Lý do là mô hình này phản ánh phân bố sử dụng và điểm nghẽn mà người dùng thực sự gặp. Đánh đổi là cần dữ liệu hành vi đủ tin cậy và phải cập nhật mô hình khi cơ cấu người dùng thay đổi. Nhóm theo dõi độ trễ phân vị, thông lượng, lỗi và tài nguyên theo từng hành trình. Cần xem xét lại khi có kênh người dùng mới, chiến dịch lớn hoặc tỷ trọng giao dịch thay đổi đáng kể.
+The rationale is accurately reflecting real usage distributions and bottlenecks users actually hit. The trade-off is needing trustworthy behavioral data and updating models when user mix shifts. They track percentile latency, throughput, errors, and resource consumption per journey. Re-evaluation triggers upon new user channels, major campaigns, or substantial shifts in transaction mix.
 
-### Ví dụ D: Chọn triển khai theo từng đợt cho thay đổi rủi ro cao
+### Example D: Choosing Phased Rollouts for High-Risk Changes
 
-Một thay đổi ảnh hưởng đến quy tắc tính phí và có thể tác động đến nhiều khách hàng. Nhóm chọn triển khai theo từng đợt với giới hạn nhóm người dùng, giám sát đối soát và khả năng tắt thay đổi. Quyết định này dựa trên tác động tài chính và khả năng quan sát sau triển khai.
+A change alters fee calculations and potentially impacts many customers. The team chose phased rollouts with capped user cohorts, reconciliation monitoring, and feature-kill capabilities. This rests on financial impact and post-deployment observability.
 
-Đánh đổi là quá trình phát hành và xác nhận kéo dài hơn, đồng thời phải duy trì khả năng tương thích giữa các phiên bản trong giai đoạn chuyển tiếp. Nhóm theo dõi sai lệch tính phí, lỗi giao dịch và phản hồi hỗ trợ. Cần xem xét lại khi không thể cô lập nhóm người dùng, dữ liệu giám sát không đáng tin hoặc cơ chế tắt thay đổi không còn hiệu lực.
+Trade-offs include longer release and validation timelines plus maintaining cross-version compatibility during transition. They track fee discrepancies, transaction failures, and support tickets. Re-evaluation triggers if user cohorts cannot be isolated, monitoring data turns unreliable, or kill switches stop functioning.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Pitfalls
 
-- **Chỉ ghi kết luận mà không ghi lý do:** người đọc không thể biết lựa chọn dựa trên mục tiêu hoặc bằng chứng nào.
-- **Ghi lý do chung chung:** “theo best practice” hoặc “nhóm đã thống nhất” không giải thích mối liên hệ với bối cảnh.
-- **Không lưu phương án thay thế:** nhóm sau không biết các lựa chọn khác đã được cân nhắc và vì sao bị loại.
-- **Không nêu đánh đổi:** quyết định có thể bị hiểu nhầm là bao phủ đầy đủ mọi rủi ro.
-- **Biến giả định thành sự thật:** thiếu dữ liệu nhưng ghi nhận như kết luận chắc chắn làm sai lệch quyết định sau này.
-- **Không định nghĩa phạm vi áp dụng:** lựa chọn cho một dịch vụ bị áp dụng nhầm cho toàn bộ sản phẩm.
-- **Không có trigger xem xét lại:** quyết định cũ tiếp tục tồn tại dù kiến trúc, tải hoặc rủi ro đã thay đổi.
-- **Đặt trigger mơ hồ:** các cụm từ như “khi cần” không cho biết ai đánh giá và điều kiện nào kích hoạt.
-- **Chỉ đo hoạt động, không đo kết quả:** số lượng ca kiểm thử tăng không chứng minh rủi ro đã giảm.
-- **Sửa mất lịch sử quyết định:** không thể giải thích vì sao cách tiếp cận thay đổi theo thời gian.
-- **Ghi mọi lựa chọn nhỏ thành hồ sơ dài:** làm tăng gánh nặng quản lý và khiến quyết định quan trọng khó được tìm thấy.
+- **Recording only the conclusion without rationale:** readers cannot tell which goals or evidence backed the choice.
+- **Giving generic rationales:** "per best practice" or "team agreed" fails to explain contextual ties.
+- **Omitting alternatives:** later teams do not know other options were weighed and why they were dropped.
+- **Hiding trade-offs:** decisions may be misread as eliminating all risk.
+- **Turning assumptions into facts:** documenting unverified guesses as certainty distorts later choices.
+- **Not defining applicability scope:** a choice tailored for one service gets misapplied across the whole product.
+- **Lacking re-evaluation triggers:** stale decisions linger despite shifting architecture, traffic, or risks.
+- **Setting vague triggers:** phrases like "when needed" fail to clarify who evaluates or what fires review.
+- **Measuring activity instead of outcomes:** rising test counts do not prove risk declined.
+- **Erasing decision history:** prevents explaining how and why testing practices evolved over time.
+- **Turning every tiny choice into a lengthy record:** inflates overhead and buries major decisions.
 
-## 12. Checklist rà soát bản ghi quyết định
+## 12. Decision Record Review Checklist
 
-- [ ] Vấn đề và phạm vi cần quyết định được mô tả rõ.
-- [ ] Mục tiêu chất lượng, rủi ro và ràng buộc liên quan được liên kết.
-- [ ] Bằng chứng, giả định và phần chưa chắc chắn được phân biệt.
-- [ ] Các phương án thực tế đã được cân nhắc.
-- [ ] Lý do lựa chọn gắn với tiêu chí và bối cảnh cụ thể.
-- [ ] Đánh đổi, giới hạn và rủi ro còn lại được ghi nhận.
-- [ ] Phạm vi áp dụng, phiên bản, người tham gia và người phê duyệt được xác định.
-- [ ] Có chỉ số hoặc bằng chứng để đánh giá hiệu quả sau áp dụng.
-- [ ] Trigger xem xét lại có thể nhận biết và có người chịu trách nhiệm.
-- [ ] Có ngày hoặc chu kỳ rà soát phù hợp.
-- [ ] Quyết định thay thế vẫn giữ liên kết đến lịch sử và bằng chứng cũ.
+- [ ] Problem and decision scope are clearly described.
+- [ ] Related quality goals, risks, and constraints are linked.
+- [ ] Evidence, assumptions, and uncertainties are distinguished.
+- [ ] Realistic alternatives were considered.
+- [ ] Selection rationale ties to concrete criteria and context.
+- [ ] Trade-offs, limits, and residual risks are recorded.
+- [ ] Applicability scope, version, participants, and approver are defined.
+- [ ] Metrics or evidence exist to evaluate post-adoption effectiveness.
+- [ ] Re-evaluation triggers are recognizable and assigned an owner.
+- [ ] Appropriate review date or cadence is set.
+- [ ] Superseded decisions preserve links to history and old evidence.
 
-## Kết luận
+## Conclusion
 
-Ghi lại lý do lựa chọn và điều kiện cần xem xét lại giúp cách tiếp cận kiểm thử trở thành một quyết định có căn cứ và có thể điều chỉnh. Hồ sơ cần thể hiện bối cảnh, mục tiêu, ràng buộc, phương án đã cân nhắc, lựa chọn, bằng chứng, đánh đổi, phạm vi áp dụng và người phê duyệt. Các chỉ số cùng trigger cụ thể cho biết khi nào quyết định cần được đánh giá lại. Khi duy trì lịch sử và cập nhật theo thay đổi thực tế, nhóm giữ được tính nhất quán mà vẫn thích ứng với rủi ro và nhu cầu mới của sản phẩm.
+Documenting selection rationale and re-evaluation conditions transforms a testing approach into an accountable, adaptable decision. Records should capture context, goals, constraints, alternatives considered, the chosen path, evidence, trade-offs, applicability scope, and approvers. Clear metrics alongside concrete triggers tell the team when decisions need revisiting. Maintaining history and updating per real changes preserves consistency while adapting to evolving product risks and needs.

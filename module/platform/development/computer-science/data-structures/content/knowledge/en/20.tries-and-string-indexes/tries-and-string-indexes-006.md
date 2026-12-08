@@ -1,31 +1,31 @@
-# Liệt kê khóa theo tiền tố và hỗ trợ gợi ý tìm kiếm
+# Enumerating Keys by Prefix and Supporting Search Suggestions
 
-Khi người dùng gõ vài ký tự vào ô tìm kiếm, ứng dụng thường muốn hiển thị những khóa bắt đầu bằng phần văn bản đó. Ví dụ, khi nhập `"ca"`, danh mục có thể gợi ý `"camera"`, `"cafe"` và `"calendar"`. Nếu dùng cách duyệt toàn bộ khóa rồi kiểm tra `starts_with`, mỗi lần gõ phím có thể phải quét một lượng dữ liệu lớn.
+When a user types a few characters into a search box, an application often wants to display keys that start with that text. For example, typing `"ca"` might suggest `"camera"`, `"cafe"`, and `"calendar"`. Scanning all keys and checking `starts_with` on every keystroke can scan a large amount of data.
 
-**Trie (cây tiền tố)** lưu chuỗi theo từng ký tự hoặc đơn vị ký tự. Các chuỗi có chung tiền tố dùng chung đường đi từ root. Vì vậy, sau khi đi theo tiền tố cần tìm, ta chỉ cần duyệt cây con tại nút tương ứng để **liệt kê các khóa hoàn chỉnh** bắt đầu bằng tiền tố đó. Trie cũng là nền tảng cho autocomplete, từ điển, định tuyến theo tiền tố và chỉ mục chuỗi.
+A **Trie (prefix tree)** stores strings character by character or by character unit. Strings sharing a prefix share a path from the root. Therefore, after following the target prefix, we only need to traverse the subtree at the corresponding node to **enumerate complete keys** starting with that prefix. Tries also underpin autocomplete, dictionaries, prefix-based routing, and string indexes.
 
-Bài thuộc chương **Trie và chỉ mục chuỗi** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời học bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào **liệt kê khóa theo tiền tố và hỗ trợ gợi ý tìm kiếm**, từ thao tác duyệt cơ bản đến xếp hạng gợi ý và xử lý văn bản Unicode.
+This lesson belongs to the **Tries and String Indexes** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds data structure foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; it also teaches invariants, operations, and time/space complexity to choose the right structure. This lesson focuses on **enumerating keys by prefix and supporting search suggestions**, from basic traversal to ranking suggestions and handling Unicode text.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao Trie phù hợp với truy vấn tiền tố.
-2. Phân biệt việc một đường đi tồn tại với việc một khóa hoàn chỉnh tồn tại.
-3. Tìm nút đại diện cho tiền tố và liệt kê tất cả khóa hoàn chỉnh trong cây con đó.
-4. Duyệt các nhánh theo thứ tự từ điển và giới hạn số kết quả trả về.
-5. Phân tích chi phí theo độ dài tiền tố, số nút được duyệt và kích thước kết quả.
-6. Phân biệt autocomplete theo thứ tự từ điển với gợi ý xếp hạng theo mức độ phổ biến hoặc điểm liên quan.
-7. Thiết kế top-k suggestions, cache kết quả và xử lý cập nhật điểm xếp hạng.
-8. Xử lý hoa/thường, dấu tiếng Việt và Unicode normalization một cách nhất quán.
-9. Cài đặt các thao tác tìm kiếm, liệt kê, gợi ý và xóa khóa trong Trie.
-10. Chọn giữa Trie, hash table, quét tuyến tính và các biến thể như radix trie theo workload.
+1. Explain why Tries fit prefix queries well.
+2. Distinguish an existing path from an existing complete key.
+3. Locate the node representing a prefix and enumerate all complete keys in that subtree.
+4. Traverse branches in lexicographical order and limit the number of returned results.
+5. Analyze costs in terms of prefix length, visited node count, and result size.
+6. Distinguish lexicographical autocomplete from suggestions ranked by popularity or relevance score.
+7. Design top-k suggestions, cache results, and handle ranking score updates.
+8. Handle letter case, Vietnamese diacritics, and Unicode normalization consistently.
+9. Implement search, enumeration, suggestion, and key deletion operations in a Trie.
+10. Choose among Tries, hash tables, linear scans, and variants like radix tries based on workload.
 
-## 2. Trie chia sẻ các tiền tố chung
+## 2. Tries Share Common Prefixes
 
-Trong Trie, mỗi cạnh đại diện cho một ký tự (hoặc một đơn vị ký tự do ứng dụng chọn). Đường đi từ root tới một nút biểu diễn một tiền tố.
+In a Trie, each edge represents one character (or a character unit chosen by the application). The path from the root to a node represents a prefix.
 
-Ví dụ lưu các từ:
+Example storing the words:
 
 - `car`
 - `cart`
@@ -33,7 +33,7 @@ Ví dụ lưu các từ:
 - `cat`
 - `dog`
 
-Trie có thể được hình dung:
+The Trie can be visualized as:
 
 ```text
 root
@@ -47,72 +47,72 @@ root
      └─ o
          └─ g*
 
-* = nút đánh dấu kết thúc một khóa hoàn chỉnh
+* = node marking the end of a complete key
 ```
 
-Các từ `car`, `cart`, `care` dùng chung đường đi `c → a → r`. Mỗi nút không cần lưu toàn bộ chuỗi tiền tố; nó chỉ lưu các cạnh con và metadata cần thiết.
+The words `car`, `cart`, and `care` share the path `c → a → r`. Each node does not need to store the full prefix string; it only stores child edges and necessary metadata.
 
-### Vì sao cấu trúc này hữu ích?
+### Why Is This Structure Useful?
 
-Nếu có `N` khóa và tổng cộng `L` ký tự, Trie có tối đa `O(L)` nút (bỏ qua root và các chi tiết nén). Một truy vấn tiền tố dài `p` đi theo tối đa `p` cạnh, không cần so sánh tiền tố với từng khóa trong tập dữ liệu.
+With `N` keys and `L` total characters, the Trie has at most `O(L)` nodes (ignoring the root and compression details). A prefix query of length `p` follows at most `p` edges, without comparing the prefix against every key in the dataset.
 
-Sau khi tới nút tiền tố, cây con của nút đó chứa đúng các khóa có tiền tố tương ứng, miễn là khóa và truy vấn được chuẩn hóa theo cùng một quy tắc.
+Once the prefix node is reached, its subtree contains precisely the keys with that prefix, provided keys and queries are normalized by the same rule.
 
-## 3. Nút tồn tại không đồng nghĩa khóa hoàn chỉnh tồn tại
+## 3. An Existing Node Does Not Imply a Complete Key Exists
 
-Đây là bất biến quan trọng nhất khi liệt kê khóa.
+This is the single most important invariant when enumerating keys.
 
-Với các khóa `car` và `cart`, đường đi `c → a → r` tồn tại. Nhưng nút `r` vừa là:
+With keys `car` and `cart`, the path `c → a → r` exists. Yet node `r` is both:
 
-- Kết thúc khóa `car`.
-- Tiền tố của khóa dài hơn `cart`.
+- The end of key `car`.
+- A prefix of the longer key `cart`.
 
-Nếu Trie chỉ kiểm tra nút có tồn tại, truy vấn `car` sẽ trả `true` ngay cả khi `car` chưa được insert nhưng `cart` đã tồn tại.
+If the Trie only checked whether the node exists, querying `car` would return `true` even if `car` was never inserted while `cart` was.
 
-Do đó, mỗi nút cần một cờ như:
+Hence each node needs a flag such as:
 
-- `is_word`: nút này đánh dấu kết thúc một khóa hoàn chỉnh.
-- `terminal`: một tên khác cho cùng ý nghĩa.
+- `is_word`: this node marks the end of a complete key.
+- `terminal`: another name with the same meaning.
 
-Ví dụ:
+Example:
 
 ```text
-Khóa đã insert: "cart"
+Inserted key: "cart"
 
 root → c → a → r → t*
 
-Tìm tiền tố "car":
-  đường đi tồn tại
-  nhưng nếu không insert "car", nút r không terminal
+Search prefix "car":
+  path exists
+  but without inserting "car", node r is not terminal
 
-Tìm khóa hoàn chỉnh "car":
-  kết quả false
+Search complete key "car":
+  result false
 ```
 
-Khi liệt kê khóa bắt đầu bằng `car`, thuật toán phải:
+When enumerating keys starting with `car`, the algorithm must:
 
-1. Tìm được nút `car`.
-2. Thêm `car` vào kết quả chỉ khi nút đó có `is_word=true`.
-3. Tiếp tục duyệt các con để tìm `cart`, `care`, ...
+1. Find the `car` node.
+2. Add `car` to the results only if that node has `is_word=true`.
+3. Continue traversing children to find `cart`, `care`, ...
 
-Không được mặc định mọi nút tiền tố đều là một từ.
+Do not assume every prefix node is a word.
 
-## 4. Hai bước của truy vấn tiền tố
+## 4. Two Steps of a Prefix Query
 
-Một truy vấn `keys_with_prefix(prefix)` gồm hai giai đoạn:
+A `keys_with_prefix(prefix)` query has two phases:
 
-**Bước A — Đi tới nút tiền tố**
+**Step A — Walk to the Prefix Node**
 
-- Bắt đầu từ root.
-- Với từng ký tự trong tiền tố, tìm cạnh con tương ứng.
-- Nếu thiếu cạnh ở bất kỳ vị trí nào, không có khóa nào khớp.
+- Start from the root.
+- For each character in the prefix, find the corresponding child edge.
+- If an edge is missing at any position, no keys match.
 
-**Bước B — Duyệt cây con**
+**Step B — Traverse the Subtree**
 
-- Bắt đầu tại nút tiền tố.
-- Nếu nút hiện tại là terminal, đưa khóa hoàn chỉnh vào kết quả.
-- Duyệt tiếp các con để tìm những khóa dài hơn.
-- Dừng khi đã đủ giới hạn kết quả nếu API có `limit`.
+- Start at the prefix node.
+- If the current node is terminal, add the complete key to results.
+- Continue visiting children to find longer keys.
+- Stop once the result limit is reached if the API specifies `limit`.
 
 ```text
 keys_with_prefix(prefix):
@@ -125,17 +125,17 @@ keys_with_prefix(prefix):
     return results
 ```
 
-Điểm quan trọng: giai đoạn đầu chỉ tìm vị trí. Giai đoạn sau mới tìm các khóa hoàn chỉnh nằm trong cây con.
+Key point: the first phase only locates the position. The second phase actually finds complete keys inside the subtree.
 
-## 5. Liệt kê theo thứ tự từ điển
+## 5. Lexicographical Enumeration
 
-Nếu muốn kết quả theo thứ tự từ điển, duyệt các cạnh con theo thứ tự ký tự tăng dần. Tại mỗi nút:
+If results are desired in lexicographical order, traverse child edges in ascending character order. At each node:
 
-1. Ghi nhận khóa hiện tại nếu nút terminal.
-2. Sắp xếp hoặc lấy danh sách con theo thứ tự comparator.
-3. Duyệt từng cây con theo thứ tự đó.
+1. Record the current key if the node is terminal.
+2. Sort or retrieve the list of children in comparator order.
+3. Traverse each subtree in that order.
 
-Ví dụ với các khóa `car`, `care`, `cart`, `cat`, thứ tự tăng dần là:
+For example, with keys `car`, `care`, `cart`, `cat`, ascending order is:
 
 ```text
 car
@@ -144,22 +144,22 @@ cart
 cat
 ```
 
-Với một Trie có child map là hash map, thứ tự lặp qua children thường không phải hợp đồng từ điển. Cần sắp xếp các nhãn cạnh khi duyệt hoặc dùng cấu trúc con đã duy trì thứ tự.
+In a Trie whose child map is a hash map, iteration order over `children` is generally not a lexicographical contract. Edge labels must be sorted during traversal or an ordered child structure must be used.
 
-### Thứ tự từ điển nào?
+### Which Lexicographical Order?
 
-“Từ điển” có thể có nhiều ý nghĩa:
+"Lexicographical" can mean several things:
 
-- Thứ tự code point Unicode.
-- Thứ tự byte sau encoding.
-- Thứ tự theo locale/ngôn ngữ, có quy tắc dấu và ký tự riêng.
-- Thứ tự do comparator của ứng dụng quy định.
+- Unicode code point order.
+- Post-encoding byte order.
+- Locale/language order, with specific accent and character rules.
+- Order defined by an application comparator.
 
-Ví dụ Python `sorted()` so sánh chuỗi theo thứ tự Unicode code point. Đây không nhất thiết là thứ tự tra từ điển tiếng Việt mà người dùng mong đợi. Nếu giao diện cần sắp xếp tiếng Việt theo quy tắc ngôn ngữ, hãy dùng collation phù hợp; đừng mặc định thứ tự code point là thứ tự locale.
+For instance, Python's `sorted()` compares strings by Unicode code point order. This is not necessarily the Vietnamese dictionary order users expect. If a UI needs Vietnamese sorting by linguistic rules, use an appropriate collation; do not assume code point order equals locale order.
 
-## 6. DFS để liệt kê khóa
+## 6. DFS to Enumerate Keys
 
-Một cách đơn giản là duyệt DFS từ nút tiền tố. Có thể truyền phần chuỗi đã xây dựng trong quá trình đi xuống:
+A simple approach is DFS from the prefix node, passing the accumulated string down:
 
 ```text
 COLLECT(node, path, results):
@@ -170,202 +170,202 @@ COLLECT(node, path, results):
         COLLECT(node.children[ch], path + ch, results)
 ```
 
-Với mỗi nút terminal, `path` là một khóa hoàn chỉnh. Trie không cần lưu lại toàn bộ đường đi trong mỗi node; chuỗi có thể được dựng khi duyệt.
+At each terminal node, `path` is a complete key. The Trie does not have to store the full path in every node; the string can be built during traversal.
 
-### Dùng buffer để tránh tạo quá nhiều chuỗi trung gian
+### Using a Buffer to Avoid Creating Excessive Intermediate Strings
 
-Trong ngôn ngữ mà phép nối chuỗi tạo chuỗi mới, `path + ch` có thể sao chép nội dung đường đi ở mỗi bước. Với khóa dài hoặc nhiều nút, điều này làm tăng chi phí.
+In languages where string concatenation allocates a new string, `path + ch` can copy path contents at every step. For long keys or many nodes, this increases cost.
 
-Một cách khác:
+An alternative:
 
-1. Dùng một buffer ký tự có thể thêm/xóa ở cuối.
-2. Khi đi xuống, append ký tự cạnh.
-3. Khi quay lui, pop ký tự vừa thêm.
-4. Khi gặp terminal, nối buffer thành chuỗi kết quả.
+1. Use a character buffer that supports appending/removing at the end.
+2. When descending, append the edge character.
+3. When backtracking, pop the character just added.
+4. Upon hitting a terminal node, join the buffer into a result string.
 
-Như vậy chỉ tạo chuỗi hoàn chỉnh khi thực sự cần xuất kết quả.
+This constructs complete strings only when actually emitting results.
 
-## 7. Độ phức tạp của tìm và liệt kê theo tiền tố
+## 7. Complexity of Prefix Lookup and Enumeration
 
-Đặt:
+Let:
 
-- `p`: độ dài tiền tố sau chuẩn hóa.
-- `V_p`: số nút trong cây con được thuật toán thực sự thăm.
-- `R`: số khóa được trả về.
-- `S`: tổng độ dài của các chuỗi kết quả.
-- `d(v)`: số cạnh con của nút `v`.
+- `p`: normalized prefix length.
+- `V_p`: number of nodes in the subtree actually visited by the algorithm.
+- `R`: number of keys returned.
+- `S`: total length of result strings.
+- `d(v)`: number of child edges of node `v`.
 
-Với child map hỗ trợ tra cạnh trung bình `O(1)`:
+With a child map supporting `O(1)` average edge lookup:
 
-| Công việc | Chi phí |
+| Task | Cost |
 |---|---:|
-| Đi tới nút tiền tố | `O(p)` trung bình |
-| DFS không sắp xếp children | `O(V_p)` |
-| Tạo chuỗi kết quả | `O(S)` ký tự được xuất |
-| Tổng liệt kê không sắp xếp | `O(p + V_p + S)` |
+| Walk to prefix node | `O(p)` average |
+| DFS without sorting children | `O(V_p)` |
+| Construct result strings | `O(S)` characters emitted |
+| Total unsorted enumeration | `O(p + V_p + S)` |
 
-Nếu cần sắp xếp children tại mỗi nút trong quá trình duyệt, chi phí thêm là:
+If children must be sorted at every node during traversal, the added cost is:
 
 \[
 O\left(\sum_{v\ \mathrm{visited}} d(v)\log d(v)\right).
 \]
 
-Vì vậy, với child map không có thứ tự và cần output từ điển, không nên luôn viết tổng chi phí đơn giản là `O(p + V_p + S)` mà bỏ qua việc sắp xếp.
+Therefore, with an unordered child map and lexicographical output required, do not always write total cost simply as `O(p + V_p + S)` while omitting the sorting cost.
 
-Nếu alphabet có kích thước cố định nhỏ `Σ` và mỗi nút dùng mảng con có thứ tự, có thể xem việc duyệt tất cả cạnh là `O(Σ V_p)`; khi `Σ` là hằng số, cận là `O(V_p)`, đổi lại mỗi nút có thể tốn `O(Σ)` bộ nhớ.
+If the alphabet has a small fixed size `Σ` and each node uses an ordered child array, scanning all edges can be `O(Σ V_p)`; when `Σ` is constant, the bound is `O(V_p)`, at the cost of `O(Σ)` memory per node.
 
-### Vì sao không thể chỉ nói O(p)?
+### Why Can We Not Just Say O(p)?
 
-`O(p)` chỉ là chi phí tìm nút tiền tố. Nếu tiền tố `a` khớp với một triệu khóa, muốn trả tất cả khóa thì thuật toán phải đọc/duyệt phần dữ liệu tương ứng và xuất kết quả. Chi phí liệt kê phụ thuộc kích thước cây con và tổng kích thước kết quả.
+`O(p)` is only the cost of finding the prefix node. If prefix `a` matches a million keys, returning all of them requires traversing the corresponding subtree and emitting the output. Enumeration cost depends on subtree size and total output size.
 
-## 8. Giới hạn kết quả với limit
+## 8. Limiting Results with limit
 
-Trong autocomplete, giao diện thường chỉ cần vài gợi ý đầu tiên. API có thể nhận:
+In autocomplete, UIs typically need only the first few suggestions. The API can accept:
 
 ```text
 keys_with_prefix(prefix, limit=10)
 ```
 
-DFS dừng ngay khi đã thu thập đủ `limit` khóa. Điều này tránh duyệt toàn bộ cây con nếu có rất nhiều kết quả.
+DFS stops as soon as `limit` keys have been collected. This avoids traversing the entire subtree when there are many matches.
 
-Tuy nhiên:
+However:
 
-- Nếu duyệt từ điển, thuật toán vẫn phải đi theo các nhánh trước đó để biết đâu là kết quả đầu tiên.
-- Nếu dùng thứ tự không xác định, kết quả đầu tiên có thể thay đổi giữa các lần gọi.
-- Nếu cần top-k theo điểm phổ biến, DFS từ điển có thể phải duyệt gần như toàn bộ cây con trước khi biết những khóa có điểm cao nhất.
+- If traversing lexicographically, the algorithm still must visit earlier branches in order to know which results come first.
+- If using an unspecified order, the first results may vary across calls.
+- If top-k by popularity score is needed, lexicographical DFS might have to visit nearly the entire subtree before knowing which keys score highest.
 
-`limit` giảm công việc khi có thể dừng sớm, nhưng không tự động biến truy vấn thành `O(p + limit)`.
+`limit` reduces work when early stopping is possible, yet does not automatically turn the query into `O(p + limit)`.
 
-## 9. Prefix search và autocomplete khác nhau
+## 9. Prefix Search vs. Autocomplete
 
-Hai chức năng liên quan nhưng không giống nhau:
+Two related features are not identical:
 
-| Chức năng | Câu hỏi | Kết quả |
+| Feature | Question | Output |
 |---|---|---|
-| Prefix search | Có khóa nào bắt đầu bằng tiền tố này? | Boolean hoặc danh sách |
-| Prefix enumeration | Những khóa hoàn chỉnh nào bắt đầu bằng tiền tố? | Danh sách khóa |
-| Autocomplete | Nên gợi ý khóa nào tiếp theo? | Một số gợi ý được chọn |
-| Ranked autocomplete | Gợi ý nào có điểm liên quan cao nhất? | Top-k theo score/ranking |
+| Prefix search | Is there any key starting with this prefix? | Boolean or list |
+| Prefix enumeration | Which complete keys start with this prefix? | List of keys |
+| Autocomplete | Which keys should be suggested next? | Selected suggestions |
+| Ranked autocomplete | Which suggestions have the highest relevance score? | Top-k by score/ranking |
 
-Trie giải quyết tốt việc tìm cây con theo tiền tố. Nhưng **xếp hạng gợi ý** cần thêm metadata hoặc một bước ranking.
+Tries excel at finding the prefix subtree. However, **ranking suggestions** requires additional metadata or a ranking step.
 
-Ví dụ:
+Example:
 
 ```text
 Prefix = "ca"
 
-Các khóa khớp:
+Matching keys:
   camera       popularity = 90
   calendar     popularity = 75
   cafe         popularity = 98
   camping      popularity = 30
 
-Thứ tự từ điển:
+Lexicographical order:
   cafe, calendar, camera, camping
 
-Top theo popularity:
+Top by popularity:
   cafe, camera, calendar
 ```
 
-Một truy vấn prefix có thể trả nhiều khóa đúng nhưng chưa chắc là những gợi ý hữu ích nhất.
+A prefix query may return many valid keys that are not the most useful suggestions.
 
-## 10. Xếp hạng gợi ý theo điểm
+## 10. Ranking Suggestions by Score
 
-Mỗi khóa có thể gắn một score:
+Each key can carry a score:
 
-- Số lượt tìm kiếm.
-- Tần suất chọn trong lịch sử.
-- Mức độ phổ biến theo thời gian.
-- Điểm liên quan từ mô hình xếp hạng.
-- Điểm cá nhân hóa theo người dùng (nếu sản phẩm cho phép).
+- Search count.
+- Historical selection frequency.
+- Time-decayed popularity.
+- Relevance score from a ranking model.
+- Personalized score per user (if product policy permits).
 
-Một baseline:
+A baseline:
 
-1. Tìm nút prefix.
-2. Duyệt toàn bộ khóa hoàn chỉnh trong cây con.
-3. Lấy score của mỗi khóa.
-4. Sắp xếp giảm dần theo score.
-5. Trả `k` khóa đầu.
+1. Find the prefix node.
+2. Traverse all complete keys in the subtree.
+3. Retrieve each key's score.
+4. Sort descending by score.
+5. Return the top `k` keys.
 
-Nếu có `R` khóa khớp, chi phí ranking bằng sort toàn bộ là:
+If `R` keys match, ranking by full sort costs:
 
 \[
 O(R\log R)
 \]
 
-chưa tính chi phí duyệt và tạo kết quả.
+excluding traversal and result construction costs.
 
-Nếu chỉ cần top-k với `k` nhỏ, có thể dùng min-heap kích thước `k` để giữ những score lớn nhất:
+If only top-k with small `k` is needed, a min-heap of size `k` can retain the largest scores:
 
 \[
 O(R\log k)
 \]
 
-thay vì sort toàn bộ `R` phần tử. Nhưng cách này vẫn phải duyệt tất cả `R` khóa khớp.
+instead of sorting all `R` items. Still, this approach must traverse all `R` matching keys.
 
-Tie-break nên được định nghĩa rõ, ví dụ:
+Tie-breaking should be clearly defined, for example:
 
-1. Score cao hơn trước.
-2. Nếu score bằng nhau, khóa theo collation đã chọn.
-3. Nếu vẫn bằng nhau, dùng ID ổn định.
+1. Higher score first.
+2. If scores tie, key order under the chosen collation.
+3. If still tied, use a stable ID.
 
-## 11. Tối ưu top-k bằng metadata ở mỗi node
+## 11. Optimizing Top-k with Per-Node Metadata
 
-Nếu ứng dụng gọi autocomplete liên tục và score thay đổi ít, có thể lưu tại mỗi node một danh sách `top_k` khóa tốt nhất trong cây con.
+If the application calls autocomplete continuously and scores change infrequently, each node can store a `top_k` list of the best keys in its subtree.
 
-Khi truy vấn:
+On query:
 
-1. Đi tới nút prefix trong `O(p)`.
-2. Đọc danh sách `top_k` đã cache.
-3. Trả kết quả trong `O(k)` hoặc chi phí sao chép tương ứng.
+1. Walk to the prefix node in `O(p)`.
+2. Read the cached `top_k` list.
+3. Return results in `O(k)` or the corresponding copy cost.
 
-Đổi lại, khi insert, delete hoặc score thay đổi:
+In return, on insert, delete, or score change:
 
-- Phải cập nhật metadata ở nút terminal.
-- Lan truyền thay đổi lên các ancestor.
-- Có thể phải hợp nhất danh sách top-k từ các nhánh con.
+- Update metadata at the terminal node.
+- Propagate changes up to ancestors.
+- Potentially merge top-k lists from child branches.
 
-Nếu mỗi node lưu `k` khóa, bộ nhớ bổ sung có thể tăng tới `O(kV)` với `V` là số node Trie. Vì vậy cache top-k đổi bộ nhớ và chi phí cập nhật để lấy truy vấn nhanh hơn.
+If every node stores `k` keys, extra memory can grow up to `O(kV)` where `V` is the Trie node count. Thus caching top-k trades memory and update cost for faster queries.
 
-### Lưu max-score để pruning
+### Storing max-score for Pruning
 
-Một biến thể chỉ lưu `max_score` của mọi khóa trong cây con:
+A variant stores only `max_score` across all keys in the subtree:
 
-- Nếu `max_score` của một nhánh thấp hơn score của ứng viên thứ k hiện tại, có thể bỏ qua nhánh đó.
-- Nếu nhánh có score tối đa cao, cần thăm để xác định khóa cụ thể.
+- If a branch's `max_score` is lower than the score of the current k-th best candidate, that branch can be skipped.
+- If a branch has a high maximum score, visit it to find the specific keys.
 
-Cách này hỗ trợ branch-and-bound. Hiệu quả phụ thuộc score distribution và độ chặt của cận; trường hợp xấu vẫn có thể phải thăm toàn bộ cây con.
+This supports branch-and-bound. Effectiveness depends on score distribution and bound tightness; worst case may still visit the entire subtree.
 
-## 12. Cập nhật score và cache
+## 12. Updating Scores and Cache
 
-Nếu score của một khóa thay đổi, metadata top-k hoặc max-score trên đường từ terminal về root có thể bị lỗi thời.
+If a key's score changes, `top_k` or `max_score` metadata along the path from terminal to root may become stale.
 
-Các chiến lược:
+Strategies:
 
-- **Eager update:** cập nhật ngay các ancestor liên quan. Kết quả truy vấn luôn mới nhưng thao tác cập nhật có thể tốn `O(p × k)` nếu mỗi node giữ top-k.
-- **Lazy recomputation:** đánh dấu cache stale, tính lại khi truy vấn tới nhánh. Truy vấn đầu sau cập nhật có thể chậm.
-- **Batch rebuild:** gom nhiều cập nhật rồi dựng lại chỉ mục theo lịch. Phù hợp khi score cập nhật theo lô.
-- **Versioned cache:** lưu version để biết metadata có còn hợp lệ không.
+- **Eager update:** immediately update affected ancestors. Query results are always fresh, though updates can cost `O(p × k)` if each node holds top-k.
+- **Lazy recomputation:** mark cache stale, recompute when a branch is queried. The first query after an update may be slower.
+- **Batch rebuild:** collect multiple updates and rebuild the index on a schedule. Fits batch score updates.
+- **Versioned cache:** store a version to detect whether metadata is still valid.
 
-Không nên cập nhật score của terminal mà quên cập nhật các metadata dùng để prune; khi đó thuật toán có thể bỏ qua nhánh chứa kết quả thực sự tốt.
+Do not update a terminal's score while forgetting to update metadata used for pruning; otherwise the algorithm could skip branches containing genuinely top-scoring results.
 
-## 13. Unicode và tiếng Việt: chuẩn hóa trước khi đi vào Trie
+## 13. Unicode and Vietnamese: Normalize Before Entering the Trie
 
-Chuỗi Unicode có thể biểu diễn cùng một văn bản bằng nhiều dãy code point. Ví dụ chữ `é` có thể là:
+Unicode strings can represent the same text using multiple code point sequences. For example, `é` can be:
 
-- Một code point dựng sẵn `U+00E9`.
-- Chữ `e` cộng dấu sắc kết hợp `U+0065 U+0301`.
+- One precomposed code point `U+00E9`.
+- Letter `e` plus combining acute accent `U+0065 U+0301`.
 
-Hai chuỗi có thể nhìn giống nhau nhưng so sánh code point trực tiếp lại khác. Tiếng Việt có nhiều nguyên âm và dấu kết hợp, nên đây là vấn đề thực tế.
+Two strings can look identical yet differ under direct code point comparison. Vietnamese has many vowels and combining diacritics, making this a practical concern.
 
-Một quy trình thường dùng:
+A common pipeline:
 
-1. Chuẩn hóa Unicode về NFC.
-2. Áp dụng `casefold()` nếu tìm kiếm không phân biệt hoa/thường.
-3. Chuẩn hóa NFC lần nữa sau case folding.
-4. Dùng cùng hàm chuẩn hóa cho insert, search, prefix và delete.
+1. Normalize Unicode to NFC.
+2. Apply `casefold()` if lookup is case-insensitive.
+3. Normalize NFC again after case folding.
+4. Use the exact same normalization function for insert, search, prefix, and delete.
 
-Ví dụ:
+Example:
 
 ```python
 import unicodedata
@@ -377,31 +377,31 @@ def normalize_key(text):
     return unicodedata.normalize("NFC", text)
 ```
 
-Nếu chỉ chuẩn hóa lúc insert nhưng quên chuẩn hóa prefix query, người dùng có thể không tìm thấy khóa dù ký tự hiển thị giống nhau.
+If you normalize only on insert and forget to normalize prefix queries, users may fail to find keys even though visible characters look identical.
 
-### Có nên bỏ dấu tiếng Việt không?
+### Should Vietnamese Diacritics Be Stripped?
 
-Đây là quyết định sản phẩm, không phải quy tắc bắt buộc của Trie.
+This is a product decision, not a mandatory Trie rule.
 
-- Nếu muốn tìm chính xác dấu, giữ nguyên dấu sau NFC.
-- Nếu muốn truy vấn không dấu, cần một hàm bỏ dấu riêng và phải chấp nhận khả năng nhiều từ khác nhau trở thành cùng khóa.
-- Có thể duy trì nhiều chỉ mục: một Trie chính xác và một chỉ mục phụ không dấu.
+- If exact accent matching is wanted, keep accents after NFC.
+- If accent-insensitive querying is wanted, use a separate accent-stripping function and accept that different words may collapse into the same key.
+- Multiple indexes can be maintained: one exact Trie and one secondary accent-stripped index.
 
-Ví dụ `ma`, `má`, `mà`, `mả`, `mã`, `mạ` là các chuỗi khác nhau nếu giữ dấu. Bỏ dấu sẽ làm chúng va vào cùng một dạng chuẩn hóa; khi đó cần lưu danh sách khóa gốc cho một khóa phụ.
+For example, `ma`, `má`, `mà`, `mả`, `mã`, and `mạ` are distinct strings when keeping accents. Stripping accents collapses them into the same normalized form; you then need to store a list of original keys per secondary key.
 
-### Code point không phải grapheme cluster
+### Code Points Are Not Grapheme Clusters
 
-Một ký tự người dùng nhìn thấy có thể gồm nhiều code point. Trie theo Python `str` đi theo code point, không nhất thiết đi theo grapheme cluster. Với thao tác tiền tố chính xác trên chuỗi đã normalize, cách này thường đủ. Nếu UI cắt chuỗi theo ký tự hiển thị, cần dùng thư viện xử lý grapheme để tránh cắt giữa ký tự cơ sở và dấu kết hợp.
+A character seen by a user can consist of multiple code points. A Trie on Python `str` steps by code point, not necessarily by grapheme cluster. For exact prefix operations on normalized strings, this is usually adequate. If the UI slices strings by visible characters, use a grapheme-handling library to avoid splitting between a base character and a combining mark.
 
-## 14. Cài đặt Trie hỗ trợ prefix enumeration bằng Python
+## 14. Python Trie Implementation Supporting Prefix Enumeration
 
-Ví dụ sau:
+The following example:
 
-- Dùng dictionary để lưu các cạnh con.
-- Dùng `is_word` để phân biệt khóa hoàn chỉnh với tiền tố.
-- Chuẩn hóa NFC và casefold nhất quán.
-- Hỗ trợ `insert`, `contains`, `has_prefix`, `keys_with_prefix` và `delete`.
-- Trả kết quả theo thứ tự code point của khóa đã chuẩn hóa.
+- Uses a dictionary to store child edges.
+- Uses `is_word` to distinguish complete keys from prefixes.
+- Normalizes with NFC and casefold consistently.
+- Supports `insert`, `contains`, `has_prefix`, `keys_with_prefix`, and `delete`.
+- Returns results in code point order of normalized keys.
 
 ```python
 import unicodedata
@@ -442,7 +442,7 @@ class Trie:
             node = node.children.setdefault(ch, TrieNode())
 
         node.is_word = True
-        # Giữ cách viết gốc để hiển thị; khóa so sánh vẫn là normalized.
+        # Keep original spelling for display; comparison key remains normalized.
         node.display_key = key
 
     def contains(self, key):
@@ -455,7 +455,7 @@ class Trie:
         if not isinstance(prefix, str):
             return False
         node = self._find_node(self.normalize(prefix))
-        # Prefix rỗng chỉ khớp khi Trie có ít nhất một khóa.
+        # Empty prefix matches only when the Trie has at least one key.
         return node is not None and (node.is_word or bool(node.children))
 
     def keys_with_prefix(self, prefix, limit=None):
@@ -511,7 +511,7 @@ class Trie:
         node.is_word = False
         node.display_key = None
 
-        # Chỉ prune node không còn terminal và không còn con.
+        # Prune only nodes that are no longer terminal and have no children.
         for parent, ch, child in reversed(path):
             if child.is_word or child.children:
                 break
@@ -520,7 +520,7 @@ class Trie:
         return True
 ```
 
-### Ví dụ sử dụng
+### Usage Example
 
 ```python
 trie = Trie()
@@ -531,7 +531,7 @@ print(trie.contains("car"))             # True
 print(trie.contains("ca"))              # False
 print(trie.has_prefix("ca"))            # True
 print(trie.keys_with_prefix("car"))     # ['car', 'care', 'cart']
-print(trie.keys_with_prefix("ca", 2))   # Hai khóa đầu theo thứ tự
+print(trie.keys_with_prefix("ca", 2))   # First two keys in order
 print(trie.keys_with_prefix("z"))       # []
 
 trie.delete("car")
@@ -540,203 +540,203 @@ print(trie.contains("cart"))            # True
 print(trie.keys_with_prefix("car"))     # ['care', 'cart']
 ```
 
-Trong code này, nếu insert hai cách viết có cùng dạng sau NFC và casefold, node terminal sẽ giữ cách viết được insert sau cùng. Nếu sản phẩm cần giữ nhiều biến thể hiển thị, hãy lưu một tập alias hoặc danh sách bản ghi tại terminal thay vì một `display_key`.
+In this code, if two spellings share the same form after NFC and casefold, the terminal node retains the most recently inserted spelling. If the product needs to keep multiple display variants, store an alias set or record list at the terminal node rather than a single `display_key`.
 
-Ví dụ dùng DFS đệ quy để dễ đọc. Với khóa cực dài có thể vượt giới hạn đệ quy của runtime, nên chuyển sang stack tường minh. Bộ nhớ phụ của Trie tỷ lệ với số node và cạnh; nếu có `V` node và `E=V−1` cạnh, phần cấu trúc là `O(V)`, chưa tính dung lượng chuỗi hiển thị, score và metadata cache.
+The example uses recursive DFS for readability. For extremely long keys that could exceed the runtime's recursion limit, switch to an explicit stack. Auxiliary space of the Trie is proportional to node and edge counts; with `V` nodes and `E=V−1` edges, structural space is `O(V)`, excluding display strings, scores, and cache metadata.
 
-## 15. Kiểm tra các trường hợp biên
+## 15. Testing Edge Cases
 
-Một bộ kiểm tra cho prefix enumeration nên có:
+A test suite for prefix enumeration should include:
 
-| Trường hợp | Ví dụ | Kết quả mong đợi |
+| Case | Example | Expected Result |
 |---|---|---|
-| Prefix khớp một khóa và các khóa dài hơn | `car`, `cart`, `care` | Trả cả ba |
-| Prefix là khóa nhưng không có khóa dài hơn | `dog` | Trả `dog` |
-| Prefix tồn tại nhưng không terminal | Có `cart`, chưa có `car` | Trả `cart`, không trả `car` |
-| Prefix không tồn tại | `zoo` | Danh sách rỗng |
-| Prefix rỗng | `""` | Trả mọi khóa nếu API quy định hỗ trợ |
-| Limit bằng 0 | `limit=0` | Danh sách rỗng |
-| Limit lớn hơn số kết quả | `limit=100` | Trả tất cả kết quả |
-| Khóa trùng sau normalization | `Café`, `café` | Cùng một khóa chuẩn hóa theo chính sách |
-| Khác dấu tiếng Việt | `ma`, `má` | Khác khóa nếu không bỏ dấu |
-| Xóa khóa cũng là prefix | Xóa `car`, vẫn có `cart` | Giữ các node cần cho `cart` |
-| Xóa khóa cuối của nhánh | Xóa `dog`, không còn khóa `d...` | Prune nhánh không còn dùng |
-| Nhiều kết quả trùng score | Các từ cùng popularity | Tie-break ổn định theo hợp đồng |
+| Prefix matches a key and longer keys | `car`, `cart`, `care` | Returns all three |
+| Prefix is a key with no longer keys | `dog` | Returns `dog` |
+| Prefix exists but is non-terminal | Has `cart`, not `car` | Returns `cart`, not `car` |
+| Prefix does not exist | `zoo` | Empty list |
+| Empty prefix | `""` | Returns all keys if specified by the API |
+| Limit equals 0 | `limit=0` | Empty list |
+| Limit larger than match count | `limit=100` | Returns all matches |
+| Duplicate keys after normalization | `Café`, `café` | Same normalized key per policy |
+| Different Vietnamese accents | `ma`, `má` | Different keys if accents are kept |
+| Deleting a key that is also a prefix | Delete `car`, `cart` remains | Keeps nodes needed for `cart` |
+| Deleting the last key of a branch | Delete `dog`, no `d...` keys left | Prunes unused branch |
+| Multiple results with tied scores | Words with equal popularity | Deterministic tie-break per contract |
 
-## 16. Xóa khóa và prune nhánh
+## 16. Deleting Keys and Pruning Branches
 
-Khi xóa một khóa, không được xóa toàn bộ đường đi nếu đường đó còn đại diện cho khóa khác.
+When deleting a key, do not remove the entire path if that path still represents another key.
 
-Ví dụ:
+Example:
 
 ```text
-Đã lưu: "car", "cart", "care"
+Stored: "car", "cart", "care"
 
           c → a → r*
                   ├→ t*
                   └→ e*
 
-Xóa "car":
+Delete "car":
           c → a → r
                   ├→ t*
                   └→ e*
 
-Nút r vẫn cần vì còn cart và care.
+Node r is still needed because cart and care remain.
 ```
 
-Chỉ xóa ngược từ terminal khi nút:
+Walk backward from the terminal node and delete only when the node:
 
-- Không còn đánh dấu kết thúc khóa.
-- Không còn child nào.
+- Is no longer marked end-of-key.
+- Has no remaining children.
 
-Quá trình prune có thể đi ngược tối đa độ dài khóa `L`, nên thời gian `O(L)` trung bình nếu child lookup là `O(1)`.
+Pruning can walk backward up to key length `L`, taking `O(L)` average time if child lookup is `O(1)`.
 
-Nếu terminal lưu score, alias hoặc metadata ranking, thao tác delete cũng phải cập nhật những metadata đó ở các ancestor.
+If terminal nodes store scores, aliases, or ranking metadata, `delete` must also update that metadata on ancestors.
 
-## 17. Trie và các cấu trúc khác cho prefix search
+## 17. Tries vs. Other Structures for Prefix Search
 
-| Cấu trúc | Tìm khóa chính xác | Tìm theo prefix | Liệt kê prefix | Ghi chú |
+| Structure | Exact Key Lookup | Prefix Lookup | Prefix Enumeration | Notes |
 |---|---:|---:|---:|---|
-| Hash table | Trung bình `O(L)` với hash chuỗi | Thường phải quét khóa | `O(N)` cộng chi phí so sánh/xuất | Tốt cho exact lookup |
-| Mảng khóa đã sort | `O(log N)` lần so sánh khóa, mỗi so sánh phụ thuộc độ dài | `O(log N)` để tìm cận đầu | Output-sensitive sau khi tìm range | Gọn, dễ dùng cho dữ liệu tĩnh |
-| Trie | `O(L)` trung bình theo cạnh | `O(L)` | Duyệt cây con phù hợp | Chia sẻ prefix |
-| Radix/compressed trie | Theo tổng độ dài nhãn cạnh được so sánh | Theo prefix và nhãn cạnh | Duyệt cây con | Ít node hơn |
-| Suffix array/index | Theo loại chỉ mục | Hỗ trợ các truy vấn chuỗi khác nhau | Phụ thuộc chỉ mục | Hợp tìm substring/suffix |
+| Hash table | Average `O(L)` for string hash | Usually must scan keys | `O(N)` plus compare/output cost | Good for exact lookup |
+| Sorted key array | `O(log N)` key comparisons, each length-dependent | `O(log N)` to find lower bound | Output-sensitive after finding range | Compact, easy for static data |
+| Trie | `O(L)` average along edges | `O(L)` | Traverse matching subtree | Shares prefixes |
+| Radix/compressed trie | Proportional to total compared edge label length | By prefix and edge label | Traverse subtree | Fewer nodes |
+| Suffix array/index | Depends on index type | Supports different string queries | Index-dependent | Fits substring/suffix search |
 
-`L` là độ dài khóa, `N` là số khóa. Mảng đã sắp xếp có thể tìm đoạn khóa theo prefix bằng hai phép binary search trên comparator prefix-aware, rồi duyệt đoạn kết quả. Nếu dữ liệu ít thay đổi, cách này có thể tiết kiệm bộ nhớ hơn Trie.
+`L` is key length, `N` is key count. A sorted array can locate a prefix range with two binary searches using a prefix-aware comparator, then iterate the slice. If data rarely changes, this can save memory over a Trie.
 
-## 18. Radix trie và nén đường đi
+## 18. Radix Trie and Path Compression
 
-Trie cơ bản tạo một node cho mỗi ký tự. Với nhiều khóa dài có các đoạn ít phân nhánh, có thể nén một chuỗi cạnh liên tiếp thành một nhãn:
+A basic Trie creates one node per character. With many long keys having sparsely branching segments, consecutive single-child edges can be compressed into one label:
 
 ```text
-Trie thường:
+Regular Trie:
     c → a → t → a → l → o → g
 
 Radix trie:
     "catalog"
 ```
 
-Trong radix trie, cạnh có thể chứa cả chuỗi thay vì một ký tự. Khi tìm prefix, cần so khớp prefix với nhãn cạnh:
+In a radix trie, an edge can hold a whole string instead of a single character. When searching for a prefix, match the prefix against the edge label:
 
-- Nếu prefix kết thúc giữa một nhãn cạnh, cây con của cạnh đó vẫn là vùng chứa các khóa phù hợp.
-- Nếu ký tự không khớp, không có kết quả.
-- Nếu cần insert hoặc delete làm nhánh phân tách giữa nhãn, phải split/merge nhãn cạnh.
+- If the prefix ends in the middle of an edge label, that edge's subtree still contains the matching keys.
+- If a character mismatches, there are no results.
+- If insert or delete splits branches mid-label, edge labels must be split or merged.
 
-Radix trie giảm số node và pointer, nhưng logic prefix traversal phức tạp hơn.
+Radix tries reduce nodes and pointers, though prefix traversal logic is more complex.
 
-## 19. Pagination và truy vấn lớn
+## 19. Pagination and Large Queries
 
-Nếu một prefix khớp hàng trăm nghìn khóa, trả toàn bộ trong một request có thể tốn bộ nhớ và độ trễ lớn. API có thể hỗ trợ phân trang:
+If a prefix matches hundreds of thousands of keys, returning everything in one request can incur large memory and latency costs. The API can support pagination:
 
 ```text
 list(prefix, limit=20, cursor=...)
 ```
 
-Cursor nên đại diện cho vị trí tiếp tục trong thứ tự duyệt, ví dụ:
+A cursor should represent the continuation point in traversal order, such as:
 
-- Khóa cuối cùng đã trả về trong thứ tự comparator.
-- Một đường dẫn node và vị trí child tiếp theo (nếu cursor nội bộ được phép sống qua các request).
-- Một token chứa prefix, comparator version và khóa cuối.
+- The last returned key in comparator order.
+- A node path and next child position (if internal cursors may live across requests).
+- A token containing prefix, comparator version, and last key.
 
-Nếu dữ liệu thay đổi giữa các trang, kết quả có thể bị trùng hoặc bỏ sót. Cần chọn semantics:
+If data changes between pages, results may duplicate or skip items. Choose semantics explicitly:
 
-- Snapshot pagination: mọi trang nhìn cùng một phiên bản dữ liệu.
-- Live pagination: mỗi trang nhìn dữ liệu mới nhất, chấp nhận thay đổi vị trí.
+- Snapshot pagination: all pages see the same data version.
+- Live pagination: each page sees the latest data, accepting shifted positions.
 
-Với keyset pagination theo khóa cuối, cần comparator nhất quán và tie-break duy nhất để tránh mơ hồ.
+With keyset pagination by last key, a consistent comparator and unique tie-breaker are needed to avoid ambiguity.
 
-## 20. Những lỗi thường gặp
+## 20. Common Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 |---|---|---|
-| Xem node tồn tại là khóa đã tồn tại | Trả prefix chưa insert như một kết quả | Kiểm tra `is_word`/terminal |
-| Chỉ tìm nút prefix mà không DFS | Chỉ biết prefix tồn tại, không liệt kê khóa | Duyệt cây con tại nút prefix |
-| Duyệt children theo thứ tự hash map rồi tuyên bố kết quả từ điển | Thứ tự không được bảo đảm | Sort children hoặc duy trì child order |
-| Quên thêm chính prefix nếu nó terminal | Bỏ sót khóa bằng đúng prefix | Kiểm tra terminal tại node bắt đầu DFS |
-| Quét toàn bộ Trie cho mọi prefix | Mất lợi thế chia sẻ prefix | Đi theo `p` cạnh rồi chỉ duyệt subtree |
-| Khẳng định mọi truy vấn có `limit` là `O(p+k)` | Một prefix có thể có subtree lớn hoặc nhiều nhánh phải thăm | Phân tích theo `V_p`, output và khả năng dừng sớm |
-| Xếp hạng top-k sau khi chỉ lấy k khóa từ DFS từ điển | Có thể bỏ sót khóa có score cao hơn | Duyệt hết, dùng heap top-k hoặc metadata pruning |
-| Cập nhật score nhưng không cập nhật cache | Gợi ý xếp hạng sai | Eager update, version hoặc rebuild cache |
-| Chuẩn hóa insert và query khác nhau | Không tìm thấy chuỗi nhìn giống nhau | Dùng cùng normalization pipeline |
-| Bỏ dấu mà không xử lý collision | Nhiều khóa gốc nhập thành một | Lưu aliases hoặc dùng index phụ |
-| Xóa node terminal nhưng xóa luôn con | Làm mất khóa dài hơn | Chỉ prune node không terminal và không có child |
-| Dùng Trie như thể nó tự hỗ trợ substring search | Không tìm được chuỗi nằm giữa khóa | Dùng suffix index hoặc cấu trúc phù hợp |
-| Trả hàng nghìn kết quả không có pagination | Tăng bộ nhớ và độ trễ | Dùng limit/cursor hoặc streaming |
+| Treating an existing node as an existing key | Returns uninserted prefixes as results | Check `is_word`/terminal |
+| Finding the prefix node without DFS | Only knows prefix exists, cannot list keys | Traverse subtree at prefix node |
+| Iterating children in hash map order and claiming lexicographical results | Ordering is not guaranteed | Sort children or maintain child order |
+| Forgetting to include the prefix itself if terminal | Misses the key equal to the prefix | Check terminal at the DFS starting node |
+| Scanning the entire Trie for every prefix | Loses prefix-sharing benefit | Follow `p` edges and traverse only the subtree |
+| Claiming every query with `limit` is `O(p+k)` | A prefix can have a large subtree or many branches to visit | Analyze via `V_p`, output, and early stopping |
+| Ranking top-k after taking only k keys from lexicographical DFS | May miss higher-scoring keys | Visit all matches, use top-k heap, or metadata pruning |
+| Updating score without updating cache | Wrong ranked suggestions | Eager update, version, or rebuild cache |
+| Normalizing insert and query differently | Fails to find visually identical strings | Use the same normalization pipeline |
+| Stripping accents without handling collisions | Multiple original keys collapse into one | Store aliases or use a secondary index |
+| Deleting a terminal node along with its children | Loses longer keys | Only prune non-terminal, childless nodes |
+| Using a Trie as if it natively supports substring search | Cannot find strings inside the middle of keys | Use a suffix index or appropriate structure |
+| Returning thousands of results without pagination | Increases memory and latency | Use limit/cursor or streaming |
 
-## 21. Bài tập vận dụng
+## 21. Practice Exercises
 
-**Bài 1 — Terminal.** Trie chỉ chứa `cart`. Truy vấn `contains("car")` và `has_prefix("car")` trả gì?
+**Exercise 1 — Terminal.** A Trie stores only `cart`. What do `contains("car")` and `has_prefix("car")` return?
 
-**Gợi ý:** `contains` là false; `has_prefix` là true.
+**Hint:** `contains` is false; `has_prefix` is true.
 
-**Bài 2 — Prefix enumeration.** Trie chứa `car`, `cart`, `care`, `cat`. `keys_with_prefix("car")` phải trả những khóa nào?
+**Exercise 2 — Prefix Enumeration.** A Trie stores `car`, `cart`, `care`, `cat`. Which keys must `keys_with_prefix("car")` return?
 
-**Gợi ý:** `car`, `care`, `cart` nếu sắp theo thứ tự code point thông thường.
+**Hint:** `car`, `care`, `cart` when sorted in standard code point order.
 
-**Bài 3 — Prefix chính là khóa.** Trie chứa `app` và `apple`. Khi liệt kê prefix `app`, vì sao phải kiểm tra terminal ngay tại nút prefix?
+**Exercise 3 — Prefix Is Itself a Key.** A Trie stores `app` and `apple`. When listing prefix `app`, why must terminal status be checked right at the prefix node?
 
-**Gợi ý:** Để đưa `app` vào kết quả trước khi duyệt nhánh `apple`.
+**Hint:** To include `app` in results before traversing the `apple` branch.
 
-**Bài 4 — Độ phức tạp.** Prefix dài `p` nhưng khớp với một triệu khóa. Vì sao không thể kết luận truy vấn liệt kê chỉ tốn `O(p)`?
+**Exercise 4 — Complexity.** A prefix has length `p` yet matches one million keys. Why can we not conclude the enumeration query takes only `O(p)`?
 
-**Gợi ý:** Phải duyệt phần cây con và xuất các kết quả; chi phí phụ thuộc `V_p` và tổng kích thước output.
+**Hint:** The subtree must be traversed and results emitted; cost depends on `V_p` and total output size.
 
-**Bài 5 — Limit.** Nếu chỉ cần 5 gợi ý đầu theo từ điển, DFS có thể dừng khi nào?
+**Exercise 5 — Limit.** If only the first 5 suggestions in lexicographical order are needed, when can DFS stop?
 
-**Gợi ý:** Khi đã thu thập đủ 5 terminal; nhưng vẫn phải đi qua các nhánh trước đó theo thứ tự.
+**Hint:** Once 5 terminal nodes are collected; however, earlier branches in order must still be traversed.
 
-**Bài 6 — Ranking.** Có 10.000 khóa cùng prefix nhưng chỉ cần top 10 theo popularity. Min-heap kích thước 10 giúp gì?
+**Exercise 6 — Ranking.** There are 10,000 keys with the same prefix, yet only top 10 by popularity are needed. How does a min-heap of size 10 help?
 
-**Gợi ý:** Duyệt 10.000 khóa nhưng chỉ giữ 10 score tốt nhất, chi phí ranking `O(R log k)` thay vì sort `O(R log R)`.
+**Hint:** Visits 10,000 keys while keeping only the 10 best scores, ranking cost `O(R log k)` instead of sorting in `O(R log R)`.
 
-**Bài 7 — Cache.** Vì sao cập nhật popularity ở terminal mà không cập nhật `max_score` của ancestor có thể làm mất gợi ý tốt nhất?
+**Exercise 7 — Cache.** Why can updating popularity at a terminal node without updating ancestors' `max_score` lose the best suggestion?
 
-**Gợi ý:** Pruning dựa trên cận cũ có thể bỏ qua nhánh chứa khóa vừa tăng điểm.
+**Hint:** Pruning based on stale bounds may skip the branch holding the newly boosted key.
 
-**Bài 8 — Unicode.** Vì sao hai cách biểu diễn NFC và NFD của cùng một từ có thể không tìm thấy nhau nếu so sánh code point trực tiếp?
+**Exercise 8 — Unicode.** Why might NFC and NFD representations of the same word fail to match under direct code point comparison?
 
-**Gợi ý:** Chúng có dãy code point khác nhau; cần normalize nhất quán.
+**Hint:** They have different code point sequences; normalize consistently.
 
-**Bài 9 — Dấu tiếng Việt.** Nếu bỏ dấu, các từ `ma`, `má`, `mà` có thể trở thành gì?
+**Exercise 9 — Vietnamese Diacritics.** If accents are stripped, what can `ma`, `má`, and `mà` become?
 
-**Gợi ý:** Cùng một khóa phụ `ma`; cần lưu alias hoặc dùng chỉ mục phụ.
+**Hint:** The same secondary key `ma`; aliases or a secondary index are needed.
 
-**Bài 10 — Delete.** Trie chứa `car` và `cart`. Sau khi xóa `car`, nút `r` có được prune không?
+**Exercise 10 — Delete.** A Trie stores `car` and `cart`. After deleting `car`, is node `r` pruned?
 
-**Gợi ý:** Không, vì nó vẫn có child `t` đại diện cho `cart`.
+**Hint:** No, because it still has child `t` representing `cart`.
 
-**Bài 11 — Radix trie.** Prefix kết thúc ở giữa nhãn cạnh `catalog`. Có thể trả cây con đó không?
+**Exercise 11 — Radix Trie.** A prefix ends in the middle of edge label `catalog`. Can that subtree be returned?
 
-**Gợi ý:** Có, nếu toàn bộ prefix khớp phần đầu nhãn cạnh; mọi khóa dưới cạnh đều chia sẻ prefix đó.
+**Hint:** Yes, if the entire prefix matches the start of the edge label; every key below that edge shares that prefix.
 
-**Bài 12 — Pagination.** Vì sao cursor chỉ chứa khóa cuối có thể không đủ nếu comparator cho phép nhiều entry cùng khóa?
+**Exercise 12 — Pagination.** Why might a cursor containing only the last key be insufficient if the comparator allows multiple entries with the same key?
 
-**Gợi ý:** Cần tie-break duy nhất hoặc ID ổn định để xác định vị trí tiếp theo.
+**Hint:** A unique tie-breaker or stable ID is needed to pinpoint the next position.
 
-## 22. Checklist thiết kế prefix search và autocomplete
+## 22. Prefix Search and Autocomplete Design Checklist
 
-Trước khi đưa Trie vào sản phẩm, hãy xác định:
+Before shipping a Trie in production, verify:
 
-1. **Đơn vị cạnh:** byte, code point, grapheme hay token?
-2. **Normalization:** NFC/NFD, casefold và xử lý dấu có nhất quán?
-3. **Terminal:** có phân biệt prefix node với khóa hoàn chỉnh?
-4. **Prefix semantics:** tiền tố rỗng có trả mọi khóa không?
-5. **Enumeration order:** code point, locale collation hay comparator riêng?
-6. **Limit:** có dừng sớm và trả ít kết quả khi được yêu cầu?
-7. **Ranking:** từ điển, popularity, relevance hay cá nhân hóa?
-8. **Top-k:** quét toàn bộ, heap kích thước k, cache top-k hay branch-and-bound?
-9. **Cache invalidation:** score thay đổi thì metadata ancestor được cập nhật thế nào?
-10. **Deletion:** chỉ prune node không terminal và không có child?
-11. **Pagination:** cursor có ổn định khi dữ liệu thay đổi?
-12. **Memory:** Trie thường, radix trie hay mảng đã sort phù hợp hơn?
-13. **Complexity:** đã tính cả subtree visited, sorting và kích thước output?
-14. **Privacy:** nếu ranking cá nhân hóa, dữ liệu người dùng và thời gian lưu được kiểm soát?
+1. **Edge unit:** byte, code point, grapheme, or token?
+2. **Normalization:** are NFC/NFD, casefold, and accent handling consistent?
+3. **Terminal:** are prefix nodes distinguished from complete keys?
+4. **Prefix semantics:** does an empty prefix return all keys?
+5. **Enumeration order:** code point, locale collation, or custom comparator?
+6. **Limit:** does it stop early and return fewer results when requested?
+7. **Ranking:** lexicographical, popularity, relevance, or personalized?
+8. **Top-k:** full scan, heap of size k, top-k cache, or branch-and-bound?
+9. **Cache invalidation:** when scores change, how is ancestor metadata updated?
+10. **Deletion:** are only non-terminal, childless nodes pruned?
+11. **Pagination:** are cursors stable when data mutates?
+12. **Memory:** is a regular Trie, radix trie, or sorted array better suited?
+13. **Complexity:** are visited subtree, sorting, and output size accounted for?
+14. **Privacy:** if ranking is personalized, are user data and retention controlled?
 
-## 23. Tổng kết
+## 23. Summary
 
-Trie hỗ trợ liệt kê theo tiền tố bằng hai bước: **đi theo các ký tự của prefix để tìm nút bắt đầu**, rồi **duyệt cây con để thu thập các nút terminal**. Một nút tồn tại chỉ cho biết tiền tố đó xuất hiện trên đường đi; nó chỉ là một khóa hoàn chỉnh khi được đánh dấu terminal. Nếu cần thứ tự từ điển, phải xác định comparator và duyệt children theo đúng thứ tự.
+Tries support prefix enumeration in two steps: **follow the prefix's characters to find the starting node**, then **traverse the subtree to collect terminal nodes**. An existing node only shows that the prefix occurs on a path; it is a complete key only when marked terminal. If lexicographical order is required, define the comparator and traverse children in that order.
 
-Chi phí tìm nút prefix thường là `O(p)`. Chi phí liệt kê phụ thuộc số nút được thăm và tổng độ dài kết quả; nếu sắp xếp children tại mỗi node, phải tính thêm chi phí sắp xếp. `limit` giúp dừng sớm khi có thể, nhưng không tự bảo đảm `O(p+k)` trong mọi trường hợp.
+Finding the prefix node typically costs `O(p)`. Enumeration cost depends on visited node count and total output length; if sorting children at each node, include the sorting cost. `limit` enables early stopping when possible, yet does not guarantee `O(p+k)` in all cases.
 
-Autocomplete còn cần quyết định thứ tự gợi ý. Có thể duyệt rồi xếp hạng, dùng heap top-k, cache top-k tại node hoặc lưu cận score để pruning. Mỗi cách đổi chi phí truy vấn, cập nhật và bộ nhớ. Với tiếng Việt, cần normalize nhất quán và quyết định rõ có phân biệt dấu hay không. **Thiết kế tốt bắt đầu từ hợp đồng prefix, terminal, comparator, ranking và cập nhật**, sau đó mới chọn Trie thường, radix trie hoặc một chỉ mục khác.
+Autocomplete also requires choosing suggestion order. You can traverse then rank, use a top-k heap, cache top-k at nodes, or store score bounds for pruning. Each trades off query cost, update cost, and memory. For Vietnamese, normalize consistently and decide explicitly whether to preserve diacritics. **Good design begins with contracts for prefixes, terminals, comparators, ranking, and updates**, and only then chooses between a regular Trie, radix trie, or another index.

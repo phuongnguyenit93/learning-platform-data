@@ -1,10 +1,10 @@
-# Vòng đời gắn với từng đối tượng khi công cụ hỗ trợ trong AOP
+# Object-Bound Aspect Lifecycle When Supported by the Tool in AOP
 
-> **Mục tiêu:** Hiểu cách một số mô hình Aspect-Oriented Programming (AOP) gắn **một aspect instance với một đối tượng cụ thể**, thay vì chia sẻ một instance duy nhất cho toàn bộ ứng dụng. Phân biệt singleton, per-object, per-this, per-target, per-proxy, per-invocation, per-type và per-control-flow. Xác định thời điểm tạo, tái sử dụng, giải phóng state, cùng rủi ro về object identity, đồng thời, garbage collection và độ bao phủ của pointcut. Các ví dụ Java 17 dùng Java thuần để minh họa; không giả định mọi công cụ AOP có cùng API hoặc cùng ngữ nghĩa.
+> **Goal:** Understand how certain Aspect-Oriented Programming (AOP) models bind **an aspect instance to a specific object**, instead of sharing a single instance across the entire application. Distinguish singleton, per-object, per-this, per-target, per-proxy, per-invocation, per-type, and per-control-flow. Identify when state is created, reused, and released, along with risks regarding object identity, concurrency, garbage collection, and pointcut coverage. The Java 17 examples use plain Java for illustration; do not assume all AOP tools share the same API or exact semantics.
 
-## 1. Tại sao cần vòng đời aspect theo đối tượng?
+## 1. Why Do We Need a Per-Object Aspect Lifecycle?
 
-Giả sử một ứng dụng quản lý hai worker A và B. Ta muốn đếm riêng số lần hoạt động được quan sát trên từng worker.
+Suppose an application manages two workers, A and B. We want to count observed operations separately for each worker.
 
 ~~~text
 A.run("x")
@@ -12,24 +12,24 @@ A.run("y")
 B.run("z")
 ~~~
 
-Nếu aspect có duy nhất một bộ đếm, các lần được đánh số 1, 2 và 3. Nếu muốn **đếm theo từng object**, kết quả phải là A #1, A #2 và B #1.
+If the aspect has only a single counter, the calls are numbered 1, 2, and 3. If we want to **count per object**, the result must be A #1, A #2, and B #1.
 
-Bài toán không nằm ở cú pháp advice chạy trước hay sau, mà ở **vòng đời của instance giữ trạng thái advice**. Có hệ AOP hỗ trợ gắn instance của aspect với mỗi object thỏa điều kiện; hệ khác chỉ đưa ra interceptor chung, buộc người triển khai tự quản lý state.
+The problem does not lie in the syntax for running advice before or after, but in the **lifecycle of the instance holding the advice state**. Some AOP systems support binding an aspect instance to each qualifying object; others provide only a shared interceptor, forcing the developer to manage state manually.
 
-Điểm cần nhớ: **mỗi object một state** không đồng nghĩa **mỗi lần gọi tạo một state mới**. Các lời gọi của cùng object thường muốn **tái sử dụng** state của object ấy.
+Key point to remember: **one state per object** does not mean **creating a new state on every call**. Calls to the same object usually want to **reuse** that object's state.
 
-## 2. Ba cấp độ cần tách bạch
+## 2. Three Levels to Keep Separate
 
-| Cấp độ | Ý nghĩa | Ví dụ |
+| Level | Meaning | Example |
 |---|---|---|
-| **Aspect type** | Định nghĩa mối quan tâm xuyên suốt và advice | Một loại aspect Counter |
-| **Aspect instance** | Một đối tượng cụ thể chứa trạng thái của aspect type | Counter dành riêng cho A |
-| **Advice invocation** | Một lần advice chạy tại điểm được chọn | Lần gọi A thứ hai |
+| **Aspect type** | Definition of the cross-cutting concern and advice | A Counter aspect type |
+| **Aspect instance** | A concrete object holding the state of the aspect type | Counter dedicated to A |
+| **Advice invocation** | One execution of advice at a selected point | The second call to A |
 
-Sơ đồ:
+Diagram:
 
 ~~~text
-CounterAspect (định nghĩa)
+CounterAspect (definition)
      |
      +--- Aspect instance for A: count=2
      |           |              |
@@ -40,41 +40,41 @@ CounterAspect (định nghĩa)
              invocation 1
 ~~~
 
-Nếu nhầm aspect instance với advice invocation, người viết dễ tạo mới bộ đếm ở mọi lần gọi khiến số luôn bằng 1. Nếu nhầm aspect instance với aspect type, người viết có thể dùng biến static và làm trộn trạng thái A/B.
+Confusing aspect instance with advice invocation often leads developers to create a new counter on every call, making the count always equal 1. Confusing aspect instance with aspect type can lead developers to use static variables, mixing A and B's state together.
 
-## 3. Các khái niệm AOP liên quan
+## 3. Related AOP Concepts
 
-**Join point** là điểm/sự kiện trong mô hình thực thi mà cơ chế AOP có thể nhận diện. **Pointcut** là điều kiện chọn các điểm ấy. **Advice** là hành vi bổ sung. **Weaving** hoặc một cơ chế interception tương ứng giúp advice được thực thi ở đúng ranh giới. **Aspect instance lifecycle** quyết định instance nào được sử dụng khi advice chạy.
+A **join point** is a point or event in the execution model that the AOP mechanism can recognize. A **pointcut** is a condition selecting those points. **Advice** is the additional behavior. **Weaving** or an equivalent interception mechanism ensures advice runs at the right boundary. **Aspect instance lifecycle** decides which instance is used when advice runs.
 
-Cần trả lời bốn câu khác nhau:
+Four distinct questions must be answered:
 
-1. Công cụ có hỗ trợ loại join point cần quan sát không?
-2. Pointcut có chọn điểm trong lần thực thi này không?
-3. Đường gọi có đi qua proxy hoặc mã đã được dệt không?
-4. Nếu advice chạy, aspect instance nào nhận lời gọi?
+1. Does the tool support the join point kind that needs observation?
+2. Does the pointcut select the point during this execution?
+3. Does the call path go through a proxy or woven code?
+4. If advice runs, which aspect instance receives the call?
 
-Một registry theo target chỉ giải câu số 4. Nó không thể tạo thêm một loại join point mà công cụ không hỗ trợ, cũng không làm lời gọi trực tiếp tới target tự quay qua proxy.
+A per-target registry only answers question #4. It cannot add a join point kind the tool does not support, nor can it automatically route direct calls to the target back through a proxy.
 
-## 4. Những chiến lược vòng đời thường gặp
+## 4. Common Lifecycle Strategies
 
-| Chiến lược | Phạm vi dùng chung state |
+| Strategy | State sharing scope |
 |---|---|
-| Singleton | Một instance chung trong phạm vi do mô hình xác định |
-| Per-object | Một instance cho mỗi object đủ điều kiện |
-| Per-target | Một instance theo object đóng vai target của join point |
-| Per-this | Một instance theo object đóng vai this của join point |
-| Per-proxy | Một state riêng cho từng đối tượng proxy hoặc wrapper |
-| Per-invocation | Một state/context mới cho mỗi lần thực thi |
-| Per-control-flow | Một state cho phạm vi luồng điều khiển được chọn |
-| Per-type | Một instance theo type/phạm vi type |
+| Singleton | One shared instance within a scope defined by the model |
+| Per-object | One instance for each qualifying object |
+| Per-target | One instance per object acting as the target of the join point |
+| Per-this | One instance per object acting as `this` of the join point |
+| Per-proxy | A separate state for each proxy or wrapper object |
+| Per-invocation | A new state/context for each execution |
+| Per-control-flow | One state for a selected control-flow scope |
+| Per-type | One instance per type/type scope |
 
-Các tên per-this và per-target là thuật ngữ có thể gặp trong một số ngôn ngữ AOP; **không có bảo đảm mọi công cụ đều công khai chính xác cùng cách khởi tạo**.
+The names per-this and per-target are terms encountered in certain AOP languages; **there is no guarantee every tool exposes the exact same instantiation options**.
 
-Một aspect quan sát thời gian có thể dùng state **per-object** để lưu tổng thời lượng và state **per-invocation** để lưu mốc bắt đầu từng lần gọi. Hai vòng đời có thể cùng tồn tại trong một thiết kế.
+A timing observation aspect might use **per-object** state to store total duration and **per-invocation** state to store each call's start timestamp. Two lifecycles can coexist within a single design.
 
-## 5. Singleton aspect khác per-object
+## 5. Singleton Aspect vs. Per-Object
 
-Một singleton có thể chứa:
+A singleton can hold:
 
 ~~~text
 total = 0
@@ -82,20 +82,20 @@ on every selected join point:
     total = total + 1
 ~~~
 
-Khi A gọi hai lần và B gọi một lần, tổng là 3. Đây là kết quả đúng nếu mục tiêu là **thống kê toàn cục**.
+When A is called twice and B is called once, the total is 3. This is the right result if the goal is **global statistics**.
 
-Nếu mục tiêu là thống kê theo object, cần có association theo A và B. Một singleton chứa map từ object sang state có thể **mô phỏng một phần** hành vi per-object, nhưng vẫn phải tự giải quyết danh tính object, cleanup, concurrency và thời điểm tạo mapping.
+If the goal is per-object statistics, an association by A and B is needed. A singleton holding a map from object to state can **partially simulate** per-object behavior, yet you still have to handle object identity, cleanup, concurrency, and mapping creation timing yourself.
 
-Không mặc định singleton-with-map hoàn toàn tương đương với cơ chế per-object aspect instantiation bản địa: bộ máy AOP có thể quy định những thời điểm association khác, API tra cứu aspect instance khác và cách garbage collection khác.
+Do not assume a singleton-with-map is completely equivalent to native per-object aspect instantiation: the AOP engine may specify different association timing, different APIs to look up aspect instances, and different garbage collection behavior.
 
-## 6. Per-this và per-target có thể là hai chính sách khác nhau
+## 6. Per-This and Per-Target Can Be Two Different Policies
 
-Một số mô hình join point phân biệt:
+Some join point models distinguish:
 
-- **This**: object được mô hình gọi là this tại join point.
-- **Target**: object được mô hình gọi là target/receiver.
+- **This**: the object the model designates as `this` at the join point.
+- **Target**: the object the model designates as target/receiver.
 
-Ở một method-call join point, this có thể liên quan object đang thực thi lời gọi, trong khi target là receiver được gọi. Tại method-execution join point, hai vai trò có thể khác hoặc trùng theo quy tắc của mô hình.
+At a method-call join point, `this` may refer to the object executing the call, while `target` is the receiver being called. At a method-execution join point, the two roles may differ or coincide according to the model's rules.
 
 ~~~text
 Caller C   -------- call -------->   Target T
@@ -103,13 +103,13 @@ Caller C   -------- call -------->   Target T
   per-this(C)                       per-target(T)
 ~~~
 
-Vì vậy per-this không tự đồng nghĩa per-target. Đặc biệt, **this của một join point** không nhất thiết là biến Java this trong đoạn mã đang được người đọc nhìn tới.
+Therefore, per-this does not automatically mean per-target. In particular, **the `this` of a join point** is not necessarily the Java `this` variable in the code snippet the reader is looking at.
 
-Một số loại join point không có receiver instance thích hợp, ví dụ static method. Không nên giả định mọi điểm đều có object target để gắn một aspect instance.
+Some join point kinds have no suitable receiver instance, such as static methods. Do not assume every point has a target object to bind an aspect instance to.
 
-## 7. Per-proxy khác per-target
+## 7. Per-Proxy Differs from Per-Target
 
-Hai proxy có thể ủy quyền cho cùng một đối tượng nghiệp vụ A.
+Two proxies can delegate to the same business object A.
 
 ~~~text
 Proxy P1 -----+
@@ -117,95 +117,95 @@ Proxy P1 -----+
 Proxy P2 -----+
 ~~~
 
-Nếu state nằm bên trong P1 và P2, mỗi proxy có thể đếm riêng từ 1. Nếu chính sách là **một aspect instance duy nhất theo A**, cả hai proxy cần dùng chung một association theo target identity.
+If state lives inside P1 and P2, each proxy may count separately starting from 1. If the policy is **a single aspect instance per A**, both proxies must share an association keyed by target identity.
 
-Một chuỗi proxy bọc proxy cũng đặt ra câu hỏi proxy nào được xem là target ở mỗi tầng. Không được gọi chung “per-object” mà không nói rõ **object làm khóa** là proxy gần nhất, target cuối cùng hay object this trong join point model.
+A chain of nested proxies wrapping proxies also raises the question of which proxy counts as the target at each layer. Do not loosely say “per-object” without specifying whether the **key object** is the nearest proxy, the final target, or the `this` object in the join point model.
 
-## 8. Per-invocation khác per-object
+## 8. Per-Invocation Differs from Per-Object
 
-Per-object state tồn tại qua nhiều lời gọi của cùng một đối tượng. Per-invocation state chỉ dành cho một lần xuất hiện động.
+Per-object state persists across multiple calls on the same object. Per-invocation state is solely for a single dynamic occurrence.
 
-Ví dụ:
+Example:
 
 ~~~text
-State gắn Worker A:
+State bound to Worker A:
     totalCalls = 12
     totalDurationNanos = 10000000
 
-Lần gọi hiện tại:
+Current call:
     startNanos
     currentError
     safeArgumentSummary
 ~~~
 
-Nếu đưa startNanos của từng lần gọi vào một trường chung của aspect A, hai lời gọi đồng thời hoặc lồng nhau có thể ghi đè mốc thời gian của nhau.
+If you put each call's `startNanos` into a shared field on aspect A, concurrent or nested calls can overwrite each other's timestamps.
 
-Giải pháp là giữ trạng thái tạm **trong local variable hoặc invocation context**, còn số liệu tổng hợp có thể ở aspect instance theo đối tượng.
+The solution is to keep temporary state **in local variables or an invocation context**, while aggregate metrics can reside in the per-object aspect instance.
 
-## 9. Per-control-flow, per-type và per-thread
+## 9. Per-Control-Flow, Per-Type, and Per-Thread
 
-**Per-type** gắn state theo class hoặc một phạm vi kiểu, không theo từng instance của class. Hai đối tượng khác nhau cùng loại có thể dùng chung state type.
+**Per-type** binds state to a class or type scope, not to each instance of that class. Two distinct objects of the same type can share type state.
 
-**Per-control-flow** gắn state với một lần thực thi trong vùng luồng điều khiển đã được chọn, không phải với một object sống lâu qua nhiều request.
+**Per-control-flow** binds state to a single execution within a selected control-flow region, not to an object living across many requests.
 
-**Per-thread** gắn state theo thread; một thread pool có thể dùng cùng thread cho nhiều request, còn một hoạt động bất đồng bộ có thể di chuyển qua nhiều thread.
+**Per-thread** binds state to a thread; a thread pool can reuse the same thread for multiple requests, while an asynchronous operation can migrate across multiple threads.
 
 ~~~text
 Thread T1: A.run(), B.run()
 Thread T2: A.run()
 
-Per-object:  hai lời gọi A có thể dùng chung State A
-Per-thread:  T1 và T2 không dùng chung thread state
-Per-call:    mỗi run có context riêng
+Per-object:  two calls to A can share State A
+Per-thread:  T1 and T2 do not share thread state
+Per-call:    each run has its own context
 ~~~
 
-Không sử dụng ThreadLocal làm giải pháp per-target mặc định: ThreadLocal trả lời câu hỏi “đang ở thread nào”, không phải “đang thao tác object nào”.
+Do not use `ThreadLocal` as a default per-target solution: `ThreadLocal` answers “which thread am I on?”, not “which object am I operating on?”.
 
-## 10. Vòng đời bắt đầu khi nào?
+## 10. When Does the Lifecycle Begin?
 
-Một mô hình instantiation theo object có thể hoạt động lazily:
+A per-object instantiation model may operate lazily:
 
 ~~~text
-T0: Target A được tạo
-T1: A tồn tại, chưa có join point khớp
-T2: Một join point thỏa điều kiện association trên A
-T3: Aspect instance của A được tạo hoặc truy xuất
-T4: Advice chạy bằng instance đó
-T5: Những lần phù hợp sau dùng lại instance
-T6: Không còn association theo hợp đồng → có thể thu hồi
+T0: Target A is created
+T1: A exists, no matching join point yet
+T2: A join point satisfies the association condition on A
+T3: Aspect instance for A is created or retrieved
+T4: Advice runs using that instance
+T5: Subsequent matching occurrences reuse the instance
+T6: Association ends per contract -> eligible for reclamation
 ~~~
 
-Đây là **một mô hình khái niệm**, không phải trình tự bắt buộc của mọi engine.
+This is **a conceptual model**, not a mandatory sequence across all engines.
 
-Không nên suy rằng mỗi lần new target sẽ lập tức new aspect instance. Một công cụ có thể chỉ khởi tạo khi pointcut tạo association khớp lần đầu. Có thể có object chưa bao giờ được liên kết vì nó không phát sinh điểm tương ứng.
+Do not assume every `new target` immediately triggers `new aspect instance`. A tool might instantiate only when the association pointcut matches for the first time. An object might never be bound if it never hits a corresponding point.
 
-## 11. Pointcut tạo association có thể khác pointcut chạy advice
+## 11. The Association Pointcut Can Differ from the Advice Pointcut
 
-Một số mô hình phân biệt:
+Some models distinguish:
 
-1. **Điều kiện để tạo hoặc gắn aspect instance với object**.
-2. **Những join point mà advice trong instance ấy cần chạy**.
+1. **Condition to create or bind the aspect instance to an object**.
+2. **Join points where advice inside that instance should run**.
 
 Pseudocode:
 
 ~~~text
 associationCondition:
-    target là Worker
-    AND có lần thực thi run(...) phù hợp
+    target is Worker
+    AND there is a matching run(...) execution
 
 adviceCondition:
-    một điểm thao tác khác trên target đã được liên kết
+    another operation point on the already-associated target
 ~~~
 
-Đây không phải cú pháp của công cụ AOP cụ thể.
+This is not the syntax of any specific AOP tool.
 
-Điều này ảnh hưởng giải thích trường hợp object A đã tồn tại lâu nhưng advice vẫn chưa có state; có thể association pointcut chưa bao giờ khớp. Ngược lại, aspect instance đã tồn tại cũng không có nghĩa mọi method của A đều được advice chọn.
+This helps explain cases where object A has existed for a long time yet the advice still has no state; perhaps the association pointcut never matched. Conversely, the fact that an aspect instance exists does not mean every method of A is selected by advice.
 
-## 12. Ví dụ Java 17 số 1: một state trên mỗi wrapper
+## 12. Java 17 Example #1: One State per Wrapper
 
-Ví dụ đầu tiên dùng decorator thuần Java để chứng minh hai wrapper của cùng target **không tự dùng chung bộ đếm**.
+The first example uses a plain Java decorator to prove that two wrappers around the same target **do not automatically share a counter**.
 
-Lưu **PerWrapperLifecycleDemo.java**:
+Save as **PerWrapperLifecycleDemo.java**:
 
 ~~~java
 public class PerWrapperLifecycleDemo {
@@ -263,7 +263,7 @@ public class PerWrapperLifecycleDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac PerWrapperLifecycleDemo.java
@@ -287,25 +287,25 @@ java PerWrapperLifecycleDemo
 [caller] A:z
 ~~~
 
-### 12.1. Giải thích
+### 12.1. Explanation
 
-Cả W1 và W2 ủy quyền cho cùng target A, nhưng trường calls nằm **trong mỗi wrapper**. Vì thế W1 đi tới #2, còn W2 bắt đầu #1.
+Both W1 and W2 delegate to the same target A, yet the `calls` field lives **inside each wrapper**. Therefore W1 reaches #2, while W2 starts at #1.
 
-Đây là **per-wrapper**, không tự là per-target. Nếu chính sách yêu cầu state duy nhất cho A, phải bảo đảm chỉ dùng một wrapper hoặc có cơ chế liên kết state chung theo đúng target A.
+This is **per-wrapper**, not automatically per-target. If the policy requires a single state for A, you must ensure only one wrapper is used or provide a mechanism to associate shared state by target A.
 
-### 12.2. Lưu ý về finally và đồng thời
+### 12.2. Notes on finally and concurrency
 
-Finally chạy khi hoạt động rời phạm vi normal/exceptional trong trường hợp unwinding thông thường. Nó không hứa chạy nếu tiến trình bị kết thúc cưỡng bức hoặc hoạt động không bao giờ thoát. Nếu chính logging trong finally ném lỗi, nó còn có thể che ngoại lệ gốc.
+`finally` runs when an operation leaves scope normally or exceptionally during normal unwinding. It is not guaranteed to run if the process is forcibly terminated or the operation never exits. If logging inside `finally` itself throws an error, it can also mask the original exception.
 
-Trường int calls trong ví dụ không thread-safe. Bài minh họa lời gọi tuần tự để stdout xác định, không nên dùng phép ++calls không đồng bộ trong hệ nhiều thread.
+The `int calls` field in the example is not thread-safe. The demo uses sequential calls for deterministic stdout; unsynchronized `++calls` should not be used in multithreaded systems.
 
-## 13. Ví dụ Java 17 số 2: registry theo đúng target identity
+## 13. Java 17 Example #2: Registry Keyed by Exact Target Identity
 
-Bây giờ hai proxy khác nhau phải cùng truy xuất state nếu chúng trỏ tới **cùng object target**. Chúng ta dùng **IdentityHashMap** có đồng bộ để phân biệt object identity với equals.
+Now two different proxies must access the same state if they point to **the same target object**. We use a synchronized **`IdentityHashMap`** to distinguish object identity from `equals`.
 
-**Đây là Java thuần mô phỏng association theo target**, không phải engine AOP tự dệt bytecode. Registry dùng strong references và cần release tường minh.
+**This is plain Java simulating per-target association**, not an AOP engine weaving bytecode automatically. The registry uses strong references and requires explicit release.
 
-Lưu **PerTargetRegistryDemo.java**:
+Save as **PerTargetRegistryDemo.java**:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -413,7 +413,7 @@ public class PerTargetRegistryDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac PerTargetRegistryDemo.java
@@ -441,45 +441,45 @@ registry size after release A=1
 registry size end=2
 ~~~
 
-### 13.1. Tại sao A có #1 rồi #2?
+### 13.1. Why does A get #1 then #2?
 
-Hai proxy a1 và a2 dùng chung target object a. Registry tra cứu bằng đúng reference a, vì thế cả hai lời gọi dùng chung State A.
+Both proxies `a1` and `a2` share the same target object `a`. The registry looks up by the exact reference `a`, so both calls share State A.
 
-B là object khác, có State B và bắt đầu #1. Đây là hành vi **per-target** được tự định nghĩa rõ trong demo.
+`b` is a different object, gets State B, and starts at #1. This is the **per-target** behavior explicitly defined in the demo.
 
-### 13.2. Tại sao a.equals(b) bằng true vẫn tạo hai state?
+### 13.2. Why does `a.equals(b)` being true still create two states?
 
-Phương thức equals trong demo cố tình coi mọi JobImpl là bằng nhau. Nhưng A và B không phải cùng reference. IdentityHashMap dùng **identity** chứ không dùng logical equality, vì vậy tách riêng state của hai object.
+The `equals` method in the demo intentionally considers all `JobImpl` instances equal. However, A and B are not the same reference. `IdentityHashMap` uses **identity** rather than logical equality, thereby separating the two objects' states.
 
-Override equals như vậy chỉ nhằm dạy khác biệt; không phải mẫu equality nên dùng trong phần mềm thực tế.
+Overriding `equals` like this is solely to teach the distinction; it is not an equality pattern to use in real software.
 
-### 13.3. Tại sao release rồi A chạy lại có #1?
+### 13.3. Why does A run again with #1 after release?
 
-registry.release(a) gỡ association cũ, nhưng target a và proxy a1 vẫn tồn tại. Khi a1.run("again") gọi registry.stateFor(a), một State A mới được tạo, nên số đếm bắt đầu lại.
+`registry.release(a)` removes the old association, yet target `a` and proxy `a1` still exist. When `a1.run("again")` calls `registry.stateFor(a)`, a new State A is created, so the counter restarts.
 
-Bài học: **thời điểm release phải phù hợp với vòng đời sử dụng**, không chỉ kết thúc một lời gọi. Nếu release quá sớm, object đang sống có thể bị gắn lại state mới và mất lịch sử quan sát.
+Lesson: **release timing must match the usage lifecycle**, not merely the end of a single call. Releasing too early can cause a live object to be rebound to a fresh state and lose observation history.
 
-### 13.4. Giới hạn của registry demo
+### 13.4. Limitations of the registry demo
 
-IdentityHashMap giữ strong reference tới target. Nếu không release, target/state có thể sống lâu hơn cần thiết. synchronized bảo vệ thao tác trên map và việc tăng đếm, nhưng không tự cung cấp giao thức release an toàn khi có in-flight invocations. Handler chỉ quan sát những lời gọi **đi qua proxy**.
+`IdentityHashMap` holds strong references to targets. Without release, targets and states can live longer than necessary. `synchronized` protects map operations and counter increments, yet does not automatically provide a safe release protocol when in-flight invocations exist. The handler only observes calls **going through the proxy**.
 
-Object methods như equals, hashCode và toString của proxy có thể được chuyển tới handler theo cơ chế Java Dynamic Proxy; ví dụ chỉ gọi run trên proxy. Production handler phải xử lý riêng những method ấy và tránh recursion.
+`Object` methods such as `equals`, `hashCode`, and `toString` on the proxy may be forwarded to the handler under Java Dynamic Proxy rules; the example only calls `run` on the proxy. A production handler must handle those methods separately and avoid recursion.
 
-## 14. Identity khác equality và business ID
+## 14. Identity Differs from Equality and Business ID
 
-Có ba cách nhận diện thường bị trộn:
+Three forms of identification are often conflated:
 
-1. **Reference identity:** a và b thật sự là cùng object; kiểm tra bằng ==.
-2. **Logical equality:** a.equals(b) là true theo implementation.
-3. **Business identity:** hai object có thể cùng mã tài khoản, đơn hàng hoặc entity ID.
+1. **Reference identity:** `a` and `b` are literally the same object; checked with `==`.
+2. **Logical equality:** `a.equals(b)` is true according to the implementation.
+3. **Business identity:** two objects may share the same account number, order number, or entity ID.
 
-Một per-object lifecycle theo reference identity sẽ coi hai instance khác nhau là hai đối tượng, ngay cả khi chúng có cùng business ID.
+A per-object lifecycle based on reference identity treats two distinct instances as two objects, even if they share the same business ID.
 
-Nếu nghiệp vụ yêu cầu trạng thái chung theo entity ID, đó là một **chính sách keyed by business identity**, không nên tự gọi là per-object runtime instance. ID có thể bị tái sử dụng hoặc đại diện nhiều bản sao object trong nhiều request.
+If business logic requires shared state by entity ID, that is a **policy keyed by business identity**, which should not be called a per-object runtime instance. An ID might be reused or represented by multiple object copies across many requests.
 
-## 15. Strong references và rò rỉ bộ nhớ
+## 15. Strong References and Memory Leaks
 
-Một singleton registry chứa map với strong keys có thể giữ sống hàng nghìn target đã không còn được ứng dụng dùng:
+A singleton registry containing a map with strong keys can keep thousands of targets alive that are no longer used by the application:
 
 ~~~text
 Registry
@@ -489,73 +489,73 @@ Registry
    +---strong---> State A
 ~~~
 
-Garbage collector không thể thu hồi Target A nếu Registry vẫn có strong reference. Đây là điểm dễ bỏ qua khi dùng per-target state.
+The garbage collector cannot reclaim Target A if the Registry still holds a strong reference. This is easy to overlook when using per-target state.
 
-Có thể quản lý bằng explicit release, scope được đóng đúng lúc hoặc một dạng association yếu phù hợp nếu công cụ/cấu trúc dữ liệu hỗ trợ. Không được suy rằng bộ máy AOP tự dọn mọi per-object instance khi target hết được dùng.
+It can be managed through explicit release, properly closed scopes, or a suitable weak association if supported by the tool or data structure. Do not assume the AOP engine automatically cleans up every per-object instance when the target is no longer used.
 
-## 16. WeakHashMap không mặc nhiên là weak identity map
+## 16. WeakHashMap Is Not Automatically a Weak Identity Map
 
-WeakHashMap của Java sử dụng **weak keys** nhưng vẫn so sánh khóa theo **equals/hashCode**. Nó khác IdentityHashMap.
+Java's `WeakHashMap` uses **weak keys**, yet still compares keys by **`equals/hashCode`**. It differs from `IdentityHashMap`.
 
-Cần chú ý:
+Be mindful that:
 
-- Hai object equals=true vẫn có thể bị gộp theo một entry.
-- Value có thể giữ strong reference tới chính key, làm key không được thu hồi.
-- WeakHashMap không tự thread-safe.
-- GC không chạy vào thời điểm xác định.
-- Entry biến mất vì GC không phải callback đáng tin để đóng resource.
+- Two objects with `equals=true` can still be merged into a single entry.
+- The value may hold a strong reference back to the key itself, preventing the key from being collected.
+- `WeakHashMap` is not thread-safe.
+- GC does not run at deterministic times.
+- An entry disappearing due to GC is not a reliable callback for closing resources.
 
-Nếu yêu cầu là weak association **theo reference identity**, cần cấu trúc riêng có weak reference, cơ chế so sánh identity, xử lý key đã bị thu hồi và thread safety, hoặc dùng cơ chế của công cụ đã được kiểm chứng.
+If the requirement is weak association **by reference identity**, you need a dedicated structure with weak references, identity comparison, reclaimed-key handling, and thread safety, or a proven mechanism from the tool.
 
-## 17. Garbage collection không thay thế close/release
+## 17. Garbage Collection Does Not Replace Close/Release
 
-Không nên dựa vào lúc target hoặc aspect instance bị GC để:
+Do not rely on when a target or aspect instance is GC'd to:
 
-- Đóng connection/socket/file ở thời điểm bắt buộc.
-- Cam kết ghi audit cuối cùng.
-- Commit/rollback transaction.
-- Giải phóng ngay tài nguyên có quota.
-- Báo rằng toàn bộ nghiệp vụ đã kết thúc.
+- Close connections/sockets/files at a mandatory time.
+- Guarantee writing a final audit record.
+- Commit or roll back transactions.
+- Immediately free quota-limited resources.
+- Signal that an entire business operation has finished.
 
-GC có thời điểm không xác định. Một resource cần cleanup đúng thời điểm phải có scope hoặc close/release tường minh. Per-object aspect lifecycle giải quyết **association của state**, không phải mọi loại vòng đời tài nguyên.
+GC timing is non-deterministic. A resource requiring timely cleanup must have an explicit scope or close/release mechanism. A per-object aspect lifecycle addresses **state association**, not every kind of resource lifecycle.
 
-## 18. Đồng thời trên cùng target
+## 18. Concurrency on the Same Target
 
-Hai thread cùng gọi target A có thể dùng chung một aspect instance A.
+Two threads calling target A concurrently can share the same aspect instance A.
 
 ~~~text
 Thread T1: A.run("x")
 Thread T2: A.run("y")
 ~~~
 
-Nếu aspect state chứa int calls và dùng ++calls không đồng bộ, số cuối có thể mất cập nhật. Có thể dùng AtomicInteger cho bộ đếm đơn giản hoặc synchronized/lock cho invariant phức tạp.
+If aspect state holds `int calls` and uses unsynchronized `++calls`, the final count can lose updates. You can use `AtomicInteger` for simple counters or `synchronized`/locks for complex invariants.
 
-Per-object **không đồng nghĩa per-thread**. Mỗi object có một state không có nghĩa state chỉ được một thread chạm tới.
+Per-object **does not mean per-thread**. Each object having one state does not mean only one thread touches that state.
 
-### 18.1. Synchronized không giải quyết mọi release race
+### 18.1. Synchronized does not solve all release races
 
-Một thread có thể lấy State A, thread khác release mapping, rồi thread thứ ba tạo State A mới. Trong lúc đó có thể có hai state đang được sử dụng cho cùng một target.
+One thread might fetch State A, another thread releases the mapping, and a third thread creates a new State A. Meanwhile, two states could be active for the same target.
 
-Nếu hợp đồng cần bảo đảm tuyệt đối một state cho mọi in-flight call, phải có quy tắc quản lý lifetime, shutdown hoặc khóa theo scope, không chỉ synchronized cho từng method tra map.
+If the contract requires strictly one state across all in-flight calls, you need lifetime management rules, shutdown coordination, or scope-level locking — not just `synchronized` on individual map lookup methods.
 
-## 19. Lời gọi lồng nhau và reentrancy
+## 19. Nested Calls and Reentrancy
 
-Một target A có thể chạy outer rồi gọi inner:
+A target A can execute `outer` and then call `inner`:
 
 ~~~text
 A.outer()
     -> A.inner()
 ~~~
 
-Nếu cả hai được advice quan sát trên cùng aspect A, việc lưu currentStartTime hay currentArguments trong một field đơn giản của aspect sẽ bị lời gọi trong ghi đè.
+If both are observed by advice on the same aspect A, storing `currentStartTime` or `currentArguments` in a simple aspect field will be overwritten by the inner call.
 
-Vì vậy dùng **local variable hoặc per-invocation context** cho dữ liệu lần gọi. Chỉ lưu **aggregate counters** hay trạng thái lâu dài trong aspect A và bảo vệ cập nhật khi cần.
+Therefore, use **local variables or a per-invocation context** for per-call data. Store only **aggregate counters** or long-lived state on aspect A, and protect updates as needed.
 
-Lỗi reentrancy có thể xuất hiện ngay trên một thread, không đòi hỏi đồng thời nhiều thread.
+Reentrancy bugs can appear even on a single thread; they do not require multithreaded concurrency.
 
-## 20. Self-invocation và giới hạn của proxy
+## 20. Self-Invocation and Proxy Limitations
 
-Với một interface proxy, client gọi proxy.outer(), handler chuyển tiếp tới target.outer(); bên trong target dùng this.inner() thì lời gọi inner thường **không đi qua proxy**.
+With an interface proxy, the client calls `proxy.outer()`, the handler delegates to `target.outer()`; inside the target, calling `this.inner()` usually **does not pass through the proxy**.
 
 ~~~text
 Client -> Proxy -> Target.outer()
@@ -563,51 +563,51 @@ Client -> Proxy -> Target.outer()
                        +-> this.inner()
 ~~~
 
-Registry per-target có thể hoạt động đúng nhưng không thấy một advice invocation riêng cho inner.
+A per-target registry may work properly yet never see a separate advice invocation for `inner`.
 
-Một cơ chế weaving ở method execution có thể quan sát inner nếu mã liên quan đã được dệt. Một subclass proxy có thể có tình huống virtual dispatch quay tới override trên proxy instance. Vì vậy không tuyên bố mọi self-invocation đều bỏ qua mọi loại AOP.
+A method-execution weaving mechanism can observe `inner` if the relevant code has been woven. A subclass proxy may have cases where virtual dispatch hits an override on the proxy instance. Thus, do not claim all self-invocations bypass every kind of AOP.
 
-Cần kiểm tra **join point model, dispatch và runtime path**, không chỉ association map.
+You must inspect the **join point model, dispatch, and runtime path**, not just the association map.
 
-## 21. Pointcut và vòng đời là hai tầng độc lập
+## 21. Pointcuts and Lifecycle Are Two Independent Layers
 
-Một aspect per-target instance không có nghĩa mọi method của target sẽ được advice quan sát.
+A per-target aspect instance does not mean every method of the target is observed by advice.
 
-Nếu pointcut chỉ chọn run(...) mà target còn có getName(), getState() và reset(), những lời gọi không khớp không tự tạo advice invocation. Một cơ chế cũng có thể chọn kiểu method execution mà proxy chỉ cung cấp interception ở lời gọi interface.
+If the pointcut only selects `run(...)` while the target also has `getName()`, `getState()`, and `reset()`, unmatched calls do not automatically trigger advice invocations. A mechanism might also target method execution while a proxy only provides interception on interface calls.
 
-Nếu object A chưa có một join point khớp pointcut tạo association, instance aspect của nó có thể **chưa được tạo** trong mô hình lazy.
+If object A has not yet hit a join point matching the association pointcut, its aspect instance may **not yet be created** in a lazy model.
 
-Không dùng wildcard pointcut để bù cho loại join point mà công cụ không hỗ trợ: biểu thức rộng không biến constructor/field access thành method interception.
+Do not use wildcard pointcuts to compensate for join point kinds the tool does not support: broad expressions do not turn constructor or field access into method interception.
 
-## 22. Vấn đề dữ liệu riêng tư và state lâu dài
+## 22. Privacy and Long-Lived State Issues
 
-Một per-object aspect có thể tồn tại lâu và giữ tham chiếu tới object, đối số hoặc ngoại lệ. Việc đó có rủi ro:
+A per-object aspect can live a long time and retain references to objects, arguments, or exceptions. That carries risks:
 
-- Giữ dữ liệu bí mật trong heap lâu hơn cần thiết.
-- Vô tình lưu toàn bộ object graph lớn.
-- Lưu Throwable có stack trace hoặc tham chiếu tới các object khác.
-- Dùng business ID nhạy cảm làm metric label.
-- Nhầm trạng thái nghiệp vụ cốt lõi với trạng thái quan sát.
+- Keeping sensitive data in the heap longer than necessary.
+- Accidentally retaining an entire large object graph.
+- Storing a `Throwable` carrying a stack trace or references to other objects.
+- Using sensitive business IDs as metric labels.
+- Confusing core business state with observation state.
 
-Nên lưu dữ liệu tối thiểu như count, aggregateDuration hoặc mã lỗi đã chuẩn hóa. Những đối số, exception và mốc thời gian **của lần gọi hiện tại** nên ở scope ngắn hạn.
+Store minimal data such as counts, `aggregateDuration`, or normalized error codes. Arguments, exceptions, and timestamps **of the current call** should stay in a short-lived scope.
 
-Đừng dùng aspect per-object để ẩn các quy tắc nghiệp vụ bắt buộc trong một ranh giới proxy có thể bị bỏ qua.
+Do not use a per-object aspect to hide mandatory business rules behind a proxy boundary that can be bypassed.
 
-## 23. Một aspect instance có thể bị gọi lại bao nhiêu lần?
+## 23. How Many Times Can an Aspect Instance Be Re-Invoked?
 
-Cần phân biệt ba bộ đếm:
+Distinguish three counters:
 
-- **Số lần join point được chọn và advice chạy.**
-- **Số lần continuation/proceed được gọi.**
-- **Số lần phần gốc thực sự thực thi.**
+- **Number of times the join point is selected and advice runs.**
+- **Number of times continuation/proceed is called.**
+- **Number of times the original body actually executes.**
 
-Một around advice có thể short-circuit, không gọi proceed. Một advice khác có thể retry phần tiếp theo khi được cơ chế cho phép. Do đó một lần advice không nhất thiết tương ứng một lần chạy phần gốc.
+An around advice can short-circuit without calling `proceed`. Another advice can retry the continuation when the mechanism permits. Hence, one advice invocation does not necessarily correspond to one original execution.
 
-Nếu aspect per-object dùng counter để đo nghiệp vụ, hãy xác định đang đếm **sự kiện nào**, đồng thời kiểm tra return value, exception và thứ tự nhiều advice.
+If a per-object aspect uses a counter to measure business activity, define **which event** is being counted, and check return values, exceptions, and multiple advice ordering.
 
-## 24. Tương tác nhiều aspect với vòng đời khác nhau
+## 24. Interaction of Multiple Aspects with Different Lifecycles
 
-Một lần method execution có thể được quan sát bởi:
+A single method execution can be observed by:
 
 ~~~text
 Singleton Metrics Aspect
@@ -619,167 +619,167 @@ Control-flow Trace Aspect
 Original method
 ~~~
 
-Sơ đồ là một thứ tự minh họa, không phải thứ tự mặc định của các hệ AOP.
+This diagram shows an illustrative order, not a default order across AOP systems.
 
-Aspect singleton có thể đo tổng số lượt, per-target giữ thống kê A/B riêng, còn control-flow giữ correlation context của một yêu cầu. Khi một around advice bao ngoài short-circuit, advice bên trong có thể không chạy và một association chưa chắc được tạo.
+The singleton aspect may measure total invocations, per-target keeps separate A/B statistics, and control-flow holds a request's correlation context. When an outer around advice short-circuits, inner advice may not run and an association might not even be created.
 
-Không suy số lần aspect instance được tạo từ số lần advice xuất hiện nếu chưa xác minh chính sách instantiation và nesting.
+Do not infer how many aspect instances were created from how many times advice appears without verifying instantiation policies and nesting.
 
-## 25. Ma trận kiểm thử per-object lifecycle
+## 25. Per-Object Lifecycle Test Matrix
 
-| Tình huống | Kỳ vọng kiểm chứng |
+| Scenario | Verification expectation |
 |---|---|
-| A gọi hai lần | Cùng State A được dùng lại |
-| B gọi lần đầu | State B độc lập, bắt đầu từ 1 |
-| Hai proxy cùng target A | Chia sẻ hay tách state đúng thiết kế |
-| Hai target equals=true nhưng identity khác | Nếu yêu cầu identity, phải có hai state |
-| Object chưa khớp join point tạo association | Lazy instance có được tạo đúng thời điểm? |
-| Release rồi gọi lại A | Reassociation/reset đúng hợp đồng |
-| A được gọi đồng thời | Counter/invariant không hỏng |
-| A có lời gọi lồng nhau | Context per-invocation không ghi đè |
-| Caller gọi target trực tiếp | Độ bao phủ đúng với proxy/weaver thực tế |
-| Self-invocation | Có hay không có join point độc lập đúng mô hình |
-| Exception từ phần gốc | Advice không tự nuốt hoặc thay lỗi ngoài chủ đích |
-| Object hết được dùng | Association không giữ sống mãi nếu mục tiêu cần thu hồi |
+| A called twice | Same State A is reused |
+| B called first time | Independent State B, starting at 1 |
+| Two proxies for same target A | Shared or separate state matching design |
+| Two targets `equals=true` but different identity | If identity is required, two states must exist |
+| Object has not matched association join point | Is lazy instance created at the right moment? |
+| Release then call A again | Reassociation/reset matches contract |
+| A called concurrently | Counters/invariants are not corrupted |
+| A has nested calls | Per-invocation context is not overwritten |
+| Caller calls target directly | Coverage matches actual proxy/weaver |
+| Self-invocation | Independent join point present or absent per model |
+| Exception from target body | Advice does not swallow or alter error unintentionally |
+| Object no longer used | Association does not keep alive forever if reclamation is expected |
 
-Unit test cho registry chỉ chứng minh **association logic**. Cần integration test với công cụ AOP thực để chứng minh **độ bao phủ join point**.
+Unit tests for a registry only prove **association logic**. Integration tests with the real AOP tool are needed to prove **join point coverage**.
 
-## 26. Những lỗi phổ biến
+## 26. Common Mistakes
 
-**Lỗi 1 — State mới mỗi lần gọi:** mọi invocation bắt đầu từ 1; đó là per-call, không phải per-target.
+**Mistake 1 — New state per call:** every invocation starts at 1; that is per-call, not per-target.
 
-**Lỗi 2 — Biến static chung:** A và B dùng cùng counter dù cần số riêng.
+**Mistake 2 — Shared static variable:** A and B share the same counter even though separate numbers are needed.
 
-**Lỗi 3 — Nhầm proxy identity với target identity:** hai proxy cùng target vẫn có hai bộ state.
+**Mistake 3 — Confusing proxy identity with target identity:** two proxies for the same target still get two sets of state.
 
-**Lỗi 4 — HashMap thay IdentityHashMap:** hai object logical equals bị gộp không đúng ngữ nghĩa.
+**Mistake 4 — HashMap instead of IdentityHashMap:** two logically equal objects get merged contrary to semantics.
 
-**Lỗi 5 — WeakHashMap như weak-identity map:** weak key không làm thay đổi equality semantics.
+**Mistake 5 — Treating WeakHashMap as a weak-identity map:** weak keys do not change equality semantics.
 
-**Lỗi 6 — Registry strong keys không cleanup:** giữ object sống và gây memory leak.
+**Mistake 6 — Strong-key registry without cleanup:** keeps objects alive and causes memory leaks.
 
-**Lỗi 7 — Dựa vào GC đóng resource:** không có thời điểm bảo đảm.
+**Mistake 7 — Relying on GC to close resources:** has no guaranteed timing.
 
-**Lỗi 8 — currentStartTime là field dùng chung của aspect:** lời gọi đồng thời/lồng nhau ghi đè.
+**Mistake 8 — `currentStartTime` as a shared aspect field:** concurrent or nested calls overwrite it.
 
-**Lỗi 9 — Release khi vẫn còn in-flight calls:** hai state khác nhau có thể tồn tại trong một khoảng thời gian.
+**Mistake 9 — Releasing while in-flight calls remain:** two different states can exist simultaneously for a window.
 
-**Lỗi 10 — Nhầm this và target:** association theo caller khác association theo receiver.
+**Mistake 10 — Confusing `this` and `target`:** caller association differs from receiver association.
 
-**Lỗi 11 — Quên đường gọi bỏ qua proxy:** thiếu advice invocation dù nghiệp vụ đã chạy.
+**Mistake 11 — Forgetting paths that bypass the proxy:** missing advice invocations even though business logic ran.
 
-**Lỗi 12 — Mặc định aspect được tạo cùng target constructor:** có mô hình tạo lazy theo join point phù hợp.
+**Mistake 12 — Assuming the aspect is created with the target constructor:** models may create lazily on qualifying join points.
 
-**Lỗi 13 — Lưu raw arguments và Throwable mãi:** dữ liệu nhạy cảm/object graph bị giữ lâu.
+**Mistake 13 — Retaining raw arguments and Throwables indefinitely:** sensitive data and object graphs stay alive too long.
 
-**Lỗi 14 — Dùng per-object aspect làm hàng rào bảo mật duy nhất:** pointcut/weaving path có thể không bao phủ mọi entry point bắt buộc.
+**Mistake 14 — Using a per-object aspect as the sole security barrier:** pointcuts or weaving paths may not cover every required entry point.
 
-## 27. Lưu ý hiệu năng và số lượng aspect instance
+## 27. Performance and Aspect Instance Count Considerations
 
-Nếu ứng dụng có vài object sống lâu, per-object state thường dễ hiểu. Nếu có hàng trăm nghìn object ngắn hạn, mỗi object được liên kết một state có thể tạo chi phí đáng kể:
+If an application has a few long-lived objects, per-object state is usually straightforward. If there are hundreds of thousands of short-lived objects, associating a state with each object can create substantial overhead:
 
-- Cấp phát state mới và lookup mapping.
-- Đồng bộ trong registry.
-- Retention của target và dữ liệu liên quan.
-- GC, heap footprint và cleanup.
-- Logging/metrics có cardinality quá lớn.
-- Tăng chi phí đối với method có tần suất gọi cao.
+- Allocating new states and looking up mappings.
+- Synchronization in the registry.
+- Retention of targets and associated data.
+- GC, heap footprint, and cleanup.
+- Excessive cardinality in logging/metrics.
+- Extra overhead on high-frequency methods.
 
-Đừng dùng per-object khi chỉ cần một bộ đếm chung theo loại operation. Ngược lại, nếu requirement cần state độc lập theo target thật sự, đừng thay bằng singleton global chỉ vì rẻ hơn.
+Do not use per-object when only a shared counter by operation kind is needed. Conversely, if requirements genuinely call for independent per-target state, do not replace it with a global singleton merely because it is cheaper.
 
-Có thể đo số association còn sống, tốc độ tạo state, heap/GC pressure, contention và chênh lệch giữa số lần nghiệp vụ và số lần advice.
+You can measure live association count, state creation rate, heap/GC pressure, contention, and the discrepancy between business call count and advice count.
 
-## 28. Quy trình thiết kế một aspect theo đối tượng
+## 28. Design Process for a Per-Object Aspect
 
-1. Xác định rõ state thuộc về object runtime nào.
-2. So sánh per-object với singleton, per-type và per-call.
-3. Xác định join point được công cụ hỗ trợ.
-4. Xác định this/target/proxy identity theo mô hình.
-5. Chọn điều kiện pointcut tạo association.
-6. Xác định instance tạo sớm hay lazy.
-7. Xác định các advice dùng lại state.
-8. Xác định cấu trúc registry hoặc cơ chế instantiation của AOP.
-9. Xác định lifecycle cleanup/release và garbage collection.
-10. Tách aggregate state khỏi per-invocation context.
-11. Thiết kế đồng thời, nested calls và release khi đang hoạt động.
-12. Kiểm thử hai proxy cùng target.
-13. Kiểm thử equals=true nhưng object identity khác.
-14. Kiểm thử các đường ngoài proxy/weaving.
-15. Đảm bảo advice quan sát không đổi return/exception ngoài chủ đích.
-16. Đo chi phí vận hành và viết rõ giới hạn chưa được cam kết.
+1. Clearly identify which runtime object the state belongs to.
+2. Compare per-object against singleton, per-type, and per-call.
+3. Identify join points supported by the tool.
+4. Identify `this`/`target`/proxy identity according to the model.
+5. Choose the pointcut condition that triggers association.
+6. Decide whether instances are created eagerly or lazily.
+7. Identify which advice reuses the state.
+8. Determine the registry structure or AOP instantiation mechanism.
+9. Define cleanup/release lifecycle and garbage collection behavior.
+10. Separate aggregate state from per-invocation context.
+11. Design for concurrency, nested calls, and release while active.
+12. Test two proxies sharing the same target.
+13. Test `equals=true` with distinct object identities.
+14. Test paths bypassing proxies/weaving.
+15. Ensure observational advice does not unintentionally alter return values or exceptions.
+16. Measure runtime cost and document unguaranteed limits explicitly.
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-Check Questions
 
-### Câu 1: Hai proxy cùng target
+### Question 1: Two proxies for the same target
 
-P1 và P2 cùng bọc A, mỗi proxy có bộ đếm riêng. Sau một lần gọi qua mỗi proxy, có chắc counter target A là 2 trong một state chung không?
+P1 and P2 both wrap A, with each proxy holding its own counter. After one call through each proxy, is target A's counter guaranteed to be 2 in a shared state?
 
-**Đáp án:** không. Có thể P1 là 1 và P2 là 1; đó là per-wrapper.
+**Answer:** no. P1 could be 1 and P2 could be 1; that is per-wrapper.
 
-### Câu 2: Equals và identity
+### Question 2: Equals and identity
 
-A và B được tạo riêng, nhưng equals trả true. Nếu lifecycle theo reference identity, chúng có dùng chung state không?
+A and B are created separately, yet `equals` returns true. If the lifecycle is keyed by reference identity, do they share state?
 
-**Đáp án:** không. IdentityHashMap giúp mô phỏng sự phân biệt đó.
+**Answer:** no. `IdentityHashMap` helps model that distinction.
 
-### Câu 3: Aspect khởi tạo lúc target new
+### Question 3: Aspect initialized at target `new`
 
-Có bắt buộc mọi per-object aspect instance xuất hiện ngay khi object target được tạo không?
+Must every per-object aspect instance appear as soon as the target object is constructed?
 
-**Đáp án:** không. Nhiều mô hình có thể tạo lazily khi join point phù hợp khớp.
+**Answer:** no. Many models can instantiate lazily when a qualifying join point matches.
 
-### Câu 4: Strong key registry
+### Question 4: Strong-key registry
 
-Một singleton registry giữ target làm strong key. Nếu không release, target có thể bị giữ sống không?
+A singleton registry holds targets as strong keys. Without release, can targets be kept alive?
 
-**Đáp án:** có. Registry giữ tham chiếu tới target.
+**Answer:** yes. The registry holds references to the targets.
 
-### Câu 5: Hai thread và một counter
+### Question 5: Two threads and one counter
 
-Hai thread cùng cập nhật trường int calls bằng ++calls. Có bảo đảm tăng hai lần không?
+Two threads concurrently update an `int calls` field with `++calls`. Is it guaranteed to increment twice?
 
-**Đáp án:** không. Cần atomic/synchronized phù hợp.
+**Answer:** no. Proper atomic or synchronized primitives are required.
 
-### Câu 6: Per-this và per-target
+### Question 6: Per-this and per-target
 
-Một method-call join point có caller C và target T. Có chắc per-this và per-target chọn cùng object không?
+A method-call join point has caller C and target T. Are per-this and per-target guaranteed to select the same object?
 
-**Đáp án:** không. Phụ thuộc mô hình join point.
+**Answer:** no. It depends on the join point model.
 
-### Câu 7: Self-invocation
+### Question 7: Self-invocation
 
-Một proxy bọc A.outer(), bên trong target gọi this.inner(). Không thấy advice inner; có chắc inner không chạy?
+A proxy wraps `A.outer()`, and inside the target it calls `this.inner()`. No inner advice is seen; does that mean `inner` definitely did not run?
 
-**Đáp án:** không. Có thể là lời gọi nội bộ không qua proxy.
+**Answer:** no. It may be an internal call not going through the proxy.
 
-### Câu 8: Thời gian bất đồng bộ
+### Question 8: Asynchronous timing
 
-Advice đo thời gian từ vào method tới khi method trả một future. Đây có phải thời gian thực sự hoàn tất công việc không?
+Advice measures time from method entry until the method returns a future. Is this the actual completion time of the work?
 
-**Đáp án:** không. Cần một ranh giới hoàn tất của tác vụ nếu muốn đo vòng đời công việc.
+**Answer:** no. A task completion boundary is needed if measuring the work's full lifecycle.
 
-### Câu 9: Cleanup bằng GC
+### Question 9: Cleanup via GC
 
-Có nên trông chờ per-object aspect bị GC để đóng transaction đúng lúc?
+Should we rely on a per-object aspect being GC'd to close a transaction on time?
 
-**Đáp án:** không. GC không có thời điểm xác định; cleanup bắt buộc cần cơ chế tường minh.
+**Answer:** no. GC has no deterministic timing; mandatory cleanup requires an explicit mechanism.
 
-### Câu 10: Singleton vs per-target
+### Question 10: Singleton vs. per-target
 
-Một singleton với map theo target có thể tạo số đếm per-target. Có thể tuyên bố nó tương đương mọi ngữ nghĩa per-target instantiation của AOP không?
+A singleton with a per-target map can produce per-target counts. Can we claim it is equivalent to every per-target instantiation semantic in AOP?
 
-**Đáp án:** không. Cần kiểm tra thời điểm association, API, identity, cleanup, pointcut và concurrency.
+**Answer:** no. You must verify association timing, APIs, identity, cleanup, pointcuts, and concurrency.
 
-## 30. Kết luận
+## 30. Conclusion
 
-**Vòng đời per-object** là việc liên kết trạng thái hoặc instance aspect với **một đối tượng xác định**, trong phạm vi mà công cụ AOP thực sự hỗ trợ. Nó không đồng nghĩa một instance mỗi lần gọi, một instance mỗi proxy hay một instance mỗi thread.
+**A per-object lifecycle** is the association of state or an aspect instance with **a specific object**, within the bounds actually supported by the AOP tool. It does not mean one instance per call, one instance per proxy, or one instance per thread.
 
-Muốn làm đúng phải xác định ba tầng riêng:
+To implement it properly, distinguish three separate layers:
 
-1. **Loại join point và pointcut**: lần xuất hiện nào được chọn?
-2. **Đường can thiệp**: lời gọi có thật sự đi qua proxy hoặc vùng mã đã weaving?
-3. **Association và vòng đời**: state được gắn theo this, target, proxy hay identity khác; khi nào tạo, dùng lại và giải phóng?
+1. **Join point kind and pointcut:** which occurrences are selected?
+2. **Interception path:** do calls actually go through the proxy or woven code?
+3. **Association and lifecycle:** is state bound by `this`, `target`, proxy, or another identity; when is it created, reused, and released?
 
-Per-object state có thể hữu ích cho số liệu hoặc policy riêng của từng đối tượng, nhưng mang theo trách nhiệm về concurrency, reentrancy, strong/weak references, memory leak và cleanup. Khi hiểu rõ các ranh giới đó, người thiết kế có thể lựa chọn giữa cơ chế per-object có sẵn của công cụ và một giải pháp registry/decorator có hợp đồng tường minh, thay vì phụ thuộc vào giả định “mỗi object tự động có một aspect”.
+Per-object state can be valuable for object-specific metrics or policies, yet brings responsibilities regarding concurrency, reentrancy, strong/weak references, memory leaks, and cleanup. By understanding these boundaries, designers can choose between built-in per-object mechanisms from the tool and a registry/decorator solution with an explicit contract, rather than relying on the assumption that “every object automatically gets an aspect.”
 
-**Câu hỏi cần trả lời khi đánh giá thiết kế:** *“Aspect instance này thuộc về object nào, sự kiện nào tạo liên kết đó, những lời gọi nào được dùng lại state, và điều gì đảm bảo liên kết không tồn tại quá lâu hoặc biến mất quá sớm?”*
+**The question to answer when reviewing a design:** *“Which object does this aspect instance belong to, which event creates that association, which calls may reuse the state, and what ensures the association neither lives too long nor disappears too early?”*

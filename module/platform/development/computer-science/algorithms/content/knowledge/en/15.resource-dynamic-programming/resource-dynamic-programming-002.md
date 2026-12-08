@@ -1,118 +1,118 @@
-# Ba lô không giới hạn và thứ tự cập nhật
+# Unbounded Knapsack and Update Order
 
-**Ba lô không giới hạn** (*unbounded knapsack* hay *complete knapsack*) là một bài toán **quy hoạch động tài nguyên**: có nhiều **loại vật**, mỗi loại có một **trọng lượng/chi phí** và một **giá trị/lợi ích**, được phép lấy **bao nhiêu bản sao cũng được**, miễn tổng trọng lượng không vượt sức chứa. So với ba lô 0/1, nơi mỗi vật chỉ được chọn tối đa một lần, điểm thay đổi tưởng nhỏ này làm thay đổi **phép chuyển và hướng duyệt mảng DP**.
+**Unbounded knapsack** (also called *complete knapsack*) is a **resource-based dynamic programming** problem: there are multiple **item types**, each with a **weight/cost** and a **value/profit**, and you may take **as many copies as you like** as long as the total weight does not exceed the capacity. Compared to 0/1 knapsack, where each item can be selected at most once, this seemingly small change alters both **the transition and the traversal direction of the DP array**.
 
-Trong triển khai một chiều kiểu “xét từng loại vật”, quy tắc cốt lõi là:
+In a one-dimensional "item-by-item" implementation, the core rule is:
 
-- **Ba lô không giới hạn:** Với mỗi loại vật, duyệt sức chứa **tăng từ weight đến C**, cho phép kết quả hiện tại dùng lại **chính loại vật ấy**.
-- **Ba lô 0/1:** Với mỗi vật, duyệt sức chứa **giảm từ C đến weight**, để mỗi vật không được sử dụng nhiều lần trong cùng lượt.
-- Nếu đổi thứ tự vòng lặp thành **sức chứa ngoài, loại vật trong**, bài toán **tối đa giá trị** vẫn có thể giải đúng vì mọi phép chuyển dùng sức chứa nhỏ hơn; nhưng trong **bài đếm cách đổi tiền**, thứ tự vòng lặp quyết định đang **đếm tổ hợp hay hoán vị**.
+- **Unbounded knapsack:** For each item type, scan capacity **ascending from weight to C**, allowing the current result to reuse **that same item type**.
+- **0/1 knapsack:** For each item, scan capacity **descending from C to weight**, so that each item cannot be used multiple times in the same pass.
+- If you swap the loop order to **capacity outer, item type inner**, the **max-value** problem can still be solved correctly because all transitions use smaller capacities; however, in **coin-change counting**, the loop order determines whether you are **counting combinations or permutations**.
 
-Bài học sẽ phân tích chính xác ba mô hình thường dễ nhầm: **không vượt sức chứa**, **phải dùng đúng sức chứa** và **đếm số cách ghép tài nguyên**. Mỗi công thức có **ý nghĩa trạng thái, bất biến và trường hợp cơ sở khác nhau**. Cuối bài có chương trình Java 17+ chạy được, tái dựng số lượng từng loại vật và kiểm tra các trường hợp trùng lặp, chi phí 0, lợi ích âm, mục tiêu không thể đạt và tràn số.
+This lesson carefully analyzes three commonly confused models: **at most capacity**, **exact fill**, and **counting ways to combine resources**. Each formulation has **different state semantics, invariants, and base cases**. At the end is a runnable Java 17+ program that reconstructs the quantity of each item type and tests duplicates, zero costs, negative profits, unreachable targets, and integer overflow.
 
-## 1. Phát biểu bài toán chuẩn
+## 1. Standard Problem Statement
 
-Cho m loại vật (đánh số 0..m−1). Loại i có:
+Given m item types (indexed 0..m−1). Type i has:
 
-- `weight[i] > 0`: trọng lượng/chi phí **nguyên dương**.
-- `value[i]`: lợi ích, có thể nguyên âm, 0 hoặc dương.
-- Có **vô hạn số bản sao** của loại này.
+- `weight[i] > 0`: a **positive integer** weight/cost.
+- `value[i]`: profit, which may be negative, 0, or positive.
+- **Unlimited copies** available of this type.
 
-Sức chứa `C >= 0` là một số nguyên. Cần tìm số lượng `count[i] >= 0` là số nguyên sao cho:
+Capacity `C >= 0` is an integer. We want to find integer quantities `count[i] >= 0` such that:
 
 ```text
-Tối đa:       sum(count[i] * value[i])
-Ràng buộc:    sum(count[i] * weight[i]) <= C
-              count[i] là số nguyên không âm
-              mỗi loại có thể lấy nhiều lần
+Maximize:     sum(count[i] * value[i])
+Subject to:   sum(count[i] * weight[i]) <= C
+              count[i] is a nonnegative integer
+              each type may be taken multiple times
 ```
 
-Trong biến thể **không vượt sức chứa**, được phép **không lấy vật nào**, nên giá trị tối ưu luôn **≥ 0** dù một số vật có lợi ích âm. Những vật lợi ích âm có thể bị bỏ qua; chúng không cần thiết để tối đa giá trị khi không bắt buộc dùng hết sức chứa.
+In the **at-most capacity** variant, **taking nothing** is allowed, so the optimal value is always **≥ 0** even if some items have negative profit. Negative-profit items can simply be ignored; they are never needed to maximize value when filling the entire capacity is not required.
 
-**Giả thiết weight > 0 rất quan trọng:** Nếu một loại vật có `weight=0` và `value>0`, ta lấy vô hạn bản sao mà không mất tài nguyên: bài toán tối đa giá trị **không có nghiệm hữu hạn**, không thể chỉ dùng mảng DP hữu hạn để trả một con số đúng. Nếu weight=0, value≤0 thì loại đó không giúp tối ưu biến thể không vượt sức chứa, nhưng có thể gây **vòng truy vết vô hạn** nếu triển khai theo cách lấy vật rồi giữ nguyên sức chứa. Vì vậy mã minh họa **từ chối mọi weight≤0** thay vì âm thầm bỏ qua.
+**The weight > 0 assumption is critical:** If an item type has `weight=0` and `value>0`, we can take infinitely many copies at zero resource cost: the max-value problem **has no finite optimum**, and no finite DP array can return a valid number. If weight=0 and value≤0, that type cannot help optimize the at-most variant, but it can cause an **infinite reconstruction loop** if traceback takes the item without reducing capacity. Therefore, the demonstration code **rejects all weight≤0** instead of silently skipping them.
 
-### Ví dụ cơ bản
+### Basic Example
 
-Có hai loại vật:
+Suppose there are two item types:
 
-| Loại | Trọng lượng | Lợi ích | Số bản sao tối đa |
+| Type | Weight | Value | Max Copies |
 | --- | ---: | ---: | --- |
-| A | 2 | 3 | Không giới hạn |
-| B | 3 | 4 | Không giới hạn |
+| A | 2 | 3 | Unlimited |
+| B | 3 | 4 | Unlimited |
 
-Sức chứa `C=7`.
+Capacity `C=7`.
 
-Một phương án tối ưu là lấy **2 bản sao A + 1 bản sao B**:
+An optimal plan takes **2 copies of A + 1 copy of B**:
 
 ```text
-Tổng trọng lượng = 2 + 2 + 3 = 7
-Tổng lợi ích      = 3 + 3 + 4 = 10
+Total weight = 2 + 2 + 3 = 7
+Total value  = 3 + 3 + 4 = 10
 ```
 
-Trong ba lô **0/1** cũng với hai vật A/B, ta chỉ lấy mỗi loại tối đa một bản sao, nên tốt nhất là **A+B** có giá trị **7**, dù sức chứa 7 vẫn còn chỗ. Đây là khác biệt về **ràng buộc số bản sao**, không phải khác biệt về cách in kết quả.
+In **0/1** knapsack with the same two items A/B, each can be taken at most once, so the best choice is **A+B** with value **7**, even though capacity 7 still has room left. This is a difference in **copy-count constraints**, not in output formatting.
 
-## 2. Phân biệt ba lô 0/1, ba lô không giới hạn, ba lô hữu hạn
+## 2. Distinguishing 0/1, Unbounded, and Bounded Knapsack
 
-| Bài toán | Số lần chọn một loại vật | Hướng cập nhật thường dùng khi vòng ngoài theo vật |
+| Problem | Copies per item type | Usual 1D update direction when outer loop is over items |
 | --- | --- | --- |
-| **0/1 knapsack** | 0 hoặc 1 lần | **Sức chứa giảm** |
-| **Unbounded/complete knapsack** | Bất kỳ số lần không âm | **Sức chứa tăng** |
-| **Bounded knapsack** | Tối đa `limit[i]` bản sao | Cần xử lý số lượng riêng, ví dụ phân rã nhị phân hoặc monotone queue phù hợp |
+| **0/1 knapsack** | 0 or 1 time | **Descending capacity** |
+| **Unbounded/complete knapsack** | Any nonnegative integer | **Ascending capacity** |
+| **Bounded knapsack** | At most `limit[i]` copies | Requires explicit quantity handling, e.g., binary splitting or a suitable monotone queue |
 
-Ví dụ với vật A trọng lượng 2, lợi ích 3, sức chứa 6:
+For example, with item A of weight 2, profit 3, and capacity 6:
 
-- Nếu **không giới hạn**: lấy A ba lần, giá trị 9.
-- Nếu **0/1**: chỉ lấy A một lần, giá trị 3.
-- Nếu **bounded với limit[A]=2**: chỉ lấy A nhiều nhất hai lần, giá trị 6.
+- If **unbounded**: take A three times, value 9.
+- If **0/1**: take A once, value 3.
+- If **bounded with limit[A]=2**: take A at most twice, value 6.
 
-Từ “**loại vật**” không có nghĩa chỉ được lấy một cái. Đề bài phải nói rõ số lượng bản sao. Đặc biệt, khi có nhiều phần tử trùng trọng lượng và giá trị trong danh sách đầu vào, cần xác định đó là **hai loại độc lập được lấy vô hạn** hay **hai món đơn lẻ 0/1**; không nên suy diễn từ dữ liệu.
+The word "**item type**" does not imply only one copy is available. The specification must clarify the copy limit. In particular, when multiple entries in the input have the same weight and value, you must determine whether they represent **two independent types with unlimited copies** or **two single 0/1 items**; do not guess from the data.
 
-### Một phép chuyển có “lấy lại chính nó” hay không?
+### Does a Transition "Reuse Itself"?
 
-Khác biệt sâu hơn hướng vòng lặp:
+Deeper than loop direction:
 
-- **0/1:** Khi xử lý vật i, trạng thái mới sau lấy i phải dựa vào **trạng thái của giai đoạn chưa xét i**, nếu không có thể lấy i nhiều lần.
-- **Không giới hạn:** Khi xử lý vật i, trạng thái sau lấy i có thể dựa vào **trạng thái đã được cập nhật trong cùng giai đoạn i**, bởi lấy thêm một bản sao của i là hợp lệ.
+- **0/1:** When processing item i, the new state after taking i must rely on a **state from the stage before i was considered**, otherwise i could be taken multiple times.
+- **Unbounded:** When processing item i, the state after taking i may rely on a **state already updated within the same stage i**, because taking another copy of i is valid.
 
-Điểm này sẽ xuất hiện rõ trong mảng `dp[capacity]`.
+This distinction will appear directly in the `dp[capacity]` array.
 
-## 3. Trạng thái một chiều: lợi ích tối đa khi **không vượt** sức chứa
+## 3. One-Dimensional State: Maximum Profit for **At-Most** Capacity
 
-Định nghĩa:
+Definition:
 
 ```text
-A[c] = tổng lợi ích lớn nhất có thể đạt
-       khi chọn tùy ý số bản sao các loại vật
-       với tổng trọng lượng <= c.
+A[c] = maximum total profit achievable
+       when choosing arbitrarily many copies of item types
+       with total weight <= c.
 
-Công việc còn lại là tìm A[C].
+Our goal is to find A[C].
 ```
 
-Vì được chọn **rỗng**, `A[0]=0` và `A[c]>=0` cho mọi c.
+Because choosing **empty** is valid, `A[0]=0` and `A[c]>=0` for all c.
 
-Một công thức đúng với trọng lượng nguyên dương:
+A valid recurrence for positive integer weights:
 
 ```text
 A[0] = 0
 
 A[c] = max(
-    A[c-1],                                 // không dùng hết đơn vị c
-    value[i] + A[c-weight[i]]               // chọn thêm một bản sao i
-       với mọi i có weight[i] <= c
+    A[c-1],                                 // leave unit c unused
+    value[i] + A[c-weight[i]]               // take one more copy of type i
+       for all i with weight[i] <= c
 )
-cho c=1,2,...,C
+for c=1,2,...,C
 ```
 
-Ở đây `A[c-1]` mang ý nghĩa **cho phép bỏ trống phần sức chứa**, không phải “thêm một vật trọng lượng 1”. Với vật trọng lượng nguyên, một lời giải có tổng trọng lượng không vượt c hoặc đã nằm trong mức c−1, hoặc (nếu dùng đúng c) có thể bỏ bớt một bản sao của một loại i để được một lời giải trong mức c−weight[i]. Ngược lại, mọi nhánh chuyển đều tạo lời giải hợp lệ trong c.
+Here `A[c-1]` means **allowing unused capacity**, not "adding a weight-1 item". With integer item weights, any solution with total weight at most c either already fits within c−1, or (if it uses exactly c) can drop one copy of some type i to yield a valid solution within c−weight[i]. Conversely, every transition branch yields a valid solution within c.
 
-**Hướng tính:** `weight[i]>0` nên `c-weight[i]<c`. Nếu duyệt `c=1..C`, mọi `A[c-weight[i]]` cần dùng đã được tính trước. Do đó công thức này không phụ thuộc dữ liệu tương lai và có thể dùng một mảng `long[C+1]`.
+**Computation order:** Since `weight[i]>0`, we have `c-weight[i]<c`. Scanning `c=1..C`, every needed `A[c-weight[i]]` has already been computed. Thus the recurrence has no future dependencies and fits in a single `long[C+1]` array.
 
-### Tính dần cho ví dụ A=(2,3), B=(3,4)
+### Step-by-Step Table for A=(2,3), B=(3,4)
 
-| Sức chứa c | A[c] | Một lựa chọn đạt A[c] |
+| Capacity c | A[c] | One choice achieving A[c] |
 | ---: | ---: | --- |
-| 0 | 0 | Không lấy gì |
-| 1 | 0 | Chưa có vật nào vừa |
+| 0 | 0 | Empty |
+| 1 | 0 | No item fits |
 | 2 | 3 | 1 A |
 | 3 | 4 | 1 B |
 | 4 | 6 | 2 A |
@@ -120,7 +120,7 @@ cho c=1,2,...,C
 | 6 | 9 | 3 A |
 | 7 | 10 | 2 A + 1 B |
 
-Ví dụ `A[7]`:
+For example `A[7]`:
 
 ```text
 carry = A[6]           = 9
@@ -130,15 +130,15 @@ take B = 4 + A[7-3]    = 4 + 6 = 10
 A[7] = max(9,10,10) = 10
 ```
 
-Hai nhánh lấy A hoặc lấy B có thể dẫn tới **hai cách tái dựng thứ tự** nhưng cùng đa tập chọn 2 A và 1 B. Khi bài yêu cầu chỉ **giá trị lớn nhất**, cách chọn khi hòa không ảnh hưởng tính đúng.
+Taking A or taking B here can lead to **two reconstruction orders** for the same multiset of 2 A's and 1 B. When only the **maximum value** is asked, tie-breaking does not affect correctness.
 
-### Tại sao không cần trạng thái “đã dùng vật i bao nhiêu lần”?
+### Why Don't We Need a State for "How Many Times Item i Was Used"?
 
-Vì được dùng **không giới hạn**, số lần dùng một loại trong quá khứ không ảnh hưởng khả năng dùng nó ở tương lai. Toàn bộ phần ràng buộc liên quan tới lựa chọn tiếp theo được tóm tắt bằng **sức chứa còn/đang xét**. Đối với ba lô 0/1, phải biết đã xử lý vật nào, nên giai đoạn i hoặc cách duyệt đảo chiều rất quan trọng để không lấy lại vật đó.
+Because usage is **unlimited**, how many times a type was used in the past does not restrict future use of that type. All constraints relevant to subsequent choices are summarized by the **remaining/target capacity**. In 0/1 knapsack, we must know which items were already processed, so stage i or reverse scanning is essential to prevent taking an item again.
 
-## 4. Triển khai theo từng loại vật: lý do phải duyệt sức chứa **tăng**
+## 4. Item-by-Item Implementation: Why Capacity Must Scan **Ascending**
 
-Cách thường gặp nhất để giải complete knapsack:
+The most common way to solve complete knapsack:
 
 ```java
 long[] dp = new long[capacity + 1];
@@ -152,57 +152,57 @@ for (Item item : items) {
 }
 ```
 
-Đoạn trên giả định đã kiểm tra `capacity>=0`, `item.weight()>0`, mảng và dữ liệu hợp lệ; cần cân nhắc tràn số khi cộng. Chương trình Java hoàn chỉnh ở phần 11 sẽ xử lý đầu vào và dùng `Math.addExact`.
+The snippet above assumes `capacity>=0`, `item.weight()>0`, and valid inputs have been checked; integer overflow during addition must also be considered. The complete Java program in Section 11 validates inputs and uses `Math.addExact`.
 
-### Bất biến theo loại vật
+### Per-Type Invariant
 
-Sau khi xử lý xong các loại `0..i`, `dp[c]` là giá trị tốt nhất với sức chứa không vượt c, khi **chỉ được dùng các loại 0..i** nhưng mỗi loại có thể được lấy nhiều bản sao.
+After processing types `0..i`, `dp[c]` holds the best value with weight at most c when **using only types 0..i**, with arbitrarily many copies per type.
 
-Khi xử lý loại i với trọng lượng w>0:
+When processing type i of weight w>0:
 
-- Các loại trước i đã có mặt trong `dp`.
-- Ta duyệt c **tăng** từ w đến C.
-- Khi đến c, `dp[c-w]` có thể **đã được cải thiện bởi chính loại i** trong lượt này, bởi c−w<c.
-- Vì vậy `dp[c-w]+value[i]` có thể có 2, 3, ... bản sao của i.
-- Phép `max` giữ lại phương án tốt nhất giữa không thêm i và thêm một bản sao i.
+- Types before i are already reflected in `dp`.
+- We scan c **ascending** from w to C.
+- When reaching c, `dp[c-w]` may **already have been improved by type i itself** during this pass, because c−w<c.
+- Therefore `dp[c-w]+value[i]` can include 2, 3, ... copies of i.
+- The `max` keeps the better option between adding no more i and adding one more copy of i.
 
-Bằng quy nạp theo loại i và sức chứa c, mọi số bản sao không âm của loại i đều được xét gián tiếp, không cần vòng thứ ba đếm số bản sao. Sau lượt cuối, `dp[C]` chính là đáp án.
+By induction on item type i and capacity c, every nonnegative copy count of type i is considered implicitly without needing a third loop over copy counts. After the last pass, `dp[C]` is the answer.
 
-### Mô phỏng một loại vật
+### Trace with a Single Item Type
 
-Chỉ có A trọng lượng 2, giá trị 3, sức chứa C=6:
+Suppose only A has weight 2, value 3, and capacity C=6:
 
 ```text
-Ban đầu:
+Initially:
 c:     0  1  2  3  4  5  6
 dp:    0  0  0  0  0  0  0
 
-Cập nhật theo c TĂNG:
+Updating with ASCENDING c:
 c=2 -> dp[2] = max(0, dp[0]+3) = 3
 c=3 -> dp[3] = max(0, dp[1]+3) = 3
 c=4 -> dp[4] = max(0, dp[2]+3) = 6
-                  ^ dp[2] đã dùng 1 A
+                  ^ dp[2] already used 1 A
 c=6 -> dp[6] = max(0, dp[4]+3) = 9
-                  ^ dp[4] đã dùng 2 A
+                  ^ dp[4] already used 2 A
 
-Kết quả dp[6]=9, tương ứng 3 bản sao A.
+Result dp[6]=9, corresponding to 3 copies of A.
 ```
 
-**Nếu duyệt c giảm** với chỉ một loại A:
+**If we scan c descending** with only type A:
 
 ```text
-c=6 -> đọc dp[4] cũ = 0, được 3
-c=4 -> đọc dp[2] cũ = 0, được 3
-c=2 -> đọc dp[0] cũ = 0, được 3
+c=6 -> reads old dp[4] = 0, gets 3
+c=4 -> reads old dp[2] = 0, gets 3
+c=2 -> reads old dp[0] = 0, gets 3
 
-Kết quả dp[6]=3: chỉ lấy được 1 bản sao A.
+Result dp[6]=3: only 1 copy of A can be taken.
 ```
 
-Đây là kết quả của **0/1 knapsack**, không phải unbounded knapsack. Vì thế hướng quét không phải chi tiết tối ưu vi mô; nó quyết định **mô hình có được phép tái sử dụng vật đang xét hay không**.
+That gives the **0/1 knapsack** result, not unbounded knapsack. Hence the scan direction is not a micro-optimization; it determines **whether the model permits reusing the current item**.
 
-## 5. Vì sao ba lô 0/1 phải duyệt sức chứa giảm?
+## 5. Why Must 0/1 Knapsack Scan Capacity Descending?
 
-Ở bài 0/1, mỗi vật có thể chọn 0 hoặc 1 lần. Nếu dùng 1D DP và vòng ngoài theo vật:
+In 0/1, each item can be picked 0 or 1 time. With 1D DP and items in the outer loop:
 
 ```java
 for (Item item : items) {
@@ -214,22 +214,22 @@ for (Item item : items) {
 }
 ```
 
-Khi c giảm, ô `dp[c-weight]` có chỉ số **nhỏ hơn c**, nên ô ấy **chưa được cập nhật bởi vật đang xét trong cùng lượt**. Nhánh lấy vật chỉ thêm nó vào một phương án **không chứa vật ấy**, bảo đảm số bản sao không vượt một.
+When c decreases, cell `dp[c-weight]` has an index **strictly smaller than c**, so it **has not yet been updated by the current item in this pass**. The take branch only adds the item to a solution **not containing that item**, ensuring at most one copy is used.
 
-**Phản ví dụ ngắn:** Vật A=(weight 2, value 3), C=6.
+**Short counterexample:** Item A=(weight 2, value 3), C=6.
 
-- Duyệt **tăng**: `dp[6]=9`, tức 3 bản sao A → **sai** cho bài 0/1.
-- Duyệt **giảm**: `dp[6]=3`, tức 1 bản sao A → đúng.
+- **Ascending** scan: `dp[6]=9`, i.e., 3 copies of A → **wrong** for 0/1.
+- **Descending** scan: `dp[6]=3`, i.e., 1 copy of A → correct.
 
-**Giả định và ngoại lệ:** Cách giải thích này áp dụng khi cập nhật *một mảng dp tại chỗ*, vòng ngoài theo vật và item.weight()>0. Nếu dùng **hai mảng riêng cho giai đoạn i−1 và i**, ta có thể truy cập giai đoạn trước trực tiếp mà không cần dựa vào chiều duyệt; nhưng chi phí bộ nhớ khác. Không nên học thuộc “mọi bài DP đều duyệt tăng/giảm” mà không hiểu **ô nguồn thuộc giai đoạn nào**.
+**Assumptions and exceptions:** This explanation applies when updating *one `dp` array in place*, with items in the outer loop and `item.weight()>0`. If **two separate arrays for stages i−1 and i** are used, you can read the previous stage directly without relying on scan direction, at a different memory cost. Never memorize "every DP scans ascending/descending" without understanding **which stage the source cell belongs to**.
 
-## 6. Đổi thứ tự vòng lặp: sức chứa ngoài, vật trong
+## 6. Swapping the Loops: Capacity Outer, Items Inner
 
-Với bài **tối đa giá trị** không giới hạn và trọng lượng nguyên dương, công thức `A[c]` ở phần 3 có thể triển khai:
+For the unbounded **max-value** problem with positive weights, the recurrence `A[c]` from Section 3 can be written as:
 
 ```java
 for (int c = 1; c <= capacity; c++) {
-    dp[c] = dp[c - 1];     // Không bắt buộc dùng hết c
+    dp[c] = dp[c - 1];     // Using all of c is optional
     for (Item item : items) {
         if (item.weight() <= c) {
             dp[c] = Math.max(
@@ -240,79 +240,79 @@ for (int c = 1; c <= capacity; c++) {
 }
 ```
 
-Lúc này **sức chứa c** là vòng ngoài; mọi ô `dp[c-w]` đã được tính từ **sức chứa nhỏ hơn c**, nên công thức tối ưu cho `A[c]` được áp dụng trực tiếp.
+Here **capacity c** is the outer loop; every `dp[c-w]` has already been finalized for **capacities smaller than c**, so the optimality recurrence for `A[c]` applies directly.
 
-**Kết quả tối ưu giống cách vòng ngoài theo vật:** Vì việc chọn các loại vật không giới hạn và mục tiêu là **tổng lợi ích tối đa**, mọi đa tập vật hợp lệ có thể được xét ở một trong những thứ tự thêm vật, và tối ưu chỉ phụ thuộc đa tập chứ không phụ thuộc **trình tự lấy vật**.
+**The optimal value matches the item-outer version:** Because item-type usage is unlimited and the goal is **maximum total profit**, any valid multiset of items can be formed in some item-addition order, and the optimum depends only on the multiset rather than **selection order**.
 
-Tuy nhiên, **không được suy rộng** kết luận này cho mọi loại DP:
+However, **do not overgeneralize** this equivalence to all DP problems:
 
-- Khi **đếm số cách ghép tiền**, thứ tự vòng lặp làm thay đổi “một cách” có xét thứ tự chọn hay không.
-- Khi có ràng buộc **trình tự** (ví dụ không được chọn cùng loại hai lần liên tiếp), thứ tự chọn có ý nghĩa, nên trạng thái phải bổ sung thông tin quá khứ phù hợp.
-- Khi vật được lấy **tối đa một lần**, dùng sức chứa ngoài và vật trong với cùng một mảng có thể vô tình dùng lại một vật.
-- Khi trọng lượng bằng 0, phụ thuộc `dp[c]` về chính `dp[c]` phá tính tiến triển theo c; phải xử lý ngoài công thức này.
+- When **counting coin-change ways**, loop order changes whether "one way" distinguishes selection order.
+- When there are **ordering constraints** (e.g., never pick the same type twice in a row), selection order matters, so the state must track sufficient history.
+- When items can be taken **at most once**, putting capacity outer and items inner on a single array can accidentally reuse an item.
+- When weights can be 0, self-dependencies `dp[c]` on `dp[c]` break progression along c and must be handled outside this formula.
 
-Trong chương trình phần 11, cách **sức chứa ngoài, vật trong** được dùng để vừa tính tối ưu vừa **truy vết ổn định** số bản sao từng loại.
+In Section 11's program, the **capacity-outer, items-inner** order is used both to compute the optimum and to **reliably reconstruct** copy counts per type.
 
-## 7. Hai khái niệm dễ lẫn: “không vượt” và “đúng bằng”
+## 7. Two Easily Confused Concepts: "At Most" vs. "Exact Fill"
 
-### Không vượt sức chứa (at most)
+### At-Most Capacity
 
-Ràng buộc là `totalWeight <= C`. Luôn có lời giải rỗng đạt 0. Ta có thể **để dư sức chứa** nếu không còn vật phù hợp hoặc nếu lấy thêm làm giảm lợi ích.
+The constraint is `totalWeight <= C`. The empty solution achieving 0 always exists. We may **leave capacity unused** if no suitable item fits or if adding more reduces total profit.
 
-Ví dụ vật `(4,8)` và `(6,11)`, C=7:
+Example with items `(4,8)` and `(6,11)`, C=7:
 
 ```text
-Chọn một vật nặng 6, lợi ích 11; dư 1 đơn vị.
-Không có cách ghép đúng 7 với các trọng lượng 4 và 6.
+Pick one item of weight 6, profit 11; 1 unit unused.
+No way to form exactly 7 using weights 4 and 6.
 
-Giá trị tối ưu at most 7 = 11.
+Optimal at-most-7 value = 11.
 ```
 
-### Bắt buộc dùng đúng sức chứa (exact fill)
+### Exact Fill
 
-Ràng buộc là `totalWeight == C`. Không thể mặc định mọi c đều có lời giải. Cần biểu diễn **trạng thái không thể đạt**, không được coi là giá trị 0 bình thường.
+The constraint is `totalWeight == C`. We cannot assume every c has a solution. We must represent **unreachable states** explicitly rather than treating them as a normal value of 0.
 
-Một công thức:
+One formulation:
 
 ```text
 E[0] = 0
-E[c] = không thể đạt, với mọi c > 0 lúc khởi tạo
+E[c] = unreachable, for all c > 0 initially
 
-Cho c = 1..C:
-  Với mọi loại i có weight[i] <= c và E[c-weight[i]] đạt được:
+For c = 1..C:
+  For each type i with weight[i] <= c and E[c-weight[i]] reachable:
      E[c] = max(E[c], E[c-weight[i]] + value[i])
 ```
 
-Vì mỗi trọng lượng >0, chỉ dùng ô có chỉ số nhỏ hơn. Trạng thái đạt được có thể có lợi ích **âm**, nếu mọi cách lấp đúng c đều buộc lấy vật có lợi ích âm.
+Because every weight is >0, only smaller indices are read. A reachable state can even have a **negative** profit if every way to fill c exactly requires picking items with negative profit.
 
-**Ví dụ:**
+**Example:**
 
 ```text
-Vật A=(4,8), B=(6,11)
+Items A=(4,8), B=(6,11)
 
-Exact fill C=7: không có cách ghép 4*x+6*y=7 (x,y>=0).
-Exact fill C=8: lấy 2 A, lợi ích 16.
-At most  C=7: lấy 1 B, lợi ích 11, còn dư 1.
+Exact fill C=7: impossible to solve 4*x+6*y=7 (x,y>=0).
+Exact fill C=8: take 2 A's, profit 16.
+At most    C=7: take 1 B, profit 11, 1 unused.
 ```
 
-Dùng mảng `boolean reachable[c]` tách biệt với `long best[c]` là cách rõ ràng để phân biệt **không đạt được** và **đạt được với lợi ích 0 hoặc âm**. Nếu dùng giá trị sentinel như `Long.MIN_VALUE`, phải tránh cộng với sentinel để không tràn số.
+Using a separate `boolean reachable[c]` array alongside `long best[c]` clearly separates **unreachable** from **reachable with 0 or negative profit**. If a sentinel such as `Long.MIN_VALUE` is used instead, you must avoid adding to the sentinel to prevent overflow.
 
-### “Không vượt” và “đúng bằng” không thể dùng chung base case mù quáng
+### "At Most" and "Exact Fill" Cannot Blindly Share Base Cases
 
-- `A[c]` at most: mặc định 0 vì được bỏ mọi vật.
-- `E[c]` exact fill: chỉ `E[0]=0`; các c>0 mặc định **không thể đạt**.
+- `A[c]` at most: defaults to 0 because all items can be skipped.
+- `E[c]` exact fill: only `E[0]=0`; all c>0 default to **unreachable**.
 
-Việc khởi tạo `E[c]=0` cho mọi c khiến chương trình có thể trả 0 ở sức chứa không thể lấp, hoặc trả giá trị của cách lấp một phần cho câu hỏi đòi lấp hết.
+Initializing `E[c]=0` for all c causes a program either to return 0 at an unfillable capacity, or to return the value of a partial fill for a problem requiring full utilization.
 
-## 8. Đếm cách đổi tiền: thứ tự vòng lặp đổi **ý nghĩa đáp án**
+## 8. Counting Coin Change: Loop Order Changes the **Meaning of the Answer**
 
-Giả sử có các **mệnh giá phân biệt, nguyên dương** `coins=[1,2,3]` và số tiền `S=4`, dùng không giới hạn mỗi mệnh giá.
+Suppose we have **distinct, positive denominations** `coins=[1,2,3]` and target `S=4`, with unlimited supply of each denomination.
 
-Đây là **bài đếm**, không phải bài tối đa giá trị. Cùng một số tiền được ghép nhiều cách, phải định nghĩa rõ **thứ tự chọn đồng xu có được phân biệt không**.
+This is a **counting** problem, not a max-value problem. Because the same amount can be formed in multiple ways, we must clarify whether **coin selection order is distinguished**.
 
-### 8.1. Đếm tổ hợp – không phân biệt thứ tự
+### 8.1. Counting Combinations — Order Ignored
 
-Với các mệnh giá 1,2,3, những tổ hợp tạo 4 là:
+With denominations 1,2,3, the combinations forming 4 are:
 
 ```text
 1 + 1 + 1 + 1
@@ -320,16 +320,16 @@ Với các mệnh giá 1,2,3, những tổ hợp tạo 4 là:
 2 + 2
 1 + 3
 
-Tổng cộng 4 tổ hợp.
+Total: 4 combinations.
 ```
 
-Các chuỗi `1+3` và `3+1` được coi là **cùng một tổ hợp** vì dùng cùng đa tập mệnh giá.
+Sequences `1+3` and `3+1` count as the **same combination** because they use the same multiset of denominations.
 
-Công thức cập nhật một chiều:
+1D update recurrence:
 
 ```java
 long[] ways = new long[target + 1];
-ways[0] = 1;           // Một cách tạo tổng 0: chọn rỗng
+ways[0] = 1;           // One way to make sum 0: pick nothing
 
 for (int coin : coins) {
     for (int sum = coin; sum <= target; sum++) {
@@ -338,25 +338,25 @@ for (int coin : coins) {
 }
 ```
 
-**Vật/coin ngoài, tổng tiền tăng trong**. Bất biến sau khi xử lý mệnh giá thứ i: `ways[s]` là số tổ hợp tạo s **chỉ sử dụng các mệnh giá 0..i**, mỗi loại có thể lấy nhiều lần. Mỗi tổ hợp được đếm **đúng một lần** theo cấu trúc số lượng của từng mệnh giá, không tùy thứ tự liệt kê chúng.
+**Item/coin outer, ascending sum inner**. Invariant after processing denomination i: `ways[s]` is the number of combinations summing to s **using only denominations 0..i**, with unlimited copies of each. Each combination is counted **exactly once** according to its denomination counts, regardless of listing order.
 
-Chỉ cần đổi vòng trong thành **giảm** sẽ ngầm giới hạn mỗi mệnh giá ở **một lần**, khiến bài toán thành **đếm tổ hợp kiểu 0/1**.
+Merely changing the inner loop to **descending** implicitly restricts each denomination to **at most one copy**, turning the problem into **0/1 combination counting**.
 
-### 8.2. Đếm dãy có thứ tự – phân biệt trình tự chọn
+### 8.2. Counting Ordered Sequences — Order Distinguished
 
-Khi hai trình tự `1+3` và `3+1` được tính là **hai cách**, ta đếm các **dãy** (*ordered sequences*) ghép thành S.
+When `1+3` and `3+1` count as **two distinct ways**, we are counting **ordered sequences** summing to S.
 
-Công thức:
+Recurrence:
 
 ```text
 P[0] = 1
-P[s] = sum(P[s-coin]) trên mọi coin <= s
+P[s] = sum(P[s-coin]) over all coin <= s
        (s = 1..S)
 ```
 
-Lựa chọn **đồng cuối cùng** trong dãy là một loại coin. Đặt nó ở cuối một dãy có tổng s−coin; mỗi dãy khác nhau được xét theo đúng đồng cuối nên không trùng.
+Choose the **last coin** in the sequence as some denomination `coin`. Append it to a sequence summing to s−coin; distinct sequences are partitioned by their last coin so there is no double-counting.
 
-Mã tương ứng:
+Corresponding code:
 
 ```java
 long[] ways = new long[target + 1];
@@ -371,7 +371,7 @@ for (int sum = 1; sum <= target; sum++) {
 }
 ```
 
-**Tổng tiền ngoài, coin trong**. Với coins [1,2,3], S=4:
+**Sum outer, coin inner**. With coins [1,2,3], S=4:
 
 ```text
 P[0] = 1
@@ -380,108 +380,108 @@ P[2] = P[1] + P[0] = 2
 P[3] = P[2] + P[1] + P[0] = 4
 P[4] = P[3] + P[2] + P[1] = 7
 
-Kết quả: 7 dãy có thứ tự, khác với 4 tổ hợp.
+Result: 7 ordered sequences, different from 4 combinations.
 ```
 
-**Đặc biệt về đầu vào:** Các mệnh giá phải **phân biệt** nếu mỗi mệnh giá là một loại lựa chọn được nhận dạng bằng giá trị. Nếu truyền `[1,1,2]` mà không xử lý trùng, thuật toán có thể đếm hai đồng 1 “khác loại” dù đề coi chúng là cùng mệnh giá, làm phóng đại số cách. Mã minh họa từ chối trùng để đảm bảo ý nghĩa rõ ràng.
+**Input note:** Denominations must be **distinct** if each denomination represents a choice identified by its value. Passing `[1,1,2]` without deduplication treats the two 1s as "two different types" even if the problem treats them as the same denomination, inflating the count. The demo code rejects duplicates to keep semantics unambiguous.
 
-**Trường hợp sum=0:** Có đúng **1** cách là **không chọn đồng nào**, bất kể đó là tổ hợp hay dãy. Nếu đề yêu cầu phải chọn ít nhất một đồng, quy ước sẽ khác và cần sửa cách định nghĩa.
+**The sum=0 case:** There is always **1** way—**choosing no coins**—whether counting combinations or sequences. If a problem requires picking at least one coin, the convention differs and the definition must be adjusted.
 
-### 8.3. Bảng ghi nhớ về thứ tự
+### 8.3. Loop Order Quick-Reference Table
 
-| Cấu trúc hai vòng | Ý nghĩa thường gặp nếu DP và base khớp |
+| Two-Loop Structure | Typical meaning when DP & base cases match |
 | --- | --- |
-| Vật ngoài, c **tăng** | Unbounded knapsack; cho phép dùng nhiều bản sao của vật hiện tại |
-| Vật ngoài, c **giảm** | 0/1 knapsack; dùng tối đa một bản sao của vật hiện tại |
-| Coin ngoài, sum **tăng**, cộng số cách | Đếm **tổ hợp** theo mệnh giá |
-| Sum ngoài, coin trong, cộng số cách | Đếm **dãy có thứ tự/hoán vị** theo mệnh giá |
-| c ngoài, vật trong, lấy max | Unbounded max-value với trọng lượng dương, có thể truy vết bằng quyết định theo c |
+| Item outer, **ascending** c | Unbounded knapsack; allows multiple copies of current item |
+| Item outer, **descending** c | 0/1 knapsack; at most one copy of current item |
+| Coin outer, **ascending** sum, add counts | Count **combinations** by denomination |
+| Sum outer, coin inner, add counts | Count **ordered sequences / permutations** by denomination |
+| c outer, item inner, take max | Unbounded max-value with positive weights, reconstructible via per-c choices |
 
-Đây là **các mẫu cho những công thức cụ thể**, không phải một bảng quy tắc áp dụng cho mọi bài DP. Phải kiểm tra **state nghĩa là gì**, `dp[c]` đang thuộc giai đoạn nào và `+` hay `max` đang kết hợp những gì.
+These are **patterns for specific recurrences**, not a universal rule table for every DP problem. You must verify **what the state means**, which stage `dp[c]` represents, and what `+` or `max` is combining.
 
-## 9. Chứng minh đúng cho ba lô không giới hạn
+## 9. Correctness Proof for Unbounded Knapsack
 
-### 9.1. Lựa chọn đủ và hợp lệ
+### 9.1. Completeness and Validity of Choices
 
-Mọi nghiệm khả thi của bài không vượt sức chứa hoặc **rỗng**, hoặc chứa một loại vật i. Bỏ đi một bản sao của i sẽ tạo nghiệm có trọng lượng không vượt `c-weight[i]`. Do đó tổng lợi ích của nghiệm ban đầu không vượt `value[i]+A[c-weight[i]]`. Nếu nghiệm không dùng hết c và trọng lượng nguyên, nó cũng được bao phủ bởi `A[c-1]`.
+Any feasible solution for the at-most capacity problem is either **empty** or contains some item type i. Removing one copy of i yields a valid solution of weight at most `c-weight[i]`. Thus the original solution's total profit cannot exceed `value[i]+A[c-weight[i]]`. If a solution does not use all of capacity c (with integer weights), it is already covered by `A[c-1]`.
 
-Ngược lại, mỗi nhánh của công thức:
+Conversely, each branch of the recurrence:
 
-- `A[c-1]` là một tập vật có trọng lượng ≤c−1≤c.
-- `value[i]+A[c-weight[i]]` là một tập vật dùng c−w đơn vị hoặc ít hơn, thêm một vật i nặng w, tổng ≤c.
+- `A[c-1]` corresponds to an item multiset of weight ≤c−1≤c.
+- `value[i]+A[c-weight[i]]` corresponds to a multiset using c−w units or less, plus one copy of i of weight w, totaling ≤c.
 
-Mọi nhánh tạo nghiệm hợp lệ, và mọi nghiệm tối ưu đều được một nhánh bao phủ. Lấy `max` là đúng.
+Every branch produces a valid solution, and every optimal solution is covered by at least one branch. Taking `max` is correct.
 
-### 9.2. Quy nạp theo sức chứa
+### 9.2. Induction on Capacity
 
-**Cơ sở c=0:** Vì trọng lượng mọi vật dương, không vật nào vừa sức chứa 0; lấy rỗng cho giá trị 0, nên A[0]=0.
+**Base case c=0:** Because all item weights are positive, no item fits in capacity 0; the empty choice yields value 0, so A[0]=0.
 
-**Bước quy nạp:** Giả sử `A[t]` đúng cho mọi t<c. Mỗi nhánh ở sức chứa c chỉ dùng `A[c-1]` hoặc `A[c-weight[i]]`, đều có chỉ số nhỏ hơn c. Theo giả thiết, chúng cho phần tiếp diễn tối ưu. Như lập luận ở 9.1, công thức xét đủ mọi hình thức của một nghiệm tối ưu và không tạo nghiệm vô hiệu. Vì vậy A[c] đúng.
+**Inductive step:** Assume `A[t]` is correct for all t<c. Every branch at capacity c uses only `A[c-1]` or `A[c-weight[i]]`, all of which have indices strictly less than c. By the inductive hypothesis, they provide optimal continuations. As argued in 9.1, the recurrence covers all possible forms of an optimal solution and produces no invalid ones. Hence A[c] is correct.
 
-Tính đúng với **số lượng không giới hạn** xuất phát từ việc `A[c-weight[i]]` đã có thể chứa bao nhiêu bản sao của i cũng được; việc cộng thêm một i không vi phạm giới hạn số lượng nào.
+Correctness for **unlimited copies** follows from the fact that `A[c-weight[i]]` may already include arbitrarily many copies of i; adding one more i violates no quantity limit.
 
-### 9.3. Vì sao vòng lặp kết thúc?
+### 9.3. Why Does the Loop Terminate?
 
-Với trọng lượng w>0, mỗi lần lấy một vật ở giai đoạn truy vết làm sức chứa còn lại từ c xuống c−w<c. Khi không có vật mới được chọn, ta giảm c đi 1. Đó là đại lượng nguyên không âm **giảm nghiêm ngặt** cho tới 0.
+With weights w>0, each item taken during traceback reduces the remaining capacity from c to c−w<c. When no new item is selected, c decreases by 1. This is a **strictly decreasing** nonnegative integer reaching 0.
 
-Nếu cho phép vật trọng lượng 0 mà vẫn lưu quyết định “chọn vật ấy”, sau chọn c không giảm, việc truy vết có thể lặp vô hạn. Đây là lý do ràng buộc weight>0 vừa có ý nghĩa toán học vừa là điều kiện tiến triển của thuật toán.
+If weight-0 items were allowed while still recording a "pick this item" choice, c would not decrease after picking it and reconstruction could loop forever. That is why `weight>0` is both mathematically meaningful and an algorithmic progress condition.
 
-### 9.4. Bất biến cập nhật tại chỗ theo từng vật
+### 9.4. Invariant of In-Place Item-by-Item Updates
 
-Giả sử trước khi xét loại i, `dp[c]` tối ưu với các loại đã xử lý trước đó. Khi c tăng:
+Suppose before considering type i, `dp[c]` is optimal over previously processed types. As c increases:
 
-- Các ô có chỉ số thấp hơn c đã được cập nhật trong cùng lượt i.
-- `dp[c-w_i]` bao gồm các phương án dùng bất kỳ số bản sao i.
-- Từ đó cộng một i tạo thêm mọi phương án có ít nhất một bản sao i.
-- Giá trị cũ `dp[c]` giữ các phương án không dùng thêm i.
+- Lower indices have already been updated during the same pass i.
+- `dp[c-w_i]` includes plans using any number of copies of i.
+- Adding one copy of i generates all plans containing at least one copy of i.
+- The old `dp[c]` retains all plans using no additional copies of i.
 
-Do đó sau lượt i, mọi `dp[c]` tối ưu với các loại đã xử lý, và công thức sau cùng cho kết quả đúng. Thứ tự **tăng** tạo ra việc “dùng lại chính vật i” một cách hợp lệ, không phải lỗi do mảng bị ghi đè.
+Therefore after pass i, every `dp[c]` is optimal for the processed types, and the final result is correct. The **ascending** order intentionally enables valid "reuse of item i", rather than being an overwrite bug.
 
-## 10. Phân tích độ phức tạp và phạm vi áp dụng
+## 10. Complexity Analysis and Applicability
 
-Gọi m là số loại vật và C là sức chứa nguyên không âm.
+Let m be the number of item types and C be the nonnegative integer capacity.
 
-| Kỹ thuật | Thời gian | Bộ nhớ chính |
+| Technique | Time | Primary Space |
 | --- | --- | --- |
 | Unbounded max-value, 1D item-first | **O(mC)** | **O(C)** |
-| Unbounded max-value, capacity-first + truy vết | **O(mC)** | O(C+m) gồm DP, choice và mảng số lượng |
-| 0/1 max-value, 1D item-first giảm | **O(mC)** | **O(C)** |
-| Exact fill dùng reachable[] và best[] | **O(mC)** | **O(C)** |
-| Đếm tổ hợp tiền, coin-first | **O(mS)** | **O(S)** |
-| Đếm dãy có thứ tự, amount-first | **O(mS)** | **O(S)** |
+| Unbounded max-value, capacity-first + traceback | **O(mC)** | O(C+m) for DP, choice, and count arrays |
+| 0/1 max-value, 1D item-first descending | **O(mC)** | **O(C)** |
+| Exact fill using reachable[] and best[] | **O(mC)** | **O(C)** |
+| Coin combinations, coin-first | **O(mS)** | **O(S)** |
+| Ordered coin sequences, amount-first | **O(mS)** | **O(S)** |
 
-Các cận trên giả định truy cập mảng, cộng và so sánh số nguyên có chi phí O(1). Tổng thời gian cũng bao gồm kiểm tra input O(m) và khởi tạo mảng O(C/S).
+These bounds assume O(1) array indexing, integer addition, and comparison. Total time also includes O(m) input validation and O(C/S) array initialization.
 
-### Đây là thuật toán giả đa thức
+### This Is a Pseudo-Polynomial Algorithm
 
-Độ phức tạp O(mC) phụ thuộc vào **giá trị số** C, không phải chỉ độ dài mã hóa nhị phân của C. Ví dụ C=10⁹ đòi hỏi một tỷ ô dù biểu diễn C chỉ cần khoảng 30 bit. Vì vậy đây là **pseudo-polynomial time**, không phải đa thức theo kích thước đầu vào tính bằng số bit trong mọi trường hợp.
+The O(mC) complexity depends on the **numeric value** C, not just the binary encoding length of C. For example, C=10⁹ requires one billion cells even though representing C takes only about 30 bits. Thus this is **pseudo-polynomial time**, not polynomial in the bit-length of the input in general.
 
-Nếu C rất lớn, cần cân nhắc giảm đơn vị, dùng cấu trúc trạng thái thưa khi số trạng thái đạt được ít, đổi mô hình ràng buộc hoặc dùng kỹ thuật tối ưu khác phù hợp. Không cấp phát mảng `C+1` chỉ vì n nhỏ.
+If C is huge, consider scaling units down, using sparse state structures if few states are reachable, reformulating constraints, or applying another suitable optimization technique. Do not allocate an array of size `C+1` simply because m is small.
 
-### Không gian O(C) không đồng nghĩa tổng không gian O(1)
+### O(C) Space Does Not Imply O(1) Total Space
 
-Mảng `dp` và `choice` có độ dài C+1, nên là O(C). Mảng số lượng từng vật dài m, nên O(m). Nếu cần trả **danh sách từng bản sao** thay vì mảng đếm, kích thước đầu ra có thể là O(C/minWeight). Mã ví dụ trả số lượng từng loại để gọn và tránh lặp một vật hàng triệu lần trong output.
+The `dp` and `choice` arrays have length C+1, so O(C). The per-item quantity array has length m, so O(m). If a **list of individual item copies** were returned instead of a frequency array, the output size could be O(C/minWeight). The sample code returns counts per type to remain compact and avoid repeating an item millions of times in the output.
 
-### Tràn số và miền giá trị
+### Overflow and Value Ranges
 
-- Số bản sao tối đa của một vật weight≥1 không vượt C, nhưng tổng giá trị có thể vượt `int`; dùng `long` cho lợi ích.
-- Số **cách** đổi tiền có thể rất lớn, thậm chí vượt `long`; có thể dùng `BigInteger` hoặc modulo theo yêu cầu.
-- Ví dụ Java dùng `Math.addExact(long,long)` để **báo lỗi khi tràn long** thay vì âm thầm tạo kết quả sai. Nó không tự biến một kết quả quá lớn thành số đúng; phải chọn cách biểu diễn đáp án khác nếu cần.
-- `Integer.MAX_VALUE` không phải kích thước mảng an toàn; biểu thức `capacity+1` có thể tràn int ngay tại cận. Mã từ chối trường hợp đó, nhưng ngân sách nhỏ hơn cận vẫn có thể gây `OutOfMemoryError` trên JVM.
+- The maximum copy count of an item with weight≥1 never exceeds C, yet total value can exceed `int`; use `long` for profits.
+- Coin-change **counts** can grow huge, even exceeding `long`; use `BigInteger` or modulo arithmetic as specified.
+- The Java example uses `Math.addExact(long,long)` to **fail loudly on `long` overflow** instead of silently producing wrong numbers. It does not make overly large results fit into `long`; choose a wider representation if needed.
+- `Integer.MAX_VALUE` is not a safe array size; `capacity+1` overflows `int` right at the boundary. The code rejects it, though smaller capacities can still trigger `OutOfMemoryError` on a JVM.
 
-## 11. Chương trình Java 17+ hoàn chỉnh
+## 11. Complete Java 17+ Program
 
-Chương trình minh họa năm phép tính riêng:
+The program demonstrates five distinct computations:
 
-1. `bestAtMost`: tối đa lợi ích ba lô không giới hạn, **sức chứa ngoài**, lưu quyết định để **truy vết số lượng từng loại**.
-2. `bestUnboundedItemFirst`: cùng mục tiêu, **loại vật ngoài, sức chứa tăng**; dùng để đối chiếu giá trị tối ưu.
-3. `bestZeroOne`: ba lô 0/1, **loại vật ngoài, sức chứa giảm**.
-4. `bestExactFill`: tối đa lợi ích nhưng **trọng lượng phải đúng C**, trả `OptionalLong.empty()` nếu không thể đạt.
-5. `countCombinations` và `countOrderedSequences`: phân biệt **tổ hợp** với **trình tự chọn đồng**.
+1. `bestAtMost`: unbounded max profit, **capacity outer**, storing choices to **reconstruct per-type counts**.
+2. `bestUnboundedItemFirst`: same objective, **item outer, ascending capacity**; used to cross-check the optimal value.
+3. `bestZeroOne`: 0/1 knapsack, **item outer, descending capacity**.
+4. `bestExactFill`: max profit with **weight strictly equal to C**, returning `OptionalLong.empty()` if unreachable.
+5. `countCombinations` and `countOrderedSequences`: distinguishing **combinations** from **ordered coin sequences**.
 
-Tất cả vật có weight nguyên dương. Mã không sửa mảng đầu vào. Khi tái dựng ở `bestAtMost`, nếu ở sức chứa c không có lựa chọn nào làm tăng giá trị so với c−1, mảng `choice[c]` để −1 và giảm c đi một đơn vị. Nếu có một lựa chọn vật i thực sự cải thiện giá trị, giảm c đi weight[i], tăng số lượng i; vì các ô trước c đã tính xong và không thay đổi về sau trong thứ tự capacity-first, truy vết khôi phục đúng giá trị DP. Trường hợp hòa ưu tiên phương án hiện tại (không ghi đè decision), giúp stdout tái lập được.
+All items have positive integer weights. The code never mutates input arrays. During reconstruction in `bestAtMost`, if at capacity c no item improves upon c−1, `choice[c]` remains −1 and c decrements by one. If choosing item i strictly improved the value, c decreases by weight[i] and i's count increments; because cells below c are finalized and never modified later in capacity-first order, traceback recovers a valid DP solution. Ties keep the existing choice (without overwriting `choice`), making stdout reproducible.
 
-Lưu thành **`UnboundedKnapsackUpdateOrder.java`**:
+Save as **`UnboundedKnapsackUpdateOrder.java`**:
 
 ```java
 import java.util.Arrays;
@@ -519,8 +519,8 @@ public class UnboundedKnapsackUpdateOrder {
         }
     }
 
-    // Khong gioi han, tong weight <= capacity.
-    // Capacity ngoai: truy vet an toan bang choice[c].
+    // Unbounded, total weight <= capacity.
+    // Capacity outer: safe traceback via choice[c].
     static Solution bestAtMost(Item[] items, int capacity) {
         checkItems(items, capacity);
         long[] dp = new long[capacity + 1];
@@ -528,7 +528,7 @@ public class UnboundedKnapsackUpdateOrder {
         Arrays.fill(choice, -1);
 
         for (int c = 1; c <= capacity; c++) {
-            dp[c] = dp[c - 1]; // Cho phep de du suc chua
+            dp[c] = dp[c - 1]; // Allow leaving capacity unused
             for (int i = 0; i < items.length; i++) {
                 Item item = items[i];
                 if (item.weight() <= c) {
@@ -549,7 +549,7 @@ public class UnboundedKnapsackUpdateOrder {
         while (c > 0) {
             int i = choice[c];
             if (i < 0) {
-                c--; // Doan nay khong can dung het c
+                c--; // No need to fill this unit of c
             } else {
                 quantities[i]++;
                 usedWeight += items[i].weight();
@@ -559,7 +559,7 @@ public class UnboundedKnapsackUpdateOrder {
         return new Solution(dp[capacity], usedWeight, quantities);
     }
 
-    // Khong gioi han: vat ngoai, capacity TANG.
+    // Unbounded: item outer, ASCENDING capacity.
     static long bestUnboundedItemFirst(Item[] items, int capacity) {
         checkItems(items, capacity);
         long[] dp = new long[capacity + 1];
@@ -575,7 +575,7 @@ public class UnboundedKnapsackUpdateOrder {
         return dp[capacity];
     }
 
-    // 0/1: vat ngoai, capacity GIAM.
+    // 0/1: item outer, DESCENDING capacity.
     static long bestZeroOne(Item[] items, int capacity) {
         checkItems(items, capacity);
         long[] dp = new long[capacity + 1];
@@ -591,7 +591,7 @@ public class UnboundedKnapsackUpdateOrder {
         return dp[capacity];
     }
 
-    // Khong gioi han: tong weight PHAI bang capacity.
+    // Unbounded: total weight MUST equal capacity.
     static OptionalLong bestExactFill(Item[] items, int capacity) {
         checkItems(items, capacity);
         long[] best = new long[capacity + 1];
@@ -640,7 +640,7 @@ public class UnboundedKnapsackUpdateOrder {
         }
     }
 
-    // Dem TO HOP: khong phan biet thu tu cac dong.
+    // Count COMBINATIONS: coin order ignored.
     static long countCombinations(int[] coins, int target) {
         checkCoins(coins, target);
         long[] ways = new long[target + 1];
@@ -655,7 +655,7 @@ public class UnboundedKnapsackUpdateOrder {
         return ways[target];
     }
 
-    // Dem DAY CO THU TU: 1+3 khac 3+1.
+    // Count ORDERED SEQUENCES: 1+3 differs from 3+1.
     static long countOrderedSequences(int[] coins, int target) {
         checkCoins(coins, target);
         long[] ways = new long[target + 1];
@@ -737,14 +737,14 @@ public class UnboundedKnapsackUpdateOrder {
 }
 ```
 
-Biên dịch và chạy với JDK 17+:
+Compile and run with JDK 17+:
 
 ```bash
 javac UnboundedKnapsackUpdateOrder.java
 java UnboundedKnapsackUpdateOrder
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Main C7: value=10, used=7, counts=[2, 1]
@@ -766,168 +766,168 @@ Invalid item: weight must be positive
 Invalid coins: duplicate denomination: 1
 ```
 
-### Giải thích các test
+### Explaining the Tests
 
-- **Main C7:** Hai A và một B tốn đúng 7, lợi ích 10. Cả capacity-first và item-first tăng đều cho 10.
-- **Main C6:** Ba A có trọng lượng 6, lợi ích 9; hai B chỉ được 8, nên chọn ba A.
-- **Small C1:** Không vật nào nặng ≤1; bài at-most được phép chọn rỗng.
-- **Zero-one C7:** Chỉ có đúng một A và một B, tổng giá trị 7, minh họa khác biệt với unbounded.
-- **At-most C7:** Lấy vật nặng 6 lợi ích 11, còn dư 1; không có nghiệm lấp đúng 7 trong các loại nặng 4/6.
-- **Exact C8:** Hai vật trọng lượng 4, giá trị 8 mỗi vật tạo đúng 8 và lợi ích 16.
-- **Negative at-most:** Vật có lợi ích âm làm giảm tổng lợi ích, nên chọn rỗng đạt 0. **Negative exact:** Muốn đúng trọng lượng 5 phải lấy một vật nặng 2 và một vật nặng 3, tổng lợi ích **−3**; không được dùng 0 làm sentinel của trường hợp không thể đạt.
-- **Combinations/Ordered:** Cùng mệnh giá [1,2,3] và tổng 4 nhưng đếm 4 tổ hợp so với 7 trình tự; đó là **hai bài toán đếm khác nhau**, không phải hai thuật toán cho cùng một đáp án.
-- **Combinations sum0:** Một lựa chọn rỗng có tổng 0; **Impossible sum5:** Các mệnh giá 2 và 4 không thể ghép thành số lẻ 5.
-- **No items C0:** Chọn rỗng hợp lệ cho mục tiêu at-most với capacity 0.
-- **Invalid item/coins:** Mã chủ động từ chối trọng lượng 0 và mệnh giá trùng, tránh nghiệm vô hạn hoặc ý nghĩa đếm mơ hồ.
+- **Main C7:** Two A's and one B cost exactly 7, yielding profit 10. Both capacity-first and ascending item-first return 10.
+- **Main C6:** Three A's have weight 6, profit 9; two B's yield only 8, so three A's win.
+- **Small C1:** No item weighs ≤1; the at-most variant may pick empty.
+- **Zero-one C7:** Only one A and one B are available, total value 7, illustrating the contrast with unbounded.
+- **At-most C7:** Pick the weight-6 item of profit 11, leaving 1 unused; no exact-fill solution for 7 exists from weights 4 and 6.
+- **Exact C8:** Two items of weight 4, value 8 each make exact weight 8 and profit 16.
+- **Negative at-most:** Items with negative profit reduce total profit, so empty achieves 0. **Negative exact:** Reaching exact weight 5 requires one item of weight 2 and one of weight 3, total profit **−3**; never use 0 as a sentinel for unreachable.
+- **Combinations/Ordered:** Same denominations [1,2,3] and sum 4 yield 4 combinations versus 7 ordered sequences; these are **two different counting problems**, not two algorithms for the same answer.
+- **Combinations sum0:** One empty selection sums to 0; **Impossible sum5:** Denominations 2 and 4 cannot form odd sum 5.
+- **No items C0:** Empty selection is valid for at-most with capacity 0.
+- **Invalid item/coins:** The code actively rejects weight 0 and duplicate denominations, avoiding infinite optima or ambiguous counting semantics.
 
-### Vì sao truy vết ở capacity-first không bị sai do cập nhật sau?
+### Why Doesn't Capacity-First Traceback Break Due to Later Updates?
 
-Trong mã `bestAtMost`, ta tính `dp[c]` theo thứ tự `c=1..C`. Một khi đã rời khỏi sức chứa c, **không còn phép cập nhật nào thay đổi dp[c] hoặc choice[c]**, vì các lượt sau chỉ viết ô có chỉ số lớn hơn. Nếu quyết định tại c là lấy vật i, `dp[c]` đã được tạo từ `dp[c-weight[i]]+value[i]`, trong đó `c-weight[i]<c` đã được tính cố định. Bởi vậy chuỗi quyết định `choice[c] -> choice[c-weight[i]]` thực sự tương ứng với một nghiệm đạt giá trị DP. Nếu chọn “carry” từ `dp[c-1]`, giảm c đi 1 và tiếp tục. Cả hai chuyển đều đi tới sức chứa nhỏ hơn, bảo đảm kết thúc.
+In `bestAtMost`, we compute `dp[c]` in order `c=1..C`. Once we move past capacity c, **no subsequent update ever alters `dp[c]` or `choice[c]`**, because later iterations only write to larger indices. If the decision at c is picking item i, `dp[c]` came from `dp[c-weight[i]]+value[i]`, where `c-weight[i]<c` was already finalized. Thus the chain `choice[c] -> choice[c-weight[i]]` corresponds to an actual solution achieving the DP value. If "carry" from `dp[c-1]` was chosen, decrement c by 1 and continue. Both transitions strictly decrease capacity, guaranteeing termination.
 
-Trong dạng **item-first**, lời giải tối ưu về giá trị vẫn đúng; nhưng một mảng `choice[c]` đơn giản không phải lúc nào cũng đủ để truy vết nếu các ô tiền nhiệm có thể bị cập nhật trong **những giai đoạn loại vật khác nhau**. Khi cần tái dựng với item-first, phải thiết kế thêm thông tin giai đoạn hoặc parent nhất quán, hoặc dùng cách capacity-first như mã mẫu. Không nên cố gắn việc truy vết naïve vào một mảng DP dùng nhiều giai đoạn mà chưa chứng minh được nguồn của mỗi quyết định.
+In the **item-first** form, the optimal value is still correct; however, a simple `choice[c]` array is not always sufficient for traceback if predecessor cells can be updated across **different item-type stages**. When reconstruction is needed with item-first, you must design consistent stage/parent metadata, or use capacity-first as shown in the example. Never bolt naive traceback onto a multi-stage DP array without proving each decision's provenance.
 
-## 12. Các trường hợp biên cần kiểm tra
+## 12. Edge Cases to Check
 
-| Trường hợp | Điều cần bảo đảm |
+| Case | Requirement to Ensure |
 | --- | --- |
-| `C=0` | At-most và exact fill đều có nghiệm rỗng giá trị 0 (khi weight>0) |
-| Danh sách vật rỗng, C>0 | At-most đạt 0; exact fill không thể đạt |
-| Có vật nặng hơn C | Không được truy cập ô c−w âm; bỏ vật ấy trong các trạng thái không đủ sức chứa |
-| Mọi lợi ích âm | At-most chọn rỗng (0); exact fill vẫn có thể phải chọn và cho kết quả âm |
-| Vật weight=0, value>0 | Nếu không giới hạn số bản sao, tối đa **không bị chặn trên** |
-| Vật weight=0, value≤0 | Có thể bỏ qua trong bài at-most; mã mẫu chọn **từ chối** để đảm bảo tiến triển |
-| Vật weight<0 | Không hợp lệ trong mô hình tài nguyên tiêu hao không âm |
-| Vật weight=1 | Có thể lặp đến C bản sao; xác thực chi phí/bộ nhớ |
-| Hai loại có cùng weight/value | Vẫn là hai loại độc lập nếu input định nghĩa như vậy; không ảnh hưởng giá trị tối đa |
-| Mệnh giá trùng trong bài **đếm cách** | Phải phân biệt loại bằng ID hoặc loại trùng; mã mẫu từ chối để không đếm sai |
-| Tổng số cách quá lớn | Dùng BigInteger hoặc modulo; long có giới hạn |
-| Không thể đạt exact fill | Trả trạng thái không đạt (ví dụ OptionalLong.empty), **không trả 0 tùy tiện** |
-| C cực lớn | DP O(mC), bộ nhớ O(C); có thể không khả thi |
-| Tổng value quá lớn | Math.addExact phát hiện tràn long |
-| Muốn lấy ít vật nhất khi có nhiều nghiệm tối ưu | Cần thêm tiêu chí hòa/DP phụ, không suy ra từ `max(value)` |
+| `C=0` | Both at-most and exact fill have empty solution with value 0 (when weights>0) |
+| Empty item list, C>0 | At-most achieves 0; exact fill is unreachable |
+| Item heavier than C | Must not access negative `c−w`; skip item at capacities where it doesn't fit |
+| All profits negative | At-most picks empty (0); exact fill may still be forced to pick and yield a negative result |
+| Item weight=0, value>0 | With unlimited copies, maximum is **unbounded above** |
+| Item weight=0, value≤0 | Can be skipped in at-most; sample code **rejects** to guarantee progress |
+| Item weight<0 | Invalid in a nonnegative resource consumption model |
+| Item weight=1 | Can repeat up to C copies; verify time/memory cost |
+| Two types with identical weight/value | Still two independent types if defined by input; does not change max value |
+| Duplicate denominations in **counting** | Must distinguish types by ID or deduplicate; sample rejects to avoid overcounting |
+| Huge total number of ways | Use `BigInteger` or modulo; `long` has limits |
+| Exact fill unreachable | Return unreachable status (e.g., `OptionalLong.empty`), **do not arbitrarily return 0** |
+| Extremely large C | DP is O(mC), space O(C); may be infeasible |
+| Huge total value | `Math.addExact` detects `long` overflow |
+| Wanting fewest items among tied optima | Needs secondary tie-break/DP, cannot be inferred from `max(value)` |
 
-### Số lượng và thứ tự không tương đương
+### Counts and Order Are Not Equivalent
 
-Kết quả mảng `quantities=[2,1]` nói rằng lấy hai A và một B. Nó **không lưu** thứ tự vật được đưa vào ba lô, bởi mục tiêu tổng giá trị chỉ phụ thuộc **đa tập**. Nếu bài toán nói rằng “vật A chỉ được lấy trước B” hoặc “không được lấy hai bản sao A liên tiếp”, phải thêm trạng thái mô tả những ràng buộc trình tự. Đây không còn là unbounded knapsack chuẩn.
+The output `quantities=[2,1]` states we take two A's and one B. It **does not record** the order in which items were placed into the knapsack, because total value depends only on the **multiset**. If a problem states "item A may only be taken before B" or "two copies of A cannot be taken consecutively", the state must include sequence constraints. That is no longer standard unbounded knapsack.
 
-## 13. Biến thể tài nguyên và cách chọn trạng thái
+## 13. Resource Variants and How to Choose States
 
-### 13.1. Sức chứa nhiều chiều
+### 13.1. Multiple Resource Dimensions
 
-Nếu mỗi vật vừa tốn trọng lượng vừa tốn thời gian, trạng thái có thể là `dp[weight][time]`, hoặc hơn nữa. Cần đảm bảo mỗi chuyển giảm ít nhất một tài nguyên để tránh vòng phụ thuộc, và đếm số trạng thái bằng **tích các giới hạn**. Dùng kỹ thuật 1D của bài này cho ràng buộc hai tài nguyên có thể làm mất thông tin về khả năng tiếp diễn.
+If each item consumes both weight and time, the state can be `dp[weight][time]`, or higher-dimensional. Ensure every transition reduces at least one resource to avoid cyclic dependencies, and estimate state count as the **product of bounds**. Using this lesson's 1D technique for a two-resource constraint loses feasibility information.
 
-### 13.2. Vật hữu hạn số lượng
+### 13.2. Bounded Item Quantities
 
-Nếu mỗi loại được lấy nhiều nhất k_i lần, kỹ thuật cập nhật tăng của unbounded cho phép lấy **quá k_i lần**, sai. Các chiến lược phù hợp gồm DP có chiều/biến biểu diễn số lượng đã dùng, phân rã số lượng thành nhóm 1,2,4,... để dùng 0/1 knapsack, hoặc tối ưu deque theo lớp đồng dư nếu phù hợp.
+If each type may be taken at most `k_i` times, the ascending unbounded update allows taking **more than `k_i` times**, which is wrong. Appropriate strategies include DP with a state variable tracking quantity used, binary splitting counts into groups of 1,2,4,... for 0/1 knapsack, or monotone-queue optimization across residue classes when appropriate.
 
-**Lưu ý phân rã nhị phân:** Tạo các nhóm giả với tổng trọng lượng/giá trị nhân theo số bản sao, rồi xử lý mỗi nhóm **0/1, duyệt sức chứa giảm**. Không xử lý các nhóm giả theo hướng tăng vì sẽ phá ràng buộc số lượng.
+**Binary splitting note:** Create bundled items with total weight/value multiplied by the copy count, then process each bundle as **0/1 with descending capacity**. Never process the bundles in ascending order, as that breaks the quantity bound.
 
-### 13.3. Tối thiểu số vật để ghép đúng tổng
+### 13.3. Minimizing Item Count to Reach an Exact Sum
 
-Trong bài đổi tiền ít đồng nhất, trạng thái thường là `minCoins[s]`:
+In the minimum-coin-change problem, the state is typically `minCoins[s]`:
 
 ```text
 minCoins[0] = 0
 minCoins[s] = min(1 + minCoins[s-coin])
-              trên các coin<=s có trạng thái trước đạt được
+              over coin<=s whose prior state is reachable
 ```
 
-Những số tiền không ghép được phải giữ trạng thái **không thể đạt**. Đây là bài **min**, khác với `max(value)` hoặc **cộng số cách**. Thứ tự cập nhật có thể dùng sum tăng với coin trong, miễn là mỗi mệnh giá có thể dùng không giới hạn và công thức phụ thuộc tổng nhỏ hơn.
+Unreachable amounts must remain marked **unreachable**. This is a **min** problem, distinct from `max(value)` or **counting ways**. Update order may use ascending sum with coin inner, provided each denomination has unlimited supply and transitions depend only on smaller sums.
 
-### 13.4. Đổi tiền có thứ tự nhưng coi các đồng trùng loại khác nhau?
+### 13.4. Ordered Coin Change When Identical-Value Coins Differ?
 
-Nếu cùng mệnh giá có các **nhãn/loại riêng** và đề phân biệt các nhãn, `[1a,1b]` có thể được xem là hai lựa chọn khác nhau ngay cả khi cả hai đều có giá trị tiền 1. Khi đó phải định nghĩa rõ “một cách” là chuỗi nhãn, tổ hợp nhãn, hay chỉ đa tập mệnh giá. Bộ đếm đúng phụ thuộc **định nghĩa đối tượng được đếm**, không chỉ do mã hai vòng.
+If the same denomination carries **distinct labels/types** and the problem distinguishes labels, `[1a,1b]` may count as two different choices from `[1b,1a]` or `[1a,1a]` even though both have value 1. One must clarify whether "one way" means a sequence of labels, a combination of labels, or a multiset of denominations. The right counter depends on the **definition of counted objects**, not just two-loop syntax.
 
-### 13.5. Lợi ích không cộng tính
+### 13.5. Non-Additive Profits
 
-Nếu lấy hai bản sao cùng loại làm giảm lợi ích của bản sao thứ hai (*diminishing returns*), công thức `value[i] + dp[c-weight[i]]` không còn mô tả đúng. Có thể cần thêm số lượng từng loại hoặc hàm lợi ích phụ thuộc lựa chọn trước. Unbounded knapsack chuẩn giả định **mỗi bản sao đóng góp cùng một value[i]** và tổng lợi ích là tổng tuyến tính.
+If taking two copies of the same type reduces the second copy's profit (*diminishing returns*), `value[i] + dp[c-weight[i]]` no longer models the problem. You may need to include copy counts per type or a history-dependent profit function. Standard unbounded knapsack assumes **each copy contributes the same `value[i]`** and total profit is linear.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Pitfalls
 
-1. **Duyệt sức chứa giảm khi cần không giới hạn.** Như vậy thường giải bài 0/1 vì một vật không được dùng lại trong cùng lượt.
-2. **Duyệt tăng khi cần 0/1.** Có thể lấy một món nhiều lần trong cùng lượt; ví dụ A=(2,3), C=6 cho 9 thay vì 3.
-3. **Không nói rõ `dp[c]` là at-most hay exact fill.** Khởi tạo khác nhau và mục tiêu có thể khác.
-4. **Khởi tạo exact fill bằng 0 cho mọi c.** Biến những sức chứa không đạt được thành nghiệm giả.
-5. **Cho phép weight=0 với value dương.** Nghiệm tối đa không hữu hạn, truy vết có thể không giảm sức chứa.
-6. **Truy cập `dp[c-weight]` khi c<weight.** Chỉ cập nhật khi vật vừa với sức chứa.
-7. **Dùng cùng một thứ tự vòng lặp cho mọi bài đếm.** Coin ngoài đếm tổ hợp; sum ngoài đếm trình tự, với các giả định đúng.
-8. **Quên `ways[0]=1`.** Nếu bằng 0 thì mọi công thức đếm cách cộng từ trạng thái gốc đều ra 0.
-9. **Đếm đồng xu 1 bị lặp trong input thành hai mệnh giá khác nhau vô tình.** Cần loại trùng hoặc định nghĩa có nhãn riêng.
-10. **Cho rằng nhiều chuỗi khác nhau luôn là nhiều cách nếu đề hỏi tổ hợp.** `1+3` và `3+1` cùng một tổ hợp.
-11. **Dùng `int` cho số cách lớn.** Có thể tràn rất sớm; thậm chí `long` cũng không đủ cho n/target lớn.
-12. **Không xử lý lợi ích âm.** Với at-most, luôn có thể bỏ; với exact fill, nghiệm tối ưu có thể âm nên không dùng 0 làm giá trị mặc định đạt được.
-13. **Trộn trạng thái tiền tố loại vật và trạng thái sức chứa.** Dùng quyết định của item-first để truy vết theo capacity mà không lưu đúng giai đoạn có thể tạo lịch sử không nhất quán.
-14. **Quên trạng thái không thể đạt khi truy vết exact fill.** Mã minh họa chỉ trả giá trị tùy chọn, không tạo chuỗi lựa chọn cho trường hợp không thể đạt.
-15. **Dùng 0/1 cập nhật giảm nhưng thêm đồ thị/counting khác mà không chứng minh.** Phải biết mỗi ô nguồn dp thuộc giai đoạn nào.
-16. **Suy luận “max và sum đều như nhau về loop order”.** Mục tiêu tối đa đa tập không phân biệt thứ tự, còn đếm cách có thể phân biệt thứ tự rất rõ.
-17. **Không xác thực sức chứa âm.** C không âm là một phần định nghĩa, truy cập mảng C+1 với C âm không có nghĩa.
-18. **Bỏ qua giả đa thức.** O(mC) có thể quá lớn khi C được mã hóa ngắn nhưng giá trị rất lớn.
-19. **Bỏ qua yêu cầu phải chọn ít nhất một vật.** Nếu bài yêu cầu không rỗng, base case at-most=0 và “lấy rỗng” có thể không hợp lệ; cần sửa DP.
-20. **Quên rằng nhiều bản sao là cùng một loại.** Không được hiểu m món trong input là giới hạn m bản sao cho cả bài unbounded.
-21. **Ghi đè vùng nhớ/trạng thái trước khi hiểu phụ thuộc.** Hướng duyệt là cách bảo vệ điều kiện giai đoạn, không phải thói quen thuần cú pháp.
-22. **Sai kiểu số khi cộng lợi ích.** Tổng giá trị có thể vượt int; dùng long và cân nhắc overflow.
-23. **Đánh đồng kết quả tối ưu với một phương án tối ưu duy nhất.** Có thể có nhiều cách chọn lượng vật cho cùng giá trị; chính sách hòa quyết định phương án được trả.
-24. **Nhầm tiền “không đổi được” với “0 cách tạo 0”.** Với tổng 0 có một cách chọn rỗng, còn tổng không thể đạt có 0 cách.
-25. **Cố tăng tốc bằng greedy mà chưa có chứng minh.** Chọn vật có tỷ lệ giá trị/trọng lượng cao nhất không luôn tối ưu cho ba lô nguyên không giới hạn do phần sức chứa thừa và tính rời rạc; DP giải bài chuẩn theo C.
+1. **Scanning capacity descending when unbounded is needed.** That solves 0/1 because an item cannot be reused in the same pass.
+2. **Scanning ascending when 0/1 is needed.** An item can be taken multiple times in one pass; e.g., A=(2,3), C=6 yields 9 instead of 3.
+3. **Not specifying whether `dp[c]` is at-most or exact fill.** Initializations and objectives differ.
+4. **Initializing exact fill to 0 for all c.** Turns unreachable capacities into bogus valid solutions.
+5. **Allowing weight=0 with positive value.** The max value is unbounded, and traceback may not reduce capacity.
+6. **Accessing `dp[c-weight]` when c<weight.** Only update when the item fits in the capacity.
+7. **Using the same loop order for all counting problems.** Coin outer counts combinations; sum outer counts ordered sequences, under proper assumptions.
+8. **Forgetting `ways[0]=1`.** If left at 0, all way-counting additions from the base state produce 0.
+9. **Accidentally counting duplicate coin `1` entries in input as two distinct denominations.** Deduplicate or model distinct labels explicitly.
+10. **Assuming distinct sequences are distinct combinations.** `1+3` and `3+1` are the same combination.
+11. **Using `int` for large way counts.** Overflows very quickly; even `long` is insufficient for large n/target.
+12. **Mishandling negative profits.** With at-most, skipping gives 0; with exact fill, the optimal value can be negative, so never use 0 as a reachable default.
+13. **Mixing item-prefix states with capacity-only traceback.** Using item-first choices for capacity traceback without stage metadata creates inconsistent histories.
+14. **Forgetting unreachable states during exact-fill traceback.** The demo code returns an optional value instead of emitting a choice sequence for unreachable cases.
+15. **Using 0/1 descending updates with other graph/counting rules without proof.** You must know which stage each source DP cell belongs to.
+16. **Assuming "`max` and `sum` behave identically under loop reordering."** Maximizing over multisets ignores order, whereas counting ways can strongly depend on order.
+17. **Not validating negative capacity.** Nonnegative C is part of the definition; allocating `C+1` with negative C is nonsensical.
+18. **Ignoring pseudo-polynomial complexity.** O(mC) can explode when C is encoded concisely yet numerically huge.
+19. **Ignoring a requirement to pick at least one item.** If non-empty is required, the at-most base case 0 and empty choice become invalid; adjust the DP accordingly.
+20. **Forgetting multiple copies come from the same type.** Do not mistake m input types as a limit of m total items in unbounded knapsack.
+21. **Overwriting memory/state before understanding dependencies.** Scan direction protects stage invariants, not merely syntax habits.
+22. **Wrong numeric type when summing profits.** Total values can exceed `int`; use `long` and guard against overflow.
+23. **Equating the optimal value with a unique optimal plan.** Multiple count vectors can achieve the same value; tie-breaking decides which one is returned.
+24. **Confusing "no way to make change" with "0 ways to make 0".** Sum 0 has one empty way, whereas an unreachable sum has 0 ways.
+25. **Trying to speed up with greedy without proof.** Picking highest value/weight ratio is not always optimal for integer unbounded knapsack due to leftover capacity and discreteness; DP solves the exact integer problem in C.
 
-## 15. Bài tập có đáp án
+## 15. Exercises with Answers
 
-**Bài 1.** Chỉ có vật A=(w=2,v=3), sức chứa 6. Tối ưu ba lô không giới hạn và ba lô 0/1 khác nhau ra sao?
+**Exercise 1.** Only item A=(w=2,v=3), capacity 6. How do unbounded knapsack and 0/1 knapsack optima differ?
 
-**Đáp án:** Không giới hạn: lấy 3 A, tổng trọng lượng 6, giá trị 9. 0/1: lấy tối đa 1 A, giá trị 3. Trong 1D item-first, duyệt c tăng cho unbounded và c giảm cho 0/1.
+**Answer:** Unbounded: take 3 A's, total weight 6, value 9. 0/1: take at most 1 A, value 3. In 1D item-first DP, scan c ascending for unbounded and descending for 0/1.
 
-**Bài 2.** Vật A=(2,3), B=(3,4), C=7. Hãy tính A[0..7] cho bài at-most.
+**Exercise 2.** Items A=(2,3), B=(3,4), C=7. Compute A[0..7] for the at-most problem.
 
-**Đáp án:** `[0,0,3,4,6,7,9,10]`. Sức chứa 7 đạt 10 bằng hai A và một B.
+**Answer:** `[0,0,3,4,6,7,9,10]`. Capacity 7 achieves 10 via two A's and one B.
 
-**Bài 3.** Vì sao item-first unbounded duyệt c tăng có thể lấy nhiều A trong một lượt?
+**Exercise 3.** Why can item-first unbounded DP with ascending c take multiple copies of A in one pass?
 
-**Đáp án:** Ở c=4, `dp[2]` đã chứa một A từ bước c=2 trong lượt xử lý A; cộng thêm A tạo hai bản sao. Ở c=6, lại dùng `dp[4]` để tạo ba A.
+**Answer:** At c=4, `dp[2]` already holds one A from step c=2 of A's pass; adding A creates two copies. At c=6, reading `dp[4]` produces three A's.
 
-**Bài 4.** Với vật (4,8), (6,11), sức chứa 7, kết quả at-most và exact fill là gì?
+**Exercise 4.** With items (4,8), (6,11) and capacity 7, what are the at-most and exact-fill results?
 
-**Đáp án:** At-most có giá trị 11, lấy vật nặng 6 và dư 1. Exact fill **không thể đạt** vì mọi tổng của 4 và 6 đều chẵn, không bằng 7.
+**Answer:** At-most gives 11 by taking the weight-6 item with 1 unused. Exact fill is **unreachable** because any sum of 4s and 6s is even and cannot equal 7.
 
-**Bài 5.** Nếu bắt buộc ghép đúng 5 bằng vật (2,−2) và (3,−1), giá trị tối ưu là bao nhiêu? Nếu chỉ cần không vượt 5?
+**Exercise 5.** If forced to form exactly 5 using items (2,−2) and (3,−1), what is the optimal value? What if at most 5 is allowed?
 
-**Đáp án:** Exact fill phải lấy một mỗi loại, tổng lợi ích −3. At-most có thể chọn rỗng và đạt 0, lớn hơn mọi tổ hợp có lợi ích âm.
+**Answer:** Exact fill must take one of each, total profit −3. At-most can pick empty and achieve 0, beating any negative-profit combination.
 
-**Bài 6.** Với mệnh giá [1,2,3] và tổng 4, có bao nhiêu **tổ hợp** và bao nhiêu **trình tự có thứ tự**?
+**Exercise 6.** With denominations [1,2,3] and sum 4, how many **combinations** and how many **ordered sequences** exist?
 
-**Đáp án:** Tổ hợp **4**: 1+1+1+1, 1+1+2, 2+2, 1+3. Trình tự có thứ tự **7**, vì các thứ tự như 1+3 và 3+1 được tính riêng.
+**Answer:** **4** combinations: 1+1+1+1, 1+1+2, 2+2, 1+3. **7** ordered sequences, since orderings like 1+3 and 3+1 are counted separately.
 
-**Bài 7.** Tại sao `ways[0]` phải bằng 1 trong bài đếm cách?
+**Exercise 7.** Why must `ways[0]` equal 1 in way-counting problems?
 
-**Đáp án:** Vì có một cách duy nhất tạo tổng 0: **không chọn đồng nào**. Đây là trạng thái xuất phát để sinh những cách tạo tổng dương; nếu để 0, sẽ không có cách nào được cộng lên.
+**Answer:** Because there is one unique way to form sum 0: **pick no coins**. It serves as the seed state to build positive sums; setting it to 0 would prevent any counts from accumulating.
 
-**Bài 8.** Thay vòng sum tăng bằng sum giảm trong `for coin : coins` của đếm tổ hợp có tác động gì?
+**Exercise 8.** What happens if ascending sum is replaced with descending sum inside `for coin : coins` for combination counting?
 
-**Đáp án:** Nguồn `ways[sum-coin]` chưa được cập nhật bởi coin đang xét, nên mỗi coin chỉ có thể dùng một lần trong cùng lượt. Điều này đếm tổ hợp **0/1**, không phải tổ hợp tiền không giới hạn.
+**Answer:** The source `ways[sum-coin]` has not yet been updated by the current coin, so each coin can be used at most once in the pass. That counts **0/1** combinations instead of unbounded coin combinations.
 
-**Bài 9.** Có loại vật weight=0, value=5 và được chọn không giới hạn. Giá trị tối ưu at-most có hữu hạn không?
+**Exercise 9.** An item type has weight=0, value=5 with unlimited copies. Is the at-most optimal value finite?
 
-**Đáp án:** Không. Có thể chọn k bản sao mà không tốn sức chứa, nhận 5k, tăng không giới hạn khi k tăng. Một số trả về hữu hạn bất kỳ đều sai nếu không thay đổi điều kiện bài toán.
+**Answer:** No. One can take k copies at zero capacity cost to obtain 5k, growing unboundedly with k. Any finite returned number is wrong unless the problem constraints change.
 
-**Bài 10.** Bảng DP cần bao nhiêu ô nếu C=1000 trong dạng 1D? Độ phức tạp theo m loại?
+**Exercise 10.** How many cells does the 1D DP table need when C=1000? What is the complexity for m types?
 
-**Đáp án:** Mảng chứa C+1=1001 ô (cộng mảng choice nếu truy vết); thời gian O(mC), bộ nhớ O(C) cho giá trị hoặc O(C+m) khi trả số lượng từng loại. Với C lớn, đây là giả đa thức.
+**Answer:** The array needs C+1=1001 cells (plus a `choice` array if reconstructing); time is O(mC), space is O(C) for values or O(C+m) when returning per-type counts. For large C, this is pseudo-polynomial.
 
-**Bài 11.** Vì sao `Math.addExact` hợp lý trong ví dụ Java, và nó có bảo đảm kết quả đúng nếu giá trị vượt long không?
+**Exercise 11.** Why is `Math.addExact` sensible in the Java example, and does it guarantee the right result if values exceed `long`?
 
-**Đáp án:** Math.addExact phát hiện tràn số và ném ArithmeticException thay vì âm thầm cho số sai. Nó **không** biểu diễn được kết quả vượt long; muốn tính chính xác trong trường hợp đó cần BigInteger hoặc kiểu số phù hợp.
+**Answer:** `Math.addExact` detects overflow and throws `ArithmeticException` instead of silently returning a corrupted number. It **does not** represent results exceeding `long`; computing exact results in that regime requires `BigInteger` or an appropriate numeric type.
 
-**Bài 12.** Khi chỉ cần giá trị tối ưu unbounded at-most, có nên bắt buộc dùng mảng choice để truy vết không?
+**Exercise 12.** When only the optimal value of unbounded at-most knapsack is required, must we keep a `choice` array for traceback?
 
-**Đáp án:** Không. Dùng một mảng dp O(C) là đủ. Chỉ giữ choice/parent khi đề yêu cầu phương án cụ thể, và phải bảo đảm lưu được quyết định tương ứng đúng với dữ liệu dp theo giai đoạn.
+**Answer:** No. A single O(C) `dp` array suffices. Keep `choice`/`parent` only when an explicit solution is requested, and ensure decisions correspond accurately to staged DP data.
 
-**Bài 13.** Nếu đề đếm số cách dùng đúng tổng với `coins=[1,1,2]` và coi hai mệnh giá 1 là **cùng một loại**, có thể đưa nguyên mảng vào vòng coin-first không?
+**Exercise 13.** If a problem counts ways to reach a sum with `coins=[1,1,2]` and treats both 1s as the **same type**, can you pass the raw array into the coin-first loop?
 
-**Đáp án:** Không. Hai lần xuất hiện của mệnh giá 1 làm thuật toán đếm như có hai loại 1 khác nhau, gây đếm trùng tổ hợp. Cần loại trùng mệnh giá hoặc thiết kế cách xử lý theo danh tính nếu đề phân biệt các đồng.
+**Answer:** No. Two occurrences of denomination 1 cause the algorithm to count as if there were two distinct types of 1, overcounting combinations. Deduplicate denominations first, or model item identities explicitly if coins are distinguishable.
 
-**Bài 14.** Một đề yêu cầu lấy **đúng một bản sao của từng vật**, không ít hơn và không nhiều hơn. Dùng unbounded knapsack được không?
+**Exercise 14.** A problem requires taking **exactly one copy of each item**, neither fewer nor more. Can unbounded knapsack be used?
 
-**Đáp án:** Không. Số lượng đã bị cố định (mỗi loại đúng một) nên không còn quyền chọn số bản sao vô hạn; phải kiểm tra ràng buộc/tổng trực tiếp hoặc xây mô hình khác theo chính yêu cầu. Hướng duyệt tăng sẽ cho những phương án lặp vật vi phạm.
+**Answer:** No. Copy counts are fixed (each type exactly once), leaving no unlimited choice; you must check constraints/sums directly or build a model matching the actual requirement. Ascending updates would produce plans repeating items illegally.
 
-## Ghi nhớ
+## Takeaways
 
-**Ba lô không giới hạn** cho phép lặp một loại vật bao nhiêu lần cũng được, với trọng lượng **nguyên dương** và tổng trọng lượng không vượt C (hoặc đúng C nếu đề yêu cầu). Trong 1D DP theo từng vật, **duyệt sức chứa tăng** cho phép tái sử dụng vật hiện tại; **duyệt giảm** thuộc bài **0/1**. Nếu duyệt sức chứa ngoài, các trạng thái `dp[c-w]` của sức chứa nhỏ hơn đã sẵn sàng và có thể dùng để truy vết ổn định. Phải phân biệt **at-most** (có thể chọn rỗng, giá trị ban đầu 0) với **exact fill** (sức chứa dương có thể không đạt). Trong bài **đếm tiền**, coin ngoài/sum tăng đếm **tổ hợp**, còn sum ngoài/coin trong đếm **trình tự có thứ tự**; cả hai dùng `ways[0]=1`. Hiểu **ý nghĩa trạng thái, phụ thuộc và hướng cập nhật** luôn quan trọng hơn việc học thuộc cú pháp vòng lặp.
+**Unbounded knapsack** allows repeating each item type arbitrarily many times, with **positive integer** weights and total weight at most C (or equal to C if specified). In item-by-item 1D DP, **scanning capacity ascending** enables reusing the current item; **scanning descending** belongs to **0/1**. When capacity is the outer loop, smaller-capacity states `dp[c-w]` are already finalized and support stable reconstruction. Always distinguish **at-most** (empty allowed, base value 0) from **exact fill** (positive capacities may be unreachable). In **coin counting**, coin-outer/sum-ascending counts **combinations**, whereas sum-outer/coin-inner counts **ordered sequences**; both use `ways[0]=1`. Understanding **state semantics, dependencies, and update order** always matters more than memorizing loop syntax.

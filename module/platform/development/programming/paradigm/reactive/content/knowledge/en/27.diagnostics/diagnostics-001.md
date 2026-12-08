@@ -1,26 +1,26 @@
-# Phân biệt nơi lắp ráp chuỗi và nơi lỗi được phát
+# Distinguishing Where a Chain Is Assembled from Where an Error Is Emitted
 
-Khi một pipeline Reactor thất bại, stack trace thường dẫn người đọc đến nơi exception được tạo hoặc ném ra. Nhưng vị trí đó có thể khác với nơi Publisher được lắp ráp, nơi subscription bắt đầu và nơi tín hiệu lỗi đi qua các operator. Nếu nhầm các thời điểm này, ta dễ đặt `try/catch`, `doOnError` hoặc `onErrorResume` sai chỗ, khiến lỗi không được quan sát hoặc phục hồi như mong đợi.
+When a Reactor pipeline fails, the stack trace often leads the reader to where the exception was created or thrown. However, that location can differ from where the Publisher was assembled, where subscription started, and where the error signal traveled through operators. Confusing these phases makes it easy to place `try/catch`, `doOnError`, or `onErrorResume` in the wrong place, preventing errors from being observed or recovered as expected.
 
-Bài học thuộc chương **Chẩn đoán** của module `REACTIVE_PROGRAMMING`. Module hướng dẫn tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams; người học thực hành `Mono`, `Flux`, kết hợp toán tử, điều khiển scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Trọng tâm ở đây là phân biệt assembly time, subscription time và signal time, xác định operator nào tạo hoặc quan sát lỗi, và dùng công cụ chẩn đoán của Reactor để truy ngược về đúng vị trí trong code.
+This lesson belongs to the **Diagnostics** chapter of the `REACTIVE_PROGRAMMING` module. The module teaches reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; learners practice `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. The focus here is on distinguishing assembly time, subscription time, and signal time, identifying which operator produces or observes an error, and using Reactor's diagnostic tools to trace back to the right place in code.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt thời điểm lắp ráp Publisher, subscribe và phát tín hiệu.
-- Nhận diện exception xảy ra ngay khi tạo pipeline với exception được chuyển thành `onError`.
-- Giải thích vì sao `try/catch` bên ngoài không bắt được lỗi phát bất đồng bộ sau khi phương thức đã trả về.
-- Đặt `doOnError`, `onErrorMap` và `onErrorResume` ở đúng vị trí trong chuỗi.
-- Dùng `defer`, `fromCallable`, `checkpoint` và `Hooks.onOperatorDebug()` để chẩn đoán.
-- Hiểu stack trace runtime và assembly traceback cung cấp hai loại thông tin khác nhau.
-- Kiểm thử nguồn phát lỗi, operator gây lỗi và đường phục hồi bằng `StepVerifier`.
+- Distinguish Publisher assembly time, subscription time, and signal time.
+- Differentiate exceptions thrown immediately when building a pipeline from exceptions converted into `onError`.
+- Explain why an outer `try/catch` cannot catch errors emitted asynchronously after a method has already returned.
+- Place `doOnError`, `onErrorMap`, and `onErrorResume` at the right position in the chain.
+- Use `defer`, `fromCallable`, `checkpoint`, and `Hooks.onOperatorDebug()` for diagnostics.
+- Understand that runtime stack traces and assembly tracebacks provide two different kinds of information.
+- Test error sources, error-producing operators, and recovery paths using `StepVerifier`.
 
-## 1. Ba thời điểm cần tách biệt
+## 1. Three Phases to Separate
 
-Một pipeline Reactor có ít nhất ba mốc quan trọng:
+A Reactor pipeline has at least three important milestones:
 
-1. **Assembly time — thời điểm lắp ráp:** code gọi các factory và operator để tạo Publisher. Ví dụ `Flux.range(...)`, `.map(...)`, `.filter(...)`, `.timeout(...)`.
-2. **Subscription time — thời điểm đăng ký:** Subscriber subscribe vào Publisher; quá trình subscription đi ngược từ downstream về upstream, thiết lập subscription và demand.
-3. **Signal time — thời điểm phát tín hiệu:** nguồn phát `onNext`, `onComplete` hoặc `onError`; các operator xử lý tín hiệu rồi truyền xuống downstream.
+1. **Assembly time:** code calls factories and operators to create a Publisher. For example, `Flux.range(...)`, `.map(...)`, `.filter(...)`, `.timeout(...)`.
+2. **Subscription time:** a Subscriber subscribes to the Publisher; the subscription process travels upstream from downstream to the source, establishing the subscription and demand.
+3. **Signal time:** the source emits `onNext`, `onComplete`, or `onError`; operators process the signals and pass them downstream.
 
 ```text
 Assembly time
@@ -30,62 +30,62 @@ Assembly time
       .onErrorResume(...)
           |
           v
-  Publisher được tạo
+  Publisher is created
 
 Subscription time
   subscriber.subscribe()
           |
           v
-  subscribe đi ngược về nguồn
-  và thiết lập demand
+  subscribe travels back to the source
+  and establishes demand
 
 Signal time
   source --onNext/onError/onComplete--> operators --> subscriber
 ```
 
-Ba mốc này có thể diễn ra cách nhau đáng kể. Một phương thức service có thể lắp ráp Publisher và trả về ngay; việc truy vấn database chỉ bắt đầu khi WebFlux subscribe vào Publisher đó. Vì vậy, nhìn thấy một dòng code tạo pipeline không có nghĩa mọi lambda trong pipeline đã chạy.
+These three milestones can occur far apart in time. A service method can assemble a Publisher and return immediately; the database query only begins when WebFlux subscribes to that Publisher. Therefore, seeing a line of code that creates a pipeline does not mean every lambda in that pipeline has already run.
 
-### Assembly không đồng nghĩa với thực thi
+### Assembly Does Not Mean Execution
 
-Ví dụ:
+For example:
 
 ```java
 Mono<Integer> result = Mono.just(10)
     .map(value -> {
-        log.info("map đang chạy");
+        log.info("map is running");
         return value * 2;
     });
 
-log.info("Publisher đã được lắp ráp");
+log.info("Publisher has been assembled");
 ```
 
-Khi đoạn code trên chạy, Publisher được tạo nhưng lambda trong `map` chưa được gọi. Dòng log bên trong `map` chỉ xuất hiện khi có subscription và tín hiệu `onNext` đi qua operator.
+When the snippet above runs, the Publisher is created, but the lambda inside `map` has not been invoked yet. The log line inside `map` only appears when there is a subscription and an `onNext` signal passes through the operator.
 
-Ngược lại, biểu thức đối số của `Mono.just` được Java đánh giá trước khi gọi `just`:
+Conversely, the argument expression to `Mono.just` is evaluated by Java before calling `just`:
 
 ```java
 Mono<User> user = Mono.just(repository.findNow(userId));
 ```
 
-`repository.findNow(userId)` chạy ngay trong lúc lắp ráp. Nếu phương thức này ném exception, exception xảy ra trước khi `Mono` được tạo. Một toán tử `onErrorResume` nối phía sau không thể bắt được exception đó vì chưa có Publisher để phát `onError`.
+`repository.findNow(userId)` runs immediately during assembly. If this method throws an exception, the exception occurs before the `Mono` is created. An `onErrorResume` operator appended afterward cannot catch that exception because there is no Publisher yet to emit `onError`.
 
-## 2. Exception lúc lắp ráp và lỗi trong reactive signal
+## 2. Assembly-Time Exceptions vs. Errors in Reactive Signals
 
-Hãy phân biệt hai đoạn code sau:
+Compare the following two code snippets:
 
 ```java
-// Lời gọi đồng bộ được thực hiện ngay khi lắp ráp.
+// Synchronous call executed immediately during assembly.
 Mono<User> eager = Mono.just(repository.findNow(userId));
 
-// Lời gọi được trì hoãn đến subscription; exception trở thành onError.
+// Call deferred until subscription; exception becomes onError.
 Mono<User> deferred = Mono.fromCallable(
     () -> repository.findNow(userId)
 );
 ```
 
-Với `eager`, nếu `findNow` ném exception, dòng khởi tạo `eager` ném exception trực tiếp. Với `deferred`, callable chạy khi có subscription; nếu callable ném exception, Reactor chuyển exception đó thành tín hiệu `onError` của `Mono`.
+With `eager`, if `findNow` throws an exception, the line initializing `eager` throws the exception directly. With `deferred`, the callable runs on subscription; if the callable throws an exception, Reactor converts that exception into an `onError` signal of the `Mono`.
 
-Đây là khác biệt quan trọng khi muốn áp dụng xử lý lỗi:
+This is an important distinction when you want to apply error handling:
 
 ```java
 Mono<User> user = Mono.fromCallable(
@@ -95,11 +95,11 @@ Mono<User> user = Mono.fromCallable(
         error -> cache.findUser(userId));
 ```
 
-Lỗi từ `findNow` giờ nằm trong reactive flow nên `onErrorResume` có thể quan sát và thay thế nhánh lỗi.
+The error from `findNow` is now inside the reactive flow, so `onErrorResume` can observe it and switch to the fallback branch.
 
-### `defer` trì hoãn cả việc tạo Publisher
+### `defer` Also Defers Creating the Publisher
 
-`fromCallable` phù hợp khi công việc đồng bộ trả về một giá trị. `defer` phù hợp khi cần tạo một Publisher mới cho từng subscription:
+`fromCallable` is suitable when synchronous work returns a value. `defer` is suitable when you need to create a new Publisher for each subscription:
 
 ```java
 Mono<User> user = Mono.defer(() -> {
@@ -108,22 +108,22 @@ Mono<User> user = Mono.defer(() -> {
 });
 ```
 
-Supplier của `defer` được gọi khi subscribe. Nếu `validateUserId` ném exception trong supplier, Reactor chuyển lỗi đó thành `onError`. Publisher do `findById` trả về cũng được subscribe trong cùng chuỗi.
+The supplier in `defer` is invoked upon subscription. If `validateUserId` throws an exception inside the supplier, Reactor converts that error into `onError`. The Publisher returned by `findById` is also subscribed to within the same chain.
 
-So sánh nhanh:
+Quick comparison:
 
-| Cách tạo | Thời điểm gọi logic | Khi logic ném exception |
+| Creation method | When logic is invoked | When logic throws an exception |
 |---|---|---|
-| `Mono.just(method())` | Ngay khi Java đánh giá đối số lúc assembly | Ném đồng bộ; chưa có Mono để phát lỗi. |
-| `Mono.fromCallable(method)` | Khi subscribe | Chuyển exception thành `onError`. |
-| `Mono.defer(() -> publisher)` | Khi subscribe, lúc supplier tạo Publisher | Chuyển exception từ supplier thành `onError`. |
-| `Mono.error(error)` | Publisher phát lỗi khi được subscribe | Phát `onError` theo reactive protocol. |
+| `Mono.just(method())` | Immediately when Java evaluates the argument at assembly | Thrown synchronously; there is no Mono yet to emit the error. |
+| `Mono.fromCallable(method)` | On subscribe | Converts the exception into `onError`. |
+| `Mono.defer(() -> publisher)` | On subscribe, when the supplier creates the Publisher | Converts an exception from the supplier into `onError`. |
+| `Mono.error(error)` | The Publisher emits the error when subscribed to | Emits `onError` according to the reactive protocol. |
 
-`Mono.just` không nhận `null`. Nếu phương thức đồng bộ có thể trả `null`, `Mono.fromCallable` chuyển kết quả `null` thành empty completion; hãy xác định xem empty có đúng semantics nghiệp vụ không. Đừng dùng `null` như một giá trị `onNext`.
+`Mono.just` does not accept `null`. If a synchronous method can return `null`, `Mono.fromCallable` turns a `null` result into an empty completion; verify whether empty matches your business semantics. Do not use `null` as an `onNext` value.
 
-## 3. Lambda của operator chạy ở đâu và khi nào?
+## 3. Where and When Do Operator Lambdas Run?
 
-Các operator như `map`, `filter` và `flatMap` được lắp ráp trước, nhưng function truyền vào chúng chỉ được gọi khi tín hiệu đi tới operator tương ứng.
+Operators such as `map`, `filter`, and `flatMap` are assembled ahead of time, but the functions passed to them are only called when signals reach the corresponding operator.
 
 ```java
 Mono<Invoice> invoice = orderRepository.findById(orderId)
@@ -132,37 +132,37 @@ Mono<Invoice> invoice = orderRepository.findById(orderId)
     .flatMap(invoiceService::enrich);
 ```
 
-- `toInvoice` chạy khi nguồn phát một order.
-- `isValid` chạy sau khi `map` phát invoice.
-- `enrich` chạy khi invoice vượt qua `filter`.
-- Nếu nguồn empty, các lambda xử lý phần tử này không chạy.
-- Nếu nguồn lỗi trước khi phát phần tử, các lambda xử lý `onNext` phía sau không chạy; lỗi đi theo đường terminal signal.
+- `toInvoice` runs when the source emits an order.
+- `isValid` runs after `map` emits an invoice.
+- `enrich` runs when the invoice passes `filter`.
+- If the source is empty, these element-processing lambdas do not run.
+- If the source errors before emitting an element, downstream `onNext`-processing lambdas do not run; the error follows the terminal signal path.
 
-Nếu một lambda trong `map` hoặc `filter` ném exception, Reactor chuyển exception đó thành `onError`. Lỗi được tạo trong quá trình xử lý tín hiệu, không phải khi lắp ráp lambda.
+If a lambda in `map` or `filter` throws an exception, Reactor converts that exception into `onError`. The error is produced while processing the signal, not when assembling the lambda.
 
 ```java
 Mono<Integer> result = Mono.just("not-a-number")
     .map(Integer::parseInt);
 ```
 
-`Integer.parseInt` chạy khi `onNext("not-a-number")` đi qua `map`. `NumberFormatException` trở thành `onError` và đi xuống downstream.
+`Integer.parseInt` runs when `onNext("not-a-number")` passes through `map`. The `NumberFormatException` becomes `onError` and travels downstream.
 
-### Lỗi trong Publisher con của `flatMap`
+### Errors in an Inner Publisher of `flatMap`
 
-`flatMap` có thể tạo một Publisher con. Lỗi của Publisher con cũng được nhập vào luồng kết quả:
+`flatMap` can create an inner Publisher. Errors from the inner Publisher are also merged into the resulting stream:
 
 ```java
 Mono<Profile> profile = userRepository.findById(userId)
     .flatMap(user -> profileClient.fetch(user.id()));
 ```
 
-Nếu `profileClient.fetch` trả về Publisher phát lỗi, lỗi đó đi xuống `profile`. Nếu chính hàm mapper ném exception trước khi trả Publisher, Reactor cũng chuyển exception đó thành `onError` của chuỗi `flatMap`.
+If `profileClient.fetch` returns a Publisher that emits an error, that error flows into `profile`. If the mapper function itself throws an exception before returning a Publisher, Reactor also converts that exception into `onError` of the `flatMap` chain.
 
-Khi chẩn đoán, hãy tìm cả hai khả năng: lỗi được phát bởi Publisher con và exception đồng bộ từ function tạo Publisher con.
+When diagnosing, check both possibilities: an error emitted by the inner Publisher and a synchronous exception from the function creating the inner Publisher.
 
-## 4. `try/catch` chỉ bắt lỗi trong phạm vi lời gọi đồng bộ
+## 4. `try/catch` Only Catches Errors Within a Synchronous Call Scope
 
-Một lỗi thường gặp là đặt `try/catch` quanh việc tạo Publisher và mong nó bắt lỗi phát sau đó:
+A common mistake is wrapping Publisher creation in `try/catch` and expecting it to catch errors emitted later:
 
 ```java
 Mono<User> loadUser(String id) {
@@ -175,9 +175,9 @@ Mono<User> loadUser(String id) {
 }
 ```
 
-Khối `catch` chỉ bắt exception ném đồng bộ trong lúc gọi `findUser` hoặc lắp ráp chuỗi. Nếu `findUser` trả về `Mono` rồi Publisher đó phát `onError` sau khi subscribe, khối `catch` đã kết thúc và không bắt được lỗi.
+The `catch` block only catches exceptions thrown synchronously while calling `findUser` or assembling the chain. If `findUser` returns a `Mono` and that Publisher emits `onError` after subscription, the `catch` block has already exited and cannot catch the error.
 
-Hãy biểu diễn phục hồi bằng operator:
+Express recovery using operators instead:
 
 ```java
 Mono<User> loadUser(String id) {
@@ -188,9 +188,9 @@ Mono<User> loadUser(String id) {
 }
 ```
 
-`onErrorResume` nằm trong chuỗi nên nhận lỗi được phát từ nguồn hoặc lỗi do `map` tạo ra ở phía trước nó.
+`onErrorResume` sits inside the chain, so it receives errors emitted from the source or produced by `map` before it.
 
-`try/catch` vẫn hữu ích khi xử lý một API imperative cần gọi đồng bộ, nhưng hãy đặt nó bên trong một factory trì hoãn nếu muốn chuyển exception thành reactive error:
+`try/catch` is still useful when dealing with an imperative API that must be called synchronously, but place it inside a deferred factory if you want to turn exceptions into reactive errors:
 
 ```java
 Mono<User> loadUser(String id) {
@@ -199,69 +199,69 @@ Mono<User> loadUser(String id) {
 }
 ```
 
-Ở đây, exception của `legacyClient` được `fromCallable` chuyển thành `onError`; `subscribeOn` đưa công việc blocking sang scheduler phù hợp. Không cần bọc thêm `try/catch` chỉ để chuyển exception thành `Mono.error`.
+Here, exceptions from `legacyClient` are converted into `onError` by `fromCallable`; `subscribeOn` moves the blocking work onto an appropriate scheduler. There is no need to wrap an extra `try/catch` just to convert the exception into `Mono.error`.
 
-## 5. Xác định operator nào nhìn thấy lỗi
+## 5. Identifying Which Operators See an Error
 
-Lỗi đi từ vị trí phát về phía downstream. Một operator chỉ quan sát được lỗi nếu tín hiệu lỗi đi qua vị trí của nó.
+Errors travel downstream from the point where they are emitted. An operator only observes an error if the error signal passes through its position.
 
 ```java
 Mono<Result> result = source
-    .doOnError(error -> log.warn("Nguồn upstream thất bại", error))
+    .doOnError(error -> log.warn("Upstream source failed", error))
     .map(this::transform)
-    .doOnError(error -> log.error("Pipeline sau transform thất bại", error));
+    .doOnError(error -> log.error("Pipeline after transform failed", error));
 ```
 
-Nếu `source` lỗi, cả hai `doOnError` đều có thể quan sát lỗi khi tín hiệu đi qua. Nếu `transform` ném exception, `doOnError` đầu tiên nằm trước `map` nên không nhìn thấy lỗi do `map` tạo ra; `doOnError` thứ hai nhìn thấy lỗi đó.
+If `source` errors, both `doOnError` hooks can observe the error as the signal passes through. If `transform` throws an exception, the first `doOnError` sits before `map` so it does not see the error produced by `map`; the second `doOnError` sees that error.
 
-Điều này cũng áp dụng cho phục hồi:
+The same applies to recovery:
 
 ```java
-// Không bắt được lỗi do transform tạo ra ở phía sau.
+// Cannot catch errors produced by transform afterward.
 Mono<Result> first = source
     .onErrorResume(this::fallback)
     .map(this::transform);
 
-// Bắt được lỗi từ source và lỗi do transform tạo ra.
+// Catches errors from source as well as errors produced by transform.
 Mono<Result> second = source
     .map(this::transform)
     .onErrorResume(this::fallback);
 ```
 
-Trong `first`, `onErrorResume` chỉ xử lý lỗi upstream của chính nó. Nếu `transform` lỗi, operator phục hồi đã nằm phía trước nên không nhận được tín hiệu đó. Trong `second`, `onErrorResume` nằm sau `map` nên nhận cả hai loại lỗi.
+In `first`, `onErrorResume` only handles errors upstream of itself. If `transform` errors, the recovery operator is already upstream of it and does not receive that signal. In `second`, `onErrorResume` is after `map`, so it receives both kinds of errors.
 
-### `doOnError` quan sát, không phục hồi
+### `doOnError` Observes, It Does Not Recover
 
-`doOnError` phù hợp để log hoặc tăng metric. Nó không thay đổi tín hiệu lỗi:
+`doOnError` is suitable for logging or incrementing a metric. It does not alter the error signal:
 
 ```java
 Mono<Order> order = orderClient.fetch(orderId)
     .doOnError(error -> metrics.increment("order.fetch.failed"));
 ```
 
-Downstream vẫn nhận `onError`. Nếu muốn đổi loại lỗi, dùng `onErrorMap`; nếu muốn chuyển sang nguồn khác, dùng `onErrorResume`; nếu muốn thay bằng một giá trị, dùng `onErrorReturn`.
+Downstream still receives `onError`. If you want to change the error type, use `onErrorMap`; if you want to switch to another source, use `onErrorResume`; if you want to replace it with a value, use `onErrorReturn`.
 
-Không đặt log cùng một lỗi ở quá nhiều tầng nếu sẽ tạo log trùng. Chọn ranh giới có trách nhiệm ghi nhận lỗi, và phân biệt lỗi nguồn với lỗi do bước biến đổi downstream tạo ra.
+Avoid logging the same error across too many layers if doing so creates duplicate logs. Choose a boundary responsible for recording the error, and distinguish source errors from errors produced by downstream transformation steps.
 
-## 6. Assembly traceback và runtime stack trace
+## 6. Assembly Traceback vs. Runtime Stack Trace
 
-Khi một operator phát hiện exception trong lúc xử lý tín hiệu, runtime stack trace thường cho biết nơi exception được ném ra và các lời gọi đang hoạt động tại thời điểm đó. Tuy nhiên, do pipeline có thể được lắp ráp ở một phương thức rồi subscribe ở một phương thức khác, stack trace runtime không phải lúc nào cũng chỉ rõ dòng code đã tạo nên chuỗi operator.
+When an operator detects an exception while processing a signal, the runtime stack trace usually shows where the exception was thrown and the active calls at that moment. However, because a pipeline can be assembled in one method and subscribed to in another, the runtime stack trace does not always clearly show the line of code that built the operator chain.
 
-Reactor có thể bổ sung assembly traceback để cho biết operator nào được lắp ráp tại vị trí nào. Một thông báo lỗi có thể chứa phần `Suppressed: The stacktrace has been enhanced by Reactor`, kèm các checkpoint hoặc assembly site.
+Reactor can attach an assembly traceback to indicate which operator was assembled at which location. An error message may include a `Suppressed: The stacktrace has been enhanced by Reactor` section, along with checkpoints or assembly sites.
 
-Hai thông tin có ý nghĩa khác nhau:
+The two pieces of information have different meanings:
 
-| Thông tin | Trả lời câu hỏi |
+| Information | Question answered |
 |---|---|
-| Runtime stack trace | Exception thực sự được ném ở đâu khi pipeline chạy? |
-| Assembly traceback | Publisher/operator liên quan được tạo ở đâu trong code? |
-| Checkpoint description | Ranh giới nghiệp vụ hoặc giai đoạn nào đã được đánh dấu? |
+| Runtime stack trace | Where was the exception actually thrown when the pipeline ran? |
+| Assembly traceback | Where in the code was the related Publisher/operator created? |
+| Checkpoint description | Which business boundary or stage was marked? |
 
-Assembly traceback không thay thế việc đọc exception gốc. Nó giúp nối vị trí lắp ráp với lỗi xảy ra sau đó. Nếu một Publisher được tạo trong helper dùng chung, assembly site có thể trỏ đến helper đó; hãy kết hợp checkpoint mô tả nghiệp vụ để biết request hoặc giai đoạn nào đang gặp sự cố.
+An assembly traceback does not replace reading the root exception. It helps connect the assembly site with an error that occurred later. If a Publisher is created in a shared helper, the assembly site may point to that helper; combine it with business-descriptive checkpoints to know which request or stage is failing.
 
-## 7. Dùng `checkpoint` để đánh dấu vị trí lắp ráp
+## 7. Using `checkpoint` to Mark Assembly Locations
 
-`checkpoint` thêm thông tin chẩn đoán vào pipeline. Có thể đặt checkpoint ở các ranh giới quan trọng:
+`checkpoint` adds diagnostic information to the pipeline. You can place checkpoints at important boundaries:
 
 ```java
 Mono<Order> order = orderRepository.findById(orderId)
@@ -272,36 +272,36 @@ Mono<Order> order = orderRepository.findById(orderId)
     .checkpoint("order-response-mapping");
 ```
 
-Khi lỗi đi qua pipeline, checkpoint description giúp xác định giai đoạn liên quan. Overload `checkpoint(String)` thêm mô tả nhẹ mà không thu thập đầy đủ stack trace tại assembly. Nếu cần stack trace assembly cho checkpoint cụ thể, dùng overload có `forceStackTrace=true`:
+When an error passes through the pipeline, the checkpoint description helps identify the relevant stage. The `checkpoint(String)` overload adds a lightweight description without capturing a full stack trace at assembly. If you need an assembly stack trace for a specific checkpoint, use the overload with `forceStackTrace=true`:
 
 ```java
 Mono<Order> order = orderRepository.findById(orderId)
     .checkpoint("order-repository", true);
 ```
 
-`checkpoint()` không tham số thu thập assembly traceback cho vị trí đó. Việc thu thập stack trace có chi phí, vì vậy nên đặt checkpoint có chọn lọc ở ranh giới quan trọng hoặc bật chế độ debug đầy đủ trong môi trường phù hợp.
+Argumentless `checkpoint()` captures an assembly traceback for that location. Capturing stack traces has a cost, so place checkpoints selectively at key boundaries or enable full debug mode only in appropriate environments.
 
-### Checkpoint không phải nơi xử lý lỗi
+### A Checkpoint Is Not an Error Handler
 
-Checkpoint chỉ bổ sung thông tin chẩn đoán. Nó không thay đổi exception, không phục hồi nguồn và không biến lỗi thành completion. Vẫn cần dùng `onErrorMap`, `onErrorResume` hoặc error handler ở đúng vị trí nếu muốn thay đổi hành vi pipeline.
+A checkpoint only adds diagnostic information. It does not change the exception, recover the source, or turn an error into a completion. You still need `onErrorMap`, `onErrorResume`, or an error handler at the right position if you want to alter pipeline behavior.
 
-## 8. Bật `Hooks.onOperatorDebug()` khi cần assembly tracing rộng
+## 8. Enabling `Hooks.onOperatorDebug()` When Broad Assembly Tracing Is Needed
 
-Để thu thập thông tin lắp ráp trên các operator Reactor, có thể bật hook toàn cục:
+To collect assembly information across Reactor operators, you can enable the global hook:
 
 ```java
 Hooks.onOperatorDebug();
 ```
 
-Hook nên được bật sớm khi khởi động ứng dụng, trước khi tạo các pipeline cần chẩn đoán. Khi bật, Reactor ghi nhận thông tin assembly để bổ sung traceback khi lỗi đi qua các operator được hỗ trợ.
+The hook should be enabled early during application startup, before creating the pipelines that need diagnostics. When enabled, Reactor captures assembly information to enrich tracebacks when errors pass through supported operators.
 
-Đổi lại, việc chụp stack trace lúc lắp ráp có thể làm tăng chi phí CPU và bộ nhớ. Không nên mặc định bật chế độ này cho mọi production workload có yêu cầu latency cao nếu chưa đo tác động. Có thể ưu tiên checkpoint có chọn lọc để giảm overhead.
+In return, capturing stack traces at assembly time can increase CPU and memory overhead. You should not enable this mode by default for all latency-sensitive production workloads without measuring its impact. Prefer selective checkpoints to reduce overhead.
 
-Nếu bật hook trong kiểm thử hoặc môi trường dùng chung, cần quản lý trạng thái global hook cẩn thận. Không bật/tắt tùy tiện giữa các test chạy song song vì hook ảnh hưởng đến các pipeline được lắp ráp trong cùng JVM.
+If you enable the hook in tests or shared environments, manage the global hook state carefully. Do not toggle it arbitrarily across parallel tests because the hook affects all pipelines assembled within the same JVM.
 
-### Chẩn đoán bằng `log()`
+### Diagnosing with `log()`
 
-`log()` ghi nhận các tín hiệu đi qua một vị trí của pipeline:
+`log()` records signals passing through a position in the pipeline:
 
 ```java
 Flux<Integer> values = Flux.range(1, 3)
@@ -310,11 +310,11 @@ Flux<Integer> values = Flux.range(1, 3)
     .log("after-map");
 ```
 
-Log giúp quan sát `onSubscribe`, request, `onNext`, `onComplete` và `onError` tại ranh giới operator. Đặt log ở hai phía của một bước nghi ngờ có thể cho biết tín hiệu dừng ở đâu. Tuy nhiên, không nên log payload nhạy cảm hoặc bật log tín hiệu chi tiết vô hạn trong production mà không giới hạn mức độ và khối lượng.
+Logs help observe `onSubscribe`, requests, `onNext`, `onComplete`, and `onError` at an operator boundary. Placing logs on both sides of a suspected step can show where signals stop. However, do not log sensitive payloads or leave detailed per-signal logging enabled unboundedly in production without controlling level and volume.
 
-## 9. Retry làm thay đổi số lần subscription
+## 9. Retry Changes the Number of Subscriptions
 
-Assembly và subscription cũng cần được phân biệt khi dùng `retry` hoặc `retryWhen`. Retry thường subscribe lại Publisher upstream theo chính sách. Nó không có nghĩa toàn bộ biểu thức Java tạo pipeline được thực thi lại.
+Assembly and subscription must also be distinguished when using `retry` or `retryWhen`. Retry generally resubscribes to the upstream Publisher according to a policy. It does not mean the entire Java expression that created the pipeline is re-executed.
 
 ```java
 AtomicInteger calls = new AtomicInteger();
@@ -329,46 +329,46 @@ Mono<String> source = Mono.fromCallable(() -> {
     .retry(2);
 ```
 
-Mỗi lần subscribe vào nguồn `fromCallable`, callable chạy lại. Với `retry(2)`, Reactor cho phép tối đa hai lần retry sau lần subscribe ban đầu. Nếu lần thứ ba thành công, downstream nhận `ok`.
+Each time the `fromCallable` source is subscribed to, the callable runs again. With `retry(2)`, Reactor allows up to two retries after the initial subscription. If the third attempt succeeds, downstream receives `ok`.
 
-Ngược lại:
+Conversely:
 
 ```java
 String value = loadValueSynchronously();
 Mono<String> source = Mono.just(value).retry(2);
 ```
 
-`loadValueSynchronously()` đã chạy trong lúc lắp ráp. Nếu nó ném exception, `source` chưa được tạo và `retry` không thể chạy. Nếu nó trả về giá trị, retry subscribe lại cùng Publisher `just(value)`; biểu thức đồng bộ ban đầu không được gọi lại.
+`loadValueSynchronously()` already ran during assembly. If it threw an exception, `source` was never created and `retry` cannot run. If it returned a value, retry resubscribes to the same `just(value)` Publisher; the original synchronous expression is not called again.
 
-Nếu cần tạo Publisher hoặc tài nguyên mới cho mỗi lần retry, đặt thao tác trong `defer` hoặc `fromCallable` tại ranh giới được retry subscribe lại. Đồng thời, chỉ retry thao tác có thể lặp an toàn; retry một lệnh ghi không idempotent có thể tạo tác dụng phụ trùng.
+If you need to create a new Publisher or resource on each retry, place the operation inside `defer` or `fromCallable` at the boundary that retry resubscribes to. Also, only retry operations that are safe to repeat; retrying a non-idempotent write can cause duplicate side effects.
 
-## 10. Lỗi phát sau cancellation và lỗi bị bỏ
+## 10. Errors Emitted After Cancellation and Dropped Errors
 
-Khi downstream đã cancel, nó không còn nhận tín hiệu mới. Nếu một nguồn bất đồng bộ vẫn phát lỗi muộn sau khi cancellation đã xảy ra, Reactor không thể chuyển lỗi đó cho subscriber đã hủy; lỗi có thể được chuyển đến cơ chế xử lý dropped error như `Hooks.onErrorDropped`.
+Once downstream has cancelled, it no longer receives new signals. If an asynchronous source still emits a late error after cancellation has occurred, Reactor cannot forward that error to the cancelled subscriber; the error may be routed to a dropped-error handler such as `Hooks.onErrorDropped`.
 
-Điều này thường cho thấy một trong các vấn đề:
+This usually indicates one of the following issues:
 
-- Nguồn không dừng công việc sau khi nhận cancellation.
-- Callback bất đồng bộ vẫn có thể hoàn tất lỗi sau khi request đã bị hủy.
-- Một Publisher hoặc adapter không quản lý đúng vòng đời callback.
+- The source did not stop its work after receiving cancellation.
+- An asynchronous callback can still complete with an error after the request has already been cancelled.
+- A Publisher or adapter is not managing callback lifecycle properly.
 
-Không dùng `onErrorResume` như cách xử lý lỗi sau cancellation; subscriber đã hủy thì nhánh phục hồi không còn người nhận. Hãy sửa vòng đời nguồn, đảm bảo cancellation được truyền đúng và chỉ cài hook xử lý dropped error cho mục đích quan sát có chủ đích. Không nên nuốt mọi dropped error vì có thể che giấu lỗi lập trình hoặc lỗi tài nguyên.
+Do not use `onErrorResume` as a way to handle post-cancellation errors; once the subscriber has cancelled, the recovery branch has no recipient. Fix the source lifecycle, ensure cancellation is propagated properly, and install a dropped-error hook only for intentional observability. Do not swallow all dropped errors, as doing so can hide programming bugs or resource errors.
 
-## 11. Quy trình truy tìm lỗi trong một pipeline
+## 11. Workflow for Tracing an Error in a Pipeline
 
-Khi một request báo lỗi nhưng stack trace khó đọc, có thể lần lượt thực hiện:
+When a request reports an error with a hard-to-read stack trace, you can follow these steps in order:
 
-1. Xác định phương thức nào chỉ lắp ráp Publisher và phương thức nào thực sự subscribe.
-2. Tìm các biểu thức được đánh giá eager như `Mono.just(method())`, constructor hoặc lời gọi đồng bộ bên ngoài supplier.
-3. Tìm operator tạo lỗi trong signal path: `map`, `filter`, `flatMap`, timeout, nguồn remote hoặc Publisher con.
-4. Đặt `doOnError` ở các ranh giới để biết lỗi đã đi qua đến đâu; nhớ rằng hook chỉ thấy lỗi upstream của nó.
-5. Thêm `checkpoint("stage-name")` ở các ranh giới nghiệp vụ quan trọng.
-6. Trong môi trường debug, cân nhắc `Hooks.onOperatorDebug()` để lấy assembly traceback rộng hơn.
-7. Kiểm tra thứ tự `onErrorMap`, `onErrorResume` và `retryWhen`; operator phục hồi chỉ xử lý lỗi đi qua vị trí của nó.
-8. Kiểm tra cancellation và dropped error nếu lỗi xuất hiện sau khi request đã kết thúc.
-9. Tạo kiểm thử nhỏ tái hiện đúng nguồn, operator và loại terminal signal.
+1. Identify which method only assembles the Publisher and which method actually subscribes.
+2. Look for eagerly evaluated expressions such as `Mono.just(method())`, constructors, or synchronous calls outside a supplier.
+3. Locate operators that produce errors on the signal path: `map`, `filter`, `flatMap`, timeouts, remote sources, or inner Publishers.
+4. Place `doOnError` at boundaries to see how far the error traveled; remember that the hook only sees errors upstream of itself.
+5. Add `checkpoint("stage-name")` at important business boundaries.
+6. In debug environments, consider `Hooks.onOperatorDebug()` to obtain a broader assembly traceback.
+7. Verify the ordering of `onErrorMap`, `onErrorResume`, and `retryWhen`; recovery operators only handle errors passing through their position.
+8. Check cancellation and dropped errors if errors appear after the request has already ended.
+9. Write a small test reproducing the exact source, operator, and terminal signal type.
 
-Ví dụ pipeline có ranh giới rõ:
+Example of a pipeline with clear boundaries:
 
 ```java
 Mono<OrderView> loadOrder(String orderId) {
@@ -380,18 +380,18 @@ Mono<OrderView> loadOrder(String orderId) {
             .map(payment -> new OrderView(order, payment)))
         .checkpoint("build-order-view")
         .doOnError(error -> log.error(
-            "Không thể tạo order view cho orderId={}", orderId, error
+            "Unable to build order view for orderId={}", orderId, error
         ));
 }
 ```
 
-`defer` trì hoãn lời gọi tạo Publisher của repository đến subscription. Checkpoint giúp nhận diện các giai đoạn. `doOnError` ở cuối quan sát lỗi từ các bước trước trong pipeline. Lỗi `OrderNotFoundException` được tạo bởi `switchIfEmpty` cũng đi qua các operator phía sau và được hook cuối quan sát.
+`defer` delays the repository's Publisher-creation call until subscription. Checkpoints help identify stages. The `doOnError` at the end observes errors from earlier steps in the pipeline. The `OrderNotFoundException` created by `switchIfEmpty` also passes through subsequent operators and is observed by the final hook.
 
-## 12. Kiểm thử assembly và signal bằng StepVerifier
+## 12. Testing Assembly and Signals with StepVerifier
 
-`StepVerifier` xác nhận tín hiệu reactive. Để kiểm tra thời điểm thực thi, có thể kết hợp bộ đếm hoặc cờ trạng thái.
+`StepVerifier` verifies reactive signals. To verify execution timing, you can combine it with counters or state flags.
 
-### Xác nhận `map` chỉ chạy khi subscribe
+### Verifying That `map` Only Runs on Subscribe
 
 ```java
 AtomicInteger mapped = new AtomicInteger();
@@ -411,9 +411,9 @@ StepVerifier.create(source)
 assertThat(mapped.get()).isEqualTo(1);
 ```
 
-Trước subscribe, lambda `map` chưa chạy. Sau khi verifier subscribe và nhận phần tử, bộ đếm tăng lên một.
+Before subscribing, the `map` lambda has not run. After the verifier subscribes and receives the element, the counter increments to one.
 
-### Xác nhận exception từ `fromCallable` thành `onError`
+### Verifying That an Exception from `fromCallable` Becomes `onError`
 
 ```java
 Mono<String> source = Mono.fromCallable(() -> {
@@ -425,9 +425,9 @@ StepVerifier.create(source)
     .verify();
 ```
 
-Exception được tạo khi callable chạy trong subscription và được chuyển thành tín hiệu lỗi.
+The exception is produced when the callable runs during subscription and is converted into an error signal.
 
-### Xác nhận lỗi do `map` được phục hồi ở phía sau
+### Verifying That an Error from `map` Is Recovered Downstream
 
 ```java
 StepVerifier.create(
@@ -440,9 +440,9 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-`map` tạo lỗi trong lúc xử lý `onNext`; `onErrorResume` đặt sau nó nhận lỗi và phát giá trị thay thế.
+`map` produces the error while processing `onNext`; `onErrorResume` placed after it receives the error and emits the fallback value.
 
-### Xác nhận operator phục hồi đặt quá sớm không bắt lỗi downstream
+### Verifying That a Recovery Operator Placed Too Early Does Not Catch Downstream Errors
 
 ```java
 StepVerifier.create(
@@ -454,9 +454,9 @@ StepVerifier.create(
     .verify();
 ```
 
-`onErrorResume` không nhìn thấy lỗi do `map` phía sau tạo ra. Kiểm thử này giúp bảo vệ thứ tự operator khi refactor pipeline.
+`onErrorResume` does not see the error produced by the downstream `map`. This test helps protect operator ordering when refactoring pipelines.
 
-### Kiểm thử retry và số lần subscribe
+### Testing Retry and Subscription Count
 
 ```java
 AtomicInteger attempts = new AtomicInteger();
@@ -476,35 +476,35 @@ StepVerifier.create(source)
 assertThat(attempts.get()).isEqualTo(3);
 ```
 
-Kiểm thử xác nhận retry tạo subscription mới đến callable và callable được thực thi lại. Với pipeline có side effect, hãy kiểm tra thêm idempotency và số lần gọi nguồn ngoài.
+The test verifies that retry creates new subscriptions to the callable and that the callable is executed again. For pipelines with side effects, also verify idempotency and external call counts.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Cách làm sai | Hậu quả | Cách xử lý |
+| Mistake | Consequence | How to fix |
 |---|---|---|
-| Gọi `Mono.just(service.call())` với phương thức có thể ném lỗi | Exception xảy ra lúc assembly, ngoài reactive flow. | Dùng `fromCallable` hoặc `defer`. |
-| Đặt `try/catch` quanh việc trả Publisher và mong bắt lỗi bất đồng bộ | `onError` đến sau khi khối `try` đã kết thúc. | Dùng operator xử lý lỗi trong pipeline. |
-| Nghĩ lambda `map` chạy khi gọi `.map(...)` | Chẩn đoán sai thời điểm và side effect. | Lambda chạy khi có phần tử đi qua operator. |
-| Đặt `onErrorResume` trước operator có thể tạo lỗi | Lỗi downstream không đi ngược lại operator phục hồi. | Đặt phục hồi sau vùng cần bảo vệ. |
-| Nghĩ `doOnError` đã xử lý lỗi | Downstream vẫn nhận `onError`. | Dùng `onErrorMap` hoặc `onErrorResume` khi cần đổi hành vi. |
-| Nhầm runtime stack trace với assembly traceback | Không tìm được nơi tạo chuỗi operator. | Dùng checkpoint hoặc assembly debug để bổ sung vị trí lắp ráp. |
-| Bật `Hooks.onOperatorDebug()` mà không xét chi phí | Tăng overhead khi lắp ráp Publisher. | Dùng checkpoint có chọn lọc hoặc bật debug trong môi trường phù hợp. |
-| Nghĩ retry chạy lại biểu thức Java đã tạo Publisher | Giá trị eager không được tính lại khi resubscribe. | Đặt công việc cần chạy lại trong `defer` hoặc `fromCallable`. |
-| Cố phục hồi lỗi sau cancellation | Không còn subscriber nhận kết quả fallback. | Sửa nguồn và quản lý cancellation/dropped error. |
+| Calling `Mono.just(service.call())` with a method that can throw | Exception happens at assembly, outside the reactive flow. | Use `fromCallable` or `defer`. |
+| Wrapping Publisher return in `try/catch` expecting to catch async errors | `onError` arrives after the `try` block has already exited. | Use error-handling operators inside the pipeline. |
+| Thinking the `map` lambda runs when `.map(...)` is called | Misdiagnoses timing and side effects. | The lambda runs when an element passes through the operator. |
+| Placing `onErrorResume` before an operator that can produce errors | Downstream errors do not travel backward to the recovery operator. | Place recovery after the region you want to protect. |
+| Thinking `doOnError` has handled the error | Downstream still receives `onError`. | Use `onErrorMap` or `onErrorResume` when behavior must change. |
+| Confusing runtime stack trace with assembly traceback | Cannot find where the operator chain was created. | Use checkpoints or assembly debug to add assembly locations. |
+| Enabling `Hooks.onOperatorDebug()` without considering cost | Increases overhead when assembling Publishers. | Use selective checkpoints or enable debug in appropriate environments. |
+| Thinking retry re-runs the Java expression that created the Publisher | Eager values are not recomputed upon resubscription. | Place repeatable work inside `defer` or `fromCallable`. |
+| Trying to recover an error after cancellation | No subscriber remains to receive the fallback result. | Fix the source and manage cancellation/dropped errors. |
 
-## 14. Checklist chẩn đoán
+## 14. Diagnostic Checklist
 
-Khi một pipeline phát lỗi, hãy kiểm tra:
+When a pipeline emits an error, check:
 
-- Exception xảy ra ngay lúc tạo Publisher hay sau khi subscribe?
-- Có lời gọi eager nằm trong đối số của `Mono.just` hoặc trước một factory trì hoãn không?
-- Lambda nào thực sự được gọi khi `onNext` đi qua?
-- Lỗi phát từ nguồn, operator đồng bộ, Publisher con hay timeout?
-- `doOnError` và `onErrorResume` có nằm sau vị trí tạo lỗi không?
-- Runtime stack trace đã cho biết dòng ném exception chưa; có cần assembly traceback không?
-- Checkpoint có đánh dấu các ranh giới nghiệp vụ quan trọng không?
-- Retry có thực sự tạo subscription mới đến công việc cần chạy lại không?
-- Cancellation có xảy ra trước khi lỗi được phát, khiến lỗi bị dropped không?
-- Kiểm thử đã xác nhận cả thời điểm thực thi, terminal signal và thứ tự operator chưa?
+- Did the exception occur immediately when creating the Publisher or after subscribing?
+- Is there an eager call inside an argument to `Mono.just` or outside a deferred factory?
+- Which lambdas are actually invoked when `onNext` passes through?
+- Is the error emitted from the source, a synchronous operator, an inner Publisher, or a timeout?
+- Are `doOnError` and `onErrorResume` placed after the location where the error is produced?
+- Does the runtime stack trace already identify the throwing line, or is an assembly traceback needed?
+- Do checkpoints mark the important business boundaries?
+- Does retry actually create a new subscription to the work that needs to be re-run?
+- Did cancellation occur before the error was emitted, causing the error to be dropped?
+- Do tests verify execution timing, terminal signals, and operator ordering?
 
-Khi tách assembly time, subscription time và signal time, bạn sẽ biết một exception xuất hiện trước khi Publisher được tạo hay đã trở thành `onError` trong pipeline. Đặt operator quan sát và phục hồi sau đúng vị trí phát lỗi, kết hợp `checkpoint` hoặc assembly debug khi cần, giúp truy ngược lỗi về cả nơi thực thi lẫn nơi lắp ráp chuỗi trong ứng dụng Reactor.
+By separating assembly time, subscription time, and signal time, you know whether an exception appeared before the Publisher was created or became `onError` inside the pipeline. Placing observation and recovery operators after the exact point where errors are emitted, combined with `checkpoint` or assembly debugging when needed, helps trace errors back to both the execution site and the chain assembly site in Reactor applications.

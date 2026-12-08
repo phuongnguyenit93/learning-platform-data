@@ -1,29 +1,29 @@
-# Tạo xung đột phiên bản và xử lý bằng quản lý phụ thuộc trong Maven
+# Creating a Version Conflict and Resolving It with Dependency Management in Maven
 
-## 1. Mục tiêu bài thực hành tổng hợp
+## 1. Objectives of This Comprehensive Practice
 
-Maven có thể tải **hai thư viện trung gian** cùng sử dụng một thư viện nền, nhưng ở **hai phiên bản khác nhau**. Điều nguy hiểm là một project có thể **biên dịch thành công** mà khi chạy lại gặp `NoSuchMethodError` vì classpath thực tế chỉ chứa phiên bản cũ, trong khi một thư viện đã được biên dịch với API mới.
+Maven can pull in **two intermediate libraries** that share a common underlying library, but at **two different versions**. The danger is that a project can **compile cleanly** yet fail at runtime with `NoSuchMethodError` because the actual classpath only holds the older version, while one library was compiled against the newer API.
 
-Bài này tạo xung đột bằng **các project tự viết**, không dựa vào một thư viện công khai tình cờ có dependency graph thay đổi theo thời gian. Bạn sẽ:
+This lesson creates a conflict using **self-written projects**, rather than relying on a public library whose dependency graph happens to change over time. You will:
 
-1. Tạo `formatter-core` version **1.0.0** với một phương thức cơ bản.
-2. Tạo `formatter-core` version **2.0.0** giữ API cũ và thêm một phương thức mới.
-3. Tạo `legacy-client` phụ thuộc `formatter-core:1.0.0`.
-4. Tạo `modern-client` phụ thuộc `formatter-core:2.0.0`.
-5. Tạo `demo-app` phụ thuộc **legacy-client trước, modern-client sau**.
-6. Đọc `dependency:tree` để thấy Maven chọn **formatter-core:1.0.0** theo quy tắc gần nhất, ưu tiên khai báo trước khi cùng độ sâu.
-7. Chạy ứng dụng, quan sát lỗi runtime **`NoSuchMethodError`** khi modern-client gọi API chỉ có ở 2.0.0.
-8. Thêm `<dependencyManagement>` vào app để **quản lý tập trung formatter-core:2.0.0**.
-9. Xây lại, kiểm dependency graph và stdout sau khi sửa.
-10. Bổ sung những cách phát hiện sớm và các trường hợp không nên ép version tùy tiện.
+1. Create `formatter-core` version **1.0.0** with a basic method.
+2. Create `formatter-core` version **2.0.0** preserving the old API and adding a new method.
+3. Create `legacy-client` depending on `formatter-core:1.0.0`.
+4. Create `modern-client` depending on `formatter-core:2.0.0`.
+5. Create `demo-app` depending on **`legacy-client` first, `modern-client` second**.
+6. Read `dependency:tree` to see Maven pick **`formatter-core:1.0.0`** via nearest definition, preferring the earlier declaration at equal depth.
+7. Run the application and observe the runtime **`NoSuchMethodError`** when `modern-client` calls an API present only in 2.0.0.
+8. Add `<dependencyManagement>` to the app to **centrally manage `formatter-core:2.0.0`**.
+9. Rebuild, and inspect the dependency graph and stdout after the fix.
+10. Cover early detection techniques and cases where forcing a version arbitrarily is unsafe.
 
-Ví dụ đặt mục tiêu **Maven 3.9.x, JDK 17+**. Bạn không cần cài thư viện third-party để tạo conflict, nhưng Maven vẫn cần tải các build plugins từ repository được cấu hình. Nếu bạn đã có Maven Wrapper, có thể thay `mvn` bằng `./mvnw`; bài không tạo Wrapper files.
+The example targets **Maven 3.9.x, JDK 17+**. You do not need any third-party library to create the conflict, though Maven still needs to download build plugins from a configured repository. If you already have a Maven Wrapper, you can replace `mvn` with `./mvnw`; this lesson does not generate Wrapper files.
 
-**Điểm cốt lõi:** chọn đúng version không chỉ để “xóa cảnh báo conflict”, mà để **đáp ứng ABI/API mà tất cả consumer thực sự cần**.
+**Core takeaway:** choosing the right version is not merely to "clear a conflict warning," but to **satisfy the ABI/API that all consumers actually require**.
 
-## 2. Nhận diện đúng một xung đột phiên bản
+## 2. Correctly Identifying a Version Conflict
 
-Một tình huống dependency graph:
+A dependency graph scenario:
 
 ~~~text
 demo-app:1.0.0
@@ -33,28 +33,28 @@ demo-app:1.0.0
     └── formatter-core:2.0.0
 ~~~
 
-Đây là **hai yêu cầu phiên bản của cùng tọa độ `org.example.conflict:formatter-core`**. Nếu scope/type/classifier trùng, Maven dependency mediation thường chỉ chọn **một phiên bản** cho project classpath, không tự cho hai phiên bản cùng tồn tại với cùng class/package để JVM tùy ý quyết định.
+This represents **two version requests for the same coordinates `org.example.conflict:formatter-core`**. When scope/type/classifier match, Maven dependency mediation typically selects only **one version** for the project classpath, rather than letting both versions coexist with identical classes/packages for the JVM to choose arbitrarily.
 
-Không nhầm xung đột phiên bản với các trường hợp khác:
+Do not confuse a version conflict with other cases:
 
-- Hai artifacts **khác groupId/artifactId** nhưng chứa class trùng tên: duplicate classes, `dependencyManagement` cho một GAV không nhất thiết giải quyết.
-- Hai modules có **cùng artifactId nhưng groupId khác nhau**: không phải một tọa độ, Maven có thể chọn cả hai.
-- Một dependency thuộc `test` không mặc nhiên xuất hiện trong runtime production.
-- Một Maven **plugin dependency** nằm trên plugin classpath riêng; `dependencyManagement` của project không trực tiếp quản lý plugin's transitive classpath.
-- Một project bị lỗi HTTP 401, 404 hoặc `.lastUpdated`: đó có thể là lỗi resolution/repository, không phải version mediation.
-- `NoClassDefFoundError` và `ClassNotFoundException` nói về class thiếu; `NoSuchMethodError` thường liên quan ABI mismatch, nhưng cũng cần kiểm bytecode/classpath thực tế.
+- Two artifacts with **different groupId/artifactId** containing identically named classes: duplicate classes; `dependencyManagement` for one GAV does not necessarily resolve this.
+- Two modules with the **same artifactId but different groupId**: not the same coordinates; Maven can select both.
+- A `test`-scope dependency does not appear in production runtime by default.
+- A Maven **plugin dependency** lives on a separate plugin classpath; project `dependencyManagement` does not directly manage a plugin's transitive classpath.
+- A project failing with HTTP 401, 404, or `.lastUpdated`: that can be a resolution/repository failure, not version mediation.
+- `NoClassDefFoundError` and `ClassNotFoundException` indicate missing classes; `NoSuchMethodError` commonly relates to ABI mismatch, though actual bytecode/classpath must still be checked.
 
-Bài dùng tên package `org.example.conflict` để dễ nhìn cây phụ thuộc, **không phải tọa độ của artifact đang có trên Maven Central**.
+The lesson uses package name `org.example.conflict` to make the dependency tree easy to follow, **not coordinates of an artifact on Maven Central**.
 
-## 3. Maven chọn phiên bản nào? Hai quy tắc quan trọng
+## 3. Which Version Does Maven Choose? Two Key Rules
 
-Theo Apache Maven Dependency Mechanism:
+Per the Apache Maven Dependency Mechanism:
 
-**Quy tắc 1 — nearest definition:** Trong các đường từ project tới cùng một artifact, Maven chọn phiên bản xuất hiện ở **độ sâu ngắn hơn** (gần project hơn).
+**Rule 1 — nearest definition:** Among paths from the project to the same artifact, Maven picks the version appearing at the **shortest depth** (closest to the project).
 
-**Quy tắc 2 — first declaration wins:** Nếu các đường cùng độ sâu, nhánh được khai báo **trước** trong thứ tự dependency liên quan thắng. Đây là lý do thứ tự `legacy-client` và `modern-client` trong POM demo có thể ảnh hưởng phiên bản được chọn.
+**Rule 2 — first declaration wins:** If paths have equal depth, the branch declared **earlier** in the relevant dependency order wins. This is why the order of `legacy-client` and `modern-client` in the demo POM affects the selected version.
 
-Ví dụ có hai nhánh dài 2 cạnh:
+Example with two 2-edge branches:
 
 ~~~text
 demo-app
@@ -64,9 +64,9 @@ demo-app
     └── formatter-core:2.0 depth 2
 ~~~
 
-Nếu `legacy-client` được khai báo trước, Maven chọn `formatter-core:1.0.0` theo luật cùng độ sâu. Điều đó **không có nghĩa 1.0.0 là mới hơn, an toàn hơn hoặc phù hợp hơn**. Maven mediation là quy tắc giải quyết đồ thị, không là bộ kiểm tương thích runtime.
+Because `legacy-client` is declared first, Maven selects `formatter-core:1.0.0` under the equal-depth rule. That **does not mean 1.0.0 is newer, safer, or more appropriate**. Maven mediation is a graph resolution rule, not a runtime compatibility checker.
 
-Ví dụ khác:
+Another example:
 
 ~~~text
 demo-app
@@ -75,13 +75,13 @@ demo-app
     └── formatter-core:1.0.0  depth 2
 ~~~
 
-Phiên bản **2.0.0 direct** được chọn vì gần project hơn, bất kể thứ tự khi so với nhánh transitive sâu hơn. Nhưng việc khai báo direct dependency chỉ để ép version có ý nghĩa hợp đồng riêng, cần được cân nhắc ở mục 25.
+The **direct 2.0.0** version is chosen because it is closer to the project, regardless of order relative to the deeper transitive branch. However, declaring a direct dependency solely to force a version carries its own contract implications, examined in Section 28.
 
-## 4. dependencyManagement thay đổi luật chọn ra sao?
+## 4. How Does `dependencyManagement` Change the Selection Rules?
 
-`<dependencyManagement>` quản lý **version/scope/exclusions mặc định cho các project dependencies được dùng**, đặc biệt là phiên bản của phụ thuộc **bắc cầu**, và theo Maven guide **được ưu tiên trước dependency mediation cho transitive dependencies**.
+`<dependencyManagement>` manages **default version/scope/exclusions for project dependencies that are used**, especially versions of **transitive** dependencies, and per the Maven guide **takes precedence over dependency mediation for transitive dependencies**.
 
-Khi app khai báo:
+When the app declares:
 
 ~~~xml
 <dependencyManagement>
@@ -95,13 +95,13 @@ Khi app khai báo:
 </dependencyManagement>
 ~~~
 
-Maven có thể áp version **2.0.0** cho formatter-core xuất hiện trong các nhánh client trước khi chọn dependency graph của app. App vẫn không tự tải formatter-core nếu **không có nhánh nào phụ thuộc nó**: `dependencyManagement` **quản lý**, còn `dependencies` **khai báo nhu cầu**.
+Maven applies version **2.0.0** to `formatter-core` appearing in the client branches before resolving the app's dependency graph. The app still will not download `formatter-core` if **no branch depends on it**: `dependencyManagement` **manages**, while `dependencies` **declares usage**.
 
-**Quan trọng:** một direct dependency có version explicit trong chính app không nên bị tưởng là bị `dependencyManagement` ghi đè vô điều kiện. Explicit direct declaration có precedence riêng; hãy kiểm effective POM/`dependency:tree`. Trong bài demo, app **không** khai báo formatter-core trực tiếp, nên cơ chế áp version cho phụ thuộc bắc cầu được quan sát rõ ràng.
+**Important:** a direct dependency with an explicit version in the app itself should not be assumed to be unconditionally overridden by `dependencyManagement`. Explicit direct declarations have their own precedence; check effective POM/`dependency:tree`. In the demo, the app **does not** declare `formatter-core` directly, so the version-management mechanism for transitive dependencies is clearly observed.
 
-## 5. Cấu trúc workspace và lý do dùng năm project độc lập
+## 5. Workspace Structure and Why Five Independent Projects Are Used
 
-Chúng ta tạo:
+We create:
 
 ~~~text
 maven-version-conflict/
@@ -122,40 +122,40 @@ maven-version-conflict/
     └── src/main/java/org/example/app/Main.java
 ~~~
 
-**Cần hiểu:** hai thư mục `formatter-v1` và `formatter-v2` có **cùng groupId/artifactId** nhưng **version khác nhau**. Chúng là **hai project build/install độc lập**, không phải một multi-module reactor để chạy `mvn install` từ thư mục root. Thư mục root **không có POM** trong ví dụ. Ta install hai version lần lượt vào cùng một Maven local repository riêng, đúng cách mô phỏng hai artifact releases đã được xuất bản.
+**Important to understand:** the two directories `formatter-v1` and `formatter-v2` share the **same groupId/artifactId** but have **different versions**. They are **two independent projects to build/install**, not a multi-module reactor where you run `mvn install` from the root directory. The root directory **has no POM** in this example. We install the two versions sequentially into the same dedicated local Maven repository, accurately simulating two published artifact releases.
 
-Các modules khác cũng build độc lập vì muốn client 1.0.0 được biên dịch **thật** với API v1, client 2.0.0 với API v2. Nếu tất cả cùng recompile bằng một formatter version duy nhất, bạn sẽ không thể tái hiện ABI mismatch đúng như bài học.
+The other modules also build independently because we want client 1.0.0 compiled **for real** against v1's API, and client 2.0.0 against v2's API. If everything recompiled together against a single formatter version, you could not reproduce the ABI mismatch demonstrated in this lesson.
 
-## 6. Prerequisites và local repository cô lập
+## 6. Prerequisites and Isolated Local Repository
 
-Kiểm phiên bản:
+Check versions:
 
 ~~~bash
 mvn -version
 java -version
 ~~~
 
-Cần Maven 3.9.x và JDK 17+. Maven runtime có thể chạy trên JDK khác trong giới hạn tương thích, nhưng các POM minh họa dùng `maven.compiler.release=17`, vì vậy compiler phải có toolchain/JDK hỗ trợ Java 17.
+Maven 3.9.x and JDK 17+ are required. The Maven runtime may run on another compatible JDK, but the illustrative POMs use `maven.compiler.release=17`, so the compiler must have a toolchain/JDK supporting Java 17.
 
-Để không làm lẫn demo artifacts vào `~/.m2/repository` chính, mọi lệnh Maven ở bài dùng **cùng một repo riêng**. Linux/macOS Bash, chạy từ thư mục `maven-version-conflict`:
+To avoid polluting the main `~/.m2/repository` with demo artifacts, all Maven commands in this lesson use the **same dedicated repo**. Linux/macOS Bash, run from `maven-version-conflict`:
 
 ~~~bash
 REPO="$PWD/.demo-m2"
 ~~~
 
-PowerShell, cũng từ thư mục root:
+PowerShell, also from the root directory:
 
 ~~~powershell
 $repo = Join-Path (Get-Location) ".demo-m2"
 ~~~
 
-Dùng chính biến `REPO` hoặc `$repo` trong tất cả các lệnh. Nếu bạn thay repo path ở giữa các bước, Maven có thể báo `Could not find artifact` vì một client được install ở cache A nhưng app đang dùng cache B — đó là **lỗi cache/registry**, không phải dependency conflict.
+Use this exact `REPO` or `$repo` variable in all commands. If you change the repo path mid-way through the steps, Maven may report `Could not find artifact` because a client was installed in cache A while the app is using cache B — that is a **cache/registry error**, not a dependency conflict.
 
-Lần đầu build có thể cần internet để tải Maven Compiler, JAR, Install, Dependency plugins. Không chạy `-o` ngay khi cache trống.
+The first build may need internet access to download the Maven Compiler, JAR, Install, and Dependency plugins. Do not pass `-o` immediately when the cache is empty.
 
-## 7. formatter-core v1.0.0: POM đầy đủ
+## 7. `formatter-core` v1.0.0: Complete POM
 
-Tạo `formatter-v1/pom.xml`:
+Create `formatter-v1/pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -196,7 +196,7 @@ Tạo `formatter-v1/pom.xml`:
 </project>
 ~~~
 
-Đây là POM library thuần Java, không có external runtime dependencies. `groupId:artifactId:version=org.example.conflict:formatter-core:1.0.0` sẽ cho Maven install:
+This is a pure Java library POM with no external runtime dependencies. `groupId:artifactId:version=org.example.conflict:formatter-core:1.0.0` causes Maven to install:
 
 ~~~text
 .demo-m2/org/example/conflict/formatter-core/1.0.0/
@@ -204,11 +204,11 @@ Tạo `formatter-v1/pom.xml`:
     formatter-core-1.0.0.jar
 ~~~
 
-Đường dẫn thể hiện Maven repository layout. Không giả định hai files đã có trước khi thực hiện install thành công.
+The path illustrates the Maven repository layout. Do not assume the two files exist prior to running `install` successfully.
 
-## 8. formatter-core v1.0.0: Java API cũ
+## 8. `formatter-core` v1.0.0: Old Java API
 
-Tạo `formatter-v1/src/main/java/org/example/conflict/Formatter.java`:
+Create `formatter-v1/src/main/java/org/example/conflict/Formatter.java`:
 
 ~~~java
 package org.example.conflict;
@@ -224,25 +224,25 @@ public final class Formatter {
 }
 ~~~
 
-Lớp v1 chỉ có **một phương thức public static** mà client sử dụng:
+The v1 class has only **one public static method** that clients use:
 
 ~~~java
 Formatter.decorate("Maven")
 ~~~
 
-Kết quả trả về:
+Return value:
 
 ~~~text
 Hello, Maven
 ~~~
 
-Không có phương thức `decorateLoud(String)` trong v1. Đây là **nguyên nhân kỹ thuật** cho lỗi runtime ở bước sau khi JVM nạp `Formatter.class` từ JAR v1 nhưng modern-client cố liên kết method chỉ tồn tại trong JAR v2.
+There is no `decorateLoud(String)` method in v1. This is the **technical root cause** of the runtime failure in the later step when the JVM loads `Formatter.class` from the v1 JAR while `modern-client` tries to link a method that exists only in the v2 JAR.
 
-Không thay đổi package/class name giữa hai phiên bản, để thật sự minh họa conflict của cùng class/API.
+Do not change the package or class name between the two versions, so the conflict on the same class/API is genuinely demonstrated.
 
-## 9. formatter-core v2.0.0: POM đầy đủ
+## 9. `formatter-core` v2.0.0: Complete POM
 
-Tạo `formatter-v2/pom.xml`:
+Create `formatter-v2/pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -283,11 +283,11 @@ Tạo `formatter-v2/pom.xml`:
 </project>
 ~~~
 
-Lưu ý cả hai POM phiên bản 1 và 2 có **cùng** `groupId` và `artifactId`, chỉ khác version. Không được tùy tiện đổi tên v2 thành `formatter-core2` nếu mục đích là xem Maven conflict mediation: khi đổi artifactId, Maven coi là tọa độ **khác** và graph không còn là hai versions của một artifact.
+Note that both v1 and v2 POMs have the **same** `groupId` and `artifactId`, differing only in `version`. Do not arbitrarily rename v2 to `formatter-core2` when the goal is observing Maven conflict mediation: changing `artifactId` makes Maven treat it as **different** coordinates, and the graph is no longer two versions of one artifact.
 
-## 10. formatter-core v2.0.0: giữ API cũ, thêm API mới
+## 10. `formatter-core` v2.0.0: Keep Old API, Add New API
 
-Tạo `formatter-v2/src/main/java/org/example/conflict/Formatter.java`:
+Create `formatter-v2/src/main/java/org/example/conflict/Formatter.java`:
 
 ~~~java
 package org.example.conflict;
@@ -309,29 +309,29 @@ public final class Formatter {
 }
 ~~~
 
-V2 **giữ nguyên** `decorate(String)` như v1 và **thêm** `decorateLoud(String)`. Do đó legacy-client đã compile với v1 vẫn có thể gọi `decorate` khi chạy với v2, ít nhất với API nhỏ của ví dụ.
+V2 **preserves** `decorate(String)` from v1 and **adds** `decorateLoud(String)`. Consequently, `legacy-client` compiled against v1 can still call `decorate` when running with v2, at least for this small example API.
 
-Nếu gọi:
+If called:
 
 ~~~java
 System.out.println(Formatter.decorate("Maven"));
 System.out.println(Formatter.decorateLoud("Maven"));
 ~~~
 
-khi class được nạp từ JAR **v2**, stdout của **hai phương thức trên** là:
+when the class is loaded from the **v2** JAR, the stdout of those **two calls** is:
 
 ~~~text
 Hello, Maven
 Hello, MAVEN!
 ~~~
 
-Đây là mảnh code sử dụng API, không phải một Java `Main` độc lập. Ở v1, lời gọi thứ hai **không thể compile** nếu chỉ có v1 API trên compile classpath. Nếu mã đã compile với v2 nhưng runtime nạp v1, lỗi có thể xuất hiện khi JVM thực hiện method linkage.
+This is an API usage snippet, not a standalone Java `Main`. With v1, the second call **cannot compile** if only the v1 API is on the compile classpath. If code was compiled against v2 but runtime loads v1, the error appears when the JVM performs method linkage.
 
-**Vì sao chọn v2 tương thích ngược?** Để phương án `dependencyManagement=2.0.0` ở phần sau là **có cơ sở**. Trong hệ thống thật, một phiên bản lớn hơn có thể xóa/đổi phương thức, thay hành vi hoặc yêu cầu JDK mới; lúc đó ép bản mới cũng không nhất thiết giải quyết conflict.
+**Why choose a backward-compatible v2?** So that the `dependencyManagement=2.0.0` solution later on is **valid**. In real systems, a major version might remove/change methods, alter behavior, or require a newer JDK; in that case forcing the newer version does not necessarily resolve the conflict.
 
-## 11. legacy-client: POM đầy đủ phụ thuộc formatter v1
+## 11. `legacy-client`: Complete POM Depending on `formatter` v1
 
-Tạo `legacy-client/pom.xml`:
+Create `legacy-client/pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -379,13 +379,13 @@ Tạo `legacy-client/pom.xml`:
 </project>
 ~~~
 
-`legacy-client` tự khai báo `formatter-core:1.0.0`. Nó không có parent/BOM/dependencyManagement nào thay phiên bản khi build chính client, nên compiler của nó chỉ cần API v1.
+`legacy-client` declares `formatter-core:1.0.0` directly. It has no parent/BOM/dependencyManagement altering the version when building the client itself, so its compiler only needs the v1 API.
 
-`compile` scope mặc định khiến `formatter-core:1.0.0` là **transitive dependency** khi app tiêu thụ `legacy-client:1.0.0`, trừ khi app quản lý/exclude hoặc scope/optional làm thay điều kiện.
+The default `compile` scope makes `formatter-core:1.0.0` a **transitive dependency** when the app consumes `legacy-client:1.0.0`, unless the app manages/excludes it or scope/optional changes the conditions.
 
-## 12. legacy-client: source code đầy đủ
+## 12. `legacy-client`: Complete Source Code
 
-Tạo `legacy-client/src/main/java/org/example/legacy/LegacyClient.java`:
+Create `legacy-client/src/main/java/org/example/legacy/LegacyClient.java`:
 
 ~~~java
 package org.example.legacy;
@@ -403,19 +403,19 @@ public final class LegacyClient {
 }
 ~~~
 
-`LegacyClient.render("Maven")` trả:
+`LegacyClient.render("Maven")` returns:
 
 ~~~text
 legacy=Hello, Maven
 ~~~
 
-Client này chỉ gọi API `decorate(String)` có trong **cả v1 và v2** của demo. Chính sự giữ lại phương thức này cho phép app, sau khi dùng v2, tiếp tục chạy phần legacy mà không cần rebuild source client.
+This client only calls `decorate(String)`, which exists in **both v1 and v2** of the demo. Keeping this method allows the app, once switched to v2, to keep running the legacy code without rebuilding the client source.
 
-Tuy nhiên trong dự án thật, binary compatibility có thể phức tạp hơn: method signature, exceptions, class hierarchy, bytecode target, service provider, resource names và behavior runtime cần được kiểm tra chứ không thể suy từ một ví dụ đơn giản.
+In real projects, however, binary compatibility can be more complex: method signatures, exceptions, class hierarchy, bytecode target, service providers, resource names, and runtime behavior must all be verified rather than inferred from a simple example.
 
-## 13. modern-client: POM đầy đủ phụ thuộc formatter v2
+## 13. `modern-client`: Complete POM Depending on `formatter` v2
 
-Tạo `modern-client/pom.xml`:
+Create `modern-client/pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -463,13 +463,13 @@ Tạo `modern-client/pom.xml`:
 </project>
 ~~~
 
-**Đọc đúng:** modern-client có **version 1.0.0 của chính nó**, nhưng phụ thuộc `formatter-core:2.0.0`. Đừng nhầm version của client với version của library nền.
+**Read carefully:** `modern-client` has **its own version 1.0.0**, while depending on `formatter-core:2.0.0`. Do not confuse the client's version with the underlying library's version.
 
-Modern-client phải được compile khi formatter v2 đã install trong local repo mà Maven invocation dùng.
+`modern-client` must be compiled after `formatter` v2 has been installed in the local repo used by the Maven invocation.
 
-## 14. modern-client: code gọi API chỉ có ở v2
+## 14. `modern-client`: Code Calling an API Present Only in v2
 
-Tạo `modern-client/src/main/java/org/example/modern/ModernClient.java`:
+Create `modern-client/src/main/java/org/example/modern/ModernClient.java`:
 
 ~~~java
 package org.example.modern;
@@ -487,20 +487,20 @@ public final class ModernClient {
 }
 ~~~
 
-`Formatter.decorateLoud` **không có** trong formatter v1. Khi build `modern-client` với formatter v2 đúng, Java compiler tạo bytecode có lời gọi tới method signature:
+`Formatter.decorateLoud` **does not exist** in formatter v1. When building `modern-client` against the proper formatter v2, the Java compiler emits bytecode calling the method signature:
 
 ~~~text
 org.example.conflict.Formatter.decorateLoud(java.lang.String)
     -> java.lang.String
 ~~~
 
-Nếu tại runtime `Formatter.class` lại được nạp từ v1, JVM không tìm thấy method phù hợp, gây `java.lang.NoSuchMethodError`. Đây là ví dụ điển hình của **binary linkage failure** do transitive version conflict.
+If at runtime `Formatter.class` is instead loaded from v1, the JVM fails to find the matching method, throwing `java.lang.NoSuchMethodError`. This is a classic example of a **binary linkage failure** caused by a transitive version conflict.
 
-Đừng “chữa” code modern-client bằng cách bỏ lời gọi v2 chỉ để tránh exception; mục tiêu là sửa **resolved runtime classpath** để đáp ứng thư viện đã được compile.
+Do not "fix" `modern-client` code by removing the v2 call just to avoid the exception; the goal is fixing the **resolved runtime classpath** to satisfy the compiled library.
 
-## 15. demo-app trước khi sửa: POM đầy đủ, thứ tự cố ý gây conflict
+## 15. `demo-app` Before the Fix: Complete POM, Order Intentionally Causing Conflict
 
-Tạo `demo-app/pom.xml`:
+Create `demo-app/pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -548,15 +548,15 @@ Tạo `demo-app/pom.xml`:
 </project>
 ~~~
 
-**Để ý thứ tự:** legacy-client được khai báo trước modern-client. Cả hai nhánh formatter sâu **2 cạnh** tính từ app, vậy v1 thắng theo **first declaration wins**.
+**Note the order:** `legacy-client` is declared before `modern-client`. Both formatter branches have depth **2 edges** from the app, so v1 wins under **first declaration wins**.
 
-App **không có direct formatter dependency**, **không có dependencyManagement** và không chứa một import BOM nào. Điều đó giúp nhìn thấy dependency mediation mặc định một cách không bị yếu tố quản lý phụ thuộc khác che mất.
+The app has **no direct formatter dependency**, **no `dependencyManagement`**, and no imported BOM. This lets you observe default dependency mediation without interference from other dependency management mechanisms.
 
-**Không đổi version hoặc thứ tự** ở bước này; cần quan sát kết quả lỗi trước.
+**Do not change versions or order** at this step; you need to observe the failure first.
 
-## 16. demo-app: source Main.java đầy đủ
+## 16. `demo-app`: Complete `Main.java` Source
 
-Tạo `demo-app/src/main/java/org/example/app/Main.java`:
+Create `demo-app/src/main/java/org/example/app/Main.java`:
 
 ~~~java
 package org.example.app;
@@ -576,13 +576,13 @@ public final class Main {
 }
 ~~~
 
-App chỉ gọi **API của hai clients**, không import trực tiếp `Formatter`. Do đó Java compiler không nhất thiết cần kiểm method `decorateLoud` trong bytecode của modern-client để biên dịch app's `Main`. Một project có thể build JAR thành công trước khi runtime class loading/linkage chạm đến phương thức thiếu.
+The app only calls the **APIs of the two clients**, without importing `Formatter` directly. Hence the Java compiler does not need to check `decorateLoud` inside `modern-client`'s bytecode when compiling the app's `Main`. A project can build a JAR successfully before runtime class loading/linkage hits the missing method.
 
-Đây không phải executable JAR: POM không tạo manifest `Main-Class` và cũng không gói dependencies. Bài chạy bằng `java -cp` với `target/classes` và các runtime JARs đã được copy riêng.
+This is not an executable JAR: the POM neither creates a `Main-Class` manifest nor bundles dependencies. The lesson runs via `java -cp` with `target/classes` and the separately copied runtime JARs.
 
-## 17. Build và install đúng thứ tự vào cache chung
+## 17. Building and Installing in the Right Order into the Shared Cache
 
-Trên **Bash/Linux/macOS**, đứng tại thư mục root `maven-version-conflict`, với biến `REPO` từ mục 6:
+On **Bash/Linux/macOS**, from the `maven-version-conflict` root directory, using `REPO` from Section 6:
 
 ~~~bash
 mvn -B -ntp -Dmaven.repo.local="$REPO" -f formatter-v1/pom.xml clean install
@@ -591,18 +591,18 @@ mvn -B -ntp -Dmaven.repo.local="$REPO" -f legacy-client/pom.xml clean install
 mvn -B -ntp -Dmaven.repo.local="$REPO" -f modern-client/pom.xml clean install
 ~~~
 
-Mỗi lệnh phải kết thúc thành công trước khi chuyển sang lệnh sau. Thứ tự có ý nghĩa:
+Each command must finish successfully before running the next. The order matters:
 
-- V1 và V2 được install với hai versions vào cùng local repository.
-- Legacy-client compile với dependency v1.
-- Modern-client compile với dependency v2.
-- App sau đó có thể resolve cả hai clients và các transitive dependencies tương ứng.
+- V1 and V2 are installed as two versions into the same local repository.
+- `legacy-client` compiles against the v1 dependency.
+- `modern-client` compiles against the v2 dependency.
+- The app can then resolve both clients and their corresponding transitive dependencies.
 
-Nếu bạn chạy `modern-client install` trước khi `formatter-v2 install`, có thể xuất hiện `Could not find artifact org.example.conflict:formatter-core:2.0.0`. Đó là **artifact chưa được install**, không phải kết quả nearest-definition conflict ở app.
+If you run `modern-client install` before `formatter-v2 install`, you may see `Could not find artifact org.example.conflict:formatter-core:2.0.0`. That is an **uninstalled artifact**, not the nearest-definition conflict in the app.
 
-### PowerShell trên Windows
+### PowerShell on Windows
 
-Nếu dùng PowerShell, dùng `$repo` đã khai báo:
+If using PowerShell, use `$repo` declared earlier:
 
 ~~~powershell
 mvn -B -ntp "-Dmaven.repo.local=$repo" -f formatter-v1/pom.xml clean install
@@ -611,11 +611,11 @@ mvn -B -ntp "-Dmaven.repo.local=$repo" -f legacy-client/pom.xml clean install
 mvn -B -ntp "-Dmaven.repo.local=$repo" -f modern-client/pom.xml clean install
 ~~~
 
-Bốn invocation này không được chạy đồng thời lần đầu, vì client có thể hỏi dependency trước khi dependency được install.
+These four invocations must not be run concurrently on the first build, because a client may request its dependency before that dependency has been installed.
 
-## 18. Xác nhận hai versions thực sự đã được install
+## 18. Confirming Both Versions Are Actually Installed
 
-Đường dẫn dự kiến trong local repository:
+Expected paths in the local repository:
 
 ~~~text
 .demo-m2/org/example/conflict/
@@ -634,27 +634,27 @@ Bốn invocation này không được chạy đồng thời lần đầu, vì cl
     └── modern-client-1.0.0.pom
 ~~~
 
-`.pom` của clients là rất quan trọng: nó ghi **dependency phiên bản gốc** mà Maven đọc khi app resolve transitive graph. Nếu chỉ copy các JAR thủ công vào `target` mà không install POMs, bạn không có đầy đủ metadata để tái hiện Maven dependency mediation.
+The clients' `.pom` files are crucial: they record the **original dependency version** that Maven reads when the app resolves its transitive graph. If you only copy JARs manually into `target` without installing the POMs, you lack the metadata needed to reproduce Maven dependency mediation.
 
-Kiểm trên Bash:
+Check on Bash:
 
 ~~~bash
 ls "$REPO/org/example/conflict/formatter-core/1.0.0"
 ls "$REPO/org/example/conflict/formatter-core/2.0.0"
 ~~~
 
-Với PowerShell:
+With PowerShell:
 
 ~~~powershell
 Get-ChildItem (Join-Path $repo "org/example/conflict/formatter-core/1.0.0")
 Get-ChildItem (Join-Path $repo "org/example/conflict/formatter-core/2.0.0")
 ~~~
 
-Nếu thiếu POM/JAR, trở lại đúng producer `mvn install`; không sửa `demo-app/pom.xml` để che lỗi artifact chưa tồn tại.
+If a POM/JAR is missing, go back and run `mvn install` on the right producer; do not edit `demo-app/pom.xml` to mask a missing artifact error.
 
-## 19. Phân tích dependency:tree trước khi chạy
+## 19. Analyzing `dependency:tree` Before Running
 
-Từ root workspace Bash:
+From the workspace root in Bash:
 
 ~~~bash
 mvn -B -ntp -Dmaven.repo.local="$REPO" -f demo-app/pom.xml \
@@ -662,13 +662,13 @@ mvn -B -ntp -Dmaven.repo.local="$REPO" -f demo-app/pom.xml \
   -Dverbose
 ~~~
 
-PowerShell một dòng:
+One-line PowerShell:
 
 ~~~powershell
 mvn -B -ntp "-Dmaven.repo.local=$repo" -f demo-app/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree -Dverbose
 ~~~
 
-Version plugin `3.8.1` hỗ trợ `verbose=true` để hiển thị các nodes bị omitted do conflict theo khả năng serializer. Cách format/log prefixes có thể khác plugin version, vì vậy đây là **sơ đồ ngữ nghĩa dự kiến**, không phải console log được chép nguyên:
+Plugin version `3.8.1` supports `verbose=true` to show nodes omitted due to conflict depending on serializer capability. Formatting/log prefixes may differ across plugin versions, so this is an **expected semantic diagram**, not a verbatim console log:
 
 ~~~text
 org.example.conflict:demo-app:jar:1.0.0
@@ -678,9 +678,9 @@ org.example.conflict:demo-app:jar:1.0.0
    \- org.example.conflict:formatter-core:jar:2.0.0:compile   <-- omitted for conflict
 ~~~
 
-Maven chọn formatter v1 vì **hai nhánh cùng depth và legacy-client đứng trước**. Nếu không dùng `-Dverbose`, nhánh bị loại có thể không xuất hiện rõ, khiến người mới tưởng modern-client không yêu cầu v2.
+Maven chooses `formatter` v1 because **both branches are at equal depth and `legacy-client` comes first**. Without `-Dverbose`, the omitted branch may not clearly appear, leading beginners to think `modern-client` does not require v2.
 
-Để khoanh vùng artifact:
+To filter for a specific artifact:
 
 ~~~bash
 mvn -B -ntp -Dmaven.repo.local="$REPO" -f demo-app/pom.xml \
@@ -688,11 +688,11 @@ mvn -B -ntp -Dmaven.repo.local="$REPO" -f demo-app/pom.xml \
   -Dverbose -Dincludes=org.example.conflict:formatter-core
 ~~~
 
-`-Dincludes` giới hạn các nodes hiển thị; nếu muốn thấy đầy đủ đường đi từ clients, xem tree không filter trước.
+`-Dincludes` restricts displayed nodes; to see the full paths from the clients, inspect the unfiltered tree first.
 
-## 20. Build app trước khi sửa: compile được chưa nói lên runtime đúng
+## 20. Building the App Before the Fix: Compiling Successfully Does Not Prove Runtime Correctness
 
-Build `demo-app` và copy **chỉ runtime dependencies** vào project target:
+Build `demo-app` and copy **only runtime dependencies** into project target:
 
 ~~~bash
 mvn -B -ntp -Dmaven.repo.local="$REPO" -f demo-app/pom.xml \
@@ -701,13 +701,13 @@ mvn -B -ntp -Dmaven.repo.local="$REPO" -f demo-app/pom.xml \
   -DincludeScope=runtime
 ~~~
 
-Bash có thể copy nhiều dòng như trên; trên PowerShell một dòng:
+Bash can copy multiple lines as above; in PowerShell on one line:
 
 ~~~powershell
 mvn -B -ntp "-Dmaven.repo.local=$repo" -f demo-app/pom.xml clean package org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy-dependencies -DincludeScope=runtime
 ~~~
 
-Nếu tất cả producer JARs/POMs đã install, app có thể build thành công dù formatter v1 sẽ gây runtime error. `copy-dependencies` lấy resolved runtime classpath, do đó ở bước này trong `demo-app/target/dependency` dự kiến có:
+If all producer JARs/POMs are installed, the app builds successfully even though `formatter` v1 will cause a runtime error. `copy-dependencies` copies the resolved runtime classpath, so at this step `demo-app/target/dependency` is expected to contain:
 
 ~~~text
 formatter-core-1.0.0.jar
@@ -715,61 +715,61 @@ legacy-client-1.0.0.jar
 modern-client-1.0.0.jar
 ~~~
 
-V2 JAR có thể vẫn **tồn tại trong local repository** nhưng **không nằm trong resolved app runtime copy**. Đây là ranh giới giữa “artifact đã download” và “artifact được chọn cho project”.
+The v2 JAR may still **exist in the local repository**, yet **it is not in the resolved app runtime copy**. This is the boundary between "artifact downloaded" and "artifact selected for the project."
 
-Cần chạy `clean package` trước `copy-dependencies` để tránh file formatter v2 còn dư từ lần chạy trước trong `target/dependency` làm demo khó xác định.
+Run `clean package` before `copy-dependencies` to avoid leftover `formatter` v2 files from a previous run inside `target/dependency` clouding the demo.
 
-## 21. Chạy app trước khi sửa: thấy NoSuchMethodError
+## 21. Running the App Before the Fix: Observing `NoSuchMethodError`
 
-Bash/Linux/macOS từ workspace root:
+Bash/Linux/macOS from workspace root:
 
 ~~~bash
 java -cp "demo-app/target/classes:demo-app/target/dependency/*" \
   org.example.app.Main
 ~~~
 
-PowerShell/CMD trên Windows:
+PowerShell/CMD on Windows:
 
 ~~~powershell
 java -cp "demo-app\target\classes;demo-app\target\dependency\*" org.example.app.Main
 ~~~
 
-Lời gọi thứ nhất dùng API cũ có ở formatter v1. **Dòng stdout được mong đợi trước khi chương trình lỗi:**
+The first call uses the old API present in `formatter` v1. **Expected stdout line before the program crashes:**
 
 ~~~text
 legacy=Hello, Maven
 ~~~
 
-Sau đó JVM sẽ ném lỗi tương tự:
+Then the JVM throws an error similar to:
 
 ~~~text
 Exception in thread "main" java.lang.NoSuchMethodError:
   'java.lang.String org.example.conflict.Formatter.decorateLoud(java.lang.String)'
 ~~~
 
-Phần trên là **trích ý chính minh họa**. Stack trace và số dòng `.java` thực tế tùy file, JDK và môi trường; không bịa trọn stack trace. Process Java có exit status khác 0. Đừng gọi đây là một test đã được chạy thực tế trong workspace của người học — đây là **kết quả dự kiến theo bytecode và dependency graph**.
+The above is an **illustrative summary excerpt**. Actual stack traces and `.java` line numbers depend on files, JDK, and environment; do not fabricate a full stack trace. The Java process exits with a non-zero status. Do not claim this as a test run actually executed in the learner's workspace — this is the **expected result based on bytecode and dependency graph**.
 
-Vì sao xảy ra? `ModernClient.class` được compile với `Formatter.decorateLoud` của version 2, nhưng Java runtime classpath chỉ chứa `Formatter.class` từ formatter-core **1.0.0**, không có method ấy.
+Why does it happen? `ModernClient.class` was compiled against version 2's `Formatter.decorateLoud`, whereas the Java runtime classpath contains only `Formatter.class` from `formatter-core` **1.0.0**, which lacks that method.
 
-Đây là **binary compatibility** failure, không phải Maven không biết compile Java.
+This is a **binary compatibility** failure, not Maven failing to compile Java.
 
-## 22. Kiểm đúng JAR/class bằng JDK tools
+## 22. Inspecting the Exact JAR/Class with JDK Tools
 
-Để kiểm method signature trong từng formatter JAR, dùng `javap` — lệnh chỉ phân tích class, không sửa artifacts:
+To check method signatures inside each formatter JAR, use `javap` — a read-only class inspection tool that does not modify artifacts:
 
 ~~~bash
 javap -classpath "$REPO/org/example/conflict/formatter-core/1.0.0/formatter-core-1.0.0.jar" \
   org.example.conflict.Formatter
 ~~~
 
-Với V2:
+For V2:
 
 ~~~bash
 javap -classpath "$REPO/org/example/conflict/formatter-core/2.0.0/formatter-core-2.0.0.jar" \
   org.example.conflict.Formatter
 ~~~
 
-Nội dung liên quan dự kiến:
+Expected relevant signatures:
 
 ~~~text
 V1: public static java.lang.String decorate(java.lang.String);
@@ -777,19 +777,19 @@ V2: public static java.lang.String decorate(java.lang.String);
 V2: public static java.lang.String decorateLoud(java.lang.String);
 ~~~
 
-Đây là **mô tả dòng phương thức**, không phải toàn bộ output `javap`; công cụ còn hiển thị class constructor, flags theo JDK.
+This is a **description of the method lines**, not the complete `javap` output; the tool also displays the class constructor and flags depending on the JDK.
 
-Cũng có thể xem files mà `copy-dependencies` tạo, hoặc dùng `jar tf`:
+You can also inspect the files created by `copy-dependencies`, or run `jar tf`:
 
 ~~~bash
 jar tf "$REPO/org/example/conflict/formatter-core/1.0.0/formatter-core-1.0.0.jar"
 ~~~
 
-Cần bảo đảm JAR chứa `org/example/conflict/Formatter.class`, không có class bị relocate/shade ngoài mong muốn. **Nếu runtime classpath có nhiều JARs cùng chứa Formatter.class** do fat-JAR/shading hoặc copy tệp cũ, lỗi có thể khác và cần phân tích class loading riêng; bài demo tránh điều đó bằng `clean` và chỉ một resolved formatter JAR.
+Make sure the JAR contains `org/example/conflict/Formatter.class` with no unintended relocation/shading. **If the runtime classpath contains multiple JARs both holding `Formatter.class`** due to fat-JAR/shading or leftover copied files, the error may differ and require separate classloading analysis; this demo avoids that via `clean` and having only one resolved formatter JAR.
 
-## 23. Bước sửa chính: thêm dependencyManagement tại app
+## 23. Main Fix Step: Adding `dependencyManagement` in the App
 
-Không sửa POM của legacy-client/modern-client. Chỉ mở `demo-app/pom.xml` và **chèn một khối** vào **trực tiếp dưới `<project>`**, ví dụ sau `<properties>` và **trước `<dependencies>`**:
+Do not modify the POMs of `legacy-client`/`modern-client`. Only open `demo-app/pom.xml` and **insert one block** **directly under `<project>`**, for instance after `<properties>` and **before `<dependencies>`**:
 
 ~~~xml
 <dependencyManagement>
@@ -803,11 +803,11 @@ Không sửa POM của legacy-client/modern-client. Chỉ mở `demo-app/pom.xml
 </dependencyManagement>
 ~~~
 
-Vì app nhận formatter-core **bắc cầu** qua clients, khối này giúp quản lý version về **2.0.0** tại project consumer. Đây là bài học trọng tâm: **không cần thay đổi POM của hai thư viện đã publish**, nhưng app chọn một runtime version thỏa API của cả hai, nhờ v2 còn giữ phương thức v1.
+Because the app receives `formatter-core` **transitively** through the clients, this block manages the version to **2.0.0** at the consumer project. This is the core lesson: **there is no need to modify the POMs of the two already-published libraries**, yet the app selects a runtime version satisfying both APIs, thanks to v2 preserving v1's method.
 
-Không thêm `formatter-core` vào `<dependencies>` chỉ để “đảm bảo plugin thấy”: điều đó sẽ là **direct dependency**, một cơ chế khác; ta muốn minh họa rõ `dependencyManagement`.
+Do not add `formatter-core` to `<dependencies>` just to "make sure the plugin sees it": that would be a **direct dependency**, a different mechanism; we want to clearly demonstrate `dependencyManagement`.
 
-### Git diff mong đợi
+### Expected Git Diff
 
 ~~~diff
  <properties>
@@ -828,11 +828,11 @@ Không thêm `formatter-core` vào `<dependencies>` chỉ để “đảm bảo 
  <dependencies>
 ~~~
 
-Đoạn diff là **mô phỏng cấu hình cần chèn**, không phải Git output đã chạy. Dữ liệu `groupId/artifactId/version` phải khớp tọa độ formatter-core trong hai clients.
+The diff snippet is a **simulation of the configuration to insert**, not output from an executed Git command. `groupId/artifactId/version` must match `formatter-core`'s coordinates in both clients.
 
-## 24. App POM hoàn chỉnh sau khi sửa
+## 24. Complete App POM After the Fix
 
-Để tránh đặt nhầm vị trí XML, đây là **toàn bộ `demo-app/pom.xml` sau sửa**:
+To avoid misplacing XML tags, here is the **complete `demo-app/pom.xml` after the fix**:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -890,13 +890,13 @@ Không thêm `formatter-core` vào `<dependencies>` chỉ để “đảm bảo 
 </project>
 ~~~
 
-Tất cả những thứ khác giữ nguyên: version app, thứ tự clients, source files. So sánh baseline và after: **chỉ khối `<dependencyManagement>` được thêm**. Đây là cách chứng minh nhân quả, tránh đồng thời đổi nhiều yếu tố.
+Everything else stays untouched: app version, client ordering, source files. Comparing baseline and after: **only the `<dependencyManagement>` block was added**. This proves causality without changing multiple factors at once.
 
-Nếu một parent POM đã có `dependencyManagement` với formatter version khác, phiên bản quản lý ở child có precedence theo Maven rules; luôn kiểm effective POM của project thực tế.
+If a parent POM already has `dependencyManagement` with a different formatter version, the child's managed version takes precedence per Maven rules; always check the effective POM of the real project.
 
-## 25. Build lại, kiểm dependency tree và output sau khi sửa
+## 25. Rebuilding, Inspecting the Dependency Tree, and Output After the Fix
 
-Bash từ root, giữ nguyên biến `REPO`:
+Bash from root, keeping the same `REPO` variable:
 
 ~~~bash
 mvn -B -ntp -Dmaven.repo.local="$REPO" -f demo-app/pom.xml \
@@ -904,7 +904,7 @@ mvn -B -ntp -Dmaven.repo.local="$REPO" -f demo-app/pom.xml \
   -Dverbose
 ~~~
 
-Tree ngữ nghĩa sau sửa:
+Semantic tree after the fix:
 
 ~~~text
 demo-app
@@ -914,9 +914,9 @@ demo-app
    \- formatter-core:2.0.0  (other path may be omitted as duplicate)
 ~~~
 
-**Đây là sơ đồ minh họa**, không cam kết bản text của `dependency:tree` hiển thị đúng từng chú thích trong ngoặc. Điều phải kiểm là **resolved formatter-core version 2.0.0**, không còn chọn v1 cho runtime.
+**This is an illustrative diagram**, without guaranteeing that `dependency:tree`'s text output shows the exact parenthetical wording. What must be verified is **resolved `formatter-core` version 2.0.0**, no longer selecting v1 for runtime.
 
-Sau đó build sạch và copy classpath:
+Then perform a clean build and copy the classpath:
 
 ~~~bash
 mvn -B -ntp -Dmaven.repo.local="$REPO" -f demo-app/pom.xml \
@@ -925,7 +925,7 @@ mvn -B -ntp -Dmaven.repo.local="$REPO" -f demo-app/pom.xml \
   -DincludeScope=runtime
 ~~~
 
-Tệp runtime cần có:
+Expected runtime files:
 
 ~~~text
 demo-app/target/dependency/formatter-core-2.0.0.jar
@@ -933,25 +933,25 @@ demo-app/target/dependency/legacy-client-1.0.0.jar
 demo-app/target/dependency/modern-client-1.0.0.jar
 ~~~
 
-Không nên còn `formatter-core-1.0.0.jar` ở `target/dependency` sau `clean` nếu đúng plugin/version/scope và không có thao tác copy khác.
+`formatter-core-1.0.0.jar` should no longer remain in `target/dependency` after `clean` when using the proper plugin/version/scope with no other copy step.
 
-Chạy Bash:
+Run in Bash:
 
 ~~~bash
 java -cp "demo-app/target/classes:demo-app/target/dependency/*" \
   org.example.app.Main
 ~~~
 
-Stdout **mong đợi, chính xác hai dòng**:
+**Expected stdout, exact two lines:**
 
 ~~~text
 legacy=Hello, Maven
 modern=Hello, MAVEN!
 ~~~
 
-Cả clients hoạt động vì formatter v2 hỗ trợ **cả `decorate` và `decorateLoud`**. Java process kết thúc bình thường khi không có lỗi môi trường khác.
+Both clients work because `formatter` v2 supports **both `decorate` and `decorateLoud`**. The Java process exits normally when no other environment error occurs.
 
-### Windows PowerShell tương đương
+### Windows PowerShell Equivalent
 
 ~~~powershell
 mvn -B -ntp "-Dmaven.repo.local=$repo" -f demo-app/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree -Dverbose
@@ -959,11 +959,11 @@ mvn -B -ntp "-Dmaven.repo.local=$repo" -f demo-app/pom.xml clean package org.apa
 java -cp "demo-app\target\classes;demo-app\target\dependency\*" org.example.app.Main
 ~~~
 
-Windows dùng dấu `;` trong classpath separator, Unix dùng dấu `:`. Trong Java launcher, wildcard classpath `*` mở rộng đến các JARs trong thư mục, không phải shell glob expansion; nên quote nguyên classpath.
+Windows uses `;` as the classpath separator, whereas Unix uses `:`. In the Java launcher, the classpath wildcard `*` expands to JARs inside the directory rather than via shell glob expansion; therefore quote the entire classpath.
 
-## 26. Kiểm tra mạnh hơn bằng một test JUnit sau khi sửa
+## 26. Stronger Verification with a JUnit Test After the Fix
 
-Một thực hành đáng tin không dừng ở việc chạy Main bằng tay. Với project app sau fix, bổ sung **test dependency** vào `<dependencies>`:
+Reliable practice does not stop at running `Main` manually. On the fixed app project, add a **test dependency** to `<dependencies>`:
 
 ~~~xml
 <dependency>
@@ -974,7 +974,7 @@ Một thực hành đáng tin không dừng ở việc chạy Main bằng tay. V
 </dependency>
 ~~~
 
-Trong `<build><plugins>` thêm:
+Inside `<build><plugins>`, add:
 
 ~~~xml
 <plugin>
@@ -984,7 +984,7 @@ Trong `<build><plugins>` thêm:
 </plugin>
 ~~~
 
-Tạo `demo-app/src/test/java/org/example/app/CompatibilityTest.java`:
+Create `demo-app/src/test/java/org/example/app/CompatibilityTest.java`:
 
 ~~~java
 package org.example.app;
@@ -1009,19 +1009,19 @@ class CompatibilityTest {
 }
 ~~~
 
-Chạy với app đã thêm dependencyManagement:
+Run with the app that already has `dependencyManagement`:
 
 ~~~bash
 mvn -B -ntp -Dmaven.repo.local="$REPO" -f demo-app/pom.xml clean verify
 ~~~
 
-**Kết quả kỳ vọng:** một JUnit test method với hai assertions pass. Nếu bỏ `dependencyManagement` trong app mà vẫn giữ test này, JUnit có thể báo `NoSuchMethodError` khi gọi modern-client. Đây là một **regression test** rất trực tiếp cho mâu thuẫn phiên bản.
+**Expected result:** one JUnit test method with two assertions passes. If you remove `dependencyManagement` from the app while keeping this test, JUnit can report `NoSuchMethodError` when calling `modern-client`. This is a very direct **regression test** for version conflicts.
 
-**Lưu ý:** đây là **bước mở rộng tùy chọn** sau phần runnable chính; baseline POM ở mục 15 chưa có JUnit. Không gọi lệnh `mvn test` ở baseline rồi khẳng định đã có test nếu chưa thêm dependency/file như trên.
+**Note:** this is an **optional extension step** after the main runnable section; the baseline POM in Section 15 does not yet have JUnit. Do not run `mvn test` on the baseline and claim tests ran if the dependency/file above has not been added.
 
-## 27. dependencyManagement không thêm dependency — minh họa phản chứng
+## 27. `dependencyManagement` Does Not Add a Dependency — Counterexample
 
-Nếu bạn bỏ **cả hai** clients khỏi `demo-app/pom.xml`, nhưng vẫn giữ:
+If you remove **both** clients from `demo-app/pom.xml`, while keeping:
 
 ~~~xml
 <dependencyManagement>
@@ -1035,18 +1035,18 @@ Nếu bạn bỏ **cả hai** clients khỏi `demo-app/pom.xml`, nhưng vẫn gi
 </dependencyManagement>
 ~~~
 
-Maven **không tự đưa formatter-core vào classpath** chỉ vì entry xuất hiện trong management. Hãy phân biệt:
+Maven **does not automatically place `formatter-core` onto the classpath** just because an entry appears in management. Distinguish:
 
-- `<dependencies>`: khai báo artifact project cần (trực tiếp) và bắt đầu transitive traversal.
-- `<dependencyManagement>`: định nghĩa version/scope/exclusions khi artifact xuất hiện theo dependency graph, không tạo dependency edge mới.
-- `<pluginManagement>`: quản lý cấu hình plugin, **không đồng nghĩa build plugin được chạy tự động**.
-- `<build><plugins>`: khai báo plugin có thể tham gia lifecycle hoặc invocation.
+- `<dependencies>`: declares artifacts the project needs (directly) and begins transitive traversal.
+- `<dependencyManagement>`: defines version/scope/exclusions when an artifact appears in the dependency graph; it creates no new dependency edge.
+- `<pluginManagement>`: manages plugin configuration; **does not mean the build plugin runs automatically**.
+- `<build><plugins>`: declares plugins that can participate in the lifecycle or be invoked.
 
-Trong ví dụ thật, formatter-core có mặt vì **legacy-client** và **modern-client** đều phụ thuộc nó. Management chỉ điều chỉnh **version được chọn**.
+In the real example, `formatter-core` is present because both **`legacy-client`** and **`modern-client`** depend on it. Management only adjusts **which version is chosen**.
 
-## 28. Phương án khác: direct dependency và giới hạn của nó
+## 28. Alternative Approach: Direct Dependency and Its Limits
 
-Thay vì dependencyManagement, app có thể khai báo formatter v2 là một **direct dependency**:
+Instead of `dependencyManagement`, the app could declare `formatter` v2 as a **direct dependency**:
 
 ~~~xml
 <dependency>
@@ -1056,41 +1056,41 @@ Thay vì dependencyManagement, app có thể khai báo formatter v2 là một **
 </dependency>
 ~~~
 
-Khi formatter-core xuất hiện trực tiếp ở depth 1, Maven chọn v2 thay cho các nhánh transitives ở depth 2 theo **nearest definition**.
+When `formatter-core` appears directly at depth 1, Maven chooses v2 over the transitive branches at depth 2 per **nearest definition**.
 
-**Khi nào hợp lý?** Nếu **mã nguồn app trực tiếp import và dùng Formatter**, việc khai báo direct dependency tuân thủ nguyên tắc “declare what you use”.
+**When is this reasonable?** If **the app's source code directly imports and uses `Formatter`**, declaring a direct dependency follows the "declare what you use" principle.
 
-**Khi nào dependencyManagement hợp lý hơn?** Nếu app không import Formatter mà muốn **chọn thống nhất transitive version** cho nhiều clients/modules. Khi đó `dependencyManagement` mô tả policy version mà không giả vờ app trực tiếp dùng API này.
+**When is `dependencyManagement` better?** If the app does not import `Formatter` itself, but wants to **uniformly select the transitive version** across multiple clients/modules. In that case `dependencyManagement` expresses a version policy without pretending the app directly uses that API.
 
-Không khai cả direct pin và management một cách vô thức. Có thể dùng cả hai khi app thực sự sử dụng library trực tiếp và muốn quản lý transitive versions, nhưng cần giải thích mục đích từng phần.
+Do not declare both a direct pin and management mindlessly. Both can be used together when the app genuinely uses the library directly and also wants to manage transitive versions, provided the purpose of each part is clear.
 
-## 29. Thử đổi thứ tự hai clients: vì sao không nên dùng làm “giải pháp”
+## 29. Reordering the Two Clients: Why Not to Use It as a "Solution"
 
-Trong POM trước sửa, nếu khai `modern-client` **trước** `legacy-client`, hai formatter paths vẫn cùng depth nhưng version v2 có thể thắng do **first declaration wins**. Với v2 tương thích ngược của demo, app sẽ chạy.
+In the pre-fix POM, if you declare `modern-client` **before** `legacy-client`, both formatter paths still have equal depth, so v2 can win via **first declaration wins**. With the demo's backward-compatible v2, the app will run.
 
-Tuy nhiên đây **không phải chính sách version bền vững**:
+However, this is **not a sustainable version policy**:
 
-- Người khác có thể đổi thứ tự dependencies khi cleanup POM.
-- Parent/BOM hoặc một dependency path ngắn hơn có thể thay kết quả.
-- Dependencies mới có thể thêm những nhánh version khác.
-- `dependency:tree` sẽ thay theo tình huống, CI có thể phụ thuộc thứ tự khó thấy.
-- Một bản v2 **không tương thích ngược** có thể vẫn làm legacy-client lỗi.
+- Someone else may reorder dependencies during POM cleanup.
+- A parent/BOM or a shorter dependency path can change the outcome.
+- New dependencies can introduce other version branches.
+- `dependency:tree` will change contextually, and CI could depend on a subtle ordering.
+- A **non-backward-compatible** v2 can still break `legacy-client`.
 
-Khi giải quyết một version conflict thực, hãy đặt **explicit version policy** ở `dependencyManagement`/BOM hoặc khai báo direct dependency khi dùng trực tiếp, rồi có **regression tests**.
+When resolving a real version conflict, set an **explicit version policy** in `dependencyManagement`/BOM or declare a direct dependency when directly used, accompanied by **regression tests**.
 
-## 30. Maven Enforcer: bắt conflict trước khi chạy production
+## 30. Maven Enforcer: Catching Conflicts Before Production Runtime
 
-Maven Enforcer Plugin cung cấp các rules khác nhau:
+Maven Enforcer Plugin offers several rules:
 
-| Rule | Kiểm gì? | Liên quan bài demo |
+| Rule | What does it check? | Relevance to the demo |
 | --- | --- | --- |
-| `dependencyConvergence` | Các đường dependency yêu cầu một artifact cần hội tụ version theo rule. | Có thể phát hiện hai nhánh 1.0.0 và 2.0.0 trước/sau các kiểu quản lý. |
-| `requireUpperBoundDeps` | Phiên bản được resolve phải không thấp hơn các yêu cầu transitive theo cách rule phân tích. | Cảnh báo nếu chọn v1 nhưng có nhánh yêu cầu v2. |
-| `bannedDependencies` | Cấm một số GAV/versions/scopes theo policy. | Chặn formatter v1 nếu repo policy không cho. |
-| `requireJavaVersion` | Xác minh JDK Maven đang chạy. | Bảo vệ build Java17. |
-| `requireMavenVersion` | Xác minh Maven runtime version. | Hạn chế Maven versions không hỗ trợ. |
+| `dependencyConvergence` | Dependency paths requesting an artifact must converge in version per rule. | Detects the 1.0.0 and 2.0.0 branches before/after management approaches. |
+| `requireUpperBoundDeps` | The resolved version must be no lower than transitive requests as analyzed by the rule. | Warns if v1 was selected when a branch requires v2. |
+| `bannedDependencies` | Bans specific GAVs/versions/scopes per policy. | Blocks `formatter` v1 if repo policy forbids it. |
+| `requireJavaVersion` | Verifies the JDK running Maven. | Protects Java 17 builds. |
+| `requireMavenVersion` | Verifies Maven runtime version. | Restricts unsupported Maven versions. |
 
-Một **mảnh cấu hình có thể thêm vào `<build><plugins>` của app**:
+A **configuration snippet you can add to the app's `<build><plugins>`**:
 
 ~~~xml
 <plugin>
@@ -1114,17 +1114,17 @@ Một **mảnh cấu hình có thể thêm vào `<build><plugins>` của app**:
 </plugin>
 ~~~
 
-**Đây là bước tùy chọn**. Nếu thêm rule vào POM **trước khi demo lỗi runtime**, Maven có thể fail ở `validate` và không tới bước `package`. Điều đó có giá trị cho CI production, nhưng muốn quan sát `NoSuchMethodError` trong bài thực hành thì chạy demo nền trước rồi mới bật guardrail.
+**This is an optional step.** If you add this rule to the POM **before demonstrating the runtime failure**, Maven will fail at `validate` and never reach `package`. That is valuable in production CI, but to observe `NoSuchMethodError` in this practice exercise, run the baseline demo first and enable the guardrail afterward.
 
-### Về dependencyConvergence
+### About `dependencyConvergence`
 
-`dependencyConvergence` nghiêm hơn một việc “Maven đã chọn đúng version”: nếu hai thư viện khai báo version khác nhau, rule có thể yêu cầu **đồng bộ các declarations/exclusions**, không chỉ ép một resolved version theo mọi tình huống. Đọc output thực tế và tài liệu rule; không khẳng định `dependencyManagement` luôn làm mọi convergence rule pass trong tất cả graphs.
+`dependencyConvergence` is stricter than "Maven chose the right version": if two libraries declare different versions, the rule can require **aligning declarations/exclusions**, not merely forcing one resolved version in every situation. Read the actual output and rule documentation; do not assume `dependencyManagement` always makes every convergence rule pass in all graphs.
 
-`requireUpperBoundDeps` cũng không chứng minh v2 tương thích API. Nó giúp phát hiện **selected version quá thấp**, nhưng không thay integration tests.
+`requireUpperBoundDeps` also does not prove v2 is API-compatible. It helps catch **selected versions that are too low**, but does not replace integration tests.
 
-## 31. Multi-module và quản lý version ở parent POM
+## 31. Multi-Module and Managing Versions in a Parent POM
 
-Nếu một repo thực có cấu trúc:
+If a real repo has the structure:
 
 ~~~text
 parent/
@@ -1134,7 +1134,7 @@ parent/
 └── service-web/pom.xml
 ~~~
 
-Khi nhiều modules dùng formatter-core bắc cầu, có thể đặt management ở **parent POM**:
+When multiple modules use `formatter-core` transitively, management can be placed in the **parent POM**:
 
 ~~~xml
 <dependencyManagement>
@@ -1148,15 +1148,15 @@ Khi nhiều modules dùng formatter-core bắc cầu, có thể đặt managemen
 </dependencyManagement>
 ~~~
 
-Để có tác dụng, child POMs **phải kế thừa** parent đó hoặc nhập BOM chứa quản lý tương ứng; chỉ khai `<modules>` aggregate không có nghĩa mọi module tự kế thừa dependencyManagement.
+For this to take effect, child POMs **must inherit** from that parent or import a BOM containing that management; merely listing `<modules>` in an aggregator does not mean every module automatically inherits `dependencyManagement`.
 
-Nếu parent đã quản lý version và child khai management riêng cùng tọa độ, Maven dùng precedence theo effective POM, cần kiểm child thực. Đừng copy version v2 vào từng POM nếu mục tiêu là một nguồn sự thật duy nhất và nhiều modules cần cùng policy.
+If a parent manages a version and a child declares its own management for the same coordinates, Maven applies precedence per the effective POM; inspect the actual child. Do not duplicate v2 across every child POM when the goal is a single source of truth and multiple modules need the same policy.
 
-Các lệnh `mvn -pl :service-web -am verify` chỉ áp dụng nếu project thật có reactor modules phù hợp; **không chạy** trên workspace demo năm POM độc lập ở bài này.
+Commands like `mvn -pl :service-web -am verify` only apply if the real project has matching reactor modules; **do not run** them on this lesson's workspace of five standalone POMs.
 
-## 32. BOM và import scope: quản lý một tập phiên bản
+## 32. BOM and `import` Scope: Managing a Set of Versions
 
-Với hệ thống có hàng trăm dependencies, một BOM POM là cách phát hành tập version policy:
+In systems with hundreds of dependencies, a BOM POM publishes a version policy set:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -1180,7 +1180,7 @@ Với hệ thống có hàng trăm dependencies, một BOM POM là cách phát h
 </project>
 ~~~
 
-Đây là **một ví dụ BOM độc lập**, không nằm trong năm project runnable trừ khi bạn tạo/publish nó. Consumer sẽ import POM BOM bằng:
+This is an **illustrative standalone BOM** and is not part of the five runnable projects unless you create/publish it. Consumers import the BOM POM with:
 
 ~~~xml
 <dependencyManagement>
@@ -1196,22 +1196,22 @@ Với hệ thống có hàng trăm dependencies, một BOM POM là cách phát h
 </dependencyManagement>
 ~~~
 
-`type=pom` và `scope=import` là điều kiện cho BOM import trong `dependencyManagement`, không phải dependency runtime bình thường.
+`type=pom` and `scope=import` are required for importing a BOM inside `dependencyManagement`, not as a normal runtime dependency.
 
-BOM phải được **resolve** từ local/remote repository; chưa install example-bom mà app import thì Maven có thể báo `Non-resolvable import POM`. Trong thực hành chính, dùng management trực tiếp ở app để không thêm project thứ sáu.
+The BOM must be **resolved** from a local/remote repository; importing `example-bom` before installing it causes Maven to report `Non-resolvable import POM`. In the main lab, we place management directly in the app to avoid adding a sixth project.
 
-## 33. Scope, exclusions và optional có làm conflict biến mất không?
+## 33. Do Scope, Exclusions, and Optional Make Conflicts Disappear?
 
-Một vài controls khác có thể ảnh hưởng graph:
+A few other controls can affect the graph:
 
-- `scope=compile` (mặc định) khiến client dependency có thể truyền transitive dependency vào app compile/runtime.
-- `scope=runtime` dùng cho dependencies cần khi chạy chứ không compile app, nhưng phải đúng nhu cầu code.
-- `scope=test` giới hạn tới test classpath; không nên dùng để che lỗi production.
-- `optional=true` ở producer có thể ngăn transitive dependency được kéo tự động tới consumer, nhưng consumer cần khai lại nếu code cần. Không dùng như hack “tắt xung đột”.
-- `<exclusions>` trên một dependency edge có thể cắt một nhánh transitive; cắt nhầm có thể khiến runtime thiếu class.
-- `provided` và `system` có semantics/classpath khác; không thay version management.
+- `scope=compile` (default) lets client dependencies propagate transitively into app compile/runtime.
+- `scope=runtime` is for dependencies needed when running rather than compiling the app, and must match code usage.
+- `scope=test` restricts to the test classpath; should not be used to hide production issues.
+- `optional=true` on a producer prevents a transitive dependency from being pulled automatically into consumers, though consumers must re-declare it if code needs it. Do not use it as a hack to "turn off conflicts."
+- `<exclusions>` on a dependency edge cuts a transitive branch; cutting the wrong branch can leave runtime missing a class.
+- `provided` and `system` have different semantics/classpaths; they do not replace version management.
 
-Ví dụ một **exclusion fragment** trên dependency modern-client:
+Example of an **exclusion fragment** on the `modern-client` dependency:
 
 ~~~xml
 <dependency>
@@ -1227,57 +1227,57 @@ Ví dụ một **exclusion fragment** trên dependency modern-client:
 </dependency>
 ~~~
 
-Nếu app chỉ còn nhánh legacy kéo formatter v1, **NoSuchMethodError vẫn có thể xảy ra**. Exclusion không tự chọn một compatible formatter. Phải bổ sung đúng direct/managed version theo nhu cầu.
+If the app is left with only the `legacy` branch pulling `formatter` v1, **`NoSuchMethodError` will still occur**. An exclusion does not pick a compatible formatter on its own. You still need the right direct/managed version for what is required.
 
-**Không coi exclusion là thuốc chữa tổng quát**: nó thay đường đi graph, có thể làm thiếu thư viện và che vấn đề compat thay vì giải quyết.
+**Do not treat exclusions as a universal cure-all**: they alter graph paths, can drop needed libraries, and mask compatibility problems rather than solving them.
 
-## 34. Dependency management không điều khiển classpath của Maven plugins
+## 34. `dependencyManagement` Does Not Control the Classpath of Maven Plugins
 
-Maven có **nhiều classpaths**:
+Maven has **multiple classpaths**:
 
 ~~~text
 Application compile classpath
 Application runtime classpath
 Application test classpath
-Maven build plugin classpaths (tách biệt ứng dụng)
+Maven build plugin classpaths (separate from application)
 Maven core/extensions classloaders
 ~~~
 
-`<dependencyManagement>` trong `demo-app` quản lý **project dependencies**. Nó **không tự ép** Maven Compiler Plugin hay Surefire Plugin dùng `formatter-core:2.0.0` trong dependencies riêng của plugin.
+`<dependencyManagement>` in `demo-app` manages **project dependencies**. It **does not automatically force** Maven Compiler Plugin or Surefire Plugin to use `formatter-core:2.0.0` inside the plugin's own dependencies.
 
-Nếu plugin có conflict, cần xem `<build><plugins><plugin><dependencies>`/pluginManagement và plugin version compatibility; không xem mỗi `dependency:tree` của app rồi suy rằng toàn bộ Maven JVM chỉ có một version của mọi artifact.
+If a plugin has a conflict, examine `<build><plugins><plugin><dependencies>`/`pluginManagement` and plugin version compatibility; do not look solely at the app's `dependency:tree` and assume the entire Maven JVM has only one version of every artifact.
 
-Cũng không nên sửa `~/.m2/repository` thủ công để “buộc cả Maven plugins dùng version mới”; điều đó gây cache inconsistency.
+Nor should you edit `~/.m2/repository` by hand to "force Maven plugins to use a newer version"; that causes cache inconsistency.
 
-## 35. Khi version mới không tương thích ngược
+## 35. When the New Version Is Not Backward-Compatible
 
-Bài demo cố ý giữ `Formatter.decorate` trong v2. Nhưng thử tưởng tượng v2 **xóa phương thức đó** hoặc đổi từ `static` sang instance. Khi dependencyManagement chọn v2, modern-client có thể chạy nhưng legacy-client lại gây `NoSuchMethodError`/`IncompatibleClassChangeError`.
+The demo intentionally kept `Formatter.decorate` in v2. Imagine instead that v2 **removed that method** or changed it from `static` to instance. When `dependencyManagement` selects v2, `modern-client` may run while `legacy-client` throws `NoSuchMethodError`/`IncompatibleClassChangeError`.
 
-Trường hợp ấy **không có phiên bản duy nhất đơn giản** thỏa cả hai binary clients. Lựa chọn thực tế:
+In that situation, **no single simple version** satisfies both binary clients. Practical options:
 
-1. Nâng legacy-client lên version mới tương thích với formatter v2.
-2. Chọn một version formatter có API superset và có support policy.
-3. Nâng đồng bộ BOM/platform modules và rebuild clients theo API mới.
-4. Nếu không thể, tách classloader/process/service boundary thay vì ép cả hai vào cùng package classpath.
-5. Trong một số kiến trúc được quản lý, Shade relocation có thể tránh duplicate package clashes, nhưng phải hiểu service loaders/reflection/resources và không áp dụng mù.
-6. Viết regression tests ở app/integration/consumer runtime.
+1. Upgrade `legacy-client` to a newer version compatible with `formatter` v2.
+2. Pick a formatter version that offers a superset API with a support policy.
+3. Upgrade BOM/platform modules together and rebuild clients against the new API.
+4. If impossible, separate by classloader/process/service boundary rather than forcing both onto the same package classpath.
+5. In certain managed architectures, Shade relocation can avoid duplicate package clashes, but you must account for service loaders/reflection/resources and never apply it blindly.
+6. Write regression tests at app/integration/consumer runtime.
 
-**Không kết luận “dùng phiên bản cao nhất luôn đúng”**. Version lớn hơn thường chứa features mới nhưng có thể breaking changes, minimum JDK mới, license changes hoặc security regressions. Chọn version theo **compatibility contract**, advisories, runtime tests và support policy.
+**Do not conclude "using the highest version is always right."** Higher versions often add new features, but can bring breaking changes, higher minimum JDKs, license changes, or security regressions. Choose versions based on **compatibility contracts**, advisories, runtime tests, and support policy.
 
-## 36. Dependency tree, bytecode và runtime classpath phải khớp
+## 36. Dependency Tree, Bytecode, and Runtime Classpath Must Match
 
-Một checklist kiểm ba tầng:
+A three-layer verification checklist:
 
-| Tầng | Kiểm gì? | Công cụ |
+| Layer | What to check? | Tools |
 | --- | --- | --- |
-| Declaration | Các POM của clients yêu cầu version nào? | Mở producer POMs, `help:effective-pom`. |
-| Resolution | App thực sự chọn formatter version nào? | `dependency:tree -Dverbose`, `dependency:build-classpath`. |
-| Bytecode | Client gọi method có chữ ký nào? | `javap -c`/`javap` trên JARs. |
-| Runtime | JVM thực sự nạp JAR/class nào? | Inspect `target/dependency`, runtime smoke test. |
-| Policy | Graph có conflict/upper-bound violations không? | Maven Enforcer. |
-| Build | Tests và packaging có đồng nhất? | Maven verify, JUnit/Failsafe, consumer smoke. |
+| Declaration | Which versions do the clients' POMs request? | Open producer POMs, `help:effective-pom`. |
+| Resolution | Which formatter version does the app actually pick? | `dependency:tree -Dverbose`, `dependency:build-classpath`. |
+| Bytecode | Which method signatures do clients invoke? | `javap -c`/`javap` on JARs. |
+| Runtime | Which JAR/class does the JVM actually load? | Inspect `target/dependency`, runtime smoke test. |
+| Policy | Does the graph have conflict/upper-bound violations? | Maven Enforcer. |
+| Build | Are tests and packaging consistent? | Maven verify, JUnit/Failsafe, consumer smoke. |
 
-Cũng có thể dùng Dependency Plugin `build-classpath` để ghi classpath ra file:
+You can also use Dependency Plugin `build-classpath` to write the classpath to a file:
 
 ~~~bash
 mvn -B -ntp -Dmaven.repo.local="$REPO" -f demo-app/pom.xml \
@@ -1285,97 +1285,97 @@ mvn -B -ntp -Dmaven.repo.local="$REPO" -f demo-app/pom.xml \
   -Dmdep.outputFile=demo-runtime-classpath.txt
 ~~~
 
-Tùy current working directory, output file path và plugin parameter semantics, hãy đọc file thực để kiểm. Không in raw machine paths/secrets trong public logs. Một classpath có v2 không bảo đảm không có duplicate class trong fat-JAR khác; kiểm classloader nếu trường hợp phức tạp.
+Depending on the current working directory, output file path, and plugin parameter semantics, read the actual file to verify. Do not print raw machine paths/secrets in public logs. A classpath containing v2 does not guarantee there are no duplicate classes inside another fat-JAR; inspect classloading when scenarios are complex.
 
-## 37. Lỗi thường gặp trong quá trình tái hiện
+## 37. Common Errors During Reproduction
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `Could not find artifact formatter-core:2.0.0` | Chưa install v2 hoặc dùng nhầm local repo. | Install formatter-v2 bằng cùng `REPO`. |
-| `legacy-client` compile fail | Formatter v1 chưa install hoặc class/package sai. | Install v1; kiểm `Formatter.java`. |
-| `modern-client` compile fail ở `decorateLoud` | Compile với v1 do POM/cache/config sai. | Kiểm modern POM version 2 và resolved graph. |
-| `demo-app` compile fail không tìm client | Chưa install legacy/modern hoặc tọa độ sai. | Build/install hai client POMs. |
-| App build success nhưng chạy lỗi `NoSuchMethodError` | V1 selected ở runtime. | `dependency:tree` và management pin v2. |
-| `NoClassDefFoundError: org/example/conflict/Formatter` | Runtime classpath không có formatter JAR. | Kiểm copy-dependencies/classpath separator. |
-| Sau fix tree vẫn v1 | Management đặt nhầm nơi, typo GAV hoặc direct version ghi đè. | Kiểm app POM/effective-pom. |
-| Tree v2 nhưng runtime vẫn v1 | `target/dependency` chứa JAR cũ, fat-JAR hoặc path khác. | `clean package copy-dependencies`, inspect JARs. |
-| Windows `java -cp` không chạy | Dùng separator `:` thay vì `;` hoặc quote sai. | Dùng classpath PowerShell một dòng. |
-| `ClassNotFoundException: Main` | Sai main package/classpath target/classes. | Kiểm `org.example.app.Main` và Java path. |
-| Maven Enforcer chặn build trước runtime | Đã bật upper-bound rule sớm. | Demo baseline trước; giữ rule ở CI production. |
-| JUnit tests không chạy | Chưa thêm test dependencies/Surefire/test file. | Làm mục 26, kiểm Surefire reports. |
-| POM BOM import fail | BOM chưa publish hoặc type/scope sai. | Install/publish BOM, `type=pom`/`scope=import`. |
-| Mâu thuẫn vẫn còn sau exclusion | Cắt nhánh không đồng nghĩa chọn version mới. | Review resolved graph và compat. |
-| Build ở laptop được nhưng CI fail | Local artifacts chỉ `install`, CI chưa có. | Publish libs vào approved repo hoặc build đúng reactor. |
-| Unsupported class file version | JDK runtime < bytecode Java17. | Chạy JDK17+ hoặc recompile với target được support. |
-| v2 không tương thích API v1 | Method cũ bị xóa/đổi. | Upgrade clients/choose compatible API; test. |
-| Duplicate class ở hai artifacts khác GAV | Maven mediation không áp dụng cho khác tọa độ. | Kiểm duplicate classes/shading policy. |
+| `Could not find artifact formatter-core:2.0.0` | v2 not installed or wrong local repo used. | Install `formatter-v2` using the same `REPO`. |
+| `legacy-client` compile fails | `formatter` v1 not installed or wrong class/package. | Install v1; check `Formatter.java`. |
+| `modern-client` compile fails on `decorateLoud` | Compiled against v1 due to wrong POM/cache/config. | Check modern POM version 2 and resolved graph. |
+| `demo-app` compile fails missing client | `legacy`/`modern` not installed or wrong coordinates. | Build/install both client POMs. |
+| App builds successfully but fails at runtime with `NoSuchMethodError` | v1 selected at runtime. | `dependency:tree` and management pin v2. |
+| `NoClassDefFoundError: org/example/conflict/Formatter` | Runtime classpath missing formatter JAR. | Check `copy-dependencies`/classpath separator. |
+| After fix, tree still shows v1 | Management misplaced, GAV typo, or direct version override. | Check app POM/`effective-pom`. |
+| Tree shows v2, runtime still v1 | `target/dependency` has old JAR, fat-JAR, or other path. | `clean package copy-dependencies`, inspect JARs. |
+| Windows `java -cp` fails to run | Used `:` separator instead of `;` or bad quoting. | Use one-line PowerShell classpath. |
+| `ClassNotFoundException: Main` | Wrong main package/classpath `target/classes`. | Check `org.example.app.Main` and Java path. |
+| Maven Enforcer blocks build before runtime | Upper-bound rule enabled too early. | Run baseline demo first; keep rule in production CI. |
+| JUnit tests do not run | Missing test dependencies/Surefire/test file. | Follow Section 26, inspect Surefire reports. |
+| POM BOM import fails | BOM not published or wrong type/scope. | Install/publish BOM, `type=pom`/`scope=import`. |
+| Conflict remains after exclusion | Cutting one branch does not select the newer version. | Review resolved graph and compatibility. |
+| Builds on laptop, fails on CI | Local artifacts only `install`ed, absent on CI. | Publish libs to approved repo or build proper reactor. |
+| Unsupported class file version | Runtime JDK < Java 17 bytecode. | Run JDK 17+ or recompile with supported target. |
+| v2 incompatible with v1 API | Old method removed/changed. | Upgrade clients/choose compatible API; test. |
+| Duplicate classes in two artifacts with different GAVs | Maven mediation does not apply across different coordinates. | Check duplicate classes/shading policy. |
 
-**Đường debug chuẩn:** nguồn POM → Maven effective dependencies → runtime JARs → Java class linkage → regression tests. Đừng bắt đầu bằng xóa toàn bộ `~/.m2` hoặc ép `-U`; hai thao tác đó không đổi quy tắc nearest-definition.
+**Standard debug path:** POM sources → Maven effective dependencies → runtime JARs → Java class linkage → regression tests. Do not start by deleting all of `~/.m2` or forcing `-U`; neither changes the nearest-definition rule.
 
-## 38. Checklist hoàn thành bài thực hành
+## 38. Practice Completion Checklist
 
-- [ ] Đã xác minh Maven 3.9.x và JDK17+.
-- [ ] Tạo đúng 5 project độc lập với `groupId/artifactId/version` đã cho.
-- [ ] Formatter v1 chỉ có `decorate(String)`.
-- [ ] Formatter v2 giữ `decorate(String)` và thêm `decorateLoud(String)`.
-- [ ] Legacy client compile với formatter v1.
-- [ ] Modern client compile với formatter v2.
-- [ ] Cả bốn libraries được install vào **cùng local repo `REPO`**.
-- [ ] App POM ban đầu khai legacy trước modern và **không có dependencyManagement**.
-- [ ] `dependency:tree -Dverbose` trước sửa cho thấy formatter 1 được chọn.
-- [ ] App packaging trước sửa hoàn tất; runtime báo `NoSuchMethodError` đúng method mới.
-- [ ] Không dùng thêm formatter JAR v2 thủ công vào classpath để che conflict.
-- [ ] Chèn đúng `dependencyManagement` formatter-core v2 vào app POM.
-- [ ] Đọc lại effective POM và dependency tree sau sửa: resolved formatter v2.
-- [ ] Chạy `clean package copy-dependencies` để tránh JAR cũ.
-- [ ] Java Main in đúng hai dòng, không còn runtime error.
-- [ ] Nếu thêm JUnit ở mục 26, test cả hai clients pass.
-- [ ] Nếu bật Enforcer, đã đánh giá rules và output thực tế.
-- [ ] Hiểu management không thêm dependency và không tác động Maven plugin classpath.
-- [ ] Hiểu direct dep vs transitive version pin vs BOM vs exclusion.
-- [ ] Hiểu nếu v2 làm mất API v1 thì ép v2 cũng không an toàn.
-- [ ] Có kế hoạch source dependency version alignment và regression tests trong CI.
+- [ ] Verified Maven 3.9.x and JDK 17+.
+- [ ] Created exact 5 standalone projects with given `groupId/artifactId/version`.
+- [ ] `formatter` v1 has only `decorate(String)`.
+- [ ] `formatter` v2 keeps `decorate(String)` and adds `decorateLoud(String)`.
+- [ ] `legacy-client` compiled against `formatter` v1.
+- [ ] `modern-client` compiled against `formatter` v2.
+- [ ] All four libraries installed into the **same local repo `REPO`**.
+- [ ] Initial app POM declares `legacy` before `modern` and **has no `dependencyManagement`**.
+- [ ] `dependency:tree -Dverbose` before fix shows `formatter` 1 selected.
+- [ ] App packaging before fix completes; runtime throws `NoSuchMethodError` on the new method.
+- [ ] Did not manually add `formatter` v2 JAR to classpath to mask the conflict.
+- [ ] Inserted exact `dependencyManagement` `formatter-core` v2 into app POM.
+- [ ] Re-inspected effective POM and dependency tree after fix: resolved `formatter` v2.
+- [ ] Ran `clean package copy-dependencies` to avoid stale JARs.
+- [ ] Java `Main` prints exact two lines with no runtime error.
+- [ ] If JUnit was added in Section 26, tests for both clients pass.
+- [ ] If Enforcer was enabled, evaluated actual rules and output.
+- [ ] Understand management does not add dependencies and does not affect Maven plugin classpaths.
+- [ ] Understand direct dep vs transitive version pin vs BOM vs exclusion.
+- [ ] Understand that if v2 removes v1 API, forcing v2 is unsafe.
+- [ ] Have a plan for source dependency version alignment and regression tests in CI.
 
-## 39. Câu hỏi tự kiểm tra
+## 39. Self-Check Questions
 
-1. **Một artifact trong app có hai transitive versions thì Maven mặc định chọn thế nào?** Dựa nearest-definition; cùng depth thì first declaration wins.
-2. **Tại sao trong demo v1 thắng dù modern-client dùng v2?** Hai nhánh cùng depth, legacy khai trước.
-3. **Tại sao app compile được nhưng runtime lỗi?** App compile qua API của clients; modern-client bytecode cần phương thức chỉ có trong v2 nhưng runtime chọn v1.
-4. **Lỗi runtime trong demo là gì?** `NoSuchMethodError` khi gọi `Formatter.decorateLoud(String)`.
-5. **`dependencyManagement` có tự kéo formatter vào app nếu không ai phụ thuộc nó không?** Không.
-6. **Đặt formatter version 2.0.0 ở app's dependencyManagement làm gì?** Quản lý version formatter trên các transitive paths trước mediation.
-7. **Đổi thứ tự clients cho v2 thắng có phải fix bền vững?** Không; phụ thuộc POM order và future graph.
-8. **Direct formatter dependency v2 khác management như thế nào?** Nó thêm direct edge (và version) trong graph; management không thêm edge.
-9. **Có phải version lớn nhất luôn binary-compatible?** Không; major/minor cũng có thể breaking.
-10. **Maven dependency tree hiển thị v1 là vì v2 không install?** Không; v2 có thể đã install nhưng bị conflict omission.
-11. **`-Dverbose` của Dependency Plugin có ích gì?** Hiển thị omitted nodes để thấy các phiên bản thua mediation.
-12. **`copy-dependencies -DincludeScope=runtime` được dùng để làm gì?** Copy resolved runtime dependencies, tránh tự dựng classpath sai.
-13. **Vì sao phải chạy clean khi thử lại?** Tránh một JAR formatter cũ còn trong target/dependency.
-14. **`dependencyConvergence` khác `requireUpperBoundDeps` như thế nào?** Một rule muốn paths hội tụ, rule kia kiểm selected upper bound.
-15. **`dependencyManagement` có ép version thư viện bên trong Maven Compiler Plugin không?** Không; plugin classpath riêng.
-16. **Nếu v2 xóa `decorate(String)`, chọn v2 có sửa mọi thứ không?** Không; legacy-client có thể bị lỗi, cần upgrade/align clients.
-17. **CI có chạy được khi libs chỉ install vào laptop dev không?** Không; CI cần artifact ở registry/cùng build.
-18. **Khi nào dùng BOM?** Khi cần quản lý một tập versions cho nhiều modules/projects.
-19. **Dùng exclusion để xóa nhánh v2 có bảo đảm runtime được fix không?** Không; nó có thể chỉ giữ v1 và làm modern-client lỗi.
-20. **Điều kiện kết luận đã sửa triệt để?** Resolved tree đúng, runtime bytes đúng, clients cùng chạy và regression tests phù hợp.
+1. **When an artifact in an app has two transitive versions, how does Maven choose by default?** By nearest-definition; on equal depth, first declaration wins.
+2. **Why did v1 win in the demo even though `modern-client` used v2?** Both branches have equal depth, and `legacy` was declared first.
+3. **Why did the app compile cleanly yet fail at runtime?** The app compiled against the clients' APIs; `modern-client` bytecode needs a method present only in v2, whereas runtime chose v1.
+4. **What is the runtime error in the demo?** `NoSuchMethodError` when calling `Formatter.decorateLoud(String)`.
+5. **Does `dependencyManagement` automatically pull `formatter` into the app if nothing depends on it?** No.
+6. **What does placing `formatter` version 2.0.0 in the app's `dependencyManagement` do?** Manages `formatter`'s version across transitive paths before mediation.
+7. **Is reordering clients so v2 wins a sustainable fix?** No; it depends on POM ordering and future graph changes.
+8. **How does a direct `formatter` v2 dependency differ from management?** It adds a direct edge (and version) in the graph; management adds no edge.
+9. **Is the highest version always binary-compatible?** No; major or even minor releases can be breaking.
+10. **Does `dependency:tree` showing v1 mean v2 wasn't installed?** No; v2 may be installed yet omitted due to conflict.
+11. **How is Dependency Plugin's `-Dverbose` helpful?** It shows omitted nodes so you can see versions that lost mediation.
+12. **What is `copy-dependencies -DincludeScope=runtime` used for?** Copying resolved runtime dependencies to avoid constructing the classpath inaccurately by hand.
+13. **Why run `clean` when retrying?** To prevent an old `formatter` JAR from lingering in `target/dependency`.
+14. **How does `dependencyConvergence` differ from `requireUpperBoundDeps`?** One requires paths to converge; the other checks the selected upper bound.
+15. **Does `dependencyManagement` force library versions inside Maven Compiler Plugin?** No; plugin classpaths are separate.
+16. **If v2 removed `decorate(String)`, does selecting v2 fix everything?** No; `legacy-client` can fail, requiring upgrading/aligning clients.
+17. **Can CI succeed if libs are only installed on a dev laptop?** No; CI needs artifacts in a registry or built in the same build.
+18. **When should a BOM be used?** When you need to manage a set of versions across multiple modules/projects.
+19. **Does using an exclusion to drop the v2 branch guarantee runtime is fixed?** No; it can leave only v1 and break `modern-client`.
+20. **What are the criteria to declare a conflict thoroughly resolved?** Accurate resolved tree, accurate runtime bytes, all clients running together, and appropriate regression tests.
 
-## 40. Tài liệu chính thức
+## 40. Official Documentation
 
-- [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): nearest definition, first declaration, transitive dependencies và precedence của dependencyManagement.
-- [Apache Maven — POM Reference](https://maven.apache.org/pom.html): `dependencies`, `dependencyManagement`, scopes, exclusions và BOM.
-- [Apache Maven — Introduction to Repositories](https://maven.apache.org/guides/introduction/introduction-to-repositories.html): local/remote artifacts và vai trò `install`/`deploy`.
-- [Apache Maven — Repository Layout](https://maven.apache.org/repositories/layout.html): mapping groupId/artifactId/version thành directories.
-- [Apache Maven — Maven Dependency Plugin dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): `-Dverbose`, includes/omitted nodes và serialized graph.
-- [Apache Maven — Maven Dependency Plugin copy-dependencies](https://maven.apache.org/plugins/maven-dependency-plugin/copy-dependencies-mojo.html): `includeScope=runtime` và thư mục output mặc định.
-- [Apache Maven — Maven Dependency Plugin build-classpath](https://maven.apache.org/plugins/maven-dependency-plugin/build-classpath-mojo.html): xem resolved classpath.
-- [Apache Maven — Maven Install Plugin](https://maven.apache.org/plugins/maven-install-plugin/): cài local POM/JAR để project khác có thể resolve.
-- [Apache Maven — Maven Compiler Plugin](https://maven.apache.org/plugins/maven-compiler-plugin/): cấu hình Java release và compile classes.
-- [Apache Maven — Maven Enforcer Rule dependencyConvergence](https://maven.apache.org/enforcer/enforcer-rules/dependencyConvergence.html): phát hiện nhiều versions trên các paths.
-- [Apache Maven — Maven Enforcer Rule requireUpperBoundDeps](https://maven.apache.org/enforcer/enforcer-rules/requireUpperBoundDeps.html): yêu cầu selected version không thấp hơn transitive bounds.
-- [Apache Maven — Maven Enforcer Plugin](https://maven.apache.org/enforcer/maven-enforcer-plugin/): gắn rules vào lifecycle/CI.
-- [Apache Maven — Guide to Importing Dependencies (BOM)](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html#bill-of-materials-bom-poms): BOM import với type `pom`/scope `import`.
-- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): phases, plugin goals, install và verify.
-- [OpenJDK — Java `NoSuchMethodError` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/NoSuchMethodError.html): liên kết method không tìm thấy tại runtime.
-- [Oracle Java Launcher](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): classpath separator/wildcard và Java application launch.
+- [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): nearest definition, first declaration, transitive dependencies, and precedence of `dependencyManagement`.
+- [Apache Maven — POM Reference](https://maven.apache.org/pom.html): `dependencies`, `dependencyManagement`, scopes, exclusions, and BOMs.
+- [Apache Maven — Introduction to Repositories](https://maven.apache.org/guides/introduction/introduction-to-repositories.html): local/remote artifacts and roles of `install`/`deploy`.
+- [Apache Maven — Repository Layout](https://maven.apache.org/repositories/layout.html): mapping `groupId/artifactId/version` to directories.
+- [Apache Maven — Maven Dependency Plugin dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): `-Dverbose`, includes/omitted nodes, and serialized graph.
+- [Apache Maven — Maven Dependency Plugin copy-dependencies](https://maven.apache.org/plugins/maven-dependency-plugin/copy-dependencies-mojo.html): `includeScope=runtime` and default output directory.
+- [Apache Maven — Maven Dependency Plugin build-classpath](https://maven.apache.org/plugins/maven-dependency-plugin/build-classpath-mojo.html): inspecting the resolved classpath.
+- [Apache Maven — Maven Install Plugin](https://maven.apache.org/plugins/maven-install-plugin/): installing local POM/JAR so other projects can resolve them.
+- [Apache Maven — Maven Compiler Plugin](https://maven.apache.org/plugins/maven-compiler-plugin/): configuring Java release and compiling classes.
+- [Apache Maven — Maven Enforcer Rule dependencyConvergence](https://maven.apache.org/enforcer/enforcer-rules/dependencyConvergence.html): detecting multiple versions across paths.
+- [Apache Maven — Maven Enforcer Rule requireUpperBoundDeps](https://maven.apache.org/enforcer/enforcer-rules/requireUpperBoundDeps.html): requiring selected version to be no lower than transitive bounds.
+- [Apache Maven — Maven Enforcer Plugin](https://maven.apache.org/enforcer/maven-enforcer-plugin/): binding rules to lifecycle/CI.
+- [Apache Maven — Guide to Importing Dependencies (BOM)](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html#bill-of-materials-bom-poms): BOM import with `type=pom`/`scope=import`.
+- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): phases, plugin goals, `install`, and `verify`.
+- [OpenJDK — Java `NoSuchMethodError` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/NoSuchMethodError.html): method linkage failure at runtime.
+- [Oracle Java Launcher](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): classpath separator/wildcard and Java application launch.
 
-**Kết luận:** Trong Maven, conflict resolution chọn một version theo **độ sâu dependency và thứ tự declaration**, nhưng không tự đảm bảo phiên bản đó tương thích với mọi binary consumer. Bài demo cho thấy cùng formatter-core, hai client được build với versions khác nhau; app chọn v1 và gặp `NoSuchMethodError` dù build có thể thành công. `dependencyManagement` ở app quản lý transitive formatter lên v2 tương thích ngược, sau đó resolved classpath chứa đúng JAR và cả hai clients chạy được. Đừng dùng POM order, exclusions hoặc ép “version mới nhất” thay cho **graph inspection, ABI/API review, runtime smoke và CI regression tests**.
+**Conclusion:** In Maven, conflict resolution picks a version based on **dependency depth and declaration order**, without guaranteeing that version is compatible with every binary consumer. The demo shows the same `formatter-core` with two clients built against different versions; the app picks v1 and hits `NoSuchMethodError` even though the build succeeds. `dependencyManagement` in the app manages transitive `formatter` to backward-compatible v2, after which the resolved classpath holds the right JAR and both clients work. Do not substitute POM order, exclusions, or blindly forcing "the latest version" for **graph inspection, ABI/API review, runtime smoke tests, and CI regression tests**.

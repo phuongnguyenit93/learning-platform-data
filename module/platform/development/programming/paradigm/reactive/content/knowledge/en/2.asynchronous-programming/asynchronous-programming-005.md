@@ -1,33 +1,33 @@
-# Hàm gọi lại: đảo quyền điều khiển và khó khăn khi phối hợp
+# Callbacks: Inversion of Control and Coordination Challenges
 
-Hàm gọi lại (callback) là một hàm hoặc đối tượng hành vi được truyền vào một thành phần khác để thành phần đó gọi lại khi một việc đã xảy ra. Trong Java, callback thường được biểu diễn bằng interface, functional interface, lambda hoặc method reference. Với xử lý bất đồng bộ, caller đăng ký callback rồi tiếp tục công việc; thư viện hoặc nguồn dữ liệu sẽ gọi callback sau khi có kết quả, lỗi hoặc sự kiện.
+A callback is a function or behavioral object passed into another component so that component can invoke it back once something has happened. In Java, callbacks are commonly represented using interfaces, functional interfaces, lambdas, or method references. With asynchronous processing, the caller registers a callback and continues its work; the library or data source invokes the callback later when a result, error, or event arrives.
 
-Callback giúp tách thời điểm yêu cầu công việc khỏi thời điểm nhận kết quả. Tuy nhiên, nó cũng chuyển một phần quyền điều khiển từ caller sang bên thực thi callback. Caller không còn tự đi tuần tự qua từng lệnh để lấy kết quả; nó phải chuẩn bị phần xử lý tiếp theo và để thư viện quyết định khi nào, trên thread nào gọi phần xử lý đó. Khi một quy trình gồm nhiều bước phụ thuộc nhau, nhiều nhánh song song hoặc nhiều điểm lỗi, cách phối hợp bằng callback lồng nhau dễ làm luồng điều khiển phân tán, khó đọc, khó kiểm thử và khó quản lý vòng đời.
+Callbacks decouple the moment work is requested from the moment the result is received. However, they also shift part of control from the caller to the party executing the callback. The caller no longer steps sequentially through statements to obtain a result; it must prepare the continuation beforehand and let the library decide when and on which thread to run that continuation. When a workflow involves many dependent steps, parallel branches, or multiple failure points, coordinating via nested callbacks quickly scatters control flow and makes code harder to read, test, and manage across lifecycles.
 
-## 1. Callback là gì?
+## 1. What Is a Callback?
 
-Trong lời gọi đồng bộ, hàm được gọi thường trả kết quả cho caller. Caller nhận kết quả ngay trong luồng điều khiển hiện tại và quyết định bước tiếp theo:
+In a synchronous call, the called function typically returns a result to the caller. The caller receives the result immediately in the current control flow and decides the next step:
 
 ```java
 User user = userRepository.findById(userId);
 showProfile(user);
 ```
 
-Với callback, caller cung cấp trước hành vi cần chạy khi kết quả sẵn sàng:
+With a callback, the caller supplies the behavior to run once the result is ready:
 
 ```java
 userClient.findById(userId, user -> showProfile(user));
 ```
 
-Ví dụ thứ hai chỉ minh họa hình dạng API; `findById` không trả `User` trực tiếp. Nó nhận một callback và gọi callback khi có kết quả. Callback có thể được gọi sau khi thao tác mạng hoàn tất, sau khi một tác vụ trong executor kết thúc hoặc ngay trong lời gọi nếu API được thiết kế theo kiểu đồng bộ.
+The second snippet illustrates only the API shape; `findById` does not return `User` directly. It accepts a callback and invokes it when the result arrives. The callback might be called after a network operation finishes, after an executor task completes, or immediately inside the call if the API is implemented synchronously.
 
-Một callback không nhất thiết là bất đồng bộ. Từ *callback* mô tả cách truyền hành vi vào một thành phần để thành phần đó gọi lại; từ *bất đồng bộ* mô tả cách caller không phải chờ kết quả theo luồng gọi thông thường. Hai đặc điểm thường đi cùng nhau trong API I/O, nhưng không đồng nghĩa. Khi dùng một API callback, cần đọc hợp đồng để biết callback có thể chạy ngay lập tức hay luôn chạy sau, được gọi một lần hay nhiều lần, và chạy trên thread nào.
+A callback is not necessarily asynchronous. The word *callback* describes passing behavior into a component so it can call back; *asynchronous* describes the caller not waiting for the result along the normal call flow. The two traits frequently appear together in I/O APIs, yet are not synonymous. When using a callback API, read its contract to know whether the callback can execute immediately or always later, whether it runs once or multiple times, and which thread executes it.
 
-### Callback bằng functional interface
+### Callbacks via Functional Interfaces
 
-Java có sẵn nhiều kiểu biểu diễn callback trong `java.util.function`, chẳng hạn `Consumer<T>` cho hành vi nhận một giá trị, `BiConsumer<T, U>` cho hai giá trị, `Function<T, R>` cho phép biến đổi và `Runnable` cho một công việc không nhận tham số. API có thể định nghĩa interface riêng khi cần biểu diễn rõ thành công, lỗi hoặc sự kiện nhiều lần.
+Java provides built-in callback representations in `java.util.function`, such as `Consumer<T>` for an action taking one value, `BiConsumer<T, U>` for two values, `Function<T, R>` for a transformation, and `Runnable` for parameterless work. APIs can define dedicated interfaces when they need to express success, failure, or repeated events explicitly.
 
-Ví dụ một callback trả kết quả thành công hoặc thất bại:
+Example of a callback conveying success or failure:
 
 ```java
 public interface ResultCallback<T> {
@@ -40,30 +40,30 @@ public interface UserClient {
 }
 ```
 
-`ResultCallback<T>` cho biết hai kết quả kết thúc mà caller phải xử lý. Cách này rõ hơn việc chỉ nhận `Consumer<T>` nếu API cũng có thể thất bại. Trong ứng dụng thật, kiểu lỗi có thể được thu hẹp thành một exception miền nghiệp vụ hoặc một kiểu kết quả riêng, tùy hợp đồng của API.
+`ResultCallback<T>` makes explicit the two terminal outcomes the caller must handle. This is clearer than accepting only `Consumer<T>` if the API can also fail. In real applications, error types may be narrowed to a domain exception or a dedicated result type depending on the API contract.
 
-## 2. Callback tạo ra đảo quyền điều khiển như thế nào?
+## 2. How Do Callbacks Create Inversion of Control?
 
-Khi caller gọi một hàm đồng bộ, caller thường kiểm soát trình tự: gọi hàm, nhận giá trị, rồi gọi bước tiếp theo. Với callback, caller đăng ký phần tiếp nối, sau đó thư viện hoặc nguồn dữ liệu nắm quyền quyết định thời điểm gọi phần tiếp nối đó. Đây là hiện tượng đảo quyền điều khiển (inversion of control).
+When a caller invokes a synchronous function, the caller normally controls the sequence: call the function, receive the value, then invoke the next step. With a callback, the caller registers the continuation, after which the library or data source holds authority over when that continuation runs. This phenomenon is inversion of control.
 
 ```mermaid
 sequenceDiagram
     participant C as Caller
-    participant L as Thư viện / nguồn I/O
+    participant L as Library / I/O source
     C->>L: findById(id, callback)
-    Note over C: Caller tiếp tục công việc khác
-    L->>L: Chờ phản hồi / xử lý dữ liệu
+    Note over C: Caller continues other work
+    L->>L: Wait for response / process data
     L->>C: callback.onSuccess(user)
-    Note over C: Phần tiếp nối được thực thi
+    Note over C: Continuation executes
 ```
 
-Caller quyết định *việc gì* cần thực hiện khi có kết quả bằng cách cung cấp callback. Thư viện quyết định *khi nào* callback được gọi theo hợp đồng của nó. Nếu callback chạy trên một executor, thread hiện tại của caller có thể đã kết thúc công việc từ lâu. Nếu callback chạy trên event-loop, phần xử lý bên trong callback cần ngắn và không được chặn thread đó.
+The caller decides *what* to do when the result arrives by providing the callback. The library decides *when* the callback runs according to its contract. If the callback runs on an executor, the caller's original thread may have finished long ago. If the callback runs on an event loop, logic inside the callback must stay short and must not block that thread.
 
-Đảo quyền điều khiển không phải điều xấu. Nó cho phép thư viện quản lý I/O, thread và thời điểm phát kết quả mà không buộc caller chờ. Khó khăn xuất hiện khi ứng dụng có nhiều callback phụ thuộc nhau nhưng không có một cấu trúc thống nhất để biểu diễn toàn bộ quy trình.
+Inversion of control is not inherently bad. It allows libraries to manage I/O, threads, and result timing without forcing callers to wait. Trouble arises when an application has many interdependent callbacks without a unified structure to represent the entire workflow.
 
-## 3. Một callback bất đồng bộ hoạt động ra sao?
+## 3. How Does an Asynchronous Callback Work?
 
-Ví dụ dưới đây dùng `ExecutorService` để minh họa một client chạy công việc trên thread nền rồi gọi callback. Repository được giả định là thành phần có thể trả về người dùng hoặc ném exception:
+The following example uses `ExecutorService` to illustrate a client running work on a background thread and invoking a callback. The repository is assumed to return a user or throw an exception:
 
 ```java
 public final class AsyncUserClient {
@@ -90,7 +90,7 @@ public final class AsyncUserClient {
 }
 ```
 
-Caller đăng ký và nhận kết quả ở callback:
+The caller registers and receives the result inside the callback:
 
 ```java
 userClient.findById(userId, new ResultCallback<>() {
@@ -106,15 +106,15 @@ userClient.findById(userId, new ResultCallback<>() {
 });
 ```
 
-Trong ví dụ, `findById` trả về ngay sau khi gửi tác vụ vào executor; thao tác repository và callback chạy sau trên thread thực thi tác vụ. Caller không có đối tượng `User` ngay tại vị trí gọi để dùng cho dòng lệnh kế tiếp. Nó phải đặt phần xử lý phụ thuộc vào `User` bên trong callback hoặc chuyển kết quả sang một abstraction khác.
+In this example, `findById` returns immediately after submitting the task to the executor; the repository call and callback run later on the task's execution thread. The caller does not have a `User` object at the call site for the next statement. It must place logic depending on `User` inside the callback or bridge the result into another abstraction.
 
-Đoạn mã minh họa cần được hoàn thiện trong ứng dụng thực tế: xác định cách xử lý `userId` không hợp lệ, cách biểu diễn không tìm thấy người dùng, cách đóng executor, và việc callback có được phép ném exception hay không. Cũng cần quyết định API có bảo đảm callback chỉ được gọi đúng một lần hay không.
+This illustrative code would need further details in a production application: defining how invalid `userId` values are handled, how a missing user is represented, how the executor is shut down, and whether the callback is allowed to throw exceptions. It also must be decided whether the API guarantees the callback is invoked at most once.
 
-## 4. Khó khăn thứ nhất: luồng điều khiển bị phân tán
+## 4. Challenge One: Fragmented Control Flow
 
-Trong chương trình đồng bộ, có thể đọc từ trên xuống để thấy thứ tự các bước. Khi dùng callback, phần tiếp theo được đặt trong một hàm khác, có thể ở lớp khác và chạy sau trên thread khác. Khi một quy trình có nhiều bước phụ thuộc, mỗi bước lại đăng ký callback cho bước kế tiếp.
+In synchronous code, you can read top-to-bottom to see the order of steps. With callbacks, continuations reside in separate functions, possibly in other classes, running later on different threads. When a process has several dependent steps, each step registers a callback for the next.
 
-Giả sử cần tải hồ sơ người dùng, sau đó tải đơn hàng của người dùng, tính tổng chi tiêu rồi gửi thông báo. Với callback, cấu trúc có thể dần trở thành:
+Suppose you need to load a user profile, then load the user's orders, calculate total spending, and send a notification. With callbacks, the structure can gradually turn into:
 
 ```java
 userClient.findById(userId, new ResultCallback<>() {
@@ -130,7 +130,7 @@ userClient.findById(userId, new ResultCallback<>() {
                             new ResultCallback<>() {
                                 @Override
                                 public void onSuccess(Void ignored) {
-                                    System.out.println("Đã gửi thông báo");
+                                    System.out.println("Notification sent");
                                 }
 
                                 @Override
@@ -161,13 +161,13 @@ userClient.findById(userId, new ResultCallback<>() {
 });
 ```
 
-Đây là ví dụ cấu trúc để nhận diện vấn đề; kiểu `Void` và chữ ký các client phụ thuộc vào API cụ thể. Khi lồng nhiều tầng, phần xử lý chính bị đẩy sâu vào bên trong. Nếu thêm điều kiện, nhánh dự phòng hoặc bước dọn dẹp, độ lồng tăng nhanh. Người đọc phải lần theo nhiều callback để hiểu toàn bộ quy trình.
+This is a structural example illustrating the problem; the `Void` type and client signatures depend on the specific API. With deep nesting, primary logic is pushed inward. Adding conditionals, fallback branches, or cleanup steps causes nesting depth to grow rapidly. Readers must trace across many callbacks to understand the full workflow.
 
-Hiện tượng này thường được gọi là *callback hell* hoặc *pyramid of doom*. Vấn đề cốt lõi là luồng điều khiển và quan hệ phụ thuộc không còn được thể hiện tập trung. Mỗi callback chứa cả logic nghiệp vụ lẫn cách đăng ký bước tiếp theo, khiến việc thay đổi thứ tự hoặc tái sử dụng một bước trở nên khó khăn.
+This phenomenon is often called *callback hell* or the *pyramid of doom*. The core issue is that control flow and dependencies are no longer expressed in one central place. Each callback embeds both business logic and registration of the next step, making reordering or reusing a step difficult.
 
-## 5. Khó khăn thứ hai: xử lý lỗi không đi theo stack của caller
+## 5. Challenge Two: Error Handling Does Not Follow the Caller's Stack
 
-Với lời gọi đồng bộ, exception thường truyền ngược qua stack đến nơi gọi có thể bắt nó:
+With synchronous calls, exceptions propagate back up the call stack to a caller capable of catching them:
 
 ```java
 try {
@@ -178,26 +178,26 @@ try {
 }
 ```
 
-Với callback bất đồng bộ, `try/catch` quanh lời gọi đăng ký thường chỉ bắt được lỗi phát sinh ngay trong quá trình đăng ký. Nó không tự bắt được exception xảy ra sau đó trên thread khác:
+With asynchronous callbacks, a `try/catch` around the registration call typically catches only errors thrown synchronously during registration. It cannot automatically catch exceptions occurring later on another thread:
 
 ```java
 try {
     userClient.findById(userId, user -> renderProfile(user));
 } catch (Exception error) {
-    // Không tự bắt được lỗi bất đồng bộ xảy ra sau khi callback được gọi.
+    // Cannot automatically catch asynchronous errors occurring when the callback is invoked.
     showLoadError(error);
 }
 ```
 
-Vì vậy, API callback cần một kênh lỗi riêng như `onFailure`, `onError` hoặc một kiểu kết quả chứa cả thành công và thất bại. Mỗi tầng lồng callback phải quyết định lỗi nào được chuyển tiếp, lỗi nào được chuyển thành fallback và lỗi nào cần kết thúc quy trình. Nếu một tầng quên gọi callback lỗi, caller phía trên có thể chờ mãi mà không biết công việc đã thất bại.
+Therefore, a callback API needs a separate error channel such as `onFailure`, `onError`, or a result type representing both success and failure. Every nested callback level must decide which errors to forward, which to turn into fallbacks, and which should terminate the flow. If one layer forgets to invoke the error callback, upstream callers may wait forever without knowing the work failed.
 
-Ngoài ra, exception do chính logic trong callback ném ra cũng không quay lại stack của caller ban đầu. Thư viện gọi callback có thể bắt, ghi log, chuyển sang error handler hoặc để exception thoát khỏi thread thực thi. Hợp đồng phải nói rõ cách xử lý trường hợp này. Không nên giả định `try/catch` ở nơi đăng ký callback bảo vệ được mọi đoạn code chạy sau đó.
+Furthermore, exceptions thrown by logic inside the callback itself do not return to the original caller's stack. The library invoking the callback might catch them, log them, route them to an error handler, or let them escape the execution thread. The contract must specify how this case is handled. Never assume a `try/catch` at callback registration protects code executed later.
 
-## 6. Khó khăn thứ ba: phối hợp nhiều tác vụ và nhánh song song
+## 6. Challenge Three: Coordinating Multiple Tasks and Parallel Branches
 
-Một quy trình có thể cần chạy hai tác vụ độc lập rồi chỉ tiếp tục khi cả hai hoàn tất. Với callback, caller phải tự đếm số kết quả, lưu trạng thái trung gian và xử lý trường hợp một nhánh lỗi trước hoặc sau nhánh còn lại.
+A workflow may need to run two independent tasks and proceed only when both finish. With callbacks, the caller must manually count completions, store intermediate state, and handle cases where one branch fails before or after the other.
 
-Ví dụ, một màn hình cần hồ sơ và quyền truy cập. Hai lời gọi có thể chạy song song:
+For instance, a screen needs both user profile and permissions. Two calls can run in parallel:
 
 ```java
 AtomicReference<User> userResult = new AtomicReference<>();
@@ -208,41 +208,41 @@ userClient.findById(userId, callbackFor(userResult, completed));
 permissionClient.findFor(userId, callbackFor(permissionResult, completed));
 ```
 
-Đoạn mã trên chỉ phác thảo trạng thái phối hợp, chưa phải một triển khai hoàn chỉnh. Một triển khai thật cần bảo đảm chỉ tiếp tục một lần khi đủ hai kết quả, xử lý lỗi từ bất kỳ nhánh nào, tránh race condition khi hai callback chạy đồng thời, và không giữ kết quả vô thời hạn nếu một nhánh không phản hồi. Cần có timeout, trạng thái terminal và chính sách hủy nhánh còn lại.
+The snippet above only sketches coordination state and is not a complete implementation. A real implementation must ensure continuation runs only once when both results arrive, handle errors from either branch, prevent race conditions when both callbacks execute concurrently, and avoid holding intermediate state indefinitely if one branch never responds. Timeouts, terminal states, and a policy for cancelling remaining branches are needed.
 
-Khi tự quản lý bộ đếm hoặc biến dùng chung, các lỗi thường gặp gồm:
+When managing counters or shared variables manually, common bugs include:
 
-- Hai callback cùng nhìn thấy trạng thái chưa hoàn tất và cùng gọi bước tổng hợp.
-- Một callback lỗi nhưng nhánh khác vẫn tiếp tục, làm công việc thừa hoặc phát ra kết quả không hợp lệ.
-- Kết quả được ghi vào biến dùng chung mà không có đồng bộ hoặc quy tắc an toàn luồng.
-- Nhánh chậm không bao giờ hoàn tất, khiến quy trình không giải phóng trạng thái trung gian.
-- Callback bị gọi lặp khiến bộ đếm vượt ngưỡng hoặc một side effect chạy nhiều lần.
+- Both callbacks observe an incomplete state simultaneously and both trigger the aggregation step.
+- One callback fails while the other branch keeps running, doing wasted work or emitting invalid results.
+- Results are written to shared variables without synchronization or thread-safety rules.
+- A slow branch never completes, preventing the workflow from releasing intermediate state.
+- A callback is invoked more than once, causing counters to exceed bounds or side effects to execute repeatedly.
 
-Các tình huống này đòi hỏi cơ chế phối hợp có cấu trúc, chẳng hạn `CompletableFuture.allOf`, `CompletionStage`, hoặc toán tử kết hợp của Reactor như `Mono.zip`. Các abstraction đó mô tả quan hệ giữa tác vụ rõ ràng hơn so với việc tự duy trì bộ đếm và biến dùng chung.
+These situations call for structured coordination mechanisms such as `CompletableFuture.allOf`, `CompletionStage`, or Reactor combinators like `Mono.zip`. Those abstractions express task relationships far more clearly than manually maintaining counters and shared mutable state.
 
-## 7. Khó khăn thứ tư: thread, thứ tự và trạng thái dùng chung
+## 7. Challenge Four: Threads, Ordering, and Shared State
 
-Callback có thể được gọi trên thread của caller, thread trong executor, event-loop của thư viện hoặc một thread được tạo bởi framework. Nếu hợp đồng không nói rõ, caller không nên tự giả định callback chạy ở đâu.
+A callback may be invoked on the caller's thread, an executor thread, the library's event loop, or a framework-managed thread. Unless specified by the contract, the caller should not assume where the callback runs.
 
-Điều này tạo ra một số rủi ro:
+This introduces several risks:
 
-**Race condition:** hai callback cùng cập nhật một đối tượng hoặc cùng thay đổi trạng thái nghiệp vụ. Nếu không có đồng bộ, kết quả phụ thuộc vào thứ tự thực thi.
+**Race conditions:** two callbacks update the same object or mutate the same business state concurrently. Without synchronization, outcomes depend on execution timing.
 
-**Thứ tự không xác định:** nếu nhiều tác vụ chạy song song, callback hoàn tất theo thời gian phản hồi chứ không nhất thiết theo thứ tự đăng ký. Nếu nghiệp vụ yêu cầu thứ tự, phải tuần tự hóa hoặc gắn sequence/version và kiểm tra trước khi cập nhật.
+**Non-deterministic ordering:** when multiple tasks run concurrently, callbacks complete based on response times rather than registration order. If business logic requires ordering, you must serialize execution or attach sequence/version numbers and check them before updating.
 
-**Reentrancy:** một API có thể gọi callback ngay trong lời gọi đăng ký nếu kết quả đã có sẵn, nhưng gọi bất đồng bộ trong trường hợp khác. Khi đó, callback có thể chạy trước khi caller hoàn tất việc khởi tạo trạng thái sau lệnh đăng ký. Nếu caller giữ lock trong lúc gọi API, callback đồng bộ có thể gây deadlock hoặc thay đổi trạng thái ở thời điểm bất ngờ.
+**Reentrancy:** an API might invoke the callback synchronously during registration if the result is already cached, yet asynchronously in other cases. The callback could then run before the caller finishes initializing state right after the registration statement. If the caller holds a lock while calling the API, a synchronous callback can cause a deadlock or mutate state at an unexpected moment.
 
-**Chặn thread quan trọng:** nếu callback chạy trên event-loop mà gọi truy vấn blocking, `Thread.sleep` hoặc tính toán quá nặng, các tác vụ khác dùng chung event-loop cũng bị trì hoãn.
+**Blocking critical threads:** if a callback runs on an event loop and executes a blocking query, `Thread.sleep`, or heavy computation, other tasks sharing that event loop are also delayed.
 
-Để giảm rủi ro, nên ưu tiên dữ liệu bất biến, giới hạn vùng trạng thái dùng chung, dùng primitive đồng bộ phù hợp khi thật sự cần, và ghi rõ hợp đồng về thread, thứ tự, số lần gọi. Nếu cần chuyển công việc sang executor khác, phải quản lý executor và hàng đợi có giới hạn; tạo thread mới cho mỗi callback không phải giải pháp bền vững.
+To reduce risk, prefer immutable data, restrict shared mutable state, use proper synchronization primitives when genuinely needed, and document contracts regarding threads, ordering, and invocation count. If work must be handed off to another executor, manage bounded executors and queues; spawning a new thread per callback is not sustainable.
 
-## 8. Khó khăn thứ năm: cancellation và vòng đời
+## 8. Challenge Five: Cancellation and Lifecycle
 
-Một lời gọi callback thường cần cách để caller báo rằng kết quả không còn cần thiết. Ví dụ, người dùng rời màn hình trước khi API trả dữ liệu, request HTTP bị client đóng hoặc một nhánh song song đã thất bại khiến các nhánh còn lại không cần chạy nữa.
+A callback call often needs a way for the caller to signal that the result is no longer needed. For example, a user navigates away before an API responds, the client closes an HTTP request, or one parallel branch fails so remaining branches no longer need to run.
 
-Nếu API chỉ nhận callback mà không trả về handle hủy, caller khó dừng công việc và khó giải phóng tài nguyên. Callback có thể vẫn được gọi sau khi đối tượng giao diện đã bị hủy hoặc request đã kết thúc. Điều này có thể gây cập nhật trạng thái không còn hợp lệ, giữ tham chiếu đến đối tượng lâu hơn cần thiết hoặc thực hiện side effect không còn mong muốn.
+If an API accepts a callback without returning a cancellation handle, the caller struggles to stop work and release resources. The callback may still fire after the UI component is destroyed or the request has ended. This can cause invalid state updates, retain references longer than necessary, or trigger unwanted side effects.
 
-Một API tốt có thể trả về một handle như `Cancellable`, `Future` hoặc `AutoCloseable` để caller hủy đăng ký hay yêu cầu dừng công việc:
+A well-designed API can return a handle such as `Cancellable`, `Future`, or `AutoCloseable` so the caller can unregister or request stopping the work:
 
 ```java
 public interface Cancellable {
@@ -254,31 +254,31 @@ public interface AsyncUserClient {
 }
 ```
 
-Caller cần xác định điều gì xảy ra nếu `cancel()` được gọi trước khi callback bắt đầu, trong lúc callback đang chạy hoặc sau khi kết quả đã được gửi. Hủy thường là yêu cầu hợp tác; nó không bảo đảm thu hồi được một request đã đến server hoặc đảo ngược một thao tác ghi đã thành công.
+Callers need to know what happens if `cancel()` is invoked before the callback starts, while the callback is running, or after the result has been delivered. Cancellation is usually cooperative; it does not guarantee recalling a request that already reached a server or rolling back a successful write.
 
-Với callback dùng để đăng ký sự kiện lâu dài, vòng đời còn bao gồm đăng ký và gỡ listener. Nếu quên gỡ listener khi component không còn hoạt động, nguồn có thể tiếp tục giữ tham chiếu đến component và gửi sự kiện không cần thiết.
+For callbacks registering long-lived event listeners, lifecycle also covers registration and unregistration. Forgetting to remove a listener when a component stops leaves the source holding a reference to the component and delivering unneeded events.
 
-## 9. Khó khăn thứ sáu: callback không tự cung cấp backpressure
+## 9. Challenge Six: Callbacks Do Not Automatically Provide Backpressure
 
-Callback một lần thường biểu diễn kết quả của một thao tác đơn lẻ. Với callback sự kiện được gọi lặp lại, nguồn có thể đẩy sự kiện đến nhanh hơn tốc độ consumer xử lý. Một callback kiểu `onEvent(event)` không tự có cơ chế để consumer yêu cầu “chỉ gửi thêm ba phần tử”.
+One-shot callbacks usually represent the outcome of a single operation. With repeated event callbacks, a source can push events faster than the consumer can handle them. A callback shaped like `onEvent(event)` has no built-in way for the consumer to say "send only three more items."
 
-Nếu nguồn phát 10.000 sự kiện mỗi giây còn consumer chỉ xử lý 2.000 sự kiện mỗi giây, ứng dụng cần quyết định nơi giữ phần chênh lệch và khi nào từ chối hoặc bỏ dữ liệu. Buffer không giới hạn có thể làm tăng heap cho đến khi ứng dụng gặp sự cố. Các lựa chọn thường gồm:
+If a source emits 10,000 events per second while the consumer processes only 2,000 per second, the application must decide where to store the excess and when to reject or drop data. An unbounded buffer can grow the heap until the application fails. Typical options include:
 
-- Giới hạn buffer và báo quá tải khi đầy.
-- Bỏ sự kiện cũ hoặc mới nếu nghiệp vụ cho phép mất dữ liệu.
-- Giữ giá trị mới nhất cho dữ liệu trạng thái như nhiệt độ hoặc vị trí hiện tại.
-- Yêu cầu nguồn giảm tốc nếu API hoặc giao thức nguồn hỗ trợ.
-- Chuyển nguồn callback thành publisher reactive và áp dụng chính sách backpressure tại adapter.
+- Bounding the buffer and signaling overload when full.
+- Dropping old or new events if the domain allows data loss.
+- Keeping only the latest value for state updates such as current temperature or location.
+- Asking the source to slow down if the source API or protocol supports it.
+- Adapting the callback source into a reactive publisher and applying a backpressure policy at the adapter.
 
-Không phải mọi callback đều cần backpressure. Nhưng khi callback biểu diễn một luồng sự kiện có tốc độ không ổn định, cần có chính sách rõ ràng về hàng đợi, bộ nhớ, thứ tự và mất dữ liệu. Reactive Streams chuẩn hóa demand giữa publisher và subscriber; callback thuần túy không cung cấp hợp đồng này.
+Not every callback needs backpressure. Yet whenever a callback represents an event stream with variable rates, you need explicit policies for queuing, memory, ordering, and data loss. Reactive Streams standardizes demand between publisher and subscriber; raw callbacks do not provide this contract.
 
-## 10. Cách giảm callback lồng nhau
+## 10. Reducing Nested Callbacks
 
-Callback phù hợp với một thao tác nhỏ, một listener hoặc một API tích hợp đơn giản. Khi quy trình có nhiều bước, có thể chọn abstraction biểu diễn kết quả bất đồng bộ để compose các bước theo cấu trúc tuyến tính hơn.
+Callbacks suit a single small operation, a listener, or a simple integration API. When workflows span multiple steps, you can choose an abstraction representing asynchronous results to compose steps more linearly.
 
-### Dùng CompletableFuture
+### Using CompletableFuture
 
-`CompletableFuture<T>` biểu diễn một kết quả sẽ có trong tương lai và cung cấp các thao tác ghép nối như `thenApply`, `thenCompose`, `thenCombine`, `allOf` và xử lý lỗi. Một API callback cũ có thể được chuyển thành future ở ranh giới tích hợp:
+`CompletableFuture<T>` represents a single result available in the future and offers composition operations such as `thenApply`, `thenCompose`, `thenCombine`, `allOf`, and error handling. A legacy callback API can be bridged into a future at the integration boundary:
 
 ```java
 CompletableFuture<User> findUser(String userId) {
@@ -300,7 +300,7 @@ CompletableFuture<User> findUser(String userId) {
 }
 ```
 
-Sau khi chuyển đổi, có thể compose các bước phụ thuộc:
+After bridging, dependent steps can be composed:
 
 ```java
 CompletableFuture<Summary> summary = findUser(userId)
@@ -309,13 +309,13 @@ CompletableFuture<Summary> summary = findUser(userId)
     .exceptionally(error -> fallbackSummary(error));
 ```
 
-`thenCompose` nối một bước bất đồng bộ khác mà không tạo `CompletableFuture<CompletableFuture<T>>`. `thenCombine` có thể kết hợp hai future độc lập. Cần chọn executor phù hợp cho các biến thể async và hiểu nơi callback continuation chạy; một future không tự bảo đảm mọi thao tác đều non-blocking nếu hàm bên trong thực hiện blocking.
+`thenCompose` chains another asynchronous step without creating `CompletableFuture<CompletableFuture<T>>`. `thenCombine` can join two independent futures. Pick an appropriate executor for async variants and understand where continuation callbacks run; a future alone does not guarantee operations are non-blocking if inner functions block.
 
-### Dùng Reactor khi cần luồng dữ liệu và backpressure
+### Using Reactor When Streams and Backpressure Are Needed
 
-Trong module này, Reactor cung cấp `Mono` và `Flux` để biểu diễn kết quả đơn lẻ hoặc luồng nhiều phần tử, kết hợp toán tử, điều khiển demand và quản lý tín hiệu lỗi/hủy. Callback một lần có thể được chuyển thành `Mono` ở ranh giới tích hợp; callback nhiều lần có thể được chuyển thành `Flux` nếu adapter xử lý đúng vòng đời và chính sách quá tải.
+In this module, Reactor provides `Mono` and `Flux` to represent a single result or a multi-item stream, compose operators, control demand, and manage error/cancellation signals. A single-shot callback can be wrapped into `Mono` at the integration boundary; multi-shot callbacks can be wrapped into `Flux` if the adapter handles lifecycle and overflow policies properly.
 
-Ví dụ một callback API được bọc thành `Mono` bằng `Mono.create`:
+Example wrapping a callback API into a `Mono` using `Mono.create`:
 
 ```java
 Mono<User> findUserReactive(String userId) {
@@ -338,30 +338,30 @@ Mono<User> findUserReactive(String userId) {
 }
 ```
 
-Đây là mẫu minh họa, giả định `legacyClient` trả về `Cancellable` và callback chỉ có một kết quả kết thúc. Adapter cần bảo đảm không phát nhiều kết quả terminal, xử lý trường hợp API gọi callback đồng bộ trước khi `findById` trả handle, và giải quyết race giữa callback với cancellation. Nếu nguồn có thể gọi lại nhiều lần, cần dùng một abstraction phù hợp hơn như `Flux.create` hoặc `Flux.push` và xác định chính sách backpressure, buffer, dispose listener. Chỉ bọc callback vào publisher chưa tự động làm nguồn hỗ trợ demand.
+This is an illustrative pattern assuming `legacyClient` returns `Cancellable` and the callback produces at most one terminal outcome. An adapter must ensure multiple terminal signals are not emitted, handle cases where the API calls the callback synchronously before `findById` returns the handle, and resolve races between callback completion and cancellation. If a source invokes the callback multiple times, use a suitable abstraction such as `Flux.create` or `Flux.push` and define backpressure, buffering, and listener-disposal policies. Wrapping a callback in a publisher does not automatically make the underlying source demand-aware.
 
-Việc chuyển sang `Mono`/`Flux` giúp downstream compose pipeline bằng `map`, `flatMap`, `zip`, `onErrorResume`, `timeout` và các toán tử khác. Caller có thể giữ luồng điều khiển ở một pipeline thay vì lồng nhiều callback, đồng thời framework reactive có thể quản lý subscription theo lifecycle của request.
+Bridging to `Mono`/`Flux` enables downstream pipelines to compose with `map`, `flatMap`, `zip`, `onErrorResume`, `timeout`, and other operators. Callers can keep control flow inside one pipeline rather than nesting callbacks, while reactive frameworks can manage subscriptions alongside request lifecycles.
 
-## 11. Khi nào nên dùng callback trực tiếp?
+## 11. When Should You Use Callbacks Directly?
 
-Callback vẫn là một công cụ hợp lý khi hành vi đơn giản và hợp đồng rõ ràng. Ví dụ: đăng ký listener cho một nút bấm, nhận một lần hoàn tất từ thư viện, hoặc tích hợp với một API cũ vốn chỉ cung cấp callback. Một callback đơn giản thường ít overhead và dễ hiểu hơn việc đưa cả một framework reactive vào một thao tác nhỏ.
+Callbacks remain a sensible tool when behavior is simple and the contract is clear. Examples include registering a button listener, receiving a single completion notification from a library, or integrating with a legacy API that only exposes callbacks. A simple callback typically incurs less overhead and is easier to understand than bringing an entire reactive framework into a minor operation.
 
-Nên cân nhắc một abstraction compose khi:
+Consider a composable abstraction when:
 
-- Có nhiều bước bất đồng bộ phụ thuộc nhau.
-- Cần chạy nhiều nhánh song song rồi ghép kết quả.
-- Lỗi phải được chuyển tiếp qua nhiều tầng với chính sách nhất quán.
-- Cần timeout, retry, cancellation hoặc giới hạn concurrency.
-- Nguồn phát nhiều phần tử và consumer cần backpressure.
-- Cần kiểm thử thứ tự và thời gian của cả pipeline.
+- Multiple asynchronous steps depend on one another.
+- Multiple parallel branches must run and merge results.
+- Errors must propagate across layers under a consistent policy.
+- Timeouts, retries, cancellation, or concurrency limits are required.
+- A source emits multiple elements and consumers need backpressure.
+- Ordering and timing across the entire pipeline must be tested.
 
-Chọn `CompletableFuture` khi bài toán chủ yếu là một kết quả đơn lẻ hoặc vài tác vụ bất đồng bộ cần kết hợp. Chọn `Mono`/`Flux` khi cần mô hình luồng dữ liệu, nhiều phần tử, demand/backpressure và các toán tử Reactor. Có thể dùng callback ở ranh giới adapter rồi chuyển sang abstraction phù hợp bên trong ứng dụng.
+Choose `CompletableFuture` when the problem primarily involves a single result or a few asynchronous tasks to combine. Choose `Mono`/`Flux` when you need a data-stream model, multiple items, demand/backpressure, and Reactor operators. You can keep callbacks at the adapter boundary and transition to the right abstraction inside the application.
 
-## 12. Kiểm thử mã dùng callback
+## 12. Testing Callback-Based Code
 
-Kiểm thử callback cần xác minh callback được gọi đúng lúc, đúng số lần và với đúng kết quả hoặc lỗi. Không nên dùng `Thread.sleep` để hy vọng tác vụ đã hoàn tất, vì test sẽ không ổn định theo tốc độ máy hoặc tải hệ thống.
+Testing callbacks requires verifying that the callback is invoked at the right time, the right number of times, and with the expected result or error. Do not use `Thread.sleep` hoping work has finished, as tests become flaky under varying machine speeds or system load.
 
-Với một callback bất đồng bộ đơn giản, `CountDownLatch` có thể giúp test chờ có giới hạn:
+For a simple asynchronous callback, `CountDownLatch` can provide a bounded wait in tests:
 
 ```java
 CountDownLatch completed = new CountDownLatch(1);
@@ -387,37 +387,37 @@ assertNull(failure.get());
 assertEquals("u-42", result.get().id());
 ```
 
-Đoạn mã giả định test framework và các kiểu miền đã được khai báo. Timeout trong `await` giúp test thất bại rõ ràng nếu callback không bao giờ được gọi. Việc chờ này chỉ dành cho thread test; không dùng latch để chặn event-loop hoặc thread phục vụ request trong ứng dụng.
+The snippet assumes a test framework and domain types are declared. The timeout in `await` ensures the test fails clearly if the callback is never invoked. Such waiting is only for test threads; never use a latch to block an event loop or request-serving thread in production code.
 
-Ngoài đường đi thành công, cần kiểm tra callback lỗi, callback không bị gọi lặp, callback không được gọi sau khi hủy nếu hợp đồng yêu cầu, thứ tự khi có nhiều sự kiện, và khả năng xử lý khi callback chạy đồng bộ hoặc trên thread khác. Có thể dùng fake client để chủ động phát kết quả và lỗi theo thứ tự mong muốn, thay vì phụ thuộc vào mạng hoặc thời gian thực.
+Beyond the happy path, test error callbacks, absence of duplicate invocations, no invocations after cancellation if required by contract, ordering across multiple events, and behavior when the callback runs synchronously or on another thread. Fake clients can be used to emit results and errors deterministically in desired orders rather than relying on real networks or wall-clock timing.
 
-## 13. Danh sách kiểm tra khi thiết kế một API callback
+## 13. Checklist for Designing a Callback API
 
-Trước khi sử dụng hoặc công bố một API callback, hãy làm rõ các câu hỏi sau:
+Before using or publishing a callback API, clarify the following questions:
 
-| Câu hỏi | Điều cần xác định |
+| Question | What to Specify |
 | --- | --- |
-| Callback được gọi khi nào? | Đồng bộ ngay trong lời gọi hay bất đồng bộ sau đó? |
-| Callback chạy trên thread nào? | Caller thread, executor, event-loop hay thread do framework quản lý? |
-| Callback được gọi bao nhiêu lần? | Một lần kết thúc hay nhiều lần cho một luồng sự kiện? |
-| Kết quả lỗi được biểu diễn ra sao? | Callback lỗi, exception, kiểu kết quả hay một kênh riêng? |
-| Callback có thể ném exception không? | Ai bắt và xử lý exception phát sinh trong callback? |
-| Có bảo đảm thứ tự không? | Các sự kiện có giữ thứ tự phát hoặc thứ tự hoàn tất không? |
-| Có thể hủy không? | Caller nhận handle nào và cancellation có hiệu lực đến đâu? |
-| Consumer chậm thì sao? | Có demand, buffer giới hạn, drop policy hay báo quá tải? |
-| Ai sở hữu tài nguyên? | Ai đóng executor, gỡ listener và giải phóng kết nối? |
-| Có thể kiểm thử độc lập không? | Có thể giả lập success, error, timeout, cancellation và callback lặp không? |
+| When is the callback invoked? | Synchronously within the call or asynchronously later? |
+| Which thread runs the callback? | Caller thread, executor, event loop, or framework-managed thread? |
+| How many times is the callback called? | Once upon completion or multiple times for an event stream? |
+| How are errors represented? | Error callback, exception, result type, or a separate channel? |
+| Can the callback throw exceptions? | Who catches and handles exceptions thrown inside the callback? |
+| Is ordering guaranteed? | Do events preserve emission order or completion order? |
+| Can it be cancelled? | What handle does the caller receive and how far does cancellation reach? |
+| What if the consumer is slow? | Demand control, bounded buffer, drop policy, or overload signaling? |
+| Who owns resources? | Who closes executors, removes listeners, and releases connections? |
+| Can it be tested in isolation? | Can success, error, timeout, cancellation, and duplicate callbacks be simulated? |
 
-## 14. Những lỗi thường gặp
+## 14. Common Pitfalls
 
-- **Giả định callback luôn bất đồng bộ:** API có thể gọi callback ngay trong lời gọi nếu kết quả sẵn có. Hãy đọc và kiểm thử hợp đồng về thời điểm gọi.
-- **Dùng `try/catch` quanh lệnh đăng ký để bắt mọi lỗi:** exception phát sinh sau đó trên thread khác cần được chuyển qua kênh lỗi của callback.
-- **Quên xử lý nhánh lỗi:** một quy trình có thể không bao giờ hoàn tất hoặc để lỗi bị bỏ qua nếu một tầng không chuyển tiếp failure.
-- **Lồng callback cho mọi bước:** cấu trúc sâu làm luồng điều khiển và chính sách lỗi phân tán; hãy cân nhắc `CompletableFuture` hoặc Reactor để compose.
-- **Chia sẻ biến mutable không đồng bộ:** callback chạy đồng thời có thể gây race condition và cập nhật sai trạng thái.
-- **Không định nghĩa số lần gọi:** callback completion bị gọi lặp có thể thực hiện side effect nhiều lần.
-- **Không có cơ chế hủy hoặc gỡ listener:** công việc và tham chiếu có thể tồn tại sau khi caller không còn cần kết quả.
-- **Để callback chặn event-loop:** một thao tác blocking trong callback có thể ảnh hưởng đến nhiều request khác.
-- **Không giới hạn hàng đợi cho luồng sự kiện:** callback push liên tục có thể làm bộ nhớ tăng nếu consumer chậm.
+- **Assuming callbacks are always asynchronous:** an API may invoke a callback immediately inside the call if data is ready. Read and test the invocation-timing contract.
+- **Using `try/catch` around registration to catch all errors:** exceptions occurring later on another thread must be routed through the callback's error channel.
+- **Forgetting to handle error branches:** a workflow may never finish or silently drop failures if a layer fails to forward errors.
+- **Nesting callbacks for every step:** deep nesting scatters control flow and error policies; consider `CompletableFuture` or Reactor for composition.
+- **Sharing unsynchronized mutable variables:** concurrent callbacks can introduce race conditions and corrupted state updates.
+- **Leaving invocation count undefined:** a completion callback invoked multiple times can repeat side effects.
+- **Lacking cancellation or listener-removal mechanisms:** background work and references may outlive the caller's interest in the result.
+- **Letting callbacks block an event loop:** a blocking call inside a callback can delay many unrelated requests.
+- **Leaving event-stream queues unbounded:** continuous push callbacks can exhaust memory when the consumer lags.
 
-Callback là nền tảng quan trọng của nhiều API bất đồng bộ và là cách tích hợp phổ biến với thư viện Java. Khi quy trình chỉ có một bước, callback có thể đơn giản và hiệu quả. Khi có nhiều bước, nhánh song song, lỗi, timeout, cancellation hoặc luồng sự kiện có tốc độ thay đổi, việc tự điều phối callback làm tăng đáng kể độ phức tạp. Hiểu rõ đảo quyền điều khiển và các giới hạn này giúp chọn đúng abstraction: giữ callback ở ranh giới tích hợp, dùng `CompletableFuture` cho việc phối hợp kết quả đơn lẻ, và dùng `Mono`/`Flux` khi cần compose luồng dữ liệu cùng hợp đồng backpressure của Reactive Streams.
+Callbacks are an important foundation for many asynchronous APIs and a common integration style in Java libraries. When a workflow has a single step, callbacks can be simple and effective. When workflows involve multiple steps, parallel branches, errors, timeouts, cancellation, or variable-rate event streams, coordinating callbacks manually drives complexity up sharply. Understanding inversion of control and these limitations helps pick the right abstraction: keep callbacks at integration boundaries, use `CompletableFuture` for coordinating single results, and use `Mono`/`Flux` when composing data streams with the Reactive Streams backpressure contract.

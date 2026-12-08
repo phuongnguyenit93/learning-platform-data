@@ -1,102 +1,101 @@
-# Phép quy giảm và chiều lập luận về độ khó
+# Reductions and the Direction of Hardness Arguments
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong nhóm **Độ khó bài toán**, một câu hỏi rất quan trọng không chỉ là "thuật toán của mình chạy bao lâu?" mà còn là "**làm sao chứng minh một bài toán ít nhất khó bằng một bài toán khác?**". Công cụ trung tâm là **phép quy giảm** (*reduction*).
+In the **Problem Hardness** group, a crucial question is not only “how long does my algorithm run?” but also “**how do we prove that one problem is at least as hard as another?**”. The central tool is the **reduction**.
 
-Một phép quy giảm từ bài toán quyết định A sang bài toán quyết định B là cách biến mỗi đầu vào x của A thành đầu vào f(x) của B sao cho **câu trả lời CÓ/KHÔNG được bảo toàn theo cả hai chiều**. Nếu phép biến đổi chạy trong thời gian đa thức, ta viết:
+A reduction from decision problem A to decision problem B is a way to transform every input x of A into an input f(x) of B such that the **YES/NO answer is preserved in both directions**. If the transformation runs in polynomial time, we write:
 
 \[
 \boxed{A\le_p B.}
 \]
 
-Cách đọc: "**A quy giảm được về B trong thời gian đa thức**" hoặc "**A không khó hơn B theo kiểu quy giảm này**".
+How to read it: “**A is polynomial-time reducible to B**” or “**A is no harder than B under this reduction**.”
 
-Đây là chỗ rất dễ nhầm: để chứng minh **B là NP-hard**, ta thường lấy **một bài toán A đã biết NP-hard** và xây:
+Here is an easily confused point: to prove **B is NP-hard**, we usually take **a problem A already known to be NP-hard** and construct:
 
 \[
 \boxed{A\le_p B,}
 \]
 
-**không phải** B≤pA.
+**not** B≤pA.
 
-Sau bài này, bạn cần hiểu:
+After this lesson, you should be able to:
 
-1. Phân biệt **bài toán quyết định**, bài toán tìm nghiệm và bài toán tối ưu.
-2. Nêu định nghĩa chính xác của quy giảm nhiều-một thời gian đa thức (*polynomial-time many-one / Karp reduction*).
-3. Hiểu tại sao điều kiện **"nếu và chỉ nếu"** và thời gian dựng f đều bắt buộc.
-4. Đọc đúng mũi tên A≤pB, suy luận đúng bài toán nào **ít nhất khó bằng** bài toán nào.
-5. Phân biệt **P**, **NP**, **NP-hard**, **NP-complete**, và hai bước riêng để chứng minh NP-complete.
-6. Áp dụng tính **bắc cầu** của quy giảm.
-7. Theo dõi một phép quy giảm chuẩn, đầy đủ chứng minh: **3-SAT ≤p CLIQUE**.
-8. Kiểm tra ví dụ bằng Java 17+, gồm xây đồ thị, xác minh clique và oracle vét cạn cho trường hợp nhỏ.
-9. Biết thêm quy giảm **CLIQUE ≤p INDEPENDENT SET ≤p VERTEX COVER**.
-10. Nhận biết các ngụy biện thường gặp, nhất là **đảo chiều**, chỉ chứng minh một chiều, hoặc suy ra P≠NP như đã được chứng minh.
+1. Distinguish **decision problems**, search problems, and optimization problems.
+2. State the exact definition of polynomial-time many-one / Karp reduction.
+3. Understand why both the **“if and only if”** condition and polynomial-time construction of f are mandatory.
+4. Read the arrow A≤pB correctly and infer which problem is **at least as hard as** which.
+5. Distinguish **P**, **NP**, **NP-hard**, **NP-complete**, and the two separate steps for proving NP-completeness.
+6. Apply **transitivity** of reductions.
+7. Follow a standard reduction with a complete proof: **3-SAT ≤p CLIQUE**.
+8. Test the example in Java 17+, including graph construction, clique verification, and brute-force oracles for small cases.
+9. Know the additional reductions **CLIQUE ≤p INDEPENDENT SET ≤p VERTEX COVER**.
+10. Spot common fallacies, especially **reversing the arrow**, proving only one direction, or treating P≠NP as proven.
 
 ---
 
-## 1. Bài toán quyết định và cách mã hóa đầu vào
+## 1. Decision problems and input encoding
 
-Lý thuyết NP-completeness thường phát biểu trên **bài toán quyết định**, có đáp án thuộc:
+NP-completeness theory is usually stated for **decision problems**, whose answers are in:
 
 ```text
 YES / NO
-CÓ / KHÔNG
 ```
 
-Ví dụ:
+Examples:
 
-**CLIQUE (quyết định):** cho đồ thị vô hướng G và số nguyên k, hỏi liệu G có một tập ít nhất k đỉnh sao cho **mọi cặp đỉnh trong tập đều kề nhau** không?
+**CLIQUE (decision):** given an undirected graph G and integer k, does G contain a set of at least k vertices such that **every pair of vertices in the set is adjacent**?
 
-**3-SAT (quyết định):** cho công thức Boolean dạng CNF, mỗi mệnh đề có ba vị trí literal (cho phép lặp để đệm), hỏi có phép gán biến làm công thức **đúng** không?
+**3-SAT (decision):** given a Boolean formula in CNF where every clause has three literal positions (allowing repetition for padding), is there a variable assignment making the formula **true**?
 
-**VERTEX COVER (quyết định):** cho G và k, hỏi có tập **không quá k đỉnh** sao cho mọi cạnh của G có ít nhất một đầu mút trong tập không?
+**VERTEX COVER (decision):** given G and k, is there a set of **at most k vertices** such that every edge of G has at least one endpoint in the set?
 
-### 1.1. Khác với bài toán tối ưu
+### 1.1. Difference from optimization problems
 
-**MAX-CLIQUE tối ưu:** tìm kích thước clique lớn nhất và/hoặc chính clique đó.
+**MAX-CLIQUE optimization:** find the size of the largest clique and/or the clique itself.
 
-**CLIQUE quyết định:** chỉ hỏi có clique kích thước **ít nhất k** hay không.
+**CLIQUE decision:** only asks whether there is a clique of size **at least k**.
 
-Nếu có thuật toán tối ưu nhanh cho MAX-CLIQUE, ta có thể trả lời CLIQUE quyết định nhanh bằng cách so kích thước tối ưu với k. Nhưng chiều ngược lại cần mô tả thêm một cơ chế dùng oracle quyết định, thường là tìm kiếm nhị phân theo k để biết kích thước, và **self-reduction** nếu cần khôi phục nghiệm cụ thể.
+If a fast optimization algorithm for MAX-CLIQUE exists, we can answer decision CLIQUE quickly by comparing the optimal size with k. Yet the reverse direction requires describing an additional mechanism using the decision oracle, typically binary search over k to find the size, and **self-reduction** if recovering a concrete solution is needed.
 
-Không được phát biểu kết luận về độ khó tìm nghiệm/tối ưu mà không làm rõ cách liên hệ với phiên bản quyết định.
+One must not state conclusions about search/optimization hardness without clarifying the link to the decision version.
 
-### 1.2. Dùng ngôn ngữ của tập chuỗi
+### 1.2. Using the language of strings
 
-Trong lý thuyết độ phức tạp, một bài toán quyết định có thể được coi là một ngôn ngữ:
+In complexity theory, a decision problem can be viewed as a language:
 
 \[
 A\subseteq\{0,1\}^*.
 \]
 
-Một chuỗi đầu vào x có đáp án YES khi và chỉ khi:
+An input string x has answer YES if and only if:
 
 \[
 x\in A.
 \]
 
-Đồ thị, công thức Boolean, số k hay các cấu trúc khác đều cần một cách **mã hóa hữu hạn** thành chuỗi bit. Ký hiệu |x| là **độ dài mã hóa đầu vào**, không đơn thuần là số đỉnh hoặc độ lớn giá trị của một số.
+Graphs, Boolean formulas, numbers k, or other structures all require a **finite encoding** into bit strings. Notation |x| denotes the **input encoding length**, not merely vertex count or a number's magnitude.
 
-Khi tuyên bố thuật toán chạy thời gian đa thức, cần hiểu là đa thức theo **độ dài mã hóa**. Ví dụ một số N được viết nhị phân chỉ cần O(log N) bit, nên thuật toán O(N) vòng lặp là **giả đa thức**, không nhất thiết đa thức theo độ dài input.
+When claiming an algorithm runs in polynomial time, understand that as polynomial in **encoding length**. For example, a binary-written integer N takes only O(log N) bits, so an O(N)-iteration algorithm is **pseudo-polynomial**, not necessarily polynomial in input length.
 
-### 1.3. Đầu vào không hợp lệ
+### 1.3. Invalid inputs
 
-Khi bài toán được định nghĩa là ngôn ngữ, thường quy ước các mã hóa không hợp lệ không thuộc ngôn ngữ hoặc có cách xử lý rõ. Trong phép quy giảm, cần bảo đảm f tạo ra **đầu vào hợp lệ** của bài B hoặc quy định đầu vào không hợp lệ một cách nhất quán.
+When a problem is defined as a language, invalid encodings are conventionally excluded from the language or given a clear handling rule. In a reduction, ensure f produces a **valid input** of problem B or handles invalid inputs consistently.
 
-Một quy giảm đúng không chỉ hoạt động cho vài ví dụ được chọn; nó phải hoạt động trên **mọi đầu vào thuộc miền của bài A**.
+A valid reduction does not just work for a few cherry-picked examples; it must work on **every input in the domain of problem A**.
 
 ---
 
-## 2. Định nghĩa quy giảm nhiều-một thời gian đa thức
+## 2. Definition of polynomial-time many-one reduction
 
-Ta viết:
+We write:
 
 \[
 \boxed{A\le_p B}
 \]
 
-nếu tồn tại một hàm f có thể **tính được trong thời gian đa thức theo |x|** và với **mọi** đầu vào x:
+if there exists a function f **computable in time polynomial in |x|** such that for **every** input x:
 
 \[
 \boxed{
@@ -104,381 +103,381 @@ x\in A\iff f(x)\in B.
 }
 \]
 
-Hai yêu cầu không thể thiếu:
+Two indispensable requirements:
 
-1. **Tính được nhanh:** dựng f(x) trong thời gian O(|x|^c) cho một hằng số c.
-2. **Bảo toàn đáp án YES/KHÔNG:** x là YES của A **khi và chỉ khi** f(x) là YES của B.
+1. **Fast to compute:** construct f(x) in O(|x|^c) time for some constant c.
+2. **Preserves YES/NO answers:** x is YES for A **if and only if** f(x) is YES for B.
 
-### 2.1. Điều kiện hai chiều
+### 2.1. The two-way condition
 
-Đẳng thức logic:
+The logical equivalence:
 
 \[
 x\in A\iff f(x)\in B
 \]
 
-tương đương **hai mệnh đề**:
+is equivalent to **two implications**:
 
-- **Chiều thuận:** nếu x là YES của A thì f(x) là YES của B.
-- **Chiều đảo:** nếu f(x) là YES của B thì x là YES của A.
+- **Forward direction:** if x is YES for A, then f(x) is YES for B.
+- **Reverse direction:** if f(x) is YES for B, then x is YES for A.
 
-Hoặc diễn đạt phía NO:
+Or phrased on the NO side:
 
-- Nếu x là NO của A thì f(x) phải là NO của B.
+- If x is NO for A, then f(x) must be NO for B.
 
-Nếu chỉ chứng minh chiều thuận, có thể một x là NO lại bị biến thành f(x) là YES. Khi ấy thuật toán giải B có thể trả YES sai cho A, nên phép biến đổi **không phải** quy giảm nhiều-một đúng.
+If only the forward direction is proven, a NO instance x could map to a YES instance f(x). Then an algorithm solving B could falsely return YES for A, so the transformation is **not** a valid many-one reduction.
 
-### 2.2. Hàm f không được "giải A trước"
+### 2.2. Function f must not “solve A first”
 
-Quy giảm được phép xử lý cấu trúc input, nhưng phải dựng f(x) **trong thời gian đa thức**. Một thủ thuật như:
+A reduction may inspect and reshape input structure, yet must construct f(x) **in polynomial time**. A trick such as:
 
 ```text
-Nếu x thuộc A: xuất một YES-instance của B.
-Nếu x không thuộc A: xuất một NO-instance của B.
+If x is in A: output a YES-instance of B.
+If x is not in A: output a NO-instance of B.
 ```
 
-không phải là chứng minh hữu ích khi bước "x thuộc A?" chính là bài toán khó cần giải và chưa có thuật toán đa thức.
+is not a useful proof when testing “is x in A?” is itself the hard problem to solve and lacks a polynomial algorithm.
 
-Một quy giảm phải mô tả **cách biến đổi đầu vào cụ thể và tính được nhanh**, độc lập với việc biết trước đáp án của A.
+A reduction must describe a **concrete, fast-to-compute input transformation**, independent of knowing A's answer beforehand.
 
-### 2.3. Kích thước đầu ra
+### 2.3. Output size
 
-Nếu f(x) được xuất ra từng bit trong mô hình tính toán thông thường và chạy thời gian đa thức, độ dài đầu ra không thể vượt thời gian đó, nên:
+If f(x) is output bit by bit in a standard computation model running in polynomial time, output length cannot exceed that runtime, so:
 
 \[
 |f(x)|\le\operatorname{poly}(|x|).
 \]
 
-Khi viết chứng minh, vẫn nên kiểm tra **số đỉnh, số cạnh, số biến, số mệnh đề, số bit** của instance được dựng là đa thức theo độ dài instance ban đầu.
+When writing a proof, still verify that the **vertex count, edge count, variable count, clause count, and bit count** of the constructed instance are polynomial in the original instance's length.
 
-Nếu phép biến đổi tạo ra dữ liệu dài theo hàm mũ, nó không phải quy giảm thời gian đa thức.
+If a transformation generates exponentially long data, it is not a polynomial-time reduction.
 
-### 2.4. Sơ đồ sử dụng quy giảm
+### 2.4. Diagram of using a reduction
 
 ```text
-Input x của A
+Input x of A
     |
-    | f(x): biến đổi trong thời gian đa thức
+    | f(x): transform in polynomial time
     v
-Input y=f(x) của B
+Input y=f(x) of B
     |
-    | Thuật toán / oracle giải B
+    | Algorithm / oracle solving B
     v
-Đáp án YES/NO của B
+YES/NO answer of B
     |
-    | Chính là đáp án YES/NO của A
+    | Directly gives YES/NO answer of A
     v
-Kết quả cho A
+Result for A
 ```
 
-Như vậy, **nếu giải được B nhanh thì giải được A nhanh** bằng cách tiền xử lý x→f(x) rồi dùng thuật toán cho B.
+Thus, **if B can be solved quickly, A can be solved quickly** by preprocessing x→f(x) and invoking B's algorithm.
 
 ---
 
-## 3. Cách đọc đúng chiều A≤pB
+## 3. Reading the direction A≤pB correctly
 
-Từ:
+From:
 
 \[
 A\le_p B
 \]
 
-ta biết **A không khó hơn B** theo quy giảm đang dùng. Có thể hiểu B đủ sức biểu diễn mọi instance của A sau một bước chuyển đổi đa thức.
+we know **A is no harder than B** under the reduction used. One can think of B as expressive enough to represent every instance of A after a polynomial-time conversion.
 
-**Câu nên học thuộc:**
+**A sentence worth memorizing:**
 
-> Để chứng minh bài toán B khó, hãy biến bài toán A **đã biết khó** thành B: A≤pB.
+> To prove problem B is hard, transform a **known hard** problem A into B: A≤pB.
 
-### 3.1. Suy luận về thuật toán nhanh
+### 3.1. Reasoning about fast algorithms
 
-Nếu:
+If:
 
 \[
 A\le_p B,\qquad B\in P,
 \]
 
-thì:
+then:
 
 \[
 \boxed{A\in P}.
 \]
 
-Vì ta có thể xây f(x) nhanh, giải f(x) bằng thuật toán đa thức cho B, rồi nhận đáp án của A.
+Because we can construct f(x) quickly, solve f(x) with B's polynomial algorithm, and return A's answer.
 
-Đây là chiều truyền **dễ**:
+This is the **easiness** propagation direction:
 
 ```text
-B dễ  ==>  A dễ
-khi A <=p B
+B easy  ==>  A easy
+when A <=p B
 ```
 
-### 3.2. Suy luận về độ khó
+### 3.2. Reasoning about hardness
 
-Nếu:
-
-\[
-A\text{ là NP-hard},\qquad A\le_p B,
-\]
-
-thì:
+If:
 
 \[
-\boxed{B\text{ là NP-hard}.}
+A\text{ is NP-hard},\qquad A\le_p B,
 \]
 
-Lý do: với mọi L∈NP, vì A NP-hard nên L≤pA. Kết hợp A≤pB và tính bắc cầu:
+then:
+
+\[
+\boxed{B\text{ is NP-hard}.}
+\]
+
+Reason: for every L∈NP, since A is NP-hard, L≤pA. Combining with A≤pB and transitivity:
 
 \[
 L\le_p A\le_p B.
 \]
 
-Do đó mọi bài toán NP đều quy giảm được về B.
+Hence every NP problem reduces to B.
 
-Đây là chiều truyền **khó**:
+This is the **hardness** propagation direction:
 
 ```text
-A khó  ==>  B khó
-khi A <=p B
+A hard  ==>  B hard
+when A <=p B
 ```
 
-### 3.3. Không được đảo mũi tên
+### 3.3. Never reverse the arrow
 
-Từ `A≤pB` **không được tự suy ra `B≤pA`**.
+From `A≤pB`, one **cannot automatically infer `B≤pA`**.
 
-Tương tự:
+Similarly:
 
-- Từ A∈P và A≤pB **không** suy ra B∈P.
-- Từ B NP-hard và A≤pB **không** suy ra A NP-hard.
-- Từ A NP-hard và B≤pA **không** suy ra B NP-hard.
+- From A∈P and A≤pB, one **cannot** infer B∈P.
+- From B NP-hard and A≤pB, one **cannot** infer A is NP-hard.
+- From A NP-hard and B≤pA, one **cannot** infer B is NP-hard.
 
-Một bài toán rất dễ cũng có thể quy giảm được về một bài rất khó. Vì thế mũi tên **rất quan trọng**.
+Even a trivial problem can be reduced to a very hard problem. Therefore the arrow direction is **vital**.
 
-### 3.4. Bảng suy luận đúng và sai
+### 3.4. Table of valid and invalid inferences
 
-| Biết | Kết luận hợp lệ |
+| Known | Valid conclusion |
 | --- | --- |
 | `A≤pB`, B∈P | A∈P |
 | `A≤pB`, B∈NP | A∈NP |
 | `A≤pB`, A NP-hard | B NP-hard |
 | `A≤pB`, A NP-complete | B NP-hard |
 | `A≤pB`, A NP-complete, B∈NP | B NP-complete |
-| `A≤pB`, A∈P | **Không** suy ra B∈P |
-| `A≤pB`, B NP-hard | **Không** suy ra A NP-hard |
-| `A≤pB`, A NP-hard | **Không** suy ra B∈NP |
-| `A≤pB` | **Không** suy ra `B≤pA` |
+| `A≤pB`, A∈P | **Does not** imply B∈P |
+| `A≤pB`, B NP-hard | **Does not** imply A NP-hard |
+| `A≤pB`, A NP-hard | **Does not** imply B∈NP |
+| `A≤pB` | **Does not** imply `B≤pA` |
 
-Dòng "B∈NP ⇒ A∈NP" đúng vì có thể lấy chứng chỉ NP cho f(x) và dùng thuật toán kiểm tra chứng chỉ ấy sau bước f(x), vốn là đa thức.
+The row “B∈NP ⇒ A∈NP” holds because one can take the NP certificate for f(x) and run its verification algorithm after computing f(x), which is polynomial.
 
 ---
 
-## 4. Nhắc lại P, NP, NP-hard và NP-complete
+## 4. Review of P, NP, NP-hard, and NP-complete
 
-### 4.1. Lớp P
+### 4.1. Class P
 
-P là lớp các bài toán **quyết định** có thuật toán xác định chạy thời gian đa thức theo độ dài input.
+P is the class of **decision** problems having a deterministic algorithm running in polynomial time in input length.
 
-Ví dụ trên biểu diễn thông thường: kiểm tra hai đỉnh có nối bởi đường đi trong đồ thị vô hướng có thể thực hiện bằng DFS/BFS trong thời gian đa thức.
+Example under standard representations: checking whether two vertices are connected by a path in an undirected graph can be done with DFS/BFS in polynomial time.
 
-### 4.2. Lớp NP
+### 4.2. Class NP
 
-NP là lớp bài toán quyết định có thể **kiểm chứng một chứng chỉ YES** trong thời gian đa thức, với chứng chỉ có độ dài đa thức theo input.
+NP is the class of decision problems where a **YES certificate can be verified** in polynomial time, with the certificate having length polynomial in the input.
 
-Với CLIQUE(G,k), chứng chỉ là **k đỉnh**. Kiểm tra các đỉnh khác nhau và tất cả:
+For CLIQUE(G,k), the certificate is **k vertices**. Checking distinctness and that all:
 
 \[
 \binom{k}{2}
 \]
 
-cặp có cạnh là một thủ tục đa thức.
+pairs have edges is a polynomial procedure.
 
-**NP không có nghĩa "not polynomial".** NP là *nondeterministic polynomial time*. Ta biết:
+**NP does not mean “not polynomial.”** NP stands for *nondeterministic polynomial time*. We know:
 
 \[
 \boxed{P\subseteq NP}.
 \]
 
-Việc P=NP hay P≠NP vẫn là một câu hỏi mở trong lý thuyết độ phức tạp hiện đại.
+Whether P=NP or P≠NP remains an open question in modern complexity theory.
 
 ### 4.3. NP-hard
 
-Một bài B là **NP-hard** theo quy giảm nhiều-một thời gian đa thức nếu:
+A problem B is **NP-hard** under polynomial-time many-one reductions if:
 
 \[
 \boxed{\forall L\in NP,\quad L\le_p B.}
 \]
 
-Định nghĩa này **không yêu cầu B∈NP**. Bài toán NP-hard có thể nằm ngoài NP; với các bài toán không phải quyết định cần làm rõ loại quy giảm/định nghĩa đang dùng.
+This definition **does not require B∈NP**. An NP-hard problem can lie outside NP; for non-decision problems, clarify the reduction/definition used.
 
 ### 4.4. NP-complete
 
-Một bài B là **NP-complete** nếu:
+A problem B is **NP-complete** if:
 
 \[
 \boxed{B\in NP}
 \]
 
-và:
+and:
 
 \[
-\boxed{B\text{ NP-hard}.}
+\boxed{B\text{ is NP-hard}.}
 \]
 
-Để chứng minh một bài toán mới B là NP-complete, có **hai việc riêng biệt**:
+To prove a new problem B is NP-complete, there are **two separate tasks**:
 
-1. **Chứng minh B∈NP:** chỉ ra chứng chỉ YES và thuật toán kiểm chứng đa thức.
-2. **Chứng minh B NP-hard:** lấy bài A đã biết NP-complete (hoặc NP-hard) và dựng `A≤pB`.
+1. **Prove B∈NP:** exhibit a YES certificate and a polynomial-time verifier.
+2. **Prove B is NP-hard:** pick a known NP-complete (or NP-hard) problem A and construct `A≤pB`.
 
-Chỉ chứng minh NP-hard mà chưa chứng minh B∈NP thì **chưa đủ** để kết luận NP-complete.
+Proving NP-hardness without proving B∈NP is **insufficient** to conclude NP-completeness.
 
-### 4.5. Không tự chứng minh P≠NP
+### 4.5. Does not by itself prove P≠NP
 
-Nếu một bài toán NP-hard B thuộc P, ta sẽ có P=NP. Do đó khi chứng minh B NP-hard, ta thường nói:
+If an NP-hard problem B belongs to P, then P=NP. Therefore when proving B is NP-hard, we typically state:
 
-> Nếu B có thuật toán đa thức thì P=NP.
+> If B has a polynomial-time algorithm, then P=NP.
 
-**Không** được nói vô điều kiện “B không thể có thuật toán đa thức” chỉ từ NP-hard, vì điều đó đòi giả định hoặc chứng minh P≠NP.
+**Do not** unconditionally say “B cannot have a polynomial-time algorithm” merely from NP-hardness, because that assumes or requires proving P≠NP.
 
 ---
 
-## 5. Công thức chung cho chứng minh một bài NP-complete
+## 5. General recipe for proving a problem NP-complete
 
-Giả sử mục tiêu là chứng minh **B NP-complete** và ta đã biết **A NP-complete**.
+Suppose the goal is to prove **B is NP-complete** and we already know **A is NP-complete**.
 
-### Bước 1 — Xác định phiên bản quyết định của B
+### Step 1 — Define the decision version of B
 
-Phải có câu hỏi YES/NO chính xác, input và cách mã hóa rõ ràng. Ví dụ “có tồn tại nghiệm có chi phí ≤K?” khác với “tìm nghiệm tối ưu” nếu chưa chuyển đổi.
+Must have an exact YES/NO question, input, and clear encoding. For example, “does a solution of cost ≤K exist?” differs from “find the optimal solution” without a conversion.
 
-### Bước 2 — Chứng minh B∈NP
+### Step 2 — Prove B∈NP
 
-Đề xuất một chứng chỉ ngắn và thuật toán kiểm chứng:
+Propose a short certificate and a verification algorithm:
 
 ```text
 Input instance I
-Certificate C (độ dài đa thức)
-Verify(I,C) chạy thời gian đa thức
-Verify chấp nhận khi và chỉ khi I là YES-instance
+Certificate C (polynomial length)
+Verify(I,C) runs in polynomial time
+Verify accepts if and only if I is a YES-instance
 ```
 
-Với bài toán tồn tại cấu trúc, chứng chỉ thường là chính cấu trúc đó.
+For problems asking about existence of a structure, the certificate is usually that structure itself.
 
-### Bước 3 — Chọn bài toán nguồn A đã biết khó
+### Step 3 — Choose a known hard source problem A
 
-Một số bài chuẩn: SAT, 3-SAT, CLIQUE, INDEPENDENT SET, VERTEX COVER, 3-COLORING, HAMILTONIAN CYCLE, SUBSET SUM (cần định nghĩa chính xác từng phiên bản).
+Standard choices: SAT, 3-SAT, CLIQUE, INDEPENDENT SET, VERTEX COVER, 3-COLORING, HAMILTONIAN CYCLE, SUBSET SUM (each version must be precisely defined).
 
-Chọn bài **có cấu trúc gần B** để việc biến đổi tự nhiên và dễ chứng minh.
+Pick a problem **structurally close to B** so the transformation is natural and easy to prove.
 
-### Bước 4 — Xây f từ A sang B
+### Step 4 — Construct f from A to B
 
-Với mọi instance x của A, dựng f(x) là một instance của B. Không gọi thuật toán giải A ở bước xây.
+For every instance x of A, construct f(x) as an instance of B. Do not invoke an A-solver during construction.
 
-### Bước 5 — Chứng minh hai chiều
+### Step 5 — Prove both directions
 
 \[
 x\in A\Rightarrow f(x)\in B
 \]
 
-và:
+and:
 
 \[
 f(x)\in B\Rightarrow x\in A.
 \]
 
-Chỉ có một chiều là chưa đủ.
+One direction alone is insufficient.
 
-### Bước 6 — Chứng minh thời gian/kích thước đa thức
+### Step 6 — Prove polynomial time and size
 
-Đếm rõ cấu trúc được tạo và công việc xây dựng. Ví dụ số đỉnh O(m), số cạnh O(m²) ⇒ xây bảng kề trong O(m²).
+Explicitly count the structures created and construction work. E.g., O(m) vertices, O(m²) edges ⇒ building adjacency table takes O(m²).
 
-### Bước 7 — Kết luận theo đúng chiều
+### Step 7 — Conclude in the right direction
 
-Vì A NP-hard và A≤pB, suy ra B NP-hard. Kết hợp B∈NP, suy ra:
+Since A is NP-hard and A≤pB, deduce B is NP-hard. Combined with B∈NP, deduce:
 
 \[
-\boxed{B\text{ NP-complete}.}
+\boxed{B\text{ is NP-complete}.}
 \]
 
 ---
 
-## 6. Ví dụ chuẩn: 3-SAT ≤p CLIQUE
+## 6. Standard example: 3-SAT ≤p CLIQUE
 
-Đây là một phép quy giảm kinh điển, giải thích rõ **chiều lập luận về độ khó**.
+This is a classic reduction that clearly illustrates the **direction of hardness arguments**.
 
-Ta đã biết 3-SAT là một bài toán NP-complete theo các kết quả cơ sở của lý thuyết NP-completeness. Mục tiêu của ví dụ này là chứng minh **CLIQUE NP-hard**, rồi chứng minh CLIQUE∈NP để kết luận NP-complete.
+We already know 3-SAT is NP-complete from foundational NP-completeness results. This example aims to prove **CLIQUE is NP-hard**, then prove CLIQUE∈NP to conclude NP-completeness.
 
-### 6.1. Định nghĩa 3-SAT
+### 6.1. Definition of 3-SAT
 
-Một công thức dạng 3-CNF:
+A 3-CNF formula:
 
 \[
 F=C_1\land C_2\land\cdots\land C_m,
 \]
 
-mỗi mệnh đề `C_i` là phép OR của **đúng ba vị trí literal**:
+each clause `C_i` is the OR of **exactly three literal positions**:
 
 \[
 C_i=(\ell_{i,1}\lor\ell_{i,2}\lor\ell_{i,3}).
 \]
 
-Một literal là biến x hoặc phủ định ¬x. Việc một literal xuất hiện lặp trong một mệnh đề vẫn có thể được cho phép khi đệm mệnh đề ít hơn ba literal.
+A literal is a variable x or negation ¬x. Repeated literals inside one clause are permitted when padding clauses shorter than three literals.
 
-Câu hỏi: có cách gán true/false cho các biến làm F đúng không?
+Question: is there a true/false assignment to variables making F true?
 
-### 6.2. Định nghĩa CLIQUE
+### 6.2. Definition of CLIQUE
 
-Đầu vào là đồ thị vô hướng đơn `G=(V,E)` và số nguyên k.
+Input is a simple undirected graph `G=(V,E)` and an integer k.
 
-Một clique có k đỉnh là tập:
+A k-vertex clique is a set:
 
 \[
 S\subseteq V,\quad |S|=k
 \]
 
-sao cho mọi hai đỉnh phân biệt trong S đều có cạnh nối.
+such that every two distinct vertices in S are connected by an edge.
 
-Phiên bản quyết định hỏi có clique kích thước **ít nhất k** không. Nếu có clique lớn hơn k, lấy bất kỳ k đỉnh trong nó cũng là clique kích thước k, nên có thể chứng minh bằng đúng k đỉnh.
+The decision version asks whether a clique of size **at least k** exists. If a clique larger than k exists, taking any k vertices from it is a clique of size k, so we can witness it with exactly k vertices.
 
-### 6.3. Xây đồ thị từ công thức F
+### 6.3. Constructing the graph from formula F
 
-Với m mệnh đề, tạo **ba đỉnh cho mỗi mệnh đề**, tương ứng ba vị trí literal:
+With m clauses, create **three vertices per clause**, corresponding to the three literal positions:
 
 \[
 v_{i,1},v_{i,2},v_{i,3}.
 \]
 
-Tổng:
+Total:
 
 \[
 \boxed{|V|=3m}.
 \]
 
-Tạo cạnh giữa `v_{i,a}` và `v_{j,b}` **khi và chỉ khi**:
+Create an edge between `v_{i,a}` and `v_{j,b}` **if and only if**:
 
-1. `i\ne j`: hai đỉnh thuộc **hai mệnh đề khác nhau**.
-2. Hai literal tương ứng **không phải cặp phủ định nhau**.
+1. `i\ne j`: the two vertices belong to **two different clauses**.
+2. The two corresponding literals are **not a negated pair**.
 
-Tức không nối x và ¬x, và **không nối hai đỉnh cùng mệnh đề**.
+That is, never connect x and ¬x, and **never connect two vertices in the same clause**.
 
-Đặt ngưỡng clique:
+Set the clique threshold:
 
 \[
 \boxed{k=m}.
 \]
 
-Hàm f gửi công thức F đến:
+Function f sends formula F to:
 
 \[
 f(F)=(G_F,m).
 \]
 
-### 6.4. Ý nghĩa của cạnh
+### 6.4. Meaning of edges
 
-Nếu hai literal đến từ hai mệnh đề khác nhau và không mâu thuẫn, chúng có thể đồng thời được gán true trong ít nhất một phép gán phù hợp với hai literal đó.
+If two literals come from different clauses and do not conflict, they can simultaneously be assigned true in at least one assignment consistent with those two literals.
 
-Đồ thị chỉ nối những lựa chọn **tương thích**. Một clique kích thước m sẽ chọn các literal tương thích ở m mệnh đề khác nhau.
+The graph only connects **compatible** choices. A clique of size m will select compatible literals from m different clauses.
 
-### 6.5. Ví dụ cụ thể
+### 6.5. Concrete example
 
-Cho:
+Given:
 
 \[
 F=
@@ -489,11 +488,11 @@ F=
 (\neg x_2\lor\neg x_3\lor x_1).
 \]
 
-Có m=3, nên tạo 9 đỉnh và hỏi đồ thị có clique kích thước k=3 không.
+Here m=3, so build 9 vertices and ask whether the graph has a clique of size k=3.
 
-Đánh số đỉnh từ 0:
+Number vertices from 0:
 
-| ID | Mệnh đề | Literal |
+| ID | Clause | Literal |
 | ---: | ---: | --- |
 | 0 | C1 | x1 |
 | 1 | C1 | x2 |
@@ -505,13 +504,13 @@ Có m=3, nên tạo 9 đỉnh và hỏi đồ thị có clique kích thước k=
 | 7 | C3 | ¬x3 |
 | 8 | C3 | x1 |
 
-Có 27 cặp đỉnh giữa các mệnh đề khác nhau, trong đó 6 cặp literal bổ sung đối nghịch nên không có cạnh; đồ thị còn:
+There are 27 vertex pairs across different clauses, of which 6 are complementary literal pairs and lack edges; the graph retains:
 
 \[
-\boxed{21\text{ cạnh}.}
+\boxed{21\text{ edges}.}
 \]
 
-Một phép gán thỏa F:
+A satisfying assignment for F:
 
 ```text
 x1=true
@@ -519,21 +518,21 @@ x2=true
 x3=false
 ```
 
-Ta chọn:
+We pick:
 
-- v0 = x1 từ C1.
-- v4 = x2 từ C2.
-- v8 = x1 từ C3.
+- v0 = x1 from C1.
+- v4 = x2 from C2.
+- v8 = x1 from C3.
 
-Các literal này cùng có thể đúng, thuộc ba mệnh đề khác nhau và không có cặp phủ định nhau. Vì vậy:
+These literals can all be true together, belong to three distinct clauses, and have no negated pair. Hence:
 
 \[
-\boxed{\{0,4,8\}\text{ là clique kích thước }3}.
+\boxed{\{0,4,8\}\text{ is a clique of size }3}.
 \]
 
-### 6.6. Ví dụ NO
+### 6.6. NO example
 
-Cho:
+Given:
 
 \[
 F_{\mathrm{NO}}=
@@ -542,140 +541,140 @@ F_{\mathrm{NO}}=
 (\neg x_1\lor\neg x_1\lor\neg x_1).
 \]
 
-Công thức này tương đương `x_1\land\neg x_1` nên **vô nghiệm**.
+This formula is equivalent to `x_1\land\neg x_1`, hence **unsatisfiable**.
 
-Đồ thị có sáu đỉnh, mục tiêu k=2. Không có cạnh nào giữa hai mệnh đề vì mọi literal ở mệnh đề đầu là x1, mọi literal ở mệnh đề sau là ¬x1 — luôn mâu thuẫn.
+The graph has six vertices, target k=2. There are no edges between the two clauses because every literal in the first clause is x1 and every literal in the second is ¬x1 — always conflicting.
 
-Vậy:
+Thus:
 
 \[
 |V|=6,\quad |E|=0,\quad k=2,
 \]
 
-không tồn tại clique kích thước 2. Hai phía đều cho **NO**.
+no clique of size 2 exists. Both sides return **NO**.
 
 ---
 
-## 7. Chứng minh đúng cho 3-SAT ≤p CLIQUE
+## 7. Proof of correctness for 3-SAT ≤p CLIQUE
 
-Cần chứng minh chính xác:
+We must prove precisely:
 
 \[
 \boxed{
-F\text{ thỏa được}
+F\text{ is satisfiable}
 \iff
-G_F\text{ có clique kích thước }m.
+G_F\text{ has a clique of size }m.
 }
 \]
 
-### 7.1. Chiều thuận: SAT ⇒ CLIQUE
+### 7.1. Forward direction: SAT ⇒ CLIQUE
 
-Giả sử tồn tại phép gán biến làm F đúng.
+Suppose there exists a variable assignment making F true.
 
-Vì:
+Since:
 
 \[
 F=C_1\land\cdots\land C_m
 \]
 
-đúng, **mỗi mệnh đề có ít nhất một literal đúng**.
+is true, **each clause has at least one true literal**.
 
-Với mỗi C_i, chọn **một literal đúng** và đỉnh tương ứng v_(i,a). Ta có m đỉnh được chọn.
+For each C_i, choose **one true literal** and its corresponding vertex v_(i,a). We have m selected vertices.
 
-Hai đỉnh bất kỳ:
+Any two selected vertices:
 
-- Thuộc hai mệnh đề khác nhau vì mỗi mệnh đề chỉ chọn một.
-- Không thể là x và ¬x, vì một phép gán không thể làm cả x và ¬x cùng đúng.
+- Belong to different clauses since only one is picked per clause.
+- Cannot be x and ¬x, because one assignment cannot make both x and ¬x true.
 
-Do cách xây cạnh, **mọi cặp đỉnh được chọn đều kề nhau**. Vậy chúng tạo clique kích thước m.
+By the edge construction rule, **every pair of selected vertices is adjacent**. Thus they form a clique of size m.
 
-### 7.2. Chiều đảo: CLIQUE ⇒ SAT
+### 7.2. Reverse direction: CLIQUE ⇒ SAT
 
-Giả sử G_F có clique S kích thước m.
+Suppose G_F has a clique S of size m.
 
-Vì **không có cạnh giữa các đỉnh cùng mệnh đề**, clique không thể chứa hai đỉnh từ cùng một mệnh đề.
+Because **there are no edges between vertices in the same clause**, a clique cannot contain two vertices from the same clause.
 
-Có đúng m mệnh đề và S gồm m đỉnh, suy ra **S chứa đúng một đỉnh từ mỗi mệnh đề**.
+There are exactly m clauses and S has m vertices, so **S contains exactly one vertex from each clause**.
 
-Những literal tương ứng không có cặp x và ¬x, vì nếu có một cặp bổ sung nhau, hai đỉnh ấy **không có cạnh**, trái với việc S là clique.
+The corresponding literals contain no x and ¬x pair, because if a complementary pair were present, those two vertices **would have no edge**, contradicting that S is a clique.
 
-Do đó tập literal được chọn **nhất quán**. Ta xây phép gán:
+Therefore the chosen set of literals is **consistent**. We build an assignment:
 
-- Nếu literal x_i được chọn, đặt x_i=true.
-- Nếu literal ¬x_i được chọn, đặt x_i=false.
-- Các biến chưa bị ràng buộc có thể gán tùy ý.
+- If literal x_i is chosen, set x_i=true.
+- If literal ¬x_i is chosen, set x_i=false.
+- Unconstrained variables may be assigned arbitrarily.
 
-Không có x_i và ¬x_i cùng được chọn, nên phép gán này hợp lệ. Mỗi mệnh đề có một literal được chọn và được gán true. Vậy tất cả các mệnh đề đều đúng, tức F thỏa được.
+No x_i and ¬x_i are both chosen, so this assignment is valid. Each clause has a chosen literal assigned true. Thus all clauses are true, meaning F is satisfiable.
 
-### 7.3. Tính đa thức của phép xây
+### 7.3. Polynomial time of the construction
 
-Với m mệnh đề:
+With m clauses:
 
-- Tạo 3m đỉnh: **O(m)**.
-- Xét tối đa:
+- Create 3m vertices: **O(m)**.
+- Examine at most:
   \[
   \binom{3m}{2}=O(m^2)
   \]
-  cặp để quyết định có cạnh hay không.
-- Mỗi lần so hai literal theo biến và dấu là thao tác hữu hạn trên biểu diễn đã cho.
-- Kích thước danh sách/bảng kề tối đa O(m²), là đa thức theo kích thước công thức đầu vào.
+  pairs to decide whether an edge exists.
+- Each comparison of two literals by variable and sign is a finite operation on the given representation.
+- Adjacency list/matrix size is at most O(m²), polynomial in the input formula size.
 
-Do đó f được xây **trong thời gian đa thức**.
+Thus f is constructed **in polynomial time**.
 
-### 7.4. Kết luận về độ khó
+### 7.4. Conclusion on hardness
 
-Vì 3-SAT NP-complete, đặc biệt là NP-hard, và:
+Because 3-SAT is NP-complete, and in particular NP-hard, and:
 
 \[
 3\text{-SAT}\le_p\text{CLIQUE},
 \]
 
-nên:
+therefore:
 
 \[
-\boxed{\text{CLIQUE là NP-hard}.}
+\boxed{\text{CLIQUE is NP-hard}.}
 \]
 
-Nhưng muốn kết luận CLIQUE **NP-complete**, vẫn cần thêm CLIQUE∈NP.
+Yet to conclude CLIQUE is **NP-complete**, we still need CLIQUE∈NP.
 
-### 7.5. CLIQUE thuộc NP
+### 7.5. CLIQUE belongs to NP
 
-Chứng chỉ YES là danh sách k đỉnh.
+A YES certificate is a list of k vertices.
 
-Thuật toán kiểm chứng:
+Verification algorithm:
 
-1. Kiểm tra tất cả ID tồn tại và không trùng.
-2. Với mọi hai ID trong danh sách, kiểm tra chúng có cạnh.
-3. Chấp nhận khi đủ k đỉnh và mọi cặp đều kề nhau.
+1. Check that all IDs exist and are distinct.
+2. For every pair of IDs in the list, check that they share an edge.
+3. Accept when there are k vertices and all pairs are adjacent.
 
-Có O(k²) phép kiểm tra cạnh nếu dùng ma trận kề, và độ dài chứng chỉ là O(k log|V|) bit; vì k≤|V| trong một instance YES, thủ tục kiểm chứng là đa thức.
+There are O(k²) edge checks using an adjacency matrix, and certificate length is O(k log|V|) bits; since k≤|V| in any YES instance, the verification procedure is polynomial.
 
-Suy ra:
+Hence:
 
 \[
 \boxed{\text{CLIQUE}\in NP}.
 \]
 
-Kết hợp:
+Combined:
 
 \[
-\boxed{\text{CLIQUE là NP-complete}.}
+\boxed{\text{CLIQUE is NP-complete}.}
 \]
 
 ---
 
-## 8. Java 17+: dựng phép quy giảm 3-SAT → CLIQUE
+## 8. Java 17+: building the 3-SAT → CLIQUE reduction
 
-Mã dưới đây minh họa **cả phép biến đổi và các bước kiểm chứng**. Phần quy giảm chỉ xây đồ thị từ công thức, không tìm lời giải SAT.
+The code below demonstrates **both the transformation and the verification steps**. The reduction part only builds the graph from the formula and does not search for a SAT solution.
 
-Mã cũng có hai **oracle vét cạn**, chỉ dùng với instance nhỏ để kiểm tra ví dụ:
+The code also includes two **brute-force oracles**, used only on small instances to verify examples:
 
-- `bruteSat`: duyệt tối đa 2^v phép gán.
-- `bruteClique`: tìm clique đích bằng quay lui.
+- `bruteSat`: checks up to 2^v assignments.
+- `bruteClique`: finds a target clique via backtracking.
 
-**Hai oracle không thuộc thuật toán quy giảm**, có thời gian tệ nhất hàm mũ và không được dùng làm bằng chứng cho việc xây f trong thời gian đa thức.
+**The two oracles are not part of the reduction algorithm**, have exponential worst-case runtime, and must not be used as evidence that f builds in polynomial time.
 
-Tệp: **`ThreeSatToCliqueDemo.java`**.
+File: **`ThreeSatToCliqueDemo.java`**.
 
 ```java
 import java.util.Arrays;
@@ -996,16 +995,16 @@ public final class ThreeSatToCliqueDemo {
 }
 ```
 
-### 8.1. Biên dịch và chạy
+### 8.1. Compiling and running
 
-Sử dụng **JDK 17+**:
+Using **JDK 17+**:
 
 ```bash
 javac ThreeSatToCliqueDemo.java
 java ThreeSatToCliqueDemo
 ```
 
-**Stdout kỳ vọng:**
+**Expected stdout:**
 
 ```text
 Assignment satisfies: true
@@ -1024,19 +1023,19 @@ NO CLIQUE oracle: false
 Invalid clause rejected: true
 ```
 
-### 8.2. Định nghĩa đỉnh và cạnh trong code
+### 8.2. Vertex and edge definitions in code
 
-Mỗi `Vertex` giữ:
+Each `Vertex` stores:
 
-- `clauseIndex`: thuộc mệnh đề nào.
-- `literalIndex`: vị trí thứ mấy trong mệnh đề.
-- `literal`: biến và dấu phủ định.
+- `clauseIndex`: which clause it belongs to.
+- `literalIndex`: which position in that clause.
+- `literal`: variable and negation sign.
 
-Đỉnh ID được cấp theo thứ tự mệnh đề, ba ID liên tiếp cho một mệnh đề.
+Vertex IDs are assigned in clause order, three consecutive IDs per clause.
 
-Hàm `complementary` trả true khi hai literal dùng cùng biến nhưng trái dấu.
+`complementary` returns true when two literals share the same variable with opposite signs.
 
-Trong `reduce`:
+In `reduce`:
 
 ```java
 boolean compatible =
@@ -1044,62 +1043,62 @@ boolean compatible =
         && !complementary(a.literal(), b.literal());
 ```
 
-Hai điều kiện phải xuất hiện **đồng thời**. Nếu quên ràng buộc khác mệnh đề, clique có thể chọn nhiều literal từ một mệnh đề, làm hỏng chiều "clique ⇒ một literal cho mỗi mệnh đề". Nếu quên tránh literal phủ định, clique có thể chọn các lựa chọn mâu thuẫn.
+Both conditions must hold **simultaneously**. Omitting the different-clause constraint lets a clique pick multiple literals from one clause, breaking the “clique ⇒ one literal per clause” direction. Omitting complementary literal avoidance lets a clique pick contradictory choices.
 
-### 8.3. Quy giảm không gọi oracle
+### 8.3. Reduction does not call oracles
 
-Hàm `reduce` chỉ:
+The `reduce` method only:
 
-1. Kiểm tra input đúng 3 literal mỗi mệnh đề.
-2. Tạo 3m đỉnh.
-3. Dựng cạnh cho các cặp giữa mệnh đề khác nhau, không mâu thuẫn.
-4. Trả ngưỡng k=m.
+1. Checks that the input has exactly 3 literals per clause.
+2. Creates 3m vertices.
+3. Builds edges for pairs across different clauses without conflict.
+4. Returns threshold k=m.
 
-**Nó không gọi `bruteSat` hay `bruteClique`.** Hai phương thức vét cạn chỉ được gọi trong `main` để minh họa kết quả và kiểm thử.
+**It never calls `bruteSat` or `bruteClique`.** The two brute-force methods are invoked only inside `main` to illustrate results and test.
 
-Việc chương trình minh họa có cả oracle hàm mũ **không** làm thay đổi kết luận: **bản thân phép quy giảm vẫn chạy thời gian đa thức**.
+Having exponential oracles in the demo program **does not** alter the conclusion: **the reduction itself still runs in polynomial time**.
 
-### 8.4. Kiểm chứng chứng chỉ CLIQUE
+### 8.4. Verifying the CLIQUE certificate
 
-`isClique` nhận graph và đúng k ID:
+`isClique` takes a graph and exactly k IDs:
 
-- Từ chối ID ngoài phạm vi.
-- Từ chối ID trùng.
-- Từ chối khi có hai đỉnh không có cạnh.
+- Rejects out-of-range IDs.
+- Rejects duplicate IDs.
+- Rejects when any two vertices lack an edge.
 
-Đây là thuật toán **kiểm chứng chứng chỉ**, không phải thuật toán tìm clique. Vì số cặp chứng chỉ là O(k²), nó chứng minh tính kiểm tra được trong thời gian đa thức.
+This is a **certificate verification** algorithm, not a clique-finding algorithm. Since the number of certificate pairs is O(k²), it demonstrates polynomial-time verifiability.
 
-### 8.5. Hạn chế và hợp đồng
+### 8.5. Limitations and contract
 
-- Mã chỉ chấp nhận công thức **có ít nhất một mệnh đề**, ít nhất một biến, mỗi mệnh đề có đúng **ba vị trí literal**; trường hợp 3-CNF cho phép mệnh đề ngắn hơn có thể đệm literal trước khi gọi.
-- Literal chứa ID biến thuộc `0..variables−1`.
-- Dữ liệu demo dùng m nhỏ. `boolean[3m][3m]` cần O(m²) bộ nhớ và có thể không vừa RAM nếu m khổng lồ, nhưng đó là vấn đề tài nguyên thực tế, không phủ nhận cận đa thức.
-- `bruteSat` giới hạn 20 biến để tránh phép liệt kê khổng lồ. Nó chỉ phục vụ kiểm thử và không phải phần của phép giảm.
-- `bruteClique` là quay lui theo tập chọn, tệ nhất hàm mũ; không phải thuật toán đa thức.
-- Java `record` giữ các tham chiếu đến mảng, nên nếu dùng như thư viện tổng quát cần phòng vệ thêm trước mutation mảng. Demo xây đồ thị, không sửa mảng sau khi giảm.
-- Phiên bản CLIQUE dùng đồ thị vô hướng đơn, không có self-loop trong ma trận kề.
+- The code only accepts formulas with **at least one clause**, at least one variable, and each clause having exactly **three literal positions**; 3-CNF allowing shorter clauses can pad literals before calling.
+- Literals contain variable IDs in `0..variables−1`.
+- Demo inputs use small m. `boolean[3m][3m]` needs O(m²) memory and might not fit in RAM if m is huge, though that is a practical resource issue and does not negate the polynomial bound.
+- `bruteSat` is capped at 20 variables to avoid huge enumeration. It serves only for testing and is not part of the reduction.
+- `bruteClique` backtracks over subsets, exponential in the worst case; not a polynomial algorithm.
+- Java `record` retains array references, so if used as a general library add defensive copying against array mutation. The demo builds the graph and does not mutate arrays after reducing.
+- The CLIQUE version uses simple undirected graphs, with no self-loops in the adjacency matrix.
 
 ---
 
-## 9. Quy giảm tiếp: CLIQUE → INDEPENDENT SET → VERTEX COVER
+## 9. Chained reductions: CLIQUE → INDEPENDENT SET → VERTEX COVER
 
-Một phép quy giảm khác cũng dễ hình dung và giúp luyện mũi tên.
+Another easy-to-visualize reduction that helps practice arrow direction.
 
-### 9.1. Định nghĩa independent set
+### 9.1. Definition of independent set
 
-Tập I là **independent set** nếu không có hai đỉnh khác nhau trong I được nối bằng cạnh.
+A set I is an **independent set** if no two distinct vertices in I are connected by an edge.
 
-Bài toán quyết định **INDEPENDENT SET** hỏi: đồ thị G có independent set kích thước **ít nhất k** không?
+The **INDEPENDENT SET** decision problem asks: does graph G have an independent set of size **at least k**?
 
-### 9.2. Đồ thị bù
+### 9.2. Complement graph
 
-Với đồ thị đơn vô hướng G=(V,E), **đồ thị bù** `\overline G` có cùng đỉnh V và cạnh giữa u≠v **khi và chỉ khi G không có cạnh ấy**.
+Given a simple undirected graph G=(V,E), the **complement graph** `\overline G` has the same vertices V and an edge between u≠v **if and only if G lacks that edge**.
 
-Nếu S là clique trong G, mọi cặp đỉnh của S có cạnh ở G, nên **không có cạnh** trong `\overline G`; S là independent set của đồ thị bù.
+If S is a clique in G, every pair of vertices in S has an edge in G, so **none have an edge** in `\overline G`; S is an independent set of the complement graph.
 
-Chiều ngược lại cũng đúng.
+The converse also holds.
 
-Do đó:
+Therefore:
 
 \[
 \boxed{
@@ -1109,7 +1108,7 @@ Do đó:
 }
 \]
 
-Phép tạo đồ thị bù mất O(|V|²) nếu duyệt mọi cặp, nên:
+Building the complement graph takes O(|V|²) by scanning all pairs, so:
 
 \[
 \boxed{
@@ -1117,20 +1116,20 @@ Phép tạo đồ thị bù mất O(|V|²) nếu duyệt mọi cặp, nên:
 }
 \]
 
-Chú ý phải giữ **k** và chỉ bù cạnh giữa hai đỉnh **phân biệt**, không thêm self-loop.
+Note: keep **k** unchanged and complement edges only between **distinct** vertices, adding no self-loops.
 
-### 9.3. Independent set và vertex cover
+### 9.3. Independent set and vertex cover
 
-Một **vertex cover** C là tập đỉnh mà mọi cạnh của G có ít nhất một đầu mút thuộc C.
+A **vertex cover** C is a set of vertices such that every edge of G has at least one endpoint in C.
 
-Với cùng đồ thị G, tập I independent nếu và chỉ nếu phần bù đỉnh `V\setminus I` là vertex cover.
+For the same graph G, set I is independent if and only if the vertex complement `V\setminus I` is a vertex cover.
 
-Chứng minh:
+Proof:
 
-- Nếu I independent, không có cạnh với cả hai đầu mút đều nằm trong I. Vậy mỗi cạnh có ít nhất một đầu mút trong `V\setminus I`, nên đó là vertex cover.
-- Nếu C là vertex cover, không có cạnh với hai đầu mút cùng trong `V\setminus C`, nên `V\setminus C` independent.
+- If I is independent, no edge has both endpoints in I. Thus every edge has at least one endpoint in `V\setminus I`, making it a vertex cover.
+- If C is a vertex cover, no edge has both endpoints in `V\setminus C`, so `V\setminus C` is independent.
 
-Với `N=|V|`:
+With `N=|V|`:
 
 \[
 \boxed{
@@ -1140,9 +1139,9 @@ Với `N=|V|`:
 }
 \]
 
-trong phạm vi k hợp lệ (hoặc quy ước thống nhất khi k<0/k>N).
+within the valid range of k (or under a consistent convention when k<0 or k>N).
 
-Phép giảm chỉ cần giữ G và đổi tham số k thành N−k:
+The reduction simply keeps G and changes parameter k to N−k:
 
 \[
 \boxed{
@@ -1152,7 +1151,7 @@ Phép giảm chỉ cần giữ G và đổi tham số k thành N−k:
 }
 \]
 
-### 9.4. Chuỗi mũi tên độ khó
+### 9.4. Chain of hardness arrows
 
 ```text
 3-SAT
@@ -1170,7 +1169,7 @@ INDEPENDENT SET
 VERTEX COVER
 ```
 
-Vì 3-SAT NP-hard và quy giảm bắc cầu:
+Since 3-SAT is NP-hard and reductions are transitive:
 
 \[
 3\text{-SAT}\le_p
@@ -1179,41 +1178,41 @@ Vì 3-SAT NP-hard và quy giảm bắc cầu:
 \text{VERTEX COVER},
 \]
 
-nên cả ba bài đồ thị ở sau đều NP-hard. Để gọi từng bài là NP-complete, còn cần chỉ ra chúng **thuộc NP**; chứng chỉ clique/independent set/vertex cover đều dễ kiểm tra trong thời gian đa thức.
+all three downstream graph problems are NP-hard. To call each NP-complete, one must also show they **belong to NP**; clique/independent set/vertex cover certificates are all easy to verify in polynomial time.
 
 ---
 
-## 10. Tính bắc cầu và tính tương đương
+## 10. Transitivity and equivalence
 
-### 10.1. Bắc cầu
+### 10.1. Transitivity
 
-Nếu:
+If:
 
 \[
 A\le_p B
 \]
 
-qua hàm f, và:
+via function f, and:
 
 \[
 B\le_p C
 \]
 
-qua hàm g, thì:
+via function g, then:
 
 \[
 \boxed{A\le_p C}
 \]
 
-qua hàm:
+via function:
 
 \[
 h(x)=g(f(x)).
 \]
 
-Vì f và g đều tính được trong thời gian đa thức và kích thước f(x) cũng chỉ tăng đa thức, hợp thành h vẫn tính được trong thời gian đa thức.
+Because both f and g are computable in polynomial time and the size of f(x) grows only polynomially, their composition h is also computable in polynomial time.
 
-Về đáp án:
+As for answers:
 
 \[
 x\in A
@@ -1221,404 +1220,404 @@ x\in A
 \iff g(f(x))\in C.
 \]
 
-### 10.2. Tại sao kích thước trung gian quan trọng?
+### 10.2. Why does intermediate size matter?
 
-Giả sử |f(x)|≤|x|^a và g chạy thời gian O(|y|^b), khi y=f(x), chi phí g theo |x| là O(|x|^{ab}). Tổng với chi phí f vẫn là đa thức.
+Suppose |f(x)|≤|x|^a and g runs in O(|y|^b) time; when y=f(x), g's cost in |x| is O(|x|^{ab}). Added to f's cost, it remains polynomial.
 
-Nếu f tạo đầu ra dài theo hàm mũ, lập luận này không còn đúng. Do đó yêu cầu **f polytime** là thiết yếu.
+If f produced exponentially long output, this argument would fail. Hence the **polynomial-time f** requirement is essential.
 
-### 10.3. Hai chiều quy giảm
+### 10.3. Two-way reductions
 
-Nếu:
+If:
 
 \[
 A\le_p B
-\quad\text{và}\quad
+\quad\text{and}\quad
 B\le_p A,
 \]
 
-thì hai bài toán tương đương theo quy giảm nhiều-một đa thức, thường ký hiệu:
+the two problems are equivalent under polynomial-time many-one reductions, often denoted:
 
 \[
 A\equiv_p B.
 \]
 
-Đây là hai chứng minh **riêng**. Một chiều không đủ để khẳng định tương đương.
+These are two **separate** proofs. One direction is insufficient to claim equivalence.
 
-### 10.4. Reductions đến lớp P và NP
+### 10.4. Reductions with P and NP
 
-Khi A≤pB:
+When A≤pB:
 
-- Nếu B∈P thì A∈P.
-- Nếu B∈NP thì A∈NP.
-- Nếu B NP-hard và ta chỉ biết A≤pB, không thể kết luận A NP-hard.
-- Nếu A NP-hard thì B NP-hard, bất kể B có thuộc NP hay không.
+- If B∈P then A∈P.
+- If B∈NP then A∈NP.
+- If B is NP-hard and we only know A≤pB, we cannot conclude A is NP-hard.
+- If A is NP-hard then B is NP-hard, regardless of whether B∈NP.
 
-Một cách nhớ: quy giảm A→B tạo **đường giải A thông qua B**; vì vậy **độ dễ kéo ngược**, còn **độ khó đẩy xuôi**.
+A mnemonic: a reduction A→B builds a **way to solve A via B**; therefore **easiness pulls backward**, while **hardness pushes forward**.
 
 ---
 
-## 11. Quy giảm nhiều-một khác quy giảm Turing
+## 11. Many-one reductions vs Turing reductions
 
-Trong bài chứng minh NP-completeness phổ thông, ký hiệu `≤p` thường chỉ **Karp / many-one reduction**:
+In standard NP-completeness proofs, `≤p` usually denotes a **Karp / many-one reduction**:
 
-- Tạo **một** instance f(x) của B.
-- Đáp án của B trên f(x) chính là đáp án của A trên x.
-- Bước chuyển đổi chạy thời gian đa thức.
+- Builds **one** instance f(x) of B.
+- B's answer on f(x) is directly A's answer on x.
+- The conversion runs in polynomial time.
 
-Một loại khác là **polynomial-time Turing reduction**, ký hiệu ví dụ:
+Another type is a **polynomial-time Turing reduction**, denoted e.g.:
 
 \[
 A\le_T^p B.
 \]
 
-Thuật toán giải A có thể hỏi một **oracle B nhiều lần, thích ứng với câu trả lời**, nhưng tổng thời gian ngoài oracle vẫn đa thức.
+The algorithm solving A can query a **B-oracle multiple times, adaptively based on answers**, while total time outside the oracle remains polynomial.
 
-Đây là khái niệm mạnh hơn về khả năng truy cập B. Không được âm thầm dùng một chứng minh chỉ có **Turing reduction** rồi khẳng định đã thiết lập NP-hard theo chuẩn **many-one** nếu định nghĩa bài/giáo trình yêu cầu Karp reduction.
+This is a stronger notion of access to B. One must not silently use a proof that only gives a **Turing reduction** and claim to have established NP-hardness under the standard **many-one** definition if the problem/course requires Karp reductions.
 
-### 11.1. Khi thuật toán B trả thông tin hơn YES/NO
+### 11.1. When algorithm B returns more than YES/NO
 
-Bài toán **tìm nghiệm** có thể được dùng như oracle để giải bài quyết định, nhưng nếu chứng minh NP-hard cho bài quyết định B cần nêu rõ cách chuyển oracle tìm nghiệm thành một điều kiện YES/NO hoặc xây phiên bản quyết định tương ứng.
+A **search** problem can serve as an oracle to solve a decision problem, yet when proving NP-hardness for decision problem B one must clearly specify how to convert a search oracle into a YES/NO condition or construct the corresponding decision version.
 
-### 11.2. Khi có giả thiết phụ trong đầu vào
+### 11.2. When extra input restrictions exist
 
-Một quy giảm đến bài **bị giới hạn đặc biệt** phải đảm bảo mọi f(x) thỏa giới hạn của bài đích. Ví dụ nếu bài B chỉ nhận đồ thị có bậc đỉnh ≤3, phép quy giảm 3-SAT→CLIQUE ở trên **không tự động** cho đồ thị bậc ≤3. Không thể dùng ngay chứng minh ấy cho phiên bản hạn chế nếu không có gadget/phép giảm mới.
+A reduction to a **specially restricted** problem must ensure every f(x) satisfies the target problem's restrictions. For instance, if problem B only accepts graphs with vertex degree ≤3, the 3-SAT→CLIQUE reduction above **does not automatically** yield graphs of degree ≤3. That proof cannot be reused directly for the restricted version without a new gadget/reduction.
 
-### 11.3. Quy giảm bảo toàn tối ưu
+### 11.3. Approximation-preserving reductions
 
-Một số bài toán xấp xỉ hoặc tối ưu cần quy giảm giữ tỉ lệ xấp xỉ hay cấu trúc nghiệm. Quy giảm many-one cho **bài quyết định YES/NO** chưa đủ để suy ra mọi kết quả về xấp xỉ của bài tối ưu.
+Some approximation or optimization problems need reductions that preserve approximation ratios or solution structure. A many-one reduction for **YES/NO decision problems** is insufficient to deduce all approximation results for the optimization problem.
 
 ---
 
-## 12. Các sai lầm logic phổ biến
+## 12. Common logical errors
 
-### 12.1. Đảo chiều mũi tên
+### 12.1. Reversing the arrow
 
-Muốn chứng minh B NP-hard, nhưng lại chứng minh:
+Wanting to prove B is NP-hard, yet proving:
 
 \[
 B\le_p A
 \]
 
-với A đã biết NP-hard. Điều đó chỉ nói B có thể được giải bằng A; **không** nói B khó.
+with A already known NP-hard. That only says B can be solved using A; it **does not** say B is hard.
 
-**Đúng:** chứng minh `A≤pB`, với A NP-hard.
+**Correct:** prove `A≤pB`, with A NP-hard.
 
-### 12.2. Chỉ chứng minh chiều YES
+### 12.2. Proving only the YES direction
 
-Dựng f sao cho:
+Constructing f so that:
 
 \[
 x\in A\Rightarrow f(x)\in B,
 \]
 
-nhưng không chứng minh chiều ngược. Có thể các đầu vào NO của A cũng bị biến thành YES của B. Đây là chứng minh thiếu.
+without proving the converse. NO inputs of A could also map to YES of B. This proof is incomplete.
 
-**Đúng:** phải có `x∈A⇔f(x)∈B`.
+**Correct:** must have `x∈A⇔f(x)∈B`.
 
-### 12.3. Chỉ chứng minh NP-hard rồi tuyên bố NP-complete
+### 12.3. Proving only NP-hard and claiming NP-complete
 
-Nếu chưa chứng minh B∈NP, kết luận B NP-complete **chưa đủ cơ sở**. Bài NP-hard có thể không thuộc NP.
+Without proving B∈NP, concluding B is NP-complete **lacks foundation**. An NP-hard problem might not belong to NP.
 
-### 12.4. Dùng thuật toán hàm mũ trong bước chuyển đổi
+### 12.4. Using an exponential algorithm inside the conversion
 
-Một phép biến đổi f chỉ được gọi là quy giảm đa thức nếu **thời gian xây f** là đa thức theo kích thước input. Không thể giải SAT bằng vét cạn rồi xuất một instance YES hoặc NO tương ứng mà gọi đó là chứng minh NP-hard hợp lệ.
+A transformation f is called a polynomial reduction only if the **time to build f** is polynomial in input size. One cannot brute-force SAT and then emit a corresponding YES or NO instance and call that a valid NP-hardness proof.
 
-### 12.5. Phát biểu “NP-hard nghĩa là không giải được nhanh”
+### 12.5. Saying “NP-hard means cannot be solved quickly”
 
-NP-hard nghĩa là mọi bài toán NP quy giảm được về nó. Nếu một bài NP-hard trong P thì P=NP. Vì P≠NP chưa được chứng minh, không nên tuyên bố tuyệt đối rằng **không có thuật toán đa thức** cho bài NP-hard.
+NP-hard means every NP problem reduces to it. If an NP-hard problem is in P, then P=NP. Because P≠NP is unproven, one should not unconditionally assert that **no polynomial-time algorithm exists** for NP-hard problems.
 
-### 12.6. Không phân biệt "đúng k" với "ít nhất k"
+### 12.6. Confusing “exactly k” with “at least k”
 
-CLIQUE thường hỏi clique **ít nhất k**. Nếu tìm được clique lớn hơn k, ta có thể chọn k đỉnh làm clique kích thước k. Đây là lý do trong chứng minh dùng chọn đúng k đỉnh không tạo mâu thuẫn.
+CLIQUE usually asks for a clique of **at least k**. If a clique larger than k is found, we can pick k vertices as a size-k clique. This is why the proof picks exactly k vertices without contradiction.
 
-Đối với những bài toán khác, đổi giữa "đúng", "ít nhất" và "không quá" cần chứng minh lại, không mặc nhiên tương đương.
+For other problems, switching between “exact,” “at least,” and “at most” requires re-proving equivalence rather than assuming it.
 
-### 12.7. Không kiểm tra kích thước gadget
+### 12.7. Failing to check gadget size
 
-Một phép quy giảm xây thêm cấu trúc cho từng phần tử đầu vào cần tính được số đỉnh/cạnh/biến mới là đa thức. Chỉ nói "xây dễ dàng" mà không đếm kích thước có thể bỏ qua trường hợp số lượng gadget nở theo hàm mũ.
+A reduction building extra structure per input element must count that the new vertices/edges/variables are polynomial. Saying “easily constructed” without counting size can miss exponential gadget blowup.
 
-### 12.8. Không xử lý trường hợp đặc biệt
+### 12.8. Ignoring special cases
 
-Công thức rỗng, đồ thị rỗng, ngưỡng k không hợp lệ, mệnh đề có literal lặp, đồ thị có self-loop hoặc biểu diễn không thống nhất có thể làm định nghĩa thay đổi. Có thể đặt hợp đồng đầu vào chuẩn và nêu rõ cách xử lý; không nên lờ đi khiến hai chiều chỉ đúng cho dữ liệu "đẹp".
+Empty formulas, empty graphs, invalid threshold k, clauses with duplicate literals, graphs with self-loops, or inconsistent representations can alter definitions. Set a clear input contract and state how they are handled; do not ignore them so the two-way equivalence holds only on “nice” data.
 
-### 12.9. Dùng phép giảm sai lớp
+### 12.9. Using the wrong class of reduction
 
-Không được khẳng định chuẩn NP-completeness many-one khi mới có một phép giảm Turing đa thức, trừ khi định nghĩa cụ thể cho phép và hệ quả được chứng minh phù hợp.
+Do not claim standard many-one NP-completeness when only a polynomial Turing reduction has been shown, unless the specific definition permits it and the consequence is appropriately proven.
 
-### 12.10. Trộn bài toán quyết định với tối ưu
+### 12.10. Mixing decision problems with optimization
 
-Một chứng minh NP-hard cho phiên bản quyết định thường cho hệ quả về bài tối ưu qua một phép biến đổi đơn giản, nhưng phải **viết ra quan hệ ngưỡng và cách dùng lời giải tối ưu**. Không được tự coi hai phiên bản là đồng nhất về input/output.
-
----
-
-## 13. Checklist kiểm tra phép quy giảm
-
-Trước khi công bố A≤pB, hãy trả lời đủ các câu hỏi:
-
-1. **A và B là gì?** Cả hai có input và câu hỏi YES/NO rõ không?
-2. **A đã biết khó đến mức nào?** NP-hard/NP-complete đã được xác lập hay chỉ phỏng đoán?
-3. **Tôi đang muốn chứng minh bài nào khó?** Mũi tên có hướng vào **bài mục tiêu** không?
-4. **f(x) có được định nghĩa cho mọi x hợp lệ của A?**
-5. **f có dùng lời giải A hoặc B bên trong không?** Nếu có, phải chứng minh chi phí vẫn đa thức.
-6. **YES ⇒ YES đã được chứng minh đầy đủ chưa?**
-7. **YES đích ⇒ YES nguồn đã được chứng minh chưa?**
-8. **NO ⇒ NO có theo từ hai chiều không?**
-9. **Kích thước f(x) có đa thức theo |x| không?**
-10. **Thời gian dựng f(x) có đa thức không?**
-11. **Instance đích có thỏa mọi điều kiện giới hạn của B không?**
-12. **Nếu kết luận NP-complete, đã chứng minh B∈NP riêng chưa?**
-13. **Có vô tình dựa vào P≠NP như một định lý đã chứng minh không?**
-14. **Có nhầm Karp reduction với Turing reduction không?**
-15. **Có kiểm thử các trường hợp YES/NO nhỏ để phát hiện lỗi gadget không?**
-
-Nếu thiếu một trong các bước có ảnh hưởng tính đúng, chứng minh có thể chỉ là một **ý tưởng quy giảm** chứ chưa phải chứng minh hoàn chỉnh.
+An NP-hardness proof for a decision version often implies hardness for the optimization problem via a simple transformation, yet one must **write out the threshold relation and how to use the optimal solution**. Do not treat the two versions as identical in input/output.
 
 ---
 
-## 14. Kiểm thử và phản ví dụ
+## 13. Reduction verification checklist
 
-### 14.1. Kiểm tra quy giảm bằng oracle độc lập
+Before claiming A≤pB, answer all these questions:
 
-Với những instance 3-CNF nhỏ, có thể thử:
+1. **What are A and B?** Do both have clear inputs and YES/NO questions?
+2. **How hard is A already known to be?** Is NP-hardness/NP-completeness established or only conjectured?
+3. **Which problem am I proving hard?** Does the arrow point into the **target problem**?
+4. **Is f(x) defined for every valid x of A?**
+5. **Does f invoke solvers for A or B internally?** If so, must prove cost remains polynomial.
+6. **Is YES ⇒ YES fully proven?**
+7. **Is target YES ⇒ source YES fully proven?**
+8. **Does NO ⇒ NO follow from the two-way equivalence?**
+9. **Is the size of f(x) polynomial in |x|?**
+10. **Is the time to construct f(x) polynomial?**
+11. **Does the target instance satisfy all input restrictions of B?**
+12. **If concluding NP-complete, is B∈NP proven separately?**
+13. **Am I accidentally relying on P≠NP as a proven theorem?**
+14. **Am I confusing Karp reduction with Turing reduction?**
+15. **Have I tested small YES/NO cases to catch gadget bugs?**
 
-1. Duyệt mọi phép gán biến để xác định F có thỏa được không.
-2. Dựng G_F và k=m bằng `reduce`.
-3. Duyệt các tập đỉnh kích thước k để xác định G_F có clique hay không.
-4. So hai kết quả Boolean.
+Missing an element affecting correctness leaves only a **reduction idea**, not a complete proof.
 
-Ta cần:
+---
+
+## 14. Testing and counterexamples
+
+### 14.1. Checking a reduction with independent oracles
+
+For small 3-CNF instances, one can test:
+
+1. Enumerate all variable assignments to determine whether F is satisfiable.
+2. Build G_F and k=m using `reduce`.
+3. Enumerate vertex sets of size k to determine whether G_F has a clique.
+4. Compare the two Boolean results.
+
+We require:
 
 ```text
 bruteSat(F) == bruteClique(reduce(F))
 ```
 
-cho mọi test.
+for every test.
 
-**Điều kiện cần cho một phép giảm đúng** là tương đương với mọi instance, không phải chỉ vài trăm test. Vét cạn chỉ giúp phát hiện bug cài đặt; **chứng minh hai chiều** mới bảo đảm mọi đầu vào.
+**A necessary condition for a valid reduction** is equivalence on every instance, not merely a few hundred tests. Brute force only helps catch implementation bugs; the **two-way proof** guarantees all inputs.
 
-### 14.2. Các test quan trọng
+### 14.2. Important test cases
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| Công thức SAT với nhiều mệnh đề | G có clique kích thước m |
-| Công thức NO như `x∧¬x` đã đệm | G không có clique kích thước m |
-| Một mệnh đề có literal lặp | Vẫn xây ba đỉnh tương ứng ba vị trí |
-| Một mệnh đề tự chứa x và ¬x | Không tự xóa mệnh đề; xây đúng quy tắc |
-| Hai literal thuộc cùng mệnh đề | **Không** tạo cạnh giữa chúng |
-| Hai literal đối nghịch thuộc hai mệnh đề | **Không** tạo cạnh |
-| Hai literal tương thích thuộc hai mệnh đề | Có cạnh |
-| Mệnh đề không đủ ba vị trí với API ví dụ | Từ chối hoặc đệm trước theo hợp đồng |
-| Ngưỡng CLIQUE từ m mệnh đề | Chính xác k=m |
+| Satisfiable formula with multiple clauses | G has a clique of size m |
+| NO formula such as padded `x∧¬x` | G has no clique of size m |
+| A clause with repeated literals | Still builds three vertices for the three positions |
+| A clause containing both x and ¬x | Do not auto-delete clause; build strictly by rule |
+| Two literals in the same clause | **No** edge created between them |
+| Two complementary literals in different clauses | **No** edge created |
+| Two compatible literals in different clauses | Edge present |
+| Clause lacking three positions in the demo API | Rejected or pre-padded per contract |
+| CLIQUE threshold from m clauses | Exactly k=m |
 
-### 14.3. Một phản ví dụ nếu quên ràng buộc khác mệnh đề
+### 14.3. A counterexample if the different-clause rule is forgotten
 
-Nếu nối hai đỉnh **cùng mệnh đề**, một clique kích thước m có thể chọn nhiều đỉnh trong một mệnh đề mà không chọn literal nào ở mệnh đề khác. Chiều đảo "clique ⇒ mỗi mệnh đề được thỏa" hỏng.
+If two vertices **in the same clause** are connected, a clique of size m could pick multiple vertices from one clause while picking no literal from another clause. The reverse direction “clique ⇒ every clause satisfied” breaks.
 
-Đây là lý do quy tắc cạnh cần đồng thời hai điều kiện **khác mệnh đề** và **không mâu thuẫn**.
+This is why the edge rule simultaneously requires **different clauses** and **no conflict**.
 
-### 14.4. Một phản ví dụ nếu quên kiểm tra literal đối nghịch
+### 14.4. A counterexample if checking complementary literals is forgotten
 
-Nếu nối cả x và ¬x ở hai mệnh đề khác nhau, một clique có thể chọn hai literal không thể cùng true. Khi đó không suy ra được phép gán thỏa.
+If x and ¬x in different clauses are connected, a clique could pick two literals that cannot both be true. Then no satisfying assignment can be derived.
 
-### 14.5. Giới hạn của random test
+### 14.5. Limitations of random tests
 
-Random test có thể có xu hướng tạo công thức dễ SAT (nhiều literal, ít mệnh đề) hoặc dễ NO tùy phân phối. Nên bổ sung các trường hợp NO được xây chắc chắn, literal lặp, biến không xuất hiện, mệnh đề có cả x và ¬x, và những công thức vừa đủ ràng buộc.
+Random tests may skew toward easily satisfiable formulas (many literals, few clauses) or easily UNSAT depending on distribution. Supplement with explicitly constructed NO cases, duplicate literals, unused variables, clauses containing both x and ¬x, and tightly constrained formulas.
 
 ---
 
-## 15. Câu hỏi thường gặp về chiều quy giảm
+## 15. Frequently asked questions about reduction direction
 
-### “A≤pB nghĩa là B dễ hơn A?”
+### “Does A≤pB mean B is easier than A?”
 
-**Không.** Nó nghĩa là A có thể chuyển sang B nhanh. Nếu B có thuật toán đa thức, A cũng có. Vì thế theo hướng suy luận độ khó, **B ít nhất khó bằng A**.
+**No.** It means A can be converted into B quickly. If B has a polynomial-time algorithm, A does too. Hence in hardness reasoning, **B is at least as hard as A**.
 
-### “Muốn chứng minh B NP-hard, biến B thành 3-SAT đúng không?”
+### “To prove B is NP-hard, we transform B into 3-SAT, right?”
 
-**Sai chiều.** Phải biến **3-SAT hoặc một bài NP-hard khác sang B**:
+**Wrong direction.** One must transform **3-SAT or another NP-hard problem into B**:
 
 \[
 3\text{-SAT}\le_p B.
 \]
 
-### “Nếu B đã NP-hard, chỉ cần chứng minh B≤pC để C NP-hard?”
+### “If B is already NP-hard, is proving B≤pC enough for C to be NP-hard?”
 
-**Đúng**, nếu phép giảm B≤pC là many-one đa thức và bảo toàn YES/NO hai chiều. Khi ấy mọi bài NP giảm sang B rồi sang C.
+**Yes**, provided B≤pC is polynomial-time many-one and preserves YES/NO in both directions. Then every NP problem reduces to B and onward to C.
 
-### “Nếu A≤pB và A có thuật toán đa thức, B có phải đa thức?”
+### “If A≤pB and A has a polynomial algorithm, must B be polynomial?”
 
-**Không thể kết luận.** A có thể đơn giản hơn rất nhiều so với B.
+**Cannot be concluded.** A could be vastly simpler than B.
 
-### “Nếu A≤pB và B∈NP, A có thuộc NP?”
+### “If A≤pB and B∈NP, is A in NP?”
 
-**Có.** Tính f(x) đa thức rồi dùng chứng chỉ NP của f(x) để kiểm chứng input A.
+**Yes.** Compute f(x) in polynomial time and use the NP certificate of f(x) to verify input A.
 
-### “Chứng minh B NP-hard đã đủ gọi B NP-complete chưa?”
+### “Is proving B is NP-hard enough to call B NP-complete?”
 
-**Chưa.** Cần B∈NP.
+**Not yet.** B∈NP is also required.
 
-### “Nếu chứng minh B NP-complete thì đã chứng minh B không có thuật toán đa thức?”
+### “If B is proven NP-complete, has it been proven B has no polynomial algorithm?”
 
-**Chưa.** Kết luận chính xác: nếu B có thuật toán đa thức thì P=NP.
+**Not yet.** The accurate conclusion is: if B has a polynomial algorithm, then P=NP.
 
-### “Có thể giảm bằng cách tạo nhiều instance của B và hỏi oracle nhiều lần?”
+### “Can a reduction build multiple instances of B and query an oracle multiple times?”
 
-Đó có thể là **Turing reduction**. Nó không tự động là phép giảm **many-one** dùng trong định nghĩa NP-complete chuẩn.
+That can be a **Turing reduction**. It is not automatically a **many-one** reduction used in the standard NP-complete definition.
 
 ---
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-check exercises
 
-### Bài 1 — Định nghĩa
-Phát biểu chính xác hai điều kiện cần cho A≤pB.
+### Exercise 1 — Definition
+State precisely the two necessary conditions for A≤pB.
 
-### Bài 2 — Chiều
-Muốn chứng minh B NP-hard từ A NP-complete, mũi tên phải là A≤pB hay B≤pA?
+### Exercise 2 — Direction
+To prove B is NP-hard from NP-complete A, should the arrow be A≤pB or B≤pA?
 
-### Bài 3 — Dễ kéo ngược
-Từ A≤pB và B∈P, suy ra điều gì về A?
+### Exercise 3 — Easiness pulls backward
+From A≤pB and B∈P, what is deduced about A?
 
-### Bài 4 — Khó đẩy xuôi
-Từ A NP-hard và A≤pB, suy ra điều gì về B?
+### Exercise 4 — Hardness pushes forward
+From A NP-hard and A≤pB, what is deduced about B?
 
-### Bài 5 — NP membership
-Từ A≤pB và B∈NP, có thể kết luận A∈NP không?
+### Exercise 5 — NP membership
+From A≤pB and B∈NP, can we conclude A∈NP?
 
-### Bài 6 — Thiếu thông tin
-Từ A≤pB và B NP-hard, có thể kết luận A NP-hard không?
+### Exercise 6 — Insufficient information
+From A≤pB and B NP-hard, can we conclude A is NP-hard?
 
-### Bài 7 — NP-complete
-Cần hai phần nào để chứng minh B NP-complete?
+### Exercise 7 — NP-complete
+What two parts are required to prove B is NP-complete?
 
-### Bài 8 — P vs NP
-Nếu một bài NP-complete có thuật toán đa thức, suy ra điều gì?
+### Exercise 8 — P vs NP
+If an NP-complete problem has a polynomial algorithm, what follows?
 
-### Bài 9 — Điều kiện iff
-Tại sao chỉ chứng minh A YES ⇒ B YES là chưa đủ?
+### Exercise 9 — The iff condition
+Why is proving only A YES ⇒ B YES insufficient?
 
-### Bài 10 — Kích thước
-Vì sao số gadget sinh theo hàm mũ làm phép giảm không còn polynomial-time?
+### Exercise 10 — Size
+Why does generating exponentially many gadgets keep a reduction from being polynomial-time?
 
-### Bài 11 — Bắc cầu
-Nếu A≤pB và B≤pC, kết luận gì?
+### Exercise 11 — Transitivity
+If A≤pB and B≤pC, what is concluded?
 
-### Bài 12 — Công thức 3-SAT
-3-CNF có m mệnh đề, xây bao nhiêu đỉnh trong quy giảm sang CLIQUE?
+### Exercise 12 — 3-SAT formula
+A 3-CNF has m clauses; how many vertices are built in the reduction to CLIQUE?
 
-### Bài 13 — Ngưỡng
-Ngưỡng clique k đặt bằng bao nhiêu trong quy giảm 3-SAT?
+### Exercise 13 — Threshold
+What is the clique threshold k set to in the 3-SAT reduction?
 
-### Bài 14 — Cạnh
-Khi nào nối hai đỉnh biểu diễn literal?
+### Exercise 14 — Edges
+When are two vertices representing literals connected?
 
-### Bài 15 — SAT ⇒ CLIQUE
-Giải thích cách chọn clique từ một phép gán thỏa.
+### Exercise 15 — SAT ⇒ CLIQUE
+Explain how to pick a clique from a satisfying assignment.
 
-### Bài 16 — CLIQUE ⇒ SAT
-Vì sao clique kích thước m phải có đúng một đỉnh từ mỗi mệnh đề?
+### Exercise 16 — CLIQUE ⇒ SAT
+Why must a clique of size m contain exactly one vertex from each clause?
 
-### Bài 17 — Mâu thuẫn
-Vì sao các literal của một clique không chứa đồng thời x và ¬x?
+### Exercise 17 — Contradictions
+Why can the literals of a clique not contain both x and ¬x?
 
-### Bài 18 — Chi phí
-Với 3m đỉnh, vì sao việc dựng cạnh bằng cách xét mọi cặp là đa thức?
+### Exercise 18 — Cost
+With 3m vertices, why is checking all pairs to build edges polynomial?
 
-### Bài 19 — Chứng chỉ
-Một chứng chỉ YES cho CLIQUE là gì và kiểm chứng ra sao?
+### Exercise 19 — Certificate
+What is a YES certificate for CLIQUE and how is it verified?
 
-### Bài 20 — Ví dụ YES
-Với công thức ba mệnh đề ở mục 6, tập `{0,4,8}` có phải clique không?
+### Exercise 20 — YES example
+For the three-clause formula in section 6, is `{0,4,8}` a clique?
 
-### Bài 21 — Ví dụ NO
-Với `(x∨x∨x)∧(¬x∨¬x∨¬x)`, đồ thị có clique kích thước 2 không?
+### Exercise 21 — NO example
+For `(x∨x∨x)∧(¬x∨¬x∨¬x)`, does the graph have a clique of size 2?
 
-### Bài 22 — Complement
-CLIQUE(G,k) quy giảm sang INDEPENDENT SET bằng phép biến đổi nào?
+### Exercise 22 — Complement
+By what transformation does CLIQUE(G,k) reduce to INDEPENDENT SET?
 
-### Bài 23 — Vertex cover
-Tại sao independent set kích thước ≥k tương đương vertex cover kích thước ≤|V|−k?
+### Exercise 23 — Vertex cover
+Why is an independent set of size ≥k equivalent to a vertex cover of size ≤|V|−k?
 
-### Bài 24 — Quy giảm ngược
-Biết CLIQUE≤pINDEPENDENT SET có tự suy ra INDEPENDENT SET≤pCLIQUE không?
+### Exercise 24 — Reverse reduction
+Knowing CLIQUE≤pINDEPENDENT SET, does INDEPENDENT SET≤pCLIQUE follow automatically?
 
-### Bài 25 — Turing reduction
-Điểm khác biệt chính giữa Karp reduction và Turing reduction là gì?
+### Exercise 25 — Turing reduction
+What is the main difference between a Karp reduction and a Turing reduction?
 
-### Bài 26 — Bài tối ưu
-Vì sao cần nói rõ bài tối ưu hay bài quyết định khi chứng minh NP-hard?
+### Exercise 26 — Optimization problems
+Why must one clarify optimization vs decision when proving NP-hardness?
 
-### Bài 27 — Từ giả đa thức
-Thuật toán O(N) với N nhập ở dạng nhị phân có nhất thiết là thời gian đa thức theo input không?
+### Exercise 27 — From pseudo-polynomial
+Is an O(N) algorithm with N input in binary necessarily polynomial-time in the input?
 
-### Bài 28 — Restriction
-Vì sao quy giảm 3-SAT→CLIQUE ở trên chưa chứng minh CLIQUE NP-hard trên đồ thị có bậc ≤3?
+### Exercise 28 — Restriction
+Why does the 3-SAT→CLIQUE reduction above not prove CLIQUE is NP-hard on graphs of degree ≤3?
 
-### Bài 29 — Kiểm thử
-Nêu một oracle độc lập để kiểm tra quy giảm 3-SAT→CLIQUE trên instance nhỏ.
+### Exercise 29 — Testing
+Name an independent oracle for testing the 3-SAT→CLIQUE reduction on small instances.
 
-### Bài 30 — Phản ví dụ
-Nếu xây cạnh giữa hai đỉnh cùng mệnh đề, bước nào của chứng minh bị ảnh hưởng?
+### Exercise 30 — Counterexample
+If edges are added between two vertices in the same clause, which step of the proof breaks?
 
-### Đáp án gợi ý
+### Suggested answers
 
-1. Có f tính được trong thời gian đa thức và `x∈A⇔f(x)∈B` với mọi x.
-2. `A≤pB`. Mũi tên **đi vào bài cần chứng minh khó**.
+1. There exists f computable in polynomial time and `x∈A⇔f(x)∈B` for all x.
+2. `A≤pB`. The arrow **points into the problem being proven hard**.
 3. A∈P.
-4. B NP-hard.
-5. Có, A∈NP qua tính f và chứng chỉ cho f(x).
-6. Không; hướng đó chỉ cho biết A không khó hơn B.
-7. B∈NP và B NP-hard.
-8. P=NP; không phải một mâu thuẫn đã được chứng minh.
-9. Vì một NO-instance của A có thể bị biến thành YES-instance của B.
-10. Chi phí ghi/tạo output đã theo hàm mũ theo độ dài input.
-11. `A≤pC` qua hợp thành hai phép giảm.
-12. `3m` đỉnh.
+4. B is NP-hard.
+5. Yes, A∈NP via computing f and using the certificate for f(x).
+6. No; that direction only shows A is no harder than B.
+7. B∈NP and B is NP-hard.
+8. P=NP; not a proven contradiction.
+9. Because a NO-instance of A could map to a YES-instance of B.
+10. The cost of writing/creating the output is already exponential in input length.
+11. `A≤pC` via composition of the two reductions.
+12. `3m` vertices.
 13. `k=m`.
-14. Khác mệnh đề **và** hai literal không phủ định nhau.
-15. Chọn một literal true từ mỗi mệnh đề; các literal true không mâu thuẫn nên tạo clique.
-16. Không có cạnh giữa đỉnh cùng mệnh đề và có m mệnh đề, clique có m đỉnh.
-17. Một cặp literal đối nghịch không được nối cạnh theo cách dựng.
-18. Tối đa O(m²) cặp đỉnh; kiểm tra tương thích cho mỗi cặp.
-19. Danh sách k ID đỉnh; kiểm tra phân biệt và mọi cặp có cạnh trong O(k²).
-20. Có; ba literal x1, x2, x1 đều tương thích và thuộc ba mệnh đề.
-21. Không; đồ thị có sáu đỉnh và không có cạnh chéo, nên không có clique kích thước 2.
-22. Lấy đồ thị bù `\overline G`, giữ k.
-23. Phần bù đỉnh của independent set là vertex cover và ngược lại.
-24. Không suy ra tự động; có thể chứng minh chiều ngược riêng bằng cách lấy đồ thị bù lần nữa.
-25. Karp tạo **một** instance đích, Turing có thể hỏi oracle nhiều lần một cách thích ứng.
-26. Vì đầu ra khác nhau; cần quy định cách chuyển một thuật toán tối ưu/tìm nghiệm thành bộ giải YES/NO.
-27. Không; độ dài biểu diễn nhị phân chỉ O(log N).
-28. Đồ thị được tạo có thể có đỉnh bậc lớn hơn 3, không thỏa hạn chế đầu vào.
-29. Vét cạn tất cả phép gán Boolean của công thức và tất cả tập k đỉnh của đồ thị, so hai kết quả Boolean.
-30. Chiều "clique ⇒ chọn đúng một literal mỗi mệnh đề" có thể sai.
+14. Different clauses **and** the two literals are not negations of each other.
+15. Pick one true literal from each clause; true literals do not conflict so they form a clique.
+16. There are no edges within the same clause, there are m clauses, and the clique has m vertices.
+17. A complementary pair of literals has no edge by construction.
+18. At most O(m²) vertex pairs; compatibility is checked for each pair.
+19. A list of k vertex IDs; check distinctness and all pairwise edges in O(k²).
+20. Yes; the three literals x1, x2, x1 are all compatible and come from three clauses.
+21. No; the graph has six vertices and zero cross edges, so no 2-clique exists.
+22. Take the complement graph `\overline G`, keeping k.
+23. The vertex complement of an independent set is a vertex cover and vice versa.
+24. It does not follow automatically without an argument; the reverse direction can be proven separately by taking the complement graph again.
+25. Karp produces **one** target instance; Turing can query an oracle multiple times adaptively.
+26. Because outputs differ; one must specify how to convert an optimization/search algorithm into a YES/NO solver.
+27. No; binary representation length is only O(log N).
+28. The constructed graph can have vertices of degree greater than 3, violating the input restriction.
+29. Brute-force all Boolean assignments of the formula and all k-vertex subsets of the graph, comparing the two Boolean results.
+30. The direction “clique ⇒ picking exactly one literal per clause” can fail.
 
 ---
 
-## Tóm tắt cần nhớ
+## Key Summary
 
-**Định nghĩa:** A≤pB nếu tồn tại phép biến đổi f tính được trong thời gian đa thức sao cho:
+**Definition:** A≤pB if there exists a polynomial-time computable transformation f such that:
 
 \[
 \boxed{x\in A\iff f(x)\in B.}
 \]
 
-**Đọc đúng chiều:**
+**Reading the direction right:**
 
 ```text
 A <=p B
 
-Nếu B dễ (thuộc P), thì A dễ.
-Nếu A khó (NP-hard), thì B khó.
+If B is easy (in P), then A is easy.
+If A is hard (NP-hard), then B is hard.
 ```
 
-**Muốn chứng minh B NP-complete:**
+**To prove B is NP-complete:**
 
-1. Chứng minh **B∈NP** bằng chứng chỉ và thuật toán kiểm chứng đa thức.
-2. Chọn A đã biết NP-hard, dựng **A≤pB**.
-3. Chứng minh **YES⇔YES** cả hai chiều và f chạy **thời gian đa thức**.
-4. Kết luận B NP-hard, kết hợp B∈NP để có B NP-complete.
+1. Prove **B∈NP** using a certificate and polynomial-time verification algorithm.
+2. Pick A already known NP-hard, construct **A≤pB**.
+3. Prove **YES⇔YES** in both directions and that f runs in **polynomial time**.
+4. Conclude B is NP-hard, combine with B∈NP to obtain B is NP-complete.
 
-Ví dụ chuẩn:
+Standard example:
 
 \[
 \boxed{
@@ -1628,4 +1627,4 @@ Ví dụ chuẩn:
 }
 \]
 
-**Những điều không được quên:** không đảo mũi tên; không chỉ chứng minh một chiều; không dùng thuật toán giải A bên trong f khi chưa chứng minh đa thức; không gọi NP-hard là NP-complete nếu chưa chỉ ra thuộc NP; không tự khẳng định P≠NP đã được chứng minh; và không nhầm quy giảm many-one với quy giảm Turing.
+**Things never to forget:** never reverse the arrow; never prove only one direction; never invoke an A-solver inside f without proving polynomial time; never call NP-hard NP-complete without showing NP membership; never assert P≠NP as proven; and never confuse many-one reductions with Turing reductions.

@@ -1,629 +1,629 @@
-# Phát triển hiểu biết về yêu cầu qua các vòng phản hồi
+# Evolving Requirements Understanding Through Feedback Loops
 
-Trong một dự án phần mềm, yêu cầu ban đầu thường phản ánh **những gì các bên đang hiểu ở thời điểm trao đổi**, chứ chưa phải toàn bộ sự thật về người dùng, quy tắc nghiệp vụ và khả năng kỹ thuật. Khi sản phẩm bắt đầu được xây dựng và sử dụng, nhóm sẽ phát hiện những tình huống chưa dự đoán được: người dùng hiểu khác với người thiết kế, chính sách nghiệp vụ có ngoại lệ, dữ liệu không đầy đủ, hay một tích hợp vận hành chậm hơn dự kiến.
+In a software project, initial requirements often reflect **what stakeholders understand at the time of discussion**, rather than the full truth about users, business rules, and technical capabilities. Once the product starts being built and used, the team discovers unforeseen situations: users interpret things differently from designers, business policies have exceptions, data is incomplete, or an integration runs slower than expected.
 
-**Yêu cầu thích ứng (adaptive requirements)** là cách tiếp cận coi hiểu biết về yêu cầu như thứ có thể **phát triển dần qua bằng chứng**. Nhóm vẫn cần mục tiêu, thỏa thuận, tiêu chí chấp nhận và khả năng kiểm soát thay đổi; điểm khác biệt là nhóm chủ động kiểm chứng điều chưa biết, cập nhật quyết định và bàn giao giá trị theo từng phần.
+**Adaptive requirements** is an approach that treats requirements understanding as something that can **evolve progressively through evidence**. The team still needs goals, agreements, acceptance criteria, and change control; the difference is that the team proactively validates unknowns, updates decisions, and delivers value incrementally.
 
-Đây là một năng lực quan trọng trong **AGILE_DEVELOPMENT**: phát triển phần mềm thích ứng nhờ phản hồi sớm, giao sản phẩm tăng dần và cải tiến liên tục. User story, Product Backlog, Scrum, Kanban và các thực hành XP giúp chuyển nguyên tắc ấy thành những vòng học hỏi cụ thể.
+This is a core capability in **AGILE_DEVELOPMENT**: adaptive software development through early feedback, incremental product delivery, and continuous improvement. User stories, the Product Backlog, Scrum, Kanban, and XP practices help turn that principle into concrete learning loops.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt **nhu cầu, giả định, giải pháp đề xuất, yêu cầu đã thống nhất** và **bằng chứng**.
-- Thiết kế vòng phản hồi để làm rõ những điểm chưa chắc chắn của yêu cầu.
-- Viết và tinh chỉnh user story, ví dụ nghiệp vụ và tiêu chí chấp nhận theo hiểu biết mới.
-- Điều chỉnh Product Backlog, phạm vi bàn giao và ưu tiên mà vẫn hướng tới mục tiêu sản phẩm.
-- Xác định khi nào nên làm rõ thêm, khi nào nên kiểm chứng bằng một phần mềm hoạt động và khi nào phải xử lý rủi ro trước khi phát hành.
+- Distinguish **needs, assumptions, proposed solutions, agreed requirements**, and **evidence**.
+- Design feedback loops to clarify areas of uncertainty in requirements.
+- Write and refine user stories, business examples, and acceptance criteria based on new understanding.
+- Adjust the Product Backlog, delivery scope, and priorities while staying aligned with product goals.
+- Determine when to clarify further, when to validate with working software, and when to address risks before release.
 
-## 1. Yêu cầu phần mềm không xuất hiện đầy đủ ngay từ đầu
+## 1. Software Requirements Do Not Emerge Fully Formed Up Front
 
-Một câu nói như “khách hàng cần đặt lịch lấy bưu kiện tại nhà” có vẻ rõ ràng nhưng chứa nhiều câu hỏi:
+A statement such as “customers need to schedule home parcel pickup” seems clear, yet contains many open questions:
 
-- Khách chọn **một thời điểm chính xác** hay **một khoảng thời gian**?
-- Khung giờ có được xác nhận ngay không, hay phải chờ nhân viên điều phối?
-- Nếu khu vực không có nhân viên hoặc lưu lượng tăng đột ngột, hệ thống thông báo thế nào?
-- Khi khách sửa địa chỉ, lịch đã chọn có còn hợp lệ không?
-- Khách muốn **đặt lịch nhanh** hay muốn **biết chắc khi nào nhân viên đến**?
+- Does the customer choose **an exact point in time** or **a time window**?
+- Is the time slot confirmed immediately, or must it wait for a dispatcher?
+- If no courier is available in the area or volume surges suddenly, how does the system notify the user?
+- When the customer edits the address, is the previously selected schedule still valid?
+- Do customers want **fast scheduling** or **certainty about when the courier will arrive**?
 
-Viết một tài liệu rất dài trước khi thử với người dùng có thể giúp ghi nhận nhiều quy tắc, nhưng không bảo đảm các giả định về nhu cầu và cách sử dụng là đúng. Ngược lại, bắt tay lập trình khi chưa hiểu những quy tắc ảnh hưởng đến tiền, an toàn hoặc tính nhất quán dữ liệu cũng có thể tạo rủi ro lớn.
+Writing a very long document before testing with users may help capture many rules, but it does not guarantee that assumptions about needs and usage are right. Conversely, starting to code before understanding rules that affect money, safety, or data consistency can also create major risks.
 
-### Những lớp thông tin khác nhau
+### Different Layers of Information
 
-| Lớp | Câu hỏi chính | Ví dụ dịch vụ nhận bưu kiện |
+| Layer | Core Question | Parcel Pickup Service Example |
 | --- | --- | --- |
-| **Vấn đề / nhu cầu** | Người dùng đang cố đạt điều gì và gặp khó khăn gì? | Không muốn chờ cả ngày mà không biết lúc nào có người đến |
-| **Mục tiêu sản phẩm** | Kết quả nào sẽ cho thấy sản phẩm tạo giá trị? | Người gửi chủ động lên lịch và nhận được xác nhận đáng tin cậy |
-| **Giả định** | Điều gì nhóm cho là đúng nhưng chưa kiểm chứng? | Khách muốn chọn khung giờ 30 phút |
-| **Phương án** | Có thể giải quyết vấn đề bằng cách nào? | Chọn khoảng hai giờ, gửi thời gian dự kiến, cho phép đổi lịch |
-| **Quy tắc / ràng buộc** | Hành vi hoặc điều kiện bắt buộc là gì? | Không xác nhận vượt năng lực nhận hàng của khu vực |
-| **Tiêu chí chấp nhận** | Làm sao biết hạng mục hoạt động đúng kỳ vọng? | Khi khung giờ hết chỗ, khách không thể nhận xác nhận cho khung đó |
-| **Bằng chứng** | Điều gì quan sát được ủng hộ hoặc bác bỏ giả định? | Trong buổi thử, khách ưu tiên cam kết thời gian hơn độ chi tiết của khung giờ |
+| **Problem / need** | What is the user trying to achieve and what difficulty do they face? | Not wanting to wait all day without knowing when someone will arrive |
+| **Product goal** | What outcome will show that the product creates value? | Senders proactively schedule pickup and receive reliable confirmation |
+| **Assumption** | What does the team believe is true without having verified it? | Customers want to choose 30-minute time slots |
+| **Option** | How might the problem be solved? | Choose a two-hour window, send estimated arrival time, allow rescheduling |
+| **Rule / constraint** | What behavior or condition is mandatory? | Do not confirm beyond the area's pickup capacity |
+| **Acceptance criterion** | How do we know the item behaves as expected? | When a time slot is full, the customer cannot receive confirmation for that slot |
+| **Evidence** | What observable fact supports or refutes an assumption? | During testing, customers prioritized time commitment over slot granularity |
 
-Phân biệt các lớp giúp tránh sai lầm phổ biến: **coi giải pháp do stakeholder đề xuất là nhu cầu đã được xác minh**. Nếu người vận hành yêu cầu “thêm nút gọi nhân viên”, nhóm cần tìm hiểu vấn đề đằng sau: có thể khách thiếu thông tin trạng thái, không nhất thiết thiếu nút gọi.
+Separating these layers helps avoid a common mistake: **treating a stakeholder-proposed solution as a verified need**. If operations asks to “add a call-courier button,” the team needs to uncover the underlying problem: customers may lack status visibility rather than lacking a call button.
 
-### Thích ứng không đồng nghĩa với thiếu kỷ luật
+### Adaptability Does Not Mean Lack of Discipline
 
-Yêu cầu phát triển dần không có nghĩa là:
+Evolving requirements do not mean:
 
-- Không ghi lại quyết định và ngoại lệ quan trọng.
-- Liên tục thay đổi công việc mà không đánh giá tác động.
-- Bỏ qua chất lượng, bảo mật hoặc quy định bắt buộc.
-- Để một ý kiến đơn lẻ lập tức quyết định hướng sản phẩm.
-- Không có người chịu trách nhiệm về Product Backlog và ưu tiên.
+- Failing to record important decisions and exceptions.
+- Continuously changing work without assessing impact.
+- Ignoring quality, security, or mandatory regulations.
+- Letting a single opinion immediately dictate product direction.
+- Having no one accountable for the Product Backlog and priorities.
 
-**Nguyên tắc:** Chấp nhận rằng hiểu biết có thể thay đổi, đồng thời duy trì khả năng giải thích **vì sao** thay đổi, **dựa trên bằng chứng nào** và **ảnh hưởng đến phạm vi, chi phí, rủi ro ra sao**.
+**Principle:** Accept that understanding can change, while maintaining the ability to explain **why** it changed, **based on what evidence**, and **how it affects scope, cost, and risk**.
 
-## 2. Tư duy thực nghiệm: từ sự chắc chắn giả định đến học hỏi có kiểm chứng
+## 2. Empirical Thinking: From Assumed Certainty to Validated Learning
 
-Nhóm thường gặp ba nhóm thông tin:
+A team typically encounters three categories of information:
 
-1. **Đã biết và có căn cứ:** Ví dụ quy định nghiệp vụ đã được phê duyệt, hoặc API có tài liệu và đã được thử tích hợp.
-2. **Biết mình chưa biết:** Chẳng hạn chưa rõ người dùng chấp nhận thời gian chờ bao lâu hoặc hệ thống có xử lý được hai lượt đặt cuối cùng cùng lúc không.
-3. **Chưa biết mình chưa biết:** Những tình huống chỉ xuất hiện khi người dùng thao tác, khi dữ liệu thực thay đổi hoặc khi hệ thống chạy trong điều kiện đặc biệt.
+1. **Known and grounded:** For example, an approved business rule, or a documented API whose integration has already been tested.
+2. **Known unknowns:** For example, not yet knowing how long users tolerate waiting or whether the system handles two simultaneous bookings for the last slot.
+3. **Unknown unknowns:** Situations that only surface when users interact with the system, real data shifts, or the system runs under unusual conditions.
 
-Không thể loại bỏ mọi bất định trước khi bắt đầu. Mục tiêu là **đưa bất định quan trọng ra ánh sáng sớm**, kiểm chứng với chi phí hợp lý và tránh đầu tư nhiều công việc phụ thuộc vào một giả định chưa đáng tin.
+It is impossible to eliminate every uncertainty before starting. The goal is to **bring critical uncertainties to light early**, validate them at reasonable cost, and avoid investing heavily in work that depends on an unreliable assumption.
 
-### Phân loại điều chưa biết trước khi quyết định
+### Categorizing Unknowns Before Deciding
 
-| Loại bất định | Ví dụ | Phản hồi có ích |
+| Type of Uncertainty | Example | Useful Feedback |
 | --- | --- | --- |
-| **Giá trị** | Người gửi có thật sự cần chọn giờ chính xác không? | Phỏng vấn theo tình huống, quan sát thao tác, đo hành vi |
-| **Khả dụng** | Người dùng có phân biệt “yêu cầu đã gửi” và “lịch đã xác nhận”? | Bản mẫu có thể thử, kiểm thử khả dụng |
-| **Nghiệp vụ** | Có thể hủy hoặc đổi lịch khi nhân viên đã nhận tuyến không? | Trao đổi với người có quyền quyết định chính sách, ví dụ ngoại lệ |
-| **Kỹ thuật** | Hệ thống có chống được đặt vượt năng lực xử lý? | Thử nghiệm tích hợp, kiểm thử cạnh tranh đồng thời |
-| **Vận hành** | Thời gian lấy hàng dự kiến có đáng tin khi trời mưa hoặc giao thông chậm? | Dữ liệu thực, quan sát độ trễ, thông tin điều phối |
-| **Phối hợp** | Quyết định về ngoại lệ mất bao lâu? | Theo dõi thời gian chờ, công việc bị chặn và đầu mối chịu trách nhiệm |
+| **Value** | Do senders really need to pick an exact time? | Contextual interviews, task observation, behavioral measurement |
+| **Usability** | Can users distinguish “request submitted” from “schedule confirmed”? | Testable prototype, usability testing |
+| **Business** | Can a pickup be canceled or rescheduled once a courier has accepted the route? | Discussion with policy decision-makers, exception examples |
+| **Technical** | Can the system prevent overbooking capacity? | Integration experiments, concurrency testing |
+| **Operational** | Is the estimated pickup time reliable during rain or heavy traffic? | Production data, latency observation, dispatch insights |
+| **Coordination** | How long do exception decisions take? | Tracking wait times, blocked work, and decision owners |
 
-Thường nên kiểm chứng trước những giả định **vừa có tác động lớn vừa thiếu bằng chứng**, nhất là khi kết quả có thể làm thay đổi cả giải pháp. Ví dụ, trước khi xây bộ chọn thời gian chính xác từng phút, nhóm nên tìm hiểu liệu khách thực sự cần độ chính xác ấy hay chỉ muốn một khoảng hẹn đáng tin.
+It is usually best to validate assumptions first that are **both high-impact and low-evidence**, especially when the outcome could change the entire solution. For example, before building a minute-by-minute time picker, the team should investigate whether customers actually need that precision or just want a dependable appointment window.
 
-## 3. Vòng phản hồi làm thay đổi hiểu biết về yêu cầu như thế nào?
+## 3. How Feedback Loops Change Requirements Understanding
 
-Một vòng học hỏi hữu ích cần có **câu hỏi rõ**, **phép kiểm chứng phù hợp**, **bằng chứng có ngữ cảnh** và **quyết định tiếp theo**.
+A useful learning loop requires **a clear question**, **an appropriate validation test**, **contextualized evidence**, and **a next decision**.
 
 ~~~mermaid
 flowchart TD
-    A["Hiểu vấn đề và mục tiêu"] --> B["Nêu giả định chưa chắc chắn"]
-    B --> C["Chọn phép kiểm chứng nhỏ"]
-    C --> D["Tạo bản mẫu / Increment / phép thử"]
-    D --> E["Quan sát và thu thập bằng chứng"]
-    E --> F{"Bằng chứng nói gì?"}
-    F -->|"Ủng hộ"| G["Làm rõ hoặc mở rộng yêu cầu"]
-    F -->|"Bác bỏ"| H["Đổi hướng giải pháp / ưu tiên"]
-    F -->|"Chưa đủ"| I["Thiết kế lần kiểm chứng tiếp"]
-    G --> J["Cập nhật backlog và quyết định"]
+    A["Understand problem and goal"] --> B["State uncertain assumption"]
+    B --> C["Choose a small validation test"]
+    C --> D["Build prototype / Increment / experiment"]
+    D --> E["Observe and gather evidence"]
+    E --> F{"What does the evidence say?"}
+    F -->|"Supports"| G["Clarify or expand requirements"]
+    F -->|"Refutes"| H["Pivot solution / priority"]
+    F -->|"Insufficient"| I["Design next validation"]
+    G --> J["Update backlog and decisions"]
     H --> J
     I --> C
     J --> A
 ~~~
 
-Vòng này có thể kéo dài vài giờ với một bài kiểm thử logic, vài ngày với bản mẫu, hoặc nhiều tuần với kết quả sử dụng cần quan sát theo chu kỳ. **Rút ngắn vòng phản hồi** nghĩa là giảm thời gian chờ không cần thiết để học điều quan trọng, không ép mọi quyết định dựa trên một mẫu quá nhỏ.
+This loop may last a few hours for a logic test, a few days for a prototype, or several weeks for usage outcomes that require periodic observation. **Shortening the feedback loop** means reducing unnecessary waiting time to learn what matters, not forcing every decision from too small a sample.
 
-### Năm bước để đóng một vòng học hỏi
+### Five Steps to Close a Learning Loop
 
-**Bước 1 — Ghi giả định dưới dạng có thể kiểm chứng.**
+**Step 1 — Write the assumption in a testable form.**
 
-Thay vì “cần làm giao diện chọn giờ đẹp hơn”, hãy viết:
+Instead of “we need to make the time picker UI look better,” write:
 
-> Chúng tôi tin rằng người gửi bưu kiện bỏ dở yêu cầu vì họ không biết liệu khung giờ chọn có được xác nhận. Nếu trạng thái xác nhận được làm rõ, người gửi sẽ hoàn tất yêu cầu với ít lần phải liên hệ hỗ trợ hơn.
+> We believe parcel senders abandon requests because they do not know whether their chosen time slot is confirmed. If confirmation status is made clear, senders will complete requests with fewer support contacts.
 
-Giả thuyết cần gắn với một nhóm người dùng và tình huống cụ thể. Không nhất thiết dùng ngôn ngữ nghiên cứu quá trang trọng, nhưng phải biết điều gì có thể làm nhóm đổi ý.
+A hypothesis should be tied to a specific user group and situation. It does not need overly formal research phrasing, but the team must know what would change its mind.
 
-**Bước 2 — Chọn phép kiểm chứng nhỏ nhất trả lời được câu hỏi.**
+**Step 2 — Choose the smallest validation that answers the question.**
 
-Nếu cần biết người dùng có hiểu trạng thái không, một bản mẫu có thể thử là đủ cho vòng đầu tiên. Nếu cần xác nhận không đặt vượt năng lực xử lý, phải có kiểm thử kỹ thuật và dữ liệu phù hợp. Không nên dùng phỏng vấn để “chứng minh” hệ thống an toàn dưới tải, hoặc dùng unit test để “chứng minh” người dùng thấy tính năng hữu ích.
+If the team needs to know whether users understand the status, a testable prototype is enough for the first loop. If it needs to verify that capacity cannot be overbooked, technical testing and appropriate data are required. Interviews should not be used to “prove” the system is safe under load, nor unit tests to “prove” users find a feature useful.
 
-**Bước 3 — Thu thập phản hồi.**
+**Step 3 — Collect feedback.**
 
-Khi quan sát, ghi cả kết quả lẫn bối cảnh: nhóm người được thử, tác vụ giao cho họ, thiết bị, thời điểm, lỗi kỹ thuật hoặc điều kiện tác động. Dữ liệu định tính giúp hiểu **vì sao**, còn số liệu định lượng giúp thấy **mức độ và xu hướng**.
+When observing, record both outcomes and context: who participated, what task they were given, device, timing, technical errors, or influencing conditions. Qualitative data helps explain **why**, while quantitative metrics reveal **scale and trends**.
 
-**Bước 4 — Diễn giải và quyết định.**
+**Step 4 — Interpret and decide.**
 
-Một người dùng không hiểu chữ “đã tiếp nhận” có thể là dấu hiệu cần sửa thông điệp; chưa đủ kết luận toàn bộ quy trình đặt lịch sai. Nhóm có thể quyết định giữ hướng đi, chỉnh thiết kế, mở rộng phép thử hoặc dừng một giả thuyết, kèm mức độ tin cậy.
+One user failing to understand the phrase “received” may signal a copy issue; it is not enough to conclude the entire scheduling flow is broken. The team can decide to stay the course, adjust the design, expand the experiment, or drop a hypothesis, along with a confidence level.
 
-**Bước 5 — Cập nhật những gì nhóm sẽ làm tiếp.**
+**Step 5 — Update what the team will do next.**
 
-Phản hồi có ích khi làm thay đổi user story, tiêu chí chấp nhận, Product Backlog, mức ưu tiên hoặc kế hoạch kiểm chứng. Một cuộc demo có nhiều ý kiến nhưng không có quyết định tiếp theo chỉ là **đầu vào**, chưa phải vòng học hỏi khép kín.
+Feedback is useful when it updates user stories, acceptance criteria, the Product Backlog, priorities, or the verification plan. A demo full of opinions without follow-up decisions is merely **input**, not a closed learning loop.
 
-## 4. Thu thập phản hồi từ đúng nguồn
+## 4. Gathering Feedback from the Right Sources
 
-Không có một nguồn phản hồi duy nhất cho mọi loại yêu cầu. Ba lớp thường xuyên bổ sung cho nhau:
+No single feedback source covers all requirement types. Three layers regularly complement one another:
 
-| Nguồn | Nhận được điều gì? | Có thể dùng cách nào? | Không nên kết luận điều gì chỉ từ nguồn này? |
+| Source | What Do You Learn? | How Can It Be Collected? | What Should You Not Conclude from This Source Alone? |
 | --- | --- | --- | --- |
-| **Người dùng và nghiệp vụ** | Nhu cầu, quy tắc, trải nghiệm, điểm vướng | Quan sát tác vụ, phỏng vấn, trao đổi với chuyên gia nghiệp vụ, thử bản mẫu | Hệ thống chắc chắn đáp ứng tải hoặc chống được lỗi kỹ thuật |
-| **Phần mềm đang phát triển** | Hành vi thực thi có đúng ví dụ và tương thích không? | Unit test, integration test, acceptance test, code review, CI | Tính năng chắc chắn tạo ra giá trị cho người dùng |
-| **Hệ thống vận hành và hỗ trợ** | Điều gì xảy ra khi dùng thực tế, dưới dữ liệu và lưu lượng thật? | Metric, log, trace, ticket hỗ trợ, phát hành giới hạn | Một sự cố đơn lẻ là nguyên nhân của mọi vấn đề người dùng |
+| **Users and business** | Needs, rules, experience, friction points | Task observation, interviews, domain expert discussions, prototype testing | That the system will definitely handle load or resist technical failures |
+| **Software under development** | Does execution behavior match examples and remain compatible? | Unit tests, integration tests, acceptance tests, code review, CI | That the feature definitely creates value for users |
+| **Production and support systems** | What happens in real usage under real data and traffic? | Metrics, logs, traces, support tickets, limited rollouts | That a single incident is the root cause of all user problems |
 
-### Phỏng vấn: tìm hiểu tình huống, không chỉ hỏi giải pháp mong muốn
+### Interviews: Explore Real Situations, Not Just Desired Solutions
 
-Câu hỏi “Bạn có muốn thêm nút đổi lịch không?” thường dẫn đến câu trả lời thuận chiều. Thay vào đó:
+Asking “Do you want a reschedule button?” often prompts an agreeable yes. Instead ask:
 
-- “Lần gần nhất bạn muốn đổi lịch nhận hàng là khi nào?”
-- “Khi đó bạn đã làm gì? Bước nào mất thời gian nhất?”
-- “Bạn biết việc đổi lịch thành công bằng cách nào?”
-- “Nếu không đổi được, hậu quả thực tế là gì?”
+- “When was the last time you wanted to change a pickup schedule?”
+- “What did you do then? Which step took the most time?”
+- “How did you know rescheduling succeeded?”
+- “If you could not reschedule, what was the real-world consequence?”
 
-Những câu hỏi dựa trên trải nghiệm đã xảy ra thường giúp khám phá vấn đề và ràng buộc tốt hơn việc yêu cầu người dùng tự thiết kế sản phẩm. Vẫn cần kiểm chứng kết luận qua các nhóm và bối cảnh khác nhau.
+Questions grounded in past experience uncover problems and constraints better than asking users to design the product themselves. Findings still need validation across different groups and contexts.
 
-### Bản mẫu: làm lộ cách hiểu sai trước khi lập trình sâu
+### Prototypes: Surface Misunderstandings Before Deep Coding
 
-Một bản mẫu cho phép người dùng thử nhiệm vụ như:
+A prototype lets users try a task such as:
 
-> “Bạn đã chọn khoảng 14:00–16:00. Hãy chỉ ra khi nào bạn biết chắc nhân viên sẽ đến và bạn có thể làm gì nếu cần đổi lịch.”
+> “You selected the 14:00–16:00 window. Show when you know for sure the courier will arrive and what you can do if you need to reschedule.”
 
-Người quan sát không nên hướng dẫn ngay khi người thử bị vướng, vì điều đó che đi khó khăn thực tế. Ghi lại nơi họ dừng, câu chữ họ hiểu khác và mục tiêu họ không hoàn thành.
+The observer should not guide the user immediately when they get stuck, as that hides real friction. Record where they pause, wording they misinterpret, and goals they fail to complete.
 
-### Kiểm thử: biến quyết định nghiệp vụ thành hành vi có thể kiểm chứng
+### Testing: Turn Business Decisions into Verifiable Behavior
 
-Khi quy tắc nghiệp vụ được làm rõ, người phát triển và kiểm thử có thể đưa ví dụ thành bài kiểm thử. Việc này phát hiện cách hiểu khác nhau ngay trong quá trình xây dựng, đặc biệt ở tình huống biên như hai khách cùng chọn chỗ cuối cùng.
+Once business rules are clarified, developers and testers can turn examples into tests. This exposes differing interpretations right during construction, especially at edge cases such as two customers picking the last available slot simultaneously.
 
-### Phát hành giới hạn: phát hiện điều chưa thấy trước đó
+### Limited Rollout: Discover What Was Previously Unseen
 
-Sau khi đạt tiêu chuẩn chất lượng cần thiết, nhóm có thể đưa một khả năng đến nhóm người dùng phù hợp, quan sát kết quả, lỗi, phản hồi hỗ trợ và mức tải. Đó là bước kiểm chứng các giả định mà bản mẫu hoặc môi trường kiểm thử chưa trả lời được. Cần có điều kiện mở rộng hoặc dừng và cách giảm tác động nếu phát sinh vấn đề.
+After meeting required quality standards, the team can release a capability to an appropriate user segment and observe outcomes, errors, support feedback, and load. This validates assumptions that prototypes or test environments could not answer. Clear criteria for expanding or stopping, plus impact mitigation if issues arise, are required.
 
-## 5. Ví dụ xuyên suốt: yêu cầu “đặt lịch nhận bưu kiện tại nhà”
+## 5. End-to-End Example: “Schedule Home Parcel Pickup”
 
-Đây là **tình huống giả định phục vụ học tập**, với quy tắc và số liệu minh họa. Không coi những quy tắc dưới đây là chính sách của một doanh nghiệp cụ thể.
+This is a **hypothetical scenario for learning purposes**, with illustrative rules and numbers. Do not treat these rules as the policy of any specific business.
 
-### 5.1. Đầu vào ban đầu: một đề xuất tưởng như đã rõ
+### 5.1. Initial Input: A Seemingly Clear Proposal
 
-Stakeholder nói:
+A stakeholder says:
 
-> “Khách phải được chọn chính xác giờ nhân viên tới lấy bưu kiện. Hãy xây bộ chọn thời gian từng 15 phút.”
+> “Customers must be able to pick the exact time the courier arrives to collect the parcel. Build a 15-minute time picker.”
 
-Nếu nhóm lập trình ngay, họ có thể mất nhiều công tạo bộ chọn giờ, tích hợp lịch nhân viên và xử lý giữ chỗ. Trước đó cần hỏi: **Vì sao khách cần chính xác từng 15 phút?**
+If the team codes right away, they may spend significant effort building a time picker, integrating courier calendars, and handling slot reservations. First, ask: **Why do customers need 15-minute precision?**
 
-Người phụ trách sản phẩm tìm hiểu một số trường hợp hỗ trợ. Khách nói họ thường phải đợi cả buổi và không biết yêu cầu có được xác nhận chưa. Đây là bằng chứng ban đầu cho một **nhu cầu khác**: khả năng dự đoán và tin cậy, chưa chắc là độ chính xác 15 phút.
+The product lead reviews several support cases. Customers say they often have to wait half a day without knowing whether their request was confirmed. This is initial evidence of a **different need**: predictability and trust, not necessarily 15-minute precision.
 
-Nhóm ghi:
+The team records:
 
-| Nội dung | Ghi nhận sau trao đổi đầu tiên |
+| Item | Notes After Initial Discussion |
 | --- | --- |
-| Vấn đề | Người gửi không biết khoảng thời gian nhân viên sẽ đến và trạng thái xác nhận |
-| Giả định A | Khoảng hẹn hai giờ đáng tin có thể tốt hơn một thời điểm chính xác nhưng thường bị trễ |
-| Giả định B | Tách “đã gửi yêu cầu” và “đã xác nhận lịch” sẽ giảm nhầm lẫn |
-| Rủi ro lớn | Xác nhận vượt năng lực nhận hàng khiến cả lịch và kỳ vọng người dùng sai |
-| Chưa rõ | Khả năng giữ chỗ, chính sách đổi/hủy, thời hạn xác nhận, dữ liệu năng lực khu vực |
+| Problem | Senders do not know the arrival time window or confirmation status |
+| Assumption A | A reliable two-hour window may be better than an exact time that is often late |
+| Assumption B | Separating “request submitted” and “schedule confirmed” will reduce confusion |
+| Major risk | Confirming beyond pickup capacity breaks both schedules and user expectations |
+| Unknowns | Reservation capability, reschedule/cancel policy, confirmation SLA, area capacity data |
 
-### 5.2. Vòng phản hồi thứ nhất: kiểm chứng vấn đề và trải nghiệm
+### 5.2. First Feedback Loop: Validating the Problem and Experience
 
-Nhóm dựng bản mẫu gồm:
+The team builds a prototype containing:
 
-- Danh sách các **khoảng giờ có thể yêu cầu**.
-- Trạng thái **“Đang chờ xác nhận”** sau khi gửi.
-- Trạng thái **“Đã xác nhận: 14:00–16:00”** khi có xác nhận hợp lệ.
-- Hướng dẫn rõ nếu lịch chưa thể xác nhận.
+- A list of **requestable time windows**.
+- A **“Pending confirmation”** status after submission.
+- A **“Confirmed: 14:00–16:00”** status once validly confirmed.
+- Clear guidance if the schedule cannot yet be confirmed.
 
-Người dùng thử tác vụ đặt lịch. Nhóm quan sát thấy có người tưởng nút “Gửi yêu cầu” đồng nghĩa với lịch đã chắc chắn; người khác muốn biết việc đổi lịch ảnh hưởng thế nào đến thời điểm nhân viên đến.
+Users try the scheduling task. The team observes that some users think the “Submit request” button means the schedule is already guaranteed; others want to know how rescheduling affects courier arrival time.
 
-**Điều mới học:** Cần phân biệt rõ các trạng thái và giải thích mức độ cam kết. Nhóm sửa câu chữ và ưu tiên tìm hiểu **quy tắc xác nhận** thay vì chỉ thêm tùy chọn giờ chi tiết.
+**New learning:** Statuses must be clearly distinguished and the level of commitment explained. The team revises the wording and prioritizes clarifying **confirmation rules** rather than simply adding finer time options.
 
-Không cần giả định toàn bộ người dùng đều có hành vi giống nhóm thử. Nếu mẫu nhỏ hoặc chỉ gồm người quen với công nghệ, nhóm phải ghi rõ giới hạn và tiếp tục quan sát ở đối tượng phù hợp.
+Do not assume all users behave like the test group. If the sample is small or consists only of tech-savvy users, the team must document that limitation and continue observing appropriate segments.
 
-### 5.3. Vòng phản hồi thứ hai: làm rõ quy tắc nghiệp vụ và kỹ thuật
+### 5.3. Second Feedback Loop: Clarifying Business and Technical Rules
 
-Người điều phối cho biết một khu vực có **năng lực hữu hạn trong mỗi khoảng giờ**. Để có bài kiểm chứng cụ thể, nhóm thống nhất quy tắc ví dụ:
+The dispatcher explains that an area has **finite capacity per time window**. To create concrete verification checks, the team agrees on illustrative rules:
 
-1. Một khung giờ ở khu vực A nhận tối đa **3 đơn đã xác nhận**.
-2. Nếu đã đủ 3 đơn, khách tiếp theo không được nhận xác nhận cho khung đó.
-3. “Đã gửi yêu cầu” **khác** “Đã xác nhận”; chỉ hiển thị xác nhận sau khi hệ thống giữ được năng lực xử lý.
-4. Nếu hai yêu cầu cùng đến khi chỉ còn một chỗ, tối đa **một yêu cầu** được xác nhận.
-5. Khi lỗi xảy ra, khách thấy trạng thái phù hợp và có thể thử lại theo hướng dẫn, không tự nhận lịch thành công.
+1. A time slot in Area A accepts at most **3 confirmed orders**.
+2. Once 3 orders are reached, subsequent customers cannot receive confirmation for that slot.
+3. “Request submitted” is **different from** “Confirmed”; confirmation is shown only after the system reserves processing capacity.
+4. If two requests arrive simultaneously when only one spot remains, at most **one request** is confirmed.
+5. When an error occurs, the customer sees an appropriate status and can retry as guided, rather than falsely appearing scheduled.
 
-Đây là quy tắc minh họa được **cùng nghiệp vụ quyết định**. Những vấn đề như thời hạn giữ chỗ, đổi địa chỉ, hủy sau khi nhân viên nhận tuyến và dữ liệu sai lệch phải được đánh dấu cần làm rõ; không nên để lập trình viên âm thầm tự chọn chính sách.
+These are illustrative rules **decided together with the business**. Questions such as reservation expiration, address changes, cancellation after route assignment, and stale data must be flagged for clarification; developers should not silently pick policies on their own.
 
-Nhóm tạo kiểm thử tích hợp cho tình huống hai yêu cầu đồng thời. Nếu cơ chế chỉ đọc “còn chỗ” rồi ghi nhận độc lập, cả hai có thể cùng được xác nhận, vượt giới hạn. Phản hồi kỹ thuật dẫn đến yêu cầu bổ sung về **tính nhất quán khi xác nhận**, đồng thời ảnh hưởng tới thông điệp trên giao diện.
+The team creates an integration test for two concurrent requests. If the mechanism simply reads “slot available” and writes independently, both could be confirmed, exceeding capacity. Technical feedback leads to an added requirement on **confirmation consistency**, which also affects UI messaging.
 
-### 5.4. Vòng phản hồi thứ ba: kiểm chứng khi vận hành
+### 5.4. Third Feedback Loop: Validating in Operations
 
-Sau khi Increment đáp ứng Definition of Done, nhóm mở tính năng cho một khu vực thử nghiệm có thể giám sát. Họ quan sát:
+Once the Increment meets the Definition of Done, the team enables the feature for a monitored pilot area. They observe:
 
-- Tỷ lệ yêu cầu được xác nhận hợp lệ.
-- Tỷ lệ người dùng nhận biết đúng trạng thái yêu cầu.
-- Khoảng thời gian từ khi gửi yêu cầu đến khi có kết quả.
-- Số yêu cầu xác nhận thất bại và nguyên nhân.
-- Số liên hệ hỗ trợ về lịch chưa rõ ràng, tính trên số yêu cầu liên quan.
+- Rate of validly confirmed requests.
+- Rate of users accurately recognizing request status.
+- Time from submitting a request to receiving a result.
+- Number of failed confirmation requests and their causes.
+- Number of support contacts about unclear schedules per related requests.
 
-Giả sử dữ liệu chỉ ra nhiều yêu cầu được xác nhận đúng nhưng thường xuyên trễ hẹn ở giờ cao điểm. **Điều mới học không còn nằm chủ yếu ở giao diện**, mà ở năng lực điều phối và độ đáng tin của khung giờ. Product Owner cùng nhóm vận hành có thể ưu tiên điều chỉnh cách phân bổ năng lực hoặc cách hứa thời gian, trước khi thêm tính năng chọn giờ chính xác hơn.
+Suppose data shows many requests are confirmed properly, yet pickups frequently run late during peak hours. **The new learning is no longer primarily about the UI**, but about dispatch capacity and time-window reliability. The Product Owner and operations team can prioritize adjusting capacity allocation or scheduling promises before adding finer-grained time selection.
 
-### 5.5. Chuỗi yêu cầu thay đổi vì điều gì?
+### 5.5. Why Did the Chain of Requirements Change?
 
-| Thời điểm | Nhận thức / yêu cầu | Nguồn bằng chứng | Quyết định |
+| Stage | Understanding / Requirement | Source of Evidence | Decision |
 | --- | --- | --- | --- |
-| Ban đầu | “Cho khách chọn từng 15 phút” | Đề xuất từ stakeholder | Kiểm chứng nhu cầu phía sau |
-| Sau phỏng vấn và bản mẫu | Khách cần khoảng hẹn đáng tin, trạng thái rõ | Quan sát tác vụ và phản hồi người dùng | Ưu tiên khoảng giờ và xác nhận |
-| Sau kiểm thử kỹ thuật | Phải ngăn xác nhận vượt năng lực khi có yêu cầu đồng thời | Kiểm thử tích hợp, phân tích rủi ro | Bổ sung quy tắc nhất quán và tiêu chí chấp nhận |
-| Sau phát hành giới hạn | Chậm lấy hàng ở giờ cao điểm làm giảm niềm tin | Dữ liệu vận hành và hỗ trợ | Điều chỉnh quy tắc phân bổ năng lực và cách hứa lịch |
+| Initial | “Let customers pick 15-minute slots” | Stakeholder proposal | Validate the underlying need |
+| After interviews & prototype | Customers need reliable windows and clear status | Task observation and user feedback | Prioritize windows and confirmation |
+| After technical testing | Must prevent overbooking under concurrent requests | Integration tests, risk analysis | Add consistency rules and acceptance criteria |
+| After limited rollout | Peak-hour pickup delays erode trust | Operational and support data | Adjust capacity allocation rules and scheduling promises |
 
-Nhóm không nhất thiết “đổi mục tiêu liên tục”. **Mục tiêu giá trị vẫn là người gửi chủ động hẹn và tin được lịch**, trong khi hiểu biết về cách đạt mục tiêu trở nên chính xác hơn qua từng vòng.
+The team is not necessarily “changing goals constantly.” **The value goal remains enabling senders to schedule proactively and trust the schedule**, while understanding of how to achieve it becomes more accurate with each loop.
 
-## 6. Từ phản hồi đến user story có thể bàn giao
+## 6. From Feedback to Deliverable User Stories
 
-Trong Agile, user story có thể dùng làm **đầu mối cuộc hội thoại về giá trị**. Một mẫu thường gặp:
+In Agile, a user story can serve as a **conversation anchor about value**. A common template is:
 
-> Là **[vai trò]**, tôi muốn **[khả năng]**, để **[giá trị hoặc mục tiêu]**.
+> As a **[role]**, I want **[capability]**, so that **[value or goal]**.
 
-Với ví dụ nhận bưu kiện:
+For the parcel pickup example:
 
-> Là người gửi bưu kiện, tôi muốn biết yêu cầu lấy hàng của mình **đang chờ hay đã được xác nhận cho khoảng giờ nào**, để chủ động sắp xếp thời gian và tránh gửi yêu cầu trùng.
+> As a parcel sender, I want to know whether my pickup request is **pending or confirmed for a specific time window**, so that I can plan my schedule and avoid submitting duplicate requests.
 
-User story này có ý nghĩa hơn hạng mục “Tạo API status”, vì nó chỉ ra **người được hưởng lợi** và **điều cần làm được**. Dù vậy, story chưa đủ để triển khai an toàn. Cần trao đổi quy tắc và ví dụ chấp nhận.
+This user story is more meaningful than “Create status API,” because it identifies **who benefits** and **what becomes possible**. Even so, the story alone is not enough to implement safely. Rules and acceptance examples still need discussion.
 
-### 6.1. Ba chữ C: Card, Conversation, Confirmation
+### 6.1. The Three Cs: Card, Conversation, Confirmation
 
-Một mô hình phổ biến để hiểu user story là:
+A common model for understanding user stories is:
 
-- **Card:** Mô tả ngắn gọn nhu cầu, đủ để gợi nhớ và ưu tiên.
-- **Conversation:** Những cuộc trao đổi thường xuyên để khám phá quy tắc, tình huống và đánh đổi.
-- **Confirmation:** Các ví dụ hoặc tiêu chí chấp nhận giúp xác nhận cách hiểu chung.
+- **Card:** A concise description of the need, enough to serve as a reminder and support prioritization.
+- **Conversation:** Ongoing discussions to uncover rules, scenarios, and trade-offs.
+- **Confirmation:** Examples or acceptance criteria that confirm shared understanding.
 
-User story không phải một bản hợp đồng có thể hoàn thiện chỉ bằng điền đúng biểu mẫu. Khi bằng chứng mới làm thay đổi hiểu biết, nhóm cập nhật cả **cuộc hội thoại đã chốt thành quyết định** và **ví dụ kiểm chứng**.
+A user story is not a contract completed simply by filling out a template. When new evidence changes understanding, the team updates both the **decisions reached through conversation** and the **verification examples**.
 
-### 6.2. Viết tiêu chí chấp nhận theo hành vi quan sát được
+### 6.2. Writing Acceptance Criteria as Observable Behavior
 
-Một bộ tiêu chí chấp nhận minh họa cho story trên:
+An illustrative set of acceptance criteria for the story above:
 
-1. Sau khi gửi yêu cầu hợp lệ nhưng chưa có xác nhận, người dùng nhìn thấy **“Đang chờ xác nhận”**, không thấy thông báo chắc chắn có lịch.
-2. Khi hệ thống xác nhận được năng lực xử lý, người dùng thấy **khoảng giờ, ngày, khu vực và mã yêu cầu**.
-3. Nếu không thể xác nhận vì khung giờ đã đầy, người dùng nhận lý do dễ hiểu và có thể chọn khoảng giờ còn phù hợp.
-4. Với hai yêu cầu đồng thời tranh cùng chỗ cuối cùng, hệ thống không xác nhận cả hai khi năng lực chỉ còn một chỗ.
-5. Nếu truy vấn trạng thái thất bại tạm thời, giao diện không tự hiển thị “Đã xác nhận”; thông báo cho người dùng cách kiểm tra lại.
+1. After submitting a valid request before confirmation arrives, the user sees **“Pending confirmation”**, not a message guaranteeing a schedule.
+2. When the system confirms available capacity, the user sees the **time window, date, area, and request ID**.
+3. If confirmation is not possible because the slot is full, the user receives an understandable reason and can select another available window.
+4. For two concurrent requests competing for the last spot, the system does not confirm both when only one spot remains.
+5. If status lookup temporarily fails, the UI does not default to showing “Confirmed”; it informs the user how to check again.
 
-Cần thống nhất thêm những ràng buộc liên quan đến dữ liệu cá nhân, bảo mật và khả năng truy cập theo bối cảnh thực tế. Tiêu chí chấp nhận thường gắn với **một hạng mục**, còn **Definition of Done** là mô tả chính thức của tiêu chuẩn chất lượng cần đáp ứng để một Increment được coi là hoàn thành. Hai khái niệm bổ sung cho nhau.
+Constraints related to personal data, security, and accessibility must also be agreed upon for the real context. Acceptance criteria typically apply to **a single item**, whereas the **Definition of Done** is a formal description of the quality standards an Increment must meet to be considered complete. The two concepts complement each other.
 
-### 6.3. Ví dụ Given–When–Then làm lộ bất đồng
+### 6.3. Given–When–Then Examples Expose Disagreements
 
 ~~~gherkin
-Tính năng: Xác nhận khung giờ nhận bưu kiện
+Feature: Parcel pickup slot confirmation
 
-  Kịch bản: Yêu cầu được xác nhận khi còn năng lực
-    Cho khung giờ 14:00-16:00 ở khu vực A còn 1 chỗ
-    Và người gửi cung cấp địa chỉ hợp lệ trong khu vực A
-    Khi người gửi yêu cầu khung giờ đó
-    Và hệ thống giữ chỗ thành công theo quy tắc nghiệp vụ
-    Thì yêu cầu hiển thị trạng thái "Đã xác nhận"
-    Và thông tin xác nhận ghi rõ ngày, khung giờ và mã yêu cầu
+  Scenario: Request confirmed when capacity is available
+    Given the 14:00-16:00 slot in Area A has 1 spot remaining
+    And the sender provides a valid address in Area A
+    When the sender requests that slot
+    And the system successfully reserves capacity per business rules
+    Then the request displays status "Confirmed"
+    And confirmation details show the date, time window, and request ID
 
-  Kịch bản: Khung giờ đã đầy
-    Cho khung giờ 14:00-16:00 ở khu vực A không còn chỗ
-    Khi người gửi yêu cầu khung giờ đó
-    Thì hệ thống không xác nhận lịch cho khung giờ đó
-    Và người gửi được hướng dẫn chọn khung giờ khác
+  Scenario: Time slot is full
+    Given the 14:00-16:00 slot in Area A has no spots remaining
+    When the sender requests that slot
+    Then the system does not confirm a schedule for that slot
+    And the sender is guided to choose another time window
 
-  Kịch bản: Chưa có kết quả xác nhận
-    Cho một yêu cầu đã gửi nhưng chưa có kết quả giữ chỗ
-    Khi người gửi mở trang theo dõi
-    Thì hệ thống hiển thị trạng thái "Đang chờ xác nhận"
-    Và không hiển thị lịch đã được xác nhận
+  Scenario: Confirmation result not yet available
+    Given a submitted request with no reservation result yet
+    When the sender opens the tracking page
+    Then the system displays status "Pending confirmation"
+    And does not display a confirmed schedule
 ~~~
 
-Nhóm kiểm thử cần thêm trường hợp **hai yêu cầu cạnh tranh cùng lúc**, bản tin xác nhận trễ hoặc lặp, và thử lại sau khi mạng gián đoạn. Một số kịch bản phụ thuộc cách tổ chức giao dịch và tích hợp thực tế, nên không thể chỉ từ các dòng Gherkin suy ra hệ thống đã bảo đảm tính nhất quán.
+The testing team needs to add cases for **two concurrent competing requests**, delayed or duplicate confirmation messages, and retries after network interruptions. Some scenarios depend on actual transaction design and integration, so Gherkin lines alone do not prove the system guarantees consistency.
 
-### 6.4. Câu hỏi nào chưa cần chốt ngay?
+### 6.4. Which Questions Do Not Need Immediate Lock-In?
 
-Nhóm có thể chưa cần xây chức năng đổi lịch trong lát cắt đầu tiên, nhưng vẫn phải ghi nhận các phụ thuộc hoặc ràng buộc ảnh hưởng trực tiếp. Ví dụ, nếu hệ thống chưa cho đổi lịch, giao diện phải nói rõ giới hạn; không được tự tạo ấn tượng chức năng đã có.
+The team may not need to build rescheduling in the first slice, yet must still capture dependencies or constraints with direct impact. For example, if the system does not yet support rescheduling, the UI must state that limitation clearly; it must never give the impression the capability exists.
 
-**Làm rõ vừa đủ** nghĩa là đủ hiểu để xây một phần giá trị **an toàn, có thể kiểm chứng**, đồng thời giữ chỗ cho điều cần học ở vòng sau. Đây không phải lý do bỏ qua các trường hợp biên có thể gây hỏng dữ liệu, vi phạm chính sách hoặc làm người dùng chịu rủi ro.
+**Just-enough clarification** means understanding enough to build a slice of value that is **safe and verifiable**, while leaving room for what must be learned in the next loop. It is not an excuse to skip edge cases that could corrupt data, violate policy, or expose users to risk.
 
-## 7. Refinement: điều chỉnh Product Backlog bằng điều vừa học
+## 7. Refinement: Adjusting the Product Backlog with What Was Learned
 
-**Product Backlog refinement** là hoạt động liên tục chia nhỏ và làm rõ các Product Backlog Item. Nhóm có thể bổ sung mô tả, thứ tự ưu tiên, kích thước và thông tin cần thiết khi đến gần thời điểm thực hiện.
+**Product Backlog refinement** is the ongoing activity of breaking down and clarifying Product Backlog Items. The team can add descriptions, ordering, sizing, and needed details as items approach implementation.
 
-Trong **Scrum**, Product Backlog là danh sách công việc cần thiết để cải thiện sản phẩm, được sắp xếp thứ tự và luôn phát triển. **Product Owner chịu trách nhiệm quản lý Product Backlog hiệu quả**; Developers và những người có hiểu biết phù hợp tham gia làm rõ. Product Backlog không phải bản kế hoạch đóng băng ngay đầu dự án.
+In **Scrum**, the Product Backlog is an emergent, ordered list of what is needed to improve the product. **The Product Owner is accountable for effective Product Backlog management**; Developers and people with relevant knowledge collaborate to clarify items. The Product Backlog is not a plan frozen at the start of the project.
 
-### 7.1. Từ một ý tưởng lớn đến các lát cắt phản hồi được
+### 7.1. From a Big Idea to Feedback-Ready Slices
 
-Ý tưởng ban đầu:
+Initial idea:
 
-> “Xây hệ thống nhận bưu kiện tại nhà đầy đủ, có chọn giờ, đổi lịch, thông báo, phân tuyến và báo cáo.”
+> “Build a full home parcel pickup system with time selection, rescheduling, notifications, routing, and reporting.”
 
-Đây là phạm vi quá rộng để kiểm chứng một giả định trong thời gian ngắn. Nhóm có thể chọn các **lát cắt dọc**:
+This scope is too broad to validate an assumption quickly. The team can choose **vertical slices**:
 
-| Lát cắt | Khả năng người dùng hoặc hệ thống đạt được | Điều có thể học |
+| Slice | Capability Achieved by User or System | What Can Be Learned |
 | --- | --- | --- |
-| 1 | Người gửi xem các khoảng hẹn có thể yêu cầu tại một khu vực thí điểm | Người dùng có hiểu các lựa chọn và có nhu cầu với chúng không? |
-| 2 | Người gửi gửi yêu cầu và nhìn thấy trạng thái xử lý rõ ràng | Họ có phân biệt được yêu cầu đã gửi với lịch đã xác nhận không? |
-| 3 | Hệ thống xác nhận khi có năng lực, ngăn đặt vượt giới hạn | Quy tắc và cơ chế tích hợp có đủ tin cậy không? |
-| 4 | Người gửi nhận thông báo khi trạng thái thay đổi | Thông báo có giảm nhu cầu hỏi hỗ trợ không? |
-| 5 | Người gửi đổi lịch trong những điều kiện đã thống nhất | Những ngoại lệ nào có ảnh hưởng cao và cần xử lý? |
+| 1 | Senders view requestable appointment windows in a pilot area | Do users understand the options and have a need for them? |
+| 2 | Senders submit a request and see clear processing status | Can they distinguish a submitted request from a confirmed schedule? |
+| 3 | System confirms when capacity exists and prevents overbooking | Are the rules and integration mechanism reliable enough? |
+| 4 | Senders receive notifications when status changes | Do notifications reduce support inquiries? |
+| 5 | Senders reschedule under agreed conditions | Which high-impact exceptions need handling? |
 
-Đây là **gợi ý phân tách**, không phải trình tự luôn đúng. Tùy rủi ro và hệ thống hiện có, phần xác nhận và kiểm soát năng lực có thể phải đi cùng lát cắt đầu tiên để bảo đảm không gây hại. Khi cần, nhóm kiểm chứng kỹ thuật trong môi trường an toàn trước khi cho người dùng đặt thật.
+This is a **suggested split**, not a universally fixed sequence. Depending on risks and existing systems, confirmation and capacity control might need to accompany the first slice to ensure no harm is caused. When necessary, the team runs technical verification in a safe environment before allowing real bookings.
 
-Một **lát cắt dọc (vertical slice)** nên tạo ra một hành vi hoặc luồng có ý nghĩa từ đầu đến cuối. Chia theo “xong cơ sở dữ liệu, xong backend, xong frontend” có thể thuận tiện cho tổ chức công việc, nhưng mỗi phần kỹ thuật riêng lẻ chưa chắc trả lời câu hỏi về giá trị người dùng.
+A **vertical slice** should produce meaningful end-to-end behavior. Splitting into “finish database, finish backend, finish frontend” may be convenient for task assignment, but each technical layer alone rarely answers questions about user value.
 
-### 7.2. Dùng INVEST như câu hỏi kiểm tra chất lượng story
+### 7.2. Using INVEST as Story Quality Questions
 
-Một cách đánh giá user story thường gặp là **INVEST**:
+A common way to evaluate user stories is **INVEST**:
 
-| Chữ | Ý nghĩa | Câu hỏi khi làm rõ yêu cầu |
+| Letter | Meaning | Question During Requirements Clarification |
 | --- | --- | --- |
-| **I – Independent** | Tương đối độc lập | Có thể giảm phụ thuộc hoặc tách phần giao giá trị được không? |
-| **N – Negotiable** | Có thể thương lượng | Nhóm còn không gian trao đổi giải pháp và phạm vi không? |
-| **V – Valuable** | Tạo giá trị | Ai hưởng lợi và vì sao phần này đáng làm? |
-| **E – Estimable** | Có thể ước lượng | Còn bất định nào khiến nhóm chưa dự báo được kích thước? |
-| **S – Small** | Đủ nhỏ | Có thể hoàn thành và kiểm chứng trong vòng làm việc phù hợp không? |
-| **T – Testable** | Có thể kiểm chứng | Biết điều gì chứng minh hành vi mong đợi được đáp ứng không? |
+| **I – Independent** | Relatively independent | Can dependencies be reduced or value delivery split out? |
+| **N – Negotiable** | Open to negotiation | Does the team still have room to discuss solution and scope? |
+| **V – Valuable** | Creates value | Who benefits and why is this worth doing? |
+| **E – Estimable** | Estimable | What uncertainty still prevents forecasting size? |
+| **S – Small** | Small enough | Can it be completed and verified within an appropriate working cycle? |
+| **T – Testable** | Verifiable | Do we know what proves the expected behavior is met? |
 
-INVEST là **hướng dẫn suy nghĩ**, không phải bộ luật bắt buộc mọi Product Backlog Item phải thỏa tuyệt đối. Một công việc giảm rủi ro hạ tầng hoặc nghiên cứu kỹ thuật không phải lúc nào cũng phù hợp với mẫu user story, nhưng vẫn có thể rất quan trọng cho Product Goal.
+INVEST is a **thinking guide**, not an absolute rule every Product Backlog Item must strictly satisfy. Infrastructure risk reduction or technical investigation does not always fit a user story template, yet can still be vital for the Product Goal.
 
-### 7.3. Quyết định ưu tiên theo giá trị, rủi ro và khả năng học hỏi
+### 7.3. Prioritizing by Value, Risk, and Learning Potential
 
-Khi phản hồi làm xuất hiện yêu cầu mới, đừng mặc định thêm nó vào đầu backlog. Hãy đánh giá:
+When feedback generates a new request, do not default to putting it at the top of the backlog. Evaluate:
 
-- **Liên quan mục tiêu:** Điều mới có giúp giải quyết vấn đề người dùng và tiến tới Product Goal không?
-- **Tác động và mức độ khẩn cấp:** Nếu không xử lý, người dùng hoặc hệ thống gặp hậu quả gì?
-- **Mức độ tin cậy:** Đây là sự kiện đã quan sát hay chỉ là ý kiến / giả định?
-- **Chi phí cơ hội:** Chọn nó đồng nghĩa trì hoãn việc gì?
-- **Bất định:** Có thể thử một phép kiểm chứng rẻ hơn trước khi cam kết lớn không?
-- **Phụ thuộc:** Có rủi ro kỹ thuật, nghiệp vụ hoặc vận hành cần tháo gỡ trước không?
+- **Goal alignment:** Does the new item help solve the user problem and advance toward the Product Goal?
+- **Impact and urgency:** If left unaddressed, what consequences do users or the system face?
+- **Confidence level:** Is this an observed fact or just an opinion / assumption?
+- **Opportunity cost:** Choosing it means delaying what else?
+- **Uncertainty:** Can a cheaper validation test be run before making a large commitment?
+- **Dependencies:** Are there technical, business, or operational risks to resolve first?
 
-**Phản hồi không tự động trở thành yêu cầu phải thực hiện.** Phản hồi là thông tin đầu vào; người có trách nhiệm sản phẩm phải xem xét, sắp xếp thứ tự và giải thích các đánh đổi.
+**Feedback does not automatically become a mandatory requirement.** Feedback is input; the person accountable for the product must review it, order the backlog, and explain trade-offs.
 
-## 8. Quy tắc được phát hiện dần: ghi sao cho không mất tri thức?
+## 8. Rules Discovered Gradually: How to Record Without Losing Knowledge
 
-Điều nguy hiểm là thảo luận rất nhiều nhưng quyết định chỉ nằm trong tin nhắn riêng hoặc trí nhớ một người. Cách ghi chép nên **đủ nhẹ để cập nhật thường xuyên** và **đủ rõ để kiểm tra lại**.
+The danger is holding rich discussions while decisions remain buried in private chats or one person's memory. Documentation should be **lightweight enough to update frequently** and **clear enough to re-verify**.
 
-### 8.1. Nhật ký giả định và bằng chứng
+### 8.1. Assumption and Evidence Log
 
-Một bản ghi ngắn có thể gồm:
+A short record can include:
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
-| Mã hoặc tên | ASSUMPTION-07 – Mức chính xác của khung giờ |
-| Câu hỏi | Khách có thật sự cần khung 15 phút không? |
-| Giả định hiện tại | Khoảng hai giờ đáng tin hữu ích hơn giờ chính xác nhưng dễ trễ |
-| Cách kiểm chứng | Phỏng vấn các tình huống gần đây, thử hai cách hiển thị trên bản mẫu |
-| Bằng chứng | Phần lớn người thử ưu tiên biết lịch đã xác nhận; cần kiểm chứng thêm ở nhóm khách đặc thù |
-| Mức tin cậy | Sơ bộ, mẫu nhỏ và chưa đại diện toàn bộ khu vực |
-| Quyết định | Làm lát cắt hai giờ cho thí điểm; tiếp tục theo dõi nhu cầu hẹn chính xác |
-| Người theo dõi / thời điểm xem lại | Product Owner và nhóm nghiên cứu khi có dữ liệu thí điểm |
+| ID or title | ASSUMPTION-07 – Time slot precision |
+| Question | Do customers really need 15-minute slots? |
+| Current assumption | A reliable two-hour window is more useful than an exact time that is prone to delays |
+| Validation method | Contextual interviews on recent situations, testing two displays on a prototype |
+| Evidence | Most test participants prioritized knowing the schedule is confirmed; further validation needed with specific customer segments |
+| Confidence level | Preliminary, small sample not yet representative of all areas |
+| Decision | Build the two-hour window slice for pilot; continue monitoring demand for exact appointments |
+| Owner / review timing | Product Owner and research team once pilot data arrives |
 
-Không nhất thiết biến mọi câu hỏi thành tài liệu dài. Điều đáng giữ là **giả định, bằng chứng, quyết định, giới hạn và bước tiếp theo**.
+Not every question needs to become a lengthy document. What is worth keeping is **assumption, evidence, decision, limitations, and next step**.
 
-### 8.2. Quyết định nghiệp vụ và dấu vết thay đổi
+### 8.2. Business Decisions and Change Trail
 
-Một mẫu ngắn:
+A short template:
 
 ~~~text
-Vấn đề:
-  Hai khách chọn chỗ cuối cùng trong cùng khung giờ.
+Problem:
+  Two customers pick the last available spot in the same time window.
 
-Quy tắc đã thống nhất:
-  Không xác nhận quá năng lực khu vực.
+Agreed rule:
+  Do not confirm beyond area capacity.
 
-Điều kiện áp dụng:
-  Khu vực A, các khoảng giờ được hệ thống điều phối quản lý.
+Applicable conditions:
+  Area A, time windows managed by the dispatch system.
 
-Ví dụ:
-  Chỉ còn 1 chỗ; 2 yêu cầu đồng thời -> tối đa 1 xác nhận.
+Example:
+  Only 1 spot left; 2 concurrent requests -> at most 1 confirmation.
 
-Người quyết định:
-  Người phụ trách chính sách điều phối nhận hàng.
+Decision maker:
+  Owner of parcel pickup dispatch policy.
 
-Việc cần làm:
-  Cập nhật acceptance criteria và integration test;
-  xác định trải nghiệm cho yêu cầu không được xác nhận.
+Follow-up actions:
+  Update acceptance criteria and integration tests;
+  define the experience for unconfirmed requests.
 ~~~
 
-Khi quy tắc thay đổi, nên lưu được **lý do và thời điểm có hiệu lực** nếu chúng quan trọng với vận hành, kiểm toán hoặc hỗ trợ. Quyết định về quyền truy cập, tiền, dữ liệu cá nhân và chính sách có thể cần phê duyệt chính thức theo tổ chức; Agile không loại bỏ các trách nhiệm đó.
+When rules change, capture the **reason and effective date** if important for operations, auditing, or support. Decisions affecting access rights, money, personal data, and policy may require formal organizational approval; Agile does not eliminate those responsibilities.
 
-### 8.3. Các tiêu chí chấp nhận phải phản ánh điều đã thống nhất
+### 8.3. Acceptance Criteria Must Reflect What Was Agreed
 
-Nếu nhóm đổi từ “xác nhận ngay sau khi nhấn nút” sang “xác nhận sau khi giữ được năng lực”, cần cập nhật không chỉ giao diện mà cả:
+If the team switches from “confirm immediately on button click” to “confirm after reserving capacity,” update not only the UI but also:
 
-1. User story và tiêu chí chấp nhận liên quan.
-2. Ví dụ kiểm thử, kể cả trường hợp bị từ chối và xử lý đồng thời.
-3. Sự kiện đo lường, để không nhầm “gửi yêu cầu” với “lịch thành công”.
-4. Thông báo tới người dùng và tài liệu hỗ trợ.
-5. Các tích hợp phụ thuộc vào trạng thái xác nhận.
+1. Related user stories and acceptance criteria.
+2. Test examples, including rejections and concurrency handling.
+3. Telemetry events, so “request submitted” is not confused with “successful booking.”
+4. User notifications and support documentation.
+5. Integrations that depend on confirmation status.
 
-**Nhất quán giữa yêu cầu, kiểm thử và hành vi quan sát** giúp nhóm tránh tình trạng tài liệu cập nhật nhưng mã vẫn dùng quy tắc cũ, hoặc mã đổi nhưng báo cáo đo lường chưa được điều chỉnh.
+**Consistency across requirements, tests, and observable behavior** prevents situations where docs are updated while code runs old rules, or code changes while analytics remain unadjusted.
 
-## 9. Cộng tác: ai cùng phát triển hiểu biết về yêu cầu?
+## 9. Collaboration: Who Evolves Requirements Understanding Together?
 
-Yêu cầu thích ứng không phải trách nhiệm riêng của Business Analyst hay Product Owner. Mỗi góc nhìn có những điều cần đưa vào vòng học hỏi:
+Adaptive requirements are not solely the responsibility of a Business Analyst or Product Owner. Each perspective brings essential input into the learning loop:
 
-| Vai trò / góc nhìn | Đóng góp quan trọng |
+| Role / Perspective | Key Contribution |
 | --- | --- |
-| Người dùng / khách hàng | Tình huống sử dụng thực tế, hành vi, khó khăn, phản hồi về giá trị |
-| Stakeholder và chuyên gia nghiệp vụ | Quy tắc, chính sách, ràng buộc, mục tiêu tổ chức |
-| Product Owner | Tạo sự rõ ràng về mục tiêu và thứ tự Product Backlog; cân nhắc giá trị, rủi ro và cơ hội |
-| Developers | Phương án kỹ thuật, giới hạn hệ thống, cách chia lát cắt, thiết kế kiểm chứng |
-| Người kiểm thử | Ví dụ, trường hợp biên, rủi ro và bằng chứng về hành vi được chấp nhận |
-| Thiết kế trải nghiệm | Cách người dùng hiểu giao diện và luồng thao tác |
-| Vận hành / hỗ trợ | Lỗi thực tế, phụ thuộc hạ tầng, phản hồi khách hàng, khả năng phục hồi |
+| Users / customers | Real usage situations, behaviors, friction, feedback on value |
+| Stakeholders and domain experts | Rules, policies, constraints, organizational goals |
+| Product Owner | Creating clarity on goals and Product Backlog order; weighing value, risk, and opportunity |
+| Developers | Technical options, system limits, slicing strategies, verification design |
+| Testers | Examples, edge cases, risks, and evidence of acceptable behavior |
+| UX designers | How users understand the interface and interaction flow |
+| Operations / support | Production errors, infrastructure dependencies, customer feedback, resilience |
 
-Trong Scrum, **Product Owner là một người chịu trách nhiệm Product Backlog**, nhưng trách nhiệm ấy không có nghĩa là Product Owner phải tự biết mọi quy tắc nghiệp vụ hoặc tự thiết kế mọi giải pháp. Nhóm cần mở đường để thông tin từ đúng chuyên gia đến đúng người khi cần quyết định.
+In Scrum, **the Product Owner is one person accountable for the Product Backlog**, but that accountability does not mean the Product Owner must personally know every business rule or design every solution. The team needs clear pathways for information from the right experts to reach the right decision makers.
 
-### Trao đổi sớm, ghi quyết định ngắn gọn
+### Communicate Early, Record Decisions Concisely
 
-Ví dụ một câu hỏi hiệu quả từ Developers:
+Example of an effective question from Developers:
 
-> “Trong story xác nhận lịch, khi khu vực chỉ còn một chỗ và hai yêu cầu đến đồng thời, nghiệp vụ muốn tối đa một xác nhận hay cho phép danh sách chờ? Nếu chưa có quyết định, việc triển khai phần xác nhận đang bị chặn. Nhóm đề xuất giữ đúng năng lực và trả về trạng thái chưa xác nhận cho yêu cầu còn lại.”
+> “In the schedule confirmation story, when an area has only one spot left and two requests arrive concurrently, does the business want at most one confirmation or a waitlist? Without a decision, implementing confirmation is blocked. The team proposes enforcing strict capacity and returning an unconfirmed status for the second request.”
 
-Câu hỏi này nêu bối cảnh, trường hợp cụ thể, phương án và tác động. Người có quyền về nghiệp vụ có thể quyết định nhanh hơn nhiều so với câu “xử lý hết chỗ thế nào?” gửi thiếu ngữ cảnh.
+This question provides context, a concrete case, options, and impact. A business owner can decide much faster than with a contextless “how do we handle full slots?”
 
-Nhóm nên thống nhất **đầu mối trả lời, thời gian phản hồi phù hợp và cách ghi quyết định**. Không cần tổ chức cuộc họp lớn cho mọi câu hỏi, nhưng cũng không nên để những vấn đề đang chặn công việc phải chờ đến cuối Sprint.
+The team should agree on **points of contact, reasonable response times, and how decisions are recorded**. Large meetings are not needed for every question, nor should blocking issues wait until the end of the Sprint.
 
-## 10. Scrum, Kanban và XP hỗ trợ yêu cầu thích ứng ra sao?
+## 10. How Scrum, Kanban, and XP Support Adaptive Requirements
 
-### 10.1. Scrum: kiểm tra và thích ứng Product Backlog
+### 10.1. Scrum: Inspecting and Adapting the Product Backlog
 
-Trong Scrum, ba nền tảng thực nghiệm là **minh bạch, kiểm tra và thích ứng**. Việc phát triển hiểu biết về yêu cầu xuất hiện ở nhiều điểm:
+In Scrum, the three pillars of empiricism are **transparency, inspection, and adaptation**. Evolving requirements understanding appears at multiple points:
 
-- **Product Backlog refinement:** Liên tục làm rõ và chia nhỏ Product Backlog Item theo hiểu biết mới, không phải chỉ một cuộc họp bắt buộc vào ngày cố định.
-- **Sprint Planning:** Scrum Team thống nhất **Sprint Goal**, chọn công việc và xây dựng kế hoạch dựa trên ưu tiên và thông tin hiện có.
-- **Trong Sprint:** Developers có thể trao đổi và thương lượng phạm vi Sprint Backlog với Product Owner khi hiểu biết thay đổi, trong khi không làm ảnh hưởng Sprint Goal.
-- **Daily Scrum:** Developers kiểm tra tiến độ hướng tới Sprint Goal, điều chỉnh kế hoạch; đây không phải buổi duyệt mọi yêu cầu mới.
-- **Sprint Review:** Scrum Team và stakeholder xem sản phẩm cùng bối cảnh thay đổi, thảo luận điều học được và điều chỉnh Product Backlog khi cần.
-- **Sprint Retrospective:** Nhóm xem lại cách phối hợp và quy trình để những vòng học hỏi tiếp theo hiệu quả hơn.
+- **Product Backlog refinement:** Continuously clarifying and breaking down Product Backlog Items based on new knowledge, rather than only in one mandatory fixed-day meeting.
+- **Sprint Planning:** The Scrum Team agrees on a **Sprint Goal**, selects work, and builds a plan based on current priorities and information.
+- **During the Sprint:** Developers can discuss and negotiate Sprint Backlog scope with the Product Owner as understanding evolves, without jeopardizing the Sprint Goal.
+- **Daily Scrum:** Developers inspect progress toward the Sprint Goal and adapt their plan; this is not a review session for every new requirement.
+- **Sprint Review:** The Scrum Team and stakeholders inspect the product alongside changing context, discuss learnings, and adapt the Product Backlog as needed.
+- **Sprint Retrospective:** The team inspects collaboration and process so future learning loops become more effective.
 
-**Điểm cần phân biệt:** Sprint Goal tạo sự tập trung và ổn định tương đối trong một Sprint. Khi phát hiện yêu cầu mới, không có nghĩa là phải đưa mọi đề xuất vào Sprint đang chạy. Product Owner và Developers cần đánh giá tác động, khả năng giữ Sprint Goal và thời điểm phù hợp để làm tiếp.
+**Important distinction:** The Sprint Goal provides focus and relative stability within a Sprint. Discovering a new requirement does not mean every proposal must enter the current Sprint. The Product Owner and Developers must evaluate impact, ability to protect the Sprint Goal, and the right time to act.
 
-### 10.2. Kanban: nhìn thấy yêu cầu bị chặn và luồng làm rõ
+### 10.2. Kanban: Making Blocked Requirements and Clarification Flow Visible
 
-Trong một luồng có yêu cầu đến liên tục, nhóm có thể dùng Kanban:
+In a continuous flow of incoming requirements, a team can use Kanban:
 
 ~~~text
-Ý tưởng / Phản hồi
+Ideas / Feedback
        ↓
-Cần xác minh vấn đề → Cần làm rõ quy tắc → Sẵn sàng → Đang làm
-                                                   ↓
-                                            Kiểm thử / Xem kết quả
-                                                   ↓
-                                              Bàn giao / Học hỏi
+Problem validation needed → Rule clarification needed → Ready → In Progress
+                                                                   ↓
+                                                        Test / Observe Results
+                                                                   ↓
+                                                          Deliver / Learn
 ~~~
 
-Chính sách rõ ràng giúp biết:
+Explicit policies clarify:
 
-- Khi nào một yêu cầu có đủ thông tin để kéo vào làm?
-- Ai trả lời câu hỏi khi thiếu quy tắc?
-- Hạng mục bị chặn được đánh dấu và xử lý thế nào?
-- Khi nào cần đưa hạng mục trở lại bước khám phá?
-- Nhóm giới hạn **WIP (work in progress)** ở những trạng thái nào?
+- When does a requirement have enough information to be pulled into work?
+- Who answers questions when rules are missing?
+- How are blocked items flagged and resolved?
+- When should an item return to discovery?
+- At which workflow states does the team limit **WIP (work in progress)**?
 
-Theo dõi thời gian hạng mục chờ làm rõ giúp tìm ra nút thắt. Tuy nhiên, **giảm thời gian chờ bằng cách tự đoán yêu cầu** không phải cải tiến đáng tin cậy. Cần giảm chờ thông qua khả năng tiếp cận thông tin và người ra quyết định.
+Tracking how long items wait for clarification helps uncover bottlenecks. However, **cutting wait time by guessing requirements** is not a reliable improvement. Wait time should be reduced through better access to information and decision makers.
 
-### 10.3. XP: kiểm chứng các hiểu biết mới gần thời điểm viết mã
+### 10.3. XP: Validating New Understanding Close to Coding
 
-Các thực hành của **Extreme Programming (XP)** có thể giúp vòng phản hồi kỹ thuật ngắn hơn:
+**Extreme Programming (XP)** practices can shorten technical feedback loops:
 
-- **TDD (Test-Driven Development):** Mô tả hành vi bằng bài kiểm thử, làm kiểm thử đạt và cải thiện mã trong khi giữ hành vi.
-- **Kiểm thử chấp nhận từ ví dụ:** Người hiểu nghiệp vụ, Developers và kiểm thử cùng thống nhất tình huống mong đợi.
-- **Lập trình cặp:** Nhận phản hồi về thiết kế và cách hiện thực ngay trong lúc làm.
-- **Tích hợp liên tục:** Kiểm tra những thay đổi nhỏ thường xuyên, phát hiện lỗi tương thích sớm.
-- **Tái cấu trúc:** Cải thiện thiết kế bên trong khi có sự bảo vệ của kiểm thử, giúp hệ thống dễ thích ứng với hiểu biết mới.
+- **TDD (Test-Driven Development):** Express behavior via tests, make tests pass, and improve code while preserving behavior.
+- **Acceptance tests from examples:** Domain experts, Developers, and testers align on expected scenarios together.
+- **Pair programming:** Get immediate feedback on design and implementation while coding.
+- **Continuous integration:** Check small changes frequently and catch integration issues early.
+- **Refactoring:** Improve internal design under test protection, making the system easier to adapt to new understanding.
 
-XP không thay thế việc khám phá giá trị người dùng. Kiểm thử có thể chứng minh quy tắc đã thống nhất được hiện thực trong phạm vi kiểm tra; **người dùng và dữ liệu thực tế** vẫn cần xác nhận quy tắc đó có tạo giá trị không.
+XP does not replace discovering user value. Tests can prove that agreed rules are implemented within test scope; **real users and production data** still need to confirm whether those rules create value.
 
-## 11. Đo xem vòng phản hồi yêu cầu có hiệu quả không
+## 11. Measuring Whether Requirements Feedback Loops Work
 
-Không nên đánh giá chất lượng khám phá yêu cầu chỉ bằng **số trang tài liệu**, **số câu hỏi đã trả lời** hoặc **số story được tạo**. Những con số ấy không cho biết hiểu biết có tiến triển đúng hướng hay không.
+Requirements discovery quality should not be judged solely by **document page counts**, **questions answered**, or **stories created**. Those numbers do not show whether understanding is moving in the right direction.
 
-| Chỉ số / tín hiệu | Nó giúp thấy điều gì? | Cần tránh hiểu sai |
+| Metric / Signal | What Does It Reveal? | Misinterpretation to Avoid |
 | --- | --- | --- |
-| **Time to feedback** | Từ lúc đưa giả định ra kiểm chứng đến khi nhận được tín hiệu sử dụng được | Nhanh không đồng nghĩa đủ tin cậy |
-| **Time to decision** | Từ lúc có câu hỏi cần quyết định đến lúc các bên thống nhất hướng xử lý | Chốt nhanh nhưng thiếu người có quyền / chuyên môn có thể gây làm lại |
-| **Thời gian bị chặn do chưa rõ yêu cầu** | Khoảng chờ đang làm chậm dòng công việc ở đâu | Không dùng để quy trách nhiệm cá nhân khi chính sách phối hợp có vấn đề |
-| **Làm lại vì khác cách hiểu** | Mức hao phí do diễn giải quy tắc không thống nhất | Không xem mọi thay đổi dựa trên học hỏi là thất bại |
-| **Cycle time / lead time** | Công việc đi qua quy trình mất bao lâu theo mốc nhóm định nghĩa | Giảm bằng cách bỏ kiểm thử có thể làm tăng rủi ro |
-| **Số giả định quan trọng đã được kiểm chứng** | Nhóm đang giảm bất định nào? | Không chạy theo số lượng phép thử nhỏ vô nghĩa |
-| **Outcome người dùng** | Thay đổi có cải thiện khả năng hoàn thành tác vụ và giá trị không? | Không suy từ vài kết quả riêng lẻ ra kết luận chắc chắn |
-| **Chỉ số bảo vệ chất lượng** | Giá trị có đi kèm lỗi, sự cố hoặc tổn hại khác không? | Không bỏ qua khi chỉ số kinh doanh chính đang tăng |
+| **Time to feedback** | Time from testing an assumption to receiving a usable signal | Fast does not automatically mean reliable |
+| **Time to decision** | Time from raising a decision question to stakeholders agreeing on direction | Deciding quickly without proper authority or expertise can cause rework |
+| **Blocked time due to unclear requirements** | Where waiting is slowing workflow | Do not blame individuals when collaboration policies are flawed |
+| **Rework due to differing interpretations** | Waste caused by inconsistent rule interpretation | Do not treat every learning-driven change as failure |
+| **Cycle time / lead time** | How long work takes through the flow per team-defined boundaries | Shrinking it by skipping testing increases risk |
+| **Key assumptions validated** | Which uncertainties the team is reducing | Do not chase meaningless small tests for volume |
+| **User outcome** | Did the change improve task completion and value? | Do not draw firm conclusions from a few isolated results |
+| **Quality guardrails** | Does value come with bugs, incidents, or other harm? | Do not ignore them when headline business metrics rise |
 
-### Ví dụ về thời gian chờ
+### Waiting Time Example
 
-Giả sử một story cần:
+Suppose a story requires:
 
-| Hoạt động | Thời gian minh họa |
+| Activity | Illustrative Time |
 | --- | ---: |
-| Làm rõ quy tắc có ảnh hưởng đến cách xác nhận | 3 ngày chờ |
-| Phát triển và kiểm thử | 2 ngày |
-| Chờ nghiệm thu ví dụ nghiệp vụ | 2 ngày |
-| Triển khai và nhận phản hồi ban đầu | 1 ngày |
-| **Tổng theo mô hình tuần tự** | **8 ngày** |
+| Clarifying rules affecting confirmation logic | 3 days waiting |
+| Development and testing | 2 days |
+| Waiting for business example sign-off | 2 days |
+| Deployment and initial feedback | 1 day |
+| **Sequential total** | **8 days** |
 
-Nếu nhóm có đầu mối nghiệp vụ tham gia trao đổi ngắn đúng lúc và có ví dụ kiểm thử chấp nhận chung, thời gian chờ hai lần làm rõ có thể giảm đáng kể mà **không cần rút bớt kiểm thử**. Đây là số giả định minh họa; việc đo trong thực tế cần phân biệt ngày làm việc, ngày lịch, công việc song song và thời gian quan sát sau triển khai.
+If the team has a business point of contact for timely short discussions and shared acceptance test examples, the two clarification waits can drop significantly **without cutting testing**. These are illustrative hypothetical numbers; real measurement must distinguish business days, calendar days, parallel work, and post-deployment observation time.
 
-### Quan sát xu hướng thay vì đánh giá một lần
+### Observing Trends Rather Than Single Data Points
 
-Một phản hồi mâu thuẫn không nhất thiết chứng minh sản phẩm sai; một kết quả kiểm thử xanh không chứng minh nhu cầu đúng. Nên xem **nhiều nguồn bằng chứng**, theo dõi xu hướng và ghi điều kiện đo. Đặc biệt với thử nghiệm thay đổi hành vi, cần cân nhắc nhóm người dùng, số quan sát và khoảng thời gian trước khi ra quyết định đầu tư lớn.
+One conflicting piece of feedback does not prove the product is wrong; one green test suite does not prove the need is right. Look at **multiple evidence sources**, track trends, and record measurement conditions. Especially for behavioral experiments, consider user segments, sample size, and observation duration before making major investments.
 
-## 12. Những phản mẫu thường làm hỏng việc phát triển yêu cầu
+## 12. Anti-Patterns That Break Requirements Evolution
 
-| Phản mẫu | Hệ quả | Cách điều chỉnh |
+| Anti-Pattern | Consequence | Corrective Action |
 | --- | --- | --- |
-| “Đã ký yêu cầu, không được hỏi thêm” | Cách hiểu sai kéo dài đến lúc nghiệm thu | Giữ khả năng làm rõ và ghi quyết định thay đổi có trách nhiệm |
-| “Agile nên không cần tài liệu gì” | Quy tắc và quyết định biến mất khi thành viên thay đổi | Ghi ngắn giả định, ví dụ, quyết định và tiêu chí chấp nhận |
-| Mọi góp ý người dùng đều thành backlog item ưu tiên cao | Mục tiêu sản phẩm bị loãng và thay đổi liên tục | Phân biệt dữ liệu đầu vào với quyết định ưu tiên |
-| Hỏi người dùng muốn nút gì thay vì vấn đề thực tế | Dễ xây giải pháp được gợi ý nhưng không tạo giá trị | Hỏi tình huống gần đây, mục tiêu và cách người dùng đang xử lý |
-| Chia việc chỉ theo lớp kỹ thuật | Phải đợi tích hợp dài mới thấy giá trị | Cắt lát nhỏ có hành vi đầu cuối và kiểm chứng được |
-| Chỉ viết tiêu chí cho tình huống lý tưởng | Ngoại lệ gây lỗi, tranh cãi và làm lại | Dùng ví dụ biên, dữ liệu sai, đồng thời, phụ thuộc thất bại |
-| Chờ cuối Sprint mới làm rõ yêu cầu đang chặn việc | Thời gian chờ lớn dù đội có họp thường xuyên | Thiết lập đầu mối và kênh giải đáp sớm |
-| Đổi phạm vi Sprint sau mỗi ý kiến mới | Mất tập trung và khó đạt Sprint Goal | Đánh giá tác động, thương lượng với Product Owner, ưu tiên backlog |
-| Dùng mẫu khảo sát nhỏ để kết luận chắc chắn | Quyết định dựa trên tín hiệu thiếu đại diện | Ghi giới hạn và tiếp tục kiểm chứng ở nhóm phù hợp |
-| Thay đổi quy tắc mà không cập nhật kiểm thử và tài liệu hỗ trợ | Hệ thống có nhiều cách hiểu mâu thuẫn | Liên kết story, acceptance criteria, test và thông điệp người dùng |
-| Phát hành gấp khi chưa xử lý rủi ro nghiêm trọng | Sai dữ liệu hoặc phá vỡ niềm tin người dùng | Giữ Definition of Done và điều kiện phát hành an toàn |
+| “Requirements are signed off, no further questions allowed” | Misunderstandings persist until final acceptance | Keep clarification open and record change decisions responsibly |
+| “We’re Agile so we don’t need any documentation” | Rules and decisions vanish when team members change | Capture concise assumptions, examples, decisions, and acceptance criteria |
+| Every user suggestion becomes a high-priority backlog item | Product goals get diluted and shift constantly | Separate raw input from prioritization decisions |
+| Asking users what button they want instead of their real problem | Easy to build requested solutions that deliver no value | Ask about recent situations, goals, and current workarounds |
+| Splitting work purely by technical layer | Long integration waits before any value is visible | Slice thinly with end-to-end verifiable behavior |
+| Writing criteria only for the happy path | Exceptions trigger bugs, disputes, and rework | Include boundary, invalid data, concurrency, and dependency failure examples |
+| Waiting until end of Sprint to clarify blocking requirements | High wait times despite regular meetings | Establish early contacts and answer channels |
+| Changing Sprint scope after every new opinion | Loss of focus and missed Sprint Goals | Assess impact, negotiate with Product Owner, prioritize backlog |
+| Drawing firm conclusions from tiny survey samples | Decisions built on unrepresentative signals | Note limitations and continue validating with right segments |
+| Changing rules without updating tests and support docs | System exhibits conflicting interpretations | Sync stories, acceptance criteria, tests, and user messaging |
+| Rushing release with unresolved critical risks | Corrupted data or broken user trust | Uphold Definition of Done and safe release criteria |
 
-## 13. Bài thực hành: làm rõ yêu cầu bằng ba vòng phản hồi
+## 13. Practice Exercise: Clarifying Requirements Through Three Feedback Loops
 
-**Bối cảnh:** Một nền tảng học trực tuyến nhận yêu cầu “thêm chức năng nhắc học viên vì nhiều người chưa hoàn thành bài đầu tiên”. Đội chưa biết vì sao học viên không bắt đầu học, nhắc qua kênh nào có ích, hoặc liệu lỗi lưu tiến độ đang khiến người học phải làm lại.
+**Context:** An online learning platform receives a request to “add a learner reminder feature because many learners have not completed their first lesson.” The team does not yet know why learners fail to start, which channel helps, or whether progress-saving bugs are forcing learners to repeat work.
 
-### Nhiệm vụ 1 — Tách vấn đề, giả định và giải pháp
+### Task 1 — Separate Problem, Assumptions, and Solution
 
-Hãy điền vào bảng:
+Fill in the table:
 
-| Loại thông tin | Câu trả lời đề xuất |
+| Information Type | Proposed Answer |
 | --- | --- |
-| Vấn đề quan sát | Nhiều người đăng ký nhưng chưa hoàn thành bài đầu tiên |
-| Giả định A | Học viên quên quay lại sau khi đăng ký |
-| Giả định B | Học viên không tìm thấy bài phù hợp để bắt đầu |
-| Giả định C | Tiến độ lưu không đúng nên họ mất động lực |
-| Giải pháp được đề xuất ban đầu | Gửi thông báo nhắc học |
-| Kết quả cần kiểm chứng | Nhiều học viên thật sự bắt đầu và hoàn tất bài đầu tiên hơn, không tăng phản hồi khó chịu vì thông báo |
+| Observed problem | Many registrants have not completed the first lesson |
+| Assumption A | Learners forget to return after registering |
+| Assumption B | Learners cannot find the right starting lesson |
+| Assumption C | Progress saves inaccurately, causing them to lose motivation |
+| Initially proposed solution | Send learning reminder notifications |
+| Outcome to validate | More learners actually start and complete the first lesson without increased annoyance feedback from notifications |
 
-**Câu hỏi:** Nếu chỉ xây thông báo nhắc học ngay, nhóm đang mặc định giả định nào đúng? Có thể kiểm tra giả định đó với chi phí thấp hơn bằng cách nào?
+**Question:** If the team immediately builds only reminder notifications, which assumption is it implicitly treating as true? How could that assumption be tested at lower cost?
 
-### Nhiệm vụ 2 — Thiết kế ba vòng phản hồi
+### Task 2 — Design Three Feedback Loops
 
-| Vòng | Câu hỏi | Phép kiểm chứng gợi ý | Quyết định có thể thay đổi |
+| Loop | Question | Suggested Validation | Decision That Could Change |
 | --- | --- | --- | --- |
-| 1 – Người dùng | Vì sao học viên chưa bắt đầu? | Phỏng vấn theo tình huống và quan sát học viên mới tìm bài đầu tiên | Ưu tiên tìm bài, nội dung hay thông báo |
-| 2 – Phần mềm | Tiến độ hoàn thành có được lưu và hiển thị đúng? | Kiểm thử logic lưu tiến độ, mất mạng, tải lại trang, nhiều thiết bị | Sửa lỗi trước khi đầu tư thêm vào nhắc học |
-| 3 – Sử dụng thực tế | Thay đổi nhỏ có cải thiện việc hoàn tất bài đầu tiên không? | Phát hành giới hạn, quan sát tỷ lệ hoàn tất theo định nghĩa ổn định | Mở rộng, điều chỉnh hoặc dừng giải pháp |
+| 1 – Users | Why haven’t learners started? | Contextual interviews and observing new learners finding the first lesson | Prioritize lesson discovery, content, or reminders |
+| 2 – Software | Is completion progress saved and displayed accurately? | Test progress-saving logic under network drops, page reloads, and multiple devices | Fix bugs before investing further in reminders |
+| 3 – Real usage | Does a small change improve first-lesson completion? | Limited rollout observing completion rate under a consistent definition | Expand, adjust, or stop the solution |
 
-Với mỗi vòng, hãy viết **giả định, nguồn bằng chứng, thời điểm xem xét, giới hạn và hành động tiếp theo**. Nếu vòng 1 cho thấy nhiều người không hiểu nên chọn bài nào, nhóm có thể thử **gợi ý bài khởi đầu** trước khi gửi thêm thông báo.
+For each loop, write the **assumption, evidence source, review timing, limitations, and next action**. If Loop 1 shows many users do not know which lesson to pick, the team can test **suggesting a starting lesson** before sending more notifications.
 
-### Nhiệm vụ 3 — Viết một user story và ba tiêu chí chấp nhận
+### Task 3 — Write a User Story and Three Acceptance Criteria
 
-Ví dụ:
+Example:
 
-> Là học viên mới, tôi muốn biết bài học phù hợp để bắt đầu và nhìn thấy tiến độ đã được lưu, để có thể tiếp tục học mà không phải tìm lại từ đầu.
+> As a new learner, I want to know the right lesson to start with and see my saved progress, so that I can continue learning without searching from scratch.
 
-Tiêu chí có thể gồm:
+Criteria may include:
 
-1. Khi học viên mở trang sau đăng ký, hệ thống hiển thị đường dẫn rõ tới bài được chọn theo quy tắc đã thống nhất.
-2. Khi hoàn tất bài, tiến độ được lưu và hiển thị nhất quán sau khi tải lại.
-3. Khi việc lưu tiến độ gặp lỗi, giao diện không báo thành công sai và hướng dẫn cách thử lại.
+1. When a learner opens the page after registering, the system displays a clear link to the selected lesson per agreed rules.
+2. Upon completing a lesson, progress is saved and displayed consistently after page reload.
+3. When saving progress fails, the UI does not falsely report success and guides how to retry.
 
-Hãy chỉ ra **quy tắc nào còn thiếu** (ví dụ “bài phù hợp” xác định bằng gì, tiến độ “hoàn tất” có nghĩa là gì), **ai cần quyết định** và **kiểm thử nào có thể làm lộ lỗi**.
+Identify **which rules are still missing** (e.g., how “right lesson” is determined, what “completed” means), **who needs to decide**, and **which tests could expose defects**.
 
-### Nhiệm vụ 4 — Ưu tiên lại backlog khi có bằng chứng mới
+### Task 4 — Re-Prioritize the Backlog with New Evidence
 
-Giả sử kết quả các vòng như sau:
+Suppose the loop results are:
 
-- Một số học viên nói họ không cần nhắc; họ bỏ dở vì bài khởi đầu quá dài.
-- Kiểm thử cho thấy tiến độ không được lưu khi mạng mất giữa chừng.
-- Dữ liệu thí điểm chưa đủ lớn để kết luận tác động của thông báo nhắc học.
+- Several learners say they do not need reminders; they quit because the opening lesson is too long.
+- Testing reveals progress is not saved when the network drops mid-lesson.
+- Pilot data is not yet large enough to conclude the impact of reminder notifications.
 
-Hãy chọn một thứ tự xử lý có giải thích. Một cách hợp lý là **xem mức ảnh hưởng của lỗi mất tiến độ và sửa rủi ro dữ liệu cần thiết**, tiếp tục kiểm chứng cách chia bài và trải nghiệm bắt đầu, rồi cân nhắc thông báo khi có bằng chứng rõ hơn. Thứ tự cuối cùng còn phụ thuộc mức độ nghiêm trọng, lượng người bị ảnh hưởng và mục tiêu sản phẩm; bài học không giả định có một thứ tự luôn đúng.
+Choose an order of execution with justification. A reasonable approach is to **assess the impact of the progress-loss bug and fix essential data risks**, continue validating lesson chunking and onboarding flow, and revisit reminders once clearer evidence arrives. Final ordering depends on severity, number of affected users, and product goals; the lesson does not assume a single always-correct sequence.
 
-## 14. Mẫu làm việc ngắn cho một nhóm Agile
+## 14. Short Working Template for an Agile Team
 
-Trước khi kéo một hạng mục quan trọng vào thực hiện, nhóm có thể tự hỏi:
+Before pulling an important item into work, a team can ask:
 
-- [ ] **Giá trị:** Ai đang gặp vấn đề gì? Điều gì sẽ cải thiện nếu giải quyết?
-- [ ] **Bằng chứng:** Phần nào đã biết chắc, phần nào vẫn là giả định?
-- [ ] **Rủi ro:** Có quy tắc hoặc giới hạn nào ảnh hưởng chất lượng, an toàn, bảo mật, tiền hoặc dữ liệu không?
-- [ ] **Lát cắt:** Phần dùng được nhỏ nhất có thể kiểm chứng là gì?
-- [ ] **Trao đổi:** Ai có thông tin và quyền quyết định khi gặp ngoại lệ?
-- [ ] **Tiêu chí chấp nhận:** Có ví dụ cho luồng chính, điều kiện biên và trường hợp lỗi quan trọng chưa?
-- [ ] **Definition of Done:** Phần bàn giao sẽ đáp ứng những tiêu chuẩn chất lượng nào?
-- [ ] **Phản hồi:** Ai sẽ thử, quan sát điều gì, vào lúc nào?
-- [ ] **Thích ứng:** Bằng chứng mới sẽ dẫn tới quyết định và cập nhật backlog thế nào?
+- [ ] **Value:** Who faces what problem? What improves if solved?
+- [ ] **Evidence:** What is known for sure, and what remains an assumption?
+- [ ] **Risk:** Are there rules or limits affecting quality, safety, security, money, or data?
+- [ ] **Slice:** What is the smallest usable, verifiable piece?
+- [ ] **Collaboration:** Who holds the information and decision authority for exceptions?
+- [ ] **Acceptance criteria:** Are there examples for the main flow, boundaries, and critical errors?
+- [ ] **Definition of Done:** Which quality standards will the deliverable meet?
+- [ ] **Feedback:** Who will test, what will be observed, and when?
+- [ ] **Adaptation:** How will new evidence drive decisions and backlog updates?
 
-Không phải checklist này phải được điền thành một biểu mẫu dài cho mọi lỗi nhỏ. Nó là cách nhắc nhóm **đặt đúng câu hỏi ở đúng thời điểm**, nhất là với hạng mục ảnh hưởng lớn và chưa có nhiều bằng chứng.
+This checklist does not have to be filled out as a long form for every minor bug. It is a reminder for the team to **ask the right questions at the right time**, especially for high-impact items with little evidence.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao một tài liệu yêu cầu được viết rất chi tiết vẫn có thể bỏ sót nhu cầu thực tế của người dùng?
-2. Điểm khác nhau giữa *nhu cầu*, *giải pháp đề xuất*, *giả định* và *tiêu chí chấp nhận* là gì?
-3. Trong ví dụ nhận bưu kiện, phản hồi nào khiến nhóm chuyển trọng tâm từ “chọn giờ thật chính xác” sang “xác nhận đáng tin cậy”?
-4. Một cuộc phỏng vấn người dùng có thể xác nhận cơ chế chống đặt trùng đã đúng về kỹ thuật không? Cần kiểm chứng bằng gì?
-5. Ba chữ C của user story đóng vai trò thế nào khi hiểu biết về yêu cầu thay đổi?
-6. Tại sao tiêu chí chấp nhận không thay thế Definition of Done?
-7. Product Backlog refinement hỗ trợ việc hiểu yêu cầu phát triển dần ra sao?
-8. Khi một stakeholder có góp ý mới giữa Sprint, nhóm có bắt buộc đưa ngay góp ý ấy vào Sprint Backlog không?
-9. Nếu mất ba ngày chờ làm rõ nghiệp vụ và chỉ một ngày lập trình, nhóm nên kiểm tra nút thắt ở đâu?
-10. Những dấu hiệu nào cho thấy nhóm đang **học được điều mới có giá trị**, thay vì chỉ tạo thêm nhiều story và cuộc họp?
+1. Why can a very detailed requirements document still miss real user needs?
+2. What is the difference between a *need*, *proposed solution*, *assumption*, and *acceptance criterion*?
+3. In the parcel pickup example, what feedback shifted the team's focus from “exact time picking” to “reliable confirmation”?
+4. Can a user interview confirm that an overbooking prevention mechanism is technically sound? What should be used to verify it?
+5. What role do the Three Cs of a user story play as requirements understanding changes?
+6. Why do acceptance criteria not replace the Definition of Done?
+7. How does Product Backlog refinement support progressive understanding of requirements?
+8. When a stakeholder brings new feedback mid-Sprint, must the team put it directly into the Sprint Backlog?
+9. If clarifying business rules takes three days of waiting and coding takes one day, where should the team inspect the bottleneck?
+10. What signs show a team is **learning valuable new insights**, rather than merely creating more stories and meetings?
 
-**Ghi nhớ:** Yêu cầu thích ứng không bắt đầu bằng việc phủ nhận kế hoạch hay tài liệu. Nó bắt đầu bằng sự thừa nhận rằng **hiểu biết về vấn đề và giải pháp luôn có thể được cải thiện**. Trong Agile, nhóm liên tục làm rõ giả định, đưa ra lát cắt có thể kiểm chứng, nhận phản hồi từ người dùng, phần mềm và vận hành, rồi cập nhật user story, tiêu chí chấp nhận và Product Backlog. **Mỗi vòng phản hồi cần giúp nhóm đưa ra quyết định tốt hơn**, trong khi vẫn bảo đảm chất lượng và giữ hướng đi tới giá trị sản phẩm.
+**Key takeaway:** Adaptive requirements do not start by rejecting plans or documentation. They start by acknowledging that **understanding of both problem and solution can always improve**. In Agile, teams continuously clarify assumptions, deliver verifiable slices, gather feedback from users, software, and operations, and update user stories, acceptance criteria, and the Product Backlog. **Every feedback loop should help the team make better decisions**, while maintaining quality and staying focused on product value.

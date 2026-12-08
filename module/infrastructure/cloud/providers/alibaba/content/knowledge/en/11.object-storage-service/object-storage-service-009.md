@@ -1,195 +1,195 @@
-# Versioning và khôi phục object bị ghi đè hoặc xóa trong Alibaba Cloud OSS
+# Versioning and Recovering Overwritten or Deleted Objects in Alibaba Cloud OSS
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Hệ thống Orders lưu hóa đơn PDF, ảnh sản phẩm và file báo cáo vào **Alibaba Cloud Object Storage Service (OSS)**. Một lỗi deploy khiến service tải lên file có cùng object key nhưng nội dung sai; trong một sự cố khác, nhân viên vô tình xóa bản báo cáo đang sử dụng. Nếu bucket không có cơ chế giữ lịch sử, thao tác ghi đè hoặc xóa có thể làm mất bản dữ liệu cần khôi phục.
+The Orders system stores PDF invoices, product images, and report files in **Alibaba Cloud Object Storage Service (OSS)**. A buggy deployment causes the service to upload a file with the same object key but bad content; in another incident, an operator accidentally deletes an active report. Without a history mechanism on the bucket, overwrites or deletions can destroy data needed for recovery.
 
-**OSS Versioning** cho phép giữ nhiều phiên bản của một object trong cùng bucket. Khi được bật đúng thời điểm, dịch vụ cấp **VersionId** cho các lần ghi và dùng **delete marker** cho lệnh xóa không chỉ định phiên bản. Nhờ đó, người quản trị có thể tìm bản trước, tải về để xác minh, sau đó khôi phục nội dung cần thiết.
+**OSS Versioning** retains multiple revisions of an object in the same bucket. Once enabled at the right time, the service assigns a **`VersionId`** to writes and inserts a **delete marker** on unversioned deletes. Administrators can locate prior revisions, download them for verification, and restore the required contents.
 
-Trong chương **Object Storage Service** của module **CLOUD_PROVIDERS_ALIBABA**, bài này giải thích từ mô hình dữ liệu đến thao tác thực hành, đồng thời kết nối kiến thức VPC, ECS, RAM, OSS, database, bảo mật, khôi phục sự cố, quan sát và kiểm soát chi phí.
+Within the **Object Storage Service** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, this lesson spans from data modeling to hands-on recovery, connecting VPC, ECS, RAM, OSS, databases, security, incident response, observability, and cost control.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt `Disabled`, `Enabled` và `Suspended` của bucket versioning.
-2. Giải thích `VersionId`, current/noncurrent version, delete marker và hành vi GET/PUT/DELETE.
-3. Khôi phục object bị ghi đè bằng **copy phiên bản lịch sử thành current version mới**.
-4. Khôi phục object bị xóa bằng chọn phiên bản cũ hoặc xử lý delete marker có kiểm soát.
-5. Sử dụng OSS Console và `ossutil` để bật versioning, kiểm tra lịch sử, tải và khôi phục một phiên bản.
-6. Thiết kế quyền RAM tối thiểu để chặn xóa phiên bản vĩnh viễn không được phép.
-7. Kết hợp versioning với lifecycle, backup, replication, monitoring và retention để cân bằng khả năng khôi phục với chi phí.
-8. Viết runbook có bước chuẩn bị, xác minh, rollback và kiểm thử mất dữ liệu trong **bucket lab**.
+1. Distinguish `Disabled`, `Enabled`, and `Suspended` bucket versioning states.
+2. Explain `VersionId`, current/noncurrent versions, delete markers, and GET/PUT/DELETE behaviors.
+3. Recover overwritten objects by **copying a historical version into a new current version**.
+4. Recover deleted objects by restoring a prior version or removing a delete marker under controlled procedures.
+5. Use the OSS Console and `ossutil` to enable versioning, inspect history, download, and restore specific versions.
+6. Design least-privilege RAM policies to block unauthorized permanent version deletions.
+7. Combine versioning with lifecycle, backups, replication, monitoring, and retention to balance recoverability with cost.
+8. Write a runbook covering preparation, verification, rollback, and data-loss drills in a **lab bucket**.
 
-**Nguyên tắc quan trọng:** Versioning không đồng nghĩa backup bất biến. Người có quyền xóa version cụ thể hoặc chính sách lifecycle xóa noncurrent version vẫn có thể khiến dữ liệu không thể khôi phục.
+**Core principle:** Versioning is not equivalent to an immutable backup. Principals holding specific version-deletion rights or lifecycle rules expiring noncurrent versions can still render data unrecoverable.
 
-## 2. Cách OSS quản lý bucket, object key và phiên bản
+## 2. How OSS Manages Buckets, Object Keys, and Versions
 
-Trong object storage, **bucket** là không gian tên chứa object; **object key** là định danh logic, ví dụ `invoices/2026/order-1001.pdf`. Thư mục trong giao diện thường được biểu diễn qua prefix có ký tự `/`, không phải filesystem POSIX như NAS.
+In object storage, a **bucket** is the container namespace; an **object key** is the logical identifier, such as `invoices/2026/order-1001.pdf`. UI folders are displayed via `/` prefixes rather than POSIX directories as in NAS.
 
-Khi versioning bật, một key có thể có nhiều bản dữ liệu:
+With versioning enabled, one key can hold multiple data versions:
 
 ```text
-Bucket: orders-invoices-prod (ví dụ)
+Bucket: orders-invoices-prod (example)
 Object key: invoices/2026/order-1001.pdf
 
 2026-11-29 09:00  PUT PDF v1  -> VersionId=A
 2026-11-29 10:30  PUT PDF v2  -> VersionId=B (current)
 
-Object key                         VersionId    Trạng thái
+Object key                         VersionId    Status
 invoices/2026/order-1001.pdf       B            Current
 invoices/2026/order-1001.pdf       A            Noncurrent
 ```
 
-Các giá trị `A`, `B` chỉ minh họa; VersionId thật do OSS sinh ra, thường là chuỗi dài. Không suy luận thứ tự phiên bản bằng cách so sánh chuỗi VersionId. Hãy dùng danh sách phiên bản, thời gian sửa đổi, metadata và cờ `IsLatest`.
+`A` and `B` are illustrative; real `VersionId` values are OSS-generated, typically long strings. Never infer chronological order by comparing `VersionId` strings lexically. Rely on version listings, modification timestamps, metadata, and the `IsLatest` flag.
 
-| Thuật ngữ | Giải thích | Hệ quả |
+| Term | Explanation | Consequence |
 | --- | --- | --- |
-| Bucket versioning | Thiết lập **ở cấp bucket** | Ảnh hưởng tất cả object phù hợp trong bucket, không chỉ một thư mục |
-| Object key | Đường dẫn logic của object trong bucket | Nhiều version cùng một key |
-| VersionId | Định danh một phiên bản cụ thể | Dùng để tải/copy/xóa có mục tiêu |
-| Current version | Phiên bản mới nhất về mặt logic | GET không kèm VersionId thường truy cập bản này |
-| Noncurrent version | Phiên bản lịch sử không còn là current | Vẫn lưu và thường vẫn phát sinh phí lưu trữ |
-| Delete marker | Phiên bản đặc biệt biểu thị object đã bị xóa | Nếu đang là current, GET không có VersionId trả 404 |
-| Null version | Phiên bản có VersionId `null`, thường liên quan bucket chưa bật hoặc đang suspended | Có thể bị thay thế khi bucket suspended |
+| Bucket versioning | Configured **at bucket level** | Applies to all matching objects in the bucket, not just one folder |
+| Object key | Logical path of an object in the bucket | Multiple versions share the same key |
+| VersionId | Identifier of a specific version | Used for targeted downloads, copies, or deletes |
+| Current version | Logically latest version | GET without `VersionId` normally fetches this version |
+| Noncurrent version | Historical version no longer current | Remains stored and typically continues accruing storage charges |
+| Delete marker | Special marker indicating logical deletion | When current, GET without `VersionId` returns 404 |
+| Null version | Version with `VersionId` `null`, tied to pre-versioning or suspended state | Can be overwritten when the bucket is suspended |
 
-**Versioning lưu object data và các thuộc tính liên quan tới từng version**, nhưng không phải hệ thống quản lý phiên bản phần mềm: các bản object không có cơ chế merge, branch hay giải quyết xung đột nghiệp vụ như Git. Ứng dụng vẫn phải tự quản lý khóa nghiệp vụ, ai ghi file, nội dung nào hợp lệ và bản nào nên được công bố.
+**Versioning preserves object data and per-version attributes**, yet it is not source-code version control: object revisions have no merge, branch, or business conflict resolution like Git. Applications must still govern business keys, authorized writers, valid payloads, and which revision is published.
 
-## 3. Ba trạng thái versioning của bucket
+## 3. Three Bucket Versioning States
 
-| Trạng thái | Khi PUT cùng một key | Khi DELETE không chỉ định VersionId | Khả năng khôi phục |
+| State | On PUT to Same Key | On DELETE Without `VersionId` | Recoverability |
 | --- | --- | --- | --- |
-| **Disabled** (mặc định chưa bật) | Ghi đè nội dung hiện có | Xóa object khỏi bucket | Không có lịch sử version mới do OSS versioning cung cấp |
-| **Enabled** | Sinh một VersionId mới, bản cũ trở thành noncurrent | Sinh delete marker; các bản dữ liệu trước vẫn còn | Có thể đọc/copy bản trước nếu chưa bị xóa vĩnh viễn |
-| **Suspended** | Sinh/thay phiên bản có VersionId `null`; giữ lại các bản cũ có ID riêng | Tạo/thay delete marker `null` theo quy tắc dịch vụ | Bản lịch sử có ID riêng vẫn còn, nhưng lịch sử mới không được bảo vệ đầy đủ |
+| **Disabled** (default initial state) | Overwrites existing content | Removes object from bucket | No prior-version history provided by OSS Versioning |
+| **Enabled** | Assigns a new `VersionId`; old becomes noncurrent | Inserts delete marker; prior versions remain | Prior revisions can be read/copied unless permanently deleted |
+| **Suspended** | Creates/replaces a `null` `VersionId`; keeps existing ID'd versions | Inserts/replaces a `null` delete marker per service rules | Existing ID'd history stays, yet new writes lack full protection |
 
 ### 3.1. Disabled
 
-Bucket mới mặc định **chưa bật versioning** trừ khi người tạo chọn bật. Nếu đã ghi đè một object ở thời điểm versioning còn Disabled, sau này mới bật versioning **không làm xuất hiện lại nội dung cũ**. Phải tìm backup, replica hoặc bản sao khác nếu có.
+New buckets start **Disabled** unless enabled at creation. Overwriting an object while Disabled and enabling versioning afterward **does not bring back lost content**. You must rely on external backups, replicas, or copies if available.
 
 ### 3.2. Enabled
 
-Sau khi bật, OSS gán VersionId duy nhất cho mỗi object mới được ghi vào bucket. Ghi thêm dữ liệu với cùng key tạo bản mới; bản trước được giữ lại. DELETE không kèm VersionId không xóa các bản lịch sử mà thêm delete marker. Có thể bật ngay lúc tạo bucket hoặc bật ở bucket đã tồn tại.
+Once enabled, OSS assigns a unique `VersionId` to every newly written object in the bucket. Uploading again to the same key creates a fresh version while keeping prior versions. Deleting without a `VersionId` inserts a delete marker without erasing historical versions. Versioning can be enabled at creation or on an existing bucket.
 
 ### 3.3. Suspended
 
-**Suspend không đồng nghĩa tắt hẳn versioning và cũng không xóa lịch sử.** Các phiên bản đã có ID riêng được giữ lại theo chính sách hiện hành. Tuy nhiên, upload mới có thể dùng `null` version và ghi đè `null` version cũ; xóa mới có thể tạo `null` delete marker. Vì vậy sau khi suspend, bạn có thể mất khả năng hoàn tác **những lần ghi đè tiếp theo của null version**.
+**Suspending does not revert to Disabled and does not erase history.** Existing versions with dedicated IDs remain stored per active policies. However, new uploads can receive `null` versions and overwrite prior `null` versions; new deletes can create `null` delete markers. Thus, once suspended, you may lose the ability to undo **subsequent overwrites of the `null` version**.
 
-**Quy tắc một chiều:** sau khi bucket đã từng Enabled, không thể quay về trạng thái chưa từng bật (Disabled/Unversioned). Có thể chuyển giữa Enabled và Suspended. Cần xem xét vòng đời bucket, chi phí và ứng dụng trước khi bật.
+**One-way rule:** once a bucket has ever been Enabled, it cannot return to never-enabled (`Disabled`/`Unversioned`). It can only toggle between `Enabled` and `Suspended`. Review bucket lifecycle, cost, and application behavior before enabling.
 
-### 3.4. Trường hợp object có trước khi bật
+### 3.4. Objects Existing Before Versioning Was Enabled
 
-Object tồn tại trước lúc bật versioning có thể là **null version**. Bật versioning không làm mất object/ACL hiện có. Những lần PUT sau sẽ sinh VersionId mới; null version trước đó có thể trở thành noncurrent. Khi kiểm tra lịch sử, đừng nhầm `VersionId=null` với lỗi API hoặc object không tồn tại.
+Objects uploaded prior to enabling versioning carry a **`null` version**. Enabling versioning preserves existing objects and ACLs. Subsequent PUTs generate new `VersionId`s while the prior `null` version becomes noncurrent. When reviewing history, do not mistake `VersionId=null` for an API error or missing object.
 
-## 4. Dòng thời gian: ghi đè và xóa ảnh hưởng dữ liệu thế nào?
+## 4. Timeline: How Overwrites and Deletes Affect Data
 
 ```mermaid
 flowchart TD
-    A["PUT hóa đơn đúng → Version A"] --> B["PUT nhầm hóa đơn → Version B, current"]
-    B --> C["DELETE không kèm VersionId → Delete marker M, current"]
-    C --> D{"Cần phục hồi cách nào?"}
-    D --> E["Copy Version A → Version C mới, current"]
-    D --> F["Xóa đúng delete marker M → Version B lại hiện"]
-    E --> G["GET mặc định trả bản A vừa được copy"]
-    F --> H["GET mặc định trả bản B trước khi xóa"]
+    A["PUT valid invoice → Version A"] --> B["Accidental PUT bad invoice → Version B, current"]
+    B --> C["DELETE without VersionId → Delete marker M, current"]
+    C --> D{"How should we recover?"}
+    D --> E["Copy Version A → New Version C, current"]
+    D --> F["Delete exact delete marker M → Version B reappears"]
+    E --> G["Default GET returns copied Version A"]
+    F --> H["Default GET returns pre-delete Version B"]
 ```
 
-Ví dụ cụ thể:
+Concrete example:
 
-| Thời điểm | Thao tác | Current | Các version dữ liệu còn lại | GET key không có VersionId |
+| Time | Operation | Current | Remaining Data Versions | GET Key Without `VersionId` |
 | --- | --- | --- | --- | --- |
-| T1 | PUT nội dung đúng | A | A | Nội dung A |
-| T2 | PUT nhầm nội dung sai | B | B, A | Nội dung B |
-| T3 | DELETE không chỉ định VersionId | Delete marker M | B, A | 404 Not Found |
-| T4a | Copy A thành bản mới | C (nội dung A) | C, B, A; marker M trở thành lịch sử | Nội dung A |
-| T4b (nhánh khác từ T3) | Xóa đích danh marker M | B | B, A | Nội dung B |
+| T1 | PUT valid content | A | A | Content A |
+| T2 | Accidental PUT bad content | B | B, A | Content B |
+| T3 | DELETE without `VersionId` | Delete marker M | B, A | 404 Not Found |
+| T4a | Copy A as new revision | C (content A) | C, B, A; marker M becomes noncurrent | Content A |
+| T4b (alt branch from T3) | Delete exact marker M | B | B, A | Content B |
 
-Nhánh T4a và T4b là **hai phương án độc lập**, không làm đồng thời khi chưa cân nhắc kết quả mong muốn. Nếu B là bản ghi đè sai, việc chỉ xóa marker M sẽ đưa B trở lại, **không phải A**. Khi phục hồi sau chuỗi sự cố phức tạp, phải xác định đúng VersionId của nội dung sạch.
+Branches T4a and T4b are **independent strategies**—do not execute both blindly without verifying the desired outcome. If B was a bad overwrite, simply removing marker M brings back B, **not A**. When recovering from complex incidents, pinpoint the exact `VersionId` holding clean content.
 
-### 4.1. GET có và không có VersionId
+### 4.1. GET With and Without `VersionId`
 
-- `GET bucket/key` lấy current version khi current là một object dữ liệu.
-- Nếu current là **delete marker**, GET không có VersionId thường trả `404 Not Found`.
-- `GET bucket/key?versionId=A` truy cập bản A nếu còn tồn tại và quyền cho phép, ngay cả khi current là delete marker.
-- Xóa vĩnh viễn A bằng VersionId làm A không còn sẵn để GET/restore từ OSS Versioning.
+- `GET bucket/key` fetches the current version when current is a data object.
+- If current is a **delete marker**, unversioned GET normally returns `404 Not Found`.
+- `GET bucket/key?versionId=A` retrieves version A if still present and authorized, even when current is a delete marker.
+- Permanently deleting A by `VersionId` removes A from OSS Versioning GET/restore paths.
 
-Với ứng dụng dùng object URL công khai, CDN hoặc cache HTTP, khôi phục object current không bảo đảm mọi client thấy nội dung mới ngay lập tức: còn phải xem cache CDN/browser, cache headers và invalidation theo kiến trúc.
+For apps behind public object URLs, CDNs, or HTTP caches, restoring the current object does not instantly refresh every client: check CDN/browser caches, cache headers, and explicit invalidation.
 
-## 5. Bật versioning bằng OSS Console
+## 5. Enabling Versioning in the OSS Console
 
-### 5.1. Tạo bucket mới
+### 5.1. Creating a New Bucket
 
-1. Đăng nhập **Alibaba Cloud OSS Console** và chọn đúng Region.
-2. Chọn **Buckets → Create Bucket**.
-3. Cấu hình tên bucket, storage class, ACL (thường chọn **Private**), encryption và các kiểm soát bảo mật cần thiết.
-4. Bật công tắc **Versioning** ngay lúc tạo bucket.
-5. Xác nhận các thiết lập, tạo bucket rồi kiểm tra trạng thái Enabled.
+1. Sign into the **Alibaba Cloud OSS Console** and select the right Region.
+2. Go to **Buckets → Create Bucket**.
+3. Configure bucket name, storage class, ACL (typically **Private**), encryption, and security guardrails.
+4. Toggle **Versioning** on during bucket creation.
+5. Confirm settings, create the bucket, and verify status shows Enabled.
 
-### 5.2. Bật trên bucket hiện có
+### 5.2. Enabling on an Existing Bucket
 
-Theo OSS Console hiện hành:
+In the current OSS Console:
 
-1. Vào **Buckets**, chọn đúng bucket đang sử dụng.
-2. Chọn **Content Security → Versioning** (tên menu có thể thay đổi theo phiên bản giao diện).
-3. Chọn **Enable Now**, xác nhận.
-4. Kiểm tra trạng thái Versioning đã là Enabled.
-5. Từ **Object Management → Objects**, chọn **Show** ở mục **Previous Versions** để xem lịch sử.
+1. Open **Buckets** and select the target bucket.
+2. Open **Content Security → Versioning** (menu names may vary slightly by Console version).
+3. Click **Enable Now** and confirm.
+4. Verify Versioning status shows Enabled.
+5. Under **Object Management → Objects**, toggle **Show** next to **Previous Versions** to view history.
 
-**Quy trình change management:** trước khi bật Production, ghi người phê duyệt, tác động ứng dụng, bucket owner, lifecycle hiện có, ước tính storage tăng và yêu cầu restore. Versioning không miễn phí lưu lịch sử; bucket có rất nhiều lần cập nhật có thể tăng dữ liệu lưu trữ nhanh.
+**Change-management check:** before enabling in Production, record approver, app impact, bucket owner, existing lifecycle rules, projected storage growth, and restore targets. Versioning storage is not free; heavily updated buckets can grow rapidly.
 
-## 6. Bật và kiểm tra bằng ossutil
+## 6. Enabling and Checking via `ossutil`
 
-Alibaba Cloud cung cấp **ossutil**, công cụ CLI dành cho OSS. Các ví dụ sau dùng cú pháp `ossutil` có trong tài liệu mới; cần cài đúng phiên bản, cấu hình endpoint/Region và dùng RAM Role/STS hoặc cơ chế cấp credential được phê duyệt. **Không đưa AccessKey dài hạn vào source code hoặc chụp màn hình bài thực hành**.
+Alibaba Cloud provides **`ossutil`** as the OSS CLI. The commands below match current documented `ossutil` syntax; install the right version, configure endpoint/Region, and authenticate with an approved RAM Role/STS or credential provider. **Never embed long-lived AccessKeys in code or lab screenshots.**
 
-Giả sử bucket lab là `orders-versioning-lab-example` (tên minh họa, phải thay bằng bucket riêng của bạn).
+Assume lab bucket `orders-versioning-lab-example` (illustrative placeholder; substitute your own bucket):
 
 ```bash
-# Kiểm tra trạng thái versioning của bucket lab.
+# Check lab bucket versioning state.
 ossutil bucket-versioning --method get oss://orders-versioning-lab-example
 
-# BẬT versioning: thao tác thay đổi cấu hình bucket, chỉ chạy khi được phép.
+# ENABLE versioning: mutates bucket config, run only when authorized.
 ossutil bucket-versioning --method put oss://orders-versioning-lab-example enabled
 
-# Đọc lại trạng thái; mong đợi Enabled.
+# Re-read status; expect Enabled.
 ossutil bucket-versioning --method get oss://orders-versioning-lab-example
 ```
 
-Nếu nhận lỗi `AccessDenied`, xem quyền `oss:PutBucketVersioning` cho thay đổi và `oss:GetBucketVersioning` cho đọc; xác minh chính xác bucket owner, Region, endpoint và RAM policy. Lỗi có thể đến từ bucket policy hoặc cơ chế kiểm soát tổ chức bổ sung.
+On `AccessDenied`, check `oss:PutBucketVersioning` for updates and `oss:GetBucketVersioning` for reads; verify exact bucket owner, Region, endpoint, and RAM policy. Denials can also stem from bucket policies or org-level controls.
 
-Lệnh chuyển sang Suspended (chỉ minh họa, **không dùng để chữa sự cố xóa object**):
+Command to switch to Suspended (illustrative only; **never use this to fix an object deletion incident**):
 
 ```bash
 ossutil bucket-versioning --method put oss://orders-versioning-lab-example suspended
 ```
 
-Việc suspend không tạo lại các bản đã xóa vĩnh viễn và có thể làm yếu khả năng khôi phục cho lần ghi tiếp theo. Thực hành nên để Enabled trong khi kiểm thử.
+Suspending does not restore permanently deleted versions and weakens recovery for future writes. Keep versioning Enabled during exercises.
 
-## 7. Xem lịch sử VersionId và delete marker
+## 7. Inspecting `VersionId` History and Delete Markers
 
-Khi versioning bật, OSS Console có chế độ xem **Previous Versions**; một số phiên bản là dữ liệu thật, một số là delete marker. Cần nhìn đầy đủ danh sách, không chỉ object current.
+With versioning on, the OSS Console offers a **Previous Versions** view showing both real data versions and delete markers. Inspect the complete list, not just current objects.
 
-### 7.1. Xem danh sách trong Console
+### 7.1. Listing in the Console
 
-1. Mở **OSS → Buckets → bucket cần kiểm tra**.
-2. Chọn **Object Management → Objects**.
-3. Chọn **Show** bên cạnh **Previous Versions**.
-4. Tìm đúng object key, đọc VersionId, Last Modified, IsLatest, Size, Storage Class và Delete Marker.
-5. Trước khi restore, **tải riêng version cần dùng và kiểm tra nội dung**. Đừng chỉ dựa vào timestamp: một version mới hơn vẫn có thể sai.
+1. Open **OSS → Buckets → target bucket**.
+2. Go to **Object Management → Objects**.
+3. Toggle **Show** next to **Previous Versions**.
+4. Locate the exact object key and inspect `VersionId`, Last Modified, `IsLatest`, Size, Storage Class, and Delete Marker.
+5. Before restoring, **download the candidate version and verify its contents**. Never rely purely on timestamps—a newer version might still be corrupt.
 
-### 7.2. Liệt kê bằng ossutil/OpenAPI
+### 7.2. Listing via `ossutil`/OpenAPI
 
 ```bash
-# Liệt kê toàn bộ versions/delete markers trong bucket lab.
+# List all versions/delete markers in the lab bucket.
 ossutil api list-object-versions --bucket orders-versioning-lab-example
 
-# Chỉ kiểm tra prefix liên quan hóa đơn.
+# Filter to invoice prefix only.
 ossutil api list-object-versions \
   --bucket orders-versioning-lab-example \
   --prefix invoices/2026/order-1001.pdf \
   --output-format json
 ```
 
-API `ListObjectVersions` có danh sách **`Versions`** và **`DeleteMarkers`**. Mỗi mục chứa `VersionId`, thông tin key, thời điểm và `IsLatest`. Khi `IsTruncated=true`, kết quả **chưa đầy đủ**: phải đọc các trang tiếp theo bằng `NextKeyMarker` và `NextVersionIdMarker`; không kết luận “phiên bản cũ đã mất” chỉ từ trang đầu.
+`ListObjectVersions` returns **`Versions`** and **`DeleteMarkers`**, each holding `VersionId`, key info, timestamps, and `IsLatest`. When `IsTruncated=true`, output is **incomplete**: paginate using `NextKeyMarker` and `NextVersionIdMarker`; never conclude "older versions are gone" from page one alone.
 
-Ví dụ kết quả **giả lập, rút gọn**:
+**Synthetic, truncated** sample output:
 
 ```json
 {
@@ -218,65 +218,65 @@ Ví dụ kết quả **giả lập, rút gọn**:
 }
 ```
 
-**Lưu ý:** Các VersionId A/B/M là nhãn minh họa, không phải VersionId hợp lệ để gọi API. Object có thể có metadata và version cũ khác, vì vậy cần xác minh dựa trên kết quả thật.
+**Note:** `VersionId` values A/B/M are illustrative labels, not real API IDs. Objects can hold additional metadata and older revisions, so verify against live outputs.
 
-## 8. Khôi phục object bị ghi đè
+## 8. Recovering an Overwritten Object
 
-### 8.1. Kịch bản
+### 8.1. Scenario
 
-Đúng 09:00, `reports/daily-2026-11-29.csv` chứa dữ liệu đã duyệt (VersionId A). Đến 10:00, một pipeline lỗi upload file rỗng lên cùng key (VersionId B). Người dùng GET không có VersionId sẽ nhận B; dữ liệu A chỉ còn trong lịch sử.
+At 09:00, `reports/daily-2026-11-29.csv` holds approved data (`VersionId` A). At 10:00, a broken pipeline uploads an empty file to the same key (`VersionId` B). Unversioned GETs now receive B; data A remains only in history.
 
-**Cách khôi phục ưu tiên:** tìm A, xem/tải A để đối chiếu, **copy A lên chính object key**. Khi versioning Enabled, thao tác này tạo **VersionId C mới** làm current; các bản A và B vẫn còn cho kiểm toán, miễn không bị lifecycle/xóa vĩnh viễn.
+**Preferred recovery:** locate A, download/verify A, and **copy A onto the same object key**. Under Enabled versioning, this creates a **new `VersionId` C** as current while preserving A and B for auditing unless removed by lifecycle or permanent deletion.
 
 ```text
-Trước: [B current (sai)] → [A noncurrent (đúng)]
+Before: [B current (bad)] → [A noncurrent (good)]
 Copy A to same key
-Sau:  [C current (nội dung đúng)] → [B noncurrent] → [A noncurrent]
+After:  [C current (good content)] → [B noncurrent] → [A noncurrent]
 ```
 
-Tại sao không xóa B để A tự trở lại? Xóa một version có thể là thao tác **vĩnh viễn**; nếu xóa nhầm A, không có cách undo bằng versioning. Copy giúp bảo toàn lịch sử tốt hơn và dễ audit.
+Why not just delete B so A becomes current again? Deleting a version can be **permanent**; accidentally deleting A has no undo in versioning. Copying preserves full history and gives cleaner auditability.
 
-### 8.2. Khôi phục bằng OSS Console
+### 8.2. Recovering via OSS Console
 
-1. Xác nhận bucket ở trạng thái Enabled hoặc có bản lịch sử còn truy cập được.
-2. Vào **Objects**, bật hiển thị **Previous Versions**.
-3. Chọn đúng key, mở version A đã kiểm tra nội dung.
-4. Chọn **Restore** ở phiên bản A; xác nhận tác động tới current version.
-5. Kiểm tra sau thao tác: GET mặc định trả nội dung đúng; trong lịch sử có bản mới được tạo theo chế độ dịch vụ.
-6. Lưu VersionId trước/sau, người thực hiện, kết quả checksum/đối soát nghiệp vụ và request ID cho nhật ký sự cố.
+1. Confirm the bucket is Enabled or still holds accessible history.
+2. Go to **Objects** and enable **Previous Versions**.
+3. Pick the key and select verified version A.
+4. Click **Restore** on version A and confirm updating the current version.
+5. Verify afterward: unversioned GET returns the good content, and history shows the newly created revision per service rules.
+6. Log before/after `VersionId`s, operator identity, checksum/business verification, and request ID in the incident ticket.
 
-Tài liệu OSS mô tả Restore qua Console như việc khôi phục một bản lịch sử thành bản hiện tại. Đây **khác** thao tác “Restore” dùng để chuẩn bị đọc object thuộc **Archive/Cold Archive/Deep Cold Archive**: Archive Restore thay đổi khả năng truy xuất storage class, không tự chọn phiên bản lịch sử làm current.
+OSS Console documentation calls restoring a historical revision to current "Restore." This **differs** from the "Restore" operation used to thaw **Archive/Cold Archive/Deep Cold Archive** objects: storage-class restore makes frozen bytes temporarily readable without promoting an old version to current.
 
-### 8.3. Khôi phục bằng `ossutil revert`
+### 8.3. Recovering via `ossutil revert`
 
-Trong phiên bản `ossutil` mới, lệnh `revert` hỗ trợ chọn VersionId hoặc thời điểm phù hợp:
+Modern `ossutil` includes `revert` targeting a `VersionId` or relative point:
 
 ```bash
-# Chỉ dùng với object lab sau khi đã xác minh VersionId mong muốn.
-# Khôi phục version cũ bằng VersionId thực tế (thay PLACEHOLDER).
+# Use only on lab objects after confirming the desired VersionId.
+# Restore historical version by actual VersionId (replace PLACEHOLDER).
 ossutil revert \
   oss://orders-versioning-lab-example/reports/daily-2026-11-29.csv \
   ACTUAL_VERSION_ID
 
-# Khôi phục về phiên bản trước gần nhất theo cú pháp ossutil.
+# Revert to the immediately preceding version per ossutil syntax.
 ossutil revert \
   oss://orders-versioning-lab-example/reports/daily-2026-11-29.csv \
   HEAD~0
 ```
 
-`HEAD~0` phù hợp thao tác quay về bản gần trước nhất **theo quy tắc `revert`**, nhưng không chắc là bản nội dung đúng khi có nhiều lần ghi sai hoặc nhiều marker. Trong sự cố thật, ưu tiên chọn **VersionId đã được xác minh** thay vì khôi phục theo vị trí tương đối. Lệnh `revert` có thể dùng cách xóa marker hiện hành hoặc copy bản cũ tùy trạng thái; trước thao tác phải hiểu ảnh hưởng chính xác bằng tài liệu phiên bản đang sử dụng.
+`HEAD~0` steps back to the immediately preceding revision **per `revert` rules**, which may not be the clean revision after multiple bad writes or markers. In real incidents, always specify a **verified `VersionId`** rather than relying on relative offsets. Depending on state, `revert` may delete a current marker or copy an old revision; verify exact behavior in your installed `ossutil` docs beforehand.
 
-### 8.4. Khôi phục qua API/SDK
+### 8.4. Recovering via API/SDK
 
-Quy trình có thể triển khai trong một công cụ nội bộ:
+An internal recovery tool can execute:
 
-1. `ListObjectVersions` với key cần phục hồi, xử lý pagination.
-2. `GetObject` với `versionId=A` hoặc đọc metadata và tải bản A để xác minh.
-3. `CopyObject` từ **đúng key và versionId=A** đến cùng bucket/key.
-4. Kiểm tra `x-oss-version-id` của bản copy mới và nội dung current.
-5. Ghi nhật ký audit gồm key, source VersionId, result VersionId, checksum và người phê duyệt.
+1. `ListObjectVersions` on the target key with pagination.
+2. `GetObject` with `versionId=A` (or inspect metadata and download A) to verify contents.
+3. `CopyObject` from **exact key + `versionId=A`** back to the same bucket/key.
+4. Verify `x-oss-version-id` of the new copy and validate current object contents.
+5. Audit log key, source `VersionId`, new `VersionId`, checksum, and approver.
 
-Ví dụ **pseudocode**, không phải SDK chạy trực tiếp:
+**Pseudocode** example (not directly runnable SDK code):
 
 ```text
 restoreOverwritten(bucket, key, trustedVersionId):
@@ -294,364 +294,364 @@ restoreOverwritten(bucket, key, trustedVersionId):
     audit(sourceVersion=trustedVersionId, newVersion=result.versionId)
 ```
 
-Quyền API và metadata cần thiết phụ thuộc SDK, encryption/KMS, size, storage class và chính sách bucket. Không copy version thuộc cold storage chưa sẵn đọc hoặc source bị cấm mà mặc định thao tác sẽ thành công.
+Required API permissions and metadata preservation depend on SDK, encryption/KMS, object size, storage class, and bucket policies. Never assume copying an unrestored cold version or restricted source succeeds automatically.
 
-## 9. Khôi phục object bị xóa
+## 9. Recovering a Deleted Object
 
-### 9.1. Xóa không kèm VersionId: tạo delete marker
+### 9.1. Deleting Without `VersionId`: Creating a Delete Marker
 
-Ví dụ một nhân viên thực hiện `DELETE invoices/2026/order-1001.pdf` trong bucket Enabled. OSS tạo **delete marker M** thành current version. File dường như biến mất trong danh sách current và GET trả `404`, nhưng A/B vẫn có thể nằm trong lịch sử.
+Suppose an operator runs `DELETE invoices/2026/order-1001.pdf` in an Enabled bucket. OSS inserts **delete marker M** as current. The file disappears from standard listings and GET returns `404`, while A/B remain in history.
 
-Hai phương án:
+Two recovery options:
 
-| Phương án | Tác động | Nên dùng khi |
+| Option | Effect | When to Use |
 | --- | --- | --- |
-| **Copy bản dữ liệu được xác minh** thành current version mới | Tạo bản mới C, không cần xóa marker M | Muốn phục hồi an toàn, có lịch sử audit, hoặc bản mới nhất trước xóa không đúng |
-| **Xóa đích danh delete marker M** | M bị xóa vĩnh viễn; version dữ liệu gần nhất bên dưới trở thành current | Chỉ khi đã xác minh version hiện ra là nội dung mong muốn và có quyền phù hợp |
+| **Copy a verified data version** as new current | Creates new version C without deleting marker M | Preferred for safe recovery, audit history, or when the pre-delete revision was bad |
+| **Delete exact delete marker M** | Permanently deletes M; nearest underlying version becomes current | Only after verifying the revealed version is clean and holding proper authorization |
 
-**Xóa marker và xóa object version là hai thao tác có cùng kiểu chỉ định VersionId nhưng hậu quả khác nhau.** Chọn nhầm VersionId của dữ liệu có thể xóa mất bản cần khôi phục. Trước khi xóa marker, phải xác nhận nó thực sự là `DeleteMarker=true` và `IsLatest=true`.
+**Deleting a marker and deleting a data version use the same `VersionId`-targeted API style with vastly different consequences.** Picking the data version's ID permanently erases the content you wanted to save. Before deleting a marker, confirm `DeleteMarker=true` and `IsLatest=true`.
 
-### 9.2. Khôi phục qua Console
+### 9.2. Recovering via Console
 
-Vào **Object Management → Objects → Show Previous Versions**, chọn version dữ liệu cần giữ và bấm **Restore**. Không chọn chức năng **Permanently Delete** chỉ vì muốn “bỏ trạng thái đã xóa”. Nếu chọn cách xóa marker, chọn đúng hàng **delete marker**, kiểm tra VersionId, ghi nhật ký và hiểu đây là thao tác không có undo cho chính marker.
+Open **Object Management → Objects → Show Previous Versions**, choose the clean data version, and click **Restore**. Never click **Permanently Delete** just thinking it "undoes deletion." If explicitly removing a marker, select the exact **delete marker** row, confirm its `VersionId`, log it, and remember deleting the marker itself cannot be undone.
 
-### 9.3. Khôi phục bằng ossutil
+### 9.3. Recovering via `ossutil`
 
 ```bash
-# Chỉ object lab. Sau khi biết current là delete marker và bản ngay dưới là bản sạch:
+# Lab object only. After confirming current is a delete marker and the revision below is clean:
 ossutil revert \
   oss://orders-versioning-lab-example/invoices/2026/order-1001.pdf \
   HEAD~0
 
-# Hoặc restore đích danh bản dữ liệu A đã kiểm chứng:
+# Or restore verified data version A directly:
 ossutil revert \
   oss://orders-versioning-lab-example/invoices/2026/order-1001.pdf \
   ACTUAL_VERSION_ID
 ```
 
-Với `HEAD~0`, nếu current là delete marker, tài liệu `revert` mô tả có thể xóa marker để làm bản dữ liệu trước hiện lại. Đây là **một thay đổi ở lịch sử**, không giống cách copy bảo toàn mọi version. Với dữ liệu quan trọng, cân nhắc Console Restore hoặc CopyObject bằng source VersionId đã phê duyệt.
+With `HEAD~0`, when current is a delete marker, `revert` docs describe removing the marker so the prior revision resurfaces. This **modifies history**, unlike copying which preserves all revisions. For critical data, favor Console Restore or `CopyObject` from an approved source `VersionId`.
 
-### 9.4. Không phải 404 nào cũng do delete marker
+### 9.4. Not Every 404 Is a Delete Marker
 
-Trước khi khôi phục, phân biệt:
+Before attempting recovery, distinguish:
 
-- Key gõ sai hoặc tiền tố khác (`invoices/a.pdf` và `Invoices/a.pdf` là hai key).
-- Bucket/Region/endpoint không đúng.
-- Không có quyền `GetObject` hoặc bucket policy chặn; lỗi có thể xuất hiện như 403.
-- Current version là delete marker (404), nhưng historical version tồn tại.
-- Object trước đó đã bị xóa **vĩnh viễn** hoặc chưa từng tồn tại trong bucket.
-- CDN/browser cache vẫn giữ 404 dù OSS origin đã phục hồi.
+- Typo in key or different case/prefix (`invoices/a.pdf` vs. `Invoices/a.pdf`).
+- Wrong bucket, Region, or endpoint.
+- Missing `GetObject` permission or bucket policy block (can appear as 403).
+- Current version is a delete marker (404), while historical versions exist.
+- Object was **permanently deleted** earlier or never existed in the bucket.
+- CDN/browser still caches a 404 even after OSS origin recovery.
 
-Vì vậy cần đối chiếu `ListObjectVersions`, đúng bucket/key và nguồn request thật trước khi kết luận không thể khôi phục.
+Verify `ListObjectVersions`, exact bucket/key, and actual request source before declaring data unrecoverable.
 
-## 10. Cảnh báo: xóa phiên bản vĩnh viễn và tác động của Suspended
+## 10. Warning: Permanent Version Deletions and Suspended Impact
 
-### 10.1. DELETE có VersionId
+### 10.1. DELETE With `VersionId`
 
-Trong bucket Enabled/Suspended, lệnh xóa **chỉ định VersionId** có thể xóa vĩnh viễn đúng version đó. Nếu xóa bản duy nhất còn chứa dữ liệu hợp lệ, Versioning không cung cấp phép thuật để tái tạo nội dung đã mất.
+In Enabled or Suspended buckets, a DELETE **specifying `VersionId`** permanently deletes that exact version. If you delete the sole remaining clean version, Versioning cannot magically recreate lost bytes.
 
-| Lệnh logic | Hành vi trong bucket Enabled |
+| Logical Command | Behavior in Enabled Bucket |
 | --- | --- |
-| `DELETE /key` | Sinh delete marker mới, thường vẫn khôi phục được bản cũ |
-| `DELETE /key?versionId=M` với M là delete marker | Xóa marker M; bản trước có thể hiện lại |
-| `DELETE /key?versionId=A` với A là dữ liệu | Xóa **vĩnh viễn** dữ liệu phiên bản A |
-| Lifecycle `NoncurrentVersionExpiration` | Xóa **vĩnh viễn** các version cũ khi đến hạn |
+| `DELETE /key` | Inserts new delete marker; older versions normally recoverable |
+| `DELETE /key?versionId=M` where M is delete marker | Removes marker M; prior version can resurface |
+| `DELETE /key?versionId=A` where A is data | **Permanently deletes** version A data |
+| Lifecycle `NoncurrentVersionExpiration` | **Permanently deletes** aged noncurrent versions |
 
-**Nguyên tắc vận hành:** account/role ứng dụng thường chỉ cần quyền PUT/GET và đôi khi DeleteObject không chỉ định version; không tự cấp `oss:DeleteObjectVersion` hoặc quyền sửa lifecycle cho mọi worker.
+**Operational rule:** application accounts/roles typically need only PUT/GET and occasionally unversioned DeleteObject; never hand out `oss:DeleteObjectVersion` or lifecycle-modification permissions to ordinary workers.
 
-### 10.2. Trạng thái Suspended có null version
+### 10.2. Suspended State and `null` Versions
 
-Khi Suspended, PUT mới có thể tạo một phiên bản `null` và thay thế `null` version trước. DELETE không kèm VersionId có thể tạo `null` delete marker, thay `null` marker/version theo quy tắc dịch vụ. Các historical versions có ID riêng vẫn tồn tại, nhưng dữ liệu bị ghi đè trong giai đoạn suspended với cùng `null` version có thể không còn lịch sử phục hồi.
+When Suspended, new PUTs can create a `null` version that overwrites any prior `null` version. Unversioned DELETEs can insert a `null` delete marker, replacing prior `null` markers/versions per service rules. Historical versions with unique IDs remain, yet data overwritten while suspended under the `null` version loses prior overwrite history.
 
-**Không dùng Suspended như biện pháp tiết kiệm chi phí duy nhất** mà không hiểu rủi ro. Nếu cần giảm phí, trước tiên phân loại retention, data growth và lifecycle của noncurrent versions, sau đó quyết định chính sách có cân bằng với mục tiêu RPO không.
+**Never use Suspended solely as a cost-cutting shortcut** without assessing risk. To curb costs, analyze retention, churn, and noncurrent version lifecycle rules first, checking alignment with RPO targets.
 
-### 10.3. Versioning không tự bảo vệ khỏi mọi cuộc tấn công
+### 10.3. Versioning Does Not Stop Every Attack
 
-Một người dùng hoặc mã độc có quyền xóa vĩnh viễn version, chỉnh lifecycle hoặc xóa toàn bộ bucket vẫn có thể phá hủy lịch sử. Để chống ransomware và thao tác đặc quyền sai, cần phân quyền tách biệt, audit, chính sách backup độc lập và, khi yêu cầu tuân thủ, đánh giá các tính năng WORM/retention phù hợp của OSS theo điều kiện sử dụng.
+An attacker or buggy script holding permanent version-delete rights, lifecycle-edit rights, or bucket-delete rights can still destroy history. Defending against ransomware and privileged mistakes requires role separation, auditing, independent backups, and—for compliance—OSS WORM/retention features where supported.
 
-## 11. Versioning kết hợp lifecycle để kiểm soát dung lượng
+## 11. Combining Versioning with Lifecycle to Control Footprint
 
-Versioning hữu ích nhưng làm tăng số bản dữ liệu tồn tại. Ví dụ một file 100 MiB được upload lại mỗi ngày 30 ngày có thể tạo xấp xỉ **3.000 MiB dữ liệu phiên bản**, trước khi tính compression, storage class, dữ liệu khác hoặc chính sách xóa. Chi phí versioning **tự thân** không có phí bật; phí nằm ở storage của từng version, requests, retrieval và network.
+Versioning protects against accidents yet grows stored data. Uploading a 100 MiB file daily for 30 days accumulates roughly **3,000 MiB of versioned data**, before compression, storage class rules, or deletions. Versioning carries **no activation fee itself**; charges accrue from per-version storage, requests, retrievals, and network traffic.
 
-### 11.1. Current-version expiration khác noncurrent expiration
+### 11.1. Current-Version Expiration vs. Noncurrent Expiration
 
-| Lifecycle action | Trong bucket Enabled | Rủi ro |
+| Lifecycle Action | In Enabled Bucket | Risk |
 | --- | --- | --- |
-| `Expiration` của current version | Thường tạo delete marker, bản dữ liệu trước thành noncurrent | URL hiện tại trả 404 dù dữ liệu vẫn còn |
-| `NoncurrentVersionExpiration` | Xóa vĩnh viễn bản lịch sử đến hạn | Không thể restore các bản bị xóa |
-| Chuyển storage class của version | Di chuyển sang lớp lưu trữ chi phí thấp hơn theo chính sách | Retrieval latency/fee, thao tác phục hồi có thể cần chuẩn bị dữ liệu |
-| Expired delete marker cleanup | Dọn marker đủ điều kiện theo quy tắc dịch vụ | Phải hiểu hành vi khi còn nhiều phiên bản dữ liệu |
-| Abort incomplete multipart uploads | Dọn các part upload chưa hoàn tất | Tiết kiệm chi phí nhưng không phải khôi phục object |
+| Current-version `Expiration` | Typically inserts a delete marker; current content becomes noncurrent | Live URLs return 404 even though bytes stay billed |
+| `NoncurrentVersionExpiration` | Permanently deletes expired historical versions | Deleted revisions cannot be restored |
+| Transition version storage class | Moves versions to cheaper tiers per policy | Retrieval latency/fees; restores may need thawing |
+| Expired delete marker cleanup | Purges eligible markers per service rules | Understand behavior when data versions remain |
+| Abort incomplete multipart uploads | Purges unfinished multipart parts | Saves money; does not recover objects |
 
-### 11.2. Ví dụ chính sách lưu phiên bản theo mục đích
+### 11.2. Purpose-Driven Version Retention Examples
 
-| Dữ liệu | Mục tiêu giữ lịch sử minh họa | Lưu ý |
+| Dataset | Illustrative History Goal | Considerations |
 | --- | --- | --- |
-| `invoices/` | Giữ lâu theo yêu cầu kế toán/pháp lý, có backup độc lập | Kiểm tra retention và rủi ro xóa vĩnh viễn |
-| `reports/daily/` | Giữ noncurrent 90 ngày nếu nghiệp vụ cho phép | Sau 90 ngày có thể mất khả năng khôi phục bản cũ |
-| `tmp/` | Giữ ngắn, cleanup sớm | Không lưu dữ liệu duy nhất cần phục hồi tại đây |
-| `build-artifacts/` | Giữ một số phiên bản phát hành và checksum | Xem nhu cầu rollback/audit |
+| `invoices/` | Long retention per accounting/legal rules, plus independent backups | Verify retention and permanent-deletion risks |
+| `reports/daily/` | Keep noncurrent 90 days if business approves | After 90 days, older versions cannot be restored |
+| `tmp/` | Short retention, early cleanup | Never store sole recoverable copies here |
+| `build-artifacts/` | Retain selected release revisions and checksums | Align with rollback/audit needs |
 
-Đây chỉ là **đề xuất thiết kế**, không phải lifecycle rule được bật mặc định. Không áp chính sách 90 ngày cho hóa đơn chỉ vì báo cáo tạm cũng sử dụng 90 ngày. Người sở hữu dữ liệu phải phê duyệt retention, tính bất biến và rủi ro phục hồi.
+These are **design illustrations**, not default enabled rules. Never apply a 90-day expiry to invoices simply because temp reports use 90 days. Data owners must sign off on retention, immutability, and recovery risk.
 
-### 11.3. Cạm bẫy phổ biến
+### 11.3. Common Pitfalls
 
-Lifecycle hiện có trước khi bật versioning có thể tiếp tục tác động đến object. Khi bật versioning trên bucket Production, cần rà **mọi rule**: expiry current, expiry noncurrent, transitions, marker cleanup, incomplete multipart. Một rule noncurrent quá ngắn có thể xóa đúng bản cần cho rollback sau khi hệ thống lỗi.
+Pre-existing lifecycle rules stay active after enabling versioning. When turning on versioning in Production, audit **every rule**: current expiration, noncurrent expiration, transitions, marker cleanup, and incomplete multipart cleanup. An overly aggressive noncurrent expiry can purge the exact version needed for rollback after a bad deploy.
 
-**Không xem delete marker là “thùng rác” có bảo đảm giữ 30 ngày**. OSS versioning không có recycle bin mặc định; thời gian tồn tại của dữ liệu lịch sử phụ thuộc thao tác xóa có version và chính sách lifecycle đang áp dụng.
+**Never treat delete markers as a guaranteed 30-day "recycle bin."** OSS Versioning has no default recycle bin; retention of historical bytes depends entirely on explicit version deletions and active lifecycle policies.
 
-## 12. Backup, replication, ZRS và Versioning có vai trò khác nhau
+## 12. Backup, Replication, ZRS, and Versioning Serve Different Roles
 
-| Cơ chế | Bảo vệ được gì? | Không tự bảo vệ được gì? |
+| Mechanism | What It Protects | What It Does NOT Guarantee |
 | --- | --- | --- |
-| OSS Versioning | Lịch sử từng object key khi ghi đè/xóa thông thường | Xóa version vĩnh viễn, lỗi app nhiều bước, mất tài khoản quản trị |
-| OSS LRS/ZRS | Mức dư thừa hạ tầng lưu trữ theo storage class/Region hỗ trợ | Lỗi logic ghi nội dung sai hay xóa do người dùng |
-| Cross-region replication (CRR) | Sao chép dữ liệu giữa các bucket/Region theo cấu hình | Không mặc định là bản backup bất biến độc lập; còn quy tắc đồng bộ xóa/version |
-| Backup độc lập | Bản khôi phục tách khỏi đường thao tác chính, có lịch và retention | Cần kiểm thử restore; có thể trễ so với dữ liệu mới nhất |
-| WORM/retention | Ngăn sửa/xóa trong thời hạn được bảo vệ theo chế độ hỗ trợ | Không thay validation nội dung trước khi ghi hoặc backup toàn hệ thống |
-| Ứng dụng có audit/version nghiệp vụ | Giải thích bản nội dung nào là đúng và ai duyệt | Không thay storage durability/backup |
+| OSS Versioning | Per-key history across normal overwrites/deletes | Permanent version deletions, multi-step app bugs, compromised admin accounts |
+| OSS LRS/ZRS | Infrastructure durability/availability per storage class/Region | Bad application writes or user deletions |
+| Cross-region replication (CRR) | Copies data across buckets/Regions per config | Not automatically an immutable backup; deletion sync rules apply |
+| Independent backup | Isolated recovery points on schedule with separate retention | Requires restore drills; lags latest writes |
+| WORM/retention | Blocks edits/deletes during protected window | Does not validate data prior to write or replace full-system backups |
+| App audit/business versioning | Tracks which revision is valid and who approved it | Does not replace storage durability or backups |
 
-**RPO/RTO** cần được định nghĩa rõ. Versioning có thể hỗ trợ khôi phục vài object trong thời gian ngắn, nhưng nếu người dùng xóa hàng triệu file, việc xác định đúng phiên bản, copy phục hồi, cập nhật metadata và invalidate CDN có thể kéo dài; phải diễn tập tình huống quy mô lớn.
+Define **RPO/RTO** explicitly. Versioning recovers a handful of objects fast, yet if a bug deletes millions of files, identifying right versions, restoring copies, updating DB metadata, and purging CDNs takes time—drill at scale.
 
-Với bucket dữ liệu quan trọng, cân nhắc thêm một bản backup được quản lý bằng **tài khoản hoặc quyền riêng** và chính sách lưu giữ không cho ứng dụng Production chỉnh sửa. Bản sao CRR không tự trở thành backup khi quyền xóa của tài khoản nguồn cũng có thể tác động đến dữ liệu đích theo chính sách đồng bộ.
+For critical buckets, consider backups isolated in a **separate account or permission boundary** unmodifiable by Production apps. CRR replicas do not act as independent backups if source delete privileges propagate to destination replicas.
 
-## 13. RAM Policy: tách quyền ghi/xóa thông thường và xóa version
+## 13. RAM Policy: Separating Normal Writes/Deletes from Version Deletions
 
-### 13.1. Các quyền có thể cần
+### 13.1. Relevant Permissions
 
-| Tác vụ | Quyền liên quan | Nguyên tắc |
+| Task | Relevant Permission | Principle |
 | --- | --- | --- |
-| Xem trạng thái bucket versioning | `oss:GetBucketVersioning` | Read-only cho auditor/operator |
-| Bật/tạm dừng versioning | `oss:PutBucketVersioning` | Chỉ Platform/Security được phê duyệt |
-| Xem danh sách các phiên bản | `oss:ListObjectVersions` | Dành cho restore operator |
-| Đọc bản hiện hành | `oss:GetObject` | Theo bucket/key/prefix cần thiết |
-| Đọc bản lịch sử | `oss:GetObjectVersion` theo API/policy tương ứng | Chỉ cho đối tượng cần truy xuất lịch sử |
-| Ghi/copy bản phục hồi | `oss:PutObject` và quyền đọc source version | Có kiểm tra dữ liệu và audit |
-| Xóa object thông thường | `oss:DeleteObject` | Chỉ khi nghiệp vụ cần |
-| Xóa một version cụ thể | `oss:DeleteObjectVersion` | Hạn chế nghiêm ngặt, có phê duyệt |
-| Đổi lifecycle | Quyền OSS lifecycle tương ứng | Tách khỏi vai trò ứng dụng |
+| View bucket versioning status | `oss:GetBucketVersioning` | Read-only for auditors/operators |
+| Enable/suspend versioning | `oss:PutBucketVersioning` | Approved Platform/Security admins only |
+| List object versions | `oss:ListObjectVersions` | For restore operators |
+| Read current version | `oss:GetObject` | Scoped by bucket/key/prefix |
+| Read historical version | `oss:GetObjectVersion` per corresponding API/policy | Only for principals needing history access |
+| Write/copy restored revision | `oss:PutObject` + source version read permission | With payload checks and auditing |
+| Normal object delete | `oss:DeleteObject` | Only where business requires |
+| Permanent version delete | `oss:DeleteObjectVersion` | Strictly restricted, requires approval |
+| Modify lifecycle | Corresponding OSS lifecycle permissions | Separated from app runtime roles |
 
-Tên action chính xác phụ thuộc thao tác OSS API/SDK và ngữ cảnh; khi viết chính sách thật, kiểm tra bảng quyền RAM của API tương ứng và bucket policy đang áp dụng. Một thao tác như `ossutil revert` có thể cần phối hợp các quyền đọc/version/copy/delete theo phương thức thực hiện.
+Exact action names depend on the OSS API/SDK call and context; verify RAM permission tables and bucket policies when authoring live policies. Tools like `ossutil revert` may require combining read, version, copy, and delete permissions depending on the recovery path taken.
 
-### 13.2. Mô hình quyền đề xuất
+### 13.2. Recommended Role Separation
 
-- **Application writer:** ghi file và đọc file đúng prefix; không có quyền cấu hình versioning/lifecycle hoặc xóa version lịch sử.
-- **Restore operator:** xem danh sách version, tải bản cũ, copy thành current; thao tác xóa marker riêng cần quyền được cấp theo sự cố.
-- **Security auditor:** xem sự kiện, log và versioning configuration, không tự sửa dữ liệu.
-- **Storage administrator:** thay đổi versioning/lifecycle, nhưng theo quy trình phê duyệt và audit.
-- **Backup operator:** dùng tài khoản/quyền tách biệt để giữ bản backup ngoài phạm vi quyền ứng dụng.
+- **Application writer:** reads/writes within its prefix; barred from modifying versioning/lifecycle or deleting historical versions.
+- **Restore operator:** lists versions, downloads historical revisions, copies back to current; explicit marker deletion granted per incident.
+- **Security auditor:** inspects events, logs, and versioning config without modifying data.
+- **Storage administrator:** adjusts versioning/lifecycle only through approved, audited change workflows.
+- **Backup operator:** operates in a separate account/boundary keeping backups unreachable by app roles.
 
-Đặt bucket ACL **Private**, áp dụng nguyên tắc least privilege với **RAM Roles/STS** thay vì lưu AccessKey trong ECS image hoặc container. Kiểm soát người có thể thay đổi bucket policy và KMS key, vì quyền decrypt cũng ảnh hưởng khả năng phục hồi object mã hóa.
+Keep Bucket ACL **Private**, enforce least privilege with **RAM Roles/STS** instead of AccessKeys in ECS images/containers, and guard who can alter bucket policies or KMS keys—since decrypt rights govern recovery of encrypted objects too.
 
-### 13.3. Nhật ký và cảnh báo
+### 13.3. Logging and Alerts
 
-Ghi lại các thao tác `PutBucketVersioning`, `PutObject`, `DeleteObject`, `DeleteObjectVersion`, `PutBucketLifecycle` theo khả năng của ActionTrail/OSS logging/SLS, đồng thời ghi source principal, request ID, bucket/key/version, thời gian, kết quả. Với sự cố lớn, cảnh báo khi đột ngột xuất hiện nhiều delete marker, nhiều lần thay policy hoặc tăng noncurrent storage bất thường.
+Log `PutBucketVersioning`, `PutObject`, `DeleteObject`, `DeleteObjectVersion`, and `PutBucketLifecycle` via ActionTrail/OSS logging/SLS where supported, capturing principal, request ID, bucket/key/version, timestamp, and outcome. Alert on sudden spikes in delete markers, policy edits, or abnormal noncurrent storage growth.
 
-Đừng để log quan trọng chỉ nằm trong bucket có cùng quyền xóa với ứng dụng bị lỗi; cần lưu log ở nơi có retention và quyền độc lập.
+Never store critical logs exclusively inside a bucket the failing application can delete; ship logs to an account/store with independent retention and access controls.
 
-## 14. Khôi phục đúng về mặt nghiệp vụ, không chỉ đúng bytes
+## 14. Business-Level Recovery, Not Just Byte Recovery
 
-Khôi phục nội dung object chưa chắc khôi phục được ứng dụng:
+Restoring OSS bytes does not automatically restore the application:
 
-- **RDS metadata:** database có thể lưu object key, ETag, checksum, MIME type và trạng thái phát hành. Khi khôi phục file phải xác minh bản ghi DB còn trỏ đúng file.
-- **Object metadata:** `Content-Type`, `Cache-Control`, tags và encryption có thể ảnh hưởng cách client nhận nội dung; xem việc CopyObject có bảo toàn hay thay metadata theo tham số request.
-- **Checksum:** không mặc định ETag là MD5 của toàn object, đặc biệt với multipart upload hoặc những cơ chế encryption. Dùng checksum đáng tin cậy của ứng dụng/OSS khi hỗ trợ.
-- **Cache:** CDN/browser có thể cache bản sai hoặc 404; cần kiểm tra invalidation/TTL theo kiến trúc.
-- **Quyền truy cập:** phiên bản được khôi phục vẫn cần ACL/bucket policy đúng; không đổi sang public-read để “chữa” lỗi 403.
-- **Sự kiện:** ObjectCreated/Deleted event hoặc trigger serverless có thể được phát sinh khi copy/restore theo khả năng dịch vụ; tránh tự tạo vòng lặp xử lý file.
+- **RDS metadata:** databases often store object keys, ETags, checksums, MIME types, and publish states. Verify DB records still align with the restored revision.
+- **Object metadata:** `Content-Type`, `Cache-Control`, tags, and encryption affect client behavior; check whether `CopyObject` preserves or resets metadata per request flags.
+- **Checksums:** never assume ETag equals whole-file MD5, especially for multipart or encrypted objects. Rely on trusted app/OSS checksums where supported.
+- **Caches:** CDN/browsers may still cache the bad revision or 404; run controlled invalidations or wait out TTLs.
+- **Permissions:** restored versions still require valid ACL/bucket policies; never flip to `public-read` to "fix" a 403.
+- **Events:** copying/restoring may fire `ObjectCreated`/`Deleted` events or serverless triggers; guard against feedback loops.
 
-**Ví dụ Orders:** Nếu invoice PDF bị ghi đè, đội hỗ trợ cần xác nhận đúng `orderId`, version nghiệp vụ, chữ ký/tổng tiền và kết quả tải của khách. Một PDF bất kỳ được chọn chỉ vì “có timestamp gần nhất” có thể dẫn đến sai hóa đơn.
+**Orders example:** if a PDF invoice was overwritten, support must confirm the exact `orderId`, business revision, signature/total, and customer download result. Picking a file solely by "second-newest timestamp" risks serving the wrong invoice.
 
-## 15. Runbook xử lý sự cố ghi đè/xóa
+## 15. Overwrite/Deletion Incident Runbook
 
-### Giai đoạn A — Nhận diện và khoanh vùng
+### Phase A — Identify and Contain
 
-1. Ghi bucket, Region, object key/prefix và thời điểm bắt đầu sự cố.
-2. Xác định triệu chứng: nội dung sai, 404, 403 hay file chưa xuất hiện.
-3. Nếu đang có pipeline lỗi, **dừng nguồn ghi/xóa sai** hoặc thu hồi quyền tác nhân gây sự cố theo quy trình incident; tránh đối tượng tiếp tục ghi đè ngay sau restore.
-4. Kiểm tra bucket versioning status và lifecycle, không tự thay đổi cấu hình khi chưa ghi nhận hiện trạng.
-5. Chỉ định người xử lý, người duyệt và phạm vi tác động; backup danh sách VersionId trước khi thực hiện.
+1. Record bucket, Region, object key/prefix, and incident start time.
+2. Identify symptoms: wrong content, 404, 403, or missing file.
+3. If a faulty pipeline is active, **halt the bad writer/deleter** or revoke its credentials per incident procedure so it doesn't overwrite restored data.
+4. Inspect bucket versioning state and lifecycle rules without altering config before recording baseline state.
+5. Assign incident owner, approver, and blast radius; snapshot `VersionId` lists before mutating anything.
 
-### Giai đoạn B — Tìm bản dữ liệu đúng
+### Phase B — Locate the Clean Version
 
-1. Liệt kê `Versions` và `DeleteMarkers` cho key/prefix, xử lý pagination.
-2. Tải riêng một số version ứng viên, đối chiếu checksum/nội dung với hệ thống nghiệp vụ.
-3. Kiểm tra phiên bản có bị archive/cold storage hoặc quyền KMS hạn chế không.
-4. Chốt **VersionId cần khôi phục**, không dùng giả định “bản mới thứ hai luôn đúng”.
+1. List `Versions` and `DeleteMarkers` for the key/prefix, handling pagination.
+2. Download candidate versions separately and verify checksums/contents against business records.
+3. Check whether candidate versions sit in cold/archive storage or face KMS restrictions.
+4. Confirm the **target `VersionId` to restore**—never assume "second-latest is always right."
 
-### Giai đoạn C — Phục hồi
+### Phase C — Recover
 
-1. Ưu tiên **Console Restore/CopyObject bản sạch thành current mới** cho một object.
-2. Nếu chỉ có delete marker và bản dưới là bản sạch, có thể xóa **đúng marker** theo phê duyệt, nhưng sao lưu danh sách VersionId và hiểu rủi ro.
-3. Khôi phục nhiều object theo batch cần dry-run trên danh sách key, giới hạn prefix, quota và rate để tránh phục hồi nhầm phạm vi.
-4. Lưu source VersionId và new VersionId hoặc marker được xóa vào incident log.
+1. Prefer **Console Restore / `CopyObject` of the clean version as a new current version** for single objects.
+2. If only a delete marker sits over a verified clean version, removing that **exact marker** is permissible with approval after backing up `VersionId` lists and weighing risks.
+3. For batch recoveries, dry-run key lists, restrict prefixes, and respect quotas/rate limits to avoid over-restoring.
+4. Record source `VersionId` and new `VersionId` (or deleted marker) in the incident log.
 
-### Giai đoạn D — Kiểm chứng
+### Phase D — Verify
 
-1. GET key không VersionId và kiểm tra nội dung/metadata đúng.
-2. GET có VersionId cũ vẫn truy cập được nếu chọn phương án copy bảo toàn lịch sử.
-3. Xác minh RDS metadata, API Orders, CDN và tải file qua đường đi của người dùng.
-4. Kiểm tra access log, cảnh báo, chi phí dữ liệu phục hồi và phần phiên bản còn tồn tại.
+1. Run an unversioned GET on the key and verify content and metadata.
+2. Verify the old `VersionId` remains accessible if using history-preserving copy.
+3. Verify RDS metadata, Orders API, CDN, and end-user downloads.
+4. Review access logs, alerts, recovery costs, and remaining version footprints.
 
-### Giai đoạn E — Ngăn tái diễn
+### Phase E — Prevent Recurrence
 
-Rà nguyên nhân gốc: pipeline nào ghi nhầm, role nào có quyền DeleteObjectVersion, lifecycle retention có quá ngắn, có thiếu backup hoặc alert hay không. Sửa theo thay đổi có phê duyệt; diễn tập lại trên bucket lab và cập nhật runbook.
+Conduct root-cause analysis: which pipeline misfired, which role held `DeleteObjectVersion`, whether lifecycle retention was too short, or whether backups/alerts were missing. Apply approved fixes, drill in a lab bucket, and update runbooks.
 
-## 16. Các lỗi và hiểu nhầm thường gặp
+## 16. Common Errors and Misconceptions
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to Check | Resolution |
 | --- | --- | --- |
-| Không thấy file khi liệt kê current | Current là delete marker | Bật Previous Versions, xem DeleteMarkers |
-| 404 sau khi restore | CDN cache 404, chọn sai bucket/key, current vẫn là marker | Truy vấn OSS origin, kiểm tra lịch sử và cache |
-| Không có version cũ | Versioning trước đó Disabled, bucket Suspended tạo null overwrite, hoặc lifecycle/xóa version | Kiểm tra thời điểm bật/suspend, lịch sử backup |
-| `AccessDenied` khi liệt kê version | Thiếu `oss:ListObjectVersions`, bucket policy hoặc điều kiện RAM | Kiểm tra role/STS và policy |
-| Download current được, download version cũ bị từ chối | Thiếu quyền đọc version cụ thể/KMS | Đối chiếu quyền GetObjectVersion, KMS |
-| `revert HEAD~0` đưa ra bản vẫn sai | Bản liền trước không phải bản nghiệp vụ đúng | Chọn VersionId đã kiểm chứng |
-| Xóa marker xong vẫn thấy nội dung sai | Version dưới marker là bản bị ghi đè sai | Copy bản lịch sử đúng thành current |
-| Không thể khôi phục sau thao tác DeleteObjectVersion | Version dữ liệu bị xóa vĩnh viễn | Xem backup/replica độc lập nếu có |
-| Lịch sử phình dung lượng | Nhiều PUT/CopyObject, lifecycle thiếu noncurrent expiration | Đo storage theo version, retention có phê duyệt |
-| S3/OSS SDK GET với versionId không ra object | Đường dẫn key/encoding, credential hoặc VersionId sai | Kiểm tra chính xác request, key case và response |
-| Restore bản Archive/Cold Archive lỗi | Object version ở storage class cần chuẩn bị truy xuất | Kiểm tra storage-class restore workflow và phí |
-| API khác vẫn thấy file sai | Cache ứng dụng, CDN, DB metadata hoặc async processing | Kiểm tra dữ liệu đầu-cuối, purge cache có kiểm soát |
-| Bucket dùng OSS-HDFS và versioning | Hai tính năng không nên bật đồng thời | Theo hướng dẫn Alibaba Cloud, xử lý trạng thái và cleanup an toàn |
+| File missing from current listing | Current version is a delete marker | Enable Previous Versions, inspect `DeleteMarkers` |
+| 404 persists after restore | CDN cached 404, wrong bucket/key, current still a marker | Check OSS origin directly, inspect history and CDN cache |
+| No prior versions exist | Versioning was Disabled, Suspended `null` overwrite, or lifecycle/version deletion | Check enable/suspend timestamps and external backups |
+| `AccessDenied` listing versions | Missing `oss:ListObjectVersions`, bucket policy, or RAM condition | Check role/STS and policies |
+| Current downloads fine, old version denied | Missing `GetObjectVersion` or KMS rights | Verify `GetObjectVersion` and KMS policies |
+| `revert HEAD~0` surfaces wrong data | Immediately prior revision was also bad | Target a verified `VersionId` explicitly |
+| Deleted marker yet wrong content remains | Underlying version was a bad overwrite | Copy the clean historical version to current |
+| Cannot recover after `DeleteObjectVersion` | Data version permanently erased | Check independent backups/replicas if any |
+| Storage footprint balloons | Frequent PUTs/CopyObjects, missing noncurrent expiration | Measure per-version storage, apply approved retention |
+| SDK GET with `versionId` fails | Wrong key path/encoding, creds, or `VersionId` | Verify exact request, key case, and response |
+| Restoring Archive/Cold Archive version fails | Version sits in cold class needing thaw | Run storage-class restore workflow accounting for fees |
+| Downstream API still shows wrong file | App cache, CDN, DB metadata, or async pipeline lag | Check end-to-end data and purge caches carefully |
+| Bucket uses OSS-HDFS alongside versioning | Features should not be enabled together | Follow Alibaba Cloud guidance for safe state/cleanup |
 
-**Cẩn trọng với lệnh dạng `rm -r --all-versions`:** thao tác xóa recursive trên toàn prefix/bucket có thể loại bỏ cả current, historical versions và markers. Không đưa lệnh xóa hàng loạt vào script phục hồi chỉ để “dọn cho sạch”.
+**Be careful with `rm -r --all-versions`:** recursive all-version deletes across a prefix/bucket wipe current versions, historical versions, and markers alike. Never embed bulk deletes inside recovery scripts just to "tidy up."
 
-## 17. Bài thực hành: ghi đè, xóa, và khôi phục một object
+## 17. Lab: Overwriting, Deleting, and Recovering an Object
 
-### 17.1. Chuẩn bị môi trường
+### 17.1. Environment Setup
 
-Sử dụng **một bucket OSS lab hoàn toàn riêng biệt**, không chứa dữ liệu thật, với tên và Region do người học chọn. Ghi lại ngân sách, người có quyền sử dụng, bucket ACL Private, lifecycle (nếu có) và phương án dọn tài nguyên. Không thử xóa version trong bucket Production.
+Use a **completely separate OSS lab bucket** with zero real data, using a learner-selected name and Region. Document budget, authorized principals, Private bucket ACL, lifecycle rules (if any), and cleanup plan. Never test version deletion in Production buckets.
 
-Giả sử:
+Assume:
 
 ```text
 Lab bucket: orders-versioning-lab-example
 Object key: reports/lab-001/report.csv
-Nội dung A: orderId,amount / o-1,100
-Nội dung B: orderId,amount / o-1,999 (sai)
-Mục tiêu: khôi phục nội dung A sau ghi đè B và sau DELETE
+Content A: orderId,amount / o-1,100
+Content B: orderId,amount / o-1,999 (bad)
+Goal: recover content A after overwrite by B and after DELETE
 ```
 
-### 17.2. Thực hành từng bước
+### 17.2. Step-by-Step Lab
 
-1. **Đọc trạng thái bucket:** dùng Console hoặc `ossutil bucket-versioning --method get`.
-2. **Bật versioning:** chọn Enabled; ghi thời điểm và quyền người thực hiện.
-3. **Upload A:** tạo `report-a.csv` ở máy lab, upload đến `reports/lab-001/report.csv`.
-4. **Ghi đè B:** upload `report-b.csv` đến **cùng key**; ghi hai VersionId từ Console/ListObjectVersions.
-5. **Quan sát:** GET không VersionId trả B, GET với VersionId A trả A.
-6. **Khôi phục A:** dùng Console Restore hoặc `ossutil revert` với VersionId A; xác nhận có current version mới chứa A.
-7. **Xóa không kèm VersionId:** xóa duy nhất key lab này; xác minh GET mặc định trả 404 và xuất hiện delete marker.
-8. **Khôi phục sau xóa:** chọn phiên bản dữ liệu sạch bằng Console Restore; hoặc nếu thực hành marker, chỉ xóa **đúng marker hiện hành** sau khi kiểm tra nội dung bản dưới.
-9. **Kiểm tra chi phí/lifecycle:** đo số version và storage, thử cấu hình retention ở **lab** theo quy trình có phê duyệt (không xóa bản đang cần).
-10. **Kết thúc:** xuất log kiểm thử, giữ hoặc xóa bucket lab theo chính sách; khi dọn bucket versioned, kiểm tra còn current/noncurrent versions và markers trước khi kết luận đã hết phí.
+1. **Check bucket state:** use Console or `ossutil bucket-versioning --method get`.
+2. **Enable versioning:** set Enabled; log timestamp and operator identity.
+3. **Upload A:** create local `report-a.csv` and upload to `reports/lab-001/report.csv`.
+4. **Overwrite with B:** upload `report-b.csv` to the **same key**; record both `VersionId`s from Console/`ListObjectVersions`.
+5. **Observe:** unversioned GET returns B; GET with `VersionId` A returns A.
+6. **Recover A:** run Console Restore or `ossutil revert` with `VersionId` A; confirm a new current version holds A.
+7. **Delete without `VersionId`:** delete only this lab key; verify default GET returns 404 and a delete marker appears.
+8. **Recover from delete:** restore the clean data version via Console Restore; or if practicing marker removal, delete **only the current marker** after checking the underlying version.
+9. **Check cost/lifecycle:** inspect version count and storage; test retention settings in the **lab** per approved workflow without deleting needed versions.
+10. **Wrap up:** export test logs and retain or delete the lab bucket per policy; before closing a versioned bucket, confirm no current/noncurrent versions or markers linger to accrue fees.
 
-Ví dụ thao tác bằng ossutil, dùng file có sẵn trong thư mục thực hành:
+Example `ossutil` commands using local files in your working directory:
 
 ```bash
-# Trước khi chạy: đã tạo hai file local report-a.csv và report-b.csv.
-# Bucket ở đây là placeholder. KHÔNG dùng bucket Production.
+# Prerequisites: local report-a.csv and report-b.csv already created.
+# Bucket name is a placeholder. NEVER run on Production buckets.
 ossutil bucket-versioning --method get oss://orders-versioning-lab-example
 
-# Khi đã được cấp phép và bucket chỉ là lab:
+# Only when authorized and targeting a lab bucket:
 ossutil bucket-versioning --method put oss://orders-versioning-lab-example enabled
 
-# Upload hai lần cùng object key, tạo lịch sử.
+# Upload twice to the same key to create history.
 ossutil cp ./report-a.csv oss://orders-versioning-lab-example/reports/lab-001/report.csv
 ossutil cp ./report-b.csv oss://orders-versioning-lab-example/reports/lab-001/report.csv
 
-# Liệt kê các version của object.
+# List object versions.
 ossutil api list-object-versions \
   --bucket orders-versioning-lab-example \
   --prefix reports/lab-001/report.csv
 
-# Tải phiên bản A để kiểm tra, thay ACTUAL_VERSION_ID_A bằng ID thật.
+# Download version A to verify; replace ACTUAL_VERSION_ID_A with real ID.
 ossutil cp \
   oss://orders-versioning-lab-example/reports/lab-001/report.csv \
   ./recovered-a.csv \
   --version-id ACTUAL_VERSION_ID_A
 
-# Khôi phục A thành current theo VersionId cụ thể:
+# Restore A as current using its exact VersionId:
 ossutil revert \
   oss://orders-versioning-lab-example/reports/lab-001/report.csv \
   ACTUAL_VERSION_ID_A
 
-# KIỂM TRA lại thay vì xóa hàng loạt:
+# VERIFY instead of bulk deleting:
 ossutil api list-object-versions \
   --bucket orders-versioning-lab-example \
   --prefix reports/lab-001/report.csv
 ```
 
-Phần DELETE để tạo delete marker **thực hiện ở Console trong bucket lab**, chọn một object key duy nhất và không chọn Permanent Delete. Nếu dùng CLI, phải phân biệt chính xác lệnh xóa key mặc định với lệnh xóa phiên bản và không dùng cờ recursive/all-versions.
+Run the unversioned DELETE (to create a delete marker) in the **Console on the lab bucket**, selecting a single object key without choosing Permanent Delete. When using CLI, carefully distinguish default key delete from version delete and avoid recursive/`all-versions` flags.
 
-### 17.3. Ma trận kiểm thử
+### 17.3. Test Matrix
 
-| Test | Kịch bản | Điều kiện đạt |
+| Test | Scenario | Pass Criteria |
 | --- | --- | --- |
-| T01 | Bucket sau khi bật | Versioning Enabled, có bằng chứng trạng thái |
-| T02 | Upload nội dung A | GET current trả A, có VersionId A |
-| T03 | Upload B cùng key | GET current trả B, A còn ở lịch sử |
-| T04 | GET kèm VersionId A | Trả A nguyên vẹn, quyền đúng |
-| T05 | Copy/Restore A thành current | GET mặc định trả A, có phiên bản phục hồi mới |
-| T06 | DELETE không kèm VersionId | Current trở thành delete marker, GET mặc định 404 |
-| T07 | GET phiên bản cũ sau DELETE | Vẫn tải được bản dữ liệu nếu còn và được cấp quyền |
-| T08 | Khôi phục sau delete marker | GET current trả nội dung sạch |
-| T09 | Role ứng dụng thử DeleteObjectVersion | Bị từ chối theo policy |
-| T10 | Kiểm tra billing/lifecycle | Thống kê current và noncurrent storage; retention được mô tả |
-| T11 | Lỗi CDN hoặc DB metadata giả lập | Xác định phân biệt OSS đã đúng và cache/DB chưa cập nhật |
+| T01 | Bucket after enabling | Versioning Enabled with state evidence |
+| T02 | Upload content A | Current GET returns A; `VersionId` A recorded |
+| T03 | Upload B to same key | Current GET returns B; A preserved in history |
+| T04 | GET with `VersionId` A | Returns intact A under valid permissions |
+| T05 | Copy/Restore A as current | Default GET returns A; new recovery version created |
+| T06 | DELETE without `VersionId` | Current becomes delete marker; default GET returns 404 |
+| T07 | GET prior version after DELETE | Data version still downloadable if retained and authorized |
+| T08 | Recover after delete marker | Current GET returns clean content |
+| T09 | App role attempts `DeleteObjectVersion` | Denied by policy |
+| T10 | Check billing/lifecycle | Current and noncurrent storage accounted for; retention documented |
+| T11 | Simulated CDN or DB metadata lag | Clearly distinguishes healthy OSS from stale cache/DB |
 
-**Đầu ra:** sơ đồ phiên bản A/B/M/C, phiên bản ID thật, nhật ký các lệnh, file A/B kiểm thử, bảng kết quả T01–T11, runbook phục hồi, ma trận RAM và đánh giá chi phí. Nếu chỉ làm thiết kế, ghi rõ kết quả dự kiến; không mô tả thử nghiệm giả lập như đã chạy với OSS.
+**Deliverables:** A/B/M/C version diagram, real `VersionId`s, command logs, A/B test files, T01–T11 test matrix, recovery runbook, RAM matrix, and cost review. If completing on paper, state expected outcomes clearly without presenting simulated steps as live OSS runs.
 
-## 18. Kiểm soát chi phí và vận hành dài hạn
+## 18. Long-Term Cost Control and Operations
 
-Chi phí không chỉ là dung lượng object current:
+Costs extend beyond current object bytes:
 
-| Nhóm chi phí | Nguyên nhân | Biện pháp |
+| Cost Category | Cause | Mitigation |
 | --- | --- | --- |
-| Storage current + noncurrent | Mỗi lần PUT/CopyObject giữ nhiều nội dung | Dự báo tốc độ version growth, retention theo prefix |
-| Storage class | Historical version chuyển IA/Archive/Cold Archive | Tính phí truy xuất, minimum storage duration |
-| Requests | Liệt kê, GET historical, CopyObject, xóa marker | Giám sát batch operations và API volume |
-| Internet/replication traffic | Tải file về client hoặc sao chép qua Region | Dùng đúng endpoint, kiểm tra giá data transfer |
-| Backup riêng | Lưu bản độc lập và kiểm thử restore | Lập budget theo RPO/RTO |
-| Audit/monitoring | ActionTrail, OSS logging, SLS | Retention vừa đủ, hạn chế log nhạy cảm |
-| Encryption/KMS | Khóa và API mã hóa theo hình thức sử dụng | Rà key lifecycle và quyền decrypt |
+| Current + noncurrent storage | Every PUT/CopyObject retains full copies | Forecast version churn; set prefix retention |
+| Storage classes | Historical versions moved to IA/Archive/Cold Archive | Account for retrieval fees and minimum storage durations |
+| Requests | Version listings, historical GETs, CopyObject, marker deletions | Monitor batch jobs and API call rates |
+| Internet/replication traffic | Client downloads or cross-Region replication | Use appropriate endpoints; verify transfer rates |
+| Independent backups | Isolated snapshots and restore drills | Budget against RPO/RTO targets |
+| Audit/monitoring | ActionTrail, OSS logging, SLS | Right-size retention; avoid logging sensitive data |
+| Encryption/KMS | Keys and cryptographic API usage | Review key lifecycle and decrypt rights |
 
-Ví dụ dự toán đơn giản: 10.000 file báo cáo, mỗi file trung bình 2 MiB, mỗi file thay đổi hai lần/tháng và mỗi lần upload lưu thêm một bản cùng kích thước. Sau một tháng, dung lượng nội dung lịch sử có thể tăng khoảng **39,1 GiB** (10.000 × 2 × 2 MiB), chưa tính current, nhiều tháng retention và overhead. Đây là số liệu ví dụ; phí thực phải dựa trên lớp lưu trữ, byte-hours, request/retrieval và biểu phí Region.
+Simple forecast example: 10,000 report files averaging 2 MiB each, updated twice per month with each upload adding a full revision. After one month, historical version data alone adds roughly **39.1 GiB** (10,000 × 2 × 2 MiB), excluding current revisions, multi-month retention, and overhead. These are illustrative figures; actual billing follows storage class, byte-hours, requests/retrievals, and regional rates.
 
-Đặt cảnh báo về tổng storage, noncurrent version count/bytes, thay đổi lifecycle và số lượng delete markers tăng bất thường. Định kỳ kiểm thử restore từ các version cũ **trước khi** chúng hết hạn lifecycle.
+Alert on total storage, noncurrent version counts/bytes, lifecycle edits, and abnormal delete-marker spikes. Periodically drill restoring old versions **before** lifecycle rules expire them.
 
-## 19. Checklist trước khi áp dụng Production
+## 19. Production Readiness Checklist
 
-- [ ] Biết bucket nào, Region nào, object prefix nào cần bảo vệ và yêu cầu RPO/RTO.
-- [ ] Đã phân biệt Versioning Enabled/Suspended/Disabled; không mong bản cũ tự xuất hiện sau khi bật muộn.
-- [ ] Có versioning từ trước khi file quan trọng được tạo hoặc sửa, và có backup độc lập nếu cần.
-- [ ] Ứng dụng không có quyền `oss:DeleteObjectVersion` trừ trường hợp được phê duyệt.
-- [ ] Quyền sửa versioning/lifecycle được tách khỏi quyền ghi object và có audit.
-- [ ] Có công cụ liệt kê `Versions`/`DeleteMarkers` và xử lý pagination.
-- [ ] Có bước GET/tải bản lịch sử và kiểm chứng nội dung trước khi Restore.
-- [ ] Ưu tiên copy historical version thành current mới; chỉ xóa marker đích danh khi đã xác minh.
-- [ ] Hiểu sự khác nhau giữa xóa key thông thường và xóa một VersionId vĩnh viễn.
-- [ ] Lifecycle không xóa noncurrent version trước hạn phục hồi cần thiết.
-- [ ] Có phương án cho dữ liệu Archive/Cold Archive và quyền KMS khi restore.
-- [ ] Đã kiểm thử tương tác với CDN, cache, RDS metadata và event/trigger.
-- [ ] Đã lập backup/replication/retention phù hợp, không chỉ dựa vào Versioning.
-- [ ] Có giám sát noncurrent storage, request, data transfer và cảnh báo tăng phí.
-- [ ] Runbook incident có người phê duyệt, phạm vi, log, test và rollback.
+- [ ] Target buckets, Regions, object prefixes, and RPO/RTO requirements identified.
+- [ ] Versioning Enabled/Suspended/Disabled distinguished; no expectation that late enabling recovers prior overwrites.
+- [ ] Versioning enabled before critical files are created/edited, alongside independent backups if needed.
+- [ ] Applications barred from `oss:DeleteObjectVersion` unless explicitly approved.
+- [ ] Versioning/lifecycle admin rights separated from object-write roles and audited.
+- [ ] Tooling available to list `Versions`/`DeleteMarkers` with proper pagination.
+- [ ] Workflow downloads and verifies historical content before restoring.
+- [ ] Recovery favors copying historical versions to a new current version; marker deletion done explicitly only when verified.
+- [ ] Team understands unversioned key deletes vs. permanent `VersionId` deletions.
+- [ ] Lifecycle rules do not purge noncurrent versions earlier than required recovery windows.
+- [ ] Plans cover Archive/Cold Archive thawing and KMS permissions during restores.
+- [ ] Interactions tested across CDN, caches, RDS metadata, and event triggers.
+- [ ] Independent backups/replication/retention established rather than relying on Versioning alone.
+- [ ] Monitoring tracks noncurrent storage, requests, transfers, and cost spikes.
+- [ ] Incident runbook defines approvers, scope, logging, testing, and rollback.
 
-## 20. Tài liệu Alibaba Cloud tham khảo
+## 20. Official Alibaba Cloud References
 
-Các tài liệu chính thức sau được dùng để đối chiếu hành vi tính năng; khả năng UI/API, quyền và biểu phí có thể thay đổi theo Region, loại bucket và thời điểm.
+The official links below verify feature behavior; UI/API capabilities, permissions, and pricing vary by Region, bucket type, and date.
 
-- [Enable versioning for data restoration and version control](https://www.alibabacloud.com/help/en/oss/user-guide/overview-78/) — trạng thái, tác động ghi đè/xóa, kích hoạt và chi phí.
-- [Manage objects in a versioning-enabled bucket](https://www.alibabacloud.com/help/en/oss/user-guide/manage-objects-in-a-versioning-enabled-bucket) — xem, tải, xóa và khôi phục từng version.
-- [Delete marker](https://www.alibabacloud.com/help/en/oss/user-guide/delete-marker) — 404 khi current là marker và cách xử lý marker.
-- [Manage objects in a versioning-suspended bucket](https://www.alibabacloud.com/help/en/oss/user-guide/manage-objects-in-a-versioning-suspended-bucket) — null version và các hạn chế khi suspend.
-- [ossutil: bucket-versioning](https://www.alibabacloud.com/help/en/oss/developer-reference/bucket-versioning) — bật, suspend, query bucket state.
-- [ossutil: list-object-versions](https://www.alibabacloud.com/help/en/oss/developer-reference/list-object-versions) — liệt kê Versions/DeleteMarkers và pagination.
-- [ossutil: revert](https://www.alibabacloud.com/help/en/oss/developer-reference/revert-recovery-version) — chọn VersionId, HEAD~n, NOW~time.
-- [ossutil: cp download object](https://www.alibabacloud.com/help/en/oss/developer-reference/cp-download-file) — tải một bản với `--version-id`.
-- [CopyObject API](https://www.alibabacloud.com/help/en/oss/developer-reference/copyobject) — copy bản lịch sử thành current version mới.
-- [Versioning with lifecycle rules](https://www.alibabacloud.com/help/en/oss/user-guide/configure-lifecycle-rules-to-manage-object-versions) — current/noncurrent expiry, marker cleanup, retention.
-- [OSS lifecycle configuration elements](https://www.alibabacloud.com/help/en/oss/user-guide/configuration-elements) — NoncurrentVersionExpiration, Expiration và markers.
+- [Enable versioning for data restoration and version control](https://www.alibabacloud.com/help/en/oss/user-guide/overview-78/) — states, overwrite/delete impacts, activation, and costs.
+- [Manage objects in a versioning-enabled bucket](https://www.alibabacloud.com/help/en/oss/user-guide/manage-objects-in-a-versioning-enabled-bucket) — viewing, downloading, deleting, and restoring individual versions.
+- [Delete marker](https://www.alibabacloud.com/help/en/oss/user-guide/delete-marker) — 404 when current is a marker, and marker handling.
+- [Manage objects in a versioning-suspended bucket](https://www.alibabacloud.com/help/en/oss/user-guide/manage-objects-in-a-versioning-suspended-bucket) — `null` versions and limitations when suspended.
+- [ossutil: bucket-versioning](https://www.alibabacloud.com/help/en/oss/developer-reference/bucket-versioning) — enabling, suspending, and querying bucket state.
+- [ossutil: list-object-versions](https://www.alibabacloud.com/help/en/oss/developer-reference/list-object-versions) — listing `Versions`/`DeleteMarkers` with pagination.
+- [ossutil: revert](https://www.alibabacloud.com/help/en/oss/developer-reference/revert-recovery-version) — targeting `VersionId`, `HEAD~n`, `NOW~time`.
+- [ossutil: cp download object](https://www.alibabacloud.com/help/en/oss/developer-reference/cp-download-file) — downloading specific versions via `--version-id`.
+- [CopyObject API](https://www.alibabacloud.com/help/en/oss/developer-reference/copyobject) — copying historical versions into new current versions.
+- [Versioning with lifecycle rules](https://www.alibabacloud.com/help/en/oss/user-guide/configure-lifecycle-rules-to-manage-object-versions) — current/noncurrent expiry, marker cleanup, and retention.
+- [OSS lifecycle configuration elements](https://www.alibabacloud.com/help/en/oss/user-guide/configuration-elements) — `NoncurrentVersionExpiration`, `Expiration`, and markers.
 
-**Ghi chú an toàn:** Tên bucket, thời gian, content, VersionId A/B/C/M và lệnh của bài này chỉ để minh họa. Mọi thao tác tạo, xóa hoặc khôi phục phải chạy trên bucket lab hoặc trong đợt Production đã được phê duyệt, với bucket/key/VersionId được xác minh. Đánh dấu `status: WRITTEN` chỉ xác nhận bài Markdown đã được ghi đầy đủ theo quy trình STEP 4, không thay thế vòng Content QA chuyên môn hoặc diễn tập phục hồi thực tế.
+**Safety note:** Bucket names, timestamps, payloads, `VersionId`s A/B/C/M, and commands in this lesson are illustrative only. All live creation, deletion, or recovery commands must run strictly in lab buckets or approved Production change windows with verified buckets, keys, and `VersionId`s. A `status: WRITTEN` marker confirms only that the Markdown lesson is complete per STEP 4, not content QA sign-off or live recovery validation.

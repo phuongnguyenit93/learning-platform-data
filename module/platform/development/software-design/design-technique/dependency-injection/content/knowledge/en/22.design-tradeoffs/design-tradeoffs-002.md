@@ -1,61 +1,61 @@
-# Giảm phụ thuộc vào triển khai nhưng không loại bỏ quan hệ nghiệp vụ
+# Reducing Implementation Coupling Without Removing Business Relationships
 
-**Dependency Injection (DI)** thường được giới thiệu qua một ví dụ rất thuyết phục: thay vì để `SubscriptionService` tự tạo `JdbcSubscriptionRepository`, ta truyền một `SubscriptionRepository` vào constructor. Khi cần đổi từ bộ nhớ sang database hoặc dùng fake trong test, mã service có thể không phải thay đổi.
+**Dependency Injection (DI)** is often introduced with a compelling example: instead of letting `SubscriptionService` instantiate `JdbcSubscriptionRepository` directly, you pass a `SubscriptionRepository` into its constructor. When switching from in-memory storage to a database or using a fake in tests, the service code may not have to change at all.
 
-Nhưng từ đó dễ suy diễn sai rằng: “DI làm các thành phần hoàn toàn không còn phụ thuộc vào nhau”. Trên thực tế, **DI giảm sự phụ thuộc không cần thiết vào cách một khả năng được triển khai, chứ không xóa bỏ quan hệ nghiệp vụ khiến các thành phần phải cộng tác**.
+From that, it is easy to draw the wrong conclusion: "DI eliminates all dependencies between components." In reality, **DI reduces unnecessary coupling to how a capability is implemented, without removing the business relationships that require components to collaborate**.
 
-Nếu quy tắc đăng ký thuê bao là “chỉ khách hàng đủ điều kiện mới được ghi nhận đăng ký, và chỉ gửi thư chào mừng sau khi lưu thành công”, service vẫn cần biết **đánh giá điều kiện**, **lưu đăng ký** và **gửi thông báo** phải phối hợp như thế nào. Đó là một phụ thuộc có chủ đích vào **hợp đồng và ý nghĩa nghiệp vụ**, không phải lỗi thiết kế chỉ vì service có nhiều dependency.
+If the subscription enrollment rule is "only eligible customers may be enrolled, and a welcome message is sent only after saving succeeds," the service still needs to know how **eligibility assessment**, **enrollment persistence**, and **welcome notification** coordinate. That is an intentional dependency on **contracts and business semantics**, not a design flaw simply because the service has multiple dependencies.
 
-Trong chương **Đánh đổi thiết kế** của module **DEPENDENCY_INJECTION**, bài này phân biệt *coupling kỹ thuật* và *coupling nghiệp vụ*, chỉ ra giới hạn của Inversion of Control (IoC), thực hành constructor injection cùng composition root bằng Java thuần và kiểm thử các cam kết còn phải tồn tại ngay cả khi thay adapter.
+In the **Design Tradeoffs** chapter of the **DEPENDENCY_INJECTION** module, this lesson distinguishes *technical coupling* from *business coupling*, clarifies the limits of Inversion of Control (IoC), practices constructor injection with a composition root in plain Java, and tests the guarantees that must still hold even when swapping adapters.
 
-## 1. Hai loại quan hệ phụ thuộc không nên đánh đồng
+## 1. Two kinds of dependencies that should not be equated
 
-Hãy xét một dịch vụ đăng ký thuê bao:
+Consider a subscription enrollment service:
 
 ```text
-Đề nghị đăng ký
-    → đánh giá điều kiện
-    → nếu đủ điều kiện: lưu đăng ký
-    → sau khi lưu thành công: gửi thông báo
+Enrollment request
+    → assess eligibility
+    → if eligible: save enrollment
+    → after saving succeeds: send notification
 ```
 
-Có thể nhận ra hai câu hỏi rất khác:
+You can identify two very different questions:
 
-1. **Từng bước được thực hiện bằng công nghệ hay implementation nào?** Ví dụ đánh giá từ một API, lưu bằng JDBC, thông báo qua email.
-2. **Tại sao phải thực hiện những bước này, và chúng có quan hệ gì?** Ví dụ không lưu đăng ký khi bị từ chối; không gửi thông báo thành công khi chưa lưu được.
+1. **Which technology or implementation performs each step?** For example, assessing via an API, persisting via JDBC, and notifying via email.
+2. **Why must these steps run, and how do they relate to one another?** For example, do not save an enrollment when rejected; do not send a success notification before persistence succeeds.
 
-Câu hỏi thứ nhất thuộc **lựa chọn triển khai**. Câu hỏi thứ hai thuộc **quy tắc và luồng nghiệp vụ**.
+The first question concerns **implementation choices**. The second concerns **business rules and workflow**.
 
-| Khía cạnh | Phụ thuộc vào triển khai | Quan hệ nghiệp vụ |
+| Aspect | Implementation coupling | Business relationship |
 | --- | --- | --- |
-| Câu hỏi chính | “Làm việc này *bằng cách nào*?” | “*Việc gì* phải xảy ra và theo điều kiện nào?” |
-| Ví dụ | `JdbcSubscriptionStore`, thư viện SMTP, HTTP client | Đủ điều kiện mới được lưu; lưu thành công rồi mới thông báo |
-| Điều DI thường cải thiện | Cho consumer nhận interface/port và để root chọn adapter | Làm các cộng tác viên cần thiết lộ rõ trong constructor |
-| Điều DI **không** tự giải quyết | Adapter đúng cấu hình, resource/lifecycle đúng nếu không thiết kế và test | Thứ tự nghiệp vụ, tính nhất quán, transaction, retry, idempotency |
-| Khi đổi phần này | Có thể chỉ sửa adapter hoặc composition root nếu hợp đồng giữ nguyên | Thường cần sửa service/domain policy và test nghiệp vụ |
+| Core question | "*How* is this work performed?" | "*What* must happen and under which conditions?" |
+| Example | `JdbcSubscriptionStore`, SMTP library, HTTP client | Save only if eligible; notify only after saving succeeds |
+| What DI typically improves | Lets consumers accept interfaces/ports and lets the root choose adapters | Makes required collaborators explicit in the constructor |
+| What DI does **not** automatically solve | Proper adapter config and resource/lifecycle correctness without design and tests | Business ordering, consistency, transactions, retries, idempotency |
+| When this part changes | Often only the adapter or composition root changes if the contract holds | Usually requires changing service/domain policies and business tests |
 
-**Mục tiêu không phải là số quan hệ phụ thuộc bằng không.** Mục tiêu là các quan hệ trở nên **tường minh, có ý nghĩa, ổn định ở đúng tầng và dễ kiểm chứng**.
+**The goal is not zero dependencies.** The goal is for dependencies to be **explicit, meaningful, stable at the right layer, and easy to verify**.
 
-### 1.1. Ba mức liên kết nên phân biệt
+### 1.1. Three levels of coupling to distinguish
 
-Để phân tích kỹ hơn, có thể tách thành ba mức:
+To analyze this more precisely, we can separate three levels:
 
-- **Liên kết với implementation cụ thể** (*concrete implementation coupling*): mã nghiệp vụ import `SqlClient`, gọi `new Jdbc...` hoặc trực tiếp xử lý ngoại lệ vendor.
-- **Liên kết với hợp đồng** (*contract coupling*): mã nghiệp vụ phụ thuộc vào `EligibilityGateway.assess(...)` và kết quả `ELIGIBLE/INELIGIBLE`.
-- **Liên kết ngữ nghĩa và quy trình** (*semantic/workflow coupling*): mã nghiệp vụ đòi hỏi “chỉ lưu sau khi kết quả đủ điều kiện”, và “không gửi thông báo sau khi lưu lỗi”.
+- **Concrete implementation coupling:** Business code imports `SqlClient`, calls `new Jdbc...`, or handles vendor-specific exceptions directly.
+- **Contract coupling:** Business code depends on `EligibilityGateway.assess(...)` and the `ELIGIBLE/INELIGIBLE` result.
+- **Semantic/workflow coupling:** Business code requires "only save after an eligible result" and "do not notify after a save failure."
 
-DI chủ yếu giúp **đổi liên kết cấp implementation thành liên kết cấp hợp đồng**. Phần liên kết ngữ nghĩa vẫn có thể là bắt buộc để sản phẩm đúng.
+DI primarily helps **replace concrete implementation coupling with contract coupling**. Semantic coupling may remain mandatory for the product to be correct.
 
-Không nên coi “coupling” luôn có nghĩa xấu. Nếu một service xử lý đúng use case, việc nó phụ thuộc vào các cổng cần thiết và quy tắc giữa chúng là **coupling có chủ đích**. Ngược lại, service phải biết driver JDBC hoặc giá trị URL của môi trường chỉ để thực hiện cùng use case thường là coupling có thể giảm.
+Do not treat "coupling" as automatically bad. When a service implements a use case, depending on the necessary ports and the rules between them is **intentional coupling**. Conversely, a service knowing about a JDBC driver or environment URL just to perform the same use case is usually coupling worth reducing.
 
-## 2. Một ví dụ trước/sau: đổi cách tạo, giữ nguyên luật nghiệp vụ
+## 2. A before/after example: changing instantiation, keeping business rules
 
-### 2.1. Trước DI: implementation đi thẳng vào service
+### 2.1. Before DI: implementations leak straight into the service
 
-Một phiên bản gắn chặt vào hạ tầng có thể trông như sau:
+A version tightly bound to infrastructure might look like this:
 
 ```java
-// Ví dụ phác thảo, không phải file chạy độc lập.
+// Sketch example, not a standalone runnable file.
 final class SubscriptionService {
     private final VendorEligibilityClient eligibility =
             new VendorEligibilityClient("https://eligibility.example");
@@ -78,19 +78,19 @@ final class SubscriptionService {
 }
 ```
 
-Lớp này đang cùng lúc quyết định:
+This class is simultaneously deciding:
 
-- Sử dụng nhà cung cấp đánh giá điều kiện nào;
-- Dùng công nghệ lưu trữ nào;
-- Dùng nhà cung cấp thông báo nào;
-- Cách cấu hình URL/connection;
-- Trình tự nghiệp vụ khi đủ hoặc không đủ điều kiện.
+- Which eligibility provider to use;
+- Which storage technology to use;
+- Which notification provider to use;
+- How URLs/connections are configured;
+- The business sequence when eligible or ineligible.
 
-Khi chỉ muốn test quy tắc “bị từ chối thì không lưu”, test vẫn có thể bị phụ thuộc mạng hoặc database. Đổi nhà cung cấp có nguy cơ tác động ngay vào lớp nghiệp vụ.
+When you only want to test the rule "rejected applicants are not saved," tests may still depend on the network or database. Changing providers risks directly touching the business class.
 
-### 2.2. Sau DI: port giữ khả năng, service giữ trình tự
+### 2.2. After DI: ports hold capabilities, the service holds the sequence
 
-Thay vì tự tạo, service nhận ba hợp đồng:
+Instead of instantiating them itself, the service accepts three contracts:
 
 ```java
 interface EligibilityGateway {
@@ -106,7 +106,7 @@ interface WelcomeNotifier {
 }
 ```
 
-Rồi dùng constructor injection:
+And uses constructor injection:
 
 ```java
 SubscriptionService(
@@ -119,11 +119,11 @@ SubscriptionService(
 }
 ```
 
-Lớp nghiệp vụ vẫn thực hiện **đánh giá → lưu nếu hợp lệ → thông báo sau khi lưu**. Sự khác biệt là nó không phải biết **ai** thực hiện mỗi khả năng và **ai** tạo từng adapter.
+The business class still executes **assess → save if valid → notify after save**. The difference is that it does not need to know **who** performs each capability or **who** creates each adapter.
 
-Đây chính là **Inversion of Control** ở góc nhìn lắp ghép: quyền chọn implementation và thời điểm khởi tạo được chuyển ra ngoài consumer; hành vi nghiệp vụ vẫn thuộc nơi có trách nhiệm quyết định hành vi ấy.
+This is **Inversion of Control** from a composition perspective: authority over implementation selection and instantiation timing moves outside the consumer; business behavior stays where responsibility for that behavior belongs.
 
-### 2.3. Đồ thị phụ thuộc sau khi chuyển
+### 2.3. Dependency graph after refactoring
 
 ```mermaid
 flowchart TD
@@ -136,43 +136,43 @@ flowchart TD
     JdbcAdapter["JdbcEnrollmentAdapter"]
     MailAdapter["SmtpWelcomeAdapter"]
 
-    Root -->|"tạo và inject"| Service
-    Service -->|"đánh giá"| Eligibility
-    Service -->|"lưu khi đủ điều kiện"| Store
-    Service -->|"gửi sau khi lưu"| Notify
+    Root -->|"creates and injects"| Service
+    Service -->|"assesses"| Eligibility
+    Service -->|"saves when eligible"| Store
+    Service -->|"sends after save"| Notify
     RiskAdapter -.->|"implements"| Eligibility
     JdbcAdapter -.->|"implements"| Store
     MailAdapter -.->|"implements"| Notify
-    Root -.->|"chọn/cấu hình"| RiskAdapter
-    Root -.->|"chọn/cấu hình"| JdbcAdapter
-    Root -.->|"chọn/cấu hình"| MailAdapter
+    Root -.->|"selects/configures"| RiskAdapter
+    Root -.->|"selects/configures"| JdbcAdapter
+    Root -.->|"selects/configures"| MailAdapter
 ```
 
-Các đường từ service đến ba port là **dependency cần thiết của use case**. Đường từ adapter tới port là quan hệ triển khai hợp đồng. Việc thay `RiskApiAdapter` bằng một adapter khác không làm biến mất nhu cầu **đánh giá điều kiện đăng ký**.
+The edges from the service to the three ports are **essential dependencies of the use case**. The edges from adapters to ports are contract implementation relationships. Replacing `RiskApiAdapter` with another adapter does not eliminate the need to **assess enrollment eligibility**.
 
-*Sơ đồ biểu diễn kiến trúc dự kiến; tên adapter JDBC/SMTP chỉ minh họa. Phần tiếp theo dùng các adapter Java thuần để chạy độc lập.*
+*This diagram depicts the intended architecture; JDBC/SMTP adapter names are illustrative. The next section uses plain Java adapters so it runs standalone.*
 
-## 3. Hợp đồng có ngữ nghĩa là nơi nối kết giữa các lớp
+## 3. Semantic contracts are what bind layers together
 
-Một port không chỉ là một chữ ký Java. Nó là **cam kết về dữ liệu, kết quả và lỗi**. Ví dụ:
+A port is not just a Java signature. It is a **commitment regarding data, outcomes, and errors**. For example:
 
-| Port | Giá trị bình thường | Trường hợp không thành công | Điều consumer dựa vào |
+| Port | Normal outcome | Failure cases | What the consumer relies on |
 | --- | --- | --- | --- |
-| `EligibilityGateway.assess(request)` | `ELIGIBLE` hoặc `INELIGIBLE` | `EligibilityUnavailableException` khi không đánh giá được | `INELIGIBLE` là kết luận từ chối thật, không phải lỗi mạng |
-| `EnrollmentStore.save(enrollment)` | Trở về bình thường khi thao tác lưu đạt cam kết | Ngoại lệ nếu không lưu được; có thể cần trạng thái không xác định với hạ tầng thật | Nếu phương thức trả thành công, service được phép tiếp tục bước sau |
-| `WelcomeNotifier.notifyEnrolled(enrollment)` | Trở về bình thường theo mức bảo đảm gửi của port | Ngoại lệ khi gửi thất bại | Service phải biết thất bại thông báo có ảnh hưởng kết quả toàn use case hay không |
+| `EligibilityGateway.assess(request)` | `ELIGIBLE` or `INELIGIBLE` | `EligibilityUnavailableException` when unable to assess | `INELIGIBLE` is a genuine rejection decision, not a network error |
+| `EnrollmentStore.save(enrollment)` | Returns normally when persistence satisfies its commitment | Exception if saving fails; real infrastructure may also produce uncertain state | If the method returns normally, the service may proceed to the next step |
+| `WelcomeNotifier.notifyEnrolled(enrollment)` | Returns normally per the port's delivery guarantee | Exception when sending fails | The service must know whether notification failure affects the overall use case outcome |
 
-Nếu adapter mới vẫn `implements EligibilityGateway` nhưng **trả `INELIGIBLE` khi API timeout**, các kiểu Java có thể hoàn toàn đúng mà **ý nghĩa nghiệp vụ bị phá vỡ**. Service sẽ từ chối khách hàng thay vì nhận biết hệ thống đánh giá đang gặp sự cố.
+If a new adapter still `implements EligibilityGateway` yet **returns `INELIGIBLE` on an API timeout**, the Java types may match completely while **business semantics are broken**. The service will reject customers instead of recognizing that the eligibility system is experiencing an outage.
 
-Vì vậy, khi nói “thay implementation mà không sửa service”, luôn có điều kiện ngầm:
+Therefore, saying "swap implementations without editing the service" always carries an implicit condition:
 
-> **Implementation thay thế phải giữ đúng hợp đồng dữ liệu, lỗi, hành vi và những bảo đảm mà consumer thực sự cần.**
+> **The replacement implementation must preserve the data, error, and behavioral contracts and the guarantees the consumer actually depends on.**
 
-Đây là điểm giao giữa **Dependency Inversion Principle (DIP)**, **Liskov Substitution Principle** và thiết kế hợp đồng phụ thuộc. DI là cách cấp object; DIP nói về hướng phụ thuộc vào abstraction; khả năng thay thế đúng đắn vẫn cần ngữ nghĩa và kiểm thử.
+This is the intersection of the **Dependency Inversion Principle (DIP)**, the **Liskov Substitution Principle**, and dependency contract design. DI is how objects are supplied; DIP speaks to depending toward abstractions; safe substitutability still requires semantics and tests.
 
-### 3.1. Tránh để interface chỉ làm “mặt nạ” cho API vendor
+### 3.1. Avoid interfaces that merely mask a vendor API
 
-Một interface như sau có vẻ trừu tượng nhưng thực chất vẫn khóa consumer với JDBC:
+An interface like the following looks abstract, yet still locks the consumer to JDBC:
 
 ```java
 interface EnrollmentStore {
@@ -181,7 +181,7 @@ interface EnrollmentStore {
 }
 ```
 
-Nếu service phải xây SQL và xử lý `ResultSet`, đổi implementation sang HTTP vẫn phải sửa service. Port theo nhu cầu use case sẽ tốt hơn:
+If the service has to construct SQL and process a `ResultSet`, switching the implementation to HTTP still forces edits to the service. A port shaped around the use case's needs is better:
 
 ```java
 interface EnrollmentStore {
@@ -189,11 +189,11 @@ interface EnrollmentStore {
 }
 ```
 
-Ở đây **giảm coupling kỹ thuật** bằng cách không đưa SQL/JDBC qua ranh giới. Nhưng service vẫn phụ thuộc có chủ đích vào ý nghĩa của `save`: nếu lưu thất bại, không được tiếp tục như thể thành công.
+Here, **technical coupling is reduced** by not leaking SQL/JDBC across the boundary. Yet the service still intentionally depends on the semantics of `save`: if saving fails, it must not proceed as if it had succeeded.
 
-## 4. Chương trình Java thuần: implementation thay được, quan hệ nghiệp vụ vẫn còn
+## 4. Plain Java program: swappable implementations, preserved business relationships
 
-Tạo file `BusinessCouplingDemo.java`. Ví dụ chỉ dùng Java SE, không cần DB/HTTP/DI container. Các adapter ghi nhật ký vào một danh sách để người học quan sát thứ tự và kết quả.
+Create `BusinessCouplingDemo.java`. The example uses only Java SE, requiring no DB, HTTP, or DI container. The adapters log events into a list so you can observe the sequence and results.
 
 ```java
 import java.util.ArrayList;
@@ -214,7 +214,7 @@ public class BusinessCouplingDemo {
         REJECTED
     }
 
-    // Dữ liệu đầu vào là immutable value object.
+    // Input data is an immutable value object.
     static final class EnrollmentRequest {
         private final String customerId;
         private final String planCode;
@@ -264,13 +264,13 @@ public class BusinessCouplingDemo {
     }
 
     interface EligibilityGateway {
-        // INELIGIBLE = đã đánh giá và từ chối.
-        // Hạ tầng không đánh giá được => ném lỗi, không trả INELIGIBLE.
+        // INELIGIBLE = assessed and rejected.
+        // Infrastructure unable to assess => throw error, do not return INELIGIBLE.
         Eligibility assess(EnrollmentRequest request);
     }
 
     interface EnrollmentStore {
-        // Trở về bình thường = lưu thành công theo hợp đồng port.
+        // Normal return = saved successfully per port contract.
         void save(Enrollment enrollment);
     }
 
@@ -278,7 +278,7 @@ public class BusinessCouplingDemo {
         void notifyEnrolled(Enrollment enrollment);
     }
 
-    // Use case giữ quy tắc nghiệp vụ. Nó không biết adapter cụ thể.
+    // Use case holds business rules. It knows no concrete adapters.
     static final class SubscriptionService {
         private final EligibilityGateway eligibility;
         private final EnrollmentStore store;
@@ -305,7 +305,7 @@ public class BusinessCouplingDemo {
                 return EnrollmentResult.REJECTED;
             }
 
-            // Thứ tự này là QUAN HỆ NGHIỆP VỤ cần giữ.
+            // This ordering is a BUSINESS RELATIONSHIP to preserve.
             Enrollment enrollment = new Enrollment(
                     request.customerId(), request.planCode());
 
@@ -315,7 +315,7 @@ public class BusinessCouplingDemo {
         }
     }
 
-    // Adapter giả lập: thay quyết định mà không sửa service.
+    // Simulated adapter: swap decision without editing the service.
     static final class FixedEligibilityAdapter
             implements EligibilityGateway {
         private final Eligibility decision;
@@ -376,7 +376,7 @@ public class BusinessCouplingDemo {
     }
 
     public static void main(String[] args) {
-        // COMPOSITION ROOT: chọn implementation và inject vào use case.
+        // COMPOSITION ROOT: select implementations and inject into use case.
         List<String> events = new ArrayList<>();
         EligibilityGateway eligibility =
                 new FixedEligibilityAdapter(Eligibility.ELIGIBLE, events);
@@ -398,14 +398,14 @@ public class BusinessCouplingDemo {
 }
 ```
 
-Chạy bằng **JDK 11 trở lên**:
+Run with **JDK 11 or later**:
 
 ```bash
 javac BusinessCouplingDemo.java
 java BusinessCouplingDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Result: ENROLLED
@@ -413,48 +413,48 @@ Events: [assess:C-101, save:C-101, notify:C-101]
 Stored: 1
 ```
 
-Chương trình thể hiện ba điều cùng lúc:
+The program demonstrates three things at once:
 
-- **Adapter có thể thay**: service chỉ nhận `EligibilityGateway`, `EnrollmentStore` và `WelcomeNotifier`.
-- **Quy tắc nghiệp vụ không biến mất**: nó vẫn quyết định không lưu khi `INELIGIBLE` và chỉ thông báo sau khi `save` thành công.
-- **Composition root là nơi lắp ghép**: `main` chọn adapter, tạo instance và truyền vào constructor. Sau này có thể thay đoạn này bằng cấu hình DI container mà giữ nguyên use case.
+- **Adapters are swappable:** The service only accepts `EligibilityGateway`, `EnrollmentStore`, and `WelcomeNotifier`.
+- **Business rules do not disappear:** It still decides not to save when `INELIGIBLE` and only notifies after `save` succeeds.
+- **The composition root is where wiring happens:** `main` chooses adapters, instantiates them, and passes them into the constructor. Later, this section can be replaced with DI container configuration while keeping the use case unchanged.
 
-### 4.1. Đổi adapter không phải đổi luật đăng ký
+### 4.1. Swapping an adapter without changing enrollment rules
 
-Giả sử một adapter khác đánh giá theo điểm tín nhiệm, hoặc lấy thông tin từ API khác. Composition root có thể truyền implementation mới:
+Suppose another adapter evaluates by credit score, or fetches data from a different API. The composition root can pass the new implementation:
 
 ```java
-// Mô tả khái niệm: adapter thực sẽ có mã và cấu hình riêng.
+// Conceptual illustration: a real adapter would have its own code and configuration.
 EligibilityGateway gateway = new ExternalEligibilityAdapter(client);
 SubscriptionService service =
         new SubscriptionService(gateway, store, notifier);
 ```
 
-*Đoạn này không thuộc file chạy độc lập; `ExternalEligibilityAdapter`, `client`, `store` và `notifier` đại diện cho các đối tượng đã được khai báo ở bootstrap.*
+*This snippet is not part of the standalone runnable file; `ExternalEligibilityAdapter`, `client`, `store`, and `notifier` represent objects declared at bootstrap.*
 
-Điều kiện để việc thay thế an toàn là `ExternalEligibilityAdapter` giữ đúng hợp đồng, đặc biệt là không dùng `INELIGIBLE` để che lỗi kết nối. Khi hợp đồng ổn định, **logic điều phối nghiệp vụ không cần phụ thuộc nhà cung cấp cụ thể**.
+The prerequisite for safe substitution is that `ExternalEligibilityAdapter` honors the contract—especially not using `INELIGIBLE` to mask connection errors. When contracts remain stable, **business orchestration logic does not need to depend on a specific provider**.
 
-Ngược lại, nếu quy định nghiệp vụ đổi thành “được đăng ký tạm khi không xác minh được điều kiện và sẽ xét duyệt sau”, đó là **thay đổi quy tắc nghiệp vụ**. Cần bổ sung trạng thái như `PENDING_REVIEW`, quyết định nơi lưu và kiểm thử luồng mới. Đổi mỗi binding không đủ và cũng không nên được dùng để che thay đổi này.
+Conversely, if the business policy changes to "allow provisional enrollment when eligibility cannot be verified and review it later," that is a **business rule change**. You need to add a status like `PENDING_REVIEW`, decide where it is persisted, and test the new flow. Changing a binding alone is insufficient and should not be used to hide such a change.
 
-### 4.2. Nhìn theo hai trục: thay implementation và thay hành vi
+### 4.2. Looking along two axes: changing implementation vs. changing behavior
 
-| Thay đổi | Có thể chỉ thay adapter/root? | Cần cân nhắc thay use case? |
+| Change | Can only the adapter/root change? | Must changing the use case be considered? |
 | --- | --- | --- |
-| Đổi công nghệ lưu từ file sang JDBC nhưng giữ nghĩa `save` | Thường có | Không, nếu hợp đồng và các cam kết giữ nguyên |
-| Thay nhà cung cấp gửi thư, giữ nghĩa “đã nhận yêu cầu gửi” | Có thể | Không, nếu mức bảo đảm gửi đúng như hợp đồng cũ |
-| Đổi API đánh giá nhưng vẫn trả `ELIGIBLE/INELIGIBLE` đúng nghĩa | Có thể | Không |
-| Cho phép đăng ký trước rồi xét duyệt sau | Không đủ | Có, vì trình tự và trạng thái nghiệp vụ đổi |
-| Bắt buộc không gửi thư trước khi giao dịch commit | Không đủ nếu luồng hiện tại gửi sớm | Có thể cần transaction/outbox và thay ranh giới xử lý |
-| Chuyển xử lý đồng bộ sang hàng đợi bất đồng bộ | Đôi khi thay adapter là chưa đủ | Có thể phải đổi hợp đồng giao nhận, retry và trạng thái |
-| Thay đổi “không đủ điều kiện” thành “không có dữ liệu” | Không; nếu đổi nghĩa output sẽ phá hợp đồng | Cần làm rõ ngữ nghĩa và chính sách |
+| Switch persistence from file to JDBC while keeping `save` semantics | Usually yes | No, if the contract and guarantees remain intact |
+| Swap email provider while keeping "send request accepted" semantics | Possibly | No, if delivery guarantees match the old contract |
+| Change assessment API while preserving `ELIGIBLE/INELIGIBLE` meaning | Possibly | No |
+| Allow enrolling first and reviewing later | Insufficient | Yes, because workflow order and business states changed |
+| Require not sending email before transaction commit | Insufficient if current flow sends early | May need transaction/outbox and boundary changes |
+| Move synchronous handling to an asynchronous queue | Sometimes swapping the adapter is not enough | May need to change delivery contract, retries, and states |
+| Change "ineligible" to "data unavailable" | No; changing output meaning breaks the contract | Semantics and policy must be clarified |
 
-**Lời hứa của DI không phải “mọi thay đổi đều chỉ sửa configuration”.** Lời hứa hữu ích hơn là **thay các chi tiết không liên quan tới nghiệp vụ mà không làm tràn ảnh hưởng vào logic nghiệp vụ**, khi hợp đồng thực sự ổn định.
+**DI's promise is not "every change is just a configuration edit."** A more useful promise is **swapping non-business details without spilling changes into business logic**, when contracts are genuinely stable.
 
-## 5. Kiểm thử bằng Java thuần: giữ coupling nghiệp vụ, thay coupling kỹ thuật
+## 5. Plain Java testing: keeping business coupling, swapping technical coupling
 
-Nếu một abstraction khiến việc test đơn giản hơn, đó là tín hiệu tốt; nhưng test phải chứng minh **những cam kết quan trọng vẫn đúng**, không chỉ chứng minh rằng constructor nhận đúng kiểu.
+If an abstraction simplifies testing, that is a good sign; yet tests must prove that **critical guarantees still hold**, not merely that a constructor accepts the right types.
 
-Tạo file `BusinessCouplingTest.java` cạnh file demo:
+Create `BusinessCouplingTest.java` next to the demo file:
 
 ```java
 import java.util.ArrayList;
@@ -638,43 +638,43 @@ public class BusinessCouplingTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac BusinessCouplingDemo.java BusinessCouplingTest.java
 java BusinessCouplingTest
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 PASS: contract, business flow and adapter swap
 ```
 
-### 5.1. Các test thực sự bảo vệ điều gì?
+### 5.1. What do these tests actually protect?
 
-| Test | Cam kết được bảo vệ |
+| Test | Guarantee protected |
 | --- | --- |
-| `testEligibleSequence` | Đánh giá đủ điều kiện rồi **lưu trước khi thông báo** |
-| `testIneligibleSkipsEffects` | Bị từ chối là kết quả bình thường, không được lưu hoặc thông báo |
-| `testInfrastructureFailureIsNotRejection` | Không đánh đồng lỗi đánh giá với kết luận từ chối |
-| `testStoreFailurePreventsNotification` | Lưu thất bại thì không tiếp tục thông báo |
-| `testNotificationFailureDoesNotRollbackAutomatically` | Gửi lỗi sau khi lưu không làm dữ liệu tự rollback |
-| `testAlternativeAdapterKeepsServiceUnchanged` | Thay adapter bằng constructor injection mà không sửa service |
+| `testEligibleSequence` | Assesses eligibility, then **saves before notifying** |
+| `testIneligibleSkipsEffects` | Rejection is a normal outcome; neither saved nor notified |
+| `testInfrastructureFailureIsNotRejection` | Assessment outage is not conflated with a rejection decision |
+| `testStoreFailurePreventsNotification` | If saving fails, notification does not proceed |
+| `testNotificationFailureDoesNotRollbackAutomatically` | Notification failure after saving does not automatically roll back data |
+| `testAlternativeAdapterKeepsServiceUnchanged` | Swap adapter via constructor injection without modifying the service |
 
-Những test này xác minh **quan hệ nghiệp vụ qua các port**, chứ không ràng buộc service vào JDBC, HTTP hay công nghệ gửi thư.
+These tests verify **business relationships across ports**, without binding the service to JDBC, HTTP, or email technology.
 
-Với adapter thật, vẫn cần **contract test** kiểm tra cách chuyển dữ liệu/lỗi và **integration test** cho hạ tầng. Một fake luôn trả `ELIGIBLE` không thể chứng minh API đánh giá thật xử lý timeout, dữ liệu thiếu và kết quả từ chối đúng.
+For real adapters, you still need **contract tests** checking data/error translation and **integration tests** for the infrastructure. A fake that always returns `ELIGIBLE` cannot prove that the real eligibility API handles timeouts, missing data, and rejection decisions properly.
 
-### 5.2. Đừng kiểm tra thứ tự khi thứ tự không mang ý nghĩa
+### 5.2. Do not assert call order when order has no meaning
 
-Mock test quá chi tiết dễ làm mã khó refactor. Không phải mọi thứ tự gọi đều là quy tắc nghiệp vụ. Ví dụ, hai phép đọc độc lập có thể đổi chỗ mà không ảnh hưởng đầu ra; test bắt buộc thứ tự sẽ gây thất bại giả.
+Overly detailed mock tests make code hard to refactor. Not every call order is a business rule. For example, two independent reads can be reordered without affecting the output; a test enforcing their order causes false failures.
 
-Trong ví dụ, **đánh giá trước lưu** và **lưu trước thông báo** là cam kết được nêu rõ, nên kiểm tra thứ tự là phù hợp. Nếu về sau hệ thống chuyển sang gửi thông báo bằng outbox, test cần thay theo **hợp đồng nghiệp vụ mới** thay vì bám cứng vào việc gọi một phương thức `notifyEnrolled` đồng bộ.
+In this example, **assess before save** and **save before notify** are explicitly stated commitments, so testing order is appropriate. If the system later switches to sending notifications via an outbox, tests must be updated to match the **new business contract** rather than clinging to a synchronous `notifyEnrolled` call.
 
-## 6. DI không giải quyết tính nhất quán của quy trình nhiều bước
+## 6. DI does not solve multi-step consistency
 
-Xét đoạn quan trọng:
+Consider this critical block:
 
 ```java
 store.save(enrollment);
@@ -682,54 +682,54 @@ notifier.notifyEnrolled(enrollment);
 return EnrollmentResult.ENROLLED;
 ```
 
-Có ít nhất ba trường hợp:
+There are at least three outcomes:
 
-1. **Lưu và thông báo thành công:** service trả `ENROLLED`.
-2. **Lưu thất bại:** thông báo không được gọi.
-3. **Lưu thành công, thông báo thất bại:** dữ liệu đăng ký đã tồn tại, nhưng lời gọi service ném ngoại lệ.
+1. **Save and notification succeed:** The service returns `ENROLLED`.
+2. **Save fails:** Notification is not called.
+3. **Save succeeds, notification fails:** The enrollment record already exists, yet the service call throws an exception.
 
-Trường hợp 3 thể hiện một **quan hệ nghiệp vụ cần quyết định rõ**, không phải “lỗi của DI”. Một interface khác hoặc container khác không tự làm hai thao tác thành transaction.
+Case 3 exposes a **business relationship requiring an explicit decision**, not a "DI flaw." A different interface or container does not automatically turn two operations into a single transaction.
 
-Với hệ thống thật, cần xác định:
+In a real system, you must decide:
 
-- `ENROLLED` có nghĩa là **đã lưu** hay **đã lưu và đã gửi thông báo**?
-- Thông báo có thể gửi bất đồng bộ không? Có cần cơ chế **outbox**?
-- Nếu retry toàn bộ use case, có cần **idempotency key** để tránh tạo trùng?
-- Nếu lỗi khi lưu mà không biết thao tác đã commit chưa, trả trạng thái **chưa xác định** hay kiểm tra lại?
-- Nếu có nhiều hạ tầng, transaction bao phủ được tới đâu?
+- Does `ENROLLED` mean **saved** or **saved and notification sent**?
+- Can notification be sent asynchronously? Is an **outbox** mechanism needed?
+- If the entire use case is retried, is an **idempotency key** needed to avoid duplicates?
+- If saving fails with an unknown commit outcome, return an **uncertain** status or re-check?
+- Across multiple infrastructures, how far can a transaction reach?
 
-Đây là các quyết định thuộc **nghiệp vụ, tính nhất quán và kiến trúc hệ thống**, không thể bị “ẩn” sau một abstraction mà không làm rõ hợp đồng.
+These are **business, consistency, and system architecture decisions**, which cannot be "hidden" behind an abstraction without clarifying the contract.
 
-### 6.1. Không dùng fake để né quyết định khó
+### 6.1. Do not use fakes to dodge hard decisions
 
-Một fake có thể cho `store.save` luôn thành công và `notifyEnrolled` không bao giờ lỗi. Unit test sẽ xanh, nhưng điều đó không chứng minh hệ thống production sẽ xử lý đúng lỗi I/O, timeout hay nhận yêu cầu trùng.
+A fake can make `store.save` always succeed and `notifyEnrolled` never fail. Unit tests will pass, yet that does not prove production will handle I/O failures, timeouts, or duplicate requests correctly.
 
-Cần phân chia:
+Distinguish between:
 
-- **Unit test use case:** kiểm tra quy tắc và cách xử lý các kết quả/lỗi mà port đã định nghĩa.
-- **Contract test adapter:** kiểm tra implementation thực thi những quy ước ấy.
-- **Wiring test:** kiểm tra root chọn adapter, scope và instance đúng.
-- **Integration test:** kiểm tra tác động và lỗi của hạ tầng thật.
-- **Test vận hành/khả năng phục hồi:** kiểm tra retry, idempotency và các trường hợp hệ thống không chắc trạng thái.
+- **Use-case unit tests:** Verify rules and handling of outcomes/errors defined by the ports.
+- **Adapter contract tests:** Verify implementations honor those conventions.
+- **Wiring tests:** Verify the root selects the right adapters, scopes, and instances.
+- **Integration tests:** Verify effects and failures against real infrastructure.
+- **Operational/resilience tests:** Verify retries, idempotency, and uncertain-state cases.
 
-Không phải bài học DI nào cũng cần dựng toàn bộ pipeline test, nhưng cần biết **mỗi loại test bảo vệ điều gì**.
+Not every DI lesson needs an entire test pipeline, but you must know **what each test category protects**.
 
-## 7. Nếu quy tắc nghiệp vụ là cốt lõi, đừng vô tình đẩy hết vào adapter
+## 7. If business rules are core, do not accidentally push them all into adapters
 
-Có một biến thể đáng suy nghĩ: `EligibilityGateway` trong ví dụ trả trực tiếp kết luận `ELIGIBLE/INELIGIBLE`. Điều này phù hợp nếu việc “đánh giá điều kiện” là một **khả năng được ủy quyền** và hợp đồng ấy được sản phẩm chấp nhận. Nhưng nếu quy tắc “khách hàng nào được thuê bao” là **chính sách domain bắt buộc do ứng dụng sở hữu**, không nên đưa toàn bộ quy tắc ấy vào một adapter hạ tầng chỉ để service trở nên ngắn.
+Here is a variation worth considering: `EligibilityGateway` in the example directly returns an `ELIGIBLE/INELIGIBLE` decision. This fits when "eligibility assessment" is a **delegated capability** and that contract is accepted by the product. However, if the rule "which customers may subscribe" is a **mandatory domain policy owned by the application**, you should not push the entire rule into an infrastructure adapter just to keep the service short.
 
-Một kiến trúc khác có thể tách **dữ kiện bên ngoài** khỏi **quyết định domain**:
+An alternative architecture can separate **external facts** from the **domain decision**:
 
 ```java
-// Mô hình ý tưởng; các kiểu chưa được định nghĩa trong file chạy.
+// Conceptual model; types are not defined in the runnable file.
 interface CustomerRiskFacts {
     RiskSnapshot loadRiskFacts(String customerId);
 }
 
 final class SubscriptionPolicy {
     boolean mayEnroll(RiskSnapshot risk, Plan plan) {
-        // Quy tắc domain do ứng dụng làm chủ.
-        return /* điều kiện nghiệp vụ */;
+        // Domain rule owned by the application.
+        return /* business condition */;
     }
 }
 
@@ -740,69 +740,69 @@ final class EnrollmentUseCase {
 }
 ```
 
-*Ký hiệu `RiskSnapshot`, `Plan` và điều kiện trả về cần được định nghĩa theo nghiệp vụ thật; đoạn này là phác thảo kiến trúc, không phải Java hoàn chỉnh để biên dịch.*
+*Symbols `RiskSnapshot`, `Plan`, and the return condition must be defined per actual business logic; this is an architectural sketch, not compilable Java.*
 
-Lúc đó:
+Then:
 
-- Adapter cung cấp **dữ kiện** bằng cách truy cập hệ thống ngoài.
-- Domain policy quyết định **có được đăng ký hay không**.
-- Use case điều phối **kiểm tra → lưu → thông báo**.
+- The adapter provides **facts** by querying an external system.
+- The domain policy decides **whether enrollment is permitted**.
+- The use case orchestrates **check → save → notify**.
 
-DI vẫn tách việc **tạo và chọn nguồn dữ kiện**, nhưng quan hệ giữa **quy tắc domain và dữ kiện đầu vào** là có chủ đích, không phải coupling cần xóa.
+DI still separates **creating and selecting the fact source**, while the relationship between **domain rules and input facts** is intentional rather than coupling to be eliminated.
 
-### 7.1. Quy tắc nằm ở đâu mới là câu hỏi quan trọng
+### 7.1. Where rules live is the critical question
 
-| Nếu… | Hướng cân nhắc |
+| If… | Direction to consider |
 | --- | --- |
-| Quy tắc do sản phẩm sở hữu, thường thay đổi theo yêu cầu nghiệp vụ | Giữ trong domain/service/policy dễ kiểm thử |
-| Một dịch vụ bên ngoài là nguồn thẩm quyền chính thức quyết định đủ điều kiện | Dùng port biểu diễn kết luận, làm rõ ngữ nghĩa và lỗi |
-| Nguồn ngoài chỉ cung cấp số liệu hoặc dữ kiện | Dùng port lấy dữ kiện, để domain policy ra quyết định |
-| Quy tắc khác nhau theo cấu hình có chủ đích | Có thể inject strategy/policy phù hợp, nhưng phải công bố biến thể được hỗ trợ |
-| Nhiều bước phải giữ cùng một bất biến | Đặt việc điều phối và transaction boundary ở nơi sở hữu bất biến |
+| Rules are owned by the product and change often with business needs | Keep them in an easily testable domain/service/policy |
+| An external service is the official authority deciding eligibility | Use a port representing the decision, with clear semantics and errors |
+| The external source only supplies metrics or facts | Use a port to fetch facts, and let a domain policy decide |
+| Rules vary intentionally by configuration | Inject an appropriate strategy/policy, while documenting supported variants |
+| Multiple steps must uphold a single invariant | Place orchestration and transaction boundaries where the invariant is owned |
 
-Một số coupling tới domain policy là **điều ta muốn giữ**: nó thể hiện đúng mục đích của ứng dụng.
+Some coupling to domain policies is **what we want to keep**: it expresses the exact purpose of the application.
 
-## 8. Abstraction cũng có chi phí
+## 8. Abstractions also have costs
 
-Một interface không miễn phí. Việc thêm port, adapter, cấu hình container và kiểm thử binding có thể tăng:
+An interface is not free. Adding ports, adapters, container configuration, and binding tests can increase:
 
-- Số file, kiểu và điểm cần tra cứu để hiểu một luồng.
-- Sự gián tiếp khi debug: từ service qua interface tới adapter và hạ tầng.
-- Số binding, qualifier và biến thể cấu hình có thể sai.
-- Trách nhiệm quản lý scope/lifecycle khi tài nguyên được dùng chung hoặc tạo theo request.
-- Chi phí viết fake, contract test và integration test để bảo vệ đúng nghĩa của abstraction.
-- Khả năng “thiết kế quá sớm” cho những implementation không tồn tại và có thể không bao giờ cần.
+- The number of files, types, and lookup points needed to follow a flow.
+- Debugging indirection: from service through interface to adapter and infrastructure.
+- The number of bindings, qualifiers, and configuration variants that can go wrong.
+- Scope/lifecycle management responsibility when resources are shared or per-request.
+- The cost of writing fakes, contract tests, and integration tests to protect the abstraction's true meaning.
+- The risk of "premature design" for implementations that do not exist and may never be needed.
 
-Ngược lại, **không dùng abstraction ở đúng ranh giới** có thể làm chi phí thay hạ tầng hoặc kiểm thử tăng mạnh.
+Conversely, **omitting abstractions at the right boundaries** can sharply raise the cost of changing infrastructure or testing.
 
-### 8.1. Bảng đánh đổi thực tế
+### 8.1. Practical tradeoff table
 
-| Lựa chọn | Ưu điểm | Chi phí/rủi ro | Khi phù hợp |
+| Option | Pros | Costs/risks | When appropriate |
 | --- | --- | --- | --- |
-| Dùng trực tiếp lớp cụ thể, nhưng **inject qua constructor** | Ít lớp, dependency vẫn hiện rõ | Consumer biết kiểu cụ thể; đổi implementation khó hơn | Collaborator ổn định, nội bộ, không cần thay thế theo hợp đồng |
-| Port theo nhu cầu consumer + adapter cụ thể | Tách hạ tầng, test fake dễ, giới hạn API | Nhiều kiểu và hợp đồng cần duy trì | Ranh giới DB/HTTP/email, nhiều adapter, hợp đồng quan trọng |
-| Interface “một-một” cho mọi lớp | Đồng dạng cấu trúc | Nhiều abstraction rỗng, bảo trì tốn kém | Hiếm khi đáng làm nếu không có mục tiêu cụ thể |
-| Inject factory/provider | Tạo resource đúng thời điểm/scope | Ownership và cleanup phức tạp hơn | Mỗi tác vụ cần resource mới, lazy hoặc request scope |
-| DI container | Tự động hóa wiring/scope theo framework | Cấu hình, scanning, binding và lỗi runtime khó nhìn | Graph lớn, scope phong phú, nhu cầu quản lý nhất quán |
-| Manual DI tại composition root | Minh bạch, ít phụ thuộc framework | Bootstrap dài khi graph lớn | Bài học, ứng dụng nhỏ/vừa, hoặc nền cho thiết kế trước container |
+| Use concrete classes directly, **injected via constructor** | Fewer classes; dependencies stay visible | Consumer knows concrete type; harder to swap implementations | Stable, internal collaborators with no contract-based substitution needed |
+| Consumer-driven port + concrete adapter | Decouples infrastructure, easy fakes, narrow API | More types and contracts to maintain | DB/HTTP/email boundaries, multiple adapters, important contracts |
+| "One-to-one" interface for every class | Structural uniformity | Many hollow abstractions, costly maintenance | Rarely worthwhile without a specific goal |
+| Inject factory/provider | Creates resources at the right time/scope | More complex ownership and cleanup | Each task needs a fresh, lazy, or request-scoped resource |
+| DI container | Automates wiring/scopes per framework | Config, scanning, bindings, and runtime errors harder to see | Large graphs, rich scopes, need for uniform management |
+| Manual DI at composition root | Transparent, minimal framework coupling | Long bootstrap when graph grows large | Learning, small/medium apps, or design foundation before a container |
 
-Không nên đặt quy tắc “phải có interface cho mỗi class mới là DI”. Ví dụ, constructor vẫn có thể nhận một `Clock` hoặc `PriceCalculator` cụ thể nếu đó là lựa chọn phù hợp. **Dependency injection** là cách cung cấp cộng tác viên; **abstraction** là một quyết định thiết kế khác, dù thường phối hợp với nhau.
+Do not adopt a rule that "every class must have an interface to count as DI." For example, a constructor can still accept a concrete `Clock` or `PriceCalculator` if appropriate. **Dependency injection** is how collaborators are supplied; **abstraction** is a separate design decision, even though they often work together.
 
-### 8.2. Khi nào interface trở nên có ý nghĩa?
+### 8.2. When does an interface become worthwhile?
 
-Một port thường đáng tạo khi có ít nhất một lý do rõ:
+A port is usually worth creating when there is at least one clear reason:
 
-1. Consumer cần một **khả năng ổn định** có thể được thực hiện bằng hạ tầng khác nhau.
-2. Hệ thống có **biên module hoặc biên kiến trúc** nên ngăn API vendor đi vào domain.
-3. Cần một **test double** độc lập để kiểm thử hành vi mà không gọi hạ tầng thật.
-4. Có nhiều implementation hợp lệ ở các môi trường hoặc profile.
-5. Cần một API **hẹp hơn implementation** để giảm quyền và kiến thức mà consumer phải mang theo.
+1. The consumer needs a **stable capability** that can be backed by different infrastructure.
+2. The system has a **module or architectural boundary** that should keep vendor APIs out of the domain.
+3. An independent **test double** is needed to test behavior without hitting real infrastructure.
+4. Multiple valid implementations exist across environments or profiles.
+5. An API **narrower than the implementation** is needed to limit the permissions and knowledge a consumer carries.
 
-Không nhất thiết phải có **hai implementation production** ngay lập tức. Nhưng tạo interface chỉ vì “sau này biết đâu cần” mà không chỉ ra hợp đồng nào ổn định có thể là over-engineering.
+You do not necessarily need **two production implementations** right away. However, creating an interface solely on "we might need it later" without identifying a stable contract can be over-engineering.
 
-## 9. Đừng nhầm các cách che dependency với việc giảm coupling
+## 9. Do not confuse hiding dependencies with reducing coupling
 
-### 9.1. Service locator không tạo ra tính độc lập nghiệp vụ
+### 9.1. Service locator does not create business independence
 
 ```java
 final class SubscriptionService {
@@ -816,9 +816,9 @@ final class SubscriptionService {
 }
 ```
 
-Đoạn này bỏ tham số constructor nhưng **không loại bỏ dependency**. Nó còn khiến nhu cầu của service bị ẩn và tăng liên kết tới cơ chế truy cập container toàn cục. Những quan hệ nghiệp vụ vẫn tồn tại, còn test/wiring có thể khó hơn.
+This removes constructor parameters, yet **does not eliminate dependencies**. It also hides the service's needs and increases coupling to a global container lookup mechanism. The business relationships still exist, while tests and wiring become harder.
 
-Constructor injection thể hiện rõ:
+Constructor injection shows them explicitly:
 
 ```java
 SubscriptionService(
@@ -827,12 +827,12 @@ SubscriptionService(
         WelcomeNotifier notifier)
 ```
 
-Đây là thông tin hữu ích cho người đọc, composition root và test. **Constructor dài chưa chắc là lỗi**; nếu nó dài bất thường, hãy phân tích trách nhiệm thực tế, không tự động giấu nó sau container.
+This is useful information for readers, the composition root, and tests. **A long constructor is not automatically a bug**; if it grows unusually long, analyze the actual responsibilities rather than automatically hiding them behind a container.
 
-### 9.2. Dependency bag không làm số quan hệ thực giảm
+### 9.2. A dependency bag does not reduce real relationships
 
 ```java
-// Phác thảo với record (Java 16+), không thuộc file demo Java 11.
+// Sketch with record (Java 16+), not part of the Java 11 demo file.
 record AllDependencies(
         EligibilityGateway eligibility,
         EnrollmentStore store,
@@ -843,13 +843,13 @@ record AllDependencies(
 ) {}
 ```
 
-Đổi constructor thành `SubscriptionService(AllDependencies deps)` giảm số tham số hiển thị nhưng không chứng minh service chỉ cần ba khả năng cho luồng đăng ký. Nếu service bắt đầu lấy bất kỳ collaborator nào từ `deps`, coupling thực tế có thể tăng.
+Changing the constructor to `SubscriptionService(AllDependencies deps)` reduces visible parameters, yet does not prove the service only needs three capabilities for enrollment. If the service starts grabbing arbitrary collaborators from `deps`, actual coupling can increase.
 
-Parameter object có giá trị khi các dữ liệu/khả năng **thật sự hình thành một khái niệm gắn kết**. Ví dụ `RetrySettings` với số lần thử, delay và timeout. Nó không phải cách mặc định để gom mọi dịch vụ không liên quan.
+A parameter object is valuable when the data or capabilities **truly form a cohesive concept**—for instance, `RetrySettings` with attempts, delay, and timeout. It is not a default way to bundle unrelated services.
 
-### 9.3. Interface quá chung che mất ý nghĩa nghiệp vụ
+### 9.3. Overly generic interfaces hide business meaning
 
-Một abstraction quá rộng như:
+An overly broad abstraction such as:
 
 ```java
 interface GenericGateway {
@@ -857,69 +857,69 @@ interface GenericGateway {
 }
 ```
 
-có thể khiến cả ba port nghiệp vụ biến thành một phương thức. Khi đó consumer phải biết chuỗi lệnh và schema dữ liệu ẩn, dễ tạo lỗi ở runtime, khó kiểm chứng contract và khó thấy yêu cầu qua constructor.
+can collapse all three business ports into a single method. The consumer must then know hidden command strings and data schemas, making runtime errors likely, contracts hard to verify, and requirements invisible from the constructor.
 
-**Hợp đồng tốt mô tả đúng năng lực consumer cần**, ví dụ `assess`, `save` và `notifyEnrolled`, thay vì một cơ chế gọi động quá tổng quát.
+**Good contracts describe the exact capabilities consumers need**, such as `assess`, `save`, and `notifyEnrolled`, rather than an overly generic dynamic invocation mechanism.
 
-## 10. Tách coupling kỹ thuật mà vẫn giữ đúng thứ tự trách nhiệm
+## 10. Decoupling technical concerns while preserving responsibility order
 
-Một dấu hiệu tích cực sau refactor là ta có thể thay adapter nhưng vẫn chỉ ra rõ **ai sở hữu bước quyết định**.
+A positive sign after refactoring is being able to swap adapters while still clearly identifying **who owns each decision step**.
 
 ```mermaid
 flowchart TD
-    Request["Yêu cầu đăng ký"]
+    Request["Enrollment request"]
     Service["SubscriptionService"]
     Assess["EligibilityGateway.assess"]
     Decision{"ELIGIBLE?"}
-    Reject["REJECTED<br/>không ghi dữ liệu"]
+    Reject["REJECTED<br/>no data persisted"]
     Save["EnrollmentStore.save"]
     Notify["WelcomeNotifier.notifyEnrolled"]
     Done["ENROLLED"]
-    Error["Báo lỗi, không giả thành REJECTED"]
+    Error["Report error, do not fake REJECTED"]
 
     Request --> Service --> Assess
-    Assess -->|"kết quả hợp lệ"| Decision
-    Assess -->|"không truy cập được"| Error
-    Decision -->|"Không"| Reject
-    Decision -->|"Có"| Save
-    Save -->|"thành công"| Notify -->|"thành công"| Done
-    Save -->|"thất bại"| Error
-    Notify -->|"thất bại"| Error
+    Assess -->|"valid result"| Decision
+    Assess -->|"unreachable"| Error
+    Decision -->|"No"| Reject
+    Decision -->|"Yes"| Save
+    Save -->|"success"| Notify -->|"success"| Done
+    Save -->|"failure"| Error
+    Notify -->|"failure"| Error
 ```
 
-Sơ đồ cho thấy các bước nghiệp vụ vẫn được **ghép với nhau bằng điều kiện**. Adapter không nên tự ý thay đổi thứ tự workflow bằng cách tự gửi thư, tự lưu vào một nơi khác hoặc âm thầm retry toàn bộ use case, trừ khi đó là hợp đồng đã được quyết định ở tầng phù hợp.
+The diagram shows that business steps remain **coupled conditionally**. Adapters should not arbitrarily alter workflow order by sending emails on their own, persisting elsewhere, or silently retrying the entire use case unless that is an agreed contract at the appropriate layer.
 
-Cũng cần phân biệt **kết quả đã lưu và kết quả thông báo**: sơ đồ gom các lỗi vào một nhánh để dễ đọc, nhưng trong hệ thống thật, lỗi tại từng bước có tác động khác nhau và cần chính sách riêng.
+You must also distinguish **saved outcome from notification outcome**: the diagram groups failures into one branch for readability, but in a real system, failure at each step has a different impact and needs its own policy.
 
-### 10.1. Nếu thấy coupling nghiệp vụ, nên làm gì?
+### 10.1. If you see business coupling, what should you do?
 
-Không cần xóa nó bằng mọi giá. Nên:
+You do not need to eliminate it at all costs. Instead:
 
-- Đặt nó tại **use case/application service** hoặc domain policy chịu trách nhiệm.
-- Đặt tên các port theo ý nghĩa nghiệp vụ.
-- Ghi rõ tiền điều kiện, hậu điều kiện và các trạng thái lỗi.
-- Viết test cho những bất biến như “từ chối không lưu” hoặc “lưu lỗi không thông báo”.
-- Chỉ tách use case nếu có **lý do thay đổi khác nhau** hoặc trách nhiệm đã quá rộng.
-- Cân nhắc event/outbox hoặc orchestration khi workflow phân tán, nhưng mô tả rõ độ nhất quán và retry, không coi “phát sự kiện” là đã hết coupling.
+- Place it in the responsible **use case/application service** or domain policy.
+- Name ports after their business meaning.
+- Specify preconditions, postconditions, and failure states clearly.
+- Write tests for invariants such as "rejected does not save" or "save failure does not notify."
+- Split a use case only when there are **distinct reasons to change** or responsibilities have grown too broad.
+- Consider events/outbox or orchestration for distributed workflows, while explicitly specifying consistency and retries rather than assuming "emitting an event" removes coupling.
 
-Một event `EnrollmentCreated` vẫn có ngữ nghĩa nghiệp vụ và schema mà publisher/subscriber phải thống nhất. Đổi gọi đồng bộ sang message queue có thể giảm coupling thời gian và vị trí triển khai, nhưng thường **tăng yêu cầu về giao nhận, versioning, idempotency và observability**.
+An `EnrollmentCreated` event still carries business semantics and a schema that publisher and subscriber must agree on. Switching from synchronous calls to a message queue can reduce temporal and deployment coupling, yet typically **increases requirements around delivery, versioning, idempotency, and observability**.
 
-## 11. Phụ thuộc còn có chiều thời gian và vòng đời
+## 11. Dependencies also have time and lifecycle dimensions
 
-DI không chỉ đặt interface giữa các lớp; nó còn tạo **đồ thị object cụ thể** với các thời gian sống khác nhau.
+DI does not only place interfaces between classes; it builds a **concrete object graph** with varying lifetimes.
 
-Trong ví dụ `BusinessCouplingDemo`, các adapter giả đều được tạo tại `main` và không sở hữu kết nối phải đóng. Nếu đổi sang adapter JDBC hoặc HTTP client thật:
+In `BusinessCouplingDemo`, the fake adapters are created in `main` and own no connections that must be closed. If you swap to real JDBC or HTTP client adapters:
 
-- Composition root tạo và cấu hình client/pool.
-- Adapter dùng tài nguyên theo contract.
-- Service chỉ gọi port, không tự đóng tài nguyên mà mình mượn.
-- Owner của client/pool đóng khi mọi consumer ngừng sử dụng.
-- Session/transaction ngắn hạn có thể được tạo bởi factory đã inject và đóng theo từng thao tác.
+- The composition root creates and configures clients/pools.
+- Adapters use resources according to contract.
+- The service only calls ports and does not close borrowed resources itself.
+- The client/pool owner closes them once all consumers stop using them.
+- Short-lived sessions/transactions can be created by an injected factory and closed per operation.
 
-### 11.1. Không để service sở hữu nhầm tài nguyên dùng chung
+### 11.1. Do not let a service wrongly own shared resources
 
 ```java
-// Mô hình bootstrap: các kiểu là ví dụ về hạ tầng thực.
+// Bootstrap pattern: types represent real infrastructure examples.
 try (HttpClientHandle sharedClient = openClient()) {
     EligibilityGateway eligibility =
             new ApiEligibilityAdapter(sharedClient);
@@ -930,86 +930,86 @@ try (HttpClientHandle sharedClient = openClient()) {
             new SubscriptionService(eligibility, store, notifier);
 
     service.enroll(request);
-} // Root đóng sharedClient khi service đã sử dụng xong.
+} // Root closes sharedClient after service finishes using it.
 ```
 
-*`HttpClientHandle`, `openClient`, `ApiEligibilityAdapter`, `HttpWelcomeNotifier`, `store` và `request` là tên minh họa; đoạn này không thuộc file Java chạy ở mục 4.*
+*`HttpClientHandle`, `openClient`, `ApiEligibilityAdapter`, `HttpWelcomeNotifier`, `store`, and `request` are illustrative names; this snippet is not part of the runnable Java file in Section 4.*
 
-Trong một server xử lý nhiều request, root phải đảm bảo việc đóng client xảy ra **sau khi các request/tác vụ liên quan kết thúc**. Nếu một service singleton giữ adapter chỉ hợp lệ theo request, tham chiếu vẫn có thể khác `null` dù resource đã hết vòng đời. **Scope và ownership là một đánh đổi thiết kế độc lập với việc dùng interface.**
+In a server handling many requests, the root must ensure the client is closed **after all related requests/tasks finish**. If a singleton service holds a request-only adapter, the reference can remain non-null even after the underlying resource's lifetime has ended. **Scope and ownership are design tradeoffs independent of using interfaces.**
 
-### 11.2. Không suy rằng dùng chung qua constructor là thread-safe
+### 11.2. Do not infer thread safety from constructor sharing
 
-Một adapter `InMemoryEnrollmentStore` dùng `LinkedHashMap` thông thường như trong ví dụ **không phù hợp cho ghi đồng thời nếu không có đồng bộ bổ sung**. Composition root có thể inject cùng một instance vào nhiều service, nhưng không nhờ đó mà object trở nên thread-safe.
+An `InMemoryEnrollmentStore` using a plain `LinkedHashMap` as in the example is **not suitable for concurrent writes without additional synchronization**. The composition root can inject the same instance into multiple services, yet doing so does not make the object thread-safe.
 
-Khi chọn scope cần xét: trạng thái mutable, số consumer, concurrent access, transaction, cách đóng và tài nguyên đích. DI container có thể quản lý scope, nhưng không tự chứng minh đúng đắn concurrency hoặc idempotency.
+When choosing scope, evaluate: mutable state, consumer count, concurrent access, transactions, closing behavior, and target resources. A DI container can manage scopes, yet cannot by itself prove concurrency correctness or idempotency.
 
-## 12. Cách đánh giá một abstraction trước khi tạo thêm interface
+## 12. Evaluating an abstraction before adding another interface
 
-Một quyết định tạo port nên có **lợi ích cụ thể lớn hơn chi phí**. Có thể dùng bảng sau trong buổi thiết kế:
+A decision to introduce a port should bring **concrete benefits outweighing its costs**. You can use this table in a design session:
 
-| Câu hỏi | Nếu câu trả lời là “Có” | Gợi ý |
+| Question | If the answer is "Yes" | Recommendation |
 | --- | --- | --- |
-| Đây có phải ranh giới DB/HTTP/email hoặc vendor API? | Đổi công nghệ là thay đổi có thể xảy ra | Port nghiệp vụ thường hữu ích |
-| Consumer chỉ cần một phần nhỏ API của implementation? | Interface cụ thể quá rộng | Tạo port hẹp ở phía consumer |
-| Hai implementation phải giữ cùng một ngữ nghĩa kết quả/lỗi? | Có hợp đồng có thể kiểm thử | Viết contract test cho cả hai |
-| Cần fake để test quy tắc mà không gọi hạ tầng? | Test hiện bị phụ thuộc môi trường | Constructor injection và port rõ ràng có lợi |
-| Implementation chỉ là helper ổn định, không có side effect? | Không có nhu cầu thay thế rõ | Có thể inject lớp cụ thể, tránh interface thừa |
-| Quy tắc thuộc về domain do nhóm sở hữu? | Không nên giấu nó trong adapter | Giữ policy/domain behavior tường minh |
-| Số dependency đang tăng không giải thích được? | Có thể lẫn nhiều trách nhiệm | Lập ma trận phương thức × dependency trước khi tách |
-| Có resource sống ngắn hoặc state dùng chung? | Scope/ownership ảnh hưởng đúng đắn | Thiết kế factory/scope và test vòng đời |
+| Is this a DB/HTTP/email or vendor API boundary? | Technology swaps are plausible | A business port is usually helpful |
+| Does the consumer need only a small slice of an implementation's API? | The concrete interface is too wide | Create a narrow port on the consumer side |
+| Must two implementations uphold the same result/error semantics? | There is a testable contract | Write contract tests for both |
+| Is a fake needed to test rules without hitting infrastructure? | Tests currently depend on the environment | Constructor injection and a clear port help |
+| Is the implementation a stable helper with no side effects? | No clear need for substitution | Inject the concrete class; avoid redundant interfaces |
+| Does the rule belong to a team-owned domain? | Should not be buried in an adapter | Keep policy/domain behavior explicit |
+| Is the dependency count growing inexplicably? | Multiple responsibilities may be mixed | Build a method × dependency matrix before splitting |
+| Are there short-lived resources or shared state? | Scope/ownership affect correctness | Design factories/scopes and test lifecycles |
 
-Có thể tiến hành theo một trình tự thực dụng:
+You can follow a pragmatic sequence:
 
-1. Viết rõ **mục tiêu use case** và những bất biến không được mất.
-2. Liệt kê các **collaborator bắt buộc** để giữ các bất biến đó.
-3. Chỉ ra chi tiết nào là **hạ tầng có thể thay thế**, chi tiết nào là **domain policy**.
-4. Chọn abstraction cho các ranh giới có lý do rõ.
-5. Tổ chức constructor injection và lắp tại composition root.
-6. Kiểm thử nghiệp vụ qua port, kiểm thử adapter theo hợp đồng và kiểm thử wiring.
-7. Đánh giá scope, ownership và lỗi khi dùng trong môi trường thật.
-8. Tránh mở rộng abstraction chỉ để đạt mục tiêu hình thức như “không import lớp cụ thể ở bất kỳ đâu”. Composition root **cần** biết implementation để tạo graph.
+1. State the **use case goal** and the invariants that must not break.
+2. List the **required collaborators** needed to uphold those invariants.
+3. Distinguish **replaceable infrastructure** details from **domain policy**.
+4. Choose abstractions for boundaries with clear justification.
+5. Apply constructor injection and wire at the composition root.
+6. Test business behavior through ports, adapters against contracts, and wiring.
+7. Review scope, ownership, and failure modes in real environments.
+8. Avoid expanding abstractions just to satisfy formal slogans like "never import a concrete class anywhere." The composition root **must** know concrete implementations to build the graph.
 
-## 13. Những ngộ nhận thường gặp
+## 13. Common misconceptions
 
-| Ngộ nhận | Điều đúng hơn |
+| Misconception | More accurate view |
 | --- | --- |
-| “DI xóa toàn bộ coupling giữa các lớp.” | DI giúp giảm coupling với **cách tạo và implementation**, còn coupling với hợp đồng/nghiệp vụ vẫn tồn tại có chủ đích. |
-| “Có interface thì thay implementation nào cũng an toàn.” | Chỉ an toàn nếu cùng giữ **hợp đồng dữ liệu, lỗi và hành vi**. |
-| “Không nên để use case biết thứ tự gọi các port.” | Nếu thứ tự là **quy tắc nghiệp vụ**, use case phải biểu diễn và kiểm thử nó. |
-| “Constructor có nhiều dependency là chắc chắn sai.” | Cần phân tích độ gắn kết và lý do thay đổi; số lượng chỉ là tín hiệu. |
-| “Đưa mọi thứ vào container sẽ tự giải quyết transaction và retry.” | Container không tự đảm bảo tính nhất quán của workflow phân tán. |
-| “Dùng event là hết coupling.” | Event đổi loại coupling, thêm schema và yêu cầu delivery/idempotency. |
-| “Fake test pass nghĩa là adapter thật đúng.” | Cần contract/integration test cho adapter thực. |
-| “Service nhận interface thì có thể dùng chung ở mọi thread.” | Thread safety và scope phải được xác minh riêng. |
-| “Càng nhiều interface thì hệ thống càng linh hoạt.” | Interface thừa tăng indirection, cấu hình và chi phí bảo trì. |
-| “Chỉ cần làm constructor ngắn bằng dependency bag.” | Coupling vẫn tồn tại, có thể còn bị ẩn khỏi người đọc. |
+| "DI removes all coupling between classes." | DI reduces coupling to **creation and implementations**, while contract/business coupling remains intentional. |
+| "Having an interface makes swapping any implementation safe." | Only safe if both preserve **data, error, and behavioral contracts**. |
+| "A use case should not know the order of port calls." | If the order is a **business rule**, the use case must express and test it. |
+| "A constructor with many dependencies is definitely wrong." | Analyze cohesion and reasons to change; count is only a signal. |
+| "Putting everything in a container solves transactions and retries." | Containers do not automatically guarantee distributed workflow consistency. |
+| "Using events eliminates coupling." | Events change the kind of coupling, adding schemas and delivery/idempotency demands. |
+| "Passing fake tests means the real adapter works." | Real adapters still require contract/integration tests. |
+| "A service taking interfaces can be shared across all threads." | Thread safety and scope must be verified separately. |
+| "More interfaces always make a system more flexible." | Unnecessary interfaces add indirection, configuration, and maintenance costs. |
+| "Just shorten constructors with a dependency bag." | Coupling still exists and may become hidden from readers. |
 
-**Một thiết kế DI tốt không cố làm domain không còn quan hệ. Nó làm các quan hệ đúng đắn trở nên rõ ràng và dồn biến động của hạ tầng về nơi có trách nhiệm xử lý chúng.**
+**A good DI design does not try to strip relationships out of the domain. It makes the right relationships clear and isolates infrastructure churn where it belongs.**
 
-## 14. Bài tập thực hành
+## 14. Practice exercises
 
-**Bài 1 — Phân loại coupling.** Một `OrderService` gọi `new JdbcOrderRepository()`, đồng thời yêu cầu phải trừ tồn kho trước khi xác nhận đơn. Hãy chỉ ra đâu là coupling triển khai và đâu là quy tắc nghiệp vụ. Khi refactor sang constructor injection, điều nào có thể biến mất khỏi service và điều nào cần giữ?
+**Exercise 1 — Classifying coupling.** An `OrderService` calls `new JdbcOrderRepository()` and also requires deducting inventory before confirming an order. Identify which part is implementation coupling and which is a business rule. When refactoring to constructor injection, what can leave the service and what must stay?
 
-**Bài 2 — Adapter không giữ contract.** Sửa `FixedEligibilityAdapter` để khi mô phỏng lỗi mạng thì trả `INELIGIBLE`. Test nào cần thất bại? Vì sao kiểu trả về vẫn đúng nhưng hệ thống lại từ chối khách hàng sai?
+**Exercise 2 — Adapter violating its contract.** Modify `FixedEligibilityAdapter` so that when simulating a network error it returns `INELIGIBLE`. Which test should fail? Why do the return types still compile while the system wrongly rejects customers?
 
-**Bài 3 — Bỏ trình tự nghiệp vụ.** Đổi `SubscriptionService.enroll` để gọi `notifier.notifyEnrolled` **trước** `store.save`. Phép thử nào sẽ phát hiện? Mô tả tình huống lưu thất bại nhưng khách hàng đã nhận thông báo thành công.
+**Exercise 3 — Dropping business ordering.** Change `SubscriptionService.enroll` to call `notifier.notifyEnrolled` **before** `store.save`. Which test catches this? Describe a scenario where persistence fails yet the customer already received a success notification.
 
-**Bài 4 — Một port hay nhiều port?** Một lớp `SubscriptionGateway` có các phương thức `assess`, `save`, `notify` và `listReports`. Lớp đăng ký chỉ cần ba phương thức đầu, lớp báo cáo chỉ cần phương thức cuối. Hãy đề xuất port hẹp theo phía consumer và giải thích vì sao số interface tăng **có thể** làm coupling từng use case giảm.
+**Exercise 4 — One port or several ports?** A `SubscriptionGateway` class has `assess`, `save`, `notify`, and `listReports`. Enrollment only needs the first three, while reporting only needs the last. Propose narrow consumer-side ports and explain why having more interfaces **can** reduce coupling per use case.
 
-**Bài 5 — Interface không cần thiết.** Một helper `PercentageFormatter` thuần túy, bất biến, chỉ có một implementation và không phụ thuộc tài nguyên ngoài. Có nhất thiết tạo `PercentageFormatterPort` không? Nêu lợi ích cụ thể cần có trước khi quyết định tạo interface.
+**Exercise 5 — Unnecessary interface.** A pure, immutable `PercentageFormatter` helper has one implementation and no external resources. Is a `PercentageFormatterPort` required? State the concrete benefit needed before deciding to introduce an interface.
 
-**Bài 6 — Đổi chính sách nghiệp vụ.** Sản phẩm muốn cho phép khách hàng chưa được xác minh vẫn đăng ký ở trạng thái `PENDING_REVIEW`. Hãy phác thảo cách đổi kiểu kết quả, trạng thái lưu trữ, thông báo và test. Vì sao chỉ thay binding của `EligibilityGateway` là không đủ?
+**Exercise 6 — Changing business policy.** The product wants unverified customers to enroll in a `PENDING_REVIEW` state. Sketch changes to the return type, persistence state, notification, and tests. Why is swapping the `EligibilityGateway` binding alone insufficient?
 
-**Bài 7 — Lỗi sau khi lưu.** Cho `WelcomeNotifier` ném lỗi sau một `save` thành công. Xác định trạng thái đã xảy ra và đề xuất cách xử lý retry/outbox/idempotency cho hệ thống thật. Phân biệt thay đổi nghiệp vụ với việc đơn thuần đổi implementation.
+**Exercise 7 — Failure after saving.** Have `WelcomeNotifier` throw an exception after a successful `save`. Identify the resulting state and propose retry/outbox/idempotency approaches for a production system. Distinguish a business change from simply swapping implementations.
 
-**Bài 8 — Scope và ownership.** Hai adapter nhận cùng một HTTP client dùng chung từ composition root. Nếu một adapter tự đóng client sau một lời gọi, chuyện gì xảy ra với consumer còn lại? Hãy nêu ai nên là owner và cách kiểm thử thứ tự đóng.
+**Exercise 8 — Scope and ownership.** Two adapters receive the same shared HTTP client from the composition root. If one adapter closes the client after one call, what happens to the other consumer? State who should be the owner and how to test shutdown ordering.
 
-**Bài 9 — Thực hành quyết định thiết kế.** Với hệ thống có `CatalogService`, `PricingPolicy`, `RemoteTaxClient` và `Clock`, hãy chọn dependency nào đáng tạo port, dependency nào có thể inject lớp cụ thể. Đánh giá theo biến động hạ tầng, hợp đồng, testability và mức phức tạp thực tế; không chỉ dựa vào số lượng class.
+**Exercise 9 — Practicing design decisions.** In a system with `CatalogService`, `PricingPolicy`, `RemoteTaxClient`, and `Clock`, decide which dependencies warrant ports and which can be injected as concrete classes. Evaluate based on infrastructure volatility, contracts, testability, and real complexity—not class count alone.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-**Dependency Injection giảm sự phụ thuộc vào implementation và quá trình tạo/lắp ghép, nhưng không loại bỏ nhu cầu các thành phần phải cộng tác để thực hiện nghiệp vụ.** Một use case vẫn phải hiểu kết quả từ các port, áp dụng quy tắc, bảo vệ thứ tự tác dụng phụ và xử lý lỗi theo hợp đồng. Đó là những quan hệ cần thiết, không phải tất cả đều là nợ kỹ thuật.
+**Dependency Injection reduces coupling to implementations and assembly, without eliminating the need for components to collaborate to fulfill business logic.** A use case still has to interpret port outcomes, enforce rules, protect side-effect ordering, and handle errors per contract. Those are necessary relationships, not automatically technical debt.
 
-Constructor injection làm dependency tường minh; **composition root** chọn adapter, scope và quyền sở hữu tài nguyên; **IoC** chuyển quyền tạo/lắp ghép ra ngoài consumer. Trước khi mở rộng sang DI container, Java thuần với fake và contract test đã đủ để chứng minh phần nào có thể thay thế, phần nào phải giữ ổn định về nghĩa và phần nào cần thay đổi khi chính nghiệp vụ phát triển.
+Constructor injection makes dependencies explicit; the **composition root** chooses adapters, scopes, and resource ownership; **IoC** moves instantiation and assembly outside the consumer. Before scaling up to a DI container, plain Java with fakes and contract tests is enough to prove what can be swapped, what must remain semantically stable, and what must change when the business itself evolves.
 
-**Đích đến của thiết kế không phải “ít coupling nhất bằng mọi giá”, mà là “đúng loại coupling ở đúng nơi, với chi phí trừu tượng hóa phù hợp”.**
+**The goal of design is not "minimum coupling at all costs," but "the right kind of coupling in the right place, with proportionate abstraction cost."**

@@ -1,41 +1,41 @@
-# Trộn nhiều đường và lựa chọn phần tử bằng heap
+# K-Way Merging and Heap-Based Selection
 
-**Chủ đề:** Computer Science Algorithms · Ngoài bộ nhớ
+**Topic:** Computer Science Algorithms · External Memory
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Một tập log hoặc dữ liệu giao dịch có thể chứa hàng tỷ bản ghi, lớn hơn RAM của một máy. Ta cần sắp xếp, hợp nhất và chọn những phần tử nhỏ nhất mà **không đọc toàn bộ dữ liệu vào bộ nhớ**. Đây là tình huống điển hình của thuật toán **ngoài bộ nhớ (external-memory algorithm)**.
+A log dataset or transaction table can contain billions of records, exceeding a single machine's RAM. We need to sort, merge, and select the smallest elements **without reading all data into memory**. This is a classic setting for **external-memory algorithms**.
 
-Phương pháp **trộn nhiều đường (k-way merge)** kết hợp nhiều luồng dữ liệu **đã được sắp xếp**. Một **min-heap** chỉ chứa phần tử đầu chưa dùng của mỗi nguồn. Sau mỗi lần lấy phần tử nhỏ nhất, thuật toán chỉ đọc thêm từ chính nguồn vừa xuất phần tử.
+**Multiway merging (k-way merge)** combines multiple **already-sorted** data streams. A **min-heap** holds only the first unused element from each source. After removing the minimum element, the algorithm reads the next element solely from the source that just emitted an item.
 
-Ba năng lực quan trọng:
-1. **Merge:** tạo một luồng đã sắp từ k luồng đầu vào đã sắp.
-2. **External merge sort:** chia dữ liệu lớn thành các **sorted runs** vừa RAM, sau đó merge nhiều lượt cho đến khi chỉ còn một run.
-3. **Selection:** chọn **Top K nhỏ nhất** hoặc **phần tử thứ r** từ các run đã sắp, có thể dừng trước khi đọc hết dữ liệu.
+Three key capabilities:
+1. **Merge:** produce one sorted stream from k sorted input streams.
+2. **External merge sort:** split large data into RAM-sized **sorted runs**, then merge across passes until one run remains.
+3. **Selection:** select the **Top K smallest** or **r-th element** from sorted runs, stopping early before reading all data.
 
-Bài này giải thích chứng minh đúng, số phép so sánh, chi phí I/O theo block, fan-in và ngân sách bộ nhớ, xử lý duplicate/EOF, sự khác biệt giữa Top K từ sorted và unsorted streams, rồi cung cấp **một chương trình Java 17 hoàn chỉnh sử dụng file I/O thật**.
+This lesson covers correctness proofs, comparison counts, block I/O cost, fan-in and memory budgets, duplicate/EOF handling, the difference between Top K on sorted vs. unsorted streams, and provides **a complete Java 17 program using real file I/O**.
 
-## 2. Thuật ngữ cơ bản
+## 2. Basic Terminology
 
-| Khái niệm | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Record | Bản ghi có khóa để so sánh |
-| Sorted run | File/dãy các record đã sắp theo một comparator thống nhất |
-| Head | Phần tử đầu tiên chưa xuất của một run |
-| k-way merge | Gộp đồng thời k run đã sắp |
-| Fan-in | Số run tối đa được mở làm input trong một merge group |
-| Initial run | Run được sort từ một chunk đầu vào vừa RAM |
-| Merge pass | Lượt biến nhiều run thành ít run hơn |
-| Input buffer | Vùng RAM đọc trước từ một nguồn |
-| Output buffer | Vùng RAM tích lũy bản ghi trước khi ghi |
-| Min-heap | Cấu trúc dữ liệu tìm và lấy head nhỏ nhất |
-| EOF | File đã hết dữ liệu, không có head mới |
-| Top K | K bản ghi đầu theo thứ tự toàn cục |
-| Rank r | Bản ghi thứ r, **đánh số từ 1** trong bài này |
+| Record | An entry carrying a comparable key |
+| Sorted run | A file/sequence of records sorted by a consistent comparator |
+| Head | The first unemitted element of a run |
+| k-way merge | Merging k sorted runs simultaneously |
+| Fan-in | Maximum number of runs opened as inputs in one merge group |
+| Initial run | A run sorted from a RAM-sized input chunk |
+| Merge pass | A pass reducing many runs into fewer runs |
+| Input buffer | RAM region prefetching from one source |
+| Output buffer | RAM region accumulating records before writing |
+| Min-heap | Data structure to locate and extract the smallest head |
+| EOF | End of file; no further head exists |
+| Top K | First K records in global order |
+| Rank r | The r-th record, **1-based** in this lesson |
 
-Một **run đã sắp** là tiền điều kiện. Nếu một nguồn còn giá trị nhỏ hơn nằm ở phía sau head hiện tại, heap một head mỗi nguồn không thể chọn đúng phần tử nhỏ nhất toàn cục.
+Having **sorted runs** is a strict precondition. If a source still holds a smaller value behind its current head, a heap holding one head per source cannot select the global minimum.
 
-### 2.1. Ví dụ ba nguồn đã sắp
+### 2.1. Three-Source Sorted Example
 
 ~~~text
 Run 0: [1, 4, 7]
@@ -43,30 +43,30 @@ Run 1: [2, 5, 8]
 Run 2: [1, 3, 9]
 ~~~
 
-Output đúng theo khóa tăng:
+Correct output in ascending key order:
 
 ~~~text
 [1, 1, 2, 3, 4, 5, 7, 8, 9]
 ~~~
 
-Phần tử bằng nhau phải có quy tắc tie-breaking nếu ứng dụng yêu cầu **sắp xếp ổn định (stable sort)**.
+Equal elements require a tie-breaking rule if the application needs a **stable sort**.
 
-## 3. Thuật toán k-way merge bằng min-heap
+## 3. K-Way Merge Algorithm with a Min-Heap
 
-Đặt k là số run đang mở, N là tổng số record của các run ấy.
+Let k be the number of open runs and N the total records across those runs.
 
-**Khởi tạo:**
-- Mở một reader cho từng run, trong phạm vi fan-in đã cho.
-- Đọc record đầu tiên của mỗi run không rỗng.
-- Đưa **Head(record,runId)** vào min-heap.
+**Initialization:**
+- Open a reader for each run, within the allowed fan-in.
+- Read the first record from each non-empty run.
+- Insert **Head(record,runId)** into the min-heap.
 
-**Vòng lặp:**
-1. Lấy head có khóa nhỏ nhất trên heap.
-2. Ghi record đó ra output hoặc chuyển cho consumer.
-3. Chỉ đọc record kế tiếp từ **cùng runId**.
-4. Nếu chưa EOF, đưa head mới của run ấy lên heap.
-5. Nếu đã EOF, không đưa thêm gì.
-6. Dừng khi heap rỗng hoặc đã lấy đủ số record yêu cầu.
+**Loop:**
+1. Extract the head with the smallest key from the heap.
+2. Write that record to output or pass it to the consumer.
+3. Read the next record from **that same runId only**.
+4. If not EOF, push that run's new head onto the heap.
+5. If EOF, push nothing.
+6. Stop when the heap is empty or the requested output limit is reached.
 
 Pseudocode:
 
@@ -85,150 +85,150 @@ while heap not empty and have not reached output limit:
         heap.push(next, runId)
 ~~~
 
-Heap chỉ chứa **tối đa một head cho một run**. Không bao giờ đưa cả một run vào heap.
+The heap holds **at most one head per run**. Never load an entire run into the heap.
 
-### 3.1. Chứng minh đúng bằng bất biến
+### 3.1. Correctness Proof via Invariant
 
-Bất biến trước mỗi lần pop:
+Invariant before each pop:
 
-> Với mỗi run chưa cạn, heap có đúng một phần tử đầu tiên chưa xuất từ run đó, và không có record nào khác của run trong heap.
+> For each non-exhausted run, the heap contains its exact first unemitted element, and no other record from that run is in the heap.
 
-Mỗi run đã sorted, nên mọi record phía sau head đều **không nhỏ hơn** head ấy. Do đó giá trị nhỏ nhất trong tất cả các record chưa xuất phải nằm trong **một trong các head**. Heap chọn head nhỏ nhất, chính là record nhỏ nhất tiếp theo của toàn bộ hợp các run.
+Each run is sorted, so every record behind the head is **no smaller than** that head. Thus the minimum among all unemitted records must lie among **the current heads**. The heap picks the minimum head, which is the next smallest record across the entire union of runs.
 
-Sau khi pop head từ run j, chỉ run j đổi phần tử đầu chưa xuất. Đọc next của chính j rồi push sẽ khôi phục bất biến; các head khác không đổi. Khi heap rỗng, mọi run đều cạn và output đã chứa đủ mọi record theo thứ tự.
+After popping the head from run j, only run j changes its first unemitted element. Reading `next` from j and pushing it restores the invariant; all other heads are unchanged. When the heap empties, all runs are exhausted and output contains all records in order.
 
-Chứng minh này không dựa vào kích thước run, số record trùng hay vị trí lưu trữ trong RAM/đĩa; nó chỉ cần **mỗi run đã sorted theo cùng một comparator**.
+This proof does not depend on run sizes, duplicate counts, or whether storage is in RAM or on disk; it requires only that **every run is sorted under the same comparator**.
 
-### 3.2. Xử lý run rỗng và EOF
+### 3.2. Handling Empty Runs and EOF
 
-Không dùng số đặc biệt như -1 hoặc Long.MAX_VALUE để biểu diễn EOF: chúng có thể là **giá trị dữ liệu thật**. Hàm đọc trả một trạng thái không có record, chẳng hạn null sau khi reader.readLine() trả null. Nếu run rỗng ngay từ đầu, bỏ qua nó, không push node giả.
+Never use special numbers like -1 or `Long.MAX_VALUE` to represent EOF: they may be **real data values**. The read helper should return an explicit no-record state, such as `null` when `reader.readLine()` returns `null`. If a run is initially empty, skip it without pushing a dummy node.
 
-Khi chỉ còn một run chưa cạn, heap vẫn có một head và tiếp tục phát tuần tự. Với k=0, output rỗng. Với k=1, về lý thuyết có thể stream-copy không cần heap.
+When only one non-empty run remains, the heap holds its single head and continues streaming sequentially. For k=0, output is empty. For k=1, one could theoretically stream-copy without a heap.
 
-## 4. Độ phức tạp tính toán của heap
+## 4. Computational Complexity of the Heap
 
-Với k≥2:
-- Khởi tạo k head bằng k lần add: **O(k log k)**; có thể đạt O(k) nếu heapify một lần.
-- Mỗi trong N record được poll đúng một lần.
-- Sau mỗi poll có nhiều nhất một head mới được add.
-- Mỗi poll/add mất O(log k).
+For k≥2:
+- Initializing k heads with k insertions takes **O(k log k)**; O(k) is possible via one-shot heapify.
+- Each of the N records is polled once.
+- After each poll, at most one new head is added.
+- Each poll/add takes O(log k).
 
-Do đó:
+Hence:
 
 \[
 T_{\mathrm{CPU}}=O(k\log k+N\log k).
 \]
 
-Khi N≥k, biểu thức thường được rút gọn thành **O(N log k)**. Nếu k là hằng số nhỏ, một lần merge gần như tuyến tính theo N về số phép so.
+When N≥k, this simplifies to **O(N log k)**. If k is a small constant, one merge pass is nearly linear in N for comparisons.
 
-So với cách quét tuyến tính k head mỗi lần để tìm nhỏ nhất, O(Nk), heap hữu ích khi fan-in lớn. Một số thư viện dùng **loser tree / tournament tree** để giảm hằng số phép so; độ phức tạp tương tự, không tự động nhanh hơn PriorityQueue trong mọi runtime.
+Compared to linearly scanning k heads each step at O(Nk), a heap helps when fan-in is large. Some libraries use a **loser tree / tournament tree** to reduce comparison constants; asymptotic complexity is the same and it is not automatically faster than `PriorityQueue` on every runtime.
 
-**Không nhầm:** O(N log k) là chi phí thao tác heap của **một lượt merge**, không phải toàn bộ quá trình external sort với nhiều lượt đọc/ghi đĩa.
+**Do not confuse:** O(N log k) is the heap work for **one merge pass**, not the entire external sort across multiple disk read/write passes.
 
-## 5. Vì sao phải có fan-in và bộ đệm I/O?
+## 5. Why Fan-In and I/O Buffers Are Necessary
 
-Trong external memory, dữ liệu nằm trên SSD/HDD. Đọc một byte đơn lẻ theo hàng tỷ lần thường kém hiệu quả hơn đọc liên tiếp các block. Một k-way merge sử dụng:
-- k **input buffers**, thường mỗi run có một buffer kích thước khoảng B byte.
-- Một **output buffer** để ghi tuần tự.
-- Một min-heap tối đa k heads.
-- Metadata của các reader và file descriptors.
-- Bộ nhớ runtime cho parser/record.
+In external memory, data lives on SSD/HDD. Reading single bytes billions of times is generally far less efficient than reading contiguous blocks. A k-way merge uses:
+- k **input buffers**, typically one buffer of roughly B bytes per run.
+- One **output buffer** for sequential writes.
+- A min-heap of at most k heads.
+- Reader metadata and file descriptors.
+- Runtime memory for parsers/records.
 
-Nếu RAM dành cho merge là M byte thì một điều kiện ngân sách đơn giản:
+If merge RAM is M bytes, a simple budgeting condition is:
 
 \[
 kB+B+\operatorname{heapBytes}(k)+\operatorname{overhead}\le M.
 \]
 
-Đây chỉ là **bất đẳng thức định hướng thiết kế**: không thể đặt k=M/B mà bỏ qua output buffer, heap và overhead.
+This is a **design-guiding inequality**: one cannot set k=M/B while ignoring the output buffer, heap, and overhead.
 
-Hệ điều hành có giới hạn **open file descriptors**. Nếu fan-in cấu hình là 3 mà chương trình mở cả 4 input run, thuật toán vẫn có thể trả đáp án đúng trên dữ liệu nhỏ nhưng **đã vi phạm ràng buộc vận hành**.
+The OS also caps **open file descriptors**. If configured fan-in is 3 yet the program opens 4 input runs, it may return the right answer on small data while **violating operational constraints**.
 
-### 5.1. Những bộ nhớ không được bỏ quên
+### 5.1. Memory That Must Not Be Overlooked
 
-Heap O(k) head không có nghĩa **toàn bộ chương trình O(k) RAM**:
-- Danh sách tên của R run chiếm **O(R)** metadata nếu giữ trong RAM.
-- API Top K trả list K records có thêm **O(K)**.
-- BufferedReader có thể đọc trước một buffer từ mỗi file.
-- Sort chunk ban đầu cần **O(C)** records nếu mỗi chunk chứa C record.
-- Nhiều merge jobs song song nhân các ngân sách reader/heap/buffer.
+An O(k)-head heap does not imply **the entire program uses O(k) RAM**:
+- The list of R run paths occupies **O(R)** metadata if kept in RAM.
+- A Top K API returning a list of K records adds **O(K)**.
+- `BufferedReader` prefetches one buffer per file.
+- Initial chunk sorting requires **O(C)** records if each chunk holds C records.
+- Concurrent merge jobs multiply reader/heap/buffer budgets.
 
-Bản demo giữ danh sách Path của run cho dễ hiểu; nếu hàng triệu run, có thể dùng **manifest trên đĩa** hoặc xử lý metadata theo lô. Kích thước run không giới hạn dung lượng heap, nhưng số run thì có.
+The demo keeps the run `Path` list in RAM for clarity; with millions of runs, use an **on-disk manifest** or process metadata in batches. Run length does not bound heap size, but run count affects metadata and pass planning.
 
-## 6. External merge sort: tạo và hợp nhất các run
+## 6. External Merge Sort: Creating and Merging Runs
 
-### 6.1. Giai đoạn tạo initial runs
+### 6.1. Initial Run Generation Phase
 
-Cho file input chứa N record và RAM cho phép sort tối đa **C record/lần**:
+Given an input file of N records and RAM allowing at most **C records sorted at once**:
 
-1. Đọc tối đa C record.
-2. Sort chunk trong RAM.
-3. Ghi chunk đã sắp thành một run trên đĩa.
-4. Xóa chunk trong RAM và tiếp tục phần sau.
-5. Nếu chunk cuối ít hơn C record, vẫn sort và ghi nó.
+1. Read up to C records.
+2. Sort the chunk in RAM.
+3. Write the sorted chunk to a run on disk.
+4. Clear the chunk from RAM and continue.
+5. If the final chunk has fewer than C records, still sort and write it.
 
-Số initial runs là:
+The number of initial runs is:
 
 \[
 \boxed{R_0=\lceil N/C\rceil}.
 \]
 
-Nếu N=0 thì R0=0; đầu ra cuối cũng rỗng. Nếu N≤C và N>0 thì chỉ có một run, **không cần merge pass nào**.
+If N=0, R0=0 and final output is empty. If N≤C and N>0, only one run exists and **no merge pass is needed**.
 
-### 6.2. Giai đoạn trộn các run theo pass
+### 6.2. Multi-Pass Run Merging Phase
 
-Trong một pass có R run:
-- Chia các run thành nhóm tối đa k run.
-- Mỗi nhóm được merge thành một run mới đã sorted.
-- Nhóm cuối có thể ít hơn k; vẫn xử lý đúng.
-- Sau khi các output run đã hoàn tất, chuyển sang pass tiếp theo.
+In a pass with R runs:
+- Partition runs into groups of at most k runs.
+- Merge each group into a new sorted run.
+- The last group may have fewer than k runs; it is still handled properly.
+- Once all output runs finish, proceed to the next pass.
 
-Số run sau một pass không vượt:
+The run count after one pass cannot exceed:
 
 \[
 R_{\rm next}=\lceil R/k\rceil.
 \]
 
-Với k≥2, khi R>1, số run giảm; khi còn một run thì kết thúc. Giới hạn fan-in=1 làm số run không giảm, nên code phải **từ chối** nếu muốn merge nhiều run.
+With k≥2 and R>1, run count drops; when one run remains, terminate. Fan-in=1 fails to shrink run count, so code must **reject** it when merging multiple runs.
 
-Nếu R0>1, số pass kiểu gom tối đa k nhóm:
+If R0>1, the number of passes grouping up to k runs is:
 
 \[
 \boxed{P=\lceil\log_k R_0\rceil}.
 \]
 
-Với R0≤1, đặt P=0. Công thức giả định mỗi pass gom các run theo fan-in tối đa; việc nhóm một run cuối vẫn tính là một output của pass đó.
+For R0≤1, set P=0. This formula assumes each pass groups runs by maximum fan-in; a singleton trailing group still counts as one output of that pass.
 
-### 6.3. Ví dụ bốn run, fan-in ba
+### 6.3. Example: Four Runs, Fan-In Three
 
-Cho N=14 record, chunk C=4:
+Given N=14 records and chunk C=4:
 
 \[
 R_0=\lceil14/4\rceil=4.
 \]
 
-Các run có kích thước 4,4,4,2. Với fan-in k=3:
-- **Pass 1:** nhóm ba run đầu thành một run, nhóm cuối thành run riêng → **2 runs**.
-- **Pass 2:** trộn 2 runs còn lại → **1 run**.
-- Tổng merge passes = **2**.
+The runs have sizes 4, 4, 4, 2. With fan-in k=3:
+- **Pass 1:** group the first three runs into one run, and the final run into its own run → **2 runs**.
+- **Pass 2:** merge the remaining 2 runs → **1 run**.
+- Total merge passes = **2**.
 
 \[
 \lceil\log_3 4\rceil=2.
 \]
 
-Nếu đủ RAM và file descriptors cho k=4, có thể gộp cả bốn run trong **một pass**. Fan-in lớn làm giảm số pass nhưng tăng số buffers và descriptors. Đây là một đánh đổi cốt lõi của thuật toán ngoài bộ nhớ.
+With enough RAM and file descriptors for k=4, all four runs could merge in **one pass**. Higher fan-in cuts passes at the expense of more buffers and descriptors. This is a core trade-off in external-memory algorithms.
 
-## 7. Phân tích I/O theo block
+## 7. Block-Based I/O Analysis
 
-Phải phân biệt **byte** và **record** trong công thức:
-- N là số records.
-- B ở phần này là **số records/block**.
-- C là **số records có thể sort trong RAM**.
-- R0=ceil(N/C), k là fan-in.
+Distinguish **bytes** from **records** in formulas:
+- N is record count.
+- B in this section is **records per block**.
+- C is **records sortable in RAM**.
+- R0=ceil(N/C), and k is fan-in.
 
-Giai đoạn tạo run cần đọc N records và ghi N records, khoảng **2N/B block I/O** theo mô hình lý tưởng. Mỗi merge pass đầy đủ đọc và ghi mỗi record một lần, thêm khoảng **2N/B block I/O**.
+Run generation reads N records and writes N records, roughly **2N/B block I/Os** in the ideal model. Each full merge pass reads and writes every record once, adding roughly **2N/B block I/Os**.
 
-Vậy số block I/O theo bậc tăng trưởng là:
+Thus block I/O grows as:
 
 \[
 \boxed{
@@ -236,35 +236,35 @@ O\left(\frac NB\left(1+\lceil\log_k R_0\rceil\right)\right)
 }
 \]
 
-khi R0>1, cùng các giả định về block/buffer và fan-in; nếu R0≤1 thì không có merge passes.
+for R₀>1 under block/buffer and fan-in assumptions; if R₀≤1, there are no merge passes.
 
-Hệ số 2 từ đọc + ghi thường được lược bỏ trong ký hiệu O. Thời gian thực còn chịu ảnh hưởng filesystem, SSD throughput, page cache, số thread, hằng số parsing và tình trạng bộ nhớ.
+The constant factor 2 from read+write is dropped in O-notation. Actual runtime also depends on filesystem, SSD throughput, page cache, threads, parsing constants, and memory state.
 
-Trong mô hình external-memory chuẩn, với M records trong RAM và B records/block, fan-in có thể tỷ lệ khoảng M/B (trừ output buffer và overhead). External merge sort đạt cận I/O quen thuộc:
+In the standard external-memory model with M records in RAM and B records/block, fan-in can be proportional to roughly M/B (less output buffer and overhead). External merge sort achieves the familiar bound:
 
 \[
 O\left(\frac NB
 \left(1+\log_{M/B}\frac NB\right)\right)
 \]
 
-trên miền tham số thích hợp.
+over the appropriate parameter regime.
 
-**Không gộp ba cận khác nhau:**
-- **O(N log k):** so sánh/heap operations của một merge pass.
-- **O(N/B):** đọc/ghi theo block trong một pass.
-- **O((N/B)(1+P)):** tổng I/O của quá trình gồm tạo run và P merge passes.
+**Do not conflate three distinct bounds:**
+- **O(N log k):** comparisons/heap operations in one merge pass.
+- **O(N/B):** block reads/writes in one pass.
+- **O((N/B)(1+P)):** total I/O including run generation and P merge passes.
 
-### 7.1. Tính I/O cho Top K
+### 7.1. I/O Calculation for Top K
 
-Nếu k run đã sorted và có thể mở trong fan-in, chọn Top K không nhất thiết đọc hết N. Trong điều kiện đọc theo block, còn phải tính **ít nhất các block đầu của những nguồn đã mở**, cộng các block đọc tiếp khi phát K records.
+Given k sorted runs openable within fan-in, selecting Top K does not require reading all N. With block reads, one must account for **at least the initial blocks of opened sources**, plus further blocks read while emitting K records.
 
-Một biểu thức lý tưởng mang tính tham khảo là **O(k+K/B)** block reads, nhưng filesystem có thể prefetch thêm; không có bảo đảm K records đồng nghĩa K/B blocks thực tế trên mọi môi trường. Nếu trước selection cần giảm quá nhiều run bằng pass trung gian, phải tính thêm I/O các pass đó.
+An idealized reference bound is **O(k+K/B)** block reads, though filesystems may prefetch further; there is no guarantee that K records equal K/B physical blocks in all environments. If intermediate passes are needed first to reduce too many runs, include those passes' I/O too.
 
-## 8. Tính ổn định với những khóa bằng nhau
+## 8. Stability with Equal Keys
 
-Trong nhiều ứng dụng, record gồm **khóa và payload**. Khi sort stable, các record có khóa bằng nhau phải giữ thứ tự xuất hiện **trong input gốc**.
+In many applications, a record consists of **key and payload**. In a stable sort, equal-key records must keep their relative order **from the original input**.
 
-Bài demo lưu mỗi record dạng:
+The demo stores each record as:
 
 ~~~text
 key@originalIndex
@@ -272,40 +272,40 @@ key@originalIndex
 2@7, 5@8, 8@9, 3@10, 1@11, 0@12, 5@13
 ~~~
 
-Comparator toàn cục:
-1. So **key tăng dần**.
-2. Nếu key bằng, so **originalIndex tăng dần**.
-3. Khi hoàn toàn bằng nhau, dùng runId làm tie-breaker deterministic; với ordinal duy nhất, trường hợp này không xuất hiện.
+Global comparator:
+1. Compare **key ascending**.
+2. If keys tie, compare **originalIndex ascending**.
+3. If completely equal, use `runId` as a deterministic tie-breaker; with unique ordinals, this case never arises.
 
-Vậy các record có key=1 xuất theo ordinal **1,3,11**, dù nằm ở những initial runs khác nhau.
+Thus records with key=1 emerge in ordinal order **1, 3, 11**, even though they resided in different initial runs.
 
-### 8.1. Vì sao phải lưu ordinal?
+### 8.1. Why Store the Ordinal?
 
-Chỉ so key trong PriorityQueue không bảo đảm thứ tự của những record có key bằng nhau. Một thiết kế có thể dùng thứ tự run để giữ stability nếu các run luôn tương ứng các đoạn liên tiếp của input và metadata được duy trì nhất quán. Nhưng khi merge nhiều pass, điều phối lại nhóm có thể làm lập luận phức tạp.
+Comparing only keys in `PriorityQueue` does not guarantee order among equal-key records. A design can use run order to preserve stability if runs always map to contiguous input slices and ordering is maintained consistently, yet multi-pass regrouping complicates that reasoning.
 
-Lưu **original ordinal** xuyên suốt mọi run và pass cung cấp một thứ tự tổng rõ ràng và dễ kiểm tra. Đổi lại, record trên đĩa cần thêm metadata.
+Persisting **original ordinal** across every run and pass establishes a clear, easily verifiable total order, at the cost of extra per-record metadata on disk.
 
-### 8.2. Lỗi comparator khi dùng long
+### 8.2. Comparator Bug When Using Long
 
-Tránh:
+Avoid:
 
 ~~~java
 return (int) (a.value() - b.value());
 ~~~
 
-Trừ long có thể overflow; ép int còn cắt bớt bit. Dùng **Long.compare** hoặc **Comparator.comparingLong**.
+Subtracting `long`s can overflow; casting to `int` truncates bits. Use **Long.compare** or **Comparator.comparingLong**.
 
-Ví dụ nếu input có cả Long.MIN_VALUE và Long.MAX_VALUE, comparator dựa vào phép trừ có thể đổi dấu sai, làm output không sorted dù heap implementation đúng.
+For example, if input includes both `Long.MIN_VALUE` and `Long.MAX_VALUE`, subtraction-based comparators can flip sign wrongly, yielding unsorted output even with a correct heap implementation.
 
-## 9. Chọn Top K và phần tử thứ r
+## 9. Selecting Top K and the r-th Element
 
-### 9.1. Top K nhỏ nhất
+### 9.1. Top K Smallest
 
-Khi k run đã sorted:
-- Khởi tạo min-heap bằng heads.
-- Pop min K lần hoặc cho tới khi hết dữ liệu.
-- Mỗi lần pop, refill head từ đúng run đó.
-- Trả list kết quả hoặc stream trực tiếp.
+Given k sorted runs:
+- Initialize the min-heap with heads.
+- Pop min K times or until data ends.
+- After each pop, refill the head from that same run.
+- Return a result list or stream directly.
 
 CPU:
 
@@ -313,75 +313,75 @@ CPU:
 O(k\log k+K\log k)
 \]
 
-với khởi tạo bằng k lần add. Bộ nhớ heap O(k); nếu trả **list K record**, phải tính thêm O(K). Nếu chỉ in/ghi trực tiếp, có thể tránh lưu K records trong RAM.
+using k individual additions at startup. Heap memory is O(k); if returning a **list of K records**, add O(K). Streaming/printing directly avoids keeping K records in RAM.
 
-Top K có thể định nghĩa:
-- K=0 → list rỗng.
-- K>N → trả toàn bộ N records.
-- K âm → từ chối.
+Top K edge semantics:
+- K=0 → empty list.
+- K>N → return all N records.
+- Negative K → reject.
 
-### 9.2. Phần tử thứ r (rank 1-based)
+### 9.2. The r-th Element (1-Based Rank)
 
-Để tìm record ở vị trí thứ r:
-1. Kiểm r>0.
-2. Pop r record theo thứ tự.
-3. Chỉ giữ **record vừa pop cuối cùng**.
-4. Nếu heap cạn trước lượt r, báo không tồn tại.
+To find the record at rank r:
+1. Verify r>0.
+2. Pop r records in order.
+3. Retain only the **last popped record**.
+4. If the heap empties before step r, report non-existent.
 
-Không cần giữ cả r records. CPU O(k log k+r log k), bộ nhớ trạng thái O(k) heads + I/O buffers, ngoài một record kết quả.
+No list of r records needs to be stored. CPU is O(k log k+r log k), and state memory is O(k) heads + I/O buffers plus one result record.
 
-Với output:
+With output:
 
 ~~~text
 [0, 1, 1, 1, 2, 2, 3, 4, 5, 5, 6, 7, 8, 9]
 ~~~
 
 - Rank 1 = 0.
-- Rank 2,3,4 có key=1, nhưng là **ba record khác nhau**.
+- Ranks 2, 3, 4 all have key=1, yet are **three distinct records**.
 - Rank 7 = 3.
-- Rank 15 không tồn tại vì N=14.
+- Rank 15 does not exist because N=14.
 
-### 9.3. Distinct rank khác record rank
+### 9.3. Distinct Rank Differs from Record Rank
 
-Nếu hỏi **phần tử phân biệt thứ r**, phải bỏ qua các khóa trùng sau khi merge. Khi có nhiều duplicate, để lấy r giá trị phân biệt có thể phải pop **nhiều hơn r record**. Vì vậy cận O(r log k) cho record rank không tự áp dụng cho distinct rank.
+When asked for the **r-th distinct element**, duplicate keys must be skipped post-merge. With many duplicates, finding r distinct values can require popping **far more than r records**. Hence the O(r log k) bound for record rank does not automatically apply to distinct rank.
 
-Tương tự, **Top K largest** từ các run tăng dần không giải được chỉ bằng đổi min-heap thành max-heap nhưng vẫn đọc phần tử **đầu** của mỗi run. Muốn largest cần luồng giảm dần, đọc lùi có hỗ trợ, hoặc phương pháp khác.
+Similarly, **Top K largest** from ascending runs cannot be solved simply by flipping the min-heap to a max-heap while still reading from the **front** of each run. Finding the largest elements requires descending streams, backward reading where supported, or another algorithm.
 
-## 10. Chọn phần tử khi có quá nhiều run
+## 10. Selecting Elements When Too Many Runs Exist
 
-Ví dụ có **4 initial runs nhưng chỉ được mở tối đa 3 input files**. Muốn Top 5 của tất cả các run, không được mở bốn readers rồi nói rằng fan-in vẫn bằng 3.
+Suppose there are **4 initial runs yet at most 3 input files may open simultaneously**. To get Top 5 across all runs, you must not open four readers and pretend fan-in is still 3.
 
-Hai hướng hợp lệ:
-- Trộn một hoặc nhiều pass để số run còn ≤3, rồi dùng heap trực tiếp chọn Top K.
-- Dùng cây trộn nhiều tầng có buffers, phải phân tích tổng bộ nhớ, file descriptors và I/O của tất cả các tầng.
+Two valid approaches:
+- Run one or more merge passes until ≤3 runs remain, then use the heap directly for Top K.
+- Use a multi-level merge tree with buffers, analyzing total memory, file descriptors, and I/O across all levels.
 
-Demo Java dùng hướng thứ nhất:
-1. Bốn initial runs.
-2. Merge pass 1 làm còn **hai runs**.
-3. Chọn Top 5 và rank 7 từ **hai input readers**.
-4. Merge pass 2 tạo output cuối.
+The Java demo takes the first approach:
+1. Four initial runs.
+2. Merge pass 1 reduces to **two runs**.
+3. Select Top 5 and rank 7 using **two input readers**.
+4. Merge pass 2 produces final output.
 
-Selection trả kết quả đúng và đồng thời **tuân thủ giới hạn fan-in**.
+Selection returns accurate results while **respecting the fan-in constraint**.
 
-## 11. Java PriorityQueue và file streams
+## 11. Java PriorityQueue and File Streams
 
-Java 17 có **java.util.PriorityQueue**:
-- poll lấy record nhỏ nhất theo comparator.
-- add/poll thường O(log k).
-- peek O(1).
-- Không ổn định tự động cho các phần tử có cùng khóa nếu comparator không phân biệt chúng.
-- Iterator không bảo đảm duyệt theo thứ tự đã sắp.
-- Không thay đổi khóa của node đã có trong heap mà không remove/reinsert.
+Java 17 provides **java.util.PriorityQueue**:
+- `poll` removes the smallest record by comparator.
+- `add`/`poll` are typically O(log k).
+- `peek` is O(1).
+- Not automatically stable for equal-key elements unless the comparator distinguishes them.
+- Its iterator does not guarantee sorted traversal.
+- Never mutate a node's key inside the heap without removing and reinserting it.
 
-Một node trong demo là **Head(Entry,runId)**. Entry có value và ordinal. Khi pop Head của run j, code đọc tiếp từ **reader j**, không đọc nhầm reader của run khác.
+Each node in the demo is **Head(Entry,runId)**, where `Entry` holds `value` and `ordinal`. When popping a `Head` of run j, code reads next from **reader j**, never another run's reader.
 
-File input là mỗi dòng một số long. File run trung gian là mỗi dòng:
+The input file has one `long` per line. Intermediate run files have lines of the form:
 
 ~~~text
 value,originalIndex
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 1,1
@@ -390,24 +390,24 @@ Ví dụ:
 7,0
 ~~~
 
-Các dòng này đã sorted theo (value,originalIndex). Reader của từng run chỉ cần đọc **một dòng kế tiếp mỗi lần heap yêu cầu**, còn BufferedReader tự quản lý buffer.
+These lines are sorted by `(value,originalIndex)`. Each run's reader reads **one next line whenever the heap requests it**, while `BufferedReader` manages buffering automatically.
 
-### 11.1. Giới hạn của demo so với production
+### 11.1. Demo Limitations vs. Production
 
-Chương trình:
-- Có I/O tệp thật, không dùng Files.readAllLines trong pipeline.
-- Sort từng chunk C và đọc theo stream.
-- Giữ tối đa fan-in reader ở mỗi nhóm.
-- Giữ danh sách Path các run trong RAM, phù hợp demo và bộ dữ liệu vừa phải.
-- Dùng text format UTF-8, có overhead parsing và dung lượng lớn hơn binary.
-- Chỉ dùng in-memory oracle ở **test nhỏ**, không phải trong external sort production.
-- Tạo thư mục tạm và xóa sau demo.
+The program:
+- Uses real file I/O, never calling `Files.readAllLines` in the pipeline.
+- Sorts chunks of size C and reads in streaming fashion.
+- Keeps at most `fanIn` readers open per group.
+- Holds the list of run `Path`s in RAM, suitable for demos and moderate datasets.
+- Uses UTF-8 text format, carrying higher parsing overhead and space than binary.
+- Uses an in-memory oracle only in **small tests**, never in production external sort.
+- Creates a temporary directory and deletes it after the demo.
 
-Hệ thống production cần thêm manifest, crash recovery, checksum, atomic commit/staging, quản lý nhiều merge jobs song song và kiểm soát giới hạn file descriptors. Bản demo **không** được mô tả như một external sorting service production-ready.
+Production systems additionally need manifests, crash recovery, checksums, atomic commit/staging, concurrency control across parallel merge jobs, and file-descriptor budgeting. This demo must **not** be described as a production-ready external sorting service.
 
-## 12. Java 17 hoàn chỉnh: file-based k-way merge và selection
+## 12. Complete Java 17: File-Based K-Way Merge and Selection
 
-Lưu tệp **ExternalKWayMergeDemo.java**. Toàn bộ mã độc lập, chỉ sử dụng Java standard library.
+Save as **ExternalKWayMergeDemo.java**. All code is standalone and uses only the Java standard library.
 
 ~~~java
 import java.io.BufferedReader;
@@ -942,16 +942,16 @@ public final class ExternalKWayMergeDemo {
 }
 ~~~
 
-### 12.1. Biên dịch và chạy
+### 12.1. Compile and Run
 
-Dùng **JDK 17 hoặc mới hơn**. Lưu chính xác tên file **ExternalKWayMergeDemo.java**, sau đó:
+Use **JDK 17 or newer**. Save with the exact filename **ExternalKWayMergeDemo.java**, then run:
 
 ~~~bash
 javac -encoding UTF-8 ExternalKWayMergeDemo.java
 java ExternalKWayMergeDemo
 ~~~
 
-**Stdout dự kiến:**
+**Expected stdout:**
 
 ~~~text
 Records: 14
@@ -972,340 +972,340 @@ Rank 0 rejected: true
 Self-test: 60 cases PASS
 ~~~
 
-### 12.2. Phân tích output
+### 12.2. Output Breakdown
 
-**Records 14 / initial runs 4:** input có 14 dòng, chunkSize=4 tạo 4 run, dung lượng 4,4,4,2.
+**Records 14 / initial runs 4:** input has 14 lines; `chunkSize=4` creates 4 runs of lengths 4, 4, 4, 2.
 
-**Runs within fan-in 2:** sau merge pass đầu 4→2, Top 5 và rank 7 chỉ mở hai readers, không vượt fan-in=3.
+**Runs within fan-in 2:** after pass 1 reduces 4→2, Top 5 and rank 7 open only two readers, staying within `fan-in=3`.
 
-**Top 5:** lấy năm record đầu của thứ tự tăng, kết quả 0@12, 1@1, 1@3, 1@11, 2@5; ba record có khóa 1 giữ đúng thứ tự ordinal 1,3,11.
+**Top 5:** takes the first five records in ascending order, yielding `0@12, 1@1, 1@3, 1@11, 2@5`; the three key-1 records preserve ordinal order 1, 3, 11.
 
-**Rank 7:** bảy phần tử đầu lần lượt có khóa 0,1,1,1,2,2,3; record thứ bảy là 3@10. Rank đếm **cả duplicate**.
+**Rank 7:** the first seven elements have keys 0, 1, 1, 1, 2, 2, 3; the seventh record is `3@10`. Rank counts **duplicates as well**.
 
-**Rank 15 rejected:** dữ liệu chỉ có 14 record. selectRank ném NoSuchElementException theo hợp đồng; không trả giá trị giả.
+**Rank 15 rejected:** only 14 records exist. `selectRank` throws `NoSuchElementException` per contract rather than returning a dummy value.
 
-**Merge passes 2:** lượt đầu 4→2, lượt tiếp theo 2→1. Output cuối có đủ 14 record.
+**Merge passes 2:** pass 1 reduces 4→2, pass 2 reduces 2→1. Final output contains all 14 records.
 
-**Original indices:** các ordinal của record cùng khóa tăng dần; kết quả khớp oracle sort theo (value,ordinal).
+**Original indices:** ordinals for equal-key records increase strictly; output matches the `(value,ordinal)` oracle.
 
-**Empty input runs 0:** file rỗng không tạo run nào.
+**Empty input runs 0:** an empty file generates zero runs.
 
-**Fan-in 1 rejected / Rank 0 rejected:** kiểm điều kiện đầu vào, tránh vòng lặp không giảm số run hoặc rank 1-based không hợp lệ.
+**Fan-in 1 rejected / Rank 0 rejected:** validates input preconditions, preventing non-shrinking merge loops or invalid 1-based ranks.
 
-**Self-test 60 cases PASS:** các trường hợp nhỏ bao gồm data rỗng, số âm, duplicate, chunk và fan-in khác nhau; mỗi trường hợp đối chiếu toàn bộ output, Top K và rank cuối với oracle sort trong RAM. Oracle **chỉ phục vụ kiểm thử**, không phải pipeline external sort.
+**Self-test 60 cases PASS:** small cases covering empty data, negatives, duplicates, and varying chunk/fan-in settings; each checks full output, Top K, and final rank against an in-RAM sort oracle. The oracle **serves testing only**, not the external sort pipeline.
 
-### 12.3. Vì sao mã là demo external-memory thật?
+### 12.3. Why Is This Code a Real External-Memory Demo?
 
-**createInitialRuns** đọc input file theo từng dòng qua BufferedReader, chỉ giữ tối đa chunkRecords record trước khi sort và ghi run. Nó không gọi Files.readAllLines trên input lớn.
+**createInitialRuns** reads the input line by line via `BufferedReader`, retaining at most `chunkRecords` records before sorting and writing a run. It never calls `Files.readAllLines` on large inputs.
 
-**consumeMerged** mở các input readers của một group, đưa một head mỗi run vào PriorityQueue, rồi đọc bổ sung từng record khi pop. Không giữ nguyên cả run trong heap.
+**consumeMerged** opens one group's readers, pushes one head per run into `PriorityQueue`, and reads incrementally on each pop. No entire run is held in the heap.
 
-**mergeOnePass** gom số input runs không vượt fan-in và ghi các run mới trước khi xóa run cũ. Mỗi run mới tự nó đã sorted.
+**mergeOnePass** groups at most `fanIn` input runs and writes new runs before deleting old ones. Each new run is itself sorted.
 
-**firstK / selectRank** sử dụng đúng cùng logic heap. firstK trả list có thể tốn O(K) RAM; selectRank chỉ giữ một biến last ngoài heap.
+**firstK / selectRank** share this exact heap logic. `firstK` returns a list costing up to O(K) RAM; `selectRank` holds only a single `last` variable outside the heap.
 
-**ReaderGroup** đóng file ngay cả khi việc mở một nhóm readers thất bại ở giữa; tránh rò file descriptors.
+**ReaderGroup** closes files even if opening a reader group fails halfway through, preventing file-descriptor leaks.
 
-**readSmallDemoOutput / inMemoryOracle** chỉ chạy sau sort trên bộ dữ liệu bé để kiểm thử. Nếu gọi những hàm này với file nhiều terabyte sẽ phá giới hạn RAM, nhưng pipeline xử lý file không phụ thuộc chúng.
+**readSmallDemoOutput / inMemoryOracle** run only after sorting on tiny datasets for testing. Calling them on multi-terabyte files would break RAM limits, yet the file-processing pipeline does not depend on them.
 
-**deleteTree** chỉ xóa thư mục tạm do chính demo tạo. Với production, output phải nằm ở vị trí bền vững sau khi hoàn tất, kèm manifest/checksum/cơ chế khôi phục phù hợp.
+**deleteTree** cleans up only the temporary directory created by the demo itself. In production, output must reside in a durable location after completion, accompanied by appropriate manifests, checksums, and recovery mechanisms.
 
-## 13. Một lỗi quan trọng: nguồn chưa được sắp
+## 13. A Critical Bug: Unsorted Input Sources
 
-K-way merge giả định mỗi nguồn sorted. Nếu các nguồn là:
+K-way merge assumes every source is sorted. If sources are:
 
 ~~~text
 Run 0: [10, 1]
 Run 1: [2, 3]
 ~~~
 
-Heap heads ban đầu chứa 10 và 2, nên chọn 2 trước dù toàn bộ dữ liệu còn phần tử **1** ở sâu trong Run 0. Thuật toán không có cách nhìn thấy 1 khi chưa đọc qua 10. Output bắt đầu bằng 2 là **sai** đối với mục tiêu sort tăng.
+The initial heap heads hold 10 and 2, so 2 is chosen first even though **1** sits deeper in Run 0. The algorithm has no way to see 1 before reading past 10. Output starting with 2 is **wrong** for ascending order.
 
-Vì vậy:
-- Phải tạo các sorted runs trước.
-- Hoặc chọn một thuật toán khác phù hợp dữ liệu unsorted.
+Therefore:
+- Sorted runs must be created first.
+- Or choose another algorithm suitable for unsorted data.
 
-### 13.1. Top K từ một luồng chưa sorted
+### 13.1. Top K from an Unsorted Stream
 
-Một cách phổ biến để chọn K **nhỏ nhất** từ luồng unsorted:
-1. Duyệt toàn bộ N records.
-2. Duy trì **max-heap kích thước K**.
-3. Nếu heap chưa đủ K, thêm record.
-4. Nếu record mới nhỏ hơn phần tử lớn nhất trong heap, thay thế phần tử lớn nhất.
-5. Sau khi đọc hết luồng, heap chứa K record nhỏ nhất (cần xuất đúng thứ tự bằng sort/pop).
+A standard way to find the **K smallest** from an unsorted stream:
+1. Scan all N records.
+2. Maintain a **max-heap of size K**.
+3. While heap size < K, add the record.
+4. If the new record is smaller than the heap maximum, replace the maximum.
+5. After reading the entire stream, the heap holds the K smallest records (sort/pop to emit in order).
 
-Thời gian thường O(N log K), bộ nhớ O(K). Nó phải xem hết N input records, trừ khi có thông tin bổ sung giúp dừng sớm.
+Time is typically O(N log K), memory O(K). It must inspect all N input records unless side information allows early termination.
 
-Đây là bài toán **heap Top K từ unsorted stream**, **khác** k-way selection từ nhiều run đã sorted: thuật toán thứ hai có thể dừng sau K lần pop khi mọi nguồn đã sorted và có thể mở trong fan-in.
+This is the **unsorted-stream heap Top K** problem, **distinct** from k-way selection over sorted runs: the latter can stop after K pops once all sources are sorted and fit within fan-in.
 
-### 13.2. Top K largest
+### 13.2. Top K Largest
 
-Nếu muốn K phần tử **lớn nhất** từ các run đã sắp **giảm** dần, có thể dùng max-heap trên heads. Nếu run sắp **tăng** dần nhưng chỉ đọc từ đầu, đổi min-heap thành max-heap trên heads không giải được largest toàn cục; cần đọc từ cuối hoặc thay đổi cách biểu diễn/thuật toán.
+To find the **K largest** elements from runs sorted in **descending** order, a max-heap over heads works. If runs are sorted **ascending** and read only from the front, swapping min-heap to max-heap over heads does not find the global largest; you must read from the back or change representation/algorithm.
 
-## 14. Trường hợp dữ liệu rất lớn và môi trường thật
+## 14. Very Large Data and Real-World Environments
 
-### 14.1. Khối I/O, format và parsing
+### 14.1. Block I/O, Format, and Parsing
 
-Demo dùng text records, dễ đọc nhưng parse số từ chuỗi. Với dữ liệu lớn có thể:
-- Dùng file nhị phân có record framing rõ ràng.
-- Dùng BufferedInputStream/FileChannel và buffer phù hợp.
-- Ghi output theo block.
-- Cân nhắc SSD throughput, OS page cache và hằng số CPU khi parse.
+The demo uses text records, easy to read yet requiring string-to-number parsing. For large datasets:
+- Use binary files with explicit record framing.
+- Use `BufferedInputStream`/`FileChannel` with appropriately sized buffers.
+- Write output in blocks.
+- Account for SSD throughput, OS page cache, and CPU parsing constants.
 
-Buffer quá bé có thể gây nhiều I/O nhỏ. Buffer quá lớn cho k nguồn có thể tiêu tốn RAM vì tổng bộ đệm tỷ lệ k×B.
+Tiny buffers cause many small I/Os. Huge buffers across k sources consume excessive RAM since total buffer size scales as k×B.
 
-### 14.2. Replacement selection
+### 14.2. Replacement Selection
 
-Để giảm số initial runs, có kỹ thuật **replacement selection** dùng heap để tạo run có thể dài hơn C records khi dữ liệu có phân phối thuận lợi. Trên input ngẫu nhiên theo một số mô hình, độ dài run kỳ vọng có thể gần 2C, nhưng **không phải bảo đảm trên mọi input**.
+To reduce initial runs, **replacement selection** uses a heap to generate runs longer than C records when input distribution is favorable. On random inputs under certain models, expected run length approaches 2C, though **this is not guaranteed on all inputs**.
 
-Nếu số run R0 giảm, số merge passes có thể giảm, từ đó giảm I/O. Đổi lại thuật toán tạo run phức tạp hơn và cần quản lý record thuộc run hiện tại/run kế tiếp.
+Fewer initial runs R0 can reduce merge passes and thus I/O. In exchange, run generation becomes more complex and must separate records for the current vs. next run.
 
-### 14.3. Loser tree và tournament tree
+### 14.3. Loser Trees and Tournament Trees
 
-Nếu fan-in lớn, có thể thay PriorityQueue bằng **tournament tree/loser tree**:
-- Vẫn chọn phần tử nhỏ nhất từ các heads.
-- Cập nhật sau mỗi pop trong O(log k).
-- Có thể giảm hằng số phép so/cải thiện locality ở một số implementation.
+When fan-in is large, `PriorityQueue` can be replaced by a **tournament tree / loser tree**:
+- Still selects the smallest element among heads.
+- Updates in O(log k) per pop.
+- Can reduce comparison constants and improve locality in some implementations.
 
-Cần đo thực nghiệm theo comparator, số run và môi trường; không tuyên bố winner tree hay loser tree luôn nhanh hơn PriorityQueue.
+Benchmark across comparators, run counts, and runtimes; never claim winner/loser trees always beat `PriorityQueue`.
 
-### 14.4. Pipeline và song song
+### 14.4. Pipelining and Parallelism
 
-Có thể đọc chunk tiếp trong khi sort chunk hiện tại, ghi run song song, hoặc merge các nhóm độc lập trong cùng pass. Nhưng nhiều merge groups chạy song song cũng **nhân số readers, buffers và output files**, có thể làm vượt ngân sách file descriptors/RAM hoặc gây I/O contention.
+One can read the next chunk while sorting the current chunk, write runs concurrently, or merge independent groups within a pass in parallel. However, running multiple merge groups concurrently **multiplies readers, buffers, and output files**, risking descriptor/RAM exhaustion or I/O contention.
 
-Mức song song tốt nhất cần đo throughput và latency thực tế; không tự tăng fan-in hay số threads vô điều kiện.
+Optimal concurrency requires measuring real throughput and latency; never raise fan-in or threads blindly.
 
-### 14.5. Lỗi I/O và tính bền vững
+### 14.5. I/O Errors and Durability
 
-Khi đang ghi run mới mà mất điện hoặc disk full:
-- File output có thể chưa hoàn tất.
-- Run cũ không được xóa trước khi output mới đã được xác nhận an toàn.
-- Cần manifest, checksum/record count, temp staging, atomic rename hoặc transaction thích hợp với filesystem.
-- Một output nửa chừng không được dùng như sorted run hợp lệ sau restart.
+If power fails or disk fills while writing a new run:
+- The output file may be incomplete.
+- Old runs must never be deleted until the new output is safely confirmed.
+- Manifests, checksums/record counts, temp staging, atomic renames, or filesystem-appropriate transactions are required.
+- Partial outputs must never be treated as valid sorted runs after a restart.
 
-Demo xóa file run cũ sau khi đã ghi xong pass mới, nhưng chưa có crash-safe manifest/fsync/resume. Không triển khai trực tiếp bản demo như một sort service cần bảo đảm dữ liệu bền vững.
+The demo deletes old run files after writing the new pass, yet lacks crash-safe manifests, `fsync`, or resume. Do not deploy the demo directly as a durable sorting service.
 
-## 15. Kiểm thử bằng oracle độc lập
+## 15. Independent Oracle Testing
 
-Một output sorted nhìn hợp lý vẫn có thể:
-- Mất record ở ranh giới run.
-- Nhân đôi head.
-- Bỏ run cuối.
-- Đảo thứ tự những khóa bằng nhau.
-- Đếm sai rank khi duplicate.
-- Mở nhiều readers hơn fan-in.
+A plausible-looking sorted output can still:
+- Drop records at run boundaries.
+- Duplicate a head.
+- Skip the final run.
+- Invert relative order of equal keys.
+- Miscount ranks under duplicates.
+- Open more readers than allowed by fan-in.
 
-Cần kiểm các thuộc tính:
+Check these properties:
 
-### 15.1. Bảo toàn dữ liệu và thứ tự
+### 15.1. Data and Order Preservation
 
-1. Số record đầu ra đúng bằng N.
-2. Mỗi cặp (value,originalOrdinal) đầu vào xuất đúng một lần.
-3. Output không giảm theo **comparator toàn cục**.
-4. Với khóa bằng nhau, ordinal giữ thứ tự tăng.
-5. Không có EOF sentinel giả.
+1. Output record count equals N.
+2. Each input pair `(value,originalOrdinal)` appears once.
+3. Output is nondecreasing under the **global comparator**.
+4. For equal keys, ordinals strictly increase.
+5. No fake EOF sentinels exist.
 
-Khi n nhỏ, oracle có thể sort bản sao toàn bộ data trong RAM theo comparator y hệt, so chính xác từng record.
+When n is small, an oracle can sort a full in-RAM copy using the identical comparator and compare record-for-record.
 
-### 15.2. Top K và rank
+### 15.2. Top K and Rank
 
-Với oracle đã sorted:
-- firstK(0) trả [].
-- firstK(K) cho K≤N bằng K phần tử đầu.
-- firstK(N+1) bằng toàn bộ N.
-- rank1 bằng record đầu.
-- rankN bằng record cuối.
-- rankN+1 bị từ chối.
-- rank0 bị từ chối.
-- Trường hợp duplicate vẫn tính mỗi record đúng một lần.
+Given a sorted oracle:
+- `firstK(0)` returns `[]`.
+- `firstK(K)` for K≤N equals the first K elements.
+- `firstK(N+1)` equals all N elements.
+- `rank 1` equals the first record.
+- `rank N` equals the last record.
+- `rank N+1` is rejected.
+- `rank 0` is rejected.
+- Duplicates still count once per record.
 
-### 15.3. Pass và fan-in
+### 15.3. Passes and Fan-In
 
-Với R input runs:
-- Mỗi group mở tối đa k run.
-- Sau pass, số run là ceil(R/k).
-- Multiset của output runs bằng multiset input runs.
-- Mọi output run đều sorted.
-- Nếu R>1, k≥2 thì số run giảm.
-- R=0 tạo đầu ra rỗng; R=1 không cần merge pass.
+Given R input runs:
+- Each group opens at most k runs.
+- After a pass, run count is `ceil(R/k)`.
+- Multiset of output runs equals multiset of input runs.
+- Every output run is sorted.
+- If R>1 and k≥2, run count decreases.
+- R=0 produces empty output; R=1 needs zero merge passes.
 
-### 15.4. Các ca biên cần cố ý thử
+### 15.4. Boundary Cases to Test Intentionally
 
-- N=0,1,2.
+- N=0, 1, 2.
 - N=C−1, C, C+1.
-- Đầy đủ duplicate; mỗi record có ordinal khác.
-- Đầu vào đã tăng hoặc giảm.
-- Có giá trị âm, 0, Long.MIN_VALUE và Long.MAX_VALUE.
-- Fan-in=2, fan-in lớn hơn số run, fan-in=1 không hợp lệ.
-- Run cuối thiếu record; nhóm merge cuối chỉ có một run.
-- Một run rỗng, dữ liệu input malformed.
-- Lỗi quyền đọc file, disk full, mất file trung gian.
-- Nếu làm production: crash/restart giữa pass.
+- Heavy duplicates; each record has a distinct ordinal.
+- Already ascending or descending input.
+- Negative values, 0, `Long.MIN_VALUE`, and `Long.MAX_VALUE`.
+- Fan-in=2, fan-in greater than run count, invalid fan-in=1.
+- Short final run; final merge group with a single run.
+- Empty run, malformed input data.
+- File permission errors, disk full, missing intermediate files.
+- For production: crash/restart mid-pass.
 
-Test ngẫu nhiên không thay cho chứng minh bất biến heap; hai cách bổ sung cho nhau.
+Random testing does not replace heap invariant proofs; both complement each other.
 
-## 16. Các lỗi phổ biến
+## 16. Common Mistakes
 
-1. **Cho toàn bộ N records vào heap** thay vì một head mỗi run, phá ngân sách RAM.
-2. **Không sort từng run trước merge**, khiến heap heads không đại diện cho min toàn cục.
-3. **Pop một run nhưng refill từ run khác**, mất/nhân đôi record.
-4. **Quên đưa head kế tiếp vào heap** khi run còn dữ liệu.
-5. **Đưa sentinel -1/Long.MAX_VALUE khi EOF**, có thể trùng khóa hợp lệ.
-6. **Không đóng readers**, gây lỗi quá giới hạn open files.
-7. **Mở bốn run khi fan-in được cấu hình ba**, dù thuật toán vẫn trả sorted output.
-8. **Quên output buffer/heap overhead** khi tính k từ RAM.
-9. **Fan-in=1 nhưng lặp merge đến một run**, tạo vòng lặp không giảm.
-10. **Quên xử lý run cuối ngắn hơn chunk size**.
-11. **Quên nhóm merge cuối có số run nhỏ hơn fan-in**.
-12. **Nhầm heap iterator với một dãy sorted**, trong Java không được bảo đảm.
-13. **Đổi khóa của node trong PriorityQueue mà không reheapify**, làm heap sai.
-14. **Dùng phép trừ long trong comparator**, overflow có thể đảo thứ tự.
-15. **Không lưu tie-breaking**, làm mất stable sorting.
-16. **Mất original ordinal sau một pass**, không còn chứng minh ổn định.
-17. **Input runs dùng comparator khác nhau**, heap không còn hợp đồng.
-18. **Đếm rank từ 0 dù API 1-based**, off-by-one.
-19. **Rank>N nhưng trả last record**, che lỗi không có phần tử.
-20. **Nhầm K-th record với K-th distinct**, đặc biệt khi duplicate nhiều.
-21. **Dùng min-heap trên head của run tăng để chọn largest**, sai hướng.
-22. **Coi số phép heap O(N log k) là toàn bộ I/O external sort**, bỏ qua các pass.
-23. **Quên giai đoạn đọc/ghi tạo initial runs** trong I/O complexity.
-24. **Dùng N theo byte và B theo record trong cùng một công thức**, sai đơn vị.
-25. **Không tính block prefetch khi chỉ chọn K nhỏ**, đánh giá I/O quá lạc quan.
-26. **Giữ tất cả K output records mà vẫn nói memory O(k)**, bỏ O(K).
-27. **Giữ metadata R runs trong RAM mà bỏ O(R)**.
-28. **Đọc toàn bộ file bằng Files.readAllLines trong pipeline external**, không còn giới hạn chunk.
-29. **Dùng test nhỏ để tuyên bố ổn định tốc độ trên file hàng terabyte**, thiếu benchmark block I/O.
-30. **Không kiểm multiset/ordinal**, có thể mất record vẫn trông sorted.
-31. **Xóa input runs trước khi ghi output mới xong**, nguy cơ mất dữ liệu.
-32. **Dùng output chưa commit sau crash như run hợp lệ**, tạo dữ liệu hỏng.
-33. **Tăng fan-in quá cao**, vượt RAM/file descriptors.
-34. **Chạy nhiều merge jobs song song mà không nhân bộ đệm**, vượt ngân sách.
-35. **Không phân biệt rank đã sort và Top K unsorted**, áp dụng sai heap.
+1. **Putting all N records into the heap** instead of one head per run, breaking the RAM budget.
+2. **Not sorting each run before merging**, so heap heads do not represent the global minimum.
+3. **Popping from one run and refilling from another**, dropping or duplicating records.
+4. **Forgetting to push the next head into the heap** when a run still has data.
+5. **Using sentinel -1 or `Long.MAX_VALUE` for EOF**, colliding with valid keys.
+6. **Failing to close readers**, hitting open-file limits.
+7. **Opening four runs when configured fan-in is three**, even if output still comes out sorted.
+8. **Ignoring output buffer/heap overhead** when deriving k from RAM.
+9. **Setting fanIn=1 while looping until one run remains**, causing an infinite non-reducing loop.
+10. **Forgetting to handle a final run shorter than chunk size**.
+11. **Forgetting a final merge group with fewer than `fanIn` runs**.
+12. **Assuming the heap iterator yields sorted order**, which Java does not guarantee.
+13. **Mutating a `PriorityQueue` node's key without reheapifying**, corrupting the heap.
+14. **Subtracting longs inside a comparator**, where overflow reverses order.
+15. **Omitting tie-breaking**, breaking stable sorting.
+16. **Losing original ordinals after a pass**, losing the proof of stability.
+17. **Input runs sorted with different comparators**, breaking the heap contract.
+18. **Using 0-based rank in a 1-based API**, off-by-one error.
+19. **Returning the last record when rank > N**, hiding out-of-bounds errors.
+20. **Confusing K-th record with K-th distinct value**, especially with duplicates.
+21. **Using a min-heap on heads of ascending runs to find largest values**, wrong direction.
+22. **Treating O(N log k) heap operations as total external-sort I/O**, ignoring passes.
+23. **Omitting initial run read/write phase** from I/O complexity.
+24. **Mixing N in bytes and B in records in one formula**, mismatched units.
+25. **Ignoring block prefetch when selecting small K**, giving overly optimistic I/O estimates.
+26. **Retaining all K output records while claiming O(k) memory**, omitting O(K).
+27. **Keeping R run metadata entries in RAM while ignoring O(R)**.
+28. **Reading whole files via `Files.readAllLines` in an external pipeline**, breaking chunk limits.
+29. **Using small tests to claim sustained terabyte speed**, lacking block I/O benchmarks.
+30. **Skipping multiset/ordinal checks**, missing dropped records that look sorted.
+31. **Deleting input runs before new output finishes writing**, risking data loss.
+32. **Using uncommitted post-crash output as a valid run**, corrupting data.
+33. **Setting fan-in too high**, exceeding RAM or file descriptors.
+34. **Running concurrent merge jobs without multiplying buffer budgets**, exceeding RAM.
+35. **Confusing sorted-run rank with unsorted Top K**, applying the wrong heap.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Câu 1.** Sorted run là gì?
+**Question 1.** What is a sorted run?
 
-**Đáp án:** Một file hoặc đoạn đã sorted theo comparator dùng cho toàn bộ merge.
+**Answer:** A file or segment already sorted according to the comparator used throughout the merge.
 
-**Câu 2.** Trong k-way merge, heap có tối đa bao nhiêu phần tử?
+**Question 2.** In k-way merge, at most how many elements reside in the heap?
 
-**Đáp án:** Tối đa k heads, một của mỗi run chưa cạn.
+**Answer:** At most k heads, one per non-exhausted run.
 
-**Câu 3.** Vì sao min của heads là min toàn cục còn lại?
+**Question 3.** Why is the minimum of the heads the global remaining minimum?
 
-**Đáp án:** Mỗi run sorted nên mọi phần tử chưa dùng của một run đều không nhỏ hơn head của chính run ấy.
+**Answer:** Each run is sorted, so every unused element of a run is no smaller than that run's own head.
 
-**Câu 4.** Khi pop head thuộc run j, bước tiếp theo là gì?
+**Question 4.** After popping the head from run j, what is the next step?
 
-**Đáp án:** Đọc next từ run j, nếu chưa EOF thì push head mới thuộc j.
+**Answer:** Read `next` from run j; if not EOF, push run j's new head.
 
-**Câu 5.** CPU k-way merge N record, k run có cận gì?
+**Question 5.** What is the CPU bound for k-way merging N records across k runs?
 
-**Đáp án:** O(k log k+N log k) với khởi tạo heap bằng từng lần add; thường viết O(N log k) khi N≥k.
+**Answer:** O(k log k+N log k) with individual heap insertions; typically written O(N log k) when N≥k.
 
-**Câu 6.** I/O và CPU khác nhau thế nào?
+**Question 6.** How do I/O and CPU differ?
 
-**Đáp án:** CPU tính số phép so/heap, I/O tính các block đọc/ghi; external sort có nhiều merge passes.
+**Answer:** CPU counts comparisons/heap operations, while I/O counts block reads/writes; external sort spans multiple merge passes.
 
-**Câu 7.** N=14, C=4 tạo mấy initial runs?
+**Question 7.** With N=14 and C=4, how many initial runs are created?
 
-**Đáp án:** 4 runs, kích thước 4,4,4,2.
+**Answer:** 4 runs of lengths 4, 4, 4, 2.
 
-**Câu 8.** R0=4 và fan-in=3 cần mấy passes?
+**Question 8.** With R0=4 and fan-in=3, how many passes are needed?
 
-**Đáp án:** 2 passes: 4→2→1.
+**Answer:** 2 passes: 4→2→1.
 
-**Câu 9.** Tăng fan-in có thể giúp gì và tốn gì?
+**Question 9.** What can increasing fan-in help with, and what does it cost?
 
-**Đáp án:** Có thể giảm pass/I/O nhưng tăng buffers, heap và open file descriptors.
+**Answer:** It can reduce passes/I/O, at the cost of more buffers, heap entries, and open file descriptors.
 
-**Câu 10.** Vì sao cần ordinal khi duplicate?
+**Question 10.** Why is an ordinal needed when duplicates exist?
 
-**Đáp án:** Để giữ stable order của các record cùng key qua mọi run và pass.
+**Answer:** To preserve stable ordering of equal-key records across all runs and passes.
 
-**Câu 11.** Tại sao không trừ hai long để so sánh?
+**Question 11.** Why not subtract two longs to compare them?
 
-**Đáp án:** Có thể overflow, nên dùng comparingLong hoặc Long.compare.
+**Answer:** Subtraction can overflow; use `comparingLong` or `Long.compare`.
 
-**Câu 12.** Có cần merge toàn bộ N để lấy Top K từ sorted runs không?
+**Question 12.** Must all N records be merged to obtain Top K from sorted runs?
 
-**Đáp án:** Không; pop K record nhỏ nhất rồi dừng khi đủ hoặc hết dữ liệu.
+**Answer:** No; pop K smallest records and stop once K items or end of data is reached.
 
-**Câu 13.** Rank r có tính duplicate không?
+**Question 13.** Does rank r count duplicates?
 
-**Đáp án:** Có, theo hợp đồng record rank 1-based ở bài này.
+**Answer:** Yes, under this lesson's 1-based record-rank contract.
 
-**Câu 14.** K-th distinct khác gì?
+**Question 14.** How does K-th distinct differ?
 
-**Đáp án:** Phải bỏ các khóa trùng sau merge, nên có thể cần pop hơn K record.
+**Answer:** Duplicate keys must be skipped post-merge, so more than K records may need to be popped.
 
-**Câu 15.** Chọn rank r bằng heap cần giữ r record trong RAM không?
+**Question 15.** Does selecting rank r via a heap require keeping r records in RAM?
 
-**Đáp án:** Không, chỉ cần một biến last ngoài heap heads/buffers.
+**Answer:** No, only a single `last` variable outside the heap heads/buffers.
 
-**Câu 16.** Nếu k=4 nguồn nhưng giới hạn fan-in=3?
+**Question 16.** What if k=4 sources exist under a fan-in=3 limit?
 
-**Đáp án:** Phải giảm số nguồn qua merge pass hoặc dùng một cây merge nhiều tầng có ngân sách hợp lệ.
+**Answer:** Reduce the source count via merge passes or use a properly budgeted multi-level merge tree.
 
-**Câu 17.** Với nguồn unsorted, một heap head mỗi nguồn còn đúng không?
+**Question 17.** With unsorted sources, is one heap head per source still valid?
 
-**Đáp án:** Không; min thật có thể nằm sau head.
+**Answer:** No; the true minimum may sit behind a head.
 
-**Câu 18.** Với luồng unsorted, Top K nhỏ nhất dùng heap thế nào?
+**Question 18.** For an unsorted stream, how is Top K smallest solved with a heap?
 
-**Đáp án:** Duy trì max-heap kích thước K, quét toàn bộ N records, O(N log K).
+**Answer:** Maintain a max-heap of size K, scanning all N records in O(N log K).
 
-**Câu 19.** File EOF nên biểu diễn bằng số nào?
+**Question 19.** What number should represent file EOF?
 
-**Đáp án:** Không dùng số dữ liệu; dùng null/Optional hoặc trạng thái EOF riêng.
+**Answer:** Never use a data number; use `null`/`Optional` or a separate EOF state.
 
-**Câu 20.** Trường hợp run rỗng thì làm sao?
+**Question 20.** What should be done for an empty run?
 
-**Đáp án:** Không đưa head giả vào heap; bỏ qua reader đã EOF.
+**Answer:** Do not insert a dummy head into the heap; skip the EOF reader.
 
-**Câu 21.** Vì sao cần kiểm số record sau sort?
+**Question 21.** Why verify record count after sorting?
 
-**Đáp án:** Để phát hiện mất hoặc nhân đôi bản ghi dù thứ tự output nhìn đúng.
+**Answer:** To detect lost or duplicated records even if output order looks valid.
 
-**Câu 22.** Bản Java có tự khôi phục sau crash không?
+**Question 22.** Does the Java implementation automatically recover after a crash?
 
-**Đáp án:** Không; nó là demo và cần manifest, commit/restart protocol để production crash-safe.
+**Answer:** No; it is a demo and needs manifests plus a commit/restart protocol for crash-safe production.
 
-**Câu 23.** Khi nào không nên chọn external merge sort?
+**Question 23.** When should external merge sort not be chosen?
 
-**Đáp án:** Khi dữ liệu đủ nhỏ trong RAM, hoặc có truy cập random/đặc tính bài toán giúp một phương pháp khác tốt hơn.
+**Answer:** When data fits comfortably in RAM, or when random access / problem structure favors another method.
 
-**Câu 24.** Một benchmark external-memory cần đo gì?
+**Question 24.** What should an external-memory benchmark measure?
 
-**Đáp án:** CPU time, số block/bytes đọc ghi, RAM, số file descriptors, số pass, throughput, độ ổn định khi lỗi.
+**Answer:** CPU time, blocks/bytes read and written, RAM, file descriptors, passes, throughput, and failure resilience.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-**Bài 1 — Fan-in:** chạy lại cùng input với k=2,3,4; ghi số pass, output, peak number of readers.
+**Exercise 1 — Fan-in:** Re-run the same input with k=2, 3, 4; record passes, output, and peak open readers.
 
-**Bài 2 — Stability:** thêm duplicate vào nhiều run, kiểm ordinal của những key bằng nhau vẫn tăng.
+**Exercise 2 — Stability:** Add duplicates across multiple runs and verify ordinals for equal keys strictly increase.
 
-**Bài 3 — Top K:** thử K=0,1,5,N,N+1 và rank=1,N,N+1; so với oracle.
+**Exercise 3 — Top K:** Test K=0, 1, 5, N, N+1 and rank=1, N, N+1; compare against the oracle.
 
-**Bài 4 — Top K distinct:** sau mỗi pop, chỉ đếm khi key thay đổi; nêu sự khác biệt về số record đã quét.
+**Exercise 4 — Top K distinct:** On each pop, increment count only when key changes; report the difference in scanned records.
 
-**Bài 5 — Định dạng nhị phân:** dùng BufferedInputStream/FileChannel để ghi long+ordinal; đo I/O và kiểm tính đúng.
+**Exercise 5 — Binary format:** Use `BufferedInputStream`/`FileChannel` to write `long`+ordinal; measure I/O and verify correctness.
 
-**Bài 6 — File lớn:** tạo input lớn hơn RAM, chứng minh pipeline không dùng readAllLines, đo peak heap/buffers.
+**Exercise 6 — Large file:** Create an input larger than RAM, prove the pipeline never calls `readAllLines`, and measure peak heap/buffers.
 
-**Bài 7 — Lỗi giữa pass:** thiết kế manifest và atomic swap để không mất run cũ khi output mới bị lỗi.
+**Exercise 7 — Mid-pass failure:** Design a manifest and atomic swap so old runs are not lost if a new output fails.
 
-**Bài 8 — Top K unsorted:** cài max-heap K trên một stream chưa sort, đối chiếu độ phức tạp với k-way heap selection.
+**Exercise 8 — Unsorted Top K:** Implement a size-K max-heap over an unsorted stream and contrast complexity with k-way heap selection.
 
-**Bài 9 — Loser tree:** thử thay PriorityQueue bằng tournament tree với k lớn và đo số comparator calls.
+**Exercise 9 — Loser tree:** Replace `PriorityQueue` with a tournament tree for large k and measure comparator call counts.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-**K-way merge** trộn những run đã sorted bằng **min-heap của các heads**, không cần giữ toàn bộ data trong RAM. Mỗi record được xuất một lần, refill chỉ từ run đã pop; một merge pass có CPU O(N log k) trong mô hình thông dụng.
+**K-way merge** combines sorted runs using a **min-heap of heads**, without holding all data in RAM. Each record is emitted once, refilling solely from the popped run; one merge pass takes O(N log k) CPU in the standard model.
 
-**External merge sort** sort từng chunk vừa RAM thành initial runs, rồi trộn theo fan-in và nhiều passes. Với R0 initial runs và k≥2, số passes khoảng \(\lceil\log_kR_0\rceil\), tổng block I/O gần O((N/B)(1+P)) trên mô hình lý tưởng. Fan-in phụ thuộc RAM, buffers, heap và file descriptors.
+**External merge sort** sorts RAM-sized chunks into initial runs, then merges by fan-in across passes. With R0 initial runs and k≥2, passes scale as \(\lceil\log_kR_0\rceil\), with total block I/O near O((N/B)(1+P)) in an ideal model. Fan-in depends on RAM, buffers, heap, and file descriptors.
 
-**Selection** trên các run đã sorted có thể dừng sau K records cho Top K hoặc r records cho rank r, nhưng phải bảo đảm số nguồn mở không vượt fan-in. Khi duplicate xuất hiện, rank trong bài tính **từng record**, còn stable output giữ thứ tự **original ordinal**.
+**Selection** on sorted runs can stop after K records for Top K or r records for rank r, while ensuring open sources never exceed fan-in. When duplicates exist, rank here counts **every record**, and stable output preserves **original ordinal** order.
 
-Một triển khai đúng phải kiểm cả **bất biến heap, EOF, tính sorted của run, số record bảo toàn, giới hạn tài nguyên và tính bền vững của intermediate files**.
+A correct implementation must verify **heap invariants, EOF handling, run sortedness, record conservation, resource bounds, and intermediate-file durability**.

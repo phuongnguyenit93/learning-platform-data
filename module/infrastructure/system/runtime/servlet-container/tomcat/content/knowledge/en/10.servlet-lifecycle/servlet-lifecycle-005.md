@@ -1,14 +1,14 @@
-# ServletConfig và ServletContext
+# ServletConfig and ServletContext
 
-Trong một web application chạy trên Apache Tomcat, ServletConfig và ServletContext là hai đối tượng cung cấp cấu hình và môi trường chạy ở hai phạm vi khác nhau. ServletConfig gắn với một Servlet cụ thể, chứa tên Servlet, các init parameter riêng và tham chiếu đến ServletContext. ServletContext đại diện cho toàn bộ web application trong một JVM, cung cấp context parameter, tài nguyên, dispatcher, logging và vùng attribute dùng chung giữa các thành phần của ứng dụng.
+In a web application running on Apache Tomcat, `ServletConfig` and `ServletContext` are two objects that provide configuration and runtime environment at two different scopes. `ServletConfig` is bound to a specific Servlet, holding the Servlet name, its private init parameters, and a reference to `ServletContext`. `ServletContext` represents the entire web application within a JVM, providing context parameters, resources, dispatchers, logging, and a shared attribute store across application components.
 
-Phân biệt đúng hai phạm vi này giúp cấu hình từng Servlet mà không tạo trùng lặp, chia sẻ dịch vụ ứng dụng đúng cách và tránh lỗi đồng thời khi nhiều request cùng truy cập dữ liệu trong ServletContext.
+Properly distinguishing these two scopes helps configure individual Servlets without duplication, share application services safely, and avoid concurrency errors when multiple requests access data inside `ServletContext` simultaneously.
 
-## 1. Vị trí của ServletConfig và ServletContext trong vòng đời
+## 1. Where ServletConfig and ServletContext sit in the lifecycle
 
-Khi Tomcat triển khai một web application, container tạo một ServletContext cho ứng dụng đó. Trong quá trình khởi động Context, các thành phần của ứng dụng được phát hiện và khởi tạo theo cấu hình deployment. Mỗi Servlet instance được container tạo sẽ nhận một ServletConfig riêng khi gọi init(ServletConfig).
+When Tomcat deploys a web application, the container creates a `ServletContext` for that application. During Context startup, application components are discovered and initialized according to the deployment configuration. Each Servlet instance created by the container receives its own `ServletConfig` when `init(ServletConfig)` is called.
 
-Sơ đồ khái quát:
+Conceptual diagram:
 
 ```mermaid
 flowchart TB
@@ -31,29 +31,29 @@ flowchart TB
     C2 -. "getServletContext()" .-> CONTEXT
 ```
 
-Một Context có một ServletContext trong phạm vi ứng dụng đó. Mỗi Servlet instance có ServletConfig riêng, nhưng các ServletConfig đều tham chiếu đến cùng ServletContext của web application. Vì vậy:
+A Context has one `ServletContext` within the scope of that application. Each Servlet instance has its own `ServletConfig`, yet all `ServletConfig` objects reference the same `ServletContext` for the web application. Therefore:
 
-- Cấu hình riêng của Servlet A không tự động trở thành init parameter của Servlet B.
-- Context parameter được các Servlet trong cùng web application đọc qua ServletContext.
-- Context attribute là vùng dữ liệu dùng chung trong ứng dụng, có thể được Servlet, Filter và Listener truy cập.
-- Một web application khác có ServletContext khác, kể cả khi cùng chạy trong một Tomcat instance.
+- Configuration specific to Servlet A does not automatically become an init parameter of Servlet B.
+- Context parameters can be read by Servlets in the same web application via `ServletContext`.
+- Context attributes form a shared data region within the application, accessible by Servlets, Filters, and Listeners.
+- A different web application has a separate `ServletContext`, even when running inside the same Tomcat instance.
 
-## 2. ServletConfig là gì?
+## 2. What is ServletConfig?
 
-ServletConfig là đối tượng cấu hình được container cung cấp cho một Servlet instance. Nó chứa thông tin xác định Servlet và các init parameter dành riêng cho Servlet đó.
+`ServletConfig` is the configuration object supplied by the container to a Servlet instance. It contains information identifying the Servlet and the init parameters dedicated to that Servlet.
 
-Các phương thức thường dùng:
+Common methods:
 
-| Phương thức | Mục đích |
+| Method | Purpose |
 |---|---|
-| getServletName() | Lấy tên Servlet được khai báo trong deployment |
-| getInitParameter(name) | Lấy giá trị init parameter theo tên |
-| getInitParameterNames() | Liệt kê tên các init parameter |
-| getServletContext() | Lấy ServletContext của web application |
+| `getServletName()` | Retrieves the Servlet name declared in deployment metadata |
+| `getInitParameter(name)` | Retrieves the value of an init parameter by name |
+| `getInitParameterNames()` | Enumerates the names of init parameters |
+| `getServletContext()` | Retrieves the web application's `ServletContext` |
 
-Init parameter của Servlet phù hợp với giá trị chỉ có ý nghĩa cho một Servlet, ví dụ tên template, số bản ghi tối đa của endpoint hoặc chế độ xử lý riêng. Các giá trị này thường được khai báo trong web.xml hoặc bằng annotation WebServlet với WebInitParam.
+Servlet init parameters suit values relevant to only one Servlet, such as a template name, maximum record limit for an endpoint, or a dedicated processing mode. These values are typically declared in `web.xml` or via `@WebServlet` with `@WebInitParam`.
 
-### Khai báo init parameter trong web.xml
+### Declaring init parameters in web.xml
 
 ```xml
 <servlet>
@@ -79,9 +79,9 @@ Init parameter của Servlet phù hợp với giá trị chỉ có ý nghĩa cho
 </servlet-mapping>
 ```
 
-Các giá trị init parameter được biểu diễn dưới dạng String. Nếu cần số nguyên, boolean hoặc kiểu khác, Servlet phải chuyển đổi và xác thực giá trị khi khởi tạo. Không nên mặc định dữ liệu cấu hình luôn hợp lệ.
+Init parameter values are represented as `String`. If an integer, boolean, or another type is needed, the Servlet must parse and validate the value during initialization. Never assume configuration values are always valid.
 
-### Khai báo bằng annotation
+### Declaring via annotations
 
 ```java
 @WebServlet(
@@ -98,13 +98,13 @@ public class ReportServlet extends HttpServlet {
 }
 ```
 
-Khi dùng annotation và web.xml đồng thời, cần hiểu quy tắc metadata-complete và cách container kết hợp cấu hình. Tránh khai báo trùng tên Servlet hoặc mapping theo nhiều cách mà không có chủ đích.
+When using annotations and `web.xml` together, understand `metadata-complete` rules and how the container merges configurations. Avoid duplicating Servlet names or mappings across multiple sources unintentionally.
 
-## 3. Đọc ServletConfig trong init()
+## 3. Reading ServletConfig in init()
 
-Container gọi init(ServletConfig) khi khởi tạo Servlet. Có thể đọc cấu hình tại thời điểm này, chuyển đổi kiểu và kiểm tra điều kiện trước khi Servlet bắt đầu nhận request.
+The container calls `init(ServletConfig)` when initializing the Servlet. You can read configuration at this point, convert types, and validate conditions before the Servlet starts accepting requests.
 
-Ví dụ:
+Example:
 
 ```java
 public class ReportServlet extends HttpServlet {
@@ -142,11 +142,11 @@ public class ReportServlet extends HttpServlet {
 }
 ```
 
-HttpServlet cung cấp phương thức init() không tham số. Trong triển khai mặc định của lớp cha, init(ServletConfig) lưu ServletConfig rồi gọi init(). Vì vậy ví dụ trên có thể dùng getServletConfig() trong init().
+`HttpServlet` provides a no-argument `init()` method. In the superclass's default implementation, `init(ServletConfig)` saves `ServletConfig` and then calls `init()`. Therefore, the example above can call `getServletConfig()` inside `init()`.
 
-Nếu override trực tiếp init(ServletConfig), cần gọi super.init(config) để giữ hành vi lưu ServletConfig của lớp cha, trừ khi có lý do rõ ràng để tự quản lý hợp đồng này. Nếu bỏ qua, các lời gọi getServletConfig() và những phương thức phụ thuộc vào cấu hình có thể không hoạt động như mong đợi.
+If you override `init(ServletConfig)` directly, call `super.init(config)` to preserve the superclass's behavior of storing `ServletConfig`, unless you have a clear reason to manage this contract yourself. If omitted, calls to `getServletConfig()` and configuration-dependent methods may fail to behave as expected.
 
-Ví dụ override trực tiếp:
+Direct override example:
 
 ```java
 @Override
@@ -154,37 +154,37 @@ public void init(ServletConfig config) throws ServletException {
     super.init(config);
 
     String mode = config.getInitParameter("mode");
-    // Xác thực và khởi tạo tài nguyên của Servlet.
+    // Validate and initialize Servlet resources.
 }
 ```
 
-## 4. ServletContext là gì?
+## 4. What is ServletContext?
 
-ServletContext đại diện cho môi trường của một web application đang được triển khai. Các Servlet, Filter, Listener và thành phần web khác trong cùng Context có thể truy cập nó để lấy cấu hình ứng dụng, đọc tài nguyên, dispatch request hoặc chia sẻ attribute.
+`ServletContext` represents the runtime environment of a deployed web application. Servlets, Filters, Listeners, and other web components within the same Context can access it to read application configuration, load resources, dispatch requests, or share attributes.
 
-Một số phương thức quan trọng:
+Several important methods:
 
-| Phương thức | Mục đích |
+| Method | Purpose |
 |---|---|
-| getContextPath() | Lấy context path của web application |
-| getInitParameter(name) | Đọc context init parameter |
-| getAttribute(name) | Lấy context attribute |
-| setAttribute(name, value) | Đặt hoặc thay thế context attribute |
-| removeAttribute(name) | Xóa context attribute |
-| getResource(path) | Lấy URL của tài nguyên trong web application |
-| getResourceAsStream(path) | Mở tài nguyên dưới dạng InputStream |
-| getRequestDispatcher(path) | Tạo RequestDispatcher theo đường dẫn |
-| log(message) | Ghi thông điệp vào logging của container |
-| getServerInfo() | Lấy thông tin container theo API |
-| getMimeType(file) | Tra cứu MIME type theo tên file |
+| `getContextPath()` | Retrieves the context path of the web application |
+| `getInitParameter(name)` | Reads a context init parameter |
+| `getAttribute(name)` | Retrieves a context attribute |
+| `setAttribute(name, value)` | Sets or replaces a context attribute |
+| `removeAttribute(name)` | Removes a context attribute |
+| `getResource(path)` | Gets the URL of a resource inside the web application |
+| `getResourceAsStream(path)` | Opens a resource as an `InputStream` |
+| `getRequestDispatcher(path)` | Creates a `RequestDispatcher` for a path |
+| `log(message)` | Writes a message to the container's logging facility |
+| `getServerInfo()` | Retrieves container information per the API |
+| `getMimeType(file)` | Looks up the MIME type for a filename |
 
-ServletContext không phải một đối tượng toàn cục cho toàn bộ JVM. Nó thuộc về một web application. Hai ứng dụng /orders và /admin có hai ServletContext độc lập, trừ khi chúng trao đổi thông qua cơ chế khác như HTTP, messaging, database hoặc tài nguyên dùng chung được cấu hình rõ ràng.
+`ServletContext` is not a global object across the entire JVM. It belongs to a single web application. Two applications `/orders` and `/admin` have two independent `ServletContext` instances unless they communicate through another mechanism such as HTTP, messaging, a database, or explicitly configured shared resources.
 
-## 5. Context init parameter và context-param
+## 5. Context init parameters and context-param
 
-Context init parameter là cấu hình ở phạm vi toàn web application. Nó phù hợp với giá trị nhiều Servlet cùng cần, ví dụ tên dịch vụ, feature flag cấp ứng dụng hoặc giới hạn mặc định.
+Context init parameters are application-wide configurations. They suit values needed by multiple Servlets, such as a service name, application-level feature flags, or default limits.
 
-Khai báo trong web.xml:
+Declared in `web.xml`:
 
 ```xml
 <context-param>
@@ -198,7 +198,7 @@ Khai báo trong web.xml:
 </context-param>
 ```
 
-Đọc qua ServletContext:
+Read via `ServletContext`:
 
 ```java
 ServletContext context = getServletContext();
@@ -212,15 +212,15 @@ String pageSizeValue =
 int pageSize = Integer.parseInt(pageSizeValue);
 ```
 
-Khác với init parameter của ServletConfig, context init parameter không gắn với một Servlet cụ thể. Mọi thành phần trong cùng Context có thể đọc nó thông qua ServletContext.
+Unlike `ServletConfig` init parameters, context init parameters are not tied to a specific Servlet. Every component within the same Context can read them via `ServletContext`.
 
-Context init parameter là cấu hình khởi tạo, không phải vùng lưu trạng thái runtime. API đọc giá trị qua getInitParameter(); việc thay đổi trạng thái khi ứng dụng chạy nên được thiết kế bằng một configuration service hoặc context attribute phù hợp, thay vì xem init parameter như biến có thể cập nhật.
+Context init parameters are startup configuration, not a runtime state store. The API reads values via `getInitParameter()`; runtime state changes should be designed using a suitable configuration service or context attribute rather than treating init parameters as mutable variables.
 
-## 6. Context attribute: chia sẻ đối tượng trong ứng dụng
+## 6. Context attributes: sharing objects across the application
 
-ServletContext có vùng attribute để lưu đối tượng dùng chung. Attribute thường được đặt khi ứng dụng khởi tạo và được các Servlet/Filter lấy ra khi xử lý request.
+`ServletContext` provides an attribute store for sharing objects. Attributes are typically populated when the application initializes and retrieved by Servlets and Filters during request processing.
 
-Ví dụ đăng ký một service:
+Example registering a service:
 
 ```java
 public class ApplicationStartupListener
@@ -248,7 +248,7 @@ public class ApplicationStartupListener
 }
 ```
 
-Servlet có thể lấy service:
+A Servlet can retrieve the service:
 
 ```java
 OrderService orderService =
@@ -256,47 +256,47 @@ OrderService orderService =
                 .getAttribute("orderService");
 ```
 
-Context attribute có thể chứa object bất kỳ. Tuy nhiên, object được chia sẻ giữa nhiều request và nhiều thread. Nếu đặt một HashMap có thể thay đổi vào context attribute rồi nhiều Servlet cùng cập nhật mà không đồng bộ, ứng dụng có thể gặp race condition hoặc dữ liệu không nhất quán.
+Context attributes can hold any object. However, objects are shared across multiple requests and threads. Placing a mutable `HashMap` in a context attribute and having multiple Servlets update it without synchronization can cause race conditions or inconsistent data.
 
-Nên ưu tiên:
+Prefer:
 
-- Đặt các service có vòng đời ứng dụng và được thiết kế thread-safe.
-- Dùng collection concurrent hoặc đồng bộ hóa khi trạng thái thực sự cần thay đổi.
-- Khởi tạo object hoàn chỉnh trước khi đưa vào context.
-- Không lưu request-specific data, thông tin người dùng riêng lẻ hoặc dữ liệu session vào context attribute.
-- Xóa attribute và đóng tài nguyên khi Context dừng.
+- Placing application-lifecycle services designed to be thread-safe.
+- Using concurrent collections or synchronization when state genuinely needs mutation.
+- Initializing objects completely before publishing them to the context.
+- Never storing request-specific data, individual user info, or session data in context attributes.
+- Removing attributes and closing resources when the Context stops.
 
-setAttribute() thay thế giá trị cũ nếu tên attribute đã tồn tại. Container có thể phát sự kiện ServletContextAttributeListener khi attribute được thêm, thay thế hoặc xóa. Listener này hữu ích để quan sát thay đổi nhưng không thay thế cơ chế đồng bộ dữ liệu.
+`setAttribute()` replaces any existing value if the attribute name already exists. The container can fire `ServletContextAttributeListener` events when attributes are added, replaced, or removed. This listener helps observe changes but does not replace proper data synchronization.
 
-## 7. Phân biệt init parameter và attribute
+## 7. Distinguishing init parameters from attributes
 
-Hai loại dữ liệu thường bị nhầm vì đều có thể được đọc từ ServletConfig hoặc ServletContext.
+These two data types are often confused because both can be read from `ServletConfig` or `ServletContext`.
 
-| Tiêu chí | Init parameter | Attribute |
+| Criterion | Init parameter | Attribute |
 |---|---|---|
-| Mục đích | Cấu hình khởi tạo | Lưu object/trạng thái runtime |
-| Giá trị | String | Object |
-| Phạm vi ServletConfig | Một Servlet | Không có vùng attribute trong ServletConfig |
-| Phạm vi ServletContext | Toàn web application | Toàn web application |
-| Cách đặt | Deployment descriptor hoặc annotation; context param trong web.xml | API setAttribute/removeAttribute |
-| Thay đổi runtime | Không dùng như cấu hình mutable runtime | Có thể thêm, thay thế, xóa |
-| Ví dụ | max-rows=5000 | orderService |
+| Purpose | Startup configuration | Store runtime objects/state |
+| Value type | `String` | `Object` |
+| `ServletConfig` scope | Single Servlet | No attribute store in `ServletConfig` |
+| `ServletContext` scope | Entire web application | Entire web application |
+| How set | Deployment descriptor or annotation; `context-param` in `web.xml` | API `setAttribute`/`removeAttribute` |
+| Runtime mutation | Not used as mutable runtime configuration | Can be added, replaced, removed |
+| Example | `max-rows=5000` | `orderService` |
 
-Cách chọn:
+How to choose:
 
-- Dùng Servlet init parameter nếu chỉ một Servlet cần cấu hình đó.
-- Dùng context init parameter nếu nhiều thành phần trong cùng ứng dụng cần đọc cùng cấu hình khởi tạo.
-- Dùng context attribute nếu cần chia sẻ một object runtime có vòng đời ứng dụng.
-- Dùng session attribute cho dữ liệu gắn với một phiên người dùng.
-- Dùng request attribute cho dữ liệu chỉ tồn tại trong một lần xử lý request.
+- Use a Servlet init parameter if only one Servlet needs that configuration.
+- Use a context init parameter if multiple components in the same application need to read the same startup configuration.
+- Use a context attribute if you need to share a runtime object with an application-level lifecycle.
+- Use a session attribute for data tied to a user's session.
+- Use a request attribute for data existing only during a single request execution.
 
-Không đưa mật khẩu, token hoặc private key vào init parameter chỉ vì chúng tiện khai báo trong XML. Secret nên được cấp từ secret manager, biến môi trường hoặc cơ chế bảo mật của nền tảng và phải có chính sách truy cập phù hợp.
+Do not place passwords, tokens, or private keys into init parameters simply because they are convenient to declare in XML. Secrets should be supplied from a secret manager, environment variables, or the platform's security mechanism with appropriate access policies.
 
-## 8. Tài nguyên web application và đường dẫn
+## 8. Web application resources and paths
 
-ServletContext có thể truy cập tài nguyên đóng gói trong web application mà không cần biết ứng dụng đang được giải nén ở thư mục vật lý nào.
+`ServletContext` can access resources packaged inside a web application without needing to know the physical directory where the application was unpacked.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 orders.war
@@ -309,7 +309,7 @@ orders.war
         └── application.properties
 ```
 
-Dùng getResourceAsStream() để đọc tài nguyên:
+Use `getResourceAsStream()` to read resources:
 
 ```java
 try (InputStream input =
@@ -325,17 +325,17 @@ try (InputStream input =
 }
 ```
 
-Đường dẫn của ServletContext bắt đầu bằng dấu / và được hiểu tương đối từ gốc web application. WEB-INF không được client truy cập trực tiếp qua HTTP, nhưng code phía server có thể đọc tài nguyên trong vùng này.
+`ServletContext` paths begin with `/` and are resolved relative to the web application root. `WEB-INF` cannot be accessed directly by clients over HTTP, yet server-side code can read resources located inside it.
 
-getRealPath() có thể trả về đường dẫn filesystem nếu container đã giải nén tài nguyên. Khi ứng dụng chạy trực tiếp từ WAR hoặc trên môi trường không có đường dẫn vật lý tương ứng, phương thức có thể trả về null. Vì vậy, dùng getResourceAsStream() hoặc getResource() khi chỉ cần đọc tài nguyên.
+`getRealPath()` may return a filesystem path if the container has unpacked the resources. When an application runs directly from a WAR or in an environment without a corresponding physical path, the method can return `null`. Therefore, use `getResourceAsStream()` or `getResource()` when you only need to read packaged resources.
 
-Không ghi file upload hoặc dữ liệu runtime vào bên trong WAR hay thư mục triển khai của ứng dụng. Những file này có thể mất khi redeploy, bị ghi đè hoặc không được chia sẻ giữa các node. Dùng vùng lưu trữ ngoài với quyền truy cập và chính sách backup phù hợp.
+Do not write uploaded files or runtime data inside the WAR or the application deployment directory. Those files can be lost during redeploy, overwritten, or fail to be shared across nodes. Use external storage with proper permissions and backup policies.
 
-## 9. RequestDispatcher và điều hướng nội bộ
+## 9. RequestDispatcher and internal navigation
 
-ServletContext cung cấp getRequestDispatcher(path) để tạo dispatcher đến một tài nguyên trong cùng web application. Có thể dùng dispatcher để forward hoặc include request.
+`ServletContext` provides `getRequestDispatcher(path)` to create a dispatcher targeting a resource within the same web application. Dispatchers can be used to forward or include requests.
 
-Ví dụ:
+Example:
 
 ```java
 RequestDispatcher dispatcher =
@@ -345,17 +345,17 @@ RequestDispatcher dispatcher =
 dispatcher.forward(request, response);
 ```
 
-Đường dẫn bắt đầu bằng / được hiểu tương đối với context root. Một đường dẫn đến /WEB-INF/views/orders.jsp có thể được server-side dispatcher sử dụng dù client không thể truy cập trực tiếp thư mục WEB-INF.
+Paths starting with `/` are interpreted relative to the context root. A path to `/WEB-INF/views/orders.jsp` can be invoked by a server-side dispatcher even though clients cannot directly access the `WEB-INF` directory.
 
-forward() chuyển quyền xử lý sang tài nguyên đích; response chưa được commit trước khi forward. Nếu response đã commit, forward có thể thất bại. include() chèn output của tài nguyên đích vào response hiện tại; tài nguyên được include không thể tùy ý thay đổi status hoặc header đã được thiết lập bởi phần gọi.
+`forward()` transfers processing control to the target resource; the response must not have been committed prior to forwarding. If the response is already committed, forwarding can fail. `include()` inserts the output of the target resource into the current response; an included resource cannot arbitrarily change the status or headers already set by the caller.
 
-Dispatcher có thể làm request đi qua Filter được ánh xạ cho dispatcher type tương ứng (REQUEST, FORWARD, INCLUDE, ERROR, ASYNC). Khi điều tra Filter chạy nhiều lần, cần kiểm tra dispatcher mapping.
+Dispatchers can route requests through Filters mapped to the corresponding dispatcher type (`REQUEST`, `FORWARD`, `INCLUDE`, `ERROR`, `ASYNC`). When investigating why a Filter runs multiple times, check dispatcher mappings.
 
-## 10. Đăng ký Servlet và Filter bằng ServletContext
+## 10. Registering Servlets and Filters via ServletContext
 
-Trong giai đoạn khởi tạo ứng dụng, ServletContext cho phép đăng ký thành phần một cách lập trình. Cách này thường được dùng bởi ServletContainerInitializer hoặc ServletContextListener để tích hợp framework và module.
+During application initialization, `ServletContext` allows programmatic component registration. This approach is commonly used by a `ServletContainerInitializer` or `ServletContextListener` to integrate frameworks and modules.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 public class ApiRegistrationListener
@@ -376,29 +376,29 @@ public class ApiRegistrationListener
 }
 ```
 
-Việc đăng ký động phải diễn ra trong giai đoạn ứng dụng còn được phép cấu hình thành phần. Sau khi Context đã khởi tạo xong, các API đăng ký như addServlet() hoặc addFilter() không còn được dùng để thay đổi cấu trúc ứng dụng tùy ý. Nếu tên Servlet đã tồn tại, addServlet() có thể trả về null; cần kiểm tra kết quả trước khi cấu hình mapping.
+Dynamic registration must happen during the phase while the application is still permitted to configure components. Once the Context finishes initialization, registration APIs such as `addServlet()` or `addFilter()` can no longer be used to arbitrarily alter application structure. If the Servlet name already exists, `addServlet()` may return `null`; verify the return value before configuring mappings.
 
-Một số API cấu hình động khác gồm:
+Other dynamic configuration APIs include:
 
-- addFilter() đăng ký Filter.
-- addListener() đăng ký Listener.
-- setInitParameter() đặt context init parameter trong giai đoạn cấu hình.
-- Các phương thức trên registration object để đặt mapping, async support và init parameter của thành phần.
+- `addFilter()` to register a Filter.
+- `addListener()` to register a Listener.
+- `setInitParameter()` to set context init parameters during configuration.
+- Methods on registration objects to configure mappings, async support, and component init parameters.
 
-Không nên cố đăng ký lại Servlet/Filter mỗi lần nhận request. Việc cấu hình động thuộc startup, còn request processing chỉ sử dụng cấu trúc đã được container khởi tạo.
+Do not attempt to re-register Servlets/Filters on every incoming request. Dynamic configuration belongs to startup, whereas request processing simply uses the structure initialized by the container.
 
-## 11. Listener và thứ tự khởi tạo ứng dụng
+## 11. Listeners and application initialization order
 
-ServletContext là điểm gắn với các sự kiện vòng đời web application. Một số Listener quan trọng:
+`ServletContext` is the attachment point for web application lifecycle events. Key Listeners:
 
-| Listener | Vai trò |
+| Listener | Role |
 |---|---|
-| ServletContextListener | Nhận sự kiện Context khởi tạo và hủy |
-| ServletContextAttributeListener | Theo dõi attribute được thêm, thay thế hoặc xóa |
-| ServletRequestListener | Theo dõi vòng đời request |
-| HttpSessionListener | Theo dõi session được tạo và hủy |
+| `ServletContextListener` | Receives Context initialization and destruction events |
+| `ServletContextAttributeListener` | Tracks attributes being added, replaced, or removed |
+| `ServletRequestListener` | Tracks request lifecycle |
+| `HttpSessionListener` | Tracks session creation and destruction |
 
-Ví dụ đăng ký listener trong web.xml:
+Example registering a listener in `web.xml`:
 
 ```xml
 <listener>
@@ -408,46 +408,46 @@ Ví dụ đăng ký listener trong web.xml:
 </listener>
 ```
 
-contextInitialized() được gọi khi Context bắt đầu khởi tạo. Đây là thời điểm phù hợp để tạo service dùng chung, đọc context parameter và đưa dependency vào context attribute. contextDestroyed() là nơi giải phóng executor, scheduler, connection hoặc tài nguyên mà ứng dụng đã tạo.
+`contextInitialized()` is invoked when the Context begins initializing. This is the right moment to create shared services, read context parameters, and store dependencies in context attributes. `contextDestroyed()` is where executors, schedulers, connections, or resources created by the application are released.
 
-Tomcat cũng khởi tạo Servlet theo cấu hình load-on-startup. Servlet có giá trị load-on-startup được khởi tạo trong startup theo thứ tự cấu hình; Servlet không được eager-load có thể được khởi tạo ở request đầu tiên. Vì vậy, một Context có thể deploy xong nhưng lỗi khởi tạo lazy Servlet chỉ xuất hiện khi endpoint tương ứng được gọi.
+Tomcat also initializes Servlets according to `load-on-startup` settings. Servlets with `load-on-startup` are initialized during startup in configured order; non-eager Servlets may initialize on the first request. Consequently, a Context can finish deploying while a lazy Servlet's initialization failure only appears when its endpoint is invoked.
 
-Nếu Listener tạo service rồi Servlet sử dụng service đó trong init(), hãy đảm bảo thứ tự và cách đăng ký thành phần đúng với Servlet specification. Tránh phụ thuộc vào thứ tự khởi tạo không được đặc tả giữa các annotation hoặc component không có quan hệ thứ tự rõ ràng.
+If a Listener creates a service that a Servlet uses in `init()`, ensure component registration and ordering follow the Servlet specification. Avoid relying on unspecified initialization order across annotations or components with no explicit ordering relationship.
 
-## 12. Phạm vi chia sẻ, thread safety và nhiều instance
+## 12. Sharing scope, thread safety, and multiple instances
 
-ServletContext attribute được chia sẻ giữa các request và các thread trong cùng web application trên cùng JVM. Điều này không đồng nghĩa object tự động thread-safe.
+`ServletContext` attributes are shared across requests and threads within the same web application in the same JVM. This does not mean stored objects are automatically thread-safe.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
-// Không an toàn nếu nhiều request cùng sửa map này.
+// Unsafe if multiple requests modify this map concurrently.
 Map<String, Integer> counters = new HashMap<>();
 context.setAttribute("counters", counters);
 ```
 
-Nếu nhiều request cập nhật cùng lúc, HashMap không cung cấp bảo vệ đồng thời. Có thể dùng cấu trúc phù hợp:
+If multiple requests update it simultaneously, `HashMap` provides no concurrency protection. Use an appropriate structure:
 
 ```java
 Map<String, AtomicInteger> counters = new ConcurrentHashMap<>();
 context.setAttribute("counters", counters);
 ```
 
-Ngay cả khi dùng ConcurrentHashMap, cần xem xét thread safety của object được lưu bên trong map. Container chỉ quản lý thao tác attribute; nó không tự đồng bộ trạng thái của object mà ứng dụng đưa vào.
+Even with `ConcurrentHashMap`, evaluate the thread safety of objects stored inside the map. The container only manages attribute operations; it does not synchronize the internal state of application-supplied objects.
 
-Phạm vi của ServletContext cũng chỉ nằm trong một JVM và một web application. Khi chạy nhiều Tomcat node sau load balancer, mỗi node có ServletContext riêng. Thay đổi context attribute trên node A không tự xuất hiện ở node B. Dữ liệu cần chia sẻ giữa node phải được lưu ở database, distributed cache hoặc hệ thống phối hợp phù hợp.
+`ServletContext` scope is also confined to a single JVM and a single web application. When running multiple Tomcat nodes behind a load balancer, each node maintains its own `ServletContext`. Updating a context attribute on Node A does not propagate to Node B. Data needing cross-node sharing must reside in a database, distributed cache, or appropriate coordination system.
 
-Khi ứng dụng reload hoặc redeploy, Context cũ bị hủy và Context mới được tạo. Attribute và object trong Context cũ không phải kho lưu trữ bền vững. Listener cần dừng thread, scheduler và giải phóng classloader reference để tránh rò rỉ tài nguyên khi reload.
+When an application reloads or redeploys, the old Context is destroyed and a new Context is created. Attributes and objects in the old Context are not persistent storage. Listeners must stop threads and schedulers and release classloader references to prevent resource leaks upon reload.
 
-## 13. Ví dụ tổng hợp: cấu hình riêng và cấu hình dùng chung
+## 13. Comprehensive example: private vs. shared configuration
 
-Giả sử web application Orders có hai Servlet:
+Suppose the `Orders` web application has two Servlets:
 
-- OrderServlet cần cấu hình riêng max-rows.
-- HealthServlet cần đọc tên ứng dụng.
-- Cả hai dùng chung một OrderService được tạo khi Context khởi động.
+- `OrderServlet` needs its own `max-rows` configuration.
+- `HealthServlet` needs to read the application name.
+- Both share an `OrderService` created when the Context starts.
 
-web.xml:
+`web.xml`:
 
 ```xml
 <web-app>
@@ -489,7 +489,7 @@ web.xml:
 </web-app>
 ```
 
-Listener tạo service và đưa vào context:
+Listener creates the service and stores it in context:
 
 ```java
 public class ApplicationStartupListener
@@ -514,7 +514,7 @@ public class ApplicationStartupListener
 }
 ```
 
-OrderServlet đọc cả cấu hình riêng và service dùng chung:
+`OrderServlet` reads both its private configuration and the shared service:
 
 ```java
 public class OrderServlet extends HttpServlet {
@@ -543,7 +543,7 @@ public class OrderServlet extends HttpServlet {
 }
 ```
 
-HealthServlet đọc context parameter:
+`HealthServlet` reads the context parameter:
 
 ```java
 public class HealthServlet extends HttpServlet {
@@ -563,45 +563,45 @@ public class HealthServlet extends HttpServlet {
 }
 ```
 
-Ví dụ thể hiện ba phạm vi:
+This example demonstrates three scopes:
 
-- max-rows thuộc ServletConfig của OrderServlet.
-- application-name thuộc cấu hình ServletContext.
-- orderService là context attribute chia sẻ object runtime trong ứng dụng.
+- `max-rows` belongs to `OrderServlet`'s `ServletConfig`.
+- `application-name` belongs to `ServletContext` configuration.
+- `orderService` is a context attribute sharing a runtime object across the application.
 
-Trong ứng dụng thực tế, OrderService cần được quản lý đúng vòng đời và thread-safe. Cũng cần xác định cách tạo dependency, xử lý lỗi startup và đóng tài nguyên trong Listener.
+In real applications, `OrderService` must have proper lifecycle management and be thread-safe. You also need to handle dependency creation, startup errors, and resource closing in the Listener.
 
-## 14. Lỗi thường gặp và cách xử lý
+## 14. Common errors and troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | What to check |
 |---|---|---|
-| getInitParameter() trả về null | Sai tên parameter, khai báo nhầm phạm vi hoặc descriptor không được nạp | Kiểm tra servlet-name, context-param và metadata deploy |
-| Servlet không lấy được ServletConfig | Override init(ServletConfig) nhưng không gọi super.init(config) | Kiểm tra init implementation |
-| Servlet A đọc được parameter, Servlet B không đọc được | Parameter chỉ được khai báo cho Servlet A | Chuyển sang context-param nếu thực sự dùng chung |
-| Context attribute trả về null | Listener chưa chạy, tên attribute không khớp hoặc ứng dụng khác Context | Kiểm tra startup log và nơi setAttribute |
-| NullPointerException khi request đầu tiên | Service chưa được tạo hoặc init order không đúng | Kiểm tra Listener và Servlet load-on-startup |
-| Giá trị attribute thay đổi bất thường | Nhiều thread cùng cập nhật object mutable | Kiểm tra thread safety và đồng bộ |
-| Attribute mất sau redeploy | Context mới được tạo, attribute chỉ tồn tại trong bộ nhớ | Dùng kho lưu trữ bền vững nếu cần giữ dữ liệu |
-| getRealPath() trả về null | Tài nguyên không có đường dẫn filesystem thực | Dùng getResource/getResourceAsStream |
-| Dynamic registration không thành công | Đăng ký quá muộn hoặc tên thành phần đã tồn tại | Kiểm tra startup phase và giá trị trả về |
-| Ứng dụng khác không thấy context attribute | ServletContext có phạm vi theo web application | Dùng giao tiếp hoặc storage dùng chung phù hợp |
+| `getInitParameter()` returns null | Wrong parameter name, declared in wrong scope, or descriptor not loaded | Check `servlet-name`, `context-param`, and deployment metadata |
+| Servlet cannot retrieve `ServletConfig` | Overrode `init(ServletConfig)` without calling `super.init(config)` | Inspect the `init` implementation |
+| Servlet A reads parameter, Servlet B cannot | Parameter was declared only for Servlet A | Move to `context-param` if genuinely shared |
+| Context attribute returns null | Listener did not run, attribute name mismatch, or different application Context | Check startup logs and where `setAttribute` is called |
+| `NullPointerException` on first request | Service not yet created or incorrect init order | Check Listener and Servlet `load-on-startup` |
+| Attribute value changes unexpectedly | Multiple threads updating a mutable object concurrently | Check thread safety and synchronization |
+| Attributes vanish after redeploy | A new Context was created; attributes live only in memory | Use persistent storage if data must survive redeploys |
+| `getRealPath()` returns null | Resource has no physical filesystem path | Use `getResource`/`getResourceAsStream` |
+| Dynamic registration fails | Registered too late or component name already exists | Check startup phase and return values |
+| Another app cannot see context attribute | `ServletContext` is scoped per web application | Use proper inter-app communication or shared storage |
 
-Khi debug, ghi rõ tên Context, tên Servlet và thời điểm vòng đời. Không ghi toàn bộ object attribute hoặc secret vào log. Nếu lỗi xuất hiện sau redeploy, hãy kiểm tra cả việc tài nguyên cũ có được đóng và thread cũ có còn giữ classloader của Context hay không.
+When debugging, log the Context name, Servlet name, and lifecycle phase clearly. Never log entire attribute objects or secrets. If bugs appear after redeploy, also verify whether old resources were closed and whether old threads still hold references to the Context's classloader.
 
-## 15. Checklist sử dụng ServletConfig và ServletContext
+## 15. Checklist for using ServletConfig and ServletContext
 
-- [ ] Dùng ServletConfig cho init parameter chỉ thuộc một Servlet.
-- [ ] Dùng context-param cho cấu hình khởi tạo được nhiều thành phần trong cùng ứng dụng đọc.
-- [ ] Dùng context attribute cho object runtime được chia sẻ trong cùng web application.
-- [ ] Đọc và xác thực cấu hình trong giai đoạn init/startup.
-- [ ] Nếu override init(ServletConfig), bảo đảm giữ đúng hợp đồng khởi tạo của lớp cha.
-- [ ] Tạo service dùng chung trong Listener hoặc cơ chế dependency injection có vòng đời rõ ràng.
-- [ ] Bảo đảm object lưu trong context attribute an toàn khi nhiều thread truy cập.
-- [ ] Không lưu request/session-specific state hoặc secret không được bảo vệ trong context attribute.
-- [ ] Dùng getResourceAsStream thay vì phụ thuộc getRealPath khi đọc tài nguyên đóng gói.
-- [ ] Chỉ đăng ký Servlet/Filter động trong giai đoạn startup được phép.
-- [ ] Đóng executor, scheduler và tài nguyên trong contextDestroyed.
-- [ ] Không coi ServletContext attribute là storage chia sẻ giữa nhiều JVM hoặc nhiều node.
-- [ ] Kiểm thử startup, request đồng thời, reload và redeploy.
+- [ ] Use `ServletConfig` for init parameters belonging to a single Servlet.
+- [ ] Use `context-param` for startup configuration read by multiple components in the same application.
+- [ ] Use context attributes for runtime objects shared within the same web application.
+- [ ] Read and validate configuration during the init/startup phase.
+- [ ] If overriding `init(ServletConfig)`, ensure the superclass initialization contract is preserved.
+- [ ] Create shared services in a Listener or dependency injection mechanism with an explicit lifecycle.
+- [ ] Ensure objects stored in context attributes are thread-safe under concurrent access.
+- [ ] Never store request/session-specific state or unprotected secrets in context attributes.
+- [ ] Use `getResourceAsStream` instead of relying on `getRealPath` when reading packaged resources.
+- [ ] Only register Servlets/Filters dynamically during the allowed startup phase.
+- [ ] Close executors, schedulers, and resources in `contextDestroyed`.
+- [ ] Do not treat `ServletContext` attributes as shared storage across multiple JVMs or nodes.
+- [ ] Test startup, concurrent requests, reload, and redeploy.
 
-ServletConfig cung cấp cấu hình riêng cho một Servlet instance; ServletContext cung cấp môi trường và vùng chia sẻ của toàn web application. Init parameter mô tả cấu hình, còn attribute giữ object hoặc trạng thái runtime. Khi chọn đúng phạm vi và quản lý vòng đời, thread safety cùng tài nguyên, ứng dụng Tomcat sẽ dễ cấu hình, dễ kiểm thử và ít gặp lỗi khi triển khai hoặc redeploy.
+`ServletConfig` provides configuration specific to one Servlet instance; `ServletContext` provides the environment and shared area for the entire web application. Init parameters describe configuration, whereas attributes hold runtime objects or state. By choosing the right scope and managing lifecycle, thread safety, and resources properly, Tomcat applications become easier to configure, test, and operate without deployment or redeploy failures.

@@ -1,334 +1,334 @@
-# Tìm kiếm hệ số phạt và điều kiện đơn điệu của lời giải
+# Penalty Search and Monotonicity Conditions of Solutions
 
-**Tìm kiếm hệ số phạt** là một kỹ thuật tối ưu quy hoạch động (dynamic programming, DP) dành cho những bài toán phải dùng **đúng K nhóm, đúng K đoạn hoặc đúng K lần chọn**, trong khi việc giữ thêm một chiều đếm số lần sử dụng khiến DP quá lớn. Ý tưởng là thay yêu cầu đúng K bằng một **phí λ cho mỗi lựa chọn**, giải bài toán đã phạt nhanh hơn, quan sát **số lựa chọn trong nghiệm tối ưu**, rồi tìm kiếm λ nhờ tính đơn điệu.
+**Penalty search** is a dynamic programming (DP) optimization technique for problems requiring **exact K groups, exact K segments, or exact K choices**, where adding a dimension to count usages makes the DP too large. The idea is to replace the exact-K constraint with a **penalty λ per choice**, solve the penalized problem faster, observe the **number of choices in an optimal solution**, and search for λ using monotonicity.
 
-Trong lập trình thi đấu, kỹ thuật này thường được gọi là **WQS binary search**, **Aliens trick**, hoặc **Lagrangian relaxation** (nới lỏng Lagrange) trong bối cảnh rời rạc.
+In competitive programming, this technique is commonly called **WQS binary search**, **Aliens trick**, or **Lagrangian relaxation** in a discrete setting.
 
-Điều quan trọng nhất là phân biệt ba mệnh đề:
+The most important distinction lies among three statements:
 
-1. **Số lựa chọn tối ưu thay đổi đơn điệu theo λ**: thường chứng minh được rất tổng quát.
-2. **Tìm được λ tại ranh giới số lựa chọn K**: dùng binary search khi đã chứng minh tính đơn điệu và có cận hợp lệ.
-3. **Thu hồi chính xác giá trị tối ưu với đúng K lựa chọn**: cần **điều kiện hỗ trợ** của hàm giá trị theo K; không tự suy ra từ hai mệnh đề trước.
+1. **The optimal choice count changes monotonically with λ**: usually provable very generally.
+2. **Finding λ at the count boundary K**: use binary search once monotonicity is proven and valid bounds exist.
+3. **Recovering the exact optimal value for exact K choices**: requires a **supporting condition** on the value function with respect to K; it does not follow automatically from the first two statements.
 
-Bài này triển khai bài chia dãy thành các đoạn có chi phí bình phương độ dài, chứng minh tính đơn điệu bằng bất đẳng thức, giải thích quy tắc phá hòa, trình bày Java 17+ hoàn chỉnh và chỉ ra phản ví dụ khi phép tìm hệ số phạt cho đáp án sai nếu thiếu điều kiện về **tính lồi rời rạc**.
+This lesson develops partitioning an array into segments with squared-length costs, proves monotonicity via inequalities, explains tie-breaking rules, presents complete Java 17+ code, and exhibits a counterexample where penalty search gives a wrong answer when lacking **discrete convexity**.
 
-## 1. Nhận biết bài toán có thể tối ưu bằng hệ số phạt
+## 1. Recognizing problems optimizable via penalty search
 
-Một bài toán điển hình có dạng:
+A typical problem has the form:
 
-- Có nhiều lời giải hợp lệ khác nhau.
-- Mỗi lời giải x có chi phí hoặc lợi nhuận **base(x)**.
-- Mỗi lời giải có số lượng thành phần **count(x)**, chẳng hạn số đoạn đã chia.
-- Yêu cầu **count(x)=K**.
-- Nếu đưa K vào trạng thái, số trạng thái tăng từ O(n) lên O(nK), và số phép chuyển có thể tăng tương ứng.
-- Nếu không buộc K mà chỉ thêm một phí cố định mỗi lần chọn, bài toán con có thể giải bằng DP ít chiều hơn.
+- There are many different valid solutions.
+- Each solution x has original cost or profit **base(x)**.
+- Each solution has component count **count(x)**, such as number of partitioned segments.
+- Requirement: **count(x)=K**.
+- Adding K into the state increases state count from O(n) to O(nK), with transitions growing accordingly.
+- Without forcing K, simply adding a fixed fee per choice allows solving the subproblem via a lower-dimensional DP.
 
-Ví dụ: chia một dãy dài n thành **đúng K đoạn liên tiếp không rỗng**. Mỗi đoạn [j,i) có chi phí cost(j,i). DP đúng K thường là:
+For example: partition an array of length n into **exact K nonempty contiguous segments**. Each segment [j,i) costs cost(j,i). Exact-K DP is typically:
 
 **exact[k][i] = min_{j<i} (exact[k−1][j] + cost(j,i))**,
 
-với điều kiện chỉ dùng các j làm cho k đoạn đều không rỗng.
+using only j that keep all k segments nonempty.
 
-Số lượng k cần được ghi trong mỗi trạng thái, nên nếu xét tất cả j thì có đến O(Kn²) phép chuyển.
+Count k must be tracked in each state, so checking all j requires up to O(Kn²) transitions.
 
-Thay vì lưu cả k, ta thử một hệ số phạt λ: **mỗi lần mở thêm một đoạn, cộng λ vào chi phí**. Khi ấy:
+Instead of storing k, try a penalty λ: **each time a new segment is opened, add λ to the cost**. Then:
 
 **dpλ[i] = min_{j<i} (dpλ[j] + cost(j,i) + λ)**.
 
-Bài toán này chỉ có một chiều i. Tuy nhiên, để biết λ có tạo ra nhiều hay ít đoạn, DP phải trả **hai trường**: chi phí phạt tối ưu và số đoạn của phương án được chọn.
+This problem has only one dimension i. However, to tell whether λ creates too many or too few segments, the DP must return **two fields**: the optimal penalized cost and the number of segments of the chosen plan.
 
-### Không phải trường hợp nào cũng phù hợp
+### Not every case fits
 
-Kỹ thuật sẽ không tự động áp dụng khi:
+The technique does not automatically apply when:
 
-- Độ phức tạp của DP sau khi thêm phí vẫn quá lớn so với giới hạn.
-- Không định nghĩa được chính xác **một lần sử dụng** là gì.
-- Tập lời giải hợp lệ phụ thuộc vào λ theo một cách không kiểm soát.
-- Không tìm được cận λ chứa sự chuyển đổi số lựa chọn cần thiết.
-- Giá trị tối ưu đúng K **không được hỗ trợ** bởi một hệ số phạt tuyến tính.
+- DP complexity even after adding the fee remains too large for the limits.
+- **One usage** cannot be defined cleanly.
+- The set of valid solutions depends on λ in an uncontrolled way.
+- No bounds on λ enclosing the needed count transition can be found.
+- The exact-K optimum is **not supported** by a linear penalty.
 
-Điều cuối là một bẫy toán học quan trọng: ngay cả khi count thay đổi đơn điệu, biểu thức thu hồi giá trị vẫn có thể **chỉ là một cận**, không phải đáp án.
+The last point is a major mathematical trap: even when count varies monotonically, the value-recovery expression may **only be a bound**, not the answer.
 
-## 2. Từ bài đúng K sang bài phạt
+## 2. From the exact-K problem to the penalized problem
 
-Cho tập lời giải khả thi S. Mỗi x∈S có:
+Let S be the set of feasible solutions. Each x∈S has:
 
-- **cost(x)**: chi phí gốc.
-- **cnt(x)**: số nhóm/đoạn/lần chọn.
+- **cost(x)**: original cost.
+- **cnt(x)**: number of groups/segments/choices.
 
-Định nghĩa bài yêu cầu đúng k:
+Define the exact-k problem:
 
-**f(k) = min{ cost(x) : x∈S và cnt(x)=k }**.
+**f(k) = min{ cost(x) : x∈S and cnt(x)=k }**.
 
-Khi k không khả thi, f(k) coi như +∞. Mục tiêu ban đầu là **f(K)**.
+When k is infeasible, treat f(k) as +∞. The original goal is **f(K)**.
 
-Cho λ là hệ số phạt, định nghĩa bài nới lỏng:
+Given penalty λ, define the relaxed problem:
 
 **F(λ) = min_{x∈S} [cost(x)+λ×cnt(x)]**.
 
-Gộp các phương án theo số nhóm:
+Grouping plans by group count:
 
 **F(λ) = min_k [f(k)+λ×k]**.
 
-Ý nghĩa:
+Meaning:
 
-- λ dương: dùng nhiều nhóm phải trả nhiều phí hơn.
-- λ tăng: nghiệm tối ưu thường dùng **ít nhóm hơn**.
-- λ âm: dùng thêm nhóm có thể được thưởng trong mô hình minimization, nên có xu hướng tạo nhiều nhóm.
-- Với cùng λ, nhiều số nhóm khác nhau có thể có **cùng tổng chi phí phạt**.
+- Positive λ: using more groups pays more fee.
+- Increasing λ: optimal solutions tend to use **fewer groups**.
+- Negative λ: adding groups can be rewarded in a minimization model, tending to create more groups.
+- For the same λ, multiple different group counts may share the **same total penalized cost**.
 
-Ví dụ khi k=4 có cost gốc 16 và k=5 có cost gốc 14, tại λ=2:
+For instance, if k=4 has original cost 16 and k=5 has original cost 14, at λ=2:
 
 ~~~text
-4 nhom: 16 + 2*4 = 24
-5 nhom: 14 + 2*5 = 24
+4 groups: 16 + 2*4 = 24
+5 groups: 14 + 2*5 = 24
 ~~~
 
-Tại điểm hòa, việc chọn phương án nào phụ thuộc **quy tắc phá hòa (tie-breaking)**. Quy tắc này phải được thiết kế nhất quán vì binary search cần biết **số nhóm được trả về**.
+At a tie, which plan gets chosen depends on the **tie-breaking rule**. This rule must be designed consistently because binary search relies on the **returned group count**.
 
-### Cách DP lưu trạng thái
+### How DP stores states
 
-Một trạng thái DP phạt thường là cặp:
+A penalized DP state is typically a pair:
 
 **State = (penalizedCost, groups)**.
 
-Khi chọn thêm một đoạn có chi phí gốc c:
+When adding a segment of original cost c:
 
 **candidateCost = previous.penalizedCost + c + λ**,
 
 **candidateGroups = previous.groups + 1**.
 
-So sánh các ứng viên theo **penalizedCost trước**, chỉ dùng groups để phá hòa. Không được ưu tiên ít nhóm trước khi tối ưu chi phí phạt: như thế đã thay đổi bài toán.
+Compare candidates by **penalizedCost first**, using `groups` only to break ties. Never prioritize fewer groups before minimizing penalized cost: doing so changes the problem.
 
-## 3. Chứng minh số nhóm tối ưu không tăng khi λ tăng
+## 3. Proof that optimal group count is nonincreasing as λ increases
 
-Đây là nền tảng của **tìm kiếm nhị phân trên hệ số phạt**, và là phần có thể chứng minh mà không cần công thức chuyển DP cụ thể.
+This is the foundation of **binary search on the penalty**, and can be proven without a specific DP transition formula.
 
-Lấy hai hệ số phạt **λ₁<λ₂**.
+Take two penalties **λ₁<λ₂**.
 
-Gọi A là một nghiệm tối ưu tại λ₁; nó có chi phí gốc a và số nhóm p.
+Let A be an optimal solution at λ₁; it has original cost a and group count p.
 
-Gọi B là một nghiệm tối ưu tại λ₂; nó có chi phí gốc b và số nhóm q.
+Let B be an optimal solution at λ₂; it has original cost b and group count q.
 
-A tối ưu tại λ₁ nên:
+Since A is optimal at λ₁:
 
 **a+λ₁p ≤ b+λ₁q**.  (1)
 
-B tối ưu tại λ₂ nên:
+Since B is optimal at λ₂:
 
 **b+λ₂q ≤ a+λ₂p**.  (2)
 
-Cộng (1) và (2), rồi chuyển vế:
+Add (1) and (2), then rearrange:
 
 **(λ₂−λ₁)(q−p) ≤ 0**.
 
-Vì λ₂−λ₁>0, suy ra **q≤p**.
+Because λ₂−λ₁>0, it follows that **q≤p**.
 
-**Kết luận:** Với bài minimization có phí +λ×cnt, tăng λ không thể làm số nhóm tối ưu tăng. Mệnh đề còn đúng khi chọn những nghiệm tối ưu bất kỳ ở hai λ **khác nhau**.
+**Conclusion:** For minimization with fee +λ×cnt, increasing λ cannot increase the optimal group count. This holds even when picking arbitrary optimal solutions at two **different** λ.
 
-Điều này tạo một hàm kiểm tra có tính đơn điệu, ví dụ:
+This yields a monotonic check function, e.g.:
 
 **good(λ) = [count(λ) ≥ K]**.
 
-Khi λ tăng, good có dạng:
+As λ increases, `good` behaves as:
 
 ~~~text
 true, true, true, ..., true, false, false, ..., false
 ~~~
 
-Nếu có hai cận bao phủ điểm chuyển, có thể tìm **giá trị λ lớn nhất còn good**.
+Given two bounds bracketing the transition point, we can find the **largest λ that is still good**.
 
-### Các điều KHÔNG được suy ra
+### Things that CANNOT be inferred
 
-- Số nhóm không nhất thiết giảm **từng đơn vị**; nó có thể nhảy từ 8 xuống 4.
-- Không bảo đảm có λ khiến DP trả chính xác **K nhóm**.
-- Không bảo đảm mọi k khả thi đều đạt minimum trong bài phạt tại một λ nào đó.
-- Không bảo đảm từ nghiệm phạt có count khác K có thể dựng ngay một phương án đúng K.
-- Không bảo đảm f(K)=F(λ)−λK nếu không có điều kiện hỗ trợ.
+- Group count does not necessarily decrease **by 1 at a time**; it can jump from 8 down to 4.
+- There is no guarantee a λ exists making DP return exact **K groups**.
+- There is no guarantee every feasible k achieves the minimum in the penalized problem at some λ.
+- There is no guarantee an exact-K plan can be constructed immediately from a penalized solution with count ≠ K.
+- There is no guarantee f(K)=F(λ)−λK without a supporting condition.
 
-**Đơn điệu giúp tìm điểm chuyển; tính đúng của giá trị khôi phục là một vấn đề khác.**
+**Monotonicity helps find the transition point; correctness of the recovered value is a separate question.**
 
-## 4. Quy tắc phá hòa: chọn nhiều hay ít nhóm?
+## 4. Tie-breaking rule: prefer more or fewer groups?
 
-Bài học này sử dụng quy tắc thống nhất:
+This lesson uses one consistent rule:
 
-**Đầu tiên tối thiểu hóa chi phí phạt; nếu bằng nhau thì chọn phương án có số nhóm LỚN HƠN**.
+**Minimize penalized cost first; on ties, pick the plan with MORE groups**.
 
-Gọi là **MORE tie-breaker**.
+Called the **MORE tie-breaker**.
 
 ~~~text
 better(a,b):
-    neu a.penalizedCost < b.penalizedCost: chon a
-    neu a.penalizedCost > b.penalizedCost: chon b
-    neu a.groups > b.groups:          chon a
-    neu a.groups < b.groups:          chon b
-    neu van hoa: chon phuong an xac dinh
+    if a.penalizedCost < b.penalizedCost: choose a
+    if a.penalizedCost > b.penalizedCost: choose b
+    if a.groups > b.groups:               choose a
+    if a.groups < b.groups:               choose b
+    if still tied: choose deterministically
 ~~~
 
-Với MORE, ta sẽ tìm **hệ số phạt nguyên lớn nhất** mà count(λ)≥K. Tại một điểm hai số lượng nhóm có cùng chi phí phạt, MORE giữ phương án **nhiều nhóm hơn**, tức điểm hòa được coi là còn thuộc phía good của một số ngưỡng.
+With MORE, we search for the **largest integer penalty** such that count(λ)≥K. At a point where two group counts tie in penalized cost, MORE keeps the plan with **more groups**, so the tie point counts as staying on the `good` side of some thresholds.
 
-Có thể thiết kế ngược lại, **FEWER**, ưu tiên ít nhóm hơn. Khi ấy hướng tìm kiếm biên và việc lấy giá trị tại λ hoặc λ−1 có thể khác. Không lấy nguyên logic của MORE rồi thay dấu so sánh groups mà không xem lại biên.
+One can design the opposite, **FEWER**, preferring fewer groups. Then the search boundary direction and whether value is recovered at λ or λ−1 may differ. Do not copy MORE's logic and simply flip the `groups` comparison without re-checking boundaries.
 
-Quy tắc phá hòa **không thay đổi giá trị F(λ)**, nhưng có thể thay đổi **count(λ)**. Đây là lý do phải lưu cả hai trường trong DP.
+Tie-breaking **does not change the value F(λ)**, yet can change **count(λ)**. That is why both fields must be stored in DP.
 
-## 5. Đối ngẫu: F(λ)−λK là cận dưới, chưa chắc là đáp án
+## 5. Duality: F(λ)−λK is a lower bound, not automatically the answer
 
-Với mọi nghiệm đúng K, đặc biệt nghiệm đạt f(K), nó cũng là một phương án hợp lệ khi bỏ ràng buộc đúng K. Vì vậy:
+For any exact-K solution, in particular one achieving f(K), it is also a valid plan when dropping the exact-K constraint. Therefore:
 
 **F(λ) ≤ f(K)+λK**.
 
-Suy ra:
+Hence:
 
 **F(λ)−λK ≤ f(K)**.
 
-Đây là **cận dưới** cho bài cần **tối thiểu hóa chi phí với đúng K nhóm**. Có thể tìm λ để cận dưới ấy mạnh nhất, nhưng không được mặc định cận luôn bằng đáp án.
+This is a **lower bound** for **minimizing cost with exact K groups**. One can find λ maximizing this lower bound, yet must not assume the bound always equals the answer.
 
-### Điều kiện dấu bằng
+### Equality condition
 
-Nếu có một nghiệm tối ưu của bài phạt tại λ dùng **đúng K nhóm**, thì:
+If an optimal solution to the penalized problem at λ uses **exact K groups**, then:
 
 **F(λ)=f(K)+λK**,
 
-và do đó:
+and hence:
 
 **f(K)=F(λ)−λK**.
 
-Chứng minh: Nếu một nghiệm tối ưu phạt dùng K nhóm mà còn có phương án đúng K rẻ hơn về cost gốc, phương án rẻ hơn cũng có cost phạt thấp hơn, mâu thuẫn với tối ưu.
+Proof: If a penalized optimum uses K groups while a cheaper exact-K plan existed in original cost, that cheaper plan would also have lower penalized cost, contradicting optimality.
 
-Điều thú vị là **DP có thể chọn một nghiệm count>K do tie-break**, trong khi **một nghiệm phạt khác có đúng K nhóm**. Lúc đó công thức vẫn chính xác. Phải xét **tập mọi nghiệm đồng tối ưu**, không chỉ count được DP chọn trả về.
+Notably, **DP may return a solution with count>K due to tie-breaking**, while **another tied penalized optimum has exact K groups**. In that case the formula remains exact. One must consider the **set of all tied optimal solutions**, not just the single count DP happened to return.
 
-Nếu không có λ làm k=K đạt minimum của f(k)+λk, công thức thu hồi **có độ chênh đối ngẫu** và có thể sai.
+If no λ makes k=K achieve the minimum of f(k)+λk, the recovery formula **has a duality gap** and can be wrong.
 
-## 6. Tính lồi rời rạc là một điều kiện đủ quan trọng
+## 6. Discrete convexity is an important sufficient condition
 
-Với bài tối thiểu hóa, đặt giá trị tối ưu đúng k là f(k). Khi tất cả số nhóm k=1..n đều khả thi, một điều kiện đủ phổ biến là f có **tính lồi rời rạc (discrete convexity)**:
+For minimization, let the exact-k optimal value be f(k). When all group counts k=1..n are feasible, a common sufficient condition is **discrete convexity** of f:
 
 **f(k−1)+f(k+1) ≥ 2f(k)**,
 
-tương đương:
+equivalently:
 
 **f(k−1)−f(k) ≥ f(k)−f(k+1)**.
 
-Nếu thêm nhiều nhóm giúp giảm chi phí, điều kiện này nói **lợi ích của mỗi nhóm bổ sung không tăng** khi số nhóm đã có tăng lên.
+If adding groups reduces cost, this condition says the **marginal benefit of each additional group is nonincreasing** as group count grows.
 
-Với k nằm giữa miền khả thi, chọn hệ số phạt trong khoảng:
+For k strictly inside the feasible range, pick penalty in the interval:
 
 **f(k)−f(k+1) ≤ λ ≤ f(k−1)−f(k)**.
 
-Khi f lồi rời rạc, khoảng này không rỗng và k là một minimizer của **f(t)+λt** trên mọi t khả thi, dù có thể hòa với các t khác. Do đó:
+When f is discretely convex, this interval is nonempty and k minimizes **f(t)+λt** over all feasible t, even if tied with other t. Therefore:
 
-**F(λ)=f(k)+λk**, suy ra công thức thu hồi đúng.
+**F(λ)=f(k)+λk**, making the recovery formula exact.
 
-Nếu chi phí nguyên, f(k) nguyên, các cận sai phân nguyên; có thể chọn **λ nguyên**. Nếu chi phí thực, điểm hỗ trợ có thể là số thực không nguyên.
+If costs are integers, f(k) are integers, and the difference bounds are integers; an **integer λ** can be chosen. If costs are real, supporting points may be non-integer reals.
 
-**Điểm quan trọng:** count(λ) không tăng là một hệ quả tổng quát của tối ưu phạt, **không có nghĩa** f(k) đã lồi. Tính lồi/được hỗ trợ phải được chứng minh từ tính chất riêng của bài toán.
+**Key point:** nonincreasing count(λ) is a general consequence of penalized optimization, and **does not mean** f(k) is convex. Convexity/supportability must be proven from the specific problem's properties.
 
-### Đường thẳng hỗ trợ
+### Supporting lines
 
-Mỗi số nhóm k tạo một đường thẳng theo λ:
+Each group count k defines a line in λ:
 
 **Lₖ(λ)=f(k)+kλ**.
 
-Khi ấy **F(λ)=minₖ Lₖ(λ)** là **bao dưới** của các đường thẳng. Một k được hỗ trợ khi đường của nó chạm bao dưới ở một λ nào đó.
+Then **F(λ)=minₖ Lₖ(λ)** is the **lower envelope** of those lines. A value k is supported when its line touches the lower envelope at some λ.
 
-Nếu điểm (K,f(K)) nằm **trên** bao dưới phù hợp, công thức F−λK có thể khôi phục giá trị đúng. Nếu nằm **cao hơn**, không λ nào chọn được count=K là tối ưu phạt, và chỉ thu được cận dưới.
+If point (K,f(K)) lies **on** the proper lower envelope, F−λK recovers the exact value. If it lies **strictly above**, no λ makes count=K penalized-optimal, yielding only a lower bound.
 
-Đây là liên hệ giữa WQS, nới lỏng Lagrange và **hình học của hàm giá trị theo số lựa chọn**.
+This connects WQS, Lagrangian relaxation, and the **geometry of the value function with respect to choice count**.
 
-## 7. Ví dụ có chứng minh hỗ trợ: chia n phần tử thành K đoạn liên tiếp
+## 7. Example with proven support: partitioning n elements into K contiguous segments
 
-Có n phần tử trên một dãy. Cần chia thành **K đoạn liên tiếp không rỗng**, không bỏ sót phần tử, mỗi đoạn có độ dài nguyên d>0. Chi phí đoạn dài d là:
+There are n elements in a sequence. Partition into **K nonempty contiguous segments**, skipping no elements, each segment having integer length d>0. A segment of length d costs:
 
 **cost(d)=d²**.
 
-Tổng chi phí của một cách chia là **∑ dᵢ²**, trong đó ∑dᵢ=n và số đoạn là K.
+Total cost of a partition is **∑ dᵢ²**, where ∑dᵢ=n and segment count is K.
 
-Ví dụ n=8,K=3:
-
-~~~text
-Chia theo do dai: 3, 3, 2
-Tong chi phi:  9 + 9 + 4 = 22
-~~~
-
-Ví dụ n=8,K=5:
+Example n=8,K=3:
 
 ~~~text
-Chia theo do dai: 2, 2, 2, 1, 1
-Tong chi phi:  4 + 4 + 4 + 1 + 1 = 14
+Partition by lengths: 3, 3, 2
+Total cost:           9 + 9 + 4 = 22
 ~~~
 
-Đây là mô hình minh họa có công thức đáp án đóng, nhằm **kiểm chứng kỹ thuật tìm hệ số phạt**. Trong bài thực tế, chi phí đoạn có thể phụ thuộc dữ liệu trong đoạn và công thức đơn giản như dưới đây không còn tồn tại.
+Example n=8,K=5:
 
-### 7.1. Chứng minh các đoạn phải cân bằng
+~~~text
+Partition by lengths: 2, 2, 2, 1, 1
+Total cost:           4 + 4 + 4 + 1 + 1 = 14
+~~~
 
-Nếu có hai đoạn dài a,b với a≥b+2, chuyển một phần tử từ đoạn dài sang đoạn ngắn sẽ làm thay đổi tổng chi phí:
+This is an illustrative model with a closed-form answer, intended to **verify the penalty-search technique**. In real problems, segment cost may depend on input values inside the segment so a simple closed formula below no longer exists.
+
+### 7.1. Proof that segments must be balanced
+
+If two segments have lengths a,b with a≥b+2, moving one element from the longer segment to the shorter changes total cost by:
 
 **(a−1)²+(b+1)²−a²−b²=−2(a−b)+2<0**.
 
-Vậy một phương án có hai đoạn lệch nhau từ 2 trở lên **không thể tối ưu**. Các đoạn của phương án tối ưu có độ dài khác nhau nhiều nhất 1.
+Thus a plan with two segments differing by 2 or more **cannot be optimal**. Optimal segment lengths differ by at most 1.
 
-Đặt:
+Set:
 
-**q=floor(n/K)** và **r=n mod K**.
+**q=floor(n/K)** and **r=n mod K**.
 
-Khi đó có K−r đoạn dài q và r đoạn dài q+1. Giá trị tối ưu:
+Then there are K−r segments of length q and r segments of length q+1. Optimal value:
 
 **f(K)=(K−r)q² + r(q+1)²**.
 
-Công thức này được dùng làm **chuẩn tham chiếu độc lập** khi kiểm thử code WQS và exact-K DP.
+This formula serves as an **independent reference** when testing WQS code and exact-K DP.
 
-Trong mô hình bình phương độ dài, có thể kiểm tra từ công thức cân bằng rằng các sai phân **f(k)−f(k+1)** không tăng theo k; vì thế **f lồi rời rạc**. Do đó mọi K giữa 1 và n được hỗ trợ, và công thức WQS trả **đúng giá trị** f(K).
+In the squared-length model, one can check from the balanced formula that differences **f(k)−f(k+1)** are nonincreasing in k; hence **f is discretely convex**. Therefore every K between 1 and n is supported, and WQS returns the **exact value** f(K).
 
-### 7.2. DP đúng K thông thường
+### 7.2. Standard exact-K DP
 
-Đặt:
+Let:
 
-**exact[g][i] = chi phí nhỏ nhất khi chia i phần tử đầu thành đúng g đoạn không rỗng**.
+**exact[g][i] = minimum cost to partition the first i elements into exact g nonempty segments**.
 
-Cơ sở:
+Base cases:
 
 - exact[0][0]=0.
-- Những trạng thái chưa hợp lệ bằng +∞.
+- Invalid states equal +∞.
 
-Công thức khi g≥1, i≥g:
+Formula for g≥1, i≥g:
 
 **exact[g][i]=min_{g−1≤j<i} (exact[g−1][j]+(i−j)²)**.
 
-Đoạn cuối là [j,i), có độ dài i−j. Phần trước phải chia thành đúng g−1 đoạn.
+The last segment is [j,i), of length i−j. The prefix must split into exact g−1 segments.
 
-Bản trực tiếp:
+Direct version:
 
-- O(Kn) trạng thái.
-- O(n) ứng viên j cho mỗi trạng thái.
-- **O(Kn²)** thời gian, **O(Kn)** bộ nhớ.
+- O(Kn) states.
+- O(n) candidates j per state.
+- **O(Kn²)** time, **O(Kn)** memory.
 
-Đây là một lời giải đúng độc lập với kỹ thuật phạt, hữu ích để kiểm tra và khi f không được hỗ trợ.
+This is a correct solution independent of penalty techniques, useful for verification and when f is unsupported.
 
-### 7.3. DP phạt chỉ còn một chiều
+### 7.3. Penalized DP reduced to one dimension
 
-Đặt best[i] là tổng chi phí phạt nhỏ nhất để chia **i phần tử** thành một số đoạn bất kỳ.
+Let `best[i]` be the minimum total penalized cost to partition **i elements** into any number of segments.
 
 **best[0]=0**, count[0]=0.
 
-Với i≥1:
+For i≥1:
 
 **best[i]=min_{0≤j<i} [best[j]+(i−j)²+λ]**.
 
-Mỗi chuyển chọn đoạn cuối [j,i) nên tăng count thêm 1. Với quy tắc MORE, nếu các ứng viên có chi phí bằng nhau, chọn ứng viên có **count lớn hơn**.
+Each transition picks last segment [j,i), incrementing count by 1. Under MORE, if candidates tie in cost, pick the candidate with **larger count**.
 
-Mỗi lần evaluate(λ):
+Each call `evaluate(λ)`:
 
-- Thời gian **O(n²)**.
-- Bộ nhớ **O(n)**.
-- Trả **(F(λ),count(λ))**.
+- Time **O(n²)**.
+- Space **O(n)**.
+- Returns **(F(λ),count(λ))**.
 
-Chạy O(log B) lần với miền phạt có kích thước B sẽ tốn **O(n² log B)** với bản minh họa. Nếu có kỹ thuật tối ưu DP theo đường thẳng/convex hull trick, chi phí mỗi lần có thể giảm sâu hơn.
+Running O(log B) times over a penalty range of size B takes **O(n² log B)** in the demo. With linear/convex-hull-trick DP optimization, each evaluation can be reduced further.
 
-## 8. Ví dụ quan trọng: count có thể nhảy qua K mà vẫn thu hồi đúng
+## 8. Crucial example: count can jump past K and still recover accurately
 
-Với n=8, các giá trị f(k) là:
+For n=8, the values f(k) are:
 
-| k | f(k) | Các đoạn tối ưu |
+| k | f(k) | Optimal segments |
 | ---: | ---: | --- |
 | 1 | 64 | [8] |
 | 2 | 32 | [4,4] |
@@ -339,7 +339,7 @@ Với n=8, các giá trị f(k) là:
 | 7 | 10 | [2,1,1,1,1,1,1] |
 | 8 | 8 | [1,1,1,1,1,1,1,1] |
 
-Xét **λ=2**:
+Consider **λ=2**:
 
 ~~~text
 k=4: f(4)+2*4 = 16+8  = 24
@@ -349,42 +349,42 @@ k=7: f(7)+2*7 = 10+14 = 24
 k=8: f(8)+2*8 = 8+16  = 24
 ~~~
 
-Do đó **F(2)=24**. Có nhiều số nhóm cùng tối ưu, nhưng quy tắc MORE sẽ trả **count(2)=8**.
+Hence **F(2)=24**. Many group counts tie as optimal, and MORE returns **count(2)=8**.
 
-Ta đang muốn K=5, vậy count đã chọn **không bằng K**. Tuy nhiên, k=5 cũng thuộc nhóm các nghiệm phạt đồng tối ưu (do tính lồi), nên:
+We wanted K=5, so the chosen count **does not equal K**. Nevertheless, k=5 also belongs to the tied penalized-optimal solutions (by convexity), so:
 
 **f(5)=F(2)−2×5=24−10=14**.
 
-Tại **λ=3**, nghiệm dùng k=4 nhóm trở thành tốt hơn:
+At **λ=3**, the plan using k=4 groups becomes strictly better:
 
 - k=4: 16+3×4=28.
 - k=5: 14+3×5=29.
 - k=8: 8+3×8=32.
 
-Vì vậy λ=2 là **hệ số phạt nguyên lớn nhất với count(λ)≥5** theo MORE. Count có thể nhảy từ **8 xuống 4** mà không trả 5,6,7 trong các nghiệm được DP chọn, nhưng **giá trị đúng K=5 vẫn thu hồi được**.
+Thus λ=2 is the **largest integer penalty with count(λ)≥5** under MORE. Count can jump from **8 down to 4** without DP ever returning 5,6,7, yet the **exact-K=5 value is still recovered**.
 
-Một trường hợp khác:
+Another case:
 
-**n=8,K=3,λ=10**: k=2 và k=3 cùng có chi phí phạt **52**. MORE trả k=3, nên f(3)=52−10×3=22.
+**n=8,K=3,λ=10**: k=2 and k=3 tie at penalized cost **52**. MORE returns k=3, so f(3)=52−10×3=22.
 
-**n=7,K=3,λ=8**: F(8)=41, count=3 và f(3)=41−8×3=17.
+**n=7,K=3,λ=8**: F(8)=41, count=3, and f(3)=41−8×3=17.
 
-**Không bắt buộc count được trả về phải bằng K**, nhưng bắt buộc có chứng minh rằng **k=K được hỗ trợ** trước khi dùng công thức thu hồi.
+**The returned count need not equal K**, yet a proof that **k=K is supported** is mandatory before applying the recovery formula.
 
-## 9. Binary search hệ số phạt với quy tắc MORE
+## 9. Binary searching the penalty with the MORE rule
 
-Ta sử dụng bài **minimize cost+λcount**, phá hòa theo **nhiều nhóm hơn**. Khi λ tăng, count không tăng. Đặt:
+We use **minimize cost+λcount**, breaking ties by **more groups**. As λ increases, count is nonincreasing. Set:
 
 **good(λ) = [count(λ)≥K]**.
 
-Tìm **λ nguyên lớn nhất còn good**.
+Find the **largest integer λ still good**.
 
 ~~~text
-lo = he_so_nho_nhat_chac_chan_good
-hi = can_tren_du_de_bao_phu_diem_chuyen
+lo = smallest_penalty_definitely_good
+hi = upper_bound_large_enough_to_cover_transition
 
 while lo < hi:
-    mid = lo + (hi-lo+1)/2   // chia nguyen, lam tron len
+    mid = lo + (hi-lo+1)/2   // integer division, round up
 
     state = evaluate(mid)
 
@@ -398,36 +398,36 @@ state = evaluate(lambda)
 answer = state.penalizedCost - lambda*K
 ~~~
 
-### Vì sao phải làm tròn mid lên?
+### Why must mid round up?
 
-Nếu lo+1=hi và lấy mid=(lo+hi)/2 làm tròn xuống, ta được mid=lo. Khi good(mid) đúng và cập nhật lo=mid, lo không tăng, tạo **vòng lặp vô hạn**. Công thức làm tròn lên bảo đảm luôn kiểm tra hi khi chỉ còn hai giá trị.
+If lo+1=hi and mid=(lo+hi)/2 rounds down, we get mid=lo. When good(mid) is true and lo=mid updates, lo never advances, causing an **infinite loop**. Rounding up guarantees hi is checked when two values remain.
 
-### Chọn cận trong ví dụ bình phương độ dài
+### Choosing bounds in the squared-length example
 
-Với n>0 và 1≤K≤n:
+For n>0 and 1≤K≤n:
 
-- **λ=0**: n đoạn dài 1 là tối ưu, nên count(0)=n≥K.
-- **λ=n²**: một đoạn là tối ưu hoặc không kém mọi cách chia nhiều đoạn; với chi phí bình phương dương của ví dụ, cách dùng một đoạn chiếm ưu thế cho n≥2. Với K=1, mọi count≥1 nên điều kiện good đúng trên toàn miền — trả hi vẫn hợp lệ.
+- **λ=0**: n segments of length 1 are optimal, so count(0)=n≥K.
+- **λ=n²**: one segment is optimal or no worse than any multi-segment partition; with the positive squared cost of this example, the single-segment plan dominates for n≥2. For K=1, every count≥1 so `good` holds everywhere — returning hi remains valid.
 
-Vì vậy có thể tìm trong **[0,n²]**. Đây là cận **được chứng minh riêng cho ví dụ** chứ không phải cận chung của Aliens trick.
+Thus we can search within **[0,n²]**. These bounds are **proven specifically for this example**, not universal bounds for Aliens trick.
 
-Với bài tổng quát, phải tìm cận dựa trên giới hạn chi phí hoặc mở rộng dần miền thử một cách an toàn. Có những bài cần **λ âm** mới khuyến khích đủ nhiều nhóm. Không tự gán [0,10⁹] rồi coi đó là định lý.
+In general problems, derive bounds from cost limits or expand the search range safely. Some problems need **negative λ** to encourage enough groups. Do not hardcode [0,10⁹] and treat it as a theorem.
 
-### Trường hợp λ nguyên và thực
+### Integer vs real λ
 
-Nếu f(k) là các số nguyên và lồi rời rạc, khoảng hỗ trợ có các cận nguyên nên tồn tại λ nguyên thích hợp. Nếu chi phí có phần thập phân, λ hỗ trợ có thể không nguyên; dùng binary search nguyên rồi tuyên bố chính xác là không hợp lệ.
+If f(k) are integers and discretely convex, the supporting interval has integer endpoints so an integer λ exists. If costs have fractional parts, supporting λ may be non-integer; running integer binary search and claiming exactness is invalid.
 
-Với số thực, phép so sánh khi hòa và việc trừ λK có thể có sai số. Ưu tiên phép toán số nguyên hoặc hữu tỉ khi bài cho phép.
+With floating point, tie comparisons and subtracting λK suffer rounding error. Prefer integer or rational arithmetic whenever the problem permits.
 
-## 10. Java 17+: chương trình chạy độc lập
+## 10. Java 17+: standalone runnable program
 
-Chương trình dưới đây cài ba cách giải **độc lập để đối chiếu**:
+The program below implements three **independent solutions for cross-checking**:
 
-1. **WQS penalty search**: DP phạt một chiều, binary search hệ số nguyên, phá hòa theo MORE.
-2. **Exact-K DP**: bảng dp[g][i] trực tiếp, làm chuẩn tham chiếu.
-3. **Công thức chia cân bằng**: tính f(K) từ độ dài q và q+1.
+1. **WQS penalty search**: 1D penalized DP, integer binary search, MORE tie-breaking.
+2. **Exact-K DP**: direct `dp[g][i]` table, serving as reference.
+3. **Balanced-partition formula**: computes f(K) from lengths q and q+1.
 
-Mã hỗ trợ n=0,K=0 như trường hợp rỗng riêng; với n>0 yêu cầu 1≤K≤n. Giới hạn n≤2000 chỉ để bản Java minh họa tránh dùng quá nhiều thời gian/bộ nhớ với DP O(n²log n) và exact-K O(Kn²), không phải điều kiện toán học của WQS.
+The code handles n=0,K=0 as a separate empty case; for n>0 requires 1≤K≤n. The limit n≤2000 simply keeps the Java demo from taking excessive time/memory with O(n²log n) DP and exact-K O(Kn²), not a mathematical limitation of WQS.
 
 ~~~java
 import java.util.Arrays;
@@ -585,14 +585,14 @@ public class PenaltySearchDpDemo {
 }
 ~~~
 
-Lưu đúng tên **PenaltySearchDpDemo.java**, biên dịch và chạy bằng **JDK 17 trở lên**:
+Save with exact name **PenaltySearchDpDemo.java**, compile and run with **JDK 17 or higher**:
 
 ~~~bash
 javac PenaltySearchDpDemo.java
 java PenaltySearchDpDemo
 ~~~
 
-Đầu ra dự kiến chính xác:
+Exact expected output:
 
 ~~~text
 n=8, k=5: Answer[minimumCost=14, penalty=2, relaxedCost=24, relaxedGroups=8] | exactDP=14 | formula=14
@@ -603,219 +603,219 @@ n=1, k=1: Answer[minimumCost=1, penalty=1, relaxedCost=2, relaxedGroups=1] | exa
 n=0, k=0: Answer[minimumCost=0, penalty=0, relaxedCost=0, relaxedGroups=0] | exactDP=0 | formula=0
 ~~~
 
-### Giải thích các thành phần
+### Explanation of components
 
-**State** giữ penalizedCost và groups. Khi chuyển từ j đến i, thêm đoạn [j,i) có chi phí **(i−j)²** và phí **λ**. Candidate sử dụng thêm một nhóm. Nếu chi phí phạt bằng nhau, chọn **candidateGroups lớn hơn**.
+**State** holds `penalizedCost` and `groups`. Transitioning from j to i adds segment [j,i) costing **(i−j)²** plus **λ**. The candidate uses one more group. On equal penalized cost, pick **larger candidateGroups**.
 
-**evaluate** không có chiều K; mỗi hệ số phạt tạo một DP O(n²), rồi trả cả giá trị và số đoạn. Cần giữ quy tắc phá hòa trong mọi lần thử λ, không chỉ lần cuối.
+**evaluate** has no K dimension; each penalty runs an O(n²) DP, returning both cost and segment count. The tie-breaking rule must be maintained on every trial of λ, not just the last one.
 
-**solveWqs** tìm λ lớn nhất còn groups≥K bằng mid làm tròn lên. Sau khi tìm, nó tính lại evaluate(λ), rồi lấy **penalizedCost−λK**, không phải penalizedCost−λ×groups được DP trả về.
+**solveWqs** finds the largest λ with groups≥K via rounding-up mid. Once found, it re-evaluates `evaluate(λ)`, then computes **penalizedCost−λK**, not `penalizedCost−λ×groups` returned by DP.
 
-**solveExactDp** có chiều K rõ ràng. Nó không phụ thuộc vào kết quả tìm kiếm phạt, nên có thể dùng làm chuẩn kiểm chứng khi n nhỏ.
+**solveExactDp** has an explicit K dimension. It does not depend on penalty search, making it suitable as a verification oracle for small n.
 
-**balancedFormula** dùng định lý các độ dài tối ưu khác nhau không quá 1; đây là cách kiểm tra thứ ba, độc lập cả hai DP.
+**balancedFormula** uses the theorem that optimal lengths differ by at most 1; this is a third check, independent of both DPs.
 
-Trường hợp **n=8,K=5** cố tình có **relaxedGroups=8**, nhằm nhấn mạnh rằng công thức lấy giá trị vẫn đúng trong ví dụ được hỗ trợ, mặc dù cấu trúc nghiệm phạt được chọn chưa có đúng K đoạn.
+The case **n=8,K=5** intentionally shows **relaxedGroups=8**, emphasizing that value recovery remains exact in a supported example even when the chosen penalized plan does not use exact K segments.
 
-## 11. Có thể tối ưu mỗi lần chạy DP phạt bằng CHT
+## 11. Each penalized DP run can be optimized with CHT
 
-Với chi phí đoạn bình phương:
+With squared segment cost:
 
 **dp[i] = min_{j<i} [dp[j]+(i−j)²+λ]**.
 
-Khai triển:
+Expand:
 
 **(i−j)² = i²−2ij+j²**.
 
-Do đó:
+Hence:
 
 **dp[i] = i²+λ + min_{j<i} [(−2j)×i + dp[j]+j²]**.
 
-Với mỗi j đã hoàn thành, xem:
+For each finished j, view:
 
-- **Hệ số góc mⱼ=−2j**.
-- **Hệ số tự do bⱼ=dp[j]+j²**.
-- Truy vấn giá trị đường thẳng **mⱼ×i+bⱼ** tại x=i.
+- **Slope mⱼ=−2j**.
+- **Intercept bⱼ=dp[j]+j²**.
+- Query line value **mⱼ×i+bⱼ** at x=i.
 
-Khi j tăng, hệ số góc giảm; khi i tăng, tọa độ truy vấn tăng. Với cấu trúc **Convex Hull Trick (CHT)** thích hợp, có thể tối ưu truy vấn minimum bằng hull và con trỏ đơn điệu trong một số mô hình, giảm chi phí mỗi lần evaluate về **O(n) khấu hao**.
+As j increases, slopes decrease; as i increases, query coordinates increase. With a suitable **Convex Hull Trick (CHT)** structure, min queries can be optimized using a hull and monotonic pointer in certain models, lowering each `evaluate` to **O(n) amortized**.
 
-Tuy nhiên, bài WQS cần cả **giá trị minimum lẫn count theo tie-breaker**. Nếu hull chỉ giữ một đường thẳng có giá trị tốt nhất nhưng bỏ mất các đường **hòa giá trị** tạo count lớn hơn, giá trị F(λ) vẫn có thể đúng trong khi count(λ) sai, làm hỏng binary search.
+However, WQS requires both the **minimum value and the tie-broken count**. If the hull keeps one optimal-value line while dropping **tied-value** lines that produce larger counts, F(λ) may stay correct while count(λ) breaks, ruining binary search.
 
-Khi cài CHT:
+When implementing CHT:
 
-1. Đường thẳng phải mang thông tin count của trạng thái nguồn.
-2. Phép so sánh tại giao điểm phải ưu tiên chi phí nhỏ trước, rồi count lớn.
-3. Quy tắc loại đường thẳng khỏi hull không được làm mất ứng viên cần thiết ở các điểm hòa.
-4. Tránh lỗi chia số nguyên khi tính giao điểm và nguy cơ tràn tích chéo.
+1. Each line must carry the source state's `count`.
+2. Intersection comparisons must prioritize smaller cost first, then larger count.
+3. Line-elimination rules must not drop candidates needed at tie points.
+4. Avoid integer-division intersection errors and cross-multiplication overflow.
 
-Nếu evaluate giảm xuống O(n) và miền phạt có B giá trị nguyên, tổng thời gian có thể là **O(n log B)**. Nhưng hiệu năng chỉ là một nửa vấn đề: tính đúng của count và tính hỗ trợ của f(K) vẫn phải được chứng minh.
+If `evaluate` drops to O(n) over a penalty range of B integer values, total time can reach **O(n log B)**. Yet performance is only half the story: correctness of `count` and supportability of f(K) must still be proven.
 
-## 12. Phản ví dụ: đơn điệu chưa đủ để thu hồi đúng K
+## 12. Counterexample: monotonicity alone is not enough for exact-K recovery
 
-Xét bài chia 3 phần tử thành đoạn liên tiếp với chi phí nhân tạo:
+Consider partitioning 3 elements into contiguous segments with artificial costs:
 
-- Đoạn độ dài 1: chi phí **0**.
-- Đoạn độ dài 2: chi phí **10**.
-- Đoạn độ dài 3: chi phí **0**.
+- Segment of length 1: cost **0**.
+- Segment of length 2: cost **10**.
+- Segment of length 3: cost **0**.
 
-Khi đó:
+Then:
 
-| K | Một cách chia | f(K) |
+| K | A partition | f(K) |
 | ---: | --- | ---: |
 | 1 | [3] | 0 |
-| 2 | [1,2] hoặc [2,1] | 10 |
+| 2 | [1,2] or [2,1] | 10 |
 | 3 | [1,1,1] | 0 |
 
-Ta muốn **đúng K=2**, đáp án thật là **10**.
+We want **exact K=2**; true answer is **10**.
 
-Hàm đã phạt:
+Penalized function:
 
 **F(λ)=min(λ, 10+2λ, 3λ)**.
 
-- Nếu λ>0: một đoạn có giá trị λ và tối ưu.
-- Nếu λ<0: ba đoạn có giá trị 3λ và tối ưu.
-- Nếu λ=0: k=1 và k=3 cùng có giá trị 0, quy tắc MORE chọn k=3.
+- If λ>0: one segment costs λ and is optimal.
+- If λ<0: three segments cost 3λ and are optimal.
+- If λ=0: k=1 and k=3 tie at 0; MORE chooses k=3.
 
-Count tối ưu là:
+Optimal count is:
 
 ~~~text
-lambda am:   count=3
-lambda = 0:  count=3 (tie MORE)
-lambda duong: count=1
+negative lambda: count=3
+lambda = 0:      count=3 (MORE tie)
+positive lambda: count=1
 ~~~
 
-Hàm count vẫn **không tăng** theo λ. Nhưng **không có λ nào khiến k=2 tối ưu**, vì chi phí của k=2 luôn cao hơn một trong k=1 và k=3.
+Count remains **nonincreasing** in λ. Yet **no λ makes k=2 optimal**, because k=2's cost is always worse than one of k=1 and k=3.
 
-Tìm λ nguyên lớn nhất với count≥2 cho kết quả λ=0; F(0)=0; biểu thức thu hồi:
+Finding the largest integer λ with count≥2 gives λ=0; F(0)=0; recovery expression:
 
 **F(0)−0×2=0**,
 
-trong khi **f(2)=10**. Công thức chỉ tạo **cận dưới 0**, không phải giá trị đúng.
+whereas **f(2)=10**. The formula yields only **lower bound 0**, not the exact value.
 
-Lý do là **f không lồi rời rạc**:
+The reason is **f is not discretely convex**:
 
 **f(1)+f(3)=0 < 2f(2)=20**.
 
-Điểm k=2 không nằm trên bao dưới có thể được một đường thẳng phạt hỗ trợ.
+Point k=2 does not lie on a lower envelope supportable by any penalty line.
 
-**So sánh hai hiện tượng:**
+**Compare the two phenomena:**
 
-- n=8,K=5 với chi phí bình phương: count có thể nhảy qua K nhưng **giá trị vẫn đúng** vì K được hỗ trợ.
-- Ví dụ chi phí [0,10,0]: count nhảy qua K và **giá trị sai** vì K không được hỗ trợ.
+- n=8,K=5 with squared cost: count jumps past K yet **the value is still exact** because K is supported.
+- Cost example [0,10,0]: count jumps past K and **the value is wrong** because K is not supported.
 
-Không thể dựa vào số lượng có nhảy qua K hay không để quyết định tính đúng; phải xem **cấu trúc hàm f(k)**.
+One cannot judge correctness by whether count jumps past K; one must examine the **structure of function f(k)**.
 
-## 13. Bài toán cực đại và dấu hệ số phạt
+## 13. Maximization problems and penalty sign
 
-Nếu bài gốc cần **tối đa hóa lợi nhuận** reward(x) với đúng K nhóm, có thể đặt:
+If the original problem requires **maximizing profit** `reward(x)` with exact K groups, define:
 
 **G(λ)=max_x [reward(x)−λ×cnt(x)]**.
 
-Tăng λ vẫn phạt việc dùng nhiều nhóm, nên count tối ưu cũng không tăng theo λ.
+Increasing λ still penalizes using more groups, so optimal count remains nonincreasing in λ.
 
-Với bất kỳ nghiệm đúng K:
+For any exact-K solution:
 
 **G(λ)≥reward(x)−λK**,
 
-suy ra nếu g(K) là reward cực đại đúng K:
+so if g(K) is exact-K maximum reward:
 
 **g(K)≤G(λ)+λK**.
 
-Lúc này G(λ)+λK là một **cận trên**, trong khi F(λ)−λK ở bài cực tiểu là **cận dưới**. Dấu bằng cần điều kiện hỗ trợ tương ứng, thường liên quan đến **tính lõm rời rạc** của g(k).
+Here G(λ)+λK is an **upper bound**, whereas F(λ)−λK in minimization is a **lower bound**. Equality requires the corresponding supporting condition, typically related to **discrete concavity** of g(k).
 
-| Mục tiêu | Bài đã phạt | Count khi λ tăng | Giá trị dùng để kiểm tra |
+| Objective | Penalized problem | Count as λ increases | Recovery check value |
 | --- | --- | --- | --- |
-| Min cost đúng K | min(cost+λcount) | Không tăng | F(λ)−λK, cận dưới |
-| Max reward đúng K | max(reward−λcount) | Không tăng | G(λ)+λK, cận trên |
+| Min cost exact K | min(cost+λcount) | Nonincreasing | F(λ)−λK, lower bound |
+| Max reward exact K | max(reward−λcount) | Nonincreasing | G(λ)+λK, upper bound |
 
-Không sao chép dấu cộng/trừ từ minimization sang maximization mà không xác định lại **hàm mục tiêu và chiều bất đẳng thức**.
+Never copy plus/minus signs from minimization to maximization without redefining the **objective function and inequality direction**.
 
-## 14. Thu hồi giá trị khác phục hồi phương án
+## 14. Recovering optimal value vs reconstructing an exact-K plan
 
-WQS thường trả **giá trị tối ưu** trong bài đúng K, nhưng một nghiệm được DP phạt chọn có thể dùng **khác K nhóm**.
+WQS typically returns the **optimal value** for exact K, yet the plan picked by penalized DP may use **other than K groups**.
 
-Chẳng hạn n=8,K=5, λ=2, DP MORE chọn **8 đoạn đơn vị**, nhưng giá trị bài đúng K là **14**. Để **in một cách chia 5 đoạn** trong mô hình đặc biệt, dùng các độ dài cân bằng:
+For instance, n=8,K=5, λ=2, MORE DP picks **8 unit segments**, whereas the exact-K value is **14**. To **print a 5-segment partition** in this special model, use balanced lengths:
 
 ~~~text
-Do dai: [2,2,2,1,1]
-Doan:   [0,2), [2,4), [4,6), [6,7), [7,8)
-Chi phi: 4+4+4+1+1 = 14
+Lengths:  [2,2,2,1,1]
+Segments: [0,2), [2,4), [4,6), [6,7), [7,8)
+Costs:    4+4+4+1+1 = 14
 ~~~
 
-Không thể lấy nguyên 8 đoạn của nghiệm phạt rồi tuyên bố đó là “lời giải đúng K”. Với bài khác, việc phục hồi có thể cần:
+One cannot simply take the 8 segments of the penalized solution and claim it is an "exact-K solution." For other problems, reconstruction may require:
 
-- Lưu bảng exact-K và truy vết khi giới hạn đủ nhỏ.
-- Thiết kế quy tắc xây dựng từ các nghiệm phạt đồng tối ưu, có chứng minh giữ nguyên tổng chi phí.
-- Dùng tính chất riêng của bài toán để dựng đúng K nhóm.
-- Giữ thêm thông tin tiền nhiệm/đường đi nếu có thể truy vết số nhóm mong muốn.
+- Storing an exact-K table and tracing back when bounds are small enough.
+- Designing a construction rule from tied penalized-optimal solutions, proven to preserve total cost.
+- Using problem-specific structure to build exact K groups.
+- Storing extra predecessor/path information if tracing back to the target group count is possible.
 
-**Có f(K) chưa đồng nghĩa có một phương án đạt f(K)**. Yêu cầu đầu ra của đề quyết định có cần thêm thuật toán truy vết hay không.
+**Having f(K) does not automatically give a plan achieving f(K)**. Problem output requirements determine whether an additional reconstruction algorithm is needed.
 
-## 15. Độ phức tạp, miền tìm kiếm và tràn số
+## 15. Complexity, search domain, and overflow
 
-| Cách làm với chi phí đoạn d² | Thời gian | Bộ nhớ |
+| Approach for segment cost d² | Time | Space |
 | --- | --- | --- |
-| DP đúng K trực tiếp | **O(Kn²)** | O(Kn) |
-| Mỗi lần evaluate(λ) bằng DP 1D | **O(n²)** | O(n) |
-| WQS + binary search trên B giá trị λ | **O(n² log B)** | O(n) |
-| WQS nếu evaluate được tối ưu O(n) | **O(n log B)** | Tùy cấu trúc |
-| Công thức cân bằng riêng cho d² | **O(1)** | O(1) |
+| Direct exact-K DP | **O(Kn²)** | O(Kn) |
+| Each `evaluate(λ)` via 1D DP | **O(n²)** | O(n) |
+| WQS + binary search over B values of λ | **O(n² log B)** | O(n) |
+| WQS if `evaluate` is optimized to O(n) | **O(n log B)** | Structure-dependent |
+| Specific balanced formula for d² | **O(1)** | O(1) |
 
-Chú ý: với ví dụ d² có công thức O(1), **WQS không phải phương pháp nhanh nhất**; mục đích của ví dụ là minh họa và kiểm chứng kỹ thuật. Lợi ích thật xuất hiện ở những bài mà f(K) không có công thức đóng, nhưng evaluate(λ) có thể giải nhanh hơn DP có thêm chiều K.
+Note: for the d² example with an O(1) formula, **WQS is not the fastest method**; the example's purpose is illustrating and verifying the technique. The real benefit appears in problems where f(K) lacks a closed form while `evaluate(λ)` runs faster than DP with an extra K dimension.
 
-### Chọn kiểu số
+### Choosing numeric types
 
-- Chi phí đoạn dài d là d², nên phải ép kiểu long **trước khi nhân** nếu d có thể lớn.
-- Tổng chi phí phạt có thêm **λ×count**, có thể vượt int.
-- Nếu dùng sentinel INF, không cộng vào INF khi trạng thái nguồn vô nghiệm.
-- Không dùng phép trừ hai long trong comparator nếu có nguy cơ tràn; dùng Long.compare.
-- Mã minh họa giới hạn n≤2000 nên các phép tính nằm an toàn trong long. Bài có chi phí rất lớn cần phân tích cận riêng.
+- Segment length d costs d², so cast to `long` **before squaring** if d can be large.
+- Penalized cost adds **λ×count**, which can exceed `int`.
+- If using sentinel INF, never add to INF when source state is unreachable.
+- Do not subtract two `long` values in a comparator if overflow is possible; use `Long.compare`.
+- The demo bounds n≤2000 so calculations stay safely in `long`. Problems with huge costs require separate bound analysis.
 
-### Chọn cận cho bài khác
+### Choosing bounds for other problems
 
-Không có một hằng số hi chuẩn áp dụng mọi đề. Cần xét cận tổng chi phí, số nhóm tối đa và dấu của λ. Nếu λ âm, tìm biên phải hỗ trợ cả hai phía trục số. Nếu sử dụng số thực, epsilon và tie-breaker phải được thiết kế dựa trên sai số, không làm theo cảm tính.
+No single constant `hi` fits all problems. Examine total cost bounds, maximum group count, and sign of λ. When λ can be negative, search bounds must cover both sides of zero. If using floating point, epsilon and tie-breaking must be engineered from error bounds rather than guesswork.
 
-## 16. Lỗi thường gặp
+## 16. Common mistakes
 
-1. **Tin count đơn điệu thì công thức thu hồi chắc đúng.** Thiếu điều kiện hỗ trợ của K.
-2. **Quên cộng λ đúng một lần khi thêm nhóm.** Count và phí bị lệch.
-3. **Đếm số điểm cắt thay vì số đoạn** nhưng vẫn trừ λ×K. K đoạn có K−1 điểm cắt nội bộ.
-4. **Chỉ lưu chi phí phạt, không lưu số nhóm.** Không thể binary search theo count.
-5. **Không có quy tắc hòa**, hoặc mỗi lần evaluate dùng quy tắc khác nhau.
-6. **Ưu tiên count trước cost**, làm DP không còn tối ưu hàm phạt.
-7. **Tìm biên sai phía** khi đổi MORE thành FEWER.
-8. **Mid làm tròn xuống** khi tìm true lớn nhất bằng lo=mid, gây lặp vô hạn.
-9. **Không chứng minh cận λ**; kết quả có thể chạm biên giả.
-10. **Mặc định λ phải không âm** dù bài có thể cần thưởng nhóm bằng λ âm.
-11. **Count nhảy qua K thì tuyên bố sai ngay**, bỏ qua trường hợp nhiều count đồng tối ưu.
-12. **Count nhảy qua K thì tuyên bố luôn đúng**, bỏ qua phản ví dụ không lồi.
-13. **Trừ phí theo count thực tế** thay vì theo K khi cần f(K).
-14. **Nhầm cận dưới và cận trên** giữa min và max.
-15. **Coi nghiệm phạt có count khác K là phương án đúng K**, dù giá trị thu hồi có thể đúng.
-16. **Quên K không khả thi**, như K>n với các đoạn bắt buộc không rỗng.
-17. **Đặt cost vô nghiệm bằng 0** thay vì INF/cờ hợp lệ.
-18. **Dùng int cho chi phí bình phương và λK**, gây tràn.
-19. **Tối ưu bằng CHT nhưng bỏ mất tie count** khi hai đường thẳng cùng giá trị.
-20. **Soạn một công thức WQS cho mọi bài** mà không phân tích cấu trúc hàm giá trị theo số nhóm.
+1. **Believing monotonic count guarantees exact recovery.** Missing the support condition for K.
+2. **Forgetting to add λ exact once per opened group.** Count and penalty go out of sync.
+3. **Counting split points instead of segments** while still subtracting λ×K. K segments have K−1 internal cuts.
+4. **Storing only penalized cost without group count.** Cannot binary search on count.
+5. **No tie-breaking rule**, or using different tie-breaking across `evaluate` calls.
+6. **Prioritizing count before cost**, so DP no longer optimizes the penalized objective.
+7. **Searching the wrong boundary** when switching MORE to FEWER.
+8. **Rounding mid down** when searching for largest true via `lo=mid`, causing an infinite loop.
+9. **Unproven λ bounds**; result may hit an artificial boundary.
+10. **Assuming λ must be nonnegative** even when the problem needs negative λ to reward groups.
+11. **Declaring WQS wrong whenever count skips K**, overlooking multiple tied optimal counts.
+12. **Declaring WQS always right whenever count skips K**, overlooking non-convex counterexamples.
+13. **Subtracting penalty using actual returned count** instead of K when recovering f(K).
+14. **Mixing up lower and upper bounds** between min and max.
+15. **Treating a penalized plan with count≠K as an exact-K partition**, even when the recovered value is right.
+16. **Forgetting infeasible K**, such as K>n with required nonempty segments.
+17. **Setting infeasible cost to 0** instead of INF/valid flag.
+18. **Using `int` for squared costs and λK**, causing overflow.
+19. **Optimizing with CHT while dropping tied counts** when two lines share the same value.
+20. **Copy-pasting one WQS template for every problem** without analyzing value-function structure in group count.
 
-## 17. Kiểm thử và đối chiếu bằng bài toán chậm
+## 17. Testing and cross-checking against the slow problem
 
-Đối với dữ liệu nhỏ, cách chắc chắn nhất để kiểm tra việc biến đổi và tìm λ là giữ một **bản exact-K DP chậm nhưng đúng**.
+For small inputs, the surest way to check the transformation and λ search is keeping a **slow but correct exact-K DP**.
 
-Với mỗi n nhỏ và mọi K khả thi:
+For each small n and every feasible K:
 
-1. Tính f(K) trực tiếp theo số nhóm.
-2. Tính kết quả WQS với MORE, so **F(λ)−λK** với f(K).
-3. So với **công thức cân bằng** nếu bài có công thức độc lập.
-4. Duyệt một khoảng λ để xác nhận **count(λ) không tăng**.
-5. Tại λ biên, kiểm tra count(λ)≥K và ở λ+1 count<K khi tồn tại điểm chuyển.
-6. Thử các trường hợp **n=0,K=0**, **n=1,K=1**, **K=1**, **K=n**.
-7. Thử điểm hòa kéo dài, đặc biệt n=8,K=5.
-8. Thử một f không lồi như [0,10,0] để tránh khẳng định dấu bằng khi chỉ có cận đối ngẫu.
+1. Compute f(K) directly by group count.
+2. Compute WQS with MORE, comparing **F(λ)−λK** against f(K).
+3. Compare against the **balanced formula** if the problem has an independent formula.
+4. Sweep a range of λ to confirm **count(λ) is nonincreasing**.
+5. At boundary λ, verify count(λ)≥K and at λ+1 count<K when a transition exists.
+6. Test edge cases **n=0,K=0**, **n=1,K=1**, **K=1**, **K=n**.
+7. Test long tie stretches, especially n=8,K=5.
+8. Test a non-convex f like [0,10,0] to avoid claiming equality when only a duality bound holds.
 
-Bảng kỳ vọng của chương trình Java:
+Expected table for the Java program:
 
-| n | K | λ biên | F(λ) | Count theo MORE | f(K) |
+| n | K | Boundary λ | F(λ) | Count under MORE | f(K) |
 | ---: | ---: | ---: | ---: | ---: | ---: |
 | 8 | 5 | 2 | 24 | 8 | 14 |
 | 8 | 3 | 10 | 52 | 3 | 22 |
@@ -824,58 +824,58 @@ Bảng kỳ vọng của chương trình Java:
 | 1 | 1 | 1 | 2 | 1 | 1 |
 | 0 | 0 | 0 | 0 | 0 | 0 |
 
-Một bài kiểm thử chỉ xác minh **giá trị F(λ)** mà không xác minh **count(λ)** có thể bỏ sót lỗi tie-breaking. Cũng vậy, kiểm thử thấy count đơn điệu không chứng minh được **độ lồi của f(K)** trong bài tổng quát.
+A test verifying only **F(λ)** without verifying **count(λ)** can miss tie-breaking bugs. Likewise, observing monotonic count in tests does not prove **convexity of f(K)** in general problems.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-**Câu 1.** Trong bài tối thiểu hóa cost+λcount, khi λ tăng, count của nghiệm tối ưu biến đổi theo chiều nào?  
-**Đáp án:** **Không tăng**. Chứng minh bằng hai bất đẳng thức tối ưu tại λ₁<λ₂.
+**Q1.** In minimizing cost+λcount, as λ increases, how does the optimal solution's count behave?  
+**Answer:** **Nonincreasing**. Proven using the two optimality inequalities at λ₁<λ₂.
 
-**Câu 2.** Vì sao DP phạt phải trả cặp (cost,count) thay vì chỉ cost?  
-**Đáp án:** Vì binary search cần kiểm tra số nhóm đang dùng để biết λ còn thuộc miền count≥K hay không.
+**Q2.** Why must penalized DP return a pair (cost,count) rather than just cost?  
+**Answer:** Because binary search needs the group count used to know whether λ still lies in the count≥K region.
 
-**Câu 3.** Khi hai nghiệm có cùng chi phí phạt nhưng dùng 4 và 8 nhóm, quy tắc MORE chọn nghiệm nào?  
-**Đáp án:** Nghiệm **8 nhóm**.
+**Q3.** When two solutions tie in penalized cost using 4 and 8 groups, which does MORE pick?  
+**Answer:** The **8-group** solution.
 
-**Câu 4.** Với minimization, F(λ)−λK là cận dưới hay trên của f(K)?  
-**Đáp án:** **Cận dưới**, vì F(λ)≤f(K)+λK.
+**Q4.** For minimization, is F(λ)−λK a lower or upper bound on f(K)?  
+**Answer:** **Lower bound**, because F(λ)≤f(K)+λK.
 
-**Câu 5.** Với n=8,K=5, tại λ=2 có F=24, count được chọn 8. Giá trị f(5) là gì?  
-**Đáp án:** **14**, bằng 24−2×5; hợp lệ vì k=5 được hỗ trợ.
+**Q5.** With n=8,K=5, at λ=2 we have F=24 and chosen count 8. What is f(5)?  
+**Answer:** **14**, equal to 24−2×5; valid because k=5 is supported.
 
-**Câu 6.** Có cần count trả về bằng K để suy ra giá trị đúng K không?  
-**Đáp án:** Không nhất thiết. Nhưng phải chứng minh tồn tại một nghiệm phạt đồng tối ưu có đúng K, hoặc điều kiện hỗ trợ tương đương.
+**Q6.** Must the returned count equal K to deduce the exact-K value?  
+**Answer:** Not necessarily. Yet one must prove there exists a tied penalized optimum with exact K, or an equivalent supporting condition.
 
-**Câu 7.** Vì sao ví dụ f(1)=0,f(2)=10,f(3)=0 làm WQS không thu hồi được f(2)?  
-**Đáp án:** Vì k=2 không nằm trên bao dưới được hỗ trợ; số nhóm có thể nhảy từ 3 xuống 1 mà k=2 không tối ưu phạt tại λ nào.
+**Q7.** Why does f(1)=0,f(2)=10,f(3)=0 prevent WQS from recovering f(2)?  
+**Answer:** Because k=2 does not lie on the supported lower envelope; group count jumps from 3 to 1 without k=2 ever being penalized-optimal at any λ.
 
-**Câu 8.** Tính lồi rời rạc của f(k) có điều kiện sai phân nào?  
-**Đáp án:** f(k−1)+f(k+1)≥2f(k).
+**Q8.** What difference inequality defines discrete convexity of f(k)?  
+**Answer:** f(k−1)+f(k+1)≥2f(k).
 
-**Câu 9.** Tại sao binary search tìm λ true lớn nhất dùng mid làm tròn lên?  
-**Đáp án:** Để không mắc kẹt khi lo+1=hi.
+**Q9.** Why does binary search finding the largest true λ round mid up?  
+**Answer:** To avoid getting stuck when lo+1=hi.
 
-**Câu 10.** Nếu bài cần max reward, đặt G(λ)=max(reward−λcount), công thức cận đúng K ra sao?  
-**Đáp án:** g(K)≤G(λ)+λK; đây là **cận trên**.
+**Q10.** For maximizing reward, setting G(λ)=max(reward−λcount), what is the exact-K bound formula?  
+**Answer:** g(K)≤G(λ)+λK; this is an **upper bound**.
 
-**Câu 11.** Vì sao kết quả f(K) chưa đủ để in lời giải?  
-**Đáp án:** DP phạt có thể chọn count khác K. Muốn xuất chính xác K nhóm cần phục hồi hoặc dựng một phương án đúng K riêng.
+**Q11.** Why is obtaining f(K) not enough to print a solution?  
+**Answer:** Penalized DP may pick count≠K. Outputting exact K groups requires separate reconstruction or constructing an exact-K plan.
 
-**Câu 12.** Nếu evaluate(λ) được tối ưu O(n) và binary search trên B giá trị phạt, tổng thời gian là gì?  
-**Đáp án:** **O(n log B)** trong mô hình thao tác DP hằng thời gian.
+**Q12.** If `evaluate(λ)` is optimized to O(n) and binary search runs over B penalty values, what is total time?  
+**Answer:** **O(n log B)** under constant-time DP operations.
 
-## 19. Tổng kết
+## 19. Summary
 
-**Tìm kiếm hệ số phạt** biến ràng buộc đúng K thành một tham số ảnh hưởng tới số lần lựa chọn:
+**Penalty search** turns an exact-K constraint into a parameter influencing choice count:
 
-- Nới lỏng bài toán: **F(λ)=min_x(cost(x)+λcnt(x))**.
-- Trong DP phạt, giữ **(chi phí phạt, số nhóm)**.
-- Dùng một quy tắc hòa cố định, ví dụ **ưu tiên nhiều nhóm**.
-- Chứng minh **count không tăng** khi λ tăng.
-- Tìm **λ nguyên lớn nhất còn count≥K** với cận phù hợp.
-- Chỉ dùng **f(K)=F(λ)−λK** khi **K được hỗ trợ**; một điều kiện đủ phổ biến là **f(k) lồi rời rạc**.
-- Phân biệt **giá trị tối ưu** với **việc xuất phương án có đúng K nhóm**.
-- Với bài cực đại, dùng dấu phạt và bất đẳng thức cận phù hợp.
-- Nếu f không được hỗ trợ, WQS có thể chỉ cung cấp **cận đối ngẫu**; hãy chuyển về exact-K DP hoặc kỹ thuật khác đã chứng minh.
+- Relax the problem: **F(λ)=min_x(cost(x)+λcnt(x))**.
+- In penalized DP, track **(penalized cost, group count)**.
+- Use a consistent tie-breaking rule, such as **prefer more groups**.
+- Prove **count is nonincreasing** as λ increases.
+- Find the **largest integer λ with count≥K** within proven bounds.
+- Apply **f(K)=F(λ)−λK** only when **K is supported**; a common sufficient condition is **discrete convexity of f(k)**.
+- Distinguish **optimal value** from **outputting a plan with exact K groups**.
+- For maximization, use appropriate penalty signs and upper-bound inequalities.
+- If f is unsupported, WQS may give only a **duality bound**; fall back to exact-K DP or another proven technique.
 
-**Tư duy cần nhớ:** đơn điệu giúp tìm hệ số phạt nhanh, nhưng **định lý hỗ trợ mới cho phép biến kết quả đã phạt thành đáp án đúng K**. Hai phần ấy phải được kiểm tra riêng trước khi áp dụng Aliens trick vào một bài quy hoạch động mới.
+**Core mindset to remember:** monotonicity finds the penalty quickly, yet **a supporting theorem is what turns the penalized result into the exact-K answer**. Both parts must be verified separately before applying Aliens trick to a new dynamic programming problem.

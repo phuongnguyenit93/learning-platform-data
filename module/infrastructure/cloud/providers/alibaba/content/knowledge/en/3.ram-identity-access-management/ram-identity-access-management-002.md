@@ -1,104 +1,104 @@
-# Policy hệ thống và policy tùy chỉnh trong Alibaba Cloud RAM
+# System policies and custom policies in Alibaba Cloud RAM
 
-> **Chương:** Danh tính và phân quyền RAM  
-> **Mô-đun:** `CLOUD_PROVIDERS_ALIBABA`  
-> **Bối cảnh:** Trong quá trình xây dựng và vận hành ứng dụng Java/Spring Boot trên Alibaba Cloud, nhóm phát triển cần cấp quyền cho con người, máy chủ ECS, container, tác vụ serverless và pipeline CI/CD để dùng các dịch vụ như OSS, RDS và hệ thống giám sát. Bài này tập trung vào cách chọn, đọc, tạo, gắn và kiểm tra **system policy** cùng **custom policy** của Resource Access Management (RAM).
+> **Chapter:** RAM Identity and Access Management  
+> **Module:** `CLOUD_PROVIDERS_ALIBABA`  
+> **Context:** While building and operating Java/Spring Boot applications on Alibaba Cloud, development teams need to grant permissions to humans, ECS servers, containers, serverless jobs, and CI/CD pipelines to use services such as OSS, RDS, and monitoring systems. This lesson focuses on how to choose, read, create, attach, and verify **system policies** and **custom policies** in Resource Access Management (RAM).
 
-## 1. Sau bài học cần làm được gì?
+## 1. What should you be able to do after this lesson?
 
-RAM (Resource Access Management) là dịch vụ quản lý danh tính và phân quyền truy cập tài nguyên của Alibaba Cloud. Khi một danh tính gửi yêu cầu tới một API cloud, hệ thống cần xác định danh tính đó được phép thực hiện **hành động nào** trên **tài nguyên nào**, trong **điều kiện nào**. Chính sách phân quyền (*permission policy*) là một phần cốt lõi của quyết định đó.
+RAM (Resource Access Management) is Alibaba Cloud's identity and resource access management service. When an identity sends a request to a cloud API, the system must determine **what action** that identity is allowed to perform on **which resource**, under **what conditions**. A *permission policy* is a core part of that decision.
 
-Hoàn thành bài học, bạn có thể:
+After completing this lesson, you can:
 
-1. Phân biệt **policy hệ thống** do Alibaba Cloud cung cấp với **policy tùy chỉnh** do tổ chức tự định nghĩa.
-2. Đọc cấu trúc policy JSON gồm `Version`, `Statement`, `Effect`, `Action`, `Resource` và `Condition` khi có.
-3. Giải thích nguyên tắc **mặc định không được cấp quyền** và **Deny tường minh ưu tiên Allow** trong đánh giá quyền.
-4. Thiết kế quyền tối thiểu cho hai tình huống: nhân viên chỉ xem tài nguyên và ứng dụng Spring Boot chỉ đọc object trong một prefix của bucket OSS.
-5. Phân biệt **permission policy**, **trust policy** của RAM role, cấu hình mạng VPC/Security Group và cơ chế phân quyền bên trong ứng dụng.
-6. Kiểm chứng kết quả bằng API thực tế, sửa lỗi `AccessDenied` và quản lý vòng đời quyền khi triển khai lên ECS, container hoặc serverless.
+1. Distinguish **system policies** provided by Alibaba Cloud from **custom policies** defined by your organization.
+2. Read a JSON policy structure consisting of `Version`, `Statement`, `Effect`, `Action`, `Resource`, and `Condition` when present.
+3. Explain the principles of **default deny (no implicit permissions)** and **explicit Deny overrides Allow** in permission evaluation.
+4. Design least-privilege permissions for two scenarios: staff who only view resources and a Spring Boot application that only reads objects in one prefix of an OSS bucket.
+5. Distinguish a **permission policy**, a RAM role's **trust policy**, VPC/Security Group network configurations, and authorization mechanisms inside the application.
+6. Verify results with real APIs, troubleshoot `AccessDenied` errors, and manage the permission lifecycle when deploying to ECS, containers, or serverless.
 
-Giả định bạn đã biết tài khoản Alibaba Cloud, RAM user, RAM group, RAM role và các khái niệm VPC, ECS, OSS ở mức cơ bản. Nếu chưa, hãy đọc song song định nghĩa ở mục 2 trước khi thực hành. Tên API, loại điều kiện và mức hỗ trợ phân quyền theo tài nguyên phụ thuộc vào dịch vụ; cần đối chiếu tài liệu RAM và dịch vụ tương ứng khi áp dụng vào môi trường thật.
+It is assumed that you already know basic Alibaba Cloud account, RAM user, RAM group, RAM role, and basic VPC, ECS, and OSS concepts. If not, read the definitions in section 2 alongside before practicing. API names, condition types, and resource-level authorization support depend on the service; check RAM and respective service documentation when applying to a real environment.
 
-## 2. Vị trí của policy trong mô hình truy cập
+## 2. Where policies fit in the access model
 
-Một yêu cầu từ Java SDK hoặc Alibaba Cloud Console cần trả lời bốn câu hỏi:
+A request from the Java SDK or Alibaba Cloud Console needs to answer four questions:
 
-- **Ai?** RAM user, phiên của RAM role hoặc danh tính được dịch vụ hỗ trợ.
-- **Làm gì?** Hành động API, ví dụ `oss:GetObject` hoặc `oss:PutObject`.
-- **Trên cái gì?** Bucket, object, ECS instance hoặc tài nguyên có định danh phù hợp.
-- **Trong bối cảnh nào?** Các điều kiện được dịch vụ và RAM hỗ trợ: nguồn truy cập, thời gian, nhãn tài nguyên, v.v.
+- **Who?** A RAM user, a RAM role session, or an identity supported by the service.
+- **Doing what?** An API action, for example `oss:GetObject` or `oss:PutObject`.
+- **On what?** A bucket, object, ECS instance, or resource with an appropriate identifier.
+- **In what context?** Conditions supported by the service and RAM: access source, time, resource tags, etc.
 
 ```mermaid
 flowchart TD
-    Caller["Người dùng / Ứng dụng Java"] --> Identity["Xác định danh tính RAM"]
-    Identity --> Policy["Tập policy có hiệu lực"]
-    Policy --> Evaluate{"Hành động + tài nguyên + điều kiện"}
-    Evaluate -->|Được phép theo RAM| Service["Dịch vụ Alibaba Cloud"]
-    Evaluate -->|Bị từ chối| Denied["AccessDenied / lỗi ủy quyền"]
-    Service --> Other["Kiểm tra riêng của dịch vụ\n(bucket policy, cấu hình dữ liệu, v.v.)"]
-    Other --> Result["Kết quả API"]
+    Caller["User / Java Application"] --> Identity["Identify RAM identity"]
+    Identity --> Policy["Effective policy set"]
+    Policy --> Evaluate{"Action + resource + condition"}
+    Evaluate -->|Allowed by RAM| Service["Alibaba Cloud Service"]
+    Evaluate -->|Denied| Denied["AccessDenied / authorization error"]
+    Service --> Other["Service-specific checks\n(bucket policy, data settings, etc.)"]
+    Other --> Result["API Result"]
 ```
 
-Ví dụ, một backend xử lý đơn hàng có RAM role cho phép `oss:GetObject` trên object `orders/2026/abc.pdf`. Khi gọi OSS, hệ thống đánh giá quyền của principal và các policy liên quan. Sau bước phân quyền, yêu cầu còn có thể thất bại vì object không tồn tại, sai Region/endpoint, đường mạng lỗi, chữ ký không hợp lệ hoặc quy tắc bổ sung ở dịch vụ.
+For example, an order-processing backend has a RAM role allowing `oss:GetObject` on the object `orders/2026/abc.pdf`. When calling OSS, the system evaluates the permissions of the principal and related policies. After the authorization step, the request can still fail if the object does not exist, the Region/endpoint is wrong, the network path fails, the signature is invalid, or additional rules apply at the service level.
 
-**Cần phân biệt:** RAM policy quyết định quyền với **API cloud**. Nó không thay thế phân quyền nghiệp vụ của `order-service`. Khách hàng A có được xem hóa đơn của khách hàng B hay không phải do API Java kiểm tra. Một RAM role có quyền đọc object từ OSS chỉ cho phép *ứng dụng* thực hiện thao tác đó, không tự động bảo đảm *người dùng cuối* được phép xem từng hóa đơn.
+**Distinction required:** A RAM policy governs permissions for **cloud APIs**. It does not replace business authorization inside `order-service`. Whether Customer A is allowed to view Customer B's invoice must be checked by the Java API. A RAM role with permission to read objects from OSS only allows the *application* to perform that operation; it does not automatically ensure *end users* are allowed to view individual invoices.
 
-## 3. Hai loại policy: hệ thống và tùy chỉnh
+## 3. Two policy types: system and custom
 
-| Tiêu chí | Policy hệ thống (*system policy*) | Policy tùy chỉnh (*custom policy*) |
+| Criterion | System policy | Custom policy |
 | --- | --- | --- |
-| Ai tạo và duy trì? | Alibaba Cloud định nghĩa và quản lý | Người quản trị của tài khoản/tổ chức tạo và quản lý |
-| Khả năng sửa nội dung? | Không sửa nội dung policy hệ thống | Có thể cập nhật nội dung theo quy trình và khả năng phiên bản do RAM hỗ trợ |
-| Mục đích điển hình | Gán nhanh nhóm quyền thông dụng cho một dịch vụ/chức năng | Định nghĩa chính xác hành động, tài nguyên, điều kiện cần dùng |
-| Phạm vi | Thường tương đối rộng; phải đọc nội dung thật | Có thể giới hạn theo API, bucket, prefix, instance hoặc điều kiện được hỗ trợ |
-| Rủi ro khi dùng sai | Cấp quyền vượt nhu cầu; quyền có thể thay đổi theo cập nhật của nhà cung cấp | Policy viết sai khiến cấp thừa quyền hoặc chặn thao tác hợp lệ |
-| Cách kiểm chứng | Xem nội dung policy hệ thống và thử thao tác | Xem JSON, xác thực cú pháp, phân tích scope và thử thao tác |
-| Tình huống thường gặp | Người vận hành cần quyền đọc dữ liệu vận hành trên nhiều tài nguyên | Một dịch vụ Spring Boot chỉ cần đọc một prefix của bucket OSS |
+| Who creates and maintains it? | Defined and managed by Alibaba Cloud | Created and managed by account/organization administrators |
+| Can the content be modified? | System policy content cannot be modified | Content can be updated per workflow and versioning capabilities supported by RAM |
+| Typical purpose | Quickly assign common permission sets for a service/function | Precisely define required actions, resources, and conditions |
+| Scope | Often relatively broad; must read actual contents | Can be restricted by API, bucket, prefix, instance, or supported conditions |
+| Risk when misused | Grants permissions beyond needs; permissions may change with provider updates | Miswritten policy can over-grant permissions or block valid operations |
+| How to verify | Inspect system policy contents and test operations | Inspect JSON, validate syntax, analyze scope, and test operations |
+| Common scenario | Operators need read access to operational data across many resources | A Spring Boot service only needs to read one prefix of an OSS bucket |
 
-Cả hai đều là **permission policies**. Cả hai cần được **gắn (attach)** vào danh tính thích hợp hoặc áp dụng theo cơ chế được RAM hỗ trợ; bản thân việc tạo một policy không đồng nghĩa quyền đã có hiệu lực.
+Both are **permission policies**. Both must be **attached** to an appropriate identity or applied via a mechanism supported by RAM; simply creating a policy does not mean permissions are in effect.
 
-Một tài khoản có thể quản lý RAM user, RAM group và RAM role:
+An account can manage RAM users, RAM groups, and RAM roles:
 
-- **RAM user:** đại diện cho danh tính sử dụng lâu dài trong tài khoản; có thể nhận policy trực tiếp hoặc qua group.
-- **RAM group:** tập hợp các RAM user; policy gắn với group giúp quản lý một nhóm người có cùng nhiệm vụ.
-- **RAM role:** danh tính được một principal tin cậy **assume** để sử dụng quyền trong phiên; thường phù hợp hơn thông tin đăng nhập dài hạn cho workload ECS/container và tích hợp giữa dịch vụ.
+- **RAM user:** represents a long-term identity in the account; can receive policies directly or via groups.
+- **RAM group:** a collection of RAM users; attaching policies to a group helps manage a set of people with the same responsibilities.
+- **RAM role:** an identity **assumed** by a trusted principal to use permissions in a session; generally more suitable than long-term credentials for ECS/container workloads and cross-service integrations.
 
-**Permission policy** mô tả *role được làm gì*. **Trust policy** của role mô tả *ai có thể assume role đó* theo các điều kiện áp dụng. Một role có policy OSS đúng nhưng trust policy sai vẫn có thể không được ứng dụng sử dụng; ngược lại, assume role thành công không tự động cấp quyền ngoài permission policies của role.
+A **permission policy** describes *what the role can do*. A role's **trust policy** describes *who can assume that role* under applicable conditions. A role with a correct OSS policy but a wrong trust policy still cannot be used by the application; conversely, successfully assuming a role does not automatically grant permissions beyond the role's permission policies.
 
-## 4. Policy hệ thống: dùng nhanh nhưng phải hiểu phạm vi
+## 4. System policies: fast to use, but understand the scope
 
-Alibaba Cloud cung cấp các policy quản lý sẵn cho các nhóm quyền thông dụng. Ví dụ tên thường gặp:
+Alibaba Cloud provides pre-managed policies for common permission sets. Common example names:
 
-- `AliyunOSSReadOnlyAccess`: nhóm quyền chỉ đọc phục vụ thao tác với OSS theo định nghĩa hiện hành.
-- `AliyunOSSFullAccess`: nhóm quyền thao tác rộng với OSS.
-- `AliyunECSReadOnlyAccess`: nhóm quyền đọc thông tin ECS theo định nghĩa hiện hành.
-- `AdministratorAccess`: quyền quản trị rất rộng, chỉ cân nhắc cho vai trò quản trị thực sự cần thiết.
+- `AliyunOSSReadOnlyAccess`: a read-only permission set for OSS operations under its current definition.
+- `AliyunOSSFullAccess`: a broad operational permission set for OSS.
+- `AliyunECSReadOnlyAccess`: a permission set to read ECS information under its current definition.
+- `AdministratorAccess`: very broad administrative permissions, to be considered only for administrative roles that genuinely require them.
 
-Danh sách này là **ví dụ tên policy**. Trước khi gắn, hãy mở phần chi tiết policy trong RAM Console và đọc chính xác `Action`, `Resource`, `Condition`. Không kết luận scope chỉ từ hậu tố `ReadOnlyAccess` hoặc `FullAccess`: quyền “chỉ đọc” vẫn có thể tiết lộ cấu hình hoặc dữ liệu nhạy cảm trên rất nhiều tài nguyên, còn “full access” thường vượt nhu cầu của một ứng dụng Java.
+This list provides **example policy names**. Before attaching one, open the policy details in the RAM Console and read the exact `Action`, `Resource`, and `Condition`. Do not infer scope solely from the suffix `ReadOnlyAccess` or `FullAccess`: "read-only" permissions can still expose sensitive configurations or data across many resources, while "full access" usually exceeds what a Java application needs.
 
-### 4.1. Khi nào nên chọn policy hệ thống?
+### 4.1. When should a system policy be chosen?
 
-Policy hệ thống hợp lý cho:
+System policies make sense for:
 
-1. Một bài lab mới cần xem danh sách tài nguyên, đối chiếu topology hoặc trạng thái dịch vụ.
-2. Vai trò quản trị/vận hành có trách nhiệm rộng tương ứng với phạm vi policy.
-3. Giai đoạn khảo sát trước khi thiết kế policy tùy chỉnh và thử các API cần thiết.
+1. A new lab exercise needing to view resource lists, verify topology, or inspect service status.
+2. Administrative/operational roles with broad responsibilities matching the policy scope.
+3. An exploratory phase before designing a custom policy and testing the required APIs.
 
-Tuy nhiên, nên thu hẹp khi chuyển sang ứng dụng sản xuất hoặc CI/CD. Chẳng hạn `order-service` chỉ đọc hóa đơn trong `oss://company-files-prod/invoices/` không cần quyền đọc tất cả object của mọi bucket trong tài khoản.
+However, permissions should be narrowed when moving to production applications or CI/CD. For instance, `order-service` reading invoices in `oss://company-files-prod/invoices/` does not need permission to read every object in every bucket in the account.
 
-### 4.2. Chi phí bảo mật của việc gắn policy rộng
+### 4.2. The security cost of attaching broad policies
 
-Giả sử một RAM user chạy script để kiểm tra dung lượng OSS nhưng được gắn `AliyunOSSFullAccess`. Nếu credential của user bị lộ, đối tượng tấn công có thể có khả năng thao tác trên nhiều bucket hơn nhiệm vụ ban đầu. Rủi ro phát sinh từ **quyền không cần thiết** chứ không phụ thuộc script có dùng hết quyền đó hay không.
+Suppose a RAM user runs a script to check OSS storage usage but is attached `AliyunOSSFullAccess`. If the user's credentials are leaked, an attacker could operate on far more buckets than the original task required. Risk arises from **unnecessary permissions**, regardless of whether the script uses all of them.
 
-Hãy đánh giá cả **phạm vi tài nguyên** và **mức độ nguy hiểm của hành động**: `List`, `Get`, `Put`, `Delete`, `ModifyPolicy` hoặc `ManageCredentials` có mức tác động khác nhau. Ngay cả “read-only” cũng cần xét dữ liệu có thể đọc được.
+Evaluate both **resource scope** and **action severity**: `List`, `Get`, `Put`, `Delete`, `ModifyPolicy`, or `ManageCredentials` carry different levels of impact. Even "read-only" requires evaluating what data can be read.
 
-### 4.3. Có thể sao chép policy hệ thống để chỉnh sửa không?
+### 4.3. Can a system policy be copied and edited?
 
-Không chỉnh sửa trực tiếp system policy. Nếu muốn điều chỉnh, hãy **tạo custom policy** với những statement cần thiết, dùng system policy làm tài liệu tham khảo để hiểu nhóm action, sau đó giảm quyền. Chú ý tránh sao chép một danh sách action quá rộng rồi chỉ đổi tên: như vậy không đạt nguyên tắc least privilege.
+Do not edit system policies directly. If you want adjustments, **create a custom policy** containing only the required statements, using the system policy as a reference to understand action groups, then reduce permissions. Be careful to avoid copying an overly broad list of actions and simply renaming it: that does not achieve the principle of least privilege.
 
-## 5. Đọc cấu trúc JSON của custom policy
+## 5. Reading the JSON structure of a custom policy
 
-Một custom policy có thể biểu diễn bằng JSON. Cấu trúc minh họa:
+A custom policy can be represented in JSON. Illustrative structure:
 
 ```json
 {
@@ -117,78 +117,78 @@ Một custom policy có thể biểu diễn bằng JSON. Cấu trúc minh họa:
 }
 ```
 
-Policy ví dụ có ý nghĩa: cho phép danh tính đã được gắn policy **đọc object** trong prefix `invoices/` của bucket `company-files-dev` khi yêu cầu khớp hành động và resource.
+Meaning of the example policy: allows the identity attached to this policy to **read objects** under the `invoices/` prefix of bucket `company-files-dev` when requests match the action and resource.
 
-| Trường | Ý nghĩa | Lưu ý khi soạn |
+| Field | Meaning | Authoring notes |
 | --- | --- | --- |
-| `Version` | Phiên bản **ngôn ngữ policy** | `"1"` là giá trị thường dùng trong ví dụ RAM; không nhầm với số revision của một custom policy |
-| `Statement` | Danh sách các quy tắc | Một policy có thể có nhiều statement |
-| `Effect` | `Allow` hoặc `Deny` | `Deny` tường minh ưu tiên `Allow` khi khớp |
-| `Action` | Tên API/hành động được kiểm soát | Dùng action có trong danh sách quyền chính thức của dịch vụ |
-| `Resource` | Tài nguyên mà action áp dụng | Dùng định dạng định danh tài nguyên (`acs:...`) và giới hạn tối đa khi action hỗ trợ |
-| `Condition` | Điều kiện tùy chọn | Chỉ dùng key/operator mà hành động và dịch vụ thực sự hỗ trợ |
+| `Version` | **Policy language** version | `"1"` is the value commonly used in RAM examples; do not confuse with the revision number of a custom policy |
+| `Statement` | List of rules | A policy can have multiple statements |
+| `Effect` | `Allow` or `Deny` | Explicit `Deny` overrides `Allow` when matched |
+| `Action` | Controlled API/action names | Use actions listed in the service's official authorization reference |
+| `Resource` | Target resources to which actions apply | Use the resource identifier format (`acs:...`) and restrict as tightly as the action supports |
+| `Condition` | Optional conditions | Use only keys/operators actually supported by the action and service |
 
-### 5.1. Action: cấp đúng thao tác
+### 5.1. Action: granting the right operations
 
-Với OSS, bạn có thể gặp các action như:
+With OSS, you may encounter actions such as:
 
-- `oss:GetObject`: đọc nội dung object.
-- `oss:PutObject`: ghi/upload object.
-- `oss:DeleteObject`: xóa object.
-- `oss:ListObjects`: liệt kê object theo thao tác/dịch vụ hỗ trợ.
+- `oss:GetObject`: read object content.
+- `oss:PutObject`: write/upload an object.
+- `oss:DeleteObject`: delete an object.
+- `oss:ListObjects`: list objects as supported by the operation/service.
 
-Đừng gán các action không dùng đến với giả định “chắc sẽ cần sau”. Trong một endpoint tạo URL tải xuống, quyền `GetObject` có thể đủ cho thao tác ký/đọc tùy SDK và luồng sử dụng; quyền `DeleteObject` hoặc quản lý policy của bucket rõ ràng không thuộc nhu cầu đó.
+Do not attach unused actions on the assumption "we might need them later." In an endpoint generating download URLs, `GetObject` permission may suffice for signing/reading operations depending on the SDK and usage flow; `DeleteObject` or bucket policy management clearly does not belong to that need.
 
-Một số API có tên giống nhau nhưng scope khác nhau, hoặc yêu cầu quyền bổ sung. Khi xảy ra `AccessDenied`, hãy tìm **tên action tương ứng với request thực tế** trong tài liệu dịch vụ, rồi bổ sung theo bằng chứng thay vì cấp `oss:*` hay `*` để thử.
+Some APIs have similar names but different scopes, or require additional permissions. When `AccessDenied` occurs, find the **exact action name corresponding to the actual request** in the service documentation, then add it based on evidence rather than granting `oss:*` or `*` to test.
 
-### 5.2. Resource: giới hạn nơi thao tác
+### 5.2. Resource: limiting where actions apply
 
-Định dạng định danh tài nguyên Alibaba Cloud là dạng `acs:<service>:<region>:<account>:<resource>`, nhưng các trường áp dụng cụ thể phụ thuộc dịch vụ. Với OSS, ví dụ:
+Alibaba Cloud resource identifiers follow the format `acs:<service>:<region>:<account>:<resource>`, though applicable fields depend on the service. For OSS, for example:
 
 ```text
 acs:oss:*:*:company-files-dev/invoices/*
 ```
 
-Định danh trên biểu đạt phạm vi object có key bắt đầu bằng `invoices/` trong bucket ví dụ. Các dấu `*` ở trường Region/account là thành phần của định dạng được OSS hỗ trợ trong tình huống minh họa; không đồng nghĩa mọi dịch vụ đều chấp nhận wildcard ở những vị trí đó. Hãy dùng định dạng resource chuẩn của **action** cần cấp.
+The identifier above expresses the scope of objects whose keys start with `invoices/` in the example bucket. The `*` characters in the Region/account fields are components of the format supported by OSS in this illustrative scenario; this does not imply all services accept wildcards in those positions. Always use the standard resource format of the **action** being granted.
 
-**Điểm dễ nhầm:** Quyền trên **bucket** và quyền trên **object** có thể là các loại resource khác nhau. Nếu ứng dụng cần liệt kê object hoặc truy vấn bucket-level settings, một policy chỉ có `bucket/prefix/*` có thể không đủ; ngược lại, không cấp `bucket` hoặc `*` chỉ vì một API thất bại mà chưa xác định action.
+**Common confusion:** Permissions on a **bucket** and permissions on an **object** can be different resource types. If an application needs to list objects or query bucket-level settings, a policy with only `bucket/prefix/*` may not be enough; conversely, do not grant `bucket` or `*` simply because an API failed without identifying the action.
 
-Một số action chỉ hỗ trợ resource là `*` ở cấp policy hoặc không hỗ trợ giới hạn resource chi tiết. Khi đó, có thể cần dùng cơ chế giảm rủi ro khác như phân tách tài khoản/môi trường, điều kiện hỗ trợ, role chuyên biệt và kiểm tra vận hành.
+Some actions only support `*` as the resource at the policy level or do not support granular resource restrictions. In such cases, other risk-reduction mechanisms may be needed, such as account/environment separation, supported conditions, dedicated roles, and operational monitoring.
 
-### 5.3. Condition: kiểm soát thêm bối cảnh
+### 5.3. Condition: controlling additional context
 
-`Condition` dùng để hạn chế khi nào một statement được áp dụng: có thể dựa trên nguồn IP, thời gian, tag hoặc context key tùy action/dịch vụ. Condition **không thay thế** `Action` hoặc `Resource`; cả ba phải phù hợp với request để statement Allow có hiệu lực.
+`Condition` is used to restrict when a statement applies: it can be based on IP source, time, tags, or context keys depending on the action/service. A Condition **does not replace** `Action` or `Resource`; all three must match the request for an Allow statement to take effect.
 
-Ví dụ yêu cầu nghiệp vụ “chỉ thao tác từ hệ thống kiểm soát IP” có thể dẫn đến một policy điều kiện nguồn IP. Trước khi viết, cần xác minh: (a) dịch vụ/API có hỗ trợ condition key đó không, (b) nguồn IP thực tế khi qua NAT/proxy, (c) điều gì xảy ra khi request đến từ mạng khác và (d) việc giới hạn IP có làm hỏng tác vụ tự động hay không.
+For example, a business requirement "allow operations only from the IP-controlled system" may lead to an IP-source condition policy. Before writing it, verify: (a) whether the service/API supports that condition key, (b) the actual IP source when passing through NAT/proxy, (c) what happens when requests arrive from another network, and (d) whether IP restrictions break automated tasks.
 
-Với workload đặt trong cloud, **RAM role + mạng riêng + policy tài nguyên cụ thể** thường là nền tảng quan trọng hơn việc phụ thuộc đơn lẻ vào một whitelist IP tĩnh.
+For cloud-hosted workloads, **RAM role + private network + specific resource policies** are usually a more important foundation than relying solely on a static IP whitelist.
 
-## 6. Nguyên tắc đánh giá quyền và xung đột policy
+## 6. Permission evaluation principles and policy conflicts
 
-Một cách tư duy bảo thủ khi đọc RAM permission policies:
+A conservative mental model when reading RAM permission policies:
 
-1. Xác định principal đã đăng nhập hoặc phiên role thực sự đang gửi request.
-2. Gom các policy có hiệu lực đối với principal đó và xác định statement có khớp action, resource, condition không.
-3. Nếu có **Deny tường minh** phù hợp, yêu cầu bị từ chối theo quy tắc ưu tiên từ chối.
-4. Nếu không có Deny và có **Allow** phù hợp, yêu cầu có thể qua bước ủy quyền RAM.
-5. Nếu không tìm thấy Allow hợp lệ, mặc định yêu cầu không được cấp quyền trong mô hình permission policy cơ bản.
-6. Dịch vụ vẫn có thể kiểm tra thêm bucket policy, cấu hình bảo mật, quyền đối tượng, cơ chế resource policy hay ràng buộc khác; quyền RAM không bảo đảm API luôn thành công.
+1. Identify the logged-in principal or role session actually sending the request.
+2. Gather all policies effective for that principal and determine whether statements match the action, resource, and condition.
+3. If a matching **explicit Deny** exists, the request is denied under the deny-precedence rule.
+4. If no Deny applies and a matching **Allow** exists, the request can pass the RAM authorization step.
+5. If no valid Allow is found, the request is not granted permission by default in the basic permission policy model.
+6. The service may still check bucket policies, security configurations, object permissions, resource policy mechanisms, or other constraints; RAM permissions do not guarantee an API will always succeed.
 
-### 6.1. Ma trận kiểm chứng
+### 6.1. Verification matrix
 
-| Policy có hiệu lực với request | Kết quả ủy quyền RAM dự kiến |
+| Policies effective for the request | Expected RAM authorization result |
 | --- | --- |
-| Không có Allow phù hợp | Từ chối theo mặc định |
-| Có Allow phù hợp, không có Deny phù hợp | Có thể được phép |
-| Một policy Allow, policy khác Deny cùng action/resource | Từ chối do Deny tường minh |
-| Policy có action đúng nhưng resource khác | Không khớp statement đó |
-| Policy có action/resource đúng nhưng condition không đạt | Statement đó không cấp quyền |
+| No matching Allow | Denied by default |
+| Matching Allow, no matching Deny | May be permitted |
+| One policy Allows, another policy Denies the same action/resource | Denied due to explicit Deny |
+| Policy has the right action but a different resource | Does not match that statement |
+| Policy has the right action/resource but condition is not met | That statement does not grant permission |
 
-Đây là mô hình cho **permission policies trong bài học**. Với truy cập chéo tài khoản, resource policy, role session và các lớp kiểm soát quyền khác, cần kiểm tra quy tắc kết hợp của trường hợp cụ thể thay vì suy diễn chỉ từ một policy.
+This is the model for **permission policies in this lesson**. For cross-account access, resource policies, role sessions, and other control layers, verify the combined rules of the specific case rather than inferring from a single policy alone.
 
-### 6.2. Minh họa Deny tường minh
+### 6.2. Illustrating explicit Deny
 
-Giả sử một custom policy cho phép ứng dụng đọc/ghi object trong thư mục hóa đơn nhưng muốn ngăn xóa:
+Suppose a custom policy allows an application to read/write objects in the invoices directory, while wanting to prevent deletion:
 
 ```json
 {
@@ -217,21 +217,21 @@ Giả sử một custom policy cho phép ứng dụng đọc/ghi object trong th
 }
 ```
 
-Với chỉ policy này, `DeleteObject` đã không được Allow nên vẫn bị từ chối. Statement `Deny` giúp biểu đạt **rào chắn chủ động**: nếu về sau principal nhận thêm một policy Allow rộng cho cùng thao tác, Deny phù hợp vẫn có tác dụng ưu tiên theo luật đánh giá tương ứng.
+With this policy alone, `DeleteObject` is already not Allowed and therefore remains denied. The `Deny` statement expresses an **active guardrail**: if the principal later receives an additional broad Allow policy for the same operation, the matching Deny still takes precedence under the corresponding evaluation rules.
 
-Cần thận trọng với Deny rộng: một statement Deny cho `oss:*` trên `*` có thể chặn cả hoạt động phục hồi mà nhóm vận hành dự kiến được phép. Khi có lỗi, đọc **tất cả policy có hiệu lực**, không chỉ policy vừa chỉnh sửa.
+Be cautious with broad Deny statements: a Deny statement for `oss:*` on `*` can block recovery operations that the operations team is expected to perform. When an error occurs, read **all effective policies**, not only the policy just edited.
 
-## 7. Ví dụ thiết kế quyền tối thiểu cho ứng dụng Java/Spring Boot
+## 7. Least-privilege design example for a Java/Spring Boot application
 
-Giả sử `order-service` chạy trên ECS, dùng RDS để lưu dữ liệu đơn hàng và một bucket OSS riêng `company-files-dev` để lưu hóa đơn trong `invoices/`. Nhu cầu của ứng dụng:
+Suppose `order-service` runs on ECS, uses RDS to store order data, and uses a dedicated OSS bucket `company-files-dev` to store invoices in `invoices/`. Application requirements:
 
-- Có thể tải lên file PDF hóa đơn.
-- Có thể tải lại file để tạo URL trả cho người đã được API xác thực.
-- Không cần xóa object.
-- Không cần liệt kê toàn bộ bucket hoặc thay cấu hình bucket.
-- Không cần quyền quản trị ECS, RAM hay RDS chỉ để gọi OSS.
+- Can upload invoice PDF files.
+- Can re-download files to generate URLs returned to API-authenticated users.
+- Does not need to delete objects.
+- Does not need to list the entire bucket or change bucket configurations.
+- Does not need ECS, RAM, or RDS administrative permissions just to call OSS.
 
-Custom policy khởi điểm:
+Starting custom policy:
 
 ```json
 {
@@ -251,33 +251,33 @@ Custom policy khởi điểm:
 }
 ```
 
-Policy trên chưa tự động giải quyết các nhu cầu đặc biệt như multipart upload, ký URL với cơ chế SDK cụ thể, mã hóa bằng khóa do khách hàng quản lý, truy vấn metadata bucket hoặc cross-account. Nếu flow thực tế dùng những tính năng đó, hãy bổ sung **action cần thiết theo log và tài liệu** rồi kiểm chứng từng trường hợp.
+The policy above does not automatically address special needs such as multipart upload, URL signing with specific SDK mechanisms, customer-managed key encryption, querying bucket metadata, or cross-account access. If actual flows use those features, add the **required actions based on logs and documentation** and verify each case.
 
-### 7.1. Gắn policy cho RAM role của workload
+### 7.1. Attaching the policy to the workload's RAM role
 
-Thay vì nhúng AccessKey vào `application.yml`, luồng triển khai thường được thiết kế:
+Instead of embedding AccessKeys in `application.yml`, the deployment flow is typically designed as follows:
 
 ```mermaid
 sequenceDiagram
-    actor Client as Người dùng cuối
-    participant API as Spring Boot trên ECS
+    actor Client as End User
+    participant API as Spring Boot on ECS
     participant Role as RAM role / credential provider
     participant OSS as OSS bucket
     Client->>API: GET /orders/{id}/invoice
-    API->>API: Xác thực và kiểm tra quyền đơn hàng
-    API->>Role: Nhận credential tạm theo cơ chế runtime
-    Role-->>API: Credential hợp lệ cho role
-    API->>OSS: GetObject (API dùng credential của role)
-    OSS->>OSS: Đánh giá quyền và cấu hình bucket
-    OSS-->>API: Object / lỗi
-    API-->>Client: Nội dung được phép / phản hồi lỗi
+    API->>API: Authenticate and check order ownership
+    API->>Role: Obtain temporary credentials via runtime mechanism
+    Role-->>API: Valid credentials for the role
+    API->>OSS: GetObject (API uses role credentials)
+    OSS->>OSS: Evaluate permissions and bucket configuration
+    OSS-->>API: Object / error
+    API-->>Client: Permitted content / error response
 ```
 
-Trong thực tế, **SDK credential provider** thường xử lý việc nhận và làm mới credential thay cho từng HTTP request; sơ đồ chỉ minh họa ranh giới trách nhiệm, không buộc ứng dụng gọi STS thủ công mỗi lần. Cần cấu hình cơ chế gắn/assume RAM role đúng với runtime ECS, SAE, ACK hoặc Function Compute đang dùng. Không mặc định rằng cùng một cấu hình role hoạt động giống nhau ở mọi runtime.
+In practice, the **SDK credential provider** typically handles obtaining and refreshing credentials rather than doing so per HTTP request; the diagram illustrates responsibility boundaries and does not require the application to call STS manually every time. Configure the RAM role attachment/assume mechanism properly for the ECS, SAE, ACK, or Function Compute runtime in use. Do not assume the exact same role configuration works identically across all runtimes.
 
-### 7.2. Ranh giới của ứng dụng Spring Boot
+### 7.2. Boundaries of the Spring Boot application
 
-Ví dụ mã nghiệp vụ, chủ ý tách quyền của người dùng cuối với quyền cloud:
+Business code example, intentionally separating end-user authorization from cloud permissions:
 
 ```java
 @Service
@@ -304,45 +304,45 @@ public class InvoiceService {
 }
 ```
 
-Đoạn mã là **mẫu ý tưởng** để trình bày thứ tự kiểm tra quyền, không phải class hoàn chỉnh có thể biên dịch độc lập: `OrderRepository`, `InvoiceObjectStorage` và exception cần được định nghĩa trong dự án. Tầng `storage` dùng OSS SDK và credential provider phù hợp; tầng service đảm bảo quyền của người dùng trước khi gọi cloud. Ngoài ra cần kiểm tra đối tượng lưu trữ có thuộc namespace hợp lệ và các quy tắc nghiệp vụ bổ sung.
+This code snippet is a **conceptual pattern** demonstrating the order of permission checks, not a standalone compilable class: `OrderRepository`, `InvoiceObjectStorage`, and exceptions must be defined in the project. The `storage` layer uses the OSS SDK and an appropriate credential provider; the service layer enforces user permissions before calling the cloud. It is also necessary to verify that the stored object belongs to a valid namespace and enforce additional business rules.
 
-Một custom policy cho role ở ECS chỉ là **một trong các điều kiện** của hệ thống an toàn. VPC/Security Group bảo vệ đường mạng; RDS có cơ chế account/permission riêng; OSS bucket policy kiểm soát thêm theo thiết kế; authentication và authorization Spring Security chịu trách nhiệm người dùng cuối.
+A custom policy for an ECS role is only **one of the conditions** of a secure system. VPC/Security Groups protect network paths; RDS has its own account/permission mechanisms; OSS bucket policies provide additional controls by design; Spring Security authentication and authorization are responsible for end users.
 
-### 7.3. Tách quyền giữa ứng dụng và người vận hành
+### 7.3. Separating permissions between applications and operators
 
-| Principal | Nhu cầu | Loại policy gợi ý |
+| Principal | Need | Suggested policy type |
 | --- | --- | --- |
-| Runtime `order-service` | `GetObject` / `PutObject` trong prefix ứng dụng | Custom policy trên RAM role |
-| Kỹ sư hỗ trợ chỉ xem tài nguyên OSS | Đọc metadata/đối tượng trong phạm vi được phép | System read-only **nếu** phạm vi phù hợp, nếu không dùng custom |
-| Pipeline CI/CD | Đẩy image, triển khai phiên bản ứng dụng | Custom policy giới hạn đúng tác vụ và môi trường |
-| Quản trị viên tài khoản | Quản lý RAM, tài nguyên và bảo mật khi có trách nhiệm được giao | Quyền quản trị theo chức năng; kiểm soát danh tính đặc quyền |
-| Người dùng web/mobile | Đọc hóa đơn thuộc đơn hàng của mình | Phân quyền nghiệp vụ tại API; không cấp RAM user cho mỗi khách hàng |
+| `order-service` runtime | `GetObject` / `PutObject` within application prefix | Custom policy on RAM role |
+| Support engineer viewing OSS resources only | Read metadata/objects within permitted scope | System read-only **if** scope is suitable, otherwise custom |
+| CI/CD pipeline | Push images, deploy application versions | Custom policy restricted to exact tasks and environment |
+| Account administrator | Manage RAM, resources, and security when assigned | Job-function administrative permissions; control privileged identities |
+| Web/mobile users | Read invoices belonging to their own orders | Business authorization at the API; do not issue RAM users per customer |
 
-Tách role cho runtime, pipeline và con người giúp giảm tác động nếu một credential hoặc một thành phần bị xâm nhập.
+Separating roles for runtime, pipeline, and humans helps reduce impact if one credential or component is compromised.
 
-## 8. Quy trình tạo và gắn custom policy
+## 8. Process for creating and attaching a custom policy
 
-Tên menu trên Alibaba Cloud Console có thể thay đổi theo bản giao diện, nhưng quy trình cốt lõi là:
+Menu names on the Alibaba Cloud Console may change across UI versions, but the core workflow is:
 
-1. **Mô tả yêu cầu quyền:** ai cần quyền, hành động nào, tài nguyên nào, trong môi trường nào; ghi lại thao tác không được phép.
-2. **Xác minh action và resource:** đối chiếu danh sách quyền của dịch vụ trong tài liệu RAM; chú ý bucket-level so với object-level.
-3. **Viết policy JSON:** tạo một hoặc nhiều statement `Allow` rõ ràng, dùng `Deny` có chủ đích nếu cần rào chắn.
-4. **Tạo custom policy trong RAM:** đặt tên, mô tả mục đích, owner và môi trường; dùng công cụ kiểm tra cú pháp/chính sách nếu có.
-5. **Gắn vào đúng principal:** user/group khi dùng cho con người, role khi dùng cho workload hoặc tích hợp được tin cậy.
-6. **Kiểm tra trust policy của role:** xác thực nguồn assume role và thời hạn credential theo cơ chế hỗ trợ.
-7. **Thử cả Allow và Deny:** chạy các thao tác hợp lệ và không hợp lệ với **đúng credential của principal**.
-8. **Ghi nhận bằng chứng:** policy version, kết quả API, người phê duyệt quyền, ngày cần rà soát.
-9. **Triển khai theo môi trường:** tạo policy và binding bằng IaC hoặc quy trình kiểm soát; tránh sửa tay lệch giữa staging và production.
+1. **Describe permission requirements:** who needs permissions, which actions, which resources, in which environment; record operations that must not be permitted.
+2. **Verify actions and resources:** check the service's permission list in RAM documentation; note bucket-level versus object-level.
+3. **Write the JSON policy:** create one or more clear `Allow` statements, using intentional `Deny` if a guardrail is needed.
+4. **Create the custom policy in RAM:** name it, document purpose, owner, and environment; use syntax/policy validation tools if available.
+5. **Attach to the right principal:** user/group when for humans, role when for workloads or trusted integrations.
+6. **Verify the role's trust policy:** validate the assume role source and credential duration per supported mechanism.
+7. **Test both Allow and Deny:** run permitted and unpermitted operations using the **actual credentials of the principal**.
+8. **Record evidence:** policy version, API results, permission approver, and next review date.
+9. **Deploy by environment:** create policies and bindings using IaC or controlled workflows; avoid manual edits drifting between staging and production.
 
-Một policy tùy chỉnh có thể được cập nhật theo yêu cầu mới. Thay đổi nhỏ ở action/resource/condition cũng có thể làm hỏng nhiều ứng dụng nếu cùng policy đang gắn cho nhiều role. Vì vậy, nên ưu tiên **policy theo nhiệm vụ và môi trường**, theo dõi phụ thuộc trước khi chỉnh sửa, và kiểm thử lại sau khi cập nhật.
+A custom policy can be updated as requirements change. A small change to action/resource/condition can break many applications if the same policy is attached to multiple roles. Therefore, prefer **policies per task and environment**, track dependencies before editing, and re-test after updating.
 
-## 9. Lab thực hành: So sánh system policy và custom policy
+## 9. Hands-on lab: Comparing system policies and custom policies
 
-**Bối cảnh:** Bạn đang quản lý môi trường development của `order-service`, muốn kiểm tra sự khác biệt giữa system policy đọc OSS và custom policy chỉ đọc hóa đơn.
+**Context:** You manage the development environment of `order-service` and want to test the difference between an OSS read-only system policy and a custom policy that reads only invoices.
 
-### 9.1. Chuẩn bị lab
+### 9.1. Lab preparation
 
-Cần một môi trường Alibaba Cloud thử nghiệm được phép sử dụng và ngân sách được giới hạn, một bucket riêng tư ví dụ `company-files-dev` và một số object giả lập:
+You need a permitted Alibaba Cloud testing environment with a capped budget, a private bucket e.g. `company-files-dev`, and some mock objects:
 
 ```text
 company-files-dev/
@@ -353,24 +353,24 @@ company-files-dev/
     └── internal-plan.txt
 ```
 
-Tệp đều là dữ liệu giả lập, không chứa thông tin cá nhân/khách hàng thật. Dùng bucket riêng cho lab để thử quyền không ảnh hưởng hệ thống đang chạy. Có thể gắn tag tài nguyên như `environment=lab` để dễ theo dõi chi phí và dọn dẹp sau bài học.
+The files are all mock data and contain no real personal/customer information. Use a dedicated bucket for the lab so permission tests do not affect running systems. Resource tags such as `environment=lab` can be attached for easier cost tracking and cleanup after the lesson.
 
-Tạo hai danh tính test theo mô hình được môi trường hỗ trợ, hoặc hai role độc lập có phiên được cấp chính xác. Mục tiêu là **mỗi lần thử phải biết credential thuộc principal nào**. Không thử nghiệm bằng access key của chủ tài khoản vì quyền quản trị của chủ tài khoản sẽ làm sai kết luận.
+Create two test identities under the model supported by your environment, or two independent roles with accurately issued sessions. The goal is to **know which principal each test credential belongs to every time**. Do not test using the account owner's access key, because owner administrative permissions will skew the conclusions.
 
-### 9.2. Phần A — System policy
+### 9.2. Part A — System policy
 
-1. Xem nội dung `AliyunOSSReadOnlyAccess` hoặc system read-only policy phù hợp ở RAM Console.
-2. Gắn system policy cho principal thử nghiệm A theo đúng phạm vi cho phép.
-3. Truy cập object `invoices/invoice-a.pdf` bằng API/SDK OSS phù hợp.
-4. Thử đọc object `confidential/internal-plan.txt`.
-5. Thử `PutObject` hoặc `DeleteObject` tới một object lab.
-6. Ghi lại kết quả và giải thích sự khác nhau giữa **quyền chỉ đọc** và **quyền chỉ đọc trong một prefix**.
+1. Inspect the contents of `AliyunOSSReadOnlyAccess` or an appropriate read-only system policy in the RAM Console.
+2. Attach the system policy to test principal A within the permitted scope.
+3. Access object `invoices/invoice-a.pdf` using the appropriate OSS API/SDK.
+4. Try reading object `confidential/internal-plan.txt`.
+5. Try `PutObject` or `DeleteObject` on a lab object.
+6. Record the results and explain the difference between **read-only permissions** and **read-only permissions within a single prefix**.
 
-**Chú ý:** quyền đọc có thể chịu thêm các ràng buộc bucket policy, loại bucket hoặc cấu hình tài khoản; nếu một thử nghiệm thất bại, kiểm tra nguyên nhân thay vì mặc định system policy không cấp action đó.
+**Caution:** read access may be subject to additional constraints from bucket policies, bucket type, or account settings; if a test fails, investigate the cause instead of assuming the system policy does not grant that action.
 
-### 9.3. Phần B — Custom policy
+### 9.3. Part B — Custom policy
 
-Tạo custom policy chỉ có:
+Create a custom policy containing only:
 
 ```json
 {
@@ -385,64 +385,64 @@ Tạo custom policy chỉ có:
 }
 ```
 
-Gắn policy cho principal B, bảo đảm principal B **không có policy khác vô tình cấp quyền rộng**, rồi tiến hành kiểm tra:
+Attach the policy to principal B, ensuring principal B **has no other policy accidentally granting broad permissions**, then perform the checks:
 
-| Thao tác thử với principal B | Kỳ vọng khi chỉ xét policy này | Điều cần quan sát |
+| Operation tested with principal B | Expectation considering only this policy | What to observe |
 | --- | --- | --- |
-| `GetObject`: `invoices/invoice-a.pdf` | Allow | Object được tải thành công nếu không bị rào chắn khác |
-| `GetObject`: `confidential/internal-plan.txt` | Deny (không có Allow khớp) | `AccessDenied` hoặc lỗi ủy quyền tương ứng |
-| `PutObject`: `invoices/new.pdf` | Deny | Không được upload vì thiếu `PutObject` |
-| `DeleteObject`: `invoices/invoice-a.pdf` | Deny | Không được xóa vì thiếu `DeleteObject` |
-| Liệt kê toàn bộ bucket | Không tự được cấp chỉ từ `GetObject` | Xác minh action liệt kê object cần quyền riêng |
-| Đọc object từ bucket khác | Deny | Resource không khớp |
+| `GetObject`: `invoices/invoice-a.pdf` | Allow | Object downloads successfully if no other guardrails block it |
+| `GetObject`: `confidential/internal-plan.txt` | Deny (no matching Allow) | `AccessDenied` or corresponding authorization error |
+| `PutObject`: `invoices/new.pdf` | Deny | Cannot upload because `PutObject` is missing |
+| `DeleteObject`: `invoices/invoice-a.pdf` | Deny | Cannot delete because `DeleteObject` is missing |
+| List the entire bucket | Not implicitly granted by `GetObject` alone | Verify object listing requires its own permission |
+| Read an object from another bucket | Deny | Resource does not match |
 
-Trong lab thực tế, kết quả phụ thuộc tổng quyền của principal và các chính sách liên quan; nếu khác kỳ vọng, xem mục 10 trước khi thêm quyền.
+In a real lab, results depend on the principal's total permissions and related policies; if they differ from expectations, review section 10 before adding permissions.
 
-### 9.4. Phần C — Thay đổi yêu cầu
+### 9.4. Part C — Requirement change
 
-Giả sử `order-service` cần thêm chức năng upload hóa đơn. Hãy cập nhật policy B để thêm **duy nhất** `oss:PutObject` trên `invoices/*`, không mở thêm quyền đọc thư mục `confidential/` hoặc xóa file.
+Suppose `order-service` needs to add invoice upload functionality. Update policy B to add **only** `oss:PutObject` on `invoices/*`, without opening read access to `confidential/` or object deletion.
 
-Thử lại ma trận và trả lời:
+Re-run the matrix and answer:
 
-- Quyền mới có tác động gì tới luồng tải lên và tải xuống?
-- Nếu frontend tải tệp trực tiếp lên OSS qua URL ký, backend có cần toàn bộ quyền quản trị bucket không?
-- Nếu role được thêm system policy `AliyunOSSFullAccess`, còn cơ sở nào để khẳng định phạm vi chỉ nằm trong `invoices/`?
-- Phải làm gì nếu một đồng nghiệp đề nghị dùng `Action: "*"` và `Resource: "*"` để “khắc phục nhanh” lỗi 403?
+- What impact does the new permission have on upload and download flows?
+- If the frontend uploads files directly to OSS via signed URLs, does the backend need full bucket administrative permissions?
+- If the system policy `AliyunOSSFullAccess` is added to the role, what basis remains to claim the scope is restricted to `invoices/`?
+- What should be done if a colleague suggests using `Action: "*"` and `Resource: "*"` to "quickly fix" a 403 error?
 
-**Đầu ra lab:** hai file policy JSON được trình bày trong báo cáo/lưu trữ theo quy trình của nhóm; bảng test Allow/Deny; giải thích rủi ro cấp thừa quyền; danh sách policy và role đã tạo cần được dọn dẹp sau khi kết thúc thực hành. Những file này là sản phẩm học tập trong dự án lab của học viên, không phải yêu cầu tự sinh file phụ trong bước biên soạn tài liệu này.
+**Lab deliverables:** two JSON policy files documented in the team's report/repository per workflow; an Allow/Deny test table; an explanation of over-privileging risks; a list of created policies and roles to be cleaned up after finishing practice. These files are student learning artifacts in the lab project, not a requirement to auto-generate extra files while authoring this documentation.
 
-## 10. Phân tích lỗi AccessDenied theo bằng chứng
+## 10. Evidence-based AccessDenied troubleshooting
 
-Khi Java SDK trả lỗi phân quyền, tránh thay policy liên tục bằng cách thêm wildcard. Thay vào đó, xác định năm thông tin: **principal**, **action**, **resource**, **condition/context** và **cơ chế bảo vệ bổ sung**.
+When the Java SDK returns an authorization error, avoid repeatedly changing policies by adding wildcards. Instead, identify five pieces of information: **principal**, **action**, **resource**, **condition/context**, and **additional protection mechanisms**.
 
-| Triệu chứng | Khả năng thường gặp | Hướng xử lý |
+| Symptom | Common possibilities | Resolution path |
 | --- | --- | --- |
-| Principal A đọc được, principal B bị 403 | B thiếu policy hoặc role khác | Kiểm tra danh tính/role đang được SDK sử dụng |
-| `GetObject` trong `invoices/` được, ngoài prefix bị 403 | Resource scope khớp thiết kế | Xác nhận đây là deny mong đợi |
-| Chỉ gắn Allow nhưng vẫn bị từ chối | Có Deny hiệu lực hoặc rào chắn khác | Kiểm tra toàn bộ policy, bucket policy, session và context |
-| Tạo policy xong không có quyền | Policy chưa attach hoặc gắn sai principal | Kiểm tra binding RAM user/group/role |
-| ECS dùng key của developer thay vì role | Credential provider ưu tiên nguồn cấu hình khác | Kiểm tra biến môi trường, profile, instance role |
-| Role không assume được | Trust policy hoặc nguồn assume không phù hợp | Kiểm tra trust principal, runtime binding, cơ chế credential |
-| Chỉ lỗi khi gọi action liệt kê bucket | Thiếu quyền cấp bucket hoặc action riêng | Đối chiếu action và resource type của API |
-| Thao tác cloud báo network timeout | VPC, endpoint, DNS, egress, TLS | Phân biệt lỗi kết nối với lỗi ủy quyền |
-| Có quyền RAM nhưng object vẫn không tải được | Bucket policy, object, endpoint, encryption hoặc service setting | Đọc error code/request ID và tài liệu OSS |
+| Principal A can read, principal B gets 403 | B lacks a policy or has a different role | Check the identity/role being used by the SDK |
+| `GetObject` inside `invoices/` works, outside prefix gets 403 | Resource scope matches design | Confirm this is an expected deny |
+| Allow is attached yet still denied | Effective Deny or another guardrail exists | Check all policies, bucket policy, session, and context |
+| Policy created but no permissions take effect | Policy not attached or attached to wrong principal | Check RAM user/group/role binding |
+| ECS uses developer key instead of role | Credential provider prioritizes another config source | Check environment variables, profiles, instance role |
+| Role cannot be assumed | Trust policy or assume source does not match | Check trust principal, runtime binding, credential mechanism |
+| Fails only when calling bucket list action | Missing bucket-level permission or separate action | Verify the API's action and resource type |
+| Cloud operation reports network timeout | VPC, endpoint, DNS, egress, TLS | Distinguish connectivity errors from authorization errors |
+| Has RAM permission yet object still cannot download | Bucket policy, object, endpoint, encryption, or service setting | Read error code/request ID and OSS documentation |
 
-### 10.1. Quy trình điều tra tuần tự
+### 10.1. Step-by-step investigation procedure
 
-1. **Chứng minh danh tính thật:** runtime đang dùng RAM role nào, SDK lấy credential từ đâu, có đang dùng AccessKey cũ không?
-2. **Lấy request ID và error code:** ghi nhận action, method và resource bị lỗi; tránh log bí mật.
-3. **Kiểm tra statement hiệu lực:** có Allow khớp? Có Deny? Condition có thỏa? Có policy từ group/role khác?
-4. **Kiểm tra lớp service:** bucket policy, địa chỉ endpoint/Region, object key, ACL và cơ chế khác được bật.
-5. **Thử lại ở phạm vi hẹp:** sửa đúng action/resource/condition, chạy test Allow và Deny để bảo đảm không cấp vượt quyền.
-6. **Rà soát hậu quả:** có cần cập nhật IaC, tài liệu vận hành, cảnh báo hoặc runbook không?
+1. **Prove the real identity:** which RAM role is the runtime using, where does the SDK pull credentials from, is an old AccessKey still in use?
+2. **Capture request ID and error code:** note the failing action, method, and resource; avoid logging secrets.
+3. **Inspect effective statements:** is there a matching Allow? Any Deny? Are conditions met? Are there policies from other groups/roles?
+4. **Inspect the service layer:** bucket policy, endpoint/Region address, object key, ACL, and other enabled mechanisms.
+5. **Retry narrowly:** fix the exact action/resource/condition, run Allow and Deny tests to ensure no over-privileging.
+6. **Review consequences:** do IaC, operational docs, alerts, or runbooks need updating?
 
-Ví dụ, khi thông báo lỗi cho biết `oss:GetObject` bị từ chối trên `company-files-dev/confidential/internal-plan.txt` thì đây có thể là **kết quả đúng** của policy chỉ cho phép `invoices/*`. Một lỗi 403 không nhất thiết là sự cố cần “mở quyền”.
+For example, when an error message states `oss:GetObject` was denied on `company-files-dev/confidential/internal-plan.txt`, this may be the **correct result** of a policy allowing only `invoices/*`. A 403 error is not necessarily an incident requiring permissions to be "opened up."
 
-## 11. Các thiết kế dễ sai và cách cải thiện
+## 11. Error-prone designs and how to improve them
 
-### 11.1. Gắn policy rộng vào ứng dụng vì tiện triển khai
+### 11.1. Attaching broad policies to applications for deployment convenience
 
-**Không nên:**
+**Avoid:**
 
 ```json
 {
@@ -457,108 +457,108 @@ Ví dụ, khi thông báo lỗi cho biết `oss:GetObject` bị từ chối trê
 }
 ```
 
-Nội dung trên minh họa **một quyền Allow cực rộng**, không phải mẫu áp dụng. Một backend xử lý đơn hàng chỉ cần vài thao tác OSS mà có quyền quản trị tất cả dịch vụ sẽ làm tăng đáng kể tác động nếu process bị lộ credential hoặc có lỗ hổng RCE/SSRF.
+The snippet above illustrates **an extremely broad Allow permission**, not a pattern to apply. An order-processing backend that only needs a few OSS operations having administrative permissions over all services dramatically increases impact if the process leaks credentials or suffers an RCE/SSRF vulnerability.
 
-**Cách cải thiện:** tách policy cho từng nhiệm vụ; lấy action từ luồng API thực tế; dùng resource scope cụ thể; dùng RAM role cho workload và kiểm tra truy cập ngoài phạm vi.
+**How to improve:** separate policies per task; derive actions from actual API flows; use specific resource scopes; use RAM roles for workloads and test out-of-scope access.
 
-### 11.2. Chỉ hạn chế UI nhưng giữ API có quyền rộng
+### 11.2. Restricting only the UI while keeping broad API permissions
 
-Ẩn nút “Xóa file” trên giao diện không làm giảm quyền của RAM role. Nếu role vẫn có `oss:DeleteObject`, bất kỳ code/SDK nào sử dụng đúng credential đó có thể thử action. Ngược lại, policy tối thiểu không thay thế kiểm tra quyền người dùng ở tầng Spring Security.
+Hiding the "Delete file" button in the UI does not reduce the RAM role's permissions. If the role still has `oss:DeleteObject`, any code/SDK using those credentials can attempt the action. Conversely, a least-privilege policy does not replace user permission checks at the Spring Security layer.
 
-**Cách cải thiện:** kiểm soát cả phía API nghiệp vụ lẫn RAM. Áp dụng principle of least privilege với tài khoản cloud và nguyên tắc object-level authorization với người dùng ứng dụng.
+**How to improve:** enforce controls in both business APIs and RAM. Apply the principle of least privilege for cloud accounts and object-level authorization for application users.
 
-### 11.3. Dùng AccessKey tĩnh cho ECS hoặc container
+### 11.3. Using static AccessKeys for ECS or containers
 
-Một AccessKey lưu trong source, image, CI variable dùng chung hoặc log có thể bị sao chép và tồn tại quá lâu. Việc gắn thêm custom policy cho role cũng vô nghĩa nếu SDK thực tế vẫn ưu tiên access key tĩnh khác.
+An AccessKey stored in source code, images, shared CI variables, or logs can be copied and persist for too long. Attaching a custom policy to a role is also pointless if the SDK actually prioritizes another static access key.
 
-**Cách cải thiện:** tận dụng RAM role và cơ chế credential tạm thời của môi trường chạy; dùng credential provider thích hợp với SDK Java, hạn chế quyền của pipeline và theo dõi việc thay đổi credential.
+**How to improve:** leverage RAM roles and the runtime's temporary credential mechanism; use the appropriate credential provider with the Java SDK, restrict pipeline permissions, and monitor credential changes.
 
-### 11.4. Cấp quyền một lần rồi không rà soát
+### 11.4. Granting permissions once and never reviewing them
 
-Hệ thống phát triển thêm chức năng mới, bucket thay đổi, môi trường tách ra và system policy của nhà cung cấp có thể được cập nhật. Policy tạo cho lab có thể tồn tại mãi nếu không có chủ sở hữu và thời hạn rà soát.
+Systems add new features, buckets change, environments split, and provider system policies can be updated. Policies created for labs can linger forever if they lack an owner and review date.
 
-**Cách cải thiện:** đặt owner, ghi mục đích, tách dev/prod, review quyền theo kỳ hoặc khi có thay đổi lớn, thu hồi policy không còn cần thiết, phát hiện role không sử dụng, ghi log thay đổi cấu hình và kiểm soát thay đổi qua IaC.
+**How to improve:** assign owners, document purposes, separate dev/prod, review permissions periodically or after major changes, revoke unnecessary policies, detect unused roles, log configuration changes, and manage changes through IaC.
 
-### 11.5. Bỏ qua đường cấp quyền khác
+### 11.5. Overlooking other permission paths
 
-Một principal có thể nhận quyền trực tiếp, qua RAM group hoặc role; một tài nguyên như OSS còn có cơ chế chính sách riêng. Vì vậy, xóa một Allow từ một custom policy chưa đủ chứng minh request đã bị chặn nếu các quyền khác vẫn có hiệu lực.
+A principal can receive permissions directly, via RAM groups, or via roles; a resource such as OSS also has its own policy mechanisms. Therefore, removing an Allow from one custom policy is not enough to prove a request is blocked if other permissions remain in effect.
 
-**Cách cải thiện:** kiểm tra tổng quyền của principal và tài nguyên; đừng đánh giá security chỉ bằng cách mở một file JSON.
+**How to improve:** inspect the principal's and resource's total effective permissions; do not evaluate security simply by opening a single JSON file.
 
-## 12. Cách lựa chọn policy theo tình huống
+## 12. Choosing policies by scenario
 
 ```mermaid
 flowchart TD
-    Need["Xác định tác vụ và principal"] --> Narrow{"Có cần giới hạn\nAPI/tài nguyên/điều kiện?"}
-    Narrow -->|Có| Custom["Thiết kế custom policy tối thiểu"]
-    Narrow -->|Chưa, vai trò vận hành rộng| System{"System policy hiện có\nđúng phạm vi không?"}
-    System -->|Có| AttachSystem["Gắn system policy có kiểm soát"]
-    System -->|Không| Custom
-    Custom --> Verify["Thử request được phép và bị từ chối"]
+    Need["Identify task and principal"] --> Narrow{"Need to restrict\nAPI/resources/conditions?"}
+    Narrow -->|Yes| Custom["Design minimal custom policy"]
+    Narrow -->|Not yet, broad ops role| System{"Does existing system policy\nmatch scope?"}
+    System -->|Yes| AttachSystem["Attach system policy with controls"]
+    System -->|No| Custom
+    Custom --> Verify["Test allowed and denied requests"]
     AttachSystem --> Verify
-    Verify --> Result{"Kết quả đúng?"}
-    Result -->|Không| Diagnose["Kiểm tra principal, action,\nresource, condition và chính sách khác"]
+    Verify --> Result{"Results correct?"}
+    Result -->|No| Diagnose["Check principal, action,\nresource, condition, and other policies"]
     Diagnose --> Verify
-    Result -->|Có| Release["Ghi nhận owner, môi trường,\nquy trình review và thu hồi"]
+    Result -->|Yes| Release["Record owner, environment,\nreview and revocation process"]
 ```
 
-Bảng chọn nhanh:
+Quick selection table:
 
-| Tình huống | Khuyến nghị ban đầu | Lý do |
+| Scenario | Initial recommendation | Reason |
 | --- | --- | --- |
-| Người hỗ trợ cần xem thông tin ECS trong lab | Xem nội dung system read-only, dùng nếu đúng nhu cầu | Ít công soạn policy, phạm vi rộng có thể chấp nhận trong lab |
-| Runtime Java chỉ đọc hóa đơn OSS | Custom policy `oss:GetObject` theo prefix | Giảm tối đa quyền của workload |
-| Backend cần upload và đọc object | Custom policy `PutObject` + `GetObject` trên prefix | Rõ thao tác và tài nguyên |
-| Pipeline cần triển khai vào môi trường staging | Custom policy theo công việc và môi trường | Không đồng nhất quyền deploy với quyền quản trị tài khoản |
-| Đội vận hành cần quyền quản trị nhiều dịch vụ | Xác định chức năng/nhóm, chỉ gán quyền rộng khi thực sự cần | Hạn chế tài khoản đặc quyền và khả năng sai sót |
-| Có yêu cầu truy cập xuyên tài khoản | RAM role + trust policy + permission policy và chính sách tài nguyên tương ứng | Phải xác minh cả khả năng assume lẫn quyền thực thi |
+| Support staff need to view ECS info in a lab | Inspect system read-only contents, use if scope fits | Less policy authoring; broader scope may be acceptable in a lab |
+| Java runtime reading OSS invoices only | Custom policy `oss:GetObject` by prefix | Minimizes workload permissions |
+| Backend needs to upload and read objects | Custom policy `PutObject` + `GetObject` on prefix | Clear actions and resources |
+| Pipeline needs to deploy to staging | Custom policy by job and environment | Avoids equating deploy permissions with account admin permissions |
+| Operations team needs administrative access to multiple services | Define functions/groups, grant broad permissions only when genuinely needed | Limits privileged accounts and reduces error blast radius |
+| Cross-account access requirement | RAM role + trust policy + permission policy and corresponding resource policies | Must verify both assume capability and execution permissions |
 
-Không dùng cùng một policy chỉ vì các thành phần cùng thuộc hệ thống `order-service`. Runtime web, worker xử lý ảnh, migration DB và pipeline deploy có nhiệm vụ khác nhau; khi cần, mỗi thành phần nên có role riêng.
+Do not use the same policy simply because components belong to the `order-service` system. Web runtime, image-processing workers, DB migrations, and deploy pipelines have different duties; when needed, each component should have its own role.
 
-## 13. Checklist rà soát policy trước khi đưa vào production
+## 13. Pre-production policy review checklist
 
-- [ ] **Principal rõ ràng:** policy gắn cho RAM user/group/role nào? Có thực sự cần credential dài hạn không?
-- [ ] **Action tối thiểu:** từng action phục vụ use case nào? Có action phá hủy hoặc quản trị ngoài nhu cầu không?
-- [ ] **Resource chặt chẽ:** wildcard được dùng vì lý do gì? Action có hỗ trợ resource-level permission không?
-- [ ] **Condition hợp lệ:** key và operator có được API hỗ trợ? Đã thử khi điều kiện đúng và sai?
-- [ ] **Không có Deny ngoài ý muốn:** policy khác có Deny làm hỏng thao tác không? Đã xét quyền gán qua group/role?
-- [ ] **Trust policy đúng:** ai được assume role, và nguồn assume có phù hợp môi trường ECS/SAE/ACK/FC?
-- [ ] **Dịch vụ liên quan đúng phạm vi:** bucket policy, bảo mật RDS, cấu hình mạng/VPC và data access được kiểm tra độc lập.
-- [ ] **Credential an toàn:** không chứa AccessKey, secret hay token thật trong Git, Docker image, log hoặc ví dụ tài liệu.
-- [ ] **Kiểm thử dương và âm:** có bằng chứng API được phép thành công và API cấm bị từ chối.
-- [ ] **Vận hành có thể kiểm soát:** biết ai sở hữu policy, cách rollback, ngày review và cách thu hồi; thay đổi được quản lý bằng quy trình/IaC.
-- [ ] **Quan sát được sự cố:** log và audit trail đủ để xác định principal, action, request ID mà không tiết lộ dữ liệu nhạy cảm.
-- [ ] **Chi phí và môi trường:** bài thử quyền chỉ tác động tài nguyên lab; không để lại ECS/bucket/role ngoài nhu cầu.
+- [ ] **Clear principal:** which RAM user/group/role is the policy attached to? Are long-term credentials truly necessary?
+- [ ] **Minimal actions:** which use case does each action serve? Are there unnecessary destructive or administrative actions?
+- [ ] **Tight resources:** why is any wildcard used? Does the action support resource-level permissions?
+- [ ] **Valid conditions:** are keys and operators supported by the API? Tested when conditions evaluate true and false?
+- [ ] **No unintended Deny:** does another policy have a Deny breaking operations? Checked permissions via groups/roles?
+- [ ] **Correct trust policy:** who can assume the role, and does the assume source match ECS/SAE/ACK/FC?
+- [ ] **Related services properly scoped:** bucket policies, RDS security, network/VPC config, and data access checked independently.
+- [ ] **Secure credentials:** no real AccessKeys, secrets, or tokens in Git, Docker images, logs, or documentation examples.
+- [ ] **Positive and negative testing:** evidence exists that allowed APIs succeed and prohibited APIs are denied.
+- [ ] **Controllable operations:** know who owns the policy, rollback steps, review date, and revocation method; changes managed via process/IaC.
+- [ ] **Observable incidents:** logs and audit trails suffice to identify principal, action, and request ID without exposing sensitive data.
+- [ ] **Cost and environment:** permission tests impact only lab resources; no leftover ECS/buckets/roles beyond needs.
 
-## 14. Câu hỏi tự luyện và bài tập mở rộng
+## 14. Practice questions and extended exercises
 
-**Câu 1.** Một kỹ sư chỉ cần xem cấu hình ECS để điều tra hiệu năng. Có nên gắn `AdministratorAccess`? Hãy đề xuất system policy hoặc custom policy phù hợp và giải thích điều cần kiểm tra trong nội dung quyền.
+**Question 1.** An engineer only needs to view ECS configurations to investigate performance. Should `AdministratorAccess` be attached? Propose a suitable system policy or custom policy and explain what must be checked in the permission contents.
 
-**Câu 2.** RAM role `invoice-reader` có custom policy Allow `oss:GetObject` trên `invoices/*`. Một policy khác có Deny `oss:GetObject` trên cùng prefix. Request đọc file có được phép không? Tại sao?
+**Question 2.** RAM role `invoice-reader` has a custom policy allowing `oss:GetObject` on `invoices/*`. Another policy denies `oss:GetObject` on the same prefix. Will a file-read request be permitted? Why?
 
-**Câu 3.** Một ứng dụng Java đã gắn role đúng nhưng vẫn bị lỗi `AccessDenied`. Hãy mô tả cách xác minh SDK đang dùng **credential của role** thay vì một AccessKey cũ trong biến môi trường.
+**Question 3.** A Java application has the right role attached yet still receives `AccessDenied`. Describe how to verify that the SDK is using **the role's credentials** rather than an old AccessKey in an environment variable.
 
-**Câu 4.** Tại sao `Resource: "*"` đôi khi là bắt buộc cho một action nhưng vẫn cần được đánh giá rủi ro? Nêu biện pháp hạn chế tác động khi action không hỗ trợ resource-level restriction.
+**Question 4.** Why is `Resource: "*"` sometimes required for an action yet still needs risk evaluation? State measures to limit impact when an action does not support resource-level restrictions.
 
-**Câu 5.** Khách hàng A đăng nhập vào ứng dụng và gọi `GET /orders/B/invoice`. RAM role của backend có `oss:GetObject` hợp lệ. Yêu cầu có nên thành công không? Nêu trách nhiệm kiểm tra của Spring Boot.
+**Question 5.** Customer A logs into the application and calls `GET /orders/B/invoice`. The backend's RAM role has valid `oss:GetObject`. Should the request succeed? State Spring Boot's verification responsibilities.
 
-**Bài tập mở rộng:** Thiết kế ba RAM role cho `order-service`: `api-runtime` chỉ đọc/ghi object trong `invoices/*`, `report-worker` chỉ đọc object trong `reports/*`, `deploy-pipeline` chỉ được làm những thao tác triển khai đã xác định. Ghi rõ trust principal và nhu cầu action của mỗi role. Đối với từng role, lập ít nhất ba thử nghiệm bị từ chối; tránh tạo role hoặc policy ngoài môi trường thực hành.
+**Extended exercise:** Design three RAM roles for `order-service`: `api-runtime` only reads/writes objects in `invoices/*`, `report-worker` only reads objects in `reports/*`, and `deploy-pipeline` performs only defined deployment operations. Specify the trust principal and action requirements for each role. For each role, create at least three denied test cases; avoid creating roles or policies outside a practice environment.
 
-**Tiêu chí đạt bài:** Bạn phân biệt được system/custom policy, đọc được nội dung JSON, giải thích đúng quan hệ Allow/Deny, chọn được phạm vi thấp nhất cho một workload Java và chứng minh quyền bằng kiểm thử cả chiều được phép lẫn bị từ chối.
+**Completion criteria:** You can distinguish system/custom policies, read JSON contents, accurately explain Allow/Deny relationships, select the narrowest scope for a Java workload, and prove permissions by testing both allowed and denied directions.
 
-## 15. Hướng đọc tài liệu chính thức
+## 15. Guide to reading official documentation
 
-Khi áp dụng vào hệ thống thật, cần kiểm tra phiên bản hiện tại của tài liệu Alibaba Cloud thay vì sao chép policy không rõ nguồn:
+When applying to a real system, check the current version of Alibaba Cloud documentation rather than copying policies from unknown sources:
 
-1. **RAM — Overview, Policy elements và Policy syntax:** cấu trúc chính sách, loại policy, quyền cấp qua user/group/role.
-2. **RAM — System policies và Custom policies:** nội dung policy hệ thống, tạo/gắn/cập nhật custom policy.
-3. **RAM — Permission evaluation và Role trust policies:** quy tắc kết hợp, AssumeRole, giới hạn của role session và quyền chéo tài khoản.
-4. **OSS — Actions/Resources/Condition keys for RAM:** các tên action OSS và dạng định danh resource chính xác theo API sử dụng.
-5. **SDK Java — Credential providers và RAM roles:** cách dùng credential tạm cho ECS, container hoặc serverless.
-6. **OSS/RDS/ECS security best practices:** các lớp kiểm soát ngoài RAM như network, bucket policy, database account, mã hóa và audit.
+1. **RAM — Overview, Policy elements, and Policy syntax:** policy structure, policy types, permissions granted via users/groups/roles.
+2. **RAM — System policies and Custom policies:** system policy contents, creating/attaching/updating custom policies.
+3. **RAM — Permission evaluation and Role trust policies:** combination rules, AssumeRole, role session limits, and cross-account permissions.
+4. **OSS — Actions/Resources/Condition keys for RAM:** exact OSS action names and resource identifier formats by API used.
+5. **Java SDK — Credential providers and RAM roles:** how to use temporary credentials for ECS, containers, or serverless.
+6. **OSS/RDS/ECS security best practices:** control layers outside RAM such as networking, bucket policies, database accounts, encryption, and auditing.
 
-Tài liệu chính thức là nguồn quyết định cho action, condition, quota và behavior đang hỗ trợ tại thời điểm triển khai. Các JSON trong bài dùng bucket và dữ liệu giả để học nguyên tắc, không phải cấu hình đã được phê duyệt cho production.
+Official documentation is the authoritative source for supported actions, conditions, quotas, and behaviors at deployment time. The JSON snippets in this lesson use mock buckets and data for learning principles, not production-approved configurations.
 
 ---
 
-Một policy tốt trả lời được bốn câu hỏi cụ thể: **ai đang gọi, gọi API nào, thao tác trên tài nguyên nào, và tại sao quyền đó cần tồn tại?** Policy hệ thống cho phép bắt đầu nhanh khi phạm vi phù hợp; policy tùy chỉnh giúp thể hiện ranh giới quyền sát với chức năng của người dùng và workload. Với ứng dụng Java trên Alibaba Cloud, hãy đặt ranh giới đó cùng với bảo vệ mạng, dữ liệu và phân quyền nghiệp vụ để tránh biến một lỗi của ứng dụng thành quyền truy cập rộng trên tài khoản cloud.
+A good policy answers four concrete questions: **who is calling, which API is being called, which resource is being operated on, and why does that permission need to exist?** System policies let you start quickly when the scope fits; custom policies express permission boundaries closely matching user and workload duties. For Java applications on Alibaba Cloud, pair those boundaries with network, data, and business authorization protections to avoid turning an application bug into broad access across the cloud account.

@@ -1,90 +1,90 @@
-# Thư mục dữ liệu, tệp nhật ký và quyền hệ điều hành
+# Data Directory, Log Files, and Operating System Permissions
 
-## 1. Vì sao đường dẫn và quyền hệ điều hành quyết định Redis có hoạt động ổn định?
+## 1. Why Paths and OS Permissions Determine Redis Stability
 
-Redis là hệ thống dữ liệu khóa–giá trị thường xử lý dữ liệu trong bộ nhớ, nhưng **vẫn cần tương tác với hệ thống tệp** để ghi snapshot RDB, lưu các tệp AOF, đọc cấu hình và ghi nhật ký. Khi triển khai thực tế, nhiều sự cố tưởng là lỗi dữ liệu lại bắt nguồn từ việc Redis không được phép tạo tệp, ổ đĩa đầy, thư mục được mount ở chế độ chỉ đọc hoặc tiến trình đang ghi dữ liệu vào một đường dẫn khác với đường dẫn dự kiến.
+Redis is a key–value data store that normally processes data in memory, yet **still must interact with the filesystem** to write RDB snapshots, store AOF files, read configuration, and write logs. In real deployments, many incidents that look like data errors stem from Redis lacking permission to create files, a full disk, a read-only mounted directory, or the process writing data to a different path than expected.
 
-Trong nhóm bài *Cài đặt và cấu hình* của Redis, ba khái niệm phải được tách bạch:
+In the *Installation and Configuration* section for Redis, three concepts must be kept distinct:
 
-1. **Thư mục dữ liệu:** nơi Redis ghi dữ liệu bền vững như RDB và AOF theo cấu hình.
-2. **Đích ghi nhật ký:** có thể là một tệp log cụ thể hoặc luồng đầu ra của tiến trình được systemd/container thu thập.
-3. **Quyền hệ điều hành:** quyết định tiến trình Redis có được đọc cấu hình, đi qua các thư mục, tạo/đổi tên/xóa tệp và ghi nhật ký hay không.
+1. **Data directory:** where Redis writes durable data such as RDB and AOF per configuration.
+2. **Logging destination:** either a specific log file or the process output stream collected by systemd/container runtime.
+3. **Operating system permissions:** determine whether the Redis process may read configs, traverse directories, create/rename/delete files, and write logs.
 
-Redis có thể trả lời `PING` thành công nhưng **không ghi được snapshot**; cũng có thể phục vụ cache bình thường nhưng sau khởi động lại không còn dữ liệu mong đợi. Vì vậy, kiểm tra Redis “đang chạy” và kiểm tra “đang ghi bền đúng nơi, đúng quyền” là hai việc khác nhau.
+Redis can respond to `PING` successfully yet **fail to write snapshots**; it can also serve cache normally yet lose expected data after a restart. Therefore, checking whether Redis is "running" and checking whether it is "persisting to the right place with the right permissions" are two separate tasks.
 
-### Kết quả cần đạt sau bài học
+### Learning Outcomes After This Lesson
 
-- Xác định đường dẫn dữ liệu và log thực tế của một Redis instance.
-- Giải thích vai trò của `dir`, `dbfilename`, `appendonly`, `appendfilename`, `appenddirname` và `logfile`.
-- Tổ chức quyền truy cập tối thiểu cho tài khoản chạy Redis trên Linux/systemd hoặc trong container.
-- Đọc dấu hiệu lỗi quyền, lỗi dung lượng và lỗi mount; xác minh Redis thực sự tạo được dữ liệu bền vững.
-- Biết các giới hạn khi đổi đường dẫn, sao lưu, luân chuyển log và chạy nhiều instance.
+- Identify the actual data and log paths of a Redis instance.
+- Explain the roles of `dir`, `dbfilename`, `appendonly`, `appendfilename`, `appenddirname`, and `logfile`.
+- Organize least-privilege permissions for the service account running Redis on Linux/systemd or in a container.
+- Read signs of permission errors, disk-space errors, and mount errors; verify that Redis can actually create persistent files.
+- Understand constraints around changing paths, backups, log rotation, and running multiple instances.
 
-## 2. Phân biệt các đường dẫn Redis sử dụng
+## 2. Distinguishing Paths Used by Redis
 
-Một cấu hình triển khai trên Linux có thể được hình dung như sau:
+A deployment layout on Linux might look like this:
 
 ~~~text
 /etc/redis/
-  redis.conf                   # Tệp cấu hình (nơi đặt tùy chọn Redis)
+  redis.conf                   # Configuration file (where Redis options live)
 
-/var/lib/redis/                # Ví dụ thư mục dữ liệu: dir
-  dump.rdb                     # RDB nếu cấu hình lưu snapshot
-  appendonlydir/               # Ví dụ Redis 7+ khi bật AOF nhiều phần
+/var/lib/redis/                # Example data directory: dir
+  dump.rdb                     # RDB if snapshot saving is configured
+  appendonlydir/               # Redis 7+ example when multi-part AOF is enabled
     appendonly.aof.manifest
-    ...                        # Các tệp AOF base/incremental
+    ...                        # Base/incremental AOF files
 
-/var/log/redis/                # Chỉ cần nếu ghi log ra tệp
+/var/log/redis/                # Needed only if logging to a file
   redis-server.log
 ~~~
 
-Đây là **cách bố trí minh họa**, không phải đường dẫn mặc định cho mọi bản cài đặt. Gói hệ điều hành, Docker image, cloud provider và phiên bản Redis có thể dùng đường dẫn khác.
+This is an **illustrative layout**, not the default path across all installations. OS packages, Docker images, cloud providers, and Redis versions may use different paths.
 
-| Thành phần | Nhiệm vụ | Đường dẫn thường gặp | Tùy chọn liên quan |
+| Component | Role | Common Paths | Related Options |
 |---|---|---|---|
-| Tệp cấu hình | Lưu lựa chọn khi Redis khởi động | `/etc/redis/redis.conf` | Đường dẫn được truyền cho `redis-server` |
-| Thư mục dữ liệu | Thư mục cơ sở để Redis lưu RDB/AOF | `/var/lib/redis` hoặc `/data` | `dir` |
-| Tệp snapshot | Ảnh chụp dữ liệu tại một thời điểm | `dump.rdb` trong `dir` | `dbfilename`, các quy tắc `save` |
-| Dữ liệu AOF | Nhật ký các thao tác ghi phục vụ khôi phục | Tệp/thư mục AOF nằm dưới `dir` | `appendonly`, `appendfilename`, `appenddirname` |
-| Tệp log vận hành | Thông báo khởi động, cảnh báo, lỗi | `/var/log/redis/redis-server.log` nếu cấu hình | `logfile`, `loglevel` |
-| Nhật ký do hệ điều hành thu thập | Log stdout/stderr hoặc syslog tùy triển khai | systemd journal hoặc Docker logging | `logfile ""`, cài đặt dịch vụ |
+| Configuration file | Stores options read when Redis starts | `/etc/redis/redis.conf` | Path passed to `redis-server` |
+| Data directory | Base directory where Redis stores RDB/AOF | `/var/lib/redis` or `/data` | `dir` |
+| Snapshot file | Point-in-time data snapshot | `dump.rdb` inside `dir` | `dbfilename`, `save` rules |
+| AOF data | Log of write operations for recovery | AOF file(s)/folder under `dir` | `appendonly`, `appendfilename`, `appenddirname` |
+| Operational log file | Startup notices, warnings, errors | `/var/log/redis/redis-server.log` if configured | `logfile`, `loglevel` |
+| OS-collected logs | stdout/stderr or syslog depending on deployment | systemd journal or Docker logging | `logfile ""`, service settings |
 
-Hai loại “log” rất dễ nhầm:
+Two kinds of "logs" are very easy to confuse:
 
-- **AOF (Append Only File)** là dữ liệu phục vụ **khôi phục trạng thái Redis**. Không dùng AOF thay cho log vận hành.
-- **Logfile** chứa **thông tin chẩn đoán của Redis**. Không dùng log vận hành để khôi phục dữ liệu khóa–giá trị.
+- **AOF (Append Only File)** is data used for **recovering Redis state**. Never use AOF as an operational log.
+- **Logfile** contains **diagnostic messages from Redis**. Never use operational logs to recover key–value data.
 
-RDB/AOF và log vận hành có mục tiêu, chính sách lưu giữ, quyền truy cập và cách sao lưu riêng.
+RDB/AOF and operational logs have separate goals, retention policies, access permissions, and backup methods.
 
-## 3. `dir` và `dbfilename`: Redis ghi RDB ở đâu?
+## 3. `dir` and `dbfilename`: Where Does Redis Write RDB?
 
-Ví dụ trong `redis.conf`:
+Example in `redis.conf`:
 
 ~~~conf
 dir /var/lib/redis
 dbfilename dump.rdb
 ~~~
 
-Với hai thiết lập trên, tệp snapshot dự kiến là:
+With these two settings, the expected snapshot file is:
 
 ~~~text
 /var/lib/redis/dump.rdb
 ~~~
 
-`dir` đặt **thư mục làm việc cho hoạt động lưu bền** của Redis. `dbfilename` đặt tên tệp RDB, không phải tên thư mục. Vì vậy phải xét **kết hợp** cả hai giá trị mới biết vị trí snapshot.
+`dir` sets the **working directory for Redis persistence**. `dbfilename` sets the RDB filename, not a directory name. Thus you must check **both** values together to know where the snapshot lives.
 
-Điểm cần nhớ:
+Key points to remember:
 
-- Redis chỉ tạo RDB khi các cơ chế snapshot được kích hoạt: theo quy tắc `save`, khi người quản trị thực hiện `BGSAVE`/`SAVE`, hoặc theo các tình huống liên quan đến quản lý persistence.
-- Có `dir` đúng **không có nghĩa** Redis đã có RDB mới nhất; kiểm tra trạng thái lưu và thời điểm snapshot thành công.
-- Redis thường cần **quyền ghi trong thư mục**, không chỉ quyền ghi lên một tệp `dump.rdb` đã có. Quy trình lưu an toàn có thể tạo tệp tạm rồi đổi tên tệp.
-- Không nên để hai Redis instance không phối hợp cùng ghi vào một thư mục và cùng tên tệp persistence; điều này có thể gây đè lên dữ liệu, lỗi hoặc quá trình khôi phục sai.
+- Redis only creates an RDB file when snapshot mechanisms trigger: via `save` rules, when an administrator runs `BGSAVE`/`SAVE`, or in other persistence-management events.
+- Having the right `dir` **does not mean** Redis has an up-to-date RDB; verify the save status and timestamp of the last successful snapshot.
+- Redis typically needs **write permission on the directory**, not just write permission on an existing `dump.rdb` file. Safe save procedures may create a temporary file and then rename it.
+- Do not allow two uncoordinated Redis instances to write to the same directory with the same persistence filenames; this can cause data overwrites, errors, or corrupted recovery.
 
-Trong một lệnh khởi động thủ công, Redis còn chịu ảnh hưởng từ thư mục làm việc của tiến trình nếu dùng đường dẫn tương đối. Để tránh khó xác định vị trí dữ liệu, nên khai báo **đường dẫn tuyệt đối** cho `dir` ở môi trường triển khai.
+When launched manually, Redis is also affected by the process's working directory if relative paths are used. To avoid ambiguity about where data lives, specify an **absolute path** for `dir` in deployed environments.
 
-## 4. `appendonly` và các tệp AOF
+## 4. `appendonly` and AOF Files
 
-Redis có thể dùng AOF để ghi lại các thao tác thay đổi dữ liệu phục vụ khôi phục. Ví dụ:
+Redis can use AOF to record data-modifying operations for recovery. Example:
 
 ~~~conf
 dir /var/lib/redis
@@ -93,11 +93,11 @@ appendfilename appendonly.aof
 appendfsync everysec
 ~~~
 
-`appendonly yes` bật AOF. `appendfsync everysec` là một lựa chọn cân bằng thông dụng giữa hiệu năng và cửa sổ mất dữ liệu do sự cố; nó **không bảo đảm tuyệt đối không mất ghi gần nhất**. Chi tiết độ bền phụ thuộc cấu hình, hệ điều hành, lưu trữ và tình huống sự cố.
+`appendonly yes` enables AOF. `appendfsync everysec` is a common balance between performance and crash data-loss window; it **does not strictly guarantee zero loss of the most recent writes**. Exact durability depends on configuration, operating system, storage, and failure scenario.
 
-### Redis 7 trở lên: AOF có thể gồm nhiều tệp
+### Redis 7 and Later: Multi-Part AOF
 
-Với kiến trúc AOF nhiều phần, Redis sử dụng các tệp base, incremental và manifest. Tùy chọn `appenddirname` xác định thư mục con chứa chúng, ví dụ:
+With the multi-part AOF architecture, Redis uses base, incremental, and manifest files. The `appenddirname` option specifies the subdirectory holding them, for example:
 
 ~~~conf
 dir /var/lib/redis
@@ -106,7 +106,7 @@ appendfilename appendonly.aof
 appenddirname appendonlydir
 ~~~
 
-Sơ đồ minh họa:
+Illustrative diagram:
 
 ~~~text
 /var/lib/redis/
@@ -117,26 +117,26 @@ Sơ đồ minh họa:
     appendonly.aof.<sequence>.incr.aof
 ~~~
 
-Các tên tệp thực tế phụ thuộc phiên bản, quá trình rewrite và cấu hình. Phần `<sequence>` trong sơ đồ là ký hiệu minh họa, **không phải tên tệp cố định**. Phiên bản Redis cũ hơn có thể dùng một tệp AOF và không có `appenddirname`.
+Actual filenames depend on version, rewrite cycles, and configuration. `<sequence>` in the diagram is an illustrative placeholder, **not a literal filename**. Older Redis versions may use a single AOF file and do not have `appenddirname`.
 
-Không nên tự ý xóa tệp AOF “cũ” chỉ vì thấy đã có base mới: manifest và các phần AOF liên quan được Redis quản lý để tạo thành trạng thái khôi phục nhất quán. Việc thay đổi đường dẫn AOF cũng phải đi kèm kế hoạch di chuyển dữ liệu, kiểm tra phiên bản và thử khôi phục.
+Do not manually delete "old" AOF files just because you see a new base file: the manifest and related AOF parts are managed by Redis to form a consistent recovery state. Changing the AOF path must also be paired with a data migration plan, version checks, and restore testing.
 
-### AOF và RDB cùng tồn tại được không?
+### Can AOF and RDB Coexist?
 
-Có. Khi bật đồng thời, Redis có thể có cả RDB và AOF. Cả hai đều dùng dung lượng đĩa và có đặc tính khôi phục khác nhau. Khi khởi động, trong cấu hình thông dụng có AOF hợp lệ được bật, Redis ưu tiên dùng AOF để phục hồi dữ liệu. Cần thử nghiệm quy trình khôi phục cho **phiên bản và chính sách persistence cụ thể**, thay vì dựa vào việc các tệp hiện diện trên đĩa.
+Yes. When both are enabled, Redis can maintain both RDB and AOF. Both consume disk space and have different recovery characteristics. At startup, in typical configurations with valid AOF enabled, Redis prioritizes AOF to recover data. Test recovery procedures for your **exact version and persistence policy**, rather than relying solely on files being present on disk.
 
-## 5. `logfile`: tệp log hay stdout?
+## 5. `logfile`: Log File or stdout?
 
-Redis hỗ trợ ghi thông điệp vận hành ra tệp. Ví dụ:
+Redis supports writing operational messages to a file. Example:
 
 ~~~conf
 logfile /var/log/redis/redis-server.log
 loglevel notice
 ~~~
 
-Redis cần tạo/mở được tệp log và thư mục cha phải cho phép thao tác ghi. Nên dùng đường dẫn tuyệt đối. Thư mục `/var/log/redis` **khác** với `dir`; đặt `dir /var/lib/redis` không tự chuyển log về `/var/lib/redis`.
+Redis must be able to create/open the log file, and the parent directory must allow write operations. Prefer an absolute path. `/var/log/redis` is **separate** from `dir`; setting `dir /var/lib/redis` does not move logs into `/var/lib/redis`.
 
-Một lựa chọn khác:
+Another option:
 
 ~~~conf
 daemonize no
@@ -144,59 +144,59 @@ logfile ""
 loglevel notice
 ~~~
 
-`logfile ""` nghĩa là Redis ghi log qua **đầu ra tiêu chuẩn**. Với systemd đã cấu hình thu thập stdout/stderr, log thường xem bằng `journalctl`. Với Docker, log thường xem qua `docker logs`. Nếu tự chạy Redis ở foreground, log có thể hiện trực tiếp trên terminal. Cách thức thu thập cụ thể phụ thuộc dịch vụ khởi chạy Redis.
+`logfile ""` means Redis logs to **standard output**. With systemd configured to capture stdout/stderr, logs are usually viewed with `journalctl`. With Docker, logs are usually viewed via `docker logs`. If running Redis manually in the foreground, logs appear directly in the terminal. Exact collection depends on how Redis is launched.
 
-Không nên vừa dùng file log riêng vừa mặc định chờ nhìn thấy toàn bộ thông điệp trong `docker logs` hoặc `journalctl`. Cần biết log của tiến trình thực sự đang được gửi tới đâu.
+Do not configure a dedicated log file and simultaneously expect to see all messages in `docker logs` or `journalctl`. Always know where the process's logs are actually being sent.
 
-### Mức độ chi tiết log
+### Log Verbosity Levels
 
-Redis hỗ trợ các mức `debug`, `verbose`, `notice`, `warning`. Mức `notice` thường phù hợp để bắt đầu giám sát thông thường; tăng lên `verbose`/`debug` khi cần chẩn đoán có thể tạo lượng log lớn.
+Redis supports `debug`, `verbose`, `notice`, and `warning`. `notice` is usually appropriate for baseline monitoring; raising to `verbose`/`debug` for diagnostics can generate large log volumes.
 
-Log ứng dụng Redis có thể chứa thông tin vận hành, địa chỉ kết nối, tên khóa trong một số thông báo lỗi hoặc dữ liệu chẩn đoán khác. Vì vậy cần kiểm soát **quyền đọc và thời hạn lưu giữ**, đồng thời tránh để log lấp đầy phân vùng dữ liệu.
+Redis operational logs can contain operational info, connection addresses, key names in some error messages, or other diagnostic data. Therefore, control **read permissions and retention**, and prevent logs from filling up the data partition.
 
-### Luân chuyển và lưu giữ log
+### Log Rotation and Retention
 
-- Khi dùng systemd journal, cấu hình retention/giới hạn dung lượng ở hệ thống quản lý journal.
-- Khi ghi file trực tiếp, dùng chính sách log rotation phù hợp với Redis và bản phân phối. Cần xác minh cách tiến trình mở lại tệp sau rotation, tránh trường hợp Redis tiếp tục ghi vào tệp đã bị đổi tên.
-- Không dùng lệnh xóa tệp đang mở hoặc truncate tùy tiện như một giải pháp quản lý log định kỳ. Việc này có thể làm khó chẩn đoán và không chắc giải phóng dung lượng ngay nếu tiến trình vẫn giữ file descriptor.
+- When using the systemd journal, configure retention/size limits in the journal configuration.
+- When writing directly to a file, use a log rotation policy compatible with Redis and your distribution. Verify how the process reopens the file after rotation so Redis does not keep writing to a renamed file.
+- Do not arbitrarily delete open files or truncate them as a routine log-management strategy. Doing so complicates diagnostics and may not immediately free disk space while the process holds the file descriptor.
 
-## 6. Tài khoản dịch vụ và nguyên tắc quyền tối thiểu
+## 6. Service Account and Least-Privilege Principle
 
-Trên Linux, Redis nên chạy bằng **tài khoản dịch vụ chuyên biệt, không có quyền quản trị**, thường có tên như `redis`. Nhưng tên thật phụ thuộc cách cài đặt; hãy kiểm tra trước khi cấp quyền.
+On Linux, Redis should run under a **dedicated, non-privileged service account**, often named `redis`. However, the actual name depends on the installation; verify before granting permissions.
 
 ~~~bash
 systemctl show redis-server -p User -p Group -p ExecStart
 systemctl cat redis-server
 ~~~
 
-Trong ví dụ dùng gói có service `redis-server`; một số hệ thống sử dụng tên `redis` hoặc unit khác. `User=`/`Group=` trong unit file là căn cứ để biết tiến trình thực thi dưới danh tính nào, song cần đối chiếu cả cấu hình override.
+This example uses a package with service `redis-server`; some systems use `redis` or another unit name. `User=`/`Group=` in the unit file indicates which identity the process executes under, though drop-in overrides must also be checked.
 
-Không nên vận hành Redis bằng `root` chỉ để tránh lỗi `Permission denied`. Chạy với đặc quyền quá cao khiến một sự cố bảo mật ở Redis có thể ảnh hưởng hệ thống tệp lớn hơn mức cần thiết.
+Do not run Redis as `root` just to avoid `Permission denied` errors. Running with excessive privileges allows a Redis security incident to affect a much larger portion of the filesystem than necessary.
 
-### Quyền đọc, ghi và đi qua thư mục
+### Read, Write, and Directory Traverse Permissions
 
-Một tiến trình cần các quyền khác nhau cho từng hoạt động:
+A process needs different permissions for each target:
 
-| Đối tượng | Quyền Redis thường cần | Lý do |
+| Target | Permissions Redis Usually Needs | Reason |
 |---|---|---|
-| Tệp cấu hình | Đọc | Đọc tùy chọn khi khởi động |
-| Thư mục dữ liệu | Đi qua (`x`), tạo và xóa tệp (`w` cùng `x`) | RDB, AOF, tệp tạm và đổi tên |
-| Tệp RDB/AOF có sẵn | Đọc; và quyền cần thiết theo thao tác ghi/rewrite | Nạp dữ liệu, tiếp tục ghi, phục hồi |
-| Thư mục log nếu ghi log ra file | Đi qua, tạo/mở tệp để ghi | Tạo và cập nhật file log |
-| Tệp log | Ghi; quản trị viên/collector có quyền đọc theo yêu cầu | Ghi thông báo vận hành |
-| Thư mục cha của đường dẫn | Ít nhất phải đi qua được | Có quyền với thư mục con nhưng không qua được thư mục cha vẫn thất bại |
+| Configuration file | Read | Read startup options |
+| Data directory | Traverse (`x`), create and delete files (`w` with `x`) | RDB, AOF, temp files, and renames |
+| Existing RDB/AOF files | Read; plus permissions required for write/rewrite operations | Load data, append writes, recover |
+| Log directory (if logging to file) | Traverse, create/open files for writing | Create and update log file |
+| Log file | Write; admins/collectors need read per policy | Write operational messages |
+| Parent directories in the path | At least traverse (`x`) | Permissions on a child folder fail if parent traversal is blocked |
 
-Ví dụ, thư mục `/var/lib/redis` thuộc sở hữu `redis:redis` với mode `0750` cho phép chủ sở hữu đọc, ghi và đi qua; nhóm có thể đọc/đi qua; người dùng khác không được vào. Không phải mọi hệ thống đều cần nhóm có quyền đọc: có thể dùng `0700` khi phù hợp.
+For instance, `/var/lib/redis` owned by `redis:redis` with mode `0750` allows the owner to read, write, and traverse; the group to read/traverse; and others no access. Not every system needs group read permission: `0700` can be used when appropriate.
 
-Tệp cấu hình có thể do `root` sở hữu nhưng cho nhóm dịch vụ đọc, chẳng hạn `root:redis` với `0640`. Khi đó Redis không có quyền ghi trực tiếp vào config; `CONFIG REWRITE` có thể thất bại. Đây thường là lựa chọn có chủ đích ở môi trường quản lý cấu hình bằng công cụ triển khai.
+The config file may be owned by `root` while readable by the service group, e.g., `root:redis` with `0640`. In that case Redis cannot write directly to the config file; `CONFIG REWRITE` will fail. This is often intentional in environments managed via deployment tools.
 
-**Quyền hệ điều hành không thay cho kiểm soát truy cập Redis qua mạng.** Redis còn cần bind/network policy, xác thực/ACL và TLS khi phù hợp. Ngược lại, bật ACL không thể sửa lỗi không ghi được `dump.rdb` ở cấp OS.
+**OS permissions do not replace Redis network access controls.** Redis still requires bind/network policies, authentication/ACLs, and TLS where appropriate. Conversely, enabling ACLs cannot fix an OS-level permission error preventing `dump.rdb` writes.
 
-## 7. Ví dụ thiết lập thư mục trên Linux
+## 7. Example Directory Setup on Linux
 
-Giả sử dịch vụ thật sự chạy dưới `redis:redis`, muốn lưu dữ liệu tại `/var/lib/redis` và sử dụng file log ở `/var/log/redis`.
+Suppose the service genuinely runs as `redis:redis`, and you want data stored in `/var/lib/redis` and file logs in `/var/log/redis`.
 
-Trước tiên xem trạng thái hiện tại:
+First inspect the current state:
 
 ~~~bash
 systemctl show redis-server -p User -p Group -p StateDirectory -p LogsDirectory
@@ -204,16 +204,16 @@ ls -ld /var/lib/redis /var/log/redis
 namei -l /var/lib/redis
 ~~~
 
-Nếu thư mục chưa tồn tại, có thể tạo theo cách minh họa:
+If the directories do not yet exist, you can create them illustratively with:
 
 ~~~bash
 sudo install -d -o redis -g redis -m 0750 /var/lib/redis
 sudo install -d -o redis -g redis -m 0750 /var/log/redis
 ~~~
 
-Nếu distro đã tạo thư mục và đặt chủ sở hữu khác, **kiểm tra cấu hình dịch vụ trước khi thay đổi**. Đừng chạy `chown -R` trên toàn bộ cây dữ liệu khi chưa xác định rõ file đang thuộc instance nào hoặc có dữ liệu sản xuất trong đó.
+If the distro already created the directories with different ownership, **check the service configuration before changing them**. Never run `chown -R` across an entire data tree without confirming which instance owns the files or whether production data is inside.
 
-Kiểm tra quyền bằng chính tài khoản dịch vụ:
+Test permissions as the service account itself:
 
 ~~~bash
 sudo -u redis test -w /var/lib/redis && echo "Data directory writable"
@@ -221,59 +221,59 @@ sudo -u redis test -w /var/log/redis && echo "Log directory writable"
 stat -c '%A %a %U:%G %n' /var/lib/redis /var/log/redis
 ~~~
 
-Lệnh `test -w` chỉ kiểm tra quyền theo góc nhìn tiến trình thử; nó không kiểm chứng đầy đủ khả năng ghi dưới systemd sandbox, SELinux/AppArmor, quota, mount chỉ đọc hoặc trạng thái đĩa. Để xác minh thực tế, còn phải kiểm tra Redis tạo được file và lưu bền thành công.
+`test -w` only checks permissions from the test process's perspective; it does not fully verify write capability under systemd sandboxing, SELinux/AppArmor, quotas, read-only mounts, or disk health. For real verification, also confirm Redis creates files and persists successfully.
 
-**Không dùng `chmod 777`** để “sửa nhanh” một lỗi permission. Cách đó cho mọi người dùng quyền truy cập và thay đổi dữ liệu, trong khi nguyên nhân gốc có thể là sai account, sai đường dẫn hoặc chính sách bảo mật.
+**Never use `chmod 777`** as a "quick fix" for a permission error. That grants every user access to read and modify data, while the root cause may be the wrong account, wrong path, or a security policy.
 
-### Nếu dùng systemd
+### When Using systemd
 
-Một số unit Redis được cấu hình với các thiết lập hạn chế tệp:
+Some Redis units are configured with file-restriction settings:
 
 ~~~bash
 systemctl show redis-server -p ProtectSystem -p ReadWritePaths -p StateDirectory -p LogsDirectory -p WorkingDirectory
 systemctl cat redis-server
 ~~~
 
-Các lựa chọn như `ProtectSystem=`, `ReadWritePaths=`, `StateDirectory=` và `LogsDirectory=` có thể giới hạn đường dẫn mà dịch vụ được ghi hoặc để systemd quản lý việc tạo thư mục. Vì vậy, đổi `dir` từ `/var/lib/redis` sang `/srv/redis-data` có thể cần điều chỉnh **cả Redis config và systemd unit/override**. Việc `chmod` đúng mà systemd vẫn chặn ghi là hoàn toàn có thể.
+Directives such as `ProtectSystem=`, `ReadWritePaths=`, `StateDirectory=`, and `LogsDirectory=` can restrict which paths the service may write to or let systemd manage directory creation. Therefore, moving `dir` from `/var/lib/redis` to `/srv/redis-data` may require adjusting **both the Redis config and the systemd unit/override**. Having correct `chmod` permissions while systemd still blocks writes is completely possible.
 
-Không sửa trực tiếp unit do package quản lý khi có thể dùng cấu hình override/định nghĩa deployment thích hợp. Sau khi áp dụng thay đổi, xác minh Redis chạy bằng đúng unit, đúng tài khoản và đúng đường dẫn.
+Do not edit package-managed units directly when a drop-in override or deployment definition is appropriate. After applying changes, verify Redis runs under the right unit, right account, and right paths.
 
-## 8. Ví dụ cấu hình Redis có thể kiểm tra được
+## 8. Verifiable Redis Configuration Example
 
-Đây là **mẫu minh họa cho Redis 7+ trên Linux dùng systemd thu thập log stdout**, không phải file để chép đè lên mọi máy:
+This is an **illustrative example for Redis 7+ on Linux using systemd collecting stdout logs**, not a file to copy blindly onto every machine:
 
 ~~~conf
-# Duong dan luu tru:
+# Storage paths:
 dir /var/lib/redis
 dbfilename dump.rdb
 
-# Persistence: can xem xet phu hop voi nhu cau do ben:
+# Persistence: evaluate based on durability requirements:
 appendonly yes
 appendfilename appendonly.aof
 appenddirname appendonlydir
 appendfsync everysec
 
-# Log duoc thu thap tu stdout boi systemd:
+# Logs collected from stdout by systemd:
 daemonize no
 logfile ""
 loglevel notice
 ~~~
 
-Với Redis phiên bản không hỗ trợ `appenddirname`, bỏ thiết lập đó và sử dụng cú pháp AOF tương ứng phiên bản. Bản cài đặt bằng Docker thường sử dụng `/data` thay cho `/var/lib/redis`.
+For Redis versions that do not support `appenddirname`, omit that setting and use the AOF syntax for your version. Docker setups typically use `/data` instead of `/var/lib/redis`.
 
-Nếu muốn ghi log vào file thay vì stdout, có thể thay:
+If you want to log to a file instead of stdout, change:
 
 ~~~conf
 logfile /var/log/redis/redis-server.log
 ~~~
 
-Khi đó phải bảo đảm thư mục cha tồn tại và tiến trình có quyền ghi. Quyền với file log và data nên được quản lý độc lập. **Không cấu hình cả hai đích rồi giả định log xuất hiện ở cả hai**.
+In that case, ensure the parent directory exists and the process has write permissions. Permissions on log files and data should be managed independently. **Do not configure both destinations or assume logs appear in both.**
 
-Trước khi thay đổi cấu hình trên một instance đang chạy, cần biết đường dẫn file cấu hình thực sự do unit khởi động sử dụng, phương pháp reload/restart của bản cài đặt và kế hoạch bảo toàn dữ liệu. Một số lựa chọn persistence áp dụng qua `CONFIG SET`, số khác cần restart hoặc cơ chế chuyển đổi; thay đổi trên runtime cũng có thể không tồn tại sau restart nếu không lưu vào cấu hình do triển khai quản lý.
+Before changing settings on a running instance, identify the actual config file path used by the startup unit, the installation's reload/restart method, and the data preservation plan. Some persistence options apply via `CONFIG SET`, while others require a restart or migration step; runtime changes may also not survive a restart unless saved into deployment-managed configuration.
 
-## 9. Xem cấu hình Redis đang sử dụng thực tế
+## 9. Inspecting the Configuration Redis Is Actually Using
 
-Đọc file cấu hình trên đĩa chỉ cho thấy **giá trị mong muốn**. Để xem các tùy chọn runtime mà instance đang áp dụng, dùng kết nối quản trị có quyền thích hợp:
+Reading the configuration file on disk only shows **intended values**. To inspect the runtime options an instance is applying, use an appropriately privileged admin connection:
 
 ~~~redis
 CONFIG GET dir
@@ -286,7 +286,7 @@ CONFIG GET logfile
 CONFIG GET loglevel
 ~~~
 
-Có thể thực hiện từ command line:
+This can be run from the command line:
 
 ~~~bash
 redis-cli -h 127.0.0.1 -p 6379 CONFIG GET dir
@@ -294,24 +294,24 @@ redis-cli -h 127.0.0.1 -p 6379 INFO persistence
 redis-cli -h 127.0.0.1 -p 6379 INFO server
 ~~~
 
-Các ví dụ giả định Redis cục bộ trên port `6379`, không yêu cầu thông tin đăng nhập. Trong thực tế, kết nối quản trị phải xác thực và tuân thủ ACL. Một số môi trường managed Redis hạn chế hoặc không cho phép `CONFIG GET`; nếu vậy, dùng công cụ cấu hình của nhà cung cấp.
+These examples assume local Redis on port `6379` requiring no credentials. In production, administrative connections must authenticate and respect ACLs. Some managed Redis environments restrict or disable `CONFIG GET`; in that case, use the provider's configuration tools.
 
-Cần phân biệt:
+Distinguish:
 
-| Câu hỏi | Cách kiểm tra | Ý nghĩa |
+| Question | How to Check | Meaning |
 |---|---|---|
-| Redis đang dùng thư mục dữ liệu nào? | `CONFIG GET dir` | Giá trị runtime, tránh đoán theo đường dẫn gói cài |
-| RDB có được ghi thành công không? | `INFO persistence`, `LASTSAVE`, đối chiếu file | Kiểm tra hoạt động lưu bền thật sự |
-| AOF có bật và hoạt động không? | `CONFIG GET appendonly`, `INFO persistence` | Kiểm tra cấu hình và trạng thái ghi |
-| Log đang xuất ở đâu? | `CONFIG GET logfile`, unit systemd/container | `""` thường là stdout; đường dẫn khác là file |
-| Redis chạy dưới người dùng nào? | `systemctl show` và thông tin tiến trình OS | Để cấp quyền đúng account |
-| Lỗi nằm ở filesystem hay Redis? | Journal/file log, `df`, `namei`, mount, security policy | Khoanh vùng nguyên nhân |
+| Which data directory is Redis using? | `CONFIG GET dir` | Runtime value; avoids guessing from package defaults |
+| Are RDB snapshots succeeding? | `INFO persistence`, `LASTSAVE`, check files | Verifies actual persistence activity |
+| Is AOF enabled and working? | `CONFIG GET appendonly`, `INFO persistence` | Verifies configuration and write health |
+| Where are logs going? | `CONFIG GET logfile`, systemd/container unit | `""` usually means stdout; another path means a file |
+| Which user does Redis run as? | `systemctl show` and OS process info | Needed to grant permissions to the right account |
+| Is the error at the filesystem or Redis layer? | Journal/log file, `df`, `namei`, mounts, security policy | Isolates root cause |
 
-`INFO persistence` có các trường hữu ích như `rdb_last_bgsave_status`, `aof_enabled` hoặc trạng thái ghi AOF, tùy phiên bản. `LASTSAVE` trả thời điểm lần lưu RDB thành công gần nhất; bản thân nó không chứng minh AOF đã đồng bộ xuống thiết bị lưu trữ.
+`INFO persistence` exposes useful fields such as `rdb_last_bgsave_status`, `aof_enabled`, or AOF write status depending on version. `LASTSAVE` returns the timestamp of the last successful RDB save; by itself it does not prove AOF has synced to storage.
 
-## 10. Tình huống Docker và container: tập trung vào `/data` và volume
+## 10. Docker and Container Scenarios: Focusing on `/data` and Volumes
 
-Với Redis image chính thức, `/data` là vị trí dữ liệu quen thuộc. Có thể chạy ví dụ lab bằng volume Docker:
+With the official Redis image, `/data` is the standard data location. You can run a lab example using a Docker volume:
 
 ~~~bash
 docker volume create redis-lab-data
@@ -321,9 +321,9 @@ docker run -d --name redis-lab \
   redis:7 redis-server --dir /data --appendonly yes --logfile ""
 ~~~
 
-Đây là ví dụ **môi trường thử nghiệm**, với tag image minh họa; môi trường sản xuất cần chọn phiên bản/digest kiểm soát được, bảo mật cổng mạng và cấu hình xác thực phù hợp. Khi dùng volume, dữ liệu không nằm trong phần filesystem tạm của container.
+This is a **test-environment** example with an illustrative image tag; production environments require controlled versions/digests, network port security, and proper authentication. Using a volume keeps data outside the container's ephemeral filesystem.
 
-Các lệnh quan sát:
+Inspection commands:
 
 ~~~bash
 docker logs redis-lab
@@ -332,33 +332,33 @@ docker exec redis-lab redis-cli INFO persistence
 docker volume inspect redis-lab-data
 ~~~
 
-Không nên khởi động lại container mới không mount volume rồi mong khôi phục dữ liệu trước đó. Nếu dùng **bind mount** từ host thay vì named volume, quyền UID/GID của tiến trình trong container phải phù hợp với thư mục host; tên người dùng trên host và trong container có thể khác nhưng hệ thống kiểm tra quyền theo UID/GID.
+Do not start a new container without mounting the volume and expect to recover earlier data. If using a **bind mount** from the host instead of a named volume, the UID/GID of the process inside the container must match the host directory permissions; usernames on the host and inside the container may differ, as the OS enforces permissions by numeric UID/GID.
 
-Khi vận hành trong Kubernetes, PersistentVolume, mount mode, `runAsUser`/`runAsGroup`/`fsGroup` và chính sách security context có thể quyết định quyền ghi. `fsGroup` chỉ hỗ trợ khi driver và kiểu volume thực sự áp dụng cơ chế quyền đó; không nên coi nó là cách sửa mặc định cho mọi permission error.
+In Kubernetes, PersistentVolume, mount mode, `runAsUser`/`runAsGroup`/`fsGroup`, and security context policies can determine write permissions. `fsGroup` only takes effect when the storage driver and volume type actually support that permission mechanism; do not treat it as a universal fix for every permission error.
 
-Với Windows, có thể học Redis qua Docker hoặc WSL2; đường dẫn Linux trong container/WSL2 không tương đương trực tiếp với ổ `C:\`. Phải xác định dữ liệu được lưu ở volume hay thư mục nào của môi trường đang thực thi Redis.
+On Windows, you can learn Redis via Docker or WSL2; Linux paths inside containers/WSL2 do not map directly to `C:\`. Always verify which volume or directory holds data in the environment actually executing Redis.
 
-## 11. Quyền hệ điều hành nâng cao: SELinux, AppArmor, sandbox và mount
+## 11. Advanced OS Permissions: SELinux, AppArmor, Sandboxing, and Mounts
 
-Quyền POSIX từ `ls -l` mới là một phần của bức tranh:
+POSIX permissions from `ls -l` are only part of the picture:
 
-### SELinux và AppArmor
+### SELinux and AppArmor
 
-Một số bản phân phối bật cơ chế kiểm soát truy cập bắt buộc (MAC) như SELinux hoặc AppArmor. Khi chuyển dữ liệu từ đường dẫn chuẩn sang đường dẫn tự tạo, tiến trình có thể **được phép theo chmod/chown nhưng vẫn bị chính sách MAC chặn**.
+Some distributions enable Mandatory Access Control (MAC) mechanisms such as SELinux or AppArmor. When moving data from a standard path to a custom path, the process may **pass chmod/chown checks yet still be blocked by MAC policy**.
 
-Cần kiểm tra log từ kernel/audit tương ứng, rồi áp dụng đúng nhãn SELinux hoặc profile AppArmor theo chính sách tổ chức. Không nên tắt hoàn toàn SELinux/AppArmor chỉ để Redis khởi động.
+Inspect kernel/audit logs accordingly, then apply the proper SELinux label or AppArmor profile per organizational policy. Do not disable SELinux/AppArmor completely just to get Redis to start.
 
-### Read-only filesystem và quota
+### Read-Only Filesystems and Quotas
 
-Các dấu hiệu khác:
+Other indicators:
 
-- Thư mục data được mount `ro`: Redis không thể tạo RDB/AOF dù quyền UNIX đủ.
-- Dung lượng đĩa hết hoặc inode cạn: Redis không tạo được file mới.
-- Quota của tài khoản/container/volume đã đạt giới hạn: `df -h` vẫn có thể còn chỗ nhưng ghi thất bại.
-- Chỉ cấp quyền trên thư mục cuối mà thiếu quyền `x` trên một thư mục cha: tiến trình không thể đi qua toàn bộ đường dẫn.
-- Đường dẫn trong unit systemd, Redis config và volume mount không thống nhất: dữ liệu được ghi vào nơi khác hoặc đường dẫn không tồn tại.
+- Data directory mounted `ro`: Redis cannot create RDB/AOF even with sufficient UNIX permissions.
+- Disk space exhausted or inodes depleted: Redis cannot create new files.
+- Account/container/volume quota reached: `df -h` may still show free space while writes fail.
+- Permissions granted on the leaf directory while a parent directory lacks `x`: the process cannot traverse the full path.
+- Paths in the systemd unit, Redis config, and volume mount disagree: data gets written elsewhere or the path does not exist.
 
-Lệnh kiểm tra trên Linux:
+Inspection commands on Linux:
 
 ~~~bash
 df -h /var/lib/redis
@@ -368,49 +368,49 @@ namei -l /var/lib/redis
 stat -c '%A %a %U:%G %n' /var/lib/redis
 ~~~
 
-Các lệnh kiểm tra này không thay đổi dữ liệu. Với mount và policy đặc thù, cần bổ sung công cụ của hệ điều hành tương ứng.
+These inspection commands do not modify data. For specialized mounts and policies, supplement with the corresponding OS tools.
 
-## 12. Chẩn đoán lỗi dữ liệu/log theo triệu chứng
+## 12. Diagnosing Data/Log Errors by Symptom
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra và hướng xử lý |
+| Symptom | Possible Cause | Inspection and Resolution |
 |---|---|---|
-| Redis không mở được log lúc khởi động | `logfile` trỏ tới thư mục không tồn tại hoặc không có quyền | Đọc log startup, kiểm tra thư mục cha, tài khoản dịch vụ và đích log; tạo thư mục hợp lệ hoặc chuyển sang stdout |
-| `BGSAVE` thất bại với `Permission denied` | Không thể tạo tệp tạm, sai owner, sai `dir`, sandbox | `CONFIG GET dir`, `INFO persistence`, `namei -l`, unit systemd, SELinux/AppArmor |
-| AOF báo lỗi ghi hoặc rewrite | Đĩa đầy, inode hết, mount ro, permission, quota | Kiểm tra `df`/`findmnt`, trạng thái AOF và log; khôi phục dung lượng/quyền rồi xác minh lại |
-| Sau restart dữ liệu không như mong đợi | Chưa bật persistence, dùng nhầm `dir`/volume, snapshot cũ, failover | So khớp config, volume, trạng thái persistence, quy trình startup và replica |
-| Log không xuất hiện trong `journalctl` | Redis đang ghi vào file hoặc service không thu stdout | `CONFIG GET logfile`, `systemctl cat`, vị trí đích ghi thực tế |
-| Log hoặc dữ liệu nằm trên đĩa khác dự kiến | Cấu hình runtime/working dir/mount khác suy đoán | `CONFIG GET dir`, unit/container mount, kiểm tra tệp thực tế |
-| `CONFIG REWRITE` không lưu được | File config không cho user Redis ghi; config được quản lý tập trung | Sửa nguồn cấu hình do deployment quản lý; không cấp thêm quyền bừa bãi |
-| Redis trả `MISCONF` khi ghi | Snapshot RDB đã lỗi trong một cấu hình chặn ghi khi persistence thất bại | Đọc `INFO persistence` và log, sửa lỗi lưu trữ; không tắt cơ chế bảo vệ chỉ để che triệu chứng |
+| Redis fails to open log at startup | `logfile` points to nonexistent directory or lacks permissions | Read startup logs, check parent directory, service account, and log destination; create valid directory or switch to stdout |
+| `BGSAVE` fails with `Permission denied` | Cannot create temp file, wrong owner, wrong `dir`, sandbox | Check `CONFIG GET dir`, `INFO persistence`, `namei -l`, systemd unit, SELinux/AppArmor |
+| AOF reports write or rewrite errors | Disk full, out of inodes, `ro` mount, permissions, quota | Check `df`/`findmnt`, AOF status, and logs; restore space/permissions and re-verify |
+| Data after restart not as expected | Persistence not enabled, wrong `dir`/volume, stale snapshot, failover | Cross-check config, volume, persistence state, startup sequence, and replica |
+| Logs missing from `journalctl` | Redis writing to a file or service not capturing stdout | Check `CONFIG GET logfile`, `systemctl cat`, actual log destination |
+| Logs or data on unexpected disk | Runtime config/working dir/mount differs from assumption | Check `CONFIG GET dir`, unit/container mounts, actual files on disk |
+| `CONFIG REWRITE` cannot save | Config file not writable by Redis user; centrally managed config | Update deployment-managed config source; do not broaden file permissions carelessly |
+| Redis returns `MISCONF` on writes | RDB snapshot failed under a config blocking writes when persistence fails | Read `INFO persistence` and logs, fix storage issue; do not disable the safeguard just to mask the symptom |
 
-### Quy trình tìm nguyên nhân theo thứ tự
+### Step-by-Step Root-Cause Order
 
-1. **Xác nhận đúng instance:** địa chỉ Redis, port, service/container và phiên bản Redis.
-2. **Đọc cấu hình runtime:** `dir`, `logfile`, tình trạng `appendonly`, `dbfilename`.
-3. **Đọc lỗi chi tiết:** log từ journal/file/container và `INFO persistence`.
-4. **Kiểm tra tài khoản và đường dẫn:** UID/GID, quyền của từng thư mục cha, owner của file hiện có.
-5. **Kiểm tra nơi lưu trữ:** dung lượng, inode, quota, mount mode, systemd sandbox, MAC policy.
-6. **Sửa đúng nguyên nhân:** cấu hình path, owner hoặc policy cần thiết; xác minh việc lưu bền thành công và khả năng khởi động lại có kiểm soát.
+1. **Confirm the right instance:** Redis address, port, service/container, and Redis version.
+2. **Read runtime configuration:** `dir`, `logfile`, `appendonly` status, `dbfilename`.
+3. **Read detailed errors:** logs from journal/file/container and `INFO persistence`.
+4. **Check account and paths:** UID/GID, permissions on each parent directory, owner of existing files.
+5. **Check storage:** free space, inodes, quotas, mount mode, systemd sandbox, MAC policy.
+6. **Fix the root cause:** adjust required paths, ownership, or policy; verify persistence succeeds and controlled restart works.
 
-Nếu hệ thống đang xử lý dữ liệu quan trọng, không xóa tệp RDB/AOF hoặc chạy các lệnh `FLUSHALL`/`FLUSHDB` chỉ để thử. Chúng có thể làm mất dữ liệu và không giúp tìm nguyên nhân lỗi permission.
+If the system handles important data, do not delete RDB/AOF files or run `FLUSHALL`/`FLUSHDB` just to test. Those can destroy data and do not help diagnose permission errors.
 
-## 13. Quan sát log và persistence qua lệnh cụ thể
+## 13. Observing Logs and Persistence via Specific Commands
 
-Trên Linux, khi biết tên unit phù hợp:
+On Linux, when you know the unit name:
 
 ~~~bash
 systemctl status redis-server
 journalctl -u redis-server -b --no-pager -n 100
 ~~~
 
-Nếu Redis ghi file, đọc quyền và nội dung bằng tài khoản có quyền:
+If Redis writes to a file, inspect permissions and contents with an authorized account:
 
 ~~~bash
 ls -l /var/log/redis/redis-server.log
 sudo tail -n 100 /var/log/redis/redis-server.log
 ~~~
 
-Với `redis-cli`:
+With `redis-cli`:
 
 ~~~redis
 PING
@@ -420,7 +420,7 @@ INFO persistence
 LASTSAVE
 ~~~
 
-Khi đánh giá RDB trong môi trường **thử nghiệm hoặc cửa sổ bảo trì đã được phép**, có thể yêu cầu một snapshot nền và kiểm tra trạng thái:
+When evaluating RDB in a **test environment or approved maintenance window**, you can trigger a background snapshot and check its status:
 
 ~~~redis
 BGSAVE
@@ -428,41 +428,41 @@ INFO persistence
 LASTSAVE
 ~~~
 
-`BGSAVE` thường khởi tạo thao tác lưu nền, không phải lời bảo đảm ngay lập tức rằng tệp đã được ghi thành công. Cần quan sát đến khi quá trình kết thúc và trạng thái thành công. Snapshot có thể tăng I/O, CPU và bộ nhớ tạm; do đó không dùng làm phép thử tùy tiện trên instance sản xuất đang chịu tải.
+`BGSAVE` typically initiates a background save, not an immediate guarantee that the file has finished writing successfully. Monitor until completion and confirm success status. Snapshotting can increase I/O, CPU, and temporary memory usage; therefore do not run it casually as a test on a heavily loaded production instance.
 
-## 14. Sao lưu, phục hồi và di chuyển dữ liệu: chỉ sao chép tệp là chưa đủ
+## 14. Backups, Recovery, and Data Migration: Copying Files Alone Is Not Enough
 
-Mục đích của RDB/AOF là hỗ trợ khôi phục, nhưng một hệ thống đáng tin cậy cần **quy trình sao lưu và phục hồi được thử nghiệm**:
+RDB/AOF exist to aid recovery, but a reliable system needs a **tested backup and restore procedure**:
 
-- **RDB:** chọn bản snapshot đã ghi thành công, sao chép từ trạng thái nhất quán và lưu ở vị trí độc lập với máy/volume nguồn.
-- **AOF nhiều phần:** bản sao phải chứa đúng các tệp liên quan cùng manifest nhất quán. Tránh sao chép từng tệp một trong lúc Redis đang rewrite và mặc định cho rằng chúng thuộc cùng một thời điểm.
-- **Quyền tệp backup:** giới hạn ai được đọc bản sao vì dữ liệu có thể chứa thông tin nhạy cảm; dùng cơ chế mã hóa và kiểm soát truy cập phù hợp.
-- **Khôi phục:** thử trên một Redis instance tách biệt, xác minh dữ liệu, phiên bản định dạng và thời gian phục hồi thực tế.
-- **Di chuyển `dir`:** cần thiết kế thời điểm chốt dữ liệu, chuyển toàn bộ tệp persistence phù hợp, đặt lại owner/permission/mount, cập nhật cấu hình dịch vụ và thử startup trước khi đưa lại vào hoạt động.
+- **RDB:** pick a successfully written snapshot, copy from a consistent state, and store independently of the source host/volume.
+- **Multi-part AOF:** backups must capture all related files together with a consistent manifest. Avoid copying files one by one while Redis is rewriting and assuming they belong to the same point in time.
+- **Backup file permissions:** restrict who can read backups because data may contain sensitive info; apply encryption and appropriate access controls.
+- **Restore:** test on a separate Redis instance, verifying data, format version, and actual recovery time.
+- **Migrating `dir`:** plan a data cutover point, copy all relevant persistence files, set ownership/permissions/mounts, update service config, and test startup before returning to service.
 
-Một bản backup chỉ đáng tin cậy khi **đã kiểm chứng khả năng restore**. Việc tạo ra một file `dump.rdb` không đồng nghĩa hệ thống sẽ khôi phục đúng mọi dữ liệu mới nhất.
+A backup is only trustworthy once **restoration has been verified**. Generating a `dump.rdb` file does not mean the system will recover all recent data accurately.
 
-## 15. Tối thiểu hóa quyền và tách tài nguyên theo vai trò Redis
+## 15. Minimizing Privileges and Isolating Resources by Redis Role
 
-Redis có thể dùng như **cache**, **database** hoặc **message broker** (ví dụ với Streams). Vai trò dữ liệu ảnh hưởng đến yêu cầu file và độ bền:
+Redis can serve as a **cache**, **database**, or **message broker** (e.g., with Streams). Data role shapes file and durability needs:
 
-| Redis dùng làm gì? | Kỳ vọng khi dữ liệu trên đĩa bị mất | Lưu ý với đường dẫn/quyền |
+| What Is Redis Used For? | Expectation if On-Disk Data Is Lost | Path/Permission Notes |
 |---|---|---|
-| Cache tái tạo được | Có thể cache miss và tải lại dữ liệu gốc | Có thể không cần persistence, nhưng vẫn cần log và nơi hoạt động phù hợp; chú ý eviction |
-| Kho phiên/bộ đếm/ranking là dữ liệu chính | Có thể mất trạng thái ứng dụng | Cần kế hoạch RDB/AOF, backup, khôi phục, giám sát ổ đĩa và quyền ghi nghiêm ngặt |
-| Redis Streams chứa việc chưa xử lý | Có thể bỏ lỡ công việc hoặc cần tái phát sự kiện | Đánh giá persistence, retention, ack/retry và khôi phục; không chỉ dựa vào stream còn trong RAM |
+| Rebuildable cache | Can suffer cache misses and reload from primary source | May not need persistence, but still needs logging and proper working directory; watch eviction |
+| Primary store for sessions/counters/rankings | May lose application state | Needs RDB/AOF plan, backups, recovery, disk monitoring, and strict write permissions |
+| Redis Streams holding unprocessed jobs | May drop tasks or require event replay | Evaluate persistence, retention, ack/retry, and recovery; do not rely solely on streams remaining in RAM |
 
-Trong Redis Cluster hoặc kiến trúc có replica, **mỗi node có cấu hình đường dẫn và quyền truy cập tại host/container của riêng nó**. Đồng bộ qua replication không thay thế quyền ghi trên đĩa của mỗi node, và failover không tự làm cho dữ liệu đã ghi trên primary được bền vững tuyệt đối.
+In Redis Cluster or replicated architectures, **each node has its own path and permission configuration on its host/container**. Replication synchronization does not replace local disk write permissions on each node, and failover does not automatically make writes on the primary strictly durable.
 
-Nếu cache thường xuyên bị eviction trong khi Streams hoặc dữ liệu chính không được phép mất, nên cân nhắc cách ly chúng bằng Redis deployment riêng với hạn mức bộ nhớ, persistence và chính sách vận hành phù hợp. Prefix như `cache:`, `session:` và `stream:` giúp phân loại khóa nhưng không cách ly tài nguyên đĩa hay quyền hệ điều hành.
+If cache workloads frequently trigger eviction while Streams or primary data must not be lost, consider isolating them in separate Redis deployments with tailored memory limits, persistence, and operational policies. Prefixes like `cache:`, `session:`, and `stream:` organize keys logically, not isolate disk resources or OS permissions.
 
-## 16. Thực hành kiểm chứng có kiểm soát
+## 16. Controlled Verification Exercises
 
-Các bài tập sau nên thực hiện trên **Redis cục bộ hoặc container lab**, không thao tác lên dữ liệu đang phục vụ người dùng.
+Run the following exercises on a **local Redis instance or lab container**, never on data actively serving users.
 
-### Bài A: Xác định đường dẫn dữ liệu
+### Exercise A: Identify Data Paths
 
-Chạy:
+Run:
 
 ~~~bash
 redis-cli CONFIG GET dir
@@ -472,81 +472,81 @@ redis-cli CONFIG GET appenddirname
 redis-cli INFO persistence
 ~~~
 
-Ghi lại `dir` thực tế. Nếu bật RDB, dự đoán đường dẫn snapshot bằng `dir + dbfilename`. Nếu dùng Redis 7+ với AOF, xác định thư mục con AOF theo `appenddirname`. Kiểm tra đường dẫn có tồn tại và thuộc owner nào mà **không sửa tệp**.
+Record the actual `dir`. If RDB is enabled, predict the snapshot path from `dir + dbfilename`. If using Redis 7+ with AOF, identify the AOF subdirectory from `appenddirname`. Check whether the paths exist and who owns them **without modifying files**.
 
-**Câu hỏi:** Vì sao việc nhìn thấy `dump.rdb` chưa đủ khẳng định Redis đang ghi snapshot thành công?
+**Question:** Why is seeing `dump.rdb` on disk insufficient to confirm Redis is currently saving snapshots successfully?
 
-**Gợi ý:** Đây có thể là bản cũ. Cần xem thời điểm và kết quả snapshot gần nhất, cấu hình lưu hiện tại và khả năng ghi tệp mới.
+**Hint:** It could be an old file. Check the timestamp and status of the most recent snapshot, current save rules, and ability to write new files.
 
-### Bài B: So sánh log file và stdout
+### Exercise B: Compare Log File vs. stdout
 
-Trong một container Redis lab có `logfile ""`:
+In a Redis lab container with `logfile ""`:
 
 ~~~bash
 docker logs redis-lab
 docker exec redis-lab redis-cli CONFIG GET logfile
 ~~~
 
-Quan sát giá trị `logfile` rỗng. So sánh với Redis chạy dưới systemd có `logfile` trỏ tới file: thông điệp sẽ xuất hiện ở đích đã cấu hình, nên cách đọc log cũng khác nhau.
+Observe the empty `logfile` value. Compare with Redis running under systemd where `logfile` points to a file: messages appear at the configured destination, so reading logs differs accordingly.
 
-**Câu hỏi:** Nếu `docker logs` trống nhưng Redis vẫn hoạt động, có thể kiểm tra điều gì trước tiên?
+**Question:** If `docker logs` is empty while Redis is still running, what should you check first?
 
-**Gợi ý:** Giá trị `logfile`, cách service/container thu stdout/stderr, mức `loglevel` và việc có phát sinh thông báo mới hay không.
+**Hint:** The value of `logfile`, how the service/container collects stdout/stderr, the `loglevel`, and whether any new log events were generated.
 
-### Bài C: Phân tích quyền theo tình huống
+### Exercise C: Analyze Permissions by Scenario
 
-Giả sử tài khoản chạy Redis là `redis`, nhưng thư mục dữ liệu có trạng thái:
+Suppose the Redis service account is `redis`, while the data directory has permissions:
 
 ~~~text
 drwx------ root root /srv/redis-data
 ~~~
 
-Redis sẽ không đi qua/ghi vào thư mục đó nếu không có quyền đặc biệt phù hợp. Trong môi trường lab, xác nhận:
+Redis will not be able to traverse or write into that directory without appropriate special permissions. In a lab environment, verify:
 
 ~~~bash
 namei -l /srv/redis-data
 sudo -u redis test -w /srv/redis-data && echo "Writable" || echo "Not writable"
 ~~~
 
-Hãy xác định chủ sở hữu dự kiến, quyền cần thiết tại từng cấp và sandbox/SELinux/AppArmor có thể liên quan. **Không dùng `chmod 777`** làm đáp án.
+Determine the intended owner, permissions needed at each level, and any systemd sandbox/SELinux/AppArmor rules involved. **Do not use `chmod 777`** as the answer.
 
-### Bài D: Kiểm tra persistence theo vòng đời container
+### Exercise D: Verify Persistence Across Container Lifecycle
 
-1. Chạy Redis lab với **named volume** và `appendonly yes`.
-2. Thêm khóa thử: `SET lab:durable "hello"`.
-3. Kiểm tra trạng thái AOF bằng `INFO persistence`; xác minh không có lỗi ghi.
-4. Dừng và khởi động lại **cùng container có volume**, rồi kiểm tra `GET lab:durable`.
-5. Giải thích vì sao volume giúp giữ file qua vòng đời container nhưng không tự bảo đảm an toàn khi host/ổ đĩa gặp sự cố.
+1. Start a Redis lab with a **named volume** and `appendonly yes`.
+2. Add a test key: `SET lab:durable "hello"`.
+3. Check AOF status via `INFO persistence`; verify no write errors.
+4. Stop and restart **the same container with the volume**, then check `GET lab:durable`.
+5. Explain why a volume preserves files across container lifecycles yet does not by itself protect against host/disk failure.
 
-Đây là thực hành về cơ chế đường dẫn và khôi phục trong môi trường kiểm soát. Muốn đánh giá độ bền khi mất điện, cần phương pháp thử và mức rủi ro riêng.
+This exercises path and recovery mechanics in a controlled setting. Evaluating durability against power loss requires dedicated testing methods and risk tolerances.
 
-## 17. Checklist trước khi bàn giao một Redis instance
+## 17. Pre-Handover Checklist for a Redis Instance
 
-- [ ] Xác định đúng version, service/container, tài khoản hệ điều hành và file cấu hình đang được sử dụng.
-- [ ] `CONFIG GET dir`, `dbfilename`, `appendonly`, `appenddirname` khớp thiết kế lưu trữ.
-- [ ] Redis có quyền cần thiết trên thư mục dữ liệu, file persistence và tất cả thư mục cha.
-- [ ] Đã kiểm tra systemd sandbox, SELinux/AppArmor và mount/volume nếu có.
-- [ ] `logfile` rõ ràng: ghi file có rotation hoặc stdout được hệ thống thu thập.
-- [ ] Giám sát dung lượng, inode, trạng thái RDB/AOF và lỗi persistence/log.
-- [ ] Cấu hình persistence đáp ứng mục tiêu mất dữ liệu và thời gian phục hồi chấp nhận được.
-- [ ] Có backup đủ thành phần, hạn chế quyền đọc và đã thử restore độc lập.
-- [ ] Tránh cho nhiều instance ghi đè chung một cây dữ liệu.
-- [ ] Quyền mạng, xác thực và ACL/TLS (nếu cần) được quản lý riêng với quyền hệ thống tệp.
+- [ ] Confirmed exact version, service/container, OS service account, and active config file.
+- [ ] `CONFIG GET dir`, `dbfilename`, `appendonly`, and `appenddirname` match storage design.
+- [ ] Redis has required permissions on the data directory, persistence files, and all parent directories.
+- [ ] Verified systemd sandbox, SELinux/AppArmor, and mounts/volumes if applicable.
+- [ ] `logfile` is clear: file logging with rotation, or stdout collected by the system.
+- [ ] Monitoring disk space, inodes, RDB/AOF health, and persistence/log errors.
+- [ ] Persistence settings meet acceptable data-loss and recovery-time objectives.
+- [ ] Complete backups exist with restricted read permissions and tested independent restores.
+- [ ] Multiple instances prevented from overwriting the same data tree.
+- [ ] Network access, authentication, and ACLs/TLS (if needed) managed separately from filesystem permissions.
 
-### Các lỗi suy nghĩ cần tránh
+### Misconceptions to Avoid
 
-**“Redis chạy trong RAM, không cần ổ đĩa.”** Sai nếu cần RDB/AOF hoặc log file; ngay cả khi không bật persistence, vẫn phải hiểu đích log và cấu hình khởi chạy.
+**"Redis runs in RAM, so it doesn't need disk."** False when RDB/AOF or log files are needed; even without persistence, you must understand log destinations and startup configuration.
 
-**“`PING` trả `PONG` nghĩa là đã an toàn.”** Sai vì lệnh kiểm tra kết nối không chứng minh có thể snapshot, AOF hoạt động hay có backup.
+**"`PING` returns `PONG`, so everything is safe."** False because connectivity checks do not prove snapshots work, AOF is healthy, or backups exist.
 
-**“Cấp root/chmod 777 là xong.”** Sai vì tăng phạm vi rủi ro, không sửa được các vấn đề mount, quota hoặc policy bảo mật.
+**"Just run as root or `chmod 777`."** False because it widens security risk and fails to fix mount, quota, or security policy issues.
 
-**“AOF là file log cho kỹ sư đọc lỗi.”** Sai: AOF là dữ liệu phục hồi; log vận hành nằm ở `logfile` hoặc hệ thống thu thập log.
+**"AOF is the log file engineers read for errors."** False: AOF is recovery data; operational logs go to `logfile` or the log collector.
 
-**“Có replica nên không cần backup.”** Sai: replication có thể lan truyền thao tác xóa nhầm hoặc trạng thái sai, và một số ghi mới có thể mất trong sự cố failover.
+**"Having a replica means no backups are needed."** False: replication can propagate accidental deletions or bad state, and recent writes can still be lost during failover.
 
-## 18. Tổng kết
+## 18. Summary
 
-Để vận hành Redis ổn định, cần quản lý cả **dữ liệu**, **log** và **quyền hệ điều hành** như một phần của kiến trúc. `dir` và các tùy chọn RDB/AOF xác định nơi Redis lưu dữ liệu; `logfile` xác định nơi Redis ghi thông tin chẩn đoán; tài khoản dịch vụ, quyền thư mục, systemd sandbox và volume quyết định tiến trình thực sự có thể thao tác trên những đường dẫn đó hay không.
+To operate Redis reliably, manage **data**, **logs**, and **OS permissions** as part of the architecture. `dir` and RDB/AOF options determine where Redis stores data; `logfile` determines where Redis writes diagnostic info; service accounts, directory permissions, systemd sandboxing, and volumes determine whether the process can actually operate on those paths.
 
-Hãy luôn kiểm tra cấu hình **runtime**, kiểm chứng khả năng ghi bền, quan sát log và thử phục hồi theo đúng mục tiêu nghiệp vụ. Những thói quen này đặc biệt quan trọng khi Redis được dùng làm database chính, kho cache hoặc hàng đợi/Streams, cũng như khi triển khai replication, clustering và ứng dụng Java kết nối tới nhiều Redis instance.
+Always verify **runtime** configuration, confirm durable writes, watch logs, and test recovery against business goals. These habits are especially critical when Redis serves as a primary store, cache, or queue/Streams engine, as well as with replication, clustering, and Java applications connecting to multiple Redis instances.

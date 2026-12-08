@@ -1,336 +1,336 @@
-# Chuyển ngữ cảnh tiến trình và các thành phần chi phí
+# Process Context Switching and Its Cost Components
 
-Một hệ điều hành đa nhiệm cho phép nhiều tiến trình và luồng cùng tiến triển trên một số lượng CPU hữu hạn. Khi CPU chuyển từ việc thực thi một luồng sang luồng khác, hệ điều hành phải lưu trạng thái thực thi của luồng đang chạy, chọn luồng tiếp theo và khôi phục trạng thái của luồng đó. Quá trình này gọi là **chuyển ngữ cảnh** (*context switch*).
+A multitasking operating system allows multiple processes and threads to make progress on a finite number of CPUs. When the CPU switches from executing one thread to another, the operating system must save the execution state of the running thread, select the next thread, and restore that thread's state. This process is called a **context switch**.
 
-Chuyển ngữ cảnh giúp chia sẻ CPU, tăng khả năng phản hồi và cho phép một luồng khác chạy trong khi luồng hiện tại chờ I/O. Tuy nhiên, nó tiêu tốn thời gian xử lý và có thể làm giảm hiệu quả của cache, TLB và các cấu trúc vi kiến trúc. Muốn đánh giá hiệu năng hệ thống, cần phân biệt chi phí trực tiếp của thao tác chuyển đổi với chi phí gián tiếp xuất hiện sau khi luồng mới bắt đầu chạy.
+Context switching enables CPU sharing, improves responsiveness, and lets another thread run while the current thread waits for I/O. However, it consumes processing time and can degrade the effectiveness of caches, the TLB, and microarchitectural structures. To evaluate system performance, it is necessary to distinguish the direct cost of the switch operation from the indirect cost incurred after the new thread begins running.
 
-Bài học thuộc chương **Tiến trình** của module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**. Nội dung kết nối tiến trình, luồng, bộ lập lịch, thanh ghi CPU, không gian địa chỉ, MMU, cache và cơ chế I/O để giải thích vì sao context switch xảy ra và chi phí của nó đến từ đâu.
+This lesson belongs to the **Processes** chapter of the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module. It connects processes, threads, the scheduler, CPU registers, address spaces, the MMU, caches, and I/O mechanisms to explain why context switches happen and where their cost comes from.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích context switch và các trạng thái thực thi cần được lưu/khôi phục.
-- Phân biệt chuyển ngữ cảnh với chuyển chế độ đặc quyền (*mode switch*).
-- Mô tả vai trò của scheduler, PCB/TCB và kernel stack.
-- So sánh chuyển giữa hai luồng cùng tiến trình với chuyển giữa hai tiến trình khác nhau.
-- Giải thích tác động của page table, MMU và TLB khi đổi không gian địa chỉ.
-- Phân biệt chi phí trực tiếp và chi phí gián tiếp của context switch.
-- Nhận diện nguyên nhân chuyển ngữ cảnh tự nguyện và bị cưỡng bức.
-- Đọc các chỉ số context switch và đề xuất cách giảm chuyển đổi không cần thiết.
+- Explain context switching and the execution states that must be saved and restored.
+- Distinguish a context switch from a privilege-level **mode switch**.
+- Describe the roles of the scheduler, PCB/TCB, and kernel stack.
+- Compare switching between two threads in the same process with switching between two different processes.
+- Explain the impact of page tables, the MMU, and the TLB when changing address spaces.
+- Distinguish direct and indirect costs of a context switch.
+- Identify causes of voluntary and involuntary context switches.
+- Interpret context-switch metrics and propose ways to reduce unnecessary switches.
 
-## 1. Ngữ cảnh thực thi là gì?
+## 1. What Is an Execution Context?
 
-CPU thực thi một luồng lệnh với trạng thái cụ thể. Để có thể tạm dừng rồi tiếp tục đúng vị trí, hệ điều hành phải bảo toàn những thông tin cần thiết để khôi phục trạng thái đó.
+A CPU executes a stream of instructions with specific state. To pause and later resume at the exact point, the operating system must preserve the information needed to restore that state.
 
-Một **ngữ cảnh thực thi** (*execution context*) thường bao gồm:
+An **execution context** typically includes:
 
-- Program counter / instruction pointer: địa chỉ lệnh tiếp theo.
-- Stack pointer: vị trí stack hiện tại.
-- Các thanh ghi đa dụng và thanh ghi trạng thái/flags.
-- Trạng thái của thanh ghi dấu phẩy động, SIMD/vector khi cần.
-- Thông tin liên quan tới chế độ thực thi, TLS và trạng thái kiến trúc khác.
-- Thông tin quản lý mà kernel dùng để lập lịch và khôi phục luồng.
+- Program counter / instruction pointer: address of the next instruction.
+- Stack pointer: current position of the stack.
+- General-purpose registers and status/flags registers.
+- Floating-point, SIMD/vector register state when needed.
+- Information related to execution mode, TLS, and other architectural state.
+- Management metadata used by the kernel to schedule and restore the thread.
 
-Danh sách chính xác phụ thuộc ISA, ABI, kiến trúc kernel và cách hệ điều hành triển khai. Không phải mọi trường đều được sao chép vào cùng một cấu trúc trong một thao tác duy nhất.
+The exact list depends on the ISA, ABI, kernel architecture, and operating system implementation. Not every field is copied into a single structure in one operation.
 
-### 1.1. Tiến trình và luồng
+### 1.1. Processes and Threads
 
-**Tiến trình** (*process*) là môi trường thực thi có tài nguyên và không gian địa chỉ riêng theo mô hình hệ điều hành. Tiến trình thường sở hữu:
+A **process** is an execution environment with its own resources and address space under the operating system model. A process typically owns:
 
-- Không gian địa chỉ ảo và cấu trúc page table.
-- Các file descriptor/handle đang mở.
-- Thông tin bảo mật, quyền và định danh.
-- Các tài nguyên dùng chung như vùng nhớ ánh xạ, socket và đối tượng kernel.
-- Một hoặc nhiều luồng thực thi.
+- Virtual address space and page table structures.
+- Open file descriptors/handles.
+- Security information, permissions, and identifiers.
+- Shared resources such as mapped memory regions, sockets, and kernel objects.
+- One or more threads of execution.
 
-**Luồng** (*thread*) là đơn vị thực thi được scheduler lập lịch. Mỗi luồng có trạng thái CPU và stack riêng, nhưng các luồng trong cùng tiến trình thường chia sẻ không gian địa chỉ và nhiều tài nguyên tiến trình.
+A **thread** is the unit of execution scheduled by the scheduler. Each thread has its own CPU state and stack, whereas threads within the same process generally share an address space and many process resources.
 
-Vì vậy, trạng thái tiến trình và trạng thái luồng có phần khác nhau:
+Therefore, process state and thread state differ in part:
 
-| Thành phần | Thuộc tiến trình | Thuộc luồng |
+| Component | Belongs to process | Belongs to thread |
 | --- | --- | --- |
-| Không gian địa chỉ | Thường có | Dùng chung trong tiến trình |
-| Heap và vùng dữ liệu toàn cục | Dùng chung giữa các luồng | Truy cập theo quy tắc đồng bộ |
-| Program counter | Không có một PC duy nhất cho mọi luồng | Mỗi luồng có PC riêng |
-| Register set | Không phải trạng thái dùng chung của mọi luồng | Mỗi luồng có trạng thái thanh ghi riêng |
-| User stack | Có thể có nhiều stack | Mỗi luồng có stack riêng |
-| Scheduling state | Tiến trình có thể tổng hợp trạng thái | Scheduler quản lý trạng thái từng luồng |
+| Virtual address space | Usually owned by process | Shared within the process |
+| Heap and global data regions | Shared among threads | Accessed under synchronization rules |
+| Program counter | No single PC for all threads | Each thread has its own PC |
+| Register set | Not shared across all threads | Each thread has its own register state |
+| User stack | Can have multiple stacks | Each thread has its own stack |
+| Scheduling state | Process may summarize state | Scheduler manages per-thread state |
 
-PCB (*Process Control Block*) và TCB (*Thread Control Block*) là các tên khái niệm thường dùng để mô tả metadata mà kernel quản lý. Hệ điều hành thực tế có thể tổ chức chúng thành nhiều cấu trúc khác nhau; không nhất thiết có đúng hai struct với tên này.
+PCB (*Process Control Block*) and TCB (*Thread Control Block*) are conceptual names commonly used to describe metadata managed by the kernel. Real operating systems may organize them across multiple structures; there do not necessarily exist exactly two structs with these names.
 
-### 1.2. Vì sao phải lưu ngữ cảnh?
+### 1.2. Why Must Context Be Saved?
 
-Giả sử luồng A đang chạy một phép tính nhưng hết quantum. Scheduler chọn luồng B. CPU cần bảo toàn điểm thực thi và thanh ghi của A để khi A được chạy lại, nó tiếp tục từ đúng vị trí với đúng giá trị biến nằm trong thanh ghi.
+Suppose thread A is executing a calculation when its quantum expires. The scheduler selects thread B. The CPU must preserve A's execution point and registers so that when A runs again, it resumes from the exact position with the correct variable values held in registers.
 
-Nếu không lưu trạng thái, luồng B có thể ghi đè thanh ghi mà A đang dùng. Khi A chạy lại, kết quả tính toán sẽ sai hoặc chương trình tiếp tục từ địa chỉ không phù hợp.
+Without saving state, thread B could overwrite registers that A was using. When A runs again, computation results would be wrong or the program would continue from an invalid address.
 
-## 2. Một lần context switch diễn ra như thế nào?
+## 2. How Does a Context Switch Happen?
 
-Chi tiết khác nhau giữa các hệ điều hành và kiến trúc CPU. Một trình tự khái quát:
+Details differ across operating systems and CPU architectures. A generalized sequence:
 
 ```mermaid
 flowchart TD
-    A["Luồng A đang chạy ở user mode"] --> B["Interrupt, exception, block hoặc preemption"]
-    B --> C["CPU vào kernel mode"]
-    C --> D["Lưu trạng thái cần thiết của A"]
-    D --> E["Kernel cập nhật trạng thái và lập lịch"]
-    E --> F["Chọn luồng B"]
-    F --> G["Đổi address space nếu cần"]
-    G --> H["Khôi phục trạng thái của B"]
-    H --> I["Return to user mode / tiếp tục B"]
+    A["Thread A running in user mode"] --> B["Interrupt, exception, block, or preemption"]
+    B --> C["CPU enters kernel mode"]
+    C --> D["Save required state of A"]
+    D --> E["Kernel updates state and schedules"]
+    E --> F["Select thread B"]
+    F --> G["Switch address space if needed"]
+    G --> H["Restore state of B"]
+    H --> I["Return to user mode / resume B"]
 ```
 
-### 2.1. Có sự kiện khiến luồng hiện tại không thể hoặc không nên tiếp tục
+### 2.1. An Event Prevents or Advises Against Continuing the Current Thread
 
-Một context switch có thể được kích hoạt khi:
+A context switch can be triggered when:
 
-- Luồng gọi thao tác blocking và phải chờ I/O hoặc tài nguyên.
-- Luồng tự nhường CPU (*yield*).
-- Hết time slice/quantum.
-- Luồng có ưu tiên cao hơn trở nên runnable.
-- Interrupt hoặc kernel event làm scheduler quyết định chạy luồng khác.
-- Luồng kết thúc hoặc bị dừng.
+- A thread invokes a blocking operation and must wait for I/O or a resource.
+- A thread voluntarily yields the CPU (*yield*).
+- The time slice/quantum expires.
+- A higher-priority thread becomes runnable.
+- An interrupt or kernel event leads the scheduler to choose another thread.
+- The thread terminates or is stopped.
 
-Interrupt không đồng nghĩa luôn có context switch. CPU có thể vào kernel để xử lý interrupt rồi quay lại chính luồng đang chạy nếu scheduler không chọn luồng khác.
+An interrupt does not automatically mean a context switch occurs. The CPU can enter the kernel to handle the interrupt and then return to the same running thread if the scheduler does not pick another thread.
 
-### 2.2. Lưu trạng thái của luồng hiện tại
+### 2.2. Saving the Current Thread's State
 
-CPU và kernel lưu các thanh ghi cần thiết, program counter, stack pointer và trạng thái kiến trúc vào vùng lưu trữ phù hợp. Trên nhiều hệ thống, một phần trạng thái được đặt trên kernel stack của luồng, phần khác nằm trong cấu trúc quản lý luồng hoặc vùng lưu trữ riêng.
+The CPU and kernel save the required registers, program counter, stack pointer, and architectural state to an appropriate storage area. On many systems, part of the state is pushed onto the thread's kernel stack, while other parts reside in the thread management structure or a dedicated save area.
 
-Kernel cũng cập nhật trạng thái của luồng, ví dụ chuyển từ Running sang Runnable, Blocked hoặc Terminated tùy nguyên nhân.
+The kernel also updates the thread's state, such as moving from Running to Runnable, Blocked, or Terminated depending on the cause.
 
-### 2.3. Scheduler chọn luồng tiếp theo
+### 2.3. The Scheduler Selects the Next Thread
 
-Scheduler xem xét các luồng đủ điều kiện chạy, mức ưu tiên, CPU affinity, fairness, deadline và chính sách lập lịch. Nó chọn luồng tiếp theo cho CPU logic đang xử lý.
+The scheduler evaluates threads eligible to run, priorities, CPU affinity, fairness, deadlines, and scheduling policies. It selects the next thread for the logical CPU being handled.
 
-Việc chọn luồng cũng có chi phí: truy cập run queue, cập nhật accounting, xử lý ưu tiên và có thể khóa cấu trúc scheduler. Cấu trúc cụ thể phụ thuộc hệ điều hành và chính sách scheduler.
+Selecting a thread also has a cost: accessing run queues, updating accounting, evaluating priorities, and potentially locking scheduler structures. Exact structures depend on the operating system and scheduler policy.
 
-### 2.4. Khôi phục trạng thái của luồng được chọn
+### 2.4. Restoring the Selected Thread's State
 
-Kernel khôi phục thanh ghi, stack pointer và trạng thái cần thiết của luồng mới. Nếu luồng thuộc một tiến trình có không gian địa chỉ khác, kernel có thể phải chuyển page table hoặc cập nhật thông tin MMU tương ứng.
+The kernel restores the registers, stack pointer, and necessary state of the new thread. If the thread belongs to a process with a different address space, the kernel may need to switch page tables or update the corresponding MMU information.
 
-Sau đó kernel trở về ngữ cảnh thực thi của luồng mới. Luồng tiếp tục từ điểm nó đã bị dừng hoặc từ điểm vào đã được thiết lập nếu đây là lần chạy đầu tiên.
+The kernel then returns to the execution context of the new thread. The thread resumes from where it was paused, or from its configured entry point if this is its first run.
 
-## 3. Những thành phần trạng thái được lưu và khôi phục
+## 3. State Components Saved and Restored
 
-Context switch không sao chép toàn bộ bộ nhớ của tiến trình. Phần chính là trạng thái CPU cần thiết để tiếp tục thực thi, cùng metadata kernel liên quan.
+A context switch does not copy the process's entire memory. The main portion consists of the CPU state needed to resume execution, along with associated kernel metadata.
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Program counter / instruction pointer | Xác định vị trí tiếp tục thực thi |
-| Stack pointer | Khôi phục stack của luồng |
-| General-purpose registers | Giữ biến, địa chỉ và giá trị trung gian đang nằm trong thanh ghi |
-| Flags / status register | Giữ trạng thái điều kiện và một số trạng thái kiến trúc |
-| FPU/SIMD/vector state | Giữ dữ liệu floating-point và vector nếu luồng sử dụng |
-| Kernel stack pointer | Cho kernel tiếp tục xử lý trong stack riêng của luồng |
-| Scheduling metadata | Trạng thái runnable/blocked, ưu tiên, CPU affinity và accounting |
-| Address-space metadata | Xác định page table hoặc không gian địa chỉ cần dùng |
+| Program counter / instruction pointer | Identifies where execution resumes |
+| Stack pointer | Restores the thread's stack |
+| General-purpose registers | Hold variables, addresses, and intermediate values in registers |
+| Flags / status register | Hold condition flags and certain architectural states |
+| FPU/SIMD/vector state | Holds floating-point and vector data if the thread uses them |
+| Kernel stack pointer | Allows the kernel to continue processing on the thread's own kernel stack |
+| Scheduling metadata | Runnable/blocked state, priority, CPU affinity, and accounting |
+| Address-space metadata | Identifies the page table or address space to use |
 
-### 3.1. Không phải mọi thanh ghi đều được lưu theo cùng cách
+### 3.1. Not All Registers Are Saved the Same Way
 
-ABI và ISA phân loại thanh ghi theo quy ước caller-saved/callee-saved cho lời gọi hàm, nhưng context switch là ranh giới khác. Kernel phải bảo đảm luồng có thể tiếp tục với trạng thái kiến trúc cần thiết theo quy tắc hệ điều hành và CPU, không chỉ dựa vào quy ước gọi hàm của ứng dụng.
+ABIs and ISAs classify registers as caller-saved/callee-saved for function calls, yet a context switch is a different boundary. The kernel must ensure a thread can resume with required architectural state per OS and CPU rules, rather than relying solely on application calling conventions.
 
-Một số trạng thái đặc biệt có thể được lưu khi cần hoặc dùng cơ chế tối ưu hóa phụ thuộc CPU. Ví dụ, trạng thái FPU/vector có thể có cơ chế quản lý riêng; không nên giả định mọi context switch đều ghi toàn bộ trạng thái SIMD tối đa vào RAM theo một cách giống nhau.
+Certain special state can be saved lazily or use CPU-dependent optimizations. For instance, FPU/vector state may have dedicated management mechanisms; do not assume every context switch writes the entire maximum SIMD state into RAM identically.
 
-### 3.2. Kernel stack và user stack
+### 3.2. Kernel Stack and User Stack
 
-Mỗi luồng thường có user stack để chạy mã ứng dụng và kernel stack để chạy mã kernel khi luồng đi vào system call, exception hoặc interrupt theo cơ chế kiến trúc. Kernel stack tách biệt giúp kernel xử lý trạng thái đặc quyền mà không phụ thuộc stack của ứng dụng.
+Each thread typically has a user stack for running application code and a kernel stack for running kernel code when the thread enters a system call, exception, or interrupt per architectural mechanisms. Separating the kernel stack lets the kernel handle privileged state without depending on the application's stack.
 
-Khi chuyển sang luồng khác, kernel phải sử dụng đúng kernel stack và trạng thái lưu của luồng đó. User stack được khôi phục khi luồng quay lại user mode.
+When switching to another thread, the kernel must use that thread's proper kernel stack and saved state. The user stack is restored when the thread returns to user mode.
 
-### 3.3. Ngữ cảnh không chỉ là thanh ghi
+### 3.3. Context Is Not Only Registers
 
-Một luồng còn có trạng thái kernel như wait queue, lock đang chờ, signal mask, trạng thái I/O và thông tin scheduling. Những dữ liệu này không phải tất cả đều là “CPU registers”, nhưng có thể ảnh hưởng việc luồng được chọn và cách nó tiếp tục.
+A thread also has kernel state such as wait queues, waited-on locks, signal masks, I/O state, and scheduling information. Not all of this data consists of "CPU registers," yet it can influence whether the thread is chosen and how it resumes.
 
-## 4. Context switch và mode switch
+## 4. Context Switch and Mode Switch
 
-Hai khái niệm thường bị nhầm:
+Two concepts are frequently confused:
 
-- **Mode switch:** CPU chuyển giữa các mức đặc quyền, thường là user mode và kernel mode.
-- **Context switch:** hệ điều hành chuyển CPU từ một luồng thực thi sang một luồng khác.
+- **Mode switch:** the CPU transitions between privilege levels, typically user mode and kernel mode.
+- **Context switch:** the operating system switches the CPU from one execution thread to another.
 
-Một system call thông thường làm CPU chuyển từ user mode sang kernel mode để xử lý yêu cầu. Nhưng khi system call hoàn tất, kernel có thể quay lại chính luồng gọi; khi đó có mode switch mà không nhất thiết có context switch.
+A normal system call causes the CPU to transition from user mode to kernel mode to process the request. Yet when the system call finishes, the kernel may return to the exact same calling thread; in that case, a mode switch occurred without necessarily having a context switch.
 
 ```text
-Trường hợp A: system call, không đổi luồng
+Case A: system call, no thread switch
   Thread A user
-      -> kernel xử lý syscall
-      -> Thread A user tiếp tục
-  Có mode switch, không có thread context switch.
+      -> kernel handles syscall
+      -> Thread A user resumes
+  Mode switch occurred, no thread context switch.
 
-Trường hợp B: system call blocking
+Case B: blocking system call
   Thread A user
-      -> kernel xử lý syscall
-      -> A chờ I/O, scheduler chọn B
-      -> Thread B chạy
-  Có mode switch và context switch.
+      -> kernel handles syscall
+      -> A waits for I/O, scheduler selects B
+      -> Thread B runs
+  Both mode switch and context switch occurred.
 ```
 
-Interrupt cũng có thể đưa CPU vào kernel mode mà không thay đổi luồng được lập lịch. Ngược lại, scheduler có thể chuyển giữa hai luồng trong kernel tùy thời điểm và trạng thái thực thi.
+An interrupt can likewise bring the CPU into kernel mode without changing the scheduled thread. Conversely, the scheduler can switch between two threads in the kernel depending on timing and execution state.
 
-## 5. Vì sao context switch xảy ra?
+## 5. Why Do Context Switches Occur?
 
-### 5.1. Chuyển ngữ cảnh tự nguyện
+### 5.1. Voluntary Context Switch
 
-**Voluntary context switch** xảy ra khi luồng tự đi vào trạng thái chờ hoặc chủ động nhường CPU:
+A **voluntary context switch** occurs when a thread enters a waiting state on its own or intentionally yields the CPU:
 
-- Chờ đọc file hoặc nhận dữ liệu socket.
-- Chờ mutex, semaphore, condition variable hoặc event.
-- Chờ timer hoặc sleep.
-- Gọi yield để nhường CPU.
-- Chờ một tiến trình con hoặc một tác vụ khác.
+- Waiting to read a file or receive socket data.
+- Waiting on a mutex, semaphore, condition variable, or event.
+- Waiting on a timer or sleep.
+- Calling `yield` to relinquish the CPU.
+- Waiting for a child process or another task.
 
-Trong trường hợp này, luồng không thể tiếp tục công việc hiện tại cho tới khi điều kiện chờ được đáp ứng. Chạy luồng khác giúp CPU làm công việc hữu ích thay vì quay vòng chờ.
+In this case, the thread cannot continue its current work until the awaited condition is satisfied. Running another thread lets the CPU do useful work instead of spinning idle.
 
-### 5.2. Chuyển ngữ cảnh bị cưỡng bức
+### 5.2. Involuntary Context Switch
 
-**Involuntary context switch** thường xảy ra khi kernel quyết định tạm dừng luồng đang chạy:
+An **involuntary context switch** typically occurs when the kernel decides to pause the running thread:
 
-- Hết quantum.
-- Có luồng ưu tiên cao hơn cần CPU.
-- Scheduler cân bằng tải giữa các CPU.
-- Một interrupt hoặc kernel event khiến scheduler chọn luồng khác.
+- Quantum expiration.
+- A higher-priority thread needs the CPU.
+- The scheduler load-balances across CPUs.
+- An interrupt or kernel event causes the scheduler to select another thread.
 
-Luồng bị preempt có thể vẫn runnable và sẽ được chạy tiếp khi scheduler chọn lại.
+A preempted thread can remain runnable and will resume when the scheduler picks it again.
 
-### 5.3. Blocking có thể tiết kiệm CPU
+### 5.3. Blocking Can Save CPU
 
-Nếu một luồng chờ I/O trong khi giữ CPU, nó có thể lãng phí thời gian xử lý. Đưa luồng vào trạng thái blocked và chạy luồng khác có thể tăng mức sử dụng CPU tổng thể. Vì vậy, không phải mọi context switch đều là lãng phí; nhiều lần chuyển đổi là cần thiết để chia sẻ tài nguyên và giữ hệ thống phản hồi tốt.
+If a thread waits for I/O while holding the CPU, it can waste processing time. Moving the thread to the blocked state and running another thread can increase overall CPU utilization. Therefore, not every context switch is waste; many switches are necessary to share resources and keep the system responsive.
 
-### 5.4. Quá nhiều context switch
+### 5.4. Excessive Context Switching
 
-Nếu luồng quá nhỏ hoặc liên tục đánh thức nhau, hệ thống có thể dành nhiều thời gian cho scheduler, đồng bộ và chuyển trạng thái thay vì công việc hữu ích. Hiện tượng này có thể xuất hiện khi:
+If work units are too small or threads continually wake each other up, the system can spend substantial time on the scheduler, synchronization, and state transitions instead of useful work. This can happen when:
 
-- Tạo quá nhiều thread so với số CPU và đặc điểm workload.
-- Dùng lock có contention cao.
-- Có nhiều thread polling hoặc yield liên tục.
-- Chuyển message quá nhỏ giữa các thread.
-- Hệ thống bị oversubscription nặng.
+- Creating too many threads relative to CPU count and workload characteristics.
+- Using locks with high contention.
+- Having many threads continuously polling or yielding.
+- Passing messages that are too small between threads.
+- Severe oversubscription.
 
-## 6. Chuyển giữa hai luồng cùng tiến trình và giữa hai tiến trình
+## 6. Switching Between Two Threads in the Same Process vs. Two Different Processes
 
-Chuyển từ luồng A sang luồng B luôn cần thay đổi trạng thái CPU của luồng. Nhưng mức công việc liên quan tới không gian địa chỉ có thể khác nhau.
+Switching from thread A to thread B always requires changing thread CPU state. However, the amount of work related to the address space can differ.
 
-### 6.1. Hai luồng trong cùng tiến trình
+### 6.1. Two Threads in the Same Process
 
-Hai luồng cùng tiến trình thường chia sẻ page table, code, heap và dữ liệu toàn cục. Khi scheduler chuyển giữa chúng:
+Two threads in the same process normally share page tables, code, heap, and global data. When the scheduler switches between them:
 
-- Phải lưu/khôi phục trạng thái CPU và stack của từng luồng.
-- Phải chuyển kernel stack và metadata scheduling.
-- Thường không cần chuyển sang một page table khác nếu cả hai dùng cùng address space.
-- TLB có thể tiếp tục giữ các translation liên quan tới cùng không gian địa chỉ.
+- CPU state and stack of each thread must be saved/restored.
+- Kernel stack and scheduling metadata must be switched.
+- Normally there is no need to switch to a different page table if both use the same address space.
+- The TLB can continue holding translations related to the same address space.
 
-Điều này không có nghĩa chuyển giữa hai thread là miễn phí. Register state, scheduler, stack và cache working set vẫn có thể tạo chi phí.
+This does not mean switching between two threads is free. Register state, scheduler overhead, stacks, and cache working sets can still incur cost.
 
-### 6.2. Hai luồng thuộc hai tiến trình khác nhau
+### 6.2. Two Threads Belonging to Different Processes
 
-Khi chuyển sang luồng của tiến trình khác, kernel có thể phải:
+When switching to a thread of a different process, the kernel may need to:
 
-- Chuyển page-table root hoặc address-space context.
-- Cập nhật quyền và metadata quản lý bộ nhớ.
-- Thay đổi thông tin bảo vệ hoặc trạng thái kiến trúc liên quan.
-- Làm mất hiệu lực một phần TLB nếu CPU không hỗ trợ tag address-space phù hợp.
-- Chịu cache và working-set disruption khi tiến trình mới truy cập dữ liệu khác.
+- Switch the page-table root or address-space context.
+- Update memory management permissions and metadata.
+- Change protection info or related architectural state.
+- Invalidate part of the TLB if the CPU does not support appropriate address-space tags.
+- Incur cache and working-set disruption as the new process accesses different data.
 
-Chi phí chính xác phụ thuộc kiến trúc và tối ưu của CPU/OS. Không phải mọi lần đổi tiến trình đều buộc xóa toàn bộ TLB; các cơ chế ASID/PCID có thể giữ translation của nhiều address space cùng lúc.
+Exact cost depends on CPU/OS architecture and optimizations. Not every process switch forces a full TLB flush; ASID/PCID mechanisms can retain translations for multiple address spaces simultaneously.
 
-### 6.3. So sánh khái quát
+### 6.3. High-Level Comparison
 
-| Thành phần | Chuyển thread cùng process | Chuyển sang thread process khác |
+| Component | Switch threads in same process | Switch to thread in different process |
 | --- | --- | --- |
-| Lưu/khôi phục CPU registers | Có | Có |
-| Đổi stack của thread | Có | Có |
-| Scheduler chọn thread | Có | Có |
-| Đổi address space/page table | Thường không | Thường có |
-| Tác động TLB | Có thể nhỏ hơn | Có thể lớn hơn, tùy ASID/PCID và kiến trúc |
-| Tác động cache | Có thể xảy ra | Có thể lớn hơn nếu working set khác |
+| Save/restore CPU registers | Yes | Yes |
+| Switch thread stack | Yes | Yes |
+| Scheduler picks thread | Yes | Yes |
+| Switch address space/page table | Usually no | Usually yes |
+| TLB impact | Can be smaller | Can be larger, depending on ASID/PCID and architecture |
+| Cache impact | Can occur | Can be larger if working set differs |
 
-Đây là so sánh điển hình, không phải quy tắc tuyệt đối cho mọi hệ điều hành.
+This is a typical comparison, not an absolute rule across every operating system.
 
-## 7. Không gian địa chỉ, MMU và TLB
+## 7. Address Space, MMU, and TLB
 
-Mỗi tiến trình thường nhìn thấy một không gian địa chỉ ảo riêng. MMU dịch địa chỉ ảo sang địa chỉ vật lý dựa trên page table và các quyền truy cập. CPU dùng TLB để cache các kết quả dịch địa chỉ thường dùng.
+Each process typically sees a private virtual address space. The MMU translates virtual addresses to physical addresses based on page tables and access permissions. The CPU uses the TLB to cache frequently used address translation results.
 
-### 7.1. Vì sao đổi address space có thể tốn chi phí?
+### 7.1. Why Can Switching Address Spaces Be Costly?
 
-Khi CPU chuyển từ tiến trình A sang tiến trình B, page table đang hoạt động có thể phải thay đổi. Nếu các TLB entry không được phân biệt theo address space, hệ thống cần invalidation phù hợp để tránh dùng translation cũ của A cho địa chỉ ảo trong B.
+When the CPU switches from process A to process B, the active page table may need to change. If TLB entries are not tagged by address space, the system requires appropriate invalidation to avoid using A's old translations for virtual addresses in B.
 
-Nếu TLB bị flush hoặc nhiều entry không còn dùng được, B sẽ gặp TLB miss khi truy cập các trang chưa có translation trong TLB. CPU/kernel phải đi qua page-table walk hoặc cơ chế dịch tương ứng; điều này làm tăng độ trễ bộ nhớ.
+If the TLB is flushed or many entries become unusable, B suffers TLB misses when accessing pages whose translations are not in the TLB. The CPU/kernel must perform page-table walks or equivalent translation mechanisms, increasing memory latency.
 
-### 7.2. ASID và PCID
+### 7.2. ASID and PCID
 
-Một số kiến trúc hỗ trợ gắn tag address-space vào TLB entry:
+Some architectures support tagging TLB entries with an address-space identifier:
 
-- **ASID (Address Space Identifier):** định danh không gian địa chỉ trên các kiến trúc hỗ trợ.
-- **PCID (Process-Context Identifier):** cơ chế định danh context trong một số CPU x86.
+- **ASID (Address Space Identifier):** identifier for an address space on supporting architectures.
+- **PCID (Process-Context Identifier):** context identification mechanism in certain x86 CPUs.
 
-Tag cho phép CPU giữ translation của nhiều address space và phân biệt chúng, giảm nhu cầu flush toàn bộ TLB mỗi lần đổi tiến trình. Tuy vậy, tag có số lượng hữu hạn, cần quản lý vòng đời và vẫn có thể phải invalidate khi page table thay đổi.
+Tags let the CPU retain translations for multiple address spaces and distinguish them, reducing the need to flush the entire TLB on every process switch. However, tags are finite in number, require lifecycle management, and may still require invalidation when page tables change.
 
-### 7.3. Ví dụ đường đi địa chỉ
+### 7.3. Address Path Example
 
 ```text
-Thread A của Process A
+Thread A of Process A
   virtual address 0x4000
         |
         v
-  Page table của A
+  Process A's page table
         |
         v
   physical frame X
 
-Scheduler chuyển sang Thread B của Process B
+Scheduler switches to Thread B of Process B
   virtual address 0x4000
         |
         v
-  Page table của B
+  Process B's page table
         |
         v
   physical frame Y
 ```
 
-Cùng một địa chỉ ảo có thể ánh xạ tới frame vật lý khác nhau trong hai tiến trình. Việc chuyển address space bảo đảm CPU diễn giải địa chỉ theo page table và quyền truy cập của tiến trình hiện tại.
+The same virtual address can map to different physical frames in two processes. Switching address space ensures the CPU interprets addresses according to the current process's page table and access permissions.
 
-### 7.4. Chuyển address space không sao chép toàn bộ bộ nhớ
+### 7.4. Switching Address Space Does Not Copy All of Memory
 
-Kernel không sao chép toàn bộ heap, stack và code của tiến trình mỗi lần context switch. Nó chuyển hoặc chọn cấu trúc dịch địa chỉ phù hợp; dữ liệu vẫn nằm trong RAM hoặc các tầng cache. Việc đổi page table và tác động TLB là công việc quản lý translation, không phải copy toàn bộ address space.
+The kernel does not copy a process's entire heap, stack, and code on every context switch. It switches or selects the appropriate address translation structure; data remains in RAM or cache levels. Switching page tables and TLB effects are translation management work, not copying the entire address space.
 
-## 8. Các thành phần chi phí của context switch
+## 8. Cost Components of a Context Switch
 
-Chi phí thường được chia thành **trực tiếp** và **gián tiếp**. Phân chia này giúp tránh kết luận sai rằng thời gian lưu/khôi phục thanh ghi là toàn bộ chi phí.
+Costs are commonly divided into **direct** and **indirect**. This division prevents mistakenly concluding that register save/restore time represents the entire cost.
 
-### 8.1. Chi phí trực tiếp
+### 8.1. Direct Cost
 
-Chi phí trực tiếp là công việc kernel/CPU thực hiện để chuyển từ luồng này sang luồng khác:
+Direct cost is the work performed by the kernel/CPU to switch from one thread to another:
 
-- Vào kernel và xử lý đường đi scheduler nếu chưa ở kernel.
-- Lưu trạng thái CPU của luồng cũ.
-- Cập nhật trạng thái runnable/blocked và accounting.
-- Chọn luồng mới, xử lý run queue và chính sách ưu tiên.
-- Đổi kernel stack và khôi phục trạng thái CPU của luồng mới.
-- Đổi address space/page table nếu cần.
-- Thực hiện các thao tác đồng bộ hoặc cập nhật metadata liên quan.
+- Entering the kernel and traversing the scheduler path if not already in the kernel.
+- Saving the old thread's CPU state.
+- Updating runnable/blocked state and accounting.
+- Selecting the new thread, handling run queues, and evaluating priority policies.
+- Switching kernel stacks and restoring the new thread's CPU state.
+- Switching address space/page table if needed.
+- Performing synchronization operations or updating related metadata.
 
-### 8.2. Chi phí gián tiếp
+### 8.2. Indirect Cost
 
-Sau khi luồng mới bắt đầu chạy, hiệu năng có thể giảm do các cấu trúc phần cứng không còn chứa dữ liệu phù hợp:
+After the new thread begins running, performance can drop because hardware structures no longer hold suitable data:
 
-- **Cache miss:** dữ liệu/instruction của luồng mới chưa có trong cache.
-- **TLB miss:** translation cần thiết chưa có hoặc đã bị invalidate.
-- **Branch predictor disruption:** lịch sử nhánh của luồng cũ có thể không phù hợp với luồng mới.
-- **Pipeline refill:** front-end cần nạp và giải mã lại luồng lệnh mới.
-- **NUMA effects:** luồng chạy trên node CPU khác có thể truy cập dữ liệu ở node nhớ xa.
-- **Lock/cache-line contention:** nhiều luồng tranh chấp cache line hoặc lock có thể làm cache coherence traffic tăng.
+- **Cache misses:** the new thread's data/instructions are not yet in cache.
+- **TLB misses:** required translations are absent or invalidated.
+- **Branch predictor disruption:** the old thread's branch history may not suit the new thread.
+- **Pipeline refill:** the front-end must fetch and decode the new instruction stream.
+- **NUMA effects:** a thread running on a different CPU node may access data in remote memory nodes.
+- **Lock/cache-line contention:** multiple threads contending on cache lines or locks can increase cache coherence traffic.
 
-Các tác động này không phải lúc nào cũng xuất hiện đầy đủ. Nếu luồng mới vừa chạy gần đây và working set còn trong cache, chi phí gián tiếp có thể nhỏ. Nếu hai luồng có working set rất khác nhau, tác động có thể đáng kể.
+These effects do not always appear in full. If the new thread ran recently and its working set remains in cache, indirect cost may be small. If two threads have very different working sets, the impact can be significant.
 
-### 8.3. Context switch không phải lúc nào cũng làm flush toàn bộ cache
+### 8.3. A Context Switch Does Not Always Flush the Entire Cache
 
-Cache CPU thường được gắn với địa chỉ vật lý hoặc có cơ chế tag riêng; context switch không đồng nghĩa xóa toàn bộ L1/L2/L3. Dữ liệu cũ có thể vẫn nằm trong cache và được tái sử dụng. Chi phí chủ yếu là cạnh tranh dung lượng, thay thế cache line, locality kém hoặc thay đổi working set.
+CPU caches are typically indexed or tagged with physical addresses or have dedicated tagging mechanisms; a context switch does not mean wiping all of L1/L2/L3. Old data can remain in cache and be reused. The cost comes mainly from capacity competition, cache-line eviction, poor locality, or working-set changes.
 
-Tương tự, TLB không nhất thiết bị flush toàn bộ nếu kiến trúc hỗ trợ ASID/PCID. Cần phân biệt cơ chế phần cứng cụ thể với mô hình đơn giản trong giáo trình.
+Similarly, the TLB is not necessarily flushed entirely if the architecture supports ASID/PCID. Distinguish actual hardware mechanisms from simplified textbook models.
 
-## 9. Mô hình hóa và tính chi phí
+## 9. Modeling and Calculating Cost
 
-Để ước lượng, có thể mô hình hóa tổng chi phí một lần chuyển:
+To estimate, the total cost of one switch can be modeled as:
 
 ```text
 C_switch =
@@ -341,19 +341,19 @@ C_switch =
   + C_indirect
 ```
 
-Trong đó:
+Where:
 
-- `C_save_restore`: lưu và khôi phục trạng thái CPU.
-- `C_scheduler`: cập nhật trạng thái và chọn luồng tiếp theo.
-- `C_address_space`: chi phí đổi page table/TLB nếu cần.
-- `C_sync`: chi phí lock, run queue hoặc đồng bộ kernel liên quan.
-- `C_indirect`: tổn thất hiệu năng sau khi chuyển, như cache/TLB miss và pipeline refill.
+- `C_save_restore`: saving and restoring CPU state.
+- `C_scheduler`: updating state and selecting the next thread.
+- `C_address_space`: cost of switching page tables/TLB if required.
+- `C_sync`: cost of locks, run queues, or related kernel synchronization.
+- `C_indirect`: post-switch performance loss, such as cache/TLB misses and pipeline refills.
 
-Đây là mô hình khái niệm. Một số thành phần có thể chồng lấp hoặc đã được tính trong metric đo; không nên cộng các số đo độc lập nếu chúng đếm trùng cùng một khoảng thời gian.
+This is a conceptual model. Some components can overlap or already be captured in measured metrics; do not sum independent measurements if they double-count the same time interval.
 
-### 9.1. Ví dụ tính tỷ lệ CPU dành cho chuyển đổi
+### 9.1. Example Calculating CPU Share Spent on Switching
 
-Giả sử một hệ thống có 20.000 context switch mỗi giây. Nếu chi phí trực tiếp trung bình được ước lượng là 4 microsecond mỗi lần:
+Suppose a system experiences 20,000 context switches per second. If the average direct cost is estimated at 4 microseconds per switch:
 
 ```text
 CPU time per second =
@@ -361,230 +361,230 @@ CPU time per second =
   = 80,000 microseconds/s
   = 0.08 seconds/s
 
-Tỷ lệ một CPU logical dành cho phần chi phí này:
+Fraction of one logical CPU spent on this cost:
   0.08 / 1.0 = 8%
 ```
 
-Đây là ví dụ giả định để minh họa cách tính, không phải chi phí phổ quát của Linux hay CPU cụ thể. Nếu số 4 microsecond chỉ tính save/restore mà bỏ qua scheduler và cache effects, tỷ lệ thực tế có thể cao hơn; nếu các thao tác chồng lấp hoặc đo trên nhiều CPU, cách quy đổi cũng cần điều chỉnh.
+This is a hypothetical example to illustrate the calculation, not a universal cost for Linux or a specific CPU. If the 4-microsecond figure counts only save/restore while omitting scheduler and cache effects, actual cost can be higher; if operations overlap or are measured across multiple CPUs, the conversion must also be adjusted.
 
-### 9.2. Chi phí theo số lần chuyển và thời gian hữu ích
+### 9.2. Cost by Switch Rate and Useful Time
 
-Nếu mỗi lần chuyển có chi phí trực tiếp trung bình C và hệ thống thực hiện S lần mỗi giây, phần CPU time xấp xỉ:
-
-$$
-T_{switch} \\approx S \\times C
-$$
-
-Để so sánh với một giây CPU:
+If each switch has an average direct cost $C$ and the system performs $S$ switches per second, the approximate CPU time is:
 
 $$
-U_{switch} \\approx \\frac{S \\times C}{1\\text{ second}}
+T_{switch} \approx S \times C
 $$
 
-Nếu S tăng gấp đôi và C gần như không đổi, chi phí trực tiếp xấp xỉ tăng gấp đôi. Nhưng C có thể thay đổi theo cache state, loại chuyển đổi, CPU migration và tải hệ thống.
+Compared to one CPU-second:
 
-### 9.3. Chi phí cơ hội
+$$
+U_{switch} \approx \frac{S \times C}{1\text{ second}}
+$$
 
-Trong lúc kernel chuyển ngữ cảnh, CPU đang dùng chu kỳ cho công việc quản lý thay vì thực hiện lệnh hữu ích của ứng dụng. Sau khi chuyển xong, luồng mới còn có thể mất thêm chu kỳ để nạp lại dữ liệu và instruction. Vì vậy, context switch làm giảm thông lượng hữu ích ngay cả khi phần save/restore có vẻ ngắn.
+If $S$ doubles and $C$ remains roughly constant, the direct cost approximately doubles. However, $C$ can vary with cache state, switch type, CPU migration, and system load.
 
-## 10. Tác động của workload và oversubscription
+### 9.3. Opportunity Cost
 
-### 10.1. CPU-bound workload
+While the kernel is switching context, the CPU spends cycles on management work rather than executing useful application instructions. After switching completes, the new thread may spend additional cycles reloading data and instructions. Thus, context switching reduces useful throughput even when the save/restore part seems short.
 
-Luồng CPU-bound có nhiều công việc tính toán và ít chờ I/O. Nếu số luồng runnable lớn hơn số CPU logic, scheduler phải luân phiên chúng. Quantum quá ngắn hoặc số luồng quá lớn có thể làm tần suất preemption tăng và giảm thời gian CPU liên tục dành cho từng luồng.
+## 10. Impact of Workloads and Oversubscription
 
-### 10.2. I/O-bound workload
+### 10.1. CPU-Bound Workloads
 
-Luồng I/O-bound thường block khi chờ thiết bị hoặc mạng. Context switch sang luồng khác giúp CPU tiếp tục làm việc trong lúc I/O diễn ra. Trong tình huống này, nhiều context switch có thể là dấu hiệu hệ thống đang tận dụng thời gian chờ hiệu quả, không nhất thiết là vấn đề.
+CPU-bound threads perform heavy computation and little I/O waiting. If runnable threads outnumber logical CPUs, the scheduler must alternate them. Too short a quantum or too many threads can increase preemption frequency and reduce continuous CPU time for each thread.
+
+### 10.2. I/O-Bound Workloads
+
+I/O-bound threads frequently block while waiting for devices or networks. Context switching to another thread lets the CPU continue working while I/O proceeds. In this situation, many context switches can indicate the system is utilizing wait time effectively, not necessarily a problem.
 
 ### 10.3. Oversubscription
 
-**Oversubscription** xảy ra khi có nhiều luồng runnable hơn số CPU logic có thể chạy chúng đồng thời. Nó thường xuất hiện khi thread pool quá lớn, ứng dụng tạo thread cho từng request hoặc nhiều dịch vụ cùng tranh CPU.
+**Oversubscription** occurs when there are more runnable threads than logical CPUs capable of running them simultaneously. It often happens when thread pools are oversized, applications spawn a thread per request, or many services contend for CPU.
 
-Hệ quả có thể gồm:
+Consequences can include:
 
-- Tăng số lần preemption và context switch.
-- Tăng thời gian chờ trong run queue.
-- Cache working set bị thay thế thường xuyên.
-- Tăng lock contention và thời gian hoàn tất request.
-- Throughput không tăng dù số thread tăng.
+- Increased preemptions and context switches.
+- Increased run-queue wait time.
+- Frequent eviction of cache working sets.
+- Increased lock contention and request completion time.
+- Throughput failing to increase even as thread count rises.
 
-Số thread tối ưu phụ thuộc tỷ lệ CPU-bound/I/O-bound, thời gian chờ, số CPU, giới hạn tài nguyên và đặc điểm runtime. Không có một công thức “một thread cho mỗi core” phù hợp với mọi ứng dụng.
+The optimal number of threads depends on the CPU-bound/I/O-bound ratio, wait times, CPU count, resource limits, and runtime characteristics. There is no single "one thread per core" formula fitting every application.
 
-### 10.4. Context switch và CPU migration
+### 10.4. Context Switch vs. CPU Migration
 
-Context switch là đổi luồng trên một CPU logic; CPU migration là một luồng được chuyển từ CPU logic này sang CPU logic khác. Hai sự kiện có thể xảy ra cùng nhau nhưng không đồng nghĩa.
+A context switch changes threads on one logical CPU; CPU migration moves a thread from one logical CPU to another. The two events can occur together but are not synonymous.
 
-Migration có thể làm luồng mất locality của cache riêng CPU, truy cập dữ liệu NUMA xa hơn hoặc phải làm nóng lại cache ở CPU đích. Affinity có thể giảm migration nhưng nếu ràng buộc quá chặt, tải có thể mất cân bằng.
+Migration can cause a thread to lose per-CPU cache locality, access more distant NUMA memory, or warm up caches again on the destination CPU. Affinity can reduce migration, though pinning too tightly can cause load imbalance.
 
-## 11. Giảm chi phí chuyển ngữ cảnh
+## 11. Reducing Context-Switch Overhead
 
-Mục tiêu không phải loại bỏ mọi context switch. Cần giảm những lần chuyển không cần thiết trong khi vẫn giữ tính phản hồi, fairness và khả năng tận dụng CPU.
+The goal is not to eliminate every context switch. The goal is to reduce unnecessary switches while preserving responsiveness, fairness, and CPU utilization.
 
-### 11.1. Chọn số lượng thread hợp lý
+### 11.1. Choosing an Appropriate Number of Threads
 
-- Dùng thread pool thay vì tạo thread mới cho từng công việc ngắn.
-- Giới hạn số worker theo đặc điểm workload và tài nguyên.
-- Tránh tạo hàng nghìn thread runnable cho một lượng nhỏ CPU.
-- Theo dõi queue depth và thời gian chờ để điều chỉnh pool.
+- Use thread pools instead of creating a new thread for each short task.
+- Cap worker counts based on workload characteristics and resources.
+- Avoid creating thousands of runnable threads for a small number of CPUs.
+- Monitor queue depth and wait times to tune pools.
 
-### 11.2. Gom công việc và giảm trao đổi quá nhỏ
+### 11.2. Batching Work and Reducing Overly Fine-Grained Exchanges
 
-Gom nhiều đơn vị nhỏ thành một batch có thể giảm số lần đánh thức, lock/unlock, gửi message và chuyển qua kernel. Ví dụ, một worker có thể xử lý một nhóm event trước khi trả quyền điều khiển cho scheduler.
+Grouping many small units into a batch can reduce wakeups, lock/unlock operations, message sends, and kernel transitions. For example, a worker can process a batch of events before returning control to the scheduler.
 
-Batching cần giới hạn kích thước và thời gian chờ; batch quá lớn có thể làm latency tăng và khiến một worker giữ CPU quá lâu.
+Batching requires bounds on size and wait time; overly large batches can raise latency and let one worker monopolize the CPU too long.
 
-### 11.3. Dùng I/O bất đồng bộ khi phù hợp
+### 11.3. Using Asynchronous I/O When Appropriate
 
-Với nhiều kết nối chờ I/O, mô hình event loop hoặc async I/O có thể quản lý nhiều tác vụ bằng ít thread hơn. Khi một thao tác chờ, event loop chuyển sang xử lý sự kiện khác thay vì giữ một thread riêng bị block cho từng kết nối.
+For many connections waiting on I/O, an event loop or async I/O model can manage many tasks using fewer threads. When an operation waits, the event loop switches to processing another event instead of keeping a dedicated thread blocked per connection.
 
-Async không loại bỏ context switch của kernel, interrupt hoặc worker; nó thay đổi cách ứng dụng sử dụng thread và chờ I/O. Nếu callback thực hiện tính toán dài, event loop vẫn có thể bị chặn.
+Async does not eliminate kernel context switches, interrupts, or worker switches; it changes how the application uses threads and waits for I/O. If a callback performs lengthy computation, the event loop can still be blocked.
 
-### 11.4. Giảm contention
+### 11.4. Reducing Contention
 
-Lock contention có thể làm nhiều thread liên tục block, wake up và chuyển ngữ cảnh. Có thể:
+Lock contention can cause many threads to repeatedly block, wake up, and context switch. You can:
 
-- Giảm vùng critical section.
-- Chia nhỏ lock theo dữ liệu hoặc shard.
-- Dùng cấu trúc dữ liệu phù hợp với mức tranh chấp.
-- Tránh đánh thức nhiều worker khi chỉ một worker có thể xử lý.
-- Dùng batching hoặc queue có cơ chế phối hợp hiệu quả.
+- Shrink critical sections.
+- Shard or partition locks by data.
+- Use data structures suited to the contention level.
+- Avoid waking multiple workers when only one worker can handle the work.
+- Use batching or queues with efficient coordination mechanisms.
 
-Lock-free không mặc định nhanh hơn. Nó có thể tăng retry, cache-line bouncing và độ phức tạp; phải đo trên workload thực tế.
+Lock-free is not faster by default. It can increase retries, cache-line bouncing, and complexity; measure on the actual workload.
 
-### 11.5. Affinity và NUMA
+### 11.5. Affinity and NUMA
 
-CPU affinity có thể giữ thread trên một tập CPU để tận dụng cache locality. Trên máy NUMA, đặt thread gần vùng nhớ mà nó thường truy cập có thể giảm chi phí truy cập remote memory. Nhưng pin thread quá chặt có thể gây mất cân bằng tải hoặc làm một CPU bận trong khi CPU khác rảnh.
+CPU affinity can keep threads on a set of CPUs to exploit cache locality. On NUMA machines, placing a thread near the memory region it frequently accesses can reduce remote memory access latency. However, pinning threads too strictly can cause load imbalance or leave one CPU busy while another sits idle.
 
-### 11.6. User-level scheduling
+### 11.6. User-Level Scheduling
 
-Coroutine, fiber hoặc green thread có thể chuyển giữa các tác vụ ở user space mà không cần kernel schedule một kernel thread khác cho mỗi lần chuyển. Chuyển đổi user-level thường nhẹ hơn vì không cần đổi kernel execution context, nhưng các tác vụ vẫn chạy trên một hoặc một số kernel thread nền.
+Coroutines, fibers, or green threads can switch among tasks in user space without requiring the kernel to schedule a different kernel thread for each switch. User-level switching is typically lighter because it avoids changing kernel execution context, though tasks still run atop one or more underlying kernel threads.
 
-Nếu một user-level task thực hiện blocking system call trên kernel thread mà runtime không hỗ trợ async/nonblocking, nó có thể chặn cả kernel thread chứa nhiều task khác. Runtime cần quản lý I/O và scheduling phù hợp.
+If a user-level task executes a blocking system call on a kernel thread when the runtime lacks async/non-blocking support, it can block the entire kernel thread hosting many other tasks. The runtime must manage I/O and scheduling appropriately.
 
-## 12. Đo lường context switch
+## 12. Measuring Context Switches
 
-Không nên kết luận hệ thống chậm chỉ vì số context switch cao. Cần xem số lần chuyển cùng CPU utilization, run queue, latency, CPU migration, cache miss và loại workload.
+Do not conclude a system is slow simply because the context-switch count is high. Examine switch counts alongside CPU utilization, run queue, latency, CPU migration, cache misses, and workload type.
 
-### 12.1. Các chỉ số cần quan sát
+### 12.1. Metrics to Observe
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Context switches/s | Số lần chuyển ngữ cảnh trong một giây |
-| Voluntary switches | Luồng tự block hoặc nhường CPU |
-| Involuntary switches | Luồng bị preempt hoặc bị scheduler thay thế |
-| Run queue length | Số luồng runnable đang chờ CPU |
-| CPU utilization | Mức sử dụng CPU |
-| CPU migrations | Số lần luồng chuyển CPU logic |
-| Cache/TLB miss | Dấu hiệu locality hoặc translation bị ảnh hưởng |
-| p95/p99 latency | Tác động lên thời gian phản hồi |
+| Context switches/s | Number of context switches per second |
+| Voluntary switches | Thread voluntarily blocks or yields the CPU |
+| Involuntary switches | Thread is preempted or replaced by the scheduler |
+| Run queue length | Number of runnable threads waiting for CPU |
+| CPU utilization | CPU usage level |
+| CPU migrations | Number of times threads move across logical CPUs |
+| Cache/TLB misses | Indicator that locality or translation is affected |
+| p95/p99 latency | Impact on response time |
 
-Số liệu cần được đọc trong cùng khoảng thời gian và cùng phạm vi (toàn hệ thống hay một tiến trình). Một giá trị tổng cao trên máy nhiều core có thể bình thường hơn trên máy chỉ có một core.
+Metrics should be read over the same time window and same scope (system-wide vs. single process). A high aggregate value on a many-core machine may be more normal than on a single-core machine.
 
-### 12.2. Công cụ trên Linux
+### 12.2. Tools on Linux
 
-Một số lệnh quan sát:
+Several observation commands:
 
 ```bash
-# Tổng quan số context switch, interrupt và run queue
+# Overview of context switches, interrupts, and run queue
 vmstat 1
 
-# Thống kê context switch theo tiến trình/luồng
+# Context switch statistics per process/thread
 pidstat -w 1
 
-# Đếm sự kiện context switch trong một workload
+# Count context switch events in a workload
 perf stat -e context-switches,cpu-migrations taskset -c 0 ./workload
 ```
 
-Tên sự kiện perf và khả năng hỗ trợ phụ thuộc kernel, CPU và quyền truy cập performance counter. Các lệnh chỉ là ví dụ; khi chạy trên hệ thống production cần chọn đúng tiến trình, cửa sổ đo và tải thử.
+`perf` event names and availability depend on kernel, CPU, and performance counter permissions. These commands are examples; when running on production systems, choose the right target process, measurement window, and test load.
 
-### 12.3. Đọc số liệu cẩn thận
+### 12.3. Reading Metrics Carefully
 
-- Context switch tăng cùng run queue và latency có thể chỉ ra CPU contention.
-- Voluntary switch cao có thể phản ánh workload I/O-bound hoặc chờ lock; cần biết nguyên nhân block.
-- Involuntary switch cao có thể liên quan quantum, ưu tiên hoặc oversubscription.
-- CPU migration cao có thể làm locality giảm, nhưng migration thấp không tự chứng minh hiệu năng tốt.
-- Cache miss tăng sau khi tăng thread có thể là dấu hiệu working set bị tranh chấp.
+- Increasing context switches alongside growing run queue and latency can point to CPU contention.
+- High voluntary switches can reflect an I/O-bound workload or lock waiting; determine the cause of blocking.
+- High involuntary switches can relate to quantum, priorities, or oversubscription.
+- High CPU migration can degrade locality, though low migration alone does not prove good performance.
+- Increasing cache misses after raising thread counts can signal working-set contention.
 
-Hãy so sánh trước/sau trên cùng workload, dữ liệu và điều kiện máy. Nếu chỉ quan sát một chỉ số riêng lẻ, rất dễ tối ưu nhầm nguyên nhân.
+Compare before and after on the same workload, data, and machine conditions. Looking at a single isolated metric makes it easy to optimize the wrong cause.
 
-## 13. Ví dụ phân tích một server nhiều thread
+## 13. Analysis Example: A Multithreaded Server
 
-Giả sử một server có 8 CPU logic và tạo 200 worker thread. Mỗi request cần khoảng 2 ms CPU và 20 ms chờ database. Khi traffic tăng, nhiều worker cùng chờ database, rồi được đánh thức gần nhau.
+Suppose a server has 8 logical CPUs and spawns 200 worker threads. Each request needs about 2 ms of CPU and 20 ms waiting on a database. As traffic increases, many workers wait on the database simultaneously and are woken close together.
 
-Một số hiện tượng có thể xuất hiện:
+Several phenomena may appear:
 
-1. Nhiều worker chuyển từ Running sang Blocked khi chờ database.
-2. Khi database trả kết quả, nhiều worker trở thành Runnable.
-3. Scheduler luân phiên các worker trên 8 CPU logic.
-4. Nếu 200 worker cùng runnable, run queue và context switch có thể tăng.
-5. Các worker tranh chấp cache, connection pool và lock của ứng dụng.
+1. Many workers transition from Running to Blocked while waiting on the database.
+2. When the database returns results, many workers become Runnable.
+3. The scheduler alternates the workers across 8 logical CPUs.
+4. If 200 workers become runnable together, run queue length and context switches can spike.
+5. Workers contend on caches, connection pools, and application locks.
 
-Các hướng kiểm tra:
+Investigation steps:
 
-- Đo thời gian chờ database so với CPU time của request.
-- Kiểm tra kích thước connection pool và số query đồng thời.
-- Đo voluntary/involuntary context switch theo process/thread.
-- Theo dõi run queue, CPU migration, p95/p99 và cache miss.
-- Thử giới hạn worker hoặc áp dụng backpressure để tránh đánh thức quá nhiều worker cùng lúc.
+- Measure database wait time relative to request CPU time.
+- Check connection pool size and concurrent query counts.
+- Measure voluntary/involuntary context switches per process/thread.
+- Monitor run queue, CPU migration, p95/p99, and cache misses.
+- Try bounding workers or applying backpressure to avoid waking too many workers at once.
 
-Nếu workload chủ yếu chờ database, tăng worker từ 200 lên 1.000 có thể làm queue và contention nặng hơn mà không tăng throughput database. Nếu workload CPU-bound, số worker runnable quá lớn cũng có thể làm scheduler phải chuyển đổi thường xuyên.
+If the workload mainly waits on the database, increasing workers from 200 to 1,000 can worsen queuing and contention without increasing database throughput. If the workload is CPU-bound, too many runnable threads can also force the scheduler to switch frequently.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common Misconceptions
 
-| Nhận định dễ nhầm | Cách hiểu chính xác |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Mỗi system call đều tạo context switch.” | System call thường gây mode switch; kernel có thể quay lại cùng luồng mà không đổi luồng. |
-| “Mỗi interrupt đều đổi tiến trình.” | Interrupt đưa CPU vào kernel; scheduler chỉ đổi luồng nếu quyết định chọn luồng khác. |
-| “Context switch sao chép toàn bộ RAM của tiến trình.” | Kernel chủ yếu lưu/khôi phục trạng thái CPU và metadata; không copy toàn bộ address space. |
-| “Chuyển giữa hai thread cùng process miễn phí.” | Không phải đổi address space trong trường hợp điển hình, nhưng vẫn có save/restore, scheduler, stack và tác động cache. |
-| “Chuyển process luôn flush toàn bộ TLB.” | ASID/PCID và cơ chế tag có thể giữ translation của nhiều address space; hành vi phụ thuộc kiến trúc. |
-| “Context switch càng ít thì hệ thống luôn càng nhanh.” | Chuyển đổi là cần thiết khi block/yield; giảm quá mức có thể làm CPU chờ hoặc giảm tính phản hồi. |
-| “Voluntary switch là lãng phí.” | Nó thường xảy ra khi luồng chờ I/O hoặc lock và cho phép luồng khác sử dụng CPU. |
-| “CPU migration và context switch là một.” | Context switch đổi luồng trên CPU; migration đổi CPU logic mà luồng chạy. |
-| “Tăng số thread luôn tăng throughput.” | Oversubscription có thể tăng run queue, contention và latency mà không tăng công việc hoàn tất. |
-| “User-level thread không bao giờ bị kernel block.” | Blocking system call có thể chặn kernel thread nền nếu runtime không dùng I/O bất đồng bộ phù hợp. |
+| "Every system call causes a context switch." | A system call usually causes a mode switch; the kernel can return to the same thread without switching threads. |
+| "Every interrupt switches processes." | An interrupt brings the CPU into the kernel; the scheduler switches threads only if it decides to pick another thread. |
+| "Context switching copies the process's entire RAM." | The kernel mainly saves/restores CPU state and metadata; it does not copy the entire address space. |
+| "Switching between two threads of the same process is free." | Typically avoids switching address spaces, yet still incurs save/restore, scheduler, stack, and cache effects. |
+| "Switching processes always flushes the entire TLB." | ASID/PCID and tagging mechanisms can retain translations for multiple address spaces; behavior depends on architecture. |
+| "Fewer context switches always mean a faster system." | Switching is necessary when blocking/yielding; reducing it excessively can leave the CPU idle or hurt responsiveness. |
+| "Voluntary switches are wasteful." | They typically happen when a thread waits for I/O or a lock and allow another thread to use the CPU. |
+| "CPU migration and context switch are the same." | Context switch changes threads on a CPU; migration changes which logical CPU a thread runs on. |
+| "Adding threads always increases throughput." | Oversubscription can increase run queues, contention, and latency without increasing completed work. |
+| "User-level threads are never blocked by the kernel." | Blocking system calls can block the underlying kernel thread if the runtime lacks suitable async I/O. |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** Context switch là gì?
+**Question 1.** What is a context switch?
 
-**Trả lời:** Là quá trình CPU/hệ điều hành chuyển từ luồng đang chạy sang luồng khác bằng cách lưu trạng thái của luồng cũ, chọn luồng mới và khôi phục trạng thái của nó.
+**Answer:** It is the process by which the CPU/operating system switches from the currently running thread to another thread by saving the old thread's state, selecting the new thread, and restoring its state.
 
-**Câu 2.** Một system call có nhất thiết gây context switch không?
+**Question 2.** Does a system call necessarily cause a context switch?
 
-**Trả lời:** Không. System call thường gây chuyển user mode sang kernel mode và quay lại; nếu kernel tiếp tục chạy cùng luồng thì không có context switch.
+**Answer:** No. A system call typically causes a transition from user mode to kernel mode and back; if the kernel resumes the same thread, there is no context switch.
 
-**Câu 3.** Vì sao chuyển giữa hai thread cùng tiến trình thường nhẹ hơn chuyển sang thread của tiến trình khác?
+**Question 3.** Why is switching between two threads of the same process usually lighter than switching to a thread of another process?
 
-**Trả lời:** Hai thread cùng tiến trình thường chia sẻ address space nên không cần đổi page table như khi chuyển sang tiến trình khác. Tuy vậy vẫn có chi phí lưu/khôi phục thanh ghi, stack và scheduler.
+**Answer:** Two threads of the same process usually share an address space, so there is no need to switch page tables as when switching to another process. Still, register save/restore, stack, and scheduler costs remain.
 
-**Câu 4.** Kể tên ba thành phần trạng thái CPU cần được bảo toàn.
+**Question 4.** Name three CPU state components that must be preserved.
 
-**Trả lời:** Program counter, stack pointer và general-purpose registers; ngoài ra còn có flags, FPU/SIMD state và trạng thái kiến trúc khác.
+**Answer:** Program counter, stack pointer, and general-purpose registers; additionally flags, FPU/SIMD state, and other architectural state.
 
-**Câu 5.** Vì sao TLB có thể làm tăng chi phí sau khi đổi tiến trình?
+**Question 5.** Why can the TLB increase cost after switching processes?
 
-**Trả lời:** Nếu translation không còn hợp lệ hoặc TLB bị invalidate, luồng mới gặp TLB miss và cần thực hiện page-table walk. ASID/PCID có thể giảm nhu cầu flush.
+**Answer:** If translations are no longer valid or the TLB was invalidated, the new thread incurs TLB misses and must perform page-table walks. ASID/PCID can reduce flushing needs.
 
-**Câu 6.** Phân biệt voluntary và involuntary context switch.
+**Question 6.** Distinguish voluntary and involuntary context switches.
 
-**Trả lời:** Voluntary xảy ra khi luồng tự block/yield; involuntary xảy ra khi scheduler preempt luồng, ví dụ hết quantum hoặc có luồng ưu tiên cao hơn.
+**Answer:** Voluntary occurs when a thread blocks or yields on its own; involuntary occurs when the scheduler preempts the thread, such as when its quantum expires or a higher-priority thread is ready.
 
-**Câu 7.** Nếu có 10.000 context switch/s và chi phí trực tiếp trung bình 5 microsecond/switch, CPU time xấp xỉ mỗi giây là bao nhiêu?
+**Question 7.** If there are 10,000 context switches/s and the average direct cost is 5 microseconds/switch, approximately how much CPU time is used per second?
 
-**Trả lời:** 10.000 × 5 microsecond = 50.000 microsecond = 0,05 giây CPU mỗi giây, tương đương khoảng 5% một CPU logic theo giả định đơn giản.
+**Answer:** 10,000 × 5 microseconds = 50,000 microseconds = 0.05 CPU-seconds per second, equivalent to roughly 5% of one logical CPU under simplified assumptions.
 
-**Câu 8.** Vì sao context switch nhiều không nhất thiết chứng minh hệ thống có vấn đề?
+**Question 8.** Why do many context switches not necessarily prove the system has a problem?
 
-**Trả lời:** Workload I/O-bound có thể block thường xuyên để nhường CPU cho công việc khác. Cần xem loại switch, run queue, CPU utilization, latency và nguyên nhân chờ.
+**Answer:** An I/O-bound workload may block frequently to let other work use the CPU. You must examine switch types, run queue, CPU utilization, latency, and waiting reasons.
 
-**Câu 9.** CPU affinity có thể giúp gì và có rủi ro gì?
+**Question 9.** How can CPU affinity help and what risk does it carry?
 
-**Trả lời:** Affinity có thể giữ thread gần cache hoặc vùng nhớ NUMA phù hợp, nhưng pin quá chặt có thể gây mất cân bằng tải.
+**Answer:** Affinity can keep threads near suitable caches or NUMA memory regions, but pinning too strictly can cause load imbalance.
 
-## Ghi nhớ
+## Key Takeaways
 
-Context switch lưu trạng thái thực thi của luồng hiện tại, cho scheduler chọn luồng khác rồi khôi phục trạng thái của luồng được chọn. Trạng thái này gồm program counter, stack pointer, thanh ghi, flags và phần trạng thái kiến trúc cần thiết. Chuyển ngữ cảnh khác với mode switch: system call hoặc interrupt có thể vào kernel rồi quay lại cùng luồng mà không đổi luồng.
+A context switch saves the current thread's execution state, lets the scheduler choose another thread, and restores the chosen thread's state. This state includes the program counter, stack pointer, registers, flags, and required architectural state. Context switching differs from a mode switch: a system call or interrupt can enter the kernel and return to the same thread without switching threads.
 
-Chi phí trực tiếp gồm save/restore, scheduler, đồng bộ và đổi address space nếu cần. Chi phí gián tiếp có thể đến từ cache/TLB miss, branch predictor và locality. Chuyển giữa thread cùng process thường tránh đổi address space; chuyển sang process khác có thể cần thay page table và quản lý TLB. Context switch là cơ chế cần thiết của đa nhiệm, nhưng oversubscription, contention và công việc quá nhỏ có thể làm số lần chuyển tăng không hữu ích. Hãy đo cùng run queue, CPU time, migration, cache miss và latency trước khi thay đổi số thread hoặc chính sách scheduling.
+Direct costs include save/restore, scheduling, synchronization, and switching address spaces if needed. Indirect costs can stem from cache/TLB misses, branch predictors, and locality. Switching between threads of the same process typically avoids switching address spaces; switching to another process may require changing page tables and managing the TLB. Context switching is an essential mechanism for multitasking, yet oversubscription, contention, and overly small work units can cause switch counts to rise unproductively. Measure alongside run queue, CPU time, migration, cache misses, and latency before changing thread counts or scheduling policies.

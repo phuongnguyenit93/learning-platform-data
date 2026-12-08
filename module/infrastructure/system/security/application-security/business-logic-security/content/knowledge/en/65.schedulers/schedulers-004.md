@@ -1,120 +1,120 @@
-# Diễn giải thời gian của lịch chạy (Schedule time interpretation)
+# Schedule time interpretation
 
-Trong chương **Schedulers** của module **Bảo mật logic nghiệp vụ**, bài học này giải thích cách chuyển một lịch chạy thành thời điểm thực thi cụ thể mà vẫn giữ đúng quy tắc nghiệp vụ. Trọng tâm là tránh các lỗi như áp dụng giá trước giờ, gia hạn quyền ngoài ý muốn, tính phí hai lần hoặc bỏ sót thu hồi quyền khi scheduler hiểu sai thời gian.
+In the **Schedulers** chapter of the **Business Logic Security** module, this lesson explains how to translate a schedule into concrete execution timestamps while preserving business rules. The focus is on avoiding bugs such as applying prices ahead of schedule, unintentionally extending permissions, double-charging, or missing permission revocations when the scheduler misinterprets time.
 
-Một biểu thức “chạy lúc 02:30 hằng ngày” chưa phải mô tả đầy đủ. Cần biết 02:30 ở múi giờ nào, xử lý ra sao nếu giờ đó không tồn tại hoặc xuất hiện hai lần, và một tác vụ chạy muộn có còn được phép tạo tác động hay không.
+An expression like "run daily at 02:30" is not a complete specification. You must know 02:30 in which time zone, how to handle it if that hour does not exist or occurs twice, and whether a late-running task is still permitted to create effects.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt thời điểm tuyệt đối, giờ địa phương, múi giờ, độ lệch UTC và khoảng thời gian.
-- Mô tả lịch chạy đủ rõ để các máy chủ khác nhau cùng tính ra một kết quả.
-- Xác định chính sách cho giờ không tồn tại, giờ lặp, lịch bị lỡ và thay đổi lịch.
-- Tách thời điểm dự kiến chạy khỏi thời điểm hiệu lực và điều kiện được phép thực thi.
-- Kết hợp phiên bản lịch, quyền theo đối tượng, transaction và idempotency để ngăn lạm dụng.
-- Thiết kế kiểm thử cho ranh giới thời gian thay vì chỉ kiểm tra một lần chạy thông thường.
+- Distinguish between an absolute instant, local date-time, time zone, UTC offset, and duration.
+- Specify a schedule unambiguously so different servers compute the same result.
+- Define policies for non-existent hours, repeated hours, missed runs, and schedule changes.
+- Separate scheduled run time from effective time and execution authorization conditions.
+- Combine schedule versions, object-level permissions, transactions, and idempotency to prevent abuse.
+- Design tests for time boundaries rather than testing only an ordinary run.
 
-## 2. Sai cách hiểu thời gian có thể phá vỡ bất biến
+## 2. Misinterpreting time can break invariants
 
-Giả sử một chương trình giảm giá có hiệu lực từ 09:00 ngày 15 theo giờ của đơn vị bán hàng. Nếu máy chủ diễn giải 09:00 theo múi giờ hệ điều hành, giá có thể được mở sớm hoặc muộn nhiều giờ.
+Suppose a discount campaign takes effect at 09:00 on the 15th in the merchant's local time. If the server interprets 09:00 in the operating system's time zone, prices could activate hours too early or too late.
 
-Các tình huống tương tự:
+Similar scenarios:
 
-| Nghiệp vụ | Cách hiểu sai | Hậu quả |
+| Business domain | Misinterpretation | Consequence |
 | --- | --- | --- |
-| Hết hạn quyền tạm thời | Đợi tác vụ thu hồi chạy xong mới coi quyền hết hạn | Quyền còn được sử dụng sau hạn |
-| Tính phí theo ngày | Coi hai lần xuất hiện của 01:30 là hai nghĩa vụ tính phí | Khách hàng bị tính phí trùng |
-| Dừng nhận yêu cầu | So sánh ngày địa phương của máy chủ với ngày của khách hàng | Yêu cầu được nhận sau giờ chốt |
-| Kết thúc khuyến mãi | Xem “đến ngày 30” như một thời điểm chưa được định nghĩa | Kéo dài ưu đãi hoặc kết thúc quá sớm |
-| Phê duyệt có thời hạn | Tin thời gian do máy khách gửi | Người gọi lùi thời gian để dùng phê duyệt hết hạn |
-| Chạy bù sau sự cố | Thực thi mọi lịch đã lỡ như thể điều kiện vẫn giữ nguyên | Chuyển trạng thái, thu tiền hoặc gửi lệnh đã không còn hợp lệ |
+| Temporary permission expiration | Waiting for the revocation job to finish before treating permission as expired | Permission remains usable after expiration |
+| Daily billing | Treating two occurrences of 01:30 as two billing obligations | Customer is double-charged |
+| Request cutoff | Comparing the server's local date with the customer's date | Requests are accepted past cutoff |
+| Promotion end | Treating "through the 30th" as an undefined timestamp | Extends promotion or ends it too early |
+| Time-limited approval | Trusting client-supplied timestamps | Caller shifts time back to reuse an expired approval |
+| Post-outage catch-up | Executing all missed schedules as if conditions remained unchanged | Transitions states, charges money, or sends commands no longer valid |
 
-Trong bảo mật logic nghiệp vụ, thời gian là một đầu vào của quyết định. Nó phải được diễn giải theo hợp đồng rõ ràng, giống như số tiền, đối tượng và thẩm quyền.
+In business logic security, time is an input to decisions. It must be interpreted under an explicit contract, just like monetary amounts, target objects, and authority.
 
-## 3. Những khái niệm không được dùng thay thế cho nhau
+## 3. Concepts that must not be used interchangeably
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| Thời điểm tuyệt đối, instant | `2026-11-22T10:00:00Z` | Một điểm trên trục thời gian, dùng để so sánh thứ tự và hạn chót |
-| Ngày giờ địa phương | `2026-11-22 17:00` | Thông tin lịch trên đồng hồ địa phương; tự nó chưa xác định được một instant |
-| Múi giờ có quy tắc | `Asia/Ho_Chi_Minh`, `America/New_York` | Tập quy tắc ánh xạ ngày giờ địa phương sang độ lệch UTC |
-| Độ lệch UTC | `+07:00`, `-04:00` | Độ lệch cố định tại một thời điểm; không mô tả toàn bộ quy tắc của một vùng |
-| Khoảng thời gian | 24 giờ | Độ dài trên trục thời gian |
-| Quy tắc lịch | Mỗi ngày lúc 09:00 địa phương | Quy tắc chọn ngày giờ, có thể tạo các instant cách nhau không đúng 24 giờ |
+| Absolute point in time, instant | `2026-11-22T10:00:00Z` | A point on the timeline, used to compare ordering and deadlines |
+| Local date and time | `2026-11-22 17:00` | Calendar reading on a local wall clock; by itself does not identify an instant |
+| Rule-based time zone | `Asia/Ho_Chi_Minh`, `America/New_York` | A rule set mapping local date-time to a UTC offset |
+| UTC offset | `+07:00`, `-04:00` | Fixed offset at a single point; does not describe a region's full rules |
+| Duration | 24 hours | Length along the timeline |
+| Schedule rule | Daily at 09:00 local time | Rule selecting dates/times, which may produce instants not exactly 24 hours apart |
 
-Một giá trị `LocalDateTime` không mang múi giờ. Một giá trị `Instant` không giữ lại ý định “09:00 hằng ngày tại địa phương”. Lưu đúng kiểu dữ liệu giúp tránh việc các tầng tự suy đoán ý nghĩa.
+A `LocalDateTime` value carries no time zone. An `Instant` value does not preserve the intent "daily at 09:00 local time." Storing the right data types prevents layers from guessing the meaning.
 
-UTC thường phù hợp để lưu các thời điểm đã xác định, nhưng chỉ lưu UTC là chưa đủ cho lịch lặp theo giờ địa phương. Cần giữ cả quy tắc lịch và múi giờ để tính các lần chạy tương lai đúng ý định.
+UTC is generally suitable for storing determined timestamps, but storing only UTC is insufficient for recurring schedules based on local time. Keep both the schedule rule and the time zone to compute future runs per intent.
 
-Không dùng các tên viết tắt mơ hồ như `CST` làm hợp đồng lịch. Một tên viết tắt có thể mang nhiều nghĩa và không diễn đạt đầy đủ quy tắc thay đổi theo thời gian.
+Do not use ambiguous abbreviations like `CST` as a schedule contract. A single abbreviation can have multiple meanings and does not express rule changes over time.
 
-## 4. Hai loại lịch cần phân biệt
+## 4. Two types of schedules to distinguish
 
-### 4.1. Lịch theo giờ địa phương
+### 4.1. Local-time schedules
 
-Ví dụ: “Mỗi ngày lúc 09:00 tại múi giờ của đơn vị”.
+Example: "Daily at 09:00 in the unit's time zone."
 
-Lịch này bảo toàn ý định theo đồng hồ địa phương. Tại vùng có đổi giờ mùa hè, khoảng cách giữa hai lần chạy có thể là 23 hoặc 25 giờ ở các ngày chuyển đổi, nếu giờ được chọn vẫn hợp lệ.
+This schedule preserves wall-clock intent. In regions with daylight saving time, the gap between two runs can be 23 or 25 hours on transition days, provided the chosen time remains valid.
 
-Ứng dụng thường gặp: chốt báo cáo cuối ngày, kích hoạt giá theo ngày kinh doanh, gửi thông báo theo giờ làm việc.
+Common uses: end-of-day report cutoffs, business-day price activations, sending notifications during business hours.
 
-### 4.2. Lịch theo khoảng thời gian
+### 4.2. Interval-based schedules
 
-Ví dụ: “Mỗi 24 giờ tính từ mốc đã chọn”.
+Example: "Every 24 hours from a chosen anchor."
 
-Lịch này bảo toàn khoảng cách trên trục thời gian. Giờ địa phương hiển thị có thể thay đổi sau khi vùng đó đổi độ lệch UTC.
+This schedule preserves elapsed duration on the timeline. The displayed local hour may shift after the region changes its UTC offset.
 
-Cần xác định thêm cách lấy mốc:
+Also specify how anchors are taken:
 
-- **Fixed rate:** các mốc dự kiến được tính từ mốc gốc theo chu kỳ.
-- **Fixed delay:** lần tiếp theo được tính sau khi lần trước kết thúc hoặc sau một sự kiện đã định.
+- **Fixed rate:** scheduled points are calculated from the original anchor by period.
+- **Fixed delay:** the next point is calculated after the previous run finishes or after a defined event.
 
-Nếu cứ lấy thời điểm hoàn tất cộng 24 giờ, tác vụ chạy muộn sẽ làm lịch trôi dần. Đây có thể là ý định hợp lệ của fixed delay, nhưng không thể tự thay thế lịch chốt lúc 09:00 mỗi ngày.
+Simply adding 24 hours to the completion time causes late-running tasks to drift over time. That may be the valid intent for fixed delay, but it cannot replace a 09:00 daily cutoff schedule.
 
-Chọn loại lịch theo nghiệp vụ trước khi chọn cú pháp cron. Hai biểu diễn đều chứa “mỗi ngày” nhưng có thể tạo ra các thời điểm khác nhau.
+Choose the schedule type according to business needs before choosing cron syntax. Two representations both saying "daily" can yield different timestamps.
 
-## 5. Giờ không tồn tại và giờ xuất hiện hai lần
+## 5. Non-existent hours and repeated hours
 
-Quy tắc múi giờ có thể làm một khoảng giờ địa phương bị bỏ qua hoặc lặp lại. Không được để thư viện tự chọn một cách âm thầm nếu lựa chọn đó ảnh hưởng tiền, quyền hoặc hạn chót.
+Time zone rules can cause a local hour span to be skipped or repeated. Never let a library make silent choices if that choice affects money, permissions, or deadlines.
 
-### 5.1. Khoảng trống thời gian: gap
+### 5.1. Time gap: gap
 
-Ví dụ lịch sử tại `America/New_York`: ngày 10-03-2024, đồng hồ chuyển từ 01:59:59 sang 03:00:00. Giờ địa phương 02:30 hôm đó không tồn tại.
+Historical example in `America/New_York`: on 2024-03-10, clocks jump from 01:59:59 to 03:00:00. Local time 02:30 does not exist that day.
 
-Một lịch 02:30 cần chính sách rõ:
+A 02:30 schedule needs an explicit policy:
 
-| Chính sách | Cách hiểu | Điều cần chú ý |
+| Policy | Interpretation | What to watch out for |
 | --- | --- | --- |
-| Bỏ lần chạy | Không tạo lần chạy cho ngày đó | Có thể bỏ sót một nghĩa vụ bắt buộc |
-| Dịch theo độ dài khoảng trống | 02:30 thành 03:30 trong ví dụ này | Không giống chạy ngay lúc 03:00 |
-| Chọn thời điểm hợp lệ đầu tiên sau khoảng trống | Chạy lúc 03:00 trong ví dụ này | Có thể làm nhiều lịch hội tụ vào cùng một thời điểm |
-| Từ chối hoặc yêu cầu xử lý riêng | Không tự sinh một instant | Cần đường giải quyết nếu lịch đang hoạt động gặp tình huống này |
+| Skip the run | Do not create a run for that day | May miss a mandatory obligation |
+| Shift by gap duration | 02:30 becomes 03:30 in this example | Not the same as running right at 03:00 |
+| Pick first valid time after gap | Runs at 03:00 in this example | Can cause multiple schedules to converge at the same time |
+| Reject or require separate handling | Do not auto-generate an instant | Needs a resolution path if an active schedule encounters this |
 
-Không giả định mọi thay đổi độ lệch đều dài một giờ. Cách giải quyết phải dựa trên quy tắc của múi giờ tại ngày được tính.
+Do not assume every offset transition is one hour long. Resolution must rely on the time zone's rules on the computed date.
 
-### 5.2. Khoảng giờ lặp: overlap
+### 5.2. Repeated hour: overlap
 
-Ví dụ lịch sử tại `America/New_York`: ngày 03-11-2024, giờ 01:30 xuất hiện hai lần:
+Historical example in `America/New_York`: on 2024-11-03, 01:30 occurs twice:
 
-| Ngày giờ địa phương | Độ lệch | Thời điểm UTC |
+| Local date-time | Offset | UTC instant |
 | --- | --- | --- |
-| 03-11-2024 01:30 | `-04:00` | `2024-11-03T05:30:00Z` |
-| 03-11-2024 01:30 | `-05:00` | `2024-11-03T06:30:00Z` |
+| 2024-11-03 01:30 | `-04:00` | `2024-11-03T05:30:00Z` |
+| 2024-11-03 01:30 | `-05:00` | `2024-11-03T06:30:00Z` |
 
-Các chính sách có thể là chọn lần sớm, chọn lần muộn, chạy cả hai hoặc từ chối xử lý tự động. Lựa chọn phải phù hợp với nghĩa vụ nghiệp vụ.
+Possible policies are pick earlier, pick later, run both, or reject automatic handling. The choice must match business obligations.
 
-Nếu hệ thống tính một khoản phí mỗi ngày, chạy cả hai lần không được tạo hai khoản phí cho cùng nghĩa vụ. Nếu nghiệp vụ thực sự cần hai lần đo lường theo từng instant, hai lần chạy phải có định danh phân biệt rõ.
+If the system charges one fee per day, running both times must not create two fees for the same obligation. If the business genuinely needs two measurements per instant, the two runs must have distinct identifiers.
 
-### 5.3. Dữ liệu đầu vào phải đủ để phát hiện mâu thuẫn
+### 5.3. Inputs must be sufficient to detect conflicts
 
-Nếu API nhận cả ngày giờ địa phương, múi giờ và độ lệch, phải kiểm tra chúng khớp nhau. Không lặng lẽ bỏ qua độ lệch do người dùng chọn hoặc chấp nhận một độ lệch không có trong quy tắc của vùng đó.
+If an API accepts local date-time, time zone, and offset together, validate that they match. Never silently ignore a user-supplied offset or accept an offset absent from that region's rules.
 
-Với giờ lặp, giao diện có thể yêu cầu người có quyền chọn rõ lần thứ nhất hay lần thứ hai. Với giờ không tồn tại, hiển thị kết quả điều chỉnh trước khi lưu nếu chính sách cho phép điều chỉnh. Việc tự sửa có thể làm thay đổi thời điểm một phê duyệt có hiệu lực.
+For repeated hours, the UI can ask an authorized user to choose explicitly between the first or second occurrence. For non-existent hours, display the adjusted result before saving if policy allows adjustment. Silent auto-correction can shift when an approval takes effect.
 
-## 6. Ví dụ Java: giải quyết giờ địa phương theo chính sách tường minh
+## 6. Java example: resolving local time under explicit policy
 
-Ví dụ dưới đây dùng `java.time` để minh họa. Nó hỗ trợ bỏ hoặc từ chối gap, cùng các lựa chọn overlap; không tự thực hiện chính sách dịch giờ.
+The example below uses `java.time` for illustration. It supports skipping or rejecting gaps, along with overlap options; it does not implement shifting policies.
 
 ```java
 enum GapPolicy { REJECT, SKIP }
@@ -169,28 +169,28 @@ List<ResolvedTime> resolve(
 }
 ```
 
-Cần import các lớp tương ứng trong `java.time` và `java.util.List`. Mã minh họa không thay thế bộ sinh ngày lặp, bộ phân tích cron hoặc kiểm tra quyền sửa lịch.
+Import the corresponding classes from `java.time` and `java.util.List`. This illustrative code does not replace recurrence generators, cron parsers, or schedule modification permission checks.
 
-Những điểm đáng chú ý:
+Key points to note:
 
-- `getValidOffsets` cho biết ngày giờ địa phương có ánh xạ hợp lệ nào.
-- `ofStrict` yêu cầu ngày giờ, độ lệch và múi giờ khớp nhau; không tự điều chỉnh một bộ giá trị không hợp lệ.
-- Chọn `BOTH` chỉ tạo hai ứng viên thời gian. Tầng nghiệp vụ vẫn phải quyết định có hai nghĩa vụ hay chỉ một nghĩa vụ.
-- Trả danh sách rỗng theo `SKIP` là một quyết định có chủ ý. Hệ thống cần lưu được việc bỏ lần chạy nếu nó ảnh hưởng đối soát hoặc nghĩa vụ.
-- Không dùng `ZoneId.systemDefault()` để thay cho múi giờ đã được duyệt của lịch.
+- `getValidOffsets` indicates which valid mappings a local date-time has.
+- `ofStrict` requires local date-time, offset, and zone to match; it does not silently adjust an invalid tuple.
+- Choosing `BOTH` only produces two candidate timestamps. The business layer must still decide whether there are two obligations or just one.
+- Returning an empty list under `SKIP` is an intentional decision. The system must be able to record skipped runs if they affect reconciliation or obligations.
+- Never use `ZoneId.systemDefault()` in place of the schedule's approved time zone.
 
-Một lời gọi tiện dụng như `local.atZone(zone)` có cơ chế giải quyết gap và overlap mặc định. Với nghiệp vụ nhạy cảm, cần chọn và ghi nhận chính sách tường minh thay vì dựa vào mặc định mà người thiết kế chưa đánh giá.
+A convenience call like `local.atZone(zone)` has default gap and overlap resolution behavior. For sensitive business logic, choose and record an explicit policy rather than relying on an unreviewed default.
 
-## 7. Hợp đồng thời gian của một lịch
+## 7. A schedule's time contract
 
-Một lịch có thể cần các trường sau:
+A schedule may require the following fields:
 
 ```yaml
-# Dữ liệu minh họa cho hợp đồng lịch.
+# Illustrative data for a schedule contract.
 scheduleId: schedule-431
 tenantId: tenant-17
 action: APPLY_DAILY_PRICE
-calendarRule: "Mỗi ngày lúc 09:00"
+calendarRule: "Daily at 09:00"
 zoneId: Asia/Ho_Chi_Minh
 gapPolicy: REJECT
 overlapPolicy: EARLIER
@@ -201,110 +201,110 @@ scheduleVersion: 4
 approvalVersion: 4
 ```
 
-Ví dụ dùng một quy tắc mô tả dễ đọc; khi triển khai, cần biểu diễn máy có thể kiểm tra và tính toán nhất quán.
+The example uses a human-readable rule; in implementation, it must be machine-verifiable and deterministically computable.
 
-Hợp đồng còn phải quy định:
+The contract must also specify:
 
-- Cách hiểu ngày trong tuần, ngày trong tháng và lịch ngày nghỉ nếu có.
-- Khoảng hiệu lực có bao gồm đầu mút nào.
-- Phép chạy bù, độ muộn tối đa và giới hạn số lần chạy bù.
-- Hành động được phép khi đối tượng đã đổi trạng thái.
-- Cách xử lý lịch bị sửa, bị hủy hoặc bị thay thế khi đã có thông điệp chờ.
-- Quy tắc gắn một lần chạy với kỳ nghiệp vụ hoặc nghĩa vụ chống trùng.
+- Interpretation of day-of-week, day-of-month, and holiday calendars if any.
+- Which endpoints of the effective interval are inclusive or exclusive.
+- Catch-up permission, maximum lateness, and catch-up count limits.
+- Permitted actions when the target object has changed state.
+- Handling of edited, cancelled, or superseded schedules when messages are already pending.
+- Rules binding a run to a business period or deduplication obligation.
 
-Nếu sử dụng cron, phải chỉ rõ dialect của bộ phân tích: số trường, trường giây nếu có, quy tắc phối hợp ngày trong tháng với ngày trong tuần và ngữ nghĩa ký hiệu đặc biệt. Không giả định một chuỗi cron có cùng ý nghĩa ở mọi sản phẩm hoặc thư viện.
+If cron is used, specify the parser dialect: field count, seconds field if any, rules combining day-of-month and day-of-week, and special symbol semantics. Do not assume a cron string means the same thing across all products or libraries.
 
-Múi giờ là một phần của nội dung được phê duyệt nếu thay đổi nó làm đổi thời điểm tác động. Tương tự, đổi chính sách overlap từ một lần sang hai lần hoặc bật chạy bù có thể làm tăng tác động, nên phải được kiểm soát như sửa lịch nghiệp vụ.
+The time zone is part of approved content if changing it alters when effects occur. Similarly, changing overlap policy from once to twice or enabling catch-up can increase effects, so it must be controlled like a business schedule edit.
 
-## 8. Phân biệt thời điểm dự kiến, thời điểm chạy và thời điểm hiệu lực
+## 8. Distinguishing scheduled time, execution time, and effective time
 
-Một lần chạy nên lưu riêng các mốc có ý nghĩa khác nhau:
+A run should record distinct timestamps with different meanings separately:
 
-| Mốc | Ý nghĩa | Không nên suy diễn thành |
+| Timestamp | Meaning | Must not be inferred as |
 | --- | --- | --- |
-| `scheduledFor` | Instant được tính từ hợp đồng lịch | Thời gian worker chắc chắn bắt đầu |
-| `enqueuedAt` | Thời gian đưa vào hàng đợi | Bằng chứng nghiệp vụ đã thực hiện |
-| `startedAt` | Thời gian worker bắt đầu xử lý | Thời điểm được phép bỏ qua kiểm tra hết hạn |
-| `authorizationCheckedAt` | Thời gian dùng trong quyết định thẩm quyền | Cam kết mọi hệ thống đã tạo tác động cùng lúc |
-| `completedAt` | Thời gian ghi nhận hoàn tất theo thiết kế | Ngày nghiệp vụ của nghĩa vụ gốc |
-| `businessDate` hoặc `periodId` | Kỳ nghiệp vụ mà công việc thuộc về | Ngày địa phương của máy đang xử lý |
+| `scheduledFor` | Instant computed from the schedule contract | Time the worker is guaranteed to start |
+| `enqueuedAt` | Time placed in the queue | Business proof of execution |
+| `startedAt` | Time the worker began processing | Timestamp allowing expiration checks to be skipped |
+| `authorizationCheckedAt` | Time used in the authority decision | Guarantee that all systems created effects simultaneously |
+| `completedAt` | Time completion was recorded per design | Business date of the original obligation |
+| `businessDate` or `periodId` | Business period the work belongs to | Local date of the processing machine |
 
-Ví dụ, lịch 09:00 tại `Asia/Ho_Chi_Minh` ngày 22-11-2026 tương ứng `2026-11-22T02:00:00Z`. Worker bắt đầu lúc 09:07 không được tự đổi `scheduledFor` thành 09:07 để che độ trễ hoặc đặt lại hạn xử lý.
+For example, a 09:00 `Asia/Ho_Chi_Minh` schedule on 2026-11-22 corresponds to `2026-11-22T02:00:00Z`. A worker starting at 09:07 must not overwrite `scheduledFor` to 09:07 to hide delay or reset processing deadlines.
 
-Nếu một tác vụ đối soát của ngày hôm trước chạy sau nửa đêm, kỳ nghiệp vụ vẫn phải được xác định theo hợp đồng của tác vụ. Không lấy `LocalDate.now()` của worker để quyết định kỳ rồi hạch toán sang ngày mới.
+If a reconciliation job for the previous day runs past midnight, the business period must still be determined by the job's contract. Never use the worker's `LocalDate.now()` to determine the period and book it into the new day.
 
-Ngược lại, giữ kỳ nghiệp vụ cũ không có nghĩa được giả mạo thời gian tạo tác động. Cần lưu cả kỳ gốc lẫn thời gian thực tế. Những thao tác hồi tố phải có chính sách riêng, điều kiện phê duyệt và dấu vết kiểm toán.
+Conversely, preserving an old business period does not mean falsifying the effect-creation timestamp. Keep both the original period and the actual timestamp. Backdated operations require separate policies, approval conditions, and audit trails.
 
-## 9. Ranh giới hiệu lực: dùng khoảng thời gian rõ ràng
+## 9. Effective boundaries: use unambiguous intervals
 
-Một quy tắc thông dụng là dùng khoảng nửa mở:
+A common rule uses a half-open interval:
 
 ```text
 validAt(now) = effectiveFrom <= now AND now < effectiveUntil
 ```
 
-Theo quy tắc này, đúng bằng `effectiveUntil` thì điều kiện không còn hiệu lực. Không để API dùng `<=` ở đầu mút cuối trong khi worker dùng `<`, vì hai đường có thể quyết định khác nhau tại cùng một mốc.
+Under this rule, at exactly `effectiveUntil` the condition is no longer valid. Do not let the API use `<=` on the end boundary while the worker uses `<`, because the two paths can decide differently at the exact same instant.
 
-Với yêu cầu “có hiệu lực hết ngày 30 tại múi giờ của đơn vị”, cách mô hình hóa thường là:
+For a requirement like "valid through the 30th in the unit's time zone," the typical modeling approach is:
 
-1. Xác định ngày 30 theo lịch và múi giờ nghiệp vụ.
-2. Xác định ranh giới bắt đầu ngày tiếp theo theo chính sách giải quyết thời gian của vùng đó.
-3. Dùng ranh giới đó làm đầu mút loại trừ.
+1. Determine the 30th according to the business calendar and time zone.
+2. Determine the start boundary of the following day under that region's time-resolution policy.
+3. Use that boundary as the exclusive end endpoint.
 
-Tránh dựng mốc `23:59:59.999`: độ chính xác dữ liệu giữa các tầng có thể khác nhau, còn một ngày địa phương không phải lúc nào cũng dài đúng 24 giờ. Một số vùng có thể chuyển quy tắc ở gần nửa đêm, nên việc tính ranh giới ngày cũng cần chính sách rõ chứ không chỉ ghép chuỗi ngày với `00:00`.
+Avoid constructing `23:59:59.999`: precision may differ across layers, and a local day is not always exactly 24 hours long. Some regions transition rules near midnight, so computing day boundaries also requires explicit policy rather than merely concatenating a date string with `00:00`.
 
-Không dùng thời gian do máy khách tự khai làm `now`. Máy khách có thể gửi một thời điểm mong muốn để lập lịch nếu được phép, nhưng máy chủ phải kiểm tra nó theo nguồn thời gian và giới hạn của hệ thống.
+Never use client-supplied time as `now`. A client may send a desired time for scheduling if allowed, but the server must validate it against the system's trusted time source and limits.
 
-## 10. Scheduler kích hoạt công việc; đường nghiệp vụ vẫn giữ điều kiện thời gian
+## 10. The scheduler triggers work; business paths still enforce time conditions
 
-Một lỗi nguy hiểm là dùng scheduler làm cơ chế duy nhất để bảo vệ hạn chót.
+A dangerous mistake is using a scheduler as the sole mechanism to protect deadlines.
 
-Ví dụ sai với quyền tạm thời:
+Incorrect example with temporary permissions:
 
 ```text
-09:00: quyền đáng lẽ hết hạn
-09:00: tác vụ thu hồi chưa được chạy
-09:10: API chỉ kiểm tra active = true nên vẫn cho truy cập
+09:00: permission is supposed to expire
+09:00: revocation task has not yet run
+09:10: API checks only active = true and still grants access
 ```
 
-Đường truy cập cần tự kiểm tra `now < expiresAt` theo chính sách. Scheduler có thể thu hồi dữ liệu phụ, dọn cache hoặc gửi thông báo, nhưng việc chậm chạy không được tự gia hạn quyền.
+The access path must check `now < expiresAt` itself per policy. A scheduler can clean up auxiliary data, purge caches, or send notifications, but delayed execution must not automatically extend permissions.
 
-Tương tự:
+Similarly:
 
-- Giá chưa đến giờ hiệu lực không được áp dụng chỉ vì tác vụ bị chạy sớm.
-- Khuyến mãi hết hạn không được tiếp tục sử dụng chỉ vì tác vụ tắt chương trình đang kẹt.
-- Phê duyệt còn hạn lúc lập lịch có thể hết hạn trước khi tác vụ tạo tác động.
-- Một đơn đã hủy không được chuyển tiếp chỉ vì thông điệp cũ vẫn tồn tại.
+- Prices not yet effective must not apply merely because a job ran early.
+- Expired promotions must not remain usable merely because the deactivation job is stuck.
+- An approval valid at scheduling time may expire before the job creates effects.
+- A cancelled order must not be shipped merely because an old message still exists.
 
-Với dữ liệu đã sao chép ra cache hoặc dịch vụ khác, phải xác định nơi kiểm tra điều kiện cuối cùng. Một lần kiểm tra trong scheduler không bảo vệ được một dịch vụ đích tự áp dụng lệnh muộn mà không biết hạn hoặc phiên bản hiện tại.
+For data replicated to caches or other services, define where final conditions are checked. A check inside the scheduler does not protect a target service that applies stale commands without knowing current expirations or versions.
 
-## 11. Chính sách cho lịch bị lỡ và tác vụ chạy muộn
+## 11. Policies for missed runs and late tasks
 
-Khi scheduler dừng một giờ rồi hoạt động lại, “chạy bù” là một quyết định nghiệp vụ, không chỉ là tùy chọn hạ tầng.
+When a scheduler stops for an hour and recovers, "catch-up" is a business decision, not just an infrastructure option.
 
-| Chính sách | Cách xử lý | Ví dụ có thể phù hợp |
+| Policy | Handling | Potentially suitable example |
 | --- | --- | --- |
-| Bỏ lần đã lỡ | Không chạy một lần không còn giá trị | Một số thông báo nhắc theo thời điểm |
-| Chạy bù từng nghĩa vụ | Giữ từng kỳ và xử lý các nghĩa vụ còn thiếu | Đối soát theo kỳ nếu mỗi kỳ phải có kết quả riêng |
-| Gộp và đánh giá trạng thái hiện tại | Chọn thay đổi cuối cùng còn hiệu lực | Đồng bộ giá hiện hành sau nhiều mốc cập nhật |
-| Từ chối quá muộn và chuyển xử lý | Không tự tạo tác động ngoài cửa sổ cho phép | Hành động có phê duyệt hoặc thời hạn chặt |
+| Skip missed runs | Do not run occurrences that no longer have value | Certain time-sensitive reminders |
+| Catch up per obligation | Keep each period and process missing obligations | Period reconciliation where each period needs its own result |
+| Coalesce and evaluate current state | Apply the latest still-valid change | Syncing current active price after multiple update points |
+| Reject overly late and escalate | Do not auto-create effects outside permitted window | Actions with strict approvals or tight deadlines |
 
-Ví dụ: giá A có hiệu lực lúc 09:00, giá B có hiệu lực lúc 10:00, scheduler phục hồi lúc 11:00. Nếu mục tiêu là trạng thái giá hiện hành, áp dụng B rồi lại áp dụng A do thông điệp đến ngược thứ tự là sai. Có thể cần đánh giá khoảng hiệu lực và phiên bản để chỉ áp dụng giá đang hợp lệ.
+Example: price A takes effect at 09:00, price B takes effect at 10:00, and the scheduler recovers at 11:00. If the goal is the current effective price, applying B and then applying A because messages arrive out of order is wrong. Effective intervals and versions may need to be evaluated so only the currently valid price is applied.
 
-Với tính phí theo kỳ, bỏ hết kỳ cũ để chỉ chạy kỳ gần nhất lại có thể làm mất nghĩa vụ. Chính sách phải gắn với loại hành động, không chọn chung một cách cho mọi lịch.
+For periodic billing, discarding all old periods to run only the latest one could drop obligations. Policies must bind to the action type rather than picking one strategy for all schedules.
 
-Chạy bù cần giới hạn số lượng, tải và thời gian. Tuy nhiên, giới hạn tải không được làm biến mất nghĩa vụ còn thiếu; phải còn trạng thái chờ, bằng chứng bị bỏ theo chính sách hoặc yêu cầu xử lý tiếp.
+Catch-up needs limits on count, load, and duration. However, load limits must not make missing obligations disappear; there must remain a pending state, policy-skipped evidence, or follow-up handling requests.
 
-Độ muộn tối đa phải tính từ mốc nghĩa vụ gốc. Retry, chuyển hàng đợi hay đổi worker không được đặt lại `scheduledFor` để tiếp tục hợp thức hóa một lệnh đã quá cửa sổ.
+Maximum lateness must be measured from the original obligation timestamp. Retries, re-queuing, or changing workers must not reset `scheduledFor` to keep legitimizing an out-of-window command.
 
-## 12. Định danh lần chạy và định danh nghĩa vụ nghiệp vụ
+## 12. Run identity and business obligation identity
 
-Hai tầng chống trùng giải quyết hai vấn đề khác nhau:
+Two deduplication layers solve two different problems:
 
-- **Lần chạy của lịch:** một ứng viên được sinh từ quy tắc, múi giờ, chính sách và phiên bản lịch.
-- **Nghĩa vụ nghiệp vụ:** tác động thực tế cần tạo đúng số lần theo hợp đồng.
+- **Schedule run:** a candidate generated from the rule, time zone, policy, and schedule version.
+- **Business obligation:** the actual effect that must occur the exact contracted number of times.
 
-Một bản ghi lần chạy có thể lưu:
+A run record may store:
 
 ```yaml
 scheduleId: schedule-431
@@ -318,148 +318,148 @@ operationId: price-tenant-17-2026-11-22
 state: PLANNED
 ```
 
-Trong giờ lặp, hai ứng viên có thể cùng `requestedLocalTime` nhưng khác độ lệch và instant. Nếu chính sách chọn cả hai, định danh ứng viên phải phân biệt được chúng.
+During a repeated hour, two candidates can share `requestedLocalTime` while differing in offset and instant. If policy picks both, candidate identity must distinguish them.
 
-Nhưng nếu chỉ có một khoản phí cho mỗi ngày kinh doanh, khóa chống trùng nghiệp vụ có thể dựa trên đơn vị, hợp đồng, loại khoản phí và kỳ. Hai ứng viên khác nhau vẫn không được tạo hai khoản phí cho cùng nghĩa vụ đó.
+However, if there is only one fee per business day, the business deduplication key can be based on unit, contract, fee type, and period. Two different candidates still must not create two fees for that same obligation.
 
-Không dùng riêng `scheduleVersion` hoặc `scheduledFor` làm bằng chứng rằng một tác động mới được phép. Sửa lịch từ phiên bản 4 sang 5 có thể tạo ứng viên khác nhưng vẫn thuộc cùng nghĩa vụ đã hoàn tất.
+Do not rely solely on `scheduleVersion` or `scheduledFor` as proof that a new effect is permitted. Editing a schedule from version 4 to 5 may create a different candidate that still belongs to an already-completed obligation.
 
-Cần ràng buộc duy nhất và transaction ở kho dữ liệu phù hợp. Kiểm tra “chưa có lần chạy” rồi chèn mà không có bảo vệ nguyên tử vẫn có thể tạo trùng khi nhiều scheduler cùng tính một mốc.
+Unique constraints and transactions are needed in the appropriate data store. Checking "no run yet" and then inserting without atomic protection can still produce duplicates when multiple schedulers compute the same slot.
 
-## 13. Thay đổi lịch, hủy lịch và thông điệp cũ
+## 13. Schedule changes, cancellations, and stale messages
 
-Một lịch đã đổi không làm các thông điệp đang chờ tự biến mất.
+A modified schedule does not make pending messages vanish.
 
-Giả sử người có quyền đổi giờ kích hoạt giá từ 09:00 sang 12:00. Thông điệp của phiên bản cũ đã nằm trong hàng đợi lúc 08:55. Worker chạy lúc 09:00 phải kiểm tra xem phiên bản đó còn được phép áp dụng hay không.
+Suppose an authorized user changes price activation from 09:00 to 12:00. The old version's message already entered the queue at 08:55. A worker running at 09:00 must check whether that version is still permitted to apply.
 
-Một giao thức thực thi có thể gồm:
+An execution protocol may include:
 
 ```text
-Trong transaction của nơi tạo tác động:
-  1. Khóa hoặc bảo vệ phiên bản lịch, lần chạy và đối tượng liên quan.
-  2. Lấy thời gian có thẩm quyền sau các bước chờ khóa cần thiết.
-  3. Kiểm tra lịch chưa bị hủy và phiên bản lần chạy còn hợp lệ.
-  4. Kiểm tra scheduledFor <= now và các cửa sổ hiệu lực, độ muộn.
-  5. Kiểm tra thẩm quyền hiện tại, phê duyệt và trạng thái đối tượng.
-  6. Kiểm tra hoặc chiếm khóa nghĩa vụ nghiệp vụ một cách nguyên tử.
-  7. Tạo tác động, lưu kết quả, audit và outbox trong cùng phạm vi phù hợp.
+Inside the transaction at the effect-creation point:
+  1. Lock or protect the schedule version, run, and related objects.
+  2. Obtain authoritative time after necessary lock waits.
+  3. Verify the schedule is not cancelled and the run's version is still valid.
+  4. Verify scheduledFor <= now as well as effective and lateness windows.
+  5. Verify current authority, approvals, and object state.
+  6. Atomically check or claim the business obligation lock.
+  7. Create the effect, persist results, audit, and outbox within the appropriate scope.
 ```
 
-Các luồng sửa, hủy và thực thi phải phối hợp bằng cùng cơ chế khóa hoặc phiên bản. Đọc lịch từ cache rồi cập nhật đối tượng sau đó không tự bảo đảm rằng lịch chưa bị hủy trong khoảng giữa.
+Edit, cancel, and execution flows must coordinate using the same locking or versioning mechanism. Reading a schedule from cache and updating the object afterward does not guarantee the schedule was not cancelled in between.
 
-Cần công bố cách xử lý tác vụ đang chạy. Nếu transaction thực thi đã giành quyền hợp lệ trước transaction hủy theo giao thức tuần tự hóa đã chọn, nó có thể hoàn tất trước khi hủy có hiệu lực. Không hứa hủy hồi tố một tác động đã commit.
+Publish how in-flight tasks are handled. If an execution transaction legitimately won the lock before a cancellation transaction under the chosen serialization protocol, it may finish before cancellation takes effect. Do not promise retroactive cancellation of already-committed effects.
 
-Với dịch vụ đích khác cơ sở dữ liệu, khóa nội bộ không tự khóa được tác động bên ngoài. Có thể cần phiên bản, fencing token, khóa idempotency hoặc cơ chế kiểm tra điều kiện tại phía đích. Hiệu lực hủy phải được xác định trong giao thức đó; chỉ thêm một trường phiên bản vào thông điệp là chưa đủ.
+For target services outside the database, internal locks do not automatically lock external effects. Versions, fencing tokens, idempotency keys, or target-side conditional checks may be required. Cancellation effectiveness must be defined in that protocol; simply adding a version field to a message is insufficient.
 
-Một lần chạy bị từ chối do phiên bản cũ phải có kết quả rõ như `SUPERSEDED` theo mô hình của hệ thống. Không retry vô hạn một lệnh mà điều kiện hợp lệ đã mất.
+A run rejected due to a stale version should receive an explicit outcome like `SUPERSEDED` per the system's model. Do not infinitely retry a command whose validity conditions have been lost.
 
-## 14. Nguồn thời gian, độ chính xác và thay đổi quy tắc múi giờ
+## 14. Time sources, precision, and time zone rule changes
 
-### 14.1. Dùng nguồn thời gian nhất quán cho quyết định
+### 14.1. Use consistent time sources for decisions
 
-Các máy chủ có thể lệch đồng hồ. Nếu API, scheduler và cơ sở dữ liệu mỗi nơi tự quyết định hạn theo đồng hồ riêng mà không có giới hạn rõ, tác vụ có thể được cho phép ở một nơi và bị từ chối ở nơi khác.
+Servers can experience clock skew. If the API, scheduler, and database each decide deadlines using their own clocks without clear bounds, a task could be permitted in one place and rejected in another.
 
-Cần xác định nguồn thời gian có thẩm quyền cho từng quyết định. Trong transaction nội bộ, có thể lấy thời gian từ cơ sở dữ liệu hoặc một nguồn được quy định, nhưng phải hiểu ngữ nghĩa của hàm đang dùng. Một số hàm trả thời gian bắt đầu transaction thay vì thời gian thực tại lúc gọi; sau khi chờ khóa lâu, giá trị đó có thể không phù hợp cho kiểm tra hạn mới.
+Define the authoritative time source for each decision. Inside a local transaction, time can be obtained from the database or a designated source, but the semantics of the function used must be understood. Some functions return transaction start time rather than real time at call time; after a long lock wait, that value may be unsuitable for checking fresh deadlines.
 
-Không tự cộng “vài phút dung sai” để biến một quyền hết hạn thành còn hiệu lực. Dung sai, nếu được phép, phải là một phần chính sách đã định và được đánh giá về tác động.
+Do not add "a few minutes of grace" implicitly to treat an expired permission as still valid. Grace periods, if allowed, must be an explicit part of defined policy and assessed for impact.
 
-Một lần kiểm tra trước khi commit không tự bảo đảm commit xảy ra trước hạn chót tuyệt đối. Nếu yêu cầu chặt tới thời điểm áp dụng tác động, phải thiết kế điểm quyết định và cơ chế thực thi tương ứng, đồng thời quy định cách xử lý các thao tác đang chạy.
+A pre-commit check does not guarantee the commit happens before an absolute deadline. If strictness up to the exact moment an effect applies is required, design the decision point and execution mechanism accordingly and define how in-flight operations are handled.
 
-### 14.2. Đồng hồ tường và đồng hồ đơn điệu có vai trò khác nhau
+### 14.2. Wall clocks and monotonic clocks serve different roles
 
-`Instant` phù hợp để lưu mốc lịch, hạn và bằng chứng thời gian theo hợp đồng. Đồng hồ đơn điệu phù hợp để đo khoảng chờ hoặc thời gian chạy trong một tiến trình.
+`Instant` is suitable for storing schedule points, expirations, and contracted time evidence. A monotonic clock is suitable for measuring wait intervals or elapsed run duration within a single process.
 
-Ví dụ trong Java, `System.nanoTime()` có thể dùng để đo thời lượng cục bộ, nhưng không dùng làm thời điểm lịch để lưu sang cơ sở dữ liệu hoặc so sánh giữa hai máy. Ngược lại, thay đổi đồng hồ tường có thể ảnh hưởng phép đo thời lượng nếu cứ lấy hai giá trị ngày giờ trừ nhau mà không xét ngữ nghĩa.
+For example, in Java, `System.nanoTime()` can measure local duration, but must not be used as calendar time stored in a database or compared across two machines. Conversely, wall-clock adjustments can affect duration measurements if two date-time values are subtracted blindly without considering semantics.
 
-Nếu đồng hồ tường nhảy lùi rồi đi qua cùng một mốc lần nữa, khóa chống trùng nghiệp vụ vẫn phải ngăn tác động thứ hai. Nếu đồng hồ nhảy tiến, chính sách lịch bị lỡ vẫn phải quyết định xử lý, thay vì mặc nhiên thực thi mọi việc ngay lập tức.
+If the wall clock jumps backward and passes the same point again, business deduplication keys must still block a second effect. If the clock jumps forward, the missed-run policy must decide handling rather than executing everything immediately by default.
 
-### 14.3. Quy tắc múi giờ có thể thay đổi
+### 14.3. Time zone rules can change
 
-Một lịch tương lai theo giờ địa phương phụ thuộc bộ quy tắc múi giờ đang sử dụng. Các máy chạy phiên bản dữ liệu khác nhau có thể tính khác nhau khi quy tắc liên quan đã được cập nhật.
+A future local-time schedule depends on the time zone rule dataset in use. Machines running different data versions can compute different results when relevant rules have been updated.
 
-Cần xác định ý định:
+Clarify the intent:
 
-- **Giữ instant đã chốt:** phù hợp khi các bên đã thống nhất một thời điểm tuyệt đối và thay đổi cần quy trình riêng.
-- **Giữ giờ địa phương:** các lần chạy tương lai có thể phải được tính lại khi quy tắc thay đổi, theo chính sách đã được phê duyệt.
+- **Keep fixed instants:** suitable when parties agreed on an absolute instant and changes require a separate workflow.
+- **Keep local time:** future runs may need recomputation when rules change, per approved policy.
 
-Nên lưu đủ bằng chứng để giải thích cách tính: ngày giờ địa phương được yêu cầu, tên vùng, độ lệch đã chọn, instant kết quả và thông tin phiên bản quy tắc nếu nền tảng cung cấp.
+Store enough evidence to explain the calculation: requested local date-time, zone name, chosen offset, resulting instant, and rule version information if the platform provides it.
 
-Khi tính lại các lần chưa chạy, phải xử lý phiên bản lịch và thông điệp cũ để không tạo hai tác động. Những lần đã thực hiện phải giữ nguyên lịch sử; không viết lại instant cũ theo bộ quy tắc mới rồi làm mất bằng chứng ban đầu.
+When recomputing unexecuted runs, handle schedule versions and old messages so two effects are not created. Already-executed runs must preserve history; do not rewrite past instants under new rules and lose original evidence.
 
-## 15. Quyền sửa thời gian cũng là quyền thay đổi tác động
+## 15. Permission to edit time is also permission to alter effects
 
-Một người không được phép sửa số tiền vẫn có thể gây thiệt hại nếu được tự ý đổi thời điểm áp dụng giá hoặc lịch thu tiền.
+Someone not permitted to edit monetary amounts can still cause harm if allowed to arbitrarily shift when prices take effect or when billing runs.
 
-Cần kiểm soát theo đối tượng đối với:
+Object-level controls are needed for:
 
-- Tạo, sửa và hủy lịch của từng đơn vị.
-- Đổi múi giờ, ngày hiệu lực, chính sách giờ lặp và lịch bị lỡ.
-- Cho phép chạy sớm, chạy bù hoặc thực hiện hồi tố.
-- Thay đổi lịch của một đối tượng đã được phê duyệt.
-- Phát lại thông điệp hoặc kích hoạt chạy thủ công.
+- Creating, editing, and cancelling schedules for each unit.
+- Changing time zone, effective date, repeated-hour policy, and missed-run policy.
+- Permitting early runs, catch-up, or backdated execution.
+- Changing the schedule of an already-approved object.
+- Replaying messages or triggering manual runs.
 
-Đổi một trong các trường đó có thể làm thay đổi tác động, nên phê duyệt phải gắn với nội dung và phiên bản cụ thể. Không giữ phê duyệt cũ khi người gọi đã dời thời điểm sang một cửa sổ mà họ không có quyền sử dụng.
+Changing any of those fields can alter effects, so approval must bind to specific content and versions. Do not retain an old approval when the caller shifted the time into a window they are not authorized to use.
 
-API không được tin một trường như `force=true`, `timezoneOverride` hay `clientNow` để bỏ điều kiện. Nếu có quyền chạy khẩn cấp, đó phải là hành động riêng có phạm vi, lý do và kiểm toán phù hợp.
+APIs must not trust fields like `force=true`, `timezoneOverride`, or `clientNow` to bypass conditions. If emergency execution permissions exist, that must be a separate action with appropriate scope, reason, and auditing.
 
-## 16. Tình huống xuyên suốt: áp dụng giá theo lịch
+## 16. Running scenario: scheduled price activation
 
-Giả sử `tenant-17` có giá A từ 09:00 và giá B từ 10:00 cùng ngày theo `Asia/Ho_Chi_Minh`.
+Suppose `tenant-17` has price A starting at 09:00 and price B starting at 10:00 on the same day in `Asia/Ho_Chi_Minh`.
 
-1. Người có quyền tạo lịch với múi giờ, khoảng hiệu lực và chính sách chạy muộn rõ ràng. Nội dung được duyệt gắn với đúng phiên bản.
-2. Scheduler chuyển các mốc địa phương thành instant và lưu thông tin giải quyết thời gian. Các bản sao scheduler không được tạo trùng cùng ứng viên theo khóa đã chọn.
-3. Hệ thống ngừng xử lý đến 11:00. Hai thông điệp đều có thể xuất hiện sau khi khôi phục.
-4. Worker lấy lại lịch và trạng thái hiện tại. Với mục tiêu duy trì giá hiện hành, nó đánh giá giá nào còn hiệu lực thay vì áp dụng tuần tự mọi thông điệp cũ.
-5. Giá B được áp dụng theo quyền, phiên bản và bất biến. Thông điệp giá A đến sau không được ghi đè B chỉ vì nó vừa được nhận.
-6. Nếu lịch B đã bị hủy trước điểm quyết định hợp lệ, worker xử lý theo phiên bản mới và chính sách hiện hành, không tin payload cũ.
-7. Một yêu cầu chạy lại không tạo tác động trùng hoặc hồi tố đơn hàng đã chốt. Giá của đơn hàng được xác định theo quy tắc của đơn, không bị sửa lịch sử tùy ý bởi tác vụ đồng bộ giá.
+1. An authorized user creates schedules with explicit time zone, effective window, and late-run policy. Approved content binds to the exact version.
+2. The scheduler converts local timestamps into instants and stores time-resolution details. Scheduler replicas must not create duplicate candidates under the chosen key.
+3. Processing halts until 11:00. Both messages may appear after recovery.
+4. The worker reloads the schedule and current state. Aiming to maintain the currently active price, it evaluates which price is still valid instead of blindly applying all old messages sequentially.
+5. Price B is applied per permissions, version, and invariants. Price A's message arriving later must not overwrite B merely because it was just received.
+6. If schedule B was cancelled before a valid decision point, the worker processes according to the new version and current policy, rather than trusting stale payloads.
+7. A re-run request does not create duplicate effects or retroactively alter finalized orders. Order prices are determined by order rules, not arbitrarily rewritten by price-sync jobs.
 
-Thiết kế này cũng có thể lưu các khoảng giá hiệu lực để đường đặt hàng tự chọn theo thời gian có thẩm quyền. Khi đó, scheduler phục vụ cập nhật dữ liệu phụ hoặc thông báo, còn quyết định giá không chỉ phụ thuộc việc một tác vụ đã chạy đúng giờ hay chưa.
+This design can also store effective price intervals so the ordering path selects prices itself based on authoritative time. In that case, the scheduler handles auxiliary data updates or notifications, and pricing decisions do not depend solely on whether a job ran on time.
 
-## 17. Kiểm thử ranh giới thời gian và đường lạm dụng
+## 17. Testing time boundaries and abuse paths
 
-Dùng đồng hồ có thể điều khiển, múi giờ cố định trong từng ca kiểm thử và nguồn quy tắc được xác định. Không chờ đến một ngày đổi giờ thực tế mới kiểm tra.
+Use controllable clocks, fixed time zones per test case, and defined rule sources. Do not wait for an actual clock-change day to test.
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Result to prove |
 | --- | --- |
-| Cùng lịch chạy trên máy có múi giờ hệ điều hành khác nhau | Kết quả theo múi giờ lịch, không theo máy chủ |
-| Đầu vào thiếu vùng cho một giờ địa phương cần vùng | Bị từ chối hoặc yêu cầu bổ sung theo hợp đồng; không tự đoán |
-| Ngày giờ nằm trong gap | Xử lý đúng chính sách, có bằng chứng bỏ hoặc điều chỉnh |
-| Ngày giờ nằm trong overlap | Chọn đúng một hoặc hai instant theo chính sách |
-| Đầu vào có độ lệch không khớp vùng | Bị từ chối, không âm thầm đổi ý nghĩa |
-| Đúng bằng thời điểm bắt đầu | Được xem xét hợp lệ theo đầu mút bao gồm |
-| Đúng bằng thời điểm kết thúc | Không còn hợp lệ theo đầu mút loại trừ |
-| Hạn quyền đã đến nhưng tác vụ thu hồi chưa chạy | Đường truy cập vẫn từ chối theo hạn |
-| Tác vụ chạy sớm do tín hiệu hàng đợi | Không tạo tác động trước `scheduledFor` hoặc cửa sổ nghiệp vụ |
-| Tác vụ chạy muộn sau khi phê duyệt hết hạn | Kiểm tra lại và từ chối hoặc chuyển xử lý đúng chính sách |
-| Hai lần giờ lặp cùng thuộc một nghĩa vụ phí | Không tạo hai khoản phí |
-| Đổi lịch tạo ứng viên mới cho nghĩa vụ đã xong | Không tạo lại tác động chỉ vì khác phiên bản hoặc instant |
-| Thông điệp cũ đến sau khi hủy lịch | Không vượt qua kiểm tra phiên bản và trạng thái |
-| Hai thay đổi giá đến ngược thứ tự | Giá cũ không ghi đè giá mới đang có hiệu lực |
-| Chạy bù sau thời gian ngừng dài | Giữ đúng kỳ, giới hạn tải và dấu vết nghĩa vụ chưa xử lý |
-| Đồng hồ nhảy lùi rồi đi qua cùng mốc | Không lặp tác động nghiệp vụ |
-| Đồng hồ nhảy tiến qua nhiều mốc | Áp dụng chính sách lịch bị lỡ, không tự bỏ hoặc chạy tất cả |
-| Người thuộc đơn vị khác sửa múi giờ hoặc giờ chạy | Bị chặn theo quyền đối tượng |
-| Sửa thời gian sau phê duyệt | Không dùng phê duyệt cũ cho nội dung đã thay đổi |
-| Cập nhật quy tắc múi giờ cho lịch tương lai | Tính lại hoặc giữ instant theo chính sách, không tạo trùng |
+| Same schedule run on machines with different OS time zones | Result follows the schedule's time zone, not the server's |
+| Input missing zone for a local time requiring one | Rejected or prompts per contract; never guessed |
+| Date-time falls inside a gap | Handled per policy, with evidence of skip or adjustment |
+| Date-time falls inside an overlap | Picks one or two instants accurately per policy |
+| Input offset mismatches the zone | Rejected; does not silently alter meaning |
+| Exactly equal to start time | Considered valid per inclusive endpoint |
+| Exactly equal to end time | No longer valid per exclusive endpoint |
+| Permission expired but revocation job has not run | Access path still denies based on expiration |
+| Task runs early due to queue signal | Does not create effects before `scheduledFor` or business window |
+| Task runs late after approval expired | Re-checks and rejects or routes per policy |
+| Two repeated-hour runs belong to one fee obligation | Does not create two fees |
+| Schedule edit produces a new candidate for a completed obligation | Does not recreate effect merely due to different version or instant |
+| Stale message arrives after schedule cancellation | Does not pass version and state checks |
+| Two price changes arrive out of order | Old price does not overwrite currently effective newer price |
+| Catch-up after long downtime | Preserves periods, load limits, and unresolved obligation trail |
+| Wall clock jumps backward and crosses the same point | No repeated business effect |
+| Wall clock jumps forward across multiple points | Applies missed-run policy; does not silently skip or run all |
+| User in another unit edits time zone or run time | Blocked by object-level permissions |
+| Edit timing after approval | Old approval is not reused for modified content |
+| Time zone rule update for future schedules | Recomputes or preserves instants per policy without duplicates |
 
-Với kiểm thử đồng thời, kiểm soát thứ tự sửa lịch, lấy khóa, kiểm tra thời gian, tạo tác động và commit. Chỉ kiểm tra chuỗi instant được tính ra chưa đủ; cần kiểm tra cả điều kiện nghiệp vụ cuối cùng và số tác động thực tế.
+For concurrency tests, control the ordering of schedule edits, lock acquisition, time checks, effect creation, and commits. Testing only the computed list of instants is insufficient; verify final business conditions and actual effect counts too.
 
-Với cron, dùng các ca chứng minh ngữ nghĩa của đúng parser đang triển khai, đặc biệt ở các tổ hợp ngày trong tuần, ngày trong tháng và múi giờ. Khi đổi thư viện hoặc cấu hình parser, phải đánh giá lại các lịch chịu ảnh hưởng.
+For cron, use test cases proving the semantics of the exact deployed parser, especially combinations of day-of-week, day-of-month, and time zones. When upgrading libraries or changing parser configuration, re-evaluate affected schedules.
 
-## 18. Những quyết định phải rõ trong thiết kế
+## 18. Decisions that must be explicit in the design
 
-Một hợp đồng lịch đủ cụ thể cần trả lời được:
+A sufficiently concrete schedule contract must answer:
 
-1. Đây là lịch theo giờ địa phương hay theo khoảng thời gian, và mốc gốc là gì?
-2. Múi giờ thuộc đơn vị nào, ai được chọn và thay đổi nó?
-3. Giờ không tồn tại, giờ lặp và ranh giới ngày được xử lý ra sao?
-4. Mỗi lần chạy thuộc kỳ nghiệp vụ nào và khóa nghĩa vụ chống trùng là gì?
-5. Các đầu mút hiệu lực có bao gồm hay loại trừ, theo độ chính xác nào?
-6. Nếu chạy sớm, chạy muộn hoặc lỡ nhiều lần, hành động nào còn được phép?
-7. Đường tạo tác động kiểm tra lại thời gian, quyền và trạng thái ở đâu?
-8. Sửa hoặc hủy lịch ảnh hưởng thế nào đến thông điệp cũ và tác vụ đang chạy?
-9. Khi quy tắc múi giờ thay đổi, lịch giữ instant hay giữ giờ địa phương?
-10. Bằng chứng nào giúp giải thích vì sao một tác động đã xảy ra tại thời điểm đó?
+1. Is this a local-time schedule or an interval-based schedule, and what is the anchor?
+2. Which unit does the time zone belong to, and who can select and change it?
+3. How are non-existent hours, repeated hours, and day boundaries handled?
+4. Which business period does each run belong to, and what is the deduplication obligation key?
+5. Are effective endpoints inclusive or exclusive, and at what precision?
+6. If running early, running late, or missing multiple runs, what actions remain permitted?
+7. Where does the effect-creation path re-verify time, permissions, and state?
+8. How do editing or cancelling a schedule affect pending messages and running tasks?
+9. When time zone rules change, does the schedule preserve instants or preserve local time?
+10. What evidence explains why an effect occurred at that time?
 
-Diễn giải thời gian chính xác giúp lịch chạy giữ được ý định nghiệp vụ qua nhiều máy chủ, nhiều múi giờ và các lần xử lý muộn. Các mốc thời gian, phiên bản và khóa nghĩa vụ phải cùng tham gia vào quyết định thực thi để lịch không trở thành đường vòng vượt hạn hoặc tạo tác động trùng.
+Accurate time interpretation keeps schedules faithful to business intent across multiple servers, multiple time zones, and delayed runs. Timestamps, versions, and obligation keys must participate together in execution decisions so schedules cannot become a bypass around expirations or create duplicate effects.

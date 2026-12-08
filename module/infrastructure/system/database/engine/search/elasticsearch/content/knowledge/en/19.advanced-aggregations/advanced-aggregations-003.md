@@ -1,30 +1,30 @@
-# Pipeline aggregation: derivative, cumulative_sum và moving_fn
+# Pipeline Aggregation: derivative, cumulative_sum, and moving_fn
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương **Aggregation nâng cao** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`, metric aggregation như `sum`, `avg` và `value_count` mô tả dữ liệu trong từng tập document. Khi phân tích chuỗi thời gian, ta thường cần đi xa hơn: mức thay đổi giữa hai kỳ, tổng tích lũy đến thời điểm hiện tại, hoặc xu hướng đã được làm mượt qua một cửa sổ gần nhất.
+In the **Advanced Aggregations** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module, metric aggregations such as `sum`, `avg`, and `value_count` describe data within each document set. When analyzing time series, we often need to go further: the change between two periods, the cumulative total up to the current point, or a smoothed trend over a recent window.
 
-**Pipeline aggregation** giải quyết nhóm bài toán này bằng cách đọc kết quả của những aggregation khác và tính toán trên các bucket đã được tạo.
+**Pipeline aggregations** address this group of problems by reading the results of other aggregations and performing calculations across the buckets that have already been created.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích pipeline aggregation hoạt động trên kết quả aggregation và phân biệt nó với metric aggregation đọc trực tiếp document.
-2. Hiểu phạm vi của parent pipeline aggregation và cách đặt nó bên trong multi-bucket aggregation.
-3. Dùng `buckets_path` để tham chiếu metric hoặc pipeline input theo đúng tên aggregation.
-4. Dùng `derivative` để tính mức thay đổi giữa các bucket liên tiếp và chuẩn hóa theo đơn vị thời gian.
-5. Dùng `cumulative_sum` để tính tổng lũy kế qua các bucket.
-6. Dùng `moving_fn` cùng Painless MovingFunctions để tính trung bình trượt, max/min hoặc hàm cửa sổ phù hợp.
-7. Xử lý bucket rỗng, giá trị thiếu, `gap_policy`, `min_doc_count` và `extended_bounds`.
-8. Kết hợp pipeline aggregation với `date_histogram`, `terms` và query filter.
-9. Diễn giải đúng kết quả, kiểm tra bằng dataset đối chứng và tích hợp trong Java/Spring Data Elasticsearch.
+1. Explain that pipeline aggregations operate on aggregation results and distinguish them from metric aggregations that read documents directly.
+2. Understand the scope of parent pipeline aggregations and how to place them inside a multi-bucket aggregation.
+3. Use `buckets_path` to reference input metrics or pipelines by their exact aggregation names.
+4. Use `derivative` to calculate the change between consecutive buckets and normalize by a time unit.
+5. Use `cumulative_sum` to compute a running total across buckets.
+6. Use `moving_fn` with Painless `MovingFunctions` to calculate moving averages, max/min, or appropriate window functions.
+7. Handle empty buckets, missing values, `gap_policy`, `min_doc_count`, and `extended_bounds`.
+8. Combine pipeline aggregations with `date_histogram`, `terms`, and query filters.
+9. Interpret results accurately, verify against a reference dataset, and integrate with Java/Spring Data Elasticsearch.
 
-Các ví dụ dùng Elasticsearch REST API trong Kibana Dev Tools. Pipeline aggregation được tính từ kết quả aggregation trong request; nó không ghi lại giá trị mới vào document. Cú pháp script, tham số và response cần được xác minh trên phiên bản cluster thực tế.
+The examples use the Elasticsearch REST API in Kibana Dev Tools. Pipeline aggregations are computed from the aggregation results within the request; they do not write new values back into documents. Script syntax, parameters, and responses should be verified on your actual cluster version.
 
-## 1. Pipeline aggregation giải quyết bài toán gì?
+## 1. What problem do pipeline aggregations solve?
 
-### 1.1. Metric aggregation tính trên document
+### 1.1. Metric aggregations compute over documents
 
-Giả sử index lưu đơn hàng với field `amount` và `created_at`. Ta có thể tính tổng doanh thu theo ngày bằng `sum` nằm trong `date_histogram`:
+Suppose an index stores orders with `amount` and `created_at` fields. You can calculate daily total revenue using `sum` inside `date_histogram`:
 
 ```http
 GET /orders/_search
@@ -48,60 +48,60 @@ GET /orders/_search
 }
 ```
 
-Kết quả có một bucket cho mỗi ngày và một giá trị `daily_sales`. Đây là metric aggregation: nó đọc giá trị từ các document thuộc bucket rồi tính tổng.
+The result contains one bucket per day and one `daily_sales` value. This is a metric aggregation: it reads values from the documents belonging to the bucket and computes their sum.
 
-### 1.2. Khi cần tính trên kết quả của bucket
+### 1.2. When you need to compute over bucket results
 
-Từ chuỗi doanh thu theo ngày, nghiệp vụ có thể hỏi:
+From the daily revenue series, the business might ask:
 
-- Doanh thu hôm nay tăng hay giảm bao nhiêu so với hôm qua?
-- Tổng doanh thu lũy kế từ đầu kỳ đến ngày hiện tại là bao nhiêu?
-- Trung bình doanh thu của ba ngày gần nhất là bao nhiêu?
-- Xu hướng tăng trưởng có ổn định hay chỉ là một đỉnh đột biến?
+- How much did today's revenue increase or decrease compared to yesterday?
+- What is the cumulative revenue from the start of the period up to the current day?
+- What is the average revenue over the most recent three days?
+- Is the growth trend steady or just a sudden spike?
 
-Những phép tính này cần đọc các kết quả `daily_sales` của những bucket khác nhau. Pipeline aggregation làm việc đó:
+These calculations need to read the `daily_sales` results across different buckets. Pipeline aggregations do exactly that:
 
-- `derivative` tính chênh lệch giữa bucket hiện tại và bucket trước.
-- `cumulative_sum` cộng dồn giá trị qua thứ tự bucket.
-- `moving_fn` áp dụng hàm trên một cửa sổ gồm nhiều bucket gần nhau.
+- `derivative` calculates the difference between the current bucket and the previous bucket.
+- `cumulative_sum` accumulates values across the bucket sequence.
+- `moving_fn` applies a function over a sliding window of adjacent buckets.
 
-### 1.3. Luồng tính toán
+### 1.3. Computation flow
 
 ```mermaid
 flowchart TD
-    A["Document trong index"] --> B["Query filter"]
+    A["Documents in index"] --> B["Query filter"]
     B --> C["Date histogram / Terms buckets"]
     C --> D["Metric aggregation: sum, avg, count"]
     D --> E["Pipeline aggregation"]
-    E --> F["Derivative: chênh lệch"]
-    E --> G["Cumulative sum: tổng lũy kế"]
-    E --> H["Moving function: cửa sổ trượt"]
+    E --> F["Derivative: difference"]
+    E --> G["Cumulative sum: running total"]
+    E --> H["Moving function: sliding window"]
     F --> I["Aggregation response"]
     G --> I
     H --> I
 ```
 
-Pipeline aggregation chạy sau khi các metric/bucket aggregation đầu vào đã tạo kết quả. Vì vậy, nó phụ thuộc vào cấu trúc bucket và tên metric đã khai báo.
+Pipeline aggregations run after the input metric and bucket aggregations have produced their results. Therefore, they depend on the declared bucket structure and metric names.
 
-### 1.4. Pipeline aggregation không đọc raw document lần nữa
+### 1.4. Pipeline aggregations do not re-read raw documents
 
-Một pipeline aggregation không thay thế `sum`, `avg` hay `date_histogram`. Nó nhận đầu ra của chúng.
+A pipeline aggregation does not replace `sum`, `avg`, or `date_histogram`. It consumes their output.
 
-Ví dụ:
+For example:
 
-- `sum(amount)` tính doanh thu trong một ngày.
-- `derivative(daily_sales)` lấy chuỗi doanh thu theo ngày rồi tính chênh lệch.
-- `cumulative_sum(daily_sales)` lấy chuỗi doanh thu theo ngày rồi cộng dồn.
+- `sum(amount)` computes revenue within a single day.
+- `derivative(daily_sales)` takes the daily revenue series and computes the difference.
+- `cumulative_sum(daily_sales)` takes the daily revenue series and accumulates it.
 
-Nếu không có metric/bucket input phù hợp, pipeline aggregation không có dữ liệu để tính.
+Without a suitable input metric or bucket aggregation, a pipeline aggregation has no data to compute over.
 
-## 2. Cấu trúc và phạm vi của Pipeline Aggregation
+## 2. Structure and scope of pipeline aggregations
 
-### 2.1. Parent pipeline aggregation
+### 2.1. Parent pipeline aggregations
 
-Ba aggregation trong bài là parent pipeline aggregation. Chúng được khai báo bên trong một multi-bucket aggregation, nơi mỗi bucket chứa metric nguồn và kết quả pipeline tương ứng.
+The three aggregations in this lesson are parent pipeline aggregations. They are declared inside a multi-bucket aggregation, where each bucket holds the source metric and the corresponding pipeline result.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```json
 {
@@ -140,26 +140,26 @@ Ví dụ cấu trúc:
 }
 ```
 
-`sales_by_day` tạo nhiều bucket. Trong mỗi bucket:
+`sales_by_day` creates multiple buckets. Within each bucket:
 
-- `daily_sales` tính metric đầu vào.
-- `daily_change` đọc metric đó và bucket liền trước.
-- `running_sales` cộng giá trị hiện tại với các bucket trước.
-- `moving_average` lấy một cửa sổ bucket và áp dụng hàm.
+- `daily_sales` computes the input metric.
+- `daily_change` reads that metric and the immediately preceding bucket.
+- `running_sales` adds the current value to the preceding buckets.
+- `moving_average` takes a window of buckets and applies a function.
 
-### 2.2. Khác với sibling pipeline aggregation
+### 2.2. Difference from sibling pipeline aggregations
 
-Elasticsearch có nhiều loại pipeline aggregation. Parent pipeline aggregation như derivative, cumulative sum và moving function tạo giá trị cho từng bucket của parent multi-bucket aggregation.
+Elasticsearch has several categories of pipeline aggregations. Parent pipeline aggregations such as `derivative`, `cumulative_sum`, and `moving_fn` produce a value for each bucket of their parent multi-bucket aggregation.
 
-Sibling pipeline aggregation hoạt động trên các bucket con của một aggregation anh em và thường trả một kết quả tổng hợp ở cấp sibling. Ví dụ `stats_bucket` tính thống kê trên metric của nhiều bucket.
+Sibling pipeline aggregations operate across the child buckets of a sibling aggregation and typically return a single aggregated result at the sibling level. For instance, `stats_bucket` calculates statistics across metrics of multiple buckets.
 
-Trong bài này, ta tập trung vào parent pipeline vì cần một giá trị mới gắn với từng ngày hoặc từng nhóm thời gian.
+In this lesson, we focus on parent pipelines because we want a new value attached to each day or time interval.
 
-### 2.3. Vì sao không đặt ở top-level?
+### 2.3. Why can't they be placed at the top level?
 
-`derivative`, `cumulative_sum` và `moving_fn` cần một chuỗi bucket để tính toán. Chúng phải được đặt trong aggregation cha tạo ra các bucket, chẳng hạn `date_histogram`, `histogram` hoặc `terms`.
+`derivative`, `cumulative_sum`, and `moving_fn` require a series of buckets to compute over. They must be placed inside a parent aggregation that produces buckets, such as `date_histogram`, `histogram`, or `terms`.
 
-Một request chỉ có:
+A request containing only:
 
 ```json
 {
@@ -173,13 +173,13 @@ Một request chỉ có:
 }
 ```
 
-không có multi-bucket parent phù hợp và không phải cấu trúc hợp lệ cho những parent pipeline aggregation này.
+lacks a valid multi-bucket parent and is not a valid structure for these parent pipeline aggregations.
 
-## 3. buckets_path — tham chiếu dữ liệu đầu vào
+## 3. buckets_path — referencing input data
 
-### 3.1. Trỏ tới metric cùng bucket
+### 3.1. Pointing to a metric in the same bucket
 
-`buckets_path` là đường dẫn tới aggregation mà pipeline cần đọc. Trong ví dụ:
+`buckets_path` is the path to the aggregation the pipeline needs to read. In this example:
 
 ```json
 {
@@ -198,11 +198,11 @@ không có multi-bucket parent phù hợp và không phải cấu trúc hợp l�
 }
 ```
 
-`daily_sales` là tên aggregation, không phải tên field trong mapping. Pipeline đọc kết quả của metric `daily_sales` trong từng bucket.
+`daily_sales` is the aggregation name, not the field name in the mapping. The pipeline reads the output of the `daily_sales` metric in each bucket.
 
-### 3.2. Trỏ tới metric lồng nhau
+### 3.2. Pointing to nested metrics
 
-Nếu metric nằm bên trong bucket aggregation con, có thể dùng dấu `>` để đi qua cấp aggregation:
+If a metric is inside a child bucket aggregation, use `>` to traverse aggregation levels:
 
 ```json
 {
@@ -236,11 +236,11 @@ Nếu metric nằm bên trong bucket aggregation con, có thể dùng dấu `>` 
 }
 ```
 
-Ở đây `latency_change` nằm trong `daily` nên path chỉ cần `latency_avg`. Nếu pipeline được đặt ở một cấp khác, đường dẫn phải đi qua đúng tên bucket aggregation, ví dụ `daily>latency_avg`.
+Here `latency_change` is inside `daily`, so the path only needs to be `latency_avg`. If the pipeline were placed at another level, the path would need to traverse the bucket aggregation names, such as `daily>latency_avg`.
 
-### 3.3. Multi-value metric
+### 3.3. Multi-value metrics
 
-Một số metric aggregation trả nhiều giá trị, chẳng hạn `stats` có `avg`, `min`, `max` và `sum`. Khi cần một giá trị cụ thể, thêm tên property sau dấu chấm:
+Some metric aggregations return multiple values, such as `stats` returning `avg`, `min`, `max`, and `sum`. When a specific value is needed, append the property name after a dot:
 
 ```json
 {
@@ -248,11 +248,11 @@ Một số metric aggregation trả nhiều giá trị, chẳng hạn `stats` c�
 }
 ```
 
-Đừng trỏ vào một multi-value metric mà không chọn giá trị thành phần nếu pipeline yêu cầu một numeric input đơn.
+Do not point to a multi-value metric without selecting a component value if the pipeline expects a single numeric input.
 
-### 3.4. Các path đặc biệt
+### 3.4. Special paths
 
-Một số pipeline aggregation hỗ trợ path đặc biệt như `_count` để tham chiếu số document trong bucket. Ví dụ có thể tính derivative trên số đơn hàng mỗi ngày:
+Some pipeline aggregations support special paths such as `_count` to reference the bucket's document count. For example, you can compute the derivative of the daily order count:
 
 ```json
 {
@@ -264,32 +264,32 @@ Một số pipeline aggregation hỗ trợ path đặc biệt như `_count` đ�
 }
 ```
 
-`_count` là số document trong bucket, không phải tổng field số. Nếu cần doanh thu, hãy dùng metric `sum` trên `amount`.
+`_count` is the number of documents in the bucket, not the sum of a numeric field. If you need revenue, use a `sum` metric on `amount`.
 
 ## 4. Derivative Aggregation
 
-### 4.1. Derivative là gì?
+### 4.1. What is derivative?
 
-Derivative tính chênh lệch giữa giá trị của bucket hiện tại và bucket ngay trước nó:
+`derivative` calculates the difference between the current bucket's value and the immediately preceding bucket's value:
 
 ```text
-derivative hiện tại = metric hiện tại - metric trước
+current derivative = current metric - previous metric
 ```
 
-Với doanh thu theo ngày:
+For daily revenue:
 
-| Ngày | Doanh thu | Derivative |
+| Day | Revenue | Derivative |
 |---|---:|---:|
-| Ngày 1 | 100 | null |
-| Ngày 2 | 150 | +50 |
-| Ngày 3 | 120 | -30 |
-| Ngày 4 | 180 | +60 |
+| Day 1 | 100 | null |
+| Day 2 | 150 | +50 |
+| Day 3 | 120 | -30 |
+| Day 4 | 180 | +60 |
 
-Bucket đầu tiên không có bucket trước để so sánh nên derivative thường là `null`. Giá trị dương biểu thị tăng, âm biểu thị giảm, bằng 0 biểu thị không đổi.
+The first bucket has no preceding bucket to compare against, so its derivative is typically `null`. A positive value indicates an increase, negative indicates a decrease, and 0 indicates no change.
 
-Derivative là chênh lệch tuyệt đối, không phải phần trăm tăng trưởng. Muốn tính phần trăm thay đổi cần một phép tính bổ sung, thường dùng pipeline khác hoặc script phù hợp.
+Derivative is an absolute difference, not percentage growth. Computing percentage change requires an additional calculation, usually via another pipeline or an appropriate script.
 
-### 4.2. Cú pháp cơ bản
+### 4.2. Basic syntax
 
 ```http
 GET /orders/_search
@@ -319,11 +319,11 @@ GET /orders/_search
 }
 ```
 
-`daily_change.value` trong từng bucket là chênh lệch giữa `daily_sales` của bucket đó và bucket trước.
+`daily_change.value` in each bucket is the difference between that bucket's `daily_sales` and the previous bucket's `daily_sales`.
 
-### 4.3. Chuẩn hóa theo đơn vị thời gian
+### 4.3. Normalizing by time unit
 
-Nếu bucket có khoảng thời gian cố định, có thể chỉ định `unit` để chuẩn hóa derivative theo một đơn vị thời gian:
+If buckets have a fixed time interval, you can specify `unit` to normalize the derivative to a given time unit:
 
 ```http
 GET /orders/_search
@@ -353,15 +353,15 @@ GET /orders/_search
 }
 ```
 
-Khi dùng unit, response có thể chứa cả `value` và `normalized_value`. `value` là chênh lệch metric thô giữa hai bucket; `normalized_value` là giá trị đã điều chỉnh theo đơn vị thời gian được yêu cầu.
+When `unit` is used, the response may contain both `value` and `normalized_value`. `value` is the raw metric difference between two buckets; `normalized_value` is the value adjusted to the requested time unit.
 
-Ví dụ nếu hai bucket cách nhau một ngày, chênh lệch 50 đơn vị tương ứng 50 đơn vị/ngày. Nếu khoảng cách giữa các bucket khác nhau, chuẩn hóa giúp so sánh tốc độ thay đổi theo cùng đơn vị.
+For example, if two buckets are one day apart, a difference of 50 units corresponds to 50 units/day. If spacing between buckets varies, normalization allows comparing rates of change on the same unit scale.
 
-Với chuỗi thời gian, nên chọn interval và unit có ý nghĩa. Không dùng `unit` để biến một bucket không đều thành dữ liệu có chất lượng nếu timestamp hoặc bucket boundary vốn không phản ánh đúng kỳ đo.
+For time series, choose meaningful intervals and units. Do not rely on `unit` to turn irregular buckets into clean data if timestamps or bucket boundaries do not accurately reflect the measurement period.
 
-### 4.4. Derivative trên số lượng đơn hàng
+### 4.4. Derivative on order counts
 
-Có thể dùng `_count` thay vì metric sum:
+You can use `_count` instead of a `sum` metric:
 
 ```http
 GET /orders/_search
@@ -386,49 +386,49 @@ GET /orders/_search
 }
 ```
 
-Nếu ngày hôm qua có 20 đơn và hôm nay có 27 đơn, derivative là +7 đơn. Nếu hôm nay còn 15 đơn, derivative là -5 đơn.
+If yesterday had 20 orders and today has 27 orders, the derivative is +7 orders. If today drops to 15 orders, the derivative is -5 orders.
 
-### 4.5. Derivative không phải tăng trưởng phần trăm
+### 4.5. Derivative is not percentage growth
 
-Với doanh thu từ 100 lên 150:
+When revenue goes from 100 to 150:
 
-- Derivative là +50.
-- Tăng trưởng tương đối là 50%.
+- Derivative is +50.
+- Relative growth is 50%.
 
-Với doanh thu từ 1.000 lên 1.050:
+When revenue goes from 1,000 to 1,050:
 
-- Derivative cũng là +50.
-- Tăng trưởng tương đối chỉ là 5%.
+- Derivative is also +50.
+- Relative growth is only 5%.
 
-Nếu dashboard cần tăng trưởng phần trăm, không được gắn nhãn derivative là `growth_rate`. Hãy tính tỷ lệ bằng phép toán bổ sung và xử lý trường hợp giá trị trước bằng 0.
+If a dashboard needs percentage growth, never label `derivative` as `growth_rate`. Compute the ratio with an extra operation and handle the case where the previous value is 0.
 
-### 4.6. Bucket đầu tiên và khoảng trống
+### 4.6. First bucket and gaps
 
-Bucket đầu tiên không có giá trị trước nên derivative là null. Nếu metric của một bucket ở giữa bị thiếu, hành vi phụ thuộc `gap_policy` và metric đầu vào. Phần 8 sẽ giải thích cách tạo bucket rỗng và cách xử lý giá trị thiếu.
+The first bucket has no prior value, so its derivative is `null`. If an intermediate bucket's metric is missing, behavior depends on `gap_policy` and the input metric. Section 8 explains how to generate empty buckets and handle missing values.
 
 ## 5. Cumulative Sum Aggregation
 
-### 5.1. Cumulative sum là gì?
+### 5.1. What is cumulative sum?
 
-`cumulative_sum` tính tổng lũy kế theo thứ tự bucket:
+`cumulative_sum` computes a running total across the bucket sequence:
 
 ```text
-running_total hiện tại
-    = running_total trước + metric hiện tại
+current running_total
+    = previous running_total + current metric
 ```
 
-Ví dụ:
+Example:
 
-| Ngày | Doanh thu ngày | Doanh thu lũy kế |
+| Day | Daily revenue | Cumulative revenue |
 |---|---:|---:|
-| Ngày 1 | 100 | 100 |
-| Ngày 2 | 150 | 250 |
-| Ngày 3 | 120 | 370 |
-| Ngày 4 | 180 | 550 |
+| Day 1 | 100 | 100 |
+| Day 2 | 150 | 250 |
+| Day 3 | 120 | 370 |
+| Day 4 | 180 | 550 |
 
-Metric nguồn là doanh thu trong từng bucket; cumulative sum cộng dồn qua các bucket.
+The source metric is revenue in each bucket; `cumulative_sum` accumulates it across buckets.
 
-### 5.2. Cú pháp
+### 5.2. Syntax
 
 ```http
 GET /orders/_search
@@ -458,48 +458,48 @@ GET /orders/_search
 }
 ```
 
-Mỗi bucket trả thêm `running_sales.value`. Bucket đầu tiên bắt đầu bằng metric của chính bucket đó; các bucket tiếp theo cộng thêm metric hiện tại.
+Each bucket returns `running_sales.value`. The first bucket starts with its own metric value; subsequent buckets add their current metric value.
 
-### 5.3. Thứ tự bucket quyết định ý nghĩa
+### 5.3. Bucket ordering determines meaning
 
-Cumulative sum chạy theo thứ tự bucket mà parent aggregation cung cấp. Với báo cáo thời gian, dùng `date_histogram` theo thứ tự thời gian tăng dần để giá trị lũy kế mang nghĩa từ quá khứ tới hiện tại.
+`cumulative_sum` runs in the bucket order provided by the parent aggregation. For time-based reports, use `date_histogram` in ascending chronological order so the cumulative value progresses from past to present.
 
-Nếu bucket được sắp xếp theo một metric khác, tổng lũy kế vẫn cộng theo thứ tự bucket hiện tại nhưng có thể không còn mang nghĩa thời gian. Hãy xác định rõ thứ tự trước khi diễn giải.
+If buckets are sorted by another metric, the running total still adds in the current bucket order, though it may no longer carry chronological meaning. Confirm the sort order before interpreting results.
 
-### 5.4. Cumulative sum không phải tổng toàn kỳ
+### 5.4. Cumulative sum is not a period-wide total
 
-`sum` ở cấp tổng hợp có thể trả một tổng cho toàn bộ document trong phạm vi query. `cumulative_sum` trả một chuỗi tổng lũy kế theo từng bucket.
+A top-level `sum` returns a single total across all documents in query scope. `cumulative_sum` returns a series of running totals bucket by bucket.
 
-Dùng:
-- `sum` nếu chỉ cần tổng doanh thu của cả khoảng.
-- `cumulative_sum` nếu cần đường biểu diễn tổng doanh thu tích lũy theo ngày/tháng.
-- `derivative` nếu cần chênh lệch giữa hai kỳ.
+Use:
+- `sum` if you only need total revenue for the entire period.
+- `cumulative_sum` if you need a cumulative revenue curve by day/month.
+- `derivative` if you need period-over-period differences.
 
-### 5.5. Cumulative sum với bucket không có document
+### 5.5. Cumulative sum with document-free buckets
 
-Nếu date histogram tạo bucket rỗng và metric `sum` trả 0 cho bucket đó, tổng lũy kế giữ nguyên qua ngày không có doanh thu.
+If `date_histogram` generates empty buckets and the `sum` metric returns 0 for them, the running total stays flat across days without revenue.
 
-Ví dụ: doanh thu ngày 1 là 100, ngày 2 là 0, ngày 3 là 50 thì cumulative lần lượt là 100, 100, 150.
+For example, if Day 1 revenue is 100, Day 2 is 0, and Day 3 is 50, cumulative values are 100, 100, and 150 respectively.
 
-Đây là hành vi phù hợp khi không có document nghĩa là không có giao dịch. Với metric khác như `avg`, bucket rỗng có thể không có giá trị; cần chọn `gap_policy` theo nghiệp vụ.
+This makes sense when no documents means no transactions. For other metrics like `avg`, an empty bucket may have no value; choose `gap_policy` according to business semantics.
 
 ## 6. Moving Function Aggregation
 
-### 6.1. Moving function là gì?
+### 6.1. What is moving function?
 
-Moving function áp dụng một hàm lên cửa sổ các bucket lân cận. Khi cửa sổ dịch qua chuỗi bucket, kết quả được tính lại tại từng vị trí.
+A moving function applies a function over a window of neighboring buckets. As the window slides across the bucket series, the result is recomputed at each position.
 
-Một số ứng dụng:
+Common applications:
 
-- Trung bình trượt để làm mượt biến động doanh thu.
-- Max trượt để quan sát đỉnh trong một số kỳ gần nhất.
-- Min trượt để quan sát mức thấp nhất.
-- Tổng trượt để tính tổng trong một cửa sổ.
-- Hàm tùy chỉnh để tạo chỉ báo theo nghiệp vụ.
+- Moving average to smooth revenue fluctuations.
+- Moving max to observe peaks over recent periods.
+- Moving min to observe troughs.
+- Moving sum to compute rolling totals over a window.
+- Custom functions to produce business-specific indicators.
 
-`moving_fn` dùng script Painless và có thể gọi các hàm có sẵn trong `MovingFunctions`.
+`moving_fn` uses a Painless script and can invoke built-in helpers on `MovingFunctions`.
 
-### 6.2. Cú pháp cơ bản
+### 6.2. Basic syntax
 
 ```http
 GET /orders/_search
@@ -531,35 +531,35 @@ GET /orders/_search
 }
 ```
 
-- `buckets_path`: metric cần đưa vào cửa sổ.
-- `window`: số bucket trong cửa sổ.
-- `script`: hàm Painless tính kết quả từ mảng `values`.
-- `MovingFunctions.unweightedAvg(values)`: trung bình cộng không trọng số của các giá trị trong cửa sổ.
+- `buckets_path`: metric fed into the window.
+- `window`: number of buckets in the window.
+- `script`: Painless script computing a result from the `values` array.
+- `MovingFunctions.unweightedAvg(values)`: unweighted arithmetic mean of the values in the window.
 
-Với date histogram mỗi ngày, `window: 3` biểu diễn ba bucket ngày, không phải ba giờ hoặc một khoảng thời gian tự động suy ra từ timestamp.
+With a daily `date_histogram`, `window: 3` represents three daily buckets, not three hours or a duration automatically inferred from timestamps.
 
-### 6.3. Cửa sổ trượt được căn về bucket hiện tại
+### 6.3. The sliding window is aligned to the current bucket
 
-Moving window mặc định được căn về bucket hiện tại và nhìn ngược về các bucket trước. Với `window: 3`, kết quả ở ngày hiện tại sử dụng tối đa ba bucket: ngày hiện tại và hai bucket đứng trước.
+By default, the moving window is aligned to the current bucket and looks backward at preceding buckets. With `window: 3`, the result on the current day uses up to three buckets: the current day and the two preceding buckets.
 
-Ví dụ chuỗi:
+Example sequence:
 
 ```text
 100, 150, 0, 120, 180, 160, 220
 ```
 
-Khi cửa sổ đủ ba bucket:
-- Vị trí 3: (100 + 150 + 0) / 3 = 83,33.
-- Vị trí 4: (150 + 0 + 120) / 3 = 90.
-- Vị trí 5: (0 + 120 + 180) / 3 = 100.
-- Vị trí 6: (120 + 180 + 160) / 3 = 153,33.
-- Vị trí 7: (180 + 160 + 220) / 3 = 186,67.
+Once the window has a full three buckets:
+- Position 3: (100 + 150 + 0) / 3 = 83.33.
+- Position 4: (150 + 0 + 120) / 3 = 90.
+- Position 5: (0 + 120 + 180) / 3 = 100.
+- Position 6: (120 + 180 + 160) / 3 = 153.33.
+- Position 7: (180 + 160 + 220) / 3 = 186.67.
 
-Ở đầu chuỗi chưa đủ ba bucket để lấp đầy window. Hành vi cụ thể của các bucket đầu cần được kiểm tra trên phiên bản cluster đang dùng; không nên hard-code một giả định về partial window khi chưa xác minh response.
+At the start of the series, there are not yet three buckets to fill the window. Specific behavior for initial partial buckets should be verified on your cluster version; do not hard-code assumptions about partial windows without verifying the actual response.
 
-### 6.4. Những hàm MovingFunctions thường dùng
+### 6.4. Common MovingFunctions helpers
 
-Ví dụ trung bình trượt:
+Example moving average:
 
 ```json
 {
@@ -571,7 +571,7 @@ Ví dụ trung bình trượt:
 }
 ```
 
-Ví dụ giá trị lớn nhất trong cửa sổ:
+Example maximum value in the window:
 
 ```json
 {
@@ -583,7 +583,7 @@ Ví dụ giá trị lớn nhất trong cửa sổ:
 }
 ```
 
-Ví dụ tổng trong cửa sổ:
+Example sum over the window:
 
 ```json
 {
@@ -595,26 +595,26 @@ Ví dụ tổng trong cửa sổ:
 }
 ```
 
-Tên hàm và tham số có thể phụ thuộc phiên bản Elasticsearch. Kiểm tra API MovingFunctions của phiên bản mục tiêu trước khi dùng một hàm cụ thể trong production.
+Function names and parameters can depend on Elasticsearch version. Check the `MovingFunctions` API for your target version before using a specific helper in production.
 
-### 6.5. Moving average không phải cumulative average
+### 6.5. Moving average is not cumulative average
 
-Hai khái niệm dễ nhầm:
+Two easily confused concepts:
 
-- **Moving average:** chỉ dùng một cửa sổ hữu hạn gần nhất, ví dụ ba ngày.
-- **Cumulative average:** tính trung bình từ đầu chuỗi đến bucket hiện tại.
+- **Moving average:** uses only a recent finite window, such as three days.
+- **Cumulative average:** averages from the start of the series up to the current bucket.
 
-`moving_fn` với `window: 3` sẽ bỏ các bucket cũ ra khỏi cửa sổ khi thời gian tiến lên. `cumulative_sum` không bỏ giá trị cũ; nó giữ tổng tích lũy từ đầu chuỗi.
+`moving_fn` with `window: 3` drops older buckets from the window as time advances. `cumulative_sum` never drops old values; it retains the accumulated total from the beginning of the series.
 
-### 6.6. Moving function và dữ liệu có nhịp không đều
+### 6.6. Moving function and unevenly spaced data
 
-`window` đếm bucket, không đếm số mili giây. Nếu date histogram dùng `calendar_interval: 1M`, window 3 là ba bucket tháng. Nếu bucket có khoảng thời gian không đều hoặc dữ liệu thiếu bucket, cần hiểu cách tạo bucket trước khi diễn giải.
+`window` counts buckets, not milliseconds. If a `date_histogram` uses `calendar_interval: 1M`, `window: 3` spans three monthly buckets. If buckets have irregular spans or missing intervals, understand how buckets are constructed before interpreting results.
 
-Với chuỗi thời gian, hãy dùng histogram có interval phù hợp và tạo các bucket rỗng nếu nghiệp vụ yêu cầu một chuỗi liên tục.
+For time series, choose an appropriate histogram interval and generate empty buckets when business logic requires a continuous series.
 
-## 7. Kết hợp ba Pipeline Aggregation trong cùng request
+## 7. Combining all three pipeline aggregations in one request
 
-### 7.1. Ví dụ hoàn chỉnh theo ngày
+### 7.1. Complete daily example
 
 ```http
 GET /orders/_search
@@ -665,19 +665,19 @@ GET /orders/_search
 }
 ```
 
-Request này:
-1. Chỉ xét đơn hàng paid.
-2. Nhóm doanh thu theo ngày.
-3. Tính doanh thu mỗi ngày.
-4. Tính mức thay đổi so với ngày trước.
-5. Tính tổng doanh thu lũy kế.
-6. Tính trung bình trượt trên tối đa bảy bucket gần nhất.
+This request:
+1. Considers only `paid` orders.
+2. Groups revenue by day.
+3. Computes revenue for each day.
+4. Computes day-over-day change.
+5. Computes cumulative revenue.
+6. Computes a moving average over up to seven recent buckets.
 
-`size: 0` chỉ ẩn danh sách hit trong response; nó không ngăn aggregation chạy trên tập document đã được query chọn.
+`size: 0` only hides the hits list in the response; it does not stop aggregations from running over the documents selected by the query.
 
-### 7.2. Đặt pipeline trong Terms bucket
+### 7.2. Nesting pipelines inside Terms buckets
 
-Nếu muốn tính riêng theo từng service:
+To compute separate series per service:
 
 ```http
 GET /orders/_search
@@ -727,11 +727,11 @@ GET /orders/_search
 }
 ```
 
-Mỗi service có chuỗi bucket thời gian và pipeline result riêng. Cần lưu ý terms aggregation chỉ tạo bucket cho các term được trả về theo size/order; nếu service không nằm trong bucket được chọn, nó không có kết quả trong response.
+Each service gets its own time bucket series and pipeline outputs. Note that `terms` only creates buckets for the terms returned according to `size`/`order`; if a service falls outside the selected buckets, it has no results in the response.
 
-### 7.3. Query filter giới hạn phạm vi pipeline
+### 7.3. Query filters limit pipeline scope
 
-Aggregation hoạt động trên tập document sau khi query được áp dụng. Ví dụ lọc môi trường production:
+Aggregations run on the document set after the query is applied. For example, filtering to the `prod` environment:
 
 ```json
 {
@@ -746,36 +746,36 @@ Aggregation hoạt động trên tập document sau khi query được áp dụn
 }
 ```
 
-Pipeline không tự biết đâu là production, staging hay đơn hàng hợp lệ. Hãy áp dụng filter đúng trước khi tạo bucket.
+Pipelines do not automatically know what constitutes production, staging, or valid orders. Apply the right filters before constructing buckets.
 
-### 7.4. Phân biệt query filter và pipeline output
+### 7.4. Distinguishing query filters from pipeline output
 
-- Query filter quyết định document nào tham gia aggregation.
-- Bucket aggregation chia tập document thành nhóm.
-- Metric aggregation tính số liệu trong từng nhóm.
-- Pipeline aggregation biến đổi chuỗi metric đã tính.
+- Query filters determine which documents participate in aggregations.
+- Bucket aggregations divide the documents into groups.
+- Metric aggregations calculate metrics within each group.
+- Pipeline aggregations transform the series of computed metrics.
 
-Không dùng derivative hoặc moving average như điều kiện lọc document. Chúng là phép tính trên bucket response, không phải query chạy trên từng document.
+Do not use `derivative` or moving averages as document filter conditions. They operate on bucket responses, not as per-document queries.
 
-## 8. Bucket rỗng, gap_policy và extended_bounds
+## 8. Empty buckets, gap_policy, and extended_bounds
 
-### 8.1. Vì sao bucket rỗng quan trọng?
+### 8.1. Why do empty buckets matter?
 
-Một chuỗi thời gian có thể không có document trong một ngày. Nếu date histogram chỉ tạo bucket cho ngày có dữ liệu, chuỗi trả về sẽ bỏ qua ngày đó.
+A time series may have days with no documents. If `date_histogram` only creates buckets for days with data, the returned series skips missing days.
 
-Ví dụ dữ liệu:
+Example data:
 
 ```text
-Ngày 1: 100
-Ngày 2: 150
-Ngày 4: 120
+Day 1: 100
+Day 2: 150
+Day 4: 120
 ```
 
-Nếu không tạo bucket ngày 3, derivative giữa ngày 2 và ngày 4 sẽ tính trên hai bucket liền kề trong response. Nó không tự biết rằng đã có một ngày lịch bị bỏ qua.
+Without generating a bucket for Day 3, the derivative between Day 2 and Day 4 is computed across two adjacent buckets in the response. It does not automatically realize a calendar day was skipped.
 
-Nếu cần chuỗi ngày liên tục, dùng `min_doc_count: 0` và `extended_bounds`.
+If you need a continuous daily series, use `min_doc_count: 0` and `extended_bounds`.
 
-### 8.2. Tạo bucket rỗng bằng min_doc_count và extended_bounds
+### 8.2. Generating empty buckets with min_doc_count and extended_bounds
 
 ```http
 GET /orders/_search
@@ -809,20 +809,20 @@ GET /orders/_search
 }
 ```
 
-`min_doc_count: 0` cho phép tạo bucket rỗng giữa các bucket có dữ liệu. `extended_bounds` yêu cầu mở rộng phạm vi bucket tới ngày đầu/cuối chỉ định, kể cả khi không có document ở biên.
+`min_doc_count: 0` allows creating empty buckets between populated buckets. `extended_bounds` extends the bucket range to the specified start/end dates, even if no documents exist at the boundaries.
 
-Extended bounds không phải query filter. Nó không thay đổi document nào được chọn; nó điều khiển phạm vi bucket được tạo.
+`extended_bounds` is not a query filter. It does not change which documents are matched; it controls the range of buckets generated.
 
 ### 8.3. Gap Policy
 
-Pipeline aggregation có thể gặp metric value bị thiếu trong một bucket. `gap_policy` quy định cách xử lý:
+A pipeline aggregation can encounter missing metric values in a bucket. `gap_policy` specifies how to handle them:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 |---|---|
-| `skip` | Bỏ qua giá trị thiếu khi pipeline tính toán |
-| `insert_zeros` | Thay giá trị thiếu bằng 0 |
+| `skip` | Skip missing values during pipeline computation |
+| `insert_zeros` | Replace missing values with 0 |
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -837,41 +837,41 @@ Ví dụ:
 }
 ```
 
-Nếu bucket không có giá trị average latency, `skip` không đưa giá trị thiếu đó vào hàm. Với `insert_zeros`, bucket thiếu được xem như 0, làm thay đổi trung bình hoặc derivative.
+If a bucket has no `average_latency` value, `skip` omits that missing value from the function. With `insert_zeros`, the missing bucket is treated as 0, altering the average or derivative.
 
-Chọn policy theo ý nghĩa metric:
-- Doanh thu không phát sinh trong ngày có thể được xem là 0 nếu bucket đã được tạo đúng.
-- Latency không có request thường là “không có quan sát”, không phải latency 0 ms.
-- Số đơn hàng của ngày không có document có thể là 0 nếu dataset đầy đủ.
+Choose the policy based on metric semantics:
+- Zero revenue on a day with no transactions can validly be 0 if empty buckets are generated.
+- Latency on a day with no requests usually means "no observation," not 0 ms latency.
+- Order count on a day with no documents can be 0 if the dataset is complete.
 
-### 8.4. Empty bucket khác missing metric
+### 8.4. Empty bucket vs. missing metric
 
-Đây là điểm quan trọng:
+This is an important distinction:
 
-- `min_doc_count: 0` tạo bucket thời gian rỗng.
-- Metric `sum` trên bucket rỗng thường có giá trị 0.
-- Metric `avg` trên bucket không có giá trị thường không có kết quả số.
-- `gap_policy` xử lý giá trị thiếu mà pipeline nhận được; nó không tự tạo ngày lịch bị thiếu.
+- `min_doc_count: 0` creates empty time buckets.
+- A `sum` metric on an empty bucket typically evaluates to 0.
+- An `avg` metric on a bucket with no values typically has no numeric result.
+- `gap_policy` handles missing values received by the pipeline; it does not generate missing calendar days on its own.
 
-Nếu sum của bucket rỗng đã là 0, `gap_policy: skip` không biến nó thành missing. Nó vẫn là giá trị 0 hợp lệ trong chuỗi.
+If `sum` on an empty bucket is already 0, `gap_policy: skip` does not treat it as missing. It remains a valid 0 in the series.
 
-### 8.5. Calendar interval và fixed interval
+### 8.5. Calendar interval and fixed interval
 
-`fixed_interval` dùng khoảng thời gian cố định như `1h`, `1d`. `calendar_interval` dùng đơn vị lịch như ngày/tháng và có thể chịu ảnh hưởng của lịch, múi giờ và daylight saving time.
+`fixed_interval` uses fixed durations such as `1h` or `1d`. `calendar_interval` uses calendar units such as day/month and is subject to calendar rules, time zones, and daylight saving time.
 
-Khi tính derivative theo thời gian, hãy xác định bucket thực tế và đơn vị chuẩn hóa. Khi dùng moving window, nhớ rằng window đếm số bucket, không đếm số ngày tuyệt đối nếu bucket calendar có độ dài thay đổi.
+When computing time derivatives, verify the actual bucket spacing and normalization unit. When using moving windows, remember `window` counts buckets, not absolute days if calendar buckets vary in length.
 
-## 9. Thực hành: phân tích doanh thu theo ngày
+## 9. Practice: analyzing daily revenue
 
-Bài lab dùng Kibana Dev Tools Console. Index riêng là `es-lab-pipeline-003`. Kiểm tra trước khi tạo:
+The lab uses Kibana Dev Tools Console with a dedicated index `es-lab-pipeline-003`. Check before creating:
 
 ```http
 HEAD /es-lab-pipeline-003
 ```
 
-Nếu index đã tồn tại, chọn tên khác chưa sử dụng và thay thống nhất trong tất cả request. Không xóa hoặc ghi đè index chứa dữ liệu khác.
+If the index already exists, pick a different unused name and replace it consistently in all requests. Do not delete or overwrite indices holding other data.
 
-### 9.1. Tạo mapping
+### 9.1. Create mapping
 
 ```http
 PUT /es-lab-pipeline-003
@@ -905,23 +905,23 @@ PUT /es-lab-pipeline-003
 }
 ```
 
-Field:
-- `service`: nhóm dịch vụ.
-- `environment`: môi trường.
-- `status`: trạng thái event.
-- `amount`: doanh thu/giá trị giao dịch.
-- `latency_ms`: độ trễ để minh họa metric average có bucket thiếu.
-- `@timestamp`: thời điểm giao dịch.
+Fields:
+- `service`: service group.
+- `environment`: environment.
+- `status`: event status.
+- `amount`: revenue / transaction value.
+- `latency_ms`: latency to illustrate an average metric with missing buckets.
+- `@timestamp`: transaction timestamp.
 
-Kiểm tra mapping:
+Verify mapping:
 
 ```http
 GET /es-lab-pipeline-003/_mapping
 ```
 
-### 9.2. Nạp dữ liệu đối chứng
+### 9.2. Index reference data
 
-Catalog có một ngày không phát sinh giao dịch ở ngày 3. Search không có giao dịch ở ngày 4. Một ngày có thể có nhiều giao dịch, nên metric sum phải cộng tất cả document trong ngày.
+`catalog` has no transactions on day 3. `search` has no transactions on day 4. A single day can have multiple transactions, so `sum` must sum all documents in that day.
 
 ```http
 POST /es-lab-pipeline-003/_bulk
@@ -954,18 +954,18 @@ POST /es-lab-pipeline-003/_bulk
 
 ```
 
-Bulk API nhận NDJSON: mỗi dòng action đi kèm một dòng document và payload kết thúc bằng newline. Kiểm tra `errors: false` cùng từng `items[].index`; HTTP 200 không bảo đảm tất cả item đều thành công.
+The Bulk API accepts NDJSON: each action line is paired with a document line and the payload ends with a trailing newline. Verify `errors: false` along with each `items[].index`; HTTP 200 does not guarantee all items succeeded.
 
-Refresh và đếm:
+Refresh and count:
 
 ```http
 POST /es-lab-pipeline-003/_refresh
 GET /es-lab-pipeline-003/_count
 ```
 
-Kỳ vọng `count: 13`. Trong đó catalog có 7 document, search có 6 document. Nếu count khác 13, xử lý lỗi ingest trước khi chạy pipeline query.
+Expected `count: 13`, with 7 documents for `catalog` and 6 documents for `search`. If count differs from 13, resolve ingest errors before running pipeline queries.
 
-### 9.3. T01 — Derivative, cumulative sum và moving average cho catalog
+### 9.3. T01 — Derivative, cumulative sum, and moving average for catalog
 
 ```http
 POST /es-lab-pipeline-003/_search
@@ -1025,9 +1025,9 @@ POST /es-lab-pipeline-003/_search
 }
 ```
 
-Expected daily sales, derivative và cumulative sum:
+Expected daily sales, derivative, and cumulative sum:
 
-| Ngày | Daily sales | Derivative | Cumulative sum |
+| Day | Daily sales | Derivative | Cumulative sum |
 |---|---:|---:|---:|
 | 2026-11-01 | 100 | null | 100 |
 | 2026-11-02 | 150 | +50 | 250 |
@@ -1037,21 +1037,21 @@ Expected daily sales, derivative và cumulative sum:
 | 2026-11-06 | 160 | -20 | 710 |
 | 2026-11-07 | 220 | +60 | 930 |
 
-Ngày 3 không có document. Nhờ `min_doc_count: 0`, bucket ngày 3 vẫn xuất hiện; `sum` của bucket rỗng là 0. Derivative ngày 3 vì thế là 0 - 150 = -150; ngày 4 là 120 - 0 = +120.
+Day 3 has no documents. Thanks to `min_doc_count: 0`, the Day 3 bucket still appears; `sum` on the empty bucket is 0. Consequently, Day 3's derivative is 0 - 150 = -150; Day 4 is 120 - 0 = +120.
 
-Moving average ba bucket khi cửa sổ đã đủ:
+Three-bucket moving average once the window is full:
 
-| Ngày kết thúc cửa sổ | Ba giá trị | Moving average |
+| Window end date | Three values | Moving average |
 |---|---|---:|
-| 2026-11-03 | 100, 150, 0 | 83,33 |
+| 2026-11-03 | 100, 150, 0 | 83.33 |
 | 2026-11-04 | 150, 0, 120 | 90 |
 | 2026-11-05 | 0, 120, 180 | 100 |
-| 2026-11-06 | 120, 180, 160 | 153,33 |
-| 2026-11-07 | 180, 160, 220 | 186,67 |
+| 2026-11-06 | 120, 180, 160 | 153.33 |
+| 2026-11-07 | 180, 160, 220 | 186.67 |
 
-Các giá trị đầu chuỗi có thể được tính với số bucket sẵn có nhỏ hơn window; tập trung kiểm tra những cửa sổ đủ ba bucket để đối chiếu công thức rõ ràng.
+Early positions in the series may be computed using fewer buckets than the window size; focus verification on full three-bucket windows to check the formula clearly.
 
-### 9.4. T02 — Pipeline riêng cho search service
+### 9.4. T02 — Separate pipeline for search service
 
 ```http
 POST /es-lab-pipeline-003/_search
@@ -1102,9 +1102,9 @@ POST /es-lab-pipeline-003/_search
 }
 ```
 
-Expected chuỗi metric:
+Expected metric series:
 
-| Ngày | Daily sales | Derivative | Cumulative sum |
+| Day | Daily sales | Derivative | Cumulative sum |
 |---|---:|---:|---:|
 | 2026-11-01 | 80 | null | 80 |
 | 2026-11-02 | 90 | +10 | 170 |
@@ -1114,19 +1114,19 @@ Expected chuỗi metric:
 | 2026-11-06 | 150 | +20 | 560 |
 | 2026-11-07 | 140 | -10 | 700 |
 
-Ngày 4 là bucket rỗng được tạo bởi histogram. Moving average ba bucket khi đủ cửa sổ:
+Day 4 is an empty bucket generated by the histogram. Three-bucket moving average for full windows:
 
-| Ngày kết thúc cửa sổ | Ba giá trị | Moving average |
+| Window end date | Three values | Moving average |
 |---|---|---:|
-| 2026-11-03 | 80, 90, 110 | 93,33 |
-| 2026-11-04 | 90, 110, 0 | 66,67 |
+| 2026-11-03 | 80, 90, 110 | 93.33 |
+| 2026-11-04 | 90, 110, 0 | 66.67 |
 | 2026-11-05 | 110, 0, 130 | 80 |
-| 2026-11-06 | 0, 130, 150 | 93,33 |
+| 2026-11-06 | 0, 130, 150 | 93.33 |
 | 2026-11-07 | 130, 150, 140 | 140 |
 
-### 9.5. T03 — Pipeline lồng trong Terms theo service
+### 9.5. T03 — Pipelines nested in Terms by service
 
-Request sau tính chuỗi doanh thu cho từng service trong cùng một lần search:
+The following request computes the revenue series for each service in a single search request:
 
 ```http
 POST /es-lab-pipeline-003/_search
@@ -1178,11 +1178,11 @@ POST /es-lab-pipeline-003/_search
 }
 ```
 
-Kỳ vọng có hai bucket service: `catalog` và `search`. Mỗi bucket có bảy bucket ngày và pipeline output riêng. Doanh thu lũy kế cuối kỳ lần lượt là 930 và 700.
+Expect two service buckets: `catalog` and `search`. Each bucket has seven daily buckets and independent pipeline outputs. End-of-period cumulative revenues are 930 and 700, respectively.
 
-### 9.6. T04 — Moving function trên average latency và gap policy
+### 9.6. T04 — Moving function on average latency and gap policy
 
-Doanh thu ngày không có giao dịch có thể mang nghĩa 0. Latency ngày không có request lại không nên được hiểu là 0 ms. Với metric `avg`, ngày không có document có thể không có giá trị số để moving function xử lý.
+Zero revenue on a day with no transactions can validly mean 0. Latency on a day with no requests should not be interpreted as 0 ms. With the `avg` metric, a day with no documents may have no numeric value for `moving_fn` to process.
 
 ```http
 POST /es-lab-pipeline-003/_search
@@ -1232,13 +1232,13 @@ POST /es-lab-pipeline-003/_search
 }
 ```
 
-So sánh hai kết quả ở ngày 4:
-- `skip` bỏ qua giá trị average latency thiếu khi tính cửa sổ.
-- `insert_zeros` xem giá trị thiếu là 0 và làm trung bình thấp đi.
+Compare both results on Day 4:
+- `skip` ignores the missing `average_latency` value when computing the window.
+- `insert_zeros` treats the missing value as 0 and pulls the average down.
 
-Với ngày không có request, `skip` thường phản ánh đúng nghĩa “không có quan sát”. Không dùng `insert_zeros` nếu 0 ms không phải một phép đo hợp lệ trong nghiệp vụ.
+For days without requests, `skip` accurately reflects "no observation." Do not use `insert_zeros` if 0 ms is not a valid measurement in your domain.
 
-### 9.7. T05 — Derivative chuẩn hóa theo ngày
+### 9.7. T05 — Derivative normalized per day
 
 ```http
 POST /es-lab-pipeline-003/_search
@@ -1278,11 +1278,11 @@ POST /es-lab-pipeline-003/_search
 }
 ```
 
-Với interval 1 ngày, normalized derivative theo ngày có cùng độ lớn số học với chênh lệch bucket trong fixture. Kiểm tra response của từng bucket để phân biệt `value` và `normalized_value` nếu unit được áp dụng.
+With a 1-day interval, the daily normalized derivative has the same numerical magnitude as the bucket difference in this fixture. Inspect each bucket's response to distinguish `value` from `normalized_value` when `unit` is specified.
 
-### 9.8. T06 — Pipeline trên document count
+### 9.8. T06 — Pipelines on document counts
 
-Có thể tính số document thay đổi theo ngày:
+You can track daily changes in document counts:
 
 ```http
 POST /es-lab-pipeline-003/_search
@@ -1321,210 +1321,209 @@ POST /es-lab-pipeline-003/_search
 }
 ```
 
-Với catalog, số đơn theo ngày là 1, 2, 0, 1, 1, 1, 1. Số lượng đơn lũy kế cuối ngày 7 là 7. Derivative là null, +1, -2, +1, 0, 0, 0.
+For `catalog`, daily order counts are 1, 2, 0, 1, 1, 1, 1. Running total at the end of Day 7 is 7. Derivatives are null, +1, -2, +1, 0, 0, 0.
 
-### 9.9. Bảng kiểm tra kết quả
+### 9.9. Verification summary table
 
-| Test | Mục tiêu | Kết quả cần xác nhận |
+| Test | Objective | Result to verify |
 |---|---|---|
-| T01 | Catalog sales pipeline | Daily sales, derivative, cumulative và moving average khớp bảng |
-| T02 | Search sales pipeline | Ngày 4 có bucket 0; cumulative cuối kỳ 700 |
-| T03 | Terms + date histogram | Hai service, mỗi service bảy bucket ngày |
-| T04 | Gap policy với avg latency | Skip và insert_zeros cho kết quả khác ở ngày thiếu |
-| T05 | Derivative unit | Response có chênh lệch và giá trị chuẩn hóa theo ngày |
-| T06 | Pipeline trên _count | Catalog có 7 document; running count cuối kỳ bằng 7 |
+| T01 | Catalog sales pipeline | Daily sales, derivative, cumulative, and moving average match the table |
+| T02 | Search sales pipeline | Day 4 has a 0 bucket; end-of-period cumulative is 700 |
+| T03 | Terms + date histogram | Two services, each with seven daily buckets |
+| T04 | Gap policy with avg latency | `skip` and `insert_zeros` yield different results on the missing day |
+| T05 | Derivative unit | Response includes difference and daily normalized value |
+| T06 | Pipelines on `_count` | `catalog` has 7 documents; final running count is 7 |
 
-Đối chiếu cả số lượng bucket, key ngày, metric đầu vào và pipeline output. Nếu chỉ nhìn một giá trị cumulative cuối cùng, có thể bỏ sót việc một bucket rỗng hoặc một ngày bị thiếu.
+Verify bucket counts, date keys, input metrics, and pipeline outputs together. Checking only the final cumulative value can hide a missing day or missing empty bucket.
 
-## 10. Diễn giải kết quả trong dashboard
+## 10. Interpreting results in dashboards
 
-### 10.1. Derivative dương và âm
+### 10.1. Positive and negative derivatives
 
-Derivative dương có nghĩa metric tăng so với bucket trước; derivative âm có nghĩa giảm. Nó không giải thích nguyên nhân.
+A positive derivative means the metric rose compared to the previous bucket; negative means it fell. It does not explain the cause.
 
-Nếu doanh thu giảm, cần kiểm tra thêm số đơn, giá trị trung bình mỗi đơn, traffic, campaign và chất lượng ingest. Không kết luận doanh nghiệp suy giảm chỉ từ derivative của một ngày.
+If revenue drops, inspect order count, average order value, traffic, campaigns, and ingest quality. Never conclude business decline from a single day's derivative alone.
 
 ### 10.2. Cumulative sum
 
-Cumulative sum phù hợp với biểu đồ tiến độ trong kỳ:
-- Doanh thu lũy kế tháng.
-- Số đơn tích lũy.
-- Số sự kiện tích lũy.
-- Tổng dung lượng đã xử lý trong một đợt.
+`cumulative_sum` fits progress-to-date charts:
+- Month-to-date cumulative revenue.
+- Cumulative order count.
+- Cumulative event count.
+- Total volume processed within a batch period.
 
-Nếu mỗi dashboard có phạm vi thời gian khác nhau, điểm bắt đầu cumulative cũng khác. Hãy ghi rõ ngày bắt đầu và filter.
+If dashboards use different time ranges, the starting point of `cumulative_sum` also differs. Clearly display the start date and active filters.
 
 ### 10.3. Moving function
 
-Moving average giúp giảm nhiễu của chuỗi nhưng có độ trễ: một thay đổi đột ngột có thể được làm mượt và xuất hiện chậm hơn trong chỉ báo. Window nhỏ phản ứng nhanh hơn nhưng nhiễu hơn; window lớn mượt hơn nhưng chậm hơn.
+Moving averages reduce noise in a series, at the cost of lag: a sudden shift gets smoothed out and appears later in the indicator. Smaller windows react faster with more noise; larger windows are smoother with more lag.
 
-Không dùng moving average làm dữ liệu gốc. Nên hiển thị cùng metric thô để người đọc thấy cả xu hướng và biến động thực.
+Do not replace raw data with moving averages. Display the raw metric alongside so viewers see both the trend and actual volatility.
 
-### 10.4. Đơn vị và độ dài bucket
+### 10.4. Units and bucket length
 
-Nếu doanh thu tính bằng VND, derivative cũng có đơn vị VND trên bucket hoặc VND/ngày khi normalize theo ngày. Moving average cũng giữ đơn vị VND.
+If revenue is in VND, its derivative is in VND per bucket, or VND/day when normalized by day. Moving average also retains VND units.
 
-Nếu metric là latency ms:
-- Derivative có đơn vị ms trên bucket hoặc ms/đơn vị thời gian.
-- Moving average giữ đơn vị ms.
+If the metric is latency in ms:
+- Derivative is in ms per bucket, or ms per time unit.
+- Moving average stays in ms.
 
-Không trộn field có đơn vị khác nhau vào cùng một pipeline chỉ vì cả hai đều là numeric.
+Never mix fields with different units in the same pipeline merely because both are numeric.
 
-## 11. Hiệu năng và vận hành
+## 11. Performance and operations
 
-### 11.1. Pipeline aggregation vẫn cần bucket input
+### 11.1. Pipeline aggregations still depend on input buckets
 
-Chi phí tổng thể phụ thuộc:
-- Số document tham gia query.
-- Số bucket tạo ra.
-- Số metric aggregation trong mỗi bucket.
-- Số pipeline aggregation.
-- Kích thước cửa sổ của moving function.
-- Số cấp bucket lồng nhau.
+Overall cost depends on:
+- Number of documents matching the query.
+- Number of buckets created.
+- Number of metric aggregations per bucket.
+- Number of pipeline aggregations.
+- Moving function window size.
+- Depth of nested bucket levels.
 
-Pipeline không làm biến mất chi phí của aggregation đầu vào. Nếu terms tạo hàng nghìn bucket và mỗi bucket có date histogram, số bucket con có thể tăng rất nhanh.
+Pipelines do not eliminate the cost of input aggregations. If `terms` creates thousands of buckets and each contains a `date_histogram`, child bucket counts can grow rapidly.
 
-### 11.2. Giới hạn bucket
+### 11.2. Bucket limits
 
-Theo dõi giới hạn `search.max_buckets` của cluster. Không tạo date histogram quá mịn trên khoảng thời gian dài nếu không cần thiết. Ví dụ bucket từng giây trong nhiều tháng có thể tạo lượng bucket lớn trước cả khi pipeline tính toán.
+Monitor the cluster's `search.max_buckets` limit. Avoid overly fine-grained `date_histogram` intervals over long time spans unless needed. For example, per-second buckets across months can trigger massive bucket counts before any pipeline runs.
 
-Hãy chọn interval phù hợp với mục tiêu dashboard và dùng filter thời gian để giới hạn dữ liệu.
+Pick intervals suited to the dashboard goal and constrain data with time filters.
 
-### 11.3. Moving window và số bucket
+### 11.3. Moving windows and bucket counts
 
-`window` lớn hơn đồng nghĩa mỗi kết quả cần xem xét nhiều giá trị hơn. Trên số bucket lớn, nhiều pipeline và nhiều nhóm, chi phí tổng hợp tăng theo quy mô. Chọn window theo mục tiêu phân tích, không tăng tùy tiện.
+A larger `window` means each step examines more values. Across many buckets, pipelines, and groups, aggregation cost scales up. Pick window sizes according to analytical needs rather than raising them arbitrarily.
 
-### 11.4. Script và MovingFunctions
+### 11.4. Scripts and MovingFunctions
 
-`moving_fn` dùng script. Các hàm MovingFunctions có sẵn giúp tránh phải tự viết thuật toán cho những phép tính phổ biến. Với script tùy chỉnh:
-- Giữ script ngắn và xác định.
-- Tránh vòng lặp không cần thiết.
-- Kiểm tra kiểu dữ liệu và giá trị thiếu.
-- Thử trên tập dữ liệu đại diện.
-- Theo dõi thời gian aggregation và giới hạn script của cluster.
+`moving_fn` uses scripts. Built-in `MovingFunctions` helpers avoid reimplementing common formulas. For custom scripts:
+- Keep scripts short and deterministic.
+- Avoid unnecessary loops.
+- Validate data types and missing values.
+- Test on representative datasets.
+- Monitor aggregation times and cluster script limits.
 
-### 11.5. Không lưu pipeline output thành field tự động
+### 11.5. Pipeline outputs are not automatically saved as fields
 
-Pipeline aggregation tạo kết quả trong response. Nó không cập nhật document hoặc tạo field mới trong mapping. Nếu cần lưu chỉ số theo kỳ để dùng cho hệ thống khác, ứng dụng có thể đọc kết quả và ghi vào một index summary riêng theo quy trình idempotent.
+Pipeline aggregations compute results in the response. They do not update documents or add fields to mappings. If periodic indicators must be stored for other systems, the application can read the results and write them into a separate summary index idempotently.
 
-Đừng nhầm output của pipeline aggregation với ingest pipeline. Ingest pipeline xử lý document khi ingest; aggregation pipeline xử lý kết quả nhóm trong lúc search.
+Do not confuse aggregation pipelines with ingest pipelines. Ingest pipelines transform documents at index time; aggregation pipelines process grouped results at search time.
 
-## 12. Lỗi thường gặp và cách chẩn đoán
+## 12. Common errors and diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Pipeline aggregation báo không tìm thấy buckets_path | Sai tên aggregation hoặc sai cấp lồng | Kiểm tra tên metric và vị trí pipeline |
-| Derivative bucket đầu là null | Không có bucket trước để tính chênh lệch | Đây là hành vi bình thường |
-| Derivative tính qua hai ngày không liên tiếp | Histogram không tạo bucket rỗng | Dùng min_doc_count 0 và extended_bounds nếu cần |
-| Cumulative sum giữ nguyên ở ngày không có doanh thu | Sum của bucket rỗng là 0 | Kiểm tra bucket key và metric nguồn |
-| Moving average giảm mạnh ở ngày không có dữ liệu | Gap được insert thành 0 hoặc metric sum trả 0 | Chọn gap policy và metric phù hợp |
-| Moving function không trả giá trị như mong đợi | Window, script, bucket order hoặc gap policy | Kiểm tra values trong cửa sổ và phiên bản |
-| Pipeline đặt ở top-level không hợp lệ | Thiếu multi-bucket parent | Đặt trong date_histogram/terms/histogram |
-| Cumulative sum không theo thời gian | Parent buckets được sắp xếp theo metric | Sắp xếp bucket theo key thời gian tăng dần |
-| Derivative có đơn vị khó hiểu | Chưa chuẩn hóa hoặc unit không khớp interval | Xác định bucket interval và unit |
-| Tổng lũy kế bị nhân đôi | Dữ liệu trùng hoặc document bị ingest lặp | Kiểm tra ID, ingest idempotency và filter |
-| Kết quả thiếu ngày đầu/cuối | Không có bucket ở biên | Dùng extended_bounds và kiểm tra time range |
-| Aggregation vượt giới hạn bucket | Quá nhiều terms/date buckets lồng nhau | Giảm cardinality, tăng interval hoặc thu hẹp phạm vi |
-| Script lỗi | Script syntax/API không tương thích phiên bản | Kiểm tra MovingFunctions/Painless của cluster |
-| Giá trị avg ở bucket rỗng là null | Không có observation để tính average | Chọn skip/insert_zeros theo semantics |
+| Pipeline complains `buckets_path` not found | Misspelled aggregation name or wrong nesting level | Verify metric name and pipeline placement |
+| First bucket derivative is `null` | No prior bucket to diff against | Expected behavior |
+| Derivative spans two non-consecutive days | Histogram did not emit empty buckets | Set `min_doc_count: 0` and `extended_bounds` if needed |
+| Cumulative sum stays flat on no-revenue days | `sum` of empty bucket is 0 | Verify bucket keys and source metric |
+| Moving average drops sharply on no-data days | Gaps filled with 0 or `sum` returned 0 | Choose appropriate `gap_policy` and metric |
+| Moving function returns unexpected values | Window, script, bucket order, or gap policy | Inspect `values` in the window and cluster version |
+| Top-level pipeline rejected as invalid | Missing multi-bucket parent | Nest inside `date_histogram`/`terms`/`histogram` |
+| Cumulative sum not chronological | Parent buckets sorted by a metric | Sort buckets by ascending time key |
+| Derivative units unclear | Unnormalized or `unit` mismatches interval | Align bucket interval and `unit` |
+| Running total doubled | Duplicate data or repeated ingestion | Check document IDs, ingest idempotency, and filters |
+| Boundary start/end dates missing | No buckets at the range edges | Use `extended_bounds` and check time range |
+| Aggregation exceeds bucket limit | Too many nested `terms`/`date_histogram` buckets | Reduce cardinality, widen interval, or narrow range |
+| Script error | Script syntax/API incompatible with version | Check `MovingFunctions`/Painless support on cluster |
+| `avg` in empty bucket is `null` | No observations to average | Choose `skip`/`insert_zeros` per semantics |
 
-### Checklist trước khi đưa pipeline aggregation vào production
+### Pre-production pipeline aggregation checklist
 
 ```text
-[ ] Có multi-bucket aggregation làm parent?
-[ ] buckets_path trỏ đúng metric và đúng cấp?
-[ ] Bucket order có phù hợp với ý nghĩa chuỗi?
-[ ] Derivative đã hiểu bucket đầu null?
-[ ] Unit có khớp interval và đơn vị metric?
-[ ] Cumulative sum bắt đầu ở đúng bucket?
-[ ] Moving window được hiểu là số bucket?
-[ ] Bucket rỗng được tạo khi cần bằng min_doc_count/extended_bounds?
-[ ] gap_policy phù hợp với ý nghĩa missing?
-[ ] Không nhầm sum rỗng bằng 0 với avg thiếu giá trị?
-[ ] Số bucket và cardinality nằm trong giới hạn?
-[ ] Script đã được kiểm tra trên phiên bản cluster?
-[ ] Dashboard hiển thị đơn vị và phạm vi thời gian?
-[ ] Kết quả đã được so sánh với dataset đối chứng?
+[ ] Is there a multi-bucket aggregation as parent?
+[ ] Does buckets_path point to the exact metric at the right level?
+[ ] Does bucket ordering match the series semantics?
+[ ] Is the null derivative on the first bucket handled properly?
+[ ] Does unit match the interval and metric units?
+[ ] Does cumulative_sum start at the right bucket?
+[ ] Is moving window understood as a count of buckets?
+[ ] Are empty buckets generated via min_doc_count/extended_bounds when needed?
+[ ] Does gap_policy match the meaning of missing values?
+[ ] Are empty sum=0 values distinguished from missing avg values?
+[ ] Are bucket counts and cardinality within limits?
+[ ] Has the script been tested on the target cluster version?
+[ ] Does the dashboard display units and time ranges?
+[ ] Have results been verified against a reference dataset?
 ```
 
-## 13. Tích hợp Java / Spring Data Elasticsearch
+## 13. Java / Spring Data Elasticsearch integration
 
-Trong ứng dụng Java, pipeline aggregation được gửi như một phần của Search request. Elasticsearch Java API Client và Spring Data Elasticsearch cung cấp các abstraction khác nhau tùy phiên bản; cấu trúc Query DSL và semantics của aggregation vẫn giống REST API.
+In Java applications, pipeline aggregations are sent as part of a Search request. Elasticsearch Java API Client and Spring Data Elasticsearch offer different abstractions depending on version; Query DSL structure and aggregation semantics remain identical to the REST API.
 
-Một quy trình triển khai:
+Typical implementation workflow:
 
-1. Xác định index mapping cho timestamp và metric numeric.
-2. Tạo query filter để giới hạn trạng thái, môi trường và khoảng thời gian.
-3. Tạo multi-bucket aggregation, thường là date histogram hoặc terms kết hợp date histogram.
-4. Khai báo metric nguồn như sum/avg/value_count.
-5. Khai báo derivative, cumulative_sum hoặc moving_fn với buckets_path trỏ đúng metric.
-6. Đọc từng bucket key và các pipeline result từ aggregation response.
-7. Chuyển giá trị null thành trạng thái “không có phép so sánh” thay vì ép về 0.
-8. Gắn đơn vị, interval và filter context vào DTO/dashboard.
-9. Viết integration test với fixture có bucket rỗng, bucket nhiều document và bucket tăng/giảm.
+1. Verify the index mapping for timestamps and numeric metrics.
+2. Build query filters constraining status, environment, and time range.
+3. Build a multi-bucket aggregation, typically `date_histogram` or `terms` wrapping `date_histogram`.
+4. Declare source metrics such as `sum`, `avg`, or `value_count`.
+5. Declare `derivative`, `cumulative_sum`, or `moving_fn` with `buckets_path` pointing to the right metric.
+6. Read each bucket key and pipeline results from the aggregation response.
+7. Map `null` values to a "no comparison available" state rather than coercing to 0.
+8. Include units, interval, and filter context in the DTO/dashboard.
+9. Write integration tests with fixtures covering empty buckets, multi-document buckets, and rising/falling metrics.
 
-Nếu dùng Spring Data Elasticsearch, có thể xây Search request bằng NativeQuery/ElasticsearchOperations hoặc Java API Client tùy phiên bản. Khi abstraction không biểu diễn được một pipeline option, dùng native aggregation phù hợp với dependency của dự án. Tránh sao chép builder API từ phiên bản khác mà chưa kiểm tra compile/runtime.
+When using Spring Data Elasticsearch, you can construct Search requests via `NativeQuery`/`ElasticsearchOperations` or the Java API Client depending on your version. When an abstraction does not expose a pipeline option, use native aggregations compatible with your project's dependencies. Avoid copying builder APIs from other versions without verifying compilation and runtime behavior.
 
-Response pipeline aggregation thường chứa giá trị metric trong từng bucket. DTO nên giữ:
-- Bucket key/key_as_string.
-- Metric nguồn.
-- Derivative value và normalized value nếu có.
+Pipeline aggregation responses expose metric values inside each bucket. DTOs should retain:
+- Bucket `key`/`key_as_string`.
+- Source metric.
+- Derivative `value` and `normalized_value` if present.
 - Cumulative value.
 - Moving function value.
-- Đơn vị và window.
-- Trạng thái missing/null.
+- Units and window size.
+- Missing/`null` state.
 
-Không chỉ trả một con số đã làm mượt nếu người dùng cần đối chiếu với metric gốc.
+Do not return only smoothed numbers if users need to cross-check against raw metrics.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-1. Pipeline aggregation đọc dữ liệu từ đâu?
-2. Parent pipeline aggregation khác sibling pipeline aggregation như thế nào?
-3. Vì sao derivative, cumulative_sum và moving_fn cần multi-bucket parent?
-4. `buckets_path` trỏ tới tên field hay tên aggregation?
-5. Dùng path nào để lấy trường avg của một stats aggregation?
-6. Derivative tính phép toán gì?
-7. Vì sao derivative của bucket đầu tiên là null?
-8. `unit` trong derivative dùng để làm gì?
-9. Derivative có phải phần trăm tăng trưởng không?
-10. Cumulative sum khác sum toàn kỳ như thế nào?
-11. Vì sao thứ tự bucket ảnh hưởng cumulative sum?
-12. `moving_fn.window` đếm số gì?
-13. Moving average khác cumulative average như thế nào?
-14. `MovingFunctions.unweightedAvg(values)` làm phép tính gì?
-15. `min_doc_count: 0` và `extended_bounds` có vai trò gì?
-16. `gap_policy: skip` khác `insert_zeros` như thế nào?
-17. Vì sao bucket rỗng có thể có sum bằng 0 nhưng avg lại thiếu giá trị?
-18. Pipeline aggregation có cập nhật document trong index không?
-19. Vì sao cần giới hạn số bucket khi lồng terms và date_histogram?
-20. Khi tích hợp Java/Spring Data Elasticsearch, cần kiểm thử những trường hợp nào?
+1. Where do pipeline aggregations read their input data from?
+2. How do parent pipeline aggregations differ from sibling pipeline aggregations?
+3. Why do `derivative`, `cumulative_sum`, and `moving_fn` require a multi-bucket parent?
+4. Does `buckets_path` point to a field name or an aggregation name?
+5. What path retrieves the `avg` field of a `stats` aggregation?
+6. What calculation does `derivative` perform?
+7. Why is the derivative of the first bucket `null`?
+8. What is `unit` used for in `derivative`?
+9. Is `derivative` a percentage growth rate?
+10. How does `cumulative_sum` differ from a period-wide `sum`?
+11. Why does bucket ordering affect `cumulative_sum`?
+12. What does `moving_fn.window` count?
+13. How does a moving average differ from a cumulative average?
+14. What calculation does `MovingFunctions.unweightedAvg(values)` perform?
+15. What roles do `min_doc_count: 0` and `extended_bounds` play?
+16. How does `gap_policy: skip` differ from `insert_zeros`?
+17. Why can an empty bucket have `sum = 0` while `avg` has no value?
+18. Do pipeline aggregations update documents in the index?
+19. Why must bucket counts be bounded when nesting `terms` and `date_histogram`?
+20. Which cases should be tested when integrating with Java/Spring Data Elasticsearch?
 
-**Đáp án định hướng:**
+**Guiding answers:**
 
-1. Từ kết quả của bucket/metric aggregation đã chạy trong cùng Search request.
-2. Parent pipeline tạo kết quả theo từng bucket của parent; sibling pipeline tổng hợp trên các bucket anh em.
-3. Vì chúng cần một chuỗi bucket để so sánh, cộng dồn hoặc lấy cửa sổ.
-4. Tên aggregation.
+1. From the results of bucket/metric aggregations executed in the same Search request.
+2. Parent pipelines produce results per bucket of their parent; sibling pipelines aggregate across sibling buckets.
+3. Because they need a sequence of buckets to diff, accumulate, or window over.
+4. Aggregation name.
 5. `stats_name.avg`.
-6. Giá trị metric hiện tại trừ giá trị metric của bucket trước.
-7. Không có bucket trước để so sánh.
-8. Chuẩn hóa chênh lệch theo đơn vị thời gian.
-9. Không; derivative là chênh lệch tuyệt đối.
-10. Sum trả một tổng; cumulative_sum trả chuỗi tổng lũy kế theo bucket.
-11. Pipeline cộng theo thứ tự bucket được cung cấp.
-12. Số bucket trong cửa sổ.
-13. Moving average chỉ dùng cửa sổ hữu hạn; cumulative average dùng toàn bộ từ đầu chuỗi.
-14. Trung bình cộng không trọng số của các giá trị trong window.
-15. Tạo bucket rỗng và mở rộng phạm vi bucket tới hai biên yêu cầu.
-16. Skip bỏ qua giá trị thiếu; insert_zeros thay giá trị thiếu bằng 0.
-17. Sum của tập rỗng thường là 0; avg không có mẫu để tính nên không có giá trị số.
-18. Không; nó chỉ tạo kết quả trong aggregation response.
-19. Vì số bucket và cấu trúc tóm tắt tăng theo cardinality và interval.
-20. Bucket đầu null, ngày thiếu, nhiều document/ngày, thứ tự bucket, gap policy, đơn vị và response null.
+6. Current metric value minus previous bucket's metric value.
+7. There is no preceding bucket to compare against.
+8. Normalizes the difference by a time unit.
+9. No; `derivative` is an absolute difference.
+10. `sum` returns one total; `cumulative_sum` returns a running-total series across buckets.
+11. The pipeline accumulates in the order buckets are provided.
+12. Number of buckets in the window.
+13. Moving average uses a finite window; cumulative average covers everything from the start of the series.
+14. Unweighted arithmetic mean of values in the window.
+15. Generate empty buckets and extend the bucket range to the requested boundaries.
+16. `skip` omits missing values; `insert_zeros` replaces missing values with 0.
+17. Sum over an empty set is typically 0; average has no samples so it has no numeric value.
+18. No; they only compute results in the aggregation response.
+19. Because bucket counts and summary structures scale with cardinality and interval granularity.
+20. Null first bucket, missing days, multiple documents per day, bucket ordering, gap policies, units, and null responses.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-**Pipeline aggregation tính toán trên kết quả của aggregation khác.** `derivative` cho biết metric thay đổi bao nhiêu giữa hai bucket; `cumulative_sum` tạo tổng lũy kế; `moving_fn` áp dụng hàm trên cửa sổ bucket gần nhất. Cả ba cần multi-bucket parent và một `buckets_path` trỏ tới metric số phù hợp.
+**Pipeline aggregations compute over the results of other aggregations.** `derivative` shows how much a metric changed between two buckets; `cumulative_sum` produces a running total; `moving_fn` applies a function over a window of recent buckets. All three require a multi-bucket parent and a `buckets_path` pointing to a suitable numeric metric.
 
-Với chuỗi thời gian, hãy tạo bucket theo interval có ý nghĩa, giữ thứ tự thời gian, quyết định rõ cách xử lý ngày không có dữ liệu và phân biệt giá trị 0 với giá trị thiếu. Kiểm tra pipeline bằng fixture có bucket rỗng, metric tăng/giảm và nhiều document trong cùng kỳ. Trong Java/Spring Data Elasticsearch, giữ cả metric gốc lẫn pipeline output trong response model để dashboard có thể giải thích được biến động thay vì chỉ hiển thị một con số đã biến đổi.
-
+For time series, build buckets with meaningful intervals, preserve chronological order, explicitly decide how to handle no-data days, and distinguish zero from missing values. Validate pipelines with fixtures containing empty buckets, rising/falling metrics, and multiple documents per period. In Java/Spring Data Elasticsearch, keep both raw metrics and pipeline outputs in response models so dashboards can explain fluctuations instead of showing only transformed numbers.

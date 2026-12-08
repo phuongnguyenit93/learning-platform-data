@@ -1,30 +1,30 @@
-# Giải quyết đường dẫn tương đối theo Project và layout trong Gradle
+# Resolving Relative Paths by Project and Layout in Gradle
 
-## 1. Vì sao cùng một đường dẫn lại trỏ tới file khác nhau?
+## 1. Why Does the Same Path Point to Different Files?
 
-Trong Gradle, chuỗi `"src/main/resources/config.yml"` hoặc `"data/input.txt"` không tự mang thông tin về vị trí tuyệt đối. Bạn phải biết **đối tượng Gradle nào giải quyết đường dẫn** và **thư mục gốc nào được sử dụng**. Điều này đặc biệt quan trọng trong multi-project build: một project con thường có thư mục riêng, khác với root project và khác với thư mục terminal đang đứng.
+In Gradle, a string like `"src/main/resources/config.yml"` or `"data/input.txt"` carries no absolute location by itself. You must know **which Gradle object resolves the path** and **which base directory is used**. This is especially important in multi-project builds: a subproject usually has its own directory, distinct from the root project and distinct from the directory where the terminal happens to be open.
 
-Các ý chính cần nắm:
+Key points to grasp:
 
-- `Project.file("relative/path")` giải quyết đường dẫn **tương đối với `projectDir` của Project hiện tại**.
-- `layout.projectDirectory.file(...)` và `.dir(...)` mô tả file/thư mục **thuộc Project hiện tại** qua API `ProjectLayout`.
-- `layout.buildDirectory.file(...)` / `.dir(...)` tạo các Provider cho **đường dẫn output theo build directory**, tránh viết cứng `build/...`.
-- `rootProject.file(...)` dùng project root làm gốc. `layout.settingsDirectory` (ở phiên bản Gradle hỗ trợ) chỉ rõ gốc settings.
-- `new File("...")` trong Groovy hoặc `File("...")` trong Kotlin/Java **không giống** `Project.file("...")`: chúng dựa vào CWD của JVM khi làm việc với đường dẫn tương đối.
-- Với output sinh bởi task khác, nên truyền **output Provider của producer** hoặc khai báo task dependency, không chỉ đoán tên file.
+- `Project.file("relative/path")` resolves paths **relative to the `projectDir` of the current Project**.
+- `layout.projectDirectory.file(...)` and `.dir(...)` describe files/directories **belonging to the current Project** via the `ProjectLayout` API.
+- `layout.buildDirectory.file(...)` / `.dir(...)` create Providers for **output paths under the build directory**, avoiding hardcoded `build/...`.
+- `rootProject.file(...)` uses the project root as its base. `layout.settingsDirectory` (in supported Gradle versions) explicitly points to the settings root.
+- `new File("...")` in Groovy or `File("...")` in Kotlin/Java is **not the same** as `Project.file("...")`: they rely on the JVM's CWD when handling relative paths.
+- For outputs produced by another task, pass the **producer's output Provider** or declare a task dependency instead of guessing the filename.
 
-Mục tiêu sau bài học: chọn đúng API cho file nguồn và output, đọc script Groovy/Kotlin DSL, giải thích lỗi file-not-found, và xây một ví dụ multi-project có thể chạy mà không phụ thuộc CWD.
+Lesson goals: choose the right API for source and output files, read Groovy/Kotlin DSL scripts, explain file-not-found errors, and build a runnable multi-project example that does not depend on CWD.
 
-## 2. Bốn “gốc đường dẫn” khác nhau trong Gradle
+## 2. Four Different “Path Roots” in Gradle
 
-| Thư mục | Cách tham chiếu | Ý nghĩa |
+| Directory | How to reference | Meaning |
 | --- | --- | --- |
-| Project hiện tại | `project.projectDir` hoặc `layout.projectDirectory` | Thư mục của `:app` khi script thuộc project `:app`. |
-| Root project | `rootProject.projectDir` hoặc `rootProject.layout.projectDirectory` | Thư mục project `:` trong build. |
-| Settings directory | `settingsDir` trong Settings; `layout.settingsDirectory` nếu Gradle version hỗ trợ | Nơi chứa script settings; thường trùng thư mục root trong build thông thường. |
-| CWD của JVM/terminal | `System.getProperty("user.dir")`, `File("relative")` dùng trực tiếp | Không được Gradle cam kết luôn là root hay projectDir. |
+| Current project | `project.projectDir` or `layout.projectDirectory` | Directory of `:app` when the script belongs to project `:app`. |
+| Root project | `rootProject.projectDir` or `rootProject.layout.projectDirectory` | Directory of project `:` in the build. |
+| Settings directory | `settingsDir` in Settings; `layout.settingsDirectory` if supported by the Gradle version | Location containing the settings script; usually matches the root directory in standard builds. |
+| JVM/terminal CWD | `System.getProperty("user.dir")`, `File("relative")` used directly | Not guaranteed by Gradle to always be root or `projectDir`. |
 
-Ví dụ:
+Example:
 
 ```text
 workspace/
@@ -42,14 +42,14 @@ workspace/
             └── input.txt
 ```
 
-Trong `settings.gradle.kts`:
+In `settings.gradle.kts`:
 
 ```kotlin
 rootProject.name = "my-build"
 include(":app", ":lib")
 ```
 
-Ở `app/build.gradle.kts`, ba lời gọi sau giải quyết tới **ba vị trí khác nhau**:
+In `app/build.gradle.kts`, the following three calls resolve to **three different locations**:
 
 ```kotlin
 val local = file("data/input.txt")                   // my-build/app/data/input.txt
@@ -57,19 +57,19 @@ val shared = rootProject.file("shared/config.txt")   // my-build/shared/config.t
 val wrong = file("shared/config.txt")                // my-build/app/shared/config.txt
 ```
 
-Cùng chuỗi `"data/input.txt"` trong `lib/build.gradle.kts` sẽ trỏ `my-build/lib/data/input.txt`. Do đó hãy xác định project path (`:`, `:app`, `:lib`) trước khi sửa đường dẫn.
+The same string `"data/input.txt"` in `lib/build.gradle.kts` resolves to `my-build/lib/data/input.txt`. Therefore, determine the project path (`:`, `:app`, `:lib`) before fixing a path.
 
-**Chú ý:** settings script là ngữ cảnh `Settings`, build script là ngữ cảnh `Project`. Không giả định một API như `project.file` có mặt và hoạt động giống hệt trong tất cả loại script.
+**Note:** a settings script runs in a `Settings` context, while a build script runs in a `Project` context. Do not assume an API like `project.file` exists and behaves identically in every script type.
 
-## 3. Project.file(): giải quyết một file theo Project
+## 3. `Project.file()`: Resolving a Single File Relative to a Project
 
-`file(Object)` của `Project` trả về một `java.io.File` đã được giải quyết. Đối số có thể là chuỗi, File, Path hoặc các dạng mà Gradle hỗ trợ. Quy tắc cốt lõi:
+`Project`'s `file(Object)` returns a resolved `java.io.File`. The argument can be a string, `File`, `Path`, or other forms supported by Gradle. Core rules:
 
-- Đường dẫn **tương đối** → theo `project.projectDir` của project sở hữu lời gọi.
-- Đường dẫn **tuyệt đối** → giữ vị trí tuyệt đối theo semantics của resolver.
-- API **không tạo file** chỉ vì bạn tham chiếu đến nó. Một `File` có thể biểu diễn path không tồn tại.
+- **Relative** path → resolved against `project.projectDir` of the project owning the call.
+- **Absolute** path → keeps its absolute location according to the resolver's semantics.
+- The API **does not create the file** just because you reference it. A `File` can represent a non-existent path.
 
-### Groovy DSL — build.gradle
+### Groovy DSL — `build.gradle`
 
 ```groovy
 def sourceFile = file('src/main/resources/app.properties')
@@ -81,7 +81,7 @@ println sourceDir.isDirectory()
 println rootConfig.absolutePath
 ```
 
-### Kotlin DSL — build.gradle.kts
+### Kotlin DSL — `build.gradle.kts`
 
 ```kotlin
 val sourceFile = file("src/main/resources/app.properties")
@@ -93,31 +93,31 @@ println(sourceDir.isDirectory)
 println(rootConfig.absolutePath)
 ```
 
-Đây là các **đoạn minh họa cách lấy path**, không phải chương trình yêu cầu những file đó phải tồn tại. `sourceDir.isDirectory()` đọc trạng thái filesystem lúc được gọi; nếu ở cấp script thì thao tác xảy ra ở giai đoạn configuration. Đừng dùng `exists()`/`isDirectory()` để tạo side effect hoặc quyết định phụ thuộc của task mà không hiểu thời điểm chạy.
+These are **snippets illustrating how to obtain paths**, not a program requiring those files to exist. `sourceDir.isDirectory()` reads the filesystem state at the moment it is called; if placed at the script top level, that happens during the configuration phase. Do not use `exists()`/`isDirectory()` to create side effects or decide task dependencies without understanding execution timing.
 
-### Vì sao new File("...") gây lỗi?
+### Why Does `new File("...")` Cause Bugs?
 
 ```groovy
-// Cách không nên dùng để định vị input của Project:
+// Discouraged way to locate a Project input:
 def unsafe = new File('src/main/resources/app.properties')
 
-// Cách dùng Gradle resolver:
+// Using the Gradle resolver:
 def safe = file('src/main/resources/app.properties')
 ```
 
 ```kotlin
-// Không nên dùng làm đường dẫn input của Project:
+// Discouraged for a Project input path:
 val unsafe = java.io.File("src/main/resources/app.properties")
 
-// Relative path được Gradle giải quyết theo projectDir:
+// Relative path resolved by Gradle against projectDir:
 val safe = file("src/main/resources/app.properties")
 ```
 
-Đối tượng `unsafe` còn là đường dẫn tương đối theo CWD khi bạn dùng API Java để đọc. CWD không phải một quy ước ổn định của Gradle build. Ngược lại, `safe` được giải quyết theo projectDir. Bạn cũng có thể truyền một `File` tương đối *vào* `Project.file(...)` để Gradle giải quyết, nhưng đừng dùng `File("...").readText()` trực tiếp với giả định CWD sẽ luôn đúng.
+The `unsafe` object remains a relative path resolved against CWD when you read it with Java APIs. CWD is not a stable convention in Gradle builds. Conversely, `safe` is resolved against `projectDir`. You can also pass a relative `File` *into* `Project.file(...)` for Gradle to resolve, but do not call `File("...").readText()` directly assuming CWD will always be right.
 
-## 4. Project.files() và FileCollection cho nhiều nguồn
+## 4. `Project.files()` and `FileCollection` for Multiple Sources
 
-Khi cần nhiều file, `files(...)` hoặc `layout.files(...)` trả về một `FileCollection`. Các đường dẫn tương đối của những API này cũng được giải quyết theo project hiện tại.
+When you need multiple files, `files(...)` or `layout.files(...)` returns a `FileCollection`. Relative paths passed to these APIs are also resolved against the current project.
 
 **Groovy:**
 
@@ -131,9 +131,9 @@ def configs = files('config/app.yml', 'config/logger.yml')
 val configs = files("config/app.yml", "config/logger.yml")
 ```
 
-FileCollection hữu ích khi cấu hình `inputs.files(configs)` hoặc truyền tập file vào task. Nó biểu diễn **tập vị trí file**, không bảo đảm chúng tồn tại.
+`FileCollection` is useful when configuring `inputs.files(configs)` or passing a file set into a task. It represents a **collection of file locations**, not a guarantee that they exist.
 
-Với mẫu đệ quy, dùng `fileTree(...)`:
+For recursive patterns, use `fileTree(...)`:
 
 **Groovy:**
 
@@ -153,20 +153,20 @@ val documentation = fileTree("docs") {
 }
 ```
 
-`docs` là thư mục trong project hiện tại. FileTree khác File đơn: nó có thể khớp nhiều file theo include/exclude. Nội dung file thực tế còn phụ thuộc filesystem tại thời điểm Gradle duyệt tập tin.
+`docs` is a directory in the current project. A `FileTree` differs from a single `File`: it can match multiple files using `include`/`exclude`. The actual matched files depend on the filesystem at the time Gradle traverses the tree.
 
-## 5. ProjectLayout: projectDirectory và buildDirectory
+## 5. `ProjectLayout`: `projectDirectory` and `buildDirectory`
 
-`layout` trong build script là `ProjectLayout`. Nó cho phép mô tả những vị trí thường gặp bằng đối tượng/Provider của Gradle, thay vì tự ghép các chuỗi path.
+`layout` in a build script is a `ProjectLayout`. It lets you describe common locations using Gradle objects and Providers instead of manually concatenating path strings.
 
 **Kotlin:**
 
 ```kotlin
-// Các đường dẫn nguồn trong thư mục project hiện tại.
+// Source paths inside the current project directory.
 val input = layout.projectDirectory.file("data/input.txt")
 val sourceFolder = layout.projectDirectory.dir("data")
 
-// Đường dẫn output theo cấu hình build directory hiện hành.
+// Output paths following the active build directory configuration.
 val report = layout.buildDirectory.file("reports/summary.txt")
 val reportFolder = layout.buildDirectory.dir("reports")
 ```
@@ -181,60 +181,60 @@ def report = layout.buildDirectory.file('reports/summary.txt')
 def reportFolder = layout.buildDirectory.dir('reports')
 ```
 
-### Kiểu trả về và điều phải nhớ
+### Return Types and What to Remember
 
-| Biểu thức | Kiểu | Ý nghĩa |
+| Expression | Type | Meaning |
 | --- | --- | --- |
-| `file("data/input.txt")` | `File` | File path đã giải quyết theo projectDir. |
-| `layout.projectDirectory` | `Directory` | Vị trí thư mục Project. |
-| `layout.projectDirectory.file("data/input.txt")` | `RegularFile` | Vị trí file thuộc project. |
-| `layout.projectDirectory.dir("data")` | `Directory` | Vị trí thư mục thuộc project. |
-| `layout.buildDirectory` | `DirectoryProperty` | Property cấu hình vị trí output build. |
-| `layout.buildDirectory.file("reports/x.txt")` | `Provider<RegularFile>` | File output dựa trên vị trí buildDirectory. |
-| `layout.buildDirectory.dir("reports")` | `Provider<Directory>` | Thư mục output dựa trên buildDirectory. |
+| `file("data/input.txt")` | `File` | File path resolved against `projectDir`. |
+| `layout.projectDirectory` | `Directory` | Project directory location. |
+| `layout.projectDirectory.file("data/input.txt")` | `RegularFile` | File location belonging to the project. |
+| `layout.projectDirectory.dir("data")` | `Directory` | Directory location belonging to the project. |
+| `layout.buildDirectory` | `DirectoryProperty` | Property configuring the build output location. |
+| `layout.buildDirectory.file("reports/x.txt")` | `Provider<RegularFile>` | Output file based on the `buildDirectory` location. |
+| `layout.buildDirectory.dir("reports")` | `Provider<Directory>` | Output directory based on the `buildDirectory` location. |
 
-Khi cần đối tượng `File`, `RegularFile.asFile` trả về file path Java; với `Provider<RegularFile>`, `provider.get().asFile` lấy giá trị tại lúc yêu cầu. Tuy nhiên, **nếu API Gradle nhận Provider thì hãy truyền Provider trực tiếp**, đừng gọi `get()` sớm chỉ để đổi thành `File`.
+When you need a `File` object, `RegularFile.asFile` returns the Java file path; with `Provider<RegularFile>`, `provider.get().asFile` retrieves the value when requested. However, **if a Gradle API accepts a Provider, pass the Provider directly** instead of calling `get()` eagerly just to convert it to a `File`.
 
-### Location không có nghĩa là file đã tồn tại
+### A Location Does Not Mean the File Already Exists
 
-`layout.projectDirectory.file("data/input.txt")` không tự tạo `data/input.txt`. Tương tự, `layout.buildDirectory.file("reports/x.txt")` không tự sinh báo cáo. Phải có file nguồn thật hoặc task producer tạo output thì việc đọc/copy mới có nội dung.
+`layout.projectDirectory.file("data/input.txt")` does not automatically create `data/input.txt`. Likewise, `layout.buildDirectory.file("reports/x.txt")` does not automatically generate a report. Either a real source file must exist or a producer task must generate the output for reading or copying to have contents.
 
-## 6. Vì sao output nên theo layout.buildDirectory?
+## 6. Why Should Outputs Follow `layout.buildDirectory`?
 
-Giả sử `:app` có build directory mặc định là `app/build`. Hai biểu thức này *có thể* cho cùng vị trí ban đầu:
+Suppose `:app` has the default build directory `app/build`. These two expressions *may* point to the same location initially:
 
 ```kotlin
 val hardcoded = file("build/reports/summary.txt")
 val managed = layout.buildDirectory.file("reports/summary.txt")
 ```
 
-Nhưng khi đổi build directory thành `app/out`, `hardcoded` vẫn trỏ `app/build/reports/summary.txt`; `managed` theo cấu hình `app/out/reports/summary.txt`.
+However, if the build directory is changed to `app/out`, `hardcoded` still points to `app/build/reports/summary.txt`, while `managed` follows the configuration to `app/out/reports/summary.txt`.
 
-Trong Kotlin DSL:
+In Kotlin DSL:
 
 ```kotlin
 layout.buildDirectory.set(layout.projectDirectory.dir("out"))
 val managed = layout.buildDirectory.file("reports/summary.txt")
 ```
 
-Trong Groovy DSL:
+In Groovy DSL:
 
 ```groovy
 layout.buildDirectory.set(layout.projectDirectory.dir('out'))
 def managed = layout.buildDirectory.file('reports/summary.txt')
 ```
 
-Cả hai dùng `DirectoryProperty.set(...)` của Gradle. Nếu task producer cũng viết vào `layout.buildDirectory.dir("reports")`, consumer dùng `managed` sẽ tìm cùng vị trí khi build directory thay đổi.
+Both use Gradle's `DirectoryProperty.set(...)`. If the producer task also writes to `layout.buildDirectory.dir("reports")`, a consumer using `managed` will find the same location when the build directory changes.
 
-**Khuyến nghị thực tế:** ưu tiên *output property của task tạo file* (ví dụ `RegularFileProperty`/`DirectoryProperty`) để xác định đường dẫn đầu ra, bởi nó có thể mang cả thông tin quan hệ producer → consumer. `layout.buildDirectory.file(...)` tự nó chỉ cho **vị trí**, không tự biết task nào sẽ ghi file đó.
+**Practical recommendation:** prefer *the output property of the file-producing task* (e.g. `RegularFileProperty`/`DirectoryProperty`) to determine output paths, because it can also carry producer → consumer relationship metadata. `layout.buildDirectory.file(...)` by itself only provides a **location**, not knowledge of which task will write that file.
 
-## 7. Ví dụ runnable đa project: root, module và output task
+## 7. Runnable Multi-Project Example: Root, Module, and Task Output
 
-Ví dụ này không cần dependency ngoài: chỉ dùng Gradle built-in `Copy` task. Chọn **một DSL** cho mỗi script: Groovy `*.gradle` hoặc Kotlin `*.gradle.kts`. Dùng Gradle Wrapper/JDK tương thích.
+This example requires no external dependencies: it uses only Gradle's built-in `Copy` task. Choose **one DSL** per script: Groovy `*.gradle` or Kotlin `*.gradle.kts`. Use a compatible Gradle Wrapper/JDK.
 
-### 7.1. Cấu trúc thư mục
+### 7.1. Directory Structure
 
-Tạo cây sau:
+Create the following tree:
 
 ```text
 path-layout-lab/
@@ -247,21 +247,21 @@ path-layout-lab/
         └── message.txt
 ```
 
-Tạo file `shared/banner.txt` ở **root**, chứa đúng dòng:
+Create `shared/banner.txt` at the **root**, containing the exact line:
 
 ```text
 Chào từ root!
 ```
 
-Tạo file `app/data/message.txt` ở **module :app**, chứa đúng dòng:
+Create `app/data/message.txt` in **module `:app`**, containing the exact line:
 
 ```text
 Xin chào từ app!
 ```
 
-Lưu UTF-8; có hoặc không có dấu xuống dòng cuối file đều được vì mã đọc dùng `trim()`.
+Save as UTF-8; with or without a trailing newline is fine because the reading code uses `trim()`.
 
-### 7.2. Groovy DSL — hai build script
+### 7.2. Groovy DSL — Two Build Scripts
 
 **`settings.gradle`:**
 
@@ -273,23 +273,23 @@ include 'app'
 **`app/build.gradle`:**
 
 ```groovy
-// Nguồn trong project :app.
+// Source inside project :app.
 def sourceFile = layout.projectDirectory.file('data/message.txt')
 
-// Nguồn trong root project, không nằm trong app.
+// Source in root project, outside app.
 def sharedFile = rootProject.layout.projectDirectory.file('shared/banner.txt')
 
-// Provider chỉ vị trí output của project :app.
+// Provider pointing to an output location in project :app.
 def copiedFile = layout.buildDirectory.file('staged/message.txt')
 
-// Task Copy sử dụng location từ ProjectLayout.
+// Copy task using locations from ProjectLayout.
 def stageMessage = tasks.register('stageMessage', Copy) {
     group = 'learning'
     from(sourceFile)
     into(layout.buildDirectory.dir('staged'))
 }
 
-// Đọc hai nguồn riêng; task này không sinh output.
+// Reads two separate sources; this task produces no output.
 tasks.register('readSources') {
     group = 'learning'
     inputs.files(sourceFile, sharedFile)
@@ -300,7 +300,7 @@ tasks.register('readSources') {
     }
 }
 
-// Đọc file sau khi producer task Copy hoàn thành.
+// Reads the file after the producer Copy task completes.
 tasks.register('showStagedMessage') {
     group = 'learning'
     dependsOn(stageMessage)
@@ -313,7 +313,7 @@ tasks.register('showStagedMessage') {
 }
 ```
 
-### 7.3. Kotlin DSL tương đương
+### 7.3. Kotlin DSL Equivalent
 
 **`settings.gradle.kts`:**
 
@@ -357,47 +357,47 @@ tasks.register("showStagedMessage") {
 }
 ```
 
-**Tại sao ví dụ đúng?**
+**Why is this example correct?**
 
-1. `sourceFile` có gốc `layout.projectDirectory` của `:app` → `path-layout-lab/app/data/message.txt`.
-2. `sharedFile` được lấy từ `rootProject.layout.projectDirectory` → `path-layout-lab/shared/banner.txt`.
-3. `copiedFile` dựa trên `layout.buildDirectory` của `:app` → mặc định `path-layout-lab/app/build/staged/message.txt`.
-4. `stageMessage` dùng `Copy.from(sourceFile)` và `into(layout.buildDirectory.dir("staged"))` nên viết đúng nơi `showStagedMessage` sẽ đọc.
-5. `showStagedMessage` khai báo `dependsOn(stageMessage)` để Gradle thực thi producer trước; khai báo `inputs.file(copiedFile)` để mô tả input. Một Provider path **không tự chứng minh** quan hệ dependency với producer.
+1. `sourceFile` is rooted at `:app`'s `layout.projectDirectory` → `path-layout-lab/app/data/message.txt`.
+2. `sharedFile` is obtained from `rootProject.layout.projectDirectory` → `path-layout-lab/shared/banner.txt`.
+3. `copiedFile` is based on `:app`'s `layout.buildDirectory` → by default `path-layout-lab/app/build/staged/message.txt`.
+4. `stageMessage` uses `Copy.from(sourceFile)` and `into(layout.buildDirectory.dir("staged"))`, so it writes to the exact location `showStagedMessage` reads.
+5. `showStagedMessage` declares `dependsOn(stageMessage)` so Gradle executes the producer first, and declares `inputs.file(copiedFile)` to describe the input. A path `Provider` **does not automatically prove** a dependency relationship with the producer.
 
-### 7.4. Chạy và đối chiếu stdout
+### 7.4. Running and Verifying Stdout
 
-Từ root `path-layout-lab`, khi có Gradle Wrapper:
+From the `path-layout-lab` root, with the Gradle Wrapper present:
 
 ```bash
 ./gradlew -q :app:readSources
 ./gradlew -q :app:showStagedMessage
 ```
 
-Trên Windows, dùng `gradlew.bat`. Nếu thư mục học tập chưa có Wrapper mà bạn đã cài Gradle, có thể chạy `gradle wrapper` tại root để tạo wrapper trước khi dùng các lệnh trên.
+On Windows, use `gradlew.bat`. If your learning directory does not yet have a Wrapper and you have Gradle installed, you can run `gradle wrapper` at the root to generate the wrapper before running the commands above.
 
-**Stdout của `:app:readSources`:**
+**Stdout of `:app:readSources`:**
 
 ```text
 local=Xin chào từ app!
 shared=Chào từ root!
 ```
 
-**Stdout của `:app:showStagedMessage`:**
+**Stdout of `:app:showStagedMessage`:**
 
 ```text
 copied=Xin chào từ app!
 ```
 
-Task `Copy` không có `println` nên với `-q` nó không tạo thêm dòng stdout của ví dụ. Nếu cache/task state khác nhau, Gradle có thể hiển thị thông tin riêng khi đổi mức log, nhưng nội dung do script in phải đúng như trên.
+The `Copy` task has no `println`, so with `-q` it produces no extra example stdout lines. If cache/task states differ, Gradle may display its own status details when you change log levels, but the content printed by the scripts must match the output above.
 
-**Thử nghiệm đổi build directory:** trong `app/build.gradle.kts` có thể thêm `layout.buildDirectory.set(layout.projectDirectory.dir("out"))` ở đầu script; với Groovy dùng dòng tương ứng từ mục 6. Chạy lại `:app:showStagedMessage`, file được copy vào `app/out/staged/message.txt` và consumer vẫn đọc được, không cần sửa path `staged/message.txt`. Sau khi quan sát, bỏ dòng thay đổi để quay về mặc định nếu muốn.
+**Experimenting with changing the build directory:** in `app/build.gradle.kts`, you can add `layout.buildDirectory.set(layout.projectDirectory.dir("out"))` at the top of the script; in Groovy, use the corresponding line from section 6. Re-run `:app:showStagedMessage`: the file is copied to `app/out/staged/message.txt` and the consumer still reads it without needing to change the `staged/message.txt` path. After observing, remove that line to return to the default if desired.
 
-## 8. Nơi chứa settings và cách chọn nguồn chung
+## 8. Settings Location and How to Reference Shared Sources
 
-Trong build tiêu chuẩn, settings file thường ở root. Nhưng **settings directory** và **root project directory** vẫn là hai khái niệm khác nhau, đặc biệt với tùy chỉnh cấu trúc và included builds.
+In standard builds, the settings file is usually at the root. Still, **settings directory** and **root project directory** are two distinct concepts, especially with customized layouts and included builds.
 
-Nếu Gradle Wrapper hỗ trợ `ProjectLayout.settingsDirectory`, bạn có thể biểu thị đường dẫn theo settings:
+If your Gradle Wrapper supports `ProjectLayout.settingsDirectory`, you can express paths relative to settings:
 
 **Kotlin:**
 
@@ -411,13 +411,13 @@ val shared = layout.settingsDirectory.file("shared/banner.txt")
 def shared = layout.settingsDirectory.file('shared/banner.txt')
 ```
 
-Như vậy bạn không cần dựa vào `"../shared/banner.txt"` của module. Tuy nhiên, đừng sao chép API từ trang tài liệu Gradle phiên bản mới mà không đối chiếu Wrapper version của build cũ. Nếu đang dùng cách qua `rootProject`, hãy đảm bảo file đó thật sự thuộc root project; với **Isolated Projects**, truy cập model của project khác có thể bị hạn chế và cần thay bằng API phù hợp.
+That way you do not need to rely on `"../shared/banner.txt"` from a module. However, do not copy APIs from recent Gradle documentation without checking your build's Wrapper version. If you go through `rootProject`, make sure the file actually belongs to the root project; with **Isolated Projects**, accessing another project's model may be restricted and need to be replaced with an appropriate API.
 
-Trường hợp nguồn do **project khác sản xuất**, ví dụ `:core` tạo JAR để `:app` dùng, không nên tự đọc `../core/build/libs/...`. Hãy khai báo `implementation(project(":core"))` hoặc API artifact/task output phù hợp; Gradle mới có đủ thông tin về variant, dependency graph và producer task.
+When a resource is produced by **another project**—for example, `:core` builds a JAR for `:app`—do not manually read `../core/build/libs/...`. Declare `implementation(project(":core"))` or the appropriate artifact/task output API so Gradle has full information about variants, the dependency graph, and producer tasks.
 
-## 9. Copy và child CopySpec: không phải chuỗi relative nào cũng cùng gốc
+## 9. `Copy` and Child `CopySpec`: Not Every Relative String Has the Same Root
 
-Một `Copy` task có `from` xác định nguồn và `into` ở cấp task xác định **root destination**:
+A `Copy` task has `from` to specify sources and a task-level `into` to specify the **root destination**:
 
 ```kotlin
 tasks.register<Copy>("copyDocs") {
@@ -427,7 +427,7 @@ tasks.register<Copy>("copyDocs") {
 }
 ```
 
-Đoạn Groovy tương đương:
+Groovy equivalent:
 
 ```groovy
 tasks.register('copyDocs', Copy) {
@@ -437,9 +437,9 @@ tasks.register('copyDocs', Copy) {
 }
 ```
 
-Cần có file thật ở `docs` thì task mới có nội dung để copy. Dùng `layout.buildDirectory` cho đích giúp output đi theo project configuration.
+Real files must exist under `docs` for the task to have contents to copy. Using `layout.buildDirectory` for the target keeps outputs aligned with the project configuration.
 
-**Nhưng** có một điểm tinh tế: `into("css")` khi nằm trong một **child CopySpec** là đường dẫn tương đối với **root destination của Copy**, không phải `projectDir`.
+**However**, there is a subtle detail: `into("css")` inside a **child `CopySpec`** is relative to the **`Copy` task's root destination**, not `projectDir`.
 
 ```kotlin
 tasks.register<Copy>("copyWebAssets") {
@@ -451,11 +451,11 @@ tasks.register<Copy>("copyWebAssets") {
 }
 ```
 
-Ở đây `from("src/web")` chỉ nguồn của project, còn `into("css")` lồng bên trong tạo **nhánh `css` dưới `site`**. Đừng đánh đồng mọi tham số chuỗi của các API trong Gradle với một quy tắc duy nhất; phải đọc **ngữ nghĩa cụ thể của method**.
+Here, `from("src/web")` points to a project source, while the nested `into("css")` creates a **`css` subdirectory under `site`**. Do not equate every string argument across Gradle APIs under one single rule; always read the **specific semantics of the method**.
 
-### Copy khác Sync
+### `Copy` vs. `Sync`
 
-`Sync` là task đồng bộ: ngoài copy, nó có thể **xóa file thừa** trong thư mục đích. Nếu dùng `Sync`, chỉ hướng đến thư mục output dành riêng cho task:
+`Sync` is a synchronizing task: in addition to copying, it can **delete extra files** in the destination directory. When using `Sync`, target only an output directory dedicated exclusively to that task:
 
 ```kotlin
 tasks.register<Sync>("syncAssets") {
@@ -464,68 +464,68 @@ tasks.register<Sync>("syncAssets") {
 }
 ```
 
-Không dùng `Sync` vào thư mục source hay thư mục có file không do task quản lý, vì quá trình đồng bộ có thể làm mất các file khác.
+Do not use `Sync` into a source directory or a directory containing files not managed by the task, because synchronization can delete other files.
 
-## 10. Provider và thời điểm đọc file
+## 10. Providers and When Files Are Read
 
-`layout.projectDirectory.file(...)` mô tả vị trí source; `layout.buildDirectory.file(...)` trả Provider của vị trí output. Không nên đọc file output ngay ở giai đoạn Gradle **configuration**:
+`layout.projectDirectory.file(...)` describes a source location; `layout.buildDirectory.file(...)` returns a `Provider` for an output location. Do not read an output file during Gradle's **configuration** phase:
 
 ```kotlin
-// Không nên đọc output sẽ được tạo trong build ở cấp script:
+// Avoid reading a build-generated output at the top level of the script:
 val generated = layout.buildDirectory.file("generated/data.txt")
 val text = generated.get().asFile.readText()
 ```
 
-Tại thời điểm này producer task chưa chắc đã chạy; file có thể thiếu hoặc chứa dữ liệu từ build trước. Ngoài ra việc đọc filesystem không cần thiết trong configuration có thể làm build khó tối ưu với configuration cache.
+At that point, the producer task has not necessarily run; the file might be missing or contain stale data from a previous build. Furthermore, unnecessary filesystem reads during configuration make builds harder to optimize with the configuration cache.
 
-Thay vào đó, hãy cấu hình task consumer nhận Provider output và phụ thuộc task producer khi cần. Với custom task có type, ưu tiên:
+Instead, configure the consumer task to accept the output Provider and depend on the producer task when needed. For typed custom tasks, prefer:
 
-- `RegularFileProperty` cùng `@InputFile` / `@OutputFile` cho một file.
-- `DirectoryProperty` cùng `@InputDirectory` / `@OutputDirectory` cho thư mục.
-- `ConfigurableFileCollection` cùng `@InputFiles` cho nhiều nguồn.
-- `Provider.map`/`flatMap` để nối giá trị mà không cần ép `get()` quá sớm.
+- `RegularFileProperty` with `@InputFile` / `@OutputFile` for a single file.
+- `DirectoryProperty` with `@InputDirectory` / `@OutputDirectory` for a directory.
+- `ConfigurableFileCollection` with `@InputFiles` for multiple sources.
+- `Provider.map`/`flatMap` to transform/connect values without forcing `.get()` prematurely.
 
-**Lưu ý:** chỉ dựng `layout.buildDirectory.file("x")` không làm Gradle biết ai tạo `x`. Provider xuất phát từ **output property của producer task** có thể mang theo dependency thông qua task wiring, tùy cách API được sử dụng. Nếu không có quan hệ đó, khai báo `dependsOn(producerTask)` tường minh như ví dụ mục 7.
+**Note:** simply constructing `layout.buildDirectory.file("x")` does not tell Gradle who creates `x`. A Provider coming from a **producer task's output property** can carry dependency information via task wiring, depending on how the API is used. Without that relationship, declare `dependsOn(producerTask)` explicitly as in the section 7 example.
 
-## 11. CWD, Java Path và tính portable giữa các máy
+## 11. CWD, Java `Path`, and Portability Across Machines
 
-Một Gradle task có thể được gọi từ terminal, IDE, CI hoặc daemon. Vì thế:
+A Gradle task can be invoked from a terminal, IDE, CI, or daemon. Therefore:
 
-- Đừng dùng `System.getProperty("user.dir")` làm root path của source thuộc project.
-- `java.nio.file.Path.of("data/input.txt")` cũng tạo path tương đối nếu bạn truyền chuỗi tương đối. Hãy lấy `File` qua Gradle rồi mới chuyển sang NIO `Path` khi cần.
-- Tránh hard-code đường dẫn tuyệt đối của một máy, ví dụ đường dẫn dưới ổ người dùng trên Windows hay thư mục home Linux.
-- Có thể dùng dấu `/` trong Gradle path literal như `"src/main/java"`; Java/Gradle xử lý separator cho platform.
-- Đường dẫn có khoảng trắng/Unicode cần được API xử lý thay vì nối thành shell command thiếu quoting.
-- Trên Linux, tên file thường phân biệt chữ hoa/thường; đừng dựa vào việc Windows tình cờ đọc được `Config.txt` khi tên thật là `config.txt`.
+- Do not use `System.getProperty("user.dir")` as the root path for project sources.
+- `java.nio.file.Path.of("data/input.txt")` also creates a relative path if given a relative string. Obtain a `File` through Gradle first, then convert to NIO `Path` when needed.
+- Avoid hardcoding machine-specific absolute paths, such as paths under a Windows user drive or a Linux home directory.
+- You can use `/` in Gradle path literals such as `"src/main/java"`; Java and Gradle handle platform separators.
+- Paths with spaces or Unicode characters should be handled via APIs rather than unquoted shell command concatenation.
+- On Linux, filenames are generally case-sensitive; do not rely on Windows happening to find `Config.txt` when the real filename is `config.txt`.
 
-Ví dụ chuyển từ Gradle location sang Java NIO:
+Example converting a Gradle location to Java NIO:
 
 ```kotlin
 val gradleFile = layout.projectDirectory.file("data/input.txt")
 val nioPath = gradleFile.asFile.toPath()
 ```
 
-`nioPath` bây giờ đã có gốc project đúng. Mục đích là dùng API filesystem Java/NIO cho thao tác cần thiết, chứ không dùng API Java thay thế vai trò giải quyết relative path của Gradle.
+`nioPath` now has the correct project root. The goal is to use Java/NIO filesystem APIs for the operations needed, not to replace Gradle's relative path resolution with Java APIs.
 
-### Cẩn trọng với ../ và symlink
+### Caution with `../` and Symlinks
 
-`file("../shared/config.txt")` có thể tình cờ tới file root khi module nằm ngay dưới root. Nhưng nếu projectDir được chuyển vị trí, thêm cấp thư mục, dùng included builds hoặc symlink, `../` không còn thể hiện đúng ý nghĩa. `Project.file(...)` **không tự biến filesystem thành sandbox**: một path absolute, traversal hoặc symlink vẫn có thể trỏ ra ngoài thư mục dự án.
+`file("../shared/config.txt")` might happen to reach a root file when a module sits directly under the root. But if `projectDir` is relocated, nested deeper, used in included builds, or involves symlinks, `../` no longer means the same thing. `Project.file(...)` **does not sandbox the filesystem**: an absolute path, traversal, or symlink can still point outside the project directory.
 
-Nếu đường dẫn đến từ input không tin cậy, validate phạm vi và quyền truy cập trước khi đọc/ghi. Nếu file là output task, đặt nó trong buildDirectory hoặc nơi được quản lý rõ ràng, tránh ghi đè source.
+If a path comes from untrusted input, validate its bounds and permissions before reading or writing. If a file is a task output, place it in `buildDirectory` or another clearly managed location to avoid overwriting sources.
 
-## 12. Khác biệt khi chạy từ root, subproject hoặc CI
+## 12. Differences When Running from Root, Subproject, or CI
 
-Nếu Gradle vẫn nhận diện **cùng một Project `:app`**, thì `file("data/input.txt")` trong script của `:app` tiếp tục dùng **`:app.projectDir`**, không tự đổi sang root vì bạn chạy `./gradlew :app:task` từ root.
+As long as Gradle identifies **the same Project `:app`**, `file("data/input.txt")` inside `:app`'s script continues to use **`:app.projectDir`**—it does not switch to root just because you ran `./gradlew :app:task` from the root.
 
-Các yếu tố có thể khác giữa môi trường:
+Factors that can differ across environments:
 
-- JVM CWD, nên `File("...")` trực tiếp có thể thay đổi.
-- Project được chọn bởi settings, `-p` và đường dẫn tham chiếu build.
-- Vị trí checkout repository, khiến absolute path thay đổi.
-- Gradle Wrapper version/JDK/toolchain, plugin và cách IDE/CI tải project.
-- Custom `projectDir` trong settings: project logical path không nhất thiết giống cây thư mục thông thường.
+- JVM CWD, which can cause direct `File("...")` calls to change.
+- Selected project via settings, `-p`, and build reference paths.
+- Repository checkout location, which changes absolute paths.
+- Gradle Wrapper version/JDK/toolchain, plugins, and how the IDE/CI imports the project.
+- Custom `projectDir` in settings: a project's logical path does not necessarily match the physical directory tree.
 
-Vì vậy khi test script, dùng Gradle Wrapper của repository và task path rõ ràng:
+Therefore, when testing scripts, use the repository's Gradle Wrapper and explicit task paths:
 
 ```bash
 ./gradlew projects
@@ -535,41 +535,41 @@ Vì vậy khi test script, dùng Gradle Wrapper của repository và task path r
 ./gradlew :app:stageMessage --info
 ```
 
-`projects` cho biết project paths; `tasks --all` giúp nhận diện task; `--info` bổ sung log để chẩn đoán. Đừng so sánh nguyên văn absolute path giữa hai máy làm tiêu chí đúng/sai của build.
+`projects` shows project paths; `tasks --all` helps identify tasks; `--info` adds diagnostic logs. Do not compare literal absolute paths between two machines as a pass/fail build criterion.
 
-## 13. Lỗi thường gặp
+## 13. Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| `FileNotFoundException` khi CI chạy | Dùng `new File("relative")`/`Path.of("relative")` theo CWD. | Dùng `project.file(...)` hoặc `layout.projectDirectory.file(...)`. |
-| Script ở `:app` đọc file root không thấy | `file("shared/config.txt")` trỏ vào `app/shared`. | Dùng API root/settings đúng nơi. |
-| Đổi buildDirectory sang `out` nhưng task vẫn dùng `build` | Hard-code `file("build/...")`. | Dùng `layout.buildDirectory.file/dir(...)` hoặc output property. |
-| Output được đọc trước khi producer chạy | Đọc trong configuration, thiếu dependency hoặc chỉ biết path. | Nối producer → consumer qua output Provider hoặc `dependsOn`. |
-| `Copy` không tạo file | `from` trỏ sai module, file không tồn tại hoặc include pattern loại hết. | Kiểm tra projectDir, source thật và pattern. |
-| Output Copy vào thư mục không mong muốn | Nhầm root `into` và child CopySpec `into`. | Xác định đúng root destination và nhánh relative bên dưới. |
-| `Sync` xóa những file không mong muốn | Đồng bộ vào thư mục dùng chung. | Dùng thư mục output riêng và không Sync vào source. |
-| Đường dẫn `../module/build` không ổn định | Phụ thuộc cấu trúc thư mục/đường dẫn output mặc định của module khác. | Dùng project dependency, artifact hoặc task output wiring. |
-| Gradle version cũ không thấy `layout.settingsDirectory` | API chưa hỗ trợ trong Wrapper đang dùng. | Đối chiếu API của đúng Gradle version. |
-| Build chạy ở Windows nhưng lỗi trên Linux | Sai chữ hoa/thường hoặc path separator/absolute path. | Kiểm tra tên file thật, dùng path tương đối project và Gradle API. |
-| Đã lấy Provider nhưng vẫn có lỗi file thiếu | Provider mô tả vị trí, không tạo file hoặc producer dependency tự động. | Khai báo producer output và task dependency đúng. |
+| `FileNotFoundException` on CI | Used `new File("relative")`/`Path.of("relative")` based on CWD. | Use `project.file(...)` or `layout.projectDirectory.file(...)`. |
+| Script in `:app` cannot find a root file | `file("shared/config.txt")` points to `app/shared`. | Use the appropriate root/settings API. |
+| Changed `buildDirectory` to `out` but task still uses `build` | Hardcoded `file("build/...")`. | Use `layout.buildDirectory.file/dir(...)` or an output property. |
+| Output read before producer runs | Read during configuration, missing dependency, or path-only reference. | Wire producer → consumer via output Provider or `dependsOn`. |
+| `Copy` produces no files | `from` points to the wrong module, file doesn't exist, or include patterns exclude everything. | Check `projectDir`, actual sources, and patterns. |
+| `Copy` output ends up in an unexpected directory | Confused root `into` with child CopySpec `into`. | Specify the root destination and nested relative branches properly. |
+| `Sync` deletes unwanted files | Synced into a shared directory. | Use a dedicated output directory and never `Sync` into sources. |
+| Path `../module/build` is brittle | Relies on directory layout / default output path of another module. | Use project dependencies, artifacts, or task output wiring. |
+| Older Gradle version lacks `layout.settingsDirectory` | API not yet supported in the active Wrapper. | Check APIs for the exact Gradle version. |
+| Build passes on Windows but fails on Linux | Wrong casing, path separator, or absolute path. | Check actual filenames, use project-relative paths and Gradle APIs. |
+| Obtained a Provider yet still get missing-file error | Provider describes a location; it does not create the file or producer dependency automatically. | Declare producer outputs and task dependencies properly. |
 
-## 14. Quy trình tự kiểm tra một đường dẫn
+## 14. Step-by-Step Checklist to Verify a Path
 
-1. **Xác định Project đang cấu hình**: root hay `:app`? Script nào chứa lời gọi?
-2. **Xác định file thuộc đâu**: source của project, nguồn chung root/settings, file do task tạo, hay file external?
-3. **Chọn resolver**: `Project.file` cho path đơn; `layout.projectDirectory` cho nguồn; `layout.buildDirectory` cho output; root/settings API khi cần.
-4. **Xác định lúc file được tạo và lúc bị đọc**: file hiện có từ repository hay producer task chỉ tạo ở execution?
-5. **Kiểm tra quan hệ task**: nếu có producer thì consumer đã nhận output Provider hoặc `dependsOn` đúng chưa?
-6. **Quan sát kết quả trong đúng Project**: chạy task path rõ ràng, so sánh source/output và thay buildDirectory nếu cần thử.
-7. **Kiểm tra tính portable**: Wrapper/CI, tên file, Unicode, separator, không lệ thuộc CWD/absolute path máy cá nhân.
+1. **Identify which Project is being configured**: root or `:app`? Which script contains the call?
+2. **Identify where the file belongs**: project source, shared root/settings source, task-generated file, or external file?
+3. **Choose the resolver**: `Project.file` for a single path; `layout.projectDirectory` for sources; `layout.buildDirectory` for outputs; root/settings APIs when needed.
+4. **Determine when the file is created vs. when it is read**: does it already exist in the repository, or does a producer task generate it at execution time?
+5. **Check task relationships**: if there is a producer, does the consumer receive its output Provider or have a proper `dependsOn`?
+6. **Observe results in the right Project**: run explicit task paths, compare source/output, and test changing `buildDirectory` if needed.
+7. **Verify portability**: Wrapper/CI, filenames, Unicode, separators, and zero dependence on CWD or personal machine absolute paths.
 
-**Công thức nhớ nhanh:** `file("x")` → `projectDir/x`; `layout.projectDirectory.file("x")` → file nguồn có gốc Project; `layout.buildDirectory.file("x")` → Provider đường dẫn output theo buildDirectory; `rootProject.file("x")` → gốc root project. Không gọi `File("x")` trực tiếp thay `file("x")` khi ý định là file thuộc Gradle Project.
+**Quick-reference formula:** `file("x")` → `projectDir/x`; `layout.projectDirectory.file("x")` → Project-rooted source file; `layout.buildDirectory.file("x")` → Provider for an output path under `buildDirectory`; `rootProject.file("x")` → root project base. Do not call `File("x")` directly in place of `file("x")` when referring to a file belonging to a Gradle Project.
 
-## 15. Tài liệu chính thức
+## 15. Official Documentation
 
-- [Gradle — Working With Files](https://docs.gradle.org/current/userguide/working_with_files.html): `Project.file`, relative path, `FileCollection`, `ProjectLayout`, `Copy` và `Sync`.
-- [Gradle — Project API](https://docs.gradle.org/current/dsl/org.gradle.api.Project.html): quy tắc giải quyết path theo projectDir.
-- [Gradle — ProjectLayout API](https://docs.gradle.org/current/javadoc/org/gradle/api/file/ProjectLayout.html): `projectDirectory`, `buildDirectory`, và các API layout phù hợp version.
-- [Gradle — Properties and Providers](https://docs.gradle.org/current/userguide/properties_providers.html): Provider, Property, lazy evaluation và task input/output wiring.
-- [Gradle — Writing Tasks](https://docs.gradle.org/current/userguide/writing_tasks.html): task action, inputs/outputs và relation.
-- [Gradle — Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html): project paths, settings và module.
+- [Gradle — Working With Files](https://docs.gradle.org/current/userguide/working_with_files.html): `Project.file`, relative paths, `FileCollection`, `ProjectLayout`, `Copy`, and `Sync`.
+- [Gradle — Project API](https://docs.gradle.org/current/dsl/org.gradle.api.Project.html): path resolution rules relative to `projectDir`.
+- [Gradle — ProjectLayout API](https://docs.gradle.org/current/javadoc/org/gradle/api/file/ProjectLayout.html): `projectDirectory`, `buildDirectory`, and version-appropriate layout APIs.
+- [Gradle — Properties and Providers](https://docs.gradle.org/current/userguide/properties_providers.html): `Provider`, `Property`, lazy evaluation, and task input/output wiring.
+- [Gradle — Writing Tasks](https://docs.gradle.org/current/userguide/writing_tasks.html): task actions, inputs/outputs, and relationships.
+- [Gradle — Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html): project paths, settings, and modules.

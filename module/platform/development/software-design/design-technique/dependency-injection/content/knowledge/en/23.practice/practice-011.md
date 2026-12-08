@@ -1,41 +1,41 @@
-# So sánh cùng một thiết kế khi dùng DI thủ công và container
+# Comparing the Same Design with Manual DI and a Container
 
-## 1. Mục tiêu thực hành: thay cách lắp ghép, giữ nguyên nghiệp vụ
+## 1. Practice Goal: Swap Wiring, Keep Business Logic Unchanged
 
-Trong **Dependency Injection (DI)**, ý tưởng cốt lõi là một đối tượng **nhận** dependency từ bên ngoài thay vì tự quyết định tạo dependency. **Inversion of Control (IoC)** chuyển quyền lựa chọn và lắp ghép các cộng tác viên sang một nơi khác. Nơi ấy có thể là đoạn Java thuần trong **composition root**, hoặc một **DI container** như Spring.
+In **Dependency Injection (DI)**, the core idea is that an object **receives** dependencies from outside rather than deciding to instantiate them itself. **Inversion of Control (IoC)** moves the authority to choose and wire collaborators somewhere else. That place can be plain Java code in a **composition root**, or a **DI container** such as Spring.
 
-Điều quan trọng là: **đổi từ DI thủ công sang container không có nghĩa phải viết lại service nghiệp vụ**. Nếu một `OrderService` đã nhận `OrderStore`, `ReceiptSender` và `Clock` qua constructor, ta có thể dùng chính lớp đó cho cả hai cách chạy.
+What matters is: **switching from manual DI to a container does not mean rewriting business services**. If `OrderService` already accepts `OrderStore`, `ReceiptSender`, and `Clock` via its constructor, the exact same class works in both setups.
 
-Đây là bài **Thực hành** của module **Dependency Injection**. Ta so sánh hai đường lắp ghép trên **cùng một mô hình, cùng một constructor và cùng một bộ kiểm thử nghiệp vụ**, đồng thời quan sát ảnh hưởng tới cấu hình, vòng đời, scope, phát hiện lỗi và độ phức tạp. Trước hết sẽ chạy bằng **Java thuần**, sau đó dùng một Spring IoC container nhỏ **không cần Spring Boot** để làm rõ phần việc của container.
+This is a **Practice** lesson in the **Dependency Injection** module. We compare two wiring paths over **the exact same model, the exact same constructor, and the exact same business test suite**, while observing impacts on configuration, lifecycle, scope, error detection, and complexity. First we run in **plain Java**, then use a minimal Spring IoC container **without Spring Boot** to isolate what the container actually does.
 
-Sau bài này, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-1. Viết một service không biết mình được tạo thủ công hay bởi container.
-2. Lắp ghép object graph bằng `new` và constructor injection tại composition root.
-3. Đăng ký cùng object graph bằng Spring `@Configuration` và `@Bean`, rồi lấy service đã lắp ghép ở ranh giới ứng dụng.
-4. Viết unit test bằng fake mà **không khởi động container** và kiểm tra wiring của container riêng.
-5. So sánh chi phí thay đổi, cách phát hiện lỗi, scope, ownership và thời điểm nên cân nhắc container.
+1. Write a service unaware of whether it is constructed manually or by a container.
+2. Wire an object graph with `new` and constructor injection at a composition root.
+3. Register the exact same object graph using Spring `@Configuration` and `@Bean`, then retrieve the wired service at the application boundary.
+4. Write unit tests with fakes **without starting a container**, and test container wiring separately.
+5. Compare cost of change, error detection, scope, ownership, and when to consider a container.
 
-**Tiêu chí thành công:** Hai ứng dụng tạo một đơn hàng có cùng giá trị, gọi cùng các hợp đồng và cho kết quả nghiệp vụ tương đương. Chỉ **cách tạo/nối đối tượng** khác nhau.
+**Success criterion:** Both applications place an order with identical values, invoke the same contracts, and produce equivalent business outcomes. Only **how objects are created/connected** differs.
 
-## 2. Xác định bài toán và ranh giới thiết kế
+## 2. Defining the Problem and Design Boundaries
 
-Ứng dụng đặt hàng mẫu cần:
+Our sample ordering application needs to:
 
-- Nhận mã đơn hàng và số tiền tính bằng **cent**.
-- Lấy thời điểm tạo đơn từ `java.time.Clock`.
-- Lưu đơn qua cổng `OrderStore`.
-- Gửi biên nhận qua cổng `ReceiptSender`.
-- Trả về đơn hàng vừa xử lý.
+- Accept an order ID and an amount in **cents**.
+- Obtain the creation timestamp from `java.time.Clock`.
+- Persist the order via the `OrderStore` port.
+- Send a receipt via the `ReceiptSender` port.
+- Return the processed order.
 
-Để dễ tập trung vào DI, ví dụ không tính thuế, không có database, HTTP server hoặc gửi email thật. Adapter mặc định lưu trong bộ nhớ và ghi biên nhận ra console. Việc lưu và gửi vẫn là **hai tác dụng bên ngoài** tách khỏi service nghiệp vụ.
+To keep focus on DI, the example skips taxes, databases, HTTP servers, or real emails. Default adapters store in memory and print receipts to console. Persistence and sending remain **two external side effects** separated from the business service.
 
-### 2.1. Sơ đồ object graph chung
+### 2.1. Shared Object Graph Diagram
 
 ```mermaid
 flowchart TB
-    Entry["Điểm khởi động"]
-    Root["Composition root thủ công<br/>hoặc Spring context/config"]
+    Entry["Entry point"]
+    Root["Manual composition root<br/>or Spring context/config"]
     Service["OrderService"]
     Store["OrderStore"]
     Sender["ReceiptSender"]
@@ -45,7 +45,7 @@ flowchart TB
     Utc["Clock.systemUTC()"]
 
     Entry --> Root
-    Root -->|"tạo / phân giải / inject"| Service
+    Root -->|"creates / resolves / injects"| Service
     Service -.->|"constructor dependency"| Store
     Service -.->|"constructor dependency"| Sender
     Service -.->|"constructor dependency"| Clock
@@ -54,24 +54,24 @@ flowchart TB
     Utc -.->|"instance"| Clock
 ```
 
-Đồ thị phụ thuộc **không thay đổi** khi chuyển sang Spring. Ở DI thủ công, `ManualApp` tự gọi `new` và truyền tham chiếu. Ở Spring, cấu hình bean mô tả graph, container tạo hoặc lấy bean rồi gọi constructor. Cả hai cách đều áp dụng DI và IoC ở ranh giới lắp ghép.
+The dependency graph **does not change** when moving to Spring. In manual DI, `ManualApp` calls `new` and passes references directly. In Spring, bean configuration describes the graph, and the container creates or resolves beans and invokes constructors. Both apply DI and IoC at the wiring boundary.
 
-### 2.2. Không trộn dependency với dữ liệu của một lời gọi
+### 2.2. Do Not Mix Dependencies with Per-Call Data
 
-| Loại | Trong ví dụ | Cấp ở đâu? |
+| Category | In This Example | Supplied Where? |
 | --- | --- | --- |
-| Dependency ổn định | `OrderStore`, `ReceiptSender`, `Clock` | Constructor `OrderService(...)` |
-| Dữ liệu nghiệp vụ mỗi lần gọi | `orderId`, `amountCents` | Phương thức `place(orderId, amountCents)` |
-| Cấu hình lựa chọn triển khai | Dùng console hay adapter khác | Composition root hoặc cấu hình container |
-| Vòng đời resource | Đóng client/file writer nếu adapter sở hữu chúng | Chủ sở hữu tại root/container theo hợp đồng |
+| Stable dependencies | `OrderStore`, `ReceiptSender`, `Clock` | Constructor `OrderService(...)` |
+| Per-call business data | `orderId`, `amountCents` | Method `place(orderId, amountCents)` |
+| Implementation choice config | Console vs. another adapter | Composition root or container configuration |
+| Resource lifecycles | Closing client/file writer if owned by adapter | Owner at root/container per contract |
 
-Service không được đọc `System.getenv()` để chọn adapter hoặc tự `new` một HTTP client. Đồng thời, cũng không nên đưa `orderId` vào constructor của một service có thể xử lý nhiều đơn hàng.
+The service must not read `System.getenv()` to pick an adapter or call `new` on an HTTP client. Equally, do not put `orderId` into the constructor of a service meant to handle many orders.
 
-## 3. Chuẩn bị một cấu trúc mã dùng chung
+## 3. Preparing a Shared Code Layout
 
-Ta chọn Java **17 trở lên**. Các lớp nghiệp vụ bên dưới **không có import Spring**, nên có thể dùng nguyên vẹn trong hai ứng dụng.
+We use Java **17 or later**. The business classes below **have zero Spring imports**, so they run unmodified in both applications.
 
-Cấu trúc dự án minh họa:
+Illustrative project layout:
 
 ```text
 di-comparison/
@@ -94,11 +94,11 @@ di-comparison/
                     └── ContainerWiringSmoke.java
 ```
 
-Các file test có tên `*Test`/`*Smoke` được đặt dưới `src/main/java` **chỉ để có thể chạy như chương trình Java bình thường mà không cần JUnit**. Trong dự án thực, hãy chuyển test sang `src/test/java`, dùng framework kiểm thử và tách chúng khỏi bản đóng gói production.
+Test files named `*Test`/`*Smoke` sit under `src/main/java` **solely so they can be run as normal Java programs without JUnit**. In a real project, move tests to `src/test/java`, use a testing framework, and exclude them from production packaging.
 
-### 3.1. Mẫu Maven tối thiểu
+### 3.1. Minimal Maven Setup
 
-Spring IoC container trong bài đến từ `spring-context`. Không cần web server, Spring Boot hay `spring-boot-starter`. Dùng một project Maven với file **`pom.xml`**:
+The Spring IoC container comes from `spring-context`. No web server, Spring Boot, or `spring-boot-starter` is needed. Use a Maven project with **`pom.xml`**:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -140,11 +140,11 @@ Spring IoC container trong bài đến từ `spring-context`. Không cần web s
 </project>
 ```
 
-Phiên bản ở `pom.xml` là **mốc minh họa** để bài thực hành có cấu hình cụ thể, không phải khuyến nghị dùng mãi một phiên bản cũ. Khi đưa vào dự án thật, chọn bản Spring/Maven plugin được tổ chức hỗ trợ và cập nhật theo chính sách bảo trì. Phần dưới chỉ dùng những API ổn định của Spring Framework 6.x.
+The versions in `pom.xml` are **illustrative baselines** so the exercise has a concrete configuration, not a recommendation to stay on an older version forever. In real projects, choose Spring/Maven plugin versions supported by your organization and maintenance policy. Everything below uses only stable Spring Framework 6.x APIs.
 
-## 4. Bước A: viết phần nghiệp vụ bằng Java thuần
+## 4. Step A: Writing Business Logic in Plain Java
 
-### 4.1. `Order.java` — dữ liệu kết quả bất biến
+### 4.1. `Order.java` — Immutable Result Data
 
 ```java
 package example.di;
@@ -166,9 +166,9 @@ public record Order(String id, long amountCents, Instant createdAt) {
 }
 ```
 
-`record` phù hợp với dữ liệu kết quả có các thành phần bất biến. Ở đây `String` và `Instant` cũng là các kiểu bất biến; không có danh sách mutable được lưu trực tiếp.
+A `record` fits result data with immutable components. Here `String` and `Instant` are also immutable; no mutable list is stored directly.
 
-### 4.2. Hai cổng hạ tầng
+### 4.2. Two Infrastructure Ports
 
 **`OrderStore.java`**
 
@@ -192,9 +192,9 @@ public interface ReceiptSender {
 }
 ```
 
-Hai interface là **port**: service nói nó cần lưu và gửi, không nói database, SMTP hoặc console cụ thể. `IOException` nhắc rằng một adapter gửi biên nhận có thể thực hiện I/O và thất bại.
+Both interfaces are **ports**: the service states it needs saving and sending, without mentioning a database, SMTP, or console. `IOException` signals that a receipt-sending adapter can perform I/O and fail.
 
-### 4.3. `OrderService.java` — constructor injection
+### 4.3. `OrderService.java` — Constructor Injection
 
 ```java
 package example.di;
@@ -219,7 +219,7 @@ public final class OrderService {
     }
 
     public Order place(String orderId, long amountCents) throws IOException {
-        // Xác thực trước khi tạo bất kỳ tác dụng bên ngoài nào.
+        // Validate before causing any external side effects.
         if (orderId == null || orderId.isBlank()) {
             throw new IllegalArgumentException("orderId must not be blank");
         }
@@ -236,9 +236,9 @@ public final class OrderService {
 }
 ```
 
-Đây là **lớp duy nhất ta cần kiểm thử về hành vi nghiệp vụ**. Nó không biết Spring, registry, bean name hay nơi khởi động chương trình. Nếu thay cơ chế lắp ghép, ta **không sửa** file này.
+This is **the only class whose business behavior we need to unit test**. It knows nothing of Spring, registries, bean names, or startup entry points. When swapping wiring mechanisms, we **do not modify** this file.
 
-### 4.4. Hai adapter đơn giản
+### 4.4. Two Simple Adapters
 
 **`InMemoryOrderStore.java`**
 
@@ -276,9 +276,9 @@ public final class ConsoleReceiptSender implements ReceiptSender {
 }
 ```
 
-`ConcurrentHashMap` giúp thao tác map cơ bản an toàn khi truy cập đồng thời, nhưng **không biến quy trình lưu đơn và gửi biên nhận thành giao dịch nguyên tử**. `ConsoleReceiptSender` chỉ mô phỏng gửi; không thực hiện gửi email thật. Hai adapter này không yêu cầu đóng tài nguyên riêng nên ví dụ khởi động chưa cần `try-with-resources` cho chúng.
+`ConcurrentHashMap` makes basic map operations safe under concurrent access, yet **does not make saving an order and sending a receipt an atomic transaction**. `ConsoleReceiptSender` only simulates sending without sending real emails. Neither adapter holds closeable resources, so the starter example does not yet need `try-with-resources` for them.
 
-## 5. Bước B: DI thủ công bằng composition root
+## 5. Step B: Manual DI via a Composition Root
 
 **`ManualApp.java`**
 
@@ -290,7 +290,7 @@ import java.time.Clock;
 
 public final class ManualApp {
     public static void main(String[] args) throws IOException {
-        // Composition root: quyết định hiện thực và thời gian sống.
+        // Composition root: choose implementations and lifetimes.
         OrderStore store = new InMemoryOrderStore();
         ReceiptSender sender = new ConsoleReceiptSender();
         Clock clock = Clock.systemUTC();
@@ -303,15 +303,15 @@ public final class ManualApp {
 }
 ```
 
-**Ở đâu diễn ra DI?** Chính lời gọi `new OrderService(store, sender, clock)` là điểm constructor injection. `ManualApp` chọn và tạo các adapter, rồi truyền chúng cho đối tượng nghiệp vụ. `OrderService` không quản lý việc tạo dependency.
+**Where does DI happen?** The call `new OrderService(store, sender, clock)` itself is constructor injection. `ManualApp` chooses and instantiates adapters, then passes them to the business object. `OrderService` never manages dependency creation.
 
-Chạy bằng Maven (ở thư mục có `pom.xml`):
+Run with Maven (from the directory containing `pom.xml`):
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=example.di.ManualApp
 ```
 
-Hoặc, vì các file từ `Order.java` đến `ManualApp.java` không cần Spring, có thể biên dịch **chỉ các file Java thuần** bằng `javac`:
+Or, since `Order.java` through `ManualApp.java` need no Spring, you can compile **just the plain-Java files** with `javac`:
 
 ```bash
 javac -d out \
@@ -325,32 +325,32 @@ javac -d out \
 java -cp out example.di.ManualApp
 ```
 
-Dòng lệnh nhiều dòng phía trên dùng ký tự nối dòng `\` theo shell Bash. Với PowerShell, dùng một dòng `javac -d out ...` hoặc cú pháp nối dòng tương ứng của PowerShell. Không nên biên dịch `SpringWiring.java`/`ContainerApp.java` bằng `javac` đơn lẻ nếu không cung cấp Spring trên classpath.
+The multiline command above uses Bash line continuation `\`. In PowerShell, use a single-line `javac -d out ...` command or PowerShell's corresponding continuation syntax. Do not compile `SpringWiring.java`/`ContainerApp.java` with bare `javac` unless Spring is provided on the classpath.
 
-Kết quả có dạng:
+Output looks like:
 
 ```text
 RECEIPT O-101: 25000 cents
 Created: 2026-01-01T12:34:56Z
 ```
 
-Mốc thời gian trên là ví dụ định dạng; khi chạy thật nó thay đổi theo `Clock.systemUTC()`.
+The timestamp above is a formatting example; in real runs it reflects `Clock.systemUTC()`.
 
-### 5.1. Ưu điểm của cách lắp ghép thủ công
+### 5.1. Strengths of Manual Wiring
 
-- **Tường minh:** đọc `ManualApp` là thấy toàn bộ quyết định chọn implementation.
-- **Không cần framework:** code nghiệp vụ và composition root đều có thể chạy với JDK.
-- **Lỗi constructor được trình biên dịch phát hiện sớm:** thiếu một tham số trong `new OrderService(...)` thường là lỗi biên dịch.
-- **Dễ debug:** không phải giải thích bean scan, qualifier, profile hay cơ chế scope của framework.
-- **Dễ unit test:** test chỉ tạo fake và gọi cùng constructor.
+- **Explicit:** reading `ManualApp` reveals every implementation choice immediately.
+- **Framework-free:** business code and composition root run on the JDK alone.
+- **Compiler catches constructor mistakes early:** missing an argument in `new OrderService(...)` fails compilation immediately.
+- **Easy to debug:** no bean scanning, qualifiers, profiles, or framework scoping rules to trace.
+- **Easy to unit test:** tests simply instantiate fakes and call the same constructor.
 
-Nhưng khi object graph có nhiều tầng, root có thể phải tạo rất nhiều đối tượng, sắp thứ tự lắp ghép và quản lý các resource có vòng đời riêng. Đây là lúc container hoặc các module composition có thể giảm việc lặp lại.
+However, as object graphs deepen across many layers, the root can accumulate lots of instantiation boilerplate, ordering code, and resource-lifecycle tracking. That is when a container or modular composition helpers can reduce repetition.
 
-## 6. Bước C: cùng thiết kế, nhưng để Spring container lắp ghép
+## 6. Step C: Same Design, Wired by the Spring Container
 
-Giờ **giữ nguyên toàn bộ sáu file** `Order`, `OrderStore`, `ReceiptSender`, `OrderService`, `InMemoryOrderStore`, `ConsoleReceiptSender`. Chỉ bổ sung cấu hình và điểm vào container.
+Now **keep all six files unchanged**: `Order`, `OrderStore`, `ReceiptSender`, `OrderService`, `InMemoryOrderStore`, `ConsoleReceiptSender`. Only add container configuration and an entry point.
 
-### 6.1. `SpringWiring.java` — đăng ký bean
+### 6.1. `SpringWiring.java` — Registering Beans
 
 ```java
 package example.di;
@@ -386,11 +386,11 @@ public class SpringWiring {
 }
 ```
 
-`@Bean` đăng ký kết quả của phương thức vào Spring context. Với các tham số phương thức `orderService(...)`, Spring phân giải những bean `OrderStore`, `ReceiptSender` và `Clock` tương thích, rồi truyền vào hàm tạo bean. Cách đăng ký này **không cần annotation Spring trên các class nghiệp vụ hoặc adapter**.
+`@Bean` registers a method's return value in the Spring context. For `orderService(...)`'s parameters, Spring resolves compatible `OrderStore`, `ReceiptSender`, and `Clock` beans and passes them to the factory method. This registration style **requires zero Spring annotations on business or adapter classes**.
 
-`@Configuration(proxyBeanMethods = false)` cho biết ở ví dụ này ta không cần Spring tạo proxy cho việc gọi trực tiếp qua lại giữa các phương thức `@Bean`. Ta không gọi `orderStore()` từ `orderService()`; thay vào đó, để Spring inject dependency qua **tham số phương thức bean**. Đây là cách thể hiện wiring rõ ràng, tránh hiểu nhầm rằng `@Bean` chỉ là một phương thức factory bình thường.
+`@Configuration(proxyBeanMethods = false)` tells Spring this example does not need CGLIB proxying for direct inter-bean method calls. We do not call `orderStore()` inside `orderService()`; instead, Spring injects dependencies through **bean method parameters**. That makes wiring explicit and avoids confusing `@Bean` methods with ordinary factory calls.
 
-### 6.2. `ContainerApp.java` — khởi tạo context
+### 6.2. `ContainerApp.java` — Starting the Context
 
 ```java
 package example.di;
@@ -400,36 +400,36 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 
 public final class ContainerApp {
     public static void main(String[] args) throws IOException {
-        // Root tương ứng trong cách chạy Spring:
+        // Equivalent root in the Spring run path:
         try (AnnotationConfigApplicationContext context =
                 new AnnotationConfigApplicationContext(SpringWiring.class)) {
 
-            // Lấy entrypoint đã được container lắp ghép.
+            // Retrieve the entry point wired by the container.
             OrderService orders = context.getBean(OrderService.class);
             Order result = orders.place("O-101", 25_000);
 
             System.out.println("Created: " + result.createdAt());
-        } // Đóng ApplicationContext theo vòng đời ví dụ.
+        } // Close ApplicationContext at end of example lifecycle.
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=example.di.ContainerApp
 ```
 
-Kết quả có cùng ý nghĩa:
+Output carries the same meaning:
 
 ```text
 RECEIPT O-101: 25000 cents
 Created: 2026-01-01T12:34:56Z
 ```
 
-**Không yêu cầu hai lần chạy có cùng `createdAt`** vì mỗi lần dùng đồng hồ hệ thống ở thời điểm khác nhau. Chúng tương đương về hợp đồng, thứ tự lưu/gửi và số tiền; kiểm thử thời gian chính xác được thực hiện riêng với `Clock.fixed`.
+**Two runs are not expected to share `createdAt`** because each reads the system clock at a different moment. They are equivalent in contract, save/send ordering, and amounts; exact timestamp testing is handled separately with `Clock.fixed`.
 
-### 6.3. Việc nào chuyển từ `ManualApp` sang Spring?
+### 6.3. What Moved From `ManualApp` to Spring?
 
 ```mermaid
 sequenceDiagram
@@ -440,10 +440,10 @@ sequenceDiagram
     participant Adapters as Store / Sender / Clock
 
     Main->>Ctx: new AnnotationConfigApplicationContext(...)
-    Ctx->>Config: đọc @Bean definitions
-    Ctx->>Config: lấy orderStore / receiptSender / clock
+    Ctx->>Config: read @Bean definitions
+    Ctx->>Config: resolve orderStore / receiptSender / clock
     Config-->>Ctx: bean instances
-    Ctx->>Config: gọi orderService(store, sender, clock)
+    Ctx->>Config: invoke orderService(store, sender, clock)
     Config->>Svc: new OrderService(...)
     Svc-->>Ctx: service instance
     Main->>Ctx: getBean(OrderService.class)
@@ -453,42 +453,42 @@ sequenceDiagram
     Main->>Ctx: close()
 ```
 
-Sơ đồ là trình tự **khái niệm** để đọc graph, không cam kết container gọi chính xác mọi bean theo thứ tự quan sát được ở mọi cấu hình. Spring có cơ chế khởi tạo singleton/lazy phụ thuộc metadata và điểm yêu cầu. Kết quả cần bảo đảm ở bài này là **`OrderService` nhận đúng dependency đã đăng ký**.
+This diagram shows a **conceptual** sequence for reading the graph, not a promise that the container constructs every bean in that exact observable order under all configurations. Spring supports eager/lazy singleton initialization depending on metadata and demand. What matters in this lesson is that **`OrderService` receives the exact registered dependencies**.
 
-Lời gọi `context.getBean(OrderService.class)` ở **điểm khởi động** là hợp lý để lấy entrypoint. **Không** truyền `ApplicationContext` vào `OrderService` rồi gọi `getBean` bên trong mỗi phương thức; điều đó biến DI thành service locator và che giấu dependency.
+Calling `context.getBean(OrderService.class)` at the **startup boundary** is appropriate to obtain the entry point. **Never** pass `ApplicationContext` into `OrderService` and call `getBean` inside business methods; that turns DI into a service locator and hides dependencies.
 
-## 7. Đối chiếu hai composition root
+## 7. Comparing the Two Composition Roots
 
-| Khía cạnh | DI thủ công | Spring container |
+| Aspect | Manual DI | Spring Container |
 | --- | --- | --- |
-| Khai báo dependency của `OrderService` | Constructor có ba tham số | **Cùng constructor ba tham số** |
-| Chọn implementation | Các câu lệnh `new` ở `ManualApp` | `@Bean` trong `SpringWiring` |
-| Nơi tạo service | `new OrderService(...)` tại root | Phương thức `@Bean orderService(...)` do container gọi |
-| Phân giải dependency | Người viết truyền đúng tham chiếu | Spring tìm bean theo kiểu và metadata |
-| Phát hiện wiring sai | Nhiều lỗi là lỗi biên dịch, một số lỗi là runtime | Thiếu/nhiều bean thường lộ khi context tạo/phân giải |
-| Scope mặc định | Theo cách code root tạo và giữ tham chiếu | Bean mặc định singleton trong một context |
-| Quản lý shutdown | Root đóng resource được tạo/sở hữu | Context hỗ trợ callback đóng cho bean do container quản lý |
-| Kiểm thử logic | Fake + constructor trực tiếp | **Vẫn fake + constructor trực tiếp** |
-| Kiểm thử wiring | Kiểm tra root/module composition nếu cần | Thêm context/configuration test |
-| Chi phí hạ tầng | Ít cơ chế, nhiều dòng wiring khi graph lớn | Thêm thư viện, metadata, quy tắc bean/lifecycle |
+| Declaring `OrderService` dependencies | Three-parameter constructor | **Exact same three-parameter constructor** |
+| Selecting implementations | `new` statements in `ManualApp` | `@Bean` methods in `SpringWiring` |
+| Where service is created | `new OrderService(...)` at root | `@Bean orderService(...)` invoked by container |
+| Dependency resolution | Author passes references directly | Spring matches beans by type and metadata |
+| Catching wiring errors | Many caught at compile time, some at runtime | Missing/ambiguous beans typically fail at context creation/resolution |
+| Default scope | Determined by how root creates and holds references | Default singleton per context |
+| Shutdown management | Root closes resources it created/owns | Context runs destroy callbacks for container-managed beans |
+| Testing business logic | Fakes + direct constructor | **Still fakes + direct constructor** |
+| Testing wiring | Test root/module composition if needed | Add context/configuration tests |
+| Infrastructure overhead | Minimal machinery, more wiring lines for big graphs | Adds framework dependency, metadata, bean/lifecycle rules |
 
-**Điều không đổi:** nghiệp vụ phụ thuộc vào `OrderStore`, `ReceiptSender` và `Clock`, không vào `ManualApp` hay `AnnotationConfigApplicationContext`. Đây là bằng chứng cụ thể rằng **DI là một nguyên tắc thiết kế; DI container là một công cụ hỗ trợ thực hiện nguyên tắc đó**.
+**What stayed constant:** business logic depends on `OrderStore`, `ReceiptSender`, and `Clock`, not on `ManualApp` or `AnnotationConfigApplicationContext`. That is concrete proof that **DI is a design principle; a DI container is a tool supporting that principle**.
 
-### 7.1. Spring không tự thay thế tư duy thiết kế
+### 7.1. Spring Does Not Replace Design Thinking
 
-Nếu `OrderService` có quá nhiều trách nhiệm, đổi từ `new` sang `@Bean` không chữa được điều đó. Nếu resource theo request bị inject trực tiếp vào singleton và dùng sau khi request kết thúc, container cũng không mặc nhiên làm thiết kế đúng. Container giúp **đăng ký, tìm, tạo, cấu hình và quản lý một phần vòng đời**, nhưng vẫn cần quyết định ranh giới business, scope và ownership.
+If `OrderService` has too many responsibilities, switching `new` to `@Bean` will not fix it. If a request-scoped resource is injected directly into a singleton and used after the request ends, the container will not automatically make that design right either. A container helps **register, resolve, instantiate, configure, and manage part of the lifecycle**, yet you still must design business boundaries, scopes, and ownership.
 
-### 7.2. Constructor có annotation hay không?
+### 7.2. Annotated Constructor or Not?
 
-Ví dụ dùng `@Bean` để core hoàn toàn độc lập framework. Trong Spring, ta cũng có thể đánh dấu `OrderService` bằng `@Service` rồi để component scanning phát hiện nó. Với một constructor duy nhất, Spring hiện đại thường không yêu cầu `@Autowired` trên constructor. Đó là **phương án thay thế**, không cần bổ sung đồng thời hai bean `OrderService` vào ví dụ đang chạy, vì dễ tạo trùng bean.
+The example uses `@Bean` so the core stays completely framework-free. In Spring, you can also annotate `OrderService` with `@Service` and let component scanning discover it. With a single constructor, modern Spring generally does not require `@Autowired` on the constructor. That is an **alternative option**—do not add both `@Service` and `@Bean OrderService` simultaneously in the runnable example, as that creates duplicate beans.
 
-Việc chọn `@Bean` hay `@Service` không làm thay đổi hợp đồng constructor injection. `@Bean` thích hợp khi muốn tập trung wiring ở ranh giới cấu hình hoặc class không thuộc quyền sửa của mình; component scanning tiện với các thành phần do ứng dụng sở hữu và đặt đúng phạm vi scan.
+Choosing `@Bean` vs. `@Service` does not alter the constructor injection contract. `@Bean` fits well when centralizing wiring at the config boundary or wiring classes you do not own; component scanning is convenient for application-owned components placed in a well-scoped package.
 
-## 8. Bước D: một unit test cho cả hai kiểu lắp ghép
+## 8. Step D: One Unit Test Suite for Both Wiring Styles
 
-Một bài thực hành DI hoàn chỉnh không thể chỉ dừng ở câu “ứng dụng chạy được”. Cần chứng minh **service có thể được tạo trong test bằng fake**, bất kể runtime dùng manual hay container.
+A complete DI exercise cannot stop at "the app runs." You must prove the **service can be constructed in tests using fakes**, regardless of whether runtime uses manual wiring or a container.
 
-Tạo **`OrderServicePlainTest.java`**:
+Create **`OrderServicePlainTest.java`**:
 
 ```java
 package example.di;
@@ -524,7 +524,7 @@ public final class OrderServicePlainTest {
         Instant fixed = Instant.parse("2025-05-01T00:00:00Z");
         Clock clock = Clock.fixed(fixed, ZoneOffset.UTC);
 
-        // Không có Spring context; dùng cùng constructor với runtime.
+        // No Spring context; uses the exact same constructor as runtime.
         OrderService service =
             new OrderService(fakeStore, fakeSender, clock);
         Order result = service.place("O-test", 1000);
@@ -550,13 +550,13 @@ public final class OrderServicePlainTest {
             service.place(" ", 100);
             throw new AssertionError("expected invalid orderId");
         } catch (IllegalArgumentException expected) {
-            // ID rỗng bị chặn trước mọi tác dụng bên ngoài.
+            // Blank ID blocked before any external side effect.
         }
         try {
             service.place("O-2", -1);
             throw new AssertionError("expected invalid amount");
         } catch (IllegalArgumentException expected) {
-            // Số tiền âm bị chặn.
+            // Negative amount blocked.
         }
         check(calls.isEmpty(), "invalid input caused a side effect");
     }
@@ -590,31 +590,31 @@ public final class OrderServicePlainTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=example.di.OrderServicePlainTest
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 PASS
 ```
 
-Không có annotation mock, không cần Spring test context, không cần DB và không phụ thuộc đồng hồ thật cho assertion thời gian. Chính **constructor của `OrderService`** tạo ra đường thay thế dependency tự nhiên.
+No mocking annotations, no Spring test context, no database, and no real-clock reliance for time assertions. **`OrderService`'s constructor itself** provides the natural seam for substituting dependencies.
 
-**Giới hạn quan trọng:** test này chứng minh hành vi của service và cách fake được inject. Nó **không chứng minh rằng `SpringWiring` đã đăng ký đủ bean**. Để xác nhận cấu hình container, cần thêm một kiểm thử riêng.
+**Important limitation:** this test proves service behavior and that fakes can be injected. It **does not prove `SpringWiring` registered all required beans**. To verify container configuration, add a separate check.
 
-### 8.1. Test cho thấy một vấn đề nghiệp vụ chưa được giải quyết
+### 8.1. Test Exposes an Unresolved Business Concern
 
-Ở `testSendFailureIsVisible`, `save` xảy ra trước rồi `send` thất bại. Exception được truyền lên; **không có rollback** trong ví dụ. Nếu caller retry toàn bộ use case, có thể lưu lại hoặc gửi lại tùy implementation. Đây là bài toán **consistency, idempotency và outbox**, không phải khác biệt giữa manual DI và container.
+In `testSendFailureIsVisible`, `save` executes first and then `send` fails. The exception propagates; there is **no rollback** in the example. If a caller retries the whole use case, it could re-save or re-send depending on implementations. This is a **consistency, idempotency, and outbox** problem—not a difference between manual DI and containers.
 
-Đừng đánh giá kiến trúc DI qua một lỗi nghiệp vụ mà cả hai cách lắp ghép đều có. Khi so sánh công bằng, hãy giữ nguyên hành vi và xác định riêng các giới hạn cần giải quyết.
+Never evaluate DI approaches based on a business gap shared equally by both wiring styles. Keep business behavior fixed for a fair comparison and address production gaps explicitly.
 
-## 9. Bước E: smoke test riêng cho Spring wiring
+## 9. Step E: Dedicated Smoke Test for Spring Wiring
 
-Tạo **`ContainerWiringSmoke.java`**:
+Create **`ContainerWiringSmoke.java`**:
 
 ```java
 package example.di;
@@ -648,35 +648,35 @@ public final class ContainerWiringSmoke {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=example.di.ContainerWiringSmoke
 ```
 
-Smoke test này có mục tiêu rất hẹp:
+This smoke test has a very narrow purpose:
 
-- Tạo được `ApplicationContext` với cấu hình đã khai báo.
-- Phân giải đúng `OrderService`, `OrderStore` và `ReceiptSender`.
-- Xác minh hành vi **singleton mặc định** của cùng một bean trong context.
+- Verify `ApplicationContext` builds cleanly from the declared configuration.
+- Verify `OrderService`, `OrderStore`, and `ReceiptSender` resolve properly.
+- Verify the **default singleton** behavior for the same bean within one context.
 
-Nó **không** thay thế test logic, không phải load test, và không kiểm tra database/network. Trong ứng dụng thật, có thể dùng JUnit và kiểm thử cấu hình Spring chuyên dụng; tránh khởi động cả context chỉ để test một nhánh tính toán nhỏ.
+It **does not** replace business logic tests, is not a load test, and does not check databases/networks. In real applications, use JUnit and Spring's dedicated configuration test tools; avoid booting the entire context just to test a small calculation branch.
 
-### 9.1. Tại sao cần cả hai loại test?
+### 9.1. Why Do You Need Both Types of Tests?
 
-| Test | Hỏng khi nào? | Cần container? |
+| Test | When Does It Fail? | Needs Container? |
 | --- | --- | --- |
-| `OrderServicePlainTest` | Luật validation, thứ tự save/send, truyền thời gian hoặc exception sai | Không |
-| `ContainerWiringSmoke` | Thiếu bean, nhiều bean mơ hồ, scope/binding không như mong đợi | Có |
-| Adapter/integration test | Lưu DB, gửi email, đóng file hoặc truy vấn thực không đúng | Tùy adapter |
+| `OrderServicePlainTest` | Broken validation rules, save/send ordering, timestamp passing, or exceptions | No |
+| `ContainerWiringSmoke` | Missing bean, ambiguous beans, unexpected scope/binding | Yes |
+| Adapter/integration test | Real DB saves, email sending, file closing, or queries misbehave | Depends on adapter |
 
-Việc có container tạo thêm **một loại rủi ro cấu hình**; test wiring nhắm đúng rủi ro đó. Nhưng nó không buộc mọi unit test phải phụ thuộc framework.
+Introducing a container introduces a **new class of configuration risks**; wiring tests target that risk directly without forcing all unit tests onto the framework.
 
-## 10. Thay đổi yêu cầu: thêm một triển khai `ReceiptSender`
+## 10. Requirement Change: Adding Another `ReceiptSender` Implementation
 
-Giả sử hệ thống cần gửi biên nhận bằng file trong một môi trường. Ta thêm `FileReceiptSender` có cùng contract và quản lý `BufferedWriter`. Cả `ManualApp` lẫn `SpringWiring` có thể chọn implementation mới. **`OrderService` không thay đổi.**
+Suppose the system needs to write receipts to a file in one environment. We add `FileReceiptSender` sharing the same contract and managing a `BufferedWriter`. Both `ManualApp` and `SpringWiring` can choose the new implementation. **`OrderService` does not change.**
 
-### 10.1. Một adapter mới
+### 10.1. A New Adapter
 
 ```java
 package example.di;
@@ -713,14 +713,14 @@ public final class FileReceiptSender implements ReceiptSender, AutoCloseable {
 }
 ```
 
-Đây là file mở rộng **`FileReceiptSender.java`** chỉ thêm khi thực hiện bài tập mở rộng, không phải file bắt buộc của demo cơ bản. Adapter ghi thêm dữ liệu vào file mỗi lần chạy; nó có resource cần đóng. Không coi `BufferedWriter` là an toàn cho các lời gọi `send`/`close` đồng thời.
+This is an optional extension file **`FileReceiptSender.java`** added only for the extension exercise, not required for the baseline demo. The adapter appends to the file on each run and holds a closeable resource. Do not treat `BufferedWriter` as safe for concurrent `send`/`close` calls.
 
-### 10.2. DI thủ công: root sở hữu file sender
+### 10.2. Manual DI: Root Owns the File Sender
 
-Một nhánh lắp ghép thay thế trong `ManualApp`:
+An alternative wiring branch inside `ManualApp`:
 
 ```java
-// Phác thảo thay thế, nằm trong main khi dùng mode "file".
+// Alternative sketch inside main when running in "file" mode.
 try (FileReceiptSender owned = new FileReceiptSender(Path.of("receipts.log"))) {
     OrderService service = new OrderService(
         new InMemoryOrderStore(), owned, Clock.systemUTC());
@@ -728,11 +728,11 @@ try (FileReceiptSender owned = new FileReceiptSender(Path.of("receipts.log"))) {
 }
 ```
 
-Đoạn trên cần import `Path` và `Clock` khi ghép vào `ManualApp`. **Root** mở và đóng tài nguyên; `OrderService` chỉ nhận `ReceiptSender` để dùng, không tự đóng nó.
+This snippet requires importing `Path` and `Clock` when added to `ManualApp`. **The root** opens and closes the resource; `OrderService` receives `ReceiptSender` only for use and never closes it itself.
 
-### 10.3. Spring: đăng ký bean và đóng khi context shutdown
+### 10.3. Spring: Register Bean and Close on Context Shutdown
 
-Trong `SpringWiring`, **thay** phương thức `receiptSender()` cũ bằng:
+In `SpringWiring`, **replace** the old `receiptSender()` method with:
 
 ```java
 @Bean(destroyMethod = "close")
@@ -741,25 +741,25 @@ public ReceiptSender receiptSender() throws IOException {
 }
 ```
 
-Đoạn này dùng `@Bean` từ Spring và cần import `IOException`, `Path`; không phải một lớp độc lập. Vì bean được context tạo/sở hữu trong ví dụ và có `close()`, Spring có thể gọi destroy method khi đóng context theo cấu hình này. `@Bean(destroyMethod = "close")` giúp ý định ownership rõ ràng.
+This snippet uses Spring's `@Bean` and needs `IOException` and `Path` imports; it is not a standalone class. Because the bean is created/owned by the context in this example and has `close()`, Spring can invoke the destroy method on context shutdown under this configuration. `@Bean(destroyMethod = "close")` makes ownership intent explicit.
 
-**Lưu ý giới hạn:** Không đăng ký *đồng thời* cả bean console và file với cùng type `ReceiptSender` nếu cấu hình chưa có quy tắc chọn (qualifier, primary, profile hoặc conditional binding). Đừng sửa `OrderService` để nó tự quyết định mode, vì sẽ phá vỡ nguyên lý DI đang thực hành.
+**Limitation note:** Do not register *both* console and file beans as `ReceiptSender` simultaneously without a selection rule (qualifier, primary, profile, or conditional binding). Never edit `OrderService` to select modes itself, as that breaks the DI principle being practiced.
 
-### 10.4. Nếu có hai sender cùng một lúc
+### 10.4. When Two Senders Coexist
 
-DI thủ công:
+Manual DI:
 
 ```java
 ReceiptSender console = new ConsoleReceiptSender();
 ReceiptSender file = new FileReceiptSender(Path.of("receipts.log"));
-// Root phải chọn đúng một sender cho OrderService
-// và chịu trách nhiệm đóng file nếu đã tạo.
+// Root must select strictly one sender for OrderService
+// and close the file sender if it created one.
 ```
 
-Trong Spring, hai bean `ReceiptSender` tương thích sẽ khiến injection theo type **có thể mơ hồ**. Một phương án là định danh và dùng qualifier tại phương thức cấu hình:
+In Spring, two compatible `ReceiptSender` beans make by-type injection **ambiguous**. One option is naming beans and applying a qualifier in the config method:
 
 ```java
-// Chỉ là ví dụ lựa chọn khi cả hai bean tồn tại.
+// Selection example only when both beans exist.
 @Bean
 public OrderService orderService(
         OrderStore store,
@@ -769,37 +769,37 @@ public OrderService orderService(
 }
 ```
 
-Muốn đoạn này hoạt động phải **đăng ký bean tên `consoleSender`** và import `org.springframework.beans.factory.annotation.Qualifier`. Đây là **phương án thay thế** phương thức `orderService(...)` ban đầu, không thêm song song hai bean `OrderService`. Một hệ thống thật có thể chọn theo profile hoặc thuộc tính cấu hình, với rule rõ ràng và test tương ứng.
+For this snippet to work, you must **register a bean named `consoleSender`** and import `org.springframework.beans.factory.annotation.Qualifier`. This is an **alternative** to the original `orderService(...)` method—do not declare two `OrderService` beans side by side. A real system might select via profiles or config properties, backed by clear rules and tests.
 
-**Điểm so sánh:** manual DI bộc lộ sự lựa chọn bằng biến/tham chiếu tại root; container cần **metadata phân giải** khi nhiều bean cùng type. Không bên nào tự thay thế yêu cầu nghiệp vụ “chọn kênh nào”.
+**Comparison point:** manual DI makes the selection explicit via local variables/references at the root; a container needs **resolution metadata** when multiple beans share a type. Neither replaces the business decision of "which channel should be active?"
 
-## 11. Scope, ownership và vòng đời: cùng câu hỏi, hai cơ chế
+## 11. Scope, Ownership, and Lifecycle: Same Questions, Two Mechanisms
 
-### 11.1. Trong DI thủ công
+### 11.1. In Manual DI
 
-Root tạo object, biết instance nào chia sẻ và khi nào đóng. Nếu hai service dùng chung một client, root có thể truyền cùng reference. Nếu cần resource riêng cho một thao tác, root hoặc factory cấp resource trong phạm vi đúng.
+The root constructs objects, knows which instances are shared, and knows when to close them. If two services share a client, the root passes the same reference. If a per-operation resource is needed, the root or a factory issues it within the right scope.
 
-Với `AutoCloseable`, hãy dùng `try-with-resources` **ở nơi thực sự sở hữu** tài nguyên. Constructor injection không tự chuyển quyền đóng: `OrderService` chỉ mượn sender.
+For `AutoCloseable`, place `try-with-resources` **where ownership actually lives**. Constructor injection does not transfer closing rights: `OrderService` merely borrows the sender.
 
-### 11.2. Trong Spring
+### 11.2. In Spring
 
-Bean mặc định là **singleton theo từng `ApplicationContext`**. Khi container quản lý một bean có destroy callback, nó có thể đóng bean lúc context shutdown. Prototype hoặc bean được tự tạo bên ngoài context có hợp đồng khác; **không nên giả định mọi resource tự động được đóng** chỉ vì project dùng Spring.
+Beans default to **singleton per `ApplicationContext`**. When the container manages a bean with a destroy callback, it can close it on context shutdown. Prototypes or objects created outside the context follow different contracts; **never assume every resource closes automatically** just because the project uses Spring.
 
-| Vấn đề | DI thủ công | Spring container |
+| Concern | Manual DI | Spring Container |
 | --- | --- | --- |
-| Chia sẻ một instance | Root truyền cùng tham chiếu | Singleton scope mặc định theo context |
-| Tạo instance mới mỗi lần dùng | Root gọi `new` hoặc factory | Có thể dùng scope/prototype/provider phù hợp |
-| Đóng singleton có resource | `try-with-resources` hoặc shutdown tại root | Destroy callback, `@Bean(destroyMethod=...)` hoặc quản lý tương đương |
-| Resource mở theo từng thao tác | Caller/factory định nghĩa ownership | Vẫn cần hợp đồng ownership ngoài container |
-| Điều phối worker khi shutdown | Root dừng task rồi đóng resource | Container hỗ trợ lifecycle, nhưng ứng dụng vẫn phải phối hợp tác vụ |
+| Share one instance | Root passes the same reference | Default singleton scope per context |
+| Create fresh instance per use | Root calls `new` or a factory | Appropriate scope/prototype/provider |
+| Close singleton holding resource | `try-with-resources` or shutdown in root | Destroy callback, `@Bean(destroyMethod=...)`, or equivalent |
+| Resource opened per operation | Caller/factory defines ownership | Ownership contract still needed outside container |
+| Coordinate workers on shutdown | Root stops tasks before closing resources | Container helps lifecycle, yet app must still coordinate tasks |
 
-### 11.3. Lỗi sống ngắn trong service sống dài
+### 11.3. Short-Lived Resource Inside a Long-Lived Service
 
-Không nên inject một `InputStream` đã mở vào singleton `OrderService` nếu stream chỉ hợp lệ cho một request. Cách phù hợp có thể là truyền dữ liệu theo phương thức hoặc inject factory:
+Never inject an already-opened `InputStream` into a singleton `OrderService` if the stream is valid only for one request. Instead, pass data per method or inject a factory:
 
 ```java
 interface InputFactory {
-    // Mỗi lần mở trả về stream mới; bên gọi chịu trách nhiệm đóng.
+    // Each open returns a fresh stream; caller must close it.
     java.io.InputStream open() throws java.io.IOException;
 }
 
@@ -822,39 +822,39 @@ final class ImportService {
 }
 ```
 
-Ví dụ này đúng cho **cả manual DI lẫn Spring**. Container không giải quyết một thiết kế giữ reference đến stream đã đóng. Scope và ownership là vấn đề **của mô hình ứng dụng**, không phải chỉ của cấu hình framework.
+This applies to **both manual DI and Spring**. A container cannot rescue a design that retains a reference to a closed stream. Scope and ownership belong to the **application model**, not solely framework configuration.
 
-### 11.4. Singleton không tự thread-safe
+### 11.4. Singletons Are Not Automatically Thread-Safe
 
-`OrderService` lưu các reference `final`, nhưng nếu `OrderStore`, `ReceiptSender` hoặc adapter có mutable state không thread-safe, việc dùng cùng bean singleton từ nhiều request có thể gây race. `InMemoryOrderStore` của demo dùng `ConcurrentHashMap` cho thao tác map cơ bản, không thay thế các bảo đảm nghiệp vụ đa bước. `FileReceiptSender` cũng phải được thiết kế đồng bộ hoặc cấp scope phù hợp nếu nhiều thread cùng gửi.
+`OrderService` stores `final` references, yet if `OrderStore`, `ReceiptSender`, or an adapter holds non-thread-safe mutable state, sharing a singleton bean across concurrent requests causes races. The demo's `InMemoryOrderStore` uses `ConcurrentHashMap` for individual map calls, which does not substitute for multi-step business guarantees. `FileReceiptSender` must also be synchronized or scoped appropriately if multiple threads send concurrently.
 
-## 12. Khi graph lớn: container giúp gì và làm phức tạp gì?
+## 12. When the Graph Grows: What Containers Help With and What They Complicate
 
-Hãy tưởng tượng từ một `OrderService` phát triển thành đồ thị có nhiều tầng: controller → application service → repository → data source; handler → sender → HTTP client; worker → audit → exporter.
+Imagine growing from one `OrderService` into a multi-layered graph: controllers → application services → repositories → data sources; handlers → senders → HTTP clients; workers → audit → exporters.
 
-### Lợi ích có thể thấy
+### Potential Benefits
 
-- Cấu hình tập trung/khai báo có thể giảm việc viết lại thứ tự `new` và truyền tham số.
-- Có cơ chế phân giải theo kiểu, qualifier, tên hoặc metadata khác.
-- Hỗ trợ quản lý scope, callback khởi tạo/hủy và tích hợp với framework.
-- Có thể tổ chức nhiều module cấu hình và các biến thể đã tồn tại thật.
+- Centralized/declarative configuration reduces boilerplate `new` ordering and argument passing.
+- Supports resolution by type, qualifiers, names, or other metadata.
+- Assists with scope management, init/destroy callbacks, and framework integrations.
+- Organizes multiple configuration modules and existing variants cleanly.
 
-### Chi phí cần dự trù
+### Costs to Anticipate
 
-- Thêm dependency framework và quy tắc đăng ký bean.
-- Lỗi **missing bean**, **ambiguous bean** hoặc **circular dependency** có thể xuất hiện khi dựng context.
-- Phải hiểu scope thực tế: singleton, prototype, request và sự khác nhau giữa tài nguyên do container tạo với tài nguyên tự tạo.
-- Context test có thể chậm hơn unit test Java thuần.
-- Việc debug một binding theo profile/qualifier có thể khó hơn theo dõi một lời gọi `new` tường minh.
+- Adds framework dependencies and bean registration rules.
+- **Missing bean**, **ambiguous bean**, or **circular dependency** errors can surface when building the context.
+- Requires understanding actual scopes: singleton, prototype, request, and container-managed vs. unmanaged resources.
+- Context tests can be slower than plain-Java unit tests.
+- Debugging profile/qualifier-driven bindings can be harder than tracing an explicit `new` call.
 
-**Không có điểm hòa vốn cố định** như “trên 20 service phải dùng container”. Quyết định dựa trên quy mô object graph, nhu cầu tích hợp, sự đa dạng của binding, khả năng bảo trì và kinh nghiệm đội ngũ.
+**There is no fixed break-even point** like "over 20 services you must use a container." Decide based on object graph scale, framework integration needs, binding diversity, maintainability, and team experience.
 
-### 12.1. Không biến Spring thành service locator
+### 12.1. Do Not Turn Spring Into a Service Locator
 
-Ví dụ xấu:
+Bad example:
 
 ```java
-// Pseudocode: tránh đưa ApplicationContext vào logic đơn hàng.
+// Pseudocode: avoid bringing ApplicationContext into order logic.
 final class BadOrderService {
     private final ApplicationContext context;
 
@@ -869,101 +869,101 @@ final class BadOrderService {
 }
 ```
 
-Đoạn này cố ý lược các import và phương thức để minh họa anti-pattern. Service đã biết một cơ chế tìm dependency thay vì khai báo dependency thật trong constructor. **DI container nên nằm ở ranh giới composition**, không phải nơi mọi phương thức nghiệp vụ phải truy vấn để tiếp tục công việc.
+This snippet intentionally omits imports and methods to illustrate the anti-pattern. The service now knows a lookup mechanism instead of declaring real dependencies in its constructor. **A DI container belongs at the composition boundary**, not inside business methods querying it to get their job done.
 
-## 13. Bảng so sánh qua các thay đổi thực tế
+## 13. Comparison Across Real-World Changes
 
-| Yêu cầu thay đổi | DI thủ công | Container |
+| Change Requirement | Manual DI | Container |
 | --- | --- | --- |
-| Đổi console sang file tại startup | Chọn/tạo adapter khác ở root | Thay binding hoặc điều kiện đăng ký bean |
-| Thêm dependency mới cho service | Cập nhật constructor và những chỗ `new` | Cập nhật constructor, thêm/điều chỉnh bean |
-| Một interface có hai implementation | Root chọn instance tường minh | Cần quy tắc phân giải nếu có nhiều bean phù hợp |
-| Unit test một luật nghiệp vụ | Fake + `new OrderService(...)` | **Vẫn fake + `new OrderService(...)`** |
-| Kiểm tra wiring | Test code root/module composition | Test dựng context và kiểm tra binding |
-| Tài nguyên cần đóng | Root theo dõi owner và gọi `close` | Container có thể dùng destroy callbacks cho bean nó sở hữu |
-| Tạo resource riêng theo request | Factory/phương thức có lifetime rõ | Scope hoặc provider phù hợp; vẫn cần ownership |
-| Graph nhiều module, nhiều cấu hình | Chia root thành các module factory/wiring | Container có lợi thế tự động hóa nhưng tăng cấu hình |
+| Swap console for file at startup | Instantiate different adapter at root | Change binding or conditional bean registration |
+| Add a new dependency to service | Update constructor and `new` sites | Update constructor and add/adjust bean |
+| Two implementations of one interface | Root chooses instance explicitly | Requires resolution rule when multiple beans match |
+| Unit test a business rule | Fakes + `new OrderService(...)` | **Still fakes + `new OrderService(...)`** |
+| Verify wiring | Test root/module composition code | Boot test context and inspect bindings |
+| Resource needing close | Root tracks owner and calls `close` | Container can run destroy callbacks for beans it owns |
+| Create per-request resource | Factory/method with explicit lifetime | Appropriate scope or provider; ownership still required |
+| Large multi-module, multi-config graph | Split root into factory/wiring modules | Container reduces repetition at the cost of configuration |
 
-Một nguyên tắc quan trọng khi chọn giải pháp: **đừng so sánh bằng số dòng của hai hàm main**. Hãy so sánh **tổng chi phí** của việc tạo, cấu hình, test, xử lý lỗi, vận hành và thay đổi về sau.
+An important rule when choosing: **do not compare by counting lines in two `main` methods**. Compare the **total cost** of construction, configuration, testing, error handling, operations, and future change.
 
-## 14. Bài tập thực hành có tiêu chí chấm
+## 14. Practice Exercises with Grading Criteria
 
-### Bài 1 — Chứng minh giữ nguyên nghiệp vụ
+### Exercise 1 — Prove Business Logic Stays Unchanged
 
-Chạy `ManualApp` và `ContainerApp`. Sau đó mở `OrderService.java` và giải thích vì sao nó không biết chương trình đang dùng composition root nào.
+Run `ManualApp` and `ContainerApp`. Then open `OrderService.java` and explain why it cannot tell which composition root is running it.
 
-**Yêu cầu đạt:** chỉ ra ba dependency trong constructor, hai dữ liệu của phương thức `place` và vị trí cụ thể quyết định adapter ở mỗi cách. Không thay đổi `OrderService.java` khi chuyển đường khởi động.
+**Pass criterion:** point out the three constructor dependencies, the two `place` method arguments, and the exact spot choosing adapters in each approach. Do not modify `OrderService.java` when switching startup paths.
 
-### Bài 2 — Thay adapter ở cả hai cấu hình
+### Exercise 2 — Swap Adapters in Both Configurations
 
-Thêm `FileReceiptSender` theo gợi ý mục 10. Thiết kế cách bật chế độ file bằng tham số startup ở manual root và một binding có điều kiện/qualifier rõ ràng ở Spring.
+Add `FileReceiptSender` as outlined in Section 10. Design a startup flag for file mode in the manual root and a clear conditional/qualifier binding in Spring.
 
-**Yêu cầu đạt:** có thể chạy hai lựa chọn mà không sửa business service; file được đóng bởi owner và không bị đóng sớm khi service còn sử dụng.
+**Pass criterion:** both options run without editing the business service; the file is closed by its owner and never closed prematurely while the service still uses it.
 
-### Bài 3 — Kiểm thử một lỗi cấu hình container
+### Exercise 3 — Test a Container Configuration Error
 
-Cố ý xóa phương thức `@Bean receiptSender()` khỏi `SpringWiring`, rồi thực hiện smoke test. Dự đoán vì sao context không xây dựng được `OrderService`.
+Intentionally delete `@Bean receiptSender()` from `SpringWiring`, then run the smoke test. Predict why the context fails to construct `OrderService`.
 
-**Yêu cầu đạt:** nêu được dependency `ReceiptSender` bị thiếu, tìm và khôi phục đúng binding. Không “chữa” bằng cách viết `new ConsoleReceiptSender()` bên trong `OrderService`.
+**Pass criterion:** identify the missing `ReceiptSender` dependency, locate and restore the binding. Do not "fix" it by writing `new ConsoleReceiptSender()` inside `OrderService`.
 
-### Bài 4 — Tạo ambiguity có chủ đích
+### Exercise 4 — Create Intentional Ambiguity
 
-Đăng ký đồng thời `ConsoleReceiptSender` và `FileReceiptSender` như hai bean `ReceiptSender`, không định nghĩa cách chọn. Quan sát lỗi phân giải và sửa bằng bean name/qualifier hoặc chỉ kích hoạt một bean ở startup.
+Register both `ConsoleReceiptSender` and `FileReceiptSender` as two `ReceiptSender` beans without a selection rule. Observe the resolution error and fix it using bean names/qualifiers or activating only one bean at startup.
 
-**Yêu cầu đạt:** giải thích được vì sao phân giải theo type không đủ; lựa chọn là quyết định cấu hình, không phải thuật toán nghiệp vụ.
+**Pass criterion:** explain why by-type resolution is insufficient; choosing is a configuration decision, not business logic.
 
-### Bài 5 — Đổi scope và quan sát instance
+### Exercise 5 — Change Scope and Observe Instances
 
-Với cấu hình hiện tại, gọi `context.getBean(OrderService.class)` hai lần rồi so sánh tham chiếu. Nếu thay bean bằng scope prototype, dự đoán điều gì xảy ra khi lấy hai lần.
+With the current setup, call `context.getBean(OrderService.class)` twice and compare references. If you switch the bean to prototype scope, predict what happens on two lookups.
 
-**Yêu cầu đạt:** phân biệt singleton theo **một context** với prototype tạo instance mới khi lookup. Giải thích vì sao scope còn ảnh hưởng đến ownership và cleanup nếu bean có resource.
+**Pass criterion:** distinguish singleton per **one context** from prototype creating a fresh instance per lookup. Explain how scope also affects ownership and cleanup when a bean holds resources.
 
-### Bài 6 — Thử một fake sender ném exception
+### Exercise 6 — Test a Failing Fake Sender
 
-Viết test tạo `OrderService` bằng fake store, fake sender ném `IOException` và `Clock.fixed`. Kiểm tra đúng thứ tự gọi và lỗi đi lên caller.
+Write a test instantiating `OrderService` with a fake store, a fake sender throwing `IOException`, and `Clock.fixed`. Verify exact call ordering and error propagation to the caller.
 
-**Yêu cầu đạt:** test chạy không cần Spring và phản ánh rằng lưu đơn đã xảy ra trước lỗi gửi; không tuyên bố có rollback.
+**Pass criterion:** test runs without Spring and reflects that saving the order occurred before the send failure; do not claim rollback occurred.
 
-### Bài 7 — Quyết định có cần container chưa
+### Exercise 7 — Decide Whether a Container Is Needed Yet
 
-Giả sử team có năm use case, một database adapter, một sender và gần như không có binding theo môi trường. Bạn chọn manual DI hay container? Nếu số module tăng nhiều và hệ thống đã dùng Spring Web/transactions, lựa chọn có thay đổi không?
+Suppose a team has five use cases, one database adapter, one sender, and virtually no environment-specific bindings. Do you choose manual DI or a container? If module count grows significantly and the system already uses Spring Web/transactions, does the choice change?
 
-**Yêu cầu đạt:** lập luận theo chi phí lắp ghép, tích hợp framework, khả năng kiểm thử, cấu hình và lifecycle; không dùng một ngưỡng số lượng class cứng nhắc.
+**Pass criterion:** argue in terms of wiring cost, framework integration, testability, configuration, and lifecycle—not an arbitrary class-count threshold.
 
-## 15. Quy trình tự đối chiếu kết quả
+## 15. Self-Check Verification Procedure
 
-Một bảng kiểm ngắn cho buổi thực hành:
+A short checklist for the practice session:
 
-| Kiểm tra | Kỳ vọng |
+| Check | Expected |
 | --- | --- |
-| `ManualApp` khởi động | Gửi dòng `RECEIPT O-101: 25000 cents` |
-| `ContainerApp` khởi động | Gửi dòng **cùng giá trị đơn hàng**, thời gian có thể khác |
-| `OrderService.java` | Không import Spring, không tự `new` adapter |
-| `OrderServicePlainTest` | In `PASS`, không cần context |
-| `ContainerWiringSmoke` | In `PASS`, phân giải đúng graph |
-| Xóa bean `ReceiptSender` | Spring báo thiếu dependency khi tạo context |
-| Đăng ký hai sender cùng type không phân biệt | Có thể báo ambiguity khi phân giải |
-| Chuyển sang adapter có file | Owner đóng đúng lúc, service không tự đóng |
+| `ManualApp` starts | Prints `RECEIPT O-101: 25000 cents` |
+| `ContainerApp` starts | Prints **same order values**, timestamp may differ |
+| `OrderService.java` | Zero Spring imports, no self-instantiated adapters |
+| `OrderServicePlainTest` | Prints `PASS`, no context needed |
+| `ContainerWiringSmoke` | Prints `PASS`, resolves intended graph |
+| Remove `ReceiptSender` bean | Spring reports missing dependency when building context |
+| Register two undifferentiated senders | Reports ambiguity at resolution time |
+| Switch to file adapter | Owner closes at the right time, service never self-closes |
 
-Nếu một trong các tiêu chí không đạt, hãy kiểm tra **đúng ranh giới** trước. Lỗi logic trong `OrderService` không được chữa bằng annotation; lỗi thiếu bean không được chữa bằng `new` bên trong nghiệp vụ; lỗi stream đã đóng không được chữa chỉ bằng đổi scope mà không xét ownership.
+If any criterion fails, check the **right boundary** first. Logic bugs in `OrderService` are not fixed with annotations; missing-bean errors are not fixed with `new` inside business code; closed-stream errors are not fixed merely by changing scope without checking ownership.
 
-### 15.1. Checklist khi code review
+### 15.1. Code Review Checklist
 
-1. **Cùng business class có được dùng ở cả hai cách chạy không?**
-2. **Dependency bắt buộc hiện rõ trong constructor?** Có static singleton/service locator ẩn không?
-3. **Adapter được chọn ở root/config?** Hay logic nghiệp vụ đang tự đọc biến môi trường?
-4. **Test nghiệp vụ không phụ thuộc container?** Có fake và `Clock.fixed` không?
-5. **Test wiring tập trung vào binding?** Không dùng context test cho mọi trường hợp tính toán?
-6. **Scope và ownership được ghi rõ?** Bean/file/client nào có `close()`, ai đóng?
-7. **Nhiều implementation có quy tắc chọn tường minh?**
-8. **Có tránh được cấu hình framework quá mức khi graph còn nhỏ?**
-9. **Việc đổi từ manual sang container có bảo toàn hành vi lỗi và thứ tự side effect?**
-10. **Có phân biệt DI với DI container trong cách giải thích kiến trúc?**
+1. **Is the exact same business class used in both execution modes?**
+2. **Are required dependencies explicit in the constructor?** Any hidden static singletons or service locators?
+3. **Are adapters chosen in root/config?** Or is business logic reading environment variables?
+4. **Are business tests container-free?** Using fakes and `Clock.fixed`?
+5. **Do wiring tests focus on bindings?** Avoiding booting the context for every arithmetic check?
+6. **Are scope and ownership documented?** Which beans/files/clients have `close()`, and who calls it?
+7. **Do multiple implementations have explicit selection rules?**
+8. **Is heavy framework config avoided while the graph is still small?**
+9. **Does moving from manual to container preserve error behavior and side-effect order?**
+10. **Does the architectural explanation distinguish DI from a DI container?**
 
-## 16. Kết luận
+## 16. Conclusion
 
-**DI thủ công và DI container không phải hai kiểu thiết kế nghiệp vụ đối lập.** Cả hai đều có thể tạo **cùng một object graph** và cấp dependency qua **cùng constructor**. Khác biệt nằm ở việc ai đăng ký, phân giải, khởi tạo và theo dõi vòng đời của các đối tượng.
+**Manual DI and a DI container are not opposing business designs.** Both can build the **exact same object graph** and pass dependencies through the **exact same constructor**. The difference lies in who registers, resolves, instantiates, and tracks object lifecycles.
 
-Với ứng dụng nhỏ, **composition root Java thuần** thường đơn giản, dễ quan sát và đủ mạnh. Khi graph lớn, nhiều biến thể cấu hình hoặc cần tích hợp sâu với framework, **Spring container** có thể giảm việc lắp ghép lặp lại và hỗ trợ scope/lifecycle. Cả hai đều yêu cầu người thiết kế hiểu **hợp đồng, ownership, dependency lifetime, lỗi cấu hình và tác dụng bên ngoài**.
+For small applications, a **plain-Java composition root** is often simpler, more transparent, and plenty capable. As graphs grow, configuration variants multiply, or deep framework integration is needed, a **Spring container** reduces repetitive wiring and helps with scopes/lifecycles. Both require designers to understand **contracts, ownership, dependency lifetimes, configuration failures, and external side effects**.
 
-Điều nên giữ khi hệ thống phát triển không phải một thư viện cụ thể, mà là ranh giới thiết kế: **service sử dụng dependency đã được cấp; composition root hoặc container chịu trách nhiệm tạo và lắp ghép**. Khi đó, việc chuyển từ Java thuần sang DI container chủ yếu là thay lớp lắp ghép, không phải viết lại nghiệp vụ và toàn bộ unit test.
+What must be preserved as a system grows is not a specific library, but the design boundary: **services use provided dependencies; the composition root or container creates and wires them**. With that boundary in place, moving from plain Java to a DI container is primarily swapping the wiring layer—not rewriting business logic and your entire unit test suite.

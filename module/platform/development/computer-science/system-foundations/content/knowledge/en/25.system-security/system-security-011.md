@@ -1,266 +1,266 @@
-# Giới hạn tài nguyên, tấn công từ chối dịch vụ và cách cô lập ảnh hưởng
+# Resource Limits, Denial-of-Service Attacks, and Blast Radius Isolation
 
-Một dịch vụ có thể xử lý hàng nghìn yêu cầu mỗi giây khi tải bình thường nhưng vẫn ngừng phục vụ chỉ vì một tài nguyên quan trọng bị dùng hết. Một số lượng nhỏ yêu cầu tốn CPU, một hàng đợi không có giới hạn, quá nhiều kết nối nhàn rỗi hoặc một tiến trình tạo quá nhiều tệp đều có thể làm dịch vụ suy giảm. Kẻ tấn công có thể khai thác những điểm yếu này để khiến người dùng hợp lệ không truy cập được hệ thống. Đây là nhóm vấn đề thường được gọi là tấn công từ chối dịch vụ (*Denial of Service - DoS*).
+A service can handle thousands of requests per second under normal load yet still stop serving simply because one critical resource runs out. A small number of CPU-heavy requests, an unbounded queue, too many idle connections, or a process creating too many files can all degrade a service. Attackers can exploit these weaknesses to prevent legitimate users from reaching the system. This class of problems is commonly known as a *Denial of Service (DoS)* attack.
 
-Bài học này thuộc module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, nơi người học kết nối cơ chế hệ điều hành, mạng, tiến trình, bộ nhớ và hệ phân tán để giải thích vấn đề hiệu năng, đồng bộ và độ tin cậy. Ta sẽ tìm hiểu các loại tài nguyên cần bảo vệ, cách đặt giới hạn và kiểm soát tải, cùng những kỹ thuật cô lập để một thành phần gặp sự cố không kéo sập toàn bộ hệ thống.
+This lesson belongs to the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, where learners connect operating system, networking, process, memory, and distributed-system mechanisms to explain performance, synchronization, and reliability. We will examine which resources need protection, how to set limits and control load, and isolation techniques so a failing component does not bring down the entire system.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Nhận diện các tài nguyên có thể bị cạn kiệt và giải thích cách sự cạn kiệt làm giảm tính sẵn sàng.
-- Phân biệt DoS, DDoS, quá tải do nhu cầu hợp lệ và lỗi dây chuyền giữa các dịch vụ.
-- Lựa chọn giới hạn phù hợp cho tốc độ yêu cầu, số tác vụ đồng thời, hàng đợi, thời gian xử lý và dung lượng dữ liệu.
-- Giải thích vai trò của quota, rate limiting, backpressure, load shedding và circuit breaker.
-- Mô tả cách dùng tiến trình, container, cgroup, worker pool và bulkhead để giới hạn phạm vi ảnh hưởng.
-- Xây dựng quy trình quan sát, kiểm thử và điều chỉnh giới hạn theo tải công việc thực tế.
+- Identify exhaustible resources and explain how exhaustion degrades availability.
+- Distinguish DoS, DDoS, overload from legitimate demand, and cascading failures across services.
+- Choose appropriate limits for request rate, concurrency, queues, processing time, and data size.
+- Explain the roles of quotas, rate limiting, backpressure, load shedding, and circuit breakers.
+- Describe how processes, containers, cgroups, worker pools, and bulkheads limit blast radius.
+- Build workflows to observe, test, and tune limits against real workloads.
 
-## 1. Tài nguyên là hữu hạn
+## 1. Resources Are Finite
 
-Mọi chương trình đều chạy trong một môi trường có tài nguyên hữu hạn. Dù máy chủ có nhiều CPU, RAM và băng thông, mỗi tài nguyên vẫn có giới hạn vật lý, giới hạn cấu hình hoặc giới hạn mà hệ điều hành và nền tảng áp đặt.
+Every program runs in an environment with finite resources. No matter how much CPU, RAM, and bandwidth a server has, each resource still has physical limits, configured limits, or limits imposed by the OS and platform.
 
-Những tài nguyên thường cần được kiểm soát gồm:
+Resources that commonly need control include:
 
-| Tài nguyên | Cách có thể bị tiêu thụ quá mức | Hệ quả thường gặp |
+| Resource | How It Can Be Over-Consumed | Common Consequences |
 |---|---|---|
-| CPU | Yêu cầu tính toán đắt, vòng lặp, xử lý dữ liệu lớn hoặc quá nhiều tác vụ đồng thời. | Độ trễ tăng, hàng đợi CPU dài, tiến trình khác thiếu thời gian chạy. |
-| Bộ nhớ | Yêu cầu lớn, nhiều đối tượng được giữ lại, bộ đệm không giới hạn hoặc rò rỉ bộ nhớ. | Áp lực bộ nhớ, paging, OOM killer hoặc tiến trình bị kết thúc. |
-| Kết nối và socket | Mở quá nhiều kết nối, giữ kết nối nhàn rỗi hoặc không đóng tài nguyên đúng lúc. | Hết file descriptor, cạn bảng trạng thái hoặc connection pool. |
-| Tiến trình và luồng | Tạo quá nhiều process/thread hoặc task. | Tốn bộ nhớ stack, scheduler quá tải, chạm giới hạn PID/task. |
-| Đĩa và I/O | Ghi log quá nhiều, tạo tệp lớn, đọc/ghi ngẫu nhiên hoặc hàng đợi I/O kéo dài. | Hết dung lượng, tăng độ trễ, dịch vụ khác không ghi được dữ liệu. |
-| Băng thông và packet processing | Lưu lượng đầu vào lớn hoặc nhiều gói nhỏ. | Nghẽn đường truyền, tăng chi phí xử lý mạng, mất gói. |
-| Hàng đợi và bộ đệm | Nhận công việc nhanh hơn khả năng xử lý trong thời gian dài. | Bộ nhớ tăng, thời gian chờ dài và timeout dây chuyền. |
-| Tài nguyên phụ thuộc | Cạn kết nối database, worker của dịch vụ ngoài, quota API hoặc khóa phân tán. | Một phụ thuộc chậm có thể giữ tài nguyên của nhiều tầng phía trên. |
+| CPU | Expensive computation requests, loops, large data processing, or excessive concurrent tasks. | Latency spikes, long CPU runqueues, starvation of other processes. |
+| Memory | Large requests, retained objects, unbounded buffers, or memory leaks. | Memory pressure, paging, OOM killer, or process termination. |
+| Connections and sockets | Opening too many connections, holding idle connections, or failing to close resources promptly. | Exhausted file descriptors, state tables, or connection pools. |
+| Processes and threads | Spawning too many processes/threads or tasks. | Stack memory overhead, scheduler overload, hitting PID/task limits. |
+| Disk and I/O | Excessive logging, large file creation, random reads/writes, or growing I/O queues. | Out of disk space, higher latency, other services unable to write data. |
+| Bandwidth and packet processing | High ingress traffic volume or high rates of small packets. | Link congestion, high network-stack overhead, packet drops. |
+| Queues and buffers | Accepting work faster than processing capacity over sustained periods. | Growing memory usage, long wait times, and cascading timeouts. |
+| Downstream dependencies | Exhausted DB connections, external service workers, API quotas, or distributed locks. | One slow dependency can pin resources across multiple upstream tiers. |
 
-Một yêu cầu không nhất thiết tiêu thụ nhiều tài nguyên ở một nơi. Nó có thể giữ socket, chiếm một worker, chờ database, giữ bộ nhớ cho kết quả trung gian và tạo thêm log. Vì vậy, cần xem xét toàn bộ đường đi của yêu cầu thay vì chỉ đo CPU hoặc RAM của một tiến trình.
+A single request does not necessarily consume resources in just one place. It can hold a socket, occupy a worker, wait on a database, retain memory for intermediate results, and emit extra logs. Examine the full request path rather than measuring CPU or RAM on a single process alone.
 
-### Sử dụng, công suất và bão hòa
+### Utilization, Capacity, and Saturation
 
-**Sử dụng tài nguyên** cho biết phần năng lực đang được dùng. **Công suất phục vụ** là lượng công việc hệ thống có thể xử lý trong một đơn vị thời gian với mức chất lượng chấp nhận được. **Bão hòa** xảy ra khi nhu cầu tiến sát hoặc vượt công suất trong một khoảng thời gian, khiến yêu cầu phải chờ, bị từ chối hoặc hết thời hạn.
+**Utilization** measures how much capacity is currently used. **Capacity** is the amount of work a system can process per unit time at an acceptable quality level. **Saturation** occurs when demand approaches or exceeds capacity over a period, forcing work to queue, fail, or time out.
 
-Ví dụ, một worker xử lý trung bình 20 yêu cầu mỗi giây. Nếu hệ thống chỉ có 10 worker thì công suất lý thuyết xấp xỉ 200 yêu cầu mỗi giây, nhưng công suất thực tế còn phụ thuộc thời gian chờ I/O, phân bố độ dài yêu cầu, tranh chấp khóa và chi phí phụ trợ. Khi tốc độ đến vượt tốc độ xử lý, hàng đợi tăng dần. Nếu hàng đợi không có giới hạn, bộ nhớ có thể tăng cho đến khi tiến trình hoặc máy chủ không còn hoạt động ổn định.
+For example, one worker processes an average of 20 requests per second. With 10 workers, theoretical capacity is roughly 200 requests per second, though real capacity also depends on I/O wait, request-size distribution, lock contention, and overhead. When arrival rate exceeds service rate, queues grow. If a queue is unbounded, memory grows until the process or host becomes unstable.
 
-Một hệ thống được thiết kế tốt cần giới hạn cả tốc độ tiếp nhận lẫn lượng công việc đang chờ xử lý.
+A well-designed system bounds both intake rate and queued work waiting to be processed.
 
-## 2. Tấn công từ chối dịch vụ (DoS và DDoS)
+## 2. Denial-of-Service Attacks (DoS and DDoS)
 
-**DoS** là hành vi làm suy giảm hoặc ngăn người dùng hợp lệ truy cập dịch vụ bằng cách làm cạn tài nguyên, khai thác điểm yếu của giao thức hoặc khiến hệ thống phải xử lý công việc bất thường. DoS có thể đến từ một nguồn hoặc một số ít nguồn.
+**DoS** is an act that degrades or blocks legitimate users from accessing a service by exhausting resources, exploiting protocol weaknesses, or forcing the system to perform abnormal work. A DoS can originate from one or a few sources.
 
-**DDoS** (*Distributed Denial of Service*) là DoS được phát động từ nhiều thiết bị hoặc nguồn phân tán. Lưu lượng có thể đến từ nhiều địa chỉ và khu vực khác nhau, khiến việc chặn theo một địa chỉ IP đơn lẻ không đủ hiệu quả. Nguồn lưu lượng cũng có thể bị giả mạo trong một số dạng tấn công mạng.
+**DDoS** (*Distributed Denial of Service*) is a DoS launched from many distributed devices or sources. Traffic can arrive from many addresses and regions, making blocking a single IP address ineffective. Traffic sources may also be spoofed in certain network attacks.
 
-Không phải mọi lần dịch vụ quá tải đều là tấn công. Một đợt tăng trưởng người dùng, chiến dịch quảng bá, lỗi retry của client hoặc một tác vụ nội bộ bất thường cũng có thể tạo ra tình trạng tương tự. Cách phòng vệ nên dựa trên giới hạn và khả năng phục hồi, đồng thời dùng tín hiệu quan sát để phân biệt nhu cầu hợp lệ với hành vi đáng ngờ.
+Not every overload incident is an attack. A user surge, a marketing campaign, a buggy client retry loop, or an abnormal internal job can create similar symptoms. Defenses should rely on limits and resilience, using observability signals to distinguish legitimate demand from suspicious behavior.
 
-### Các nhóm DoS thường gặp
+### Common DoS Categories
 
-| Nhóm | Tài nguyên hoặc cơ chế bị gây áp lực | Hướng phòng vệ tiêu biểu |
+| Category | Pressured Resource or Mechanism | Typical Defense Direction |
 |---|---|---|
-| Volumetric | Băng thông và năng lực xử lý gói ở đường biên. | Lọc và hấp thụ lưu lượng tại nhà cung cấp, CDN hoặc dịch vụ chống DDoS; giới hạn ở lớp mạng. |
-| Protocol/state exhaustion | Bảng trạng thái kết nối, backlog, socket hoặc trạng thái giao thức. | Cấu hình backlog hợp lý, timeout, giới hạn kết nối, cơ chế bảo vệ TCP và lọc ở biên. |
-| Application-layer exhaustion | CPU, bộ nhớ, worker hoặc dependency do yêu cầu ứng dụng tốn kém. | Xác thực sớm, giới hạn kích thước, quota, rate limit, concurrency cap và timeout. |
-| Slow request / slow client | Worker, socket và bộ đệm bị giữ lâu bởi trao đổi chậm. | Timeout đọc/ghi, giới hạn thời gian hoàn tất request, giới hạn header/body và số kết nối. |
-| Algorithmic complexity | CPU hoặc bộ nhớ tăng mạnh với một đầu vào có cấu trúc bất lợi. | Kiểm soát độ phức tạp, giới hạn kích thước/độ sâu, thuật toán có cận rõ và kiểm thử đầu vào biên. |
-| Retry amplification | Tải tăng do nhiều client hoặc dịch vụ thử lại cùng lúc. | Deadline, backoff, jitter, retry budget và circuit breaker. |
+| Volumetric | Bandwidth and packet-processing capacity at the edge. | Filter and absorb traffic at the ISP, CDN, or DDoS mitigation service; network-layer limits. |
+| Protocol/state exhaustion | Connection state tables, backlogs, sockets, or protocol state. | Tune backlog sizes, timeouts, connection caps, TCP protections, and edge filtering. |
+| Application-layer exhaustion | CPU, memory, workers, or dependencies via expensive app requests. | Early auth, size limits, quotas, rate limits, concurrency caps, and timeouts. |
+| Slow request / slow client | Workers, sockets, and buffers held open by slow exchanges. | Read/write timeouts, total request duration limits, header/body and connection caps. |
+| Algorithmic complexity | CPU or memory spikes on adversarially structured input. | Control complexity, cap size/depth, use algorithms with tight bounds, and test edge inputs. |
+| Retry amplification | Load surges when many clients or services retry simultaneously. | Deadlines, backoff, jitter, retry budgets, and circuit breakers. |
 
-Ví dụ ở tầng ứng dụng là một endpoint tạo báo cáo. Một yêu cầu hợp lệ có thể kích hoạt truy vấn nhiều bảng, sắp xếp lượng dữ liệu lớn và tạo tệp tạm. Nếu endpoint không giới hạn khoảng thời gian truy vấn, kích thước kết quả và số tác vụ đồng thời, một số ít yêu cầu cũng có thể chiếm hết worker và I/O. Đây là lý do giới hạn tài nguyên cần gắn với chi phí thực tế của từng loại công việc.
+An application-layer example is a report-generation endpoint. A valid request might query multiple tables, sort large datasets, and write temporary files. Without caps on query time ranges, output sizes, and concurrent jobs, a few requests can exhaust workers and I/O. Resource limits must therefore match the actual cost of each operation type.
 
-### Từ quá tải cục bộ đến lỗi dây chuyền
+### From Local Overload to Cascading Failure
 
-Một dịch vụ thường phụ thuộc vào nhiều thành phần. Nếu database chậm, các worker ở dịch vụ API có thể giữ kết nối và bộ nhớ lâu hơn. Hàng đợi request tăng, client hết thời hạn rồi thử lại. Lưu lượng retry làm database chịu tải cao hơn, kéo dài thời gian chờ và khiến nhiều dịch vụ khác cũng bị ảnh hưởng.
+A service usually depends on multiple components. If a database slows down, API workers hold connections and memory longer. Request queues grow, clients time out and retry. Retry traffic loads the database further, lengthening wait times and affecting other services too.
 
 ```text
-Database chậm
+Database slows down
      |
      v
-API giữ worker và connection lâu hơn
+API holds workers and connections longer
      |
      v
-Hàng đợi request tăng / timeout
+Request queue grows / timeouts
      |
      v
-Client và service retry đồng loạt
+Clients and services retry in unison
      |
      v
-Tải database tăng thêm
+Database load increases further
      |
-     +--------> Sự cố lan sang nhiều dịch vụ
+     +--------> Outage cascades across multiple services
 ```
 
-Đây là lỗi dây chuyền (*cascading failure*). Giới hạn tài nguyên và cô lập ảnh hưởng giúp ngăn một sự cố nhỏ biến thành sự cố toàn hệ thống.
+This is a *cascading failure*. Resource limits and blast-radius isolation prevent a localized issue from turning into a system-wide outage.
 
-## 3. Giới hạn tài nguyên ở nhiều tầng
+## 3. Resource Limits Across Multiple Layers
 
-Không có một bộ giới hạn duy nhất phù hợp cho mọi tình huống. Hệ thống thường cần nhiều lớp kiểm soát, từ mạng đến ứng dụng và hệ điều hành.
+No single set of limits fits every situation. Systems generally need layered controls from the network through the application and operating system.
 
-### Giới hạn đầu vào
+### Input Limits
 
-Đặt giới hạn ngay tại ranh giới tiếp nhận giúp loại bỏ công việc không thể xử lý trước khi nó tiêu thụ nhiều tài nguyên:
+Enforcing limits right at the intake boundary drops unprocessable work before it consumes significant resources:
 
-- Giới hạn kích thước request, header, body, tệp tải lên và số phần tử trong danh sách.
-- Giới hạn độ sâu JSON/XML, kích thước giải nén, số trang truy vấn hoặc phạm vi ngày.
-- Xác thực và kiểm tra quyền trước khi thực hiện thao tác tốn kém.
-- Từ chối kiểu nội dung, định dạng hoặc tham số không được hỗ trợ.
-- Đặt giới hạn số yêu cầu trên mỗi kết nối và thời gian đọc dữ liệu từ client.
+- Cap request, header, body, upload file sizes, and list item counts.
+- Cap JSON/XML nesting depth, decompressed size, query page counts, or date ranges.
+- Authenticate and check authorization before expensive operations.
+- Reject unsupported content types, formats, or parameters.
+- Cap requests per connection and client read durations.
 
-Giới hạn phải được kiểm tra trước khi cấp phát bộ nhớ lớn hoặc thực hiện truy vấn đắt. Ví dụ, kiểm tra kích thước tệp sau khi đã đọc toàn bộ tệp vào RAM là quá muộn.
+Limits must be checked before allocating large memory blocks or running expensive queries. For instance, checking file size after reading the entire file into RAM is too late.
 
-### Rate limit, quota và concurrency limit
+### Rate Limits, Quotas, and Concurrency Limits
 
-Ba cơ chế này giải quyết những khía cạnh khác nhau:
+These three mechanisms address different dimensions:
 
-| Cơ chế | Kiểm soát điều gì? | Ví dụ |
+| Mechanism | What It Controls | Example |
 |---|---|---|
-| Rate limit | Tốc độ yêu cầu trong một khoảng thời gian. | Tối đa 60 lần gọi API mỗi phút cho một API key. |
-| Quota | Tổng lượng tài nguyên được phép dùng trong một kỳ. | Một tenant được xử lý tối đa 10.000 tác vụ hoặc 50 GB dữ liệu mỗi ngày. |
-| Concurrency limit | Số công việc đang chạy đồng thời. | Mỗi tenant chỉ có tối đa 5 tác vụ tạo báo cáo đang hoạt động. |
+| Rate limit | Request rate over a time window. | At most 60 API calls per minute per API key. |
+| Quota | Total resource consumption allowed in a period. | One tenant may process up to 10,000 jobs or 50 GB per day. |
+| Concurrency limit | Number of active tasks running simultaneously. | Each tenant may have at most 5 active report-generation jobs. |
 
-Một client có thể tuân thủ rate limit nhưng vẫn giữ nhiều yêu cầu dài cùng lúc. Ngược lại, concurrency limit có thể giữ số tác vụ đang chạy ở mức thấp nhưng vẫn cho phép một client gửi quá nhiều yêu cầu nhỏ liên tiếp. Vì vậy, hệ thống thường kết hợp cả ba.
+A client can stay below a rate limit while still holding many long-running requests open at once. Conversely, a concurrency limit can keep active tasks low while still letting a client fire too many short requests sequentially. Systems therefore often combine all three.
 
-### Token bucket
+### Token Bucket
 
-Token bucket là thuật toán rate limiting phổ biến. Một bucket có dung lượng tối đa `B` token và được nạp thêm theo tốc độ `r` token mỗi giây. Mỗi yêu cầu tiêu thụ một số token tương ứng với chi phí của nó. Nếu bucket không đủ token, yêu cầu bị trì hoãn hoặc từ chối theo chính sách.
+Token bucket is a common rate-limiting algorithm. A bucket has maximum capacity `B` tokens and refills at rate `r` tokens per second. Each request consumes tokens proportional to its cost. If the bucket lacks sufficient tokens, the request is delayed or rejected per policy.
 
-Lượng token tại thời điểm mới được tính khái quát như sau:
+The token count at a new timestamp is roughly calculated as:
 
 \[
 tokens_{new} = \min(B,\ tokens_{old} + r \times \Delta t)
 \]
 
-Trong đó `Δt` là thời gian trôi qua kể từ lần cập nhật trước. Nếu `tokens_new` đủ chi phí yêu cầu, hệ thống trừ token và tiếp nhận yêu cầu. Nếu không đủ, hệ thống trả phản hồi giới hạn tốc độ, thường kèm thời gian chờ gợi ý nếu giao thức hỗ trợ.
+where `Δt` is elapsed time since the last update. If `tokens_new` covers the request cost, tokens are deducted and the request proceeds. Otherwise, the system returns a rate-limit response, often with a suggested wait time if the protocol supports it.
 
-Ví dụ, bucket có dung lượng 20 token và nạp 2 token mỗi giây cho phép một đợt ngắn tối đa 20 yêu cầu nếu bucket đang đầy, sau đó duy trì trung bình khoảng 2 yêu cầu mỗi giây. Khả năng burst giúp hấp thụ dao động ngắn nhưng không cho phép tải cao kéo dài.
+For example, a bucket with capacity 20 tokens refilling at 2 tokens per second allows a short burst of up to 20 requests when full, then sustains an average of around 2 requests per second. Burst allowance absorbs brief spikes without permitting sustained high load.
 
-Token bucket có thể dùng ở nhiều phạm vi:
+Token buckets can be scoped at multiple levels:
 
-- Theo địa chỉ IP hoặc dải mạng ở lớp biên.
-- Theo tài khoản, API key hoặc tenant ở tầng ứng dụng.
-- Theo endpoint hoặc nhóm thao tác có chi phí khác nhau.
-- Toàn hệ thống để bảo vệ một dependency dùng chung.
+- Per IP address or CIDR range at the edge.
+- Per account, API key, or tenant at the application layer.
+- Per endpoint or operation group with differing costs.
+- System-wide to protect a shared dependency.
 
-Giới hạn theo IP có thể ảnh hưởng người dùng hợp lệ cùng đi qua NAT hoặc proxy. Giới hạn theo tài khoản cần tính đến việc xác thực cũng tiêu tốn tài nguyên. Thực tế thường cần phối hợp nhiều khóa giới hạn và có cơ chế xử lý lưu lượng chưa xác thực.
+IP-based limiting can affect legitimate users sharing NAT or proxies. Account-based limiting is more accurate, though authentication itself consumes resources. Real systems often combine multiple limit keys and apply dedicated protections to unauthenticated traffic.
 
-### Cửa sổ cố định và cửa sổ trượt
+### Fixed Windows and Sliding Windows
 
-Một cách đơn giản là đếm yêu cầu trong mỗi cửa sổ thời gian cố định, ví dụ 100 yêu cầu mỗi phút. Cách này dễ triển khai nhưng có thể tạo burst ở ranh giới giữa hai cửa sổ: client gửi gần đủ hạn mức cuối phút rồi tiếp tục gửi ngay khi phút mới bắt đầu.
+A simple approach counts requests per fixed time window, such as 100 requests per minute. While easy to implement, it can permit bursts across window boundaries: a client sends nearly its full quota at the end of a minute and immediately sends another full quota as the next minute begins.
 
-Cửa sổ trượt tính số yêu cầu trong khoảng thời gian gần nhất, làm giới hạn mượt hơn nhưng cần lưu hoặc tổng hợp thêm trạng thái. Token bucket cho phép kiểm soát tốc độ trung bình và burst bằng hai tham số rõ ràng. Lựa chọn phụ thuộc yêu cầu công bằng, độ chính xác, chi phí lưu trạng thái và khả năng phối hợp giữa nhiều instance.
+Sliding windows count requests over the most recent rolling interval, smoothing enforcement at the cost of storing or aggregating extra state. Token buckets control average rate and burst size via two explicit parameters. Choice depends on fairness needs, accuracy, state storage cost, and coordination across multiple instances.
 
-## 4. Giới hạn thời gian, đồng thời và hàng đợi
+## 4. Limiting Time, Concurrency, and Queues
 
-Giới hạn số yêu cầu mỗi giây chưa đủ bảo vệ một dịch vụ có các thao tác mất nhiều thời gian. Một yêu cầu có thể giữ worker và connection trong nhiều phút, làm cạn tài nguyên dù tốc độ đầu vào không cao.
+Capping requests per second is not enough to protect a service with slow operations. A single request can pin a worker and connection for minutes, exhausting resources even at low arrival rates.
 
-### Timeout và deadline
+### Timeouts and Deadlines
 
-**Timeout** giới hạn thời gian chờ cho một thao tác cụ thể, chẳng hạn đọc dữ liệu từ socket hoặc chờ truy vấn database. **Deadline** xác định thời điểm muộn nhất mà toàn bộ yêu cầu còn có giá trị. Deadline nên được truyền qua các tầng phụ thuộc để mỗi tầng không tiếp tục làm việc sau khi client đã hết thời gian chờ.
+A **timeout** caps how long a single operation may wait, such as reading from a socket or waiting on a database query. A **deadline** specifies the latest time by which the entire request still has value. Deadlines should propagate down dependency tiers so downstream layers do not keep working after the client has already timed out.
 
-Ví dụ, một API có deadline 2 giây có thể dành tối đa 300 ms cho xác thực, 1 giây cho truy vấn và phần thời gian còn lại cho xử lý/đóng gói phản hồi. Các ngân sách cụ thể cần được đo; không nên để mỗi dependency tự đặt timeout dài hơn deadline của request cha.
+For example, an API with a 2-second deadline may allocate up to 300 ms for authentication, 1 second for database queries, and the remainder for processing/packaging the response. Specific budgets should be measured; never let each downstream dependency configure a timeout longer than the parent request's deadline.
 
-Timeout quá dài giữ tài nguyên trong lúc chờ. Timeout quá ngắn có thể loại bỏ công việc hợp lệ khi mạng hoặc dependency có dao động. Cần dùng số liệu về độ trễ, percentile cao và thời gian phục hồi để lựa chọn.
+Timeouts that are too long hold resources idle while waiting. Timeouts that are too short drop legitimate work during minor network or dependency jitter. Use latency distributions, tail percentiles, and recovery times to choose values.
 
-### Giới hạn đồng thời
+### Concurrency Limits
 
-Semaphore hoặc bộ đếm đồng thời có thể giới hạn số công việc đang chạy. Khi đạt giới hạn, hệ thống có thể từ chối yêu cầu mới, chờ trong một khoảng ngắn hoặc đưa yêu cầu vào hàng đợi có giới hạn.
+Semaphores or concurrency counters cap active tasks. Once at capacity, the system can reject new requests, wait briefly, or place them into a bounded queue.
 
-Ví dụ, một dịch vụ tạo báo cáo chỉ cho phép tối đa 8 tác vụ chạy đồng thời. Giới hạn này giúp ngăn nhiều báo cáo lớn cùng chiếm CPU, RAM và kết nối database. Một giới hạn riêng theo tenant còn giúp một khách hàng không chiếm hết 8 slot của toàn hệ thống.
+For instance, a report service allows at most 8 concurrent tasks. This prevents multiple large reports from exhausting CPU, RAM, and DB connections together. A separate per-tenant limit also prevents one customer from occupying all 8 system slots.
 
-### Hàng đợi phải có giới hạn
+### Queues Must Be Bounded
 
-Hàng đợi không giới hạn chỉ trì hoãn thời điểm quá tải xuất hiện. Nếu tốc độ đến `λ` lớn hơn tốc độ xử lý `μ` trong một khoảng thời gian, số công việc chờ sẽ tăng. Khi mỗi công việc giữ `s` byte trạng thái trung bình, hàng đợi `Q` có thể tiêu thụ xấp xỉ `Q × s` byte, chưa kể tài nguyên phụ trợ.
+Unbounded queues only delay when overload appears. If arrival rate `λ` exceeds processing rate `μ` over an interval, queued items grow. When each queued item retains an average of `s` bytes of state, a queue of depth `Q` consumes roughly `Q × s` bytes, excluding auxiliary resources.
 
-Một hàng đợi có giới hạn cho phép hệ thống áp dụng backpressure:
+A bounded queue enables backpressure:
 
 ```text
 Client
   |
   v
-Kiểm tra quota / rate limit
+Quota / rate limit check
   |
   v
 Admission control
   |
-  +---- Đủ năng lực ----> Hàng đợi hữu hạn ----> Worker pool
+  +---- Capacity available ----> Bounded queue ----> Worker pool
   |
-  +---- Đã đầy ---------> Từ chối / phản hồi retry sau
+  +---- Full ------------------> Reject / return retry-later
 ```
 
-**Backpressure** là cách truyền tín hiệu rằng thành phần phía sau không thể tiếp nhận thêm công việc ở tốc độ hiện tại. Tín hiệu có thể khiến thành phần phía trước giảm tốc, tạm dừng đọc, giảm số yêu cầu đang gửi hoặc trả lỗi có thể thử lại.
+**Backpressure** signals that a downstream component cannot accept more work at the current rate. That signal can prompt upstream components to slow down, pause reading, reduce in-flight requests, or return retryable errors.
 
-Khi hàng đợi đầy, hệ thống nên có chính sách rõ ràng: từ chối nhanh, loại bỏ công việc ít ưu tiên hoặc chờ trong một thời gian giới hạn. Không nên tiếp tục nhận dữ liệu vào bộ đệm khác không có giới hạn vì như vậy chỉ chuyển điểm cạn tài nguyên sang nơi khác.
+When a queue is full, define an explicit policy: fail fast, shed low-priority work, or wait briefly within bounds. Never buffer overflow into another unbounded queue, as that only moves resource exhaustion elsewhere.
 
-### Load shedding và ưu tiên
+### Load Shedding and Prioritization
 
-**Load shedding** là chủ động từ chối hoặc bỏ bớt công việc khi hệ thống quá tải để bảo vệ những công việc quan trọng hơn. Ví dụ, dịch vụ có thể từ chối yêu cầu tạo báo cáo lớn hoặc truy vấn thống kê trong lúc vẫn phục vụ đăng nhập và giao dịch cốt lõi.
+**Load shedding** intentionally rejects or drops lower-value work under overload to preserve critical work. For example, a service may drop large report exports or analytics queries while continuing to serve logins and core transactions.
 
-Chính sách ưu tiên cần tránh bỏ đói vĩnh viễn nhóm công việc ưu tiên thấp. Có thể dành một phần công suất cho công việc nền, đặt hạn mức riêng theo lớp dịch vụ hoặc sử dụng hàng đợi ưu tiên có kiểm soát.
+Priority policies must avoid permanently starving low-priority tasks. Reserve a portion of capacity for background work, assign separate per-class limits, or use controlled priority queues.
 
-## 5. Cô lập ảnh hưởng bằng bulkhead
+## 5. Isolating Impact with Bulkheads
 
-**Bulkhead** là kỹ thuật chia hệ thống thành các vùng tài nguyên tương đối độc lập để sự cố hoặc quá tải ở một vùng không lan sang vùng khác. Tên gọi bắt nguồn từ vách ngăn trong tàu: một khoang bị ngập không nhất thiết làm toàn bộ tàu chìm.
+A **bulkhead** partitions a system into relatively independent resource pools so failure or overload in one region does not spread to others. The name comes from ship compartments: one flooded compartment need not sink the entire ship.
 
-Trong phần mềm, có thể tạo bulkhead bằng cách tách:
+In software, bulkheads can separate:
 
-- Worker pool cho các loại công việc có đặc tính khác nhau.
-- Connection pool riêng cho từng dependency hoặc nhóm tenant.
-- Hàng đợi riêng cho tác vụ tương tác và tác vụ nền.
-- Giới hạn CPU, RAM, số process và file descriptor theo tiến trình hoặc container.
-- Tài nguyên riêng cho tenant quan trọng hoặc workload có mức ưu tiên cao.
+- Worker pools for workloads with differing characteristics.
+- Dedicated connection pools per dependency or tenant group.
+- Separate queues for interactive versus background jobs.
+- CPU, RAM, process, and file-descriptor limits per process or container.
+- Dedicated resources for critical tenants or high-priority workloads.
 
-Ví dụ, một dịch vụ có hai nhóm công việc: truy vấn hồ sơ cần phản hồi nhanh và tạo báo cáo có thể chạy lâu. Nếu cả hai dùng chung một worker pool, nhiều báo cáo lớn có thể chiếm hết worker và làm truy vấn hồ sơ bị chờ. Tách thành hai pool với concurrency limit riêng giúp giới hạn ảnh hưởng của nhóm báo cáo.
+For instance, a service handles two workloads: fast record lookups and slow report exports. If both share one worker pool, heavy report jobs can occupy all workers and stall lookups. Splitting into two pools with separate concurrency caps contains the report workload's impact.
 
 ```text
                     API Gateway
                          |
-                  Admission control
-                    /          \
-                   /            \
-          Hàng đợi tương tác    Hàng đợi báo cáo
-                  |                  |
-          Worker pool A        Worker pool B
-                  |                  |
-          Pool DB nhỏ           Pool DB giới hạn
-                  |                  |
-          Dịch vụ hồ sơ         Dịch vụ báo cáo
+                 Admission control
+                   /          \
+                  /            \
+       Interactive queue     Report queue
+                 |                  |
+          Worker pool A       Worker pool B
+                 |                  |
+          Small DB pool       Capped DB pool
+                 |                  |
+         Records service     Report service
 ```
 
-Bulkhead có chi phí: một pool có thể còn slot trống trong khi pool khác đã đầy. Vì vậy, cần cân nhắc giữa cô lập và khả năng chia sẻ công suất. Có thể dành một phần tài nguyên riêng cho từng nhóm và một phần dùng chung có giới hạn để hấp thụ dao động.
+Bulkheads carry a tradeoff: one pool can sit idle while another is full. Balance isolation against shared utilization. Dedicate baseline capacity per group while optionally keeping a bounded shared pool to absorb bursts.
 
-### Circuit breaker
+### Circuit Breakers
 
-**Circuit breaker** bảo vệ một dịch vụ khỏi việc liên tục gọi một dependency đang lỗi hoặc quá chậm. Nó thường có ba trạng thái:
+A **circuit breaker** protects a service from repeatedly calling a failing or overly slow dependency. It typically has three states:
 
-- **Closed:** cho phép yêu cầu đi qua và theo dõi lỗi/timeout.
-- **Open:** tạm thời chặn yêu cầu tới dependency khi vượt ngưỡng lỗi, trả lỗi nhanh hoặc dùng phương án dự phòng.
-- **Half-open:** sau một thời gian, cho phép một số ít yêu cầu thử để xác định dependency đã phục hồi chưa.
+- **Closed:** allows calls through and tracks errors/timeouts.
+- **Open:** temporarily short-circuits calls to the dependency once error thresholds are crossed, failing fast or serving fallbacks.
+- **Half-open:** after a cooldown, lets a few probe calls through to check whether the dependency has recovered.
 
-Circuit breaker giúp tránh giữ worker và connection cho những lời gọi chắc chắn thất bại. Nó không giới hạn trực tiếp mọi tài nguyên và cũng không thay thế timeout; nó là một phần trong chiến lược chống lỗi dây chuyền.
+Circuit breakers prevent pinning workers and connections on calls doomed to fail. They do not directly cap every resource and do not replace timeouts; they are one piece of cascading-failure defense.
 
-## 6. Giới hạn ở cấp hệ điều hành và container
+## 6. Limits at the Operating System and Container Levels
 
-Hệ điều hành cung cấp cơ chế để giới hạn lượng tài nguyên mà một tiến trình hoặc nhóm tiến trình có thể sử dụng. Các giới hạn này giúp bảo vệ máy chủ khi một ứng dụng tiêu thụ quá nhiều tài nguyên.
+Operating systems provide mechanisms to cap resources a process or process group can use. These caps protect hosts when an application consumes too much.
 
-### Giới hạn theo tiến trình
+### Per-Process Limits
 
-Trên Unix-like, `setrlimit` và các giới hạn shell như `ulimit` có thể kiểm soát một số tài nguyên của tiến trình. Những giới hạn thường gặp gồm:
+On Unix-like systems, `setrlimit` and shell limits such as `ulimit` control process resources. Common limits include:
 
-| Giới hạn | Mục đích |
+| Limit | Purpose |
 |---|---|
-| `RLIMIT_NOFILE` | Giới hạn số file descriptor mà tiến trình có thể mở. |
-| `RLIMIT_NPROC` | Giới hạn số process hoặc task theo cách triển khai và phạm vi người dùng của hệ thống. |
-| `RLIMIT_CPU` | Giới hạn thời gian CPU tiêu thụ bởi tiến trình. |
-| `RLIMIT_FSIZE` | Giới hạn kích thước tệp mà tiến trình có thể tạo hoặc mở rộng. |
-| `RLIMIT_AS` | Giới hạn không gian địa chỉ ảo của tiến trình trên nền tảng hỗ trợ. |
+| `RLIMIT_NOFILE` | Maximum number of file descriptors a process can open. |
+| `RLIMIT_NPROC` | Maximum number of processes or tasks per OS implementation and user scope. |
+| `RLIMIT_CPU` | Maximum CPU time consumed by a process. |
+| `RLIMIT_FSIZE` | Maximum file size a process can create or extend. |
+| `RLIMIT_AS` | Maximum virtual address space of a process on supporting platforms. |
 
-Ví dụ, `ulimit -n` hiển thị hoặc đặt giới hạn file descriptor trong một shell theo cú pháp của shell đó. Giới hạn tiến trình có thể được kế thừa bởi tiến trình con. Cấu hình cụ thể cần được kiểm tra trên hệ điều hành triển khai.
+For example, `ulimit -n` displays or sets file-descriptor limits in a shell using that shell's syntax. Process limits can be inherited by child processes. Exact settings must be verified on the deployment OS.
 
-### Cgroup và container
+### Cgroups and Containers
 
-Trên Linux, cgroup cho phép nhóm tiến trình và áp dụng giới hạn hoặc theo dõi tài nguyên. Với cgroup v2, các bộ điều khiển thường dùng gồm:
+On Linux, cgroups group processes and enforce or track resource limits. In cgroup v2, common controllers include:
 
-- `cpu.max` để đặt quota CPU theo chu kỳ.
-- `memory.max` để đặt giới hạn bộ nhớ cho cgroup.
-- `pids.max` để giới hạn số task trong nhóm.
-- `io.max` để giới hạn một số hoạt động I/O theo thiết bị.
+- `cpu.max` to cap CPU quota per period.
+- `memory.max` to cap memory usage for the cgroup.
+- `pids.max` to cap task count in the group.
+- `io.max` to cap certain I/O operations per device.
 
-Container runtime thường dùng cgroup cùng namespace và các cơ chế kernel khác để tạo môi trường thực thi có giới hạn. Ví dụ, một container có thể được cấu hình giới hạn CPU và RAM để một dịch vụ không chiếm hết tài nguyên của máy chủ.
+Container runtimes typically pair cgroups with namespaces and other kernel features to create bounded execution environments. For example, a container can cap CPU and RAM so one service cannot starve the host.
 
-Ví dụ cấu hình systemd minh họa:
+Illustrative systemd configuration:
 
 ```ini
 [Service]
@@ -270,131 +270,131 @@ TasksMax=256
 LimitNOFILE=4096
 ```
 
-Đây là giá trị minh họa, không phải cấu hình khuyến nghị chung. `CPUQuota=200%` tương đương giới hạn khoảng hai CPU logic theo cách tính của systemd; `MemoryMax` đặt giới hạn bộ nhớ cho service cgroup; `TasksMax` giới hạn số task; `LimitNOFILE` đặt giới hạn file descriptor cho tiến trình theo cơ chế giới hạn tài nguyên. Khi chạm `MemoryMax`, kernel có thể kích hoạt xử lý OOM trong cgroup và kết thúc tiến trình. Vì vậy, ứng dụng cần có headroom, giám sát và khả năng phục hồi thay vì dựa vào giới hạn cứng như một cơ chế điều tiết duy nhất.
+These are illustrative values, not universal recommendations. `CPUQuota=200%` corresponds to roughly two logical CPUs as calculated by systemd; `MemoryMax` sets the memory cap for the service cgroup; `TasksMax` caps tasks; `LimitNOFILE` sets the process file-descriptor limit under resource-limit mechanisms. Hitting `MemoryMax` can trigger cgroup OOM handling and kill processes. Applications therefore need headroom, monitoring, and recovery rather than relying on hard caps as the sole throttling mechanism.
 
-Container giúp giới hạn và đóng gói tài nguyên, nhưng không tự động tạo một ranh giới bảo mật hoàn chỉnh. Các container trên cùng kernel vẫn chia sẻ kernel; cần cấu hình quyền, capability, namespace, seccomp, filesystem và mạng phù hợp. Máy ảo thường cung cấp mức tách biệt kernel mạnh hơn, nhưng vẫn cần giới hạn tài nguyên ở hypervisor và lớp điều phối.
+Containers bound and package resources, yet do not automatically form a complete security boundary. Containers on the same host share a kernel; configure permissions, capabilities, namespaces, seccomp, filesystems, and networking properly. Virtual machines typically offer stronger kernel separation, yet still require resource limits at the hypervisor and orchestration layers.
 
-## 7. Công bằng giữa người dùng và tenant
+## 7. Fairness Across Users and Tenants
 
-Trong dịch vụ nhiều khách hàng (*multi-tenant*), giới hạn toàn hệ thống có thể bảo vệ máy chủ nhưng không bảo đảm phân phối tài nguyên công bằng. Một tenant có lượng công việc lớn có thể sử dụng hết hạn mức chung trước khi tenant khác được phục vụ.
+In *multi-tenant* services, global limits protect servers yet do not guarantee fair resource allocation. One heavy tenant can consume the shared budget before other tenants are served.
 
-Các cách phân bổ thường dùng:
+Common allocation controls:
 
-- **Per-user/per-key limit:** giới hạn theo tài khoản hoặc API key để một danh tính không chiếm hết năng lực.
-- **Per-tenant quota:** dành ngân sách tài nguyên riêng cho từng khách hàng hoặc tổ chức.
-- **Global limit:** đặt giới hạn tổng để bảo vệ dịch vụ và dependency dùng chung.
-- **Priority class:** phân biệt công việc quan trọng, tương tác, nền hoặc có thể trì hoãn.
-- **Reserved capacity:** dành một phần công suất cho tác vụ quan trọng hoặc hoạt động phục hồi.
+- **Per-user/per-key limit:** cap per account or API key so one identity cannot monopolize capacity.
+- **Per-tenant quota:** reserve separate resource budgets per customer or organization.
+- **Global limit:** cap overall consumption to protect shared services and dependencies.
+- **Priority classes:** distinguish critical, interactive, background, and deferrable work.
+- **Reserved capacity:** hold capacity aside for essential operations or recovery tasks.
 
-Ví dụ, một hệ thống có tổng giới hạn 500 tác vụ đồng thời có thể đặt trần 50 tác vụ cho mỗi tenant, đồng thời giữ một phần slot cho tác vụ vận hành. Các con số cần dựa trên số tenant, phân bố tải và mục tiêu dịch vụ.
+For example, a system with a global cap of 500 concurrent jobs may cap each tenant at 50 jobs while keeping a slice of slots reserved for operational tasks. Numbers should reflect tenant counts, load distributions, and service objectives.
 
-Giới hạn theo IP có thể gây ảnh hưởng ngoài ý muốn khi nhiều người dùng chia sẻ NAT, mạng công ty hoặc proxy. Giới hạn theo tài khoản chính xác hơn nhưng việc xác thực cũng có chi phí; endpoint đăng nhập cần có bảo vệ riêng trước các yêu cầu chưa xác thực. Bộ đếm quota phân tán cần xử lý tính nhất quán, độ trễ cập nhật và khả năng hoạt động khi kho lưu trạng thái gặp lỗi.
+IP-based limits can unfairly impact users behind shared NAT, corporate networks, or proxies. Account-based limits are more precise, yet authentication has cost; login endpoints need dedicated protection against unauthenticated floods. Distributed quota counters must account for consistency, propagation delay, and fallback behavior when state stores fail.
 
-## 8. Quan sát và phát hiện cạn kiệt tài nguyên
+## 8. Observing and Detecting Resource Exhaustion
 
-Để đặt giới hạn phù hợp, cần quan sát cả mức sử dụng lẫn dấu hiệu bão hòa. Chỉ nhìn CPU trung bình có thể bỏ sót một pool đã đầy hoặc một dependency đang chậm.
+To tune limits properly, observe both utilization and saturation signals. Watching average CPU alone can miss a full worker pool or a slow dependency.
 
-Các chỉ số hữu ích gồm:
+Useful indicators include:
 
-| Chỉ số | Điều cần tìm |
+| Metric | What to Look For |
 |---|---|
-| CPU usage và CPU throttling | Tiến trình có chạm quota hoặc bị tranh chấp CPU không? |
-| Memory usage, RSS và OOM events | Bộ nhớ tăng do tải, cache, rò rỉ hay bị giới hạn cgroup? |
-| File descriptor và socket count | Có tiến gần `RLIMIT_NOFILE` hoặc giữ kết nối quá lâu không? |
-| Queue depth và queue wait time | Công việc chờ có tăng liên tục hoặc vượt deadline không? |
-| Active workers và pool saturation | Worker hoặc connection pool có bị chiếm hết không? |
-| Request rate và rejection rate | Tốc độ đầu vào, tỷ lệ từ chối và phân bố theo tenant thay đổi ra sao? |
-| Latency percentile | P95/P99 có tăng dù độ trễ trung bình chưa thay đổi nhiều không? |
-| Retry rate và circuit breaker state | Hệ thống có đang khuếch đại lỗi qua retry không? |
-| Disk usage và I/O latency | Log, tệp tạm hoặc ghi dữ liệu có làm cạn dung lượng và I/O không? |
+| CPU usage and CPU throttling | Are processes hitting quotas or facing CPU contention? |
+| Memory usage, RSS, and OOM events | Is memory growing from load, caches, leaks, or hitting cgroup caps? |
+| File descriptor and socket counts | Are counts approaching `RLIMIT_NOFILE` or holding stale connections? |
+| Queue depth and queue wait time | Is pending work growing steadily or breaching deadlines? |
+| Active workers and pool saturation | Are worker or connection pools fully occupied? |
+| Request rate and rejection rate | How are ingress rate, drop rate, and per-tenant distribution shifting? |
+| Latency percentiles | Are P95/P99 rising even when average latency looks steady? |
+| Retry rate and circuit breaker state | Is the system amplifying failures through retries? |
+| Disk usage and I/O latency | Are logs, temp files, or writes exhausting space or I/O? |
 
-Nên theo dõi các chỉ số theo dịch vụ, endpoint và tenant ở mức phù hợp. Tránh gắn nhãn metric bằng giá trị có cardinality không giới hạn như request ID hoặc chuỗi tùy ý do client gửi; điều đó có thể làm chính hệ thống giám sát tiêu thụ quá nhiều bộ nhớ.
+Track metrics by service, endpoint, and tenant at appropriate granularity. Avoid labeling metrics with unbounded cardinality values such as request IDs or arbitrary client strings; doing so can exhaust memory inside the monitoring system itself.
 
-Log cần giới hạn dung lượng và tốc độ ghi. Khi bị tấn công, ghi một log đầy đủ cho mọi yêu cầu bị từ chối có thể trở thành một đường cạn đĩa hoặc CPU mới. Có thể dùng sampling, tổng hợp bộ đếm và giữ lại một phần sự kiện đại diện.
+Logs also need size and write-rate limits. Under attack, logging a full record for every rejected request can create a new disk or CPU exhaustion vector. Use sampling, aggregated counters, and representative event retention.
 
-## 9. Quy trình thiết kế và ứng phó
+## 9. Design and Incident Response Workflow
 
-Khi thiết kế một endpoint hoặc dịch vụ mới, có thể áp dụng trình tự sau:
+When designing a new endpoint or service, follow this sequence:
 
-1. **Liệt kê tài nguyên trên đường đi của yêu cầu.** Bao gồm socket, worker, bộ nhớ, queue, database, disk và dịch vụ phụ thuộc.
-2. **Ước lượng chi phí theo loại yêu cầu.** Đo CPU, RAM, thời gian xử lý, số truy vấn và dung lượng dữ liệu ở tải bình thường lẫn tải cao.
-3. **Đặt giới hạn đầu vào.** Giới hạn kích thước, độ sâu, số phần tử, thời gian đọc và chi phí truy vấn.
-4. **Đặt giới hạn tốc độ và tổng lượng.** Dùng rate limit, quota và concurrency limit theo người dùng, tenant và toàn hệ thống.
-5. **Giới hạn chờ.** Đặt deadline, hàng đợi hữu hạn, timeout và chính sách backpressure.
-6. **Cô lập các nhóm công việc.** Tách pool, queue, process hoặc container khi cần giới hạn blast radius.
-7. **Thiết kế suy giảm có kiểm soát.** Xác định công việc nào có thể bị từ chối, trì hoãn hoặc dùng dữ liệu dự phòng khi quá tải.
-8. **Quan sát và kiểm thử.** Đo độ trễ, tỷ lệ từ chối, mức sử dụng, lỗi và khả năng phục hồi khi một dependency chậm hoặc một nhóm tài nguyên chạm ngưỡng.
+1. **Inventory resources on the request path.** Include sockets, workers, memory, queues, databases, disk, and downstream dependencies.
+2. **Estimate cost per request type.** Measure CPU, RAM, processing time, query counts, and data volume under normal and peak load.
+3. **Set input limits.** Cap size, depth, item count, read duration, and query cost.
+4. **Set rate and volume limits.** Apply rate limits, quotas, and concurrency caps per user, tenant, and globally.
+5. **Bound waiting.** Configure deadlines, bounded queues, timeouts, and backpressure policies.
+6. **Isolate workload groups.** Separate pools, queues, processes, or containers as needed to bound blast radius.
+7. **Design graceful degradation.** Decide which tasks can be rejected, deferred, or served via fallbacks under overload.
+8. **Observe and test.** Measure latency, rejection rates, utilization, errors, and recovery when a dependency slows or a resource hits thresholds.
 
-Khi đang xảy ra sự cố DoS hoặc quá tải nghiêm trọng:
+During an active DoS or severe overload incident:
 
-- Bảo vệ lớp điều khiển và quyền truy cập vận hành để đội ngũ vẫn có thể quan sát, cấu hình và phục hồi dịch vụ.
-- Áp dụng lọc, rate limit hoặc hấp thụ lưu lượng tại lớp phù hợp; lưu lượng volumetric thường cần nhà cung cấp mạng hoặc dịch vụ chống DDoS hỗ trợ.
-- Giảm hoặc từ chối công việc không thiết yếu, đặt concurrency cap và ngừng retry không kiểm soát.
-- Cô lập tenant, endpoint hoặc dependency gây quá tải nếu có thể.
-- Giữ lại metric và log tổng hợp đủ để phân tích, tránh tạo thêm tải ghi log quá lớn.
-- Sau khi ổn định, xác định tài nguyên đầu tiên bị bão hòa và điều chỉnh giới hạn, capacity hoặc kiến trúc dựa trên bằng chứng.
+- Protect the control plane and operator access so teams can still observe, configure, and recover services.
+- Apply filtering, rate limiting, or traffic absorption at the appropriate layer; volumetric floods usually require network provider or DDoS-mitigation support.
+- Shed or reject non-essential work, tighten concurrency caps, and halt uncontrolled retries.
+- Isolate offending tenants, endpoints, or failing dependencies where possible.
+- Preserve aggregated metrics and logs sufficient for analysis without adding heavy logging load.
+- Once stable, identify the first resource that saturated and tune limits, capacity, or architecture based on evidence.
 
-Không nên tự động tăng mọi giới hạn khi thấy yêu cầu bị từ chối. Tăng giới hạn có thể chuyển sự cố từ một pool sang RAM, database hoặc dependency khác. Trước khi nâng giới hạn, cần xác định tài nguyên nào còn dư và hệ thống phía sau có đủ năng lực hay không.
+Never reflexively raise every limit when requests start getting rejected. Raising a cap can push the bottleneck from one pool into RAM, the database, or another dependency. Before raising limits, verify which resources have headroom and whether downstream systems have sufficient capacity.
 
-## 10. Ví dụ tổng hợp: bảo vệ dịch vụ tạo báo cáo
+## 10. Comprehensive Example: Protecting a Report-Generation Service
 
-Một API cho phép người dùng yêu cầu tạo báo cáo từ dữ liệu giao dịch. Một yêu cầu có thể đọc nhiều bản ghi, dùng CPU để tổng hợp và tạo tệp đầu ra. Nếu không có kiểm soát, một tenant có thể gửi nhiều yêu cầu lớn, chiếm hết worker và connection database.
+An API lets users request reports generated from transaction data. One request may read many records, spend CPU aggregating, and produce an output file. Without controls, a single tenant could submit many huge requests and exhaust workers and database connections.
 
-Một thiết kế phòng vệ có thể gồm:
+A layered defensive design can include:
 
-| Lớp | Kiểm soát |
+| Layer | Controls |
 |---|---|
-| Gateway | Xác thực, giới hạn request body và rate limit theo API key. |
-| Admission control | Giới hạn số báo cáo đang chạy theo tenant và toàn hệ thống. |
-| Queue | Hàng đợi hữu hạn, có deadline và ưu tiên rõ ràng. |
-| Worker pool | Pool riêng cho báo cáo, giới hạn CPU/RAM và số worker. |
-| Database | Connection pool riêng có giới hạn, timeout truy vấn và giới hạn phạm vi dữ liệu. |
-| Storage | Giới hạn dung lượng tệp, thời gian lưu và số tác vụ ghi đồng thời. |
-| Observability | Theo dõi queue depth, queue wait, P95/P99, số báo cáo theo tenant và lỗi dependency. |
+| Gateway | Authentication, request body cap, and per-API-key rate limit. |
+| Admission control | Per-tenant and global caps on concurrent active reports. |
+| Queue | Bounded queue with explicit deadlines and priorities. |
+| Worker pool | Dedicated report worker pool with capped CPU/RAM and worker count. |
+| Database | Dedicated bounded connection pool, query timeouts, and data-range limits. |
+| Storage | File size limits, retention limits, and concurrent write caps. |
+| Observability | Monitor queue depth, queue wait, P95/P99, active reports per tenant, and dependency errors. |
 
-Khi hàng đợi đầy, API có thể trả phản hồi cho biết dịch vụ tạm thời không nhận thêm tác vụ, kèm thời gian thử lại nếu có thể ước lượng. Client nên dùng backoff và jitter. Các endpoint giao dịch cốt lõi sử dụng pool và ngân sách riêng nên vẫn có cơ hội hoạt động khi nhóm báo cáo bị quá tải.
+When the queue is full, the API can return a response indicating the service is temporarily unable to accept more tasks, with a retry-after estimate if calculable. Clients should apply backoff and jitter. Core transaction endpoints using separate pools and budgets can keep operating even while report generation is overloaded.
 
-Điểm quan trọng là giới hạn được đặt theo chi phí và ranh giới tài nguyên thực tế. Chỉ giới hạn số lần gọi API có thể chưa đủ nếu một lần gọi có thể tạo báo cáo nhỏ hoặc rất lớn; cần thêm giới hạn phạm vi dữ liệu, thời gian xử lý, số tác vụ đồng thời và dung lượng đầu ra.
+The key point is aligning limits with actual resource costs and boundaries. Limiting only API call counts may fail when a single call can generate either a tiny or massive report; also limit data range, processing duration, concurrency, and output size.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 |---|---|
-| “Chỉ cần tăng CPU hoặc RAM là giải quyết được DoS.” | Năng lực lớn hơn có thể trì hoãn quá tải; giới hạn, lọc đầu vào và kiểm soát tải vẫn cần thiết. |
-| “Rate limit đồng nghĩa với giới hạn tài nguyên.” | Rate limit kiểm soát tốc độ; một yêu cầu vẫn có thể tốn rất nhiều CPU, RAM hoặc thời gian. |
-| “Hàng đợi càng dài càng tốt vì không phải từ chối người dùng.” | Hàng đợi dài làm tăng bộ nhớ và thời gian chờ; công việc có thể hết deadline trước khi được xử lý. |
-| “Container tự động ngăn mọi ảnh hưởng giữa các ứng dụng.” | Cần đặt cgroup limit và cấu hình bảo mật phù hợp; các container vẫn chia sẻ kernel và một số tài nguyên của host. |
-| “Circuit breaker thay thế timeout.” | Timeout giới hạn thời gian chờ của thao tác; circuit breaker ngăn tiếp tục gọi dependency đang lỗi. |
-| “Chặn một IP là đủ để chống DDoS.” | DDoS có nhiều nguồn; cần kiểm soát theo nhiều lớp và có thể cần hỗ trợ ở hạ tầng mạng. |
-| “Heartbeat hoặc health check thành công nghĩa là dịch vụ chịu được tải.” | Thành phần có thể còn sống nhưng đã bão hòa hoặc không còn sẵn sàng nhận yêu cầu. |
-| “Từ chối yêu cầu luôn là lỗi hệ thống.” | Từ chối có kiểm soát giúp bảo vệ dịch vụ và giữ khả năng phục vụ các yêu cầu quan trọng. |
+| "Just adding more CPU or RAM solves DoS." | Higher capacity only delays overload; input limits, filtering, and load control remain necessary. |
+| "Rate limits equal resource limits." | Rate limits control frequency; one request can still consume huge CPU, RAM, or time. |
+| "Longer queues are better so users aren't rejected." | Long queues grow memory and wait time; tasks may miss deadlines before ever running. |
+| "Containers automatically block all cross-app impact." | Set cgroup limits and security config properly; containers still share the host kernel and some resources. |
+| "Circuit breakers replace timeouts." | Timeouts bound individual operation waits; circuit breakers stop repeatedly calling a failing dependency. |
+| "Blocking one IP stops DDoS." | DDoS uses distributed sources; layered controls and network-level mitigation may be needed. |
+| "Passing a heartbeat or health check means the service can handle load." | A component may be alive yet saturated or unable to accept new requests. |
+| "Rejecting requests is always a system failure." | Controlled rejection protects the service and keeps capacity available for critical work. |
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-**Câu 1.** Vì sao một hàng đợi không giới hạn có thể làm dịch vụ ngừng hoạt động dù worker vẫn xử lý được yêu cầu?
+**Question 1.** Why can an unbounded queue bring down a service even while workers are still processing requests?
 
-**Gợi ý:** Nếu tốc độ đến lớn hơn tốc độ xử lý, số công việc chờ tăng. Mỗi công việc giữ bộ nhớ và trạng thái, khiến bộ nhớ cạn và thời gian chờ vượt deadline.
+**Hint:** If arrival rate exceeds service rate, queued items grow. Each queued item holds memory and state, exhausting memory and pushing wait times past deadlines.
 
-**Câu 2.** Rate limit, quota và concurrency limit khác nhau ở điểm nào?
+**Question 2.** How do rate limits, quotas, and concurrency limits differ?
 
-**Gợi ý:** Rate limit giới hạn tốc độ theo thời gian; quota giới hạn tổng lượng trong một kỳ; concurrency limit giới hạn số công việc đang chạy cùng lúc.
+**Hint:** Rate limits bound request speed over time; quotas bound total usage over a period; concurrency limits bound simultaneous active tasks.
 
-**Câu 3.** Vì sao token bucket cho phép burst ngắn nhưng vẫn giới hạn tốc độ trung bình?
+**Question 3.** Why does a token bucket allow short bursts while capping average rate?
 
-**Gợi ý:** Bucket tích lũy token đến mức tối đa `B` khi ít yêu cầu. Một đợt burst có thể dùng số token đã tích lũy, nhưng token chỉ được nạp lại theo tốc độ `r`.
+**Hint:** The bucket accumulates tokens up to capacity `B` during quiet periods. A burst spends accumulated tokens, yet tokens refill only at rate `r`.
 
-**Câu 4.** Một dịch vụ báo cáo dùng chung worker pool với API giao dịch. Điều gì có thể xảy ra khi có nhiều báo cáo lớn?
+**Question 4.** A reporting service shares a worker pool with a transaction API. What can happen when many large reports arrive?
 
-**Gợi ý:** Báo cáo có thể chiếm hết worker và connection, làm API giao dịch phải chờ. Tách pool và giới hạn tài nguyên tạo bulkhead để cô lập ảnh hưởng.
+**Hint:** Reports can occupy all workers and connections, stalling transaction API calls. Separating pools and capping resources creates a bulkhead to isolate impact.
 
-**Câu 5.** Vì sao tăng `MemoryMax` hoặc giới hạn RAM của container không phải lúc nào cũng là cách xử lý phù hợp?
+**Question 5.** Why isn't raising `MemoryMax` or a container's RAM limit always the right fix?
 
-**Gợi ý:** Tăng giới hạn có thể khiến ứng dụng tiếp tục tiêu thụ tài nguyên của host hoặc dependency. Cần tìm nguyên nhân, kiểm soát đầu vào và bảo đảm có headroom ở các tầng khác.
+**Hint:** Raising limits can let the app keep consuming host or downstream resources. Find root causes, bound inputs, and ensure headroom at other tiers.
 
-**Câu 6.** Khi database chậm, vì sao retry không có backoff có thể làm sự cố nặng hơn?
+**Question 6.** When a database slows down, why can retries without backoff worsen the outage?
 
-**Gợi ý:** Nhiều client tiếp tục gửi lại cùng lúc, tăng tải database và giữ thêm worker/connection ở các dịch vụ phía trên. Backoff, jitter và circuit breaker giúp giảm khuếch đại.
+**Hint:** Many clients keep resending simultaneously, adding DB load and holding more upstream workers/connections. Backoff, jitter, and circuit breakers curb amplification.
 
-## Kết luận
+## Conclusion
 
-DoS khai thác việc tài nguyên và năng lực phục vụ của hệ thống có giới hạn. Rate limit, quota, concurrency cap, timeout và hàng đợi hữu hạn kiểm soát lượng công việc được tiếp nhận và thời gian tài nguyên bị giữ. Backpressure và load shedding giúp hệ thống giảm tải có chủ đích; bulkhead, circuit breaker và giới hạn ở cấp hệ điều hành giúp khoanh vùng sự cố. Để bảo vệ tính sẵn sàng, cần kết hợp các lớp kiểm soát với quan sát liên tục, chính sách công bằng giữa người dùng và kiểm thử dưới tải bất thường.
+DoS exploits the finite resources and service capacity of a system. Rate limits, quotas, concurrency caps, timeouts, and bounded queues control how much work enters and how long resources are held. Backpressure and load shedding let systems shed excess load intentionally; bulkheads, circuit breakers, and OS-level limits contain failures. Protecting availability requires combining these control layers with continuous observability, cross-tenant fairness, and testing under abnormal load.

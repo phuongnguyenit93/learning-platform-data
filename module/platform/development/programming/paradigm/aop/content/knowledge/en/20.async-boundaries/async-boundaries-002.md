@@ -1,68 +1,68 @@
-# Đo thời gian tạo tác vụ và hoàn thành tác vụ bất đồng bộ bằng AOP
+# Measuring Asynchronous Task Creation and Completion Time with AOP
 
-## 1. Vấn đề: một lời gọi, hai thời điểm hoàn tất khác nhau
+## 1. The Problem: One Call, Two Different Completion Points
 
-Khi một phương thức tạo hoặc gửi tác vụ bất đồng bộ, **phương thức có thể trả về trước khi công việc thực sự hoàn thành**. Một advice kiểu *around* chỉ đo từ lúc bắt đầu lời gọi đến khi phương thức trả về sẽ phản ánh thời gian tạo/gửi tác vụ; nó không tự động phản ánh thời gian thực thi bất đồng bộ.
+When a method creates or submits an asynchronous task, **the method can return before the work actually finishes**. An *around* advice that only measures from the start of the call until the method returns reflects the task creation/submission time; it does not automatically reflect asynchronous execution time.
 
-Ví dụ, phương thức createTask() trả về CompletionStage sau khi gửi công việc vào Executor. Luồng gọi tiếp tục xử lý việc khác, còn tác vụ có thể đang chờ trong hàng đợi, đang chạy hoặc đang chờ I/O. Đo một khoảng duy nhất dễ khiến ta kết luận sai rằng công việc “rất nhanh” chỉ vì hàm tạo tác vụ trả về nhanh.
+For example, `createTask()` returns a `CompletionStage` after submitting work to an `Executor`. The calling thread continues doing other work, while the task may be waiting in a queue, running, or waiting on I/O. Measuring a single interval makes it easy to conclude erroneously that the work is "very fast" merely because the task-creating function returned quickly.
 
-Mục tiêu của phép đo tại ranh giới bất đồng bộ là phân biệt:
+The goal of measuring at the asynchronous boundary is to distinguish:
 
-- **Thời gian tạo/gửi tác vụ (creation/submission latency):** chi phí đồng bộ của lời gọi tạo tác vụ và trả về đối tượng theo dõi.
-- **Thời gian đến khi hoàn tất (end-to-end completion latency):** từ lúc bắt đầu lời gọi đến khi tín hiệu hoàn tất thành công, thất bại hoặc huỷ được quan sát.
-- **Thời gian chạy thực tế (execution time):** từ lúc tác vụ *bắt đầu chạy* đến khi phần công việc được đo kết thúc. Không thể suy ra chính xác số này nếu chỉ nhìn bên ngoài lời gọi gửi tác vụ.
+- **Task creation/submission latency:** the synchronous cost of calling the method that creates the task and returning the tracking object.
+- **End-to-end completion latency:** from the start of the call until a completion signal of success, failure, or cancellation is observed.
+- **Actual execution time:** from when the task *starts running* until the measured unit of work finishes. This figure cannot be inferred accurately solely by looking from outside the task-submission call.
 
-Các mốc thời gian cần tách rõ:
+The time milestones that must be kept distinct:
 
 ~~~text
-Luồng gọi:
-t0: bắt đầu advice → gọi phương thức (proceed) → t1: phương thức trả về handle
-                                                         |
-Luồng bất đồng bộ:             chờ hàng đợi → bắt đầu chạy → kết thúc
-                                                         |
-                               callback quan sát hoàn tất tại tObserved
+Calling thread:
+t0: enter advice → call method (proceed) → t1: method returns handle
+                                                        |
+Async thread:                queue wait → start running → finish
+                                                        |
+                              callback observes completion at tObserved
 
 creation = t1 - t0
 completion_observed = tObserved - t0
 ~~~
 
-**Lưu ý về cách đặt tên:** tObserved là lúc callback quan sát trạng thái hoàn tất, không nhất thiết chính là thời điểm lõi tác vụ kết thúc. Nếu tác vụ hoàn tất trước khi đăng ký callback, callback có thể chạy ngay khi đăng ký; khi đó tObserved muộn hơn thời điểm hoàn tất thật. Tương tự, không được coi khoảng tObserved − t1 là “thời gian CPU của tác vụ”.
+**Naming note:** `tObserved` is when the callback observes the completion state, not necessarily the exact moment the core task finished. If the task completes before the callback is registered, the callback may run immediately upon registration; in that case `tObserved` is later than the actual completion time. Likewise, the interval `tObserved − t1` must not be treated as "task CPU time."
 
-Dùng **System.nanoTime()** để lấy chênh lệch thời gian đơn điệu (monotonic). Không dùng System.currentTimeMillis() để đo duration vì đồng hồ lịch có thể bị điều chỉnh. Quy đổi nano giây sang mili giây bằng cách chia cho 1_000_000.0.
+Use **`System.nanoTime()`** to take monotonic elapsed time differences. Do not use `System.currentTimeMillis()` to measure durations because wall-clock time can be adjusted. Convert nanoseconds to milliseconds by dividing by `1_000_000.0`.
 
-## 2. Đặt phép đo vào advice tại ranh giới nào?
+## 2. At Which Boundary Should Measurement Be Placed in Advice?
 
-Trong AOP, *join point* là vị trí có thể can thiệp (chẳng hạn lời gọi/thực thi phương thức); *pointcut* chọn những vị trí cần đo; *advice* chứa hành vi đo; *weaving* hoặc cơ chế interceptor/proxy gắn hành vi ấy vào luồng gọi. Phạm vi pointcut nên nhắm đúng các API tạo/gửi tác vụ thay vì quét mọi phương thức bất đồng bộ trong hệ thống.
+In AOP, a *join point* is a point where interception is possible (such as method call/execution); a *pointcut* selects which points to measure; *advice* contains the measurement behavior; *weaving* or an interceptor/proxy mechanism attaches that behavior to the call flow. The pointcut scope should target the specific APIs that create/submit tasks rather than scanning every asynchronous method in the system.
 
-Một thiết kế *around advice* đúng với phương thức trả về CompletionStage đi theo thứ tự sau:
+A proper *around advice* design for a method returning `CompletionStage` follows this sequence:
 
-1. Ghi t0 **trước** khi chuyển quyền điều khiển đến phương thức gốc bằng proceed().
-2. Nếu proceed() ném ngoại lệ ngay, ghi nhận lỗi **đồng bộ** và thời gian đến khi ném lỗi, sau đó ném tiếp ngoại lệ đó.
-3. Nếu proceed() trả về bình thường, ghi t1 và metric **creation**.
-4. Gắn callback **không chặn** lên CompletionStage để quan sát thành công/thất bại/huỷ.
-5. Trong callback, ghi tObserved và metric **completion_observed**, kèm trạng thái kết thúc.
-6. Trả về handle có hợp đồng phù hợp với kiểu trả về của API; tuyệt đối không gọi get() hoặc join() trong advice để chờ hoàn tất.
+1. Record `t0` **before** transferring control to the original method via `proceed()`.
+2. If `proceed()` throws an exception immediately, record a **synchronous** error and the elapsed time until the throw, then rethrow that exception.
+3. If `proceed()` returns normally, record `t1` and the **creation** metric.
+4. Attach a **non-blocking** callback to the `CompletionStage` to observe success/failure/cancellation.
+5. Inside the callback, record `tObserved` and the **completion_observed** metric, along with the terminal status.
+6. Return a handle whose contract matches the API's return type; never call `get()` or `join()` inside advice to wait for completion.
 
-Đo riêng **creation** và **completion_observed** giúp nhận ra sự khác biệt giữa “gửi việc chậm” và “gửi việc nhanh nhưng đợi kết quả lâu”. Nếu muốn biết hàng đợi tốn bao lâu, phải bổ sung mốc **task-start** tại chính phần việc được thực thi; nếu muốn biết một chuỗi xử lý hoàn tất, cần theo dõi handle của **giai đoạn cuối** mà người gọi thực sự chờ.
+Measuring **creation** and **completion_observed** separately helps distinguish between "slow work submission" and "fast work submission but long wait for results." If you want to know how long the queue took, you must add a **task-start** milestone inside the executed work itself; if you want to know when a processing pipeline finishes, you must observe the handle of the **final stage** that the caller actually waits on.
 
-### Các đường đi cần tính đúng
+### Paths That Must Be Accounted For Properly
 
-| Đường đi | Metric tạo tác vụ | Metric hoàn tất |
+| Path | Task creation metric | Completion metric |
 | --- | --- | --- |
-| Phương thức trả CompletionStage chưa hoàn tất | Ghi ngay tại t1 | Ghi khi callback chạy |
-| Stage đã hoàn tất trước khi advice gắn callback | Vẫn ghi tại t1 | Callback có thể chạy ngay trong luồng đăng ký |
-| proceed() ném lỗi đồng bộ | Ghi creation-failed; không có handle hợp lệ | Không giả lập một lần hoàn tất bất đồng bộ |
-| Stage hoàn tất với ngoại lệ | Ghi creation bình thường | Ghi FAILED, giữ nguyên lỗi gốc |
-| Stage bị huỷ | Ghi creation bình thường | Ghi CANCELLED nếu xác định được kiểu huỷ |
-| API trả về void/không cung cấp handle | Chỉ đo được việc gửi tại lời gọi | Phải instrument tác vụ bên trong, không suy đoán khi nào xong |
+| Method returns an incomplete `CompletionStage` | Recorded immediately at `t1` | Recorded when the callback runs |
+| Stage already completed before advice attaches callback | Still recorded at `t1` | Callback may run immediately on the registering thread |
+| `proceed()` throws a synchronous error | Record `creation-failed`; no valid handle | Do not fabricate an asynchronous completion event |
+| Stage completes with an exception | Record `creation` normally | Record `FAILED`, preserving original error |
+| Stage is cancelled | Record `creation` normally | Record `CANCELLED` if cancellation type can be determined |
+| API returns `void` / provides no handle | Can only measure submission at the call | Must instrument the task internally; do not guess when it finishes |
 
-CompletionStage.whenComplete() nhận cả giá trị kết quả lẫn lỗi; nó **không phải thao tác chờ**. Callback có thể chạy ở luồng hoàn tất stage hoặc ngay khi đăng ký nếu stage đã xong. Vì vậy callback nên cực ngắn, không làm I/O chậm hay công việc nặng; việc ghi metric nên thông qua bộ thu thập có chi phí thấp.
+`CompletionStage.whenComplete()` receives both the result value and the error; it is **not a blocking wait operation**. The callback may run on the thread completing the stage or immediately upon registration if the stage is already done. Therefore, the callback should be ultra-short and avoid slow I/O or heavy work; metric recording should go through a low-overhead collector.
 
-## 3. Ví dụ Java 17 chạy độc lập: mô phỏng around advice
+## 3. Standalone Java 17 Example: Simulating Around Advice
 
-Chương trình sau dùng một lớp bọc có đúng vai trò của *around advice*: bao quanh lời gọi createTask(), đo lúc phương thức trả về, rồi gắn bộ quan sát vào CompletionStage. Đây là cách minh hoạ cơ chế AOP bằng Java thuần để có thể biên dịch trực tiếp; trong hệ thống AOP thực, pointcut và weaving có thể gắn cùng logic vào join point mà không phải tự tạo lớp bọc cho từng dịch vụ.
+The following program uses a wrapper class serving the exact role of *around advice*: wrapping the `createTask()` call, measuring when the method returns, and attaching an observer to the `CompletionStage`. This illustrates the AOP mechanism in plain Java so it can be compiled directly; in a real AOP system, pointcuts and weaving can attach the same logic to join points without manually creating wrappers for every service.
 
-Tạo tệp **AsyncTimingDemo.java**:
+Create **`AsyncTimingDemo.java`**:
 
 ~~~java
 import java.util.Locale;
@@ -102,7 +102,7 @@ public class AsyncTimingDemo {
         }
     }
 
-    // Lớp bọc mô phỏng advice "around"; không cần thư viện AOP.
+    // Wrapper simulating "around" advice; no AOP library required.
     static final class TimingAspect implements TaskService {
         private final TaskService target;
 
@@ -115,7 +115,7 @@ public class AsyncTimingDemo {
             long entered = System.nanoTime();
             CompletionStage<String> stage;
             try {
-                stage = target.createTask(id); // tương đương proceed()
+                stage = target.createTask(id); // equivalent to proceed()
             } catch (RuntimeException | Error ex) {
                 emit("creation failed", System.nanoTime() - entered,
                         id, "SYNC_ERROR");
@@ -129,7 +129,7 @@ public class AsyncTimingDemo {
                         "TaskService must return a CompletionStage");
             }
 
-            // Không gọi join()/get(): luồng gọi không bị chặn.
+            // Do not call join()/get(): calling thread is not blocked.
             return stage.whenComplete((value, error) -> {
                 long finished = System.nanoTime();
                 emit("completion", finished - entered, id,
@@ -152,7 +152,7 @@ public class AsyncTimingDemo {
             TaskService service =
                     new TimingAspect(new AsyncTaskService(executor, release));
             CompletionStage<String> result = service.createTask("A");
-            System.out.println("caller: tiếp tục công việc khác");
+            System.out.println("caller: continues other work");
             release.countDown();
             System.out.println(
                     "result: " + result.toCompletableFuture().join());
@@ -164,36 +164,36 @@ public class AsyncTimingDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 AsyncTimingDemo.java
 java AsyncTimingDemo
 ~~~
 
-Ví dụ một lần chạy (các thời lượng là **biến thiên**, không phải giá trị cố định):
+Sample run output (durations are **variable**, not fixed values):
 
 ~~~text
 creation id=A state=RETURNED duration=2.478 ms
-caller: tiếp tục công việc khác
+caller: continues other work
 completion id=A state=SUCCESS duration=25.900 ms
 result: done:A
 ~~~
 
-**Vì sao phép đo đúng ý nghĩa?** CountDownLatch giữ tác vụ chưa thể kết thúc cho đến khi luồng gọi in dòng “caller”. Do đó thời gian creation được in trước, còn thời gian completion xuất hiện sau khi nhả latch. Khoảng completion bao gồm cả thời gian chờ latch; không có cơ sở kết luận rằng thân tác vụ đã chạy CPU trong toàn bộ khoảng đó. Ví dụ này đã được biên dịch với chế độ Java 17 và chạy thành công.
+**Why is the measurement meaningful?** `CountDownLatch` prevents the task from finishing until the calling thread prints the `"caller"` line. Therefore, creation time is printed first, and completion time appears after the latch is released. The completion interval includes the time spent waiting on the latch; there is no basis to conclude that the task body spent CPU cycles for that entire interval. This example was compiled in Java 17 mode and ran successfully.
 
-**Vì sao trả về stage.whenComplete()?** Đoạn minh hoạ trả về stage phụ thuộc để người gọi chỉ in kết quả sau khi callback ghi metric chạy xong. Đây là một lựa chọn có chủ đích để quan sát thứ tự trong bài thực hành. Trong advice dùng cho sản phẩm, nếu phải bảo toàn **chính xác đối tượng Future/CompletionStage trả về**, quyền huỷ hoặc kiểu trả về cụ thể như CompletableFuture, hãy đăng ký quan sát bằng stage.whenComplete(...) rồi **trả lại stage gốc**. Một stage phụ thuộc không nhất thiết giữ nguyên identity hay ngữ nghĩa huỷ của stage gốc. Bộ ghi metric cũng phải tránh ném ngoại lệ để không làm thay đổi kết quả nghiệp vụ.
+**Why return `stage.whenComplete()`?** The illustrative snippet returns the dependent stage so the caller only prints the result after the metric-recording callback finishes. This is an intentional choice to observe ordering in the lab exercise. In production advice, if you must preserve **the exact `Future`/`CompletionStage` object returned**, cancellation capability, or a concrete return type such as `CompletableFuture`, register the observation via `stage.whenComplete(...)` and then **return the original stage**. A dependent stage does not necessarily preserve the identity or cancellation semantics of the original stage. The metric recorder must also avoid throwing exceptions so it does not alter the business outcome.
 
-### Nếu lỗi xảy ra ở đâu thì đo ở đó
+### Measure Errors Where They Occur
 
-- **Lỗi đồng bộ:** executor từ chối nhận tác vụ, đối số không hợp lệ hoặc phương thức ném RuntimeException trước khi trả về handle. Advice bắt, ghi creation-failed rồi ném tiếp; không đợi completion.
-- **Lỗi bất đồng bộ:** đã trả về CompletionStage nhưng tác vụ thất bại về sau. Callback nhận error; không được nhầm nó với lỗi trong bước tạo tác vụ. Nếu cần phân loại nguyên nhân, hãy bóc các lớp CompletionException theo quy tắc của API và giữ dấu vết lỗi gốc.
-- **Huỷ:** CompletionStage là giao diện trừu tượng; huỷ thường đi qua CompletableFuture hoặc API tác vụ cụ thể. Không nên kết luận mọi error đều là lỗi nghiệp vụ. Ví dụ gộp trạng thái FAILED_OR_CANCELLED để tránh gắn nhãn huỷ thiếu kiểm chứng.
-- **Kết quả null hợp lệ:** callback có value là null vẫn có thể mang trạng thái SUCCESS nếu error là null. Tránh dùng value == null để phát hiện thất bại.
+- **Synchronous errors:** executor rejects the task, invalid arguments, or the method throws a `RuntimeException` before returning a handle. Advice catches it, records `creation-failed`, and rethrows; do not wait for completion.
+- **Asynchronous errors:** a `CompletionStage` was already returned, but the task fails later. The callback receives `error`; do not confuse it with an error during task creation. If root-cause classification is needed, unwrap `CompletionException` layers according to the API rules and preserve the original error trace.
+- **Cancellation:** `CompletionStage` is an abstract interface; cancellation typically goes through `CompletableFuture` or a concrete task API. Do not assume every `error` is a business error. The example groups the state as `FAILED_OR_CANCELLED` to avoid assigning an unverified cancellation label.
+- **Valid null results:** a callback with `value == null` can still carry `SUCCESS` if `error == null`. Avoid using `value == null` to detect failure.
 
-## 4. Khi API không trả CompletionStage
+## 4. When the API Does Not Return a `CompletionStage`
 
-Không phải tác vụ nào cũng cung cấp CompletionStage. Với **Executor.execute(Runnable)**, bản thân execute() trả về void và thường chỉ đảm bảo đã nhận hoặc từ chối việc gửi. Một around advice đặt quanh execute() chỉ đo việc gửi tác vụ. Để quan sát lúc tác vụ **bắt đầu và kết thúc**, cần bọc Runnable khi gửi:
+Not every task provides a `CompletionStage`. With **`Executor.execute(Runnable)`**, `execute()` itself returns `void` and usually only guarantees that submission was accepted or rejected. An around advice placed around `execute()` only measures task submission. To observe when the task **starts and finishes**, you must wrap the `Runnable` at submission time:
 
 ~~~java
 long submitted = System.nanoTime();
@@ -211,60 +211,60 @@ Runnable observed = () -> {
 executor.execute(observed);
 ~~~
 
-Đây là đoạn **minh hoạ**, giả định originalRunnable, executor và các hàm record... được cung cấp từ bên ngoài; nó không phải chương trình Java độc lập. Việc bọc tác vụ phải thực hiện ở đúng đường gửi vào executor, và tách lỗi “bị từ chối ngay khi gửi” khỏi lỗi “xảy ra khi run()”. Nếu hàng đợi huỷ tác vụ trước khi run() được gọi, khối finally này không chạy: muốn đếm chính xác các lần huỷ trước thực thi phải quan sát thêm vòng đời Future/tác vụ của executor.
+This is an **illustrative snippet**, assuming `originalRunnable`, `executor`, and the `record...` functions are provided externally; it is not a standalone Java program. Task wrapping must happen on the exact submission path into the executor, and you must separate "rejected immediately on submission" errors from "occurred during `run()`" errors. If the queue cancels the task before `run()` is invoked, this `finally` block does not execute: to accurately count pre-execution cancellations, you must also observe the lifecycle of the executor's `Future`/task.
 
-Với **ExecutorService.submit(Callable)** trả về Future nhưng không phải CompletionStage, không nên mở một luồng chỉ để Future.get() chờ; cách đó tiêu tốn thêm tài nguyên và có thể dẫn đến nghẽn. Có thể bọc Callable hoặc dùng cơ chế theo dõi vòng đời của tác vụ/FutureTask phù hợp. Khi một Future kết thúc, cần phân biệt thành công, lỗi, huỷ và trường hợp đã bị loại khỏi hàng đợi.
+With **`ExecutorService.submit(Callable)`** returning a `Future` rather than a `CompletionStage`, you should not spawn a thread solely to call `Future.get()` and wait; that consumes extra resources and can lead to contention or deadlock. You can wrap the `Callable` or use an appropriate task/`FutureTask` lifecycle tracking mechanism. When a `Future` ends, distinguish among success, failure, cancellation, and removal from the queue.
 
-Với tác vụ kiểu **fire-and-forget**, nếu chỉ giữ một lời gọi gửi việc và không có handle, AOP bên ngoài không thể suy ra “toàn bộ quá trình hoàn tất” từ lúc phương thức gửi việc trả về. Cần điểm quan sát bên trong tác vụ hoặc tín hiệu kết thúc có tương quan (correlation ID).
+For **fire-and-forget** tasks, if you only hold a submission call with no handle, external AOP cannot infer "entire process completed" when the submission method returns. You need an observation point inside the task or a correlated completion signal (`correlation ID`).
 
-## 5. Đo nhiều giai đoạn và ranh giới chuỗi bất đồng bộ
+## 5. Multi-Stage Measurement and Async Chain Boundaries
 
-Giả sử API tạo tác vụ A, sau đó kết hợp các bước B và C. Nếu phương thức trả về handle chỉ đại diện cho A, callback của advice sẽ báo A hoàn tất ngay cả khi B và C vẫn đang chạy. Nếu API trả về **stage cuối cùng của chuỗi**, callback đo được thời điểm chuỗi đó kết thúc theo hợp đồng. Các bước tách rời, không nằm trong stage trả về, không tự động thuộc phạm vi đo.
+Suppose an API creates task A, then combines steps B and C. If the method returns a handle representing only A, the advice callback will report A completed even though B and C are still running. If the API returns **the final stage of the chain**, the callback measures when that chain finishes according to its contract. Detached steps not included in the returned stage are not automatically within the measurement scope.
 
-Có ba nhóm mốc thời gian thường cần ghi:
+There are four timing groups commonly recorded:
 
-| Khoảng đo | Bắt đầu | Kết thúc | Câu hỏi trả lời |
+| Measurement interval | Start | End | Question answered |
 | --- | --- | --- | --- |
-| submission | Vào advice | proceed() trả về | Tạo/gửi công việc có chậm không? |
-| queue wait | Gửi tác vụ | Tác vụ thực sự bắt đầu | Việc bị chờ trong hàng đợi bao lâu? |
-| execution | Tác vụ bắt đầu | Phần công việc được đo kết thúc | Thân tác vụ chạy trong bao lâu? |
-| end-to-end observed | Vào advice | Callback trên handle cam kết kết thúc | Người gọi chờ đến tín hiệu hoàn tất bao lâu? |
+| submission | Advice entry | `proceed()` returns | Is creating/submitting the work slow? |
+| queue wait | Task submitted | Task actually starts | How long did the work wait in the queue? |
+| execution | Task starts | Measured unit of work finishes | How long did the task body run? |
+| end-to-end observed | Advice entry | Callback on contract handle finishes | How long did the caller wait until the completion signal? |
 
-Không suy diễn **end-to-end = submission + queue wait + execution** một cách máy móc: các mốc có thể trùng lấn, callback có thể chạy trễ, và chuỗi stage còn có thời gian I/O hoặc các bước bổ sung. Khi phân tích nút thắt hiệu năng, nên ghi các mốc thực tế tại đúng nơi phát sinh.
+Do not mechanically assume **end-to-end = submission + queue wait + execution**: intervals can overlap, callbacks can be delayed, and stage chains also include I/O time or additional steps. When diagnosing performance bottlenecks, record the actual milestones right where they occur.
 
-Nếu một CompletionStage đã kết thúc trước khi advice đăng ký callback, metric completion_observed đo **độ trễ phát hiện** (thời điểm callback được thực thi), không hồi cứu được mốc hoàn thành tuyệt đối của stage từ API này. Muốn chính xác hơn phải instrument nguồn phát tín hiệu hoàn tất.
+If a `CompletionStage` already finished before advice registers the callback, the `completion_observed` metric measures **detection latency** (when the callback executes) and cannot retroactively recover the stage's absolute completion time from this API. To be more accurate, instrument the completion signal emitter.
 
-## 6. Thiết kế AOP đáng tin trong ứng dụng thực
+## 6. Reliable AOP Design in Real Applications
 
-**Chọn pointcut:** nhắm đúng các phương thức chịu trách nhiệm tạo/gửi tác vụ, có hợp đồng trả về xác định. Một pointcut quá rộng có thể đo lặp cùng công việc ở nhiều lớp bọc, tạo số liệu trùng và tăng chi phí. Phân biệt join point “phương thức gửi việc” với join point “thân Runnable/Callable chạy” để tránh gộp hai pha.
+**Choose pointcuts carefully:** target the exact methods responsible for creating/submitting tasks with a well-defined return contract. An overly broad pointcut can measure the same work repeatedly across multiple wrapper layers, generating duplicate metrics and extra overhead. Distinguish the "work-submission method" join point from the "Runnable/Callable body execution" join point to avoid conflating the two phases.
 
-**Giữ hợp đồng nghiệp vụ:** lời gọi proceed() chỉ thực hiện **một lần**. Advice phải trả về đúng loại đối tượng mà người gọi mong đợi; không tự chặn chờ, thay đổi exception, nuốt lỗi, đổi luồng thực thi hoặc biến timeout nghiệp vụ thành timeout quan sát. Nếu callback ghi metric gặp lỗi, phần ghi metric không được làm hỏng kết quả tác vụ.
+**Preserve business contracts:** call `proceed()` **exactly once**. Advice must return the exact type of object the caller expects; do not block and wait, alter exceptions, swallow errors, change the execution thread, or turn a business timeout into an observation timeout. If the metric-recording callback encounters an error, metric recording must not corrupt the task result.
 
-**Giữ ngữ cảnh giữa các luồng:** ID yêu cầu/trace và nhãn metric nên được chụp lại trước khi rời luồng gọi; không giả định ThreadLocal ở luồng callback giống ThreadLocal ở luồng submit. Cẩn thận nếu context dùng tài nguyên cần giải phóng khi hoàn tất hoặc khi bị huỷ.
+**Propagate context across threads:** request/trace IDs and metric labels should be captured before leaving the calling thread; do not assume `ThreadLocal` on the callback thread matches `ThreadLocal` on the submitting thread. Be careful if the context holds resources that need cleanup upon completion or cancellation.
 
-**Ghi metric có thể vận hành:** dùng histogram/timer cho creation và completion, bộ đếm cho SUCCESS, FAILED, CANCELLED và SYNC_ERROR. Đặt tên nhất quán, chẳng hạn async.task.creation.duration và async.task.completion.duration; nhãn nên có số lượng giá trị hữu hạn như loại tác vụ hoặc endpoint. Không đưa ID request độc nhất, tên người dùng hoặc toàn bộ thông báo ngoại lệ vào label vì sẽ làm bùng nổ số chuỗi thời gian metric.
+**Emit operable metrics:** use histograms/timers for creation and completion, and counters for `SUCCESS`, `FAILED`, `CANCELLED`, and `SYNC_ERROR`. Name them consistently, such as `async.task.creation.duration` and `async.task.completion.duration`; labels should have bounded cardinality such as task type or endpoint. Never put unique request IDs, usernames, or full exception messages into labels because that causes metric time-series cardinality explosion.
 
-**Hạn chế observer gây nhiễu:** callback khi hoàn tất có thể chạy ngay trên luồng thực thi tác vụ; logging đồng bộ, ghi file hoặc gửi mạng trong callback làm trễ luồng đó. Khi cần đẩy dữ liệu ra hệ thống thu thập, ưu tiên ghi nhanh vào bộ đệm; nếu dùng callback chuyển executor, phải ghi rõ metric đo thời điểm callback thực thi hay thời điểm tín hiệu hoàn tất.
+**Limit noisy observers:** the completion callback can run directly on the task execution thread; synchronous logging, file writes, or network sends in the callback delay that thread. When pushing data to a collector, prefer fast buffering; if using a callback that switches executors, explicitly document whether the metric measures callback execution time or completion signal time.
 
-**Hiểu giới hạn công cụ AOP:** advice chỉ quan sát join point thực sự được cơ chế weaving/interception áp dụng. Những lời gọi nội bộ bỏ qua interceptor hoặc các tác vụ tạo ở nơi khác sẽ không xuất hiện trong số đo trừ khi cơ chế AOP tương ứng bao phủ chúng. Không coi vắng metric là bằng chứng tác vụ không chạy.
+**Understand AOP tool limits:** advice only observes join points actually applied by the weaving/interception mechanism. Self-invocations bypassing interceptors or tasks created elsewhere will not appear in measurements unless the corresponding AOP mechanism covers them. Do not treat missing metrics as proof that a task did not run.
 
-## 7. Kiểm thử và lỗi thường gặp
+## 7. Testing and Common Pitfalls
 
-Có thể xác minh phép đo bằng bốn tình huống cụ thể:
+Measurements can be verified with four concrete scenarios:
 
-1. **Chặn tác vụ bằng latch:** phương thức trả handle nhanh, latch chưa mở thì không được có metric completion; mở latch thì phải có đúng một lần completion.
-2. **Ném lỗi ngay khi gửi:** thay executor bằng loại từ chối việc gửi; phải có creation-failed, ngoại lệ được truyền tiếp và không có báo cáo completion giả.
-3. **Hoàn tất bất đồng bộ với lỗi:** trả một CompletableFuture được completeExceptionally; phải có creation rồi một completion lỗi, người gọi vẫn nhận được thất bại.
-4. **Stage đã hoàn tất hoặc bị huỷ:** callback vẫn phải quan sát kết thúc; trạng thái lỗi/huỷ được phân loại dựa trên dữ liệu thực của API, và không giả định callback sẽ chạy trên luồng worker.
+1. **Block the task with a latch:** the method returns the handle quickly; while the latch is closed there must be no completion metric; once opened there must be exactly one completion.
+2. **Throw immediately on submit:** replace the executor with one that rejects submissions; there must be `creation-failed`, the exception must propagate, and no spurious completion report may occur.
+3. **Complete asynchronously with error:** return a `CompletableFuture` completed with `completeExceptionally`; there must be creation followed by one error completion, and the caller still receives the failure.
+4. **Already-completed or cancelled stage:** the callback must still observe termination; error/cancelled state is classified based on actual API data, and do not assume the callback runs on a worker thread.
 
-Các lỗi phổ biến cần tránh:
+Common mistakes to avoid:
 
-- **Đặt đồng hồ dừng ngay sau proceed() rồi gọi số đó là thời gian chạy tác vụ:** chỉ đo được đường gọi đồng bộ.
-- **Dùng join()/get() trong advice:** biến lời gọi bất đồng bộ thành chờ đồng bộ và bóp méo cả hành vi lẫn metric.
-- **Coi callback là mốc thực thi CPU:** khoảng end-to-end có cả chờ hàng đợi, I/O, độ trễ callback và các giai đoạn phụ.
-- **Dùng currentTimeMillis() cho elapsed:** có thể sai khi đồng hồ hệ thống đổi giờ; dùng nanoTime() để lấy hiệu.
-- **Trả về một Future khác mà không xem xét hợp đồng:** có thể thay đổi khả năng huỷ, loại trả về và cách nhận ngoại lệ.
-- **Gắn nhiều observer ở nhiều lớp aspect:** dễ đếm cùng một tác vụ nhiều lần.
-- **Đếm thành công bằng cách kiểm tra result != null:** kết quả null vẫn có thể thành công.
+- **Stopping the timer right after `proceed()` and calling that number task execution time:** only measures the synchronous call path.
+- **Using `join()`/`get()` inside advice:** turns an asynchronous call into a synchronous wait and distorts both behavior and metrics.
+- **Treating callback time as CPU execution:** the end-to-end interval includes queue wait, I/O, callback delay, and secondary stages.
+- **Using `currentTimeMillis()` for elapsed time:** can be wrong when the system clock changes; use `nanoTime()` for differences.
+- **Returning a different `Future` without checking the contract:** can alter cancellation capability, return type, and how exceptions are received.
+- **Attaching multiple observers across multiple aspect layers:** easily double-counts the same task.
+- **Counting success by checking `result != null`:** a `null` result can still be a success.
 
-Một phép đo AOP có ích phải trả lời chính xác **đã đo ranh giới nào**: trả về sau khi gửi công việc, bắt đầu/chạy xong thân tác vụ, hay nhận tín hiệu hoàn tất trên handle được trả về. Đặt tên metric và vị trí advice theo ranh giới đó giúp so sánh số liệu đúng, phát hiện nghẽn ở đúng pha và giữ nguyên bản chất bất đồng bộ của chương trình.
+Useful AOP measurement must answer precisely **which boundary was measured**: return after submitting work, start/finish of the task body, or receiving the completion signal on the returned handle. Naming metrics and placing advice according to that boundary makes numbers accurately comparable, pinpoints bottlenecks in the right phase, and preserves the asynchronous nature of the program.

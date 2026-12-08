@@ -1,90 +1,90 @@
-# Vòng đời của một DSL
+# Lifecycle of a DSL
 
-Một **Domain-Specific Language (DSL)** là ngôn ngữ được thiết kế để mô tả một miền vấn đề cụ thể, chẳng hạn truy vấn dữ liệu, cấu hình hạ tầng, định nghĩa quy trình nghiệp vụ hoặc kiểm thử giao diện. DSL có thể giúp chuyên gia trong miền diễn đạt công việc bằng những khái niệm quen thuộc, đồng thời cho phép phần mềm kiểm tra và xử lý mô tả đó một cách nhất quán.
+A **Domain-Specific Language (DSL)** is a language designed to describe a specific problem domain, such as querying data, configuring infrastructure, defining business workflows, or UI testing. A DSL can help domain experts express work using familiar concepts while allowing software to validate and process those descriptions consistently.
 
-DSL không kết thúc ở việc thiết kế vài từ khóa hay viết được một parser. Một DSL có vòng đời gồm nhiều hoạt động liên kết: tìm hiểu miền nghiệp vụ, thiết kế ngôn ngữ, xây dựng bộ công cụ, kiểm chứng với người dùng, phát hành và tiếp tục phát triển. Các giai đoạn thường lặp lại; phản hồi từ người dùng có thể khiến nhóm quay lại điều chỉnh cú pháp, mô hình ngữ nghĩa hoặc phạm vi ban đầu.
+A DSL does not end with designing a few keywords or writing a parser. A DSL has a lifecycle comprising many interconnected activities: exploring the business domain, designing the language, building tooling, validating with users, releasing, and evolving. Stages often iterate; feedback from users may lead the team back to adjust the syntax, semantic model, or initial scope.
 
-## 1. Hai phạm vi cần phân biệt
+## 1. Two Scopes to Distinguish
 
-Khi nói về vòng đời của DSL, cần phân biệt hai phạm vi:
+When discussing the lifecycle of a DSL, two scopes should be distinguished:
 
-- **Vòng đời của ngôn ngữ DSL**: từ lúc nhận ra nhu cầu cho đến khi thiết kế, triển khai, phát hành, bảo trì và ngừng hỗ trợ ngôn ngữ.
-- **Vòng đời của một chương trình viết bằng DSL**: từ lúc người dùng viết một mô tả, kiểm tra cú pháp và ngữ nghĩa, đến lúc mô tả được diễn giải, biên dịch hoặc thực thi.
+- **Lifecycle of the DSL language:** from recognizing the need through designing, implementing, releasing, maintaining, and deprecating support for the language.
+- **Lifecycle of a program written in the DSL:** from when a user writes a description, checks syntax and semantics, to when the description is interpreted, compiled, or executed.
 
-Hai phạm vi liên quan trực tiếp. Chất lượng công cụ xử lý chương trình ảnh hưởng đến trải nghiệm sử dụng DSL; ngược lại, cách người dùng viết và sửa chương trình cung cấp dữ liệu để nhóm cải tiến ngôn ngữ.
+The two scopes are directly related. The quality of program-processing tools affects the experience of using the DSL; conversely, how users write and modify programs provides data for the team to improve the language.
 
-## 2. Bức tranh tổng thể
+## 2. The Big Picture
 
-Một vòng đời điển hình có thể được mô tả như sau:
+A typical lifecycle can be illustrated as follows:
 
 ```mermaid
 flowchart TD
-    A[Khảo sát miền và nhu cầu] --> B[Định nghĩa phạm vi, yêu cầu]
-    B --> C[Thiết kế cú pháp và ngữ nghĩa]
-    C --> D[Đặc tả grammar và mô hình ngôn ngữ]
-    D --> E[Xây dựng parser và bộ xử lý]
-    E --> F[Phát triển công cụ và tài liệu]
-    F --> G[Kiểm thử với tình huống thực tế]
-    G --> H[Phát hành và đưa vào sử dụng]
-    H --> I[Theo dõi, bảo trì và mở rộng]
+    A[Domain and Needs Discovery] --> B[Define Scope and Requirements]
+    B --> C[Design Syntax and Semantics]
+    C --> D[Specify Grammar and Language Model]
+    D --> E[Build Parser and Processor]
+    E --> F[Develop Tooling and Documentation]
+    F --> G[Test with Real-World Scenarios]
+    G --> H[Release and Adopt in Production]
+    H --> I[Monitor, Maintain, and Evolve]
     I --> C
     G --> B
 ```
 
-Sơ đồ thể hiện một luồng phổ biến, không phải quy trình tuyến tính bắt buộc. Với DSL nhỏ, một số giai đoạn có thể được thực hiện cùng nhau. Với DSL dùng trong nhiều hệ thống hoặc nhiều nhóm, việc đặc tả, kiểm thử, quản lý phiên bản và hỗ trợ người dùng cần được tổ chức chặt chẽ hơn.
+The diagram depicts a common flow, not a mandatory linear process. For small DSLs, several stages may be performed together. For DSLs used across multiple systems or teams, specification, testing, versioning, and user support need to be organized more rigorously.
 
-## 3. Khảo sát miền và xác định nhu cầu
+## 3. Domain Discovery and Requirements Analysis
 
-Giai đoạn đầu tiên là hiểu công việc mà DSL dự định hỗ trợ. Nhóm phát triển cần trao đổi với người trực tiếp thực hiện công việc, quan sát quy trình hiện tại và thu thập các ví dụ đầu vào, đầu ra, quy tắc cũng như trường hợp ngoại lệ.
+The first stage is understanding the work the DSL is intended to support. The development team needs to talk with practitioners performing the work, observe current workflows, and collect examples of inputs, outputs, rules, and edge cases.
 
-Những câu hỏi hữu ích gồm:
+Useful questions include:
 
-- Ai sẽ viết và đọc các mô tả bằng DSL: lập trình viên, chuyên gia nghiệp vụ, quản trị viên hay người dùng cuối?
-- Những tác vụ nào được lặp lại hoặc thường xuyên gây lỗi khi thực hiện bằng công cụ hiện tại?
-- Miền nghiệp vụ có thuật ngữ, quy tắc và cấu trúc nào ổn định?
-- Người dùng cần kiểm soát những quyết định nào, và phần nào nên do hệ thống tự động xử lý?
-- DSL sẽ tích hợp với hệ thống, dữ liệu hoặc quy trình nào đang tồn tại?
+- Who will write and read DSL descriptions: developers, business experts, administrators, or end users?
+- Which tasks are repetitive or frequently error-prone with current tools?
+- Which domain terms, rules, and structures are stable?
+- Which decisions do users need to control, and what parts should the system handle automatically?
+- Which existing systems, data, or workflows will the DSL integrate with?
 
-Nhóm cũng cần xác định liệu DSL có thực sự phù hợp. Nếu nhu cầu chỉ là lưu vài giá trị cấu hình đơn giản, một định dạng cấu hình thông thường có thể đã đủ. DSL có giá trị hơn khi miền vấn đề có khái niệm riêng, quy tắc cần kiểm tra, cấu trúc lặp lại hoặc nhiều thao tác cần được mô tả bằng cùng một cách.
+The team also needs to verify whether a DSL is truly suitable. If the need is merely storing a few simple configuration values, a standard configuration format may already suffice. A DSL adds more value when the problem domain has distinct concepts, rules requiring validation, recurring structures, or many operations that need to be described uniformly.
 
-**Đầu ra của giai đoạn này** thường là mô hình miền ở mức khái niệm, danh sách tình huống sử dụng, nhóm người dùng mục tiêu, phạm vi ban đầu và tiêu chí thành công. Ví dụ, tiêu chí có thể là giảm lỗi cấu hình, rút ngắn thời gian tạo quy trình hoặc giúp chuyên gia nghiệp vụ tự chỉnh sửa quy tắc mà không cần sửa mã nguồn ứng dụng.
+**Outputs of this stage** typically include a conceptual domain model, list of use cases, target user groups, initial scope, and success criteria. For example, criteria might be reducing configuration errors, shortening workflow creation time, or enabling business experts to edit rules themselves without modifying application source code.
 
-## 4. Thiết kế ngôn ngữ
+## 4. Language Design
 
-Sau khi hiểu miền, nhóm quyết định DSL sẽ biểu đạt các khái niệm của miền như thế nào. Đây là giai đoạn quan trọng vì một cú pháp dễ viết nhưng có ngữ nghĩa mơ hồ sẽ khiến người dùng khó dự đoán kết quả và khiến công cụ khó kiểm tra.
+After understanding the domain, the team decides how the DSL will express domain concepts. This is a critical stage because syntax that is easy to write yet semantically ambiguous makes outcomes hard for users to predict and hard for tools to validate.
 
-### 4.1. Chọn hình thức DSL
+### 4.1. Choosing the DSL Form
 
-DSL thường có hai hình thức triển khai:
+DSLs generally have two implementation forms:
 
-- **External DSL** có cú pháp riêng, được phân tích bởi parser riêng. Ví dụ: ngôn ngữ truy vấn hoặc ngôn ngữ mô tả quy trình có file và grammar độc lập.
-- **Internal DSL** tận dụng cú pháp của một ngôn ngữ lập trình có sẵn, thường thông qua API, hàm hoặc cấu trúc biểu thức của ngôn ngữ chủ. Ví dụ: một API dạng fluent trong Java để mô tả quy tắc kiểm thử.
+- **External DSL:** has its own syntax, parsed by a dedicated parser. Examples: query languages or workflow description languages with standalone files and grammars.
+- **Internal DSL:** leverages the syntax of an existing programming language, typically via APIs, functions, or expression constructs of the host language. Examples: a fluent API in Java for describing testing rules.
 
-DSL cũng có thể là văn bản hoặc đồ họa. Lựa chọn phụ thuộc vào người dùng, độ phức tạp của miền, khả năng tích hợp và chi phí xây dựng công cụ. External DSL cho phép kiểm soát cú pháp rõ hơn nhưng cần parser và hệ sinh thái công cụ. Internal DSL tái sử dụng compiler và IDE của ngôn ngữ chủ nhưng bị giới hạn bởi cú pháp của ngôn ngữ đó.
+A DSL can also be textual or graphical. The choice depends on users, domain complexity, integration needs, and tooling cost. External DSLs allow clearer control over syntax but require a parser and tooling ecosystem. Internal DSLs reuse the host language's compiler and IDE but are constrained by that language's syntax.
 
-### 4.2. Thiết kế cú pháp và ngữ nghĩa
+### 4.2. Designing Syntax and Semantics
 
-**Cú pháp (syntax)** quy định một mô tả hợp lệ trông như thế nào: từ khóa, tên định danh, literal, dấu phân cách, biểu thức và cách lồng cấu trúc. **Ngữ nghĩa (semantics)** quy định mô tả hợp lệ có ý nghĩa gì và hệ thống phải xử lý nó ra sao.
+**Syntax** specifies what a valid description looks like: keywords, identifiers, literals, delimiters, expressions, and nesting structures. **Semantics** specifies what a valid description means and how the system must process it.
 
-Ví dụ, trong một DSL định nghĩa quy trình, cú pháp có thể cho phép khai báo các bước và quan hệ phụ thuộc. Ngữ nghĩa cần xác định rõ:
+For example, in a workflow-definition DSL, syntax might allow declaring steps and dependency relationships. Semantics must clearly specify:
 
-- Tên bước có phải duy nhất trong một quy trình không?
-- Một bước có thể phụ thuộc vào bước chưa được khai báo không?
-- Có cho phép chu trình phụ thuộc không?
-- Khi có nhiều bước sẵn sàng chạy, thứ tự thực thi được quyết định như thế nào?
-- Lỗi được phát hiện lúc phân tích, lúc lập kế hoạch hay lúc chạy?
+- Must step names be unique within a workflow?
+- Can a step depend on an undeclared step?
+- Are dependency cycles permitted?
+- When multiple steps are ready to run, how is execution order decided?
+- Are errors caught at parse time, planning time, or runtime?
 
-Nhóm nên ưu tiên các cấu trúc phản ánh trực tiếp khái niệm của miền. Từ khóa cần nhất quán, quy tắc nên dễ dự đoán và lỗi cần được diễn đạt bằng ngôn ngữ mà người dùng mục tiêu hiểu được. Tránh thêm tính năng chỉ vì có thể triển khai nếu tính năng đó không giải quyết một nhu cầu thực tế.
+The team should prioritize constructs that directly reflect domain concepts. Keywords should be consistent, rules should be predictable, and errors should be phrased in language target users understand. Avoid adding features simply because they are easy to implement if they do not solve a real need.
 
-### 4.3. Xác định mô hình và ràng buộc
+### 4.3. Defining the Model and Constraints
 
-Một DSL thường có mô hình trừu tượng mô tả các thành phần và quan hệ của ngôn ngữ. Mô hình này có thể được biểu diễn bằng abstract syntax tree (AST), metamodel hoặc các kiểu dữ liệu trong chương trình triển khai.
+A DSL usually has an abstract model describing the language's components and relationships. This model can be represented by an abstract syntax tree (AST), metamodel, or data types in the implementation program.
 
-Ví dụ, một quy trình có thể gồm `Pipeline`, `Step` và `Dependency`. Mỗi `Step` có tên, lệnh cần thực hiện và danh sách bước phụ thuộc. Các ràng buộc như tên duy nhất, tham chiếu hợp lệ và không có chu trình là quy tắc ngữ nghĩa của mô hình.
+For example, a workflow might consist of `Pipeline`, `Step`, and `Dependency`. Each `Step` has a name, a command to execute, and a list of dependent steps. Constraints such as unique names, valid references, and no cycles are semantic rules of the model.
 
-## 5. Đặc tả cú pháp và ngữ nghĩa
+## 5. Specifying Syntax and Semantics
 
-Với external DSL, grammar mô tả cách ghép các thành phần cú pháp thành chương trình hợp lệ. Có thể dùng EBNF hoặc một định dạng grammar mà công cụ parser hỗ trợ. Ví dụ, grammar rút gọn cho DSL quy trình:
+For an external DSL, a grammar describes how syntactic components assemble into valid programs. EBNF or a grammar format supported by a parser tool can be used. For example, an abbreviated grammar for a workflow DSL:
 
 ```ebnf
 pipelineDecl = "pipeline", string, "{", { stepDecl }, "}" ;
@@ -94,7 +94,7 @@ stepDecl     = "step", identifier, "{",
                "}" ;
 ```
 
-Theo grammar này, một chương trình có thể viết như sau:
+According to this grammar, a program can be written as follows:
 
 ```text
 pipeline "nightly-build" {
@@ -109,13 +109,13 @@ pipeline "nightly-build" {
 }
 ```
 
-Grammar chỉ xác định cấu trúc văn bản. Nó chưa đủ để bảo đảm chương trình có ý nghĩa. Chẳng hạn, grammar vẫn có thể chấp nhận `after missingStep`, trong khi `missingStep` không tồn tại. Vì vậy, đặc tả ngôn ngữ cần ghi riêng các quy tắc ngữ nghĩa và cách xử lý từng trường hợp.
+Grammar only defines textual structure. It is not enough to guarantee a program makes sense. For instance, the grammar would still accept `after missingStep`, even though `missingStep` does not exist. Therefore, the language specification must separately document semantic rules and how each case is handled.
 
-Đặc tả tốt nên có ví dụ hợp lệ, ví dụ không hợp lệ, quy tắc ưu tiên biểu thức nếu có, kiểu dữ liệu, phạm vi tên, hành vi mặc định và định nghĩa rõ ràng cho các trường hợp biên. Những nội dung này trở thành căn cứ để triển khai parser, bộ kiểm tra và bộ test.
+A good specification should include valid examples, invalid examples, expression precedence rules if applicable, data types, name scoping, default behaviors, and clear definitions for edge cases. These serve as the baseline for implementing the parser, validator, and test suite.
 
-## 6. Xây dựng bộ xử lý DSL
+## 6. Building the DSL Processor
 
-Với một external DSL dạng văn bản, chương trình thường đi qua các bước sau:
+For a text-based external DSL, a program typically passes through the following stages:
 
 ```mermaid
 flowchart LR
@@ -123,91 +123,91 @@ flowchart LR
     B --> C[Parser]
     C --> D[AST]
     D --> E[Semantic analysis]
-    E --> F[Interpreter hoặc Code generator]
-    F --> G[Runtime hoặc chương trình đích]
+    E --> F[Interpreter or Code generator]
+    F --> G[Runtime or target program]
 ```
 
-1. **Lexing (phân tích từ vựng)**: chuyển chuỗi ký tự thành các token như từ khóa, định danh, chuỗi và ký hiệu.
-2. **Parsing (phân tích cú pháp)**: kiểm tra thứ tự token theo grammar và tạo cấu trúc cú pháp, thường là AST.
-3. **Phân tích ngữ nghĩa**: kiểm tra những điều grammar không thể diễn đạt đầy đủ, như tên được tham chiếu có tồn tại, kiểu dữ liệu có tương thích hoặc quan hệ phụ thuộc có hợp lệ.
-4. **Diễn giải hoặc sinh mã**: chuyển AST thành hành động thực thi, một kế hoạch trung gian, mã nguồn của ngôn ngữ khác hoặc định dạng mà hệ thống đích hiểu được.
-5. **Thực thi**: nếu DSL có hành vi chạy, runtime thực hiện kế hoạch đã tạo và báo cáo kết quả.
+1. **Lexing (lexical analysis):** turns a character stream into tokens such as keywords, identifiers, strings, and symbols.
+2. **Parsing (syntactic analysis):** checks token order against the grammar and builds a syntax structure, usually an AST.
+3. **Semantic analysis:** checks things the grammar cannot fully express, such as whether referenced names exist, data types are compatible, or dependency relationships are valid.
+4. **Interpretation or code generation:** converts the AST into execution actions, an intermediate plan, source code in another language, or a format understood by the target system.
+5. **Execution:** if the DSL has runtime behavior, the runtime executes the generated plan and reports results.
 
-Không phải DSL nào cũng cần đủ mọi thành phần. Một DSL chỉ dùng để mô tả dữ liệu có thể được chuyển thành cấu hình hoặc đối tượng miền. DSL biểu đạt quy tắc có thể được diễn giải trực tiếp. DSL dùng để tạo mã có thể cần một code generator. Kiến trúc nên phản ánh cách DSL được sử dụng và yêu cầu tích hợp của nó.
+Not every DSL needs every component. A DSL used solely to describe data can be converted into configuration or domain objects. A DSL expressing rules can be interpreted directly. A DSL used to generate code may need a code generator. Architecture should reflect how the DSL is used and its integration requirements.
 
-Trong ví dụ quy trình ở trên, parser tạo ra một AST gồm pipeline và hai bước. Bộ phân tích ngữ nghĩa xác nhận `compile` và `test` có tên duy nhất, tham chiếu `after compile` hợp lệ và đồ thị phụ thuộc không có chu trình. Bộ lập kế hoạch có thể sắp xếp các bước theo thứ tự tô-pô, sau đó chuyển kế hoạch thành định dạng mà hệ thống chạy tác vụ hỗ trợ.
+In the workflow example above, the parser produces an AST containing the pipeline and two steps. The semantic analyzer verifies that `compile` and `test` have unique names, the `after compile` reference is valid, and the dependency graph is acyclic. A scheduler can topologically sort the steps and translate the plan into a format supported by the task runner.
 
-Một phần quan trọng của bộ xử lý là chẩn đoán lỗi. Thông báo nên chỉ rõ vị trí lỗi trong file, nguyên nhân và cách sửa có thể thực hiện. Ví dụ, thay vì chỉ báo `Semantic error`, công cụ có thể báo: `Bước 'test' phụ thuộc vào 'compile', nhưng không tìm thấy bước 'compile' trong pipeline này.` Thông tin vị trí dòng và cột giúp người dùng sửa lỗi nhanh hơn.
+An important part of the processor is error diagnostics. Messages should clearly state the error location in the file, cause, and possible remedy. For example, instead of merely reporting `Semantic error`, the tool can report: `Step 'test' depends on 'compile', but step 'compile' was not found in this pipeline.` Line and column locations help users fix errors faster.
 
-## 7. Xây dựng công cụ và trải nghiệm phát triển
+## 7. Building Tooling and Developer Experience
 
-Một DSL hữu ích cần nhiều hơn parser. Tùy đối tượng người dùng, bộ công cụ có thể gồm:
+A useful DSL requires more than a parser. Depending on the target audience, tooling may include:
 
-- Syntax highlighting và tự động thụt lề để nội dung dễ đọc.
-- Tự động hoàn thành từ khóa, tên tài nguyên hoặc giá trị hợp lệ.
-- Kiểm tra lỗi khi đang soạn thảo và hiển thị vị trí lỗi.
-- Formatter để chuẩn hóa cách trình bày.
-- Tài liệu tham khảo cú pháp, ví dụ mẫu và hướng dẫn theo tác vụ.
-- Công cụ xem AST, sơ đồ phụ thuộc hoặc kế hoạch thực thi khi các cấu trúc đó khó hình dung bằng văn bản.
-- Debugger, log hoặc chế độ mô phỏng nếu DSL điều khiển quy trình có nhiều bước.
+- Syntax highlighting and auto-indentation so content is easy to read.
+- Autocomplete for keywords, resource names, or valid values.
+- Live error checking while editing and inline error highlighting.
+- A formatter to standardize layout.
+- Syntax reference documentation, sample snippets, and task-based guides.
+- Visualizers for the AST, dependency graph, or execution plan when such structures are hard to picture in plain text.
+- A debugger, logs, or simulation mode if the DSL drives multi-step workflows.
 
-Không phải DSL nào cũng cần tất cả các công cụ trên ngay từ đầu. Nên ưu tiên những hỗ trợ giúp nhóm người dùng mục tiêu viết, hiểu và sửa chương trình an toàn hơn. Ví dụ, với DSL cấu hình được chỉnh sửa bởi chuyên gia nghiệp vụ, thông báo lỗi dễ hiểu và tài liệu theo tình huống có thể quan trọng hơn debugger.
+Not every DSL needs all of these tools on day one. Prioritize support that helps target users write, understand, and fix programs more safely. For example, for a configuration DSL edited by business experts, understandable error messages and scenario-based documentation may matter more than a debugger.
 
-## 8. Kiểm thử và xác nhận với người dùng
+## 8. Testing and User Validation
 
-Kiểm thử DSL cần xác nhận cả tính đúng đắn của bộ xử lý lẫn mức độ phù hợp của ngôn ngữ với công việc thực tế.
+DSL testing must verify both the correctness of the processor and how well the language fits real work.
 
-**Kiểm thử kỹ thuật** có thể bao gồm:
+**Technical testing** can include:
 
-- Kiểm thử lexer và parser với các trường hợp hợp lệ, không hợp lệ và dữ liệu biên.
-- Kiểm thử từng quy tắc ngữ nghĩa, bao gồm tham chiếu thiếu, tên trùng, sai kiểu và chu trình phụ thuộc.
-- Kiểm thử kết quả diễn giải hoặc mã được sinh ra bằng các đầu vào đã biết kết quả mong đợi.
-- Kiểm thử tích hợp với runtime, hệ thống lưu trữ hoặc công cụ đích.
-- Kiểm thử hồi quy để bảo đảm thay đổi grammar không làm hỏng các chương trình cũ ngoài dự kiến.
-- Kiểm thử hiệu năng và giới hạn tài nguyên nếu DSL xử lý file lớn hoặc đầu vào không đáng tin cậy.
+- Testing the lexer and parser with valid, invalid, and boundary inputs.
+- Testing each semantic rule, including missing references, duplicate names, type mismatches, and dependency cycles.
+- Testing interpretation outputs or generated code against inputs with known expected outputs.
+- Integration testing with the runtime, storage systems, or target tools.
+- Regression testing to ensure grammar changes do not unexpectedly break older programs.
+- Performance and resource-limit testing if the DSL processes large files or untrusted inputs.
 
-**Kiểm thử với người dùng** giúp phát hiện vấn đề mà test tự động khó nhận ra: từ khóa có tự nhiên không, cấu trúc có dễ nhớ không, lỗi có dễ hiểu không và người dùng có diễn đạt được tác vụ thực tế hay không. Nên thử bằng các tình huống thật, bao gồm cả trường hợp phổ biến và trường hợp ngoại lệ. Nếu người dùng liên tục phải tìm cách lách cú pháp, đó có thể là dấu hiệu mô hình DSL chưa phản ánh đúng miền.
+**User testing** helps uncover issues automated tests rarely catch: whether keywords feel natural, constructs are memorable, errors are understandable, and users can express real tasks. Test with real scenarios, including both common cases and exceptions. If users constantly have to work around the syntax, that can signal the DSL model does not accurately reflect the domain.
 
-## 9. Phát hành và đưa DSL vào sử dụng
+## 9. Releasing and Adopting the DSL
 
-Trước khi phát hành, nhóm cần đóng gói những thành phần cần thiết: parser hoặc thư viện, runtime nếu có, plugin IDE nếu có, tài liệu, ví dụ và hướng dẫn nâng cấp. Cần xác định rõ phiên bản DSL mà mỗi công cụ hỗ trợ, cách khai báo phiên bản trong file và cách xử lý chương trình dùng cú pháp mới hơn.
+Before release, the team needs to package the necessary components: parser or library, runtime if applicable, IDE plugins if applicable, documentation, examples, and upgrade guides. Clearly define which DSL version each tool supports, how versions are declared in files, and how to handle programs using newer syntax.
 
-Việc đưa DSL vào sử dụng thường hiệu quả hơn khi bắt đầu với một nhóm hoặc một quy trình có phạm vi kiểm soát được. Nhóm có thể thu thập phản hồi, quan sát các lỗi thường gặp và hoàn thiện công cụ trước khi mở rộng. Nếu DSL ảnh hưởng đến hệ thống sản xuất, cần có quy trình review, kiểm tra và phân quyền phù hợp với mức độ rủi ro của các mô tả được thực thi.
+Rolling out a DSL is usually more effective when starting with a single team or a workflow of controlled scope. The team can collect feedback, observe common errors, and refine tooling before expanding. If the DSL affects production systems, establish review, validation, and authorization workflows matching the risk level of executed descriptions.
 
-## 10. Bảo trì, quản lý phiên bản và phát triển DSL
+## 10. Maintenance, Versioning, and Evolving the DSL
 
-Sau khi phát hành, DSL sẽ thay đổi cùng miền nghiệp vụ và các hệ thống tích hợp. Nhóm cần phân biệt thay đổi tương thích và thay đổi phá vỡ tương thích.
+After release, the DSL will evolve alongside the business domain and integrated systems. The team must distinguish compatible changes from breaking changes.
 
-- **Thay đổi tương thích** có thể là thêm một tùy chọn mặc định an toàn hoặc bổ sung một cấu trúc mới mà chương trình cũ vẫn giữ nguyên ý nghĩa.
-- **Thay đổi phá vỡ tương thích** có thể là đổi ý nghĩa từ khóa, xóa cú pháp cũ hoặc thay đổi quy tắc khiến chương trình trước đây hợp lệ trở thành không hợp lệ.
+- **Compatible changes** might include adding a safe default option or introducing a new construct while preserving the meaning of existing programs.
+- **Breaking changes** might include changing a keyword's meaning, removing old syntax, or changing rules so previously valid programs become invalid.
 
-Với thay đổi phá vỡ tương thích, nên có phiên bản ngôn ngữ rõ ràng, tài liệu migration, cảnh báo cho cú pháp sắp bị loại bỏ và khoảng thời gian chuyển đổi hợp lý. Công cụ có thể cung cấp lệnh kiểm tra hoặc chuyển đổi tự động nếu việc ánh xạ giữa cú pháp cũ và mới đủ rõ ràng.
+For breaking changes, provide clear language versioning, migration documentation, deprecation warnings for syntax slated for removal, and a reasonable transition period. Tools can offer check commands or automated migration scripts when mapping between old and new syntax is clear enough.
 
-Quy trình bảo trì thường gồm tiếp nhận yêu cầu, đánh giá ảnh hưởng lên grammar và ngữ nghĩa, cập nhật đặc tả, triển khai, bổ sung test hồi quy, cập nhật tài liệu rồi phát hành phiên bản mới. Cần lưu ý rằng thay đổi một quy tắc ngữ nghĩa đôi khi ảnh hưởng đến chương trình cũ dù cú pháp không thay đổi.
+Maintenance typically involves receiving requests, assessing impact on grammar and semantics, updating specifications, implementing changes, adding regression tests, updating documentation, and releasing a new version. Note that changing a semantic rule can sometimes affect existing programs even when syntax stays unchanged.
 
-Khi DSL không còn được sử dụng hoặc đã được thay thế, nhóm cần có kế hoạch ngừng hỗ trợ: thông báo thời hạn, hướng dẫn xuất dữ liệu hoặc chuyển đổi, xác định phiên bản cuối cùng được hỗ trợ và lưu trữ tài liệu cần thiết. Đây cũng là một phần của vòng đời ngôn ngữ.
+When a DSL is no longer used or has been replaced, the team needs a deprecation plan: announcing timelines, providing export or migration guides, defining the final supported version, and archiving needed documentation. This is also part of the language lifecycle.
 
-## 11. Các rủi ro thường gặp trong vòng đời DSL
+## 11. Common Risks in the DSL Lifecycle
 
-| Rủi ro | Hệ quả | Cách hạn chế |
+| Risk | Consequence | Mitigation |
 |---|---|---|
-| Bắt đầu từ grammar trước khi hiểu miền | Cú pháp đẹp nhưng không khớp công việc thật | Khảo sát người dùng và mô hình hóa tác vụ trước |
-| Phạm vi quá rộng ngay từ phiên bản đầu | Ngôn ngữ khó học, khó triển khai và khó bảo trì | Bắt đầu từ một nhóm tác vụ có giá trị rõ ràng |
-| Cú pháp được định nghĩa nhưng ngữ nghĩa mơ hồ | Các công cụ hoặc người dùng hiểu khác nhau | Đặc tả hành vi, quy tắc và ví dụ biên |
-| Chỉ xây dựng parser | Người dùng khó phát hiện và sửa lỗi | Đầu tư vào chẩn đoán, tài liệu và công cụ soạn thảo |
-| Kiểm thử bằng ví dụ quá đơn giản | Lỗi xuất hiện khi gặp dữ liệu và quy trình thực tế | Dùng tình huống thật và kiểm thử hồi quy |
-| Không quản lý phiên bản | Thay đổi mới có thể làm hỏng chương trình cũ | Định nghĩa chính sách tương thích và migration |
-| Không thu thập phản hồi | DSL xa rời nhu cầu sau khi phát hành | Theo dõi vấn đề sử dụng và duy trì kênh góp ý |
+| Starting from grammar before understanding the domain | Pretty syntax that does not fit real work | Interview users and model tasks first |
+| Overly broad scope in the first version | Language is hard to learn, implement, and maintain | Start with a group of tasks with clear value |
+| Syntax defined but semantics ambiguous | Tools or users interpret constructs differently | Specify behavior, rules, and boundary examples |
+| Building only a parser | Users struggle to spot and fix errors | Invest in diagnostics, documentation, and editing tools |
+| Testing with overly simple examples | Failures occur with real data and workflows | Use realistic scenarios and regression tests |
+| No version management | New changes can break existing programs | Define compatibility and migration policies |
+| Not collecting feedback | DSL drifts away from needs after release | Track usage issues and maintain feedback channels |
 
-## 12. Tiêu chí đánh giá một vòng đời DSL hiệu quả
+## 12. Criteria for an Effective DSL Lifecycle
 
-Có thể đánh giá kết quả qua các khía cạnh sau:
+Outcomes can be evaluated across the following dimensions:
 
-1. **Phù hợp miền**: khái niệm và cấu trúc của DSL phản ánh đúng công việc cần mô tả.
-2. **Dễ học và dễ đọc**: người dùng mục tiêu có thể hiểu ví dụ và viết chương trình mà không cần biết toàn bộ chi tiết triển khai.
-3. **Ngữ nghĩa nhất quán**: cùng một cấu trúc có hành vi dự đoán được, quy tắc được tài liệu hóa và kiểm tra được.
-4. **Chẩn đoán tốt**: lỗi được phát hiện sớm, chỉ ra vị trí và gợi ý hướng khắc phục.
-5. **Tích hợp được**: DSL kết nối phù hợp với hệ thống và quy trình hiện có.
-6. **Có thể tiến hóa**: phiên bản, tương thích và migration được quản lý để ngôn ngữ có thể phát triển lâu dài.
+1. **Domain fit:** the DSL's concepts and structures accurately reflect the work to be described.
+2. **Learnability and readability:** target users can understand examples and write programs without knowing every implementation detail.
+3. **Consistent semantics:** identical constructs have predictable behavior, with documented and testable rules.
+4. **Good diagnostics:** errors are caught early, pinpoint locations, and suggest fixes.
+5. **Integrability:** the DSL connects cleanly with existing systems and workflows.
+6. **Evolvability:** versioning, compatibility, and migration are managed so the language can grow long-term.
 
-Vòng đời DSL hoàn chỉnh vì vậy bao gồm cả thiết kế ngôn ngữ, xây dựng công cụ và chăm sóc hệ sinh thái sử dụng nó. Một DSL thành công khi nó giúp người dùng diễn đạt công việc của miền rõ ràng hơn, đồng thời cho phép hệ thống kiểm tra và xử lý các mô tả đó một cách đáng tin cậy.
+A complete DSL lifecycle thus encompasses language design, tooling construction, and stewarding its user ecosystem. A DSL succeeds when it helps users express domain work more clearly while enabling systems to validate and process those descriptions reliably.

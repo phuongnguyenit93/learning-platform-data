@@ -1,61 +1,61 @@
-# Mô hình lớn
+# Large Models
 
-Trong các dự án sử dụng ngôn ngữ miền chuyên biệt (Domain-Specific Language, DSL), mô hình (model) là biểu diễn có cấu trúc của hệ thống, quy trình, dữ liệu hoặc quy tắc mà DSL mô tả. Một mô hình nhỏ có thể chỉ gồm vài thực thể và quan hệ; một mô hình lớn có thể chứa hàng trăm nghìn phần tử, nhiều module, nhiều loại quan hệ, thư viện dùng chung và dependency xuyên dự án. Khi kích thước tăng, những thao tác từng rất nhanh như parse, resolve tên, kiểm tra kiểu, tìm tham chiếu, hiển thị sơ đồ hoặc sinh mã có thể trở thành nút thắt về CPU, bộ nhớ, I/O và thời gian phản hồi.
+In projects using a Domain-Specific Language (DSL), the model is the structured representation of the system, process, data, or rules that the DSL describes. A small model may consist of just a few entities and relationships; a large model can contain hundreds of thousands of elements, many modules, multiple relationship types, shared libraries, and cross-project dependencies. As scale increases, operations that were once instantaneous—such as parsing, name resolution, type checking, finding references, diagram rendering, or code generation—can become bottlenecks in CPU, memory, I/O, and response time.
 
-**Mô hình lớn (large models)** trong hiệu năng DSL là vấn đề thiết kế cách biểu diễn, nạp, phân tích, truy vấn, cập nhật và sinh đầu ra cho mô hình có quy mô lớn. Mục tiêu không chỉ là làm một lần build chạy nhanh hơn. Một công cụ DSL tốt cần duy trì trải nghiệm tương tác, kết quả chính xác, khả năng mở rộng và mức tiêu thụ tài nguyên có thể dự đoán khi dự án phát triển.
+**Large models** in DSL performance concern designing how large-scale models are represented, loaded, analyzed, queried, updated, and emitted. The goal is not merely making a single build run faster. A good DSL tool must preserve interactive responsiveness, accurate results, scalability, and predictable resource consumption as a project grows.
 
-Giải pháp thường kết hợp nhiều kỹ thuật: mô hình dữ liệu gọn, indexing, lazy loading, incremental computation, partitioning, dependency graph, cache có version, xử lý song song, truy vấn có giới hạn và lưu trữ theo nhu cầu. Các kỹ thuật này phải phối hợp với semantics của DSL. Nếu tối ưu làm thay đổi kết quả phân tích hoặc bỏ sót dependency, hệ thống có thể nhanh nhưng không còn đúng.
+Solutions typically combine several techniques: compact data representations, indexing, lazy loading, incremental computation, partitioning, dependency graphs, versioned caches, parallel processing, bounded queries, and on-demand storage. These techniques must align with DSL semantics. If an optimization alters analysis results or misses dependencies, the system may be fast yet wrong.
 
-## 1. Thế nào là mô hình lớn?
+## 1. What constitutes a large model?
 
-Không có một ngưỡng cố định để gọi một model là lớn. Quy mô phụ thuộc vào số phần tử, độ phức tạp quan hệ, lượng metadata, số module, số file nguồn và loại thao tác cần thực hiện.
+There is no fixed threshold for calling a model large. Scale depends on element count, relationship complexity, metadata volume, module count, source file count, and the types of operations performed.
 
-Một mô hình DSL có thể lớn theo nhiều chiều:
+A DSL model can be large along multiple dimensions:
 
-- **Số lượng phần tử:** entity, class, rule, node, field, operation hoặc event.
-- **Độ sâu:** object lồng nhau, cây biểu thức hoặc cây kế thừa sâu.
-- **Mật độ quan hệ:** số reference, dependency, association hoặc edge giữa các phần tử.
-- **Kích thước nguồn:** số file, tổng số dòng và dung lượng văn bản.
-- **Số module:** số package, project hoặc namespace độc lập.
-- **Lượng metadata:** source span, documentation, annotation, diagnostic và trace.
-- **Biến động:** tần suất người dùng sửa model và phạm vi ảnh hưởng của mỗi thay đổi.
+- **Element count:** entities, classes, rules, nodes, fields, operations, or events.
+- **Depth:** nested objects, expression trees, or deep inheritance hierarchies.
+- **Relationship density:** references, dependencies, associations, or edges between elements.
+- **Source size:** number of files, total line count, and text volume.
+- **Module count:** independent packages, projects, or namespaces.
+- **Metadata volume:** source spans, documentation, annotations, diagnostics, and traces.
+- **Churn:** how frequently users edit the model and the impact scope of each change.
 
-Ví dụ một DSL mô tả hệ thống thương mại có thể chứa:
+For example, a DSL describing a commerce system might contain:
 
-| Thành phần | Quy mô minh họa |
+| Component | Illustrative Scale |
 |---|---:|
-| Module | 240 |
-| Entity và value object | 18.000 |
-| Field | 210.000 |
-| Operation | 42.000 |
-| Reference | 380.000 |
-| Rule và constraint | 65.000 |
-| Source file | 9.000 |
+| Modules | 240 |
+| Entities and value objects | 18,000 |
+| Fields | 210,000 |
+| Operations | 42,000 |
+| References | 380,000 |
+| Rules and constraints | 65,000 |
+| Source files | 9,000 |
 
-Các con số chỉ minh họa. Một model có ít node nhưng nhiều edge có thể tốn tài nguyên hơn model có nhiều node độc lập. Vì vậy, không nên đo quy mô chỉ bằng số dòng DSL.
+These numbers are illustrative. A model with fewer nodes but dense edges can consume more resources than a model with many independent nodes. Thus, scale should not be measured merely by DSL line count.
 
-## 2. Những vấn đề hiệu năng thường gặp
+## 2. Common performance issues
 
-Khi model tăng, các triệu chứng có thể xuất hiện ở nhiều giai đoạn:
+As a model grows, symptoms can surface across multiple stages:
 
-| Giai đoạn | Triệu chứng |
+| Stage | Symptoms |
 |---|---|
-| Workspace loading | Mở project lâu, dùng nhiều memory |
-| Parsing | CPU cao, parse lặp lại nhiều file |
-| Name resolution | Lookup chậm, quét toàn bộ symbol |
-| Type checking | Kiểm tra lại vùng không thay đổi |
-| Validation | Diagnostic xuất hiện muộn hoặc UI bị treo |
-| Navigation | Go-to-definition và find references chậm |
-| Visualization | Render sơ đồ lớn mất thời gian |
-| Generation | Sinh lại toàn bộ output sau một thay đổi nhỏ |
-| Build | Task graph lớn, cache miss hoặc nhiều I/O |
-| Persistence | Lưu và tải model tốn thời gian |
+| Workspace loading | Slow project open, high memory usage |
+| Parsing | High CPU, repeated parsing across many files |
+| Name resolution | Slow lookups, full symbol scans |
+| Type checking | Re-checking unchanged regions |
+| Validation | Delayed diagnostics or frozen UI |
+| Navigation | Slow go-to-definition and find-references |
+| Visualization | Rendering large diagrams takes too long |
+| Generation | Regenerating all output after a small change |
+| Build | Large task graph, cache misses, or heavy I/O |
+| Persistence | Saving and loading models is slow |
 
-Cần xác định thao tác nào là bottleneck trước khi tối ưu. Tối ưu parser sẽ không giải quyết được việc render một graph quá lớn; tăng heap có thể che triệu chứng memory nhưng không khắc phục việc giữ nhiều bản sao của cùng một model.
+Identify which operation is the bottleneck before optimizing. Optimizing the parser will not fix rendering an oversized graph; raising the heap limit may mask memory symptoms without fixing the retention of duplicate copies of the same model.
 
-## 3. Kiến trúc xử lý model quy mô lớn
+## 3. Architecture for large-scale model processing
 
-Một pipeline điển hình:
+A typical pipeline:
 
 ~~~mermaid
 flowchart TD
@@ -71,34 +71,34 @@ flowchart TD
     H --> K[Diagnostics and navigation]
 ~~~
 
-Các tầng nên có trách nhiệm rõ:
+Layers should have clear responsibilities:
 
-- Source index quản lý file và revision.
-- Parser tạo biểu diễn cú pháp.
-- Symbol index hỗ trợ tra cứu định danh.
-- Semantic model lưu thông tin đã resolve và type.
-- Dependency graph mô tả quan hệ ảnh hưởng.
-- Incremental analysis chỉ tính lại phần bị tác động.
-- Consumer như editor, validator và generator đọc model qua API truy vấn.
+- The source index manages files and revisions.
+- The parser builds the syntactic representation.
+- The symbol index supports identifier lookup.
+- The semantic model stores resolved symbols and types.
+- The dependency graph captures impact relationships.
+- Incremental analysis recomputes only affected parts.
+- Consumers such as editors, validators, and generators read the model via query APIs.
 
-Không nhất thiết mọi tầng đều phải được materialize đầy đủ trong memory. Một phần có thể được tính khi cần, lưu trên đĩa hoặc nạp theo module.
+Not every layer must be fully materialized in memory. Portions can be computed on demand, persisted on disk, or loaded per module.
 
-## 4. Chọn cấu trúc biểu diễn phù hợp
+## 4. Choosing the right representation
 
-Cách lưu model ảnh hưởng trực tiếp tới memory và tốc độ truy cập.
+How the model is stored directly affects memory and access speed.
 
-Một cây object hướng đối tượng dễ xây dựng và thuận tiện cho traversal, nhưng có thể tạo nhiều object nhỏ, pointer và overhead của runtime. Với model rất lớn, overhead object có thể lớn hơn dữ liệu thực.
+An object-oriented object tree is easy to build and traverse, but creates many small objects, pointers, and runtime overhead. For very large models, object overhead can exceed the actual data.
 
-Một số cách biểu diễn:
+Representation options include:
 
-- **Object graph:** mỗi node là object có reference tới node khác.
-- **Compact node table:** node được lưu trong mảng hoặc bảng liên tục, reference dùng integer ID.
-- **Columnar storage:** thuộc tính cùng loại được lưu thành các mảng riêng.
-- **Persistent data structure:** cập nhật tạo phiên bản mới và chia sẻ cấu trúc không đổi.
-- **External index/store:** dữ liệu ít dùng nằm trên đĩa hoặc database.
-- **Hybrid model:** phần đang hoạt động ở memory, phần còn lại được nạp theo nhu cầu.
+- **Object graph:** each node is an object referencing other nodes.
+- **Compact node table:** nodes stored in contiguous arrays or tables, with integer IDs for references.
+- **Columnar storage:** properties of the same kind stored in separate arrays.
+- **Persistent data structures:** updates produce new versions sharing unchanged structure.
+- **External index/store:** infrequently accessed data resides on disk or in a database.
+- **Hybrid model:** active working set in memory, remaining parts loaded on demand.
 
-Ví dụ node table:
+Example node table:
 
 ~~~text
 NodeTable:
@@ -111,15 +111,15 @@ NodeTable:
   endOffset[]    -> integer
 ~~~
 
-Reference có thể lưu thành cặp source node ID và target node ID. Việc dùng ID nhỏ giúp giảm chi phí pointer và hỗ trợ serialization/indexing.
+References can be stored as pairs of source node ID and target node ID. Using small IDs reduces pointer overhead and aids serialization/indexing.
 
-Không có cấu trúc nào tốt cho mọi thao tác. Object graph thuận tiện cho truy vấn sâu; columnar layout có lợi cho quét hàng loạt một thuộc tính. Cần chọn dựa trên workload thực tế.
+No single representation fits every operation. Object graphs are convenient for deep traversals; columnar layouts excel at bulk scanning a single attribute. Choose based on real workloads.
 
-## 5. Tách syntax model và semantic model
+## 5. Separating syntax models from semantic models
 
-Syntax model biểu diễn cấu trúc được viết trong file DSL. Semantic model biểu diễn ý nghĩa sau khi resolve symbol, type và constraint.
+The syntax model represents the structure written in DSL files. The semantic model represents meaning after resolving symbols, types, and constraints.
 
-Ví dụ nguồn:
+Source example:
 
 ~~~text
 entity Order {
@@ -128,31 +128,31 @@ entity Order {
 }
 ~~~
 
-Syntax model có thể lưu token, node declaration và source span. Semantic model có thể lưu rằng Customer trỏ tới entity ID cụ thể, Money là type đã resolve và field total có type đầy đủ.
+The syntax model stores tokens, declaration nodes, and source spans. The semantic model records that `Customer` points to a specific entity ID, `Money` is a resolved type, and field `total` has its full type.
 
-Tách hai model có lợi ích:
+Separating the two models offers benefits:
 
-- Syntax tree có thể giữ nguyên source structure và comment.
-- Semantic model không phải lưu toàn bộ trivia không cần cho type checking.
-- Một syntax node có thể được phân tích lại mà không dựng lại toàn bộ semantic graph.
-- Diagnostics có thể ánh xạ về source span.
-- Generator có thể tiêu thụ semantic model mà không cần parse text lần nữa.
+- The syntax tree can preserve original source structure and comments.
+- The semantic model avoids storing trivia unneeded for type checking.
+- A syntax node can be re-analyzed without rebuilding the entire semantic graph.
+- Diagnostics can map back to source spans.
+- Generators can consume the semantic model without re-parsing text.
 
-Không nên giữ các bản sao đầy đủ không cần thiết. Có thể để semantic node tham chiếu syntax node bằng stable ID hoặc source location.
+Avoid keeping redundant full copies. Semantic nodes can reference syntax nodes by stable ID or source location.
 
-## 6. Compact syntax tree và giảm overhead
+## 6. Compact syntax trees and overhead reduction
 
-Parser thường tạo nhiều node. Với model lớn, cần chú ý:
-- Mỗi node có bao nhiêu object.
-- Có lưu token text trùng lặp không.
-- Có tạo list riêng cho từng node không.
-- Có lưu parent và child reference hai chiều không cần thiết không.
-- Có giữ source substring trong từng node không.
-- Có lưu metadata debug trong production model không.
+Parsers typically allocate many nodes. For large models, inspect:
+- How many objects each node allocates.
+- Whether duplicate token text is stored.
+- Whether a separate list is allocated per node.
+- Whether unnecessary bidirectional parent/child references are kept.
+- Whether source substrings are stored per node.
+- Whether debug metadata is retained in production models.
 
-Một syntax node compact có thể lưu kind, offset, length và chỉ số con. Text được lấy từ source buffer thay vì sao chép chuỗi nhiều lần.
+A compact syntax node can store kind, offset, length, and child indices. Text is fetched from the source buffer instead of duplicating strings repeatedly.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 record SyntaxNode(
@@ -164,13 +164,13 @@ record SyntaxNode(
 ) {}
 ~~~
 
-Biểu diễn này dùng index để liên kết node, có thể giảm object allocation. Tuy nhiên, nó làm API traversal phức tạp hơn; có thể cung cấp facade để consumer không phải biết chi tiết storage.
+This representation links nodes by indices, reducing object allocations. However, it makes traversal APIs more complex; a facade can hide storage details from consumers.
 
-## 7. String interning và symbol identity
+## 7. String interning and symbol identity
 
-Tên module, type, field và function thường được lặp lại nhiều lần. Nếu mỗi lần xuất hiện đều tạo một String riêng, memory usage tăng.
+Module names, types, fields, and functions repeat many times. Allocating a new `String` on every occurrence increases memory usage.
 
-String interning hoặc string table có thể lưu một bản cho mỗi chuỗi duy nhất:
+String interning or a string table stores one copy of each unique string:
 
 ~~~text
 StringTable:
@@ -183,15 +183,15 @@ Node:
   nameId = 0
 ~~~
 
-Cần phân biệt string value với symbol identity. Hai module có thể cùng khai báo tên Customer nhưng là hai symbol khác nhau. Symbol ID cần chứa hoặc liên kết namespace/module identity.
+Distinguish string values from symbol identity. Two modules may both declare a `Customer` yet represent two distinct symbols. Symbol IDs must include or link to namespace/module identity.
 
-Không nên dùng một global interning table không giới hạn cho input có thể chứa chuỗi tùy ý, vì nó có thể giữ dữ liệu mãi trong memory. Nên giới hạn lifetime theo workspace/model snapshot hoặc dùng cơ chế weak/evictable phù hợp.
+Avoid an unbounded global interning table when inputs can contain arbitrary strings, as it can retain data in memory forever. Scope lifetimes to workspace/model snapshots or use suitable weak/evictable structures.
 
-## 8. Symbol table và indexing
+## 8. Symbol tables and indexing
 
-Name resolution là thao tác thường xuyên. Nếu mỗi reference đều quét toàn bộ model để tìm tên, chi phí có thể tăng gần O(N) cho mỗi lần lookup.
+Name resolution is a frequent operation. If each reference scans the entire model to find a name, lookup cost approaches O(N) per resolution.
 
-Symbol table tạo chỉ mục:
+A symbol table builds indices:
 
 ~~~text
 SymbolIndex:
@@ -201,21 +201,21 @@ SymbolIndex:
   kind          -> [SymbolId]
 ~~~
 
-Với hash map, lookup trung bình có thể gần O(1); với tree index, lookup có thể O(log N) và hỗ trợ prefix/range query.
+With hash maps, average lookup can approach O(1); with tree indices, lookup is O(log N) and supports prefix/range queries.
 
-Cần xác định quy tắc scope:
+Define scoping rules clearly:
 - Local scope.
 - Module scope.
-- Imported namespace.
-- Parent/inheritance scope.
+- Imported namespaces.
+- Parent/inheritance scopes.
 - Global built-in scope.
-- Alias và re-export.
+- Aliases and re-exports.
 
-Index phải phản ánh chính xác precedence và ambiguity rules của DSL. Nếu hai symbol cùng tên, resolver cần báo ambiguity hoặc áp dụng import precedence đã định nghĩa, không lấy phần tử đầu tiên ngẫu nhiên.
+The index must faithfully reflect the DSL's precedence and ambiguity rules. If two symbols share a name, the resolver must report ambiguity or apply defined import precedence rather than arbitrarily picking the first match.
 
-## 9. Qualified name và namespace
+## 9. Qualified names and namespaces
 
-Trong model lớn, tên ngắn dễ va chạm. Qualified name giúp phân biệt:
+In large models, short names collide easily. Qualified names disambiguate them:
 
 ~~~text
 sales.order.Order
@@ -223,28 +223,28 @@ billing.invoice.Invoice
 identity.customer.Customer
 ~~~
 
-Một symbol có thể được nhận diện bằng tuple:
+A symbol can be identified by a tuple:
 
 ~~~text
 SymbolId = (workspaceId, moduleId, localSymbolId)
 ~~~
 
-Không nhất thiết phải nối chuỗi qualified name ở mọi lookup. Có thể dùng hierarchical index hoặc ID tuple để tránh tạo chuỗi tạm liên tục.
+Concatenating qualified name strings on every lookup is unnecessary. Hierarchical indices or ID tuples avoid continuous temporary string allocation.
 
-Rename symbol cần cập nhật index và các reference phụ thuộc. Stable symbol ID giúp rename không làm mất identity của phần tử nếu semantics cho phép.
+Renaming a symbol requires updating indices and dependent references. Stable symbol IDs prevent renames from losing element identity where semantics permit.
 
 ## 10. Lazy loading
 
-Không phải mọi phần của model đều cần trong mọi thao tác. Lazy loading chỉ nạp phần dữ liệu khi consumer yêu cầu.
+Not every part of a model is needed for every operation. Lazy loading loads data only when requested by a consumer.
 
-Ví dụ:
-- Mở một module chỉ nạp syntax và symbol index của module đó.
-- Hover một type mới nạp documentation hoặc hierarchy cần thiết.
-- Mở diagram chỉ nạp các node trong phạm vi view.
-- Generator cho target Java chỉ nạp metadata cần cho Java backend.
-- Find references truy vấn index mà không dựng toàn bộ object graph.
+Examples:
+- Opening one module loads only that module's syntax and symbol index.
+- Hovering a type loads only the documentation or hierarchy needed.
+- Opening a diagram loads only nodes within the viewport.
+- Generating for a Java target loads only metadata required for the Java backend.
+- Find-references queries indices without building the full object graph.
 
-Một mô hình lazy:
+A lazy model:
 
 ~~~mermaid
 flowchart TD
@@ -256,35 +256,35 @@ flowchart TD
     F --> G[Load dependent modules on demand]
 ~~~
 
-Lazy loading giảm memory và thời gian khởi động, nhưng cần quản lý trạng thái unloaded/loading/loaded/failed. Nhiều consumer cùng yêu cầu một module nên chia sẻ một load operation thay vì nạp trùng.
+Lazy loading reduces memory and startup time, but requires managing unloaded/loading/loaded/failed states. Multiple consumers requesting the same module concurrently should share one load operation instead of loading redundantly.
 
-## 11. Eager và lazy loading
+## 11. Eager vs. lazy loading
 
-| Tiêu chí | Eager loading | Lazy loading |
+| Criterion | Eager Loading | Lazy Loading |
 |---|---|---|
-| Startup | Có thể chậm | Thường nhanh hơn |
-| Memory ban đầu | Cao | Thấp hơn |
-| Truy cập lần đầu | Thường nhanh | Có thể có độ trễ |
-| Dependency handling | Đơn giản hơn khi mọi thứ đã nạp | Cần quản lý load chain |
-| Phù hợp | Model nhỏ hoặc batch analysis | Workspace lớn, tương tác theo vùng |
-| Failure | Phát hiện sớm khi load | Có thể xuất hiện lúc truy cập |
+| Startup | Can be slow | Usually faster |
+| Initial memory | High | Lower |
+| First access | Usually fast | May incur latency |
+| Dependency handling | Simpler when everything is loaded | Must manage load chains |
+| Best suited for | Small models or batch analysis | Large workspaces, localized interaction |
+| Failures | Detected early at load time | May surface on access |
 
-Một hệ thống có thể dùng hybrid: nạp eager symbol index và metadata nhẹ, còn AST đầy đủ hoặc documentation được nạp lazy.
+A system can use a hybrid approach: eagerly load lightweight symbol indices and metadata, while lazily loading full ASTs or documentation.
 
-Lazy loading không nên làm kết quả phân tích phụ thuộc vào thứ tự truy cập. Cùng một truy vấn cần cho cùng kết quả dù module được nạp trước hay sau.
+Lazy loading must never make analysis results depend on access order. The same query must return identical results regardless of whether modules loaded earlier or later.
 
-## 12. Partitioning theo module hoặc vùng
+## 12. Partitioning by module or region
 
-Partitioning chia model thành những phần có thể xử lý độc lập. Ranh giới thường dựa trên:
-- Module/package.
-- Bounded context.
-- Service hoặc subsystem.
-- Namespace.
-- File group.
-- Graph community.
-- Deployment target.
+Partitioning divides the model into parts that can be processed independently. Boundaries typically follow:
+- Modules/packages.
+- Bounded contexts.
+- Services or subsystems.
+- Namespaces.
+- File groups.
+- Graph communities.
+- Deployment targets.
 
-Ví dụ:
+Example:
 
 ~~~text
 Workspace
@@ -296,7 +296,7 @@ Workspace
   analytics/
 ~~~
 
-Mỗi partition có thể có:
+Each partition can maintain:
 - Source files.
 - Symbol index.
 - Semantic model.
@@ -305,15 +305,15 @@ Mỗi partition có thể có:
 - Diagnostics.
 - Cache entries.
 
-Khi thay đổi trong billing, hệ thống trước tiên xử lý partition billing và những partition phụ thuộc trực tiếp hoặc gián tiếp.
+When billing changes, the system first processes the billing partition and partitions that depend on it directly or transitively.
 
-Partition cần có boundary rõ. Nếu mọi module phụ thuộc lẫn nhau, partitioning không giảm được nhiều công việc. Có thể cần tách interface/schema ổn định và giảm dependency vòng.
+Partitioning requires clean boundaries. If every module depends on every other module, partitioning saves little work. Defining stable interfaces/schemas and minimizing cyclic dependencies may be needed.
 
-## 13. Dependency graph của model
+## 13. Model dependency graphs
 
-Một phần tử thay đổi có thể ảnh hưởng phần tử khác. Dependency graph mô tả quan hệ này.
+Changing one element can affect others. A dependency graph captures these relationships.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart TD
@@ -324,9 +324,9 @@ flowchart TD
     C --> F[Client SDK generator]
 ~~~
 
-Nếu Customer đổi field, hệ thống có thể xác định consumer nào cần phân tích lại hoặc regenerate.
+If `Customer` changes a field, the system can identify which consumers need re-analysis or regeneration.
 
-Graph cần phân biệt loại cạnh:
+The graph should distinguish edge types:
 - Reference/name resolution.
 - Type dependency.
 - Inheritance.
@@ -335,52 +335,52 @@ Graph cần phân biệt loại cạnh:
 - Generator dependency.
 - Documentation dependency.
 
-Không phải mọi cạnh đều có cùng quy tắc invalidation. Thay đổi comment có thể chỉ ảnh hưởng documentation; thay đổi type có thể ảnh hưởng validator, compiler và client generator.
+Not all edges share the same invalidation rules. Changing a comment may affect only documentation; changing a type can affect validators, compilers, and client generators.
 
-## 14. Tránh dependency graph quá dày
+## 14. Avoiding overly dense dependency graphs
 
-Graph quá dày khiến một thay đổi nhỏ invalidates phần lớn model. Một số cách giảm coupling:
+An overly dense graph causes small edits to invalidate most of the model. Ways to reduce coupling include:
 
-- Phụ thuộc vào interface hoặc contract thay vì implementation detail.
-- Tách module theo domain responsibility.
-- Hạn chế import toàn module khi chỉ cần một symbol.
-- Dùng stable schema boundary.
-- Tránh cyclic dependency.
-- Tạo dependency summary thay vì liên kết mọi node với mọi node.
-- Phân biệt dependency compile-time và runtime.
+- Depend on interfaces or contracts rather than implementation details.
+- Split modules by domain responsibility.
+- Avoid wildcard whole-module imports when only one symbol is needed.
+- Use stable schema boundaries.
+- Avoid cyclic dependencies.
+- Maintain dependency summaries instead of linking every node to every other node.
+- Distinguish compile-time from runtime dependencies.
 
-Nếu một module import toàn bộ module khác, thay đổi một symbol không liên quan vẫn có thể làm invalidation rộng. Symbol-level dependency giúp chính xác hơn nhưng cần chi phí index và bookkeeping.
+If one module imports an entire other module, changing an unrelated symbol can trigger wide invalidation. Symbol-level dependencies give finer precision at the expense of index and bookkeeping cost.
 
 ## 15. Incremental parsing
 
-Khi người dùng sửa một file, parse lại toàn bộ workspace thường không cần thiết. Incremental parsing cập nhật phần cây cú pháp bị ảnh hưởng.
+When a user edits one file, re-parsing the whole workspace is usually unnecessary. Incremental parsing updates affected regions of the syntax tree.
 
-Một quy trình có thể là:
+A typical flow:
 
-1. Nhận text edit với range và document version.
-2. Xác định vùng cú pháp bị ảnh hưởng.
-3. Tái sử dụng node ngoài vùng thay đổi.
-4. Parse lại vùng nhỏ hoặc file tương ứng.
-5. Cập nhật source span và syntax index.
-6. Phát ra delta cho semantic analysis.
+1. Receive a text edit with range and document version.
+2. Identify the affected syntactic region.
+3. Reuse nodes outside the modified region.
+4. Reparse the small region or affected file.
+5. Update source spans and syntax indices.
+6. Emit deltas to semantic analysis.
 
-Incremental parser cần xử lý trường hợp edit làm thay đổi cấu trúc lớn như thêm hoặc xóa dấu ngoặc bao trùm nhiều dòng. Khi không thể tái sử dụng an toàn, parser có thể fallback parse toàn file.
+An incremental parser must handle edits that alter large structural boundaries, such as adding or removing braces spanning many lines. When safe reuse is impossible, fall back to parsing the whole file.
 
-Tái sử dụng node cần bảo đảm source offset được điều chỉnh đúng và không giữ reference tới buffer cũ đã giải phóng.
+Reusing nodes requires updating source offsets accurately and avoiding dangling references to released old buffers.
 
 ## 16. Incremental semantic analysis
 
-Sau parsing, semantic analysis có thể gồm name resolution, type checking, constraint validation và rule analysis.
+After parsing, semantic analysis covers name resolution, type checking, constraint validation, and rule analysis.
 
-Thay vì chạy toàn bộ, engine dùng dependency graph để xác định phần bị ảnh hưởng:
+Instead of running everything, the engine uses the dependency graph to find affected parts:
 
-- Symbol được thêm hoặc xóa làm thay đổi scope index.
-- Type signature thay đổi làm invalidates consumer.
-- Body expression thay đổi có thể chỉ ảnh hưởng local type result.
-- Documentation thay đổi có thể chỉ ảnh hưởng hover/docs.
-- Import thay đổi có thể ảnh hưởng resolution của module.
+- Adding or removing a symbol updates scope indices.
+- Changing a type signature invalidates consumers.
+- Changing an expression body may affect only local type results.
+- Changing documentation may affect only hover/docs.
+- Changing imports may affect module resolution.
 
-Một pipeline:
+A pipeline:
 
 ~~~mermaid
 flowchart TD
@@ -392,13 +392,13 @@ flowchart TD
     F --> G[Update diagnostics and consumers]
 ~~~
 
-Incremental analysis cần có dependency tracking đủ chính xác. Nếu không chắc một phần có bị ảnh hưởng không, có thể invalidates phạm vi rộng hơn để bảo toàn correctness.
+Incremental analysis needs sufficiently accurate dependency tracking. When uncertain whether a part is affected, invalidate more broadly to preserve correctness.
 
-## 17. Stable ID và structural sharing
+## 17. Stable IDs and structural sharing
 
-Khi tạo model snapshot mới, không nhất thiết sao chép toàn bộ node. Persistent data structures hoặc structural sharing cho phép snapshot mới tái sử dụng phần không đổi.
+When producing a new model snapshot, copying every node is unnecessary. Persistent data structures or structural sharing let the new snapshot reuse unchanged subtrees.
 
-Ví dụ:
+Example:
 
 ~~~text
 Snapshot A:
@@ -412,31 +412,31 @@ Snapshot B after editing Module 2:
   Module 3 -> reuse Z
 ~~~
 
-Stable ID giúp giữ liên kết giữa revision cũ và mới. Nhưng ID phải có quy tắc khi node bị split, merge hoặc thay đổi identity. Không nên suy luận identity chỉ từ vị trí dòng vì thêm một dòng đầu file có thể làm mọi ID thay đổi.
+Stable IDs preserve links across old and new revisions. However, IDs need rules for node splits, merges, or identity changes. Do not derive identity solely from line numbers, because inserting a line at the top of a file shifts every subsequent line.
 
-Structural sharing giảm copy cost nhưng tăng độ phức tạp về lifetime và memory retention. Snapshot cũ cần được giải phóng khi không còn editor, task hoặc query nào tham chiếu.
+Structural sharing lowers copy cost at the expense of lifetime and memory retention complexity. Old snapshots must be freed once no editor, task, or query holds references to them.
 
-## 18. Cache theo từng tầng
+## 18. Multi-layered caching
 
-Có thể cache kết quả ở nhiều tầng:
+Results can be cached at multiple layers:
 
-- Source content hash.
-- Parsed syntax tree.
-- Symbol index.
-- Resolved reference.
-- Type inference result.
-- Validation result.
-- Query result.
-- Generated artifact.
-- Visualization layout.
+- Source content hashes.
+- Parsed syntax trees.
+- Symbol indices.
+- Resolved references.
+- Type inference results.
+- Validation results.
+- Query results.
+- Generated artifacts.
+- Visualization layouts.
 
-Mỗi cache cần key và invalidation policy phù hợp. Ví dụ type inference cache phụ thuộc syntax node, symbol environment và type system version. Generated output còn phụ thuộc generator version, target options và dependency artifacts.
+Each cache requires appropriate keys and invalidation policies. For example, type inference caches depend on syntax nodes, symbol environments, and type system version. Generated outputs also depend on generator version, target options, and dependency artifacts.
 
-Không nên dùng một global cache key chỉ dựa trên file path. Nội dung file có thể thay đổi; cùng path không có nghĩa cùng revision.
+Do not use a global cache key based only on file path. File content changes while paths stay the same.
 
-## 19. Fingerprint và cache invalidation
+## 19. Fingerprints and cache invalidation
 
-Fingerprint là dấu vân tay được tính từ các yếu tố ảnh hưởng kết quả:
+A fingerprint is a digest computed from all factors influencing a result:
 
 ~~~text
 fingerprint = hash(
@@ -448,41 +448,41 @@ fingerprint = hash(
 )
 ~~~
 
-Nếu fingerprint không đổi, có thể tái sử dụng kết quả cache. Nếu một dependency thay đổi, fingerprint của consumer cần thay đổi theo dependency summary.
+If the fingerprint matches, cached results can be reused. When a dependency changes, consumer fingerprints must update based on dependency summaries.
 
-Các nguyên tắc:
-- Bao gồm mọi input ảnh hưởng kết quả.
-- Loại bỏ yếu tố không ổn định như absolute workspace path nếu không cần.
-- Có version cho thuật toán hash hoặc serialization khi cần migration.
-- Kiểm tra checksum của cache entry.
-- Không dùng cache entry từ schema/engine version không tương thích.
-- Có giới hạn dung lượng và eviction policy.
+Principles:
+- Include every input affecting the output.
+- Exclude unstable environment specifics like absolute workspace paths unless required.
+- Version hashing or serialization schemes for migrations.
+- Verify checksums of cache entries.
+- Reject cache entries from incompatible schema/engine versions.
+- Enforce size limits and eviction policies.
 
-Cache invalidation sai là rủi ro correctness. Cache miss chỉ làm chậm; cache hit sai có thể khiến compiler hoặc validator sử dụng model cũ.
+Incorrect cache invalidation is a correctness risk. A cache miss only costs time; a false cache hit can cause compilers or validators to use stale models.
 
-## 20. Cache phân tán và build cache
+## 20. Distributed caches and build caches
 
-Với team hoặc CI, cache có thể được chia sẻ giữa nhiều máy. Cache key cần độc lập với môi trường cục bộ nếu output có thể tái sử dụng.
+For teams or CI, caches can be shared across machines. Cache keys must be independent of local machine environments if outputs are reusable.
 
-Cần xem xét:
-- Toolchain và OS/architecture.
-- Locale, timezone và encoding.
+Consider:
+- Toolchain and OS/architecture.
+- Locale, timezone, and encoding.
 - Path sensitivity.
 - Compiler flags.
 - Plugin/generator versions.
 - Dependency checksums.
-- Access control và tenant isolation.
+- Access control and tenant isolation.
 - Cache poisoning.
 - Artifact integrity.
-- Eviction và retention.
+- Eviction and retention.
 
-Không nên chia sẻ cache output có chứa secret hoặc dữ liệu riêng của một tenant cho người dùng khác. Cache phân tán cần xác thực nguồn và kiểm tra integrity.
+Never share cached outputs containing secrets or tenant-private data with other users. Distributed caches require source authentication and integrity checks.
 
 ## 21. Parallel analysis
 
-Các module độc lập có thể được parse, resolve hoặc validate song song.
+Independent modules can be parsed, resolved, or validated in parallel.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart TD
@@ -495,44 +495,44 @@ flowchart TD
     E --> F[Workspace result]
 ~~~
 
-Parallelism có thể giảm wall-clock time nhưng làm tăng memory đồng thời. Nếu mọi module cùng nạp dependency lớn, peak memory có thể vượt giới hạn.
+Parallelism lowers wall-clock time while raising peak concurrent memory. If all modules simultaneously load large dependencies, peak memory can exceed limits.
 
-Cần:
-- Giới hạn số worker.
-- Chia task theo kích thước ước lượng.
-- Tránh lock contention trên global symbol table.
-- Dùng immutable snapshot cho read-heavy analysis.
-- Gom kết quả theo deterministic order.
-- Hủy công việc không còn cần sau khi user edit mới.
-- Đảm bảo plugin extension thread-safe nếu được gọi song song.
+Requirements:
+- Bound worker count.
+- Partition tasks by estimated size.
+- Avoid lock contention on global symbol tables.
+- Use immutable snapshots for read-heavy analysis.
+- Collect results in deterministic order.
+- Cancel unneeded work after new user edits.
+- Ensure plugin extensions are thread-safe when invoked concurrently.
 
-Không nên song song hóa các thao tác có dependency dữ liệu chưa được giải quyết. Build graph hoặc analysis graph phải mô tả quan hệ trước khi lập lịch.
+Do not parallelize operations with unresolved data dependencies. Build or analysis graphs must express dependencies prior to scheduling.
 
-## 22. Scheduling và backpressure
+## 22. Scheduling and backpressure
 
-Editor có thể tạo nhiều yêu cầu khi người dùng gõ liên tục. Nếu mỗi keystroke tạo một analysis job và tất cả đều được xếp hàng, hệ thống sẽ xử lý cả những revision đã lỗi thời.
+Editors generate many requests as users type continuously. If every keystroke enqueues an analysis job and all run sequentially, the system processes obsolete revisions.
 
-Backpressure và cancellation giúp:
-- Gộp nhiều thay đổi gần nhau.
-- Hủy analysis của document version cũ.
-- Ưu tiên request tương tác như completion hoặc hover.
-- Hạ ưu tiên full validation.
-- Giới hạn queue size.
-- Chỉ chạy full workspace analysis khi idle hoặc theo yêu cầu.
+Backpressure and cancellation help:
+- Coalesce rapid edits.
+- Cancel analysis of stale document versions.
+- Prioritize interactive requests like completion or hover.
+- Deprioritize full validation.
+- Bound queue size.
+- Run full workspace analysis only when idle or on demand.
 
-Một scheduler có thể ưu tiên:
-1. Parse phần file đang mở.
+A scheduler might prioritize:
+1. Parsing the currently open file.
 2. Completion/hover/navigation.
 3. Local diagnostics.
 4. Cross-module analysis.
 5. Full workspace validation.
-6. Background indexing hoặc documentation.
+6. Background indexing or documentation.
 
-Ưu tiên phải tránh starvation: tác vụ nền quan trọng vẫn cần có cơ hội hoàn tất.
+Prioritization must avoid starvation: important background tasks still need opportunities to complete.
 
-## 23. Query model thay vì duyệt toàn bộ graph
+## 23. Querying the model instead of traversing the entire graph
 
-Consumer thường chỉ cần một phần model. Thay vì trả toàn bộ object graph, cung cấp API truy vấn:
+Consumers typically need only a slice of the model. Rather than returning the full object graph, provide a query API:
 
 ~~~text
 findSymbol(qualifiedName)
@@ -543,123 +543,123 @@ queryElements(kind, predicate, limit)
 getSourceLocation(symbolId)
 ~~~
 
-Query API có thể dùng index để tránh traversal toàn graph. Với danh sách lớn, hỗ trợ pagination, cursor hoặc streaming.
+Query APIs can use indices to avoid full-graph traversal. For large lists, support pagination, cursors, or streaming.
 
-Một query cần có:
-- Filter rõ.
-- Limit hoặc pagination.
+A query should support:
+- Explicit filters.
+- Limits or pagination.
 - Cancellation.
-- Snapshot/revision.
-- Ordering semantics.
-- Projection để chỉ lấy field cần thiết.
+- Snapshot/revision pinning.
+- Deterministic ordering semantics.
+- Projections returning only needed fields.
 
-Không nên trả hàng trăm nghìn node cho UI chỉ để hiển thị một danh sách. UI nên yêu cầu page hoặc subset theo viewport.
+Never return hundreds of thousands of nodes to a UI just to display a list. The UI should request pages or viewport subsets.
 
-## 24. Visualization cho graph lớn
+## 24. Visualization for large graphs
 
-Sơ đồ của model lớn có thể chứa hàng nghìn node và edge. Render tất cả cùng lúc thường không hữu ích cho người dùng và có thể làm browser/IDE chậm.
+Diagrams of large models can contain thousands of nodes and edges. Rendering everything at once is rarely helpful to users and can slow down browsers/IDEs.
 
-Các kỹ thuật:
-- Overview và drill-down.
-- Collapse module/package.
-- Cluster theo domain hoặc dependency.
-- Search và filter.
+Techniques:
+- Overview and drill-down.
+- Collapsing modules/packages.
+- Clustering by domain or dependency.
+- Search and filtering.
 - Virtualized rendering.
 - Level of detail.
 - Lazy expansion.
 - Edge aggregation.
 - Viewport culling.
-- Giới hạn số node/edge hiển thị.
-- Tách layout computation khỏi UI thread.
+- Capping displayed nodes/edges.
+- Offloading layout computation from the UI thread.
 
-Ví dụ, overview chỉ hiển thị module và dependency giữa module. Khi người dùng mở module, mới tải entity và quan hệ bên trong.
+For example, an overview shows only modules and inter-module dependencies. When the user opens a module, internal entities and relations load.
 
-Visualization nên phân biệt:
-- Tổng số phần tử trong model.
-- Số phần tử đang hiển thị.
-- Số phần tử đã được load.
-- Phạm vi filter đang áp dụng.
+Visualizations should distinguish:
+- Total elements in the model.
+- Elements currently displayed.
+- Elements currently loaded.
+- Active filter scope.
 
-Không nên làm người dùng hiểu nhầm sơ đồ đã lọc là toàn bộ model.
+Do not mislead users into assuming a filtered diagram represents the entire model.
 
-## 25. Persistence và workspace database
+## 25. Persistence and workspace databases
 
-Model lớn có thể cần lưu index hoặc semantic facts trên đĩa để giảm startup cost. Một workspace store có thể chứa:
+Large models may need disk persistence for indices or semantic facts to cut startup cost. A workspace store may hold:
 - File inventory.
 - Content hashes.
-- Symbol index.
+- Symbol indices.
 - Dependency summaries.
 - Semantic metadata.
 - Cache entries.
 - Schema/version metadata.
 
-Persistence giúp mở lại project mà không cần tính lại mọi thứ. Nhưng store cần có invalidation khi source, analyzer hoặc DSL version thay đổi.
+Persistence allows reopening projects without recomputing everything. However, the store must invalidate when source, analyzer, or DSL versions change.
 
-Có thể dùng embedded database, key-value store, serialized index hoặc file partition. Chọn theo workload và yêu cầu transaction/concurrency.
+Embedded databases, key-value stores, serialized indices, or partitioned files can be used depending on workload and transaction/concurrency requirements.
 
-Không nên xem persistent cache là nguồn sự thật. DSL source và configuration vẫn là dữ liệu gốc; index có thể bị xóa và tái tạo.
+Never treat persistent caches as the source of truth. DSL source and configuration remain authoritative; indices can be deleted and rebuilt.
 
 ## 26. Memory management
 
-Memory pressure thường đến từ:
-- Nhiều AST node.
-- Nhiều String trùng lặp.
-- Reference object và collection overhead.
-- Source buffer giữ lâu.
-- Duplicate semantic model.
-- Diagnostics và trace tích lũy.
-- Snapshot cũ còn được tham chiếu.
-- Cache không có eviction.
-- Parallel tasks tạo peak memory cao.
+Memory pressure commonly stems from:
+- Excessive AST nodes.
+- Duplicated `String`s.
+- Reference object and collection overhead.
+- Long-lived source buffers.
+- Duplicate semantic models.
+- Accumulated diagnostics and traces.
+- Old snapshots still referenced.
+- Unbounded caches.
+- Parallel tasks driving high peak memory.
 
-Biện pháp:
-- Dùng compact representation và ID.
-- Giảm duplicate text/metadata.
-- Nạp lazy.
-- Giải phóng source buffer không còn cần.
-- Giới hạn cache và diagnostic retention.
-- Dùng weak/soft reference chỉ khi semantics cho phép.
-- Đo retained heap và allocation rate.
-- Giới hạn concurrency theo memory budget.
-- Dọn snapshot cũ khi không còn consumer.
+Mitigations:
+- Use compact representations and IDs.
+- Reduce duplicate text/metadata.
+- Load lazily.
+- Release unneeded source buffers.
+- Bound caches and diagnostic retention.
+- Use weak/soft references only when semantics allow.
+- Measure retained heap and allocation rates.
+- Bound concurrency according to memory budgets.
+- Prune old snapshots when no consumers remain.
 
-Không nên tối ưu bằng cách dùng weak reference cho mọi thứ. Một semantic fact bị thu hồi giữa một thao tác có thể gây reload liên tục hoặc kết quả không nhất quán. Lifetime nên được quản lý rõ bằng workspace/session/snapshot.
+Avoid relying on weak references for everything. A semantic fact reclaimed mid-operation can cause repeated reloads or inconsistent results. Lifetimes should be managed explicitly by workspace/session/snapshot.
 
-## 27. Garbage collection và allocation pressure
+## 27. Garbage collection and allocation pressure
 
-Trong runtime có garbage collector, lượng object allocation lớn có thể gây GC pause và throughput giảm. Một thao tác tạo hàng triệu object tạm rồi bỏ ngay vẫn có thể gây áp lực đáng kể.
+In garbage-collected runtimes, heavy object allocation causes GC pauses and throughput loss. Even short-lived allocations numbering in the millions exert substantial pressure.
 
-Cần đo:
+Measure:
 - Allocation rate.
 - Young/old generation behavior.
-- Pause time.
+- Pause times.
 - Retained heap.
-- Object count theo loại.
-- Frequency của full GC.
-- Peak memory trong full analysis.
+- Object counts by type.
+- Full GC frequency.
+- Peak memory during full analysis.
 
-Object pooling đôi khi giúp nhưng cũng có thể làm code phức tạp và giữ memory lâu hơn. Chỉ dùng sau khi profiling chứng minh allocation cụ thể là bottleneck và pool không gây contention.
+Object pooling sometimes helps but complicates code and prolongs memory retention. Use it only after profiling proves specific allocations are a bottleneck and pooling avoids contention.
 
-## 28. I/O và source access
+## 28. I/O and source access
 
-Model lớn thường gồm hàng nghìn file. I/O có thể là bottleneck nếu tool đọc file tuần tự hoặc đọc lại nội dung nhiều lần.
+Large models often span thousands of files. I/O becomes a bottleneck if tools read files sequentially or re-read contents repeatedly.
 
-Các kỹ thuật:
-- File inventory và metadata cache.
-- Content hash incremental.
+Techniques:
+- File inventories and metadata caches.
+- Incremental content hashing.
 - Batched reads.
-- Memory-mapped file khi phù hợp.
+- Memory-mapped files where suitable.
 - Asynchronous I/O.
-- Watch service/file system events.
-- Ignore generated/build/vendor directories theo policy.
-- Giới hạn file size.
-- Tránh scan toàn bộ filesystem ở mỗi thao tác.
+- File system watch services/events.
+- Ignoring generated/build/vendor directories by policy.
+- File size limits.
+- Avoiding full filesystem scans on every operation.
 
-File watcher có thể mất event hoặc gộp nhiều event. Hệ thống nên có cơ chế reconcile bằng scan/hash định kỳ hoặc khi phát hiện event gap, thay vì tin watcher là nguồn tuyệt đối.
+File watchers can drop or coalesce events. Systems should reconcile via periodic scans/hashes or upon detecting event gaps rather than treating watchers as infallible.
 
-## 29. Chỉ mục tham chiếu và find references
+## 29. Reference indices and find references
 
-Find references trên model lớn không nên quét mọi file mỗi lần. Khi semantic analysis resolve reference, có thể xây reverse index:
+Find-references on large models should not scan every file on demand. As semantic analysis resolves references, build a reverse index:
 
 ~~~text
 ReferenceIndex:
@@ -670,193 +670,193 @@ ReferenceIndex:
   ]
 ~~~
 
-Khi người dùng yêu cầu find references, hệ thống tra index và chỉ đọc các source span liên quan.
+When a user triggers find-references, the system consults the index and reads only relevant source spans.
 
-Index cần được cập nhật khi:
-- Reference được thêm/xóa.
-- Symbol bị rename.
-- Scope/import thay đổi làm target resolve khác.
-- Module bị xóa.
-- File được move hoặc đổi namespace.
+The index must update when:
+- References are added/removed.
+- Symbols are renamed.
+- Scope/imports change resolution targets.
+- Modules are deleted.
+- Files are moved or change namespaces.
 
-Reference index phải gắn với snapshot/version để tránh trả vị trí của revision cũ.
+Reference indices must be tied to snapshots/versions to avoid returning positions from stale revisions.
 
 ## 30. Incremental diagnostics
 
-Diagnostics của model lớn có thể lên tới hàng chục nghìn. Cần quản lý theo file hoặc partition thay vì một danh sách global được tạo lại toàn bộ.
+Large models can yield tens of thousands of diagnostics. Manage them per file or partition instead of regenerating one giant global list.
 
-Mỗi diagnostic nên có:
+Each diagnostic should carry:
 - Stable code.
-- Source URI và span.
+- Source URI and span.
 - Severity.
 - Message.
 - Owner/analyzer.
-- Document version hoặc model snapshot.
+- Document version or model snapshot.
 - Optional related locations.
 
-Khi một file thay đổi, có thể xóa và tính lại diagnostics thuộc file hoặc dependency region bị ảnh hưởng. Diagnostics cross-file cần có dependency tracking để không bị giữ stale.
+When a file changes, clear and recompute diagnostics belonging to that file or affected dependency region. Cross-file diagnostics require dependency tracking to avoid becoming stale.
 
-UI nên giới hạn số diagnostic hiển thị hoặc hỗ trợ grouping theo module, severity và code. Có thể giữ tổng count riêng với danh sách page.
+The UI should cap displayed diagnostics or group by module, severity, and code, maintaining total counts separately from paged lists.
 
-## 31. Generation trên model lớn
+## 31. Code generation on large models
 
-Generator có thể tiêu thụ semantic model và tạo hàng nghìn artifact. Một số chiến lược:
+Generators consume semantic models and produce thousands of artifacts. Strategies include:
 
-- Generate theo module hoặc target.
-- Chỉ generate phần bị ảnh hưởng.
-- Streaming output thay vì giữ mọi nội dung trong memory.
-- Dùng template đã compile.
-- Tái sử dụng output khi fingerprint không đổi.
-- Tách generation planning khỏi file writing.
-- Ghi staging rồi publish theo batch.
-- Ghi manifest và checksum.
-- Giới hạn parallel workers theo I/O và memory.
+- Generate per module or target.
+- Generate only affected portions.
+- Stream output instead of holding all generated text in memory.
+- Use precompiled templates.
+- Reuse outputs when fingerprints match.
+- Separate generation planning from file writing.
+- Write to staging and publish atomically in batches.
+- Record manifests and checksums.
+- Cap parallel workers based on I/O and memory.
 
-Nếu generator tạo một file tổng hợp lớn, incremental generation có thể khó hơn. Có thể chia output theo symbol/module hoặc tạo intermediate artifact rồi merge bằng task riêng.
+If a generator produces a single large aggregated file, incremental generation is harder. Output can be split by symbol/module or written as intermediate artifacts merged by a separate task.
 
-Không nên ghi trực tiếp output cuối trong lúc generation chưa hoàn tất nếu consumer có thể đọc tập file nửa mới nửa cũ.
+Never write directly to final outputs mid-generation if consumers might observe a mix of old and new files.
 
-## 32. Parallel generation và deterministic output
+## 32. Parallel generation and deterministic output
 
-Nhiều module có thể generate song song nếu output độc lập. Nhưng thứ tự ghi file, iteration qua map hoặc merge diagnostics có thể không ổn định.
+Independent modules can generate in parallel, but file write order, map iteration, or diagnostic merging can become non-deterministic.
 
-Để output deterministic:
-- Sort module/symbol theo key ổn định.
-- Không dựa vào hash map iteration order.
-- Dùng encoding/newline cố định.
-- Không ghi timestamp thay đổi nếu không cần.
-- Chuẩn hóa path separator.
-- Định nghĩa collision policy.
-- Merge partial outputs theo thứ tự ổn định.
-- Đảm bảo plugin generator tuân thủ thread safety.
+To ensure deterministic output:
+- Sort modules/symbols by stable keys.
+- Never depend on hash map iteration order.
+- Fix encodings and newline conventions.
+- Omit varying timestamps unless needed.
+- Normalize path separators.
+- Define collision policies.
+- Merge partial outputs in a deterministic order.
+- Ensure generator plugins are thread-safe.
 
-Kết quả cần giống nhau khi chạy một worker hoặc nhiều worker, ngoại trừ metadata được chủ ý cho phép thay đổi.
+Results should match between single-worker and multi-worker runs, except for metadata intentionally allowed to vary.
 
-## 33. Model lớn và distributed processing
+## 33. Large models and distributed processing
 
-Khi một workspace vượt giới hạn một process hoặc cần xử lý trên nhiều máy, có thể phân tán phân tích hoặc generation.
+When a workspace exceeds single-process limits or requires multi-machine execution, analysis or generation can be distributed.
 
-Một kiến trúc có thể gồm:
-- Coordinator tạo execution plan.
-- Worker nhận partition và input fingerprint.
-- Worker tải dependency artifact cần thiết.
-- Worker trả semantic summary hoặc generated artifact.
-- Coordinator merge kết quả và diagnostics.
+An architecture may include:
+- A coordinator building an execution plan.
+- Workers receiving partitions and input fingerprints.
+- Workers fetching required dependency artifacts.
+- Workers returning semantic summaries or generated artifacts.
+- The coordinator merging results and diagnostics.
 
-Phân tán phù hợp với batch analysis hoặc CI. Với thao tác editor yêu cầu latency thấp, network round-trip có thể lớn hơn lợi ích; local incremental analysis thường tốt hơn.
+Distribution suits batch analysis or CI. For low-latency editor operations, network round-trips often outweigh gains; local incremental analysis is typically better.
 
-Cần xử lý:
+Concerns to address:
 - Partition ownership.
 - Serialization/versioning.
-- Retry và idempotency.
-- Worker failure.
+- Retries and idempotency.
+- Worker failures.
 - Cache locality.
-- Data transfer size.
-- Consistency giữa snapshot.
-- Security và tenant isolation.
+- Data transfer sizes.
+- Snapshot consistency.
+- Security and tenant isolation.
 
-Không nên chia model tùy tiện nếu symbol resolution hoặc dependency xuyên partition cần nhiều round-trip. Interface summary hoặc symbol index được chia sẻ có thể giảm chi phí.
+Avoid arbitrary partitioning when cross-partition symbol resolution or dependencies cause excessive round-trips. Shared interface summaries or symbol indices reduce transfer costs.
 
-## 34. Đo hiệu năng: latency, throughput và memory
+## 34. Measuring performance: latency, throughput, and memory
 
-Tối ưu cần số đo. Các chỉ số hữu ích:
+Optimization requires numbers. Useful metrics include:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Cold startup | Thời gian mở workspace khi chưa có cache |
-| Warm startup | Thời gian mở lại với index/cache |
-| Parse time | Thời gian parse source |
-| Resolution time | Thời gian resolve symbol/reference |
-| Analysis time | Thời gian type checking và validation |
-| Incremental latency | Thời gian phản hồi sau một edit |
-| Navigation latency | Thời gian go-to-definition/find references |
-| Generation time | Thời gian sinh artifact |
-| Peak heap | Bộ nhớ tối đa |
-| Retained heap | Bộ nhớ còn giữ sau thao tác |
-| Allocation rate | Tốc độ tạo object |
-| Cache hit rate | Tỷ lệ kết quả được tái sử dụng |
-| CPU utilization | Mức sử dụng CPU |
-| I/O throughput | Tốc độ đọc/ghi |
+| Cold startup | Time to open workspace without caches |
+| Warm startup | Reopen time with indices/caches |
+| Parse time | Time spent parsing source |
+| Resolution time | Time resolving symbols/references |
+| Analysis time | Type checking and validation time |
+| Incremental latency | Response time after an edit |
+| Navigation latency | Go-to-definition/find-references latency |
+| Generation time | Artifact emission time |
+| Peak heap | Maximum heap memory used |
+| Retained heap | Memory retained after operation |
+| Allocation rate | Rate of object creation |
+| Cache hit rate | Ratio of reused results |
+| CPU utilization | CPU usage level |
+| I/O throughput | Read/write rate |
 
-Nên đo p50, p95 và p99 cho thao tác tương tác. Một thao tác trung bình 50 ms nhưng thỉnh thoảng mất 5 giây vẫn gây trải nghiệm khó chịu.
+Measure p50, p95, and p99 for interactive operations. An operation averaging 50 ms yet occasionally taking 5 seconds still yields a poor user experience.
 
-## 35. Benchmark và workload thực tế
+## 35. Benchmarks and realistic workloads
 
-Benchmark cần phản ánh model thực tế:
-- Số file và kích thước phân bố.
-- Số symbol/reference.
-- Dependency depth và graph density.
-- Tỷ lệ file thay đổi.
-- Tần suất editor edit.
-- Số consumer query đồng thời.
-- Cache cold/warm.
-- Module lớn nhất.
-- Generator target và output size.
+Benchmarks must reflect real models:
+- File counts and size distributions.
+- Symbol/reference counts.
+- Dependency depth and graph density.
+- Rate of changed files.
+- Editor edit frequency.
+- Concurrent consumer queries.
+- Cold/warm cache states.
+- Largest module.
+- Generator targets and output sizes.
 
-Nên có nhiều workload:
+Cover diverse workloads:
 1. Cold full workspace load.
 2. Warm workspace reopen.
-3. Sửa một field local.
-4. Đổi public type được nhiều module tham chiếu.
-5. Rename symbol.
-6. Find references trên symbol phổ biến.
+3. Editing a local field.
+4. Changing a public type referenced by many modules.
+5. Renaming a symbol.
+6. Find-references on a widely used symbol.
 7. Full validation.
-8. Generate một module.
+8. Generating one module.
 9. Full generation.
-10. Visualization overview và drill-down.
+10. Visualization overview and drill-down.
 
-Một benchmark chỉ chạy một lần trên model tổng hợp có thể không phản ánh bottleneck thật. Cần lưu dataset, tool version và cấu hình để so sánh giữa các phiên bản.
+A single run on a synthetic model may miss real bottlenecks. Persist datasets, tool versions, and configurations to compare across releases.
 
-## 36. Profiling và tìm bottleneck
+## 36. Profiling and locating bottlenecks
 
-Một quy trình profiling:
+A profiling workflow:
 
-1. Xác định thao tác chậm cụ thể.
-2. Tạo workload tái lập.
-3. Đo baseline và phân tách thời gian theo phase.
-4. Thu CPU profile, allocation profile và memory snapshot.
-5. Tìm hot path hoặc retained object.
-6. Đưa ra giả thuyết tối ưu.
-7. Thay đổi một yếu tố.
-8. Chạy lại workload và so sánh.
-9. Kiểm tra correctness và cache invalidation.
-10. Ghi lại kết quả.
+1. Identify the specific slow operation.
+2. Build a reproducible workload.
+3. Measure a baseline and break down timing by phase.
+4. Capture CPU profiles, allocation profiles, and memory snapshots.
+5. Locate hot paths or retained objects.
+6. Formulate an optimization hypothesis.
+7. Change one factor.
+8. Re-run the workload and compare.
+9. Verify correctness and cache invalidation.
+10. Record results.
 
-CPU profile trả lời hàm nào tiêu tốn CPU. Allocation profile cho biết object nào được tạo nhiều. Heap dump giúp tìm object còn được giữ. I/O trace cho biết thời gian chờ disk hoặc network.
+CPU profiles show which functions spend CPU. Allocation profiles reveal frequently allocated objects. Heap dumps find retained graphs. I/O traces measure disk or network waits.
 
-Không nên tối ưu dựa trên cảm giác hoặc chỉ nhìn tổng thời gian build. Một build chậm có thể dành phần lớn thời gian tải dependency, không phải xử lý model.
+Never optimize on gut feeling or look only at total build time. A slow build might spend most of its time downloading dependencies rather than processing the model.
 
-## 37. Độ phức tạp thuật toán
+## 37. Algorithmic complexity
 
-Các thao tác trên model lớn cần xem xét complexity:
+Operations on large models must consider complexity:
 
-- Quét toàn bộ N node: O(N).
-- Lookup qua hash index: trung bình O(1).
-- Lookup qua balanced tree: O(log N).
-- Sort N phần tử: O(N log N).
-- So sánh mọi cặp: O(N²).
-- Traversal graph: O(V + E).
-- Recompute toàn workspace sau mỗi edit: O(N) mỗi lần.
-- Incremental update: có thể gần O(K) với K là phần bị ảnh hưởng, nếu dependency index chính xác.
+- Full scan of N nodes: O(N).
+- Hash index lookup: O(1) average.
+- Balanced tree lookup: O(log N).
+- Sorting N elements: O(N log N).
+- All-pairs comparison: O(N²).
+- Graph traversal: O(V + E).
+- Full workspace recomputation per edit: O(N) each time.
+- Incremental update: near O(K) for affected region K when dependency indices are accurate.
 
-Một vòng lặp lồng nhau trên toàn bộ node có thể trở thành O(N²). Ví dụ, tìm parent bằng cách quét tất cả node cho mỗi node con sẽ rất đắt; map parent ID có thể giảm xuống gần tuyến tính.
+Nested loops over all nodes can easily become O(N²). For example, finding a parent by scanning all nodes for each child is very costly; a parent-ID map reduces it to near linear.
 
-Tuy nhiên, complexity lý thuyết không thay thế profiling. Constant factor, allocation, cache locality và I/O có thể chi phối thực tế.
+However, theoretical complexity does not replace profiling. Constant factors, allocations, cache locality, and I/O often dominate in practice.
 
-## 38. Giới hạn truy vấn và kiểm soát workload
+## 38. Query limits and workload control
 
-API query trên model lớn nên có giới hạn:
-- Page size tối đa.
-- Result count limit.
-- Timeout.
+Model query APIs should enforce limits:
+- Maximum page size.
+- Result count limits.
+- Timeouts.
 - Cancellation.
 - Traversal depth.
 - Maximum graph expansion.
-- Filter requirement cho truy vấn rộng.
-- Rate limit theo consumer.
-- Projection để giảm payload.
+- Mandatory filters for broad queries.
+- Per-consumer rate limits.
+- Projections to shrink payloads.
 
-Ví dụ:
+Example:
 
 ~~~text
 query references(symbolId)
@@ -865,52 +865,52 @@ query references(symbolId)
     includeLocations true
 ~~~
 
-Nếu client muốn tất cả kết quả, có thể dùng cursor hoặc streaming API. Tránh trả một collection khổng lồ trong một response và giữ tất cả object trong memory.
+If clients need all results, provide cursors or streaming APIs. Avoid returning huge collections in one response and holding all objects in memory.
 
-Các truy vấn đặc biệt nặng như “tìm mọi dependency xuyên workspace” có thể chạy background và trả job ID thay vì chặn editor thread.
+Particularly heavy queries such as "find all cross-workspace dependencies" can run in the background returning a job ID instead of blocking editor threads.
 
-## 39. Concurrency và consistency của snapshot
+## 39. Concurrency and snapshot consistency
 
-Trong khi user sửa DSL, background analyzer có thể đang đọc model. Nếu analyzer thấy một nửa trạng thái cũ và một nửa trạng thái mới, kết quả có thể không nhất quán.
+While users edit a DSL, background analyzers may be reading the model. If an analyzer observes half old state and half new state, results become inconsistent.
 
-Một cách là immutable snapshot:
-- Mỗi edit tạo model revision mới.
-- Reader giữ snapshot cụ thể.
-- Writer tạo snapshot kế tiếp.
-- Khi hoàn tất, consumer chuyển sang revision mới.
-- Snapshot cũ được giải phóng khi không còn reader.
+One solution is immutable snapshots:
+- Every edit produces a new model revision.
+- Readers pin a specific snapshot.
+- Writers construct the next snapshot.
+- Upon completion, consumers switch to the new revision.
+- Old snapshots are freed when no readers remain.
 
-Cần gắn diagnostics, index và generated artifacts với revision tương ứng. Nếu kết quả từ snapshot cũ hoàn tất sau snapshot mới, scheduler cần bỏ qua hoặc đánh dấu stale.
+Tie diagnostics, indices, and generated artifacts to their corresponding revisions. If results from an older snapshot finish after a newer snapshot, the scheduler should discard them or mark them stale.
 
-Không nên khóa toàn workspace trong suốt một lần analysis dài nếu editor cần tiếp tục phản hồi. Read snapshot và publish delta thường giúp giảm lock contention.
+Do not lock the entire workspace during long analyses if the editor must stay responsive. Snapshot reads plus delta publication typically reduce lock contention.
 
-## 40. Quản lý model bị lỗi hoặc không hoàn chỉnh
+## 40. Managing erroneous or incomplete models
 
-Khi người dùng đang gõ, DSL có thể tạm thời không hợp lệ. Một model lớn không nên mất toàn bộ khả năng hỗ trợ chỉ vì một file có syntax error.
+While typing, DSL input is often temporarily invalid. A large model must not lose all tooling support just because one file has a syntax error.
 
-Có thể:
-- Giữ syntax tree gần nhất hợp lệ cho phần không đổi.
-- Tạo error node cho vùng parse lỗi.
-- Đánh dấu semantic fact chưa xác định.
-- Tiếp tục phân tích module độc lập.
-- Tránh sinh output production từ model chưa hợp lệ.
-- Hiển thị diagnostics theo file.
-- Phân biệt stale result và current result.
+Strategies:
+- Keep the most recent valid syntax tree for unchanged parts.
+- Emit error nodes for regions failing to parse.
+- Mark unresolved semantic facts as unknown.
+- Continue analyzing independent modules.
+- Block production code generation from invalid models.
+- Report diagnostics per file.
+- Distinguish stale results from current results.
 
-Partial model hữu ích cho editor, completion và navigation. Nhưng generator hoặc deployment cần yêu cầu model ở trạng thái validated phù hợp.
+Partial models are valuable for editors, completion, and navigation. Generators and deployments, however, must require appropriately validated models.
 
-## 41. Incremental invalidation chính xác
+## 41. Precise incremental invalidation
 
-Một hệ thống incremental cần biết phần nào bị ảnh hưởng. Nếu invalidation quá rộng, hiệu năng kém. Nếu quá hẹp, kết quả sai.
+An incremental system must know which parts are affected. Over-invalidation hurts performance; under-invalidation produces wrong results.
 
-Ví dụ đổi tên field:
-- Symbol index của module khai báo thay đổi.
-- References tới symbol có thể cần resolve lại.
-- Validator phụ thuộc field name cần chạy lại.
-- Generator tạo class/schema có thể bị ảnh hưởng.
-- Documentation không liên quan có thể được giữ cache.
+Example—renaming a field:
+- The declaring module's symbol index changes.
+- References to the symbol may require re-resolution.
+- Validators depending on the field name must re-run.
+- Generators emitting classes/schemas may be affected.
+- Unrelated documentation can remain cached.
 
-Có thể phân loại dependency theo loại thay đổi:
+Dependencies can be classified by change type:
 - Syntax-only.
 - Public signature.
 - Type.
@@ -920,103 +920,103 @@ Có thể phân loại dependency theo loại thay đổi:
 - Import/namespace.
 - Generator configuration.
 
-Một dependency summary có thể lưu loại fact mà consumer sử dụng, giúp invalidation chính xác hơn.
+A dependency summary can record which kind of fact a consumer depends on, enabling sharper invalidation.
 
-## 42. Giới hạn và degrade gracefully
+## 42. Limits and graceful degradation
 
-Model có thể lớn hơn mức mà máy hiện tại xử lý mượt. Thay vì treo hoặc hết memory, công cụ nên degrade có kiểm soát:
+Models can grow beyond what current hardware handles smoothly. Rather than hanging or exhausting memory, tools should degrade gracefully:
 
-- Chỉ index module đang mở.
-- Tạm hoãn full validation.
-- Giới hạn graph visualization.
-- Tắt expensive analysis theo cấu hình.
-- Chạy background với progress.
-- Cho phép người dùng chọn scope.
-- Báo rõ phần nào chưa được phân tích.
-- Giữ thao tác cơ bản như parse local và navigation hoạt động.
+- Index only open modules.
+- Defer full validation.
+- Cap graph visualization.
+- Disable expensive analyses via configuration.
+- Run background tasks with progress reporting.
+- Let users choose scope.
+- Report clearly which parts remain unanalyzed.
+- Keep basic operations like local parsing and navigation responsive.
 
-Không được hiển thị trạng thái “valid” khi thực tế validator đã bị bỏ qua do giới hạn tài nguyên. Trạng thái partial/deferred phải được thể hiện rõ.
+Never display a "valid" status when validators were actually skipped due to resource limits. Partial/deferred status must be visible.
 
-## 43. Kiểm thử hiệu năng và correctness
+## 43. Testing performance and correctness
 
-Tối ưu model lớn cần test cả kết quả lẫn tài nguyên.
+Optimizing large models requires testing both results and resources.
 
 ### 43.1. Correctness tests
 
-- Name resolution giống giữa full và incremental analysis.
-- Diagnostics không bị stale.
-- Reference index trả đủ vị trí.
-- Cache hit cho cùng kết quả với compute mới.
-- Lazy và eager loading cho cùng semantics.
-- Parallel và sequential analysis cho cùng kết quả.
-- Snapshot cũ không bị trộn với snapshot mới.
-- Partition merge không mất symbol hoặc edge.
+- Name resolution matches between full and incremental analysis.
+- Diagnostics do not go stale.
+- Reference indices return complete locations.
+- Cache hits match fresh computations.
+- Lazy and eager loading yield identical semantics.
+- Parallel and sequential analyses yield identical results.
+- Old snapshots never mix with new snapshots.
+- Partition merges never drop symbols or edges.
 
 ### 43.2. Performance tests
 
 - Cold/warm startup.
-- Full parse và incremental parse.
+- Full and incremental parsing.
 - Full/incremental type checking.
-- Find references.
-- Graph query và visualization.
-- Generation theo module và toàn workspace.
+- Find-references.
+- Graph queries and visualization.
+- Per-module and full-workspace generation.
 - Peak/retained heap.
 - Allocation rate.
-- Cache hit/miss.
+- Cache hit/miss ratios.
 - Concurrent editor requests.
 
 ### 43.3. Stress tests
 
-- Model lớn hơn bình thường nhiều lần.
-- Graph dày và nhiều dependency cycle.
-- File cực lớn.
+- Models several times larger than normal.
+- Dense graphs with many dependency cycles.
+- Very large single files.
 - Deeply nested structures.
 - Rapid edits.
-- Nhiều module thay đổi đồng thời.
+- Simultaneous edits across many modules.
 - Cache corruption.
-- Worker cancellation/failure.
-- Disk gần đầy.
+- Worker cancellation/failures.
+- Near-full disk.
 - Memory pressure.
 
-Test hiệu năng nên có threshold hoặc trend report, nhưng cần chạy trên môi trường tương đối ổn định để tránh noise.
+Performance tests should track thresholds or trends, run in relatively stable environments to minimize noise.
 
-## 44. Quy trình tối ưu model lớn
+## 44. Workflow for optimizing large models
 
-Có thể áp dụng theo thứ tự:
+Apply in sequence:
 
-1. **Định nghĩa workload:** xác định model lớn ở khía cạnh node, edge, file hay update rate.
-2. **Đo baseline:** latency, throughput, memory và I/O.
-3. **Profile bottleneck:** parse, index, resolution, validation, query hay generation.
-4. **Chọn biểu diễn:** compact node, ID, string table hoặc hybrid storage.
-5. **Xây index:** symbol, reference và dependency.
-6. **Phân vùng:** module hoặc bounded context có boundary rõ.
-7. **Nạp theo nhu cầu:** metadata eager, AST/semantic detail lazy.
-8. **Tính incremental:** parse, resolve, validate và generate theo phần thay đổi.
-9. **Cache theo fingerprint:** version mọi dependency và configuration.
-10. **Lập lịch song song:** giới hạn worker và backpressure.
-11. **Giới hạn query/visualization:** pagination, cancellation và level of detail.
-12. **Quản lý snapshot và memory:** giải phóng dữ liệu cũ, giới hạn cache.
-13. **Kiểm tra correctness:** so sánh full/incremental, cache/non-cache và parallel/sequential.
-14. **Đo lại:** so sánh cùng workload và ghi nhận trade-off.
+1. **Define the workload:** clarify whether scale comes from nodes, edges, files, or update rates.
+2. **Measure baselines:** latency, throughput, memory, and I/O.
+3. **Profile bottlenecks:** parsing, indexing, resolution, validation, queries, or generation.
+4. **Choose representations:** compact nodes, IDs, string tables, or hybrid storage.
+5. **Build indices:** symbol, reference, and dependency indices.
+6. **Partition:** modules or bounded contexts with clean boundaries.
+7. **Load on demand:** eager metadata, lazy AST/semantic details.
+8. **Compute incrementally:** parse, resolve, validate, and generate only changed regions.
+9. **Cache by fingerprint:** version all dependencies and configurations.
+10. **Schedule in parallel:** bound workers and apply backpressure.
+11. **Bound queries/visualizations:** pagination, cancellation, and level of detail.
+12. **Manage snapshots and memory:** release stale data and cap caches.
+13. **Verify correctness:** compare full vs. incremental, cached vs. uncached, and parallel vs. sequential.
+14. **Re-measure:** compare on the same workload and document trade-offs.
 
-## 45. Nguyên tắc thiết kế
+## 45. Design principles
 
-- **Đo trước khi tối ưu:** xác định bottleneck bằng workload tái lập.
-- **Chọn biểu diễn theo workload:** object graph, node table và columnar layout có trade-off khác nhau.
-- **Tách syntax khỏi semantic facts:** tránh giữ metadata trùng lặp.
-- **Dùng stable ID:** không phụ thuộc vị trí dòng hoặc thứ tự parse.
-- **Index cho thao tác thường dùng:** symbol, reference và dependency lookup không nên quét toàn model.
-- **Nạp lazy có kiểm soát:** cùng truy vấn phải cho cùng semantics bất kể thứ tự nạp.
-- **Partition theo boundary có ý nghĩa:** module cần có dependency rõ và đủ độc lập.
-- **Incremental theo dependency:** chỉ tính lại phần bị ảnh hưởng, nhưng ưu tiên correctness khi không chắc.
-- **Cache gắn fingerprint:** cache hit phải tương đương compute mới.
-- **Giới hạn concurrency theo memory:** chạy song song quá nhiều có thể làm peak heap tăng.
-- **Hủy công việc stale:** editor không nên xử lý hàng đợi của revision đã cũ.
-- **Query có pagination và cancellation:** không materialize kết quả khổng lồ cho UI.
-- **Visualization theo level of detail:** overview, cluster và drill-down giúp người dùng hiểu model.
-- **Quản lý snapshot nhất quán:** diagnostics và artifact phải gắn với đúng model revision.
-- **Degrade minh bạch:** partial analysis phải được đánh dấu rõ, không báo valid giả.
-- **Kiểm thử correctness song song với hiệu năng:** tối ưu không được làm mất reference hoặc diagnostics.
-- **Giữ source là nguồn sự thật:** persistent index và cache có thể tái tạo, không thay thế DSL gốc.
+- **Measure before optimizing:** identify bottlenecks with reproducible workloads.
+- **Choose representations for the workload:** object graphs, node tables, and columnar layouts each have trade-offs.
+- **Separate syntax from semantic facts:** avoid duplicating metadata.
+- **Use stable IDs:** do not rely on line numbers or parse order.
+- **Index frequent operations:** symbol, reference, and dependency lookups must not scan the whole model.
+- **Control lazy loading:** identical queries must return identical semantics regardless of load order.
+- **Partition along meaningful boundaries:** modules need clear, sufficiently independent dependencies.
+- **Incrementally follow dependencies:** recompute only affected parts, defaulting to correctness when uncertain.
+- **Key caches with fingerprints:** cache hits must match fresh computation.
+- **Bound concurrency by memory:** excessive parallelism spikes peak heap.
+- **Cancel stale work:** editors should not drain queues of outdated revisions.
+- **Paginate and cancel queries:** never materialize huge results for UIs.
+- **Visualize with levels of detail:** overviews, clusters, and drill-downs help users navigate scale.
+- **Manage snapshots consistently:** diagnostics and artifacts must align with exact model revisions.
+- **Degrade transparently:** partial analysis must be clearly marked, never reporting false validity.
+- **Test correctness alongside performance:** optimizations must not lose references or diagnostics.
+- **Keep source as the source of truth:** persistent indices and caches are rebuildable, never replacing original DSL source.
 
-Mô hình lớn đòi hỏi DSL tooling được thiết kế như một hệ thống dữ liệu có index, dependency, snapshot và chiến lược tính toán gia tăng. Khi biểu diễn gọn, tra cứu có index, nạp và phân tích theo nhu cầu, cache dựa trên fingerprint, query có giới hạn và tác vụ được lập lịch theo tài nguyên, công cụ có thể xử lý workspace lớn mà vẫn giữ trải nghiệm tương tác và tính đúng đắn.
+Large models require DSL tooling to be engineered like a data system equipped with indices, dependencies, snapshots, and incremental computation strategies. With compact representations, indexed lookups, on-demand loading and analysis, fingerprint-based caching, bounded queries, and resource-aware task scheduling, tooling can scale to large workspaces while maintaining interactivity and correctness.

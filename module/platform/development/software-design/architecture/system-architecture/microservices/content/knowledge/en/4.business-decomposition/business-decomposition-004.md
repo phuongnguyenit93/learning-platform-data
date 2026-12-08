@@ -1,551 +1,551 @@
-# Event Storming như công cụ khám phá hành vi và sự kiện
+# Event Storming as a Tool for Discovering Behaviors and Events
 
-> **Chủ đề:** Software Design Architecture System Architecture Microservices  
-> **Nhánh kiến thức:** Phân rã nghiệp vụ  
-> **Trọng tâm:** Dùng Event Storming để cùng chuyên gia nghiệp vụ khám phá điều gì thực sự xảy ra trong một hệ thống, nguyên nhân của các thay đổi, quy tắc vận hành, ranh giới trách nhiệm và các câu hỏi còn bỏ ngỏ trước khi quyết định kiến trúc.
+> **Topic:** Software Design Architecture System Architecture Microservices  
+> **Knowledge branch:** Business Decomposition  
+> **Focus:** Using Event Storming with domain experts to uncover what actually happens in a system, the causes of changes, operational rules, responsibility boundaries, and open questions before making architectural decisions.
 
-## 1. Vì sao cần Event Storming?
+## 1. Why Do We Need Event Storming?
 
-Khi bắt đầu thiết kế hệ thống, nhóm phát triển thường hỏi ngay: “Có những service nào?”, “Bảng dữ liệu nào?”, “API nào?”. Những câu hỏi này dễ khiến mô hình kỹ thuật đi trước hiểu biết nghiệp vụ. Một sơ đồ chỉ có các thực thể như Order, Payment, Inventory không cho biết **điều gì khiến chúng đổi trạng thái**, ai quyết định, hay trường hợp ngoại lệ nào làm quy trình thất bại.
+When starting system design, development teams often ask right away: "What services should we have?", "Which database tables?", "Which APIs?". Such questions easily push technical models ahead of business understanding. A diagram containing only entities like `Order`, `Payment`, and `Inventory` does not show **what causes them to change state**, who makes decisions, or which exception cases cause the workflow to fail.
 
-**Event Storming** là kỹ thuật workshop cộng tác, gắn với Domain-Driven Design (DDD), trong đó các bên cùng mô tả dòng hành vi của một miền nghiệp vụ bằng **những sự kiện đã xảy ra**. Mọi người bắt đầu từ các câu như “Đơn hàng đã được đặt”, “Thanh toán đã bị từ chối”, “Hàng đã được bàn giao”. Từ chuỗi sự kiện này, nhóm lần theo lệnh, vai trò, chính sách, quy tắc bất biến, sự phụ thuộc và điểm chưa rõ.
+**Event Storming** is a collaborative workshop technique associated with Domain-Driven Design (DDD), in which participants describe the behavioral flow of a business domain through **events that have already happened**. People start from statements like "Order has been placed", "Payment has been declined", "Goods have been handed over". From that chain of events, the group traces commands, roles, policies, invariants, dependencies, and ambiguities.
 
-Mục đích chính là **khám phá và xây dựng hiểu biết chung**. Kết quả có thể hỗ trợ thiết kế một ứng dụng đơn thể, khối đơn thể mô-đun hoặc hệ thống vi dịch vụ. Việc vẽ nhiều sự kiện trên bảng **không tự động có nghĩa** phải triển khai event sourcing, event bus hay tách mỗi vùng thành một microservice.
+The primary goal is **discovering and building shared understanding**. The results can inform designing a monolith, a modular monolith, or a microservices system. Putting many events on a wall **does not automatically mean** you must implement event sourcing, an event bus, or split each area into a microservice.
 
-### Sau bài này, người học có thể
+### After This Lesson, Learners Can
 
-- Phân biệt sự kiện miền nghiệp vụ với lệnh, trạng thái, truy vấn và tín hiệu hạ tầng.
-- Chuẩn bị, điều phối và đọc kết quả một workshop Event Storming.
-- Đi từ chuỗi sự kiện sang quy tắc nghiệp vụ, hotspot, aggregate, candidate bounded context và tương tác giữa các vùng.
-- Biết phần nào của bảng khám phá có thể chuyển thành quyết định kiến trúc, phần nào chỉ là giả thuyết cần kiểm chứng.
-- Nhận diện các tình huống lỗi, xử lý không đồng bộ và rủi ro khi tích hợp qua sự kiện.
+- Distinguish business domain events from commands, states, queries, and infrastructure signals.
+- Prepare, facilitate, and interpret the results of an Event Storming workshop.
+- Move from event sequences to business rules, hotspots, aggregates, candidate bounded contexts, and inter-area interactions.
+- Recognize which parts of the discovery board can become architectural decisions and which remain hypotheses to validate.
+- Identify failure scenarios, asynchronous handling, and risks when integrating through events.
 
-## 2. Tư duy cốt lõi: kể lại điều đã xảy ra
+## 2. Core Mindset: Telling the Story of What Happened
 
-Một **domain event** là sự thật nghiệp vụ quan trọng đã xảy ra trong một bối cảnh xác định. Tên sự kiện thường diễn đạt ở thì hoàn thành hoặc quá khứ:
+A **domain event** is an important business fact that has occurred within a defined context. Event names are typically phrased in the past or past-perfect tense:
 
-- “Đơn hàng đã được tạo”.
-- “Hạn mức tín dụng đã được phê duyệt”.
-- “Chỗ ngồi đã được giữ”.
-- “Yêu cầu hoàn tiền đã bị từ chối”.
+- "Order has been created."
+- "Credit limit has been approved."
+- "Seat has been reserved."
+- "Refund request has been rejected."
 
-Sự kiện nên diễn đạt bằng ngôn ngữ mà chuyên gia nghiệp vụ hiểu được. Nó nói **điều gì đã xảy ra**, không ra lệnh cho ai phải làm gì.
+Events should be expressed in language that domain experts understand. They state **what happened**, not orders telling someone what to do.
 
-| Khái niệm | Ví dụ | Câu hỏi khám phá |
+| Concept | Example | Discovery question |
 | --- | --- | --- |
-| **Domain event** | Đơn hàng đã được xác nhận | Chuyện gì vừa xảy ra? Có ý nghĩa gì đối với nghiệp vụ? |
-| **Command / ý định hành động** | Xác nhận đơn hàng | Ai hoặc điều gì yêu cầu hành động? Có thể bị từ chối không? |
-| **Actor / tác nhân** | Khách hàng, nhân viên kho | Ai khởi xướng hoặc tham gia? |
-| **Policy / quy tắc phản ứng** | Khi thanh toán thành công, yêu cầu chuẩn bị hàng | Sự kiện nào kích hoạt hành động tiếp theo? Có điều kiện nào không? |
-| **Aggregate / điểm giữ bất biến** | Đơn hàng | Quy tắc nào cần đúng tại thời điểm chấp nhận lệnh? |
-| **Read model / góc nhìn tra cứu** | Màn hình theo dõi đơn | Người dùng cần nhìn thông tin gì để ra quyết định? |
-| **External system** | Cổng thanh toán, đơn vị vận chuyển | Phần nào nằm ngoài quyền kiểm soát của nhóm? |
-| **Hotspot / điểm nóng** | Hàng hết trong lúc đang thanh toán | Đâu là tranh cãi, rủi ro, ngoại lệ hoặc câu hỏi chưa trả lời? |
-| **Bounded context (ứng viên)** | Order Management, Inventory, Payment | Trong phạm vi nào thuật ngữ và quy tắc có nghĩa nhất quán? |
+| **Domain event** | Order has been confirmed | What just happened? What significance does it have to the business? |
+| **Command / intent to act** | Confirm order | Who or what requests the action? Can it be rejected? |
+| **Actor** | Customer, warehouse staff | Who initiates or participates? |
+| **Policy / reactive rule** | When payment succeeds, request stock preparation | Which event triggers the next action? Are there conditions? |
+| **Aggregate / invariant holder** | Order | Which rule must hold at the moment a command is accepted? |
+| **Read model / query view** | Order tracking screen | What information does the user need to view before deciding? |
+| **External system** | Payment gateway, shipping carrier | Which parts sit outside the team's control? |
+| **Hotspot** | Stock runs out during payment | Where are disagreements, risks, exceptions, or unanswered questions? |
+| **Bounded context (candidate)** | Order Management, Inventory, Payment | Within what scope do terms and rules hold consistent meaning? |
 
-Các loại thẻ, hình dạng và màu giấy là **quy ước của workshop**, không phải đặc tính cố định của DDD. Nhiều nhóm sử dụng màu cam cho domain event, xanh lam cho command, tím cho policy, vàng cho actor, đỏ hoặc hồng cho hotspot. Hãy ghi chú giải trên bảng và ưu tiên sự rõ ràng hơn là tranh luận màu sắc.
+Card types, shapes, and sticky-note colors are **workshop conventions**, not rigid properties of DDD. Many teams use orange for domain events, blue for commands, purple for policies, yellow for actors, and red or pink for hotspots. Put a legend on the board and prioritize clarity over debating colors.
 
-### Sự kiện phải đáng để kể
+### Events Must Be Worth Telling
 
-“OrderRowInserted” mô tả cách lưu dữ liệu; “OrderPlaced” mô tả một chuyển biến nghiệp vụ. “ButtonClicked” thường chỉ là tương tác giao diện; “RefundRequested” mới thể hiện ý định có ý nghĩa trong quy trình hoàn tiền. Không phải mọi thay đổi trường dữ liệu đều cần xuất hiện thành sự kiện trên bảng.
+`OrderRowInserted` describes how data is persisted; `OrderPlaced` describes a business transition. `ButtonClicked` is usually just a UI interaction; `RefundRequested` expresses meaningful intent in the refund workflow. Not every field update needs to appear as an event on the board.
 
-Tùy miền nghiệp vụ, một thuật ngữ có thể là sự kiện ở ngữ cảnh này nhưng chỉ là bước kỹ thuật ở ngữ cảnh khác. Hãy hỏi: **Nếu sự kiện này xảy ra, người làm nghiệp vụ có quan tâm hay phải làm điều gì khác không?**
+Depending on the business domain, a term might be an event in one context yet merely a technical step in another. Ask: **If this event happens, does someone in the business care or need to do something different?**
 
-## 3. Ba mức độ Event Storming
+## 3. Three Levels of Event Storming
 
-Event Storming thường được tổ chức với ba mức độ chi tiết; không cần dùng cả ba trong một buổi.
+Event Storming is typically organized at three levels of detail; you do not need to run all three in a single session.
 
-### 3.1. Big Picture: nhìn xuyên suốt hành trình
+### 3.1. Big Picture: Seeing Across the Whole Journey
 
-**Mục tiêu:** xây dựng bức tranh lớn của một quy trình hoặc toàn bộ miền nghiệp vụ; khám phá thuật ngữ, các giai đoạn, sự lệch hiểu và điểm nóng.
+**Goal:** build a broad view of a process or an entire business domain; uncover terminology, phases, misunderstandings, and hotspots.
 
-- Mời đại diện từ nhiều bộ phận: kinh doanh, vận hành, chăm sóc khách hàng, sản phẩm, kỹ thuật và các bên liên quan trực tiếp.
-- Mở rộng phạm vi đủ để nhìn thấy điểm bàn giao và sự phụ thuộc.
-- Dùng dòng thời gian từ trái sang phải, từ trước tới sau; chấp nhận nhiều nhánh và vòng lặp.
-- Chưa cần quyết định mỗi sự kiện sẽ là một message, topic, table hay API.
+- Invite representatives across functions: business, operations, customer support, product, engineering, and direct stakeholders.
+- Widen the scope enough to expose handoff points and dependencies.
+- Use a timeline from left to right, earlier to later; accept multiple branches and loops.
+- Do not decide yet whether each event becomes a message, topic, table, or API.
 
-**Đầu ra:** bản đồ hành vi, các câu hỏi cần kiểm chứng, ngôn ngữ chung, vùng thay đổi độc lập có thể trở thành bounded context.
+**Outputs:** behavioral map, questions needing validation, shared vocabulary, and independently changing areas that may become bounded contexts.
 
-### 3.2. Process Modeling: hiểu một luồng cụ thể
+### 3.2. Process Modeling: Understanding a Specific Flow
 
-**Mục tiêu:** bóc tách chuỗi actor → command → quyết định → event → policy → command cho một quy trình quan trọng.
+**Goal:** unpack the chain actor → command → decision → event → policy → command for a critical workflow.
 
-- Chọn một kịch bản hẹp như đặt hàng và thanh toán.
-- Bổ sung điều kiện, nhánh lỗi, hết hạn, hủy, thử lại, xử lý thủ công.
-- Xác định ai chịu trách nhiệm từng bước và thông tin cần được hiển thị ở đâu.
-- Làm rõ các phản ứng đồng bộ hoặc có thể trễ về mặt nghiệp vụ.
+- Pick a narrow scenario such as order placement and payment.
+- Add conditions, error branches, expirations, cancellations, retries, and manual handling.
+- Identify who is accountable at each step and where information must be displayed.
+- Clarify reactions that must be synchronous versus those that can be delayed in business terms.
 
-**Đầu ra:** luồng có thể trao đổi với BA, product owner và developer; các quy tắc chấp nhận hoặc từ chối hành động.
+**Outputs:** a flow ready to discuss with BAs, product owners, and developers; acceptance or rejection rules for actions.
 
-### 3.3. Software Design: nối hành vi với mô hình triển khai
+### 3.3. Software Design: Connecting Behavior to Implementation Models
 
-**Mục tiêu:** đi sâu vào một bounded context để đề xuất aggregate, command handler, chính sách, mô hình đọc, event contract và giao tiếp ngoài ranh giới.
+**Goal:** dive inside a bounded context to propose aggregates, command handlers, policies, read models, event contracts, and cross-boundary interactions.
 
-- Hỏi quy tắc bất biến nào phải giữ trong một giao dịch.
-- Phân biệt domain event nội bộ với integration event công bố ra bên ngoài.
-- Làm rõ nguồn sự thật, quyền sở hữu dữ liệu và nhu cầu nhất quán.
-- Chỉ thiết kế chi tiết cho khu vực đã hiểu đủ và có nhu cầu triển khai thực tế.
+- Ask which invariant rules must hold within a single transaction.
+- Distinguish internal domain events from integration events published externally.
+- Clarify sources of truth, data ownership, and consistency requirements.
+- Design in detail only areas sufficiently understood and needed for actual implementation.
 
-**Đầu ra:** một hoặc nhiều mô hình thiết kế ứng viên, quyết định cần ghi nhận, giả định cần xác nhận bằng prototype hoặc dữ liệu sản xuất.
+**Outputs:** one or more candidate design models, decisions to record, and assumptions requiring validation through prototypes or production data.
 
-## 4. Chuẩn bị workshop
+## 4. Preparing the Workshop
 
-### 4.1. Đặt câu hỏi dẫn đường
+### 4.1. Formulate a Guiding Question
 
-Một workshop tốt nên có mục đích đủ cụ thể. Ví dụ:
+A good workshop should have a sufficiently specific purpose. For example:
 
-> “Từ khi khách nhấn Đặt hàng đến lúc giao hàng hoàn tất hoặc hoàn tiền, các biến cố nghiệp vụ nào xảy ra, ai quyết định, và xử lý ra sao khi thanh toán thành công nhưng kho không còn hàng?”
+> "From the moment the customer clicks Place Order until delivery completes or a refund is issued, what business events occur, who decides, and how is it handled when payment succeeds but stock is no longer available?"
 
-Tránh mục tiêu mơ hồ như “Thiết kế hệ thống microservices mới”. Mục tiêu khám phá hành vi sẽ giúp nhóm không bỏ qua người dùng và ngoại lệ.
+Avoid vague goals like "Design the new microservices system". A behavior-discovery goal prevents the team from overlooking users and exceptions.
 
-### 4.2. Chọn phạm vi và người tham gia
+### 4.2. Select Scope and Participants
 
-- **Phạm vi:** điểm bắt đầu, điểm kết thúc, vai trò liên quan, biến thể quan trọng; ghi rõ những gì nằm ngoài buổi này.
-- **Chuyên gia nghiệp vụ:** người thực sự vận hành quy trình, biết ngoại lệ và các lối xử lý thủ công.
-- **Facilitator:** giữ nhịp, hỏi để làm rõ, không tự áp đặt lời giải.
-- **Người ghi nhận:** chụp/ghi bản đồ, hotspot, câu hỏi, quyết định và thuật ngữ sau buổi họp.
-- **Thành viên kỹ thuật:** đặt câu hỏi về nguyên nhân, trách nhiệm, nhất quán; chưa vội áp công nghệ.
+- **Scope:** start point, end point, involved roles, key variants; explicitly list what is out of scope for this session.
+- **Domain experts:** people who actually operate the process and know exceptions and manual workarounds.
+- **Facilitator:** keeps momentum, asks clarifying questions, does not impose solutions.
+- **Scribe:** captures/photographs the map, hotspots, questions, decisions, and terminology after the session.
+- **Technical members:** ask about causes, responsibilities, and consistency; hold off on prescribing technology prematurely.
 
-Nếu chỉ có kỹ sư mà thiếu người hiểu thực tế vận hành, sơ đồ rất dễ phản ánh giả định nội bộ của nhóm xây dựng.
+If only engineers attend without people who understand day-to-day operations, the diagram easily reflects internal assumptions of the build team.
 
-### 4.3. Công cụ và quy ước tối thiểu
+### 4.3. Minimal Tools and Conventions
 
-Dùng tường giấy dài hoặc bảng cộng tác như Miro, FigJam; chuẩn bị note, bút, vùng để ghi chú giải, khung phạm vi, khu vực hotspot. Với workshop từ xa, cần người điều phối các lượt phát biểu, phóng to vùng đang thảo luận và lưu bản chụp theo từng vòng.
+Use a long paper wall or collaborative whiteboard such as Miro or FigJam; prepare sticky notes, markers, a legend area, scope frame, and hotspot zone. For remote workshops, designate someone to manage speaking turns, zoom into the active area, and save snapshots after each round.
 
-Thống nhất trước:
+Agree upfront:
 
-1. Sự kiện đặt ở dạng **đã xảy ra** và dùng từ nghiệp vụ.
-2. Trục thời gian đi từ trái sang phải; nhánh song song đặt theo hàng riêng.
-3. Bất đồng chưa giải quyết được đánh dấu hotspot, không xóa ý kiến khác.
-4. Có thể di chuyển, gộp hoặc đổi tên thẻ khi hiểu biết mới xuất hiện.
-5. Trong vòng đầu **không tranh luận code, bảng dữ liệu hay tên service**.
+1. Events are phrased in the **past tense** using business terminology.
+2. The timeline flows left to right; parallel branches sit on separate rows.
+3. Unresolved disagreements are flagged as hotspots rather than erasing dissenting views.
+4. Notes can be moved, merged, or renamed as new understanding emerges.
+5. During the first round, **do not debate code, database tables, or service names**.
 
-## 5. Quy trình điều phối từ sự kiện đến ranh giới
+## 5. Facilitation Process from Events to Boundaries
 
-### Bước 1 — Nêu bối cảnh và điểm bắt đầu/kết thúc
+### Step 1 — State the Context and Start/End Points
 
-Facilitator diễn giải câu hỏi dẫn đường, các actor chính, điểm đầu và cuối. Ví dụ: bắt đầu khi giỏ hàng được gửi yêu cầu đặt; kết thúc khi đơn giao thành công, bị hủy hoặc hoàn tiền. Nếu giới hạn chưa rõ, đặt một hotspot “Biên quy trình cần thống nhất”.
+The facilitator explains the guiding question, main actors, and start/end bounds. For example: starts when the cart is submitted as an order request; ends when the order is successfully delivered, cancelled, or refunded. If bounds are unclear, place a hotspot "Process boundary needs alignment".
 
-### Bước 2 — “Storm” các sự kiện bằng tiếng nói của nghiệp vụ
+### Step 2 — "Storm" Events in the Voice of the Business
 
-Cho mọi người vài phút viết riêng các domain event mà họ nhớ. Mỗi note chỉ có **một điều đã xảy ra**. Khuyến khích ghi cả trường hợp hiếm gặp:
+Give everyone a few minutes individually to write down domain events they recall. Each note has **one thing that happened**. Encourage capturing rare cases too:
 
-- Giỏ hàng đã được gửi thành đơn.
-- Đơn hàng đã được đặt.
-- Thanh toán đã được chấp nhận.
-- Yêu cầu giữ tồn kho đã bị từ chối.
-- Đơn hàng đã bị hủy do quá hạn.
-- Kiện hàng đã bị trả lại.
+- Cart has been submitted as an order.
+- Order has been placed.
+- Payment has been accepted.
+- Inventory reservation request has been rejected.
+- Order has been cancelled due to expiration.
+- Parcel has been returned.
 
-Đừng chặn những sự kiện dường như trùng; giai đoạn này ưu tiên bộc lộ cách hiểu khác nhau.
+Do not block seemingly duplicate events; this stage prioritizes surfacing differing interpretations.
 
-### Bước 3 — Ghép dòng thời gian và nhánh ngoại lệ
+### Step 3 — Assemble the Timeline and Exception Branches
 
-Cả nhóm sắp sự kiện theo trình tự. Hỏi “Điều gì đã xảy ra ngay trước đó?”, “Có phải lúc nào cũng xảy ra sau bước này?”, “Có nhánh song song nào?”, “Tối đa chờ được bao lâu?”.
+Together, arrange events in sequence. Ask "What happened right before this?", "Does this always follow that step?", "Are there parallel branches?", "How long can we wait at most?".
 
-Đừng ép mọi thứ thành một đường thẳng. Nhiều quy trình có kết quả bất đồng bộ, timeout, manual review hoặc khách đổi ý giữa chừng. Vẽ rõ nhánh thành công và nhánh thất bại.
+Do not force everything into a straight line. Many workflows involve asynchronous outcomes, timeouts, manual reviews, or customers changing their minds mid-way. Draw both success and failure paths clearly.
 
-### Bước 4 — Tìm command và actor
+### Step 4 — Identify Commands and Actors
 
-Với mỗi sự kiện quan trọng, hỏi “Ai muốn điều này xảy ra?” và “Lệnh nào đã được yêu cầu?”. Một command diễn đạt ý định tương lai, có thể bị từ chối. Ví dụ:
+For each significant event, ask "Who wanted this to happen?" and "Which command was requested?". A command expresses future intent and can be rejected. For example:
 
-- Actor **Khách hàng** gửi command **Đặt đơn hàng**.
-- Hệ thống chấp nhận lệnh và phát sinh event **Đơn hàng đã được đặt**.
-- Actor **Nhân viên kho** gửi command **Xác nhận đóng gói**.
-- Nếu quy tắc được đáp ứng, event **Đơn hàng đã được đóng gói** xảy ra.
+- Actor **Customer** sends command **Place Order**.
+- The system accepts the command and produces event **Order Placed**.
+- Actor **Warehouse Staff** sends command **Confirm Packing**.
+- If rules are met, event **Order Packed** occurs.
 
-Không phải mọi event đều phải có một command do người dùng tạo. Một bộ đếm thời gian, tác vụ định kỳ hoặc thông báo từ hệ thống bên ngoài cũng có thể làm thay đổi hành vi.
+Not every event requires a user-issued command. A timer, scheduled job, or notification from an external system can also trigger state changes.
 
-### Bước 5 — Tìm policy và phản ứng tự động
+### Step 5 — Find Policies and Automated Reactions
 
-Hỏi: “Sau khi X xảy ra, hệ thống hoặc tổ chức thường làm gì?”, “Điều kiện nào khiến hành động kế tiếp bị bỏ qua hoặc chuyển hướng?”.
+Ask: "After X happens, what does the system or organization usually do?", "What condition skips or redirects the next action?".
 
-Ví dụ:
+Examples:
 
-- **Khi Đơn hàng đã được đặt**, chính sách kiểm tra điều kiện thanh toán và **Yêu cầu thanh toán**.
-- **Khi Thanh toán đã được chấp nhận**, chính sách **Yêu cầu giữ hàng**.
-- **Khi Giữ hàng đã thất bại**, chính sách **Yêu cầu hủy đơn** và có thể **Yêu cầu hoàn tiền**, tùy trạng thái thanh toán.
-- **Khi Đơn đã quá hạn thanh toán**, chính sách **Hủy đơn chưa thanh toán**.
+- **When Order Placed**, policy checks payment eligibility and **Requests Payment**.
+- **When Payment Accepted**, policy **Requests Stock Reservation**.
+- **When Stock Reservation Failed**, policy **Requests Order Cancellation** and potentially **Requests Refund**, depending on payment state.
+- **When Order Payment Expired**, policy **Cancels Unpaid Order**.
 
-Policy là mô tả quan hệ nhân quả; chưa nhất thiết là một service, message consumer hay workflow engine. Nếu có nhiều phản ứng cạnh tranh, giữ chúng trên bảng và đánh dấu câu hỏi về thứ tự, điều kiện.
+A policy describes cause and effect; it is not automatically a service, message consumer, or workflow engine. If multiple competing reactions exist, keep them on the board and mark questions about order and conditions.
 
-### Bước 6 — Nhận diện dữ liệu cần xem, hệ thống ngoài và ràng buộc
+### Step 6 — Identify Required Read Views, External Systems, and Constraints
 
-Hỏi người làm nghiệp vụ cần nhìn gì trước khi hành động: số lượng có thể bán, lịch sử thanh toán, tình trạng giao vận, lý do từ chối, hạn giữ hàng. Đó là ứng viên **read model** hoặc màn hình nghiệp vụ.
+Ask business practitioners what they need to see before acting: sellable quantity, payment history, shipping status, rejection reasons, reservation deadlines. Those are candidate **read models** or operational screens.
 
-Đánh dấu các hệ thống bên ngoài như payment gateway, ERP, hãng vận chuyển; mô tả điều gì được hệ thống của mình quan sát và điều gì chỉ nhận qua callback hoặc đối soát. Chỉ ra các ràng buộc: “Không được giao hàng khi thanh toán chưa được xác nhận”, “Một phiếu hoàn tiền không được thực hiện hai lần”.
+Mark external systems such as payment gateways, ERPs, and shipping carriers; describe what our system observes directly versus what arrives only via callbacks or reconciliation. Call out constraints: "Do not ship goods before payment is confirmed", "One refund request must not be executed twice".
 
-### Bước 7 — Khoanh hotspot, nhóm trách nhiệm, tìm bounded context
+### Step 7 — Flag Hotspots, Group Responsibilities, and Spot Bounded Contexts
 
-Đặt hotspot tại những điểm có tranh luận hoặc rủi ro:
+Place hotspots where debate or risk appears:
 
-- “Đã trừ tiền nhưng giữ kho thất bại thì ai ra lệnh hoàn tiền?”
-- “Thanh toán bị báo chậm; đơn đã hết hạn xử lý thế nào?”
-- “Từ ‘đã xác nhận’ có nghĩa giống nhau với bán hàng và kho không?”
-- “Ai được phép chuyển đơn từ Hủy sang Khôi phục?”
+- "If money was captured but stock hold fails, who triggers the refund?"
+- "Payment confirmation arrives late; how do we handle orders that already expired?"
+- "Does 'confirmed' mean the same thing to sales and the warehouse?"
+- "Who is allowed to move an order from Cancelled back to Restored?"
 
-Sau đó nhóm các sự kiện, command và quy tắc thuộc cùng một ngôn ngữ/đơn vị chịu trách nhiệm. Vùng này là **ứng viên bounded context**, cần kiểm chứng bằng tính gắn kết nghiệp vụ, quyền sở hữu dữ liệu, quy tắc thay đổi, ranh giới nhất quán và đội ngũ phụ trách.
+Next, cluster events, commands, and rules sharing the same language and accountable unit. These clusters are **candidate bounded contexts**, to be validated by business cohesion, data ownership, change patterns, consistency boundaries, and team ownership.
 
-### Bước 8 — Chốt điều đã hiểu và việc cần xác nhận
+### Step 8 — Lock Down Understandings and Follow-Up Actions
 
-Cuối buổi, mỗi hotspot cần ít nhất một người nhận tìm hiểu hoặc một nguồn có thể kiểm chứng. Lưu bản đồ với phiên bản/ngày, bảng thuật ngữ, danh sách quyết định đã thống nhất và câu hỏi mở. Chỉ chuyển giả thuyết kiến trúc thành quyết định chính thức khi có đủ bằng chứng.
+At the end, each hotspot needs at least one owner to investigate or a verifiable source. Save the board with version/date, glossary, agreed decisions, and open questions. Promote architectural hypotheses into formal decisions only once sufficient evidence exists.
 
-## 6. Ví dụ xuyên suốt: đặt hàng thương mại điện tử
+## 6. End-to-End Example: E-Commerce Order Placement
 
-Giả định một nền tảng có khách hàng, bộ phận bán hàng, kho, cổng thanh toán và hãng vận chuyển. Sản phẩm cho phép khách đặt đơn, thanh toán online, đóng gói, giao hàng và hủy/hoàn tiền trong một số điều kiện.
+Assume a platform involving customers, sales, warehouse, a payment gateway, and a shipping carrier. The product lets customers place orders, pay online, pack, ship, and cancel/refund under certain conditions.
 
-### 6.1. Bản đồ sự kiện mức Big Picture
+### 6.1. Big Picture Event Map
 
-Một nhánh thành công tối giản:
+A minimal happy path:
 
 ~~~text
-[Khách gửi yêu cầu đặt đơn]
+[Customer submits order request]
           |
           v
-(Đơn hàng đã được đặt)
+(Order has been placed)
           |
           v
-(Yêu cầu thanh toán đã được khởi tạo)
+(Payment request has been initiated)
           |
           v
-(Thanh toán đã được chấp nhận)
+(Payment has been accepted)
           |
           v
-(Tồn kho đã được giữ)
+(Inventory has been reserved)
           |
           v
-(Đơn hàng đã được chuyển sang chuẩn bị)
+(Order has been moved to preparation)
           |
           v
-(Kiện hàng đã được bàn giao vận chuyển)
+(Parcel has been handed over to carrier)
           |
           v
-(Đơn hàng đã được giao)
+(Order has been delivered)
 ~~~
 
-Các ngoặc tròn trong sơ đồ biểu thị event nghiệp vụ; dòng chữ đầu là hành động khởi xướng. Trong workshop thật, sơ đồ này thường có nhánh ngang và các bước diễn ra bất đồng bộ.
+Parentheses in the diagram denote business events; the top line is the initiating action. In a real workshop, this diagram usually includes side branches and asynchronous steps.
 
-Các nhánh quan trọng không nên bỏ:
+Important branches not to omit:
 
-- **Thanh toán bị từ chối** → khách có thể thử lại; hết hạn → đơn bị hủy.
-- **Thanh toán thành công nhưng giữ kho thất bại** → cần chính sách hủy và xử lý hoàn tiền.
-- **Hết thời gian giữ hàng** → kho giải phóng tồn; đơn có thể cần đặt lại.
-- **Hãng vận chuyển không nhận kiện** → yêu cầu thử lại hoặc chọn đơn vị khác.
-- **Khách yêu cầu hủy** khi hàng đã bàn giao → có thể chuyển sang quy trình trả hàng thay vì hủy tức thời.
-- **Webhook thanh toán đến trễ hoặc trùng** → cần phân biệt trạng thái nghiệp vụ với số lần thông báo kỹ thuật.
+- **Payment declined** → customer may retry; expired → order cancelled.
+- **Payment succeeded but stock reservation failed** → needs cancellation policy and refund handling.
+- **Reservation hold timed out** → warehouse releases stock; order may need re-placement.
+- **Carrier rejects parcel** → retry request or switch carrier.
+- **Customer requests cancellation** after handoff → may route to returns workflow instead of instant cancellation.
+- **Late or duplicate payment webhooks** → must separate business state from technical notification count.
 
-### 6.2. Thêm command, actor và policy
+### 6.2. Adding Commands, Actors, and Policies
 
-| Nguồn/kích hoạt | Command hoặc quyết định | Kết quả có thể xảy ra | Điều cần làm rõ |
+| Source/trigger | Command or decision | Possible outcomes | What needs clarification |
 | --- | --- | --- | --- |
-| Khách hàng nhấn xác nhận | Đặt đơn hàng | Đơn hàng đã được đặt / Đặt đơn bị từ chối | Giá và số lượng có còn hợp lệ? |
-| Đơn hàng đã được đặt | Yêu cầu thanh toán | Yêu cầu thanh toán đã được tạo | Có hỗ trợ thanh toán khi nhận hàng? |
-| Cổng thanh toán xác nhận | Ghi nhận thanh toán | Thanh toán đã được chấp nhận | Nguồn nào xác nhận kết quả cuối cùng? |
-| Thanh toán đã được chấp nhận | Giữ tồn kho | Tồn kho đã được giữ / Giữ kho thất bại | Ưu tiên hàng cho đơn nào? |
-| Tồn kho đã được giữ | Yêu cầu chuẩn bị hàng | Đơn đã được chuyển sang chuẩn bị | Ai chịu trách nhiệm đóng gói? |
-| Giữ kho thất bại | Yêu cầu hủy và hoàn tiền | Đơn bị hủy; hoàn tiền được yêu cầu | Hoàn tiền tự động hay cần phê duyệt? |
-| Hàng đã bàn giao | Cập nhật tình trạng giao | Đơn đã được giao / Giao thất bại | Sự kiện từ hãng vận chuyển đáng tin đến đâu? |
+| Customer clicks confirm | Place order | Order placed / Order placement rejected | Are price and quantity still valid? |
+| Order has been placed | Request payment | Payment request created | Is cash on delivery supported? |
+| Payment gateway confirms | Record payment | Payment accepted | Which source confirms the final outcome? |
+| Payment has been accepted | Reserve inventory | Inventory reserved / Reservation failed | Which order gets priority for scarce stock? |
+| Inventory has been reserved | Request order preparation | Order moved to preparation | Who is responsible for packing? |
+| Reservation failed | Request cancel and refund | Order cancelled; refund requested | Is refund automatic or approval-gated? |
+| Goods handed over | Update delivery status | Order delivered / Delivery failed | How reliable are carrier tracking events? |
 
-Lưu ý: bảng chỉ là một **kịch bản giả định** để khám phá, không phải quy tắc phổ quát. Có doanh nghiệp **giữ kho trước khi thanh toán** để giảm trường hợp phải hoàn tiền, doanh nghiệp khác thu tiền trước rồi xác nhận khả năng đáp ứng. Event Storming giúp làm lộ sự khác biệt để nhóm chọn đúng mô hình của mình.
+Note: the table shows one **illustrative scenario** for exploration, not a universal rule. Some businesses **reserve stock before payment** to reduce refunds, while others collect payment first and verify fulfillment afterward. Event Storming reveals these differences so the team chooses the model that fits its business.
 
-### 6.3. Đọc một đoạn hành vi ở mức sâu hơn
+### 6.3. Reading a Segment of Behavior in Deeper Detail
 
 ~~~text
-Actor: Khách hàng
-  → Command: Đặt đơn hàng
-  → Kiểm tra: giỏ có mặt hàng hợp lệ, giá còn hiệu lực, địa chỉ có thể phục vụ?
-  → Event: Đơn hàng đã được đặt
+Actor: Customer
+  → Command: Place order
+  → Check: valid cart items, active prices, serviceable address?
+  → Event: Order has been placed
 
-Policy: Khi đơn đã được đặt
-  → Command: Tạo yêu cầu thanh toán
-  → Event: Yêu cầu thanh toán đã được tạo
+Policy: When order has been placed
+  → Command: Create payment request
+  → Event: Payment request has been created
 
-External system: Cổng thanh toán
-  → Tín hiệu kết quả thanh toán
-  → Command: Ghi nhận thanh toán thành công
-  → Event: Thanh toán đã được chấp nhận
+External system: Payment gateway
+  → Payment outcome signal
+  → Command: Record successful payment
+  → Event: Payment has been accepted
 
-Policy: Khi thanh toán đã được chấp nhận
-  → Command: Giữ tồn kho
-  → Event: Tồn kho đã được giữ
-     hoặc Event: Giữ tồn kho đã thất bại
+Policy: When payment has been accepted
+  → Command: Reserve inventory
+  → Event: Inventory has been reserved
+     or Event: Inventory reservation failed
 ~~~
 
-Một câu hỏi mấu chốt: **Ai là nguồn sự thật cho “Thanh toán đã được chấp nhận”?** Nếu đây là sự kiện của Payment context, Order context nên phản ứng qua một hợp đồng rõ ràng, thay vì tự đọc bảng thanh toán. Nếu thanh toán có bước pending và đối soát, cần thể hiện những trạng thái đó trong quy trình khám phá.
+A pivotal question: **Who is the source of truth for "Payment has been accepted"?** If this event belongs to the Payment context, the Order context should react via an explicit contract instead of reading payment tables directly. If payment includes pending and reconciliation steps, reflect those states on the discovery board.
 
-### 6.4. Những câu hỏi cần ghi vào hotspot
+### 6.4. Questions to Capture as Hotspots
 
-1. Một đơn được phép thanh toán nhiều lần trong trường hợp thử lại không? Phân biệt nhiều payment attempt với một khoản tiền đã thu như thế nào?
-2. Nếu request timeout nhưng cổng thanh toán thực tế đã thu tiền, ai đối soát?
-3. Khi tồn kho thiếu, có cho phép giao thiếu, chờ nhập hàng hoặc hủy toàn bộ?
-4. Nếu người dùng yêu cầu hủy đúng lúc đơn chuyển sang đóng gói, ai quyết định ưu tiên?
-5. “Đã giao” có nghĩa hãng vận chuyển báo thành công hay khách thực sự nhận hàng?
-6. Khi hoàn tiền thất bại, có quy trình thủ công hay thử lại tự động?
-7. Đơn dùng voucher sau khi hoàn tiền thì voucher được phục hồi ra sao?
+1. Can an order be paid multiple times during retries? How are multiple payment attempts distinguished from a captured payment?
+2. If a request times out while the gateway actually captured funds, who reconciles it?
+3. When stock is short, are partial shipments, backorders, or full cancellations allowed?
+4. If the customer requests cancellation right as the order moves to packing, who decides precedence?
+5. Does "delivered" mean the carrier reported success or the customer physically signed for receipt?
+6. When a refund fails, is there a manual workflow or automatic retry?
+7. When an order using a voucher is refunded, how is the voucher restored?
 
-Đây là những câu hỏi làm thay đổi mô hình nghiệp vụ và thiết kế giao tiếp, nên đáng ưu tiên hơn tranh luận sớm về framework.
+These questions reshape business models and communication design, making them far more urgent than early debates about frameworks.
 
-## 7. Từ bản đồ sự kiện đến ranh giới nghiệp vụ
+## 7. From Event Map to Business Boundaries
 
-Event Storming giúp nhận ra **cụm hành vi gắn với cùng quy tắc và ngôn ngữ**. Những cụm đó là đầu mối thảo luận bounded context.
+Event Storming surfaces **clusters of behavior tied to shared rules and language**. Those clusters serve as starting points for discussing bounded contexts.
 
-| Bounded context ứng viên | Ngôn ngữ, trách nhiệm thường gặp | Domain event tiêu biểu |
+| Candidate bounded context | Typical language and responsibilities | Representative domain events |
 | --- | --- | --- |
-| **Ordering** | vòng đời đơn, điều kiện nhận đơn, hủy đơn | Đơn hàng đã được đặt; Đơn hàng đã bị hủy |
-| **Payments** | yêu cầu thanh toán, kết quả thu tiền, hoàn tiền | Thanh toán đã được chấp nhận; Hoàn tiền đã hoàn tất |
-| **Inventory** | số lượng có thể bán, giữ hàng, giải phóng hàng | Tồn kho đã được giữ; Giữ tồn kho đã bị từ chối |
-| **Fulfillment** | đóng gói, bàn giao, xuất kho | Đơn đã được đóng gói; Kiện đã được bàn giao |
-| **Shipping** | hành trình, phát hàng, giao lại | Giao hàng đã thất bại; Đơn hàng đã được giao |
+| **Ordering** | order lifecycle, order acceptance criteria, cancellation | OrderPlaced; OrderCancelled |
+| **Payments** | payment requests, capture results, refunds | PaymentAccepted; RefundCompleted |
+| **Inventory** | sellable quantity, reservations, stock release | InventoryReserved; ReservationRejected |
+| **Fulfillment** | packing, handoff, warehouse dispatch | OrderPacked; ParcelHandedOver |
+| **Shipping** | transit, delivery, redelivery | DeliveryFailed; OrderDelivered |
 
-Cần hỏi tiếp về ranh giới:
+Follow up with boundary questions:
 
-- **Ngôn ngữ:** “đơn”, “thanh toán thành công”, “còn hàng” có định nghĩa khác nhau ở mỗi bộ phận không?
-- **Quyền quyết định:** vùng nào được phép chấp nhận hoặc từ chối command?
-- **Quyền sở hữu dữ liệu:** ai là nguồn chính xác cuối cùng cho một sự thật?
-- **Tính nhất quán:** quy tắc nào cần đúng tức thì trong một transaction, quy tắc nào chịu được cập nhật trễ?
-- **Khả năng thay đổi:** các chính sách thường thay đổi cùng nhau hay độc lập?
-- **Tổ chức:** đội nào có đủ tri thức và quyền vận hành phần trách nhiệm đó?
+- **Language:** do "order", "payment succeeded", and "in stock" carry different definitions across departments?
+- **Decision authority:** which area has permission to accept or reject a command?
+- **Data ownership:** who is the final authoritative source for a fact?
+- **Consistency:** which rules must hold immediately in one transaction, and which tolerate delayed updates?
+- **Rate of change:** do policies usually change together or independently?
+- **Organization:** which team holds the knowledge and operational ownership for that responsibility?
 
-**Một bounded context không đồng nghĩa một microservice.** Nhiều context có thể là các module trong một modular monolith; một context cũng có thể chứa nhiều thành phần triển khai vì quy mô hoặc yêu cầu vận hành. Bảng Event Storming giúp phân rã **miền nghiệp vụ**, còn quyết định triển khai cần cân nhắc giao dịch, độ trễ, tải, tính độc lập triển khai, đội ngũ và chi phí vận hành.
+**A bounded context is not synonymous with a microservice.** Several contexts can be modules inside one modular monolith; one context can also comprise multiple deployables for scale or operational reasons. The Event Storming board decomposes the **business domain**, while deployment decisions weigh transactions, latency, load, release independence, team structure, and operational cost.
 
-### 7.1. Aggregate và bất biến: đừng chọn chỉ bằng danh từ
+### 7.1. Aggregates and Invariants: Don't Choose by Nouns Alone
 
-Trong Ordering, có thể khám phá các quy tắc:
+In Ordering, you might discover rules such as:
 
-- Đơn đã hủy không thể được chuyển trực tiếp sang trạng thái giao hàng.
-- Không được chấp nhận command Xác nhận đơn khi danh sách dòng hàng rỗng.
-- Một yêu cầu hủy hợp lệ không được xử lý hai lần làm tăng khoản hoàn tiền.
+- A cancelled order cannot move directly to shipped status.
+- Do not accept the `ConfirmOrder` command when the line item list is empty.
+- A valid cancellation request must not be processed twice to inflate the refund amount.
 
-Một **aggregate** là ranh giới nhất quán cho một nhóm trạng thái và bất biến cần bảo vệ khi xử lý command. Các quy tắc trên giúp thảo luận liệu Order là aggregate root phù hợp và trạng thái nào phải nằm trong cùng transaction. Không tự kết luận rằng mọi sự kiện có chữ “Order” đều thuộc một aggregate, hoặc một aggregate tương đương một service.
+An **aggregate** is the consistency boundary around a group of states and invariants protected during command handling. These rules help evaluate whether `Order` is the right aggregate root and which states belong in the same transaction. Do not automatically conclude that every event containing the word "Order" belongs to one aggregate, or that one aggregate equals one service.
 
-### 7.2. Nhìn các quan hệ giữa context
+### 7.2. Examining Relationships Between Contexts
 
-Ví dụ, Ordering cần biết Payment đã xác nhận thanh toán; Inventory cần biết yêu cầu giữ hàng; Shipping cần nhận thông tin bàn giao. Khi các context giao tiếp, cần xác định:
+For example, Ordering needs to know Payment confirmed payment; Inventory needs to receive reservation requests; Shipping needs handoff information. When contexts communicate, clarify:
 
-- Context nào **phát biểu sự thật** và context nào **tiêu thụ sự thật**?
-- Bên nhận cần toàn bộ dữ liệu hay chỉ một bộ trường tối thiểu?
-- Bên nhận phải phản ứng trong bao lâu; một chút trễ có được không?
-- Nếu bên phát thay đổi hợp đồng, ai chịu ảnh hưởng?
-- Nếu hai bên dùng từ “confirmed” khác nghĩa, có cần lớp chuyển đổi ngôn ngữ (anti-corruption layer) không?
+- Which context **asserts the truth** and which **consumes the truth**?
+- Does the receiver need all data or just a minimal field set?
+- How quickly must the receiver react; is slight delay acceptable?
+- If the producer changes its contract, who is impacted?
+- If both sides use "confirmed" with different meanings, is an anti-corruption layer needed to translate terminology?
 
-Những câu trả lời này có giá trị hơn việc vẽ mũi tên tùy ý giữa các service.
+Answering these questions is far more valuable than drawing arbitrary arrows between services.
 
-## 8. Diễn giải sang thiết kế mà không nhầm khái niệm
+## 8. Translating to Design Without Confusing Concepts
 
-### 8.1. Domain event khác integration event
+### 8.1. Domain Events Differ from Integration Events
 
-**Domain event** ghi nhận sự thật trong một mô hình miền. Nó có thể là đối tượng nội bộ giúp xử lý hành vi và cập nhật trạng thái. **Integration event** là thông điệp/hợp đồng được công bố để context khác nhận biết một sự thay đổi có ý nghĩa.
+A **domain event** records a fact within a domain model. It may remain an internal object driving behavior and state updates. An **integration event** is a published message/contract allowing other contexts to learn about a meaningful change.
 
-Không phải mọi domain event đều phải phát lên message broker. Khi công bố ra ngoài, cần chọn dữ liệu và ý nghĩa ổn định. Ví dụ:
+Not every domain event belongs on a message broker. When publishing externally, select stable fields and meanings. Example:
 
 ~~~text
-Tên: PaymentCaptured
-Ý nghĩa: Payment context xác nhận đã thu thành công số tiền của một giao dịch.
-Trường gợi ý:
-  eventId        : định danh duy nhất của sự kiện
-  paymentId      : định danh khoản thanh toán
-  orderId        : tham chiếu đơn hàng
-  amount         : số tiền được thu
-  currency       : loại tiền
-  occurredAt     : thời điểm sự kiện nghiệp vụ xảy ra
-  schemaVersion  : phiên bản hợp đồng
+Name: PaymentCaptured
+Meaning: The Payment context confirms it successfully captured funds for a transaction.
+Suggested fields:
+  eventId        : unique identifier of the event
+  paymentId      : payment transaction identifier
+  orderId        : order reference
+  amount         : captured amount
+  currency       : currency code
+  occurredAt     : timestamp when the business event occurred
+  schemaVersion  : contract version
 ~~~
 
-Bộ trường trên là minh họa, chưa phải thiết kế áp dụng ngay. Cần làm rõ quyền truy cập dữ liệu, định danh, khả năng tái phát sự kiện, múi giờ và tính chính xác của số tiền. Hạn chế dữ liệu cá nhân hoặc bí mật thanh toán trong message phát rộng.
+This field list is illustrative, not a ready-to-ship design. Clarify data access permissions, identifiers, replayability, time zones, and monetary precision. Avoid broadcasting personal data or sensitive payment secrets in widely consumed messages.
 
-### 8.2. Event Storming không bắt buộc event sourcing
+### 8.2. Event Storming Does Not Mandate Event Sourcing
 
-| Khái niệm | Đích sử dụng |
+| Concept | Intended purpose |
 | --- | --- |
-| **Event Storming** | Kỹ thuật cộng tác để khám phá và mô hình hóa hành vi nghiệp vụ |
-| **Event-driven architecture** | Kiến trúc cho phép thành phần phản ứng với thông báo về sự kiện |
-| **Event sourcing** | Cách lưu trạng thái bằng lịch sử sự kiện làm nguồn dữ liệu gốc |
-| **CQRS** | Phân tách mô hình lệnh/thay đổi với mô hình đọc khi có lý do phù hợp |
+| **Event Storming** | Collaborative technique to discover and model business behavior |
+| **Event-driven architecture** | Architecture allowing components to react to event notifications |
+| **Event sourcing** | Persisting state as an append-only event log as the primary data source |
+| **CQRS** | Separating command/write models from read models where justified |
 
-Có thể làm Event Storming rồi xây một hệ thống CRUD dùng transaction thông thường. Ngược lại, việc chọn event sourcing đòi hỏi cân nhắc projection, thay đổi schema, replay, xóa dữ liệu, audit và vận hành riêng; workshop không tự trả lời các vấn đề đó.
+You can run Event Storming and then build a CRUD system using standard transactions. Conversely, choosing event sourcing introduces dedicated considerations for projections, schema evolution, replay, data deletion, auditing, and operations; the workshop alone does not settle those trade-offs.
 
-### 8.3. Những rủi ro cần thiết kế khi phản ứng bất đồng bộ
+### 8.3. Risks to Design For When Reacting Asynchronously
 
-Nếu quyết định dùng message/event để nối các context, bản đồ workshop cho biết **khi nào cần phản ứng**; kiến trúc phải giải quyết thêm:
+If you choose messages/events to connect contexts, the workshop map tells you **when to react**; your architecture must additionally solve:
 
-- **Phát hành đáng tin:** tránh trường hợp transaction lưu trạng thái thành công nhưng không phát được event; cân nhắc transactional outbox hoặc cơ chế tương đương.
-- **Giao lặp:** nhiều broker đảm bảo at-least-once; consumer cần xử lý idempotent bằng event ID hoặc khóa nghiệp vụ, không giả định chỉ nhận đúng một lần.
-- **Thứ tự:** xác định thứ tự cần giữ theo payment/order, thay vì giả định tất cả message toàn hệ thống có thứ tự.
-- **Thử lại và lỗi kéo dài:** backoff, giới hạn retry, lưu lỗi để điều tra và cách khôi phục tác vụ.
-- **Dữ liệu cuối cùng nhất quán:** UI có thể hiển thị trạng thái “đang xử lý” trong thời gian chờ; cần làm rõ mức trễ chấp nhận được.
-- **Theo dõi:** correlation ID, tracing, log có ngữ cảnh nghiệp vụ, metric về độ trễ và tỷ lệ xử lý lỗi.
-- **Tiến hóa hợp đồng:** schema versioning, khả năng tương thích và lộ trình thay đổi consumer.
-- **Bảo mật:** chỉ phát dữ liệu cần thiết, phân quyền người đọc/ghi và chính sách lưu giữ phù hợp.
+- **Reliable publishing:** avoid committing state in a transaction while failing to publish the event; consider transactional outbox or equivalent.
+- **Duplicate delivery:** many brokers provide at-least-once delivery; consumers must be idempotent via event IDs or business keys, never assuming exactly-once delivery.
+- **Ordering:** define ordering requirements per payment/order key rather than assuming global ordering across the whole system.
+- **Retries and persistent failures:** backoff, retry caps, dead-letter storage for investigation, and task recovery procedures.
+- **Eventual consistency:** UIs may display "processing" states while awaiting updates; agree on acceptable latency.
+- **Observability:** correlation IDs, distributed tracing, business-context logs, and latency/error-rate metrics.
+- **Contract evolution:** schema versioning, compatibility guarantees, and consumer migration paths.
+- **Security:** publish only necessary data, enforce read/write authorization, and set appropriate retention policies.
 
-Các điểm này là vấn đề thiết kế **sau khi** làm rõ ý nghĩa nghiệp vụ, không cần đưa mọi chi tiết hạ tầng lên bảng Big Picture.
+These are design concerns **after** business meaning is clear, not details to clutter the Big Picture wall with.
 
-### 8.4. Quy trình kéo dài: điều phối hay phản ứng phân tán?
+### 8.4. Long-Running Processes: Orchestration or Choreography?
 
-Thanh toán, giữ kho, chuẩn bị và giao hàng có thể trải qua nhiều context và không nằm trong một transaction ACID toàn hệ thống. Event Storming giúp thấy các bước, hành động bù và điểm dừng. Khi triển khai, có thể cân nhắc:
+Payment, reservation, preparation, and delivery can span multiple contexts outside a single system-wide ACID transaction. Event Storming reveals steps, compensating actions, and stop conditions. For implementation, consider:
 
-- **Choreography:** mỗi context phản ứng với sự kiện quan trọng, phù hợp luồng đơn giản và quan hệ rõ; quá nhiều phản ứng ngầm dễ khó theo dõi.
-- **Orchestration / process manager:** một thành phần theo dõi tiến trình và phát command tương ứng, phù hợp workflow dài với trạng thái và timeout phức tạp; cần tránh biến nó thành nơi chứa mọi quy tắc nghiệp vụ.
-- **Saga / hành động bù:** với các bước phân tán, có thể cần hoàn tiền hoặc giải phóng tồn kho khi bước sau thất bại. Hành động bù là nghiệp vụ mới, không phải “rollback database” trên các service.
+- **Choreography:** each context reacts to significant events; fits simple flows with clear relationships; too many implicit reactions become hard to trace.
+- **Orchestration / process manager:** a component tracks progress and issues corresponding commands; fits long workflows with complex states and timeouts; avoid turning it into a monolith holding all business rules.
+- **Saga / compensating actions:** for distributed steps, refunds or reservation releases may be needed when a later step fails. A compensating action is a new business action, not a "database rollback" across services.
 
-Lựa chọn phụ thuộc mức độ phức tạp, trách nhiệm, độ quan sát và khả năng kiểm soát lỗi.
+The choice depends on complexity, ownership, observability, and error-control requirements.
 
-## 9. Kỹ thuật hỏi để khám phá sâu
+## 9. Questioning Techniques for Deep Discovery
 
-Facilitator cần tạo không gian cho những người hiểu nghiệp vụ giải thích, đặc biệt khi cùng một câu được hiểu theo nhiều cách. Một bộ câu hỏi hữu ích:
+Facilitators must create room for domain practitioners to explain, especially when the same phrase is interpreted multiple ways. A helpful question set:
 
-**Hỏi về thời gian và nguyên nhân**
+**Questions about time and causality**
 
-- Điều gì phải xảy ra trước để sự kiện này hợp lệ?
-- Sự kiện này là tức thời, có thể trễ hay cần xác nhận thủ công?
-- Trường hợp nào khiến nó không bao giờ xảy ra?
-- Nếu hai sự kiện xảy ra gần đồng thời, cái nào được ưu tiên?
+- What must happen beforehand for this event to be valid?
+- Is this event immediate, potentially delayed, or subject to manual confirmation?
+- Under what circumstances does it never occur?
+- If two events arrive nearly simultaneously, which takes precedence?
 
-**Hỏi về quyết định và trách nhiệm**
+**Questions about decisions and accountability**
 
-- Ai có quyền chấp nhận hoặc từ chối hành động?
-- Quy tắc nào đang được áp dụng? Có ngoại lệ được phê duyệt không?
-- Khi xử lý lỗi, ai được thông báo và ai có quyền sửa?
-- Bộ phận nào chịu trách nhiệm về tính đúng đắn của thông tin?
+- Who has authority to accept or reject this action?
+- Which rules apply? Are approved exceptions possible?
+- When errors occur, who is notified and who is authorized to fix them?
+- Which department owns the accuracy of this information?
 
-**Hỏi về ngôn ngữ**
+**Questions about language**
 
-- “Đã xác nhận” là xác nhận điều gì và bởi ai?
-- Từ này có nghĩa giống nhau tại kho, thanh toán và chăm sóc khách hàng không?
-- Có hai thuật ngữ khác nhau đang mô tả cùng một sự kiện không?
-- Có một thuật ngữ chung đang che giấu hai hành vi khác nhau không?
+- What is being "confirmed", and by whom?
+- Does this word mean the same thing in warehouse, payments, and customer support?
+- Are two different terms describing the exact same event?
+- Is a single generic term masking two distinct behaviors?
 
-**Hỏi về sự thật đối lập**
+**Questions about counter-examples**
 
-- Tuần trước có tình huống nào đi ngược quy trình chuẩn?
-- Nếu hệ thống thanh toán trả kết quả khác với sao kê, nhóm vận hành làm gì?
-- Khi không biết kết quả, người dùng được phép thử lại hay phải chờ?
+- Did any case last week deviate from the standard process?
+- If the payment gateway reports something different from the settlement statement, what does operations do?
+- When the outcome is unknown, is the user allowed to retry or must they wait?
 
-Nên dùng các ví dụ cụ thể có thời điểm và tác nhân, thay vì thảo luận hoàn toàn trừu tượng.
+Use concrete examples with timestamps and actors instead of keeping discussions purely abstract.
 
-## 10. Kế hoạch workshop mẫu 120 phút
+## 10. Sample 120-Minute Workshop Plan
 
-Một lịch tham khảo cho buổi khám phá luồng đặt hàng:
+A reference schedule for discovering an order placement flow:
 
-| Thời lượng | Hoạt động | Kết quả mong đợi |
+| Duration | Activity | Expected output |
 | --- | --- | --- |
-| 0–10 phút | Nêu mục tiêu, phạm vi, quy ước thẻ | Hiểu chung câu hỏi dẫn đường |
-| 10–25 phút | Mọi người viết domain event độc lập | Bộ sự kiện ban đầu đa góc nhìn |
-| 25–45 phút | Ghép timeline và các nhánh | Dòng hành vi được kể thành chuyện |
-| 45–60 phút | Phát hiện hotspot và bất đồng thuật ngữ | Danh sách vấn đề cần đào sâu |
-| 60–75 phút | Bổ sung actor, command, policy | Quan hệ nguyên nhân và quyết định |
-| 75–95 phút | Tìm bất biến, hệ thống ngoài, read model | Điểm trách nhiệm và dữ liệu đầu vào |
-| 95–110 phút | Nhóm candidate bounded context | Các đường ranh giới giả thuyết |
-| 110–120 phút | Chốt câu hỏi mở và người phụ trách | Bản đồ được lưu cùng hành động tiếp theo |
+| 0–10 min | State goal, scope, sticky-note conventions | Shared understanding of the guiding question |
+| 10–25 min | Individual silent domain event writing | Initial multi-perspective set of events |
+| 25–45 min | Assemble timeline and branches | Behavior flow told as a cohesive story |
+| 45–60 min | Surface hotspots and term disagreements | List of issues needing deeper exploration |
+| 60–75 min | Add actors, commands, policies | Causal relationships and decision points |
+| 75–95 min | Identify invariants, external systems, read models | Accountability points and input views |
+| 95–110 min | Cluster candidate bounded contexts | Hypothetical boundary lines |
+| 110–120 min | Finalize open questions and owners | Saved map with concrete next actions |
 
-Quy trình phức tạp có thể cần nửa ngày hoặc nhiều buổi. Tốt hơn là chia thành Big Picture rồi các buổi Process Modeling theo hotspot, tránh cố làm chi tiết toàn hệ thống trong một lần.
+Complex processes may need half a day or multiple sessions. It is better to split into a Big Picture session followed by targeted Process Modeling sessions around hotspots rather than forcing every detail into one session.
 
-### Vai trò của facilitator trong suốt buổi
+### Facilitator Role Throughout the Session
 
-- Cho chuyên gia nghiệp vụ lên tiếng trước khi kỹ sư đề xuất giải pháp.
-- Mời những người ít phát biểu xác nhận luồng và ngoại lệ; tránh để một bộ phận định nghĩa toàn bộ nghiệp vụ.
-- Khi nhóm tranh luận không có dữ liệu, ghi hotspot và người xác nhận.
-- Khi xuất hiện tên bảng, tên endpoint hoặc broker, hỏi hành vi nghiệp vụ mà kỹ thuật đó đang phục vụ.
-- Ghi rõ các nhánh “hiện tại đang vận hành” và “mong muốn sau cải tiến”, không vô tình trộn chúng.
-- Giữ bản đồ thay đổi linh hoạt; thẻ có thể đổi vị trí và tên khi nhóm học được điều mới.
+- Let domain experts speak before engineers propose solutions.
+- Invite quieter participants to validate flows and exceptions; prevent one group from defining the entire business.
+- When the team debates without data, log a hotspot and assign an owner.
+- Whenever a table name, endpoint, or broker comes up, ask what business behavior that mechanism serves.
+- Explicitly mark "current as-is" branches separately from "desired future improvements" so they are not accidentally mixed.
+- Keep the board fluid; notes can be moved and renamed as the group learns.
 
-## 11. Đầu ra sử dụng được sau workshop
+## 11. Actionable Outputs After the Workshop
 
-Bản đồ note là phương tiện học cùng nhau. Để chuyển hiểu biết thành công việc kiến trúc, nên ghi lại các sản phẩm cụ thể sau:
+A sticky-note map is a shared learning medium. To turn understanding into architecture work, capture these concrete artifacts:
 
-### 11.1. Bảng thuật ngữ nghiệp vụ
+### 11.1. Business Glossary
 
-| Thuật ngữ | Định nghĩa làm việc | Context | Câu hỏi còn mở |
+| Term | Working definition | Context | Open questions |
 | --- | --- | --- | --- |
-| Đơn đã đặt | Yêu cầu mua đã được hệ thống chấp nhận để tiếp tục xử lý | Ordering | Có giữ giá tại thời điểm này không? |
-| Thanh toán thành công | Cổng thanh toán xác nhận đã thu khoản tiền | Payments | Có cần chờ đối soát cuối ngày không? |
-| Hàng đã được giữ | Số lượng dành cho đơn trong một thời hạn | Inventory | Thời hạn có thể gia hạn không? |
+| OrderPlaced | Purchase request accepted by the system for further processing | Ordering | Is price locked at this exact moment? |
+| PaymentSucceeded | Gateway confirms funds have been captured | Payments | Must we wait for end-of-day settlement? |
+| InventoryReserved | Quantity set aside for an order for a time window | Inventory | Can the reservation window be extended? |
 
-Nếu chưa thống nhất định nghĩa, đánh dấu là **giả thuyết** và nêu người cần xác nhận; không âm thầm coi thuật ngữ là chuẩn.
+Where definitions remain unconfirmed, mark them as **hypotheses** with the person responsible for confirming; never silently treat unverified terms as standard.
 
-### 11.2. Bảng candidate bounded context và quan hệ
+### 11.2. Candidate Bounded Contexts and Relationships Table
 
-Với mỗi vùng, ghi: mục tiêu nghiệp vụ, ngôn ngữ, lệnh do vùng sở hữu, sự kiện do vùng công bố, dữ liệu do vùng làm nguồn sự thật, phụ thuộc vào vùng khác và câu hỏi về nhất quán. Vẽ context map khi các quan hệ đã đủ rõ.
+For each area, document: business purpose, language, owned commands, published events, source-of-truth data, dependencies on other areas, and consistency questions. Draw a context map once relationships are sufficiently clear.
 
-### 11.3. Danh sách hotspot có người phụ trách
+### 11.3. Owned Hotspot Register
 
 ~~~text
-HOTSPOT-01: Thanh toán thành công nhưng giữ hàng thất bại
-Mức ảnh hưởng: có thể thu tiền mà không thể giao hàng
-Chưa rõ: tự hoàn tiền hay đưa vào hàng đợi xử lý thủ công?
-Người xác nhận: đại diện Payments + vận hành
-Bằng chứng cần tìm: quy trình đối soát, chính sách hoàn tiền, số liệu lỗi
-Trạng thái: chờ xác minh
+HOTSPOT-01: Payment succeeded but stock reservation failed
+Impact: funds may be captured without ability to fulfill the order
+Unknown: auto-refund or route to manual handling queue?
+Confirming owner: Payments representative + operations
+Evidence needed: reconciliation flow, refund policy, failure volume data
+Status: pending verification
 ~~~
 
-Không dùng những hotspot chưa giải quyết để suy diễn ra luồng chuẩn.
+Never build standard flows on top of unresolved hotspots.
 
-### 11.4. Giả thuyết và quyết định kiến trúc
+### 11.4. Architectural Hypotheses and Decisions
 
-Ví dụ một giả thuyết:
+Example hypothesis:
 
-> “Ordering và Inventory có thể tách module vì mỗi bên có quy tắc và nguồn sự thật riêng. Trước mắt thử mô hình modular monolith để giữ khả năng thay đổi nhanh; việc tách process chỉ xem xét khi có nhu cầu độc lập triển khai hoặc mở rộng đã được chứng minh.”
+> "Ordering and Inventory can be separated into distinct modules because each has its own rules and source of truth. Initially try a modular monolith to preserve fast iteration; consider process separation only when independent deployment or scaling needs are proven."
 
-Viết lại theo bối cảnh thực tế, ghi lý do và tiêu chí đánh giá. Với quyết định đã chốt, dùng ADR ngắn: **bối cảnh → lựa chọn → lý do → hệ quả → điều kiện xem lại**. Event Storming cung cấp dữ liệu đầu vào cho ADR, không thay thế đánh giá kỹ thuật.
+Tailor to actual context, recording rationale and evaluation criteria. For finalized decisions, write a short ADR: **context → choice → rationale → consequences → revisit triggers**. Event Storming supplies inputs to ADRs rather than replacing engineering judgment.
 
-## 12. Các lỗi thường gặp và cách xử lý
+## 12. Common Mistakes and How to Handle Them
 
-| Dấu hiệu | Hệ quả | Cách chỉnh trong workshop |
+| Symptom | Consequence | Workshop correction |
 | --- | --- | --- |
-| Bắt đầu bằng tên microservice, bảng hoặc API | Khóa trước ranh giới kỹ thuật | Quay về điều đã xảy ra, ai quyết định, lý do nghiệp vụ |
-| Viết event ở dạng mệnh lệnh, ví dụ “Gửi email” | Nhầm command với sự thật | Hỏi “Email đã được gửi chưa?” và xác định ai yêu cầu gửi |
-| Chỉ mô tả happy path | Không thấy hành vi thật khi lỗi | Hỏi timeout, hủy, thử lại, trùng callback, thao tác thủ công |
-| Coi một thẻ là một message/topic phải triển khai | Tạo độ phức tạp dư thừa | Phân biệt thẻ khám phá với hợp đồng tích hợp |
-| Gộp các thuật ngữ giống chữ nhưng khác nghĩa | Ranh giới trách nhiệm mơ hồ | Đặt định nghĩa và context cạnh mỗi thuật ngữ |
-| Một người độc thoại cả buổi | Bản đồ thiên lệch | Dành thời gian viết độc lập, hỏi lần lượt từng vai trò |
-| Bất đồng kéo dài và không tiến triển | Mất thời gian, vẫn thiếu bằng chứng | Gắn hotspot, giao người xác nhận, tiếp tục khám phá |
-| Chia mỗi danh từ thành một service | Service quá nhỏ, giao tiếp chằng chịt | Nhóm theo hành vi, quy tắc, tính nhất quán và team ownership |
-| Dùng sự kiện kỹ thuật như “RowUpdated” làm ngôn ngữ chính | Che giấu ý nghĩa nghiệp vụ | Đổi sang sự kiện mà người nghiệp vụ có thể xác nhận |
-| Không ghi lại bản đồ và quyết định | Workshop không đi vào triển khai | Lưu bản đồ, glossary, action owner, ADR và câu hỏi mở |
+| Starting with microservice, table, or API names | Prematurely locks technical boundaries | Return to what happened, who decides, and business rationale |
+| Writing events in imperative form, e.g., "Send email" | Confuses commands with facts | Ask "Has the email been sent?" and identify who requested it |
+| Describing only the happy path | Misses real failure behavior | Ask about timeouts, cancellations, retries, duplicate callbacks, manual steps |
+| Treating every note as a message/topic to build | Creates unnecessary complexity | Separate discovery notes from integration contracts |
+| Merging identically spelled terms with different meanings | Blurs responsibility boundaries | Place definitions and contexts alongside each term |
+| One person monologuing the whole session | Biased map | Reserve silent individual writing time; poll each role in turn |
+| Prolonged stalemates without progress | Wastes time without evidence | Tag a hotspot, assign an owner, move forward |
+| Turning every noun into a service | Tiny services with tangled communication | Group by behavior, rules, consistency, and team ownership |
+| Using technical events like "RowUpdated" as primary language | Obscures business meaning | Rephrase into events domain practitioners can verify |
+| Failing to record the map and decisions | Workshop fails to inform implementation | Archive map, glossary, action owners, ADRs, and open questions |
 
-## 13. Bài tập thực hành
+## 13. Practice Exercise
 
-**Bối cảnh:** một nền tảng đặt lịch khám cho phép bệnh nhân chọn khung giờ; một khung có thể giữ trong 10 phút; bệnh nhân có thể hủy; phòng khám có thể đổi lịch; tin nhắn xác nhận được gửi sau khi lịch được chấp nhận.
+**Context:** a clinic booking platform allows patients to select a time slot; a slot can be held for 10 minutes; patients can cancel; clinics can reschedule; a confirmation message is sent once the appointment is accepted.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Viết ít nhất tám domain event theo ngôn ngữ nghiệp vụ, gồm cả nhánh thất bại.
-2. Đặt các sự kiện vào timeline, tách nhánh đặt thành công, hết hạn giữ chỗ và phòng khám đổi lịch.
-3. Chọn ba event và hỏi command/actor/policy nào dẫn đến hoặc phản ứng sau chúng.
-4. Đánh dấu ít nhất năm hotspot, đặc biệt trường hợp hai bệnh nhân giữ cùng một chỗ, thông báo đến trễ và yêu cầu hủy sát giờ.
-5. Đề xuất bounded context ứng viên, giải thích ranh giới bằng quy tắc và trách nhiệm.
-6. Xác định một bất biến bắt buộc được bảo vệ tức thì; một kết quả có thể cập nhật bất đồng bộ.
-7. Viết một ADR giả định ngắn cho lựa chọn modular monolith hoặc microservices; nêu điều kiện có thể làm đổi quyết định.
+1. Write at least eight domain events in business language, including failure branches.
+2. Place events on a timeline, separating branches for successful booking, hold expiration, and clinic rescheduling.
+3. Pick three events and identify which command/actor/policy leads to or reacts after them.
+4. Flag at least five hotspots, especially two patients holding the same slot, delayed notifications, and last-minute cancellation requests.
+5. Propose candidate bounded contexts, justifying boundaries via rules and responsibilities.
+6. Identify one invariant that must be protected immediately and one outcome that can update asynchronously.
+7. Write a short hypothetical ADR choosing either a modular monolith or microservices; state conditions that would reverse the decision.
 
-**Gợi ý event hợp lệ:** “Khung giờ đã được giữ”, “Lượt giữ chỗ đã hết hạn”, “Lịch hẹn đã được xác nhận”, “Yêu cầu đặt lịch đã bị từ chối”, “Lịch hẹn đã được hủy”, “Phòng khám đã đổi giờ hẹn”, “Thông báo xác nhận đã được gửi”. Hãy tự bổ sung hành vi gắn với chính sách của bài toán thay vì mặc định những tên này là toàn bộ quy trình.
+**Valid event hints:** "SlotHeld", "SlotHoldExpired", "AppointmentConfirmed", "BookingRequestRejected", "AppointmentCancelled", "ClinicRescheduledAppointment", "ConfirmationNotificationSent". Add behaviors tied to the problem's policies rather than treating these names as the complete workflow.
 
-Một hướng trả lời cho bất biến: tại một thời điểm, cùng một bác sĩ và khung giờ không được có hai lịch hẹn **đã xác nhận** xung đột. Phần thông báo SMS có thể diễn ra sau khi lịch được xác nhận; phải có trạng thái/thao tác xử lý khi gửi thất bại, nhưng không cần đưa việc gửi SMS vào cùng transaction xác nhận lịch.
+One angle on the invariant: at any point in time, for the same doctor and time slot, there must never be two conflicting **confirmed** appointments. SMS notification can occur after confirmation; failed deliveries need status tracking and retry handling, without putting SMS sending inside the appointment confirmation transaction.
 
-## 14. Checklist ứng dụng vào một dự án thực
+## 14. Checklist for Applying to a Real Project
 
-Trước buổi workshop:
+Before the workshop:
 
-- [ ] Có câu hỏi dẫn đường, phạm vi rõ và người hiểu nghiệp vụ thực tế.
-- [ ] Có bảng trắng/canvas, chú giải ký hiệu và người ghi chép.
-- [ ] Có sự thống nhất rằng sự kiện là điều đã xảy ra, thiết kế hạ tầng để sau.
+- [ ] Guiding question, clear scope, and practitioners who understand real operations are lined up.
+- [ ] Whiteboard/canvas, symbol legend, and scribe are prepared.
+- [ ] Agreement that events represent things that happened and infrastructure design waits until later.
 
-Trong workshop:
+During the workshop:
 
-- [ ] Có cả nhánh bình thường và nhánh lỗi, trễ, timeout, hủy.
-- [ ] Với sự kiện quan trọng, xác định được tác nhân, command/policy và quy tắc quyết định.
-- [ ] Hotspot không được che giấu và thuật ngữ tranh cãi được ghi lại.
-- [ ] Ranh giới ứng viên dựa trên hành vi và trách nhiệm, không dựa riêng vào bảng dữ liệu.
-- [ ] Người làm nghiệp vụ đã xác nhận phần mà họ thực sự hiểu và chỉ rõ phần chưa chắc.
+- [ ] Both normal flows and failure, delay, timeout, and cancellation branches are captured.
+- [ ] For key events, actors, commands/policies, and decision rules are identified.
+- [ ] Hotspots are surfaced rather than hidden, and contested terms are logged.
+- [ ] Candidate boundaries are based on behavior and responsibility, not database tables alone.
+- [ ] Business practitioners have confirmed what they truly know and flagged uncertainties.
 
-Sau workshop:
+After the workshop:
 
-- [ ] Lưu bản đồ, glossary, danh sách câu hỏi kèm người phụ trách.
-- [ ] Chọn một hoặc hai luồng quan trọng để mô hình chi tiết hơn.
-- [ ] Tách giả thuyết về bounded context khỏi quyết định tách service.
-- [ ] Đánh giá nhất quán, độ trễ, khả năng vận hành và tích hợp khi đi vào thiết kế.
-- [ ] Chỉ chốt ADR khi có căn cứ đủ và đã nêu hệ quả đánh đổi.
+- [ ] Map, glossary, and owned question list are saved.
+- [ ] One or two critical flows are selected for deeper modeling.
+- [ ] Bounded context hypotheses are kept distinct from service extraction decisions.
+- [ ] Consistency, latency, operability, and integration are evaluated as design progresses.
+- [ ] ADRs are finalized only when backed by sufficient evidence and documented trade-offs.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-Event Storming đặt **hành vi, thời gian và quyết định nghiệp vụ** lên trung tâm cuộc thảo luận. Bắt đầu bằng sự kiện đã xảy ra giúp phát hiện các câu chuyện mà danh sách yêu cầu chức năng hoặc sơ đồ bảng dữ liệu thường bỏ sót. Khi đã nhận biết được command, actor, policy, ngoại lệ và ranh giới ngôn ngữ, nhóm có chất liệu tốt để phân rã miền nghiệp vụ và lựa chọn kiến trúc.
+Event Storming places **behavior, time, and business decisions** at the center of the conversation. Starting with events that have already happened uncovers stories that functional requirement lists or database ERDs routinely miss. Once commands, actors, policies, exceptions, and language boundaries are clear, the team has solid material to decompose the business domain and choose an architecture.
 
-Giá trị lớn nhất của buổi workshop là những người liên quan cùng hiểu quy trình thực tế và những điều chưa biết. Mô hình sự kiện là công cụ để học và giao tiếp; lựa chọn giữa monolith, modular monolith và microservices là bước thiết kế tiếp theo dựa trên nhu cầu thực tế của hệ thống.
+The greatest value of the workshop is aligning stakeholders on how the process actually works and what remains unknown. The event model is a tool for learning and communication; choosing among a monolith, modular monolith, and microservices is the next design step grounded in actual system needs.

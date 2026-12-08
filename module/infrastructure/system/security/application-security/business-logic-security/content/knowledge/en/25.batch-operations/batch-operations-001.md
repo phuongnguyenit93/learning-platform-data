@@ -1,10 +1,10 @@
-# Batch command authorization — Phân quyền lệnh xử lý hàng loạt
+# Batch command authorization
 
-## 1. Một request chứa nhiều ID không tạo ra quyền mới
+## 1. A request containing multiple IDs does not create new permissions
 
-Trong chương **Batch Operations** của Business Logic Security, batch command authorization là việc xác định người gọi có được thực hiện một lệnh hàng loạt hay không, rồi kiểm tra quyền của lệnh đó trên từng đối tượng và trên toàn tập đối tượng liên quan.
+In the **Batch Operations** chapter of Business Logic Security, batch command authorization is determining whether a caller is permitted to execute a batch command, and then verifying permissions for that command on each individual object and across the entire set of involved objects.
 
-Ví dụ, API cho phép người quản lý phê duyệt nhiều đơn mua hàng trong một lần gọi:
+For example, an API allows a manager to approve multiple purchase orders in a single call:
 
 ```http
 POST /order-approval-batches
@@ -19,62 +19,62 @@ Content-Type: application/json
 }
 ```
 
-Người gọi có quyền duyệt O-101 và O-102 nhưng O-999 thuộc đơn vị khác. Endpoint không được suy luận rằng quyền của hai đơn đầu áp dụng cho cả danh sách. Một tài khoản được sử dụng chức năng batch cũng không mặc nhiên được duyệt mọi đơn trong tenant.
+The caller is authorized to approve O-101 and O-102, but O-999 belongs to a different unit. The endpoint must not infer that permissions for the first two orders apply to the entire list. An account permitted to use the batch feature is also not implicitly permitted to approve every order in the tenant.
 
-Chủ đề này trực tiếp bảo vệ các quy tắc nghiệp vụ khỏi bỏ qua phê duyệt, sửa giá, vượt quyền đối tượng và gửi lệnh trùng. Mục tiêu là giữ nguyên yêu cầu an ninh của từng lệnh đơn, đồng thời bổ sung những điều kiện chỉ xuất hiện khi nhiều lệnh được gộp lại.
+This topic directly protects business rules from approval bypasses, price tampering, object privilege escalation, and duplicate command submissions. The goal is to preserve the security requirements of each individual command while adding conditions that only emerge when multiple commands are combined.
 
-Theo [OWASP API1:2023 — Broken Object Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/), thao tác sử dụng ID từ client cần kiểm tra người gọi có quyền thực hiện hành động trên bản ghi tương ứng. Với batch, nguyên tắc này phải được áp dụng cho toàn bộ các đối tượng được yêu cầu, kể cả ID nằm sâu trong body.
+According to [OWASP API1:2023 — Broken Object Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/), operations using an ID from the client need to verify that the caller has permission to perform the action on the corresponding record. With batch operations, this principle must be applied to all requested objects, including IDs nested deep in the body.
 
-## 2. Ba tầng quyết định quyền
+## 2. Three layers of authorization decisions
 
-### 2.1. Quyền gọi chức năng batch
+### 2.1. Permission to invoke the batch feature
 
-Đây là câu hỏi: actor có được dùng lệnh `BATCH_APPROVE_ORDER` không?
+This is the question: is the actor allowed to use the `BATCH_APPROVE_ORDER` command?
 
-Ứng dụng có thể cho một nhân viên duyệt từng đơn nhưng chỉ cho trưởng nhóm dùng batch. Sự khác biệt này là lựa chọn nghiệp vụ hợp lệ, miễn được định nghĩa rõ. Kiểm tra ở tầng chức năng phải được thực hiện trên server, không phụ thuộc việc giao diện có hiện nút “Duyệt nhiều đơn” hay không.
+An application may allow an employee to approve orders individually while only allowing team leads to use batch operations. This distinction is a valid business choice, provided it is clearly defined. Checks at the feature layer must be enforced on the server, regardless of whether the UI shows an "Approve multiple orders" button.
 
-Nguyên tắc từ chối mặc định và kiểm tra quyền tại mỗi yêu cầu được trình bày trong [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html). Trong thiết kế của bài, quyền batch là một điều kiện đầu vào, chưa phải toàn bộ quyết định cấp quyền.
+The deny-by-default principle and per-request authorization checks are presented in the [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html). In this lesson's design, batch capability permission is an entry condition, not the entirety of the authorization decision.
 
-### 2.2. Quyền trên từng đối tượng và thao tác
+### 2.2. Permission on each object and operation
 
-Với mỗi item, cần xác định ít nhất:
+For each item, at minimum the following must be determined:
 
-| Thành phần | Nguồn có thẩm quyền | Câu hỏi cần trả lời |
+| Component | Authoritative source | Question to answer |
 | --- | --- | --- |
-| Actor | Session/token đã được xác minh và trạng thái tài khoản hiện hành | Ai thực sự yêu cầu lệnh? |
-| Tenant | Ngữ cảnh tenant đã được xác thực và membership | Actor đang hành động trong phạm vi nào? |
-| Đối tượng | Database, truy vấn có phạm vi tenant | Đơn nào sẽ bị tác động? |
-| Action | Hợp đồng endpoint hoặc danh sách lệnh được cho phép | Đây là duyệt, gửi duyệt, hủy hay sửa? |
-| Thuộc tính nghiệp vụ | Dữ liệu hiện hành của đơn và policy | Trạng thái, giá trị, đơn vị, người tạo có thỏa điều kiện không? |
-| Quan hệ cấp quyền | Phân công và ủy quyền có hiệu lực | Actor có được thực hiện action trên đơn này không? |
+| Actor | Verified session/token and current account state | Who is actually requesting the command? |
+| Tenant | Authenticated tenant context and membership | Within which scope is the actor acting? |
+| Object | Database, tenant-scoped query | Which order will be affected? |
+| Action | Endpoint contract or list of allowed commands | Is this approve, submit for approval, cancel, or edit? |
+| Business attributes | Current order data and policy | Do the state, amount, unit, and creator satisfy the conditions? |
+| Authorization relationship | Active assignments and delegations | Is the actor permitted to perform the action on this order? |
 
-Trong ví dụ, `APPROVE` cần đơn ở PENDING_APPROVAL, actor được phân công, actor khác người tạo và giá trị đơn nằm trong phạm vi phê duyệt. Một quyền `READ_ORDER` không thay thế quyền này.
+In the example, `APPROVE` requires the order to be in PENDING_APPROVAL, the actor to be assigned, the actor to be different from the creator, and the order value to be within the approval limit. A `READ_ORDER` permission does not substitute for this permission.
 
-### 2.3. Điều kiện trên toàn batch
+### 2.3. Conditions across the entire batch
 
-Có những quy tắc không thể kiểm tra bằng cách xét từng item riêng lẻ:
+There are rules that cannot be checked by examining each item in isolation:
 
-- Tổng giá trị phê duyệt trong một batch không vượt hạn mức được giao.
-- Một batch chỉ thuộc một tenant và một loại lệnh.
-- Không dùng cùng một bằng chứng phê duyệt để đáp ứng hai vị trí bắt buộc độc lập.
-- Các đơn phụ thuộc nhau phải ở trạng thái tương thích.
-- Cùng một đối tượng không được xuất hiện nhiều lần để làm tăng số lượt phê duyệt hoặc gây hoàn tác lặp.
+- The total approval value in a batch does not exceed the assigned limit.
+- A batch belongs to only one tenant and one command type.
+- The same approval evidence cannot be used to satisfy two independent mandatory positions.
+- Dependent orders must be in compatible states.
+- The same object must not appear multiple times to inflate approval counts or cause repeated reversals.
 
-Có thể biểu diễn hợp đồng của một batch nguyên tử như sau:
+The contract of an atomic batch can be expressed as follows:
 
 ```text
-Cho phép batch khi:
-  actor có quyền dùng chức năng batch
-  VÀ mọi item đều được cấp quyền cho đúng action
-  VÀ mọi item đều thỏa điều kiện chuyển trạng thái
-  VÀ toàn tập item thỏa các invariant chung
+Allow batch when:
+  actor has permission to use the batch feature
+  AND every item is authorized for the exact action
+  AND every item satisfies the state transition conditions
+  AND the entire set of items satisfies the shared invariants
 ```
 
-Điều kiện “mọi item” không được thay bằng “tồn tại ít nhất một item hợp lệ”. Nếu có hạn mức tích lũy theo ngày, kiểm tra tổng của request hiện tại cũng chưa đủ; phải cập nhật phần hạn mức đã sử dụng một cách nhất quán với các batch cạnh tranh.
+The "every item" condition must not be replaced by "there exists at least one valid item." If there is a cumulative daily limit, checking the sum of the current request is also insufficient; the consumed quota must be updated consistently against concurrent batches.
 
-## 3. Những cách triển khai dễ bị lạm dụng
+## 3. Implementation patterns prone to abuse
 
-### 3.1. Chỉ kiểm tra phần tử đầu tiên
+### 3.1. Checking only the first element
 
 ```java
 Order first = repository.findById(command.items().get(0).orderId());
@@ -82,102 +82,102 @@ policy.requireApprove(actor, first);
 repository.approveAll(command.orderIds());
 ```
 
-Kẻ tấn công đặt một ID được phép ở đầu rồi trộn ID ngoài phạm vi vào giữa hoặc cuối danh sách. Đổi thứ tự input là một biến thể kiểm thử quan trọng vì một số đoạn mã vô tình lấy tenant hoặc owner từ phần tử đầu làm ngữ cảnh cho tất cả.
+An attacker places an authorized ID at the beginning and mixes out-of-scope IDs into the middle or end of the list. Varying input order is an important test variant because some code accidentally takes the tenant or owner from the first element as the context for all items.
 
-### 3.2. Kiểm tra quyền đọc thay cho quyền ghi
+### 3.2. Checking read permission instead of write permission
 
-Một API tìm được toàn bộ đơn “có thể xem”, sau đó duyệt tất cả. Người xem báo cáo có thể đọc đơn của nhiều bộ phận nhưng chỉ được phê duyệt một phạm vi hẹp. Sử dụng kết quả truy vấn đọc làm tập đối tượng được ghi đã làm mất ý nghĩa action.
+An API finds all orders that are "viewable" and then approves all of them. A report viewer may be able to read orders across multiple departments while only being allowed to approve within a narrow scope. Using the result of a read query as the set of objects to write strips the action of its meaning.
 
-### 3.3. Kiểm tra đúng rồi ghi một tập rộng hơn
+### 3.3. Checking correctly, then writing to a broader set
 
-Luồng kiểm tra dùng `allowedIds`, còn câu lệnh cập nhật lại dùng `request.ids`. Một biến thể khác là worker chạy lại bộ lọc sau vài phút và lấy thêm những đơn chưa từng được kiểm tra. Vấn đề nằm ở việc tập đã được cấp quyền khác tập thực sự bị tác động.
+The check flow uses `allowedIds`, while the update statement uses `request.ids`. Another variant is a worker re-running a filter a few minutes later and picking up additional orders that were never checked. The issue lies in the authorized set differing from the set actually affected.
 
-### 3.4. Cộng gộp quyền giữa các item
+### 3.4. Aggregating permissions across items
 
-Không thể dùng quyền trên O-101 để duyệt O-102, hoặc lấy thuộc tính `manager=true` của một item làm quyết định cho cả batch. Tương tự, hai tài khoản cùng gửi request không tự tạo thành hai người duyệt độc lập nếu chúng đại diện cùng một chủ thể theo quy tắc tách biệt nhiệm vụ.
+Permission on O-101 cannot be used to approve O-102, nor can a `manager=true` attribute on one item serve as the decision for the entire batch. Similarly, two accounts sending requests together do not automatically form two independent approvers if they represent the same principal under separation-of-duties rules.
 
-## 4. Thiết kế hợp đồng request trước khi tối ưu
+## 4. Design the request contract before optimizing
 
-### 4.1. Chỉ nhận dữ liệu cần thiết cho ý định của client
+### 4.1. Accept only data necessary for the client's intent
 
-Với endpoint chuyên phê duyệt, mỗi item thường chỉ cần ID, phiên bản kỳ vọng và dữ liệu nghiệp vụ được phép cung cấp như lý do duyệt. Không lấy các field sau làm giá trị có thẩm quyền:
+For a dedicated approval endpoint, each item typically only needs an ID, expected version, and permitted business data such as an approval reason. Do not treat the following fields as authoritative values:
 
 ```text
 actorId, approvedBy, tenantId, ownerId,
 authorizationPassed, currentStatus, committedPrice
 ```
 
-Tenant chọn trên giao diện vẫn phải được đối chiếu với membership hiện hành. Nếu API cho phép quản trị viên hành động xuyên tenant, cần một policy riêng, giới hạn phạm vi rõ và ghi nhận lý do; không dùng field `crossTenant=true` để bật khả năng đó.
+A tenant selected in the UI must still be verified against current membership. If the API allows administrators to act across tenants, it needs a separate policy, clear scope limits, and a recorded reason; do not use a `crossTenant=true` field to enable that capability.
 
-Nếu batch nhận nhiều loại action, phải kiểm tra từng bộ `(actor, action, resource)` và các tổ hợp action được phép. Thiết kế một endpoint chuyên cho một lệnh thường giúp việc xét quyền và kiểm thử dễ hiểu hơn.
+If a batch accepts multiple action types, each `(actor, action, resource)` tuple and allowed action combinations must be checked. Designing a dedicated endpoint for a single command usually makes authorization evaluation and testing easier to understand.
 
-### 4.2. Xác định quy tắc với ID trùng
+### 4.2. Define rules for duplicate IDs
 
-Trong hợp đồng minh họa, ID trùng bị từ chối ngay ở bước xác thực cấu trúc. Không âm thầm đếm một ID hai lần để tăng số quyết định hoặc tính hạn mức sai.
+In the illustrative contract, duplicate IDs are rejected right at the structural validation step. Do not silently count the same ID twice to inflate decision counts or miscalculate quotas.
 
-Có thể chọn chuẩn hóa thành tập nếu nghiệp vụ cho phép, nhưng phải công bố rõ ảnh hưởng đến thứ tự, kết quả và fingerprint idempotency. Hai item cùng ID nhưng có phiên bản hoặc nội dung khác nhau cần được coi là xung đột, không chọn tùy tiện phần tử đầu hay cuối.
+You may choose to normalize into a set if the business allows it, but the impact on order, results, and idempotency fingerprinting must be clearly documented. Two items with the same ID but different versions or contents should be treated as a conflict rather than arbitrarily picking the first or last element.
 
-### 4.3. Giới hạn đầu vào và đối tượng tham chiếu
+### 4.3. Limit inputs and referenced objects
 
-Đặt giới hạn số item, kích thước body và số đối tượng liên quan cần đọc. Một item có thể tham chiếu nhiều tài nguyên như đơn, kho, tài khoản chi phí và người nhận. Không chỉ kiểm tra `orderId` rồi tin rằng `warehouseId` hoặc `budgetAccountId` khách gửi cũng thuộc đúng phạm vi.
+Set limits on item count, body size, and the number of related objects that need to be read. An item can reference multiple resources such as orders, warehouses, cost accounts, and recipients. Do not check only `orderId` and assume the client-sent `warehouseId` or `budgetAccountId` also belongs to the right scope.
 
-Giới hạn batch giúp kiểm soát chi phí kiểm tra quyền, thời gian giữ lock và lượng dữ liệu kết quả. Rate limit theo số request đơn thuần có thể cho phép một request chứa lượng công việc lớn hơn nhiều request đơn.
+Batch limits help control authorization check costs, lock hold durations, and result payload sizes. Rate limiting purely by request count can allow a single request to carry far more work than many individual requests.
 
-## 5. Chọn rõ nguyên tử hay thành công từng phần
+## 5. Explicitly choose atomic or partial success
 
-### 5.1. Batch nguyên tử
+### 5.1. Atomic batch
 
-Trong mô hình **all-or-nothing**, nếu một item không đủ quyền hoặc không thỏa nghiệp vụ, không item nào được áp dụng. Với ví dụ O-101, O-102, O-999, hai đơn đầu vẫn phải giữ nguyên khi O-999 làm batch thất bại.
+In the **all-or-nothing** model, if one item lacks permission or fails business conditions, no item is applied. With the O-101, O-102, O-999 example, the first two orders must remain unchanged when O-999 causes the batch to fail.
 
-Một transaction database là một phần của cách thực hiện, nhưng chưa bao phủ lời gọi ngoài như gửi email hoặc yêu cầu thanh toán. Nếu đã phát lệnh ngoài trước khi phát hiện item sai quyền, rollback dữ liệu nội bộ không thu hồi lệnh ngoài đó. Có thể ghi outbox trong transaction rồi để consumer thực thi sau commit, kèm cơ chế chống xử lý trùng.
+A database transaction is part of the implementation, but it does not cover external calls such as sending emails or payment requests. If an external command has already been issued before discovering an unauthorized item, rolling back internal data does not revoke that external command. You can write to an outbox inside the transaction and let a consumer execute it after commit, along with deduplication mechanisms.
 
-### 5.2. Batch thành công từng phần
+### 5.2. Partial success batch
 
-Trong mô hình **best-effort**, từng item có thể thành công hoặc bị từ chối độc lập theo hợp đồng. Item không đủ quyền vẫn không được thực thi. Response cần ánh xạ kết quả tới tham chiếu item ổn định, không chỉ trả một dòng “batch thành công”.
+In the **best-effort** model, each item can succeed or be rejected independently according to the contract. Unauthorized items still must not be executed. The response needs to map results to a stable item reference rather than returning a single "batch succeeded" line.
 
-Không tự biến API nguyên tử thành best-effort bằng cách lọc bỏ ID bị cấm rồi xử lý phần còn lại. Client cần biết rõ mô hình nào được áp dụng để quyết định thử lại, đối soát và hiển thị trạng thái.
+Do not silently turn an atomic API into best-effort by filtering out forbidden IDs and processing the rest. The client needs to know clearly which model applies in order to decide on retries, reconciliation, and status display.
 
-### 5.3. Invariant quyết định đơn vị transaction
+### 5.3. Invariants determine the transaction unit
 
-Nếu nhiều item cùng tiêu thụ một hạn mức chung hoặc cùng tạo một kết quả phê duyệt, chúng có thể không độc lập. Chia chúng vào các transaction riêng không tự bảo vệ invariant của cả nhóm.
+If multiple items consume a shared quota together or jointly produce a single approval outcome, they may not be independent. Splitting them into separate transactions does not automatically protect the invariant of the whole group.
 
-Hãy xác định đơn vị nghiệp vụ cần được chấp nhận hoặc từ chối cùng nhau. Nếu chỉ hỗ trợ batch nguyên tử nhỏ, từ chối batch quá lớn và yêu cầu chia theo quy tắc được công bố; đừng âm thầm commit từng chunk rồi vẫn báo rằng cả request là nguyên tử.
+Define the business unit that must be accepted or rejected together. If only small atomic batches are supported, reject oversized batches and require splitting according to published rules; do not silently commit chunk by chunk while still claiming the whole request is atomic.
 
-## 6. Đặt quyết định quyền sát với thời điểm thực thi
+## 6. Place authorization decisions close to execution time
 
-Luồng khuyến nghị cho một batch nguyên tử nhỏ:
+Recommended flow for a small atomic batch:
 
 ```text
-Xác thực actor và tenant
-  → kiểm tra quyền chức năng batch
-  → xác thực cấu trúc, số lượng, ID trùng
-  → bắt đầu transaction nghiệp vụ
-  → đọc/khóa tập đối tượng đúng tenant
-  → xác minh nhận đủ tập đã yêu cầu
-  → kiểm tra quyền, trạng thái, phiên bản của mọi item
-  → kiểm tra invariant chung
-  → áp dụng chuyển trạng thái + quyết định + outbox
+Authenticate actor and tenant
+  → check batch feature capability
+  → validate structure, count, duplicate IDs
+  → begin business transaction
+  → read/lock tenant-scoped object set
+  → verify all requested items were retrieved
+  → check permissions, state, and version of every item
+  → check shared invariants
+  → apply state transitions + decisions + outbox
   → commit
-  → trả receipt của batch
+  → return batch receipt
 ```
 
-### 6.1. Không bỏ qua item biến mất sau truy vấn
+### 6.1. Do not ignore items that disappear after querying
 
-Một truy vấn `WHERE tenant_id = :tenant AND id IN (:ids)` có thể trả ít dòng hơn input. Đừng coi đó là lý do bỏ qua các ID còn thiếu trong batch nguyên tử. So sánh tập ID duy nhất được yêu cầu với tập kết quả thực nhận, rồi từ chối theo chính sách thông tin của API nếu không khớp.
+A query `WHERE tenant_id = :tenant AND id IN (:ids)` may return fewer rows than the input. Do not treat that as a reason to skip the missing IDs in an atomic batch. Compare the set of unique requested IDs with the set actually retrieved, and reject according to the API's information disclosure policy if they do not match.
 
-Tuy nhiên, đếm đủ dòng chỉ chứng minh đã lấy được tập dữ liệu, chưa chứng minh quyền `APPROVE`. Các kiểm tra phân công, người tạo, trạng thái và hạn mức vẫn phải chạy.
+However, counting enough rows only proves the dataset was fetched; it does not prove `APPROVE` permission. Assignment, creator, state, and quota checks must still run.
 
-### 6.2. Chống khoảng trống giữa kiểm tra và sử dụng
+### 6.2. Prevent time-of-check to time-of-use gaps
 
-Một đơn có thể đổi chủ, đổi trạng thái hoặc giá trị sau khi kiểm tra. Khóa dòng, kiểm tra phiên bản tại câu lệnh ghi, hoặc cơ chế đồng thời khác cần bảo vệ những thuộc tính có ảnh hưởng đến quyết định.
+An order can change owner, state, or value after being checked. Row locks, version checks in the write statement, or other concurrency mechanisms must protect the attributes that affect the decision.
 
-Khóa dòng đơn không tự khóa bảng phân công duyệt hay chính sách quyền. Nếu yêu cầu thu hồi quyền có hiệu lực ngay trước commit, cần phối hợp với thao tác thu hồi: chẳng hạn khóa bản ghi quyền liên quan hoặc kiểm tra policy version bằng điều kiện nguyên tử tại điểm ghi. Nếu hệ thống chọn điểm quyết định khác, phải định nghĩa rõ trong hợp đồng và kiểm thử theo điểm đó.
+Locking order rows does not automatically lock the approval assignment table or permission policies. If permission revocation must take effect immediately before commit, coordinate with the revocation operation: for example, lock the relevant permission records or check the policy version with an atomic condition at the point of write. If the system chooses a different decision point, it must be clearly defined in the contract and tested against that point.
 
-Với hạn mức dùng chung, hai batch cùng đọc “còn 100” rồi mỗi batch dùng 80 có thể đều qua kiểm tra. Phần cập nhật hạn mức phải có cơ chế chống vượt tổng, ví dụ cập nhật có điều kiện hoặc khóa bản ghi hạn mức cùng transaction.
+With shared quotas, two batches both reading "100 remaining" and each using 80 could both pass the check. Quota updates must have a mechanism to prevent exceeding the total, such as conditional updates or locking the quota record within the same transaction.
 
-## 7. Minh họa Java: phân quyền toàn tập trước khi áp dụng
+## 7. Java illustration: authorizing the full set before applying
 
-Đoạn mã sau minh họa một batch nguyên tử đồng bộ, kích thước nhỏ. Các kiểu repository, policy và domain là thành phần ứng dụng cần hiện thực; ví dụ không bao gồm toàn bộ API, cơ chế idempotency hoặc hệ thống IAM.
+The following code illustrates a small synchronous atomic batch. The repository, policy, and domain types are application components to be implemented; the example does not include the full API, idempotency mechanism, or IAM system.
 
 ```java
 public record ApproveItem(UUID orderId, long expectedVersion) {}
@@ -235,22 +235,22 @@ public class BatchApprovalService {
 }
 ```
 
-Ý nghĩa của các thành phần quan trọng:
+Meaning of the key components:
 
-- `CurrentActor` lấy danh tính từ ngữ cảnh xác thực phía server, không đọc actor từ body.
-- `lockAllInTenant` giới hạn tenant và khóa theo một thứ tự ổn định được repository thực thi. Việc truyền danh sách đã sắp xếp không tự bảo đảm database lấy lock đúng thứ tự.
-- `acquireStableScope` đại diện cơ chế giữ quyết định quyền/hạn mức nhất quán với chính sách thu hồi và cạnh tranh của ứng dụng. Đây là phần cần hiện thực, không phải API sẵn có của Spring.
-- Vòng kiểm tra hoàn tất trên mọi item trước vòng áp dụng. Điều này tránh tác động sớm và giúp lỗi quyền dễ hiểu hơn.
-- Transaction vẫn phải rollback nếu lỗi xảy ra trong vòng áp dụng hoặc khi flush/commit. Kiểm tra trước không thay thế ràng buộc database.
-- Quyết định, thay đổi đơn và outbox phải tham gia cùng transaction/resource phù hợp. `append` ở đây không phải gọi dịch vụ ngoài ngay lập tức.
+- `CurrentActor` obtains the identity from the server-side authentication context, not by reading actor from the body.
+- `lockAllInTenant` scopes by tenant and locks in a stable order enforced by the repository. Simply passing a sorted list does not guarantee the database acquires locks in that order.
+- `acquireStableScope` represents the mechanism for keeping permission/quota decisions consistent with the application's revocation and concurrency policies. This is an application-implemented component, not a built-in Spring API.
+- The check loop completes across all items before the apply loop. This avoids premature effects and makes authorization errors easier to understand.
+- The transaction must still roll back if an error occurs during the apply loop or during flush/commit. Pre-checks do not replace database constraints.
+- Decisions, order updates, and the outbox must participate in the same appropriate transaction/resource. `append` here does not immediately call an external service.
 
-Với Spring, cấu hình rollback mặc định không coi mọi checked exception là nguyên nhân rollback. Ví dụ khai báo `rollbackFor = Exception.class` để thể hiện rõ yêu cầu của luồng minh họa; cần kiểm tra cấu hình thực tế. Xem [Spring Framework — Rolling Back a Declarative Transaction](https://docs.spring.io/spring/reference/7.0/data-access/transaction/declarative/rolling-back.html).
+With Spring, the default rollback configuration does not treat all checked exceptions as rollback triggers. The example declares `rollbackFor = Exception.class` to explicitly express the illustrative flow's requirement; check the actual configuration. See [Spring Framework — Rolling Back a Declarative Transaction](https://docs.spring.io/spring/reference/7.0/data-access/transaction/declarative/rolling-back.html).
 
-Phương thức cũng phải được gọi qua cơ chế transaction đã cấu hình. Trong proxy mode, gọi nội bộ `this.approve(...)` không tự kích hoạt transaction qua proxy. Chi tiết nằm trong [Spring Framework — Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
+The method must also be invoked through the configured transaction mechanism. In proxy mode, an internal call `this.approve(...)` does not trigger the transaction through the proxy. Details are in [Spring Framework — Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
 
-## 8. Bulk SQL không được làm rộng tập đã cấp quyền
+## 8. Bulk SQL must not widen the authorized set
 
-Đây là lỗi phổ biến sau một lần tối ưu hiệu năng:
+This is a common mistake after a performance optimization pass:
 
 ```sql
 UPDATE purchase_order
@@ -258,101 +258,101 @@ SET status = 'APPROVED'
 WHERE id IN (:request_ids);
 ```
 
-Câu lệnh không thể hiện tenant, trạng thái, phiên bản hay phân công. Nếu phần kiểm tra trước đó chỉ bao phủ một tập con, câu lệnh sẽ ghi rộng hơn tập được cấp quyền.
+The statement does not express tenant, state, version, or assignment. If the preceding check only covered a subset, the statement will write more broadly than the authorized set.
 
-Một thiết kế dùng bulk update cần giữ được những bảo đảm tương đương luồng domain:
+A design using bulk updates must preserve guarantees equivalent to the domain flow:
 
-1. Tập ID đem ghi chính là tập đã được xác thực, không lấy lại từ một bộ lọc có thể thay đổi.
-2. Tenant lấy từ ngữ cảnh tin cậy được ràng buộc trong truy vấn.
-3. Phiên bản và trạng thái được bảo vệ tại thời điểm ghi.
-4. Các điều kiện quyền không bị mất khi chuyển từ Java sang SQL.
-5. Số dòng và danh tính dòng bị tác động được đối chiếu với kỳ vọng; thiếu một dòng làm rollback batch nguyên tử.
-6. Bản ghi quyết định, hạn mức và outbox vẫn nhất quán với những dòng đã đổi.
+1. The set of IDs being written is the exact validated set, not re-fetched from a mutable filter.
+2. The tenant comes from a trusted context and is bound in the query.
+3. Version and state are protected at write time.
+4. Authorization conditions are not lost when translating from Java to SQL.
+5. The row count and identities of affected rows are verified against expectations; a single missing row rolls back an atomic batch.
+6. Decision records, quotas, and the outbox remain consistent with the modified rows.
 
-Dùng tham số bind cho giá trị và danh sách; không nối trực tiếp ID hoặc biểu thức lọc từ client thành SQL. Với JPA bulk update, cũng cần quản lý sự nhất quán của persistence context theo API ORM đang dùng; đừng đọc lại entity cũ trong cùng context rồi kết luận trạng thái đúng.
+Use bound parameters for values and lists; never concatenate client-provided IDs or filter expressions directly into SQL. With JPA bulk updates, also manage persistence context consistency according to the ORM API in use; do not re-read stale entities in the same context and conclude the state is right.
 
-Nếu triển khai thêm row-level security, hãy coi đó là một lớp bảo vệ và kiểm tra quyền database của kết nối ứng dụng. Nó không tự hiện thực tách biệt nhiệm vụ hay hạn mức phê duyệt của domain. PostgreSQL mô tả các trường hợp owner, superuser hoặc role có khả năng bỏ qua row security trong [Row Security Policies](https://www.postgresql.org/docs/18/ddl-rowsecurity.html).
+If row-level security is additionally deployed, treat it as a defense-in-depth layer and verify the database permissions of the application connection. It does not automatically implement separation of duties or domain approval limits. PostgreSQL describes cases where an owner, superuser, or role can bypass row security in [Row Security Policies](https://www.postgresql.org/docs/18/ddl-rowsecurity.html).
 
-## 9. Job bất đồng bộ và thao tác “chọn tất cả”
+## 9. Asynchronous jobs and "select all" operations
 
-### 9.1. Quyền submit job khác quyền thực thi item
+### 9.1. Job submission permission differs from item execution permission
 
-Job có thể chạy khi session gốc đã hết hạn, quyền đã bị thu hồi hoặc đơn đã đổi trạng thái. Lưu actor, tenant, action và phạm vi yêu cầu trong bản ghi job do server quản lý. Worker không được tự thay actor bằng tài khoản dịch vụ có toàn quyền rồi duyệt mọi ID.
+A job may run after the original session has expired, permissions have been revoked, or an order has changed state. Store the actor, tenant, action, and requested scope in the server-managed job record. The worker must not replace the actor with a full-privilege service account and approve all IDs.
 
-Chọn rõ một trong các mô hình:
+Explicitly choose one of the models:
 
-| Mô hình | Điều phải xác định |
+| Model | What must be defined |
 | --- | --- |
-| Xét quyền hiện hành khi thực thi | Worker tải và kiểm tra quyền phù hợp trước khi áp dụng từng đơn vị công việc |
-| Ủy quyền có thời hạn | Phạm vi, action, thời hạn, cơ chế thu hồi và việc sử dụng delegation được xác minh |
-| Snapshot quyền theo điểm quyết định được công bố | Chấp nhận rõ rủi ro thay đổi quyền sau thời điểm đó và giới hạn phạm vi đã được chấp thuận |
+| Evaluate current permissions at execution time | Worker loads and checks appropriate permissions before applying each unit of work |
+| Time-bounded delegation | Scope, action, expiration, revocation mechanism, and delegation usage are verified |
+| Permission snapshot at a published decision point | Explicitly accept the risk of permission changes after that point and bound the approved scope |
 
-Không chỉ lưu `authorized=true` mà không có chủ thể, phạm vi, thời điểm và cơ chế kiểm chứng. Trạng thái nghiệp vụ, phiên bản và invariant vẫn cần được kiểm tra ở thời điểm áp dụng ngay cả khi có delegation hợp lệ.
+Do not merely store `authorized=true` without principal, scope, timestamp, and verification mechanism. Business state, version, and invariants still need to be checked at apply time even when a valid delegation exists.
 
-Quyền xem tiến độ, tải kết quả, thử lại và hủy job cũng phải được kiểm tra theo job cụ thể. Một `jobId` khó đoán không thay thế kiểm soát quyền.
+Permissions to view progress, download results, retry, and cancel a job must also be checked against the specific job. An unguessable `jobId` does not replace authorization controls.
 
-### 9.2. “Tất cả kết quả tìm kiếm” là một lệnh có phạm vi
+### 9.2. "All search results" is a scoped command
 
-Client có thể gửi bộ lọc “mọi đơn đang chờ”, nhưng không được tự quyết định rằng bộ lọc đó bao phủ mọi tenant hoặc mọi bộ phận. Server phải giao phạm vi bộ lọc với phạm vi hành động được phép.
+The client can send a filter for "all pending orders," but cannot self-determine that the filter covers all tenants or all departments. The server must intersect the filter scope with the permitted action scope.
 
-Để tránh tập thay đổi giữa lúc xem trước và chạy, có thể tạo selection manifest do server quản lý: actor, tenant, action, danh sách ID/phiên bản, thời hạn và định danh lựa chọn. Manifest giúp cố định ý định, không thay thế kiểm tra quyền hiện hành khi thực thi theo chính sách đã chọn.
+To prevent the set from changing between preview and execution, a server-managed selection manifest can be created: actor, tenant, action, list of IDs/versions, expiration, and selection identifier. The manifest fixes the intent; it does not replace checking current permissions at execution time under the chosen policy.
 
-Nếu dùng lựa chọn động thay vì snapshot, phải công bố rõ rằng đối tượng mới phù hợp có thể được xét tới và vẫn kiểm tra từng đối tượng. Không để một bộ lọc vốn dành cho xuất báo cáo được tái sử dụng trực tiếp làm quyền duyệt hàng loạt.
+If using dynamic selection instead of a snapshot, explicitly document that newly matching objects may be included and still check each object individually. Do not allow a filter originally meant for report export to be reused directly as batch approval authorization.
 
-## 10. Gửi lại, kết quả lỗi và dấu vết kiểm toán
+## 10. Retries, error results, and audit trails
 
-### 10.1. Idempotency không thay thế authorization
+### 10.1. Idempotency does not replace authorization
 
-Với một batch nguyên tử có idempotency key, phạm vi lưu kết quả cần gắn tenant, actor, action và fingerprint nội dung được định nghĩa ổn định. Cùng key nhưng đổi tập ID hoặc phiên bản phải bị xử lý như xung đột theo hợp đồng.
+For an atomic batch with an idempotency key, the result storage scope must bind tenant, actor, action, and a stably defined payload fingerprint. Reusing the same key with a different set of IDs or versions must be handled as a conflict under the contract.
 
-Khi trả lại receipt cũ, vẫn kiểm tra người gọi có quyền truy xuất kết quả đó theo chính sách hiện hành. Key của actor A không được giúp actor B đọc danh sách đơn hoặc kết quả phê duyệt của A.
+When returning an old receipt, still verify that the caller is permitted to retrieve that result under current policy. Actor A's key must not allow actor B to read A's order list or approval results.
 
-Một key mới cũng không cho phép duyệt lại đơn đã hoàn tất. State machine, ràng buộc quyết định duy nhất và cơ chế khử trùng consumer tiếp tục bảo vệ domain.
+A new key also does not permit re-approving an already completed order. State machines, unique decision constraints, and consumer deduplication continue to protect the domain.
 
-### 10.2. Lỗi không được trở thành API dò tìm đối tượng
+### 10.2. Errors must not become an object enumeration API
 
-Batch chứa ID không được phép có thể làm lộ đơn của tenant khác nếu response trả chi tiết owner, giá hoặc trạng thái. Thiết kế mã lỗi theo mức thông tin actor được biết.
+A batch containing unauthorized IDs can leak orders from another tenant if the response returns owner, price, or state details. Design error codes according to the level of information the actor is allowed to know.
 
-Ví dụ, với ID không tồn tại hoặc ngoài phạm vi, ứng dụng có thể trả cùng một kết quả “không thể xử lý đối tượng”. Với đơn mà actor được đọc nhưng không được duyệt, có thể cho biết lý do nghiệp vụ ở mức phù hợp. Đây là lựa chọn hợp đồng, không phải yêu cầu trả cùng mã cho mọi lỗi.
+For example, for non-existent or out-of-scope IDs, the application can return the same "cannot process object" result. For an order that the actor can read but cannot approve, an appropriate level of business reason can be given. This is a contract choice, not a requirement to return the exact same code for every error.
 
-Audit phía server nên ghi actor, tenant, action, batch ID, số item và quyết định cấp quyền cần thiết để điều tra. Không ghi nguyên token hoặc toàn bộ dữ liệu nhạy cảm của các đơn bị từ chối. Audit từ chối có thể được giữ dù transaction nghiệp vụ rollback; không nhầm bản ghi đó với một quyết định phê duyệt đã thành công.
+Server-side audit should record actor, tenant, action, batch ID, item count, and authorization decisions needed for investigation. Do not log raw tokens or full sensitive data of rejected orders. Rejection audits may be retained even when the business transaction rolls back; do not confuse such a record with a successful approval decision.
 
-## 11. Kiểm thử tình huống tấn công logic
+## 11. Testing logic attack scenarios
 
-Mỗi nhóm ca âm cần một positive control với actor, dữ liệu và định dạng hợp lệ trên fixture riêng. Chụp dữ liệu trước và đọc lại bằng transaction mới sau request; không chỉ so status HTTP hoặc dùng entity JPA đang được quản lý làm cả hai bản chụp.
+Each group of negative cases needs a positive control with a valid actor, data, and format on dedicated fixtures. Snapshot data before the request and re-read it in a new transaction afterward; do not only compare HTTP status or use managed JPA entities as both snapshots.
 
-| Tình huống | Biến thể nên thử | Oracle cần chứng minh |
+| Scenario | Variants to try | Oracle to prove |
 | --- | --- | --- |
-| Trộn ID bị cấm | Đặt ID ở đầu, giữa, cuối | Batch nguyên tử không đổi bất kỳ đơn nào |
-| Khác tenant | Một ID tenant B trong batch tenant A | Không tác động hoặc lộ dữ liệu của B |
-| Sai action | Actor có quyền đọc nhưng không có quyền duyệt | Không tạo quyết định duyệt |
-| Tự duyệt | Một item do actor tạo giữa các item khác | Quy tắc tách biệt nhiệm vụ vẫn áp dụng |
-| ID trùng | Lặp cùng ID, hoặc khác expectedVersion | Xử lý theo hợp đồng; không tăng số quyết định |
-| Vượt tổng | Từng đơn dưới hạn mức nhưng tổng vượt | Không lách invariant toàn batch |
-| Cạnh tranh hạn mức | Hai batch cùng tiêu thụ một phần hạn mức | Tổng sau commit không vượt trần |
-| Đổi trạng thái | Một item được xử lý bởi request khác sau precheck | Không ghi theo trạng thái cũ |
-| Thu hồi quyền | Thu hồi trong khoảng giữa submit và worker | Hành vi đúng mô hình quyền đã công bố |
-| Lỗi khi ghi item cuối | Gây lỗi persistence sau các thay đổi trước | Batch nguyên tử không còn dữ liệu hoặc outbox dở |
-| Replay | Cùng key/cùng payload, cùng key/khác payload | Không tạo quyết định hoặc receipt nhầm phạm vi |
-| Ghi ngoài database | Fake consumer xử lý outbox liên quan | Không phát sinh tác động từ batch bị từ chối |
+| Mixing forbidden IDs | Place ID at start, middle, end | Atomic batch changes no orders |
+| Cross-tenant | A tenant B ID in tenant A's batch | No modification or leakage of B's data |
+| Wrong action | Actor has read permission but not approve permission | No approval decision created |
+| Self-approval | One item created by the actor among other items | Separation-of-duties rule still applies |
+| Duplicate IDs | Repeat same ID, or different expectedVersion | Handled per contract; decision count does not increase |
+| Total exceeded | Individual orders below limit but sum exceeds | Does not bypass batch-wide invariant |
+| Quota race | Two batches consuming part of the same quota | Post-commit total does not exceed ceiling |
+| State change | An item processed by another request after precheck | Does not write based on stale state |
+| Permission revocation | Revoke between submit and worker | Behavior matches published permission model |
+| Failure writing last item | Inject persistence error after earlier changes | Atomic batch leaves no partial data or outbox |
+| Replay | Same key/same payload, same key/different payload | Does not create duplicate decisions or mis-scoped receipts |
+| External writes | Fake consumer processing related outbox | No effects generated from rejected batch |
 
-Với test race, dùng barrier/latch tại điểm cạnh tranh được kiểm soát, không dựa vào một khoảng sleep. Với luồng bất đồng bộ, kiểm tra cả lệnh đã enqueue và tác động sau khi consumer xử lý; một lần đọc ngay sau response chưa đủ chứng minh không có tác động muộn.
+For race tests, use barriers/latches at controlled contention points rather than relying on a sleep interval. For asynchronous flows, inspect both enqueued commands and post-consumer effects; a single read right after the response is insufficient to prove no delayed effects occurred.
 
-Nếu test dùng session cookie và bật CSRF, cung cấp token hợp lệ khi mục tiêu là authorization. Thiếu CSRF có thể làm request bị chặn trước khi đi tới lỗi quyền cần phát hiện. Tương tự, body phải hợp lệ để một lỗi parse không tạo ra ca âm giả.
+If tests use session cookies with CSRF enabled, provide a valid token when testing authorization. A missing CSRF token can cause the request to be blocked before reaching the authorization flaw being tested. Similarly, the body must be valid so a parse error does not produce a false negative test.
 
-## 12. Bài tập thiết kế
+## 12. Design exercise
 
-Một trưởng nhóm được duyệt các đơn của bộ phận A, trừ đơn do chính mình tạo. Hạn mức mỗi batch là 100 triệu đồng và hạn mức còn lại trong ngày là 150 triệu đồng. Những con số này chỉ phục vụ mô hình kiểm thử kỹ thuật.
+A team lead is allowed to approve orders for department A, except orders they created themselves. The per-batch limit is 100 million VND and the remaining daily limit is 150 million VND. These numbers are solely for the technical test model.
 
-Batch X chứa ba đơn: 40 triệu được phép, 30 triệu do trưởng nhóm tự tạo và 20 triệu thuộc bộ phận B. Batch Y và Z chạy đồng thời, mỗi batch chứa các đơn hợp lệ có tổng 90 triệu.
+Batch X contains three orders: 40 million allowed, 30 million self-created by the team lead, and 20 million belonging to department B. Batches Y and Z run concurrently, each containing valid orders totaling 90 million.
 
-Hãy xác định:
+Determine:
 
-1. Quyền chức năng, quyền từng đối tượng và invariant toàn batch nằm ở đâu?
-2. Với mô hình nguyên tử, sau X dữ liệu nào bắt buộc giữ nguyên?
-3. Cần bảo vệ bản ghi hạn mức thế nào để Y và Z không cùng vượt phần còn lại trong ngày?
-4. Nếu chuyển sang job bất đồng bộ, worker cần biết những thông tin tin cậy nào và kiểm tra lại điều gì?
-5. Response và audit nào giúp điều tra mà không lộ thông tin của bộ phận B?
-6. Ca kiểm thử nào chứng minh việc tối ưu bằng bulk SQL vẫn ghi đúng tập đã cấp quyền?
+1. Where do feature permission, per-object permission, and batch-wide invariants live?
+2. Under the atomic model, what data must remain unchanged after X?
+3. How should the quota record be protected so that Y and Z do not jointly exceed the remaining daily limit?
+4. If moved to an asynchronous job, what trusted information does the worker need and what must it re-verify?
+5. What response and audit allow investigation without leaking department B's information?
+6. Which test cases prove that bulk SQL optimization still writes only to the authorized set?
 
-Batch command authorization được thực hiện đúng khi một request chứa nhiều item vẫn phải đáp ứng đủ quyền và điều kiện của từng lệnh đơn, đồng thời giữ được các invariant của toàn nhóm tại thời điểm thực thi.
+Batch command authorization is done properly when a multi-item request still satisfies all permissions and conditions of each single command while preserving group-wide invariants at execution time.

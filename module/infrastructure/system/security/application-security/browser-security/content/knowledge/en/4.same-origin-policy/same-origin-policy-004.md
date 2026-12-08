@@ -1,105 +1,105 @@
-# Request và read khác nhau
+# Request and Read Are Different
 
-> **Thông điệp cốt lõi:** Trong bảo mật trình duyệt, **gửi được HTTP request** và **đọc được HTTP response bằng JavaScript** là hai quyền khác nhau. Một request có thể đã đến server, thậm chí đã thay đổi dữ liệu, dù script gọi request chỉ nhận lỗi CORS và không đọc được response. Ngược lại, một số request bị chặn **trước khi gửi request chính**, chẳng hạn khi preflight CORS thất bại.
+> **Core message:** In browser security, **being able to send an HTTP request** and **being able to read an HTTP response with JavaScript** are two distinct permissions. A request may have reached the server—and even modified data—even though the calling script only receives a CORS error and cannot read the response. Conversely, some requests are blocked **before the main request is sent**, such as when a CORS preflight fails.
 
-Bài học thuộc chương **Same-origin policy** trong module **Browser Security** (`SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`). Đây là nền tảng để phân tích ranh giới bảo mật giữa browser, origin, cookie và ứng dụng web, đồng thời hiểu đúng vai trò của CORS, cách ly tài nguyên và các biện pháp chống XSS, CSRF, clickjacking bằng CSP, Trusted Types và security headers.
+This lesson belongs to the **Same-origin policy** chapter in the **Browser Security** module (`SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`). It provides the foundation for analyzing security boundaries between browsers, origins, cookies, and web applications, as well as understanding the exact role of CORS, resource isolation, and defenses against XSS, CSRF, and clickjacking using CSP, Trusted Types, and security headers.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Phân biệt **khả năng khởi tạo/gửi request**, **khả năng nhúng tài nguyên** và **khả năng đọc response**.
-2. Giải thích tại sao SOP có thể từ chối quyền đọc nhưng server vẫn nhận hoặc xử lý request.
-3. Phân biệt request CORS được gửi trực tiếp với **preflight `OPTIONS`**, `fetch(..., {mode: 'no-cors'})` và response **opaque**.
-4. Chỉ rõ ranh giới của cookie, `credentials`, `SameSite`, CORS và cơ chế phòng chống CSRF.
-5. Quan sát chính xác request, status, response headers và lỗi CORS bằng Developer Tools.
-6. Chọn phòng vệ phù hợp cho server và browser, tránh coi CORS là cơ chế xác thực/phân quyền.
+1. Distinguish **request initiation/sending capability**, **resource embedding capability**, and **response reading capability**.
+2. Explain why SOP may deny read permission while the server still receives or processes the request.
+3. Distinguish directly sent CORS requests from **`OPTIONS` preflight**, `fetch(..., {mode: 'no-cors'})`, and **opaque** responses.
+4. Identify the boundaries of cookies, `credentials`, `SameSite`, CORS, and CSRF protection mechanisms.
+5. Accurately inspect requests, statuses, response headers, and CORS errors using Developer Tools.
+6. Select appropriate defenses for the server and browser, avoiding treating CORS as an authentication/authorization mechanism.
 
-## 2. Một ví dụ nhỏ để hiểu đúng câu hỏi
+## 2. A small example to frame the question properly
 
-Giả sử bạn đang mở trang:
+Suppose you have the following page open:
 
 ```text
 https://shop.example.com
 ```
 
-JavaScript trên trang này gọi:
+JavaScript on this page calls:
 
 ```js
 await fetch('https://api.example.net/cart');
 ```
 
-Hai URL có **origin khác nhau**. Nếu API không cho phép origin của shop đọc response qua CORS, đoạn `fetch()` trên có thể báo lỗi. Nhưng từ lỗi đó **không thể suy ra** server chưa nhận request.
+The two URLs have **different origins**. If the API does not permit the shop's origin to read the response via CORS, that `fetch()` call can report an error. However, from that error you **cannot infer** that the server did not receive the request.
 
 ```mermaid
 sequenceDiagram
-    participant JS as JavaScript tại shop.example.com
+    participant JS as JavaScript at shop.example.com
     participant B as Browser
-    participant API as API tại api.example.net
+    participant API as API at api.example.net
     JS->>B: fetch("https://api.example.net/cart")
     B->>API: GET /cart + Origin: https://shop.example.com
-    API->>API: Xử lý request
-    API-->>B: 200 OK + JSON (không có header CORS phù hợp)
-    B--xJS: Chặn quyền đọc response; fetch bị reject
-    Note over B,API: API đã nhận request dù script không đọc được body
+    API->>API: Process request
+    API-->>B: 200 OK + JSON (lacking matching CORS header)
+    B--xJS: Block response read permission; fetch rejects
+    Note over B,API: The API received the request even though the script cannot read the body
 ```
 
-Để diễn đạt chính xác cần tách **ba sự kiện**:
+To state this accurately, you must separate **three events**:
 
-| Sự kiện | Câu hỏi cần kiểm chứng | Nơi có bằng chứng |
+| Event | Question to verify | Where evidence resides |
 | --- | --- | --- |
-| **Request được gửi** | Browser có thực hiện kết nối và chuyển request tới API không? | DevTools Network, request headers, log máy chủ |
-| **Server xử lý request** | API có nhận, xác thực và thực hiện hành động không? | Log ứng dụng, database, dữ liệu trạng thái server |
-| **Script đọc response** | JavaScript có lấy được status, headers và body theo các Web API không? | Console, kết quả `fetch()`/`XMLHttpRequest`, CORS response headers |
+| **Request is sent** | Did the browser establish a connection and transmit the request to the API? | DevTools Network, request headers, server logs |
+| **Server processes request** | Did the API receive, authenticate, and execute the action? | Application logs, database, server state data |
+| **Script reads response** | Did JavaScript obtain the status, headers, and body via Web APIs? | Console, `fetch()`/`XMLHttpRequest` result, CORS response headers |
 
-SOP/CORS tập trung vào các quyền của **mã chạy trong browser**. Máy chủ vẫn có nghĩa vụ xác thực, phân quyền và kiểm soát những thao tác mà nó nhận.
+SOP/CORS focuses on the permissions of **code running in the browser**. The server still bears the obligation to authenticate, authorize, and control the operations it receives.
 
-## 3. Same-Origin Policy bảo vệ quyền đọc như thế nào?
+## 3. How does the Same-Origin Policy protect read access?
 
-**Origin** thường được xác định bởi bộ ba **scheme + host + port**. Đường dẫn, query string và fragment không thuộc bộ ba này.
+An **origin** is typically defined by the tuple **scheme + host + port**. Path, query string, and fragment are not part of this tuple.
 
-Nếu trang gốc là `https://app.example.com:443/dashboard`:
+If the source page is `https://app.example.com:443/dashboard`:
 
-| Tài nguyên | Cùng origin? | Lý do |
+| Resource | Same origin? | Reason |
 | --- | :---: | --- |
-| `https://app.example.com/settings` | Có | Cùng scheme, host và port mặc định HTTPS |
-| `https://api.example.com/orders` | Không | Khác host |
-| `https://app.example.com:8443/data` | Không | Khác port |
-| `http://app.example.com/login` | Không | Khác scheme |
-| `https://evil.example.net/` | Không | Khác host |
+| `https://app.example.com/settings` | Yes | Same scheme, host, and default HTTPS port |
+| `https://api.example.com/orders` | No | Different host |
+| `https://app.example.com:8443/data` | No | Different port |
+| `http://app.example.com/login` | No | Different scheme |
+| `https://evil.example.net/` | No | Different host |
 
-**Same-Origin Policy (SOP)** hạn chế việc một origin truy cập trực tiếp những nội dung được bảo vệ của origin khác: ví dụ đọc DOM trong iframe, truy cập một số vùng lưu trữ và đọc response từ `fetch()`/XHR. SOP không phải là tường lửa ngăn mọi kết nối HTTP đến origin khác.
+The **Same-Origin Policy (SOP)** restricts one origin from directly accessing protected content of another origin: for example, reading the DOM inside an iframe, accessing certain storage areas, and reading responses from `fetch()`/XHR. SOP is not a firewall blocking all HTTP connections to other origins.
 
-### Ba loại khả năng thường bị nhầm lẫn
+### Three commonly confused capabilities
 
-- **Gửi (request/write):** khởi tạo yêu cầu qua liên kết, form, tải tài nguyên hoặc một số lệnh JavaScript. Tùy loại request và chính sách trình duyệt, yêu cầu có thể được gửi tới origin khác.
-- **Nhúng (embed):** tải và hiển thị tài nguyên như ảnh, iframe hoặc stylesheet trong một trang. Tài nguyên có thể xuất hiện trên giao diện trong khi script vẫn không đọc được dữ liệu nội bộ.
-- **Đọc (read):** cho JavaScript truy cập nội dung response, DOM, pixel ảnh hoặc dữ liệu riêng theo các API được hỗ trợ. Đây là quyền thường bị hạn chế bởi SOP nếu khác origin.
+- **Send (request/write):** initiating a request via links, forms, resource loads, or certain JavaScript calls. Depending on the request type and browser policies, the request can be sent to another origin.
+- **Embed:** loading and displaying resources such as images, iframes, or stylesheets within a page. The resource can appear in the UI while scripts still cannot read its internal data.
+- **Read:** allowing JavaScript to access response contents, DOM, image pixels, or private data through supported APIs. This is the capability typically restricted by SOP when cross-origin.
 
-Chính sách dành cho mỗi loại tài nguyên **không giống nhau**. Một trang được phép hiển thị ảnh xuyên origin không đương nhiên có quyền đọc pixel của ảnh qua canvas. Một trang có thể điều hướng sang website khác nhưng không thể dùng script từ trang cũ đọc DOM riêng của website mới.
+Policies for different resource types are **not identical**. A page allowed to display a cross-origin image does not automatically have permission to read the image's pixels via canvas. A page can navigate to another website, yet scripts from the old page cannot read the private DOM of the new website.
 
-## 4. Bảng quyền theo từng cơ chế gửi hoặc nhúng
+## 4. Permission table by sending or embedding mechanism
 
-| Cơ chế | Request sang origin khác có thể xảy ra? | JavaScript của trang nguồn đọc được response? | Lưu ý |
+| Mechanism | Can a request to another origin occur? | Can the source page's JavaScript read the response? | Notes |
 | --- | --- | --- | --- |
-| `<a href="...">` / điều hướng | Có, theo chính sách điều hướng | Không thể tự do đọc DOM của tài liệu origin đích | Người dùng vẫn có thể nhìn thấy trang được mở |
-| `<form action="..." method="POST">` | Có, dưới các điều kiện browser/cookie liên quan | Không mặc nhiên đọc được response xuyên origin | Là lý do CSRF có thể xảy ra dù không bật CORS |
-| `<img src="...">` | Thường có thể tải ảnh | Không mặc nhiên đọc pixel bằng canvas; canvas có thể bị **taint** | `crossorigin` + CORS hợp lệ có thể thay đổi quyền xử lý canvas |
-| `<iframe src="...">` | Có thể tải/hiển thị nếu chính sách framing cho phép | Không đọc DOM xuyên origin theo SOP | `frame-ancestors`, `X-Frame-Options` có thể chặn nhúng |
-| `<script src="...">` cổ điển | Có thể tải script ngoài theo các chính sách | Script tải về **chạy trong origin của trang nhúng**, có quyền của trang đó | Đặc biệt nhạy cảm; chọn nguồn tin cậy, CSP/SRI khi phù hợp |
-| `fetch(url)` với CORS mặc định | Request có thể được gửi; đôi khi phải preflight | **Chỉ** được đọc nếu kiểm tra CORS thành công | Thiếu header CORS có thể khiến Promise bị reject sau khi API đã xử lý |
-| `fetch(url, {mode: 'no-cors'})` | Có thể gửi một tập request bị giới hạn | Thường nhận **opaque response**, không đọc body/headers/status thực | `no-cors` không phải cách tắt CORS để lấy JSON |
-| Backend HTTP client / `curl` | Có thể gửi nếu mạng và server đích cho phép | Không chịu SOP/CORS của browser | Vẫn chịu xác thực, phân quyền, mạng và kiểm soát server |
+| `<a href="...">` / navigation | Yes, subject to navigation policies | Cannot freely read the target document's DOM | The user can still see the opened page |
+| `<form action="..." method="POST">` | Yes, under relevant browser/cookie conditions | Cannot read cross-origin responses by default | This is why CSRF can occur even without CORS enabled |
+| `<img src="...">` | Usually can load the image | Cannot read pixels via canvas by default; canvas can be **tainted** | `crossorigin` + valid CORS can change canvas processing permissions |
+| `<iframe src="...">` | Can load/display if framing policy permits | Cannot read DOM cross-origin per SOP | `frame-ancestors`, `X-Frame-Options` can block embedding |
+| Classic `<script src="...">` | Can load external scripts subject to policies | Loaded script **runs in the embedding page's origin**, holding that page's privileges | Particularly sensitive; choose trusted sources, CSP/SRI when appropriate |
+| `fetch(url)` with default CORS | Request may be sent; sometimes requires preflight | **Only** readable if CORS check succeeds | Missing CORS headers can cause Promise rejection after the API has already processed the request |
+| `fetch(url, {mode: 'no-cors'})` | Can send a restricted set of requests | Typically receives an **opaque response**, unable to read real body/headers/status | `no-cors` is not a way to disable CORS to fetch JSON |
+| Backend HTTP client / `curl` | Can send if network and target server allow | Not bound by browser SOP/CORS | Still subject to authentication, authorization, network, and server controls |
 
-Từ “có thể” trong bảng có chủ đích: CSP, mixed content, cookie policy, CORS preflight, CORP/COEP, cơ chế chặn theo dõi, TLS, DNS và nhiều điều kiện khác có thể ngăn một yêu cầu cụ thể. Hãy kiểm chứng thực tế thay vì suy luận từ tên API.
+The word "can" in the table is intentional: CSP, mixed content, cookie policies, CORS preflight, CORP/COEP, tracking prevention, TLS, DNS, and many other conditions can block a specific request. Verify in practice rather than inferring from API names.
 
-### Ví dụ: tải ảnh khác origin nhưng canvas bị hạn chế
+### Example: loading a cross-origin image while canvas is restricted
 
 ```html
-<img id="photo" src="https://images.example.net/photo.png" alt="Ảnh minh họa">
+<img id="photo" src="https://images.example.net/photo.png" alt="Sample photo">
 ```
 
-Ảnh có thể được hiển thị. Tuy nhiên nếu vẽ ảnh khác origin không được CORS cho phép lên canvas rồi thử đọc pixel, trình duyệt có thể ném `SecurityError`:
+The image can be displayed. However, if you draw a cross-origin image without CORS permission onto a canvas and try to read pixels, the browser may throw a `SecurityError`:
 
 ```js
 const img = document.querySelector('#photo');
@@ -114,44 +114,44 @@ img.addEventListener('load', () => {
   try {
     console.log(ctx.getImageData(0, 0, 1, 1).data);
   } catch (error) {
-    console.log(error.name); // Thường là SecurityError.
+    console.log(error.name); // Usually SecurityError.
   }
 });
 ```
 
-Ví dụ này nói về **quyền đọc pixel**, không phải khả năng tải ảnh. Trình duyệt cũng có các ngoại lệ và hạn chế riêng cho tainted canvas; không nên dùng việc ảnh hiển thị được làm căn cứ rằng dữ liệu ảnh đã được cấp quyền đọc qua JavaScript.
+This example is about **pixel read access**, not the ability to load the image. Browsers also have specific exceptions and restrictions for tainted canvases; an image displaying on screen should not be taken as proof that the image data is readable via JavaScript.
 
-## 5. `fetch()`: gửi request không đồng nghĩa đọc response
+## 5. `fetch()`: sending a request does not mean reading the response
 
-Theo mặc định, `fetch()` trong browser sử dụng `mode: 'cors'` cho request mạng thông thường. Với URL khác origin, browser tuân theo quy trình CORS.
+By default, `fetch()` in a browser uses `mode: 'cors'` for normal network requests. For cross-origin URLs, the browser follows the CORS workflow.
 
-### 5.1. Request được gửi trực tiếp rồi bị chặn đọc
+### 5.1. Request sent directly, then read blocked
 
-Giả sử script ở `https://app.example.com` chạy:
+Suppose a script at `https://app.example.com` runs:
 
 ```js
 try {
   const response = await fetch('https://api.example.net/public-data');
   console.log(await response.json());
 } catch (error) {
-  console.error('Không đọc được response:', error);
+  console.error('Cannot read response:', error);
 }
 ```
 
-Với một `GET` thỏa điều kiện **CORS-safelisted request** (thường gọi là *simple request*), browser không cần preflight. API vẫn có thể nhận `GET`, chạy nghiệp vụ và trả `200 OK`. Nếu response thiếu header cho phép origin hoặc cấu hình CORS sai, browser không chuyển response đó cho script.
+For a `GET` that satisfies **CORS-safelisted request** conditions (commonly called a *simple request*), the browser does not need a preflight. The API can still receive the `GET`, run business logic, and return `200 OK`. If the response lacks headers permitting the origin or has misconfigured CORS, the browser does not pass that response to the script.
 
-Điều này giải thích tình huống tưởng như mâu thuẫn:
+This explains an apparently contradictory situation:
 
 ```text
 Network / server log: GET /public-data → 200 OK
-Console / JavaScript: TypeError: Failed to fetch (do CORS)
+Console / JavaScript: TypeError: Failed to fetch (due to CORS)
 ```
 
-Câu chữ lỗi tùy trình duyệt. Việc DevTools hiển thị một response **không có nghĩa** script có quyền đọc response đó. DevTools là công cụ chẩn đoán có đặc quyền khác với mã web thông thường.
+Exact error wording varies by browser. The fact that DevTools displays a response **does not mean** the script has permission to read that response. DevTools is a diagnostic tool with different privileges from ordinary web code.
 
-### 5.2. CORS header mở quyền đọc có điều kiện
+### 5.2. CORS headers conditionally grant read access
 
-Nếu API chủ đích cho phép origin của ứng dụng đọc dữ liệu, server có thể trả:
+If the API intentionally permits the application's origin to read data, the server can return:
 
 ```http
 HTTP/1.1 200 OK
@@ -163,13 +163,13 @@ Cache-Control: no-store
 {"items":[1,2,3]}
 ```
 
-Lúc này browser có thể cho script tại `https://app.example.com` đọc response, với điều kiện không còn lỗi CORS hoặc chính sách khác. `Vary: Origin` quan trọng khi server phản hồi khác nhau theo `Origin` và response đi qua cache chia sẻ.
+At this point, the browser can let the script at `https://app.example.com` read the response, provided no other CORS errors or policies block it. `Vary: Origin` is important when the server responds differently based on `Origin` and the response passes through shared caches.
 
-**Không nên** lấy trực tiếp mọi giá trị `Origin` từ request rồi phản chiếu vào `Access-Control-Allow-Origin` nếu API có dữ liệu riêng tư. Cần xác định allowlist origin rõ ràng và áp dụng xác thực/phân quyền độc lập.
+**Do not** take every `Origin` value from incoming requests and reflect it directly into `Access-Control-Allow-Origin` if the API holds private data. Define an explicit origin allowlist and apply authentication/authorization independently.
 
-### 5.3. Preflight có thể chặn request chính **trước khi gửi**
+### 5.3. Preflight can block the main request **before sending**
 
-Khi script định gửi `POST` với `Content-Type: application/json` qua CORS:
+When a script attempts to send `POST` with `Content-Type: application/json` via CORS:
 
 ```js
 await fetch('https://api.example.net/account/update', {
@@ -179,7 +179,7 @@ await fetch('https://api.example.net/account/update', {
 });
 ```
 
-Browser thường gửi yêu cầu **preflight `OPTIONS`** để hỏi API có cho phép method và headers dự định hay không:
+The browser normally sends an **`OPTIONS` preflight** request to ask the API whether the intended method and headers are allowed:
 
 ```http
 OPTIONS /account/update HTTP/1.1
@@ -188,7 +188,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type
 ```
 
-Để cho phép request chính, server cần phản hồi preflight hợp lệ, ví dụ:
+To allow the main request, the server must respond with a valid preflight response, for example:
 
 ```http
 HTTP/1.1 204 No Content
@@ -198,83 +198,83 @@ Access-Control-Allow-Headers: Content-Type
 Vary: Origin
 ```
 
-Sau khi preflight thành công, browser mới gửi `POST` chính. Với trường hợp đơn giản **không credentials**, response của request chính vẫn cần cho phép origin đọc. Nếu preflight thất bại, trình duyệt **không gửi request chính**; server có thể chỉ nhìn thấy `OPTIONS`.
+Only after the preflight succeeds does the browser send the main `POST`. In the simple **no-credentials** case, the main request's response must still permit the origin to read it. If preflight fails, the browser **does not send the main request**; the server may only see `OPTIONS`.
 
 ```mermaid
 sequenceDiagram
     participant JS as JavaScript
     participant B as Browser
     participant API as API
-    JS->>B: POST JSON xuyên origin
+    JS->>B: Cross-origin POST JSON
     B->>API: OPTIONS + Access-Control-Request-Method: POST
-    alt Preflight hợp lệ
+    alt Valid preflight
         API-->>B: 204 + Access-Control-Allow-*
         B->>API: POST /account/update
-        API-->>B: Response POST
-        B-->>JS: Chỉ đọc nếu response thỏa CORS
-    else Preflight không hợp lệ
-        API-->>B: 405 hoặc thiếu CORS headers cần thiết
-        B--xJS: Lỗi CORS; không gửi POST
+        API-->>B: POST response
+        B-->>JS: Readable only if response satisfies CORS
+    else Invalid preflight
+        API-->>B: 405 or missing required CORS headers
+        B--xJS: CORS error; POST is not sent
     end
 ```
 
-Preflight không được xem là hệ thống phân quyền. Một HTTP client ngoài browser vẫn có thể gửi thẳng `POST`. Một ứng dụng khác cũng có thể tạo request với hình thức khác; API vẫn cần tự kiểm tra danh tính, quyền và chống CSRF nếu thích hợp.
+Preflight must not be treated as an authorization system. An HTTP client outside the browser can still send `POST` directly. Another application could also construct a request in a different form; the API still needs to check identity, permissions, and CSRF defenses where appropriate.
 
-### 5.4. `no-cors` không phải cách vượt CORS
+### 5.4. `no-cors` is not a way to bypass CORS
 
-Ví dụ:
+Example:
 
 ```js
 const response = await fetch('https://api.example.net/data', {
   mode: 'no-cors',
 });
 
-console.log(response.type);   // "opaque" trong trường hợp cross-origin điển hình.
-console.log(response.status); // 0, không phải HTTP status thật.
+console.log(response.type);   // "opaque" in typical cross-origin cases.
+console.log(response.status); // 0, not the real HTTP status.
 console.log(response.ok);     // false.
 ```
 
-Một **opaque response** che status thật, headers và body đối với JavaScript. Request có thể đến server, nhưng API này **không cho script đọc JSON**. Chế độ `no-cors` còn hạn chế method và các header mà script được phép thiết lập. Tùy môi trường còn có opaque-redirect và những loại response khác; ví dụ trên nói về response xuyên origin thông thường ở chế độ `no-cors`.
+An **opaque response** hides the real status, headers, and body from JavaScript. The request may reach the server, yet this API mode **does not let the script read JSON**. `no-cors` also restricts the methods and headers the script is allowed to set. Depending on the environment, there are also opaque-redirect and other response types; the example above describes a standard cross-origin response in `no-cors` mode.
 
-Nếu ứng dụng cần dữ liệu API, giải pháp là **cấu hình CORS đúng ở API** hoặc thiết kế backend hợp lệ để server ứng dụng gọi API và trả dữ liệu đã được phép cho client. Đừng dùng proxy mở nhận URL tùy ý, vì nó có thể tạo lỗ hổng SSRF.
+If the application needs API data, the solution is to **configure CORS properly on the API** or design a legitimate backend so the application server calls the API and returns authorized data to the client. Do not use an open proxy that accepts arbitrary URLs, as it can introduce an SSRF vulnerability.
 
-### 5.5. Request có thể bị chặn ở nhiều thời điểm
+### 5.5. A request can be blocked at multiple stages
 
-| Điểm xảy ra | Ví dụ | Request chính đã đến server? |
+| Stage | Example | Did the main request reach the server? |
 | --- | --- | --- |
-| Trước mạng | CSP `connect-src` từ chối URL; mixed content bị chặn | Thường **chưa** |
-| Tại preflight | `OPTIONS` không được phép hoặc không có CORS headers cần thiết | `OPTIONS` có thể đã đến; request chính **chưa** |
-| Sau response request chính | `GET` simple thành công ở server nhưng thiếu `Access-Control-Allow-Origin` | **Có thể đã** đến và được xử lý |
-| Khi đọc dữ liệu từ API | Header CORS đúng nhưng API trả `401`/`403` | Request đã đến; server từ chối quyền hoặc xác thực |
-| Do mạng | DNS/TLS/kết nối thất bại | Phải kiểm tra log/Network; không thể kết luận chỉ từ một lỗi JavaScript |
+| Before network | CSP `connect-src` rejects URL; mixed content blocked | Usually **no** |
+| At preflight | `OPTIONS` not allowed or missing required CORS headers | `OPTIONS` may have arrived; main request **no** |
+| After main request response | Simple `GET` succeeds on server but lacks `Access-Control-Allow-Origin` | **May have** arrived and been processed |
+| When reading API data | CORS headers valid, but API returns `401`/`403` | Request arrived; server rejected permission or authentication |
+| Network-related | DNS/TLS/connection failure | Must check logs/Network; cannot conclude from a single JavaScript error |
 
-Phân biệt **lỗi bảo mật trình duyệt**, **lỗi HTTP nghiệp vụ** và **lỗi kết nối** giúp chẩn đoán chính xác và không sửa nhầm bằng cách nới lỏng CORS.
+Distinguishing **browser security errors**, **business HTTP errors**, and **connection errors** helps diagnose issues accurately and avoid mistakenly relaxing CORS.
 
-## 6. Cookie, credentials và khái niệm `site`
+## 6. Cookies, credentials, and the `site` concept
 
-SOP/CORS xét **origin**, còn thuộc tính cookie `SameSite` xét **site**. Hai subdomain có thể cùng site nhưng khác origin:
+SOP/CORS evaluates **origin**, whereas the `SameSite` cookie attribute evaluates **site**. Two subdomains can be same-site yet cross-origin:
 
 ```text
-Trang:  https://app.example.com
+Page:   https://app.example.com
 API:    https://api.example.com
-Origin: KHÁC vì host khác nhau
-Site:   THƯỜNG CÙNG vì cùng scheme https và registrable domain example.com
+Origin: DIFFERENT because hosts differ
+Site:   USUALLY SAME because same https scheme and registrable domain example.com
 ```
 
-Đối với cookie, browser còn xét `Domain`/host, `Path`, `Secure`, `SameSite`, chính sách cookie bên thứ ba và các cơ chế phân vùng lưu trữ khi áp dụng. **CORS thành công không có nghĩa cookie mặc nhiên được gửi**.
+For cookies, the browser also evaluates `Domain`/host, `Path`, `Secure`, `SameSite`, third-party cookie policies, and storage partitioning mechanisms when applicable. **CORS succeeding does not mean cookies are automatically sent**.
 
-### 6.1. `fetch()` và credentials
+### 6.1. `fetch()` and credentials
 
-Mặc định `fetch()` dùng `credentials: 'same-origin'`, do đó với một `fetch` xuyên origin thông thường, browser không tự đính kèm cookie do web API này quản lý theo cách như request cùng origin.
+By default, `fetch()` uses `credentials: 'same-origin'`, so for a typical cross-origin `fetch`, the browser does not automatically attach cookies managed by this Web API the way it does for same-origin requests.
 
 ```js
-// Browser script tại https://app.example.com
+// Browser script at https://app.example.com
 await fetch('https://api.example.com/profile', {
   credentials: 'include',
 });
 ```
 
-Khi dùng `credentials: 'include'`, browser vẫn chỉ gửi cookie **nếu cookie phù hợp chính sách**. Nếu JavaScript cần đọc response có credentials qua CORS, server phải gửi:
+When using `credentials: 'include'`, the browser still only sends cookies **if the cookies satisfy policy**. If JavaScript needs to read a credentialed response via CORS, the server must send:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.com
@@ -282,100 +282,100 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-Không dùng `Access-Control-Allow-Origin: *` cho response CORS có credentials. Việc cho phép đọc response vẫn **không cấp quyền tài khoản**: server phải xác thực session/token và phân quyền dữ liệu.
+Do not use `Access-Control-Allow-Origin: *` for credentialed CORS responses. Allowing response reading still **does not grant account permissions**: the server must verify session/token and authorize data access.
 
-### 6.2. Vì sao lỗi CORS không bảo vệ được khỏi CSRF?
+### 6.2. Why CORS errors do not protect against CSRF
 
-Một **form HTML** trên website khác có thể gửi request tới ứng dụng đang có phiên đăng nhập. Nếu cookie được đính kèm theo chính sách và server không kiểm tra ý định của request, hành động nhạy cảm có thể bị thực hiện **dù trang gây ra request không thể đọc response**.
+An **HTML form** on another website can send a request to an application with an active login session. If cookies are attached according to policy and the server does not verify request intent, a sensitive action can still execute **even though the page causing the request cannot read the response**.
 
 ```html
-<!-- Minh họa tình huống rủi ro CSRF, không triển khai với dữ liệu thật. -->
+<!-- Illustrates a CSRF risk scenario; do not deploy with real data. -->
 <form action="https://bank.example.com/settings/email" method="POST">
   <input type="hidden" name="email" value="attacker@example.net">
-  <button type="submit">Gửi yêu cầu</button>
+  <button type="submit">Submit request</button>
 </form>
 ```
 
-Khả năng tấn công thực tế phụ thuộc cookie `SameSite`, phương thức, thao tác cụ thể và các phòng vệ tại endpoint. Ví dụ minh họa **cách request được tạo**, không khẳng định một ngân hàng hay website thật có lỗ hổng đó.
+Actual exploitability depends on `SameSite` cookies, method, specific operation, and endpoint defenses. The example illustrates **how a request is generated**, not claiming that any real bank or website has that vulnerability.
 
-Các biện pháp bảo vệ **tại server** cần phối hợp:
+**Server-side** defenses that must work together:
 
-1. **CSRF token** được kiểm tra đúng với phiên và các thao tác thay đổi trạng thái; hoặc cơ chế tương đương được thiết kế đúng cho kiến trúc.
-2. Cookie phiên có `Secure`, `HttpOnly` và `SameSite=Lax` hoặc `Strict` khi phù hợp. Chỉ dùng `SameSite=None; Secure` cho nhu cầu xuyên site hợp lệ.
-3. Kiểm tra `Origin`/`Referer` và/hoặc **Fetch Metadata** (`Sec-Fetch-Site`, `Sec-Fetch-Mode`,...) theo chính sách rõ ràng, có xử lý trường hợp header vắng mặt.
-4. Không thay đổi trạng thái qua `GET`; áp dụng xác thực, phân quyền và xác nhận lại cho hành động rủi ro cao.
+1. **CSRF tokens** properly validated against the session and state-changing operations; or an equivalent mechanism properly designed for the architecture.
+2. Session cookies with `Secure`, `HttpOnly`, and `SameSite=Lax` or `Strict` where appropriate. Only use `SameSite=None; Secure` for legitimate cross-site requirements.
+3. Validate `Origin`/`Referer` and/or **Fetch Metadata** (`Sec-Fetch-Site`, `Sec-Fetch-Mode`, etc.) according to a clear policy, handling cases where headers are absent.
+4. Do not mutate state via `GET`; enforce authentication, authorization, and re-authentication for high-risk actions.
 
-Lưu ý: `SameSite` là ranh giới **site**, vì vậy một subdomain cùng site nhưng không đáng tin cậy vẫn có thể gây rủi ro CSRF nếu server chỉ dựa vào thuộc tính này. Hơn nữa, `HttpOnly` ngăn JavaScript đọc trực tiếp cookie nhưng không ngăn mọi thao tác do script độc hại thực hiện trong phiên đã xác thực.
+Note: `SameSite` is a **site** boundary, so a same-site but untrusted subdomain can still pose a CSRF risk if the server relies solely on this attribute. Furthermore, `HttpOnly` prevents JavaScript from reading cookies directly, but does not prevent all actions performed by malicious scripts inside an authenticated session.
 
-## 7. Những ranh giới liên quan: XSS, iframe và rò rỉ gián tiếp
+## 7. Related boundaries: XSS, iframes, and indirect leaks
 
-Phân biệt request và read giúp tránh cấu hình nhầm cơ chế bảo vệ. Tuy nhiên SOP không thể bảo vệ ứng dụng khỏi mọi sai sót phía browser.
+Distinguishing request from read prevents misconfiguring defense mechanisms. However, SOP cannot protect an application from every browser-side flaw.
 
-### 7.1. XSS biến mã tấn công thành mã cùng origin
+### 7.1. XSS turns attack code into same-origin code
 
-Nếu attacker đưa script thực thi vào một trang qua lỗ hổng **Cross-Site Scripting (XSS)**, script đó có thể chạy **ngay trong origin của trang bị lỗi**. Khi ấy SOP không giúp tách script độc hại khỏi nhiều dữ liệu và API mà origin này vốn được phép truy cập.
+If an attacker injects executable script into a page through a **Cross-Site Scripting (XSS)** vulnerability, that script can execute **right inside the vulnerable page's origin**. SOP then cannot separate the malicious script from the data and APIs that the origin is already permitted to access.
 
 ```js
 const message = new URLSearchParams(location.search).get('message') ?? '';
 
-// Rủi ro: dữ liệu nhập được xử lý như HTML.
+// Risk: input data is parsed as HTML.
 document.querySelector('#message').innerHTML = message;
 
-// An toàn khi chỉ cần hiển thị văn bản:
+// Safe when only text display is needed:
 document.querySelector('#message').textContent = message;
 ```
 
-Cần tránh DOM sink nguy hiểm, encode đầu ra theo ngữ cảnh và sanitize HTML nếu thực sự cần hiển thị rich text. **CSP** giới hạn nguồn script/tài nguyên và một số hành vi; **Trusted Types** có thể siết các DOM sink nguy hiểm tại browser hỗ trợ. Hai cơ chế này là lớp phòng vệ bổ sung, không thay cho xử lý dữ liệu đúng.
+Avoid dangerous DOM sinks, encode output contextually, and sanitize HTML if rich text is truly required. **CSP** restricts script/resource sources and certain behaviors; **Trusted Types** can tighten dangerous DOM sinks in supporting browsers. These two mechanisms are complementary defense layers and do not replace proper data handling.
 
-### 7.2. Iframe: hiển thị có thể được, nhưng DOM không được đọc
+### 7.2. Iframe: display may be allowed, but the DOM cannot be read
 
-Một trang có thể thử nhúng website khác:
+A page can try to embed another website:
 
 ```html
-<iframe src="https://account.example.net" title="Trang tài khoản"></iframe>
+<iframe src="https://account.example.net" title="Account page"></iframe>
 ```
 
-Nếu được phép nhúng, iframe có thể hiển thị trên màn hình. Nhưng JavaScript ở trang cha không mặc nhiên được đọc DOM của iframe khác origin. Nếu có nhu cầu giao tiếp hợp lệ giữa hai frame, dùng `postMessage()` và **kiểm tra `event.origin`**, cấu trúc thông điệp; phía gửi phải chọn `targetOrigin` cụ thể thay vì dùng `*` cho dữ liệu nhạy cảm.
+If embedding is permitted, the iframe can appear on screen. However, JavaScript on the parent page cannot read the cross-origin iframe's DOM by default. If legitimate communication between two frames is needed, use `postMessage()` and **verify `event.origin`** and message structure; the sender must choose a specific `targetOrigin` rather than `*` for sensitive data.
 
-Để ngăn **clickjacking** đối với trang nhạy cảm không được nhúng, server có thể trả:
+To prevent **clickjacking** on sensitive pages that should not be embedded, the server can return:
 
 ```http
 Content-Security-Policy: frame-ancestors 'none'
 X-Frame-Options: DENY
 ```
 
-Browser thi hành chính sách framing. `frame-ancestors` phải nằm trong **HTTP response header**, không dùng thẻ `<meta>` để thay thế.
+Browsers enforce framing policies. `frame-ancestors` must reside in an **HTTP response header**, not replaced by a `<meta>` tag.
 
-### 7.3. Không đọc được body vẫn có thể quan sát tín hiệu khác
+### 7.3. Even without reading the body, other signals may be observable
 
-Một trang bên ngoài đôi khi có thể quan sát sự kiện tải, thời gian phản hồi, thay đổi điều hướng hoặc đặc điểm hiển thị mà không đọc trực tiếp response. Nhóm rủi ro này thường được gọi là **cross-site leaks (XS-Leaks)**. SOP nhằm hạn chế nhiều quyền đọc trực tiếp nhưng không bảo đảm tuyệt đối chống mọi suy luận gián tiếp.
+An external page can sometimes observe load events, response timing, navigation changes, or rendering characteristics without directly reading the response. This class of risks is commonly called **cross-site leaks (XS-Leaks)**. SOP aims to restrict many direct reads, but does not provide an absolute guarantee against every indirect inference.
 
-Server nên tránh endpoint trả tín hiệu khác biệt dễ quan sát cho dữ liệu nhạy cảm, hạn chế việc nhúng không cần thiết, áp dụng `Cross-Origin-Resource-Policy` (CORP), `Cross-Origin-Opener-Policy` (COOP), `Cross-Origin-Embedder-Policy` (COEP) khi đúng mô hình đe dọa và kiểm tra xác thực/phân quyền. Những header này có vai trò khác nhau; **CORP/COEP không thay thế CORS** nếu JavaScript cần đọc response qua `fetch()`.
+Servers should avoid endpoints returning easily observable differing signals for sensitive data, restrict unnecessary embedding, apply `Cross-Origin-Resource-Policy` (CORP), `Cross-Origin-Opener-Policy` (COOP), and `Cross-Origin-Embedder-Policy` (COEP) when appropriate for the threat model, and enforce authentication/authorization checks. These headers serve different purposes; **CORP/COEP do not replace CORS** if JavaScript needs to read responses via `fetch()`.
 
-## 8. Thực hành: ba kết quả khác nhau cho cùng một API
+## 8. Hands-on: three different outcomes for the same API
 
-Bài thực hành chạy **chỉ trên localhost**, với **Node.js 18 trở lên**, không cần cài thư viện. Mục đích là đối chiếu ba tình huống:
+This lab runs **strictly on localhost**, with **Node.js 18 or newer**, requiring no package installations. The goal is to compare three scenarios:
 
-1. **GET hoặc POST đơn giản:** request đến API, response bị browser chặn đọc khi API không có CORS.
-2. **POST JSON cần preflight:** browser gửi `OPTIONS`, không gửi `POST` khi preflight thất bại.
-3. **`no-cors` GET:** request đến API nhưng JavaScript nhận **opaque response**.
+1. **Simple GET or POST:** request reaches the API; response read is blocked by the browser when the API lacks CORS.
+2. **JSON POST requiring preflight:** browser sends `OPTIONS` and does not send `POST` when preflight fails.
+3. **`no-cors` GET:** request reaches the API, yet JavaScript receives an **opaque response**.
 
-Hai origin của thí nghiệm:
+Two origins for the experiment:
 
 ```text
-http://localhost:3000  -> trang demo (browser đang mở)
-http://localhost:3001  -> API (khác origin vì khác port)
+http://localhost:3000  -> demo page (opened in browser)
+http://localhost:3001  -> API (cross-origin due to different port)
 ```
 
-### 8.1. Tạo `api.mjs`
+### 8.1. Create `api.mjs`
 
-Tạo file sau trong **thư mục thực hành riêng**, bên ngoài nội dung bài học:
+Create the following file in a **separate lab directory**, outside the lesson content:
 
 ```js
 import { createServer } from 'node:http';
 
 let counter = 0;
-const allowRead = false; // Vòng 2: đổi thành true rồi khởi động lại API.
+const allowRead = false; // Round 2: change to true and restart the API.
 const allowedOrigin = 'http://localhost:3000';
 
 createServer((req, res) => {
@@ -383,13 +383,13 @@ createServer((req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
 
-  // Cố ý không hỗ trợ preflight để nhìn thấy OPTIONS thất bại.
+  // Intentionally disable preflight support to observe OPTIONS failing.
   if (req.method === 'OPTIONS') {
     res.writeHead(405).end(JSON.stringify({ error: 'Preflight is disabled' }));
     return;
   }
 
-  // Khi bật, chỉ cho phép trang demo đọc response; không bật CORS toàn cục.
+  // When enabled, only allow the demo page to read responses; do not enable global CORS.
   if (allowRead && req.headers.origin === allowedOrigin) {
     res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
     res.setHeader('Vary', 'Origin');
@@ -401,9 +401,9 @@ createServer((req, res) => {
   }
 
   if (req.method === 'POST' && req.url === '/increment') {
-    // Chỉ là bộ đếm trong RAM cho demo; KHÔNG triển khai kiểu này vào production.
+    // In-memory counter for demo only; DO NOT deploy this pattern to production.
     counter += 1;
-    console.log('Counter tăng lên:', counter);
+    console.log('Counter incremented to:', counter);
     res.writeHead(200).end(JSON.stringify({ counter }));
     return;
   }
@@ -412,20 +412,20 @@ createServer((req, res) => {
 }).listen(3001, () => console.log('API: http://localhost:3001'));
 ```
 
-API cung cấp `GET /state` để xem bộ đếm và `POST /increment` để tăng bộ đếm. Endpoint không sử dụng session và không có dữ liệu nhạy cảm: đây là mô hình tối giản để chứng minh request có thể gây tác dụng phụ dù không đọc được response, **không phải ví dụ một CSRF hoàn chỉnh**.
+The API provides `GET /state` to view the counter and `POST /increment` to increment the counter. The endpoint uses no session and contains no sensitive data: it is a minimal model proving that a request can cause side effects even when the response cannot be read, **not an example of a complete CSRF**.
 
-### 8.2. Tạo `app.mjs`
+### 8.2. Create `app.mjs`
 
 ```js
 import { createServer } from 'node:http';
 
 const page = `<!doctype html>
-<html lang="vi">
+<html lang="en">
 <head><meta charset="utf-8"><title>Request vs Read</title></head>
 <body>
   <h1>Request vs Read: localhost:3000 → localhost:3001</h1>
-  <p>Mở DevTools (F12) → Console và Network trước khi bấm.</p>
-  <button id="get">1. GET /state (CORS mặc định)</button>
+  <p>Open DevTools (F12) → Console and Network before clicking.</p>
+  <button id="get">1. GET /state (default CORS)</button>
   <button id="post">2. POST form-urlencoded (simple request)</button>
   <button id="json">3. POST JSON (preflight)</button>
   <button id="opaque">4. GET no-cors (opaque)</button>
@@ -440,7 +440,7 @@ const page = `<!doctype html>
       try {
         const response = await fetch(api + path, options);
         if (response.type === 'opaque') {
-          log(name + ': opaque, status=' + response.status + ', body bị ẩn');
+          log(name + ': opaque, status=' + response.status + ', body is hidden');
           return;
         }
         log(name + ': HTTP ' + response.status + ', ' + await response.text());
@@ -477,7 +477,7 @@ createServer((_req, res) => {
 }).listen(3000, () => console.log('App: http://localhost:3000'));
 ```
 
-Mở **hai terminal** tại thư mục demo:
+Open **two terminals** in the demo directory:
 
 ```bash
 node api.mjs
@@ -487,107 +487,107 @@ node api.mjs
 node app.mjs
 ```
 
-Mở `http://localhost:3000`. Trước tiên để `allowRead = false`. Mở DevTools, chọn **Network** (có thể bật *Preserve log*) và **Console**, rồi bấm từng nút.
+Open `http://localhost:3000`. Leave `allowRead = false` first. Open DevTools, select **Network** (you can enable *Preserve log*) and **Console**, then click each button.
 
-### 8.3. Dự đoán và đối chiếu kết quả
+### 8.3. Predict and compare results
 
-| Thao tác trên trang | Terminal API | JavaScript trong trang | Bộ đếm |
+| Action on page | API terminal | Page JavaScript | Counter |
 | --- | --- | --- | --- |
-| **1. GET** | Nhận `GET /state` | `fetch` bị reject vì response thiếu CORS | Không đổi |
-| **2. POST form-urlencoded** | Nhận `POST /increment` | `fetch` bị reject vì không đọc được response | **Tăng 1** |
-| **3. POST JSON** | Nhận `OPTIONS /increment`, trả 405 | `fetch` bị reject trước khi gửi `POST` | **Không tăng** |
-| **4. GET no-cors** | Nhận `GET /state` | Promise thường resolve với `response.type === 'opaque'`, `status === 0` | Không đổi |
+| **1. GET** | Receives `GET /state` | `fetch` rejects because response lacks CORS | Unchanged |
+| **2. POST form-urlencoded** | Receives `POST /increment` | `fetch` rejects because response cannot be read | **Increases by 1** |
+| **3. POST JSON** | Receives `OPTIONS /increment`, returns 405 | `fetch` rejects before sending `POST` | **Does not increase** |
+| **4. GET no-cors** | Receives `GET /state` | Promise usually resolves with `response.type === 'opaque'`, `status === 0` | Unchanged |
 
-Để kiểm tra trạng thái thực của server, mở **tab mới** tới `http://localhost:3001/state`. Browser điều hướng trực tiếp và **hiển thị JSON cho người dùng**, nhưng script đang chạy ở tab `3000` vẫn không có quyền đọc JSON đó qua CORS. Đây là hai ngữ cảnh khác nhau: hiển thị qua điều hướng và đọc qua JavaScript.
+To verify the actual server state, open a **new tab** to `http://localhost:3001/state`. The browser navigates directly and **displays the JSON to the user**, yet scripts running in the `3000` tab still do not have permission to read that JSON via CORS. These are two different contexts: displaying via navigation and reading via JavaScript.
 
-Nếu bạn không thấy `OPTIONS` riêng trong Network, thử bật tùy chọn hiện request preflight của DevTools. Một số trình duyệt hiển thị hoặc nhóm request preflight khác nhau. Terminal API là nguồn quan sát bổ sung.
+If you do not see a separate `OPTIONS` in Network, try enabling DevTools' option to show preflight requests. Different browsers display or group preflight requests differently. The API terminal provides an additional source of observation.
 
-### 8.4. Bật quyền đọc bằng CORS
+### 8.4. Enable read access with CORS
 
-Dừng API, đổi `allowRead` thành `true`, chạy lại `node api.mjs`, tải lại `http://localhost:3000`.
+Stop the API, change `allowRead` to `true`, restart `node api.mjs`, and reload `http://localhost:3000`.
 
-- Nút **GET** giờ có thể đọc JSON nhờ `Access-Control-Allow-Origin: http://localhost:3000`.
-- Nút **POST form-urlencoded** có thể đọc response JSON sau khi server tăng bộ đếm.
-- Nút **POST JSON** vẫn thất bại, vì ví dụ **cố ý** trả 405 cho preflight. Chỉ thêm `Access-Control-Allow-Origin` trên response POST chưa đủ để thông qua preflight.
-- Nút **no-cors** vẫn trả response opaque: script đã chủ động chọn chế độ không đọc response.
+- The **GET** button can now read JSON thanks to `Access-Control-Allow-Origin: http://localhost:3000`.
+- The **POST form-urlencoded** button can read the JSON response after the server increments the counter.
+- The **POST JSON** button still fails, because the example **intentionally** returns 405 for preflight. Only adding `Access-Control-Allow-Origin` on the POST response is not enough to pass preflight.
+- The **no-cors** button still returns an opaque response: the script explicitly opted into a mode that does not read the response.
 
-Kiểm tra trong **Network → request → Headers**:
+Check in **Network → request → Headers**:
 
 ```http
 Origin: http://localhost:3000
 ```
 
-và khi `allowRead = true`:
+and when `allowRead = true`:
 
 ```http
 Access-Control-Allow-Origin: http://localhost:3000
 ```
 
-Hãy so sánh thông báo Console với log terminal và giá trị `/state`. Bài thực hành này cho thấy rõ **điểm xảy ra thay đổi trạng thái**, **điểm browser chặn đọc** và **điểm browser chặn gửi request chính**.
+Compare the Console messages with the terminal logs and `/state` values. This lab clearly demonstrates **where state changes occur**, **where the browser blocks reading**, and **where the browser blocks sending the main request**.
 
-### 8.5. Giới hạn thực hành và cách diễn giải
+### 8.5. Lab limitations and interpretation
 
-- Demo chỉ chạy trên localhost, không có người dùng thật, cookies hay quyền truy cập. Không dùng endpoint `/increment` như thiết kế production.
-- Request `fetch` ở đây không gửi cookie xuyên origin theo mặc định. Nếu thử phiên/cookie thật, cần đánh giá riêng `credentials`, `SameSite`, domain, CORS có credentials và CSRF.
-- Lỗi CORS và câu chữ do browser hiển thị có thể khác; giữ nguyên cấu hình và dựa trên **Network + server log + trạng thái server** để kết luận.
-- Một API có thể được gọi bởi công cụ HTTP ngoài browser dù CORS bị chặn. Vì vậy không dùng CORS làm biện pháp bảo vệ API khỏi client tùy ý.
+- The demo runs only on localhost, without real users, cookies, or access controls. Do not use the `/increment` endpoint as a production design.
+- The `fetch` requests here do not send cross-origin cookies by default. If testing real sessions/cookies, evaluate `credentials`, `SameSite`, domain, credentialed CORS, and CSRF separately.
+- Browser-displayed CORS errors and wording may vary; keep the configuration intact and rely on **Network + server logs + server state** to draw conclusions.
+- An API can be called by non-browser HTTP tools even when CORS is blocked. Therefore, do not use CORS as a measure to protect an API from arbitrary clients.
 
-## 9. Mô hình phân tích khi gặp lỗi thực tế
+## 9. Analysis model for real-world errors
 
-Khi frontend báo `CORS error`, hãy đi theo trình tự:
+When a frontend reports a `CORS error`, follow this sequence:
 
-1. **Xác định hai origin**: so sánh scheme, host, port của tài liệu và API. Đừng nhầm “cùng site” với “cùng origin”.
-2. **Xem request đã đi đến đâu**: Network có `OPTIONS`? Có request chính? Log server có nhận không? Có reverse proxy/CDN can thiệp không?
-3. **Đọc headers liên quan**: request `Origin`, `Access-Control-Request-Method`, `Access-Control-Request-Headers`; response `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers` và `Access-Control-Allow-Credentials` khi cần.
-4. **Kiểm tra credentials**: frontend có dùng cookie không? `fetch` dùng `credentials` gì? Cookie có thuộc phạm vi và được phép gửi không?
-5. **Đánh giá hành động server**: endpoint đã ghi dữ liệu chưa, có đòi xác thực/phân quyền và CSRF token không? Không thử lại thao tác không idempotent vô hạn vì tưởng request đã thất bại.
-6. **Chỉ sửa đúng nguyên nhân**: cấu hình CORS theo allowlist origin khi có nhu cầu đọc hợp lệ; xử lý `OPTIONS` nếu cần; giữ nguyên các kiểm tra nghiệp vụ và chính sách bảo mật phù hợp.
+1. **Identify both origins**: compare scheme, host, and port of the document and the API. Do not confuse "same-site" with "same-origin".
+2. **Trace how far the request got**: Does Network show `OPTIONS`? Is there a main request? Did server logs receive it? Is a reverse proxy/CDN intervening?
+3. **Read the relevant headers**: request `Origin`, `Access-Control-Request-Method`, `Access-Control-Request-Headers`; response `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers`, and `Access-Control-Allow-Credentials` when needed.
+4. **Check credentials**: does the frontend use cookies? What `credentials` mode does `fetch` use? Is the cookie within scope and permitted to be sent?
+5. **Evaluate server actions**: did the endpoint already write data, and does it require authentication/authorization and a CSRF token? Do not blindly retry non-idempotent operations thinking the request failed.
+6. **Fix only the root cause**: configure CORS with an origin allowlist when legitimate read access is needed; handle `OPTIONS` if necessary; preserve business checks and appropriate security policies.
 
-### Tình huống kiểm tra nhanh
+### Quick diagnostic scenarios
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cần xác minh |
+| Symptom | Possible cause | What to verify |
 | --- | --- | --- |
-| Network có `GET 200`, Console báo CORS | API thiếu CORS response header hợp lệ | `Origin` và `Access-Control-Allow-Origin` |
-| Network chỉ có `OPTIONS`, không có `POST` | Preflight thất bại | Response `OPTIONS`, method/header được cho phép |
-| `fetch(..., {mode:'no-cors'})` có `status=0` | Opaque response | `response.type`, không dùng `status=0` để suy luận HTTP status |
-| CORS hợp lệ nhưng API trả `403` | Server đã từ chối quyền | Log auth và authorization; không tùy tiện nới CORS |
-| POST báo lỗi CORS nhưng dữ liệu đã đổi | Request chính đã xử lý trước khi quyền đọc bị chặn | Log, database, idempotency/CSRF |
-| Server-to-server call thành công nhưng browser call thất bại | Chỉ browser bị SOP/CORS ràng buộc | Nguồn request, preflight và headers CORS |
+| Network shows `GET 200`, Console reports CORS | API lacks valid CORS response headers | `Origin` and `Access-Control-Allow-Origin` |
+| Network only shows `OPTIONS`, no `POST` | Preflight failed | `OPTIONS` response, allowed methods/headers |
+| `fetch(..., {mode:'no-cors'})` has `status=0` | Opaque response | `response.type`, do not use `status=0` to infer HTTP status |
+| Valid CORS, yet API returns `403` | Server rejected permissions | Auth and authorization logs; do not arbitrarily relax CORS |
+| POST reports CORS error, yet data changed | Main request was processed before read access was blocked | Logs, database, idempotency/CSRF |
+| Server-to-server call succeeds, yet browser call fails | Only browsers enforce SOP/CORS | Request source, preflight, and CORS headers |
 
-## 10. Câu hỏi tự đánh giá
+## 10. Self-assessment questions
 
-**Câu 1.** Browser script gọi `GET` sang API khác origin. API đã trả `200 OK`, nhưng Console báo lỗi CORS. API có chắc chưa nhận request không?
+**Q1.** A browser script sends a `GET` to a cross-origin API. The API returned `200 OK`, yet the Console reports a CORS error. Can we be sure the API did not receive the request?
 
-**Đáp án:** Không. Với request không cần preflight, API có thể nhận và trả response trước khi browser chặn script đọc. Kiểm tra Network và server log.
+**Answer:** No. For requests that do not require preflight, the API may receive and return a response before the browser blocks the script from reading it. Check Network and server logs.
 
-**Câu 2.** Browser gửi `OPTIONS`, API trả 405 và không thấy `POST`. Có thể kết luận `POST` đã thay đổi dữ liệu không?
+**Q2.** The browser sends `OPTIONS`, the API returns 405, and no `POST` appears. Can we conclude that `POST` modified data?
 
-**Đáp án:** Trong luồng preflight cụ thể này, browser chưa gửi **request POST chính**. Nhưng cần kiểm tra log và các luồng khác trước khi kết luận về trạng thái tổng thể.
+**Answer:** In this specific preflight flow, the browser has not sent the **main POST request**. However, check logs and other flows before concluding on the overall state.
 
-**Câu 3.** Vì sao `mode: 'no-cors'` không giúp frontend lấy JSON?
+**Q3.** Why does `mode: 'no-cors'` not help a frontend retrieve JSON?
 
-**Đáp án:** Response xuyên origin trong trường hợp này bị lọc thành **opaque**, không cung cấp status thật, headers hoặc body cho JavaScript.
+**Answer:** Cross-origin responses in this case are filtered into **opaque** responses, providing neither the real status, headers, nor body to JavaScript.
 
-**Câu 4.** Website lạ không đọc được response của endpoint đổi email. Điều đó có đủ chống CSRF không?
+**Q4.** An unfamiliar website cannot read the response of an email-change endpoint. Is that enough to prevent CSRF?
 
-**Đáp án:** Không. Request vẫn có thể được gửi và xử lý nếu cookie/phiên thỏa điều kiện. Server phải kiểm tra ý định (ví dụ CSRF token), xác thực, phân quyền và cookie policy thích hợp.
+**Answer:** No. The request can still be sent and processed if cookies/sessions meet the conditions. The server must verify intent (e.g., CSRF tokens), authentication, authorization, and appropriate cookie policies.
 
-**Câu 5.** Tại sao ảnh tải được nhưng `getImageData()` lại bị `SecurityError`?
+**Q5.** Why can an image load yet `getImageData()` throws a `SecurityError`?
 
-**Đáp án:** Quyền tải/hiển thị ảnh khác với quyền đọc pixel từ canvas. Ảnh cross-origin chưa đáp ứng cơ chế CORS phù hợp có thể làm canvas bị taint.
+**Answer:** Permission to load/display an image differs from permission to read pixels from a canvas. A cross-origin image that does not satisfy appropriate CORS mechanisms can taint the canvas.
 
-**Câu 6.** `https://app.example.com` và `https://api.example.com` có thể cùng site nhưng khác origin không? Điều này ảnh hưởng gì?
+**Q6.** Can `https://app.example.com` and `https://api.example.com` be same-site yet cross-origin? What does this affect?
 
-**Đáp án:** Có. Browser áp dụng CORS theo **origin** khi script cần đọc API; thuộc tính cookie `SameSite` dựa trên **site**, kết hợp các điều kiện cookie khác.
+**Answer:** Yes. Browsers apply CORS by **origin** when scripts need to read an API; the `SameSite` cookie attribute is based on **site**, combined with other cookie conditions.
 
-**Câu 7.** CORS cho phép origin `https://app.example.com` đọc dữ liệu của API. API có được bỏ kiểm tra quyền người dùng không?
+**Q7.** CORS allows the origin `https://app.example.com` to read data from an API. Can the API skip checking user permissions?
 
-**Đáp án:** Không. CORS không định danh người dùng hay phân quyền tài nguyên; các kiểm tra đó là trách nhiệm của server.
+**Answer:** No. CORS neither identifies users nor authorizes resources; those checks remain the server's responsibility.
 
-## Tài liệu tham khảo
+## References
 
 - MDN — [Same-origin policy](https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy).
-- MDN — [Cross-Origin Resource Sharing (CORS)](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) và [Using the Fetch API](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch).
-- MDN — [Request: mode](https://developer.mozilla.org/en-US/docs/Web/API/Request/mode) và [Response: type](https://developer.mozilla.org/en-US/docs/Web/API/Response/type).
+- MDN — [Cross-Origin Resource Sharing (CORS)](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) and [Using the Fetch API](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch).
+- MDN — [Request: mode](https://developer.mozilla.org/en-US/docs/Web/API/Request/mode) and [Response: type](https://developer.mozilla.org/en-US/docs/Web/API/Response/type).
 - MDN — [Using HTTP cookies](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Cookies), [Content Security Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP).
 - OWASP Cheat Sheet Series — [Cross-Site Request Forgery Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html), [Cross Site Scripting Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html), [Clickjacking Defense](https://cheatsheetseries.owasp.org/cheatsheets/Clickjacking_Defense_Cheat_Sheet.html).

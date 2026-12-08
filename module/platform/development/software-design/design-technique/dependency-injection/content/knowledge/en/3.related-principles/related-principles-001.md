@@ -1,27 +1,27 @@
-# Đảo ngược điều khiển (IoC) và quan hệ với DI
+# Inversion of Control (IoC) and Its Relationship to DI
 
-**Inversion of Control (IoC)**, hay **đảo ngược điều khiển**, là một ý tưởng thiết kế: một thành phần không tự nắm giữ mọi quyết định về cách chương trình được điều phối; một phần trách nhiệm điều phối được chuyển cho bên ngoài thành phần đó. Trong thiết kế hướng đối tượng, sự đảo ngược này có thể liên quan đến **ai quyết định khi nào mã được gọi** hoặc **ai quyết định tạo và lắp ghép những đối tượng mà mã cần sử dụng**.
+**Inversion of Control (IoC)** is a design idea: a component does not retain all decisions about how the program is orchestrated; part of the orchestration responsibility is transferred outside that component. In object-oriented design, this inversion can involve **who decides when code is called** or **who decides to create and wire the objects that the code needs to use**.
 
-**Dependency Injection (DI)**, hay **tiêm phụ thuộc**, là một kỹ thuật cụ thể để thực hiện IoC ở khía cạnh thứ hai: một đối tượng **nhận phụ thuộc từ bên ngoài** thay vì tự khởi tạo hoặc tự đi tìm phụ thuộc. DI không yêu cầu framework hay container; Java thuần đã đủ để thực hiện.
+**Dependency Injection (DI)** is a specific technique for realizing IoC in the second aspect: an object **receives its dependencies from the outside** instead of instantiating or looking up dependencies itself. DI does not require a framework or container; plain Java is sufficient to implement it.
 
-Bài học thuộc phần **Nguyên lý liên quan** của module **Dependency Injection**, tập trung vào mối quan hệ giữa IoC và DI, ranh giới trách nhiệm khi tạo đối tượng, composition root và những nhầm lẫn thường gặp trước khi học DI container.
+This lesson belongs to the **Related Principles** chapter of the **Dependency Injection** module, focusing on the relationship between IoC and DI, responsibility boundaries when creating objects, the composition root, and common misconceptions before learning DI containers.
 
-## 1. Hiểu đúng chữ “điều khiển” trong IoC
+## 1. Understanding the word "Control" in IoC
 
-Từ “điều khiển” dễ gây nhầm lẫn vì nó có thể chỉ những quyết định khác nhau. Khi phân tích IoC, hãy chỉ rõ **quyết định nào đã được chuyển ra ngoài**.
+The word "control" can easily cause confusion because it can refer to different decisions. When analyzing IoC, specify **which decision has been moved outside**.
 
-| Khía cạnh | Cách thành phần tự kiểm soát | Ví dụ đảo ngược điều khiển |
+| Aspect | How the component controls itself | Inversion of Control example |
 | --- | --- | --- |
-| **Luồng thực thi** | Thành phần tự quyết định khi nào chạy một đoạn xử lý khác | Framework hoặc cơ chế sự kiện gọi callback do ứng dụng cung cấp |
-| **Khởi tạo và lắp ghép đối tượng** | Lớp nghiệp vụ tự gọi `new` để chọn và tạo mọi cộng tác viên | Thành phần bên ngoài tạo phụ thuộc rồi chuyển chúng vào constructor của lớp nghiệp vụ |
+| **Execution flow** | The component decides when to run another piece of processing | A framework or event mechanism invokes a callback provided by the application |
+| **Object instantiation and wiring** | The business class calls `new` itself to choose and create all collaborators | An external component creates dependencies and passes them into the business class's constructor |
 
-Hai khía cạnh có thể xuất hiện riêng hoặc cùng nhau. Vì vậy không nên định nghĩa IoC chỉ là “framework gọi mã của ta”, cũng không nên giới hạn IoC vào một container DI.
+Both aspects can appear separately or together. Therefore, IoC should neither be defined solely as "the framework calls our code" nor restricted to a DI container.
 
-### IoC ở luồng thực thi: “đăng ký xử lý, rồi được gọi lại”
+### IoC in execution flow: "register a handler, then get called back"
 
-Khi viết một ứng dụng theo luồng tuần tự, mã thường trực tiếp gọi một hàm để thực hiện công việc. Với sự kiện hoặc framework, mã ứng dụng có thể **cung cấp một hàm xử lý**, còn hệ thống xung quanh quyết định thời điểm gọi hàm đó.
+When writing an application with sequential flow, code typically calls a function directly to perform work. With events or frameworks, application code can **provide a handler function**, while the surrounding system decides when to invoke that function.
 
-Ví dụ Java thuần với callback:
+Plain Java example with a callback:
 
 ```java
 import java.util.List;
@@ -30,30 +30,30 @@ List<String> names = new java.util.ArrayList<>(List.of("Bình", "An"));
 names.sort((left, right) -> left.compareTo(right));
 ```
 
-Ứng dụng cung cấp phép so sánh, trong khi thuật toán sắp xếp quyết định **khi nào** gọi `compare`. Đây là một ví dụ về việc chuyển một phần quyền điều phối cho thuật toán. Tương tự, event loop hoặc web framework có thể gọi callback/handler khi có sự kiện hoặc request.
+The application provides the comparison operation, while the sorting algorithm decides **when** to call `compare`. This is an example of transferring part of the orchestration authority to the algorithm. Similarly, an event loop or web framework can invoke a callback/handler when an event or request arrives.
 
-Callback giúp thấy ý tưởng IoC về **thời điểm gọi mã**; tuy nhiên, không phải cứ truyền callback là đã áp dụng DI theo nghĩa quản lý phụ thuộc của đối tượng. Để phân biệt chính xác, cần xem đối tượng có đang được **cung cấp cộng tác viên** hay chỉ đang truyền một hành vi tạm thời cho một thao tác.
+Callbacks illustrate the IoC idea regarding **when code is called**; however, passing a callback does not automatically mean applying DI in the sense of managing an object's dependencies. To distinguish accurately, check whether the object is being **supplied with collaborators** or merely passing a temporary behavior for a single operation.
 
-### IoC ở việc tạo đối tượng: “được cấp cộng tác viên”
+### IoC in object creation: "being supplied with collaborators"
 
-Giả sử `RegistrationService` cần một nơi lưu người dùng và một nơi phát sự kiện. Nếu tự tạo các cộng tác viên, lớp sẽ đồng thời quyết định:
+Suppose `RegistrationService` needs a place to store users and a place to publish events. If it creates its collaborators itself, the class simultaneously decides:
 
-- Dùng cơ sở dữ liệu hoặc bộ nhớ để lưu người dùng.
-- Phát sự kiện trực tiếp, qua message broker hay chỉ ghi log.
-- Tạo phụ thuộc một lần hay tạo lại trong từng lần gọi.
-- Dùng cấu hình nào và ai giải phóng tài nguyên.
+- Whether to use a database or in-memory storage to save users.
+- Whether to publish events directly, via a message broker, or merely log them.
+- Whether to create dependencies once or recreate them on every call.
+- Which configuration to use and who releases resources.
 
-Đó là những quyết định về **lắp ghép ứng dụng**, không phải quy tắc nghiệp vụ “lưu người dùng rồi phát sự kiện”. Đưa các quyết định này về nơi khởi động chương trình là một cách thực hiện IoC thông qua DI.
+Those are **application wiring** decisions, not the business rule "save the user and then publish an event." Moving these decisions to the program's startup point is one way to implement IoC through DI.
 
-## 2. Từ tự tạo phụ thuộc đến constructor injection
+## 2. From self-creating dependencies to constructor injection
 
-Xét cách làm ban đầu dưới đây. Các adapter `JdbcUserStore` và `KafkaEventPublisher` chỉ là tên minh họa cho triển khai hạ tầng, chưa cần cài đặt ở đoạn mã này.
+Consider the initial approach below. The adapters `JdbcUserStore` and `KafkaEventPublisher` are just illustrative names for infrastructure implementations and do not need to be implemented in this snippet.
 
 ```java
-// Minh họa vấn đề: service tự chọn implementation và cấu hình.
+// Illustrating the problem: the service chooses implementations and configuration itself.
 final class RegistrationService {
-    private final UserStore users = new JdbcUserStore(/* cấu hình */);
-    private final EventPublisher events = new KafkaEventPublisher(/* cấu hình */);
+    private final UserStore users = new JdbcUserStore(/* configuration */);
+    private final EventPublisher events = new KafkaEventPublisher(/* configuration */);
 
     void register(User user) {
         users.save(user);
@@ -62,9 +62,9 @@ final class RegistrationService {
 }
 ```
 
-Ngay cả khi kiểu của trường là interface `UserStore` và `EventPublisher`, biểu thức `new` vẫn gắn service với các triển khai cụ thể. Muốn kiểm thử bằng bộ nhớ, thay message broker hay điều chỉnh vòng đời, người sử dụng `RegistrationService` không thể chọn các phụ thuộc từ bên ngoài theo cách thông thường.
+Even when the field types are the interfaces `UserStore` and `EventPublisher`, the `new` expressions still bind the service to concrete implementations. To test with in-memory storage, swap the message broker, or adjust lifecycles, callers of `RegistrationService` cannot choose dependencies from the outside in the normal way.
 
-Ta chuyển quyết định khởi tạo ra ngoài:
+We move the instantiation decision outside:
 
 ```java
 import java.util.Objects;
@@ -85,47 +85,47 @@ final class RegistrationService {
 }
 ```
 
-Với thiết kế này:
+With this design:
 
-1. `RegistrationService` quyết định **cần làm gì** với `UserStore` và `EventPublisher`.
-2. Thành phần lắp ghép quyết định **cung cấp instance nào** cho từng hợp đồng.
-3. Cấu hình và vòng đời của các instance có thể được quản lý từ nơi lắp ghép.
+1. `RegistrationService` decides **what to do** with `UserStore` and `EventPublisher`.
+2. The wiring component decides **which instance to provide** for each contract.
+3. Configuration and lifecycles of the instances can be managed from the wiring site.
 
-Lưu ý: **`RegistrationService` vẫn chủ động gọi `users.save(...)` và `events.publish(...)`**. DI không đảo ngược mọi hướng gọi phương thức; nó chuyển quyền kiểm soát **khởi tạo và cung cấp phụ thuộc**. Nhầm lẫn hai loại điều khiển thường dẫn đến kết luận sai rằng một lớp dùng DI phải được framework gọi hoặc không được phép gọi các phụ thuộc.
+Note: **`RegistrationService` still actively calls `users.save(...)` and `events.publish(...)`**. DI does not invert every method call direction; it transfers control over **creating and providing dependencies**. Confusing the two types of control often leads to the false conclusion that a class using DI must be called by a framework or is not allowed to call its dependencies.
 
-## 3. Sơ đồ quan hệ IoC, DI và composition root
+## 3. Diagram of IoC, DI, and composition root relationships
 
 ```mermaid
 flowchart TD
-    Root["Composition root / nơi khởi động"]
+    Root["Composition root / startup site"]
     Store["UserStore implementation"]
     Events["EventPublisher implementation"]
     Service["RegistrationService"]
 
-    Root -->|"tạo và cấu hình"| Store
-    Root -->|"tạo và cấu hình"| Events
-    Root -->|"tiêm qua constructor"| Service
-    Service -->|"gọi save qua hợp đồng"| Store
-    Service -->|"gọi publish qua hợp đồng"| Events
+    Root -->|"creates and configures"| Store
+    Root -->|"creates and configures"| Events
+    Root -->|"injects via constructor"| Service
+    Service -->|"calls save via contract"| Store
+    Service -->|"calls publish via contract"| Events
 ```
 
-**Composition root** là điểm lắp ghép các đối tượng của ứng dụng. Trong một chương trình Java đơn giản, đó thường là `main()`; trong ứng dụng dùng framework, nó có thể nằm ở phần cấu hình hoặc bootstrap. Composition root biết các triển khai cụ thể, còn mã nghiệp vụ tập trung vào hành vi mà mình cần.
+The **Composition root** is the place where the application's objects are wired together. In a simple Java program, this is usually `main()`; in an application using a framework, it may reside in configuration or bootstrap code. The composition root knows the concrete implementations, while business code focuses on the behavior it needs.
 
-Quan hệ các khái niệm có thể diễn đạt chính xác như sau:
+The relationships among these concepts can be stated precisely as follows:
 
-| Khái niệm | Vai trò | Có cần framework? |
+| Concept | Role | Requires a framework? |
 | --- | --- | --- |
-| **IoC** | Ý tưởng chuyển một phần quyền điều phối ra bên ngoài thành phần | Không |
-| **DI** | Kỹ thuật cung cấp phụ thuộc từ bên ngoài thành phần | Không |
-| **Constructor injection** | Hình thức DI nhận các phụ thuộc qua tham số constructor | Không |
-| **Composition root** | Nơi tạo, cấu hình và lắp ghép các instance thành đồ thị đối tượng | Không |
-| **DI container** | Công cụ hỗ trợ đăng ký, khởi tạo, nối phụ thuộc và quản lý vòng đời theo cấu hình | Có dùng một container, nhưng không bắt buộc để áp dụng DI |
+| **IoC** | The idea of transferring part of orchestration authority outside a component | No |
+| **DI** | The technique of providing dependencies from outside a component | No |
+| **Constructor injection** | A form of DI that receives dependencies via constructor parameters | No |
+| **Composition root** | The place that creates, configures, and wires instances into an object graph | No |
+| **DI container** | A tool that helps register, instantiate, wire dependencies, and manage lifecycles per configuration | Uses a container, but not mandatory for applying DI |
 
-Nói gọn: **DI là một cách hiện thực IoC**, nhưng **IoC không đồng nghĩa với DI**. Một ứng dụng có thể sử dụng IoC qua callback mà không dùng DI; một ứng dụng có thể thực hiện DI thủ công mà không cần framework đảo ngược luồng gọi request.
+In short: **DI is one way to implement IoC**, but **IoC is not synonymous with DI**. An application can use IoC via callbacks without using DI; an application can perform manual DI without needing a framework to invert request call flow.
 
-## 4. Thực hành IoC bằng DI thủ công trong Java
+## 4. Practicing IoC with manual DI in Java
 
-Ví dụ sau là một chương trình Java 17 độc lập. `RegistrationService` chỉ nhận hợp đồng `UserStore` và `EventPublisher`; `Main` chịu trách nhiệm lắp ghép, còn các implementation nhỏ ghi nhận lời gọi để xác minh hành vi. Không cần Spring, Guice, Mockito hay cơ sở dữ liệu.
+The following example is a standalone Java 17 program. `RegistrationService` only receives the `UserStore` and `EventPublisher` contracts; `Main` is responsible for wiring, while small implementations record calls to verify behavior. No Spring, Guice, Mockito, or database is required.
 
 ```java
 import java.util.ArrayList;
@@ -169,7 +169,7 @@ final class RegistrationService {
 
 public class Main {
     public static void main(String[] args) {
-        // Composition root cho tình huống kiểm thử:
+        // Composition root for a test scenario:
         List<String> calls = new ArrayList<>();
         UserStore recordingStore =
                 user -> calls.add("save:" + user.username());
@@ -193,24 +193,24 @@ public class Main {
 }
 ```
 
-Lưu mã vào `Main.java` rồi chạy với JDK 17 trở lên:
+Save the code to `Main.java` and run with JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 PASS: [save:lan, publish:USER_REGISTERED:lan]
 ```
 
-Trong phiên bản chạy thật, chính nơi lắp ghép có thể khởi tạo `JdbcUserStore` cùng `KafkaEventPublisher` và truyền vào **cùng** constructor đó. Mã `RegistrationService` không phải sửa theo môi trường sử dụng.
+In the production version, the same wiring site can instantiate `JdbcUserStore` along with `KafkaEventPublisher` and pass them into the **same** constructor. `RegistrationService` code does not need to change based on the runtime environment.
 
-### Thử nghiệm thêm: điều khiển một lỗi trong phụ thuộc
+### Additional experiment: controlling a failure in a dependency
 
-Giả sử lưu người dùng thất bại. Ta có thể lắp ghép một `UserStore` ném ngoại lệ để xác minh sự kiện không được phát. Đoạn sau là phần thử nghiệm bổ sung có thể đặt trong `main()` sau ví dụ trên:
+Suppose saving a user fails. We can wire a `UserStore` that throws an exception to verify that the event is not published. The following snippet is an additional test that can be placed in `main()` after the example above:
 
 ```java
 List<String> failureEvents = new ArrayList<>();
@@ -228,21 +228,21 @@ try {
 }
 
 if (!caught || !failureEvents.isEmpty()) {
-    throw new AssertionError("Không phát sự kiện khi lưu thất bại");
+    throw new AssertionError("Must not publish event when saving fails");
 }
 ```
 
-Đây là một lợi ích trực tiếp của DI: bài kiểm thử có thể **chọn hành vi của cộng tác viên**. Tuy nhiên, DI không tự bảo đảm tính nhất quán nếu thao tác lưu thành công nhưng phát sự kiện thất bại; đó là bài toán riêng về giao dịch, độ tin cậy và kiến trúc.
+This is a direct benefit of DI: the test can **choose collaborator behavior**. However, DI does not automatically guarantee consistency if saving succeeds while publishing the event fails; that is a separate problem of transactions, reliability, and architecture.
 
-## 5. IoC và DI khác Dependency Inversion Principle (DIP) thế nào?
+## 5. How do IoC and DI differ from the Dependency Inversion Principle (DIP)?
 
-Ba cụm từ dễ bị lẫn vì đều liên quan tới dependency:
+These three phrases are easily confused because all relate to dependencies:
 
-- **IoC (Inversion of Control):** mô tả việc chuyển quyền điều phối nào đó ra bên ngoài.
-- **DI (Dependency Injection):** mô tả *cách truyền phụ thuộc* vào một đối tượng.
-- **DIP (Dependency Inversion Principle):** nguyên lý thiết kế nói rằng mô-đun cấp cao và cấp thấp nên cùng phụ thuộc vào **abstraction**; abstraction không nên phụ thuộc vào chi tiết triển khai.
+- **IoC (Inversion of Control):** describes transferring some orchestration authority outside a component.
+- **DI (Dependency Injection):** describes *how dependencies are passed* into an object.
+- **DIP (Dependency Inversion Principle):** a design principle stating that high-level and low-level modules should both depend on **abstractions**; abstractions should not depend on implementation details.
 
-Ví dụ, đoạn mã dưới đây có **constructor injection** vì phụ thuộc được cung cấp từ ngoài, nhưng service vẫn phụ thuộc trực tiếp vào một kiểu triển khai cụ thể:
+For example, the snippet below uses **constructor injection** because the dependency is supplied from outside, yet the service still depends directly on a concrete implementation type:
 
 ```java
 final class ReportService {
@@ -254,74 +254,74 @@ final class ReportService {
 }
 ```
 
-Như vậy, **có DI chưa đủ để kết luận thiết kế tuân DIP**. Nếu `ReportService` phụ thuộc vào interface `ReportRepository`, còn `JdbcReportRepository` triển khai interface ấy, ranh giới giữa chính sách báo cáo và chi tiết JDBC sẽ được tách rõ hơn.
+Thus, **having DI is not enough to conclude that a design follows DIP**. If `ReportService` depends on the `ReportRepository` interface, and `JdbcReportRepository` implements that interface, the boundary between reporting policy and JDBC details will be separated more cleanly.
 
-Chiều ngược lại cũng cần phân biệt: một thiết kế phụ thuộc vào interface nhưng vẫn tự `new` một triển khai trong thân service thì chưa đạt mục tiêu **trao quyền chọn dependency** cho người lắp ghép. Dùng interface và dùng DI giải quyết hai câu hỏi khác nhau: **phụ thuộc vào hợp đồng nào** và **ai cấp instance đáp ứng hợp đồng ấy**.
+The reverse distinction is also needed: a design that depends on an interface but still calls `new` on an implementation inside the service body has not achieved the goal of **granting the dependency choice** to the assembler. Using interfaces and using DI answer two different questions: **which contract to depend on** and **who provides the instance fulfilling that contract**.
 
-Không cần tạo interface cho mọi đối tượng. Chẳng hạn, một `Clock` cụ thể cũng có thể được tiêm qua constructor để kiểm thử thời gian; và những đối tượng giá trị ngắn hạn vẫn có thể được khởi tạo trực tiếp trong phương thức.
+There is no need to create an interface for every object. For example, a concrete `Clock` can also be injected via constructor to test time; and short-lived value objects can still be instantiated directly inside methods.
 
-## 6. IoC container, DI container và Service Locator
+## 6. IoC container, DI container, and Service Locator
 
-Trong nhiều framework, các từ **IoC container** và **DI container** được dùng gần như thay thế nhau vì công cụ vừa cấu hình vừa cung cấp đối tượng. Một container thường hỗ trợ đăng ký implementation, giải quyết quan hệ phụ thuộc, tạo object graph, và đôi khi quản lý scope, lifecycle hay callback khởi tạo. Đó là phần **tự động hóa công việc lắp ghép** vốn vẫn có thể viết bằng Java thuần.
+In many frameworks, the terms **IoC container** and **DI container** are used almost interchangeably because the tool both configures and supplies objects. A container typically supports registering implementations, resolving dependency relationships, building the object graph, and sometimes managing scopes, lifecycles, or initialization callbacks. That is the **automation of wiring work** that can still be written in plain Java.
 
-Ví dụ, trong ứng dụng không có container:
+For example, in an application without a container:
 
 ```java
-UserStore store = new JdbcUserStore(/* cấu hình */);
-EventPublisher publisher = new KafkaEventPublisher(/* cấu hình */);
+UserStore store = new JdbcUserStore(/* configuration */);
+EventPublisher publisher = new KafkaEventPublisher(/* configuration */);
 RegistrationService service = new RegistrationService(store, publisher);
 ```
 
-Các lớp `JdbcUserStore` và `KafkaEventPublisher` ở đây là adapter giả định, nên đoạn mã minh họa cấu hình **không phải ví dụ độc lập có thể biên dịch**. Điều cần quan sát là vị trí lắp ghép; container, nếu được dùng sau này, sẽ hỗ trợ thực hiện các bước tương tự.
+`JdbcUserStore` and `KafkaEventPublisher` here are hypothetical adapters, so this configuration-illustrating snippet **is not a standalone compilable example**. What to observe is the wiring location; a container, if used later, will help perform similar steps.
 
-Một cách khác đôi khi xuất hiện là **Service Locator**:
+Another approach that sometimes appears is **Service Locator**:
 
 ```java
-// Minh họa Service Locator, không phải constructor injection:
+// Illustrating Service Locator, not constructor injection:
 final class RegistrationService {
     private final UserStore users = Services.get(UserStore.class);
     private final EventPublisher events = Services.get(EventPublisher.class);
 }
 ```
 
-Một registry ngoài có thể quyết định implementation, nhưng `RegistrationService` vẫn **chủ động tra cứu** các phụ thuộc, còn constructor không cho thấy lớp cần gì. Vì vậy Service Locator và constructor injection không giống nhau. Service Locator có thể là một cách chuyển bớt trách nhiệm tạo đối tượng, nhưng lạm dụng nó làm dependency trở nên ngầm, khó kiểm thử và khó nhận biết lúc khởi tạo. Khi có thể, khai báo rõ các dependency bắt buộc bằng constructor giúp API minh bạch hơn.
+An external registry may decide the implementation, yet `RegistrationService` still **actively looks up** its dependencies, and the constructor does not show what the class needs. Therefore, Service Locator and constructor injection are not the same. Service Locator can be a way to offload object creation responsibility, but overusing it makes dependencies implicit, harder to test, and harder to recognize at instantiation time. When possible, declaring required dependencies explicitly via the constructor makes the API more transparent.
 
-## 7. Lợi ích và giới hạn cần nắm trước khi dùng DI container
+## 7. Benefits and limits to grasp before using a DI container
 
-DI thủ công có các lợi ích thiết thực:
+Manual DI offers practical benefits:
 
-1. **Thay đổi implementation** ở nơi lắp ghép mà giữ nguyên cách service dùng hợp đồng.
-2. **Kiểm thử cô lập:** đưa fake/stub vào service để điều khiển kết quả và quan sát lời gọi, giảm phụ thuộc vào môi trường ngoài.
-3. **Công khai các điều kiện cần thiết:** constructor cho thấy service cần bao nhiêu cộng tác viên và thuộc loại gì.
-4. **Quản lý vòng đời có chủ đích:** nơi lắp ghép có thể chọn chia sẻ một instance, tạo instance cho mỗi request hoặc đóng tài nguyên đúng lúc.
+1. **Swapping implementations** at the wiring site while keeping how the service uses the contract unchanged.
+2. **Isolated testing:** passing fakes/stubs into the service to control outcomes and observe calls, reducing reliance on external environments.
+3. **Making prerequisites explicit:** the constructor shows how many collaborators the service needs and of what types.
+4. **Intentional lifecycle management:** the wiring site can choose to share one instance, create an instance per request, or close resources at the right time.
 
-Nhưng DI không tự giải quyết mọi vấn đề thiết kế:
+However, DI does not automatically solve every design problem:
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Muốn IoC thì bắt buộc dùng Spring.” | DI bằng Java thuần đã đảo quyền kiểm soát việc lắp ghép; framework chỉ hỗ trợ tự động hóa. |
-| “Có DI thì mọi phụ thuộc đều đã được tách lỏng.” | Nếu một lớp vẫn phụ thuộc trực tiếp vào API hạ tầng phức tạp, coupling vẫn tồn tại. |
-| “Phải đưa tất cả `new` vào container.” | Khởi tạo đối tượng giá trị hoặc dữ liệu tạm bên trong phương thức vẫn bình thường. |
-| “Tiêm singleton là luôn an toàn.” | Chia sẻ instance cần xét trạng thái và tính an toàn khi nhiều luồng cùng truy cập. |
-| “DI xử lý được giao dịch, retry hoặc lỗi mạng.” | DI chỉ cung cấp cộng tác viên; hành vi lỗi và chính sách tin cậy phải được thiết kế riêng. |
-| “Constructor có nhiều tham số thì thêm container là xong.” | Số phụ thuộc quá lớn có thể cho thấy lớp gánh quá nhiều trách nhiệm; container không tự sửa thiết kế đó. |
+| "To have IoC, you must use Spring." | DI in plain Java already inverts control over wiring; frameworks only help automate it. |
+| "With DI, all dependencies are loosely coupled." | If a class still depends directly on a complex infrastructure API, coupling remains. |
+| "Every `new` must be moved into the container." | Instantiating value objects or temporary data inside methods remains normal. |
+| "Injecting a singleton is always safe." | Sharing an instance requires examining state and thread safety when multiple threads access it concurrently. |
+| "DI handles transactions, retries, or network errors." | DI only provides collaborators; failure behavior and reliability policies must be designed separately. |
+| "If a constructor has too many parameters, just add a container." | Too many dependencies may indicate a class carries too many responsibilities; a container does not fix that design by itself. |
 
-Khi ứng dụng phát triển, hãy xác định rõ **ai tạo, ai dùng, ai đóng** các đối tượng giữ tài nguyên như connection pool, HTTP client hay executor. Tiêm một đối tượng dùng chung vào nhiều service có thể có lợi về hiệu năng, nhưng cần kiểm tra thread safety và scope. Với chuỗi phụ thuộc vòng tròn `A → B → A`, constructor injection thường làm vấn đề lộ ra lúc lắp ghép; nên xem lại ranh giới trách nhiệm thay vì che giấu vòng lặp.
+As the application grows, clearly establish **who creates, who uses, and who closes** resource-holding objects such as connection pools, HTTP clients, or executors. Injecting a shared object into multiple services can benefit performance, but thread safety and scope must be verified. With circular dependency chains `A → B → A`, constructor injection usually exposes the issue at wiring time; revisit responsibility boundaries instead of hiding the cycle.
 
-## 8. Tự kiểm tra hiểu bài
+## 8. Self-check understanding
 
-**Tình huống 1.** Một thư viện gọi hàm listener mỗi khi có sự kiện. Đây có phải IoC không? Ở khía cạnh **điều phối lời gọi**, có: thư viện quyết định thời điểm chạy mã listener. Chưa đủ dữ kiện để kết luận có DI cho các dependency của listener.
+**Scenario 1.** A library calls a listener function whenever an event occurs. Is this IoC? In terms of **call orchestration**, yes: the library decides when the listener code runs. There is not enough information to conclude whether DI is used for the listener's dependencies.
 
-**Tình huống 2.** `BillingService` nhận `PaymentClient` qua constructor, còn `Main` quyết định tạo client thật hay client giả. Đây có phải DI không? **Có**: caller cấp cộng tác viên; service không tự tạo hoặc tra cứu client. Nó là một cách hiện thực IoC về khởi tạo/lắp ghép.
+**Scenario 2.** `BillingService` receives `PaymentClient` via constructor, while `Main` decides whether to create a real client or a fake client. Is this DI? **Yes**: the caller supplies the collaborator; the service does not create or look up the client itself. It is an implementation of IoC for instantiation/wiring.
 
-**Tình huống 3.** `BillingService` nhận trực tiếp `StripePaymentClient` qua constructor. Có DI không? **Có**, vì instance vẫn được cung cấp từ ngoài; tuy vậy mô-đun cấp cao vẫn gắn với kiểu cụ thể nên chưa đạt mức tách khỏi hạ tầng như khi phụ thuộc vào hợp đồng phù hợp.
+**Scenario 3.** `BillingService` receives `StripePaymentClient` directly via constructor. Is DI present? **Yes**, because the instance is still supplied from outside; however, the high-level module remains coupled to a concrete type and thus has not achieved the same decoupling from infrastructure as depending on an appropriate contract.
 
-**Tình huống 4.** Thay lệnh `new` bằng `GlobalContainer.resolve()` ngay trong mọi service có cải thiện không? Nó có thể tập trung đăng ký implementation, nhưng vẫn che giấu dependency và giữ thói quen tự tra cứu. Ưu tiên truyền dependency vào service từ composition root nếu không có lý do rõ ràng cho cách tra cứu động.
+**Scenario 4.** Does replacing `new` with `GlobalContainer.resolve()` inside every service improve things? It may centralize implementation registration, yet it still hides dependencies and preserves the habit of self-lookup. Prefer passing dependencies into the service from the composition root unless there is a clear reason for dynamic lookup.
 
-## Ghi nhớ
+## Takeaways
 
-- **IoC là nguyên lý rộng:** chuyển một phần quyền điều phối về bên ngoài thành phần; có thể áp dụng cho luồng thực thi hoặc việc tạo/lắp ghép phụ thuộc.
-- **DI là kỹ thuật cụ thể:** một đối tượng nhận phụ thuộc từ bên ngoài, thường qua constructor đối với dependency bắt buộc.
-- **Composition root** sở hữu quyết định tạo và ghép các implementation, trong khi service dùng dependency để thực hiện nghiệp vụ.
-- **DI, DIP và DI container không đồng nghĩa:** DI nói về cách cung cấp, DIP nói về hướng phụ thuộc giữa chính sách và chi tiết, còn container là công cụ hỗ trợ lắp ghép và quản lý đối tượng.
-- Có thể học và thực hành DI đầy đủ bằng **Java thuần**, từ việc tiêm cộng tác viên, viết test cho đến suy nghĩ về scope và vòng đời, trước khi mở rộng sang container.
+- **IoC is a broad principle:** transferring part of orchestration authority outside a component; it can apply to execution flow or to dependency creation/wiring.
+- **DI is a specific technique:** an object receives dependencies from the outside, typically via constructor for required dependencies.
+- **Composition root** owns the decision to create and wire implementations, while the service uses dependencies to carry out business logic.
+- **DI, DIP, and DI container are not synonymous:** DI is about how dependencies are provided, DIP is about dependency direction between policies and details, and a container is a tool assisting with wiring and object management.
+- DI can be learned and practiced thoroughly in **plain Java**—from injecting collaborators and writing tests to reasoning about scope and lifecycle—before expanding to a container.

@@ -1,99 +1,99 @@
-# Khôi phục cluster state, feature state và thành phần hệ thống
+# Restoring Cluster State, Feature States, and System Components
 
-Bài học thuộc chương **Sao lưu và khôi phục** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn dùng Elasticsearch để lập chỉ mục, tìm kiếm toàn văn và phân tích dữ liệu document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search. Nội dung cũng thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java hoặc Spring Data Elasticsearch.
+This lesson belongs to the **Backup and Recovery** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module teaches using Elasticsearch for indexing, full-text search, and document analysis, from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search. It also includes hands-on shard administration, query optimization, security, backup, and integrating Java or Spring Data Elasticsearch.
 
-Khi phục hồi một cluster, chỉ đưa các document trở lại là chưa đủ. Ứng dụng còn phụ thuộc vào index template, ingest pipeline, ILM policy, persistent cluster settings, stored scripts, alias và trạng thái của các tính năng hệ thống như Security hoặc Kibana. Elasticsearch tổ chức những thành phần này thành các phạm vi snapshot khác nhau: dữ liệu index, global cluster state và feature state. Hiểu đúng từng phạm vi giúp chọn đúng phần cần khôi phục, tránh ghi đè cấu hình đang chạy hoặc làm mất trạng thái của thành phần hệ thống.
+When recovering a cluster, bringing back documents alone is not enough. Applications also depend on index templates, ingest pipelines, ILM policies, persistent cluster settings, stored scripts, aliases, and the state of system features such as Security or Kibana. Elasticsearch organizes these components into distinct snapshot scopes: index data, global cluster state, and feature states. Understanding each scope accurately helps you choose the right components to restore, avoiding overwriting running configurations or losing system component state.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt dữ liệu index, global cluster state và feature state.
-- Xác định thành phần nào được snapshot theo từng phạm vi.
-- Lập kế hoạch snapshot để phục hồi dữ liệu ứng dụng và trạng thái hệ thống.
-- Khôi phục global cluster state có kiểm soát.
-- Khôi phục feature state như Security hoặc Kibana theo đúng quy trình.
-- Phục hồi một index riêng lẻ mà không làm thay đổi cấu hình cluster.
-- Kiểm tra tương thích phiên bản, xung đột tên và trạng thái sau restore.
+- Distinguish index data, global cluster state, and feature states.
+- Identify which components are included in each snapshot scope.
+- Plan snapshots to recover application data and system state.
+- Restore global cluster state in a controlled manner.
+- Restore feature states such as Security or Kibana following proper procedures.
+- Recover an individual index without altering cluster configuration.
+- Verify version compatibility, name conflicts, and post-restore status.
 
-## 1. Ba phạm vi cần phân biệt
+## 1. Three scopes to distinguish
 
-### 1.1. Dữ liệu index và index metadata
+### 1.1. Index data and index metadata
 
-Snapshot của một index chứa dữ liệu shard cùng metadata cần thiết để phục hồi index, chẳng hạn mapping, settings và alias gắn với index đó. Khi restore, Elasticsearch tạo lại các shard từ dữ liệu snapshot và phân bổ chúng theo topology hiện tại.
+A snapshot of an index contains shard data along with metadata needed to restore the index, such as mappings, settings, and aliases attached to that index. During restore, Elasticsearch recreates the shards from snapshot data and allocates them according to the current topology.
 
-Ví dụ, index `orders-000123` có thể chứa:
+For example, index `orders-000123` may contain:
 
-- Document đã được lập chỉ mục.
-- Mapping và analyzer được khai báo trong index.
-- Index settings như số replica, refresh interval và codec.
-- Alias được lưu cùng index metadata.
+- Indexed documents.
+- Mappings and analyzers declared in the index.
+- Index settings such as replica count, refresh interval, and codec.
+- Aliases stored with the index metadata.
 
-Các cấu hình cấp cluster như index template, ingest pipeline dùng chung hoặc ILM policy không nên được xem là tự động khôi phục chỉ vì đã restore một index. Chúng thuộc phạm vi cluster state hoặc cần được khôi phục riêng.
+Cluster-level configurations such as index templates, shared ingest pipelines, or ILM policies should not be assumed to restore automatically just because an index was restored. They belong to the cluster state scope or must be restored separately.
 
 ### 1.2. Global cluster state
 
-Global cluster state là trạng thái metadata cấp cluster được lưu cùng snapshot khi bật `include_global_state`. Phạm vi này có thể chứa các thành phần như:
+Global cluster state is cluster-level metadata stored in a snapshot when `include_global_state` is enabled. This scope can include components such as:
 
 - Persistent cluster settings.
-- Index template và component template.
-- Ingest pipeline.
-- ILM policy.
+- Index templates and component templates.
+- Ingest pipelines.
+- ILM policies.
 - Stored scripts.
-- Các metadata cấp cluster khác được Elasticsearch hỗ trợ trong phiên bản tương ứng.
+- Other cluster-level metadata supported by Elasticsearch in the respective version.
 
-Global state mô tả cấu hình tại thời điểm snapshot được tạo. Khi khôi phục vào một cluster đang hoạt động, những cấu hình cùng tên có thể bị thay thế bởi phiên bản trong snapshot. Vì vậy, restore global state có phạm vi ảnh hưởng rộng và cần được thực hiện có chủ đích.
+Global state describes configurations at the time the snapshot was created. When restoring into a running cluster, configurations with matching names may be replaced by the versions from the snapshot. Therefore, restoring global state has a broad blast radius and must be performed intentionally.
 
-Global cluster state không phải ảnh chụp toàn bộ tiến trình đang chạy, trạng thái heap, kết nối mạng, node identity hoặc topology vật lý của cluster. Những thành phần đó phải được tái tạo bằng cấu hình hạ tầng và quy trình vận hành.
+Global cluster state is not a capture of running processes, heap state, network connections, node identities, or the physical topology of the cluster. Those components must be recreated through infrastructure configuration and operational procedures.
 
 ### 1.3. Feature state
 
-Feature state là đơn vị snapshot dành cho trạng thái của một tính năng Elasticsearch hoặc thành phần tích hợp. Nó thường bao gồm system index và metadata mà tính năng đó quản lý.
+A feature state is the snapshot unit for the state of an Elasticsearch feature or integrated component. It typically includes the system indices and metadata managed by that feature.
 
-Một số feature state có thể xuất hiện tùy phiên bản, plugin và tính năng đã cài đặt:
+Some feature states that may appear depending on version, plugins, and installed features:
 
-| Feature state | Ví dụ trạng thái được quản lý |
+| Feature state | Examples of managed state |
 |---|---|
-| `security` | Người dùng native, role, role mapping, API key và metadata bảo mật được lưu trong security system indices |
-| `kibana` | Saved objects, dashboard, data view và trạng thái Kibana được quản lý trong system indices tương ứng |
-| `fleet` | Metadata Fleet và trạng thái quản lý agent nếu feature được hỗ trợ |
-| Feature state khác | Trạng thái của các tính năng hoặc plugin được phiên bản đang chạy công bố |
+| `security` | Native users, roles, role mappings, API keys, and security metadata stored in security system indices |
+| `kibana` | Saved objects, dashboards, data views, and Kibana state managed in the corresponding system indices |
+| `fleet` | Fleet metadata and agent management state if the feature is supported |
+| Other feature states | State of features or plugins advertised by the running version |
 
-Tên feature state và phạm vi dữ liệu có thể thay đổi theo phiên bản. Hãy truy vấn danh sách feature state thực tế trên cluster:
+Feature state names and data scopes can vary across versions. Query the actual list of feature states on the cluster:
 
 ```http
 GET /_features
 ```
 
-Dùng đúng tên mà API trả về khi tạo hoặc khôi phục snapshot. Không suy đoán tên feature state từ tên system index.
+Use the exact names returned by the API when creating or restoring snapshots. Do not guess feature state names from system index names.
 
-Feature state được quản lý theo hợp đồng của tính năng. Khi cần phục hồi Security hoặc Kibana, ưu tiên cơ chế feature state thay vì thao tác trực tiếp với các system index như `.security-*` hay `.kibana_*`. Cách này giúp Elasticsearch xử lý metadata và quy tắc tương thích của thành phần.
+Feature states are managed according to each feature's contract. When recovering Security or Kibana, prefer the feature state mechanism rather than operating directly on system indices such as `.security-*` or `.kibana_*`. This lets Elasticsearch handle component metadata and compatibility rules.
 
-### 1.4. So sánh phạm vi
+### 1.4. Scope comparison
 
-| Phạm vi | Dữ liệu chính | Cách chọn | Rủi ro khi restore |
+| Scope | Primary data | How to select | Restore risks |
 |---|---|---|---|
-| Index data | Document, mapping, settings, alias của index | `indices` | Xung đột tên index và thay đổi dữ liệu ứng dụng |
-| Global cluster state | Cấu hình và metadata cấp cluster | `include_global_state` | Ghi đè template, pipeline, ILM và persistent settings |
-| Feature state | System indices và metadata của tính năng | `feature_states` | Thay thế trạng thái Security, Kibana hoặc feature tương ứng |
+| Index data | Documents, mappings, settings, index aliases | `indices` | Index name conflicts and application data changes |
+| Global cluster state | Cluster-level configurations and metadata | `include_global_state` | Overwriting templates, pipelines, ILM, and persistent settings |
+| Feature state | System indices and feature metadata | `feature_states` | Replacing Security, Kibana, or corresponding feature state |
 
-Một snapshot có thể chứa nhiều phạm vi. Khi điều tra sự cố, hãy xác định snapshot có dữ liệu index nào, có global state hay không và có feature state nào trước khi thực hiện restore.
+A single snapshot can contain multiple scopes. During incident investigation, identify which index data, whether global state, and which feature states are in the snapshot before executing a restore.
 
-## 2. Thiết kế snapshot cho trạng thái hệ thống
+## 2. Designing snapshots for system state
 
-### 2.1. Kiểm tra thành phần cần bảo vệ
+### 2.1. Auditing components to protect
 
-Trước khi tạo snapshot, kiểm kê những thành phần cluster đang sử dụng:
+Before creating snapshots, inventory the components the cluster uses:
 
-- Index và data stream của ứng dụng.
-- Index template, component template và dynamic template.
-- Ingest pipeline và stored scripts.
-- ILM policy và cấu hình data stream.
+- Application indices and data streams.
+- Index templates, component templates, and dynamic templates.
+- Ingest pipelines and stored scripts.
+- ILM policies and data stream configurations.
 - Persistent cluster settings.
-- Feature state của Security, Kibana và các tính năng khác.
-- Alias, lifecycle và các quan hệ mà ứng dụng phụ thuộc.
+- Feature states for Security, Kibana, and other features.
+- Aliases, lifecycles, and dependencies relied upon by applications.
 
-Có thể thu thập thông tin bằng các API:
+You can gather information using these APIs:
 
 ```http
 GET /_features
@@ -105,11 +105,11 @@ GET /_ilm/policy
 GET /_cat/indices?v
 ```
 
-Các API này giúp kiểm kê trạng thái hiện tại và đối chiếu sau khi restore. Chúng không thay thế snapshot, nhưng giúp xác định phạm vi cần bảo vệ và tạo bằng chứng xác minh.
+These APIs help inventory current state and cross-check after restoration. They do not replace snapshots, but they help define the scope to protect and establish verification evidence.
 
-### 2.2. Tạo snapshot dữ liệu ứng dụng
+### 2.2. Creating an application data snapshot
 
-Ví dụ tạo snapshot cho index ứng dụng và không đưa global cluster state hoặc feature state vào snapshot:
+Example creating a snapshot for application indices while excluding global cluster state and feature states:
 
 ```http
 PUT /_snapshot/production_repo/orders-data-20261129
@@ -120,11 +120,11 @@ PUT /_snapshot/production_repo/orders-data-20261129
 }
 ```
 
-Snapshot kiểu này phù hợp khi mục tiêu là phục hồi dữ liệu ứng dụng vào một cluster đã có cấu hình riêng. Khi restore, không kéo theo template, pipeline hoặc trạng thái hệ thống từ cluster nguồn.
+This type of snapshot is suitable when the goal is restoring application data into a cluster that already has its own configuration. During restore, it does not pull templates, pipelines, or system state from the source cluster.
 
-### 2.3. Tạo snapshot có global cluster state
+### 2.3. Creating a snapshot with global cluster state
 
-Nếu cần lưu cấu hình cấp cluster để phục hồi sau thảm họa, có thể bật `include_global_state`:
+If you need to save cluster-level configuration for disaster recovery, enable `include_global_state`:
 
 ```http
 PUT /_snapshot/production_repo/cluster-config-20261129
@@ -134,11 +134,11 @@ PUT /_snapshot/production_repo/cluster-config-20261129
 }
 ```
 
-Global state trong snapshot phản ánh thời điểm tạo snapshot. Nếu template hoặc pipeline được thay đổi sau đó, restore snapshot cũ có thể đưa cấu hình trở lại phiên bản cũ. Hãy lưu lại thời điểm snapshot và quy trình thay đổi cấu hình để có thể đánh giá ảnh hưởng.
+Global state in the snapshot reflects the time the snapshot was created. If templates or pipelines were changed afterward, restoring an older snapshot can revert configurations to an earlier version. Record snapshot timestamps and configuration change procedures so impact can be evaluated.
 
-### 2.4. Snapshot feature state riêng
+### 2.4. Snapshotting feature states separately
 
-Có thể tạo snapshot tập trung vào một hoặc một số feature state mà không lấy global state và index dữ liệu ứng dụng:
+You can create a snapshot focused on one or more feature states without including global state or application data indices:
 
 ```http
 PUT /_snapshot/production_repo/system-features-20261129
@@ -149,29 +149,29 @@ PUT /_snapshot/production_repo/system-features-20261129
 }
 ```
 
-Ví dụ trên giả định cluster có công bố cả hai feature state. Nếu API `GET /_features` không trả về một tên, hãy bỏ tên đó hoặc kiểm tra plugin và phiên bản đang triển khai.
+The example above assumes the cluster advertises both feature states. If `GET /_features` does not return a name, omit that name or check installed plugins and the deployed version.
 
-Đối với môi trường quan trọng, nên có chính sách snapshot đủ để đáp ứng cả phục hồi dữ liệu ứng dụng lẫn trạng thái hệ thống. Không nên chỉ dựa vào một snapshot dữ liệu index rồi mặc định rằng mọi cấu hình và system index đã được bảo vệ.
+For critical environments, maintain snapshot policies sufficient to recover both application data and system state. Never rely solely on an index data snapshot and assume all configurations and system indices are protected.
 
-## 3. Khôi phục global cluster state
+## 3. Restoring global cluster state
 
-### 3.1. Khi nào cần restore global state?
+### 3.1. When should you restore global state?
 
-Restore global state phù hợp khi cluster mới được dựng lại sau thảm họa và cần khôi phục cấu hình cấp cluster từ snapshot. Nó cũng có thể hữu ích khi cần đưa nhiều template, pipeline, ILM policy và persistent settings về một mốc đã biết.
+Restoring global state is appropriate when a new cluster is rebuilt after a disaster and needs cluster-level configuration restored from a snapshot. It can also be useful when reverting multiple templates, pipelines, ILM policies, and persistent settings to a known point.
 
-Không nên restore global state chỉ để phục hồi một index bị xóa nhầm. Với trường hợp đó, restore index data và đặt `include_global_state: false` sẽ giảm phạm vi ảnh hưởng.
+Do not restore global state merely to recover a single accidentally deleted index. In that case, restore the index data and set `include_global_state: false` to limit blast radius.
 
-Trước khi restore global state vào cluster đang hoạt động, hãy kiểm tra:
+Before restoring global state into a running cluster, check:
 
-- Cluster đích có cùng phiên bản hoặc phiên bản tương thích theo quy tắc snapshot restore hay không.
-- Có template, pipeline, policy hoặc setting cùng tên nhưng nội dung khác không.
-- Các persistent setting trong snapshot có còn phù hợp với topology và phần cứng đích không.
-- Có ứng dụng hoặc automation đang ghi đè cấu hình trong lúc restore hay không.
-- Có cần lưu lại cấu hình hiện tại để rollback thủ công hay không.
+- Whether the target cluster is on the same version or a compatible version per snapshot restore rules.
+- Whether templates, pipelines, policies, or settings share names with different contents.
+- Whether persistent settings in the snapshot still suit the target topology and hardware.
+- Whether applications or automation are overwriting configurations during restore.
+- Whether current configurations should be backed up for manual rollback.
 
-### 3.2. Restore global state
+### 3.2. Restoring global state
 
-Ví dụ chỉ khôi phục global state từ snapshot và không restore index data hoặc feature state:
+Example restoring only global state from a snapshot without restoring index data or feature states:
 
 ```http
 POST /_snapshot/production_repo/cluster-config-20261129/_restore?wait_for_completion=true
@@ -182,7 +182,7 @@ POST /_snapshot/production_repo/cluster-config-20261129/_restore?wait_for_comple
 }
 ```
 
-Yêu cầu này dùng snapshot có global state. Sau khi hoàn tất, kiểm tra các cấu hình cấp cluster:
+This request requires a snapshot containing global state. After completion, inspect cluster-level configurations:
 
 ```http
 GET /_cluster/settings?include_defaults=false
@@ -192,41 +192,41 @@ GET /_ingest/pipeline
 GET /_ilm/policy
 ```
 
-Đối chiếu tên và nội dung cấu hình với bản kiểm kê hoặc cấu hình chuẩn. Kiểm tra các persistent setting có còn đúng với số node, data tier, disk watermark và chính sách vận hành của cluster đích.
+Compare configuration names and contents against the inventory or baseline configuration. Verify that persistent settings still fit the target cluster's node count, data tiers, disk watermarks, and operational policies.
 
-### 3.3. Rủi ro khi đưa global state sang cluster khác
+### 3.3. Risks of bringing global state to another cluster
 
-Global state được tạo từ cluster nguồn có thể chứa cấu hình không phù hợp với cluster đích. Ví dụ:
+Global state created from a source cluster may contain configurations unsuitable for the target cluster. For example:
 
-- Persistent setting liên quan đến allocation có thể không phù hợp với data tier mới.
-- Template cũ có thể làm index mới được tạo với mapping hoặc shard count không còn mong muốn.
-- Ingest pipeline có thể tham chiếu processor hoặc script không tồn tại trong cluster đích.
-- ILM policy có thể chuyển index sang tier chưa được triển khai.
-- Stored script hoặc cấu hình dùng chung có thể không tương thích với phiên bản ứng dụng.
+- Allocation-related persistent settings may not fit new data tiers.
+- Old templates may cause new indices to be created with undesired mappings or shard counts.
+- Ingest pipelines may reference processors or scripts that do not exist in the target cluster.
+- ILM policies may move indices to tiers not yet deployed.
+- Stored scripts or shared configurations may be incompatible with the application version.
 
-Vì vậy, với cluster mới, có thể khôi phục index data và chọn lọc cấu hình bằng API hoặc infrastructure-as-code thay vì áp dụng toàn bộ global state. Khi cần khôi phục toàn bộ cấu hình, hãy xem đây là một thay đổi cấp cluster và xác minh từng thành phần sau restore.
+Therefore, for a new cluster, consider restoring index data and selectively applying configurations via APIs or infrastructure-as-code instead of applying the entire global state. When restoring full configuration is required, treat it as a cluster-wide change and verify each component after restore.
 
-## 4. Khôi phục feature state và system components
+## 4. Restoring feature states and system components
 
-### 4.1. Vì sao feature state cần quy trình riêng?
+### 4.1. Why do feature states need a separate workflow?
 
-System index thường được quản lý bởi Elasticsearch hoặc một tính năng tích hợp. Chúng có thể có mapping, alias, lifecycle và định dạng nội bộ thay đổi theo phiên bản. Việc tự tạo lại hoặc restore trực tiếp system index có thể làm hỏng metadata hoặc tạo trạng thái không nhất quán.
+System indices are managed by Elasticsearch or an integrated feature. They can have internal mappings, aliases, lifecycles, and formats that change across versions. Manually recreating or directly restoring system indices can corrupt metadata or create inconsistent states.
 
-Feature state gom các system index và metadata liên quan thành một đơn vị phục hồi có ý nghĩa. Elasticsearch có thể áp dụng các kiểm tra và xử lý đặc thù của feature khi restore.
+Feature states bundle related system indices and metadata into a meaningful unit of recovery. Elasticsearch can apply feature-specific checks and handling during restore.
 
-Trước khi restore, cần biết:
+Before restoring, determine:
 
-- Feature state có tồn tại trong snapshot hay không.
-- Cluster đích có hỗ trợ feature đó không.
-- Phiên bản feature trên cluster đích có tương thích với snapshot không.
-- Thành phần dịch vụ có cần dừng hoặc tạm ngưng ghi trong lúc restore không.
-- Việc restore sẽ thay thế những dữ liệu hoặc cấu hình nào.
+- Whether the feature state exists in the snapshot.
+- Whether the target cluster supports that feature.
+- Whether the feature version on the target cluster is compatible with the snapshot.
+- Whether service components need to stop or pause writes during restore.
+- Which data or configurations the restore will replace.
 
-### 4.2. Khôi phục Security feature state
+### 4.2. Restoring the Security feature state
 
-Security feature state có thể chứa thông tin xác thực và phân quyền như native users, roles, role mappings và API keys được lưu trong các system index do Security quản lý.
+The Security feature state can contain authentication and authorization information such as native users, roles, role mappings, and API keys stored in Security-managed system indices.
 
-Ví dụ khôi phục riêng feature state `security`:
+Example restoring only the `security` feature state:
 
 ```http
 POST /_snapshot/production_repo/system-features-20261129/_restore?wait_for_completion=true
@@ -237,21 +237,21 @@ POST /_snapshot/production_repo/system-features-20261129/_restore?wait_for_compl
 }
 ```
 
-Restore Security có thể thay thế trạng thái người dùng và quyền hiện tại bằng trạng thái trong snapshot. Trước khi thực hiện:
+Restoring Security can replace current users and permissions with the state from the snapshot. Before proceeding:
 
-1. Xác nhận snapshot chứa feature state Security và được tạo từ phiên bản tương thích.
-2. Xác định tài khoản quản trị dự phòng và phương thức truy cập cluster đích.
-3. Lưu lại kế hoạch truy cập khẩn cấp nếu credentials hiện tại bị thay thế.
-4. Điều phối dịch vụ và thao tác restore theo hướng dẫn của phiên bản Elasticsearch đang dùng.
-5. Sau restore, kiểm tra xác thực, role, role mapping và API key bằng một tài khoản quản trị đã được xác nhận.
+1. Confirm the snapshot contains the Security feature state and was created from a compatible version.
+2. Identify a backup administrative account and access method for the target cluster.
+3. Document an emergency access plan in case current credentials are replaced.
+4. Coordinate services and restore steps according to the guide for your Elasticsearch version.
+5. After restore, verify authentication, roles, role mappings, and API keys using a verified administrative account.
 
-Không dùng restore Security như cách đồng bộ người dùng giữa hai cluster đang hoạt động nếu chưa đánh giá tác động đến API key, service account, token và các thông tin xác thực hiện có.
+Do not use Security restore as a way to synchronize users between two live clusters without evaluating the impact on existing API keys, service accounts, tokens, and credentials.
 
-### 4.3. Khôi phục Kibana feature state
+### 4.3. Restoring the Kibana feature state
 
-Kibana feature state có thể chứa saved objects, dashboard, visualization, data view, alerting metadata và trạng thái liên quan mà phiên bản Kibana quản lý trong system indices.
+The Kibana feature state can contain saved objects, dashboards, visualizations, data views, alerting metadata, and related state managed by that Kibana version in system indices.
 
-Ví dụ khôi phục feature state `kibana`:
+Example restoring the `kibana` feature state:
 
 ```http
 POST /_snapshot/production_repo/system-features-20261129/_restore?wait_for_completion=true
@@ -262,19 +262,19 @@ POST /_snapshot/production_repo/system-features-20261129/_restore?wait_for_compl
 }
 ```
 
-Khi restore Kibana state, cần phối hợp với dịch vụ Kibana để tránh ghi đồng thời vào các system indices. Tùy phiên bản và tính năng đang bật, có thể cần dừng Kibana hoặc thực hiện theo quy trình bảo trì do Elastic hướng dẫn. Sau restore, khởi động lại dịch vụ nếu quy trình yêu cầu và xác minh saved objects, dashboard, data view, alert và quyền truy cập.
+When restoring Kibana state, coordinate with the Kibana service to avoid concurrent writes to system indices. Depending on the version and enabled features, you may need to stop Kibana or follow Elastic's maintenance procedure. After restore, restart the service if required by the workflow and verify saved objects, dashboards, data views, alerts, and access permissions.
 
-Kibana feature state cần tương thích với phiên bản Kibana/Elasticsearch đích. Không dùng snapshot của một phiên bản mới để ghi đè trạng thái của phiên bản cũ hơn.
+The Kibana feature state must be compatible with the target Kibana/Elasticsearch version. Never use a snapshot from a newer version to overwrite the state of an older version.
 
-### 4.4. Các thành phần hệ thống khác
+### 4.4. Other system components
 
-Fleet, ML, Transform hoặc các feature khác có thể quản lý system indices và metadata riêng. Quy trình khôi phục cần dựa trên tên feature state được `GET /_features` công bố và tài liệu tương ứng của phiên bản đang triển khai.
+Fleet, ML, Transform, or other features may manage their own system indices and metadata. Recovery procedures must follow the feature state names advertised by `GET /_features` and the corresponding documentation for the deployed version.
 
-Một số thành phần còn phụ thuộc vào cấu hình ngoài Elasticsearch như agent, connector, credential bên ngoài, model artifact hoặc file cấu hình trên máy chủ. Snapshot feature state không tự động khôi phục những tài nguyên bên ngoài này. Hãy lập danh sách dependency và phục hồi chúng theo quy trình riêng.
+Some components also depend on external configurations outside Elasticsearch, such as agents, connectors, external credentials, model artifacts, or host configuration files. Feature state snapshots do not automatically restore these external resources. Inventory dependencies and recover them via separate procedures.
 
-### 4.5. Kiểm tra sau khi restore feature state
+### 4.5. Verification after restoring feature states
 
-Sau khi restore, kiểm tra feature state và trạng thái cluster:
+After restore, check feature states and cluster status:
 
 ```http
 GET /_features
@@ -282,20 +282,20 @@ GET /_cluster/health
 GET /_cat/indices?v
 ```
 
-Sau đó xác minh từ giao diện hoặc API của thành phần:
+Then verify from the component's UI or API:
 
-- Security: đăng nhập, native user, role, role mapping và API key cần thiết.
-- Kibana: saved objects, dashboard, data view và quyền truy cập.
-- Fleet: agent enrollment, policy và trạng thái quản lý agent.
-- ML hoặc Transform: trạng thái job, configuration và khả năng tiếp tục hoạt động theo quy trình của feature.
+- Security: login, native users, roles, role mappings, and required API keys.
+- Kibana: saved objects, dashboards, data views, and access permissions.
+- Fleet: agent enrollment, policies, and agent management status.
+- ML or Transform: job status, configurations, and ability to resume per the feature's workflow.
 
-Trạng thái cluster `green` chỉ cho biết các shard primary và replica đã được phân bổ theo yêu cầu. Nó không chứng minh mọi saved object, credential hoặc feature workflow đều hoạt động đúng. Cần kiểm tra ở cấp tính năng.
+Cluster status `green` only indicates that primary and replica shards are allocated as required. It does not prove every saved object, credential, or feature workflow works properly. Feature-level checks are required.
 
-## 5. Khôi phục một index mà không thay đổi trạng thái hệ thống
+## 5. Restoring an index without changing system state
 
-Khi chỉ cần khôi phục dữ liệu ứng dụng, đặt `include_global_state: false` và không restore feature state. Có thể đổi tên index trong lúc restore để so sánh dữ liệu trước khi chuyển alias.
+When you only need to recover application data, set `include_global_state: false` and exclude feature states. You can rename the index during restore to compare data before switching aliases.
 
-Ví dụ phục hồi `orders-000123` thành `recovered-orders-000123`:
+Example recovering `orders-000123` as `recovered-orders-000123`:
 
 ```http
 POST /_snapshot/production_repo/orders-data-20261129/_restore?wait_for_completion=true
@@ -308,15 +308,15 @@ POST /_snapshot/production_repo/orders-data-20261129/_restore?wait_for_completio
 }
 ```
 
-Sau restore:
+After restore:
 
-1. Kiểm tra index mới đã được tạo và primary shard hoạt động.
-2. Đối chiếu document count, mapping, settings và một số truy vấn đại diện.
-3. So sánh dữ liệu với index hiện tại hoặc nguồn dữ liệu gốc.
-4. Kiểm tra alias và ứng dụng có đang trỏ tới index cũ hay không.
-5. Chỉ chuyển alias sau khi xác nhận dữ liệu đã phục hồi đúng.
+1. Verify the new index was created and primary shards are active.
+2. Compare document counts, mappings, settings, and representative queries.
+3. Compare data with the current index or original data source.
+4. Verify whether aliases and applications still point to the old index.
+5. Only switch aliases after confirming the data was recovered accurately.
 
-Ví dụ kiểm tra:
+Verification examples:
 
 ```http
 GET /_cat/indices/recovered-orders-000123?v
@@ -325,27 +325,27 @@ GET /recovered-orders-000123/_settings
 GET /recovered-orders-000123/_count
 ```
 
-Restore index vào tên khác giúp kiểm chứng mà không ghi đè index đang phục vụ. Nếu index gốc vẫn tồn tại với cùng tên, Elasticsearch sẽ báo xung đột khi restore trực tiếp; cần quyết định rõ có xóa, đóng hoặc đổi tên index hiện tại theo kế hoạch được kiểm soát.
+Restoring an index to a different name allows validation without overwriting the live index. If the original index still exists with the same name, Elasticsearch will report a conflict during direct restore; decide clearly whether to delete, close, or rename the existing index under a controlled plan.
 
-## 6. Quy trình phục hồi cluster sau thảm họa
+## 6. Disaster cluster recovery procedure
 
-Một cluster mới cần khôi phục theo thứ tự để dữ liệu, cấu hình và thành phần hệ thống cùng hoạt động.
+A new cluster must be recovered in sequence so data, configurations, and system components work together.
 
-### Bước 1: Xác định mục tiêu phục hồi
+### Step 1: Define recovery objectives
 
-Ghi rõ RPO (mức mất dữ liệu tối đa chấp nhận được) và RTO (thời gian tối đa để dịch vụ hoạt động lại). Xác định snapshot phù hợp, index cần phục hồi, feature state cần thiết và cấu hình cluster phải tái tạo.
+Specify RPO (maximum acceptable data loss) and RTO (maximum time to restore service). Identify the appropriate snapshot, indices to recover, required feature states, and cluster configurations to rebuild.
 
-### Bước 2: Chuẩn bị cluster đích
+### Step 2: Prepare the target cluster
 
-Dựng cluster với phiên bản tương thích, node role và data tier phù hợp. Cài đặt plugin cần thiết, cấu hình security, TLS, filesystem và network. Bảo đảm dung lượng đĩa đủ cho dữ liệu restore, replica recovery và segment merge.
+Stand up the cluster with a compatible version, appropriate node roles, and data tiers. Install required plugins and configure security, TLS, filesystems, and networking. Ensure disk capacity suffices for restored data, replica recovery, and segment merges.
 
-Không dùng snapshot để thay thế cấu hình hạ tầng. Snapshot không tự tạo VM, node, disk, network, certificate, secret hoặc plugin trên cluster đích.
+Do not rely on snapshots to replace infrastructure provisioning. Snapshots do not automatically create VMs, nodes, disks, networks, certificates, secrets, or plugins on the target cluster.
 
-### Bước 3: Đăng ký repository và xác minh snapshot
+### Step 3: Register the repository and verify the snapshot
 
-Đăng ký repository trên cluster đích. Nếu cùng một repository được nhiều cluster truy cập, cấu hình cluster restore ở chế độ chỉ đọc để tránh nhiều cluster cùng ghi metadata vào một repository.
+Register the repository on the target cluster. If the same repository is accessed by multiple clusters, configure the restore cluster in read-only mode to prevent multiple clusters from writing metadata to one repository simultaneously.
 
-Ví dụ với filesystem repository đã được cấu hình và mount trên các node liên quan:
+Example with a filesystem repository configured and mounted on relevant nodes:
 
 ```http
 PUT /_snapshot/production_repo
@@ -358,7 +358,7 @@ PUT /_snapshot/production_repo
 }
 ```
 
-Kiểm tra repository và snapshot:
+Verify the repository and snapshot:
 
 ```http
 POST /_snapshot/production_repo/_verify
@@ -366,23 +366,23 @@ GET /_snapshot/production_repo/_all
 GET /_snapshot/production_repo/cluster-config-20261129
 ```
 
-Đường dẫn filesystem ở ví dụ phải được cho phép trong `path.repo` và được mount đúng trên các node đủ điều kiện. Với object storage, dùng repository plugin và credential được cấp theo chính sách bảo mật của hạ tầng.
+The filesystem path in the example must be allowed in `path.repo` and mounted properly on eligible nodes. For object storage, use the repository plugin and credentials provisioned according to infrastructure security policy.
 
-### Bước 4: Quyết định phạm vi global state và feature state
+### Step 4: Decide global state and feature state scope
 
-Nếu cluster đích được dựng mới và cần khôi phục cấu hình cũ, đánh giá việc restore global state. Nếu chỉ cần cấu hình chuẩn của môi trường mới, giữ global state hiện tại và triển khai template, pipeline, ILM policy từ nguồn cấu hình được quản lý.
+If the target cluster is newly built and needs old configurations recovered, evaluate restoring global state. If only the new environment's standard configuration is needed, keep current global state and deploy templates, pipelines, and ILM policies from managed configuration sources.
 
-Chọn rõ feature state cần phục hồi. Không restore toàn bộ feature state nếu chỉ một thành phần bị lỗi hoặc cluster đích có dữ liệu hệ thống mới cần giữ.
+Explicitly select feature states to recover. Do not restore all feature states if only one component failed or if the target cluster has newer system data that must be preserved.
 
-### Bước 5: Restore dữ liệu và trạng thái hệ thống
+### Step 5: Restore data and system state
 
-Restore index data, global state và feature state theo kế hoạch. Khi có thể, phục hồi index ứng dụng trước vào tên mới, xác minh dữ liệu rồi mới chuyển alias. Restore feature state trong cửa sổ bảo trì và phối hợp với các dịch vụ phụ thuộc.
+Restore index data, global state, and feature states according to the plan. When possible, recover application indices first under a new name, verify data, and then switch aliases. Restore feature states during a maintenance window and coordinate with dependent services.
 
-Nếu cần restore global state và feature state từ cùng một snapshot, kiểm tra cách chọn phạm vi của API theo phiên bản Elasticsearch đang dùng. Có thể tách thao tác để kiểm soát chính xác phần nào được thay thế.
+If you need to restore global state and feature states from the same snapshot, verify how the API selects scopes for your Elasticsearch version. You can split operations to control precisely what gets replaced.
 
-### Bước 6: Kiểm tra cluster và ứng dụng
+### Step 6: Verify cluster and applications
 
-Theo dõi shard allocation, recovery và cluster health:
+Monitor shard allocation, recovery, and cluster health:
 
 ```http
 GET /_cluster/health?wait_for_status=yellow&timeout=10m
@@ -391,83 +391,82 @@ GET /_cat/shards?v
 GET /_cluster/pending_tasks
 ```
 
-Sau khi shard sẵn sàng, kiểm tra mapping, settings, alias, template, pipeline, ILM và feature state. Chạy truy vấn nghiệp vụ, kiểm tra quyền truy cập và xác minh tích hợp của ứng dụng.
+Once shards are ready, verify mappings, settings, aliases, templates, pipelines, ILM, and feature states. Run business queries, check access permissions, and verify application integrations.
 
-### Bước 7: Mở lại traffic
+### Step 7: Re-open traffic
 
-Chỉ mở traffic sau khi dữ liệu, quyền truy cập và thành phần phụ thuộc đã được kiểm tra. Theo dõi lỗi ứng dụng, indexing rejection, search latency, shard relocation và hoạt động của các feature trong giai đoạn đầu sau phục hồi.
+Only open traffic after data, permissions, and dependent components have been verified. Monitor application errors, indexing rejections, search latency, shard relocation, and feature operation during the initial post-recovery period.
 
-## 7. Tương thích phiên bản và các giới hạn cần biết
+## 7. Version compatibility and limitations to know
 
-Snapshot là định dạng dữ liệu nội bộ gắn với phiên bản Elasticsearch. Quy tắc restore phụ thuộc vào phiên bản tạo snapshot, phiên bản cluster đích và loại feature state.
+Snapshots are an internal data format tied to the Elasticsearch version. Restore rules depend on the snapshot creation version, target cluster version, and feature state type.
 
-Các nguyên tắc vận hành:
+Operational rules:
 
-- Không restore snapshot của phiên bản mới hơn vào cluster cũ hơn.
-- Kiểm tra ma trận tương thích snapshot chính thức trước khi restore qua các phiên bản minor hoặc major.
-- Khi nâng cấp major version, dùng quy trình upgrade được hỗ trợ; không coi restore snapshot là cách hạ cấp cluster.
-- Plugin hoặc feature state có thể yêu cầu plugin và phiên bản tương thích trên cluster đích.
-- Snapshot có thể chứa metadata hoặc system index không còn phù hợp với feature đã thay đổi trong phiên bản mới.
-- Restore global state có thể đưa cấu hình cũ trở lại và ảnh hưởng toàn cluster.
+- Never restore a snapshot from a newer version into an older cluster.
+- Check the official snapshot compatibility matrix before restoring across minor or major versions.
+- For major version upgrades, follow supported upgrade procedures; do not treat snapshot restore as a cluster downgrade method.
+- Plugins or feature states may require compatible plugins and versions on the target cluster.
+- Snapshots may contain metadata or system indices incompatible with features changed in newer versions.
+- Restoring global state can bring back old configurations and affect the entire cluster.
 
-Nếu cần chuyển dữ liệu giữa các major version không tương thích, cân nhắc remote reindex, export/import ở cấp ứng dụng hoặc quy trình migration được hỗ trợ thay vì cố restore snapshot không tương thích.
+If you need to move data between incompatible major versions, consider remote reindex, application-level export/import, or supported migration workflows instead of attempting to restore an incompatible snapshot.
 
-## 8. Những lỗi phục hồi thường gặp
+## 8. Common recovery mistakes
 
-- **Chỉ restore index data rồi mong template và pipeline tự xuất hiện:** kiểm tra global state hoặc triển khai lại cấu hình cấp cluster.
-- **Restore global state vào cluster đã có cấu hình mới:** template, pipeline và persistent settings có thể bị thay thế. So sánh trước và sau restore.
-- **Bỏ qua feature state:** system component có thể thiếu saved objects, credentials hoặc metadata dù index ứng dụng đã phục hồi.
-- **Restore trực tiếp system index:** có thể phá vỡ metadata nội bộ. Dùng feature state hoặc quy trình phục hồi do feature cung cấp.
-- **Khôi phục Security mà không chuẩn bị quyền quản trị:** trạng thái user và role cũ có thể thay thế credentials hiện tại. Chuẩn bị tài khoản và phương thức truy cập khẩn cấp.
-- **Để Kibana tiếp tục ghi khi restore Kibana state:** có thể tạo xung đột hoặc thay đổi ngoài dự kiến. Phối hợp cửa sổ bảo trì và hướng dẫn của phiên bản.
-- **Repository không ở chế độ chỉ đọc trên cluster restore:** nhiều cluster cùng ghi một repository có thể làm metadata snapshot không nhất quán.
-- **Chỉ kiểm tra cluster health:** green không chứng minh dashboard, role, API key hay workflow của feature đã hoạt động.
-- **Không kiểm tra phiên bản:** snapshot có thể không tương thích với cluster đích hoặc plugin.
-- **Mở traffic quá sớm:** ứng dụng có thể gọi pipeline, alias hoặc quyền chưa được khôi phục đầy đủ.
+- **Restoring only index data and expecting templates and pipelines to appear automatically:** check global state or redeploy cluster-level configurations.
+- **Restoring global state into a cluster that already has newer configurations:** templates, pipelines, and persistent settings can be replaced. Compare before and after restore.
+- **Ignoring feature states:** system components may lack saved objects, credentials, or metadata even when application indices are restored.
+- **Restoring system indices directly:** can break internal metadata. Use feature states or feature-provided recovery procedures.
+- **Restoring Security without preparing administrative access:** old user and role states can replace current credentials. Prepare emergency accounts and access methods.
+- **Leaving Kibana writing during Kibana state restore:** can create conflicts or unexpected changes. Coordinate maintenance windows and version guidance.
+- **Not setting the repository to read-only on the restore cluster:** multiple clusters writing to one repository can make snapshot metadata inconsistent.
+- **Checking only cluster health:** green does not prove dashboards, roles, API keys, or feature workflows work.
+- **Skipping version checks:** the snapshot may be incompatible with the target cluster or plugins.
+- **Opening traffic too early:** applications may invoke pipelines, aliases, or permissions not yet fully restored.
 
-## 9. Bài thực hành
+## 9. Hands-on exercise
 
-Giả sử cluster production có index `orders-*`, template và pipeline riêng, Security native users, cùng Kibana dashboard. Một sự cố làm mất cluster, nhưng snapshot repository vẫn còn nguyên.
+Suppose a production cluster has `orders-*` indices, custom templates and pipelines, Security native users, and Kibana dashboards. An incident destroys the cluster, while the snapshot repository remains intact.
 
-Thực hiện bài lab trên cluster thử nghiệm:
+Perform the lab exercise on a test cluster:
 
-1. Gọi `GET /_features` và ghi lại các feature state có trên cluster nguồn.
-2. Tạo snapshot dữ liệu `orders-*` với global state tắt và feature state không bao gồm.
-3. Tạo snapshot global state riêng.
-4. Tạo snapshot feature state cho Security và Kibana nếu chúng được hỗ trợ.
-5. Dựng cluster đích với phiên bản tương thích và đăng ký repository ở chế độ chỉ đọc.
-6. Khôi phục index `orders-*` vào tên mới, kiểm tra document count và mapping.
-7. Khôi phục global state trong môi trường lab, so sánh template, pipeline và ILM policy trước/sau.
-8. Khôi phục riêng Security feature state, kiểm tra user và role.
-9. Khôi phục riêng Kibana feature state theo quy trình bảo trì phù hợp, kiểm tra dashboard và saved objects.
-10. Ghi lại thời gian từng bước, lỗi phát sinh và tổng thời gian đến khi ứng dụng có thể phục vụ.
+1. Call `GET /_features` and record the feature states available on the source cluster.
+2. Create a snapshot of `orders-*` data with global state disabled and feature states excluded.
+3. Create a separate global state snapshot.
+4. Create a feature state snapshot for Security and Kibana if supported.
+5. Stand up a target cluster with a compatible version and register the repository in read-only mode.
+6. Restore `orders-*` indices under a new name, verifying document counts and mappings.
+7. Restore global state in the lab environment, comparing templates, pipelines, and ILM policies before and after.
+8. Restore only the Security feature state, verifying users and roles.
+9. Restore only the Kibana feature state following appropriate maintenance procedures, verifying dashboards and saved objects.
+10. Record the duration of each step, errors encountered, and total time until the application can serve requests.
 
-Trả lời các câu hỏi:
+Answer these questions:
 
-- Vì sao snapshot index data không đảm bảo khôi phục template và ingest pipeline?
-- Khi nào nên đặt `include_global_state: false`?
-- Feature state khác system index đơn lẻ như thế nào?
-- Vì sao restore Security có thể làm mất quyền truy cập của tài khoản hiện tại?
-- Khi nào cần dừng Kibana trước khi restore Kibana feature state?
-- Vì sao repository được dùng chung nên đăng ký read-only trên cluster phục hồi?
-- Những kiểm tra nào cần hoàn tất trước khi mở traffic?
+- Why doesn't an index data snapshot guarantee recovery of templates and ingest pipelines?
+- When should `include_global_state: false` be set?
+- How does a feature state differ from an individual system index?
+- Why can restoring Security cause current accounts to lose access?
+- When should Kibana be stopped before restoring the Kibana feature state?
+- Why should a shared repository be registered read-only on a recovery cluster?
+- What checks must pass before opening traffic?
 
-## 10. Checklist phục hồi cluster state và feature state
+## 10. Cluster state and feature state recovery checklist
 
-- [ ] Đã xác định snapshot, phiên bản nguồn và phiên bản cluster đích.
-- [ ] Đã kiểm tra repository và xác minh snapshot có thể đọc được.
-- [ ] Đã kiểm kê index data, global state và feature state cần khôi phục.
-- [ ] Đã xác định cấu hình global state nào được phép ghi đè.
-- [ ] Đã kiểm tra feature state được cluster đích hỗ trợ.
-- [ ] Đã chuẩn bị phương thức quản trị khẩn cấp trước khi restore Security.
-- [ ] Đã điều phối dịch vụ phụ thuộc như Kibana trong cửa sổ bảo trì.
-- [ ] Đã đăng ký repository read-only khi chia sẻ với cluster khác.
-- [ ] Đã kiểm tra index conflict và dùng rename khi cần phục hồi song song.
-- [ ] Đã xác minh mapping, settings, alias, template, pipeline và ILM.
-- [ ] Đã kiểm tra shard recovery, cluster health và pending tasks.
-- [ ] Đã xác minh đăng nhập, quyền, dashboard và workflow của từng feature.
-- [ ] Đã kiểm tra truy vấn nghiệp vụ và tích hợp ứng dụng trước khi mở traffic.
-- [ ] Đã ghi lại RPO, RTO thực tế và các bước cần cải thiện.
+- [ ] Snapshot, source version, and target cluster version are identified.
+- [ ] Repository is checked and snapshot readability is verified.
+- [ ] Index data, global state, and feature states needing recovery are inventoried.
+- [ ] Which global state configurations are permitted to be overwritten is determined.
+- [ ] Feature states are verified to be supported by the target cluster.
+- [ ] Emergency administrative access is prepared before restoring Security.
+- [ ] Dependent services such as Kibana are coordinated in a maintenance window.
+- [ ] Repository is registered read-only when shared with another cluster.
+- [ ] Index conflicts are checked and renaming is used when parallel recovery is needed.
+- [ ] Mappings, settings, aliases, templates, pipelines, and ILM are verified.
+- [ ] Shard recovery, cluster health, and pending tasks are checked.
+- [ ] Login, permissions, dashboards, and per-feature workflows are verified.
+- [ ] Business queries and application integrations are tested before opening traffic.
+- [ ] Actual RPO, RTO, and improvement steps are recorded.
 
-Khôi phục cluster state, feature state và thành phần hệ thống cần một kế hoạch theo phạm vi. Index data đưa document trở lại; global state đưa cấu hình cấp cluster về mốc snapshot; feature state phục hồi metadata và system indices của từng tính năng. Khi chọn đúng phạm vi, xác minh tương thích và kiểm tra ở cấp ứng dụng, quá trình phục hồi sẽ có thể kiểm soát được cả dữ liệu lẫn hành vi của cluster.
-
+Restoring cluster state, feature states, and system components requires a scope-driven plan. Index data brings documents back; global state returns cluster-level configurations to the snapshot point; feature states restore metadata and system indices of each feature. By selecting the right scope, verifying compatibility, and validating at the application level, recovery keeps both data and cluster behavior under control.

@@ -1,8 +1,8 @@
-# Kiểm soát lỗ hổng thư viện và chính sách nâng cấp trong Maven
+# Library Vulnerability Control and Upgrade Policies in Maven
 
-## 1. Bài toán: dùng dependency có nghĩa là nhận cả rủi ro của nó
+## 1. The problem: using a dependency means inheriting its risks
 
-Một ứng dụng Java hiếm khi chỉ chứa mã do nhóm tự viết. Maven giải quyết dependency theo tọa độ artifact và POM, bao gồm cả những thư viện được kéo **bắc cầu** từ các thư viện trực tiếp. Ví dụ:
+A Java application rarely contains only code written by its own team. Maven resolves dependencies by artifact coordinates and POMs, including libraries pulled **transitively** by direct dependencies. For example:
 
 ~~~text
 my-service
@@ -13,54 +13,54 @@ my-service
 └── org.junit.jupiter:junit-jupiter:5.11.4         [direct test]
 ~~~
 
-Đây là **sơ đồ ví dụ về cấu trúc dependency**, không phải dependency tree thực của `commons-lang3` hoặc một báo cáo đã quét. Một CVE được công bố ở `network-client` có thể ảnh hưởng ứng dụng dù `pom.xml` của ứng dụng không hề viết trực tiếp artifact đó.
+This is an **example dependency structure diagram**, not the actual dependency tree of `commons-lang3` or a scanned report. A CVE disclosed in `network-client` can affect the application even though the application's `pom.xml` never mentions that artifact directly.
 
-“Không có dependency trực tiếp chứa CVE” **không đồng nghĩa an toàn**; ngược lại, “scan báo một CVE” **chưa đủ chứng minh** đoạn mã dễ tổn thương được dùng và có thể bị khai thác. Phải xem resolved graph, version thực, phạm vi triển khai, affected versions và điều kiện exploit.
+"No direct dependency has a CVE" **does not mean safe**; conversely, "the scanner reported a CVE" **is not enough to prove** the vulnerable code path is used and exploitable. You must examine the resolved graph, actual version, deployment scope, affected versions, and exploitation preconditions.
 
-**Mục tiêu của bài:** biết cách phát hiện và kiểm soát rủi ro từ Maven libraries; thiết lập cảnh báo/quality gate trong CI; ưu tiên, nâng cấp và kiểm thử; tránh che dấu CVE bằng suppression không kiểm soát; theo dõi chính sách nâng cấp định kỳ và khẩn cấp.
+**Lesson objectives:** learn how to detect and govern risks from Maven libraries; configure alerts and quality gates in CI; triage, upgrade, and test; avoid hiding CVEs with uncontrolled suppressions; and follow scheduled and emergency upgrade policies.
 
-Bài dùng Maven 3.9.x, JDK 17+ và ví dụ Java 17. Các plugin security scanning cần dữ liệu online/NVD cache và có thể fail vì hạ tầng, không phải vì project Java sai. Những điểm cần phân biệt sẽ được ghi rõ.
+This lesson uses Maven 3.9.x, JDK 17+, and Java 17 examples. Security scanning plugins rely on online data or an NVD cache and can fail due to infrastructure issues rather than a flaw in the Java project. These distinctions will be noted explicitly.
 
-## 2. Phân biệt bốn lớp rủi ro
+## 2. Distinguishing four layers of risk
 
-| Lớp | Ví dụ | Cách kiểm |
+| Layer | Examples | How to check |
 | --- | --- | --- |
-| **Project dependencies** | Libraries dùng compile/runtime/test. | Maven dependency tree, SCA, SBOM, published POM. |
-| **Build plugins/extensions** | Compiler, Surefire, Codegen, Enforcer, Site, Maven plugins và chính dependencies của plugin. | Pin plugin versions, scanner hỗ trợ plugin classpath, update advisories, CI review. |
-| **JDK/base image/OS/native code** | JDK runtime, container OpenSSL, Linux packages, JNI shared libraries. | Image/host scanner, JDK vendor advisories, SBOM ngoài Maven. |
-| **Build/distribution supply chain** | Repository bị thay đổi, dependency confusion, chữ ký bị giả, artifact bị republish. | Repo allowlist, checksums/signatures/provenance, immutable release, credentials. |
+| **Project dependencies** | Libraries used at compile/runtime/test. | Maven dependency tree, SCA, SBOM, published POMs. |
+| **Build plugins/extensions** | Compiler, Surefire, Codegen, Enforcer, Site, Maven plugins and plugin dependencies themselves. | Pin plugin versions, scanners supporting plugin classpaths, update advisories, CI review. |
+| **JDK/base image/OS/native code** | JDK runtime, container OpenSSL, Linux packages, JNI shared libraries. | Image/host scanners, JDK vendor advisories, SBOMs beyond Maven. |
+| **Build/distribution supply chain** | Altered repositories, dependency confusion, forged signatures, republished artifacts. | Repo allowlists, checksums/signatures/provenance, immutable releases, credentials. |
 
-Maven Dependency-Check phân tích những gì nằm trong phạm vi plugin/parameters: **không tự biến nó thành scanner hoàn chỉnh cho kernel, OS packages, runtime image, hạ tầng hoặc mọi dịch vụ bên ngoài**.
+Maven Dependency-Check analyzes what falls within the plugin's scope and parameters: **it does not turn itself into a complete scanner for the kernel, OS packages, runtime image, infrastructure, or external services**.
 
-Trong một Java service chạy Docker, kiểm Maven libraries nhưng bỏ qua JDK và OS image vẫn để sót các lỗ hổng độc lập. Chính sách phụ thuộc tốt cần một inventory thống nhất giữa application dependencies và base runtime.
+In a Dockerized Java service, scanning Maven libraries while ignoring the JDK and OS image still leaves independent vulnerabilities unaddressed. A sound dependency policy requires a unified inventory spanning application dependencies and the base runtime.
 
-## 3. Khái niệm CVE, CVSS, CPE, PURL, CWE, KEV và EPSS
+## 3. Concepts: CVE, CVSS, CPE, PURL, CWE, KEV, and EPSS
 
-- **CVE (Common Vulnerabilities and Exposures):** định danh một lỗ hổng đã được công bố, ví dụ `CVE-YYYY-NNNN` là *dạng định danh*, không phải một CVE cụ thể trong bài.
-- **CVSS (Common Vulnerability Scoring System):** cách định lượng mức độ nghiêm trọng theo đặc điểm kỹ thuật; không tự chỉ ra exploit có xảy ra trong ứng dụng của bạn.
-- **CPE (Common Platform Enumeration):** định danh sản phẩm/nhà cung cấp được một số bộ dữ liệu và scanner sử dụng. Mapping Maven GAV → CPE có thể không chính xác, dẫn đến false positive/false negative.
-- **PURL (Package URL):** định danh package theo ecosystem, ví dụ `pkg:maven/org.apache.commons/commons-lang3@3.17.0`. PURL có thể giúp match advisory theo tọa độ Maven chính xác hơn.
-- **CWE:** nhóm điểm yếu phần mềm; giúp hiểu kiểu bug/cách khắc phục, không phải artifact version.
-- **CISA KEV:** danh mục lỗ hổng được cơ quan CISA ghi nhận đã bị khai thác trong thực tế; là một tín hiệu ưu tiên mạnh khi hệ thống liên quan.
-- **EPSS:** ước lượng xác suất khai thác theo mô hình thống kê; bổ sung cho CVSS, không thay test/triage.
+- **CVE (Common Vulnerabilities and Exposures):** identifier for a publicly disclosed vulnerability, e.g., `CVE-YYYY-NNNN` as an *identifier format*, not a specific CVE in this lesson.
+- **CVSS (Common Vulnerability Scoring System):** a standardized way to quantify technical severity; it does not indicate whether exploitation is possible in your application.
+- **CPE (Common Platform Enumeration):** product/vendor identifier used by some datasets and scanners. Mapping Maven GAV → CPE can be imprecise, producing false positives or false negatives.
+- **PURL (Package URL):** ecosystem-aware package identifier, e.g., `pkg:maven/org.apache.commons/commons-lang3@3.17.0`. PURLs help match advisories to exact Maven coordinates more accurately.
+- **CWE:** software weakness category; helps explain the bug class and remediation pattern, not artifact versions.
+- **CISA KEV:** CISA's catalog of vulnerabilities observed as exploited in the wild; a strong prioritization signal when applicable to your stack.
+- **EPSS:** statistical estimate of exploitation probability; complements CVSS, never replaces testing or triage.
 
-**Câu hỏi triage quan trọng:** GAV/version này **thật sự bị ảnh hưởng** theo advisory của maintainer hay không? Mã dễ tổn thương nằm trong đường chạy nào? Có người dùng không đáng tin điều khiển input không? Có mitigations sẵn? Có fix release? Service có public exposure không? Có KEV/active exploitation không?
+**Key triage questions:** Is this GAV/version **actually affected** according to the maintainer advisory? Where does the vulnerable code sit on execution paths? Can untrusted users control inputs? Are mitigations already present? Is a fixed release available? Is the service publicly exposed? Is there KEV/active exploitation?
 
-Không nên dùng “CVSS cao” làm kết luận cuối, nhưng có thể dùng ngưỡng CVSS làm **cổng cảnh báo tự động ban đầu**, sau đó xét ngữ cảnh.
+Do not treat "high CVSS" as the final verdict, though CVSS thresholds are useful as an **initial automated alert gate**, followed by contextual review.
 
-## 4. Phân biệt resolved version và version ghi trong POM
+## 4. Resolved version vs. version written in the POM
 
-Maven không đơn giản lấy mọi thẻ `<version>` rồi đặt tất cả artifact versions lên classpath. Nó:
+Maven does not simply collect every `<version>` tag and place all artifact versions onto the classpath. It:
 
-1. Đọc dependencies trực tiếp.
-2. Đọc POMs của dependencies để mở rộng graph bắc cầu.
-3. Áp dụng scope/optional/exclusions, BOM/dependencyManagement.
-4. Resolve xung đột version theo mediation và management.
-5. Lấy những artifacts phù hợp vào compile/runtime/test classpaths.
+1. Reads direct dependencies.
+2. Reads dependency POMs to expand the transitive graph.
+3. Applies scopes, `optional`, exclusions, BOMs, and `dependencyManagement`.
+4. Resolves version conflicts via mediation and management.
+5. Places the winning artifacts onto compile/runtime/test classpaths.
 
-Vì vậy security inventory phải dựa trên **resolved dependency graph**, không chỉ grep `<dependencies>` trong source POM.
+Therefore, a security inventory must rely on the **resolved dependency graph**, not merely grepping `<dependencies>` in the source POM.
 
-Một ví dụ xung đột:
+A conflict example:
 
 ~~~text
 service
@@ -70,54 +70,54 @@ service
     └── parser-core:2.0.0
 ~~~
 
-Maven 3 có quy tắc **nearest definition** và tie-breaking theo thứ tự khai báo khi không có quản lý version chi phối. Scanner/đội bảo mật phải biết parser-core **version nào thực sự được resolve**. Việc POM của library-A nhắc đến `1.2.0` không tự đảm bảo service cuối cùng đang chạy bản đó.
+Maven 3 applies the **nearest definition** rule with declaration-order tie-breaking when no version management governs it. Scanners and security teams must know which `parser-core` **version is actually resolved**. Seeing `1.2.0` in `library-A`'s POM does not guarantee the service runs that version at runtime.
 
-Dùng `mvn dependency:tree`, dependencyManagement/effective POM và SBOM dựa trên Maven resolution. Khi dùng Shade hoặc fat JAR, phải kiểm cả **binary thực tế** vì dependency metadata có thể không phản ánh đầy đủ classes đã được nhúng/relocate.
+Use `mvn dependency:tree`, `dependencyManagement`/effective POMs, and resolution-based SBOMs. When using Shade or fat JARs, also inspect the **actual binary**, as dependency metadata may not fully reflect embedded or relocated classes.
 
-## 5. Scope quyết định ngữ cảnh, không quyết định lỗ hổng có quan trọng hay không
+## 5. Scope determines context, not whether a vulnerability matters
 
-| Maven scope | Vai trò thông thường | Cách đánh giá |
+| Maven scope | Typical role | How to evaluate |
 | --- | --- | --- |
-| `compile` | Compile và thường có trong runtime; transitive theo rules. | Kiểm production exploitability, API usage. |
-| `runtime` | Cần khi chạy, không nhất thiết tại compile. | Ưu tiên cao nếu service runtime exposed. |
-| `provided` | Cần compile/test, runtime do container/platform cung cấp. | Kiểm version thực trong container/app server, không bỏ qua. |
-| `test` | Test tooling và test runtime của module. | Không bỏ qua hoàn toàn: có thể ảnh hưởng CI, secrets, test infrastructure. |
-| `system` | Library path cố định theo máy, khó di động. | Tránh dùng cho production; inventory riêng. |
-| `import` | Chỉ cho BOM `type=pom` trong dependencyManagement. | Kiểm BOM versions/availability và graph effective. |
+| `compile` | Compile and usually runtime; transitive per rules. | Check production exploitability and API usage. |
+| `runtime` | Needed at runtime, not necessarily at compile time. | High priority if the service runtime is exposed. |
+| `provided` | Needed at compile/test, provided at runtime by container/platform. | Check the actual version in the container/app server; do not ignore. |
+| `test` | Test tooling and module test runtime. | Do not dismiss completely: can impact CI, secrets, and test infrastructure. |
+| `system` | Machine-specific local library path, poorly portable. | Avoid in production; inventory separately. |
+| `import` | Only for `type=pom` BOMs in `dependencyManagement`. | Verify BOM versions/availability and the effective graph. |
 
-Ví dụ CI có dependency test bị lỗ hổng thực thi code khi phân tích dữ liệu không tin cậy thì vẫn có rủi ro đối với **CI secrets**, dù artifact đó không được đưa vào production runtime. Vì vậy policy có thể chia mức ưu tiên/quality gate theo scope và threat model, **không chỉ “skip test = an toàn”**.
+For instance, if CI has a test dependency vulnerable to code execution when parsing untrusted data, **CI secrets** are still at risk even though that artifact never ships to production runtime. Policy can tier priority and quality gates by scope and threat model, **never equating "test-only = safe"**.
 
-OWASP Dependency-Check có các tham số như `skipTestScope` và `scanPlugins`; theo tài liệu plugin 13.x, `skipTestScope` mặc định true và `scanPlugins` mặc định false. Muốn kiểm phần này phải cấu hình có chủ đích hoặc dùng công cụ bổ sung.
+OWASP Dependency-Check provides parameters such as `skipTestScope` and `scanPlugins`; per plugin 13.x documentation, `skipTestScope` defaults to true and `scanPlugins` defaults to false. To inspect those areas, configure them intentionally or use complementary tools.
 
-## 6. Phân biệt dependency risk, security advisory và exploit thực tế
+## 6. Dependency risk vs. security advisory vs. actual exploit
 
-Một báo cáo SCA thường cung cấp:
+An SCA report typically provides:
 
 ~~~text
 Component/GAV: org.example:parser-core:1.2.0
-Advisory/CVE:  [một định danh đã được nguồn tin cậy xác nhận]
-Severity:      theo advisory/CVSS
-Affected:      khoảng versions
-Fixed:         version có bản vá theo vendor, nếu có
-Evidence:      cách scanner match component
+Advisory/CVE:  [an identifier verified by a trusted source]
+Severity:      per advisory/CVSS
+Affected:      version range
+Fixed:         patched version per vendor, if available
+Evidence:      how the scanner matched the component
 Paths:         service -> library-A -> parser-core
 ~~~
 
-Khối trên là **mẫu cấu trúc báo cáo**, không phải finding thật hay dữ liệu CVE đã kiểm chứng.
+The block above is a **sample report structure**, not a real finding or verified CVE data.
 
-Các trường có thể khác giữa NVD, GitHub Security Advisories, OSV, Sonatype, maintainer advisories. Một package name giống sản phẩm khác có thể bị CPE match nhầm. Nếu scanner cho thấy tên package/namespace/version không khớp advisory, **chưa nên tự động chốt affected**.
+Fields vary across NVD, GitHub Security Advisories, OSV, Sonatype, and maintainer advisories. A package name resembling another product can trigger a wrong CPE match. If the scanner shows a package/namespace/version mismatch with the advisory, **do not automatically mark it affected**.
 
-Ngược lại, không có CVE công bố **không chứng minh** dependency hoàn toàn không có lỗ hổng: zero-day, chưa được công bố, hoặc scanner chưa đủ dữ liệu đều có thể xảy ra. Duy trì updates và defense-in-depth bên cạnh SCA.
+Conversely, having no published CVE **does not prove** a dependency is vulnerability-free: zero-days, undisclosed issues, or incomplete scanner data can all occur. Maintain updates and defense in depth alongside SCA.
 
-## 7. Quy trình kiểm soát dependency security theo vòng đời
+## 7. Lifecycle workflow for dependency security control
 
-Một quy trình đủ dùng cho nhóm ứng dụng:
+A practical workflow for an application team:
 
 ~~~text
-Inventory chính xác (tree/SBOM/lock policy)
+Accurate inventory (tree/SBOM/lock policy)
                  |
                  v
-Nguồn advisories cập nhật + scan tự động
+Updated advisory feeds + automated scanning
                  |
                  v
 Triage affected component, exploitability, exposure
@@ -126,44 +126,43 @@ Triage affected component, exploitability, exposure
             |         |
        True positive  False positive
             |         |
-         Remediate   Suppress có bằng chứng,
-         hoặc giảm   owner, ticket, hạn và review
-         thiểu
+         Remediate   Suppress with evidence,
+         or mitigate owner, ticket, expiry, and review
             |
             v
-Nâng version / đổi thư viện / patch / config mitigation
+Upgrade version / swap library / patch / config mitigation
             |
             v
 Test compile + unit + integration + regression + performance
             |
             v
-Re-scan, verify dependency tree và sản phẩm release
+Re-scan, verify dependency tree and release artifacts
             |
             v
-CI gate, phê duyệt, deploy, monitor advisories tiếp theo
+CI gate, approval, deploy, ongoing advisory monitoring
 ~~~
 
-Mọi finding cần **owner, mức ưu tiên, hạn xử lý hoặc ngoại lệ được duyệt**, trạng thái và bằng chứng. Không biến scan thành “một báo cáo HTML không ai xem”.
+Every finding requires an **owner, priority, due date or approved exception**, status, and evidence. Do not turn scanning into "an HTML report nobody reads".
 
-Một baseline tốt gồm: scan mỗi pull request chạm POM/BOM/lock, scan build định kỳ vì CVE mới có thể xuất hiện dù code không đổi, và theo dõi khẩn cấp advisory có exploit thực tế.
+A solid baseline includes: scanning every pull request touching POM/BOM/lock files, periodic scans on builds because new CVEs emerge even when code is static, and urgent tracking for advisories with active exploitation.
 
-## 8. Công cụ trong hệ sinh thái Maven và vai trò
+## 8. Tools in the Maven ecosystem and their roles
 
-| Công cụ | Cung cấp gì? | Giới hạn |
+| Tool | What it provides | Limitations |
 | --- | --- | --- |
-| Maven Dependency Plugin `dependency:tree` | Resolved direct/transitive graph, scopes/versions. | Không phải scanner CVE. |
-| OWASP Dependency-Check Maven Plugin | Match dependencies với advisory data và sinh HTML/JSON/SARIF/... reports, có CVSS gate. | Có thể false positive/negative; cần dữ liệu online/cached mới. |
-| MojoHaus Versions Maven Plugin | Thấy versions mới của dependencies, plugins, properties và hỗ trợ thay POM. | Không tự kết luận version mới là an toàn hoặc tương thích. |
-| Maven Enforcer Plugin | Rule-based policy: bannedDependencies, requireUpperBoundDeps, convergence, no snapshot... | Không phải database CVE; chính sách phải được cấu hình. |
-| CycloneDX Maven Plugin | Xuất SBOM gồm các components/dependencies để lưu/scan ở công cụ khác. | SBOM không tự chặn CVEs nếu không kết hợp scanner/policy. |
-| Repository manager (Artifactory/Nexus/... nếu tổ chức dùng) | Access control, caching, policy/metadata/quarantine. | Phụ thuộc license/config; không thay đánh giá rủi ro ứng dụng. |
-| OS/container scanner | Nhận diện JDK, native libs, base image packages. | Không thay Maven resolved graph. |
+| Maven Dependency Plugin `dependency:tree` | Resolved direct/transitive graph, scopes/versions. | Not a CVE scanner. |
+| OWASP Dependency-Check Maven Plugin | Matches dependencies against advisory data, generates HTML/JSON/SARIF/... reports, supports CVSS gates. | Can produce false positives/negatives; requires fresh online/cached data. |
+| MojoHaus Versions Maven Plugin | Discovers newer versions of dependencies, plugins, properties, and assists POM updates. | Does not verify new versions are secure or compatible. |
+| Maven Enforcer Plugin | Rule-based policies: `bannedDependencies`, `requireUpperBoundDeps`, convergence, no snapshots... | Not a CVE database; rules must be explicitly configured. |
+| CycloneDX Maven Plugin | Exports SBOM listing components/dependencies for archiving/scanning in other tools. | An SBOM does not block CVEs without pairing a scanner/policy. |
+| Repository manager (Artifactory/Nexus/... if used) | Access control, caching, policy/metadata/quarantine. | Depends on license/config; does not replace application risk evaluation. |
+| OS/container scanner | Identifies JDK, native libs, base image packages. | Does not replace the Maven resolved graph. |
 
-Bài ví dụ bên dưới dùng **Maven Dependency/Versions/Enforcer/CycloneDX/OWASP Dependency-Check** nhưng phân biệt bước build bình thường và bước security scan cần NVD data. Không ép tất cả ứng dụng chịu chi phí tải CVE feed ngay ở mọi local `mvn test`.
+The example project below uses **Maven Dependency/Versions/Enforcer/CycloneDX/OWASP Dependency-Check** while separating normal builds from security scans requiring NVD data. Do not force every local `mvn test` across all apps to bear the cost of downloading CVE feeds.
 
-## 9. Ví dụ runnable Java 17: project được bảo vệ bằng Maven policies
+## 9. Runnable Java 17 example: project protected by Maven policies
 
-Tạo cây dự án:
+Create the project tree:
 
 ~~~text
 secure-greeting-demo/
@@ -176,21 +175,21 @@ secure-greeting-demo/
         └── GreetingServiceTest.java
 ~~~
 
-Ví dụ dùng **một dependency thư viện thực**:
+The example uses **one real library dependency**:
 
 ~~~text
 org.apache.commons:commons-lang3:3.17.0
 ~~~
 
-Version `3.17.0` chỉ là **mốc cấu hình để hướng dẫn lệnh**, không có lời khẳng định nó là bản mới nhất hay miễn nhiễm CVE vào bất cứ ngày nào. Nhóm phải đối chiếu advisory/version mới tại thời điểm build, thay đổi mốc nếu policy yêu cầu.
+Version `3.17.0` is purely a **configuration baseline to demonstrate commands**, with no claim that it is the latest release or immune to CVEs on any given date. Teams must check current advisories/releases at build time and change the baseline if policy requires.
 
-`GreetingService` dùng `StringUtils` của commons-lang3 nên dependency không thừa. JUnit Jupiter `5.11.4` chỉ dùng cho test. Plugin versions được pin; thư viện không bị tự nâng ngầm khi chỉ chạy Maven.
+`GreetingService` uses `StringUtils` from commons-lang3 so the dependency is genuinely exercised. JUnit Jupiter `5.11.4` is for tests only. Plugin versions are pinned; libraries are not silently upgraded just by running Maven.
 
-Maven profile `security-audit` tích hợp CycloneDX và OWASP Dependency-Check; khi không bật profile, `mvn clean verify` vẫn biên dịch và chạy JUnit một cách bình thường.
+The `security-audit` Maven profile integrates CycloneDX and OWASP Dependency-Check; when the profile is inactive, `mvn clean verify` still compiles and runs JUnit normally.
 
-## 10. pom.xml hoàn chỉnh: dependency, Enforcer và profile quét
+## 10. Complete `pom.xml`: dependency, Enforcer, and scan profile
 
-Tệp `secure-greeting-demo/pom.xml`:
+File `secure-greeting-demo/pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -314,22 +313,22 @@ Tệp `secure-greeting-demo/pom.xml`:
 </project>
 ~~~
 
-POM trên là **file hoàn chỉnh** cho demo, không có dấu ba chấm bỏ lửng và không cần parent/BOM bên ngoài. Những dữ kiện thiết yếu:
+The POM above is a **complete file** for the demo, with no ellipses or external parent/BOM required. Essential details:
 
-- `commons-lang3.version`/`junit-jupiter.version` là properties cho Maven dependency versions.
-- JUnit nằm ở `scope=test`, không phải dependency runtime của application.
-- Enforcer kiểm Java 17+ và Maven 3.9.x; **không tự làm quét CVE**. Maven 4 chưa nằm trong version range của demo.
-- `security-audit` là profile **không active by default**. Khi kích hoạt, CycloneDX goal `makeBom` chạy ở `package`, Dependency-Check goal `check` chạy ở `verify`.
-- `failBuildOnCVSS=7.0` là **ngưỡng ví dụ của tổ chức giả định**, không phải chuẩn Maven bắt buộc. Findings có score từ ngưỡng này trở lên có thể làm build fail khi được tool đánh giá, còn kết quả phụ thuộc data/matching/suppressions.
-- `failOnError=true` làm scanner failure (ví dụ lỗi cập nhật dữ liệu) thành failure; phân biệt với finding vulnerability.
-- Không hard-code NVD API key trong POM. `Dependency-Check 13.0.0` cần truy cập data sources hoặc cache hợp lệ; bản scan đầu có thể lâu/rate-limited nếu chưa cấu hình NVD credentials/cache.
-- Không có plugin tự ý sửa POM trong profile: build và audit là các bước **quan sát/chặn**, upgrades được xử lý theo pull request riêng.
+- `commons-lang3.version`/`junit-jupiter.version` are properties holding Maven dependency versions.
+- JUnit has `scope=test`, not an application runtime dependency.
+- Enforcer validates Java 17+ and Maven 3.9.x; it **does not scan for CVEs**. Maven 4 is outside the demo's version range.
+- `security-audit` is a profile that is **inactive by default**. When activated, CycloneDX goal `makeBom` runs at `package`, and Dependency-Check goal `check` runs at `verify`.
+- `failBuildOnCVSS=7.0` is a **hypothetical organizational threshold**, not a mandatory Maven standard. Findings scoring at or above this threshold can fail the build when evaluated by the tool, depending on data, matching, and suppressions.
+- `failOnError=true` turns scanner execution errors (e.g., data update failures) into build failures; distinguish these from vulnerability findings.
+- Do not hardcode an NVD API key in the POM. `Dependency-Check 13.0.0` needs access to data sources or a valid cache; an initial scan may be slow or rate-limited without NVD credentials or caching configured.
+- No plugin automatically modifies the POM inside the profile: build and audit are **observation/gating** steps, while upgrades happen via separate pull requests.
 
-**Giới hạn diễn giải:** POM này không cam kết commons-lang3:3.17.0 an toàn. Muốn biết tình trạng bảo mật thực tế phải chạy scanner và kiểm advisories ở thời điểm sử dụng. Build scan có thể thất bại vì CVEs đúng, false positives, rate limits hoặc server outage; phải phân biệt qua report/log.
+**Interpretation limit:** this POM does not guarantee `commons-lang3:3.17.0` is vulnerability-free. Knowing actual security posture requires running the scanner and checking current advisories at the time of use. A scan build can fail due to genuine CVEs, false positives, rate limits, or server outages; differentiate them via reports and logs.
 
-## 11. Java source: dùng dependency thật
+## 11. Java source: exercising a real dependency
 
-Tệp `src/main/java/org/example/security/GreetingService.java`:
+File `src/main/java/org/example/security/GreetingService.java`:
 
 ~~~java
 package org.example.security;
@@ -350,9 +349,9 @@ public final class GreetingService {
 }
 ~~~
 
-`StringUtils.isBlank(null)` trả true nên demo có thể xử lý null; `StringUtils.upperCase(String, Locale)` chuyển chữ hoa dùng locale ổn định. Với chuỗi `" Maven "`, output phải là `"Hello, MAVEN!"`; với `"   "` hoặc null, output là `"Hello, GUEST!"`.
+`StringUtils.isBlank(null)` returns true so the demo handles null safely; `StringUtils.upperCase(String, Locale)` uppercases using a deterministic locale. For `" Maven "`, output is `"Hello, MAVEN!"`; for `"   "` or `null`, output is `"Hello, GUEST!"`.
 
-Tệp `src/main/java/org/example/security/Main.java`:
+File `src/main/java/org/example/security/Main.java`:
 
 ~~~java
 package org.example.security;
@@ -368,11 +367,11 @@ public final class Main {
 }
 ~~~
 
-Class `Main` không tự chứa commons-lang3; nó gọi GreetingService đã được compile với commons-lang3. Khi chạy Java thủ công phải đưa commons-lang3 JAR lên runtime classpath; Maven dependency resolution không tự thêm JAR vào một lệnh `java -cp` do người dùng tự viết.
+`Main` does not bundle commons-lang3 itself; it calls `GreetingService`, which is compiled against commons-lang3. When running Java manually, you must place the commons-lang3 JAR on the runtime classpath; Maven dependency resolution does not automatically inject JARs into a user-typed `java -cp` command.
 
-## 12. Test Java 17 và stdout chính xác
+## 12. Java 17 tests and exact stdout
 
-Tệp `src/test/java/org/example/security/GreetingServiceTest.java`:
+File `src/test/java/org/example/security/GreetingServiceTest.java`:
 
 ~~~java
 package org.example.security;
@@ -394,9 +393,9 @@ class GreetingServiceTest {
 }
 ~~~
 
-Maven Surefire 3.5.2 có thể chạy JUnit Jupiter test theo POM. Bài có hai test methods, ba assertions. Những JUnit dependency artifacts được Maven resolve trong **test scope**, không phải trong runtime classpath để chạy `Main`.
+Maven Surefire 3.5.2 executes the JUnit Jupiter tests per the POM. There are two test methods and three assertions. The JUnit dependency artifacts are resolved by Maven in **test scope**, not on the runtime classpath used to run `Main`.
 
-Tại thư mục `secure-greeting-demo/`:
+In the `secure-greeting-demo/` directory:
 
 ~~~bash
 mvn --version
@@ -404,7 +403,7 @@ java --version
 mvn -B -ntp clean verify
 ~~~
 
-Sau khi build pass, tải direct/runtime dependencies vào `target/dependency`:
+After the build passes, copy direct/runtime dependencies into `target/dependency`:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy-dependencies -DincludeScope=runtime
@@ -422,62 +421,62 @@ Windows PowerShell/CMD:
 java -cp "target\classes;target\dependency\*" org.example.security.Main
 ~~~
 
-**Stdout chính xác của riêng chương trình Java khi không truyền đối số:**
+**Exact stdout of the Java program alone with no arguments:**
 
 ~~~text
 Hello, MAVEN!
 ~~~
 
-Đây là stdout **của lệnh Java**, không phải toàn bộ log Maven. `target/dependency/*` dùng wildcard của Java launcher để thêm JARs trong thư mục; trên Windows separator classpath là `;`. Demo không cấu hình main JAR manifest/uber-JAR nên không dùng `java -jar target/secure-greeting-demo-...jar` mà thiếu dependencies.
+This is stdout **of the Java command**, not the full Maven log. `target/dependency/*` uses the Java launcher wildcard to include JARs in that directory; on Windows, the classpath separator is `;`. The demo does not configure a main JAR manifest or uber-JAR, so do not run `java -jar target/secure-greeting-demo-...jar` without dependencies.
 
-## 13. Kiểm baseline graph bằng Maven Dependency Plugin
+## 13. Checking the baseline graph with Maven Dependency Plugin
 
-Từ root project, lệnh:
+From the project root:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ~~~
 
-Kiểm các artifacts:
+Inspect artifacts:
 
 ~~~text
 org.example.security:secure-greeting-demo:jar:1.0.0-SNAPSHOT
 +- org.apache.commons:commons-lang3:jar:3.17.0:compile
 \- org.junit.jupiter:junit-jupiter:jar:5.11.4:test
-   \- ... các test-only dependencies theo POM của JUnit ...
+   \- ... test-only dependencies per JUnit's POM ...
 ~~~
 
-Đây là **cấu trúc rút gọn**, không phải toàn bộ log hay lời khẳng định số lượng transitive artifacts đúng bằng một số cố định. JUnit có thể kéo thêm JUnit Platform/engine/API artifacts theo published POM của phiên bản đó.
+This is an **abbreviated structure**, not full log output or a claim about a fixed number of transitive artifacts. JUnit pulls additional JUnit Platform/engine/API artifacts according to that version's published POM.
 
-Lệnh lọc:
+Filter command:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree -Dincludes=org.apache.commons:commons-lang3
 ~~~
 
-Xem effective model khi POM có parent/BOM/profiles:
+Inspect the effective model when POMs use parents/BOMs/profiles:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.1:effective-pom
 ~~~
 
-Cần giải thích findings theo **resolved version**. Một CPE match tới thư viện cùng tên nhưng tọa độ khác không tự được coi là lỗ hổng của commons-lang3. Nếu scan cho CVE nào đó, đối chiếu GAV + advisory affected range thay vì đoán từ `pom.xml`.
+Interpret findings against **resolved versions**. A CPE matching a library with the same name but different coordinates must not be automatically treated as a vulnerability in commons-lang3. When scanning for a CVE, verify the GAV + advisory affected range instead of guessing from `pom.xml`.
 
-## 14. Quét bằng OWASP Dependency-Check Maven Plugin
+## 14. Scanning with OWASP Dependency-Check Maven Plugin
 
-Khi cần security audit, chạy:
+When a security audit is needed, run:
 
 ~~~bash
 mvn -B -ntp -Psecurity-audit clean verify
 ~~~
 
-Trong profile `security-audit`:
+Inside the `security-audit` profile:
 
-- Goal `cyclonedx:makeBom` sinh SBOM ở phase `package`.
-- Goal `dependency-check:check` quét dependencies ở phase `verify`, sử dụng CVE/advisory data hiện có, và sinh báo cáo trong build output.
-- `failBuildOnCVSS=7.0` khiến phát hiện vượt quality gate có thể làm Maven báo build failure. Đây là một **policy gate ví dụ**, không phải kết quả scan cố định.
+- Goal `cyclonedx:makeBom` generates an SBOM at the `package` phase.
+- Goal `dependency-check:check` scans dependencies at the `verify` phase using current CVE/advisory data and writes reports to the build output directory.
+- `failBuildOnCVSS=7.0` allows findings exceeding the quality gate to fail the Maven build. This is an **example policy gate**, not a fixed scan outcome.
 
-Các output quan trọng thường là:
+Key outputs are typically:
 
 ~~~text
 target/bom.xml
@@ -486,24 +485,24 @@ target/dependency-check-report.html
 target/dependency-check-report.json
 ~~~
 
-Tên file/phương thức tạo phụ thuộc các plugin versions/configs đã khai báo và không nên được thay bằng file báo cáo giả khi scanner fail. Nếu scan bị chặn trước khi sinh report do thiếu NVD data, output có thể thiếu.
+Exact filenames and generation depend on configured plugin versions/settings and must never be replaced with dummy report files when a scanner fails. If the scan is blocked before generating reports due to missing NVD data, outputs may be absent.
 
-**Không khẳng định output scan là “0 CVE”** khi chưa chạy và khi CVE data thay đổi thường xuyên. Không gắn kết quả CVSS của một dependency cụ thể vào bài học như thể đã có bằng chứng live. CI phải lưu report và đọc logs/exit status thực tế.
+**Never claim scan output is "0 CVEs"** without running it and given that CVE data changes constantly. Never embed a specific dependency's CVSS result into lesson text as if it were live evidence. CI must archive actual reports and inspect real logs/exit statuses.
 
-## 15. NVD API data và chính sách cache
+## 15. NVD API data and cache policies
 
-OWASP Dependency-Check cần cập nhật dữ liệu lỗ hổng từ nguồn ngoài như NVD/NIST (cùng các data sources khác tùy analyzer). Khi scan lần đầu, việc download/index dữ liệu có thể tốn thời gian và bị rate limit. Nếu cache lâu không cập nhật, nó có thể **bỏ sót advisory mới**.
+OWASP Dependency-Check updates vulnerability data from external sources such as NVD/NIST (alongside other sources depending on enabled analyzers). On an initial scan, downloading and indexing data can take significant time and hit rate limits. If the cache goes stale for too long, it can **miss newly disclosed advisories**.
 
-Các lựa chọn vận hành:
+Operational options:
 
-1. Xin **NVD API key** cho tổ chức theo hướng dẫn chính thức; lưu bằng secret manager/Maven settings server, không commit vào Git.
-2. Cấu hình `nvdApiServerId` trỏ `<server><id>...` trong `settings.xml` khi phù hợp; plugin lấy API key theo cơ chế cấu hình.
-3. Tái sử dụng cache/database của Dependency-Check trong CI runners theo plugin version, schema và retention policy.
-4. Theo dõi thời điểm dữ liệu cập nhật lần cuối; đặt alert nếu quá cũ.
-5. Tách lỗi **scanner/feeds unavailable** khỏi lỗi **lỗ hổng được xác nhận**. Với `failOnError=true`, cả hai có thể khiến build fail, nhưng cần runbook khác nhau.
-6. Có thể dùng update job định kỳ, service/mirror được quản lý; **không** tắt `autoUpdate` vô thời hạn chỉ để CI xanh.
+1. Request an organizational **NVD API key** per official guidance; store it in a secret manager or Maven settings `<server>`, never commit it to Git.
+2. Configure `nvdApiServerId` referencing `<server><id>...` in `settings.xml` where appropriate; the plugin retrieves the API key via that configuration.
+3. Reuse the Dependency-Check cache/database across CI runners consistent with plugin version, schema, and retention policies.
+4. Monitor the last-updated timestamp of data feeds and alert if stale.
+5. Separate **scanner/feeds unavailable** errors from **confirmed vulnerability** failures. With `failOnError=true`, both can fail the build, yet they require different runbooks.
+6. Use a scheduled update job or managed mirror/service; **do not** disable `autoUpdate` indefinitely just to keep CI green.
 
-Ví dụ một phần plugin config tham khảo:
+Partial reference plugin configuration example:
 
 ~~~xml
 <configuration>
@@ -512,57 +511,57 @@ Ví dụ một phần plugin config tham khảo:
 </configuration>
 ~~~
 
-Đây **không phải POM hoàn chỉnh** và không được chèn vào demo trừ khi bạn đã cấu hình server `nvd-readonly` trong settings/CI. NVD API key là dữ liệu nhạy cảm, không để ở `<nvdApiKey>plain-text-secret</nvdApiKey>` trong source.
+This is **not a complete POM** and should not be inserted into the demo unless you have configured server `nvd-readonly` in settings/CI. An NVD API key is sensitive data; never put `<nvdApiKey>plain-text-secret</nvdApiKey>` in source control.
 
-Khi gặp HTTP 403/429, hãy kiểm NVD API key, quota, proxy, network và CI concurrency trước khi sửa bất kỳ dependency version nào.
+When encountering HTTP 403/429, check the NVD API key, quota, proxy, network, and CI concurrency before touching any dependency version.
 
-## 16. Đọc báo cáo scanner theo mức bằng chứng
+## 16. Reading scanner reports with an evidence-first lens
 
-Một finding hữu ích cần có tối thiểu:
+A useful finding needs at minimum:
 
-| Trường | Tại sao cần |
+| Field | Why it is needed |
 | --- | --- |
-| GAV/PURL/CPE evidence | Xác định component/version scanner đã nhận diện. |
-| Advisory/CVE ID và nguồn | Truy tới mô tả gốc, affected/fixed ranges. |
-| CVSS base severity | Gợi ý mức khẩn, không kết luận exploitability. |
-| Dependency path | Ai kéo component vào? Direct hay transitive? |
-| Scope/runtime reachability | Có được đóng gói vào app/container không? |
-| Code path/attack preconditions | Input không tin cậy có thể đến phương thức lỗi không? |
-| Fixed version/mitigation | Nâng thẳng được không, có patch/backport/config workaround? |
-| Data freshness | Advisory feed cập nhật lúc nào? Scanner version/schema phù hợp? |
-| False positive evidence | Product mapping có thực đúng không? |
-| Owner, due date, exception | Đảm bảo follow-up kiểm soát được. |
+| GAV/PURL/CPE evidence | Identifies which component/version the scanner matched. |
+| Advisory/CVE ID and source | Links to original description and affected/fixed ranges. |
+| CVSS base severity | Signals urgency, without concluding exploitability. |
+| Dependency path | Shows what pulled the component in—direct or transitive? |
+| Scope/runtime reachability | Is it packaged into the app/container? |
+| Code path/attack preconditions | Can untrusted input reach the vulnerable method? |
+| Fixed version/mitigation | Can it be upgraded cleanly, or is a patch/backport/config workaround needed? |
+| Data freshness | When was the advisory feed updated? Do scanner version/schema match? |
+| False positive evidence | Is the product mapping actually accurate? |
+| Owner, due date, exception | Ensures accountable follow-up. |
 
-Một báo cáo HTML giúp review, còn JSON/SARIF/JUnit-style reports phục vụ CI aggregation khi plugin và tools hỗ trợ. Không chỉ dựa vào dòng log có “CVE”; cần tìm bản ghi **artifact và affected version chính xác**.
+HTML reports aid human review, while JSON/SARIF/JUnit-style reports support CI aggregation when supported by plugins and tools. Do not stop at a log line containing "CVE"; locate the exact **artifact and affected version** record.
 
-Nếu scanner match sai CPE, hãy ưu tiên xác minh PURL/GAV và upstream advisory, sau đó dùng suppression có giới hạn. Nếu scanner bỏ sót do phụ thuộc shaded/vendored, cần scanner binary/SBOM bổ sung.
+If the scanner mis-matches a CPE, first verify PURL/GAV and upstream advisories, then apply a narrowly scoped suppression. If the scanner misses something because of shaded/vendored dependencies, supplement with binary/SBOM scanning.
 
-## 17. CVSS threshold là policy đầu vào, không phải business risk cuối cùng
+## 17. CVSS threshold is an intake policy, not final business risk
 
-Một ngưỡng demo:
+A demo threshold:
 
 ~~~xml
 <failBuildOnCVSS>7.0</failBuildOnCVSS>
 ~~~
 
-Nghĩa là khi scanner nhận thấy CVSS từ ngưỡng 7.0 trở lên, quality gate có thể fail. Nhưng **không nên tự động biến mọi phát hiện CVSS 6.9 thành không cần xử lý**.
+means that when the scanner sees a CVSS score at or above 7.0, the quality gate can fail. However, **do not automatically treat every CVSS 6.9 finding as ignorable**.
 
-Tình huống A: Một thư viện lỗi remote code execution có CVSS cao nhưng được dùng đúng ở endpoint public nhận input không đáng tin → ưu tiên cao. Tình huống B: Một finding có severity cao nhưng scanner match nhầm CPE sang phần mềm khác → cần chứng minh false positive. Tình huống C: Một lỗ hổng severity trung bình đang bị khai thác rộng rãi trong stack thực dùng → vẫn có thể cần xử lý khẩn.
+Scenario A: A high-CVSS remote code execution library bug used directly on a public endpoint accepting untrusted input → top priority. Scenario B: A high-severity finding caused by a scanner mismatching CPE to an unrelated product → document false positive evidence. Scenario C: A medium-severity vulnerability actively exploited in the wild on your exact stack → may still require urgent remediation.
 
-Một policy có thể kết hợp:
+A policy can combine:
 
-- **Exploit thực tế** (CISA KEV, vendor incident, exploited in the wild).
+- **Active exploitation** (CISA KEV, vendor incidents, exploited in the wild).
 - **Exposure** (public/internal, auth, attack surface, data classification).
-- **Reachability** (affected method có được dùng không, runtime conditions).
-- **CVSS/EPSS** và advisory confidence.
-- **Patch availability** và upgrade/test effort.
-- **Criticality** của service và business impact.
+- **Reachability** (whether the affected method is invoked, runtime conditions).
+- **CVSS/EPSS** and advisory confidence.
+- **Patch availability** and upgrade/test effort.
+- **Service criticality** and business impact.
 
-Ngưỡng CI vẫn hữu ích để phản ứng nhanh, nhưng cần kênh triage và approval khi có ngoại lệ hợp lý.
+CI thresholds remain valuable for fast feedback, paired with triage channels and formal approvals for justified exceptions.
 
-## 18. Quy trình triage CVE có thể kiểm toán
+## 18. Auditable CVE triage workflow
 
-Ví dụ một record giả định:
+Hypothetical triage record example:
 
 ~~~text
 Finding ID: SEC-204
@@ -574,28 +573,28 @@ Evidence: affected version confirmed; vulnerable parser input reachable
 Priority: P1 (internal policy example)
 Action: upgrade adapter/parser-core to validated patched combination
 Owner: Checkout team
-Due: theo SLO P1 của tổ chức
+Due: per organization P1 SLO
 Validation: integration tests + rescan + SBOM diff
 Exception: none
 ~~~
 
-Đây **không phải CVE có thật**; là ví dụ record triage và quy trình ra quyết định. Mỗi bước:
+This is **not a real CVE**; it illustrates a triage record and decision workflow. Each step:
 
-1. **Confirm:** kiểm GAV/filename/checksum, scanner match và advisory affected range.
-2. **Scope:** biết service deploy nào đang dùng version đó, qua nhánh nào, môi trường nào.
-3. **Impact:** có data path dễ tấn công/privilege không?
-4. **Mitigation:** patch, upgrade, disable feature, restrict input, WAF/ACL, sandbox hoặc tạm gỡ chức năng; ghi residual risk.
-5. **Test:** compile/tests, regression/performance/security test và smoke test deployment.
-6. **Close:** rescan, kiểm final GAV/SBOM, ghi SHA và release version có patch.
-7. **Review:** nếu chấp nhận rủi ro tạm, phải có người duyệt, hết hạn và theo dõi lại.
+1. **Confirm:** verify GAV/filename/checksum, scanner match, and advisory affected range.
+2. **Scope:** identify which deployed services run that version, via which paths, and in which environments.
+3. **Impact:** is there an exploitable data path or privilege impact?
+4. **Mitigation:** patch, upgrade, disable feature, restrict input, WAF/ACL, sandbox, or temporarily disable functionality; record residual risk.
+5. **Test:** compile/unit/regression/performance/security tests and deployment smoke tests.
+6. **Close:** re-scan, verify final GAV/SBOM, and record SHA and patched release version.
+7. **Review:** if temporarily accepting risk, require an approver, expiration date, and re-evaluation.
 
-Không để record ở trạng thái “ignored” không owner, không ngày hết hạn, không có nguồn bằng chứng.
+Never leave a record marked "ignored" with no owner, no expiration date, and no evidence source.
 
-## 19. False positives: suppression phải chính xác và có hạn
+## 19. False positives: suppressions must be precise and time-bound
 
-Dependency-Check có thể match CPE sai vì nhiều package sử dụng tên sản phẩm giống nhau. Khi có bằng chứng rõ scanner đang gắn advisory của **sản phẩm khác**, có thể tạo suppression XML.
+Dependency-Check can mis-match CPEs because many packages share similar product names. When there is clear evidence the scanner attached an advisory from an **unrelated product**, you can create a suppression XML file.
 
-Theo hướng dẫn chính thức, có thể chọn phần tử `gav`/`packageUrl` hoặc hash/filename cùng `cpe`/`cve` để ràng buộc finding; có attribute `until` để tự hết hạn. Một **mảnh ví dụ mô phỏng**, không dùng nguyên trong project thật:
+Per official guidance, you can bind the suppression using `gav`/`packageUrl` or hash/filename combined with `cpe`/`cve`, and add an `until` attribute for automatic expiration. A **simulated example snippet**—do not copy verbatim into a real project:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -612,9 +611,9 @@ Theo hướng dẫn chính thức, có thể chọn phần tử `gav`/`packageUr
 </suppressions>
 ~~~
 
-Các tọa độ/CPE trong mảnh này **là dữ liệu giả**, không tương ứng finding có thật; nó chỉ trình bày cách scope + owner + expiry. Khi dùng thực tế, lấy syntax và IDs từ chính report của plugin và khớp schema đang chạy.
+Coordinates/CPEs in this snippet **are fictional data** and do not match a real finding; they merely illustrate scope + owner + expiry. In real use, take syntax and IDs directly from your plugin report and match the running schema.
 
-Plugin config có thể thêm:
+Plugin configuration can add:
 
 ~~~xml
 <configuration>
@@ -625,65 +624,65 @@ Plugin config có thể thêm:
 </configuration>
 ~~~
 
-Đây cũng là **mảnh cấu hình tùy chọn**, chưa nằm trong POM runnable. Chỉ thêm khi file suppression tương ứng tồn tại. `failBuildOnUnusedSuppressionRule` giúp phát hiện suppressions không còn khớp finding nhưng có thể cần review trên CI.
+This is also an **optional configuration snippet**, not included in the runnable POM. Add it only when the corresponding suppression file exists. `failBuildOnUnusedSuppressionRule` detects suppressions that no longer match any finding, though it may need review in CI.
 
-**Không suppress toàn bộ CVSS cao** để build pass; không dùng pattern wildcard che mọi version của thư viện bị ảnh hưởng; không suppress một CVE đã được xác nhận affected chỉ vì chưa nâng cấp kịp. Với rủi ro thật cần **risk acceptance** và action plan, không khai man false positive.
+**Never suppress all high-CVSS findings** just to pass a build; never use wildcard patterns hiding every version of an affected library; never suppress a confirmed affected CVE merely because an upgrade isn't ready yet. Real risks require **risk acceptance** and an action plan, not mislabeling them as false positives.
 
-## 20. Chính sách nâng cấp: chủ động khác khẩn cấp
+## 20. Upgrade policy: proactive vs. emergency
 
-Cần phân biệt hai kênh:
+Distinguish two tracks:
 
-**Nâng cấp định kỳ:** đưa dependencies/plugins về phiên bản được hỗ trợ, giảm technical debt, phản ứng trước EOL/supply-chain risk. Lịch có thể theo tháng hoặc theo sprint, tùy số lượng dependencies/độ nhạy hệ thống.
+**Scheduled upgrades:** keep dependencies/plugins on supported versions, reduce technical debt, and stay ahead of EOL/supply-chain risks. Cadence may be monthly or per sprint depending on dependency count and system sensitivity.
 
-**Nâng cấp khẩn cấp:** khi có advisory xác nhận ảnh hưởng, KEV/active exploitation, critical RCE hoặc policy gate bị vi phạm. Không chờ lịch nâng cấp chung nếu risk không chấp nhận được.
+**Emergency upgrades:** triggered by confirmed affected advisories, KEV/active exploitation, critical RCEs, or violated policy gates. Never wait for the routine upgrade cycle if risk is unacceptable.
 
-Chính sách cần trả lời:
+Policy should answer:
 
-- Ai sở hữu mỗi Maven module và BOM/platform version?
-- Mỗi dự án có một bản kiểm kê dependency/SBOM cập nhật đến commit nào?
-- Khi advisory mới xuất hiện, ai nhận notification, ai xác minh?
-- CVEs nào phải chặn merge/release; việc bypass cần ai duyệt?
-- Thời gian mục tiêu xử lý theo mức rủi ro là bao lâu?
-- Có được nâng major tự động không? Ai chịu trách nhiệm API compatibility?
-- Nếu chưa có fix version, giải pháp giảm thiểu và ngày review là gì?
-- Bằng chứng đóng finding gồm những tests/logs/SBOM nào?
+- Who owns each Maven module and BOM/platform version?
+- Which commit is each project's dependency/SBOM inventory synced to?
+- When a new advisory appears, who receives notifications and who verifies?
+- Which CVEs must block merge/release, and who can approve bypasses?
+- What are the target remediation timeframes per risk level?
+- Are automatic major upgrades allowed? Who owns API compatibility?
+- If no fixed version exists yet, what are the mitigations and review dates?
+- Which tests/logs/SBOMs constitute closure evidence for a finding?
 
-**Không có một SLA/SLO bắt buộc do Maven đặt ra.** Các mốc ở mục 22 chỉ là ví dụ nội bộ, phải điều chỉnh theo hệ thống và tổ chức.
+**There is no mandatory SLA/SLO defined by Maven.** The timeframes in section 22 are internal examples that must be tailored to each system and organization.
 
-## 21. Phân loại upgrades: patch, minor, major và rủi ro
+## 21. Upgrade categories: patch, minor, major, and risks
 
-| Loại nâng cấp | Trường hợp minh họa | Cần kiểm |
+| Upgrade type | Illustrative case | What to verify |
 | --- | --- | --- |
-| Patch `x.y.z → x.y.(z+1)` | Bản vá bảo mật/bugfix theo semantic versioning nếu library tuân theo. | Release notes, regression, transitive changes. |
-| Minor `x.y → x.(y+1)` | Tính năng hoặc behavior mới theo chính sách maintainer. | API compatibility, config defaults, deprecations. |
-| Major `x → x+1` | Có thể breaking API/bytecode/config. | Migration guide, compile/integration/performance tests. |
-| Đổi implementation | Library bị EOL hoặc không có fix. | License, semantics, security, migration cost. |
-| Pin/override transitive | Vendor fix chưa ra ở upstream wrapper. | Conflict/compatibility, CVE impact, owner của override. |
-| Giảm exposure | Tắt chức năng, chặn đầu vào, isolate service. | Bằng chứng mitigation, thời hạn chờ patch. |
+| Patch `x.y.z → x.y.(z+1)` | Security patch/bugfix under semantic versioning if the library adheres to it. | Release notes, regressions, transitive changes. |
+| Minor `x.y → x.(y+1)` | New features or behavior per maintainer policy. | API compatibility, config defaults, deprecations. |
+| Major `x → x+1` | Potential breaking API/bytecode/config changes. | Migration guide, compile/integration/performance tests. |
+| Swap implementation | Library is EOL or has no fix. | License, semantics, security, migration cost. |
+| Pin/override transitive | Vendor fix not yet released in upstream wrapper. | Conflicts/compatibility, CVE impact, override owner. |
+| Reduce exposure | Disable feature, filter input, isolate service. | Mitigation evidence, wait deadline for patch. |
 
-**SemVer không phải pháp luật**: nhiều artifacts không tuân thủ chặt, thậm chí patch release có thể thay behavior. Đọc changelog và test hệ thống thực sau bất kỳ version bump nào.
+**SemVer is not a law**: many artifacts do not strictly follow it, and even patch releases can alter behavior. Read changelogs and test the actual system after any version bump.
 
-Một version mới nhất cũng không nhất thiết là version tốt nhất: có thể chưa tương thích JDK 17, đã đổi license, chứa regression, hoặc chưa được tổ chức phê duyệt. **Chỉ chọn version sau khi kiểm advisory + compatibility + tests**.
+The newest version is not necessarily the best version: it might lack JDK 17 compatibility, change licenses, introduce regressions, or lack organizational approval. **Select a version only after checking advisories + compatibility + tests.**
 
-## 22. SLO/SLA xử lý lỗ hổng: một ví dụ, không phải chuẩn Maven
+## 22. Vulnerability remediation SLO/SLA: an example, not a Maven standard
 
-Một tổ chức có thể đưa ra ma trận mẫu:
+An organization might adopt a sample matrix:
 
-| Tình huống | Mức ưu tiên ví dụ | Mục tiêu xử lý nội bộ ví dụ |
+| Scenario | Example priority | Example internal remediation target |
 | --- | --- | --- |
-| Lỗ hổng đang bị khai thác, ảnh hưởng service public có đường tấn công thực. | P0 | Mitigation ngay trong ca trực; patch theo incident process. |
-| Lỗ hổng nghiêm trọng confirmed, exposed nhưng chưa ghi nhận exploit trực tiếp. | P1 | Fix hoặc mitigation có review trong vài ngày. |
-| Rủi ro trung bình với exploit conditions hạn chế, có bản vá. | P2 | Đưa vào sprint/chu kỳ cập nhật sắp tới. |
-| Low severity/không reachable, nhưng confirmed affected. | P3 | Theo dõi và xử lý định kỳ; ghi risk acceptance nếu cần. |
-| False positive có evidence. | Exception | Suppress narrowly + hết hạn + owner, không gọi là đã patch. |
+| Actively exploited vulnerability affecting a public service with a real attack path. | P0 | Immediate mitigation on-shift; patch via incident process. |
+| Confirmed critical vulnerability, exposed, no direct exploit observed yet. | P1 | Reviewed fix or mitigation within a few days. |
+| Medium risk with constrained exploit conditions, patch available. | P2 | Schedule into the upcoming sprint/update cycle. |
+| Low severity/unreachable, yet confirmed affected. | P3 | Track and remediate routinely; document risk acceptance if needed. |
+| Evidence-backed false positive. | Exception | Narrowly scoped suppression + expiry + owner; do not call it "patched". |
 
-Không biến mốc thời gian “vài ngày” của ví dụ thành policy áp dụng cho mọi công ty. Với regulated systems hay public critical infrastructure, nghĩa vụ xử lý có thể khác; phải theo legal/security policy thực tế.
+Do not turn "a few days" from this example into a universal company policy. Regulated systems or critical public infrastructure may carry different obligations; follow your actual legal and security policies.
 
-Một CVE có score thấp nhưng thuộc CISA KEV hoặc có exploit phù hợp có thể được nâng lên P0/P1. Một finding score cao nhưng scanner nhận sai component cần investigation, không gán team là đã bị compromise.
+A low-scoring CVE listed in CISA KEV or having a viable exploit may be escalated to P0/P1. A high-scoring finding from a scanner product mismatch needs investigation, not accusing the team of being compromised.
 
-## 23. Tìm versions mới mà chưa sửa POM
+## 23. Discovering newer versions without modifying the POM
 
-MojoHaus Versions Maven Plugin có các goals **chỉ hiển thị update candidates**:
+MojoHaus Versions Maven Plugin provides goals that **only display update candidates**:
 
 ~~~bash
 mvn -B -ntp org.codehaus.mojo:versions-maven-plugin:2.22.0:display-dependency-updates
@@ -691,35 +690,35 @@ mvn -B -ntp org.codehaus.mojo:versions-maven-plugin:2.22.0:display-plugin-update
 mvn -B -ntp org.codehaus.mojo:versions-maven-plugin:2.22.0:display-property-updates
 ~~~
 
-Với POM demo, property `commons-lang3.version` và `junit-jupiter.version` là nơi quản lý phiên bản tập trung, nên lệnh `display-property-updates` có thể giúp phát hiện candidates nếu metadata repo truy cập được.
+In the demo POM, properties `commons-lang3.version` and `junit-jupiter.version` manage versions centrally, so `display-property-updates` can surface candidates when repository metadata is reachable.
 
-**Giới hạn quan trọng:**
+**Important limitations:**
 
-- Versions Plugin so sánh phiên bản **theo repository metadata**, không phải advisory scanner.
-- Version mới xuất hiện không chứng minh đó là bản fix security cụ thể.
-- Nếu repo đang offline/cache lỗi, kết quả update list có thể thiếu.
-- Một version candidate mới hơn có thể là pre-release hoặc không tương thích JDK/toolchain.
-- Các goals `display-*` ở trên không sửa source POM. Goals `update-*` hoặc `set` có thể **chỉnh POM**, phải dùng qua PR và review.
+- Versions Plugin compares versions **from repository metadata**; it is not an advisory scanner.
+- A newer version appearing does not prove it fixes a specific security issue.
+- If the repo is offline or the cache is stale, update lists may be incomplete.
+- A newer candidate may be a pre-release or incompatible with your JDK/toolchain.
+- The `display-*` goals above do not edit the source POM. `update-*` or `set` goals **can modify the POM** and must go through PRs and review.
 
-Đưa thông tin “version mới” vào triage record rồi tra advisory/release notes của library. Không tự động áp dụng mọi bản mới nhất trên production branch.
+Record the "newer version" into the triage record, then inspect the library's advisories and release notes. Never blindly apply every latest release directly on the production branch.
 
-## 24. Nâng commons-lang3 trong ví dụ theo quy trình an toàn
+## 24. Safely upgrading `commons-lang3` in the example
 
-Giả sử scan/advisory đã xác nhận version `3.17.0` cần nâng và một phiên bản thay thế được team kiểm chứng (gọi tạm là `VERSION_DA_DUYET`). **Không khẳng định số version cụ thể là patched** khi chưa có advisory xác nhận.
+Suppose a scan/advisory confirms version `3.17.0` needs an upgrade and a replacement version has been vetted by the team (let's call it `APPROVED_VERSION`). **Never claim a specific version number is patched** without advisory confirmation.
 
-Một PR nâng cấp có trình tự:
+Sequence for an upgrade PR:
 
-1. Xác định **fixed version tối thiểu** từ advisory upstream/security notice.
-2. Xác nhận fixed version tồn tại trong repository được phép, tương thích Maven/JDK 17.
-3. Cập nhật property `commons-lang3.version` trong POM sang **một version số thực đã được duyệt**.
-4. Xem `git diff` để bảo đảm chỉ thay tọa độ dự kiến.
-5. Chạy compile, unit/integration tests và quality gate/security scan.
-6. Chạy `dependency:tree` để kiểm resolved graph không còn artifact/version cũ.
-7. Chạy runtime smoke test và SBOM diff.
-8. Review release notes, classpath conflicts, ảnh hưởng API/config và performance.
-9. Merge/release theo approvals và theo dõi incidents sau deploy.
+1. Identify the **minimum fixed version** from the upstream advisory/security notice.
+2. Confirm the fixed version exists in an approved repository and matches Maven/JDK 17 compatibility.
+3. Update the `commons-lang3.version` property in the POM to **an actual approved version number**.
+4. Inspect `git diff` to ensure only the intended coordinates changed.
+5. Run compilation, unit/integration tests, and the quality gate/security scan.
+6. Run `dependency:tree` to verify the old artifact/version no longer appears in the resolved graph.
+7. Run runtime smoke tests and an SBOM diff.
+8. Review release notes, classpath conflicts, API/config impact, and performance.
+9. Merge/release per approvals and monitor post-deploy incidents.
 
-Các lệnh có thể chạy sau khi source POM đã được cập nhật:
+Commands to run after the source POM is updated:
 
 ~~~bash
 git diff -- pom.xml
@@ -728,13 +727,13 @@ mvn -B -ntp -Psecurity-audit verify
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ~~~
 
-**Không bắt buộc chạy hai lần `verify` nếu CI đã chạy profile security-audit trong cùng build**; danh sách trên minh họa các bước kiểm riêng nhằm phân biệt lỗi unit tests và lỗi scanner data. Với CI tối ưu có thể gom phù hợp nhưng luôn lưu rõ log/report.
+**It is unnecessary to run `verify` twice if CI already runs the `security-audit` profile in the same build**; the commands above illustrate separate checks to distinguish unit test failures from scanner data failures. Optimized CI can combine them appropriately while preserving clear logs and reports.
 
-Nếu `security-audit` fail vì dữ liệu NVD unavailable, không tự gọi đó là “version mới vẫn có CVE”. Phân loại lỗi hạ tầng trước, giữ release gate chưa đạt theo policy.
+If `security-audit` fails because NVD data is unavailable, do not call that "the new version still has CVEs". Classify the infrastructure error first while keeping the release gate unapproved per policy.
 
-## 25. Nâng dependency bắc cầu qua direct override và dependencyManagement
+## 25. Upgrading transitive dependencies via direct override and `dependencyManagement`
 
-Giả sử POM effective graph có:
+Suppose the effective POM graph shows:
 
 ~~~text
 service
@@ -742,9 +741,9 @@ service
       -> parser-core:1.2.0 [affected]
 ~~~
 
-Một phương án là nâng **adapter** lên release đã kéo `parser-core` fixed version. Đây thường là hướng dễ bảo trì nếu vendor đã test compatibility.
+One option is upgrading **adapter** to a release pulling the fixed `parser-core` version. This is usually easier to maintain because the vendor has tested compatibility.
 
-Nếu adapter chưa cập nhật nhưng parser-core phiên bản patched binary-compatible, consumer có thể thử quản lý transitive version:
+If the adapter has no update yet and the patched `parser-core` is binary-compatible, the consumer can manage the transitive version:
 
 ~~~xml
 <dependencyManagement>
@@ -758,15 +757,15 @@ Nếu adapter chưa cập nhật nhưng parser-core phiên bản patched binary-
 </dependencyManagement>
 ~~~
 
-Đây là **mảnh minh họa với artifacts giả định**, không thuộc POM runnable và không khẳng định `2.0.1` là bản vá thực tế. Management chỉ điều khiển version nếu dependency đó xuất hiện trong graph, **không tự tạo dependency**.
+This is an **illustrative snippet with fictional artifacts**, not part of the runnable POM and not claiming `2.0.1` is a real patch. Management controls the version only if that dependency appears in the graph; it **does not add a dependency on its own**.
 
-Nếu project import BOM, version override đặt đúng management layer hoặc cập nhật BOM theo platform policy. Hãy kiểm sự ưu tiên giữa direct dependency, BOM và parent; một change ở parent có thể ảnh hưởng hàng chục modules.
+If the project imports a BOM, place the version override in the appropriate management layer or update the BOM per platform policy. Check precedence across direct dependencies, BOMs, and parents; a parent change can affect dozens of modules.
 
-**Rủi ro override:** parser-core được nâng mà adapter không tương thích API/binary, dẫn `NoSuchMethodError`, `ClassNotFoundException` hoặc behavior change tại runtime. Nếu cần override tạm thời, tạo ticket, owner và kế hoạch xóa override khi upstream adapter đã nâng.
+**Override risk:** `parser-core` gets upgraded while `adapter` is API/binary incompatible, causing `NoSuchMethodError`, `ClassNotFoundException`, or runtime behavior changes. When a temporary override is needed, create a ticket, assign an owner, and plan to remove the override once the upstream adapter updates.
 
-## 26. Enforcer rules để ngăn dependency graph xấu quay lại
+## 26. Enforcer rules to keep bad dependency graphs from returning
 
-Maven Enforcer Plugin không biết CVE DB nhưng có thể khóa một số policy structurally:
+Maven Enforcer Plugin does not know CVE databases, yet it can structurally lock down policies:
 
 ~~~xml
 <plugin>
@@ -790,19 +789,19 @@ Maven Enforcer Plugin không biết CVE DB nhưng có thể khóa một số pol
 </plugin>
 ~~~
 
-Đây là **mảnh cấu hình policy nâng cao**; **không** đặt vào runnable POM gốc để tránh thêm quality gates chưa được lựa chọn. Ý nghĩa:
+This is an **advanced policy configuration snippet**; **do not** drop it into the base runnable POM to avoid adding unselected quality gates. Meaning:
 
-- `dependencyConvergence` phát hiện nhiều versions cùng GAV trên các nhánh cần hội tụ.
-- `requireUpperBoundDeps` kiểm xem resolved version có đáp ứng upper-bound rules trên transitive graph.
-- `banDynamicVersions` cấm versions yêu cầu resolution động theo quy tắc plugin.
+- `dependencyConvergence` flags multiple versions of the same GAV across branches that should converge.
+- `requireUpperBoundDeps` checks whether resolved versions satisfy upper-bound rules across the transitive graph.
+- `banDynamicVersions` forbids versions requiring dynamic resolution per plugin rules.
 
-**Lưu ý:** Enforcer có thể fail trên những dependency graphs hiện hữu có lý do kỹ thuật; phải đánh giá/thiết kế exceptions chứ không bật rule rồi lạm dụng excludes. Và các rules trên **không** chứng minh lỗ hổng CVE đã biến mất: một version hội tụ vẫn có thể bị ảnh hưởng bởi advisory.
+**Note:** Enforcer may fail on existing dependency graphs for valid technical reasons; evaluate and design exceptions rather than enabling rules and abusing exclusions. Moreover, these rules **do not** prove CVEs are gone: a converged version can still be affected by an advisory.
 
-Để cấm riêng một artifact/version đã bị xác nhận rủi ro, có thể dùng `bannedDependencies` với `excludes` scoped theo GAV/ranges. Nhưng cần hiểu syntax version range và kiểm cả transitive paths. Một ban rule chỉ cho đúng một CVE/version cần được update khi có advisory mới, không thay SCA định kỳ.
+To explicitly ban an artifact/version confirmed risky, use `bannedDependencies` with `excludes` scoped by GAV/ranges. Understand version-range syntax and check transitive paths too. A ban rule targeting one specific CVE/version must be updated as new advisories arrive and never replaces periodic SCA.
 
-## 27. Giới hạn và ngoại lệ của bannedDependencies
+## 27. Limitations and exceptions of `bannedDependencies`
 
-Một mảnh ví dụ:
+Example snippet:
 
 ~~~xml
 <bannedDependencies>
@@ -813,17 +812,17 @@ Một mảnh ví dụ:
 </bannedDependencies>
 ~~~
 
-Mảnh này dùng **artifacts giả** và version range minh họa, **không thuộc POM runnable**. Nó thể hiện chính sách cấm một khoảng version được xác minh affected. Maven Enforcer hỗ trợ `searchTransitive`, nên có thể chặn cả dependency được kéo vào qua các modules trung gian.
+This snippet uses **fictional artifacts** and an illustrative version range, **not part of the runnable POM**. It expresses a policy banning a version range confirmed affected. Maven Enforcer supports `searchTransitive`, enabling it to block dependencies pulled through intermediate modules.
 
-Một dependency trực tiếp mới có thể bỏ qua tên parser nhưng vẫn kéo `insecure-parser` transitively. Vì vậy `searchTransitive=true` thường phù hợp với banned dependency policy. Nếu tạo exceptions với `includes`, cần document điều kiện/owner và review định kỳ.
+A new direct dependency might not mention `parser` in its name yet still pull `insecure-parser` transitively. Thus `searchTransitive=true` is normally appropriate for banned-dependency policies. If adding exceptions via `includes`, document conditions/owners and review periodically.
 
-**Không được dùng bannedDependencies để thay scanner hoàn toàn**: danh sách chặn thủ công không thể tự biết mọi CVE mới, đặc biệt trong các package chưa từng được nhóm sử dụng trước đó.
+**Never use `bannedDependencies` as a complete replacement for a scanner**: manual blocklists cannot automatically know about newly disclosed CVEs, especially in packages the team has never used before.
 
-## 28. CycloneDX SBOM làm bằng chứng inventory
+## 28. CycloneDX SBOM as inventory evidence
 
-CycloneDX là format SBOM (Software Bill of Materials). Plugin cho Maven có thể xuất danh sách components và các dependency relationships để lưu cùng release.
+CycloneDX is an SBOM (Software Bill of Materials) format. Its Maven plugin exports the list of components and dependency relationships to store alongside releases.
 
-Trong profile demo:
+In the demo profile:
 
 ~~~xml
 <plugin>
@@ -839,53 +838,53 @@ Trong profile demo:
 </plugin>
 ~~~
 
-Với project **đơn module**, goal `makeBom` là phù hợp; output mặc định thường là:
+For a **single-module** project, the `makeBom` goal is appropriate; default outputs are typically:
 
 ~~~text
 target/bom.xml
 target/bom.json
 ~~~
 
-SBOM có thể chứa components và versions ở dependency graph, giúp so sánh giữa hai builds. Cấu hình plugin có thể thay output format/name, projectType, classifier hoặc skipAttach; với `makeAggregateBom`, plugin còn hỗ trợ **multi-module reactor**.
+The SBOM captures components and versions from the dependency graph, making diffs between two builds possible. Plugin configuration can adjust output format/name, `projectType`, `classifier`, or `skipAttach`; with `makeAggregateBom`, the plugin also supports **multi-module reactors**.
 
-**SBOM không tự nói component có CVE** nếu không có vuln data/vulnerability enrichment; đó là inventory. Nên gắn SBOM với release GAV và Git SHA, lưu immutable artifact, rồi dùng scanner/service đánh giá CVEs mới đối với cùng SBOM theo thời gian.
+**An SBOM does not itself report whether a component has CVEs** without vulnerability data/enrichment; it is an inventory. Tie each SBOM to the release GAV and Git SHA, store it as an immutable artifact, and have scanners/services evaluate newly disclosed CVEs against that SBOM over time.
 
-Một SBOM cũ có thể vẫn hữu ích để tra affected deployments khi advisory mới xuất hiện, nhưng nó sẽ sai nếu build thực tế chứa shaded/vendored/native artifacts chưa được inventoried.
+An archived SBOM remains valuable for querying affected deployments when new advisories emerge, though it can be incomplete if the actual build includes shaded, vendored, or native artifacts not captured in Maven's graph.
 
-## 29. Dùng SBOM để trả lời “các ứng dụng nào bị ảnh hưởng?”
+## 29. Using SBOMs to answer "which applications are affected?"
 
-Khi nhận một advisory mới về `parser-core`, không nên chỉ search trên Git source files; version có thể nằm ở transitive graph. Quy trình:
+When a new advisory arrives for `parser-core`, do not search only Git source files; the version may sit in the transitive graph. Workflow:
 
-1. Từ advisory, xác định package ecosystem Maven, groupId/artifactId và affected version ranges.
-2. Tìm trong SBOMs của **bản build đã deploy**, không chỉ current main branch.
-3. Với mỗi service/release, xác định resolved dependency, scope, packaging và link đến producer.
-4. Kiểm có runtime exposure: server, batch, CI worker, Android/client hay thư viện dùng lại.
-5. Tạo issue/team owner và ưu tiên sửa theo risk.
-6. Sau patch, build SBOM mới và so difference.
+1. From the advisory, determine the Maven ecosystem, `groupId`/`artifactId`, and affected version ranges.
+2. Search across SBOMs of **deployed builds**, not just the current `main` branch.
+3. For each affected service/release, identify the resolved dependency, scope, packaging, and link to its producer.
+4. Check runtime exposure: server, batch, CI worker, Android/client, or reusable library.
+5. Create issues, assign team owners, and prioritize remediation by risk.
+6. After patching, build a new SBOM and diff it.
 
-Một service có thể có source POM version mới nhưng deployment production vẫn chạy binary từ image cũ. Đó là lý do inventory phải gắn **artifact digest/image digest và deployment version**, không chỉ trạng thái Git.
+A service might have an updated POM version in source control while production still runs an older container image. That is why inventory must link **artifact digests/image digests and deployment versions**, not just Git state.
 
-Bộ dữ liệu tối thiểu nên nối được: GAV + Git commit + Maven dependency tree/SBOM + CI build ID + container digest + environment deployment. Không chia sẻ private SBOM ra công khai nếu nó bộc lộ thông tin nội bộ không được phép.
+Minimum correlated metadata should link: GAV + Git commit + Maven dependency tree/SBOM + CI build ID + container digest + deployment environment. Do not expose private SBOMs publicly if they reveal unauthorized internal architecture details.
 
-## 30. Build plugins và supply-chain risk của chính công cụ quét
+## 30. Build plugins and supply-chain risks of scanning tools themselves
 
-Maven plugins chạy code trên máy developer/CI với quyền của build process. Một plugin bị takeover hoặc dependency plugin chứa vulnerability có thể nguy hiểm dù artifact đó không nằm trong application runtime classpath.
+Maven plugins execute code on developer/CI machines with the privileges of the build process. A taken-over plugin or a vulnerable plugin dependency can be dangerous even though that artifact never enters the application runtime classpath.
 
-Một số biện pháp:
+Countermeasures:
 
-- Pin versions của Maven Compiler/Surefire/Deploy/Shade/Codegen/Security plugins.
-- Giới hạn repository/mirror và write permissions; tránh tải Maven plugins từ nguồn ngẫu nhiên.
-- Không truyền credentials trực tiếp trong POM hoặc arguments bị log công khai.
-- Review plugin updates qua Versions Plugin và advisories như project libraries.
-- Dùng CI runners cách ly, secrets least privilege, và không để PR từ nguồn không đáng tin có publish credentials.
-- Kiểm Maven extensions `.mvn/extensions.xml` hoặc core extensions nếu dự án dùng.
-- Với Dependency-Check, có config `scanPlugins` để quét plugin artifacts trong phạm vi hỗ trợ, nhưng không mặc định full coverage cho mọi build tool/integration.
+- Pin versions of Maven Compiler, Surefire, Deploy, Shade, Codegen, and Security plugins.
+- Restrict repositories/mirrors and write permissions; avoid fetching Maven plugins from arbitrary sources.
+- Never pass credentials directly in POMs or publicly logged arguments.
+- Review plugin updates via Versions Plugin and advisories just like project libraries.
+- Use isolated CI runners, least-privilege secrets, and never grant publish credentials to PRs from untrusted sources.
+- Inspect Maven extensions in `.mvn/extensions.xml` or core extensions if used.
+- Dependency-Check offers `scanPlugins` to scan plugin artifacts within supported scope, though do not assume full coverage across all build tools and integrations.
 
-Vì vậy một pipeline security “sử dụng scanner mới nhất” cũng phải kiểm chính **scanner/plugin được tải**, data updates và quyền chạy. Không tự cho rằng Maven `dependency:tree` của app liệt kê mọi plugin classpath.
+Thus even a security pipeline "running the latest scanner" must vet **the scanner/plugin being downloaded**, data updates, and execution privileges. Do not assume an app's `mvn dependency:tree` lists plugin classpaths.
 
-## 31. Multi-module reactor: kiểm toàn bộ graph và tránh scan trùng
+## 31. Multi-module reactor: checking the full graph and avoiding duplicate scans
 
-Một multi-module project có thể có:
+A multi-module project may look like:
 
 ~~~text
 platform-parent/
@@ -896,21 +895,21 @@ platform-parent/
 └── cli/
 ~~~
 
-Security policy cho reactor cần:
+Security policy for a reactor should:
 
-- Kiểm **mọi module**/effective POM nếu chúng phát hành độc lập.
-- Kiểm cả transitive dependencies có thể chỉ xuất hiện ở module adapter.
-- Chọn aggregation để có một báo cáo tổng thể, đồng thời giữ module ownership/path.
-- Phân biệt artifact `pom` parent/BOM với runtime JARs.
-- Đảm bảo test scopes/plugin scans không bị bỏ qua ngoài chủ đích.
-- Không tạo nhiều job cùng tải NVD data/cache rồi làm rate-limit hoặc database contention.
-- Gắn findings với module thực sự dùng affected library.
+- Check **every module**/effective POM if released independently.
+- Include transitive dependencies that may appear only in an `adapter` module.
+- Use aggregation for an overall report while preserving module ownership and paths.
+- Distinguish `pom` parent/BOM artifacts from runtime JARs.
+- Ensure test scopes and plugin scans are not unintentionally skipped.
+- Avoid launching multiple jobs simultaneously downloading NVD data/cache, causing rate limits or database lock contention.
+- Attribute findings to the exact module using the affected library.
 
-OWASP Dependency-Check Maven Plugin có goal `aggregate` cho multi-module report; CycloneDX có `makeAggregateBom`. Đây là **goals khác** với `check`/`makeBom` ở project đơn module của ví dụ. Nếu dùng aggregation, hãy kiểm plugin docs/cấu hình Maven reactor và output naming thực tế; không kỳ vọng copy nguyên executions đơn module vào mỗi child luôn tạo report tối ưu.
+OWASP Dependency-Check Maven Plugin has an `aggregate` goal for multi-module reports; CycloneDX has `makeAggregateBom`. These are **different goals** from `check`/`makeBom` in the single-module example. When using aggregation, check plugin docs, Maven reactor config, and actual output naming; do not expect copying single-module executions verbatim into every child to produce optimal reports.
 
-## 32. CI gates: tách lỗi security finding với lỗi hạ tầng scanner
+## 32. CI gates: separating security findings from scanner infrastructure failures
 
-Một pipeline ví dụ:
+Example pipeline:
 
 ~~~text
 Checkout + JDK17/Maven3.9.x
@@ -935,13 +934,13 @@ Classify exit:
 Review + approve exceptions + promote artifacts
 ~~~
 
-Không đơn giản viết một job `|| true` sau scanner: cách đó làm mọi CVE và lỗi feed đều biến mất khỏi status. Nếu muốn có chế độ advisory-only cho branch phát triển, cấu hình rõ policy, vẫn publish reports và tạo issues; production release gate có thể nghiêm hơn.
+Never simply append `|| true` after a scanner: that erases both CVEs and feed failures from build status. If an advisory-only mode is desired on development branches, configure policy explicitly while still publishing reports and filing issues; production release gates should be stricter.
 
-Khi scanner lỗi hạ tầng, nhóm có thể có **quy trình tạm thời** (retry có giới hạn ở tầng CI, dùng cache cập nhật, alternate approved scanner, release exception có thời hạn) nhưng **không** nên gọi là “không có lỗ hổng”. Việc có cho release tiếp hay không phải theo risk policy đã thống nhất.
+When a scanner suffers an infrastructure error, teams can follow a **temporary fallback procedure** (bounded CI retries, updated cache, alternate approved scanner, time-bound release exception) but **must not** call that "no vulnerabilities". Whether a release proceeds must follow agreed risk policy.
 
-## 33. Lưu báo cáo đúng cách và tránh tiết lộ dữ liệu nhạy cảm
+## 33. Storing reports properly and avoiding sensitive data leaks
 
-Một lần scan có thể tạo:
+A scan can generate:
 
 ~~~text
 target/dependency-check-report.html
@@ -950,21 +949,21 @@ target/bom.xml
 target/bom.json
 ~~~
 
-Hãy lưu chúng như CI artifacts theo retention policy, gắn với commit và service/version. Báo cáo có thể chứa dependency names, GAV, paths và attack surface; những thông tin này có thể nhạy cảm trong môi trường doanh nghiệp.
+Archive them as CI artifacts per retention policy, linked to commit and service/version. Reports can expose dependency names, GAVs, file paths, and attack surfaces—potentially sensitive in enterprise environments.
 
-Cần rà soát trước khi public:
+Review before making public:
 
-- Không để NVD API key/credentials trong logs hoặc artifact.
-- Xem scanner có in file path, repository URL nội bộ, env vars hoặc system property không.
-- Kiểm suppression XML chứa dữ liệu nội bộ/ticket IDs và có cần redaction không.
-- Có access control/retention cho SBOM và vulnerability findings.
-- Có workflow để người sở hữu module tìm lại report khi CVE mới xuất hiện.
+- Ensure no NVD API keys/credentials appear in logs or artifacts.
+- Check whether the scanner prints local file paths, internal repository URLs, env vars, or system properties.
+- Check suppression XMLs for internal data or ticket IDs requiring redaction.
+- Enforce access controls and retention on SBOMs and vulnerability findings.
+- Provide a workflow for module owners to locate historical reports when new CVEs surface.
 
-Đối với source code công khai, SBOM có thể được chia sẻ theo chính sách minh bạch; với service nội bộ, nên quản lý quyền truy cập theo organizational security requirements.
+For open-source projects, SBOMs may be shared per transparency policies; for internal services, restrict access per organizational security requirements.
 
-## 34. Case study 1: direct dependency có advisory, cách nâng
+## 34. Case study 1: direct dependency with an advisory—how to upgrade
 
-Tình huống giả định:
+Hypothetical scenario:
 
 ~~~text
 Before:
@@ -973,20 +972,20 @@ After:
 service -> library-X:1.0.2 [validated fixed version]
 ~~~
 
-Bước làm:
+Steps:
 
-1. Tìm advisory gốc xác nhận `1.0.0` affected và `1.0.2` đã fix (trong ví dụ giả định).
-2. Kiểm version `1.0.2` tồn tại trong approved repository và phù hợp JDK/Java API.
-3. Cập nhật direct version hoặc version property của library-X.
-4. Chạy `dependency:tree`, tests, integration, và scan.
-5. Xác nhận SBOM after không chứa version affected.
-6. Deploy môi trường thử trước, rồi theo dõi metrics/errors.
+1. Locate the original advisory confirming `1.0.0` is affected and `1.0.2` is fixed (in this hypothetical example).
+2. Verify version `1.0.2` exists in an approved repository and fits JDK/Java API compatibility.
+3. Update the direct version or version property for `library-X`.
+4. Run `dependency:tree`, unit/integration tests, and the scan.
+5. Confirm the updated SBOM no longer contains the affected version.
+6. Deploy to a staging environment first, then monitor metrics and errors.
 
-Không lấy nguyên `library-X` làm tên artifact thật; đây là **tình huống mô phỏng**, không có CVE hoặc advisory cụ thể nào được khẳng định. Trong thực tế, patch version phải lấy từ vendor advisories.
+Do not treat `library-X` as a real artifact name; this is a **simulated scenario** making no claim about any real CVE or advisory. In practice, patched versions must come from vendor advisories.
 
-## 35. Case study 2: transitive dependency bị ảnh hưởng
+## 35. Case study 2: affected transitive dependency
 
-Tình huống:
+Scenario:
 
 ~~~text
 Before:
@@ -997,119 +996,119 @@ Option 2:
 service -> adapter-A:3.0.0 -> parser-core:1.2.5 [temporary override]
 ~~~
 
-Đây là **versions mô phỏng**.
+These are **simulated versions**.
 
-Ưu tiên nâng adapter-A lên release được vendor duy trì và test cùng patched parser-core. Nếu chưa có adapter update, cân nhắc `dependencyManagement`/direct override với review API compatibility. Không exclude parser-core nếu adapter cần class đó lúc chạy.
+Prefer upgrading `adapter-A` to a vendor-maintained release tested alongside the patched `parser-core`. If no `adapter` update is available, consider `dependencyManagement`/direct override after checking API compatibility. Never exclude `parser-core` if `adapter` requires its classes at runtime.
 
-Sau đổi, kiểm các đường graph:
+After changing, inspect all graph paths:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ~~~
 
-Đôi khi parser-core vào graph qua **nhiều nhánh**; một exclusion ở adapter-A không chặn nhánh khác. Muốn cấm version affected một cách rõ, kết hợp Enforcer bannedDependencies và SCA gate theo tổ chức.
+Sometimes `parser-core` enters the graph via **multiple paths**; an exclusion on `adapter-A` will not block another path. To strictly forbid an affected version, combine Enforcer `bannedDependencies` with organizational SCA gates.
 
-## 36. Case study 3: scanner báo false positive hoặc thiếu feed
+## 36. Case study 3: scanner reports false positive or missing feed
 
-**False positive:** scanner match Maven artifact `org.example:demo-parser` với CPE của một sản phẩm khác chỉ vì cùng tên. Sau khi đối chiếu PURL/GAV/version và upstream advisory, AppSec xác nhận mismatch. Cách xử lý: suppression narrowly-scoped, owner/ticket/expiry, test scanner tiếp tục nhận diện các CVEs khác.
+**False positive:** the scanner matches Maven artifact `org.example:demo-parser` to another product's CPE purely by name similarity. After checking PURL/GAV/version and upstream advisories, AppSec confirms a mismatch. Resolution: a narrowly scoped suppression with owner/ticket/expiry, verifying the scanner still catches genuine CVEs.
 
-**Feed unavailable:** CI báo HTTP 429 với NVD API. Đây **không phải CVE**; không sửa version commons-lang3 để chữa lỗi. Kiểm key, cache, số jobs chạy song song, throttle/quota và proxy. Pipeline có thể fail vì `failOnError=true`; báo “security scan unavailable” thay vì “project bị vulnerability”.
+**Feed unavailable:** CI reports HTTP 429 from the NVD API. This is **not a CVE**; do not change `commons-lang3` versions to fix it. Check API keys, caches, parallel job concurrency, throttling/quotas, and proxies. The pipeline may fail because of `failOnError=true`; report "security scan unavailable" rather than "project has vulnerabilities".
 
-**Real positive nhưng chưa có fix:** ghi affected path/exposure, patch alternatives/mitigation, exception process có thời hạn và trách nhiệm. Không suppress như false positive.
+**True positive with no fix yet:** document affected paths/exposure, patches/mitigations, and a time-bound, accountable exception process. Never suppress it as a false positive.
 
-Ba tình huống trên có cùng triệu chứng bề ngoài **“CI đỏ”**, nhưng cần ba remediation workflows khác nhau.
+These three situations share the outward symptom **"red CI"**, yet require three distinct remediation workflows.
 
-## 37. Bảng lỗi thường gặp
+## 37. Common error troubleshooting table
 
-| Triệu chứng | Nguyên nhân hay gặp | Hướng giải quyết |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `dependency:tree` không thấy dependency bị nêu CVE. | Artifact bị omit do scope/exclusion, hoặc scanner nhận diện file nhúng/shaded. | Xem effective graph và binary/package evidence. |
-| Scanner báo CVE của sản phẩm không dùng. | CPE mapping false positive. | Kiểm PURL/GAV, upstream advisory, suppression có hạn. |
-| Scanner báo 0 vulnerabilities khi offline lâu. | Data cache cũ/scan không cập nhật. | Xem data freshness, không coi 0 là bảo đảm sạch. |
-| NVD trả 403/429. | API key/quota/proxy/rate-limit. | Cấu hình key an toàn, cache/update job và concurrency. |
-| Scan fail trước khi có report. | Cập nhật data/DB schema hoặc plugin lỗi. | Phân loại infrastructure failure. |
-| `failBuildOnCVSS=11` không làm build fail khi có CVEs. | 11 vượt thang 0–10, default không fail theo severity. | Đặt threshold phù hợp policy. |
-| Có `failOnError=true` nhưng scanner vẫn báo CVE. | `failOnError` chỉ kiểm lỗi thực thi, không thay threshold CVSS. | Đọc config riêng của hai flags. |
-| Dependency tăng version nhưng CVE còn trong report. | Chưa chọn patched version, transitive path khác, cache không đúng, hoặc false positive. | Đọc advisory/graph/report bằng evidence. |
-| App compile pass nhưng runtime `NoSuchMethodError`. | Upgrade phá binary compatibility/transitive mediation. | Integration/smoke test, điều chỉnh versions. |
-| `versions:display-dependency-updates` có version mới nhưng không có CVE. | Công cụ báo update availability, không phải vulnerability scanner. | Review release notes và policy trước khi nâng. |
-| `dependencyManagement` đổi version nhưng component không xuất hiện. | Management không thêm dependency thật. | Kiểm dependency declarations/graph. |
-| CVE medium nhưng có KEV exploit. | Score không phản ánh hết active exploitation. | Nâng priority theo threat intelligence. |
-| Suppression wildcard khiến mọi CVE biến mất. | Suppression quá rộng, không có owner/expiry. | Scope từng finding và audit exceptions. |
-| Test-scope dependency bị bỏ scan. | `skipTestScope` default true trong tool config. | Định nghĩa CI tool risk, bật scan bổ sung. |
-| Maven plugin có CVE nhưng `dependency:tree` của app không thấy. | Plugin classpath riêng với project dependencies. | Kiểm build plugin versions/analyzer hỗ trợ. |
-| SBOM thiếu thư viện native trong image. | Maven BOM chỉ biết các component thuộc scope của nó. | Container/OS scanner và combined SBOM. |
-| Scanner pass PR nhưng CVE xuất hiện tuần sau. | Vulnerability data thay đổi qua thời gian. | Scan định kỳ cả deployed releases/SBOM. |
-| Sửa Maven property mà không thấy version mới. | BOM/dependencyManagement override hoặc wrong module. | Xem help:effective-pom, tree và profile. |
-| Tự động upgrade major làm API fail. | Breaking changes hoặc minimum Java mới. | Review changelog/migration và compatibility suite. |
+| `dependency:tree` omits the dependency cited in a CVE. | Omitted due to scope/exclusion, or scanner detected embedded/shaded classes. | Inspect the effective graph and binary/package evidence. |
+| Scanner reports a CVE for an unused product. | CPE mapping false positive. | Verify PURL/GAV, upstream advisory, add time-bound suppression. |
+| Scanner reports 0 vulnerabilities while offline for a long time. | Stale data cache/un-updated scan. | Check data freshness; never treat 0 as guaranteed clean. |
+| NVD returns 403/429. | API key/quota/proxy/rate-limit. | Configure key securely, cache/update job, and concurrency limits. |
+| Scan fails before generating reports. | Data/DB schema update or plugin error. | Classify as an infrastructure failure. |
+| `failBuildOnCVSS=11` never fails the build on CVEs. | 11 exceeds the 0–10 scale; disables severity failure. | Set a threshold matching policy. |
+| `failOnError=true` set yet scanner still reports CVEs. | `failOnError` controls tool execution errors, not CVSS thresholds. | Inspect both flags separately. |
+| Dependency bumped yet CVE remains in report. | Non-patched version chosen, alternate transitive path, stale cache, or false positive. | Inspect advisory/graph/report with evidence. |
+| App compiles yet throws `NoSuchMethodError` at runtime. | Upgrade broke binary compatibility or transitive mediation. | Run integration/smoke tests and adjust versions. |
+| `versions:display-dependency-updates` shows newer version yet no CVE exists. | Tool reports update availability, not vulnerabilities. | Review release notes and policy before upgrading. |
+| `dependencyManagement` changes version yet component never appears. | Management does not add an actual dependency. | Check dependency declarations and graph. |
+| Medium CVE yet listed in KEV exploits. | Base score alone does not reflect active exploitation. | Raise priority via threat intelligence. |
+| Wildcard suppression hides all CVEs. | Overly broad suppression lacking owner/expiry. | Scope per finding and audit exceptions. |
+| Test-scope dependency skipped by scan. | `skipTestScope` defaults to true in tool config. | Define CI tool risk and enable supplemental scanning. |
+| Maven plugin has a CVE missing from app's `dependency:tree`. | Plugin classpath is separate from project dependencies. | Check build plugin versions and supported analyzers. |
+| SBOM lacks native libraries inside the container image. | Maven BOM only knows components in its scope. | Run container/OS scanners and combined SBOMs. |
+| Scanner passed PR yet CVE appears next week. | Vulnerability feeds evolve over time. | Periodically re-scan deployed releases/SBOMs. |
+| Edited Maven property yet version stays unchanged. | BOM/`dependencyManagement` override or wrong module. | Inspect `help:effective-pom`, tree, and profiles. |
+| Automatic major upgrade breaks APIs. | Breaking changes or higher minimum Java version. | Review changelogs/migration guides and compatibility suites. |
 
-**Thứ tự debug:** GAV + resolved graph → scanner/plugin/data freshness → advisory affected range → scope/reachability → version policy → test/CI logs → deployed artifact/SBOM.
+**Debugging order:** GAV + resolved graph → scanner/plugin/data freshness → advisory affected range → scope/reachability → version policy → test/CI logs → deployed artifact/SBOM.
 
-## 38. Checklist áp dụng trong đội dự án
+## 38. Project team adoption checklist
 
-- [ ] Mọi Java Maven module có owner và nơi nhận vulnerability alerts.
-- [ ] Có inventory **resolved** direct/transitive dependencies và plugin versions.
-- [ ] Có scan tại PR/release và quét định kỳ deployed versions.
-- [ ] Có NVD/API credentials/cache strategy và kiểm thời gian feed update.
-- [ ] Phân biệt scanner infrastructure failure với actual vulnerability finding.
-- [ ] Có triage record: component/GAV/version, CVE/advisory, paths, exposure, owner, due date.
-- [ ] Kết hợp CVSS với KEV/EPSS, reachability và service criticality.
-- [ ] Không coi version mới nhất là tự động an toàn.
-- [ ] Patch/major upgrades đều có regression/integration/performance tests.
-- [ ] Nâng transitive dependency có kiểm mediation, BOM và parent management.
-- [ ] Exceptions/suppressions scoped, có ticket, review, expiry và kiểm unused rules.
-- [ ] Enforcer bảo vệ những policies có thể thể hiện bằng rules.
-- [ ] SBOM được tạo/lưu theo release artifact và Git SHA.
-- [ ] SCA có quality gate, report xuất CI; không âm thầm `|| true` mọi failures.
-- [ ] Có playbook xử lý urgent exploitation, EOL và không có patched release.
-- [ ] Container/JDK/OS/native dependencies được scan bằng công cụ ngoài Maven.
-- [ ] Build plugins/CI runners/repository access nằm trong supply-chain policy.
-- [ ] Không để API key, token hoặc secrets trong POM/log/report public.
-- [ ] Sau remediation, `dependency:tree`, tests và scan xác nhận version đã thay.
-- [ ] Số lượng finding quá hạn và tỷ lệ fix/false-positive được theo dõi định kỳ.
+- [ ] Every Java Maven module has an owner and vulnerability alert routing.
+- [ ] Maintain an inventory of **resolved** direct/transitive dependencies and plugin versions.
+- [ ] Scan on PRs/releases and periodically re-scan deployed versions.
+- [ ] Maintain NVD/API credentials, caching strategy, and feed freshness monitoring.
+- [ ] Distinguish scanner infrastructure failures from genuine vulnerability findings.
+- [ ] Keep triage records: component/GAV/version, CVE/advisory, paths, exposure, owner, due date.
+- [ ] Combine CVSS with KEV/EPSS, reachability, and service criticality.
+- [ ] Never assume the newest version is automatically safe.
+- [ ] Back patch/major upgrades with regression, integration, and performance tests.
+- [ ] Upgrade transitive dependencies with checks for mediation, BOMs, and parent management.
+- [ ] Keep exceptions/suppressions scoped with tickets, reviews, expirations, and unused-rule checks.
+- [ ] Enforce structural policies with Enforcer rules where expressible.
+- [ ] Generate and archive SBOMs tied to release artifacts and Git SHAs.
+- [ ] Enforce SCA quality gates and export CI reports; never silently `|| true` all failures.
+- [ ] Maintain playbooks for active exploitation, EOL libraries, and unpatched advisories.
+- [ ] Scan container/JDK/OS/native dependencies using tools outside Maven.
+- [ ] Include build plugins, CI runners, and repository access in supply-chain policy.
+- [ ] Never expose API keys, tokens, or secrets in POMs, logs, or public reports.
+- [ ] After remediation, confirm version changes via `dependency:tree`, tests, and re-scans.
+- [ ] Track overdue findings and fix/false-positive ratios regularly.
 
-## 39. Câu hỏi tự kiểm tra
+## 39. Self-check questions
 
-1. **Đọc `pom.xml` có đủ thấy toàn bộ dependencies thực tế không?** Không; phải xem transitive resolved graph, BOM/management và scopes.
-2. **CVSS 9.8 có chắc application bị khai thác không?** Không; cần match GAV/version, reachability, preconditions và exposure.
-3. **KEV/EPSS có thay CVSS không?** Không; là tín hiệu bổ sung để ưu tiên.
-4. **Dependency test bị lỗi có thể ảnh hưởng CI không?** Có; test tooling có thể xử lý dữ liệu và secrets.
-5. **OWASP Dependency-Check có tự cập nhật POM lên bản vá không?** Không; scanner chỉ phân tích/báo cáo/chặn theo cấu hình.
-6. **Default `failBuildOnCVSS=11` có chặn lỗ hổng CVSS 9.8 không?** Không theo threshold, vì CVSS chỉ đến 10.
-7. **`failOnError=true` có nghĩa tất cả CVEs đều làm build fail?** Không; nó điều khiển lỗi thực thi tool, còn `failBuildOnCVSS` điều khiển findings gate.
-8. **Scanner có thể báo false positive không?** Có; đặc biệt trong CPE/package identity mapping.
-9. **Có nên suppress một CVE thực vì chưa có thời gian nâng cấp không?** Không gắn nhãn false positive; dùng risk acceptance/mitigation được duyệt.
-10. **`dependencyManagement` có tự thêm một dependency bị thiếu không?** Không.
-11. **Tại sao cần chạy `dependency:tree` sau upgrade?** Để xem effective resolved version và nhánh transitive thực.
-12. **Versions Plugin `display-*` có sửa POM không?** Không; nó thông báo candidates, còn `update-*` có thể sửa.
-13. **Upgrade major có phải luôn security tốt hơn?** Không; còn incompatibility, regression và license risk.
-14. **CycloneDX BOM có tự chặn CVE không?** Không; nó chủ yếu tạo inventory, cần scanner/policy.
-15. **Scan đã pass hôm qua có đảm bảo hôm nay không có CVE mới không?** Không; vulnerability feed thay đổi, cần quét lại định kỳ.
-16. **Có cần quét Maven plugins/OS image không?** Có theo threat model; Maven project dependency scan không đủ bao phủ mọi lớp.
-17. **POM có một library compile nhưng app dùng shaded binary, dependency tree có chắc phản ánh mọi class không?** Không; cần binary/SBOM review bổ sung.
-18. **Một CVE đã patch trong source nhưng production còn image cũ có an toàn chưa?** Chưa; cần kiểm các deployments thật.
-19. **Lỗi NVD API 429 có phải là CVE?** Không; đó là infrastructure/data-fetch failure, cần xử lý riêng.
-20. **Một security gate đáng tin cần gì ngoài exit code?** Report, data freshness, context/triage, exceptions có hạn và bằng chứng test/build.
+1. **Is reading `pom.xml` enough to see all actual dependencies?** No; inspect the transitive resolved graph, BOM/management, and scopes.
+2. **Does CVSS 9.8 guarantee the application is exploitable?** No; check GAV/version match, reachability, preconditions, and exposure.
+3. **Do KEV/EPSS replace CVSS?** No; they are complementary prioritization signals.
+4. **Can a vulnerable test dependency impact CI?** Yes; test tooling can process data and run alongside secrets.
+5. **Does OWASP Dependency-Check automatically update POMs to patched versions?** No; the scanner only analyzes, reports, and gates per configuration.
+6. **Does `failBuildOnCVSS=11` block a CVSS 9.8 vulnerability?** Not via that threshold, since CVSS maxes out at 10.
+7. **Does `failOnError=true` mean every CVE fails the build?** No; it governs tool execution errors, while `failBuildOnCVSS` governs the findings gate.
+8. **Can scanners produce false positives?** Yes; especially in CPE/package identity mapping.
+9. **Should a real CVE be suppressed because there isn't time to upgrade yet?** Never label it a false positive; use approved risk acceptance and mitigations.
+10. **Does `dependencyManagement` add a missing dependency?** No.
+11. **Why run `dependency:tree` after an upgrade?** To verify the effective resolved version and real transitive paths.
+12. **Do Versions Plugin `display-*` goals edit the POM?** No; they list candidates, whereas `update-*` can modify files.
+13. **Is a major upgrade always better for security?** No; compatibility, regressions, and license risks still apply.
+14. **Does a CycloneDX BOM block CVEs by itself?** No; it primarily builds an inventory and requires a scanner/policy.
+15. **Does a scan passing yesterday guarantee no new CVEs today?** No; vulnerability feeds change, requiring periodic re-scans.
+16. **Should Maven plugins and OS images also be scanned?** Yes, per threat model; project dependency scanning alone does not cover every layer.
+17. **If the POM compiles a library yet the app ships a shaded binary, does the dependency tree reflect every class?** No; supplement with binary/SBOM inspection.
+18. **If a CVE is patched in source yet production still runs an old image, is production safe?** No; track real deployments.
+19. **Is an NVD API 429 error a CVE?** No; it is an infrastructure/data-fetch failure needing separate handling.
+20. **What does a trustworthy security gate need besides an exit code?** Reports, data freshness, context/triage, time-bound exceptions, and build/test evidence.
 
-## 40. Tài liệu tham khảo chính thức
+## 40. Official references
 
-- [Apache Maven — Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): transitive graph, scopes, mediation, optional/exclusions và dependencyManagement.
-- [Apache Maven — POM Reference](https://maven.apache.org/pom.html): parent, BOM, dependencies, plugin configuration và repositories.
+- [Apache Maven — Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): transitive graph, scopes, mediation, optional/exclusions, and `dependencyManagement`.
+- [Apache Maven — POM Reference](https://maven.apache.org/pom.html): parent, BOM, dependencies, plugin configuration, and repositories.
 - [Apache Maven Dependency Plugin — dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): resolved GAV/dependency graph.
-- [Apache Maven Dependency Plugin — copy-dependencies](https://maven.apache.org/plugins/maven-dependency-plugin/copy-dependencies-mojo.html): runtime classpath jars.
+- [Apache Maven Dependency Plugin — copy-dependencies](https://maven.apache.org/plugins/maven-dependency-plugin/copy-dependencies-mojo.html): runtime classpath JARs.
 - [OWASP Dependency-Check — Maven Plugin Configuration](https://dependency-check.github.io/DependencyCheck/dependency-check-maven/configuration.html): `failBuildOnCVSS`, `failOnError`, NVD data, reports, scopes.
-- [OWASP Dependency-Check — check goal](https://dependency-check.github.io/DependencyCheck/dependency-check-maven/check-mojo.html): Maven goal và properties phiên bản plugin.
-- [OWASP Dependency-Check — Suppressing False Positives](https://dependency-check.github.io/DependencyCheck/general/suppression.html): CPE/GAV/PURL suppressions, expiration và review.
-- [OWASP Dependency-Check Project](https://owasp.org/projects/dependency-check): nguyên lý Software Composition Analysis, các data sources và giới hạn.
-- [MojoHaus Versions Maven Plugin](https://www.mojohaus.org/versions/versions-maven-plugin/): `display-*` và `update-*` goals.
-- [MojoHaus Versions Plugin — display-dependency-updates](https://www.mojohaus.org/versions/versions-maven-plugin/display-dependency-updates-mojo.html): đọc versions mới mà không tự sửa POM.
-- [Apache Maven Enforcer — Built-In Rules](https://maven.apache.org/enforcer/enforcer-rules/index.html): rule catalog, bannedDependencies, requireUpperBoundDeps, banDynamicVersions.
+- [OWASP Dependency-Check — check goal](https://dependency-check.github.io/DependencyCheck/dependency-check-maven/check-mojo.html): Maven goal and plugin version properties.
+- [OWASP Dependency-Check — Suppressing False Positives](https://dependency-check.github.io/DependencyCheck/general/suppression.html): CPE/GAV/PURL suppressions, expiration, and review.
+- [OWASP Dependency-Check Project](https://owasp.org/projects/dependency-check): Software Composition Analysis principles, data sources, and limitations.
+- [MojoHaus Versions Maven Plugin](https://www.mojohaus.org/versions/versions-maven-plugin/): `display-*` and `update-*` goals.
+- [MojoHaus Versions Plugin — display-dependency-updates](https://www.mojohaus.org/versions/versions-maven-plugin/display-dependency-updates-mojo.html): listing new versions without editing the POM.
+- [Apache Maven Enforcer — Built-In Rules](https://maven.apache.org/enforcer/enforcer-rules/index.html): rule catalog, `bannedDependencies`, `requireUpperBoundDeps`, `banDynamicVersions`.
 - [Apache Maven Enforcer — Dependency Convergence](https://maven.apache.org/enforcer/enforcer-rules/dependencyConvergence.html): conflict/convergence.
-- [Apache Maven Enforcer — Banned Dependencies](https://maven.apache.org/components/enforcer/enforcer-rules/bannedDependencies.html): cấm artifacts/versions, scan transitive graph.
+- [Apache Maven Enforcer — Banned Dependencies](https://maven.apache.org/components/enforcer/enforcer-rules/bannedDependencies.html): banning artifacts/versions and scanning transitive graphs.
 - [CycloneDX Maven Plugin](https://cyclonedx.github.io/cyclonedx-maven-plugin/): `makeBom`, `makeAggregateBom`, SBOM formats.
-- [CISA — Known Exploited Vulnerabilities Catalog](https://www.cisa.gov/known-exploited-vulnerabilities-catalog): tín hiệu lỗ hổng bị khai thác.
-- [FIRST — EPSS](https://www.first.org/epss/): xác suất exploit dự báo.
-- [NIST — National Vulnerability Database](https://nvd.nist.gov/): CVEs, CVSS, dữ liệu vulnerability.
-- [OpenSSF — Scorecard](https://securityscorecards.dev/): thực hành đánh giá dự án open-source, bổ sung nhưng không thay SCA.
+- [CISA — Known Exploited Vulnerabilities Catalog](https://www.cisa.gov/known-exploited-vulnerabilities-catalog): exploited vulnerability signal.
+- [FIRST — EPSS](https://www.first.org/epss/): predictive exploitation probability.
+- [NIST — National Vulnerability Database](https://nvd.nist.gov/): CVEs, CVSS, vulnerability data.
+- [OpenSSF — Scorecard](https://securityscorecards.dev/): open-source project assessment practices; complements rather than replaces SCA.
 
-**Kết luận:** Kiểm soát lỗ hổng Maven là một **vòng đời quản trị**: inventory GAV/transitive dependencies → scan/advisory data cập nhật → xác minh affected/exposure → ưu tiên dựa trên CVSS, exploit thực tế và criticality → upgrade/mitigate có review → test + rescan + SBOM → giám sát định kỳ. OWASP Dependency-Check giúp phát hiện và đặt quality gate; Versions Plugin tìm upgrade candidates; Enforcer giữ structural policies; CycloneDX lưu inventory. Không dùng “scanner pass” làm bảo đảm tuyệt đối và không dùng suppression để giấu các rủi ro chưa xử lý.
+**Conclusion:** Maven vulnerability management is a **governance lifecycle**: inventory GAV/transitive dependencies → up-to-date scan/advisory feeds → verify affected status and exposure → prioritize using CVSS, active exploitation, and criticality → reviewed upgrades/mitigations → tests + re-scan + SBOM → ongoing monitoring. OWASP Dependency-Check assists detection and quality gating; Versions Plugin finds upgrade candidates; Enforcer preserves structural policies; CycloneDX records inventory. Never treat "scanner passed" as an absolute guarantee, and never use suppressions to hide unresolved risks.

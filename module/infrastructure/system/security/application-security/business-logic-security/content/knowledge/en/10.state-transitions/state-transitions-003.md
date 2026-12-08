@@ -1,100 +1,100 @@
-# Transition preconditions — Điều kiện trước khi chuyển trạng thái
+# Transition preconditions — Conditions before a state transition
 
-## 1. Vì sao đúng trạng thái vẫn chưa đủ?
+## 1. Why is the right state still not enough?
 
-Trong chương **State Transitions** của module **Business Logic Security** (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`), một trạng thái như `APPROVED` chỉ mô tả một phần sự thật. Nó chưa cho biết ai được sử dụng kết quả phê duyệt, nội dung được duyệt là phiên bản nào và quyết định đó còn hiệu lực hay không.
+In the **State Transitions** chapter of the **Business Logic Security** module (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`), a state such as `APPROVED` only describes part of the truth. It does not tell who is allowed to use the approval result, which content version was approved, or whether that decision is still valid.
 
-Giả sử quy trình mua hàng có các bước:
+Suppose a procurement workflow has these steps:
 
 ```text
 DRAFT → PENDING_APPROVAL → APPROVED → CONFIRMED
 ```
 
-Người dùng mở màn hình khi đơn đang `APPROVED`. Trước khi họ nhấn xác nhận, một người khác sửa số lượng và làm mất hiệu lực phê duyệt. Nếu máy chủ tin trạng thái đã hiển thị trên giao diện hoặc một kết quả kiểm tra cũ, đơn có thể được xác nhận trên nội dung chưa được duyệt.
+A user opens the screen while the order is `APPROVED`. Before they click confirm, someone else edits the quantity and invalidates the approval. If the server trusts the state displayed on the UI or a stale check result, the order could be confirmed on unapproved content.
 
-Các tình huống tương tự còn xuất hiện khi:
+Similar situations also arise when:
 
-- Người gọi có vai trò phù hợp nhưng đơn thuộc tenant hoặc phòng ban khác.
-- Báo giá đã hết hạn dù đơn vẫn đang `APPROVED`.
-- Người tạo đơn cố gọi thẳng API phê duyệt để tự duyệt.
-- Hai yêu cầu cùng thấy một trạng thái nguồn rồi cùng tạo tác động.
-- Client gửi lại một command cũ sau khi dữ liệu liên quan đã thay đổi.
+- The caller holds the right role, but the order belongs to a different tenant or department.
+- The quote has expired even though the order is still `APPROVED`.
+- The order creator tries to call the approve API directly to self-approve.
+- Two requests observe the same source state and both apply effects.
+- A client resends an old command after related data has changed.
 
-**Transition precondition**, hay **điều kiện trước khi chuyển trạng thái**, là điều kiện phải đúng để một command được phép thực hiện cạnh chuyển trạng thái cụ thể. Nó thường là sự kết hợp của trạng thái nguồn, quyền trên đối tượng, nội dung nghiệp vụ, phiên bản, thời gian và dữ liệu phụ thuộc.
+A **transition precondition** is a condition that must hold for a command to be allowed to execute a specific state transition edge. It is usually a combination of source state, object-level permissions, business content, version, time, and dependent data.
 
-Mục tiêu của bài là giúp bạn viết những điều kiện đó thành một hợp đồng rõ ràng và thực thi chúng tại thời điểm quyết định có hiệu lực.
+The goal of this lesson is to help you write those conditions into an explicit contract and enforce them at the time the decision takes effect.
 
-## 2. Một mô hình đơn giản để suy luận
+## 2. A simple model for reasoning
 
-Gọi:
+Let:
 
-- `S`: trạng thái và dữ liệu hiện hành của đối tượng.
-- `C`: command, ví dụ `ApproveOrder` hoặc `ConfirmOrder`.
-- `A`: chủ thể đã được xác thực cùng phạm vi quyền liên quan.
-- `D`: dữ liệu phụ thuộc như hạn mức, giữ chỗ tồn kho hoặc chính sách.
-- `t`: thời điểm máy chủ dùng để đánh giá hiệu lực.
+- `S`: the current state and data of the object.
+- `C`: the command, for example `ApproveOrder` or `ConfirmOrder`.
+- `A`: the authenticated actor along with relevant permission scopes.
+- `D`: dependent data such as limits, inventory reservations, or policies.
+- `t`: the server timestamp used to evaluate validity.
 
-Ta mô tả một bước xử lý như sau:
+We can describe a processing step as follows:
 
 ```text
-Nếu G(S, C, A, D, t) đúng:
-    tạo trạng thái mới S' và những tác động được phép
-Ngược lại:
-    không áp dụng chuyển trạng thái đó
+If G(S, C, A, D, t) is true:
+    produce new state S' and permitted effects
+Otherwise:
+    do not apply that state transition
 ```
 
-`G` là **guard**, tức biểu thức điều kiện bảo vệ cạnh chuyển trạng thái.
+`G` is the **guard**, meaning the conditional expression protecting the state transition edge.
 
-Ví dụ:
+For example:
 
 ```text
 canConfirm(order, command, actor, decisionTime)
 =
-    actor có quyền xác nhận đúng order
+    actor has permission to confirm that exact order
     ∧ order.status = APPROVED
     ∧ command.expectedContentRevision = order.contentRevision
-    ∧ order.approval tồn tại
+    ∧ order.approval exists
     ∧ order.approvedRevision = order.contentRevision
-    ∧ người duyệt khác người tạo
+    ∧ approver differs from creator
     ∧ decisionTime < order.quoteExpiresAt
 ```
 
-Biểu thức này dựa trên một chính sách ví dụ: mọi đơn đều cần phê duyệt, không tự duyệt và phải còn hiệu lực báo giá khi chấp nhận xác nhận. Một hệ thống không sử dụng báo giá hết hạn không cần thêm điều kiện thời gian đó.
+This expression relies on an example policy: every order requires approval, no self-approval, and the quote must still be valid when confirmation is accepted. A system that does not use expiring quotes does not need that time condition.
 
-Hai câu hỏi quan trọng luôn đi cùng guard:
+Two important questions always accompany a guard:
 
-1. Những dữ liệu nào được sử dụng để kết luận guard đúng?
-2. Điều gì ngăn các dữ liệu đó thay đổi theo cách làm quyết định mất hiệu lực trước khi cập nhật được áp dụng?
+1. Which data is used to conclude that the guard holds?
+2. What prevents that data from changing in a way that invalidates the decision before the update is applied?
 
-Chỉ trả lời câu thứ nhất chưa tạo được bảo đảm trước thao tác đồng thời.
+Answering only the first question does not provide guarantees against concurrent operations.
 
-## 3. Phân biệt các loại điều kiện
+## 3. Distinguishing types of conditions
 
-| Khái niệm | Ví dụ | Thời điểm có ý nghĩa |
+| Concept | Example | When it matters |
 | --- | --- | --- |
-| Validation đầu vào | `orderId` không rỗng, số lượng là số nguyên dương | Khi tiếp nhận và diễn giải request |
-| Điều kiện chuyển trạng thái | Đơn đang chờ duyệt và actor được duyệt đúng đơn đó | Khi quyết định chấp nhận command |
-| Bất biến nghiệp vụ | Đơn đã xác nhận luôn gắn với phê duyệt đúng phiên bản nội dung | Tại các ranh giới nhất quán đã định nghĩa |
-| Hậu điều kiện | Sau khi xác nhận thành công, đơn ở `CONFIRMED` và có đúng một kết quả xác nhận | Sau thao tác thành công |
-| Điều kiện tiến triển | Command đã được chấp nhận cuối cùng được xử lý hoặc đưa vào luồng xử lý sự cố | Trong quá trình vận hành sau đó |
+| Input validation | `orderId` is non-empty, quantity is a positive integer | When receiving and parsing the request |
+| Transition precondition | Order is pending approval and actor is authorized to approve that exact order | When deciding whether to accept the command |
+| Business invariant | A confirmed order is always tied to approval of the exact content version | At defined consistency boundaries |
+| Postcondition | After successful confirmation, the order is `CONFIRMED` and has exactly one confirmation result | After the operation succeeds |
+| Liveness / progress condition | An accepted command is eventually processed or routed to incident handling | During subsequent operations |
 
-Một số quy tắc tham gia nhiều vai trò. Chẳng hạn, kiểm tra `approvedRevision = contentRevision` là guard của lệnh xác nhận; duy trì quan hệ đó trên mọi đơn đã xác nhận là một bất biến.
+Some rules participate in multiple roles. For instance, checking `approvedRevision = contentRevision` is a guard of the confirm command; maintaining that relation across every confirmed order is an invariant.
 
-Không nên đưa mọi quy tắc vào một hàm validation đầu vào. Dữ liệu có thể đúng khi request đến nhưng đã khác lúc transaction thực thi, đặc biệt khi request phải chờ khóa hoặc đi qua hàng đợi.
+Do not put every rule into an input validation function. Data can be valid when the request arrives yet have changed by the time the transaction executes, especially when the request waits on a lock or passes through a queue.
 
-Ngược lại, domain guard cũng không thay thế validation. Một command thiếu định danh đối tượng hoặc dữ liệu có kiểu không hợp lệ cần bị chặn trước khi được diễn giải thành hành động nghiệp vụ.
+Conversely, domain guards do not replace validation either. A command missing an object identifier or having invalid types must be blocked before being interpreted as a business action.
 
-## 4. Xác định cạnh chuyển trạng thái trước khi viết điều kiện
+## 4. Define transition edges before writing conditions
 
-### 4.1. Ví dụ quy trình
+### 4.1. Workflow example
 
-Bài học sử dụng một đơn mua hàng với các chính sách:
+This lesson uses a purchase order with the following policies:
 
-- Người tạo không được tự phê duyệt.
-- Phê duyệt gắn với phiên bản nội dung hiện hành.
-- Sửa nội dung ảnh hưởng quyết định duyệt sẽ tăng phiên bản và hủy hiệu lực phê duyệt.
-- Xác nhận chỉ được thực hiện khi báo giá còn hiệu lực tại thời điểm chấp nhận command.
-- Đơn đã xác nhận không được sửa hoặc hủy qua các command minh họa dưới đây.
+- The creator must not self-approve.
+- Approval is bound to the current content version.
+- Editing content that affects the approval decision increments the revision and invalidates the approval.
+- Confirmation may only occur while the quote is still valid at the time the command is accepted.
+- A confirmed order cannot be edited or cancelled via the illustrative commands below.
 
 ```mermaid
 stateDiagram-v2
@@ -111,111 +111,111 @@ stateDiagram-v2
     CANCELLED --> [*]
 ```
 
-Sơ đồ giúp nhìn thấy các cạnh nhưng không diễn tả đầy đủ guard. Cạnh `APPROVED → CONFIRMED` không có nghĩa là bất kỳ ai cũng được xác nhận mọi đơn có nhãn `APPROVED`.
+The diagram helps visualize the edges but does not fully express guards. The `APPROVED → CONFIRMED` edge does not mean anyone can confirm any order labeled `APPROVED`.
 
-### 4.2. Lập bảng command, guard và tác động
+### 4.2. Building a table of commands, guards, and effects
 
-| Command | Trạng thái nguồn | Điều kiện bổ sung tiêu biểu | Tác động khi chấp nhận |
+| Command | Source state | Typical additional conditions | Effect when accepted |
 | --- | --- | --- | --- |
-| `Submit` | `DRAFT` | Actor có quyền gửi; dữ liệu bắt buộc đã đủ; giá do máy chủ tính hợp lệ | Chuyển sang chờ duyệt |
-| `Approve` | `PENDING_APPROVAL` | Actor có phạm vi và hạn mức duyệt; khác người tạo; revision được xem khớp revision hiện hành | Lưu người duyệt, revision được duyệt và chuyển sang `APPROVED` |
-| `EditContent` | `DRAFT`, `PENDING_APPROVAL`, `APPROVED` | Actor có quyền sửa; nội dung mới hợp lệ | Tăng revision; xóa hiệu lực duyệt; nếu đang approved thì về chờ duyệt |
-| `Confirm` | `APPROVED` | Actor có quyền xác nhận; phê duyệt đúng revision; báo giá còn hiệu lực | Chuyển sang `CONFIRMED`; ghi kết quả nghiệp vụ và outbox nếu cần |
-| `Cancel` | `DRAFT`, `PENDING_APPROVAL`, `APPROVED` | Actor có quyền hủy; chưa phát sinh nghĩa vụ không thể hủy theo chính sách | Chuyển sang `CANCELLED` và xử lý dữ liệu liên quan theo thiết kế |
+| `Submit` | `DRAFT` | Actor has submit permission; required data complete; server-calculated price valid | Transition to pending approval |
+| `Approve` | `PENDING_APPROVAL` | Actor has approval scope and limit; differs from creator; viewed revision matches current revision | Record approver, approved revision, and transition to `APPROVED` |
+| `EditContent` | `DRAFT`, `PENDING_APPROVAL`, `APPROVED` | Actor has edit permission; new content valid | Increment revision; clear approval validity; if approved, return to pending approval |
+| `Confirm` | `APPROVED` | Actor has confirm permission; approval matches revision; quote still valid | Transition to `CONFIRMED`; record business result and outbox if needed |
+| `Cancel` | `DRAFT`, `PENDING_APPROVAL`, `APPROVED` | Actor has cancel permission; no non-cancellable obligations have arisen per policy | Transition to `CANCELLED` and handle related data per design |
 
-Một command có thể đi từ một trạng thái về chính nó nhưng vẫn thay đổi nghiệp vụ. Ví dụ sửa đơn đang chờ duyệt không đổi nhãn trạng thái, nhưng bắt buộc tăng revision. Vì vậy chỉ kiểm soát sự thay đổi của cột `status` là chưa đủ.
+A command can transition from a state back to itself and still change business state. For example, editing an order pending approval does not change the state label, yet it must increment the revision. Therefore, controlling only changes to the `status` column is not enough.
 
-Không nên cung cấp API tổng quát cho client đặt `status` tùy ý rồi hy vọng client chọn đúng đường đi. Các command có tên nghiệp vụ giúp máy chủ kiểm soát điều kiện và tác động của từng cạnh.
+Do not expose a generic API allowing clients to set `status` arbitrarily and hope clients choose valid paths. Business-named commands help the server enforce conditions and effects for each edge.
 
-## 5. Các nhóm điều kiện thường phải xem xét
+## 5. Condition groups to review regularly
 
-### 5.1. Danh tính, tenant và quyền trên đối tượng
+### 5.1. Identity, tenant, and object-level permissions
 
-Một vai trò như `APPROVER` thường chỉ cho biết khả năng tổng quát. Quyền duyệt một đơn cụ thể còn có thể phụ thuộc vào tenant, phòng ban, chủ sở hữu, hạn mức và quan hệ giữa actor với đơn.
+A role such as `APPROVER` usually indicates only general capability. Permission to approve a specific order may also depend on tenant, department, owner, approval limit, and the relationship between the actor and the order.
 
 ```text
-actor có vai trò duyệt
+actor has an approver role
 ≠
-actor được duyệt orderId đang được yêu cầu
+actor is allowed to approve the requested orderId
 ```
 
-Lấy tenant từ ngữ cảnh đã được xác thực và kiểm tra quyền. Nếu cho phép người dùng lựa chọn tenant, việc lựa chọn đó cũng phải được xác thực; không được tin trực tiếp `tenantId` trong body.
+Obtain the tenant from the authenticated context and verify permissions. If the user is allowed to select a tenant, that selection must also be verified; never trust `tenantId` directly from the body.
 
-Nên tải đối tượng theo phạm vi, ví dụ `(tenantId, orderId)`, rồi đánh giá quyền trên dữ liệu vừa tải. Không được nhận một cờ `authorized = true` từ client để thay thế bước này.
+Load the object by scope, such as `(tenantId, orderId)`, and evaluate permissions against the loaded data. Do not accept an `authorized = true` flag from the client to bypass this step.
 
-### 5.2. Trạng thái nguồn
+### 5.2. Source state
 
-Cần xác định tập trạng thái được phép cho từng command, không chỉ các trạng thái bị cấm.
+You must define the set of allowed states for each command, not merely the disallowed states.
 
 ```text
-Được phép: Confirm khi status = APPROVED
+Allowed: Confirm when status = APPROVED
 
-Dễ thiếu sót: Confirm khi status khác CANCELLED
+Prone to omission: Confirm when status != CANCELLED
 ```
 
-Điều kiện thứ hai có thể vô tình cho phép `DRAFT`, `PENDING_APPROVAL` hoặc một trạng thái mới được thêm sau này.
+The second condition can accidentally allow `DRAFT`, `PENDING_APPROVAL`, or a new state added later.
 
-### 5.3. Nội dung và bằng chứng nghiệp vụ
+### 5.3. Business content and evidence
 
-Tùy command, guard có thể cần kiểm tra:
+Depending on the command, guards may need to check:
 
-- Dữ liệu bắt buộc đã đầy đủ.
-- Giá và tổng được tính từ nguồn mà máy chủ chấp nhận.
-- Phê duyệt thuộc đúng đơn và phiên bản nội dung.
-- Định danh người nhận, tài khoản hoặc địa chỉ quan trọng chưa thay đổi sau duyệt.
-- Không tồn tại nghĩa vụ nghiệp vụ khiến thao tác bị cấm.
+- Required data is complete.
+- Prices and totals are computed from a server-accepted source.
+- Approval belongs to the exact order and content version.
+- Critical payee identifiers, accounts, or addresses have not changed after approval.
+- No business obligation exists that prohibits the operation.
 
-Đừng chỉ kiểm tra `approval != null`. Bằng chứng tồn tại nhưng gắn với phiên bản cũ không cho phép chuyển trạng thái.
+Do not just check `approval != null`. Evidence that exists but is tied to an old revision does not permit the transition.
 
-### 5.4. Phiên bản và ý định của người dùng
+### 5.4. Version and user intent
 
-`expectedContentRevision` cho biết người dùng đang thao tác trên nội dung nào. Khi dữ liệu đã thay đổi, hệ thống cần từ chối hoặc yêu cầu đọc lại theo hợp đồng.
+`expectedContentRevision` indicates which content the user is acting upon. When data has changed, the system must reject or require re-reading per contract.
 
-Phiên bản do client gửi là một **điều kiện mong đợi**, không phải giá trị có thẩm quyền để thay thế phiên bản hiện hành. Máy chủ phải so sánh với dữ liệu được lưu và bảo vệ phép so sánh đó trước cạnh tranh.
+The client-supplied version is an **expected condition**, not an authoritative value to overwrite the current version. The server must compare it against stored data and protect that comparison against concurrency.
 
-Cũng cần phân biệt:
+Also distinguish:
 
-| Phiên bản | Mục đích |
+| Version | Purpose |
 | --- | --- |
-| `contentRevision` | Ràng buộc quyết định nghiệp vụ với nội dung đã xem hoặc đã duyệt |
-| `rowVersion` | Phát hiện một bản ghi đã bị cập nhật kể từ lần đọc |
+| `contentRevision` | Binds business decisions to reviewed or approved content |
+| `rowVersion` | Detects that a record has been updated since it was read |
 
-Nếu chỉ sửa ghi chú nội bộ, nghiệp vụ có thể tăng `rowVersion` nhưng giữ `contentRevision`. Nếu sửa giá trị đơn, thường cần tăng cả hai theo thiết kế.
+If only internal notes are edited, the business logic might increment `rowVersion` while keeping `contentRevision`. If the order value is edited, both typically must be incremented by design.
 
-### 5.5. Thời gian và hiệu lực
+### 5.5. Time and validity
 
-Một guard thời gian phải trả lời được “trước thời điểm nào?” và “đồng hồ nào quyết định?”.
+A time guard must answer "before what point in time?" and "which clock decides?".
 
-Ví dụ chính sách của bài:
+Example policy in this lesson:
 
 ```text
 decisionTime < quoteExpiresAt
 ```
 
-Tại đúng `quoteExpiresAt`, báo giá không còn hợp lệ. `decisionTime` do máy chủ tin cậy xác định, không lấy từ timestamp tùy ý của client.
+At exactly `quoteExpiresAt`, the quote is no longer valid. `decisionTime` is determined by a trusted server, not taken from an arbitrary client timestamp.
 
-Phải phân biệt thời điểm request đến, thời điểm lấy được khóa, thời điểm quyết định được chấp nhận và thời điểm commit. Nếu hệ thống cho phép chấp nhận trước hạn rồi commit sau hạn, tài liệu cần nói rõ điều đó. Nếu yêu cầu khác, cơ chế thực thi cũng phải khác.
+Distinguish request arrival time, lock acquisition time, decision acceptance time, and commit time. If the system allows accepting before the deadline and committing after the deadline, documentation must state that explicitly. If requirements differ, the enforcement mechanism must differ too.
 
-Trong một số cơ sở dữ liệu, hàm lấy thời gian có thể cố định theo đầu transaction hoặc đầu statement. Không nên mặc nhiên dùng một giá trị được lấy trước khi chờ khóa dài để chứng minh rằng báo giá còn hiệu lực sau khi chờ. Hãy chọn ngữ nghĩa thời gian phù hợp và kiểm thử tình huống sát hạn.
+In some databases, time functions may stay fixed at the start of the transaction or the start of the statement. Do not blindly use a value captured before waiting on a long lock to prove a quote is still valid after waiting. Choose appropriate time semantics and test near-boundary cases.
 
-### 5.6. Dữ liệu phụ thuộc
+### 5.6. Dependent data
 
-Nếu xác nhận đơn cần giữ được hạn mức, điều kiện “đang còn hạn mức” chỉ là một phần. Thao tác xác nhận phải chiếm hoặc giữ chỗ phần hạn mức tương ứng bằng một cơ chế nhất quán.
+If confirming an order requires preserving a quota or limit, the condition "quota currently available" is only part of it. The confirmation operation must consume or reserve the corresponding quota using a consistent mechanism.
 
 ```text
-Kiểm tra còn 10 đơn vị hạn mức
-→ hai request cùng vượt qua
-→ mỗi request sử dụng 8
-→ tổng sử dụng vượt hạn mức
+Check 10 units of quota remaining
+→ two requests both pass
+→ each request uses 8
+→ total usage exceeds quota
 ```
 
-Guard phụ thuộc nhiều đối tượng cần một điểm phối hợp phù hợp: bản ghi ngân sách chung, reservation, cập nhật có điều kiện, mức cô lập thích hợp hoặc một quy trình bất đồng bộ được mô hình hóa rõ.
+Guards depending on multiple objects need an appropriate coordination point: a shared budget record, reservation, conditional update, suitable isolation level, or an explicitly modeled asynchronous workflow.
 
-## 6. Viết guard rõ ràng trong Java
+## 6. Writing clear guards in Java
 
-Đoạn mã sau tách phần đánh giá điều kiện của `Confirm` để dễ đọc. Nó không ghi cơ sở dữ liệu và không tự tạo transaction.
+The following snippet separates `Confirm` condition evaluation for readability. It does not write to a database or create a transaction on its own.
 
-`AuthorizedConfirmation` là ngữ cảnh do thành phần tin cậy tạo **sau khi đã kiểm tra quyền theo đối tượng**. Client không được gửi một object như vậy để tự khai quyền.
+`AuthorizedConfirmation` is a context created by a trusted component **after object-level authorization checks**. Clients must not submit such an object to self-declare authorization.
 
 ```java
 import java.time.Instant;
@@ -249,7 +249,7 @@ final class ConfirmationGuard {
 
     record ConfirmCommand(long expectedContentRevision) {}
 
-    // Chỉ tạo từ kết quả authorization ở phía máy chủ.
+    // Created only from server-side authorization results.
     record AuthorizedConfirmation(
             String tenantId,
             String orderId,
@@ -299,23 +299,23 @@ final class ConfirmationGuard {
 }
 ```
 
-Các lựa chọn trong ví dụ có chủ đích:
+Intentional choices in the example:
 
-- Kiểm tra scope của kết quả authorization trước khi sử dụng nó cho đối tượng.
-- `approvedRevision` có thể thiếu; phải kiểm tra null trước khi so sánh giá trị.
-- So sánh giá trị revision, không dựa vào đồng nhất tham chiếu của object `Long`.
-- Thời điểm hết hạn được xử lý rõ bằng `isBefore`; trường hợp bằng nhau bị từ chối.
-- Không lấy giá, trạng thái mới hoặc bằng chứng duyệt từ command của client.
+- Check the authorization result's scope before applying it to the object.
+- `approvedRevision` may be missing; check for null before comparing values.
+- Compare revision values rather than relying on `Long` object reference identity.
+- Expiration is handled explicitly with `isBefore`; equality is rejected.
+- Do not take price, new state, or approval evidence from the client's command.
 
-Tuy nhiên, kiểu dữ liệu có tên “Authorized” không tự thực thi phân quyền. Nếu tầng API có thể bind nó từ request, hoặc tầng ứng dụng tạo nó mà không gọi policy thích hợp, guard sẽ tin một tiền đề sai.
+However, naming a type "Authorized" does not enforce authorization by itself. If the API layer can bind it from a request, or the application layer constructs it without invoking the proper policy, the guard will trust a false premise.
 
-Tương tự, snapshot chỉ phản ánh thời điểm được đọc. Gọi `requireAllowed` rồi ghi trạng thái sau đó bằng một câu `UPDATE` không có khóa hoặc điều kiện phiên bản vẫn có thể tạo lỗi cạnh tranh.
+Similarly, a snapshot only reflects the moment it was read. Calling `requireAllowed` and then writing the state later with an `UPDATE` lacking a lock or version condition can still create concurrency bugs.
 
-Trong ứng dụng hoàn chỉnh, có thể đặt guard ngay trong domain method thực hiện chuyển trạng thái để giảm nguy cơ quên gọi. Dù tổ chức code thế nào, mọi đường ghi đều cần cùng bảo đảm.
+In a complete application, guards can sit directly inside the domain method performing the state transition to reduce the risk of forgetting to call them. Regardless of code organization, every write path needs the same guarantees.
 
-## 7. Gắn kiểm tra và thay đổi trạng thái thành một quyết định nhất quán
+## 7. Binding checks and state changes into one consistent decision
 
-### 7.1. Mẫu sai: kiểm tra xong mới bắt đầu bảo vệ
+### 7.1. Anti-pattern: checking before starting protection
 
 ```text
 order = load(orderId)
@@ -326,50 +326,50 @@ BEGIN
 COMMIT
 ```
 
-Transaction chỉ bao quanh lệnh ghi. Một thao tác khác có thể thay đổi dữ liệu giữa lần đọc và lần ghi.
+The transaction wraps only the write statement. Another operation can alter data between the read and the write.
 
-Ngay cả khi chuyển lần đọc vào transaction, mức cô lập thông thường cũng không mặc nhiên ngăn mọi lịch xen kẽ. Cần chọn cơ chế cụ thể theo dữ liệu mà guard phụ thuộc.
+Even when moving the read inside the transaction, ordinary isolation levels do not automatically prevent every interleaving. You must choose a specific mechanism based on the data the guard depends on.
 
-### 7.2. Lịch xen kẽ làm guard trở thành lỗi thời
+### 7.2. Interleaving that makes a guard stale
 
-| Thời điểm | A: xác nhận | B: sửa nội dung |
+| Step | A: confirm | B: edit content |
 | --- | --- | --- |
-| 1 | Đọc trạng thái approved, revision 4 | |
-| 2 | Guard đạt trên revision 4 | |
-| 3 | | Sửa nội dung, tăng revision lên 5 |
-| 4 | | Hủy hiệu lực duyệt và commit |
-| 5 | Ghi status confirmed mà không kiểm tra lại | |
+| 1 | Reads approved status, revision 4 | |
+| 2 | Guard passes on revision 4 | |
+| 3 | | Edits content, increments revision to 5 |
+| 4 | | Invalidates approval and commits |
+| 5 | Writes status confirmed without re-checking | |
 
-Tại bước 5, kết quả kiểm tra ở bước 2 không còn áp dụng được. Đây là lỗi **time of check to time of use**, thường viết tắt là **TOCTOU**.
+At step 5, the check result from step 2 no longer applies. This is a **time of check to time of use** bug, commonly abbreviated as **TOCTOU**.
 
-Cách sửa phải bảo vệ dữ liệu từ lúc đánh giá đến lúc áp dụng hoặc phát hiện chắc chắn rằng dữ liệu đã đổi và từ chối ghi.
+The fix must protect data from evaluation time until application time, or reliably detect that data has changed and reject the write.
 
-### 7.3. Cách tiếp cận A: khóa và kiểm tra trong transaction
+### 7.3. Approach A: locking and checking inside a transaction
 
-Một luồng minh họa:
+An illustrative flow:
 
 ```text
 BEGIN
 
-1. Tải đơn theo (tenantId, orderId), khóa bản ghi gốc.
-2. Đọc các dữ liệu phụ thuộc theo cơ chế nhất quán đã chọn.
-3. Kiểm tra quyền trên đối tượng và nội dung hiện hành.
-4. Lấy decisionTime theo chính sách thời gian.
-5. Đánh giá guard.
-6. Chuyển trạng thái, ghi kết quả nghiệp vụ và outbox nếu cần.
+1. Load order by (tenantId, orderId), lock the root record.
+2. Read dependent data according to the chosen consistency mechanism.
+3. Check object-level permissions and current content.
+4. Obtain decisionTime per time policy.
+5. Evaluate guards.
+6. Transition state, write business result and outbox if needed.
 
 COMMIT
 ```
 
-Trong cơ sở dữ liệu hỗ trợ, bước 1 có thể sử dụng `SELECT ... FOR UPDATE`. Điểm quan trọng là **tất cả đường sửa nội dung hoặc phê duyệt phải tuân theo cùng giao thức phối hợp**.
+In databases that support it, step 1 can use `SELECT ... FOR UPDATE`. The critical point is that **all paths modifying content or approval must follow the same coordination protocol**.
 
-Nếu transaction B được phép sửa dòng hàng trực tiếp mà không khóa bản ghi đơn, việc A khóa bản ghi đơn chưa đủ. Nếu quyền duyệt hoặc hạn mức có thể đổi độc lập, cũng cần đưa chúng vào lập luận về ranh giới nhất quán.
+If transaction B is allowed to edit line items directly without locking the order record, transaction A locking the order record is insufficient. If approval permissions or limits can change independently, they must also be included in reasoning about the consistency boundary.
 
-Không giữ transaction mở trong lúc chờ người dùng bấm nút hoặc chờ một thao tác mạng dài. Người dùng gửi command cùng phiên bản họ đã xem; máy chủ mở transaction ngắn để đọc lại, kiểm tra và áp dụng.
+Do not hold a transaction open while waiting for a user to click a button or waiting on a long network operation. The user sends the command with the version they viewed; the server opens a short transaction to re-read, check, and apply.
 
-### 7.4. Cách tiếp cận B: cập nhật có điều kiện và kiểm soát phiên bản
+### 7.4. Approach B: conditional updates and version control
 
-Nếu dữ liệu quan trọng được biểu diễn trên bản ghi đơn, có thể đưa một phần guard vào chính câu lệnh ghi:
+If critical data is represented on a single record, part of the guard can be placed into the write statement itself:
 
 ```sql
 UPDATE purchase_order
@@ -388,307 +388,307 @@ WHERE tenant_id = :tenant_id
   AND quote_expires_at > :decision_time;
 ```
 
-Các tham số danh tính, tenant và `decision_time` phải được lấy hoặc xác thực tại máy chủ. Lệnh SQL minh họa phần điều kiện trên bản ghi; quyền theo đối tượng vẫn cần được thực thi bằng cơ chế authorization phù hợp.
+Identity, tenant, and `decision_time` parameters must be obtained or verified server-side. The SQL statement illustrates the record-level conditions; object-level permissions must still be enforced via appropriate authorization mechanisms.
 
-Kết quả được xử lý như sau:
+Results are handled as follows:
 
-- **Một dòng được cập nhật:** phần guard được mã hóa trong câu lệnh đã đạt tại thời điểm áp dụng theo cơ chế của cơ sở dữ liệu.
-- **Không dòng nào được cập nhật:** không được trả thành công như thể chuyển trạng thái đã xảy ra.
+- **One row updated:** the guards encoded in the statement held at application time per database mechanics.
+- **Zero rows updated:** must not return success as if the transition occurred.
 
-Kết quả 0 có thể do sai scope, không tồn tại đối tượng, hết hạn, trạng thái không phù hợp hoặc xung đột phiên bản. Không nên suy ra một nguyên nhân duy nhất chỉ từ số dòng.
+A 0-row result may be due to wrong scope, nonexistent object, expiration, invalid state, or version conflict. Do not infer a single cause solely from the row count.
 
-Nếu cần phân loại lỗi, có thể đọc lại trong phạm vi quyền được phép để tạo phản hồi phù hợp. Lần đọc giải thích lỗi không được biến thành một lệnh cập nhật vô điều kiện tiếp theo.
+If error classification is needed, you can re-read within authorized scope to construct an appropriate response. That error-explaining read must never turn into a subsequent unconditional update.
 
-Cần bảo đảm mọi đường cập nhật liên quan đều tham gia cơ chế version, và dữ liệu ngoài bản ghi đơn không bị bỏ qua. Với optimistic locking, retry phải đọc lại dữ liệu và đánh giá lại guard.
+Ensure every related update path participates in the version mechanism, and data outside the single record is not overlooked. With optimistic locking, retries must re-read data and re-evaluate guards.
 
-### 7.5. Không bỏ qua guard để làm retry thành công
+### 7.5. Do not bypass guards to make retries succeed
 
-Giả sử lệnh approve dùng revision 4 bị xung đột vì đơn đã sang revision 5. Hệ thống không được tự đổi expected revision thành 5 rồi duyệt tiếp thay người dùng.
+Suppose an approve command using revision 4 hits a conflict because the order moved to revision 5. The system must not automatically change expected revision to 5 and proceed to approve on the user's behalf.
 
-Người duyệt đã bày tỏ ý định đối với nội dung revision 4. Tự động chuyển ý định sang nội dung khác có thể biến xử lý xung đột thành lỗ hổng nghiệp vụ.
+The approver expressed intent for revision 4 content. Automatically shifting that intent to different content can turn conflict handling into a business logic vulnerability.
 
-Có thể tự động retry những lỗi kỹ thuật mà vẫn giữ nguyên ý nghĩa command, nhưng sau khi đọc lại, mọi điều kiện nghiệp vụ phải còn đúng. Nếu thay đổi làm mất ý nghĩa quyết định ban đầu, cần trả xung đột và yêu cầu người dùng xem lại.
+You may automatically retry technical errors while preserving command semantics, but after re-reading, all business conditions must still hold. If changes altered the meaning of the original decision, return a conflict and ask the user to review again.
 
-## 8. Guard phụ thuộc quyền và dữ liệu bên ngoài
+## 8. Guards depending on permissions and external data
 
-### 8.1. Quyền thay đổi khi command đang chờ
+### 8.1. Permissions changing while a command is pending
 
-Xét người dùng còn quyền lúc gửi request nhưng bị thu hồi trước khi worker xử lý.
+Consider a user who had permission when sending the request, but had it revoked before a worker processed it.
 
-Cần chọn một chính sách:
+Choose a policy:
 
-| Chính sách | Điều cần thực thi |
+| Policy | What to enforce |
 | --- | --- |
-| Quyền phải còn hiệu lực khi thực thi | Worker kiểm tra lại quyền trên dữ liệu hiện hành trước khi áp dụng |
-| Quyền tại thời điểm chấp nhận tạo ra một ủy quyền có hiệu lực riêng | Bằng chứng ủy quyền phải được máy chủ tạo, giới hạn scope và thời hạn; quy tắc thu hồi phải được định nghĩa |
+| Permissions must remain valid at execution time | The worker re-checks permissions against current data before applying |
+| Permissions at acceptance create a separately valid delegation | Delegation evidence must be server-created, scope- and time-bounded; revocation rules must be defined |
 
-Không được vô tình chọn chính sách thứ hai chỉ vì đã kiểm tra quyền ở API rồi đưa request vào queue.
+Do not accidentally adopt the second policy merely by checking permissions at the API and putting the request onto a queue.
 
-Nếu yêu cầu “thu hồi quyền ngăn mọi quyết định xảy ra sau đó” là nghiêm ngặt, việc đọc quyền từ cache hoặc từ một dịch vụ khác có độ trễ cần được đánh giá. Có thể cần version chính sách, cơ chế khóa hoặc giao thức ủy quyền; khóa bản ghi đơn không tự khóa được trạng thái quyền trong hệ thống khác.
+If the requirement "permission revocation stops all subsequent decisions" is strict, reading permissions from a cache or another service with lag must be evaluated. You may need policy versions, locking, or an authorization protocol; locking the order row does not lock permission state in another system.
 
-### 8.2. Kiểm tra còn tài nguyên khác với giữ được tài nguyên
+### 8.2. Checking resource availability differs from reserving resources
 
-Giả sử guard của confirm yêu cầu đủ hàng và đủ hạn mức. Việc gọi API tồn kho trả về `available = 1` không làm một đơn vị đó thuộc về đơn đang xác nhận.
+Suppose confirm's guard requires sufficient stock and sufficient quota. Calling an inventory API that returns `available = 1` does not make that single unit belong to the order being confirmed.
 
-Một thiết kế phù hợp có thể là:
+An appropriate design may look like:
 
 ```text
 APPROVED
     → CONFIRMATION_PENDING
-    → yêu cầu giữ chỗ bằng định danh ổn định
-    → nhận kết quả giữ chỗ hợp lệ
+    → request reservation using a stable identifier
+    → receive valid reservation result
     → CONFIRMED
 
-Nếu không giữ được:
-    → CONFIRMATION_REJECTED hoặc trạng thái nghiệp vụ phù hợp
+If reservation fails:
+    → CONFIRMATION_REJECTED or an appropriate business state
 ```
 
-Tên trạng thái cần phản ánh sự thật mà hệ thống đã biết. Nếu chưa có bảo đảm về tài nguyên, không nên dùng `CONFIRMED` với ý nghĩa “đã chắc chắn có tài nguyên”.
+State names should reflect facts the system actually knows. Without a guarantee on the resource, do not use `CONFIRMED` to mean "resources are definitively secured."
 
-Guard của bước cuối phải kiểm tra bằng chứng giữ chỗ thuộc đúng đơn, đúng phiên bản hoặc nội dung cần thiết, đủ số lượng và còn hiệu lực theo hợp đồng.
+The final step's guard must verify reservation evidence belonging to the exact order, exact version or required content, sufficient quantity, and still valid per contract.
 
-### 8.3. Timeout không chứng minh điều kiện đã thất bại
+### 8.3. Timeouts do not prove a condition failed
 
-Nếu một dịch vụ giữ chỗ bị timeout, có thể yêu cầu đã được thực hiện nhưng phản hồi bị mất. Gửi lại với một định danh mới có thể giữ chỗ hai lần.
+If a reservation service times out, the request may have executed while the response was lost. Resending with a new identifier could reserve twice.
 
-Cần kết hợp định danh nghiệp vụ ổn định, idempotency của bên tích hợp nếu có, tra cứu kết quả và đối soát. Nếu phải bù trừ, thao tác bù trừ cũng cần điều kiện chuyển trạng thái và khả năng xử lý lặp.
+Combine stable business identifiers, partner idempotency if supported, result lookup, and reconciliation. If compensation is needed, the compensating operation also needs transition preconditions and idempotent handling.
 
-Outbox giúp ghi nhận ý định phát lệnh cùng transaction nội bộ. Nó không tự làm cho điều kiện trên tài nguyên từ xa trở thành một phần nguyên tử của transaction đó.
+An outbox records the intent to emit a command within the local transaction. It does not automatically make conditions on remote resources an atomic part of that transaction.
 
-## 9. Retry và idempotency cần đi cùng guard
+## 9. Retries and idempotency must work alongside guards
 
-### 9.1. Hai vấn đề khác nhau
+### 9.1. Two distinct problems
 
-Guard trả lời:
+Guards answer:
 
-> Command này có được phép tạo ra chuyển trạng thái mới trong ngữ cảnh hiện hành không?
+> Is this command allowed to produce a new state transition in the current context?
 
-Idempotency trả lời:
+Idempotency answers:
 
-> Lần gửi này có phải cùng một command logic đã được xử lý trước đó không?
+> Is this submission the same logical command that was already processed earlier?
 
-Hai cơ chế không thay thế nhau.
+The two mechanisms do not replace each other.
 
-- Nếu client dùng khóa mới để xác nhận một đơn đã xác nhận, guard và tính duy nhất nghiệp vụ phải ngăn tác động lần hai.
-- Nếu client dùng lại đúng khóa sau một lần thành công nhưng mất phản hồi, hệ thống nên xử lý theo hợp đồng idempotency thay vì chạy lại command.
-- Nếu cùng khóa nhưng payload khác, đó là xung đột sử dụng khóa, không phải yêu cầu replay hợp lệ.
+- If a client uses a new key to confirm an already confirmed order, guards and business uniqueness must block a second effect.
+- If a client reuses the same key after a success whose response was lost, the system should handle it per the idempotency contract instead of re-running the command.
+- If the same key is sent with a different payload, that is a key-usage conflict, not a valid replay request.
 
-### 9.2. Không đánh giá replay như một lần chuyển trạng thái mới
+### 9.2. Do not evaluate a replay as a new state transition
 
-Ví dụ:
+Example:
 
 ```text
 Request 1:
     idempotencyKey = K
     APPROVED → CONFIRMED
-    commit thành công
-    phản hồi bị mất
+    commit succeeds
+    response lost
 
 Request 2:
-    cùng K, cùng command
-    trạng thái hiện tại đã là CONFIRMED
+    same K, same command
+    current state is already CONFIRMED
 ```
 
-Nếu luôn chạy guard “nguồn phải là APPROVED” trước khi nhận diện kết quả đã hoàn thành của K, request thứ hai sẽ bị từ chối dù nó chỉ đang hỏi lại kết quả command đầu tiên.
+If you always run the guard "source must be APPROVED" before recognizing the completed result for K, the second request will be rejected even though it is only asking again for the first command's outcome.
 
-Một thứ tự xử lý hợp lý là:
+A sensible processing order is:
 
-1. Xác thực danh tính và xác định scope tin cậy.
-2. Tìm hoặc giành quyền xử lý khóa trong phạm vi đã định nghĩa, có cơ chế chống hai request cùng sở hữu khóa.
-3. Nếu đã có kết quả commit của cùng command, kiểm tra quyền xem kết quả và trả lại theo hợp đồng.
-4. Nếu là command mới, tải dữ liệu được bảo vệ, kiểm tra quyền thực thi và đánh giá guard.
-5. Lưu tác động nghiệp vụ và kết quả idempotency nhất quán trong transaction phù hợp.
+1. Authenticate identity and establish trusted scope.
+2. Look up or claim key ownership within the defined scope, with mechanisms preventing two requests from owning the key simultaneously.
+3. If a committed result for the same command already exists, verify permission to view the result and return it per contract.
+4. If it is a new command, load protected data, check execution permissions, and evaluate guards.
+5. Persist business effects and idempotency results consistently within an appropriate transaction.
 
-Không được trả kết quả chỉ vì người gọi biết một khóa. Phạm vi có thể bao gồm tenant, actor và loại thao tác; dấu vân tay command phải bao gồm orderId và các tham số có ý nghĩa.
+Never return a result simply because the caller knows a key. Scope can include tenant, actor, and operation type; the command fingerprint must cover `orderId` and meaningful parameters.
 
-Với hai request cùng khóa chạy đồng thời, tính duy nhất của khóa và cơ chế chờ hoặc xử lý trạng thái đang chạy phải rõ ràng. Một lần `SELECT` không thấy khóa không đủ chứng minh request được độc quyền thực thi.
+With two concurrent requests sharing the same key, key uniqueness and waiting or in-progress handling must be explicit. A single `SELECT` finding no key does not prove a request holds exclusive execution rights.
 
-### 9.3. Lặp trạng thái không có nghĩa tác động idempotent
+### 9.3. Idempotent state assignment does not mean idempotent effects
 
-Một handler có thể luôn gán `status = CONFIRMED`, nhưng mỗi lần gán lại gửi thêm email, tạo thêm bản ghi nghiệp vụ hoặc phát thêm yêu cầu ra ngoài.
+A handler might always assign `status = CONFIRMED`, yet each assignment sends another email, inserts another business record, or dispatches another external request.
 
-Vì vậy:
+Therefore:
 
 ```text
-Gán cùng một giá trị trạng thái nhiều lần
+Assigning the same state value multiple times
 ≠
-Toàn bộ thao tác có thể lặp mà không tạo tác động mới
+The entire operation can repeat without creating new effects
 ```
 
-Hãy xác định tính duy nhất theo nghiệp vụ, chẳng hạn một kết quả xác nhận trên mỗi đơn trong mô hình chỉ xác nhận một lần. Nếu có bảng confirmation riêng, ràng buộc duy nhất theo `(tenant_id, order_id)` có thể là một phần cơ chế.
+Define business uniqueness, such as one confirmation result per order in a confirm-once model. If there is a separate confirmation table, a unique constraint on `(tenant_id, order_id)` can be part of the mechanism.
 
-Các sự kiện phát ra cũng cần định danh ổn định và consumer cần xử lý lặp phù hợp. Chỉ kiểm tra trạng thái cuối mà không kiểm tra những tác động liên quan dễ bỏ sót vi phạm.
+Emitted events also need stable identifiers, and consumers must handle duplicates properly. Checking only the final state without checking related effects easily misses violations.
 
-## 10. Command qua hàng đợi phải được kiểm tra lại khi thực thi
+## 10. Queued commands must be re-checked at execution time
 
-Một command đi qua queue có thể chờ lâu. Trong thời gian đó:
+A command passing through a queue can wait a long time. Meanwhile:
 
-- Đơn bị hủy.
-- Nội dung thay đổi.
-- Người gửi bị thu hồi quyền.
-- Báo giá hoặc reservation hết hạn.
-- Một command khác đã hoàn thành cùng nghiệp vụ.
+- The order gets cancelled.
+- Content changes.
+- The sender's permissions are revoked.
+- The quote or reservation expires.
+- Another command already completed the same business flow.
 
-Kiểm tra tại API có thể hữu ích để từ chối sớm, nhưng worker vẫn cần đánh giá các điều kiện thực thi theo chính sách đã chọn.
+Checking at the API can be useful for early rejection, but the worker still needs to evaluate execution conditions per the chosen policy.
 
-Một message command nên mang những dữ liệu như:
+A command message should carry data such as:
 
 ```text
 commandId
-tenantId đã được xác thực ở nguồn
+authenticated source tenantId
 targetId
-actorId hoặc bằng chứng ủy quyền theo thiết kế
+actorId or authorization evidence per design
 expectedContentRevision
-payload nghiệp vụ được phép
+permitted business payload
 ```
 
-Định danh tenant và actor trong message phải được bảo vệ bởi ranh giới tin cậy của hệ thống phát, nhận và vận chuyển message. Sự hiện diện của các trường này không tự chứng minh chúng đúng.
+Tenant and actor identifiers inside the message must be protected by the trust boundary of the message producer, consumer, and transport system. The mere presence of these fields does not prove they are authentic.
 
-Cũng cần phân biệt **command** với **event**:
+Also distinguish **commands** from **events**:
 
-- Command là yêu cầu thực hiện; nó có thể bị từ chối vì guard không đạt.
-- Event mô tả một sự kiện đã xảy ra trong hệ thống nguồn. Consumer cần kiểm tra tính hợp lệ của message, thứ tự hoặc phiên bản cần thiết, cùng quy tắc cập nhật mô hình cục bộ; không tùy tiện phủ nhận sự kiện lịch sử chỉ vì quyền hiện tại của actor đã thay đổi.
+- A command is a request to act; it can be rejected because guards are not met.
+- An event describes something that already happened in a source system. The consumer must validate message authenticity, required ordering or version, and local model update rules; do not arbitrarily deny historical events just because an actor's current permissions later changed.
 
-Nếu sự kiện đến khiến consumer phát sinh một hành động nghiệp vụ mới, hành động mới đó vẫn có guard riêng. Ví dụ nhận `OrderApproved` không có nghĩa là được gửi tiền ngay nếu bước thực hiện còn phụ thuộc hiệu lực reservation hoặc một trạng thái khác.
+If an incoming event triggers the consumer to initiate a new business action, that new action still has its own guards. For example, receiving `OrderApproved` does not mean money can be sent immediately if execution still depends on reservation validity or another state.
 
-## 11. Trả lỗi và quan sát việc từ chối
+## 11. Returning errors and observing rejections
 
-### 11.1. Phân loại lỗi theo điều gì cần làm tiếp
+### 11.1. Classifying errors by what should happen next
 
-| Nhóm | Ví dụ | Hành vi xử lý phù hợp |
+| Category | Example | Appropriate handling |
 | --- | --- | --- |
-| Dữ liệu request không hợp lệ | Thiếu revision, số lượng ngoài miền cho phép | Sửa request |
-| Không đủ quyền hoặc ngoài scope | Actor không được thao tác trên đơn | Không thực hiện; phản hồi theo chính sách tránh lộ dữ liệu |
-| Trạng thái nguồn không phù hợp | Confirm khi đang chờ duyệt | Đọc lại quy trình và trạng thái hiện hành nếu được phép |
-| Nội dung đã đổi | Expected revision khác hiện hành | Đọc lại nội dung trước khi quyết định |
-| Điều kiện hết hiệu lực | Báo giá đã hết hạn | Lấy báo giá mới và chạy lại quy trình cần thiết |
-| Xung đột kỹ thuật | Deadlock hoặc tranh chấp phiên bản | Retry có giới hạn khi vẫn giữ nguyên ý nghĩa command |
-| Kết quả tích hợp chưa xác định | Timeout sau khi gửi lệnh ra ngoài | Tra cứu hoặc đối soát theo định danh ổn định |
+| Invalid request data | Missing revision, out-of-range quantity | Fix request |
+| Insufficient permission or out of scope | Actor not allowed to act on order | Do not execute; respond per anti-disclosure policy |
+| Invalid source state | Confirm while pending approval | Re-read workflow and current state if authorized |
+| Content changed | Expected revision differs from current | Re-read content before deciding |
+| Condition expired | Quote has expired | Obtain a new quote and run required steps again |
+| Technical conflict | Deadlock or version contention | Bounded retry while preserving command semantics |
+| Integration outcome unknown | Timeout after sending external command | Look up or reconcile using a stable identifier |
 
-Mã HTTP và cấu trúc lỗi là hợp đồng API cần thiết kế riêng. Không nên trả mọi lỗi thành “thử lại”, vì client có thể lặp một hành động không còn hợp lệ.
+HTTP status codes and error structures are API contracts to be designed explicitly. Do not turn every error into "try again," as clients may repeat an action that is no longer valid.
 
-Phân biệt lỗi nội bộ chi tiết với thông tin được phép trả cho người gọi. Nếu actor không có quyền biết một đơn tồn tại, phản hồi không nên tiết lộ trạng thái, người duyệt hoặc giá trị của đơn đó.
+Distinguish detailed internal errors from information allowed to be returned to the caller. If an actor has no right to know an order exists, the response must not disclose its state, approver, or value.
 
-### 11.2. Khi guard không đạt, điều gì được phép thay đổi?
+### 11.2. When a guard fails, what is allowed to change?
 
-Thông thường, không áp dụng chuyển trạng thái và không tạo tác động nghiệp vụ của command bị từ chối. Tuy nhiên, hệ thống vẫn có thể ghi audit hoặc metric về lần thử.
+Normally, no state transition is applied and no business effects of the rejected command are created. However, the system may still record an audit or metric for the attempt.
 
-Nếu nghiệp vụ muốn chuyển một đơn hết hạn sang trạng thái `EXPIRED`, hãy xác định đó là hành động nào và điều kiện của nó. Không nên để một hàm guard tưởng như chỉ kiểm tra lại âm thầm thực hiện cập nhật một phần.
+If the business wants to move an expired order to an `EXPIRED` state, define which action that is and its conditions. Do not let a guard function that appears read-only silently perform partial updates.
 
-Với lỗi phát sinh sau khi một số câu lệnh đã chạy nhưng trước commit, transaction phải rollback những thay đổi thuộc cùng quyết định. Audit hoặc hệ thống ngoài nằm ở ranh giới khác cần được thiết kế riêng.
+For errors occurring after some statements ran but before commit, the transaction must roll back changes belonging to that decision. Audits or external systems in separate boundaries must be designed separately.
 
-### 11.3. Dữ liệu quan sát hữu ích
+### 11.3. Useful observability data
 
-Theo phạm vi thông tin được phép lưu, có thể ghi:
+Within permitted storage policies, you can record:
 
-- Command và đối tượng mục tiêu.
-- Tenant, actor và correlation ID.
-- Trạng thái, revision dùng để quyết định.
-- Mã điều kiện bị từ chối.
-- Phiên bản chính sách nếu cần tái dựng quyết định.
-- Định danh command hoặc khóa liên quan ở dạng phù hợp với yêu cầu bảo vệ dữ liệu.
+- Command and target object.
+- Tenant, actor, and correlation ID.
+- State and revision used for the decision.
+- Rejected condition code.
+- Policy version if decision reconstruction is needed.
+- Command identifier or related key in a form compliant with data protection requirements.
 
-Không ghi token, bí mật hoặc toàn bộ payload nhạy cảm chỉ để phục vụ debug. Audit là bằng chứng hỗ trợ điều tra; nó không thay thế cơ chế ngăn chuyển trạng thái sai.
+Do not log tokens, secrets, or entire sensitive payloads merely for debugging. Audits are evidence supporting investigation; they do not replace mechanisms that block invalid transitions.
 
-## 12. Kiểm thử guard theo cả giá trị và lịch thực thi
+## 12. Testing guards across both values and execution schedules
 
-### 12.1. Ma trận kiểm thử tối thiểu cho ví dụ
+### 12.1. Minimum test matrix for the example
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Outcome to prove |
 | --- | --- |
-| Đúng quyền, approved, đúng revision, còn hạn | Xác nhận thành công và tạo đúng tác động |
-| Trạng thái draft hoặc pending | Không bỏ qua phê duyệt |
-| Actor thuộc tenant khác | Không thay đổi đơn và không lộ dữ liệu ngoài quyền |
-| Actor có vai trò nhưng ngoài phạm vi đối tượng | Bị từ chối dù role phù hợp |
-| Người tạo cố tự duyệt | Không tạo phê duyệt hợp lệ |
-| Thiếu approval hoặc approved revision cũ | Không xác nhận |
-| Expected revision cũ | Không tự động chấp nhận nội dung mới |
-| Đổi giá, dòng hàng hoặc dữ liệu quan trọng sau duyệt | Tăng revision, hủy hiệu lực duyệt và chặn xác nhận cũ |
-| Thời điểm quyết định trước hạn | Được qua điều kiện thời gian nếu các điều kiện khác đạt |
-| Thời điểm đúng bằng hạn hoặc sau hạn | Bị chặn theo chính sách của bài |
-| Hai command xác nhận cùng chạy | Không tạo hai kết quả nghiệp vụ |
-| Sửa nội dung chạy đồng thời với xác nhận | Không commit một đơn confirmed gắn với phê duyệt sai revision |
-| Mất phản hồi sau commit rồi retry cùng khóa | Trả kết quả theo hợp đồng idempotency, không tạo tác động mới |
-| Cùng khóa nhưng khác orderId hoặc payload | Từ chối việc sử dụng khóa không nhất quán |
-| Khác khóa nhưng cùng xác nhận một đơn | State machine và tính duy nhất vẫn ngăn lặp |
-| Command chờ trong queue đến khi bị hủy hoặc hết hạn | Worker không dùng lại kết quả kiểm tra lỗi thời ở API |
-| Đã ghi một phần rồi gặp lỗi trước commit | Không để lại kết quả chuyển trạng thái dở dang |
+| Valid permissions, approved, matching revision, unexpired | Confirmation succeeds and creates exact expected effects |
+| State is draft or pending | Does not bypass approval |
+| Actor belongs to another tenant | Does not modify order and does not leak out-of-scope data |
+| Actor has role but is outside object scope | Rejected despite matching role |
+| Creator attempts self-approval | Does not create valid approval |
+| Missing approval or stale approved revision | Does not confirm |
+| Stale expected revision | Does not automatically accept new content |
+| Price, line items, or critical data changed after approval | Increments revision, invalidates approval, blocks old confirmation |
+| Decision time before expiration | Passes time condition if other conditions hold |
+| Decision time equal to or after expiration | Blocked per lesson policy |
+| Two confirm commands run concurrently | Does not create two business results |
+| Edit content runs concurrently with confirm | Does not commit a confirmed order tied to mismatched approval revision |
+| Lost response after commit then retry with same key | Returns result per idempotency contract, creates no new effects |
+| Same key but different orderId or payload | Rejects inconsistent key usage |
+| Different keys concurrently confirming one order | State machine and uniqueness still prevent duplicates |
+| Command waits in queue until cancelled or expired | Worker does not reuse stale API-time check results |
+| Partial write followed by failure before commit | Leaves no half-applied transition result |
 
-### 12.2. Kiểm thử từng điều kiện độc lập
+### 12.2. Testing each condition independently
 
-Tạo một mẫu dữ liệu thỏa toàn bộ guard, sau đó lần lượt làm sai từng điều kiện:
+Create a fixture satisfying all guards, then break one condition at a time:
 
 ```text
-Mẫu hợp lệ
-    → đổi tenant
-    → đổi trạng thái nguồn
-    → bỏ approval
-    → đổi approvedRevision
-    → đổi expectedContentRevision
-    → đặt người duyệt bằng người tạo
-    → đặt decisionTime bằng thời điểm hết hạn
+Valid fixture
+    → change tenant
+    → change source state
+    → remove approval
+    → change approvedRevision
+    → change expectedContentRevision
+    → set approver equal to creator
+    → set decisionTime equal to expiration timestamp
 ```
 
-Các trường hợp phải xuất phát độc lập từ mẫu hợp lệ, tránh để một lỗi xảy ra sớm che mất điều kiện đang muốn kiểm tra. Khi cần kiểm tra thứ tự phân quyền và tránh lộ dữ liệu, có thể tạo thêm trường hợp nhiều điều kiện cùng sai.
+Cases should branch independently from the valid fixture to avoid an earlier failure masking the condition being tested. When testing authorization ordering and anti-disclosure, you can add cases where multiple conditions fail together.
 
-Đối với thời gian, truyền một thời điểm hoặc clock kiểm soát được thay vì phụ thuộc đồng hồ thực của máy chạy test. Cần có kiểm thử riêng cho chính sách lấy thời gian sau thời gian chờ khóa nếu đây là ranh giới quan trọng.
+For time, pass a controllable instant or clock instead of relying on the test runner's real wall clock. Add dedicated tests for taking time after lock waits if that boundary is critical.
 
-### 12.3. Kiểm thử cạnh tranh trên cơ sở dữ liệu phù hợp
+### 12.3. Concurrency testing on an appropriate database
 
-Unit test guard không chứng minh được transaction đúng. Mock repository thường không mô phỏng cách khóa hoặc xung đột version của cơ sở dữ liệu thật.
+Guard unit tests do not prove transaction correctness. Mock repositories typically do not simulate real database locking or version conflicts.
 
-Kiểm thử tích hợp nên chủ động điều khiển lịch bằng barrier hoặc latch:
+Integration tests should actively control schedules using barriers or latches:
 
 ```text
-1. Chuẩn bị đơn approved ở revision 4.
-2. Cho luồng A và B vào các điểm đồng bộ đã định.
-3. A xác nhận; B sửa nội dung hoặc cùng xác nhận.
-4. Cho phép chúng tiếp tục theo lịch cần kiểm chứng.
-5. Chờ transaction kết thúc.
-6. Đọc lại trạng thái và các tác động đã commit.
+1. Prepare an approved order at revision 4.
+2. Bring threads A and B to designated synchronization points.
+3. A confirms; B edits content or also confirms.
+4. Release them to proceed along the schedule under test.
+5. Wait for transactions to finish.
+6. Re-read state and committed effects.
 ```
 
-Kết quả hợp lệ có thể khác nhau tùy luồng nào giành quyền trước. Điều cần kiểm tra là mọi trạng thái đã commit đều giữ bất biến, và luồng không được chấp nhận không tạo thêm tác động.
+Valid outcomes may differ depending on which thread wins first. What must be verified is that every committed state preserves invariants and the unaccepted thread creates no extra effects.
 
-Với mô hình của bài, nếu xác nhận thắng trước, thao tác sửa sau đó phải bị từ chối vì đơn đã confirmed. Nếu sửa thắng trước, xác nhận dùng phê duyệt cũ phải bị chặn.
+In this lesson's model, if confirmation wins first, the subsequent edit must be rejected because the order is confirmed. If the edit wins first, confirmation using the old approval must be blocked.
 
-Đừng chỉ kiểm tra response. Hãy đọc lại trạng thái, revision, bằng chứng duyệt, số kết quả xác nhận và outbox liên quan. Một handler trả lỗi sau khi commit có thể vẫn tạo tác động; một handler trả thành công nhưng cập nhật 0 dòng có thể chưa thực hiện gì.
+Do not inspect only the response. Re-read state, revision, approval evidence, confirmation result count, and related outbox entries. A handler returning an error after commit may still have created effects; a handler returning success while updating 0 rows may have done nothing.
 
-## 13. Những cách cài đặt dễ làm guard mất tác dụng
+## 13. Implementation patterns that easily neutralize guards
 
-| Cách làm | Vấn đề |
+| Practice | Problem |
 | --- | --- |
-| Ẩn nút trên UI nhưng API không kiểm tra | Người gọi có thể đi thẳng đến API |
-| Nhận `newStatus`, `approvedBy` hoặc `authorized` từ client | Client tự quyết định kết quả mà máy chủ phải kiểm soát |
-| Chỉ kiểm tra “không cancelled” | Các trạng thái chưa được xét cũng có thể đi qua |
-| Chỉ kiểm tra role | Bỏ qua tenant, đối tượng, hạn mức và quan hệ actor |
-| Đọc guard từ cache rồi ghi dữ liệu hiện hành vô điều kiện | Quyết định dựa trên dữ liệu có thể đã lỗi thời |
-| Có transaction nhưng thiếu cơ chế phối hợp đúng | Hai transaction vẫn có thể cùng vượt qua guard |
-| Dùng khóa trên bản ghi đơn nhưng cho phép sửa dòng hàng ngoài quy ước | Dữ liệu dùng để duyệt thay đổi dù bản ghi gốc đang bị khóa |
-| Bỏ qua số dòng cập nhật hoặc lỗi optimistic locking | Báo thành công khi điều kiện không đạt hoặc ghi không được áp dụng |
-| Retry bằng cách thay expected revision thành giá trị mới | Tự đổi nội dung mà người dùng đã đồng ý |
-| Kiểm tra ở API rồi worker luôn thực hiện | Bỏ qua thay đổi trạng thái, quyền và thời gian trong queue |
-| Gọi dịch vụ ngoài trước khi quyết định guard cuối cùng | Tạo tác động không thể rollback dù command bị từ chối |
-| Dùng audit để thay cho chặn chuyển trạng thái | Chỉ phát hiện sau khi vi phạm đã xảy ra |
+| Hiding UI buttons without API checks | Callers can hit the API directly |
+| Accepting `newStatus`, `approvedBy`, or `authorized` from the client | Client decides outcomes the server must control |
+| Checking only "not cancelled" | Unconsidered states can slip through |
+| Checking only role | Ignores tenant, object, limits, and actor relationships |
+| Reading guards from cache then writing current data unconditionally | Decisions rely on potentially stale data |
+| Using transactions without proper coordination | Two transactions can still both pass guards |
+| Locking the order row while allowing out-of-protocol edits to line items | Approved data changes even while the root row is locked |
+| Ignoring updated row count or optimistic locking errors | Reports success when conditions failed or writes were not applied |
+| Retrying by replacing expected revision with the new value | Silently changes the content the user agreed to |
+| Checking at the API and having workers execute unconditionally | Ignores state, permission, and time changes while queued |
+| Calling external services before final guard decisions | Creates non-rollbackable effects even if the command is rejected |
+| Using audits instead of blocking transitions | Only detects violations after they occur |
 
-## 14. Mẫu đặc tả có thể áp dụng cho một command mới
+## 14. Specification template for a new command
 
-Khi thêm một command, hãy mô tả đủ các mục sau trước khi nối vào API hoặc worker:
+When adding a command, document all of the following before wiring it into an API or worker:
 
-| Mục | Ví dụ cho Confirm |
+| Item | Example for Confirm |
 | --- | --- |
-| Ý định | Chốt đơn đã được duyệt để bắt đầu nghĩa vụ tiếp theo |
-| Trạng thái nguồn | Chỉ `APPROVED` |
-| Scope | Đúng tenant và orderId |
-| Quyền | Actor được xác nhận đúng đơn theo chính sách hiện hành |
-| Nội dung | Revision người dùng kỳ vọng bằng revision hiện tại |
-| Bằng chứng | Phê duyệt hiện hành, đúng revision, người duyệt khác người tạo |
-| Thời gian | Chấp nhận trước thời điểm hết hạn báo giá theo đồng hồ và ranh giới đã chọn |
-| Phụ thuộc | Những tài nguyên bắt buộc đã được giữ chỗ hoặc được bảo vệ bởi cơ chế phù hợp |
-| Cơ chế nguyên tử | Khóa hoặc cập nhật có điều kiện, kèm transaction cho các ghi cục bộ liên quan |
-| Hậu điều kiện | Đơn confirmed và các bản ghi nghiệp vụ cục bộ nhất quán |
-| Retry | Có nhận diện command cũ; không phát sinh tác động mới cho replay hợp lệ |
-| Khi từ chối | Không áp dụng tác động của command; trả lỗi và ghi nhận theo chính sách |
-| Bằng chứng kiểm thử | Từng guard sai, sát hạn, sai quyền, xung đột revision và lịch chạy đồng thời |
+| Intent | Finalize an approved order to initiate downstream obligations |
+| Source state | Only `APPROVED` |
+| Scope | Matching tenant and orderId |
+| Permissions | Actor authorized to confirm the exact order under current policy |
+| Content | User's expected revision equals current revision |
+| Evidence | Current approval, matching revision, approver differs from creator |
+| Time | Accepted before quote expiration per chosen clock and boundary |
+| Dependencies | Required resources already reserved or protected by an appropriate mechanism |
+| Atomicity mechanism | Locks or conditional updates, plus transaction for related local writes |
+| Postconditions | Order confirmed and local business records consistent |
+| Retry | Recognizes old commands; produces no new effects for valid replays |
+| On rejection | Does not apply command effects; returns error and records per policy |
+| Test evidence | Each guard failing, near-deadline, wrong permission, revision conflict, and concurrent schedules |
 
-Một guard tốt không chỉ là danh sách `if`. Nó là phần có thể kiểm chứng của hợp đồng chuyển trạng thái: dữ liệu nào được tin, điều kiện nào phải đúng, tại thời điểm nào và cơ chế nào giữ cho kết luận đó còn giá trị khi thay đổi được commit.
+A good guard is not merely a list of `if` statements. It is the verifiable part of a transition contract: which data is trusted, which conditions must hold, at what point in time, and what mechanism keeps that conclusion valid when changes commit.

@@ -1,147 +1,147 @@
 # Notification timing
 
-## 1. Thời điểm gửi là một quy tắc bảo mật nghiệp vụ
+## 1. Delivery timing is a business security rule
 
-Thông báo có thể tiết lộ dữ liệu, khiến người dùng hành động hoặc tạo cảm giác một giao dịch đã hoàn tất. Vì vậy, gửi đúng nội dung đến đúng người vẫn chưa đủ: hệ thống còn phải gửi vào thời điểm mà nội dung đó được phép công bố và còn ý nghĩa.
+A notification can disclose data, prompt a user to act, or create the impression that a transaction has completed. Therefore, sending the right content to the right person is not enough: the system must also send it at a time when that content is permitted to be disclosed and still meaningful.
 
-**Notification timing** là tập quy tắc xác định khi nào được tạo ý định thông báo, khi nào được cấp phép gửi, khi nào phải chờ, hủy hoặc đánh dấu hết hạn. Trong bảo mật logic nghiệp vụ, các quy tắc này giúp ngăn:
+**Notification timing** is the set of rules that determines when a notification intent may be created, when a send permit may be issued, and when it must be deferred, cancelled, or marked expired. In business-logic security, these rules prevent:
 
-- Công bố thành công khi giao dịch chưa commit hoặc chưa đủ phê duyệt.
-- Gửi nhắc việc sau khi việc đã hoàn thành, bị hủy hoặc đổi người phụ trách.
-- Trì hoãn cảnh báo bằng cách liên tục sửa lịch, đổi múi giờ hoặc kích hoạt debounce.
-- Gửi hàng loạt khi request bị lặp, worker retry hoặc hệ thống chạy lại sau gián đoạn.
-- Gửi liên kết hành động đã hết hạn hoặc cho người đã mất quyền.
-- Tiết lộ sự tồn tại của tài khoản qua khác biệt thời gian phản hồi.
+- Announcing success when a transaction has not committed or lacks sufficient approval.
+- Sending reminders after a task has been completed, cancelled, or reassigned.
+- Delaying alerts by repeatedly editing schedules, changing time zones, or triggering debounces.
+- Sending floods when requests repeat, workers retry, or the system restarts after an outage.
+- Sending expired action links or sending to someone whose permissions were revoked.
+- Disclosing account existence through response-time differences.
 
-Bài học tập trung vào bất biến, state machine, quyền theo đối tượng, transaction và idempotency. Scheduler và message broker hỗ trợ thực thi, nhưng không tự quyết định khi nào một thông báo là hợp lệ.
+This lesson focuses on invariants, state machines, object-level authorization, transactions, and idempotency. Schedulers and message brokers assist with execution, but they do not independently decide when a notification is valid.
 
-### Tình huống xuyên suốt
+### Running scenario
 
-Một nền tảng chi trả phục vụ nhiều doanh nghiệp; mỗi doanh nghiệp là một tenant. Yêu cầu chi “pay-81” của tenant “t-acme” cần hai người có thẩm quyền duyệt.
+A payout platform serves multiple businesses; each business is a tenant. Payout request "pay-81" of tenant "t-acme" requires approval from two authorized individuals.
 
-Khi yêu cầu được tạo hợp lệ, hệ thống dự kiến:
+When the request is validly created, the system expects to:
 
-1. Gửi thông báo “có yêu cầu chờ duyệt” đến người có trách nhiệm.
-2. Nhắc sau 10 phút nếu yêu cầu vẫn chờ duyệt và người nhận vẫn có quyền.
-3. Hủy nhắc khi yêu cầu đã được duyệt, từ chối hoặc thu hồi.
-4. Chỉ thông báo “đã chi trả” sau khi hệ thống đã xác nhận trạng thái chi trả tương ứng, không phải ngay khi người cuối cùng bấm duyệt.
+1. Send an "approval pending" notification to the responsible parties.
+2. Remind after 10 minutes if the request is still awaiting approval and the recipient still has authority.
+3. Cancel reminders once the request is approved, rejected, or withdrawn.
+4. Notify "paid out" only after the system confirms the corresponding payout state, not immediately when the last approver clicks approve.
 
-Nếu yêu cầu được duyệt lúc 10:07, job nhắc đến hạn lúc 10:10 phải được xét lại. Một worker chỉ biết “đã đến giờ” có thể gửi thông báo sai và kèm thông tin tài chính cho người đã bị thay thế.
+If the request is approved at 10:07, the reminder job due at 10:10 must be re-evaluated. A worker that only knows "the scheduled time has arrived" could send an inaccurate notice along with financial details to someone who has already been replaced.
 
-Các trạng thái, khoảng thời gian và schema trong bài là ví dụ thiết kế, không phải thông số bắt buộc cho mọi sản phẩm.
+The states, intervals, and schemas in this lesson are illustrative design examples, not mandatory parameters for every product.
 
-## 2. Phân biệt các mốc thời gian và mức bảo đảm
+## 2. Distinguishing timestamps and guarantee levels
 
-| Mốc | Ý nghĩa | Lưu ý |
+| Timestamp | Meaning | Notes |
 | --- | --- | --- |
-| occurred_at | Sự kiện nghiệp vụ được ghi nhận là xảy ra khi nào | Không mặc nhiên tin timestamp client |
-| recorded_at | Máy chủ ghi sự kiện vào dữ liệu khi nào | Có thể nằm trước commit |
-| not_before | Sớm nhất được cấp phép gửi | Hàng đợi đánh thức sớm không được bỏ qua |
-| send_by | Hạn cuối cấp phép gửi theo hợp đồng local | Ví dụ dùng biên loại trừ: now < send_by |
-| next_attempt_at | Lúc thử xử lý tiếp theo | Không được gia hạn send_by |
-| action_expires_at | Hạn của hành động hoặc token liên quan | Phải được kiểm tra ở API thực hiện |
-| permitted_at | Hệ thống cấp phép một attempt | Chưa chứng minh nhà cung cấp đã nhận |
-| provider_accepted_at | Nhà cung cấp xác nhận tiếp nhận | Chưa chứng minh người nhận đã đọc |
-| delivery_reported_at | Callback báo tình trạng giao | Phải xác thực và hiểu đúng ngữ nghĩa kênh |
+| occurred_at | When the business event was recorded as occurring | Do not implicitly trust client timestamps |
+| recorded_at | When the server wrote the event to storage | May occur before commit |
+| not_before | Earliest time a send permit may be issued | Early queue wakeups must not bypass this |
+| send_by | Latest time to issue a send permit under local contract | For example, exclusive upper bound: now < send_by |
+| next_attempt_at | Next scheduled processing retry | Must not extend send_by |
+| action_expires_at | Expiration of the related action or token | Must be enforced by the execution API |
+| permitted_at | When the system issued a permit for an attempt | Does not prove the provider received it |
+| provider_accepted_at | When the provider confirmed acceptance | Does not prove the recipient read it |
+| delivery_reported_at | Callback reporting delivery status | Must be authenticated and interpreted per channel semantics |
 
-Không dùng recorded_at như một timestamp commit chính xác nếu cơ sở dữ liệu không cung cấp bảo đảm đó. Với outbox, điều quan trọng là relay chỉ nhìn thấy bản ghi đã commit, không phải tự đặt tên một trường “committed_at”.
+Do not treat recorded_at as an exact commit timestamp if the database does not provide that guarantee. With an outbox, what matters is that the relay only sees committed records, not naming a column "committed_at".
 
-Ba lời hứa sau khác nhau:
+The following three promises are distinct:
 
-- “Không cấp phép gửi trước 10:00.”
-- “Gửi yêu cầu đến nhà cung cấp trước 10:02.”
-- “Người dùng nhận hoặc đọc trước 10:03.”
+- "Do not issue a send permit before 10:00."
+- "Submit the request to the provider before 10:02."
+- "The user receives or reads it before 10:03."
 
-Ứng dụng chỉ kiểm tra đồng hồ local không thể bảo đảm cả ba. Độ trễ mạng, queue của nhà cung cấp và thiết bị người nhận nằm ngoài một transaction local. Hợp đồng sản phẩm phải nói rõ mốc nào được kiểm soát; nếu cần hạn lưu ở nhà cung cấp, phải dùng khả năng tương ứng của kênh và kiểm chứng hợp đồng đó.
+An application checking only its local clock cannot guarantee all three. Network latency, provider queues, and recipient devices lie outside a local transaction. The product contract must specify which boundary is controlled; if provider-side retention limits are needed, use corresponding channel capabilities and verify that contract.
 
-Một notification được enqueue đúng hạn nhưng xử lý muộn vẫn có thể hết hiệu lực. Một callback “delivered” đến muộn cũng không tự đổi thời điểm quyết định nghiệp vụ đã được ghi nhận.
+A notification enqueued on time but processed late can still expire. A late "delivered" callback also does not retroactively change when the business decision was recorded.
 
-## 3. Những bất biến cần thực thi
+## 3. Invariants to enforce
 
-### 3.1. Chỉ thông báo sự thật đã được chấp nhận
+### 3.1. Notify only accepted facts
 
 ~~~text
-Thông báo "đã hoàn tất X"
-  => trạng thái đủ để khẳng định X đã được lưu bền vững
+Notification "X completed"
+  => state sufficient to assert X was durably persisted
 
-Thông báo "đang chờ duyệt X"
-  => tồn tại yêu cầu hợp lệ cần được duyệt
-  AND điều kiện chờ vẫn đúng tại điểm cấp phép gửi
+Notification "X awaiting approval"
+  => a valid request requiring approval exists
+  AND waiting condition still holds at send-permit time
 
-Transaction tạo/sửa X bị rollback
-  => không có ý định thông báo tương ứng được công bố ra ngoài
+Transaction creating/modifying X rolls back
+  => no corresponding notification intent is published externally
 ~~~
 
-Không phải thông báo nào cũng phải chờ toàn bộ quy trình kết thúc. Email xác nhận đã tiếp nhận yêu cầu có thể gửi sau khi việc tiếp nhận đã commit. Thông báo kết quả chi trả phải dựa vào trạng thái xác nhận chi trả. Sự kiện kích hoạt và câu chữ phải phù hợp với nhau.
+Not every notification must wait for the entire workflow to finish. A request-received confirmation email can be sent after intake commits. Payout-outcome notifications must rely on confirmed payout state. The triggering event and wording must align.
 
-Thông báo bảo mật về một lần thử đáng ngờ có thể dựa trên sự kiện thử bị chặn, không cần một giao dịch thành công. Tuy nhiên, sự kiện đó cũng phải được xác thực nguồn và lưu theo quy trình, không do client tự khai “hãy gửi cảnh báo ưu tiên cao”.
+A security alert about a suspicious attempt can rely on a blocked-attempt event without requiring a successful transaction. However, that event must also be source-authenticated and persisted via workflow, not self-declared by a client saying "send high-priority alert".
 
-### 3.2. Đúng đối tượng, đúng quyền, đúng thời điểm
+### 3.2. Right object, right permission, right time
 
-Với thông báo n, đối tượng nghiệp vụ a và người nhận r:
+For notification n, business object a, and recipient r:
 
 ~~~text
 eligible(n, a, r, now)
-  = cùng tenant hợp lệ
-  AND sự kiện/điều kiện kích hoạt đúng
-  AND thế hệ thông báo chưa bị thay thế
-  AND người nhận/kênh phù hợp policy hiện tại
-  AND phạm vi dữ liệu được phép tiết lộ
+  = valid same tenant
+  AND valid triggering event/condition
+  AND notification generation has not been superseded
+  AND recipient/channel satisfies current policy
+  AND data scope is permitted for disclosure
   AND not_before <= now < send_by
-  AND chưa có cùng hiệu ứng gửi được chấp nhận trước đó
+  AND no equivalent send effect was previously accepted
 ~~~
 
-Quyền ở lúc lập lịch chưa đủ cho lúc gửi. Trong mười phút chờ, người duyệt có thể bị gỡ khỏi nhóm hoặc phạm vi cửa hàng thay đổi. Cần xét lại quyền trên đúng yêu cầu chi, không chỉ kiểm tra người nhận còn là người dùng đang hoạt động.
+Authority at scheduling time is not sufficient at send time. During a ten-minute wait, an approver may be removed from a group or store scopes may change. Re-evaluate permissions on the exact payout request, not merely whether the recipient is still an active user.
 
-Không nhất thiết hủy mọi thông báo khi bất kỳ field nào thay đổi. Có thể dùng notification_epoch hoặc generation để tăng thế hệ khi có thay đổi ảnh hưởng ngữ nghĩa: hoàn thành, thu hồi, đổi người nhận hoặc đổi quyền công bố. Điều này tránh việc sửa một nhãn hiển thị làm mất cảnh báo cần thiết.
+It is not necessary to cancel every notification whenever any field changes. You can use notification_epoch or generation to advance generations on semantically significant changes: completion, revocation, recipient change, or disclosure-permission change. This prevents a display-label edit from suppressing necessary alerts.
 
-### 3.3. Hành động trong thông báo vẫn cần kiểm tra riêng
+### 3.3. Actions inside notifications still require independent checks
 
-Email không phải nguồn sự thật để phê duyệt hoặc thanh toán. Khi người dùng mở liên kết, API phải kiểm tra quyền, trạng thái, phiên bản và thời hạn hiện tại. Một tin đến muộn không được làm sống lại quyền đã bị thu hồi.
+An email is not the source of truth for approval or payment. When a user opens a link, the API must verify current permissions, state, version, and expiration. A late-arriving message must not resurrect revoked authority.
 
-Đọc tin, nhận callback hoặc bấm vào liên kết theo dõi không mặc nhiên nghĩa là đã phê duyệt. Nếu có hành động một lần qua token, cần cơ chế xác thực, ràng buộc và tiêu thụ nguyên tử phù hợp với hành động đó.
+Reading a message, receiving a callback, or clicking a tracking link does not implicitly mean approval. If there is a single-use token action, it requires authentication, binding, and atomic consumption appropriate to that action.
 
-## 4. Chính sách thời gian phải thuộc máy chủ
+## 4. Timing policy must belong to the server
 
-Không cho người gọi tự gán priority=CRITICAL, bypass_quiet_hours=true, send_by hoặc loại cảnh báo bằng request tùy ý. Quyền sửa lịch hiển thị không đồng nghĩa quyền trì hoãn cảnh báo bảo mật hoặc gửi thành công trước phê duyệt.
+Do not let callers arbitrarily set priority=CRITICAL, bypass_quiet_hours=true, send_by, or alert categories via requests. Permission to edit display schedules does not equal permission to defer security alerts or send success notices before approval.
 
-| Loại thông báo | Mốc kích hoạt | Quy tắc thời gian điển hình |
+| Notification type | Trigger milestone | Typical timing rules |
 | --- | --- | --- |
-| Kết quả giao dịch | Trạng thái kết quả đã được xác nhận | Sau commit, nội dung đúng trạng thái |
-| Nhắc phê duyệt | Yêu cầu hợp lệ còn chờ | Có not_before, hạn gửi và điều kiện hủy |
-| Cảnh báo bảo mật | Sự kiện bảo mật đã được hệ thống chấp nhận | Độ trễ tối đa ngắn, quy tắc ưu tiên riêng |
-| Mời hoặc xác minh | Lời mời/challenge còn hiệu lực | Không gửi liên kết hết hạn hoặc sai người |
-| Thông tin định kỳ | Kỳ dữ liệu đã chốt | Theo timezone, occurrence và chính sách gom tin |
-| Nội dung tùy chọn | Mục đích gửi và lựa chọn người nhận còn hợp lệ | Theo preference và hạn mức của loại nội dung |
+| Transaction outcome | Confirmed outcome state | Post-commit, wording matching state |
+| Approval reminder | Valid request still pending | Has not_before, send_by, and cancellation conditions |
+| Security alert | System-accepted security event | Short max latency, dedicated priority rules |
+| Invite or verification | Valid invite/challenge | Do not send expired links or to wrong recipient |
+| Recurring digest | Closed data period | Based on timezone, occurrence, and aggregation policy |
+| Optional content | Valid purpose and user opt-in | Based on preferences and content-type quotas |
 
-Đây là phân loại sản phẩm minh họa. Điều kiện áp dụng tùy chọn nhận tin, ngoại lệ khẩn cấp và chính sách dữ liệu cần được xác định cụ thể; không suy rằng mọi thông báo gắn nhãn “bảo mật” được miễn mọi kiểm soát.
+This is an illustrative product classification. Conditions for applying preferences, emergency exceptions, and data policies must be explicitly defined; do not assume every notification labeled "security" is exempt from all controls.
 
-### Xây dựng cửa sổ gửi
+### Constructing the send window
 
 ~~~text
 not_before = max(
-  mốc sự kiện được máy chủ chấp nhận + độ trễ theo policy,
-  mốc cấm công bố trước nếu có,
-  mốc được phép sau giờ yên lặng nếu policy yêu cầu
+  server-accepted event time + policy delay,
+  embargo time if any,
+  permitted time after quiet hours if required by policy
 )
 
 send_by = min(
-  mốc gốc + độ trì hoãn tối đa,
-  hạn xử lý nghiệp vụ - khoảng dẫn trước bắt buộc,
-  hạn của nội dung/hành động liên quan,
-  các hạn khác mà policy áp dụng
+  origin time + maximum deferral,
+  business deadline - required lead time,
+  expiration of related content/action,
+  other policy-applied bounds
 )
 
-Chỉ có cửa sổ hợp lệ khi not_before < send_by.
+A valid window exists only when not_before < send_by.
 ~~~
 
-Nếu quiet hours đẩy lịch qua send_by, không tự kéo dài deadline. Policy có thể bỏ lần nhắc, chọn kênh khác được phép hoặc tạo escalation riêng. Không để scheduler tự quyết định bỏ qua giờ yên lặng chỉ vì job đã quá hạn.
+If quiet hours push the schedule past send_by, do not automatically extend the deadline. Policy may skip that reminder, choose another permitted channel, or create a separate escalation. Never let a scheduler ignore quiet hours simply because a job became overdue.
 
-Ví dụ mốc gốc là 10:00, nhắc sớm nhất 10:10 và send_by là 10:12. Worker chạy lúc 10:11 có thể xét điều kiện gửi. Lúc 10:12 thì cửa sổ đã đóng theo quy tắc của bài. Nếu yêu cầu đã được duyệt lúc 10:07, cả hai trường hợp đều không còn đủ điều kiện nhắc.
+For example, origin time is 10:00, earliest reminder is 10:10, and send_by is 10:12. A worker running at 10:11 can evaluate send eligibility. At 10:12, the window is closed under this lesson's rule. If the request was already approved at 10:07, neither case remains eligible for a reminder.
 
-### Debounce không được thành công cụ trì hoãn vô hạn
+### Debounce must not become an infinite deferral tool
 
-Nếu mỗi lần sửa hồ sơ đều đặt lịch “sau 5 phút kể từ lần sửa cuối”, người lạm dụng có thể sửa liên tục để cảnh báo không bao giờ phát ra. Giữ một mốc đầu của đợt thay đổi và giới hạn trì hoãn:
+If every profile edit schedules "5 minutes after the last edit", an abuser can edit continuously so an alert never fires. Retain the start time of the change burst and cap total deferral:
 
 ~~~text
 candidate_at = min(
@@ -150,106 +150,106 @@ candidate_at = min(
 )
 ~~~
 
-Sau đó áp dụng cửa sổ gửi và policy ưu tiên. Không đặt lại first_pending_at khi chỉ retry hoặc chỉnh sửa tiếp trong cùng đợt. Nếu đã hết cửa sổ, phải có kết quả EXPIRED hoặc escalation được định nghĩa, không âm thầm tạo mốc gốc mới.
+Then apply the send window and priority policy. Do not reset first_pending_at merely on retries or further edits within the same burst. Once the window expires, produce a defined EXPIRED outcome or escalation rather than silently establishing a new origin timestamp.
 
-Cooldown chống gửi dồn và debounce gom thay đổi có mục đích khác nhau. Cooldown không nên làm cảnh báo quan trọng bị mất không dấu vết; cần policy gom, nhắc bổ sung hoặc chuyển kênh rõ ràng.
+Cooldown (anti-flooding) and debounce (coalescing changes) serve different purposes. Cooldown must not silently drop critical alerts without a trace; define clear aggregation, catch-up, or channel-routing policies.
 
-## 5. Ghi trạng thái nghiệp vụ và ý định thông báo nguyên tử
+## 5. Atomic persistence of business state and notification intent
 
-Một lỗi phổ biến:
+A common bug:
 
 ~~~text
-gửi email "yêu cầu đã được duyệt"
-sau đó UPDATE payout_request
-sau đó transaction rollback
+send email "request approved"
+then UPDATE payout_request
+then transaction rolls back
 ~~~
 
-Người dùng đã nhận một khẳng định không còn đúng. Đổi thứ tự thành commit rồi gọi email cũng có khoảng hở: tiến trình có thể chết sau commit nhưng trước khi gửi.
+The user has already received an assertion that is no longer true. Reordering to commit first and then call email also leaves a gap: the process can crash after commit but before sending.
 
-Transactional outbox xử lý việc ghi dữ liệu và ý định phát sự kiện trong cùng transaction; consumer vẫn phải xử lý khả năng nhận trùng. [AWS Prescriptive Guidance: Transactional outbox pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
+Transactional outbox handles writing domain data and event-emission intent in the same transaction; consumers must still handle duplicate delivery. [AWS Prescriptive Guidance: Transactional outbox pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
 
-Một luồng local minh họa:
+An illustrative local flow:
 
 ~~~text
 BEGIN
-  kiểm tra quyền trên yêu cầu chi
-  kiểm tra expected revision và bước phê duyệt
-  cập nhật trạng thái nghiệp vụ
-  tăng notification_epoch khi cần vô hiệu hóa lịch cũ
-  ghi domain event với event_id và aggregate_version
-  ghi notification intent hoặc outbox để tạo intent
-  ghi audit của command
+  check authorization on payout request
+  check expected revision and approval step
+  update business state
+  increment notification_epoch when invalidating prior schedules
+  write domain event with event_id and aggregate_version
+  write notification intent or outbox to create intent
+  write command audit record
 COMMIT
 
 Relay/consumer:
-  chỉ xử lý event đã commit
-  tạo intent idempotent nếu chưa tồn tại
-  scheduler đánh thức theo lịch
-  worker xét lại điều kiện trước khi cấp phép gửi
+  process only committed events
+  idempotently create intent if absent
+  scheduler wakes per schedule
+  worker re-evaluates conditions before issuing send permit
 ~~~
 
-Callback after-commit trong bộ nhớ không tự tạo bảo đảm bền vững nếu tiến trình chết. Cần outbox hoặc cơ chế có bảo đảm tương đương được thiết kế rõ.
+In-memory after-commit callbacks do not provide durability if the process crashes. Use an outbox or a mechanism with explicitly designed equivalent guarantees.
 
-Nếu sự kiện đến từ dịch vụ ngoài, chỉ tạo thông báo kết quả sau khi hệ thống đã xác minh và áp dụng sự kiện hợp lệ. Không nhận một payload “paid=true” của client rồi gửi thông báo thành công trực tiếp.
+If events arrive from external services, create outcome notifications only after the system verifies and applies the valid event. Do not accept a client payload "paid=true" and directly send a success notification.
 
-### Chọn ngữ nghĩa snapshot hoặc trạng thái hiện tại
+### Choosing snapshot vs. current-state semantics
 
-Với biên nhận lịch sử, nội dung có thể mô tả chính xác sự kiện đã xảy ra tại revision cụ thể. Với lời nhắc “vẫn cần bạn duyệt”, phải kiểm tra điều kiện hiện tại.
+For historical receipts, content can accurately describe the event that occurred at a specific revision. For reminders saying "still needs your approval", current conditions must be verified.
 
-Do đó, không có quy tắc chung rằng mọi notification phải có revision bằng toàn bộ bản ghi hiện tại. Cần phân biệt:
+Therefore, there is no universal rule that every notification's revision must equal the entire current record. Distinguish:
 
-- Sự kiện lịch sử vẫn được phép thông báo, với thời điểm và nội dung rõ.
-- Lời khẳng định trạng thái hiện tại cần được kiểm tra lại.
-- Lệnh mời thực hiện hành động cần cả điều kiện hiện tại lẫn hạn hiệu lực.
+- Historical events still permitted to notify, with clear timing and wording.
+- Current-state assertions that require re-verification.
+- Invitations to act that require both current conditions and active validity.
 
-Nếu “yêu cầu bị hủy” đến trước một job “yêu cầu chờ duyệt”, dùng state/epoch để loại job chờ duyệt cũ. Không dựa vào timestamp client hay giả định queue luôn giữ thứ tự toàn hệ thống.
+If "request cancelled" arrives ahead of a "request awaiting approval" job, use state/epoch to discard the stale job. Do not rely on client timestamps or assume queues preserve global system ordering.
 
-## 6. Mô hình intent và vòng đời gửi
+## 6. Intent model and delivery lifecycle
 
-Một notification intent nên giữ đủ thông tin để không phải suy lại danh tính và lịch theo dữ liệu tùy ý trong job:
+A notification intent should carry enough data so jobs do not infer identity and schedules from arbitrary payload fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| notification_id, logical_key | Danh tính lần thông báo cần thực hiện |
-| tenant_id, aggregate_id, event_id | Ràng buộc tenant, đối tượng và sự kiện |
-| notification_type, policy_version | Mục đích và quy tắc thời gian |
-| notification_epoch | Thế hệ làm mất hiệu lực intent cũ |
-| recipient_binding_id, binding_version | Người nhận và kênh đã được ràng buộc |
-| occurrence_id | Danh tính một lần nhắc trong lịch |
-| not_before, send_by, next_attempt_at | Cửa sổ và lịch thử lại |
-| state, attempt_count | Tiến trình xử lý |
-| lease_token, lease_until | Quyền tạm giữ job của worker |
-| provider_operation_id | Liên kết với thao tác ở nhà cung cấp |
+| notification_id, logical_key | Identity of the notification occurrence to execute |
+| tenant_id, aggregate_id, event_id | Binding to tenant, object, and event |
+| notification_type, policy_version | Purpose and timing rules |
+| notification_epoch | Generation that invalidates prior intents |
+| recipient_binding_id, binding_version | Bound recipient and channel |
+| occurrence_id | Identity of one scheduled reminder occurrence |
+| not_before, send_by, next_attempt_at | Window and retry schedule |
+| state, attempt_count | Processing progress |
+| lease_token, lease_until | Worker's temporary job lock |
+| provider_operation_id | Link to the provider-side operation |
 
-Không dùng địa chỉ email hoặc số điện thoại từ payload job làm nguồn quyết định cuối cùng. Lưu tham chiếu người nhận đã được kiểm soát và chính sách thay đổi kênh.
+Do not use an email address or phone number from a job payload as the final source of truth. Store controlled recipient references and channel-change policies.
 
-Một state machine minh họa:
+An illustrative state machine:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> PLANNED
-    PLANNED --> LEASED: Worker giữ job đến hạn
-    LEASED --> PLANNED: Chưa đủ điều kiện thời gian, thử sau
-    LEASED --> CANCELLED: Điều kiện hoặc người nhận không còn hợp lệ
-    LEASED --> EXPIRED: Hết cửa sổ gửi
-    LEASED --> SEND_PERMITTED: Kiểm tra cuối và cấp phép
-    SEND_PERMITTED --> PROVIDER_ACCEPTED: Nhà cung cấp xác nhận nhận
-    SEND_PERMITTED --> UNKNOWN: Timeout hoặc mất kết quả
-    UNKNOWN --> RECONCILING: Tra cứu theo operation ID
-    RECONCILING --> PROVIDER_ACCEPTED: Xác nhận đã tiếp nhận
-    RECONCILING --> PLANNED: Xác nhận chưa gửi và còn cửa sổ
-    RECONCILING --> EXPIRED: Xác nhận chưa gửi và đã hết hạn
+    PLANNED --> LEASED: Worker holds due job
+    LEASED --> PLANNED: Timing conditions not met, try later
+    LEASED --> CANCELLED: Condition or recipient no longer valid
+    LEASED --> EXPIRED: Send window closed
+    LEASED --> SEND_PERMITTED: Final check and permit issued
+    SEND_PERMITTED --> PROVIDER_ACCEPTED: Provider confirmed receipt
+    SEND_PERMITTED --> UNKNOWN: Timeout or lost result
+    UNKNOWN --> RECONCILING: Query by operation ID
+    RECONCILING --> PROVIDER_ACCEPTED: Confirmed accepted
+    RECONCILING --> PLANNED: Confirmed not sent and window open
+    RECONCILING --> EXPIRED: Confirmed not sent and expired
 ~~~
 
-Sơ đồ tập trung vào việc nộp yêu cầu gửi. Trạng thái delivery sau PROVIDER_ACCEPTED có thể được theo dõi riêng, không coi tiếp nhận đồng nghĩa người nhận đã đọc.
+This diagram focuses on submitting the send request. Delivery tracking after PROVIDER_ACCEPTED can be modeled separately; do not equate acceptance with the recipient having read it.
 
-LEASED chỉ có nghĩa worker đang giữ job, không phải được phép tiết lộ dữ liệu. Hết lease có thể cho phép worker khác tiếp quản, nhưng cần fencing token và conditional update để worker cũ không cập nhật đè trạng thái mới. Token ở database không tự ngăn một lời gọi mạng đã bắt đầu; phần gửi ngoài hệ thống cần giao thức riêng.
+LEASED only means a worker holds the job, not that data disclosure is permitted. Lease expiration can allow another worker to take over, but requires fencing tokens and conditional updates so an old worker cannot overwrite newer state. Database tokens do not stop an already-initiated network call; external sending requires its own protocol.
 
-## 7. Kiểm tra cuối trước khi cấp phép gửi
+## 7. Final check before issuing a send permit
 
-Một scheduler chỉ nên chọn các intent có khả năng đến hạn. Quyết định được gửi phải nằm trong một bước có kiểm soát trạng thái, quyền, lịch và cạnh tranh.
+A scheduler should only pick intents likely to be due. The decision to send must occur within a step controlling state, permissions, timing, and concurrency.
 
-Đoạn Java dưới là mã giả tầng ứng dụng; các lớp và repository diễn tả hợp đồng cần triển khai, không phải chương trình hoàn chỉnh để biên dịch:
+The Java snippet below is application-layer pseudocode; classes and repositories express contracts to implement, not a complete compilable program:
 
 ~~~java
 PrepareResult prepareSubmission(NotificationId id, LeaseToken leaseToken) {
@@ -269,11 +269,11 @@ PrepareResult prepareSubmission(NotificationId id, LeaseToken leaseToken) {
             intent.recipientBindingId());
 
         NotificationPolicy policy = policies.forType(intent.type());
-        // Các đường đổi trạng thái/quyền dùng cùng giao thức khóa/version.
+        // State/permission mutation paths use the same locking/version protocol.
         Eligibility eligibility = policy.evaluateCurrent(
             intent, subject, recipient);
 
-        // Lấy thời gian sau các bước có thể phải chờ khóa.
+        // Read time after steps that may wait on locks.
         Instant now = trustedClock.instant();
         intent.requireActiveLease(leaseToken, now);
 
@@ -315,250 +315,250 @@ PrepareResult prepareSubmission(NotificationId id, LeaseToken leaseToken) {
 }
 ~~~
 
-Trong ví dụ, entity được theo dõi và lưu bởi unit of work. Cập nhật intent, quota, permit và audit phải commit cùng nhau. Nếu ORM không tự quản lý thay đổi, phải gọi các thao tác save tương ứng; không coi mã giả là chi tiết triển khai đầy đủ.
+In this example, entities are tracked and persisted by the unit of work. Updates to intent, quota, permit, and audit must commit together. If the ORM does not manage dirty tracking automatically, invoke explicit save calls; do not treat pseudocode as complete implementation detail.
 
-Eligibility kiểm tra tenant, điều kiện kích hoạt, notification epoch và chính sách người nhận. currentWindow không được kéo dài giới hạn trì hoãn gốc chỉ vì preference vừa thay đổi. Nếu quyền hoặc policy nằm ở dịch vụ ngoài, một lần đọc từ xa không tạo tính nguyên tử; cần version, lease hoặc giao thức thu hồi rõ ràng.
+Eligibility checks tenant, trigger conditions, notification epoch, and recipient policy. currentWindow must not extend the original maximum deferral limit merely because preferences just changed. If permissions or policies live in an external service, a remote read does not create atomicity; explicit versions, leases, or revocation protocols are required.
 
-SubmissionPacket là nội dung và đích nhận đã ràng buộc với permit, được lưu có bảo vệ. Không để worker giữ một operation ID nhưng tự thay body, recipient hoặc template trước khi gọi nhà cung cấp. Tuy nhiên, packet đã chuẩn bị cũng không tự có quyền gửi vô thời hạn.
+SubmissionPacket is the content and destination bound to the permit, stored securely. Do not let a worker hold an operation ID while freely swapping body, recipient, or template before calling the provider. However, a prepared packet also does not grant indefinite permission to send.
 
-Hệ thống gửi đọc packet sau commit, áp dụng giao thức permit và gọi nhà cung cấp ngoài transaction. Không giữ khóa dữ liệu nghiệp vụ qua lời gọi email/SMS/push.
+The sender reads the packet after commit, applies the permit protocol, and calls the provider outside the transaction. Do not hold business data locks across email/SMS/push network calls.
 
-### Hủy và cấp phép gửi phải có điểm tuần tự hóa
+### Cancellation and send-permit issuance need a serialization point
 
-Nếu worker đọc “đang chờ duyệt”, sau đó yêu cầu được duyệt, rồi worker mới gửi, việc kiểm tra đơn thuần vẫn có race.
+If a worker reads "awaiting approval", then the request is approved, and then the worker sends, a naive check still races.
 
-Thiết kế có thể tuần tự hóa command hủy và bước cấp permit theo cùng đối tượng bằng khóa hoặc coordinator. Khi hoàn thành nghiệp vụ trước điểm cấp permit, intent cũ bị hủy hoặc epoch không khớp. Khi permit đã được cấp trước, attempt đó có thể đang tiến hành.
+The design can serialize cancellation commands and permit issuance on the same object via locks or a coordinator. When business completion occurs before permit issuance, prior intents are cancelled or fail epoch checks. When a permit was already issued earlier, that attempt may already be in flight.
 
-Do vậy, cam kết local của ví dụ là:
+Thus, the local guarantee of this example is:
 
 ~~~text
-Không cấp send permit mới sau khi hủy có hiệu lực.
-Attempt đã có permit trước đó được ghi nhận và xử lý theo policy.
+No new send permit is issued after cancellation takes effect.
+Attempts that already obtained a prior permit are recorded and handled per policy.
 ~~~
 
-Không thể thu hồi byte đã gửi hoặc bảo đảm xóa một tin mà nhà cung cấp đã nhận chỉ bằng cập nhật database. Nếu sản phẩm hứa “khi API hủy trả về thì không còn attempt đang gửi”, cần cơ chế drain hoặc gateway gửi có phối hợp và xử lý worker treo. Khả năng hủy ở nhà cung cấp cũng phải được xác nhận, không giả định.
+You cannot recall transmitted bytes or guarantee deletion of a provider-accepted message via database updates alone. If the product promises "once the cancel API returns, no attempt is still sending", a coordinated drain or sending gateway and stalled-worker handling are required. Provider-side cancellation capabilities must also be verified, not assumed.
 
-Tương tự, kiểm tra send_by lúc cấp permit chỉ bảo đảm điểm cấp permit. Nếu yêu cầu không được bắt đầu lời gọi mạng sau send_by, cổng gửi phải kiểm tra tại điểm thực thi và không sử dụng permit hết hạn. Tiến trình có thể bị dừng giữa hai bước; cần nêu rõ mức bảo đảm thay vì tuyên bố chỉ một câu if đã kiểm soát thời gian giao tin toàn hệ thống.
+Similarly, checking send_by at permit issuance only guarantees the issuance point. If requests must not initiate network calls after send_by, the sending gateway must check at execution time and reject expired permits. Processes can pause between steps; state the actual guarantee instead of claiming a single `if` statement controls end-to-end delivery timing.
 
-### Lease và fencing có giới hạn
+### Leases and fencing have limits
 
-Lease hết không có nghĩa lời gọi bên ngoài chưa chạy. Worker mới không được tạo operation mới chỉ vì không thấy trạng thái thành công local. Fencing token bảo vệ cập nhật dữ liệu local; chống lặp bên ngoài cần idempotency hoặc đối soát với nhà cung cấp.
+Lease expiration does not mean an external call has not run. A new worker must not create a new operation merely because it sees no local success status. Fencing tokens protect local database updates; external deduplication requires idempotency or provider reconciliation.
 
-Nếu deadline đã qua trong lúc vẫn chưa biết kết quả, giữ dấu vết UNKNOWN/RECONCILING. Có thể đóng quyền thử mới nhưng không được kết luận “chưa gửi” khi chưa có bằng chứng.
+If the deadline passes while the outcome remains unknown, preserve the UNKNOWN/RECONCILING trace. You may close further retry eligibility, but never conclude "not sent" without evidence.
 
-## 8. Người nhận và nội dung có thể thay đổi trong thời gian chờ
+## 8. Recipients and content can change while waiting
 
-Địa chỉ đã hợp lệ lúc tạo intent có thể không còn phù hợp lúc gửi: người duyệt rời tổ chức, số điện thoại được đổi hoặc chủ sở hữu đối tượng thay đổi.
+An address valid at intent creation may no longer be appropriate at send time: the approver left the organization, a phone number changed, or object ownership transferred.
 
-Với nhắc phê duyệt, policy có thể yêu cầu người nhận vẫn được xem và duyệt chính yêu cầu đó. Không gửi danh sách tài khoản ngân hàng hoặc số tiền cho người vừa bị gỡ quyền chỉ vì job cũ đã chứa dữ liệu.
+For approval reminders, policy may require the recipient to still have view and approval rights on that exact request. Do not send bank account lists or amounts to someone just stripped of permissions merely because an old job already held the data.
 
-Không tự chuyển mọi intent cũ sang email mới nhất. Người lạm dụng có thể đổi địa chỉ để chuyển hướng thông báo nhạy cảm đã được tạo trước đó. Thay kênh có thể cần xác minh, tăng binding version, hủy intent cũ và tạo intent mới qua command được kiểm tra quyền.
+Do not automatically redirect all pending intents to the newest email. An abuser could change the address to divert previously generated sensitive notifications. Changing channels may require verification, incrementing the binding version, cancelling old intents, and creating new intents via authorization-checked commands.
 
-Một ngoại lệ có chủ đích là cảnh báo thay đổi thông tin bảo mật qua kênh cũ đã xác minh. Khi đó, policy phải ràng buộc kênh trước thay đổi, giới hạn thời gian và nội dung; không dùng quy tắc “luôn gửi đến kênh hiện tại” khiến cảnh báo bị chuyển sang kênh do kẻ tấn công vừa thêm.
+An intentional exception is security alerts about security-info changes sent over a previously verified channel. In that case, policy must pin the pre-change channel, bound timing and content; do not use an "always send to current channel" rule that routes the alert to a channel an attacker just added.
 
-### Render sớm hay render muộn?
+### Render early or render late?
 
-| Cách render | Ưu điểm | Rủi ro cần kiểm soát |
+| Rendering strategy | Advantages | Risks to control |
 | --- | --- | --- |
-| Chụp nội dung lúc tạo intent | Giữ nội dung lịch sử nhất quán | Dữ liệu nhạy cảm nằm lâu trong queue; lời nhắc có thể lỗi thời |
-| Render sát lúc gửi | Dùng dữ liệu và quyền hiện tại | Có thể biến một sự kiện cũ thành khẳng định sai về hiện tại |
-| Kết hợp | Giữ ID/snapshot tối thiểu, render theo loại | Cần hợp đồng rõ cho trường lịch sử và trường hiện tại |
+| Snapshot content at intent creation | Keeps historical content consistent | Sensitive data sits longer in queues; reminders can become stale |
+| Render close to send time | Uses current data and permissions | Can turn an old event into a false assertion about the present |
+| Hybrid | Store IDs/minimal snapshot, render by type | Requires clear contracts for historical vs. current fields |
 
-Với biên nhận, giữ dữ kiện của giao dịch đã xảy ra, không thay số tiền bằng giá trị hiện tại của hồ sơ. Với nhắc việc, kiểm tra nhiệm vụ vẫn tồn tại và còn cần hành động. Trong cả hai trường hợp, chỉ công bố các trường mà người nhận được phép biết theo policy tương ứng.
+For receipts, preserve facts of the transaction that occurred without replacing amounts with current record values. For reminders, verify the task still exists and still needs action. In both cases, disclose only fields the recipient is allowed to know under the applicable policy.
 
-Nội dung tối thiểu cùng liên kết đến trang cần xác thực thường giảm tác hại nếu tin đến muộn. Trang đích vẫn kiểm tra quyền và trạng thái; không cho phép thông tin trong subject hoặc push preview vượt chính sách chỉ vì body được bảo vệ tốt hơn.
+Minimal content with a link to an authenticated page usually reduces impact if a message arrives late. The landing page still checks permissions and state; never allow subjects or push previews to exceed policy merely because the body is better protected.
 
-## 9. Múi giờ, giờ yên lặng và lịch lặp
+## 9. Time zones, quiet hours, and recurring schedules
 
-“Sau 24 giờ” và “9 giờ sáng ngày mai theo múi giờ người nhận” là hai quy tắc khác nhau. Một quy tắc dựa trên thời lượng; quy tắc còn lại dựa trên lịch địa phương.
+"After 24 hours" and "9:00 AM tomorrow in the recipient's time zone" are two different rules. One is duration-based; the other is local-calendar-based.
 
-Lưu thời điểm thực thi dưới dạng Instant/UTC, đồng thời giữ ZoneId và ý định lịch khi cần. Chỉ lưu offset như +07:00 không đủ để diễn tả một lịch lặp ở nơi có quy tắc đổi giờ.
+Store execution times as Instant/UTC while retaining ZoneId and schedule intent when needed. Storing only a fixed offset like +07:00 cannot express recurring schedules where daylight-saving rules apply.
 
-Java ZonedDateTime phân biệt thời điểm địa phương bình thường, gap không có offset hợp lệ và overlap có hai offset hợp lệ. Các phép chuyển đổi có hành vi mặc định; sản phẩm cần chọn chính sách phù hợp thay vì vô tình dựa vào mặc định thư viện. [Java SE 21: ZonedDateTime](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/ZonedDateTime.html).
+Java ZonedDateTime distinguishes normal local times, gaps with no valid offset, and overlaps with two valid offsets. Conversions have default behaviors; products must explicitly select policies rather than accidentally relying on library defaults. [Java SE 21: ZonedDateTime](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/ZonedDateTime.html).
 
-Với một lịch “02:30 địa phương”, cần trả lời:
+For a "02:30 local" schedule, answer:
 
-- Nếu ngày đó không có 02:30, bỏ lần gửi hay dời đến mốc hợp lệ nào?
-- Nếu có hai lần 02:30, chọn offset nào và tạo bao nhiêu occurrence?
-- Nếu người dùng đổi timezone, lịch đã tạo có được tính lại không?
-- Nếu dữ liệu timezone thay đổi, những lịch tương lai nào được tái tính?
-- Việc dời giờ có vượt send_by hoặc hạn xử lý nghiệp vụ không?
+- If that day has no 02:30, skip the occurrence or shift to which valid time?
+- If 02:30 occurs twice, which offset is chosen and how many occurrences are created?
+- If the user changes time zone, are already-created schedules recalculated?
+- If time-zone data updates, which future schedules are recomputed?
+- Does shifting the time exceed send_by or the business deadline?
 
-Một occurrence_id phải đại diện cho một lần nghiệp vụ trong lịch, không phải phút mà worker tình cờ chạy. Khi tính lại lịch, giữ hoặc chuyển thế hệ occurrence một cách có kiểm soát để không gửi cả bản cũ lẫn bản mới.
+An occurrence_id must represent a scheduled business occurrence, not the minute a worker happened to run. When recalculating schedules, preserve or transition occurrence generations cleanly so both old and new versions are not sent.
 
-### Không cho preference trở thành quyền trì hoãn cảnh báo
+### Do not let preferences become alert-delaying authority
 
-Người dùng có thể được chọn giờ nhận nội dung tùy chọn, nhưng không mặc nhiên được dời cảnh báo bảo mật ra ngoài độ trễ tối đa. Thay timezone liên tục không được đặt lại mốc sự kiện hoặc first_pending_at.
+Users may choose hours for optional content, but must not implicitly push security alerts past maximum latency. Repeatedly changing time zones must not reset the event origin or first_pending_at.
 
-Giờ yên lặng cần được xét theo phiên bản preference và policy. Nếu cho thay đổi lịch, command phải kiểm tra expected revision và audit. Không nhận chuỗi timezone không hợp lệ rồi rơi về timezone mặc định của máy chủ.
+Quiet hours should be evaluated against preference and policy versions. If schedule edits are allowed, the command must verify expected revisions and audit changes. Do not accept an invalid time-zone string and fall back silently to the server's default time zone.
 
-Việc bỏ qua giờ yên lặng cho loại cảnh báo quan trọng phải do policy máy chủ phân loại, có quyền cấu hình riêng. Không cho nội dung tùy chọn tự gắn nhãn ưu tiên cao để vượt hạn mức.
+Bypassing quiet hours for critical alerts must be classified by server policy with dedicated configuration permissions. Do not let optional content self-label as high priority to bypass quotas.
 
-Theo dõi sai lệch đồng hồ giữa worker và nguồn thời gian tin cậy. Dùng đồng hồ đơn điệu để đo timeout trong tiến trình, nhưng không lưu giá trị đơn điệu làm lịch dùng chung giữa máy hoặc sau restart. Đồng hồ bị lùi không được âm thầm mở lại cửa sổ đã hết hạn.
+Monitor clock skew between workers and trusted time sources. Use monotonic clocks to measure in-process timeouts, but do not persist monotonic values as shared schedules across machines or restarts. Backward clock jumps must not silently reopen expired windows.
 
-## 10. Retry, idempotency và phục hồi sau gián đoạn
+## 10. Retries, idempotency, and outage recovery
 
-Một logical key minh họa:
+An illustrative logical key:
 
 ~~~text
 tenant_id
 + aggregate_id
 + notification_type
-+ event_id hoặc occurrence_id
++ event_id or occurrence_id
 + recipient_binding_id
 + channel
 + notification_generation
 ~~~
 
-Khóa cụ thể tùy loại tin, nhưng phải mô tả “một lần cần gửi” ổn định. Không đưa attempt_count hoặc thời điểm worker hiện tại vào khóa để mỗi retry trở thành một thông báo mới.
+The exact key depends on message type, but must stably describe "one intended send". Do not include attempt_count or current worker time in the key so every retry becomes a new notification.
 
-Consumer tạo intent bằng unique constraint trên logical key hoặc cơ chế tương đương. Cùng event nhận hai lần phải trỏ đến một intent, không tạo hai email. Resend có chủ đích là command riêng, có quyền, quota và lý do; không giả mạo nó thành retry hạ tầng.
+Consumers create intents via unique constraints on the logical key or equivalent mechanisms. Receiving the same event twice must resolve to one intent, not create two emails. Intentional resends are separate commands with authorization, quotas, and reasons; never disguise them as infrastructure retries.
 
-### Không gia hạn cửa sổ bằng retry
+### Do not extend the window via retries
 
 ~~~text
 next_attempt_at = now + backoff
 
-Nếu next_attempt_at >= send_by:
-  không lên lịch attempt mới trong cửa sổ đã đóng
-  ghi kết quả hoặc escalation theo policy
+If next_attempt_at >= send_by:
+  do not schedule a new attempt in the closed window
+  record result or escalate per policy
 ~~~
 
-Retry vẫn kiểm tra điều kiện nghiệp vụ, quyền người nhận và epoch. Không được có đường “retry chỉ gọi provider” bỏ qua kiểm tra cuối.
+Retries still check business conditions, recipient permissions, and epoch. There must be no "retry only calls provider" path that skips final checks.
 
-Khi nhà cung cấp hỗ trợ idempotency, giữ operation key ổn định cho cùng thao tác nộp tin và payload fingerprint tương ứng. Hiểu rõ thời hạn giữ key và ý nghĩa kết quả của nhà cung cấp. Không đổi key khi timeout nếu thao tác cũ có thể đã được nhận.
+When the provider supports idempotency, keep the operation key stable for the same submission operation and corresponding payload fingerprint. Understand the provider's key retention window and result semantics. Do not rotate keys on timeout if the prior operation might have been accepted.
 
-Nếu không có idempotency hoặc tra cứu đáng tin, không thể chỉ bằng outbox và một cột sent tạo ra bảo đảm giao đúng một lần xuyên hai hệ thống. Cần chính sách cho UNKNOWN: đối soát, xem xét thủ công hoặc chấp nhận nguy cơ trùng có giới hạn tùy loại tin.
+Without strong idempotency or lookup, an outbox and a `sent` column alone cannot guarantee exactly-once delivery across two systems. Define a policy for UNKNOWN: reconcile, manual review, or accept bounded duplicate risk depending on message criticality.
 
-Bản ghi intent và dấu vết dedup cần được giữ đủ lâu theo replay horizon của hệ thống. Xóa dấu vết xong chạy lại event cũ có thể tạo lại thông báo. Việc lưu không cần đồng nghĩa giữ payload nhạy cảm lâu như metadata chống trùng.
+Intent records and deduplication markers must be retained at least for the system's replay horizon. Purging markers and then replaying old events can resend notifications. Retaining dedup metadata need not mean retaining sensitive payloads for the same duration.
 
-### Sau khi scheduler ngừng nhiều giờ
+### After a multi-hour scheduler outage
 
-Không phát tất cả lần nhắc đã lỡ như một cơn bão thông báo. Theo loại nội dung, có thể bỏ các occurrence hết hạn, gom thành một bản tóm tắt được phép hoặc chỉ tạo lần tiếp theo còn có ích.
+Do not fire all missed reminders as a notification storm. Depending on content type, drop expired occurrences, coalesce into an authorized summary, or schedule only the next still-useful occurrence.
 
-Tin cảnh báo quan trọng bị lỡ cần kết quả và escalation riêng, không âm thầm bỏ đi. Nội dung “vừa xảy ra” phải phản ánh thời điểm thật nếu được gửi muộn, tránh khiến người dùng hiểu sai sự kiện mới phát sinh.
+Missed critical alerts need explicit outcomes and escalation, not silent drops. "Just happened" wording must reflect the actual time if sent late, avoiding misleading users into thinking an event just occurred.
 
-Chạy lại dead-letter queue cũng là một đường thực thi cần quyền và audit. Nó phải giữ hạn và thế hệ gốc, không lấy now làm mốc mới để làm job cũ hợp lệ trở lại.
+Replaying dead-letter queues is also an execution path requiring authorization and audit. It must preserve original deadlines and generations rather than using `now` as a fresh origin to make stale jobs valid again.
 
-Hạn mức nên xét theo tenant, đối tượng, người nhận và kênh. Cooldown theo IP đơn lẻ không ngăn một tài khoản lạm dụng notification cho nhiều địa chỉ, và cũng có thể chặn nhầm nhiều người dùng chung mạng.
+Quotas should account for tenant, object, recipient, and channel. IP-only cooldowns neither stop one account from abusing notifications across many addresses nor avoid falsely blocking users sharing a network.
 
-## 11. Liên kết hành động và khác biệt thời gian phản hồi
+## 11. Action links and response-timing side channels
 
-### Liên kết còn hạn khi được gửi chưa đủ
+### Being valid at send time is not enough for links
 
-Một lời mời hoặc link xác minh có thể còn hạn lúc enqueue nhưng hết hạn trước khi gửi. Policy cần giữ khoảng thời gian tối thiểu còn lại đủ hữu ích; nếu không đủ, hủy hoặc tạo lời mời mới qua quy trình có quyền, không tự sửa expiry của token cũ.
+An invitation or verification link may be valid when enqueued but expire before sending. Policy should enforce a minimum remaining useful lifetime; if insufficient, cancel or issue a new invite through an authorized workflow rather than mutating the old token's expiry.
 
-Token mới cũng không nên được sinh vô hạn trong mỗi retry. Nếu cần phát hành lại, ràng buộc với thế hệ yêu cầu mới, vô hiệu hóa token cũ khi phù hợp và ghi audit. Queue bảo vệ dữ liệu bí mật; tránh đưa token vào log, metric label hoặc lỗi của nhà cung cấp.
+New tokens should also not be generated endlessly on every retry. If re-issuance is needed, bind it to a new request generation, invalidate prior tokens where appropriate, and audit it. Queues must protect secrets; avoid putting tokens into logs, metric labels, or provider error messages.
 
-Tại lúc dùng token, máy chủ kiểm tra hạn bằng thời gian tin cậy, ràng buộc người/đối tượng/hành động và tiêu thụ một lần nguyên tử với hiệu ứng nghiệp vụ. Không tin thời điểm bấm do trình duyệt gửi.
+When the token is redeemed, the server checks expiry against trusted time, subject/object/action bindings, and consumes it once atomically with the business effect. Never trust click timestamps sent by the browser.
 
-Một email nhắc phê duyệt đến sau khi đơn đã hoàn tất phải mở trang trạng thái hiện tại. Nó không được gọi lại lệnh phê duyệt chỉ vì template chứa một URL cũ.
+An approval-reminder email arriving after the order is completed must open the current status page. It must not re-invoke the approval command merely because the template contains an old URL.
 
-### Thời gian phản hồi API có thể tiết lộ thông tin
+### API response timing can leak information
 
-Ở luồng khôi phục tài khoản, việc tài khoản tồn tại thì gọi dịch vụ gửi tin rồi mới trả lời, còn không tồn tại thì trả ngay, có thể tạo kênh dò tài khoản.
+In account recovery flows, calling the messaging service before responding when an account exists while returning immediately when it does not can create an account-enumeration oracle.
 
-OWASP khuyến nghị phản hồi nhất quán về nội dung và thời gian cho yêu cầu khôi phục, cùng token dùng một lần có thời hạn. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP recommends consistent content and timing responses for recovery requests, along with time-limited single-use tokens. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Có thể tách xử lý bất đồng bộ và tránh nhánh thoát sớm quan sát được, đồng thời kiểm thử phân bố thời gian. Thêm jitter tùy ý không sửa triệt để một chênh lệch lớn có thể đo lặp lại. Không dùng sleep dài cho mỗi request để che khác biệt rồi tạo lỗ hổng cạn tài nguyên.
+Decouple work asynchronously and avoid observable early-exit branches, and test timing distributions. Adding arbitrary jitter does not fundamentally fix a large, repeatable timing difference. Never add long sleeps per request to mask differences and create a resource-exhaustion vulnerability.
 
-Job status hoặc API tra cứu notification cũng không được tiết lộ “địa chỉ này có tài khoản” cho caller chưa có quyền. Đổi toàn bộ công việc sang queue nhưng để endpoint polling trả hai trạng thái khác biệt vẫn có thể giữ nguyên kênh rò rỉ.
+Job-status or notification-lookup APIs also must not disclose "this address has an account" to unauthorized callers. Moving work to a queue while letting a polling endpoint return two distinct states still preserves the leak.
 
-Giới hạn tần suất theo ngữ cảnh phù hợp để chống spam và notification bombing. Quyền yêu cầu khôi phục không đồng nghĩa quyền đọc số điện thoại, email đầy đủ hoặc nội dung job nội bộ.
+Apply context-appropriate rate limits to prevent spam and notification bombing. Permission to request recovery does not equate to permission to read full phone numbers, emails, or internal job contents.
 
-## 12. Audit thời gian và quan sát vận hành
+## 12. Timing audit and operational observability
 
-Audit nên giải thích vì sao một tin được gửi, hoãn, hủy hoặc hết hạn, không chỉ ghi “sent=true”.
+Audits should explain why a message was sent, deferred, cancelled, or expired—not merely log `sent=true`.
 
-| Nhóm | Dữ liệu hữu ích |
+| Group | Useful data |
 | --- | --- |
-| Nguồn nghiệp vụ | Tenant, object ID, event ID, phiên bản/epoch |
-| Mục đích | Notification type, logical key, occurrence ID |
-| Người nhận | Binding ID/version và phạm vi quyền đã xét |
-| Thời gian | not_before, send_by, next_attempt_at, permitted_at |
-| Policy | Policy version, timezone/preference version, lý do ngoại lệ |
-| Thực thi | Lease/attempt ID, provider operation ID, trạng thái xác nhận |
-| Quyết định | DEFERRED, CANCELLED, EXPIRED, PERMITTED, UNKNOWN và reason code |
-| Liên kết | Request ID, command ID, audit ID, trace ID |
+| Business source | Tenant, object ID, event ID, version/epoch |
+| Purpose | Notification type, logical key, occurrence ID |
+| Recipient | Binding ID/version and evaluated permission scope |
+| Timing | not_before, send_by, next_attempt_at, permitted_at |
+| Policy | Policy version, timezone/preference version, exception reason |
+| Execution | Lease/attempt ID, provider operation ID, confirmation status |
+| Decision | DEFERRED, CANCELLED, EXPIRED, PERMITTED, UNKNOWN and reason code |
+| Correlation | Request ID, command ID, audit ID, trace ID |
 
-Không ghi token, toàn bộ nội dung tài chính hoặc địa chỉ liên hệ đầy đủ vào mọi record. Tách metadata audit khỏi packet chứa nội dung nhạy cảm, phân quyền xem/export theo tenant và vai trò.
+Do not log tokens, full financial contents, or full contact addresses in every record. Separate audit metadata from packets holding sensitive content, and enforce tenant- and role-based access controls on viewing/exporting.
 
-Các metric đáng theo dõi:
+Metrics worth tracking:
 
-- Độ trễ từ sự kiện đã được lưu đến lúc cấp permit.
-- Tỷ lệ xử lý trước not_before hoặc sau send_by theo loại thông báo.
-- Số job bị hủy vì hoàn tất nghiệp vụ, đổi quyền hoặc đổi người nhận.
-- Số lần retry, duplicate, UNKNOWN và thời gian ở RECONCILING.
-- Độ trễ outbox, scheduler, provider và callback riêng biệt.
-- Số cảnh báo vượt độ trễ tối đa hoặc bị hoãn bởi preference.
-- Tốc độ tạo notification và các trường hợp chạm quota.
+- Latency from persisted event to permit issuance.
+- Rate of processing before not_before or after send_by by notification type.
+- Jobs cancelled due to business completion, permission change, or recipient change.
+- Counts of retries, duplicates, UNKNOWN outcomes, and time spent in RECONCILING.
+- Distinct latencies for outbox, scheduler, provider, and callbacks.
+- Alerts exceeding max latency or deferred by preferences.
+- Notification creation rates and quota-hit events.
 
-Không trộn provider accepted với delivered hoặc read trong dashboard. Một hệ thống có tỷ lệ tiếp nhận cao vẫn có thể gửi quá muộn, gửi sai ngữ cảnh hoặc để cảnh báo quan trọng nằm trong queue.
+Do not conflate provider-accepted with delivered or read on dashboards. A system with high acceptance rates can still send too late, out of context, or leave critical alerts sitting in queues.
 
-Thay đổi policy thời gian cũng là thay đổi nghiệp vụ cần kiểm soát: ai đổi, loại tin nào bị ảnh hưởng, áp dụng từ lúc nào và lịch đang chờ có được tính lại không. Không sửa lịch trực tiếp bằng SQL rồi để audit chỉ còn dấu vết của worker gửi.
+Changes to timing policies are also controlled business changes: who changed them, which message types are affected, effective time, and whether pending schedules are recomputed. Never edit schedules directly via SQL leaving audit trails showing only the sending worker.
 
-## 13. Kiểm thử tình huống tấn công logic
+## 13. Logic attack test matrix
 
-Dùng clock có thể điều khiển, fake provider và barrier/latch để sắp thứ tự cạnh tranh. Không chỉ thêm sleep rồi hy vọng race xảy ra. Mỗi ca cần kiểm tra dữ liệu, intent, audit và số lần gọi provider.
+Use controllable clocks, fake providers, and barriers/latches to order concurrent execution. Do not just insert sleeps and hope races occur. Each case must check data, intents, audits, and provider call counts.
 
-| Tình huống | Cách thử | Kết quả cần khẳng định |
+| Scenario | Test setup | Result to assert |
 | --- | --- | --- |
-| Gửi trước commit | Giữ transaction tạo yêu cầu chưa commit, chạy relay | Không có thông báo bên ngoài |
-| Rollback | Gây lỗi sau khi tạo intent trong transaction | Trạng thái và intent cùng rollback |
-| Nhầm phê duyệt với chi trả | Hoàn tất bước duyệt nhưng chưa xác nhận thanh toán | Không có tin “đã chi trả” |
-| Chưa đến giờ | Đánh thức worker ngay trước not_before | Không cấp permit, lịch không bị rút ngắn |
-| Biên thời hạn | Thử ngay trước, đúng và sau send_by | Đúng biên loại trừ đã công bố |
-| Đã hoàn tất nhiệm vụ | Duyệt trước giờ nhắc rồi chạy job cũ | Intent bị hủy, không gọi provider |
-| Race duyệt và gửi | Dùng barrier quanh bước cấp permit và command duyệt | Hành vi đúng điểm tuần tự hóa, audit rõ attempt đã cấp |
-| Mất quyền sau lập lịch | Gỡ người duyệt khỏi phạm vi đối tượng | Không gửi dữ liệu cho người đã mất quyền |
-| Sai tenant | Sửa ID job hoặc recipient binding sang tenant khác | Không đọc/sửa/gửi dữ liệu tenant kia |
-| Đổi địa chỉ nhận | Thay contact sau khi intent đã tạo | Không tự chuyển dữ liệu nhạy cảm trái policy |
-| Trì hoãn bằng debounce | Sửa liên tục trước mỗi mốc debounce | Không vượt max_deferral không dấu vết |
-| Đổi timezone để trì hoãn | Thay preference nhiều lần | Mốc gốc và hạn tối đa không bị đặt lại |
-| Gap/overlap lịch địa phương | Dùng zone và ngày có giờ thiếu/lặp trong bộ dữ liệu thử | Một occurrence theo policy, không gửi hai lần ngoài ý muốn |
-| Hai worker | Cùng claim hoặc gửi cùng logical notification | Một hiệu ứng local; xử lý provider theo idempotency |
-| Worker cũ sau hết lease | Worker mới tiếp quản, worker cũ quay lại | Fencing chặn cập nhật cũ; không tạo operation mới bừa |
-| Provider nhận rồi timeout | Fake provider nhận tin nhưng làm mất response | UNKNOWN/đối soát, không tự đổi operation key |
-| Retry sau hạn | Backoff vượt send_by | Không gia hạn cửa sổ |
-| Scheduler phục hồi | Tích nhiều occurrence quá hạn rồi khởi động lại | Không phát bão nhắc; kết quả bỏ/gom/escalate rõ |
-| Dead-letter replay | Chạy lại job thuộc epoch đã hủy | Không làm sống lại thông báo |
-| Token hết hạn trong queue | Để link hết hạn trước khi gửi | Không gửi link như thể còn dùng được |
-| Link cũ sau hoàn tất | Mở email nhắc sau khi đơn đã xử lý | API không thực hiện lại hành động |
-| Giả ưu tiên | Client gửi cờ bypass_quiet_hours hoặc CRITICAL | Không vượt policy máy chủ |
-| Timing enumeration | Đo nhiều request cho tài khoản có/không tồn tại | Không có chênh lệch đáng tin cho phép dò từ luồng này |
-| Đồng hồ bị lùi | Điều khiển clock vượt giới hạn tin cậy | Không mở lại cửa sổ đã đóng âm thầm |
+| Send before commit | Hold request-creation transaction uncommitted, run relay | No external notification |
+| Rollback | Fail after creating intent inside transaction | State and intent both roll back |
+| Confusing approval with payout | Complete approval step without confirming payment | No "paid out" notification |
+| Too early | Wake worker just before not_before | No permit issued, schedule not shortened |
+| Deadline boundary | Test just before, at, and after send_by | Exact exclusive boundary as documented |
+| Task already completed | Approve before reminder time, then run old job | Intent cancelled, provider not called |
+| Approve-vs-send race | Use barriers around permit issuance and approve command | Behavior matches serialization point; audit clearly records already-issued attempt |
+| Permission lost after scheduling | Remove approver from object scope | No data sent to user who lost permission |
+| Wrong tenant | Tamper job ID or recipient binding to another tenant | Cannot read/modify/send that tenant's data |
+| Destination address changed | Change contact after intent created | Sensitive data not silently redirected against policy |
+| Debounce deferral abuse | Edit continuously before each debounce deadline | Never exceeds max_deferral untracked |
+| Time-zone change deferral | Change preferences repeatedly | Origin time and max deadline are never reset |
+| Local schedule gap/overlap | Use zone and DST transition dates in test dataset | One occurrence per policy, no unintended duplicates |
+| Two workers | Concurrently claim or send same logical notification | One local effect; provider handled via idempotency |
+| Stale worker after lease expiry | New worker takes over, old worker resumes | Fencing blocks stale updates; no reckless new operation |
+| Provider accepts then times out | Fake provider accepts message then drops response | UNKNOWN/reconcile, operation key not rotated |
+| Retry past deadline | Backoff exceeds send_by | Window not extended |
+| Scheduler recovery | Accumulate multiple overdue occurrences then restart | No reminder storm; skip/coalesce/escalate outcome is clear |
+| Dead-letter replay | Replay job belonging to cancelled epoch | Does not resurrect notification |
+| Token expires in queue | Let link expire before sending | Link not sent as if still usable |
+| Old link after completion | Open reminder email after order is processed | API does not re-execute action |
+| Priority spoofing | Client sends bypass_quiet_hours or CRITICAL flag | Does not bypass server policy |
+| Timing enumeration | Measure many requests for existing/non-existing accounts | No reliable measurable difference allowing enumeration |
+| Clock rollback | Move clock backward beyond trusted bounds | Does not silently reopen closed windows |
 
-Với ca request trùng, kiểm tra cả unique logical key, số permit, quota đã chiếm và số operation ở provider. Hai response HTTP thành công có thể hợp lệ nếu cùng tham chiếu một hiệu ứng; điều cần ngăn là gửi thêm ngoài chủ đích.
+For duplicate-request tests, inspect unique logical keys, permit counts, reserved quotas, and provider operation counts. Two successful HTTP responses can be valid if referencing one effect; what must be prevented is unintended extra sends.
 
-Với ca provider timeout, không kết luận từ số record local. Fake provider cần giữ sổ operation để chứng minh hệ thống có thể đã gửi dù transaction cập nhật kết quả chưa chạy.
+For provider-timeout tests, do not judge solely from local record counts. The fake provider must maintain an operation ledger to prove the system may have sent even if the outcome-recording transaction never ran.
 
-Các ca liên quan email/SMS/push dùng người nhận và hạ tầng thử nghiệm do nhóm kiểm soát, không cần gửi dữ liệu thật cho bên thứ ba để kiểm chứng bất biến.
+Email/SMS/push tests should use team-controlled recipients and test infrastructure rather than sending real data to third parties to verify invariants.
 
-## 14. Phân tích lỗi “nhắc duyệt sau khi đã duyệt”
+## 14. Root-cause analysis: "approval reminder after already approved"
 
-Thiết kế ban đầu ghi một job gồm payout ID, email và send_at. Worker chỉ chờ đến giờ rồi gửi. Khi người dùng duyệt yêu cầu, ứng dụng đổi trạng thái nhưng không vô hiệu hóa job.
+The initial design wrote a job containing payout ID, email, and send_at. The worker merely waited until that time and sent it. When the user approved the request, the application updated the status without invalidating the job.
 
-Vấn đề không chỉ là thiếu một câu lệnh xóa job:
+The problem is not just a missing delete-job statement:
 
-1. Job có thể đã được worker giữ hoặc đã rời scheduler.
-2. Email trong payload có thể không còn là kênh được phép.
-3. Duyệt và gửi có thể chạy đồng thời.
-4. Retry hoặc dead-letter có thể đưa job đã xóa trở lại.
-5. Nhà cung cấp có thể đã nhận tin dù ứng dụng chưa ghi kết quả.
+1. The job may already be leased by a worker or have left the scheduler.
+2. The email in the payload may no longer be a permitted channel.
+3. Approval and sending can run concurrently.
+4. Retries or dead-letter replays can bring a deleted job back.
+5. The provider may already have accepted the message even if the app hasn't recorded it.
 
-Hướng sửa cần kết hợp notification epoch, policy người nhận, cửa sổ gửi, bước cấp phép có kiểm soát cạnh tranh và idempotency. Command duyệt tăng epoch hoặc hủy intent liên quan trong transaction. Worker kiểm tra lại ngay trước điểm cấp permit. Job cũ quay lại sẽ không vượt được state/epoch hiện tại.
+The fix requires combining notification epoch, recipient policy, send windows, concurrency-controlled permit issuance, and idempotency. The approval command increments the epoch or cancels related intents inside the transaction. The worker re-checks right before permit issuance. Stale returning jobs will not pass the current state/epoch check.
 
-Nếu permit đã được cấp trước khi duyệt, audit phải chỉ ra attempt đó, thời điểm tiếp nhận ở provider và giới hạn hủy của kênh. Nội dung và API hành động vẫn phải an toàn khi tin đến muộn. Không viết lại lịch sử để trình bày rằng mọi tin cũ chắc chắn đã được thu hồi.
+If a permit was already issued before approval, audits must reflect that attempt, provider acceptance time, and channel cancellation limits. Content and action APIs must still remain safe when the message arrives late. Do not rewrite history to present every old message as guaranteed recalled.
 
-## 15. Tiêu chí hoàn thành thiết kế
+## 15. Design completion criteria
 
-- Mỗi loại thông báo có sự kiện kích hoạt, cửa sổ gửi, điều kiện hủy và hành vi khi bỏ lỡ lịch.
-- Thông báo không khẳng định vượt quá trạng thái nghiệp vụ đã được chấp nhận và lưu bền vững.
-- Worker kiểm tra lại tenant, điều kiện, người nhận, epoch và thời gian, không chỉ dựa vào lịch.
-- Hủy và cấp permit có điểm tuần tự hóa rõ; attempt đã gửi ra ngoài được xử lý theo khả năng thực tế.
-- Retry, resend, replay và khôi phục scheduler giữ đúng logical identity, deadline và quota.
-- Preference, quiet hours, debounce và timezone không tạo đường trì hoãn vô hạn hoặc vượt ưu tiên.
-- Token và hành động trong tin luôn được kiểm tra ở máy chủ khi sử dụng.
-- Provider accepted, delivered và read được phân biệt trong dữ liệu và báo cáo.
-- Audit đủ giải thích quyết định thời gian mà không tạo thêm nguồn rò rỉ bí mật.
-- Kiểm thử bao phủ rollback, cạnh tranh, hết hạn, thay quyền, notification bombing và rò rỉ qua thời gian phản hồi.
+- Every notification type has defined trigger events, send windows, cancellation conditions, and missed-schedule behavior.
+- Notifications never assert beyond durably accepted and persisted business state.
+- Workers re-check tenant, conditions, recipient, epoch, and time—not solely the schedule.
+- Cancellation and permit issuance have a clear serialization point; already-dispatched external attempts are handled realistically.
+- Retries, resends, replays, and scheduler recovery preserve logical identity, deadlines, and quotas.
+- Preferences, quiet hours, debounce, and time zones cannot create infinite deferral or priority bypasses.
+- Tokens and actions inside messages are always server-checked at redemption time.
+- Provider accepted, delivered, and read are distinguished in data and reporting.
+- Audits suffice to explain timing decisions without creating another secret-leak source.
+- Tests cover rollback, concurrency, expiration, permission changes, notification bombing, and response-timing leaks.

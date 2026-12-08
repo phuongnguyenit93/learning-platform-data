@@ -1,135 +1,135 @@
-# Thiết kế hồ sơ người dùng với Hash và phiên bản dữ liệu
+# Designing a User Profile with Hash and Data Versioning
 
-## Mục tiêu bài tập
+## Exercise Objective
 
-Trong chương **Bài tập tổng hợp**, bạn sẽ thiết kế một hồ sơ người dùng bằng Redis Hash, rồi bổ sung giao thức cập nhật để hai client không âm thầm ghi đè thay đổi của nhau.
+In the **Hands-On Exercises** chapter, you will design a user profile using a Redis Hash, and then add an update protocol so that two clients do not silently overwrite each other's changes.
 
-Kết quả cần có là một mô hình dữ liệu và một đường ghi có thể giải thích được:
+The required outcome is a data model and an explainable write path:
 
-- Hồ sơ nào thuộc tenant và người dùng nào?
-- Client đang hiểu schema nào và đang sửa revision nào?
-- Khi hồ sơ bị xóa rồi tạo lại, request cũ có được phép cập nhật không?
-- Hai request cùng sửa một revision sẽ nhận kết quả gì?
-- Dữ liệu lỗi kiểu, thiếu metadata hoặc không tương thích được xử lý ra sao?
+- Which tenant and user does a profile belong to?
+- Which schema does the client understand, and which revision is it editing?
+- When a profile is deleted and recreated, should an old request be allowed to update it?
+- What result will two requests editing the same revision receive?
+- How are wrong-type data, missing metadata, or incompatible schemas handled?
 
-Bài dùng Redis Open Source 7.2 làm mốc và Java 17 với Spring Data Redis 3.5 cho phần tích hợp. Toàn bộ tên, email và timestamp trong ví dụ là dữ liệu giả của lab. Dùng instance/namespace thử nghiệm riêng, với hai phiên redis-cli để quan sát cạnh tranh.
+The exercise uses Redis Open Source 7.2 as the baseline, and Java 17 with Spring Data Redis 3.5 for integration. All names, emails, and timestamps in the examples are lab dummy data. Use a dedicated test instance/namespace, with two redis-cli sessions to observe contention.
 
-Bài tập coi Hash là trạng thái hồ sơ hiện tại của lab. Nếu trong hệ thống thật Redis chỉ là cache của database khác, version nguồn chuẩn và quy trình đồng bộ phải được thiết kế thêm; không tự coi revision trong cache là transaction xuyên hai hệ thống.
+The exercise treats the Hash as the current profile state of the lab. If in a real system Redis is only a cache for another database, the authoritative version and synchronization process must be designed separately; do not automatically treat a revision in cache as a cross-system transaction.
 
-## 1. Đề bài và các bất biến
+## 1. Problem Statement and Invariants
 
-Mỗi hồ sơ gồm tenant, user ID, tên hiển thị và email. Hệ thống hỗ trợ:
+Each profile consists of tenant, user ID, display name, and email. The system supports:
 
-1. Tạo mới khi key chưa tồn tại.
-2. Đọc hồ sơ cùng metadata phiên bản.
-3. Thay tên hiển thị và email nếu client đang giữ đúng phiên bản.
-4. Trả conflict rõ ràng nếu một writer khác đã cập nhật.
-5. Từ chối request thuộc vòng đời hồ sơ cũ hoặc schema không hỗ trợ.
+1. Creating a new profile when the key does not exist.
+2. Reading the profile together with version metadata.
+3. Changing display name and email if the client holds the matching version.
+4. Returning a clear conflict if another writer has already updated it.
+5. Rejecting requests belonging to an old profile lifecycle or an unsupported schema.
 
-Các bất biến của bản thiết kế tham khảo:
+Invariants of the reference design:
 
-| Bất biến | Ý nghĩa |
+| Invariant | Meaning |
 |---|---|
-| Một key cho một hồ sơ | Không chia name/email/revision ra các key độc lập |
-| Identity bất biến | tenant_id và user_id không bị patch thay đổi |
-| Schema được khai báo | schema_version mô tả cấu trúc/ý nghĩa field |
-| Revision tăng | Mỗi patch được chấp nhận tăng revision đúng một lần |
-| Generation không đổi trong một vòng đời | Xóa rồi tạo lại phải có generation mới |
-| Check và write nguyên tử | Không tách đọc revision rồi ghi thành hai bước không bảo vệ |
-| Không tự tạo khi patch thiếu key | PATCH trên hồ sơ đã mất trả NOT_FOUND |
-| Không TTL trong mô hình lab này | Key còn tồn tại cho tới thao tác lifecycle có chủ đích |
-| Không che lỗi dữ liệu | Sai kiểu hoặc thiếu metadata không biến thành hồ sơ rỗng |
+| One key per profile | Do not split name/email/revision into independent keys |
+| Immutable identity | tenant_id and user_id cannot be changed by a patch |
+| Declared schema | schema_version describes field structure/semantics |
+| Monotonic revision | Each accepted patch increments revision by exactly one |
+| Constant generation within a lifecycle | Deleting and recreating must assign a new generation |
+| Atomic check and write | Do not split reading revision and writing into two unprotected steps |
+| No auto-create on missing key during patch | PATCH on a missing profile returns NOT_FOUND |
+| No TTL in this lab model | The key remains until an intentional lifecycle operation |
+| Do not mask data errors | Wrong type or missing metadata does not become an empty profile |
 
-Mỗi patch được chấp nhận đều tăng revision, kể cả tên/email mới giống nội dung cũ. Đây là policy của bài; nếu chọn no-op không tăng, bạn phải định nghĩa và kiểm tra nhất quán.
+Every accepted patch increments the revision, even if the new name/email matches the old content. This is the exercise's policy; if you choose a no-op that does not increment, you must define and test it consistently.
 
-## 2. Ba loại phiên bản giải quyết ba vấn đề khác nhau
+## 2. Three Version Types Solving Three Different Problems
 
-### 2.1. schema_version: hợp đồng biểu diễn
+### 2.1. schema_version: Representation Contract
 
-Ví dụ:
+Example:
 
 ```text
 schema_version = 1
 ```
 
-Nó cho reader biết tên field, định dạng số, quy tắc bắt buộc và ý nghĩa dữ liệu. Đổi từ name sang hai field first_name/last_name hoặc đổi đơn vị một field có thể cần schema mới.
+It tells readers the field names, number formats, required rules, and data semantics. Changing from name to two fields first_name/last_name or changing a field's unit may require a new schema.
 
-Không tăng schema_version mỗi lần người dùng sửa tên. Schema là hợp đồng, không phải bộ đếm cập nhật.
+Do not increment schema_version every time a user edits their name. The schema is a contract, not an update counter.
 
-### 2.2. revision: phiên bản cập nhật trong một vòng đời
+### 2.2. revision: Update Version Within a Lifecycle
 
 ```text
 revision = 1 -> 2 -> 3
 ```
 
-Client đọc revision 5 gửi kèm expectedRevision=5 khi sửa. Nếu server đã ở revision 6, request phải bị từ chối hoặc đi qua một quy trình merge rõ ràng.
+A client that read revision 5 sends expectedRevision=5 when editing. If the server is already at revision 6, the request must be rejected or go through an explicit merge workflow.
 
-Chỉ lưu một field revision không tự bảo vệ dữ liệu. Tất cả writer phải dùng giao thức kiểm tra revision cùng với thay đổi trong một thao tác được bảo vệ.
+Merely storing a revision field does not protect the data by itself. All writers must use the protocol that checks revision together with the change in a protected operation.
 
-### 2.3. generation: phân biệt xóa rồi tạo lại
+### 2.3. generation: Distinguishing Delete-and-Recreate
 
-Giả sử hồ sơ revision 1 bị xóa, sau đó một hồ sơ mới cùng ID được tạo với revision 1. Request cũ giữ expectedRevision=1 có thể vô tình khớp.
+Suppose a profile at revision 1 is deleted, and then a new profile with the same ID is created at revision 1. An old request holding expectedRevision=1 might accidentally match.
 
-Generation là token vòng đời, ví dụ UUID sinh khi tạo mới:
+Generation is a lifecycle token, for example a UUID generated upon creation:
 
 ```text
 generation = g-20261129-a
 ```
 
-Token trên chỉ để ví dụ dễ gõ; ứng dụng thật cần token mới khó trùng cho mỗi lần tạo lại. Điều kiện cập nhật là cùng generation **và** cùng revision.
+The token above is only an easy-to-type example; a real application needs a fresh, hard-to-collide token for each recreation. The update condition is matching generation **and** matching revision.
 
-Generation không phải audit log và không tự giải quyết rollback từ backup có cả generation/revision cũ. Phục hồi dataset cần quy trình riêng để tránh nhận request cũ sau khi quay về trạng thái quá khứ.
+Generation is not an audit log and does not automatically solve restoring from a backup that has both old generation and old revision. Dataset restoration requires a separate procedure to avoid accepting old requests after reverting to a past state.
 
-## 3. Thiết kế key và Hash
+## 3. Key and Hash Design
 
-### 3.1. Key có tenant và identity rõ ràng
+### 3.1. Keys with Explicit Tenant and Identity
 
 ```text
 lab:profile:{tenant-a:42}:data
 ```
 
-Phần trong ngoặc nhọn là hash tag nếu dùng Redis Cluster. Nó cho phép các key liên quan cùng một hồ sơ được đặt cùng slot khi cần mở rộng; bài hiện tại chỉ thao tác một key.
+The part inside the braces is a hash tag if using Redis Cluster. It allows related keys of the same profile to be placed in the same slot when scaling; the current exercise operates on a single key.
 
-Không dùng cùng một tag cố định cho mọi người dùng, vì có thể dồn toàn bộ dữ liệu vào một slot. Tenant/user ID của bài chỉ chứa chữ ASCII, số, dấu gạch ngang hoặc gạch dưới để tránh nhập dấu phân cách tùy ý. Xem [Redis Cluster hash tags](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/).
+Do not use the same fixed tag for all users, as that could concentrate all data into a single slot. Tenant/user IDs in the exercise contain only ASCII letters, digits, hyphens, or underscores to avoid arbitrary delimiter injection. See [Redis Cluster hash tags](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/).
 
-### 3.2. Hợp đồng field phiên bản 1
+### 3.2. Version 1 Field Contract
 
-| Field | Biểu diễn | Quy tắc |
+| Field | Representation | Rules |
 |---|---|---|
-| tenant_id | Text UTF-8 | Khớp tenant của key; bất biến |
-| user_id | Text UTF-8 | Khớp user ID của key; bất biến |
-| generation | Token text | Bất biến trong vòng đời |
-| schema_version | Text số nguyên | Bằng 1 trong giao thức hiện tại |
-| revision | Text thập phân chuẩn | Từ 1 tới 9223372036854775807 |
-| display_name | Text UTF-8 | Không rỗng, tối đa 200 byte trong lab |
-| email | Text UTF-8 | Không rỗng, tối đa 320 byte trong lab |
-| created_at_ms | Unix milliseconds dạng text | Bất biến; số dương hợp lệ |
-| updated_at_ms | Unix milliseconds dạng text | Metadata của patch gần nhất |
+| tenant_id | UTF-8 text | Matches the key's tenant; immutable |
+| user_id | UTF-8 text | Matches the key's user ID; immutable |
+| generation | Text token | Immutable within a lifecycle |
+| schema_version | Integer text | Equals 1 in the current protocol |
+| revision | Canonical decimal text | From 1 to 9223372036854775807 |
+| display_name | UTF-8 text | Non-empty, max 200 bytes in the lab |
+| email | UTF-8 text | Non-empty, max 320 bytes in the lab |
+| created_at_ms | Unix milliseconds as text | Immutable; valid positive number |
+| updated_at_ms | Unix milliseconds as text | Metadata of the latest patch |
 
-Không dùng timestamp làm revision. Đồng hồ client có thể lệch hoặc lùi; revision mới quyết định thứ tự chấp nhận cập nhật. Timestamp trong bài là metadata thông tin, không được dùng để phân xử writer.
+Do not use timestamps as revisions. Client clocks can skew or move backward; revision decides the order of accepted updates. Timestamps in the exercise are informational metadata and must not be used to arbitrate writers.
 
-Giới hạn byte không đồng nghĩa số ký tự Unicode. Kiểm tra định dạng email, chuẩn hóa và quy tắc nghiệp vụ thực tế nằm ở tầng ứng dụng. Bài không triển khai email uniqueness trên toàn hệ thống.
+A byte limit is not equivalent to a Unicode character count. Email format validation, normalization, and real business rules belong in the application layer. This exercise does not implement system-wide email uniqueness.
 
-### 3.3. Vì sao dùng Hash?
+### 3.3. Why Use a Hash?
 
-Hash phù hợp khi hồ sơ có các field nhỏ cần đọc/chỉnh theo nhóm. Một HSET có thể ghi nhiều field, và reader có thể lấy đúng field cần dùng.
+Hash fits when a profile has small fields that need to be read/edited as a group. One HSET can write multiple fields, and readers can fetch only the fields they need.
 
-Hash không biết schema Java, không tự ngăn field lạ, không kiểm tra email và không tự áp dụng optimistic locking. Redis lưu byte; hợp đồng thuộc ứng dụng.
+Hash does not know the Java schema, does not automatically block unknown fields, does not validate emails, and does not automatically apply optimistic locking. Redis stores bytes; the contract belongs to the application.
 
-HSET trả số field mới được thêm, không phải số field thay đổi và không phải revision. HSET trả 0 vẫn có thể đã cập nhật thành công những field tồn tại. Xem [HSET](https://redis.io/docs/latest/commands/hset/).
+HSET returns the number of new fields added, not the number of modified fields and not the revision. HSET returning 0 can still have successfully updated existing fields. See [HSET](https://redis.io/docs/latest/commands/hset/).
 
-## 4. Tạo mới mà không ghi đè hồ sơ đã có
+## 4. Creating Without Overwriting an Existing Profile
 
-### 4.1. Ghi seed có điều kiện bằng WATCH
+### 4.1. Conditional Seed Write Using WATCH
 
-Mở một phiên redis-cli đến Redis lab. Các dòng sau là command trong phiên CLI:
+Open a redis-cli session to the lab Redis. The following lines are commands inside the CLI session:
 
 ```text
 WATCH lab:profile:{tenant-a:42}:data
 EXISTS lab:profile:{tenant-a:42}:data
 ```
 
-Chỉ tiếp tục nhánh tạo nếu EXISTS trả 0:
+Only proceed to the creation branch if EXISTS returns 0:
 
 ```text
 MULTI
@@ -137,103 +137,103 @@ HSET lab:profile:{tenant-a:42}:data tenant_id tenant-a user_id 42 generation g-2
 EXEC
 ```
 
-Với key trống, phần tử kết quả HSET thường là 9 vì thêm chín field. Nếu EXEC trả nil do key bị thay đổi sau WATCH, việc tạo chưa được chấp nhận; đọc lại và xử lý như cạnh tranh.
+For an empty key, the HSET result element is typically 9 because nine fields are added. If EXEC returns nil because the key was modified after WATCH, the creation was not accepted; read again and handle it as contention.
 
-Nếu EXISTS ban đầu trả 1, chạy UNWATCH và xử lý “đã tồn tại”; không tiếp tục HSET để seed đè dữ liệu.
+If EXISTS initially returns 1, run UNWATCH and handle "already exists"; do not continue to HSET and overwrite the data.
 
-Các timestamp cố định giúp tái hiện lab, không đại diện thời gian hiện tại. Ứng dụng thật tạo timestamp theo policy clock và generation mới cho lần tạo đó.
+Fixed timestamps make the lab reproducible and do not represent current time. A real application generates timestamps according to a clock policy and a fresh generation for that creation.
 
-### 4.2. Những cách tạo không đủ an toàn
+### 4.2. Creation Approaches That Are Not Safe Enough
 
 ```text
 EXISTS key
 HSET key ...
 ```
 
-Hai lệnh trên không bảo vệ khoảng giữa kiểm tra và ghi. Writer khác có thể tạo hồ sơ trong khoảng đó.
+The two commands above do not protect the gap between check and write. Another writer can create the profile in that gap.
 
-HSETNX trên riêng field user_id cũng không tự tạo nguyên tử toàn bộ hồ sơ: một số field có thể đã tồn tại hoặc các bước sau thất bại. Không dùng metadata rời rạc làm cờ “hồ sơ hoàn chỉnh” mà thiếu giao thức.
+HSETNX on the user_id field alone does not atomically create the whole profile either: some fields might already exist or subsequent steps could fail. Do not use a standalone metadata field as a "profile complete" flag without a protocol.
 
-WATCH/MULTI/EXEC của Redis cung cấp nền tảng check-and-set, nhưng không có rollback chung cho lỗi runtime của mọi command. Tham chiếu [Redis transactions](https://redis.io/docs/latest/develop/using-commands/transactions/).
+Redis WATCH/MULTI/EXEC provides a check-and-set foundation, but has no general rollback for runtime errors of individual commands. Reference [Redis transactions](https://redis.io/docs/latest/develop/using-commands/transactions/).
 
-## 5. Đọc nhất quán cùng metadata
+## 5. Reading Consistently with Metadata
 
-### 5.1. Đọc đủ cho màn hình sửa
+### 5.1. Reading Enough for an Edit Screen
 
 ```text
 HMGET lab:profile:{tenant-a:42}:data tenant_id user_id generation schema_version revision display_name email created_at_ms updated_at_ms
 ```
 
-HMGET trả theo thứ tự field yêu cầu; field/key thiếu có thể trả nil ở vị trí tương ứng. Reader phải kiểm tra metadata bắt buộc và identity trước khi dựng object. Xem [HMGET](https://redis.io/docs/latest/commands/hmget/).
+HMGET returns fields in the requested order; missing fields or a missing key can return nil at the corresponding positions. The reader must check required metadata and identity before constructing the object. See [HMGET](https://redis.io/docs/latest/commands/hmget/).
 
-Không đọc revision trước, rồi lần lượt HGET từng field và giả định tất cả thuộc cùng một trạng thái khi writer đang hoạt động.
+Do not read revision first, then call HGET for each field one by one and assume they all belong to the same state while writers are active.
 
-Với Hash nhỏ có số field được khống chế, HGETALL cũng phù hợp để lấy toàn bộ trong một command. Không dựa vào thứ tự field trả về; map theo tên field. Xem [HGETALL](https://redis.io/docs/latest/commands/hgetall/).
+For a small Hash with a bounded number of fields, HGETALL is also suitable for fetching everything in one command. Do not rely on returned field order; map by field name. See [HGETALL](https://redis.io/docs/latest/commands/hgetall/).
 
-### 5.2. Kết quả đọc của domain
+### 5.2. Domain Read Outcomes
 
-Reader nên phân biệt:
+The reader should distinguish:
 
 ```text
-FOUND: đủ field bắt buộc, schema được hỗ trợ, identity hợp lệ
-NOT_FOUND: key không tồn tại theo giao thức đọc
-CORRUPT: key có nhưng metadata/field bắt buộc không hợp lệ
-UNSUPPORTED_SCHEMA: schema tồn tại nhưng reader chưa hiểu
-WRONG_TYPE: key không phải Hash
+FOUND: all required fields present, supported schema, valid identity
+NOT_FOUND: key does not exist per read protocol
+CORRUPT: key exists but required metadata/fields are invalid
+UNSUPPORTED_SCHEMA: schema exists but the reader does not understand it yet
+WRONG_TYPE: key is not a Hash
 ```
 
-Không tự đặt revision=0 khi thiếu field. Điều đó có thể biến lỗi dữ liệu thành cập nhật được chấp nhận.
+Do not default revision=0 when the field is missing. That can turn data corruption into an accepted update.
 
-Một lần đọc nguyên tử cho biết trạng thái tại một thời điểm. Nó không bảo đảm request tiếp theo vẫn còn đúng revision; đó là lý do patch phải kiểm tra lại.
+An atomic read shows the state at one point in time. It does not guarantee the next request will still have the same revision; that is why patches must check again.
 
-## 6. Tái hiện lost update trước khi sửa
+## 6. Reproducing a Lost Update Before Fixing It
 
-Dùng key scratch tách khỏi hồ sơ chính:
+Use a scratch key separate from the main profile:
 
 ```text
 HSET lab:scratch:profile-lost display_name "An" email "old@example.test" revision 1
 ```
 
-Hai client A và B cùng đọc revision 1. B sửa email:
+Two clients A and B both read revision 1. B edits the email:
 
 ```text
 HSET lab:scratch:profile-lost display_name "An" email "new@example.test" revision 2
 ```
 
-Sau đó A gửi cả bản cũ với tên mới nhưng email cũ:
+Then A sends the entire old record with a new name but the old email:
 
 ```text
 HSET lab:scratch:profile-lost display_name "An Nguyen" email "old@example.test" revision 2
 ```
 
-Email mới của B bị mất. Cả hai cùng gán revision 2 mà không có kiểm tra nguyên tử, nên field version chỉ là trang trí.
+B's new email is lost. Both set revision 2 without an atomic check, so the version field is merely decorative.
 
-Ngay cả nếu cả hai gọi HINCRBY cho revision, tăng counter riêng không bảo vệ bước check và ghi payload. HINCRBY chỉ tăng field số; nó không tự biết expected revision hay generation của request. Xem [HINCRBY](https://redis.io/docs/latest/commands/hincrby/).
+Even if both call HINCRBY for revision, incrementing a standalone counter does not protect the payload check-and-write step. HINCRBY only increments a numeric field; it does not know the request's expected revision or generation. See [HINCRBY](https://redis.io/docs/latest/commands/hincrby/).
 
-Đề nghị người học vẽ timeline và chỉ ra chính xác khoảng trống mà writer khác có thể xen vào.
+Learners are encouraged to draw a timeline and pinpoint the exact gap where another writer can interleave.
 
-## 7. Thực hành optimistic locking bằng WATCH
+## 7. Practicing Optimistic Locking with WATCH
 
-Dùng một key scratch khác để quan sát conflict:
+Use another scratch key to observe conflict:
 
 ```text
 HSET lab:scratch:profile-watch value original revision 1
 ```
 
-Trong phiên A:
+In session A:
 
 ```text
 WATCH lab:scratch:profile-watch
 HMGET lab:scratch:profile-watch value revision
 ```
 
-Trong phiên B:
+In session B:
 
 ```text
 HSET lab:scratch:profile-watch value from-B revision 2
 ```
 
-Quay lại phiên A:
+Back in session A:
 
 ```text
 MULTI
@@ -241,42 +241,42 @@ HSET lab:scratch:profile-watch value from-A revision 2
 EXEC
 ```
 
-Kỳ vọng EXEC trả nil vì key đã thay đổi. A không được báo “đã lưu”. A phải đọc lại, cho người dùng giải quyết conflict hoặc tính lại thay đổi theo policy.
+Expect EXEC to return nil because the key changed. A must not report "saved". A must read again, let the user resolve the conflict, or recompute the change according to policy.
 
-Các điểm cần nhớ:
+Points to remember:
 
-- WATCH và các bước tiếp theo phải ở đúng connection/session.
-- WATCH theo key, nên thay đổi một field khác vẫn có thể tạo conflict.
-- Lệnh HSET được queue chưa phải bằng chứng đã ghi.
-- Khi bỏ nhánh phải UNWATCH/DISCARD phù hợp; không trả connection còn trạng thái transaction vào pool.
-- Retry cần giới hạn và phải áp lại ý định cập nhật trên trạng thái mới; không phát lại toàn object cũ một cách mù quáng.
+- WATCH and subsequent steps must stay on the same connection/session.
+- WATCH operates at the key level, so changing another field can still cause a conflict.
+- A queued HSET command is not proof that it was written.
+- When abandoning a branch, call UNWATCH/DISCARD as appropriate; do not return a connection still in transaction state to the pool.
+- Retries must be bounded and must reapply the update intent on the new state; do not blindly replay the entire old object.
 
-Trong bản ứng dụng, có thể dùng WATCH theo đúng API session của client. Bài chọn Lua cho đường patch tham khảo để gom kiểm tra dữ liệu và cập nhật một key trong một lần gọi.
+In the application version, you can use WATCH through the client's session API. The exercise chooses Lua for the reference patch path to bundle data validation and single-key update into one call.
 
-## 8. Đường patch tham khảo bằng Lua
+## 8. Reference Patch Path with Lua
 
-### 8.1. Hợp đồng đầu vào và đầu ra
+### 8.1. Input and Output Contract
 
-Script nhận đúng một key và bảy đối số:
+The script accepts exactly one key and seven arguments:
 
 ```text
-KEYS[1] = key hồ sơ
+KEYS[1] = profile key
 ARGV[1] = expected tenant_id
 ARGV[2] = expected user_id
 ARGV[3] = expected generation
 ARGV[4] = expected revision
-ARGV[5] = display_name mới
-ARGV[6] = email mới
-ARGV[7] = updated_at_ms mới
+ARGV[5] = new display_name
+ARGV[6] = new email
+ARGV[7] = new updated_at_ms
 ```
 
-Đây là thao tác thay đúng hai field nghiệp vụ đã được cho phép, không phải patch một map field tùy ý. Không cho client ghi schema_version, revision, generation hoặc identity bằng HSET trực tiếp.
+This operation replaces the exact two allowed business fields, not an arbitrary field map patch. Do not allow clients to write schema_version, revision, generation, or identity via direct HSET.
 
-Script trả một array các bulk string. Phần tử đầu là mã; phần tử thứ hai nếu có là revision/schema liên quan.
+The script returns an array of bulk strings. The first element is the code; the second element, if present, is the relevant revision/schema.
 
-### 8.2. Script đầy đủ
+### 8.2. Complete Script
 
-Trong dự án thực hành, lưu đoạn sau vào resource `src/main/resources/redis/profile-patch.lua`. Đây là file người học tạo cho lab, không phải cấu hình server:
+In the practice project, save the following snippet to the resource `src/main/resources/redis/profile-patch.lua`. This is a file created by the learner for the lab, not a server configuration:
 
 ```lua
 local MAX_REVISION = '9223372036854775807'
@@ -379,98 +379,98 @@ redis.call('HSET', key,
 return {'OK', nextRevision}
 ```
 
-### 8.3. Vì sao xử lý revision như chuỗi?
+### 8.3. Why Process Revision as a String?
 
-Revision có thể đi tới giới hạn số nguyên signed 64-bit. Chuyển toàn bộ revision sang số Lua rồi so sánh/cộng có thể gặp giới hạn chính xác của số thực.
+Revision can grow up to the signed 64-bit integer limit. Converting the entire revision to a Lua number and then comparing/adding can hit floating-point precision limits.
 
-Script so sánh dạng thập phân chuẩn, kiểm tra range bằng độ dài và thứ tự chuỗi, rồi cộng một theo từng chữ số. Nó không dùng tonumber cho toàn bộ revision và trả revision dạng bulk string.
+The script compares in canonical decimal form, checks the range via length and string ordering, and then adds one digit-by-digit. It does not use tonumber on the entire revision and returns the revision as a bulk string.
 
-Điều kiện “chuẩn” loại các dạng như 01, +1, 1.0 hoặc ký pháp khoa học. Java có thể giữ revision bằng long và truyền Long.toString; JavaScript/JSON client nên giữ revision dạng string nếu có thể vượt phạm vi số nguyên an toàn của client.
+The "canonical" rule rejects forms such as 01, +1, 1.0, or scientific notation. Java can hold the revision as a long and pass Long.toString; JavaScript/JSON clients should keep the revision as a string if it can exceed the client's safe integer range.
 
-Tham chiếu cách Redis ánh xạ kiểu Lua và RESP tại [Redis Lua API](https://redis.io/docs/latest/develop/programmability/lua-api/).
+Reference how Redis maps Lua and RESP types at [Redis Lua API](https://redis.io/docs/latest/develop/programmability/lua-api/).
 
-### 8.4. Vì sao chỉ có một thao tác ghi?
+### 8.4. Why Is There Only One Write Operation?
 
-Tất cả nhánh kết quả dự kiến đều kiểm tra trước HSET. Không tăng revision trước rồi mới thử ghi payload trong một command khác. Một HSET cuối ghi các field cập nhật cùng revision mới.
+All expected result branches are validated before HSET. Do not increment revision first and then attempt to write the payload in a separate command. A single final HSET writes the updated fields together with the new revision.
 
-Script được chạy nguyên tử đối với sự xen kẽ của client khác, nhưng script dài sẽ chặn server. Bản này chỉ đọc một Hash nhỏ và xử lý revision tối đa 19 chữ số, không quét keyspace hay chờ I/O bên ngoài. Xem [Scripting with Lua](https://redis.io/docs/latest/develop/programmability/eval-intro/).
+The script executes atomically with respect to interleaving by other clients, but long scripts block the server. This version only reads one small Hash and processes a revision of at most 19 digits, without scanning the keyspace or waiting on external I/O. See [Scripting with Lua](https://redis.io/docs/latest/develop/programmability/eval-intro/).
 
-Tính nguyên tử không phải cam kết rollback tổng quát sau mọi lỗi runtime. Lỗi Redis/connection ngoài các status dự kiến phải được xử lý riêng. Không coi timeout là bằng chứng script chưa chạy.
+Atomicity is not a general rollback guarantee after every runtime error. Redis/connection errors outside expected statuses must be handled separately. Do not treat a timeout as proof that the script did not run.
 
-### 8.5. Policy TTL được kiểm tra, không tự sửa
+### 8.5. TTL Policy Is Checked, Not Auto-Repaired
 
-Bài chọn hồ sơ không TTL. Nếu key vô tình có TTL, script trả TTL_POLICY_MISMATCH thay vì âm thầm PERSIST. HSET thông thường giữ expiration cấp key, nên bỏ qua điều này có thể khiến hồ sơ vừa sửa vẫn hết hạn. Xem [EXPIRE](https://redis.io/docs/latest/commands/expire/).
+The exercise chooses profiles without TTL. If a key accidentally has a TTL, the script returns TTL_POLICY_MISMATCH instead of silently calling PERSIST. Normal HSET preserves key-level expiration, so ignoring this could cause a newly edited profile to still expire. See [EXPIRE](https://redis.io/docs/latest/commands/expire/).
 
-Không TTL không bảo vệ khỏi eviction hoặc mất dữ liệu do persistence/failover. Nếu hồ sơ là dữ liệu cần giữ, phải có policy bộ nhớ, backup và phục hồi phù hợp; version không thay các cơ chế đó.
+Having no TTL does not protect against eviction or data loss from persistence/failover. If profiles are durable data, proper memory, backup, and recovery policies must be in place; versioning does not replace those mechanisms.
 
-## 9. Gọi script và quan sát kết quả
+## 9. Calling the Script and Observing Results
 
-Sau khi tạo hồ sơ chính ở revision 1, chạy từ terminal tại dự án lab:
+After creating the main profile at revision 1, run from the terminal in the lab project:
 
 ```text
 redis-cli --eval ./src/main/resources/redis/profile-patch.lua "lab:profile:{tenant-a:42}:data" , tenant-a 42 g-20261129-a 1 "An Updated" "an.new@example.test" 1795900001000
 ```
 
-Dấu phẩy phân tách danh sách key và đối số của `--eval`. Nếu Redis lab dùng host/port/TLS khác, chọn kết nối tương ứng; không đưa credential vào tài liệu kết quả.
+The comma separates the key list and the argument list for `--eval`. If the lab Redis uses a different host/port/TLS, choose the corresponding connection options; do not put credentials into deliverable documents.
 
-Kỳ vọng array:
+Expected array:
 
 ```text
 OK
 2
 ```
 
-Đọc lại:
+Read back:
 
 ```text
 HMGET lab:profile:{tenant-a:42}:data generation schema_version revision display_name email updated_at_ms
 ```
 
-Kỳ vọng generation giữ nguyên, schema_version vẫn 1, revision là 2 và cả name/email đã đổi.
+Expect generation unchanged, schema_version still 1, revision 2, and both name and email updated.
 
-Gửi lại request với expected revision 1:
+Resend the request with expected revision 1:
 
 ```text
 CONFLICT
 2
 ```
 
-Dữ liệu không được đổi trong nhánh này. Nếu muốn sửa tiếp, phải đọc bản mới và chủ động gửi expected revision 2 sau khi giải quyết conflict.
+Data is not modified in this branch. To edit further, you must read the new version and explicitly send expected revision 2 after resolving the conflict.
 
-### 9.1. Diễn giải các mã kết quả
+### 9.1. Interpreting Result Codes
 
-| Mã | Cách xử lý |
+| Code | Handling |
 |---|---|
-| OK | Lấy revision mới trả cho client |
-| CONFLICT | Đọc lại và merge/xác nhận ý định; không ép ghi |
-| GENERATION_MISMATCH | Request thuộc vòng đời cũ; không cập nhật |
-| NOT_FOUND | Không tự tạo lại bằng patch |
-| SCHEMA_MISMATCH | Chọn reader/writer/migration tương thích |
-| BAD_INPUT | Sửa hợp đồng request |
-| WRONG_TYPE / CORRUPT_METADATA | Điều tra dữ liệu hoặc writer sai |
-| IDENTITY_MISMATCH | Dừng ghi; kiểm tra key builder/dữ liệu |
-| REVISION_EXHAUSTED | Cần quy trình lifecycle; không reset counter tùy ý |
-| TTL_POLICY_MISMATCH | Điều tra TTL ngoài hợp đồng |
+| OK | Take the new revision and return it to the client |
+| CONFLICT | Read again and merge/confirm intent; do not force-write |
+| GENERATION_MISMATCH | Request belongs to an old lifecycle; do not update |
+| NOT_FOUND | Do not auto-create via patch |
+| SCHEMA_MISMATCH | Choose compatible reader/writer/migration |
+| BAD_INPUT | Fix request contract |
+| WRONG_TYPE / CORRUPT_METADATA | Investigate data or misbehaving writer |
+| IDENTITY_MISMATCH | Stop writing; check key builder/data |
+| REVISION_EXHAUSTED | Lifecycle procedure needed; do not arbitrarily reset counter |
+| TTL_POLICY_MISMATCH | Investigate out-of-contract TTL |
 
-Mã domain không thay thế exception do ACL, OOM, lỗi kết nối hoặc script không chạy được. Tầng ứng dụng phải giữ được hai nhóm khác nhau.
+Domain codes do not replace exceptions caused by ACL, OOM, connection errors, or script execution failures. The application layer must keep the two groups distinct.
 
-### 9.2. Bài tập cạnh tranh hai client
+### 9.2. Two-Client Contention Exercise
 
-Hai client cùng đọc generation và revision hiện tại. Cho cả hai gọi script với cùng expected revision nhưng payload khác nhau.
+Two clients both read the current generation and revision. Have both call the script with the same expected revision but different payloads.
 
-Tiêu chí:
+Criteria:
 
-- Chỉ một request trả OK cho revision đó.
-- Request còn lại trả CONFLICT.
-- Revision tăng đúng một.
-- Hash chứa cả name/email của request thắng, không trộn hai payload.
-- Request thua không tự chuyển expected revision sang số mới rồi ghi lại toàn payload cũ.
+- Only one request returns OK for that revision.
+- The other request returns CONFLICT.
+- Revision increments by exactly one.
+- The Hash contains both name and email of the winning request, without mixing the two payloads.
+- The losing request does not automatically switch expected revision to the new number and overwrite with the entire old payload.
 
-Dùng rào đồng bộ hoặc barrier trong test thay vì chỉ hy vọng hai thread chạy cùng lúc. Kiểm tra kết quả và trạng thái cuối, không chỉ đếm exception.
+Use a synchronization barrier in tests instead of merely hoping two threads run concurrently. Verify both outcomes and final state, not just exception counts.
 
-## 10. Tích hợp Java với StringRedisTemplate
+## 10. Java Integration with StringRedisTemplate
 
-Phần này giả định dự án đã có connection factory/StringRedisTemplate được cấu hình cho Redis lab. Dùng bộ dependency theo BOM của dự án; ví dụ API tham chiếu Spring Data Redis 3.5. Lua resource ở phần trước phải nằm trong classpath.
+This section assumes the project already has a connection factory/StringRedisTemplate configured for the lab Redis. Use the dependency set managed by the project's BOM; the example API references Spring Data Redis 3.5. The Lua resource from the previous section must be on the classpath.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -556,31 +556,31 @@ public final class ProfilePatcher {
 }
 ```
 
-Tạo adapter một lần theo vòng đời bean phù hợp, ví dụ truyền Clock.systemUTC() và template lab. Test có thể dùng Clock cố định. Script vẫn xác minh dữ liệu ở server; kiểm tra Java không thay kiểm tra cạnh tranh.
+Create the adapter once according to the appropriate bean lifecycle, for example passing `Clock.systemUTC()` and the lab template. Tests can use a fixed Clock. The script still validates data on the server; Java validation does not replace concurrency checks.
 
-StringRedisTemplate dùng hợp đồng text cho key/argument/result của ví dụ. Đừng đổi một phía sang JDK/JSON serializer rồi mong Lua so sánh cùng byte. Kết quả revision được giữ là String, không ép qua Double.
+StringRedisTemplate uses a text contract for keys/arguments/results in this example. Do not switch one side to a JDK/JSON serializer and expect Lua to compare the same bytes. The revision result is kept as a String, not cast through Double.
 
-Spring Data hỗ trợ chạy script, serializer và sử dụng script cache qua EVALSHA rồi fallback EVAL khi cần. Tham chiếu [Spring Data Redis scripting](https://docs.spring.io/spring-data/redis/reference/3.5/redis/scripting.html). Adapter này dùng luồng đồng bộ thông thường, không diễn giải placeholder từ pipeline/transaction.
+Spring Data supports running scripts, serializers, and using the script cache via EVALSHA with EVAL fallback when needed. Reference [Spring Data Redis scripting](https://docs.spring.io/spring-data/redis/reference/3.5/redis/scripting.html). This adapter uses normal synchronous execution, without interpreting placeholders from pipelines or transactions.
 
-### 10.1. Mapping ở tầng API
+### 10.1. Mapping at the API Layer
 
-Request sửa cần mang generation/revision được đọc trước đó; không cho backend tự lấy revision mới nhất rồi giả vờ request cũ không conflict.
+Edit requests must carry the previously read generation/revision; do not let the backend fetch the latest revision itself and pretend an old request did not conflict.
 
-Khi OK, trả revision mới. Khi CONFLICT, trả thông tin đủ để client đọc lại và quyết định. Không trả “lưu thành công” cho mọi array không rỗng.
+When OK, return the new revision. When CONFLICT, return enough information for the client to read again and decide. Do not return "saved successfully" for every non-empty array.
 
-Chỉ ánh xạ các mã đã biết; mã lạ hoặc result sai cấu trúc cần được xem là lỗi giao thức. Có thể bổ sung enum và kiểm tra shape trong tầng ứng dụng thay vì để code domain dùng String tùy ý.
+Map only known codes; unknown codes or malformed result shapes must be treated as protocol errors. You can add an enum and shape validation in the application layer instead of letting domain codes remain arbitrary Strings.
 
-### 10.2. Timeout không đồng nghĩa chưa ghi
+### 10.2. Timeout Does Not Mean Not Written
 
-Nếu script đã chạy nhưng response bị mất, client chưa biết kết quả. Gửi lại cùng expected revision có thể gặp CONFLICT; điều đó chưa đủ chứng minh chính request trước đã thành công, vì writer khác cũng có thể thắng.
+If the script ran but the response was lost, the client does not know the outcome. Resending with the same expected revision may encounter CONFLICT; that alone is not sufficient proof that the previous request succeeded, because another writer could also have won.
 
-Nếu nghiệp vụ cần trả cùng kết quả cho một request lặp, phải bổ sung idempotency key và lưu quyết định theo giao thức nguyên tử tương ứng. Revision xử lý cập nhật cạnh tranh, không thay giao thức idempotency hoàn chỉnh.
+If the business needs to return the same outcome for a repeated request, an idempotency key must be added and the decision stored under an appropriate atomic protocol. Revision handles concurrent updates, not full idempotency semantics.
 
-Không retry vô hạn khi conflict. Việc ép cập nhật lại bằng revision mới có thể tái tạo lost update ở tầng nghiệp vụ.
+Do not retry infinitely on conflict. Forcing an update again with the new revision can recreate lost updates at the business layer.
 
-## 11. Mở rộng schema mà không trộn với revision
+## 11. Evolving Schema Without Mixing It with Revision
 
-Giả sử schema 2 thêm locale và timezone:
+Suppose schema 2 adds locale and timezone:
 
 ```text
 schema_version = 2
@@ -588,103 +588,103 @@ locale = vi-VN
 timezone = Asia/Ho_Chi_Minh
 ```
 
-Migration một hồ sơ cũng là thay đổi trạng thái. Nó cần kiểm tra generation, expected revision và schema hiện tại; nếu chấp nhận, cập nhật schema mới cùng revision tăng một.
+Migrating a profile is also a state change. It must check generation, expected revision, and current schema; if accepted, it updates to the new schema along with incrementing revision by one.
 
-Một kế hoạch tham khảo:
+A reference plan:
 
-1. Reader mới hiểu cả schema 1 và 2, với default có ý nghĩa cho field mới.
-2. Quyết định writer cũ có được tiếp tục phục vụ hay phải nâng cấp trước.
-3. Migration chỉ nhận hồ sơ schema 1 còn đúng revision/generation.
-4. Ghi các field mới, schema_version=2 và revision mới trong thao tác được bảo vệ.
-5. Kiểm tra số lượng thành công/conflict/lỗi; retry conflict bằng quy trình đọc lại.
-6. Dừng writer cũ hoặc để nó từ chối schema 2, không cho ghi lùi schema.
-7. Chỉ dọn dữ liệu tương thích cũ khi điều kiện rollout cho phép.
+1. New readers understand both schema 1 and 2, with meaningful defaults for the new fields.
+2. Decide whether old writers may continue serving or must be upgraded first.
+3. Migration accepts only schema 1 profiles with matching revision/generation.
+4. Write the new fields, schema_version=2, and the new revision in a protected operation.
+5. Inspect counts of successes/conflicts/errors; retry conflicts using the re-read workflow.
+6. Stop old writers or make them reject schema 2, preventing schema downgrades.
+7. Clean up old compatibility data only when rollout conditions allow.
 
-Script tham khảo hiện cố ý chỉ hỗ trợ schema 1 và sẽ trả SCHEMA_MISMATCH trên schema 2. Để hoàn thành bài mở rộng, viết giao thức migration riêng hoặc nâng writer theo hợp đồng đã chọn; không xóa kiểm tra schema cho lệnh chạy được.
+The reference script intentionally supports only schema 1 and will return SCHEMA_MISMATCH on schema 2. To complete the extension exercise, write a separate migration protocol or upgrade writers under the chosen contract; do not delete the schema check just to make the command run.
 
-Không quét và migrate toàn bộ hồ sơ trong một Lua script dài. Mỗi lần xử lý một phạm vi nhỏ ở client, còn check-and-write của từng hồ sơ giữ nguyên tử. Trong Cluster, chỉ những key được khai báo và phù hợp slot mới được dùng trong script.
+Do not scan and migrate all profiles in a single long Lua script. Process a small scope at a time from the client, keeping each profile's check-and-write atomic. In Cluster, only declared keys fitting slot constraints may be used in a script.
 
-Rollback code không tự rollback dữ liệu. Cần trả lời code cũ còn đọc/ghi schema 2 được không trước khi cho phép downgrade.
+Rolling back code does not automatically roll back data. You must answer whether old code can still read/write schema 2 before allowing a downgrade.
 
-## 12. Những giới hạn cần giải thích được
+## 12. Limitations That Must Be Explainable
 
-### 12.1. Hash chỉ giữ trạng thái hiện tại
+### 12.1. Hash Only Holds Current State
 
-revision=17 không có nghĩa Redis giữ sẵn 16 bản trước. Muốn audit/history phải có cơ chế lưu riêng, retention và mô hình truy vấn.
+`revision=17` does not mean Redis keeps the 16 prior versions. If audit/history is needed, there must be a separate storage mechanism, retention, and query model.
 
-Nếu thêm Stream sự kiện thay đổi, phải giải quyết tính nhất quán giữa cập nhật Hash và ghi event; hai command độc lập có khoảng trống. Việc mở rộng đó là một bài thiết kế khác, không được ngầm coi đã có trong script một key này.
+If adding a Stream of change events, consistency between updating the Hash and writing the event must be solved; two independent commands have a gap. That extension is a separate design problem and must not be assumed to exist inside this single-key script.
 
-### 12.2. Tất cả writer phải tôn trọng giao thức
+### 12.2. All Writers Must Respect the Protocol
 
-Một service dùng HSET trực tiếp vẫn có thể phá mọi bất biến. Redis không tự ép tên field revision thành khóa optimistic.
+A service calling HSET directly can still break every invariant. Redis does not automatically enforce a field named revision as an optimistic lock.
 
-Giới hạn quyền và keyspace của thành phần ghi, dùng repository/API chung và kiểm tra đường admin/migration. ACL theo key pattern giúp giảm phạm vi truy cập, nhưng không tự thực thi quy tắc “mọi HSET phải tăng revision”.
+Restrict permissions and keyspace of writers, use a shared repository/API, and audit admin/migration paths. Key-pattern ACLs reduce access scope, but do not automatically enforce the rule "every HSET must increment revision".
 
-### 12.3. Version không thay persistence và consistency
+### 12.3. Versioning Does Not Replace Persistence and Consistency
 
-Một ghi nguyên tử vẫn có thể chịu cửa sổ mất dữ liệu khi crash/failover theo cấu hình. Đọc replica trễ có thể nhận revision cũ rồi patch primary bị conflict; đây là điều cần dự kiến khi chọn read policy.
+An atomic write can still face a data-loss window on crash/failover depending on configuration. Reading a lagging replica can return an old revision, causing a patch against the primary to conflict; this must be anticipated when choosing a read policy.
 
-Khôi phục backup có thể đưa generation/revision về trạng thái trước. Muốn chống request cũ sau restore phải có quy trình recovery, epoch/đổi generation hoặc nguồn phiên bản đủ thẩm quyền ngoài snapshot bị rollback.
+Restoring a backup can revert generation/revision to an earlier state. To reject stale requests after a restore, you need a recovery procedure, epoch/generation rotation, or an authoritative version source outside the rolled-back snapshot.
 
-Không dùng updated_at_ms để chữa vấn đề này bằng so sánh “timestamp lớn hơn thắng” mà thiếu hợp đồng clock và nguồn chuẩn.
+Do not use `updated_at_ms` to patch around this by comparing "higher timestamp wins" without a clock contract and authoritative source.
 
-### 12.4. Email, auth và truy vấn không tự xuất hiện
+### 12.4. Email, Auth, and Queries Do Not Appear Automatically
 
-Bài lưu email như field hồ sơ, không bảo đảm uniqueness, không cung cấp tìm theo email và không làm email trở thành credential.
+The exercise stores email as a profile field; it does not enforce uniqueness, provide email lookup, or make email a credential.
 
-Không lưu password dạng rõ trong Hash này. Quyền người dùng sửa hồ sơ của mình phải được kiểm tra ở tầng truy cập; tenant_id trong request không phải bằng chứng đã được phân quyền.
+Do not store plaintext passwords in this Hash. A user's permission to edit their own profile must be checked at the access layer; `tenant_id` in the request is not proof of authorization.
 
-Nếu cần chỉ mục email -> user, phải thiết kế thêm kiểm tra uniqueness, cập nhật/xóa index và ràng buộc Cluster. Một Hash theo ID không tự trả lời mọi truy vấn.
+If an email -> user index is needed, you must design uniqueness checks, index updates/deletes, and Cluster constraints separately. A Hash keyed by ID does not automatically answer every query.
 
-## 13. Bộ tiêu chí nghiệm thu của người học
+## 13. Learner Acceptance Criteria
 
-Các ca sau chạy trên fixture riêng; reset bằng giao thức tạo trong môi trường lab, không sửa hồ sơ thật để thử lỗi:
+The following cases run on dedicated fixtures; reset via the creation protocol in the lab environment, and do not modify real profiles to test errors:
 
-| Ca | Kết quả mong đợi |
+| Case | Expected Result |
 |---|---|
-| Tạo khi chưa có key | Đủ 9 field, revision 1, generation đúng, PTTL -1 |
-| Tạo đồng thời cùng ID | Chỉ một create được chấp nhận |
-| Đọc hồ sơ | Name/email đi cùng generation/schema/revision |
-| Patch đúng expected | OK, revision tăng một, identity không đổi |
-| Hai patch cùng revision | Một OK, một CONFLICT, không trộn payload |
-| Request generation cũ | GENERATION_MISMATCH, không ghi |
-| Key không tồn tại | NOT_FOUND, không tạo Hash một phần |
-| Key String cùng tên | WRONG_TYPE, không đổi thành Hash bằng xóa mù |
-| Thiếu metadata bắt buộc | CORRUPT_METADATA, không tự reset revision |
-| Schema không hỗ trợ | SCHEMA_MISMATCH, không ghi lùi schema |
-| Revision có leading zero | Bị từ chối theo hợp đồng |
-| Revision gần giới hạn 64-bit | Tăng đúng dạng thập phân, không mất chữ số |
-| Revision bằng giới hạn | REVISION_EXHAUSTED, không reset về 1 |
-| TTL dương ngoài policy | TTL_POLICY_MISMATCH, không âm thầm PERSIST |
-| Input Unicode vượt byte limit | Bị từ chối, không ghi một phần |
-| Timeout sau dispatch | Xử lý kết quả chưa rõ; không báo chắc thất bại |
-| Delete rồi create generation mới | Request cũ không sửa được hồ sơ mới |
-| Migration cạnh tranh patch | Chỉ một thao tác thắng revision hiện tại |
+| Create when key does not exist | All 9 fields, revision 1, right generation, PTTL -1 |
+| Concurrent create with same ID | Only one create accepted |
+| Read profile | Name/email accompanied by generation/schema/revision |
+| Patch with matching expected | OK, revision increments by one, identity unchanged |
+| Two patches with same revision | One OK, one CONFLICT, no mixed payload |
+| Request with old generation | GENERATION_MISMATCH, no write |
+| Key does not exist | NOT_FOUND, no partial Hash created |
+| String key with same name | WRONG_TYPE, not converted to Hash by blind deletion |
+| Missing required metadata | CORRUPT_METADATA, revision not auto-reset |
+| Unsupported schema | SCHEMA_MISMATCH, no schema downgrade |
+| Revision with leading zero | Rejected per contract |
+| Revision near 64-bit limit | Incremented accurately in decimal form, no lost digits |
+| Revision at limit | REVISION_EXHAUSTED, does not reset to 1 |
+| Positive TTL outside policy | TTL_POLICY_MISMATCH, does not silently PERSIST |
+| Unicode input exceeding byte limit | Rejected, no partial write |
+| Timeout after dispatch | Treated as indeterminate outcome; not reported as guaranteed failure |
+| Delete then create new generation | Old request cannot edit new profile |
+| Migration racing with patch | Only one operation wins the current revision |
 
-Với revision lớn, thêm fixture 9007199254740992 rồi patch thành 9007199254740993 để phát hiện đường code vô tình chuyển qua số thực. Tạo fixture này bằng công cụ lab có chủ đích; writer nghiệp vụ vẫn phải dùng giao thức.
+For large revisions, add a fixture at 9007199254740992 and patch it to 9007199254740993 to catch code paths that accidentally convert through floating-point numbers. Create this fixture with a deliberate lab tool; business writers must still use the protocol.
 
-Kiểm tra trạng thái trước/sau theo map field, không so byte output HGETALL theo thứ tự. Những nhánh bị từ chối phải giữ nguyên dữ liệu; kết quả OK phải tương ứng đúng revision và payload.
+Check before/after state by field map, not by comparing HGETALL byte output order. Rejected branches must leave data untouched; OK results must correspond exactly to the new revision and payload.
 
-## 14. Bài nộp và phần tự giải thích
+## 14. Submissions and Self-Explanation
 
-Người học cần cung cấp:
+Learners must provide:
 
-- Sơ đồ key, bảng field và ba khái niệm schema/revision/generation.
-- Transcript tạo, đọc và hai client cạnh tranh.
-- Lua patch cùng adapter Java đã nối đúng serializer/resource.
-- Kết quả các ca quan trọng: conflict, generation, schema, thiếu metadata và revision lớn.
-- Kế hoạch migration schema 1 sang 2 và rollback.
-- Giới hạn thiết kế về idempotency, history, TTL/eviction và recovery.
+- Key layout, field table, and the three concepts schema/revision/generation.
+- Transcript of creation, reading, and two contending clients.
+- Patch Lua script together with the Java adapter wired with the right serializer/resource.
+- Results of key cases: conflict, generation, schema, missing metadata, and large revision.
+- Migration plan from schema 1 to 2 and rollback.
+- Design limitations regarding idempotency, history, TTL/eviction, and recovery.
 
-Các câu hỏi kiểm tra hiểu:
+Comprehension check questions:
 
-1. Vì sao chỉ HINCRBY revision chưa ngăn lost update?
-2. Vì sao timestamp mới hơn không thay được expected revision?
-3. Nếu client chỉ sửa tên, có nên gửi lại email cũ mà nó không quan tâm không?
-4. Khi xóa/tạo lại cùng user ID, generation giải quyết điều gì?
-5. Vì sao restore backup vẫn cần xử lý request cũ dù có generation?
-6. Tại sao không chạy script migrate toàn bộ tenant?
-7. Khi một client khác HSET trực tiếp, bất biến nào bị phá?
-8. Nếu cần cập nhật email index ở key khác, thiết kế phải bổ sung gì?
+1. Why does simply calling HINCRBY on revision not prevent lost updates?
+2. Why can a newer timestamp not replace expected revision?
+3. If a client only edits the name, should it resend an old email it does not care about?
+4. When deleting/recreating the same user ID, what does generation solve?
+5. Why does backup restoration still need to handle old requests even with generation?
+6. Why not run a script to migrate an entire tenant at once?
+7. When another client calls HSET directly, which invariants are broken?
+8. If an email index in another key needs updating, what must the design add?
 
-Một bài đạt yêu cầu không chỉ lưu được vài field vào Hash. Nó phải cho thấy dữ liệu, metadata phiên bản và ý định cập nhật cùng tham gia một giao thức rõ ràng, với conflict và lỗi được quan sát và xử lý đúng.
+A satisfactory submission does not just store a few fields in a Hash. It must show data, version metadata, and update intent participating together in a clear protocol, with conflicts and errors properly observed and handled.

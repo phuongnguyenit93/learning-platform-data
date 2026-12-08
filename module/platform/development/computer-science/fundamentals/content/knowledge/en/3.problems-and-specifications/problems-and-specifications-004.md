@@ -1,108 +1,108 @@
-# Ràng buộc chức năng, tài nguyên, thời gian và môi trường thực thi
+# Functional, Resource, Time, and Execution Environment Constraints
 
-Một bài toán tin học không chỉ yêu cầu “tìm ra đáp án”. Lời giải còn phải **đúng với quy tắc nghiệp vụ**, **dùng tài nguyên trong giới hạn**, **đáp ứng tốc độ hoặc thời hạn cần thiết** và **chạy được ở môi trường thực tế**. Cùng một thuật toán có thể là lựa chọn tốt trên máy cá nhân nhưng không phù hợp trên thiết bị ít bộ nhớ; một chương trình cho ra kết quả đúng nhưng phản hồi sau 30 giây có thể không đáp ứng yêu cầu của dịch vụ trực tuyến.
+A computer science problem does not only ask to "find an answer." The solution must also **obey business rules**, **stay within resource limits**, **meet required speed or deadlines**, and **run in the real environment**. The same algorithm may be a fine choice on a personal computer yet unsuitable on a memory-constrained device; a program producing the right answer after 30 seconds may fail the needs of an online service.
 
-Trong khoa học máy tính, việc xác định các ràng buộc là bước nối giữa **phát biểu bài toán**, **đặc tả có thể kiểm chứng**, **lựa chọn thuật toán/cấu trúc dữ liệu** và **thiết kế chương trình vận hành thực tế**. Bài này phân biệt bốn nhóm ràng buộc và trình bày cách viết, phân tích, kiểm thử và xử lý mâu thuẫn giữa chúng.
+In computer science, identifying constraints is the bridge connecting **problem statements**, **verifiable specifications**, **algorithm/data-structure selection**, and **practical program design**. This lesson distinguishes four groups of constraints and presents how to write, analyze, test, and resolve conflicts among them.
 
-## 1. Từ phát biểu bài toán đến đặc tả có thể kiểm chứng
+## 1. From Problem Statement to Verifiable Specification
 
-Xét yêu cầu: “Xây dựng chức năng đăng ký lớp học cho sinh viên, chạy nhanh và không bị lỗi khi nhiều người truy cập.”
+Consider the requirement: "Build a class enrollment feature for students, fast and error-free when many people access it."
 
-Phát biểu này cho biết hướng giải quyết nhưng chưa đủ để lập trình và kiểm thử. “Đăng ký” có nghĩa gì nếu lớp đã đầy? Có cho đăng ký trùng không? “Nhanh” là bao nhiêu mili giây? “Nhiều người” là bao nhiêu yêu cầu mỗi giây? Chạy trên máy chủ nào, có cơ sở dữ liệu hay không?
+This statement indicates direction but is insufficient for programming and testing. What does "enroll" mean if the class is full? Are duplicate enrollments allowed? How many milliseconds is "fast"? How many requests per second is "many people"? Which server does it run on, and is there a database?
 
-Một **đặc tả (specification)** giúp làm rõ:
+A **specification** clarifies:
 
-- **Đầu vào:** Dữ liệu, định dạng, miền giá trị, độ lớn và nguồn dữ liệu.
-- **Đầu ra:** Kết quả, mã trạng thái, thay đổi trạng thái hệ thống và tác dụng phụ được phép.
-- **Điều kiện và bất biến:** Điều phải đúng trước, trong hoặc sau khi xử lý.
-- **Các giới hạn:** Nguồn lực được cấp, thời gian cho phép và môi trường được hỗ trợ.
-- **Cách nghiệm thu:** Trường hợp kiểm thử hoặc phép đo cho biết yêu cầu đã được đáp ứng hay chưa.
+- **Inputs:** Data, format, value domains, size, and data sources.
+- **Outputs:** Results, status codes, system state changes, and permitted side effects.
+- **Conditions and invariants:** What must be true before, during, or after processing.
+- **Limits:** Allocated resources, allowed time, and supported environment.
+- **Acceptance methods:** Test cases or measurements showing whether requirements are met.
 
-Một cách viết gọn:
+Succinctly:
 
-> **Bài toán = đầu vào + đầu ra + quy tắc đúng đắn + các ràng buộc + tiêu chí nghiệm thu.**
+> **Problem = inputs + outputs + correctness rules + constraints + acceptance criteria.**
 
-Đặc tả không nhất thiết là một tài liệu dài. Một bài toán thuật toán có thể chỉ cần vài dòng xác định kích thước đầu vào, kết quả, giới hạn thời gian và bộ nhớ. Một dịch vụ có nhiều người dùng có thể cần hợp đồng API, quy tắc dữ liệu, mô hình tải, môi trường triển khai và phương án xử lý lỗi.
+A specification does not need to be a long document. An algorithmic problem may only need a few lines defining input size, output, time limit, and memory limit. A multi-user service may need API contracts, data rules, load models, deployment environments, and error-handling plans.
 
-### 1.1. Bốn nhóm ràng buộc chính
+### 1.1. Four Main Constraint Categories
 
-| Nhóm | Trả lời câu hỏi | Ví dụ cụ thể | Cách kiểm chứng điển hình |
+| Category | Answers the question | Concrete example | Typical verification method |
 | --- | --- | --- | --- |
-| **Chức năng** | Hệ thống phải làm gì và điều gì không được vi phạm? | Không ghi hai lượt đăng ký cho cùng sinh viên trong cùng lớp; không vượt quá số chỗ | Kiểm thử đầu vào/đầu ra, bất biến dữ liệu, kiểm thử đồng thời |
-| **Tài nguyên** | Có thể tiêu thụ bao nhiêu CPU, RAM, dung lượng, kết nối, băng thông? | Một tiến trình ứng dụng dùng tối đa 512 MiB RAM | Đo tài nguyên trong tải quy định, thử giới hạn và quan sát |
-| **Thời gian** | Phải hoàn tất hoặc phản hồi trước khi nào, dưới tải nào? | 95% yêu cầu đăng ký phản hồi trong 250 ms ở mức 100 yêu cầu/giây | Đo độ trễ, thông lượng, deadline và tỷ lệ lỗi |
-| **Môi trường thực thi** | Chương trình phải chạy trong điều kiện phần cứng, phần mềm, mạng, quyền và dữ liệu nào? | Linux x86-64, Python 3.12, PostgreSQL 16, mạng riêng giữa ứng dụng và DB | Kiểm thử tương thích, triển khai và chạy trên môi trường mục tiêu |
+| **Functional** | What must the system do and what must never be violated? | Do not record two enrollments for the same student in the same class; do not exceed seat capacity | Input/output tests, data invariants, concurrency tests |
+| **Resource** | How much CPU, RAM, storage, connections, bandwidth may be consumed? | An application process uses at most 512 MiB of RAM | Measure resources under specified load, boundary testing, monitoring |
+| **Time** | By when or how fast must it finish or respond, under what load? | 95% of enrollment requests respond within 250 ms at 100 requests/second | Measure latency, throughput, deadlines, and error rate |
+| **Execution environment** | Under what hardware, software, network, permission, and data conditions must it run? | Linux x86-64, Python 3.12, PostgreSQL 16, private network between app and DB | Compatibility tests, deploy and run on target environment |
 
-Các nhóm có **quan hệ chặt chẽ**. Giới hạn RAM ảnh hưởng cấu trúc dữ liệu; giới hạn độ trễ ảnh hưởng chiến lược truy vấn; hệ quản trị cơ sở dữ liệu ảnh hưởng cách đảm bảo giao dịch đồng thời. Việc phân loại giúp suy luận và phân công, nhưng một yêu cầu có thể thuộc nhiều góc nhìn. Ví dụ “không mất đăng ký đã xác nhận khi máy chủ khởi động lại” vừa là yêu cầu đúng đắn về trạng thái bền vững, vừa phụ thuộc cơ chế lưu trữ và môi trường vận hành.
+These categories are **closely interrelated**. RAM limits affect data structures; latency limits affect query strategies; the DBMS affects how concurrent transactions are guaranteed. Categorizing helps reasoning and task division, though one requirement can span multiple views. For instance, "do not lose confirmed enrollments when the server restarts" is both a functional persistence correctness requirement and dependent on storage mechanisms and operating environment.
 
-### 1.2. Phân biệt yêu cầu, ràng buộc, giả định và mục tiêu
+### 1.2. Distinguishing Requirements, Constraints, Assumptions, and Goals
 
-- **Yêu cầu:** Điều cần đáp ứng để giải bài toán, chẳng hạn “cho phép hủy đăng ký trước hạn”.
-- **Ràng buộc:** Điều kiện giới hạn hoặc bắt buộc khi giải, chẳng hạn “không vượt quá 60 chỗ” hoặc “chỉ được dùng 512 MiB RAM”. Một yêu cầu cũng có thể được diễn đạt thành ràng buộc.
-- **Giả định:** Điều tạm coi là đúng, chẳng hạn “mỗi yêu cầu đến từ người dùng đã xác thực”. Giả định phải được ghi rõ và xác nhận; nếu sai, lời giải có thể không đúng.
-- **Mục tiêu tối ưu:** Điều muốn làm tốt hơn, chẳng hạn “giảm chi phí vận hành” hoặc “giảm độ trễ trung bình”. Mục tiêu tối ưu có thể phải nhường chỗ cho các ràng buộc bắt buộc.
+- **Requirement:** Something needed to solve the problem, such as "allow cancelling enrollment before the deadline."
+- **Constraint:** A limiting or mandatory condition when solving, such as "do not exceed 60 seats" or "use at most 512 MiB of RAM." A requirement can also be phrased as a constraint.
+- **Assumption:** Something temporarily treated as true, such as "every request comes from an authenticated user." Assumptions must be documented and confirmed; if false, the solution may become invalid.
+- **Optimization goal:** Something we want to improve, such as "reduce operating cost" or "reduce average latency." Optimization goals may have to yield to mandatory constraints.
 
-Không nên thay điều kiện nghiệm thu bằng tính từ mơ hồ như “nhanh”, “ổn định”, “ít tài nguyên”, “tương thích mọi nền tảng”. Chúng phải được làm rõ bằng đơn vị, phạm vi, dữ liệu và phương pháp đo.
+Do not replace acceptance conditions with vague adjectives like "fast", "stable", "lightweight", or "cross-platform." They must be made concrete with units, scope, data, and measurement methods.
 
-## 2. Ràng buộc chức năng: xác định điều gì được coi là đúng
+## 2. Functional Constraints: Defining What Counts as Correct
 
-**Ràng buộc chức năng** mô tả hành vi được phép, đầu ra mong đợi và các điều kiện hệ thống không được vi phạm. Chúng thường xuất phát từ quy tắc nghiệp vụ, cấu trúc dữ liệu và hợp đồng giao tiếp giữa các thành phần.
+**Functional constraints** describe permitted behavior, expected outputs, and conditions the system must not violate. They usually originate from business rules, data structures, and component communication contracts.
 
-Với chức năng đăng ký lớp học, ta cần xác định tối thiểu:
+For the class enrollment feature, we must specify at minimum:
 
-1. Mỗi lớp có mã định danh và sức chứa là số nguyên không âm.
-2. Mỗi sinh viên có mã định danh hợp lệ và chỉ được đăng ký một lần cho mỗi lớp.
-3. Không nhận thêm đăng ký khi lớp đã đủ chỗ.
-4. Đăng ký hợp lệ làm tăng số lượt đăng ký đang hoạt động đúng một đơn vị.
-5. Yêu cầu không hợp lệ hoặc bị từ chối không làm thay đổi trạng thái đăng ký.
-6. Hai yêu cầu đồng thời phải được xử lý sao cho các quy tắc trên vẫn đúng.
-7. Hệ thống trả mã kết quả đủ rõ để bên gọi biết đã đăng ký, đã đăng ký trước đó, hết chỗ hay dữ liệu không hợp lệ.
+1. Each class has an identifier and a non-negative integer capacity.
+2. Each student has a valid identifier and may enroll at most once per class.
+3. No new enrollments are accepted once the class is full.
+4. A valid enrollment increases active enrollment count by exactly one.
+5. Invalid or rejected requests do not alter enrollment state.
+6. Concurrent requests must be processed so that the rules above still hold.
+7. The system returns status codes clear enough for callers to know whether enrollment succeeded, was already enrolled, was full, or had invalid data.
 
-### 2.1. Tiền điều kiện, hậu điều kiện và bất biến
+### 2.1. Preconditions, Postconditions, and Invariants
 
-Để mô tả chính xác, đặt:
+To describe precisely, let:
 
-- \(C\): sức chứa của một lớp, là số nguyên không âm.
-- \(S\): tập mã sinh viên đang đăng ký lớp đó.
-- \(x\): mã sinh viên gửi yêu cầu đăng ký.
-- \(S'\): tập mã sau khi yêu cầu hoàn tất.
+- \(C\): capacity of a class, a non-negative integer.
+- \(S\): set of student IDs currently enrolled in that class.
+- \(x\): student ID submitting an enrollment request.
+- \(S'\): set of IDs after the request completes.
 
-**Tiền điều kiện (precondition)** là điều cần đúng khi áp dụng một thao tác đã định nghĩa, ví dụ lớp tồn tại, mã lớp hợp lệ và người yêu cầu đã được xác thực, có quyền đăng ký. Khi đầu vào không đáp ứng tiền điều kiện, hợp đồng phải xác định phản hồi; không nên để chương trình tự phát sinh trạng thái không rõ ràng.
+A **precondition** is what must hold when applying a defined operation—for example, the class exists, the class ID is valid, and the requester is authenticated and permitted to enroll. When input fails preconditions, the contract must specify the response; do not let the program produce undefined states.
 
-**Bất biến (invariant)** là điều phải luôn giữ đúng tại các thời điểm có thể quan sát theo mô hình giao dịch:
+An **invariant** is what must always remain true at observable points under the transaction model:
 
 \[
 0 \leq |S| \leq C.
 \]
 
-Vì \(S\) là một tập hợp, một mã sinh viên không thể xuất hiện hai lần trong *mô hình*. Khi triển khai bằng bảng cơ sở dữ liệu, ta cần ràng buộc duy nhất tương ứng; chỉ viết “dữ liệu là tập hợp” trong tài liệu không tự ngăn được bản ghi trùng.
+Because \(S\) is a set, a student ID cannot appear twice in the *model*. When implementing with a database table, a corresponding unique constraint is needed; merely writing "data is a set" in documentation does not prevent duplicate records on its own.
 
-**Hậu điều kiện (postcondition)** mô tả trạng thái sau thao tác:
+**Postconditions** describe the state after the operation:
 
-- Nếu \(x\notin S\) và \(|S|<C\), kết quả là **ENROLLED**, với \(S'=S\cup\{x\}\).
-- Nếu \(x\in S\), kết quả là **ALREADY_ENROLLED**, với \(S'=S\).
-- Nếu \(x\notin S\) và \(|S|=C\), kết quả là **FULL**, với \(S'=S\).
-- Nếu yêu cầu không hợp lệ hoặc không được phép, kết quả là lỗi tương ứng, với \(S'=S\).
+- If \(x\notin S\) and \(|S|<C\), outcome is **ENROLLED**, with \(S'=S\cup\{x\}\).
+- If \(x\in S\), outcome is **ALREADY_ENROLLED**, with \(S'=S\).
+- If \(x\notin S\) and \(|S|=C\), outcome is **FULL**, with \(S'=S\).
+- If the request is invalid or unauthorized, outcome is the corresponding error, with \(S'=S\).
 
-Một chi tiết quan trọng là thứ tự kiểm tra: xác thực và phân quyền phải được xử lý trước khi tiết lộ thông tin nhạy cảm; điều kiện “đã đăng ký” có thể được kiểm tra trước “lớp đầy” nếu hợp đồng quy định yêu cầu lặp lại trả **ALREADY_ENROLLED**. Tập hợp ví dụ ở trên giả định chỉ xét đăng ký đang hoạt động; nếu có trạng thái chờ, đã hủy, đã chuyển lớp, cần đặc tả thêm.
+An important detail is check ordering: authentication and authorization must be processed before leaking sensitive information; "already enrolled" may be checked before "class full" if the contract specifies repeated requests return **ALREADY_ENROLLED**. The example sets above assume only active enrollments; if waitlisted, cancelled, or transferred statuses exist, further specification is required.
 
-### 2.2. Các trường hợp biên dễ bị bỏ sót
+### 2.2. Easily Overlooked Edge Cases
 
-| Trường hợp | Câu hỏi đặc tả phải trả lời |
+| Case | Question the specification must answer |
 | --- | --- |
-| Sức chứa bằng 0 | Có luôn từ chối đăng ký mới không? |
-| Lớp còn đúng một chỗ | Ai được nhận nếu có hai yêu cầu đồng thời? |
-| Sinh viên gửi lại yêu cầu do mất mạng | Có tạo thêm bản ghi hay tăng số lượng hai lần không? |
-| Mã sinh viên có chữ thường, khoảng trắng hoặc Unicode lạ | Bị từ chối hay được chuẩn hóa theo quy tắc nào? |
-| Lớp bị xóa trong khi đang đăng ký | Phản hồi và trạng thái giao dịch được xử lý thế nào? |
-| Yêu cầu thất bại sau khi ghi một phần | Có hoàn tác được không, kết quả trả về có chính xác không? |
-| Người dùng không có quyền | Có lộ thông tin lớp hoặc danh sách sinh viên không? |
+| Capacity equals 0 | Should new enrollments always be rejected? |
+| Class has exactly one seat left | Who gets it under two concurrent requests? |
+| Student resends request due to network drop | Does it create an extra record or increment count twice? |
+| Student ID has lowercase, spaces, or unusual Unicode | Rejected or normalized by which rule? |
+| Class is deleted during enrollment | How are the response and transaction state handled? |
+| Request fails after partial write | Can it be rolled back, and is the return result accurate? |
+| Unauthorized user | Is class info or student list leaked? |
 
-Những tình huống này làm rõ rằng đặc tả chức năng cần xét **đầu vào, trạng thái, lỗi và tính đồng thời**, không chỉ một kịch bản thành công.
+These scenarios make clear that functional specifications must address **inputs, state, errors, and concurrency**, not just a single success scenario.
 
-### 2.3. Mô hình hóa bằng hàm thuần trước khi xét lưu trữ
+### 2.3. Modeling with a Pure Function Before Addressing Storage
 
-Để học và kiểm chứng quy tắc cơ bản, có thể viết một hàm Python không thay đổi tập đầu vào:
+To study and verify core rules, we can write a Python function that does not mutate the input set:
 
 ~~~python
 import re
@@ -112,9 +112,9 @@ def decide_enrollment(
     enrolled_ids: set[str],
     capacity: int,
 ) -> str:
-    """Chỉ quyết định trạng thái, không ghi dữ liệu."""
+    """Only decides status; does not persist data."""
     if capacity < 0:
-        raise ValueError("Sức chứa phải không âm")
+        raise ValueError("Capacity must be non-negative")
 
     if not isinstance(student_id, str) or not re.fullmatch(
         r"SV[0-9]{6}", student_id
@@ -136,198 +136,198 @@ assert decide_enrollment("SV000003", members, 3) == "CAN_ENROLL"
 assert decide_enrollment("SV000002", members, 3) == "ALREADY_ENROLLED"
 assert decide_enrollment("SV000003", members, 2) == "FULL"
 assert decide_enrollment("abc", members, 3) == "INVALID_ID"
-assert members == {"SV000001", "SV000002"}  # Không thay đổi dữ liệu.
+assert members == {"SV000001", "SV000002"}  # Data not modified.
 ~~~
 
-Ở đây, định dạng SV và sáu chữ số ASCII là **một giả định minh họa** cho đầu vào. Mã thực tế của tổ chức có thể dùng quy tắc khác. Hàm cũng **không thực hiện xác thực, không ghi DB và không bảo đảm an toàn khi hai yêu cầu đồng thời**. Nó chỉ thể hiện phần quyết định có thể kiểm thử đơn lẻ. Điều này giúp phân biệt giữa mô hình chức năng và chương trình hoàn chỉnh.
+Here, the `SV` prefix and six ASCII digits are **an illustrative input assumption**. Real organization IDs may follow other rules. The function also **performs no authentication, writes no DB records, and provides no safety when two requests run concurrently**. It captures only the decision logic testable in isolation. This helps separate the functional model from the complete program.
 
-## 3. Ràng buộc tài nguyên: giới hạn chi phí tính toán và lưu trữ
+## 3. Resource Constraints: Limiting Compute and Storage Costs
 
-Một giải pháp đúng về mặt logic vẫn có thể thất bại nếu yêu cầu nhiều tài nguyên hơn môi trường cho phép. Các loại tài nguyên thường gặp gồm:
+A logically correct solution can still fail if it demands more resources than the environment allows. Common resource types include:
 
-| Tài nguyên | Đơn vị/đại lượng có thể đo | Ví dụ ràng buộc |
+| Resource | Measurable unit / metric | Example constraint |
 | --- | --- | --- |
-| Bộ nhớ chính (RAM) | MiB, GiB, bộ nhớ cực đại mỗi tiến trình | Tiến trình xử lý không vượt 512 MiB RAM |
-| CPU | Số lõi/vCPU, thời gian CPU, mức sử dụng | Có một vCPU dành cho tiến trình ứng dụng |
-| Lưu trữ | Dung lượng byte, số lượng bản ghi, tốc độ I/O | Chỉ lưu tệp tạm tổng cộng tối đa 2 GiB |
-| Mạng | Dung lượng truyền, thông lượng, số kết nối, giới hạn gói tin | Mỗi yêu cầu chỉ có payload tối đa 1 MiB |
-| Kết nối và tác vụ đồng thời | Số kết nối DB, luồng, tiến trình, hàng đợi | Nhóm kết nối DB có tối đa 20 kết nối |
-| Dịch vụ bên ngoài | Giới hạn số lần gọi API, quota | Tối đa 50 lần gọi API/giây |
+| Main memory (RAM) | MiB, GiB, peak memory per process | Processing process does not exceed 512 MiB RAM |
+| CPU | Cores/vCPUs, CPU time, utilization | One vCPU allocated for the application process |
+| Storage | Bytes, record count, I/O rate | Temporary files stored at most 2 GiB total |
+| Network | Transfer volume, throughput, connection count, packet limits | Each request has payload at most 1 MiB |
+| Connections and concurrency | DB connection count, threads, processes, queues | DB connection pool has at most 20 connections |
+| External services | API call rate limits, quota | At most 50 API calls/second |
 
-Không phải mọi tài nguyên đều có cùng đơn vị. **MB** thường được hiểu là \(10^6\) byte, còn **MiB** bằng \(2^{20}\) byte; ghi rõ đơn vị để tránh sai lệch. “RAM tối đa 512 MiB” cũng cần xác định áp dụng cho một tiến trình, một container hay toàn hệ thống, và đo theo chỉ số nào.
+Not every resource uses the same units. **MB** is usually understood as \(10^6\) bytes, whereas **MiB** equals \(2^{20}\) bytes; write explicit units to avoid discrepancies. "Max 512 MiB RAM" also needs to state whether it applies to one process, one container, or the whole system, and by which metric it is measured.
 
-### 3.1. Phân tích độ phức tạp trước khi đo thực tế
+### 3.1. Analyzing Complexity Before Measuring in Practice
 
-Trong khoa học máy tính, thường dùng:
+In computer science, we commonly use:
 
-- **Độ phức tạp thời gian** \(T(n)\): lượng công việc tính toán theo kích thước đầu vào \(n\).
-- **Độ phức tạp không gian** \(M(n)\): bộ nhớ phụ hoặc tổng bộ nhớ, tùy quy ước phân tích; phải nói rõ.
-- **Big-O:** Cách mô tả cận trên về tốc độ tăng theo \(n\), thường bỏ qua hằng số và các hạng tăng chậm hơn khi xét quy mô lớn.
+- **Time complexity** \(T(n)\): amount of computational work as a function of input size \(n\).
+- **Space complexity** \(M(n)\): auxiliary memory or total memory, depending on analysis convention; must be stated explicitly.
+- **Big-O:** A way to describe an upper bound on growth rate with \(n\), typically dropping constants and slower-growing terms at large scale.
 
-Ví dụ, tìm một mã trong mảng chưa sắp xếp thường cần \(O(n)\) phép so sánh ở trường hợp xấu. Nếu tạo một tập hợp dựa trên bảng băm, việc xây tập hợp thường có chi phí kỳ vọng \(O(n)\) và dùng \(O(n)\) bộ nhớ phụ; mỗi lần kiểm tra thành viên thường \(O(1)\) trung bình, nhưng không được coi là bảo đảm tuyệt đối trong mọi trường hợp.
+For example, finding an ID in an unsorted array usually requires \(O(n)\) comparisons in the worst case. If we build a hash-table-backed set, constructing the set typically has \(O(n)\) expected cost and uses \(O(n)\) auxiliary memory; each membership check is typically \(O(1)\) on average, though this must not be treated as an absolute guarantee in every case.
 
-Nếu kiểm tra \(q\) lần trên cùng dữ liệu, mô hình chi phí đơn giản là:
+If we perform \(q\) lookups on the same data, a simple cost model is:
 
 \[
-T_{\text{quét}}(n,q)=O(qn), \qquad
-T_{\text{băm}}(n,q)=O(n+q)\ \text{trung bình}.
+T_{\text{scan}}(n,q)=O(qn), \qquad
+T_{\text{hash}}(n,q)=O(n+q)\ \text{average}.
 \]
 
-Với \(q\) nhỏ, tạo cấu trúc bổ sung có thể không đáng. Với \(q\) lớn, đánh đổi thêm RAM để giảm công tìm kiếm thường hợp lý. Đây là ví dụ **ràng buộc tài nguyên tương tác với quyết định chọn thuật toán**.
+For small \(q\), building an extra structure may not pay off. For large \(q\), trading more RAM to reduce search work is often sensible. This is an example of **resource constraints interacting with algorithm choice**.
 
-### 3.2. Độ phức tạp không thay thế phép đo
+### 3.2. Complexity Does Not Replace Measurement
 
-Hai thuật toán cùng \(O(n)\) vẫn có thể khác nhau lớn về hằng số, cách truy cập bộ nhớ, hiệu ứng cache và chi phí gọi hàm. Một chương trình dùng 100.000 phần tử không thể lấy “100.000 × kích thước dữ liệu thô” làm ước lượng RAM cuối cùng nếu mỗi phần tử còn có metadata, con trỏ, bảng băm và chi phí bộ cấp phát.
+Two algorithms that are both \(O(n)\) can still differ dramatically in constant factors, memory access patterns, cache effects, and function-call overhead. A program handling 100,000 elements cannot take "100,000 × raw data size" as its final RAM estimate if each element also carries metadata, pointers, hash-table overhead, and allocator overhead.
 
-Một quy trình hợp lý:
+A sensible process:
 
-1. Ước tính kích thước đầu vào hiện tại và mức tăng dự kiến.
-2. Phân tích \(T(n)\), \(M(n)\) và tài nguyên của từng thành phần.
-3. Đo trên dữ liệu đại diện: cả trường hợp bình thường và trường hợp lớn/bất lợi.
-4. Theo dõi **mức đỉnh**, không chỉ mức trung bình; ví dụ RAM tăng đột ngột khi đọc toàn bộ tệp vào bộ nhớ.
-5. Dành biên độ an toàn cho runtime, thư viện, kết nối, hệ điều hành và biến động tải.
+1. Estimate current input size and projected growth.
+2. Analyze \(T(n)\), \(M(n)\), and resources of each component.
+3. Measure on representative data: both typical cases and large/adverse cases.
+4. Monitor **peak usage**, not just averages; e.g., RAM spiking when loading an entire file into memory.
+5. Leave safety headroom for runtime, libraries, connections, OS, and load fluctuations.
 
-**Ví dụ nhập dữ liệu:** Nếu được cấp 256 MiB RAM mà tệp CSV có thể dài 1 GiB, cách đọc toàn bộ tệp rồi mới xử lý có nguy cơ vượt giới hạn. Đọc từng dòng hoặc theo lô cho phép giảm bộ nhớ phụ, với điều kiện thuật toán xử lý phù hợp. Tuy nhiên, nếu phải sắp xếp toàn bộ dữ liệu, có thể cần sắp xếp ngoài bộ nhớ (external sort), tệp tạm và nhiều lượt I/O; lúc đó dung lượng đĩa và thời gian cũng trở thành ràng buộc.
+**Data import example:** If allocated 256 MiB of RAM while a CSV file can be 1 GiB long, reading the entire file before processing risks exceeding the limit. Reading line-by-line or in batches reduces auxiliary memory, provided the processing algorithm supports it. However, if all data must be sorted, external sort, temporary files, and multiple I/O passes may be needed; disk capacity and time then become constraints too.
 
-### 3.3. Tài nguyên có tính cạnh tranh
+### 3.3. Contended Resources
 
-Trên máy chủ, một tiến trình có thể chia sẻ CPU, đĩa và mạng với các tiến trình khác. Tăng số luồng không có nghĩa thông lượng luôn tăng: khóa đồng bộ, tranh chấp tài nguyên, số kết nối DB giới hạn và chuyển đổi ngữ cảnh có thể làm hệ thống chậm hơn.
+On a server, one process may share CPU, disk, and network with other processes. Increasing thread count does not always increase throughput: synchronization locks, resource contention, bounded DB connections, and context switching can slow the system down.
 
-Với ứng dụng đăng ký lớp, số kết nối DB tối đa 20 là một ràng buộc cần tính đến khi đặt mục tiêu 100 yêu cầu/giây. Nếu mỗi giao dịch giữ kết nối quá lâu, hàng đợi sẽ tăng dù CPU ứng dụng còn trống. Giải pháp phải xem xét tài nguyên **toàn đường đi**, không chỉ một đoạn mã.
+With the class enrollment app, a limit of 20 DB connections is a constraint to factor into a 100 requests/second goal. If each transaction holds a connection too long, queues will grow even while application CPU sits idle. Solutions must examine resources **across the entire path**, not just one code snippet.
 
-## 4. Ràng buộc thời gian: khi nào và nhanh đến mức nào?
+## 4. Time Constraints: When and How Fast?
 
-“Thời gian” trong đặc tả có thể chỉ nhiều khái niệm khác nhau. Cần phân biệt:
+"Time" in a specification can refer to several distinct concepts. Distinguish:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Thời gian chạy thuật toán | Lượng công tính toán, thường mô tả bằng \(T(n)\) | Quét danh sách \(O(n)\) |
-| Độ trễ (latency) | Thời gian từ lúc nhận một yêu cầu đến lúc có kết quả theo điểm đo được chọn | Yêu cầu API hoàn tất trong 250 ms |
-| Thông lượng (throughput) | Số yêu cầu hoặc lượng dữ liệu hoàn tất trong một đơn vị thời gian | 100 yêu cầu/giây |
-| Deadline | Hạn phải hoàn tất tính từ sự kiện hoặc mốc thời gian quy định | Phản hồi điều khiển trong 20 ms |
-| Timeout | Khoảng chờ tối đa trước khi coi một thao tác đã quá hạn chờ | Dừng chờ dịch vụ bên ngoài sau 2 giây |
-| Thời hạn nghiệp vụ | Mốc thời gian theo quy định hệ thống | Đóng đăng ký lúc 23:59 theo múi giờ được xác định |
+| Algorithm runtime | Computational work, typically described by \(T(n)\) | Scanning a list \(O(n)\) |
+| Latency | Time from receiving a request to producing a result at the chosen measurement point | API request completes within 250 ms |
+| Throughput | Number of requests or data volume completed per unit time | 100 requests/second |
+| Deadline | Time by which work must finish relative to a specified event or timestamp | Control response within 20 ms |
+| Timeout | Maximum wait duration before treating an operation as timed out | Stop waiting on external service after 2 seconds |
+| Business deadline | Timestamp defined by system policy | Close enrollment at 23:59 in a specified time zone |
 
-**Độ phức tạp** và **độ trễ** không đồng nghĩa. \(O(n\log n)\) không cho biết chính xác số mili giây; độ trễ thực còn gồm hàng đợi, hệ điều hành, truy cập bộ nhớ, đĩa, mạng, dịch vụ phụ thuộc và tải hệ thống.
+**Complexity** and **latency** are not synonymous. \(O(n\log n)\) does not tell you exact milliseconds; real latency also includes queuing, OS scheduling, memory access, disk, network, dependent services, and system load.
 
-### 4.1. Viết mục tiêu thời gian đo được
+### 4.1. Writing Measurable Time Goals
 
-Yêu cầu “API phải nhanh” chưa đủ. Một đặc tả có thể viết:
+"The API must be fast" is insufficient. A specification can state:
 
-> Trong bài kiểm thử tải kéo dài 10 phút với 100 yêu cầu đăng ký/giây và tập dữ liệu đại diện, **ít nhất 95% yêu cầu hoàn tất trong 250 ms** tính tại cổng API từ lúc nhận đủ yêu cầu đến khi gửi xong phản hồi; tỷ lệ phản hồi lỗi do hệ thống không vượt 0,1%.
+> In a 10-minute load test at 100 enrollment requests/second with a representative dataset, **at least 95% of requests complete within 250 ms** measured at the API gateway from full request receipt to full response transmission; system-error response rate does not exceed 0.1%.
 
-Ví dụ này cần được bổ sung chi tiết tải, phần trăm thao tác đăng ký thành công, trùng, hết chỗ, cấu hình môi trường và cách đo. Các giá trị ở đây là **mục tiêu giả định để minh họa**, không phải chuẩn chung cho mọi dịch vụ.
+This example still needs details on load mix, ratios of successful/duplicate/full enrollments, environment setup, and measurement method. The numbers here are **hypothetical illustrative targets**, not universal benchmarks for every service.
 
-Tại sao dùng phân vị? Nếu 99 yêu cầu mất 50 ms và một yêu cầu mất 10 giây, thời gian trung bình có thể che khuất trải nghiệm tệ của một số người dùng. Phân vị **p95** là ngưỡng mà khoảng 95% quan sát có độ trễ bằng hoặc thấp hơn, theo cách tính phân vị đã chọn. **p99** làm nổi bật phần đuôi trễ hơn nhưng cần đủ số mẫu để đo ổn định. Cần xác định đo tại client hay server và có bao gồm thời gian xếp hàng hay không.
+Why use percentiles? If 99 requests take 50 ms and one takes 10 seconds, the average can hide poor experience for some users. The **p95** percentile is the threshold at or below which roughly 95% of observations fall, per the chosen percentile method. **p99** highlights tail latency further but requires enough samples to measure stably. Specify whether measurement occurs at client or server and whether queuing time is included.
 
-### 4.2. Giới hạn mềm và giới hạn cứng
+### 4.2. Soft Deadlines and Hard Deadlines
 
-- **Thời gian mềm (soft deadline):** Trễ hạn làm giảm chất lượng dịch vụ nhưng không nhất thiết khiến kết quả hoàn toàn vô giá trị; ví dụ trang tìm kiếm phản hồi chậm.
-- **Thời gian cứng (hard deadline):** Trễ hạn được xem là thất bại về yêu cầu hệ thống; thường gặp ở một số hệ thống điều khiển thời gian thực.
+- **Soft deadline:** Missing the deadline degrades service quality without necessarily rendering the result completely worthless; e.g., a search page responding slowly.
+- **Hard deadline:** Missing the deadline is considered a system-requirement failure; common in certain real-time control systems.
 
-Một yêu cầu deadline cứng cần phân tích **thời gian thực thi tệ nhất**, khả năng lập lịch, gián đoạn và môi trường hỗ trợ bảo đảm thời gian. Không thể chỉ đo thời gian trung bình trên laptop rồi kết luận đáp ứng deadline cứng. Một hệ điều hành đa dụng, các thao tác mạng và dịch vụ đám mây có biến động khó dự đoán; yêu cầu thời gian thực nghiêm ngặt cần kiến trúc và kiểm chứng thích hợp.
+A hard deadline requires analyzing **worst-case execution time**, schedulability, interrupts, and an environment supporting timing guarantees. You cannot measure average runtime on a laptop and conclude a hard deadline is met. General-purpose operating systems, network operations, and cloud services have unpredictable variance; strict real-time needs require appropriate architecture and verification.
 
-### 4.3. Timeout, retry và trùng lặp
+### 4.3. Timeouts, Retries, and Duplication
 
-Nếu ứng dụng gửi yêu cầu đăng ký nhưng bị timeout, điều đó **không chứng minh** giao dịch đã thất bại. Máy chủ có thể đã ghi nhận đăng ký nhưng phản hồi bị mất trên đường mạng. Gửi lại vô điều kiện có thể tạo kết quả trùng hoặc sai nếu dịch vụ không được thiết kế để xử lý lặp.
+If an app sends an enrollment request and times out, that **does not prove** the transaction failed. The server may have recorded the enrollment while the response was lost on the network. Unconditional retries can produce duplicate or erroneous outcomes if the service is not designed to handle repeats.
 
-Vì vậy, đặc tả có thể yêu cầu **khóa định danh yêu cầu (idempotency key)** hoặc cơ chế tương đương để nhận biết các lần gửi lại cùng thao tác. Phía server phải lưu và kiểm tra khóa theo quy tắc nhất quán, không chỉ dựa vào khả năng client nhớ trạng thái. Mặt khác, tự động retry không giới hạn có thể làm hệ thống quá tải; cần giới hạn số lần, khoảng lùi chờ và điều kiện được phép retry.
+Thus, a specification can require an **idempotency key** or equivalent mechanism to recognize retries of the same operation. The server must store and check keys consistently, rather than relying solely on the client remembering state. On the other hand, unbounded automatic retries can overload the system; cap retry counts, backoff intervals, and eligible retry conditions.
 
-### 4.4. Đặt ngân sách thời gian theo thành phần
+### 4.4. Allocating a Per-Component Time Budget
 
-Giả sử mục tiêu phản hồi phía server là 250 ms. Có thể phân tích:
+Suppose the server-side response goal is 250 ms. It can be broken down as:
 
 ~~~text
-Nhận, xác thực và phân quyền    25 ms
-Chờ kết nối / chờ hàng đợi      35 ms
-Truy vấn và giao dịch DB        120 ms
-Xử lý nghiệp vụ                20 ms
-Tạo và gửi phản hồi            20 ms
-Biên độ dự phòng               30 ms
---------------------------------------
-Tổng ngân sách                250 ms
+Receive, authenticate, and authorize   25 ms
+Wait for connection / queue            35 ms
+DB queries and transaction            120 ms
+Business logic processing              20 ms
+Build and send response                20 ms
+Safety margin                          30 ms
+--------------------------------------------
+Total budget                          250 ms
 ~~~
 
-Đây là **bản phân bổ minh họa để điều tra và thiết kế**, không bảo đảm thực tế. Các bước có thể chồng lấn, có biến động và không nhất thiết đạt phân vị tương ứng với tổng thể. Phải đo độ trễ đầu-cuối dưới tải quy định. Nếu một truy vấn DB thường kéo dài hơn ngân sách, lựa chọn thuật toán, chỉ mục, giao dịch và cấu hình hạ tầng đều cần xem lại.
+This is an **illustrative allocation for investigation and design**, not a real-world guarantee. Steps can overlap, vary, and do not necessarily sum cleanly across percentiles. Measure end-to-end latency under specified load. If a DB query routinely exceeds its budget, algorithms, indexes, transactions, and infrastructure configuration all need review.
 
-## 5. Ràng buộc môi trường thực thi: chương trình chạy ở đâu và phụ thuộc vào gì?
+## 5. Execution Environment Constraints: Where Does It Run and What Does It Depend On?
 
-**Môi trường thực thi** là tập điều kiện mà chương trình phụ thuộc để hoạt động đúng. Một chương trình có thể qua hết kiểm thử trên máy phát triển nhưng lỗi sau triển khai vì hệ điều hành, phiên bản thư viện, kiểu dữ liệu, quyền truy cập hoặc đặc tính mạng khác nhau.
+The **execution environment** is the set of conditions a program depends on to operate correctly. A program can pass all tests on a developer machine yet fail after deployment due to differences in OS, library versions, data types, permissions, or network characteristics.
 
-### 5.1. Các lớp của môi trường
+### 5.1. Layers of the Environment
 
-| Lớp | Điều cần mô tả | Lỗi thường gặp nếu bỏ sót |
+| Layer | What to describe | Common bugs if omitted |
 | --- | --- | --- |
-| Phần cứng / kiến trúc | CPU, x86-64/ARM64, bộ nhớ, thiết bị chuyên dụng | Phụ thuộc mã máy hoặc lệnh không được hỗ trợ |
-| Hệ điều hành | Linux/Windows, phiên bản, tiến trình, hệ tệp, quyền | Sai đường dẫn; phân biệt chữ hoa/thường khác nhau; không đủ quyền ghi |
-| Runtime và công cụ | Python/JVM/Node, phiên bản, gói thư viện | API bị thay đổi; dependency không tương thích |
-| Cơ sở dữ liệu | DBMS, phiên bản, schema, chỉ mục, giao dịch, collation | Truy vấn khác hành vi; lỗi mã hóa; race condition |
-| Mạng và giao thức | DNS, TLS, proxy, tường lửa, cổng, timeout | Không kết nối được, chứng chỉ lỗi, dịch vụ ngoài bị chặn |
-| Cấu hình triển khai | Biến môi trường, secrets, địa chỉ dịch vụ, vùng triển khai | Kết nối nhầm nơi, lộ thông tin, thiếu tham số |
-| Dữ liệu / ngôn ngữ | UTF-8, chuẩn hóa Unicode, locale, timezone, đơn vị | So sánh chuỗi sai, nhầm thời điểm, lỗi số thập phân |
-| Giới hạn nền tảng | Container, bộ nhớ, chính sách khởi động, filesystem | Tiến trình bị dừng, không có đĩa ghi bền, khởi động chậm |
+| Hardware / architecture | CPU, x86-64/ARM64, memory, specialized devices | Machine-code dependencies or unsupported instructions |
+| Operating system | Linux/Windows, version, processes, filesystem, permissions | Broken paths; case sensitivity mismatches; insufficient write permissions |
+| Runtime and tools | Python/JVM/Node, version, package libraries | Changed APIs; incompatible dependencies |
+| Database | DBMS, version, schema, indexes, transactions, collation | Different query behavior; encoding bugs; race conditions |
+| Network and protocols | DNS, TLS, proxy, firewall, ports, timeouts | Connection failures, certificate errors, blocked external services |
+| Deployment configuration | Environment variables, secrets, service addresses, deployment region | Connecting to wrong target, leaking secrets, missing parameters |
+| Data / locale | UTF-8, Unicode normalization, locale, timezone, units | Wrong string comparisons, wrong timestamps, decimal bugs |
+| Platform limits | Container, memory, startup policy, filesystem | Process killed, no persistent disk, slow startup |
 
-Ví dụ hai tệp **Student.csv** và **student.csv** có thể được hệ tệp xem là hai tên khác nhau hoặc tương đương tùy môi trường. Phần mềm không nên dựa vào quy tắc tên tệp chưa được xác nhận. Tương tự, thời gian “ngày 01/04 lúc 00:00” thiếu múi giờ có thể gây sai hạn đăng ký khi người dùng và máy chủ ở các vùng khác nhau.
+For example, two files **Student.csv** and **student.csv** may be treated by the filesystem as distinct names or identical depending on the environment. Software should not rely on unconfirmed filename rules. Likewise, a timestamp "April 1 at 00:00" without a time zone can break enrollment deadlines when users and servers sit in different regions.
 
-### 5.2. Ví dụ hợp đồng môi trường
+### 5.2. Example Environment Contract
 
-Đối với dịch vụ đăng ký lớp học minh họa:
+For the illustrative class enrollment service:
 
 ~~~text
-Hệ điều hành máy chủ ứng dụng: Linux x86-64
+Application server OS: Linux x86-64
 Runtime: Python 3.12
-Cơ sở dữ liệu: PostgreSQL 16
-Mã hóa văn bản: UTF-8
-Thời gian lưu trữ: UTC; múi giờ hiển thị theo người dùng
-Kết nối ứng dụng - DB: trong mạng được kiểm soát
-Quyền: tài khoản ứng dụng chỉ có quyền DB cần thiết
-Tài nguyên: 1 vCPU và tối đa 512 MiB RAM cho mỗi instance ứng dụng
-Lưu trữ bền: dữ liệu đăng ký nằm ở DB, không dựa vào RAM của instance
+Database: PostgreSQL 16
+Text encoding: UTF-8
+Stored timestamps: UTC; display timezone per user
+App - DB connectivity: inside controlled network
+Permissions: application account has only required DB privileges
+Resources: 1 vCPU and max 512 MiB RAM per application instance
+Persistence: enrollment data resides in DB, not relying on instance RAM
 ~~~
 
-Các phiên bản và thông số trên chỉ là **ví dụ của một môi trường mục tiêu giả định**. Khi xây dựng sản phẩm thực, phải xác định rõ nền tảng mà tổ chức thực sự cấp. Cũng cần phân biệt môi trường **phát triển**, **kiểm thử** và **sản xuất**; một tính năng “chạy trên máy tôi” chưa có nghĩa đáp ứng môi trường đích.
+These versions and specs are just an **example of a hypothetical target environment**. When building a real product, specify the platform the organization actually provides. Also distinguish **development**, **testing**, and **production** environments; "works on my machine" does not mean it meets the target environment.
 
-### 5.3. Các phụ thuộc ẩn cần kiểm soát
+### 5.3. Hidden Dependencies to Control
 
-- **Đồng hồ:** Dùng thời gian có múi giờ cho các mốc nghiệp vụ, cân nhắc đồng hồ đơn điệu cho đo khoảng thời gian; không giả định đồng hồ các máy đồng bộ hoàn hảo.
-- **Lưu trữ:** Dữ liệu trong RAM hay ổ tạm container có thể mất khi tiến trình/instance khởi động lại; yêu cầu lưu bền phải có giải pháp phù hợp.
-- **Mã hóa và so sánh:** Unicode có nhiều cách biểu diễn ký tự trông giống nhau; quy tắc chuẩn hóa và so sánh cần thống nhất với yêu cầu nghiệp vụ.
-- **Đồng thời:** Hai tiến trình độc lập không chia sẻ một khóa trong bộ nhớ; nếu cần bảo toàn bất biến toàn hệ thống, phải dùng cơ chế đồng bộ thích hợp với nơi lưu trạng thái.
-- **Bảo mật:** Giả định “máy chủ trong mạng nội bộ thì được tin cậy” có thể làm thiếu xác thực và phân quyền. Các ranh giới tin cậy cần được định nghĩa.
-- **Tương thích:** Khóa phiên bản thư viện hoặc xác định khoảng phiên bản hỗ trợ và kiểm tra tương thích khi cập nhật.
+- **Clocks:** Use timezone-aware timestamps for business milestones; consider monotonic clocks for measuring elapsed intervals; do not assume clocks across machines stay perfectly synchronized.
+- **Storage:** Data in RAM or ephemeral container storage can be lost when a process/instance restarts; durability needs an appropriate solution.
+- **Encoding and comparison:** Unicode has multiple representations for visually identical characters; normalization and comparison rules must align with business requirements.
+- **Concurrency:** Two independent processes do not share an in-memory lock; preserving system-wide invariants requires synchronization suited to where state is stored.
+- **Security:** Assuming "servers on the internal network are trusted" can leave authentication and authorization missing. Trust boundaries must be defined.
+- **Compatibility:** Pin library versions or define supported version ranges and test compatibility on upgrades.
 
-## 6. Một đặc tả hoàn chỉnh: dịch vụ đăng ký lớp học
+## 6. A Complete Specification: Class Enrollment Service
 
-Sau khi phân loại các ràng buộc, ta có thể viết một bản đặc tả ngắn với các mục có thể nghiệm thu.
+After categorizing constraints, we can write a concise specification with verifiable items.
 
-### 6.1. Mô tả và phạm vi
+### 6.1. Description and Scope
 
-**Mục đích:** Cho phép sinh viên đã xác thực đăng ký một lớp đang mở, hiển thị kết quả rõ ràng và giữ số lượt đăng ký đang hoạt động trong giới hạn sức chứa.
+**Purpose:** Allow authenticated students to enroll in an open class, show clear results, and keep active enrollments within seat capacity.
 
-**Trong phạm vi:** Gửi yêu cầu đăng ký, kiểm tra trạng thái và chống ghi nhận trùng trong một lớp.
+**In scope:** Submitting enrollment requests, checking status, and preventing duplicate enrollments within a class.
 
-**Ngoài phạm vi của ví dụ:** Thanh toán, xếp hàng chờ, học phí, ưu tiên sinh viên và đăng ký nhiều lớp theo lô. Đưa phạm vi ra ngoài không có nghĩa các yêu cầu ấy không quan trọng; chúng cần đặc tả riêng nếu xuất hiện trong hệ thống thực.
+**Out of scope for this example:** Payments, waitlists, tuition, student priority, and batch multi-class enrollment. Leaving items out of scope does not mean they are unimportant; they need their own specifications if present in a real system.
 
-### 6.2. Bảng yêu cầu có tiêu chí nghiệm thu
+### 6.2. Requirements Table with Acceptance Criteria
 
-| ID | Nhóm | Phát biểu yêu cầu | Tiêu chí nghiệm thu |
+| ID | Category | Requirement statement | Acceptance criterion |
 | --- | --- | --- | --- |
-| F-01 | Chức năng | Sinh viên hợp lệ được đăng ký lớp đang mở khi còn chỗ | Trả **ENROLLED**, có đúng một bản ghi đăng ký đang hoạt động |
-| F-02 | Chức năng | Mỗi cặp (class_id, student_id) có tối đa một đăng ký đang hoạt động | Thử yêu cầu lặp và đồng thời; không xuất hiện bản ghi trùng |
-| F-03 | Chức năng | Số lượt đăng ký đang hoạt động không vượt sức chứa | Với lớp còn một chỗ, hai yêu cầu đồng thời không làm vượt chỗ |
-| F-04 | Chức năng | Lỗi đầu vào hoặc thiếu quyền không ghi dữ liệu | Trả mã lỗi phù hợp; đối chiếu trạng thái trước/sau bằng nhau |
-| R-01 | Tài nguyên | Mỗi instance ứng dụng không dùng quá 512 MiB RAM | Theo dõi đỉnh RAM trong bài thử tải và thử trường hợp biên quy định |
-| R-02 | Tài nguyên | Mỗi instance có tối đa 20 kết nối DB | Đo số kết nối đang mở trong suốt bài thử |
-| T-01 | Thời gian | p95 độ trễ API không quá 250 ms tại 100 yêu cầu/giây | Thử tải 10 phút trên môi trường và dữ liệu đã mô tả; xác nhận cách đo |
-| T-02 | Thời gian | Yêu cầu xử lý chậm có cơ chế timeout đã định nghĩa | Thử tình huống DB không phản hồi; không ghi nhận sai trạng thái |
-| E-01 | Môi trường | Triển khai trên Linux x86-64 và Python 3.12 | Chạy kiểm thử tích hợp và khởi động dịch vụ trong môi trường đích |
-| E-02 | Môi trường | Dữ liệu được lưu bền trong PostgreSQL 16 | Sau khi khởi động lại instance ứng dụng, dữ liệu đã xác nhận vẫn truy xuất được |
+| F-01 | Functional | Valid student can enroll in an open class when seats remain | Returns **ENROLLED**, exactly one active enrollment record exists |
+| F-02 | Functional | Each (class_id, student_id) pair has at most one active enrollment | Test repeated and concurrent requests; no duplicate records appear |
+| F-03 | Functional | Active enrollment count does not exceed capacity | With one seat remaining, two concurrent requests do not overbook |
+| F-04 | Functional | Input errors or lack of permission write no data | Returns appropriate error code; before/after state matches |
+| R-01 | Resource | Each app instance uses at most 512 MiB RAM | Monitor peak RAM during load test and specified boundary tests |
+| R-02 | Resource | Each instance holds at most 20 DB connections | Measure open connections throughout test |
+| T-01 | Time | API p95 latency at most 250 ms at 100 requests/second | 10-minute load test on described environment and data; confirm measurement |
+| T-02 | Time | Slow requests have a defined timeout mechanism | Test unresponsive DB scenario; no inconsistent state recorded |
+| E-01 | Environment | Deployed on Linux x86-64 and Python 3.12 | Run integration tests and start service in target environment |
+| E-02 | Environment | Data persists in PostgreSQL 16 | After restarting app instance, confirmed data remains retrievable |
 
-Những giá trị ở bảng là **bộ yêu cầu mẫu**, được chọn để minh họa cách đặc tả. Để nghiệm thu trong dự án thật, cần chốt thêm tỷ lệ loại yêu cầu, kích thước cơ sở dữ liệu, cấu hình DB, tỷ lệ lỗi được tính, điểm đo, cách thống kê RAM và cách tạo tải đồng thời.
+Values in this table are a **sample requirement set** chosen to illustrate specification writing. For acceptance in a real project, finalize request-type ratios, database size, DB configuration, counted error rates, measurement points, RAM profiling method, and concurrent load generation.
 
-### 6.3. Hợp đồng yêu cầu và phản hồi
+### 6.3. Request and Response Contract
 
-Ví dụ về thông điệp ứng dụng:
+Example application message:
 
 ~~~json
 {
@@ -337,7 +337,7 @@ Ví dụ về thông điệp ứng dụng:
 }
 ~~~
 
-Kết quả thành công minh họa:
+Illustrative success result:
 
 ~~~json
 {
@@ -347,257 +347,257 @@ Kết quả thành công minh họa:
 }
 ~~~
 
-Hợp đồng phải quy định cách ánh xạ trạng thái nghiệp vụ sang mã HTTP (nếu dùng HTTP), dữ liệu nào bắt buộc, cách xác thực, khả năng truy vết và quy tắc xử lý lại cùng **request_id**. Không nên ngầm cho rằng **student_id** trong body là bằng chứng người gửi có quyền thao tác trên mã ấy; server phải xác định danh tính từ cơ chế xác thực đáng tin cậy.
+The contract must define how business statuses map to HTTP codes (if using HTTP), which fields are required, authentication, traceability, and retry rules for the same **request_id**. Never implicitly assume **student_id** in the body proves the sender is authorized to act for that ID; the server must establish identity from a trusted authentication mechanism.
 
-### 6.4. Bảo toàn bất biến khi đăng ký đồng thời
+### 6.4. Preserving Invariants Under Concurrent Enrollment
 
-Mã xử lý đơn giản dưới đây **không đủ** khi có hai yêu cầu đồng thời:
+The simple logic below is **insufficient** under two concurrent requests:
 
 ~~~text
-Nếu số chỗ còn lại > 0:
-    Thêm một bản ghi đăng ký
+If remaining seats > 0:
+    Insert one enrollment record
 ~~~
 
-Hai tiến trình có thể cùng quan sát “còn một chỗ”, rồi cả hai đều ghi đăng ký. Đây là trường hợp **race condition**: logic kiểm tra đúng khi chạy riêng lẻ, nhưng toàn hệ thống vẫn vi phạm bất biến.
+Two processes can both observe "one seat left" and both insert an enrollment. This is a **race condition**: checking logic looks right in isolation, yet the whole system violates the invariant.
 
-Một chiến lược triển khai có thể dùng **giao dịch cơ sở dữ liệu**:
+An implementation strategy can use a **database transaction**:
 
 ~~~text
 BEGIN TRANSACTION
 
-1. Xác thực quyền truy cập ở tầng thích hợp.
-2. Khóa bản ghi lớp cần đăng ký trong phạm vi giao dịch.
-3. Kiểm tra bản ghi đăng ký trùng dựa trên khóa duy nhất.
-4. Nếu đã đăng ký: trả kết quả nhất quán, không tăng số chỗ.
-5. Nếu đã đủ chỗ: từ chối, không ghi thay đổi.
-6. Nếu còn chỗ: tạo đăng ký và cập nhật số chỗ đã dùng.
-7. COMMIT tất cả thay đổi liên quan.
+1. Verify access permissions at the appropriate layer.
+2. Lock the target class record within the transaction scope.
+3. Check for duplicate enrollment backed by a unique key.
+4. If already enrolled: return consistent result, do not increment seats.
+5. If full: reject, write no changes.
+6. If seats remain: create enrollment and update occupied seat count.
+7. COMMIT all related changes.
 
-Nếu xảy ra lỗi: ROLLBACK và trả trạng thái phù hợp.
+If an error occurs: ROLLBACK and return appropriate status.
 ~~~
 
-Thiết kế chi tiết còn phải quy định mức cô lập giao dịch, các ràng buộc DB, thứ tự khóa, cách retry và idempotency. Nếu mọi đường ghi cùng một lớp đều khóa và cập nhật cùng bản ghi theo giao thức nhất quán, các giao dịch sẽ được tuần tự hóa ở điểm quan trọng. Ràng buộc duy nhất ở DB giúp bảo vệ khỏi lỗi hoặc đường ghi khác. Không nên chỉ dựa vào khóa trong một instance ứng dụng vì có thể tồn tại nhiều instance.
+Detailed design must also specify transaction isolation level, DB constraints, lock ordering, retry behavior, and idempotency. If every write path for the same class locks and updates the same record under a consistent protocol, transactions serialize at the critical point. A DB unique constraint protects against bugs or alternate write paths. Do not rely solely on a lock inside one app instance, since multiple instances may exist.
 
-### 6.5. Nối yêu cầu với phép kiểm chứng
+### 6.5. Linking Requirements to Verification
 
-Một bảng **truy vết (traceability)** giúp đảm bảo không có ràng buộc nào bị bỏ quên:
+A **traceability** table helps ensure no constraint is forgotten:
 
 ~~~text
-F-03 (không vượt sức chứa)
-    -> Bất biến |S| <= C
-    -> Giao dịch đồng bộ + ràng buộc DB
-    -> Kiểm thử đồng thời trên lớp còn 1 chỗ
-    -> Kiểm tra dữ liệu sau khi hoàn tất các yêu cầu
+F-03 (do not exceed capacity)
+    -> Invariant |S| <= C
+    -> Synchronized transaction + DB constraint
+    -> Concurrency test on a class with 1 seat left
+    -> Inspect data after all requests finish
 
-T-01 (p95 <= 250 ms ở 100 req/s)
-    -> Độ trễ API end-to-end ở điểm đo quy định
-    -> Thiết kế DB, nhóm kết nối và kiểm soát tải
-    -> Bài kiểm thử tải 10 phút, tập dữ liệu đại diện
-    -> Báo cáo phân vị, thông lượng và lỗi
+T-01 (p95 <= 250 ms at 100 req/s)
+    -> End-to-end API latency at specified measurement point
+    -> DB design, connection pool, and load control
+    -> 10-minute load test, representative dataset
+    -> Report percentiles, throughput, and errors
 
-E-02 (lưu bền trong DB)
-    -> Không phụ thuộc RAM của instance
-    -> Lưu và xác nhận transaction
-    -> Khởi động lại instance, truy vấn đăng ký
-    -> Đối chiếu kết quả trước/sau khởi động
+E-02 (persisted in DB)
+    -> Independent of instance RAM
+    -> Persist and commit transaction
+    -> Restart instance, query enrollments
+    -> Compare results before/after restart
 ~~~
 
-**Nghiệm thu đúng chức năng không thay thế kiểm thử tải**, và kiểm thử tải đạt không chứng minh chức năng chính xác. Mỗi ràng buộc cần một bằng chứng tương ứng; đôi khi một phép thử phục vụ nhiều yêu cầu.
+**Passing functional acceptance does not replace load testing**, and passing a load test does not prove functional correctness. Every constraint needs corresponding evidence; sometimes one test serves multiple requirements.
 
-## 7. Ràng buộc làm thay đổi lựa chọn thuật toán và cấu trúc dữ liệu
+## 7. Constraints Change Algorithm and Data Structure Choices
 
-Cách giải tối ưu phụ thuộc vào ràng buộc, không chỉ vào phát biểu “tìm”, “sắp xếp” hoặc “đếm”.
+The optimal solution depends on constraints, not just on statements like "find", "sort", or "count."
 
-| Bài toán | Điều kiện thay đổi | Lựa chọn có thể hợp lý | Đánh đổi cần kiểm tra |
+| Problem | Changing condition | Potentially reasonable choice | Trade-off to check |
 | --- | --- | --- | --- |
-| Kiểm tra mã tồn tại | Tra cứu ít, dữ liệu nhỏ | Duyệt danh sách | Không cần tạo cấu trúc phụ |
-| Kiểm tra mã tồn tại | Tra cứu lặp lại rất nhiều, có RAM | Tập hợp/bảng băm trong bộ nhớ | Tốn thêm bộ nhớ; cần cập nhật nhất quán |
-| Tra cứu mã trong DB | Dữ liệu lớn, nhiều yêu cầu | Khóa/chỉ mục thích hợp | Tốn dung lượng, tăng chi phí ghi |
-| Xử lý tệp lớn | RAM nhỏ hơn kích thước tệp | Đọc streaming hoặc chia lô | Có thể khó xử lý phép toán cần dữ liệu toàn cục |
-| Sắp xếp dữ liệu khổng lồ | Không chứa hết trong RAM | Sắp xếp ngoài bộ nhớ | Tốn I/O, tệp tạm và thời gian |
-| Phản hồi API ít độ trễ | Truy vấn nhiều dịch vụ phụ thuộc | Cache hoặc thay đổi đường truy vấn khi phù hợp | Dữ liệu cũ, tính nhất quán và chi phí làm mới |
-| Đăng ký chỗ giới hạn | Nhiều yêu cầu đồng thời | Giao dịch và cơ chế kiểm soát đồng thời | Tranh chấp khóa, hàng đợi và thông lượng |
+| Check ID existence | Few lookups, small data | List scan | No extra structure needed |
+| Check ID existence | Very frequent lookups, RAM available | In-memory set / hash table | Extra memory; needs consistent updates |
+| Lookup ID in DB | Large data, many requests | Appropriate keys / indexes | Consumes storage, increases write cost |
+| Process large file | RAM smaller than file size | Streaming or chunked reading | Operations needing global data can be harder |
+| Sort huge data | Does not fit in RAM | External sort | Costs I/O, temp files, and time |
+| Low-latency API response | Queries multiple dependent services | Cache or alter query path when suitable | Stale data, consistency, refresh cost |
+| Enroll bounded seats | High concurrency | Transactions and concurrency control | Lock contention, queuing, throughput |
 
-Ví dụ một bảng băm có kiểm tra thành viên \(O(1)\) trung bình nhưng không tự động đáp ứng yêu cầu “không vượt quá 512 MiB”. Tập hợp các mã lưu trong RAM còn có thể bị phân tán giữa nhiều instance; nếu dữ liệu là trạng thái nghiệp vụ cần lưu bền và đồng bộ, DB hoặc kho trạng thái chia sẻ với cơ chế nhất quán thích hợp có thể cần thiết.
+For example, a hash table has \(O(1)\) average membership lookup, yet does not automatically satisfy "at most 512 MiB." An in-memory set of IDs can also drift across multiple instances; if data represents business state needing durability and synchronization, a DB or shared state store with proper consistency is necessary.
 
-Lựa chọn kỹ thuật vì vậy phải dựa trên **mô hình thao tác, kích thước, nguồn lực, độ đồng thời, tính đúng và môi trường**, chứ không thể chỉ xếp hạng bằng một ký hiệu Big-O.
+Technical choices must therefore rest on **operation model, size, resources, concurrency, correctness, and environment**, rather than ranking solely by a single Big-O notation.
 
-## 8. Xử lý xung đột giữa các ràng buộc
+## 8. Handling Conflicts Between Constraints
 
-Ràng buộc có thể cạnh tranh trực tiếp. Ví dụ:
+Constraints can compete directly. For example:
 
-- Muốn độ trễ thấp có thể dùng cache nhiều hơn, nhưng cần RAM và cơ chế nhất quán.
-- Muốn tiết kiệm RAM có thể xử lý streaming, nhưng một số phép toán phải đọc nhiều lượt và dùng thêm I/O.
-- Muốn ghi dữ liệu chắc chắn có thể cần giao dịch hoặc đồng bộ lưu trữ, làm tăng độ trễ.
-- Muốn chạy trên nhiều phiên bản runtime có thể phải giới hạn tính năng hoặc bổ sung kiểm thử tương thích.
-- Muốn chịu tải lớn có thể thêm instance ứng dụng, nhưng khi đó xử lý đồng thời và trạng thái chia sẻ phải được thiết kế kỹ.
+- Lower latency may use more caching, requiring RAM and consistency mechanisms.
+- Saving RAM may use streaming, requiring multiple read passes and extra I/O for some operations.
+- Reliable writes may need transactions or synchronous storage, increasing latency.
+- Running across multiple runtime versions may limit features or add compatibility tests.
+- Handling high load may add app instances, demanding careful concurrency and shared-state design.
 
-Khi gặp xung đột, có thể làm theo thứ tự:
+When encountering conflicts, proceed in order:
 
-1. **Phân loại yêu cầu bắt buộc và mục tiêu có thể tối ưu:** Không được làm mất dữ liệu có thể quan trọng hơn giảm thêm vài mili giây.
-2. **Làm rõ giới hạn:** “RAM tối đa 512 MiB” áp dụng cho instance hay cả hệ thống? “250 ms” đo p95 hay mỗi yêu cầu?
-3. **Ước lượng và đo:** Phân tích độ phức tạp, tạo nguyên mẫu nhỏ, benchmark với dữ liệu và cấu hình đại diện.
-4. **Đề xuất phương án có đánh đổi định lượng:** Ví dụ phương án A tiết kiệm RAM nhưng tăng I/O; phương án B nhanh hơn nhưng cần nâng tài nguyên.
-5. **Thống nhất điều chỉnh chính thức khi yêu cầu bất khả thi:** Nếu hai giới hạn không thể đồng thời đạt, cần báo rõ số liệu và xin thay đổi đặc tả có kiểm soát; không âm thầm bỏ qua một giới hạn.
-6. **Kiểm thử lại toàn bộ điều kiện bị ảnh hưởng:** Một tối ưu tốc độ có thể làm sai tính nhất quán hoặc gây lỗi khi hệ thống hết bộ nhớ.
+1. **Separate mandatory requirements from optimization goals:** Not losing data may outweigh shaving a few milliseconds.
+2. **Clarify limits:** Does "max 512 MiB RAM" apply per instance or system-wide? Is "250 ms" p95 or every request?
+3. **Estimate and measure:** Analyze complexity, build a small prototype, benchmark with representative data and config.
+4. **Propose options with quantified trade-offs:** E.g., Option A saves RAM but increases I/O; Option B is faster but needs more resources.
+5. **Agree on formal adjustments when impossible:** If two limits cannot be met simultaneously, report exact figures and request a controlled spec change; never silently drop a limit.
+6. **Re-test all affected conditions:** A speed optimization can break consistency or fail when out of memory.
 
-### 8.1. Ví dụ bài toán có giới hạn không khả thi
+### 8.1. Example of a Problem with Infeasible Limits
 
-Giả sử có yêu cầu “đọc 5 GiB dữ liệu từ một ổ lưu trữ có thông lượng tối đa 100 MiB/s và trả kết quả hoàn chỉnh trong 1 giây”, trong khi bài toán buộc phải đọc toàn bộ 5 GiB qua chính ổ ấy. Chỉ riêng thời gian truyền dữ liệu lý tưởng đã ít nhất khoảng:
+Suppose a requirement asks to "read 5 GiB of data from a storage drive with 100 MiB/s maximum throughput and return the complete result in 1 second", while forcing all 5 GiB to be read through that drive. Ideal data transfer alone requires at least roughly:
 
 \[
 \frac{5\times 1024\ \text{MiB}}{100\ \text{MiB/s}}
-= 51{,}2\ \text{giây}.
+= 51.2\ \text{seconds}.
 \]
 
-Trong các giả định đó, mục tiêu 1 giây là không khả thi; tối ưu mã nguồn không vượt qua được cận dưới do I/O. Muốn thay đổi kết luận phải thay đổi một giả định hoặc thiết kế, chẳng hạn tiền xử lý/chỉ mục, cache từ trước, chỉ đọc phần dữ liệu cần thiết hoặc hạ tầng có thông lượng cao hơn. Đây là lý do đặc tả cần lượng hóa cả đầu vào và giới hạn tài nguyên.
+Under those assumptions, a 1-second target is infeasible; code optimization cannot overcome the I/O lower bound. Changing the conclusion requires changing an assumption or design—such as preprocessing/indexing, pre-warming a cache, reading only needed subsets, or using higher-throughput infrastructure. This is why specifications must quantify both inputs and resource limits.
 
-## 9. Phương pháp thu thập và viết ràng buộc trước khi lập trình
+## 9. Method for Gathering and Writing Constraints Before Coding
 
-### Bước 1 — Xác định bài toán và đối tượng sử dụng
+### Step 1 — Identify the Problem and Users
 
-Nêu ai sử dụng, họ muốn hoàn thành điều gì, dữ liệu đến từ đâu và điều gì được coi là kết quả đúng. Tách chức năng bắt buộc khỏi tính năng mong muốn.
+State who uses it, what they want to accomplish, where data comes from, and what counts as a correct outcome. Separate mandatory features from nice-to-haves.
 
-### Bước 2 — Ghi miền dữ liệu và trường hợp biên
+### Step 2 — Record Data Domains and Edge Cases
 
-Chốt kiểu dữ liệu, định dạng, số lượng phần tử lớn nhất, khả năng trùng, rỗng, sai kiểu, dữ liệu bất thường và quy tắc cập nhật trạng thái. Nếu có thời gian hoặc tiền tệ, ghi rõ múi giờ và đơn vị.
+Lock in types, formats, maximum element counts, duplicate possibilities, empty inputs, wrong types, anomalous data, and state-update rules. If time or currency is involved, specify time zones and units.
 
-### Bước 3 — Viết quy tắc đúng đắn
+### Step 3 — Write Correctness Rules
 
-Dùng ví dụ cụ thể, bảng quyết định, tiền điều kiện, hậu điều kiện và bất biến. Với quy tắc nghiệp vụ quan trọng, kiểm tra các trường hợp đồng thời, retry và lỗi từng phần.
+Use concrete examples, decision tables, preconditions, postconditions, and invariants. For critical business rules, examine concurrency, retries, and partial failures.
 
-### Bước 4 — Lượng hóa ngân sách tài nguyên và thời gian
+### Step 4 — Quantify Resource and Time Budgets
 
-Xác định bộ nhớ, CPU, lưu trữ, mạng, giới hạn kết nối, thông lượng, độ trễ, deadline và thời gian xử lý tệ nhất nếu cần. Nêu rõ giới hạn áp dụng ở cấp tiến trình, container, máy hay toàn dịch vụ.
+Specify memory, CPU, storage, network, connection limits, throughput, latency, deadlines, and worst-case execution time if needed. Clarify whether limits apply per process, container, machine, or whole service.
 
-### Bước 5 — Đóng khung môi trường thực thi
+### Step 5 — Frame the Execution Environment
 
-Liệt kê hệ điều hành, kiến trúc CPU, runtime, thư viện, DB, mạng, cấu hình, quyền và cơ chế lưu trữ. Chỉ định môi trường kiểm thử tương ứng. Phân biệt các điều kiện **bắt buộc** với các **giả định đang chờ xác nhận**.
+List OS, CPU architecture, runtime, libraries, DB, network, configuration, permissions, and storage mechanism. Specify corresponding test environments. Distinguish **mandatory** conditions from **assumptions awaiting confirmation**.
 
-### Bước 6 — Chọn mô hình/thuật toán rồi kiểm chứng
+### Step 6 — Choose Model/Algorithm and Verify
 
-So sánh cấu trúc dữ liệu và độ phức tạp theo quy mô dự kiến; thử bằng dữ liệu đại diện. Kiểm thử chức năng, đo tài nguyên/độ trễ và kiểm tra tương thích trên môi trường đích. Ghi lại các giả định và giới hạn còn chưa xác định.
+Compare data structures and complexity at projected scale; test with representative data. Run functional tests, measure resources/latency, and check compatibility on the target environment. Record remaining undefined assumptions and limits.
 
-### 9.1. Mẫu đặc tả tái sử dụng
+### 9.1. Reusable Specification Template
 
 ~~~text
-Tên bài toán:
-Mục tiêu/người dùng:
-Trong phạm vi / ngoài phạm vi:
+Problem name:
+Goal / users:
+In scope / out of scope:
 
-Đầu vào:
-- Kiểu, định dạng, miền giá trị:
-- Số lượng/tốc độ dữ liệu:
-- Trường hợp rỗng/sai/trùng:
+Inputs:
+- Types, formats, value domains:
+- Data volume / rate:
+- Empty / invalid / duplicate cases:
 
-Đầu ra:
-- Kết quả mong đợi:
-- Trạng thái/lỗi và tác dụng phụ:
+Outputs:
+- Expected results:
+- Status / errors and side effects:
 
-Ràng buộc chức năng:
-- Tiền điều kiện:
-- Hậu điều kiện:
-- Bất biến:
-- Đồng thời/retry/lỗi từng phần:
+Functional constraints:
+- Preconditions:
+- Postconditions:
+- Invariants:
+- Concurrency / retry / partial failure:
 
-Ràng buộc tài nguyên:
-- RAM/CPU/lưu trữ/mạng/kết nối:
-- Cấp áp dụng và cách đo:
+Resource constraints:
+- RAM / CPU / storage / network / connections:
+- Scope level and measurement method:
 
-Ràng buộc thời gian:
-- Độ trễ/thông lượng/deadline/timeout:
-- Mô hình tải, thời gian đo, phân vị:
+Time constraints:
+- Latency / throughput / deadline / timeout:
+- Load model, measurement duration, percentile:
 
-Môi trường thực thi:
-- OS/kiến trúc/runtime/DB/giao thức:
-- Cấu hình, quyền, encoding, timezone:
+Execution environment:
+- OS / architecture / runtime / DB / protocols:
+- Config, permissions, encoding, timezone:
 
-Giả định cần xác nhận:
-Tiêu chí nghiệm thu và phép kiểm thử:
-Các đánh đổi hoặc rủi ro còn mở:
+Assumptions to confirm:
+Acceptance criteria and verification tests:
+Open trade-offs or risks:
 ~~~
 
-Điểm quyết định nằm ở chỗ **mỗi câu phải trả lời được bằng quan sát, kiểm thử hoặc bằng chứng logic**. Câu “hệ thống phải ổn định” cần biến thành phép đo cụ thể; câu “không vượt sức chứa” cần được kiểm chứng ngay cả khi nhiều yêu cầu đến cùng lúc.
+The decisive point is that **every statement must be answerable by observation, testing, or logical proof**. "The system must be stable" must turn into concrete measurements; "must not exceed capacity" must be verified even when multiple requests arrive simultaneously.
 
-## 10. Các lỗi phổ biến khi đặc tả ràng buộc
+## 10. Common Mistakes When Specifying Constraints
 
-**1. Chỉ mô tả đường đi thành công.** Nếu đặc tả chỉ nói “đăng ký thành công khi còn chỗ”, người triển khai có thể bỏ sót dữ liệu sai, yêu cầu lặp, hết chỗ, thiếu quyền và hai yêu cầu đồng thời.
+**1. Describing only the happy path.** If a spec says only "enroll succeeds when seats remain", implementers can miss invalid data, duplicate requests, full classes, missing permissions, and concurrent requests.
 
-**2. Dùng đơn vị không rõ.** “Tối đa 500 MB” không cho biết dùng MB hay MiB, tính RAM của tiến trình hay máy chủ. “Xử lý dưới 2 giây” cũng thiếu điểm bắt đầu/kết thúc và điều kiện tải.
+**2. Using ambiguous units.** "Max 500 MB" does not tell whether MB or MiB is meant, nor process RAM vs. server RAM. "Process under 2 seconds" also lacks start/end points and load conditions.
 
-**3. Suy hiệu năng chỉ từ Big-O.** Big-O mô tả xu hướng tăng, chưa kể hằng số, bộ nhớ, mạng, đĩa và phân phối đầu vào thực tế.
+**3. Deducing performance solely from Big-O.** Big-O describes growth trends, omitting constants, memory, network, disk, and real input distributions.
 
-**4. Đo trên môi trường không tương ứng.** Laptop nhiều RAM hoặc DB trống không phản ánh máy chủ 512 MiB cùng cơ sở dữ liệu nhiều bản ghi, kết nối hạn chế và tải đồng thời.
+**4. Measuring on a non-representative environment.** A high-RAM laptop or empty DB does not reflect a 512 MiB server with a populated DB, limited connections, and concurrent load.
 
-**5. Nhầm timeout với thất bại giao dịch.** Người gọi hết thời gian chờ không có nghĩa server chưa ghi dữ liệu. Nếu retry không có cơ chế nhận biết yêu cầu cũ, trạng thái có thể bị lặp hoặc không nhất quán.
+**5. Confusing timeouts with failed transactions.** A caller timing out does not mean the server failed to persist data. If retries lack duplicate-request recognition, state can duplicate or become inconsistent.
 
-**6. Chỉ khóa dữ liệu trong bộ nhớ của một tiến trình.** Khi ứng dụng có nhiều instance, các khóa độc lập không phối hợp với nhau. Bất biến toàn cục cần được bảo vệ tại điểm lưu trạng thái chung hoặc bằng giao thức đồng bộ thích hợp.
+**6. Locking data only in one process's memory.** When an application has multiple instances, independent locks do not coordinate. Global invariants must be protected at the shared state store or via an appropriate synchronization protocol.
 
-**7. Xem giả định là sự thật đã kiểm chứng.** “Mọi mã sinh viên đều hợp lệ”, “mạng luôn có” hay “cơ sở dữ liệu không bao giờ chậm” đều là các giả định nguy hiểm nếu không có cơ chế kiểm tra và xử lý thất bại.
+**7. Treating assumptions as verified facts.** "All student IDs are valid", "the network is always up", or "the database is never slow" are dangerous assumptions without checks and failure handling.
 
-**8. Biến mục tiêu thành cam kết tuyệt đối không thể đo.** “Không bao giờ xảy ra lỗi” hoặc “chạy nhanh nhất” khó kiểm chứng; thay bằng điều kiện rõ, mục tiêu định lượng và hành vi khi hệ thống vượt giới hạn.
+**8. Turning goals into unmeasurable absolutes.** "Never error" or "run as fast as possible" are hard to verify; replace with clear conditions, quantitative targets, and behavior when limits are exceeded.
 
-## 11. Bài tập tự luyện có hướng dẫn
+## 11. Guided Practice Exercises
 
-### Bài tập 1 — Phân loại và làm rõ
+### Exercise 1 — Classify and Clarify
 
-Cho các phát biểu sau:
+Given these statements:
 
-A. Mỗi tài khoản chỉ được sở hữu tối đa ba phiên đăng nhập đang hoạt động.
+A. Each account may hold at most three active login sessions.
 
-B. Bộ nhớ của tiến trình không vượt 128 MiB.
+B. Process memory does not exceed 128 MiB.
 
-C. Khi 1.000 người dùng đồng thời tra cứu, 99% truy vấn hoàn thành trong 1 giây.
+C. With 1,000 concurrent users searching, 99% of queries finish within 1 second.
 
-D. Chương trình phải chạy trên thiết bị ARM64 với Linux và không được ghi lên hệ tệp chỉ đọc.
+D. The program must run on an ARM64 Linux device and must not write to the read-only filesystem.
 
-E. Nếu mã sản phẩm không tồn tại, API trả mã lỗi xác định và không tạo đơn hàng.
+E. If the product code does not exist, the API returns a deterministic error code and creates no order.
 
-**Gợi ý đáp án:** A và E thuộc ràng buộc chức năng; B thuộc tài nguyên; C thuộc thời gian (kèm điều kiện tải); D thuộc môi trường thực thi. Riêng D cũng đặt ràng buộc cách sử dụng tài nguyên lưu trữ. Với C, cần bổ sung cách sinh tải, kích thước dữ liệu, điểm đo và thời gian kiểm thử để thành tiêu chí nghiệm thu đầy đủ.
+**Suggested answers:** A and E are functional constraints; B is a resource constraint; C is a time constraint (with load condition); D is an execution environment constraint. Specifically, D also constrains storage resource usage. For C, add load generation method, data size, measurement point, and test duration to form a full acceptance criterion.
 
-### Bài tập 2 — Chọn thuật toán theo giới hạn
+### Exercise 2 — Choosing an Algorithm Under Limits
 
-Một hệ thống cần tìm sự tồn tại của mã trong \(n=1.000.000\) mã, với \(q=2.000.000\) lượt tra cứu. Có hai phương án:
+A system needs to check existence of an ID among \(n=1,000,000\) IDs, with \(q=2,000,000\) lookups. Two options:
 
-- Phương án A: mỗi lần quét tuyến tính toàn bộ danh sách, chi phí trường hợp xấu \(O(n)\) mỗi lần.
-- Phương án B: xây bảng băm \(O(n)\) trung bình, sau đó tra cứu \(O(1)\) trung bình mỗi lần, nhưng cần thêm bộ nhớ.
+- Option A: linear scan of the whole list each time, worst-case \(O(n)\) per lookup.
+- Option B: build a hash table in \(O(n)\) average, then \(O(1)\) average per lookup, requiring extra memory.
 
-**Câu hỏi:** Phương án nào có xu hướng phù hợp nếu RAM đủ? Nếu giới hạn RAM quá nhỏ để giữ bảng băm thì sao?
+**Question:** Which option tends to fit if RAM is sufficient? What if RAM is too small to hold the hash table?
 
-**Gợi ý:** Với nhiều lượt tra cứu, B có xu hướng giảm tổng chi phí từ \(O(nq)\) xuống \(O(n+q)\) trung bình. Nhưng giới hạn RAM có thể làm B không triển khai được; khi đó cần cân nhắc dữ liệu được sắp xếp, chỉ mục trên đĩa, tra cứu theo lô hoặc giải pháp lưu trữ khác. Không quyết định chỉ bằng Big-O mà thiếu phép đo và đặc tính dữ liệu.
+**Hint:** With many lookups, B tends to reduce total cost from \(O(nq)\) to \(O(n+q)\) average. However, RAM limits can make B infeasible; in that case consider sorted data, on-disk indexes, batched lookups, or another storage solution. Do not decide by Big-O alone without measurements and data characteristics.
 
-### Bài tập 3 — Phát hiện lỗ hổng trong đặc tả
+### Exercise 3 — Finding Gaps in a Specification
 
-Đặc tả ban đầu: “Nếu lớp có chỗ thì thêm sinh viên vào danh sách và trả thành công.”
+Initial spec: "If the class has seats, add the student to the list and return success."
 
-**Hãy bổ sung ít nhất năm trường hợp cần làm rõ.**
+**Add at least five cases that need clarification.**
 
-**Gợi ý:** Mã không hợp lệ, người dùng không có quyền, đăng ký trùng, lớp vừa đầy khi hai yêu cầu đồng thời, dữ liệu ghi thất bại, timeout rồi retry, lớp đã đóng, lớp có sức chứa 0. Mỗi trường hợp nên có mã kết quả và quy định trạng thái dữ liệu sau xử lý.
+**Hint:** Invalid ID, unauthorized user, duplicate enrollment, class filling up under two concurrent requests, write failure, timeout followed by retry, closed class, zero-capacity class. Each case should have a result code and post-operation data state rules.
 
-### Bài tập 4 — Phân tích hạn chế vật lý
+### Exercise 4 — Analyzing Physical Limits
 
-Một chương trình phải xử lý toàn bộ 2 GiB dữ liệu lưu trên đĩa. Ổ đĩa đọc tuần tự tối đa 200 MiB/s; giả sử bắt buộc phải đọc toàn bộ dữ liệu qua ổ đĩa ấy. Chỉ riêng truyền dữ liệu cần ít nhất bao nhiêu thời gian trong điều kiện lý tưởng?
+A program must process an entire 2 GiB dataset stored on disk. The disk's maximum sequential read rate is 200 MiB/s; assume all data must be read from that disk. Ideally, how much time at minimum does data transfer alone take?
 
 \[
-\frac{2\times1024}{200}=10{,}24\text{ giây}.
+\frac{2\times1024}{200}=10.24\text{ seconds}.
 \]
 
-**Nhận xét:** Nếu đặc tả yêu cầu hoàn thành trong 5 giây, thuật toán chỉ tối ưu CPU chưa đủ. Cần xem lại giả định “phải đọc toàn bộ”, thay đổi cách lưu/truy cập hoặc thương lượng lại giới hạn. Con số là cận dưới lý tưởng của thao tác đọc, chưa kể xử lý và chi phí khác.
+**Note:** If the spec requires finishing in 5 seconds, optimizing CPU algorithms alone is insufficient. Re-examine the "must read everything" assumption, change storage/access layout, or renegotiate the limit. This figure is an ideal lower bound for reading, excluding processing and other overhead.
 
-### Bài tập 5 — Viết một đặc tả ngắn
+### Exercise 5 — Writing a Short Specification
 
-Hãy đặc tả chức năng “tải lên tệp ảnh hồ sơ” với các điều kiện: chỉ người sở hữu tài khoản được thay ảnh; kích thước tối đa 5 MiB; phản hồi nhận yêu cầu trong 2 giây với điều kiện mạng đã quy định; lưu trên hệ thống cho phép khởi động lại dịch vụ mà không mất ảnh.
+Specify a "upload profile picture" feature with these conditions: only the account owner may change the photo; maximum size 5 MiB; request acknowledgement responds within 2 seconds under specified network conditions; stored on a system allowing service restarts without losing photos.
 
-Hãy viết rõ: định dạng cho phép, cách kiểm tra nội dung tệp thay vì chỉ tên mở rộng, thao tác khi tệp quá lớn, giới hạn bộ nhớ trong lúc xử lý, thời điểm trả kết quả “đã lưu”, cấu hình lưu trữ bền, quyền đọc/ghi, điểm đo 2 giây và cách kiểm thử sau khởi động lại. Đây là một bài tập buộc người học kết hợp cả bốn nhóm ràng buộc.
+Clarify: allowed formats, checking file content rather than just file extension, handling oversized files, memory limits during processing, when "saved" is returned, durable storage setup, read/write permissions, the 2-second measurement point, and testing after restart. This exercise forces combining all four constraint groups.
 
-## 12. Tóm tắt kiến thức cốt lõi
+## 12. Summary of Core Knowledge
 
-Khi đứng trước một yêu cầu phần mềm hay bài toán thuật toán, hãy hỏi theo thứ tự:
+When facing a software requirement or algorithmic problem, ask in order:
 
-1. **Đúng là gì?** Xác định đầu vào, đầu ra, quy tắc chức năng, bất biến và trường hợp lỗi.
-2. **Được dùng bao nhiêu?** Xác định RAM, CPU, lưu trữ, mạng và tài nguyên dùng chung.
-3. **Phải nhanh đến đâu hoặc xong trước khi nào?** Xác định độ trễ, thông lượng, deadline, timeout, điều kiện tải và cách đo.
-4. **Phải chạy trong điều kiện gì?** Xác định phần cứng, hệ điều hành, runtime, cơ sở dữ liệu, mạng, quyền, mã hóa và cấu hình.
-5. **Lấy bằng chứng ở đâu?** Liên kết mỗi ràng buộc với kiểm thử chức năng, phân tích thuật toán, phép đo hiệu năng hoặc kiểm thử môi trường.
+1. **What is right?** Define inputs, outputs, functional rules, invariants, and error cases.
+2. **How much may be used?** Define RAM, CPU, storage, network, and shared resources.
+3. **How fast or by when?** Define latency, throughput, deadlines, timeouts, load conditions, and measurement methods.
+4. **Under what conditions must it run?** Define hardware, OS, runtime, database, network, permissions, encoding, and configuration.
+5. **Where does the evidence come from?** Link each constraint to functional tests, algorithm analysis, performance measurements, or environment tests.
 
-**Đặc tả tốt là đặc tả giúp phân biệt rõ giải pháp nào đáp ứng và giải pháp nào không đáp ứng.** Từ tư duy tính toán và logic, người học diễn đạt điều kiện đúng đắn; từ thuật toán và cấu trúc dữ liệu, người học ước lượng chi phí; từ hệ điều hành, mạng và cơ sở dữ liệu, người học hiểu những giới hạn khi chương trình đi vào thực tế. Viết rõ ràng cả bốn nhóm ràng buộc trước khi hiện thực sẽ giảm tranh cãi về yêu cầu, giúp chọn giải pháp hợp lý và tạo nền tảng cho kiểm chứng có hệ thống.
+**A good specification clearly separates solutions that satisfy requirements from those that do not.** From computational thinking and logic, learners express correctness conditions; from algorithms and data structures, learners estimate costs; from operating systems, networks, and databases, learners understand limits when programs enter production. Writing all four constraint groups clearly before implementation reduces requirement disputes, guides sound solution selection, and builds the basis for systematic verification.

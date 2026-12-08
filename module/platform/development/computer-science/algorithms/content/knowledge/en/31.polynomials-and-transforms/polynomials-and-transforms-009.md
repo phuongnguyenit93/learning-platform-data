@@ -1,14 +1,14 @@
-# Sai số làm tròn và khôi phục hệ số nguyên
+# Rounding Error and Exact Integer Coefficient Recovery
 
-**Sai số làm tròn và khôi phục hệ số nguyên** là một vấn đề quan trọng khi dùng **FFT** (*Fast Fourier Transform*) để nhân đa thức có hệ số nguyên. Biến đổi Fourier rời rạc giúp tính tích chập trong `O(N log N)` thay vì phép nhân trực tiếp `O(nm)`, nhưng phép triển khai bằng số thực `double` chỉ cho kết quả **xấp xỉ**. Việc gọi `Math.round` trên các hệ số sau FFT nghịch đảo không tự biến phép tính thành một thuật toán số nguyên chính xác.
+**Rounding error and integer coefficient recovery** is a critical issue when using **FFT** (*Fast Fourier Transform*) to multiply polynomials with integer coefficients. The Discrete Fourier Transform computes convolution in `O(N log N)` instead of direct `O(nm)` multiplication, yet any `double`-based floating-point implementation produces only **approximate** values. Calling `Math.round` after an inverse FFT does not automatically turn it into an exact integer algorithm.
 
-Bài thuộc nhóm **Đa thức và biến đổi** trong Computer Science Algorithms. Ta sẽ giải thích vì sao sai số xuất hiện; chứng minh **điều kiện đủ để làm tròn đúng**; phân biệt độ lớn hệ số với độ lớn số trung gian; kiểm soát zero-padding, dấu âm và trường hợp cận số; và học cách dùng **NTT + định lý số dư Trung Hoa (CRT)** để **khôi phục chính xác có chứng nhận trong một miền được giới hạn**. Có chương trình **Java 17 độc lập**, ví dụ phản chứng `2^53+1`, và kiểm thử đối chiếu với nhân BigInteger trực tiếp.
+This lesson belongs to **Polynomials and Transforms** in Computer Science Algorithms. We explain why rounding errors arise; prove a **sufficient condition for safe rounding**; distinguish final coefficient magnitude from intermediate product magnitude; handle zero-padding, negative coefficients, and precision edge cases; and learn how **NTT + the Chinese Remainder Theorem (CRT)** achieves **certified exact recovery within a bounded range**. It includes a **standalone Java 17 program**, the `2^53+1` counterexample, and direct `BigInteger` verification tests.
 
-Mục tiêu không phải là “luôn chọn FFT” hoặc “luôn chọn NTT”, mà là **chọn phương án phù hợp với ràng buộc độ chính xác, độ lớn hệ số, kích thước đầu vào và bộ nhớ**.
+The goal is not "always pick FFT" or "always pick NTT", but to **choose the right method given precision constraints, coefficient magnitudes, input sizes, and memory limits**.
 
-## 1. Định nghĩa tích chập của hai đa thức
+## 1. Definition of Polynomial Convolution
 
-Cho:
+Given:
 
 \[
 A(x)=a_0+a_1x+\cdots+a_{n-1}x^{n-1},
@@ -16,15 +16,15 @@ A(x)=a_0+a_1x+\cdots+a_{n-1}x^{n-1},
 B(x)=b_0+b_1x+\cdots+b_{m-1}x^{m-1}.
 \]
 
-Nếu A và B biểu diễn bằng hai mảng không rỗng độ dài n,m, tích `C=A·B` có `n+m-1` hệ số:
+If A and B are represented by non-empty arrays of lengths n and m, the product `C=A·B` has `n+m-1` coefficients:
 
 \[
 \boxed{c_k=\sum_{\substack{i+j=k\\0\le i<n,\,0\le j<m}}a_i b_j.}
 \]
 
-Đây là **tích chập tuyến tính**. Mỗi c_k là tổng của tất cả tích a_i b_j có tổng chỉ số i+j=k; không phải phép nhân phần tử cùng vị trí.
+This is **linear convolution**. Each `c_k` sums all products `a_i b_j` with `i+j=k`; it is not element-wise multiplication.
 
-Ví dụ:
+Example:
 
 ~~~text
 A = [1, 2, 3]       = 1+2x+3x^2
@@ -38,7 +38,7 @@ c3=3*5             = 15
 C = [4, 13, 22, 15]
 ~~~
 
-Phương pháp hai vòng lặp:
+Double-loop method:
 
 ~~~text
 for i = 0 .. n-1:
@@ -46,170 +46,170 @@ for i = 0 .. n-1:
         c[i+j] += a[i]*b[j]
 ~~~
 
-Tốn **O(nm)** phép toán và O(n+m) bộ nhớ kết quả. Cần thận trọng vì `long` không an toàn với mọi `long×long` và tổng nhiều tích; oracle trong chương trình dùng **BigInteger** để tính kết quả thật.
+This takes **O(nm)** operations and O(n+m) result space. Care is needed because `long` is unsafe for arbitrary `long×long` products and multi-term sums; the oracle in the program uses **`BigInteger`** to compute exact truth values.
 
-**Quy ước API:** một mảng rỗng `[]` biểu diễn đa thức không và tích với mảng rỗng trả `[]`. Khi cả hai mảng không rỗng, kết quả dài đúng `n+m−1`, kể cả khi hệ số cuối bằng 0. Mảng `[0]` vẫn chứa một phần tử khác với biểu diễn mảng rỗng.
+**API convention:** an empty array `[]` represents the zero polynomial, and multiplying with an empty array returns `[]`. When both arrays are non-empty, the output has exact length `n+m−1`, even if trailing coefficients are 0. `[0]` still contains one element and differs from an empty array.
 
-## 2. FFT và yêu cầu zero-padding
+## 2. FFT and the Zero-Padding Requirement
 
-Một DFT độ dài N cho **tích chập vòng modulo N**. Muốn dùng nó cho tích chập tuyến tính, phải đệm số 0 để không có chỉ số bậc cao quấn về đầu dãy.
+A length-N DFT computes **circular convolution modulo N**. To compute linear convolution instead, pad with zeros so no high-degree index wraps back to the start.
 
-Với bản FFT radix-2, chọn lũy thừa hai nhỏ nhất:
+For radix-2 FFT, choose the smallest power of 2:
 
 \[
 \boxed{N=2^{\lceil\log_2(n+m-1)\rceil},\qquad N\ge n+m-1.}
 \]
 
-Quy trình:
-1. Tạo hai dãy số phức độ dài N; phần thực là hệ số nguyên chuyển sang double, phần ảo bằng 0.
-2. Tính FFT thuận của cả hai dãy.
-3. Nhân **theo từng tần số**.
-4. FFT nghịch đảo và **chia từng giá trị cho N**.
-5. Lấy `n+m−1` hệ số đầu, không lấy tất cả N phần tử nếu N lớn hơn chiều dài tích.
-6. Nếu hệ số toán học là số nguyên, có thể **thử làm tròn**; nhưng phải xét điều kiện sai số ở phần sau.
+Procedure:
+1. Build two length-N complex arrays; real parts hold integer coefficients cast to `double`, imaginary parts are 0.
+2. Compute forward FFT of both arrays.
+3. Multiply **frequency-by-frequency**.
+4. Compute inverse FFT and **divide each value by N**.
+5. Extract the first `n+m−1` coefficients, discarding extra slots when N exceeds product length.
+6. If mathematical coefficients are integers, you may **attempt rounding**, subject to the error conditions below.
 
-Ví dụ A=[1,1], B=[1,1] có tích tuyến tính [1,2,1] (3 hệ số). Nếu chỉ dùng DFT độ dài N=2, tích chập vòng là [2,2]: hệ số c₂ đã quấn về c₀. Với N=4, kết quả đầu ba hệ số đúng về mặt toán học.
+For example, `A=[1,1]`, `B=[1,1]` has linear product `[1,2,1]` (3 coefficients). Running length-2 DFT yields circular convolution `[2,2]`, where `c₂` wraps into `c₀`. With `N=4`, the first three coefficients are mathematically exact.
 
-**Sai lầm thường gặp:** lấy N=max(n,m), quên chia N sau IFFT, nhầm dấu góc FFT thuận/nghịch, sai bit reversal, và in cả các hệ số padding. Đây là lỗi cài thuật toán, không phải sai số làm tròn nhỏ.
+**Common implementation bugs:** picking `N=max(n,m)`, forgetting to divide by N after IFFT, swapping forward/inverse angle signs, broken bit-reversal, and outputting padded slots. These are algorithm bugs, not small rounding errors.
 
-## 3. Những nguồn sai số trong FFT double
+## 3. Sources of Error in `double` FFT
 
-### Sai số khi biểu diễn đầu vào
+### Input Representation Error
 
-Java `double` là binary64, có 53 bit độ chính xác hữu hiệu của phần trị. Mọi số nguyên từ −2^53 tới +2^53 biểu diễn chính xác, nhưng không phải mọi số lớn hơn đều có thể lưu nguyên vẹn.
+Java's `double` is IEEE-754 binary64, with 53 bits of significand precision. Every integer from `−2^53` to `+2^53` is represented exactly, but larger integers cannot all be stored faithfully.
 
 \[
 2^{53}=9007199254740992.
 \]
 
-Số nguyên kế tiếp `9007199254740993` không có biểu diễn double chính xác; chuyển thành double sẽ ra `9007199254740992`. Do đó:
+The very next integer `9007199254740993` has no exact `double` representation; casting it to `double` produces `9007199254740992`. Consequently:
 
 ~~~text
 A=[9007199254740993], B=[1]
-Tích nguyên chính xác:      [9007199254740993]
-FFT(double) + Math.round:  [9007199254740992]  <-- SAI
+Exact integer product:     [9007199254740993]
+FFT(double) + Math.round:  [9007199254740992]  <-- WRONG
 ~~~
 
-Đây là **phản ví dụ độ dài một**, không có butterfly hay sin/cos. Sai số có từ **ép kiểu hệ số đầu vào**. Điều quan trọng: kết quả xấp xỉ sau phép tính lại là **một số nguyên chính xác trong double**; nó không thể bị phát hiện chỉ bằng câu hỏi “giá trị sau FFT có sát một số nguyên không?”.
+This is a **length-one counterexample**, involving zero butterflies and zero `sin`/`cos` calls. The error occurs purely during **input casting**. Worse, the corrupted result is **an exact integer in `double`**; checking "is the IFFT output close to an integer?" fails completely to detect it.
 
-### Sai số ở các butterfly
+### Error Inside Butterflies
 
-FFT radix-2 dùng căn bậc đơn vị phức:
+Radix-2 FFT uses complex roots of unity:
 
 \[
 \omega=e^{\pm 2\pi i/N},\qquad
 u=X[j],\quad v=\omega X[j+N/2],
 \]
 
-sau đó gán các phần tử butterfly bằng `u+v` và `u−v`. Các góc `sin`, `cos` và các phép nhân cộng số thực gần như luôn phải làm tròn. Sai số nhỏ của mỗi phép có thể tích lũy qua O(log N) tầng, và độ lớn sai số phụ thuộc biên độ trung gian.
+and updates `u+v` and `u−v`. `sin`, `cos`, and floating-point multiplications/additions nearly always introduce rounding. Small rounding errors accumulate across O(log N) levels, and error magnitude scales with intermediate amplitudes.
 
-Chẳng hạn, một giá trị toán học đúng bằng 22 có thể thành `21.999999999999996` sau IFFT; lần này làm tròn ra 22 **đúng**. Nhưng điều tương tự không được bảo đảm cho mọi kích thước và mọi dữ liệu.
+For instance, an exact value of 22 might emerge from IFFT as `21.999999999999996`, which rounds correctly to 22. Yet the same outcome is not guaranteed at every size or input scale.
 
-### Sai số do triệt tiêu
+### Cancellation Error
 
-Nếu hệ số âm được cho phép, một hệ số c_k có thể là tổng nhiều tích dương và âm rất lớn, rồi gần triệt tiêu nhau. Tổng toán học `10^{16}+1−10^{16}=1`, nhưng double không thể bảo toàn đồng thời mọi bit thấp quanh 10^16 trong mọi thứ tự cộng.
+When negative coefficients are allowed, a coefficient `c_k` can sum large positive and negative products that nearly cancel. Mathematically `10^{16}+1−10^{16}=1`, yet `double` cannot preserve all low bits around `10^16` under arbitrary summation orders.
 
-**Hệ số cuối nhỏ không có nghĩa các tích trung gian nhỏ.** Khi xét nguy cơ sai số, cần đánh giá độ lớn hệ số **đầu vào** và độ lớn tổng tích, không chỉ xem độ lớn của kết quả.
+**A small final coefficient does not imply small intermediates.** When assessing precision risk, evaluate the magnitude of **input** coefficients and intermediate products, not just output size.
 
-### Phần ảo dư không chứng nhận phần thực đúng
+### Near-Zero Imaginary Residuals Do Not Certify Correct Real Parts
 
-Với hệ số thực, phần ảo sau IFFT lý tưởng là 0, nhưng tính toán có thể tạo phần dư gần 0. Một phần ảo nhỏ là **tín hiệu chẩn đoán** tốt khi debug, không phải bằng chứng rằng phần thực đã đúng tới 0,5 đơn vị.
+For real inputs, the ideal imaginary part after IFFT is 0, though computation leaves tiny residuals near 0. A small imaginary part is a helpful **debugging diagnostic**, not proof that the real part is within `0.5` of the true integer.
 
-Trong phản ví dụ 2^53+1, phần ảo bằng 0 nhưng phần thực vẫn sai một đơn vị so với kết quả nguyên thật.
+In the `2^53+1` counterexample, the imaginary part is identically 0 while the real part is off by 1 from the true integer.
 
-## 4. Điều kiện đủ để làm tròn đúng
+## 4. Sufficient Condition for Safe Rounding
 
-Gọi `c_k` là hệ số nguyên toán học đúng, `y_k` là giá trị xấp xỉ thực do thuật toán tính.
+Let `c_k` be the exact mathematical integer coefficient and `y_k` be the floating-point approximation produced by the algorithm.
 
-Nếu đã có **bảo đảm**:
+If we have a **proven guarantee** that:
 
 \[
 \boxed{|y_k-c_k|<\frac12}
 \]
 
-thì **số nguyên gần y_k nhất duy nhất là c_k**. Do đó làm tròn y_k về số nguyên gần nhất sẽ cho đúng hệ số c_k. Muốn khôi phục cả đa thức, điều kiện này phải đúng **với mọi k** và hệ số phải nằm trong miền có thể biểu diễn bởi kiểu đầu ra.
+then **the unique integer nearest to `y_k` is `c_k`**. Thus rounding `y_k` to the nearest integer recovers `c_k` exactly. Recovering the entire polynomial requires this bound to hold **for every k**, and each coefficient must fit inside the target integer type.
 
-Phân biệt ba điều:
-- **Có chứng minh sai số tuyệt đối dưới 0,5:** làm tròn đúng.
-- **Chỉ nhìn thấy y_k cách một số nguyên nào đó dưới 0,5:** chưa biết số nguyên ấy có là c_k hay không.
-- **Chỉ thấy phần ảo gần 0:** không bảo đảm giá trị thực là hệ số đúng.
+Distinguish three statements:
+- **Proven absolute error strictly below 0.5:** rounding is exact.
+- **Merely observing `y_k` within 0.5 of *some* integer:** does not tell you whether that integer is `c_k`.
+- **Merely observing tiny imaginary parts:** does not certify the real part is the true coefficient.
 
-Trong Java, `Math.round(double)` trả `long`. Nếu đầu vào NaN, vô cực hoặc nằm ngoài miền `long`, Java có quy tắc chuyển đổi/bão hòa riêng; không thể xem nó là bộ chuyển đổi số nguyên lớn chính xác. Với các đầu vào gần nửa nguyên, cách làm tròn tại trường hợp hòa cũng cần được xác định; điều kiện **bất đẳng thức nghiêm `<0.5`** tránh sự mơ hồ đó.
+In Java, `Math.round(double)` returns `long`. For NaN, infinity, or values outside `long`'s range, Java applies saturation/conversion rules; it is not an arbitrary-precision integer converter. Near half-integers, tie-breaking rules matter; the **strict inequality `<0.5`** avoids tie ambiguity.
 
-### Độ lớn dưới 2^53 chưa đủ tự chứng minh FFT exact
+### Inputs Below `2^53` Still Do Not Guarantee Exact FFT
 
-Ngay khi **mọi hệ số đầu vào** biểu diễn chính xác dưới double, kết quả các phép nhân phức, cos/sin, cộng và trừ vẫn bị làm tròn. Vì thế “hệ số nhỏ hơn 2^53” không phải một **định lý tổng quát** bảo đảm FFT khôi phục đúng. Cần cận sai số cho **toàn bộ phép biến đổi** hoặc một phương án kiểm tra nguyên chính xác.
+Even when **every input coefficient** is exact in `double`, complex multiplications, `cos`/`sin`, additions, and subtractions still round. Thus "coefficients smaller than `2^53`" is not a **general theorem** ensuring exact FFT recovery. You need an error bound across **the entire transform** or an exact integer scheme.
 
-Tương tự, chia hệ số thành phần cao/thấp giúp giảm nguy cơ nhưng từng phép tích chập số thực vẫn cần ràng buộc sai số, và việc tổ hợp các phần phải dùng phép cộng/nhân nguyên đủ rộng.
+Similarly, splitting coefficients into high/low chunks reduces per-transform magnitudes, yet each real convolution still requires an error bound, and recombining chunks must use sufficiently wide integer arithmetic.
 
-## 5. Cận độ lớn hệ số tích chập
+## 5. Coefficient Magnitude Bound for Convolution
 
-Đặt:
+Define:
 
 \[
 A_{\max}=\max_i|a_i|,\qquad B_{\max}=\max_j|b_j|.
 \]
 
-Mỗi hệ số c_k là tổng nhiều nhất `min(n,m)` tích, nên:
+Each `c_k` sums at most `min(n,m)` products, so:
 
 \[
 \boxed{|c_k|\le H=\min(n,m)\,A_{\max}B_{\max}.}
 \]
 
-Đây là **cận đủ và bảo thủ**, áp dụng cả khi hệ số âm. Nếu các số dương/âm triệt tiêu, hệ số thực tế có thể nhỏ hơn H, nhưng không được tự lấy hiệu ứng triệt tiêu làm bảo đảm khi chưa biết kết quả thật.
+This is a **sufficient, conservative bound** holding even with negative coefficients. Cancellation may make true coefficients smaller than H, yet you cannot rely on cancellation as a guarantee without knowing the answer beforehand.
 
-Ví dụ A dài 4, `A_max=100`; B dài 7, `B_max=50` thì `H=4×100×50=20000`. Nếu nhân theo cơ số rất lớn, H có thể vượt 64-bit dù từng hệ số nằm trong long.
+For example, if A has length 4 with `A_max=100` and B has length 7 with `B_max=50`, then `H=4×100×50=20000`. With huge bases, H can exceed 64 bits even when individual inputs fit in `long`.
 
-**Tính H bằng BigInteger** để tránh tràn ở biểu thức `min(n,m)×A_max×B_max`. Đặc biệt `Math.abs(Long.MIN_VALUE)` trả về giá trị âm vì `2^63` không nằm trong signed long dương. Trong Java, `BigInteger.valueOf(value).abs()` xử lý an toàn.
+**Compute H using `BigInteger`** to avoid overflow in `min(n,m)×A_max×B_max`. Notably, `Math.abs(Long.MIN_VALUE)` returns a negative value because `2^63` cannot fit in positive signed `long`. In Java, `BigInteger.valueOf(value).abs()` handles it safely.
 
-H giúp ta:
-1. Nhận diện trường hợp hệ số có thể quá lớn để làm tròn double đáng tin.
-2. Chứng minh **sự duy nhất của hệ số nguyên** từ các phần dư modulo của NTT, nếu tích các mô-đun đủ lớn.
-3. Chọn số prime hoặc số chữ số cần tách khi muốn exact integer multiplication.
+H lets us:
+1. Detect when coefficients may be too large for reliable `double` rounding.
+2. Prove **uniqueness of integer coefficients** from NTT modular residues when the product of moduli is large enough.
+3. Choose how many primes or limb chunks are required for exact integer multiplication.
 
-## 6. NTT thay FFT thực bằng số học nguyên modulo
+## 6. NTT Replaces Real FFT with Exact Modular Integer Arithmetic
 
-**NTT (Number Theoretic Transform)** có cấu trúc butterfly tương tự FFT nhưng dùng số nguyên modulo số nguyên tố p. Thay vì cos/sin gần đúng, ta dùng phần tử căn bậc đơn vị `\omega` có **bậc đúng N** modulo p.
+**NTT (Number Theoretic Transform)** shares the same butterfly structure as FFT, operating over integers modulo a prime p. Instead of approximate `cos`/`sin`, it uses a root of unity `\omega` of **exact order N** modulo p.
 
-Điều kiện cần cho NTT radix-2 độ dài N là `N | (p−1)` với p nguyên tố; chọn primitive root g của p và `\omega=g^{(p-1)/N} mod p`. Phép biến đổi nghịch dùng `\omega^{-1}` và nhân với `N^{-1} mod p`.
+Length-N radix-2 NTT requires `N | (p−1)` with prime p; choose primitive root g of p and set `\omega=g^{(p-1)/N} mod p`. The inverse transform uses `\omega^{-1}` and multiplies by `N^{-1} mod p`.
 
-Nếu phép toán modulo được triển khai **không tràn**, NTT thuận → nhân từng phần tử → NTT nghịch cho **đúng hệ số tích chập modulo p**:
+When modular arithmetic is implemented **without overflow**, forward NTT → pointwise multiplication → inverse NTT gives **exact convolution coefficients modulo p**:
 
 \[
 \boxed{\mathrm{NTTConv}_p(A,B)[k]\equiv c_k\pmod p.}
 \]
 
-Không có số thực nên **không có sai số làm tròn**. Tuy nhiên, một residue modulo p **không phải tự động là hệ số nguyên thật**. Ví dụ với p=7, ba số `1,8,−6` đều cho residue 1.
+With no floating-point numbers, **there is zero rounding error**. Still, a residue modulo p **is not automatically the true unreduced integer**. For example, modulo `p=7`, the integers `1`, `8`, and `−6` all share residue 1.
 
-Nếu đề chỉ yêu cầu tích chập **modulo 998244353**, một NTT với prime này là đủ. Nếu đề muốn hệ số **nguyên có dấu** của tích đa thức, phải có **cận độ lớn** và khôi phục từ đủ mô-đun.
+If a problem asks for convolution **modulo 998244353**, a single NTT with that prime suffices. If it requires **unreduced signed integer** coefficients, you must bound magnitudes and recover from enough moduli.
 
-## 7. Hai mô-đun NTT và định lý số dư Trung Hoa
+## 7. Two NTT Moduli and the Chinese Remainder Theorem
 
-Chương trình Java dùng:
+The Java program uses:
 
 \[
 p_1=998244353,\quad p_2=1004535809.
 \]
 
-Cả hai có **primitive root 3**. Đối với radix-2:
-- p1 hỗ trợ N tối đa `2^{23}`;
-- p2 hỗ trợ N tối đa `2^{21}`.
+Both have **primitive root 3**. For radix-2:
+- `p1` supports N up to `2^{23}`;
+- `p2` supports N up to `2^{21}`.
 
-Vì dùng cả hai cùng độ dài, chương trình đặt **MAX_SIZE = 2^21**. Dùng N lớn hơn giới hạn này với cùng hai prime sẽ vi phạm điều kiện NTT.
+Because both moduli run at the same transform length, the code sets **`MAX_SIZE = 2^21`**. Any larger N violates NTT conditions for `p2`.
 
-Tích mô-đun:
+Product of moduli:
 
 \[
 \boxed{M=p_1p_2=1002772198720536577.}
 \]
 
-Hai prime khác nhau nên nguyên tố cùng nhau. Sau NTT, với mỗi hệ số c, ta biết chính xác:
+Because the primes are distinct, they are coprime. After both NTT convolutions, for each coefficient `c` we know:
 
 \[
 r_1=c\bmod p_1,\quad r_2=c\bmod p_2.
 \]
 
-CRT cho giá trị duy nhất `x∈[0,M)` khớp cả hai residue:
+CRT yields the unique `x∈[0,M)` matching both residues:
 
 \[
 t=((r_2-r_1)p_1^{-1})\bmod p_2,
@@ -217,14 +217,14 @@ t=((r_2-r_1)p_1^{-1})\bmod p_2,
 \boxed{x=r_1+p_1 t}.
 \]
 
-Với bộ prime này:
+For these two primes:
 
 ~~~text
 M = 1002772198720536577
 p1^(-1) mod p2 = 669690699
 ~~~
 
-Nếu muốn số nguyên có dấu, chuyển về đại diện đối xứng:
+To recover signed integers, map to the symmetric range:
 
 \[
 \boxed{c=
@@ -234,52 +234,52 @@ x & x\le M/2.
 \end{cases}}
 \]
 
-### Bảo đảm khôi phục: 2H < M
+### Recovery Guarantee: `2H < M`
 
-Nếu cận toàn đa thức thỏa:
+Whenever the polynomial bound satisfies:
 
 \[
 \boxed{2H<M},
 \]
 
-thì mọi hệ số thật nằm trong khoảng `[-H,H]` hẹp hơn một chu kỳ M. Hai số nguyên khác nhau trong khoảng này không thể đồng dư modulo M (hiệu khác 0 có trị tuyệt đối nhỏ hơn M). Do đó hai residue xác định **duy nhất hệ số nguyên thật**.
+every true coefficient lies in `[-H,H]`, strictly narrower than a full period M. Two distinct integers in `[-H,H]` cannot be congruent modulo M (their non-zero difference has magnitude `<M`). Thus the two residues uniquely determine **the true integer coefficient**.
 
-**Đây là lý do bản exactCRT có tên “exact” trong miền đã kiểm tra**, không phải vì nó làm tròn gần một số nguyên.
+**This is why `exactCRT` is "exact" within the checked bound**, not because it rounds near an integer.
 
-Với M khoảng 1.00277×10^18, miền có dấu an toàn do cận đủ là khoảng `±5.01386×10^{17}`. Số `2^53+1≈9×10^{15}` **nằm trong miền** này nên NTT+CRT khôi phục chính xác, dù double đã mất một bit.
+With `M ≈ 1.00277×10^18`, the certified signed range is roughly `±5.01386×10^{17}`. The value `2^53+1 ≈ 9×10^{15}` **fits comfortably inside this range**, so NTT+CRT recovers it exactly even though `double` loses a bit.
 
-### Bộ kiểm tra cận cố ý từ chối một số bài toán có thể giải được
+### Bound Guard Intentionally Rejects Some Solvable Cases
 
-Chương trình kiểm tra `2×min(n,m)×max|a|×max|b|<M`. Nếu điều kiện thất bại, hàm ném `CRT_BOUND_EXCEEDED` và **không trả một hệ số có nguy cơ bị quấn**.
+The program checks `2×min(n,m)×max|a|×max|b|<M`. If this fails, it throws `CRT_BOUND_EXCEEDED` and **refuses to return a potentially wrapped coefficient**.
 
-Cận H bảo thủ: có trường hợp các hệ số thật vẫn nhỏ nhờ triệt tiêu nhưng H quá lớn. Bản bài học vẫn **từ chối** do chưa có chứng minh an toàn; có thể dùng nhiều prime, thuật toán BigInteger trực tiếp cho đa thức nhỏ, hoặc tách hệ số nếu cần hỗ trợ.
+H is conservative: cancellation might keep true coefficients small even when H exceeds `M/2`. The educational code still **rejects** such inputs because safety is unproven; supporting them requires more primes, direct `BigInteger` for small inputs, or coefficient splitting.
 
-### Vì sao phép nhân long trong bản NTT cụ thể này an toàn?
+### Why Is `long` Multiplication Safe for These Two Specific Primes?
 
-Mỗi residue trong `[0,p−1]`. Với p lớn nhất khoảng 1.005×10^9, tích hai residue dưới khoảng **1.01×10^18**, nhỏ hơn Long.MAX_VALUE≈9.22×10^18. Vì vậy phép nhân `long×long` trước mod không tràn đối với **đúng hai prime trên**.
+Each residue lies in `[0,p−1]`. With the larger prime ~`1.005×10^9`, the product of two residues is below **1.01×10^18**, safely below `Long.MAX_VALUE ≈ 9.22×10^18`. Hence `long×long` before `%` never overflows for **these exact two primes**.
 
-Tương tự, phép nhân `(r2−r1)×inv` trong CRT và `p1×t+r1` đều dưới khoảng 1.01×10^18. Nếu thay prime, không được giữ nguyên kết luận an toàn; cần chứng minh lại cận hoặc dùng mulMod/BigInteger.
+Likewise, `(r2−r1)×inv` in CRT and `p1×t+r1` stay below `1.01×10^18`. If you swap in larger primes, never assume overflow safety carries over; re-prove bounds or use `mulMod`/`BigInteger`.
 
-### Nếu muốn hệ số vượt M/2
+### What If Coefficients Exceed `M/2`?
 
-Các lựa chọn:
-- Dùng **thêm một hoặc nhiều prime NTT** và CRT với BigInteger, đồng thời kiểm tra **tất cả prime cùng hỗ trợ N**.
-- **Coefficient splitting:** biểu diễn hệ số bằng các chữ số nhỏ, thực hiện nhiều tích chập rồi tổ hợp bằng số nguyên rộng.
-- Dùng **naive BigInteger** nếu đa thức ngắn.
-- Nếu yêu cầu chỉ modulo một prime, không cần CRT khôi phục số có dấu.
+Options:
+- Add **a third (or more) NTT prime** with `BigInteger` CRT, verifying **all primes support N**.
+- **Coefficient splitting:** split large coefficients into smaller limbs, run multiple convolutions, and recombine with wide integers.
+- Use **naive `BigInteger`** when polynomials are short.
+- If the problem only asks for output modulo one prime, CRT signed recovery is unnecessary.
 
-Không được lấy kết quả CRT đã quấn rồi gọi là “hệ số đúng” khi không có bound.
+Never return wrapped CRT output and label it "exact coefficients" without a bound.
 
-## 8. Ví dụ hệ số âm và lỗi bỏ bước đổi dấu
+## 8. Negative-Coefficient Example and the Sign-Restoration Trap
 
-Với:
+Given:
 
 ~~~text
 A = [-2, 3, -1]
 B = [4, -5, 2]
 ~~~
 
-Ta tính:
+Compute:
 
 ~~~text
 c0 = (-2)*4                    = -8
@@ -291,18 +291,18 @@ c4 = (-1)*2                   = -2
 C = [-8, 22, -23, 11, -2]
 ~~~
 
-Trong NTT, một hệ số âm như `−8` được biểu diễn bởi phần dư `p−8`. CRT tìm đại diện `x=M−8` trong `[0,M)`. Sau khi so với M/2, phải trừ M để khôi phục `−8`. Nếu bỏ bước này, sẽ nhận một số dương gần 10^18 **sai hoàn toàn** dù cả hai biến đổi NTT đều đúng modulo prime.
+In NTT, a negative coefficient like `−8` is represented by `p−8`. CRT recovers `x=M−8` in `[0,M)`. After comparing against `M/2`, you must subtract M to restore `−8`. Skipping this step produces a massive positive integer near `10^18`, **completely wrong** even though both NTTs were exact modulo each prime.
 
-## 9. Chương trình Java 17 độc lập
+## 9. Standalone Java 17 Program
 
-Chương trình sau minh họa **đồng thời**:
-- `naiveBig`: tích chập chính xác bằng BigInteger, dùng làm oracle.
-- `fftRounded`: FFT số phức double rồi `Math.round`, **không có bảo đảm exact**.
-- `ntt`: biến đổi nguyên modulo p với bit-reversal và butterfly.
-- `exactCRT`: hai NTT, CRT, kiểm tra `2H<M` bằng BigInteger, khôi phục hệ số âm.
-- `verify`: 14.641 cặp đa thức nhỏ vét cạn và 3.000 cặp xác định có hệ số lớn, đối chiếu **từng hệ số** với BigInteger.
+The program below demonstrates **side-by-side**:
+- `naiveBig`: exact `BigInteger` convolution used as the oracle.
+- `fftRounded`: `double` complex FFT followed by `Math.round`, **with no exactness guarantee**.
+- `ntt`: exact integer transform modulo p with bit-reversal and butterflies.
+- `exactCRT`: two NTTs, CRT, `BigInteger` check for `2H<M`, and signed recovery.
+- `verify`: 14,641 exhaustive small pairs plus 3,000 deterministic pairs with large coefficients, checking **every coefficient** against `BigInteger`.
 
-Định nghĩa output rõ ràng: mảng rỗng nhân với mọi mảng → `[]`; hai mảng không rỗng → mảng độ dài n+m−1. Hàm exactCRT chỉ chấp nhận NTT size không vượt `2^21` và bound đủ nhỏ.
+Clear output contract: empty array times any array → `[]`; two non-empty arrays → array of length `n+m−1`. `exactCRT` accepts only NTT sizes up to `2^21` and certified bounds.
 
 ~~~java
 import java.math.BigInteger;
@@ -318,7 +318,7 @@ public class PolynomialRoundingRecoveryDemo {
     static final int MAX_SIZE = 1 << 21;
     static final long INV_P1_MOD_P2 = modPow(P1, P2 - 2, P2);
 
-    // Oracle exact: moi phep nhan va cong dung BigInteger.
+    // Exact oracle: every addition and multiplication uses BigInteger.
     static BigInteger[] naiveBig(long[] a, long[] b) {
         if (a.length == 0 || b.length == 0)
             return new BigInteger[0];
@@ -336,7 +336,7 @@ public class PolynomialRoundingRecoveryDemo {
         return c;
     }
 
-    // FFT radix-2 voi real/imag; KHONG bao dam exact.
+    // Radix-2 FFT with real/imag; NO exactness guarantee.
     static void fft(double[] re, double[] im, boolean inv) {
         int n = re.length;
         for (int i = 1, j = 0; i < n; i++) {
@@ -427,7 +427,7 @@ public class PolynomialRoundingRecoveryDemo {
         return result;
     }
 
-    // NTT modular, cac mod <1.01e9 nen long*long an toan.
+    // Modular NTT; both moduli < 1.01e9 so long*long is safe.
     static long modPow(long a, long e, long mod) {
         long result = 1L;
         long x = a % mod;
@@ -516,7 +516,7 @@ public class PolynomialRoundingRecoveryDemo {
         return best;
     }
 
-    // Exact trong mien duoc chung nhan boi 2H<M.
+    // Exact within the domain certified by 2H<M.
     static long[] exactCRT(long[] a, long[] b) {
         if (a.length == 0 || b.length == 0)
             return new long[0];
@@ -553,7 +553,7 @@ public class PolynomialRoundingRecoveryDemo {
         return out;
     }
 
-    // So tung he so voi BigInteger, KHONG dung epsilon.
+    // Compare each coefficient against BigInteger, NO epsilon.
     static void checkPair(long[] a, long[] b,
                           boolean checkSmallFFT) {
         BigInteger[] expected = naiveBig(a, b);
@@ -572,7 +572,7 @@ public class PolynomialRoundingRecoveryDemo {
             throw new AssertionError("Small FFT mismatch");
     }
 
-    // Tat ca day do dai 0..4 tren {-1,0,1}: 121 day.
+    // All arrays of length 0..4 over {-1,0,1}: 121 arrays.
     static List<long[]> smallPolynomials() {
         List<long[]> all = new ArrayList<>();
         List<long[]> layer = new ArrayList<>();
@@ -696,14 +696,14 @@ public class PolynomialRoundingRecoveryDemo {
 }
 ~~~
 
-Lưu mã thành **PolynomialRoundingRecoveryDemo.java**, chạy bằng **JDK 17 trở lên**:
+Save as **`PolynomialRoundingRecoveryDemo.java`** and run with **JDK 17 or later**:
 
 ~~~bash
 javac PolynomialRoundingRecoveryDemo.java
 java PolynomialRoundingRecoveryDemo
 ~~~
 
-**Đầu ra dự kiến:**
+**Expected output:**
 
 ~~~text
 simple.naive=[4, 13, 22, 15]
@@ -722,228 +722,228 @@ testedRandom=3000
 testedTotal=17641
 ~~~
 
-**Cách hiểu các dòng quan trọng:**
-- Các mẫu hệ số nhỏ có kết quả FFT làm tròn trùng với exactCRT, **không** suy ra FFT luôn đúng.
-- `precision.fftRounded` sai một đơn vị vì **double không biểu diễn được 2^53+1**. Ở N=1, sai số không thể quy cho butterfly.
-- `precision.exactCRT` đúng vì hệ số thật nằm trong miền CRT cho phép.
-- `boundGuard` biểu thị chương trình chủ động **từ chối một phép khôi phục chưa được chứng minh**, không trả hệ số đã quấn modulo.
-- `modulusProduct` là M đã được chứng minh nằm trong signed long; bản code không hỗ trợ tự động hệ số lớn hơn khoảng khôi phục hai prime.
-- Dòng thống kê là số ca kiểm thử, **không phải benchmark tốc độ**.
+**Interpreting key output lines:**
+- Matching rounded FFT and `exactCRT` on small-coefficient samples **does not** prove FFT is always exact.
+- `precision.fftRounded` is off by 1 because **`double` cannot represent `2^53+1`**. At `N=1`, that error has nothing to do with butterflies.
+- `precision.exactCRT` succeeds because the true coefficient lies within the certified CRT range.
+- `boundGuard` shows the code proactively **rejecting an uncertified recovery**, rather than returning wrapped residues.
+- `modulusProduct` is M, proven to fit in signed `long`; the code does not automatically handle coefficients exceeding the two-prime recovery window.
+- Summary stats count test cases run, **not speed benchmarks**.
 
-### Một số lưu ý về code
+### Additional Notes on the Code
 
-**1. Không bỏ qua điều kiện 2H<M.** Nếu một hệ số thật là M+5, hai phần dư giống hệt hệ số 5. CRT không thể biết hệ số thật là 5 hay M+5 chỉ từ hai residue. Cận là điều kiện giải quyết chính sự nhập nhằng này.
+**1. Never skip `2H<M`.** If a true coefficient is `M+5`, both residues match `5` identically. CRT cannot distinguish `5` from `M+5` from the two residues alone. The bound resolves that ambiguity.
 
-**2. Long.MIN_VALUE.** Cận BigInteger dùng `BigInteger.valueOf(x).abs()`, tránh sai số âm do `Math.abs(Long.MIN_VALUE)`.
+**2. `Long.MIN_VALUE`.** The `BigInteger` bound uses `BigInteger.valueOf(x).abs()`, avoiding negative overflow from `Math.abs(Long.MIN_VALUE)`.
 
-**3. Input rỗng.** Nếu một mảng rỗng, hàm trả `[]` và không cố chạy NTT độ dài 0. Nếu hai mảng có mỗi bên một phần tử, N=1 và các vòng butterfly không chạy, phép nhân và CRT vẫn đúng.
+**3. Empty inputs.** If either array is empty, it returns `[]` without invoking size-0 NTT. If both arrays have length 1, `N=1`, butterfly loops do not execute, and multiplication + CRT remain exact.
 
-**4. Giới hạn NTT.** Code kiểm tra số hệ số cần không vượt 2^21; N được chọn là lũy thừa 2 nhỏ nhất, nên N cũng không vượt 2^21. Nếu cần N lớn hơn, phải thay prime hoặc cấu trúc biến đổi; không vượt giới hạn một cách tùy tiện.
+**4. NTT size limit.** The code enforces required coefficients `≤2^21`; N is the smallest power of 2, so `N≤2^21` as well. Larger N requires changing primes or transform structure; never exceed limits blindly.
 
-**5. Chi phí phép nhân.** Với hai prime đã chọn, tích các residue `<1.01×10^{18}` nên phép nhân long trong NTT an toàn. Nếu thay prime gần giới hạn int, cần kiểm tra lại cận trước khi dùng mã nguyên xi.
+**5. Multiplication cost.** With these two primes, residue products stay `<1.01×10^{18}`, keeping `long` multiplication safe inside NTT. If swapping in primes near `Integer.MAX_VALUE`, re-verify bounds before reusing the code verbatim.
 
-## 10. Kiểm thử có oracle độc lập
+## 10. Testing with an Independent Oracle
 
-Bộ kiểm thử tạo **mọi đa thức độ dài 0..4** có hệ số thuộc `{-1,0,1}`:
-
-\[
-1+3+9+27+81=121\text{ mảng}.
-\]
-
-Mọi cặp mảng theo thứ tự (A,B) là:
+The test suite generates **all polynomials of length `0..4`** with coefficients in `{-1,0,1}`:
 
 \[
-\boxed{121^2=14641\text{ cặp}.}
+1+3+9+27+81=121\text{ arrays}.
 \]
 
-Từng cặp được tính bằng **naiveBig**, bằng **exactCRT** và, đối với nhóm nhỏ, bằng **fftRounded**. `checkPair` so **toàn bộ số hệ số** và **từng giá trị đúng tuyệt đối**, không dùng một epsilon để ngầm chấp nhận sai số.
+All ordered pairs `(A,B)` total:
 
-Thêm **3.000 cặp được tạo xác định** bằng PRNG 32-bit với seed cố định, gồm:
-- Mảng độ dài từ 0 đến 10.
-- Hệ số âm/dương trong khoảng xấp xỉ ±10.000.
-- Một phần hệ số lớn hơn, trong khoảng xấp xỉ ±50.000.000; tích chập vẫn trong bound hai prime khi độ dài nhỏ.
+\[
+\boxed{121^2=14641\text{ pairs}.}
+\]
 
-Nhóm ngẫu nhiên **không** bắt buộc fftRounded trùng với exactCRT, vì chính mục tiêu bài là chứng minh có những vùng double không đáng tin cậy. Nhóm này xác minh **NTT+CRT với cận** bằng BigInteger.
+Each pair is evaluated with **`naiveBig`**, **`exactCRT`**, and for the small group, **`fftRounded`**. `checkPair` compares **all coefficients** for **exact equality**, never using an epsilon to mask differences.
 
-| Nhóm | Số cặp | Phép đối chiếu |
+An additional **3,000 deterministically generated pairs** via a fixed-seed 32-bit PRNG cover:
+- Lengths 0 through 10.
+- Positive/negative coefficients around `±10,000`.
+- A subset with larger coefficients around `±50,000,000`; convolutions still stay within the two-prime bound at these short lengths.
+
+The random group **does not** require `fftRounded` to match `exactCRT`, since part of the lesson is showing where `double` becomes unreliable. That group verifies **bounded NTT+CRT** against `BigInteger`.
+
+| Group | Pairs | Verified against |
 | --- | ---: | --- |
-| Vét cạn 121×121 mảng | 14.641 | BigInteger, exactCRT, FFT nhỏ |
-| Sinh xác định gồm hệ số âm và lớn | 3.000 | BigInteger với exactCRT |
-| **Tổng** | **17.641** | Từng hệ số đúng nguyên |
+| Exhaustive 121×121 arrays | 14,641 | `BigInteger`, `exactCRT`, small FFT |
+| Deterministic with negatives & large values | 3,000 | `BigInteger` vs. `exactCRT` |
+| **Total** | **17,641** | Exact coefficient-by-coefficient integer match |
 
-Mô hình thuật toán NTT/CRT đã được đối chiếu độc lập trên toàn bộ **17.641 cặp** và không phát hiện sai khác. Ví dụ `2^53+1` chủ động chứng minh FFT double làm tròn **không có bảo đảm tuyệt đối**.
+The NTT/CRT implementation matched the independent oracle across all **17,641 pairs** with zero discrepancies. Meanwhile, the `2^53+1` example demonstrates that rounded `double` FFT **carries no universal exactness guarantee**.
 
-**Đừng tự xem kiểm thử hữu hạn là chứng minh cho mọi input.** Độ đúng trong miền hỗ trợ còn phải dựa vào:
-- NTT có root phù hợp với N trên cả hai prime.
-- Phép cộng/nhân modulo không bị tràn long.
-- CRT tái dựng chính xác hai residue.
-- `2H<M` bảo đảm hệ số nguyên có dấu được xác định duy nhất.
+**Never treat finite testing as a proof for all inputs.** Correctness over the supported domain still relies on:
+- Valid NTT roots for N under both primes.
+- Overflow-free modular additions/multiplications in `long`.
+- Exact CRT reconstruction of two residues.
+- `2H<M` guaranteeing unique signed integer recovery.
 
-## 11. Chứng minh tính đúng của khôi phục NTT+CRT
+## 11. Proof of Correctness for NTT+CRT Recovery
 
-### Mệnh đề A — Không mất bậc do quấn chỉ số
+### Proposition A — No High-Degree Wrap-Around
 
-Vì N≥n+m−1, mọi cặp i,j của hệ số gốc thỏa `i+j≤n+m−2<N`. Do đó phép tích chập vòng modulo N **không quấn** một hệ số bậc cao vào bậc thấp. Các hệ số đầu của kết quả NTT chính là kết quả tích chập tuyến tính **modulo p**.
+Because `N≥n+m−1`, every coefficient index pair satisfies `i+j≤n+m−2<N`. Hence circular convolution modulo N **never wraps** high-degree terms into lower indices. The leading terms of the NTT result equal the linear convolution **modulo p**.
 
-### Mệnh đề B — NTT tạo đúng residue
+### Proposition B — NTT Produces Exact Residues
 
-Với N là lũy thừa của 2 chia hết `p−1` theo điều kiện `N|(p−1)`, chọn root bậc N. Phép biến đổi thuận và nghịch là ánh xạ tuyến tính khả nghịch modulo p. Nhân từng giá trị biến đổi tương ứng với tích chập vòng. Vì mã dùng số học nguyên modular exact, NTT trả `r_i=c_k mod p_i`.
+For power-of-2 N dividing `p−1` (`N|(p−1)`), an N-th primitive root exists. Forward and inverse transforms are mutually inverse linear maps modulo p. Pointwise multiplication corresponds to circular convolution. Because the code uses exact integer modular arithmetic, NTT returns `r_i = c_k mod p_i`.
 
-### Mệnh đề C — CRT tạo đại diện duy nhất modulo M
+### Proposition C — CRT Produces the Unique Representative Modulo M
 
-Vì p1,p2 nguyên tố khác nhau, chúng nguyên tố cùng nhau. Với mọi cặp residue, CRT cung cấp duy nhất x trong [0,M) thỏa cả hai. Công thức `x=r1+p1×(((r2−r1)×p1^{-1}) mod p2)` xây đúng đại diện đó.
+Because `p1` and `p2` are distinct primes, they are coprime. For any residue pair, CRT produces a unique `x` in `[0,M)` satisfying both congruences. The formula `x=r1+p1×(((r2−r1)×p1^{-1}) mod p2)` constructs that exact representative.
 
-### Mệnh đề D — Khoảng [-H,H] xác định duy nhất c
+### Proposition D — The Interval `[-H,H]` Uniquely Determines `c`
 
-Mỗi c_k có độ lớn ≤H do bất đẳng thức tam giác. Nếu 2H<M, hai số nguyên khác nhau trong [-H,H] có hiệu khác 0 và trị tuyệt đối <M, không thể đồng dư modulo M. Vậy đại diện đối xứng duy nhất trong miền đó chính là c_k thật.
+Each `c_k` has magnitude `≤H` by the triangle inequality. Whenever `2H<M`, any two distinct integers in `[-H,H]` have a non-zero difference of magnitude `<M` and cannot be congruent modulo M. Therefore the unique symmetric representative in that interval is the true `c_k`.
 
-Ghép bốn mệnh đề: **exactCRT trả hệ số nguyên đúng**, với điều kiện kích thước, modulo, bound và số học đã nêu.
+Combining all four propositions: **`exactCRT` returns exact integer coefficients**, subject to the stated size, modulus, bound, and arithmetic preconditions.
 
-## 12. Độ phức tạp và chọn thuật toán
+## 12. Complexity and Choosing an Algorithm
 
-Đặt L=n+m−1 và N là lũy thừa 2 nhỏ nhất ≥L.
+Let `L=n+m−1` and N be the smallest power of 2 `≥L`.
 
-| Cách nhân | Thời gian | Bộ nhớ | Tính đúng |
+| Method | Time | Memory | Correctness |
 | --- | --- | --- | --- |
-| Naive BigInteger | O(nm) phép nhân/cộng BigInteger | O(L) BigInteger | Chính xác; bit-complexity tùy độ lớn hệ số |
-| FFT double + round | O(N log N) thao tác số thực | O(N) double | **Xấp xỉ**, cần bound sai số để khôi phục |
-| Một NTT modulo p | O(N log N) phép toán modular | O(N) | Chính xác **mod p** |
-| Hai NTT + CRT | O(N log N) + O(L) CRT | O(N) long | Chính xác hệ số có dấu nếu `2H<M` |
-| NTT nhiều prime + BigInteger CRT | Phụ thuộc số prime | O(N) cho mỗi biến đổi, thêm CRT | Chính xác khi tổng modulus và điều kiện N phù hợp |
+| Naive `BigInteger` | O(nm) `BigInteger` ops | O(L) `BigInteger`s | Exact; bit complexity depends on coefficient size |
+| `double` FFT + round | O(N log N) float ops | O(N) `double`s | **Approximate**; requires error bound for recovery |
+| Single NTT mod p | O(N log N) modular ops | O(N) | Exact **mod p** |
+| Two NTTs + CRT | O(N log N) + O(L) CRT | O(N) `long`s | Exact signed integers if `2H<M` |
+| Multi-prime NTT + `BigInteger` CRT | Scales with prime count | O(N) per transform + CRT | Exact when modulus product & N conditions hold |
 
-Với n,m nhỏ, naïve có thể nhanh hơn do tránh overhead FFT/NTT. Với n,m lớn và hệ số vừa phải, FFT hoặc NTT mang lợi ích lớn. Với hệ số rất lớn cần chính xác, cân nhắc **nhiều NTT + CRT** hoặc **tách hệ số**; bản hai prime không thể tự hỗ trợ mọi `long[]`.
+For small `n,m`, naive multiplication can be faster by avoiding FFT/NTT overhead. For large `n,m` with moderate coefficients, FFT or NTT provides massive speedups. For huge coefficients requiring exactness, consider **multi-prime NTT + CRT** or **coefficient splitting**; two primes cannot handle arbitrary `long[]` inputs automatically.
 
-Đừng tự nhận một phép nhân BigInteger có giá O(1) khi phân tích ở mức bit; độ phức tạp O(nm) ở bảng là số phép toán hệ số, chưa bao gồm chi phí tính với số nguyên nhiều bit.
+Never assume a `BigInteger` multiplication takes O(1) bit time; the O(nm) count in the table measures coefficient-pair operations, excluding multi-precision bit cost.
 
-## 13. Những sai lầm điển hình
+## 13. Typical Pitfalls
 
-| Sai lầm | Hậu quả | Khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| FFT không padding đến n+m−1 | Tích chập vòng bị aliasing | Dùng next power of two ≥n+m−1 |
-| Quên chia N trong IFFT | Hệ số sai tỉ lệ | Chuẩn hóa nghịch đảo |
-| Lấy cả N kết quả thay vì n+m−1 | In thêm padding | Cắt theo độ dài tích thật |
-| Dùng double cho mọi long không cần kiểm tra | Mất bit ngay từ đầu | Thử 2^53+1, xét exact NTT |
-| “Gần số nguyên” ⇒ “đúng” | Có thể gần **số nguyên sai** | Cần cận `|y−c|<0.5` |
-| Chỉ xem phần ảo sau IFFT | Không bắt lỗi phần thực | Không dùng làm chứng nhận |
-| Phép nhân hệ số long trực tiếp | Có thể tràn trước cộng | BigInteger hoặc modular safe |
-| `Math.abs(Long.MIN_VALUE)` khi tính bound | Bound có thể sai dấu | BigInteger.abs |
-| NTT với N ngoài giới hạn prime | Không tồn tại root N-th phù hợp | Kiểm tra N≤2^21 |
-| Bỏ mod sau butterfly | Giá trị vượt miền | Mọi phép biến đổi modulo p |
-| Ghép CRT nhưng quên số âm | Trả M−8 thay vì −8 | Chuyển đại diện đối xứng |
-| Bỏ kiểm tra 2H<M | Khôi phục mơ hồ modulo M | Thêm prime, splitting, hoặc từ chối |
-| Đổi prime nhưng không kiểm tra long multiply | Overflow modular | Chứng minh cận mới |
-| Tin một bài test nhỏ chứng minh mọi FFT | Bỏ lỗi cỡ lớn/triệt tiêu | Chứng minh + oracle độc lập |
-| Dùng FFT float làm oracle cho FFT float | Hai cách có thể sai giống nhau | So BigInteger hoặc exact CRT |
+| FFT without padding to `n+m−1` | Aliased circular convolution | Pick next power of 2 `≥n+m−1` |
+| Forgetting `/N` in IFFT | Scaled coefficients | Normalize inverse properly |
+| Returning all N entries instead of `n+m−1` | Outputs extra padding | Slice to true product length |
+| Casting arbitrary `long`s to `double` unchecked | Precision lost immediately | Check `2^53+1`, consider exact NTT |
+| "Near an integer" ⇒ "exact" | Can be near the **wrong integer** | Prove error bound `|y−c|<0.5` |
+| Inspecting only imaginary parts after IFFT | Misses real-part errors | Do not use as correctness proof |
+| Direct `long` coefficient multiplication | Can overflow before addition | Use `BigInteger` or safe modular ops |
+| `Math.abs(Long.MIN_VALUE)` in bound check | Bound can stay negative | Use `BigInteger.abs` |
+| NTT with N beyond prime limit | No valid N-th root exists | Enforce `N≤2^21` |
+| Skipping `%` after butterfly | Values exceed range | Reduce every transform step mod p |
+| Recombining CRT but forgetting negatives | Returns `M−8` instead of `−8` | Shift to symmetric range |
+| Skipping `2H<M` check | Ambiguous recovery mod M | Add primes, split, or reject |
+| Changing primes without checking `long` multiply | Modular overflow | Re-prove product bounds |
+| Treating a tiny passing test as proof for all FFT | Misses large-scale/cancellation errors | Combine proofs with independent oracles |
+| Using float FFT as an oracle for float FFT | Both can fail identically | Compare against `BigInteger` or exact CRT |
 
-## 14. Bài tập tự luyện có đáp án
+## 14. Practice Exercises with Answers
 
-**Bài 1.** A=[2,1], B=[3,4]. Tích chập?
+**Exercise 1.** `A=[2,1]`, `B=[3,4]`. What is their convolution?
 
-*Đáp án:* [6,11,4].
+*Answer:* `[6,11,4]`.
 
-**Bài 2.** A dài 5, B dài 4. Radix-2 N tối thiểu?
+**Exercise 2.** `A` has length 5, `B` has length 4. Minimum radix-2 N?
 
-*Đáp án:* 5+4−1=8, nên N=8.
+*Answer:* `5+4−1=8`, so `N=8`.
 
-**Bài 3.** A dài 5, B dài 5. N tối thiểu?
+**Exercise 3.** `A` has length 5, `B` has length 5. Minimum N?
 
-*Đáp án:* Cần 9 hệ số; N=16.
+*Answer:* Needs 9 coefficients; `N=16`.
 
-**Bài 4.** Vì sao DFT N=2 cho [1,1]×[1,1] ra [2,2] thay vì [1,2,1]?
+**Exercise 4.** Why does `N=2` DFT yield `[2,2]` instead of `[1,2,1]` for `[1,1]×[1,1]`?
 
-*Đáp án:* Hệ số bậc 2 quấn về bậc 0 trong tích chập vòng.
+*Answer:** The degree-2 coefficient wraps into degree 0 in circular convolution.
 
-**Bài 5.** Hệ số long nào tạo phản ví dụ đơn giản cho double?
+**Exercise 5.** Which `long` coefficient gives a trivial counterexample for `double`?
 
-*Đáp án:* 9007199254740993=2^53+1, bị double làm tròn còn 9007199254740992.
+*Answer:* `9007199254740993 = 2^53+1`, which rounds to `9007199254740992` in `double`.
 
-**Bài 6.** Biết chắc `|y−c|<0.5` và c nguyên, y=7.49. c?
+**Exercise 6.** Given proven `|y−c|<0.5` for integer `c` and `y=7.49`, what is `c`?
 
-*Đáp án:* 7; nhờ **cận sai số** đã được chứng minh, không chỉ vì y sát số 7.
+*Answer:* `7`, certified by the **error bound**, not merely closeness to 7.
 
-**Bài 7.** Giá trị FFT y chính xác bằng 100 có chứng minh c=100 không?
+**Exercise 7.** If FFT outputs exact `y=100`, does that prove `c=100`?
 
-*Đáp án:* Không nếu chưa có bảo đảm sai số/độ chính xác phép tính.
+*Answer:* Not without a proven error bound / arithmetic precision guarantee.
 
-**Bài 8.** A dài 4, max|a|=100; B dài 7, max|b|=50. H?
+**Exercise 8.** `A` has length 4, `max|a|=100`; `B` has length 7, `max|b|=50`. What is H?
 
-*Đáp án:* 4×100×50=20.000.
+*Answer:* `4×100×50=20,000`.
 
-**Bài 9.** CRT trả x=M−8, biết hệ số thật trong khoảng có dấu. c?
+**Exercise 9.** CRT yields `x=M−8`, and true coefficients are known to lie in the signed window. What is `c`?
 
-*Đáp án:* c=x−M=−8.
+*Answer:* `c=x−M=−8`.
 
-**Bài 10.** Vì sao dùng hai mô-đun chưa đủ để phục hồi mọi hệ số nguyên vô hạn?
+**Exercise 10.** Why aren't two moduli alone enough to recover unbounded integer coefficients?
 
-*Đáp án:* Cặp residue chỉ xác định một lớp đồng dư modulo M; cần bound hoặc thêm modulus.
+*Answer:* A residue pair identifies only a congruence class modulo M; you need a bound or more moduli.
 
-**Bài 11.** Điều kiện `2H<M` nói gì?
+**Exercise 11.** What does the condition `2H<M` guarantee?
 
-*Đáp án:* Các hệ số trong [-H,H] được xác định duy nhất bởi phần dư modulo M.
+*Answer:* Every integer in `[-H,H]` is uniquely determined by its residue modulo M.
 
-**Bài 12.** Vì sao prime NTT phải hỗ trợ N?
+**Exercise 12.** Why must an NTT prime support N?
 
-*Đáp án:* Cần phần tử có bậc N; với prime p phải có N chia p−1.
+*Answer:* We need an element of exact order N; for prime p, N must divide `p−1`.
 
-**Bài 13.** Hai prime bài hỗ trợ N tối đa chung bao nhiêu?
+**Exercise 13.** What is the maximum shared N supported by both primes in this lesson?
 
-*Đáp án:* 2^21, do p2 hỗ trợ không quá 2^21.
+*Answer:* `2^21`, limited by `p2` supporting at most `2^21`.
 
-**Bài 14.** Nếu đổi p2 thành prime rất lớn, long modular multiplication có mặc nhiên an toàn?
+**Exercise 14.** If `p2` is swapped for a much larger prime, is `long` modular multiplication automatically safe?
 
-*Đáp án:* Không; cần xét tích tối đa hai residue trước phép mod.
+*Answer:* No; check the maximum product of two residues before `%`.
 
-**Bài 15.** Nếu 2H≥M nhưng hệ số thực có thể nhỏ vì triệt tiêu, exactCRT làm gì?
+**Exercise 15.** If `2H≥M` yet true coefficients happen to stay small via cancellation, what does `exactCRT` do?
 
-*Đáp án:* Từ chối vì không có chứng minh miền phục hồi đủ chặt; cần phương án khác.
+*Answer:* Rejects it because recovery is uncertified; use another approach.
 
-**Bài 16.** Vì sao oracle dùng BigInteger?
+**Exercise 16.** Why does the oracle use `BigInteger`?
 
-*Đáp án:* Tránh tràn tích/cộng hệ số và có kết quả toán học chính xác.
+*Answer:* To prevent overflow in intermediate products/sums and provide exact mathematical truth.
 
-**Bài 17.** Sau NTT, residue của hệ số −2 là gì?
+**Exercise 17.** After NTT, what is the residue of coefficient `−2`?
 
-*Đáp án:* p−2 theo modulo p; sau CRT và đổi đại diện có dấu về −2.
+*Answer:* `p−2` modulo p; after CRT and symmetric shifting, it returns to `−2`.
 
-**Bài 18.** Độ phức tạp FFT/NTT theo N?
+**Exercise 18.** What is the complexity of FFT/NTT in N?
 
-*Đáp án:* O(N log N) cho một biến đổi radix-2.
+*Answer:* `O(N log N)` for a radix-2 transform.
 
-**Bài 19.** Hệ số c nhỏ có chứng tỏ các phép trung gian double chính xác?
+**Exercise 19.** Does a small output coefficient `c` prove that intermediate `double` operations were accurate?
 
-*Đáp án:* Không; các tích lớn có thể triệt tiêu và làm mất các bit thấp.
+*Answer:* No; large cancelling products can wipe out low-order precision bits.
 
-**Bài 20.** Nếu cần hệ số cỡ 10^30, bản exactCRT trả long có đủ?
+**Exercise 20.** If coefficients reach `10^30`, is `long`-returning `exactCRT` sufficient?
 
-*Đáp án:* Không; cần nhiều prime và CRT BigInteger hoặc phép nhân BigInteger phù hợp.
+*Answer:* No; use more primes with `BigInteger` CRT or an appropriate `BigInteger` multiplier.
 
-**Bài 21.** Vì sao so hai kết quả FFT double với nhau chưa đủ chứng minh exact?
+**Exercise 21.** Why isn't comparing two `double` FFT implementations enough to prove exactness?
 
-*Đáp án:* Hai chương trình có thể mắc cùng kiểu sai số hoặc cùng mất bit đầu vào.
+*Answer:* Both implementations can suffer the exact same precision loss or input rounding.
 
-**Bài 22.** Hai mảng có nhiều phần tử nhưng tất cả đều bằng 0; kết quả dài bao nhiêu?
+**Exercise 22.** Both arrays have many elements, all equal to 0. How long is the result?
 
-*Đáp án:* n+m−1 phần tử 0, với H=0 nên CRT đủ bound.
+*Answer:* `n+m−1` zeros, with `H=0`, so CRT easily satisfies the bound.
 
-## 15. Checklist trước khi nộp bài
+## 15. Pre-Submission Checklist
 
-1. Xác định phép toán là **tích chập tuyến tính**, không nhầm với convolution vòng.
-2. Chọn N là lũy thừa 2 ít nhất bằng n+m−1, kiểm tra giới hạn phép biến đổi.
-3. Xác nhận FFT nghịch đảo có nhân `1/N` và lấy đúng số phần tử cần.
-4. **Không kết luận exact** chỉ nhờ `Math.round` hoặc phần ảo rất nhỏ.
-5. Với FFT double, xác định điều kiện/cận sai số tuyệt đối `<1/2` nếu cần hệ số nguyên đúng.
-6. Đánh giá mất precision quanh `2^53` và các case âm/triệt tiêu.
-7. Với NTT, kiểm tra prime, primitive root và độ dài N hợp lệ.
-8. Tính bound H bằng BigInteger, bao gồm Long.MIN_VALUE.
-9. Nếu dùng hai residue để phục hồi số có dấu, chỉ cam kết khi `2H<M`.
-10. CRT phải dùng đúng nghịch đảo modulo và đổi đại diện x>M/2 thành x−M.
-11. Chứng minh các phép nhân modular dùng long **không tràn với các prime cụ thể**.
-12. Khi vượt bound/size, báo lỗi và chọn thuật toán khác; không trả hệ số có thể sai.
-13. So với phép nhân BigInteger trực tiếp trên bộ nhỏ/vét cạn và các ca cực trị.
-14. Benchmark theo n,m, độ lớn hệ số và giới hạn bộ nhớ; không mặc định FFT luôn nhanh hơn naïve trên đa thức nhỏ.
+1. Confirm the operation is **linear convolution**, not circular convolution.
+2. Choose N as a power of 2 at least `n+m−1`, checking transform limits.
+3. Confirm inverse FFT scales by `1/N` and slices to the required element count.
+4. **Never claim exactness** solely from `Math.round` or tiny imaginary parts.
+5. For `double` FFT, prove an absolute error bound `<1/2` if exact integers are required.
+6. Check precision loss near `2^53`, negative values, and heavy cancellations.
+7. For NTT, validate primes, primitive roots, and supported N.
+8. Compute bound H using `BigInteger`, properly handling `Long.MIN_VALUE`.
+9. When reconstructing signed values from two residues, certify **`2H<M`**.
+10. Ensure CRT uses the right modular inverse and maps `x>M/2` to `x−M`.
+11. Prove `long` modular multiplications **cannot overflow for the chosen primes**.
+12. Throw/fallback cleanly when bounds or sizes are exceeded; never return uncertified values.
+13. Cross-check against direct `BigInteger` multiplication on exhaustive small suites and extreme cases.
+14. Benchmark across `n,m`, coefficient sizes, and memory limits; never assume FFT always beats naive on small polynomials.
 
-## Tổng kết
+## Summary
 
-FFT giúp nhân đa thức nhanh, nhưng trong `double` các hệ số nguyên được **khôi phục bằng làm tròn** chỉ đúng khi đã **chứng minh sai số tuyệt đối dưới 1/2** và kết quả nằm trong kiểu đích. Sai số có thể xuất hiện ngay khi ép `2^53+1` sang double, trước bất kỳ butterfly nào; “kết quả rất gần một số nguyên” **không phải chứng chỉ**.
+FFT accelerates polynomial multiplication, yet recovering integer coefficients via **rounding in `double`** is valid only when **absolute error is proven strictly below `1/2`** and outputs fit in the target integer type. Precision loss can strike right when casting `2^53+1` to `double`, before a single butterfly runs; "very close to an integer" **is not a correctness certificate**.
 
-NTT loại bỏ sai số số thực bằng phép toán nguyên modular. Ghép hai prime `998244353` và `1004535809` qua CRT cho `M=1002772198720536577`. Với cận `H=min(n,m)max|a|max|b|` và **2H<M**, công thức CRT khôi phục được **đúng mọi hệ số nguyên có dấu** trong miền cho phép. Bản Java 17 kiểm tra điều kiện trước khi trả kết quả và đã được đối chiếu bằng mô hình độc lập trên **17.641 cặp đa thức**, gồm hệ số âm và dữ liệu cỡ lớn.
+NTT eliminates floating-point error using exact modular integer arithmetic. Combining primes `998244353` and `1004535809` via CRT yields `M=1002772198720536577`. With `H=min(n,m)max|a|max|b|` and **`2H<M`**, CRT recovers **every signed integer coefficient exactly** within the certified range. The Java 17 code validates preconditions before returning results and has been verified against an independent model across **17,641 polynomial pairs**, including negatives and large magnitudes.

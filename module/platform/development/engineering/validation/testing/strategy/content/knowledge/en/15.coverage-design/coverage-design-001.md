@@ -1,211 +1,211 @@
-# Liên kết yêu cầu, rủi ro, điều kiện kiểm thử và bằng chứng
+# Linking Requirements, Risks, Test Conditions, and Evidence
 
-## 1. Vì sao cần liên kết các thành phần của thiết kế bao phủ?
+## 1. Why Link the Components of Coverage Design?
 
-Một kế hoạch kiểm thử có thể chứa nhiều yêu cầu, rủi ro, điều kiện và ca kiểm thử. Nếu các phần này được quản lý rời rạc, nhóm khó trả lời những câu hỏi quan trọng: yêu cầu nào đã được xác nhận, rủi ro nào chưa có kiểm thử, vì sao một ca kiểm thử tồn tại, kết quả nào chứng minh tiêu chí chấp nhận đã đạt và thay đổi mới sẽ ảnh hưởng đến những kiểm thử nào.
+A test plan may contain many requirements, risks, conditions, and test cases. If these parts are managed separately, it becomes difficult for the team to answer critical questions: which requirements have been verified, which risks lack tests, why a test case exists, which results prove acceptance criteria are met, and which tests a new change will affect.
 
-**Thiết kế bao phủ (coverage design)** tổ chức mối liên hệ giữa cơ sở kiểm thử, rủi ro, điều kiện kiểm thử, ca kiểm thử, kết quả thực hiện và bằng chứng. Mục tiêu là bảo đảm các quyết định kiểm thử có thể giải thích, có thể truy vết và có thể đánh giá theo mức rủi ro.
+**Coverage design** organizes the relationships between the test basis, risks, test conditions, test cases, execution results, and evidence. The goal is to ensure that testing decisions are explainable, traceable, and assessable according to risk level.
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, liên kết này tạo thành một chuỗi bằng chứng từ nhu cầu đến quyết định phát hành. Nhóm có thể chứng minh một yêu cầu quan trọng được kiểm tra bằng những điều kiện nào, rủi ro nào được giảm thiểu, kết quả có đạt không và giới hạn nào vẫn còn. Khi yêu cầu hoặc kiến trúc thay đổi, liên kết giúp tìm đúng phần cần xem xét lại.
+Within the scope of **VALIDATION_TESTING_STRATEGY**, this linkage forms a chain of evidence from needs to release decisions. The team can demonstrate which conditions verify an important requirement, which risks are mitigated, whether results pass, and what limitations remain. When requirements or architecture change, traceability helps locate the exact parts that need re-evaluation.
 
-Mô hình khái quát:
+Conceptual model:
 
 ```text
-Nhu cầu / yêu cầu / mục tiêu chất lượng
+Needs / requirements / quality goals
                  |
                  v
-          Rủi ro liên quan
+           Related risks
                  |
                  v
-        Điều kiện kiểm thử
+          Test conditions
                  |
                  v
-            Ca kiểm thử
+            Test cases
                  |
                  v
-       Lần chạy và kết quả
+      Test runs and results
                  |
                  v
-       Bằng chứng xác nhận
+       Verification evidence
                  |
                  v
-    Đánh giá bao phủ và quyết định
+   Coverage assessment and decisions
 ```
 
-Đây là mô hình dễ hình dung, nhưng quan hệ thực tế không phải lúc nào cũng một-một. Một yêu cầu có thể liên quan đến nhiều rủi ro; một điều kiện kiểm thử có thể xác nhận nhiều yêu cầu; một ca kiểm thử có thể tạo bằng chứng cho nhiều điều kiện; và một rủi ro có thể cần nhiều loại kiểm chứng độc lập. Thiết kế bao phủ phải thể hiện được những quan hệ nhiều-nhiều đó.
+This is an easy-to-visualize model, but real-world relationships are not always one-to-one. One requirement may relate to multiple risks; one test condition may verify multiple requirements; one test case may produce evidence for multiple conditions; and one risk may require multiple independent types of verification. Coverage design must represent these many-to-many relationships.
 
-## 2. Phân biệt các khái niệm cần liên kết
+## 2. Distinguishing the Concepts to Link
 
-### 2.1. Cơ sở kiểm thử và yêu cầu
+### 2.1. Test Basis and Requirements
 
-**Cơ sở kiểm thử (test basis)** là nguồn thông tin dùng để xác định điều gì cần kiểm thử. Nguồn có thể gồm yêu cầu nghiệp vụ, tiêu chí chấp nhận, câu chuyện người dùng, đặc tả API, hợp đồng, mô hình dữ liệu, thiết kế kiến trúc, quy định, mục tiêu chất lượng, phản hồi người dùng và hồ sơ sự cố.
+A **test basis** is the source of information used to determine what needs to be tested. Sources may include business requirements, acceptance criteria, user stories, API specifications, contracts, data models, architectural designs, regulations, quality goals, user feedback, and incident records.
 
-Một yêu cầu có thể được mô tả ở nhiều mức:
+A requirement can be described at multiple levels:
 
-- **Nhu cầu:** kết quả mà người dùng hoặc tổ chức muốn đạt.
-- **Yêu cầu nghiệp vụ:** quy tắc hoặc khả năng sản phẩm cần hỗ trợ.
-- **Yêu cầu chức năng:** hành vi cụ thể hệ thống phải thực hiện.
-- **Yêu cầu phi chức năng:** mức hiệu năng, bảo mật, độ tin cậy, khả dụng, tương thích hoặc thuộc tính chất lượng khác.
-- **Tiêu chí chấp nhận:** điều kiện để xác định một hạng mục hoặc hành trình đáp ứng mong đợi.
+- **Need:** the outcome that users or the organization want to achieve.
+- **Business requirement:** a rule or capability the product needs to support.
+- **Functional requirement:** specific behavior the system must perform.
+- **Non-functional requirement:** levels of performance, security, reliability, usability, compatibility, or other quality attributes.
+- **Acceptance criteria:** conditions used to determine whether an item or journey meets expectations.
 
-Mỗi mục được dùng làm cơ sở kiểm thử cần có định danh ổn định, phiên bản hoặc mốc hiệu lực, nguồn sở hữu và trạng thái. Nếu yêu cầu chỉ nằm trong một cuộc trao đổi không được ghi nhận, nhóm khó truy vết khi người tham gia thay đổi.
+Each item used as a test basis needs a stable identifier, version or effective milestone, owning source, and status. If a requirement only exists in an unrecorded conversation, the team will struggle with traceability when participants change.
 
-### 2.2. Rủi ro
+### 2.2. Risks
 
-Rủi ro mô tả sự kiện không mong muốn có thể xảy ra và hậu quả của nó. Có thể viết theo cấu trúc: “Do [nguyên nhân], [sự kiện] có thể xảy ra, dẫn đến [hậu quả]”.
+A risk describes an undesirable event that may occur and its consequences. It can be written using the structure: "Due to [cause], [event] may occur, leading to [consequence]."
 
-Ví dụ: “Do yêu cầu thanh toán có thể được gửi lại sau timeout, hệ thống có thể tạo giao dịch trùng, dẫn đến người mua bị thu tiền hai lần.”
+Example: "Due to the possibility that a payment request may be resent after a timeout, the system may create a duplicate transaction, leading to the buyer being charged twice."
 
-Rủi ro không giống yêu cầu. Yêu cầu nói hệ thống cần làm gì; rủi ro nói điều gì có thể sai và gây hậu quả gì. Một yêu cầu có thể được liên kết với nhiều rủi ro, và một rủi ro có thể ảnh hưởng đến nhiều yêu cầu hoặc hành trình.
+A risk is not the same as a requirement. A requirement states what the system needs to do; a risk states what could go wrong and what consequences it causes. One requirement can be linked to multiple risks, and one risk can affect multiple requirements or journeys.
 
-### 2.3. Điều kiện kiểm thử
+### 2.3. Test Conditions
 
-**Điều kiện kiểm thử (test condition)** là khía cạnh, quy tắc, tình huống hoặc đặc tính cần được xác nhận. Điều kiện kiểm thử chuyển cơ sở kiểm thử thành nội dung có thể thiết kế và đánh giá.
+A **test condition** is an aspect, rule, scenario, or characteristic that needs to be verified. Test conditions translate the test basis into content that can be designed and evaluated.
 
-Ví dụ từ yêu cầu “một yêu cầu thanh toán được gửi lại không được tạo khoản thu trùng” có thể tách thành các điều kiện:
+For example, the requirement "a resent payment request must not create a duplicate charge" can be decomposed into conditions:
 
-- Gửi lại cùng yêu cầu và cùng khóa idempotency.
-- Gửi đồng thời hai yêu cầu có cùng khóa.
-- Gửi cùng khóa nhưng payload khác.
-- Client timeout sau khi provider đã xử lý nhưng chưa nhận được response.
-- Webhook xác nhận đến trễ hoặc được gửi lặp.
-- Khóa idempotency hết hạn và yêu cầu được gửi lại.
+- Resending the same request with the same idempotency key.
+- Sending two concurrent requests with the same key.
+- Sending the same key with a different payload.
+- Client timeout after the provider has processed the request but before receiving the response.
+- Confirmation webhook arriving late or being sent repeatedly.
+- Idempotency key expiring and the request being resent.
 
-Điều kiện kiểm thử nói điều gì cần được kiểm tra, chưa nhất thiết mô tả từng bước, dữ liệu và kết quả mong đợi của một ca cụ thể.
+A test condition states what needs to be checked, without necessarily describing every step, data item, and expected result of a specific test case.
 
-### 2.4. Ca kiểm thử và thủ tục kiểm thử
+### 2.4. Test Cases and Test Procedures
 
-**Ca kiểm thử (test case)** mô tả đầu vào, trạng thái ban đầu, thao tác hoặc sự kiện, điều kiện môi trường và kết quả mong đợi để xác nhận một hoặc nhiều điều kiện kiểm thử.
+A **test case** describes inputs, initial state, actions or events, environmental conditions, and expected results to verify one or more test conditions.
 
-**Thủ tục kiểm thử (test procedure)** mô tả thứ tự thực hiện, cách chuẩn bị, cách chạy và cách thu thập kết quả. Một ca kiểm thử có thể được thực hiện qua thủ tục thủ công hoặc tự động.
+A **test procedure** describes the execution order, preparation steps, how to run, and how to collect results. A test case can be executed through a manual or automated procedure.
 
-Ví dụ, điều kiện “gửi lại cùng khóa idempotency không tạo giao dịch mới” có thể được kiểm tra bằng một ca tự động: tạo giao dịch với khóa `K-001`, gửi lại cùng payload và khóa, sau đó xác nhận chỉ có một giao dịch và hai phản hồi tham chiếu cùng kết quả theo hợp đồng.
+For example, the condition "resending the same idempotency key does not create a new transaction" can be checked by an automated case: create a transaction with key `K-001`, resend the same payload and key, then verify there is only one transaction and both responses reference the same result according to the contract.
 
-### 2.5. Kết quả và bằng chứng
+### 2.5. Results and Evidence
 
-**Kết quả kiểm thử** ghi nhận lần thực hiện đạt, không đạt, bị chặn, không thể kết luận hoặc bị bỏ qua theo quy ước của nhóm.
+A **test result** records whether an execution passed, failed, was blocked, was inconclusive, or was skipped according to team conventions.
 
-**Bằng chứng kiểm thử (test evidence)** là dữ liệu hỗ trợ kết luận đó, ví dụ log, báo cáo tự động, ảnh chụp, request/response đã làm sạch, trace, kết quả đối chiếu dữ liệu, video thử nghiệm người dùng, biên bản rà soát hoặc kết quả diễn tập.
+**Test evidence** is the data supporting that conclusion, such as logs, automated reports, screenshots, sanitized requests/responses, traces, data reconciliation results, user testing videos, review records, or drill results.
 
-Kết quả “PASS” không tự nó là bằng chứng đầy đủ nếu không biết test nào chạy, trên phiên bản nào, ở môi trường nào và theo tiêu chí nào. Bằng chứng phải có nguồn gốc, thời điểm, phạm vi và khả năng liên kết tới lần chạy cụ thể.
+A "PASS" result is not by itself sufficient evidence without knowing which test ran, on which version, in which environment, and against which criteria. Evidence must have provenance, timestamp, scope, and the ability to link back to a specific run.
 
-## 3. Mô hình truy vết hai chiều
+## 3. Bidirectional Traceability Model
 
-Truy vết hai chiều (bidirectional traceability) nghĩa là có thể đi từ yêu cầu đến bằng chứng và đi ngược từ một ca kiểm thử hoặc bằng chứng về yêu cầu, rủi ro hay điều kiện mà nó hỗ trợ.
+Bidirectional traceability means being able to trace forward from requirements to evidence and backward from a test case or evidence to the requirements, risks, or conditions it supports.
 
-### 3.1. Truy vết xuôi
+### 3.1. Forward Traceability
 
-Truy vết xuôi trả lời: “Yêu cầu hoặc rủi ro này được kiểm tra bằng cách nào?”
+Forward traceability answers: "How is this requirement or risk being tested?"
 
-Với một yêu cầu, nhóm cần tìm được:
+For a requirement, the team needs to find:
 
-1. Rủi ro liên quan và mức ưu tiên.
-2. Điều kiện kiểm thử cần xác nhận.
-3. Ca kiểm thử hoặc hoạt động kiểm chứng tương ứng.
-4. Lần chạy gần nhất và trạng thái kết quả.
-5. Bằng chứng và quyết định xử lý khi không đạt.
+1. Related risks and priority levels.
+2. Test conditions to verify.
+3. Corresponding test cases or verification activities.
+4. Most recent run and result status.
+5. Evidence and handling decisions when failing.
 
-Nếu một yêu cầu quan trọng không dẫn tới điều kiện hoặc bằng chứng nào, đó là dấu hiệu có khoảng trống bao phủ cần được đánh giá. Tuy nhiên, không phải mọi yêu cầu đều cần một ca kiểm thử riêng; có thể dùng phân tích, kiểm tra tài liệu, thử nghiệm khả dụng hoặc bằng chứng khác phù hợp với bản chất yêu cầu.
+If a critical requirement does not lead to any conditions or evidence, that indicates a coverage gap needing evaluation. However, not every requirement requires a separate test case; analysis, document inspection, usability testing, or other evidence appropriate to the requirement's nature may be used.
 
-### 3.2. Truy vết ngược
+### 3.2. Backward Traceability
 
-Truy vết ngược trả lời: “Vì sao ca kiểm thử này tồn tại và kết quả của nó có ý nghĩa gì?”
+Backward traceability answers: "Why does this test case exist and what do its results mean?"
 
-Với một ca kiểm thử, cần biết nó xác nhận điều kiện nào, bảo vệ yêu cầu hoặc rủi ro nào, thuộc phiên bản nào và ai sở hữu. Ca kiểm thử không còn liên kết với nhu cầu hoặc rủi ro có thể đã lỗi thời, trùng lặp hoặc kiểm tra một giả định không còn đúng.
+For a test case, it is necessary to know which conditions it verifies, which requirements or risks it protects, which version it belongs to, and who owns it. A test case no longer linked to a need or risk may be outdated, duplicated, or testing an assumption that is no longer valid.
 
-Truy vết ngược cũng giúp đánh giá ảnh hưởng khi một ca kiểm thử thất bại. Nếu một test bao phủ nhiều điều kiện, nhóm có thể xác định các yêu cầu và rủi ro cần được xem xét thay vì chỉ sửa test để pipeline xanh.
+Backward traceability also helps assess impact when a test case fails. If a test covers multiple conditions, the team can identify the requirements and risks to review rather than merely fixing the test to make the pipeline green.
 
-### 3.3. Quan hệ nhiều-nhiều
+### 3.3. Many-to-Many Relationships
 
-Không ép mọi quan hệ thành một chuỗi tuyến tính. Ví dụ:
+Do not force every relationship into a linear chain. For example:
 
-- Một yêu cầu về thanh toán chính xác liên quan đến rủi ro tính sai tiền, giao dịch trùng và mất trạng thái.
-- Rủi ro giao dịch trùng có thể liên quan đến API tạo thanh toán, webhook và quy trình đối soát.
-- Một điều kiện kiểm thử webhook lặp có thể hỗ trợ cả yêu cầu về tính đúng đắn giao dịch và yêu cầu về khả năng phục hồi.
-- Một ca kiểm thử tích hợp có thể tạo bằng chứng cho nhiều điều kiện, nhưng cần chỉ rõ từng assertion chứng minh điều gì.
+- A requirement for accurate payments relates to risks of miscalculation, duplicate transactions, and lost state.
+- A duplicate transaction risk may relate to the payment creation API, webhooks, and reconciliation workflows.
+- A duplicate webhook test condition may support both transaction correctness and resilience requirements.
+- An integration test case may produce evidence for multiple conditions, though each assertion should clearly indicate what it proves.
 
-Khi một ca kiểm thử chỉ kiểm tra một phần của yêu cầu, hãy ghi phạm vi phần đó. Không đánh dấu toàn bộ yêu cầu đã bao phủ nếu còn các điều kiện quan trọng chưa được xác nhận.
+When a test case only tests part of a requirement, record the scope of that part. Do not mark the entire requirement as covered if critical conditions remain unverified.
 
-## 4. Xây dựng liên kết từ yêu cầu đến bằng chứng
+## 4. Building Links from Requirements to Evidence
 
-### Bước 1: Xác định nguồn và định danh yêu cầu
+### Step 1: Identify Sources and Requirement Identifiers
 
-Thu thập cơ sở kiểm thử có liên quan và xác định nguồn chính thức. Gán hoặc giữ định danh ổn định như `REQ-PAY-012`, liên kết đến tài liệu gốc, phiên bản, chủ sở hữu và trạng thái. Tránh tạo một mã mới cho cùng một yêu cầu ở mỗi bảng khác nhau.
+Gather relevant test bases and identify authoritative sources. Assign or retain stable identifiers such as `REQ-PAY-012`, linked to the source document, version, owner, and status. Avoid creating a new ID for the same requirement in different spreadsheets.
 
-Nếu yêu cầu thay đổi, ghi lại phiên bản hoặc lịch sử thay đổi. Một ca kiểm thử chạy trên yêu cầu cũ không tự động chứng minh phiên bản yêu cầu mới đã được đáp ứng.
+If a requirement changes, record the version or change history. A test case run against an old requirement does not automatically prove the new requirement version is satisfied.
 
-### Bước 2: Phân rã yêu cầu thành điều kiện kiểm thử
+### Step 2: Decompose Requirements into Test Conditions
 
-Tách yêu cầu thành các hành vi hoặc thuộc tính có thể xác nhận. Dùng ví dụ, bảng quyết định, sơ đồ trạng thái, phân vùng tương đương, giá trị biên hoặc kịch bản chất lượng để tìm điều kiện.
+Break requirements down into verifiable behaviors or properties. Use examples, decision tables, state diagrams, equivalence partitioning, boundary values, or quality scenarios to identify conditions.
 
-Một điều kiện nên đủ cụ thể để người thiết kế khác có thể hiểu phạm vi cần kiểm tra. Tránh điều kiện chung như “kiểm tra thanh toán” hoặc “kiểm tra bảo mật”. Có thể tách thành “từ chối thanh toán khi người dùng không có quyền”, “xử lý retry với cùng idempotency key” và “không ghi token vào log”.
+A condition should be specific enough for another designer to understand the scope to test. Avoid vague conditions like "test payment" or "test security." Instead, break them down into "reject payment when user lacks permission," "handle retry with the same idempotency key," and "do not log tokens."
 
-### Bước 3: Nhận diện và liên kết rủi ro
+### Step 3: Identify and Link Risks
 
-Với từng điều kiện, xác định điều gì có thể sai, hậu quả và khả năng phát hiện. Liên kết đến hồ sơ rủi ro hiện có hoặc tạo mục mới theo quy trình. Ghi mức độ nghiêm trọng, khả năng xảy ra, phạm vi ảnh hưởng và mức rủi ro còn lại nếu có.
+For each condition, identify what could go wrong, the consequences, and detectability. Link to an existing risk record or create a new item per process. Record severity, likelihood, impact scope, and residual risk if applicable.
 
-Không cần tạo một rủi ro riêng cho mọi điều kiện nhỏ. Có thể liên kết nhiều điều kiện với một rủi ro có ý nghĩa chung, miễn là mối quan hệ và phạm vi được giải thích.
+There is no need to create a separate risk for every minor condition. Multiple conditions can be linked to a shared meaningful risk, provided the relationship and scope are explained.
 
-### Bước 4: Thiết kế ca kiểm thử và hoạt động xác nhận
+### Step 4: Design Test Cases and Verification Activities
 
-Chọn loại kiểm thử phù hợp: đơn vị, thành phần, API, hợp đồng, tích hợp, đầu cuối, hiệu năng, bảo mật, khả dụng, kiểm thử khám phá hoặc kiểm tra vận hành. Mỗi ca cần có dữ liệu, trạng thái ban đầu, điều kiện môi trường, thao tác và kết quả mong đợi.
+Choose appropriate test types: unit, component, API, contract, integration, end-to-end, performance, security, usability, exploratory testing, or operational checks. Each case needs data, initial state, environmental conditions, actions, and expected results.
 
-Một điều kiện có thể cần nhiều ca để bao phủ đường thành công, dữ liệu biên, lỗi, quyền và tương tác đồng thời. Ngược lại, một ca có thể kiểm tra nhiều điều kiện nếu kết quả được phân biệt rõ và không làm cho việc chẩn đoán trở nên khó khăn.
+One condition may require multiple cases to cover happy paths, boundary data, errors, permissions, and concurrency. Conversely, one case may check multiple conditions if results are clearly distinguishable and do not hinder diagnosis.
 
-### Bước 5: Xác định bằng chứng cần thu thập
+### Step 5: Define Evidence to Collect
 
-Trước khi chạy, xác định bằng chứng nào đủ để kết luận. Ví dụ, kiểm thử phân quyền cần kết quả response, danh tính/role đã làm sạch, định danh tài nguyên và log kiểm toán; kiểm thử hiệu năng cần cấu hình tải, số mẫu, phân vị độ trễ, thông lượng, tỷ lệ lỗi và tài nguyên.
+Before running, determine what evidence is sufficient to draw conclusions. For example, authorization testing requires response results, sanitized identity/role, resource identifiers, and audit logs; performance testing requires load configuration, sample count, latency percentiles, throughput, error rate, and resource usage.
 
-Không thu thập dữ liệu nhạy cảm vượt quá nhu cầu. Token, mật khẩu, khóa ký và dữ liệu cá nhân cần được loại bỏ hoặc che trước khi lưu/chia sẻ bằng chứng.
+Do not collect sensitive data beyond what is needed. Tokens, passwords, signing keys, and personal data must be stripped or masked before storing or sharing evidence.
 
-### Bước 6: Thực hiện và ghi nhận kết quả
+### Step 6: Execute and Record Results
 
-Chạy kiểm thử trên phiên bản và môi trường xác định. Ghi lại kết quả cùng bằng chứng, lỗi liên quan, người thực hiện hoặc pipeline, thời điểm và các điều kiện đặc biệt. Nếu test bị chặn hoặc không chạy, giữ trạng thái đó thay vì đánh dấu đạt.
+Run tests on a defined version and environment. Record results along with evidence, related defects, executor or pipeline, timestamp, and special conditions. If a test is blocked or not run, keep that status rather than marking it passed.
 
-### Bước 7: Đánh giá khoảng trống và quyết định
+### Step 7: Assess Gaps and Make Decisions
 
-Kiểm tra các yêu cầu/rủi ro chưa có điều kiện, điều kiện chưa có ca, ca chưa có kết quả và kết quả không có bằng chứng đủ tin cậy. Xác định phần nào cần bổ sung kiểm thử, phần nào có thể dùng phương pháp xác nhận khác, phần nào được chấp nhận có điều kiện và ai có thẩm quyền quyết định.
+Check for requirements/risks without conditions, conditions without cases, cases without results, and results without sufficiently reliable evidence. Determine which parts need additional testing, which can use other verification methods, which are conditionally accepted, and who has decision authority.
 
-## 5. Thiết kế ma trận truy vết
+## 5. Designing a Traceability Matrix
 
-Ma trận truy vết (traceability matrix) là một cách biểu diễn mối liên hệ giữa các đối tượng. Có thể dùng bảng, công cụ quản lý yêu cầu, hệ thống quản lý kiểm thử hoặc dữ liệu có cấu trúc. Công cụ không quan trọng bằng định danh ổn định, quan hệ rõ và khả năng truy xuất.
+A traceability matrix is a way to represent relationships between objects. Tables, requirements management tools, test management systems, or structured data can be used. The tool matters less than stable identifiers, clear relationships, and retrievability.
 
-### 5.1. Các trường nên có
+### 5.1. Recommended Fields
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Requirement ID | Định danh yêu cầu hoặc tiêu chí chấp nhận |
-| Requirement version/source | Phiên bản và nguồn chính thức của yêu cầu |
-| Risk ID | Rủi ro được liên kết và mức ưu tiên |
-| Test condition ID | Điều kiện cần xác nhận |
-| Test case ID | Ca kiểm thử hoặc hoạt động kiểm chứng |
-| Test level/type | Đơn vị, API, tích hợp, bảo mật, hiệu năng, khám phá... |
-| Environment/build | Môi trường, cấu hình và phiên bản bản dựng |
-| Expected result | Kết quả mong đợi hoặc ngưỡng đạt |
-| Execution/run ID | Định danh lần chạy hoặc báo cáo |
-| Actual result/status | Kết quả thực tế: đạt, không đạt, bị chặn, chưa chạy... |
-| Evidence reference | Liên kết đến log, báo cáo, ảnh, trace hoặc hồ sơ |
-| Owner | Người/nhóm chịu trách nhiệm duy trì hoặc xử lý |
-| Exception/decision | Ngoại lệ, chấp thuận rủi ro và thời hạn nếu có |
+| Requirement ID | Identifier of the requirement or acceptance criterion |
+| Requirement version/source | Version and authoritative source of the requirement |
+| Risk ID | Linked risk and priority level |
+| Test condition ID | Condition requiring verification |
+| Test case ID | Test case or verification activity |
+| Test level/type | Unit, API, integration, security, performance, exploratory... |
+| Environment/build | Environment, configuration, and build version |
+| Expected result | Expected outcome or pass threshold |
+| Execution/run ID | Identifier of the run or report |
+| Actual result/status | Actual result: pass, fail, blocked, not run... |
+| Evidence reference | Link to logs, reports, screenshots, traces, or records |
+| Owner | Person/team responsible for maintenance or handling |
+| Exception/decision | Exception, risk acceptance, and expiration if any |
 
-Không nhất thiết phải đưa tất cả trường vào một bảng rộng. Có thể tách thành các bảng đối tượng và bảng liên kết để tránh lặp dữ liệu. Ví dụ, lưu yêu cầu một lần rồi liên kết đến nhiều risk ID và test condition ID.
+It is not necessary to put all fields into one wide table. They can be split into entity tables and junction tables to avoid data duplication. For instance, store a requirement once and link it to multiple risk IDs and test condition IDs.
 
-### 5.2. Ví dụ ma trận truy vết
+### 5.2. Traceability Matrix Example
 
-Giả sử sản phẩm có yêu cầu không tạo khoản thu trùng khi client gửi lại yêu cầu thanh toán.
+Suppose a product has a requirement not to create a duplicate charge when a client resends a payment request.
 
 | Requirement | Risk | Test condition | Test case | Evidence/result |
 |---|---|---|---|---|
-| REQ-PAY-012 | RISK-PAY-007: thu tiền trùng | Gửi lại cùng khóa và payload | TC-PAY-041: gửi hai lần tuần tự | Run-882, log giao dịch đã che dữ liệu; PASS |
-| REQ-PAY-012 | RISK-PAY-007 | Hai yêu cầu cùng khóa đến đồng thời | TC-PAY-042: chạy song song hai request | Run-883, đối soát transaction; PASS |
-| REQ-PAY-012 | RISK-PAY-007 | Response mất sau khi provider xử lý | TC-PAY-043: mô phỏng timeout rồi retry | Run-884, trace và kết quả đối chiếu; FAIL |
-| REQ-PAY-012 | RISK-PAY-007 | Webhook xác nhận bị gửi lặp | TC-PAY-044: phát lại cùng event ID | Run-885, event log; PASS |
+| REQ-PAY-012 | RISK-PAY-007: duplicate charge | Resend same key and payload | TC-PAY-041: send twice sequentially | Run-882, masked transaction log; PASS |
+| REQ-PAY-012 | RISK-PAY-007 | Two requests with same key arrive concurrently | TC-PAY-042: run two requests in parallel | Run-883, transaction reconciliation; PASS |
+| REQ-PAY-012 | RISK-PAY-007 | Response lost after provider processes | TC-PAY-043: simulate timeout then retry | Run-884, trace and reconciliation result; FAIL |
+| REQ-PAY-012 | RISK-PAY-007 | Confirmation webhook sent repeatedly | TC-PAY-044: replay same event ID | Run-885, event log; PASS |
 
-Trong ví dụ, yêu cầu có nhiều ca kiểm thử. Ba ca đạt không làm cho yêu cầu được coi là đạt nếu một tình huống trọng yếu vẫn thất bại. Kết quả `TC-PAY-043` cần tạo lỗi hoặc hành động xử lý, đánh giá rủi ro còn lại và chặn quyết định phát hành nếu tiêu chí đó là bắt buộc.
+In this example, the requirement has multiple test cases. Three passing cases do not make the requirement considered passed if a critical scenario still fails. The `TC-PAY-043` result needs to generate a defect or remediation action, assess residual risk, and block the release decision if that criterion is mandatory.
 
-### 5.3. Mẫu dữ liệu có cấu trúc
+### 5.3. Structured Data Sample
 
-Có thể lưu quan hệ bằng bảng hoặc YAML/JSON. Ví dụ rút gọn:
+Relationships can be stored in tables or YAML/JSON. Abbreviated example:
 
 ```yaml
 requirement:
@@ -216,12 +216,12 @@ requirement:
 
 risks:
   - id: RISK-PAY-007
-    statement: "Retry sau timeout có thể tạo khoản thu trùng."
+    statement: "Retry after timeout may create duplicate charge."
     priority: high
 
 conditions:
   - id: COND-PAY-021
-    description: "Cùng idempotency key và payload được gửi lại."
+    description: "Same idempotency key and payload are resent."
     requirement_ids: [REQ-PAY-012]
     risk_ids: [RISK-PAY-007]
 
@@ -229,7 +229,7 @@ test_cases:
   - id: TC-PAY-041
     condition_ids: [COND-PAY-021]
     level: integration
-    expected: "Chỉ có một giao dịch được ghi nhận."
+    expected: "Only one transaction is recorded."
     latest_run: RUN-882
 
 evidence:
@@ -240,268 +240,268 @@ evidence:
     artifact: "test-report/payment/RUN-882"
 ```
 
-Đây là ví dụ cấu trúc, không phải định dạng bắt buộc. Khi triển khai thực tế, cần bảo đảm các ID tham chiếu tồn tại, quan hệ không bị đứt và artifact có quyền truy cập phù hợp.
+This is a structural example, not a mandatory format. In actual implementation, ensure referenced IDs exist, relationships are unbroken, and artifacts have appropriate access permissions.
 
-## 6. Đánh giá độ bao phủ đúng cách
+## 6. Evaluating Coverage Properly
 
-### 6.1. Bao phủ yêu cầu
+### 6.1. Requirement Coverage
 
-Bao phủ yêu cầu cho biết phần yêu cầu trong phạm vi đã được liên kết với hoạt động xác nhận hay chưa. Có thể tính tỷ lệ yêu cầu có ít nhất một hoạt động kiểm chứng phù hợp trên tổng số yêu cầu thuộc phạm vi.
+Requirement coverage indicates whether requirements in scope are linked to verification activities. It can be calculated as the ratio of requirements with at least one suitable verification activity to the total requirements in scope.
 
-Tuy nhiên, một yêu cầu có một test liên kết không có nghĩa là đã được bao phủ đầy đủ. Cần xem test có kiểm tra đúng điều kiện, rủi ro, dữ liệu và kết quả hay không. Có thể phân loại mức bao phủ chi tiết hơn: chưa có liên kết, đã thiết kế, đã thực hiện, đạt, không đạt hoặc được xác nhận bằng phương pháp khác.
+However, a requirement having one linked test does not mean it is fully covered. One must check whether the test verifies the right conditions, risks, data, and results. Coverage levels can be classified in more detail: unlinked, designed, executed, passed, failed, or verified by another method.
 
-### 6.2. Bao phủ rủi ro
+### 6.2. Risk Coverage
 
-Bao phủ rủi ro tập trung vào việc các rủi ro quan trọng có biện pháp kiểm soát và bằng chứng phù hợp hay chưa. Rủi ro nghiêm trọng có thể cần nhiều loại bằng chứng độc lập: kiểm thử bảo mật, rà soát thiết kế, kiểm thử phân quyền và giám sát vận hành.
+Risk coverage focuses on whether critical risks have appropriate controls and evidence. Severe risks may require multiple independent types of evidence: security testing, design review, authorization testing, and operational monitoring.
 
-Không nên tính mọi rủi ro ngang nhau. Có thể báo cáo theo mức ưu tiên, ví dụ tỷ lệ rủi ro cao có hoạt động kiểm chứng và kết quả còn hiệu lực. Đồng thời phải nêu rủi ro chưa được kiểm tra, kiểm thử thất bại và ngoại lệ đang mở.
+Not all risks should be weighted equally. Reporting can be broken down by priority level, such as the percentage of high risks with active verification activities and valid results. At the same time, untested risks, failing tests, and open exceptions must be stated.
 
-### 6.3. Bao phủ điều kiện kiểm thử
+### 6.3. Test Condition Coverage
 
-Bao phủ điều kiện cho biết các điều kiện được nhận diện đã có ca kiểm thử hoặc hoạt động xác nhận tương ứng chưa. Đây là cách tìm khoảng trống giữa yêu cầu và thiết kế test.
+Condition coverage indicates whether identified conditions have corresponding test cases or verification activities. This is how gaps between requirements and test design are found.
 
-Ví dụ, điều kiện “xử lý retry” có thể được chia thành retry tuần tự, retry đồng thời, timeout sau khi xử lý, retry với payload khác và retry sau khi khóa hết hạn. Nếu chỉ kiểm tra retry tuần tự, không nên đánh dấu toàn bộ điều kiện retry đã bao phủ.
+For example, the condition "handle retry" can be split into sequential retry, concurrent retry, timeout after processing, retry with a different payload, and retry after key expiration. If only sequential retry is tested, the entire retry condition should not be marked covered.
 
-### 6.4. Bao phủ ca kiểm thử và kết quả
+### 6.4. Test Case and Execution Coverage
 
-Số lượng ca kiểm thử được viết hoặc tự động hóa là chỉ số về tài sản kiểm thử, không phải bằng chứng trực tiếp về chất lượng. Cần phân biệt:
+The number of written or automated test cases is a metric of test assets, not direct evidence of quality. It is necessary to distinguish:
 
-- Ca đã thiết kế nhưng chưa chạy.
-- Ca đã chạy và đạt.
-- Ca đã chạy và thất bại.
-- Ca bị chặn do môi trường hoặc dữ liệu.
-- Ca bị bỏ qua hoặc không còn áp dụng.
-- Ca chập chờn, kết quả không đáng tin.
+- Cases designed but not yet run.
+- Cases run and passed.
+- Cases run and failed.
+- Cases blocked due to environment or data.
+- Cases skipped or no longer applicable.
+- Flaky cases with unreliable results.
 
-Một ca test bị chặn không thể được tính như đã xác nhận. Một ca đạt trên phiên bản cũ không chứng minh bản dựng mới đã đạt nếu không có bằng chứng áp dụng được.
+A blocked test case cannot be counted as verified. A case passing on an old version does not prove the new build passes without applicable evidence.
 
-### 6.5. Không đồng nhất các loại coverage
+### 6.5. Do Not Conflate Different Coverage Types
 
-Các chỉ số sau đo những khía cạnh khác nhau:
+The following metrics measure different aspects:
 
-| Chỉ số | Đo điều gì | Không chứng minh điều gì |
+| Metric | What it measures | What it does not prove |
 |---|---|---|
-| Requirement coverage | Yêu cầu có liên kết tới hoạt động xác nhận | Chất lượng hoặc độ sâu của hoạt động đó |
-| Risk coverage | Rủi ro có kiểm soát/kiểm chứng tương ứng | Rủi ro đã được loại bỏ hoàn toàn |
-| Test condition coverage | Điều kiện kiểm thử đã có test hoặc phương pháp xác nhận | Mọi tổ hợp dữ liệu/trạng thái đã được kiểm tra |
-| Test execution coverage | Ca nào đã được thực hiện trong phạm vi | Kết quả đạt hoặc bằng chứng có đáng tin |
-| Code coverage | Phần mã được thực thi bởi test theo công cụ | Logic nghiệp vụ được xác nhận đúng hoặc lỗi không tồn tại |
-| Branch/condition coverage | Nhánh hoặc điều kiện mã được thực thi | Mọi yêu cầu và rủi ro đều được bao phủ |
-| API/contract coverage | Giao diện hoặc tương tác hợp đồng được kiểm tra | Luồng đầu cuối, dữ liệu sản xuất hoặc mọi consumer đều đúng |
+| Requirement coverage | Requirements have links to verification activities | Quality or depth of those activities |
+| Risk coverage | Risks have corresponding controls/verification | Risk has been completely eliminated |
+| Test condition coverage | Test conditions have tests or verification methods | Every combination of data/state has been tested |
+| Test execution coverage | Which cases have been executed within scope | Passing results or reliable evidence |
+| Code coverage | Portions of code executed by tests according to tools | Business logic is verified correct or defects do not exist |
+| Branch/condition coverage | Code branches or conditions executed | All requirements and risks are covered |
+| API/contract coverage | Interfaces or contract interactions tested | End-to-end flows, production data, or all consumers are correct |
 
-Không dùng một tỷ lệ tổng hợp duy nhất để thay thế phân tích theo yêu cầu và rủi ro. Một báo cáo bao phủ tốt cần chỉ ra cả phạm vi, mức độ, trạng thái và giới hạn.
+Do not use a single aggregate percentage to replace analysis by requirements and risks. A good coverage report needs to show scope, depth, status, and limitations.
 
-## 7. Ưu tiên bao phủ dựa trên rủi ro
+## 7. Risk-Based Coverage Prioritization
 
-Không phải mọi yêu cầu đều cần cùng số lượng test hoặc cùng độ sâu. Phân bổ công sức theo hậu quả nếu lỗi xảy ra, khả năng xảy ra, phạm vi ảnh hưởng, khả năng phát hiện và khả năng khôi phục.
+Not all requirements need the same number of tests or the same depth. Allocate effort based on consequence if a failure occurs, likelihood of occurrence, blast radius, detectability, and recoverability.
 
-### 7.1. Xếp ưu tiên
+### 7.1. Prioritization
 
-Có thể dùng thang định tính như thấp, trung bình, cao và nghiêm trọng. Với mỗi rủi ro, ghi lý do xếp hạng và yếu tố bắt buộc. Các luồng liên quan đến tiền, quyền truy cập, dữ liệu cá nhân, tính toàn vẹn, an toàn và tuân thủ thường cần bằng chứng mạnh hơn.
+A qualitative scale such as low, medium, high, and critical can be used. For each risk, record the rating rationale and mandatory factors. Flows involving money, access permissions, personal data, integrity, safety, and compliance generally require stronger evidence.
 
-### 7.2. Chọn độ sâu và loại kiểm thử
+### 7.2. Choosing Depth and Test Types
 
-| Mức rủi ro | Định hướng bao phủ |
+| Risk level | Coverage guidance |
 |---|---|
-| Thấp | Kiểm thử chức năng cơ bản, kiểm tra hồi quy phù hợp và bằng chứng có thể truy vết |
-| Trung bình | Bao phủ luồng chính, dữ liệu biên, lỗi thường gặp, tích hợp và các điều kiện quan trọng |
-| Cao | Nhiều lớp kiểm thử, trường hợp lỗi/đồng thời, xác nhận dữ liệu, bảo mật hoặc hiệu năng theo bản chất rủi ro |
-| Nghiêm trọng | Bằng chứng độc lập khi cần, kiểm thử âm tính và phục hồi, rà soát chuyên môn, cổng phát hành rõ và chấp thuận rủi ro đúng thẩm quyền |
+| Low | Basic functional testing, appropriate regression checks, and traceable evidence |
+| Medium | Coverage of main flows, boundary data, common errors, integrations, and key conditions |
+| High | Multiple testing layers, error/concurrency cases, data verification, security, or performance depending on risk nature |
+| Critical | Independent evidence where needed, negative and recovery testing, expert review, clear release gates, and risk acceptance with proper authority |
 
-Đây là định hướng chứ không phải quy tắc đếm số ca. Một rủi ro cao có thể cần một ca kiểm thử tập trung rất tốt cùng kiểm tra thiết kế và giám sát; một rủi ro khác cần hàng chục tổ hợp dữ liệu. Quan trọng là bằng chứng phải đủ sức hỗ trợ kết luận.
+This is guidance, not a rule for counting cases. One high risk might need one very well-focused test case along with design checks and monitoring; another might require dozens of data combinations. What matters is that the evidence is strong enough to support the conclusion.
 
-### 7.3. Xác định khoảng trống chấp nhận được
+### 7.3. Defining Acceptable Gaps
 
-Nếu không thể kiểm tra một điều kiện, ghi rõ lý do, tác động, biện pháp thay thế, người chấp thuận và thời hạn xem xét lại. Phân biệt ngoài phạm vi, chưa kiểm thử, bị chặn và không áp dụng. Không biến một khoảng trống chưa giải quyết thành trạng thái đã bao phủ bằng cách thêm một liên kết hình thức.
+If a condition cannot be tested, clearly record the reason, impact, alternative controls, approver, and review deadline. Distinguish out-of-scope, untested, blocked, and not applicable. Do not turn an unresolved gap into a covered status by adding a nominal link.
 
-## 8. Bằng chứng kiểm thử đáng tin cậy
+## 8. Reliable Test Evidence
 
-### 8.1. Thuộc tính của bằng chứng tốt
+### 8.1. Attributes of Good Evidence
 
-Bằng chứng cần:
+Evidence needs to be:
 
-- **Có nguồn gốc:** biết được tạo bởi test, người thực hiện hoặc hệ thống nào.
-- **Có định danh:** liên kết đến test case, execution/run ID, yêu cầu và rủi ro liên quan.
-- **Có bối cảnh:** phiên bản bản dựng, môi trường, cấu hình, dữ liệu và thời điểm.
-- **Có tiêu chí:** biết kết quả mong đợi hoặc ngưỡng nào được dùng để kết luận.
-- **Có thể kiểm tra lại:** artifact còn truy cập được và đủ thông tin để điều tra.
-- **Toàn vẹn:** không bị sửa đổi không kiểm soát; nếu cần có thể lưu checksum hoặc cơ chế quản lý phiên bản.
-- **An toàn:** không làm lộ secret, thông tin cá nhân hoặc dữ liệu nhạy cảm ngoài phạm vi được phép.
+- **Traceable to origin:** knowing which test, executor, or system produced it.
+- **Identifiable:** linked to the test case, execution/run ID, requirement, and related risk.
+- **Contextualized:** build version, environment, configuration, data, and timestamp.
+- **Criteria-backed:** knowing what expected result or threshold was used to conclude.
+- **Re-inspectable:** artifact remains accessible with enough information for investigation.
+- **Tamper-evident (integrity):** not modified without control; checksums or versioning mechanisms can be stored if needed.
+- **Secure:** does not expose secrets, personal information, or sensitive data beyond permitted scope.
 
-### 8.2. Ví dụ theo loại kiểm thử
+### 8.2. Examples by Test Type
 
-| Hoạt động | Bằng chứng nên lưu |
+| Activity | Evidence to retain |
 |---|---|
-| Kiểm thử chức năng | Test ID, dữ liệu, bước thực hiện, expected/actual result và trạng thái |
-| Kiểm thử API | Request/response đã làm sạch, mã trạng thái, correlation ID, schema và log liên quan |
-| Kiểm thử hợp đồng | Phiên bản hợp đồng, consumer/provider version, kết quả xác minh và tương tác thất bại |
-| Kiểm thử hiệu năng | Mô hình tải, cấu hình, dữ liệu, thời lượng, p50/p95/p99, thông lượng, lỗi và tài nguyên |
-| Kiểm thử bảo mật | Phạm vi, phương pháp, phát hiện, mức nghiêm trọng, bằng chứng đã che dữ liệu và trạng thái khắc phục |
-| Kiểm thử khả dụng | Kịch bản, nhóm người dùng, nhiệm vụ, quan sát, số liệu và phản hồi đã được phép lưu |
-| Di trú dữ liệu | Phiên bản schema, số lượng bản ghi, quy tắc chuyển đổi, đối soát, sai lệch và biên bản phê duyệt |
-| Kiểm thử phục hồi | Kịch bản sự cố, thời điểm, RTO/RPO mục tiêu, thời gian thực tế và kết quả đối chiếu |
+| Functional testing | Test ID, data, execution steps, expected/actual result, and status |
+| API testing | Sanitized request/response, status code, correlation ID, schema, and related logs |
+| Contract testing | Contract version, consumer/provider version, verification results, and failed interactions |
+| Performance testing | Load model, configuration, data, duration, p50/p95/p99, throughput, errors, and resources |
+| Security testing | Scope, methodology, findings, severity, masked evidence, and remediation status |
+| Usability testing | Scenarios, user group, tasks, observations, metrics, and consented feedback |
+| Data migration | Schema version, record counts, transformation rules, reconciliation, discrepancies, and approval record |
+| Recovery testing | Incident scenario, timestamp, target RTO/RPO, actual times, and reconciliation results |
 
-### 8.3. Quản lý vòng đời bằng chứng
+### 8.3. Evidence Lifecycle Management
 
-Xác định nơi lưu, quyền truy cập, thời hạn lưu giữ và cách liên kết artifact. Bằng chứng cần còn sẵn trong thời gian kiểm toán, hỗ trợ hoặc điều tra yêu cầu. Không giữ vô thời hạn dữ liệu nhạy cảm chỉ vì có thể hữu ích trong tương lai.
+Define storage location, access permissions, retention periods, and artifact linking methods. Evidence must remain available during audits, support, or requirement investigations. Do not retain sensitive data indefinitely just because it might be useful in the future.
 
-Khi test được chạy lại, không ghi đè kết quả cũ nếu việc giữ lịch sử cần thiết để giải thích lỗi hoặc quyết định. Mỗi lần chạy nên có định danh riêng và chỉ rõ lần nào được dùng làm bằng chứng cho quyết định hiện tại.
+When a test is re-run, do not overwrite old results if keeping history is necessary to explain failures or decisions. Each run should have a distinct identifier and clearly indicate which run serves as evidence for the current decision.
 
-## 9. Quản lý thay đổi và phân tích ảnh hưởng
+## 9. Change Management and Impact Analysis
 
-Truy vết có giá trị đặc biệt khi yêu cầu, thiết kế hoặc implementation thay đổi. Khi một đối tượng đổi, nhóm cần xác định các liên kết bị ảnh hưởng và quyết định phần nào cần xem xét lại.
+Traceability is especially valuable when requirements, designs, or implementations change. When an item changes, the team needs to identify affected links and decide what needs re-evaluation.
 
-### 9.1. Khi yêu cầu thay đổi
+### 9.1. When Requirements Change
 
-Từ requirement ID, tìm các rủi ro, điều kiện, test case và bằng chứng liên quan. Kiểm tra:
+From the requirement ID, locate related risks, conditions, test cases, and evidence. Check:
 
-- Nội dung hoặc tiêu chí chấp nhận nào đã thay đổi?
-- Điều kiện kiểm thử cũ còn phù hợp không?
-- Có rủi ro mới hoặc mức ưu tiên thay đổi không?
-- Test case cần sửa, thêm, bỏ hay chạy lại?
-- Bằng chứng cũ còn áp dụng cho phiên bản yêu cầu mới không?
+- Which content or acceptance criteria changed?
+- Are old test conditions still appropriate?
+- Are there new risks or changed priorities?
+- Do test cases need to be modified, added, removed, or re-run?
+- Does old evidence still apply to the new requirement version?
 
-Không xóa lịch sử liên kết cũ. Ghi phiên bản yêu cầu mà lần chạy đã xác nhận để tránh dùng bằng chứng lỗi thời.
+Do not delete old link history. Record the requirement version verified by the run to avoid relying on outdated evidence.
 
-### 9.2. Khi rủi ro thay đổi
+### 9.2. When Risks Change
 
-Nếu có sự cố mới, lỗ hổng mới hoặc tác động được đánh giá lại, tìm các yêu cầu và test condition liên quan. Có thể cần tăng độ sâu kiểm thử, bổ sung test âm tính, mở rộng dữ liệu hoặc tạo giám sát sau phát hành.
+If a new incident, new vulnerability, or reassessed impact occurs, locate related requirements and test conditions. It may be necessary to increase testing depth, add negative tests, expand data, or add post-release monitoring.
 
-### 9.3. Khi test case thay đổi hoặc bị loại bỏ
+### 9.3. When Test Cases Change or Are Removed
 
-Tìm các yêu cầu và rủi ro chỉ được ca đó bao phủ. Nếu bỏ test vì trùng lặp, cần chứng minh ca khác cung cấp bằng chứng tương đương hoặc tốt hơn. Nếu bỏ vì không ổn định, ghi rõ khoảng trống và kế hoạch khôi phục.
+Locate requirements and risks covered solely by that case. If removing a test due to duplication, prove another case provides equivalent or better evidence. If removing due to flakiness, record the gap and a restoration plan.
 
-### 9.4. Khi phiên bản hoặc môi trường thay đổi
+### 9.4. When Versions or Environments Change
 
-Đánh giá liệu bằng chứng cũ có thể áp dụng cho bản dựng mới, cấu hình mới hoặc môi trường khác không. Một thay đổi nhỏ trong dependency, schema, quyền hoặc topology có thể làm mất hiệu lực của một số kết quả. Ghi rõ quy tắc tái sử dụng bằng chứng thay vì mặc định mọi kết quả trước đó vẫn còn hiệu lực.
+Assess whether old evidence can apply to a new build, new configuration, or different environment. A minor change in dependency, schema, permissions, or topology can invalidate certain results. Clearly state evidence reuse rules rather than assuming all prior results remain valid.
 
-## 10. Quản trị và duy trì truy vết
+## 10. Governance and Maintaining Traceability
 
-### 10.1. Định danh ổn định và quy tắc liên kết
+### 10.1. Stable Identifiers and Linking Rules
 
-Sử dụng ID duy nhất, dễ tham chiếu và không phụ thuộc vào tên hiển thị có thể thay đổi. Nếu đổi tên yêu cầu, giữ nguyên ID khi ý nghĩa không đổi; nếu ý nghĩa thay đổi đáng kể, quản lý phiên bản hoặc tạo yêu cầu mới theo quy trình.
+Use unique, easy-to-reference IDs independent of display names that might change. If renaming a requirement, keep the same ID when the meaning has not changed; if the meaning changes significantly, manage versions or create a new requirement per process.
 
-Quy định loại quan hệ, ví dụ:
+Define relationship types, for example:
 
-- `satisfies`: test condition xác nhận yêu cầu.
-- `mitigates`: hoạt động kiểm chứng hoặc kiểm soát giảm thiểu rủi ro.
-- `verified_by`: ca kiểm thử xác nhận điều kiện.
-- `produces`: lần chạy tạo bằng chứng.
-- `supersedes`: yêu cầu hoặc quyết định mới thay thế bản cũ.
-- `depends_on`: điều kiện kiểm thử phụ thuộc vào thành phần hoặc môi trường khác.
+- `satisfies`: test condition verifies a requirement.
+- `mitigates`: verification activity or control mitigates a risk.
+- `verified_by`: test case verifies a condition.
+- `produces`: run produces evidence.
+- `supersedes`: new requirement or decision replaces an old one.
+- `depends_on`: test condition depends on another component or environment.
 
-Tên quan hệ có thể tùy công cụ; điều quan trọng là nhóm hiểu và sử dụng nhất quán.
+Relationship names can vary by tool; what matters is that the team understands and uses them consistently.
 
-### 10.2. Chủ sở hữu dữ liệu truy vết
+### 10.2. Traceability Data Ownership
 
-Xác định ai duy trì yêu cầu, ai sở hữu hồ sơ rủi ro, ai tạo test condition và ai bảo đảm kết quả/bằng chứng được cập nhật. Có thể phân chia:
+Define who maintains requirements, who owns risk records, who creates test conditions, and who ensures results/evidence are updated. Roles can be divided as follows:
 
-| Đối tượng | Chủ sở hữu thường gặp | Trách nhiệm |
+| Object | Common Owner | Responsibility |
 |---|---|---|
-| Yêu cầu | Product owner/Business analyst | Định danh, phiên bản, tiêu chí và trạng thái |
-| Rủi ro | Risk owner/Service owner | Mô tả, đánh giá, biện pháp và quyết định chấp nhận |
-| Điều kiện kiểm thử | Test lead/Tester cùng chuyên gia nghiệp vụ | Phân rã, liên kết và xác định mức bao phủ cần thiết |
-| Ca kiểm thử | Người viết hoặc nhóm sở hữu bộ kiểm thử | Duy trì dữ liệu, bước chạy, expected result và trạng thái |
-| Lần chạy/bằng chứng | CI owner/Tester/Operations theo hoạt động | Lưu kết quả, metadata, artifact và khả năng truy xuất |
-| Báo cáo bao phủ | Test lead/Quality owner | Kiểm tra khoảng trống, độ tin cậy và trình bày giới hạn |
+| Requirements | Product owner/Business analyst | Identifier, version, criteria, and status |
+| Risks | Risk owner/Service owner | Description, assessment, controls, and acceptance decisions |
+| Test conditions | Test lead/Tester with domain expert | Decomposition, linking, and determining required coverage depth |
+| Test cases | Author or suite owning team | Maintaining data, steps, expected result, and status |
+| Runs/evidence | CI owner/Tester/Operations per activity | Storing results, metadata, artifacts, and retrievability |
+| Coverage report | Test lead/Quality owner | Checking gaps, reliability, and presenting limitations |
 
-Một cá nhân có thể đảm nhiệm nhiều vai trò, nhưng không nên để trách nhiệm cập nhật liên kết phụ thuộc vào trí nhớ hoặc một bảng cá nhân không được chia sẻ.
+One individual may hold multiple roles, but updating links should not depend on memory or an unshared personal spreadsheet.
 
-### 10.3. Rà soát định kỳ
+### 10.3. Periodic Reviews
 
-Rà soát truy vết khi:
+Review traceability when:
 
-- Chuẩn bị cổng phát hành hoặc đánh giá chất lượng.
-- Yêu cầu, hợp đồng, kiến trúc hoặc dữ liệu thay đổi.
-- Có lỗi nghiêm trọng hoặc sự cố sau phát hành.
-- Thêm consumer, nền tảng, nhóm người dùng hoặc tích hợp.
-- Loại bỏ hoặc thay thế bộ kiểm thử.
-- Đến kỳ đánh giá rủi ro và mục tiêu chất lượng.
+- Preparing for a release gate or quality assessment.
+- Requirements, contracts, architecture, or data change.
+- Critical defects or post-release incidents occur.
+- Adding consumers, platforms, user groups, or integrations.
+- Retiring or replacing test suites.
+- Reaching scheduled review cycles for risks and quality goals.
 
-Rà soát không chỉ tìm liên kết bị thiếu. Cần kiểm tra liên kết có còn đúng, test có chạy trên phiên bản hiện tại, bằng chứng có còn truy cập được và rủi ro có được xử lý sau kết quả thất bại không.
+Reviews do not just look for missing links. Check whether links remain accurate, whether tests run on the current version, whether evidence remains accessible, and whether risks are addressed after failing results.
 
-## 11. Ví dụ xuyên suốt: xác nhận chức năng đăng nhập
+## 11. End-to-End Example: Verifying Login Functionality
 
-Giả sử nhu cầu là người dùng có thể đăng nhập an toàn và chỉ truy cập dữ liệu thuộc tài khoản của mình.
+Suppose the need is that users can log in securely and only access data belonging to their own account.
 
-### 11.1. Từ yêu cầu đến rủi ro
+### 11.1. From Requirements to Risks
 
-| ID | Nội dung |
+| ID | Description |
 |---|---|
-| REQ-AUTH-001 | Người dùng hợp lệ có thể đăng nhập bằng thông tin xác thực đúng |
-| REQ-AUTH-002 | Người dùng không thể truy cập dữ liệu thuộc tài khoản khác |
-| REQ-AUTH-003 | Phiên đăng nhập hết hạn phải yêu cầu xác thực lại |
-| RISK-AUTH-011 | Kiểm tra phân quyền không đầy đủ có thể làm lộ dữ liệu giữa các tài khoản |
-| RISK-AUTH-012 | Xử lý phiên hết hạn sai có thể cho phép truy cập trái phép hoặc làm gián đoạn người dùng |
+| REQ-AUTH-001 | Valid users can log in with correct credentials |
+| REQ-AUTH-002 | Users cannot access data belonging to another account |
+| REQ-AUTH-003 | Expired login sessions must require re-authentication |
+| RISK-AUTH-011 | Insufficient authorization checks may expose data across accounts |
+| RISK-AUTH-012 | Improper expired session handling may allow unauthorized access or disrupt users |
 
-### 11.2. Từ rủi ro đến điều kiện kiểm thử
+### 11.2. From Risks to Test Conditions
 
-| Condition ID | Điều kiện |
+| Condition ID | Condition |
 |---|---|
-| COND-AUTH-001 | Credential hợp lệ tạo phiên đăng nhập đúng |
-| COND-AUTH-002 | Credential sai hoặc bị khóa không tạo phiên hợp lệ |
-| COND-AUTH-003 | Người dùng A không đọc hoặc sửa được dữ liệu của người dùng B |
-| COND-AUTH-004 | Token hết hạn bị từ chối theo chính sách |
-| COND-AUTH-005 | Token bị thu hồi không tiếp tục cấp quyền |
+| COND-AUTH-001 | Valid credentials create a proper login session |
+| COND-AUTH-002 | Invalid or locked credentials do not create a valid session |
+| COND-AUTH-003 | User A cannot read or modify User B's data |
+| COND-AUTH-004 | Expired tokens are rejected per policy |
+| COND-AUTH-005 | Revoked tokens no longer grant access |
 
-### 11.3. Từ điều kiện đến ca và bằng chứng
+### 11.3. From Conditions to Cases and Evidence
 
-| Test case | Điều kiện | Loại kiểm thử | Bằng chứng |
+| Test case | Condition | Test type | Evidence |
 |---|---|---|---|
-| TC-AUTH-101 | COND-AUTH-001 | API/integration | Response đã làm sạch, session record và run ID |
-| TC-AUTH-102 | COND-AUTH-002 | API/security | Mã lỗi, xác nhận không tạo session và log liên quan |
-| TC-AUTH-103 | COND-AUTH-003 | Security/integration | Ma trận vai trò, request của A truy cập tài nguyên B và kết quả từ chối |
-| TC-AUTH-104 | COND-AUTH-004 | API | Thời điểm hết hạn, response và trạng thái phiên |
-| TC-AUTH-105 | COND-AUTH-005 | API/security | Kết quả sau thu hồi token và log kiểm toán |
+| TC-AUTH-101 | COND-AUTH-001 | API/integration | Sanitized response, session record, and run ID |
+| TC-AUTH-102 | COND-AUTH-002 | API/security | Error code, verification of no session created, and related logs |
+| TC-AUTH-103 | COND-AUTH-003 | Security/integration | Role matrix, request by A accessing B's resource, and rejection result |
+| TC-AUTH-104 | COND-AUTH-004 | API | Expiration timestamp, response, and session state |
+| TC-AUTH-105 | COND-AUTH-005 | API/security | Result after token revocation and audit log |
 
-Nếu `TC-AUTH-103` thất bại, liên kết truy vết cho biết `REQ-AUTH-002` và `RISK-AUTH-011` bị ảnh hưởng. Nhóm có thể chặn phát hành theo chính sách bảo mật, điều tra nguyên nhân, sửa lỗi và chạy lại các ca liên quan. Không chỉ cập nhật test case thành đạt sau khi sửa; cần lưu cả lần chạy thất bại và lần chạy xác nhận sau sửa.
+If `TC-AUTH-103` fails, traceability links show that `REQ-AUTH-002` and `RISK-AUTH-011` are impacted. The team can block the release per security policy, investigate the root cause, fix the defect, and re-run related cases. Do not simply update the test case to pass after fixing; retain both the failed run and the post-fix verification run.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-- **Tạo ma trận chỉ để có đủ liên kết:** liên kết hình thức không chứng minh test xác nhận đúng nội dung.
-- **Không phân biệt yêu cầu, rủi ro và điều kiện:** một yêu cầu không phải là một rủi ro, và điều kiện kiểm thử không phải lúc nào cũng là một ca kiểm thử.
-- **Chỉ truy vết một chiều:** không tìm được lý do tồn tại của test hoặc không biết yêu cầu nào chưa có bằng chứng.
-- **Ép quan hệ một-một:** bỏ sót trường hợp một yêu cầu cần nhiều điều kiện hoặc một ca hỗ trợ nhiều rủi ro.
-- **Đánh dấu bao phủ khi test chưa chạy:** thiết kế test không đồng nghĩa đã có kết quả xác nhận.
-- **Tính mọi test pass ngang nhau:** một test rủi ro thấp không bù được một điều kiện bảo mật trọng yếu thất bại.
-- **Dùng code coverage thay cho requirement coverage:** mã được thực thi không đồng nghĩa yêu cầu đã được kiểm chứng.
-- **Không lưu phiên bản và môi trường:** bằng chứng cũ có thể bị áp dụng sai cho bản dựng mới.
-- **Không giữ lịch sử kết quả:** mất thông tin về lỗi đã gặp và cơ sở quyết định phát hành.
-- **Bỏ qua bằng chứng ngoài tự động hóa:** rà soát, thử nghiệm người dùng, phân tích và diễn tập cũng có thể tạo bằng chứng phù hợp.
-- **Không cập nhật sau thay đổi:** liên kết bị lỗi thời và báo cáo bao phủ trở nên thiếu tin cậy.
-- **Thu thập quá nhiều dữ liệu nhạy cảm:** artifact kiểm thử trở thành rủi ro bảo mật và quyền riêng tư.
+- **Creating a matrix just to fill links:** nominal links do not prove tests verify the right content.
+- **Failing to distinguish requirements, risks, and conditions:** a requirement is not a risk, and a test condition is not always a test case.
+- **One-way traceability only:** unable to find why a test exists or which requirements lack evidence.
+- **Forcing one-to-one relationships:** missing cases where a requirement needs multiple conditions or a case supports multiple risks.
+- **Marking coverage when tests have not run:** test design is not synonymous with verified results.
+- **Treating all passing tests equally:** a low-risk passing test does not offset a failing critical security condition.
+- **Using code coverage instead of requirement coverage:** executed code does not mean requirements have been verified.
+- **Omitting version and environment:** old evidence may be wrongly applied to a new build.
+- **Not retaining result history:** losing information about encountered failures and the basis for release decisions.
+- **Ignoring non-automated evidence:** reviews, user testing, analysis, and drills can also provide appropriate evidence.
+- **Failing to update after changes:** links become outdated and coverage reports become unreliable.
+- **Collecting excessive sensitive data:** test artifacts become a security and privacy risk.
 
-## 13. Checklist thiết kế và rà soát bao phủ
+## 13. Coverage Design and Review Checklist
 
-### Khi thiết kế
+### During Design
 
-- [ ] Cơ sở kiểm thử có nguồn chính thức, ID và phiên bản.
-- [ ] Yêu cầu chức năng và phi chức năng được phân rã đủ rõ.
-- [ ] Rủi ro liên quan được mô tả và ưu tiên theo tác động.
-- [ ] Điều kiện kiểm thử bao phủ đường chính, biên và tình huống lỗi quan trọng.
-- [ ] Mỗi điều kiện có ca kiểm thử hoặc phương pháp xác nhận phù hợp.
-- [ ] Quan hệ nhiều-nhiều giữa yêu cầu, rủi ro, điều kiện và ca được thể hiện rõ.
-- [ ] Expected result, dữ liệu, môi trường và tiêu chí đạt được xác định.
-- [ ] Bằng chứng cần thu thập và nơi lưu đã được thống nhất.
+- [ ] Test basis has authoritative sources, IDs, and versions.
+- [ ] Functional and non-functional requirements are decomposed clearly enough.
+- [ ] Related risks are described and prioritized by impact.
+- [ ] Test conditions cover main paths, boundaries, and critical error scenarios.
+- [ ] Each condition has an appropriate test case or verification method.
+- [ ] Many-to-many relationships among requirements, risks, conditions, and cases are clearly represented.
+- [ ] Expected results, data, environment, and pass criteria are defined.
+- [ ] Evidence to collect and storage locations are agreed upon.
 
-### Khi thực hiện
+### During Execution
 
-- [ ] Lần chạy gắn với đúng phiên bản, build, môi trường và cấu hình.
-- [ ] Trạng thái đạt, không đạt, bị chặn, chưa chạy và không áp dụng được phân biệt.
-- [ ] Artifact có nguồn gốc, định danh và khả năng truy xuất.
-- [ ] Dữ liệu nhạy cảm và secret được bảo vệ.
-- [ ] Lỗi và ngoại lệ được liên kết với yêu cầu/rủi ro bị ảnh hưởng.
+- [ ] Runs are tied to the exact version, build, environment, and configuration.
+- [ ] Pass, fail, blocked, not run, and not applicable statuses are distinguished.
+- [ ] Artifacts have provenance, identifiers, and retrievability.
+- [ ] Sensitive data and secrets are protected.
+- [ ] Defects and exceptions are linked to affected requirements/risks.
 
-### Trước quyết định phát hành
+### Before Release Decisions
 
-- [ ] Yêu cầu quan trọng có hoạt động xác nhận và bằng chứng còn hiệu lực.
-- [ ] Rủi ro cao có kiểm soát và kết quả kiểm chứng phù hợp.
-- [ ] Điều kiện chưa bao phủ hoặc chưa đạt được nêu rõ.
-- [ ] Bằng chứng có đủ bối cảnh để người khác đánh giá lại.
-- [ ] Ngoại lệ có lý do, tác động, người chấp thuận và thời hạn.
-- [ ] Các thay đổi gần nhất đã được phân tích ảnh hưởng đến liên kết và test.
-- [ ] Báo cáo bao phủ nêu rõ cách tính, phạm vi và giới hạn.
+- [ ] Critical requirements have verification activities and valid evidence.
+- [ ] High risks have controls and appropriate verification results.
+- [ ] Uncovered or failing conditions are clearly stated.
+- [ ] Evidence has sufficient context for others to re-evaluate.
+- [ ] Exceptions have rationale, impact, approver, and expiration.
+- [ ] Recent changes have been analyzed for impact on links and tests.
+- [ ] Coverage report clearly states calculation method, scope, and limitations.
 
-## Kết luận
+## Conclusion
 
-Liên kết yêu cầu, rủi ro, điều kiện kiểm thử và bằng chứng giúp thiết kế bao phủ trở thành một hệ thống truy vết có thể giải thích. Nhóm cần xác định nguồn và phiên bản yêu cầu, phân rã thành điều kiện, liên kết rủi ro, thiết kế ca phù hợp và lưu bằng chứng gắn với lần chạy cụ thể. Truy vết hai chiều cùng cách đánh giá bao phủ theo rủi ro giúp phát hiện khoảng trống, phân tích ảnh hưởng khi có thay đổi và đưa ra quyết định phát hành dựa trên bằng chứng thực tế.
+Linking requirements, risks, test conditions, and evidence turns coverage design into an explainable traceability system. Teams need to identify requirement sources and versions, decompose them into conditions, link risks, design suitable cases, and store evidence tied to specific runs. Bidirectional traceability combined with risk-based coverage assessment helps uncover gaps, analyze change impacts, and make release decisions grounded in actual evidence.

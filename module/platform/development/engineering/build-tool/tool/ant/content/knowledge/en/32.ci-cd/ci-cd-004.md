@@ -1,38 +1,38 @@
-# Tích hợp lệnh Ant trong Jenkins hoặc GitHub Actions
+# Integrating Ant Commands in Jenkins or GitHub Actions
 
-## 1. Mục tiêu của việc đưa Ant vào CI/CD
+## 1. The Goal of Bringing Ant into CI/CD
 
-Apache Ant là công cụ tự động hóa build dựa trên các **target** trong file `build.xml`. Khi lập trình viên chạy `ant test` hoặc `ant dist` ở máy cá nhân, kết quả phụ thuộc vào những bước họ đã thực hiện trước đó: chọn đúng JDK, cài Ant, lấy mã nguồn mới nhất, chuẩn bị dependency, chạy test và lưu lại artifact. Jenkins hoặc GitHub Actions có thể thực hiện những bước này tự động sau mỗi lần push hoặc tạo pull request.
+Apache Ant is a build automation tool centered around **targets** in `build.xml`. When a developer runs `ant test` or `ant dist` locally, the outcome depends on earlier steps they took: picking the right JDK, installing Ant, pulling the latest source, preparing dependencies, running tests, and saving artifacts. Jenkins or GitHub Actions can automate all of these steps on every push or pull request.
 
-Trong một pipeline CI, Ant thường đảm nhiệm **logic build của dự án**, còn nền tảng CI đảm nhiệm **lịch chạy, chọn runner/agent, checkout mã nguồn, cấp công cụ, quản lý quyền truy cập, thu thập báo cáo và lưu artifact**.
+In a CI pipeline, Ant typically owns **the project's build logic**, while the CI platform owns **scheduling, selecting runners/agents, checking out source, provisioning tools, managing access permissions, collecting reports, and storing artifacts**.
 
-Quy trình cơ bản:
+Basic workflow:
 
 ```mermaid
 flowchart TD
-    A["Push / Pull request"] --> B["Jenkins agent hoặc GitHub Actions runner"]
+    A["Push / Pull request"] --> B["Jenkins agent or GitHub Actions runner"]
     B --> C["Checkout repository"]
-    C --> D["Thiết lập JDK và Ant"]
+    C --> D["Set up JDK and Ant"]
     D --> E["ant -noinput -f build.xml ci"]
-    E --> F{"Ant thành công?"}
-    F -->|Có| G["Lưu JAR / báo cáo / artifact"]
-    F -->|Không| H["Đánh dấu pipeline thất bại"]
-    G --> I["Có thể dùng artifact cho bước phát hành riêng"]
+    E --> F{"Ant succeeded?"}
+    F -->|Yes| G["Save JAR / reports / artifacts"]
+    F -->|No| H["Mark pipeline failed"]
+    G --> I["Artifact can enter a separate release step"]
 ```
 
-Điểm cốt lõi là **CI chạy cùng các target Ant mà lập trình viên có thể chạy ở máy cá nhân**. Nền tảng CI không nên phải biết từng lệnh `javac`, `jar` hay `copy` bên trong `build.xml`; các thao tác này được đóng gói trong target Ant. Khi cần sửa quy trình biên dịch, chỉ cần điều chỉnh build script của dự án.
+The core idea is that **CI runs the same Ant targets that developers can run on their own machines**. The CI platform should not have to know individual `javac`, `jar`, or `copy` invocations inside `build.xml`; those operations are encapsulated in Ant targets. When the compilation process needs to change, only the project's build script needs updating.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Tạo một target Ant phù hợp với CI, thất bại bằng mã thoát khác 0 khi kiểm tra không đạt.
-- Gọi target đó từ `Jenkinsfile` hoặc workflow GitHub Actions.
-- Cung cấp JDK, Ant, đường dẫn working directory và property đầu vào một cách rõ ràng.
-- Thu thập artifact, thêm báo cáo test và tìm nguyên nhân khi pipeline không chạy giống máy cá nhân.
-- Phân biệt **build/test**, **lưu artifact** và **triển khai (deploy)** trong một quy trình CI/CD.
+- Create an Ant target suited for CI that exits non-zero when checks fail.
+- Invoke that target from a `Jenkinsfile` or a GitHub Actions workflow.
+- Supply the JDK, Ant, working directory paths, and input properties explicitly.
+- Collect artifacts, add test reports, and diagnose why a pipeline behaves differently from a local machine.
+- Distinguish **build/test**, **artifact storage**, and **deployment (deploy)** in a CI/CD pipeline.
 
-## 2. Chuẩn bị dự án Ant để CI có thể gọi trực tiếp
+## 2. Preparing an Ant Project for Direct CI Invocation
 
-Trước khi viết cấu hình Jenkins hoặc GitHub Actions, hãy có một lệnh build chạy được tại thư mục gốc repository. Một cách tổ chức đơn giản:
+Before writing Jenkins or GitHub Actions configuration, establish a working build command at the repository root. A simple layout:
 
 ```text
 ant-ci-demo/
@@ -52,17 +52,17 @@ ant-ci-demo/
                 └── AppSmokeTest.java
 ```
 
-Các file `Jenkinsfile` và `.github/workflows/ant-ci.yml` có thể cùng nằm trong repository để học cách tích hợp hai nền tảng; dự án thực tế chỉ cần bật những pipeline mình muốn sử dụng.
+Both `Jenkinsfile` and `.github/workflows/ant-ci.yml` can coexist in the repository for learning both platforms; real projects only enable the pipelines they intend to use.
 
-### 2.1. Một `build.xml` tối thiểu dùng được cho cả hai nền tảng
+### 2.1. A Minimal `build.xml` Reusable on Both Platforms
 
-Ví dụ này sử dụng JDK 17 trở lên và Ant hỗ trợ thuộc tính `release` của `<javac>`. Nó biên dịch mã nguồn, chạy một phép kiểm tra đơn giản rồi đóng gói JAR.
+This example requires JDK 17 or newer and an Ant version supporting the `release` attribute on `<javac>`. It compiles source code, runs a simple check, and packages a JAR.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="ant-ci-demo" default="ci" basedir=".">
 
-    <!-- Đường dẫn có một nơi khai báo chung -->
+    <!-- Centralize path declarations in one place -->
     <property name="main.src" location="src/main/java"/>
     <property name="test.src" location="src/test/java"/>
     <property name="build.dir" location="build"/>
@@ -118,24 +118,24 @@ Ví dụ này sử dụng JDK 17 trở lên và Ant hỗ trợ thuộc tính `re
         </jar>
     </target>
 
-    <!-- Clean xong mới build, test và đóng gói -->
+    <!-- Clean first, then build, test, and package -->
     <target name="ci" depends="clean,dist"/>
 
 </project>
 ```
 
-Ở đây, `ci` là **điểm vào thống nhất** của pipeline. Khi chạy `ant ci`, Ant thực hiện `clean`, rồi các dependency của `dist` theo thứ tự cần thiết: `compile`, `compile-test`, `test`, `dist`. Một target chỉ được thực hiện một lần trong cùng một lượt build ngay cả khi nhiều target phụ thuộc vào nó.
+Here, `ci` is the pipeline's **unified entry point**. Running `ant ci` causes Ant to execute `clean`, followed by the dependencies of `dist` in the required order: `compile`, `compile-test`, `test`, `dist`. A target executes only once within a single build run even if multiple targets depend on it.
 
-Hai quyết định đáng chú ý:
+Two noteworthy choices:
 
-- `encoding="UTF-8"` và `release="17"` giúp compiler không đoán tùy ý charset hoặc mức Java mục tiêu.
-- `failonerror="true"` trong `<java>` khiến một chương trình test kết thúc bằng mã lỗi khác 0 làm target Ant thất bại. Đây là điều CI cần để biết build **không đạt**.
+- `encoding="UTF-8"` and `release="17"` prevent the compiler from guessing charset or target Java version.
+- `failonerror="true"` on `<java>` makes a test program exiting non-zero fail the Ant target. This is how CI knows the build **did not pass**.
 
-Bài demo không dùng thư viện test ngoài, do đó chạy được mà không cần Maven, Ivy hay JUnit. Khi dự án dùng JUnit/TestNG, vẫn giữ cấu trúc pipeline tương tự nhưng thay target `test` bằng task test tương ứng và cấu hình xuất báo cáo XML.
+The demo uses no external test libraries, so it runs without Maven, Ivy, or JUnit. When a project uses JUnit/TestNG, keep the same pipeline structure while swapping the `test` target for the appropriate test task and XML report configuration.
 
-### 2.2. Mã nguồn và kiểm tra smoke test
+### 2.2. Source Code and Smoke Test
 
-Nội dung `src/main/java/example/App.java`:
+Contents of `src/main/java/example/App.java`:
 
 ```java
 package example;
@@ -154,7 +154,7 @@ public final class App {
 }
 ```
 
-Nội dung `src/test/java/example/AppSmokeTest.java`:
+Contents of `src/test/java/example/AppSmokeTest.java`:
 
 ```java
 package example;
@@ -172,11 +172,11 @@ public final class AppSmokeTest {
 }
 ```
 
-Một `AssertionError` chưa được bắt khiến Java process kết thúc không thành công; do `failonerror="true"`, Ant thất bại và Jenkins/GitHub Actions nhận trạng thái lỗi. Ví dụ này minh họa **cơ chế trả lỗi**, không thay thế một bộ unit test chính thức.
+An uncaught `AssertionError` terminates the Java process unsuccessfully; because `failonerror="true"`, Ant fails and Jenkins/GitHub Actions receive the failure status. This example demonstrates **the error-reporting mechanism**, not a replacement for a formal unit test suite.
 
-### 2.3. Xác định lệnh chạy chung cho máy cá nhân và CI
+### 2.3. Defining a Shared Command for Local Machines and CI
 
-Tại thư mục chứa `build.xml`:
+From the directory containing `build.xml`:
 
 ```bash
 java -version
@@ -185,43 +185,43 @@ ant -noinput -f build.xml ci
 java -jar dist/ant-ci-demo.jar
 ```
 
-Ý nghĩa các tùy chọn:
+Meaning of the options:
 
-| Cú pháp | Tác dụng |
+| Syntax | Effect |
 |---|---|
-| `ant ci` | Chạy target `ci` của file `build.xml` mặc định ở thư mục hiện tại |
-| `-f build.xml` | Chọn chính xác build file; cũng có thể dùng `-buildfile` |
-| `-noinput` | Không yêu cầu nhập tương tác; phù hợp với môi trường CI tự động |
-| `-Dname=value` | Truyền Ant property để điều chỉnh build theo cấu hình được phép |
-| `-q` / `-verbose` | Điều chỉnh mức độ chi tiết của log khi cần kiểm tra |
-| `-version` | In phiên bản Ant đang chạy |
+| `ant ci` | Runs target `ci` of the default `build.xml` in the current directory |
+| `-f build.xml` | Selects the exact build file; `-buildfile` can also be used |
+| `-noinput` | Disallows interactive prompts; suited for automated CI environments |
+| `-Dname=value` | Passes an Ant property to adjust allowed build settings |
+| `-q` / `-verbose` | Adjusts log verbosity when troubleshooting |
+| `-version` | Prints the running Ant version |
 
-Nếu build file nằm ở thư mục con như `backend/build.xml`, pipeline cần gọi đúng đường dẫn hoặc đổi working directory:
+If the build file lives in a subdirectory such as `backend/build.xml`, the pipeline must pass the right path or change the working directory:
 
 ```bash
 ant -noinput -f backend/build.xml ci
 ```
 
-Với `-f`, Ant xác định thư mục gốc tương ứng với build file theo cấu hình project; với những đường dẫn tương đối do script shell hoặc chương trình ngoài sử dụng, vẫn cần xét **working directory** thực tế. Vì thế hãy ghi rõ giả định về vị trí chạy các lệnh trong pipeline.
+With `-f`, Ant resolves the project base directory relative to the build file according to project configuration; for relative paths used by shell scripts or external programs, actual **working directory** still matters. Therefore, document working-directory assumptions clearly in the pipeline.
 
-## 3. Tích hợp Ant trong Jenkins
+## 3. Integrating Ant in Jenkins
 
-Jenkins thường dùng **Pipeline as Code**: file `Jenkinsfile` đặt cùng mã nguồn chứa mô tả các stage cần chạy. Jenkins controller điều phối công việc, còn **agent** là nơi thực sự checkout, chạy Ant và tạo artifact.
+Jenkins typically uses **Pipeline as Code**: a `Jenkinsfile` stored alongside source code describing the stages to run. The Jenkins controller orchestrates work, while the **agent** actually checks out code, runs Ant, and produces artifacts.
 
-### 3.1. Chuẩn bị Jenkins agent và công cụ
+### 3.1. Preparing the Jenkins Agent and Tools
 
-Trước khi chạy ví dụ:
+Before running the example:
 
-1. Tạo Pipeline hoặc Multibranch Pipeline có quyền đọc repository và nhận biết `Jenkinsfile`.
-2. Bảo đảm agent Linux có nhãn `linux`, truy cập được mã nguồn và có quyền ghi trong workspace. Nếu nhãn khác, sửa phần `agent` theo môi trường thực tế.
-3. Trong cấu hình công cụ của Jenkins (**Manage Jenkins → Tools**; tên mục có thể thay đổi theo phiên bản/giao diện), chuẩn bị một JDK mang tên `JDK_17` và Ant mang tên `ANT_1_10`. Tên trong `Jenkinsfile` phải khớp **chính xác** tên được khai báo.
-4. Cài hoặc bật các thành phần hỗ trợ Pipeline và Ant tool installation theo cấu hình Jenkins của tổ chức. Nếu agent đã cài JDK/Ant theo image cố định, có thể dùng trực tiếp PATH thay cho cơ chế `tools`, nhưng nên chọn một cách thống nhất.
+1. Create a Pipeline or Multibranch Pipeline with repository read access that recognizes `Jenkinsfile`.
+2. Ensure a Linux agent labeled `linux` exists, can access source code, and has write permission in its workspace. If the label differs, adjust `agent` to match your environment.
+3. In Jenkins tool configuration (**Manage Jenkins → Tools**; exact menu names vary by version/UI), configure a JDK named `JDK_17` and an Ant installation named `ANT_1_10`. Names in `Jenkinsfile` must **exactly** match the configured names.
+4. Install or enable Pipeline and Ant tool installation plugins per your organization's Jenkins setup. If the agent already has JDK/Ant installed on a fixed image, you can use `PATH` directly instead of `tools`, though stick to one consistent approach.
 
-Việc có JDK trên máy chạy Jenkins controller **không bảo đảm** agent chạy job cũng có đúng JDK. Log `java -version` và `ant -version` ở agent mới là thông tin có ý nghĩa đối với build.
+Having a JDK on the Jenkins controller machine **does not guarantee** the job-executing agent has that JDK. Logging `java -version` and `ant -version` on the agent is what matters for the build.
 
-### 3.2. Ví dụ Declarative Pipeline đầy đủ
+### 3.2. Complete Declarative Pipeline Example
 
-Nội dung `Jenkinsfile` ở thư mục gốc:
+Contents of `Jenkinsfile` at the root directory:
 
 ```groovy
 pipeline {
@@ -267,22 +267,22 @@ pipeline {
 }
 ```
 
-Các thành phần chính:
+Key components:
 
-- `agent { label 'linux' }` chọn agent có nhãn phù hợp. `sh` cần môi trường shell tương thích; không dùng `sh` cho agent chỉ có Windows.
-- `skipDefaultCheckout(true)` tắt lần checkout tự động để stage `Checkout` tự chịu trách nhiệm gọi `checkout scm`. Cách này giúp luồng dễ quan sát và tránh checkout hai lần.
-- `tools` đưa JDK và Ant đã đăng ký trong Jenkins vào môi trường thực thi của pipeline.
-- `timeout` bảo vệ job khỏi một lần build chạy treo quá lâu.
-- `sh 'ant -noinput -f build.xml ci'` chạy chính target Ant vừa chuẩn bị. Nếu Ant trả exit code khác 0, step `sh` thường thất bại và stage/job được đánh dấu lỗi.
-- `post { success { archiveArtifacts ... } }` lưu JAR trên Jenkins sau khi build thành công. `fingerprint: true` hỗ trợ Jenkins ghi nhận dấu vết artifact theo cơ chế fingerprint của Jenkins.
+- `agent { label 'linux' }` picks an agent with the matching label. `sh` requires a compatible shell environment; do not use `sh` on Windows-only agents.
+- `skipDefaultCheckout(true)` disables the automatic checkout so the `Checkout` stage explicitly calls `checkout scm`. This makes the flow transparent and avoids checking out twice.
+- `tools` injects the JDK and Ant registered in Jenkins into the pipeline's execution environment.
+- `timeout` protects the job against hanging indefinitely.
+- `sh 'ant -noinput -f build.xml ci'` runs the prepared Ant target. If Ant exits non-zero, the `sh` step normally fails and marks the stage/job as failed.
+- `post { success { archiveArtifacts ... } }` archives the JAR in Jenkins after a successful build. `fingerprint: true` enables Jenkins to record artifact fingerprints via Jenkins's fingerprinting mechanism.
 
-Lệnh `checkout scm` dùng tốt trong Jenkins Pipeline đã gắn với SCM. Nếu tạo Pipeline không gắn repository theo cơ chế đó, phải cấu hình checkout tường minh theo loại nguồn tương ứng.
+`checkout scm` works smoothly in SCM-bound Jenkins Pipelines. If creating a standalone Pipeline not bound to an SCM repository, configure checkout explicitly for the source type.
 
-Không nhất thiết phải đưa `ant` vào target Ant: Jenkins gọi Ant bằng lệnh shell, còn `build.xml` chỉ mô tả logic build.
+There is no need to call Jenkins from Ant: Jenkins invokes Ant via a shell command, while `build.xml` only describes build logic.
 
-### 3.3. Agent Windows và thư mục con
+### 3.3. Windows Agents and Subdirectories
 
-Nếu dùng agent Windows, thay step shell bằng lệnh batch:
+On a Windows agent, replace the shell step with a batch command:
 
 ```groovy
 stage('Build and test') {
@@ -292,7 +292,7 @@ stage('Build and test') {
 }
 ```
 
-Nếu repository chứa nhiều dự án và Ant project nằm trong `legacy-app/`, có thể dùng step `dir`:
+If the repository holds multiple projects and the Ant project resides in `legacy-app/`, use the `dir` step:
 
 ```groovy
 stage('Build and test') {
@@ -304,11 +304,11 @@ stage('Build and test') {
 }
 ```
 
-Khi đó cần điều chỉnh đường dẫn `archiveArtifacts` theo vị trí artifact **tính từ workspace gốc** (ví dụ `legacy-app/dist/*.jar`). Đường dẫn trong `archiveArtifacts` không tự động đổi chỉ vì một step trước đó chạy trong `dir(...)`.
+Then adjust the `archiveArtifacts` path to locate the artifact **relative to the workspace root** (for instance, `legacy-app/dist/*.jar`). Paths in `archiveArtifacts` do not automatically change just because an earlier step ran inside `dir(...)`.
 
-### 3.4. Đưa báo cáo unit test vào Jenkins
+### 3.4. Bringing Unit Test Reports into Jenkins
 
-Bản demo dùng smoke test Java thuần, chưa sinh XML. Với dự án có JUnit, hãy cấu hình target test của Ant để xuất report theo dạng JUnit XML, ví dụ vào `build/test-reports/TEST-*.xml`. Jenkins có thể đọc report bằng step:
+The demo uses a plain Java smoke test and produces no XML. For JUnit projects, configure the Ant test target to emit JUnit XML reports, e.g., to `build/test-reports/TEST-*.xml`. Jenkins can read the reports with:
 
 ```groovy
 post {
@@ -323,15 +323,15 @@ post {
 }
 ```
 
-Đây là **ví dụ thay thế/điều chỉnh khối `post`** của pipeline trước đó, áp dụng **chỉ khi target Ant thực sự sinh ra file XML**. Step `junit` không tự chạy test; nó chỉ đọc kết quả do runner đã tạo. `allowEmptyResults: false` giúp phát hiện sai đường dẫn hoặc trường hợp test đáng lẽ chạy nhưng không tạo báo cáo. Nếu có nhiệm vụ chạy test không sinh XML, dùng log và exit code để xác định thành công/thất bại.
+This is a **replacement/adjustment example for the `post` block** in the earlier pipeline, applicable **only when the Ant target actually writes XML files**. The `junit` step does not run tests itself; it only reads results produced by the test runner. `allowEmptyResults: false` catches wrong paths or cases where tests should have run yet produced no reports. When running tests that do not emit XML, rely on logs and exit codes to determine pass/fail.
 
-## 4. Tích hợp Ant trong GitHub Actions
+## 4. Integrating Ant in GitHub Actions
 
-GitHub Actions khai báo workflow trong thư mục `.github/workflows/`. Một workflow có thể được kích hoạt bởi sự kiện repository, gồm nhiều **job** và mỗi job có các **step**. Job chạy trên runner; mỗi lệnh `run` được thực thi trong môi trường runner đó.
+GitHub Actions declares workflows under `.github/workflows/`. A workflow is triggered by repository events, contains one or more **jobs**, and each job runs **steps** on a runner; every `run` command executes inside that runner environment.
 
-### 4.1. Workflow cho push, pull request và chạy thủ công
+### 4.1. Workflow for Push, Pull Request, and Manual Triggers
 
-Nội dung file `.github/workflows/ant-ci.yml`:
+Contents of `.github/workflows/ant-ci.yml`:
 
 ```yaml
 name: Ant CI
@@ -381,33 +381,33 @@ jobs:
           if-no-files-found: error
 ```
 
-Trong workflow này:
+In this workflow:
 
-- `on` mô tả **lúc nào** CI chạy. `push` và `pull_request` phù hợp để kiểm tra thay đổi, còn `workflow_dispatch` cho phép chạy thủ công.
-- `permissions: contents: read` giới hạn quyền token mặc định cho trường hợp chỉ cần checkout mã nguồn.
-- `runs-on: ubuntu-24.04` chọn một nhãn runner Linux cụ thể. Nhãn này giúp ổn định lựa chọn OS, nhưng image và các gói trong image vẫn được cập nhật theo thời gian.
-- `actions/checkout` lấy mã nguồn; `actions/setup-java` thiết lập JDK cần dùng.
-- Bước cài Ant dùng gói từ hệ điều hành runner. Đây là **cách khởi đầu đơn giản**, chưa phải cách ghim chính xác phiên bản Ant cho reproducible build.
-- `run: ant -noinput -f build.xml ci` trả trạng thái từ Ant cho step. Khi bước này thất bại, các step bình thường phía sau sẽ không chạy.
-- `actions/upload-artifact` lưu file JAR để tải lại từ trang run của workflow. `if-no-files-found: error` giúp phát hiện trường hợp target build thành công nhưng không tạo file theo đường dẫn mong đợi.
+- `on` defines **when** CI runs. `push` and `pull_request` validate changes, while `workflow_dispatch` enables manual runs.
+- `permissions: contents: read` restricts the default token to read-only source checkout.
+- `runs-on: ubuntu-24.04` selects a specific Linux runner label. This stabilizes OS choice, though images and installed packages still update over time.
+- `actions/checkout` retrieves source code; `actions/setup-java` installs the target JDK.
+- Installing Ant via the runner's OS package is a **simple starting point**, not a way to pin an exact Ant version for reproducible builds.
+- `run: ant -noinput -f build.xml ci` propagates Ant's exit status to the step. When it fails, normal subsequent steps do not run.
+- `actions/upload-artifact` stores the JAR for download from the workflow run page. `if-no-files-found: error` catches cases where the build target succeeds yet writes no file at the expected path.
 
-Ví dụ dùng các major version của GitHub Actions được thể hiện trong YAML; khi triển khai thực tế, hãy chọn phiên bản action được hỗ trợ trong tổ chức và cân nhắc ghim bằng commit SHA để kiểm soát supply chain.
+The YAML uses major versions of GitHub Actions; in real deployments, choose organization-approved action versions and consider pinning by commit SHA for supply-chain control.
 
-### 4.2. Runner, PATH và cách cài Ant
+### 4.2. Runners, `PATH`, and Installing Ant
 
-GitHub-hosted runner có một số công cụ được cài sẵn, nhưng **không nên coi danh sách hoặc phiên bản của các công cụ đó là hợp đồng bất biến**. Workflow trên chủ động cài gói `ant`, đồng thời in `java -version` và `ant -version` để kết quả dễ truy vết.
+GitHub-hosted runners come with some pre-installed tools, yet **their list or versions should not be treated as an immutable contract**. The workflow above explicitly installs `ant` and prints `java -version` and `ant -version` for traceability.
 
-Nếu dự án cần chính xác một bản Ant, ví dụ để bảo đảm behavior của task hoặc plugin, có thể chọn một trong các cách:
+If a project needs an exact Ant release—for example, to guarantee task or plugin behavior—choose one of these options:
 
-1. Dùng container image chứa đúng JDK, Ant và các công cụ hệ thống đã được kiểm soát; nếu cần mức bất biến cao, ghim image bằng digest.
-2. Tải bản phát hành Ant được chỉ định, xác minh checksum/chữ ký và khai báo `ANT_HOME`/`PATH` trong step.
-3. Dùng self-hosted runner đã quản lý chặt phiên bản phần mềm.
+1. Use a container image containing the exact controlled JDK, Ant, and system tools; for high immutability, pin the image by digest.
+2. Download the specified Ant release archive, verify its checksum/signature, and set `ANT_HOME`/`PATH` in the step.
+3. Use a self-hosted runner with strictly managed software versions.
 
-Cần ghim cả **JDK** và dependency, không chỉ Ant. Một lệnh `ant -version` giống nhau không bảo đảm JDK và thư viện liên quan giống nhau.
+Pin both the **JDK** and dependencies, not Ant alone. Identical `ant -version` output does not guarantee identical JDKs or libraries.
 
-### 4.3. Ghi lại báo cáo test dù build thất bại
+### 4.3. Preserving Test Reports Even When the Build Fails
 
-Nếu target Ant đã tạo báo cáo JUnit XML, có thể bổ sung step upload report:
+If the Ant target produces JUnit XML reports, add a report upload step:
 
 ```yaml
       - name: Upload test reports
@@ -419,13 +419,13 @@ Nếu target Ant đã tạo báo cáo JUnit XML, có thể bổ sung step upload
           if-no-files-found: warn
 ```
 
-`always()` khiến step này được xem xét chạy kể cả khi bước build/test trước đó lỗi. Với các workflow phức tạp, có thể bổ sung điều kiện để tránh upload khi job đã bị hủy nếu đó là yêu cầu vận hành. `if-no-files-found: warn` phù hợp khi báo cáo có thể không xuất hiện do build thất bại rất sớm; nếu một report luôn bắt buộc, có thể dùng `error` để bắt lỗi cấu hình.
+`always()` ensures this step is evaluated even if the preceding build/test step failed. For more complex workflows, add conditions to avoid uploading when a job is cancelled if operations require it. `if-no-files-found: warn` fits when reports might be absent due to an early build failure; if a report is always mandatory, use `error` to catch configuration mistakes.
 
-Điểm quan trọng là **upload XML không tự chuyển file XML thành giao diện chi tiết về test**. Jenkins có step `junit` xử lý hiển thị test report; GitHub Actions chỉ lưu artifact ở ví dụ này. Muốn có chú thích hoặc bảng kết quả test ngay trong GitHub, cần thêm một action hoặc công cụ đọc JUnit XML phù hợp.
+Importantly, **uploading XML does not automatically render test result UI**. Jenkins has the `junit` step to display test reports; GitHub Actions only stores artifacts in this example. To get annotations or test summary tables directly in GitHub, add an action or tool that parses JUnit XML.
 
-### 4.4. Dự án Ant nằm trong thư mục con
+### 4.4. Ant Projects in Subdirectories
 
-GitHub Actions hỗ trợ `working-directory` ở mức step hoặc default. Ví dụ:
+GitHub Actions supports `working-directory` per step or as a job default. Example:
 
 ```yaml
       - name: Build backend
@@ -440,35 +440,35 @@ GitHub Actions hỗ trợ `working-directory` ở mức step hoặc default. Ví
           if-no-files-found: error
 ```
 
-Đường dẫn artifact trong `upload-artifact` được tính từ workspace sau checkout khi không có cấu hình đường dẫn đặc biệt khác. Vì vậy phải chỉ đến `legacy-app/dist/*.jar` thay vì `dist/*.jar`.
+Artifact paths in `upload-artifact` resolve relative to the checked-out workspace unless otherwise configured. Thus, specify `legacy-app/dist/*.jar` rather than `dist/*.jar`.
 
-## 5. Jenkins và GitHub Actions giống và khác nhau ở đâu?
+## 5. How Jenkins and GitHub Actions Compare
 
-Cả hai đều chỉ cần một lệnh Ant tương tự:
+Both need the exact same Ant command:
 
 ```bash
 ant -noinput -f build.xml ci
 ```
 
-Điểm khác chủ yếu thuộc về cách nền tảng CI quản lý môi trường và dữ liệu:
+Differences lie mainly in how each CI platform manages environments and data:
 
-| Nhu cầu | Jenkins | GitHub Actions |
+| Requirement | Jenkins | GitHub Actions |
 |---|---|---|
-| Nơi lưu cấu hình | `Jenkinsfile` tại repository (thường dùng) | `.github/workflows/*.yml` |
-| Máy thực thi | Jenkins agent/agent label | GitHub-hosted hoặc self-hosted runner |
-| Kích hoạt | Webhook SCM, multibranch, lịch hoặc cấu hình job | `on: push`, `pull_request`, `workflow_dispatch`, lịch... |
-| Cấp JDK và Ant | Jenkins Tools, PATH, container hoặc agent image | `setup-java`, package, container hoặc runner image |
-| Chạy Ant | `sh 'ant ...'` hoặc `bat 'ant ...'` | `run: ant ...` |
-| Thu thập JAR | `archiveArtifacts` | `actions/upload-artifact` |
-| Hiển thị JUnit XML | Step `junit` khi có plugin tương ứng | Upload artifact hoặc dùng công cụ/action đọc report |
-| Secret | Jenkins Credentials và scope pipeline | GitHub Actions secrets/variables và permissions |
-| Điều kiện thành công | Exit status của step và trạng thái stage | Exit status của step và trạng thái job |
+| Config location | `Jenkinsfile` in the repository (common) | `.github/workflows/*.yml` |
+| Execution machine | Jenkins agent / agent label | GitHub-hosted or self-hosted runner |
+| Triggers | SCM webhooks, multibranch, schedules, or job config | `on: push`, `pull_request`, `workflow_dispatch`, schedules... |
+| JDK & Ant setup | Jenkins Tools, `PATH`, container, or agent image | `setup-java`, packages, containers, or runner image |
+| Running Ant | `sh 'ant ...'` or `bat 'ant ...'` | `run: ant ...` |
+| Collecting JARs | `archiveArtifacts` | `actions/upload-artifact` |
+| Rendering JUnit XML | `junit` step (with plugin) | Upload artifact or use a report-parsing tool/action |
+| Secrets | Jenkins Credentials and pipeline scoping | GitHub Actions secrets/variables and permissions |
+| Success condition | Step exit status and stage status | Step exit status and job status |
 
-Không nền tảng nào tự hiểu ý nghĩa của target `dist` hay `ci`: chúng chỉ thực thi lệnh. Ant phải mô tả chính xác target, dependency và cách báo thất bại.
+Neither platform inherently understands what `dist` or `ci` means: they only execute commands. Ant must accurately define targets, dependencies, and failure reporting.
 
-## 6. Truyền tham số từ pipeline vào Ant
+## 6. Passing Parameters from the Pipeline to Ant
 
-Một script Ant được tái sử dụng tốt thường có vài property dùng cấu hình theo môi trường, nhưng không thay đổi cơ chế build cốt lõi. Ví dụ:
+A reusable Ant script often exposes a few properties for environment configuration without altering core build behavior. Example:
 
 ```xml
 <project name="ant-ci-demo" default="ci">
@@ -482,35 +482,35 @@ Một script Ant được tái sử dụng tốt thường có vài property dù
 </project>
 ```
 
-Đây là **mẫu độc lập minh họa Ant property**, không dùng để thay toàn bộ `build.xml` đầy đủ ở phần 2. Lệnh chạy:
+This is a **standalone snippet illustrating Ant properties**, not a replacement for the full `build.xml` in Section 2. Invocation:
 
 ```bash
 ant -noinput -Dbuild.profile=ci show-profile
 ```
 
-Ant property được thiết lập bằng `-D` trên dòng lệnh có thể ưu tiên hơn giá trị mặc định từ `<property>`. Như vậy Jenkins có thể gọi:
+An Ant property set via `-D` on the command line overrides defaults defined by `<property>`. Thus Jenkins can call:
 
 ```groovy
 sh 'ant -noinput -Dbuild.profile=ci -f build.xml ci'
 ```
 
-Còn GitHub Actions:
+And GitHub Actions:
 
 ```yaml
 - name: Build with CI profile
   run: ant -noinput -Dbuild.profile=ci -f build.xml ci
 ```
 
-Chỉ nên dùng những property có **ý nghĩa rõ ràng và giá trị được kiểm soát**, chẳng hạn tên môi trường, đường dẫn output hay chế độ bật/tắt kiểm tra được phép. Mọi trường hợp thay target test bằng target bỏ test theo property phải được cân nhắc vì có thể tạo ra pipeline xanh dù chưa kiểm tra mã nguồn.
+Use only properties with **clear semantics and controlled values**, such as environment names, output paths, or permitted check toggles. Any property that swaps test targets for no-op targets should be treated carefully, as it can produce green pipelines without testing the code.
 
-### 6.1. Không đặt thông tin bí mật trực tiếp vào `build.xml`
+### 6.1. Never Put Secrets Directly in `build.xml`
 
-Nếu build cần token để tải dependency từ kho nội bộ, sử dụng cơ chế secret của CI:
+If a build requires tokens to download dependencies from an internal repository, use the CI platform's secret mechanism:
 
-- Jenkins: lưu token trong **Credentials**, giới hạn scope và truyền cho command trong khối `withCredentials` khi cần.
-- GitHub Actions: dùng **repository/environment secrets**, cấp vào biến môi trường của step được phép sử dụng; không hardcode token trong YAML.
+- Jenkins: store tokens in **Credentials**, restrict their scope, and pass them to commands inside `withCredentials` blocks when needed.
+- GitHub Actions: use **repository/environment secrets**, injected into the environment of only the authorized step; never hardcode tokens in YAML.
 
-Ví dụ truy cập secret trong GitHub Actions bằng biến môi trường của một step:
+Example accessing a secret in GitHub Actions via a step environment variable:
 
 ```yaml
       - name: Resolve private dependencies
@@ -519,17 +519,17 @@ Ví dụ truy cập secret trong GitHub Actions bằng biến môi trường c�
         run: ant -noinput -f build.xml resolve-private
 ```
 
-Ở đây `resolve-private` chỉ là **tên target minh họa**; phải định nghĩa nó trong `build.xml` của dự án thực tế. Ant task hoặc chương trình được Ant gọi phải đọc biến môi trường đó theo cách tương thích, ví dụ thông qua `${env.REPOSITORY_TOKEN}` sau khi khai báo `<property environment="env"/>`. Tuy nhiên, secret được truyền vào property vẫn có nguy cơ bị in ra log nếu lệnh `echo` hoặc mode verbose ghi nó. Hạn chế log chứa secret và không truyền secret qua đối số dòng lệnh nếu có cách an toàn hơn.
+Here `resolve-private` is only an **illustrative target name**; define it in your actual `build.xml`. The Ant task or invoked tool must read that environment variable compatibly, e.g., via `${env.REPOSITORY_TOKEN}` after `<property environment="env"/>`. Keep in mind that secrets mapped to properties can still be printed to logs if `echo` or verbose mode exposes them. Minimize secret logging and avoid passing secrets as command-line arguments when safer alternatives exist.
 
-Workflow chạy từ pull request của fork thường không được cấp repository secrets như workflow tin cậy; quy tắc quyền cụ thể phụ thuộc sự kiện và thiết lập repository. Thiết kế CI để **kiểm tra pull request công khai không yêu cầu secret dùng để phát hành**.
+Workflows triggered by pull requests from forks usually do not receive repository secrets like trusted workflows; exact access rules depend on event types and repository settings. Design CI so **public pull request checks require no release secrets**.
 
-## 7. Cache dependency, artifact và bước triển khai là ba việc khác nhau
+## 7. Dependency Caching, Artifacts, and Deployment Are Three Separate Things
 
-### 7.1. Cache để tăng tốc những lần build tiếp theo
+### 7.1. Caching to Speed Up Subsequent Builds
 
-Nếu dự án Ant dùng Apache Ivy hoặc một cơ chế tải thư viện, việc tải dependency mỗi lần sẽ làm CI chậm. Jenkins hoặc GitHub Actions có thể cache thư mục tải xuống, ví dụ cache Ivy, với điều kiện đường dẫn và chính sách cache phù hợp.
+If an Ant project uses Apache Ivy or another library fetcher, downloading dependencies on every run slows CI down. Jenkins or GitHub Actions can cache download directories, such as Ivy's cache, given appropriate paths and cache policies.
 
-Một ví dụ **chỉ dành cho dự án thực sự dùng Ivy** trong GitHub Actions:
+An example **only for projects actually using Ivy** in GitHub Actions:
 
 ```yaml
       - name: Cache Ivy dependencies
@@ -539,19 +539,19 @@ Một ví dụ **chỉ dành cho dự án thực sự dùng Ivy** trong GitHub A
           key: ${{ runner.os }}-ivy-${{ hashFiles('ivy.xml') }}
 ```
 
-Key dựa vào hệ điều hành và hash của file mô tả dependency để giảm khả năng dùng cache không phù hợp khi dependency thay đổi. Nếu dependency được khai báo trong nhiều file, cần đưa tất cả file liên quan vào cách tạo key. Cache là cơ chế tối ưu hiệu năng; với dependency có thể biến đổi nội dung, cần kiểm soát phiên bản và tính toàn vẹn của gói thay vì tin rằng cache luôn đúng.
+The key incorporates the OS and a hash of the dependency descriptor to avoid restoring stale caches when dependencies change. If dependencies are declared across multiple files, include all relevant files in the key. Caching is a performance optimization; for mutable dependencies, verify versions and package integrity rather than trusting the cache blindly.
 
-**Không dùng cache như nguồn phát hành chính thức của JAR.** Artifact `dist/*.jar` là sản phẩm của lần build hiện tại; cache dependency chỉ hỗ trợ tạo ra nó.
+**Never use a cache as the official release source of a JAR.** The `dist/*.jar` artifact is the output of the current build; dependency caches only assist in building it.
 
-### 7.2. Artifact được lưu sau build, không tự trở thành bản phát hành
+### 7.2. Saving Artifacts After a Build Does Not Make a Release
 
-Ở Jenkins:
+In Jenkins:
 
 ```groovy
 archiveArtifacts artifacts: 'dist/*.jar', fingerprint: true
 ```
 
-Ở GitHub Actions:
+In GitHub Actions:
 
 ```yaml
 - uses: actions/upload-artifact@v4
@@ -561,94 +561,93 @@ archiveArtifacts artifacts: 'dist/*.jar', fingerprint: true
     if-no-files-found: error
 ```
 
-Hai bước trên giúp **giữ và tải lại file build của một job/run**, nhưng không mặc nhiên đưa JAR lên máy chủ production, kho artifact Maven hay GitHub Release. Khi có nhu cầu CD, nên thêm một **job/stage phát hành riêng** có điều kiện như branch/tag được duyệt, quyền ghi tối thiểu, kiểm tra artifact và cơ chế phê duyệt phù hợp.
+These steps **preserve and allow downloading a job/run's build outputs**, yet do not automatically push the JAR to production servers, Maven repositories, or GitHub Releases. When CD is needed, add a **separate release job/stage** gated by approved branches/tags, minimal write permissions, artifact verification, and proper approvals.
 
-Một pipeline CI chỉ biên dịch, kiểm tra và lưu artifact đã có giá trị ngay cả khi chưa cấu hình deploy.
+A CI pipeline that only compiles, tests, and archives artifacts already provides value even before deployment is configured.
 
-## 8. Độ ổn định và tính tái lập của pipeline Ant
+## 8. Stability and Reproducibility of Ant Pipelines
 
-Chuyển lệnh Ant sang CI giúp quá trình nhất quán hơn, nhưng để có kết quả dễ tái lập cần kiểm soát thêm đầu vào và môi trường:
+Moving Ant commands to CI improves consistency, but reproducible results require controlling additional inputs and environment settings:
 
-| Thành phần | Việc nên làm |
+| Component | Recommended Practice |
 |---|---|
-| JDK | Công bố phiên bản/nhánh JDK; nếu cần byte-identical build, ghim chính xác phiên bản JDK |
-| Ant | Dùng một phiên bản Ant đã biết; không dựa vô điều kiện vào Ant tình cờ có trên PATH |
-| Plugin và thư viện | Khóa phiên bản; hạn chế dependency kiểu mới nhất hoặc snapshot thay đổi liên tục |
-| Encoding | Chỉ định UTF-8 trong `<javac>` và các thao tác đọc/ghi text |
-| Locale, múi giờ | Chỉ định khi dữ liệu sinh ra phụ thuộc định dạng; dùng timestamp đầu vào cố định nếu cần |
-| Xuống dòng | Quy định LF/CRLF cho file nguồn và artifact text theo loại file |
-| Đường dẫn | Dùng cấu trúc workspace rõ ràng; không nhúng đường dẫn tuyệt đối trên máy cá nhân |
-| Dữ liệu build | Tránh nhúng thời gian hiện tại, tên runner, workspace ngẫu nhiên hoặc biến môi trường không kiểm soát vào artifact |
-| Archive ZIP/JAR | Nếu yêu cầu hash JAR giống nhau, kiểm soát metadata entry, thứ tự đóng gói và timestamp theo khả năng của toolchain |
-| Quyền truy cập | Token chỉ có quyền cần thiết; build pull request nên có quyền đọc và không tự phát hành |
+| JDK | State JDK version/line; if byte-identical builds are needed, pin the exact JDK release |
+| Ant | Use a known Ant version; do not blindly rely on whatever Ant happens to be on `PATH` |
+| Plugins and libraries | Pin versions; avoid floating latest or snapshots that change continually |
+| Encoding | Specify UTF-8 in `<javac>` and text I/O operations |
+| Locale, timezone | Fix when generated data depends on formatting; use fixed input timestamps if needed |
+| Line endings | Standardize LF/CRLF for sources and text artifacts by file type |
+| Paths | Use clean workspace layouts; never embed local personal absolute paths |
+| Build metadata | Avoid embedding current wall-clock time, runner names, random workspaces, or uncontrolled env vars into artifacts |
+| ZIP/JAR archives | If identical JAR hashes are required, control entry metadata, ordering, and timestamps as supported by the toolchain |
+| Access permissions | Grant tokens minimum required rights; pull request builds should be read-only and never auto-release |
 
-Ở mức CI, một cải tiến đơn giản là dùng target tổng hợp `ci` luôn có bước `clean` trước `compile`. Điều này giảm nguy cơ file từ lần build cũ che giấu lỗi. Trên runner mới, workspace thường sạch, nhưng **không nên mặc định** điều này cho Jenkins agent lâu năm hoặc self-hosted runner.
+At the CI level, a simple improvement is having the top-level `ci` target run `clean` before `compile`. This prevents stale files from previous runs from masking errors. On ephemeral runners workspaces start clean, yet **never assume** that for long-lived Jenkins agents or self-hosted runners.
 
-Một số build project lớn chạy các target song song để tăng tốc. Chỉ nên làm vậy nếu target đã phân tách file đầu ra và dependency chính xác; hai tiến trình cùng ghi `build/classes` hoặc `dist` có thể khiến kết quả khó dự đoán.
+Some large projects run targets in parallel for speed. Do this only if targets have disjoint output paths and strict dependencies; two processes writing to `build/classes` or `dist` simultaneously produce unpredictable results.
 
-## 9. Xử lý các lỗi thường gặp trong Jenkins và GitHub Actions
+## 9. Troubleshooting Common Errors in Jenkins and GitHub Actions
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `ant: command not found` | Chưa cài Ant hoặc PATH không chứa `ant` | Cấu hình Jenkins Tools, cài Ant trong workflow, kiểm tra `ant -version` |
-| `JAVA_HOME is not defined correctly` | Chọn JDK sai hoặc launcher Ant không tìm được Java | Kiểm tra `java -version`, `JAVA_HOME`, cấu hình JDK trên agent/runner |
-| `Target "ci" does not exist` | `build.xml` không có target `ci` hoặc pipeline gọi sai file | Xem target trong `build.xml` và lệnh `-f` |
-| `srcdir does not exist` | Checkout thiếu file hoặc working directory sai | Kiểm tra stage checkout và thư mục chứa `build.xml` |
-| Jenkins báo `No such DSL method 'ant'` hoặc không nhận tool | Thiếu thành phần plugin/tool type hoặc dùng DSL sai | Kiểm tra plugin và cấu hình Jenkins Tools; có thể gọi `sh 'ant ...'` nếu binary có trên PATH |
-| Jenkins `sh: not found` trên agent Windows | Dùng Unix shell step ở Windows | Dùng `bat` hoặc chọn agent Linux |
-| Ant chạy test lỗi nhưng pipeline vẫn xanh | Target bỏ qua mã thoát hoặc script nuốt lỗi | Đặt `failonerror="true"` khi cần, tránh `|| true` hoặc cơ chế bỏ qua exit code |
-| `archiveArtifacts` / `upload-artifact` không tìm thấy JAR | Target không tạo file, đường dẫn relative sai hoặc job đã dừng trước khi đóng gói | Đối chiếu `dist.dir`, working directory và log target `dist` |
-| Test đã chạy nhưng không thấy báo cáo | Chưa tạo JUnit XML hoặc cấu hình đường dẫn report sai | Cấu hình test runner xuất XML; chỉ dùng Jenkins `junit` hoặc upload report khi có file thật |
-| Chỉ fail trên CI | Phiên bản JDK/Ant/dependency, biến môi trường, timezone, đường dẫn hoặc quyền file khác | So sánh log version và input; tái hiện lệnh đầy đủ ở máy cá nhân |
-| Build treo đợi nhập bàn phím | Task tương tác hoặc công cụ ngoài cần xác nhận | Dùng `-noinput`, cung cấp tham số noninteractive cho công cụ được gọi |
-| Hai build cùng ghi ra một folder | Workspace dùng chung hoặc script ghi ngoài thư mục dự án | Tách workspace/output theo job và kiểm soát concurrency |
+| `ant: command not found` | Ant not installed or `ant` missing from `PATH` | Configure Jenkins Tools, install Ant in workflow, check `ant -version` |
+| `JAVA_HOME is not defined correctly` | Wrong JDK selected or Ant launcher cannot locate Java | Verify `java -version`, `JAVA_HOME`, and agent/runner JDK setup |
+| `Target "ci" does not exist` | `build.xml` lacks `ci` or pipeline points to wrong file | Inspect targets in `build.xml` and `-f` argument |
+| `srcdir does not exist` | Incomplete checkout or wrong working directory | Check checkout stage and directory containing `build.xml` |
+| Jenkins reports `No such DSL method 'ant'` or ignores tool | Missing plugin/tool type or incorrect DSL | Verify plugins and Jenkins Tools config; use `sh 'ant ...'` if on `PATH` |
+| Jenkins `sh: not found` on Windows agent | Using Unix shell step on Windows | Use `bat` or select a Linux agent |
+| Ant tests fail yet pipeline stays green | Target ignores exit code or script swallows error | Set `failonerror="true"`, avoid `|| true` or exit-code suppression |
+| `archiveArtifacts` / `upload-artifact` finds no JAR | Target produced no file, wrong relative path, or job stopped before packaging | Check `dist.dir`, working directory, and `dist` target logs |
+| Tests ran yet no reports appear | No JUnit XML produced or wrong report path | Configure test runner for XML output; only use Jenkins `junit`/upload when files exist |
+| Fails only on CI | Different JDK/Ant/dependency versions, env vars, timezone, paths, or permissions | Compare version logs and inputs; reproduce full command locally |
+| Build hangs waiting for keyboard input | Interactive task or external tool prompting | Use `-noinput` and pass non-interactive flags to invoked tools |
+| Two builds write to the same folder | Shared workspace or script writes outside project dir | Isolate workspaces/outputs per job and manage concurrency |
 
-### 9.1. Tìm lỗi từ mã thoát của Ant
+### 9.1. Investigating Failures from Ant's Exit Code
 
-Ant có quy tắc cơ bản: target bị lỗi làm process `ant` kết thúc không thành công. Jenkins `sh` và GitHub Actions `run` mặc định coi lệnh có mã thoát khác 0 là thất bại. Vì thế, không nên vô tình **nuốt lỗi**:
+Ant follows a basic rule: a failed target makes the `ant` process exit non-zero. Jenkins `sh` and GitHub Actions `run` treat non-zero exit codes as step failures by default. Therefore, never accidentally **swallow failures**:
 
 ```bash
-# Không nên dùng trong bước bắt buộc phải kiểm tra thành công:
+# Avoid in steps that must enforce success:
 ant -noinput ci || true
 ```
 
-Nếu cần kiểm tra vì sao Ant thất bại, tăng độ chi tiết log trong một lần chẩn đoán:
+To inspect why Ant failed, increase log verbosity for a diagnostic run:
 
 ```bash
 ant -noinput -verbose -f build.xml ci
 ```
 
-Tránh bật chế độ verbose tràn lan khi có thông tin bảo mật hoặc cấu hình chứa secret. Với CI, ưu tiên thông điệp lỗi đủ bối cảnh ngay trong target hoặc task Ant để biết file/điều kiện nào làm build dừng.
+Avoid enabling verbose mode broadly when secrets or sensitive configuration are present. In CI, prefer clear contextual error messages right inside Ant targets or tasks so logs pinpoint which file or condition stopped the build.
 
-### 9.2. Kiểm tra việc test thực sự chạy
+### 9.2. Verifying Tests Actually Run
 
-Trong demo, bước `test` chạy class `example.AppSmokeTest` với `fork="true"` và `failonerror="true"`. Để quan sát đường truyền lỗi, bạn có thể tạm thay chuỗi mong đợi trong smoke test thành một giá trị sai, rồi chạy lại `ant -noinput ci` trên nhánh thử nghiệm. Ant sẽ dừng ở `test`, không hoàn thành `dist`, và job CI phải báo thất bại.
+In the demo, the `test` step runs `example.AppSmokeTest` with `fork="true"` and `failonerror="true"`. To verify failure propagation, temporarily change the expected string in the smoke test to a wrong value and re-run `ant -noinput ci` on a test branch. Ant should halt at `test`, never complete `dist`, and the CI job must report failure.
 
-Với JUnit hoặc TestNG, xác nhận task Ant chuyển đúng số lượng test thất bại thành kết quả build thất bại; tùy runner, chỉ tạo report XML chưa chắc đã tự làm Ant trả lỗi. Khi cần, sử dụng các thuộc tính kiểm soát lỗi như `haltonfailure`, `haltonerror` hoặc kiểm tra property thất bại theo cơ chế task cụ thể.
+With JUnit or TestNG, confirm that the Ant task turns test failures into a build failure; depending on the runner, generating an XML report alone may not fail Ant. Where needed, configure failure controls such as `haltonfailure`, `haltonerror`, or failure-property checks specific to the task.
 
-## 10. Mở rộng pipeline sau khi CI cơ bản hoạt động
+## 10. Extending the Pipeline Once Basic CI Works
 
-Khi đã có một lệnh chuẩn, có thể mở rộng theo nhu cầu:
+Once a standard command is working, extend as needed:
 
-- **Nhiều JDK:** Tạo matrix jobs hoặc stage riêng để chạy cùng target Ant trên JDK 17 và JDK 21 khi dự án yêu cầu kiểm tra tương thích.
-- **Nhiều hệ điều hành:** Chạy trên Linux và Windows, điều chỉnh `sh`/`bat` nhưng giữ target Ant chung; hữu ích nếu chương trình xử lý đường dẫn, encoding hoặc xuống dòng.
-- **Kiểm tra chất lượng:** Thêm target `checkstyle` hoặc `static-analysis` vào dependency của `ci` sau khi tích hợp công cụ tương ứng.
-- **Artifact versioning:** Đưa phiên bản ứng dụng vào tên hoặc metadata artifact bằng property đã quản lý, tránh dùng timestamp hiện tại một cách tùy ý.
-- **Release có điều kiện:** Chỉ thực thi job phát hành trên tag/branch được chỉ định, dùng artifact đã qua kiểm tra và quyền ghi tối thiểu.
-- **Thông báo lỗi:** Sử dụng cơ chế thông báo có sẵn của Jenkins/GitHub Actions sau khi quy tắc build thất bại và thu thập report đã hoạt động đáng tin cậy.
+- **Multiple JDKs:** Create matrix jobs or separate stages running the same Ant target on JDK 17 and JDK 21 when compatibility testing is required.
+- **Multiple OSes:** Run on Linux and Windows, adapting `sh`/`bat` while sharing the Ant target; helpful if the application handles paths, encodings, or line endings.
+- **Quality checks:** Add `checkstyle` or `static-analysis` targets to `ci`'s dependencies after integrating the tools.
+- **Artifact versioning:** Inject application versions into artifact names or metadata using managed properties rather than arbitrary current timestamps.
+- **Conditional releases:** Execute release jobs only on designated tags/branches, using verified artifacts and minimal write permissions.
+- **Failure notifications:** Use built-in Jenkins/GitHub Actions notifications once build failure detection and report collection are reliable.
 
-Đừng chuyển toàn bộ logic Ant sang Groovy/YAML chỉ để CI chạy được. Jenkins hoặc GitHub Actions nên biết **gọi target nào và xử lý kết quả ra sao**; `build.xml` vẫn là nơi triển khai việc compile, test, package và các bước build được dự án sở hữu.
+Do not rewrite all Ant logic into Groovy/YAML just to run on CI. Jenkins or GitHub Actions only need to know **which target to invoke and how to handle outputs**; `build.xml` remains the home for compilation, testing, packaging, and project-owned build steps.
 
-## 11. Bài thực hành
+## 11. Practice Exercise
 
-Thực hiện theo thứ tự dưới đây để quan sát được cả kết quả thành công và thất bại:
+Follow these steps in order to observe both passing and failing outcomes:
 
-1. Tạo cấu trúc thư mục, `build.xml`, `App.java` và `AppSmokeTest.java` từ ví dụ ở phần 2.
-2. Cài JDK 17 trở lên và Ant trên máy phát triển. Chạy `ant -noinput -f build.xml ci`; quan sát thông báo `Smoke test passed` và file `dist/ant-ci-demo.jar`.
-3. Thêm `Jenkinsfile` nếu sử dụng Jenkins hoặc `.github/workflows/ant-ci.yml` nếu sử dụng GitHub Actions. Đổi tên Jenkins tools/agent label khi cần để khớp môi trường.
-4. Commit và push mã nguồn; mở job/run. Kiểm tra stage hoặc step `Build and test` thành công, sau đó mở artifact `ant-ci-demo.jar`.
-5. Trên một nhánh thử nghiệm, làm smoke test thất bại có chủ đích rồi push lại. Kiểm tra pipeline báo lỗi ở bước Ant, không hiển thị kết quả thành công giả.
-6. Khôi phục test; chỉnh target `ci` để bao gồm bước chất lượng bổ sung của dự án nếu có, sau đó kiểm tra lại toàn bộ luồng.
+1. Create the directory layout, `build.xml`, `App.java`, and `AppSmokeTest.java` from Section 2.
+2. Install JDK 17+ and Ant locally. Run `ant -noinput -f build.xml ci`; observe `Smoke test passed` and `dist/ant-ci-demo.jar`.
+3. Add `Jenkinsfile` if using Jenkins or `.github/workflows/ant-ci.yml` if using GitHub Actions. Update Jenkins tool/agent labels if needed for your environment.
+4. Commit and push; open the job/run. Confirm the `Build and test` stage/step passes, then inspect the `ant-ci-demo.jar` artifact.
+5. On a test branch, intentionally break the smoke test and push again. Confirm the pipeline fails at the Ant step without showing a false success.
+6. Restore the test; update target `ci` to include any extra project quality checks, and re-verify the full flow.
 
-**Kết luận thực hành:** Điểm nối giữa Ant và nền tảng CI có thể đơn giản chỉ là `ant -noinput -f build.xml ci`. Để kết quả đáng tin cậy, target `ci` phải mô tả đầy đủ thứ tự build/test, trả lỗi chính xác; còn Jenkins hoặc GitHub Actions phải chuẩn bị đúng môi trường, chỉ chạy từ nguồn đã checkout và lưu lại artifact/report theo đường dẫn đã thống nhất.
-
+**Practical takeaway:** the bridge between Ant and a CI platform can be as simple as `ant -noinput -f build.xml ci`. For reliable outcomes, target `ci` must define the complete build/test sequence and fail accurately; Jenkins or GitHub Actions must provision the proper environment, run strictly against checked-out sources, and store artifacts/reports at agreed paths.

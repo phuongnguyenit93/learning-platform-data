@@ -1,10 +1,10 @@
-# Theo dõi tiến trình
+# Progress Tracking
 
-Trong một ngôn ngữ miền đặc thù mô tả quy trình (Process DSL hoặc Workflow DSL), một định nghĩa thường mô tả các bước cần thực hiện, điều kiện rẽ nhánh, tác vụ song song, thời hạn và điểm chờ con người. Khi quy trình được khởi chạy, engine tạo một execution cụ thể và điều phối các bước theo mô hình đó. Người dùng và hệ thống vận hành cần biết execution đang ở đâu, đã hoàn thành phần nào, còn việc gì phải làm, có đang chờ dữ liệu hay phê duyệt không và khi nào quy trình có thể kết thúc.
+In a Domain-Specific Language for processes (Process DSL or Workflow DSL), a definition typically describes steps to execute, branching conditions, parallel tasks, deadlines, and human wait points. When a process starts, the engine creates a concrete execution and orchestrates steps according to that model. Users and operational systems need to know where the execution currently stands, what parts have finished, what work remains, whether it is waiting on data or approval, and when the process might conclude.
 
-**Theo dõi tiến trình** (*progress tracking*) là khả năng ghi nhận, tính toán và trình bày trạng thái thực hiện của một process instance theo thời gian. Nó liên kết định nghĩa quy trình với execution runtime, step, task, event, checkpoint và kết quả để trả lời các câu hỏi như: quy trình đang chạy, hoàn tất, thất bại hay bị tạm dừng; bước nào đã xong; nhánh nào đang chờ; tiến độ tổng thể được xác định theo quy tắc nào; và ai hoặc thành phần nào cần hành động tiếp theo.
+**Progress tracking** is the capability to record, compute, and present the execution state of a process instance over time. It links the process definition to the runtime execution, steps, tasks, events, checkpoints, and results to answer questions such as: is the process running, completed, failed, or suspended; which steps are done; which branches are waiting; by what rule is overall progress determined; and who or what component must act next.
 
-Ví dụ một DSL xử lý đơn hàng:
+Example of an order-fulfillment DSL:
 
 ~~~text
 process FulfillOrder(order: Order) {
@@ -36,99 +36,99 @@ process FulfillOrder(order: Order) {
 }
 ~~~
 
-Khi process instance chạy, màn hình theo dõi có thể cho biết `ValidateOrder` và `ReserveInventory` đã hoàn tất, hai nhánh `Payment` và `Shipment` đang chạy hoặc một nhánh đã xong, còn `ConfirmDelivery` đang chờ người phụ trách xác nhận. Sau khi xác nhận được nhận và `CompleteOrder` kết thúc, instance mới chuyển sang trạng thái hoàn tất.
+While the process instance runs, a tracking view can report that `ValidateOrder` and `ReserveInventory` are complete, the `Payment` and `Shipment` branches are running or one has finished, and `ConfirmDelivery` is waiting for the owner's confirmation. Only after confirmation is received and `CompleteOrder` finishes does the instance move to completed.
 
-Theo dõi tiến trình không đơn thuần là hiển thị một thanh phần trăm. Process có thể có nhánh, vòng lặp, bước tùy chọn, retry, tác vụ chờ con người và thời gian chờ không xác định. Một con số 70% chỉ có ý nghĩa khi DSL hoặc runtime định nghĩa rõ cách tính. Trong nhiều trường hợp, trạng thái hiện tại, bước đang chờ và các mốc đã hoàn thành hữu ích hơn một tỷ lệ phần trăm thiếu cơ sở.
+Progress tracking is not merely rendering a percentage bar. Processes can contain branches, loops, optional steps, retries, human wait tasks, and unpredictable wait times. A figure like 70% is meaningful only when the DSL or runtime clearly defines how it is calculated. In many cases, current status, waiting steps, and completed milestones are more informative than an ungrounded percentage.
 
-## 1. Theo dõi tiến trình là gì?
+## 1. What is progress tracking?
 
-Theo dõi tiến trình là việc quan sát một process instance trong suốt vòng đời thực thi và duy trì một biểu diễn có thể truy vấn về trạng thái hiện tại cùng lịch sử chuyển trạng thái.
+Progress tracking is observing a process instance throughout its execution lifecycle and maintaining a queryable representation of its current state and state transition history.
 
-Một hệ thống progress tracking thường cần:
+A progress tracking system typically needs to:
 
-- Nhận diện process definition và phiên bản đã tạo instance.
-- Định danh từng process instance và các step/task con.
-- Ghi nhận trạng thái của instance, step, branch và task.
-- Thu thập event khi execution bắt đầu, chuyển trạng thái, hoàn thành hoặc thất bại.
-- Tính tiến độ theo cấu trúc và semantics của process.
-- Lưu trạng thái đủ bền vững để tiếp tục theo dõi sau restart.
-- Cung cấp API, dashboard hoặc notification cho người dùng và hệ thống khác.
-- Giữ lịch sử để điều tra, audit và phân tích thời gian xử lý.
+- Identify the process definition and version that created the instance.
+- Identify each process instance and its child steps/tasks.
+- Record statuses of the instance, steps, branches, and tasks.
+- Collect events when executions start, transition, complete, or fail.
+- Compute progress according to the structure and semantics of the process.
+- Persist state durably enough to continue tracking across restarts.
+- Expose APIs, dashboards, or notifications for users and other systems.
+- Retain history for investigation, auditing, and processing-time analysis.
 
-### Progress khác status
+### Progress vs. status
 
-Status cho biết một đối tượng đang ở trạng thái nào, ví dụ `RUNNING`, `WAITING` hoặc `COMPLETED`. Progress thường mô tả mức độ hoàn thành của một công việc có nhiều phần. Một instance có status `RUNNING` có thể có progress 20%, 80% hoặc không xác định được phần trăm.
+Status indicates which state an object is in, such as `RUNNING`, `WAITING`, or `COMPLETED`. Progress describes the completion level of multi-part work. A `RUNNING` instance could be at 20% progress, 80%, or an indeterminate percentage.
 
-### Progress khác duration
+### Progress vs. duration
 
-Duration cho biết đã mất bao lâu hoặc thời gian dự kiến còn lại. Một process chạy 10 phút không nhất thiết hoàn thành 50% nếu một bước cuối có thể mất vài giờ. Thời gian đã trôi qua không phải là thước đo tiến độ trừ khi mô hình quy trình định nghĩa rõ cách ước lượng.
+Duration tells how much time has elapsed or is expected to remain. A process running for 10 minutes is not necessarily 50% complete if a final step could take several hours. Elapsed time is not a progress metric unless the process model explicitly defines an estimation rule.
 
-### Progress khác health
+### Progress vs. health
 
-Health phản ánh execution có đang hoạt động bình thường không, ví dụ có lỗi, backlog, heartbeat cũ hoặc dependency mất kết nối. Một instance có thể đang ở 80% nhưng unhealthy do một nhánh retry liên tục; cũng có thể healthy nhưng đang chờ người dùng phê duyệt.
+Health reflects whether execution is operating normally—for example, whether there are errors, backlogs, stale heartbeats, or disconnected dependencies. An instance might be at 80% yet unhealthy due to a continuously retrying branch; conversely, it might be healthy while waiting for human approval.
 
-## 2. Vì sao process DSL cần theo dõi tiến trình?
+## 2. Why do process DSLs need progress tracking?
 
-### Hiển thị trạng thái cho người sử dụng
+### Displaying status to end users
 
-Người khởi tạo quy trình muốn biết yêu cầu đã được tiếp nhận, đang xử lý, cần bổ sung thông tin hay đã hoàn tất. Thông tin này giúp giảm việc hỏi thủ công và tạo trải nghiệm minh bạch.
+Process initiators want to know whether their request was received, is being processed, needs extra info, or is finished. This reduces manual inquiries and creates a transparent experience.
 
-### Điều phối công việc
+### Coordinating operations
 
-Operator có thể phát hiện task đang chờ quá lâu, nhánh bị lỗi, worker không còn heartbeat hoặc queue tăng bất thường để điều phối lại.
+Operators can spot tasks waiting too long, failing branches, workers with missing heartbeats, or abnormal queue growth in order to intervene.
 
-### Quản lý SLA và deadline
+### Managing SLAs and deadlines
 
-Process có thể có thời hạn tổng thể hoặc thời hạn cho từng task. Tracking cung cấp dữ liệu để xác định instance có nguy cơ trễ, đã vi phạm SLA hay cần escalation.
+Processes can have overall deadlines or per-task deadlines. Tracking supplies the data to tell whether an instance is at risk, has breached an SLA, or needs escalation.
 
-### Phục hồi và tiếp tục thực thi
+### Recovery and resuming execution
 
-Khi engine restart, checkpoint và state cho biết bước nào đã hoàn tất, bước nào đang chờ và bước nào có thể được tiếp tục. Progress tracking vì vậy có quan hệ trực tiếp với persistence và recovery.
+When the engine restarts, checkpoints and state show which steps finished, which are waiting, and which can resume. Progress tracking is therefore directly tied to persistence and recovery.
 
-### Phân tích bottleneck
+### Bottleneck analysis
 
-Lịch sử trạng thái và timestamp cho thấy bước nào thường mất nhiều thời gian, queue nào bị nghẽn hoặc loại task nào thường phải retry.
+State histories and timestamps reveal which steps consume the most time, which queues back up, or which task types retry frequently.
 
-### Audit và trách nhiệm
+### Audit and accountability
 
-Với quy trình nghiệp vụ quan trọng, tổ chức cần biết ai phê duyệt, ai thực hiện task, khi nào trạng thái đổi và process definition version nào được dùng.
+For critical business processes, organizations need to know who approved, who executed tasks, when states changed, and which process definition version was used.
 
-## 3. Các cấp đối tượng cần theo dõi
+## 3. Levels of objects to track
 
-Một process thường có nhiều cấp cấu trúc. Theo dõi chỉ ở cấp instance có thể không đủ để giải thích tiến trình.
+A process typically has multiple structural levels. Tracking only at the instance level may be insufficient to explain progress.
 
-| Cấp | Đối tượng | Thông tin thường theo dõi |
+| Level | Object | Typically tracked information |
 |---|---|---|
-| Definition | Định nghĩa process | Tên, version, cấu trúc và policy tiến độ. |
-| Instance | Một lần chạy process | Status, start/end time, progress summary. |
-| Scope | Nhóm bước hoặc block | Status tổng hợp, child scopes. |
-| Step | Một bước trong định nghĩa | Status, start/end, retry, output reference. |
-| Task | Công việc được giao hoặc thực thi | Assignee, queue, deadline, completion. |
-| Branch | Nhánh trong parallel/race flow | Trạng thái từng nhánh và join condition. |
-| Event | Sự kiện runtime | Sequence, timestamp, source và correlation. |
-| Checkpoint | Điểm lưu trạng thái | State version, position và dữ liệu phục hồi. |
+| Definition | Process definition | Name, version, structure, and progress policy. |
+| Instance | One process run | Status, start/end times, progress summary. |
+| Scope | Group of steps or block | Aggregated status, child scopes. |
+| Step | A step in the definition | Status, start/end, retries, output reference. |
+| Task | Assigned or executed work | Assignee, queue, deadline, completion. |
+| Branch | Branch in parallel/race flow | Individual branch statuses and join condition. |
+| Event | Runtime event | Sequence, timestamp, source, and correlation. |
+| Checkpoint | State persistence point | State version, position, and recovery data. |
 
-### Definition và instance
+### Definition and instance
 
-Definition là mô hình quy trình được khai báo trong DSL. Instance là một lần chạy cụ thể của definition. Một definition có thể tạo hàng nghìn instance; mỗi instance cần ID riêng và gắn với đúng definition version.
+A definition is the process model declared in the DSL. An instance is a specific run of that definition. One definition can spawn thousands of instances; each instance needs its own ID tied to the right definition version.
 
-### Step và task
+### Step and task
 
-Step là phần tử cấu trúc trong process definition. Task là công việc runtime được thực hiện bởi worker, service hoặc người dùng. Một step có thể tạo nhiều task, ví dụ gửi yêu cầu đến nhiều hệ thống hoặc chia công việc cho nhiều người.
+A step is a structural element in the process definition. A task is runtime work executed by a worker, service, or user. One step can generate multiple tasks—for instance, calling multiple systems or assigning work to multiple people.
 
 ### Scope
 
-Scope nhóm một phần quy trình, như transaction scope, subprocess hoặc parallel block. Scope có thể có status tổng hợp từ các child step và quy tắc xử lý lỗi riêng.
+A scope groups part of a process, such as a transaction scope, subprocess, or parallel block. Scopes can aggregate statuses from child steps and carry their own error-handling rules.
 
-### Event và checkpoint
+### Events and checkpoints
 
-Event ghi nhận điều đã xảy ra; checkpoint lưu trạng thái cần thiết để phục hồi. Event history và checkpoint bổ sung cho nhau nhưng không thay thế nhau.
+Events record what happened; checkpoints store the state needed for recovery. Event history and checkpoints complement each other rather than replacing one another.
 
-## 4. Vòng đời của process instance
+## 4. Process instance lifecycle
 
-Một process instance thường trải qua nhiều trạng thái từ lúc được tạo đến khi kết thúc.
+A process instance typically transitions through several states from creation to completion.
 
-Ví dụ state model:
+Example state model:
 
 ~~~text
 CREATED -> READY -> RUNNING -> COMPLETED
@@ -142,41 +142,41 @@ CREATED -> READY -> RUNNING -> COMPLETED
                        +-> SUSPENDED -> RUNNING
 ~~~
 
-Các trạng thái gợi ý:
+Suggested statuses:
 
-| Status | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| `CREATED` | Instance đã được tạo nhưng chưa bắt đầu điều phối. |
-| `READY` | Đủ điều kiện bắt đầu hoặc đã được đưa vào queue. |
-| `RUNNING` | Engine đang thực hiện một hoặc nhiều bước. |
-| `WAITING` | Đang chờ event, timer, external response hoặc human task. |
-| `SUSPENDED` | Bị tạm dừng theo yêu cầu hoặc policy. |
-| `COMPLETED` | Quy trình kết thúc thành công theo semantics của definition. |
-| `FAILED` | Quy trình kết thúc do lỗi không được xử lý. |
-| `CANCELLED` | Instance bị hủy theo yêu cầu hoặc policy. |
-| `TIMED_OUT` | Deadline tổng thể hoặc giới hạn thực thi đã hết. |
-| `COMPENSATING` | Đang chạy các bước bù trừ sau lỗi hoặc hủy. |
-| `COMPENSATED` | Quá trình bù trừ đã hoàn tất. |
+| `CREATED` | Instance created but orchestration has not started. |
+| `READY` | Eligible to start or placed into a queue. |
+| `RUNNING` | Engine is executing one or more steps. |
+| `WAITING` | Waiting for an event, timer, external response, or human task. |
+| `SUSPENDED` | Paused by request or policy. |
+| `COMPLETED` | Process ended successfully per definition semantics. |
+| `FAILED` | Process ended due to an unhandled error. |
+| `CANCELLED` | Instance canceled by request or policy. |
+| `TIMED_OUT` | Overall deadline or execution limit expired. |
+| `COMPENSATING` | Running compensating steps after error or cancellation. |
+| `COMPENSATED` | Compensation process completed. |
 
-State model thực tế có thể gộp hoặc bổ sung trạng thái. Cần xác định trạng thái terminal nào không thể chuyển tiếp và trạng thái nào có thể resume.
+Real state models may merge or add states. Clearly specify which terminal states cannot transition further and which states can resume.
 
-### State transition
+### State transitions
 
-Mọi chuyển trạng thái nên có điều kiện rõ ràng. Ví dụ `WAITING -> RUNNING` chỉ xảy ra khi event chờ đã được nhận và xác thực. `FAILED -> RUNNING` không nên tự xảy ra trừ khi hệ thống có semantics retry/restart rõ.
+Every state transition should have clear conditions. For example, `WAITING -> RUNNING` happens only when the awaited event is received and validated. `FAILED -> RUNNING` should not happen automatically unless the system defines explicit retry/restart semantics.
 
-### Terminal state
+### Terminal states
 
-`COMPLETED`, `FAILED` và `CANCELLED` thường là terminal. `COMPENSATING` chưa phải terminal vì engine còn thực hiện công việc. Nếu cho phép reopen hoặc restart, cần phân biệt instance cũ với một attempt hoặc execution mới.
+`COMPLETED`, `FAILED`, and `CANCELLED` are typically terminal. `COMPENSATING` is not yet terminal because the engine still has work to run. If reopening or restarting is allowed, distinguish the old instance from a new attempt or execution.
 
-### Pause và suspend
+### Pause and suspend
 
-Pause có thể chỉ dừng scheduler trong thời gian ngắn; suspend có thể lưu trạng thái để tiếp tục sau. DSL/runtime cần xác định timer có tiếp tục chạy trong thời gian suspend hay không.
+Pausing may only halt the scheduler briefly; suspending may persist state to resume later. The DSL/runtime needs to define whether timers keep running while suspended.
 
-## 5. Vòng đời của step và task
+## 5. Step and task lifecycle
 
-Mỗi step có state machine riêng. Instance có thể `RUNNING` trong khi một step `WAITING` và một step khác trong parallel branch `COMPLETED`.
+Each step has its own state machine. An instance can be `RUNNING` while one step is `WAITING` and another step in a parallel branch is `COMPLETED`.
 
-Ví dụ:
+Example:
 
 ~~~text
 PENDING -> READY -> RUNNING -> COMPLETED
@@ -192,34 +192,34 @@ PENDING -> READY -> RUNNING -> COMPLETED
                        +-> CANCELLED
 ~~~
 
-Các trạng thái phổ biến:
+Common statuses:
 
-- `PENDING`: chưa đủ điều kiện chạy.
-- `READY`: dependencies đã hoàn tất và step có thể chạy.
-- `RUNNING`: worker đang thực hiện.
-- `WAITING`: chờ event, resource hoặc human input.
-- `RETRYING`: chuẩn bị thực hiện lại sau lỗi.
-- `COMPLETED`: step hoàn tất theo contract.
-- `FAILED`: step thất bại và không còn retry tự động.
-- `SKIPPED`: step được bỏ qua theo branch condition hoặc policy.
-- `CANCELLED`: step bị hủy.
-- `COMPENSATING`: đang chạy action bù trừ.
+- `PENDING`: not yet eligible to run.
+- `READY`: dependencies finished and the step can run.
+- `RUNNING`: worker is executing.
+- `WAITING`: waiting for an event, resource, or human input.
+- `RETRYING`: preparing to re-execute after failure.
+- `COMPLETED`: step finished per contract.
+- `FAILED`: step failed with no automatic retries left.
+- `SKIPPED`: step skipped due to branch condition or policy.
+- `CANCELLED`: step canceled.
+- `COMPENSATING`: running compensating action.
 
-### Một step có thể có nhiều attempt
+### One step can have multiple attempts
 
-Nếu task lỗi rồi retry, không nên ghi đè lịch sử attempt cũ. Step có thể có trạng thái tổng thể `RUNNING` hoặc `RETRYING`, còn mỗi attempt có ID, start/end time, error và kết quả riêng.
+If a task fails and retries, do not overwrite old attempt history. The step can have an overall status of `RUNNING` or `RETRYING`, while each attempt has its own ID, start/end times, error, and result.
 
-### Task được giao cho người dùng
+### User-assigned tasks
 
-Human task có thể chuyển từ `READY` sang `ASSIGNED`, `CLAIMED`, `IN_PROGRESS`, `COMPLETED` hoặc `EXPIRED`. Cần ghi assignee, nhóm, thời hạn và thời điểm hoàn thành.
+Human tasks can transition from `READY` to `ASSIGNED`, `CLAIMED`, `IN_PROGRESS`, `COMPLETED`, or `EXPIRED`. Record the assignee, group, deadline, and completion timestamp.
 
 ### Completion contract
 
-Step chỉ được đánh dấu `COMPLETED` khi điều kiện hoàn tất của nó đã được thỏa mãn. Việc worker trả về không lỗi chưa chắc đủ nếu cần xác nhận dữ liệu đã commit hoặc external operation đã được xác nhận.
+A step is marked `COMPLETED` only when its completion criteria are satisfied. A worker returning without error may not suffice if committed data or external confirmation is still required.
 
-## 6. Mô hình dữ liệu theo dõi tiến trình
+## 6. Data model for progress tracking
 
-Một mô hình runtime có thể gồm các record sau:
+A runtime model can include these records:
 
 ~~~text
 ProcessInstance
@@ -262,25 +262,25 @@ ProgressSnapshot
   calculatedAt
 ~~~
 
-Đây là mô hình khái niệm. Có thể lưu dưới dạng relational tables, document records, event stream hoặc kết hợp. Điều quan trọng là phân biệt definition identity, runtime execution identity và attempt identity.
+This is a conceptual model. It can be stored as relational tables, document records, event streams, or a hybrid. What matters is separating definition identity, runtime execution identity, and attempt identity.
 
 ### Stable IDs
 
-Step definition ID phải ổn định giữa các lần deploy nếu cần liên kết lịch sử. Không nên chỉ dùng vị trí step trong danh sách vì thêm một step phía trước có thể làm thay đổi index. Step execution ID định danh lần thực hiện cụ thể; attempt ID định danh một lần thử.
+Step definition IDs must remain stable across deployments if history needs to be linked. Do not rely solely on step position in a list, since inserting a step earlier shifts indices. Step execution IDs identify specific executions; attempt IDs identify single tries.
 
 ### State version
 
-`stateVersion` tăng khi trạng thái instance được cập nhật. Nó hỗ trợ optimistic concurrency và giúp client biết snapshot có mới hơn hay không.
+`stateVersion` increments whenever instance state updates. It supports optimistic concurrency and lets clients know if a snapshot is newer.
 
-### Progress snapshot là dữ liệu dẫn xuất
+### Progress snapshots are derived data
 
-Percentage thường có thể tính từ step state và progress policy. Nếu lưu snapshot để truy vấn nhanh, cần ghi calculation policy/version và thời điểm tính; không nên coi snapshot là nguồn sự thật độc lập với event/state.
+Percentages can typically be computed from step states and progress policies. If snapshots are cached for fast queries, record the calculation policy/version and timestamp; never treat snapshots as an independent source of truth separate from events/state.
 
-## 7. Event model cho progress tracking
+## 7. Event model for progress tracking
 
-Một cách phổ biến để duy trì lịch sử là ghi event khi process hoặc step thay đổi.
+A common way to preserve history is recording events whenever a process or step changes.
 
-Các event ví dụ:
+Example events:
 
 ~~~text
 ProcessCreated
@@ -302,48 +302,48 @@ ProcessFailed
 ProcessCancelled
 ~~~
 
-Một event nên có:
+An event should include:
 
-- `eventId`: ID duy nhất.
-- `instanceId`: process instance liên quan.
-- `stepExecutionId` hoặc `taskId` nếu áp dụng.
-- `sequence`: thứ tự trong instance hoặc partition.
-- `eventType`: loại sự kiện.
-- `occurredAt`: thời điểm sự kiện xảy ra.
-- `recordedAt`: thời điểm event được lưu.
-- `actor` hoặc `source`: người/worker/service tạo event.
-- `correlationId` và `causationId`: liên kết luồng nghiệp vụ.
-- `payload`: dữ liệu cần thiết cho event.
+- `eventId`: unique ID.
+- `instanceId`: related process instance.
+- `stepExecutionId` or `taskId` where applicable.
+- `sequence`: ordering within the instance or partition.
+- `eventType`: event category.
+- `occurredAt`: when the event occurred.
+- `recordedAt`: when the event was persisted.
+- `actor` or `source`: user/worker/service generating the event.
+- `correlationId` and `causationId`: linking the business flow.
+- `payload`: data required by the event.
 
-### Event time và processing time
+### Event time and processing time
 
-`occurredAt` có thể đến từ worker hoặc external system; `recordedAt` là thời điểm event store nhận được. Hai thời điểm có thể khác do mạng, clock skew hoặc queue. Dùng sequence hoặc causal ordering khi cần xác định thứ tự logic.
+`occurredAt` can originate from a worker or external system; `recordedAt` is when the event store received it. The two timestamps can differ due to network delays, clock skew, or queues. Use sequence numbers or causal ordering when logical order is required.
 
-### Event append-only
+### Append-only events
 
-Event lịch sử thường không bị sửa trực tiếp. Nếu có sai sót, có thể ghi correction event hoặc administrative event. Cách này giữ audit trail và hỗ trợ rebuild projection.
+Historical events are normally not edited in place. If mistakes occur, emit a correction or administrative event. This preserves the audit trail and supports rebuilding projections.
 
-### Duplicate event
+### Duplicate events
 
-Worker hoặc message broker có thể gửi lại event. Event consumer cần idempotency theo event ID hoặc operation ID để không tăng progress hai lần.
+Workers or message brokers may resend events. Event consumers need idempotency keyed by event ID or operation ID so progress is never incremented twice.
 
-## 8. Tính phần trăm tiến độ
+## 8. Calculating progress percentage
 
-Phần trăm tiến độ hữu ích khi người dùng cần một tín hiệu tổng quan, nhưng cách tính phải phù hợp với cấu trúc process.
+Progress percentages are useful when users need an overview signal, yet the calculation must match process structure.
 
-### Đếm step hoàn tất
+### Counting completed steps
 
-Với quy trình tuần tự gồm các step có trọng số bằng nhau:
+For a sequential process with equally weighted steps:
 
 ~~~text
 progress = completedSteps / totalSteps * 100
 ~~~
 
-Ví dụ 3 trong 5 step đã hoàn tất thì progress là 60%. Cách tính này dễ hiểu nhưng không phù hợp nếu một step nhỏ và một step lớn có effort rất khác nhau.
+For example, 3 of 5 steps finished yields 60% progress. This is intuitive but unsuitable when small and large steps involve vastly different effort.
 
-### Trọng số step
+### Step weights
 
-Có thể gán weight cho từng step:
+Weights can be assigned to steps:
 
 ~~~text
 step ValidateOrder weight 1;
@@ -352,65 +352,65 @@ step CapturePayment weight 3;
 step CreateShipment weight 4;
 ~~~
 
-Nếu các step đầu hoàn tất, progress được tính bằng tổng trọng số hoàn thành chia tổng trọng số. Trọng số là ước lượng do người thiết kế hoặc chủ quy trình cung cấp; nó không tự động phản ánh thời gian thực tế.
+As earlier steps finish, progress equals completed weight divided by total weight. Weights are estimates provided by designers or process owners; they do not automatically reflect real elapsed time.
 
-### Progress theo milestone
+### Milestone-based progress
 
-Một process có thể định nghĩa milestone nghiệp vụ như `OrderValidated`, `PaymentCaptured`, `ShipmentCreated` và `Delivered`. Milestone có thể hữu ích hơn phần trăm vì nó thể hiện kết quả mà người dùng hiểu được.
+A process can define business milestones like `OrderValidated`, `PaymentCaptured`, `ShipmentCreated`, and `Delivered`. Milestones can be more informative than percentages because they convey outcomes users understand.
 
-### Progress theo đơn vị công việc
+### Work-unit progress
 
-Với batch process, có thể tính số record đã xử lý trên tổng số record. Ví dụ 800/1.000 đơn hàng đã được nhập dữ liệu. Cần phân biệt processed, succeeded, failed và skipped.
+For batch processes, calculate processed records out of total records—for instance, 800/1,000 orders imported. Distinguish processed, succeeded, failed, and skipped.
 
-### Progress theo sub-process
+### Sub-process progress
 
-Một step có thể chứa subprocess nhiều cấp. Parent progress có thể tổng hợp child progress theo weight, nhưng phải tránh đếm trùng cùng một công việc ở nhiều cấp.
+A step can contain nested subprocesses. Parent progress can aggregate child progress by weight, while avoiding double-counting the same work across levels.
 
-### Không biết tổng số công việc
+### Unknown total work
 
-Với stream vô hạn hoặc process chờ điều kiện dừng, tổng units không xác định. Khi đó percentage không có ý nghĩa; nên hiển thị trạng thái, số item đã xử lý hoặc thông tin throughput.
+For unbounded streams or processes waiting on a stop condition, total units are unknown. In these cases percentages are meaningless; display status, processed item count, or throughput metrics instead.
 
-## 9. Weighted progress và lựa chọn trọng số
+## 9. Weighted progress and choosing weights
 
-Một công thức tổng quát:
+A general formula:
 
 \[
 P = \frac{\sum_i w_i c_i}{\sum_i w_i} \times 100\%
 \]
 
-Trong đó:
+Where:
 
-- (w_i) là trọng số của work unit (i).
-- (c_i) là mức hoàn thành của unit, thường từ 0 đến 1.
-- (P) là phần trăm tổng hợp.
+- \(w_i\) is the weight of work unit \(i\).
+- \(c_i\) is the completion fraction of the unit, typically from 0 to 1.
+- \(P\) is the aggregated percentage.
 
-Ví dụ có ba step với weight lần lượt 1, 3 và 6. Step thứ nhất hoàn tất, step thứ hai đang hoàn thành 50%, step cuối chưa bắt đầu:
+For example, three steps have weights 1, 3, and 6. The first step is done, the second is 50% done, and the last has not started:
 
 \[
 P = \frac{1(1) + 3(0.5) + 6(0)}{1+3+6} \times 100 = 25\%
 \]
 
-### Chọn weight theo effort
+### Choosing weights by effort
 
-Weight có thể dựa trên effort ước lượng, số lượng work item, chi phí xử lý hoặc giá trị milestone. Cần chọn một cách có ý nghĩa và giữ nhất quán trong một process version.
+Weights can reflect estimated effort, work-item counts, processing cost, or milestone value. Pick one meaningful basis and apply it consistently within a process version.
 
-### Tránh weight tùy tiện
+### Avoid arbitrary weights
 
-Nếu các step có weight không được giải thích, percentage có thể tạo cảm giác chính xác giả. Người dùng có thể hiểu 80% là đã hoàn thành 80% thời gian hoặc công sức dù công thức chỉ là ước lượng.
+If step weights lack justification, percentages can create an illusion of false precision. Users might interpret 80% as 80% of time or effort completed even when the formula is only a rough estimate.
 
-### Weight theo dữ liệu runtime
+### Runtime data weights
 
-Với batch, weight có thể dựa trên số record thực tế. Nếu tổng record thay đổi khi process chạy, progress có thể giảm dù không có công việc nào bị hoàn tác. Cần định nghĩa denominator có được phép thay đổi không và UI giải thích ra sao.
+In batches, weights can come from actual record counts. If total records grow while the process runs, progress can drop even though no work was undone. Define whether the denominator may change and how the UI explains it.
 
-### Đóng băng progress policy
+### Pinning progress policies
 
-Progress calculation policy nên gắn với process definition version. Nếu đổi weight khi instance đang chạy, percentage lịch sử có thể thay đổi mà không có event công việc mới. Có thể pin policy lúc instance start hoặc tạo event migration có giải thích.
+Progress calculation policies should be pinned to the process definition version. Changing weights while instances are running could shift historical percentages without any new work events. Pin the policy at instance start or emit an explained migration event.
 
-## 10. Progress trong nhánh điều kiện
+## 10. Progress in conditional branches
 
-Process thường có nhánh `if/else`, switch hoặc gateway. Không phải mọi step trong definition đều được thực hiện ở một instance.
+Processes often contain `if/else` branches, switches, or gateways. Not every step in the definition executes in a single instance.
 
-Ví dụ:
+Example:
 
 ~~~text
 if order.total >= 1000 {
@@ -420,29 +420,29 @@ if order.total >= 1000 {
 }
 ~~~
 
-Nếu `order.total` là 500, nhánh `autoApprove` được chọn còn `requireManagerApproval` bị bỏ qua. Nếu mẫu số vẫn tính cả hai nhánh như hai step bắt buộc, progress sẽ không bao giờ đạt 100%.
+If `order.total` is 500, `autoApprove` is chosen while `requireManagerApproval` is bypassed. If the denominator still counts both branches as required steps, progress will never reach 100%.
 
 ### Eligible work units
 
-Mẫu số cần tính các work unit thực sự được chọn hoặc có khả năng tham gia theo semantics của instance. Step trong nhánh không được chọn có thể có trạng thái `NOT_APPLICABLE` hoặc `SKIPPED`.
+The denominator must count only work units actually selected or eligible to participate under the instance's semantics. Steps on unselected branches can have status `NOT_APPLICABLE` or `SKIPPED`.
 
-### Skipped không phải failed
+### Skipped is not failed
 
-Một step bị bỏ qua vì condition false có thể là kết quả hợp lệ. Không nên xem nó như lỗi hoặc công việc chưa hoàn tất.
+A step skipped because a condition evaluated to false can be a valid outcome. Never treat it as an error or incomplete work.
 
-### Branch selection event
+### Branch selection events
 
-Nên ghi event thể hiện branch nào được chọn và điều kiện quyết định. Điều này giúp progress projection biết nhánh nào thuộc phạm vi instance.
+Emit an event recording which branch was chosen and the deciding condition. This tells the progress projector which branches belong to the instance's scope.
 
 ### Re-evaluation
 
-Nếu process cho phép thay đổi dữ liệu làm branch được đánh giá lại, cần xác định liệu nhánh đã chọn có thể đổi sau khi bắt đầu hay không. Việc đổi nhánh có thể cần compensation và progress correction.
+If the process allows mutating data that causes branches to be re-evaluated, define whether an already-started branch can change. Switching branches may require compensation and progress correction.
 
-## 11. Progress trong vòng lặp
+## 11. Progress in loops
 
-Vòng lặp tạo nhiều iteration của cùng một step definition. Cần phân biệt step definition với step execution của từng iteration.
+Loops create multiple iterations of the same step definition. Distinguish step definitions from per-iteration step executions.
 
-Ví dụ:
+Example:
 
 ~~~text
 for each item in order.items {
@@ -450,33 +450,33 @@ for each item in order.items {
 }
 ~~~
 
-Nếu có 100 item và 65 item đã xử lý xong, progress theo item có thể là 65%. Tuy nhiên, mỗi item có thể có thời gian xử lý khác nhau và lỗi có thể được retry.
+If there are 100 items and 65 are finished, item-based progress can be 65%. However, each item may take different durations and errors may be retried.
 
 ### Iteration identity
 
-Mỗi iteration cần ID hoặc key ổn định, chẳng hạn item ID. Không nên dùng index nếu danh sách có thể được sắp xếp lại hoặc chèn phần tử.
+Each iteration needs a stable ID or key, such as item ID. Avoid using indices if the list can be reordered or have elements inserted.
 
-### Dynamic collection
+### Dynamic collections
 
-Nếu item được thêm trong lúc process chạy, tổng work units có thể tăng. Cần quy định collection được snapshot lúc start hay được đọc động.
+If items are added while the process runs, total work units can increase. Specify whether the collection is snapshotted at start or read dynamically.
 
-### Loop không biết trước số lần
+### Unbounded loops
 
-Với `while` loop hoặc event-driven loop, không có denominator cố định. Hiển thị số iteration, throughput hoặc current condition thường hợp lý hơn phần trăm.
+For `while` loops or event-driven loops, there is no fixed denominator. Displaying iteration counts, throughput, or current condition status is usually more sensible than a percentage.
 
-### Retry iteration
+### Retrying an iteration
 
-Một item xử lý thất bại rồi retry không nên được tính như hai item. Progress cần dựa trên logical work unit, còn attempts là thông tin riêng.
+An item that fails and retries must not be counted as two items. Progress must reflect logical work units while attempts are tracked separately.
 
 ### Partial completion
 
-Batch có thể có một số item thành công, một số item lỗi và một số item đang chờ. Progress nên hiển thị breakdown thay vì chỉ một con số tổng.
+A batch may have some items succeeded, some failed, and some waiting. Progress should display the breakdown rather than only a single aggregate number.
 
-## 12. Progress trong tác vụ song song
+## 12. Progress in parallel tasks
 
-Parallel block chạy nhiều branch đồng thời. Một parent scope chỉ hoàn tất khi join condition được thỏa mãn.
+A parallel block executes multiple branches concurrently. A parent scope finishes only when its join condition is satisfied.
 
-Ví dụ:
+Example:
 
 ~~~text
 parallel Fulfillment {
@@ -493,35 +493,35 @@ parallel Fulfillment {
 join all;
 ~~~
 
-### Tổng hợp theo branch
+### Aggregating across branches
 
-Nếu ba branch có weight bằng nhau, hai branch hoàn tất có thể tương ứng 66,7% của parallel block. Nếu branch có effort khác nhau, cần weight hoặc progress policy riêng.
+If three equally weighted branches have two finished, that can correspond to 66.7% of the parallel block. If branches differ in effort, apply weights or a dedicated progress policy.
 
 ### Join all
 
-Parent chỉ hoàn tất khi mọi branch bắt buộc hoàn tất. Branch lỗi có thể làm parent fail hoặc kích hoạt compensation theo policy.
+The parent completes only when all required branches finish. A failed branch can fail the parent or trigger compensation per policy.
 
 ### Join any
 
-Parent có thể tiếp tục khi một branch hoàn tất. Các branch còn lại có thể bị cancel hoặc tiếp tục chạy nền. Progress phải phản ánh semantics của join, không đợi các branch đã bị cancel.
+The parent can proceed when one branch completes. Remaining branches may be canceled or continue in the background. Progress must mirror join semantics rather than waiting on canceled branches.
 
 ### Quorum join
 
-Một số process yêu cầu tối thiểu (k) trong (n) branch thành công. Progress có thể dựa trên số branch đã đáp ứng quorum và trạng thái branch còn lại. Cần hiển thị rõ điều kiện hoàn tất.
+Some processes require at least \(k\) of \(n\) branches to succeed. Progress can reflect branches meeting quorum alongside remaining branch states. Clearly display the completion requirement.
 
-### Branch failure
+### Branch failures
 
-Nếu một branch fail nhưng các branch khác vẫn chạy, parent có thể ở `RUNNING`, `DEGRADED` hoặc `FAILING` tùy model. Không nên tự động đánh dấu parent failed trước khi join/error policy được xử lý.
+If one branch fails while others keep running, the parent may be `RUNNING`, `DEGRADED`, or `FAILING` depending on the model. Do not automatically mark the parent failed before the join/error policy resolves.
 
-### Race và cancellation
+### Races and cancellation
 
-Với race gateway, branch thắng có thể làm branch khác bị cancel. Branch bị cancel không nhất thiết là failure. Progress projection cần biết cancellation là hệ quả hợp lệ của race.
+In a race gateway, the winning branch may cancel other branches. A canceled branch is not necessarily a failure. Progress projections must recognize cancellation as a valid outcome of a race.
 
-## 13. Progress của human task
+## 13. Progress of human tasks
 
-Human task thường có thời gian chờ dài và trạng thái khác với service task.
+Human tasks generally have long wait times and different states compared to service tasks.
 
-Một lifecycle có thể là:
+A lifecycle can look like:
 
 ~~~text
 CREATED -> READY -> ASSIGNED -> CLAIMED -> IN_PROGRESS -> COMPLETED
@@ -532,65 +532,65 @@ CREATED -> READY -> ASSIGNED -> CLAIMED -> IN_PROGRESS -> COMPLETED
 
 ### Assignment
 
-Task có thể được giao cho một user, role hoặc group. Progress view cần cho biết task đang được giao cho ai hoặc nhóm nào theo quyền truy cập.
+Tasks can be assigned to a user, role, or group. Progress views need to show who or which group holds the task, respecting access permissions.
 
-### Claim và start
+### Claim and start
 
-Trong một số hệ thống, task được đưa vào inbox trước khi có người claim. Khi claim, task có owner cụ thể; khi start, người đó bắt đầu xử lý. Các mốc này có thể được dùng để tính thời gian chờ và thời gian làm việc.
+In some systems, tasks sit in an inbox before being claimed. Once claimed, the task has a specific owner; once started, that person begins work. These milestones can measure wait time versus active work time.
 
 ### Completion
 
-Human task có thể yêu cầu form submission, attachment, approval hoặc một decision. Task chỉ hoàn tất khi dữ liệu được xác thực và lưu bền vững.
+Human tasks can require form submission, attachments, approval, or a decision. Tasks complete only when data is validated and durably saved.
 
-### Delegation và reassignment
+### Delegation and reassignment
 
-Task có thể được chuyển người xử lý. Lịch sử cần ghi assignee trước/sau, actor và lý do. Reassignment không nên làm mất thời gian chờ đã tích lũy.
+Tasks can transfer owners. History must record prior/new assignees, actors, and reasons. Reassignment should not reset accumulated wait time.
 
-### Deadline và escalation
+### Deadlines and escalations
 
-Task có thể có `dueAt`, reminder và escalation policy. Dashboard có thể phân biệt chưa đến hạn, sắp đến hạn và quá hạn.
+Tasks can have `dueAt`, reminders, and escalation policies. Dashboards can distinguish on-track, due soon, and overdue.
 
 ### Privacy
 
-Không phải mọi người xem process đều được biết tên người xử lý hoặc nội dung form. Progress API cần áp dụng quyền theo task và dữ liệu.
+Not everyone viewing process progress may see handler names or form contents. Progress APIs must enforce permissions per task and data field.
 
-## 14. Progress của timer, event wait và external callback
+## 14. Progress of timers, event waits, and external callbacks
 
-Một process có thể dừng để chờ thời gian hoặc sự kiện bên ngoài.
+A process can pause to wait on time or external events.
 
-Ví dụ:
+Example:
 
 ~~~text
 wait for paymentConfirmation timeout 24h;
 ~~~
 
-Trong thời gian chờ, process có thể ở `WAITING`. Thông tin hữu ích gồm event đang chờ, thời điểm bắt đầu chờ, deadline, thời gian còn lại ước tính và cách xử lý timeout.
+While waiting, the process can be `WAITING`. Useful info includes the awaited event, wait start time, deadline, estimated time remaining, and timeout behavior.
 
-### Timer state
+### Timer states
 
-Timer có thể là scheduled, fired, cancelled hoặc expired. Cần ghi thời điểm dự kiến và thực tế, timezone và clock source.
+Timers can be scheduled, fired, canceled, or expired. Record scheduled and actual fire times, timezone, and clock source.
 
 ### Event correlation
 
-External event cần được ghép với đúng process instance và wait state. Correlation key nên ổn định và không chỉ dựa trên dữ liệu có thể trùng.
+External events must match the right process instance and wait state. Correlation keys should be stable and not rely solely on fields that can collide.
 
-### Duplicate callback
+### Duplicate callbacks
 
-External system có thể gửi callback nhiều lần. Event consumer cần idempotency để một callback không hoàn tất task hoặc tăng progress nhiều lần.
+External systems can send callbacks multiple times. Event consumers need idempotency so one callback does not complete a task or advance progress twice.
 
-### Late event
+### Late events
 
-Event có thể đến sau timeout. DSL cần quy định event đến muộn bị bỏ qua, được xem xét thủ công hay mở một nhánh xử lý bù.
+Events can arrive after a timeout. The DSL must define whether late events are ignored, manually reviewed, or trigger a compensating branch.
 
-### Waiting không phải idle vô hạn
+### Waiting is not infinite idleness
 
-Process ở `WAITING` vẫn có thể khỏe mạnh nếu đang chờ điều kiện hợp lệ. Cần phân biệt waiting bình thường với stuck state, nơi event đáng lẽ đã đến nhưng không có phản hồi trong giới hạn.
+A `WAITING` process can still be healthy if waiting on a valid condition. Distinguish normal waiting from a stuck state where an event should have arrived within limits.
 
-## 15. Milestone và stage-based progress
+## 15. Milestones and stage-based progress
 
-Milestone là mốc nghiệp vụ thể hiện một kết quả có ý nghĩa trong process. Nó thường dễ hiểu hơn phần trăm step hoàn thành.
+A milestone is a business marker representing a meaningful outcome in a process. It is often easier to understand than step-completion percentages.
 
-Ví dụ:
+Example:
 
 ~~~text
 milestone OrderAccepted;
@@ -599,7 +599,7 @@ milestone ShipmentDispatched;
 milestone DeliveryConfirmed;
 ~~~
 
-Một timeline có thể hiển thị:
+A timeline can display:
 
 ~~~text
 Order accepted       [Completed]
@@ -610,81 +610,81 @@ Delivery confirmed   [Pending]
 
 ### Milestone semantics
 
-Milestone nên có điều kiện đạt rõ ràng, có thể dựa trên event, output hoặc trạng thái của scope. Không nên đánh dấu milestone hoàn thành chỉ vì một step có tên tương tự đã chạy.
+Milestones need explicit achievement criteria based on events, outputs, or scope states. Do not mark a milestone complete merely because a similarly named step ran.
 
-### Milestone có thể không tuần tự
+### Non-sequential milestones
 
-Một số process có thể đạt nhiều milestone song song hoặc theo thứ tự khác nhau. UI nên thể hiện dependency thay vì ép mọi milestone vào một tuyến tính giả.
+Some processes reach multiple milestones in parallel or in varying orders. UIs should reflect dependencies rather than forcing milestones into an artificial linear list.
 
-### Stage
+### Stages
 
-Stage có thể nhóm nhiều step thành giai đoạn như `Validation`, `Approval`, `Fulfillment`. Stage progress được tổng hợp từ child steps hoặc milestone theo policy.
+Stages group multiple steps into phases like `Validation`, `Approval`, `Fulfillment`. Stage progress aggregates child steps or milestones per policy.
 
 ### Milestone rollback
 
-Nếu process có compensation hoặc re-open, một milestone có thể bị invalidated hoặc chuyển sang trạng thái compensated. Lịch sử cần giữ thời điểm đạt ban đầu và event làm thay đổi trạng thái.
+If a process runs compensation or reopens, a milestone can be invalidated or marked compensated. History must keep the initial achievement timestamp alongside the event that changed its state.
 
-## 16. Ước lượng thời gian còn lại
+## 16. Estimating time remaining
 
-Estimated Time Remaining (ETR) có thể hữu ích nhưng thường không chắc chắn.
+Estimated Time Remaining (ETR) can be helpful, though it is inherently uncertain.
 
-Một cách ước lượng đơn giản:
+A simple estimation formula:
 
 \[
 ETR = \frac{1-P}{P} \times T_{elapsed}
 \]
 
-Trong đó (P) là progress dạng tỷ lệ từ 0 đến 1. Công thức này giả định tốc độ tiến triển gần như ổn định, nên có thể sai với process có bước cuối dài hoặc waiting time không dự đoán được.
+Where \(P\) is progress as a ratio from 0 to 1. This formula assumes a roughly constant progress rate, so it can be inaccurate for processes with long final steps or unpredictable wait times.
 
 ### Historical duration
 
-Có thể ước lượng thời gian của từng step dựa trên các instance trước cùng process version, resource type và workload tương tự.
+Individual step durations can be estimated from prior instances of the same process version, resource type, and similar workloads.
 
-### Queue time và execution time
+### Queue time vs. execution time
 
-Tách thời gian chờ trong queue, thời gian worker thực thi và thời gian chờ external/human. Nếu chỉ lấy duration tổng, khó xác định bottleneck.
+Separate time spent waiting in queues, worker execution time, and external/human wait time. Aggregating only total duration makes it hard to pinpoint bottlenecks.
 
-### Percentile estimate
+### Percentile estimates
 
-Thay vì chỉ hiển thị một giá trị, có thể cung cấp khoảng dự kiến dựa trên p50/p90 của lịch sử. Cần nói rõ đây là ước lượng, không phải deadline cam kết.
+Instead of a single number, present an estimated range based on historical p50/p90. Make clear this is an estimate, not a guaranteed deadline.
 
-### Process chưa có đủ lịch sử
+### Insufficient history
 
-Với process version mới hoặc loại input hiếm, ETR có thể không đáng tin. UI nên hiển thị “chưa đủ dữ liệu để ước lượng” thay vì tạo số giả chính xác.
+For new process versions or rare input classes, ETR may be unreliable. The UI should display "insufficient data to estimate" rather than fabricating false precision.
 
 ### Waiting time
 
-Human approval hoặc external callback có thể chiếm phần lớn thời gian và khó dự đoán. Mô hình ước lượng cần tách waiting time khỏi processing time.
+Human approvals or external callbacks often dominate elapsed time and are hard to predict. Estimation models need to separate waiting time from active processing time.
 
-## 17. Tiến trình có thể tăng, giảm hoặc không xác định
+## 17. Progress that increases, decreases, or is indeterminate
 
-Một thanh progress truyền thống thường tăng từ 0 đến 100%, nhưng process thực tế có thể phức tạp hơn.
+A traditional progress bar rises from 0 to 100%, yet real processes can be more complex.
 
 ### Monotonic progress
 
-Progress monotonic chỉ tăng hoặc giữ nguyên. Nó phù hợp khi tập work units cố định và không có rollback.
+Monotonic progress only increases or stays flat. It fits fixed work-unit sets without rollbacks.
 
 ### Non-monotonic progress
 
-Progress có thể giảm khi thêm item mới, phát hiện lại work hoặc rollback một bước. Nếu cho phép, UI cần giải thích nguyên nhân thay đổi.
+Progress can drop when new items are added, work is rediscovered, or a step rolls back. If allowed, the UI needs to explain why the value changed.
 
 ### Indeterminate progress
 
-Khi không biết tổng work hoặc đang chờ một sự kiện không xác định thời điểm, hiển thị trạng thái đang xử lý/chờ thay vì percentage.
+When total work is unknown or waiting on an unscheduled event, show an active/waiting indicator rather than a percentage.
 
-### Progress có thể đạt 100% trước terminal state?
+### Can progress reach 100% before a terminal state?
 
-Nếu mọi work unit nghiệp vụ đã hoàn tất nhưng process còn bước cleanup hoặc audit, progress có thể là 100% trong khi instance chưa `COMPLETED`. Nên định nghĩa 100% chỉ khi process đạt terminal success hoặc tách `workProgress` và `lifecycleStatus`.
+If all business work units finished while the process still runs cleanup or auditing, progress could reach 100% before the instance becomes `COMPLETED`. Define 100% as reached only upon terminal success, or separate `workProgress` from `lifecycleStatus`.
 
-### Failed process
+### Failed processes
 
-Một instance fail ở 80% không có nghĩa 80% quy trình thành công. Có thể hiển thị `80% work completed before failure` cùng trạng thái `FAILED`, không nên chỉ hiển thị một thanh 80% màu xanh.
+An instance failing at 80% does not mean 80% of the process succeeded. Display `80% work completed before failure` alongside status `FAILED`, rather than showing a plain green 80% bar.
 
-## 18. Progress trong subprocess và hierarchical process
+## 18. Progress in subprocesses and hierarchical processes
 
-Một process có thể gọi subprocess hoặc tạo scope lồng nhau.
+A process can invoke subprocesses or create nested scopes.
 
-Ví dụ:
+Example:
 
 ~~~text
 process FulfillOrder {
@@ -695,33 +695,33 @@ process FulfillOrder {
 }
 ~~~
 
-Mỗi subprocess có instance hoặc execution scope riêng, nhưng parent cần tổng hợp trạng thái.
+Each subprocess has its own instance or execution scope, while the parent must aggregate status.
 
 ### Parent-child linkage
 
-Subprocess cần lưu parent instance ID và parent step execution ID. Điều này giúp điều hướng từ parent đến child và truy vấn tiến độ tổng thể.
+Subprocesses must store parent instance ID and parent step execution ID. This enables navigating from parent to child and querying overall progress.
 
 ### Aggregate status
 
-Parent có thể `RUNNING` khi child đang chạy; `WAITING` khi child chờ human task; `FAILED` khi child lỗi không được xử lý. Quy tắc aggregate cần được định nghĩa.
+The parent can be `RUNNING` while a child runs, `WAITING` while a child waits on a human task, or `FAILED` when a child hits an unhandled error. Aggregation rules must be defined.
 
 ### Aggregate progress
 
-Parent có thể tính progress từ subprocess weight hoặc milestone. Không nên cộng progress của parent step và toàn bộ child step cùng lúc nếu chúng đại diện cùng công việc, vì sẽ double-count.
+The parent can compute progress from subprocess weights or milestones. Never add parent step progress and all child step progress together if they represent the same work, as that double-counts.
 
-### Nhiều cấp nesting
+### Deep nesting
 
-Với process lồng sâu, API có thể trả summary ở cấp parent và cho phép truy vấn chi tiết từng child. Không nên tải toàn bộ cây execution lớn cho mọi request dashboard.
+For deeply nested processes, APIs can return summaries at the parent level and support drilling into child details on demand. Avoid loading massive entire execution trees on every dashboard request.
 
-## 19. Retry, timeout và compensation trong progress
+## 19. Retry, timeout, and compensation in progress
 
-Retry và compensation ảnh hưởng cách hiểu tiến độ.
+Retries and compensation change how progress is interpreted.
 
 ### Retry
 
-Một step fail tạm thời có thể retry. Logical step vẫn chưa hoàn tất cho đến khi một attempt thành công hoặc policy kết luận fail cuối cùng.
+A step failing transiently can retry. The logical step remains incomplete until an attempt succeeds or policy concludes terminal failure.
 
-Progress có thể hiển thị:
+Progress can display:
 
 ~~~text
 ReserveInventory
@@ -733,55 +733,55 @@ ReserveInventory
 
 ### Timeout
 
-Timeout có thể áp dụng cho step, task hoặc toàn process. Khi timeout, engine có thể fail, retry, escalate, chạy fallback hoặc compensation. Tracking cần cho biết timeout nào đã xảy ra và policy xử lý ra sao.
+Timeouts can apply to steps, tasks, or the entire process. On timeout, the engine can fail, retry, escalate, run fallback, or compensate. Tracking must show which timeout occurred and how policy handled it.
 
 ### Compensation
 
-Trong saga/process có side effect, lỗi ở bước sau có thể kích hoạt action bù trừ cho các bước trước. Khi đó progress có thể chuyển sang `COMPENSATING`; không nên tiếp tục hiển thị như đang đi về phía hoàn thành bình thường.
+In sagas or side-effecting processes, a later failure can trigger compensating actions for earlier steps. Progress can then transition to `COMPENSATING`; it should not continue displaying as moving normally toward completion.
 
-### Attempt progress và logical progress
+### Attempt progress vs. logical progress
 
-Attempt progress phản ánh lần thử hiện tại. Logical progress phản ánh step đã hoàn tất hay chưa. Nếu step retry ba lần rồi thành công, nó chỉ đóng góp một work unit hoàn thành.
+Attempt progress reflects the current try. Logical progress reflects whether the step as a whole finished. If a step retries three times and succeeds, it contributes only one completed work unit.
 
-### Retry delay
+### Retry delays
 
-Trong backoff, step có thể ở `RETRYING` hoặc `WAITING_RETRY`. UI nên hiển thị thời điểm retry tiếp theo và số lần đã thử, nếu người xem có quyền.
+During backoff, a step can be `RETRYING` or `WAITING_RETRY`. The UI should display the next retry timestamp and attempt count if the viewer has permission.
 
-## 20. Checkpoint và phục hồi tiến trình
+## 20. Checkpoints and progress recovery
 
-Theo dõi tiến trình cần tồn tại qua restart, crash hoặc deploy mới. Checkpoint lưu đủ trạng thái để engine biết tiếp tục từ đâu.
+Progress tracking must survive restarts, crashes, or new deployments. Checkpoints store sufficient state so the engine knows where to resume.
 
-Một checkpoint có thể chứa:
+A checkpoint can hold:
 
-- Process instance ID và definition version.
-- State version hoặc event sequence đã áp dụng.
-- Current scope và program counter/workflow position.
-- Trạng thái step/task/branch.
-- Variables hoặc reference đến process data.
-- Timer và subscription đang chờ.
-- Retry metadata và deadline.
-- Pending external operation ID.
-- Compensation state nếu có.
+- Process instance ID and definition version.
+- Applied state version or event sequence.
+- Current scope and program counter/workflow position.
+- Step/task/branch statuses.
+- Variables or references to process data.
+- Active timers and pending subscriptions.
+- Retry metadata and deadlines.
+- Pending external operation IDs.
+- Compensation state, if any.
 
-### Snapshot và event history
+### Snapshots and event history
 
-Có thể lưu snapshot định kỳ và replay event từ snapshot đến hiện tại. Snapshot giảm thời gian phục hồi; event history giữ lịch sử và khả năng tái dựng.
+Periodic snapshots can be saved and events replayed from the snapshot up to the present. Snapshots shorten recovery time; event history preserves auditability and reconstructability.
 
-### Exactly-once không phải giả định mặc định
+### Exactly-once is not a default assumption
 
-Message hoặc worker có thể xử lý lại sau crash. Step có side effect cần idempotency key hoặc operation ledger. Progress event phải chống duplicate để một action không bị tính hoàn thành hai lần.
+Messages or workers may reprocess after a crash. Steps with side effects need idempotency keys or operation ledgers. Progress events must deduplicate so an action is never counted complete twice.
 
 ### Checkpoint consistency
 
-Checkpoint cần được ghi nhất quán với event hoặc operation state liên quan. Nếu engine ghi `StepCompleted` nhưng chưa lưu output cần thiết, recovery có thể bỏ qua bước và làm process thiếu dữ liệu.
+Checkpoints must be persisted consistently with related events or operation state. If the engine records `StepCompleted` without persisting required output, recovery may skip the step and leave the process missing data.
 
 ### Definition version pinning
 
-Instance đang chạy thường cần tiếp tục theo semantics của definition version lúc khởi tạo. Nếu muốn migrate sang version mới, phải có migration plan và event ghi nhận thay đổi.
+Running instances normally need to continue under the semantics of the definition version active at launch. Migrating to a new version requires an explicit migration plan and an audit event recording the change.
 
-## 21. Persistence và event projection
+## 21. Persistence and event projection
 
-Một kiến trúc tracking có thể dùng event log làm nguồn lịch sử và tạo projection phục vụ truy vấn.
+A tracking architecture can use an event log as the historical source and build projections for querying.
 
 ~~~mermaid
 flowchart TD
@@ -799,29 +799,29 @@ flowchart TD
 
 ### Event store
 
-Event store lưu event append-only theo instance hoặc partition. Nó là cơ sở cho audit và rebuild projection.
+The event store persists events append-only per instance or partition. It serves as the foundation for auditing and rebuilding projections.
 
 ### Projection
 
-Projector tiêu thụ event và cập nhật bảng hoặc document có trạng thái hiện tại. Dashboard truy vấn projection thay vì replay toàn bộ event mỗi lần.
+Projectors consume events and update tables or documents holding current state. Dashboards query projections instead of replaying all events on every request.
 
 ### Eventual consistency
 
-Projection có thể chậm hơn engine. API cần trả `asOfSequence`, `updatedAt` hoặc state version để client biết dữ liệu được cập nhật đến đâu.
+Projections can lag slightly behind the engine. APIs should return `asOfSequence`, `updatedAt`, or state version so clients know how fresh the data is.
 
-### Rebuild projection
+### Rebuilding projections
 
-Nếu projection bị lỗi hoặc schema thay đổi, có thể rebuild từ event history. Projector cần idempotent và có thể chạy lại.
+If a projection corrupts or its schema changes, it can be rebuilt from event history. Projectors must be idempotent and safe to rerun.
 
 ### Snapshot retention
 
-Không phải mọi event kỹ thuật cần giữ mãi. Cần retention policy phân biệt audit events, detailed trace, progress snapshots và metrics aggregate.
+Not every technical event needs to be kept forever. Retention policies should differentiate audit events, detailed traces, progress snapshots, and aggregated metrics.
 
-## 22. API theo dõi tiến trình
+## 22. Progress tracking APIs
 
-API cần cung cấp cả summary và detail, đồng thời hỗ trợ truy vấn trạng thái mới nhất và lịch sử.
+APIs need to provide both summaries and details, supporting queries for both latest state and history.
 
-Ví dụ response summary:
+Example summary response:
 
 ~~~json
 {
@@ -852,99 +852,99 @@ Ví dụ response summary:
 }
 ~~~
 
-Đây là response minh họa. Contract thực tế cần định nghĩa timezone, numeric precision, nullability, pagination và cách biểu diễn progress không xác định.
+This is an illustrative response. Production contracts must define timezones, numeric precision, nullability, pagination, and how indeterminate progress is represented.
 
 ### Summary endpoint
 
-Trả status, progress, current step, start time, deadline và last update. Phù hợp với list view hoặc dashboard.
+Returns status, progress, current steps, start time, deadline, and last update. Fits list views or dashboards.
 
 ### Detail endpoint
 
-Trả step tree, branch, task, retry và milestone. Có thể phân trang hoặc tải theo scope.
+Returns step trees, branches, tasks, retries, and milestones. Can paginate or load scoped subtrees.
 
 ### Timeline endpoint
 
-Trả event history theo cursor hoặc sequence. Không nên tải toàn bộ event stream cho một request.
+Returns event history by cursor or sequence. Never load an entire unbounded event stream in one request.
 
 ### Subscribe/push updates
 
-Client có thể nhận update qua WebSocket, Server-Sent Events hoặc message subscription. Cần có sequence/cursor để client phục hồi nếu mất kết nối.
+Clients can receive updates over WebSockets, Server-Sent Events, or message subscriptions. Include sequence/cursor tokens so clients can recover after disconnects.
 
 ### Conditional requests
 
-API có thể hỗ trợ ETag hoặc state version để client chỉ lấy dữ liệu mới khi state đã đổi. Điều này giảm polling và tải server.
+APIs can support ETags or state versions so clients fetch new payloads only when state changed. This lowers polling overhead and server load.
 
-### Cancellation và control API
+### Cancellation and control APIs
 
-Theo dõi là read operation; pause, resume, cancel hoặc retry là control operation. Nên tách endpoint, permission và audit của các thao tác điều khiển khỏi API đọc tiến trình.
+Tracking is a read operation; pause, resume, cancel, or retry are control operations. Separate endpoints, permissions, and auditing for control commands from progress-reading APIs.
 
-## 23. Giao diện hiển thị tiến trình
+## 23. Progress visualization UIs
 
-UI cần chọn cách trình bày phù hợp với người xem và cấu trúc process.
+UIs must choose presentations suited to the audience and process structure.
 
 ### Progress bar
 
-Phù hợp với process có tổng work units xác định và calculation policy ổn định. Nên kèm label như `5/8 bước` để người dùng hiểu cơ sở phần trăm.
+Fits processes with fixed total work units and stable calculation policies. Pair with labels like `5/8 steps` so users understand the percentage's basis.
 
 ### Step list
 
-Hiển thị từng step với trạng thái, thời gian bắt đầu/kết thúc, người phụ trách và thông tin lỗi. Hữu ích với quy trình có thứ tự rõ.
+Displays each step with status, start/end timestamps, owner, and error details. Helpful for clearly ordered processes.
 
 ### Timeline
 
-Hiển thị event theo thời gian: bắt đầu, chờ, retry, hoàn tất, phê duyệt. Timeline giúp điều tra và hiểu thời gian chờ.
+Displays events chronologically: start, wait, retry, completion, approval. Timelines help investigate issues and understand wait times.
 
 ### Workflow graph
 
-Với branch và parallel flow, graph có thể cho thấy nhánh nào hoàn tất, đang chạy hoặc bị lỗi. Cần có cách hiển thị dễ hiểu khi graph lớn.
+For branches and parallel flows, graphs highlight which branches finished, are running, or failed. Large graphs need manageable presentation techniques.
 
 ### Milestone view
 
-Phù hợp với người dùng nghiệp vụ cần biết các mốc lớn hơn là chi tiết runtime.
+Suits business users who care about major checkpoints rather than runtime internals.
 
 ### Task inbox
 
-Human task có thể được hiển thị trong inbox với assignee, due date, priority và trạng thái.
+Human tasks can appear in an inbox with assignee, due date, priority, and status.
 
 ### Unknown/indeterminate state
 
-Nếu không thể tính percentage, UI nên hiển thị `Đang chờ xác nhận` hoặc `Đang xử lý` thay vì 0% hoặc 100% giả.
+When percentage cannot be computed, the UI should display `Awaiting confirmation` or `Processing` rather than a misleading 0% or 100%.
 
 ### Accessibility
 
-Không chỉ dùng màu để phân biệt completed, failed và waiting. Cần icon, text label, keyboard navigation và screen reader description.
+Never rely solely on color to distinguish completed, failed, and waiting states. Provide icons, text labels, keyboard navigation, and screen reader descriptions.
 
-## 24. Notification và cập nhật thời gian thực
+## 24. Real-time notifications and updates
 
-Progress có thể được đẩy đến client khi event quan trọng xảy ra.
+Progress updates can be pushed to clients when significant events occur.
 
-Các event đáng gửi notification:
+Events worth notifying on:
 
-- Process started hoặc completed.
-- Process failed hoặc timed out.
-- Human task được giao hoặc sắp đến hạn.
-- Task cần input từ người dùng.
+- Process started or completed.
+- Process failed or timed out.
+- Human task assigned or approaching deadline.
+- Task awaiting user input.
 - Critical branch failed.
-- Process chuyển sang compensation.
-- SLA có nguy cơ bị vi phạm.
+- Process entering compensation.
+- SLA at risk of breach.
 
-### Tránh notification quá nhiều
+### Avoiding notification fatigue
 
-Không nhất thiết gửi thông báo cho mỗi internal step hoặc heartbeat. Có thể gộp event, chỉ gửi transition quan trọng hoặc cho phép subscription theo instance, owner và severity.
+Do not notify on every internal step or heartbeat. Batch events, notify only on key transitions, or allow subscriptions scoped by instance, owner, and severity.
 
-### Ordering và replay
+### Ordering and replay
 
-Client có thể nhận event trễ hoặc trùng. Message cần sequence và event ID; client có thể deduplicate và yêu cầu replay từ cursor cuối cùng.
+Clients may receive events late or duplicated. Messages need sequence numbers and event IDs; clients can deduplicate and request replay from their last cursor.
 
-### Notification preference
+### Notification preferences
 
-Người dùng có thể chọn email, in-app hoặc webhook theo loại event. Cần giữ notification delivery status riêng với process status; email gửi thất bại không có nghĩa process fail.
+Users can choose email, in-app, or webhook per event type. Keep notification delivery status separate from process status; a failed email does not mean the process failed.
 
-## 25. SLA, deadline và escalation
+## 25. SLAs, deadlines, and escalations
 
-Process DSL có thể khai báo SLA ở cấp instance, stage hoặc task.
+A process DSL can declare SLAs at the instance, stage, or task level.
 
-Ví dụ:
+Example:
 
 ~~~text
 humanTask ManagerApproval {
@@ -954,176 +954,176 @@ humanTask ManagerApproval {
 }
 ~~~
 
-### Business calendar
+### Business calendars
 
-Deadline có thể tính theo giờ làm việc, ngày nghỉ và timezone thay vì thời gian liên tục. Cần xác định calendar version và timezone được dùng.
+Deadlines may follow working hours, holidays, and timezones rather than continuous wall time. Specify calendar versions and timezones used.
 
-### SLA clock
+### SLA clocks
 
-SLA clock có thể pause khi chờ khách hàng hoặc khi instance bị suspended. Policy cần quy định trạng thái nào dừng đồng hồ.
+An SLA clock can pause while waiting on a customer or while the instance is suspended. Policies must define which states pause the clock.
 
-### Warning threshold
+### Warning thresholds
 
-Có thể phát cảnh báo khi đã sử dụng 80% thời gian SLA hoặc khi estimated completion vượt deadline.
+Warnings can emit when 80% of SLA time is consumed or when estimated completion crosses the deadline.
 
-### Escalation
+### Escalations
 
-Khi task quá hạn, hệ thống có thể gửi reminder, chuyển assignee hoặc tạo incident. Escalation event cần được ghi trong history.
+When tasks run overdue, the system can send reminders, reassign, or open an incident. Escalation events must be logged in history.
 
-### SLA outcome
+### SLA outcomes
 
-SLA có thể đạt, vi phạm hoặc chưa xác định do dữ liệu thiếu. Không nên suy ra SLA breach chỉ từ việc process đang chạy lâu nếu chưa xét calendar, pause và policy.
+SLAs can be met, breached, or indeterminate due to missing data. Do not infer an SLA breach merely from long wall-clock runtime without accounting for calendars, pauses, and policy.
 
-## 26. Progress và workflow orchestration
+## 26. Progress and workflow orchestration
 
-Progress tracking là một phần của orchestration runtime nhưng không nên thay thế scheduler hoặc execution state machine.
+Progress tracking is part of the orchestration runtime, yet must not replace the scheduler or execution state machine.
 
 ### Scheduler
 
-Scheduler quyết định step nào đủ điều kiện chạy và worker nào nhận việc. Tracking ghi nhận ready/start/complete và thời gian chờ.
+The scheduler decides which steps are eligible to run and which workers receive work. Tracking records ready/start/complete events and wait durations.
 
 ### Worker
 
-Worker thực thi task và gửi result/event. Worker cần xác thực execution token, step identity và attempt để event được gắn đúng instance.
+Workers execute tasks and emit results/events. Workers must authenticate execution tokens, step identities, and attempts so events attach to the right instance.
 
 ### Queue
 
-Queue time có thể là bottleneck dù task chưa bắt đầu. Tracking nên tách `READY` hoặc `QUEUED` khỏi `RUNNING`.
+Queue time can become a bottleneck before a task even begins. Tracking should separate `READY` or `QUEUED` from `RUNNING`.
 
-### External service
+### External services
 
-Step gọi service ngoài có thể chờ response. Ghi external correlation ID giúp liên kết progress với hệ thống downstream.
+Steps calling external services may wait for callbacks. Recording external correlation IDs links progress to downstream systems.
 
 ### State machine
 
-Runtime state machine xác định transition hợp lệ. Progress projector tiêu thụ transition hoặc event để tạo summary. Không nên cho UI tự suy luận status từ tên step hoặc thứ tự trong DSL.
+The runtime state machine enforces valid transitions. Progress projectors consume transitions or events to build summaries. Never let the UI infer statuses from step names or declaration order in the DSL.
 
-## 27. Quan sát tiến trình và observability
+## 27. Progress observability and runtime telemetry
 
-Progress tracking tập trung vào trạng thái nghiệp vụ của instance. Observability cung cấp dữ liệu kỹ thuật để hiểu hiệu năng và lỗi của runtime.
+Progress tracking focuses on the business state of an instance. Observability provides technical telemetry on runtime performance and errors.
 
 ### Logs
 
-Log ghi sự kiện chi tiết, error và context. Cần có `instanceId`, `stepExecutionId`, `attemptId` và `correlationId` để truy vấn.
+Logs record detailed events, errors, and context. Include `instanceId`, `stepExecutionId`, `attemptId`, and `correlationId` for queries.
 
 ### Metrics
 
-Các metric hữu ích:
+Useful metrics:
 
-- Số instance theo status.
-- Số step đang chạy hoặc chờ.
-- Throughput instance hoàn tất mỗi phút/giờ.
-- Queue depth và queue wait time.
-- Step execution duration theo loại.
-- Retry rate và failure rate.
-- Human task age và overdue count.
+- Instances by status.
+- Running or waiting steps count.
+- Throughput of instances completed per minute/hour.
+- Queue depth and queue wait time.
+- Step execution duration by type.
+- Retry and failure rates.
+- Human task age and overdue count.
 - SLA compliance rate.
 - Progress update lag.
 - Event processing lag.
 
 ### Distributed tracing
 
-Trace có thể nối process engine với service call, database và worker. Span nên chứa instance/step identity nhưng tránh đưa dữ liệu cá nhân hoặc payload nhạy cảm vào attribute.
+Traces can link the process engine with service calls, databases, and workers. Spans should carry instance/step identities without putting personal data or sensitive payloads into attributes.
 
 ### Business observability
 
-Metrics nghiệp vụ có thể gồm số đơn hàng đã xử lý, số hồ sơ đang chờ duyệt hoặc tỷ lệ process hoàn tất đúng hạn. Cần tách khỏi metric runtime như CPU, latency và queue depth.
+Business metrics include orders processed, records awaiting approval, or on-time completion rates. Separate these from runtime metrics like CPU, latency, and queue depth.
 
 ### Stuck detection
 
-Một instance có thể bị stuck nếu không có event tiến triển trong thời gian bất thường, dù status vẫn `RUNNING`. Detection có thể dựa trên last progress event, heartbeat, expected duration và current wait reason.
+An instance may be stuck if it emits no progress events for an unusual duration despite remaining `RUNNING`. Detection can inspect last progress event, heartbeats, expected duration, and current wait reason.
 
-### Heartbeat
+### Heartbeats
 
-Worker hoặc long-running activity có thể gửi heartbeat để chứng minh còn hoạt động. Heartbeat không đồng nghĩa progress tăng; nó chỉ cho biết worker vẫn sống hoặc còn kiểm soát execution.
+Workers or long-running activities can send heartbeats to prove liveness. A heartbeat does not mean progress increased; it only confirms the worker is alive and still owns the execution.
 
-## 28. Security và quyền truy cập progress data
+## 28. Security and access control for progress data
 
-Process progress có thể tiết lộ thông tin khách hàng, trạng thái giao dịch, người phê duyệt, dữ liệu nội bộ hoặc logic nghiệp vụ.
+Process progress can expose customer details, transaction statuses, approvers, internal data, or business logic.
 
 ### Instance-level authorization
 
-Caller chỉ được xem instance thuộc tenant, project hoặc phạm vi được cấp quyền. Biết instance ID không đủ để có quyền đọc.
+Callers may only view instances belonging to their authorized tenant, project, or scope. Knowing an instance ID never suffices to grant read access.
 
 ### Field-level visibility
 
-Người dùng có thể được xem status nhưng không được xem input payload, secret, internal error hoặc tên người xử lý. API cần áp dụng field-level policy ở server.
+A user may view status without being permitted to see input payloads, secrets, internal errors, or handler names. APIs must enforce field-level policies on the server.
 
 ### Control permissions
 
-Quyền đọc progress khác quyền pause, resume, cancel, retry hoặc reassign task. Control operation cần authorization riêng và audit.
+Permission to read progress differs from permission to pause, resume, cancel, retry, or reassign tasks. Control operations require separate authorization and auditing.
 
-### Sensitive payload
+### Sensitive payloads
 
-Không nên lưu toàn bộ process variable vào event log nếu chỉ cần reference hoặc summary. Cần redaction, encryption, access log và retention policy.
+Do not store full process variables in event logs when references or summaries suffice. Apply redaction, encryption, access logging, and retention policies.
 
 ### Multi-tenant isolation
 
-Partition key, event query, cache và subscription phải bảo đảm dữ liệu instance của tenant này không lẫn sang tenant khác.
+Partition keys, event queries, caches, and subscriptions must ensure one tenant's instance data never leaks to another tenant.
 
-### Audit
+### Auditing
 
-Ghi nhận ai xem hoặc điều khiển process nếu policy yêu cầu, nhất là với workflow có dữ liệu nhạy cảm hoặc phê duyệt quan trọng.
+Log who viewed or controlled processes where policy demands, especially for workflows handling sensitive data or critical approvals.
 
-## 29. Tính nhất quán và xử lý race condition
+## 29. Consistency and handling race conditions
 
-Nhiều worker có thể cập nhật các step cùng lúc. Progress projection cần tránh mất update hoặc tính trùng.
+Multiple workers can update steps simultaneously. Progress projections must avoid lost updates or double counting.
 
 ### Optimistic concurrency
 
-Mỗi instance có state version. Update chỉ được áp dụng nếu version hiện tại khớp expected version; nếu không, transaction cần reload và xử lý lại.
+Each instance carries a state version. Updates apply only if the current version matches the expected version; otherwise, the transaction reloads and retries.
 
-### Event sequence
+### Event sequences
 
-Sequence number theo instance hoặc partition giúp phát hiện event đến sai thứ tự hoặc bị thiếu. Nếu event đến ngoài thứ tự, projector có thể buffer hoặc rebuild phần trạng thái liên quan.
+Per-instance or per-partition sequence numbers detect out-of-order or missing events. When out-of-order events arrive, projectors can buffer or rebuild affected state.
 
 ### Idempotent projection
 
-Projector cần lưu event ID đã xử lý hoặc dùng offset/transaction phù hợp để duplicate không làm tăng completed count lần nữa.
+Projectors must store processed event IDs or manage offsets transactionally so duplicates never increment completed counts twice.
 
 ### Concurrent branches
 
-Hai branch hoàn tất gần như đồng thời có thể cùng cập nhật parent progress. Cần atomic update hoặc projection tuần tự theo event stream.
+Two branches finishing nearly simultaneously may both update parent progress. Use atomic updates or sequential projection per event stream.
 
 ### Read consistency
 
-Dashboard có thể đọc projection eventual-consistent. UI nên hiển thị thời điểm cập nhật hoặc state version để người dùng biết snapshot có thể trễ so với engine.
+Dashboards may read eventually consistent projections. UIs should display the last-updated timestamp or state version so users know a snapshot could lag behind the engine.
 
-### Terminal state race
+### Terminal state races
 
-Một event `ProcessCompleted` có thể cạnh tranh với `ProcessCancelled` hoặc timeout. State machine cần quy định transition thắng theo sequence, compare-and-set hoặc cancellation policy; không thể để trạng thái cuối phụ thuộc race ngẫu nhiên.
+A `ProcessCompleted` event can race against `ProcessCancelled` or a timeout. The state machine must pick the winning transition deterministically via sequences, compare-and-set, or cancellation policy; final state must never depend on random races.
 
-## 30. API query và phân trang
+## 30. Query APIs and pagination
 
-Process có thể có hàng nghìn step execution hoặc hàng triệu event. API cần hỗ trợ truy vấn theo cấp và pagination.
+Processes can accumulate thousands of step executions or millions of events. APIs must support hierarchical queries and pagination.
 
 ### List instances
 
-Filter theo status, definition, owner, created time, tenant và SLA state. Cần giới hạn page size và hỗ trợ cursor.
+Filter by status, definition, owner, creation time, tenant, and SLA state. Enforce page size limits and support cursors.
 
 ### Get instance summary
 
-Trả trạng thái tổng, progress summary, current step và timestamps.
+Return overall status, progress summary, current steps, and timestamps.
 
 ### Get step tree
 
-Trả step/scope hierarchy. Có thể hỗ trợ `depth`, `includeBranches` hoặc `includeTasks` để giới hạn payload.
+Return the step/scope hierarchy. Support `depth`, `includeBranches`, or `includeTasks` flags to bound payload sizes.
 
 ### Get event timeline
 
-Trả event theo sequence hoặc time range, với cursor để lấy trang tiếp theo.
+Return events by sequence or time range, with cursors for subsequent pages.
 
 ### Subscribe
 
-Subscription có thể theo instance ID hoặc filter. Cần authorization khi tạo subscription và khi phát từng event.
+Subscriptions can filter by instance ID or predicates. Enforce authorization both at subscription creation and when emitting each event.
 
-### State version và ETag
+### State version and ETag
 
-Client có thể gửi `If-None-Match` hoặc expected version để giảm tải khi state không đổi. API cần bảo đảm version đại diện đúng snapshot trả về.
+Clients can send `If-None-Match` or expected versions to reduce payload transfer when state has not changed. Ensure returned versions accurately reflect returned snapshots.
 
-## 31. Ví dụ DSL khai báo tracking policy
+## 31. DSL example declaring tracking policies
 
-Một process DSL có thể cho phép khai báo milestone, weight, visibility và SLA.
+A process DSL can allow declaring milestones, weights, visibility, and SLAs.
 
 ~~~text
 process FulfillOrder(order: Order) {
@@ -1159,22 +1159,22 @@ process FulfillOrder(order: Order) {
 }
 ~~~
 
-Đây là cú pháp minh họa, không phải cú pháp của một engine cụ thể. Một implementation cần định nghĩa:
+This is illustrative syntax, not the syntax of a specific engine. An implementation must define:
 
-- `weight` có áp dụng cho step bị skip không.
-- Milestone có thể bị invalidate hay không.
-- Human task bắt đầu tính progress khi ready, assigned hay completed.
-- Percentage có tính step đang chạy một phần không.
-- `expose` kiểm soát dữ liệu hiển thị cho API hay chỉ là metadata UI.
-- SLA tính theo calendar nào và có pause khi waiting không.
+- Does `weight` apply to skipped steps?
+- Can milestones be invalidated?
+- Do human tasks begin contributing progress when ready, assigned, or completed?
+- Do percentages count partially running steps?
+- Does `expose` enforce API visibility or serve purely as UI metadata?
+- Which calendar calculates SLAs, and do clocks pause while waiting?
 
-### Tách progress policy khỏi execution logic
+### Separating progress policy from execution logic
 
-Progress policy nên mô tả cách quan sát và tổng hợp. Không nên để một phép tính phần trăm thay đổi semantics điều phối của process. Step vẫn được scheduler chạy theo dependency và condition; progress projector chỉ đọc các sự kiện runtime để tính summary.
+Progress policies should describe observation and aggregation. Never let percentage calculations change process orchestration semantics. The scheduler still executes steps by dependencies and conditions; the progress projector simply reads runtime events to compute summaries.
 
-## 32. Ví dụ tính progress bằng dữ liệu runtime
+## 32. Example computing progress from runtime data
 
-Giả sử process có các work unit:
+Suppose a process has these work units:
 
 | Step | Weight | Status | Completion fraction |
 |---|---:|---|---:|
@@ -1184,25 +1184,25 @@ Giả sử process có các work unit:
 | CreateShipment | 3 | PENDING | 0.0 |
 | ConfirmDelivery | 1 | PENDING | 0.0 |
 
-Tổng weight là 10. Weighted progress:
+Total weight is 10. Weighted progress:
 
 \[
 P = \frac{1 + 2 + 3(0.5)}{10} \times 100 = 45\%
 \]
 
-Nếu step đang chạy không có completion fraction đáng tin cậy, có thể tính theo trạng thái nhị phân: chỉ completed step được tính. Khi đó progress là 30%. Hai con số đều có thể đúng theo policy khác nhau; UI phải cho biết phương pháp đang dùng.
+If a running step lacks a reliable completion fraction, binary step status can be used instead: only completed steps count. That gives 30% progress. Both numbers are valid under different policies; the UI must indicate which method is in use.
 
 ### Completion fraction
 
-Một step có thể cung cấp progress nội bộ nếu bản thân nó xử lý nhiều work units. Ví dụ import 500 record, đã xử lý 250 record thì step có completion fraction 0.5. Runtime cần xác thực fraction nằm trong miền hợp lệ và xác định denominator có ổn định không.
+A step can report internal progress if it processes many work units—for instance, importing 250 out of 500 records gives a completion fraction of 0.5. The runtime must clamp fractions to valid bounds and know whether the denominator is stable.
 
-### Không cộng progress lồng nhau hai lần
+### Do not double-count nested progress
 
-Nếu step `ImportData` có weight 5 và subprocess con gồm các task có tổng weight 5, parent không được tính cả step 5 lẫn child 5 như hai phần việc độc lập. Có thể dùng child progress để xác định completion fraction của parent step.
+If step `ImportData` has weight 5 and its child subprocess contains tasks totaling weight 5, the parent must not count both the step's 5 and the children's 5 as independent work. Child progress can determine the parent step's completion fraction.
 
-## 33. Java: mô hình hóa progress snapshot
+## 33. Java: modeling progress snapshots
 
-Một implementation Java có thể biểu diễn trạng thái step và policy tiến độ riêng.
+A Java implementation can represent step statuses and progress policies cleanly.
 
 ~~~java
 enum ExecutionStatus {
@@ -1235,9 +1235,9 @@ record ProgressSnapshot(
 ) {}
 ~~~
 
-`percentage` dùng `Double` nullable để biểu diễn indeterminate progress. Trong API production có thể dùng decimal hoặc integer basis points để kiểm soát rounding và tránh floating-point artifacts.
+`percentage` uses nullable `Double` to represent indeterminate progress. Production APIs can use `BigDecimal` or integer basis points to control rounding and avoid floating-point artifacts.
 
-### Tính weighted progress
+### Calculating weighted progress
 
 ~~~java
 static double weightedProgress(List<StepProgress> steps) {
@@ -1246,7 +1246,7 @@ static double weightedProgress(List<StepProgress> steps) {
 
     for (StepProgress step : steps) {
         if (step.status() == ExecutionStatus.SKIPPED) {
-            continue; // chỉ hợp lệ nếu policy loại skipped khỏi denominator
+            continue; // valid only if policy excludes skipped steps from denominator
         }
 
         double weight = step.weight();
@@ -1265,142 +1265,142 @@ static double weightedProgress(List<StepProgress> steps) {
 }
 ~~~
 
-Đây là ví dụ minh họa. Quy tắc loại `SKIPPED`, xử lý failed/cancelled, branch không được chọn và denominator động phải đến từ progress policy của process, không nên bị hard-code tùy tiện trong hàm tổng quát.
+This is an illustrative example. Rules for excluding `SKIPPED`, handling failed/canceled steps, unselected branches, and dynamic denominators must come from the process's progress policy rather than being arbitrarily hard-coded in a generic helper.
 
-### Cập nhật snapshot an toàn
+### Updating snapshots safely
 
-Progress projector nên xử lý event theo ID và sequence, rồi ghi state cùng version trong một transaction hoặc một cơ chế bảo đảm tương đương. Nếu event bị duplicate, completed weight không được cộng thêm lần nữa.
+Progress projectors should process events by ID and sequence, persisting state and version inside a single transaction or equivalent mechanism. If an event is duplicated, `completedWeight` must not be added again.
 
-## 34. Kiểm thử progress tracking
+## 34. Testing progress tracking
 
-Progress tracking cần được kiểm thử ở cả state machine, event processing, phép tính và API.
+Progress tracking must be tested across state machines, event processing, calculations, and APIs.
 
 ### State transition tests
 
-Kiểm tra các chuyển trạng thái hợp lệ và từ chối chuyển trạng thái không hợp lệ. Ví dụ `COMPLETED -> RUNNING` không nên xảy ra nếu definition không hỗ trợ reopen.
+Test valid state transitions and rejection of invalid transitions. For example, `COMPLETED -> RUNNING` must not occur if the definition does not support reopening.
 
 ### Sequential process tests
 
-Xác nhận step hoàn tất theo thứ tự, progress tăng theo policy và instance chỉ completed khi mọi điều kiện terminal được thỏa.
+Verify steps finish in order, progress increases per policy, and the instance completes only when all terminal conditions are satisfied.
 
 ### Branch tests
 
-Kiểm tra nhánh được chọn, nhánh không được chọn, join all, join any, quorum và cancellation.
+Test selected branches, unselected branches, join-all, join-any, quorum, and cancellation.
 
 ### Loop tests
 
-Kiểm tra iteration identity, dynamic collection, retry một item và denominator thay đổi.
+Test iteration identity, dynamic collections, retrying a single item, and changing denominators.
 
 ### Parallel concurrency tests
 
-Cho nhiều branch hoàn tất đồng thời, xác nhận parent status và progress không mất update hoặc tính trùng.
+Have multiple branches complete simultaneously and verify parent status and progress neither drop updates nor double-count.
 
 ### Human task tests
 
-Kiểm tra assignment, claim, reassignment, completion, expiry, escalation và quyền xem.
+Test assignment, claim, reassignment, completion, expiration, escalation, and view permissions.
 
 ### Event idempotency tests
 
-Gửi cùng event nhiều lần và xác nhận projection chỉ áp dụng một lần.
+Send the same event multiple times and confirm the projection applies it only once.
 
 ### Recovery tests
 
-Restart engine giữa step, sau side effect nhưng trước checkpoint, trong retry hoặc khi chờ callback. Xác nhận process tiếp tục đúng và progress không lùi sai.
+Restart the engine mid-step, after side effects before checkpointing, during retries, or while waiting on callbacks. Verify the process resumes accurately and progress never regresses erroneously.
 
 ### Progress formula tests
 
-Kiểm tra weight, skipped, failed, indeterminate, partial step, branch và rounding. So sánh snapshot với expected result theo policy.
+Test weights, skipped steps, failures, indeterminate states, partial steps, branches, and rounding. Compare snapshots against expected policy outcomes.
 
 ### API and authorization tests
 
-Kiểm tra pagination, cursor, ETag, state version, tenant isolation và field-level visibility.
+Test pagination, cursors, ETags, state versions, tenant isolation, and field-level visibility.
 
-## 35. Những lỗi thiết kế thường gặp
+## 35. Common design mistakes
 
-**Dùng số step hoàn tất chia tổng step cho mọi process.** Công thức này sai với branch, loop, optional step và subprocess. Cần progress policy hiểu cấu trúc runtime.
+**Using completed steps divided by total steps for all processes.** This breaks on branches, loops, optional steps, and subprocesses. Progress policies must understand runtime structure.
 
-**Coi thời gian đã trôi qua là phần trăm hoàn thành.** Process có waiting time và step duration khác nhau; elapsed time không tự phản ánh work done.
+**Treating elapsed time as percentage complete.** Processes vary in wait times and step durations; elapsed time does not measure work done.
 
-**Tính cả mọi nhánh không được chọn vào mẫu số.** Instance có thể không bao giờ đạt 100%. Cần trạng thái `NOT_APPLICABLE` hoặc branch-aware denominator.
+**Counting unselected branches in the denominator.** Instances could never reach 100%. Use `NOT_APPLICABLE` or branch-aware denominators.
 
-**Đếm retry như công việc mới.** Một step retry nhiều lần vẫn là một logical work unit. Attempts phải được theo dõi riêng.
+**Counting retries as new work.** A step retrying several times remains one logical work unit. Track attempts separately.
 
-**Coi skipped là failed.** Step bị bỏ qua hợp lệ theo điều kiện không phải lỗi.
+**Treating skipped as failed.** A step legitimately bypassed by a condition is not an error.
 
-**Đánh dấu parent hoàn tất khi worker trả về.** Cần chờ commit, join condition hoặc postcondition cần thiết.
+**Marking the parent complete when a worker returns.** Wait for required commits, join conditions, or postconditions.
 
-**Không gắn event với instance/step version.** Event trễ hoặc sai instance có thể cập nhật nhầm tiến trình.
+**Not tagging events with instance/step versions.** Stale or misrouted events can corrupt progress.
 
-**Không chống duplicate event.** Message redelivery có thể làm progress tăng nhiều lần.
+**Not preventing duplicate events.** Broker redeliveries can inflate progress multiple times.
 
-**Lưu percentage nhưng không lưu policy.** Khi công thức thay đổi, số liệu lịch sử không thể giải thích.
+**Storing percentages without storing the policy.** When formulas change, historical figures become unexplainable.
 
-**Để progress giảm mà không có giải thích.** Denominator động hoặc rollback có thể làm phần trăm giảm; cần hiển thị nguyên nhân và policy.
+**Letting progress decrease without explanation.** Dynamic denominators or rollbacks can lower percentages; surface the cause and policy.
 
-**Đưa toàn bộ event vào một API response.** Instance lớn có thể tạo payload khổng lồ. Cần summary, detail và timeline pagination.
+**Returning all events in a single API response.** Large instances produce massive payloads. Separate summaries, details, and paginated timelines.
 
-**Nhầm waiting với stuck.** Chờ callback hoặc phê duyệt có thể là trạng thái hợp lệ; cần deadline và heartbeat để phân biệt.
+**Confusing waiting with stuck.** Waiting on callbacks or approvals can be valid; use deadlines and heartbeats to distinguish them.
 
-**Không phân biệt process status với notification delivery.** Email thất bại không có nghĩa process thất bại.
+**Conflating process status with notification delivery.** A failed email does not mean the process failed.
 
-**Cho phép mọi người điều khiển instance chỉ vì xem được progress.** Read permission và control permission phải tách riêng.
+**Letting anyone control an instance just because they can view progress.** Separate read permissions from control permissions.
 
-## 36. Quy trình triển khai progress tracking cho process DSL
+## 36. Process for implementing progress tracking in a process DSL
 
-Một quy trình thực tế có thể gồm:
+A practical implementation sequence:
 
-1. **Xác định người xem:** người khởi tạo, người xử lý, operator, quản lý và auditor.
-2. **Định nghĩa execution identity:** process instance, scope, step execution, task và attempt ID.
-3. **Định nghĩa state machine:** trạng thái instance/step/task, transition và terminal state.
-4. **Thiết kế event contract:** event type, sequence, timestamp, actor, correlation và idempotency.
-5. **Xác định progress semantics:** step count, weighted, milestone, work-unit hoặc indeterminate.
-6. **Xử lý cấu trúc flow:** branch, loop, parallel join, subprocess, skip và compensation.
-7. **Thiết kế human task:** assignment, claim, due date, escalation và completion.
-8. **Thiết kế persistence:** event store, snapshot, checkpoint, projection và recovery.
-9. **Xây progress API:** summary, step detail, timeline, subscription và state version.
-10. **Thiết kế UI:** progress bar, step list, graph, milestone, timeline và task inbox.
-11. **Tích hợp SLA/notification:** business calendar, deadline, escalation và delivery tracking.
-12. **Thiết kế observability:** logs, metrics, traces, heartbeat và stuck detection.
-13. **Thiết kế security:** tenant isolation, field visibility, read/control permission và retention.
-14. **Kiểm thử:** concurrency, duplicate event, branch, retry, recovery, calculation và API.
+1. **Identify viewers:** initiators, performers, operators, managers, and auditors.
+2. **Define execution identities:** process instance, scope, step execution, task, and attempt IDs.
+3. **Define state machines:** instance/step/task states, transitions, and terminal states.
+4. **Design event contracts:** event types, sequences, timestamps, actors, correlation, and idempotency.
+5. **Define progress semantics:** step count, weighted, milestone, work-unit, or indeterminate.
+6. **Handle flow constructs:** branches, loops, parallel joins, subprocesses, skips, and compensation.
+7. **Design human tasks:** assignment, claim, due dates, escalation, and completion.
+8. **Design persistence:** event store, snapshots, checkpoints, projections, and recovery.
+9. **Build progress APIs:** summaries, step details, timelines, subscriptions, and state versions.
+10. **Design UIs:** progress bars, step lists, graphs, milestones, timelines, and task inboxes.
+11. **Integrate SLAs/notifications:** business calendars, deadlines, escalations, and delivery tracking.
+12. **Design observability:** logs, metrics, traces, heartbeats, and stuck detection.
+13. **Design security:** tenant isolation, field visibility, read/control permissions, and retention.
+14. **Test:** concurrency, duplicate events, branches, retries, recovery, calculations, and APIs.
 
-## 37. Checklist cho một process instance đang chạy
+## 37. Checklist for a running process instance
 
-Khi xem hoặc điều tra một instance, cần có thể xác định:
+When inspecting or investigating an instance, it should be possible to determine:
 
-- Instance thuộc definition và version nào?
-- Status hiện tại là gì và transition gần nhất xảy ra khi nào?
-- Step/scope nào đang chạy, chờ, retry hoặc lỗi?
-- Có branch song song nào chưa join không?
-- Có step bị skip hoặc không áp dụng không?
-- Human task đang được giao cho ai và deadline nào?
-- Event hoặc callback nào đang được chờ?
-- Progress percentage được tính theo policy nào?
-- Tổng work units có cố định hay có thể thay đổi?
-- Progress snapshot được cập nhật đến sequence nào?
-- Có retry, compensation hoặc timeout nào đã xảy ra?
-- Checkpoint mới nhất có đủ để phục hồi không?
-- Instance có heartbeat hoặc event tiến triển gần đây không?
-- SLA còn bao lâu hoặc đã vi phạm chưa?
-- Người xem có quyền truy cập dữ liệu và thao tác điều khiển nào?
-- Có thể truy vết từ summary đến step, event và log tương ứng không?
+- Which definition and version does the instance belong to?
+- What is the current status and when did the latest transition happen?
+- Which steps/scopes are running, waiting, retrying, or failed?
+- Are any parallel branches unjoined?
+- Are any steps skipped or not applicable?
+- Who holds any open human tasks and what are their deadlines?
+- Which events or callbacks are being awaited?
+- Under what policy is progress percentage computed?
+- Are total work units fixed or dynamic?
+- Up to which sequence is the progress snapshot updated?
+- Have any retries, compensations, or timeouts occurred?
+- Is the latest checkpoint sufficient for recovery?
+- Does the instance have recent heartbeats or progress events?
+- How much SLA time remains or has it been breached?
+- Which data and control actions is the viewer authorized to access?
+- Can one trace from summary down to individual steps, events, and logs?
 
-## 38. Kết quả cần có sau khi thiết kế theo dõi tiến trình
+## 38. Expected deliverables after designing progress tracking
 
-Một cơ chế progress tracking hoàn chỉnh cho process DSL thường cung cấp:
+A complete progress tracking system for a process DSL typically provides:
 
-- **Execution identity model:** definition/version, instance, scope, step, task và attempt identity.
-- **State machine:** lifecycle của process, step, branch và human task.
-- **Event contract:** event ID, sequence, timestamp, actor, causality và idempotency.
-- **Progress policy:** count, weighted progress, work-unit progress, milestones và indeterminate mode.
-- **Flow semantics:** branch, loop, parallel join, subprocess, skip, retry và compensation.
-- **Checkpoint/recovery model:** snapshot, event replay, state version và definition version pinning.
-- **Persistence/projection:** event store, current-state view, timeline và rebuild strategy.
-- **API contract:** summary, detail, timeline, subscription, pagination và conditional read.
-- **User experience:** progress bar, step list, graph, milestone, task inbox và notification.
-- **SLA model:** deadline, business calendar, pause, warning và escalation.
-- **Observability:** logs, metrics, distributed trace, heartbeat và stuck detection.
-- **Security/governance:** authorization, tenant isolation, redaction, audit và retention.
-- **Test suite:** state transition, concurrency, duplicate event, branch, loop, recovery, formula và API security.
+- **Execution identity model:** definition/version, instance, scope, step, task, and attempt identities.
+- **State machines:** lifecycles for processes, steps, branches, and human tasks.
+- **Event contract:** event IDs, sequences, timestamps, actors, causality, and idempotency.
+- **Progress policies:** count, weighted progress, work-unit progress, milestones, and indeterminate mode.
+- **Flow semantics:** branches, loops, parallel joins, subprocesses, skips, retries, and compensation.
+- **Checkpoint/recovery model:** snapshots, event replay, state versions, and definition version pinning.
+- **Persistence/projection:** event store, current-state views, timelines, and rebuild strategies.
+- **API contract:** summary, detail, timeline, subscriptions, pagination, and conditional reads.
+- **User experience:** progress bars, step lists, graphs, milestones, task inboxes, and notifications.
+- **SLA model:** deadlines, business calendars, pauses, warnings, and escalations.
+- **Observability:** logs, metrics, distributed traces, heartbeats, and stuck detection.
+- **Security/governance:** authorization, tenant isolation, redaction, auditing, and retention.
+- **Test suite:** state transitions, concurrency, duplicate events, branches, loops, recovery, formulas, and API security.
 
-Theo dõi tiến trình giúp biến một process instance đang chạy thành trạng thái có thể quan sát, giải thích và điều phối. Thiết kế tốt cần tách lifecycle status khỏi percentage, định danh rõ instance/step/task/attempt, ghi event có thứ tự và xử lý duplicate, đồng thời định nghĩa progress policy phù hợp với branch, loop, parallel flow và human task. Checkpoint cùng persistence bảo đảm tiến trình có thể tiếp tục sau sự cố; API và UI trình bày summary, milestone, timeline và bước đang chờ theo đúng quyền. Khi progress được tính từ dữ liệu runtime có version và evidence, thay vì suy đoán từ thời gian hoặc số dòng trong DSL, người dùng có thể hiểu chính xác quy trình đã đạt đến đâu và hệ thống vận hành có thể phát hiện sớm điểm nghẽn, lỗi và nguy cơ vi phạm SLA.
+Progress tracking turns a running process instance into observable, explainable, and manageable state. Good designs separate lifecycle status from percentage, clearly identify instances/steps/tasks/attempts, record ordered events while deduplicating, and define progress policies suited to branches, loops, parallel flows, and human tasks. Checkpoints and persistence ensure progress survives faults; APIs and UIs present summaries, milestones, timelines, and waiting steps according to permissions. When progress is computed from versioned, evidenced runtime data—rather than guessed from elapsed time or line counts in the DSL—users know accurately where a process stands and operations can catch bottlenecks, errors, and SLA risks early.

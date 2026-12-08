@@ -1,25 +1,25 @@
-# Preflight cache trong CORS
+# Preflight Cache in CORS
 
-> **Chương:** CORS nâng cao  
-> **Chủ đề:** Preflight cache  
-> **Module:** `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY` — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+> **Chapter:** Advanced CORS  
+> **Topic:** Preflight cache  
+> **Module:** `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY` — analyzing security boundaries between the browser, origins, cookies, and web applications to understand the Same-Origin Policy, CORS, and isolation mechanisms; practicing XSS, CSRF, and clickjacking defenses using CSP, Trusted Types, security headers, and real-world behavior verification.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao browser gửi CORS preflight và dữ liệu nào được gửi trong request `OPTIONS`.
-2. Phân biệt **CORS-preflight cache** với HTTP cache và cache response nghiệp vụ.
-3. Cấu hình `Access-Control-Max-Age`, hiểu thời hạn, giới hạn nội bộ của browser và các điều kiện cache khớp request.
-4. Dự đoán khi nào browser có thể bỏ qua preflight, khi nào phải gửi lại và vì sao thay đổi CORS policy không phải lúc nào cũng có hiệu lực tức thì.
-5. Phân tích tác động của cache đối với request có credentials, cấu hình CORS động và triển khai thay đổi chính sách.
-6. Dùng DevTools và Node.js để quan sát lần đầu có `OPTIONS`, lần sau tái sử dụng preflight cache và hành vi khi cache hết hạn hoặc URL thay đổi.
+1. Explain why the browser sends a CORS preflight and what data is sent in the `OPTIONS` request.
+2. Distinguish the **CORS-preflight cache** from HTTP caches and business-response caches.
+3. Configure `Access-Control-Max-Age`, understand its duration, internal browser limits, and cache-matching conditions.
+4. Predict when the browser can skip a preflight, when it must send one again, and why CORS policy changes do not always take effect immediately.
+5. Analyze the impact of caching on credentialed requests, dynamic CORS configurations, and policy rollouts.
+6. Use DevTools and Node.js to observe `OPTIONS` on the first request, preflight cache reuse on subsequent requests, and behavior when the cache expires or the URL changes.
 
-## 1. Ôn lại CORS preflight
+## 1. Reviewing CORS Preflight
 
-**CORS (Cross-Origin Resource Sharing)** cho phép server khai báo origin nào được JavaScript đọc response cross-origin. Với một số request, browser phải hỏi server trước bằng một request `OPTIONS` gọi là **preflight**.
+**CORS (Cross-Origin Resource Sharing)** allows a server to declare which origins may have JavaScript read cross-origin responses. For certain requests, the browser must ask the server beforehand using an `OPTIONS` request called a **preflight**.
 
-Ví dụ, trang `http://localhost:3000` chạy:
+For example, a page at `http://localhost:3000` runs:
 
 ```js
 const response = await fetch('http://localhost:4000/items/42', {
@@ -32,7 +32,7 @@ const response = await fetch('http://localhost:4000/items/42', {
 });
 ```
 
-Request dùng phương thức `PUT`, không thuộc nhóm method CORS-safelisted; `Content-Type: application/json` và header tùy chỉnh `X-Lab-Tag` cũng khiến browser cần preflight. Trước khi gửi `PUT`, browser thường gửi:
+The request uses `PUT`, which is not a CORS-safelisted method; `Content-Type: application/json` and the custom header `X-Lab-Tag` also cause the browser to require a preflight. Before sending `PUT`, the browser typically sends:
 
 ```http
 OPTIONS /items/42 HTTP/1.1
@@ -42,7 +42,7 @@ Access-Control-Request-Method: PUT
 Access-Control-Request-Headers: content-type,x-lab-tag
 ```
 
-Server trả lời nếu chấp nhận:
+If accepted, the server replies:
 
 ```http
 HTTP/1.1 204 No Content
@@ -53,94 +53,94 @@ Access-Control-Max-Age: 60
 Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 ```
 
-Nếu preflight thành công, browser mới gửi request `PUT` thật. Response của request thật cũng phải vượt qua kiểm tra CORS, ví dụ có `Access-Control-Allow-Origin` phù hợp. **Preflight thành công không tự động làm mọi response sau đó được phép đọc.**
+Only if the preflight succeeds does the browser send the actual `PUT` request. The actual request's response must also pass CORS checks, such as having a matching `Access-Control-Allow-Origin`. **A successful preflight does not automatically make all subsequent responses readable.**
 
-### 1.1. Request nào cần preflight?
+### 1.1. Which Requests Require a Preflight?
 
-Một request thường không cần preflight nếu method, các request header và giá trị header thỏa điều kiện CORS-safelisted. Các trường hợp thường làm phát sinh preflight:
+A request generally does not require a preflight if its method, request headers, and header values satisfy CORS-safelisted conditions. Cases that commonly trigger a preflight:
 
-- Method khác `GET`, `HEAD` hoặc `POST`, ví dụ `PUT`, `PATCH`, `DELETE`.
-- Header do ứng dụng tự thêm như `X-Api-Key` hoặc `X-Requested-With`.
-- `Content-Type` có giá trị không thuộc nhóm safelisted; ví dụ `application/json`.
-- Một số giá trị header vượt giới hạn hoặc không thỏa điều kiện safelist.
+- Methods other than `GET`, `HEAD`, or `POST`, such as `PUT`, `PATCH`, `DELETE`.
+- Application-added headers such as `X-Api-Key` or `X-Requested-With`.
+- `Content-Type` with a non-safelisted value, such as `application/json`.
+- Certain header values exceeding limits or failing safelist conditions.
 
-Request đơn giản có thể được gửi thẳng mà không có `OPTIONS`. Điều đó không có nghĩa response chắc chắn đọc được: browser vẫn kiểm tra CORS trên response thật.
+A simple request can be sent directly without `OPTIONS`. That does not mean its response is guaranteed to be readable: the browser still checks CORS on the actual response.
 
-> **Điểm bảo mật:** CORS preflight là bước browser hỏi quyền gửi một loại request cross-origin. Nó không phải authentication, authorization hoặc CSRF token. Request không cần preflight vẫn có thể được gửi tới server dù JavaScript không được phép đọc response.
+> **Security note:** CORS preflight is a step where the browser asks permission to send a particular kind of cross-origin request. It is not authentication, authorization, or a CSRF token. Requests that do not require preflight can still be sent to the server even if JavaScript is not permitted to read the response.
 
-## 2. Preflight cache là gì?
+## 2. What Is the Preflight Cache?
 
-Nếu mỗi lần ứng dụng gọi `PUT` đều phải gửi một `OPTIONS` giống nhau, sẽ phát sinh thêm một lượt mạng. **CORS-preflight cache** cho phép browser ghi nhớ những quyền preflight đã được server chấp thuận trong một khoảng thời gian, để request tiếp theo phù hợp có thể bỏ qua `OPTIONS`.
+If every `PUT` call from an application had to send an identical `OPTIONS` request, an extra network round trip would occur every time. The **CORS-preflight cache** allows the browser to remember preflight permissions approved by the server for a period of time, so matching subsequent requests can skip `OPTIONS`.
 
 ```mermaid
 sequenceDiagram
-    participant JS as JavaScript của app
+    participant JS as App JavaScript
     participant UA as Browser
-    participant API as API khác origin
+    participant API as Cross-origin API
     JS->>UA: fetch PUT + application/json
     UA->>API: OPTIONS (preflight)
     API-->>UA: Allow-Origin, Allow-Methods, Allow-Headers, Max-Age
-    UA->>UA: Lưu quyền vào CORS-preflight cache
-    UA->>API: PUT request thật
+    UA->>UA: Store permission in CORS-preflight cache
+    UA->>API: Actual PUT request
     API-->>UA: Response + CORS headers
-    UA-->>JS: Cho phép đọc response nếu CORS hợp lệ
-    JS->>UA: Gửi request PUT tương thích lần nữa
-    UA->>UA: Tìm thấy cache entry còn hạn
-    UA->>API: PUT trực tiếp, bỏ qua OPTIONS
+    UA-->>JS: Allow reading response if CORS valid
+    JS->>UA: Send compatible PUT request again
+    UA->>UA: Find unexpired cache entry
+    UA->>API: Direct PUT, skip OPTIONS
     API-->>UA: Response + CORS headers
-    UA-->>JS: Kiểm tra CORS response lần nữa
+    UA-->>JS: Check response CORS again
 ```
 
-Cache này lưu **kết quả cho phép preflight**, không lưu nội dung response của endpoint. Nó cũng không lưu dữ liệu nghiệp vụ, JSON của request hoặc kết quả thao tác `PUT`.
+This cache stores **preflight approval results**, not endpoint response bodies. Nor does it store business data, request JSON, or the outcome of the `PUT` operation.
 
-Ví dụ: nếu browser đã có quyền gửi `PUT` tới `/items/42` với các header `content-type` và `x-lab-tag`, request tương thích kế tiếp có thể gửi thẳng `PUT` khi quyền đó còn hạn.
+For example, if the browser already has permission to send `PUT` to `/items/42` with headers `content-type` and `x-lab-tag`, a compatible subsequent request can send `PUT` directly while that entry remains valid.
 
-## 3. Access-Control-Max-Age điều khiển thời hạn
+## 3. `Access-Control-Max-Age` Controls Duration
 
-Server khai báo thời gian tối đa browser có thể dùng kết quả preflight qua response header:
+The server declares the maximum duration the browser may reuse a preflight result via the response header:
 
 ```http
 Access-Control-Max-Age: 600
 ```
 
-Giá trị được tính bằng **giây**. Trong ví dụ trên, server đề nghị browser lưu quyền preflight tối đa 600 giây (10 phút).
+The value is specified in **seconds**. In the example above, the server proposes that the browser cache the preflight permission for up to 600 seconds (10 minutes).
 
-- Nếu không có `Access-Control-Max-Age`, thời gian mặc định theo chuẩn là **5 giây**.
-- Nếu có header, browser có thể dùng giá trị đó nhưng vẫn áp dụng **giới hạn tối đa nội bộ**. Mức trần khác nhau theo user agent và phiên bản; không giả định mọi browser đều giữ cache đúng bằng số server gửi.
-- Giá trị lớn giảm số lần `OPTIONS`, nhưng làm thay đổi CORS policy có thể mất thời gian mới phản ánh đầy đủ trên các browser đang giữ cache.
-- Giá trị nhỏ giúp thay đổi policy có hiệu lực sớm hơn nhưng tăng số preflight và độ trễ.
+- If `Access-Control-Max-Age` is absent, the standard default duration is **5 seconds**.
+- If present, the browser may use that value while still enforcing an **internal maximum cap**. The cap varies by user agent and version; do not assume every browser caches for the exact number the server sends.
+- Large values reduce `OPTIONS` requests, but CORS policy changes may take longer to take full effect on browsers holding cached entries.
+- Small values let policy changes take effect sooner at the cost of more preflights and latency.
 
-| Cấu hình | Hành vi mong đợi | Đánh đổi |
+| Configuration | Expected Behavior | Trade-off |
 |---|---|---|
-| Không có header | Browser dùng thời hạn mặc định ngắn | Nhiều preflight hơn |
-| `Access-Control-Max-Age: 0` | Không giữ quyền lâu hơn thời điểm hiện tại | Có thể phải preflight thường xuyên |
-| `Access-Control-Max-Age: 60` | Đề nghị cache trong 60 giây | Cân bằng cho demo hoặc policy thay đổi tương đối thường |
-| `Access-Control-Max-Age: 3600` | Đề nghị cache trong 1 giờ | Ít OPTIONS hơn, thay đổi policy có độ trễ lâu hơn |
-| `Access-Control-Max-Age: 86400` | Đề nghị cache trong 24 giờ | Browser có thể áp trần thấp hơn; cần quy trình thay đổi policy phù hợp |
+| Header absent | Browser uses short default duration | More preflights |
+| `Access-Control-Max-Age: 0` | Does not retain permission beyond the current moment | May require frequent preflights |
+| `Access-Control-Max-Age: 60` | Proposes caching for 60 seconds | Balanced for demos or relatively frequent policy changes |
+| `Access-Control-Max-Age: 3600` | Proposes caching for 1 hour | Fewer OPTIONS, longer delay for policy changes |
+| `Access-Control-Max-Age: 86400` | Proposes caching for 24 hours | Browsers may apply a lower cap; requires a suitable policy-change workflow |
 
-`Access-Control-Max-Age` là chỉ dẫn cho **CORS-preflight cache**. Nó không phải TTL cho JSON/HTML response và không thay thế `Cache-Control` của tài nguyên.
+`Access-Control-Max-Age` is a directive for the **CORS-preflight cache**. It is not a TTL for JSON/HTML responses and does not replace `Cache-Control` for resources.
 
-## 4. Browser cache điều gì và khi nào dùng lại?
+## 4. What Does the Browser Cache and When Is It Reused?
 
-Preflight cache không phải một cờ “origin này được tin cậy”. Browser ghi nhớ những quyền cụ thể đã được server cho phép. Theo mô hình Fetch, cache entry gắn với ngữ cảnh mạng và origin, URL đích, điều kiện credentials, cùng method hoặc tên header được cho phép. Một request sau chỉ có thể tận dụng entry khi các điều kiện tương ứng khớp và entry chưa hết hạn.
+The preflight cache is not a blanket "this origin is trusted" flag. The browser records specific permissions approved by the server. Under the Fetch model, a cache entry is bound to network context and origin, target URL, credentials condition, and the allowed method or header name. A subsequent request can only reuse an entry when the corresponding conditions match and the entry has not expired.
 
-Các yếu tố quan trọng:
+Key factors:
 
-| Yếu tố | Ảnh hưởng |
+| Factor | Impact |
 |---|---|
-| Origin khởi tạo | Quyền cấp cho `http://app.example.test` không tự động cấp cho `http://admin.example.test` |
-| URL request | Quyền preflight cho endpoint này không nên được hiểu là quyền cho mọi endpoint khác |
-| Method | Cache quyền `PUT` không có nghĩa đã cache quyền `DELETE` |
-| Tên request header | Quyền dùng `X-Client-Id` không tự động cấp cho `X-Admin-Mode` |
-| Credentials mode | Request dùng credentials phải thỏa điều kiện cache và CORS tương ứng |
-| Thời hạn | Entry hết hạn thì browser cần preflight lại khi request vẫn thuộc loại cần preflight |
-| Network partition/context | Browser hiện đại có thể phân vùng cache theo ngữ cảnh mạng; không giả định các profile hoặc mọi context dùng chung cache |
+| Initiating origin | Permission granted to `http://app.example.test` is not automatically granted to `http://admin.example.test` |
+| Request URL | Preflight permission for one endpoint should not be assumed to cover every other endpoint |
+| Method | Caching `PUT` permission does not mean `DELETE` is cached |
+| Request header name | Permission for `X-Client-Id` does not automatically grant `X-Admin-Mode` |
+| Credentials mode | Credentialed requests must satisfy matching cache and CORS conditions |
+| Expiration | Once an entry expires, the browser must preflight again if the request still requires preflight |
+| Network partition/context | Modern browsers may partition caches by network context; do not assume profiles or all contexts share a cache |
 
-Một số chi tiết có thể khác theo triển khai browser, nhưng nguyên tắc an toàn là: **đừng giả định một lần preflight đã cấp quyền vĩnh viễn hoặc cho mọi request cùng host**.
+Some details vary across browser implementations, but the safe rule is: **never assume one preflight grants permanent permission or covers every request to the same host**.
 
-### 4.1. Method và header được cache riêng
+### 4.1. Methods and Headers Are Cached Separately
 
-Giả sử server trả:
+Suppose the server returns:
 
 ```http
 Access-Control-Allow-Methods: PUT, PATCH
@@ -148,36 +148,36 @@ Access-Control-Allow-Headers: Content-Type, X-Client-Id
 Access-Control-Max-Age: 300
 ```
 
-Browser có thể ghi nhớ các method/header được cho phép trong phạm vi preflight cache. Một request `PUT` có header `Content-Type` có thể khớp entry; request `DELETE` hoặc thêm `X-Admin-Mode` cần quyền tương ứng khác và có thể phát sinh preflight mới.
+The browser can remember allowed methods/headers within the preflight cache scope. A `PUT` request with `Content-Type` can match the entry; a `DELETE` request or adding `X-Admin-Mode` needs different corresponding permissions and can trigger a new preflight.
 
-Tên header được xét không phân biệt hoa thường theo quy tắc HTTP. Giá trị cụ thể của một custom header thường không phải nội dung mà `Access-Control-Request-Headers` liệt kê; preflight hỏi về **tên header**. Tuy vậy, giá trị vẫn phải tuân thủ các điều kiện CORS và validation nghiệp vụ khác.
+Header names are evaluated case-insensitively per HTTP rules. Specific values of a custom header are normally not what `Access-Control-Request-Headers` lists; preflight asks about **header names**. However, values must still satisfy other CORS conditions and business validation.
 
-### 4.2. Thay đổi body không nhất thiết làm cache miss
+### 4.2. Changing the Body Does Not Necessarily Cause a Cache Miss
 
-Nếu hai request có cùng origin, URL, method, credentials mode và tập header cần quyền, việc thay đổi JSON body thường không làm preflight cache miss. Preflight không xác nhận schema hay nội dung body. Server vẫn phải validate từng body và phân quyền theo từng thao tác.
+If two requests share the same origin, URL, method, credentials mode, and set of headers requiring permission, changing the JSON body usually does not cause a preflight cache miss. Preflight does not validate schemas or body contents. The server must still validate every body and authorize every operation.
 
-Ví dụ, hai request `PUT` có body khác nhau nhưng cùng header `Content-Type` và `X-Lab-Tag` có thể dùng cùng quyền preflight. Cache không nói rằng dữ liệu của request thứ hai hợp lệ.
+For example, two `PUT` requests with different bodies but the same `Content-Type` and `X-Lab-Tag` headers can share the same preflight permission. The cache does not imply the second request's payload is valid.
 
-## 5. Preflight cache khác HTTP cache
+## 5. Preflight Cache Differs from HTTP Cache
 
-Hai cơ chế có thể cùng liên quan đến HTTP nhưng có mục đích và cách điều khiển khác nhau:
+Both mechanisms involve HTTP, yet serve different purposes and use different controls:
 
-| Tiêu chí | CORS-preflight cache | HTTP cache |
+| Criterion | CORS-Preflight Cache | HTTP Cache |
 |---|---|---|
-| Lưu gì? | Quyền preflight đã chấp thuận | Response HTTP có thể tái sử dụng |
-| Dùng để làm gì? | Bỏ qua OPTIONS khi request phù hợp còn quyền | Tránh tải lại response hoặc giảm tải server |
-| Header điều khiển chính | `Access-Control-Max-Age` | `Cache-Control`, `Expires`, `ETag`, `Last-Modified` |
-| Phạm vi | Cơ chế riêng của user agent, có thể partition theo context | Browser cache và/hoặc intermediary cache như CDN, proxy |
-| Có lưu JSON response của API không? | Không | Có thể, tùy cache policy |
-| `Vary` có vai trò gì? | Không phải TTL của preflight cache | Chọn biến thể response trong HTTP cache |
+| What does it store? | Approved preflight permissions | Reusable HTTP responses |
+| What is it used for? | Skipping OPTIONS while matching requests still have permission | Avoiding re-fetching responses or reducing server load |
+| Primary control header | `Access-Control-Max-Age` | `Cache-Control`, `Expires`, `ETag`, `Last-Modified` |
+| Scope | User-agent-specific mechanism, potentially partitioned by context | Browser cache and/or intermediary caches like CDNs, proxies |
+| Stores API JSON responses? | No | Possibly, depending on cache policy |
+| Role of `Vary`? | Not a preflight cache TTL | Selects response variants in HTTP caches |
 
-**`Vary: Origin` không thay thế `Access-Control-Max-Age`.** Khi server phản hồi CORS dựa trên origin động, `Vary: Origin` giúp HTTP cache/proxy không trả response của origin A cho origin B. Với preflight response được cache qua một HTTP intermediary, các header request làm thay đổi response như `Origin`, `Access-Control-Request-Method` và `Access-Control-Request-Headers` cũng cần được cân nhắc trong `Vary`.
+**`Vary: Origin` does not replace `Access-Control-Max-Age`.** When a server returns CORS headers based on a dynamic origin, `Vary: Origin` prevents an HTTP cache/proxy from serving origin A's response to origin B. For preflight responses cached through an HTTP intermediary, request headers that affect the response—such as `Origin`, `Access-Control-Request-Method`, and `Access-Control-Request-Headers`—also need to be considered in `Vary`.
 
-Ngược lại, `Cache-Control: no-store` điều khiển HTTP cache theo quy tắc HTTP; nó không phải chỉ thị chuẩn để xóa hoặc vô hiệu hóa CORS-preflight cache. Đừng dùng một trong hai cơ chế như thể chúng là cùng một cache.
+Conversely, `Cache-Control: no-store` governs HTTP caches per HTTP rules; it is not a standard directive to clear or disable the CORS-preflight cache. Do not treat the two mechanisms as the same cache.
 
-## 6. Credentials và preflight cache
+## 6. Credentials and the Preflight Cache
 
-Khi fetch dùng:
+When fetch uses:
 
 ```js
 fetch('https://api.example.test/profile', {
@@ -188,15 +188,15 @@ fetch('https://api.example.test/profile', {
 });
 ```
 
-Browser phải xét cả CORS lẫn điều kiện cookie. Một số điểm cần nhớ:
+The browser must evaluate both CORS and cookie conditions. Key points to remember:
 
-1. **Preflight request không mang credentials của người dùng** như cookie session. Nó là request `OPTIONS` do browser tạo để hỏi chính sách.
-2. Nếu request thật dùng credentials, server cần trả `Access-Control-Allow-Credentials: true` và `Access-Control-Allow-Origin` phải là origin cụ thể được cho phép; `*` không hợp lệ cho response credentialed.
-3. Response preflight cần cho phép origin, method và các header cần thiết; response thật cũng phải vượt qua kiểm tra CORS để JavaScript đọc được.
-4. Cookie thực sự được gửi còn phụ thuộc `SameSite`, `Secure`, Domain/Path, chính sách third-party cookie và browser. `credentials: 'include'` không ép browser bỏ qua các giới hạn này.
-5. Cache entry cho request có credentials phải thỏa điều kiện credentials tương ứng; không coi một quyền preflight không-credentials là quyền vô điều kiện cho mọi request.
+1. **Preflight requests do not carry user credentials** such as session cookies. They are browser-generated `OPTIONS` requests querying policy.
+2. If the actual request uses credentials, the server must return `Access-Control-Allow-Credentials: true` and `Access-Control-Allow-Origin` must be a specific allowed origin; `*` is invalid for credentialed responses.
+3. The preflight response must permit the origin, method, and required headers; the actual response must also pass CORS checks for JavaScript to read it.
+4. Whether cookies are actually sent also depends on `SameSite`, `Secure`, Domain/Path, third-party cookie policies, and the browser. `credentials: 'include'` does not force the browser to bypass those limits.
+5. Cache entries for credentialed requests must satisfy the corresponding credentials condition; do not treat a non-credentialed preflight permission as unconditional permission for all requests.
 
-Ví dụ response cho một API có credentials:
+Example response for a credentialed API:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
@@ -207,45 +207,45 @@ Access-Control-Max-Age: 120
 Vary: Origin
 ```
 
-Trong production, chỉ cho phép origin từ allowlist chính xác. Không phản chiếu bất kỳ `Origin` nào chỉ vì request đã gửi preflight thành công.
+In production, allow only origins from an exact allowlist. Never reflect arbitrary `Origin` values simply because a request sent a successful preflight.
 
-## 7. Cache không phải cơ chế thu hồi quyền hoặc bảo vệ API
+## 7. Caching Is Not a Revocation or API Protection Mechanism
 
-Đây là phần quan trọng nhất khi vận hành CORS.
+This is the most critical point when operating CORS.
 
-Giả sử lúc 10:00, API cho phép `PUT` từ `https://app.example.test` và gửi `Access-Control-Max-Age: 3600`. Browser lưu quyền preflight. Đến 10:05, đội vận hành gỡ `PUT` khỏi `Access-Control-Allow-Methods`.
+Suppose at 10:00, an API allows `PUT` from `https://app.example.test` and sends `Access-Control-Max-Age: 3600`. The browser caches the preflight permission. At 10:05, the operations team removes `PUT` from `Access-Control-Allow-Methods`.
 
-Browser có thể **vẫn bỏ qua OPTIONS** trong thời gian entry cũ còn hạn và gửi request `PUT` thật. Tuy nhiên, browser vẫn kiểm tra CORS trên **response thật**. Nếu response không còn `Access-Control-Allow-Origin` hợp lệ, JavaScript không đọc được response. Dù vậy, request đã tới server và thao tác nghiệp vụ có thể đã xảy ra.
+The browser may **still skip OPTIONS** while the old entry remains valid and send the actual `PUT` request. However, the browser still checks CORS on the **actual response**. If the response no longer has a valid `Access-Control-Allow-Origin`, JavaScript cannot read the response. Even so, the request reached the server and the business operation may already have executed.
 
-Vì thế:
+Therefore:
 
-- Không dùng preflight như firewall hoặc cổng authorization.
-- Không dựa vào việc “browser sẽ hỏi OPTIONS trước” để bảo vệ thao tác thay đổi dữ liệu.
-- Server phải xác thực session/token, kiểm tra authorization, CSRF và dữ liệu trên **request thật**.
-- Khi thu hồi quyền đọc cross-origin, phải cập nhật response CORS thật; khi thay đổi danh sách method/header, chờ cache cũ hết hạn hoặc có chiến lược version/endpoint phù hợp.
-- Với endpoint nhạy cảm hoặc policy thay đổi thường xuyên, chọn `Access-Control-Max-Age` ngắn hơn và kiểm thử quy trình rollout.
+- Do not use preflight as a firewall or authorization gate.
+- Do not rely on "the browser will ask OPTIONS first" to protect data-modifying operations.
+- The server must verify sessions/tokens, authorization, CSRF, and payload data on the **actual request**.
+- When revoking cross-origin read access, update actual CORS responses; when changing allowed methods/headers, wait for old caches to expire or use an appropriate versioning/endpoint strategy.
+- For sensitive endpoints or frequently changing policies, choose a shorter `Access-Control-Max-Age` and test rollout procedures.
 
-### 7.1. Vì sao simple request vẫn là rủi ro?
+### 7.1. Why Are Simple Requests Still a Risk?
 
-Một form cross-origin có thể gửi một số request mà không cần preflight. Nếu server dựa vào cookie session và thiếu CSRF protection, request vẫn có thể thay đổi trạng thái. Browser chặn JavaScript đọc response không đồng nghĩa request chưa được xử lý.
+A cross-origin form can submit certain requests without preflight. If the server relies on session cookies and lacks CSRF protection, the request can still alter state. The browser blocking JavaScript from reading the response does not mean the request was not processed.
 
-Các lớp bảo vệ cần phối hợp:
+Defense layers that must work together:
 
-- CSRF token hoặc cơ chế tương đương cho thao tác dùng cookie.
-- Kiểm tra `Origin`/`Referer` phù hợp và Fetch Metadata như `Sec-Fetch-Site` ở server.
-- Authentication và authorization cho từng endpoint.
-- Không dùng `GET` để thay đổi trạng thái.
-- CORS allowlist chính xác, cấu hình credentials có chủ đích và response headers nhất quán.
+- CSRF tokens or equivalent mechanisms for cookie-authenticated operations.
+- Appropriate `Origin`/`Referer` checks and Fetch Metadata such as `Sec-Fetch-Site` on the server.
+- Per-endpoint authentication and authorization.
+- Never using `GET` to mutate state.
+- An exact CORS allowlist, deliberate credentials configuration, and consistent response headers.
 
-### 7.2. Preflight không xác thực client
+### 7.2. Preflight Does Not Authenticate the Client
 
-Header `Origin`, `Access-Control-Request-Method` và `Access-Control-Request-Headers` mô tả yêu cầu của browser. Chúng không chứng minh danh tính người dùng. Client ngoài browser có thể tự tạo request `OPTIONS` hoặc gửi thẳng request thật mà không tuân theo preflight.
+The `Origin`, `Access-Control-Request-Method`, and `Access-Control-Request-Headers` headers describe the browser's request intent. They do not prove user identity. Non-browser clients can craft `OPTIONS` requests themselves or send actual requests directly without following preflight.
 
-Do đó, không trả lời OPTIONS theo kiểu “origin được phép thì tin người gửi” rồi bỏ qua kiểm tra request thật. Preflight chỉ giúp browser quyết định có tiếp tục một CORS request hay không.
+Consequently, never respond to OPTIONS thinking "the origin is allowed so trust the sender" and skip checks on the actual request. Preflight only helps the browser decide whether to proceed with a CORS request.
 
-## 8. Cấu hình CORS động và cache đúng cách
+## 8. Configuring Dynamic CORS and Caching Properly
 
-Nếu server cho phép nhiều frontend, hãy dùng allowlist origin đầy đủ:
+If the server allows multiple frontends, use a full origin allowlist:
 
 ```js
 const allowedOrigins = new Set([
@@ -261,39 +261,39 @@ function corsOriginFor(origin) {
 }
 ```
 
-Tránh kiểm tra kiểu:
+Avoid checks like:
 
 ```js
-// Không an toàn: có thể khớp hostname giả như app.example.test.attacker.test
+// Unsafe: can match spoofed hostnames like app.example.test.attacker.test
 origin.endsWith('example.test');
 
-// Không an toàn: chỉ cần chuỗi chứa tên domain
+// Unsafe: only checks substring inclusion of domain name
 origin.includes('example.test');
 ```
 
-Khi origin được phản chiếu từ allowlist, response nên có `Vary: Origin`. Với OPTIONS response, nếu quyết định cho phép thay đổi theo method/header yêu cầu, hãy cân nhắc:
+When an origin is reflected from an allowlist, the response should include `Vary: Origin`. For OPTIONS responses, if allowance varies by requested method/headers, consider:
 
 ```http
 Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 ```
 
-Điều này dành cho HTTP cache/intermediary. Nó không làm CORS-preflight cache sống lâu hơn; `Access-Control-Max-Age` mới điều khiển thời gian lưu quyền preflight của browser.
+This is for HTTP caches/intermediaries. It does not make the CORS-preflight cache live longer; `Access-Control-Max-Age` is what governs how long the browser caches preflight permission.
 
-Một số nguyên tắc triển khai:
+Implementation principles:
 
-1. Trả `Access-Control-Allow-Origin` chỉ cho origin đã xác minh.
-2. Trả `Access-Control-Allow-Methods` và `Access-Control-Allow-Headers` theo allowlist tối thiểu cần thiết.
-3. Chỉ trả `Access-Control-Allow-Credentials: true` nếu thực sự cần cookie/credential.
-4. Không dựa vào wildcard cho credentialed request; không phản chiếu `null` trừ khi đã hiểu rõ opaque-origin use case và có thiết kế riêng.
-5. Đảm bảo response thật và preflight response có chính sách nhất quán.
-6. Cấu hình CDN/proxy để không dùng nhầm một OPTIONS response cho origin, method hoặc header khác.
-7. Chọn Max-Age dựa trên khả năng thay đổi policy và nhu cầu hiệu năng; không đặt cực lớn chỉ để giảm log OPTIONS.
+1. Return `Access-Control-Allow-Origin` only for verified origins.
+2. Return `Access-Control-Allow-Methods` and `Access-Control-Allow-Headers` following the minimal required allowlist.
+3. Return `Access-Control-Allow-Credentials: true` only when cookies/credentials are genuinely required.
+4. Do not rely on wildcards for credentialed requests; never reflect `null` unless you clearly understand the opaque-origin use case and have a dedicated design.
+5. Ensure actual responses and preflight responses have consistent policies.
+6. Configure CDNs/proxies so an OPTIONS response is never mistakenly reused for another origin, method, or header.
+7. Choose Max-Age based on policy-change frequency and performance needs; do not set an excessively huge value merely to reduce OPTIONS logs.
 
-## 9. Thực hành: quan sát preflight cache
+## 9. Hands-On: Observing the Preflight Cache
 
-Bài lab dùng Node.js, không cần package ngoài. Ta chạy frontend ở `http://localhost:3000` và API ở `http://localhost:4000`. Một request `PUT` với `application/json` và header tùy chỉnh sẽ tạo preflight. Server đề nghị cache trong 60 giây.
+This lab uses Node.js with no external packages. We run a frontend at `http://localhost:3000` and an API at `http://localhost:4000`. A `PUT` request with `application/json` and a custom header will trigger a preflight. The server proposes caching for 60 seconds.
 
-### Bước 1 — Tạo file `preflight-cache-lab.cjs`
+### Step 1 — Create `preflight-cache-lab.cjs`
 
 ```js
 const http = require('node:http');
@@ -302,11 +302,11 @@ const allowedOrigin = 'http://localhost:3000';
 const allowedHeaders = new Set(['content-type', 'x-lab-tag']);
 
 const page = `<!doctype html>
-<html lang="vi">
+<html lang="en">
 <head><meta charset="utf-8"><title>CORS preflight cache lab</title></head>
 <body>
   <h1>CORS preflight cache</h1>
-  <button id="send">Gửi PUT</button>
+  <button id="send">Send PUT</button>
   <pre id="result"></pre>
   <script>
     let counter = 0;
@@ -406,7 +406,7 @@ http.createServer((req, res) => {
       res.writeHead(200, responseHeaders);
       res.end(JSON.stringify({
         ok: true,
-        message: 'Request thật đã tới API',
+        message: 'Actual request reached the API',
         received: body,
       }));
     });
@@ -420,97 +420,97 @@ http.createServer((req, res) => {
 });
 ```
 
-Chạy:
+Run:
 
 ```sh
 node preflight-cache-lab.cjs
 ```
 
-Mở `http://localhost:3000`, bật Developer Tools → **Network**, bật **Preserve log** và quan sát cả terminal Node.js.
+Open `http://localhost:3000`, open Developer Tools → **Network**, enable **Preserve log**, and observe both Network and the Node.js terminal.
 
-### Bước 2 — Gửi cùng request nhiều lần
+### Step 2 — Send the Same Request Multiple Times
 
-1. Nhấn **Gửi PUT** lần đầu. Trong Network, thường thấy `OPTIONS /items/42` trước `PUT /items/42`. Terminal cũng in log OPTIONS và PUT.
-2. Nhấn lại nút ngay sau đó. Nếu browser còn preflight cache entry phù hợp, lần này thường chỉ thấy `PUT`; terminal không có log OPTIONS mới.
-3. Đợi ít nhất 60 giây rồi gửi lại. Khi entry đã hết hạn và request vẫn cần preflight, browser cần hỏi OPTIONS lại. Giới hạn nội bộ của browser và thời điểm thực tế có thể ảnh hưởng quan sát.
-4. Đổi URL API trong mã sang một path khác, ví dụ `/items/43`, đồng thời cập nhật route server tương ứng. Đây là URL khác và thường tạo cache miss.
+1. Click **Send PUT** the first time. In Network, you typically see `OPTIONS /items/42` before `PUT /items/42`. The terminal also logs both OPTIONS and PUT.
+2. Click the button again immediately afterward. If the browser still holds a matching preflight cache entry, you will typically see only `PUT`; the terminal shows no new OPTIONS log.
+3. Wait at least 60 seconds and send again. Once the entry expires and the request still requires preflight, the browser must send OPTIONS again. Browser internal caps and exact timing can affect observations.
+4. Change the API URL in the code to another path, such as `/items/43`, and update the server route accordingly. That is a different URL and typically causes a cache miss.
 
-Body JSON thay đổi theo bộ đếm nhưng method, URL và tên header giữ nguyên; preflight cache không cần kiểm tra nội dung body. API vẫn nhận từng request PUT thật.
+The JSON body changes with the counter while method, URL, and header names remain the same; the preflight cache does not need to inspect body contents. The API still receives every actual PUT request.
 
-### Bước 3 — Thử thay đổi method hoặc header
+### Step 3 — Try Changing the Method or Header
 
-Thêm header `X-Another-Header` vào fetch nhưng chưa thêm vào `allowedHeaders` của server. Browser sẽ gửi preflight mới (hoặc kiểm tra cache entry tương ứng); server trả 403, vì vậy request PUT không được gửi. Sau đó thêm tên header vào allowlist và `Access-Control-Allow-Headers` rồi thử lại bằng một URL mới hoặc context browser mới để tránh entry cũ ảnh hưởng thí nghiệm.
+Add `X-Another-Header` to the fetch without adding it to the server's `allowedHeaders`. The browser will send a new preflight (or check the corresponding cache entry); the server returns 403, so the PUT request is not sent. Then add the header name to the allowlist and `Access-Control-Allow-Headers` and test again with a new URL or fresh browser context so old entries do not affect the experiment.
 
-Đổi `PUT` thành `DELETE` cũng cần quyền method tương ứng. Chỉ thay body thường không làm phát sinh quyền preflight mới; thêm method/header thì có thể.
+Changing `PUT` to `DELETE` also requires the corresponding method permission. Changing only the body usually does not trigger a new preflight permission; adding a method or header can.
 
-### Bước 4 — Thử thay đổi policy khi cache còn hạn
+### Step 4 — Try Changing the Policy While Cached
 
-Sau khi đã cache quyền PUT, đổi server để không cho phép PUT trong response OPTIONS nhưng giữ response CORS thật. Gửi lại request trước khi cache hết hạn:
+After caching the `PUT` permission, change the server to disallow `PUT` in the `OPTIONS` response while keeping the actual CORS response. Send the request again before the cache expires:
 
-- Browser có thể bỏ qua OPTIONS đã được cache và gửi PUT.
-- Server vẫn có thể nhận và xử lý PUT.
-- CORS check trên response thật vẫn diễn ra; nếu response thật thiếu hoặc sai `Access-Control-Allow-Origin`, JavaScript không đọc được response.
+- The browser may skip the cached OPTIONS and send PUT.
+- The server can still receive and process PUT.
+- The CORS check on the actual response still runs; if the actual response lacks or mismatches `Access-Control-Allow-Origin`, JavaScript cannot read the response.
 
-Đây là minh họa vì sao **preflight cache không phải cơ chế authorization**. Không dùng cách thay đổi OPTIONS policy để thu hồi quyền thực hiện nghiệp vụ; phải kiểm tra quyền trên request PUT tại server.
+This illustrates why **the preflight cache is not an authorization mechanism**. Do not rely on changing OPTIONS policy to revoke operational permissions; enforce authorization checks on the PUT request at the server.
 
-### Bước 5 — Phân biệt với HTTP cache
+### Step 5 — Distinguish from the HTTP Cache
 
-Đặt `Cache-Control: no-store` trên response OPTIONS hoặc response PUT không phải cách chuẩn để xóa CORS-preflight cache. Hãy quan sát riêng:
+Setting `Cache-Control: no-store` on the OPTIONS response or PUT response is not a standard way to clear the CORS-preflight cache. Observe separately:
 
-- OPTIONS có xuất hiện lại không? Đây là dấu hiệu preflight cache miss/expired.
-- PUT có được gửi không? Đây là request nghiệp vụ.
-- Response có được JavaScript đọc không? Đây là bước kiểm tra CORS trên response thật.
+- Does OPTIONS appear again? This indicates a preflight cache miss/expiration.
+- Is PUT sent? This is the business request.
+- Can JavaScript read the response? This is the CORS check on the actual response.
 
-Nếu cần kiểm chứng lại từ đầu, dùng URL mới hoặc browser profile thử nghiệm mới. Nút **Disable cache** trong DevTools chủ yếu điều khiển HTTP cache; không nên mặc định nó xóa mọi CORS-preflight cache trong mọi browser.
+To test cleanly from scratch, use a new URL or a new test browser profile. The **Disable cache** toggle in DevTools primarily controls the HTTP cache; do not assume it clears every CORS-preflight cache in every browser.
 
-## 10. Chẩn đoán lỗi và vận hành
+## 10. Troubleshooting and Operations
 
-Khi OPTIONS xuất hiện nhiều lần hoặc request vẫn chạy sau khi thay đổi CORS:
+When OPTIONS appears repeatedly or requests still run after changing CORS:
 
-1. **Xem Network theo thứ tự thời gian.** Có OPTIONS không? Status và response headers của OPTIONS là gì? PUT/POST thật có được gửi không?
-2. **Kiểm tra cache entry có thể khớp không.** Origin, URL, method, tên header, credentials mode và thời hạn có giống request trước?
-3. **Kiểm tra Max-Age.** Header có bị proxy xóa/ghi đè? Browser có áp trần nội bộ thấp hơn? Request có thật sự được preflight thành công?
-4. **Tách OPTIONS khỏi response thật.** OPTIONS thành công nhưng response PUT thiếu ACAO vẫn làm JavaScript không đọc được.
-5. **Kiểm tra HTTP cache/CDN.** Dynamic origin cần `Vary: Origin`; OPTIONS response phụ thuộc method/header cần cache key phù hợp nếu intermediary cache chúng.
-6. **Kiểm tra credentials.** Preflight không mang cookie; request thật có thể cần `credentials: 'include'`, ACAO cụ thể và ACAC true.
-7. **Kiểm tra server authorization.** Một request đã được browser gửi vẫn phải vượt qua xác thực, phân quyền, CSRF và validation.
+1. **Inspect Network in chronological order.** Is there an OPTIONS? What are the status and response headers of OPTIONS? Is the actual PUT/POST sent?
+2. **Check whether a cache entry could match.** Are origin, URL, method, header names, credentials mode, and expiration the same as the previous request?
+3. **Check Max-Age.** Was the header stripped or overwritten by a proxy? Does the browser apply a lower internal cap? Did the request actually preflight successfully?
+4. **Separate OPTIONS from the actual response.** A successful OPTIONS while the PUT response lacks ACAO will still block JavaScript from reading it.
+5. **Check HTTP caches/CDNs.** Dynamic origins require `Vary: Origin`; OPTIONS responses that depend on method/headers need appropriate cache keys if intermediaries cache them.
+6. **Check credentials.** Preflight does not carry cookies; actual requests may need `credentials: 'include'`, a specific ACAO, and ACAC `true`.
+7. **Check server authorization.** Any request sent by the browser must still pass authentication, authorization, CSRF, and validation.
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 |---|---|---|
-| Không thấy OPTIONS ở lần gọi thứ hai | Cache entry còn hạn | So sánh method/header/URL và đợi Max-Age hết |
-| OPTIONS xuất hiện mỗi lần | Không cache được, entry không khớp, Max-Age thấp hoặc browser policy | Xem response OPTIONS và các điều kiện request |
-| OPTIONS 204 nhưng PUT không chạy | Allow-Methods/Allow-Headers/Allow-Origin không hợp lệ hoặc kiểm tra preflight thất bại | Đọc Console và response OPTIONS |
-| PUT chạy nhưng JavaScript báo CORS | Response PUT thiếu/sai ACAO hoặc ACAC | Kiểm tra response thật, không chỉ OPTIONS |
-| Bỏ quyền OPTIONS nhưng PUT vẫn đến server | Browser dùng preflight cache còn hạn hoặc request không cần preflight | Kiểm tra log server; bảo vệ endpoint ở tầng nghiệp vụ |
-| Origin A nhận policy của origin B qua CDN | HTTP cache không phân biệt biến thể origin | Cấu hình `Vary: Origin` và cache key phù hợp |
-| Credentialed fetch bị chặn | Wildcard origin, thiếu ACAC true hoặc cookie không được gửi | Kiểm tra ACAO, ACAC, credentials mode và cookie policy |
+| No OPTIONS seen on second call | Cache entry still valid | Compare method/header/URL and wait for Max-Age to expire |
+| OPTIONS appears every time | Not cacheable, entry mismatch, low Max-Age, or browser policy | Inspect OPTIONS response and request conditions |
+| OPTIONS 204 but PUT does not run | Invalid Allow-Methods/Allow-Headers/Allow-Origin or preflight check failed | Read Console and OPTIONS response |
+| PUT runs but JavaScript reports CORS error | PUT response missing/mismatched ACAO or ACAC | Inspect actual response, not just OPTIONS |
+| Removed OPTIONS permission yet PUT still reaches server | Browser using valid preflight cache or request does not need preflight | Check server logs; protect endpoint at business layer |
+| Origin A receives origin B's policy via CDN | HTTP cache not distinguishing origin variants | Configure `Vary: Origin` and proper cache keys |
+| Credentialed fetch blocked | Wildcard origin, missing ACAC `true`, or cookies not sent | Check ACAO, ACAC, credentials mode, and cookie policies |
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**1.** `Access-Control-Max-Age: 600` có nghĩa là browser cache JSON response trong 10 phút không?  
-**Trả lời:** Không. Nó đề nghị browser cache quyền preflight tối đa 600 giây; response JSON có HTTP cache policy riêng.
+**1.** Does `Access-Control-Max-Age: 600` mean the browser caches the JSON response for 10 minutes?  
+**Answer:** No. It proposes caching the preflight permission for up to 600 seconds; JSON responses have their own HTTP cache policy.
 
-**2.** Lần đầu gọi `PUT` với `Content-Type: application/json` có thể phát sinh những request nào?  
-**Trả lời:** Thường là OPTIONS preflight trước; nếu preflight thành công thì mới gửi PUT thật.
+**2.** What requests can occur on the first `PUT` call with `Content-Type: application/json`?  
+**Answer:** Typically an `OPTIONS` preflight first; only if preflight succeeds is the actual `PUT` sent.
 
-**3.** Vì sao lần thứ hai cùng request có thể không thấy OPTIONS?  
-**Trả lời:** Browser đã có preflight cache entry còn hạn phù hợp với origin, URL, method, header và điều kiện credentials.
+**3.** Why might the second identical request show no `OPTIONS`?  
+**Answer:** The browser already holds a valid, unexpired preflight cache entry matching the origin, URL, method, headers, and credentials condition.
 
-**4.** Thay JSON body nhưng giữ URL, method và header có nhất thiết tạo preflight mới không?  
-**Trả lời:** Không. Preflight cấp quyền theo method/header trong phạm vi request; nó không kiểm tra schema hoặc nội dung body.
+**4.** Does changing the JSON body while keeping URL, method, and headers necessarily trigger a new preflight?  
+**Answer:** No. Preflight grants permission by method/headers within the request scope; it does not check schemas or body content.
 
-**5.** `Cache-Control: no-store` có thay `Access-Control-Max-Age` không?  
-**Trả lời:** Không. Một header điều khiển HTTP cache, header kia điều khiển CORS-preflight cache của browser.
+**5.** Does `Cache-Control: no-store` replace `Access-Control-Max-Age`?  
+**Answer:** No. One header controls HTTP caches, while the other controls the browser's CORS-preflight cache.
 
-**6.** Nếu preflight cache còn hạn sau khi server gỡ method khỏi ACA-Methods, request PUT có thể đến server không?  
-**Trả lời:** Có thể. Browser có thể dùng quyền đã cache và gửi PUT; response CORS vẫn được kiểm tra riêng. Server phải tự từ chối thao tác nếu không còn được phép.
+**6.** If the preflight cache is still valid after the server removes a method from `Access-Control-Allow-Methods`, can a `PUT` request still reach the server?  
+**Answer:** Possibly. The browser may reuse the cached permission and send `PUT`; response CORS is still checked separately. The server itself must reject the operation if it is no longer permitted.
 
-**7.** Preflight request có gửi cookie session không?  
-**Trả lời:** Không. Preflight do browser tạo không mang credentials của người dùng; request thật có credentials phải thỏa cấu hình CORS và cookie policy.
+**7.** Do preflight requests send session cookies?  
+**Answer:** No. Browser-generated preflights do not carry user credentials; actual credentialed requests must satisfy CORS configuration and cookie policies.
 
-**8.** Vì sao CORS không thay thế CSRF token?  
-**Trả lời:** Một số request cross-origin được gửi mà không cần preflight, và preflight cache cũng không kiểm soát authorization. Server phải xác minh request thay đổi trạng thái.
+**8.** Why does CORS not replace CSRF tokens?  
+**Answer:** Some cross-origin requests are sent without preflight, and the preflight cache does not enforce authorization. The server must verify state-changing requests.
 
-## Tổng kết
+## Summary
 
-**CORS-preflight cache** giúp browser ghi nhớ quyền đã được server chấp thuận cho một tổ hợp request cross-origin trong một khoảng thời gian do `Access-Control-Max-Age` đề nghị, có giới hạn theo user agent. Nó giảm OPTIONS nhưng không cache response nghiệp vụ, không thay HTTP cache, không bỏ kiểm tra CORS trên response thật và không xác thực người dùng. Khi cấu hình hoặc thu hồi CORS policy, hãy xét thời hạn cache, origin/method/header/credentials, `Vary` ở HTTP cache và hành vi CDN; quan trọng nhất, luôn thực thi **authentication, authorization, CSRF protection và validation trên request thật**.
+The **CORS-preflight cache** lets the browser remember server-approved permissions for a combination of cross-origin request parameters for a duration suggested by `Access-Control-Max-Age`, subject to user-agent caps. It reduces `OPTIONS` round trips without caching business responses, replacing HTTP caching, skipping CORS checks on actual responses, or authenticating users. When configuring or revoking CORS policies, consider cache duration, origin/method/header/credentials matching, `Vary` in HTTP caches, and CDN behavior; most importantly, always enforce **authentication, authorization, CSRF protection, and validation on the actual request**.

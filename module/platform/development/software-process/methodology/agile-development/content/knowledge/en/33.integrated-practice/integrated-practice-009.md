@@ -1,268 +1,268 @@
-# Lựa chọn các thực hành XP hỗ trợ một vấn đề chất lượng cụ thể
+# Choosing XP Practices to Address a Specific Quality Problem
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **triệu chứng chất lượng**, **failure mode/cơ chế gây lỗi**, **tác động tới người dùng** và **nguyên nhân cần kiểm chứng** trước khi chọn thực hành Extreme Programming (XP).
-2. Giải thích cơ chế của những thực hành XP như **Test-Driven Development (TDD), pair programming, continuous integration (CI), refactoring, simple design, collective code ownership, coding standards, small releases, sustainable pace** và cách cộng tác với người hiểu nghiệp vụ.
-3. Lựa chọn **một nhóm nhỏ thực hành phù hợp** cho một vấn đề cụ thể thay vì yêu cầu đội áp dụng toàn bộ XP hoặc đánh giá thành công bằng số hoạt động.
-4. Xây dựng **giả thuyết có thể kiểm chứng**, baseline, tiêu chí chọn, điều kiện tiên quyết, chi phí chuyển đổi, rủi ro và guardrail chất lượng.
-5. Thực hành **Red–Green–Refactor** trên một quy tắc nghiệp vụ Java nhỏ, hiểu giới hạn của unit tests và khi nào cần contract/integration/security tests.
-6. Kết hợp XP với **Scrum, Kanban, user story, Product Backlog, Definition of Done và phản hồi người dùng** mà không nhầm trách nhiệm framework.
-7. Đo hiệu quả qua **lỗi lọt môi trường thật, rework, thời gian phản hồi test, độ ổn định CI, cycle time, work item age và tác động người dùng**, biết tránh suy diễn nhân quả từ vài con số.
-8. Thiết kế và đánh giá một **thử nghiệm cải tiến bốn tuần**, trình bày lý do giữ/sửa/bỏ thực hành khi bối cảnh thay đổi.
+1. Distinguish **quality symptoms**, **failure modes / failure mechanisms**, **user impact**, and **causes requiring verification** before choosing Extreme Programming (XP) practices.
+2. Explain the mechanisms behind XP practices such as **Test-Driven Development (TDD), pair programming, continuous integration (CI), refactoring, simple design, collective code ownership, coding standards, small releases, sustainable pace**, and collaboration with domain experts.
+3. Select a **small, tailored subset of practices** for a specific problem rather than demanding the team adopt all of XP or judging success by activity counts.
+4. Build a **testable hypothesis**, baseline, selection criteria, prerequisites, switching costs, risks, and quality guardrails.
+5. Practice **Red–Green–Refactor** on a small Java business rule, understanding the limits of unit tests and when contract/integration/security tests are required.
+6. Combine XP with **Scrum, Kanban, user stories, the Product Backlog, the Definition of Done, and user feedback** without blurring framework accountabilities.
+7. Measure effectiveness via **escaped production defects, rework, test feedback latency, CI reliability, cycle time, work item age, and user impact**, avoiding causal claims from sparse numbers.
+8. Design and evaluate a **four-week improvement experiment**, explaining why to keep, adjust, or drop practices as context evolves.
 
-## 1. Câu hỏi đúng không phải “Nên dùng XP nào?”, mà là “Chất lượng đang thất bại ở đâu?”
+## 1. The Right Question Is Not "Which XP Practice Should We Use?", But "Where Is Quality Failing?"
 
-Một Scrum Team phát triển nền tảng học tập có các triệu chứng:
+A Scrum Team building an online learning platform observes these symptoms:
 
-- Tính năng **“Tiếp tục học”** thường bị sửa lại vì hai thiết bị gửi cập nhật tiến độ gần như đồng thời.
-- Unit tests của từng service đều xanh nhưng tích hợp Auth–API–DB vẫn thất bại.
-- Mỗi thay đổi nhỏ trong module tiến độ phải chờ một chuyên gia duy nhất review.
-- PR lớn, khó hiểu và nhánh tồn tại lâu; lỗi thường được phát hiện sát ngày release.
-- Sau mỗi Sprint, có thêm nhiều story point nhưng học viên vẫn báo mất tiến độ.
+- The **"Continue Learning"** feature regularly incurs rework because two devices send progress updates nearly simultaneously.
+- Unit tests in each service pass green, yet Auth–API–DB integration still breaks.
+- Every small change in the progress module waits for review by one sole specialist.
+- PRs grow large and hard to read on long-lived branches; defects are routinely discovered right before release.
+- Sprint after Sprint, story points increase while learners still report lost progress.
 
-Một đề xuất phổ biến là:
+A common recommendation sounds like:
 
-> “Hãy triển khai TDD, pair programming, refactoring, CI và mua một công cụ coverage mới, rồi đội sẽ trở thành XP.”
+> "Roll out TDD, pair programming, refactoring, CI, and buy a new coverage tool — then the team will be doing XP."
 
-Đề xuất trên chưa chỉ ra **cơ chế gây lỗi**, thứ tự ưu tiên hay cách đo cải thiện. Nó có nguy cơ thay một vấn đề chất lượng bằng **một danh sách nghi thức và công cụ**.
+That proposal identifies neither the **failure mechanism**, nor priority order, nor how improvement will be measured. It risks trading a real quality problem for **a checklist of rituals and tools**.
 
-Một cách có trách nhiệm hơn là:
+A more responsible approach sounds like:
 
-> “Trong bốn tuần gần đây, những thay đổi liên quan ghi tiến độ thường có rework khi tích hợp và xuất hiện lỗi ghi lùi. Chúng ta sẽ xác minh nguyên nhân, thử TDD cho quy tắc cập nhật, pairing ở đoạn concurrency khó, kiểm chứng tích hợp thường xuyên và theo dõi lỗi/rework cùng thời gian phản hồi. Nếu dữ liệu không ủng hộ giả thuyết hoặc phát sinh rủi ro mới, sẽ điều chỉnh.”
+> "Over the past four weeks, progress-tracking changes repeatedly suffered integration rework and progress-regression bugs. We will verify the cause, trial TDD for update rules, pair on tricky concurrency paths, run frequent integration verification, and track defects/rework alongside feedback latency. If data contradicts our hypothesis or introduces new risks, we will adapt."
 
-**Nguyên tắc trung tâm:** Chọn thực hành XP **vì cơ chế giúp cải thiện chất lượng cụ thể**, không phải vì tên thực hành phổ biến hoặc vì một tổ chức khác đang dùng.
+**Core principle:** Choose XP practices **for the mechanism that solves a specific quality failure**, not because a practice name sounds popular or another company uses it.
 
-## 2. XP là gì trong bức tranh Agile tổng thể?
+## 2. Where Does XP Fit in the Broader Agile Picture?
 
-**Extreme Programming (XP)** là một phương pháp phát triển phần mềm trong họ Agile, nhấn mạnh phản hồi nhanh, chất lượng kỹ thuật, giao tiếp, đơn giản, can đảm và tôn trọng. Những mô tả XP qua các thời kỳ có danh sách thực hành khác nhau; vì vậy cần nói rõ **thực hành cụ thể đang chọn và mục đích**, không dùng nhãn XP làm bằng chứng chất lượng.
+**Extreme Programming (XP)** is an Agile software development methodology emphasizing rapid feedback, technical excellence, communication, simplicity, courage, and respect. Different editions of XP list slightly different sets of practices; therefore state clearly **which specific practices you adopt and why**, rather than using the "XP" label as proof of quality.
 
-### Phân biệt các lớp quyết định
+### Separating Decision Layers
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Examples |
 | --- | --- | --- |
-| **Giá trị và nguyên tắc Agile** | Vì sao học sớm, cộng tác và giao phần mềm hoạt động? | Nhận phản hồi người dùng, thay đổi dựa trên bằng chứng |
-| **Scrum** | Tổ chức trách nhiệm, Sprint, tạo tác, cam kết và kiểm tra–thích nghi thế nào? | Product Goal, Sprint Goal, Increment, Definition of Done |
-| **Kanban** | Quan sát và cải tiến dòng công việc thế nào? | Workflow, WIP, work item age, cycle time, chính sách pull |
-| **XP** | Phát triển phần mềm với phản hồi kỹ thuật và chất lượng tốt hơn thế nào? | TDD, pairing, CI, refactoring, simple design, small releases |
-| **Công cụ** | Hỗ trợ hành vi và bằng chứng ở đâu? | JUnit, Git, pipeline CI, bảng công việc |
-| **Kết quả** | Người dùng và đội thực sự hưởng lợi thế nào? | Giảm lỗi tiến độ, Increment đáng tin, phản hồi sớm |
+| **Agile values & principles** | Why learn early, collaborate, and ship working software? | Gather user feedback, adapt based on evidence |
+| **Scrum** | How are accountabilities, Sprints, artifacts, commitments, and inspect–adapt structured? | Product Goal, Sprint Goal, Increment, Definition of Done |
+| **Kanban** | How is workflow observed and improved? | Workflow, WIP, work item age, cycle time, pull policies |
+| **XP** | How is software built with tighter technical feedback and higher quality? | TDD, pairing, CI, refactoring, simple design, small releases |
+| **Tooling** | Where do tools support behavior and evidence? | JUnit, Git, CI pipelines, task boards |
+| **Outcomes** | How do users and the team genuinely benefit? | Fewer progress bugs, reliable Increments, faster learning |
 
-**Scrum không bắt buộc dùng TDD**, và **XP không bắt buộc đội phải tổ chức Scrum**. Một Scrum Team có thể áp dụng những thực hành XP để nâng năng lực đạt DoD. Một đội vận hành theo Kanban cũng có thể dùng XP. Phải giữ nguyên các trách nhiệm và nghĩa vụ đang áp dụng, không dùng danh sách thực hành để thay tên framework cho đẹp.
+**Scrum does not require TDD**, and **XP does not require Scrum**. A Scrum Team may adopt XP practices to strengthen its ability to meet DoD. A Kanban team can also adopt XP. Preserve applicable accountabilities and obligations; never use a list of engineering practices to relabel a framework for appearances.
 
-### Phân biệt ba mệnh đề
+### Distinguish Three Statements
 
-1. “Chúng tôi **đã cài JUnit**” — chỉ nói về công cụ hoặc thư viện.
-2. “Chúng tôi **viết test trước một thay đổi nhỏ và dùng kết quả để điều khiển thiết kế**” — mô tả hành vi TDD.
-3. “Nhờ hành vi đó và những kiểm chứng liên quan, chúng tôi **giảm lỗi logic phát hiện muộn mà không tăng tổng thời gian giao giá trị**” — nêu giả thuyết kết quả có thể đo.
+1. "We **installed JUnit**" — speaks only about a tool or library.
+2. "We **write a test before each small change and let feedback guide design**" — describes TDD behavior.
+3. "Through that behavior and related checks, we **cut late-discovered logic defects without lengthening total delivery time**" — states a measurable outcome hypothesis.
 
-Thành công thực sự phải đi qua cả **hành vi và kết quả**, không chỉ công cụ được cài đặt.
+Real success requires both **disciplined behavior and verified outcomes**, not merely installing tools.
 
-## 3. Từ triệu chứng tới failure mode, không quy lỗi con người
+## 3. From Symptoms to Failure Modes, Without Blaming People
 
-Một lỗi nhìn thấy từ người dùng thường có nhiều nguyên nhân. Trước khi chọn kỹ thuật, cần hiểu **điều kiện làm lỗi xuất hiện**, nơi lẽ ra có thể phát hiện sớm và điều kiện tổ chức khiến lỗi lọt qua.
+A user-visible bug usually stems from multiple factors. Before choosing techniques, understand the **conditions allowing the bug to occur**, where it could have been caught earlier, and organizational gaps that let it escape.
 
-### Tách bốn tầng phân tích
+### Separating Four Diagnostic Layers
 
-| Tầng | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Tác động người dùng** | Người dùng thực sự gặp gì? | Học viên tiếp tục tại giây 120 thay vì 300 đã lưu |
-| **Triệu chứng kỹ thuật** | Hệ thống thể hiện điều gì? | Hai request cập nhật theo thứ tự khác với lúc gửi |
-| **Failure mode/giả thuyết cơ chế** | Vì sao điều đó có thể xảy ra? | Last-write-wins, retry không idempotent, thiếu kiểm soát phiên bản |
-| **Lỗ hổng phản hồi/quy trình** | Vì sao đội phát hiện muộn? | Thiếu test cạnh tranh, CI không chạy integration test, ghép nhánh cuối Sprint |
+| **User impact** | What do users actually experience? | Learner resumes at second 120 instead of saved 300 |
+| **Technical symptom** | What does the system exhibit? | Two update requests apply out of send order |
+| **Failure mode / mechanism hypothesis** | Why can this happen? | Last-write-wins, non-idempotent retries, missing version check |
+| **Feedback / process gap** | Why did the team catch it late? | Missing concurrency tests, CI skips integration tests, end-of-Sprint merges |
 
-### Không kết luận từ một dấu hiệu
+### Never Conclude From One Signal Alone
 
-“Lỗi production tăng” không tự chứng minh Developers thiếu kỹ năng. Có thể do:
+"Production bugs rose" does not prove Developers lack skill. Possible causes include:
 
-- Khối lượng người dùng hoặc loại giao dịch mới tăng mạnh.
-- Phạm vi test không phản ánh dữ liệu/hành vi thật.
-- API đối tác đổi hợp đồng mà đội không biết.
-- Thiếu quyền sửa môi trường CI hoặc feedback từ người dùng đến muộn.
-- Kiến trúc khó thay đổi khiến một sửa lỗi tạo lỗi khác.
-- Mức độ phát hiện và ghi nhận sự cố đã tốt hơn trước.
+- Traffic volume or new transaction patterns surged.
+- Test scope fails to mirror real data or user behavior.
+- A partner API changed its contract unannounced.
+- Lack of permissions to fix CI environments or delayed user feedback.
+- Rigid architecture causing one fix to break another area.
+- Stronger incident detection and reporting than before.
 
-Nếu nguyên nhân là **API bên ngoài thay đổi không báo trước**, chỉ bắt đội dùng TDD có thể giúp logic cục bộ nhưng không thay thế **contract tests, giao tiếp provider–consumer và chính sách tương thích**.
+If the root cause is an **unannounced external API change**, forcing TDD alone improves local logic yet never replaces **contract tests, provider–consumer communication, and compatibility policies**.
 
-### Ngôn ngữ chẩn đoán không quy lỗi
+### Blameless Diagnostic Language
 
-Thay vì nói “Developer A viết code ẩu”, hãy đặt câu hỏi:
+Instead of saying "Developer A wrote sloppy code," ask:
 
-> “Trong lần ghi tiến độ bị lùi, điều kiện nào cho phép request cũ ghi sau request mới, test nào có thể tái hiện, và thay đổi cách làm nào sẽ giúp cả đội phát hiện trước khi release?”
+> "During the progress regression incident, what conditions allowed an older request to overwrite a newer one, which test can reproduce it, and what workflow change helps the whole team catch this pre-release?"
 
-Phân tích cơ chế tốt hơn phán xét cá nhân nếu muốn tạo **cải tiến lặp lại được**.
+Analyzing mechanisms outperforms judging individuals whenever you want **repeatable improvement**.
 
-## 4. Tình huống xuyên suốt: lỗi ghi lùi tiến độ học
+## 4. Running Scenario: Learning Progress Regression Bug
 
-Sản phẩm có chức năng lưu vị trí học video. Một học viên dùng máy tính và điện thoại; thiết bị A gửi yêu cầu lưu vị trí 300 giây, trong khi thiết bị B còn đang phát và gửi vị trí 120 giây sau đó.
+The product saves video watch position. A learner uses both a laptop and a phone; device A sends position 300 seconds, while device B continues playing offline/lagging and sends position 120 seconds afterward.
 
-Trình tự minh họa:
+Illustrative timeline:
 
 ~~~text
-10:00:00  Thiết bị B bắt đầu gửi "progress = 120s", mạng chậm
-10:00:01  Thiết bị A gửi "progress = 300s", server nhận và lưu
-10:00:02  Request từ thiết bị B đến muộn, server ghi đè "120s"
-10:00:03  Học viên mở lại bài, thấy vị trí 120s thay vì 300s
+10:00:00  Device B starts sending "progress = 120s", slow network
+10:00:01  Device A sends "progress = 300s", server receives and persists
+10:00:02  Delayed request from device B arrives, server overwrites with "120s"
+10:00:03  Learner reopens lesson, sees position 120s instead of 300s
 ~~~
 
-**Lưu ý nghiệp vụ:** “Không bao giờ cho tiến độ giảm” **không tự động là quy tắc đúng**. Người dùng có thể chủ động tua lại hoặc bắt đầu học lại. Đội phải cùng Product Owner làm rõ: vị trí phát cuối cùng, tiến độ hoàn tất tối đa, bookmark và thời điểm xác nhận có thể là **những khái niệm khác nhau**.
+**Business nuance:** "Never allow progress to decrease" is **not automatically the right rule**. Users may intentionally rewind or restart a lesson. The team must clarify with the Product Owner: last playback cursor, highest completed progress, bookmarks, and completion timestamps can be **distinct concepts**.
 
-Trong bài này, để luyện lựa chọn XP, giả sử nhóm đã làm rõ yêu cầu:
+In this exercise, to practice choosing XP practices, suppose the team aligned on the rule:
 
-> **Tiến độ hoàn tất lớn nhất của một bài** không được giảm do request đến muộn; một hành động “học lại từ đầu” phải có ngữ nghĩa và dữ liệu riêng. Hệ thống không được đọc/ghi tiến độ của tài khoản khác.
+> **A lesson's highest completed progress** must never shrink due to late-arriving requests; an intentional "restart from beginning" action carries distinct semantics and data. The system must never read or write another account's progress.
 
-### Tác động và rủi ro
+### Impact and Risks
 
-- Người học mất niềm tin vì việc đã học biến mất.
-- Dữ liệu có thể không khôi phục chính xác nếu không có lịch sử.
-- Retry/reorder/concurrency khó tái hiện bằng một vài thao tác thủ công.
-- Nếu cache không tách phiên, lỗi có thể đi kèm **rủi ro quyền riêng tư**.
-- Fix ngắn hạn bằng một phép so sánh ở UI có thể **che lỗi ở API/DB**, không xử lý nguồn gây hại.
+- Learners lose trust when completed progress vanishes.
+- Data cannot be accurately recovered without event history.
+- Retries, reordering, and concurrency are hard to reproduce manually.
+- If caches fail to isolate sessions, bugs may create **privacy risks**.
+- Patching quickly with a UI-side check can **hide API/DB flaws**, leaving root harm intact.
 
-### Không vội chọn kỹ thuật
+### Do Not Rush Technical Picks
 
-Trước khi nói “dùng TDD”, đội cần xác minh:
+Before declaring "let's do TDD," verify:
 
-1. Quy tắc nghiệp vụ đã được xác nhận bằng ví dụ cụ thể chưa?
-2. Logic sai tại service, transaction trong DB, cache, hay thiết bị client?
-3. Có log/timeline an toàn chứng minh thứ tự request và kết quả ghi không?
-4. Unit tests nào đang có, integration/concurrency tests nào thiếu?
-5. Thay đổi bị chặn ở đâu: review, môi trường test, hợp đồng giữa nhóm?
-6. Điều kiện nào phải đáp ứng để coi Increment đạt Definition of Done?
+1. Is the business rule confirmed with concrete examples?
+2. Does the bug sit in service logic, DB transactions, caching, or client state?
+3. Are safe logs/timelines available proving request ordering and persistence results?
+4. Which unit tests already exist, and which integration/concurrency tests are missing?
+5. Where are changes stalling: review, test environments, or cross-team contracts?
+6. Which conditions must pass for the Increment to meet Definition of Done?
 
-## 5. Thu baseline trước khi quyết định thực hành
+## 5. Gather a Baseline Before Picking Practices
 
-**Baseline** là bức tranh ban đầu theo phạm vi và định nghĩa rõ, giúp so sánh sau thử nghiệm. Đừng kéo mọi metric đang có lên dashboard rồi gọi đó là phân tích.
+A **baseline** captures the starting state under explicit scope and definitions so post-trial results can be compared fairly. Never throw every available dashboard metric onto a slide and call it analysis.
 
-### Cần xác định
+### Define Clearly
 
-- **Loại việc:** Chỉ tính thay đổi liên quan tiến độ, retry và đồng bộ, hay cả UI thông thường?
-- **Cửa sổ quan sát:** Ví dụ bốn tuần trước can thiệp; chọn kỳ đủ hiểu hoạt động.
-- **Mốc start/finish:** Cycle time tính từ khi item bắt đầu thực hiện tới khi đạt DoD; work item age cho item chưa Done.
-- **Định nghĩa lỗi:** Lỗi nghiệp vụ đã xác nhận, test failure, flaky test, incident, hoặc feedback người dùng?
-- **Nhóm người dùng:** Có khác biệt về thiết bị, phiên bản mobile, kết nối kém hoặc quyền học?
-- **Nguồn bằng chứng:** Issue liên kết PR/test/build, telemetry được phép, incident timeline, quan sát trực tiếp.
+- **Work scope:** Count only progress, retry, and sync changes, or also routine UI tweaks?
+- **Observation window:** e.g., four weeks pre-intervention; pick an informative span.
+- **Start / finish points:** Cycle time from starting implementation to DoD; work item age for open items.
+- **Defect definition:** Confirmed business defects, test failures, flaky tests, incidents, or user complaints?
+- **User segments:** Differences across devices, mobile app versions, poor networks, or access tiers?
+- **Evidence sources:** Issues linked to PRs/tests/builds, permitted telemetry, incident timelines, direct observation.
 
-### Baseline giả định để học
+### Illustrative Teaching Baseline
 
-| Tín hiệu | Bốn tuần trước khi thử (giả định) | Ràng buộc diễn giải |
+| Signal | Four Weeks Pre-Trial (Assumed) | Interpretation Constraints |
 | --- | ---: | --- |
-| PBI liên quan tiến độ đã Done | 12 | Các item khác độ lớn và rủi ro |
-| Lỗi ghi lùi được xác nhận sau release | 4 | Đếm trường hợp có cùng định nghĩa, không nhất thiết tất cả lỗi |
-| Vòng rework do sai logic/quy tắc | 9 | Một item có thể có nhiều vòng, cần cách ghi nhất quán |
-| Thời gian chờ review trung vị | 2,5 ngày/item | Chỉ với mẫu có đủ timestamp |
-| Thời gian feedback CI quan trọng | 18 phút/lần | Đo percentiles và flaky tốt hơn một giá trị trung bình |
-| Tỷ lệ chạy CI thất bại do test flaky | 12% trong số runs liên quan | Cần tách lỗi test và lỗi sản phẩm |
-| PBI có contract/integration tests cho retry | 3/12 | Không tự suy ra test đã bao phủ đủ |
+| Completed progress-related PBIs | 12 | Items vary in size and risk |
+| Confirmed post-release regression bugs | 4 | Counts consistent definitions only, not necessarily every bug |
+| Rework loops due to logic/rule errors | 9 | One item may trigger multiple loops; count consistently |
+| Median review wait time | 2.5 days/item | Only across samples with complete timestamps |
+| Key CI feedback duration | 18 min/run | Percentiles and flakiness tell more than an average |
+| CI runs failing from flaky tests | 12% of relevant runs | Separate test defects from product defects |
+| PBIs with retry contract/integration tests | 3/12 | Presence of tests does not prove full risk coverage |
 
-**Tất cả con số chỉ là giả định minh họa.** Không kết luận 4 lỗi là do thiếu TDD trước khi phân tích cơ chế của từng lỗi.
+**All figures are fictional illustrations.** Never conclude 4 bugs stemmed from lacking TDD before inspecting each bug's failure mechanism.
 
-### Phản hồi định tính cũng quan trọng
+### Qualitative Insights Matter Equally
 
-Một cuộc trao đổi với Developers/tester/PO có thể cho thấy:
+Talking briefly with Developers, testers, and the PO might reveal:
 
-- Test cạnh tranh khó viết vì DB test không có fixture cô lập.
-- PR bị chờ vì chỉ một người hiểu transaction.
-- Product Owner chưa phân biệt “vị trí xem cuối” với “tiến độ hoàn tất lớn nhất”.
+- Concurrency tests are painful to write because staging DB lacks isolated fixtures.
+- PRs stall because only one person understands transactions.
+- The Product Owner had not yet separated "last watch cursor" from "highest completed progress."
 
-Ba phát hiện đó gợi ý **ba đòn bẩy khác nhau**: tăng khả năng kiểm thử, giảm phụ thuộc tri thức, làm rõ nghiệp vụ. Không một thực hành XP đơn lẻ tự giải quyết tất cả.
+Those three insights point to **three distinct levers**: testability, knowledge sharing, and business clarification. No single XP practice fixes all three alone.
 
-## 6. Bản đồ chọn thực hành XP theo failure mode
+## 6. Map XP Practices to Evidenced Failure Modes
 
-| Vấn đề chất lượng có bằng chứng | Thực hành XP đáng cân nhắc | Cơ chế tác động | Điều kiện/giới hạn |
+| Evidenced Quality Problem | XP Practices to Consider | Mechanism of Impact | Conditions / Limits |
 | --- | --- | --- | --- |
-| Sai logic nghiệp vụ, lỗi trường hợp biên thường phát hiện muộn | **TDD + refactoring** | Đặc tả hành vi bằng test nhỏ trước code; thiết kế dễ kiểm chứng | Cần ví dụ nghiệp vụ đúng; unit tests không thay race/DB test |
-| Một phần code quá khó hiểu và sửa chỗ này hỏng chỗ khác | **Refactoring + simple design + tests** | Giảm phức tạp, cải thiện cấu trúc không đổi hành vi ngoài | Cần safety net, phạm vi nhỏ và kiểm tra regression |
-| Chỉ một người hiểu module quan trọng | **Pair programming + collective ownership + coding standards** | Truyền tri thức trong công việc, review sớm, giảm bottleneck | Có pairing có mục tiêu và luân chuyển; giữ quyền bảo mật |
-| Code merge muộn, lỗi tích hợp dồn sát release | **Continuous Integration + small changes** | Phát hiện sai lệch thường xuyên khi diff còn nhỏ | CI đáng tin, contract/integration tests theo rủi ro |
-| Mỗi thay đổi phải chờ review nhiều ngày | **Pairing/collective ownership** kết hợp giảm kích thước PR | Tăng khả năng nhận phản hồi và reviewer dự phòng | Pairing không tự thay review độc lập khi bắt buộc |
-| Sản phẩm không có phản hồi người dùng đến khi release lớn | **Small releases + close customer collaboration** | Giảm độ trễ kiểm chứng giá trị | DoD, quyền dữ liệu và chính sách release vẫn bắt buộc |
-| Đội làm thêm chức năng chưa cần, không thể thay đổi dễ | **Simple design + YAGNI + refactoring** | Giảm lô công việc và chi phí bảo trì tương lai | Không được bỏ yêu cầu vận hành/bảo mật đã biết |
-| Lỗi lặp khi giao tiếp giữa nhóm API–UI | **CI + small changes**, bổ sung contract tests | Feedback trên hợp đồng giữa các thành phần | Contract tests là kỹ thuật bổ trợ; không thay kiểm chứng nghiệp vụ |
-| Chạy deadline liên tục gây lỗi và burnout | **Sustainable pace + small releases + automation** | Giảm mệt mỏi và lô lớn, giữ khả năng tập trung | Cần chỉnh kế hoạch, quyền ưu tiên và năng lực tổ chức |
-| Ngữ nghĩa acceptance criteria thường hiểu sai | **Close customer collaboration/whole-team conversation**, acceptance testing | Làm rõ ví dụ và feedback khi còn rẻ để sửa | PO/người nghiệp vụ phải có quyền quyết định ngữ nghĩa |
+| Business logic bugs & edge cases caught late | **TDD + refactoring** | Specify behavior in small tests upfront; keep code testable | Needs accurate domain examples; unit tests don't cover DB races |
+| Tangled module where every edit breaks elsewhere | **Refactoring + simple design + tests** | Cut complexity while preserving external behavior | Requires safety net, small steps, regression checks |
+| Only one expert knows a critical module | **Pair programming + collective ownership + coding standards** | Spread context live, get early review, shrink bottleneck | Focused pairing and rotation; keep security permissions intact |
+| Late merges causing pre-release integration bugs | **Continuous Integration + small changes** | Catch mismatches early while diffs stay tiny | Reliable CI, risk-based contract/integration tests |
+| Changes wait days for code review | **Pairing / collective ownership** + smaller PRs | Expand review bandwidth and early feedback | Pairing doesn't auto-waive mandatory independent sign-off |
+| No user feedback until massive quarterly drops | **Small releases + close customer collaboration** | Shorten value validation delay | DoD, data rules, and release policy still apply |
+| Overbuilt abstractions slow changes down | **Simple design + YAGNI + refactoring** | Reduce batch size and maintenance burden | Never skip known operational or security requirements |
+| Repeated API–UI integration breaks | **CI + small changes**, plus contract tests | Feedback on component interfaces | Contract tests are complementary; don't replace domain checks |
+| Constant deadline crunch causing burnout & bugs | **Sustainable pace + small releases + automation** | Reduce fatigue and batch size, sustain focus | Requires planning discipline, prioritization, realistic capacity |
+| Acceptance criteria routinely misunderstood | **Close customer collaboration / whole-team conversation**, acceptance testing | Align concrete examples while cheap to adjust | PO / domain expert must hold rule authority |
 
-**Đừng chọn tất cả vì chúng đều có ích trong lý thuyết.** Xác định cơ chế chính và chọn một nhóm ít thực hành **bổ sung nhau**, phù hợp khả năng thử và rủi ro cần bảo vệ.
+**Do not adopt every practice just because it looks good in theory.** Isolate the dominant mechanism and pick a small set of **mutually reinforcing practices** matched to capacity and risk.
 
-### Phân biệt XP gốc và kỹ thuật bổ trợ
+### Distinguish Core XP Practices from Complementary Engineering Techniques
 
-TDD, pairing, CI, refactoring, thiết kế đơn giản, ownership chung, small releases và nhịp bền vững đều là những thực hành/ý tưởng quen thuộc của XP. **Contract testing, security scanning, feature flags, SLO và data migration strategies** có thể hỗ trợ rất tốt, nhưng không nên khẳng định đó là **những thực hành bắt buộc cốt lõi của mọi phiên bản XP**.
+TDD, pairing, CI, refactoring, simple design, collective ownership, small releases, and sustainable pace are familiar core XP practices/ideas. **Contract testing, security scanning, feature flags, SLOs, and data migration strategies** offer powerful support, yet should not be claimed as **mandatory core practices across every version of XP**.
 
-## 7. Quy trình chọn một nhóm thực hành có lý do
+## 7. A Seven-Step Method to Choose Practices with Rationale
 
-Một cách chọn thực hành hiệu quả gồm bảy bước:
+An effective selection workflow follows seven steps:
 
-1. **Nêu vấn đề có thể quan sát:** Ví dụ lỗi ghi lùi tiến độ được xác nhận trên các request đến lệch thứ tự.
-2. **Xác định failure mode:** Logic monotonic sai, transaction race, thiếu phiên bản dữ liệu, contract không rõ hay CI không kiểm tra?
-3. **Chỉ rõ mục tiêu chất lượng:** Giảm lỗi ghi lùi và phát hiện regression trước release; không bỏ phân quyền.
-4. **Liệt kê các đòn bẩy phù hợp:** TDD cho quy tắc, pairing ở phần concurrency, CI chạy test thích hợp, refactoring để dễ test.
-5. **Ưu tiên ít thực hành:** Chọn 1–3 can thiệp chính theo khả năng và cơ chế; các điều kiện chất lượng bắt buộc vẫn giữ.
-6. **Định nghĩa bằng chứng/guardrail:** Các test tái hiện, thời gian feedback, lỗi sau release, tuổi item, DoD, khả năng khôi phục.
-7. **Thử, quan sát, quyết định:** Giữ, chỉnh, loại hoặc mở rộng khi có dữ liệu và hiểu bối cảnh.
+1. **State the observable problem:** e.g., confirmed progress regressions when updates arrive out of order.
+2. **Identify failure modes:** flawed monotonic logic, transaction race, missing versioning, unclear contracts, or blind CI?
+3. **Specify quality goal:** prevent regressions and catch bugs pre-release without weakening authorization.
+4. **List candidate levers:** TDD for pure rules, pairing on concurrency, CI integration suites, refactoring for testability.
+5. **Prioritize a minimal set:** pick 1–3 primary interventions matching capacity and mechanisms while keeping mandatory controls.
+6. **Define evidence and guardrails:** repro tests, feedback latency, escaped bugs, item age, DoD, rollback readiness.
+7. **Trial, observe, decide:** keep, tune, drop, or expand based on data and context.
 
-### Ma trận quyết định mẫu
+### Sample Decision Criteria Table
 
-| Tiêu chí | Câu hỏi kiểm chứng | Nguyên tắc |
+| Criterion | Verification Question | Principle |
 | --- | --- | --- |
-| **Mức phù hợp failure mode** | Thực hành tác động trực tiếp vào nguyên nhân nào? | Ưu tiên cơ chế cụ thể hơn khẩu hiệu |
-| **Thời gian phản hồi** | Nhận tín hiệu sớm hơn bao nhiêu trong quy trình? | Đo đường phản hồi, không chỉ số test |
-| **Điều kiện tiên quyết** | Thiếu dữ liệu test, CI, quyền hoặc hiểu biết nghiệp vụ không? | Đừng đặt TDD lên quy tắc chưa chốt rồi gọi test là chân lý |
-| **Chi phí chuyển đổi** | Cần đào tạo, refactor hoặc tạo fixture bao nhiêu? | Thử lát cắt nhỏ trước |
-| **Tác dụng phụ** | CI chậm/flaky, pairing quá tải, nhiều flag khó quản lý? | Ghi guardrail và ngưỡng xem lại |
-| **Bảo vệ chất lượng** | DoD và các nghĩa vụ dữ liệu/quyền có giữ không? | Không dùng cải tiến để bỏ kiểm soát bắt buộc |
-| **Khả năng chứng minh** | Có baseline, phép đo và ví dụ tái hiện không? | Tránh tuyên bố thành công dựa trên cảm giác |
+| **Failure-mode fit** | Which exact mechanism does this practice address? | Mechanisms beat slogans |
+| **Feedback speedup** | How much sooner does a defect signal surface? | Measure feedback paths, not raw test counts |
+| **Prerequisites** | Are test data, CI access, permissions, or domain rules ready? | Never lock unconfirmed rules into TDD tests as gospel |
+| **Switching cost** | How much training, refactoring, or fixture setup is needed? | Start with a small slice |
+| **Side effects** | Slower/flaky CI, pairing fatigue, flag sprawl? | Set guardrails and review checkpoints |
+| **Quality protection** | Are DoD and data/access obligations preserved? | Never drop mandatory controls in the name of speed |
+| **Provability** | Do we have baselines, metrics, and repro examples? | Avoid declaring success on gut feel |
 
-### Không dùng bảng điểm như chân lý
+### Never Treat Scoring Sheets as Objective Proof
 
-Đội có thể thảo luận **cao/trung bình/thấp** theo tiêu chí, nhưng nếu tự gán điểm rồi cộng thành 87/100, kết quả không tự trở thành bằng chứng khoa học. Phải công khai giả định, độ không chắc và quyền quyết định.
+Teams may rate **high/medium/low** across criteria for structured dialogue, yet assigning arbitrary points summing to 87/100 does not magically turn opinions into scientific proof. Keep assumptions, uncertainty, and decision authority explicit.
 
-## 8. TDD: dùng test điều khiển thiết kế, không chỉ nâng coverage
+## 8. TDD: Guiding Design with Tests, Not Just Chasing Coverage
 
-**Test-Driven Development (TDD)** tổ chức việc phát triển bằng vòng **Red – Green – Refactor**:
+**Test-Driven Development (TDD)** drives development via **Red – Green – Refactor**:
 
-1. **Red:** Viết một test nhỏ mô tả hành vi mong muốn, thấy nó thất bại vì hành vi chưa được hỗ trợ.
-2. **Green:** Viết lượng mã đủ để test đạt.
-3. **Refactor:** Cải thiện cấu trúc mà vẫn giữ các test phù hợp đạt.
+1. **Red:** Write a small test describing desired behavior and watch it fail because the behavior is missing.
+2. **Green:** Write just enough code to make the test pass.
+3. **Refactor:** Clean up internal structure while keeping relevant tests green.
 
-Sau đó lặp lại với một ví dụ biên hoặc thay đổi nhỏ khác.
+Repeat with the next edge case or small increment.
 
 ~~~mermaid
 flowchart LR
-    A["Chốt ví dụ nghiệp vụ nhỏ"] --> B["RED: viết test thất bại đúng lý do"]
-    B --> C["GREEN: mã tối thiểu làm test xanh"]
-    C --> D["REFACTOR: cải thiện cấu trúc, giữ hành vi"]
-    D --> E["Chạy lại tests và quan sát"]
+    A["Agree on small business example"] --> B["RED: write test failing for right reason"]
+    B --> C["GREEN: minimal code to pass test"]
+    C --> D["REFACTOR: improve design, preserve behavior"]
+    D --> E["Re-run tests and observe"]
     E --> A
 ~~~
 
-### TDD giải quyết vấn đề gì?
+### What Does TDD Solve?
 
-- Buộc người viết làm rõ **hành vi có thể kiểm chứng** trước khi thêm implementation.
-- Tạo phản hồi nhanh nếu quy tắc nhỏ bị phá bởi sửa đổi sau.
-- Có thể gợi ý API đơn giản, tách phụ thuộc và cải thiện thiết kế.
-- Kết hợp refactoring để code dễ duy trì.
+- Forces clarity around **verifiable behavior** before writing implementation code.
+- Provides instant regression feedback whenever future edits break small rules.
+- Nudges simpler APIs, decoupled dependencies, and testable boundaries.
+- Pairs naturally with refactoring to keep code maintainable.
 
-### TDD không tự bảo đảm điều gì?
+### What Does TDD Not Guarantee Automatically?
 
-- Test có thể **khẳng định sai yêu cầu** nếu PO/người nghiệp vụ chưa làm rõ.
-- Unit test đơn luồng không chứng minh an toàn khi **hai transaction thật chạy đồng thời**.
-- Coverage 100% không có nghĩa đã test đúng các trường hợp quan trọng.
-- Test double/mock có thể không trùng hành vi DB, Auth hoặc API thật.
-- Việc viết test trước không thay **DoD, security review, migration plan hoặc kiểm tra tích hợp**.
+- Tests can **lock in wrong requirements** if the PO/domain owner never clarified rules.
+- Single-threaded unit tests never prove safety under **two concurrent DB transactions**.
+- 100% coverage never guarantees critical scenarios were asserted properly.
+- Test doubles/mocks may diverge from real DB, Auth, or API semantics.
+- Writing unit tests first never replaces **DoD, security reviews, migration plans, or integration verification**.
 
-**Câu hỏi chọn TDD:** Lỗi có bắt nguồn từ quy tắc nhỏ hoặc thiết kế khó kiểm chứng mà test nhanh có thể làm rõ không? Nếu có, TDD là ứng viên tốt. Nếu lỗi chủ yếu do contract bị đổi ngoài nhóm, cần thêm những cơ chế phản hồi khác.
+**TDD selection test:** Does the bug stem from small business logic or untestable coupling that fast tests clarify? If yes, TDD fits well. If breaks stem primarily from shifting external contracts, add complementary contract feedback loops.
 
-## 9. Bài thực hành Java: Red–Green–Refactor với quy tắc tiến độ
+## 9. Java Lab: Red–Green–Refactor on Progress Rules
 
-Ta tách một **quy tắc thuần (pure policy)** khỏi HTTP, xác thực và cơ sở dữ liệu, để người học thấy rõ TDD kiểm chứng được gì. Ví dụ dùng **Java 17+** và **JUnit 5**; không giả định đây là API thật của nền tảng.
+Separate a **pure domain policy** from HTTP, auth, and database layers so learners see clearly what unit TDD verifies. Examples use **Java 17+** and **JUnit 5**; do not assume this represents the platform's actual production API.
 
-### Quy tắc nghiệp vụ được xác nhận cho bài tập
+### Confirmed Business Rule for This Exercise
 
-> Với trường **highestCompletedSecond**, bản ghi mới giữ giá trị cao hơn của số đã xác nhận và số vừa báo. Giá trị âm không hợp lệ. Đây không phải “vị trí video gần nhất” có thể tua lùi.
+> For field **highestCompletedSecond**, a new record keeps the maximum of the confirmed saved second and the newly reported second. Negative seconds are invalid. This is distinct from a rewindable "latest playback cursor."
 
-### Bước Red: viết test trước
+### Red Step: Write Tests First
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -295,9 +295,9 @@ class ProgressPolicyTest {
 }
 ~~~
 
-Khi test đầu tiên được viết mà chưa có lớp/method, code có thể **không biên dịch**. Trong TDD, điều quan trọng là xác nhận thất bại đúng vì hành vi đang thêm chưa được hiện thực, không phải vì môi trường build hỏng hoặc test viết sai.
+When the very first test is drafted before the class exists, code **won't compile yet**. In TDD, ensure failure occurs cleanly because the target behavior isn't built yet — not because builds are broken or tests are malformed.
 
-### Bước Green: hiện thực tối thiểu
+### Green Step: Minimal Implementation
 
 ~~~java
 final class ProgressPolicy {
@@ -312,125 +312,125 @@ final class ProgressPolicy {
 }
 ~~~
 
-Code nhỏ, dễ hiểu và test có thể chạy nhanh. **Refactor** lúc này có thể rất ít: tên hàm/biến đã rõ, logic không cần thêm abstraction. Không cần tạo một design pattern chỉ để chứng minh có “bước Refactor”.
+The code is tiny, readable, and lightning-fast to test. **Refactoring** right now may be minimal: naming is clear and no extra abstraction is needed. Never invent a design pattern just to prove a "Refactor step" occurred.
 
-### Bước Refactor và chọn test tiếp theo
+### Refactor Step and Choosing the Next Test
 
-Sau khi các test xanh, người học xem:
+Once tests turn green, ask:
 
-- Có logic trùng lặp hoặc naming chưa đúng nghĩa nghiệp vụ?
-- Hàm **highestCompleted** có bị dùng nhầm cho **currentPlaybackPosition** không?
-- Có cần tách các policy khác nhau để tránh làm test sai ngữ nghĩa?
-- Cần test giới hạn hợp lệ lớn nhất của video hoặc chuyển đổi đơn vị thời gian không? Những giới hạn phải được **xác nhận** trước khi biến thành test.
+- Is there duplicate logic or misleading domain naming?
+- Could **highestCompleted** accidentally be misused for **currentPlaybackPosition**?
+- Should separate policy objects exist to avoid muddying semantics?
+- Should we test maximum valid video length or unit conversions? Confirm every boundary **with the domain** before codifying it into tests.
 
-### Giới hạn rất quan trọng: bài code chưa giải quyết transaction race
+### Crucial Limitation: Pure Code Does Not Prevent Transaction Races
 
-Nếu hai request cùng đọc giá trị 100, mỗi bên tính giá trị mới rồi ghi vào DB theo thứ tự khác nhau, **chỉ gọi Math.max trong memory không tự bảo đảm database không ghi lùi**. Phần lưu phải có **bảo đảm nguyên tử/đồng thời phù hợp**, ví dụ cập nhật có điều kiện trong DB hoặc optimistic concurrency, và **kiểm thử tích hợp với DB thật hoặc môi trường đại diện**.
+If two requests simultaneously read 100, compute values separately, and write back in reverse order, **calling `Math.max` in memory does not stop the database from overwriting backward**. Persistence requires **proper atomic/concurrency guarantees** — such as conditional DB updates or optimistic locking — verified via **integration tests against a real or representative database**.
 
-Đội còn phải xử lý quyền tài khoản, retry, replay và cách phân biệt trường **highestCompletedSecond** với vị trí playback hiện tại. **Unit TDD là một lớp an toàn, không phải toàn bộ bằng chứng DoD.**
+The team must also handle account authorization, retries, replays, and keeping **highestCompletedSecond** distinct from current playback position. **Unit TDD is one safety layer, not the whole DoD.**
 
-## 10. Bổ sung acceptance examples để TDD không kiểm thử nhầm sản phẩm
+## 10. Add Acceptance Examples So TDD Never Tests the Wrong Product
 
-Trong tình huống tiến độ, người viết code có thể chọn một quy tắc nghe hợp lý nhưng trái mong muốn của người dùng. Vì vậy **cộng tác với Product Owner và người hiểu nghiệp vụ** cần diễn ra trước và trong khi viết test.
+In progress tracking, engineers might invent a tidy rule that clashes with user intent. Thus **collaborating with the Product Owner and domain experts** must happen before and while writing tests.
 
-### Ví dụ cần chốt
+### Examples to Align
 
-| Đầu vào/tình huống | Kết quả mong đợi cho highestCompletedSecond | Câu hỏi phải làm rõ |
+| Input / Situation | Expected Result for highestCompletedSecond | Question to Clarify |
 | --- | --- | --- |
-| Đã lưu 300, báo 120 | Giữ 300 | Đây là tiến độ hoàn tất tối đa, không phải bookmark cuối |
-| Đã lưu 120, báo 300 | Chuyển 300 | “Đã hoàn tất” được xác định khi nào? |
-| Đã lưu 300, báo lại 300 | Giữ 300 | Request trùng có cần tăng version hoặc tạo event không? |
-| Báo -1 | Từ chối | Trạng thái lỗi/mã phản hồi nào theo contract? |
-| Bài dài 200 giây, báo 300 | Chưa được quyết | Có chặn, giới hạn hoặc cần metadata bài học? |
-| Học viên chủ động học lại | Chưa được quyết cho trường này | Reset có tách event/field riêng không? |
-| Tài khoản B gửi request cho A | Không được ghi/đọc trái quyền | Xác minh server-side identity, không tin accountId client |
-| Hai transaction cùng cập nhật | Không bị ghi lùi theo quy tắc đã xác nhận | Bảo đảm nguyên tử và thử nghiệm cạnh tranh ở DB |
+| Saved 300, reported 120 | Keep 300 | Confirmed as highest completed progress, not last bookmark |
+| Saved 120, reported 300 | Update to 300 | What defines "completed" accurately? |
+| Saved 300, repeated 300 | Keep 300 | Should duplicate reports bump versions or emit events? |
+| Reported -1 | Reject | Which error status/code per API contract? |
+| 200-second lesson, reported 300 | Undecided | Cap, reject, or validate against lesson metadata? |
+| Learner explicitly restarts | Undecided here | Does reset need a dedicated command/field? |
+| Account B requests for A | Must neither read nor write unauthorized data | Verify identity server-side; never trust client `accountId` |
+| Two concurrent transactions | Must never regress per confirmed rule | Verify atomicity and contention at DB level |
 
-### Lớp bằng chứng tương ứng
+### Corresponding Evidence Layers
 
-- **Acceptance examples:** Người nghiệp vụ và Developers thống nhất ngữ nghĩa.
-- **Unit TDD:** Quy tắc nhỏ đúng trong các ví dụ cục bộ.
-- **Integration/concurrency tests:** DB, transaction và retry hoạt động đúng.
-- **Contract/security tests:** Auth và API bảo vệ ranh giới.
-- **Selected end-to-end tests:** Người học thực sự mở lại được bài phù hợp trong những tình huống quan trọng.
+- **Acceptance examples:** Domain experts and Developers align semantics.
+- **Unit TDD:** Small pure rules verified across local edge cases.
+- **Integration / concurrency tests:** DB, transactions, and retries verified accurately.
+- **Contract / security tests:** Auth and API boundaries protected.
+- **Selected end-to-end tests:** Real learner journeys work across critical flows.
 
-**Không phải mọi kỹ thuật trong bảng đều là “thực hành XP nguyên gốc”.** Chúng là những bổ sung theo rủi ro để một lựa chọn XP có thể bảo vệ chất lượng sản phẩm thực.
+**Not every technique listed here is a "pure core XP practice."** They are risk-driven complements ensuring an XP adoption protects real product quality.
 
-## 11. Pair programming: chọn khi feedback về thiết kế và tri thức đang quá chậm
+## 11. Pair Programming: Choose When Design Feedback and Knowledge Flow Too Slowly
 
-**Pair programming** là hai người cùng làm trên một thay đổi, liên tục trao đổi để hiểu vấn đề, đưa quyết định thiết kế và kiểm chứng. Một biến thể quen thuộc là **driver** thực hiện thao tác code, **navigator** quan sát mục tiêu, rủi ro và hướng tiếp; cả hai chuyển vai linh hoạt.
+**Pair programming** places two people working together on a single change, continuously discussing problem understanding, design trade-offs, and verification. In the classic **driver/navigator** style, one types while the other tracks goals, edge cases, and risks, rotating fluidly.
 
-### Khi nào pairing là lựa chọn tốt?
+### When Is Pairing a High-Leverage Choice?
 
-- Module concurrency chỉ có một người hiểu, tạo **single point of failure**.
-- Lỗi khó tái hiện và cần hai góc nhìn kỹ thuật/kiểm thử.
-- PR thường bị trả lại nhiều vòng vì thiết kế không được thảo luận sớm.
-- Người mới cần phát triển năng lực với codebase phức tạp.
-- Quy tắc dữ liệu và contract nhiều điều kiện cần kiểm tra ngay trong lúc viết.
+- Concurrency logic understood by only one expert, creating a **single point of failure**.
+- Elusive defects requiring combined engineering and testing perspectives.
+- PRs bouncing through multiple rework cycles because design wasn't aligned upfront.
+- Onboarding teammates into complex parts of the codebase.
+- Complex data rules and contracts benefitting from real-time verification.
 
-### Một phiên pairing có mục tiêu
+### A Focused Pairing Session
 
-Trong 60–90 phút minh họa, hai Developer cùng làm:
+In an illustrative 60–90 minute session, two Developers:
 
-1. Đọc acceptance examples về request đến muộn.
-2. Viết test Red cho quy tắc hoặc tình huống concurrency được kiểm chứng.
-3. Thảo luận ranh giới unit test và DB integration test.
-4. Viết thay đổi nhỏ, chạy kiểm tra, cùng review diff.
-5. Ghi quyết định về cách tránh lost update và kế hoạch test sau.
-6. Kết thúc bằng việc cả hai có thể **giải thích, sửa và hỗ trợ** phần code.
+1. Review acceptance examples for late-arriving requests.
+2. Write a Red test capturing the rule or concurrency failure under test.
+3. Agree where unit vs. DB integration boundaries belong.
+4. Implement the minimal change, run checks, and review the diff live.
+5. Record the lost-update prevention decision and follow-up tests.
+6. Wrap up only once both can **explain, modify, and support** the code.
 
-Thời lượng trên chỉ là ví dụ, không phải chuẩn XP bắt buộc. Pairing có thể ngắn/dài, tại chỗ hoặc từ xa theo nhu cầu.
+These minutes are illustrative, not rigid XP doctrine. Pairing can be brief or extended, in-person or remote as needed.
 
-### Anti-pattern của pairing
+### Pairing Anti-Patterns
 
-| Tình huống | Vấn đề | Hành vi tốt hơn |
+| Scenario | Problem | Better Practice |
 | --- | --- | --- |
-| Một người code, người kia im lặng | Không có feedback hai chiều | Thỏa thuận mục tiêu, đặt câu hỏi và luân chuyển vai |
-| Pairing chỉ để “kèm người yếu” | Tạo kỳ thị và bỏ lợi ích thiết kế | Pairing để chia sẻ tri thức và giảm rủi ro kỹ thuật |
-| Mọi ticket đều buộc hai người bất kể bối cảnh | Có thể tốn cơ hội không tương xứng | Ưu tiên vùng rủi ro cao hoặc cần lan tỏa tri thức |
-| Pairing thay mọi kiểm tra độc lập | Có thể vi phạm separation of duties | Giữ review/phê duyệt độc lập nếu chính sách bắt buộc |
-| Cố tính số giờ pairing là chỉ số năng suất | Khuyến khích ghi hình thức | Đánh giá chất lượng, review wait và năng lực dự phòng |
+| One codes, partner stays silent | Zero two-way feedback | Agree on goals, ask questions, swap roles regularly |
+| Pairing framed as "babysitting weak devs" | Breeds stigma, wastes design benefits | Pair to spread expertise and cut technical risk |
+| Mandating two people on every routine task | Unnecessary opportunity cost | Focus pairing on high-risk or siloed modules |
+| Pairing replaces all independent checks | May breach separation of duties | Preserve independent review/approval where policy mandates |
+| Tracking pairing hours as a KPI | Incentivizes theater | Measure quality, review wait reduction, and backup capability |
 
-### Lợi ích cần được kiểm chứng
+### Verify Real Benefits
 
-Có ít vòng review trả lại hơn không? Có thêm người đủ hiểu module để hỗ trợ sự cố không? Lỗi cùng loại có giảm không? Không nên kết luận hiệu quả chỉ từ **số giờ hai người ngồi cùng nhau**.
+Are review bounce-backs dropping? Can more teammates support incidents in that module? Are similar bugs declining? Never evaluate effectiveness merely by counting **hours two people sat together**.
 
-## 12. Continuous Integration: khi lỗi phát hiện quá muộn
+## 12. Continuous Integration: When Defects Surface Too Late
 
-**Continuous Integration (CI)** là thực hành kết hợp những thay đổi nhỏ thường xuyên và kiểm chứng tự động để phát hiện sai lệch sớm. Trong XP, CI hỗ trợ giữ hệ thống ở trạng thái tích hợp, giảm xung đột và vòng sửa lỗi dài.
+**Continuous Integration (CI)** merges small changes frequently and verifies them automatically to surface divergence early. In XP, CI keeps the codebase continuously integrated, cutting merge conflicts and long bug cycles.
 
-### Cơ chế tác động
+### Mechanism of Impact
 
 ~~~mermaid
 flowchart TD
-    A["Thay đổi nhỏ đã làm rõ"] --> B["Unit tests, static checks"]
-    B --> C["Tích hợp theo chính sách"]
-    C --> D["CI: build và tests liên quan"]
-    D --> E{"Tín hiệu đạt?"}
-    E -- "Không" --> F["Khoanh vùng, sửa khi diff còn nhỏ"]
+    A["Clarified small change"] --> B["Unit tests, static checks"]
+    B --> C["Integrate per policy"]
+    C --> D["CI: build & relevant test suites"]
+    D --> E{"Signals pass?"}
+    E -- "No" --> F["Isolate and fix while diff is small"]
     F --> B
-    E -- "Có" --> G["Contract/integration kiểm chứng ranh giới"]
-    G --> H{"Ranh giới đúng?"}
-    H -- "Không" --> F
-    H -- "Có" --> I["Đánh giá DoD và điều kiện tiếp theo"]
+    E -- "Yes" --> G["Contract/integration boundary verification"]
+    G --> H{"Boundaries hold?"}
+    H -- "No" --> F
+    H -- "Yes" --> I["Evaluate DoD & release criteria"]
 ~~~
 
-### Những lớp kiểm tra điển hình
+### Typical Verification Layers
 
-| Lớp | Câu hỏi | Chú ý |
+| Layer | Question | Watch-Out |
 | --- | --- | --- |
-| Static/lint/build | Code có hợp lệ và xây dựng được? | Không thay test nghiệp vụ |
-| Unit tests | Quy tắc nhỏ có đúng? | Không tự phát hiện transaction race |
-| Contract tests | Bên cung cấp và bên dùng hiểu cùng hợp đồng? | Mock một phía không chứng minh provider thật |
-| Integration tests | Auth/API/DB/cache và transaction có hoạt động đúng? | Cần fixture, version và môi trường đáng tin |
-| Selected E2E tests | Hành trình người dùng trọng yếu có hoạt động? | Ít, ổn định, tránh nhiều test flaky trùng lặp |
-| Security/data checks | Quyền và toàn vẹn dữ liệu được giữ? | Dùng theo mức rủi ro và nghĩa vụ bắt buộc |
-| Deployment checks | Artifact và môi trường sẵn sàng? | Deploy xanh chưa chứng minh outcome |
+| Static / lint / build | Is code valid and buildable? | Never substitutes for domain tests |
+| Unit tests | Do isolated rules hold? | Cannot catch real DB transaction races alone |
+| Contract tests | Do provider and consumer share contract semantics? | One-sided mocks don't prove live provider compliance |
+| Integration tests | Do Auth/API/DB/cache and transactions cooperate properly? | Requires reliable fixtures, versions, and test environments |
+| Selected E2E tests | Do critical learner flows succeed? | Keep few and stable; avoid overlapping flaky suites |
+| Security / data checks | Are permissions and data integrity preserved? | Match scope to risk and compliance obligations |
+| Deployment checks | Are artifacts and environment healthy? | Green deploys do not prove user outcomes |
 
-### Pipeline minh họa
+### Illustrative Pipeline
 
 ~~~yaml
-# Chỉ mô tả ý tưởng, KHÔNG phải cấu hình CI chạy trực tiếp.
+# Conceptual illustration only, NOT a production CI config.
 on_small_change:
   - build_and_static_checks
   - unit_tests
@@ -447,1014 +447,1012 @@ release_when_allowed:
   - observability_and_recovery_ready
 ~~~
 
-### CI xanh là điều kiện cần hay đủ?
+### Is Green CI Necessary or Sufficient?
 
-Nếu pipeline chưa kiểm tra đồng thời, 1.000 unit tests vẫn có thể xanh trong khi DB ghi lùi. CI chỉ phản hồi trên **những giả định và test đã được đưa vào**. Do đó cải thiện CI cần xem **độ đúng và độ ổn định của tín hiệu**, không chỉ chạy nhiều hơn.
+If a pipeline skips concurrency verification, 1,000 unit tests can pass green while the DB loses progress updates. CI only validates **the assumptions and tests built into it**. Improving CI means upgrading **signal accuracy and reliability**, not merely adding more test runs.
 
-### Xử lý pipeline đỏ
+### Responding to Red Pipelines
 
-- Phân biệt lỗi sản phẩm, lỗi cấu hình/môi trường, test flaky và thay đổi hợp đồng có chủ đích.
-- Sửa sớm khi thay đổi còn nhỏ; không coi chạy lại tới khi xanh là chiến lược.
-- Nếu cần cách ly test flaky, phải ghi owner, rủi ro, kiểm chứng thay thế nếu được phép và thời hạn sửa.
-- Không bỏ kiểm tra bắt buộc để cải thiện throughput ngắn hạn.
+- Separate real product bugs, environment/config glitches, flaky tests, and intentional contract updates.
+- Fix promptly while diffs stay small; never normalize "click rerun until green."
+- When quarantining a flaky test, assign an owner, record risk, apply approved interim checks, and set a fix deadline.
+- Never drop mandatory checks just to juice short-term throughput.
 
-### Tần suất tích hợp
+### Integration Cadence
 
-Không có quy tắc Scrum bắt mỗi người merge đúng một số lần/ngày. Hãy ưu tiên **thay đổi đủ nhỏ để feedback đến sớm**, phù hợp chính sách review và mức rủi ro của sản phẩm.
+No Scrum rule dictates merging exactly X times daily. Aim for **batches small enough to trigger rapid feedback**, aligned with review policies and product risk.
 
-## 13. Refactoring: cải thiện cấu trúc để lần thay đổi sau an toàn hơn
+## 13. Refactoring: Improving Structure So Future Changes Stay Safe
 
-**Refactoring** là thay đổi cấu trúc bên trong code mà **giữ hành vi quan sát được theo phạm vi đã xác định**. Nó có thể làm giảm trùng lặp, tách phụ thuộc, làm rõ tên và giảm sự phức tạp khiến thay đổi nhỏ gây lỗi lớn.
+**Refactoring** alters internal code structure while **preserving observable behavior within the defined scope**. It trims duplication, decouples dependencies, clarifies intent, and eliminates complexity that turns minor edits into regressions.
 
-### Ví dụ khái niệm
+### Conceptual Example
 
-Trước:
+Before:
 
 ~~~text
-Controller vừa:
-  - đọc phiên đăng nhập
-  - quyết định quyền của khóa học
-  - so sánh tiến độ
-  - truy vấn và ghi DB
-  - tạo HTTP response
-  - gửi event telemetry
+Controller simultaneously handles:
+  - reading session state
+  - checking course permissions
+  - comparing progress rules
+  - querying & writing the DB
+  - formatting HTTP responses
+  - emitting telemetry events
 ~~~
 
-Sau một số bước refactor nhỏ có test:
+After several small test-backed refactorings:
 
 ~~~text
 Controller:
-  - kiểm soát giao tiếp HTTP và dữ liệu phiên
+  - coordinates HTTP I/O and session boundary
 
 Authorization boundary:
-  - xác nhận quyền theo chính sách
+  - verifies permissions per policy
 
 ProgressPolicy:
-  - quy tắc nghiệp vụ thuần, dễ unit-test
+  - pure domain rules, easy to unit-test
 
 ProgressRepository:
-  - lưu dữ liệu với cơ chế transaction/đồng thời đã chọn
+  - persists data using chosen transaction/concurrency mechanism
 
 Telemetry boundary:
-  - ghi tín hiệu được phép, không lộ dữ liệu nhạy cảm
+  - records permitted signals without leaking sensitive fields
 ~~~
 
-Đây là **phân tách trách nhiệm minh họa**, không bắt buộc mọi codebase phải tạo đúng năm class/layer. Càng nhiều abstraction không tự tốt hơn.
+This illustrates **separation of concerns**, not a mandate forcing every repo to mirror five rigid classes. Extra layers without clarity hurt rather than help.
 
-### Chiến lược refactor an toàn
+### Safe Refactoring Strategy
 
-1. Xác định hành vi hiện tại cần giữ và phần chưa có test.
-2. Thêm những kiểm tra bảo vệ **hành vi quan trọng** trước khi đổi cấu trúc.
-3. Thực hiện các bước nhỏ, chạy test sau từng bước.
-4. Review mức độ giảm phức tạp thay vì số file/class mới tạo.
-5. Kiểm tra integration/security nếu đổi ranh giới dữ liệu hoặc quyền.
-6. Tránh trộn thay đổi hành vi nghiệp vụ với thay đổi cấu trúc không cần thiết trong cùng một diff khó đọc.
+1. Identify current observable behaviors to preserve and locate untested spots.
+2. Add safety-net tests guarding **critical behaviors** before changing structure.
+3. Move in small steps, running tests after every change.
+4. Judge by complexity reduction rather than file count created.
+5. Re-run integration/security checks whenever data or auth boundaries shift.
+6. Avoid tangling business behavior changes and sweeping structural rewrites inside one unreadable PR.
 
-### Refactor khác sửa lỗi và thêm tính năng
+### Distinguishing Refactoring from Bug Fixes and Features
 
-- **Refactor:** Cấu trúc đổi, hành vi quan sát được giữ như đã xác định.
-- **Bug fix:** Hành vi không mong muốn được sửa, cần test thể hiện trước/sau.
-- **Feature:** Bổ sung khả năng hoặc quy tắc mới theo nhu cầu.
+- **Refactor:** Structure improves; observable behavior stays constant.
+- **Bug fix:** Flawed behavior changes; backed by before/after tests.
+- **Feature:** New capability or business rule added per need.
 
-Trong thực tế có thể cần làm cùng giai đoạn, nhưng nên giữ **ranh giới quyết định và bằng chứng** rõ để người review dễ hiểu.
+Even when pursued in the same timeframe, keep **commit boundaries and evidence** distinct so reviewers can verify cleanly.
 
-## 14. Simple design và YAGNI: giảm lỗi từ cấu trúc phức tạp không cần thiết
+## 14. Simple Design and YAGNI: Cutting Defects Born of Needless Complexity
 
-**Simple design** ưu tiên giải pháp đủ đơn giản để đáp ứng nhu cầu hiện đã hiểu, dễ kiểm chứng và dễ thay đổi. **YAGNI (You Aren't Gonna Need It)** nhắc đừng xây trước những tính năng/abstraction chưa có bằng chứng cần dùng.
+**Simple design** favors the simplest design that meets known requirements, stays verifiable, and remains easy to evolve. **YAGNI (You Aren't Gonna Need It)** warns against building speculative abstractions before real evidence justifies them.
 
-### Ví dụ
+### Example
 
-Đội chuẩn bị sửa lỗi tiến độ. Một đề xuất là:
+Preparing to fix the progress regression bug, someone suggests:
 
-> “Hãy xây hẳn một engine đồng bộ đa thiết bị tổng quát, plugin hóa tất cả kiểu media, thêm event bus, cache phân tán và framework conflict resolution cho mọi trường hợp tương lai.”
+> "Let's build a universal multi-device sync engine, plugin architecture for every media type, an event bus, distributed cache, and a full conflict-resolution framework for every future case."
 
-Có thể những khả năng này sẽ hữu ích trong sản phẩm khác, nhưng với vấn đề đã biết **request cũ ghi lùi highestCompletedSecond**, nên hỏi:
+Such machinery might suit another product someday, yet for the known failure **late requests regressing `highestCompletedSecond`**, ask:
 
-- Quy tắc nghiệp vụ tối thiểu đã xác nhận là gì?
-- Kiểm soát nguyên tử nào DB đang hỗ trợ?
-- Có thể thêm một test và thay đổi nhỏ đúng chỗ không?
-- Đâu là yêu cầu thực về tải, availability, dữ liệu và audit?
-- Chúng ta sẽ biết lúc nào cần mở rộng thiết kế?
+- What is the minimum confirmed business rule?
+- What atomic update controls does our DB already provide?
+- Can we add focused tests and a localized fix cleanly?
+- What are the real load, availability, data, and audit demands?
+- What concrete trigger will tell us if future expansion is truly needed?
 
-### Không dùng YAGNI để bỏ chất lượng
+### Never Abuse YAGNI to Cut Quality Corners
 
-“Chưa cần” **không áp dụng** với phân quyền bắt buộc, kiểm soát mất dữ liệu, khả năng khôi phục có nghĩa vụ hay DoD hiện hành. Đơn giản không phải cắt giảm điều kiện an toàn; đơn giản là tránh **cấu trúc giả định không phục vụ nhu cầu và rủi ro đã biết**.
+"We don't need it yet" **never applies** to mandatory authorization, data-loss prevention, required recovery paths, or current DoD criteria. Simplicity means avoiding **speculative complexity unbacked by known needs or risks**, never stripping safety controls.
 
-### Kết hợp TDD + simple design
+### Combining TDD + Simple Design
 
-Một test hành vi cụ thể khuyến khích API vừa đủ; refactoring giúp mở rộng thiết kế khi xuất hiện ca mới. Bộ ba tạo vòng **học qua ví dụ → mã nhỏ → thiết kế thích nghi**, không phải “thiết kế toàn bộ tương lai từ đầu”.
+Behavioral tests encourage minimal, clean APIs; refactoring extends structure cleanly when real new cases arrive. Together they form **learn by example → minimal code → adaptive design**, instead of "big design upfront for all eternity."
 
-## 15. Small releases: phản hồi người dùng sớm hơn, nhưng không phải phát hành code lỗi
+## 15. Small Releases: Earlier User Feedback, Never Broken Code
 
-**Small releases** giảm kích thước những thay đổi được đưa tới người dùng theo điều kiện sản phẩm và chính sách. Khi rủi ro phơi nhiễm có thể kiểm soát, phản hồi đến nhanh hơn, giúp đội thấy nhu cầu thực thay vì giả định.
+**Small releases** shrink the size of changes shipped to users within product rules and policies. With controlled blast radius, real feedback arrives sooner, letting teams test assumptions against reality.
 
-### Phân biệt bốn trạng thái
+### Distinguishing Four States
 
-| Trạng thái | Ý nghĩa | Không đồng nghĩa |
+| State | Meaning | Does Not Automatically Mean |
 | --- | --- | --- |
-| **Merge** | Thay đổi vào codebase tích hợp | Increment đã đạt DoD |
-| **Increment đạt DoD** | Phần sản phẩm sử dụng được, đáp ứng chuẩn chất lượng | Đã deploy/release cho mọi người |
-| **Deploy** | Đưa artifact vào môi trường | Người dùng đã được bật chức năng |
-| **Release** | Cung cấp khả năng cho nhóm người dùng theo chính sách | Outcome đã đạt hoặc rủi ro bằng không |
+| **Merge** | Change integrated into shared branch | Increment meets DoD |
+| **DoD-compliant Increment** | Usable product slice meeting quality bars | Deployed/released to all users |
+| **Deploy** | Artifact placed into an environment | Users have feature access |
+| **Release** | Capability enabled for target cohort per policy | Outcome achieved or zero risk |
 
-### Một lộ trình nhỏ cho tiến độ học
+### A Small Rollout Path for Progress Fixes
 
-1. Giao phần sửa **quy tắc highestCompletedSecond**, đã kiểm chứng đồng thời và phân quyền.
-2. Đưa ra nhóm người dùng đủ điều kiện theo chính sách, với telemetry an toàn và khả năng phản ứng.
-3. Xác nhận lỗi ghi lùi có còn xuất hiện trong tình huống đã biết không.
-4. Xem phản hồi người dùng về vị trí tiếp tục; có thể nhận ra cần phân biệt **bookmark** với **tiến độ hoàn tất**.
-5. Chọn lát cắt tiếp theo theo Product Goal, không mở rộng kỹ thuật trước khi cần.
+1. Ship the **`highestCompletedSecond` fix**, verified for concurrency and authorization.
+2. Enable for an eligible user cohort per release policy with safe telemetry and rollback readiness.
+3. Verify progress regressions cease under known conditions.
+4. Collect user feedback on lesson resume; discover whether **bookmark** vs. **completed progress** needs separation.
+5. Select the next slice toward the Product Goal without premature over-engineering.
 
-### Feature flag có đủ không?
+### Are Feature Flags Enough?
 
-Feature flag có thể tách deploy khỏi bật khả năng, nhưng **không biến code chưa đạt DoD thành Done** và không thay kiểm tra quyền tại server. Cần test những trạng thái cần hỗ trợ, người có quyền bật/tắt và kế hoạch xóa flag cũ.
+Feature flags decouple deployment from activation, yet **never convert DoD-incomplete code into Done** and never substitute for server-side authorization. Test all supported flag states, govern toggle permissions, and schedule flag cleanup.
 
-### Rollback có thể không khôi phục dữ liệu
+### Rollbacks Do Not Automatically Undo Data Mutations
 
-Nếu sửa tiến độ kéo theo migration, rollback phiên bản code chưa chắc hoàn tác các bản ghi đã bị thay đổi. Đội cần kế hoạch **đối soát, backup/restore và tương thích cũ–mới** phù hợp, không lấy small releases làm lý do bỏ đánh giá dữ liệu.
+If a progress fix includes schema/data migrations, rolling back application binaries won't automatically revert altered database rows. Plan **reconciliation, backup/restore, and forward/backward compatibility** explicitly rather than treating small releases as a free pass around data safety.
 
-## 16. Collective code ownership, coding standards và sustainable pace
+## 16. Collective Code Ownership, Coding Standards, and Sustainable Pace
 
-Ba thực hành này thường không có “demo đẹp” nhưng hỗ trợ khả năng chất lượng được duy trì khi nhóm lớn lên hoặc có nhân sự nghỉ.
+These three practices rarely make flashy demos, yet keep quality sustainable as teams grow or teammates rotate.
 
-### Collective code ownership — giảm phụ thuộc một cá nhân
+### Collective Code Ownership — Eliminating Single-Person Bottlenecks
 
-Tư duy ownership chung khuyến khích những người trong đội đủ năng lực có thể cải thiện vùng code chung, cùng bảo vệ test và thiết kế. Điều đó **không có nghĩa mọi người được sửa bất kỳ dữ liệu hoặc môi trường production nào**; quyền truy cập, review độc lập và phê duyệt vẫn tuân thủ chính sách.
+Shared ownership encourages qualified teammates across the team to improve shared modules while guarding tests and design integrity. It **never means anyone pushes unchecked edits directly to sensitive production configs or data**; access control, independent reviews, and policy approvals still govern.
 
-Ví dụ sau vài phiên pairing, hai Developer ngoài tác giả ban đầu có thể đọc, sửa và review module tiến độ với test phù hợp. Đây là tín hiệu giảm bottleneck tốt hơn việc đếm số người được thêm vào nhóm chat.
+For example, after targeted pairing, two more Developers beyond the original author can read, extend, and review the progress module safely with solid tests. That signals reduced bottlenecks far better than counting chat-channel members.
 
-### Coding standards — giúp diff và ý định dễ hiểu
+### Coding Standards — Making Diffs and Intent Legible
 
-Quy ước tên, định dạng, cấu trúc test, cách biểu đạt lỗi và quản lý dependency có thể giảm tranh luận vụn trong review. **Có thể tự động hóa** format/lint để con người tập trung vào logic, contract, quyền và thiết kế.
+Shared conventions on naming, formatting, test structure, error handling, and dependencies cut trivial review friction. **Automate formatting and linting** so humans focus reviews on business logic, contracts, permissions, and design.
 
-Không cần dùng cùng một style trên mọi ngôn ngữ/repository nếu không có lý do chung; tiêu chuẩn phải **phục vụ khả năng cộng tác và chất lượng**, không chỉ đẹp bảng điểm.
+Different languages or repos do not require identical styles without cause; standards exist to **serve clarity and quality**, never scoreboard vanity.
 
-### Sustainable pace — bảo vệ chất lượng dài hạn
+### Sustainable Pace — Protecting Long-Term Quality
 
-Đội liên tục overtime để hoàn tất story point có thể bỏ qua review, test hoặc phản hồi, sau đó mất nhiều thời gian sửa lỗi. **Nhịp bền vững** cần kế hoạch phù hợp năng lực, minh bạch phụ thuộc, xử lý sự cố và quyền ưu tiên.
+Teams grinding constant overtime to chase story points quietly skip reviews, cut tests, and accumulate expensive rework later. **Sustainable pace** depends on realistic planning, visible dependencies, structured incident rotations, and clear prioritization.
 
-Không dùng khẩu hiệu sustainable pace để từ chối trách nhiệm xử lý sự cố khẩn; cần **cơ chế ứng phó và luân phiên** được tổ chức có trách nhiệm, tránh coi khủng hoảng liên tục là bình thường.
+Never invoke "sustainable pace" as an excuse to ignore urgent live outages; establish **responsible on-call and incident response protocols** instead of normalizing perpetual crisis mode.
 
-## 17. Chọn ít thực hành có quan hệ nhân quả rõ, không chọn theo độ nổi tiếng
+## 17. Pick Few Practices with Clear Causal Links, Not Hype
 
-Với vấn đề **request cũ ghi lùi tiến độ**, ta có thể so sánh các phương án:
+For the **late-request progress regression**, compare concrete options:
 
-| Phương án thử | Cơ chế chính | Phần giải quyết | Điều còn thiếu |
+| Trial Option | Primary Mechanism | What It Addresses | What Remains Uncovered |
 | --- | --- | --- | --- |
-| **Chỉ tăng số unit test** | Nhiều ví dụ logic được bảo vệ | Quy tắc thuần như highestCompletedSecond | Transaction race, auth, contract, feedback test |
-| **Chỉ yêu cầu pair mọi PR** | Feedback sớm và lan tỏa tri thức | Review chậm, hiểu code chưa đồng đều | Test và transaction guarantee cần kiểm chứng |
-| **Chỉ merge thường xuyên hơn** | Giảm diff và tuổi nhánh | Xung đột tích hợp đến muộn | CI phải test đúng failure mode, không chỉ build |
-| **Chỉ refactor module lớn** | Cải thiện cấu trúc | Độ khó sửa/đặt test | Chưa chắc nghiệp vụ đúng, có thể làm tăng rủi ro nếu thiếu test |
-| **TDD quy tắc + pairing điểm khó + CI kiểm tra DB** | Kết hợp feedback nghiệp vụ, thiết kế, đồng thời và tích hợp | Bao phủ các nguyên nhân đã điều tra | Vẫn cần kiểm chứng quyền, dữ liệu, DoD và outcome |
+| **Just write more unit tests** | Shields local logic variants | Pure rules like `highestCompletedSecond` | DB transaction races, auth, contracts, live feedback |
+| **Just mandate pairing on every PR** | Early design dialogue & shared knowledge | Review bottlenecks, siloed modules | Concurrency tests & DB atomicity still unproven |
+| **Just merge more frequently** | Smaller diffs, shorter branch age | Late merge surprises | CI still blind unless checking right failure modes |
+| **Just refactor big modules** | Cleaner structure | Maintainability & testability | Rules still unconfirmed; risky without safety tests |
+| **TDD rules + targeted pairing + CI DB checks** | Combines domain alignment, design clarity, concurrency, integration | Directly targets investigated causes | Still verify auth, data integrity, DoD, and user outcomes |
 
-Không nhất thiết chọn phương án cuối nếu baseline cho thấy **một nguyên nhân khác**. Ví dụ nếu DB đã bảo đảm nguyên tử nhưng lỗi đến từ cache hiển thị sai phiên, cần tập trung kiểm chứng **session isolation và phản hồi client**.
+You would not default to the last option if baseline analysis revealed **a different root cause** — for instance, if DB updates were already atomic while a shared cache leaked cross-session state, focus on **session isolation and client response verification**.
 
-### Một nguyên tắc xếp thứ tự
+### A Practical Sequencing Principle
 
-**Giảm nguy cơ gây hại rõ ràng trước, sau đó cải thiện tốc độ phản hồi.** Nếu đã biết có lỗi phân quyền hoặc mất dữ liệu, không được trì hoãn biện pháp an toàn chỉ để đủ bốn tuần đo A/B test của một practice.
+**Eliminate clear user harm first, then speed up feedback loops.** If an active security or data-loss bug exists, never delay fixing it just to finish a pristine four-week A/B trial on a practice.
 
-## 18. Thiết kế một chuỗi bằng chứng từ ví dụ đến Increment
+## 18. Building an Evidence Chain from Examples to Increment
 
-Những thực hành XP có thể tạo feedback kỹ thuật nhưng sản phẩm cần **nhiều lớp chứng cứ** để được coi là sử dụng được.
+XP practices tighten engineering feedback, yet a shippable product needs **layered evidence**.
 
 ~~~mermaid
 flowchart TD
-    A["Vấn đề người học + Product Goal"] --> B["AC và ví dụ về tiến độ/quyền"]
-    B --> C["TDD: kiểm chứng quy tắc thuần"]
-    C --> D["Pairing/refactoring: thiết kế dễ kiểm tra"]
-    D --> E["CI: build + tests nhanh"]
+    A["Learner problem + Product Goal"] --> B["AC & examples on progress/permissions"]
+    B --> C["TDD: verify pure domain rules"]
+    C --> D["Pairing/refactoring: testable design"]
+    D --> E["CI: fast build + unit/contract checks"]
     E --> F["Integration tests: DB, retry, Auth"]
-    F --> G["DoD: Increment tích hợp và dùng được"]
-    G --> H["Release theo chính sách"]
-    H --> I["Phản hồi người dùng + vận hành"]
+    F --> G["DoD: integrated usable Increment"]
+    G --> H["Release per policy"]
+    H --> I["User + operational feedback"]
     I --> A
 ~~~
 
-### Gắn từng lớp với trách nhiệm
+### Tying Each Layer to Ownership
 
-| Lớp | Người có thể đóng góp | Bằng chứng |
+| Layer | Contributors | Evidence |
 | --- | --- | --- |
-| Ý nghĩa bài gần nhất, học lại và hoàn tất | Product Owner/người nghiệp vụ, Developers, tester | Acceptance examples được xác nhận |
-| Quy tắc thuần | Developers | Unit tests Red–Green–Refactor và code review |
-| Cơ chế đồng thời ở DB | Developers, chuyên môn dữ liệu | Integration tests có tranh chấp thực, transaction analysis |
-| Quyền truy cập và phiên | Developers, người có thẩm quyền bảo mật theo chính sách | Security/integration tests, review khi bắt buộc |
-| Tích hợp provider–consumer | Nhóm UI/API và người liên quan | Contract tests, smoke tests phiên bản được hỗ trợ |
-| Increment chất lượng | Scrum Team với Developers chịu trách nhiệm DoD | Bằng chứng DoD trên phần sản phẩm tích hợp |
-| Phát hành/ứng phó | Vai trò được ủy quyền theo release/incident policy | Telemetry, quyết định release, kế hoạch khôi phục |
+| Meaning of resume, restart, completion | Product Owner / domain, Developers, tester view | Confirmed acceptance examples |
+| Pure domain rules | Developers | Red–Green–Refactor unit tests & code review |
+| DB concurrency behavior | Developers, data specialists | Contention integration tests, transaction analysis |
+| Access & session boundaries | Developers, security authorities per policy | Security/integration tests, required reviews |
+| Provider–consumer compatibility | UI/API teams and peers | Contract tests, supported-version smoke checks |
+| Increment quality | Scrum Team with Developers accountable for DoD | Full DoD verification on integrated product |
+| Release / incident response | Authorized release/ops roles | Telemetry, release sign-off, recovery runbooks |
 
-Người thực hiện có thể kiêm nhiều chuyên môn; bảng không tạo thêm một hệ cấp bậc giữa PO, Scrum Master và Developers.
+Contributors may wear multiple hats; this table creates no hierarchy above PO, Scrum Master, and Developers.
 
-## 19. Thiết kế kiểm thử concurrency và idempotency ngoài phạm vi unit TDD
+## 19. Designing Concurrency and Idempotency Tests Beyond Unit TDD
 
-Đây là phần quan trọng nhất trong tình huống tiến độ: **code đúng khi chạy một mình không chứng minh ghi dữ liệu đúng khi chạy đồng thời**.
+This matters most in the progress case: **code working in isolation does not prove safe concurrent writes**.
 
-### Một integration scenario tối thiểu
+### Minimal Integration Scenario
 
-1. Tạo hai request **được xác thực** của cùng học viên cho cùng bài học bằng dữ liệu thử có quyền hợp lệ.
-2. Thiết lập dữ liệu ban đầu, ví dụ **highestCompletedSecond = 100**.
-3. Cho hai request báo giá trị **120** và **300** đến DB theo thứ tự có thể tái hiện.
-4. Kiểm tra sau khi cả hai hoàn tất, giá trị được lưu phải là **300** theo quy tắc đã chốt, bất kể thứ tự ghi.
-5. Kiểm tra một request lặp lại không tạo trạng thái sai hoặc tác dụng phụ không được phép.
-6. Lặp với các thứ tự xen kẽ khác nhau và cùng phạm vi transaction thực tế.
+1. Issue two **authenticated** requests for the same learner and lesson using valid test fixtures.
+2. Seed initial progress, e.g. **`highestCompletedSecond = 100`**.
+3. Send updates **120** and **300** toward the DB under controlled reproducible interleaving.
+4. Assert once both finish, persisted value equals **300** per confirmed rule regardless of arrival order.
+5. Verify replayed duplicate requests cause no invalid state or forbidden side effects.
+6. Repeat across varied interleavings within realistic transaction boundaries.
 
-### Những gì cần làm rõ trước test
+### Clarify Before Testing
 
-- Cơ chế nào bảo đảm cập nhật nguyên tử: câu lệnh UPDATE có điều kiện, transaction/locking, version check hay giải pháp đã được kiến trúc lựa chọn?
-- Một request cùng dữ liệu nhưng khác request ID có cần tạo event mới không?
-- Nếu cùng lúc có **học lại từ đầu**, đây có phải một operation độc lập cần version/command khác không?
-- Nếu API trả conflict, client retry thế nào cho an toàn?
-- Nếu request đến từ tài khoản khác, backend kiểm soát **identity và authorization** ở ranh giới nào?
+- Which mechanism enforces atomicity: conditional `UPDATE`, locking/transaction isolation, optimistic version check, or chosen architecture pattern?
+- Does a retry carrying a different request ID emit a fresh event or remain idempotent?
+- If an explicit **restart lesson** occurs concurrently, is it a distinct command requiring versioning?
+- When the API signals conflict, how does the client safely retry?
+- Where does the backend verify **identity and authorization** so no account tampers with another?
 
-### Cẩn trọng với test “giả lập đồng thời”
+### Beware "Fake Concurrency" Unit Tests
 
-Một unit test gọi hàm hai lần liên tiếp **không tái tạo hai transaction cùng lúc**. Một integration test sử dụng database giả trong memory có thể có hành vi isolation khác production. Đội nên chọn môi trường đại diện thích hợp, thiết lập test có thể tái hiện điều kiện cạnh tranh, và kiểm tra thêm bằng quan sát production được phép.
+Calling a helper twice sequentially in a unit test **never recreates overlapping transactions**. An in-memory stub DB often has weaker isolation guarantees than production. Pick a representative test environment, reproduce true race timing, and corroborate with permitted production telemetry.
 
-### Không viết SQL cụ thể khi chưa biết hệ DB
+### Avoid Hardcoding DB-Specific SQL Without Verifying Engine Semantics
 
-Các giải pháp nguyên tử có cú pháp và semantics khác nhau theo database. Một hướng chung như **cập nhật giá trị lớn nhất trong một thao tác có tính nguyên tử** có thể hữu ích cho rule monotonic, nhưng phải xác minh kỹ **transaction isolation, quyền, schema, replication và contract** của hệ thống thực.
+Atomic maximum-update syntax and transaction semantics vary across databases. A pattern like **atomic conditional max updates** works well for monotonic values only after validating **isolation levels, permissions, schema constraints, replication lag, and API contracts** in your actual datastore.
 
-## 20. Tích hợp XP với Scrum: thực hành kỹ thuật hỗ trợ cam kết chất lượng
+## 20. Integrating XP with Scrum: Engineering Discipline Backing Quality Commitments
 
-Scrum và XP giải những câu hỏi khác nhau:
+Scrum and XP answer complementary questions:
 
-- **Scrum** giúp Scrum Team có trách nhiệm, mục tiêu và cơ hội kiểm tra–thích nghi để tạo Increment có giá trị.
-- **XP** cung cấp một số thực hành phát triển giúp Developers nhận feedback kỹ thuật sớm, cải thiện thiết kế và bảo vệ chất lượng.
+- **Scrum** structures accountabilities, goals, and inspect–adapt loops to deliver valuable Increments.
+- **XP** supplies engineering practices giving Developers fast technical feedback, cleaner design, and reliable quality.
 
-### Một Sprint với XP có thể trông thế nào?
+### How a Sprint with XP Looks
 
-| Mốc | Scrum cung cấp gì? | XP bổ sung điều gì? |
+| Touchpoint | What Scrum Provides | What XP Adds |
 | --- | --- | --- |
-| Product Backlog refinement | Làm rõ Product Goal, PBI, rủi ro, thứ tự | Acceptance examples, thảo luận thiết kế đơn giản |
-| Sprint Planning | Scrum Team xác định Sprint Goal, Developers chọn PBI và lập kế hoạch | Chia lát cắt nhỏ, lên kế hoạch test trước và tích hợp sớm |
-| Công việc hằng ngày | Developers thích nghi Sprint Backlog hướng Sprint Goal | TDD, pairing, CI, refactoring và review |
-| Kiểm chứng Increment | Definition of Done là tiêu chuẩn chất lượng | Test nhiều lớp, CI và thiết kế đáng tin giúp đạt DoD |
-| Sprint Review | Kiểm tra Increment và tiến triển Product Goal | Small releases và bằng chứng feedback có thể giúp Review thực chất |
-| Sprint Retrospective | Cải tiến chất lượng và hiệu quả | Quan sát vòng rework, pipeline, pairing, chất lượng thiết kế |
+| Product Backlog refinement | Clarify Product Goal, PBIs, risks, ordering | Acceptance examples, simple design sketches |
+| Sprint Planning | Scrum Team crafts Sprint Goal; Developers select PBIs & plan | Small slices, test-first planning, early integration |
+| Daily execution | Developers adapt Sprint Backlog toward Sprint Goal | TDD, pairing, CI, refactoring, continuous review |
+| Increment verification | Definition of Done sets quality bar | Multi-layer tests, CI, clean design proving DoD |
+| Sprint Review | Inspect Increment & Product Goal progress | Small releases & real feedback sharpen inspection |
+| Sprint Retrospective | Improve effectiveness and quality | Inspect rework loops, pipeline health, pairing, design debt |
 
-### Những điểm phải giữ đúng theo Scrum
+### Preserving Scrum Boundaries
 
-- Product Owner chịu trách nhiệm tối đa hóa giá trị và Product Backlog, không trực tiếp quyết định mọi kỹ thuật.
-- Developers tạo kế hoạch Sprint, tuân thủ DoD, thích nghi Sprint Backlog và tạo Increment.
-- Scrum Master hỗ trợ Scrum và hiệu quả Scrum Team, không biến thành người phân task TDD/CI cho từng Developer.
-- Nếu nhiều Scrum Team cùng một sản phẩm, họ chia sẻ Product Goal, Product Backlog, Product Owner và **cùng định nghĩa/tuân thủ một DoD**.
-- Một PBI chưa đạt DoD không được coi là phần của Increment hoàn thành.
+- Product Owner remains accountable for value and the Product Backlog without dictating engineering tactics.
+- Developers craft the Sprint plan, uphold DoD, adapt the Sprint Backlog, and build the Increment.
+- Scrum Master enables Scrum effectiveness without micromanaging who pairs or writes TDD tasks.
+- Multiple Scrum Teams on one product share one Product Goal, Product Backlog, Product Owner, and **one unified Definition of Done**.
+- Any PBI missing DoD never counts as part of a completed Increment.
 
-### XP không miễn nghĩa vụ phát hành
+### XP Never Waives Release Governance
 
-TDD, CI và pairing không cho phép bỏ bảo mật hoặc nghĩa vụ dữ liệu. Nếu thay đổi cần review độc lập hay migration được kiểm chứng, điều đó vẫn phải được thực hiện theo chính sách.
+TDD, CI, and pairing never bypass security or data compliance. Wherever independent reviews or verified migrations are required, fulfill them per policy.
 
-## 21. Tích hợp XP với Kanban: cải thiện dòng chảy mà không ép Sprint
+## 21. Integrating XP with Kanban: Improving Flow Without Forcing Sprints
 
-Một đội phát triển hoặc hỗ trợ có thể chọn cách quản lý luồng theo Kanban và đưa XP vào nơi dòng việc đang nghẽn.
+Continuous product or support teams can manage flow with Kanban and target XP practices directly at bottlenecks.
 
-### Ví dụ workflow
+### Example Workflow
 
 ~~~text
 Ready
-  -> Đang làm rõ hành vi/test
-  -> Phát triển + TDD/pairing khi phù hợp
-  -> Review và CI
-  -> Tích hợp/kiểm chứng DoD
+  -> Behavior & Test Clarification
+  -> Build + TDD / Pairing where warranted
+  -> Review & CI
+  -> Integration / DoD Verification
   -> Done
 ~~~
 
-Không cần mọi trạng thái có một cột riêng; quan trọng là **workflow thực** và các chính sách chuyển trạng thái được hiểu rõ.
+Not every step demands its own column; what matters is **reflecting real flow** with clear transition policies.
 
-### Tín hiệu Kanban hỗ trợ lựa chọn XP
+### Kanban Signals Guiding XP Selection
 
-| Quan sát flow | Giả thuyết cần kiểm tra | Thực hành có thể thử |
+| Flow Signal | Hypothesis to Test | Candidate Practice |
 | --- | --- | --- |
-| Item già thường chờ review của một chuyên gia | Tri thức tập trung và PR khó đọc | Pairing + ownership chung + PR nhỏ |
-| Nhiều item quay lại từ Test về Doing | Test/hành vi được làm rõ muộn | TDD + acceptance examples + CI |
-| WIP cao và có nhiều nhánh sống lâu | Bắt đầu thêm trước khi hoàn tất tích hợp | Small changes, CI, WIP limit |
-| Cycle time dài do lỗi pipeline không đáng tin | Flaky và môi trường kéo dài vòng feedback | Cải thiện CI/test fixture, phân loại lỗi |
-| Nhiều item Done nhưng production lỗi tăng | Done policy không phản ánh chất lượng | Rà DoD/quality policy và kiểm chứng theo rủi ro |
+| Aging cards stall waiting for one reviewer | Siloed expertise & huge PRs | Pairing + collective ownership + smaller PRs |
+| Cards bounce back from Verify to Build | Late behavior & test discovery | TDD + acceptance examples + CI |
+| High WIP and long-lived feature branches | Starting more instead of integrating | Small changes, CI, WIP limits |
+| Long cycle time from untrustworthy pipeline | Flaky tests & fragile environments stall feedback | Stabilize CI/fixtures, triage failures |
+| Done counts climb while prod bugs surge | Done policy misses real quality risks | Tighten DoD/quality checks around failure modes |
 
-### Không nhầm giới hạn WIP là một thực hành XP bắt buộc
+### Do Not Mistake WIP Limits for Mandatory XP Rules
 
-**WIP limit** thuộc hướng quản lý flow, thường gắn với Kanban. Đội có thể kết hợp nó với XP để tập trung **finish before start**, nhưng không nên tuyên bố đó là một bước bắt buộc của mọi mô hình XP.
+**WIP limits** stem from Kanban flow management. Pairing them with XP enforces **finish before starting**, yet never claim WIP caps are a required pillar of every XP definition.
 
-### Tránh tối ưu việc riêng từng người
+### Avoid Individual Output Optimization
 
-Nếu Developers được thưởng số item đang làm, họ có thể bỏ review của đồng đội để kéo ticket mới. Pairing và ownership chung chỉ phát huy khi nhóm coi **hoàn tất Increment chất lượng** quan trọng hơn làm mọi người đều bận rộn.
+If Developers are rewarded per ticket touched, they'll ignore teammates' reviews to grab new work. Pairing and collective ownership thrive only when teams prize **finished quality Increments** above individual busyness.
 
-## 22. Xây giả thuyết can thiệp cho tình huống ghi lùi tiến độ
+## 22. Framing Testable Intervention Hypotheses for Progress Regressions
 
-Từ phân tích failure mode, ta tách **hai giả thuyết liên quan nhưng khác nhau**, tránh dồn mọi thực hành thành một giải pháp không thể đánh giá.
+From failure-mode analysis, separate **two related yet distinct hypotheses** rather than mashing practices into an untestable bundle.
 
-### Giả thuyết A: sai quy tắc nghiệp vụ và feedback thiết kế muộn
+### Hypothesis A: Flawed Business Logic & Late Design Feedback
 
-> “Nếu Developers và Product Owner chốt ví dụ nghiệp vụ trước, rồi dùng TDD cho logic highestCompletedSecond và refactor thành một policy dễ kiểm chứng, các lỗi quy tắc phát hiện trong review/integration có thể giảm.”
+> "If Developers and the Product Owner align business examples upfront, apply TDD to `highestCompletedSecond`, and refactor into a testable policy, logic defects caught in review/integration will decline."
 
-**Cơ chế:** Ví dụ rõ → test thất bại trước thay đổi → implementation nhỏ → regression chạy nhanh.
+**Mechanism:** Clear examples → test fails before change → minimal code → rapid regression runs.
 
-**Bằng chứng:** Test tái hiện ca 300/120; số vòng rework do quy tắc; thời điểm lỗi được tìm thấy; mức độ thay đổi dễ hiểu.
+**Evidence:** Repro tests for 300/120; logic rework loops; stage where defects appear; code clarity.
 
-**Giới hạn:** Không chứng minh transaction và phân quyền đúng.
+**Limit:** Does not prove DB transaction safety or authorization.
 
-### Giả thuyết B: lỗi tranh chấp DB và tích hợp phát hiện muộn
+### Hypothesis B: DB Contention & Late Integration Feedback
 
-> “Nếu pair ở đoạn transaction khó, tích hợp thay đổi nhỏ thường xuyên và chạy integration/concurrency test trong CI, lỗi ghi lùi do request đến sai thứ tự có thể được phát hiện trước release.”
+> "If we pair on tricky transaction code, integrate small changes continuously, and run DB concurrency/integration tests in CI, out-of-order regressions will be caught before release."
 
-**Cơ chế:** Trao đổi thiết kế sớm → cơ chế ghi nguyên tử được kiểm chứng → pipeline kiểm tra ranh giới thật.
+**Mechanism:** Early design scrutiny → verified atomic writes → CI checks live boundaries.
 
-**Bằng chứng:** Test chạy với DB đại diện, các kiểu xen kẽ request; thời gian feedback; lỗi integration và lỗi sau phát hành.
+**Evidence:** Representative DB race tests across request interleavings; feedback latency; integration and post-release bug counts.
 
-**Giới hạn:** CI có thể chậm/flaky nếu dữ liệu test và môi trường chưa đủ tin cậy.
+**Limit:** CI may drag or flake if fixtures and environments remain unstable.
 
-### Hai giả thuyết không loại trừ nhau
+### Non-Mutually Exclusive Hypotheses
 
-Đội có thể triển khai đồng thời vì cần khắc phục rủi ro dữ liệu, nhưng **không được quy riêng lợi ích cho một thực hành** khi nhiều thay đổi xảy ra cùng lúc. Khi đánh giá, ghi rõ phạm vi, thứ tự can thiệp và các yếu tố cùng thay đổi.
+Teams often adopt both together to fix active data risk, yet must **never attribute all gains to one practice** when multiple shifts co-occur. Document scope, sequencing, and concurrent changes clearly.
 
-## 23. Kế hoạch thử nghiệm bốn tuần theo một vấn đề chất lượng
+## 23. Four-Week Quality Experiment Plan
 
-Lịch dưới đây là **mẫu học tập**, không phải cam kết rằng lỗi nghiêm trọng có thể để tồn tại thêm bốn tuần. Nếu đã có rủi ro mất dữ liệu hoặc lộ quyền đang hoạt động, **ưu tiên xử lý an toàn và ứng phó theo chính sách ngay**, sau đó đánh giá cải tiến quy trình.
+This timeline is a **structured learning template**, never an excuse to tolerate critical live bugs for four weeks. If active data corruption or security exposure exists, **mitigate safety per policy immediately**, then study process changes.
 
-### Tuần 1 — Hiểu failure mode và có baseline
+### Week 1 — Verify Failure Modes & Capture Baseline
 
-- Chọn một nhóm item cùng loại, liên quan ghi tiến độ/retry/concurrency.
-- Phân tích timeline của hai đến ba lỗi thật bằng dữ liệu có quyền.
-- Cùng PO xác nhận ngữ nghĩa **highestCompleted** và **playback bookmark**.
-- Ghi mức hiện tại của rework, thời gian review, lỗi CI/flaky và item đang mở.
-- Xác định test nào có thể tái hiện được lỗi trong môi trường an toàn.
-- Làm rõ DoD, quyền dữ liệu và những kiểm soát bắt buộc.
+- Scope comparable items touching progress persistence, retries, and concurrency.
+- Trace timelines of 2–3 real incidents using permitted logs.
+- Align **`highestCompleted`** vs. **`playback bookmark`** semantics with the PO.
+- Baseline rework loops, review wait times, CI flakiness, and open WIP.
+- Confirm reproducible tests inside safe test environments.
+- Clarify DoD, data rules, and mandatory guardrails.
 
-**Đầu ra:** Bản mô tả vấn đề, failure mode được kiểm chứng hoặc mức chưa biết, giả thuyết và guardrail.
+**Outputs:** Problem statement, evidenced failure modes/unknowns, hypotheses, and guardrails.
 
-### Tuần 2 — Thử TDD + làm rõ ví dụ trên lát cắt nhỏ
+### Week 2 — Pilot TDD + Small-Slice Examples
 
-- Chọn quy tắc thuần hoặc một điểm thay đổi phù hợp để viết test trước.
-- Pair trong một phiên có mục tiêu để lan tỏa hiểu biết về quy tắc.
-- Làm Red–Green–Refactor từng thay đổi nhỏ; chạy lại unit tests.
-- Thêm integration/concurrency test cho đường DB quan trọng.
-- Tích hợp thường xuyên trong phạm vi chính sách, không chờ một nhánh lớn cuối Sprint.
+- Pick pure rules or bounded changes to drive test-first.
+- Run focused pairing sessions to spread rule and module understanding.
+- Iterate Red–Green–Refactor per small slice; run fast unit suites continuously.
+- Add DB integration/concurrency tests along critical persistence paths.
+- Integrate frequently within policy instead of hoarding mega-branches until Sprint end.
 
-**Đầu ra:** Những test mới đúng failure mode, code dễ kiểm chứng và một lát cắt đã được tích hợp theo DoD khi đủ điều kiện.
+**Outputs:** Regression tests targeting real failure modes, cleaner testable code, and DoD-compliant slices.
 
-### Tuần 3 — Cải thiện feedback và reliability
+### Week 3 — Strengthen Feedback Reliability
 
-- Xem pipeline có trả phản hồi đủ nhanh/đáng tin không; phân loại flaky.
-- Điều chỉnh fixture/DB test để có thể tái hiện cạnh tranh.
-- Pair hoặc review chéo ở phần chỉ một người hiểu, luân chuyển tri thức.
-- Quan sát rework, blocker, thời gian chờ review, lỗi test và chất lượng.
-- Chặn hoặc sửa kịp thời khi phát hiện rủi ro dữ liệu.
+- Inspect CI feedback speed and signal quality; classify flaky failures.
+- Upgrade DB fixtures to reliably reproduce concurrency races.
+- Rotate reviewers/pairs on siloed areas to grow shared ownership.
+- Monitor rework, blockers, review delays, test errors, and product quality.
+- Halt or remediate promptly whenever data risks surface.
 
-**Đầu ra:** Một vòng phản hồi hoạt động ổn định hơn, không chỉ nhiều test hơn.
+**Outputs:** More trustworthy feedback loops, not merely bloated test counts.
 
-### Tuần 4 — Đánh giá và quyết định
+### Week 4 — Evaluate & Decide
 
-- So sánh những thay đổi có phạm vi tương đương và cùng định nghĩa metric.
-- Xem lỗi ghi lùi có được phát hiện trước release hoặc giảm trong điều kiện có thể quan sát không.
-- Xem cycle time, work item age và chi phí test/CI có cải thiện hay bị kéo dài.
-- Ghi những biến cùng thay đổi: phiên bản API, test infrastructure, người review, tải, loại item.
-- Quyết định giữ, sửa, dừng hoặc mở rộng; chia sẻ bối cảnh áp dụng.
+- Compare comparable-scope changes under consistent definitions.
+- Check whether regressions surfaced pre-release or declined in observable paths.
+- Check whether cycle time, work item age, and CI costs improved or worsened.
+- Log confounders: API versions, test infra shifts, reviewer availability, traffic, work mix.
+- Decide to keep, tune, stop, or expand with clear rationale and context limits.
 
-**Đầu ra:** Kết luận có giới hạn, action tiếp theo và trách nhiệm được xác nhận.
+**Outputs:** Bounded findings, next actions, and explicit ownership.
 
-### Mẫu experiment card
+### Sample Experiment Card
 
 ~~~text
-VẤN ĐỀ:
-  Request cập nhật tiến độ đến lệch thứ tự có thể làm dữ liệu ghi lùi.
+PROBLEM:
+  Out-of-order progress updates can overwrite saved progress backward.
 
-FAILURE MODE:
-  Rule chưa được xác nhận rõ; thiếu transaction/concurrency test;
-  tích hợp và review thường đến muộn.
+FAILURE MODES:
+  Unconfirmed business rule; missing DB transaction/concurrency tests;
+  late integration and review bottlenecks.
 
-GIẢ THUYẾT:
-  TDD rule + pairing điểm khó + CI chạy test DB đồng thời
-  có thể phát hiện lỗi sớm và giảm rework/lỗi thoát.
+HYPOTHESIS:
+  Rule TDD + targeted DB pairing + CI concurrency checks
+  surface bugs earlier and cut rework/escaped regressions.
 
-CAN THIỆP:
-  1. Chốt acceptance examples.
-  2. Red–Green–Refactor trên logic thuần.
-  3. Pair kiểm tra cơ chế DB; tích hợp test vào CI.
+INTERVENTIONS:
+  1. Confirm acceptance examples.
+  2. Red–Green–Refactor pure policy logic.
+  3. Pair on DB atomicity; wire integration checks into CI.
 
-ĐO:
-  Lỗi ghi lùi được xác nhận; thời điểm phát hiện;
-  rework theo item; CI feedback; flaky;
-  cycle time, aging WIP và chất lượng sản phẩm.
+MEASUREMENTS:
+  Confirmed regressions; stage of detection;
+  rework loops/item; CI feedback speed; flakiness;
+  cycle time, aging WIP, and Increment quality.
 
-GUARDRAIL:
-  DoD, quyền tài khoản, không lộ dữ liệu,
-  kiểm tra transaction, khôi phục và sustainable pace.
+GUARDRAILS:
+  DoD compliance, server-side auth, zero data leaks,
+  transaction semantics, recovery readiness, sustainable pace.
 
-QUYẾT ĐỊNH:
-  Giữ/sửa/bỏ/mở rộng; người có quyền, bằng chứng,
-  yếu tố gây nhiễu và ngày xem lại.
+DECISION:
+  Keep/adjust/stop/expand; owner, evidence,
+  confounders, and review date.
 ~~~
 
-## 24. Đo tác động: không dùng số test hoặc coverage như chứng chỉ chất lượng
+## 24. Measuring Impact Without Confusing Test Counts or Coverage with Quality
 
-### Ba tầng chỉ số cần xem cùng nhau
+### Inspect Three Metric Tiers Together
 
-| Tầng | Ví dụ đo | Điều chỉ số có thể giúp trả lời |
+| Tier | Example Measures | What It Helps Answer |
 | --- | --- | --- |
-| **Adoption/hành vi** | Có vòng Red–Green–Refactor, có pairing ở vùng rủi ro, code được tích hợp thường xuyên? | Thực hành có đang được sử dụng đúng mục đích? |
-| **Feedback/dòng kỹ thuật** | Thời gian CI, flaky, test thất bại đúng failure mode, rework và review wait | Lỗi có được phát hiện sớm hơn và sửa với chi phí thấp hơn? |
-| **Kết quả chất lượng/sản phẩm** | Lỗi ghi lùi thoát ra production, sự cố dữ liệu, task success, Increment đạt DoD | Chất lượng và giá trị người dùng có cải thiện? |
+| **Adoption / behavior** | Real Red–Green–Refactor cycles, risk-targeted pairing, small frequent integrations? | Are practices applied faithfully for their intended purpose? |
+| **Technical feedback / flow** | CI duration, flakiness, failure-mode catches, rework loops, review wait | Are bugs caught sooner and fixed cheaper? |
+| **Quality / product outcomes** | Escaped regressions, data incidents, task completion, DoD Increments | Are product reliability and user value improving? |
 
-### Coverage là tín hiệu, không phải kết luận
+### Coverage Is a Clue, Never Proof
 
-- Coverage cao có thể đi cùng test kém assert hoặc bỏ ca concurrency.
-- Coverage thấp không tự đồng nghĩa mọi thay đổi đều nguy hiểm; cần xem rủi ro và vùng chưa được kiểm chứng.
-- Ép 100% coverage như KPI thưởng phạt có thể khiến đội viết test hình thức hoặc bỏ trường hợp khó.
-- Ưu tiên **bài test bắt đúng failure mode** cùng kiểm chứng tích hợp, không chạy theo một tỷ lệ đẹp.
+- High line coverage can coexist with weak assertions or zero concurrency tests.
+- Lower coverage does not automatically mean danger; examine risk and unverified boundaries.
+- Turning 100% coverage into a punitive KPI breeds shallow assertions and skipped edge cases.
+- Prioritize **tests catching real failure modes** alongside integration verification over vanity numbers.
 
-### Độ tin cậy pipeline
+### Pipeline Reliability Matters
 
-Thời gian pipeline trung bình 10 phút không cho biết một số lần chạy mất 40 phút hay tỷ lệ flaky bao nhiêu. Có thể xem **trung vị và phân vị cao**, phân nhóm test và nguồn lỗi để ra quyết định, nhưng phải dùng mẫu đủ hiểu và cùng cách tính.
+A 10-minute average CI time hides 45-minute spikes and flaky reruns. Track **medians, upper percentiles**, suite categories, and failure causes using consistent samples before acting.
 
-### Điều không nên quy kết
+### Claims You Must Avoid
 
-Nếu số bug sau release giảm từ 4 xuống 1 trong bốn tuần, không được lập tức nói **TDD giúp giảm lỗi 75%** khi:
+If post-release bugs drop from 4 to 1 over four weeks, never proclaim **"TDD cut bugs by 75%"** when:
 
-- Mẫu nhỏ và việc thay đổi độ khó khác nhau.
-- Một số lỗi đã được xử lý khẩn trước thử nghiệm.
-- Cùng kỳ đội thêm transaction check và sửa hạ tầng.
-- Số người dùng, phiên bản client hoặc năng lực phát hiện thay đổi.
-- Một lỗi nghiêm trọng có thể có tác động lớn hơn nhiều lỗi nhỏ.
+- Samples are tiny and item complexity varied.
+- Critical bugs were hotfixed just before the trial.
+- DB transaction fixes and infra upgrades landed simultaneously.
+- Traffic, client mix, or bug-reporting visibility shifted.
+- One severe incident carries far higher impact than three minor bugs.
 
-Cần ghi kết quả **như quan sát**, kết hợp định tính, guardrail và thời gian đủ phù hợp trước khi khẳng định xu hướng.
+Present numbers as **observations**, interpreted alongside qualitative context, guardrails, and adequate duration.
 
-## 25. Trường hợp A: lỗi logic nghiệp vụ lặp lại sau các lần sửa nhỏ
+## 25. Case A: Recurring Logic Bugs After Minor Edits
 
-### Bối cảnh
+### Context
 
-Một module tính trạng thái hoàn tất bài học có nhiều điều kiện: tỷ lệ xem, bài học bắt buộc, quyền xem và tình huống người học mở lại. Mỗi lần Developer sửa một nhánh điều kiện, một nhánh khác có thể sai. Review thường tìm thấy lỗi sau khi code đã viết khá nhiều.
+A lesson-completion calculator juggles watch percentage, mandatory lessons, access status, and reopen rules. Whenever a Developer tweaks one condition, another branch breaks. Code reviews catch errors late after heavy coding.
 
-### Failure mode giả định
+### Assumed Failure Modes
 
-- Quy tắc nghiệp vụ được diễn đạt bằng lời nhưng **thiếu ví dụ biên**.
-- Code có nhiều nhánh lồng nhau và khó kiểm thử độc lập.
-- Người viết mới thêm điều kiện mà không có regression tests.
-- DoD yêu cầu test hành vi liên quan nhưng những test đó thường đến cuối.
+- Rules stated in prose **without boundary examples**.
+- Deeply nested conditionals tightly coupled to data access.
+- Contributors add branches without regression tests.
+- DoD calls for behavioral tests, yet writing happens at the very end.
 
-### Chọn thực hành
+### Practice Picks
 
-**Ưu tiên 1: Làm rõ acceptance examples với người hiểu nghiệp vụ.** Nếu điều kiện hoàn tất còn tranh cãi, viết test trước có nguy cơ đóng băng một hiểu lầm.
+**Priority 1: Clarify acceptance examples with domain owners.** Writing TDD tests against disputed rules merely cements misunderstandings.
 
-**Ưu tiên 2: TDD với từng quy tắc nhỏ.** Viết một ví dụ thất bại, thêm mã tối thiểu, tiếp tục với trường hợp đối nghịch/biên.
+**Priority 2: TDD per small rule.** Write one failing edge-case test, implement minimal logic, repeat cleanly.
 
-**Ưu tiên 3: Refactoring/simplest design.** Khi test bảo vệ hành vi, tách logic thuần khỏi truy cập dữ liệu và giảm nhánh khó đọc.
+**Priority 3: Refactoring & simple design.** Backed by behavioral tests, extract pure domain logic away from persistence and flatten tangled branches.
 
-### Tại sao không chọn CI là can thiệp duy nhất?
+### Why Not Choose CI Alone?
 
-Nếu CI đã chạy đầy đủ những test **không kiểm tra trường hợp biên**, việc chạy thường xuyên hơn vẫn có thể cho đèn xanh giả. Cần **nâng chất lượng test và hiểu nghiệp vụ**, sau đó CI giúp thực thi chúng thường xuyên.
+Running inadequate CI tests faster just delivers **false green confidence faster**. Fix test relevance and shared domain clarity first; CI then amplifies that rigor continuously.
 
-### Chỉ số và guardrail
+### Metrics & Guardrails
 
-| Giả thuyết | Tín hiệu | Guardrail |
+| Hypothesis | Signal | Guardrail |
 | --- | --- | --- |
-| Test trước giúp bắt lỗi quy tắc sớm | Vòng rework do logic, ca lỗi được phát hiện trước merge | Không ép 100% coverage hoặc tạo test không có assert |
-| Refactor giúp thay đổi dễ hơn | Kích thước diff, thời gian hiểu/sửa lỗi, review feedback | Giữ hành vi đã xác nhận, chạy regression |
-| Ví dụ nghiệp vụ rõ giúp bớt tranh cãi | Số lần phải hỏi lại về acceptance, thay đổi do hiểu sai | Không tự đặt quy tắc khi PO/người nghiệp vụ chưa xác nhận |
+| Test-first catches rule errors early | Logic rework loops, pre-merge catches | Avoid 100% coverage mandates or empty assertions |
+| Refactoring eases safe edits | Diff size, bug-fix time, review feedback | Preserve verified behavior with full regression checks |
+| Clear examples cut ambiguity | Acceptance clarification round-trips | Never invent unconfirmed domain rules |
 
-### Quyết định sau thử
+### Post-Trial Adaptation
 
-Nếu test nhanh, dễ hiểu nhưng lỗi vẫn chủ yếu xuất hiện ở transaction/cache thật, cần **giữ lợi ích unit TDD nhưng chuyển trọng tâm sang kiểm chứng tích hợp**, không ép đội viết thêm hàng trăm unit tests.
+If unit tests run fast and cleanly while bugs migrate into live transactions/caching, **keep unit TDD benefits while shifting improvement focus to integration checks** rather than piling on redundant unit tests.
 
-## 26. Trường hợp B: pipeline xanh nhưng lỗi tích hợp đến sát release
+## 26. Case B: Green Pipelines Yet Integration Fails Pre-Release
 
-### Bối cảnh
+### Context
 
-Hai nhóm phát triển ứng dụng học tập và API tiến độ. Mỗi bên test riêng với mock. Provider thay trường response hoặc mã lỗi; consumer được cập nhật sau. Các nhánh lớn thường hợp nhất ngay trước mốc phát hành.
+Separate mobile/web and progress API teams each test independently against mocks. Providers rename response fields or error codes while consumers update later. Huge branches merge right before release milestones.
 
-### Chẩn đoán
+### Diagnosis
 
-- Unit tests không bao phủ **hợp đồng provider–consumer thực**.
-- PR và nhánh lâu khiến sai lệch tích tụ.
-- Môi trường tích hợp không đồng nhất phiên bản, test đôi lúc flaky.
-- Review/communication về API quá muộn.
+- Unit tests never cover **live provider–consumer contracts**.
+- Long-lived branches and oversized PRs hide drift.
+- Staging environments mismatch versions and flake intermittently.
+- Cross-team API discussions happen too late.
 
-### Thực hành XP được chọn
+### Selected XP Practices
 
-**Continuous Integration + changes nhỏ** là trọng tâm, vì failure mode chính là phản hồi về tương thích đến muộn.
+**Continuous Integration + small changes** take priority, directly addressing delayed compatibility feedback.
 
-**Pairing ngắn giữa các bên hoặc trong phần khó** có thể giúp thống nhất cách xử lý lỗi. **Coding standards/collective ownership** giúp giảm phụ thuộc vào một người giữ contract.
+**Brief cross-team pairing on tough contracts** aligns error semantics. **Coding standards & collective ownership** remove dependency on one contract gatekeeper.
 
-### Kỹ thuật bổ trợ cần có
+### Necessary Complementary Techniques
 
-**Contract testing** và integration tests theo các phiên bản còn được hỗ trợ là những kỹ thuật cần thiết để CI thực sự **kiểm tra đúng ranh giới**. Đây là phần bổ trợ, không nên nói “thực hành XP bắt buộc mọi đội dùng đúng một công cụ contract testing”.
+**Contract testing** and supported-version integration suites make CI genuinely **verify real boundaries**. State them as helpful engineering complements — never claim "XP forces one specific contract-testing framework."
 
-### Tại sao không chỉ thêm người kiểm thử thủ công?
+### Why Not Just Add Manual Testers?
 
-Thêm người test cuối Sprint có thể giúp phát hiện nhiều lỗi hơn nhưng chưa giảm **độ trễ phát hiện**, vẫn còn nhiều rework và code đã lệch lâu. Phản hồi liên tục có thể rẻ hơn nếu test đáng tin và thay đổi nhỏ.
+Adding late-Sprint QA detects more bugs afterward without shrinking **detection latency**, leaving heavy rework across stale diffs. Continuous small-batch integration lowers cost when signals stay reliable.
 
-### Dấu hiệu cải thiện
+### Improvement Signals
 
-- API break được phát hiện ở PR/CI thay vì môi trường release.
-- PR nhỏ, thời gian fix build đỏ ngắn hơn.
-- Các client version được hỗ trợ vẫn hoạt động qua thay đổi.
-- Cycle time của lát cắt tích hợp không tăng do chờ một lô review cuối.
-- Lỗi production và độ tin cậy của pipeline **không suy giảm**.
+- Breaking API changes surface on PR CI instead of release staging.
+- Smaller PRs and faster red-build recovery.
+- Supported client versions stay compatible across updates.
+- Integration cycle time avoids end-of-Sprint review piles.
+- Production stability and CI reliability **hold or improve**.
 
-## 27. Trường hợp C: module khó, một chuyên gia duy nhất luôn bị chờ
+## 27. Case C: Complex Module Bottlenecked on One Sole Expert
 
-### Bối cảnh
+### Context
 
-Một Developer là người duy nhất hiểu transaction ghi tiến độ. Mọi thay đổi phải chờ người này review; khi họ nghỉ, team không dám sửa bug. Cần giảm rủi ro phụ thuộc cá nhân mà vẫn giữ chất lượng.
+One Developer solely understands enrollment-progress transactions. Every PR queues for their review; when they take leave, nobody dares patch bugs. Reduce single-person dependency without risking quality.
 
-### Thực hành được cân nhắc
+### Evaluated Options
 
-| Ứng viên | Cơ chế | Quyết định |
+| Candidate | Mechanism | Decision |
 | --- | --- | --- |
-| **Pair programming theo mục tiêu** | Người chuyên môn truyền mô hình hệ thống trong lúc giải quyết lỗi thật | Ưu tiên ở thay đổi concurrency và schema |
-| **Collective code ownership** | Nhiều Developer có năng lực và quyền hợp lệ sửa/test module | Áp dụng từng bước, giữ review thích hợp |
-| **Coding standards và test dễ hiểu** | Giảm chi phí đọc code và review | Tự động hóa quy tắc đơn giản, viết ví dụ rủi ro |
-| **TDD/CI** | Test giúp người mới tự kiểm tra thay đổi | Dùng đúng vùng thay đổi, không thay hiểu transaction |
-| **Thêm một cổng phê duyệt của chuyên gia** | Tăng tính độc lập trong ngắn hạn nhưng cũng tăng hàng chờ | Không chọn làm giải pháp dài hạn nếu chỉ củng cố bottleneck |
+| **Targeted pair programming** | Expert transfers mental model while fixing live bugs | Prioritize on concurrency and schema edits |
+| **Collective code ownership** | Multiple qualified, authorized Developers edit & review | Adopt gradually with solid review guardrails |
+| **Coding standards & clear tests** | Cuts reading and review load | Automate formatting; write explicit risk examples |
+| **TDD / CI** | Lets newcomers validate changes confidently | Target active edit paths; doesn't replace transaction skill |
+| **Add another expert approval gate** | Short-term safety, worsens wait queues | Reject as long-term fix since it reinforces bottlenecks |
 
-### Lộ trình nhỏ
+### Incremental Path
 
-1. Chọn một lỗi tái hiện được trong module, không bắt đầu bằng refactor lớn.
-2. Chuyên gia pair với một người khác, cùng đọc timeline/test và viết thay đổi nhỏ.
-3. Người thứ hai giải thích lại failure mode và tự bổ sung một test.
-4. Luân chuyển reviewer/pair khi đạt đủ năng lực, theo quyền được ủy quyền.
-5. Đo thời gian review, lỗi và khả năng nhiều người cùng hỗ trợ sự cố.
+1. Pick one reproducible bug rather than launching a massive rewrite.
+2. Expert pairs with a teammate, walking timelines/tests together and coding a small fix.
+3. Second Developer explains the failure mode back and adds a new test independently.
+4. Rotate reviewers/pairs as competency grows under proper permissions.
+5. Track review wait times, defects, and shared on-call readiness.
 
-### Giới hạn quan trọng
+### Critical Constraint
 
-Một số hệ thống yêu cầu **phân tách nhiệm vụ và quyền phê duyệt độc lập**. Collective ownership không đồng nghĩa bỏ những quyền đó. Nếu test và quyền không đủ, cần phối hợp người có thẩm quyền thay vì tự tuyên bố “ai cũng có thể merge”.
+Some systems enforce **separation of duties and independent approvals**. Collective ownership never overrides compliance rules. Where expertise or authority lags, coordinate authorized reviewers rather than declaring "anyone may merge anytime."
 
-## 28. Trường hợp D: đội phát hành lớn, thiếu phản hồi sản phẩm
+## 28. Case D: Big Releases Shipping Zero User Adoption
 
-### Bối cảnh
+### Context
 
-Đội xây cả quý mới phát hành các chức năng gợi ý bài học, quản lý danh sách và tiếp tục học. Kỹ thuật tương đối ổn định, nhưng học viên ít sử dụng tính năng mới vì giải pháp không đúng nhu cầu.
+A team ships quarterly bundles of recommendations, list views, and resume tweaks. Engineering runs smoothly, yet learners barely touch new features because solutions miss real needs.
 
-### Chẩn đoán khác với lỗi code
+### Non-Code Failure Mode
 
-Failure mode chính có thể là **giả thuyết giá trị không được kiểm chứng sớm**, không phải thiếu unit tests. Bắt đội dùng TDD cho mọi file có thể nâng chất lượng code nhưng chưa giúp hiểu người dùng có cần gợi ý bài học hay không.
+The primary flaw is **unvalidated value hypotheses**, not missing unit tests. Forcing 100% TDD polishes code quality while still building features nobody wants.
 
-### Thực hành XP có thể giúp
+### Helpful XP Practices
 
-- **Small releases** để đưa một lát cắt đã đạt DoD tới nhóm người dùng đủ điều kiện.
-- **Close customer collaboration/whole-team conversation** để nhận phản hồi về tác vụ học.
-- **Simple design/YAGNI** để không xây hàng loạt chức năng chưa được chứng minh cần thiết.
-- **CI/tests** làm nền giúp release nhỏ an toàn, nhưng không thay nghiên cứu người dùng.
+- **Small releases** put small DoD-ready slices in front of eligible users early.
+- **Close customer collaboration / whole-team dialogue** surfaces real study workflows.
+- **Simple design / YAGNI** avoids gold-plating unvalidated features.
+- **CI / tests** keep rapid small slices safe without replacing user research.
 
-### Kỹ thuật sản phẩm bổ trợ
+### Complementary Product Techniques
 
-Phỏng vấn, usability test, product analytics có quyền, feature discovery và phân tích funnel là **phương pháp bổ trợ**. Không nên đặt tất cả dưới nhãn “XP practices” chỉ để có một danh sách dài.
+User interviews, usability sessions, authorized product analytics, discovery spikes, and funnel analysis are **product discovery complements**. Keep terminology clean rather than bundling every product method under "XP."
 
-### Chỉ số và rủi ro
+### Metrics & Guardrails
 
-**Đo:** Thời gian từ giả thuyết tới phản hồi người dùng, task success, tỷ lệ người được tiếp cận thực sự hoàn thành tác vụ và lỗi nghiêm trọng.
+**Measure:** Time from hypothesis to user feedback, task completion rates, active adoption among exposed learners, and critical incidents.
 
-**Bảo vệ:** Không phát hành một biến thể đã biết có lỗi quyền/nhạy cảm chỉ để “thử trên người dùng”. DoD và các điều kiện release giữ nguyên ý nghĩa.
+**Safeguard:** Never ship variants carrying known permission or privacy bugs just to "get quick user feedback." DoD and release gates stay non-negotiable.
 
-## 29. Trường hợp E: CI chậm và flaky — có nên thêm test?
+## 29. Case E: Slow, Flaky CI — Should We Just Write More Tests?
 
-### Bối cảnh
+### Context
 
-Một đội có pipeline chạy khoảng 45 phút, thất bại ngẫu nhiên; nhiều người rerun cho tới khi xanh. TDD cho quy tắc nhỏ có thể phản hồi nhanh tại máy cá nhân, nhưng pipeline chung vẫn gây chờ kéo dài.
+Pipelines take 45 minutes and fail sporadically; engineers routinely click rerun until green. Local TDD runs fast, yet shared integration pipelines stall merges.
 
-### Phân biệt vấn đề
+### Separate Distinct Issues
 
-- **Thiếu test quan trọng** làm lỗi thoát ra sản phẩm.
-- **Test không đáng tin** làm đội bỏ qua tín hiệu thật.
-- **Pipeline chậm** kéo dài vòng merge/review.
-- **Môi trường không đại diện** làm test xanh ở CI nhưng sai ở production.
+- **Missing critical checks** let real bugs escape.
+- **Unreliable flaky tests** train engineers to ignore red alerts.
+- **Slow pipelines** stretch review and merge loops.
+- **Unrepresentative environments** pass CI yet fail production.
 
-Những vấn đề này có thể xảy ra đồng thời nhưng cần **phương án riêng**.
+Often co-occurring, each demands **its own targeted fix**.
 
-### Lựa chọn thực hành và kỹ thuật
+### Practice & Engineering Choices
 
-- **CI đáng tin** là mục tiêu chính: phân loại lỗi, cô lập dữ liệu test, sửa race, tối ưu lớp test.
-- **TDD** giữ phản hồi logic cục bộ nhanh, nhưng không tự chữa test flaky do môi trường.
-- **Small changes** giúp khoanh vùng lỗi, giảm thời gian debug diff lớn.
-- **Pairing** có thể hữu ích khi debug test flaky phức tạp hoặc luân chuyển tri thức.
-- **Test selection/parallelization** là kỹ thuật hạ tầng bổ trợ nếu không tạo lỗ hổng kiểm chứng.
+- **Trustworthy CI** leads: categorize failures, isolate test fixtures, eliminate races, optimize test pyramid layers.
+- **TDD** preserves fast local feedback yet cannot fix shared environment flakiness alone.
+- **Small changes** isolate causes and shrink diff debugging.
+- **Pairing** speeds flaky root-cause fixes and spreads pipeline skills.
+- **Test selection / parallelization** provides infra speedups without blind coverage gaps.
 
-### Quy tắc quyết định
+### Decision Rule
 
-Không có kết luận “test nhiều hơn luôn tốt hơn”. Tập trung vào **tín hiệu liên quan, ổn định, lặp lại được**, với feedback đủ nhanh. Cấm đơn giản hóa bằng cách **bỏ hẳn test bắt buộc** để làm đẹp thời gian CI.
+Reject "more tests are always better." Optimize for **relevant, stable, repeatable signals** arriving fast enough to guide edits. Never boost speed by **quietly deleting mandatory risk checks**.
 
-### Một phép thử cải tiến
+### Sample Trial
 
-Ghi:
+Track:
 
-- Khoảng thời gian CI trước/sau theo loại thay đổi, trung vị và các lần chậm nhất.
-- Tỷ lệ lỗi do **test flaky** được phân loại, không trộn lỗi sản phẩm thật.
-- Số lần rerun, thời gian chờ merge và lỗi lọt production.
-- Chi phí bảo trì test/môi trường.
+- Pre/post CI durations (median and tail percentiles) by change type.
+- Categorized **flaky failure rates**, separate from true regressions.
+- Rerun frequency, merge queues, and escaped production defects.
+- Test and environment maintenance overhead.
 
-Chọn một nhóm test flaky có nguyên nhân rõ, sửa fixture/điều kiện đồng bộ, quan sát lại trong kỳ đủ phù hợp rồi mới mở rộng.
+Pick one well-understood flaky group, fix isolation/synchronization, verify stability across an adequate window, then expand.
 
-## 30. Khi thực hành XP không phải đòn bẩy chính
+## 30. When XP Is Not the Primary Lever
 
-Điều cần học không chỉ là chọn đúng XP, mà còn biết **khi nào cần giải quyết vấn đề khác trước**.
+Knowing what *not* to reach for first matters as much as picking XP practices well.
 
-| Vấn đề thật | Vì sao áp thêm XP chưa đủ? | Hành động nên làm trước hoặc song song |
+| Underlying Problem | Why Adding XP Alone Falls Short | What to Address First or Alongside |
 | --- | --- | --- |
-| Product Owner chưa làm rõ nhu cầu | TDD có thể khóa một giả định sai thành test | Làm rõ Product Goal, AC, ví dụ người dùng và quyền quyết định |
-| Stakeholders giao việc mâu thuẫn qua nhiều kênh | CI không quyết định thứ tự sản phẩm | Làm rõ Product Backlog và cơ chế trao đổi đúng vai trò |
-| API đối tác thay hợp đồng ngoài thời điểm đội kiểm soát | Pairing trong code nội bộ không tự sửa contract bên ngoài | Thiết kế kiểm chứng/giám sát tương thích và liên hệ đối tác |
-| Môi trường CI không có quyền/tài nguyên | Bảo mọi người “test nhiều hơn” không giúp chạy test | Giải quyết hạ tầng và quyền sở hữu môi trường |
-| Chất lượng giảm vì tổ chức ép deadline bỏ test | Thêm lời kêu gọi TDD không thay được quyền quyết định | Bảo vệ DoD/guardrail, điều chỉnh phạm vi và kế hoạch |
-| Dữ liệu đã mất do migration | Refactoring không tự khôi phục dữ liệu | Ứng phó, đối soát, backup/restore và quyền điều tra |
-| Đội đo năng suất bằng point mỗi cá nhân | Pairing có thể bị phạt vì “tốn hai người” | Điều chỉnh cơ chế đánh giá và mục tiêu hệ thống |
-| Không có ai đủ hiểu concurrency hoặc bảo mật | CI xanh có thể che test sai | Huy động chuyên môn và làm rõ thiết kế/test có thẩm quyền |
+| Product Owner hasn't clarified user need | TDD can freeze wrong assumptions into tests | Clarify Product Goal, AC, user examples, decision authority |
+| Stakeholders push conflicting priorities via side channels | CI doesn't resolve product ordering | Align Product Backlog & communication channels |
+| Partner API alters contracts outside team control | Internal pairing won't fix external provider breaks | Contract monitoring, compatibility tests, partner alignment |
+| CI lacks compute or permissions | Telling teams "test more" won't run blocked suites | Resolve infra capacity and ownership |
+| Management forces skipped tests to hit deadlines | Preaching TDD won't fix authority pressure | Protect DoD/guardrails, renegotiate scope/dates |
+| Migration already corrupted live data | Refactoring cannot restore lost records | Execute incident recovery, reconciliation, backups |
+| Performance rated by individual story points | Pairing gets penalized as "two devs on one task" | Fix incentive systems around team outcomes |
+| Team lacks concurrency or security expertise | Green CI masks blind test coverage | Bring in domain/security specialists and authoritative checks |
 
-### Một quyết định đúng có thể là “chưa triển khai XP ngay”
+### Sometimes the Right Choice Is "Hold Off on XP Mandates First"
 
-Nếu điều chưa biết quan trọng nhất là **ngữ nghĩa tiến độ theo nhu cầu học viên**, ưu tiên đầu tiên nên là **cộng tác làm rõ ví dụ nghiệp vụ**. Sau khi có điều kiện chấp nhận, đội mới quyết TDD, CI hay pairing nào giải được failure mode cụ thể.
+If the deepest unknown is **what learners actually mean by resumed progress**, start with **collaborative domain clarification**. Once acceptance criteria settle, select exactly which TDD, CI, or pairing practices counter verified failure modes — while maintaining existing engineering quality baselines.
 
-Không dùng việc “chưa chọn XP” làm lý do ngừng phát triển kỹ thuật; vẫn phải giữ chất lượng và các nghĩa vụ hiện có.
+## 31. Anti-Pattern Reference When Applying XP Mechanically
 
-## 31. Bảng phản ví dụ khi áp dụng XP máy móc
-
-| Cách làm lệch mục tiêu | Tác động có thể xảy ra | Cách cải thiện |
+| Misguided Practice | Likely Consequence | Better Alternative |
 | --- | --- | --- |
-| **Bắt dùng TDD cho mọi thay đổi mà không hiểu failure mode** | Viết test hình thức, chậm không rõ lý do | Chọn vùng quy tắc/rủi ro phù hợp, học từ ví dụ nhỏ |
-| **Coverage = 100% nghĩa là không có bug** | Che race, dữ liệu, bảo mật và hiểu lầm nghiệp vụ | Xem chất lượng assertion và các lớp kiểm tra theo rủi ro |
-| **Test chỉ được viết sau code nhưng vẫn gọi TDD** | Mất vòng thiết kế từ test trước | Làm rõ Red–Green–Refactor và học qua một ca nhỏ |
-| **Đẩy mọi test lên E2E** | CI chậm, flaky, khó khoanh vùng | Chia test đúng tầng và giữ một số E2E quan trọng |
-| **Mock provider rồi tin API đã tích hợp** | Sai contract chỉ lộ sau merge | Kiểm chứng provider/consumer thật và integration tests |
-| **Pairing mọi giờ để ghi KPI** | Tốn công, không tăng feedback | Pair theo rủi ro, mục tiêu và quan sát kết quả |
-| **Một người luôn lái, người kia ngồi im** | Không chia sẻ tri thức | Luân chuyển driver/navigator, cùng giải thích thiết kế |
-| **Pairing được xem là miễn review bắt buộc** | Mất độc lập kiểm soát | Giữ review/separation of duties theo chính sách |
-| **Tất cả code đều được sửa tự do** | Có thể vượt quyền, ảnh hưởng production | Collective ownership trong ranh giới quyền/DoD |
-| **Refactor cả module không có test** | Lỗi hồi quy khó phát hiện | Tạo safety net và thay đổi cấu trúc từng bước |
-| **Refactoring trở thành viết lại từ đầu** | Tạo lô lớn và rủi ro mới | Phân biệt refactor với rewrite, chọn phạm vi có bằng chứng |
-| **YAGNI nghĩa là bỏ logging/security** | Vi phạm chất lượng/điều kiện vận hành | Không bỏ yêu cầu đã biết và guardrail bắt buộc |
-| **CI chỉ chạy build và lint** | Pipeline xanh giả về tích hợp | Bổ sung test có nghĩa theo failure mode |
-| **CI đỏ thì rerun đến khi xanh** | Lỗi flaky che lỗi thật | Phân loại và sửa nguồn bất ổn |
-| **Nhánh dài nhiều tuần nhưng nói đã CI** | Xung đột và lệch contract dồn muộn | Tích hợp thay đổi nhỏ theo chính sách |
-| **Release thật nhanh dù chưa đạt DoD** | Tác hại dữ liệu và uy tín | Giữ DoD và release criteria, chia lát cắt an toàn |
-| **Feature flag giúp gọi code lỗi là Done** | Nhánh có thể được bật và gây hại | Kiểm tra cấu hình cần hỗ trợ và quyền |
-| **Tính số test mới là hiệu quả XP** | Test phình nhưng giá trị không đổi | Đo thời điểm phát hiện lỗi, rework, outcome |
-| **Tăng số merge mỗi Developer là mục tiêu** | PR bị chia hình thức, cạnh tranh cá nhân | Xem chất lượng, flow, khả năng hoàn tất |
-| **Thử quá nhiều practice trong một tuần** | Không biết cái gì có tác dụng, đội quá tải | Chọn 1–3 can thiệp có cơ chế rõ và xem lại |
-| **Chỉ sao chép cách làm của đội khác** | Khác failure mode, quyền và môi trường | Ghi bối cảnh, giả thuyết và giới hạn áp dụng |
-| **Dùng XP để tránh làm rõ Product Goal** | Code tốt nhưng có thể không ai cần | Kết nối kỹ thuật với acceptance/outcome |
-| **Bắt người mệt mỏi tăng tốc để đạt KPI** | Chất lượng giảm và burnout | Sustainable pace, điều chỉnh kế hoạch và năng lực |
+| **Force TDD everywhere without understanding failure modes** | Check-the-box tests, unclear slowdown | Target risky rules/boundaries with clear examples |
+| **100% coverage = zero bugs** | Misses races, data integrity, security, logic misunderstandings | Scrutinize assertion strength & multi-layer risk coverage |
+| **Write tests post-code and call it TDD** | Loses test-driven design clarity | Practice true Red–Green–Refactor on small slices |
+| **Push every test into E2E** | Slow, flaky CI, hard triage | Balance test layers; keep E2E lean and critical |
+| **Trust mocks without testing live contracts** | Contract breaks explode post-merge | Add provider–consumer contract & integration checks |
+| **Track pairing hours as KPI** | Performative pairing, wasted focus | Pair by risk/learning need and measure flow/quality outcomes |
+| **One types continuously, partner checks phone** | Zero design synergy or knowledge transfer | Rotate driver/navigator with active dialogue |
+| **Treat pairing as waiving mandatory independent review** | Violates separation of duties | Keep independent approvals where policy requires |
+| **Collective ownership = edit anything anywhere** | Policy/security violations | Respect repo permissions, reviews, and DoD |
+| **Refactor entire modules lacking safety tests** | Silent regressions | Add behavioral safety nets and refactor incrementally |
+| **Disguise big rewrites as "refactoring"** | Huge risky diffs, stalled delivery | Separate structural refactors from rewrites with evidence |
+| **Cite YAGNI to skip logging/security** | Breaches operational and safety obligations | Protect all known requirements and mandatory guardrails |
+| **CI runs compile and lint only** | False green integration confidence | Include targeted domain, contract, integration tests |
+| **Rerun red CI until green** | Masks intermittent bugs & degrades trust | Diagnose and stabilize flaky tests promptly |
+| **Call multi-week branches "doing CI"** | Delayed conflict & contract surprises | Integrate small batches frequently per policy |
+| **Ship fast before DoD passes** | Harms users and trust | Honor DoD and release criteria using safe thin slices |
+| **Use feature flags to call buggy code Done** | Exposed toggles can trigger live defects | Verify flag states, access controls, and cleanup |
+| **Judge XP success by count of new tests** | Bloated suites without better detection | Track detection stage, rework, and outcomes |
+| **Score Developers by PR merge count** | Micro-splits, unhealthy competition | Inspect system flow, completion, and quality |
+| **Adopt ten practices in one week** | Overload, murky causal signals | Trial 1–3 targeted practices with clear review points |
+| **Copy another company's XP playbook blindly** | Mismatched failure modes, constraints, authority | State your own context, hypothesis, and boundaries |
+| **Use XP polish to dodge unclear Product Goals** | Clean code nobody uses | Anchor engineering work to acceptance & outcomes |
+| **Push exhausted teams faster for KPIs** | Rising defects and burnout | Protect sustainable pace; adjust scope and capacity |
 
-## 32. Mẫu tài liệu ra quyết định chọn thực hành XP
+## 32. One-Page XP Practice Decision Record Template
 
-Khi đội cần lựa chọn một thực hành cụ thể, nên tạo một **decision record ngắn** có thể đọc lại sau thử nghiệm. Tránh một biểu mẫu dài khiến việc cải tiến bị chặn.
+Whenever adopting targeted XP practices, capture a brief **decision record** teams can revisit after the trial. Keep it lightweight so process never stalls improvement.
 
-### Mẫu một trang
+### One-Page Template
 
 ~~~text
 DECISION ID:
   XP-QUALITY-EXAMPLE-01
 
-VẤN ĐỀ CHẤT LƯỢNG:
-  Lỗi gì ảnh hưởng ai, vào thời điểm nào, mức độ bao nhiêu?
-  Đâu là bằng chứng và đâu chỉ là giả thuyết?
+QUALITY PROBLEM:
+  What defect harms whom, when, and how severely?
+  What is evidenced vs. merely hypothesized?
 
-FAILURE MODE:
-  Cơ chế nào được xác nhận / còn chưa rõ?
-  Test hoặc feedback nào lẽ ra phát hiện sớm hơn?
+FAILURE MODES:
+  Which mechanisms are verified vs. still uncertain?
+  Which check or feedback loop should have caught it earlier?
 
-MỤC TIÊU:
-  Giảm rủi ro cụ thể nào?
-  Có điều kiện chất lượng hoặc nghĩa vụ nào bắt buộc?
+GOAL:
+  Which specific risk should drop?
+  Which mandatory quality or compliance conditions apply?
 
-ỨNG VIÊN:
-  TDD, pairing, CI, refactoring, simple design, small release...
-  Mỗi thực hành tác động vào cơ chế gì?
+CANDIDATES:
+  TDD, pairing, CI, refactoring, simple design, small releases...
+  How does each intervene causally?
 
-QUYẾT ĐỊNH:
-  Chọn ít thực hành nhất đủ thử;
-  ai tham gia, bắt đầu trên lát cắt nào, vì sao?
+DECISION:
+  Select minimal practices worth trialing;
+  who participates, on which slice, and why?
 
-TIÊN QUYẾT:
-  Ví dụ nghiệp vụ, dữ liệu test, quyền, pipeline, người review...
+PREREQUISITES:
+  Business examples, test data, access permissions, CI runners, reviewers...
 
-BASELINE VÀ ĐO:
-  Lỗi/rework/feedback time/flow/outcome
-  cùng mốc start/finish, kỳ quan sát và nguồn dữ liệu.
+BASELINE & METRICS:
+  Defects / rework / feedback latency / flow / outcome
+  with consistent boundaries, window, and data sources.
 
 GUARDRAILS:
   DoD, security, privacy, data consistency,
-  khả năng khôi phục, review bắt buộc và nhịp bền vững.
+  recovery readiness, required reviews, sustainable pace.
 
-ĐIỀU KIỆN DỪNG:
-  Rủi ro tăng, test bắt buộc không đạt, pipeline không đáng tin,
-  tác dụng phụ không chấp nhận được.
+STOP CRITERIA:
+  Rising risk, failing mandatory checks, unreliable pipeline,
+  unacceptable side effects.
 
-KẾT LUẬN SAU THỬ:
-  Quan sát; giới hạn; yếu tố gây nhiễu;
-  giữ/sửa/bỏ/mở rộng; owner và mốc xem lại.
+POST-TRIAL CONCLUSION:
+  Observations; limits; confounders;
+  keep/adjust/stop/expand; owner and next review date.
 ~~~
 
-### Mẫu điền cho lỗi ghi lùi
+### Filled Example for Progress Regressions
 
-| Trường | Nội dung minh họa |
+| Field | Illustrative Entry |
 | --- | --- |
-| **Vấn đề** | Request cũ tới muộn làm giảm highestCompletedSecond đã xác nhận |
-| **Giả thuyết cơ chế** | Unit rule chưa rõ, DB update chưa nguyên tử, CI chưa chạy concurrency test |
-| **Mục tiêu** | Không ghi lùi theo nghiệp vụ; phát hiện hồi quy trước release |
-| **Chọn** | Acceptance examples + TDD rule + pairing concurrency + CI tích hợp |
-| **Không chọn làm can thiệp chính** | Đạt 100% coverage, mua dashboard mới, refactor toàn hệ thống |
-| **Tiên quyết** | PO chốt ngữ nghĩa progress; fixture DB; môi trường và quyền test |
-| **Bằng chứng** | Unit + concurrency/integration tests, rework, CI reliability, lỗi production |
-| **Guardrail** | DoD, server-side auth, không lộ dữ liệu, transaction semantics, khả năng khôi phục |
-| **Điều kiện dừng** | Test rủi ro đỏ, phát hiện dữ liệu sai hoặc vượt quyền, CI mất tin cậy |
-| **Xem lại** | Sau những thay đổi tương đồng và kỳ quan sát được thống nhất |
+| **Problem** | Out-of-order updates decrement saved `highestCompletedSecond` |
+| **Mechanism hypothesis** | Ambiguous pure rule, non-atomic DB writes, CI lacks concurrency suite |
+| **Goal** | Prevent business-rule regressions; catch failures pre-release |
+| **Selected** | Acceptance examples + rule TDD + concurrency pairing + CI DB checks |
+| **Not prioritized initially** | 100% line coverage, new analytics dashboard, full-system rewrite |
+| **Prerequisites** | PO confirms progress semantics; DB fixtures; test permissions |
+| **Evidence** | Unit + DB concurrency/integration tests, rework, CI stability, prod bugs |
+| **Guardrails** | DoD, server-side auth, zero leaks, atomic transaction semantics, rollback |
+| **Stop triggers** | Red risk tests, unauthorized data access, broken CI trust |
+| **Review point** | After comparable changes across agreed observation window |
 
-### Một phép đo minh họa cần diễn giải đúng
+### Interpreting Rework Metrics Properly
 
-Giả sử trước thử nghiệm, trong một nhóm hạng mục cùng loại có **12 PBI Done** và ghi nhận **9 vòng rework do logic/tích hợp**; sau thử có **10 PBI Done** và **4 vòng rework**. Đặt cùng một quy tắc ghi nhận:
+Suppose pre-trial across comparable items the team had **12 Done PBIs** with **9 logic/integration rework loops**; post-trial **10 Done PBIs** and **4 rework loops**. Under identical counting rules:
 
 \[
-\text{Rework cycles per completed PBI}_{\text{trước}}=\frac{9}{12}=0{,}75
+\text{Rework cycles per completed PBI}_{\text{before}}=\frac{9}{12}=0.75
 \]
 
 \[
-\text{Rework cycles per completed PBI}_{\text{sau}}=\frac{4}{10}=0{,}40
+\text{Rework cycles per completed PBI}_{\text{after}}=\frac{4}{10}=0.40
 \]
 
-Tín hiệu quan sát là **số vòng rework/PBI giảm 0,35** trong hai nhóm được ghi nhận. **Không được kết luận có bằng chứng nhân quả chắc chắn hoặc toàn tổ chức giảm 46,7% chi phí**, vì:
+Observed change is a **0.35 drop in rework loops per Done PBI** across those groups. **Never claim guaranteed causation or an organization-wide 46.7% cost reduction**, because:
 
-- Mười và mười hai item là mẫu nhỏ; độ khó và loại việc có thể khác nhau.
-- Một vòng rework có thể mất 20 phút hoặc nhiều ngày.
-- Những item chưa Done có thể đang tích lũy rework chưa được tính.
-- Đồng thời có thể đã sửa DB, cải thiện CI, thay reviewer hoặc thay định nghĩa lỗi.
-- Có thể do kiểm thử kém đi khiến ít lỗi được ghi nhận hơn; cần xem guardrail chất lượng.
+- Samples of 10 and 12 are tiny; item difficulty and mix vary.
+- One rework cycle might take 20 minutes or three days.
+- Open items may be piling up uncounted rework.
+- Concurrent changes (DB fixes, CI tuning, reviewer swaps, defect definition shifts) occurred.
+- Weaker testing could temporarily catch fewer defects; cross-check quality guardrails.
 
-### Thêm số liệu flow để không bỏ sót item chưa Done
+### Include Flow Data So Open Items Never Disappear
 
-Một snapshot giả định có sáu item Done với cycle time **4, 6, 9, 10, 12, 19 ngày** và ba item chưa Done có age **8, 15, 20 ngày**.
+Suppose a snapshot shows six Done items with cycle times **4, 6, 9, 10, 12, 19 days** and three open items with ages **8, 15, 20 days**.
 
-- Throughput của **kỳ quan sát** là 6 item Done, không tự là 6 item/ngày.
-- Cycle time trung vị của những item Done là **(9 + 10) / 2 = 9,5 ngày**.
-- Cycle time trung bình là **(4 + 6 + 9 + 10 + 12 + 19) / 6 = 10 ngày**.
-- Những item còn mở tuổi 15 và 20 ngày cần được xem theo loại việc, rủi ro và service level expectation nếu có.
+- **Period throughput** is 6 Done items (not 6/day).
+- Median cycle time of Done items is **(9 + 10) / 2 = 9.5 days**.
+- Mean cycle time is **(4 + 6 + 9 + 10 + 12 + 19) / 6 = 10 days**.
+- Open items aged 15 and 20 days demand inspection against item class, risk, and SLE if defined.
 
-Không được gộp age của item chưa Done vào cycle time như thể item đã hoàn thành. Và chỉ sáu item Done **chưa đủ** để kết luận thực hành XP giúp dự báo chắc chắn.
+Never blend open work item ages into Done cycle times as if completed. Six Done items alone **cannot prove XP guarantees future predictability**.
 
-## 33. Bài tập thực hành lựa chọn XP theo vấn đề cụ thể
+## 33. Practice Exercises on Problem-Driven XP Selection
 
-### Bài tập 1 — Từ triệu chứng đến failure mode
+### Exercise 1 — Symptoms to Failure Modes
 
-Người học báo “mất tiến độ”, Developers thấy unit tests xanh và chưa rõ request nào ghi sau.
+Learners report "lost progress," while Developers observe green unit tests and lack request arrival logs.
 
-**Yêu cầu:** Viết bốn tầng: tác động người dùng, triệu chứng kỹ thuật, ít nhất ba giả thuyết cơ chế và lỗ hổng feedback. Chỉ ra bằng chứng nào giúp loại trừ từng giả thuyết.
+**Task:** Map all four layers: user impact, technical symptom, at least three mechanism hypotheses, and feedback gaps. State what evidence eliminates each hypothesis.
 
-**Gợi ý:** Đừng tự kết luận thiếu TDD trước khi kiểm tra timeline, DB và quy tắc nghiệp vụ.
+**Hint:** Never jump straight to "we lacked TDD" before inspecting logs, DB behavior, and domain rules.
 
-### Bài tập 2 — Chọn ba thực hành, loại hai thực hành
+### Exercise 2 — Pick Three Practices, Exclude Two
 
-Một module ghi tiến độ có nhiều vòng rework do quy tắc và concurrency; đội có CI chạy unit tests nhưng không có DB integration tests. Người hiểu transaction là một chuyên gia duy nhất.
+A progress module endures heavy rule and concurrency rework; CI runs unit tests only without DB integration checks. One specialist alone knows transactions.
 
-**Yêu cầu:** Chọn tối đa ba thực hành XP làm can thiệp chính; giải thích cơ chế, thứ tự, điều kiện tiên quyết; nêu hai thực hành chưa cần ưu tiên và vì sao.
+**Task:** Choose up to three primary XP practices; explain mechanism, sequencing, prerequisites; identify two practices to defer and why.
 
-### Bài tập 3 — Red–Green–Refactor trên Java
+### Exercise 3 — Red–Green–Refactor in Java
 
-Dùng quy tắc highestCompletedSecond của bài học.
+Use the lesson's `highestCompletedSecond` rule.
 
-**Yêu cầu:** Trình bày thứ tự viết test trước khi có implementation, giải thích test nào thất bại trước, viết phương án implementation tối thiểu và chỉ ra refactor có ý nghĩa nếu code phát triển phức tạp hơn.
+**Task:** Show test-first order before implementation exists, explain which test fails first, write minimal implementation, and identify meaningful refactoring triggers if logic grows.
 
-**Điều kiện:** Phân biệt rule thuần với transaction guarantee; không tuyên bố hàm Math.max tự xử lý concurrency trong DB.
+**Condition:** Separate pure policy from DB transaction safety; never claim `Math.max` prevents DB concurrency races.
 
-### Bài tập 4 — TDD với yêu cầu chưa rõ
+### Exercise 4 — TDD Under Unclear Requirements
 
-PO chưa biết “tiến độ học” có được giảm khi học viên tua lại video hay không. Developer muốn viết test “progress luôn tăng”.
+The PO hasn't decided whether "study progress" drops when learners rewind video. A Developer starts writing a "progress monotonically increases" test.
 
-**Yêu cầu:** Viết ba câu hỏi nghiệp vụ, đề xuất tách **currentPlaybackPosition** khỏi **highestCompletedSecond** khi phù hợp và mô tả vì sao test có thể kiểm chứng đúng một quy tắc sai.
+**Task:** Draft three clarifying business questions, propose separating **`currentPlaybackPosition`** from **`highestCompletedSecond`** where helpful, and explain how TDD can faithfully lock in the wrong requirement.
 
-### Bài tập 5 — Test cạnh tranh thật
+### Exercise 5 — Real Contention Verification
 
-Hai request ghi 120 và 300 đọc cùng giá trị ban đầu 100. Một unit test gọi hàm lần lượt luôn xanh.
+Two writes of 120 and 300 both read initial value 100. Sequential unit calls always stay green.
 
-**Yêu cầu:** Viết một integration scenario có hai transaction, kết quả mong đợi, cách tái hiện thứ tự, vấn đề auth và điều kiện để chứng minh database không ghi lùi trong phạm vi được kiểm thử.
+**Task:** Design an integration test scenario covering two concurrent transactions, expected outcome, reproducible ordering, auth enforcement, and conditions proving non-regression within tested bounds.
 
-### Bài tập 6 — Chọn pairing theo rủi ro
+### Exercise 6 — Risk-Based Pairing
 
-Một Developer duy nhất hiểu transaction của module thanh toán khóa học; mọi PR chờ họ xem nhiều ngày.
+One sole Developer understands checkout transactions; every PR stalls days awaiting them.
 
-**Yêu cầu:** Thiết kế hai phiên pairing có mục tiêu, cách luân chuyển hiểu biết, bằng chứng review wait giảm và một kiểm soát độc lập không được bỏ.
+**Task:** Design two targeted pairing sessions, knowledge rotation steps, metrics confirming faster reviews, and one independent control that cannot be waived.
 
-### Bài tập 7 — CI xanh giả
+### Exercise 7 — False Green CI
 
-Provider đổi tên một trường API. Client test với mock cũ, service test với dữ liệu mới; cả hai pipeline riêng đều xanh.
+Provider renames an API payload field. Client passes against old mocks; server passes against new fixtures; both separate CI pipelines show green.
 
-**Yêu cầu:** Phân biệt unit tests, provider–consumer contract tests và integration tests; thiết kế nơi đưa kiểm chứng contract vào vòng CI.
+**Task:** Distinguish unit tests, provider–consumer contract tests, and integration tests; place contract checks at the right CI stage.
 
-### Bài tập 8 — Khi nào refactoring an toàn?
+### Exercise 8 — When Is Refactoring Safe?
 
-Controller hiện kiểm tra quyền, tính tiến độ, truy DB, tạo response và ghi event. Hệ thống thiếu regression tests.
+A controller handles auth, progress math, DB writes, HTTP responses, and telemetry, with almost no regression coverage.
 
-**Yêu cầu:** Đề xuất kế hoạch refactor nhỏ có safety net, điểm cần kiểm tra khi tách boundary, khác biệt giữa refactor và sửa bug.
+**Task:** Propose an incremental safety-net-first refactor plan, boundary checks when extracting concerns, and the line between refactoring and bug fixing.
 
-### Bài tập 9 — Simple design, YAGNI và guardrails
+### Exercise 9 — Simple Design, YAGNI, and Guardrails
 
-Để sửa request đến muộn, một nhóm đề xuất xây event sourcing và conflict-resolution framework cho mọi loại nội dung trong tương lai.
+To fix out-of-order updates, a group proposes full event sourcing and a generalized conflict-resolution framework for every future content format.
 
-**Yêu cầu:** Liệt kê ba thông tin cần xác nhận trước khi chọn kiến trúc lớn, một giải pháp nhỏ cần kiểm chứng, và hai yêu cầu bảo mật/dữ liệu không được viện YAGNI để bỏ.
+**Task:** List three facts to validate before heavy architecture, one minimal verifiable solution, and two security/data rules exempt from YAGNI.
 
-### Bài tập 10 — Small releases nhưng chưa đạt DoD
+### Exercise 10 — Small Releases Missing DoD
 
-Một tính năng sau feature flag chưa được kiểm tra phân quyền, nhưng đội muốn deploy/release để nhận phản hồi sớm.
+A feature behind a feature flag lacks authorization tests, yet the team wants to deploy/release to learn fast.
 
-**Yêu cầu:** Phân biệt merge, Increment đạt DoD, deploy và release; xác định hành động an toàn và trách nhiệm kiểm tra trước khi mở.
+**Task:** Distinguish merge, DoD-compliant Increment, deploy, and release; specify safe steps and sign-off responsibilities before enabling exposure.
 
-### Bài tập 11 — Quan sát một pair programming session
+### Exercise 11 — Diagnosing a Flawed Pairing Session
 
-Trong phiên pairing, một người code 90 phút, người kia xem điện thoại; cuối buổi hai người báo “đã thực hành XP”.
+During pairing, one person codes 90 minutes straight while the other scrolls on a phone; afterward they claim "we practiced XP."
 
-**Yêu cầu:** Đề xuất chuẩn bị trước phiên, driver/navigator, cách luân chuyển vai và ba dấu hiệu phản hồi có chất lượng.
+**Task:** Define session prep, driver/navigator expectations, rotation cadence, and three signals of genuine collaborative feedback.
 
-### Bài tập 12 — Review nhiều vòng
+### Exercise 12 — Multi-Round PR Ping-Pong
 
-Một module liên tục bị trả PR do tên khó hiểu, logic rải rác và chỉ một người đủ khả năng review.
+One module repeatedly gets PR rejections over confusing naming, scattered logic, and single-reviewer bottlenecking.
 
-**Yêu cầu:** So sánh tác dụng của pair programming, refactoring, coding standards và collective ownership. Chọn một can thiệp thử trước, nêu guardrail.
+**Task:** Compare impacts of pair programming, refactoring, coding standards, and collective ownership; choose one starting trial and its guardrails.
 
-### Bài tập 13 — CI chậm và flaky
+### Exercise 13 — Slow, Flaky CI
 
-Pipeline mất 45 phút, khoảng một phần mười lần chạy thất bại không ổn định; developer thường bấm rerun.
+A 45-minute pipeline flakes roughly 10% of runs; engineers spam rerun.
 
-**Yêu cầu:** Đặt câu hỏi phân loại lỗi, chọn thực hành chính, thiết kế baseline và kế hoạch làm test ổn định, nêu vì sao xóa các test bắt buộc không phải cải tiến chất lượng.
+**Task:** List failure triage questions, core practices, stabilization plan with baseline, and explain why deleting required tests fails quality improvement.
 
-### Bài tập 14 — Scrum + XP
+### Exercise 14 — Scrum + XP
 
-Một Scrum Team có Product Goal, Sprint Goal, Product Backlog và DoD nhưng nhiều PBI chờ tích hợp ở cuối Sprint.
+A Scrum Team maintains Product Goal, Sprint Goal, Product Backlog, and DoD, yet PBIs always pile up unintegrated late in the Sprint.
 
-**Yêu cầu:** Chọn hai thực hành XP và một thực hành Kanban bổ sung, giải thích cách chúng hỗ trợ Scrum mà không thay đổi accountabilities/events/artifacts/commitments.
+**Task:** Choose two XP practices and one Kanban flow practice, showing how they reinforce Scrum without altering accountabilities, events, artifacts, or commitments.
 
-### Bài tập 15 — Kanban + XP
+### Exercise 15 — Kanban + XP
 
-Một đội flow-first hỗ trợ API nhận việc liên tục, WIP cao và luôn mở thêm việc khi có người rảnh.
+A continuous-intake API support team suffers high WIP and starts new items whenever anyone finishes coding.
 
-**Yêu cầu:** Đề xuất chính sách WIP/pull và thực hành XP tương ứng với failure mode, phân biệt điểm Done của đội với Increment/DoD trong Scrum.
+**Task:** Propose WIP/pull policies paired with failure-mode-matched XP practices, distinguishing team Done criteria from Scrum's Increment/DoD.
 
-### Bài tập 16 — Đọc dữ liệu rework
+### Exercise 16 — Interpreting Rework Data
 
-Trước thử nghiệm có 12 PBI Done, 9 vòng rework; sau thử nghiệm có 10 PBI Done, 4 vòng rework.
+Pre-trial: 12 Done PBIs, 9 rework loops; post-trial: 10 Done PBIs, 4 rework loops.
 
-**Yêu cầu:** Tính rework cycles/PBI trước/sau. Giải thích ít nhất bốn lý do chưa được quy toàn bộ thay đổi cho TDD hoặc pairing.
+**Task:** Compute before/after rework cycles per PBI. Explain at least four reasons not to credit all gains solely to TDD or pairing.
 
-**Gợi ý đáp án:** **0,75** và **0,40** vòng/PBI đã Done; cần xem loại item, item chưa Done, định nghĩa rework, mức phát hiện và các thay đổi cùng kỳ.
+**Hint answer:** **0.75** and **0.40** loops/Done PBI; examine item mix, open WIP, rework definition consistency, bug detection shifts, and parallel changes.
 
-### Bài tập 17 — Cycle time và aging WIP
+### Exercise 17 — Cycle Time and Aging WIP
 
-Sáu item Done có cycle time **4, 6, 9, 10, 12, 19 ngày**; ba item chưa Done có age **8, 15, 20 ngày**.
+Six Done items: **4, 6, 9, 10, 12, 19 days**; three open items aged **8, 15, 20 days**.
 
-**Yêu cầu:** Tính throughput của kỳ, mean/median cycle time và nêu vì sao age của item chưa Done không được nhập vào tập cycle time. Chọn item cần điều tra theo bối cảnh.
+**Task:** Compute period throughput, mean/median cycle time, explain why open item ages stay out of cycle time samples, and identify which item warrants context review.
 
-**Gợi ý đáp án:** Throughput **6 item trong kỳ**, mean **10 ngày**, median **9,5 ngày**; item age 20 có thể cần ưu tiên xem nguyên nhân, không tự quy lỗi cá nhân.
+**Hint answer:** Throughput **6 items in period**, mean **10 days**, median **9.5 days**; the 20-day open card warrants systemic investigation without personal blame.
 
-### Bài tập 18 — Khi không nên bắt đầu bằng XP
+### Exercise 18 — When Not to Lead with XP
 
-Một nhóm code rất ít bug nhưng tính năng không được người dùng sử dụng. PO chưa xác nhận vấn đề khách hàng; lãnh đạo muốn ép TDD 100% codebase.
+A team writes nearly bug-free code that nobody uses. The PO never validated customer pain; leadership demands mandatory 100% TDD across the codebase.
 
-**Yêu cầu:** Chẩn đoán failure mode, đề xuất việc làm rõ sản phẩm và phản hồi người dùng trước, chọn thực hành XP có thể hỗ trợ delivery sau đó.
+**Task:** Diagnose the true failure mode, prioritize product discovery and user feedback first, and pick XP practices supporting delivery afterward.
 
-### Bài tập 19 — Thiết kế experiment card
+### Exercise 19 — Completing an Experiment Card
 
-Đội muốn xử lý lỗi tiến độ sau release và giảm rework trong bốn tuần.
+A team wants to eliminate post-release progress bugs and reduce rework over four weeks.
 
-**Yêu cầu:** Điền đủ các trường vấn đề, failure mode, giả thuyết, can thiệp, baseline, metric, guardrail, người phối hợp, điều kiện dừng, các yếu tố gây nhiễu và quyết định cuối thử.
+**Task:** Populate problem, failure mode, hypothesis, interventions, baseline, metrics, guardrails, owners, stop conditions, confounders, and final decision structure.
 
-### Bài tập 20 — Bảo vệ tính bền vững
+### Exercise 20 — Defending Sustainable Pace
 
-Đội đạt velocity cao nhờ overtime và bỏ một số test. Sự cố production tăng, nhưng quản lý khẳng định “XP cần mạnh tay hơn nữa”.
+Velocity looks strong solely via overtime and skipped tests. Production incidents climb, yet a manager demands "push XP harder."
 
-**Yêu cầu:** Phân tích vì sao vấn đề không chỉ nằm ở việc thiếu kỹ thuật; đề xuất cách giữ sustainable pace, chất lượng và quyền ưu tiên, cộng một thực hành XP giúp giảm rework.
+**Task:** Diagnose why tech mandates alone won't help; propose restoring sustainable pace, quality gates, and prioritization plus one rework-cutting XP practice.
 
-### Bài tập 21 — Chọn một phương án trong ba tình huống
+### Exercise 21 — Picking Practices Across Three Contexts
 
-Ba đội có vấn đề:
+Three teams struggle with:
 
-A. Lỗi nhánh if/else nghiệp vụ lặp lại dù tích hợp và CI nhanh.
+A. Recurring `if/else` domain bugs despite fast integration and CI.
 
-B. Lỗi provider–consumer xuất hiện sau khi merge nhiều nhánh dài.
+B. Provider–consumer integration breaks after merging long-lived branches.
 
-C. Người dùng không hiểu tính năng đã được phát hành dù test kỹ thuật xanh.
+C. Users misunderstand released features even when technical checks stay green.
 
-**Yêu cầu:** Với mỗi đội, chọn 1–3 thực hành XP, nêu kỹ thuật bổ trợ không nhất thiết thuộc XP, một phép đo và một guardrail.
+**Task:** For each team, pick 1–3 XP practices, one complementary non-XP technique, one metric, and one guardrail.
 
-### Bài tập 22 — Viết quyết định giữ/sửa/bỏ có căn cứ
+### Exercise 22 — Writing an Evidence-Based Keep/Adjust/Drop Decision
 
-Sau một tháng dùng pairing và CI, reviewer wait giảm nhưng lỗi production gần như chưa đổi. Cùng kỳ đội vừa thay schema và tăng số người dùng mobile.
+After a month of pairing and CI, review wait fell while production bug rates stayed roughly flat. Meanwhile the team migrated schemas and grew mobile usage.
 
-**Yêu cầu:** Viết kết luận 150–250 từ phân biệt dữ liệu quan sát, giả thuyết, biến gây nhiễu và hành động tiếp theo. Không tuyên bố thất bại hoặc thành công chỉ từ một chỉ số.
+**Task:** Draft a 150–250 word conclusion distinguishing observations, hypotheses, confounders, and next steps — avoiding sweeping success/failure claims from one number.
 
-## 34. Rubric tự đánh giá một phương án lựa chọn XP
+## 34. Self-Assessment Rubric for Selecting XP Practices
 
-Một câu trả lời tốt không nhất thiết chọn **nhiều thực hành nhất**. Hãy đánh giá phương án bằng những tiêu chí sau.
+A strong answer never chases **the longest list of practices**. Evaluate plans against these criteria:
 
-| Chiều đánh giá | Chưa đạt | Đang phát triển | Đạt tốt |
+| Dimension | Not Yet Met | Developing | Strong |
 | --- | --- | --- | --- |
-| **Vấn đề chất lượng** | Chỉ nói “code kém” hoặc “đội chưa XP” | Có triệu chứng nhưng ít bằng chứng | Nêu tác động người dùng, phạm vi và ví dụ có thể kiểm chứng |
-| **Failure mode** | Quy lỗi cá nhân hoặc chọn nguyên nhân bằng cảm giác | Có vài giả thuyết nhưng chưa nêu cách phân biệt | Gắn mỗi giả thuyết với bằng chứng, độ bất định và điều kiện kích hoạt |
-| **Lựa chọn thực hành** | Đề xuất mọi practice XP | Chọn ít practice nhưng lý do chung chung | Chọn 1–3 cơ chế phù hợp với nguyên nhân và chỉ ra giới hạn |
-| **Test và kỹ thuật** | Tin một loại test hoặc coverage là đủ | Có test nhưng thiếu ranh giới quan trọng | Phân biệt unit, contract, integration, security và tình huống thực |
-| **Chất lượng/guardrail** | Đề xuất bỏ DoD hoặc giảm quyền để nhanh | Có nói về an toàn nhưng chưa có điều kiện cụ thể | Giữ DoD, phân quyền, dữ liệu, khôi phục và quyền quyết định rõ |
-| **Đo lường** | Chỉ đếm số test/PR/giờ pairing | Có metric nhưng mốc đo chưa nhất quán | Có baseline, start/finish, mẫu số, kỳ, flow/quality/outcome |
-| **Học hỏi và thích nghi** | Kết luận trước khi thử | Có xem kết quả nhưng ít giới hạn | Có điều kiện dừng, confounders, quyết định giữ/sửa/bỏ |
-| **Phối hợp** | Một cá nhân phải làm thay tất cả | Có nói tới PO/tester/Dev | Đúng người làm rõ giá trị, kỹ thuật, bảo mật và release theo thẩm quyền |
+| **Quality problem** | Says "bad code" or "team isn't Agile/XP" | Lists symptoms with sparse proof | Specifies user harm, scope, and reproducible evidence |
+| **Failure modes** | Blames individuals or guesses causes | Lists plausible hypotheses without tests to separate them | Links hypotheses to evidence, uncertainty, and triggers |
+| **Practice choice** | Recommends all of XP | Picks few practices with vague rationale | Chooses 1–3 causal mechanisms aligned to causes and notes limits |
+| **Testing & engineering** | Trusts one test layer or coverage number | Includes tests yet misses key boundaries | Separates unit, contract, integration, security, and live flows |
+| **Quality / guardrails** | Proposes dropping DoD or permissions for speed | Mentions safety generally without rules | Preserves DoD, auth, data safety, recovery, clear authority |
+| **Measurement** | Counts raw tests, PRs, or pairing hours | Uses metrics with shifting boundaries | Defines baseline, start/finish, denominators, windows, outcomes |
+| **Learning & adaptation** | Declares conclusions pre-trial | Checks post-data without caveats | Sets stop criteria, tracks confounders, makes keep/adjust/drop calls |
+| **Collaboration** | Expects one person to handle everything | Mentions PO/tester/Dev | Aligns value, engineering, security, release roles by authority |
 
-### Ba dấu hiệu đáp án trưởng thành
+### Three Hallmarks of Mature Solutions
 
-1. **Biết nói “chưa đủ bằng chứng”:** Chưa xác định được lỗi do logic hay DB thì chưa khẳng định TDD sẽ giải quyết.
-2. **Biết nói “không chọn”:** Không ép pair mọi giờ, không sửa toàn kiến trúc hoặc tăng coverage chỉ vì công cụ đo được.
-3. **Biết nêu điều kiện đổi quyết định:** Nếu lỗi chủ yếu là contract, chuyển trọng tâm sang CI/contract tests; nếu là nhu cầu sai, quay lại khám phá sản phẩm.
+1. **Willingness to say "not enough evidence yet":** Before confirming logic vs. DB cause, refrain from promising TDD solves it alone.
+2. **Willingness to exclude practices:** Refuse mandatory all-day pairing, total rewrites, or coverage targets driven merely by tool dashboards.
+3. **Clear pivot triggers:** If contract drift dominates, shift focus to CI/contract suites; if user value misses, pivot back to product discovery.
 
-### Gợi ý hình thức báo cáo nhóm
+### Suggested Team Presentation Format
 
-Một nhóm học viên có thể trình bày:
+A study group can share:
 
-- 1 sơ đồ failure mode với tối đa ba giả thuyết chính.
-- 1 bảng chọn/không chọn thực hành và cơ chế.
-- 1 ví dụ test **trước/sau** hoặc bằng chứng pipeline.
-- 1 experiment card có baseline, guardrails, thời điểm xem lại.
-- 1 kết luận giới hạn theo dữ liệu, không xếp hạng cá nhân.
+- 1 failure-mode map listing up to three primary hypotheses.
+- 1 table of selected/excluded practices with causal mechanisms.
+- 1 **before/after** test sample or CI stage design.
+- 1 experiment card with baseline, guardrails, and review checkpoint.
+- 1 data-bounded conclusion with zero individual rankings.
 
-Như vậy bài thực hành tập trung **lập luận và năng lực điều chỉnh**, không phải học thuộc tên gọi.
+This keeps practice centered on **engineering judgment and adaptability**, not rote vocabulary recall.
 
-## 35. Checklist chọn và triển khai XP theo một vấn đề chất lượng
+## 35. Checklist for Selecting and Trialling XP Around a Quality Problem
 
-### Trước khi chọn thực hành
+### Before Picking Practices
 
-- [ ] Đã nêu rõ **người dùng hoặc hệ thống bị ảnh hưởng** và tác động chất lượng?
-- [ ] Có một **ví dụ có thể tái hiện** hoặc dữ liệu đủ tin về lỗi?
-- [ ] Phân biệt **triệu chứng, failure mode và nguyên nhân chưa chắc chắn**?
-- [ ] Có ghi nguồn evidence, thời gian, phiên bản và phạm vi lỗi?
-- [ ] Không quy lỗi cá nhân khi chưa phân tích cơ chế của hệ thống?
-- [ ] Những rủi ro dữ liệu/bảo mật đang gây hại đã được xử lý khẩn theo chính sách nếu cần?
-- [ ] Product Owner/người nghiệp vụ đã xác nhận ngữ nghĩa hành vi cần bảo vệ?
-- [ ] Có biết **nhóm nào, codebase/contract nào** bị ảnh hưởng?
-- [ ] Đã nhận diện phần công việc cần **review độc lập hoặc phê duyệt có thẩm quyền**?
-- [ ] Có baseline đủ rõ về lỗi, rework, flow, CI và chất lượng?
+- [ ] Clearly identified **affected users or systems** and exact quality impact?
+- [ ] Captured a **reproducible example** or trustworthy incident evidence?
+- [ ] Separated **symptoms, failure modes, and unconfirmed causes**?
+- [ ] Logged evidence sources, timestamps, versions, and scope?
+- [ ] Avoided personal blame before investigating systemic mechanisms?
+- [ ] Triggered immediate policy mitigation for any live data/security harm?
+- [ ] Aligned behavior semantics with the Product Owner / domain experts?
+- [ ] Mapped which **teams, repos, and API contracts** are touched?
+- [ ] Identified work requiring **independent review or formal sign-off**?
+- [ ] Captured clean baselines for defects, rework, flow, CI, and quality?
 
-### Khi chọn ứng viên
+### Selecting Candidates
 
-- [ ] Mỗi thực hành XP được chọn có **cơ chế tác động cụ thể** tới failure mode?
-- [ ] Đã so sánh **TDD, pairing, CI, refactoring, simple design, small releases** theo nhu cầu thay vì độ phổ biến?
-- [ ] Đã phân biệt thực hành XP với **kỹ thuật bổ trợ** như contract/security tests hoặc migration?
-- [ ] Đã chọn **một nhóm nhỏ** thực hành đủ thử thay vì triển khai đồng loạt?
-- [ ] Các điều kiện tiên quyết như môi trường test, dữ liệu fixture, kỹ năng và quyền đã rõ?
-- [ ] Có cân nhắc chi phí học hỏi, thời gian feedback và tác dụng phụ?
-- [ ] Không dùng YAGNI hoặc “phản hồi nhanh” làm cớ bỏ điều kiện chất lượng bắt buộc?
-- [ ] Nếu không thể xác định nguyên nhân, có kế hoạch thu thêm bằng chứng trước?
+- [ ] Does every chosen XP practice bring a **specific causal mechanism** targeting a failure mode?
+- [ ] Compared **TDD, pairing, CI, refactoring, simple design, small releases** by problem fit over hype?
+- [ ] Separated core XP practices from **complementary techniques** like contract/security tests or migration rehearsals?
+- [ ] Scoped a **small initial subset** rather than rolling out everything simultaneously?
+- [ ] Verified prerequisites: test environments, fixtures, skills, and permissions?
+- [ ] Accounted for learning curves, feedback speed, and side effects?
+- [ ] Refused to misuse YAGNI or "fast feedback" to waive mandatory quality bars?
+- [ ] Scheduled evidence-gathering first whenever root cause remains uncertain?
 
-### TDD và feedback kỹ thuật
+### TDD and Technical Feedback
 
-- [ ] Red–Green–Refactor được hiểu **đúng trình tự và mục đích**?
-- [ ] Test thất bại **vì hành vi mong muốn chưa có**, không do build hỏng hoặc setup sai?
-- [ ] Test có assertion rõ, gắn với ví dụ nghiệp vụ được xác nhận?
-- [ ] Refactor có giữ hành vi đã xác định và chạy regression test?
-- [ ] Không dùng code coverage như chứng chỉ hết bug?
-- [ ] Đã đánh giá những **ranh giới unit tests không bao phủ**?
-- [ ] Có kiểm tra provider–consumer, DB transaction, retry và phân quyền khi liên quan?
-- [ ] CI chạy các kiểm tra cần thiết với tín hiệu tin cậy?
-- [ ] Test flaky được điều tra và sửa, không mặc định rerun tới khi xanh?
-- [ ] Code được tích hợp thành thay đổi đủ nhỏ để phản hồi tới sớm?
+- [ ] Applied **Red–Green–Refactor** in faithful sequence and spirit?
+- [ ] Confirmed new tests fail **for missing behavior**, not broken setups?
+- [ ] Grounded assertions in confirmed business examples?
+- [ ] Verified refactoring preserves behavior with regression runs?
+- [ ] Refused to treat code coverage percentages as bug-free certification?
+- [ ] Checked **boundaries unit tests cannot verify**?
+- [ ] Tested provider–consumer contracts, DB transactions, retries, and authorization where relevant?
+- [ ] Built CI signals around trustworthy risk checks?
+- [ ] Investigated and stabilized flaky tests rather than normalizing reruns?
+- [ ] Integrated code in small batches for rapid feedback?
 
-### Pairing, ownership và thiết kế
+### Pairing, Ownership, and Design
 
-- [ ] Pairing có mục tiêu rõ, có đối thoại hai chiều và có thể luân chuyển vai?
-- [ ] Không biến số giờ pairing thành KPI hoặc dùng pairing thay mọi review bắt buộc?
-- [ ] Có kế hoạch lan tỏa tri thức vùng code khó, giảm phụ thuộc một người?
-- [ ] Collective ownership vẫn giữ phân quyền và trách nhiệm theo chính sách?
-- [ ] Coding standards giảm chi phí review, không thành tranh luận hình thức?
-- [ ] Simple design ưu tiên nhu cầu đã biết mà không bỏ yêu cầu an toàn?
-- [ ] Sustainable pace được bảo vệ; không dựa vào overtime để tạo vẻ hiệu quả?
+- [ ] Focused pairing on clear goals, dialogue, and role rotation?
+- [ ] Kept pairing hours out of personal KPIs and preserved required independent reviews?
+- [ ] Planned knowledge transfer across bottleneck modules?
+- [ ] Scoped collective ownership within access control and DoD boundaries?
+- [ ] Used coding standards to cut review noise instead of policing style trivia?
+- [ ] Applied simple design to current needs without cutting safety?
+- [ ] Protected sustainable pace instead of faking velocity through overtime?
 
-### Sản phẩm, flow và chất lượng
+### Product, Flow, and Quality
 
-- [ ] XP đang hỗ trợ **Product Goal hoặc mục tiêu dịch vụ có nghĩa**, không chỉ hoạt động code?
-- [ ] Nếu dùng Scrum, accountability/events/artifacts/commitments và DoD được giữ?
-- [ ] Nếu dùng Kanban, workflow/WIP/age/blocked policies được hiểu và cải tiến?
-- [ ] Những lát cắt có thể **tích hợp và đạt DoD**, không dồn kiểm thử vào cuối?
-- [ ] Không nhầm merge, Increment đạt DoD, deploy, release và outcome?
-- [ ] Small releases có kiểm soát quyền, dữ liệu, telemetry và khả năng khôi phục?
-- [ ] Có vòng lấy **phản hồi người dùng thực** theo quyền được phép?
-- [ ] Không dùng story point, số merge hoặc số unit test để xếp hạng năng suất cá nhân?
+- [ ] Tied XP practices to a **Product Goal or meaningful service objective**, not coding rituals?
+- [ ] Preserved Scrum accountabilities, events, artifacts, commitments, and DoD (if using Scrum)?
+- [ ] Applied and refined Kanban workflow/WIP/age/blocked policies thoughtfully (if using Kanban)?
+- [ ] Sliced work vertically to **integrate and meet DoD continuously** rather than testing late?
+- [ ] Separated merge, DoD-compliant Increment, deploy, release, and outcome?
+- [ ] Protected small releases with auth, privacy, telemetry, and recovery controls?
+- [ ] Closed the loop with **permitted real user feedback**?
+- [ ] Avoided grading individuals by story points, merge volume, or unit test counts?
 
-### Sau thử nghiệm
+### Post-Trial Evaluation
 
-- [ ] Có phép đo **hành vi áp dụng, feedback kỹ thuật và kết quả chất lượng**?
-- [ ] Những item chưa Done và lỗi production cũng được xem, không chỉ hạng mục đã đóng?
-- [ ] Metric có mẫu số, kỳ đo và định nghĩa start/finish nhất quán?
-- [ ] Có phân biệt correlation và causal claim, nhất là khi đổi nhiều thực hành cùng lúc?
-- [ ] Đã ghi confounders như API đối tác, tải, nhân sự, cơ chế phát hiện lỗi?
-- [ ] Có điều kiện dừng khi chất lượng hoặc bảo mật suy giảm?
-- [ ] Có quyết định rõ: **giữ, điều chỉnh, dừng, thu thêm dữ liệu hoặc mở rộng**?
-- [ ] Có owner và thời điểm xem lại hành động?
-- [ ] Bài học được chia sẻ **cùng bối cảnh**, tránh ép đội khác sao chép khi failure mode khác?
+- [ ] Assessed **practice adoption, technical feedback, and quality outcomes** together?
+- [ ] Inspected open items and production issues alongside completed cards?
+- [ ] Applied consistent denominators, windows, and start/finish rules?
+- [ ] Separated correlation from causal proof, especially with overlapping changes?
+- [ ] Documented confounders like partner APIs, load shifts, staffing, and detection changes?
+- [ ] Honored stop criteria whenever safety or reliability slipped?
+- [ ] Recorded explicit calls: **keep, tune, drop, gather data, or expand**?
+- [ ] Assigned owners and follow-up dates?
+- [ ] Shared lessons **with full context**, never forcing mismatched teams to copy blindly?
 
-Checklist là **công cụ suy nghĩ**, không phải bài kiểm tra đủ phần trăm để được công nhận XP. Một phương án đơn giản nhưng đánh đúng failure mode, giữ DoD và có bằng chứng có thể tốt hơn danh sách dài những kỹ thuật chưa dùng thật.
+This checklist is a **thinking aid**, not a percentage exam required to "earn XP status." A minimal choice hitting the true failure mode, guarding DoD, and backed by evidence outperforms a bloated list of half-practiced rituals.
 
-## 36. Tổng kết
+## 36. Summary
 
-- **Bắt đầu từ lỗi chất lượng có bằng chứng**, không bắt đầu từ tên XP practice. Tách tác động người dùng, triệu chứng, failure mode và lỗ hổng phản hồi trước khi quyết định.
-- **TDD** phù hợp khi cần làm rõ hành vi và thiết kế bằng vòng **Red–Green–Refactor**. Một unit test cho logic thuần **không chứng minh** transaction race, quyền truy cập hoặc tích hợp API đúng.
-- **Pair programming, collective ownership và coding standards** hữu ích khi feedback thiết kế chậm, tri thức tập trung hoặc review là bottleneck; chúng không xóa yêu cầu kiểm soát độc lập.
-- **Continuous Integration và thay đổi nhỏ** giúp phát hiện sai lệch sớm nếu pipeline thực sự kiểm chứng những ranh giới quan trọng; đèn xanh từ test thiếu hoặc flaky không đủ tin.
-- **Refactoring, simple design và YAGNI** giảm phức tạp và giúp code dễ thay đổi khi giữ hành vi/quality guardrails; không phải cớ bỏ bảo mật, dữ liệu hoặc khả năng khôi phục đã biết.
-- **Small releases và cộng tác người dùng** rút ngắn độ trễ học hỏi sản phẩm khi Increment đã đạt DoD và release đáp ứng chính sách.
-- **Không cần áp dụng mọi thực hành XP.** Hãy chọn một nhóm nhỏ với cơ chế nhân quả, điều kiện tiên quyết, chi phí, guardrails và khả năng kiểm chứng rõ.
-- **Scrum, Kanban và XP bổ trợ nhau theo bối cảnh:** Scrum tổ chức trách nhiệm và Increment; Kanban giúp quản lý flow; XP tăng phản hồi kỹ thuật. Không dùng cách kết hợp để làm sai trách nhiệm của framework hay bỏ chất lượng.
-- **Đo tác động đa chiều:** Rework, lỗi thoát production, CI reliability, work item age, cycle time, chất lượng Increment và kết quả người dùng. Một tháng dữ liệu nhỏ hoặc số test tăng không chứng minh hiệu quả nhân quả.
-- **Thử nghiệm và thích nghi là mục tiêu:** Phương án được chọn cần có giả thuyết, baseline, bằng chứng, điều kiện dừng, thời điểm xem lại và quyết định tiếp theo.
+- **Start from evidenced quality problems**, never XP practice names. Separate user impact, technical symptoms, failure modes, and feedback gaps before deciding.
+- **TDD** shines when clarifying domain behavior and design via **Red–Green–Refactor**. Pure unit tests **do not prove** DB transaction safety, authorization, or live API compatibility.
+- **Pair programming, collective ownership, and coding standards** unlock siloed knowledge, slow design feedback, and review bottlenecks while keeping required independent approvals intact.
+- **Continuous Integration and small changes** catch integration drift early only when pipelines verify real failure boundaries reliably; blind or flaky green builds fool teams.
+- **Refactoring, simple design, and YAGNI** cut complexity safely under behavioral safety nets while never waiving known security, data, or recovery needs.
+- **Small releases and close user collaboration** tighten product learning once Increments meet DoD and release policies.
+- **Never feel compelled to adopt all XP practices at once.** Choose a focused set backed by clear causal logic, prerequisites, switching costs, guardrails, and testable metrics.
+- **Scrum, Kanban, and XP work best together by role:** Scrum governs goals and Increments; Kanban clarifies and stabilizes flow; XP speeds technical feedback — never blur responsibilities or compromise quality.
+- **Evaluate multi-dimensionally:** rework, escaped bugs, CI health, work item age, cycle time, Increment quality, and user outcomes — knowing small short samples never prove isolated causation.
+- **Experimenting and adapting is the point:** every choice needs a hypothesis, baseline, evidence plan, stop triggers, review date, and follow-up call.
 
-Khi được hỏi **“Đội chúng ta nên áp dụng TDD, pair programming, CI hay refactoring?”**, câu trả lời tốt không phải một tên thực hành duy nhất. Hãy bắt đầu bằng:
+Whenever someone asks **"Should our team use TDD, pair programming, CI, or refactoring?"**, the best answer never starts with one buzzword. Start instead with:
 
-> **“Vấn đề chất lượng cụ thể nào đang ảnh hưởng người dùng, chúng ta biết gì về cơ chế gây lỗi, thực hành nào sẽ tạo phản hồi sớm đúng chỗ và bằng chứng nào chứng minh cải thiện mà vẫn giữ an toàn?”**
+> **"Which specific quality issue is hurting users, what do we know about its failure mechanism, which practice delivers earlier feedback right there, and what evidence proves improvement while protecting safety?"**

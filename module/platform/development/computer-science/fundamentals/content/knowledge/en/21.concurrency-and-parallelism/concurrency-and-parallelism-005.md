@@ -1,97 +1,97 @@
-# Vùng tới hạn, khóa và duy trì bất biến dữ liệu dùng chung
+# Critical Sections, Locks, and Maintaining Shared Data Invariants
 
-Một hệ thống đăng ký lớp học chỉ còn **một chỗ trống**, nhưng hai học viên nhấn nút đăng ký gần như cùng lúc. Cả hai yêu cầu đều đọc thấy “còn một chỗ”. Nếu mỗi yêu cầu tự kiểm tra rồi ghi kết quả mà không phối hợp, hệ thống có thể xác nhận **hai lượt đăng ký cho cùng một chỗ**. Lỗi này không nằm ở phép trừ `1 - 1`, mà nằm ở **cách các thao tác xen kẽ** giữa những tác vụ cùng sử dụng dữ liệu.
+A course registration system has only **one seat left**, yet two learners click enroll at nearly the same instant. Both requests read "1 seat available." If each request checks and writes its result without coordination, the system may confirm **two enrollments for the same seat**. This bug is not in the subtraction `1 - 1`, but in **how operations interleave** across tasks sharing data.
 
-Để ngăn lỗi, ta cần xác định **bất biến dữ liệu** (*data invariant*) phải luôn được duy trì tại những thời điểm có thể quan sát; gom các thao tác phụ thuộc nhau thành một **vùng tới hạn** (*critical section*); và dùng cơ chế như **mutex, transaction, thao tác nguyên tử, message passing** hoặc **quản lý sở hữu** để mọi tác vụ tuân thủ cùng một giao thức.
+To prevent the bug, identify the **data invariants** that must always hold at observable points; group dependent operations into a **critical section**; and use mechanisms like **mutexes, transactions, atomic operations, message passing**, or **ownership management** so every task obeys the same protocol.
 
-Chủ đề thuộc chương **Đồng thời và song song** của **COMPUTER_SCIENCE_FUNDAMENTALS**. Các khái niệm liên hệ trực tiếp với logic và đặc tả chương trình, cấu trúc dữ liệu, bộ nhớ, hệ điều hành, giao dịch cơ sở dữ liệu, API mạng và cách kiểm tra tính đúng của hệ thống nhiều tác vụ.
+This topic belongs to the **Concurrency and Parallelism** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**. Concepts connect directly to program logic and specifications, data structures, memory, operating systems, database transactions, network APIs, and testing correctness of multi-task systems.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **concurrency** (các công việc xen kẽ/tiến triển) với **parallelism** (thực thi đồng thời trên nhiều đơn vị xử lý).
-2. Nhận ra **race condition**, **data race**, **lost update**, **check-then-act** và các bất biến bị vi phạm.
-3. Mô tả chính xác **vùng tới hạn**, yêu cầu **mutual exclusion**, những gì phải được bảo vệ và điều gì xảy ra khi khóa quá rộng.
-4. Viết ví dụ Python dùng `threading.Lock` và `Condition` đúng giao thức.
-5. Thiết kế thao tác **chuyển tiền/đặt chỗ/cập nhật nhiều trường** giữ bất biến ngay cả khi có ngoại lệ hoặc nhiều luồng.
-6. Phân biệt **atomicity**, **visibility**, **ordering**, **happens-before** và hiểu vì sao một phép tăng không mặc nhiên nguyên tử.
-7. Giải thích các đánh đổi giữa **mutex, spinlock, semaphore, reader–writer lock, recursive lock, atomic/CAS**.
-8. Nhận biết **deadlock, livelock, starvation, priority inversion** và những cách phòng ngừa.
-9. So sánh **khóa trong một tiến trình** với **transaction của DB** và các cơ chế phối hợp **nhiều tiến trình/máy**.
-10. Tạo kế hoạch kiểm thử tính đúng, hiệu năng và lỗi cạnh tranh mà không dựa vào một lần chạy “trông có vẻ ổn”.
+1. Distinguish **concurrency** (interleaved/progressing tasks) from **parallelism** (simultaneous execution across multiple processing units).
+2. Recognize **race conditions**, **data races**, **lost updates**, **check-then-act**, and broken invariants.
+3. Describe accurately **critical sections**, **mutual exclusion** requirements, what must be protected, and what happens when locks are overly broad.
+4. Write Python examples using `threading.Lock` and `Condition` with proper protocols.
+5. Design **transfer/booking/multi-field update** operations preserving invariants even under exceptions or multiple threads.
+6. Distinguish **atomicity**, **visibility**, **ordering**, **happens-before**, and understand why an increment is not implicitly atomic.
+7. Explain tradeoffs among **mutexes, spinlocks, semaphores, reader–writer locks, recursive locks, and atomic/CAS**.
+8. Identify **deadlocks, livelocks, starvation, priority inversion**, and prevention methods.
+9. Compare **in-process locks** with **DB transactions** and coordination across **multiple processes/machines**.
+10. Create plans to test correctness, performance, and contention bugs rather than relying on one run that "looks okay."
 
-## 1. Đồng thời và song song tạo ra những thứ tự thực thi khác nhau
+## 1. Concurrency and Parallelism Create Different Execution Orders
 
-Giả sử hai tác vụ A và B phải cập nhật dữ liệu dùng chung. Trên một lõi, hệ điều hành hoặc runtime có thể **xen kẽ** các đoạn lệnh; trên nhiều lõi, chúng có thể thực thi **song song**.
+Suppose two tasks A and B must update shared data. On one core, the OS or runtime can **interleave** instruction slices; on multiple cores, they can execute **in parallel**.
 
 ~~~text
-Một lõi, xen kẽ:
-Thời gian --->  A1  A2  B1  B2  A3  B3
+One core, interleaved:
+Time --->       A1  A2  B1  B2  A3  B3
 
-Hai lõi, có thể song song:
+Two cores, potentially parallel:
 Core 0:        A1  A2  A3
 Core 1:        B1  B2  B3
 ~~~
 
-Vấn đề không chỉ xuất hiện trên nhiều lõi. **Một lõi với tác vụ bị ngắt hoặc tự nhường giữa hai thao tác** cũng có thể tạo lỗi tương tự. Ngược lại, hai tác vụ chạy cùng lúc nhưng **không chia sẻ trạng thái có thể sửa đổi** có thể không cần mutex để bảo vệ dữ liệu của nhau.
+Issues do not appear only on multi-core machines. **A single core where a task is preempted or yields between two operations** causes similar bugs. Conversely, two tasks running simultaneously that **do not share mutable state** may need no mutexes to protect each other's data.
 
-### 1.1. Đơn vị nào có thể xen kẽ?
+### 1.1. Which Units Can Interleave?
 
-| Bối cảnh | Những tác vụ có thể xen kẽ | Ai điều phối? |
+| Context | Tasks that can interleave | Who schedules? |
 | --- | --- | --- |
-| Nhiều thread OS | Lệnh của các luồng dùng chung dữ liệu | Hệ điều hành và bộ xử lý |
-| Coroutine trong một event loop | Những đoạn thực thi giữa các điểm nhường như `await` | Runtime/event loop |
-| Nhiều process | Truy cập shared memory, file, DB hoặc IPC | OS, hệ thống dữ liệu |
-| Nhiều server | Yêu cầu tới cùng DB, hàng đợi hoặc dịch vụ | Giao thức phân tán/DB |
+| Multiple OS threads | Instructions of threads sharing data | OS and processor |
+| Coroutines in an event loop | Execution segments between yield points like `await` | Runtime/event loop |
+| Multiple processes | Accesses to shared memory, files, DB, or IPC | OS, data systems |
+| Multiple servers | Requests hitting the same DB, queue, or service | Distributed/DB protocols |
 
-**Một cơ chế khóa chỉ bảo vệ được những bên cùng tham gia đúng cơ chế ấy**. `threading.Lock` trong một process Python không tự ngăn tiến trình khác cập nhật cùng hàng DB.
+**A locking mechanism protects only participants following that exact mechanism.** `threading.Lock` in one Python process does not stop another process from updating the same DB row.
 
-### 1.2. Thứ tự thực thi không được suy từ thứ tự in ra màn hình
+### 1.2. Execution Order Cannot Be Inferred from Screen Print Order
 
-Trong chương trình nhiều luồng, log có thể được buffer, ghi qua những đường khác nhau hoặc mang timestamp không cùng đồng hồ. Việc dòng log A xuất hiện trước B **không luôn chứng minh** toàn bộ thao tác dữ liệu của A đã xảy ra trước B. Khi điều tra race, cần bám vào cơ chế đồng bộ và quan hệ nhân quả, không chỉ thứ tự chữ trong log.
+In multithreaded programs, logs may be buffered, written via separate paths, or stamped with different clocks. Log line A appearing before B **does not prove** all of A's data operations ran before B. When investigating races, trace synchronization mechanisms and causal edges, not just text order in logs.
 
-## 2. Dữ liệu dùng chung là gì?
+## 2. What Is Shared Data?
 
-Dữ liệu dùng chung là **trạng thái mà hai hoặc nhiều tác vụ có thể cùng truy cập**, đặc biệt khi ít nhất một tác vụ có thể **sửa đổi**.
+Shared data is **state accessible to two or more tasks**, especially when at least one task can **mutate** it.
 
-Ví dụ:
+Examples:
 
-- Một `dict` cache dùng chung giữa các thread.
-- Bộ đếm số lượng yêu cầu đã xử lý.
-- Danh sách các đơn hàng đang chờ.
-- Đối tượng tài khoản chứa `balance` và lịch sử giao dịch.
-- Một hàng trong cơ sở dữ liệu được nhiều API instance cập nhật.
-- Một tệp chung mà hai tiến trình cùng ghi.
+- A `dict` cache shared across threads.
+- A counter of processed requests.
+- A list of pending orders.
+- An account object containing `balance` and transaction history.
+- A database row updated by multiple API instances.
+- A shared file written by two processes.
 
-Không nên đồng nhất “dữ liệu dùng chung” với “biến toàn cục”. Một đối tượng được truyền vào **hai thread** dù ban đầu là biến cục bộ của một hàm vẫn là trạng thái dùng chung nếu cả hai cùng tham chiếu tới nó.
+Do not equate "shared data" with "global variables." An object passed into **two threads**—even if created as a function's local variable—becomes shared state if both hold references to it.
 
-### 2.1. Chia sẻ để đọc và chia sẻ để sửa khác nhau
+### 2.1. Sharing to Read Differs from Sharing to Mutate
 
-Hai tác vụ cùng đọc một cấu trúc **bất biến** không có xung đột ghi từ hai bên đó. Nhưng nếu tác vụ thứ ba có thể thay cấu trúc, các reader vẫn cần một hợp đồng nhất quán với writer: khóa, snapshot bất biến, version hoặc primitive có ngữ nghĩa thích hợp.
+Two tasks concurrently reading an **immutable** structure have no write conflict between themselves. Yet if a third task can alter the structure, readers still need a consistency contract with the writer: locks, immutable snapshots, versions, or primitives with suitable semantics.
 
-**Không phải mọi lượt đọc đều tự an toàn** chỉ vì nó không sửa dữ liệu.
+**Not every read is automatically safe** merely because it does not mutate data.
 
-### 2.2. Xác định ranh giới đối tượng và chủ sở hữu
+### 2.2. Define Object Boundaries and Owners
 
-Một hệ thống tốt nên trả lời được:
+A sound system should answer:
 
-1. Những tác vụ nào được **đọc** dữ liệu?
-2. Những tác vụ nào được **ghi**?
-3. Tác vụ nào có trách nhiệm duy trì **bất biến**?
-4. Khi nào dữ liệu được tạo và hết thời gian sống?
-5. Cơ chế nào đảm bảo các tác vụ chỉ thấy trạng thái hợp lệ?
+1. Which tasks may **read** the data?
+2. Which tasks may **write**?
+3. Who is responsible for maintaining **invariants**?
+4. When is the data created and when does its lifetime end?
+5. What mechanism ensures tasks only observe valid states?
 
-Nếu câu trả lời mơ hồ, chỉ thêm một lock vào đoạn bất kỳ thường **chưa đủ sửa lỗi**.
+If answers are vague, slapping a lock on an arbitrary line is usually **not enough to fix the bug**.
 
-## 3. Race condition: kết quả phụ thuộc vào thứ tự xen kẽ
+## 3. Race Condition: Outcome Depends on Interleaving Order
 
-**Race condition** là tình huống tính đúng hoặc kết quả phụ thuộc vào thứ tự/tương quan thời điểm các thao tác diễn ra, trong khi chương trình không bảo đảm thứ tự cần thiết.
+A **race condition** occurs when correctness or outcome depends on the order/timing of operations, while the program does not guarantee the required order.
 
-Ví dụ bộ đếm:
+Counter example:
 
 ~~~text
-Giả sử counter = 10
+Suppose counter = 10
 
 Thread A                 Thread B
 read counter = 10
@@ -101,88 +101,88 @@ local_A = 10 + 1
 write counter = 11
                          write counter = 11
 
-Kết quả: 11, thay vì 12.
+Result: 11, instead of 12.
 ~~~
 
-Đây là **lost update**: hai thao tác cập nhật đều dựa trên **cùng giá trị cũ**, một kết quả ghi đè tác dụng của kết quả kia.
+This is a **lost update**: two updates both rely on **the same stale value**, and one result overwrites the effect of the other.
 
-### 3.1. `counter += 1` có thực sự là một thao tác không chia được?
+### 3.1. Is `counter += 1` Really One Indivisible Operation?
 
-Ở mức mã nguồn, dòng `counter += 1` trông ngắn. Nhưng logic của nó thường là:
+At the source level, `counter += 1` looks short. Yet its logic is typically:
 
-1. Đọc giá trị hiện tại.
-2. Tính giá trị mới.
-3. Ghi lại kết quả.
+1. Read current value.
+2. Compute new value.
+3. Write back result.
 
-Hệ thống có thể xen kẽ tác vụ khác **giữa những bước**. Ngay cả nếu CPU có instruction tăng một ô nhớ, instruction đó **không tự đáp ứng** mọi ngữ nghĩa đồng bộ/atomic của ngôn ngữ và giao thức chia sẻ dữ liệu.
+The system can interleave another task **between these steps**. Even if a CPU provides a memory-increment instruction, that instruction **does not automatically satisfy** all language synchronization/atomicity semantics and data-sharing protocols.
 
-### 3.2. Race không chỉ là “cộng sai”
+### 3.2. Races Are Not Only "Wrong Addition"
 
-Hai yêu cầu cùng lấy chỗ cuối:
+Two requests claiming the last item:
 
 ~~~text
 stock = 1
 
-A: thấy stock > 0  -> dự định đặt hàng
-B: thấy stock > 0  -> dự định đặt hàng
-A: ghi stock = 0    -> báo đặt thành công
-B: ghi stock = 0    -> báo đặt thành công
+A: sees stock > 0  -> plans to order
+B: sees stock > 0  -> plans to order
+A: writes stock = 0 -> reports order success
+B: writes stock = 0 -> reports order success
 ~~~
 
-Giá trị `stock` cuối trông **không âm**, nhưng hệ thống đã xác nhận **hai đơn trên một đơn vị hàng**. Nếu chỉ kiểm tra `stock >= 0`, bạn sẽ bỏ sót lỗi quan trọng hơn: **tổng số đơn được xác nhận không khớp hàng đã có**.
+Final `stock` looks **non-negative**, yet the system confirmed **two orders for one unit of stock**. If you only check `stock >= 0`, you miss the bigger bug: **total confirmed orders do not match initial inventory**.
 
-## 4. Bất biến dữ liệu: điều đúng phải tiếp tục đúng
+## 4. Data Invariants: Truths That Must Stay True
 
-**Bất biến** (*invariant*) là mệnh đề về trạng thái phải đúng ở những điểm quan sát được mà thiết kế quy định.
+An **invariant** is a state proposition that must hold at observable points specified by the design.
 
-Ví dụ kho hàng không bổ sung trong một phiên giao dịch:
+Example warehouse without restocking during a session:
 
 \[
 \text{stock}+\text{confirmed\_orders}=\text{initial\_stock}.
 \]
 
-Nếu ban đầu có 1 sản phẩm:
+If initially 1 item exists:
 
 \[
 \text{stock}=1,\quad \text{confirmed\_orders}=0.
 \]
 
-Sau **một** giao dịch đặt thành công:
+After **one** successful order transaction:
 
 \[
 \text{stock}=0,\quad \text{confirmed\_orders}=1.
 \]
 
-Trạng thái \(\text{stock}=0,\;\text{confirmed\_orders}=2\) **vi phạm bất biến**, dù riêng `stock` không âm.
+The state \(\text{stock}=0,\;\text{confirmed\_orders}=2\) **violates the invariant**, even though `stock` itself is non-negative.
 
-### 4.1. Phân biệt bất biến cục bộ và bất biến xuyên trường
+### 4.1. Local Invariants vs. Cross-Field Invariants
 
-| Loại | Ví dụ | Yêu cầu |
+| Type | Example | Requirement |
 | --- | --- | --- |
-| Trường riêng | `balance >= 0` | Không chi quá số dư |
-| Giữa hai trường | `sold + stock == initial` | Cập nhật hai trường nhất quán |
-| Giữa nhiều đối tượng | Tổng số dư hai tài khoản không đổi khi chuyển tiền nội bộ | Đồng bộ các tài khoản liên quan |
-| Theo thứ tự | Mã đặt hàng không được xác nhận hai lần | Ghi nhận duy nhất/atomic |
-| Theo vòng đời | Đã đóng giao dịch thì không được dùng handle cũ | Đồng bộ trạng thái tài nguyên |
+| Single field | `balance >= 0` | Never spend past balance |
+| Across two fields | `sold + stock == initial` | Update both fields consistently |
+| Across multiple objects | Sum of two account balances unchanged on internal transfer | Synchronize related accounts together |
+| Ordering | Order ID never confirmed twice | Unique/atomic recording |
+| Lifecycle | Closed connection handle must not be reused | Synchronize resource state |
 
-**Một khóa trên từng trường** có thể không đủ để duy trì bất biến trải trên **nhiều trường** nếu các thao tác vẫn tách rời.
+**A separate lock per field** may fail to preserve invariants spanning **multiple fields** if operations remain split.
 
-### 4.2. Trước điều kiện, sau điều kiện và bất biến
+### 4.2. Preconditions, Postconditions, and Invariants
 
-Với thao tác `reserve_one()`:
+For `reserve_one()`:
 
-- **Tiền điều kiện**: số lượng hàng là số nguyên không âm, các trường nội bộ đang nhất quán.
-- **Kết quả thành công**: `stock` giảm 1, `confirmed_orders` tăng 1.
-- **Kết quả thất bại vì hết hàng**: trạng thái không đổi.
-- **Bất biến**: tổng vẫn bằng số hàng ban đầu; không báo thành công cho hai thao tác khi chỉ có một đơn vị hàng.
+- **Precondition:** stock is a non-negative integer; internal fields are consistent.
+- **Success postcondition:** `stock` drops by 1; `confirmed_orders` rises by 1.
+- **Out-of-stock failure:** state unchanged.
+- **Invariant:** sum equals initial stock; never return success twice when only one unit exists.
 
-Hợp đồng này rõ hơn yêu cầu mơ hồ “có lock là được”.
+This contract is far clearer than a vague demand to "put a lock on it."
 
-## 5. Vùng tới hạn là gì?
+## 5. What Is a Critical Section?
 
-**Vùng tới hạn (critical section)** là đoạn thao tác với trạng thái dùng chung mà thiết kế yêu cầu các tác vụ khác **không được xen vào theo cách phá vỡ tính đúng**.
+A **critical section** is a segment operating on shared state where the design requires other tasks **not to interleave in ways that break correctness**.
 
-Với kho hàng, đoạn logic cần được xem xét như **một đơn vị**:
+For inventory, this logic must be treated as **one unit**:
 
 ~~~text
 if stock > 0:
@@ -193,48 +193,48 @@ else:
     return SOLD_OUT
 ~~~
 
-Nếu cho phép hai thread xen kẽ ngay giữa **kiểm tra** và **cập nhật**, chính sách “chỉ bán khi còn hàng” không còn được đảm bảo.
+If two threads can interleave right between **check** and **update**, the policy "sell only when in stock" ceases to hold.
 
-### 5.1. Mutual exclusion
+### 5.1. Mutual Exclusion
 
-**Loại trừ lẫn nhau (mutual exclusion)** nghĩa là tại một thời điểm, tối đa một tác vụ tham gia được phép ở vùng tới hạn được bảo vệ bởi cùng một giao thức mutex.
+**Mutual exclusion** means at most one participating task at a time may execute inside the critical section protected by the same mutex protocol.
 
 ~~~mermaid
 flowchart LR
-    A["Thread A"] --> L["Mutex: owner duy nhất"]
+    A["Thread A"] --> L["Mutex: single owner"]
     B["Thread B"] --> L
     C["Thread C"] --> L
-    L --> CS["Critical section: kiểm tra và cập nhật"]
+    L --> CS["Critical section: check and update"]
     CS --> U["Unlock"]
-    U --> N["Tác vụ khác có thể lấy lock"]
+    U --> N["Another task can acquire lock"]
 ~~~
 
-Đây là sơ đồ **khái niệm**: thực tế chỉ một owner được vào, những tác vụ khác có thể chờ hoặc nhận kết quả không lấy được khóa.
+This is a **conceptual** diagram: in reality one owner enters while other tasks wait or receive lock-acquisition failure.
 
-### 5.2. Mutual exclusion không tự chứng minh mọi bất biến
+### 5.2. Mutual Exclusion Does Not Automatically Prove All Invariants
 
-Nếu code dưới mutex lại tính sai, chẳng hạn cho phép `stock` giảm dưới 0, khóa chỉ giúp **chạy tuần tự một đoạn sai**. Muốn đúng phải đồng thời có:
+If code under a mutex computes wrongly—e.g., letting `stock` go below 0—the lock merely **runs buggy code sequentially**. Correctness requires simultaneously:
 
-1. Đặc tả bất biến.
-2. Cách cập nhật bảo toàn bất biến.
-3. Đồng bộ đúng mọi đường đọc/ghi liên quan.
-4. Xử lý lỗi và vòng đời tài nguyên hợp lý.
+1. Specifying invariants.
+2. Updating in ways that preserve invariants.
+3. Properly synchronizing every relevant read/write path.
+4. Handling errors and resource lifecycles properly.
 
-### 5.3. Khóa đủ phạm vi nhưng không dài không cần thiết
+### 5.3. Lock Broadly Enough, Not Unnecessarily Long
 
-Ví dụ có ba bước:
+Suppose there are three steps:
 
-1. Xử lý payload JSON độc lập (không cần dữ liệu chung).
-2. Kiểm tra và cập nhật `stock` (vùng tới hạn).
-3. Tạo chuỗi response từ kết quả đã lưu riêng.
+1. Parse an independent JSON payload (no shared data).
+2. Check and update `stock` (critical section).
+3. Build a response string from saved local results.
 
-Thông thường chỉ **bước 2** cần mutex của `stock`. Nếu giữ lock trong lúc gọi API mạng hoặc đợi DB, mọi thao tác khác có thể bị chặn lâu hơn, làm tăng contention và rủi ro deadlock.
+Usually only **step 2** needs the `stock` mutex. Holding the lock during network API calls or DB waits blocks other operations much longer, increasing contention and deadlock risk.
 
-**Nhưng không được “rút ngắn” lock bằng cách đẩy phép kiểm tra ra ngoài**, nếu phép kiểm tra đó là một phần của điều kiện cần bảo vệ.
+**Never "shorten" a lock by pushing the check outside**, if that check is part of the protected condition.
 
-## 6. Minh họa lỗi đặt chỗ bằng Python có giao điểm xác định
+## 6. Illustrating the Booking Bug in Python with Deterministic Alignment
 
-Trong Python, không nên dựa vào `sleep(0.001)` để hy vọng tạo ra race: kết quả không ổn định giữa các lần chạy. Ví dụ sau dùng `threading.Barrier` để buộc cả hai luồng **cùng đọc trạng thái ban đầu** trước khi cập nhật. Đây là một **bài thực hành cố tình sai**.
+In Python, do not rely on `sleep(0.001)` hoping to trigger a race: results vary inconsistently across runs. The following uses `threading.Barrier` to force both threads to **read initial state together** before updating. This is an **intentionally broken exercise**.
 
 ~~~python
 import threading
@@ -264,25 +264,25 @@ for thread in threads:
 
 assert stock == 0
 assert len(confirmed) == 2
-assert stock + len(confirmed) != 1  # Bất biến bị phá vỡ!
+assert stock + len(confirmed) != 1  # Invariant broken!
 ~~~
 
-**Diễn giải:**
+**Explanation:**
 
-- Hai thread đọc `stock=1` trước `Barrier`.
-- Barrier đảm bảo cả hai đã tới mốc; mỗi thread tiếp tục với **bản sao cũ** `observed=1`.
-- Cả hai cùng ghi `stock=0` và báo thành công.
-- Chỉ có một sản phẩm nhưng có hai xác nhận.
+- Both threads read `stock=1` before the `Barrier`.
+- The Barrier ensures both reached the point; each continues with its **stale copy** `observed=1`.
+- Both write `stock=0` and report success.
+- One product exists yet two confirmations occur.
 
-**Lưu ý:** ví dụ có timeout để không chờ vô hạn nếu một luồng không tới barrier; trên hệ quá tải hoặc gặp lỗi môi trường, `BrokenBarrierError` có thể xảy ra. Đoạn này là minh họa cách ép một interleaving lỗi, **không phải mẫu nghiệp vụ dùng trong sản phẩm**. Không có tuyên bố đã chạy mã này như một bài kiểm thử tự động.
+**Note:** the example includes a timeout so it does not wait forever if one thread fails to reach the barrier; under heavy system load or environment errors, `BrokenBarrierError` can occur. This snippet illustrates forcing a buggy interleaving, **not a business pattern for production**. There is no claim this code was executed as an automated test.
 
-### 6.1. Không dùng GIL làm lý do bỏ qua khóa
+### 6.1. Do Not Use the GIL to Skip Locks
 
-CPython truyền thống thường có **Global Interpreter Lock (GIL)** trong cấu hình thông thường, nhưng nó **không biến** một chuỗi bước kiểm tra–cập nhật nghiệp vụ thành transaction nguyên tử. Thread vẫn có thể chuyển lượt ở những điểm cho phép và nhiều thao tác thư viện có thể nhường GIL; ngoài ra còn tồn tại cấu hình/triển khai Python khác.
+Traditional CPython commonly has a **Global Interpreter Lock (GIL)** in standard builds, yet it **does not turn** a multi-step business check–update sequence into an atomic transaction. Threads can switch at allowed points and many library operations release the GIL; other Python configs/implementations also exist.
 
-**Cách viết đúng phải dựa vào giao thức đồng bộ**, không dựa vào suy đoán rằng một dòng Python “trông không thể bị chia nhỏ”.
+**Correct code must rely on synchronization protocols**, never on guessing that a Python line "looks indivisible."
 
-## 7. Sửa bằng mutex: một lần kiểm tra và cập nhật
+## 7. Fixing with a Mutex: Single Check-and-Update
 
 ~~~python
 import threading
@@ -291,14 +291,14 @@ import threading
 class Inventory:
     def __init__(self, initial_stock: int) -> None:
         if type(initial_stock) is not int or initial_stock < 0:
-            raise ValueError("stock phải là số nguyên không âm")
+            raise ValueError("stock must be a non-negative integer")
         self._initial = initial_stock
         self._stock = initial_stock
         self._confirmed: list[str] = []
         self._lock = threading.Lock()
 
     def reserve_one(self, order_id: str) -> bool:
-        # Vùng tới hạn bao gồm kiểm tra và mọi cập nhật liên quan.
+        # Critical section covers the check and all related updates.
         with self._lock:
             if self._stock == 0:
                 return False
@@ -338,144 +338,144 @@ assert stock + len(orders) == initial == 1
 assert sum(accepted for _, accepted in results) == 1
 ~~~
 
-### 7.1. Khóa bảo vệ cả hai trường có liên quan
+### 7.1. The Lock Protects Both Related Fields
 
-Trong ví dụ, **cùng một mutex** bảo vệ `_stock` và `_confirmed`. Người đọc dùng `snapshot()` cũng lấy mutex, nên không thấy trạng thái giữa lúc giảm stock và lúc thêm order.
+In this example, **the same mutex** protects `_stock` and `_confirmed`. Readers using `snapshot()` also acquire the mutex, so they never see state between decrementing stock and appending the order.
 
-Điều này quan trọng: nếu writer dùng mutex nhưng reader đọc trực tiếp `_stock` và `_confirmed` không khóa, reader có thể thấy **trạng thái nửa cập nhật** hoặc quan sát không nhất quán.
+This matters: if writers use the mutex while readers read `_stock` and `_confirmed` directly unlocked, readers can observe **half-updated state** or inconsistent snapshots.
 
-### 7.2. Chỉ expose snapshot, không expose list có thể sửa
+### 7.2. Expose Only Snapshots, Not Mutable Internal Lists
 
-`snapshot()` trả `list(self._confirmed)` thay vì trả trực tiếp list nội bộ; caller không thể sửa lịch sử order của inventory chỉ bằng cách `append` vào kết quả snapshot.
+`snapshot()` returns `list(self._confirmed)` instead of returning the internal list directly; callers cannot corrupt inventory order history by calling `append` on the returned snapshot.
 
-Đây là kết hợp giữa **encapsulation**, **copy theo hợp đồng** và **synchronization**. Khóa không bảo vệ được bất biến nếu code bên ngoài vẫn giữ tham chiếu sửa trực tiếp đối tượng nội bộ mà không tuân thủ lock.
+This combines **encapsulation**, **contractual copying**, and **synchronization**. Locks cannot protect invariants if external code holds mutable references to internal objects and bypasses the lock.
 
-### 7.3. Phạm vi giới hạn của ví dụ
+### 7.3. Scope Limits of the Example
 
-Ví dụ dùng **một đối tượng trong một tiến trình**, không có DB, không có retry, không kiểm tra trùng `order_id` và chưa lưu bền vững sau restart. `Inventory` không phải hệ thống thương mại điện tử hoàn chỉnh. Khi dùng nhiều API process, phải dựa thêm vào **DB transaction/constraint** hoặc cơ chế nhất quán xuyên tiến trình.
+This example uses **one object in one process**, with no DB, no retries, no duplicate `order_id` checks, and no persistence across restarts. `Inventory` is not a complete e-commerce system. Across multiple API processes, rely on **DB transactions/constraints** or cross-process consistency mechanisms.
 
-## 8. Bất biến phải đúng tại ranh giới quan sát
+## 8. Invariants Must Hold at Observable Boundaries
 
-Giả sử một giao dịch chuyển 30 từ tài khoản A sang B:
+Suppose a transaction transfers 30 from account A to B:
 
 \[
 A+B=100
 \]
 
-với trạng thái ban đầu:
+with initial state:
 
 \[
 A=70,\quad B=30.
 \]
 
-Sau chuyển thành công:
+After successful transfer:
 
 \[
 A=40,\quad B=60.
 \]
 
-Nhưng nếu hai bước cập nhật tách rời và bị quan sát giữa chừng:
+Yet if the two update steps are separated and observed midway:
 
 ~~~text
-Trước:  A=70, B=30, tổng=100
-Bước 1: A=40, B=30, tổng=70   <- trạng thái trung gian
-Bước 2: A=40, B=60, tổng=100
+Before:  A=70, B=30, total=100
+Step 1:  A=40, B=30, total=70   <- intermediate state
+Step 2:  A=40, B=60, total=100
 ~~~
 
-Nếu ứng dụng **cam kết** tổng tiền luôn là 100 đối với mọi thao tác đọc nhất quán, trạng thái ở bước 1 không được **lộ** ra cho người quan sát bên ngoài giao dịch.
+If the application **promises** total funds always equal 100 for every consistent read, Step 1's intermediate state must never be **exposed** to observers outside the transaction.
 
-### 8.1. Không phải trạng thái trung gian trong nội bộ đều bị cấm
+### 8.1. Not Every Internal Intermediate State Is Forbidden
 
-Một implementation có thể tạm ghi A trước rồi B khi giữ lock bao quanh cả hai bước, miễn:
+An implementation may write A first then B while holding a lock spanning both steps, provided:
 
-- Không code nào ngoài vùng bảo vệ được đọc trạng thái trung gian.
-- Tất cả đường cập nhật đều tuân thủ cùng hợp đồng.
-- Nếu lỗi xảy ra, có cách **rollback hoặc hoàn tất** để bất biến được khôi phục trước khi lộ trạng thái.
+- No code outside the protected region reads intermediate state.
+- All update paths obey the same contract.
+- If an error happens, there is a way to **roll back or complete** so invariants are restored before exposing state.
 
-Ngược lại, nếu yêu cầu an toàn đòi **bất biến không bao giờ bị vi phạm ngay trong nội bộ**, phải chọn thao tác hoặc cách biểu diễn trạng thái khác. **Bất biến cần nói rõ thời điểm và góc nhìn quan sát**.
+Conversely, if safety demands **the invariant is never violated even internally**, choose a different operation or state representation. **Invariants must state timing and observer perspective.**
 
-### 8.2. Linearization point
+### 8.2. Linearization Point
 
-Trong nhiều cấu trúc dữ liệu concurrent, ta muốn mỗi thao tác xuất hiện **như thể xảy ra tại một thời điểm duy nhất** giữa lúc nó bắt đầu và lúc nó trả về. Điểm khái niệm đó gọi là **linearization point**, liên quan tính chất **linearizability**.
+In many concurrent data structures, we want each operation to appear **as if executed at a single instant** between invocation and return. That conceptual instant is the **linearization point**, tied to **linearizability**.
 
-Với một thao tác kiểm tra–giảm stock nằm trọn trong mutex, có thể coi cập nhật được tuần tự hóa theo thứ tự sở hữu khóa nếu mọi thao tác liên quan tuân thủ cùng giao thức. Nhưng **một phép cập nhật in-memory không tự làm thao tác nhiều service thành giao dịch tuyến tính**.
+For a check–decrement operation enclosed in a mutex, updates are serialized in lock-ownership order when all operations follow the same protocol. Still, **an in-memory update does not automatically turn a multi-service flow into a linearizable transaction**.
 
-## 9. Tính nguyên tử, tính hiển thị và thứ tự bộ nhớ
+## 9. Atomicity, Visibility, and Memory Ordering
 
-Ba từ thường được trộn lẫn nhưng khác nhau:
+Three frequently conflated terms:
 
-| Thuộc tính | Câu hỏi | Ví dụ vấn đề |
+| Property | Question | Example issue |
 | --- | --- | --- |
-| **Atomicity** | Thao tác có được quan sát như một bước không thể chia nhỏ theo hợp đồng? | Lost update trong read–modify–write |
-| **Visibility** | Một tác vụ có thấy giá trị mới của tác vụ khác không, theo quy tắc nào? | Reader vẫn nhìn thấy trạng thái cũ |
-| **Ordering** | Các thao tác có bị sắp xếp/quan sát theo thứ tự khác không, trong phạm vi cho phép? | Đọc cờ sẵn sàng nhưng dữ liệu chưa đúng |
+| **Atomicity** | Is the operation observed as an indivisible step per contract? | Lost update in read–modify–write |
+| **Visibility** | Does one task see another's new value, and under what rules? | Reader keeps seeing stale state |
+| **Ordering** | Can operations be reordered/observed differently within allowed limits? | Reading ready flag yet seeing stale data |
 
-Các compiler, runtime và CPU có thể áp dụng tối ưu hoặc tái sắp xếp trong phạm vi **mô hình bộ nhớ của ngôn ngữ và ISA**. Không thể chứng minh tính đúng chỉ bằng thứ tự dòng mã nguồn.
+Compilers, runtimes, and CPUs may apply optimizations or reorderings permitted by **the language and ISA memory models**. Correctness cannot be proved solely from source-code line order.
 
-### 9.1. Happens-before
+### 9.1. Happens-Before
 
-**Happens-before** là quan hệ trong một **mô hình bộ nhớ cụ thể** giúp diễn đạt những thao tác nào được sắp thứ tự và có tác động về hiển thị theo quy tắc. Một ví dụ thường gặp: **unlock** mutex ở một luồng đồng bộ với một **lock thành công sau đó** trên cùng mutex, theo bảo đảm ngôn ngữ/runtime tương ứng.
+**Happens-before** is a relation within a **specific memory model** expressing which operations are ordered and carry visibility effects per the rules. A common example: **unlocking** a mutex in one thread synchronizes with a subsequent **successful lock** of the same mutex, under the corresponding language/runtime guarantees.
 
-Điều này cho phép suy luận rằng khi thread B lấy lock sau khi thread A thả, B có thể nhìn thấy các cập nhật đã thực hiện trong critical section của A theo hợp đồng bộ nhớ.
+This lets us reason that when thread B acquires the lock after thread A releases it, B observes updates performed inside A's critical section per the memory contract.
 
-### 9.2. Mutex không chỉ là “một biến Boolean”
+### 9.2. A Mutex Is Not Merely "a Boolean Variable"
 
-Một mutex thực sự phải đảm bảo đồng thời:
+A real mutex must simultaneously guarantee:
 
-- Quy tắc lấy/trả quyền sở hữu.
-- Cơ chế không để hai owner tham gia vùng tới hạn cùng lúc.
-- Những quy tắc bộ nhớ cần thiết để chia sẻ trạng thái đúng.
-- Hành vi khi có tranh chấp, huỷ, timeout hoặc lỗi theo API.
+- Ownership acquisition/release rules.
+- Preventing two owners from entering the critical section concurrently.
+- Required memory ordering rules for sharing state properly.
+- Behavior on contention, cancellation, timeouts, or errors per API.
 
-Thay mutex bằng biến `locked = True` với những lần đọc/ghi không nguyên tử **không tạo ra cùng bảo đảm**.
+Replacing a mutex with `locked = True` using non-atomic reads/writes **does not provide the same guarantees**.
 
-## 10. Acquire và release: đặt đúng ranh giới
+## 10. Acquire and Release: Placing Boundaries Properly
 
-Một API khóa điển hình cung cấp:
+A typical lock API provides:
 
 ~~~text
 lock.acquire()
 try:
-    # Đọc/ghi dữ liệu dùng chung như một giao dịch logic.
+    # Read/write shared data as a logical transaction.
 finally:
     lock.release()
 ~~~
 
-Trong Python, `with lock:` thường tiện và rõ hơn:
+In Python, `with lock:` is usually cleaner and clearer:
 
 ~~~python
 with lock:
     update_shared_state()
 ~~~
 
-Nếu có exception trong `update_shared_state()`, context manager **thả mutex** theo giao thức. Tuy nhiên đây chỉ là bảo đảm **giải phóng khóa**, không phải tự động **rollback** các thay đổi dữ liệu đã xảy ra trước exception.
+If an exception occurs inside `update_shared_state()`, the context manager **releases the mutex** per protocol. However, that guarantees **lock release only**, not automatic **rollback** of data changes written before the exception.
 
-### 10.1. Exception safety và bất biến
+### 10.1. Exception Safety and Invariants
 
-Giả sử trong critical section:
+Suppose inside a critical section:
 
 ~~~text
 balance_A -= amount
-    -> exception xảy ra
-balance_B += amount chưa chạy
+    -> exception occurs
+balance_B += amount never ran
 ~~~
 
-Lock được thả đúng cách nhưng dữ liệu đã **mất cân đối**. Để an toàn, cần:
+The lock releases cleanly yet the data is **out of balance**. To stay safe:
 
-- Kiểm tra đầu vào và điều kiện có thể lỗi **trước** khi thay đổi.
-- Chuẩn bị giá trị mới ở biến cục bộ.
-- Chỉ **commit** trạng thái sau khi tất cả điều kiện cần thiết thành công.
-- Hoặc dùng cơ chế transaction/rollback phù hợp khi cập nhật nhiều tài nguyên.
+- Validate inputs and error-prone conditions **before** mutating.
+- Prepare new values in local variables.
+- **Commit** state only after all prerequisites succeed.
+- Or use a transaction/rollback mechanism when updating multiple resources.
 
-Khái niệm **exception safety** và **mutual exclusion** bổ trợ nhau nhưng không thay thế nhau.
+**Exception safety** and **mutual exclusion** complement each other rather than replacing each other.
 
-### 10.2. Lock phải được dùng ở mọi đường truy cập
+### 10.2. Locks Must Cover Every Access Path
 
-Nếu `set_balance` lấy mutex nhưng `get_balance` lại đọc nhiều trường mà không lấy mutex, độc giả vẫn có thể thấy trạng thái không nhất quán. Quy ước “mọi truy cập tới trạng thái cần bảo vệ đều theo cùng giao thức” phải được ghi trong **hợp đồng lớp/module**.
+If `set_balance` acquires the mutex while `get_balance` reads multiple fields without the mutex, readers can still observe inconsistent state. The rule "every access to protected state obeys the same protocol" must be part of the **class/module contract**.
 
-## 11. Chuyển tiền an toàn trong một đối tượng dùng chung
+## 11. Safe Money Transfer in One Shared Object
 
-Ta thiết kế một ví dụ chỉ có **một tiến trình** và **một đối tượng Ledger**. Một mutex bảo vệ toàn bộ số dư; mỗi lần chuyển phải giữ nguyên tổng tiền.
+Let us design an example with **one process** and **one Ledger object**. One mutex protects all balances; every transfer must preserve total funds.
 
 ~~~python
 import threading
@@ -484,28 +484,28 @@ import threading
 class Ledger:
     def __init__(self, initial: dict[str, int]) -> None:
         if not initial:
-            raise ValueError("Cần ít nhất một tài khoản")
+            raise ValueError("At least one account is required")
         if any(type(value) is not int or value < 0 for value in initial.values()):
-            raise ValueError("Số dư phải là số nguyên không âm")
+            raise ValueError("Balances must be non-negative integers")
         self._balances = dict(initial)
         self._initial_total = sum(initial.values())
         self._lock = threading.Lock()
 
     def transfer(self, source: str, target: str, amount: int) -> bool:
         if type(amount) is not int or amount <= 0:
-            raise ValueError("Số tiền chuyển phải là số nguyên dương")
+            raise ValueError("Transfer amount must be a positive integer")
         if source == target:
-            raise ValueError("Phải chọn hai tài khoản khác nhau")
+            raise ValueError("Must choose two distinct accounts")
 
         with self._lock:
             if source not in self._balances or target not in self._balances:
-                raise KeyError("Tài khoản không tồn tại")
+                raise KeyError("Account does not exist")
             if self._balances[source] < amount:
                 return False
 
             new_source = self._balances[source] - amount
             new_target = self._balances[target] + amount
-            # Mọi kiểm tra ở trên đã hoàn tất. Commit cả hai khi giữ khóa.
+            # All checks above completed. Commit both while holding the lock.
             self._balances[source] = new_source
             self._balances[target] = new_target
             return True
@@ -529,111 +529,111 @@ assert ledger.transfer("A", "B", 100) is False
 assert ledger.invariant_holds()
 ~~~
 
-### 11.1. Tại sao dùng một lock cho cả hai tài khoản?
+### 11.1. Why One Lock for Both Accounts?
 
-Nếu chỉ khóa A khi trừ rồi thả, sau đó khóa B để cộng, một reader có thể thấy tổng tiền giảm ở giữa hai bước. Bởi bất biến **trải qua cả hai tài khoản**, vùng tới hạn phải bảo vệ những phần dữ liệu tham gia bất biến.
+If you lock A only to subtract and unlock, then lock B to add, a reader can see total funds temporarily drop between steps. Because the invariant **spans both accounts**, the critical section must protect all data participating in the invariant.
 
-### 11.2. Ranh giới của mô hình
+### 11.2. Model Boundaries
 
-Đây là ví dụ học thuật về **số dư nguyên in-memory**, không phải hệ thống ngân hàng. Nó chưa có:
+This is an educational example of **in-memory integer balances**, not a banking system. It lacks:
 
-- Lưu bền vững sau crash.
-- Giao dịch nhiều tiến trình.
-- Nhật ký kiểm toán và quy tắc pháp lý.
-- Chống gửi trùng qua mạng.
-- Xử lý hạn mức, phí và tiền đa đơn vị.
+- Durability across crashes.
+- Multi-process transactions.
+- Audit logs and regulatory rules.
+- Network duplicate-submission protection.
+- Limits, fees, and multi-currency arithmetic.
 
-Muốn bảo toàn số dư qua nhiều API instance và lỗi máy chủ phải dùng **giao dịch lưu trữ phù hợp**, không chỉ mutex trong ứng dụng.
+Preserving balances across multiple API instances and server failures requires **durable storage transactions**, not merely in-app mutexes.
 
-## 12. Điều gì phải được coi là một thao tác?
+## 12. What Must Be Treated as One Operation?
 
-Một **vùng tới hạn** không bắt buộc tương ứng một hàm, một câu lệnh hoặc một hàng dữ liệu. Nó tương ứng với **ranh giới logic của một thao tác**.
+A **critical section** does not necessarily map to one function, one statement, or one data row. It corresponds to the **logical boundary of an operation**.
 
-Ví dụ một lần đặt vé gồm:
+For example, booking a ticket includes:
 
-1. Kiểm tra ghế còn trống.
-2. Đánh dấu ghế đã giữ.
-3. Ghi mã người giữ ghế.
-4. Ghi thời gian hết hạn giữ chỗ.
+1. Check seat availability.
+2. Mark seat held.
+3. Record holder ID.
+4. Record hold expiration time.
 
-Nếu hệ thống cho phép tác vụ khác quan sát ở bước 2 nhưng chưa có owner ở bước 3, dữ liệu có thể trở nên khó hiểu hoặc vi phạm bất biến. Cần làm rõ: **một thao tác giữ ghế phải được quan sát như một đơn vị hay có các trạng thái trung gian hợp lệ?**
+If the system exposes step 2 before step 3 has an owner, data becomes confusing or breaks invariants. Clarify: **must holding a seat be observed as one unit, or are specific intermediate states valid?**
 
-### 12.1. Trường hợp không cần khóa toàn bộ thuật toán
+### 12.1. Cases Where Locking the Whole Algorithm Is Unnecessary
 
-Tìm đường trong một **snapshot đồ thị bất biến** có thể được nhiều thread thực hiện độc lập. Nếu chỉ có bộ đếm tổng số bài toán đã xử lý cần cập nhật, vùng tới hạn có thể chỉ cần bao quanh bộ đếm.
+Pathfinding inside an **immutable graph snapshot** can run independently across many threads. If only a counter of total solved problems needs updating, the critical section may need to wrap only the counter.
 
-**Mẹo thiết kế:** xác định rõ phần **đọc dữ liệu bất biến**, phần **tính toán cục bộ**, phần **commit trạng thái dùng chung** để giảm thời gian giữ lock mà vẫn đúng.
+**Design tip:** separate **reading immutable data**, **local computation**, and **committing shared state** to shrink lock hold duration while staying correct.
 
-## 13. Mutex: đặc điểm, giao thức và giới hạn
+## 13. Mutexes: Properties, Protocols, and Limits
 
-**Mutex** (*mutual exclusion lock*) thường đảm bảo chỉ một owner ở vùng được bảo vệ tại một thời điểm. API và cách biểu diễn owner, fairness, timeout hoặc lỗi phụ thuộc ngôn ngữ và hệ điều hành.
+A **mutex** (*mutual exclusion lock*) generally ensures at most one owner occupies the protected region at a time. APIs and representation of ownership, fairness, timeouts, or errors depend on language and OS.
 
-### 13.1. Lấy và trả mutex
+### 13.1. Acquiring and Releasing a Mutex
 
-Một giao thức thông thường:
+A typical protocol:
 
 ~~~text
 acquire mutex
-    đọc trạng thái được bảo vệ
-    kiểm tra điều kiện
-    cập nhật toàn bộ trạng thái liên quan
+    read protected state
+    check conditions
+    update all related state
 release mutex
 ~~~
 
-Khi nhiều thread cùng cần lock, một thread được vào, thread khác chờ hoặc nhận kết quả lấy khóa thất bại tùy API.
+When multiple threads contend for the lock, one enters while others wait or receive lock failure depending on the API.
 
-### 13.2. Một mutex có thể bảo vệ nhiều biến
+### 13.2. One Mutex Can Protect Multiple Variables
 
-Không nên tự động tạo một mutex cho **mỗi biến**. Hãy nhóm theo **bất biến**:
+Do not automatically create one mutex per **variable**. Group by **invariants**:
 
 ~~~text
 Lock order_state
-    bảo vệ: stock, confirmed_orders, next_order_id
-    bất biến: stock + confirmed_orders = initial
-    bất biến: next_order_id không cấp trùng
+    protects: stock, confirmed_orders, next_order_id
+    invariant: stock + confirmed_orders = initial
+    invariant: next_order_id never issues duplicates
 ~~~
 
-Mặt khác, một khóa toàn cục bảo vệ **mọi dữ liệu không liên quan** có thể làm giảm concurrency. Thiết kế cần tìm độ hạt phù hợp.
+On the other hand, one global lock protecting **unrelated data** destroys concurrency. Design requires finding the right granularity.
 
-### 13.3. Mutex có đảm bảo công bằng FIFO không?
+### 13.3. Do Mutexes Guarantee FIFO Fairness?
 
-Không phải mọi mutex đều cam kết phục vụ đúng thứ tự chờ. Một luồng có thể phải đợi lâu tùy scheduler và chính sách mutex; vì thế **mutual exclusion không đồng nghĩa starvation-freedom**.
+Not every mutex promises strict arrival-order serving. A thread can wait a long time depending on scheduler and mutex policy; hence **mutual exclusion does not imply starvation-freedom**.
 
-Nếu yêu cầu FIFO hay giới hạn thời gian chờ, phải chọn và kiểm chứng một primitive **có hợp đồng phù hợp**, thay vì mặc định mutex bất kỳ đáp ứng.
+If FIFO or bounded wait times are required, pick and verify a primitive **with a suitable contract**, rather than assuming any mutex satisfies it.
 
-### 13.4. Ai được unlock?
+### 13.4. Who May Unlock?
 
-Nhiều API mutex có khái niệm **sở hữu bởi luồng** và quy định chỉ owner mới được unlock; một số loại lock hoặc semaphore có ngữ nghĩa khác. Lỗi thả lock không thuộc quyền sở hữu có thể bị báo lỗi hoặc thuộc hành vi không hợp lệ của API.
+Many mutex APIs have **thread ownership** and require only the owner to unlock; some lock types or semaphores behave differently. Unlocking a lock you do not own can raise errors or trigger invalid API behavior.
 
-**Không chuyển một con trỏ tới mutex qua biên API rồi để bên khác unlock nếu hợp đồng không cho phép.**
+**Do not pass a mutex handle across an API boundary for another thread to unlock unless the contract allows it.**
 
-## 14. Spinlock: chờ bằng cách quay liên tục
+## 14. Spinlocks: Waiting by Tight Polling
 
-**Spinlock** là cơ chế mà bên chờ có thể liên tục thử lấy lock thay vì ngủ/chặn như một mutex có cơ chế block.
+A **spinlock** is a mechanism where a waiter repeatedly tries to acquire the lock instead of sleeping/blocking like a blocking mutex.
 
 ~~~text
-while lock đang bận:
-    thử lại
+while lock is busy:
+    retry
 ~~~
 
-Vòng này sử dụng CPU trong lúc chờ. Nó có thể hữu ích khi critical section rất ngắn, đường thực thi không được phép ngủ/block theo môi trường hoặc chi phí ngủ/đánh thức có thể lớn hơn thời gian chờ.
+This loop burns CPU while waiting. It can be useful when critical sections are tiny, the execution path cannot sleep/block in that environment, or sleep/wakeup cost exceeds expected wait time.
 
-Spin có thể có hại khi owner bị deschedule, lock được giữ qua I/O dài hoặc số luồng tranh chấp rất lớn. **Đoạn trên là pseudo-code:** triển khai spinlock đúng cần primitive atomic và memory ordering phù hợp, không phải vòng đọc một biến thường không đồng bộ.
+Spinning is harmful when the owner gets descheduled, locks are held across slow I/O, or contention thread count is huge. **The snippet above is pseudocode:** a valid spinlock requires atomic primitives and proper memory ordering, not polling an unsynchronized ordinary variable.
 
-Một mutex có thể kết hợp quay ngắn rồi ngủ tùy implementation. **Không có quy tắc spinlock luôn nhanh hơn mutex**; phải đo theo số lõi, tải và thời lượng giữ khóa.
+A mutex implementation may combine brief spinning with sleeping. **There is no rule that spinlocks always beat mutexes**; measure across core counts, load, and hold durations.
 
-## 15. Semaphore không giống mutex
+## 15. Semaphores Differ from Mutexes
 
-**Semaphore** duy trì một số lượng quyền (*permits*) theo giao thức. **Counting semaphore** có thể cho tối đa k tác vụ đồng thời vượt qua điểm chờ; **binary semaphore** có thể giới hạn một quyền nhưng không nhất thiết có ngữ nghĩa owner giống mutex.
+A **semaphore** maintains a count of **permits** per protocol. A **counting semaphore** lets at most k concurrent tasks pass the wait point; a **binary semaphore** caps at one permit yet does not necessarily carry mutex ownership semantics.
 
-| Primitive | Mục tiêu thường gặp | Điều không tự bảo đảm |
+| Primitive | Typical goal | What it does not automatically ensure |
 | --- | --- | --- |
-| **Mutex** | Bảo vệ critical section độc quyền | Tính đúng logic, fairness tuyệt đối |
-| **Semaphore(k)** | Giới hạn số tác vụ dùng tài nguyên đồng thời | Mọi tác vụ trong đó được sửa cùng dữ liệu an toàn |
-| **Event/condition** | Thông báo hoặc chờ một điều kiện | Điều kiện vẫn đúng khi tác vụ thức dậy |
-| **Atomic variable** | Cập nhật/đọc một giá trị theo memory model | Transaction nhiều biến |
+| **Mutex** | Protect critical section exclusively | Logical correctness, strict fairness |
+| **Semaphore(k)** | Cap concurrent tasks using a resource | Safe shared mutation among those tasks |
+| **Event/condition** | Signal or wait for a condition | Condition staying true when task wakes |
+| **Atomic variable** | Read/update a single value per memory model | Multi-variable transactions |
 
-### 15.1. Giới hạn số request đồng thời
+### 15.1. Capping Concurrent Requests
 
 ~~~python
 import threading
@@ -643,25 +643,25 @@ limit = threading.BoundedSemaphore(value=3)
 
 def use_connection(work) -> None:
     with limit:
-        work()  # Chỉ giới hạn đồng thời, không tự bảo vệ dữ liệu của work.
+        work()  # Caps concurrency only; does not protect data inside work.
 ~~~
 
-Nếu ba luồng cùng sửa **một biến shared** trong `work`, semaphore với ba permit **không tạo mutual exclusion** cho biến đó. Cần giao thức khác, hoặc bỏ chia sẻ dữ liệu.
+If three threads mutate **one shared variable** inside `work`, a semaphore with three permits **provides zero mutual exclusion** on that variable. Use another protocol, or remove shared mutation.
 
-### 15.2. Semaphore không phải connection pool đầy đủ
+### 15.2. A Semaphore Is Not a Complete Connection Pool
 
-Semaphore giới hạn **số quyền sử dụng đồng thời**. Connection pool còn phải quản lý vòng đời, lỗi kết nối, tái sử dụng, timeout và hoàn trả tài nguyên. Không thể coi thêm semaphore là đã xử lý tất cả yêu cầu của pool.
+A semaphore caps **concurrent usage permits**. A connection pool must also manage connection lifecycles, broken connections, reuse, timeouts, and returning resources. Adding a semaphore alone does not fulfill pool requirements.
 
-## 16. Condition variable: chờ điều kiện mà không giữ lock
+## 16. Condition Variables: Waiting Without Holding the Lock
 
-Một **condition variable** hỗ trợ tác vụ chờ một **predicate** trên trạng thái dùng chung thay vì liên tục busy-wait. Điểm cốt lõi là `wait()`:
+A **condition variable** lets tasks wait for a **predicate** on shared state without busy-waiting. The essence is `wait()`:
 
-1. Được gọi khi bên chờ đang **giữ lock liên quan**.
-2. **Thả lock và đưa tác vụ vào trạng thái chờ** theo nguyên tử cần thiết của giao thức.
-3. Khi được đánh thức, **lấy lại lock trước khi trả về**.
-4. Bên chờ phải **kiểm tra lại predicate**.
+1. Called while the waiter **holds the associated lock**.
+2. **Atomically releases the lock and puts the task to sleep** per protocol.
+3. Upon waking, **re-acquires the lock before returning**.
+4. The waiter must **recheck the predicate**.
 
-### 16.1. Vì sao phải dùng vòng `while`?
+### 16.1. Why Must You Use a `while` Loop?
 
 ~~~python
 with condition:
@@ -670,23 +670,23 @@ with condition:
     consume_ready_state()
 ~~~
 
-Không dùng một lần `if` thay `while` nếu predicate có thể không còn đúng. Có thể có **spurious wakeup** trong những API/môi trường; nhiều consumer có thể cùng được đánh thức nhưng một consumer lấy tài nguyên trước; hoặc trạng thái đã thay đổi trước khi thread chờ giành lại lock.
+Never replace `while` with a one-time `if` when the predicate might become false again. **Spurious wakeups** occur in some APIs/environments; multiple consumers can wake and an earlier consumer can grab the resource first; or state may change before the waiting thread regains the lock.
 
-**Notify nghĩa là “hãy kiểm tra lại điều kiện”**, không phải “điều kiện chắc chắn còn đúng mãi”.
+**Notify means "recheck the condition,"** not "the condition is guaranteed true forever."
 
-### 16.2. Notify không nhường lock ngay lập tức
+### 16.2. Notify Does Not Immediately Yield the Lock
 
-Một thread `notify()` khi giữ condition lock; bên được đánh thức có thể phải đợi thread gửi notify **thả lock**. Vì vậy “đã notify” không đồng nghĩa consumer lập tức chạy.
+A thread calls `notify()` while holding the condition lock; woken waiters may still wait for the notifying thread **to release the lock**. Thus "notified" does not mean the consumer runs instantly.
 
-### 16.3. Lost wakeup và giao thức sai
+### 16.3. Lost Wakeups and Broken Protocols
 
-Nếu thread kiểm tra `queue.empty()` **ngoài lock** rồi sau đó mới `wait()`, producer có thể thêm dữ liệu và notify **giữa hai thao tác**. Consumer có nguy cơ bắt đầu đợi **sau tín hiệu**, dù queue đã có dữ liệu.
+If a thread checks `queue.empty()` **outside the lock** and then calls `wait()`, a producer can insert data and notify **between those two actions**. The consumer risks waiting **after the signal**, even though the queue already has data.
 
-Giao thức đúng là **kiểm tra predicate và bắt đầu wait dưới cùng condition lock**.
+The proper protocol is **checking the predicate and entering wait under the same condition lock**.
 
-## 17. Ví dụ hàng đợi hữu hạn với Condition
+## 17. Example Bounded Queue with Condition
 
-Một hàng đợi có **capacity** giúp tránh dùng vô hạn bộ nhớ. Producer chờ khi queue đầy; consumer chờ khi queue rỗng.
+A queue with **capacity** avoids unbounded memory usage. Producers wait when full; consumers wait when empty.
 
 ~~~python
 from collections import deque
@@ -696,7 +696,7 @@ from threading import Condition
 class BoundedQueue:
     def __init__(self, capacity: int) -> None:
         if type(capacity) is not int or capacity <= 0:
-            raise ValueError("capacity phải là số nguyên dương")
+            raise ValueError("capacity must be a positive integer")
         self._capacity = capacity
         self._items = deque()
         self._closed = False
@@ -707,7 +707,7 @@ class BoundedQueue:
             while len(self._items) >= self._capacity and not self._closed:
                 self._cv.wait()
             if self._closed:
-                raise RuntimeError("Queue đã đóng")
+                raise RuntimeError("Queue is closed")
             self._items.append(item)
             self._cv.notify_all()
 
@@ -716,7 +716,7 @@ class BoundedQueue:
             while not self._items and not self._closed:
                 self._cv.wait()
             if not self._items:
-                raise EOFError("Queue đã hết dữ liệu")
+                raise EOFError("Queue is closed and empty")
             item = self._items.popleft()
             self._cv.notify_all()
             return item
@@ -731,61 +731,61 @@ class BoundedQueue:
             return len(self._items), self._closed
 ~~~
 
-### 17.1. Các bất biến
+### 17.1. Invariants
 
 \[
 0\le \text{len(queue)}\le\text{capacity}.
 \]
 
-- `put` chỉ thêm khi còn chỗ và chưa đóng.
-- `get` chỉ lấy khi có item.
-- Sau `close`, không thêm được item mới.
-- Consumer được **lấy hết item còn tồn** sau `close`, rồi `get` báo `EOFError`.
-- Mọi thay đổi `_items`/`_closed` được bảo vệ bởi **cùng Condition lock**.
+- `put` adds only when space remains and not closed.
+- `get` takes only when items exist.
+- After `close`, no new items can be added.
+- Consumers can **drain remaining items** after `close`, after which `get` raises `EOFError`.
+- All changes to `_items`/`_closed` are protected by the **same Condition lock**.
 
-### 17.2. Chọn cách báo EOF rõ ràng
+### 17.2. Signaling EOF Unambiguously
 
-Ví dụ báo EOF bằng exception. Nếu dùng `None` làm sentinel, phải quy định `None` **không thể là dữ liệu hợp lệ**, hoặc dùng một đối tượng sentinel riêng.
+This example signals EOF via an exception. If using `None` as a sentinel, specify `None` **can never be valid data**, or use a dedicated sentinel object.
 
-### 17.3. Notify-all và notify-one
+### 17.3. `notify_all` vs. `notify_one`
 
-Ví dụ dùng `notify_all` cho dễ suy luận khi cả producer/consumer có thể đang chờ **trên cùng Condition**. Điều này có thể đánh thức nhiều thread rồi một số phải ngủ lại, tốn chi phí. Thiết kế hiệu năng cao có thể dùng hai Condition hoặc primitive queue đã kiểm chứng.
+The example uses `notify_all` for clarity when both producers and consumers can wait **on the same Condition**. This wakes multiple threads that may then sleep again, adding cost. High-performance designs often use two Conditions or battle-tested queue primitives.
 
-### 17.4. Ưu tiên primitive thư viện
+### 17.4. Prefer Standard Library Primitives
 
-Python có `queue.Queue(maxsize=...)` với cơ chế đồng bộ giữa các thread. Khi không cần bài tập tự cài đặt, dùng primitive thư viện chuẩn và đọc hợp đồng về close/shutdown theo phiên bản runtime thường an toàn hơn tự viết.
+Python provides `queue.Queue(maxsize=...)` with cross-thread synchronization built in. Unless implementing a queue as an exercise, using standard library primitives and reading their close/shutdown contracts per runtime version is usually safer than hand-rolling one.
 
-## 18. Reader–writer lock: nhiều reader, một writer
+## 18. Reader–Writer Locks: Many Readers, One Writer
 
-Một số môi trường có **reader–writer lock (RW lock)**:
+Some environments provide a **reader–writer lock (RW lock)**:
 
-- Nhiều reader được đọc đồng thời nếu không có writer được phép.
-- Writer cần **độc quyền** khi thay đổi dữ liệu.
+- Multiple readers may read concurrently if no writer holds/waits per policy.
+- A writer requires **exclusive** access when modifying data.
 
 ~~~text
 R1 ─┐
-R2 ─┼── đọc chung trong pha đọc
+R2 ─┼── read concurrently during read phase
 R3 ─┘
-W  ───── ghi độc quyền trong pha ghi
+W  ───── write exclusively during write phase
 ~~~
 
-### 18.1. Tại sao mutex đơn giản vẫn có thể tốt hơn?
+### 18.1. Why Can a Simple Mutex Still Be Better?
 
-RW lock có chi phí quản lý số reader/writer; nếu vùng tới hạn ngắn hoặc mức tranh chấp thấp, mutex đơn giản có thể nhanh và dễ chứng minh đúng hơn.
+RW locks carry bookkeeping overhead for tracking readers/writers; when critical sections are short or contention is low, a plain mutex can be faster and easier to verify.
 
-### 18.2. Starvation của reader hoặc writer
+### 18.2. Reader or Writer Starvation
 
-Chính sách ưu tiên reader có thể khiến writer chờ lâu nếu reader mới liên tục đến. Chính sách ưu tiên writer có thể trì hoãn reader. **Không có fairness chung** cho mọi RW lock; phải kiểm tra API.
+Reader-preferring policies can starve writers indefinitely if readers arrive continuously. Writer-preferring policies can delay readers. **No universal fairness applies** to all RW locks; inspect the specific API.
 
-### 18.3. Snapshot gồm nhiều trường
+### 18.3. Multi-Field Snapshots
 
-Nếu snapshot gồm hai trường liên quan, reader nên giữ **read lock trong toàn bộ phép lấy snapshot**, không phải đọc A rồi thả lock rồi đọc B. Writer có thể thay đổi trạng thái giữa hai lần đọc, khiến snapshot không từng tồn tại ở một thời điểm logic nào.
+If a snapshot spans two related fields, readers should hold the **read lock across the whole snapshot**, not read A, unlock, and read B. A writer could change state between the two reads, producing a snapshot that never existed at any logical instant.
 
-## 19. Atomic operation và compare-and-swap (CAS)
+## 19. Atomic Operations and Compare-and-Swap (CAS)
 
-Một **atomic variable** cung cấp những thao tác có bảo đảm nguyên tử theo ngôn ngữ/runtime, ví dụ **atomic load/store**, **fetch-add** và **compare-and-swap**.
+An **atomic variable** offers operations with atomicity guarantees per language/runtime, such as **atomic load/store**, **fetch-add**, and **compare-and-swap**.
 
-### 19.1. Bộ đếm atomic trong C++
+### 19.1. Atomic Counter in C++
 
 ~~~cpp
 #include <atomic>
@@ -801,29 +801,29 @@ long long count_jobs() {
 }
 ~~~
 
-`memory_order_relaxed` có thể hợp lý ở đây nếu chỉ cần một **bộ đếm độc lập**, không dùng giá trị bộ đếm làm tín hiệu rằng dữ liệu khác đã sẵn sàng. `fetch_add` đảm bảo tăng nguyên tử trên biến này, nhưng `relaxed` không tạo đồng bộ bổ sung cho các đối tượng khác.
+`memory_order_relaxed` can make sense here if you only need an **independent counter**, not using the counter value as a signal that other data is ready. `fetch_add` ensures atomic increments on this variable, yet `relaxed` adds no synchronization for other objects.
 
-Nếu `completed_jobs == 10` được hiểu là “10 kết quả trong buffer khác đã sẵn sàng để đọc”, đoạn này **không đủ** để đảm bảo công bố bộ nhớ.
+If `completed_jobs == 10` is treated as "10 results in another buffer are ready to read," this snippet is **insufficient** to guarantee memory publication.
 
-### 19.2. CAS kiểm tra và ghi nguyên tử
+### 19.2. CAS Check-and-Write Atomically
 
 ~~~text
 old = atomic_load(state)
 new = compute(old)
 CAS(state, expected=old, desired=new)
-    nếu state vẫn bằng old -> ghi new và báo thành công
-    nếu state đã đổi       -> thất bại, đọc lại hoặc xử lý xung đột
+    if state still equals old -> write new and return success
+    if state changed         -> fail, re-read or handle conflict
 ~~~
 
-CAS cho phép xây một số thuật toán không dùng mutex truyền thống, nhưng vẫn cần suy luận chặt về **tiến độ, memory ordering và thu hồi bộ nhớ**.
+CAS enables building certain algorithms without traditional mutexes, yet still demands rigorous reasoning about **progress, memory ordering, and memory reclamation**.
 
-### 19.3. Vấn đề ABA
+### 19.3. The ABA Problem
 
-Thread A đọc trạng thái `A`. Thread B thay `A → B → A`. Khi A thử CAS, giá trị lại bằng `A`, nên CAS có thể thành công dù trạng thái đã thay đổi ở giữa. Đây là **ABA problem**; một số giải pháp dùng **version tag**, hazard pointers hoặc cơ chế epoch reclamation tùy thuật toán.
+Thread A reads state `A`. Thread B mutates `A → B → A`. When A attempts CAS, the value equals `A` again, so CAS can succeed even though state changed in between. This is the **ABA problem**; solutions include **version tags**, hazard pointers, or epoch reclamation depending on the algorithm.
 
-**Lock-free không có nghĩa miễn nhiễm lỗi lifetime.** Một thuật toán CAS sai có thể tạo use-after-free hoặc lost update khó phát hiện hơn mutex thông thường.
+**Lock-free does not mean immune to lifetime bugs.** A flawed CAS algorithm can introduce use-after-free or lost updates harder to diagnose than a normal mutex.
 
-## 20. C++: mutex và tính đúng theo mô hình bộ nhớ
+## 20. C++: Mutexes and Correctness Under the Memory Model
 
 ~~~cpp
 #include <cstdint>
@@ -847,21 +847,21 @@ public:
 };
 ~~~
 
-`std::lock_guard` lấy khóa lúc tạo và thả khi hết scope. Khi stack unwinding vì exception theo ngữ nghĩa C++, guard vẫn thả mutex. **Điều đó không tự rollback** thay đổi dữ liệu đã ghi trước exception.
+`std::lock_guard` acquires the lock on construction and releases it on scope exit. During stack unwinding from a C++ exception, the guard still unlocks the mutex. **That does not automatically roll back** data changes already written before the exception.
 
-### 20.1. Data race trong C++ là lỗi ngữ nghĩa
+### 20.1. Data Races in C++ Are Semantic Errors
 
-Hai thread truy cập **cùng vị trí nhớ** mà ít nhất một bên ghi, các thao tác không nguyên tử và không có quan hệ đồng bộ phù hợp có thể tạo **data race**, dẫn tới **undefined behavior** theo mô hình bộ nhớ C++.
+Two threads accessing **the same memory location** with at least one write, non-atomically and without appropriate synchronization, cause a **data race**, triggering **undefined behavior** under the C++ memory model.
 
-Không suy rằng kết quả “chỉ sai vài đơn vị” hoặc “CPU x86 có lệnh ghi atomic” nên mã C++ không đồng bộ vẫn hợp lệ.
+Never assume results are "only off by a few units" or that "x86 CPUs have atomic writes" so unsynchronized C++ is valid.
 
-### 20.2. Atomic không bảo vệ bất biến trải nhiều trường
+### 20.2. Atomics Do Not Protect Multi-Field Invariants
 
-Nếu A và B là hai `std::atomic<int>` riêng lẻ, mỗi phép load/store là atomic nhưng reader đọc A rồi B có thể thấy hai thời điểm khác nhau. Điều đó không tự đảm bảo bất biến **A + B = constant** dưới một snapshot. Có thể dùng mutex chung, trạng thái bất biến được thay nguyên tử hoặc thuật toán đã chứng minh.
+If A and B are two separate `std::atomic<int>` variables, each load/store is atomic yet a reader reading A then B can see two different points in time. That does not preserve **A + B = constant** in a single snapshot. Use a shared mutex, an atomically swapped immutable state, or a verified algorithm.
 
-## 21. Reentrant lock và lời gọi lồng nhau
+## 21. Reentrant Locks and Nested Calls
 
-Một **recursive/reentrant lock** cho phép cùng luồng lấy lại cùng khóa theo cơ chế của primitive. Ví dụ `threading.RLock`:
+A **recursive/reentrant lock** lets the same thread re-acquire the same lock per primitive semantics. For instance, `threading.RLock`:
 
 ~~~python
 import threading
@@ -882,62 +882,62 @@ class CheckedCounter:
             assert self._value >= 0
 ~~~
 
-Với `RLock`, lời gọi `increment() → _validate()` có thể lấy cùng lock lần nữa **trong cùng thread** mà không tự deadlock chỉ vì lấy lại lock đó.
+With `RLock`, calling `increment() → _validate()` can acquire the same lock again **on the same thread** without self-deadlocking on that re-acquisition.
 
-### 21.1. Vì sao không luôn dùng RLock?
+### 21.1. Why Not Always Use RLock?
 
-RLock có ngữ nghĩa phức tạp và overhead tùy runtime; đôi khi nó che giấu thiết kế lớp khó hiểu. Nên cân nhắc tách **hàm public lấy lock** và **hàm private có hợp đồng caller đã giữ lock**, không tự lấy lại. Giao thức như vậy thường dễ chứng minh hơn.
+RLocks add semantic complexity and runtime overhead; sometimes they mask messy class boundaries. Consider separating **public functions that acquire the lock** from **private helpers whose contract expects the caller already holds the lock**, without re-acquiring. Such protocols are often easier to prove correct.
 
-### 21.2. Self-deadlock với mutex không reentrant
+### 21.2. Self-Deadlock with Non-Reentrant Mutexes
 
 ~~~text
 Thread A: acquire L
-    gọi helper cũng acquire L
-    helper chờ L do A đang giữ
-    A không thể thả L trước khi helper trả về
+    call helper which also acquires L
+    helper waits for L held by A
+    A cannot release L until helper returns
 ~~~
 
-Nếu lock không hỗ trợ reentrancy và không có timeout/ngoại lệ phá vòng chờ, đây là **tự deadlock**.
+If the lock does not support reentrancy and lacks timeouts/cycle exceptions, this causes **self-deadlock**.
 
-## 22. Deadlock: chờ nhau không thể tiến triển
+## 22. Deadlock: Waiting for Each Other Without Progress
 
-**Deadlock** là tình huống một tập tác vụ không thể tiến triển vì mỗi tác vụ đang chờ tài nguyên/điều kiện phụ thuộc vào tác vụ khác trong tập.
+**Deadlock** occurs when a set of tasks cannot make progress because each waits for a resource/condition dependent on another task in the set.
 
 ~~~text
-Thread A: giữ Lock X, cần Lock Y
-Thread B: giữ Lock Y, cần Lock X
+Thread A: holds Lock X, needs Lock Y
+Thread B: holds Lock Y, needs Lock X
 ~~~
 
 ~~~mermaid
 flowchart LR
-    A["Thread A giữ X"] -->|"Chờ Y"| B["Thread B giữ Y"]
-    B -->|"Chờ X"| A
+    A["Thread A holds X"] -->|"Waits for Y"| B["Thread B holds Y"]
+    B -->|"Waits for X"| A
 ~~~
 
-### 22.1. Bốn điều kiện Coffman trong mô hình cổ điển
+### 22.1. Four Coffman Conditions in the Classic Model
 
-1. **Mutual exclusion**: tồn tại tài nguyên không thể cùng chia sẻ.
-2. **Hold and wait**: giữ tài nguyên này trong lúc chờ tài nguyên khác.
-3. **No preemption**: không thể tự động thu hồi tài nguyên đã được giữ.
-4. **Circular wait**: tồn tại chu trình chờ giữa các tác vụ.
+1. **Mutual exclusion:** at least one resource cannot be shared freely.
+2. **Hold and wait:** holding one resource while waiting for another.
+3. **No preemption:** held resources cannot be forcibly taken away.
+4. **Circular wait:** a cycle of tasks waiting for resources held by others in the cycle.
 
-Muốn phòng tránh deadlock trong mô hình, cần thiết kế để **phá ít nhất một điều kiện** phù hợp. Kỹ thuật thực tế thường là quy định **thứ tự lấy khóa thống nhất**.
+To prevent deadlock in the model, design to **break at least one** condition appropriately. The standard practical technique is enforcing a **consistent lock acquisition order**.
 
-### 22.2. Thứ tự lấy khóa toàn cục
+### 22.2. Global Lock Acquisition Order
 
-Nếu mọi đường mã lấy khóa **X trước Y** thì không thể có thread giữ Y rồi đợi X, **miễn là mọi bên thực sự tuân thủ** quy tắc đó.
+If every code path acquires **X before Y**, no thread can hold Y while waiting for X, **provided all participants actually obey** the rule.
 
-Các chiến lược khác: dùng một lock cho nhiều trường cùng bất biến; dùng `try_lock` với nhả và retry/backoff; tránh giữ lock khi gọi callback không biết trước; hoặc tận dụng transaction đúng phạm vi.
+Other strategies: use one lock for multiple fields sharing an invariant; use `try_lock` with release and retry/backoff; avoid holding locks while calling unknown callbacks; or rely on transactions at the appropriate boundary.
 
-### 22.3. Timeout không tự giải quyết tính đúng
+### 22.3. Timeouts Do Not Solve Correctness Automatically
 
-`acquire(timeout=...)` có thể giúp tránh đợi vô thời hạn, nhưng khi thất bại chương trình phải **rollback, trả lock đang giữ, báo lỗi hoặc retry an toàn**. Nếu cứ thử lại và hai bên liên tục xung đột, chương trình có thể rơi vào **livelock**.
+`acquire(timeout=...)` helps avoid waiting forever, yet on failure the program must **roll back, release held locks, report errors, or retry safely**. Simply retrying while two parties keep colliding can plunge the program into **livelock**.
 
-## 23. Chuyển tiền với hai mutex và thứ tự khóa cố định
+## 23. Money Transfers with Two Mutexes and Fixed Lock Order
 
-Nếu mỗi tài khoản có mutex riêng, chuyển tiền phải khóa **cả nguồn và đích**. Nếu A→B lấy A trước B nhưng B→A lấy B trước A, hai thread có thể deadlock.
+If each account has its own mutex, transferring funds must lock **both source and target**. If A→B locks A then B while B→A locks B then A, two threads can deadlock.
 
-Một cách minh họa là **xếp theo ID tài khoản bất biến và duy nhất**:
+An illustrative fix is **ordering by immutable unique account ID**:
 
 ~~~python
 import threading
@@ -946,9 +946,9 @@ import threading
 class Account:
     def __init__(self, account_id: str, balance: int) -> None:
         if not account_id:
-            raise ValueError("ID phải khác rỗng")
+            raise ValueError("ID must be non-empty")
         if type(balance) is not int or balance < 0:
-            raise ValueError("balance phải là số nguyên không âm")
+            raise ValueError("balance must be a non-negative integer")
         self.id = account_id
         self.balance = balance
         self.lock = threading.Lock()
@@ -958,9 +958,9 @@ def transfer_between(
     source: Account, target: Account, amount: int
 ) -> bool:
     if source is target or source.id == target.id:
-        raise ValueError("Cần hai tài khoản với ID khác nhau")
+        raise ValueError("Requires two accounts with distinct IDs")
     if type(amount) is not int or amount <= 0:
-        raise ValueError("amount phải là số nguyên dương")
+        raise ValueError("amount must be a positive integer")
 
     first, second = sorted((source, target), key=lambda a: a.id)
     with first.lock:
@@ -972,48 +972,48 @@ def transfer_between(
             return True
 ~~~
 
-**Hợp đồng bắt buộc:**
+**Mandatory contract:**
 
-- Các `Account.id` là **duy nhất và bất biến**.
-- Mọi đường ghi/đọc nhiều trường `balance` đều tham gia cùng giao thức khóa.
-- Không nơi nào giữ khóa rồi gọi hàm khác lấy theo thứ tự ngược.
-- Các thao tác số nguyên in-memory ở ví dụ không chứa I/O hoặc lỗi nghiệp vụ phát sinh sau khi bắt đầu ghi.
+- `Account.id` values are **unique and immutable**.
+- All code reading/writing multiple `balance` fields participates in the same lock protocol.
+- Nowhere holds a lock and calls another function acquiring locks in reverse order.
+- In-memory integer operations here involve no I/O or business failures once writes begin.
 
-### 23.1. Snapshot tổng tiền cũng cần đồng bộ
+### 23.1. Total-Funds Snapshots Also Need Synchronization
 
-Nếu đọc balance A dưới khóa A rồi thả trước khi đọc B dưới khóa B, chương trình có thể thu về **hai thời điểm khác nhau**. Muốn xác nhận tổng tiền tại **một thời điểm logic**, reader phải lấy các lock liên quan **theo cùng thứ tự**, hoặc dùng snapshot/version/transaction có bảo đảm tương đương.
+Reading balance A under lock A, releasing it, and reading balance B under lock B can observe **two different instants**. To verify total funds at **one logical instant**, readers must acquire relevant locks **in the same order**, or use snapshots/versions/transactions with equivalent guarantees.
 
-### 23.2. Không áp dụng trực tiếp qua nhiều process
+### 23.2. Not Directly Applicable Across Multiple Processes
 
-Nếu tài khoản được cập nhật từ nhiều API instance, mutex của từng object trong Python **không có hiệu lực trên process khác**. Khi đó bất biến phải được bảo vệ ở **lớp lưu trữ/giao thức chia sẻ**.
+If accounts update across multiple API instances, per-object Python mutexes **have no effect in other processes**. Invariants must then be protected at the **shared storage layer/protocol**.
 
-## 24. Deadlock, livelock, starvation và priority inversion
+## 24. Deadlock, Livelock, Starvation, and Priority Inversion
 
-| Hiện tượng | Bản chất | Ví dụ |
+| Phenomenon | Nature | Example |
 | --- | --- | --- |
-| **Deadlock** | Các tác vụ không thể tiến triển vì vòng phụ thuộc/chờ | A giữ X chờ Y, B giữ Y chờ X |
-| **Livelock** | Các tác vụ vẫn liên tục thử nhưng không hoàn tất việc hữu ích | Cả hai cùng nhả khóa rồi cùng thử lại mãi |
-| **Starvation** | Một tác vụ bị trì hoãn vô hạn hoặc quá lâu | Writer không giành được lock vì reader mới liên tục vào |
-| **Priority inversion** | Tác vụ ưu tiên cao bị trì hoãn do tài nguyên bởi tác vụ ưu tiên thấp giữ | H chờ khóa của L, M tranh CPU làm L chậm thả |
+| **Deadlock** | Tasks cannot advance due to a wait/dependency cycle | A holds X waiting for Y, B holds Y waiting for X |
+| **Livelock** | Tasks keep retrying/reacting without useful completion | Both release locks and retry identically forever |
+| **Starvation** | One task is delayed indefinitely or excessively | Writer never gets lock because readers enter nonstop |
+| **Priority inversion** | High-priority task delayed by resource held by low-priority task | H waits for L's lock while M hogs CPU delaying L |
 
-### 24.1. Livelock do “nhường nhau” lặp lại
+### 24.1. Livelock from Repeated "Yielding"
 
-Hai thread gặp xung đột, cùng nhả lock và thử lại **đúng cùng nhịp**, rồi lại xung đột. Cả hai vẫn hoạt động nhưng hệ thống không tạo tiến độ. **Backoff** phù hợp có thể giảm xác suất xung đột lặp lại, song không phải chứng minh tiến độ trong mọi trường hợp.
+Two threads hit a conflict, both release locks and retry **in lockstep**, colliding again. Both stay active yet the system makes no progress. Appropriate **backoff** reduces repeated collisions, though is not an unconditional progress proof in every case.
 
-### 24.2. Priority inheritance
+### 24.2. Priority Inheritance
 
-Khi L ưu tiên thấp giữ mutex mà H ưu tiên cao cần, một cơ chế **priority inheritance** có thể tạm nâng ưu tiên hiệu dụng của L để L sớm chạy tiếp và thả khóa. Nó không tự giải quyết deadlock, mọi dạng blocking hoặc tính đúng dữ liệu; còn phụ thuộc scheduler và primitive được hỗ trợ.
+When low-priority L holds a mutex needed by high-priority H, **priority inheritance** temporarily raises L's effective priority so L runs sooner and releases the lock. It does not solve deadlocks, all blocking forms, or data correctness; support depends on the OS scheduler and primitives.
 
-### 24.3. Safety khác liveness
+### 24.3. Safety Differs from Liveness
 
-- **Safety**: “trạng thái xấu không được xảy ra”, ví dụ không được xác nhận hai vé trên một chỗ.
-- **Liveness/progress**: “công việc hữu ích cuối cùng có thể hoàn thành” dưới những giả định về lịch và lỗi.
+- **Safety:** "bad states never occur," e.g., never issue two tickets for one seat.
+- **Liveness/progress:** "useful work can eventually finish" under scheduling and failure assumptions.
 
-Một thuật toán giữ bất biến rất chắc nhưng làm một luồng đợi mãi có thể đạt safety nhưng kém liveness. Ngược lại, một thuật toán chạy rất nhanh mà mất đơn hàng **không đạt safety**.
+An algorithm preserving invariants strictly while starving one thread forever achieves safety yet lacks liveness. Conversely, a blazingly fast algorithm losing orders **fails safety**.
 
-## 25. Async lock và những điểm `await`
+## 25. Async Locks and `await` Points
 
-Nhiều coroutine trên một event loop có thể chia sẻ `dict`/object và thay lượt khi `await`.
+Multiple coroutines on an event loop can share dicts/objects and switch turns at `await`.
 
 ~~~python
 import asyncio
@@ -1022,7 +1022,7 @@ import asyncio
 class AsyncInventory:
     def __init__(self, stock: int) -> None:
         if type(stock) is not int or stock < 0:
-            raise ValueError("stock không hợp lệ")
+            raise ValueError("invalid stock")
         self._stock = stock
         self._lock = asyncio.Lock()
 
@@ -1043,52 +1043,52 @@ async def demo() -> None:
     assert sorted((a, b)) == [False, True]
 
 
-# Khi tự chạy ở file Python:
+# When running in a Python script:
 # asyncio.run(demo())
 ~~~
 
-Vùng cập nhật mẫu **không có `await` bên trong**, nên hai coroutine trong cùng event loop đơn luồng cũng không xen vào ở giữa những lệnh thông thường; lock ở đây làm **giao thức đồng bộ rõ** nếu lớp mở rộng có điểm nhường.
+This sample update region **contains no `await`**, so two coroutines in a single-threaded event loop would not interleave between those statements anyway; the lock establishes an **explicit synchronization contract** if the class later adds yield points.
 
-### 25.1. `asyncio.Lock` không bảo vệ thread/process khác
+### 25.1. `asyncio.Lock` Does Not Protect Other Threads/Processes
 
-`asyncio.Lock` dành cho tác vụ bất đồng bộ trong event loop, **không phải mutex thread-safe hoặc process-safe** tổng quát. Nếu thread hoặc process khác cũng sửa trạng thái, phải có cơ chế thích hợp ở tầng chia sẻ đó.
+`asyncio.Lock` is for async tasks inside an event loop, **not a general thread-safe or process-safe mutex**. If other threads or processes mutate state, use mechanisms at that sharing tier.
 
-### 25.2. Có nên giữ lock qua I/O bất đồng bộ?
+### 25.2. Should You Hold Locks Across Async I/O?
 
 ~~~python
-# Pseudo-code, KHÔNG phải đề xuất để áp dụng máy móc:
+# Pseudocode, NOT a recommendation to apply blindly:
 # async with lock:
 #     await external_api_call()
 #     update_local_state()
 ~~~
 
-Giữ lock qua `await` có thể cần trong một thiết kế nhất định, nhưng cũng có thể tạo **head-of-line blocking**, rủi ro cancel/timeout và khó bảo đảm tiến độ. Và lock nội bộ **không tạo transaction phân tán** đối với API bên ngoài.
+Holding a lock across `await` may be necessary in some designs, yet can introduce **head-of-line blocking**, cancellation/timeout risks, and harder progress guarantees. Nor does a local lock **create a distributed transaction** across external APIs.
 
-Một hướng thiết kế khác là:
+An alternative pattern:
 
-1. Tạo trạng thái “đang xử lý” hoặc **version token** trong vùng khóa.
-2. Thả khóa rồi thực hiện I/O nếu hợp đồng cho phép.
-3. Lấy lại khóa và **kiểm tra version/điều kiện** trước khi commit.
+1. Mark state "in progress" or take a **version token** under lock.
+2. Release the lock before I/O if the contract allows.
+3. Re-acquire the lock and **verify version/conditions** before committing.
 
-Không được chuyển I/O ra ngoài lock rồi bỏ qua việc dữ liệu có thể thay đổi trong lúc chờ.
+Never move I/O outside a lock while ignoring that data can change during the wait.
 
-## 26. Message passing và dữ liệu bất biến
+## 26. Message Passing and Immutable Data
 
-Một phương án giảm nhu cầu mutex là **không chia sẻ dữ liệu có thể sửa đổi**:
+One way to reduce mutex needs is **not sharing mutable data**:
 
-- Dùng **immutable snapshot** cho nhiều tác vụ chỉ đọc.
-- **Chuyển quyền sở hữu** để chỉ một worker sửa một object tại một thời điểm.
-- Gửi **message** tới một owner giữ trạng thái, thay vì cho mọi thread sửa trực tiếp.
+- Give **immutable snapshots** to read-only tasks.
+- **Transfer ownership** so only one worker mutates an object at a time.
+- Send **messages** to an owner managing state, rather than letting all threads mutate directly.
 
 ~~~mermaid
 flowchart LR
-    A["Worker A"] -->|"Reserve"| Q["Queue thông điệp"]
+    A["Worker A"] -->|"Reserve"| Q["Message queue"]
     B["Worker B"] -->|"Reserve"| Q
-    Q --> O["Inventory owner xử lý tuần tự"]
-    O --> S["Stock và confirmed orders"]
+    Q --> O["Inventory owner processes sequentially"]
+    O --> S["Stock and confirmed orders"]
 ~~~
 
-### 26.1. Queue có đồng bộ giữa thread
+### 26.1. Queues Synchronize Across Threads
 
 ~~~python
 from queue import Queue
@@ -1103,7 +1103,7 @@ def worker() -> None:
     while True:
         item = events.get()
         try:
-            if item is None:  # Sentinel đóng queue theo hợp đồng.
+            if item is None:  # Sentinel closing the queue per contract.
                 return
             results.append(item * 2)
         finally:
@@ -1121,61 +1121,61 @@ thread.join()
 assert results == [2, 4, 6]
 ~~~
 
-Có **một consumer**, nên `results` chỉ có một writer; main thread chỉ đọc kết quả **sau join**. `queue.Queue` đồng bộ **thao tác queue**, không tự bảo vệ mọi dữ liệu mà worker sửa bên ngoài queue.
+There is **one consumer**, so `results` has a single writer; the main thread reads `results` only **after join**. `queue.Queue` synchronizes **queue operations**, not every object workers mutate outside the queue.
 
-### 26.2. Channel không tự sao chép object
+### 26.2. Channels Do Not Automatically Copy Objects
 
-Channel trong Go/Rust và những runtime khác có thể làm giao thức truyền thông rõ hơn. Nhưng nếu gửi **con trỏ tới cùng đối tượng có thể sửa**, vẫn phải suy luận về ownership và synchronization.
+Channels in Go/Rust and other runtimes clarify communication protocols. Yet sending a **pointer to a mutable object** still requires reasoning about ownership and synchronization.
 
-Trong Rust, `Arc<Mutex<T>>` có thể chia sẻ ownership và bảo vệ truy cập T bằng mutex; nó **không ngăn mọi deadlock hoặc lỗi nghiệp vụ**. Trong Go, mutex và channel đều là công cụ hợp lệ; lựa chọn theo cách **trạng thái và thông điệp** được tổ chức.
+In Rust, `Arc<Mutex<T>>` shares ownership while guarding `T` with a mutex; it **does not prevent deadlocks or business bugs**. In Go, both mutexes and channels are valid tools; choose based on how **state and messages** are structured.
 
-## 27. Khóa có phạm vi hiệu lực: thread, process, database và cluster
+## 27. Lock Effective Scope: Thread, Process, Database, and Cluster
 
-Một câu hỏi bắt buộc trước khi chọn lock: **những bên nào có thể cập nhật dữ liệu, và chúng có cùng nhìn thấy cơ chế khóa này không?**
+A mandatory question before picking a lock: **which parties can update the data, and do they all see this locking mechanism?**
 
-| Tầng | Ví dụ trạng thái chung | Cơ chế có thể phù hợp |
+| Layer | Example shared state | Mechanisms that may fit |
 | --- | --- | --- |
-| Nhiều thread trong **một process** | Object, list, dict trong RAM | Mutex/atomic/queue của runtime |
-| Nhiều process **cùng máy** | Shared memory, file dùng chung | IPC, process-shared synchronization, khóa file đúng hợp đồng |
-| Nhiều API instance | Bản ghi trong DB | DB transaction, điều kiện cập nhật, constraint |
-| Nhiều máy qua mạng | Job, lease, tài nguyên phân tán | Giao thức nhất quán, fencing, idempotency, transaction phù hợp |
+| Multiple threads in **one process** | Objects, lists, dicts in RAM | Runtime mutex/atomics/queues |
+| Multiple processes on **same machine** | Shared memory, shared files | IPC, process-shared sync, proper file locks |
+| Multiple API instances | Records in a DB | DB transactions, conditional updates, constraints |
+| Multiple machines over a network | Jobs, leases, distributed resources | Consistency protocols, fencing, idempotency, proper transactions |
 
-### 27.1. Mutex Python không phải mutex của cả cluster
+### 27.1. A Python Mutex Is Not a Cluster-Wide Mutex
 
-Nếu máy chủ A và B đều chạy cùng mã:
+If servers A and B both run:
 
 ~~~python
 lock = threading.Lock()
 ~~~
 
-thì chúng tạo **hai lock khác nhau** trong **hai không gian nhớ khác nhau**. A lấy lock của A **không cấm** B cập nhật cùng hàng DB.
+they create **two separate locks** in **two separate memory spaces**. A holding A's lock **does not stop** B from updating the same DB row.
 
-Đây là lỗi thường gặp khi chuyển một ứng dụng chạy một process sang nhiều worker process hoặc autoscaling nhiều máy. Code nghiệp vụ nhìn như không đổi, nhưng **ranh giới đồng bộ đã thay đổi**.
+This bug commonly bites apps scaling from one process to multiple worker processes or autoscaled hosts. Business code looks identical, yet **synchronization boundaries changed**.
 
-### 27.2. Khóa file cũng có phạm vi và ngữ nghĩa riêng
+### 27.2. File Locks Also Have Specific Scopes and Semantics
 
-Một số OS hỗ trợ khóa file hoặc vùng byte; chúng có thể là **advisory locks** (bên khác phải tự tuân thủ) hoặc có các đặc tính đặc biệt tùy hệ. Không được mặc định khóa file hoạt động giống nhau trên Windows, Linux, NFS và mọi filesystem.
+Some OSes support file or byte-range locks; they may be **advisory locks** (other participants must opt in) or have OS-specific quirks. Never assume file locks behave identically across Windows, Linux, NFS, and all filesystems.
 
-Khi tính đúng phụ thuộc vào khóa file, phải kiểm chứng **API, filesystem, phạm vi tiến trình và hành vi khi crash**.
+When correctness relies on file locks, verify **the API, filesystem, process scope, and crash behavior**.
 
-## 28. Ràng buộc dữ liệu phải được thực thi ở nơi mọi writer gặp nhau
+## 28. Data Constraints Must Be Enforced Where All Writers Meet
 
-Nếu hàng tồn kho được lưu trong DB và có nhiều API instance, kiểm tra `available > 0` bằng một `SELECT` rồi mới `UPDATE` **riêng rẽ, không có giao thức transaction/conditional update**, dễ tạo race.
+If inventory resides in a DB across multiple API instances, checking `available > 0` via a `SELECT` followed by a **separate `UPDATE` lacking transactions/conditional updates** invites races.
 
-### 28.1. Cách không an toàn: check rồi act qua hai yêu cầu
+### 28.1. Unsafe Approach: Separate Check Then Act
 
 ~~~sql
--- Pseudocode SAI nếu hai bước không được đồng bộ phù hợp.
+-- BROKEN pseudocode if both steps lack proper synchronization.
 SELECT available FROM inventory WHERE sku = :sku;
--- Ứng dụng thấy available=1 và cho rằng còn hàng.
+-- Application sees available=1 and assumes stock exists.
 UPDATE inventory SET available = 0 WHERE sku = :sku;
 ~~~
 
-Hai transaction có thể cùng đọc `1` rồi cùng ghi `0`, báo hai đơn thành công.
+Two transactions can both read `1` and both write `0`, reporting two orders succeeded.
 
-### 28.2. Conditional update nguyên tử theo cơ chế DB
+### 28.2. Atomic Conditional Update via DB Mechanisms
 
-Trong một RDBMS có hỗ trợ cú pháp tương ứng như PostgreSQL, có thể dùng:
+In an RDBMS supporting corresponding syntax such as PostgreSQL:
 
 ~~~sql
 UPDATE inventory
@@ -1185,16 +1185,16 @@ WHERE sku = :sku
 RETURNING available;
 ~~~
 
-Một `UPDATE` có điều kiện trong DB phù hợp cho phép hàng được cập nhật **chỉ khi điều kiện vẫn thỏa dưới cơ chế concurrency control của DB**. Ứng dụng kiểm tra số hàng được trả về hoặc số hàng bị ảnh hưởng:
+A conditional `UPDATE` in an appropriate DB updates the row **only when the condition still holds under the DB's concurrency control**. The app checks returned or affected rows:
 
-- **Một hàng**: trừ thành công.
-- **Không hàng nào**: không có hàng phù hợp hoặc hết hàng theo điều kiện.
+- **One row:** decremented successfully.
+- **Zero rows:** no matching row or out of stock per condition.
 
-**Lưu ý:** không phải mọi DB hoặc driver có cùng cú pháp `RETURNING`; cú pháp minh họa theo PostgreSQL. Phải dựa vào **isolation, locking và semantics thực của engine**.
+**Note:** not all DBs or drivers share `RETURNING` syntax; syntax follows PostgreSQL for illustration. Rely on the **actual isolation, locking, and engine semantics**.
 
-### 28.3. Cập nhật kho và tạo đơn phải cùng transaction
+### 28.3. Inventory Update and Order Creation Must Share a Transaction
 
-Nếu trừ tồn kho thành công nhưng `INSERT orders` thất bại, hệ thống không được làm mất một đơn vị hàng. Có thể dùng transaction:
+If stock deduction succeeds yet `INSERT orders` fails, the system must not lose a unit of stock. Use a transaction:
 
 ~~~sql
 BEGIN;
@@ -1204,664 +1204,660 @@ SET available = available - 1
 WHERE sku = :sku AND available > 0
 RETURNING available;
 
--- Ở tầng ứng dụng: nếu UPDATE không trả hàng, ROLLBACK.
--- Chỉ khi UPDATE thành công:
+-- Application layer: if UPDATE returns no rows, ROLLBACK.
+-- Only when UPDATE succeeds:
 INSERT INTO reservations(request_id, sku)
 VALUES (:request_id, :sku);
 
 COMMIT;
 ~~~
 
-Đoạn này là **kịch bản SQL và nhánh điều khiển ở tầng ứng dụng**, không phải script SQL tự chạy hoàn chỉnh: ứng dụng phải **ROLLBACK** nếu UPDATE không có hàng hoặc INSERT lỗi; chỉ commit khi mọi bước thành công.
+This is an **illustrative SQL and application-branch flow**, not a self-contained runnable SQL script: the application must **ROLLBACK** if UPDATE affects zero rows or INSERT errors, committing only when all steps succeed.
 
-Có thể tăng bảo vệ bằng:
+Strengthen protection with:
 
-- `CHECK (available >= 0)` trên schema phù hợp.
-- `UNIQUE(request_id)` để chống ghi trùng theo khóa idempotency.
-- Foreign key và các constraint đúng miền nghiệp vụ.
-- Kiểm thử transaction rollback, retry và crash.
+- `CHECK (available >= 0)` in compatible schemas.
+- `UNIQUE(request_id)` to block duplicate writes on idempotency keys.
+- Foreign keys and domain constraints.
+- Testing transaction rollbacks, retries, and crashes.
 
-### 28.4. Constraint là lớp phòng vệ cuối
+### 28.4. Constraints Are the Last Line of Defense
 
-Mutex trong API giúp tổ chức mã; constraint ở DB ngăn một số trạng thái không hợp lệ **ngay cả khi có đường cập nhật khác**. Tuy nhiên một `CHECK` chỉ nhìn từng hàng không tự bảo vệ mọi bất biến **xuyên bảng** hoặc hiệu ứng ngoài DB.
+API mutexes organize application code; DB constraints block invalid states **even when another write path exists**. Still, a single-row `CHECK` cannot automatically enforce every **cross-table** invariant or external side effect.
 
-**Đặt bất biến tại lớp có khả năng bảo đảm nó trước mọi writer liên quan.**
+**Place invariants at the layer capable of enforcing them across all relevant writers.**
 
-## 29. Giao dịch DB và tính nhất quán nhiều hàng
+## 29. DB Transactions and Multi-Row Consistency
 
-Chuyển tiền từ A sang B trong DB là ví dụ cần cập nhật **hai hàng** theo một đơn vị:
+Transferring funds from A to B in a DB updates **two rows** as one unit:
 
 ~~~text
 BEGIN TRANSACTION
-    kiểm tra A, B hợp lệ
-    kiểm tra A đủ tiền
-    trừ A
-    cộng B
-    ghi ledger
+    validate A, B
+    check A has sufficient balance
+    deduct A
+    credit B
+    write ledger
 COMMIT
 ~~~
 
-Nếu lỗi trước commit, transaction phải **rollback** theo bảo đảm DB tương ứng; nếu commit thành công, các thay đổi liên quan phải cùng thuộc kết quả giao dịch theo hợp đồng.
+On error before commit, the transaction must **roll back** per DB guarantees; upon commit, all changes belong together per contract.
 
-### 29.1. Row locks và thứ tự khóa
+### 29.1. Row Locks and Lock Ordering
 
-Trong DB hỗ trợ row-level locking, có thể khóa các hàng liên quan **theo ID nhất quán** để giảm khả năng deadlock. Ví dụ khái niệm:
+In DBs supporting row-level locking, lock related rows **in a consistent ID order** to reduce deadlocks. Conceptual example:
 
 ~~~sql
 BEGIN;
--- Khóa tài khoản có ID nhỏ hơn trước.
+-- Lock account with smaller ID first.
 SELECT balance FROM accounts WHERE id = :smaller_id FOR UPDATE;
 SELECT balance FROM accounts WHERE id = :larger_id  FOR UPDATE;
--- Ứng dụng kiểm tra giá trị và thực hiện UPDATE theo hợp đồng.
--- Nếu lỗi: ROLLBACK. Nếu mọi bước thành công: COMMIT.
+-- Application checks values and performs UPDATEs per contract.
+-- On error: ROLLBACK. When all steps succeed: COMMIT.
 ~~~
 
-Mã không trình bày đầy đủ quy tắc kiểm tra tiền tệ, kiểu số và rollback; mục tiêu là cho thấy **thứ tự lấy lock DB cần được thống nhất**.
+The snippet omits full currency checks, numeric types, and rollback logic; its purpose is showing **consistent DB lock acquisition order**.
 
-### 29.2. Isolation level có ảnh hưởng gì?
+### 29.2. How Do Isolation Levels Matter?
 
-Một số mức cô lập thường gặp trong hệ quan hệ gồm:
+Common relational isolation levels include:
 
-- **Read Committed**: thường ngăn đọc dữ liệu chưa commit, nhưng có thể có những hiện tượng khác tùy engine và truy vấn.
-- **Repeatable Read**: bổ sung bảo đảm về quan sát lặp lại theo đặc tả engine; không suy rằng mọi DB có cùng định nghĩa hoặc cùng cách chống phantom/serialization anomaly.
-- **Serializable**: hướng tới kết quả tương đương một lịch tuần tự theo ngữ nghĩa của DB; engine có thể **từ chối/abort transaction** khi phát hiện xung đột, khiến ứng dụng phải retry hợp lệ.
+- **Read Committed:** generally prevents reading uncommitted data, though other anomalies can occur depending on engine and queries.
+- **Repeatable Read:** adds repeatable-read guarantees per engine spec; do not assume every DB shares identical definitions or phantom/serialization anomaly prevention.
+- **Serializable:** aims for outcomes equivalent to some serial schedule per DB semantics; the engine may **abort transactions** on conflict, requiring valid application retries.
 
-Không phải cứ viết `BEGIN/COMMIT` là đã loại bỏ tất cả race nghiệp vụ. Phải chọn **isolation, lock, điều kiện cập nhật và constraint** sao cho bảo vệ đúng bất biến.
+Writing `BEGIN/COMMIT` alone does not eliminate all business races. Pick **isolation, locks, update conditions, and constraints** protecting your invariants.
 
-### 29.3. Lost update và write skew
+### 29.3. Lost Update and Write Skew
 
-**Lost update**: hai thao tác ghi đè một kết quả dựa trên giá trị cũ.
+**Lost update:** two operations overwrite an outcome using stale reads.
 
-**Write skew**: hai transaction đọc một bất biến liên quan nhiều hàng, rồi mỗi transaction cập nhật **hàng khác nhau**, khiến tổng thể vi phạm bất biến dù không cùng ghi một hàng. Ví dụ tối thiểu phải có ít nhất một bác sĩ trực; hai bác sĩ đang trực cùng thấy “người kia vẫn trực”, mỗi người đánh dấu mình nghỉ.
+**Write skew:** two transactions read a multi-row invariant and update **different rows**, jointly violating the invariant despite never writing the same row. Example: requiring at least one doctor on call; two on-call doctors both see "the other is on call" and mark themselves off duty.
 
 ~~~text
-Ban đầu: doctor A = on, doctor B = on
-T1 đọc A=on, B=on; quyết định cho A nghỉ
-T2 đọc A=on, B=on; quyết định cho B nghỉ
-T1 ghi A=off
-T2 ghi B=off
-Kết quả: không ai trực
+Initial: doctor A = on, doctor B = on
+T1 reads A=on, B=on; decides A goes off duty
+T2 reads A=on, B=on; decides B goes off duty
+T1 writes A=off
+T2 writes B=off
+Result: nobody on call
 ~~~
 
-Row lock chỉ trên hàng **mỗi transaction sẽ ghi** không nhất thiết bảo vệ bất biến **“ít nhất một hàng đang on”**. Cần cơ chế cô lập hoặc ràng buộc dữ liệu phù hợp với bất biến nhiều hàng.
+Row locks solely on the row **each transaction writes** may not protect the **"at least one row is on"** invariant. Multi-row invariants need stronger isolation or explicit constraints.
 
-### 29.4. Crash và durability
+### 29.4. Crashes and Durability
 
-Mutex trong RAM không khiến transaction sống qua việc process bị kill. DB có cơ chế commit/log/durability riêng, nhưng **lưu bền vững** và **tính nhất quán ngoài DB** (như gửi email hay publish message) là hai vấn đề khác nhau. Đừng gộp một HTTP call bên ngoài vào transaction rồi kỳ vọng DB tự rollback được dịch vụ ngoài.
+RAM mutexes do not survive process termination. DBs have commit/log/durability mechanisms, yet **durable persistence** and **external consistency** (sending email or publishing messages) are distinct problems. Never embed an external HTTP call inside a transaction expecting the DB to roll back the external service.
 
-## 30. TOCTOU: kiểm tra một lần, dùng sau khi trạng thái đã đổi
+## 30. TOCTOU: Check Once, Use After State Has Changed
 
-**Time of Check to Time of Use (TOCTOU)** là họ lỗi xảy ra khi một điều kiện được kiểm tra, sau đó trạng thái có thể thay đổi **trước khi hành động dựa trên điều kiện**.
+**Time of Check to Time of Use (TOCTOU)** is a bug class where a condition is checked, leaving state free to change **before acting on that check**.
 
-Ví dụ:
+Example:
 
 ~~~text
-A: Kiểm tra file thuộc đúng chủ sở hữu
-B: Thay thế path/symlink hoặc thay tài nguyên đích
-A: Mở file dựa vào kết quả kiểm tra cũ
+A: Checks file belongs to valid owner
+B: Swaps path/symlink or target resource
+A: Opens file relying on stale check
 ~~~
 
-Đây không chỉ là race ở bộ đếm. Nó có thể trở thành **lỗ hổng bảo mật** nếu đối tượng kiểm tra và đối tượng sử dụng không còn là một thực thể như dự định.
+This is not merely a counter race. It can become a **security vulnerability** when the checked object and used object are no longer the same entity.
 
-### 30.1. Không phải lúc nào thêm mutex trong app cũng đủ
+### 30.1. Adding an In-App Mutex Is Not Always Enough
 
-Nếu thread/process/đối tượng bên ngoài có thể thay filesystem hoặc DB mà **không tham gia mutex của app**, khóa nội bộ không ngăn được TOCTOU.
+If external threads/processes/actors can alter the filesystem or DB **outside the app's mutex**, internal locks cannot stop TOCTOU.
 
-Giải pháp thường đi theo hướng:
+Typical remedies:
 
-- Dùng API hệ điều hành **thao tác trực tiếp trên handle** có quan hệ với đối tượng đã mở.
-- Dùng **conditional update** hoặc transaction của DB thay vì kiểm tra rồi ghi tách rời.
-- Dùng **version token/compare-and-swap** ở tài nguyên có hỗ trợ.
-- Giới hạn quyền và tránh truy cập path không tin cậy theo cách mơ hồ.
+- Use OS APIs **operating directly on opened handles** tied to the verified object.
+- Use **conditional updates** or DB transactions rather than split check-then-write.
+- Use **version tokens/compare-and-swap** where resources support them.
+- Restrict permissions and avoid trusting ambiguous mutable paths.
 
-### 30.2. Recheck không luôn đủ
+### 30.2. Rechecking Is Not Always Sufficient
 
-Kiểm tra lại ngay trước khi ghi vẫn có thể để lại **một khoảng** mà trạng thái đổi tiếp. Muốn bảo đảm, thao tác kiểm tra và sử dụng phải được **gộp thành hành động có ngữ nghĩa nguyên tử** hoặc được bảo vệ bằng cơ chế mà **mọi writer liên quan** cùng phải tuân thủ.
+Rechecking right before writing still leaves **a gap** where state can change again. Guarantees require **fusing check and use into one atomic operation** or protecting via a mechanism **all relevant writers** obey.
 
-## 31. Phân tán: distributed lock, lease và fencing token
+## 31. Distributed Systems: Distributed Locks, Leases, and Fencing Tokens
 
-Trong hệ nhiều máy, một số dịch vụ sử dụng **distributed lock** hoặc **lease** để chỉ một worker được phép xử lý tài nguyên trong một khoảng thời gian. Nhưng sự cố mạng, tiến trình bị pause và clock tạo ra những trường hợp khó:
+Across multiple machines, services sometimes use **distributed locks** or **leases** so one worker operates on a resource for a bounded window. Network glitches, process pauses, and clock skew create tricky cases:
 
 ~~~text
-Worker A được cấp lease, bắt đầu xử lý
-A bị pause rất lâu
-Lease của A hết hạn
-Worker B lấy lease mới và ghi dữ liệu
-A thức dậy, tưởng mình còn quyền và ghi dữ liệu cũ
+Worker A receives lease, starts work
+A pauses for a long time
+A's lease expires
+Worker B acquires new lease and writes data
+A wakes up, thinks it still owns lock, and writes stale data
 ~~~
 
-**Lease hết hạn không tự ngăn worker cũ tiếp tục thực hiện hành động**, nếu tài nguyên đích không kiểm tra quyền còn hợp lệ ở thời điểm ghi.
+**Lease expiry does not automatically stop a stale worker from acting**, unless the target resource verifies validity at write time.
 
-### 31.1. Fencing token
+### 31.1. Fencing Tokens
 
-Một giải pháp trong hệ phù hợp là mỗi lần cấp quyền sở hữu mới có một **token tăng đơn điệu**:
+One solution in compatible systems issues a **monotonically increasing token** with each ownership grant:
 
 ~~~text
-A nhận token 41
-Lease của A hết hạn
-B nhận token 42
-Tài nguyên đích chấp nhận token 42
-A gửi yêu cầu muộn với token 41
-Tài nguyên đích TỪ CHỐI token 41
+A receives token 41
+A's lease expires
+B receives token 42
+Target resource accepts token 42
+A sends late request with token 41
+Target resource REJECTS token 41
 ~~~
 
-Điểm quan trọng: **chính tài nguyên đích phải kiểm tra token** theo giao thức đáng tin; chỉ có một số token trong app mà phía ghi không xác minh thì không bảo vệ được.
+Key condition: **the target resource itself must enforce the token** reliably; checking a token solely inside the app without target enforcement offers no protection.
 
-### 31.2. Những giới hạn cần ghi rõ
+### 31.2. Limits to State Explicitly
 
-- Distributed lock không tự bảo đảm **durability** hay toàn vẹn của mọi side effect.
-- Khi mạng phân vùng, không thể giả định mọi worker đều nhìn thấy cùng trạng thái tức thì.
-- Clock và timeout phải được thiết kế theo hợp đồng; không suy “hết 30 giây thì mọi process cũ chắc chắn đã dừng”.
-- Một leader hoặc lease có thể giúp điều phối, nhưng giao thức tính đúng còn phụ thuộc **fencing, transaction, idempotency và dữ liệu đích**.
+- Distributed locks do not guarantee **durability** or all-or-nothing side effects.
+- During network partitions, workers cannot all observe the same instantaneous state.
+- Clocks and timeouts must be designed per contract; never assume "after 30 seconds every old process has definitely stopped."
+- Leaders or leases help coordinate, yet correctness still depends on **fencing, transactions, idempotency, and target storage**.
 
-### 31.3. Khi nào không cần distributed lock?
+### 31.3. When Are Distributed Locks Unnecessary?
 
-Nếu nhu cầu là giữ một cột stock không âm, một **conditional UPDATE trong DB** có thể trực tiếp bảo vệ bất biến với ít thành phần hơn. Dùng distributed lock cho mọi hành động có thể làm tăng độ phức tạp mà **không bổ sung bảo đảm cần thiết**.
+If you just need to keep a stock column non-negative, a **conditional UPDATE in the DB** directly protects the invariant with fewer moving parts. Reaching for distributed locks everywhere adds complexity without **adding needed guarantees**.
 
-## 32. Retry, idempotency và thông điệp được gửi trùng
+## 32. Retries, Idempotency, and Duplicate Messages
 
-Trong mạng, client có thể timeout dù server đã ghi thành công. Nếu client retry, một yêu cầu nghiệp vụ có thể đến **nhiều lần**.
+Over networks, clients can time out even when the server committed successfully. If clients retry, one business request can arrive **multiple times**.
 
-### 32.1. Idempotency key
+### 32.1. Idempotency Keys
 
-Một thiết kế đặt hàng có thể nhận `request_id` duy nhất:
+An ordering API can accept a unique `request_id`:
 
 ~~~text
 Request: reserve(sku="BOOK1", request_id="REQ-123")
 Server:
-    nếu request_id đã có kết quả -> trả lại kết quả trước
-    nếu chưa có -> cố tạo reservation trong transaction
-    lưu request_id và kết quả cùng giao thức bền vững
+    if request_id already has a result -> return prior result
+    if not -> attempt creating reservation in transaction
+    persist request_id and result durably together
 ~~~
 
-Cơ chế phải chống được trường hợp **hai request cùng ID tới đồng thời**; kiểm tra “ID chưa có” rồi insert ở hai lần riêng biệt **không đủ**. Constraint unique và transaction hoặc primitive lưu trữ có khả năng tương ứng thường là phần quan trọng.
+The mechanism must withstand **two concurrent requests with the same ID**; checking "ID absent" then inserting separately **is insufficient**. Unique constraints and transactions or atomic storage primitives are key.
 
-### 32.2. Idempotency khác mutual exclusion
+### 32.2. Idempotency Differs from Mutual Exclusion
 
-- **Mutual exclusion**: ngăn hai tác vụ cùng thao tác trên vùng trạng thái theo giao thức.
-- **Idempotency**: gửi lại cùng yêu cầu **không gây side effect thêm** ngoài một lần thành công logic.
-- **Durability**: kết quả đã commit được lưu theo bảo đảm được hứa.
-- **Exactly-once effect**: một mục tiêu ứng dụng phức tạp hơn phát thông điệp “exactly once”, cần nói rõ **ranh giới hiệu ứng và điều kiện lỗi**.
+- **Mutual exclusion:** prevents two tasks from entering a state region concurrently per protocol.
+- **Idempotency:** repeating the same request **causes no extra side effects** beyond one logical success.
+- **Durability:** committed outcomes survive per promised guarantees.
+- **Exactly-once effect:** a harder application-level goal than broker "exactly-once delivery," requiring explicit **effect boundaries and failure modes**.
 
-Một mutex in-memory không khiến request đã xử lý được nhớ lại sau khi server restart.
+An in-memory mutex does not make processed requests remembered across server restarts.
 
-### 32.3. Transactional outbox
+### 32.3. Transactional Outbox
 
-Nếu một thao tác cần vừa ghi DB vừa gửi message, có thể ghi **event vào bảng outbox trong cùng DB transaction** với dữ liệu nghiệp vụ, sau đó một worker phát event ra broker. Consumer cần xử lý retry/idempotency vì event có thể bị gửi lại.
+When an operation must both write DB state and emit a message, write the **event into an outbox table inside the same DB transaction** as business data, and have a worker publish it afterward. Consumers must handle retries/idempotency since events can redeliver.
 
-Outbox giúp thu hẹp vấn đề “DB đã commit nhưng publish chưa thành công”, **không tự đảm bảo** mọi consumer xử lý chính xác một lần.
+Outboxes bridge "DB committed yet publish failed," **without automatically guaranteeing** every consumer processes exactly once.
 
-## 33. Chi phí khóa: contention, thời gian giữ lock và Amdahl
+## 33. Lock Costs: Contention, Hold Time, and Amdahl's Law
 
-Khóa giúp tính đúng, nhưng có chi phí:
+Locks buy correctness at a price:
 
-- Nhiều luồng chờ cùng một lock (**contention**).
-- Kernel/runtime có thể thực hiện block/wakeup hoặc spin.
-- Cache line của trạng thái khóa di chuyển giữa các core.
-- Critical section dài tạo **head-of-line blocking**.
-- Số lần chuyển ngữ cảnh, cache miss và scheduler delay có thể tăng.
+- Threads waiting for the same lock (**contention**).
+- Kernel/runtime sleep/wakeup or spinning overhead.
+- Cache lines holding lock state bouncing between cores.
+- Long critical sections causing **head-of-line blocking**.
+- Elevated context switches, cache misses, and scheduler delays.
 
-### 33.1. Luật Amdahl
+### 33.1. Amdahl's Law
 
-Trong mô hình lý tưởng nếu phần công việc tuần tự chiếm tỷ lệ s và phần còn lại song song hóa hoàn hảo trên N worker:
+In an ideal model where the serial portion occupies fraction \(s\) and the rest parallelizes perfectly across \(N\) workers:
 
 \[
 S(N)\le\frac{1}{s+\frac{1-s}{N}}.
 \]
 
-Với \(s=0{,}2\) và \(N=8\):
+With \(s=0.2\) and \(N=8\):
 
 \[
-S(8)\le\frac{1}{0{,}2+0{,}8/8}=\frac{10}{3}\approx3{,}33.
+S(8)\le\frac{1}{0.2+0.8/8}=\frac{10}{3}\approx3.33.
 \]
 
-Tám worker không tự tạo tăng tốc 8 lần vì **20% công việc tuần tự** giới hạn khả năng tăng tốc. Lock contention, I/O và overhead còn có thể làm thực tế **thấp hơn giới hạn lý tưởng**.
+Eight workers do not give 8× speedup because **20% serial work** caps scaling. Lock contention, I/O, and overhead pull actual speed **even below the ideal bound**.
 
-### 33.2. Critical section ngắn không bảo đảm hết contention
+### 33.2. Short Critical Sections Do Not Guarantee Zero Contention
 
-Nếu 100 luồng liên tục lấy cùng một lock để tăng bộ đếm, mỗi lần giữ khóa rất ngắn nhưng **tần suất** cực cao có thể tạo cache contention. Có thể cân nhắc:
+If 100 threads continuously grab the same lock to increment a counter, even tiny hold times at extreme frequency cause severe cache contention. Options:
 
-- Bộ đếm atomic phù hợp nếu chỉ cần một biến độc lập.
-- **Sharded counters** rồi tổng hợp định kỳ.
-- Gom nhiều cập nhật thành **batch**.
-- Cho mỗi worker giữ trạng thái cục bộ rồi merge có hợp đồng.
+- Appropriate atomic counters when only one standalone variable is needed.
+- **Sharded counters** aggregated periodically.
+- **Batching** multiple updates.
+- Keeping worker-local state merged cleanly under contract.
 
-Không nên tối ưu bỏ khóa khi chưa đo và chưa chứng minh bất biến còn được bảo vệ.
+Never drop locks before measuring and proving invariants remain intact.
 
-### 33.3. Granularity của lock
+### 33.3. Lock Granularity
 
-| Thiết kế | Lợi ích | Rủi ro |
+| Design | Benefits | Risks |
 | --- | --- | --- |
-| Một global lock | Dễ hiểu, dễ bảo vệ bất biến nhiều trường | Tăng contention khi dữ liệu độc lập |
-| Lock theo object/shard | Nhiều cập nhật độc lập có thể song song | Thứ tự khóa, snapshot nhiều shard phức tạp |
-| RW lock | Nhiều reader có thể chạy cùng lúc | Overhead, starvation, upgrade khó |
-| Atomic/copy-on-write | Có thể giảm khóa cho một số workload | Memory ordering, lifetime và chi phí sao chép |
+| One global lock | Simple, easy to guard multi-field invariants | High contention on independent data |
+| Per-object / per-shard lock | Independent updates run concurrently | Lock ordering, complex multi-shard snapshots |
+| RW lock | Many concurrent readers | Overhead, starvation, upgrade hazards |
+| Atomics / copy-on-write | Cuts locking for some workloads | Memory ordering, lifetimes, copy overhead |
 
-**Chọn độ hạt theo ranh giới bất biến**, không theo sở thích cá nhân với lock to hay nhỏ.
+**Choose lock granularity by invariant boundaries**, not personal preference for big or small locks.
 
-### 33.4. False sharing
+### 33.4. False Sharing
 
-Hai biến không liên quan nằm **cùng cache line** có thể tạo tranh chấp cache khi hai core liên tục ghi chúng, dù mỗi thread chỉ sửa biến của mình. Đây là **false sharing**.
+Two unrelated variables sitting on **the same cache line** create cache contention when two cores write them frequently, even though each thread touches only its own variable. This is **false sharing**.
 
-Có thể tối ưu bằng bố trí dữ liệu và padding theo nền tảng khi profiling chứng minh cần; không nên thêm padding khắp nơi vì nó tăng RAM và có thể làm locality cho đọc tuần tự kém hơn.
+You can mitigate it with data layout and platform padding when profiling proves it necessary; avoid blind padding everywhere since it bloats RAM and hurts sequential read locality.
 
-## 34. Kiểm thử tính đúng của chương trình đồng thời
+## 34. Testing Correctness of Concurrent Programs
 
-Đặc điểm khó của lỗi cạnh tranh là **không phải mọi lần chạy đều tái hiện cùng interleaving**. Một chương trình chạy đúng 1.000 lần vẫn có thể sai lần thứ 1.001 khi scheduler, tải, CPU hoặc dữ liệu khác đi.
+The difficulty of concurrency bugs is that **not every run reproduces the same interleaving**. Code passing 1,000 times can fail on run 1,001 when scheduler, load, CPU, or data shifts.
 
-### 34.1. Bắt đầu từ một bất biến đo được
+### 34.1. Start from Measurable Invariants
 
-Ví dụ hệ thống đặt chỗ ban đầu có `initial_stock = 100`:
+For a booking system with `initial_stock = 100`:
 
 \[
 \text{remaining}+\text{unique\_confirmed}=100.
 \]
 
-Với mô hình không hủy đơn hoặc bổ sung hàng, những điều kiện cần kiểm tra sau mọi batch yêu cầu gồm:
+Without cancellations or restocks, check after every request batch:
 
 - `0 <= remaining <= 100`.
 - `unique_confirmed <= 100`.
-- Không có hai xác nhận cho cùng một `request_id`.
-- Tổng tồn kho + xác nhận bằng số hàng ban đầu.
-- Mỗi request được gán **một kết quả nghiệp vụ** theo idempotency contract.
+- No two confirmations share the same `request_id`.
+- Remaining stock + confirmed equals initial stock.
+- Every request maps to **one business outcome** per idempotency contract.
 
-Kiểm tra **chỉ remaining không âm** không phát hiện được ví dụ hai đơn cùng thấy chỗ cuối.
+Checking **only `remaining >= 0`** misses two orders both claiming the last unit.
 
-### 34.2. Kiểm thử interleaving có chủ đích
+### 34.2. Deliberate Interleaving Tests
 
-Dùng công cụ đồng bộ thử nghiệm như `Barrier`, `Event` hoặc hook có kiểm soát để dừng hai thread ở những điểm:
+Use test synchronization helpers like `Barrier`, `Event`, or controlled hooks to pause two threads at critical points:
 
-1. Trước khi đọc trạng thái.
-2. Sau khi đọc nhưng trước khi ghi.
-3. Trước commit và sau commit.
-4. Trước khi thả lock và trước khi lấy lại.
+1. Before reading state.
+2. After reading and before writing.
+3. Before and after commit.
+4. Before releasing and before re-acquiring locks.
 
-Mục tiêu là tạo **những lịch thực thi bất lợi cụ thể** thay vì dựa vào `sleep` với thời lượng may rủi.
+The goal is forcing **specific adversarial schedules** instead of relying on lucky `sleep` durations.
 
-**Không đặt Barrier bất hợp lý bên trong mutex** khi barrier đợi hai thread cùng vào: thread đầu giữ mutex và đợi thread thứ hai, nhưng thread thứ hai không lấy được mutex, gây deadlock của bài test.
+**Never place a multi-party Barrier inside a mutex**: the first thread holds the mutex while waiting for the second thread, which cannot enter the mutex, deadlocking the test itself.
 
-### 34.3. Stress test không thay thế chứng minh đúng
+### 34.3. Stress Tests Do Not Replace Correctness Proofs
 
-Chạy nhiều luồng và lặp nhiều lần rất hữu ích để phát hiện lỗi, nhưng:
+Running many threads and iterations helps uncover bugs, yet:
 
-- Không bao phủ mọi lịch thực thi.
-- Tạo tải quá lớn có thể che giấu một số lịch hiếm.
-- Một kết quả PASS không chứng minh absence of races.
-- Thay core count, seed, runtime, compiler optimization có thể làm lỗi biểu hiện khác.
+- Does not cover every execution schedule.
+- Heavy load can mask rare schedules.
+- Passing runs do not prove absence of races.
+- Changing core counts, seeds, runtimes, or compiler flags alters symptoms.
 
-Nên kết hợp **lý luận về bất biến**, kiểm thử liên tục, sanitizer và giám sát thực tế.
+Combine **invariant reasoning**, continuous testing, sanitizers, and production monitoring.
 
-### 34.4. ThreadSanitizer và các công cụ khác
+### 34.4. ThreadSanitizer and Other Tools
 
-| Công cụ/phương pháp | Hỗ trợ điều tra | Giới hạn |
+| Tool / method | Diagnostic support | Limits |
 | --- | --- | --- |
-| **ThreadSanitizer (TSan)** cho môi trường hỗ trợ | Một số data race ở mức bộ nhớ/runtime được instrument | Không chứng minh mọi race nghiệp vụ; có overhead |
-| **AddressSanitizer (ASan)** | Một số lỗi truy cập bộ nhớ như use-after-free | Không thay thế phân tích concurrent correctness |
-| **Model checking/schedule exploration** | Khám phá nhiều interleaving cho mô hình nhỏ | Giới hạn bởi trạng thái và mô hình |
-| **Race detector chuyên biệt của ngôn ngữ** | Phát hiện race theo khả năng công cụ | Không phải mọi ngôn ngữ/runtime giống nhau |
-| **DB concurrency tests** | Transaction conflicts, deadlocks, retry | Phải dùng engine/isolation thật |
-| **Distributed fault injection** | Network partition, timeout, lease expiry, restart | Cần kiểm soát rủi ro với dữ liệu thử nghiệm |
+| **ThreadSanitizer (TSan)** in supported environments | Catches many instrumented memory/runtime data races | Does not prove absence of business races; adds overhead |
+| **AddressSanitizer (ASan)** | Memory errors like use-after-free | Does not replace concurrent correctness analysis |
+| **Model checking / schedule exploration** | Explores many interleavings for small models | Bounded by state space and model fidelity |
+| **Language-specific race detectors** | Detects races per tool capabilities | Varies by language/runtime |
+| **DB concurrency tests** | Transaction conflicts, deadlocks, retries | Must run on real engine/isolation level |
+| **Distributed fault injection** | Network partitions, timeouts, lease expiry, restarts | Needs safe test-data isolation |
 
-TSan có thể không phát hiện lỗi **check-then-act** khi mọi thao tác ghi đều được thực hiện dưới mutex khác nhau hoặc khi lỗi chỉ liên quan bất biến nghiệp vụ. Không nên đánh đồng **“không thấy data race”** với **“thuật toán tuyến tính hóa đúng”**.
+TSan can miss **check-then-act** bugs when writes happen under separate mutexes or when bugs only break business invariants. Never equate **"no data race reported"** with **"linearizable algorithm."**
 
-## 35. Cách tìm nguồn gốc race trong hệ thống vận hành
+## 35. Root-Causing Races in Production Systems
 
-Khi báo cáo “đơn bị bán vượt” hoặc “counter đôi lúc giảm”, hãy thu thập:
+When investigating reports like "oversold inventory" or "counter occasionally decreases," gather:
 
-1. **Bất biến bị phá**: số tồn kho, số order, ID trùng, mốc thời gian.
-2. **Phạm vi writer**: thread, process, API instance, job nền, admin script.
-3. **Nơi lưu trạng thái thật**: RAM, cache, file, DB, message queue.
-4. **Giao thức cập nhật** của mọi writer, kể cả tác vụ sửa dữ liệu nền.
-5. **Ranh giới transaction/lock**: câu lệnh nào nằm trong critical section?
-6. **Isolation/constraint** của DB và khả năng retry.
-7. **Timeline request** và ID liên quan, không chỉ thứ tự một dòng log.
-8. **Những trạng thái crash/timeout/restart** có thể xảy ra.
-9. **Mức tranh chấp và thời gian giữ lock** để tìm contention.
-10. **Phép thử tái hiện có kiểm soát** và kiểm tra invariant sau khi sửa.
+1. **Broken invariant:** stock count, order count, duplicate IDs, timestamps.
+2. **Writer scope:** threads, processes, API instances, background jobs, admin scripts.
+3. **Authoritative state location:** RAM, cache, file, DB, message queue.
+4. **Update protocol** across all writers, including maintenance jobs.
+5. **Lock/transaction boundaries:** which statements sit inside critical sections?
+6. **DB isolation/constraints** and retry logic.
+7. **Request timelines** and correlation IDs, not just one log's line order.
+8. **Crash/timeout/restart** scenarios.
+9. **Contention levels and lock hold times**.
+10. **Controlled reproduction tests** and post-fix invariant verification.
 
-### 35.1. Metrics phù hợp
+### 35.1. Useful Metrics
 
-| Metric | Gợi ý sử dụng |
+| Metric | What it helps inspect |
 | --- | --- |
-| Lock acquisition wait time | Bao lâu thread đợi để vào critical section? |
-| Lock hold time | Thời gian owner giữ lock dài hay ngắn? |
-| Contention count | Bao nhiêu lần lấy lock bị tranh chấp? |
-| Ready/run queue delay | Có bị scheduler trì hoãn sau khi có thể chạy? |
-| DB lock wait/transaction abort | Có xung đột ở tầng DB không? |
-| Queue depth/backpressure | Consumer có xử lý kịp producer không? |
-| Retry count/duplicate ID | Có lặp lại cùng yêu cầu qua mạng không? |
-| Invariant violation count | Có dữ liệu sai trong những điểm quan sát hợp lệ không? |
+| Lock acquisition wait time | How long threads wait to enter critical sections? |
+| Lock hold time | Are owners holding locks briefly or too long? |
+| Contention count | How often do lock acquisitions collide? |
+| Ready/run queue delay | Are runnable tasks delayed by the scheduler? |
+| DB lock wait / transaction aborts | Are conflicts happening at the DB layer? |
+| Queue depth / backpressure | Are consumers keeping up with producers? |
+| Retry count / duplicate IDs | Are requests repeating over the network? |
+| Invariant violation count | Are invalid states appearing at valid checkpoints? |
 
-**Không suy từ việc CPU% thấp rằng không có lock contention:** thread có thể blocked gần hết thời gian. Ngược lại CPU% cao có thể do spin hoặc tính toán, cần profile để phân biệt.
+**Do not infer zero lock contention from low CPU%:** threads can spend nearly all their time blocked on locks. High CPU%, conversely, may stem from spinning or computation—profile to tell them apart.
 
-## 36. Case study A — Hết một chỗ học trực tuyến
+## 36. Case Study A — Last Seat in an Online Course
 
-Giả sử một khóa học có **1 chỗ còn lại**. Ba API instance cùng nhận request `R1`, `R2`, `R3`.
+Suppose a course has **1 seat left**. Three API instances concurrently receive `R1`, `R2`, and `R3`.
 
-### 36.1. Thiết kế chưa đủ
+### 36.1. Insufficient Design
 
 ~~~text
 API 1: SELECT stock=1
 API 2: SELECT stock=1
 API 3: SELECT stock=1
-API 1: INSERT enrollment và SET stock=0
-API 2: INSERT enrollment và SET stock=0
-API 3: INSERT enrollment và SET stock=0
+API 1: INSERT enrollment and SET stock=0
+API 2: INSERT enrollment and SET stock=0
+API 3: INSERT enrollment and SET stock=0
 ~~~
 
-Nếu không có transaction/constraint bảo vệ đúng, hệ thống có thể xác nhận **ba học viên** dù stock chỉ có một.
+Without proper transaction/constraint protection, the system can confirm **three learners** for one seat.
 
-### 36.2. Thiết kế cần kiểm tra
+### 36.2. Design to Verify
 
-- Tất cả API instance cập nhật qua **DB cùng áp dụng điều kiện**.
-- Dùng **atomic conditional UPDATE** trong transaction với ghi enrollment.
-- Có **unique request ID** để chống retry cùng yêu cầu.
-- Có unique key phù hợp nếu mỗi học viên chỉ được đăng ký một lần.
-- Khi update không trả hàng hoặc bị serialization failure, trả kết quả có nghĩa và retry **khi an toàn**.
-- Kiểm tra invariant sau khi hoàn tất nhiều request song song.
+- All API instances update through the **DB enforcing the condition**.
+- Use an **atomic conditional UPDATE** inside a transaction with enrollment insertion.
+- Require a **unique request ID** against duplicate retries.
+- Enforce unique keys if each learner may enroll only once.
+- When update returns zero rows or hits serialization failure, return meaningful status and retry **only when safe**.
+- Verify invariants after concurrent request batches complete.
 
-**Điểm mấu chốt:** một mutex cho từng instance không bảo vệ được hàng chung; **ranh giới tính đúng là transaction của nguồn dữ liệu chung**.
+**Key takeaway:** per-instance mutexes do not protect shared rows; **the correctness boundary is the transaction on the shared data source**.
 
-## 37. Case study B — Chuyển tiền và quan sát tổng số dư
+## 37. Case Study B — Money Transfers and Observing Total Balance
 
-Giả sử có A=70, B=30, tổng 100. Yêu cầu:
+Suppose A=70, B=30, total 100. Requirements:
 
-1. Không tài khoản nào bị âm.
-2. Một lần chuyển 30 từ A sang B phải làm tổng không đổi.
-3. Reader nhận một snapshot nhất quán.
-4. Không xử lý trùng cùng request khi client retry.
+1. No account goes negative.
+2. Transferring 30 from A to B keeps the total invariant.
+3. Readers obtain consistent snapshots.
+4. Retrying the same request never executes twice.
 
-### 37.1. Trong một process
+### 37.1. In One Process
 
-Một `Ledger` có mutex chung có thể bảo vệ kiểm tra và commit; mọi reader snapshot phải lấy cùng mutex. Nếu chọn hai mutex theo tài khoản, cần thứ tự lấy khóa cố định và cơ chế snapshot nhiều account phù hợp.
+A `Ledger` with a shared mutex protects check and commit; all snapshot readers acquire the same mutex. With per-account mutexes, enforce fixed lock acquisition order and consistent multi-account snapshots.
 
-### 37.2. Trong DB
+### 37.2. In a Database
 
-Transaction phải đảm bảo cập nhật cả hai hàng và bản ghi ledger như một đơn vị. Có thể kết hợp row lock, constraint, isolation phù hợp và idempotency key. Khi DB báo deadlock victim hoặc serialization failure, ứng dụng phải **rollback và retry toàn transaction** theo chính sách đã định, không chỉ chạy lại câu `UPDATE` cuối.
+Transactions must update both account rows and ledger entries as one unit. Combine row locks, constraints, appropriate isolation, and idempotency keys. On deadlock-victim or serialization errors, **roll back and retry the entire transaction** per policy, not merely the last `UPDATE`.
 
-### 37.3. Ngoài DB
+### 37.3. Outside the Database
 
-Nếu sau commit còn gửi email hoặc publish event, phải quyết định cách xử lý khi mạng thất bại: outbox, retry/idempotency của consumer và khả năng hồi phục. **Không có một mutex nào tự rollback được email đã gửi**.
+When sending emails or publishing events post-commit, design for network failures: outboxes, consumer retries/idempotency, and recovery. **No mutex can roll back an already-sent email.**
 
-## 38. Case study C — Cache và stale data
+## 38. Case Study C — Caches and Stale Data
 
-Một service giữ cache `user_id -> profile`. Một thread cập nhật profile trong DB; một thread khác đọc từ cache; một thread thứ ba refresh cache.
+A service maintains a `user_id -> profile` cache. One thread updates profiles in the DB; another reads from cache; a third refreshes cache.
 
-Những bất biến cần nói rõ:
+Clarify invariants:
 
-- Cache được phép **cũ tối đa bao lâu**?
-- Có cần đảm bảo **read-your-writes** không?
-- Có được phép thấy các trường profile từ **hai version khác nhau** không?
-- Khi refresh thất bại, có giữ dữ liệu cũ, xóa cache hay báo lỗi?
+- How **stale** may cached entries be?
+- Is **read-your-writes** required?
+- Can readers see profile fields from **two different versions**?
+- When refresh fails, keep stale data, evict cache, or fail?
 
-### 38.1. Lock bảo vệ object cache, không tự đồng bộ cache với DB
+### 38.1. Locks Protect the Cache Object, Not Cache–DB Sync
 
-Một mutex có thể bảo vệ `dict` khỏi sửa đồng thời, nhưng không khiến cache **tự cập nhật cùng lúc** với transaction DB. Để đảm bảo tính nhất quán đầu cuối cần chiến lược như **version, invalidation, TTL, transaction/event** theo yêu cầu.
+A mutex protects a `dict` from concurrent corruption, yet does not make the cache **update atomically** with DB transactions. End-to-end consistency requires strategies like **versions, invalidation, TTLs, or transaction/event hooks**.
 
-### 38.2. Copy-on-write snapshot
+### 38.2. Copy-on-Write Snapshots
 
-Thay vì sửa từng trường của object cache mà reader thấy được, writer có thể tạo một **snapshot mới hoàn chỉnh**, rồi công bố nó bằng cơ chế đồng bộ phù hợp. Reader dùng một snapshot không đổi để tránh quan sát trạng thái nửa cập nhật.
+Instead of mutating fields of a cached object visible to readers, writers construct a **complete new snapshot** and publish it via proper synchronization. Readers inspect an immutable snapshot to avoid seeing half-updated profiles.
 
-**Lưu ý:** thao tác “gán tham chiếu mới” chỉ an toàn concurrent theo **memory model/runtime cụ thể**; không tự suy là atomic và visibility đúng trên mọi ngôn ngữ.
+**Note:** "assigning a new reference" is only concurrency-safe under **specific memory models/runtimes**; never assume atomicity and visibility across all languages.
 
-## 39. Quy trình thiết kế vùng tới hạn theo bất biến
+## 39. Invariant-Driven Critical Section Design Workflow
 
-Để thiết kế một thành phần dùng chung, có thể dùng quy trình:
+To design a shared component, follow this workflow:
 
 ~~~mermaid
 flowchart TD
-    A["Đặc tả bất biến và kết quả API"] --> B["Liệt kê mọi reader/writer"]
-    B --> C["Xác định phạm vi: thread/process/DB/cluster"]
-    C --> D["Chọn điểm commit và cơ chế đồng bộ"]
-    D --> E["Gom kiểm tra + cập nhật theo bất biến"]
-    E --> F["Xử lý lỗi, rollback, timeout và retry"]
-    F --> G["Kiểm tra interleaving, crash và liveness"]
-    G --> H{"Bất biến và tiến độ đạt?"}
-    H -- "Chưa" --> D
-    H -- "Đạt" --> I["Đo contention và tối ưu nếu cần"]
+    A["Specify invariants and API outcomes"] --> B["List all readers/writers"]
+    B --> C["Identify scope: thread/process/DB/cluster"]
+    C --> D["Choose commit point and sync mechanism"]
+    D --> E["Group check + update per invariant"]
+    E --> F["Handle errors, rollback, timeouts, retries"]
+    F --> G["Test interleavings, crashes, liveness"]
+    G --> H{"Invariants and progress hold?"}
+    H -- "Not yet" --> D
+    H -- "Yes" --> I["Measure contention and optimize if needed"]
 ~~~
 
-### 39.1. Bước 1 — Viết bất biến bằng mệnh đề cụ thể
+### 39.1. Step 1 — Write Invariants as Concrete Predicates
 
-Thay vì “không để mất dữ liệu”, hãy viết:
+Instead of "don't lose data," write:
 
 \[
 0\le\text{available},\qquad
 \text{available}+\text{confirmed}=\text{initial}.
 \]
 
-Hoặc với tài khoản:
+Or for accounts:
 
 \[
 \sum_{i=1}^{n}\text{balance}_i=\text{initial\_total}.
 \]
 
-Nếu có nghiệp vụ hủy/hoàn tiền/nhập hàng thì **điều chỉnh công thức** theo những nguồn và nguồn ra hợp lệ; đừng áp bất biến của mô hình đơn giản vào hệ thống thật rồi gọi tất cả thay đổi là lỗi.
+If cancellations/refunds/restocks exist, **adjust the formula** to include all valid inflows and outflows; do not apply a simplified model's invariant to a real system and call valid changes bugs.
 
-### 39.2. Bước 2 — Liệt kê mọi đường truy cập
+### 39.2. Step 2 — List Every Access Path
 
-Không quên:
+Do not overlook:
 
-- API handler đồng thời.
-- Job nền và lịch batch.
-- Công cụ admin.
-- Cache refresher.
-- Worker retry.
-- Consumer message sau khi hệ thống khởi động lại.
-- Reader trong dashboard và báo cáo.
+- Concurrent API handlers.
+- Background jobs and batch schedules.
+- Admin tools.
+- Cache refreshers.
+- Retry workers.
+- Message consumers after restarts.
+- Dashboard and report readers.
 
-Một đường writer bỏ qua cơ chế đồng bộ có thể phá toàn bộ bảo đảm.
+One writer path bypassing synchronization breaks all guarantees.
 
-### 39.3. Bước 3 — Chọn ranh giới đúng
+### 39.3. Step 3 — Pick the Right Boundary
 
-- Chia sẻ trong process → mutex/atomic/queue phù hợp.
-- Chia sẻ trong DB → transaction/constraint/isolation.
-- Chia sẻ qua mạng → idempotency, giao thức và kho dữ liệu có thể bảo vệ.
+- In-process sharing → appropriate mutex/atomics/queues.
+- DB sharing → transactions/constraints/isolation.
+- Network sharing → idempotency, protocols, and capable data stores.
 
-Nếu bất biến trải nhiều thành phần không thuộc cùng transaction, có thể cần **thiết kế trạng thái trung gian và cơ chế bù trừ**, không chỉ “thêm một lock to”.
+If invariants span components outside one transaction, design **intermediate states and compensation**, rather than "adding one giant lock."
 
-### 39.4. Bước 4 — Chứng minh điểm commit
+### 39.4. Step 4 — Prove the Commit Point
 
-Hỏi: “Tại thời điểm nào một thao tác được coi là đã thành công?” Phải quy định:
+Ask: "At what exact point is an operation considered successful?" Define:
 
-- Khi nào client được nhận success?
-- Nếu tiến trình chết ngay sau đó, kết quả có bền vững không?
-- Nếu client retry cùng ID, phản hồi có nhất quán không?
-- Reader song song sẽ thấy trạng thái trước hay sau?
+- When does the client receive success?
+- If the process dies immediately after, is the result durable?
+- If the client retries with the same ID, is the response consistent?
+- Will concurrent readers see the before or after state?
 
-Đây là cách liên hệ **critical section** với **linearizability, transaction và hệ thống phân tán**.
+This ties **critical sections** to **linearizability, transactions, and distributed systems**.
 
-### 39.5. Bước 5 — Sau đúng mới tối ưu
+### 39.5. Step 5 — Optimize Only After Correctness
 
-Chỉ khi bất biến được bảo vệ trên mọi interleaving cần xét mới nên giảm lock scope, sharding, batch hay dùng CAS. Mọi tối ưu thay đổi ranh giới quan sát phải đi kèm **lý do vì sao tính đúng vẫn được giữ**.
+Only once invariants hold across all considered interleavings should you narrow lock scope, shard, batch, or adopt CAS. Any optimization altering observable boundaries must carry a **justification why correctness remains intact**.
 
-## 40. Các ngộ nhận thường gặp
+## 40. Common Misconceptions
 
-| Ngộ nhận | Vì sao không đúng? | Cách sửa |
+| Misconception | Why incorrect? | Fix |
 | --- | --- | --- |
-| “Chỉ máy nhiều lõi mới có race” | Một lõi vẫn xen kẽ tác vụ | Suy luận mọi interleaving hợp lệ |
-| “Một dòng `+= 1` là atomic” | Có thể gồm read–modify–write | Dùng primitive đồng bộ |
-| “Có GIL thì không cần mutex” | Không đảm bảo transaction logic nhiều bước | Khóa theo bất biến |
-| “Khóa từng biến là đủ” | Bất biến có thể trải nhiều trường | Khóa toàn bộ giao dịch logic |
-| “Writer khóa, reader khỏi khóa” | Reader có thể thấy trạng thái trung gian | Reader tham gia cùng giao thức |
-| “Mutex sửa được logic cập nhật sai” | Chỉ tuần tự hóa đoạn mã sai | Đặc tả và kiểm tra bất biến |
-| “`with lock` tự rollback” | Chỉ đảm bảo thả khóa | Thiết kế exception safety |
-| “Nhận notify nghĩa là có item” | Spurious wakeup và tranh chấp | `while predicate not satisfied` |
-| “Không bị deadlock nghĩa là đã đúng” | Vẫn có lost update và starvation | Kiểm tra safety + liveness |
-| “RLock luôn tốt hơn Lock” | Tăng phức tạp, che giấu boundary | Chọn primitive tối thiểu |
-| “Semaphore(3) bảo vệ một counter” | Ba thread vẫn có thể cùng ghi | Dùng mutex/atomic phù hợp |
-| “Atomic từng trường bảo toàn invariant nhiều trường” | Reader có thể thấy các version khác nhau | Snapshot/transaction |
-| “Lock-free nghĩa là không có rủi ro bộ nhớ” | Có ABA, lifetime, ordering | Chọn cấu trúc được chứng minh |
-| “Lấy lock ở hai thứ tự tùy ý không sao” | Có thể circular wait | Thứ tự khóa thống nhất |
-| “Timeout là khỏi deadlock” | Có thể livelock/không rollback | Xử lý thất bại có hợp đồng |
-| “Async lock bảo vệ cả thread/process” | Phạm vi thường chỉ coroutine/event loop | Chọn đúng phạm vi primitive |
-| “Queue thread-safe thì mọi dữ liệu bên ngoài cũng an toàn” | Queue chỉ đồng bộ thao tác của queue | Chỉ một owner hoặc đồng bộ dữ liệu khác |
-| “Mutex của API bảo vệ mọi instance” | Mỗi process có mutex riêng | DB transaction/constraint |
-| “BEGIN/COMMIT loại mọi race” | Isolation và bất biến có thể phức tạp | Chọn protocol DB phù hợp |
-| “Distributed lease ngăn worker cũ ghi” | Worker cũ có thể thức dậy sau hết hạn | Fencing ở tài nguyên đích |
-| “Có lock thì mạng không gửi trùng” | Retry/timeout ngoài phạm vi lock | Idempotency key + durability |
-| “Thêm worker luôn nhanh hơn” | Contention, queue và phần tuần tự giới hạn | Profile và đo throughput |
-| “Pass stress test chứng minh không race” | Không bao phủ mọi interleaving | Bất biến + systematic testing |
+| "Only multi-core machines have races" | One core still interleaves tasks | Reason over all valid interleavings |
+| "One line `+= 1` is atomic" | Can involve read–modify–write | Use synchronization primitives |
+| "With the GIL, mutexes are unnecessary" | Does not enforce multi-step business logic | Lock according to invariants |
+| "Locking each variable separately suffices" | Invariants can span multiple fields | Lock the full logical transaction |
+| "Writers lock, readers skip locks" | Readers can observe intermediate states | Readers join the same protocol |
+| "Mutexes fix broken update logic" | Only serializes flawed code | Specify and verify invariants |
+| "`with lock` rolls back automatically" | Only guarantees lock release | Design exception safety |
+| "Receiving notify guarantees an item exists" | Spurious wakeups and contention | `while predicate not satisfied` |
+| "No deadlock means it's correct" | Lost updates and starvation remain | Check both safety and liveness |
+| "RLock is always better than Lock" | Adds complexity, blurs boundaries | Pick minimal primitive |
+| "Semaphore(3) protects a counter" | Three threads can still write concurrently | Use mutex/atomics |
+| "Atomic fields preserve multi-field invariants" | Readers can mix versions across fields | Snapshots/transactions |
+| "Lock-free has zero memory risks" | ABA, lifetimes, ordering remain | Choose proven structures |
+| "Acquiring locks in arbitrary order is fine" | Creates circular waits | Global lock ordering |
+| "Timeouts eliminate deadlocks" | Can livelock or skip rollback | Contract-based failure handling |
+| "Async locks protect threads/processes" | Scoped to event-loop coroutines | Match primitive to sharing scope |
+| "Thread-safe queues make external data safe" | Queues synchronize queue ops only | Single owner or synchronize external data |
+| "API mutexes protect all instances" | Each process has its own mutex | DB transactions/constraints |
+| "`BEGIN/COMMIT` eliminates all races" | Isolation and multi-row invariants vary | Pick suitable DB protocols |
+| "Distributed leases stop stale workers" | Paused workers can wake post-expiry | Fencing at target resource |
+| "Locks prevent duplicate network requests" | Retries/timeouts sit outside locks | Idempotency keys + durability |
+| "More workers always run faster" | Contention, queues, serial parts limit | Profile and measure throughput |
+| "Passing stress tests proves race freedom" | Does not cover all interleavings | Invariants + systematic testing |
 
-## 41. Bài tập tự luyện
+## 41. Self-Practice Exercises
 
-### Bài 1 — Xác định dữ liệu chung
+### Exercise 1 — Identifying Shared Data
 
-Một API xử lý ba request đồng thời; mỗi request có biến cục bộ `user_input`, nhưng cả ba đều cập nhật `inventory`. Đối tượng nào cần suy luận về chia sẻ, đối tượng nào có thể không cần mutex? Nếu `user_input` được truyền cho hai thread, kết luận có thay đổi không?
+An API handles three concurrent requests; each has local variable `user_input`, while all three update `inventory`. Which object needs sharing coordination and which may not need a mutex? If `user_input` is passed into two threads, does the conclusion change?
 
-### Bài 2 — Lost update
+### Exercise 2 — Lost Update
 
-Ban đầu `counter=7`. Thread A và B cùng tăng 1, mỗi tăng gồm read–add–write. Hãy liệt kê một lịch dẫn tới `counter=8` thay vì 9.
+Initially `counter=7`. Threads A and B each increment by 1 via read–add–write. List a schedule leading to `counter=8` instead of 9.
 
-### Bài 3 — Bất biến kho hàng
+### Exercise 3 — Warehouse Invariant
 
-`initial_stock=5`, `stock=2`, `confirmed_orders=4`. Có gì sai nếu không có trả hàng hay nhập hàng? Hãy viết bất biến và kết quả đúng tương ứng.
+`initial_stock=5`, `stock=2`, `confirmed_orders=4`. What is wrong if no returns or restocks occurred? Write the invariant and corresponding valid outcome.
 
-### Bài 4 — Critical section
+### Exercise 4 — Critical Section
 
-Một hàm đặt hàng gồm parse JSON, xác minh token, kiểm tra tồn kho, giảm tồn kho, ghi mã order và encode response. Chỉ ra đoạn nào **bắt buộc cùng cơ chế bảo vệ bất biến**; bước nào thường có thể xử lý ngoài lock nếu hợp đồng cho phép?
+An ordering function parses JSON, verifies a token, checks stock, decrements stock, inserts an order ID, and encodes the response. Identify which steps **must share the invariant protection mechanism** and which can typically stay outside locks if the contract allows.
 
-### Bài 5 — Barrier và lỗi đặt chỗ
+### Exercise 5 — Barrier and Booking Bug
 
-Giải thích vì sao code `reserve_wrong` có thể xác nhận hai đơn với một sản phẩm. Nếu bỏ Barrier và chạy 100 lần không thấy lỗi, thuật toán đã đúng chưa?
+Explain why `reserve_wrong` can confirm two orders for one product. If you remove the Barrier and run 100 times with zero errors, is the algorithm now right?
 
-### Bài 6 — Đọc thiếu khóa
+### Exercise 6 — Unlocked Reads
 
-Writer cập nhật `stock` và `orders` trong mutex chung, reader đọc trực tiếp hai trường không khóa. Reader có thể quan sát điều gì? Sửa giao thức `snapshot()` thế nào?
+Writers update `stock` and `orders` under a shared mutex, while readers read both fields directly unlocked. What can readers observe? How does `snapshot()` fix it?
 
-### Bài 7 — Exception safety
+### Exercise 7 — Exception Safety
 
-Một hàm trong `with lock` trừ tiền nguồn rồi ném exception trước khi cộng tiền đích. Lock có được thả không? Bất biến tổng tiền còn đúng không? Đề xuất cách giảm khả năng commit một phần.
+Inside `with lock`, a function deducts from source and throws an exception before crediting target. Is the lock released? Does the total-balance invariant still hold? Propose how to avoid partial commits.
 
-### Bài 8 — Condition variable
+### Exercise 8 — Condition Variables
 
-Vì sao mẫu `if queue empty: condition.wait()` chưa đủ? Hãy viết lại bằng `while` và nói rõ `wait()` thả/lấy lại lock thế nào.
+Why is `if queue empty: condition.wait()` insufficient? Rewrite using `while` and explain how `wait()` releases/re-acquires the lock.
 
-### Bài 9 — Lost wakeup
+### Exercise 9 — Lost Wakeup
 
-Producer gửi notify giữa lúc consumer kiểm tra queue rỗng và lúc consumer bắt đầu wait. Điều gì có thể xảy ra nếu hai bước không thuộc cùng giao thức condition lock?
+A producer sends notify between the consumer checking an empty queue and entering wait. What can happen if both steps are not under the same condition lock protocol?
 
-### Bài 10 — Semaphore
+### Exercise 10 — Semaphores
 
-Một semaphore có 4 permit bảo vệ việc xử lý tối đa bốn request đồng thời. Nó có ngăn bốn request cùng sửa một biến số dư không? Nếu không, cần cơ chế nào?
+A semaphore with 4 permits caps concurrent requests at four. Does it stop those four requests from corrupting a shared balance variable? If not, what is needed?
 
-### Bài 11 — RW lock
+### Exercise 11 — RW Locks
 
-Một ứng dụng có 100 reader và một writer. Khi nào RW lock có lợi? Nếu reader liên tục đến, writer có thể gặp vấn đề gì?
+An application has 100 readers and one writer. When does an RW lock help? If readers arrive nonstop, what issue can the writer face?
 
-### Bài 12 — Atomic và nhiều biến
+### Exercise 12 — Atomics and Multiple Variables
 
-Hai `atomic<int>` riêng lẻ chứa số dư A/B. Mỗi lần chuyển tiền dùng `fetch_sub` trên A và `fetch_add` trên B. Reader muốn snapshot tổng tiền có được đảm bảo đúng tại một thời điểm không? Giải thích.
+Two separate `atomic<int>` values hold balances A and B. Transfers use `fetch_sub` on A and `fetch_add` on B. Is a reader snapshotting total balance guaranteed a consistent point-in-time sum? Explain.
 
-### Bài 13 — CAS và ABA
+### Exercise 13 — CAS and ABA
 
-Một con trỏ có giá trị A, bị thay A→B→A khi thread khác đợi. Vì sao CAS chỉ so sánh giá trị A có thể bỏ sót thay đổi ở giữa? Nêu một cách bổ sung version.
+A pointer starts at A and changes A→B→A while another thread pauses. Why can CAS comparing only value A miss the intermediate change? Name a way to add versioning.
 
-### Bài 14 — Deadlock
+### Exercise 14 — Deadlock
 
-Thread T1 lấy khóa A rồi B, T2 lấy B rồi A. Vẽ wait-for graph khi mỗi bên giữ khóa đầu và đợi khóa sau. Đề xuất quy tắc sửa.
+Thread T1 acquires lock A then B; T2 acquires B then A. Draw the wait-for graph when each holds its first lock and waits for the second. Propose a fix.
 
-### Bài 15 — Livelock
+### Exercise 15 — Livelock
 
-Hai worker luôn nhả lock khi gặp nhau rồi retry ngay. Giải thích vì sao chúng có thể không bao giờ hoàn thành dù vẫn liên tục chạy CPU.
+Two workers always release locks on collision and immediately retry. Explain why they might never finish despite keeping the CPU busy.
 
-### Bài 16 — Priority inversion
+### Exercise 16 — Priority Inversion
 
-Luồng L ưu tiên thấp giữ lock, H ưu tiên cao cần lock, M ưu tiên trung bình tranh CPU. Vì sao H bị trì hoãn? Priority inheritance giải quyết trường hợp nào?
+Low-priority L holds a lock, high-priority H needs it, medium-priority M competes for CPU. Why is H delayed? What case does priority inheritance solve?
 
-### Bài 17 — Async
+### Exercise 17 — Async
 
-Hai coroutine cập nhật một object qua `await`. Vì sao `asyncio.Lock` có thể giúp chúng tuân thủ giao thức trong cùng event loop, nhưng không đủ để bảo vệ writer trong process khác?
+Two coroutines update an object across `await`. Why can `asyncio.Lock` coordinate them inside the same event loop yet fail to protect against a writer in another process?
 
-### Bài 18 — Owner và message passing
+### Exercise 18 — Owners and Message Passing
 
-Thiết kế inventory với một owner, các worker gửi `reserve(request_id)` qua queue. Owner cần giữ bất biến nào? Nếu queue/process bị mất dữ liệu khi restart, cần bổ sung điều gì?
+Design inventory with one owner, workers sending `reserve(request_id)` through a queue. What invariant must the owner maintain? What must be added if queue/process data is lost on restart?
 
-### Bài 19 — Conditional UPDATE
+### Exercise 19 — Conditional UPDATE
 
-Viết câu SQL dạng `UPDATE inventory SET available=available-1 WHERE sku=? AND available>0`. Tại sao cần kiểm tra số hàng bị ảnh hưởng trước khi báo success?
+Given SQL `UPDATE inventory SET available=available-1 WHERE sku=? AND available>0`, why must you check affected rows before reporting success?
 
-### Bài 20 — Transaction
+### Exercise 20 — Transactions
 
-Nếu cập nhật tồn kho thành công nhưng INSERT reservation thất bại, điều gì phải xảy ra với transaction? Khi request bị retry, constraint `UNIQUE(request_id)` giúp ích thế nào?
+If inventory deduction succeeds yet `INSERT reservation` fails, what must happen to the transaction? When a request retries, how does `UNIQUE(request_id)` help?
 
-### Bài 21 — Write skew
+### Exercise 21 — Write Skew
 
-Hai bác sĩ đang trực; mỗi người muốn nghỉ khi thấy người kia đang trực. Hãy vẽ interleaving khiến cả hai cùng nghỉ. Vì sao mutex đặt ở hai process độc lập không bảo vệ được bất biến DB?
+Two doctors are on call; each goes off duty if the other is still on call. Trace an interleaving leaving both off duty. Why do mutexes in two separate processes fail to protect the DB invariant?
 
-### Bài 22 — TOCTOU
+### Exercise 22 — TOCTOU
 
-Một chương trình kiểm tra quyền sở hữu tệp, sau đó mới mở tệp bằng đường dẫn đã kiểm tra. Nếu kẻ khác thay đường dẫn/symlink ở giữa, có thể xảy ra gì? Nêu hướng sử dụng handle hoặc API an toàn hơn.
+A program checks file ownership, then opens the file by that checked path. If someone swaps the path/symlink in between, what can happen? Suggest safer handle-based or API alternatives.
 
-### Bài 23 — Distributed lease
+### Exercise 23 — Distributed Leases
 
-Worker A nhận lease token 41 rồi bị pause, B nhận token 42 sau khi A hết hạn. Tại sao phải để tài nguyên đích từ chối token 41 dù A vẫn kết nối được?
+Worker A gets lease token 41 then pauses; B gets token 42 after A expires. Why must the target resource reject token 41 even if A still has network connectivity?
 
-### Bài 24 — Idempotency
+### Exercise 24 — Idempotency
 
-Client gửi một yêu cầu đặt vé, server commit xong nhưng mất kết nối trước khi trả response. Client retry cùng `request_id`. Hệ thống phải hành xử thế nào để không tạo vé thứ hai?
+A client sends a ticket booking request; the server commits yet drops the connection before responding. The client retries with the same `request_id`. How must the system behave to avoid creating a second ticket?
 
-### Bài 25 — Amdahl
+### Exercise 25 — Amdahl
 
-Phần tuần tự chiếm 20%, phần còn lại có thể song song lý tưởng. Tính giới hạn tăng tốc với 4 và 8 worker theo công thức Amdahl. Vì sao lock contention có thể làm tăng tốc thực thấp hơn?
+The serial fraction is 20%, and the rest parallelizes ideally. Compute ideal speedup bounds with 4 and 8 workers via Amdahl's formula. Why can lock contention yield lower actual speedup?
 
-*Đáp án đối chiếu:* Với 4 worker, \(1/(0{,}2+0{,}8/4)=2{,}5\). Với 8 worker, khoảng \(3{,}33\).
+*Reference answers:* For 4 workers, \(1/(0.2+0.8/4)=2.5\). For 8 workers, roughly \(3.33\).
 
-### Bài 26 — Test interleaving
+### Exercise 26 — Testing Interleavings
 
-Hãy thiết kế bài test hai thread tại các mốc “đọc stock”, “kiểm tra stock”, “ghi stock”. Cần đặt Barrier ở đâu để tái hiện lỗi? Vì sao **không được** đặt Barrier đợi hai bên bên trong một mutex chỉ cho một bên vào?
+Design a two-thread test targeting "read stock", "check stock", and "write stock." Where should a Barrier go to reproduce the bug? Why **must you never** put a two-party Barrier inside a mutex allowing only one party?
 
-### Bài 27 — Đánh giá báo cáo race
+### Exercise 27 — Evaluating a Race Report
 
-TSan không báo data race; nhưng hai yêu cầu cùng được xác nhận cho một vé. Điều đó có mâu thuẫn không? Phân biệt lỗi ở mức truy cập bộ nhớ và lỗi **check-then-act** ở tầng giao dịch.
+TSan reports zero data races, yet two requests both confirm the same single ticket. Is this contradictory? Distinguish memory-access races from transaction-layer **check-then-act** bugs.
 
-### Bài 28 — Thiết kế kết thúc toàn diện
+### Exercise 28 — Comprehensive End-to-End Design
 
-Bạn xây dịch vụ đặt lịch chạy trên ba server, một PostgreSQL DB và một message broker. Hãy viết tài liệu ngắn gồm: bất biến, writer, transaction/constraint, idempotency key, outbox, cách phục hồi khi crash, cách đo tranh chấp và bài kiểm thử song song.
+You are building a booking service across three servers, one PostgreSQL DB, and one message broker. Write a short design covering: invariants, writers, transactions/constraints, idempotency keys, outbox, crash recovery, contention metrics, and concurrent tests.
 
-## 42. Checklist thiết kế và review
+## 42. Design and Review Checklist
 
-1. **Bất biến là gì?** Có viết bằng điều kiện có thể kiểm tra không?
-2. **Những dữ liệu nào thuộc cùng bất biến?** Một biến hay nhiều trường/hàng?
-3. **Có những reader/writer nào?** Thread, process, worker nền, admin, DB?
-4. **Ranh giới chia sẻ tới đâu?** Một process, shared memory, DB hay cluster?
-5. **Có hành động check-then-act không?** Kiểm tra và ghi đã thuộc cùng giao thức chưa?
-6. **Mọi reader/writer có tuân thủ không?** Không có đường truy cập trực tiếp vòng qua lock?
-7. **Vùng tới hạn có bảo vệ đủ bước không?** Kiểm tra, commit và các trường liên quan?
-8. **Lock được thả khi exception/cancel không?** Bất biến có được khôi phục nếu commit một phần?
-9. **Có giữ lock qua mạng/DB/callback lâu không?** Có phương án token/version phù hợp hơn không?
-10. **Đang dùng đúng primitive không?** Mutex, Condition, semaphore, RW lock, atomic?
-11. **Condition được kiểm tra trong `while` dưới lock chưa?** Có lost wakeup không?
-12. **Nếu nhiều lock, thứ tự lấy có nhất quán không?** Có vòng chờ không?
-13. **Có rủi ro starvation, livelock, priority inversion không?**
-14. **Memory ordering/visibility đã theo hợp đồng chưa?** Không suy từ một dòng code.
-15. **Có đang lạm dụng atomic cho bất biến nhiều trường không?**
-16. **Có thể tránh chia sẻ dữ liệu mutable không?** Immutable snapshot, single owner, messages?
-17. **Có DB constraint và transaction phù hợp không?** Isolation đủ bảo vệ bất biến?
-18. **Có retry/idempotency sau timeout/restart không?** Kết quả bền vững ở đâu?
-19. **Nếu dùng distributed lease, tài nguyên đích có kiểm tra fencing token không?**
-20. **Có xử lý duplicate message/outbox và tác dụng ngoài DB không?**
-21. **Có kiểm tra interleaving và fault injection không?** Test với nhiều writer đồng thời?
-22. **Có kiểm tra bất biến sau mỗi test/batch không?** Đừng chỉ so output một thread.
-23. **Có đo wait time và hold time của lock không?** Có contention không?
-24. **Đã tách tối ưu hiệu năng khỏi sửa tính đúng chưa?** Đúng trước, nhanh sau.
-25. **Kết luận áp dụng trong mô hình nào?** Ngôn ngữ, runtime, OS, DB, cluster, giả định lỗi?
+1. **What are the invariants?** Written as testable predicates?
+2. **Which data belongs to each invariant?** Single variable or multiple fields/rows?
+3. **Who are all readers and writers?** Threads, processes, background workers, admins, DB?
+4. **Where is the sharing boundary?** One process, shared memory, DB, or cluster?
+5. **Are there check-then-act sequences?** Are check and write inside the same protocol?
+6. **Do all readers/writers comply?** Any direct access paths bypassing locks?
+7. **Does the critical section cover enough steps?** Checks, commits, and related fields?
+8. **Are locks released on exceptions/cancellations?** Are invariants restored on partial errors?
+9. **Are locks held across slow network/DB/callbacks?** Would token/version approaches fit better?
+10. **Are the right primitives chosen?** Mutex, Condition, semaphore, RW lock, atomics?
+11. **Are Conditions checked inside `while` under lock?** Any lost wakeups?
+12. **If multiple locks, is acquisition order consistent?** No circular waits?
+13. **Any starvation, livelock, or priority inversion risks?**
+14. **Do memory ordering/visibility follow language contracts?** No assumptions from single source lines.
+15. **Are atomics misused for multi-field invariants?**
+16. **Can mutable sharing be avoided?** Immutable snapshots, single owners, messages?
+17. **Are DB constraints and transactions appropriate?** Does isolation protect invariants?
+18. **Are retries/idempotency handled across timeouts/restarts?** Where is durability stored?
+19. **If using distributed leases, does the target enforce fencing tokens?**
+20. **Are duplicate messages/outbox and external side effects handled?**
+21. **Are interleavings and fault injection tested?** Tested with concurrent writers?
+22. **Are invariants verified after every test/batch?** Not just checking one thread's output.
+23. **Are lock wait times and hold times measured?** Checking contention?
+24. **Is performance optimization separated from correctness fixes?** Correctness first, speed second.
+25. **In which model do conclusions hold?** Language, runtime, OS, DB, cluster, failure assumptions?
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Race condition** xuất hiện khi tính đúng phụ thuộc vào thứ tự các thao tác không được bảo đảm; **data race** là thuật ngữ cụ thể theo memory model, không đồng nghĩa mọi lỗi nghiệp vụ đồng thời.
-- **Vùng tới hạn** phải bảo vệ **toàn bộ thao tác logic giữ bất biến**, không chỉ một phép gán. **Mutual exclusion** không tự sửa logic cập nhật sai.
-- **Mutex** cần được tuân thủ bởi cả reader và writer liên quan. **Atomicity, visibility, ordering** phải được hiểu theo ngôn ngữ và primitive, không suy từ cú pháp ngắn hay GIL.
-- **Condition variable** phải đi cùng predicate và lock; sau `wait` phải **kiểm tra lại điều kiện**, vì notify không giữ điều kiện đúng mãi.
-- **Mutex, semaphore, spinlock, RW lock, atomic/CAS, message passing** phục vụ những mô hình khác nhau. CAS không tự giải quyết mọi bất biến hoặc việc thu hồi bộ nhớ.
-- **Deadlock, livelock, starvation, priority inversion** là những vấn đề tiến độ khác nhau; thứ tự lấy khóa thống nhất, thời gian giữ ngắn và giao thức phục hồi là quan trọng.
-- **Lock trong process không bảo vệ dữ liệu được nhiều process cập nhật qua DB**. Với dữ liệu chung bền vững cần transaction, isolation, constraint và cách commit phù hợp.
-- Trên mạng, **retry, timeout, message trùng, lease hết hạn và crash** tạo những tình huống riêng; idempotency, outbox và fencing token là những công cụ khi hệ thống thực sự cần.
-- **Dữ liệu đúng và chương trình có tiến độ** là hai mục tiêu cần kiểm tra. Stress test hoặc một lần chạy không lỗi không phải bằng chứng đầy đủ.
-- Khi tối ưu concurrency, hãy đo **lock contention, thời gian giữ, throughput, latency và các bất biến**; tăng số thread không tự bảo đảm tăng tốc.
+- **Race conditions** occur when correctness depends on unguaranteed operation order; **data race** is a specific memory-model term, not synonymous with every business concurrency bug.
+- **Critical sections** must protect **the entire logical operation preserving invariants**, not just an assignment. **Mutual exclusion** does not fix flawed update logic.
+- **Mutexes** must be obeyed by both relevant readers and writers. **Atomicity, visibility, and ordering** follow language and primitive contracts, not short syntax or the GIL.
+- **Condition variables** pair predicates with locks; after `wait`, **recheck the condition**, because notifications do not keep conditions true permanently.
+- **Mutexes, semaphores, spinlocks, RW locks, atomics/CAS, and message passing** fit different models. CAS does not automatically resolve multi-field invariants or memory reclamation.
+- **Deadlock, livelock, starvation, and priority inversion** are distinct progress problems; consistent lock ordering, short hold times, and recovery protocols are essential.
+- **In-process locks do not protect DB data updated by multiple processes.** Durable shared data needs transactions, isolation, constraints, and proper commit boundaries.
+- Over networks, **retries, timeouts, duplicate messages, expired leases, and crashes** create distinct hazards; idempotency, outboxes, and fencing tokens address them when truly needed.
+- **Correct data and forward progress** must both be tested. Stress tests or one clean run are never sufficient proof.
+- When optimizing concurrency, measure **lock contention, hold durations, throughput, latency, and invariants**; adding threads does not guarantee speedups.
 
-**Câu hỏi tự kiểm tra:** Một hệ thống có ba API server, một DB chung và một worker gửi email. Hai request cùng tranh chiếc vé cuối, một client có thể retry sau timeout, và worker có thể phát lại message sau khi restart. Bạn sẽ đặt **vùng tới hạn/transaction** ở đâu, định nghĩa **bất biến**, **idempotency key**, **điểm commit** và **điều kiện phát email** thế nào để không xác nhận hai vé và vẫn có thể phục hồi an toàn?
-
-
-
-
+**Self-check question:** A system has three API servers, one shared DB, and an email worker. Two requests compete for the last ticket, a client may retry after timeout, and the worker may redeliver messages after restart. Where will you place **critical sections/transactions**, and how will you define **invariants**, **idempotency keys**, **commit points**, and **email dispatch conditions** so two tickets are never confirmed while recovery remains safe?

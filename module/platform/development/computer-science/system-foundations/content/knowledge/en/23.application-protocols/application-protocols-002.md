@@ -1,104 +1,104 @@
-# Bộ nhớ đệm DNS, TTL, bản ghi âm và độ trễ cập nhật tên
+# DNS Caching, TTL, Negative Records, and Name Update Latency
 
-Khi người dùng truy cập www.example.com, máy tính cần tìm địa chỉ IP tương ứng để thiết lập kết nối. Việc hỏi máy chủ DNS cho mọi lần truy cập sẽ tạo thêm độ trễ và tải cho hệ thống tên miền. Vì vậy, các trình phân giải DNS (*DNS resolver*) và một số thành phần ở máy khách lưu câu trả lời trong **bộ nhớ đệm DNS** (*DNS cache*) để tái sử dụng trong một khoảng thời gian.
+When a user visits www.example.com, the computer needs to find the corresponding IP address to establish a connection. Querying DNS servers on every visit would add latency and load to the domain name system. Therefore, DNS resolvers and certain client-side components store answers in a **DNS cache** for reuse over a period of time.
 
-Thời gian một câu trả lời được phép lưu trong cache thường được điều khiển bởi **TTL** (*Time To Live*). TTL ảnh hưởng trực tiếp tới việc một địa chỉ cũ có thể tiếp tục được trả về bao lâu sau khi bản ghi trên DNS có thẩm quyền được thay đổi. DNS cũng có thể cache câu trả lời phủ định như NXDOMAIN hoặc NODATA; cơ chế này thường được gọi là **negative caching** (bộ nhớ đệm câu trả lời âm).
+How long an answer is allowed to stay in cache is typically governed by **TTL** (*Time To Live*). TTL directly affects how long an old address may continue to be returned after a record is changed on the authoritative DNS. DNS can also cache negative answers such as NXDOMAIN or NODATA; this mechanism is commonly called **negative caching**.
 
-Bài này thuộc chương **Giao thức ứng dụng** trong lộ trình nền tảng hệ thống máy tính. Người học sẽ hiểu cache DNS hoạt động ở nhiều tầng, phân biệt bản ghi dương và câu trả lời âm, tính TTL còn lại và giải thích vì sao cập nhật DNS không có hiệu lực đồng thời ở mọi nơi.
+This lesson belongs to the **Application Protocols** chapter in the computer science system foundations track. Learners will understand how DNS caching operates across multiple layers, distinguish positive records from negative answers, calculate remaining TTL, and explain why DNS updates do not take effect simultaneously everywhere.
 
-## 1. DNS phân giải tên miền như thế nào?
+## 1. How does DNS resolve domain names?
 
-DNS (*Domain Name System*) là hệ thống phân tán ánh xạ tên miền và các tên dịch vụ sang thông tin cần thiết để ứng dụng kết nối. Với một truy vấn A, mục tiêu là tìm địa chỉ IPv4 của tên được hỏi; truy vấn AAAA tìm địa chỉ IPv6.
+DNS (*Domain Name System*) is a distributed system that maps domain names and service names to the information applications need to connect. For an A query, the goal is to find the IPv4 address of the queried name; an AAAA query looks up the IPv6 address.
 
-Một ứng dụng thường gọi resolver trên máy cục bộ thông qua thư viện hệ thống hoặc cấu hình mạng. Resolver đệ quy (*recursive resolver*) chịu trách nhiệm tìm câu trả lời bằng cách sử dụng cache hoặc hỏi các máy chủ DNS khác. Khi cache chưa có câu trả lời phù hợp, resolver có thể lần lượt truy vấn:
+An application typically invokes the resolver on the local machine via system libraries or network configuration. A *recursive resolver* is responsible for finding the answer by checking its cache or querying other DNS servers. When the cache does not yet hold a suitable answer, the resolver may query in sequence:
 
-1. **Root name server:** chỉ đường tới máy chủ quản lý miền cấp cao nhất, chẳng hạn .com.
-2. **TLD name server:** chỉ đường tới máy chủ có thẩm quyền của miền, chẳng hạn example.com.
-3. **Authoritative name server:** trả lời dữ liệu DNS chính thức cho vùng tên miền đó.
+1. **Root name server:** directs the resolver to the servers managing the top-level domain, such as .com.
+2. **TLD name server:** directs the resolver to the authoritative servers for the domain, such as example.com.
+3. **Authoritative name server:** provides the official DNS data for that domain zone.
 
-Luồng này là mô hình khái quát. Resolver có thể dùng dữ liệu đã cache, gửi truy vấn song song hoặc áp dụng các tối ưu khác.
+This flow is a general model. A resolver can use cached data, send parallel queries, or apply other optimizations.
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant Stub as Stub resolver
     participant Rec as Recursive resolver
     participant Root as Root DNS
     participant TLD as TLD DNS
     participant Auth as Authoritative DNS
-    App->>Stub: Cần phân giải www.example.com
-    Stub->>Rec: Truy vấn A
-    Rec->>Rec: Kiểm tra cache
-    Rec->>Root: Hỏi hướng đi nếu cache miss
-    Root-->>Rec: Referral tới .com
-    Rec->>TLD: Hỏi example.com
-    TLD-->>Rec: Referral tới authoritative DNS
-    Rec->>Auth: Hỏi bản ghi A
-    Auth-->>Rec: Câu trả lời và TTL
-    Rec-->>Stub: Trả địa chỉ IP
-    Stub-->>App: Trả kết quả phân giải
+    App->>Stub: Need to resolve www.example.com
+    Stub->>Rec: Query A
+    Rec->>Rec: Check cache
+    Rec->>Root: Ask direction on cache miss
+    Root-->>Rec: Referral to .com
+    Rec->>TLD: Query example.com
+    TLD-->>Rec: Referral to authoritative DNS
+    Rec->>Auth: Query A record
+    Auth-->>Rec: Answer and TTL
+    Rec-->>Stub: Return IP address
+    Stub-->>App: Return resolution result
 ~~~
 
-Máy chủ authoritative lưu dữ liệu có thẩm quyền cho vùng DNS. Resolver đệ quy thường lưu bản sao tạm thời của câu trả lời để phục vụ các truy vấn sau mà không phải thực hiện lại toàn bộ quá trình.
+Authoritative servers store the authoritative data for a DNS zone. Recursive resolvers typically keep temporary copies of answers to serve subsequent queries without repeating the entire process.
 
-## 2. Bản ghi DNS và TTL
+## 2. DNS records and TTL
 
-Một bản ghi DNS (*resource record*, RR) có các thành phần cơ bản như tên, kiểu, TTL, lớp và dữ liệu. Trong vùng DNS, các bản ghi thường được quản lý theo nhóm cùng tên và kiểu, gọi là **RRset**.
+A DNS record (*resource record*, RR) has basic components such as name, type, TTL, class, and data. Within a DNS zone, records are usually managed in groups sharing the same name and type, called an **RRset**.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ~~~text
 www.example.com.  300  IN  A     203.0.113.10
 www.example.com.  300  IN  AAAA  2001:db8::10
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- www.example.com. là tên được khai báo.
-- 300 là TTL, đơn vị giây.
-- IN là lớp Internet.
-- A và AAAA là kiểu bản ghi.
-- Phần cuối là dữ liệu địa chỉ IPv4 hoặc IPv6.
+- www.example.com. is the declared name.
+- 300 is the TTL, in seconds.
+- IN is the Internet class.
+- A and AAAA are the record types.
+- The final part is the IPv4 or IPv6 address data.
 
-Các địa chỉ trong ví dụ thuộc dải dành cho tài liệu minh họa, không phải địa chỉ máy chủ thật.
+The addresses in the example belong to documentation ranges and are not real server addresses.
 
-**TTL** cho biết một resolver có thể giữ câu trả lời trong cache tối đa bao lâu kể từ khi nhận được câu trả lời đó, theo chính sách và quy tắc DNS áp dụng. Với TTL 300 giây, resolver có thể sử dụng dữ liệu đã cache trong tối đa khoảng 5 phút trước khi cần xác thực lại bằng truy vấn mới.
+**TTL** indicates the maximum duration a resolver may keep an answer in its cache from the time it receives that answer, subject to applicable DNS rules and policies. With a 300-second TTL, a resolver can use the cached data for up to roughly 5 minutes before needing to revalidate with a new query.
 
-TTL không phải thời gian tồn tại của máy chủ hay tên miền. Nó cũng không phải cam kết rằng cache sẽ giữ dữ liệu đủ toàn bộ khoảng thời gian đó: resolver có thể loại bỏ mục cache sớm do thiếu bộ nhớ hoặc chính sách nội bộ.
+TTL is not the lifespan of the server or the domain name. Nor is it a guarantee that the cache will retain the data for the entire duration: a resolver may evict a cache entry early due to memory pressure or internal policy.
 
-### TTL được tính giảm như thế nào?
+### How does TTL count down?
 
-Giả sử authoritative DNS trả về TTL 300 giây. Một resolver nhận câu trả lời và cache lại. Sau 120 giây, TTL còn lại xấp xỉ:
+Suppose an authoritative DNS returns a TTL of 300 seconds. A resolver receives the answer and caches it. After 120 seconds, the remaining TTL is approximately:
 
 \[
-TTL_{\text{còn lại}}=300-120=180\text{ giây}.
+TTL_{\text{remaining}}=300-120=180\text{ seconds}.
 \]
 
-Nếu resolver khác hỏi resolver thứ nhất ở thời điểm này, câu trả lời chuyển tiếp thường mang TTL còn lại thay vì bắt đầu lại từ 300 giây. TTL giảm theo thời gian kể từ lúc cache nhận dữ liệu.
+If another resolver queries the first resolver at this point, the forwarded answer usually carries the remaining TTL rather than resetting back to 300 seconds. TTL decreases over time from the moment the cache receives the data.
 
 ~~~mermaid
 flowchart LR
-    A["Authoritative trả TTL 300 s"] --> B["Resolver cache: 300 s"]
-    B --> C["Sau 120 s: còn 180 s"]
-    C --> D["Sau thêm 100 s: còn 80 s"]
-    D --> E["Hết TTL: cần phân giải lại"]
+    A["Authoritative returns TTL 300 s"] --> B["Resolver cache: 300 s"]
+    B --> C["After 120 s: 180 s left"]
+    C --> D["After another 100 s: 80 s left"]
+    D --> E["TTL expired: re-resolution needed"]
 ~~~
 
-TTL là giới hạn cache, không phải lịch hẹn chính xác cho mọi máy khách. Một số ứng dụng có cache riêng, resolver có thể áp dụng giới hạn tối thiểu/tối đa, và một số hệ thống có cơ chế phục vụ dữ liệu cũ trong tình huống đặc biệt.
+TTL is a caching bound, not a synchronized schedule for every client. Some applications have their own caches, resolvers may enforce minimum/maximum bounds, and certain systems have mechanisms to serve stale data under special conditions.
 
-## 3. Cache DNS tồn tại ở nhiều tầng
+## 3. DNS caching exists at multiple layers
 
-Một câu trả lời DNS có thể được lưu ở nhiều nơi:
+A DNS answer can be stored in multiple places:
 
-- **Cache trong ứng dụng hoặc runtime:** trình duyệt, JVM hoặc thư viện ứng dụng có thể có chính sách cache riêng.
-- **Cache của hệ điều hành hoặc stub resolver:** dịch vụ phân giải tên cục bộ có thể lưu câu trả lời.
-- **Cache của recursive resolver:** resolver do doanh nghiệp, ISP hoặc nhà cung cấp DNS công cộng vận hành thường cache dữ liệu cho nhiều máy khách.
-- **Cache ở các lớp trung gian:** proxy, thiết bị mạng hoặc dịch vụ phân giải chuyên dụng có thể có chính sách riêng.
+- **Application or runtime cache:** browsers, the JVM, or application libraries may maintain their own caching policies.
+- **Operating system or stub resolver cache:** the local name resolution service can store answers.
+- **Recursive resolver cache:** resolvers operated by enterprises, ISPs, or public DNS providers typically cache data for many clients.
+- **Intermediate layer caches:** proxies, network appliances, or dedicated resolution services may have their own policies.
 
 ~~~mermaid
 flowchart TD
-    APP["Ứng dụng / trình duyệt"]
-    OS["Cache OS / stub resolver"]
+    APP["Application / browser"]
+    OS["OS cache / stub resolver"]
     REC["Recursive resolver"]
     AUTH["Authoritative DNS"]
     APP -->|"Cache miss"| OS
@@ -107,62 +107,62 @@ flowchart TD
     AUTH --> REC --> OS --> APP
 ~~~
 
-Mỗi tầng có thể nhận câu trả lời ở thời điểm khác nhau và giữ cache theo chính sách riêng. Vì thế, hai máy tính cùng mạng có thể tạm thời nhận kết quả khác nhau nếu một máy còn cache cũ còn máy kia đã hỏi lại authoritative DNS.
+Each layer may receive an answer at a different time and hold its cache according to its own policy. Consequently, two computers on the same network may temporarily receive different results if one still has an old cache entry while the other has re-queried the authoritative DNS.
 
-Việc xóa cache trên máy tính chỉ tác động tới những tầng mà người dùng hoặc quản trị viên kiểm soát. Xóa cache trình duyệt không nhất thiết xóa cache hệ điều hành; xóa cache hệ điều hành cũng không xóa cache của recursive resolver bên ngoài.
+Flushing cache on a computer only affects the layers controlled by the user or administrator. Clearing browser cache does not necessarily clear the OS cache; flushing the OS cache does not clear external recursive resolver caches either.
 
-## 4. Bộ nhớ đệm câu trả lời dương: A, AAAA và CNAME
+## 4. Positive caching: A, AAAA, and CNAME
 
-**Positive caching** là lưu câu trả lời cho một tên hoặc loại bản ghi đã tồn tại. Ví dụ:
+**Positive caching** is storing an answer for a name or record type that exists. For example:
 
-- Truy vấn A cho app.example.com trả về một địa chỉ IPv4.
-- Truy vấn AAAA trả về một địa chỉ IPv6.
-- Truy vấn CNAME cho biết một tên là bí danh của tên chuẩn khác.
+- An A query for app.example.com returns an IPv4 address.
+- An AAAA query returns an IPv6 address.
+- A CNAME query indicates that one name is an alias for another canonical name.
 
-Ví dụ một chuỗi CNAME:
+Example of a CNAME chain:
 
 ~~~text
 shop.example.com.       300 IN CNAME edge.cdn.example.net.
 edge.cdn.example.net.   120 IN A     203.0.113.25
 ~~~
 
-Resolver cần lưu ý TTL của từng RRset trong chuỗi. TTL 300 giây của CNAME và TTL 120 giây của A là hai giá trị riêng. Việc cache bí danh không tự động làm cho địa chỉ A ở đích có cùng thời hạn cache.
+The resolver must track the TTL of each RRset in the chain. The 300-second TTL of the CNAME and the 120-second TTL of the A record are two separate values. Caching the alias does not automatically give the target A record the same cache lifetime.
 
-Một tên có thể có nhiều bản ghi A hoặc AAAA. Resolver cache dữ liệu theo tên, kiểu, lớp và các yếu tố liên quan; ứng dụng có thể nhận một hoặc nhiều địa chỉ tùy truy vấn và chính sách. Khi thay đổi một địa chỉ trong RRset, cần xem TTL của cả RRset và hành vi của resolver.
+A name can have multiple A or AAAA records. Resolvers cache data by name, type, class, and related factors; applications may receive one or more addresses depending on the query and policy. When changing an address in an RRset, consider the TTL of the entire RRset and resolver behavior.
 
-## 5. Bộ nhớ đệm câu trả lời âm (negative caching)
+## 5. Negative caching
 
-DNS không chỉ trả lời rằng một tên hoặc loại bản ghi tồn tại. Nó cũng có thể trả lời phủ định. **Negative caching** là việc resolver lưu câu trả lời phủ định trong một khoảng thời gian để tránh lặp lại những truy vấn chắc chắn không có kết quả theo thông tin hiện tại.
+DNS does not only report that a name or record type exists. It can also give negative answers. **Negative caching** is when a resolver stores a negative answer for a period of time to avoid repeating queries that definitely yield no results based on current information.
 
-Hai trường hợp quan trọng:
+Two important cases:
 
-- **NXDOMAIN:** tên miền hoặc tên được hỏi không tồn tại theo dữ liệu authoritative. Ví dụ truy vấn missing.example.com và nhận câu trả lời rằng tên đó không tồn tại.
-- **NODATA:** tên tồn tại, nhưng không có bản ghi thuộc kiểu được hỏi. Ví dụ api.example.com có bản ghi A nhưng truy vấn AAAA không có dữ liệu AAAA.
+- **NXDOMAIN:** the queried domain or name does not exist according to authoritative data. For example, querying missing.example.com and receiving an answer that the name does not exist.
+- **NODATA:** the name exists, but has no record of the queried type. For example, api.example.com has an A record, but an AAAA query has no AAAA data.
 
-NXDOMAIN và NODATA không giống nhau. NXDOMAIN phủ định sự tồn tại của tên; NODATA phủ định sự tồn tại của một kiểu dữ liệu tại tên đó. Sự phân biệt này quan trọng vì một tên có thể có A nhưng không có AAAA.
+NXDOMAIN and NODATA are not the same. NXDOMAIN negates the existence of the name; NODATA negates the existence of a specific data type at that name. This distinction matters because a name can have an A record while lacking an AAAA record.
 
 ~~~mermaid
 flowchart TD
-    Q["Resolver nhận truy vấn DNS"] --> R{"Authoritative trả lời gì?"}
-    R -->|"Có RRset"| POS["Positive answer"]
-    R -->|"NXDOMAIN"| NX["Tên không tồn tại"]
-    R -->|"NODATA"| ND["Tên có tồn tại, thiếu kiểu RR được hỏi"]
-    POS --> PC["Cache dữ liệu dương theo TTL"]
-    NX --> NC["Cache câu trả lời âm"]
+    Q["Resolver receives DNS query"] --> R{"What does authoritative answer?"}
+    R -->|"Has RRset"| POS["Positive answer"]
+    R -->|"NXDOMAIN"| NX["Name does not exist"]
+    R -->|"NODATA"| ND["Name exists, lacks queried RR type"]
+    POS --> PC["Cache positive data per TTL"]
+    NX --> NC["Cache negative answer"]
     ND --> NC
 ~~~
 
-### TTL của câu trả lời âm
+### TTL of a negative answer
 
-Negative caching được mô tả trong RFC 2308. Trong trường hợp chuẩn, resolver xác định thời gian cache âm dựa trên thông tin SOA (*Start of Authority*) trong phần Authority của câu trả lời. TTL âm được giới hạn bởi giá trị nhỏ hơn giữa TTL của bản ghi SOA và trường MINIMUM trong SOA:
+Negative caching is described in RFC 2308. In the standard case, a resolver determines the negative cache duration from the SOA (*Start of Authority*) information in the Authority section of the response. The negative TTL is bounded by the smaller of the SOA record's TTL and the MINIMUM field in the SOA:
 
 \[
 TTL_{\text{negative}}=\min(TTL_{\text{SOA}},SOA.MINIMUM).
 \]
 
-Giá trị này được dùng làm negative TTL theo quy tắc của RFC 2308. Các resolver có thể áp dụng giới hạn cục bộ tối thiểu hoặc tối đa theo cấu hình và triển khai.
+This value is used as the negative TTL per RFC 2308 rules. Resolvers may apply local minimum or maximum caps according to their configuration and implementation.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~text
 example.com.  900 IN SOA ns1.example.com. hostmaster.example.com. (
@@ -170,126 +170,126 @@ example.com.  900 IN SOA ns1.example.com. hostmaster.example.com. (
 )
 ~~~
 
-Trong ví dụ, TTL của SOA là 900 giây và SOA.MINIMUM là 300 giây, nên negative TTL theo công thức là 300 giây. Đây là ví dụ cấu trúc dữ liệu để minh họa; giá trị SOA thực tế phải lấy từ vùng DNS đang quản lý.
+In the example, the SOA TTL is 900 seconds and SOA.MINIMUM is 300 seconds, so the negative TTL by the formula is 300 seconds. This is a data structure example for illustration; actual SOA values must come from the managed DNS zone.
 
-### Vì sao negative caching có thể làm tên mới chưa truy cập được?
+### Why can negative caching make a newly created name unreachable?
 
-Giả sử lúc 09:00, một máy khách hỏi new-app.example.com. Tên chưa được tạo nên resolver nhận NXDOMAIN và cache câu trả lời âm trong 300 giây. Đến 09:01, quản trị viên tạo bản ghi A cho tên đó. Máy khách vẫn có thể nhận NXDOMAIN từ resolver cho tới khi mục negative cache hết hạn hoặc bị xóa theo chính sách resolver.
+Suppose at 09:00, a client queries new-app.example.com. The name has not been created yet, so the resolver receives NXDOMAIN and caches the negative answer for 300 seconds. At 09:01, the administrator creates an A record for that name. The client may still receive NXDOMAIN from the resolver until the negative cache entry expires or is evicted per resolver policy.
 
-Đây là lý do việc tạo bản ghi mới đôi khi không có hiệu lực ngay với người dùng đã hỏi tên đó trước khi bản ghi được tạo.
+This is why creating a new record sometimes does not take effect immediately for users who queried that name before the record was created.
 
-## 6. TTL và độ trễ cập nhật tên miền
+## 6. TTL and domain update latency
 
-Khi quản trị viên thay đổi bản ghi tại authoritative DNS, câu trả lời mới không nhất thiết xuất hiện ngay tại mọi máy khách. Có một số nguyên nhân độc lập:
+When an administrator modifies a record on authoritative DNS, the new answer does not necessarily appear immediately to all clients. There are several independent reasons:
 
-1. **Cache dương cũ:** resolver đã lưu địa chỉ trước khi thay đổi và còn TTL.
-2. **Cache âm cũ:** resolver đã lưu NXDOMAIN hoặc NODATA trước khi tên/bản ghi được tạo.
-3. **Đồng bộ authoritative:** các máy chủ authoritative chính và phụ có thể chưa nhận cùng phiên bản dữ liệu.
-4. **Cache ở nhiều tầng:** trình duyệt, hệ điều hành, recursive resolver và dịch vụ trung gian có thể có dữ liệu được lưu riêng.
-5. **Delegation và glue:** thay đổi NS hoặc địa chỉ máy chủ DNS có thể chịu TTL của bản ghi NS, glue và dữ liệu ở vùng cha.
-6. **Chính sách resolver:** một số resolver áp dụng TTL tối thiểu/tối đa hoặc có chế độ phục vụ dữ liệu cũ khi máy chủ authoritative tạm thời không phản hồi.
+1. **Stale positive cache:** a resolver cached the previous address before the change and still has remaining TTL.
+2. **Stale negative cache:** a resolver cached NXDOMAIN or NODATA before the name/record was created.
+3. **Authoritative synchronization:** primary and secondary authoritative servers may not yet have received the same data version.
+4. **Multi-layer caching:** browsers, operating systems, recursive resolvers, and intermediate services may hold separately stored data.
+5. **Delegation and glue:** NS or DNS server address changes may be subject to the TTL of NS records, glue, and parent zone data.
+6. **Resolver policy:** some resolvers enforce minimum/maximum TTLs or have a mode to serve stale data when authoritative servers temporarily fail to respond.
 
 ~~~mermaid
 flowchart TD
-    UPDATE["Quản trị viên thay đổi zone"] --> AUTH["Authoritative DNS cập nhật"]
-    AUTH --> REPL{"Các authoritative đã đồng bộ?"}
-    REPL -->|"Chưa"| MIX["Có thể nhận câu trả lời khác nhau"]
-    REPL -->|"Rồi"| CACHE["Resolver vẫn có thể giữ cache cũ"]
+    UPDATE["Administrator edits zone"] --> AUTH["Authoritative DNS updates"]
+    AUTH --> REPL{"Are authoritative servers synced?"}
+    REPL -->|"No"| MIX["Different answers may be received"]
+    REPL -->|"Yes"| CACHE["Resolvers may still hold old cache"]
     MIX --> CACHE
-    CACHE --> TTL{"TTL cũ đã hết?"}
-    TTL -->|"Chưa"| OLD["Có thể tiếp tục trả dữ liệu cũ"]
-    TTL -->|"Rồi"| REFRESH["Resolver hỏi lại"]
-    REFRESH --> NEW["Nhận dữ liệu mới"]
+    CACHE --> TTL{"Has old TTL expired?"}
+    TTL -->|"No"| OLD["Old data may still be returned"]
+    TTL -->|"Yes"| REFRESH["Resolver re-queries"]
+    REFRESH --> NEW["Receives new data"]
 ~~~
 
-Trong thực tế, người ta thường gọi quá trình này là **DNS propagation** (lan truyền cập nhật DNS). Cụm từ này dễ gây hiểu nhầm: DNS không phát một thông báo bắt buộc tới mọi cache để tất cả đổi cùng lúc. Cập nhật được đưa lên các authoritative server, còn cache ở nơi khác sẽ hết hạn theo TTL hoặc được làm mới theo cơ chế riêng.
+In practice, this process is often called **DNS propagation**. That phrase can be misleading: DNS does not push a forced notification to every cache so they all switch at once. Updates are published to authoritative servers, while caches elsewhere expire according to TTL or refresh via their own mechanisms.
 
-Vì vậy, propagation không có một thời lượng cố định cho mọi lần thay đổi. Nếu chỉ thay đổi một bản ghi A có TTL 300 giây và mọi authoritative đã đồng bộ, phần lớn resolver tuân thủ TTL có thể dùng dữ liệu mới sau khi cache cũ hết hạn. Nhưng nếu thay đổi delegation, có cache âm, nhiều tầng cache hoặc resolver giữ dữ liệu cũ theo chính sách, thời gian quan sát có thể dài hơn.
+Therefore, propagation has no fixed duration for every change. If only an A record with a 300-second TTL changes and all authoritative servers are synced, most TTL-compliant resolvers can pick up the new data once the old cache expires. However, if delegation changes, negative caches exist, multiple cache layers are involved, or resolvers retain stale data by policy, the observed time may be longer.
 
-## 7. Hạ TTL trước khi chuyển địa chỉ dịch vụ
+## 7. Lowering TTL before migrating service addresses
 
-Giả sử một website chuyển từ máy chủ cũ sang máy chủ mới. Nếu TTL hiện tại là 86.400 giây (24 giờ), một resolver vừa cache địa chỉ cũ có thể tiếp tục dùng nó gần một ngày sau khi quản trị viên thay đổi bản ghi.
+Suppose a website migrates from an old server to a new server. If the current TTL is 86,400 seconds (24 hours), a resolver that recently cached the old address could keep using it for nearly a day after the administrator changes the record.
 
-Một quy trình cutover thường dùng:
+A commonly used cutover procedure:
 
-1. **Chuẩn bị trước:** giảm TTL của bản ghi cần thay đổi, ví dụ từ 86.400 giây xuống 300 giây.
-2. **Chờ TTL cũ hết hạn:** cần đợi ít nhất thời hạn cache theo TTL cũ để các resolver đã giữ giá trị cũ có cơ hội hết hạn.
-3. **Thực hiện chuyển đổi:** thay địa chỉ hoặc đích CNAME sang hạ tầng mới.
-4. **Kiểm tra:** truy vấn nhiều recursive resolver và authoritative server để xác nhận kết quả.
-5. **Theo dõi:** giữ dịch vụ cũ hoạt động trong khoảng chuyển tiếp phù hợp nếu ứng dụng cho phép.
-6. **Khôi phục TTL:** sau khi hệ thống ổn định, có thể tăng TTL để giảm tải truy vấn DNS.
+1. **Prepare in advance:** lower the TTL of the record to be changed, for example from 86,400 seconds down to 300 seconds.
+2. **Wait for the old TTL to expire:** wait at least the duration of the old TTL so resolvers holding the old value have a chance to expire.
+3. **Perform the cutover:** change the address or CNAME target to the new infrastructure.
+4. **Verify:** query multiple recursive resolvers and authoritative servers to confirm the result.
+5. **Monitor:** keep the old service running during an appropriate transition window if the application allows.
+6. **Restore TTL:** once the system is stable, raise the TTL to reduce DNS query load.
 
-Việc hạ TTL ngay trước thời điểm đổi địa chỉ không làm các cache đã nhận TTL cũ tự động đổi sang TTL thấp. Những mục cache cũ tiếp tục dùng thời hạn đã nhận ban đầu. Vì vậy phải hạ TTL và chờ trước khi thực hiện thay đổi thực tế.
+Lowering the TTL right at the moment of changing the address does not automatically shorten the lower TTL on caches that already received the old TTL. Those old cache entries continue using the lifetime originally received. Thus, the TTL must be lowered and waited out before making the actual change.
 
-Ví dụ:
+Example:
 
-| Thời điểm | Hành động | Ý nghĩa |
+| Time | Action | Meaning |
 |---|---|---|
-| T - 24 giờ | TTL cũ là 86.400 giây | Cache có thể giữ địa chỉ cũ tối đa 24 giờ |
-| T - 24 giờ | Giảm TTL xuống 300 giây | Authoritative bắt đầu trả TTL mới |
-| T - 24 giờ đến T | Chờ ít nhất TTL cũ | Cho cache cũ hết hạn dần |
-| T | Đổi địa chỉ đích | Resolver mới hỏi sẽ nhận dữ liệu mới |
-| Sau T | Theo dõi và tăng TTL khi ổn định | Giảm số lần truy vấn về sau |
+| T - 24 hours | Old TTL is 86,400 seconds | Caches may retain old address for up to 24 hours |
+| T - 24 hours | Lower TTL to 300 seconds | Authoritative begins returning the new TTL |
+| T - 24 hours to T | Wait at least the old TTL | Allow old caches to expire gradually |
+| T | Change target address | Resolvers querying anew receive the new data |
+| After T | Monitor and raise TTL once stable | Reduce future query volume |
 
-Các mốc là minh họa. Khi triển khai cần tính cả TTL của CNAME, A/AAAA, NS, glue, negative cache và chính sách của resolver liên quan.
+These milestones are illustrative. During implementation, also account for the TTLs of CNAME, A/AAAA, NS, glue, negative caches, and relevant resolver policies.
 
-## 8. Thay đổi bản ghi A, AAAA, CNAME và delegation
+## 8. Changing A, AAAA, CNAME, and delegation records
 
-Không phải mọi thay đổi DNS đều có cùng phạm vi:
+Not all DNS changes have the same scope:
 
-- **Thay A hoặc AAAA:** thay địa chỉ IPv4 hoặc IPv6 của một tên. Cache của đúng RRset đó là yếu tố trực tiếp, nhưng cache CNAME ở phía trước và cache ứng dụng cũng có thể ảnh hưởng.
-- **Thay CNAME:** thay đích của bí danh. Resolver cần làm mới CNAME; sau đó còn cần phân giải bản ghi của tên đích.
-- **Tạo tên mới:** resolver có thể đang giữ NXDOMAIN cho tên đó.
-- **Thêm kiểu bản ghi mới:** resolver có thể đang giữ NODATA cho kiểu đó, dù tên đã tồn tại.
-- **Thay NS/delegation:** cache của vùng cha, NS và glue có thể khiến resolver tiếp tục truy vấn máy chủ DNS cũ.
+- **Changing A or AAAA:** changes the IPv4 or IPv6 address of a name. The cache of that specific RRset is the direct factor, though upstream CNAME caches and application caches can also play a role.
+- **Changing CNAME:** changes the alias target. Resolvers must refresh the CNAME; they then also need to resolve the target name's records.
+- **Creating a new name:** resolvers may be holding an NXDOMAIN for that name.
+- **Adding a new record type:** resolvers may be holding a NODATA for that type, even though the name already exists.
+- **Changing NS/delegation:** parent zone, NS, and glue caches may cause resolvers to keep querying the old DNS servers.
 
-Ví dụ, www.example.com là CNAME trỏ tới edge.cdn.example.net. Khi thay A ở tên đích, resolver có thể vẫn dùng CNAME đã cache nhưng sẽ cần cập nhật RRset A ở đích theo TTL của nó. Nếu thay chính CNAME, TTL của CNAME quyết định khoảng cache bí danh cũ có thể còn được sử dụng.
+For example, www.example.com is a CNAME pointing to edge.cdn.example.net. When the A record on the target name changes, resolvers may still use the cached CNAME but will update the target A RRset according to its own TTL. If the CNAME itself changes, the CNAME's TTL determines how long the old alias can still be used.
 
-Đặc biệt, khi đổi nameserver cho cả miền, cần phối hợp cập nhật ở registrar/parent zone và cấu hình zone trên authoritative mới. Chỉ sửa NS trong zone con chưa chắc làm resolver bên ngoài tìm được máy chủ mới nếu delegation ở vùng cha vẫn trỏ tới máy chủ cũ.
+In particular, when changing nameservers for an entire domain, updates must be coordinated at the registrar/parent zone and zone configuration on the new authoritative servers. Editing NS records solely inside the child zone will not ensure external resolvers find the new servers if the delegation in the parent zone still points to the old servers.
 
-## 9. TTL bằng 0 và các giới hạn của TTL
+## 9. A TTL of 0 and the limitations of TTL
 
-TTL bằng 0 thường được dùng để yêu cầu resolver không lưu câu trả lời trong cache sau giao dịch hiện tại. Điều này có thể hữu ích cho dữ liệu cần thay đổi nhanh, nhưng làm tăng số truy vấn và phụ thuộc vào cách các resolver, ứng dụng triển khai chính sách.
+A TTL of 0 is typically used to instruct resolvers not to store the answer in cache after the current transaction. This can be useful for rapidly changing data, but it increases query volume and depends on how resolvers and applications enforce policies.
 
-Một số giới hạn cần nhớ:
+Several limitations to keep in mind:
 
-- Resolver có thể đặt TTL tối thiểu hoặc tối đa theo chính sách.
-- Ứng dụng có thể giữ kết quả lâu hơn hoặc ngắn hơn TTL DNS theo cache riêng.
-- Một cache có thể bị loại bỏ trước khi hết TTL do áp lực bộ nhớ.
-- Một số resolver hỗ trợ *serve stale*, tức tạm thời trả dữ liệu đã hết TTL khi authoritative không truy cập được, theo điều kiện và chính sách cụ thể.
-- TTL không bảo đảm các authoritative server đã đồng bộ dữ liệu mới.
+- Resolvers may enforce minimum or maximum TTLs by policy.
+- Applications may retain results longer or shorter than DNS TTL in their own caches.
+- A cache entry can be evicted before TTL expiration due to memory pressure.
+- Some resolvers support *serve stale*, temporarily returning expired data when authoritative servers are unreachable under specific conditions and policies.
+- TTL does not guarantee that authoritative servers have synchronized the new data.
 
-Do đó, TTL là tham số quan trọng nhưng không phải công cụ duy nhất để bảo đảm một thay đổi DNS xuất hiện đúng thời điểm trên toàn hệ thống.
+Therefore, TTL is an important parameter, but not the sole mechanism for guaranteeing a DNS change appears across the entire system at an exact moment.
 
-## 10. Quan sát cache DNS bằng công cụ
+## 10. Observing DNS caches with tools
 
-Có thể dùng dig để truy vấn resolver hoặc authoritative server và quan sát TTL còn lại. Ví dụ:
+`dig` can be used to query a resolver or authoritative server and observe the remaining TTL. For example:
 
 ~~~sh
-# Hỏi recursive resolver công cộng về bản ghi A
+# Query a public recursive resolver for the A record
 dig @1.1.1.1 www.example.com A
 
-# Hỏi authoritative server trực tiếp; thay địa chỉ bằng máy chủ có thẩm quyền thực tế
+# Query an authoritative server directly; replace placeholder with actual authoritative IP
 dig @<authoritative-ip> www.example.com A +norecurse
 
-# Xem quá trình phân giải từ root tới authoritative
+# Trace resolution from root to authoritative
 dig +trace www.example.com A
 ~~~
 
-Trong phần ANSWER, trường TTL cho biết thời gian còn lại theo phản hồi của resolver. Nếu truy vấn cùng resolver hai lần cách nhau một khoảng thời gian, TTL thường giảm tương ứng nếu mục cache vẫn tồn tại và resolver không làm mới dữ liệu giữa hai lần.
+In the ANSWER section, the TTL field shows the remaining seconds according to the resolver's response. Querying the same resolver twice at an interval typically shows the TTL decreasing accordingly if the cache entry persists and the resolver has not refreshed it in between.
 
-Để điều tra câu trả lời âm:
+To investigate negative answers:
 
 ~~~sh
 dig missing.example.com A
 dig existing.example.com AAAA
 ~~~
 
-Hãy quan sát mã phản hồi (NXDOMAIN hoặc NOERROR nhưng không có RRset phù hợp), phần AUTHORITY và bản ghi SOA nếu có. Không nên chỉ nhìn phần ANSWER trống rồi kết luận tên không tồn tại: NODATA cũng có thể trả về không có bản ghi trong ANSWER.
+Observe the response code (NXDOMAIN or NOERROR with no matching RRset), the AUTHORITY section, and the SOA record if present. Do not look only at an empty ANSWER section and conclude the name does not exist: NODATA also returns no records in ANSWER.
 
-### Xóa cache cục bộ
+### Flushing local caches
 
-Trên một số hệ thống:
+On some systems:
 
 ~~~powershell
 ipconfig /flushdns
@@ -299,51 +299,51 @@ ipconfig /flushdns
 resolvectl flush-caches
 ~~~
 
-Các lệnh này chỉ tác động tới cache cục bộ mà dịch vụ tương ứng quản lý. Chúng không xóa cache trên recursive resolver của ISP, DNS công cộng, máy chủ authoritative hoặc cache riêng của mọi ứng dụng. Trình duyệt có thể cần thao tác riêng hoặc khởi động lại tùy nền tảng.
+These commands only affect the local cache managed by the corresponding service. They do not clear caches on ISP recursive resolvers, public DNS, authoritative servers, or every application's private cache. Browsers may require separate actions or restarts depending on the platform.
 
-## 11. Ví dụ phân tích một tình huống cập nhật DNS
+## 11. Example analysis of a DNS update scenario
 
-Giả sử tên api.example.com đang trỏ tới 203.0.113.10 với TTL 600 giây. Một recursive resolver cache câu trả lời lúc 10:00. Quản trị viên đổi bản ghi trên authoritative sang 203.0.113.20 lúc 10:02.
+Suppose the name api.example.com points to 203.0.113.10 with a TTL of 600 seconds. A recursive resolver caches the answer at 10:00. The administrator changes the record on the authoritative server to 203.0.113.20 at 10:02.
 
-Resolver đã cache lúc 10:00 có thể tiếp tục trả 203.0.113.10 cho tới khoảng 10:10, nếu không có chính sách đặc biệt hoặc cache bị loại bỏ sớm. Một resolver chưa từng hỏi tên này sau 10:02 có thể hỏi authoritative và nhận ngay địa chỉ mới. Vì thế hai người dùng có thể thấy kết quả khác nhau trong khoảng chuyển tiếp.
+The resolver that cached at 10:00 may continue returning 203.0.113.10 until roughly 10:10, absent special policy or early cache eviction. A resolver that had never queried this name before 10:02 can query the authoritative server and receive the new address immediately. Thus, two users may observe different results during the transition period.
 
-Một tình huống khác: lúc 10:00, resolver nhận NXDOMAIN cho new-api.example.com với negative TTL 300 giây. Quản trị viên tạo bản ghi A lúc 10:01. Resolver đã cache NXDOMAIN có thể tiếp tục trả câu trả lời âm tới khoảng 10:05, dù authoritative hiện đã có bản ghi mới.
+Another scenario: at 10:00, a resolver receives NXDOMAIN for new-api.example.com with a negative TTL of 300 seconds. The administrator creates an A record at 10:01. The resolver that cached NXDOMAIN may continue returning the negative answer until roughly 10:05, even though the authoritative server now holds the new record.
 
-Hai tình huống cho thấy cần phân biệt:
+These two scenarios show why it is necessary to distinguish:
 
-- Cache dương cũ giữ một địa chỉ đã từng tồn tại.
-- Cache âm giữ kết luận tên hoặc kiểu bản ghi chưa tồn tại.
-- Resolver chưa có cache sẽ hỏi lại và có thể nhận dữ liệu mới ngay khi authoritative sẵn sàng.
+- Stale positive cache retaining a previously existing address.
+- Negative cache retaining the conclusion that a name or record type does not exist.
+- An uncached resolver querying anew and receiving new data immediately once authoritative servers are ready.
 
-## 12. Các nhầm lẫn thường gặp
+## 12. Common misconceptions
 
-1. **Cho rằng TTL là thời gian máy chủ authoritative giữ bản ghi.** TTL là thời hạn cache của câu trả lời; dữ liệu trong zone authoritative được quản lý theo cơ chế khác.
-2. **Cho rằng TTL bắt đầu lại khi câu trả lời được chuyển qua resolver khác.** Resolver thường chuyển TTL còn lại, không mặc nhiên đặt lại TTL gốc.
-3. **Cho rằng DNS propagation là thông báo đẩy tới mọi cache.** Phần lớn cache tự hết hạn hoặc làm mới theo TTL và chính sách riêng.
-4. **Cho rằng đổi A record sẽ lập tức ảnh hưởng mọi người dùng.** Cache cũ ở nhiều tầng có thể còn hiệu lực.
-5. **Cho rằng NXDOMAIN và NODATA giống nhau.** Một trường hợp phủ định tên, trường hợp kia phủ định kiểu bản ghi.
-6. **Cho rằng chỉ bản ghi A mới có TTL.** Các RRset khác như AAAA, CNAME, NS và SOA cũng có TTL hoặc tham số liên quan.
-7. **Cho rằng xóa cache trên laptop sẽ xóa cache DNS toàn Internet.** Thao tác cục bộ không điều khiển recursive resolver bên ngoài.
-8. **Cho rằng TTL 0 bảo đảm mọi thành phần không cache.** Ứng dụng và resolver có thể có chính sách riêng.
-9. **Cho rằng thay đổi zone đã xong khi một authoritative server trả dữ liệu mới.** Cần xác nhận các authoritative server và delegation liên quan đã đồng bộ.
+1. **Thinking TTL is how long the authoritative server keeps a record.** TTL is the cache lifetime of an answer; data in an authoritative zone is managed differently.
+2. **Thinking TTL resets when an answer passes through another resolver.** Resolvers normally pass along the remaining TTL rather than resetting to the original TTL.
+3. **Thinking DNS propagation is a push notification to all caches.** Most caches simply expire or refresh according to TTL and their own policies.
+4. **Thinking changing an A record immediately affects all users.** Stale caches across multiple layers may still be valid.
+5. **Thinking NXDOMAIN and NODATA are the same.** One negates the name; the other negates the record type.
+6. **Thinking only A records have TTLs.** Other RRsets such as AAAA, CNAME, NS, and SOA also have TTLs or related parameters.
+7. **Thinking flushing cache on a laptop clears DNS caches across the Internet.** Local operations do not control external recursive resolvers.
+8. **Thinking a TTL of 0 guarantees no component caches.** Applications and resolvers may apply their own policies.
+9. **Thinking a zone change is complete when one authoritative server returns new data.** All relevant authoritative servers and delegations must be confirmed in sync.
 
-## 13. Quy trình xử lý khi người dùng thấy địa chỉ DNS cũ
+## 13. Workflow when users see an old DNS address
 
-Khi một người dùng vẫn truy cập máy chủ cũ sau khi thay đổi DNS, hãy kiểm tra theo thứ tự:
+When a user still reaches an old server after a DNS change, check in order:
 
-1. **Xác định tên và kiểu bản ghi:** đang kiểm tra A, AAAA, CNAME hay NS?
-2. **Hỏi authoritative trực tiếp:** xác nhận dữ liệu mới đã có trên các máy chủ có thẩm quyền.
-3. **Kiểm tra delegation:** nếu đổi nameserver, xác nhận NS và glue ở vùng cha.
-4. **Hỏi recursive resolver:** so sánh TTL còn lại và câu trả lời từ nhiều resolver.
-5. **Kiểm tra negative cache:** nếu tên vừa được tạo, xem trước đó có NXDOMAIN hoặc NODATA được cache không.
-6. **Kiểm tra cache cục bộ:** OS, trình duyệt, runtime hoặc ứng dụng có thể giữ kết quả riêng.
-7. **Đối chiếu thời gian:** so sánh thời điểm thay đổi với TTL cũ, negative TTL và TTL của các mắt xích CNAME/delegation.
-8. **Kiểm tra chính sách đặc biệt:** serve-stale, TTL clamp hoặc cache nội bộ của nền tảng.
+1. **Identify the name and record type:** are we checking A, AAAA, CNAME, or NS?
+2. **Query authoritative servers directly:** confirm the new data is present on all authoritative servers.
+3. **Check delegation:** if nameservers changed, verify NS and glue in the parent zone.
+4. **Query recursive resolvers:** compare remaining TTLs and answers across multiple resolvers.
+5. **Check negative cache:** if the name was just created, see whether NXDOMAIN or NODATA was previously cached.
+6. **Check local caches:** the OS, browser, runtime, or application may hold separate results.
+7. **Compare timelines:** compare the time of change against the old TTL, negative TTL, and TTLs of CNAME/delegation links.
+8. **Check special policies:** serve-stale, TTL clamping, or platform internal caches.
 
-Chỉ sau khi xác định tầng nào đang trả dữ liệu cũ mới nên quyết định xóa cache, chờ TTL hay điều chỉnh cấu hình. Việc đổi TTL mới không thể rút ngắn thời hạn của các mục cache đã nhận TTL cũ.
+Only after identifying which layer is returning stale data should you decide whether to flush caches, wait for TTL expiration, or adjust configuration. Setting a new TTL cannot shorten the expiration of cache entries that already received the old TTL.
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-DNS cache lưu câu trả lời để giảm truy vấn và độ trễ. TTL giới hạn thời gian cache; TTL còn lại thường giảm dần khi dữ liệu được chuyển qua các resolver. Positive caching lưu các RRset có câu trả lời như A, AAAA và CNAME. Negative caching lưu câu trả lời phủ định như NXDOMAIN hoặc NODATA, với thời hạn được xác định từ thông tin SOA theo quy tắc DNS.
+DNS caches store answers to reduce queries and latency. TTL bounds cache lifetime; remaining TTL typically decreases as data passes through resolvers. Positive caching stores RRsets with answers like A, AAAA, and CNAME. Negative caching stores negative answers such as NXDOMAIN or NODATA, with duration derived from SOA information according to DNS rules.
 
-Độ trễ cập nhật tên xuất hiện vì các authoritative server, resolver đệ quy, hệ điều hành và ứng dụng không nhất thiết làm mới dữ liệu cùng lúc. Khi chuyển dịch vụ, cần hạ TTL đủ sớm, chờ cache cũ hết hạn, kiểm tra cả câu trả lời dương lẫn âm và xác nhận delegation nếu có thay đổi nameserver. **Hiểu TTL ở từng tầng giúp dự đoán thời điểm người dùng nhìn thấy dữ liệu DNS mới và xử lý chính xác tình trạng còn nhận địa chỉ cũ.**
+Name update latency arises because authoritative servers, recursive resolvers, operating systems, and applications do not necessarily refresh data simultaneously. When migrating services, lower TTL early enough, wait for old caches to expire, check both positive and negative answers, and verify delegation if nameservers change. **Understanding TTL at each layer helps predict when users will see new DNS data and properly troubleshoot cases where old addresses are still returned.**

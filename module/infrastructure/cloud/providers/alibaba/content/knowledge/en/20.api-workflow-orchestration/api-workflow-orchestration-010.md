@@ -1,123 +1,123 @@
-# Lựa chọn synchronous call, message queue và workflow trên Alibaba Cloud
+# Choosing Synchronous Calls, Message Queues, and Workflows on Alibaba Cloud
 
-## 1. Bài toán: một request đặt hàng có ba cách tổ chức xử lý
+## 1. Problem Statement: Three Ways to Structure an Order Request
 
-Nền tảng thương mại điện tử viết bằng Spring Boot trên Alibaba Cloud nhận lệnh `POST /orders`. Để hoàn tất đơn hàng, hệ thống có thể phải kiểm tra tồn kho, xác nhận thanh toán, tạo vận đơn, gửi email và cập nhật báo cáo. Một số bước cần trả kết quả ngay trước khi người mua rời trang checkout; số khác có thể chạy sau vài giây hoặc vài phút; một số kéo dài hàng giờ vì chờ đối tác hay phê duyệt.
+An e-commerce platform written in Spring Boot on Alibaba Cloud receives a `POST /orders` request. Completing an order may require checking inventory, confirming payment, booking a shipment, sending an email, and updating analytics reports. Some steps must return immediately before the buyer leaves the checkout page; others can run seconds or minutes later; still others last hours while waiting on partners or approvals.
 
-Có ba mô hình thường được cân nhắc:
+Three architectural models are commonly weighed:
 
-1. **Synchronous call:** service A gọi trực tiếp service B qua HTTP/gRPC và **đợi phản hồi** trước khi xử lý tiếp.
-2. **Message queue / event-driven:** producer gửi message tới broker; consumers xử lý **bất đồng bộ**, thường có retry và backlog riêng.
-3. **Workflow orchestration:** một bộ điều phối **giữ trạng thái tiến trình**, gọi nhiều tác vụ theo thứ tự, rẽ nhánh, chờ, retry và chạy bước xử lý bù khi cần.
+1. **Synchronous call:** service A calls service B directly over HTTP/gRPC and **waits for a response** before proceeding.
+2. **Message queue / event-driven:** the producer sends a message to a broker; consumers process it **asynchronously**, typically with independent retries and backlogs.
+3. **Workflow orchestration:** an orchestrator **maintains execution state**, invokes multiple tasks sequentially, branches, waits, retries, and runs compensating actions when needed.
 
-Ba mô hình **không loại trừ nhau**: API có thể thực hiện validation đồng bộ, ghi RDS + outbox trong transaction, publish event qua ApsaraMQ for RocketMQ, rồi khởi động workflow CloudFlow cho phần cần điều phối nhiều bước. Chọn đúng là thiết kế **ranh giới chờ, chủ sở hữu trạng thái, bảo đảm giao việc và recovery**, không chỉ thay `RestTemplate` bằng `send()`.
+These three models are **not mutually exclusive**: an API can perform synchronous validation, write RDS + outbox within one transaction, publish events through ApsaraMQ for RocketMQ, and launch a CloudFlow workflow for multi-step orchestration. Making the right choice means designing **wait boundaries, state ownership, delivery guarantees, and recovery**—not simply swapping `RestTemplate` for `send()`.
 
-Trong chương **API và điều phối ứng dụng** của module **CLOUD_PROVIDERS_ALIBABA**, bài học sử dụng Cloud-native API Gateway/API Gateway, ALB, ECS/ACK, Function Compute (FC), ApsaraMQ for RocketMQ, Simple Message Queue (SMQ/MNS), EventBridge, CloudFlow (Serverless Workflow), RDS/PolarDB, RAM và CloudMonitor làm ví dụ. Trọng tâm là quyết định kiến trúc **an toàn, mở rộng được, quan sát được và kiểm soát chi phí** chứ không chỉ dựng một đoạn code demo.
+In the **API and Workflow Orchestration** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, this lesson uses Cloud-native API Gateway/API Gateway, ALB, ECS/ACK, Function Compute (FC), ApsaraMQ for RocketMQ, Simple Message Queue (SMQ/MNS), EventBridge, CloudFlow (Serverless Workflow), RDS/PolarDB, RAM, and CloudMonitor as examples. The focus is making architectural decisions that are **safe, scalable, observable, and cost-controlled**, rather than building just a quick demo snippet.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Outcomes
 
-Sau bài này, học viên có thể:
+After completing this lesson, learners will be able to:
 
-1. Phân biệt **synchronous request-response**, **asynchronous messaging** và **stateful workflow orchestration** về tính bền, coupling, latency và failure semantics.
-2. Xây ma trận quyết định bằng **user-perceived latency, độ dài tác vụ, số dependency, yêu cầu coordination, RPO/RTO và throughput**.
-3. Áp dụng timeout budget, cancellation, deadline propagation, retry có backoff, circuit breaker, bulkhead và idempotency cho synchronous calls.
-4. Thiết kế **HTTP 202 Accepted + operation/status endpoint** cho công việc dài, thay vì giữ HTTP request chờ vài phút.
-5. Chọn **RocketMQ, SMQ hoặc EventBridge** cho command/event, queue worker và fan-out; hiểu consumer group, FIFO, retry/DLQ.
-6. Dùng **transactional outbox/inbox** để tránh mất event ở ranh giới DB–broker và duplicate side effects.
-7. Biết vai trò **CloudFlow state machine**, FDL, Task/Choice/Parallel/Map/Wait, Retry/Catch và callback integrations.
-8. Thiết kế **Saga** có compensation và xác định bước không thể hoàn tác như thanh toán đã capture hoặc email đã gửi.
-9. Kết hợp API, queue và workflow thành hệ thống end-to-end với tracing, metrics, security, billing và runbook.
-10. Hoàn thành lab có fault injection: payment timeout, worker crash, poison message, workflow failure và replay an toàn.
+1. Distinguish **synchronous request-response**, **asynchronous messaging**, and **stateful workflow orchestration** in terms of durability, coupling, latency, and failure semantics.
+2. Build a decision matrix using **user-perceived latency, task duration, dependency count, coordination needs, RPO/RTO, and throughput**.
+3. Apply timeout budgets, cancellation, deadline propagation, retries with backoff, circuit breakers, bulkheads, and idempotency to synchronous calls.
+4. Design **`HTTP 202 Accepted` + operation/status endpoints** for long-running work instead of holding HTTP requests open for minutes.
+5. Choose **RocketMQ, SMQ, or EventBridge** for commands/events, worker queues, and fan-out; understand consumer groups, FIFO, retries, and DLQs.
+6. Use **transactional outbox/inbox** to prevent dropped events at the DB–broker boundary and eliminate duplicate side effects.
+7. Explain the role of **CloudFlow state machines**, FDL, Task/Choice/Parallel/Map/Wait, Retry/Catch, and callback integrations.
+8. Design **Sagas** with compensation and identify irreversible steps such as captured payments or already-sent emails.
+9. Combine APIs, queues, and workflows into an end-to-end system with tracing, metrics, security, billing, and runbooks.
+10. Complete a lab with fault injection: payment timeouts, worker crashes, poison messages, workflow failures, and safe replays.
 
-**Luận điểm:** *Sync tối ưu cho quyết định phải biết ngay; queue tối ưu cho tách tải và giao việc; workflow tối ưu cho một quy trình nhiều bước cần nhớ mình đang ở đâu và phải làm gì khi có lỗi.* Không có mô hình nào tự tạo exactly-once business effects.
+**Thesis:** *Sync optimizes for immediate decisions; queues optimize for load decoupling and task dispatch; workflows optimize for multi-step processes that must remember where they are and what to do upon failure.* None of these models produces exactly-once business effects automatically.
 
-## 2. Khái niệm nền tảng: chờ ai, giữ trạng thái ở đâu và lỗi xuất hiện thế nào?
+## 2. Foundational Concepts: Who Waits, Where State Lives, and How Failures Appear
 
-| Trục | Synchronous call | Message queue | Stateful workflow |
+| Dimension | Synchronous Call | Message Queue | Stateful Workflow |
 | --- | --- | --- | --- |
-| Ai chủ động? | Caller gọi callee và chờ | Producer publish, consumers chủ động/xuống broker nhận | Orchestrator điều khiển bước tiếp theo |
-| Giao thức phổ biến | HTTP/HTTPS, gRPC | RocketMQ, SMQ, Kafka, AMQP | CloudFlow FDL, service APIs, callback |
-| Caller nhận gì? | Kết quả hoặc timeout/error ngay trong request | Broker acceptance/queued receipt, **không phải business result** | Execution ID/status, có thể chờ trong flow chứ không chờ HTTP |
-| Trạng thái giữa các bước | Caller stack hoặc DB ứng dụng | Broker offset/ACK, app DB và inbox/outbox | State machine execution history + DB nghiệp vụ |
-| Xử lý offline/restart | Caller thường phải retry/new request | Broker giữ backlog tới retention, consumer resume | Workflow tracking/checkpoint theo mode |
-| Độ kết dính runtime | Cao; callee chậm ảnh hưởng caller | Thấp hơn về thời gian; vẫn có contract coupling | Trung bình; flow coupling biết tên tác vụ và nhánh |
-| Phân nhánh nhiều bước | Viết trong service code | Distributed choreography qua events | Choice, Parallel, Map, Wait, Retry/Catch |
-| Lỗi khó nhất | Timeout, partial result, cascading failure | Duplicate, backlog, poison, expiry | Partial completion, compensation, stale callbacks |
-| Quan sát | Request traces, p95/p99 | Topic/group lag, DLQ, end-to-end event age | Execution/state metrics, task history, business progress |
-| Không bảo đảm | Caller timeout không chứng minh callee chưa commit | Broker ACK không chứng minh consumer xử lý xong | Flow Succeeded không chứng minh external side effect hoàn toàn đúng |
+| Who drives flow? | Caller calls callee and waits | Producer publishes; consumers pull/receive from broker | Orchestrator directs next step |
+| Common protocols | HTTP/HTTPS, gRPC | RocketMQ, SMQ, Kafka, AMQP | CloudFlow FDL, service APIs, callbacks |
+| What does caller get? | Outcome or timeout/error within the request | Broker acceptance/queued receipt, **not the business result** | Execution ID/status; flow waits asynchronously, not the HTTP caller |
+| State between steps | Caller stack or application DB | Broker offset/ACK, app DB, and inbox/outbox | State machine execution history + business DB |
+| Offline/restart handling | Caller typically retries or sends a new request | Broker holds backlog up to retention; consumers resume | Workflow tracking/checkpoints per mode |
+| Runtime coupling | High; slow callee degrades caller | Lower temporally; still carries contract coupling | Moderate; orchestrator knows task names and branches |
+| Multi-step branching | Embedded in service code | Distributed choreography across events | Choice, Parallel, Map, Wait, Retry/Catch |
+| Hardest failures | Timeouts, partial results, cascading failures | Duplicates, backlogs, poison messages, expiry | Partial completion, compensation, stale callbacks |
+| Observability | Request traces, p95/p99 | Topic/group lag, DLQ depth, end-to-end event age | Execution/state metrics, task history, business progress |
+| Not guaranteed | Caller timeout never proves callee did not commit | Broker ACK never proves consumer finished work | Flow `Succeeded` never proves external side effects are sound |
 
-### 2.1. Một lời gọi đồng bộ vẫn có thể xử lý việc bất đồng bộ
+### 2.1. A Synchronous Call Can Still Trigger Asynchronous Work
 
-`POST /jobs` có thể **đồng bộ** xác thực, ghi job vào RDS, trả `202` trong 50 ms nhưng việc thực thi job là **async** phía sau. Ngược lại, CloudFlow có một `Task` gọi HTTP bằng `RequestComplete` và **chờ đồng bộ giữa các state**, mặc dù toàn workflow có execution ID và tiếp tục lâu dài. Vì vậy không phân loại chỉ từ việc transport là HTTP hay có Function Compute.
+`POST /jobs` can **synchronously** authenticate, insert a job into RDS, and return `202` in 50 ms while executing the actual job **asynchronously** in the background. Conversely, a CloudFlow `Task` calling HTTP with `RequestComplete` **waits synchronously between states**, even though the workflow owns a long-lived execution ID. Do not classify patterns solely by HTTP transport or Function Compute usage.
 
-### 2.2. Event, command và workflow step khác nhau
+### 2.2. Events, Commands, and Workflow Tasks Differ
 
-- **Event:** việc đã xảy ra, ví dụ `OrderPaid`; nhiều domain có thể nghe độc lập, không có một handler duy nhất được chỉ định.
-- **Command:** yêu cầu hành động, ví dụ `ReserveInventory`; có owner/đầu ra nghiệp vụ rõ ràng, phải biết success/failure.
-- **Workflow Task:** một bước trong process, ví dụ `ReserveInventory` rồi `CapturePayment`; orchestrator quyết định thứ tự, trạng thái và bước bù.
+- **Event:** something that happened, e.g., `OrderPaid`; multiple domains may subscribe independently with no single assigned handler.
+- **Command:** an instruction to perform an action, e.g., `ReserveInventory`; has a clear business owner/output and must report success or failure.
+- **Workflow Task:** a step inside a process, e.g., `ReserveInventory` then `CapturePayment`; the orchestrator governs ordering, state, and compensation.
 
-Một event `OrderPaid` **không** được dùng để khiến năm nhóm cùng charge payment; một command `CapturePayment` **không** nên fan-out cho năm payment workers thuộc năm consumer groups khác nhau.
+An `OrderPaid` event **must not** trigger five groups to charge payment separately; a `CapturePayment` command **should not** fan out to five payment workers in five different consumer groups.
 
-### 2.3. Một request có thể có nhiều định nghĩa “thành công”
+### 2.3. One Request Can Have Multiple Definitions of "Success"
 
 ```text
-HTTP 200: API đã hoàn thành hoạt động được mô tả ở endpoint.
-HTTP 202: yêu cầu đã được chấp nhận để xử lý sau; chưa hoàn thành.
-Broker SendReceipt: broker đã nhận message theo contract.
-Consumer ACK: consumer báo đã xử lý message theo protocol.
-CloudFlow Succeeded: flow đã đến trạng thái thành công.
-Business Completed: RDS/PolarDB/payment ledger/warehouse đã đối soát đúng.
+HTTP 200: API completed the action defined by the endpoint.
+HTTP 202: Request was accepted for later processing; not yet finished.
+Broker SendReceipt: Broker accepted the message per contract.
+Consumer ACK: Consumer acknowledged processing per protocol.
+CloudFlow Succeeded: Flow reached a terminal success state.
+Business Completed: RDS/PolarDB/payment ledger/warehouse reconciled accurately.
 ```
 
-**Không thay thế business correctness bằng status của tầng giao tiếp.** Trong thanh toán, `200 OK` của một proxy có thể là `ACCEPTED` của gateway, chưa phải đã capture tiền; hệ thống cần hợp đồng trạng thái rõ.
+**Never substitute transport-layer status codes for business correctness.** In payments, a proxy's `200 OK` might merely mean gateway `ACCEPTED`, not settled funds; systems require explicit state contracts.
 
-## 3. Ma trận lựa chọn theo nhu cầu nghiệp vụ
+## 3. Selection Matrix by Business Need
 
-| Yêu cầu | Ưu tiên | Lý do | Điều cần bổ sung |
+| Requirement | Preference | Rationale | What Must Be Added |
 | --- | --- | --- | --- |
-| Đọc giá/stock hiện tại để hiển thị trong 100–300 ms | **Sync** | Người dùng cần phản hồi ngay, read-only | Cache, timeout, fallback và consistency |
-| Kiểm tra quyền và validate input | **Sync** | Phải chặn request sai trước khi chấp nhận | RBAC, rate limit, validation |
-| Gửi email sau khi đã tạo order | **Queue** | Không nên kéo dài checkout vì SMTP chậm | Retry, DLQ, idempotency |
-| Resize file OSS có thể mất 1–5 phút | **Queue + 202** | Job dài, nhiều workers, một kết quả | Status endpoint, OSS claim-check, visibility/retry |
-| Fan-out `OrderPaid` cho analytics/notification/loyalty | **Topic + consumer groups** | Mỗi domain nhận event độc lập | Event contract, per-group lag và replay |
-| Reserve inventory → payment → shipment, có bước bù | **Workflow/Saga** | Nhiều bước có phụ thuộc và phải nhớ tiến độ | Compensation và stateful execution |
-| Chờ người quản lý phê duyệt 2 ngày | **Workflow callback** | Không thể giữ HTTP hay consumer thread đợi 2 ngày | Token, timeout, auth và stale callback |
-| Thực hiện 1.000 tác vụ trên mảng files với kiểm soát song song | **Workflow Map hoặc queue workers** | Cần fan-out/aggregate completion | Concurrency cap, rate limits và cost |
-| Đẩy thay đổi RDS cho hệ phân tích T+1 | **Queue/CDC + DataWorks/MaxCompute** | Throughput/backfill và lịch batch | Durable source, watermark, data quality |
-| Tích hợp nhiều dịch vụ qua event filtering mà không có quy trình stateful | **EventBridge** | Routing theo pattern, không phải saga engine | Retry/DLQ trên target, quota |
-| API checkout cần xác nhận payment ngay nhưng email xử lý sau | **Hybrid** | Bước critical sync, non-critical async | DB outbox, event notification after commit |
-| Quy trình có nhiều bước nhưng chỉ mất vài ms và không cần checkpoint | **Sync trong một service** | Ít thành phần và latency overhead | Không over-engineer bằng state machine |
+| Read live price/stock to display in 100–300 ms | **Sync** | User needs instant feedback; read-only | Cache, timeout, fallback, and consistency guard |
+| Check authorization and validate input | **Sync** | Must block invalid requests before acceptance | RBAC, rate limits, validation |
+| Send email after order creation | **Queue** | Never prolong checkout due to slow SMTP | Retry, DLQ, idempotency |
+| Resize OSS file taking 1–5 minutes | **Queue + 202** | Long job, scaled workers, single output | Status endpoint, OSS claim-check, visibility/retry |
+| Fan-out `OrderPaid` to analytics, notifications, loyalty | **Topic + consumer groups** | Each domain consumes independently | Event contract, per-group lag, replay |
+| Reserve inventory → payment → shipment with rollback | **Workflow / Saga** | Dependent multi-step flow tracking progress | Compensation and stateful execution |
+| Wait 2 days for manager approval | **Workflow callback** | Cannot hold HTTP connections or consumer threads for 2 days | Tokens, timeouts, auth, stale-callback guards |
+| Run 1,000 tasks across an array of files in controlled parallel | **Workflow Map or queue workers** | Needs controlled fan-out and completion aggregation | Concurrency cap, rate limits, cost tracking |
+| Push RDS changes to T+1 analytics | **Queue/CDC + DataWorks/MaxCompute** | Throughput, backfills, batch scheduling | Durable source, watermarks, data quality |
+| Connect services via event filtering without stateful processes | **EventBridge** | Pattern routing, not a Saga engine | Target retries/DLQs, quotas |
+| Checkout needs immediate payment confirmation while email runs async | **Hybrid** | Critical path sync; non-critical async | DB outbox, post-commit notification event |
+| Short multi-step logic taking milliseconds without checkpoints | **Sync inside one service** | Minimal moving parts and latency overhead | Avoid over-engineering with a state machine |
 
-### 3.1. Năm câu hỏi quyết định trước khi chọn sản phẩm
+### 3.1. Five Questions Before Picking Services
 
-1. **Người dùng thật sự phải biết điều gì trước khi request kết thúc?** Chỉ `accepted`, hay phải biết `paid`, `reserved`, `shipped`?
-2. **Tác vụ có thể lâu hơn HTTP deadline/gateway timeout không?** Nếu có, chọn async contract.
-3. **Nếu caller/consumer chết giữa chừng, ai còn nhớ bước đang chạy và resume?** Nếu không có owner, cần DB job ledger hoặc workflow.
-4. **Có nhiều bên cùng quan tâm một sự kiện hay một quy trình có thứ tự bắt buộc?** Fan-out phù hợp pub/sub; chuỗi trạng thái có nhiều nhánh/compensation phù hợp orchestration.
-5. **Khi retry, điều gì có thể xảy ra hai lần?** Tiền bị charge, stock giảm, email gửi lại hoặc báo cáo cộng gấp đôi phải có idempotency/compensation.
+1. **What must the user truly know before the request returns?** Merely `accepted`, or `paid`/`reserved`/`shipped`?
+2. **Can the work outlast HTTP/gateway deadlines?** If yes, design an async contract.
+3. **If the caller or consumer crashes mid-way, who remembers the step and resumes?** Without an owner, build a DB job ledger or workflow.
+4. **Do multiple parties care about an event, or is there an ordered process?** Fan-out favors pub/sub; branched flows with compensation favor orchestration.
+5. **On retry, what might happen twice?** Double charges, double stock deductions, duplicate emails, or doubled reports require idempotency/compensation.
 
-### 3.2. Cây quyết định thực hành
+### 3.2. Practical Decision Tree
 
 ```mermaid
 flowchart TD
-    S["Nghiệp vụ mới"] --> NEED{"Client phải biết kết quả ngay?"}
-    NEED -->|Có| FAST{"Có thể hoàn tất trong deadline an toàn?"}
-    FAST -->|Có| SYNC["Sync HTTP/gRPC + timeout/circuit breaker"]
-    FAST -->|Không| API["202 + operation status / callback"]
-    NEED -->|Không| MULTI{"Có chuỗi nhiều bước, chờ, nhánh, compensation?"}
+    S["New capability"] --> NEED{"Does client need immediate outcome?"}
+    NEED -->|Yes| FAST{"Can it finish safely inside request deadline?"}
+    FAST -->|Yes| SYNC["Sync HTTP/gRPC + timeout/circuit breaker"]
+    FAST -->|No| API["202 + operation status / callback"]
+    NEED -->|No| MULTI{"Multi-step chain, waits, branches, or compensation?"}
     API --> MULTI
-    MULTI -->|Có| FLOW["CloudFlow stateful workflow / Saga"]
-    MULTI -->|Không| FAN{"Nhiều consumer domains cần event độc lập?"}
-    FAN -->|Có| EVENT["RocketMQ topic + groups / EventBridge routing"]
-    FAN -->|Không| Q["SMQ queue / RocketMQ worker group"]
-    FLOW --> TASKS["Tasks có thể gọi FC, HTTP hoặc queue + callback"]
+    MULTI -->|Yes| FLOW["CloudFlow stateful workflow / Saga"]
+    MULTI -->|No| FAN{"Multiple consumer domains need independent events?"}
+    FAN -->|Yes| EVENT["RocketMQ topic + groups / EventBridge routing"]
+    FAN -->|No| Q["SMQ queue / RocketMQ worker group"]
+    FLOW --> TASKS["Tasks can invoke FC, HTTP, or queue + callback"]
 ```
 
-Cây trên là hướng dẫn kiến trúc, không phải định nghĩa tuyệt đối. **Workflow có thể chứa bước đồng bộ và gửi message**, còn **queue consumer có thể khởi chạy workflow**. Nên tránh dùng workflow cho mỗi phép cộng/truy vấn nhỏ nếu chi phí transition và vận hành vượt lợi ích.
+This tree is an architectural guide, not dogma. **Workflows can execute sync calls and enqueue messages**, and **queue consumers can trigger workflows**. Avoid putting trivial arithmetic or simple queries into workflows when transition and operational overhead outweigh benefits.
 
-## 4. Synchronous call: dùng khi nào và thiết kế thế nào?
+## 4. Synchronous Calls: When to Use and How to Design
 
-Đường đi điển hình:
+Typical path:
 
 ```mermaid
 sequenceDiagram
@@ -136,11 +136,11 @@ sequenceDiagram
     G-->>C: 200
 ```
 
-**Phù hợp:** validate, read model, tính quote nhỏ, truy vấn authorization cần kết quả ngay, hoặc một transaction nằm trong cùng database/service boundary. Nếu có 5 synchronous dependencies nối tiếp, tổng độ trễ và xác suất failure thường tăng; càng phải giới hạn fan-out và propagation.
+**Fits well:** validation, read models, lightweight quotes, immediate authorization checks, or local single-DB/service transactions. Chaining five synchronous dependencies increases total latency and failure probability; constrain fan-out and propagation strictly.
 
-### 4.1. End-to-end deadline chứ không chỉ HTTP client timeout
+### 4.1. End-to-End Deadlines Over Raw HTTP Client Timeouts
 
-Giả sử sản phẩm yêu cầu **p99 API dưới 800 ms**. Một ví dụ chia budget:
+Suppose a product requires **API p99 under 800 ms**. Illustrative budget breakdown:
 
 ```text
 End-to-end budget:                 800 ms
@@ -152,37 +152,37 @@ Serialization, margin:           200 ms
 Total:                            800 ms
 ```
 
-Con số **chỉ minh họa**, không phải thời gian thực của Alibaba Cloud. Dùng metrics để thiết kế. Nếu inventory RPC timeout là 1 giây trong khi API total deadline 800 ms, caller đã hết thời gian trước khi RPC kết thúc. Propagate **deadline absolute** qua các hop, trừ thời gian đã tiêu trước khi gọi downstream; không đặt mỗi hop có timeout 30 giây.
+Figures are **illustrative**, not Alibaba Cloud latencies—measure real services. If Inventory RPC timeout is 1s while the API deadline is 800 ms, the caller times out before the RPC even cancels. Propagate an **absolute deadline** across hops by subtracting elapsed time before downstream calls rather than configuring 30-second timeouts everywhere.
 
-### 4.2. Chính sách lỗi cần có
+### 4.2. Mandatory Fault Policies
 
-- **Timeout:** connection timeout và read/response timeout rõ; không treo vô hạn.
-- **Retry:** chỉ tự retry khi operation idempotent/được bảo vệ bằng key; bounded attempts, exponential backoff + jitter.
-- **Circuit breaker:** mở mạch khi callee lỗi dồn dập, tránh synchronous cascading failures.
-- **Bulkhead:** tách connection pools/thread pools cho inventory, payment, analytics; một lỗi không chiếm mọi threads.
-- **Rate limiting:** API Gateway/ALB + service/app quota theo caller/tenant và backend capacity.
-- **Fallback:** chỉ với kết quả có thể chấp nhận stale; **không** tự chấp nhận payment/stock theo cached data vô thời hạn.
-- **Tracing:** `traceId`, `requestId`, `idempotencyKey` theo một contract xuyên các services.
+- **Timeouts:** enforce explicit connect and read/response timeouts; never hang indefinitely.
+- **Retries:** auto-retry strictly idempotent or keyed operations with bounded attempts, exponential backoff, and jitter.
+- **Circuit breakers:** trip circuits when callees fail repeatedly to stop synchronous cascades.
+- **Bulkheads:** isolate connection and thread pools across inventory, payment, and analytics so one fault cannot starve all threads.
+- **Rate limiting:** enforce API Gateway/ALB and service quotas by caller/tenant and backend capacity.
+- **Fallbacks:** return cached/degraded values only where staleness is safe—**never** auto-approve payments or stock commitments from stale caches.
+- **Tracing:** enforce one cross-service contract for `traceId`, `requestId`, and `idempotencyKey`.
 
-### 4.3. Retry nguy hiểm khi caller đã timeout
+### 4.3. Dangerous Retries After Caller Timeouts
 
 ```text
 Orders -> Payment.capture(idempotencyKey=order-1001)
-Payment service đã COMMIT capture, nhưng HTTP response bị mất.
-Orders nhận timeout và retry capture...
+Payment service COMMITS capture, but the HTTP response drops.
+Orders times out and retries capture...
 ```
 
-Nếu retry không có **provider idempotency key**, có nguy cơ capture hai lần. Nếu có key ổn định, payment service phải trả lại kết quả của request trước hoặc cho phép query transaction status để xác định outcome. HTTP timeout là **không biết kết quả**, không đồng nghĩa action thất bại.
+Retrying without a **provider idempotency key** risks double capture. With a stable key, the payment service returns the prior result or lets you query transaction status to confirm the outcome. An HTTP timeout means **unknown outcome**, never guaranteed failure.
 
-### 4.4. Cloud-native API Gateway và ALB không phải workflow engine
+### 4.4. Cloud-Native API Gateway and ALB Are Not Workflow Engines
 
-Theo tài liệu Cloud-native API Gateway **23/06/2026**, mỗi route có thể đặt **timeout policy**; backend không trả trước hạn thì gateway trả **HTTP 504 Gateway Timeout**. Các **Traditional API Gateway** cũng có connection/write/read timeout riêng. **Không mặc định tăng gateway timeout lên hàng phút/giờ để xử lý job dài**: điều đó tiêu tài nguyên connection, giảm khả năng scale và không khôi phục state nếu client/ngateway disconnect.
+Per Cloud-native API Gateway docs (**23/06/2026**), each route sets a **timeout policy** returning **`HTTP 504 Gateway Timeout`** when exceeded; **Traditional API Gateway** also sets connect/write/read timeouts. **Never crank gateway timeouts up to minutes or hours to handle long jobs**: it ties up connections, ruins scalability, and cannot recover state if clients or gateways disconnect.
 
-Đặt `retry` ở gateway và ở client một cách độc lập có thể nhân attempts (`3 × 3 = 9` request) lên một endpoint có side effect. Review tổng retry budget, hỗ trợ idempotency và mức độ cần retry trên từng hop.
+Configuring independent retries at both gateway and client can multiply requests (`3 × 3 = 9`) onto a mutating endpoint. Review total retry budgets, idempotency keys, and per-hop retry ownership.
 
-## 5. API bất đồng bộ: HTTP 202 + operation resource thay vì giữ kết nối
+## 5. Asynchronous APIs: HTTP 202 + Operation Resources Over Held Connections
 
-Khi việc xử lý mất lâu hơn deadline an toàn, HTTP API nên trả lại **receipt/resource ID** để client theo dõi. Một contract minh họa:
+When processing outlasts safe request deadlines, HTTP APIs should return a **receipt/resource ID** for status tracking:
 
 ```http
 POST /v1/jobs
@@ -201,7 +201,7 @@ Content-Type: application/json
 {"operationId":"op-9ce4","status":"ACCEPTED"}
 ```
 
-Client có thể gọi:
+Clients can then poll:
 
 ```http
 GET /v1/operations/op-9ce4
@@ -219,23 +219,23 @@ GET /v1/operations/op-9ce4
 }
 ```
 
-Trạng thái nên có **ACCEPTED → RUNNING → SUCCEEDED/FAILED/CANCELLED** theo nguồn chân lý đã chọn (RDS job ledger hoặc workflow execution). Chỉ trả **202 sau khi yêu cầu đã được lưu bền vững hoặc giao vào broker được xác nhận** theo contract; không trả 202 rồi chỉ gửi message từ biến memory dễ mất khi Pod chết.
+States should progress **`ACCEPTED → RUNNING → SUCCEEDED/FAILED/CANCELLED`** backed by a source of truth (RDS job ledger or workflow execution). Only return **202 after durable persistence or confirmed broker acceptance**; returning 202 backed only by in-memory state loses work if the Pod crashes.
 
-### 5.1. Những chi tiết API thường bị bỏ sót
+### 5.1. Commonly Missed API Details
 
-| Vấn đề | Gợi ý |
+| Concern | Recommendation |
 | --- | --- |
-| Idempotency của POST | Dùng `Idempotency-Key` và unique key trong DB; cùng key + payload khác phải trả conflict |
-| Không có hàng đợi/tài nguyên | Trả `429` hoặc `503` với retry guidance, không nhận vô hạn |
-| Status của một user | Kiểm tra ownership/tenant; không cho caller đoán ID rồi đọc job người khác |
-| Polling dồn dập | Backoff/poll interval, `Retry-After`, webhook callback nếu phù hợp |
-| Status stale | Công bố `updatedAt`, `lastProgressAt`, SLA |
-| Kết quả lớn | Lưu file OSS và trả signed access theo quyền, không nhét payload lớn vào response |
-| Cancel | `POST /operations/{id}/cancel` chỉ là **yêu cầu hủy có điều kiện**, không bảo đảm action downstream chưa chạy |
-| Retention operation resource | TTL/status history phải dài hơn client polling/reconciliation window |
-| Trả kết quả | Khi SUCCEEDED, có thể trả result link; khi FAILED, mã lỗi ổn định và khả năng retry |
+| `POST` idempotency | Use `Idempotency-Key` + DB unique index; reject matching keys with altered payloads (`409`) |
+| Saturated queue/resources | Return `429` or `503` with retry hints instead of accepting unboundedly |
+| Per-user status access | Verify ownership/tenant so callers cannot enumerate others' operation IDs |
+| Aggressive polling | Set polling intervals, `Retry-After`, or webhooks where suitable |
+| Stale status | Expose `updatedAt`, `lastProgressAt`, and SLA expectations |
+| Large results | Store artifacts in OSS and issue scoped signed links instead of bloating JSON |
+| Cancellation | `POST /operations/{id}/cancel` is a **conditional cancel request**, not proof downstream work stopped |
+| Operation retention | Retain status history longer than client polling and reconciliation windows |
+| Returning results | Expose result links on `SUCCEEDED`; return stable error codes and retriability flags on `FAILED` |
 
-### 5.2. Hai phương án triển khai 202
+### 5.2. Two Patterns for Implementing 202
 
 ```text
 Option A — Queue-backed:
@@ -249,13 +249,13 @@ POST -> validate authorization/idempotency
   -> CloudFlow tasks and callbacks -> RDS read model -> GET
 ```
 
-Với Option B cần xử lý khoảng thất bại giữa **RDS commit** và **StartExecution**, hoặc giữa start thành công và cập nhật mapping, bằng durable dispatch/idempotent execution name/reconciliation. `StartExecution` chỉ xác nhận **đã bắt đầu hoặc đã tồn tại một execution cùng tên**, không xác nhận workflow thành công.
+Option B must close the gap between **RDS commit** and **`StartExecution`** (or mapping update) using durable dispatching, deterministic execution names, and reconciliation. `StartExecution` confirms only **that an execution started or already existed with that name**, not that the workflow succeeded.
 
-### 5.3. Vì sao HTTP 202 không có nghĩa dữ liệu sẽ chắc chắn hoàn thành?
+### 5.3. Why HTTP 202 Never Guarantees Completion
 
-HTTP 202 chỉ xác nhận yêu cầu đã được nhận để xử lý. Nếu queue message hết retention, workflow thất bại ở bước payment hoặc dữ liệu input sai, trạng thái cuối có thể là `FAILED`. Thiết kế **timeout/SLA**, completion notification và owner runbook; không quảng cáo “202 = guaranteed success”.
+HTTP 202 confirms only durable intake. If queue messages expire, payment fails inside the workflow, or inputs fail deeper validation, the terminal status can still be `FAILED`. Define **timeouts/SLAs**, completion notifications, and owner runbooks—never equate 202 with guaranteed success.
 
-## 6. Message queue: dùng để tách tải và tách thời điểm producer–consumer
+## 6. Message Queues: Decoupling Load and Producer–Consumer Timing
 
 ```mermaid
 flowchart LR
@@ -268,55 +268,55 @@ flowchart LR
     C3 --> DW["OSS / MaxCompute"]
 ```
 
-Một message sau khi broker chấp nhận có thể chờ tới khi consumer available, trong phạm vi **retention và resource quotas**. Một nhóm email chậm không buộc checkout request phải chờ nó; analytics có consumer group riêng, tiếp nhận cùng event theo tiến độ độc lập. Broker là **buffer và delivery layer**, không phải nguồn sự thật thay thế order/payment ledger trong RDS.
+Once accepted by the broker, a message waits until consumers are available within **retention and resource quotas**. Slow email servers cannot stall checkout; analytics maintains its own consumer group reading at its own pace. Brokers act as a **buffer and delivery layer**, never replacing authoritative order/payment ledgers in RDS.
 
-### 6.1. Chọn sản phẩm Alibaba Cloud cho messaging
+### 6.1. Choosing Alibaba Cloud Messaging Services
 
-| Dịch vụ | Cách dùng chính | Delivery/ordering | Lưu ý |
+| Service | Primary Role | Delivery / Ordering | Notes |
 | --- | --- | --- | --- |
-| **ApsaraMQ for RocketMQ 5.x** | Microservice events/commands, consumer groups, FIFO, delay, transaction messages | NORMAL/FIFO/DELAY/TRANSACTION topic types | Topic phải chọn đúng type; group retry/DLQ, retention, SDK mode |
-| **Simple Message Queue (SMQ, formerly MNS)** | Work queue đơn giản với competing workers; topic→queue/HTTP subscriptions | Visibility timeout + DeleteMessage; FIFO khi hỗ trợ | SMQ queue không phải Kafka log offset |
-| **ApsaraMQ for Kafka** | Event log/streaming và nhiều consumers replay theo offsets | Thứ tự trong partition; group commit offsets | Partition sizing, log retention, rebalances |
-| **EventBridge** | Event bus/rule filtering/routing tới target như FC, RocketMQ, SMQ/HTTP | Retry/DLQ của event-delivery stage | Routing **không** đồng nghĩa durable Saga state |
-| **CloudFlow** | Điều phối Task/Choice/Wait/Parallel/callback | Execution/state transitions | Không phải broker log với consumer groups |
+| **ApsaraMQ for RocketMQ 5.x** | Microservice events/commands, consumer groups, FIFO, delay, transactional messages | `NORMAL`/`FIFO`/`DELAY`/`TRANSACTION` topics | Topic must match message type; verify group retry/DLQ, retention, SDK mode |
+| **Simple Message Queue (SMQ, formerly MNS)** | Simple work queues for competing workers; topic→queue/HTTP fan-out | Visibility timeout + `DeleteMessage`; FIFO where supported | SMQ queues are not Kafka log offsets |
+| **ApsaraMQ for Kafka** | Event logs/streaming and multi-consumer offset replay | In-partition ordering; group committed offsets | Size partitions, retention, and handle rebalances |
+| **EventBridge** | Event bus/rule filtering/routing to targets like FC, RocketMQ, SMQ/HTTP | Target-stage delivery retries/DLQs | Routing **does not** manage stateful Sagas |
+| **CloudFlow** | Orchestrates Task/Choice/Wait/Parallel/callbacks | Execution and state transitions | Not a broker log with consumer groups |
 
-Nếu bài toán chỉ cần queue để resize ảnh rồi xóa task sau khi làm xong, **SMQ queue** có thể đủ. Nếu cần `OrderPaid` cho nhiều domain với nhóm tiến độ độc lập và FIFO theo aggregate, cân nhắc **RocketMQ**. Nếu cần Kafka consumers phân tích log, replay theo partition offsets lâu dài, cân nhắc **ApsaraMQ for Kafka**. Nếu cần route cloud event theo nguồn/loại tới nhiều targets mà không giữ trạng thái trình tự business, cân nhắc **EventBridge**. Nếu cần nhớ từng bước của nhiều dịch vụ, chọn **CloudFlow** hoặc một orchestrator chuyên dụng.
+If you only need a queue to resize images and delete finished tasks, **SMQ queue** may suffice. To broadcast `OrderPaid` across multiple independent domains with per-aggregate FIFO, consider **RocketMQ**. For long-retention log streaming and offset replays, consider **Kafka**. To pattern-route cloud/custom events without stateful orchestration, consider **EventBridge**. To track multi-service workflow steps, pick **CloudFlow** or a dedicated orchestrator.
 
-### 6.2. Topic và queue không cùng nghĩa giữa sản phẩm
+### 6.2. Topics and Queues Mean Different Things Across Products
 
-- RocketMQ topic chứa message queues nội bộ và consumers trong **cùng group** chia tải; nhiều groups tiêu thụ độc lập.
-- SMQ queue là resource cụ thể với `ReceiveMessage`, `ReceiptHandle`, `DeleteMessage`; muốn fan-out tạo **SMQ topic + subscriptions đến nhiều queues**.
-- Kafka topic gồm **partitions**; mỗi consumer group giữ offsets riêng theo partition, consumers trong group không thể chạy song song vô hạn nếu partitions giới hạn.
-- EventBridge rule nhận event pattern, chuyển tới các targets; event bus không có mô hình group offset giống Kafka.
+- RocketMQ topics hold internal message queues: consumers in the **same group** share load, while multiple groups consume independently.
+- SMQ queues expose `ReceiveMessage`, `ReceiptHandle`, and `DeleteMessage`; fan-out uses **SMQ topics + subscriptions to multiple queues**.
+- Kafka topics span **partitions**; each consumer group tracks per-partition offsets, capping group parallelism at partition count.
+- EventBridge rules filter patterns toward targets; buses lack Kafka-style group offsets.
 
-**Không gom tất cả consumer nghiệp vụ vào một RocketMQ group.** Nếu email, inventory và analytics dùng chung group, chúng có thể **chia** messages thay vì mỗi bên nhận đủ. Muốn fan-out, mỗi service/domain có group riêng.
+**Never cram unrelated business consumers into one RocketMQ group.** Sharing one group across email, inventory, and analytics splits messages among them instead of delivering every event to each service. Assign each consumer domain its own group.
 
-### 6.3. Queue giúp gì và không giúp gì?
+### 6.3. What Queues Solve vs. What They Do Not
 
-**Giúp:** đệm burst, decouple thời điểm, scale consumers, retry, chuyển lỗi tới DLQ, fan-out events. **Không tự giúp:** điều phối thứ tự business qua mười bước, biết bước nào đã bù, chờ human approval nhiều ngày, khôi phục event hết retention, bảo đảm mỗi business side effect đúng một lần hay tính chính xác của nghiệp vụ.
+**Solves:** burst buffering, temporal decoupling, consumer scaling, delivery retries, DLQ capture, event fan-out. **Does not solve automatically:** orchestrating 10-step business ordering, tracking compensated steps, waiting days for human approval, recovering expired messages, guaranteeing exactly-once business side effects, or enforcing business invariants.
 
-### 6.4. Thay vì 10 HTTP calls nối tiếp
+### 6.4. Replacing a 10-Hop Synchronous Chain
 
 ```text
 Synchronous chain:
     API -> Orders -> Inventory -> Payment -> Invoice -> Email -> Analytics
-    mọi chặng đều nằm trong cùng caller deadline
+    all segments share one caller deadline
 
 Hybrid:
     API -> Orders DB transaction -> immediate response
        -> outbox event -> topic
           -> email group
           -> analytics group
-          -> inventory group (nếu business cho phép eventual)
+          -> inventory group (only if business permits eventual consistency)
 ```
 
-**Cảnh báo:** nếu checkout chỉ được xác nhận khi stock đã giữ và payment đã xác nhận, không thể chuyển hai bước này thành fire-and-forget rồi trả `ORDER_CONFIRMED`. Cần contract `PENDING` hoặc điều phối để trạng thái cuối chỉ công bố khi các điều kiện đúng.
+**Warning:** if checkout requires verified stock holds and captured payment before confirming, you cannot push them to fire-and-forget queues and return `ORDER_CONFIRMED`. Return `PENDING` or orchestrate explicitly until preconditions finish.
 
-## 7. Message reliability: outbox, inbox, retries và DLQ
+## 7. Messaging Reliability: Outbox, Inbox, Retries, and DLQs
 
-### 7.1. Dual-write gap
+### 7.1. The Dual-Write Gap
 
-Đoạn code có vẻ hợp lý nhưng dễ mất event:
+Deceptively fragile code:
 
 ```text
 BEGIN DB
@@ -325,9 +325,9 @@ COMMIT DB
 publish OrderPaid to RocketMQ
 ```
 
-Nếu Pod crash sau DB commit nhưng trước publish, order đã `PAID` mà event không tồn tại. Nếu publish trước commit DB, consumer có thể nhận `OrderPaid` cho giao dịch bị rollback. Không có transaction chung tự động giữa MySQL/RDS và broker chỉ nhờ code Java `@Transactional`.
+Crashing after DB commit before publishing leaves an order `PAID` with no event. Publishing before DB commit leaks events if the DB rolls back. Java `@Transactional` alone creates no cross-boundary transaction between MySQL/RDS and a broker.
 
-### 7.2. Transactional outbox
+### 7.2. Transactional Outbox
 
 ```mermaid
 flowchart LR
@@ -340,10 +340,10 @@ flowchart LR
     WORK --> INBOX["Unique inbox + business transaction"]
 ```
 
-Trong **một transaction của cùng database**, cập nhật order và ghi **outbox event**. Một dispatcher chỉ publish sau commit, retry nếu broker unavailable. Nếu dispatcher crash **sau broker ACK nhưng trước đánh dấu SENT**, event có thể publish lại; **consumer phải deduplicate** bằng application event ID ổn định.
+In **one single database transaction**, update the order and insert an **outbox row**. A dispatcher publishes strictly after commit, retrying if the broker fails. If it crashes **after broker ACK but before marking `SENT`**, retries may publish duplicates—so **consumers must deduplicate** via a stable application `eventId`.
 
 ```sql
--- MySQL schema ví dụ, chỉ thực thi trên RDS/PolarDB lab.
+-- Illustrative MySQL schema; execute in lab RDS/PolarDB only.
 CREATE TABLE outbox_events (
   event_id VARCHAR(80) NOT NULL PRIMARY KEY,
   aggregate_id VARCHAR(80) NOT NULL,
@@ -366,12 +366,12 @@ CREATE TABLE processed_events (
 ) ENGINE=InnoDB;
 ```
 
-Không coi `outbox_events` là một queue bền vô hạn: cần cleanup/retention, retry policy, control concurrent dispatchers, poison-event quarantine và reconciliation. Khi dùng CDC trên outbox, cần quản lý schema/offset/replication delay. **Không đánh dấu outbox SENT trước khi broker acceptance thực sự được xác nhận**.
+Do not treat `outbox_events` as an infinite queue: add retention cleanup, retry bounds, concurrent dispatcher locks, poison quarantine, and reconciliation. With CDC outboxes, manage schemas, offsets, and replication lag. **Never mark an outbox row `SENT` before confirmed broker acceptance.**
 
-### 7.3. Durable inbox và ACK sau commit
+### 7.3. Durable Inbox and Post-Commit ACK
 
 ```text
-Consumer nhận eventId=evt-order-1001-v3
+Consumer receives eventId=evt-order-1001-v3
    -> Validate schema and payload
    -> DB BEGIN
        INSERT processed_events(group,eventId,...) with UNIQUE PK
@@ -379,49 +379,49 @@ Consumer nhận eventId=evt-order-1001-v3
       DB COMMIT
    -> ACK broker
 
-Nếu redeliver:
+On redelivery:
    -> UNIQUE conflict / already processed
-   -> không cộng điểm/giảm stock lần hai
-   -> ACK với kết quả đã được xác minh
+   -> never credit points or deduct stock a second time
+   -> ACK with verified outcome
 ```
 
-**Không dùng `SELECT EXISTS` rồi `UPDATE` bên ngoài transaction**: hai workers có thể cùng nhìn thấy chưa có và cùng ghi side effect. Dùng unique key + transaction/conditional writes. Với email/payment gateway bên ngoài DB, inbox cần tích hợp **provider idempotency key** hoặc reconcile outcome; local transaction không bao phủ external HTTP call.
+**Never run `SELECT EXISTS` followed by `UPDATE` outside a transaction**: two workers can both read false and both mutate state. Rely on unique keys inside transactions or conditional updates. For external email/payment calls outside DB transactions, pair inboxes with **provider idempotency keys** or reconciliation.
 
-### 7.4. Retry không phải exactly-once
+### 7.4. Retries Do Not Equal Exactly-Once
 
-| Trường hợp | Cách xử lý |
+| Scenario | Handling |
 | --- | --- |
-| Broker không nhận message vì network | Dispatcher retry cùng event ID, không tạo event ID mới |
-| Broker nhận nhưng producer timeout | Outcome không rõ; có thể đã publish, consumer dedup |
-| Worker commit DB nhưng ACK mất | Broker redeliver, inbox suppress duplicate |
-| Worker gọi payment API timeout | Query theo idempotency key / reconcile trước retry |
-| Schema invalid/permanent error | Quarantine/DLQ, alert, không retry không giới hạn |
-| Database tạm unavailable | Bounded retry với backoff/jitter, giới hạn concurrency |
-| Broker retention hết trước khi consumer resume | Backfill từ outbox/event journal/OSS, không reset offset để tạo lại bytes đã xóa |
+| Broker unreachable over network | Dispatcher retries using the exact same `eventId`, never minting a new one |
+| Broker accepted, producer timed out | Ambiguous publish; safe to retry while consumers deduplicate |
+| Worker committed DB, ACK lost | Broker redelivers; inbox suppresses duplicate mutations |
+| Worker payment API call timed out | Query by idempotency key / reconcile prior to retrying |
+| Invalid schema / permanent fault | Route to quarantine/DLQ, alert, and stop endless retries |
+| DB temporarily unavailable | Bounded retry with backoff/jitter and capped concurrency |
+| Broker retention expired before recovery | Backfill from outbox/event journal/OSS—never reset offsets expecting deleted bytes |
 
-Theo tài liệu RocketMQ 5.x, NORMAL messages có vòng đời Ready → Inflight → Acked → Deleted theo retention, còn retry chuyển qua WaitingRetry/DLQ/Discard tùy policy. Các messages **đã ACK không lập tức biến mất khỏi broker**; thời gian giữ vẫn có hạn. Không suy ra chúng sẽ có thể replay bất kỳ lúc nào.
+Per RocketMQ 5.x docs, `NORMAL` messages cycle `Ready → Inflight → Acked → Deleted` upon retention expiry, while retries cycle `WaitingRetry → DLQ/Discard` per policy. **ACKed messages do not vanish instantly, yet retention stays finite**—never assume infinite replayability.
 
-### 7.5. Dead-letter queue và trách nhiệm vận hành
+### 7.5. Dead-Letter Queues and Operational Ownership
 
-DLQ dành cho messages thất bại sau hết retries. Bật retain policy, tạo destination được hỗ trợ, đặt permissions, cảnh báo và owner. **Không** tự động đưa DLQ quay lại original topic vô hạn: lỗi schema tồn tại sẽ gây loop và tăng phí. Re-drive phải có rate limit, canary, kiểm tra business ledger và audit người duyệt.
+DLQs collect messages exhausting retries. Enable retention policies, configure valid DLQ destinations, assign permissions, set alerts, and designate owners. **Never** auto-redrive a DLQ endlessly back into the primary topic: persistent schema faults create costly loops. Redrives require rate caps, canaries, ledger checks, and human approval audits.
 
-## 8. Message group, ordering và backpressure
+## 8. Message Groups, Ordering, and Backpressure
 
-### 8.1. Bảo đảm thứ tự đúng ranh giới
+### 8.1. Enforcing Ordering at the Right Boundary
 
-RocketMQ 5.x có **NORMAL**, **FIFO**, **DELAY**, **TRANSACTION** message types; topic cần khớp loại message. FIFO dùng **MessageGroup** để giữ thứ tự broker giao đối với cùng aggregate key. Với order transitions:
+RocketMQ 5.x offers **`NORMAL`**, **`FIFO`**, **`DELAY`**, and **`TRANSACTION`** message types matching topic types. `FIFO` preserves delivery order per **`MessageGroup`**. For order lifecycles:
 
 ```text
 MessageGroup="order:1001": Created -> Paid -> Shipped
 MessageGroup="order:1002": Created -> Cancelled
 
-Đúng: mỗi order có thứ tự riêng.
-Sai: MessageGroup="all-orders" làm mọi đơn hàng xếp một hàng.
+Correct: each order keeps its own independent sequence.
+Wrong: MessageGroup="all-orders" serializes every order in one queue.
 ```
 
-Nếu hai producers gửi event của cùng order **sai business order**, FIFO không sửa được; cần `aggregateVersion`/state machine và nguồn event authoritative. **FIFO không bảo đảm consumer xử lý exactly-once**, có thể redelivery sau failure.
+If producers emit events for the same order **out of business order**, FIFO cannot fix it; combine `aggregateVersion`, state transitions, and authoritative sources. **FIFO does not guarantee exactly-once consumer processing**, as failures still trigger redeliveries.
 
-### 8.2. Concurrency có giới hạn thực
+### 8.2. Real Throughput Limits
 
 ```text
 Actual useful throughput <= min(
@@ -432,11 +432,11 @@ Actual useful throughput <= min(
 )
 ```
 
-Tăng ACK worker từ 5 lên 50 Pods không giúp nếu RDS chỉ xử lý 500 writes/s hoặc tất cả messages thuộc một FIFO group. Autoscaling theo backlog count/oldest age và max HPA replicas phải có **downstream backpressure** để không làm sập DB.
+Scaling ACK workers from 5 to 50 Pods helps nothing if RDS caps at 500 writes/s or all traffic shares one FIFO group. Pair lag-based HPA autoscaling and max replica caps with **downstream backpressure** to keep from overwhelming databases.
 
-### 8.3. Backlog drain estimate
+### 8.3. Backlog Drain Estimates
 
-Ví dụ:
+Example:
 
 ```text
 Producer rate          = 1,200 messages/s
@@ -449,48 +449,48 @@ Net drain rate         =   600 messages/s
 Estimated drain time   =   900 seconds = 15 minutes
 ```
 
-Đây là ước lượng **khi rate ổn định**, không bao gồm poison retries, hot groups, cooldown, network và storage. Nếu message retention còn ít hơn repair + drain window, phải xử lý nguy cơ expiry bằng outbox/archive hoặc thay retention **trong giới hạn được phép** trước khi dữ liệu bị xóa.
+This assumes **steady rates**, ignoring poison retries, hot groups, cooldowns, network limits, and disk saturation. If retention is shorter than repair + drain time, mitigate expiry early using outbox archives or allowed retention adjustments before messages vanish.
 
-### 8.4. Khi nào queue lại làm hệ thống khó hơn?
+### 8.4. When Queues Actually Complicate Systems
 
-Nếu nghiệp vụ yêu cầu ngay lập tức kiểm tra stock trước khi trả giá, thêm broker sẽ làm dữ liệu **eventually consistent**, cần status/read model, tăng bề mặt lỗi và khó khẳng định kết quả ngay. Nếu chỉ có một HTTP call rất ngắn và không cần buffer, thêm topic/group/DLQ có thể là over-engineering. Luôn tính cả **operational complexity**, không chỉ decoupling benefit.
+If UX requires synchronous live stock validation before quoting prices, adding a broker forces **eventual consistency**, extra read models, larger failure surfaces, and delayed feedback. Turning one tiny fast HTTP lookup into topics, consumer groups, and DLQs is pure over-engineering. Always weigh **operational overhead**, not just decoupling aesthetics.
 
-## 9. Workflow orchestration: tại sao message chain không đủ?
+## 9. Workflow Orchestration: Why Message Chains Fall Short
 
-Xét quy trình `ReserveInventory → AuthorizePayment → ArrangeShipment → NotifyUser`. Nếu mỗi service tự consume event và phát event tiếp theo, logic “đang ở bước nào”, “lỗi nào cần hoàn tiền”, “đơn nào chờ callback của kho” bị phân tán trong nhiều service; khi vận hành phải ghép trace across topics mới hiểu trạng thái toàn đơn.
+Consider `ReserveInventory → AuthorizePayment → ArrangeShipment → NotifyUser`. If each service merely consumes and emits the next event, tracking "what step are we on," "what must refund," and "which orders await warehouse callbacks" fragments across codebases, forcing engineers to stitch traces across topics just to diagnose one order.
 
-**CloudFlow** là dịch vụ workflow serverless có state machines để **điều phối các tác vụ phân tán** qua Function Compute, cloud APIs, HTTP, VM/container (thông qua tích hợp phù hợp); nó quản lý execution order, state transitions, checkpoint và retry/catch. Việc sử dụng workflow có ý nghĩa khi business process có **long-running state, branching, wait hoặc compensation** rõ ràng.
+**CloudFlow** offers serverless state machines to **orchestrate distributed tasks** across Function Compute, Alibaba Cloud APIs, HTTP endpoints, and VMs/containers (via supported integrations), owning step ordering, transitions, checkpoints, and Retry/Catch rules. Use workflows when processes clearly require **long-running state, branching, waits, or compensation**.
 
-### 9.1. Orchestrator biết và không biết điều gì?
+### 9.1. What an Orchestrator Knows vs. Does Not Know
 
-**Biết:** một Task đã được gọi, trả kết quả nào, cần chuyển state nào; retries, state input/output, execution status theo workflow definition. **Không tự biết:** payment đã settle ngoài ngân hàng, inventory trong RDS có bị ghi trùng, HTTP response timeout có nghĩa service chưa xử lý hay không, compensation nên làm business gì. Những điều này phải được **tasks và business ledger** xác thực.
+**Knows:** which Task ran, what output returned, which next state to invoke, retry counts, state payloads, and execution state per FDL definition. **Does not know automatically:** whether funds settled at a bank, whether inventory deducted twice, whether an HTTP timeout actually committed downstream, or what business compensation restores invariants. Those belong to **Task implementations and business ledgers**.
 
-### 9.2. Flow states trong CloudFlow
+### 9.2. Flow States in CloudFlow
 
-| State | Công dụng | Ví dụ |
+| State | Role | Example |
 | --- | --- | --- |
-| **Task** | Gọi FC, HTTP hoặc Alibaba Cloud API | Reserve inventory, issue invoice |
-| **Pass** | Chuyển/biến đổi input, bước thử | Chuẩn hóa metadata/placeholder |
-| **Choice** | Rẽ nhánh theo điều kiện | `amount > 5,000,000` thì manual review |
-| **Parallel** | Chạy nhánh độc lập song song | Generate invoice và update analytics |
-| **Map** | Lặp tác vụ trên tập phần tử | Resize 200 image objects |
-| **Wait** | Tạm dừng trong khoảng hỗ trợ | Chờ trước khi check lại một tình trạng |
-| **Succeed** | Kết thúc nhánh/flow thành công | Completed |
-| **Fail** | Kết thúc lỗi với mã đã định nghĩa | Validation rejected |
+| **Task** | Calls FC, HTTP, or Alibaba Cloud APIs | Reserve inventory, issue invoice |
+| **Pass** | Transforms/forwards input; placeholders | Normalize metadata / test scaffolding |
+| **Choice** | Branches conditionally | Route `amount > 5,000,000` to manual review |
+| **Parallel** | Runs independent branches concurrently | Generate invoice while updating analytics |
+| **Map** | Iterates a task over a collection | Resize 200 image objects |
+| **Wait** | Pauses for supported intervals | Wait briefly before re-checking status |
+| **Succeed** | Ends branch/flow successfully | Completed |
+| **Fail** | Terminates with error code | Validation rejected |
 
-Các FDL states có tên duy nhất, chuyển qua `Next` hoặc kết thúc với `End: true`; không đặt cả hai. **Pass không thực hiện HTTP business side effects**; nếu muốn cập nhật DB phải dùng Task gọi service có quyền.
+FDL states have unique names linking via `Next` or terminating via `End: true` (never both). **Pass creates zero external business side effects**; database mutations belong inside Tasks invoking authorized services.
 
-### 9.3. Standard và Express khác nhau
+### 9.3. Standard vs. Express Differences
 
-Theo tài liệu CloudFlow 2026, **Standard mode** lưu chi tiết trạng thái từng bước, phù hợp complex/long-running jobs; **Express mode** nhắm tới low-latency/high-throughput đơn giản hơn và không lưu từng step-status giống Standard. Hỗ trợ tính năng có thể khác giữa modes; `StartExecution` OpenAPI được tài liệu **26/10/2026** mô tả chỉ hỗ trợ **Standard execution mode** tại thời điểm đó. Khi triển khai phải kiểm tra edition/Region/API thật.
+Per 2026 CloudFlow docs, **Standard mode** persists detailed per-step state suited for complex/long-running jobs, whereas **Express mode** targets simpler low-latency/high-throughput APIs without storing Standard's full step-state ledger. Feature support differs by mode: `StartExecution` OpenAPI docs dated **26/10/2026** listed **Standard execution mode** only at that time. Verify exact region, edition, and API support before building.
 
-### 9.4. Chọn workflow hay viết state machine trong RDS?
+### 9.4. CloudFlow vs. an RDS State Machine
 
-Với một quy trình 2 bước ngắn, không retry/chờ lâu, code Spring Boot + RDS state table có thể dễ hơn. Với 10 steps, human approval, timers, branch, callbacks và audit execution, CloudFlow tránh việc tự duy trì scheduler/checkpoint/partial-failure state machine. Tuy nhiên workflow vẫn cần **deployment/versioning, permission, cost, idempotency và business transition rules**.
+For a fast 2-step routine lacking long retries or waits, Spring Boot + an RDS state table can be simpler. Once workflows hit 10 steps with approvals, timers, branches, callbacks, and audit trails, CloudFlow avoids maintaining custom schedulers and checkpoint engines—though it still demands **versioning, IAM, cost controls, idempotency, and business state guards**.
 
-## 10. Orchestration không phải transaction toàn cục: giới thiệu Saga
+## 10. Orchestration Is Not a Global Transaction: Introducing Sagas
 
-Mỗi microservice có database hoặc external system riêng, nên không có một ACID transaction mặc định bao phủ Orders DB, Inventory DB, Payment gateway và Shipping API. **Saga** biến một business process thành chuỗi local transactions `T1, T2, ...` và các thao tác bù `C1, C2, ...` khi thất bại.
+Because each microservice owns distinct databases or external APIs, no native ACID transaction spans Orders DB, Inventory DB, Payment gateways, and Shipping APIs. **Saga** decomposes a flow into local transactions `T1, T2, ...` paired with compensating actions `C1, C2, ...` upon failure.
 
 ```mermaid
 flowchart TD
@@ -505,29 +505,29 @@ flowchart TD
     VOID --> RELEASE
 ```
 
-### 10.1. Compensation là transaction nghiệp vụ mới, không phải rollback MySQL toàn cục
+### 10.1. Compensation Is a New Business Transaction, Not a Global MySQL Rollback
 
-**ReserveStock** có thể được bù bằng **ReleaseReservation** nếu reservation còn ở trạng thái cho phép hủy. **AuthorizePayment** có thể được bù bằng **VoidAuthorization** trước capture; nếu đã capture, có thể cần **Refund** và phí/độ trễ bên ngoài. **Email đã gửi** hầu như không thể “unsend”; có thể gửi correction email chứ không hoàn tác vật lý.
+`ReserveStock` can be compensated via `ReleaseReservation` while unfulfilled. `AuthorizePayment` can be compensated via `VoidAuthorization` prior to capture; post-capture requires `Refund` with external latency and fees. Sent emails cannot be "unsent"—send a correction email instead.
 
-| Bước | Local commit | Compensation phù hợp | Giới hạn |
+| Step | Local Commit | Suitable Compensation | Constraint |
 | --- | --- | --- | --- |
-| Reserve inventory | Reservation ID và TTL | Release reservation | Không release sau khi đã fulfill mà không kiểm business state |
-| Authorize payment | Authorization ID | Void authorization | Nếu gateway timeout, query status trước |
-| Capture payment | Capture ID | Refund/adjustment | Không đồng nghĩa rollback; có thể mất phí |
-| Book shipment | Shipping booking ID | Cancel booking | Có thể không cancel sau pickup |
-| Send email | Provider send result | Correction email | Không thu hồi email đã nhận |
-| Update analytics | Projection/version | Rebuild/overwrite derived state | Không sửa authoritative payment ledger tùy tiện |
+| Reserve inventory | Reservation ID & TTL | Release reservation | Never release post-fulfillment without checking state |
+| Authorize payment | Authorization ID | Void authorization | Query status before voiding after timeouts |
+| Capture payment | Capture ID | Refund / adjustment | Not an instant free rollback; incurs fees |
+| Book shipment | Shipment booking ID | Cancel booking | May be uncancellable after pickup |
+| Send email | Provider send receipt | Correction email | Cannot retract delivered emails |
+| Update analytics | Projection/version | Rebuild/overwrite derived state | Never tamper with payment ledgers casually |
 
-### 10.2. Quy tắc Saga tốt
+### 10.2. Rules for Sound Sagas
 
-1. **Mỗi local step phải idempotent** theo `orderId/stepName/attempt business key`, trả lại committed result nếu được gọi lặp.
-2. **Compensation cũng idempotent**, có trạng thái `REQUESTED/RUNNING/SUCCEEDED/FAILED`, có owner nếu thất bại lâu dài.
-3. **Chỉ bù bước đã commit thành công**; nếu outcome mơ hồ, query source trước khi chạy bù.
-4. **Retry transient errors** có deadline; business rejection không nên retry vô hạn.
-5. **Không song song những bước có causal dependency**; Parallel chỉ cho tác vụ độc lập và có kết quả có thể hợp nhất.
-6. **Final user-visible state** chỉ chuyển `CONFIRMED` khi mọi điều kiện bắt buộc đạt, hoặc công bố `PENDING`/manual review.
+1. **Make every local step idempotent** via `orderId/stepName/attempt` keys, returning prior committed outputs on repeat calls.
+2. **Make compensations idempotent** with `REQUESTED/RUNNING/SUCCEEDED/FAILED` tracking and clear owners if stuck.
+3. **Only compensate steps that actually committed**; reconcile ambiguous outcomes first.
+4. **Retry transient faults** within deadlines; never loop infinitely on business rejections.
+5. **Never parallelize causally dependent mutations**; restrict `Parallel` to genuinely independent work.
+6. **Expose `CONFIRMED`** only once every precondition settles; otherwise expose `PENDING` or `MANUAL_REVIEW`.
 
-### 10.3. Hợp đồng trạng thái order
+### 10.3. Order State Contract
 
 ```text
 PENDING
@@ -541,20 +541,20 @@ Failure:
   -> CANCELLED / REJECTED
 
 Exceptions:
-  -> MANUAL_REVIEW (khi không rõ payment outcome hoặc compensation fail)
+  -> MANUAL_REVIEW (when payment outcome is ambiguous or compensation fails)
 ```
 
-Không cho CloudFlow chỉ dựa vào tên state mà tự động UPDATE status mọi bảng. Các chuyển trạng thái phải được RDS/PolarDB **conditional update/unique constraint** bảo vệ, ví dụ `UPDATE orders SET status='CONFIRMED' WHERE order_id=? AND status='SHIPPING_BOOKED'`. Ghi audit mỗi bước, transaction IDs và payment/provider references.
+Never let CloudFlow update tables solely off workflow step names. Protect state transitions inside RDS/PolarDB via **conditional updates and unique keys**, e.g., `UPDATE orders SET status='CONFIRMED' WHERE order_id=? AND status='SHIPPING_BOOKED'`, logging all transaction IDs and provider references.
 
-## 11. CloudFlow: thiết kế state machine bằng Flow Definition Language (FDL)
+## 11. CloudFlow: Designing State Machines with Flow Definition Language (FDL)
 
-**CloudFlow** sử dụng **Flow Definition Language** để mô tả state machine. Tài liệu 2026 dùng `Type: StateMachine`, `SpecVersion: v1`, `Name`, `StartAt` và danh sách `States`. Đây là DSL điều phối, **không phải Kubernetes YAML hoặc một message body**.
+**CloudFlow** uses **Flow Definition Language** to declare state machines. Current 2026 docs specify `Type: StateMachine`, `SpecVersion: v1`, `Name`, `StartAt`, and `States`. FDL is an orchestration DSL, **not Kubernetes YAML or an event payload**.
 
-### 11.1. Flow đơn giản: Choice và Wait đúng cú pháp
+### 11.1. Simple Flow: Correct Choice and Wait Syntax
 
 ```yaml
-# FDL minh họa chạy trên CloudFlow Studio/Standard lab.
-# Input ví dụ: {"requiresReview": true}
+# Illustrative FDL for CloudFlow Studio / Standard lab.
+# Example input: {"requiresReview": true}
 Type: StateMachine
 Name: OrderDecisionDemo
 SpecVersion: v1
@@ -585,12 +585,12 @@ States:
     End: true
 ```
 
-Ví dụ này minh họa **rẽ nhánh**, **tạm dừng 3 giây**, và **kết thúc**; **không thật sự yêu cầu người duyệt**. Muốn chờ người duyệt, dùng `TaskMode: WaitForCustomCallback` và task token/callback có xác thực (mục 12), không hiểu `Wait 3 seconds` là “đã có approval”.
+This demonstrates **branching**, a **3-second pause**, and **termination**; it **does not ask a real human reviewer**. Multi-day human approvals require `TaskMode: WaitForCustomCallback` with authenticated task tokens (Section 12), never `Wait 3 seconds`.
 
-### 11.2. Task gọi Function Compute với Retry và Catch
+### 11.2. Task Invoking Function Compute with Retry and Catch
 
 ```yaml
-# FDL minh họa, phải thay ARN/function code/permissions thật.
+# Illustrative FDL; substitute real ARNs, function code, and permissions.
 Type: StateMachine
 Name: InventoryTaskDemo
 SpecVersion: v1
@@ -635,27 +635,27 @@ States:
     End: true
 ```
 
-**Đây là mẫu FDL cần cấu hình FC thực**, không khẳng định đã chạy trong account nào. `Retry` dùng cho lỗi transient từ FC; `Catch` chạy **sau** khi retry hết và chuyển state khác. `ReservationFailed` trong ví dụ đang `Pass` để **trình diễn nhánh**, không đồng nghĩa workflow sẽ báo technical failure hay business đã compensating. Production cần `Fail`/status ledger hoặc bước xử lý bù được thiết kế rõ.
+**This FDL template requires a real FC setup** rather than implying pre-verified execution. `Retry` handles transient FC errors; `Catch` runs **after** retries exhaust and transitions elsewhere. `ReservationFailed` uses `Pass` here solely to **demonstrate branching**, not to indicate an engine failure or automated compensation. Production workflows need explicit `Fail` states, status ledgers, or compensating steps.
 
-### 11.3. Tài liệu Retry/Catch cần đọc theo lỗi thực
+### 11.3. Align Retry/Catch Rules with Real Error Types
 
-Theo CloudFlow **Error handling 11/03/2026**:
+Per CloudFlow **Error handling 11/03/2026**:
 
-- `Retry` có `Errors`, `Description`, `MaxAttempts`, `IntervalSeconds`, có thể có `BackoffRate` và `MaxBackoffSeconds`.
-- `Catch` có `Errors`, `Description`, `Next` và optional `OutputConstructor`.
-- Mỗi state có thể có nhiều rules; **rule đầu tiên phù hợp** được chọn; đặt lỗi cụ thể trước `FnF.ALL`.
-- `Retry`/ `Catch` được hỗ trợ ở `Task`, `Parallel`, `Map` theo phạm vi.
-- `FnF.TaskTimeout` khác `FnF.Timeout` toàn execution; không retry một `PaymentRejected` business error chỉ vì wildcard.
+- `Retry` defines `Errors`, `Description`, `MaxAttempts`, `IntervalSeconds`, plus optional `BackoffRate` and `MaxBackoffSeconds`.
+- `Catch` defines `Errors`, `Description`, `Next`, and optional `OutputConstructor`.
+- States allow multiple rules; the **first matching rule** wins, so list specific errors ahead of `FnF.ALL`.
+- `Retry`/`Catch` apply to `Task`, `Parallel`, and `Map` per spec.
+- `FnF.TaskTimeout` differs from flow-wide `FnF.Timeout`; never let a wildcard retry business faults like `PaymentRejected`.
 
-**Không retry mọi loại lỗi như nhau.** Ví dụ `InvalidCard`, `OUT_OF_STOCK` thường là business failure, cần chuyển trạng thái hoặc bù chứ không gửi request lặp 100 lần.
+**Do not retry every error identically.** `InvalidCard` and `OUT_OF_STOCK` are business rejections requiring transitions or compensation rather than 100 blind retries.
 
-### 11.4. Giới hạn Wait state quan trọng
+### 11.4. Important Wait State Limits
 
-Theo **CloudFlow Wait 11/03/2026**, `Wait` theo số giây có giới hạn **1–300 giây (Standard)** và **1–20 giây (Express)** trong các mode được mô tả. Vì vậy **không đặt `Seconds: 172800` để chờ người duyệt 2 ngày**. Với approval dài, ưu tiên **Task callback + task token**, hoặc thiết kế scheduled execution/human approval có status DB phù hợp. Mỗi integration có timeout và execution lifetime riêng; phải kiểm tra quotas/limits thực tế.
+Per **CloudFlow Wait 11/03/2026**, `Seconds`-based waits cap at **1–300 seconds (Standard)** and **1–20 seconds (Express)** per state. Never set **`Seconds: 172800` to wait 2 days for approval**. Long approvals require **Task callbacks + task tokens** or scheduled jobs backed by DB status tables. Verify limits per mode and integration.
 
-### 11.5. ExecutionName và idempotency khi StartExecution
+### 11.5. `ExecutionName` and Idempotency on `StartExecution`
 
-CloudFlow **StartExecution OpenAPI cập nhật 26/10/2026** quy định execution name phải unique trong cùng flow: nếu một execution cùng tên đang chạy, API trả lại execution hiện hành; nếu execution đã kết thúc, gọi với tên cũ trả `ExecutionAlreadyExists`. Do đó có thể dùng **tên execution được chuẩn hóa từ operationId** để giúp dedup start, nhưng **không dùng tên này làm unique business transaction guarantee**.
+CloudFlow **StartExecution OpenAPI updated 26/10/2026** requires unique execution names per flow: calling with an active running name returns the active execution, whereas calling with a finished execution's name returns `ExecutionAlreadyExists`. Derive a **canonical execution name from `operationId`** to deduplicate launches, while **never treating execution names as your sole business transaction lock**.
 
 ```text
 operationId:  op-order-1001-20261129
@@ -664,21 +664,21 @@ ExecutionName: op-order-1001-20261129
 Input:       {"orderId":"1001","operationId":"op-order-1001-20261129"}
 ```
 
-Nếu `StartExecution` timeout, **query DescribeExecution trước khi tạo ID mới**; nếu execution đã hoàn thành với tên đó, xử lý `ExecutionAlreadyExists` bằng cách đọc kết quả/ledger, không tự đặt tên khác để chạy lại payment. Với provider retry ở nhiều tầng, vẫn cần step-level idempotency.
+If `StartExecution` times out, **call `DescribeExecution` before inventing a new ID**; if `ExecutionAlreadyExists` fires on a finished run, inspect its result/ledger rather than renaming and re-charging payment. Pair start deduplication with step-level idempotency.
 
-## 12. CloudFlow TaskMode: sync, system callback và custom callback
+## 12. CloudFlow `TaskMode`: Sync, System Callback, and Custom Callback
 
-CloudFlow hỗ trợ ba **service integration modes** theo tài liệu **11/03/2026**, nhưng **không phải mọi dịch vụ/API đều hỗ trợ cả ba**.
+CloudFlow documents three **service integration modes** (**11/03/2026**), though **not every service/API supports all three**.
 
-| `TaskMode` | Cách hoàn thành state | Dùng cho | Rủi ro cần kiểm |
+| `TaskMode` | How State Completes | Best For | Risks to Guard |
 | --- | --- | --- | --- |
-| **RequestComplete** | Workflow chờ API response | Gọi FC/HTTP xử lý ngắn | Timeout, ambiguous side effect, retry |
-| **WaitForSystemCallback** | Gửi async job; integrated service báo hoàn thành | Dịch vụ Alibaba hỗ trợ callback hệ thống | Underlying job có thể tiếp tục dù flow stop |
-| **WaitForCustomCallback** | Workflow giữ task token; bên ngoài gọi `ReportTaskSucceeded`/`ReportTaskFailed` | Human approval, external worker, công việc dài | Token security, duplicate/stale callback, expiry |
+| **RequestComplete** | Workflow awaits immediate API response | Short FC/HTTP tasks | Timeouts, ambiguous side effects, retries |
+| **WaitForSystemCallback** | Launches async job; integrated service signals finish | Supported Alibaba async services | Underlying job may keep running after flow stop |
+| **WaitForCustomCallback** | Holds task token until caller invokes `ReportTaskSucceeded`/`ReportTaskFailed` | Human approvals, external workers, long tasks | Token security, duplicate/late callbacks, expiry |
 
-### 12.1. HTTP integration không thay thế job queue
+### 12.1. HTTP Integration Does Not Replace a Job Queue
 
-Ví dụ CloudFlow gọi HTTP:
+CloudFlow HTTP task example:
 
 ```yaml
 Type: StateMachine
@@ -696,9 +696,9 @@ States:
     End: true
 ```
 
-Đây là URL placeholder **không thể chạy nguyên trạng**. Với service trong VPC, cần network accessibility/integration mechanism phù hợp (không mặc định CloudFlow truy cập mọi private Pod IP). Nếu HTTP call trả `202` ngay, `RequestComplete` chỉ xác nhận **HTTP response**, không tự chờ background job kết thúc. Muốn chờ job hoàn tất, dùng callback mode hoặc tích hợp hỗ trợ.
+This placeholder URL **is not runnable as-is**. Reaching VPC services requires proper network integrations (never assume CloudFlow reaches private Pod IPs directly). If the endpoint immediately returns `202`, `RequestComplete` stops waiting at that HTTP response rather than awaiting background completion—use callback modes or supported integrations instead.
 
-### 12.2. Custom callback với task token
+### 12.2. Custom Callbacks with Task Tokens
 
 ```mermaid
 sequenceDiagram
@@ -715,7 +715,7 @@ sequenceDiagram
     F-->>F: Advance to next state
 ```
 
-FDL minh họa **FC trung gian** nhận task token trong input và điều phối external worker:
+Illustrative FDL using an **intermediary FC function** to forward the task token cleanly to external workers:
 
 ```yaml
 Type: StateMachine
@@ -736,17 +736,17 @@ States:
     End: true
 ```
 
-Function `dispatch-task` phải triển khai thật: publish message + bảo vệ token và gọi callback **sau** khi worker hoàn thành business effect. **Task token là credential có khả năng thay đổi trạng thái workflow**, không đặt nguyên token trong logs, event buses công khai hay URL mà không bảo mật. Handle **duplicate callback**, callback trễ sau timeout/cancel và retry nếu callback API timeout.
+`dispatch-task` must publish securely and ensure callbacks fire strictly **after** workers commit business effects. **A task token is a state-changing credential**—never log raw tokens, expose them on public buses, or embed them in URLs unprotected. Handle **duplicate callbacks**, late callbacks after timeouts/cancels, and retries if the callback API times out.
 
-### 12.3. Workflow stop có hủy được external job không?
+### 12.3. Does Stopping a Workflow Cancel External Jobs?
 
-Không nên giả định. Tài liệu **Service integration modes** nêu ở `WaitForSystemCallback`, khi workflow bị stop, CloudFlow có thể thử **best-effort cancellation** nhưng job underlying vẫn có thể tiếp tục nếu thiếu quyền hoặc dịch vụ không phản hồi. Tương tự, khi custom callback task đã giao cho một ACK worker, CloudFlow stop không tự rollback database mà worker đã commit.
+Never assume so. Per **Service integration modes**, stopping a `WaitForSystemCallback` flow triggers only **best-effort cancellation**, leaving underlying jobs running if permissions fail or services lag. Likewise, stopping a flow mid-`WaitForCustomCallback` never rolls back an ACK worker's already-committed DB write.
 
-**Thiết kế:** `cancelRequested`, `cancellationToken/fencingVersion`, step idempotency, final reconciliation và manual stop/delete của external tasks theo policy. Thay workflow status thành `STOPPED` **không** tương đương `payment refunded`.
+**Design in:** `cancelRequested` flags, `cancellationToken`/`fencingVersion`, step idempotency, final reconciliation, and policy-driven external cleanup. Flipping workflow state to `STOPPED` never equals `payment refunded`.
 
-## 13. Orchestration và choreography: đặt quyền quyết định ở đâu?
+## 13. Orchestration vs. Choreography: Where Should Decisions Live?
 
-### 13.1. Choreography bằng sự kiện
+### 13.1. Event Choreography
 
 ```mermaid
 flowchart LR
@@ -758,9 +758,9 @@ flowchart LR
     T3 --> SHIP["Shipping consumes"]
 ```
 
-Mỗi dịch vụ tự nghe và phát sự kiện kế tiếp; không có trung tâm điều khiển duy nhất. **Điểm mạnh:** loose coupling, team autonomy, dễ thêm listener độc lập như analytics. **Rủi ro:** business process phân tán, khó biết tình trạng toàn cục, compensation rải rác, versioning/topic mesh phức tạp khi process nhiều nhánh và retry.
+Each service listens and emits downstream events without a central controller. **Strengths:** loose coupling, team autonomy, trivial addition of passive listeners like analytics. **Risks:** fragmented process state, obscure global status, scattered compensations, and complex topic/version meshes under branching and retries.
 
-### 13.2. Orchestration có bộ điều phối
+### 13.2. Orchestrator-Led Flows
 
 ```mermaid
 flowchart TD
@@ -773,23 +773,23 @@ flowchart TD
     CP --> CI
 ```
 
-Orchestrator là nơi mô tả **state transitions**, nơi quan sát tiến độ và routing theo lỗi. Các services chỉ thực hiện các business commands có hợp đồng rõ. **Điểm mạnh:** kiểm soát/recovery tốt cho long-running business transactions. **Rủi ro:** orchestrator biết nhiều domain, cấu hình flow có thể trở thành điểm coupling; cần versioning, SLO, permission và test tương thích API.
+The orchestrator owns **state transitions**, progress visibility, and error routing while services execute clean command contracts. **Strengths:** strong control and recovery for long transactions. **Risks:** domain coupling inside workflow definitions requiring strict versioning, SLOs, IAM scoping, and API compatibility tests.
 
-### 13.3. Hai cách có thể phối hợp
+### 13.3. Combining Both Cleanly
 
-Không cần chọn một trong hai cho toàn hệ thống. Một kiến trúc Orders hợp lý:
+You rarely pick exclusively one. A balanced Orders architecture uses:
 
-- **CloudFlow** điều phối các bước **critical** của OrderSaga (reserve, authorize, ship, compensate).
-- Sau khi `OrderConfirmed` đã được ghi vào RDS, **outbox + RocketMQ topic** phát `OrderConfirmed` cho email, loyalty và analytics.
-- **EventBridge** có thể route OSS/FC infrastructure events tới target mong muốn mà không tham gia quyết định order có được confirm hay không.
+- **CloudFlow** for **critical** OrderSaga steps (reserve, authorize, ship, compensate).
+- Once `OrderConfirmed` commits in RDS, **outbox + RocketMQ topic** fans out `OrderConfirmed` to email, loyalty, and analytics.
+- **EventBridge** routes OSS/FC infrastructure events without gating order confirmation.
 
-Như vậy workflow không cần chờ email và analytics; nếu email lỗi, order vẫn hoàn tất với notification retry/DLQ riêng. Ngược lại, `payment authorization` không bị ẩn trong một fire-and-forget event listener khó đoán.
+Email delays never block orders, while payment authorization never hides inside an untraceable event chain.
 
-### 13.4. Khi nào choreography đủ?
+### 13.4. When Pure Choreography Suffices
 
-Nếu mỗi consumer thật sự độc lập, sự kiện không định nghĩa một transaction nhiều bước, và failure của listener không ảnh hưởng trạng thái gốc, pub/sub là đủ. Ví dụ `CatalogPriceUpdated` kích hoạt search indexing và cache invalidation; mỗi downstream có thể retry độc lập. Đưa tất cả vào CloudFlow có thể tốn step transitions và làm tăng coupling không cần thiết.
+When consumers are genuinely independent, no multi-step transaction spans them, and listener failure cannot invalidate origin state, pure pub/sub works cleanly. For example, `CatalogPriceUpdated` feeding search indexing and cache invalidation fits independent group retries far better than paying CloudFlow transition fees for trivial fan-out.
 
-## 14. Hybrid reference architecture: API, outbox, queue và CloudFlow
+## 14. Hybrid Reference Architecture: API, Outbox, Queue, and CloudFlow
 
 ```mermaid
 flowchart TB
@@ -812,31 +812,31 @@ flowchart TB
     USER -->|"GET /operations/{id}"| APIG
 ```
 
-### 14.1. Các ranh giới transaction
+### 14.1. Transaction Boundaries
 
-**Ranh giới A — HTTP request:** xác thực, validate và tạo order `PENDING`, ghi operation/outbox hoặc job dispatch intent trong RDS. Nếu không lưu được, trả lỗi; không trả `202` giả.
+**Boundary A — HTTP request:** authenticate, validate, create `PENDING` order, and write operation/outbox or dispatch intent in RDS. Fail cleanly if DB write fails; never return a fake `202`.
 
-**Ranh giới B — Workflow start:** `StartExecution` có `ExecutionName` ổn định; nếu call timeout, query execution và reconcile với DB operation ledger. Workflow state không thay RDS uniqueness constraints.
+**Boundary B — Workflow start:** invoke `StartExecution` with a deterministic `ExecutionName`; on timeout, query execution state and reconcile with the DB operation ledger. Workflow names never replace RDS unique keys.
 
-**Ranh giới C — Business Task:** mỗi FC/HTTP/ACK worker có unique `stepExecutionId`/business idempotency key, commit trạng thái thực, sau đó mới trả success/callback.
+**Boundary C — Business Task:** every FC/HTTP/ACK worker enforces a unique `stepExecutionId`/business key, commits authoritative state, and only then acknowledges/callbacks.
 
-**Ranh giới D — Publish domain event:** sau khi order hoàn tất, write outbox và publish; mỗi consumer group có own inbox, retry, lag và DLQ.
+**Boundary D — Domain event publish:** post-order completion writes an outbox row and emits to topics where each consumer group manages its own inbox, retries, lag, and DLQ.
 
-**Ranh giới E — Client read model:** `GET /operations/{id}` đọc trạng thái có nguồn xác thực; tránh phản hồi `SUCCEEDED` chỉ vì CloudFlow có một Pass terminal state trong khi payment DB chưa commit.
+**Boundary E — Client read model:** `GET /operations/{id}` reads authoritative business ledgers rather than trusting a Pass terminal state if payment DB commits failed.
 
-### 14.2. Eventual consistency có giới hạn công bố
+### 14.2. Bounded Eventual Consistency
 
-Client có thể thấy `PENDING` trong 5–30 giây, rồi `CONFIRMED` hoặc `REJECTED`. Khi callback đến sau deadline, phải dùng `aggregateVersion`/conditional update để không đảo `CANCELLED → CONFIRMED` vô tình. Nếu cần strong consistency cho “người dùng vừa trả tiền”, có thể dùng read-your-writes từ authoritative payment ledger hoặc query workflow state đã mapping, nhưng phải chấp nhận ranh giới network/timeout.
+Clients may see `PENDING` for 5–30s before `CONFIRMED` or `REJECTED`. Protect late callbacks arriving after deadlines using `aggregateVersion`/conditional updates so orders never flip `CANCELLED → CONFIRMED`. Where read-your-writes consistency matters immediately after payment, query authoritative payment ledgers or mapped states while respecting network/timeout limits.
 
-### 14.3. Những nơi cần giới hạn scope của CloudFlow
+### 14.3. Keeping CloudFlow Scope Tight
 
-- Không để workflow lưu **full thẻ thanh toán, secret, PII nhạy cảm** trong state input/output hoặc execution history.
-- Truyền `orderId`, `operationId`, `payloadObjectKey` và minimal metadata; business data truy cập từ service có RBAC.
-- Với payload lớn, lưu OSS và truyền pointer + version/checksum.
-- Không dùng CloudFlow làm event broker cho mọi user notification; fan-out qua topic khi các consumers độc lập.
-- Không giao mỗi image thumbnail một workflow nhiều nhánh nếu một queue worker có thể xử lý trực tiếp; chọn theo complexity thực tế.
+- Never store **full card numbers, secrets, or sensitive PII** in state payloads or execution histories.
+- Pass `orderId`, `operationId`, `payloadObjectKey`, and slim metadata; let authorized services read private business data.
+- Keep large objects in OSS referenced by pointer + version/checksum.
+- Never turn CloudFlow into an event broadcaster for user notifications—fan out via topics instead.
+- Never wrap simple one-step thumbnail workers in branched workflows when a direct queue worker handles them cleanly.
 
-## 15. Tiêu chuẩn một API-to-workflow contract có thể vận hành
+## 15. Standardizing an Operable API-to-Workflow Contract
 
 ```json
 {
@@ -852,24 +852,24 @@ Client có thể thấy `PENDING` trong 5–30 giây, rồi `CONFIRMED` hoặc `
 }
 ```
 
-Đây là **application contract**, không phải schema bắt buộc của `StartExecution`. Đầu vào API phải được validate về owner, tenant, payload size/type; OSS URI ở đây chỉ là placeholder, không có quyền truy cập tự động. Trong Production dùng RAM/STS/Signed URL hợp lệ theo tài nguyên thật, không truyền signed URL lâu hạn vào execution history.
+This is an **application contract**, not a mandatory `StartExecution` schema. Validate ownership, tenant, payload sizes/types at ingress; the OSS URI above is a placeholder requiring real RAM/STS/time-bounded access policies rather than sticking long-lived signed URLs into execution history.
 
-### 15.1. Bảng state dành cho frontend và operator
+### 15.1. State Table for Frontends and Operators
 
-| Status | Người dùng hiểu gì? | Điều kiện |
+| Status | What Users Understand | Condition |
 | --- | --- | --- |
-| `ACCEPTED` | Hệ thống đã lưu bền yêu cầu | RDS job ledger/dispatch durable |
-| `RUNNING` | Quy trình đang thực hiện | Có execution mapping và heartbeat/progress |
-| `WAITING_APPROVAL` | Đang chờ người duyệt/tác vụ ngoài | Có deadline và owner, task token bảo mật |
-| `COMPENSATING` | Đang xử lý bù sau lỗi | Biết các steps đã commit và kết quả compensation |
-| `SUCCEEDED` | Business conditions đã xác minh | Payment/stock/shipping state/ledger đúng |
-| `FAILED` | Không hoàn tất được | Có errorCode và retriable flag |
-| `CANCELLED` | Yêu cầu bị hủy theo trạng thái hợp lệ | Side effects đã bù hoặc ghi pending compensation |
-| `MANUAL_REVIEW` | Kết quả mơ hồ/cần con người quyết định | Không tự đánh dấu success hoặc refund |
+| `ACCEPTED` | Request durably persisted | RDS job ledger / dispatch record committed |
+| `RUNNING` | Process underway | Valid execution mapping and active heartbeats/progress |
+| `WAITING_APPROVAL` | Awaiting reviewer or external task | Active deadline, owner, and protected task token |
+| `COMPENSATING` | Rolling back after failure | Tracks committed steps and ongoing compensations |
+| `SUCCEEDED` | Business preconditions verified | Payment, stock, and shipping ledgers agree |
+| `FAILED` | Unrecoverable failure | Clear `errorCode` and retriability flag |
+| `CANCELLED` | Validly cancelled | Side effects compensated or flagged pending |
+| `MANUAL_REVIEW` | Ambiguous outcome needing human review | Never auto-flagged success or refunded blindly |
 
-**Không nên xóa lịch sử `COMPENSATING` chỉ vì đã về `CANCELLED`**. Audit state transitions, actor, timestamps và referenced payment/reservation IDs cần còn theo retention policy.
+**Never delete `COMPENSATING` history just because status reached `CANCELLED`.** Retain audit state transitions, actors, timestamps, and referenced payment/reservation IDs per retention rules.
 
-### 15.2. Mapping operation với execution
+### 15.2. Mapping Operations to Executions
 
 ```text
 operations table:
@@ -888,61 +888,61 @@ workflow_events / task_log:
   downstream_reference, error_code, committed_at
 ```
 
-Khi client retry `POST /orders` vì HTTP response bị mất, cùng idempotency key + request hash phải trả về operation đã tồn tại, **không tạo đơn hàng/flow mới**. Nếu key trùng nhưng payload khác, trả `409 Conflict` hoặc mã nghiệp vụ tương đương; không im lặng gắn hai yêu cầu khác nhau vào một operation.
+When a client retries `POST /orders` after a lost HTTP response, matching `(idempotency_key, request_hash)` must return the existing operation rather than spawning duplicates. If the same key arrives with a mutated payload, return `409 Conflict` instead of silently folding two distinct orders under one key.
 
-## 16. Đi sâu vào năm tình huống: chọn một mô hình hoặc phối hợp
+## 16. Deep Dive Into Five Scenarios: Picking One Pattern or Combining Them
 
-### 16.1. Tra cứu tồn kho trước khi hiển thị giá
+### 16.1. Inventory Lookup Before Displaying Price
 
-**Đề bài:** frontend cần biết `availableQuantity` và `sellablePrice` trong khoảng vài trăm ms.
+**Prompt:** frontend needs `availableQuantity` and `sellablePrice` within a few hundred ms.
 
-**Phương án:** gọi **sync HTTP/gRPC** tới inventory/price read model qua private network, timeout/deadline, cache TTL ngắn nếu đáp ứng consistency contract. Có thể dùng RDS/PolarDB read model hoặc Redis cache, nhưng quyết định mua hàng cuối cùng phải kiểm authoritative stock khi confirm order.
+**Design:** call **sync HTTP/gRPC** to inventory/price read models over private networking with tight deadlines and short cache TTLs matching consistency rules. RDS/PolarDB read replicas or Redis speed reads, though final purchase confirmation must always check authoritative stock.
 
-**Không nên:** publish `CheckStock` vào queue và đợi consumer callback trong một HTTP request nếu không có lý do rõ ràng; tăng latency và complexity so với một read đơn giản.
+**Avoid:** publishing `CheckStock` to a queue and blocking an HTTP thread awaiting callbacks without compelling reason.
 
-### 16.2. Resize ảnh sản phẩm từ OSS
+### 16.2. Resizing Product Images from OSS
 
-**Đề bài:** một file ảnh có thể được xử lý từ 2 giây đến 2 phút, độ trễ không cần xuất hiện trong `POST /images`.
+**Prompt:** resizing takes 2s to 2 min and shouldn't block `POST /images`.
 
-**Phương án:** API ghi job + outbox, trả `202`, worker SMQ/RocketMQ xử lý và ghi kết quả lên OSS, update RDS job status. Dùng `objectKey/versionId/checksum`, không đưa ảnh raw lớn vào message.
+**Design:** API writes job + outbox, returns `202`, and SMQ/RocketMQ workers transform and upload back to OSS before updating RDS status. Pass `objectKey/versionId/checksum`, never raw bytes inside messages.
 
-**Quan sát:** queue oldest age, worker success/fail, DLQ count, operation completion p95/p99 và OSS object existence. Nếu worker crash sau upload OSS trước ACK, retry phải phát hiện output đã có qua idempotency key/object version để không tạo hàng nghìn bản sao.
+**Observe:** queue oldest age, worker pass/fail, DLQ depth, operation p95/p99, and OSS output existence. On crash between OSS write and ACK, retries must detect existing versioned outputs via idempotency keys instead of duplicating work.
 
-### 16.3. Thanh toán đơn hàng nhiều bước
+### 16.3. Multi-Step Order Payment
 
-**Đề bài:** cần reserve stock, authorize/capture payment và book shipment; có thể timeout hoặc bước bù.
+**Prompt:** reserve stock, authorize/capture payment, book shipment—with timeouts and rollbacks.
 
-**Phương án:** **CloudFlow Standard/Saga** cho process dài, các tasks gọi FC/HTTP hoặc ACK worker qua callback; API trả `202 + operationId` nếu không thể kết thúc trong request deadline. Payment/stock có authoritative ledger và idempotency keys.
+**Design:** **CloudFlow Standard/Saga** orchestrates long steps via FC/HTTP or ACK callbacks; API returns `202 + operationId` when surpassing request deadlines, backed by authoritative payment/stock ledgers and idempotency keys.
 
-**Không nên:** một chain `ReserveStockEvent → PaymentEvent → ShippingEvent` không có process owner/correlated state rồi mặc định cuối cùng sẽ nhất quán.
+**Avoid:** unowned `ReserveStockEvent → PaymentEvent → ShippingEvent` chains assuming eventual consistency fixes partial failures by magic.
 
-### 16.4. Xác nhận đơn thành công rồi thông báo
+### 16.4. Confirming an Order, Then Notifying Downstream
 
-**Đề bài:** order đã `CONFIRMED` trong RDS; email, SMS, loyalty và analytics không nên chặn response.
+**Prompt:** order is `CONFIRMED` in RDS; email, SMS, loyalty, and analytics must not stall responses.
 
-**Phương án:** RDS outbox phát domain event `OrderConfirmed` lên **RocketMQ topic NORMAL**, bốn consumer groups độc lập nhận. Một group email lỗi chỉ làm notification trễ, không rollback đơn. Nếu loyalty points là điều kiện bắt buộc trước khi xác nhận order, nó phải là task critical trong Saga, không được âm thầm chuyển thành eventual optional step.
+**Design:** RDS outbox emits `OrderConfirmed` onto a **RocketMQ `NORMAL` topic** with four isolated consumer groups. Email outages merely delay notifications rather than rolling back confirmed orders. If loyalty points are strictly mandatory pre-confirmation, keep them inside the critical Saga instead of hiding them in async pub/sub.
 
-### 16.5. Phê duyệt hoàn tiền cao tiền
+### 16.5. High-Value Refund Approval
 
-**Đề bài:** yêu cầu refund lớn cần 2 người duyệt, có thể chờ 2 ngày, phải audit approvals và giới hạn thời gian.
+**Prompt:** large refunds need dual sign-off over up to 2 days with full auditing and deadlines.
 
-**Phương án:** **CloudFlow Standard + WaitForCustomCallback** hoặc thiết kế approval workflow riêng có durable state. Khi duyệt, worker/backend gọi `ReportTaskSucceeded` với token hợp lệ; khi từ chối/timeout, gọi failed/catch route theo policy. `Wait` state 300 giây **không** tự giải quyết chờ nhiều ngày. Dùng `approvalId`, deadline, reviewer ownership, signature, one-time token và business audit.
+**Design:** **CloudFlow Standard + `WaitForCustomCallback`** (or a durable approval workflow). Approvals trigger `ReportTaskSucceeded` with scoped valid tokens; rejections/timeouts follow Catch/failure policies. Never use a 300s `Wait` loop for multi-day pauses. Track `approvalId`, deadlines, reviewer roles, signatures, one-time tokens, and audit records.
 
-### 16.6. Bảng quyết định sau cùng
+### 16.6. Final Pattern Comparison Matrix
 
-| Bài toán | Sync | Queue | CloudFlow |
+| Problem | Sync | Queue | CloudFlow |
 | --- | --- | --- | --- |
-| Read/validate nhanh | <text>Nên</text> | Ít lợi ích | Overkill |
-| Background single task | API nhận/202 | **Nên** | Có thể nếu nhiều steps |
-| Independent pub/sub | API tạo event | **Nên** | Không cần điều phối từng listener |
-| Chờ human approval | Không giữ socket | Notification có thể dùng queue | **Nên** |
-| Multi-step Saga với compensation | Cần handle idempotent task | Delivery từng bước/callback | **Nên** |
-| High-volume stream analytics | Query/API có giới hạn | Kafka/RocketMQ/event pipeline | Chỉ cho jobs cần coordination |
-| Long-running export 3h | `202` status | Worker queue/FC job | **Có thể** khi cần state/checkpoints |
+| Fast read / validation | <text>Should</text> | Little benefit | Overkill |
+| Background single task | API intake / 202 | **Should** | Possible if multi-step |
+| Independent pub/sub | API emits event | **Should** | No need to orchestrate every listener |
+| Waiting for human approval | Never hold sockets | Queues may handle notifications | **Should** |
+| Multi-step Saga with compensation | Tasks still need idempotency | Step delivery / callbacks | **Should** |
+| High-volume streaming analytics | Query/API limits apply | Kafka/RocketMQ/event pipelines | Only for jobs needing coordination |
+| 3-hour long-running export | `202` status endpoint | Worker queues / FC jobs | **Viable** when checkpoints/state help |
 
-## 17. Timeout, retry và cancellation: ngân sách lỗi xuyên cả ba mô hình
+## 17. Timeouts, Retries, and Cancellation: Fault Budgets Across All Three Models
 
-### 17.1. Timeout ngân sách nhiều tầng
+### 17.1. Layered Timeout Budgets
 
 ```text
 Client navigation timeout
@@ -960,39 +960,39 @@ External payment provider timeout
   bounds only an attempt, not its eventual business outcome
 ```
 
-Dấu `>=` là quan hệ thiết kế có thể hợp lý cho nested deadlines, không bắt buộc tất cả phải dùng cùng giá trị. Tránh `HTTP 504` tại gateway trong khi backend vẫn xử lý và commit: client retry có thể tạo **duplicate request** nếu API không idempotent.
+`>=` represents sensible nested hierarchy rather than forcing equal numbers. Prevent gateway `HTTP 504` responses while backends still execute and commit, lest unkeyed client retries duplicate orders.
 
-### 17.2. Retry amplification khi lồng tầng
+### 17.2. Nested Retry Amplification
 
-Giả sử API Gateway retry 3 lần, Orders API tự retry 3 lần, CloudFlow Task retry 3 lần và RocketMQ worker retry 3 lần. Trong trường hợp xấu, **tổng attempts tiềm năng có thể nhân lên tới 81** nếu mọi tầng cùng retry một side effect. Tầng này không nhất thiết dùng chung operation nên số attempts thật tùy kiến trúc; đây là ví dụ rủi ro **layered retries**.
+Suppose API Gateway retries 3 times, Orders API retries 3 times, CloudFlow Task retries 3 times, and RocketMQ workers retry 3 times. In the worst case, **attempts can multiply up to 81** if every tier retries the same side effect. Depending on boundary ownership, real multipliers vary—illustrating the **layered retry risk**.
 
-**Giải pháp:** xác định **một retry owner cho mỗi boundary**, đưa `idempotencyKey` xuyên các attempts, giới hạn total deadline/attempts, dùng jitter và kiểm tra non-retryable errors. Khi gateway đã timeout/đã return `202`, không để client retry tạo workflow execution mới.
+**Fix:** assign **one retry owner per boundary**, propagate `idempotencyKey` end-to-end, bound total deadlines/attempts, inject jitter, and exclude non-retryable errors. Once the gateway returns `504` or `202`, stop clients from spawning duplicate executions.
 
-### 17.3. Lỗi có nên retry?
+### 17.3. Which Errors Should Retry?
 
-| Mã lỗi/thành công | Chính sách |
+| Code / Outcome | Policy |
 | --- | --- |
-| `HTTP 429` | Exponential backoff + respect Retry-After, bounded attempts |
-| `HTTP 502/503` transient | Retry nếu operation idempotent hoặc có key |
-| `HTTP 504` payment capture | **Unknown outcome**: query/reconcile trước retry |
-| `HTTP 400` schema validation | Permanent: reject/quarantine, không retry |
-| `409 Conflict` stale order version | Business conflict: reload state/reconcile |
-| `OUT_OF_STOCK` | Business reject/compensation, không retry vô hạn |
-| `FC.ResourceThrottled` | Retry bounded trong CloudFlow; giảm concurrency |
-| Callback đến sau flow timeout/cancel | Từ chối hoặc reconcile theo execution+step version; không revive flow mù quáng |
-| Message processing failure | Broker retry/DLQ, not necessarily workflow retry simultaneously |
+| `HTTP 429` | Exponential backoff honoring `Retry-After` within attempt caps |
+| `HTTP 502/503` transient | Retry only if operation is idempotent or keyed |
+| `HTTP 504` payment capture | **Unknown outcome**: query/reconcile before any retry |
+| `HTTP 400` schema fault | Permanent: reject/quarantine without retrying |
+| `409 Conflict` stale order version | Business conflict: reload authoritative state and reconcile |
+| `OUT_OF_STOCK` | Business rejection / compensation; never retry indefinitely |
+| `FC.ResourceThrottled` | Bounded retries in CloudFlow; reduce concurrency |
+| Callback after timeout/cancel | Reject or reconcile via execution+step version; never revive blindly |
+| Queue message failure | Broker retry/DLQ—avoid simultaneously layering workflow retries |
 
-### 17.4. Cancellation là yêu cầu, không là rollback
+### 17.4. Cancellation Is a Request, Not a Rollback
 
-Client hủy `operationId` khi shipment service đang chạy có thể gặp ba trạng thái:
+Cancelling an `operationId` mid-shipment hits three cases:
 
-1. Shipment chưa bắt đầu → stop task theo khả năng.
-2. Shipment đã book nhưng chưa trả response → query shipment ID rồi cancel booking có điều kiện.
-3. Shipment đã pickup → không thể hủy; phải manual review/return flow.
+1. Shipment hasn't started → stop task best-effort.
+2. Shipment booked without returning ACK → look up shipment ID and cancel conditionally.
+3. Carrier already picked up → uncancellable; route to manual review or RMA returns.
 
-Vì thế operation state `CANCEL_REQUESTED` khác `CANCELLED`. CloudFlow `StopExecution` không hứa external HTTP/FC/ACK tasks đều bị hủy hay payment đã refund; cần **compensation/status reconciliation** độc lập.
+Hence `CANCEL_REQUESTED` differs from `CANCELLED`. `StopExecution` never promises every HTTP/FC/ACK worker stopped or refunded; maintain **independent compensation and reconciliation**.
 
-### 17.5. Stop versus compensation theo thứ tự
+### 17.5. Ordered Stop vs. Compensation
 
 ```mermaid
 sequenceDiagram
@@ -1012,21 +1012,21 @@ sequenceDiagram
     A-->>U: Final state via GET operation
 ```
 
-Sơ đồ là **business recovery design**, không phải CloudFlow tự động gọi API refund khi `StopExecution`. Nếu stop execution khiến branch compensation không chạy, operator phải khởi động một recovery flow riêng có ledger/approval. Đừng ngắt workflow trước khi đã có kế hoạch bù các side effects.
+This diagram shows a **business recovery design**—CloudFlow does not magically call refund APIs inside `StopExecution`. If stopping cuts off compensation branches, operators must launch an audited recovery flow rather than pulling the plug before compensations run.
 
-## 18. Dữ liệu, schema và versioning giữa API, event và workflow
+## 18. Data, Schemas, and Versioning Across APIs, Events, and Workflows
 
-### 18.1. Ba contract cần quản lý độc lập
+### 18.1. Three Contracts to Version Independently
 
-| Contract | Ví dụ | Rủi ro version |
+| Contract | Examples | Versioning Risk |
 | --- | --- | --- |
-| **HTTP API** | `POST /orders`, `GET /operations/{id}` | Client còn gửi field cũ/không hiểu status mới |
-| **Message event** | `OrderConfirmed`, `schemaVersion=2` | Consumer cũ không parse payload v2 |
-| **Workflow FDL/input** | `OrderSaga-v3`, `reservationId`, `paymentRef` | Execution đang chạy theo flow cũ khi deploy flow mới |
+| **HTTP API** | `POST /orders`, `GET /operations/{id}` | Older clients send legacy fields or misread new statuses |
+| **Message events** | `OrderConfirmed`, `schemaVersion=2` | Older consumers fail to parse v2 payloads |
+| **Workflow FDL / inputs** | `OrderSaga-v3`, `reservationId`, `paymentRef` | Long-running v2 flows collide with newly deployed schemas |
 
-Tạo **contract tests** giữa producer/consumer, API compatibility tests, FDL version management và migration plan. Không ngẫu nhiên đổi tên Topic/ConsumerGroup để update JSON field optional, vì đổi group có thể thay starting offset/progress.
+Enforce **contract tests** across producers/consumers, API compatibility suites, and FDL migration rules. Never rename Topics or ConsumerGroups just to add an optional JSON field, as new group names change starting offsets.
 
-### 18.2. Luôn mang correlation metadata
+### 18.2. Always Carry Correlation Metadata
 
 ```json
 {
@@ -1043,20 +1043,20 @@ Tạo **contract tests** giữa producer/consumer, API compatibility tests, FDL 
 }
 ```
 
-Đây là application event envelope, **không phải schema broker tự bắt buộc**. `eventId` ổn định khi publish/replay; broker MessageId có thể thay khi producer retry; `aggregateVersion` giúp phát hiện out-of-order state. `amount` nên là decimal/string theo contract, không dùng floating point double cho tiền.
+This is an application event envelope, **not a broker-mandated schema**. `eventId` stays stable across publishes/replays (while broker `MessageId` changes on retries); `aggregateVersion` blocks out-of-order overwrites; represent monetary `amount` as decimal strings rather than IEEE floats.
 
-### 18.3. Input/Output của CloudFlow không phải nơi lưu bí mật
+### 18.3. CloudFlow Inputs/Outputs Are Not Secret Vaults
 
-Trong execution history có thể có state input/output, logs, trace. Chỉ truyền reference IDs, **không** mang AccessKey, OAuth token, full customer PII, raw bank account/card details. Nếu cần dữ liệu lớn/nhạy cảm, lưu trong RDS/OSS private với RAM/STS/KMS policies và truyền ID để task tự truy xuất dưới least privilege.
+Execution histories retain state inputs, outputs, logs, and traces. Pass only opaque reference IDs—**never** AccessKeys, OAuth tokens, full customer PII, or bank/card credentials. Keep sensitive records inside private RDS/OSS fetched by least-privilege FC tasks.
 
-### 18.4. Workflow version và in-flight executions
+### 18.4. Workflow Versions and In-Flight Executions
 
-Khi deploy flow v3 trong lúc 1.000 executions v2 đang chạy, không giả định tất cả sẽ dùng logic mới; phải kiểm tra CloudFlow qualifier/version/alias semantics và policy thực tế. Với phá vỡ schema, **dual-read compatibility** hoặc giữ FC function alias v2 trong thời gian lưu execution; không xóa function version mà các task cũ vẫn cần.
+When deploying v3 while 1,000 v2 executions remain active, check exact CloudFlow qualifier/version/alias semantics rather than assuming behavior stays isolated automatically. Support **dual-read schema compatibility** and retain prior FC function aliases until in-flight executions finish.
 
-### 18.5. Mô hình dữ liệu state ledger
+### 18.5. State Ledger Data Model
 
 ```sql
--- MySQL ví dụ, lab-only; constraint thật cần DBA review.
+-- Example MySQL DDL, lab-only; real production constraints require DBA review.
 CREATE TABLE operations (
   operation_id VARCHAR(80) NOT NULL PRIMARY KEY,
   tenant_id VARCHAR(80) NOT NULL,
@@ -1071,7 +1071,7 @@ CREATE TABLE operations (
   UNIQUE KEY uq_tenant_idempotency (tenant_id, idempotency_key)
 ) ENGINE=InnoDB;
 
--- Thực thi trong transaction và kiểm tra affectedRows=1:
+-- Run inside transaction and verify affectedRows = 1:
 UPDATE operations
 SET status='RUNNING', version=version+1, updated_at=NOW(6)
 WHERE operation_id='op-order-1001-20261129'
@@ -1079,40 +1079,40 @@ WHERE operation_id='op-order-1001-20261129'
   AND version=1;
 ```
 
-**Không** xóa/ghi đè `operations`/outbox/inbox đang có trong Production bằng schema lab; mọi DDL thực phải theo migration/backup/test. Khi retry cạnh tranh, conditional version update giúp phát hiện race; **không thay payment ledger**.
+**Never** overwrite production `operations`/outbox/inbox tables with lab DDL; follow tested migrations and backups. Optimistic version guards catch race conditions cleanly, though they **never replace payment ledgers**.
 
-## 19. Quan sát và SLO: ba dashboard độc lập, một business trace
+## 19. Observability and SLOs: Three Layer Dashboards, One Business Trace
 
-### 19.1. API layer
+### 19.1. API Layer
 
-| Metric | Ý nghĩa | Khi bất thường |
+| Metric | Meaning | When Anomalous |
 | --- | --- | --- |
-| HTTP p50/p95/p99 | Latency user thấy | Tách gateway/backend/DB spans |
-| 4xx/5xx/504 | Validation, server errors, timeouts | Kiểm timeout budgets, dependencies |
-| 429 throttling | Backpressure tại gateway | Rate limiting và capacity |
-| Circuit breaker open rate | Downstream lỗi hệ thống | Kiểm trạng thái service và fallback |
-| Idempotency conflicts | Client gửi trùng/khác payload | Kiểm client retry/unique keys |
-| Operation accepted vs completed | API có trả 202 nhưng pipeline chết không? | Theo dõi age của job chưa xong |
+| HTTP p50/p95/p99 | User-experienced latency | Split gateway, app, and DB spans |
+| 4xx/5xx/504 | Validation faults, server errors, timeouts | Check timeout budgets and dependencies |
+| 429 throttling | Gateway backpressure | Adjust rate limits and capacity |
+| Circuit breaker open rate | Systemic downstream failures | Inspect target health and fallbacks |
+| Idempotency conflicts | Duplicate retries or altered payloads | Audit client retry loops and keys |
+| Accepted vs. completed ops | Are 202s finishing cleanly downstream? | Watch incomplete job age |
 
-### 19.2. Queue layer
+### 19.2. Queue Layer
 
-| Metric | Ý nghĩa | Khi bất thường |
+| Metric | Meaning | When Anomalous |
 | --- | --- | --- |
-| Producer send errors | Outbox relay gửi lỗi | Network, topic, auth, quota |
-| Outbox pending age | DB commit xong nhưng chưa publish | Relay lỗi/thiếu capacity |
-| Topic publish TPS and size | Burst vs broker capacity | Throttling và billable units |
-| Consumer group lag count/age | Backlog chờ xử lý | Consumer offline, slow handler, hot FIFO group |
-| Processing success/duplicate suppressed | Business effect được commit đúng? | Inbox/checkpoint bugs |
-| Retry/DLQ ingress | Lỗi transient/permanent | Triage schema/permission/downstream |
-| Retention headroom | Còn bao lâu trước event expiry? | Backfill/scale và emergency preservation |
+| Producer send errors | Dispatcher publish failures | Check network, topics, auth, quotas |
+| Outbox pending age | Rows committed but unpublished | Relay fault or capacity shortage |
+| Topic publish TPS & size | Traffic bursts vs. broker limits | Inspect throttling and billable units |
+| Consumer group lag count/age | Unprocessed backlog | Offline consumers, slow handlers, hot FIFO groups |
+| Success vs. deduped counts | Are business effects committing once? | Check inbox/checkpoint logic |
+| Retry/DLQ ingress | Transient/permanent failures | Triage schemas, IAM, downstream health |
+| Retention headroom | Time left before broker deletes messages | Scale, fix bugs, or archive via outbox |
 
-### 19.3. CloudFlow layer
+### 19.3. CloudFlow Layer
 
-CloudFlow 2026 có các metrics **ExecutionsStarted, ExecutionsSucceeded, ExecutionsFailed, ExecutionsTimedOut, StateTransitions, ExecutionExecTimeMs** trong CloudMonitor. Xem **execution history và state duration** để xác định bước stuck ở callback, FC error hay retry loop; chi phí transition có thể tăng theo workflow complexity.
+CloudFlow 2026 exposes **`ExecutionsStarted`, `ExecutionsSucceeded`, `ExecutionsFailed`, `ExecutionsTimedOut`, `StateTransitions`, and `ExecutionExecTimeMs`** in CloudMonitor. Inspect **execution history and state durations** to isolate stuck callbacks, FC errors, and retry loops driving up transition charges.
 
-Một workflow có thể đang `Running` nhưng chờ approval hợp lệ; không báo lỗi chỉ vì thời lượng dài. Cần thêm **business-specific wait deadline**. Ngược lại flow `Succeeded` có thể là terminal Pass của nhánh `ReservationFailed` trong ví dụ FDL; phải dựa vào **status ledger/business gates**, không chỉ metric engine success.
+A flow remaining `Running` during a 24-hour human approval is healthy—pair monitoring with **business wait deadlines**. Conversely, a flow `Succeeded` via the demo `ReservationFailed` `Pass` terminal does not mean checkout succeeded: alert on **status ledgers and business gates**, not engine exit codes alone.
 
-### 19.4. End-to-end timeline cho Orders
+### 19.4. End-to-End Order Timeline
 
 ```text
 clientRequestedAt
@@ -1127,28 +1127,28 @@ clientRequestedAt
   -> emailConsumedAt / analyticsAppliedAt
 ```
 
-Từ đó có **checkout decision latency**, **order confirmation SLA**, **outbox publish lag**, **notification freshness** và **analytics freshness** riêng. Một API p99 = 100 ms không chứng minh đặt hàng thành công nhanh nếu `OrderConfirmed` mất 20 phút.
+This yields distinct SLIs for **checkout decision latency**, **order confirmation SLA**, **outbox publish lag**, **notification freshness**, and **analytics freshness**. An API p99 of 100 ms means little if `OrderConfirmed` takes 20 minutes.
 
-### 19.5. Correlation và tracing an toàn
+### 19.5. Safe Correlation and Tracing
 
-Ghi `operationId`, `orderId` đã che thông tin nhạy cảm, `workflowExecutionName`, `stepName`, `eventId`, group ID, broker message ID, retry attempt, error code và destination reference. Không log full payment/card/customer data. Dùng CloudMonitor, SLS/ARMS/OpenTelemetry theo stack có sẵn; kiểm tra log retention và phí.
+Log `operationId`, redacted `orderId`, `workflowExecutionName`, `stepName`, `eventId`, group ID, broker message ID, retry attempt, error code, and downstream reference—never raw card or customer PII. Configure CloudMonitor, SLS/ARMS/OpenTelemetry while watching log retention fees.
 
-## 20. Bảo mật: identity, network và quyền thay đổi trạng thái
+## 20. Security: Identity, Network, and State-Mutation Controls
 
-### 20.1. Ranh giới quyền
+### 20.1. Permission Boundaries
 
-| Principal | Chỉ được | Không nên |
+| Principal | Allowed Actions | Prohibited |
 | --- | --- | --- |
-| Browser/mobile client | Gọi APIG/ALB public API với JWT/session | Giữ RocketMQ broker secret hoặc gọi CloudFlow admin API |
-| Orders API RAM role | Tạo/chẩn đoán operation, start flow theo quyền hẹp | Tạo/xóa mọi flow hoặc đọc payment secrets |
-| CloudFlow execution role | Invoke đúng FC/HTTP/cloud service actions cần cho states | `AliyunFullAccess` hay `oss:*` toàn account |
-| Outbox dispatcher | Publish vào approved topic | Consume all groups, reset offsets, delete topics |
-| Inventory worker | Reserve/release stock theo DB role hẹp | Quyền admin RDS toàn công ty |
-| Payment worker | Gọi provider với secret lưu ở Secrets Manager | Ghi full credential vào workflow input/output |
-| Email/Analytics group | Subscribe đúng topic, xử lý dữ liệu phù hợp | Đọc raw PII/payment data không cần thiết |
-| SRE/on-call | Xem metrics/history, thực thi retry/replay có approval | Tự gọi refund hoặc reset latest cho mọi group |
+| Browser/mobile client | Call APIG/ALB public APIs with JWT/session | Holding RocketMQ secrets or calling CloudFlow admin APIs |
+| Orders API RAM role | Create/query operations and start scoped flows | Creating/deleting arbitrary flows or reading payment secrets |
+| CloudFlow execution role | Invoke exact needed FC/HTTP/cloud APIs | `AliyunFullAccess` or account-wide `oss:*` |
+| Outbox dispatcher | Publish to approved topics | Reading all groups, resetting offsets, deleting topics |
+| Inventory worker | Reserve/release stock under tight DB role | Account-wide RDS admin |
+| Payment worker | Fetch provider secrets from Secrets Manager | Passing raw credentials inside workflow inputs/outputs |
+| Email/Analytics groups | Subscribe strictly to allowed topics | Reading sensitive PII or raw payment data |
+| SRE/on-call | Read metrics/history; execute approved retries/replays | Self-issuing unapproved refunds or resetting offsets to latest everywhere |
 
-### 20.2. Network path
+### 20.2. Network Paths
 
 ```text
 Internet clients
@@ -1158,88 +1158,88 @@ Internet clients
   -> CloudFlow/FC via supported service integrations and RAM roles
 ```
 
-Không giả định Flow/FC có thể gọi mọi private HTTP endpoint trong VPC nếu chưa cấu hình **network integration** thích hợp. Dùng TLS, least privilege, security groups, IP/CIDR whitelist hợp lý; không mở MySQL 3306 hoặc RocketMQ admin endpoint tới `0.0.0.0/0` chỉ để vượt lỗi kết nối.
+Never assume CloudFlow/FC can arbitrarily reach every VPC Pod IP without configuring **proper network integration**. Enforce TLS, least-privilege Security Groups, and tight allowlists—never expose MySQL 3306 or RocketMQ admin ports to `0.0.0.0/0` just to fix connectivity errors.
 
-### 20.3. Callback token là quyền để chuyển state
+### 20.3. Callback Tokens Are State-Mutation Credentials
 
-Ở `WaitForCustomCallback`, token có khả năng đánh dấu task thành công hoặc thất bại. Bảo vệ như **secret ngắn hạn**, ràng buộc `operationId/executionId/stepName/attempt`, không cho user tự cung cấp token tùy ý. Human approval API kiểm tra identity/role, quyền duyệt, chữ ký/nonce, deadline và **chỉ callback một lần sau khi ghi audit**.
+In `WaitForCustomCallback`, holding the token authorizes completing or failing a workflow step. Treat tokens as **short-lived secrets** bound to `operationId/executionId/stepName/attempt`, never accepting user-supplied tokens. Human approval APIs must verify identity, roles, permissions, signatures/nonces, and deadlines, invoking callbacks **strictly once after writing an audit row**.
 
-### 20.4. Webhooks và event targets phải xác thực
+### 20.4. Authenticate All Webhooks and Event Targets
 
-HTTP callback/webhook từ payment provider/SMQ/EventBridge cần xác thực chữ ký, chống replay timestamp/nonce, bảo vệ HTTPS, lưu event ID và idempotent effect. Endpoint public chỉ vì broker có subscription không có nghĩa mọi POST tới đó đều đáng tin.
+Incoming HTTP webhooks from payment gateways, SMQ, or EventBridge require HMAC signature verification, timestamp/nonce anti-replay checks, HTTPS, deduplicated event IDs, and idempotent processing. Never trust public endpoints solely because a broker points to them.
 
-### 20.5. Kiểm soát dữ liệu đa tenant
+### 20.5. Multi-Tenant Data Isolation
 
-Topic/ConsumerGroup name và `tenantId` trong message **không tự là tenant isolation**. Authorization phải được check khi API tạo operation, khi worker load dữ liệu theo ID và khi GET status. Có thể tách topics/groups/brokers khi yêu cầu data residency/sensitivity cao, nhưng cần tính quota/cost/ops.
+Topic names, consumer group names, or a `tenantId` inside JSON **do not create isolation automatically**. Validate tenant ownership when creating operations, inside workers loading by ID, and during `GET` polling. Dedicated topics/groups/brokers per high-sensitivity tenant require weighing quotas, cost, and ops effort.
 
-## 21. Performance, scale và hạn mức ở từng tầng
+## 21. Performance, Scale, and Per-Layer Limits
 
-### 21.1. Một pipeline nhanh không có nghĩa tất cả stages đều nhanh
+### 21.1. One Fast Layer Does Not Make Every Stage Fast
 
-Nếu API nhận 1.000 orders/s trong 10 phút:
+Suppose an API ingests 1,000 orders/s for 10 minutes:
 
 ```text
 API accepted rate:         1000 operations/s
-CloudFlow start capacity:  phải theo actual quota/edition
+CloudFlow start capacity:  governed by actual quota/edition
 Payment provider quota:     500 authorizations/s
 Inventory DB capacity:      700 reservations/s
 Notifications consume:     2000 events/s
 ```
 
-Nút cổ chai critical ở **payment 500/s**, không phải broker email 2.000/s. Nếu cứ khởi động 1.000 workflows/s mà không giới hạn in-flight/payment calls, backlog và fail/retry của CloudFlow sẽ tăng, provider throttle và phí transitions có thể tăng. **Control ingress** theo khả năng xử lý bền vững của critical path và SLO; không lấy peak API TPS làm mục tiêu cho mọi downstream.
+The critical bottleneck is **payment at 500/s**, not email at 2,000/s. Launching 1,000 workflows/s unconstrained builds CloudFlow backlogs, causes provider 429 throttles, and multiplies retry transitions/costs. **Shape ingress** to sustainable critical-path capacity and SLOs rather than sizing everything to peak intake TPS.
 
-### 21.2. Little's law để ước lượng concurrency
+### 21.2. Estimating Concurrency with Little's Law
 
-Trong hệ gần ổn định:
+In roughly steady state:
 
 ```text
 Average concurrency ≈ arrival_rate × average_duration
 
-Ví dụ: 100 orders/s × 8s/workflow active duration ≈ 800 concurrent executions.
+Example: 100 orders/s × 8s active workflow duration ≈ 800 concurrent executions.
 ```
 
-Đây là **ước tính số workflows đang tồn tại/active** chứ không phải số FC instances cần chạy liên tục. Một workflow chờ callback vài giờ có thể giữ execution state nhưng không chạy compute trong toàn thời gian. Phải tra **CloudFlow concurrency/active executions quotas**, FC concurrent invocations và API Rate limits thực; không suy số worker từ số workflows.
+This estimates **open/active workflows**, not continuously running FC containers—workflows waiting hours on human callbacks consume active execution slots without burning compute the whole time. Check real **CloudFlow concurrency limits**, FC concurrent invocation quotas, and API rate caps directly.
 
-### 21.3. Parallel và Map có giới hạn ngoài FDL
+### 21.3. Parallel and Map Constraints Beyond FDL
 
-`Parallel` giúp rút ngắn critical path nếu tasks **thật sự độc lập**. `Map` fan-out tốt cho 1.000 ảnh, nhưng nếu mỗi ảnh gọi OSS/RDS, cần giới hạn concurrency, batching và rate limit để tránh 429/503. Nếu bước Payment và ReserveInventory có dependency/compensation, không tùy ý đặt Parallel chỉ để nhanh hơn.
+`Parallel` shortens critical paths when tasks are **genuinely independent**. `Map` accelerates fan-out across 1,000 images, yet calling OSS/RDS per item requires concurrency limits and rate controls to prevent 429/503 outages. Never run `Payment` and `ReserveInventory` in parallel just for speed if compensation dependencies demand order.
 
-**Đặt concurrency cap ở nhiều chỗ phù hợp:** API Gateway rate limit, queue worker/HPA max, FC reserved/concurrency quotas, CloudFlow Map integration limits (nếu mode hỗ trợ), RDS connection pool và payment provider quotas. Không tự giả định một parameter `maxConcurrency` hợp lệ trong mọi FDL state/SDK.
+**Cap concurrency across multiple boundaries:** API Gateway throttles, queue worker HPA ceilings, FC reserved concurrency, CloudFlow Map integration caps (where supported), RDS connection pools, and payment provider limits. Never assume one generic `maxConcurrency` knob applies identically across every FDL state/SDK.
 
-### 21.4. Hiệu quả buffer và backpressure
+### 21.4. Buffering Limits and Backpressure
 
-Queue giúp hấp thụ burst **đến giới hạn backlog/retention/storage**. Nếu producer luôn nhanh hơn consumers, backlog sẽ tăng mà không bao giờ về zero. Nếu đã chuyển từ sync sang async và API chấp nhận vô hạn, downstream bị backlog nhưng user vẫn nhận 202, tạo ra **unbounded promise**. Đặt ngưỡng từ chối sớm hoặc nhận hạn chế khi backlog/oldest age/retention headroom vượt SLO.
+Queues absorb bursts only up to **backlog, retention, and storage limits**. When producers permanently outpace consumers, queues fill indefinitely while returning `202` makes **unbounded promises** to users. Enforce early admission rejection or throttling when lag, oldest-message age, or retention headroom breaches SLOs.
 
-### 21.5. Tối ưu giữa synchronous critical path và workflow
+### 21.5. Balancing Synchronous Critical Paths vs. Workflows
 
-| Thao tác | Thời lượng | Đường tối ưu thường gặp |
+| Operation | Typical Duration | Common Optimal Path |
 | --- | --- | --- |
-| JWT validation | Vài ms | Gateway/app sync |
-| Read product catalog | Vài chục ms | Cache/DB read model sync |
-| Reserve inventory transaction | Vài chục–trăm ms | Sync Task/FC khi required |
-| Payment provider call | Có timeout/unknown outcome | Task với idempotency và reconciliation |
-| Book shipment external API | Giây–phút | Async Task/callback nếu lâu |
-| Generate invoice PDF | Giây–phút | Queue worker + OSS, có thể workflow step |
-| Send notification | Không critical | Queue groups |
-| Produce daily analytics | Phút–giờ | DataWorks/MaxCompute batch (có thể orchestration cấp cao) |
-| Wait for human approval | Giờ–ngày | Callback durable state, không giữ socket |
+| JWT validation | Few ms | Gateway / app sync |
+| Read product catalog | Tens of ms | Cache / DB read model sync |
+| Reserve inventory TX | Tens to hundreds of ms | Sync Task / FC when required |
+| Payment provider API | Timeout/unknown risk | Task with idempotency + reconciliation |
+| External shipment booking | Seconds to minutes | Async Task / callback if slow |
+| Generate PDF invoice | Seconds to minutes | Queue worker + OSS (or workflow step) |
+| Send notification | Non-critical | Independent queue groups |
+| Daily batch analytics | Minutes to hours | DataWorks / MaxCompute batch (optional high-level orchestration) |
+| Human approval wait | Hours to days | Durable callback state—never open sockets |
 
-## 22. FinOps: chi phí workflow transitions, queue deliveries và ứng dụng
+## 22. FinOps: Costs Across Workflow Transitions, Queues, and Apps
 
-### 22.1. Cùng một use case có nhiều cấu trúc chi phí
+### 22.1. Same Use Case, Distinct Cost Profiles
 
-| Mô hình | Phí chính | Chi phí ẩn cần tính |
+| Model | Direct Cost Drivers | Hidden Operational / Cloud Costs |
 | --- | --- | --- |
-| **Sync API** | APIG/ALB request/traffic, ECS/ACK/FC compute, RDS | Waiting threads, timeout retries, cascading failures, peak provision |
-| **Queue** | Broker instance, send/receive, storage, retention | Consumer Pods, retries/DLQ, operations và network |
-| **CloudFlow** | **Step transitions** theo số states/branches/loops/retries | FC invocations, external HTTP/API, logs/monitoring, callback workers |
-| **Hybrid** | Tổng phí các tầng thực sự sử dụng | Correlation, staging/testing, idempotency DB, error recovery |
+| **Sync API** | APIG/ALB requests & traffic, ECS/ACK/FC compute, RDS | Held threads, timeout retries, cascading outages, peak over-provisioning |
+| **Queue** | Broker instances, sends/receives, storage, retention | Consumer Pods, retries/DLQs, ops triage, cross-AZ network |
+| **CloudFlow** | **Step transitions** across states, branches, loops, retries | FC invocations, HTTP/API calls, logs/metrics, callback workers |
+| **Hybrid** | Sum of all active layers | Correlation infrastructure, staging parity, idempotency DBs, incident recovery |
 
-Tài liệu CloudFlow **15/06/2026** mô tả **pay-as-you-go theo step transitions**, với mức tham khảo **5.000 transitions miễn phí/tháng/account** và **USD 0,25 cho 10.000 transitions**; giá/quota thay đổi theo thị trường/Region/khuyến mãi nên **không dùng làm hóa đơn Production**. `Parallel` và `Map` tính cả transitions của branches/iterations; `Choice` chỉ đi nhánh được chọn.
+CloudFlow docs (**15/06/2026**) detail **pay-as-you-go by step transitions**, referencing **5,000 free transitions/month/account** and **USD 0.25 per 10,000 transitions**; verify commercial pricing per region, account, and promotion rather than hardcoding doc estimates into production budgets. `Parallel` and `Map` charge per executed branch/iteration; `Choice` charges only the selected path.
 
-### 22.2. Dự toán transitions của Saga
+### 22.2. Estimating Saga Transitions
 
-Giả sử mỗi OrderSaga có:
+Suppose each `OrderSaga` runs:
 
 ```text
 ValidateOrder         Task
@@ -1251,23 +1251,23 @@ FinalizeOrder         Task
 PublishEvent          Task
 ```
 
-Đường thành công dự kiến khoảng **7 transitions** theo cách đếm đơn giản cho từng state được chạy. Khi có retry hoặc compensation path, số transitions có thể tăng; cần dùng **CloudFlow metrics `StateTransitions` và pricing rule thật** để ước tính billable count. Nếu 100.000 orders/ngày, 7 transitions mỗi order tạo **700.000 transitions/ngày** trước retries, không tính FC/DB/broker. Đây **không** là con số giá tiền vì quota, execution mode và chi tiết billing cần xác nhận.
+The happy path takes roughly **7 transitions** counting executed states simply. Retries and compensations raise totals, so monitor **CloudFlow `StateTransitions` metrics and official billing rules**. At 100,000 orders/day, 7 transitions/order yields **700,000 transitions/day** before retries (excluding FC/DB/brokers). Confirm pricing, modes, and quotas directly in the billing console.
 
-### 22.3. Dự toán fan-out của queue
+### 22.3. Estimating Queue Fan-Out Volume
 
 ```text
 10,000 OrderConfirmed events/min
 × 3 independent consumer groups
-= 30,000 logical group deliveries/min (nếu tất cả subscribe mọi event)
+= 30,000 logical group deliveries/min (if all subscribe to all events)
 ```
 
-Mức billable units thực còn tùy message size, type, edition, retries và broker pricing. Một event 4 KiB có thể được tính khác event 128 KiB. **Không nhân một giá chung cho RocketMQ, SMQ và Kafka**. Với EventBridge rules, số matching targets cũng ảnh hưởng delivery load/cost.
+Actual billable units vary by payload size, message type, instance edition, retries, and broker tier—a 4 KiB event bills differently from a 128 KiB event. **Never apply one flat unit multiplier across RocketMQ, SMQ, and Kafka**, and factor EventBridge multi-target fan-out separately.
 
-### 22.4. Hạn chế retry cost amplification
+### 22.4. Curbing Retry Cost Amplification
 
-Giả sử một payment step lỗi thường xuyên, CloudFlow retry ba lần; mỗi lần FC tự retry HTTP ba lần. Một order có thể tạo tới **9 provider requests**, đồng thời CloudFlow transitions/FC invocations tăng. Cần chỉ định **retry owner**, provider idempotency, capped backoff và tối ưu endpoint error/timeout. Chi phí incident có thể cao hơn phí broker/flow thông thường.
+If a flaky payment step triggers 3 CloudFlow retries and each FC call makes 3 HTTP retries, one order can hit **9 gateway requests** alongside multiplied CloudFlow transitions and FC invocations. Assign one **retry owner**, pass idempotency keys, bound backoff, and fix root errors rather than eating silent incident spend.
 
-### 22.5. Công thức chi phí toàn hệ
+### 22.5. Full-System Cost Formula
 
 ```text
 Monthly_total ≈
@@ -1282,18 +1282,18 @@ Monthly_total ≈
   + backup/DR/cross-region/network
 ```
 
-Tính từng khoản theo **Alibaba Cloud Pricing Calculator** và hóa đơn của resource IDs thật. **FinOps tốt không chọn rẻ nhất theo một request** nếu phần đó làm tăng RPO, lỗi double payment hoặc vận hành không thể khôi phục.
+Price every component using the **Alibaba Cloud Pricing Calculator** and real resource invoices. **Smart FinOps never picks the cheapest per-request option** if it widens RPO, causes double payments, or leaves systems unrecoverable.
 
-## 23. Troubleshooting: lỗi đi qua API, queue hay workflow?
+## 23. Troubleshooting: Did It Break in the API, Queue, or Workflow?
 
-### 23.1. Cây chẩn đoán
+### 23.1. Diagnostic Tree
 
 ```mermaid
 flowchart TD
-    START["User thấy order chưa hoàn thành"] --> API{"HTTP request return gì?"}
+    START["User reports incomplete order"] --> API{"What did HTTP request return?"}
     API -->|"504 / timeout"| TIME["Check backend transaction + idempotency ledger"]
-    API -->|"202 Accepted"| LEDGER{"Operation ledger còn và status?"}
-    LEDGER -->|"Missing"| BUG["202 before durable accept?"]
+    API -->|"202 Accepted"| LEDGER{"Operation ledger exists & status?"}
+    LEDGER -->|"Missing"| BUG["202 sent before durable accept?"]
     LEDGER -->|"ACCEPTED"| DISPATCH["Outbox / workflow StartExecution status"]
     LEDGER -->|"RUNNING"| EXEC["CloudFlow execution history"]
     EXEC --> TASK{"Task stuck/failing?"}
@@ -1305,153 +1305,153 @@ flowchart TD
     MQ -->|"DLQ"| POISON["Fix poison, controlled re-drive"]
 ```
 
-### 23.2. Sự cố phổ biến
+### 23.2. Common Incidents
 
-| Triệu chứng | Nguyên nhân thường gặp | Bước cần làm |
+| Symptom | Common Root Cause | Actions |
 | --- | --- | --- |
-| `HTTP 504` nhưng có hai orders | Client retry sau commit, thiếu idempotency key | Query DB by key, sửa API unique constraints |
-| `202` nhưng không có job | API trả trước durable record/broker acceptance | Sửa write boundary, audit outbox |
-| Order `PENDING` mãi | Dispatcher lỗi hoặc flow chưa start | Outbox pending age, StartExecution/DescribeExecution |
-| Flow `Failed` do FC quota | FC concurrency/throttling | Giảm fan-out/retry, xin quota đúng |
-| Flow `Succeeded` nhưng order vẫn `PENDING` | Terminal Pass thay business update | Query ledger, sửa flow success gate |
-| Workflow `Waiting` rất lâu | Custom callback chưa gửi/không valid | Token lifecycle, external worker logs, deadline |
-| `StartExecution` báo `ExecutionAlreadyExists` | Duplicate execution name đã kết thúc | Query status, không đổi tên chạy lại payment |
-| Flow stopped, FC still running | Cancellation best effort, external job không bị ngắt | Query resource/job, compensate/terminate có quyền |
-| Một email được gửi hai lần | Consumer ACK mất, inbox/provider key thiếu | Durable dedup, provider reconciliation |
-| Notification lag cao | Worker chậm, provider 429, broker backlog | Group lag, retry/backoff, rate limit |
-| FIFO một order kẹt | Poison message/head-of-line blocking | Tìm MessageGroup, DLQ, status recovery |
-| Broker DLQ rỗng dù retry hết | Retain policy chưa bật/sai DLQ topic | Kiểm group policy/trace, backfill từ source |
-| Callback cũ đặt order thành CONFIRMED sau CANCELLED | Thiếu version/fencing, stale token | Reject stale callback, conditional DB update |
-| Charge tiền nhưng inventory bù sai | Saga không query payment status khi timeout | Authoritative payment reconciliation + manual review |
-| Cost spike sau deploy flow | Retry loop, Map fanout không cap, high transition count | Metrics StateTransitions/FC/broker, rollback |
-| Gateway gọi private service không được | VPC/SG/CIDR/TLS/route misconfiguration | Sửa private networking, không mở Internet bừa |
+| `HTTP 504` followed by two orders | Client retried after backend committed without idempotency | Query by key; enforce API unique constraints |
+| `202` yet zero job records | API returned before durable DB/broker write | Fix commit-before-202 boundary; audit outbox |
+| Order stuck `PENDING` | Dispatcher failed or workflow never launched | Check outbox pending age and `StartExecution`/`DescribeExecution` |
+| Flow `Failed` from FC quota | Exceeded FC concurrency / throttling | Reduce fan-out/retries; request quota increase |
+| Flow `Succeeded` yet order stays `PENDING` | Terminal `Pass` masked missing DB commit | Inspect ledgers; fix workflow success gates |
+| Workflow stuck `Waiting` | Custom callback unsent or invalid | Check token lifecycle, worker logs, and deadlines |
+| `StartExecution` throws `ExecutionAlreadyExists` | Duplicate execution name already finished | Inspect prior status; never rename to double-charge |
+| Flow stopped while FC keeps running | Best-effort cancel left external job detached | Inspect external job state; cancel/compensate carefully |
+| Email sent twice | Consumer ACK dropped without inbox/provider keys | Enforce durable dedup and provider keys |
+| High notification lag | Slow workers, provider 429s, backlog buildup | Inspect group lag, backoff, and rate limits |
+| Single FIFO order stuck | Poison message causing head-of-line blocking | Isolate `MessageGroup`, inspect DLQ, recover state |
+| Empty DLQ despite exhausted retries | Retain policy disabled or misconfigured DLQ topic | Enable policy, trace errors, backfill from source |
+| Stale callback flips `CANCELLED` to `CONFIRMED` | Missing version/fencing or expired-token check | Reject stale callbacks via conditional DB updates |
+| Funds captured while inventory released | Ambiguous payment timeout skipped reconciliation | Reconcile authoritative payment ledger; escalate manual review |
+| Cost spike after flow deploy | Retry loops, uncapped Map fan-out, high transitions | Check `StateTransitions`/FC/broker metrics; roll back |
+| Gateway fails reaching private service | VPC/SG/CIDR/TLS/route misconfiguration | Fix private networking cleanly rather than opening `0.0.0.0/0` |
 
-### 23.3. Runbook khi payment outcome mơ hồ
+### 23.3. Runbook for Ambiguous Payment Outcomes
 
-1. Ghi `operationId`, `orderId`, `idempotencyKey`, provider request/capture/authorization references, thời gian UTC và status RDS.
-2. **Tạm dừng retry payment** nếu không có chắc chắn về outcome.
-3. Query provider theo idempotency key/reference; so với webhook đã verify chữ ký và payment ledger.
-4. Nếu đã authorized/captured, lưu business result và tiếp tục Saga từ state phù hợp (không charge lại); nếu giao dịch thất bại, branch compensation/reject.
-5. Nếu provider không trả lời/không rõ outcome, chuyển `MANUAL_REVIEW`, có deadline/escalation; không tự refund rồi authorize lại vô hạn.
-6. Sau fix, kiểm tra không double capture/duplicate inventory allocation, lưu log/trace IDs và corrective action.
+1. Capture `operationId`, `orderId`, `idempotencyKey`, provider capture/authorization references, UTC timestamps, and RDS status.
+2. **Pause payment retries** until outcome clarity is restored.
+3. Query the payment gateway via idempotency key/reference; cross-check signed webhooks and ledgers.
+4. If authorized/captured, persist result and continue the Saga cleanly without re-charging; if definitively failed, branch to compensation/rejection.
+5. If gateway remains unreachable or uncertain, move to `MANUAL_REVIEW` with deadlines and escalation—never blindly refund and re-authorize in loops.
+6. After resolution, confirm zero double captures or duplicate inventory locks and document trace IDs and corrective actions.
 
-### 23.4. Runbook khi queue backlog sắp hết retention
+### 23.4. Runbook When Queue Backlog Nears Retention Expiry
 
-1. Lấy broker/topic/group, oldest pending age, retention hours, DLQ và outbox journal availability.
-2. Tính `remainingRetention = retention - oldestAge` và `estimatedCatchup = backlog / netDrainRate`.
-3. Nếu headroom nhỏ hơn estimated repair + catchup + safety margin, **ưu tiên bảo tồn nguồn events**, xem retention config theo limit và backfill.
-4. Sửa lỗi consumer/downstream trước khi scale; nếu DB đã quá tải, tăng Pods làm tình hình xấu hơn.
-5. Canary replay/re-drive với inbox dedup, bảo vệ event ordering và business source of truth.
-6. Đối soát `source distinct eventIds` với `consumer processed` và business aggregates sau khôi phục.
+1. Record broker/topic/group, oldest pending age, retention hours, DLQ state, and outbox journal availability.
+2. Calculate `remainingRetention = retention - oldestAge` and `estimatedCatchup = backlog / netDrainRate`.
+3. If headroom is tighter than repair + catchup + safety margin, **prioritize preserving source events**: extend retention within limits or prepare outbox backfills.
+4. Fix consumer/downstream faults *before* scaling out—adding Pods against an overloaded RDS makes outages worse.
+5. Canary-redrive/replay through idempotent inboxes while respecting event ordering and authoritative state.
+6. Reconcile `source distinct eventIds` against `consumer processed` records and business aggregates post-recovery.
 
-### 23.5. Runbook khi workflow compensation thất bại
+### 23.5. Runbook When Workflow Compensation Fails
 
-1. Dừng chuyển trạng thái business sang `CANCELLED` hoàn toàn nếu compensation chưa xác minh.
-2. Ghi các steps đã committed (`reserveId`, `authorizationId`, `shipmentId`), actions bù đã thử và errors.
-3. Retry **chỉ compensation idempotent** (một `releaseReservationId` không release hai lần).
-4. Với provider timeout, query trạng thái thật trước; không refund/void theo giả định.
-5. Chuyển `MANUAL_REVIEW`, owner và deadline khi không thể bù; có audit.
-6. Khi tất cả side effects đã được xử lý, cập nhật operation ledger theo conditional version và thông báo client.
+1. Refuse transitioning business state to clean `CANCELLED` until compensation verifies cleanly.
+2. Log committed steps (`reserveId`, `authorizationId`, `shipmentId`), attempted compensations, and errors.
+3. Retry **strictly idempotent compensations** (e.g., keying `releaseReservationId` so releases cannot double-credit).
+4. On provider timeout, query real status first before voiding or refunding by guess.
+5. Route stuck cases to `MANUAL_REVIEW` with explicit owners, deadlines, and audits.
+6. Once all side effects settle, update the operation ledger via conditional version checks and notify clients.
 
-## 24. Bài thực hành: chọn mô hình đúng và xây ứng dụng Orders có thể khôi phục
+## 24. Hands-On Lab: Picking Models and Building a Recoverable Orders App
 
-### 24.1. Phạm vi, giả định và an toàn
+### 24.1. Scope, Assumptions, and Safety Guardrails
 
-Thực hành trên **account Alibaba Cloud lab/sandbox** có quyền và ngân sách được duyệt. Các tài nguyên mẫu:
+Run inside an **authorized Alibaba Cloud lab/sandbox account** with budget caps. Sample topology:
 
 ```text
-Region:                   Region lab do tổ chức cấp
-Entry point:              Cloud-native API Gateway/ALB (nếu có quyền)
-Application:              Spring Boot Orders API trên ECS/ACK hoặc local lab
+Region:                   Organization-assigned lab region
+Entry point:              Cloud-native API Gateway/ALB (if permitted)
+Application:              Spring Boot Orders API on ECS/ACK or local lab
 Database:                 RDS MySQL / PolarDB MySQL lab
 Queue:                    RocketMQ 5.x NORMAL topic orders_events_lab
 Consumer groups:          cg_email_lab, cg_analytics_lab
 Optional job queue:       SMQ queue image_resize_lab
 Workflow:                 CloudFlow Standard flow OrderDecisionDemo
-Function Compute:         reserve-inventory / dispatch-task functions lab
-Object storage:           OSS private bucket (chỉ nếu test image job)
-Monitoring:               CloudMonitor, SLS/ARMS theo quota
-Budget:                   Giới hạn thời gian và cost guard rõ ràng
-Data:                     orders 1001–1020 hoàn toàn giả lập, không PII
+Function Compute:         reserve-inventory / dispatch-task lab functions
+Object storage:           Private OSS bucket (only if testing image jobs)
+Monitoring:               CloudMonitor, SLS/ARMS per quota
+Budget:                   Clear duration and cost caps
+Data:                     Synthetic orders 1001–1020 only, zero PII
 ```
 
-**Không dùng môi trường checkout/payments thật.** Những ví dụ payment gateway chỉ dùng mock có thể kiểm soát idempotency; không charge thẻ hoặc gửi email thật. Nếu không đủ quyền tạo service, xây mô hình mô phỏng, nộp kết quả **expected**, không tuyên bố đã chạy trên Alibaba Cloud.
+**Never touch production checkout/payments.** Use mock payment endpoints enforcing deterministic idempotency rather than real cards or live emails. If cloud provisioning permissions are absent, design on paper recording **`Expected / Not executed`** without claiming live Alibaba Cloud execution.
 
-### 24.2. Nhiệm vụ A — Ra quyết định kiến trúc
+### 24.2. Task A — Architectural Decision Making
 
-Với các yêu cầu sau, học viên nộp một bảng lựa chọn và lý do:
+Submit a matrix selecting patterns and rationale for:
 
-| Yêu cầu | Tiêu chí | Lựa chọn hợp lý |
+| Requirement | Criteria | Appropriate Choice |
 | --- | --- | --- |
-| Kiểm tra SKU tồn kho để hiển thị | p99 nhỏ, read-only | Sync API |
-| Tạo 100 thumbnail từ OSS | Có thể chạy nhiều phút, worker scale | 202 + SMQ/RocketMQ queue |
-| Báo `OrderConfirmed` cho 3 services | Fan-out độc lập | RocketMQ topic + groups |
-| Reserve + authorize + ship + compensate | Nhiều local transactions và rollback có điều kiện | CloudFlow Saga |
-| Chờ người duyệt refund 2 ngày | Durable wait và callback | CloudFlow custom callback |
-| Route OSS ObjectCreated tới Function Compute | Cloud service event rules | EventBridge |
+| Check SKU stock for catalog display | Low p99, read-only | Sync API |
+| Generate 100 OSS thumbnails | Multi-minute runtime, worker scaling | `202` + SMQ/RocketMQ queue |
+| Notify 3 services on `OrderConfirmed` | Independent fan-out | RocketMQ topic + groups |
+| Reserve + authorize + ship + compensate | Multiple local TXs + conditional rollbacks | CloudFlow Saga |
+| Wait 2 days for refund approver | Durable wait & callback | CloudFlow custom callback |
+| Route OSS `ObjectCreated` to Function Compute | Cloud event pattern rules | EventBridge |
 
-Với mỗi quyết định, giải thích **ai giữ trạng thái, source of truth ở đâu, khi thất bại ai retry, có cần idempotency không, người dùng thấy trạng thái gì**. Không chấp nhận chỉ viết “async nên dùng MQ” mà thiếu contract.
+Explain **state ownership, source of truth, retry responsibility, idempotency needs, and user-facing status** for every item—never merely write "async uses MQ" without defining contracts.
 
-### 24.3. Nhiệm vụ B — Sync HTTP và deadline
+### 24.3. Task B — Sync HTTP and Deadlines
 
-1. Triển khai endpoint read-only `GET /v1/inventory/sku-001` trả `available` và `checkedAt`.
-2. Gọi qua APIG/ALB hoặc ingress lab tới Inventory API, đặt **request deadline ngắn**, logging correlation ID.
-3. Mô phỏng downstream delay 1.500 ms (mock service), đặt timeout ở client nhỏ hơn giá trị đó.
-4. Xem `timeout`/gateway `504` theo tầng phát sinh, xác nhận **không** ghi thay đổi business nào ở read-only endpoint.
-5. Đo p50/p95/p99 trong các runs healthy/degraded; bật circuit breaker/fallback nếu phù hợp.
+1. Build read-only `GET /v1/inventory/sku-001` returning `available` and `checkedAt`.
+2. Route via APIG/ALB or lab ingress to Inventory API with a **tight request deadline** and correlation ID logging.
+3. Inject a 1,500 ms mock downstream delay with client timeout lower than 1,500 ms.
+4. Observe timeout/`504` generation by layer and verify **zero** business mutations occurred.
+5. Measure p50/p95/p99 across healthy and degraded runs; enable circuit breaker/read-only fallback if appropriate.
 
-**Nghiệm thu:** khi inventory down, API không treo vô hạn, không làm cạn toàn bộ thread pool; request trả lỗi/điều kiện fallback đã định nghĩa. Không áp mẫu fallback stock stale cho bước **commit/giữ hàng**.
+**Acceptance:** hanging inventory does not hang the caller endlessly or exhaust thread pools, returning controlled errors/degraded read responses—and never applying stale fallback caches to stock commits.
 
-### 24.4. Nhiệm vụ C — API trả 202 có durable operation
+### 24.4. Task C — Durable `202` Operation API
 
-1. Tạo `operations` và `outbox_events` trong MySQL lab theo mục 7/18.
-2. `POST /v1/jobs` nhận `Idempotency-Key: lab-user-001-job-001`; trong **một DB transaction**, insert operation `ACCEPTED` và outbox event `ProcessJobRequested`.
-3. API trả `HTTP 202` với `operationId` và `Location` chỉ sau khi transaction commit.
-4. Worker nhận queue message và đổi status `RUNNING → SUCCEEDED` bằng conditional update.
-5. Client gọi `GET /operations/{id}`; nếu chưa xong, trạng thái thể hiện đúng.
-6. Gửi cùng idempotency key và cùng payload hai lần: phải trả về **cùng operation**, không tạo job thứ hai.
-7. Gửi cùng key với payload khác: API trả **conflict**, không tự chạy job mới.
+1. Create `operations` and `outbox_events` tables in lab MySQL per Sections 7/18.
+2. Send `POST /v1/jobs` with `Idempotency-Key: lab-user-001-job-001`, inserting operation `ACCEPTED` and outbox `ProcessJobRequested` inside **one DB transaction**.
+3. Return `HTTP 202` with `operationId` and `Location` strictly post-commit.
+4. Have workers consume the message and transition `RUNNING → SUCCEEDED` via conditional updates.
+5. Verify `GET /operations/{id}` reports accurate interim and final statuses.
+6. Resend the identical key and payload twice: verify **the exact same operation returns** with zero duplicate jobs.
+7. Resend the identical key with an altered payload: verify the API returns **conflict** (`409`).
 
-**Fault injection:** dừng dispatcher sau DB commit nhưng trước broker send. Sau restart, outbox row vẫn `PENDING` và được gửi. Tiếp tục dừng dispatcher **sau broker ACK nhưng trước marking SENT**: có thể gửi lặp nhưng inbox phải suppress duplicate business effect.
+**Fault injection:** stop the dispatcher after DB commit prior to broker send; confirm outbox `PENDING` publishes upon restart. Next, stop **after broker ACK prior to marking `SENT`**; verify redelivery is suppressed cleanly by the consumer inbox.
 
-### 24.5. Nhiệm vụ D — Queue fan-out và consumer groups
+### 24.5. Task D — Queue Fan-Out and Consumer Groups
 
-1. Tạo RocketMQ 5.x **NORMAL topic** `orders_events_lab` với policy retention phù hợp.
-2. Tạo `cg_email_lab` và `cg_analytics_lab`; mỗi group có subscription cùng topic, filter theo nhu cầu.
-3. Chạy hai email workers **trong cùng group** và một analytics worker ở group khác.
-4. Publish 10 `OrderConfirmed` events, mỗi `eventId` duy nhất; kiểm broker acceptance/trace.
-5. Mỗi group xử lý đúng 10 business events theo scope; **hai email replicas chia tải**, không nhân thành 20 emails.
-6. Mô phỏng email worker crash sau inbox commit trước ACK, xác nhận redelivery không tăng business effect count.
-7. Mô phỏng schema invalid, bật DLQ/quarantine, sửa consumer và canary re-drive một message có eventId ổn định.
+1. Create RocketMQ 5.x **`NORMAL` topic** `orders_events_lab` with suitable retention.
+2. Create `cg_email_lab` and `cg_analytics_lab`, each subscribed cleanly to the topic.
+3. Run two email workers **inside `cg_email_lab`** and one analytics worker in `cg_analytics_lab`.
+4. Publish 10 `OrderConfirmed` events with unique `eventId`s and inspect broker receipts/traces.
+5. Confirm each group processes all 10 events cleanly, with **two email replicas sharing load** (10 emails total, not 20).
+6. Crash an email worker after inbox DB commit before ACK, confirming redelivery leaves business counts untouched.
+7. Inject an invalid schema event, capture in DLQ/quarantine, patch consumer, and canary-redrive preserving stable `eventId`.
 
-Nếu topic retention expired, **không reset offset để tưởng broker phục hồi data đã xóa**; dùng outbox/OSS journal theo recovery plan. Ghi metrics group lag count/age, retries, DLQ và duplicate suppressed.
+If topic retention expires, **never reset offsets expecting deleted broker bytes to return**; recover via outbox/OSS journals instead. Record group lag/age, retries, DLQs, and suppressed duplicates.
 
-### 24.6. Nhiệm vụ E — Chạy CloudFlow FDL
+### 24.6. Task E — Running CloudFlow FDL
 
-1. Vào CloudFlow Console/Workflow Studio trong Region lab; tạo một **Standard flow** tên `OrderDecisionDemo`.
-2. Dùng FDL Choice/Wait/Pass từ mục 11, test input `{"requiresReview":true}` và `false`.
-3. Xác minh nhánh `ReviewDelay` tạm dừng khoảng thời gian cấu hình trong giới hạn và `Approved` đi đường không chờ.
-4. Ghi execution name, status, input/output (không chứa PII), state history và `StateTransitions`.
-5. Với flow `InventoryTaskDemo`, chỉ dùng khi đã có FC function/ARN đúng và RAM role đủ quyền. Mô phỏng `FC.ResourceThrottled` hoặc lỗi có chủ đích an toàn để quan sát Retry/Catch và `ReservationFailed`.
-6. Ghi rõ vì sao **Pass terminal state** có thể làm flow báo successful dù business reservation thất bại, và sửa flow/ledger để dùng business-accurate terminal state.
-7. Kiểm `StartExecution` với `ExecutionName` duy nhất: attempt trùng khi đang chạy và khi đã kết thúc theo hợp đồng API; đọc `DescribeExecution` trước khi phát task mới.
+1. Open CloudFlow Console/Workflow Studio in your lab region and create a **Standard flow** named `OrderDecisionDemo`.
+2. Deploy Choice/Wait/Pass FDL from Section 11 and test `{"requiresReview":true}` and `false`.
+3. Verify `ReviewDelay` pauses cleanly within bounds while `Approved` completes immediately.
+4. Record execution name, status, redacted input/output, state history, and `StateTransitions`.
+5. Run `InventoryTaskDemo` only once valid FC ARNs and scoped RAM roles exist; inject `FC.ResourceThrottled` or safe test errors to observe Retry/Catch and `ReservationFailed`.
+6. Document why a **`Pass` terminal state** marks the flow `Succeeded` despite business failure, and replace it with business-accurate terminal/ledger handling.
+7. Test `StartExecution` uniqueness with duplicate active vs. finished `ExecutionName`s, calling `DescribeExecution` before launching retries.
 
-**Không** thử 1.000 parallel executions để ép quota/cost. Chỉ chạy vài executions nhỏ theo ngân sách đã duyệt; kiểm tra tên FDL không trùng, `StartAt` hợp lệ, IAM/FC ARN đúng.
+**Never** fire 1,000 parallel executions blowing quotas/budgets—keep runs small within budget while checking unique FDL names, `StartAt` validity, and IAM/FC ARNs.
 
-### 24.7. Nhiệm vụ F — Chờ callback qua queue/FC (nâng cao)
+### 24.7. Task F — Queue/FC Callbacks (Advanced)
 
-1. Tạo `CallbackDemo` theo FDL mục 12 và FC `dispatch-task` trong lab.
-2. CloudFlow tạo task token và đưa cho worker qua kênh **private/trusted**, không log token raw.
-3. Worker xử lý một việc giả lập, ghi idempotent result trong RDS lab.
-4. Worker gọi `ReportTaskSucceeded` với token sau commit; kiểm flow chuyển state.
-5. Gửi callback lần hai/đến trễ sau cancel trên môi trường lab; xác định lỗi/đường xử lý an toàn.
-6. Mô phỏng worker mất kết nối; flow giữ trạng thái WAITING theo timeout/limits, không bị biến thành success tự động.
+1. Deploy `CallbackDemo` (Section 12) and mock FC `dispatch-task` in lab.
+2. Verify CloudFlow transmits the task token via a **private/trusted** channel without logging raw tokens.
+3. Have the worker perform mock idempotent writes in lab RDS.
+4. Call `ReportTaskSucceeded` with the token strictly post-commit and verify flow advancement.
+5. Send duplicate and late callbacks after cancellation, confirming safe rejection/handling.
+6. Simulate worker disconnect and confirm the flow remains `WAITING` within limits rather than auto-succeeding.
 
-**Bằng chứng:** workflow không advance trước callback hợp lệ; token không lộ trong logs; duplicate callback không tạo thêm stock/payment business effect.
+**Evidence:** flow pauses until valid callback; zero leaked tokens; duplicate callbacks produce zero duplicate stock/payment mutations.
 
-### 24.8. Nhiệm vụ G — Saga và compensation trên mock services
+### 24.8. Task G — Saga and Compensation on Mock Services
 
-Tạo ba business tasks với state ledger:
+Create three business tasks backed by a state ledger:
 
 ```text
 T1 ReserveStock(1001) -> reservationId r1001
@@ -1459,24 +1459,24 @@ T2 AuthorizePayment(1001) -> authorizationId a1001
 T3 BookShipment(1001) -> shippingId s1001
 ```
 
-Chạy ba kịch bản:
+Execute three scenarios:
 
-1. **Happy path:** T1/T2/T3 thành công, final `CONFIRMED`, các reference lưu trong RDS.
-2. **Payment rejected:** T1 thành công, T2 trả business rejection; gọi **ReleaseReservation(r1001)** đúng một lần, final `REJECTED`.
-3. **Shipping failed after authorization:** T1/T2 thành công, T3 lỗi; gọi **VoidAuthorization(a1001)** rồi **ReleaseReservation(r1001)** theo plan. Nếu mock trả timeout, query trạng thái trước compensation.
+1. **Happy path:** T1/T2/T3 succeed → `CONFIRMED` with references stored in RDS.
+2. **Payment rejected:** T1 succeeds, T2 returns business rejection → call **`ReleaseReservation(r1001)`** strictly once → `REJECTED`.
+3. **Shipping fails post-authorization:** T1/T2 succeed, T3 fails → **`VoidAuthorization(a1001)`** then **`ReleaseReservation(r1001)`** (querying mock status first on timeout).
 
-**Không gán `ORDER_CANCELLED` khi compensation vẫn FAILED**. Đưa vào `MANUAL_REVIEW` cùng approval owner và audit. Replay cùng step input phải trả status cũ nếu đã commit, không trừ stock/capture money lần hai.
+**Never write `ORDER_CANCELLED` when compensation remains `FAILED`.** Transition to `MANUAL_REVIEW` with owner/audit tracking. Replaying identical step inputs must return stored status rather than double-deducting stock or charging twice.
 
-### 24.9. Nhiệm vụ H — Monitoring, SLO và FinOps
+### 24.9. Task H — Monitoring, SLOs, and FinOps
 
-1. Thu thập HTTP p99, 504, FC/CloudFlow execution failed/timeout, state transitions.
-2. Thu thập outbox pending age, broker group lag/oldest age, retry/DLQ, operation `ACCEPTED` quá SLA.
-3. Dự toán một ngày có 10.000 orders, mỗi order trung bình 7 CloudFlow transitions; tính logic **70.000 transitions/ngày**, tách riêng FC/database/broker bill.
-4. Tạo cảnh báo nếu operation `RUNNING` quá 10 phút hoặc `MANUAL_REVIEW` không có owner, dùng giá trị minh họa phù hợp lab.
-5. Kiểm tra retention job status, outbox/inbox và DLQ đủ cửa sổ retry/replay và business reconciliation.
-6. Xóa resource lab theo approval, đặc biệt CloudFlow executions/triggers, FC functions, RocketMQ instance/topic/group, SMQ queue, OSS objects và DB instances.
+1. Collect HTTP p99, 504s, FC/CloudFlow execution failures/timeouts, and state transitions.
+2. Track outbox pending age, broker lag/oldest age, retry/DLQ counts, and stale `ACCEPTED` operations.
+3. Model 10,000 orders/day averaging 7 CloudFlow transitions (**70,000 transitions/day**), separating FC, DB, and broker spend.
+4. Configure lab-appropriate alerts when operations stay `RUNNING` > 10 minutes or `MANUAL_REVIEW` lacks an owner.
+5. Verify retention windows across job status, outbox/inbox, and DLQs cover retry/replay and reconciliation horizons.
+6. Clean up approved lab resources thoroughly (CloudFlow executions/triggers, FC functions, RocketMQ instances/topics/groups, SMQ queues, OSS objects, and DB instances).
 
-### 24.10. Biểu mẫu báo cáo thực hành
+### 24.10. Lab Report Template
 
 ```text
 Environment / Region / Alibaba Cloud service editions:
@@ -1496,174 +1496,168 @@ Cost estimate across API, FC, broker, CloudFlow, DB, OSS, monitoring:
 Incident notes / blockers / cleanup evidence:
 ```
 
-**Mọi giá trị đo thực tế phải gắn với run/Region/account lab.** Khi không có môi trường hoặc quyền, ghi **Expected / Not executed**, không báo đã triển khai/benchmark một tài nguyên Alibaba Cloud.
+**Tie every measurement to real lab runs, regions, and accounts.** Where cloud permissions were unavailable, mark **`Expected / Not executed`** instead of claiming live Alibaba Cloud execution.
 
-## 25. Ma trận nghiệm thu và những bẫy phải phát hiện
+## 25. Acceptance Matrix and Pitfalls to Catch
 
-| Mã | Tình huống | Điều kiện đạt |
+| ID | Scenario | Acceptance Criterion |
 | --- | --- | --- |
-| T01 | Lựa chọn sync | Có lý do cần response ngay và đáp ứng deadline |
-| T02 | Lựa chọn queue | Dùng khi background, fan-out hoặc cần buffer; không hứa business result ngay |
-| T03 | Lựa chọn workflow | Có steps/dependencies/callback/compensation rõ |
-| T04 | Tránh over-engineering | Một read-only call đơn giản không bị biến thành workflow 10 steps |
-| T05 | HTTP timeout budget | End-to-end deadline và RPC budgets có margin |
-| T06 | Gateway 504 | Phân biệt timeout với chứng cứ callee không commit |
-| T07 | Retry HTTP side effects | IdempotencyKey giúp không double payment/order |
-| T08 | 202 contract | Chỉ trả sau durable acceptance; có operation ID + status endpoint |
-| T09 | POST duplicate | Cùng key/payload trả operation cũ, không nhân job |
-| T10 | POST key conflict | Cùng key payload khác bị reject/409 |
-| T11 | Outbox atomicity | RDS change và outbox ghi trong một transaction |
-| T12 | Dispatcher crash | Restart vẫn phát event từ PENDING outbox |
-| T13 | Broker ACK ambiguous | Stable eventId + inbox ngăn business duplicate |
-| T14 | Pub/sub groups | Email và analytics có group riêng, nhận event độc lập |
-| T15 | Same-group scale | Nhiều email Pods chia tải, không gửi nhiều emails |
-| T16 | Broker message type | RocketMQ NORMAL/FIFO/DELAY/TRANSACTION được dùng đúng topic |
-| T17 | Queue backlog | Có lag count, oldest age, retention headroom |
-| T18 | Poison message | Có bounded retries, DLQ/quarantine và owner |
-| T19 | FIFO per aggregate | Giữ thứ tự theo orderId mà không serial mọi orders |
-| T20 | CloudFlow FDL syntax | `StateMachine`, `StartAt`, unique state names, `Next/End` hợp lệ |
-| T21 | CloudFlow Choice | Rẽ nhánh đúng với hai input values |
-| T22 | CloudFlow Wait | Không dùng `Wait` hàng ngày vượt giới hạn; dùng callback phù hợp |
-| T23 | CloudFlow Retry/Catch | Lỗi transient retry có giới hạn, lỗi không khắc phục được route xử lý |
-| T24 | Flow StartExecution duplicate | Không tạo execution mới vì request timeout/duplicate name |
-| T25 | Callback token | Bảo mật token, callback sau business commit, chống duplicate/stale |
-| T26 | Saga happy path | T1/T2/T3 thành công, `CONFIRMED` và ledger khớp |
-| T27 | Saga payment rejected | Stock được release, business reject rõ |
-| T28 | Saga shipping failed | Void/refund theo outcome + release stock đúng một lần |
-| T29 | Compensation failure | `MANUAL_REVIEW`, không báo CANCELLED giả |
-| T30 | CloudFlow stopped | Không giả định external Task đã tự dừng/hoàn tiền |
-| T31 | Execution metrics | Có Failed/TimedOut/StateTransitions và logs theo operation |
-| T32 | Business correctness | Source/payment/stock ledger đối soát đúng |
-| T33 | Security | RAM/DB/broker least privilege, callback token và PII được bảo vệ |
-| T34 | Performance/capacity | HPA/rate limit/FC/CloudFlow concurrency không làm sập downstream |
-| T35 | FinOps | Phân biệt broker, FC, CloudFlow transitions, DB, OSS, network |
-| T36 | Cleanup | Xóa tài nguyên lab có kiểm soát, không còn dự án phát sinh phí |
+| T01 | Choosing sync | Clear justification needing immediate response within deadline |
+| T02 | Choosing queue | Background, fan-out, or buffering use case without promising instant business completion |
+| T03 | Choosing workflow | Clear multi-step dependencies, callbacks, or compensation |
+| T04 | Avoiding over-engineering | Simple read-only calls stay concise rather than 10-step workflows |
+| T05 | HTTP timeout budget | End-to-end and internal RPC deadlines include safety margins |
+| T06 | Gateway 504 | Distinguishes caller timeouts from proving callee skipped commit |
+| T07 | Retrying HTTP side effects | `IdempotencyKey` prevents duplicate payments/orders |
+| T08 | 202 contract | Returned strictly after durable intake; includes `operationId` and status endpoint |
+| T09 | Duplicate POST | Matching key/payload returns prior operation without duplicate jobs |
+| T10 | Key conflict POST | Matching key with altered payload returns conflict / `409` |
+| T11 | Outbox atomicity | RDS change and outbox row share one transaction |
+| T12 | Dispatcher crash | Restart resumes emitting `PENDING` outbox rows |
+| T13 | Ambiguous broker ACK | Stable `eventId` + inbox suppresses business duplicates |
+| T14 | Pub/sub groups | Email and analytics hold separate groups receiving events independently |
+| T15 | Same-group scaling | Multiple email Pods load-balance without multiplying emails |
+| T16 | Broker message types | RocketMQ `NORMAL`/`FIFO`/`DELAY`/`TRANSACTION` match topic type |
+| T17 | Queue backlogs | Measures lag count, oldest age, and retention headroom |
+| T18 | Poison messages | Enforces bounded retries, DLQ/quarantine, and owner |
+| T19 | Per-aggregate FIFO | Preserves per-`orderId` ordering without serializing global traffic |
+| T20 | CloudFlow FDL syntax | Valid `StateMachine`, `StartAt`, unique names, `Next`/`End` |
+| T21 | CloudFlow Choice | Routes both test inputs accurately |
+| T22 | CloudFlow Wait | Avoids violating multi-day `Wait` limits; uses callbacks |
+| T23 | CloudFlow Retry/Catch | Bounds transient retries; routes unrecoverable faults |
+| T24 | `StartExecution` dedup | Prevents duplicate executions on timeouts/repeated names |
+| T25 | Callback tokens | Secured tokens, post-commit callbacks, duplicate/stale protection |
+| T26 | Saga happy path | T1/T2/T3 succeed → `CONFIRMED` matching ledgers |
+| T27 | Saga payment declined | Releases stock cleanly with clear business rejection |
+| T28 | Saga shipping failed | Voids/refunds per state + releases stock strictly once |
+| T29 | Compensation failure | Flags `MANUAL_REVIEW` without faking `CANCELLED` |
+| T30 | Stopped workflows | Verifies external tasks aren't assumed auto-stopped/refunded |
+| T31 | Execution metrics | Tracks `Failed`/`TimedOut`/`StateTransitions` and operation logs |
+| T32 | Business correctness | Reconciles source vs. payment/stock ledgers accurately |
+| T33 | Security | Enforces least-privilege RAM/DB/broker, callback token & PII hygiene |
+| T34 | Performance/capacity | HPA/rate limits/FC/CloudFlow concurrency protect downstreams |
+| T35 | FinOps | Separates broker, FC, CloudFlow transition, DB, OSS, and monitoring spend |
+| T36 | Cleanup | Removes lab assets cleanly leaving zero lingering billable resources |
 
-### 25.1. Anti-pattern: tưởng đổi transport là giải quyết business correctness
+### 25.1. Anti-Patterns: Confusing Transport Changes with Business Correctness
 
-| Anti-pattern | Sai ở đâu? | Cách cải thiện |
+| Anti-Pattern | What Fails | Better Design |
 | --- | --- | --- |
-| Giữ HTTP request chờ image processing 10 phút | Client/gateway timeout, resource pinned | `202` + queue/operation status |
-| Trả 202 trước khi ghi DB/queue | Crash mất job mà client đã nhận accepted | Durable operation + outbox hoặc broker ACK |
-| Mọi business step đều fire-and-forget event | Không có owner process/result, khó bù | CloudFlow Saga cho critical path |
-| Dùng CloudFlow cho từng log entry | Step transitions/coupling không cần thiết | Kafka/RocketMQ/SMQ stream/worker |
-| Dùng EventBridge routing như distributed transaction | Không giữ Saga state/compensation | CloudFlow + ledger |
-| Retrying payment on 504 ngay | Provider có thể đã capture | Query by idempotency key/authoritative ledger |
-| Gateway+app+FC+workflow cùng retry vô hạn | Retry storm và chi phí | Một retry owner/bounded budgets mỗi boundary |
-| Hai services dùng cùng RocketMQ consumer group | Các services chia messages, không fan-out | Group riêng theo domain |
-| ACK message trước database commit | Crash mất business effect | Commit rồi ACK, inbox unique |
-| Dùng broker MessageId làm key nghiệp vụ | Producer có thể publish lại với MessageId mới | Stable application `eventId` |
-| Dùng flow `Succeeded` làm xác nhận payment | Flow state không kiểm trực tiếp provider ledger | Business quality gates và reconciliation |
-| Compensation = rollback SQL toàn bộ cloud | Payment/refund/shipment đã là side effects riêng | SAGA compensating transactions, manual review |
-| `StopExecution` được coi là job đã hủy | External FC/HTTP worker có thể còn chạy | Verify/cancel external jobs và compensate |
-| `Wait 172800s` trong FDL | Vượt giới hạn Wait mode được tài liệu nêu | Custom callback cho approval nhiều ngày |
-| Bỏ mặc callback token trong logs | Lộ quyền hoàn tất một workflow step | Secret protection, scoped/one-time validation |
-| Tăng replicas vì queue lag mà không đo RDS | DB bị connection storm/locks | Bounded concurrency, downstream quota |
-| Reset latest vì backlog cao | Bỏ qua business events chưa xử lý | Recover/scale/backfill có approval |
-| Trộn PII vào workflow input/logs | Lịch sử execution/traces chứa dữ liệu nhạy cảm | Opaque refs, masking, restricted access |
+| Holding HTTP open 10 min for image work | Client/gateway timeouts, pinned threads | `202` + queue / operation status |
+| Returning `202` before DB/queue commit | Crashes drop jobs already promised accepted | Durable operation + outbox or confirmed broker ACK |
+| Fire-and-forget events for every business step | No process owner or clean compensation | CloudFlow Saga for critical paths |
+| Putting every log line through CloudFlow | Unnecessary transition spend & coupling | Kafka/RocketMQ/SMQ streams & workers |
+| Treating EventBridge routing as a Saga transaction | Retains no workflow state or compensation | CloudFlow + durable ledger |
+| Immediately retrying payment after HTTP 504 | Provider may already have captured | Query by idempotency key / authoritative ledger |
+| Unlimited retries across Gateway + app + FC + flow | Retry storms & ballooning costs | Single retry owner & bounded budgets per hop |
+| Two domains sharing one RocketMQ group | Messages split instead of fanning out | Separate group per domain |
+| ACKing messages before DB commit | Crash drops business updates forever | Commit first, then ACK + unique inbox |
+| Using broker `MessageId` as business key | Producer retries mint new broker IDs | Stable application `eventId` |
+| Treating workflow `Succeeded` as payment confirmation | Engine state misses downstream ledger truth | Business quality gates & reconciliation |
+| Treating compensation as cloud-wide SQL rollback | Payments, refunds, and parcels carry real side effects | Saga compensating actions + manual review |
+| Treating `StopExecution` as guaranteed cancellation | Detached FC/HTTP workers keep running | Inspect/cancel external jobs & compensate |
+| Writing `Wait 172800s` inside FDL | Exceeds documented Wait state caps | Custom callbacks for multi-day approvals |
+| Logging raw callback tokens | Leaks authorization to finish workflow steps | Secret protection, scoped one-time checks |
+| Scaling consumer replicas without checking RDS | Triggers DB connection storms & locks | Bounded concurrency & downstream caps |
+| Resetting offsets to `latest` during backlog spikes | Silently skips unprocessed business events | Repair, scale, and backfill under approval |
+| Embedding PII inside workflow payloads/logs | Leaks sensitive data across history & traces | Opaque refs, masking, restricted RBAC |
 
-### 25.2. Nghiệm thu phải dựa trên bằng chứng nào?
+### 25.2. Evidence Required for Sign-Off
 
-- **Sync:** trace theo `requestId`, timeout config, p95/p99, backend transaction side effect.
-- **Queue:** eventId, broker send receipt, group delivery trace, inbox row, DLQ/quarantine, backlog/oldest age.
-- **Workflow:** FlowName/ExecutionName, FDL version, execution history, state retries/catches, callback event, compensation logs.
-- **Business:** source ledger vs destination ledger, count theo order/payment/stock, không duplicate effects, state transition history.
-- **FinOps:** CloudFlow `StateTransitions`, FC invocations, broker sends/receives/storage, DB IO, network, monitoring charges.
+- **Sync:** `requestId` traces, timeout configurations, p95/p99 latency, and backend commit checks.
+- **Queue:** `eventId`, broker receipts, per-group delivery traces, inbox rows, DLQs/quarantine, backlog/oldest age.
+- **Workflow:** `FlowName`/`ExecutionName`, FDL version, execution history, Retry/Catch records, callback events, compensation logs.
+- **Business:** source vs. destination ledger parity, order/payment/stock counts, zero duplicate effects, transition histories.
+- **FinOps:** CloudFlow `StateTransitions`, FC invocations, broker sends/receives/storage, DB I/O, networking, monitoring spend.
 
-Không dùng một ảnh Dashboard “Running/Healthy” để kết luận mọi business invariant đã đạt.
+Never rely on one green "Running/Healthy" dashboard to certify business invariants.
 
-## 26. Checklist Production trước khi chọn mô hình và triển khai
+## 26. Production Checklist Before Selecting Models and Deploying
 
-### 26.1. Kiến trúc và contract
+### 26.1. Architecture and Contracts
 
-- [ ] Mỗi bước được phân loại **cần phản hồi ngay / background độc lập / multi-step workflow**.
-- [ ] Có deadline p95/p99 cụ thể cho sync request, không chỉ giá trị timeout mặc định.
-- [ ] Đã quyết định **API trả 200, 201 hay 202** theo ý nghĩa business chính xác.
-- [ ] Với `202`, có durable operation resource, status endpoint và idempotency key.
-- [ ] Nếu có nhiều listeners độc lập, dùng topic + groups/subscriptions riêng, không chung group.
-- [ ] Nếu có chờ/branch/compensation, có process owner/state machine và terminal state rõ.
-- [ ] Chọn CloudFlow Standard/Express đúng nhu cầu trace/history/concurrency/callback/version support.
-- [ ] FDL được version-controlled, `Next/End`, state names, Retry/Catch và TaskMode đúng.
-- [ ] Mọi long-running external task có callback/timeout/status contract, không giữ HTTP connection vô hạn.
-- [ ] Có dữ liệu authoritative trong RDS/PolarDB; không coi queue message là bản duy nhất của order/payment.
-- [ ] Có event schema/version, correlation ID, operation ID và aggregate version.
+- [ ] Classify every operation as **immediate sync / independent background / multi-step workflow**.
+- [ ] Define explicit p95/p99 deadlines for sync calls beyond default client timeouts.
+- [ ] Choose **`200`, `201`, or `202` responses** matching real business semantics.
+- [ ] Back every `202` endpoint with a durable operation resource, status URL, and idempotency key.
+- [ ] Isolate independent pub/sub listeners onto separate topics/groups/subscriptions.
+- [ ] Assign an explicit owner/state machine and terminal states whenever waits, branches, or compensations exist.
+- [ ] Pick CloudFlow Standard vs. Express based on trace/history, concurrency, callbacks, and versioning needs.
+- [ ] Version-control FDL with validated `Next`/`End`, state names, Retry/Catch, and `TaskMode`.
+- [ ] Define callback/timeout/status contracts for long-running external tasks instead of holding HTTP connections open.
+- [ ] Keep authoritative truth in RDS/PolarDB rather than treating queue messages as sole order/payment state.
+- [ ] Enforce event schemas/versions, correlation IDs, operation IDs, and aggregate versions.
 
-### 26.2. Tính đúng và khả năng phục hồi
+### 26.2. Correctness and Recoverability
 
-- [ ] DB write và event publication được bảo vệ bằng transactional outbox hoặc cơ chế tương đương.
-- [ ] Outbox dispatcher có lease/concurrency controls, retry, metrics và cleanup.
-- [ ] Consumer có durable inbox hoặc idempotency theo business key; ACK sau commit.
-- [ ] External payment/fulfillment có idempotency, reconciliation cho outcome unknown.
-- [ ] SAGA task/compensation idempotent; chỉ bù bước đã commit, có manual review khi không rõ.
-- [ ] Không cho hai workflows tranh cập nhật cùng order không có optimistic locking/fencing.
-- [ ] Có bounded retries, backoff+jitter, circuit breaker, bulkhead và DLQ.
-- [ ] Có owner cho DLQ, poison triage và re-drive/replay có approval.
-- [ ] Có recovery window/retention cho message, inbox/outbox và job status.
-- [ ] Có test client retry sau HTTP 504 và worker crash sau commit trước ACK.
-- [ ] Có test long-running callback bị trễ/đến hai lần/bị thiếu.
-- [ ] Stop/cancel execution có kế hoạch riêng cho external jobs và business compensation.
+- [ ] Guard DB writes + event publishing using transactional outbox or equivalent atomic design.
+- [ ] Implement outbox dispatchers with leases, concurrency caps, retries, metrics, and cleanup.
+- [ ] Equip consumers with durable inboxes/idempotency keys and post-commit ACKs.
+- [ ] Protect external payments/fulfillment with idempotency and unknown-outcome reconciliation.
+- [ ] Make Saga tasks/compensations idempotent, compensating only committed steps with manual review fallbacks.
+- [ ] Block concurrent workflows from racing on the same order via optimistic locking/fencing.
+- [ ] Enforce bounded retries, backoff + jitter, circuit breakers, bulkheads, and DLQs.
+- [ ] Assign owners for DLQs, poison triage, and approval-gated replays.
+- [ ] Align retention windows across messages, outboxes/inboxes, and job status histories.
+- [ ] Test client retries after HTTP 504 and worker crashes between DB commit and ACK.
+- [ ] Test long-running callbacks arriving late, twice, or never.
+- [ ] Plan external job cleanup and business compensation explicitly around `Stop`/`Cancel` calls.
 
-### 26.3. Bảo mật, performance, tài chính
+### 26.3. Security, Performance, and Cost Controls
 
-- [ ] Public API có authn/authz, rate limit, TLS, input validation và tenant ownership.
-- [ ] Broker/DB/FC kết nối qua private network khi phù hợp, SG/RAM least privilege.
-- [ ] CloudFlow execution role không có quyền admin toàn account; chỉ gọi services cần thiết.
-- [ ] Callback token và provider secrets không được log hoặc đưa vào event payload công khai.
-- [ ] Không chứa PII/card/payment tokens raw trong workflow input/output hoặc logs.
-- [ ] Có metrics API p99/504, queue lag/oldest age, DLQ, CloudFlow Failed/TimedOut/transitions.
-- [ ] Có **business end-to-end SLA**, không đánh đồng API 202 hay broker ACK với order confirmed.
-- [ ] Có capacity model cho flow concurrency, FC, broker, ACK HPA, DB và external API quotas.
-- [ ] Có báo cáo cost riêng cho Gateway/ALB, FC/ACK, RDS, broker, CloudFlow transitions, OSS và monitoring.
-- [ ] Có ngân sách, alerts và cleanup plan cho replay/test resources, DLQ và workflow history.
-- [ ] Có disaster/recovery rehearsal với nguồn dữ liệu bền, privacy retention và audit.
+- [ ] Enforce AuthN/AuthZ, rate limits, TLS, input validation, and tenant ownership on public APIs.
+- [ ] Route broker/DB/FC connectivity privately where supported with tight SGs and least-privilege RAM.
+- [ ] Restrict CloudFlow execution roles strictly to needed services (never account-wide admin).
+- [ ] Exclude callback tokens and provider secrets from logs and public event bodies.
+- [ ] Exclude raw PII and payment card tokens from workflow payloads and logs.
+- [ ] Monitor API p99/504, queue lag/oldest age, DLQs, and CloudFlow `Failed`/`TimedOut`/transitions.
+- [ ] Measure **end-to-end business SLAs** instead of equating 202s or broker ACKs with order confirmation.
+- [ ] Model capacity across flow concurrency, FC, brokers, ACK HPA, DB pools, and partner quotas.
+- [ ] Track costs independently for Gateway/ALB, FC/ACK, RDS, brokers, CloudFlow transitions, OSS, and observability.
+- [ ] Establish budgets, alerts, and cleanup plans for replay/test resources, DLQs, and workflow histories.
+- [ ] Rehearse DR drills covering durable sources, privacy retention, and audit trails.
 
-## 27. Nguồn tài liệu Alibaba Cloud chính thức
+## 27. Official Alibaba Cloud Reference Sources
 
-Các liên kết được tham chiếu theo phiên bản tài liệu **2026**. Trước khi áp dụng, cần kiểm tra đúng **Region, edition, CloudFlow workflow mode, API Gateway type, RocketMQ SDK/protocol, service quota và pricing thực tế**. Một số khả năng có mode-specific limits hoặc chỉ được mở ở một số Regions.
+Links align with **2026** documentation. Prior to deployment, verify **Region, edition, CloudFlow workflow mode, API Gateway type, RocketMQ SDK/protocol, service quotas, and real pricing**. Capabilities may carry mode-specific limits or regional availability rules.
 
-### 27.1. API Gateway, Function Compute và tích hợp
+### 27.1. API Gateway, Function Compute, and Integrations
 
-- [Cloud-native API Gateway — Configure timeout policy](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/user-guide/configure-timeout-policy) — route deadline và HTTP 504 (06/2026).
-- [Traditional API Gateway — TCP connection timeouts](https://www.alibabacloud.com/help/en/api-gateway/traditional-api-gateway/user-guide/tcp-connection-timeout-configuration) — connect/write/read timeout (06/2026).
-- [CloudFlow — Integrate with Function Compute](https://www.alibabacloud.com/help/en/serverless-workflow/latest/integrated-function-compute) — `FC:InvokeFunction`, TaskMode và data passing.
-- [CloudFlow — Integrate with HTTP services](https://www.alibabacloud.com/help/en/serverless-workflow/latest/integrated-http) — `HTTP:Request`, RequestComplete/callback (03/2026).
+- [Cloud-native API Gateway — Configure timeout policy](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/user-guide/configure-timeout-policy) — route deadlines and HTTP 504 (06/2026).
+- [Traditional API Gateway — TCP connection timeouts](https://www.alibabacloud.com/help/en/api-gateway/traditional-api-gateway/user-guide/tcp-connection-timeout-configuration) — connect/write/read timeouts (06/2026).
+- [CloudFlow — Integrate with Function Compute](https://www.alibabacloud.com/help/en/serverless-workflow/latest/integrated-function-compute) — `FC:InvokeFunction`, `TaskMode`, and data passing.
+- [CloudFlow — Integrate with HTTP services](https://www.alibabacloud.com/help/en/serverless-workflow/latest/integrated-http) — `HTTP:Request`, `RequestComplete`/callbacks (03/2026).
 
-### 27.2. CloudFlow workflows và FDL
+### 27.2. CloudFlow Workflows and FDL
 
-- [CloudFlow — What is CloudFlow?](https://www.alibabacloud.com/help/en/serverless-workflow/latest/what-is-cloudflow) — stateful orchestration, checkpoints và workflow scenarios (03/2026).
+- [CloudFlow — What is CloudFlow?](https://www.alibabacloud.com/help/en/serverless-workflow/latest/what-is-cloudflow) — stateful orchestration, checkpoints, workflow scenarios (03/2026).
 - [CloudFlow — Flow Definition Language](https://www.alibabacloud.com/help/en/serverless-workflow/latest/process-definition-introduction) — `Type: StateMachine`, unique state names, `Next/End`, states (03/2026).
-- [CloudFlow — Core terms and modes](https://www.alibabacloud.com/help/en/serverless-workflow/latest/basic-concepts-new) — Standard/Express và Task/Choice/Parallel/Map/Wait.
-- [CloudFlow — Task](https://www.alibabacloud.com/help/en/serverless-workflow/latest/task-task) — Task `Action`/`Parameters`, integrations.
-- [CloudFlow — Choice](https://www.alibabacloud.com/help/en/serverless-workflow/latest/select-choice) — branch conditions và `Default`.
-- [CloudFlow — Wait](https://www.alibabacloud.com/help/en/serverless-workflow/latest/wait-wait) — max pause theo workflow mode (03/2026).
-- [CloudFlow — Error handling](https://www.alibabacloud.com/help/en/serverless-workflow/latest/error-handling) — Retry/Catch, backoff và FnF error types (03/2026).
-- [CloudFlow — Service integration modes](https://www.alibabacloud.com/help/en/serverless-workflow/latest/service-integration-pattern) — RequestComplete/SystemCallback/CustomCallback và limitations.
+- [CloudFlow — Core terms and modes](https://www.alibabacloud.com/help/en/serverless-workflow/latest/basic-concepts-new) — Standard/Express and Task/Choice/Parallel/Map/Wait.
+- [CloudFlow — Task](https://www.alibabacloud.com/help/en/serverless-workflow/latest/task-task) — Task `Action`/`Parameters` and integrations.
+- [CloudFlow — Choice](https://www.alibabacloud.com/help/en/serverless-workflow/latest/select-choice) — branch conditions and `Default`.
+- [CloudFlow — Wait](https://www.alibabacloud.com/help/en/serverless-workflow/latest/wait-wait) — max pause per workflow mode (03/2026).
+- [CloudFlow — Error handling](https://www.alibabacloud.com/help/en/serverless-workflow/latest/error-handling) — Retry/Catch, backoff, and FnF error types (03/2026).
+- [CloudFlow — Service integration modes](https://www.alibabacloud.com/help/en/serverless-workflow/latest/service-integration-pattern) — `RequestComplete`/`SystemCallback`/`CustomCallback` and limits.
 - [CloudFlow — StartExecution API](https://www.alibabacloud.com/help/en/serverless-workflow/latest/api-fnf-2019-03-15-startexecution) — execution uniqueness/idempotency (10/2026).
-- [CloudFlow — Manage workflow executions](https://www.alibabacloud.com/help/en/serverless-workflow/latest/process-execution-management) — start, stop và execution history (09/2026).
-- [CloudFlow — StopExecution](https://www.alibabacloud.com/help/en/serverless-workflow/latest/api-fnf-2019-03-15-stopexecution) — workflow stop và giới hạn (08/2026).
+- [CloudFlow — Manage workflow executions](https://www.alibabacloud.com/help/en/serverless-workflow/latest/process-execution-management) — start, stop, and execution history (09/2026).
+- [CloudFlow — StopExecution](https://www.alibabacloud.com/help/en/serverless-workflow/latest/api-fnf-2019-03-15-stopexecution) — workflow stop and constraints (08/2026).
 - [CloudFlow — Monitoring metrics](https://www.alibabacloud.com/help/en/serverless-workflow/latest/monitoring-indicators) — executions started/succeeded/failed/timed out, state transitions (03/2026).
 - [CloudFlow — View metrics and alerts](https://www.alibabacloud.com/help/en/serverless-workflow/latest/view-metrics-and-set-monitoring-alarm-rules) — CloudMonitor/SLO (09/2026).
-- [CloudFlow — Billing overview](https://www.alibabacloud.com/help/en/serverless-workflow/latest/billing-billing) — pay-as-you-go theo transitions, quota và giá tham khảo (06/2026).
+- [CloudFlow — Billing overview](https://www.alibabacloud.com/help/en/serverless-workflow/latest/billing-billing) — pay-as-you-go by transitions, reference quota and pricing (06/2026).
 
-### 27.3. Messaging và routing
+### 27.3. Messaging and Routing
 
 - [ApsaraMQ for RocketMQ 5.x — Normal messages](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/normal-messages) — decoupling, Ready/Inflight/Acked lifecycle.
-- [RocketMQ 5.x — Message types and attributes](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/messages) — NORMAL/FIFO/DELAY/TRANSACTION và retention timestamps.
-- [RocketMQ 5.x — Consumer types](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/consumer-types) — PushConsumer/SimpleConsumer, ACK, retry (08/2026).
-- [RocketMQ 5.x — Consumption retries](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/consumption-retries) — retry state machine và group policies.
-- [RocketMQ 5.x — Transactional messages](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/transactional-messages) — half message, local transaction/checker và eventual consistency.
-- [RocketMQ 5.x — Send retries and throttling](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/sending-retry-and-throttling) — producer retry ambiguity/backpressure.
+- [RocketMQ 5.x — Message types and attributes](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/messages) — `NORMAL`/`FIFO`/`DELAY`/`TRANSACTION` and retention timestamps.
+- [RocketMQ 5.x — Consumer types](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/consumer-types) — `PushConsumer`/`SimpleConsumer`, ACK, retries (08/2026).
+- [RocketMQ 5.x — Consumption retries](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/consumption-retries) — retry state machine and group policies.
+- [RocketMQ 5.x — Transactional messages](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/transactional-messages) — half messages, local transaction/checker, and eventual consistency.
+- [RocketMQ 5.x — Send retries and throttling](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/sending-retry-and-throttling) — producer retry ambiguity and backpressure.
 - [RocketMQ 5.x — Message traces](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/message-traces) — broker/consumer attempt logs (2026).
-- [RocketMQ 5.x — Quotas and limits](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/product-overview/usage-limits) — message sizes, retries, concurrency by instance (2026).
-- [SMQ — Get started with queues](https://www.alibabacloud.com/help/en/mns/getting-started/get-started-with-queues) — Send/Receive/Delete và visibility.
+- [RocketMQ 5.x — Quotas and limits](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/product-overview/usage-limits) — message sizes, retries, per-instance concurrency (2026).
+- [SMQ — Get started with queues](https://www.alibabacloud.com/help/en/mns/getting-started/get-started-with-queues) — Send/Receive/Delete and visibility.
 - [SMQ — Get started with topics](https://www.alibabacloud.com/help/en/mns/getting-started/get-started-with-topics) — subscriptions/fan-out.
 - [EventBridge — Manage event rules](https://www.alibabacloud.com/help/en/eventbridge/user-guide/manage-event-rules) — routing patterns/targets (03/2026).
-- [EventBridge — Retry and DLQ policies](https://www.alibabacloud.com/help/en/eventbridge/user-guide/retry-and-dead-letter) — delivery backoff, fault tolerance và DLQ (03/2026).
+- [EventBridge — Retry and DLQ policies](https://www.alibabacloud.com/help/en/eventbridge/user-guide/retry-and-dead-letter) — delivery backoff, fault tolerance, and DLQs (03/2026).
 
-**Kết luận:** Với ứng dụng trên Alibaba Cloud, **không chọn sync, queue hay workflow theo trào lưu**. Hãy xác định trước deadline người dùng, thời gian công việc, business source of truth, lỗi/timeout semantics, yêu cầu fan-out và bước cần compensation. Dùng **sync** cho kết quả phải biết ngay; **queue/event** cho các công việc độc lập, buffer và giao việc; **CloudFlow** cho chuỗi nhiều bước cần trạng thái, retry/callback và recovery. Kết hợp **durable acceptance, transactional outbox, idempotent consumer, Saga compensation, least privilege, monitoring và FinOps** để hệ thống vừa xử lý nhanh vừa có thể giải thích và khôi phục khi xảy ra lỗi.
-
-
-
-
-
-
+**Conclusion:** For applications on Alibaba Cloud, **never choose sync, queues, or workflows out of trendiness**. Establish user deadlines, task duration, authoritative data sources, error/timeout semantics, fan-out requirements, and compensation needs upfront. Use **sync** when immediate decisions matter, **queues/events** for decoupled workloads, buffering, and task distribution, and **CloudFlow** for stateful multi-step processes needing retries, callbacks, and recovery. Pair them with **durable intake, transactional outboxes, idempotent consumers, Saga compensation, least privilege, observability, and FinOps** so your system executes quickly while remaining auditable and recoverable under failure.

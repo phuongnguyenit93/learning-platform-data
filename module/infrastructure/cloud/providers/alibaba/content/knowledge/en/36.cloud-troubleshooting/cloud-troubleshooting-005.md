@@ -1,39 +1,39 @@
-# ECS hết CPU, bộ nhớ hoặc dung lượng disk
+# ECS Out of CPU, Memory, or Disk Capacity
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng trên Alibaba Cloud, từ tài khoản và RAM đến VPC, Elastic Compute Service (ECS), OSS, cơ sở dữ liệu, container, serverless, sự kiện và giám sát. Khi ứng dụng Spring Boot triển khai trên ECS bỗng chậm, timeout hoặc không khởi động được, ba nguyên nhân phải kiểm tra sớm là **CPU bão hòa, áp lực bộ nhớ và dung lượng lưu trữ cạn**. Tuy nhiên, những triệu chứng này cũng có thể do **disk I/O chậm, hết inode, CPU credit cạn hoặc lỗi tầng ứng dụng**.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate applications on Alibaba Cloud, from accounts and RAM to VPC, Elastic Compute Service (ECS), OSS, databases, containers, serverless, events, and monitoring. When a Spring Boot application deployed on ECS suddenly slows down, times out, or fails to start, three early checks are **CPU saturation, memory pressure, and exhausted storage capacity**. However, those symptoms can also stem from **slow disk I/O, inode exhaustion, depleted CPU credits, or application-layer bugs**.
 
-Giải quyết đúng không phải là chạy ngay lệnh restart hoặc mua máy lớn hơn. Một restart có thể tạm che memory leak; xóa log tùy tiện có thể làm mất bằng chứng; mở rộng cloud disk mà không mở rộng partition/file system khiến hệ điều hành vẫn báo hết chỗ; CPU 100% không nhất thiết là nguyên nhân đầu tiên của sự cố.
+The right fix is never to blindly restart or buy a larger machine. A restart may temporarily mask a memory leak; deleting logs carelessly can destroy evidence; resizing a cloud disk without extending the partition/filesystem leaves the OS reporting full; and 100% CPU is not necessarily the initial trigger of the incident.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân loại triệu chứng **CPU, load average, RAM/OOM, disk space, inode và disk IOPS/latency**.
-2. Kiểm tra đúng **account, region, instance, OS, billing method, disk ID** và trạng thái trước khi thao tác.
-3. Sử dụng **ECS console, CloudMonitor, chẩn đoán tự phục vụ, Linux/Windows tools** để tạo bằng chứng.
-4. Phân biệt việc xử lý cấp cứu nhằm khôi phục SLO với sửa **nguyên nhân gốc**.
-5. Xác định khi nào cần tăng instance type, mở rộng disk, tối ưu JVM, giảm tải hoặc mở rộng ngang.
-6. Xử lý an toàn các tình huống **OOM killer, cạn CPU credits t5/t6, inode đầy, file deleted còn mở, disk I/O bão hòa**.
-7. Viết runbook có **go/no-go, snapshot, rollback, quan sát sau sửa** và cảnh báo dài hạn.
+1. Classify symptoms across **CPU, load average, RAM/OOM, disk space, inodes, and disk IOPS/latency**.
+2. Verify exact **account, region, instance, OS, billing method, disk ID**, and state before acting.
+3. Use **ECS console, CloudMonitor, self-service diagnostics, and Linux/Windows tools** to gather evidence.
+4. Distinguish emergency mitigation to restore SLOs from fixing the **root cause**.
+5. Determine when to upgrade instance type, resize disks, tune JVM, shed load, or scale horizontally.
+6. Safely handle **OOM killer, depleted t5/t6 CPU credits, full inodes, deleted-but-open files, and disk I/O saturation**.
+7. Write a runbook with **go/no-go gates, snapshots, rollback, post-fix observation**, and long-term alerting.
 
-Bài thuộc chương **Khắc phục sự cố**, tập trung vào ECS chạy **Linux** (phần chính) và **Windows Server** (phần riêng). Lệnh minh họa giả định người vận hành đã được cấp quyền; những lệnh có thể thay đổi dữ liệu hoặc gây gián đoạn đều được phân tách khỏi lệnh chỉ đọc. Tên instance, thời gian và ngưỡng là **ví dụ học tập**, không phản ánh hệ thống production thực tế.
+This lesson belongs to the **Troubleshooting** chapter and focuses on ECS running **Linux** (primary) and **Windows Server** (dedicated section). Illustrative commands assume proper authorization; commands that modify data or cause disruption are separated from read-only commands. Instance names, timestamps, and thresholds are **learning examples**, not live production systems.
 
-## 2. Nguyên tắc xử lý sự cố: dịch vụ trước, bằng chứng trước, thay đổi có kiểm soát
+## 2. Troubleshooting Principles: Service First, Evidence First, Controlled Changes
 
-### 2.1. Quy trình sáu bước
+### 2.1. Six-Step Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Cảnh báo CPU / RAM / disk hoặc lỗi nghiệp vụ"]
-    B["Xác định account, region, ECS ID và mức tác động"]
-    C["Đối chiếu metric + log + system events"]
-    D{"Nút nghẽn chính?"}
-    CPU["CPU / credit / thread"]
+    A["CPU / RAM / disk alert or business failure"]
+    B["Identify account, region, ECS ID, and impact scope"]
+    C["Correlate metrics + logs + system events"]
+    D{"Primary bottleneck?"}
+    CPU["CPU / credits / threads"]
     MEM["Memory / OOM / swap"]
-    DISK["Space / inode / file còn mở"]
+    DISK["Space / inodes / deleted-open files"]
     IO["IOPS / latency / throughput"]
-    FIX["Giảm tải hoặc khắc phục theo runbook"]
-    VERIFY["Kiểm chứng SLI, resource, dữ liệu và chi phí"]
+    FIX["Shed load or remediate per runbook"]
+    VERIFY["Verify SLIs, resources, data, and cost"]
     A --> B --> C --> D
     D --> CPU --> FIX
     D --> MEM --> FIX
@@ -42,102 +42,102 @@ flowchart TD
     FIX --> VERIFY
 ~~~
 
-**Bước 1 — Khoanh vùng tác động.** Hỏi API nào lỗi, bao nhiêu người dùng ảnh hưởng, tình trạng kéo dài bao lâu, có replica/ALB/Auto Scaling hay chỉ một ECS. Xác định thay đổi mới nhất: deploy, batch, config, backup, cron, mở chiến dịch hay thay instance type.
+**Step 1 — Scope the impact.** Ask which APIs fail, how many users are affected, how long it has lasted, and whether replicas/ALB/Auto Scaling exist or only one ECS. Identify recent changes: deploys, batch jobs, configs, backups, crons, campaigns, or instance type changes.
 
-**Bước 2 — Xác minh đích thao tác.** ECS có thể tồn tại ở nhiều account/region và các instance ID khác nhau. Đối chiếu resource ID, tên ứng dụng, VPC, zone, OS và người sở hữu với change/incident record.
+**Step 2 — Verify target resource.** ECS instances can exist across multiple accounts/regions with distinct IDs. Cross-check resource ID, app name, VPC, zone, OS, and owner against change/incident records.
 
-**Bước 3 — Thu thập chứng cứ có timestamp.** Ghi thời gian UTC hoặc giờ địa phương kèm offset; lưu metric trước và trong incident, log ứng dụng/kernel, system events và cấu hình đã thay đổi. Lấy bằng chứng **trước** khi restart, kill hoặc xóa file.
+**Step 3 — Collect timestamped evidence.** Record UTC or local time with offset; save pre-incident and during-incident metrics, app/kernel logs, system events, and changed configs. Gather evidence **before** restarting, killing processes, or deleting files.
 
-**Bước 4 — Dùng thao tác ít phá hủy nhất.** Ví dụ ngừng một batch có thể dừng CPU spike mà không cần reboot cả ECS. Với disk full, xác định đúng file an toàn để lưu trữ/xóa và có snapshot trước thao tác rủi ro.
+**Step 4 — Use the least destructive action.** Pausing a batch job may stop a CPU spike without rebooting ECS. When disk is full, identify safe files to archive/remove and take a snapshot before risky operations.
 
-**Bước 5 — Cân nhắc tăng capacity.** Tăng cấu hình instance cần restart/stop theo loại billing; mở rộng disk có hai bước ở cloud và trong OS; mở rộng ngang cần ALB/ASG và ứng dụng stateless hoặc có state bền vững.
+**Step 5 — Consider capacity changes.** Upgrading instance type requires stop/restart depending on billing mode; resizing a disk has two steps across cloud and OS; scaling horizontally requires ALB/ASG and stateless apps or durable external state.
 
-**Bước 6 — Hậu kiểm.** Chỉ đóng incident khi metric trở lại ngưỡng, API/nghiệp vụ phục hồi, không còn OOM/ENOSPC, dữ liệu chính xác và có phương án phòng ngừa tái diễn.
+**Step 6 — Post-verification.** Close the incident only when metrics return to bounds, APIs/business flows recover, OOM/ENOSPC errors cease, data is accurate, and recurrence prevention is planned.
 
-### 2.2. Các thao tác cần xin phê duyệt
+### 2.2. Actions Requiring Approval
 
-| Hành động | Rủi ro | Điều kiện tối thiểu |
+| Action | Risk | Minimum Prerequisites |
 | --- | --- | --- |
-| Đọc `top`, `free`, `df`, CloudMonitor | Thấp, vẫn có thể làm tăng tải nhỏ | Đúng ECS, quyền đọc, tránh quét quá nặng |
-| Chụp snapshot cloud disk | Tăng chi phí; cần xét tính nhất quán dữ liệu | Chọn đúng disk, loại dữ liệu và retention |
-| Tắt batch/giảm traffic | Thay đổi độ trễ và thứ tự xử lý | Owner đồng ý, có queue/checkpoint và SLI |
-| Restart ứng dụng Java | Mất request in-flight, có thể gián đoạn | Drain backend, kiểm tra trạng thái giao dịch |
-| Kill process hoặc force reboot ECS | Có thể mất dữ liệu và bằng chứng | Escalation, xác nhận PID và phương án phục hồi |
-| Dọn file/log trên production | Không phục hồi được dữ liệu bị xóa nếu không có backup | Inventory, retention, owner và target tuyệt đối |
-| Resize cloud disk/partition/file system | Có nguy cơ sai device hoặc mất dữ liệu | Snapshot, đúng device/partition, điều kiện kernel/filesystem |
-| Thay instance type | Phải stop/restart, thay phí và có thể đổi thiết bị | Capacity/compatibility, maintenance window, HA/rollback |
+| Reading `top`, `free`, `df`, CloudMonitor | Low, though can add minor load | Exact ECS, read permissions, avoid overly heavy scans |
+| Taking a cloud disk snapshot | Increases cost; consider data consistency | Exact disk, data type, and retention |
+| Stopping batch/shedding traffic | Alters latency and processing order | Owner approval, queue/checkpoint, and SLIs |
+| Restarting Java application | Drops in-flight requests, potential disruption | Drain backend, verify transaction state |
+| Killing process or force-rebooting ECS | Risk of data and evidence loss | Escalation, verified PID, and recovery plan |
+| Cleaning up files/logs in production | Deleted data unrecoverable without backup | Inventory, retention, owner, and absolute target path |
+| Resizing cloud disk/partition/filesystem | Risk of wrong device or data loss | Snapshot, exact device/partition, kernel/FS conditions |
+| Changing instance type | Requires stop/restart, changes cost and possibly device names | Capacity/compatibility, maintenance window, HA/rollback |
 
-**Không thực hiện** `rm -rf` trên thư mục chưa được owner kiểm tra, `mkfs` trên disk có dữ liệu, `kill -9` theo PID đoán, `drop_caches` để “giảm RAM” hoặc force reboot chỉ vì dashboard báo 90%.
+**Never run** `rm -rf` on unverified directories, `mkfs` on disks holding data, `kill -9` on guessed PIDs, `drop_caches` to "free RAM," or force-reboots solely because a dashboard hits 90%.
 
-## 3. Nhận diện triệu chứng và tránh chẩn đoán nhầm
+## 3. Identifying Symptoms and Avoiding Misdiagnosis
 
-### 3.1. Bảng phân loại nhanh
+### 3.1. Quick Classification Table
 
-| Triệu chứng | Nguồn dữ liệu quan trọng | Phân biệt với |
+| Symptom | Key Data Sources | Distinguish From |
 | --- | --- | --- |
-| CPU 90–100% kéo dài | CloudMonitor CPU, `top`/`pidstat`, process CPU | `load average` cao chỉ do chờ I/O |
-| CPU t5/t6 không tăng dù cần xử lý | CPU credit balance/mode, baseline | Ứng dụng ít việc hoặc network bottleneck |
-| `load average` cao, `wa` cao | `top`, `vmstat`, `iostat`, D-state tasks | CPU user-space bão hòa |
-| RAM gần hết, swap tăng, JVM chậm | `free -h`, `vmstat`, `ps`, GC metrics | Linux page cache còn có thể thu hồi |
-| Java biến mất, kernel báo `Killed process` | Kernel journal, `OOMKilled`, service logs | Ứng dụng tự thoát vì lỗi cấu hình |
-| `No space left on device` | `df -hT`, `df -i`, mount point | Disk IOPS thấp nhưng còn dung lượng |
-| `df` 100% nhưng `du` không thấy file tương ứng | `lsof +L1`, mount, filesystem reserved blocks | “File biến mất nên chắc disk đã trống” |
-| Disk space còn nhiều nhưng ghi vẫn chậm | `iostat -xz`, throughput, latency, disk limits | Đầy dung lượng |
-| Resize disk cloud xong vẫn thiếu chỗ | `lsblk -f`, `df -hT`, partition/LVM | Chưa có tác dụng vì OS chưa extend |
-| SSH/RDP không kết nối | ECS instance status/events, console VNC/Workbench | Cũng có thể do SG, network hoặc service SSH/RDP |
+| Sustained 90–100% CPU | CloudMonitor CPU, `top`/`pidstat`, process CPU | High `load average` caused solely by I/O wait |
+| t5/t6 CPU refuses to climb under demand | CPU credit balance/mode, baseline | Idle application or network bottleneck |
+| High `load average`, high `wa` | `top`, `vmstat`, `iostat`, D-state tasks | User-space CPU saturation |
+| RAM nearly exhausted, swap rising, JVM slow | `free -h`, `vmstat`, `ps`, GC metrics | Reclaimable Linux page cache |
+| Java vanishes, kernel logs `Killed process` | Kernel journal, `OOMKilled`, service logs | App exiting on its own from config error |
+| `No space left on device` | `df -hT`, `df -i`, mount points | Low disk IOPS despite free capacity |
+| `df` 100% yet `du` shows far less | `lsof +L1`, mounts, filesystem reserved blocks | "Files disappeared so disk must be free" |
+| Plenty of disk space yet writes crawl | `iostat -xz`, throughput, latency, disk limits | Full capacity |
+| Out of space after resizing cloud disk | `lsblk -f`, `df -hT`, partitions/LVM | No effect yet because OS has not extended |
+| SSH/RDP cannot connect | ECS instance status/events, console VNC/Workbench | Could also be SG, network, or SSH/RDP service |
 
-Ngưỡng như **80% CPU** hay **90% disk** chỉ là dấu hiệu cảnh báo gợi ý. Tải CPU 90% trong 30 giây có thể bình thường nếu request vẫn đạt SLO, trong khi 75% CPU kéo dài cùng latency tăng có thể đã nghiêm trọng.
+Thresholds like **80% CPU** or **90% disk** are only suggested warning signs. 90% CPU for 30 seconds may be benign if requests meet SLO, whereas sustained 75% CPU with rising latency may already be severe.
 
-### 3.2. Sự khác nhau giữa CPU %, load average và I/O wait
+### 3.2. Difference Between CPU %, Load Average, and I/O Wait
 
-**CPU utilization** đo tỷ lệ thời gian CPU bận; **load average** trên Linux thường phản ánh số tác vụ đang chạy hoặc ở trạng thái chờ I/O không ngắt được. Một ECS **4 vCPU** có load average `8` không nhất thiết có 800% CPU tiêu thụ; nhiều process có thể đang ở trạng thái **D** do disk.
+**CPU utilization** measures busy CPU time; **load average** on Linux typically reflects runnable tasks plus tasks in uninterruptible I/O wait. A **4-vCPU** ECS with load average `8` does not necessarily burn 800% CPU; many processes may sit in **D state** waiting on disk.
 
-Trong `top`, xem các trường:
+In `top`, inspect these fields:
 
-- `us`: thời gian CPU chạy mã user-space, ví dụ Java, database, nén.
-- `sy`: thời gian chạy kernel/system calls.
-- `wa`: CPU idle khi có I/O chờ; tăng cao gợi ý storage bottleneck.
-- `si`: soft IRQ, có thể liên quan traffic/network.
-- `id`: thời gian idle.
+- `us`: CPU time running user-space code, e.g., Java, database, compression.
+- `sy`: time executing kernel/system calls.
+- `wa`: CPU idle while I/O waits; spikes suggest a storage bottleneck.
+- `si`: soft IRQ, potentially tied to network traffic.
+- `id`: idle time.
 
-**Không cộng số %CPU của tất cả process rồi so trực tiếp với 100% một logical CPU**: tùy cách công cụ hiển thị, process đa luồng có thể có giá trị lớn hơn 100%, còn ECS có nhiều vCPU. So theo số vCPU và chế độ hiển thị thực tế.
+**Do not sum %CPU across all processes and compare directly to 100% of one logical CPU**: depending on tool display mode, multithreaded processes can exceed 100%, and ECS instances have multiple vCPUs. Compare against total vCPUs and the active display mode.
 
-## 4. Kiểm tra đúng ECS trong Alibaba Cloud
+## 4. Inspecting the Exact ECS in Alibaba Cloud
 
-### 4.1. ECS console và CloudMonitor khác nhau thế nào?
+### 4.1. How ECS Console and CloudMonitor Differ
 
-Đi từ **ECS console → Instances**, chọn **region/resource group**, tìm đúng instance ID, rồi xem **Monitoring/Details, Instance Status, System Events và Disk**. Tùy UI/phiên bản, tên menu có thể thay đổi.
+Navigate **ECS console → Instances**, select **region/resource group**, locate the exact instance ID, and inspect **Monitoring/Details, Instance Status, System Events, and Disks**. Menu labels can vary by UI version.
 
-| Nguồn | Quan sát phù hợp | Giới hạn |
+| Source | Best For Observing | Limitations |
 | --- | --- | --- |
-| ECS basic monitoring | CPU, network và các chỉ số cơ bản từ tầng hạ tầng | Không nhất thiết có đủ RAM và filesystem utilization bên trong guest OS |
-| CloudMonitor Host Monitoring | CPU, **memory, disk, filesystem** và process theo agent | Cần **CloudMonitor agent** (argusagent) hoạt động/được cài phù hợp |
-| ECS Instance Health Diagnostics | Chẩn đoán một số lỗi guest OS, network, hiệu năng | Không thay thế điều tra process, log ứng dụng và DB |
-| ECS System Events | Maintenance/reboot/hardware/guest OS event theo hỗ trợ | Không mọi lỗi ứng dụng đều có event hệ thống |
-| ARMS / SLS | JVM, request latency, logs, traces, thread/GC khi được instrument | Cần instrumentation và phân quyền phù hợp |
-| Cloud Assistant / Workbench / VNC | Truy cập quản trị khi SSH gặp sự cố | Một số cơ chế phụ thuộc agent/quyền/ trạng thái OS; tránh chạy lệnh thay đổi bừa |
+| ECS basic monitoring | Infrastructure-level CPU, network, and basic metrics | May lack guest OS RAM and filesystem utilization |
+| CloudMonitor Host Monitoring | Agent-collected CPU, **memory, disk, filesystem**, and processes | Requires active/installed **CloudMonitor agent** (`argusagent`) |
+| ECS Instance Health Diagnostics | Diagnosing select guest OS, network, and performance faults | Does not replace process, app log, and DB investigation |
+| ECS System Events | Supported maintenance/reboot/hardware/guest OS events | Not every app crash emits a system event |
+| ARMS / SLS | JVM, request latency, logs, traces, threads/GC when instrumented | Requires instrumentation and proper permissions |
+| Cloud Assistant / Workbench / VNC | Admin access when SSH fails | Mechanisms depend on agent/permissions/OS state; avoid blind edits |
 
-Theo tài liệu **ECS Monitoring** năm 2026, CloudMonitor agent thu thập **memory/network/disk ở tầng OS**; basic CPU/network trong ECS console **không phụ thuộc agent này**. Nếu RAM của instance không xuất hiện trên dashboard, trước hết phải kiểm tra **agent, quyền, data collection và thời gian cập nhật** thay vì giả định RAM đang dùng bằng 0.
+Per 2026 **ECS Monitoring** documentation, the CloudMonitor agent collects **OS-level memory/network/disk metrics**, whereas basic CPU/network in the ECS console **does not depend on this agent**. If instance RAM is missing from dashboards, check **agent status, permissions, collection, and freshness** rather than assuming RAM usage is 0.
 
-### 4.2. Nếu không SSH được
+### 4.2. When SSH Is Unavailable
 
-1. Kiểm tra ECS đang **Running** hay Stopped/Expired, có cảnh báo resource/system events hay không.
-2. Xem **CPU/network/basic metrics** trước lúc mất kết nối; phân biệt SSH daemon lỗi với host thật sự treo.
-3. Thử **Workbench hoặc VNC** từ console bằng cơ chế được phép. VNC có ích nếu network/SSH không sẵn sàng nhưng guest OS vẫn hoạt động.
-4. Dùng **Instance Health Diagnostics** theo vùng và instance ID; kiểm tra OOM/kernel panic/system event.
-5. Nếu guest OS vẫn chạy, thu thập log và dấu hiệu disk full/CPU/RAM từ console.
-6. Nếu phải reboot, thực hiện **normal restart trước**, có đánh giá state/HA; force restart là lựa chọn cuối do có thể mất dữ liệu chưa flush.
+1. Check whether ECS is **Running** vs Stopped/Expired, and inspect resource alerts/system events.
+2. Check **CPU/network/basic metrics** leading up to disconnect; distinguish a broken SSH daemon from a truly hung host.
+3. Try **Workbench or VNC** from the console via authorized channels. VNC works when network/SSH fails yet the guest OS remains alive.
+4. Run **Instance Health Diagnostics** for the exact region and instance ID; look for OOM/kernel panic/system events.
+5. If the guest OS is running, capture logs and disk-full/CPU/RAM signs from console access.
+6. If a reboot is unavoidable, attempt a **normal restart first** after assessing state/HA; force restart is a last resort due to unflushed data loss risks.
 
-Không reset password, nới Security Group cho `0.0.0.0/0`, thay instance type hay force reboot chỉ để “thử” khi chưa có chẩn đoán.
+Never reset passwords, widen Security Groups to `0.0.0.0/0`, swap instance types, or force-reboot just to "try something" before diagnosing.
 
-### 4.3. Xác minh account/region khi dùng CLI
+### 4.3. Verifying Account/Region When Using CLI
 
 ~~~bash
-# Lệnh read-only minh họa, nếu tổ chức dùng Alibaba Cloud CLI.
+# Illustrative read-only commands if your org uses Alibaba Cloud CLI.
 aliyun configure list
 aliyun sts get-caller-identity --profile ecs-readonly
 
-# Kiểm tra đúng API version/CLI hỗ trợ các tham số.
+# Verify exact API version/CLI parameter support.
 aliyun ecs DescribeInstances --help
 aliyun ecs DescribeInstances \
   --RegionId ap-southeast-1 \
@@ -145,55 +145,55 @@ aliyun ecs DescribeInstances \
   --profile ecs-readonly
 ~~~
 
-`i-example123` là ID giả định. Cần đối chiếu **AccountId, Arn, instance ID, region, OS và attached disks** trước thao tác ảnh hưởng. Không lưu AccessKey hoặc output `configure get` chứa bí mật vào ticket.
+`i-example123` is a placeholder ID. Cross-check **AccountId, Arn, instance ID, region, OS, and attached disks** before impactful actions. Never save AccessKeys or secret-bearing `configure get` output in tickets.
 
-## 5. Bộ lệnh Linux chẩn đoán an toàn (read-only)
+## 5. Safe Linux Diagnostic Commands (Read-Only)
 
-Mục đích là tạo **snapshot trạng thái** có timestamp khi đã đăng nhập đúng ECS. Các công cụ như `pidstat`, `iostat` và `lsof` có thể chưa được cài; không tự cài package giữa incident nếu máy đang cạn disk hoặc mạng không ổn định.
+Goal: capture a **timestamped state snapshot** after logging into the exact ECS. Tools like `pidstat`, `iostat`, and `lsof` may not be pre-installed; do not install packages mid-incident on a disk-starved or network-unstable host.
 
 ~~~bash
-# Nhận diện OS, thời gian, CPU và uptime.
+# Identify OS, time, CPU count, and uptime.
 date -Is
 hostnamectl
 uptime
 nproc
 
-# Xem CPU/memory và process đứng đầu.
+# View CPU/memory and top processes.
 top -b -n 1 | head -n 35
 ps -eo pid,ppid,user,%cpu,%mem,rss,stat,comm --sort=-%cpu | head -n 20
 ps -eo pid,ppid,user,%cpu,%mem,rss,stat,comm --sort=-%mem | head -n 20
 
-# Memory, swap, hệ thống (5 mẫu, mỗi mẫu 1 giây).
+# Memory, swap, system activity (5 samples, 1s apart).
 free -h
 swapon --show
 vmstat 1 5
 
-# Disk space, inode, block devices và mount.
+# Disk space, inodes, block devices, and mounts.
 df -hT
 df -i
 lsblk -f
 findmnt
 
-# Chỉ khi đã cài sysstat và lsof.
+# Run only if sysstat and lsof are already installed.
 iostat -xz 1 5
 sudo lsof +L1
 ~~~
 
-**Lưu ý hiệu năng:** trên host đang bão hòa, mỗi lệnh quan sát vẫn có overhead; `lsof +L1` có thể tốn thời gian với nhiều process, `du` quét hàng triệu file có thể tăng I/O. Bắt đầu bằng các lệnh ngắn, giới hạn vùng quét và tránh chạy nhiều profiler cùng lúc.
+**Performance caution:** on an already saturated host, observation commands carry overhead; `lsof +L1` can take long with many processes, and `du` scanning millions of files adds I/O. Start with short commands, narrow scan paths, and avoid running multiple profilers simultaneously.
 
-### 5.1. Tách bằng chứng thành ba bảng
+### 5.1. Organize Evidence into a Three-Row Timeline
 
-| Thời gian | CPU us/sy/wa, load | MemAvailable / swap | Disk Use% / IUse% | I/O latency | SLI ứng dụng |
+| Time | CPU us/sy/wa, load | MemAvailable / swap | Disk Use% / IUse% | I/O latency | App SLI |
 | --- | --- | --- | --- | --- | --- |
-| T−15 phút | Giá trị nền | Giá trị nền | Giá trị nền | Giá trị nền | HTTP 2xx/5xx, p95 |
-| T0 cảnh báo | Tăng/giảm ra sao? | OOM hay chỉ cache? | Mount nào đầy? | Queue / `await`? | Endpoint nào lỗi? |
-| T+10 phút | Sau mitigation | Sau mitigation | Sau mitigation | Sau mitigation | Đã phục hồi chưa? |
+| T−15 min | Baseline | Baseline | Baseline | Baseline | HTTP 2xx/5xx, p95 |
+| T0 alert | How did it shift? | OOM or just cache? | Which mount filled? | Queue / `await`? | Which endpoint fails? |
+| T+10 min | Post-mitigation | Post-mitigation | Post-mitigation | Post-mitigation | Recovered? |
 
-Đừng chỉ chụp một ảnh `top` ở hiện tại rồi suy nguyên nhân cho sự cố đã xảy ra một giờ trước. Dùng lịch sử CloudMonitor/ARMS/SLS và log có timestamp.
+Never grab one current `top` snapshot and guess the cause of an outage an hour ago. Use CloudMonitor/ARMS/SLS history and timestamped logs.
 
-## 6. Nhánh CPU: xác định ai dùng CPU và vì sao
+## 6. CPU Branch: Identify Who Uses CPU and Why
 
-### 6.1. Phân tích từ host đến process
+### 6.1. Drill from Host to Process
 
 ~~~bash
 uptime
@@ -202,46 +202,46 @@ ps -eo pid,ppid,%cpu,%mem,stat,etime,comm,args --sort=-%cpu | head -n 20
 vmstat 1 5
 ~~~
 
-Trong `top`, nhấn `P` để sắp xếp theo CPU. Nếu một process `java` chiếm phần lớn CPU, truy vết endpoint/request và thay đổi code mới. Nếu nhiều process cùng CPU cao, kiểm tra tổng tải, batch job, cron, backup, nén, TLS, antivirus và traffic bất thường. Nếu `wa` cao, chuyển sang **nhánh disk I/O** ở phần 10 thay vì chỉ tăng vCPU.
+In `top`, press `P` to sort by CPU. If a `java` process dominates CPU, trace slow endpoints/requests and recent code changes. If multiple processes share high CPU, check aggregate load, batch jobs, crons, backups, compression, TLS, antivirus, and traffic anomalies. If `wa` is high, jump to the **disk I/O branch** in Section 10 instead of adding vCPUs.
 
-| Dấu hiệu | Nguyên nhân khả dĩ | Bằng chứng cần tìm |
+| Sign | Likely Cause | Evidence Needed |
 | --- | --- | --- |
-| Java CPU cao, GC thường xuyên | Heap pressure, allocation, GC overhead | JVM/GC metrics, thread/heap profile |
-| Một thread Java liên tục bận | Busy loop, thuật toán kém, encode/compress/encrypt | Thread dump/JFR/profiling trong điều kiện an toàn |
-| CPU tăng theo request hợp lệ | Capacity không đủ, API đắt, SQL trả quá nhiều bản ghi | ARMS traces, RPS, p95, query/profile |
-| CPU tăng cùng lượng traffic lạ | Scraping, DDoS/CC, malware | Access logs, WAF/ALB, user/process owner |
-| `sy` hoặc `si` tăng | System calls, interrupts, network storm | `vmstat`, network counters, kernel logs |
-| CPU ở mức vừa nhưng load rất cao | Process D state, disk I/O bottleneck | `top` `wa`, `iostat` `await`, `ps` STAT |
-| t5/t6 response chậm sau peak dài | **CPU credits** bị tiêu thụ hết | CPU credit balance, baseline/mode của ECS |
+| High Java CPU, frequent GC | Heap pressure, allocation rate, GC overhead | JVM/GC metrics, thread/heap profiles |
+| One Java thread pegged continuously | Busy loop, poor algorithm, encode/compress/encrypt | Thread dump/JFR/profiling safely captured |
+| CPU scales with legitimate traffic | Insufficient capacity, expensive API, huge SQL results | ARMS traces, RPS, p95, query profiles |
+| CPU rises alongside odd traffic | Scraping, DDoS/CC, malware | Access logs, WAF/ALB, user/process owner |
+| Elevated `sy` or `si` | System calls, interrupts, network storm | `vmstat`, network counters, kernel logs |
+| Moderate CPU yet very high load | D-state processes, disk I/O bottleneck | `top` `wa`, `iostat` `await`, `ps` STAT |
+| t5/t6 crawls after long peak | **CPU credits** exhausted | CPU credit balance, ECS baseline/mode |
 
-**Không mặc định một process tên lạ là malware.** Kiểm tra path, executable hash, owner, nguồn cài đặt và liên hệ Security Center/đội bảo mật; không xóa binary hoặc terminate process có thể là agent production trước khi xác minh.
+**Never assume an unfamiliar process name is malware.** Inspect path, executable hash, owner, installation source, and consult Security Center/security team; never delete binaries or kill possible production agents before verifying.
 
-### 6.2. Burstable t5/t6: CPU credits thay đổi khả năng thực
+### 6.2. Burstable t5/t6: CPU Credits Dictate Sustained Capacity
 
-Alibaba Cloud ECS **t5/t6** là các instance burstable có **baseline CPU** và **CPU credits**. Khi tải thấp hơn baseline, instance tích lũy credits; khi vượt baseline, instance tiêu thụ credits. Ở **Standard mode**, khi hết credit, CPU có thể bị giới hạn về baseline dù request vẫn tăng. **Unlimited mode** có thể dùng credits ứng trước/vượt mức và phát sinh phí bổ sung theo quy tắc.
+Alibaba Cloud ECS **t5/t6** burstable instances have a **baseline CPU** and **CPU credits**. Below baseline, credits accumulate; above baseline, credits spend down. In **Standard mode**, exhausting credits throttles CPU down to baseline even as requests rise. **Unlimited mode** draws surplus credits and incurs extra charges per billing rules.
 
-Ví dụ theo tài liệu ECS: một instance 2 vCPU với baseline 25% mỗi vCPU tích lũy tổng 30 credits/giờ. Số credit và baseline **phụ thuộc instance type**; không suy từ ví dụ này cho mọi t5/t6.
+Example from ECS docs: a 2-vCPU instance with a 25% per-vCPU baseline earns 30 credits/hour total. Credit rates and baselines **depend on instance type**; do not generalize one example across all t5/t6 types.
 
-Trước khi nâng cấp:
+Before upgrading:
 
-1. Xác minh **instance family/tên type**, baseline CPU, Standard/Unlimited mode.
-2. Đối chiếu **CPU Credit Balance**, usage, thời điểm cạn và latency của ứng dụng.
-3. Nếu tải cao liên tục, cân nhắc instance family có CPU bền vững phù hợp hoặc phân tải sang nhiều ECS, thay vì trông chờ credits.
-4. Nếu workload chỉ có spike ngắn, xem lại baseline/credit và lịch batch; Unlimited mode cần tính chi phí vượt credit.
+1. Verify **instance family/type name**, baseline CPU, and Standard/Unlimited mode.
+2. Correlate **CPU Credit Balance**, usage, exhaustion time, and app latency.
+3. For sustained high load, consider a sustained-CPU instance family or horizontal scaling across multiple ECS instances rather than relying on credits.
+4. For spiky workloads, review baselines/credits and batch schedules; account for surplus fees in Unlimited mode.
 
-**CPU cao không luôn là lỗi**, và **CPU utilization thấp không đồng nghĩa đủ công suất** nếu t-series bị baseline limit.
+**High CPU is not always a bug**, and **low CPU utilization does not prove spare capacity** when a t-series instance is capped at baseline.
 
-### 6.3. Xử lý có kiểm soát
+### 6.3. Controlled Remediation
 
-- **Tức thời:** tạm dừng batch không khẩn, giảm request không thiết yếu bằng rate limit, phân phối tải sang replica khỏe, giảm concurrency workload gây bão hòa.
-- **Ngắn hạn:** tối ưu endpoint chậm/SQL, cache dữ liệu phù hợp, điều chỉnh thread pool/connection pool; kiểm thử trước production.
-- **Dài hạn:** rightsizing vCPU/RAM, dùng Auto Scaling Group và ALB cho workload có thể mở rộng ngang; đặt SLO và load test.
+- **Immediate:** pause non-urgent batches, rate-limit non-essential requests, shift load to healthy replicas, throttle saturating job concurrency.
+- **Short-term:** optimize slow endpoints/SQL, add appropriate caching, tune thread/connection pools; test before production.
+- **Long-term:** rightsize vCPU/RAM, use Auto Scaling Groups + ALB for horizontally scalable workloads; set SLOs and load test.
 
-**Thay instance type là một change có gián đoạn.** Theo tài liệu ECS 2026, thay vCPU và memory là thay **cả instance type**, không chỉnh riêng; Pay-as-you-go thường yêu cầu **stop (Standard Mode) → change type → start**, Subscription cần **restart** để áp dụng. Đánh giá capacity/quota, disk device names, availability, snapshot/backup và maintenance window.
+**Changing instance type is a disruptive change.** Per 2026 ECS docs, changing vCPU and memory changes the **entire instance type**, not independently; Pay-as-you-go usually requires **stop (Standard Mode) → change type → start**, while Subscription requires **restart** to take effect. Check capacity/quotas, disk device names, availability, snapshots/backups, and maintenance windows.
 
-## 7. Nhánh bộ nhớ: hiểu đúng RAM và OOM
+## 7. Memory Branch: Understanding RAM and OOM Properly
 
-### 7.1. Used, buff/cache, available khác nhau
+### 7.1. Used, Buff/Cache, and Available Differ
 
 ~~~bash
 free -h
@@ -250,415 +250,415 @@ vmstat 1 5
 ps -eo pid,ppid,user,%mem,rss,vsz,comm --sort=-rss | head -n 20
 ~~~
 
-Trên Linux, một phần RAM được dùng làm **page cache/buffers** và có thể thu hồi khi ứng dụng cần. Cột `used` cao **không phải bằng chứng chắc chắn** đang thiếu RAM; xem `available`, swap in/out (`si`/`so`), reclaim pressure, latency và log OOM. Mức `buff/cache` cao khi `MemAvailable` vẫn đủ có thể hoàn toàn bình thường.
+On Linux, part of RAM serves as **page cache/buffers** and can be reclaimed when apps need memory. High `used` **does not prove RAM exhaustion**; check `available`, swap in/out (`si`/`so`), reclaim pressure, latency, and OOM logs. High `buff/cache` alongside plenty of `MemAvailable` is completely normal.
 
-| Tình huống | Kết luận hợp lý hơn |
+| Situation | More Reasonable Conclusion |
 | --- | --- |
-| Used 90%, Available 45%, swap không tăng | Có thể chủ yếu là cache/reclaimable memory |
-| Available còn 2%, swap-in/out tăng, p95 cao | Có áp lực bộ nhớ đáng kể |
-| Java RSS tăng đều nhiều giờ sau deploy | Kiểm tra heap, direct buffer, native/threads và memory leak |
-| OOM killer log nhưng hiện tại RAM có vẻ trống | Process đã bị kill nên RAM vừa được giải phóng |
-| Cgroup/container OOM trên ECS còn RAM | Memory limit trong container thấp hơn RAM toàn host |
+| Used 90%, Available 45%, swap flat | Likely mostly reclaimable cache |
+| Available down to 2%, swap-in/out climbing, p95 high | Significant memory pressure |
+| Java RSS climbs steadily hours after deploy | Check heap, direct buffers, native/threads, and leaks |
+| OOM killer in logs yet RAM looks free now | Process was killed, freeing its RAM |
+| Cgroup/container OOM despite free ECS RAM | Container memory limit is lower than host RAM |
 
-Đừng chạy `sync; echo 3 > /proc/sys/vm/drop_caches` như một "cách sửa RAM" phổ quát; thao tác này làm giảm cache hữu ích và che vấn đề capacity/leak.
+Never run `sync; echo 3 > /proc/sys/vm/drop_caches` as a universal "RAM fix"; it evicts useful cache and masks capacity/leak problems.
 
-### 7.2. Xác nhận OOM bằng log kernel
+### 7.2. Confirming OOM via Kernel Logs
 
 ~~~bash
-# Trên distro dùng systemd.
+# On systemd-based distros.
 sudo journalctl -k --since "2 hours ago" \
   | grep -Ei 'out of memory|oom-kill|killed process' | tail -n 50
 
-# Các vị trí log có thể khác theo distro.
+# Log paths vary across distros.
 sudo grep -Ei 'out of memory|oom-kill|killed process' \
   /var/log/messages /var/log/syslog 2>/dev/null | tail -n 50
 ~~~
 
-**OOM killer** là cơ chế Linux buộc dừng process khi bộ nhớ thiếu nghiêm trọng. Kernel log có thể ghi tên PID bị kill và lượng RAM lúc đó. Nếu nhiều process `java` bị kill liên tiếp, tìm nguyên nhân thay vì chỉ thêm `Restart=always` để hệ thống tự quay vòng.
+The **OOM killer** is Linux's mechanism for terminating processes under severe memory exhaustion. Kernel logs record the killed PID and memory stats at that moment. If `java` gets killed repeatedly, fix the root cause instead of just adding `Restart=always` to loop forever.
 
-Nếu ECS xảy ra **kernel panic**, Alibaba Cloud có **self-service diagnostics** và hướng dẫn kdump; cần kiểm tra cờ như `panic_on_oom` theo đúng runbook OS, không tự đổi `sysctl` trên production. OOM không nhất thiết làm toàn instance bị terminate; nhiều trường hợp chỉ một process bị kill.
+If an ECS suffers a **kernel panic**, Alibaba Cloud offers **self-service diagnostics** and kdump guides; inspect flags like `panic_on_oom` per OS runbook rather than editing `sysctl` casually in production. OOM does not necessarily terminate the whole instance; often only one process dies.
 
-### 7.3. Bộ nhớ Java: heap không phải toàn bộ RSS
+### 7.3. Java Memory: Heap Is Not All of RSS
 
-Với Spring Boot/JVM, RAM process gồm:
+For Spring Boot/JVM, process RAM includes:
 
 ~~~text
-Process resident memory (RSS), biểu diễn gần đúng:
+Process resident memory (RSS), approximate breakdown:
   Heap (Xmx)
   + Metaspace / code cache
   + Direct / mapped buffers
   + Native allocations
   + Thread stacks
   + JVM/GC internal structures
-  + phần chia sẻ/mapped khác theo hệ điều hành
+  + other OS shared/mapped memory
 ~~~
 
-Chỉ nhìn `-Xmx` chưa đủ: trên ECS 4 GiB, đặt `-Xmx4g` có thể đẩy host vào OOM vì còn OS, CloudMonitor agent, metaspace, direct buffers và thread stacks. Nếu chạy trong Docker/container trên ECS, kiểm tra **cgroup memory limits**; host có 16 GiB nhưng container giới hạn 2 GiB vẫn có thể bị OOM.
+Checking `-Xmx` alone is not enough: on a 4 GiB ECS, setting `-Xmx4g` pushes the host into OOM once OS, CloudMonitor agent, metaspace, direct buffers, and thread stacks add up. Inside Docker/containers on ECS, inspect **cgroup memory limits**; a 16 GiB host still OOM-kills a container capped at 2 GiB.
 
-Các câu hỏi chẩn đoán:
+Diagnostic questions:
 
-- Heap occupancy sau Full GC có tăng theo thời gian hay không?
-- GC pause/CPU có trùng lúc request latency tăng?
-- Direct buffer, native allocation hoặc thread count có tăng bất thường?
-- Batch có nạp toàn bộ file/ResultSet vào RAM không?
-- Thread pool/connection pool có tăng không giới hạn khi downstream chậm?
-- Có triển khai image/JDK/JVM flags mới gần thời điểm sự cố?
+- Does heap occupancy after Full GC keep rising over time?
+- Do GC pauses/CPU spikes align with request latency spikes?
+- Are direct buffers, native allocations, or thread counts climbing abnormally?
+- Does a batch job load entire files/ResultSets into RAM?
+- Do thread/connection pools grow unbounded when downstream slows?
+- Were new images, JDKs, or JVM flags deployed right before the incident?
 
-### 7.4. Hướng xử lý memory
+### 7.4. Memory Remediation Options
 
-| Nguyên nhân | Mitigation nhanh | Sửa lâu dài |
+| Cause | Fast Mitigation | Long-Term Fix |
 | --- | --- | --- |
-| Batch tải dữ liệu lớn vào heap | Tạm dừng batch khi an toàn | Streaming, paging, chunk size, giảm concurrency |
-| Memory leak trong ứng dụng | Chuyển traffic/restart có kiểm soát nếu phải khôi phục SLO | Heap/native profiling, sửa code, regression test |
-| RAM instance quá thấp | Scale out hoặc đổi instance type sau review | Capacity planning dựa trên RSS/p95/peak |
-| Quá nhiều JVM thread | Giảm concurrency/job, bảo vệ request admission | Pool bound, backpressure, timeout/bulkhead |
-| Swap thrashing | Giảm tải, kiểm tra process và swap behavior | Tăng RAM/đổi workload, sửa leak |
-| Cgroup OOM | Kiểm tra limit, số container và process | Điều chỉnh container memory + host headroom |
+| Batch loading huge datasets into heap | Safely pause batch | Streaming, paging, chunk sizing, lower concurrency |
+| Application memory leak | Drain traffic / controlled restart if needed for SLO | Heap/native profiling, code fix, regression test |
+| Host RAM too small | Scale out or upgrade instance type after review | Capacity planning using RSS/p95/peak |
+| Too many JVM threads | Lower concurrency/jobs, guard request admission | Bounded pools, backpressure, timeouts/bulkheads |
+| Swap thrashing | Shed load, check processes and swap behavior | Add RAM/adjust workload, fix leaks |
+| Cgroup OOM | Inspect limits, container count, and processes | Tune container memory + host headroom |
 
-**Swap** có thể là biện pháp giảm áp lực tạm thời cho workload thích hợp, nhưng swap trên cloud disk có thể làm latency tăng mạnh; không dùng nó thay cho memory capacity hoặc xem như phương án duy nhất cho ứng dụng latency-sensitive.
+**Swap** can temporarily cushion suitable workloads, yet swapping onto cloud disks severely spikes latency; never rely on it instead of real memory capacity for latency-sensitive apps.
 
-## 8. Nhánh disk: hết dung lượng, inode hay file bị xóa vẫn còn mở?
+## 8. Disk Branch: Full Capacity, Inodes, or Deleted Open Files?
 
-### 8.1. Không phải mọi lỗi “No space left on device” đều là hết GB
+### 8.1. Not Every "No Space Left on Device" Means Out of GB
 
 ~~~bash
-# Đọc mount points, filesystem và inode.
+# Inspect mount points, filesystems, and inodes.
 df -hT
 df -i
 lsblk -f
 findmnt /var
 findmnt /data
 
-# Chỉ quét đúng filesystem/directory đang đầy.
+# Scan only the specific full filesystem/directory.
 sudo du -xhd1 /var 2>/dev/null | sort -h
 sudo du -xhd1 /data 2>/dev/null | sort -h
 ~~~
 
-`df -hT` cho biết **filesystem còn bao nhiêu byte**, còn `df -i` cho biết **inode**. Một thư mục chứa hàng triệu file vài byte có thể làm `IUse%` đạt 100% dù `Use%` còn thấp. `du` quét có thể gây I/O lớn nên tránh bắt đầu từ `/` trên host đang yếu; khoanh vùng trước bằng `df` và mount.
+`df -hT` reports **free filesystem bytes**, while `df -i` reports **inodes**. A directory holding millions of tiny files drives `IUse%` to 100% even with low `Use%`. `du` creates heavy I/O, so avoid running it from `/` on struggling hosts; narrow down via `df` and mounts first.
 
-### 8.2. Bốn tình huống dễ nhầm
+### 8.2. Four Easily Confused Situations
 
-| Biểu hiện | Cách xác minh | Ý nghĩa |
+| Observation | Verification | Meaning |
 | --- | --- | --- |
-| `Use% = 100%` | `df -hT /var`, `du` theo directory | File system thật sự hết block |
-| `IUse% = 100%` nhưng còn GB | `df -i`, đếm file nhỏ theo directory | Cạn inode, cần giảm số file hoặc thiết kế FS khác |
-| `df` đầy nhưng tổng `du` nhỏ | `lsof +L1`, mount khác nhau | File bị xóa vẫn còn được process giữ file descriptor |
-| ECS console hiển thị disk đã lớn, `df` vẫn cũ | `lsblk`, `findmnt`, partition/LVM | Chưa mở rộng partition hoặc filesystem |
+| `Use% = 100%` | `df -hT /var`, `du` per directory | Filesystem blocks truly exhausted |
+| `IUse% = 100%` yet GB remain | `df -i`, count small files per directory | Out of inodes; reduce file count or change FS layout |
+| `df` full yet `du` sum is small | `lsof +L1`, separate mounts | Deleted file still held open by a process file descriptor |
+| ECS console shows larger disk, `df` unchanged | `lsblk`, `findmnt`, partitions/LVM | Partition or filesystem not yet extended |
 
-Ngoài ra, **XFS** có cách phân bổ inode động khác ext4, nên phương án xử lý inode phụ thuộc filesystem cụ thể. Với **ext4**, tăng kích thước filesystem có thể bổ sung inode, nhưng không nên coi mở rộng disk là giải pháp duy nhất cho hàng tỷ file nhỏ.
+Also, **XFS** allocates inodes dynamically unlike ext4, so inode fixes depend on the filesystem. On **ext4**, expanding the filesystem can add inodes, though resizing disks shouldn't be the sole strategy for billions of tiny files.
 
-### 8.3. File đã xóa nhưng process còn mở
+### 8.3. Deleted File Still Held Open by a Process
 
-Ví dụ ứng dụng Java ghi log 50 GiB; người vận hành xóa file bằng `rm`, nhưng Java vẫn giữ file descriptor nên `df` không giảm. Cách kiểm tra:
+Suppose Java wrote a 50 GiB log; an operator ran `rm`, yet Java still holds the file descriptor so `df` never drops. Check via:
 
 ~~~bash
-# Có thể tốn tài nguyên trên host có nhiều file/process.
+# Can be resource-intensive on hosts with many files/processes.
 sudo lsof +L1 | head -n 50
 ~~~
 
-Giải pháp là xác định **process, path, log rotation strategy** và cách làm ứng dụng đóng/reopen file. Có thể rotate/reopen log qua cơ chế chính thức hoặc restart service có kiểm soát sau khi đã drain request. Không tùy tiện ghi `/proc/<pid>/fd/...` hay kill tiến trình để giải phóng chỗ nếu chưa hiểu tác động.
+Fix by identifying the **process, path, log rotation strategy**, and how to make the app close/reopen files. Rotate/reopen logs via official mechanisms or perform a controlled service restart after draining requests. Never blindly truncate `/proc/<pid>/fd/...` or kill processes without understanding side effects.
 
-### 8.4. Dọn gì, giữ gì?
+### 8.4. What to Clean, What to Keep
 
-| Nhóm | Có thể xem xét | Không nên làm |
+| Category | Consider Doing | Avoid Doing |
 | --- | --- | --- |
-| Journal hệ thống | Review retention, sau phê duyệt dùng `journalctl --vacuum-size` | Xóa thẳng thư mục journal khi đang điều tra |
-| Application logs | Archive ra OSS/SLS, xoay log, chỉnh retention | Xóa log incident chưa lưu bằng chứng |
-| Temp/cache | Xác minh process owner, file đã hết hạn | `rm -rf /tmp/*` vì có thể chứa socket/file đang dùng |
-| Docker/container logs | Đo quota/rotation theo runtime | Xóa trực tiếp file state của container runtime |
-| Database files/WAL/binlog | Dùng API/cơ chế retention của DB | Xóa file WAL/binlog/tablespace ở OS |
-| Snapshot/backup | Điều chỉnh lifecycle theo yêu cầu dữ liệu | Xóa backup khi chưa có phương án phục hồi |
-| Upload artifacts | Chuyển dữ liệu sang OSS nếu ứng dụng cho phép | Dời file mà không cập nhật path/index nghiệp vụ |
+| System journal | Review retention; after approval run `journalctl --vacuum-size` | Deleting journal directories mid-investigation |
+| Application logs | Archive to OSS/SLS, rotate logs, tune retention | Deleting incident logs before saving evidence |
+| Temp/cache | Verify process owner and expired files | `rm -rf /tmp/*` (may hold active sockets/files) |
+| Docker/container logs | Configure runtime quotas/rotation | Deleting container runtime state files directly |
+| DB files/WAL/binlogs | Use DB APIs/retention mechanisms | Deleting WAL/binlog/tablespace files at OS level |
+| Snapshots/backups | Adjust lifecycle per data policy | Deleting backups without a recovery plan |
+| Upload artifacts | Offload to OSS if app semantics allow | Moving files without updating business paths/indexes |
 
-**Trước khi dọn/xóa:** xác minh bản backup/snapshot phù hợp, owner, retention, chính sách pháp lý và lịch bảo trì. Một lệnh dọn dẹp có thể phục hồi vài GiB nhưng phá hủy bằng chứng điều tra hoặc dữ liệu không thể tái tạo.
+**Before deleting/cleaning:** verify valid backups/snapshots, owner, retention, compliance policies, and maintenance schedules. One cleanup command might recover a few GiB while destroying forensic evidence or unrecoverable data.
 
-### 8.5. Nếu disk full làm dịch vụ không khởi động
+### 8.5. When Full Disk Stops Services from Starting
 
-Hãy ưu tiên:
+Prioritize:
 
-1. **Không tiếp tục restart vòng lặp** làm log tăng và giảm khả năng chẩn đoán.
-2. Dùng console/Workbench/VNC nếu SSH không hoạt động.
-3. Kiểm tra filesystem chứa `/`, `/var`, `/var/log`, `/data` hoặc mount của database.
-4. Tìm một đường xử lý có ít rủi ro nhất (archive log cũ có policy, dừng source tạo log, mở rộng dung lượng đúng disk).
-5. Sau khi có headroom, kiểm tra hệ thống file và ứng dụng rồi mới phục hồi traffic.
+1. **Stop restart loops** that bloat logs and hinder diagnosis.
+2. Use console/Workbench/VNC if SSH fails.
+3. Check filesystems housing `/`, `/var`, `/var/log`, `/data`, or database mounts.
+4. Pick the lowest-risk relief path (archive old logs per policy, stop log spam source, expand the right disk).
+5. Once headroom returns, verify filesystem and app health before restoring traffic.
 
-## 9. Mở rộng dung lượng cloud disk trên Linux: hai lớp phải cùng hoàn tất
+## 9. Expanding Linux Cloud Disks: Both Layers Must Complete
 
-### 9.1. Mô hình disk → partition → file system
+### 9.1. Disk → Partition → Filesystem Model
 
 ~~~mermaid
 flowchart LR
     E["ECS Cloud Disk<br/>vdX/nvmeXnY"]
-    P["Partition hoặc LVM PV/LV"]
+    P["Partition or LVM PV/LV"]
     F["Filesystem ext4 / XFS / ..."]
     M["Mount point<br/>/data, /var, /"]
     E --> P --> F --> M
 ~~~
 
-Theo tài liệu ECS cập nhật năm 2026, mở rộng cloud disk gồm **hai bước độc lập**:
+Per 2026 ECS docs, expanding a cloud disk has **two independent steps**:
 
-1. **Tăng raw disk capacity** trên ECS console/API và thanh toán nếu cần.
-2. **Extend partition/LVM và filesystem** bên trong Linux để ứng dụng nhìn thấy dung lượng mới.
+1. **Increase raw disk capacity** in the ECS console/API (and pay as required).
+2. **Extend the partition/LVM and filesystem** inside Linux so applications see the new space.
 
-Cloud disk **không thể thu nhỏ** sau khi đã tăng capacity theo cơ chế resize thông thường. Mở rộng disk có phí; online/offline resize tùy instance, disk type, OS và phương thức cụ thể.
+Cloud disks **cannot be shrunk** via standard resize once expanded. Expanding disks incurs cost; online vs offline support depends on instance, disk type, OS, and method.
 
-### 9.2. Preflight trước resize
+### 9.2. Pre-Resize Preflight
 
-Trước mọi thay đổi:
+Before any change:
 
-- Xác nhận **AccountId/region, ECS ID, attached Disk ID và đúng mount point**.
-- Có snapshot/backup được tạo và trạng thái hoàn tất; với database cần tính nhất quán ở tầng ứng dụng.
-- Kiểm tra disk partition scheme (GPT/MBR), FS (ext4/XFS), có LVM/RAID/encryption hay không.
-- Xác nhận loại disk/instance/kernel hỗ trợ **online resize**; nếu offline, cần maintenance window và restart phù hợp.
-- Dự báo dung lượng và **hiệu năng IOPS/throughput**; tăng GB không tự tăng hiệu năng theo đúng tỷ lệ ở mọi disk type.
-- Xem thông báo đặc biệt từ Alibaba Cloud về một số ext4/kernel với disk **trên 16 TiB** trước khi online resize.
+- Confirm **AccountId/region, ECS ID, attached Disk ID, and exact mount point**.
+- Ensure a snapshot/backup completed; for databases, ensure app-level consistency.
+- Check partition scheme (GPT/MBR), FS (ext4/XFS), and presence of LVM/RAID/encryption.
+- Confirm disk/instance/kernel supports **online resize**; if offline, schedule a maintenance window and restart.
+- Project both capacity and **IOPS/throughput**; adding GB does not scale performance linearly on every disk type.
+- Review Alibaba Cloud advisories on certain ext4/kernel combinations for disks **over 16 TiB** before online resizing.
 
 ~~~bash
-# Chỉ đọc: xác định đúng partition, filesystem và mount.
+# Read-only: confirm exact partition, filesystem, and mount.
 lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT
 df -hT /data
 findmnt -no SOURCE,FSTYPE,TARGET /data
 sudo blkid
 ~~~
 
-### 9.3. Ví dụ ext4 không dùng LVM — không áp dụng nguyên xi cho mọi máy
+### 9.3. Non-LVM ext4 Example — Do Not Copy Blindly to Every Host
 
-**Giả định đã được xác minh:** disk có tên `/dev/vdb`, partition 1 là `/dev/vdb1`, đang được mount vào `/data` và filesystem `ext4`. Disk đã được tăng kích thước qua ECS console và snapshot đã hoàn tất.
+**Verified assumptions:** disk is `/dev/vdb`, partition 1 is `/dev/vdb1`, mounted on `/data` with `ext4`. The cloud disk was already resized in ECS console and a snapshot finished.
 
 ~~~bash
-# Chỉ chạy SAU khi kiểm chứng chính xác sơ đồ disk/partition.
-# Đây là thao tác thay đổi cấu trúc storage; cần được phê duyệt.
+# Run ONLY after verifying exact disk/partition layout.
+# Modifies storage structures; requires approval.
 sudo growpart /dev/vdb 1
 sudo resize2fs /dev/vdb1
 
-# Kiểm tra dung lượng đã được OS sử dụng.
+# Verify new capacity is visible to OS.
 lsblk -f
 df -hT /data
 ~~~
 
-**Không** thay `/dev/vdb` bằng tên disk đoán từ một máy khác; một số ECS mới dùng NVMe với tên khác. Nếu file system nằm trực tiếp trên disk (không partition), nếu có LVM/RAID hoặc partition không phải số 1, luồng thực hiện **khác** và cần làm theo hướng dẫn đúng case.
+**Never** substitute `/dev/vdb` by guessing from another host; newer ECS instances use NVMe device names. If the filesystem sits directly on the raw disk (no partition), uses LVM/RAID, or uses a partition other than 1, the steps **differ**—follow the guide matching your layout.
 
-### 9.4. Ví dụ XFS không dùng LVM
+### 9.4. Non-LVM XFS Example
 
-Giả định disk/partition đích đã được xác minh và cloud disk đã tăng dung lượng:
+Assuming target disk/partition are verified and raw cloud disk is resized:
 
 ~~~bash
-# Bước partition phụ thuộc layout, ví dụ đã xác minh /dev/vdb1.
+# Partition step depends on layout, e.g., verified /dev/vdb1.
 sudo growpart /dev/vdb 1
 
-# XFS được mở rộng tại mount point (không dùng resize2fs).
+# XFS grows at the mount point (do not use resize2fs).
 sudo xfs_growfs /data
 df -hT /data
 ~~~
 
-**XFS và ext4 dùng công cụ khác nhau**; chạy `resize2fs` cho XFS hoặc `xfs_growfs` cho ext4 sẽ lỗi. Với LVM, cần đánh giá `pvresize`, `lvextend` và mở rộng filesystem đúng logical volume; không chạy những lệnh đó khi chưa có bản đồ device đã kiểm chứng.
+**XFS and ext4 use different tools**; running `resize2fs` on XFS or `xfs_growfs` on ext4 fails. With LVM, evaluate `pvresize`, `lvextend`, and growing the exact logical volume's filesystem; never run them without a verified device map.
 
-### 9.5. Windows disk resize là quy trình khác
+### 9.5. Windows Disk Resize Is a Different Workflow
 
-Trên Windows, sau khi tăng cloud disk, dùng **Disk Management → Rescan Disks → Extend Volume** ở partition phù hợp, hoặc PowerShell `Get-PartitionSupportedSize` và `Resize-Partition` sau khi kiểm tra đúng disk/drive letter. MBR có giới hạn dung lượng và quy tắc mở rộng partition; một số cấu hình cần GPT hoặc thao tác ngoại tuyến.
+On Windows, after expanding the cloud disk, use **Disk Management → Rescan Disks → Extend Volume** on the right partition, or PowerShell `Get-PartitionSupportedSize` and `Resize-Partition` after verifying disk/drive letter. MBR has capacity limits and partition extension rules; some layouts require GPT or offline steps.
 
-**Không dùng Linux `growpart` trên Windows.** Đừng làm theo ví dụ Linux nếu filesystem, OS, layout hoặc điều kiện instance khác với giả định.
+**Never use Linux `growpart` on Windows.** Never follow Linux examples when OS, filesystem, layout, or instance conditions differ.
 
-## 10. Disk I/O bão hòa là vấn đề khác disk space đầy
+## 10. Saturated Disk I/O Differs from Full Disk Space
 
-Disk có thể còn 60% dung lượng nhưng vẫn làm app timeout vì **IOPS, throughput hoặc latency** chạm giới hạn disk/instance. Đây là một nguồn gây **load average cao và I/O wait**, dễ bị chẩn đoán nhầm thành CPU thiếu.
+A disk can have 60% free space yet still cause app timeouts because **IOPS, throughput, or latency** hits disk/instance limits. This drives **high load average and I/O wait**, easily misdiagnosed as CPU starvation.
 
-### 10.1. Xem iostat và tiến trình gây I/O
+### 10.1. Inspecting `iostat` and I/O-Heavy Processes
 
 ~~~bash
-# Công cụ sysstat cần được cài từ trước hoặc trong window cho phép.
+# sysstat must be pre-installed or installed inside an approved window.
 iostat -xz 1 5
 
-# Chỉ khi đã cài iotop và có quyền phù hợp.
+# Only when iotop is installed and authorized.
 sudo iotop -o
 ~~~
 
-| Metric | Ý nghĩa | Diễn giải |
+| Metric | Meaning | Interpretation |
 | --- | --- | --- |
-| `r/s`, `w/s` | Read/write requests mỗi giây | So nhu cầu thực và IOPS giới hạn |
-| `rMB/s`, `wMB/s` (hoặc `rkB/s/wkB/s`) | Throughput đọc/ghi | Có chạm bandwidth limit? |
-| `await`, `r_await`, `w_await` | Độ trễ I/O quan sát được | Tăng kéo dài cùng p95 app là dấu hiệu nghẽn |
-| `aqu-sz` hoặc `avgqu-sz` tùy sysstat | Độ dài queue I/O trung bình | Queue dài có thể khiến request chờ |
-| `%util` | Thời gian thiết bị bận theo mô hình iostat | Trên SSD/NVMe nhiều queue, 100% không luôn có nghĩa đạt mọi giới hạn |
-| `wa` trong `top` | CPU chờ I/O | CPU có thể rảnh nhưng workload vẫn chậm |
+| `r/s`, `w/s` | Read/write requests per second | Compare real demand against IOPS cap |
+| `rMB/s`, `wMB/s` (or `rkB/s/wkB/s`) | Read/write throughput | Hitting bandwidth cap? |
+| `await`, `r_await`, `w_await` | Observed I/O latency | Sustained spikes alongside app p95 indicate bottleneck |
+| `aqu-sz` or `avgqu-sz` per sysstat | Average I/O queue length | Deep queues stall requests |
+| `%util` | Device busy percentage per iostat model | On multi-queue SSD/NVMe, 100% does not always mean max cap reached |
+| `wa` in `top` | CPU waiting on I/O | CPU may be idle while workload stalls |
 
-Đối chiếu **Cloud Disk IOPS/throughput, instance type limits và billing mode**. Với cloud disk, giới hạn của ECS instance có thể thấp hơn khả năng của disk; nâng cấp disk một mình chưa chắc giải quyết nghẽn nếu giới hạn nằm ở instance.
+Compare **Cloud Disk IOPS/throughput, instance type limits, and billing mode**. An ECS instance's I/O cap can be lower than the attached disk's cap; upgrading the disk alone may not fix a bottleneck capped at the instance.
 
-### 10.2. Nguyên nhân phổ biến
+### 10.2. Common Causes
 
-- DB chạy trên ECS tạo nhiều random I/O; slow query, thiếu index hoặc đồng thời backup.
-- Log debug ghi quá nhiều và flush đồng bộ.
-- Nhiều process đọc một lượng lớn file trong cùng disk, ví dụ antivirus/indexing.
-- Swap thrashing vì thiếu RAM.
-- Nhiều file nhỏ dẫn tới metadata I/O và inode pressure.
-- Disk performance level/instance cap không phù hợp tải.
+- Self-hosted DB on ECS generating heavy random I/O: slow queries, missing indexes, or concurrent backups.
+- Excessive debug logging with synchronous flushing.
+- Multiple processes scanning huge file sets on the same disk (e.g., antivirus/indexing).
+- Swap thrashing from low RAM.
+- Millions of small files causing metadata I/O and inode pressure.
+- Disk performance level or instance cap mismatched with workload.
 
-Giải pháp tùy bằng chứng: giảm log level, điều chỉnh batch, cache đúng cách, tối ưu SQL, chuyển log sang SLS, phân disk data/log, chọn ESSD performance phù hợp hoặc đổi instance type. Không tăng disk capacity chỉ để “chữa IOPS” nếu dữ liệu cho thấy bottleneck thuộc giới hạn performance.
+Choose fixes per evidence: lower log levels, throttle batches, cache appropriately, tune SQL, ship logs to SLS, separate data/log disks, pick suitable ESSD performance levels, or upgrade instance type. Never buy more GB just to "fix IOPS" when metrics show a performance cap.
 
-## 11. Windows Server: công cụ và dấu hiệu tương đương
+## 11. Windows Server: Equivalent Tools and Signals
 
-Với ECS chạy **Windows Server**, dùng **Task Manager**, **Resource Monitor**, **Performance Monitor** và **Event Viewer** để phân tích CPU, memory, disk. Trước khi sửa, xác minh Instance ID/OS/drive letter, giữ bản sao dữ liệu và chụp metric.
+On **Windows Server** ECS, use **Task Manager**, **Resource Monitor**, **Performance Monitor**, and **Event Viewer** for CPU, memory, and disk analysis. Before making edits, verify Instance ID/OS/drive letter, retain backups, and capture metrics.
 
-| Linux | Windows | Mục tiêu |
+| Linux | Windows | Purpose |
 | --- | --- | --- |
-| `top`/`ps` | Task Manager → Details, Resource Monitor → CPU | Xác định process CPU |
-| `free`/`vmstat` | Task Manager → Performance → Memory, Resource Monitor | Working Set, Available, Commit và paging |
+| `top`/`ps` | Task Manager → Details, Resource Monitor → CPU | Identify CPU-heavy processes |
+| `free`/`vmstat` | Task Manager → Performance → Memory, Resource Monitor | Working Set, Available, Commit, and paging |
 | `iostat` | Resource Monitor → Disk, PerfMon Disk counters | Queue/latency/read-write |
-| `df -hT` | File Explorer/`Get-Volume` | Disk free theo volume |
-| `df -i` | Không tương đương trực tiếp cho NTFS | Kiểm tra số file và metadata theo NTFS |
-| `journalctl` | Event Viewer → System/Application | System, service và application events |
+| `df -hT` | File Explorer/`Get-Volume` | Free disk space per volume |
+| `df -i` | No direct NTFS equivalent | Inspect file counts and NTFS metadata |
+| `journalctl` | Event Viewer → System/Application | System, service, and application events |
 
-Lệnh **PowerShell chỉ đọc**:
+**Read-only PowerShell** commands:
 
 ~~~powershell
-# Xem process tốn CPU (CPU là thời gian CPU tích lũy, không phải % hiện tại).
+# View top CPU consumers (CPU is cumulative CPU time, not current %).
 Get-Process |
   Sort-Object CPU -Descending |
   Select-Object -First 10 Name,Id,CPU,WorkingSet64
 
-# Memory hiện tại và counters (cần quyền thích hợp).
+# Current memory and counters (requires proper permissions).
 Get-CimInstance Win32_OperatingSystem |
   Select-Object TotalVisibleMemorySize,FreePhysicalMemory
 Get-Counter '\Memory\Available MBytes'
 
-# Disk/volume.
+# Disks/volumes.
 Get-Volume | Select-Object DriveLetter,FileSystem,Size,SizeRemaining
 Get-Disk | Select-Object Number,FriendlyName,PartitionStyle,Size
 Get-Partition | Select-Object DiskNumber,PartitionNumber,DriveLetter,Size
 ~~~
 
-Nếu CPU cao, dùng Resource Monitor và PerfMon để xác nhận **tiến trình hay kernel/driver**; nếu RAM cao, xem Working Set, Commit, Standby/Cache. **Không End Task** dịch vụ sản xuất chỉ vì nó đứng đầu bảng. Nếu disk đầy, phải xác định đúng volume, cleanup policy, backup và thao tác **Extend Volume** đúng phân vùng; không thử format hoặc chuyển MBR→GPT trên production thiếu runbook.
+For high CPU, use Resource Monitor and PerfMon to confirm **process vs kernel/driver**; for high RAM, inspect Working Set, Commit, and Standby/Cache. **Never End Task** on a production service merely because it tops the list. When disks fill, confirm exact volume, cleanup policy, and backups before **Extend Volume**; never test formatting or MBR→GPT conversion in production without a runbook.
 
-## 12. Điều tra Spring Boot/JVM khi CPU hoặc RAM tăng
+## 12. Investigating Spring Boot/JVM When CPU or RAM Climbs
 
-### 12.1. Phân biệt lỗi JVM với thiếu hạ tầng
+### 12.1. Separating JVM Bugs from Infrastructure Limits
 
-| Dấu hiệu | Nguồn | Khả năng |
+| Sign | Source | Possibility |
 | --- | --- | --- |
-| CPU Java cao + GC pause nhiều | ARMS JVM metrics/GC log | Heap pressure, high allocation, GC thrashing |
-| CPU Java cao nhưng GC bình thường | Thread dump/JFR | Busy loop, mã tính toán nặng, serialization |
-| RSS tăng nhưng heap ổn định | OS process metrics, native memory | Direct buffers, threads, native allocations |
-| RPS tăng nhưng CPU chỉ thấp-vừa, latency cao | ARMS trace, `iostat`, DB metrics | I/O wait, SQL/network/downstream chậm |
-| Java bị OOM kill không có `java.lang.OutOfMemoryError` | Kernel logs | Host/cgroup OOM killer thay vì JVM exception |
-| JVM `OutOfMemoryError` nhưng host còn RAM | JVM logs, heap config | Heap `-Xmx` hoặc resource limit quá thấp |
-| Log file tăng đột biến | `du`, log level, deploy diff | DEBUG/TRACE, exception loop, recursive logging |
+| High Java CPU + frequent GC pauses | ARMS JVM metrics/GC logs | Heap pressure, high allocation, GC thrashing |
+| High Java CPU yet normal GC | Thread dump/JFR | Busy loop, heavy computation, serialization |
+| RSS climbs while heap stays flat | OS process metrics, native memory | Direct buffers, threads, native allocations |
+| RPS rises yet CPU stays low–medium, latency high | ARMS traces, `iostat`, DB metrics | I/O wait, slow SQL/network/downstream |
+| Java OOM-killed without `java.lang.OutOfMemoryError` | Kernel logs | Host/cgroup OOM killer instead of JVM exception |
+| JVM `OutOfMemoryError` yet host has free RAM | JVM logs, heap config | Heap `-Xmx` or container limit too small |
+| Log files balloon | `du`, log level, deploy diff | DEBUG/TRACE, exception loop, recursive logging |
 
-Một `java.lang.OutOfMemoryError` do JVM phát sinh và Linux **OOM killer** là hai cơ chế khác nhau. Phải kiểm tra log cả hai bên.
+A JVM-thrown `java.lang.OutOfMemoryError` and Linux **OOM killer** are distinct mechanisms. Check logs on both sides.
 
-### 12.2. Thu thập dữ liệu JVM theo mức rủi ro
+### 12.2. Risk-Aware JVM Data Collection
 
 ~~~bash
-# Kiểm tra phiên bản JVM và process Java khi tool tương ứng tồn tại.
+# Check JVM version and Java processes when tools are present.
 java -version
 ps -eo pid,%cpu,%mem,rss,comm,args --sort=-%cpu | head -n 20
 
-# Lệnh jcmd chạy dưới user có quyền attach tương ứng;
-# một số lệnh JVM phụ thuộc JDK, build, version và có overhead.
+# Run jcmd as the user permitted to attach;
+# some commands depend on JDK, build, version, and add overhead.
 jcmd -l
 jcmd 12345 GC.heap_info
 jcmd 12345 Thread.print
 ~~~
 
-`12345` là PID giả định. Trên JVM rất lớn hoặc đang bão hòa, thread dump có thể tốn tài nguyên, xuất nhiều dữ liệu nhạy cảm và ảnh hưởng latency; chỉ chạy theo runbook. **Không** bật heap dump `-XX:+HeapDumpOnOutOfMemoryError` rồi ghi vào phân vùng đang 100% mà không có chỗ chứa; heap dump có thể rất lớn và chứa dữ liệu nhạy cảm.
+`12345` is a placeholder PID. On massive or saturated JVMs, thread dumps add overhead, emit sensitive data, and affect latency; run only per runbook. **Never** enable `-XX:+HeapDumpOnOutOfMemoryError` pointing to a 100%-full partition with no space; heap dumps can be huge and contain sensitive data.
 
-Tính dung lượng dự phòng cho **Xmx + metaspace + direct memory + thread stacks + OS + agents**; đo process RSS và số luồng thật. Với Java chạy trong container Docker/ACK trên ECS, cần kiểm tra cgroup limits và metrics container, không chỉ metric host.
+Budget headroom for **Xmx + metaspace + direct memory + thread stacks + OS + agents**; measure real process RSS and thread counts. When Java runs inside Docker/ACK containers on ECS, inspect cgroup limits and container metrics rather than host metrics alone.
 
-### 12.3. Khắc phục theo lớp
+### 12.3. Layered Remediation
 
-**Tầng request:** rate limiting, bulkhead, timeout và giảm tải endpoint không cốt lõi để bảo vệ SLO; cẩn trọng không đánh rơi giao dịch đã nhận bền vững.
+**Request layer:** rate limiting, bulkheads, timeouts, and shedding non-core endpoints to protect SLOs; be careful not to drop durably accepted transactions.
 
-**Tầng ứng dụng:** giới hạn request concurrency, pagination/streaming, tối ưu query và batch; đặt giới hạn queue và connection pool, giảm tải GC.
+**Application layer:** cap request concurrency, use pagination/streaming, tune queries and batches; bound queues and connection pools, reduce GC pressure.
 
-**Tầng hạ tầng:** tăng ECS instance type nếu profiling cho thấy CPU/RAM vật lý không đủ; mở rộng ngang với ALB/ASG cho API stateless, giữ state trong RDS/OSS hoặc dịch vụ phù hợp. Kiểm tra Auto Scaling có đủ quota/capacity và số replica tối thiểu.
+**Infrastructure layer:** upgrade ECS instance type if profiling proves physical CPU/RAM insufficiency; scale horizontally with ALB/ASG for stateless APIs while keeping state in RDS/OSS or appropriate stores. Confirm Auto Scaling has quota/capacity and minimum replicas.
 
-**Tầng sự cố:** một restart có kiểm soát có thể là giải pháp khôi phục tạm thời nếu memory leak chưa sửa; phải lưu bằng chứng, mở ticket sửa code và quan sát tái phát.
+**Incident layer:** a controlled restart can provide temporary recovery for an unpatched memory leak; preserve evidence, open a code-fix ticket, and monitor for recurrence.
 
-## 13. Kế hoạch khôi phục nhanh nhưng không đánh đổi tính đúng đắn
+## 13. Fast Recovery Without Sacrificing Correctness
 
-### 13.1. Thứ tự ưu tiên khi sự cố đang ảnh hưởng người dùng
+### 13.1. Priority Order During User-Facing Incidents
 
-1. **Giữ dữ liệu và quyền:** không làm mất giao dịch, tắt xác thực, xóa backup hay ghi đè disk.
-2. **Giảm tải không thiết yếu:** hoãn batch, giảm worker concurrency, chặn lưu lượng bất thường theo chính sách.
-3. **Duy trì core service:** nếu có nhiều ECS sau ALB, drain instance bị ảnh hưởng và để replica khỏe phục vụ.
-4. **Chọn hành động phù hợp nút nghẽn:** CPU → tối ưu/tăng compute; RAM → giảm memory pressure/sửa leak; disk space → cleanup có kiểm chứng hoặc resize; disk I/O → giảm IOPS/đổi performance.
-5. **Thu thập chứng cứ trước thay đổi lớn:** metric, logs, trạng thái disk, JVM, request ID và event.
-6. **Thực thi theo change/incident:** owner, executor, observer, phương án rollback, mốc thời gian và điều kiện dừng.
+1. **Preserve data and permissions:** never lose transactions, disable auth, delete backups, or overwrite disks.
+2. **Shed non-essential load:** defer batches, lower worker concurrency, block anomalous traffic per policy.
+3. **Keep core service up:** with multiple ECS instances behind ALB, drain the failing instance and let healthy replicas serve.
+4. **Match action to bottleneck:** CPU → optimize/scale compute; RAM → cut memory pressure/fix leaks; disk space → verified cleanup or resize; disk I/O → reduce IOPS/upgrade performance.
+5. **Preserve evidence before major changes:** metrics, logs, disk state, JVM stats, request IDs, and events.
+6. **Execute under change/incident control:** owner, executor, observer, rollback plan, timestamps, and stop conditions.
 
-### 13.2. Hướng xử lý nhanh theo mức độ
+### 13.2. Quick Response by Impact Level
 
-| Mức ảnh hưởng | Hành động phù hợp | Không nên làm |
+| Impact Level | Appropriate Action | Avoid Doing |
 | --- | --- | --- |
-| Một ECS lỗi, còn backend khỏe | Rút khỏi ALB/ASG theo quy trình rồi điều tra | Force restart toàn cụm |
-| CPU spike 3 phút nhưng SLO ổn | Quan sát/thu metric và nguồn workload | Nâng type ngay không có dữ liệu |
-| Java OOM và 5xx tăng | Bảo vệ traffic, lưu OOM/GC evidence, restart/rollout khi cần | Chỉ tăng `-Xmx` vượt RAM host |
-| Root filesystem 100% | Chụp snapshot, xác định file an toàn, resize nếu cần | Xóa `/var/lib` hoặc DB WAL |
-| Disk I/O bão hòa | Xác định process và latency, throttle backup/batch | Chỉ tăng GB mà bỏ qua IOPS |
-| ECS không truy cập được | Xem status/events/VNC/health diagnostics | Reset toàn bộ OS hoặc force reboot trước khi triage |
+| One ECS failing, healthy backends remain | Drain from ALB/ASG per procedure and investigate | Force-restart the whole cluster |
+| 3-min CPU spike with healthy SLOs | Observe/capture metrics and workload source | Upgrade type blindly without data |
+| Java OOM and rising 5xx | Protect traffic, save OOM/GC evidence, controlled restart/rollout | Raise `-Xmx` past host RAM |
+| Root filesystem 100% | Snapshot, identify safe files, resize if needed | Delete `/var/lib` or DB WAL |
+| Disk I/O saturated | Identify process and latency, throttle backups/batches | Buy more GB while ignoring IOPS |
+| ECS unreachable | Check status/events/VNC/health diagnostics | Reset whole OS or force reboot before triage |
 
-## 14. Chống tái diễn bằng giám sát và capacity planning
+## 14. Preventing Recurrence via Monitoring and Capacity Planning
 
-### 14.1. Alert phải phản ánh xu hướng và ảnh hưởng
+### 14.1. Alerts Must Reflect Trends and Impact
 
-| Tín hiệu | Ngưỡng minh họa | Điều cần phối hợp |
+| Signal | Illustrative Threshold | Correlate With |
 | --- | --- | --- |
-| CPU utilization | Trên 85% trong 10 phút | RPS, p95, t-series credit balance |
-| Load average | Cao hơn số vCPU kéo dài | `wa`/D-state để tránh nhầm CPU |
-| MemAvailable | Dưới 10% trong 5 phút | Swap in/out, JVM RSS, OOM events |
-| OOM killer events | Bất kỳ event với workload P0/P1 | Incident ngay, kiểm tra process/cgroup |
-| Filesystem Use% | Warning 80%, critical 90% | Dự báo tốc độ tăng, đúng mount |
-| Inode IUse% | Warning 80%, critical 95% | Số file nhỏ, workload |
-| Disk `await`/IOPS | Vượt baseline/SLO và giới hạn disk | Instance IOPS limit, request latency |
-| ECS t5/t6 CPU credit balance | Credit gần cạn khi CPU vượt baseline | Tải nền kéo dài và mode/billing |
-| Spring Boot 5xx/p95 | Vượt service SLO | Endpoint, trace ID, dependency |
+| CPU utilization | > 85% for 10 min | RPS, p95, t-series credit balance |
+| Load average | Sustained above vCPU count | `wa`/D-state to avoid misreading CPU |
+| MemAvailable | < 10% for 5 min | Swap in/out, JVM RSS, OOM events |
+| OOM killer events | Any event on P0/P1 workloads | Immediate incident, inspect process/cgroup |
+| Filesystem Use% | Warning 80%, critical 90% | Growth rate forecast, exact mount |
+| Inode IUse% | Warning 80%, critical 95% | Small file counts, workload |
+| Disk `await`/IOPS | Exceeds baseline/SLO and disk cap | Instance IOPS cap, request latency |
+| ECS t5/t6 CPU credit balance | Credits near depletion while CPU above baseline | Sustained baseline load and mode/billing |
+| Spring Boot 5xx/p95 | Breaches service SLO | Endpoint, trace ID, dependencies |
 
-Ngưỡng chỉ là **ví dụ thiết kế**. CloudMonitor agent phải hoạt động để lấy nhiều chỉ số **guest OS**, và các alert metric cần kiểm tra cú pháp/tên thật trên console. Đối với nhiều service, nên alert theo **percentile, rate of change và dự báo thời gian đến lúc đầy** thay vì chỉ một số snapshot.
+Thresholds are **design examples**. The CloudMonitor agent must run to gather many **guest OS** metrics, and metric/alert syntax must be verified in the console. For many services, alert on **percentiles, rate of change, and time-to-full projections** rather than single snapshots.
 
-### 14.2. Dự báo disk-full
+### 14.2. Disk-Full Forecasting
 
-Giả sử partition có **100 GiB**, hiện dùng **80 GiB**, log tăng **3 GiB/ngày** và không có rotation:
+Suppose a partition has **100 GiB**, currently uses **80 GiB**, and logs grow **3 GiB/day** without rotation:
 
 ~~~text
 Available = 100 - 80 = 20 GiB
-TimeToFull = 20 / 3 = khoảng 6,7 ngày
+TimeToFull = 20 / 3 = roughly 6.7 days
 
-Nếu muốn hành động trước ngưỡng 90%:
+To act before the 90% threshold:
 HeadroomTo90 = 90 - 80 = 10 GiB
-TimeTo90 = 10 / 3 = khoảng 3,3 ngày
+TimeTo90 = 10 / 3 = roughly 3.3 days
 ~~~
 
-Đây là phép tính **tuyến tính minh họa**, thực tế log có thể bùng nổ theo lưu lượng và file system có reserved blocks. Dự báo phải dùng **rate theo thời gian và mốc cảnh báo đủ sớm** để chụp snapshot, xử lý log hoặc mở rộng dung lượng.
+This is an **illustrative linear calculation**; real log volume bursts with traffic and filesystems reserve blocks. Forecasts should use **time-series growth rates and early warning thresholds** to snapshot, archive logs, or expand capacity in time.
 
-### 14.3. Thay đổi kiến trúc để ít chạm ngưỡng
+### 14.3. Architectural Changes to Avoid Hitting Limits
 
-- Gửi application logs sang **SLS** và đặt retention/rotation theo yêu cầu điều tra, tránh giữ mãi trên root disk.
-- Lưu file upload/batch output dài hạn ở **OSS/NAS** khi semantics ứng dụng phù hợp, không để root disk làm storage chính.
-- Dùng **RDS** cho database managed nếu phù hợp yêu cầu thay vì tự vận hành DB/log trên ECS có cấu hình quá nhỏ.
-- Dùng **Auto Scaling Group + ALB** cho workload stateless thay vì single point of failure.
-- Phân vùng/đĩa dữ liệu cho log, cache, backup theo nhu cầu; tránh một thư mục tăng khiến root không boot được.
-- Theo dõi **application SLO** song song với ECS metrics; CPU RAM thấp nhưng 5xx cao vẫn là sự cố.
-- Lên lịch capacity review sau mỗi chiến dịch, deploy mới, tăng retention hoặc thay JVM/runtime.
+- Ship application logs to **SLS** with retention/rotation aligned to investigation needs rather than keeping them indefinitely on root disks.
+- Store uploads and long-term batch outputs in **OSS/NAS** when app semantics fit, keeping root disks out of bulk storage.
+- Use managed **RDS** where requirements fit rather than self-hosting DBs/logs on undersized ECS instances.
+- Use **Auto Scaling Groups + ALB** for stateless workloads instead of single points of failure.
+- Separate partitions/data disks for logs, caches, and backups as needed so one growing folder never stops root from booting.
+- Track **application SLOs** alongside ECS metrics; low CPU/RAM with high 5xx is still an incident.
+- Schedule capacity reviews after every campaign, release, retention increase, or JVM/runtime upgrade.
 
-## 15. Runbook mẫu: Spring Boot trên ECS chậm, OOM và disk đầy
+## 15. Sample Runbook: Slow, OOM, and Disk-Full Spring Boot on ECS
 
-**Bối cảnh giả định:** một API Spring Boot chạy trên hai ECS Pay-as-you-go phía sau ALB. Một ECS 4 vCPU/8 GiB RAM, disk hệ thống 40 GiB và data disk 100 GiB. Trong 30 phút, HTTP 5xx tăng từ 0,2% lên 12%, CPU 95%, `/var` đạt 99%, Java restart nhiều lần.
+**Hypothetical context:** a Spring Boot API runs on two Pay-as-you-go ECS instances behind ALB. One ECS has 4 vCPU/8 GiB RAM, 40 GiB system disk, and 100 GiB data disk. Over 30 minutes, HTTP 5xx jumps from 0.2% to 12%, CPU hits 95%, `/var` hits 99%, and Java restarts repeatedly.
 
-### G1 — Thu thập bằng chứng
+### G1 — Collect Evidence
 
 ~~~text
 Incident ID: INC-ECS-2026-001
-Account/region/instance: đối chiếu với CMDB và ECS console
-Business impact: API /orders /checkout có lỗi
-Timeline: 14:05 deploy; 14:12 log tăng; 14:18 CPU tăng; 14:25 OOM
-Lấy: CloudMonitor CPU/memory/disk, ALB 5xx/healthy target,
-     kernel OOM, journal, application log, GC metrics, recent change
+Account/region/instance: cross-check CMDB and ECS console
+Business impact: /orders and /checkout APIs failing
+Timeline: 14:05 deploy; 14:12 log surge; 14:18 CPU spike; 14:25 OOM
+Capture: CloudMonitor CPU/memory/disk, ALB 5xx/healthy targets,
+         kernel OOM, journal, application logs, GC metrics, recent changes
 ~~~
 
-Nếu `/var` 99%, tránh ghi thêm heap dump/core dump lớn vào `/var`. Nếu cần thu artifact, lựa chọn đường lưu trữ an toàn có dung lượng và quyền theo chính sách.
+With `/var` at 99%, avoid writing huge heap dumps or core dumps into `/var`. If artifacts must be collected, pick a safe storage path with capacity and policy approval.
 
-### G2 — Chẩn đoán có thứ tự
+### G2 — Ordered Diagnosis
 
 ~~~bash
-# Chỉ đọc, sau khi chọn đúng ECS.
+# Read-only, after confirming exact ECS.
 date -Is
 df -hT /var
 df -i /var
@@ -669,135 +669,135 @@ sudo journalctl -k --since "2 hours ago" \
 sudo du -xhd1 /var 2>/dev/null | sort -h
 ~~~
 
-Giả định bằng chứng cho thấy: ứng dụng mới bật DEBUG gây log tăng 12 GiB; process Java tạo nhiều object lớn và GC liên tục; disk đầy làm ghi log fail, sau đó memory pressure/OOM. Đây là **giả thuyết phải được chứng minh bằng thời gian và log**, không thể kết luận chỉ từ CPU 95%.
+Suppose evidence shows: the new release enabled DEBUG logging causing 12 GiB of log growth; Java allocates huge objects and thrashes GC; full disk breaks log writes, followed by memory pressure/OOM. This remains a **hypothesis to prove with timestamps and logs**, not a conclusion from 95% CPU alone.
 
-### G3 — Khôi phục dịch vụ có kiểm soát
+### G3 — Controlled Service Recovery
 
-1. Xác minh replica còn lại đủ capacity; **drain backend lỗi** theo runbook ALB.
-2. Rollback bản deploy gây log/GC bất thường theo pipeline được phê duyệt.
-3. Nếu phải giải phóng dung lượng, **snapshot** đúng disk và xử lý **log archive cũ** theo retention; không xóa hệ thống hoặc DB.
-4. Nếu dung lượng vẫn thiếu, mở rộng cloud disk đúng device/FS và xác minh OS đã nhận.
-5. Kiểm tra OOM sau rollout: `MemAvailable`, GC, RSS và API 5xx; không chỉ nhìn process đang chạy.
-6. Đưa ECS trở lại pool theo từng bước, kiểm tra order read/checkout và dữ liệu.
+1. Verify remaining replicas have capacity; **drain the failing backend** per ALB runbook.
+2. Roll back the release causing excessive logging/GC via the approved pipeline.
+3. To reclaim disk space, **snapshot** the exact disk and clean/archive **old logs** per retention; never delete system or DB files.
+4. If space remains tight, expand the cloud disk on the right device/FS and verify OS sees it.
+5. Verify OOM resolution post-rollout: `MemAvailable`, GC, RSS, and API 5xx—do not just check that the process is running.
+6. Return ECS gradually to the pool, verifying order reads/checkouts and data integrity.
 
-### G4 — Xác minh và RCA
+### G4 — Post-Fix Verification and RCA
 
-| Bằng chứng sau sửa | Tiêu chí đạt |
+| Post-Fix Evidence | Passing Criterion |
 | --- | --- |
-| ALB healthy backend | Đủ replica và health checks |
-| 5xx và p95 latency | Về ngưỡng SLO đã duyệt |
-| CPU và `wa` | Về mức nền, không có nghẽn I/O mới |
-| MemAvailable/swap/OOM log | Không còn OOM mới, memory ổn định |
-| Disk Use%/IUse% | Có headroom và rotation/alert |
-| JVM | GC pause/heap và thread ổn định |
-| Nghiệp vụ | Order/checkout không thiếu hoặc nhân đôi |
-| Cost và capacity | Phí disk/instance sau thay đổi được review |
-| Root cause | Đã tạo ticket fix log config/memory allocation và regression test |
+| ALB healthy backends | Full replica count and passing health checks |
+| 5xx and p95 latency | Within approved SLO thresholds |
+| CPU and `wa` | Back to baseline, no new I/O bottleneck |
+| MemAvailable/swap/OOM logs | No new OOMs, stable memory |
+| Disk Use%/IUse% | Headroom restored with rotation/alerts |
+| JVM | Stable GC pauses/heap and threads |
+| Business state | No missing or duplicate orders/checkouts |
+| Cost and capacity | Post-change disk/instance costs reviewed |
+| Root cause | Tickets filed for log config/memory fix and regression tests |
 
-## 16. Bài thực hành: phân loại và sửa ba sự cố ECS
+## 16. Hands-On Labs: Classifying and Fixing Three ECS Incidents
 
-**Yêu cầu:** dùng **ECS lab được cấp quyền**, không cố tạo lỗi OOM/disk full trên production. Nếu không có ECS lab, phân tích dữ liệu mô phỏng và thiết kế runbook. Không bắt buộc thực thi kill/resize trong bài.
+**Requirement:** use an **authorized lab ECS**, never induce OOM or disk-full faults in production. Without a lab ECS, analyze simulated datasets and design runbooks. Destructive kill/resize steps are not mandatory to execute.
 
-### Case A — CPU 100% sau khi chạy batch
+### Case A — 100% CPU After Running a Batch
 
-**Dữ liệu giả định:** 2 vCPU, load 2,8, CPU user 94%, `iowait` 2%, Java process CPU cao; batch vừa tăng workers từ 2 lên 16.
+**Simulated data:** 2 vCPU, load 2.8, CPU user 94%, `iowait` 2%, high Java CPU; batch workers were just bumped from 2 to 16.
 
-Nhiệm vụ:
+Tasks:
 
-1. Xác định nút nghẽn chính là CPU hay disk I/O và nêu chỉ số chứng minh.
-2. Viết các lệnh read-only để thu thập PID, CPU, Java thread/GC và RPS.
-3. Đề xuất giới hạn batch concurrency/timeout, nếu cần thì Auto Scaling/instance type.
-4. Xác định điều kiện dừng batch và kiểm tra ảnh hưởng dữ liệu.
+1. Identify whether the primary bottleneck is CPU or disk I/O and cite proving metrics.
+2. Write read-only commands to capture PID, CPU, Java threads/GC, and RPS.
+3. Propose batch concurrency/timeout caps and Auto Scaling/instance type options if needed.
+4. Define batch stop conditions and data impact checks.
 
-### Case B — RAM cạn, Java bị OOM kill
+### Case B — RAM Exhausted, Java OOM-Killed
 
-**Dữ liệu giả định:** 8 GiB RAM, `MemAvailable` 160 MiB, swap in/out liên tục, kernel log `Killed process ... (java)`; `-Xmx6g` và số thread tăng gấp 4 sau deploy.
+**Simulated data:** 8 GiB RAM, `MemAvailable` 160 MiB, heavy swap in/out, kernel log `Killed process ... (java)`; `-Xmx6g` and thread count quadrupled post-deploy.
 
-Nhiệm vụ:
+Tasks:
 
-1. Phân biệt JVM heap OOM và Linux OOM killer.
-2. Liệt kê các thành phần RAM ngoài heap cần xét.
-3. Đề xuất giảm concurrency, giới hạn thread pool, lấy metrics và sửa code.
-4. Nếu đổi ECS type, trình bày **stop/restart/backup/HA/billing** bắt buộc.
+1. Distinguish JVM heap OOM from Linux OOM killer.
+2. List RAM consumers outside the heap to account for.
+3. Propose reducing concurrency, capping thread pools, capturing metrics, and fixing code.
+4. If upgrading ECS type, outline mandatory **stop/restart/backup/HA/billing** steps.
 
-### Case C — Disk 100% nhưng `du` không tìm thấy 20 GiB
+### Case C — Disk 100% Yet `du` Misses 20 GiB
 
-**Dữ liệu giả định:** `df -hT /var` báo 100%; `du -xhd1 /var` cộng được ít hơn nhiều; `lsof +L1` thấy một Java process giữ file log đã bị xóa dung lượng lớn.
+**Simulated data:** `df -hT /var` reports 100%; `du -xhd1 /var` totals far less; `lsof +L1` reveals a Java process holding a huge deleted log file.
 
-Nhiệm vụ:
+Tasks:
 
-1. Giải thích vì sao `df` và `du` khác nhau.
-2. Đưa cách xử lý an toàn để ứng dụng đóng/reopen log file.
-3. Xây log retention/rotation và alert.
-4. Phân biệt trường hợp khác: `df -i` cũng báo 100% do quá nhiều file nhỏ.
+1. Explain why `df` and `du` disagree.
+2. Provide a safe way for the app to close/reopen log files.
+3. Design log retention/rotation and alerting.
+4. Contrast with another case: `df -i` also hits 100% due to tiny files.
 
-### Bài thực hành mở rộng — Disk đã resize nhưng OS vẫn báo thiếu
+### Extended Lab — Disk Resized in Cloud Yet OS Still Reports Full
 
-Giả định disk `/dev/vdb` 100→150 GiB ở ECS console, nhưng `df -hT /data` vẫn 100 GiB. Hãy xác định:
+Assume `/dev/vdb` grew 100→150 GiB in ECS console, yet `df -hT /data` still shows 100 GiB. Determine:
 
-- Đã resize disk raw chưa?
-- Partition, filesystem và có LVM hay không?
-- Đang dùng ext4 hay XFS?
-- Có snapshot và môi trường thử không?
-- Những lệnh nào chỉ dùng sau khi xác minh đúng device?
-- Sau sửa, kiểm tra bằng `lsblk`, `df`, file I/O và ứng dụng ra sao?
+- Was the raw disk resized?
+- Partitioning, filesystem, and presence of LVM?
+- Is it ext4 or XFS?
+- Are snapshots and a test environment available?
+- Which commands run only after verifying the exact device?
+- Afterward, how do you verify via `lsblk`, `df`, file I/O, and the application?
 
-**Sản phẩm nộp:** bản phân loại nguyên nhân, bảng metric trước/sau, danh sách lệnh chỉ đọc, runbook thay đổi có phê duyệt, phương án dữ liệu/rollback và checklist ngăn tái diễn.
+**Deliverables:** root cause classification, before/after metric table, read-only command list, approved change runbook, data/rollback plan, and recurrence prevention checklist.
 
-## 17. Bảng chẩn đoán nhanh khi vận hành
+## 17. Quick Operational Diagnostic Table
 
-| Dấu hiệu | Kiểm tra đầu tiên | Không nên kết luận vội | Hướng tiếp theo |
+| Sign | First Check | Avoid Jumping To | Next Step |
 | --- | --- | --- | --- |
-| CPU 100%, `us` cao | `top`, `ps`, application traces | “Cloud ECS bị lỗi” | Process/traffic/profiling |
-| CPU thấp, load cao | `vmstat`, `top wa`, `iostat` | “Thiếu vCPU” | I/O queue, disk performance |
-| t6 sau peak chậm | CPU credit balance/mode | “CPU 40% nên còn dư” | Baseline, credits, đổi family |
-| Used RAM 90% | `free -h` Available | “Phải reboot” | Swap, RSS, cache, OOM |
-| OOM killer trong kernel | `journalctl -k` | “GC tuning chắc đủ” | Host/cgroup budget, code/capacity |
-| Java heap OOME | JVM GC/heap logs | “Host toàn bộ RAM đã hết” | Heap limit, leak, allocation |
-| `df` đầy, `du` nhỏ | `lsof +L1` | “Xóa thêm file bất kỳ” | FD còn mở, log rotation |
-| `df -i` 100% | Đếm file theo directory | “Disk còn GB thì OK” | Inode/file lifecycle |
-| Disk đã mua thêm nhưng `df` không đổi | `lsblk`/`findmnt` | “Resize thất bại trên cloud” | Partition/LVM/FS extend |
-| Disk latency cao, còn nhiều GB | `iostat -xz` | “Cần mua thêm GB” | IOPS, throughput, hot process |
-| Mất SSH và app không chạy | ECS status/events/VNC | “Phải force reboot” | Guest OS/network/health diagnosis |
-| Sau reboot tạm hết lỗi | Lịch sử metric/log | “Đã sửa xong” | RCA, memory leak, disk growth |
+| CPU 100%, high `us` | `top`, `ps`, app traces | "Cloud ECS is broken" | Process/traffic/profiling |
+| Low CPU, high load | `vmstat`, `top wa`, `iostat` | "Need more vCPUs" | I/O queue, disk performance |
+| t6 slow after peak | CPU credit balance/mode | "40% CPU means headroom" | Baseline, credits, switch family |
+| Used RAM 90% | `free -h` Available | "Must reboot" | Swap, RSS, cache, OOM |
+| OOM killer in kernel | `journalctl -k` | "GC tuning is enough" | Host/cgroup budget, code/capacity |
+| Java heap OOME | JVM GC/heap logs | "Host RAM is all gone" | Heap limit, leaks, allocations |
+| `df` full, `du` small | `lsof +L1` | "Delete more random files" | Open FDs, log rotation |
+| `df -i` 100% | File count per directory | "Free GB means OK" | Inodes/file lifecycle |
+| Added disk size yet `df` unchanged | `lsblk`/`findmnt` | "Cloud resize failed" | Partition/LVM/FS extension |
+| High disk latency with free GB | `iostat -xz` | "Buy more GB" | IOPS, throughput, hot processes |
+| Lost SSH and app down | ECS status/events/VNC | "Force reboot now" | Guest OS/network/health diagnosis |
+| Reboot temporarily fixes errors | Historical metrics/logs | "Fixed!" | RCA, memory leaks, disk growth |
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Vì sao `load average = 12` trên ECS 4 vCPU chưa đủ để kết luận thiếu CPU?
-2. Điều gì khác nhau giữa `us`, `sy`, `wa` và các process ở trạng thái D?
-3. ECS t5/t6 có thể chậm khi CPU utilization chưa chạm 100% vì sao?
-4. `free -h` báo `used` 90% nhưng `available` 40%; có thể nói bị memory pressure chưa?
-5. Phân biệt `java.lang.OutOfMemoryError` và Linux OOM killer. Cần đọc những log nào?
-6. Tại sao đặt `-Xmx` bằng đúng RAM vật lý của ECS có rủi ro?
-7. Khi `df -h` báo còn dung lượng nhưng thao tác tạo file trả `ENOSPC`, cần kiểm tra gì?
-8. Tại sao xóa một log 40 GiB đôi khi không làm `df` giảm?
-9. Sau khi tăng cloud disk 100→150 GiB qua ECS console, vì sao `df` vẫn có thể thấy 100 GiB?
-10. Nếu file system là XFS, dùng `resize2fs` được không? Với LVM, cần kiểm tra thêm lớp nào?
-11. Tăng disk size và tăng disk IOPS có phải cùng một việc?
-12. ECS CloudMonitor không có biểu đồ RAM dù CPU vẫn hiển thị; giả thuyết và hướng xác minh?
-13. Vì sao force reboot hoặc `kill -9` không nên là bước đầu của incident?
-14. Nếu API đã hồi phục sau restart nhưng RAM tiếp tục tăng mỗi giờ, khi nào mới được đóng incident?
-15. Đổi instance type Pay-as-you-go có thể ảnh hưởng dịch vụ và chi phí ra sao?
+1. Why is `load average = 12` on a 4-vCPU ECS insufficient to conclude CPU starvation?
+2. How do `us`, `sy`, `wa`, and D-state processes differ?
+3. Why can a t5/t6 ECS crawl before CPU utilization hits 100%?
+4. `free -h` reports `used` 90% and `available` 40%; can you declare memory pressure?
+5. Distinguish `java.lang.OutOfMemoryError` from the Linux OOM killer. Which logs should you read?
+6. Why is setting `-Xmx` equal to physical ECS RAM risky?
+7. When `df -h` shows free space yet creating files returns `ENOSPC`, what must you inspect?
+8. Why does deleting a 40 GiB log sometimes leave `df` unchanged?
+9. After expanding a cloud disk 100→150 GiB in ECS console, why might `df` still show 100 GiB?
+10. If the filesystem is XFS, can you run `resize2fs`? With LVM, which extra layers must be checked?
+11. Are increasing disk size and increasing disk IOPS the same operation?
+12. ECS CloudMonitor shows CPU graphs yet no RAM graph; what are the hypothesis and check?
+13. Why shouldn't force reboot or `kill -9` be the first step of an incident?
+14. If the API recovers after a restart yet RAM climbs hourly, when may you close the incident?
+15. How can changing a Pay-as-you-go instance type affect availability and cost?
 
-## 19. Tài liệu Alibaba Cloud tham khảo
+## 19. Alibaba Cloud References
 
-Tài liệu chính thức dùng để đối chiếu các thay đổi về ECS console, phiên bản guest OS, disk type và giới hạn instance tại thời điểm thực thi:
+Official docs serve as references for changes in ECS console layout, guest OS versions, disk types, and instance limits at execution time:
 
-1. [ECS — Monitor and troubleshoot performance issues](https://www.alibabacloud.com/help/en/ecs/monitoring-and-troubleshooting-for-performance-issues) — CPU, memory, disk, network và CloudMonitor agent.
-2. [ECS — Identify and troubleshoot instance issues](https://www.alibabacloud.com/help/en/ecs/user-guide/identify-and-troubleshoot-instance-issues) — monitoring, health diagnosis và system events.
-3. [ECS — High CPU utilization or load on Linux](https://www.alibabacloud.com/help/en/ecs/support/query-and-case-analysis-linux-cpu-load) — process CPU, load, I/O wait và kernel.
-4. [ECS — High CPU utilization on Windows](https://www.alibabacloud.com/help/en/ecs/what-do-i-do-if-cpu-utilization-is-high-on-a-windows-instance) — Resource Monitor và PerfMon.
+1. [ECS — Monitor and troubleshoot performance issues](https://www.alibabacloud.com/help/en/ecs/monitoring-and-troubleshooting-for-performance-issues) — CPU, memory, disk, network, and CloudMonitor agent.
+2. [ECS — Identify and troubleshoot instance issues](https://www.alibabacloud.com/help/en/ecs/user-guide/identify-and-troubleshoot-instance-issues) — monitoring, health diagnosis, and system events.
+3. [ECS — High CPU utilization or load on Linux](https://www.alibabacloud.com/help/en/ecs/support/query-and-case-analysis-linux-cpu-load) — process CPU, load, I/O wait, and kernel.
+4. [ECS — High CPU utilization on Windows](https://www.alibabacloud.com/help/en/ecs/what-do-i-do-if-cpu-utilization-is-high-on-a-windows-instance) — Resource Monitor and PerfMon.
 5. [ECS — Burstable instances t5/t6 and CPU credits](https://www.alibabacloud.com/help/en/ecs/user-guide/burst-performance-instance-overview) — baseline, Standard/Unlimited, credit charges.
-6. [ECS — Troubleshoot OOM issues on Linux](https://www.alibabacloud.com/help/en/ecs/support/how-to-solve-the-oom-problem-of-linux-instances) — kernel OOM, logs và remediation.
+6. [ECS — Troubleshoot OOM issues on Linux](https://www.alibabacloud.com/help/en/ecs/support/how-to-solve-the-oom-problem-of-linux-instances) — kernel OOM, logs, and remediation.
 7. [ECS — High memory usage on Linux](https://www.alibabacloud.com/help/en/ecs/support/how-to-deal-with-the-system-high-memory-usage-problems).
 8. [ECS — High memory usage on Windows](https://www.alibabacloud.com/help/en/ecs/support/troubleshooting-and-solutions-for-high-memory-usage-in-windows-system).
-9. [ECS — Resolve full disk space on Linux](https://www.alibabacloud.com/help/en/ecs/user-guide/resolve-the-issue-of-insufficient-disk-space-on-a-linux-instance) — disk usage, inode, deleted-open files.
-10. [ECS — Resize a cloud disk on Linux](https://www.alibabacloud.com/help/en/ecs/user-guide/resize-linux-cloud-disks) — raw disk và partition/file system extension.
-11. [ECS — Resize a cloud disk on Windows](https://www.alibabacloud.com/help/en/ecs/user-guide/resize-windows-cloud-disks) — Disk Management, partition/volume.
+9. [ECS — Resolve full disk space on Linux](https://www.alibabacloud.com/help/en/ecs/user-guide/resolve-the-issue-of-insufficient-disk-space-on-a-linux-instance) — disk usage, inodes, deleted-open files.
+10. [ECS — Resize a cloud disk on Linux](https://www.alibabacloud.com/help/en/ecs/user-guide/resize-linux-cloud-disks) — raw disk and partition/filesystem extension.
+11. [ECS — Resize a cloud disk on Windows](https://www.alibabacloud.com/help/en/ecs/user-guide/resize-windows-cloud-disks) — Disk Management, partitions/volumes.
 12. [ECS — High disk I/O load on Linux](https://www.alibabacloud.com/help/en/ecs/support/troubleshooting-and-solution-for-high-disk-i-o-load-in-linux-system) — `iostat`, `iotop`, IOPS/throughput.
-13. [ECS — Change pay-as-you-go instance type](https://www.alibabacloud.com/help/en/ecs/user-guide/change-the-instance-type-of-a-pay-as-you-go-instance) — stop/start và giới hạn.
-14. [ECS — Change subscription instance type](https://www.alibabacloud.com/help/en/ecs/user-guide/change-the-instance-types-of-subscription-instances) — restart và compatibility.
+13. [ECS — Change pay-as-you-go instance type](https://www.alibabacloud.com/help/en/ecs/user-guide/change-the-instance-type-of-a-pay-as-you-go-instance) — stop/start and limits.
+14. [ECS — Change subscription instance type](https://www.alibabacloud.com/help/en/ecs/user-guide/change-the-instance-types-of-subscription-instances) — restart and compatibility.
 15. [ECS — Restart instances safely](https://www.alibabacloud.com/help/en/ecs/user-guide/restart-instances) — normal vs force reboot.
-16. [ECS — Troubleshoot Linux instance downtime](https://www.alibabacloud.com/help/en/ecs/support/troubleshoot-instance-panic-issues) — OOM, kernel panic và self-service diagnostics.
+16. [ECS — Troubleshoot Linux instance downtime](https://www.alibabacloud.com/help/en/ecs/support/troubleshoot-instance-panic-issues) — OOM, kernel panic, and self-service diagnostics.
 
-**Kết quả mong đợi:** mỗi sự cố ECS phải có thể truy ngược được **triệu chứng nghiệp vụ → đúng instance/account/region → metric và log thực → phân biệt CPU/RAM/disk space/inode/I/O → hành động ít rủi ro nhất → xác minh dữ liệu và SLO → RCA và cảnh báo**. Một máy chạy lại sau restart chưa phải là hệ thống đã được sửa nếu nguyên nhân tăng tài nguyên và rủi ro tái phát vẫn còn.
+**Expected outcome:** every ECS incident should trace cleanly from **business symptom → exact instance/account/region → real metrics and logs → distinguishing CPU/RAM/disk space/inodes/I/O → lowest-risk action → data and SLO verification → RCA and alerts**. An instance coming back after a restart does not mean the system is fixed if underlying resource growth and recurrence risks remain.

@@ -1,25 +1,25 @@
-# Conditional field rules: quy tắc trường dữ liệu theo điều kiện nghiệp vụ
+# Conditional Field Rules: Data Field Rules Based on Business Conditions
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong chương **Business Input Rules** của module **Bảo mật logic nghiệp vụ** (mã dịch vụ: SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY), **conditional field rules** là các quy tắc quyết định một trường phải có, được có hay không được có tùy theo dữ liệu và ngữ cảnh nghiệp vụ.
+In the **Business Input Rules** chapter of the **Business Logic Security** module (service code: SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY), **conditional field rules** are rules that determine whether a field is required, optional, or forbidden depending on business data and context.
 
-Ví dụ, hoàn tiền qua chuyển khoản có thể yêu cầu một đích nhận tiền đã được xác minh, còn hoàn về giao dịch gốc lại không được phép kèm một đích nhận khác. Nếu chỉ kiểm tra “field này không rỗng khi phương thức là chuyển khoản”, hệ thống vẫn có thể xử lý sai các tổ hợp còn lại.
+For example, a refund via bank transfer may require a verified bank destination, whereas a refund to the original payment must not include an alternate destination. If you only check "this field is non-empty when the method is bank transfer," the system can still mishandle the remaining combinations.
 
-Lỗi điều kiện trường có thể dẫn đến sửa giá, đổi người nhận, bỏ qua phê duyệt, giữ dữ liệu cũ không còn hợp lệ hoặc gửi cùng một ý định qua các nhánh có mức kiểm soát khác nhau.
+Conditional field flaws can lead to price tampering, changing recipients, bypassing approvals, retaining stale invalid data, or routing the same intent through branches with weaker controls.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Định nghĩa trường bắt buộc, tùy chọn, bị cấm và do server xác lập.
-- Phân biệt thiếu trường, null, rỗng, 0 và false theo hợp đồng.
-- Xây dựng ma trận điều kiện có cả nhánh đúng lẫn nhánh sai.
-- Kiểm tra trạng thái cuối sau PATCH thay vì chỉ kiểm tra các field được gửi.
-- Dùng dữ liệu có thẩm quyền để chọn nhánh và giữ quy tắc đúng khi xử lý đồng thời.
-- Kiểm thử các cách bỏ trường, thêm trường, đổi discriminator và giữ dữ liệu cũ để vượt quy tắc.
+- Define required, optional, forbidden, and server-controlled fields.
+- Distinguish missing fields, null, empty, 0, and false per contract.
+- Build a condition matrix covering both valid and invalid branches.
+- Validate the final state after a PATCH rather than validating only the submitted fields.
+- Use authoritative data to select branches and keep rules accurate under concurrent processing.
+- Test techniques like omitting fields, injecting extra fields, changing discriminators, and keeping stale data to bypass rules.
 
-## 2. Quy tắc theo điều kiện bảo vệ điều gì?
+## 2. What Do Conditional Rules Protect?
 
-Một form có thể hiển thị bankDestinationId chỉ khi người dùng chọn BANK_TRANSFER. Nhưng client có thể gửi trực tiếp:
+A form might display `bankDestinationId` only when the user selects `BANK_TRANSFER`. Yet a client can submit directly:
 
 ~~~json
 {
@@ -28,103 +28,103 @@ Một form có thể hiển thị bankDestinationId chỉ khi người dùng ch�
 }
 ~~~
 
-Nếu backend không quy định tổ hợp này bị cấm, các tầng có thể hiểu khác nhau:
+If the backend does not specify that this combination is forbidden, layers can interpret it differently:
 
 ~~~text
-Validator thấy ORIGINAL_PAYMENT nên không bắt buộc bankDestinationId.
-Mapper vẫn lưu bankDestinationId vì payload có trường đó.
-Worker thấy có bankDestinationId nên chuyển tiền theo đích này.
+Validator sees ORIGINAL_PAYMENT so it does not require bankDestinationId.
+Mapper still saves bankDestinationId because the payload includes that field.
+Worker sees bankDestinationId present so it transfers funds to that destination.
 ~~~
 
-Các lớp đã chọn nhánh khác nhau. Request hợp lệ về kiểu JSON nhưng không hợp lệ về ý nghĩa nghiệp vụ.
+The layers chose different branches. The request is valid JSON by type, yet invalid in business meaning.
 
-Các lỗi tương tự:
+Similar flaws:
 
-| Quy tắc thiếu | Hậu quả có thể xảy ra |
+| Missing rule | Possible consequence |
 |---|---|
-| Chỉ có if, không có else cho trường không được phép | Dữ liệu của nhánh khác vẫn tác động tới xử lý |
-| Xem null giống thiếu field trong mọi thao tác | Không phân biệt giữ nguyên và xóa khi PATCH |
-| Kiểm tra điều kiện trên payload thay vì trạng thái cuối | Dữ liệu cũ không hợp lệ vẫn còn |
-| Tin requiresApproval do client gửi | Chọn nhánh không cần phê duyệt trái chính sách |
-| Cho phép discriminator không nhận diện được rồi dùng mặc định | Né các yêu cầu của một nhánh nhạy cảm |
-| Chỉ kiểm tra ID có tồn tại | Liên kết đích nhận hoặc chứng từ sai tenant/người hưởng lợi |
-| Mỗi tầng có một bộ điều kiện riêng | Validator, lưu trữ và worker thực thi theo các nghĩa khác nhau |
+| Only an `if`, no `else` for forbidden fields | Data from another branch still affects processing |
+| Treating `null` the same as omitted field in every operation | Unable to distinguish keep unchanged vs. clear during PATCH |
+| Checking conditions on payload rather than final state | Invalid stale data remains |
+| Trusting client-sent `requiresApproval` | Selecting a no-approval branch against policy |
+| Allowing unrecognized discriminator and falling back to default | Evading requirements of a sensitive branch |
+| Checking only that an ID exists | Linking destination or evidence from wrong tenant/beneficiary |
+| Each layer has its own condition set | Validator, storage, and worker execute under different meanings |
 
-## 3. Bốn loại quy tắc trường
+## 3. Four Categories of Field Rules
 
-| Loại | Ý nghĩa | Ví dụ |
+| Category | Meaning | Example |
 |---|---|---|
-| Required | Phải có giá trị hợp lệ khi điều kiện áp dụng | BANK_TRANSFER cần bankDestinationId |
-| Optional | Có thể bỏ; nếu có vẫn phải hợp lệ | Ghi chú bổ sung nếu chính sách cho phép |
-| Forbidden | Không được gửi/gắn giá trị trong ngữ cảnh được quy định | ORIGINAL_PAYMENT không có đích chuyển khoản thay thế |
-| Server-controlled | Giá trị do server xác lập, client không được quyết định | approvedBy, tenantId có thẩm quyền, requiresApproval |
+| Required | Must have a valid value when condition applies | `BANK_TRANSFER` requires `bankDestinationId` |
+| Optional | May be omitted; if present must still be valid | Additional notes if policy permits |
+| Forbidden | Must not be sent/attached in the specified context | `ORIGINAL_PAYMENT` has no alternate bank destination |
+| Server-controlled | Determined by server; client cannot decide | `approvedBy`, authoritative `tenantId`, `requiresApproval` |
 
-Required không chỉ có nghĩa field xuất hiện. Một chuỗi toàn khoảng trắng, một ID không được phép hoặc số tiền không hợp lệ vẫn không đáp ứng yêu cầu.
+Required does not merely mean the field appears. A whitespace-only string, an unauthorized ID, or an invalid amount still fails the requirement.
 
-Optional cũng không có nghĩa có thể gửi bất kỳ giá trị nào. Nếu nhận một ID tùy chọn, server vẫn phải kiểm tra quyền và quan hệ của ID đó khi nó xuất hiện.
+Optional also does not mean any value may be sent. If an optional ID is accepted, the server must still verify permissions and relationships for that ID when it appears.
 
-### 3.1. Viết đủ hai nhánh khi nghiệp vụ cần
+### 3.1. Write Both Branches When Business Requires It
 
-Mô tả chưa đủ:
-
-~~~text
-Nếu refundMethod = BANK_TRANSFER thì yêu cầu bankDestinationId.
-~~~
-
-Mô tả đầy đủ hơn cho ví dụ:
+Incomplete specification:
 
 ~~~text
-Nếu refundMethod = BANK_TRANSFER:
-    bankDestinationId phải có và đủ điều kiện.
-
-Nếu refundMethod = ORIGINAL_PAYMENT:
-    không được chọn bankDestinationId;
-    đích hoàn lấy từ giao dịch gốc đã được server xác minh.
+If refundMethod = BANK_TRANSFER then require bankDestinationId.
 ~~~
 
-Không phải mọi else đều phải Forbidden. Có trường thật sự Optional ở nhánh còn lại; cần chọn theo ngữ nghĩa, không theo tiện lợi của DTO.
+More complete specification for the example:
 
-### 3.2. Điều kiện có thể đến từ nhiều nguồn
+~~~text
+If refundMethod = BANK_TRANSFER:
+    bankDestinationId must be present and eligible.
 
-Một trường có thể phụ thuộc:
+If refundMethod = ORIGINAL_PAYMENT:
+    bankDestinationId must not be chosen;
+    refund target comes from the server-verified original payment.
+~~~
 
-- Discriminator do client được phép chọn, như loại phương thức.
-- Loại đối tượng được đọc từ server.
-- Trạng thái hoặc revision hiện tại.
-- Quyền actor trong đúng tenant và object scope.
-- Chính sách rủi ro/hạn mức áp dụng.
-- Giá trị của các trường khác.
-- Hành động đang thực hiện: tạo, sửa bản nháp hay xác nhận.
+Not every `else` branch must be Forbidden. Some fields are genuinely Optional in the alternate branch; choose based on semantics, not DTO convenience.
 
-Điều kiện do client đề xuất phải được kiểm tra. Điều kiện có thẩm quyền từ server không được bị thay bằng một flag do client tự khai.
+### 3.2. Conditions Can Come from Multiple Sources
 
-### 3.3. Nhiều quy tắc không được triệt tiêu nhau ngầm
+A field may depend on:
 
-Ví dụ một rule yêu cầu explanation, rule khác lại cấm explanation trong cùng ngữ cảnh. Đây là xung đột cần giải quyết trong chính sách hoặc dữ liệu điều kiện.
+- Client-selectable discriminator, such as method type.
+- Object type read from the server.
+- Current state or revision.
+- Actor permissions within the right tenant and object scope.
+- Applicable risk/limit policy.
+- Values of other fields.
+- Action being performed: create, edit draft, or submit/confirm.
 
-Không chọn rule cuối trong danh sách để ghi đè tùy ý. Các ràng buộc cùng áp dụng phải được thỏa đồng thời, hoặc có thứ tự ưu tiên được đặc tả rõ.
+Client-proposed conditions must be validated. Authoritative conditions from the server must never be replaced by a self-declared client flag.
 
-Thiếu facts để xác định nhánh không đồng nghĩa chọn nhánh ít kiểm soát hơn.
+### 3.3. Multiple Rules Must Not Silently Cancel Each Other Out
 
-## 4. Phân biệt trạng thái có mặt của dữ liệu
+For example, one rule requires `explanation`, while another rule forbids `explanation` in the same context. That is a conflict that must be resolved in policy or conditional data.
 
-| Input | Ý nghĩa cần đặc tả |
+Do not arbitrarily pick the last rule in a list to override earlier ones. Simultaneously applicable constraints must all be satisfied together, or have an explicitly specified precedence order.
+
+Lacking facts to determine a branch never means choosing the less restrictive branch.
+
+## 4. Distinguish Data Presence States
+
+| Input | Semantics to specify |
 |---|---|
-| Không có key | Caller không cung cấp field; trong PATCH có thể là giữ nguyên |
-| key có giá trị null | Caller gửi null; có thể là lệnh xóa nếu hợp đồng cho phép |
-| Chuỗi rỗng | Có giá trị chuỗi nhưng không có nội dung |
-| Chuỗi chỉ khoảng trắng | Cần chuẩn hóa/kiểm tra nội dung theo hợp đồng |
-| Số 0 | Một giá trị số; hợp lệ hay không tùy field |
-| Boolean false | Một giá trị boolean có thể hoàn toàn hợp lệ |
-| Danh sách rỗng | Có tập rỗng; khác với chưa gửi danh sách |
+| Missing key | Caller did not provide field; in PATCH may mean keep unchanged |
+| Key with value `null` | Caller sent null; may be a clear instruction if contract permits |
+| Empty string | String value present with no content |
+| Whitespace-only string | Must normalize/validate content per contract |
+| Number `0` | Numeric value; valid or invalid depending on field |
+| Boolean `false` | Boolean value that may be completely valid |
+| Empty list | Empty collection present; distinct from omitting the list |
 
-Không dùng một kiểm tra “falsy” chung để suy ra field bị thiếu. False có thể là câu trả lời hợp lệ, trong khi amount=0 có thể bị cấm bởi quy tắc số tiền dương.
+Do not use a generic "falsy" check to infer a field is missing. `false` can be a valid answer, while `amount=0` can be forbidden by a positive-amount rule.
 
-### 4.1. DTO nullable có thể làm mất thông tin
+### 4.1. Nullable DTOs Can Lose Information
 
-Nếu binder ánh xạ cả không có key và key=null thành cùng một giá trị null, tầng PATCH không còn biết caller muốn giữ nguyên hay xóa.
+If the binder maps both missing key and `key=null` to the same `null` value, the PATCH layer can no longer tell whether the caller wants to keep unchanged or clear.
 
-Có thể dùng kiểu biểu diễn presence rõ ràng, chẳng hạn:
+You can use a type that explicitly represents presence, such as:
 
 ~~~text
 FieldUpdate<T> =
@@ -133,89 +133,89 @@ FieldUpdate<T> =
     Set(value)
 ~~~
 
-Tên kiểu tùy dự án. Điều quan trọng là không đánh mất ý định trước khi áp dụng quy tắc.
+Type names vary by project. What matters is not losing intent before applying rules.
 
-### 4.2. Chuẩn hóa phải có hợp đồng
+### 4.2. Normalization Must Have a Contract
 
-Có thể chuẩn hóa khoảng trắng của explanation trước khi kiểm tra độ dài/nội dung. Với discriminator, ID và mã nghiệp vụ, cần quy định rõ có cho phép chuẩn hóa hay phải khớp chính xác.
+Whitespace in `explanation` can be normalized before checking length/content. For discriminators, IDs, and business codes, specify clearly whether normalization is allowed or exact matching is required.
 
-Không tự sửa một giá trị lạ thành phương thức mặc định. Không loại bỏ field bị cấm trước khi validator kịp phát hiện rồi để một tầng khác vẫn dùng giá trị thô.
+Do not silently coerce an unrecognized value into a default method. Do not strip forbidden fields before the validator can detect them and then leave another layer still reading raw values.
 
-Các tầng phải xử lý cùng một biểu diễn đã được chấp nhận.
+All layers must operate on the same accepted representation.
 
-### 4.3. Đầu vào mơ hồ cần được xử lý sớm
+### 4.3. Ambiguous Input Must Be Handled Early
 
-Nếu payload có key trùng nhau hoặc biểu diễn không được hợp đồng hỗ trợ, các parser có thể không thống nhất giá trị hiệu lực.
+If a payload contains duplicate keys or representations unsupported by the contract, parsers may disagree on the effective value.
 
-Với các field quyết định nhánh nhạy cảm, nên dùng chính sách decode rõ ràng và nhất quán, chẳng hạn từ chối key trùng trước khi xử lý nghiệp vụ. Không để gateway kiểm tra một refundMethod còn handler sử dụng refundMethod khác từ cùng payload.
+For fields deciding sensitive branches, use an explicit, consistent decoding policy—such as rejecting duplicate keys before business processing. Never let the gateway inspect one `refundMethod` while the handler uses another `refundMethod` from the same payload.
 
-## 5. Ma trận quy tắc cho yêu cầu hoàn tiền
+## 5. Rule Matrix for Refund Requests
 
-Chính sách dưới đây là ví dụ phục vụ học tập:
+The policy below is an example for learning purposes:
 
-- Request được tạo trong tenant đã kiểm chứng và gắn với một payment hợp lệ.
-- Có hai phương thức: ORIGINAL_PAYMENT và BANK_TRANSFER.
-- Không phải actor/payment nào cũng được dùng BANK_TRANSFER; server xác định tập phương thức được phép.
-- Số tiền là số nguyên theo đơn vị nhỏ nhất mà hệ thống quy định cho currency của payment.
-- Lý do gồm ORDER_CANCELLED và OTHER.
-- ORDER_CANCELLED chỉ được chấp nhận khi facts phía server xác nhận điều kiện hủy đơn phù hợp.
-- Cách xác định cần phê duyệt do server thực hiện, không nhận một flag tắt phê duyệt.
+- Requests are created within a verified tenant and bound to a valid payment.
+- There are two methods: `ORIGINAL_PAYMENT` and `BANK_TRANSFER`.
+- Not every actor/payment may use `BANK_TRANSFER`; the server determines the allowed method set.
+- Amount is an integer in the smallest unit defined by the system for the payment's currency.
+- Reasons include `ORDER_CANCELLED` and `OTHER`.
+- `ORDER_CANCELLED` is accepted only when server-side facts confirm matching order-cancellation conditions.
+- Approval requirements are determined by the server; no approval-bypass flag is accepted.
 
-### 5.1. Quy tắc khi tạo mới
+### 5.1. Rules on Creation
 
-| Field | ORIGINAL_PAYMENT | BANK_TRANSFER |
+| Field | `ORIGINAL_PAYMENT` | `BANK_TRANSFER` |
 |---|---|---|
-| paymentId | Bắt buộc; đúng tenant và scope | Bắt buộc; đúng tenant và scope |
-| refundMethod | Bắt buộc; đúng enum và được policy cho phép | Bắt buộc; đúng enum và được policy cho phép |
-| amountMinor | Bắt buộc; số dương, hợp lệ theo payment | Bắt buộc; số dương, hợp lệ theo payment |
-| bankDestinationId | Bị cấm | Bắt buộc; đích nhận đủ điều kiện |
-| reasonCode | Bắt buộc, thuộc tập hỗ trợ | Bắt buộc, thuộc tập hỗ trợ |
-| explanation | Theo rule reasonCode bên dưới | Theo rule reasonCode bên dưới |
-| requiresApproval, approvedBy, status | Client không được quyết định | Client không được quyết định |
-| tenantId có thẩm quyền, currency | Server xác lập theo context/payment | Server xác lập theo context/payment |
+| `paymentId` | Required; right tenant and scope | Required; right tenant and scope |
+| `refundMethod` | Required; valid enum and policy-permitted | Required; valid enum and policy-permitted |
+| `amountMinor` | Required; positive, valid per payment | Required; positive, valid per payment |
+| `bankDestinationId` | Forbidden | Required; eligible destination |
+| `reasonCode` | Required, in supported set | Required, in supported set |
+| `explanation` | Per `reasonCode` rule below | Per `reasonCode` rule below |
+| `requiresApproval`, `approvedBy`, `status` | Client cannot decide | Client cannot decide |
+| Authoritative `tenantId`, `currency` | Server sets from context/payment | Server sets from context/payment |
 
-Trong hợp đồng CREATE minh họa, một field bị cấm không được gửi kể cả với null. Chọn chính sách từ chối rõ ràng để caller sửa request và không để dữ liệu của nhánh khác tồn tại trong pipeline.
+In the illustrative CREATE contract, a forbidden field must not be sent even as `null`. Choose explicit rejection so the caller fixes the request and data from another branch never enters the pipeline.
 
-### 5.2. Quy tắc theo reasonCode
+### 5.2. Rules by `reasonCode`
 
-| reasonCode | explanation | Facts bổ sung |
+| `reasonCode` | `explanation` | Additional facts |
 |---|---|---|
-| OTHER | Bắt buộc có nội dung sau chuẩn hóa, trong giới hạn độ dài | Các điều kiện hoàn tiền chung vẫn áp dụng |
-| ORDER_CANCELLED | Bị cấm trong hợp đồng minh họa | Server xác nhận trạng thái/quan hệ đơn hàng phù hợp |
+| `OTHER` | Required with content after normalization, within length limit | General refund conditions still apply |
+| `ORDER_CANCELLED` | Forbidden in the illustrative contract | Server confirms matching order status/relationship |
 
-Ví dụ chọn giới hạn explanation tối đa 1.000 ký tự theo quy ước đếm của ứng dụng. Con số và cách đếm phải được thống nhất giữa API, lưu trữ và UI; không có một giới hạn đúng cho mọi sản phẩm.
+For example, choose a maximum `explanation` limit of 1,000 characters under the application's counting convention. The limit and counting method must align across API, storage, and UI; there is no single limit right for every product.
 
-Nếu một reason code làm giảm yêu cầu bằng chứng hoặc thay đổi quy trình phê duyệt, server phải có căn cứ cho việc áp dụng nhánh đó. Không coi lời khai reasonCode là bằng chứng sự kiện đã xảy ra.
+If a reason code relaxes evidence requirements or changes the approval workflow, the server must have grounds for applying that branch. Never treat a self-declared `reasonCode` as proof that an event occurred.
 
-### 5.3. Bốn tổ hợp cần được hiểu đầy đủ
+### 5.3. Four Combinations That Must Be Fully Understood
 
 ~~~text
 ORIGINAL_PAYMENT + OTHER:
-  không có bankDestinationId
-  có explanation hợp lệ
+  no bankDestinationId
+  valid explanation
 
 ORIGINAL_PAYMENT + ORDER_CANCELLED:
-  không có bankDestinationId
-  không có explanation
-  facts hủy đơn hợp lệ
+  no bankDestinationId
+  no explanation
+  valid order-cancellation facts
 
 BANK_TRANSFER + OTHER:
-  có bankDestinationId đủ điều kiện
-  có explanation hợp lệ
+  eligible bankDestinationId
+  valid explanation
 
 BANK_TRANSFER + ORDER_CANCELLED:
-  có bankDestinationId đủ điều kiện
-  không có explanation
-  facts hủy đơn hợp lệ
+  eligible bankDestinationId
+  no explanation
+  valid order-cancellation facts
 ~~~
 
-Mỗi tổ hợp vẫn phải đáp ứng quyền actor, trạng thái, số tiền và chính sách phương thức.
+Every combination must still satisfy actor permissions, state, amount, and method policy.
 
-Không thể chỉ kiểm thử mỗi BANK_TRANSFER cần destination rồi kết luận toàn bộ ma trận đã an toàn.
+You cannot test only that `BANK_TRANSFER` requires a destination and conclude the entire matrix is safe.
 
-## 6. Ví dụ request và cách diễn giải
+## 6. Request Examples and Interpretation
 
-### 6.1. Hoàn về giao dịch gốc với lý do khác
+### 6.1. Refund to Original Payment with Other Reason
 
 ~~~json
 {
@@ -223,13 +223,13 @@ Không thể chỉ kiểm thử mỗi BANK_TRANSFER cần destination rồi kế
   "refundMethod": "ORIGINAL_PAYMENT",
   "amountMinor": 150000,
   "reasonCode": "OTHER",
-  "explanation": "Điều chỉnh theo kết quả xử lý yêu cầu hỗ trợ."
+  "explanation": "Adjustment per support case resolution."
 }
 ~~~
 
-Request có cấu trúc phù hợp. Server vẫn phải xác minh payment, scope, trạng thái và điều kiện số tiền. Không nhận một tài khoản thay thế từ body để ghi đè đích hoàn của giao dịch gốc.
+The request has a valid structure. The server must still verify the payment, scope, state, and amount conditions. Never accept an alternate account from the body to override the original payment's refund target.
 
-### 6.2. Chuyển khoản sau khi đơn được hủy
+### 6.2. Bank Transfer After Order Cancellation
 
 ~~~json
 {
@@ -241,17 +241,17 @@ Request có cấu trúc phù hợp. Server vẫn phải xác minh payment, scope
 }
 ~~~
 
-Ngoài cấu trúc, server cần xác nhận:
+Beyond structure, the server needs to confirm:
 
-- Actor được dùng nhánh BANK_TRANSFER trên payment này.
-- Đích destination-12 thuộc đúng quan hệ tenant/người nhận được chính sách cho phép.
-- Đích còn active, đã được xác minh và được dùng cho hành động này.
-- Facts liên quan đơn hàng đáp ứng reasonCode.
-- Số tiền và currency lấy/đối chiếu theo nguồn có thẩm quyền.
+- The actor is permitted to use `BANK_TRANSFER` on this payment.
+- `destination-12` belongs to a tenant/beneficiary relationship permitted by policy.
+- The destination is active, verified, and usable for this action.
+- Order-related facts support `reasonCode`.
+- Amount and currency match/come from authoritative sources.
 
-Một ID có tồn tại chưa đủ. Cũng không chấp nhận isVerified=true do client gửi để thay cho trạng thái xác minh của đích nhận.
+An existing ID is not enough. Also never accept `isVerified=true` sent by the client in place of the destination's verification status.
 
-### 6.3. Tổ hợp cần bị chặn
+### 6.3. Combination That Must Be Blocked
 
 ~~~json
 {
@@ -265,38 +265,38 @@ Một ID có tồn tại chưa đủ. Cũng không chấp nhận isVerified=true
 }
 ~~~
 
-Có ít nhất ba vấn đề độc lập:
+There are at least three independent issues:
 
-- explanation không có nội dung hợp lệ.
-- bankDestinationId không được phép trong nhánh ORIGINAL_PAYMENT.
-- requiresApproval là dữ liệu server kiểm soát.
+- `explanation` lacks valid content.
+- `bankDestinationId` is forbidden under the `ORIGINAL_PAYMENT` branch.
+- `requiresApproval` is server-controlled data.
 
-Không “sửa” request bằng cách đổi phương thức sang BANK_TRANSFER chỉ vì thấy destination. Cũng không bỏ mọi field khó xử rồi thực thi theo cách caller chưa được kiểm chứng.
+Do not "fix" the request by switching the method to `BANK_TRANSFER` just because a destination appeared. Also do not strip inconvenient fields and execute in a way the caller never verified.
 
-Có thể trả nhiều lỗi field an toàn trong một response, nhưng không tiết lộ dữ liệu hoặc policy ngoài quyền của actor.
+Multiple safe field errors may be returned in one response, without disclosing data or policies beyond the actor's authority.
 
-## 7. Kiểm tra trên candidate và facts đã chuẩn hóa
+## 7. Validating on the Normalized Candidate and Facts
 
-### 7.1. Tách ba loại trách nhiệm
+### 7.1. Separating Three Kinds of Responsibility
 
 ~~~text
-Decode/API contract:
-  field nào được nhận, kiểu dữ liệu, presence, enum, giới hạn cơ bản.
+Decode / API contract:
+  which fields are accepted, data types, presence, enums, basic bounds.
 
 Conditional domain validation:
-  tổ hợp field trong trạng thái cuối có phù hợp không.
+  whether the field combination in the final state is valid.
 
-Authorization và facts validation:
-  actor được chọn nhánh không; đối tượng liên quan có đủ điều kiện không.
+Authorization and facts validation:
+  whether the actor may choose the branch; whether related objects are eligible.
 ~~~
 
-Có thể tổ chức các lớp theo cách khác, nhưng không được bỏ phần nào.
+Layers can be organized differently, but none of these parts may be omitted.
 
-Chỉ dùng annotation “not blank” trên một field không diễn tả được đầy đủ quan hệ giữa method, reason, trạng thái và đối tượng liên quan.
+Using only a "not blank" annotation on a field cannot express the full relationship among method, reason, state, and related objects.
 
-### 7.2. Java minh họa kiểm tra trạng thái ứng viên
+### 7.2. Illustrative Java for Candidate-State Validation
 
-Mã sau là phác thảo, không phải chương trình độc lập. Candidate đã được chuẩn hóa và giữ đúng ý nghĩa của các thao tác cập nhật. Enum đã được decode nghiêm ngặt; facts đến từ server.
+The code below is a sketch, not a standalone program. The candidate has already been normalized and preserves exact update-operation semantics. Enums are strictly decoded; facts come from the server.
 
 ~~~java
 void validateCandidate(
@@ -354,62 +354,62 @@ void validateCandidate(
 }
 ~~~
 
-requireAbsent trong ví dụ kiểm tra candidate không còn giá trị miền của field. Việc CREATE cấm cả key=null cần được kiểm tra ở lớp presence trước khi mapper làm mất sự khác biệt đó.
+`requireAbsent` in the example checks that the candidate no longer holds a domain value for the field. Forbidding `key=null` in CREATE must be checked at the presence layer before the mapper erases that distinction.
 
-Các helper không dùng Java assert cho kiểm soát bắt buộc. Nguồn facts không truy cập được phải dẫn tới lỗi/chờ phù hợp, không trả true hoặc dùng một hạn mức mặc định rộng hơn.
+Helpers must not use Java `assert` for mandatory controls. An unreachable facts source must lead to an appropriate error/wait state, never returning `true` or using a looser default limit.
 
-### 7.3. Validator không thay thế kiểm tra tại thời điểm quyết định
+### 7.3. Validators Do Not Replace Point-of-Decision Checks
 
-refundableAtSnapshot là số tiền còn lại ở snapshot đang dùng. Lưu một bản nháp không nhất thiết đã giữ chỗ hạn mức.
+`refundableAtSnapshot` is the remaining amount at the snapshot used. Saving a draft does not necessarily reserve the limit.
 
-Khi approve hoặc chi trả, phải kiểm tra lại theo transaction và trạng thái liên quan. Không coi một lần validate lúc tạo draft là quyền tiêu thụ hạn mức vĩnh viễn.
+When approving or disbursing, re-check under the transaction and relevant state. Never treat a draft-creation validation as a permanent entitlement to consume the limit.
 
-Tương tự, nếu destination có thể đổi thông tin nhận tiền, cần ràng buộc việc duyệt/thực thi với đúng version/snapshot hoặc kiểm chứng lại theo chính sách. Một destinationId hợp lệ hôm qua không tự chứng minh mọi nội dung hiện tại của nó đã được duyệt.
+Similarly, if a destination's payout details can change, bind approval/execution to the exact version/snapshot or re-verify per policy. A valid `destinationId` yesterday does not prove all of its current details were approved.
 
-## 8. PATCH phải được kiểm tra trên trạng thái cuối
+## 8. PATCH Must Be Validated on the Final State
 
-### 8.1. Hợp đồng PATCH trong ví dụ
+### 8.1. PATCH Contract in the Example
 
-Bài học chọn quy ước rõ ràng cho endpoint sửa bản nháp:
+The lesson adopts an explicit convention for the draft-editing endpoint:
 
 ~~~text
-Không gửi field:
-    giữ nguyên giá trị hiện tại.
+Field omitted:
+    keep current value unchanged.
 
-Gửi field = null:
-    yêu cầu xóa, chỉ hợp lệ với field được phép clear.
+Field sent as null:
+    request to clear, valid only for clearable fields.
 
-Gửi field = value:
-    đặt giá trị mới sau decode/chuẩn hóa/kiểm tra quyền.
+Field sent with value:
+    set new value after decode / normalization / permission check.
 ~~~
 
-Đây là hợp đồng minh họa của API, không phải giả định rằng mọi endpoint dùng PATCH đều có cùng ngữ nghĩa.
+This is the API's illustrative contract, not an assumption that every PATCH endpoint shares identical semantics.
 
-Trong ví dụ:
+In the example:
 
-- bankDestinationId và explanation có thể nhận lệnh Clear.
-- refundMethod, reasonCode và amountMinor không được clear.
-- paymentId đã gắn với bản nháp không được đổi bằng PATCH này.
-- Trường server-controlled không được cập nhật.
-- Chỉ bản nháp ở trạng thái DRAFT được sửa qua endpoint này.
+- `bankDestinationId` and `explanation` accept Clear commands.
+- `refundMethod`, `reasonCode`, and `amountMinor` cannot be cleared.
+- `paymentId` bound to the draft cannot be changed via this PATCH.
+- Server-controlled fields cannot be updated.
+- Only drafts in `DRAFT` state can be edited through this endpoint.
 
-CREATE và PATCH có thể có hợp đồng presence khác nhau. Null của PATCH là một lệnh clear hợp lệ trong một số trường hợp; không có nghĩa CREATE cũng được gửi một field bị cấm với null.
+CREATE and PATCH may have different presence contracts. `null` in PATCH is a valid clear instruction in certain cases; that does not mean CREATE may send a forbidden field as `null`.
 
-### 8.2. Ghép patch vào bản hiện tại trước khi validate
+### 8.2. Merge the Patch into the Current Record Before Validating
 
-Giả sử bản nháp hiện có:
+Suppose the existing draft has:
 
 ~~~json
 {
   "refundMethod": "BANK_TRANSFER",
   "bankDestinationId": "destination-12",
   "reasonCode": "OTHER",
-  "explanation": "Điều chỉnh theo kết quả hỗ trợ.",
+  "explanation": "Adjustment per support resolution.",
   "amountMinor": 150000
 }
 ~~~
 
-Caller gửi:
+The caller sends:
 
 ~~~json
 {
@@ -417,11 +417,11 @@ Caller gửi:
 }
 ~~~
 
-Nếu chỉ kiểm tra payload, không thấy bankDestinationId và có thể cho qua. Nhưng theo hợp đồng giữ nguyên field không gửi, candidate vẫn có destination-12.
+If only the payload is checked, `bankDestinationId` is absent and might pass. Yet under the contract keeping omitted fields unchanged, the candidate still has `destination-12`.
 
-Candidate đó vi phạm quy tắc ORIGINAL_PAYMENT không có đích chuyển khoản thay thế. Request cần bị từ chối hoặc đi qua một command chuyển phương thức có ngữ nghĩa xóa được công bố rõ.
+That candidate violates the rule that `ORIGINAL_PAYMENT` has no alternate bank destination. The request must be rejected or routed through a method-switching command with clearly published clearing semantics.
 
-Trong endpoint PATCH minh họa, request phù hợp là:
+In the illustrative PATCH endpoint, the proper request is:
 
 ~~~json
 {
@@ -430,13 +430,13 @@ Trong endpoint PATCH minh họa, request phù hợp là:
 }
 ~~~
 
-Lệnh Clear làm candidate không còn đích nhận thay thế, sau đó validator kiểm tra toàn bộ tổ hợp.
+The Clear instruction removes the alternate destination from the candidate, and then the validator checks the entire combination.
 
-Không tự động giữ destination để dùng như fallback nếu hoàn về giao dịch gốc thất bại. Nếu sản phẩm cần fallback thanh toán, nó phải có chính sách, quyền và quy trình riêng.
+Never silently retain the destination as a fallback if refunding to the original payment fails. If the product needs payment fallback, it requires its own policy, permissions, and workflow.
 
-### 8.3. Đổi reason cũng có vấn đề tương tự
+### 8.3. Changing the Reason Has the Same Issue
 
-Đang OTHER với explanation có nội dung, caller chỉ gửi:
+When currently `OTHER` with a populated `explanation`, the caller sends only:
 
 ~~~json
 {
@@ -444,225 +444,225 @@ Không tự động giữ destination để dùng như fallback nếu hoàn về
 }
 ~~~
 
-Candidate vẫn còn explanation, nên không hợp lệ theo ma trận ví dụ.
+The candidate still retains `explanation`, which is invalid under the example matrix.
 
-Caller phải gửi lệnh clear phù hợp; server còn phải xác minh facts hủy đơn. Ngược lại, đổi từ ORDER_CANCELLED sang OTHER phải cung cấp explanation nếu candidate chưa có nội dung hợp lệ.
+The caller must send the appropriate clear instruction; the server must also verify order-cancellation facts. Conversely, switching from `ORDER_CANCELLED` to `OTHER` must supply `explanation` if the candidate does not yet have valid content.
 
-Clear explanation trong khi vẫn OTHER cũng phải bị chặn. Cho phép field nhận lệnh Clear không có nghĩa trạng thái cuối sau Clear luôn hợp lệ.
+Clearing `explanation` while remaining `OTHER` must also be blocked. Allowing a field to accept Clear does not mean the resulting state after Clear is always valid.
 
-### 8.4. Không áp dụng default của CREATE cho PATCH
+### 8.4. Do Not Apply CREATE Defaults to PATCH
 
-Nếu không có refundMethod trong PATCH, không được tự đặt ORIGINAL_PAYMENT như thể đang tạo request mới.
+If `refundMethod` is omitted in PATCH, never default it to `ORIGINAL_PAYMENT` as if creating a new request.
 
-Một default không đúng ngữ cảnh có thể đổi phương thức, làm mất dữ liệu hoặc tránh điều kiện của nhánh đang lưu mà caller không chủ động yêu cầu.
+A context-inappropriate default can switch methods, drop data, or evade the stored branch's conditions without the caller intentionally requesting it.
 
-Tách “không thay đổi” khỏi “đặt về giá trị mặc định”. Nếu cần reset, dùng một thao tác được đặc tả rõ.
+Separate "no change" from "reset to default." If a reset is needed, use an explicitly specified operation.
 
-### 8.5. Chỉ lưu candidate đã được chấp nhận
+### 8.5. Persist Only an Accepted Candidate
 
-Quy trình phù hợp:
+Appropriate flow:
 
 ~~~text
-Đọc bản hiện tại có bảo vệ.
-Áp dụng các thao tác Unspecified/Clear/Set vào bản sao ứng viên.
-Chuẩn hóa theo hợp đồng.
-Kiểm tra quyền đối với các thay đổi thực tế.
-Đánh giá toàn bộ conditional rules trên candidate.
-Tính giá trị do server quản lý.
-Lưu candidate hợp lệ một cách nguyên tử.
+Read current record under protection.
+Apply Unspecified / Clear / Set operations to a candidate copy.
+Normalize per contract.
+Check permissions for the actual changes.
+Evaluate all conditional rules on the candidate.
+Compute server-managed values.
+Persist the valid candidate atomically.
 ~~~
 
-Không lần lượt save method, clear destination rồi mới validate. Một bước thất bại có thể để lại bản ghi nửa chuyển đổi.
+Do not sequentially save the method, clear the destination, and then validate. A failing step can leave a half-transitioned record.
 
-Nếu endpoint chuyên biệt tự xóa các field không còn áp dụng, phải công bố rõ hành vi, thực hiện trong cùng transaction và vẫn kiểm tra đầu vào/quyền. Không để mapper hoặc worker tự quyết định việc xóa ở một thời điểm khác.
+If a specialized endpoint automatically clears fields that no longer apply, publish that behavior clearly, execute it in the same transaction, and still validate inputs/permissions. Never let a mapper or worker decide to clear fields at a different time.
 
-## 9. Bảo vệ discriminator và dữ liệu có thẩm quyền
+## 9. Protecting Discriminators and Authoritative Data
 
-### 9.1. Người gọi được chọn nhánh không có nghĩa được chọn mọi nhánh
+### 9.1. Being Allowed to Pick a Branch Does Not Mean Picking Any Branch
 
-Một enum decode được chỉ chứng minh giá trị thuộc tập tên được hỗ trợ. Actor vẫn có thể không được dùng BANK_TRANSFER cho payment này.
+An enum that decodes successfully only proves the value belongs to the supported name set. The actor may still lack permission to use `BANK_TRANSFER` for this payment.
 
-Tập allowedMethods phải đến từ policy và facts phía server. Ví dụ khả năng hoàn về giao dịch gốc, loại payment hoặc quyền actor có thể ảnh hưởng.
+`allowedMethods` must come from server-side policy and facts. For instance, original-payment refund capability, payment type, or actor permissions can affect eligibility.
 
-Không nhận một flag như allowBankTransfer, isVerified hoặc requiresApproval để thay các quyết định đó.
+Never accept a flag like `allowBankTransfer`, `isVerified`, or `requiresApproval` to override those decisions.
 
-### 9.2. Điều kiện dựa trên rủi ro phải được tính từ dữ liệu thực
+### 9.2. Risk-Based Conditions Must Be Computed from Real Data
 
-Mẫu nguy hiểm:
+Dangerous pattern:
 
 ~~~text
-Nếu request.requiresApproval = false:
-    không bắt buộc approvalReference.
+If request.requiresApproval = false:
+    do not require approvalReference.
 ~~~
 
-Client đang tự quyết định có cần kiểm soát hay không.
+The client is deciding for itself whether controls are needed.
 
-Thay vào đó:
+Instead:
 
 ~~~text
-Server tính yêu cầu phê duyệt từ:
-  candidate đã hợp lệ
-  + payment và trạng thái thực tế
-  + policy/hạn mức có thẩm quyền
-  + các facts rủi ro cần thiết.
+Server computes approval requirement from:
+  validated candidate
+  + actual payment and state
+  + authoritative policy / limits
+  + necessary risk facts.
 ~~~
 
-Nếu phê duyệt là bước riêng, hệ thống tạo trạng thái chờ phê duyệt và chỉ cho bước thực thi đi tiếp sau bằng chứng hợp lệ.
+If approval is a separate step, the system enters an awaiting-approval state and lets execution proceed only after valid evidence.
 
-Không chỉ yêu cầu một chuỗi approvalReference có giá trị rồi coi như đã được duyệt. Phải đối chiếu đúng đối tượng, revision, người duyệt, trạng thái và thẩm quyền.
+Do not merely require a non-empty `approvalReference` string and consider it approved. You must verify the exact object, revision, approver, status, and authority.
 
-### 9.3. Trường tham chiếu cần kiểm tra quan hệ
+### 9.3. Reference Fields Require Relationship Verification
 
-Với bankDestinationId hoặc evidenceDocumentId trong một nghiệp vụ khác, cần xác minh nhiều hơn “không null”:
+For `bankDestinationId`, or `evidenceDocumentId` in another domain, verify more than "not null":
 
-- Đối tượng tham chiếu tồn tại trong biên truy cập phù hợp.
-- Quan hệ với tenant, khách hàng hoặc hồ sơ là hợp lệ.
-- Actor được sử dụng đối tượng đó cho hành động đang xét.
-- Trạng thái và phiên bản phù hợp.
-- Nội dung được duyệt/thực hiện không bị đổi nghĩa sau đó.
+- The referenced object exists within the proper access boundary.
+- The relationship with the tenant, customer, or record is valid.
+- The actor is permitted to use that object for the action under evaluation.
+- Status and version are appropriate.
+- Approved/executed content has not changed meaning afterward.
 
-Không trả lỗi chi tiết tiết lộ một destination ở tenant khác có tồn tại. Có thể dùng mã lỗi an toàn cho caller và lưu lý do đầy đủ hơn trong log được bảo vệ.
+Never return detailed errors revealing that a destination in another tenant exists. Use a safe error code for the caller while logging richer reasons under protected access.
 
-### 9.4. Các lớp không được chọn nhánh theo các tín hiệu khác nhau
+### 9.4. Layers Must Not Pick Branches from Different Signals
 
-Validator, domain và worker nên dùng cùng discriminator và snapshot được chấp nhận.
+The validator, domain, and worker should use the same accepted discriminator and snapshot.
 
-Không để:
+Avoid:
 
 ~~~text
-Validator chọn nhánh từ refundMethod.
-Repository suy ra nhánh từ bankDestinationId có null hay không.
-Worker chọn nhánh từ một giá trị mặc định riêng.
+Validator picks branch from refundMethod.
+Repository infers branch from whether bankDestinationId is null.
+Worker picks branch from a separate default value.
 ~~~
 
-Nếu cần chuyển đổi giữa các biểu diễn, phải có ánh xạ rõ ràng và bất biến kiểm tra được.
+If conversions between representations are needed, maintain an explicit mapping and testable invariants.
 
-Các kiểu command theo nhánh có thể giúp giảm trạng thái vô nghĩa, ví dụ một command hoàn về giao dịch gốc không mang field destination thay thế. Dù vậy, quyền, tenant và facts động vẫn cần kiểm tra tại runtime.
+Branch-specific command types can help reduce impossible states—for example, an original-payment refund command carrying no alternate destination field. Even so, permissions, tenant, and dynamic facts still need runtime checks.
 
-## 10. Transaction, trạng thái và xử lý đồng thời
+## 10. Transactions, State, and Concurrency Handling
 
-### 10.1. Hai lớp kiểm tra tại hai thời điểm
+### 10.1. Two Validation Layers at Two Points in Time
 
-Có thể decode và kiểm tra cú pháp/presence cơ bản trước transaction. Những quy tắc dựa trên dữ liệu hiện tại cần được đánh giá với cơ chế nhất quán phù hợp.
+Basic decoding and syntax/presence checks can run before a transaction. Rules relying on current data must be evaluated with an appropriate consistency mechanism.
 
-Một luồng sửa bản nháp:
+A draft-editing flow:
 
 ~~~text
-Xác thực actor và tenant.
-Decode nghiêm ngặt, giữ presence.
-Bắt đầu transaction.
-  Nạp/khóa refund đúng tenant.
-  Kiểm tra quyền EDIT_DRAFT và expected version.
-  Kiểm tra trạng thái DRAFT.
-  Dựng candidate từ dữ liệu hiện tại và patch.
-  Lấy policy/facts có thẩm quyền.
-  Validate field rules, quan hệ và tham số.
-  Tính các giá trị do server xác lập.
-  Tăng revision/version phù hợp.
-  Lưu, audit và outbox bắt buộc.
+Authenticate actor and tenant.
+Decode strictly, preserving presence.
+Begin transaction.
+  Load/lock refund within right tenant.
+  Check EDIT_DRAFT permission and expected version.
+  Verify DRAFT state.
+  Build candidate from current data and patch.
+  Fetch authoritative policy/facts.
+  Validate field rules, relationships, and parameters.
+  Compute server-determined values.
+  Increment revision/version appropriately.
+  Save, mandatory audit, and outbox.
 Commit.
 ~~~
 
-Nếu một bước bắt buộc lỗi, không được để lại method mới với destination cũ hoặc explanation đã xóa trong khi reason vẫn yêu cầu.
+If a mandatory step fails, never leave the new method with the old destination or a cleared explanation while the reason still requires one.
 
-Transaction cục bộ không tự khóa được dữ liệu ở dịch vụ ngoài. Nếu facts từ ngoài ảnh hưởng quyết định, cần quy định độ mới, kiểm chứng phiên bản hoặc xử lý khi chưa xác định được.
+A local transaction does not lock data in an external service. If external facts affect decisions, define freshness bounds, version checks, or handling when unavailable.
 
-### 10.2. Cuộc đua sửa và submit
+### 10.2. Edit vs. Submit Race
 
-Giả sử một request sửa bản nháp còn request khác submit:
+Suppose one request edits a draft while another submits:
 
 ~~~text
-Nếu sửa thắng:
-    submit phải xem revision mới hoặc bị chặn vì version cũ.
+If edit wins:
+    submit must see the new revision or be blocked by stale version.
 
-Nếu submit thắng:
-    đường sửa DRAFT không được thay nội dung đã submit.
+If submit wins:
+    the DRAFT edit path must not modify already-submitted content.
 ~~~
 
-Khóa/version và kiểm tra trạng thái phải phối hợp trên cùng dữ liệu. Validate một bản detached rồi ghi đè sau đó mà không có điều kiện bảo vệ là chưa đủ.
+Locking/versioning and state checks must coordinate on the same data. Validating a detached copy and overwriting afterward without protective conditions is insufficient.
 
-### 10.3. Điều kiện ở draft chưa thay thế điều kiện trước hiệu ứng
+### 10.3. Draft Conditions Do Not Replace Pre-Effect Conditions
 
-Số tiền còn có thể hoàn thay đổi khi các yêu cầu khác được duyệt. Destination hoặc policy cũng có thể đổi trước lúc chi trả.
+The remaining refundable amount changes as other requests are approved. The destination or policy can also change before payout.
 
-Khi phát sinh hiệu ứng, kiểm tra lại các điều kiện cần thiết và ràng buộc với nội dung đã được phê duyệt. Nếu có reservation, việc giữ/giải phóng phải dùng transaction và bất biến tương ứng.
+When triggering effects, re-verify required conditions and bind to approved content. If reservations exist, acquiring/releasing them must use transactions and matching invariants.
 
-Một request đúng field không tự tạo quyền approve, quyền chi trả hay bảo đảm không bị thực hiện trùng.
+A request with valid fields does not by itself grant approval authority, payout authority, or duplicate-execution protection.
 
-## 11. Idempotency không được làm mất nghĩa presence
+## 11. Idempotency Must Not Erase Presence Semantics
 
-Fingerprint cần dựa trên biểu diễn command chuẩn theo hợp đồng, không chỉ trên JSON thô hoặc một DTO đã mất thông tin.
+Fingerprints must be derived from the canonical command representation per contract, not solely from raw JSON or a DTO that has lost information.
 
-Với PATCH:
+With PATCH:
 
 ~~~text
-Không gửi bankDestinationId:
-    giữ nguyên.
+Omit bankDestinationId:
+    keep unchanged.
 
-Gửi bankDestinationId = null:
+Send bankDestinationId = null:
     clear.
 ~~~
 
-Hai lệnh có ý nghĩa khác nhau không được gộp chỉ vì binder biến cả hai thành null.
+Two commands with different meanings must not be merged just because a binder turned both into `null`.
 
-Có thể chuẩn hóa thứ tự key hoặc giá trị theo quy tắc đã công bố, nhưng phải giữ các khác biệt có ý nghĩa nghiệp vụ.
+Key order or value representations may be normalized per published rules, while preserving business-meaningful differences.
 
-Retry cùng key và cùng nội dung đã hoàn tất trả kết quả đã lưu theo quyền truy cập hiện tại, không áp dụng patch lần nữa trên một bản ghi có thể đã đổi. Cùng key nhưng khác command phải được phát hiện.
+Retrying an already-completed operation with the same key and content returns the stored result subject to current read permissions, rather than re-applying the patch to a record that may have changed. Same key with a different command must be detected.
 
-Scope receipt cần ràng buộc tenant, actor/phạm vi và action phù hợp. Biết key không thay thế kiểm tra quyền xem kết quả.
+Receipt scope must bind tenant, actor/scope, and action appropriately. Knowing a key does not replace permission checks to view the outcome.
 
-## 12. Những mẫu phụ thuộc thường cần mô tả rõ
+## 12. Dependency Patterns That Commonly Need Explicit Specification
 
-### 12.1. Điều kiện một chiều không tự thành hai chiều
+### 12.1. A One-Way Condition Does Not Automatically Become Two-Way
 
-Quy tắc “nếu A có thì B phải có” không nói rằng B chỉ được có khi A có.
+The rule "if A is present then B must be present" does not say B is allowed only when A is present.
 
-Nếu nghiệp vụ muốn cả hai chiều, cần viết rõ hoặc dùng một mô hình thể hiện đúng quan hệ.
+If the business wants both directions, write it explicitly or use a model that expresses the exact relationship.
 
-| Mẫu | Cách kiểm tra ý nghĩa |
+| Pattern | How to check meaning |
 |---|---|
-| A kéo theo B | Có A thì phải có B |
-| Cùng có hoặc cùng không | Presence của A và B phải bằng nhau |
-| Ít nhất một | Số trường có giá trị hợp lệ lớn hơn hoặc bằng 1 |
-| Chính xác một | Số trường có giá trị hợp lệ bằng 1 |
-| Có A thì cấm B | Không chấp nhận tổ hợp A và B cùng có |
-| Theo discriminator | Mỗi nhánh có tập required/optional/forbidden riêng |
+| A implies B | If A is present, B must be present |
+| Both present or both absent | Presence of A and B must match |
+| At least one | Count of fields with valid values is >= 1 |
+| Exactly one | Count of fields with valid values equals 1 |
+| A forbids B | Combination where both A and B are present is rejected |
+| By discriminator | Each branch has its own required/optional/forbidden set |
 
-Ví dụ startDate và endDate cùng có chưa đủ; nếu có còn cần startDate trước endDate theo chính sách.
+For instance, `startDate` and `endDate` both being present is not enough; when present, `startDate` must also precede `endDate` per policy.
 
-Hai field đều được ghi Optional cũng không tự tạo quy tắc “phải chọn ít nhất một”.
+Two fields both marked Optional also do not automatically create an "at least one must be chosen" rule.
 
-### 12.2. Trường lồng nhau và danh sách
+### 12.2. Nested Fields and Lists
 
-Nếu mỗi evidence có type=TEXT hoặc type=FILE:
+If each evidence item has `type=TEXT` or `type=FILE`:
 
 ~~~text
 TEXT:
-  yêu cầu text có nội dung
-  cấm fileId
+  requires non-empty text
+  forbids fileId
 
 FILE:
-  yêu cầu fileId đủ điều kiện
-  cấm text
+  requires eligible fileId
+  forbids text
 ~~~
 
-Cần kiểm tra từng phần tử và điều kiện của cả danh sách, như số lượng, trùng lặp hoặc tổng dung lượng nếu sản phẩm có giới hạn.
+Validate each element as well as list-level conditions such as count, duplicates, or total size if capped by the product.
 
-Một danh sách có tồn tại nhưng rỗng không đáp ứng quy tắc “phải có ít nhất một bằng chứng”. Một fileId đúng kiểu vẫn có thể thuộc hồ sơ hoặc tenant khác.
+An existing empty list does not satisfy "must have at least one piece of evidence." A syntactically valid `fileId` may still belong to another record or tenant.
 
-Với PATCH dữ liệu lồng nhau, phải đặc tả thay thế hay ghép từng phần; không để validator hiểu replace trong khi mapper lại merge và giữ subfield cũ.
+When PATCHing nested data, specify replacement vs. partial merge; never let the validator assume replacement while the mapper merges and retains old subfields.
 
-### 12.3. Metadata cho UI chỉ là hướng dẫn tại một thời điểm
+### 12.3. UI Metadata Is Only Point-in-Time Guidance
 
-Server có thể trả allowedMethods hoặc mô tả trường cần thiết để UI hiển thị đúng. Nhưng lúc command đến, server vẫn kiểm tra lại trên dữ liệu và policy phù hợp.
+The server may return `allowedMethods` or field descriptions so the UI renders properly. Yet when the command arrives, the server still re-validates against current data and policy.
 
-Không nhận một bản schema/rule từ client làm thẩm quyền cho request của chính client. Nếu rule có thể cấu hình, quyền sửa/công bố rule và version áp dụng cũng cần được quản lý.
+Never accept a schema/rule definition from the client as authority for the client's own request. If rules are configurable, permission to edit/publish rules and applied versions must also be governed.
 
-Đồng bộ logic hiển thị giúp giảm lỗi người dùng, không thay việc kiểm chứng backend.
+Syncing display logic reduces user mistakes without replacing backend verification.
 
-## 13. Lỗi phải giúp sửa input mà không mở dữ liệu ngoài quyền
+## 13. Errors Must Aid Input Correction Without Exposing Out-of-Scope Data
 
-Một lỗi theo field có thể chứa:
+A field-level error might contain:
 
 ~~~json
 {
@@ -670,189 +670,189 @@ Một lỗi theo field có thể chứa:
     {
       "field": "bankDestinationId",
       "code": "FIELD_NOT_ALLOWED",
-      "message": "Không được chọn đích chuyển khoản cho phương thức này."
+      "message": "Bank destination cannot be selected for this method."
     },
     {
       "field": "explanation",
       "code": "MISSING_CONDITIONAL_FIELD",
-      "message": "Cần mô tả có nội dung khi chọn lý do khác."
+      "message": "A meaningful explanation is required when selecting Other reason."
     }
   ]
 }
 ~~~
 
-Cần phân biệt nội bộ:
+Internally distinguish:
 
-- Input không hợp lệ theo rule.
-- Actor không được chọn nhánh/hành động.
-- Đối tượng liên quan không đủ điều kiện hoặc ngoài scope.
-- Version/trạng thái đã thay đổi.
-- Thiếu facts do phụ thuộc đang lỗi.
-- Chính sách có cấu hình mâu thuẫn.
+- Input invalid under rules.
+- Actor not allowed to pick branch/action.
+- Related object ineligible or out of scope.
+- Version/state changed.
+- Missing facts because a dependency failed.
+- Conflicting policy configuration.
 
-Không báo một destination “không được phép vì thuộc tenant B, tài khoản số ...” cho người không có quyền biết dữ liệu đó.
+Never disclose that a destination is "not allowed because it belongs to tenant B, account number ..." to someone unauthorized to know that data.
 
-Audit/log có thể ghi commandId, tenant, actor, object/revision, rule version, field path và reason code cần thiết. Tránh lưu nguyên thông tin tài khoản nhận tiền, token hoặc tài liệu nhạy cảm.
+Audits/logs may record `commandId`, tenant, actor, object/revision, rule version, field path, and necessary reason codes. Avoid storing full payout account details, tokens, or sensitive documents.
 
-Không dùng chuỗi thông báo tự do làm hợp đồng duy nhất cho client. Reason code ổn định giúp kiểm thử và hỗ trợ thay đổi ngôn ngữ.
+Never use free-text message strings as the sole contract for clients. Stable reason codes support testing and localization changes.
 
-## 14. Kiểm thử conditional field rules
+## 14. Testing Conditional Field Rules
 
-### 14.1. Bắt đầu từ toàn bộ tổ hợp nghiệp vụ
+### 14.1. Start from All Business Combinations
 
-Với hai method và hai reasonCode của ví dụ, chuẩn bị đủ bốn request hợp lệ cùng facts phù hợp.
+With the two methods and two reasonCodes in the example, prepare all four valid requests alongside matching facts.
 
-Sau đó tạo các biến thể có chủ đích:
+Then generate targeted mutations:
 
 ~~~text
-Bỏ từng field required.
-Thêm từng field forbidden.
-Thay giá trị hợp lệ bằng null/rỗng/khoảng trắng.
-Đổi discriminator nhưng giữ field của nhánh cũ.
-Đổi quyền hoặc facts trong khi payload giữ nguyên.
+Omit each required field.
+Add each forbidden field.
+Replace valid values with null/empty/whitespace.
+Switch discriminator while retaining the old branch's fields.
+Change permissions or facts while keeping the payload identical.
 ~~~
 
-Kết quả mong đợi phải lấy từ ma trận nghiệp vụ độc lập, không gọi lại chính validator đang được kiểm thử để tính expected result.
+Expected results must come from an independent business matrix rather than calling the validator under test to compute expected results.
 
-### 14.2. Ma trận tình huống
+### 14.2. Scenario Matrix
 
-| Tình huống | Điều phải kiểm chứng |
+| Scenario | What must be verified |
 |---|---|
-| BANK_TRANSFER thiếu destination | Bị chặn, không tạo trạng thái thiếu đích |
-| BANK_TRANSFER có destination null/rỗng | Không coi key xuất hiện là đủ |
-| ORIGINAL_PAYMENT gửi destination có giá trị | Không lưu hoặc sử dụng đích của nhánh khác |
-| CREATE gửi field bị cấm với null | Xử lý đúng hợp đồng presence nghiêm ngặt |
-| OTHER thiếu/blank explanation | Không đáp ứng required |
-| ORDER_CANCELLED còn explanation | Bị chặn theo ma trận ví dụ |
-| ORDER_CANCELLED nhưng facts không hỗ trợ | Không tin reason code như bằng chứng |
-| Enum method/reason không nhận diện được | Không fallback sang nhánh dễ hơn |
-| Payload có key trùng cho discriminator | Decode theo chính sách đã đặc tả, không chọn khác nhau giữa các tầng |
-| Client gửi requiresApproval=false hoặc isVerified=true | Không tắt kiểm soát hoặc giả trạng thái xác minh |
-| Actor không được dùng BANK_TRANSFER | Không được qua chỉ vì cấu trúc field đúng |
-| Destination tồn tại nhưng sai tenant/người nhận | Không tạo liên kết hoặc chi trả trái phạm vi |
-| PATCH đổi method nhưng không clear destination cũ | Validate candidate cuối và chặn tổ hợp sai |
-| PATCH clear destination khi vẫn BANK_TRANSFER | Bị chặn vì trạng thái cuối thiếu required |
-| PATCH không gửi method | Giữ nguyên theo hợp đồng, không áp default CREATE |
-| PATCH amountMinor=null | Không clear field không được phép clear |
-| Đổi reason sang OTHER mà không có explanation | Bị chặn dựa trên candidate cuối |
-| Sửa và submit đồng thời | Không sửa nhầm revision đã submit |
-| Lỗi khi ghi audit/outbox bắt buộc | Không lưu một phần thay đổi |
-| Cùng idempotency key nhưng missing/null có ý nghĩa khác | Không gộp thành cùng command ngoài hợp đồng |
-| Nguồn policy/facts không trả lời | Không chọn nhánh ít kiểm soát để tiếp tục |
-| Job nhận dữ liệu đã lưu | Dùng cùng method/snapshot, không tự suy diễn nhánh từ field thừa |
+| `BANK_TRANSFER` missing destination | Blocked; never creates a destination-less state |
+| `BANK_TRANSFER` with null/empty destination | Presence of key alone is not treated as sufficient |
+| `ORIGINAL_PAYMENT` sends non-empty destination | Alternate branch destination is neither saved nor used |
+| CREATE sends forbidden field as `null` | Enforces strict presence contract |
+| `OTHER` missing/blank explanation | Does not satisfy required rule |
+| `ORDER_CANCELLED` retains explanation | Blocked per example matrix |
+| `ORDER_CANCELLED` but facts do not support it | Does not trust reason code as proof |
+| Unrecognized method/reason enum | Does not fall back to an easier branch |
+| Payload has duplicate keys for discriminator | Decoded per specified policy, no divergence across layers |
+| Client sends `requiresApproval=false` or `isVerified=true` | Does not disable controls or spoof verification |
+| Actor not allowed to use `BANK_TRANSFER` | Rejected even when field structure is valid |
+| Destination exists but wrong tenant/beneficiary | No out-of-scope link or payout created |
+| PATCH changes method without clearing old destination | Validates final candidate and blocks invalid combination |
+| PATCH clears destination while still `BANK_TRANSFER` | Blocked because final state lacks required field |
+| PATCH omits method | Kept unchanged per contract; does not apply CREATE default |
+| PATCH `amountMinor=null` | Does not clear a non-clearable field |
+| Switch reason to `OTHER` without explanation | Blocked based on final candidate |
+| Concurrent edit and submit | Does not mistakenly alter submitted revision |
+| Mandatory audit/outbox write fails | No partial changes saved |
+| Same idempotency key where missing/null mean different things | Not collapsed into the same command outside contract |
+| Policy/facts source unresponsive | Does not pick less restrictive branch to continue |
+| Job picks up saved data | Uses same method/snapshot; never infers branch from leftover fields |
 
-### 14.3. Quan sát dữ liệu đã commit sau request bị chặn
+### 14.3. Inspect Committed Data After Rejected Requests
 
-Với CREATE không hợp lệ, kiểm tra không có refund, reservation hoặc job của lần thử.
+For an invalid CREATE, verify no refund, reservation, or job exists from the attempt.
 
-Với PATCH không hợp lệ, đọc lại bằng transaction mới:
+For an invalid PATCH, re-read in a new transaction:
 
 ~~~text
-refundMethod giữ nguyên
-destination/explanation giữ nguyên
-amount và liên kết payment giữ nguyên
-revision/version không phản ánh một thay đổi thành công
-không có outbox của command bị chặn
-không có bước thực thi/phê duyệt phát sinh ngoài ý định
+refundMethod unchanged
+destination/explanation unchanged
+amount and payment link unchanged
+revision/version reflects no successful change
+no outbox entry for the blocked command
+no unintended execution/approval step triggered
 ~~~
 
-Security event hoặc attempt log có thể xuất hiện theo thiết kế. Không nhầm nó với audit chứng minh sửa thành công.
+Security events or attempt logs may appear by design. Do not confuse them with audits proving a successful edit.
 
-Chỉ kiểm tra HTTP response không phát hiện trường hợp handler đã save một phần rồi mới trả lỗi.
+Checking only the HTTP response misses cases where the handler partially saved data before returning an error.
 
-### 14.4. Chèn lỗi trong cập nhật chuyển nhánh
+### 14.4. Fault Injection in Branch-Switching Updates
 
-Chuẩn bị draft BANK_TRANSFER với destination hợp lệ. Gửi patch đổi sang ORIGINAL_PAYMENT và clear destination.
+Prepare a `BANK_TRANSFER` draft with a valid destination. Send a patch switching to `ORIGINAL_PAYMENT` and clearing the destination.
 
-Gây lỗi có kiểm soát tại bước bắt buộc sau khi cập nhật trong transaction, chẳng hạn insert audit.
+Inject a controlled failure at a mandatory post-update step inside the transaction, such as audit insertion.
 
-Sau khi transaction kết thúc, toàn bộ trạng thái phải trở lại bản trước: method cũ, destination cũ, version cũ và không có event thành công.
+After the transaction finishes, the entire state must revert to the prior version: old method, old destination, old version, and no success event.
 
-Ca này xác nhận method và các field phụ thuộc không bị chia thành các lần commit độc lập.
+This confirms the method and dependent fields are not split across separate commits.
 
-### 14.5. Kiểm thử cạnh tranh phải chạm đúng điểm quyết định
+### 14.5. Concurrency Tests Must Hit the Exact Decision Point
 
-Dùng hai transaction/kết nối độc lập cho sửa draft và submit. Điều phối để cả hai cạnh tranh tại cùng trạng thái/version.
+Use two independent transactions/connections for editing the draft and submitting. Coordinate them so both race on the same state/version.
 
-Sau khi cả hai kết thúc, kiểm tra:
+After both finish, verify:
 
-- Nội dung được submit là một candidate đã được validate đầy đủ.
-- Không có field của nhánh cũ còn ảnh hưởng trái quy tắc.
-- Không có thay đổi DRAFT âm thầm ghi đè bản đã submit.
-- Quy tắc phê duyệt được tính cho đúng revision đó.
+- The submitted content is a fully validated candidate.
+- No leftover field from an old branch exerts forbidden influence.
+- No DRAFT edit silently overwrote the submitted record.
+- Approval rules were computed for that exact revision.
 
-Không chỉ mock version hoặc gọi hai request nối tiếp rồi kết luận đã an toàn khi chạy đồng thời.
+Do not merely mock versions or run two sequential requests and conclude concurrency safety.
 
-## 15. Tình huống thực hành: giữ field cũ để đổi nhánh kiểm soát
+## 15. Practical Case: Keeping an Old Field to Switch Control Branches
 
-Giả sử một sản phẩm cho phép tự xử lý một số khoản nhỏ hoàn về giao dịch gốc, nhưng mọi BANK_TRANSFER đều phải qua bước review riêng.
+Suppose a product allows auto-processing some small refunds to the original payment, while every `BANK_TRANSFER` must go through a separate review step.
 
-Ban đầu bản nháp có:
+Initially the draft has:
 
 ~~~text
 method = BANK_TRANSFER
 destination = destination-12
-requiresApproval = true, do server tính
+requiresApproval = true, computed by server
 ~~~
 
-Caller chỉ PATCH method=ORIGINAL_PAYMENT. Một triển khai lỗi có thể:
+The caller PATCHes only `method=ORIGINAL_PAYMENT`. A flawed implementation might:
 
 ~~~text
-Validator chỉ đọc patch, không thấy destination nên cho qua.
-Mapper giữ destination-12 vì field không được gửi.
-Server tính requiresApproval=false theo method mới.
-Worker thấy destination còn giá trị nên thực hiện chuyển khoản.
+Validator inspects only the patch, sees no destination, and passes.
+Mapper keeps destination-12 because the field was omitted.
+Server computes requiresApproval=false based on the new method.
+Worker sees destination populated and executes a bank transfer.
 ~~~
 
-Kết quả là nhánh kiểm soát và nhánh thực thi không còn cùng ý nghĩa.
+As a result, the control branch and execution branch no longer share the same meaning.
 
-Cần sửa các điểm liên quan:
+Related points to fix:
 
-1. Dựng và validate candidate sau khi ghép patch.
-2. Không cho ORIGINAL_PAYMENT giữ đích nhận thay thế.
-3. Tính field server-controlled từ candidate đã hợp lệ và facts có thẩm quyền.
-4. Lưu method, field phụ thuộc và revision nhất quán.
-5. Worker thực hiện đúng phương thức/snapshot được chấp nhận.
-6. Kiểm tra trước hiệu ứng rằng yêu cầu phê duyệt của chính operation đã được đáp ứng.
+1. Build and validate the candidate after merging the patch.
+2. Do not allow `ORIGINAL_PAYMENT` to retain an alternate destination.
+3. Compute server-controlled fields from the validated candidate and authoritative facts.
+4. Persist method, dependent fields, and revision consistently.
+5. Worker executes strictly the accepted method/snapshot.
+6. Check prior to side effects that the operation's own approval requirements are satisfied.
 
-Nếu caller chủ động clear destination để chuyển hợp lệ sang ORIGINAL_PAYMENT, luồng phải thực sự hoàn về giao dịch gốc theo chính sách. Không tồn tại một fallback chuyển khoản ẩn.
+If the caller intentionally clears `destination` to validly switch to `ORIGINAL_PAYMENT`, the flow must genuinely refund to the original payment per policy. No hidden bank-transfer fallback may exist.
 
-## 16. Khung đặc tả một bộ conditional rules
+## 16. Specification Template for a Conditional Rule Set
 
 ~~~text
-Hành động: CREATE / PATCH / SUBMIT / EXECUTE:
-Đối tượng, tenant và trạng thái áp dụng:
-Discriminator và nguồn có thẩm quyền:
-Tập nhánh được hỗ trợ và quyền chọn mỗi nhánh:
+Actions: CREATE / PATCH / SUBMIT / EXECUTE:
+Target object, tenant, and applicable states:
+Discriminator and authoritative sources:
+Supported branches and permission to choose each branch:
 
-Với từng field:
+For each field:
   required / optional / forbidden / server-controlled
-  điều kiện áp dụng
-  kiểu và giá trị hợp lệ
-  ý nghĩa missing / null / empty / zero / false
-  có được clear hoặc sửa không
+  applicability conditions
+  valid type and values
+  meaning of missing / null / empty / zero / false
+  whether clearable or editable
 
-Rule giữa các field, cấu trúc lồng nhau và danh sách:
-Quy tắc normalize và dựng candidate:
-Các đối tượng tham chiếu và điều kiện quan hệ:
-Giá trị do server tính:
+Cross-field, nested structure, and list rules:
+Normalization and candidate-building rules:
+Referenced objects and relationship conditions:
+Server-computed values:
 
-Version/transaction và thời điểm kiểm tra lại:
-Fingerprint idempotency giữ presence thế nào:
-Lỗi, audit và dữ liệu không được tiết lộ:
-Các ca chuyển nhánh, bỏ trường và lỗi giữa chừng:
+Version/transaction and re-verification timing:
+How idempotency fingerprints preserve presence:
+Errors, audit, and non-disclosable data:
+Branch-switching, field-omission, and mid-flight failure test cases:
 ~~~
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao “BANK_TRANSFER cần destination” chưa đủ bảo vệ ORIGINAL_PAYMENT?
-2. Field Optional có còn cần kiểm tra quyền và quan hệ khi xuất hiện không?
-3. Missing và null khác nhau thế nào trong hợp đồng PATCH của bạn?
-4. Đổi discriminator có thể để lại những field cũ nào?
-5. Server đang dùng facts nào để quyết định nhánh, và client có giả được facts đó không?
-6. Candidate nào được validate, candidate nào được lưu và snapshot nào được worker thực hiện?
-7. Nếu một field bị cấm chỉ bị UI ẩn, attacker có thể gửi nó qua những đường nào?
-8. Những điều kiện nào cần kiểm tra lại ở submit, approve hoặc trước hiệu ứng ngoài?
-9. Bộ test có chứng minh request sai không để lại một phần dữ liệu hoặc job không?
+1. Why does "`BANK_TRANSFER` requires destination" fail to protect `ORIGINAL_PAYMENT`?
+2. Does an Optional field still need permission and relationship checks when present?
+3. How do missing and `null` differ in your PATCH contract?
+4. Which old fields can be left behind when changing a discriminator?
+5. Which facts is the server using to pick branches, and can the client spoof them?
+6. Which candidate is validated, which candidate is persisted, and which snapshot does the worker execute?
+7. If a forbidden field is only hidden in the UI, through what paths can an attacker still send it?
+8. Which conditions must be re-checked at submit, approve, or before external side effects?
+9. Do tests prove an invalid request leaves behind no partial data or jobs?
 
-Một conditional rule có thể thực thi phải giữ thống nhất **điều kiện chọn nhánh, ý nghĩa từng field và trạng thái cuối được chấp nhận**. Hợp đồng đó phải tồn tại ở server và tiếp tục đúng qua cập nhật, transaction, phê duyệt và xử lý lại.
+An enforceable conditional rule must keep **branch-selection conditions, individual field semantics, and the final accepted state** aligned. That contract must live on the server and remain intact across updates, transactions, approvals, and reprocessing.

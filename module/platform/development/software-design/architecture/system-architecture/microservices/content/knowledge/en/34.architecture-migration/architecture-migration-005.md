@@ -1,10 +1,10 @@
-# Lớp chống xâm nhập để bảo vệ mô hình mới khỏi hệ thống cũ
+# Anti-Corruption Layer to Protect the New Model from Legacy Systems
 
-## 1. Bối cảnh: tích hợp legacy có thể kéo mô hình mới trở lại cách nghĩ cũ
+## 1. Context: Legacy Integration Can Pull the New Model Back to Old Thinking
 
-Khi hiện đại hóa một hệ thống lâu năm, nhóm phát triển thường không thể thay thế toàn bộ ứng dụng trong một lần. Các dịch vụ mới phải cùng tồn tại với ERP, billing, CRM, mainframe, database dùng chung, file batch hoặc API cũ. Những hệ thống này có thể sử dụng tên trường, trạng thái, quy tắc nghiệp vụ và giao thức khác nhau.
+When modernizing a long-lived system, development teams usually cannot replace the entire application at once. New services must coexist with ERPs, billing systems, CRMs, mainframes, shared databases, batch files, or legacy APIs. Those systems may use different field names, statuses, business rules, and protocols.
 
-Ví dụ, hệ thống mới có mô hình đơn hàng:
+For example, the new system models an order as:
 
 ```text
 Order
@@ -16,7 +16,7 @@ Order
 - lines[]
 ```
 
-Trong khi hệ thống cũ chỉ cung cấp:
+Meanwhile, the legacy system provides only:
 
 ```text
 LEGACY_ORD_HDR
@@ -33,38 +33,38 @@ LEGACY_ORD_DTL
 - UNIT_NET
 ```
 
-Những mã trạng thái `0`, `1` và `9` có thể mang ý nghĩa lịch sử riêng, và `NET_AMT` có thể chưa bao gồm thuế hoặc phí vận chuyển. Nếu mô hình mới trực tiếp sử dụng những trường, enum và quy tắc của legacy, các khái niệm cũ sẽ lan vào domain mới. Khi đó, nhóm mới khó thay thế hệ thống cũ vì implementation mới đã phụ thuộc sâu vào cách biểu diễn cũ.
+Status codes `0`, `1`, and `9` may carry historical meanings, and `NET_AMT` may exclude taxes or shipping fees. If the new model directly adopts legacy fields, enums, and rules, old concepts bleed into the new domain. Replacing the legacy system then becomes difficult because the new implementation depends deeply on legacy representations.
 
-**Anti-Corruption Layer (ACL), hay lớp chống xâm nhập**, là một ranh giới tích hợp chuyển đổi mô hình và ngữ nghĩa giữa hệ thống bên ngoài và mô hình nội bộ. ACL bảo vệ domain model mới khỏi bị chi phối bởi API, schema, thuật ngữ, protocol và quy tắc của legacy hoặc một bounded context khác.
+An **Anti-Corruption Layer (ACL)** is an integration boundary that translates models and semantics between an external system and an internal model. An ACL protects the new domain model from being dominated by the APIs, schemas, terminology, protocols, and rules of a legacy system or another bounded context.
 
-ACL không chỉ đổi tên field. Nó cần giữ cho **ý nghĩa nghiệp vụ trong mô hình mới nhất quán**, đồng thời cô lập những khác biệt và giới hạn của hệ thống cũ ở một vị trí có thể kiểm soát, quan sát, kiểm thử và dần thay thế.
+An ACL does more than rename fields. It must keep **business meanings consistent inside the new model**, while isolating differences and limitations of the legacy system in a single place that can be controlled, observed, tested, and gradually replaced.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
-1. Giải thích vai trò của ACL trong Domain-Driven Design và chuyển đổi kiến trúc.
-2. Phân biệt ACL với adapter kỹ thuật, facade, API gateway, mapper và shared domain model.
-3. Xác định những khác biệt về ngôn ngữ, trạng thái, dữ liệu, transaction và lỗi cần được cách ly.
-4. Thiết kế mô hình dịch thuật giữa legacy contract và domain model mới.
-5. Xử lý đồng bộ, bất đồng bộ, retry, idempotency và consistency qua ranh giới.
-6. Tổ chức ACL theo bounded context và quyền sở hữu dữ liệu.
-7. Triển khai strangler migration mà không làm legacy semantics lan vào hệ thống mới.
-8. Kiểm thử contract, mapping, lỗi và các trường hợp dữ liệu lịch sử.
-9. Theo dõi chất lượng tích hợp và lập lộ trình thu hẹp hoặc loại bỏ ACL khi legacy được thay thế.
+After this lesson, you will be able to:
+1. Explain the role of an ACL in Domain-Driven Design and architecture modernization.
+2. Distinguish an ACL from technical adapters, facades, API gateways, mappers, and shared domain models.
+3. Identify differences in language, states, data, transactions, and errors that must be isolated.
+4. Design a translation model between legacy contracts and the new domain model.
+5. Handle synchronous, asynchronous, retry, idempotency, and consistency concerns across boundaries.
+6. Organize ACLs by bounded context and data ownership.
+7. Execute strangler migrations without letting legacy semantics leak into the new system.
+8. Test contracts, mappings, errors, and historical data edge cases.
+9. Monitor integration quality and plan the narrowing or removal of the ACL once legacy is replaced.
 
-## 2. Anti-Corruption Layer là gì?
+## 2. What Is an Anti-Corruption Layer?
 
-Trong DDD, mỗi bounded context có mô hình, ngôn ngữ và quy tắc có hiệu lực bên trong ranh giới của nó. Hai context có thể cùng dùng từ “Customer” nhưng không có nghĩa chúng mô tả cùng một khái niệm.
+In DDD, each bounded context has a model, language, and rules valid within its boundary. Two contexts may both use the word "Customer" without describing the same concept.
 
-Ví dụ:
-- CRM xem Customer là hồ sơ quan hệ, marketing preferences và lịch sử tương tác.
-- Billing xem Customer là bên chịu trách nhiệm thanh toán, địa chỉ xuất hóa đơn và điều khoản tín dụng.
-- Identity xem User là principal có credential, roles và trạng thái xác thực.
-- Commerce xem Buyer là người thực hiện giao dịch và nhận trải nghiệm mua hàng.
+For example:
+- CRM views Customer as a relationship profile, marketing preferences, and interaction history.
+- Billing views Customer as the party responsible for payment, billing address, and credit terms.
+- Identity views User as a principal with credentials, roles, and authentication state.
+- Commerce views Buyer as the person placing transactions and receiving the shopping experience.
 
-Nếu hệ thống mới import trực tiếp DTO hoặc entity của CRM, model của CRM có thể trở thành ngôn ngữ mặc định trong Commerce. Một thay đổi CRM có thể buộc Commerce sửa code dù ý nghĩa nghiệp vụ Commerce không thay đổi.
+If the new system directly imports CRM DTOs or entities, CRM's model can become the default language inside Commerce. A CRM change could force Commerce code edits even when Commerce's business meaning has not changed.
 
-ACL tạo ranh giới:
+An ACL establishes a boundary:
 
 ```text
       Legacy CRM Context
@@ -84,75 +84,75 @@ ACL tạo ranh giới:
        rules and invariants owned here
 ```
 
-ACL:
-- Đọc contract của hệ thống ngoài.
-- Xác thực và chuyển đổi dữ liệu thành ngôn ngữ nội bộ.
-- Ánh xạ trạng thái và hành vi theo business meaning.
-- Cô lập protocol, lỗi và quirks của legacy.
-- Giữ nguyên invariants của domain mới.
-- Ngăn kiểu dữ liệu và enum nội bộ của legacy rò rỉ qua public boundary.
-- Cung cấp một nơi tập trung để đo, kiểm thử và thay thế integration.
+An ACL:
+- Reads external system contracts.
+- Validates and converts data into internal language.
+- Maps states and behaviors by business meaning.
+- Isolates legacy protocols, errors, and quirks.
+- Preserves invariants of the new domain.
+- Prevents legacy internal types and enums from leaking across public boundaries.
+- Provides a centralized place to measure, test, and replace integrations.
 
-**ACL là một boundary có trách nhiệm ngữ nghĩa**, không phải một thư viện mapping tự động được đặt tên cho đẹp.
+**An ACL is a boundary with semantic responsibility**, not a fancy name for an auto-mapping library.
 
-## 3. Vì sao legacy có thể “xâm nhập” domain mới?
+## 3. How Legacy Can "Corrupt" a New Domain
 
-Có nhiều kiểu xâm nhập.
+Corruption takes several forms.
 
-### 3.1 Xâm nhập ngôn ngữ
+### 3.1 Language Corruption
 
-Code mới bắt đầu dùng các tên như `DOC_NO`, `CUST_NO`, `FLG_09` hoặc `LEGACY_STATUS_1` trong domain entity. Từ vựng của hệ cũ lan vào business logic mới, khiến mô hình không còn phản ánh ngôn ngữ mà domain team thống nhất.
+New code starts using names like `DOC_NO`, `CUST_NO`, `FLG_09`, or `LEGACY_STATUS_1` inside domain entities. Legacy vocabulary spreads into new business logic, causing the model to no longer reflect the language agreed upon by the domain team.
 
-### 3.2 Xâm nhập cấu trúc dữ liệu
+### 3.2 Data Structure Corruption
 
-Domain mới dùng trực tiếp:
-- Legacy DTO làm parameter cho service.
-- Legacy JPA entity trong domain layer.
-- Database column type và nullable rules của hệ cũ.
-- Enum status có giá trị số hoặc chuỗi lịch sử.
-- Một shared model library được nhiều context cùng sửa.
+The new domain directly uses:
+- Legacy DTOs as service parameters.
+- Legacy JPA entities in the domain layer.
+- Legacy database column types and nullability rules.
+- Status enums holding historical numeric or string codes.
+- A shared model library modified simultaneously by multiple contexts.
 
-Điều này làm thay đổi schema cũ lan qua nhiều module.
+This causes legacy schema changes to ripple across multiple modules.
 
-### 3.3 Xâm nhập quy tắc nghiệp vụ
+### 3.3 Business Rule Corruption
 
-Ví dụ legacy cho phép một đơn hàng chuyển từ `CANCELLED` trở lại `OPEN` vì có quy trình reopen nội bộ. Domain mới không cho phép transition đó sau khi đã hoàn tiền. Nếu logic cũ được copy nguyên trạng, invariants của mô hình mới bị phá vỡ.
+For example, legacy lets an order transition from `CANCELLED` back to `OPEN` because of an internal reopen workflow. The new domain forbids that transition after a refund occurs. Copying old logic verbatim breaks the new model's invariants.
 
-### 3.4 Xâm nhập lỗi và giao thức
+### 3.4 Error and Protocol Corruption
 
-Legacy trả HTTP 200 với error code trong body, hoặc SOAP fault, file response có header lỗi riêng. Nếu domain service phải biết các quy tắc đó, chi tiết protocol đã thoát khỏi boundary.
+Legacy returns HTTP 200 with an error code in the body, SOAP faults, or file responses with custom error headers. If domain services must understand those conventions, protocol details have escaped the boundary.
 
-### 3.5 Xâm nhập vận hành
+### 3.5 Operational Corruption
 
-Mô hình mới phụ thuộc vào:
-- Batch chạy đúng một giờ cố định.
-- Legacy chỉ hỗ trợ một request tại một thời điểm.
-- Timeout không phân biệt “chưa xử lý” và “đã xử lý nhưng response mất”.
-- Một field chỉ được cập nhật qua màn hình cũ.
-- Legacy cần session cookie hoặc credential dùng chung.
+The new model depends on:
+- Batches running at a fixed hour.
+- Legacy supporting only one request at a time.
+- Timeouts failing to distinguish "unprocessed" from "processed but response lost."
+- Fields editable only via legacy screens.
+- Legacy requiring shared session cookies or shared credentials.
 
-Những hạn chế này phải được chuyển thành chính sách tích hợp rõ, không rải thành các workaround trong mọi use case.
+These constraints must be turned into explicit integration policies rather than scattered as workarounds across every use case.
 
-## 4. Phân biệt ACL với các pattern gần nhau
+## 4. Distinguishing ACL from Related Patterns
 
-| Pattern | Trách nhiệm chính | Quan hệ với ACL |
+| Pattern | Primary responsibility | Relationship to ACL |
 | --- | --- | --- |
-| **Adapter** | Chuyển interface/protocol để hai thành phần tương thích | Có thể là một phần kỹ thuật của ACL |
-| **Translator/Mapper** | Chuyển dữ liệu và ý nghĩa giữa hai model | Là thành phần trung tâm của ACL |
-| **Facade** | Cung cấp interface đơn giản cho subsystem phức tạp | Có thể đứng trước ACL, nhưng không nhất thiết dịch ngữ nghĩa domain |
-| **API Gateway** | Routing, auth, rate limit, edge concerns | Thường ở ranh giới mạng; không thay thế domain translation |
-| **DTO mapper** | Copy/chuyển cấu trúc object | Không đủ nếu business semantics khác nhau |
-| **Strangler Fig** | Thay thế dần chức năng legacy theo từng phần | ACL thường bảo vệ phần mới trong giai đoạn chuyển đổi |
-| **Shared Kernel** | Chia sẻ một phần model/code giữa các contexts theo thỏa thuận chặt | Có mục tiêu khác; không dùng shared model để ép mọi context giống nhau |
-| **Open Host Service** | Context cung cấp interface công khai ổn định cho consumer | Có thể là contract ở phía provider, ACL ở phía consumer |
+| **Adapter** | Converts interfaces/protocols so two components interoperate | May be a technical building block inside an ACL |
+| **Translator/Mapper** | Converts data and meaning between two models | Core component of an ACL |
+| **Facade** | Provides a simplified interface over a complex subsystem | Can sit in front of an ACL, yet does not necessarily translate domain semantics |
+| **API Gateway** | Routing, auth, rate limiting, edge concerns | Typically at the network edge; does not replace domain translation |
+| **DTO mapper** | Copies/reshapes object structures | Insufficient when business semantics differ |
+| **Strangler Fig** | Replaces legacy capabilities piece by piece | ACLs typically protect the new parts during transition |
+| **Shared Kernel** | Shares part of a model/code between contexts by tight agreement | Serves a different goal; do not use shared models to force contexts to match |
+| **Open Host Service** | Context exposes a stable public interface to consumers | Can act as the provider-side contract, while ACL sits on the consumer side |
 
-Ví dụ một API Gateway có thể xác thực JWT và route request tới Legacy SOAP Adapter. Nhưng nếu field `CUSTOMER_TYPE=03` cần được diễn giải thành `BusinessBuyer` hoặc `ConsumerBuyer` theo quy tắc Commerce, việc đó thuộc domain translation trong ACL.
+For example, an API Gateway can verify a JWT and route a request to a Legacy SOAP Adapter. Yet if `CUSTOMER_TYPE=03` must be interpreted as `BusinessBuyer` or `ConsumerBuyer` according to Commerce rules, that belongs to domain translation inside the ACL.
 
-Một adapter kỹ thuật chỉ giúp lời gọi thành công; ACL còn bảo đảm **ý nghĩa nhận được đúng với mô hình nội bộ**.
+A technical adapter merely helps calls succeed; an ACL also ensures **the received meaning matches the internal model**.
 
-## 5. ACL trong Context Map của DDD
+## 5. ACL in DDD Context Maps
 
-Context Map mô tả quan hệ giữa bounded contexts. Những quan hệ phổ biến có thể gồm:
+A Context Map describes relationships between bounded contexts. Common relationships include:
 - Upstream/downstream.
 - Customer/Supplier.
 - Conformist.
@@ -161,7 +161,7 @@ Context Map mô tả quan hệ giữa bounded contexts. Những quan hệ phổ 
 - Published Language.
 - Shared Kernel.
 
-Khi một context upstream không thể hoặc không nên thay đổi theo nhu cầu downstream, downstream có thể xây ACL.
+When an upstream context cannot or should not change for downstream needs, downstream can build an ACL.
 
 ```text
 [Legacy Billing Context]
@@ -175,51 +175,51 @@ Khi một context upstream không thể hoặc không nên thay đổi theo nhu 
 [New Finance Domain]
 ```
 
-ACL thuộc về **context được bảo vệ** hoặc team sở hữu integration cho context đó, vì team này hiểu mô hình nội bộ cần bảo vệ. Provider legacy vẫn sở hữu contract và dữ liệu của mình.
+The ACL belongs to the **protected context** or the integration team owning it for that context, because that team understands the internal model being shielded. The legacy provider still owns its own contracts and data.
 
-Nếu ACL đặt trong legacy team và buộc mô hình mới phải dùng DTO của legacy, boundary có thể đảo ngược mục tiêu. Hai bên có thể cùng hợp tác thiết kế contract, nhưng consumer cần kiểm soát cách dịch vào domain của mình.
+Placing the ACL inside the legacy team and forcing the new model to use legacy DTOs inverts the boundary's purpose. Both teams can collaborate on contract design, yet the consumer must control translation into its own domain.
 
-### Khi nào nên dùng?
+### When to Use an ACL
 
-ACL đặc biệt hữu ích khi:
-- Legacy có ngôn ngữ hoặc data model không phù hợp với domain mới.
-- Upstream do vendor/đơn vị khác sở hữu và khó thay đổi.
-- Nhiều hệ thống có semantics khác nhau dù dùng cùng tên field.
-- Đang chuyển từ monolith sang microservices theo từng capability.
-- Một integration có lỗi, protocol hoặc data quality đặc thù.
-- Muốn tránh legacy dependency lan qua nhiều bounded contexts.
+An ACL is especially helpful when:
+- Legacy has a language or data model ill-suited to the new domain.
+- Upstream is owned by a vendor/another unit and hard to change.
+- Multiple systems carry different semantics despite identical field names.
+- Migrating from a monolith to microservices capability by capability.
+- An integration has idiosyncratic errors, protocols, or data quality.
+- Preventing legacy dependencies from spreading across multiple bounded contexts.
 
-Không nhất thiết phải tạo ACL lớn cho mọi integration. Nếu hai bên thực sự chia sẻ cùng một ngôn ngữ và contract ổn định, một adapter mỏng có thể đủ. Mức độ ACL nên tương xứng với mức độ khác biệt và rủi ro.
+You do not need a heavy ACL for every integration. If two sides genuinely share a language and stable contract, a thin adapter suffices. ACL weight should match semantic divergence and risk.
 
-## 6. Bắt đầu bằng việc tìm khác biệt về ngữ nghĩa
+## 6. Start by Identifying Semantic Differences
 
-Trước khi viết mapper, lập bảng so sánh các khái niệm:
+Before writing mappers, build a concept comparison table:
 
-| Khái niệm | Legacy meaning | New domain meaning | Hành động |
+| Concept | Legacy meaning | New domain meaning | Action |
 | --- | --- | --- | --- |
-| Customer | Một account trong CRM | Buyer thực hiện giao dịch | Lookup/correlation, không dùng ID trực tiếp |
-| Order status `0` | Có thể là draft hoặc mới nhập | DRAFT | Xác minh theo tài liệu và dữ liệu thực |
-| Order status `1` | Có thể là đã ghi nhận, chưa chắc đã thanh toán | CONFIRMED chỉ sau invariant mới | Không map máy móc |
-| Net amount | Giá trị trước thuế/phí | Money total theo cấu trúc line/tax/fee | Tính lại hoặc nhận breakdown có nguồn |
-| Date | Local date trong timezone văn phòng | Instant hoặc business date theo use case | Xác định timezone/semantics |
-| Empty string | Chưa nhập hoặc unknown | Optional value/unknown | Không tự biến thành empty domain value |
-| Deleted flag | Soft delete/hidden | Archived/removed theo lifecycle | Xác định hành vi |
+| Customer | An account in CRM | Buyer executing transactions | Lookup/correlation, do not reuse ID directly |
+| Order status `0` | May mean draft or newly entered | DRAFT | Verify against docs and real data |
+| Order status `1` | May mean recorded, not necessarily paid | CONFIRMED only after new invariants | Do not map mechanically |
+| Net amount | Pre-tax/pre-fee value | Money total structured with line/tax/fee | Recalculate or obtain sourced breakdown |
+| Date | Local date in office timezone | Instant or business date per use case | Clarify timezone/semantics |
+| Empty string | Not entered or unknown | Optional value/unknown | Do not blindly turn into empty domain value |
+| Deleted flag | Soft delete/hidden | Archived/removed per lifecycle | Clarify behavior |
 
-Đối với mỗi field, hỏi:
-1. Field này biểu diễn fact gì?
-2. Ai tạo và ai có quyền thay đổi?
-3. Null, empty, zero và missing khác nhau ra sao?
-4. Giá trị có đơn vị, currency, timezone hay locale không?
-5. Mã trạng thái có nghĩa giống nhau qua thời gian không?
-6. Có dữ liệu lịch sử sai format hoặc exception không?
-7. Khi không ánh xạ được, cần reject, quarantine hay giữ unknown?
-8. Có thể đối chiếu với nguồn khác để xác minh không?
+For every field, ask:
+1. What business fact does this field represent?
+2. Who creates it and who is authorized to change it?
+3. How do null, empty, zero, and missing differ?
+4. Does the value carry units, currency, timezone, or locale?
+5. Have status codes kept identical meanings over time?
+6. Is there historical data with bad formats or exceptions?
+7. When unmappable, should we reject, quarantine, or keep unknown?
+8. Can it be cross-checked against another source to verify?
 
-**Tên giống nhau không chứng minh nghĩa giống nhau.** Ngược lại, tên khác nhau cũng có thể biểu diễn cùng một business fact; phải phân tích contract và quy tắc, không chỉ dựa vào code.
+**Identical names do not prove identical meanings.** Conversely, different names can represent the same business fact; analyze contracts and rules, not just code.
 
-## 7. Thiết kế ranh giới lớp tích hợp
+## 7. Designing Integration Layer Boundaries
 
-Một cấu trúc minh họa:
+An illustrative structure:
 
 ```text
 application/
@@ -249,20 +249,20 @@ infrastructure/
   persistence/
 ```
 
-Phân vai:
-- **LegacyOrderClient:** giao tiếp HTTP/SOAP/file protocol, authentication, timeout và parsing.
-- **LegacyOrderResponse:** DTO phản ánh đúng contract bên ngoài, chỉ sống trong integration boundary.
-- **LegacyOrderTranslator:** chuyển legacy payload thành command/value objects của domain.
-- **LegacyOrderAcl:** orchestration giữa client, translator, identity resolver và domain use case.
-- **LegacyErrorTranslator:** chuyển error code/fault thành loại lỗi nội bộ có ý nghĩa.
-- **LegacyIdentityResolver:** ánh xạ ID bên ngoài sang identity nội bộ.
-- **Domain model:** chỉ chứa khái niệm và invariants của domain mới; không import legacy DTO.
+Role separation:
+- **LegacyOrderClient:** handles HTTP/SOAP/file protocols, authentication, timeouts, and parsing.
+- **LegacyOrderResponse:** DTO mirroring the external contract strictly, living only inside the integration boundary.
+- **LegacyOrderTranslator:** converts legacy payloads into domain commands/value objects.
+- **LegacyOrderAcl:** orchestrates client, translator, identity resolver, and domain use cases.
+- **LegacyErrorTranslator:** converts error codes/faults into meaningful internal error types.
+- **LegacyIdentityResolver:** maps external IDs to internal identities.
+- **Domain model:** holds only concepts and invariants of the new domain; never imports legacy DTOs.
 
-Một cách tổ chức khác có thể dùng package `acl` hoặc `anti_corruption`. Tên thư mục không quan trọng bằng **dependency direction**: domain mới không phụ thuộc trực tiếp vào DTO, client hay persistence model của legacy.
+Another layout could use an `acl` or `anti_corruption` package. Directory names matter less than **dependency direction**: the new domain must never depend directly on legacy DTOs, clients, or persistence models.
 
-## 8. Dependency direction: mô hình mới không bị buộc theo legacy
+## 8. Dependency Direction: Keeping the New Model Unbound by Legacy
 
-Một boundary tốt:
+A clean boundary:
 
 ```text
 Legacy system
@@ -278,9 +278,9 @@ New application command
 New domain model
 ```
 
-Trong code, interface mà application cần nên được đặt theo ngôn ngữ của application. Adapter phía ngoài implement interface đó và chuyển đổi contract.
+In code, interfaces needed by the application should be phrased in the application's language. Outer adapters implement those interfaces and translate contracts.
 
-Ví dụ:
+Example:
 
 ```java
 public interface LegacyOrderLookup {
@@ -290,7 +290,7 @@ public interface LegacyOrderLookup {
 }
 ```
 
-Tên `ExternalOrderSnapshot` vẫn là một khái niệm integration, không nhất thiết là entity domain. Use case có thể nhận command nội bộ:
+`ExternalOrderSnapshot` remains an integration concept, not necessarily a domain entity. A use case can accept an internal command:
 
 ```java
 public record ImportOrderCommand(
@@ -299,11 +299,11 @@ public record ImportOrderCommand(
 ) {}
 ```
 
-Không truyền `LegacyOrderResponse` vào `Order.importFromLegacy(...)` nếu điều đó khiến domain phải biết schema của provider. Thay vào đó, application/ACL chuyển payload thành một command có ý nghĩa.
+Do not pass `LegacyOrderResponse` into `Order.importFromLegacy(...)` if that forces the domain to know the provider's schema. Instead, application/ACL converts the payload into a meaningful command.
 
-## 9. Ví dụ mapping trạng thái: không map enum theo vị trí
+## 9. Status Mapping Example: Never Map Enums by Position
 
-Giả sử legacy có:
+Suppose legacy has:
 
 ```java
 public enum LegacyStatus {
@@ -314,7 +314,7 @@ public enum LegacyStatus {
 }
 ```
 
-Domain mới có:
+The new domain has:
 
 ```java
 public enum OrderStatus {
@@ -327,16 +327,16 @@ public enum OrderStatus {
 }
 ```
 
-Không dùng cách:
+Never do:
 
 ```java
 OrderStatus status =
     OrderStatus.values()[legacyStatus.ordinal()];
 ```
 
-Ordinal phụ thuộc thứ tự enum và không diễn tả business meaning. Cũng không map theo phỏng đoán `0 -> DRAFT` nếu tài liệu legacy nói `0` có thể là “chưa được kế toán xác nhận”.
+Ordinals depend on enum declaration order and convey zero business meaning. Nor should you guess `0 -> DRAFT` if legacy docs note `0` could mean "not yet confirmed by accounting."
 
-Dùng bảng ánh xạ rõ:
+Use an explicit mapping table:
 
 ```java
 public OrderStatus translateStatus(
@@ -366,15 +366,15 @@ public OrderStatus translateStatus(
 }
 ```
 
-Đây là pseudocode minh họa; ý nghĩa status và điều kiện phải được xác nhận với domain expert và contract thực. Nếu không đủ dữ liệu để quyết định, **không đoán**. Có thể đưa record vào quarantine/manual review hoặc biểu diễn trạng thái unknown trong integration workflow, tùy hợp đồng.
+This is illustrative pseudocode; status meanings and conditions must be confirmed with domain experts and actual contracts. If data is insufficient to decide, **do not guess**. Route the record to quarantine/manual review or represent an unknown state within the integration workflow, per contract.
 
-Domain status mới nên phản ánh **business fact đã được xác minh**, không chỉ mã mà legacy gửi.
+The new domain status should reflect **verified business facts**, not blindly mirror codes sent by legacy.
 
-## 10. Mapping dữ liệu có đơn vị và quy tắc rõ ràng
+## 10. Mapping Data with Explicit Units and Rules
 
-### Money và currency
+### Money and Currency
 
-Legacy có thể trả `NET_AMT=125000` và `CURR_CD=VND`. Domain mới nên dùng Money với amount và currency, không lưu số tiền như double.
+Legacy may return `NET_AMT=125000` and `CURR_CD=VND`. The new domain should use a `Money` type pairing amount and currency, never storing money as `double`.
 
 ```java
 public record Money(
@@ -383,63 +383,63 @@ public record Money(
 ) {}
 ```
 
-Cần biết:
-- Số tiền là major unit hay minor unit.
-- Decimal scale theo currency.
+You must know:
+- Whether the amount is in major or minor units.
+- Decimal scale per currency.
 - Rounding mode.
-- Giá đã bao gồm thuế chưa.
-- Phí vận chuyển/discount đã được tính chưa.
-- Có thể là amount âm cho refund/adjustment không.
-- Legacy có dùng dấu phẩy/dấu chấm theo locale không.
+- Whether price includes tax.
+- Whether shipping/discounts are already applied.
+- Whether negative amounts are valid for refunds/adjustments.
+- Whether legacy uses locale-specific commas/periods.
 
-Không tự nhân/chia 100 chỉ vì field tên `AMT`. Contract có thể trả decimal string hoặc integer minor units.
+Never multiply or divide by 100 automatically simply because a field is named `AMT`. Contracts may return decimal strings or integer minor units.
 
-### Date và time
+### Date and Time
 
-Phân biệt:
-- Instant: một thời điểm tuyệt đối.
-- LocalDate: ngày nghiệp vụ không có thời điểm.
-- LocalDateTime: ngày giờ địa phương không kèm timezone.
-- ZonedDateTime/OffsetDateTime: có quy tắc timezone/offset.
-- Business date: ngày kế toán/ngày giao dịch theo lịch riêng.
+Distinguish:
+- `Instant`: an absolute point in time.
+- `LocalDate`: a business calendar date without time of day.
+- `LocalDateTime`: local date and time without timezone.
+- `ZonedDateTime`/`OffsetDateTime`: carries explicit timezone/offset rules.
+- Business date: accounting/trading date governed by custom calendars.
 
-Một legacy system ghi `2026-11-12 00:30` theo timezone Bangkok/Vietnam có thể bị hiểu sai nếu parse thành UTC. ACL cần biết timezone nguồn, daylight saving nếu liên quan, và cách xử lý giá trị thiếu offset.
+A legacy system storing `2026-11-12 00:30` in Bangkok/Vietnam time will be misinterpreted if parsed as UTC. The ACL must know the source timezone, daylight saving rules if relevant, and how to treat missing offsets.
 
-### Null, empty và default
+### Null, Empty, and Default
 
-Các giá trị:
-- Field bị thiếu khỏi payload.
-- Field có `null`.
-- Chuỗi rỗng.
-- Chuỗi chỉ có spaces.
-- Số 0.
-- Mã `UNKNOWN`.
+These values:
+- Missing field in payload.
+- `null` value.
+- Empty string.
+- Whitespace-only string.
+- Numeric `0`.
+- `UNKNOWN` code.
 
-Có thể biểu diễn những trạng thái khác nhau. ACL không nên chuẩn hóa tất cả thành `null` nếu domain cần phân biệt “chưa biết”, “không áp dụng” và “đã xác nhận không có”.
+May each represent different states. An ACL should not collapse all of them into `null` if the domain distinguishes "unknown," "not applicable," and "confirmed absent."
 
-### Units và quantity
+### Units and Quantities
 
-Nếu legacy trả trọng lượng gram còn domain dùng kilogram, cần chuyển đổi có scale/rounding rõ. Với độ dài, thể tích, timezone, locale và tỷ lệ phần trăm, unit phải nằm trong contract hoặc mapping policy; không để magic conversion trong business logic.
+If legacy returns weight in grams while the domain uses kilograms, convert with explicit scale/rounding. For length, volume, timezone, locale, and percentages, units belong in the contract or mapping policy; avoid magic conversions hidden in business logic.
 
-## 11. Correlation ID và identity mapping
+## 11. Correlation IDs and Identity Mapping
 
-ID legacy thường không phải ID domain mới:
-- Legacy customer number có thể tái sử dụng sau khi account đóng.
-- Order reference có thể chỉ unique trong một business unit.
-- Một hệ thống có nhiều company codes và sequence reset theo năm.
-- ID có leading zeros có thể bị parser biến thành số.
-- Một record có thể merge/split trong quá trình chuyển đổi.
+Legacy IDs are often unsuitable as new domain IDs:
+- Legacy customer numbers may be reused after account closure.
+- Order references may be unique only within one business unit.
+- A system with multiple company codes may reset sequences yearly.
+- IDs with leading zeros may get converted into numbers by parsers.
+- Records may merge or split during migration.
 
-Thiết kế identity mapping:
-1. Xác định namespace của ID nguồn: system, tenant, company, region.
-2. Giữ raw external identifier khi cần audit.
-3. Tạo mapping tới internal ID ổn định.
-4. Có unique constraint trên khóa external composite nếu business rule cho phép.
-5. Xử lý merge, alias và collision có audit.
-6. Không coi ID dạng số là quantity; giữ leading zeros nếu có ý nghĩa.
-7. Không đưa external ID thành domain primary key chỉ vì thuận tiện migration.
+Designing identity mapping:
+1. Identify source ID namespaces: system, tenant, company, region.
+2. Retain raw external identifiers when auditing requires it.
+3. Map to stable internal IDs.
+4. Enforce unique constraints on composite external keys if business rules permit.
+5. Handle merges, aliases, and collisions with audits.
+6. Never treat numeric-looking IDs as quantities; preserve meaningful leading zeros.
+7. Never adopt an external ID as the domain primary key solely for migration convenience.
 
-Ví dụ:
+Example:
 
 ```text
 External identity:
@@ -451,11 +451,11 @@ Internal identity:
   buyerId = "buyer_01J..."
 ```
 
-Mapping nên được lưu bền vững khi cần correlation qua retry, replay và reconciliation. Nếu chỉ dùng cache, DR có thể làm mất mapping và tạo duplicate entity.
+Mappings should be durably persisted when correlation is needed across retries, replays, and reconciliation. Using cache alone risks losing mappings during DR and creating duplicate entities.
 
-## 12. Xử lý legacy error thành domain-level outcome
+## 12. Translating Legacy Errors into Domain-Level Outcomes
 
-Một legacy endpoint có thể trả:
+A legacy endpoint may return:
 
 ```json
 {
@@ -465,17 +465,17 @@ Một legacy endpoint có thể trả:
 }
 ```
 
-Domain/application không nên phải biết `E-104`. ACL chuyển thành loại lỗi có ngữ nghĩa:
+Domain/application code should never know `E-104`. The ACL translates it into semantic error categories:
 
 | Legacy outcome | Integration interpretation | Domain/application action |
 | --- | --- | --- |
-| E-104 | Record đang bị lock | Retry sau khi có điều kiện hoặc báo conflict |
-| E-210 | Customer code không tồn tại | Reject hoặc yêu cầu identity resolution |
-| E-500 | Lỗi hệ thống upstream | Transient/unknown, áp retry budget |
-| HTTP timeout | Không biết upstream đã xử lý chưa | Query/reconcile theo operation ID |
-| Payload không hợp lệ | Contract/data quality error | Quarantine và alert |
+| E-104 | Record locked | Conditional retry or report conflict |
+| E-210 | Customer code missing | Reject or require identity resolution |
+| E-500 | Upstream system error | Transient/unknown, apply retry budget |
+| HTTP timeout | Unknown if upstream processed it | Query/reconcile by operation ID |
+| Invalid payload | Contract/data quality error | Quarantine and alert |
 
-Không map mọi lỗi thành `LegacyIntegrationException` rồi buộc caller phân tích string message. Nên phân loại:
+Do not map every error into `LegacyIntegrationException` and force callers to parse string messages. Classify into:
 - Validation/business rejection.
 - Authentication/authorization failure.
 - Not found/identity mismatch.
@@ -485,11 +485,11 @@ Không map mọi lỗi thành `LegacyIntegrationException` rồi buộc caller p
 - Unknown outcome.
 - Contract/schema incompatibility.
 
-Đặc biệt, **timeout không đồng nghĩa command chưa được thực hiện**. Nếu legacy đã ghi dữ liệu nhưng response bị mất, retry không idempotent có thể tạo record trùng. Cần operation ID, query theo reference hoặc reconciliation.
+Crucially, **a timeout does not mean a command was not executed**. If legacy committed data while the response was lost, non-idempotent retries create duplicate records. Maintain operation IDs, reference lookups, or reconciliation.
 
-## 13. ACL và anti-corruption cho API đồng bộ
+## 13. ACL and Anti-Corruption for Synchronous APIs
 
-Một luồng synchronous:
+A synchronous flow:
 
 ```text
 New Order Use Case
@@ -507,22 +507,22 @@ Legacy Order ACL
 New domain result
 ```
 
-Thiết kế:
-- Deadline end-to-end rõ ràng.
-- Connect/read timeout hữu hạn.
-- Retry chỉ cho lỗi được xác định là transient và operation có semantics an toàn.
-- Circuit breaker để tránh dồn tải khi legacy suy giảm.
-- Bulkhead để legacy chậm không chiếm hết thread/connection pool của service mới.
-- Rate limit theo quota upstream.
-- Cache chỉ với dữ liệu có freshness policy phù hợp.
-- Correlation ID để truy vết.
-- Idempotency hoặc read-after-timeout reconciliation cho command.
+Design considerations:
+- Explicit end-to-end deadline.
+- Bounded connect/read timeouts.
+- Retry only for errors classified as transient and operations with safe semantics.
+- Circuit breakers to avoid piling load onto a degraded legacy system.
+- Bulkheads so slow legacy calls do not exhaust all threads/connection pools in the new service.
+- Rate limits respecting upstream quotas.
+- Caching only for data with suitable freshness policies.
+- Correlation IDs for traceability.
+- Idempotency or read-after-timeout reconciliation for commands.
 
-Không để domain service tự cấu hình một timeout khác nhau cho mỗi lần gọi legacy. Chính sách integration nên được tập trung trong ACL/client và có telemetry.
+Do not let domain services configure arbitrary per-call timeouts for legacy. Centralize integration policies in the ACL/client with telemetry.
 
-## 14. ACL và integration bất đồng bộ
+## 14. ACL and Asynchronous Integration
 
-Nếu legacy hỗ trợ file batch, polling hoặc message queue, ACL có thể dịch event/record vào command nội bộ:
+When legacy supports batch files, polling, or message queues, the ACL translates events/records into internal commands:
 
 ```text
 Legacy batch / CDC / queue
@@ -542,21 +542,21 @@ New domain command / inbox
 Domain application
 ```
 
-Các vấn đề cần giải quyết:
-- File có header/version và encoding nào?
-- Một file được phát lại thì nhận diện batch bằng gì?
-- Có record lỗi riêng hay cả file thất bại?
-- Thứ tự giữa các file/record được bảo đảm thế nào?
-- Có watermark hoặc sequence không?
-- Duplicate event được nhận diện bằng stable event ID hay composite business key?
-- Khi ingestion dừng giữa chừng, checkpoint ở đâu?
-- Có thể quarantine record lỗi mà không làm sai ordering nghiệp vụ không?
+Questions to resolve:
+- What file headers/versions and encodings exist?
+- If a file is re-sent, how is the batch identified?
+- Are errors isolated per record or does the whole file fail?
+- How is ordering guaranteed across files/records?
+- Are watermarks or sequences available?
+- Are duplicate events detected via stable event IDs or composite business keys?
+- If ingestion stops mid-way, where is the checkpoint?
+- Can bad records be quarantined without breaking business ordering?
 
-ACL nên giữ raw payload có kiểm soát khi cần điều tra, nhưng phải áp retention, encryption và data minimization. Không ghi dữ liệu nhạy cảm nguyên bản vào log.
+The ACL may retain raw payloads under strict controls for investigation, applying retention, encryption, and data minimization. Never dump raw sensitive data into logs.
 
-## 15. Giữ mô hình nội bộ sạch: tránh Legacy DTO lan vào domain
+## 15. Keeping the Internal Model Clean: Preventing Legacy DTOs from Leaking
 
-Ví dụ không nên:
+What to avoid:
 
 ```java
 @Entity
@@ -574,7 +574,7 @@ public class Order {
 }
 ```
 
-Vì domain entity biết trực tiếp schema và protocol cũ. Một ví dụ boundary tốt hơn:
+Here the domain entity directly knows the legacy schema and protocol. A cleaner boundary:
 
 ```java
 public record LegacyOrderResponse(
@@ -593,20 +593,20 @@ public record ImportOrderCommand(
 ) {}
 ```
 
-Translator chuyển từ `LegacyOrderResponse` sang command/domain input. Domain chỉ biết `OrderId`, `BuyerId`, `Money` và `OrderStatus`.
+The translator converts `LegacyOrderResponse` into command/domain inputs. The domain knows only `OrderId`, `BuyerId`, `Money`, and `OrderStatus`.
 
-Nếu mapping cần domain rule, đừng nhét mọi logic vào MapStruct expression hoặc utility tĩnh. Có thể tách:
-- Structural mapping: rename/convert đơn vị đơn giản.
-- Semantic mapping: cần domain policy và facts.
-- Identity resolution: tra cứu mapping bền vững.
-- Validation: xác minh contract và invariants.
-- Error translation: chuyển lỗi provider thành outcome nội bộ.
+When mapping requires domain rules, avoid stuffing logic into MapStruct expressions or static utilities. Separate:
+- Structural mapping: simple renames/unit conversions.
+- Semantic mapping: requiring domain policies and facts.
+- Identity resolution: persistent mapping lookups.
+- Validation: verifying contracts and invariants.
+- Error translation: mapping provider errors to internal outcomes.
 
-**Công cụ mapping không thay thế hiểu biết domain.**
+**Mapping tools do not substitute for domain understanding.**
 
-## 16. Java/Spring Boot: một skeleton triển khai
+## 16. Java/Spring Boot: Implementation Skeleton
 
-Một ví dụ cấu trúc:
+Example package layout:
 
 ```text
 com.example.orders
@@ -627,7 +627,7 @@ com.example.orders
         └── error
 ```
 
-Port phía application:
+Application-side port:
 
 ```java
 public interface LegacyOrderPort {
@@ -637,7 +637,7 @@ public interface LegacyOrderPort {
 }
 ```
 
-DTO phía integration:
+Integration-side DTO:
 
 ```java
 public record LegacyOrderDto(
@@ -701,113 +701,113 @@ public class LegacyOrderAcl implements LegacyOrderPort {
 }
 ```
 
-Đây là skeleton khái niệm. Cần bổ sung validation, exception mapping, timeout, metrics, trace propagation, authorization, resilience và test. Tùy use case, port có thể trả một domain command/input thay vì `LegacyOrderSnapshot`.
+This is a conceptual skeleton. Production code must add validation, exception mapping, timeouts, metrics, trace propagation, authorization, resilience, and tests. Depending on the use case, the port may return a domain command/input instead of `LegacyOrderSnapshot`.
 
-### Quy tắc dependency
+### Dependency Rules
 
-- Domain không import Spring HTTP client hoặc legacy DTO.
-- Application định nghĩa port theo nhu cầu use case.
-- Integration implement port và phụ thuộc vào client/translator.
-- DTO không được trả xuyên API public của domain.
-- Không chia sẻ legacy DTO library cho nhiều bounded contexts.
-- Mapping policy cần test độc lập và có dữ liệu mẫu.
+- Domain never imports Spring HTTP clients or legacy DTOs.
+- Application defines ports matching use-case needs.
+- Integration implements ports and depends on clients/translators.
+- DTOs must never be returned across public domain APIs.
+- Never share a legacy DTO library across multiple bounded contexts.
+- Mapping policies need independent tests with sample data.
 
-## 17. Xử lý trạng thái không thể ánh xạ
+## 17. Handling Unmappable Statuses
 
-Không phải mọi trạng thái legacy đều có trạng thái tương đương trong domain mới. Có thể legacy có `CLOSED_BY_BATCH`, `REVERSED_PENDING` hoặc mã lịch sử chỉ còn tồn tại trong dữ liệu cũ.
+Not every legacy status has a counterpart in the new domain. Legacy may have `CLOSED_BY_BATCH`, `REVERSED_PENDING`, or historical codes existing only in old data.
 
-Các lựa chọn:
-1. **Map sang trạng thái nội bộ tương ứng** nếu có business meaning rõ.
-2. **Map thành trạng thái pending/review** nếu cần thêm bằng chứng trước khi quyết định.
-3. **Quarantine record** nếu payload không hợp lệ hoặc không thể bảo đảm invariant.
-4. **Reject operation** nếu request mới không được phép theo policy.
-5. **Preserve source fact** như metadata integration nếu cần audit, nhưng không cho nó điều khiển domain behavior.
-6. **Escalate mapping policy** nếu trạng thái mới xuất hiện thường xuyên.
+Options:
+1. **Map to an equivalent internal state** when business meaning is clear.
+2. **Map to a pending/review state** if extra evidence is needed before deciding.
+3. **Quarantine the record** if payload is invalid or invariants cannot be guaranteed.
+4. **Reject the operation** if the request is disallowed by policy.
+5. **Preserve the source fact** as integration metadata for audit, without letting it drive domain behavior.
+6. **Escalate mapping policy** if new statuses appear frequently.
 
-Không tạo một enum nội bộ gồm mọi mã legacy chỉ để tránh lỗi parse. Điều đó khiến domain mới phụ thuộc vào lịch sử của provider.
+Do not build an internal enum containing every legacy code just to avoid parse errors. That couples the new domain to the provider's history.
 
-Một trạng thái `UNKNOWN` cũng phải có nghĩa và hành vi rõ: nó là unknown source value, unknown outcome, hay chưa phân loại? Không dùng một nhãn chung cho mọi trường hợp.
+An `UNKNOWN` state must itself have a clear meaning and behavior: is it an unknown source value, unknown outcome, or unclassified? Never use a single catch-all label for all cases.
 
-## 18. Đồng bộ dữ liệu hai chiều và quyền sở hữu
+## 18. Bidirectional Sync and Data Ownership
 
-ACL không có nghĩa luôn chỉ một chiều. Trong giai đoạn migration, domain mới có thể gửi lệnh sang legacy hoặc đồng bộ dữ liệu theo cả hai hướng. Nhưng **mỗi business fact cần một owner rõ**.
+An ACL does not imply strictly one-way traffic. During migration, the new domain may send commands to legacy or sync data both ways. Yet **every business fact requires a clear owner**.
 
-Ví dụ:
-- Legacy ERP vẫn là system of record cho mã kế toán.
-- New Commerce sở hữu Buyer experience và Order lifecycle mới.
-- ACL gửi lệnh cập nhật trạng thái ERP theo contract.
-- ERP trả kết quả, ACL diễn giải thành domain outcome.
-- Không cho cả hai hệ cùng sửa một fact mà không có conflict policy.
+Example:
+- Legacy ERP remains the system of record for accounting codes.
+- New Commerce owns Buyer experience and the new Order lifecycle.
+- ACL sends ERP status update commands per contract.
+- ERP returns results, and the ACL interprets them into domain outcomes.
+- Never allow both systems to edit the same fact without a conflict policy.
 
-Trước khi thiết kế bidirectional sync, trả lời:
-1. Nguồn nào là authoritative cho từng field/fact?
-2. Ai được ghi và trong điều kiện nào?
-3. Có version/sequence hoặc optimistic concurrency không?
-4. Khi hai bên thay đổi cùng lúc, conflict được giải quyết ra sao?
-5. Có tombstone/deletion semantics không?
-6. Sync trễ bao lâu thì vi phạm nghiệp vụ?
-7. Có reconciliation và audit cho correction không?
+Before designing bidirectional sync, answer:
+1. Which source is authoritative for each field/fact?
+2. Who may write, and under what conditions?
+3. Are versions/sequences or optimistic concurrency used?
+4. When both sides change concurrently, how are conflicts resolved?
+5. Are tombstone/deletion semantics defined?
+6. How much sync lag violates business rules?
+7. Are reconciliation and audit trails in place for corrections?
 
-**Đồng bộ hai chiều không phải là hai webhook cập nhật lẫn nhau.** Nếu không có ownership và version rules, hệ thống có thể tạo feedback loop hoặc ghi đè dữ liệu mới bằng bản cũ.
+**Bidirectional sync is not two webhooks updating each other.** Without ownership and version rules, systems can trigger feedback loops or overwrite newer data with older versions.
 
-## 19. Chống vòng lặp và duplicate trong đồng bộ
+## 19. Preventing Loops and Duplicates in Synchronization
 
-Một tình huống:
-1. New system gửi `BuyerUpdated` sang legacy.
-2. Legacy phát event `CustomerChanged`.
-3. ACL nhận event và cập nhật New system.
-4. New system lại phát `BuyerUpdated` vì state đã thay đổi.
+Consider a scenario:
+1. New system sends `BuyerUpdated` to legacy.
+2. Legacy emits `CustomerChanged`.
+3. ACL receives the event and updates New system.
+4. New system emits `BuyerUpdated` again because state changed.
 
-Nếu không có origin/correlation metadata, vòng lặp có thể tiếp diễn.
+Without origin/correlation metadata, the loop can repeat endlessly.
 
-Biện pháp:
-- Gắn event ID, causation ID, source system và operation ID.
-- Phân biệt update do người dùng/domain tạo với update do sync mirror.
-- Version hoặc sequence theo record.
-- Deduplicate event và command.
-- Chỉ phát event domain khi business state thực sự đổi, không phát lại vì mirror update.
-- Xác định conflict resolution và ownership cho từng field.
-- Có loop detection và alert.
+Safeguards:
+- Attach event ID, causation ID, source system, and operation ID.
+- Distinguish user/domain-originated updates from sync-mirror updates.
+- Track per-record versions or sequences.
+- Deduplicate events and commands.
+- Emit domain events only when business state actually changes, not on mirror updates.
+- Define conflict resolution and field-level ownership.
+- Include loop detection and alerts.
 
-Không bỏ qua event chỉ vì source system là legacy; event đó có thể chứa business fact thực sự mới. Cần phân biệt nguồn phát với nguồn sở hữu fact.
+Do not ignore an event simply because its source system is legacy; it may carry genuinely new business facts. Distinguish the emitting source from the fact's authoritative owner.
 
-## 20. Idempotency và timeout khi gọi command legacy
+## 20. Idempotency and Timeouts When Invoking Legacy Commands
 
-Giả sử ACL gửi `CreateInvoice`:
-- Legacy đã tạo hóa đơn.
-- Response bị timeout.
-- ACL retry.
-- Legacy tạo hóa đơn thứ hai.
+Suppose the ACL sends `CreateInvoice`:
+- Legacy creates the invoice.
+- The response times out.
+- The ACL retries.
+- Legacy creates a second invoice.
 
-Cần một operation identity ổn định:
+You need a stable operation identity:
 ```text
 operationId = invoice-create:order-42:v1
 sourceReference = order-42
 requestHash = stable hash of canonical command
 ```
 
-Nếu provider hỗ trợ idempotency key, dùng đúng semantics và thời hạn của họ. Nếu không:
-- Tìm theo business reference trước khi retry.
-- Duy trì integration journal bền vững.
-- Phân biệt known failure và unknown outcome.
-- Đối soát sau timeout.
-- Đưa trường hợp không thể xác minh vào manual review.
-- Không sinh ID mới mỗi lần retry.
+If the provider supports idempotency keys, follow their exact semantics and retention windows. Otherwise:
+- Query by business reference before retrying.
+- Maintain a durable integration journal.
+- Distinguish known failures from unknown outcomes.
+- Reconcile after timeouts.
+- Route unverifiable cases to manual review.
+- Never generate a new ID on every retry.
 
-Integration journal có thể lưu:
-- operation ID.
-- request identity/hash.
-- upstream reference.
-- state: CREATED/SENT/ACKNOWLEDGED/UNKNOWN/RECONCILED.
-- attempt count và timestamps.
-- correlation/trace IDs.
-- response summary đã lọc dữ liệu nhạy cảm.
+An integration journal can store:
+- Operation ID.
+- Request identity/hash.
+- Upstream reference.
+- State: `CREATED`/`SENT`/`ACKNOWLEDGED`/`UNKNOWN`/`RECONCILED`.
+- Attempt count and timestamps.
+- Correlation/trace IDs.
+- Sanitized response summary.
 
-Không dùng journal thay business ledger. Nó là bằng chứng điều phối tích hợp, cần retention và access policy riêng.
+Do not use the journal as a business ledger. It is integration coordination evidence requiring its own retention and access policies.
 
-## 21. ACL và transactional outbox/inbox
+## 21. ACL and Transactional Outbox/Inbox
 
-Nếu domain mới commit database rồi cần gửi command/event sang legacy, không nên dual-write tùy tiện:
+If the new domain commits to its database and needs to send commands/events to legacy, do not dual-write arbitrarily:
 
 ```text
 New Domain DB transaction
@@ -830,30 +830,30 @@ New Domain DB transaction
      New Domain application
 ```
 
-Outbox bảo đảm business update và ý định gửi command/event nằm trong cùng transaction nội bộ. Relay có thể gửi trùng, nên ACL cần stable operation ID và legacy/provider phải có cách deduplicate hoặc query kết quả.
+Outbox guarantees the business update and intent to send the command/event commit in the same internal transaction. The relay may deliver duplicates, so the ACL needs stable operation IDs and legacy/providers need deduplication or outcome lookups.
 
-Inbox giúp ghi nhận event đã nhận và business state trong transaction nội bộ. Nhưng nó không tạo atomic transaction với legacy. Nếu legacy đã thực hiện lệnh mà callback bị mất, vẫn cần reconciliation.
+Inbox records received events alongside business state in an internal transaction. Yet it does not create an atomic transaction with legacy. If legacy executed a command while the callback was lost, reconciliation is still required.
 
-## 22. Lỗi, retry, timeout và circuit breaker ở ACL
+## 22. Errors, Retries, Timeouts, and Circuit Breakers in the ACL
 
-ACL là một boundary phù hợp để đặt chính sách resilience vì nó hiểu provider-specific behavior.
+The ACL is an ideal boundary for resilience policies because it understands provider-specific behavior.
 
-| Tình huống | Hành vi nên cân nhắc |
+| Situation | Behavior to consider |
 | --- | --- |
-| Validation reject từ legacy | Không retry; chuyển thành business outcome |
-| 401/403 | Kiểm tra credential/authorization; alert, không retry liên tục |
-| 404 | Phân biệt resource không tồn tại và route sai |
-| 409/lock conflict | Retry có điều kiện hoặc trả conflict |
-| 429 | Tôn trọng quota/Retry-After và rate limit |
-| 5xx transient | Retry bounded với exponential backoff/jitter nếu operation an toàn |
-| Timeout trước khi gửi | Có thể retry theo client/network evidence |
-| Timeout sau khi gửi | Unknown outcome; query/reconcile trước retry |
-| Schema mismatch | Quarantine/alert, không retry vô hạn |
-| Circuit open | Fail fast hoặc đưa command vào durable queue nếu hợp đồng cho phép |
+| Validation rejection from legacy | Do not retry; convert to business outcome |
+| 401/403 | Check credentials/authorization; alert, do not retry repeatedly |
+| 404 | Distinguish missing resource vs. wrong route |
+| 409/lock conflict | Conditional retry or return conflict |
+| 429 | Respect quota/`Retry-After` and rate limits |
+| Transient 5xx | Bounded retry with exponential backoff/jitter if operation is safe |
+| Timeout before send | May retry based on client/network evidence |
+| Timeout after send | Unknown outcome; query/reconcile before retry |
+| Schema mismatch | Quarantine/alert, do not retry infinitely |
+| Circuit open | Fail fast or enqueue command durably if contract permits |
 
-Không cấu hình retry ở cả Gateway, ACL, HTTP client và legacy SDK mà không có tổng retry budget. Nếu mỗi lớp tự retry ba lần, một operation có thể tạo nhiều lần gọi upstream ngoài dự kiến.
+Never configure retries independently in Gateway, ACL, HTTP client, and legacy SDK without a total retry budget. If each layer retries three times, one operation can trigger far more upstream calls than intended.
 
-### Timeout theo deadline
+### Deadline-Aware Timeouts
 
 ```text
 User request deadline: 2 seconds
@@ -863,56 +863,56 @@ User request deadline: 2 seconds
   └─ response/overhead reserve: 400 ms
 ```
 
-Các con số minh họa. Deadline phải được truyền xuyên các tầng và phần còn lại được dùng để quyết định có tiếp tục gọi dependency hay không. Không đặt timeout lớn hơn deadline caller rồi giữ thread vô ích.
+These numbers are illustrative. Deadlines must propagate across layers, with remaining time deciding whether to invoke dependencies. Never set timeouts larger than the caller's deadline and hold threads pointlessly.
 
-## 23. Data quality và quarantine
+## 23. Data Quality and Quarantine
 
-Legacy data có thể chứa:
-- Customer ID không còn mapping.
-- Currency code không hỗ trợ.
-- Date sai format.
-- Quantity âm ngoài business rule.
-- Duplicate business reference.
-- Status không nhận diện.
-- Field bị truncate do schema cũ.
-- Record thiếu dữ liệu do migration lịch sử.
-- Character encoding không đúng.
+Legacy data may contain:
+- Unmapped customer IDs.
+- Unsupported currency codes.
+- Malformed dates.
+- Negative quantities violating business rules.
+- Duplicate business references.
+- Unrecognized statuses.
+- Truncated fields from old schemas.
+- Missing fields from historical migrations.
+- Incorrect character encodings.
 
-ACL nên phân loại:
-- **Syntactic invalidity:** payload không parse được.
-- **Contract invalidity:** thiếu field bắt buộc hoặc sai schema version.
-- **Semantic invalidity:** giá trị parse được nhưng vi phạm ý nghĩa/business rule.
-- **Reference mismatch:** không resolve được identity/relationship.
-- **Temporal inconsistency:** version hoặc timestamp không hợp lệ.
-- **Unknown value:** schema hợp lệ nhưng code/status mới chưa biết.
+The ACL should classify:
+- **Syntactic invalidity:** payload cannot be parsed.
+- **Contract invalidity:** missing required fields or wrong schema version.
+- **Semantic invalidity:** parsable values violating business meaning/rules.
+- **Reference mismatch:** identity/relationship cannot be resolved.
+- **Temporal inconsistency:** invalid version or timestamp.
+- **Unknown value:** valid schema yet unrecognized code/status.
 
 Quarantine:
-- Lưu reference và raw payload tối thiểu cần thiết, được bảo vệ.
-- Ghi error class, mapping version và correlation ID.
-- Có owner và deadline xử lý.
-- Cho phép sửa mapping rồi replay có kiểm soát.
-- Không tự động bỏ record hoặc biến thành default.
-- Có metric theo loại lỗi và tuổi record.
+- Store references and minimal necessary raw payloads securely.
+- Record error class, mapping version, and correlation ID.
+- Assign an owner and resolution deadline.
+- Allow fixing mappings and performing controlled replays.
+- Never silently drop records or coerce them to defaults.
+- Track metrics by error type and record age.
 
-Nếu dữ liệu nhạy cảm, raw payload cần encryption, retention và quyền truy cập tối thiểu. Không đẩy toàn bộ request body vào log để tiện debug.
+If data is sensitive, raw payloads need encryption, retention limits, and minimal access. Never dump full request bodies into logs for debugging convenience.
 
-## 24. Bảo mật ở boundary tích hợp
+## 24. Security at the Integration Boundary
 
-ACL thường giao tiếp với hệ thống ngoài trust boundary:
-- Xác thực service-to-service và credential riêng.
-- Least privilege cho operation cần dùng.
-- TLS và xác minh certificate.
-- Quản lý secret rotation.
-- Audience/scope và tenant context rõ.
-- Validate input để tránh injection/unsafe deserialization.
-- Không tin identity hoặc role chỉ vì legacy gửi field trong payload.
-- Không ghi PII/secret vào logs/traces.
-- Kiểm soát egress và endpoint allowlist khi policy yêu cầu.
-- Audit hành động thay đổi dữ liệu và admin operations.
+ACLs typically communicate across trust boundaries:
+- Service-to-service authentication and dedicated credentials.
+- Least privilege for required operations.
+- TLS and certificate verification.
+- Managed secret rotation.
+- Clear audience/scope and tenant context.
+- Input validation to prevent injection/unsafe deserialization.
+- Never trust identity or roles solely from fields inside legacy payloads.
+- Never log PII/secrets in logs/traces.
+- Enforce egress controls and endpoint allowlists where policy requires.
+- Audit data-mutating actions and admin operations.
 
-ACL không nên tự nâng quyền của user. Ví dụ một request từ Buyer A không được dùng shared ERP credential để đọc dữ liệu Buyer B chỉ vì adapter có quyền kỹ thuật rộng. Cần truyền context và thực thi authorization ở đúng resource owner.
+An ACL must never escalate user privileges. For example, a request from Buyer A must never use a shared ERP credential to read Buyer B's data simply because the adapter holds broad technical privileges. Propagate context and enforce authorization at the proper resource owner.
 
-### Trust boundary và data minimization
+### Trust Boundary and Data Minimization
 
 ```text
 Untrusted legacy response
@@ -933,34 +933,34 @@ Minimal domain command
 New domain
 ```
 
-Một payload hợp lệ về schema vẫn có thể chứa dữ liệu thuộc tenant khác hoặc một trạng thái không được phép. Validation và authorization là hai bước khác nhau.
+A schema-valid payload can still contain another tenant's data or an unauthorized state. Validation and authorization are two separate steps.
 
-## 25. Versioning contract và thay đổi legacy
+## 25. Contract Versioning and Legacy Changes
 
-Legacy thường khó thay đổi, nhưng contract vẫn có thể thay do:
-- Vendor upgrade.
-- Thêm field hoặc enum.
-- Đổi encoding/date format.
-- SOAP WSDL thay đổi.
-- File batch thay header.
-- API chuyển từ v1 sang v2.
-- Thay cách diễn giải status sau migration nội bộ.
+Legacy changes infrequently, yet contracts can still shift due to:
+- Vendor upgrades.
+- Added fields or enums.
+- Encoding/date format changes.
+- SOAP WSDL updates.
+- Batch file header changes.
+- API moves from v1 to v2.
+- Changed status interpretations after internal migrations.
 
-ACL nên:
-1. Gắn contract version hoặc detect format rõ.
-2. Lưu test fixtures đại diện cho version đang hỗ trợ.
-3. Có compatibility policy và deprecation window.
-4. Phát hiện unknown fields/enum theo policy.
-5. Không âm thầm coi giá trị mới là default.
-6. Version mapping rules nếu semantic thay đổi.
-7. Có replay/backfill khi mapping policy cần sửa dữ liệu dẫn xuất.
-8. Thử old/new payload trong staging trước cutover.
+The ACL should:
+1. Tag explicit contract versions or detect formats cleanly.
+2. Maintain representative test fixtures for supported versions.
+3. Have compatibility policies and deprecation windows.
+4. Handle unknown fields/enums according to policy.
+5. Never silently coerce new values to defaults.
+6. Version mapping rules when semantics change.
+7. Support replay/backfill when mapping policies must correct derived data.
+8. Test old/new payloads in staging before cutover.
 
-Nếu một status legacy đổi ý nghĩa theo ngày hiệu lực, cần version hoặc context metadata để biết record thuộc semantics nào. Mapping một code duy nhất theo logic hiện tại có thể diễn giải sai lịch sử.
+If a legacy status changed meaning on an effective date, version or context metadata is needed to know which semantics apply. Mapping one code solely with current logic can misinterpret historical data.
 
-## 26. ACL trong Strangler Fig migration
+## 26. ACL in Strangler Fig Migration
 
-Strangler Fig thay thế dần chức năng của hệ thống cũ bằng các phần mới, trong khi traffic được định tuyến theo capability hoặc use case.
+Strangler Fig incrementally replaces legacy functionality with new parts while traffic routes by capability or use case.
 
 ```text
                 Client
@@ -982,49 +982,49 @@ Legacy integration ACL
       where needed
 ```
 
-Lộ trình:
-1. Chọn capability có ranh giới và owner rõ.
-2. Xác định dữ liệu/behavior nào còn do legacy sở hữu.
-3. Tạo ACL để mô hình mới không phụ thuộc trực tiếp legacy contract.
-4. Route một phần read/write traffic sang new service theo policy.
-5. Đối soát kết quả giữa old/new trong giai đoạn shadow/canary.
-6. Chuyển ownership của business facts và write path có kiểm soát.
-7. Ngừng consumer/endpoint cũ khi không còn traffic.
-8. Gỡ ACL khi dependency thực sự biến mất, hoặc giữ một adapter cần thiết cho provider còn lại.
+Roadmap:
+1. Select a capability with clear boundaries and owner.
+2. Identify which data/behaviors remain owned by legacy.
+3. Build an ACL so the new model avoids direct dependency on legacy contracts.
+4. Route a portion of read/write traffic to the new service per policy.
+5. Reconcile old/new outputs during shadow/canary phases.
+6. Transfer ownership of business facts and write paths under control.
+7. Retire old consumers/endpoints once traffic hits zero.
+8. Remove the ACL once dependencies genuinely disappear, or retain a necessary adapter for remaining providers.
 
-Không nên đưa mọi request qua ACL nếu capability đã được chuyển hoàn toàn và không còn legacy dependency. ACL là công cụ cô lập giai đoạn tích hợp, không phải một tầng bắt buộc vĩnh viễn.
+Do not force every request through an ACL once a capability is fully migrated with no legacy dependency. An ACL is an integration-isolation tool, not a mandatory permanent layer.
 
-## 27. Read path và write path có thể cần chiến lược khác nhau
+## 27. Read Paths and Write Paths May Require Different Strategies
 
-### Read path
+### Read Path
 
-Có thể:
-- Query legacy API.
-- Đồng bộ định kỳ thành projection mới.
+Options:
+- Query legacy APIs.
+- Sync periodically into a new projection.
 - Consume CDC/events.
-- Dùng cache có freshness contract.
+- Use caches with freshness contracts.
 - Backfill historical records.
 
-Cần xác định độ mới, ownership, conflict và behavior khi source unavailable.
+Define freshness, ownership, conflicts, and behavior when sources are unavailable.
 
-### Write path
+### Write Path
 
-Rủi ro cao hơn vì có side effect:
-- Legacy có phải source of truth không?
-- Write có thể được gửi lại an toàn không?
-- Có dual-write không?
-- Có transaction/compensation?
-- Khi timeout unknown, query trạng thái thế nào?
-- Ai phát event sau commit?
-- Có thể rollback code mà không rollback business operation không?
+Higher risk due to side effects:
+- Is legacy the source of truth?
+- Can writes be safely retried?
+- Is dual-write involved?
+- Are transactions/compensation required?
+- When timeouts yield unknown outcomes, how is status queried?
+- Who emits events post-commit?
+- Can code roll back without rolling back business operations?
 
-Một số hệ thống chọn **strangler read first**, sau đó cutover write sau khi projection và mapping được xác minh. Nhưng không phải quy tắc phổ quát; business criticality và khả năng đồng bộ có thể đòi chiến lược khác.
+Some systems adopt **strangler read first**, then cut over writes after projections and mappings are verified. This is not universal; business criticality and sync feasibility may dictate otherwise.
 
-Không dùng read replica/projection cũ làm cơ sở cho write quyết định nếu freshness chưa đáp ứng invariant.
+Never use stale read replicas/projections as the basis for write decisions if freshness fails invariants.
 
-## 28. Shadow traffic và dual-run
+## 28. Shadow Traffic and Dual-Run
 
-Trước khi chuyển traffic, có thể gửi một bản sao request read-only tới hệ mới hoặc so sánh kết quả của hai hệ:
+Before switching traffic, send a read-only request copy to the new system or compare outputs of both systems:
 
 ```text
 Real request
@@ -1041,30 +1041,30 @@ Legacy response -----------------> User (current path)
                                 Metrics/report
 ```
 
-Lưu ý:
-- Shadow request không được tạo side effect thật.
+Guidelines:
+- Shadow requests must never generate real side effects.
 - Redact/minimize sensitive data.
-- Giới hạn tỷ lệ traffic và tải lên legacy/new.
-- So sánh theo semantic equivalence, không so raw JSON.
-- Ghi version và mapping rule.
-- Phân loại khác biệt hợp lệ và lỗi thực sự.
-- Không để kết quả shadow tự ghi vào canonical database.
+- Cap traffic rates and load on legacy/new.
+- Compare by semantic equivalence, not raw JSON.
+- Record versions and mapping rules.
+- Classify valid differences vs. real defects.
+- Never let shadow results write into canonical databases.
 
-Dual-run cho write phức tạp hơn nhiều. Nếu cả hai hệ đều thực hiện thanh toán, xuất hàng hoặc phát hóa đơn, có thể gây duplicate side effect. Chỉ chạy song song với sandbox, simulation hoặc cơ chế fencing/dedup có chứng minh.
+Write dual-runs are far more complex. If both systems process payments, ship goods, or issue invoices, duplicate side effects result. Run writes in parallel only with sandboxes, simulations, or proven fencing/deduplication mechanisms.
 
-## 29. Cutover dữ liệu: snapshot, change stream và reconciliation
+## 29. Data Cutover: Snapshots, Change Streams, and Reconciliation
 
-Một quy trình migration có thể gồm:
-1. Snapshot legacy data tại watermark/sequence xác định.
-2. Import và map vào model mới.
-3. Consume changes sau watermark.
-4. Đối soát count, relationships và business invariants.
-5. Shadow reads và so semantic output.
-6. Tạm kiểm soát writes trong cutover window nếu cần.
-7. Chuyển ownership/routing.
-8. Monitor mismatch và rollback gate.
-9. Giữ legacy read-only theo thời hạn retention.
-10. Decommission khi đủ bằng chứng.
+A migration workflow may include:
+1. Snapshot legacy data at a defined watermark/sequence.
+2. Import and map into the new model.
+3. Consume changes after the watermark.
+4. Reconcile counts, relationships, and business invariants.
+5. Run shadow reads and compare semantic outputs.
+6. Temporarily control writes during cutover windows if needed.
+7. Switch ownership/routing.
+8. Monitor mismatches and rollback gates.
+9. Keep legacy read-only for the retention period.
+10. Decommission once evidenced.
 
 ```text
 Legacy snapshot at W
@@ -1084,73 +1084,73 @@ Reconcile + parity checks
 Controlled cutover
 ```
 
-Nếu không có sequence/CDC đáng tin cậy, timestamp đơn giản có thể tạo gap hoặc duplicate. Cần dùng watermark phù hợp với nguồn, stable keys và reconciliation window.
+Without reliable sequences/CDC, simple timestamps can create gaps or duplicates. Use source-appropriate watermarks, stable keys, and reconciliation windows.
 
-## 30. ACL và eventual consistency
+## 30. ACL and Eventual Consistency
 
-Nếu ACL đọc dữ liệu từ legacy rồi cập nhật projection mới bất đồng bộ:
-- Người dùng có thể thấy dữ liệu stale.
-- Một update cũ có thể đến sau update mới.
-- Retry có thể phát duplicate.
-- Một bản import full snapshot có thể ghi đè delta mới hơn.
-- Consumer lag có thể tăng khi legacy gửi burst.
+When an ACL reads from legacy and updates a new projection asynchronously:
+- Users may see stale data.
+- An older update may arrive after a newer one.
+- Retries may emit duplicates.
+- A full snapshot import may overwrite newer deltas.
+- Consumer lag may spike when legacy sends bursts.
 
-Cơ chế:
-- Version/sequence per entity.
-- Monotonic update: chỉ áp version mới hơn theo contract.
-- Stable event/record ID.
-- Idempotent upsert.
-- Checkpoint bền vững.
-- Bounded retry và DLQ/quarantine.
-- Reconciliation định kỳ.
-- Freshness SLI và trạng thái “data syncing” nếu cần.
+Mechanisms:
+- Per-entity version/sequence.
+- Monotonic updates: apply only newer versions per contract.
+- Stable event/record IDs.
+- Idempotent upserts.
+- Durable checkpoints.
+- Bounded retries and DLQ/quarantine.
+- Periodic reconciliation.
+- Freshness SLIs and "data syncing" states if needed.
 
-Không dùng `updated_at` làm version nếu timestamp không đủ độ tin cậy hoặc nhiều writer có thể tạo cùng giá trị. Có thể cần sequence, rowversion, ETag hoặc change token từ provider.
+Never rely on `updated_at` as a version if timestamps lack precision or multiple writers can produce identical values. Use sequences, rowversions, ETags, or provider change tokens.
 
-## 31. Tổ chức ACL theo ownership và trách nhiệm
+## 31. Organizing ACLs by Ownership and Accountability
 
-ACL nên có owner giống service/integration quan trọng:
-- Team sở hữu new bounded context chịu trách nhiệm mapping semantics vào domain.
-- Team/platform integration sở hữu client libraries, credential, connectivity hoặc broker infrastructure theo phân quyền.
-- Legacy owner chịu trách nhiệm contract và availability phía họ.
-- Domain experts xác nhận business mapping.
-- Security kiểm tra trust boundary và data handling.
-- Operations theo dõi SLO, retry, lag và quarantine.
+An ACL should have owners just like any critical service/integration:
+- The team owning the new bounded context owns semantic mapping into the domain.
+- Platform/integration teams own client libraries, credentials, connectivity, or broker infrastructure per division of duties.
+- Legacy owners remain accountable for their contracts and availability.
+- Domain experts validate business mappings.
+- Security reviews trust boundaries and data handling.
+- Operations monitors SLOs, retries, lag, and quarantine.
 
-Một ACL quan trọng cần:
+A critical ACL needs:
 - Contract owner.
 - Business mapping owner.
 - On-call/escalation.
-- Dashboard và runbook.
-- Schema/fixture version.
+- Dashboards and runbooks.
+- Schema/fixture versions.
 - Dependency inventory.
 - Decommission criteria.
 
-Nếu ACL là thư viện dùng chung cho nhiều context, cẩn thận không đưa domain model của một context vào shared library. Thường nên chia sẻ protocol/client utility ở tầng kỹ thuật, còn semantic translation nằm tại từng consumer boundary.
+If an ACL is a shared library across contexts, avoid putting any single context's domain model into the shared library. Share technical transport/client primitives if appropriate, while keeping semantic translation at each consumer boundary.
 
-## 32. Observability: đo cả lỗi kỹ thuật và lỗi dịch thuật
+## 32. Observability: Measuring Both Technical and Translation Errors
 
-Một ACL có thể HTTP 200 nhưng map sai giá trị. Vì vậy cần nhiều nhóm metric:
+An ACL can return HTTP 200 while mapping values wrongly. Therefore multiple metric groups are needed:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| `acl_requests_total` theo operation/outcome | Traffic và kết quả tích hợp |
-| `acl_latency_seconds` p50/p95/p99 | Latency upstream và tổng ACL |
-| `acl_translation_failures_total` | Không ánh xạ được schema/semantic |
-| `acl_unknown_enum_total` | Giá trị trạng thái mới/chưa hỗ trợ |
-| `acl_identity_resolution_failures_total` | Không resolve được ID |
-| `acl_upstream_timeout_total` | Timeout, gồm unknown outcome |
+| `acl_requests_total` by operation/outcome | Integration traffic and outcomes |
+| `acl_latency_seconds` p50/p95/p99 | Upstream and total ACL latency |
+| `acl_translation_failures_total` | Unmappable schemas/semantics |
+| `acl_unknown_enum_total` | New/unsupported status values |
+| `acl_identity_resolution_failures_total` | Unresolved IDs |
+| `acl_upstream_timeout_total` | Timeouts, including unknown outcomes |
 | `acl_retry_attempts_total` | Retry amplification |
-| `acl_circuit_state` | Trạng thái breaker |
-| `acl_quarantine_records` / oldest age | Dữ liệu cần điều tra |
-| `acl_sync_lag_seconds` | Freshness khi sync bất đồng bộ |
-| `acl_reconciliation_mismatch_total` | Sai lệch giữa nguồn và model mới |
-| `acl_contract_version` | Biết version payload/provider |
-| `acl_deprecated_path_usage` | Theo dõi việc loại bỏ legacy route |
+| `acl_circuit_state` | Breaker state |
+| `acl_quarantine_records` / oldest age | Data needing investigation |
+| `acl_sync_lag_seconds` | Freshness during async sync |
+| `acl_reconciliation_mismatch_total` | Divergence between source and new model |
+| `acl_contract_version` | Active payload/provider versions |
+| `acl_deprecated_path_usage` | Tracking retirement of legacy routes |
 
-Không đưa raw customer/order ID vào labels vì cardinality và privacy. Dùng trace/log có quyền truy cập phù hợp, correlation ID và sampling policy.
+Never put raw customer/order IDs into metric labels due to cardinality and privacy. Use access-controlled traces/logs, correlation IDs, and sampling policies.
 
-### Trace xuyên boundary
+### Cross-Boundary Tracing
 
 ```text
 New API request
@@ -1162,334 +1162,334 @@ New API request
   -> DB transaction
 ```
 
-Trace nên thể hiện:
-- Provider/system name và operation.
+Traces should capture:
+- Provider/system name and operation.
 - Contract version/mapping version.
-- Latency, retry count và outcome class.
-- Correlation/causation ID.
-- Error category, không chứa secret/raw PII.
-- Domain operation ID đã được bảo vệ.
+- Latency, retry count, and outcome class.
+- Correlation/causation IDs.
+- Error category, free of secrets/raw PII.
+- Protected domain operation ID.
 
-Nếu legacy không hỗ trợ trace context, ACL có thể ghi external request ID và correlation mapping để nối log hai phía.
+If legacy lacks trace-context support, the ACL can record external request IDs and correlation mappings to link logs on both sides.
 
-## 33. Kiểm thử ACL: contract, mapping và hành vi lỗi
+## 33. Testing the ACL: Contracts, Mappings, and Failure Behavior
 
-### 33.1 Mapping unit tests
+### 33.1 Mapping Unit Tests
 
 Test:
-- Mỗi legacy status được hỗ trợ.
-- Unknown status.
-- Null/empty/missing field.
-- Money scale/currency.
-- Timezone và date boundary.
-- Leading zeros/ID collision.
-- Duplicate lines và ordering.
-- Legacy data lịch sử bất thường.
-- Semantic rules phụ thuộc nhiều field.
+- Every supported legacy status.
+- Unknown statuses.
+- Null/empty/missing fields.
+- Money scale/currencies.
+- Timezone and date boundaries.
+- Leading zeros/ID collisions.
+- Duplicate lines and ordering.
+- Unusual historical legacy data.
+- Multi-field semantic rules.
 
-### 33.2 Contract tests
+### 33.2 Contract Tests
 
-- DTO parsing theo provider version.
-- SOAP WSDL/schema hoặc JSON schema.
-- Field thêm/bỏ/đổi type.
-- Error response và HTTP status.
-- Encoding và date formats.
-- Backward compatibility với fixture cũ.
-- Consumer expectations và provider behavior.
+- DTO parsing per provider version.
+- SOAP WSDL/schemas or JSON schemas.
+- Added/removed/retyped fields.
+- Error responses and HTTP statuses.
+- Encodings and date formats.
+- Backward compatibility with old fixtures.
+- Consumer expectations and provider behavior.
 
-### 33.3 Integration tests
+### 33.3 Integration Tests
 
 - Authentication/authorization.
-- Timeout, 429, 5xx và circuit breaker.
-- Connection reset sau khi command có thể đã xử lý.
-- Duplicate response/callback.
-- Retry và idempotency.
-- Checkpoint restart/replay.
-- Rate limiting và payload size.
+- Timeouts, 429, 5xx, and circuit breakers.
+- Connection resets after commands may have executed.
+- Duplicate responses/callbacks.
+- Retries and idempotency.
+- Checkpoint restarts/replays.
+- Rate limiting and payload sizes.
 
-### 33.4 Domain invariants
+### 33.4 Domain Invariants
 
-Sau translation, xác nhận:
-- Money/currency hợp lệ.
-- Buyer identity có quyền/đúng tenant.
-- Order transition được phép.
-- Quantity và totals cân bằng.
-- Không duplicate aggregate/operation.
-- Không chuyển trạng thái terminal trái quy tắc.
-- Không biến unknown thành confirmed.
+After translation, verify:
+- Valid money/currency.
+- Buyer identity authorized and matching tenant.
+- Permitted order transitions.
+- Balanced quantities and totals.
+- No duplicate aggregates/operations.
+- No illegal transitions out of terminal states.
+- Unknown never turns into confirmed.
 
-Không chỉ kiểm tra mapper trả đúng object. Cần kiểm tra **domain từ chối hoặc xử lý an toàn dữ liệu đã được dịch**.
+Do not test only that the mapper returns the expected object. Verify **the domain rejects or safely handles translated data**.
 
-## 34. Golden fixtures và mapping version
+## 34. Golden Fixtures and Mapping Versions
 
-Giữ bộ payload mẫu đại diện cho legacy:
-- Happy path.
-- Từng status code.
+Maintain representative legacy sample payloads:
+- Happy paths.
+- Every status code.
 - Null/optional fields.
-- Version cũ và mới.
+- Old and new versions.
 - Encoding edge cases.
-- Error payload.
-- Data có dấu hiệu corruption.
+- Error payloads.
+- Signs of data corruption.
 - Tenant/company variations.
 
-Mỗi fixture nên có:
+Each fixture should record:
 - Source contract version.
-- Thời điểm hoặc giai đoạn semantics.
-- Kỳ vọng mapping.
-- Provenance/approval từ domain owner.
-- Dữ liệu đã synthetic/redacted, không dùng PII production nguyên bản.
+- Effective period or semantics phase.
+- Expected mapping.
+- Provenance/approval from domain owners.
+- Synthetic/redacted data, never raw production PII.
 
-Nếu mapping rule thay đổi, cần biết record lịch sử có được remap lại không. Với projection, có thể rebuild theo mapping version mới. Với business state đã commit hoặc side effect đã thực hiện, không tự động chạy mapping mới để viết lại quá khứ nếu không có migration/reconciliation plan.
+When mapping rules change, decide whether historical records should be remapped. Projections can be rebuilt under the new mapping version. For committed business states or executed side effects, never auto-run new mappings to rewrite history without a migration/reconciliation plan.
 
-## 35. ACL và anti-corruption không phải nơi giấu mọi vấn đề
+## 35. An ACL Is Not a Dumping Ground for Every Problem
 
-Một ACL quá lớn có thể trở thành monolith tích hợp:
-- Chứa logic của nhiều bounded contexts.
-- Mapping mọi hệ thống vào một canonical model chung quá rộng.
-- Có hàng trăm conditional theo provider.
-- Nắm quyền đọc/ghi mọi database.
-- Không có owner rõ.
-- Không có SLO hoặc test độc lập.
-- Trở thành dependency trung tâm cho mọi service.
+An overgrown ACL can become an integration monolith:
+- Holding logic for multiple bounded contexts.
+- Mapping every system into an overly broad canonical model.
+- Containing hundreds of provider-specific conditionals.
+- Holding read/write access to every database.
+- Lacking a clear owner.
+- Lacking independent SLOs or tests.
+- Becoming a central dependency for every service.
 
-Giải pháp:
-- Chia ACL theo consumer bounded context hoặc integration responsibility.
-- Giữ domain rules ở domain owner.
-- Chỉ chia sẻ transport/client primitives khi thật sự chung.
-- Tách workload và failure domain khi integration có tải/criticality khác.
-- Đặt contract rõ, versioning và ownership.
-- Theo dõi mapping complexity, change frequency và deprecation progress.
+Remedies:
+- Split ACLs by consumer bounded context or integration responsibility.
+- Keep domain rules inside domain owners.
+- Share transport/client primitives only when genuinely common.
+- Separate workloads and failure domains when integrations differ in load/criticality.
+- Set clear contracts, versioning, and ownership.
+- Track mapping complexity, change frequency, and deprecation progress.
 
-**ACL cô lập coupling; nó không làm coupling biến mất.** Nếu một service mới phụ thuộc đồng bộ vào legacy cho mọi thao tác, availability và latency của legacy vẫn ảnh hưởng hành trình mới. Cần xem xét cache/projection, async workflow hoặc chuyển ownership khi phù hợp.
+**An ACL isolates coupling; it does not eliminate coupling.** If a new service depends synchronously on legacy for every action, legacy's availability and latency still impact new journeys. Consider caches/projections, async workflows, or ownership transfers when appropriate.
 
-## 36. Khi nào nên loại bỏ ACL?
+## 36. When Should an ACL Be Removed?
 
-ACL có thể giảm hoặc được gỡ khi:
-- Legacy capability đã bị decommission.
-- Data ownership chuyển sang domain mới.
-- Không còn consumer sử dụng contract cũ.
-- Mọi historical records cần thiết đã được migrate/reconcile.
-- Không còn batch, scheduled jobs hoặc manual processes phụ thuộc.
-- Monitoring cho thấy legacy path usage bằng 0 trong cửa sổ đủ dài.
-- Contract, credentials, network route và service catalog được dọn.
-- Runbook và DR plan đã chuyển sang nguồn mới.
+An ACL can shrink or be removed when:
+- The legacy capability is decommissioned.
+- Data ownership transferred to the new domain.
+- No consumers still use the old contract.
+- All required historical records are migrated/reconciled.
+- No batches, scheduled jobs, or manual processes depend on it.
+- Monitoring shows legacy path usage at zero over a sufficiently long window.
+- Old contracts, credentials, network routes, and service catalogs are cleaned up.
+- Runbooks and DR plans point to the new source.
 
-Không xóa ACL chỉ vì traffic giảm trong một tuần. Có thể còn job hàng tháng, audit queries hoặc fallback hiếm. Cần inventory toàn bộ consumer và usage telemetry.
+Do not delete an ACL simply because traffic dropped for one week. Monthly jobs, audit queries, or rare fallbacks may remain. Conduct a full consumer inventory and inspect usage telemetry.
 
-Một decommission plan:
+A decommission plan:
 1. Mark legacy integration deprecated.
-2. Chặn tạo consumer mới.
-3. Xác định tất cả clients, jobs, reports và data exports.
-4. Chuyển consumer còn lại.
-5. Theo dõi usage tới qua ít nhất các chu kỳ nghiệp vụ cần thiết.
-6. Disable credentials/route theo change window.
-7. Lưu dữ liệu và audit theo retention.
-8. Xóa code/ACL sau khi không còn dependency.
-9. Đóng ADR/exception liên quan với evidence.
+2. Block creating new consumers.
+3. Identify all clients, jobs, reports, and data exports.
+4. Migrate remaining consumers.
+5. Monitor usage across required business cycles.
+6. Disable credentials/routes within a change window.
+7. Retain data and audits per retention rules.
+8. Delete code/ACL once zero dependencies remain.
+9. Close related ADRs/exceptions with evidence.
 
-## 37. Case study: chuyển Order Management khỏi ERP cũ
+## 37. Case Study: Migrating Order Management Off a Legacy ERP
 
-### Hiện trạng
+### Current State
 
-ERP cũ sở hữu order headers, line items, status codes và invoice references. New Commerce cần triển khai độc lập cho web/mobile, nhưng ERP vẫn xử lý kế toán và kho hàng.
+The legacy ERP owns order headers, line items, status codes, and invoice references. New Commerce needs independent deployment for web/mobile, while ERP continues handling accounting and warehousing.
 
-Các vấn đề:
-- ERP trả status dạng code.
-- Customer identity dùng company-scoped number.
-- Giá tiền là net amount, thuế nằm ở bảng khác.
-- Update command có thể timeout sau khi ERP đã commit.
-- Batch export chạy mỗi 15 phút.
-- Không có idempotency key chính thức.
+Issues:
+- ERP returns coded statuses.
+- Customer identities use company-scoped numbers.
+- Amounts are net amounts, with taxes in another table.
+- Update commands can time out after ERP commits.
+- Batch exports run every 15 minutes.
+- No formal idempotency keys exist.
 
-### Thiết kế ACL
+### ACL Design
 
-New Order context sở hữu:
-- New Order ID và lifecycle.
-- Buyer identity nội bộ.
-- Money/tax breakdown theo contract mới.
-- Domain invariants và API public.
+New Order context owns:
+- New Order IDs and lifecycles.
+- Internal buyer identities.
+- Money/tax breakdowns per the new contract.
+- Domain invariants and public APIs.
 
-ERP ACL chịu trách nhiệm:
-- Gọi ERP API/batch.
-- Translate legacy DTO và status.
-- Resolve customer/order references.
-- Lưu operation journal cho command.
-- Quản lý retry, unknown outcome và reconciliation.
-- Đưa lỗi mapping vào quarantine.
-- Publish domain integration events theo outbox/inbox phù hợp.
+The ERP ACL handles:
+- Calling ERP APIs/batches.
+- Translating legacy DTOs and statuses.
+- Resolving customer/order references.
+- Maintaining an operation journal for commands.
+- Managing retries, unknown outcomes, and reconciliation.
+- Routing mapping errors to quarantine.
+- Publishing domain integration events via appropriate outbox/inbox.
 
-### Lộ trình
+### Roadmap
 
-1. Tạo read adapter và mapping fixtures.
-2. Import dữ liệu lịch sử thành projection, chưa đổi write ownership.
-3. So sánh semantic output giữa ERP và new model.
-4. Chuyển read path theo cohort/traffic.
-5. Định nghĩa command contract và operation identity.
-6. Chạy sandbox/controlled write integration.
-7. Chuyển ownership của order creation theo capability.
-8. Giữ ERP adapter cho accounting fields còn thuộc ERP.
-9. Gỡ các endpoint cũ khi consumers được chuyển.
+1. Build read adapters and mapping fixtures.
+2. Import historical data as a projection without changing write ownership.
+3. Compare semantic outputs between ERP and the new model.
+4. Shift read paths by cohort/traffic.
+5. Define command contracts and operation identities.
+6. Run sandbox/controlled write integrations.
+7. Transfer order-creation ownership per capability.
+8. Retain an ERP adapter for accounting fields still owned by ERP.
+9. Retire old endpoints once consumers migrate.
 
-### Kết quả cần đo
+### Outcomes to Measure
 
-- Tỷ lệ record không map được.
-- Tỷ lệ unknown command outcomes.
-- Order state mismatch.
-- Import lag và batch completion age.
+- Rate of unmappable records.
+- Rate of unknown command outcomes.
+- Order state mismatches.
+- Import lag and batch completion age.
 - Duplicate operation attempts.
-- Số user journeys còn phụ thuộc trực tiếp legacy.
-- Số integration-specific branches trong domain code.
-- Thời gian đưa thay đổi mới ra production.
+- Number of user journeys still directly dependent on legacy.
+- Number of integration-specific branches inside domain code.
+- Lead time to release new changes to production.
 
-Không tuyên bố thành công chỉ vì new API đã nhận traffic. Cần xác minh data correctness, business ownership và đường phục hồi khi ERP unavailable.
+Do not declare success simply because the new API receives traffic. Verify data correctness, business ownership, and recovery paths when ERP is unavailable.
 
-## 38. Quyết định kiến trúc cho ACL
+## 38. Architecture Decision Record for an ACL
 
-Một ADR về ACL có thể ghi:
-- Bounded context nào được bảo vệ.
-- Legacy systems/contracts trong scope.
-- Business facts nào do ai sở hữu.
-- Mapping principles và unknown-value policy.
-- Sync/async boundary và consistency target.
-- Idempotency/retry/reconciliation model.
-- Security/trust boundary.
-- Observability và SLO.
-- Migration stages và decommission triggers.
-- Consequences, operational costs và risks.
+An ADR for an ACL can document:
+- Which bounded context is protected.
+- Legacy systems/contracts in scope.
+- Which business facts each side owns.
+- Mapping principles and unknown-value policies.
+- Sync/async boundaries and consistency targets.
+- Idempotency/retry/reconciliation models.
+- Security/trust boundaries.
+- Observability and SLOs.
+- Migration stages and decommission triggers.
+- Consequences, operational costs, and risks.
 
-Một exception có thể cần nếu:
-- Tạm truy cập shared database trong migration.
-- Legacy chưa hỗ trợ chuẩn auth mới.
-- Dữ liệu phải giữ format cũ trong một khoảng thời gian.
-- Một consumer chưa thể hỗ trợ schema version mới.
+An exception may be needed if:
+- Temporarily accessing a shared database during migration.
+- Legacy lacks support for new auth standards.
+- Data must preserve an old format temporarily.
+- A consumer cannot upgrade to a new schema version yet.
 
-ADR chọn **cách thiết kế boundary**; exception ghi **phần lệch chuẩn có giới hạn**. Không dùng một ADR để hợp thức hóa vi phạm policy bắt buộc.
+ADRs select **boundary designs**; exceptions record **time-boxed deviations**. Never use an ADR to rubber-stamp violations of mandatory policies.
 
-## 39. Anti-patterns thường gặp
+## 39. Common Anti-Patterns
 
-**“ACL chỉ là MapStruct mapper.”** Structural mapping không đủ xử lý semantic mismatch, unknown outcomes và business invariants.
+**"An ACL is just a MapStruct mapper."** Structural mapping cannot handle semantic mismatches, unknown outcomes, and business invariants.
 
-**“Dùng DTO legacy làm domain entity cho nhanh.”** Coupling schema và enum cũ lan khắp model mới.
+**"Use legacy DTOs as domain entities for speed."** Couples old schemas and enums across the entire new model.
 
-**“Tạo canonical model chung cho tất cả hệ thống.”** Một mô hình tổng quát quá rộng thường xóa khác biệt có ý nghĩa giữa bounded contexts.
+**"Build one shared canonical model for all systems."** Overly broad generalized models erase meaningful differences between bounded contexts.
 
-**“Map mọi status không biết sang UNKNOWN rồi tiếp tục.”** Có thể làm mất thông tin quan trọng và khiến nghiệp vụ sai; cần quarantine/review theo policy.
+**"Map every unknown status to UNKNOWN and carry on."** Drops vital information and breaks business logic; apply quarantine/review per policy.
 
-**“HTTP 200 nghĩa là command thành công.”** Legacy có thể trả business error trong body hoặc trạng thái chưa hoàn tất.
+**"HTTP 200 means the command succeeded."** Legacy may return business errors in the body or incomplete states.
 
-**“Timeout thì retry ngay.”** Có thể nhân side effect nếu upstream đã commit.
+**"Retry immediately on timeout."** Can duplicate side effects if upstream already committed.
 
-**“Mỗi service tự gọi ERP theo cách riêng.”** Mapping, credentials và error handling phân tán, khó audit và thay thế.
+**"Every service calls ERP in its own way."** Scatters mappings, credentials, and error handling, making audits and replacement hard.
 
-**“ACL xử lý luôn business policy mới.”** Boundary tích hợp không nên trở thành nơi chứa toàn bộ domain logic; policy thuộc domain owner.
+**"Put new business policies inside the ACL too."** Integration boundaries should not hold domain logic; policies belong to domain owners.
 
-**“Hai chiều sync là cập nhật qua lại.”** Không có field ownership, sequence và loop detection sẽ tạo feedback loop và overwrite.
+**"Bidirectional sync is just updating each other."** Without field ownership, sequences, and loop detection, feedback loops and overwrites ensue.
 
-**“Shadow traffic có thể gọi write thật.”** Có thể tạo hóa đơn/thanh toán/đơn hàng trùng.
+**"Shadow traffic can trigger real writes."** Can produce duplicate invoices/payments/orders.
 
-**“Đã chuyển 90% traffic thì xóa legacy.”** 10% còn lại có thể là batch, reconciliation hoặc khách hàng quan trọng; cần inventory và decommission gate.
+**"90% traffic shifted, delete legacy now."** The remaining 10% may include batches, reconciliation, or key customers; rely on inventories and decommission gates.
 
-**“ACL là tầng tạm nên không cần vận hành tốt.”** Có thể tồn tại nhiều năm và trở thành critical integration; cần SLO, owner, runbook và security.
+**"ACLs are temporary so they don't need solid operations."** They can live for years as critical integrations; give them SLOs, owners, runbooks, and security.
 
-**“ACL giải quyết mọi dependency.”** Nó cô lập ngữ nghĩa nhưng không xóa network, availability, quota hoặc data dependency của legacy.
+**"An ACL removes all dependencies."** It isolates semantics, yet does not eliminate legacy network, availability, quota, or data dependencies.
 
-## 40. Checklist thiết kế và vận hành ACL
+## 40. ACL Design and Operations Checklist
 
-### Domain boundary
-- [ ] New domain model không import legacy DTO/entity.
-- [ ] Thuật ngữ và business invariants được domain owner xác nhận.
-- [ ] Field/status mapping dựa trên semantics, không dựa vào tên hoặc ordinal.
-- [ ] Unknown values có policy rõ: reject, pending, quarantine hoặc review.
-- [ ] ID, money, date, timezone và units được chuyển đổi rõ.
-- [ ] Data ownership và source of truth theo từng fact.
+### Domain Boundary
+- [ ] New domain model never imports legacy DTOs/entities.
+- [ ] Terminology and business invariants confirmed by domain owner.
+- [ ] Field/status mappings rely on semantics, not names or ordinals.
+- [ ] Unknown values have clear policies: reject, pending, quarantine, or review.
+- [ ] IDs, money, dates, timezones, and units convert explicitly.
+- [ ] Data ownership and source of truth defined per fact.
 
-### Integration behavior
-- [ ] Client/protocol được cô lập trong integration layer.
-- [ ] Timeout/deadline và retry budget rõ.
-- [ ] Unknown outcome có idempotency/reconciliation path.
-- [ ] Rate limit, breaker và bulkhead phù hợp upstream.
-- [ ] Batch/checkpoint/replay có thể phục hồi.
-- [ ] Duplicate, out-of-order và loop detection được xử lý.
-- [ ] Sync/async consistency và freshness target được công bố.
+### Integration Behavior
+- [ ] Client/protocol isolated in the integration layer.
+- [ ] Timeouts/deadlines and retry budgets clearly defined.
+- [ ] Unknown outcomes have idempotency/reconciliation paths.
+- [ ] Rate limits, breakers, and bulkheads match upstream limits.
+- [ ] Batches/checkpoints/replays are recoverable.
+- [ ] Duplicates, out-of-order messages, and loop detection handled.
+- [ ] Sync/async consistency and freshness targets published.
 
-### Security and operations
-- [ ] Credential/workload identity riêng và least privilege.
-- [ ] TLS, tenant mapping và authorization đúng trust boundary.
-- [ ] Logs/traces không lộ PII/secrets.
-- [ ] Owner, dashboard, SLO và runbook rõ.
-- [ ] Quarantine có retention, access và remediation owner.
-- [ ] Provider/version changes được theo dõi.
+### Security and Operations
+- [ ] Dedicated credentials/workload identities with least privilege.
+- [ ] TLS, tenant mapping, and authorization respect trust boundaries.
+- [ ] Logs/traces omit PII/secrets.
+- [ ] Owner, dashboards, SLOs, and runbooks clearly assigned.
+- [ ] Quarantine has retention, access controls, and a remediation owner.
+- [ ] Provider/version changes monitored.
 
-### Migration and lifecycle
-- [ ] Có contract fixtures và mapping tests.
-- [ ] Shadow/dry-run không tạo side effects.
-- [ ] Cutover có parity/reconciliation và rollback criteria.
-- [ ] Legacy consumers/jobs đã được inventory.
-- [ ] Decommission có usage evidence và retention plan.
-- [ ] ADR/exception/service catalog được cập nhật.
+### Migration and Lifecycle
+- [ ] Contract fixtures and mapping tests exist.
+- [ ] Shadow/dry-run produces zero side effects.
+- [ ] Cutover has parity/reconciliation and rollback criteria.
+- [ ] Legacy consumers/jobs inventoried.
+- [ ] Decommission has usage evidence and retention plans.
+- [ ] ADRs/exceptions/service catalogs updated.
 
-## 41. Bài tập thực hành
+## 41. Practical Exercises
 
-### Bài 1 — Mapping status
+### Exercise 1 — Status Mapping
 
-Legacy ERP trả status `0`, `1`, `2` và `9`. Domain mới có DRAFT, CONFIRMED, FULFILLING, COMPLETED, CANCELLED. Thiết kế bảng mapping, xác định facts bổ sung cần thiết và cách xử lý mã không biết.
+Legacy ERP returns statuses `0`, `1`, `2`, and `9`. The new domain has `DRAFT`, `CONFIRMED`, `FULFILLING`, `COMPLETED`, `CANCELLED`. Design a mapping table, identify additional facts needed, and decide how to handle unknown codes.
 
-### Bài 2 — Tìm xâm nhập model
+### Exercise 2 — Finding Model Corruption
 
-Một class domain `Order` có field `legacyDocNo`, `erpStatusCode` và method `updateFromSapDto`. Hãy chỉ ra dependency violation và thiết kế lại interface/translator.
+A domain class `Order` has fields `legacyDocNo`, `erpStatusCode`, and method `updateFromSapDto`. Identify dependency violations and redesign the interface/translator.
 
-### Bài 3 — Money và timezone
+### Exercise 3 — Money and Timezones
 
-Legacy trả amount dạng string `"1.250,50"` và timestamp `2026-11-12 00:30`. Xác định locale, currency, timezone và rounding assumptions cần làm rõ trước khi map.
+Legacy returns amount as string `"1.250,50"` and timestamp `2026-11-12 00:30`. List locale, currency, timezone, and rounding assumptions to clarify before mapping.
 
-### Bài 4 — Timeout không rõ kết quả
+### Exercise 4 — Timeout with Unknown Outcome
 
-ACL gửi CreateInvoice, nhận timeout nhưng ERP đã tạo invoice. Thiết kế operation journal, stable idempotency key, query/reconciliation và state machine không tạo invoice thứ hai.
+The ACL sends `CreateInvoice`, receives a timeout, yet ERP created the invoice. Design an operation journal, stable idempotency key, query/reconciliation flow, and state machine preventing a second invoice.
 
-### Bài 5 — Hai chiều đồng bộ
+### Exercise 5 — Bidirectional Sync
 
-New Customer service và legacy CRM cùng có thể sửa địa chỉ. Xác định field owner, version, conflict policy, origin metadata và cách tránh update loop.
+New Customer service and legacy CRM can both edit addresses. Define field owner, versioning, conflict policy, origin metadata, and update-loop prevention.
 
-### Bài 6 — Shadow migration
+### Exercise 6 — Shadow Migration
 
-Hãy thiết kế shadow read từ legacy sang new model cho 5% traffic. Xác định semantic comparison, privacy controls, load budget và điều kiện chuyển read path.
+Design shadow reads from legacy to the new model for 5% of traffic. Specify semantic comparison, privacy controls, load budget, and criteria to switch the read path.
 
-### Bài 7 — Quarantine
+### Exercise 7 — Quarantine
 
-Một file batch 10.000 record có 30 record không resolve được customer ID. Đề xuất cách lưu evidence, xử lý record lỗi, checkpoint, ordering và replay mà không bỏ mất 9.970 record hợp lệ.
+A 10,000-record batch file has 30 records with unresolvable customer IDs. Propose how to store evidence, handle bad records, checkpoint, preserve ordering, and replay without dropping the 9,970 valid records.
 
-### Bài 8 — Security boundary
+### Exercise 8 — Security Boundary
 
-ACL dùng ERP shared credential có quyền đọc tất cả công ty. Một request của tenant A yêu cầu customer B. Xác định trust issue và cách kiểm soát tenant authorization ở cả new domain và integration.
+The ACL uses a shared ERP credential able to read all companies. A request from tenant A asks for customer B. Identify the trust flaw and how to enforce tenant authorization in both the new domain and integration.
 
-### Bài 9 — Decommission
+### Exercise 9 — Decommission
 
-Legacy API usage giảm về 0 trong 20 ngày nhưng có một job reconciliation chạy theo tháng. Lập decommission checklist và lý do không thể kết luận đã bỏ dependency chỉ từ traffic API.
+Legacy API usage drops to zero for 20 days, yet a reconciliation job runs monthly. Build a decommission checklist and explain why API traffic alone cannot prove zero remaining dependencies.
 
-### Bài 10 — Architecture decision
+### Exercise 10 — Architecture Decision
 
-So sánh ACL riêng theo từng bounded context với một integration service dùng chung toàn doanh nghiệp. Chọn phương án theo domain semantics, ownership, operational complexity và khả năng thay legacy.
+Compare context-specific ACLs against one enterprise-wide shared integration service. Choose based on domain semantics, ownership, operational complexity, and ability to retire legacy.
 
-## 42. Ghi nhớ
+## 42. Key Takeaways
 
-- **ACL bảo vệ ngôn ngữ, mô hình và invariants của bounded context mới** trước contract và semantics của hệ thống ngoài.
-- **ACL không chỉ đổi tên field**; nó xử lý trạng thái, identity, money, thời gian, lỗi, protocol và quy tắc nghiệp vụ.
-- **Domain mới không nên phụ thuộc trực tiếp vào legacy DTO/entity**; dependency direction nên đi qua port, adapter và translator.
-- **Không map status theo ordinal hoặc phỏng đoán**; unknown values cần policy rõ, có thể quarantine hoặc manual review.
-- **Mỗi business fact cần source of truth/owner rõ**, nhất là khi đồng bộ hai chiều.
-- **Timeout có thể là unknown outcome**, nên retry command phải dựa vào idempotency và reconciliation.
-- **Outbox/inbox hỗ trợ durability và dedup trong transaction nội bộ**, nhưng không tạo global transaction với legacy.
-- **Shadow traffic và dual-run phải tránh side effects trùng**; so sánh theo semantics, không chỉ raw payload.
-- **ACL cần SLO, metrics, owner, runbook và security controls** nếu nó nằm trên critical path.
-- **Strangler migration dùng ACL để chuyển từng capability**, rồi gỡ hoặc thu hẹp adapter khi dependency thực sự biến mất.
-- **ADR ghi quyết định boundary và mapping; exception quản lý lệch chuẩn; contract tests bảo vệ khả năng tương thích.**
+- **An ACL protects the language, model, and invariants of a new bounded context** from external contracts and semantics.
+- **An ACL is not just renaming fields**; it handles states, identities, money, time, errors, protocols, and business rules.
+- **The new domain must not depend directly on legacy DTOs/entities**; dependency direction flows through ports, adapters, and translators.
+- **Never map statuses by ordinal or guesswork**; unknown values require explicit policies, potentially quarantine or manual review.
+- **Every business fact needs a clear source of truth/owner**, especially during bidirectional sync.
+- **Timeouts may represent unknown outcomes**, so command retries must rely on idempotency and reconciliation.
+- **Outbox/inbox support durability and dedup within local transactions**, yet do not create a global transaction with legacy.
+- **Shadow traffic and dual-runs must prevent duplicate side effects**; compare by semantics, not merely raw payloads.
+- **ACLs need SLOs, metrics, owners, runbooks, and security controls** when sitting on critical paths.
+- **Strangler migrations use ACLs to shift capabilities incrementally**, then remove or shrink adapters once dependencies disappear.
+- **ADRs record boundary and mapping decisions; exceptions govern bounded deviations; contract tests protect compatibility.**
 
-Một lớp chống xâm nhập tốt giúp hệ thống mới giữ được ngôn ngữ và quy tắc riêng, trong khi vẫn khai thác được dữ liệu và khả năng của legacy trong giai đoạn chuyển đổi. Nó tạo ra một ranh giới có thể kiểm chứng và thay thế, để **chi phí của quá khứ không lan thành cấu trúc bắt buộc của tương lai**.
+A well-designed Anti-Corruption Layer preserves the new system's distinct language and rules while still leveraging legacy data and capabilities during transition. It creates a verifiable, replaceable boundary so **the cost of the past does not become the mandatory structure of the future**.
 
-### Tài liệu tham khảo
+### References
 
-- Eric Evans — *Domain-Driven Design: Tackling Complexity in the Heart of Software*, phần Context Map và Anti-Corruption Layer.
-- Vaughn Vernon — *Implementing Domain-Driven Design*, phần Context Mapping.
+- Eric Evans — *Domain-Driven Design: Tackling Complexity in the Heart of Software*, sections on Context Map and Anti-Corruption Layer.
+- Vaughn Vernon — *Implementing Domain-Driven Design*, section on Context Mapping.
 - Martin Fowler — Anti-Corruption Layer: https://martinfowler.com/bliki/AntiCorruptionLayer.html
 - Martin Fowler — Strangler Fig Application: https://martinfowler.com/bliki/StranglerFigApplication.html
 - Microsoft Azure Architecture Center — Anti-Corruption Layer pattern: https://learn.microsoft.com/en-us/azure/architecture/patterns/anti-corruption-layer
@@ -1499,4 +1499,4 @@ Một lớp chống xâm nhập tốt giúp hệ thống mới giữ được ng
 - OpenTelemetry — Context Propagation: https://opentelemetry.io/docs/concepts/context-propagation/
 - OWASP — API Security Top 10: https://owasp.org/www-project-api-security/
 
-Các tên hệ thống, mã trạng thái, API, class Java, con số và quy trình trong bài là ví dụ minh họa. Khi áp dụng cần xác nhận semantics với domain owner và contract owner, kiểm tra data classification, quyền truy cập, yêu cầu compliance và hành vi thực tế của hệ thống legacy.
+System names, status codes, APIs, Java classes, numbers, and workflows in this lesson are illustrative examples. When applying them, confirm semantics with domain and contract owners, verify data classification, access permissions, compliance requirements, and actual legacy system behavior.

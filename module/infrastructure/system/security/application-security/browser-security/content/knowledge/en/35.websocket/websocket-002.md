@@ -1,32 +1,32 @@
-# Origin header: xác minh nguồn khởi tạo kết nối WebSocket
+# Origin header: verifying the source initiating a WebSocket connection
 
-WebSocket bắt đầu bằng một HTTP Upgrade handshake rồi chuyển sang kênh giao tiếp hai chiều. Khi JavaScript trong một trang web mở WebSocket đến máy chủ, trình duyệt gửi header `Origin` để cho máy chủ biết origin của trang đã khởi tạo kết nối.
+WebSocket starts with an HTTP Upgrade handshake and then switches to a bidirectional communication channel. When JavaScript in a web page opens a WebSocket to a server, the browser sends the `Origin` header to tell the server the origin of the page that initiated the connection.
 
-Máy chủ có thể dùng header này để quyết định trang web nào được phép mở kết nối. Đây là một kiểm soát quan trọng chống Cross-Site WebSocket Hijacking (CSWSH): website độc hại có thể thử mở WebSocket đến một dịch vụ mà người dùng đã đăng nhập, khiến trình duyệt gửi cookie phiên theo quy tắc cookie. Nếu máy chủ chấp nhận kết nối mà không kiểm tra nguồn, website độc hại có thể thao tác trên kết nối đã được xác thực.
+The server can use this header to decide which websites are allowed to open a connection. This is a critical control against Cross-Site WebSocket Hijacking (CSWSH): a malicious website can attempt to open a WebSocket to a service where the user is already logged in, causing the browser to send session cookies according to cookie rules. If the server accepts the connection without checking the source, the malicious website can operate on the authenticated connection.
 
-`Origin` không phải thông tin xác thực người dùng và cũng không thay thế authorization. Trình duyệt bảo vệ header này khỏi JavaScript thông thường, nhưng chương trình ngoài trình duyệt có thể tự tạo hoặc giả mạo giá trị. Máy chủ cần xác minh origin theo allowlist, xác thực session độc lập và kiểm tra quyền cho từng thao tác.
+`Origin` is not user authentication information and does not replace authorization. Browsers protect this header from ordinary JavaScript, but programs outside a browser can craft or spoof its value. The server must verify the origin against an allowlist, authenticate the session independently, and check permissions for every operation.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `Origin` trong WebSocket opening handshake.
-- Xác định origin của trang khởi tạo và phân biệt nó với máy chủ WebSocket đích.
-- Đọc dạng serialized origin gồm scheme, hostname và port.
-- Phân biệt `Origin` với `Host`, `Referer` và cơ chế CORS.
-- Hiểu vì sao browser client gửi `Origin` tự động và JavaScript không thể tự đặt header này.
-- Nhận diện `Origin: null`, header bị thiếu và giá trị không hợp lệ.
-- Xây dựng allowlist origin chính xác và từ chối handshake không được phép.
-- Giải thích cách Origin validation ngăn Cross-Site WebSocket Hijacking.
-- Phân biệt browser client với native/non-browser client có thể giả mạo Origin.
-- Kết hợp Origin validation với cookie SameSite, authentication, CSRF protection và WSS.
-- Kiểm tra header qua DevTools, reverse proxy và các bài test bảo mật.
+- Explain the role of `Origin` in the WebSocket opening handshake.
+- Identify the origin of the initiating page and distinguish it from the target WebSocket server.
+- Read the serialized origin format consisting of scheme, hostname, and port.
+- Distinguish `Origin` from `Host`, `Referer`, and the CORS mechanism.
+- Understand why browser clients send `Origin` automatically and JavaScript cannot set this header itself.
+- Recognize `Origin: null`, missing headers, and invalid values.
+- Build an exact origin allowlist and reject unauthorized handshakes.
+- Explain how Origin validation prevents Cross-Site WebSocket Hijacking.
+- Distinguish browser clients from native/non-browser clients that can spoof Origin.
+- Combine Origin validation with SameSite cookies, authentication, CSRF protection, and WSS.
+- Inspect the header via DevTools, reverse proxies, and security tests.
 
-## 1. Origin header xuất hiện ở đâu trong WebSocket?
+## 1. Where does the Origin header appear in WebSocket?
 
-WebSocket sử dụng một HTTP request để mở kết nối. Client gửi yêu cầu Upgrade; nếu server chấp nhận, server trả về `101 Switching Protocols` và hai bên bắt đầu trao đổi frame WebSocket.
+WebSocket uses an HTTP request to open a connection. The client sends an Upgrade request; if the server accepts, the server returns `101 Switching Protocols` and both parties begin exchanging WebSocket frames.
 
-Ví dụ handshake rút gọn:
+Abbreviated handshake example:
 
 ~~~http
 GET /realtime HTTP/1.1
@@ -39,72 +39,72 @@ Origin: https://app.example.test
 Cookie: session=...
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- `Host` là máy chủ nhận kết nối: `socket.example.test`.
-- `Origin` là origin của trang đã tạo kết nối: `https://app.example.test`.
-- `Cookie` có thể mang session cookie nếu quy tắc cookie cho phép gửi.
-- `Sec-WebSocket-Key` tham gia cơ chế xác nhận handshake của WebSocket.
-- `Upgrade` và `Connection` yêu cầu chuyển giao thức HTTP sang WebSocket.
+- `Host` is the server receiving the connection: `socket.example.test`.
+- `Origin` is the origin of the page that created the connection: `https://app.example.test`.
+- `Cookie` may carry session cookies if cookie rules permit sending them.
+- `Sec-WebSocket-Key` participates in WebSocket's handshake confirmation mechanism.
+- `Upgrade` and `Connection` request switching the protocol from HTTP to WebSocket.
 
-`Sec-WebSocket-Key` không phải access token, không xác thực người dùng và không chứng minh Origin được phép. Nó chỉ tham gia phép tính `Sec-WebSocket-Accept` để client xác nhận server đã hiểu WebSocket handshake.
+`Sec-WebSocket-Key` is not an access token, does not authenticate the user, and does not prove the Origin is allowed. It only participates in computing `Sec-WebSocket-Accept` so the client confirms the server understands the WebSocket handshake.
 
-`Origin` là request header trong opening handshake. Nó không phải response header và không được server trả lại để xác nhận origin.
+`Origin` is a request header in the opening handshake. It is not a response header and is not echoed back by the server to confirm the origin.
 
-Theo RFC 6455, browser client phải gửi `Origin` trong handshake. Client không phải trình duyệt có thể gửi header này nếu ngữ nghĩa phù hợp, nhưng cũng có thể tự tạo giá trị. Server chỉ nên dùng header này như một tín hiệu về ngữ cảnh browser, không xem nó là bằng chứng danh tính của client.
+Per RFC 6455, browser clients must send `Origin` in the handshake. Non-browser clients may send this header if semantically appropriate, but can also craft its value. Servers should use this header only as a signal about browser context, never treating it as proof of the client's identity.
 
-## 2. Origin là nguồn khởi tạo, không phải địa chỉ đích
+## 2. Origin is the initiating source, not the destination address
 
-Origin của một trang được xác định bởi ba thành phần:
+A page's origin is defined by three components:
 
 ~~~text
 scheme + hostname + port
 ~~~
 
-Ví dụ, trang:
+For example, the page:
 
 ~~~text
 https://app.example.test:8443/orders
 ~~~
 
-có origin:
+has the origin:
 
 ~~~text
 https://app.example.test:8443
 ~~~
 
-Đường dẫn `/orders` không thuộc origin.
+The path `/orders` is not part of the origin.
 
-Nếu trang đó mở WebSocket đến:
+If that page opens a WebSocket to:
 
 ~~~text
 wss://socket.example.test/realtime
 ~~~
 
-handshake có thể chứa:
+the handshake may contain:
 
 ~~~http
 Host: socket.example.test
 Origin: https://app.example.test:8443
 ~~~
 
-Origin vẫn là origin của trang ứng dụng. Nó không đổi thành `wss://socket.example.test` chỉ vì URL đích dùng WebSocket Secure.
+The Origin remains the origin of the application page. It does not change to `wss://socket.example.test` simply because the target URL uses WebSocket Secure.
 
-### 2.1 Scheme, hostname và port đều quan trọng
+### 2.1 Scheme, hostname, and port all matter
 
-| Trang khởi tạo | Origin được gửi | Quan hệ |
+| Initiating page | Sent Origin | Relationship |
 |---|---|---|
-| `https://app.example.test` | `https://app.example.test` | Origin HTTPS mặc định |
-| `https://app.example.test:8443` | `https://app.example.test:8443` | Port khác là origin khác |
-| `http://app.example.test` | `http://app.example.test` | Scheme khác HTTPS |
-| `https://admin.example.test` | `https://admin.example.test` | Subdomain khác |
-| `https://app.example.test:443` | Thường serialize thành `https://app.example.test` | 443 là port mặc định của HTTPS |
+| `https://app.example.test` | `https://app.example.test` | Default HTTPS origin |
+| `https://app.example.test:8443` | `https://app.example.test:8443` | Different port is a different origin |
+| `http://app.example.test` | `http://app.example.test` | Different scheme from HTTPS |
+| `https://admin.example.test` | `https://admin.example.test` | Different subdomain |
+| `https://app.example.test:443` | Usually serialized as `https://app.example.test` | 443 is the default port for HTTPS |
 
-Hai trang chỉ cùng origin khi scheme, hostname và port tương ứng khớp theo quy tắc origin. Khác subdomain, khác scheme hoặc khác port đều tạo origin khác.
+Two pages are same-origin only when their corresponding scheme, hostname, and port match under origin rules. A different subdomain, different scheme, or different port creates a different origin.
 
-### 2.2 Origin không chứa path, query hoặc fragment
+### 2.2 Origin does not contain path, query, or fragment
 
-Các URL sau có cùng origin:
+The following URLs have the same origin:
 
 ~~~text
 https://app.example.test/home
@@ -112,49 +112,49 @@ https://app.example.test/account?tab=profile
 https://app.example.test/orders#recent
 ~~~
 
-Header chỉ mang:
+The header only carries:
 
 ~~~http
 Origin: https://app.example.test
 ~~~
 
-Điều này giúp server đưa ra quyết định dựa trên ranh giới origin mà không cần nhận toàn bộ URL trang nguồn.
+This allows the server to make decisions based on origin boundaries without receiving the full source page URL.
 
-### 2.3 Serialization và port mặc định
+### 2.3 Serialization and default ports
 
-Origin được serialize theo dạng ASCII. Scheme và hostname được chuẩn hóa theo quy tắc của URL/origin; port mặc định thường không xuất hiện.
+Origin is serialized in ASCII format. Scheme and hostname are normalized according to URL/origin rules; default ports are typically omitted.
 
-Ví dụ:
+Examples:
 
-| Origin logic | Serialized origin thường gặp |
+| Logical origin | Common serialized origin |
 |---|---|
-| HTTPS trên port 443 | `https://app.example.test` |
-| HTTPS trên port 8443 | `https://app.example.test:8443` |
-| HTTP trên port 80 | `http://app.example.test` |
-| HTTP trên port 8080 | `http://app.example.test:8080` |
+| HTTPS on port 443 | `https://app.example.test` |
+| HTTPS on port 8443 | `https://app.example.test:8443` |
+| HTTP on port 80 | `http://app.example.test` |
+| HTTP on port 8080 | `http://app.example.test:8080` |
 
-Vì vậy, allowlist nên chứa chuỗi origin chuẩn hóa, không thêm dấu gạch chéo cuối hoặc path. Ví dụ đúng là `https://app.example.test`, không phải `https://app.example.test/`.
+Therefore, the allowlist should contain normalized origin strings without trailing slashes or paths. A correct example is `https://app.example.test`, not `https://app.example.test/`.
 
-## 3. Browser tạo Origin header như thế nào?
+## 3. How does the browser create the Origin header?
 
-Khi code trong một trang gọi WebSocket API:
+When code in a page invokes the WebSocket API:
 
 ~~~js
 const socket = new WebSocket("wss://socket.example.test/realtime");
 ~~~
 
-trình duyệt tự tạo opening handshake và thêm `Origin` theo origin của execution context đang gọi API.
+the browser automatically builds the opening handshake and adds `Origin` based on the origin of the execution context calling the API.
 
-JavaScript trong trang không thể ghi đè header này bằng cách truyền một object headers vào constructor. WebSocket constructor nhận URL và tùy chọn subprotocol; nó không cung cấp giao diện tùy ý để thiết lập các request header của handshake.
+JavaScript in the page cannot override this header by passing a headers object to the constructor. The WebSocket constructor accepts a URL and optional subprotocols; it does not provide an interface for setting arbitrary handshake request headers.
 
-`Origin` cũng là một forbidden request header trong các API web. Cơ chế này ngăn script thông thường giả mạo origin của trang đang chạy.
+`Origin` is also a forbidden request header in web APIs. This mechanism prevents ordinary scripts from spoofing the origin of the running page.
 
-### 3.1 Vì sao không thể đặt Origin bằng JavaScript?
+### 3.1 Why can't Origin be set with JavaScript?
 
-Đoạn sau không phải API hợp lệ:
+The following snippet is not a valid API:
 
 ~~~js
-// WebSocket constructor không nhận tùy chọn headers.
+// The WebSocket constructor does not accept a headers option.
 const socket = new WebSocket("wss://socket.example.test/realtime", {
   headers: {
     Origin: "https://trusted.example.test"
@@ -162,7 +162,7 @@ const socket = new WebSocket("wss://socket.example.test/realtime", {
 });
 ~~~
 
-Đoạn đúng để mở kết nối trong trình duyệt:
+The correct snippet to open a connection in a browser:
 
 ~~~js
 const socket = new WebSocket(
@@ -171,93 +171,93 @@ const socket = new WebSocket(
 );
 ~~~
 
-Trình duyệt tự thêm Origin của trang. Tham số thứ hai là danh sách subprotocol, không phải header tùy ý.
+The browser automatically adds the page's Origin. The second parameter is a list of subprotocols, not arbitrary headers.
 
-### 3.2 Native client khác browser client
+### 3.2 Native clients differ from browser clients
 
-Một chương trình Node.js, ứng dụng desktop, công cụ kiểm thử hoặc thư viện WebSocket ngoài trình duyệt có thể tự tạo header:
+A Node.js program, desktop application, testing tool, or non-browser WebSocket library can craft the header itself:
 
 ~~~http
 Origin: https://trusted.example.test
 ~~~
 
-Nó cũng có thể gửi một origin không tồn tại hoặc giả mạo một origin nằm trong allowlist.
+It can also send a non-existent origin or spoof an allowlisted origin.
 
-Vì vậy:
+Therefore:
 
-- Origin validation bảo vệ tốt trước JavaScript chạy trong browser context.
-- Origin không chứng minh client là trình duyệt thật.
-- Origin không xác thực user hoặc service account.
-- Native client vẫn phải dùng authentication phù hợp như session, token, mTLS hoặc credential của ứng dụng.
+- Origin validation protects well against JavaScript running in a browser context.
+- Origin does not prove the client is a real browser.
+- Origin does not authenticate a user or service account.
+- Native clients must still use appropriate authentication such as sessions, tokens, mTLS, or application credentials.
 
-Nếu dịch vụ hỗ trợ cả browser và native client, hãy định nghĩa chính sách riêng cho từng loại client. Không bỏ qua authentication chỉ vì native client gửi một Origin có vẻ hợp lệ.
+If a service supports both browser and native clients, define separate policies for each client type. Never skip authentication simply because a native client sends an apparently valid Origin.
 
-## 4. Phân biệt Origin, Host, Referer và CORS
+## 4. Distinguishing Origin, Host, Referer, and CORS
 
-Các khái niệm này thường xuất hiện cùng handshake nhưng trả lời những câu hỏi khác nhau.
+These concepts often appear alongside the handshake but answer different questions.
 
-| Thành phần | Cho biết điều gì? | Có dùng làm kiểm soát Origin cho WebSocket không? |
+| Component | What does it indicate? | Used as WebSocket Origin control? |
 |---|---|---|
-| `Host` | Authority của máy chủ nhận request | Không; đây là đích kết nối |
-| `Origin` | Origin đã khởi tạo request | Có; server dùng để kiểm tra nguồn browser |
-| `Referer` | URL nguồn, có thể chứa path và query | Không nên dùng thay Origin |
-| CORS | Quyền đọc response của một số request cross-origin trong browser | Không thay thế Origin validation của WebSocket |
+| `Host` | Authority of the server receiving the request | No; this is the connection destination |
+| `Origin` | Origin that initiated the request | Yes; the server uses it to verify browser source |
+| `Referer` | Source URL, may contain path and query | Should not be used instead of Origin |
+| CORS | Permission to read responses of certain cross-origin requests in the browser | Does not replace WebSocket Origin validation |
 
-### 4.1 Host xác định server đích
+### 4.1 Host identifies the target server
 
-Ví dụ:
+Example:
 
 ~~~http
 Host: socket.example.test
 Origin: https://app.example.test
 ~~~
 
-Server đích là `socket.example.test`, còn trang nguồn là `app.example.test`.
+The target server is `socket.example.test`, while the source page is `app.example.test`.
 
-Không so sánh Origin với Host như thể chúng phải giống nhau. WebSocket thường được dùng để kết nối frontend và realtime server ở hai hostname khác nhau.
+Do not compare Origin with Host as if they must be identical. WebSocket is frequently used to connect a frontend and a realtime server on two different hostnames.
 
-### 4.2 Referer có nhiều thông tin hơn
+### 4.2 Referer contains more information
 
-`Referer` có thể chứa URL đầy đủ của trang nguồn, tùy Referrer-Policy và ngữ cảnh request. Nó có thể bị rút gọn hoặc không xuất hiện.
+`Referer` can contain the full URL of the source page, depending on Referrer-Policy and request context. It can be truncated or omitted.
 
-`Origin` chỉ chứa scheme, hostname và port, không chứa path. Vì vậy, nó phù hợp hơn cho quyết định allowlist theo origin.
+`Origin` only contains scheme, hostname, and port, without path. Therefore, it is better suited for origin-based allowlist decisions.
 
-Không dùng chuỗi Referer để thay thế kiểm tra Origin. Referer không phải lúc nào cũng có mặt và có thể bị giới hạn bởi chính sách riêng tư.
+Do not use the Referer string to replace Origin validation. Referer is not always present and can be restricted by privacy policies.
 
-### 4.3 CORS không phải cơ chế cấp phép WebSocket
+### 4.3 CORS is not the WebSocket authorization mechanism
 
-WebSocket có thể mở kết nối cross-origin. Opening handshake không dùng quy trình CORS preflight như một số request Fetch/XHR.
+WebSocket can open cross-origin connections. The opening handshake does not use the CORS preflight flow like certain Fetch/XHR requests.
 
-Header `Access-Control-Allow-Origin` không phải cơ chế quyết định server có chấp nhận WebSocket handshake hay không. Server phải tự kiểm tra `Origin` và từ chối request không được phép trước khi trả `101 Switching Protocols`.
+The `Access-Control-Allow-Origin` header is not the mechanism that determines whether the server accepts a WebSocket handshake. The server must inspect `Origin` itself and reject unauthorized requests before returning `101 Switching Protocols`.
 
-Ví dụ, thêm:
+For example, adding:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.test
 ~~~
 
-không thay thế logic kiểm tra Origin trong handler Upgrade.
+does not replace Origin validation logic in the Upgrade handler.
 
-CORS và WebSocket Origin validation có mục đích khác nhau. Không cấu hình CORS rồi giả định WebSocket đã được bảo vệ.
+CORS and WebSocket Origin validation serve different purposes. Do not configure CORS and assume WebSocket is protected.
 
-## 5. Origin: null và origin opaque
+## 5. Origin: null and opaque origins
 
-Header có thể mang giá trị:
+The header can carry the value:
 
 ~~~http
 Origin: null
 ~~~
 
-`null` là dạng serialization của một opaque origin hoặc một số ngữ cảnh mà trình duyệt không cung cấp origin thông thường.
+`null` is the serialization of an opaque origin or certain contexts where the browser does not expose a normal origin.
 
-Một số trường hợp có thể tạo opaque origin:
+Some cases that can produce an opaque origin:
 
-- iframe có thuộc tính `sandbox` nhưng không có `allow-same-origin`.
-- Tài liệu được tạo từ URL `data:`.
-- Một số tài liệu không có browsing context tạo ra.
-- Các ngữ cảnh đặc biệt mà browser cần ẩn origin thật.
+- An iframe with the `sandbox` attribute without `allow-same-origin`.
+- A document created from a `data:` URL.
+- Certain documents created without a browsing context.
+- Special contexts where the browser needs to hide the true origin.
 
-Ví dụ iframe sandbox:
+Example of a sandboxed iframe:
 
 ~~~html
 <iframe
@@ -266,46 +266,46 @@ Ví dụ iframe sandbox:
 </iframe>
 ~~~
 
-Script trong iframe có thể chạy nhưng document có origin opaque. Khi nó tạo request phù hợp, Origin có thể được serialize thành `null`.
+Scripts inside the iframe can run, but the document has an opaque origin. When it initiates eligible requests, Origin can be serialized as `null`.
 
-### 5.1 Không cho phép null một cách rộng rãi
+### 5.1 Do not broadly allow null
 
-Không đưa `null` vào allowlist chỉ để làm một iframe hoặc công cụ nhúng hoạt động. Nhiều ngữ cảnh không liên quan có thể serialize thành cùng chuỗi `null`.
+Do not add `null` to the allowlist just to make an iframe or embedded tool work. Many unrelated contexts serialize to the exact same string `null`.
 
-Nếu một use case thật sự cần opaque-origin client, hãy thiết kế một cơ chế xác thực riêng và giới hạn năng lực của kết nối. Không coi `Origin: null` là một origin đáng tin cậy.
+If a use case genuinely requires an opaque-origin client, design a dedicated authentication mechanism and restrict the connection's capabilities. Do not treat `Origin: null` as a trusted origin.
 
-### 5.2 Phân biệt null với header bị thiếu
+### 5.2 Distinguish null from a missing header
 
-Hai trường hợp này khác nhau:
+These two cases are different:
 
 ~~~http
 Origin: null
 ~~~
 
-và request không có header `Origin`.
+and a request without an `Origin` header.
 
-- `null` là một giá trị được gửi rõ ràng.
-- Header bị thiếu có thể là native client, công cụ tự tạo request, proxy làm mất header hoặc request không tuân theo browser handshake thông thường.
+- `null` is an explicitly sent value.
+- A missing header may indicate a native client, a hand-crafted tool, a proxy stripping headers, or a request not following a normal browser handshake.
 
-Với endpoint chỉ dành cho browser, nên từ chối cả giá trị `null` lẫn header bị thiếu, trừ khi có yêu cầu sản phẩm được thiết kế và review riêng.
+For browser-only endpoints, reject both `null` values and missing headers, unless there is a specifically designed and reviewed product requirement.
 
-## 6. Vì sao phải kiểm tra Origin ở server?
+## 6. Why must Origin be validated on the server?
 
-Browser cho phép trang mở WebSocket đến một origin khác. Việc có thể tạo kết nối không đồng nghĩa server nên cấp quyền cho mọi trang.
+Browsers allow pages to open WebSockets to another origin. Being able to initiate a connection does not mean the server should grant access to every page.
 
-Giả sử người dùng đăng nhập vào:
+Suppose a user is logged into:
 
 ~~~text
 https://bank.example.test
 ~~~
 
-Browser có session cookie của website này. Sau đó người dùng mở một trang không đáng tin cậy:
+The browser holds the session cookie for this website. Then the user opens an untrusted page:
 
 ~~~text
 https://attacker.example
 ~~~
 
-Trang độc hại có thể chạy:
+The malicious page can run:
 
 ~~~js
 const socket = new WebSocket(
@@ -313,89 +313,89 @@ const socket = new WebSocket(
 );
 ~~~
 
-Nếu browser gửi cookie phiên đến WebSocket server và server chấp nhận kết nối mà không kiểm tra nguồn, kết nối có thể mang danh tính của người dùng đang đăng nhập.
+If the browser sends the session cookie to the WebSocket server and the server accepts the connection without checking the source, the connection can carry the logged-in user's identity.
 
-Đây là nền tảng của Cross-Site WebSocket Hijacking.
+This is the basis of Cross-Site WebSocket Hijacking.
 
 ## 7. Cross-Site WebSocket Hijacking (CSWSH)
 
-CSWSH là tình huống website độc hại mở một WebSocket đến ứng dụng mà nạn nhân đã đăng nhập. Browser có thể gửi cookie phiên theo quy tắc cookie; server nhận được một kết nối đã xác thực nhưng không nhận diện rằng JavaScript khởi tạo đến từ một origin không đáng tin.
+CSWSH is a situation where a malicious website opens a WebSocket to an application where the victim is logged in. The browser may send session cookies per cookie rules; the server receives an authenticated connection without recognizing that the initiating JavaScript came from an untrusted origin.
 
-Luồng tấn công khái quát:
+Conceptual attack flow:
 
 ~~~text
-Người dùng đăng nhập vào app.example.test
+User logs into app.example.test
              |
              v
-Browser có session cookie
+Browser holds session cookie
              |
              v
-Người dùng mở evil.example.test
+User opens evil.example.test
              |
              v
-JavaScript độc hại mở WebSocket
-đến wss://app.example.test/realtime
+Malicious JavaScript opens WebSocket
+to wss://app.example.test/realtime
              |
              v
-Browser tạo handshake và gửi Origin:
+Browser creates handshake and sends Origin:
 https://evil.example.test
              |
              v
-Cookie phiên có thể được gửi theo cookie policy
+Session cookie may be sent per cookie policy
              |
              v
-Server không kiểm tra Origin
+Server does not check Origin
              |
              v
-Kết nối được chấp nhận với session của nạn nhân
+Connection accepted with victim's session
 ~~~
 
-Nếu server chấp nhận kết nối, trang độc hại có thể gửi message và đọc message qua chính socket do script của nó mở. Same-Origin Policy không tự ngăn việc khởi tạo WebSocket cross-origin; server phải quyết định origin nào được phép.
+If the server accepts the connection, the malicious page can send and receive messages over the socket opened by its own script. Same-Origin Policy does not automatically block initiating cross-origin WebSockets; the server must decide which origins are permitted.
 
-### 7.1 Origin validation chặn ở thời điểm handshake
+### 7.1 Origin validation blocks at handshake time
 
-Server nên kiểm tra Origin trước khi hoàn tất Upgrade:
+The server should validate Origin before completing the Upgrade:
 
-- Origin nằm trong allowlist: tiếp tục các bước authentication và authorization.
-- Origin không được phép: trả HTTP 403 và đóng kết nối.
-- Origin bị thiếu hoặc không hợp lệ: từ chối theo chính sách endpoint.
-- Origin là null: từ chối nếu không có use case opaque-origin được phê duyệt.
+- Origin is in the allowlist: proceed to authentication and authorization steps.
+- Origin is not permitted: return HTTP 403 and close the connection.
+- Origin is missing or invalid: reject per endpoint policy.
+- Origin is null: reject unless there is an approved opaque-origin use case.
 
-RFC 6455 khuyến nghị server chỉ phục vụ các website dự kiến phải xác minh Origin và từ chối origin không được chấp nhận bằng HTTP 403.
+RFC 6455 recommends that servers intended only for expected websites must verify Origin and reject unaccepted origins with HTTP 403.
 
-### 7.2 Cookie SameSite là lớp bảo vệ bổ sung
+### 7.2 SameSite cookies are a supplementary defense
 
-Cookie có thể được cấu hình:
+Cookies can be configured as:
 
 ~~~http
 Set-Cookie: session=...; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Hoặc dùng `SameSite=Strict` nếu phù hợp với luồng đăng nhập và điều hướng.
+Or use `SameSite=Strict` if compatible with the login and navigation flows.
 
-SameSite giúp giới hạn việc browser gửi cookie trong ngữ cảnh cross-site. Tuy nhiên, khái niệm site và origin khác nhau. Hai subdomain có thể khác origin nhưng vẫn cùng site. Vì vậy, cookie SameSite không thay thế allowlist Origin chính xác.
+SameSite helps restrict browsers from sending cookies in cross-site contexts. However, site and origin are different concepts. Two subdomains can be different origins while still belonging to the same site. Therefore, SameSite cookies do not replace an exact Origin allowlist.
 
-Với cookie `SameSite=None`, browser có thể gửi cookie trong ngữ cảnh cross-site nếu các điều kiện khác cho phép. Không dựa vào mặc định cookie của browser để bảo vệ WebSocket.
+With `SameSite=None` cookies, browsers can send cookies in cross-site contexts if other conditions allow. Do not rely on browser cookie defaults to protect WebSocket.
 
-### 7.3 Origin không thay thế authentication
+### 7.3 Origin does not replace authentication
 
-Một Origin nằm trong allowlist chỉ cho biết browser context được phép mở kết nối. Server vẫn phải xác thực session hoặc token.
+An allowlisted Origin only indicates that the browser context is permitted to open a connection. The server must still authenticate the session or token.
 
-Sau khi handshake thành công, server tiếp tục cần:
+After a successful handshake, the server still needs to:
 
-- Kiểm tra session còn hiệu lực.
-- Xác định user và tenant.
-- Kiểm tra quyền cho từng message hoặc action.
-- Giới hạn kích thước message và tần suất gửi.
-- Đóng connection khi logout hoặc session hết hạn.
+- Verify the session remains valid.
+- Identify the user and tenant.
+- Check permissions for each message or action.
+- Limit message sizes and sending rates.
+- Close the connection upon logout or session expiration.
 
-Không coi việc kết nối được mở là bằng chứng user có quyền thực hiện mọi hành động.
+Never treat an open connection as proof that the user has permission to perform every action.
 
-## 8. Xây dựng allowlist Origin
+## 8. Building an Origin allowlist
 
-Allowlist nên chứa chính xác những origin được phép mở WebSocket.
+The allowlist should contain the exact origins permitted to open a WebSocket.
 
-Ví dụ:
+Example:
 
 ~~~js
 const allowedOrigins = new Set([
@@ -410,31 +410,31 @@ function isAllowedOrigin(origin) {
 }
 ~~~
 
-So sánh chính xác giúp tránh các lỗi như:
+Exact comparison prevents mistakes such as:
 
-- Cho phép mọi subdomain bằng wildcard quá rộng.
-- Kiểm tra hostname bằng chuỗi hậu tố và vô tình cho phép tên miền giả.
-- Dùng phép chứa chuỗi và chấp nhận hostname giả.
-- Chấp nhận origin chỉ vì path hoặc query chứa tên miền tin cậy.
-- Cho phép mọi port trong khi chỉ một port được quản lý.
+- Allowing all subdomains with overly broad wildcards.
+- Checking hostnames by string suffix and accidentally allowing lookalike domains.
+- Using substring containment and accepting spoofed hostnames.
+- Accepting an origin merely because the path or query contains a trusted domain.
+- Allowing all ports when only one port is managed.
 
-### 8.1 Không dùng substring hoặc wildcard tùy tiện
+### 8.1 Do not use arbitrary substrings or wildcards
 
-Ví dụ kiểm tra nguy hiểm:
+Examples of dangerous checks:
 
 ~~~js
-// Không an toàn: phép chứa chuỗi có thể khớp hostname giả.
+// Unsafe: substring containment can match spoofed hostnames.
 if (origin.includes("example.test")) {
   allowConnection();
 }
 
-// Không an toàn: kiểm tra hậu tố có thể khớp evil-example.test.
+// Unsafe: suffix check can match evil-example.test.
 if (origin.slice(-12) === "example.test") {
   allowConnection();
 }
 ~~~
 
-Cách phù hợp là so sánh với tập origin đã cấu hình:
+The proper approach is comparing against a configured set of origins:
 
 ~~~js
 if (!allowedOrigins.has(origin)) {
@@ -442,17 +442,17 @@ if (!allowedOrigins.has(origin)) {
 }
 ~~~
 
-Không tạo allowlist từ dữ liệu do client gửi. Cấu hình allowlist phải thuộc quyền kiểm soát của server.
+Never build the allowlist from client-supplied data. Allowlist configuration must remain under server control.
 
-### 8.2 Origin không có dấu gạch chéo hoặc path
+### 8.2 Origins have no trailing slash or path
 
-Origin chuẩn không chứa path:
+A standard origin contains no path:
 
 ~~~text
 https://app.example.test
 ~~~
 
-Không cấu hình:
+Do not configure:
 
 ~~~text
 https://app.example.test/
@@ -460,26 +460,26 @@ https://app.example.test/dashboard
 https://app.example.test?mode=web
 ~~~
 
-Những chuỗi đó không phải serialized origin chuẩn trong header.
+Those strings are not standard serialized origins in the header.
 
-### 8.3 Kiểm tra port và môi trường
+### 8.3 Checking ports and environments
 
-Local development có thể dùng:
+Local development might use:
 
 ~~~text
 http://localhost:3000
 http://localhost:5173
 ~~~
 
-Hai port khác nhau là hai origin khác nhau. Không đưa toàn bộ localhost port range vào production allowlist.
+Two different ports are two different origins. Do not put the entire localhost port range into a production allowlist.
 
-Tách cấu hình development, staging và production. Khi deploy frontend sang domain mới, cập nhật allowlist có kiểm soát và kiểm thử origin cũ đã bị loại bỏ hay chưa.
+Separate development, staging, and production configurations. When deploying a frontend to a new domain, update the allowlist in a controlled manner and test that old origins have been removed.
 
-## 9. Từ chối handshake trước khi Upgrade
+## 9. Rejecting the handshake before Upgrade
 
-Origin phải được kiểm tra trước khi server trả `101 Switching Protocols`. Khi handshake chưa thành công, server vẫn có thể trả HTTP status như 403 hoặc 401.
+Origin must be checked before the server returns `101 Switching Protocols`. While the handshake has not succeeded, the server can still return HTTP statuses like 403 or 401.
 
-Ví dụ response khi từ chối:
+Example rejection response:
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -487,11 +487,11 @@ Connection: close
 Content-Length: 0
 ~~~
 
-Không trả `101` rồi mới kiểm tra Origin trong message đầu tiên nếu mục tiêu là chặn CSWSH tại handshake. Sau khi Upgrade thành công, giao thức đã chuyển sang WebSocket và không còn dùng HTTP 403 cho connection đó.
+Do not return `101` and then check Origin in the first message if the goal is to block CSWSH at handshake time. Once Upgrade succeeds, the protocol switches to WebSocket and HTTP 403 can no longer be used on that connection.
 
-### 9.1 Node.js với thư viện ws
+### 9.1 Node.js with the ws library
 
-Ví dụ dưới đây minh họa kiểm tra Origin trong HTTP server Upgrade handler trước khi gọi `handleUpgrade()`. Hàm xác thực session là phần ứng dụng cần tự triển khai.
+The example below illustrates checking Origin in the HTTP server Upgrade handler before calling `handleUpgrade()`. Session authentication is an application component you must implement.
 
 ~~~js
 const { WebSocketServer } = require("ws");
@@ -553,55 +553,55 @@ server.on("upgrade", (req, socket, head) => {
 });
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- `getSingleOrigin()` yêu cầu đúng một Origin header.
-- Header bị thiếu, trùng hoặc không nằm trong allowlist sẽ bị từ chối.
-- `authenticateSession()` xác thực session độc lập với Origin.
-- `handleUpgrade()` chỉ được gọi sau khi Origin và session được chấp nhận.
-- `noServer: true` cho phép ứng dụng tự kiểm soát bước Upgrade.
+- `getSingleOrigin()` requires exactly one Origin header.
+- Missing, duplicate, or non-allowlisted headers are rejected.
+- `authenticateSession()` authenticates the session independently of Origin.
+- `handleUpgrade()` is called only after both Origin and session are accepted.
+- `noServer: true` lets the application control the Upgrade step directly.
 
-Đây là khung tích hợp. Trong production, cần xử lý timeout xác thực, socket đóng trong lúc chờ, logging an toàn, giới hạn kết nối và authorization cho message.
+This is an integration skeleton. In production, you must handle authentication timeouts, sockets closing while waiting, safe logging, connection limits, and message authorization.
 
-### 9.2 Xác thực trước khi phát dữ liệu
+### 9.2 Authenticate before emitting data
 
-Ngay cả sau khi handshake được chấp nhận, server chỉ nên gửi dữ liệu riêng tư sau khi đã xác thực và gắn danh tính user vào connection.
+Even after the handshake is accepted, the server should send private data only after authenticating and binding a user identity to the connection.
 
-Không gửi dữ liệu tài khoản ngay khi socket mở rồi mới chờ client gửi token. Nếu dùng xác thực bằng message đầu tiên, server phải giữ connection ở trạng thái chưa xác thực và chỉ chấp nhận thông điệp xác thực trong giai đoạn đó.
+Do not send account data immediately upon socket open while waiting for the client to send a token. If using first-message authentication, the server must keep the connection in an unauthenticated state and accept only authentication messages during that phase.
 
-### 9.3 Token và CSRF token
+### 9.3 Tokens and CSRF tokens
 
-WebSocket constructor trong browser không cho JavaScript tùy ý thêm header Authorization hoặc header CSRF. Nếu thiết kế cần token bổ sung, phải chọn cơ chế tương thích với browser API và giao thức ứng dụng.
+The WebSocket constructor in browsers does not allow JavaScript to arbitrarily add Authorization or CSRF headers. If the design requires an additional token, you must choose a mechanism compatible with the browser API and application protocol.
 
-Có thể yêu cầu thông điệp xác thực đầu tiên chứa token ngắn hạn hoặc nonce do ứng dụng cấp qua kênh đáng tin cậy. Server không được gửi dữ liệu bảo vệ hoặc thực hiện action trước khi token hợp lệ.
+The first authentication message can be required to contain a short-lived token or nonce issued by the application over a trusted channel. The server must not send protected data or perform actions before the token is validated.
 
-Không đặt access token hoặc refresh token dài hạn vào query string của WebSocket URL. URL có thể xuất hiện trong access log, proxy log hoặc công cụ giám sát.
+Do not put long-lived access tokens or refresh tokens in the WebSocket URL query string. URLs can appear in access logs, proxy logs, or monitoring tools.
 
-## 10. Origin header không phải bằng chứng chống giả mạo cho mọi client
+## 10. Origin header is not anti-spoofing proof for all clients
 
-Một browser client không thể tự đặt Origin bằng JavaScript thông thường. Nhưng một native client hoặc công cụ HTTP có thể tạo bất kỳ giá trị nào.
+A browser client cannot set Origin using ordinary JavaScript. However, a native client or HTTP tool can send any value.
 
-Ví dụ một chương trình ngoài trình duyệt có thể gửi:
+For example, an out-of-browser program can send:
 
 ~~~http
 Origin: https://app.example.test
 ~~~
 
-dù nó không chạy trong trang đó.
+even though it is not running inside that page.
 
-Vì vậy:
+Therefore:
 
-- Dùng Origin để bảo vệ trước script cross-origin trong browser.
-- Dùng session/token/mTLS để xác thực client.
-- Không cấp quyền chỉ vì Origin nằm trong allowlist.
-- Nếu native client được phép không gửi Origin, xác thực nó qua một luồng riêng.
-- Không cho phép header thiếu Origin trở thành đường vòng để bỏ qua authentication.
+- Use Origin to defend against cross-origin scripts in browsers.
+- Use sessions/tokens/mTLS to authenticate clients.
+- Never grant permissions merely because Origin is in the allowlist.
+- If native clients are allowed to omit Origin, authenticate them through a separate flow.
+- Never allow a missing Origin header to become a bypass around authentication.
 
-Nếu endpoint chỉ dành cho browser, từ chối header thiếu hoặc null là chính sách rõ ràng. Nếu endpoint phục vụ cả native client, hãy tách quy tắc và phương thức xác thực theo loại client.
+If an endpoint is strictly for browsers, rejecting missing or null headers is a clear policy. If an endpoint serves both native clients and browsers, separate rules and authentication methods by client type.
 
-## 11. WSS và Origin giải quyết hai rủi ro khác nhau
+## 11. WSS and Origin address two different risks
 
-Production nên dùng WebSocket Secure:
+Production should use WebSocket Secure:
 
 ~~~js
 const socket = new WebSocket(
@@ -609,26 +609,26 @@ const socket = new WebSocket(
 );
 ~~~
 
-`wss://` bảo vệ kênh truyền bằng TLS, giúp chống nghe lén và sửa đổi dữ liệu trên đường truyền.
+`wss://` protects the transport channel with TLS, guarding against eavesdropping and data tampering in transit.
 
-Origin validation quyết định trang nào được phép khởi tạo kết nối theo chính sách server.
+Origin validation decides which pages are allowed to initiate connections per server policy.
 
-| Kiểm soát | Bảo vệ điều gì? |
+| Control | What does it protect? |
 |---|---|
-| WSS/TLS | Tính bí mật và toàn vẹn của dữ liệu trên đường truyền |
-| Origin allowlist | Ngăn browser script từ website không được phép mở kết nối |
-| Authentication | Xác định user hoặc client |
-| Authorization | Xác định user được làm gì |
-| SameSite cookie | Giảm việc gửi cookie trong ngữ cảnh cross-site |
-| CSRF token | Xác minh thao tác có bằng chứng chống CSRF theo thiết kế ứng dụng |
+| WSS/TLS | Confidentiality and integrity of data in transit |
+| Origin allowlist | Prevents browser scripts from unauthorized websites from opening connections |
+| Authentication | Identifies the user or client |
+| Authorization | Determines what the user is permitted to do |
+| SameSite cookies | Reduces cookie transmission in cross-site contexts |
+| CSRF token | Verifies operations carry anti-CSRF proof per application design |
 
-Dùng WSS không tự ngăn CSWSH. Một kết nối được mã hóa vẫn có thể là kết nối do website độc hại khởi tạo nếu server chấp nhận Origin đó.
+Using WSS does not automatically prevent CSWSH. An encrypted connection can still be initiated by a malicious website if the server accepts that Origin.
 
-## 12. Reverse proxy và load balancer
+## 12. Reverse proxies and load balancers
 
-WebSocket thường đi qua reverse proxy, ingress hoặc load balancer trước khi đến ứng dụng.
+WebSockets often traverse a reverse proxy, ingress, or load balancer before reaching the application.
 
-Ví dụ:
+Example:
 
 ~~~text
 Browser
@@ -637,7 +637,7 @@ Browser
   v
 Reverse proxy / ingress
   |
-  | Forward Upgrade và request headers
+  | Forward Upgrade and request headers
   v
 WebSocket application
   |
@@ -646,98 +646,98 @@ WebSocket application
 101 Switching Protocols
 ~~~
 
-Cần bảo đảm proxy:
+Ensure the proxy:
 
-- Chuyển tiếp header `Origin` nguyên vẹn.
-- Không thay Origin bằng hostname của backend.
-- Không xóa header khi chuyển tiếp Upgrade.
-- Không tin giá trị Origin do một proxy không được kiểm soát tự thêm.
-- Áp dụng chính sách nhất quán nếu Origin được kiểm tra ở edge và application.
-- Ghi log kết quả kiểm tra mà không lưu cookie hoặc token.
+- Forwards the `Origin` header intact.
+- Does not replace Origin with the backend's hostname.
+- Does not strip headers when forwarding Upgrade.
+- Does not trust Origin values added by an uncontrolled proxy.
+- Applies consistent policies if Origin is checked at both edge and application.
+- Logs verification outcomes without storing cookies or tokens.
 
-### 12.1 Forwarded và X-Forwarded-* không thay Origin
+### 12.1 Forwarded and X-Forwarded-* do not replace Origin
 
-`Host`, `Forwarded`, `X-Forwarded-Host` và `X-Forwarded-Proto` mô tả thông tin về request đích và đường đi qua proxy.
+`Host`, `Forwarded`, `X-Forwarded-Host`, and `X-Forwarded-Proto` describe the target request and the proxy traversal path.
 
-Chúng không thay thế Origin của trang khởi tạo.
+They do not replace the Origin of the initiating page.
 
-Không dựng Origin từ `X-Forwarded-Host`. Nếu proxy cần thông tin này, hãy giữ header Origin gốc và chỉ tin proxy trong mạng hạ tầng đã được cấu hình.
+Do not construct Origin from `X-Forwarded-Host`. If a proxy needs this metadata, preserve the original Origin header and trust proxies only within configured infrastructure networks.
 
-### 12.2 Tránh cấu hình khác nhau giữa edge và backend
+### 12.2 Avoid mismatched configs between edge and backend
 
-Nếu edge cho phép origin A nhưng backend cho phép origin B, hành vi sẽ khó dự đoán. Xác định một nguồn cấu hình allowlist và bảo đảm mọi lớp kiểm tra dùng cùng danh sách.
+If the edge allows origin A while the backend allows origin B, behavior becomes unpredictable. Define a single source of truth for allowlist configuration and ensure every validation layer uses the same list.
 
-Nếu TLS kết thúc ở proxy, upstream có thể dùng HTTP nội bộ nhưng kết nối public vẫn phải là WSS. Origin header vẫn phản ánh trang nguồn, không phải scheme nội bộ của upstream.
+If TLS terminates at the proxy, the upstream leg may use internal HTTP, but public connections must still be WSS. The Origin header still reflects the source page, not the internal upstream scheme.
 
-## 13. Logging và giám sát Origin validation
+## 13. Logging and monitoring Origin validation
 
-Ghi nhận các trường cần thiết để điều tra:
+Record the necessary fields for investigation:
 
-- Thời điểm handshake.
-- Endpoint WebSocket.
-- Origin đã nhận, sau khi loại bỏ dữ liệu không cần thiết.
-- Kết quả allow/deny.
-- Lý do từ chối như missing, null, duplicate hoặc not-allowlisted.
-- User/session identifier dạng nội bộ nếu đã xác thực.
-- Địa chỉ IP theo chính sách logging.
-- Request ID để nối log giữa proxy và backend.
+- Handshake timestamp.
+- WebSocket endpoint.
+- Received Origin, after removing unnecessary data.
+- Allow/deny outcome.
+- Rejection reason such as missing, null, duplicate, or not-allowlisted.
+- Internal user/session identifier if authenticated.
+- IP address per logging policy.
+- Request ID to correlate logs between proxy and backend.
 
-Không ghi session cookie, bearer token, CSRF token hoặc nội dung riêng tư vào log.
+Do not log session cookies, bearer tokens, CSRF tokens, or private content.
 
-Nếu Origin không được chấp nhận, từ chối trước Upgrade và ghi sự kiện bảo mật phù hợp. Theo dõi tần suất origin lạ, request không có Origin và các lần thử handshake bất thường.
+If an Origin is unacceptable, reject before Upgrade and log an appropriate security event. Monitor the rate of unknown origins, requests lacking Origin, and anomalous handshake attempts.
 
-## 14. Kiểm thử Origin header
+## 14. Testing the Origin header
 
-Kiểm thử nên bao gồm origin hợp lệ, origin lạ, null, thiếu header và client không phải trình duyệt.
+Testing should cover valid origins, unknown origins, null, missing headers, and non-browser clients.
 
-### 14.1 Kiểm tra từ browser DevTools
+### 14.1 Checking from browser DevTools
 
-1. Mở ứng dụng từ một origin nằm trong allowlist.
-2. Tạo WebSocket bằng browser API.
-3. Mở DevTools → Network → WS.
-4. Chọn request handshake.
-5. Xem Request Headers và tìm `Origin`.
-6. Xác nhận giá trị là origin của trang hiện tại.
-7. Kiểm tra response `101 Switching Protocols` nếu server chấp nhận.
+1. Open the application from an allowlisted origin.
+2. Create a WebSocket using the browser API.
+3. Open DevTools → Network → WS.
+4. Select the handshake request.
+5. Inspect Request Headers and find `Origin`.
+6. Confirm the value is the current page's origin.
+7. Verify the `101 Switching Protocols` response if the server accepts.
 
-Thử lại từ một domain không được phép. Server phải trả 403 trước khi Upgrade thành công.
+Retry from an unauthorized domain. The server must return 403 before the Upgrade succeeds.
 
-### 14.2 Kiểm tra origin khác port
+### 14.2 Testing origins with different ports
 
-Chạy frontend lab ở hai port:
+Run a lab frontend on two ports:
 
 ~~~text
 http://localhost:3000
 http://localhost:5173
 ~~~
 
-Đăng ký chỉ một origin trong allowlist. Xác nhận port còn lại bị từ chối dù hostname giống nhau.
+Register only one origin in the allowlist. Confirm the other port is rejected even though the hostname is identical.
 
-Đây là bài test quan trọng vì hostname-only matching sẽ bỏ sót khác biệt port.
+This is an important test because hostname-only matching misses port differences.
 
-### 14.3 Kiểm tra null origin
+### 14.3 Testing null origin
 
-Tạo một iframe sandbox không có `allow-same-origin` và thử mở WebSocket từ iframe. Quan sát header `Origin: null` nếu browser và ngữ cảnh thử nghiệm tạo giá trị đó.
+Create a sandboxed iframe without `allow-same-origin` and try opening a WebSocket from the iframe. Observe the `Origin: null` header if the browser and test context generate that value.
 
-Server không nên chấp nhận null nếu use case không yêu cầu.
+The server should not accept null unless a use case requires it.
 
-### 14.4 Kiểm tra header bị thiếu và client giả mạo
+### 14.4 Testing missing headers and spoofed clients
 
-Dùng một native WebSocket client hoặc công cụ kiểm thử có khả năng tùy chỉnh handshake:
+Use a native WebSocket client or testing tool capable of customizing the handshake:
 
-- Gửi request không có Origin.
-- Gửi Origin không nằm trong allowlist.
-- Gửi Origin giả mạo nằm trong allowlist.
-- Gửi header Origin trùng nếu công cụ cho phép.
+- Send a request without Origin.
+- Send an Origin not in the allowlist.
+- Send a spoofed Origin that is in the allowlist.
+- Send duplicate Origin headers if the tool supports it.
 
-Kết quả cần chứng minh hai điều:
+Results should prove two things:
 
-- Browser-only endpoint từ chối header thiếu, null hoặc không được phép.
-- Một Origin hợp lệ do native client giả mạo vẫn không thể bỏ qua authentication.
+- Browser-only endpoints reject missing, null, or unauthorized headers.
+- A valid Origin spoofed by a native client still cannot bypass authentication.
 
-### 14.5 Ví dụ kiểm thử handshake bằng curl
+### 14.5 Example handshake test with curl
 
-Có thể dùng curl để gửi một HTTP Upgrade request có Origin tự chọn. Thay placeholder bằng Base64 của 16 byte ngẫu nhiên hợp lệ:
+You can use curl to send an HTTP Upgrade request with a custom Origin. Replace the placeholder with valid Base64 of 16 random bytes:
 
 ~~~bash
 curl --http1.1 -i "https://socket.example.test/realtime" \
@@ -748,191 +748,191 @@ curl --http1.1 -i "https://socket.example.test/realtime" \
   -H "Origin: https://evil.example.test"
 ~~~
 
-Kết quả mong đợi là HTTP 403 trước khi server trả `101 Switching Protocols`. Nếu server trả 101, cần kiểm tra lại vị trí thực hiện Origin validation.
+The expected result is HTTP 403 before the server returns `101 Switching Protocols`. If the server returns 101, re-check where Origin validation is executed.
 
-Curl không mô phỏng các giới hạn bảo vệ header của browser. Nó hữu ích để chứng minh rằng client ngoài trình duyệt có thể tự đặt Origin.
+Curl does not simulate browser header protections. It is useful for demonstrating that non-browser clients can set Origin themselves.
 
-## 15. Lỗi triển khai thường gặp
+## 15. Common implementation mistakes
 
-### 15.1 Chấp nhận mọi Origin
+### 15.1 Accepting every Origin
 
-Không kiểm tra Origin hoặc cho phép wildcard sẽ mở đường cho website bất kỳ thử kết nối bằng session của người dùng.
+Skipping Origin checks or allowing wildcards opens the door for any website to attempt connecting with the user's session.
 
-Dùng allowlist cụ thể và từ chối mặc định.
+Use a specific allowlist and deny by default.
 
-### 15.2 So sánh hostname mà bỏ qua scheme và port
+### 15.2 Comparing hostnames while ignoring scheme and port
 
-`http://app.example.test`, `https://app.example.test` và `https://app.example.test:8443` là các origin khác nhau.
+`http://app.example.test`, `https://app.example.test`, and `https://app.example.test:8443` are different origins.
 
-So sánh toàn bộ serialized origin.
+Compare the entire serialized origin.
 
-### 15.3 Dùng Referer thay Origin
+### 15.3 Using Referer instead of Origin
 
-Referer có thể bị rút gọn hoặc vắng mặt. Dùng Origin làm tín hiệu nguồn cho WebSocket handshake.
+Referer can be truncated or absent. Use Origin as the source signal for the WebSocket handshake.
 
-### 15.4 Dùng CORS header thay Origin validation
+### 15.4 Using CORS headers instead of Origin validation
 
-`Access-Control-Allow-Origin` không phải cơ chế cho phép WebSocket Upgrade. Kiểm tra Origin ở server trước khi trả 101.
+`Access-Control-Allow-Origin` is not the mechanism that authorizes WebSocket Upgrades. Validate Origin on the server before returning 101.
 
-### 15.5 Chấp nhận Origin: null
+### 15.5 Accepting Origin: null
 
-Null có thể đến từ nhiều opaque origin khác nhau. Không đưa null vào allowlist chung.
+Null can originate from many different opaque origins. Do not place null into a general allowlist.
 
-### 15.6 Tin Origin từ native client
+### 15.6 Trusting Origin from native clients
 
-Native client có thể giả mạo header. Xác thực client độc lập.
+Native clients can spoof the header. Authenticate clients independently.
 
-### 15.7 Bỏ qua Origin khi header bị thiếu
+### 15.7 Skipping Origin check when the header is missing
 
-Nếu endpoint dành cho browser, header thiếu là bất thường. Fail closed thay vì mặc định cho phép.
+If an endpoint is for browsers, a missing header is anomalous. Fail closed rather than allowing by default.
 
-### 15.8 Chỉ kiểm tra Origin sau khi Upgrade
+### 15.8 Checking Origin only after Upgrade
 
-Khi đã trả 101, handshake HTTP hoàn tất. Hãy từ chối bằng 403 trước khi nâng cấp.
+Once 101 has been returned, the HTTP handshake is complete. Reject with 403 before upgrading.
 
-### 15.9 Nghĩ SameSite đủ để bảo vệ
+### 15.9 Assuming SameSite is enough protection
 
-SameSite giảm việc gửi cookie cross-site nhưng không thay thế allowlist Origin. Site và origin là hai khái niệm khác nhau.
+SameSite reduces cross-site cookie transmission but does not replace an Origin allowlist. Site and origin are two different concepts.
 
-### 15.10 Nghĩ WSS ngăn CSWSH
+### 15.10 Assuming WSS prevents CSWSH
 
-TLS bảo vệ đường truyền. Nó không chứng minh website khởi tạo là website được tin cậy.
+TLS protects the transport channel. It does not prove the initiating website is trusted.
 
-### 15.11 Cho phép kết nối rồi mới xác thực message
+### 15.11 Allowing connection before authenticating messages
 
-Không gửi dữ liệu bảo vệ hoặc thực hiện action trước khi authentication và CSRF checks hoàn tất.
+Do not send protected data or perform actions before authentication and CSRF checks complete.
 
-### 15.12 Proxy làm mất hoặc thay Origin
+### 15.12 Proxy stripping or altering Origin
 
-Kiểm tra header tại edge và backend. Không dựng Origin từ X-Forwarded-Host.
+Check headers at both the edge and backend. Do not reconstruct Origin from X-Forwarded-Host.
 
-## 16. Quy trình triển khai
+## 16. Deployment workflow
 
-Trước khi đưa WebSocket endpoint vào production:
+Before putting a WebSocket endpoint into production:
 
-1. Liệt kê frontend origin được phép kết nối.
-2. Chuẩn hóa scheme, hostname và port của từng origin.
-3. Cấu hình allowlist ở server.
-4. Kiểm tra Origin trên mọi handshake trước Upgrade.
-5. Từ chối missing, null, duplicate và origin không được phép theo chính sách.
-6. Xác thực session hoặc token độc lập với Origin.
-7. Dùng WSS trên kết nối public.
-8. Cấu hình cookie Secure, HttpOnly và SameSite phù hợp.
-9. Bảo vệ CSRF cho endpoint dùng cookie.
-10. Xác thực và phân quyền cho từng message.
-11. Đóng connection khi logout hoặc session hết hạn.
-12. Kiểm tra reverse proxy giữ nguyên Origin.
-13. Kiểm thử browser, native client, null origin và các port khác nhau.
-14. Giám sát handshake bị từ chối và điều chỉnh allowlist qua quy trình review.
+1. List the frontend origins allowed to connect.
+2. Normalize the scheme, hostname, and port of each origin.
+3. Configure the allowlist on the server.
+4. Validate Origin on every handshake before Upgrade.
+5. Reject missing, null, duplicate, and disallowed origins per policy.
+6. Authenticate the session or token independently of Origin.
+7. Use WSS on public connections.
+8. Configure cookies with Secure, HttpOnly, and appropriate SameSite.
+9. Protect cookie-authenticated endpoints against CSRF.
+10. Authenticate and authorize every message.
+11. Close connections upon logout or session expiration.
+12. Verify reverse proxies preserve Origin intact.
+13. Test browser, native client, null origin, and different ports.
+14. Monitor rejected handshakes and adjust the allowlist via a review process.
 
-## 17. Bài thực hành
+## 17. Lab exercises
 
-Thực hiện trên server WebSocket lab do bạn kiểm soát. Không kiểm thử bằng cách gửi request đến dịch vụ của bên thứ ba.
+Perform on a lab WebSocket server you control. Do not test by sending requests to third-party services.
 
-### Bài 1: Quan sát Origin trong handshake
+### Exercise 1: Observe Origin in the handshake
 
-Tạo trang ở `https://app.example.test` và mở kết nối đến `wss://socket.example.test/realtime`. Dùng DevTools xem Host và Origin. Giải thích vì sao hai giá trị khác nhau.
+Create a page at `https://app.example.test` and open a connection to `wss://socket.example.test/realtime`. Use DevTools to inspect Host and Origin. Explain why the two values differ.
 
-### Bài 2: Xây dựng allowlist
+### Exercise 2: Build an allowlist
 
-Cho phép `https://app.example.test` và từ chối `https://evil.example.test`. Kiểm tra server trả 101 cho origin hợp lệ và 403 cho origin không hợp lệ.
+Allow `https://app.example.test` and reject `https://evil.example.test`. Verify the server returns 101 for the valid origin and 403 for the invalid origin.
 
-### Bài 3: Kiểm tra scheme và port
+### Exercise 3: Test scheme and port
 
-Thử các origin HTTP, HTTPS và port khác nhau. Xác nhận allowlist so sánh toàn bộ origin thay vì chỉ hostname.
+Test HTTP, HTTPS, and different port origins. Confirm the allowlist compares the full origin rather than only the hostname.
 
-### Bài 4: Kiểm tra Origin null
+### Exercise 4: Test null Origin
 
-Tạo iframe sandbox không có allow-same-origin. Mở WebSocket và quan sát Origin. Xác nhận server từ chối null.
+Create a sandboxed iframe without allow-same-origin. Open a WebSocket and observe Origin. Confirm the server rejects null.
 
-### Bài 5: Mô phỏng CSWSH
+### Exercise 5: Simulate CSWSH
 
-Tạo trang lab ở origin không được phép và thử mở WebSocket đến server lab đã có session cookie. Xác nhận Origin validation từ chối trước Upgrade.
+Create a lab page on an unauthorized origin and try opening a WebSocket to the lab server that holds a session cookie. Confirm Origin validation rejects before Upgrade.
 
-### Bài 6: Giả mạo Origin bằng native client
+### Exercise 6: Spoof Origin with a native client
 
-Dùng công cụ ngoài trình duyệt gửi Origin hợp lệ nhưng không cung cấp session hợp lệ. Xác nhận authentication vẫn từ chối kết nối.
+Use a non-browser tool to send a valid Origin without providing a valid session. Confirm authentication still rejects the connection.
 
-### Bài 7: Kiểm tra reverse proxy
+### Exercise 7: Test reverse proxy
 
-Đặt server sau proxy. Gửi request từ frontend được phép và không được phép. Xác nhận Origin đến backend giữ nguyên và quyết định allow/deny nhất quán.
+Place the server behind a proxy. Send requests from allowed and disallowed frontends. Confirm Origin reaches the backend unchanged and allow/deny decisions remain consistent.
 
-### Bài 8: Kiểm tra logout và session expiry
+### Exercise 8: Test logout and session expiry
 
-Mở WebSocket sau khi đăng nhập, sau đó logout hoặc hết hạn session. Xác nhận server đóng connection và không cho phép tiếp tục thao tác.
+Open a WebSocket after logging in, then log out or expire the session. Confirm the server closes the connection and blocks further operations.
 
-## 18. Checklist review Origin header
+## 18. Origin header review checklist
 
-- [ ] Hiểu Origin là origin của script context tạo kết nối.
-- [ ] Phân biệt Origin với Host của server WebSocket.
-- [ ] Không dùng Referer hoặc CORS thay thế Origin validation.
-- [ ] Chỉ dùng WSS trên production.
-- [ ] Có allowlist scheme, hostname và port chính xác.
-- [ ] Không dùng substring, suffix hoặc wildcard rộng.
-- [ ] Không thêm path hoặc trailing slash vào origin string.
-- [ ] Từ chối Origin null trừ khi có use case được phê duyệt.
-- [ ] Từ chối Origin bị thiếu hoặc duplicate trên browser-only endpoint.
-- [ ] Kiểm tra Origin trước khi trả 101.
-- [ ] Trả 403 cho origin không được chấp nhận.
-- [ ] Không coi Origin là authentication.
-- [ ] Xác thực session/token độc lập.
-- [ ] Có kiểm tra authorization ở cấp message.
-- [ ] Cookie session có Secure, HttpOnly và SameSite phù hợp.
-- [ ] Có CSRF protection cho luồng xác thực bằng cookie.
-- [ ] Không lưu token dài hạn trong URL query.
-- [ ] Native client có cơ chế authentication riêng.
-- [ ] Reverse proxy giữ nguyên Origin và không tự dựng từ forwarded host.
-- [ ] Có log an toàn cho handshake bị từ chối.
-- [ ] Có test origin hợp lệ, lạ, null, thiếu, khác port và giả mạo.
-- [ ] Đóng connection khi logout hoặc session hết hạn.
+- [ ] Understand Origin is the origin of the script context creating the connection.
+- [ ] Distinguish Origin from the WebSocket server's Host.
+- [ ] Do not use Referer or CORS to replace Origin validation.
+- [ ] Use only WSS in production.
+- [ ] Have an exact scheme, hostname, and port allowlist.
+- [ ] Do not use substrings, suffixes, or broad wildcards.
+- [ ] Do not add paths or trailing slashes to origin strings.
+- [ ] Reject Origin null unless an approved use case exists.
+- [ ] Reject missing or duplicate Origin on browser-only endpoints.
+- [ ] Validate Origin before returning 101.
+- [ ] Return 403 for unaccepted origins.
+- [ ] Do not treat Origin as authentication.
+- [ ] Authenticate sessions/tokens independently.
+- [ ] Enforce message-level authorization checks.
+- [ ] Session cookies have Secure, HttpOnly, and appropriate SameSite.
+- [ ] CSRF protection is in place for cookie-authenticated flows.
+- [ ] Do not store long-lived tokens in URL queries.
+- [ ] Native clients have a dedicated authentication mechanism.
+- [ ] Reverse proxies preserve Origin and do not build it from forwarded host.
+- [ ] Have safe logging for rejected handshakes.
+- [ ] Test valid, unknown, null, missing, different-port, and spoofed origins.
+- [ ] Close connections upon logout or session expiration.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-**1. Origin header trong WebSocket cho biết điều gì?**
+**1. What does the Origin header in WebSocket indicate?**
 
-Nó cho biết origin của context đã khởi tạo kết nối, thường là trang web chứa JavaScript gọi WebSocket API.
+It indicates the origin of the context that initiated the connection, typically the web page containing the JavaScript calling the WebSocket API.
 
-**2. Origin khác Host như thế nào?**
+**2. How does Origin differ from Host?**
 
-Host xác định máy chủ nhận handshake; Origin xác định trang nguồn đã khởi tạo request.
+Host identifies the server receiving the handshake; Origin identifies the source page that initiated the request.
 
-**3. Origin có chứa path hoặc query không?**
+**3. Does Origin contain a path or query?**
 
-Không. Serialized origin chỉ gồm scheme, hostname và port khi khác port mặc định.
+No. A serialized origin only contains scheme, hostname, and port when different from the default port.
 
-**4. Browser có tự gửi Origin không?**
+**4. Does the browser send Origin automatically?**
 
-Có. Browser client phải gửi Origin trong WebSocket handshake theo RFC 6455; JavaScript thông thường không thể tự đặt hoặc ghi đè header này.
+Yes. Browser clients must send Origin in the WebSocket handshake per RFC 6455; ordinary JavaScript cannot set or override this header itself.
 
-**5. Native client có thể giả mạo Origin không?**
+**5. Can a native client spoof Origin?**
 
-Có. Chương trình ngoài browser có thể tự tạo header, vì vậy Origin không phải authentication.
+Yes. Programs outside the browser can craft the header themselves, so Origin is not authentication.
 
-**6. CORS có bảo vệ WebSocket handshake không?**
+**6. Does CORS protect the WebSocket handshake?**
 
-Không theo cơ chế CORS response/preflight thông thường. Server phải tự kiểm tra Origin trước khi Upgrade.
+Not via the standard CORS response/preflight mechanism. The server must inspect Origin itself before Upgrade.
 
-**7. Origin: null có nghĩa là gì?**
+**7. What does Origin: null mean?**
 
-Đó là serialized opaque origin hoặc một ngữ cảnh đặc biệt không có origin dạng scheme/host/port. Không nên cho phép null một cách rộng rãi.
+It is a serialized opaque origin or a special context without a scheme/host/port origin. Null should not be broadly permitted.
 
-**8. CSWSH xảy ra như thế nào?**
+**8. How does CSWSH happen?**
 
-Website độc hại mở WebSocket đến server mà người dùng đã đăng nhập; nếu browser gửi cookie và server không kiểm tra Origin, website đó có thể thao tác trên kết nối đã xác thực.
+A malicious website opens a WebSocket to a server where the user is logged in; if the browser sends cookies and the server does not check Origin, that website can operate on the authenticated connection.
 
-**9. Origin validation có thay authentication không?**
+**9. Does Origin validation replace authentication?**
 
-Không. Nó kiểm soát nguồn browser được phép khởi tạo kết nối; server vẫn phải xác thực user và phân quyền từng thao tác.
+No. It controls which browser sources are allowed to initiate connections; the server must still authenticate users and authorize each action.
 
-**10. Khi Origin không được phép, server nên phản hồi thế nào?**
+**10. When Origin is not permitted, how should the server respond?**
 
-Từ chối handshake bằng HTTP 403 trước khi trả 101 Switching Protocols.
+Reject the handshake with HTTP 403 before returning 101 Switching Protocols.
 
-## Ghi nhớ
+## Key takeaways
 
-Origin header cho biết origin của trang đã khởi tạo WebSocket, không phải địa chỉ server đích. Browser tự gửi header này và JavaScript thông thường không thể giả mạo, nhưng native client có thể tự đặt giá trị. Hãy kiểm tra Origin bằng allowlist chính xác trước khi Upgrade, từ chối null hoặc missing theo chính sách, kết hợp authentication và authorization độc lập, dùng WSS và bảo vệ session để ngăn CSWSH.
+The Origin header indicates the origin of the page that initiated the WebSocket, not the target server address. Browsers send this header automatically and ordinary JavaScript cannot spoof it, whereas native clients can set any value. Validate Origin with an exact allowlist before Upgrade, reject null or missing per policy, combine with independent authentication and authorization, use WSS, and protect sessions to prevent CSWSH.
 
-## Tài liệu tham khảo
+## References
 
 - [RFC 6455: The WebSocket Protocol, Sections 4.1, 4.2.2 and 10.1–10.2](https://www.rfc-editor.org/rfc/rfc6455.html)
 - [RFC 6454: The Web Origin Concept](https://www.rfc-editor.org/rfc/rfc6454.html)

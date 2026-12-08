@@ -1,129 +1,129 @@
-# Điều kiện đủ để thực hiện đơn hàng (Fulfillment eligibility)
+# Fulfillment eligibility
 
-## 1. Fulfillment eligibility là quyết định bảo vệ tài sản
+## 1. Fulfillment eligibility is an asset-protection decision
 
-**Fulfillment** là quá trình thực hiện nghĩa vụ đã cam kết với khách hàng: xuất kho và giao hàng, cấp giấy phép phần mềm, gửi mã sử dụng hoặc kích hoạt một quyền lợi. **Fulfillment eligibility** trả lời câu hỏi: với dữ liệu và chính sách hiện tại, hệ thống có được phép bắt đầu thực hiện nghĩa vụ cụ thể này hay không?
+**Fulfillment** is the process of executing obligations committed to the customer: picking and shipping inventory, issuing software licenses, sending redemption codes, or activating an entitlement. **Fulfillment eligibility** answers the question: given the current data and policy, is the system allowed to begin executing this specific obligation?
 
-Đây là một quyết định bảo mật nghiệp vụ. Một API đã xác thực người gọi vẫn có thể làm thất thoát tài sản nếu nó cho phép:
+This is a business logic security decision. An API that has already authenticated the caller can still leak assets if it allows:
 
-- Xuất hàng khi thanh toán chưa được xác nhận.
-- Giao đơn chưa được phê duyệt.
-- Xuất nhiều hơn số lượng đã mua hoặc xuất lại phần đã thực hiện.
-- Dùng reservation của đơn khác để lấy hàng.
-- Thực hiện đơn đã hủy hoặc đang bị chặn.
-- Cấp lại mã số, giấy phép hay quyền lợi khi request bị gửi trùng.
-- Bỏ qua kiểm tra vì một hệ thống phụ đang chậm hoặc không trả lời.
+- Shipping goods when payment has not been confirmed.
+- Dispatching an unapproved order.
+- Shipping more than the purchased quantity or re-fulfilling an already fulfilled portion.
+- Using another order's reservation to pull inventory.
+- Fulfilling a cancelled or blocked order.
+- Re-issuing codes, licenses, or entitlements when a request is sent in duplicate.
+- Bypassing checks because a downstream system is slow or unresponsive.
 
-Trong chương **Fulfillment Rules**, eligibility là cổng kiểm soát trước khi tài sản được chuyển đi. Cổng này phải kết hợp business invariants, state machine, quyền theo đối tượng, transaction và idempotency.
+In the **Fulfillment Rules** chapter, eligibility is the control gate before assets leave the system. This gate must combine business invariants, state machine, object-level authorization, transactions, and idempotency.
 
-Một nguyên tắc xuyên suốt bài học:
+An overarching principle of this lesson:
 
-> Kết quả “đủ điều kiện” chỉ hữu ích khi hành động thực hiện được ràng buộc với đúng dữ liệu đã kiểm tra và không thể bị thực hiện vượt quyền, vượt số lượng hoặc lặp lại.
+> An "eligible" result is only useful when the execution action is bound to the exact data that was checked and cannot be executed beyond authority, beyond quantity, or repeatedly.
 
-## 2. Tách ba câu hỏi thường bị trộn lẫn
+## 2. Separating three commonly conflated questions
 
-| Câu hỏi | Ví dụ | Cơ chế chính |
+| Question | Example | Primary mechanism |
 | --- | --- | --- |
-| Ai được yêu cầu thực hiện? | Nhân viên kho A có được xuất đơn của cửa hàng B không? | Xác thực và quyền theo đối tượng |
-| Đơn có đủ điều kiện thực hiện không? | Đã thanh toán, duyệt và giữ hàng đúng quy tắc chưa? | Business invariants và policy |
-| Quyền thực hiện đã được giành hoặc dùng chưa? | Request khác có đang xuất cùng số lượng không? | Transaction, claim và chống xử lý trùng |
+| Who is allowed to request fulfillment? | Can staff at warehouse A release an order belonging to store B? | Authentication and object-level authorization |
+| Is the order eligible for fulfillment? | Has it been paid, approved, and had stock reserved according to rules? | Business invariants and policy |
+| Has the right to fulfill already been claimed or used? | Is another request currently releasing the same quantity? | Transactions, claims, and deduplication |
 
-Có quyền vận hành không đồng nghĩa với việc mọi đơn đều đủ điều kiện. Ngược lại, một đơn đủ điều kiện cũng không cho phép mọi người dùng thực hiện nó.
+Having operational permissions does not mean every order is eligible. Conversely, an eligible order does not allow every user to execute it.
 
-Ví dụ:
+For example:
 
 ```text
-Nhân viên có quyền FULFILLMENT_RELEASE
-    nhưng đơn chưa thanh toán
-    => từ chối do điều kiện nghiệp vụ.
+Staff has FULFILLMENT_RELEASE permission
+    but order is unpaid
+    => deny due to business condition.
 
-Đơn đã thanh toán và được duyệt
-    nhưng nhân viên thuộc kho khác
-    => từ chối do quyền trên đối tượng.
+Order is paid and approved
+    but staff belongs to a different warehouse
+    => deny due to object-level authorization.
 
-Nhân viên và đơn đều hợp lệ
-    nhưng số lượng đã được một request khác claim
-    => không được tạo thêm tác vụ thực hiện.
+Both staff and order are valid
+    but the quantity has already been claimed by another request
+    => must not create another fulfillment task.
 ```
 
-Chủ đơn có thể được quyền xem hoặc yêu cầu hủy đơn, nhưng quyền sở hữu đó không tự động cho phép họ xác nhận xuất kho hay cấp giấy phép.
+The order owner may have permission to view or request cancellation of the order, but that ownership does not automatically allow them to confirm warehouse release or issue licenses.
 
-## 3. Xác định phạm vi trước khi viết predicate
+## 3. Defining scope before writing predicates
 
-### 3.1. Mô hình cơ sở của bài học
+### 3.1. Baseline model for this lesson
 
-Để các điều kiện rõ ràng, trước hết xét một mô hình đơn giản:
+To keep the conditions clear, first consider a simplified model:
 
-- Hàng vật lý, trả trước, một lần thu đủ tiền.
-- Có bước phê duyệt trước khi thực hiện.
-- Xuất toàn bộ phần hàng còn phải thực hiện trong một lần.
-- Đơn, dữ liệu thanh toán đã ghi nhận và reservation trong ví dụ Java nằm trong cùng cơ sở dữ liệu.
-- Lệnh gửi kho hoặc đơn vị vận chuyển được phát bất đồng bộ sau commit.
-- Trạng thái `FULFILLMENT_REQUESTED` nghĩa là hệ thống đã chấp nhận và ghi nhận yêu cầu thực hiện, chưa phải xác nhận đã giao hàng.
+- Physical goods, prepaid, single full capture.
+- An approval step is required before fulfillment.
+- The entire remaining fulfillable quantity is released in a single shipment.
+- Orders, recorded payment data, and reservations in the Java example reside in the same database.
+- Commands sent to the warehouse or carrier are emitted asynchronously after commit.
+- The `FULFILLMENT_REQUESTED` state means the system has accepted and recorded the fulfillment request, not yet confirmed delivery.
 
-Luồng chính:
+Main flow:
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu thực hiện đơn] --> B[Xác thực và kiểm tra quyền trên đơn]
-    B --> C[Tải dữ liệu có thẩm quyền]
-    C --> D[Đánh giá điều kiện nghiệp vụ]
-    D -->|Không đáp ứng| E[Từ chối với mã lý do]
-    D -->|Chưa xác minh được| F[Chờ xác minh hoặc đối soát]
-    D -->|Đáp ứng| G[Claim số lượng và ghi yêu cầu trong transaction]
-    G --> H[Commit cùng audit và outbox]
-    H --> I[Worker gửi tác vụ bằng định danh ổn định]
+    A[Request order fulfillment] --> B[Authenticate and check authorization on order]
+    B --> C[Load authoritative data]
+    C --> D[Evaluate business conditions]
+    D -->|Not met| E[Deny with reason code]
+    D -->|Cannot verify yet| F[Wait for verification or reconciliation]
+    D -->|Met| G[Claim quantity and record request in transaction]
+    G --> H[Commit together with audit and outbox]
+    H --> I[Worker sends task using stable identifier]
 ```
 
-Nếu doanh nghiệp hỗ trợ giao từng phần, nhiều lần thu tiền, trả sau hoặc dropshipping, phải mở rộng mô hình tương ứng. Không nên dùng một predicate chung như `paid && inStock` cho mọi hình thức thực hiện.
+If the business supports partial deliveries, multiple captures, postpaid billing, or dropshipping, the model must be extended accordingly. Do not use a generic predicate like `paid && inStock` for all fulfillment models.
 
-### 3.2. Eligibility phải gắn với một hành động cụ thể
+### 3.2. Eligibility must be bound to a specific action
 
-Câu “đơn đủ điều kiện” còn quá chung. Cần xác định:
+Saying "the order is eligible" is too broad. You need to specify:
 
 ```text
-Đủ điều kiện để làm gì?
+Eligible to do what?
     releasePhysicalItems
     issueLicense
     activateSubscription
     requestCarrierPickup
 
-Cho phạm vi nào?
+For what scope?
     orderId
-    lineId và quantity
+    lineId and quantity
     warehouseId
     fulfillment method
 
-Dựa trên phiên bản nào?
+Based on which version?
     orderVersion
     policyVersion
-    các chứng cứ và claim liên quan
+    related evidence and claims
 ```
 
-Một đơn có thể đủ điều kiện để chuẩn bị hàng nhưng chưa đủ điều kiện bàn giao cho vận chuyển. Việc in nhãn, tạo vận đơn, đóng gói và giao hàng không được xem là một sự kiện duy nhất nếu các bước có điều kiện khác nhau.
+An order may be eligible to be prepared in the warehouse, but not yet eligible to be handed over to a carrier. Printing labels, creating waybills, packing, and shipping must not be treated as a single event if those steps have different conditions.
 
-## 4. Những dữ liệu nào được phép làm căn cứ?
+## 4. Which data is allowed as the basis for decisions?
 
-| Dữ liệu | Nguồn có thẩm quyền | Điều không được tin trực tiếp |
+| Data | Authoritative source | What must not be trusted directly |
 | --- | --- | --- |
-| Người gọi, tenant và phạm vi kho | Ngữ cảnh xác thực cùng dữ liệu phân quyền | `actorId`, `tenantId`, `warehouseId` tùy ý trong body |
-| Sản phẩm, giá và số lượng đã chốt | Đơn hàng và phiên bản hợp lệ trên máy chủ | Giá hoặc số lượng client tự khai để quyết định xuất |
-| Thanh toán | Bản ghi giao dịch đã xác minh với nguồn thanh toán | Redirect thành công hoặc cờ `paid=true` |
-| Phê duyệt | Bản ghi phê duyệt gắn với dữ liệu đã duyệt | `approvedBy`, `approvalPassed` do client gửi |
-| Hàng được giữ | Reservation của hệ thống sở hữu tồn kho | Một cờ `inStock` trong cache hoặc trên giao diện |
-| Phần đã thực hiện | Claim/yêu cầu thực hiện và ledger theo dòng hàng | Số lượng còn lại do client tính |
-| Địa chỉ và phương thức giao | Snapshot được máy chủ kiểm tra và chốt | Thay địa chỉ sau khi đã duyệt mà không kiểm tra lại |
-| Lệnh chặn | Trạng thái kiểm soát trong nguồn quản lý tương ứng | Tham số `skipChecks` hoặc `force=true` không có chính sách |
+| Caller, tenant, and warehouse scope | Authentication context together with authorization data | Arbitrary `actorId`, `tenantId`, `warehouseId` in request body |
+| Items, prices, and finalized quantities | Server-side order and valid revision | Client-declared prices or quantities to decide release |
+| Payment | Transaction record verified against the payment source | Success redirect or a `paid=true` flag |
+| Approval | Approval record bound to the approved data | `approvedBy`, `approvalPassed` sent by the client |
+| Reserved stock | Reservation in the inventory-owning system | An `inStock` flag in cache or on the UI |
+| Already fulfilled portion | Fulfillment claims/requests and line-level ledger | Remaining quantity calculated by the client |
+| Address and delivery method | Server-validated and finalized snapshot | Changing address after approval without re-checking |
+| Blocking holds | Control state in the corresponding authoritative source | `skipChecks` or `force=true` parameters without policy |
 
-Các trường trong request có thể thể hiện **ý định**: đơn nào, số lượng muốn thực hiện, kho mong muốn. Máy chủ vẫn phải kiểm tra và ánh xạ ý định đó sang tài nguyên thuộc đúng phạm vi.
+Fields in the request can express **intent**: which order, the quantity to fulfill, the desired warehouse. The server must still validate and map that intent to resources within the proper scope.
 
-Không phải mọi dữ liệu đọc từ máy chủ đều đủ tin cậy để quyết định cuối cùng. Một read model hoặc cache có thể chậm hơn nguồn sở hữu dữ liệu. Cần xác định nguồn nào chỉ phục vụ hiển thị và nguồn nào được dùng để cấp quyền thực hiện.
+Not all data read from the server is reliable enough for a final decision. A read model or cache may lag behind the source of truth. You must distinguish which source is only for display and which source is used to grant execution rights.
 
-## 5. Biểu diễn eligibility bằng invariant và mã lý do
+## 5. Expressing eligibility with invariants and reason codes
 
-### 5.1. Các nhóm điều kiện
+### 5.1. Condition groups
 
-Trong mô hình cơ sở, một yêu cầu chỉ được chấp nhận khi **tất cả** nhóm điều kiện bắt buộc đều đúng:
+In the baseline model, a request is only accepted when **all** mandatory condition groups evaluate to true:
 
 ```text
 canRelease =
@@ -137,29 +137,29 @@ canRelease =
     AND noBlockingHold
 ```
 
-Quyền thực hiện còn phải được claim thành công trong transaction. Predicate trả về `true` không thay thế bước claim.
+The right to fulfill must also be successfully claimed within the transaction. A predicate returning `true` does not replace the claim step.
 
-| Nhóm | Ví dụ điều kiện | Mã lý do minh họa |
+| Group | Example condition | Illustrative reason code |
 | --- | --- | --- |
-| Trạng thái | Đơn ở `APPROVED`, chưa hủy, chưa có yêu cầu toàn phần đang hoạt động | `ORDER_NOT_RELEASABLE` |
-| Phê duyệt | Phê duyệt áp dụng cho đúng phiên bản dữ liệu nghiệp vụ | `APPROVAL_STALE` |
-| Thanh toán | Đã xác nhận thu đủ tiền, đúng tiền tệ, không có nghĩa vụ đảo/hoàn làm mất mức bảo đảm cần thiết | `PAYMENT_NOT_ELIGIBLE` |
-| Số lượng | Số lượng dương, không vượt phần còn được thực hiện | `QUANTITY_EXCEEDS_REMAINING` |
-| Tồn kho | Reservation đúng đơn, dòng hàng, kho; còn hiệu lực và có thể tiêu thụ | `RESERVATION_NOT_USABLE` |
-| Giao nhận | Địa chỉ và phương thức nằm trong chính sách hiện hành áp dụng cho lệnh | `DELIVERY_METHOD_NOT_ALLOWED` |
-| Cờ chặn | Không có hold bắt buộc ngăn thực hiện | `FULFILLMENT_ON_HOLD` |
+| State | Order is `APPROVED`, not cancelled, no active full-order request | `ORDER_NOT_RELEASABLE` |
+| Approval | Approval applies to the exact business data revision | `APPROVAL_STALE` |
+| Payment | Full capture confirmed, matching currency, no reversal/refund obligations undermining required coverage | `PAYMENT_NOT_ELIGIBLE` |
+| Quantity | Positive quantity, not exceeding remaining fulfillable amount | `QUANTITY_EXCEEDS_REMAINING` |
+| Inventory | Reservation matches order, line item, warehouse; unexpired and consumable | `RESERVATION_NOT_USABLE` |
+| Delivery | Address and method comply with current applicable policy for the command | `DELIVERY_METHOD_NOT_ALLOWED` |
+| Blocking flags | No mandatory hold prevents fulfillment | `FULFILLMENT_ON_HOLD` |
 
-Không dùng phép OR giữa các điều kiện độc lập chỉ vì muốn giảm lỗi vận hành. “Đã duyệt **hoặc** đã thanh toán” thường cho phép giao đơn mới chỉ thỏa một nửa quy trình.
+Do not use OR logic between independent conditions just to reduce operational errors. "Approved **or** paid" often allows shipping an order that has only satisfied half of the workflow.
 
-### 5.2. Không có dữ liệu khác với điều kiện không đạt
+### 5.2. Missing data is different from failed conditions
 
-Nên phân biệt ba kết quả:
+Distinguish three outcomes:
 
-- **ALLOW**: đủ căn cứ để tiếp tục sang bước claim trong ranh giới nhất quán đã thiết kế.
-- **DENY**: có bằng chứng rằng một điều kiện không đạt.
-- **DEFER**: chưa xác minh được điều kiện bắt buộc, cần chờ dữ liệu, thử lại hoặc đối soát.
+- **ALLOW**: sufficient basis to proceed to the claim step within the designed consistency boundary.
+- **DENY**: evidence exists that a condition is not met.
+- **DEFER**: mandatory condition cannot yet be verified; requires waiting for data, retrying, or reconciliation.
 
-Ví dụ, nguồn thanh toán không phản hồi không chứng minh đơn đã thanh toán hoặc chưa thanh toán. Với điều kiện thanh toán bắt buộc, kết quả thích hợp có thể là `DEFER`, đồng thời không phát lệnh xuất hàng.
+For example, an unresponsive payment source does not prove the order is paid or unpaid. For a mandatory payment condition, the appropriate outcome may be `DEFER`, while not emitting a warehouse release command.
 
 ```java
 enum EligibilityOutcome {
@@ -174,77 +174,77 @@ record EligibilityDecision(
 }
 ```
 
-Đây là kiểu dữ liệu minh họa cho quyết định nội bộ. Response cho người dùng cần lọc lý do theo quyền: khách hàng không nhất thiết được xem chi tiết quy tắc chống gian lận hoặc cấu hình kiểm soát nội bộ.
+This is an illustrative data type for internal decisions. User-facing responses should filter reasons by authorization: customers do not necessarily need to see details of anti-fraud rules or internal control configurations.
 
-### 5.3. Không dùng tổng điểm để thay thế điều kiện bắt buộc
+### 5.3. Do not use a total score to replace mandatory conditions
 
-Một hệ thống có thể có điểm rủi ro, nhưng điểm thấp không được tự xóa điều kiện như “đã thanh toán”, “đúng chủ thể có quyền” hoặc “không xuất vượt số lượng”.
+A system may have a risk score, but a low score must not automatically waive conditions such as "paid", "authorized principal", or "do not over-ship".
 
-Có thể tổ chức policy thành hai lớp:
-
-```text
-Lớp invariant bắt buộc:
-    tenant, quyền, trạng thái, số lượng, thanh toán, claim
-
-Lớp quyết định theo chính sách:
-    tuyến giao hàng, ngưỡng kiểm tra thủ công, lựa chọn kho
-```
-
-Việc phân lớp giúp tránh một cấu hình khuyến khích bán hàng hoặc xử lý ưu tiên vô tình mở đường bỏ qua kiểm soát tài sản.
-
-## 6. Thanh toán và giá trị đơn phải cùng một ngữ cảnh
-
-### 6.1. Không chỉ kiểm tra một cờ paid
-
-Trong ví dụ trả trước, một khoản thu hợp lệ cần được ràng buộc với:
-
-- Đúng đơn và payment attempt do máy chủ tạo.
-- Đúng merchant hoặc tài khoản nhận tiền.
-- Đúng tiền tệ.
-- Giá trị đơn đã chốt trên máy chủ.
-- Trạng thái giao dịch mà chính sách công nhận là đủ để thực hiện.
-- Các khoản hoàn tiền, nghĩa vụ hoàn tiền đã ghi nhận và cờ chặn liên quan.
-
-Authorization và capture là những mốc khác nhau. Doanh nghiệp có thể chọn mốc phù hợp với phương thức thanh toán và mức rủi ro, nhưng phải nêu rõ trong policy. Trong mô hình cơ sở của bài học, chỉ công nhận khoản đã thu được xác minh.
-
-Nếu đã tạo nghĩa vụ hoàn tiền do hủy hoặc giảm nghĩa vụ thực hiện, không được tiếp tục dùng nguyên số tiền từng thu làm căn cứ cấp thêm hàng. Một bản ghi “đã từng trả đủ” có thể không còn thể hiện khả năng thực hiện hiện tại.
-
-### 6.2. Sửa đơn có thể làm mất điều kiện đã đạt
-
-Ví dụ:
+Policy can be organized into two layers:
 
 ```text
-Phiên bản 8:
-    tổng tiền cần trả = 800.000 VND
-    đã thu = 800.000 VND
-    đã duyệt
+Mandatory invariant layer:
+    tenant, authorization, state, quantity, payment, claim
 
-Khách thêm sản phẩm:
-Phiên bản 9:
-    tổng tiền cần trả = 1.100.000 VND
-    đã thu vẫn là 800.000 VND
+Policy-driven decision layer:
+    shipping route, manual review threshold, warehouse selection
 ```
 
-Kết quả eligibility ở phiên bản 8 không thể cấp quyền thực hiện phiên bản 9. Thay đổi cần bị cấm ở giai đoạn đó hoặc đi qua quy trình sửa đơn, thanh toán bổ sung và phê duyệt lại.
+Layering prevents a sales-incentive or priority-handling configuration from inadvertently opening a bypass around asset controls.
 
-Tiền nên được biểu diễn bằng đơn vị nhỏ nhất theo quy ước tiền tệ hoặc kiểu số thập phân chính xác. Không dùng số thực nhị phân để quyết định “đã trả đủ”. Tổng tiền phải được máy chủ tính từ các thành phần đã xác minh, có quy tắc làm tròn và kiểm tra giới hạn số phù hợp.
+## 6. Payment and order value must share the same context
 
-Mô hình trả sau hoặc được cấp hạn mức tín dụng cần một điều kiện riêng có thẩm quyền. Không biến trường `paymentMethod=INVOICE` do khách tự truyền thành cách bỏ qua thanh toán.
+### 6.1. Do not check only a paid flag
 
-## 7. Số lượng phải được kiểm soát theo dòng hàng
+In the prepaid example, a valid payment must be bound to:
 
-### 7.1. Không suy số lượng còn lại từ trạng thái tổng
+- The exact order and server-created payment attempt.
+- The exact merchant or receiving account.
+- The exact currency.
+- The finalized order total on the server.
+- A transaction state recognized by policy as sufficient for fulfillment.
+- Any recorded refunds, refund obligations, and related blocking flags.
 
-Một đơn có thể gồm nhiều dòng, nhiều kho và nhiều lần giao. Cờ `fulfilled=false` ở cấp đơn không cho biết dòng nào đã bị claim hoặc đã giao.
+Authorization and capture are different milestones. A business can choose the milestone appropriate to the payment method and risk level, but it must be explicitly stated in policy. In the baseline model of this lesson, only verified captured funds are recognized.
 
-Với một dòng hàng, định nghĩa:
+If a refund obligation has been created due to cancellation or reduced fulfillment obligation, you must not continue using the original captured amount as the basis to release additional goods. A record showing "previously paid in full" may no longer reflect current fulfillment capacity.
 
-- `orderedQty`: số lượng đặt mua hợp lệ.
-- `cancelledQty`: phần đã hủy trước khi thực hiện.
-- `activeClaimQty`: phần đã được một yêu cầu thực hiện giữ quyền, chưa ghi nhận hoàn tất.
-- `completedQty`: phần đã hoàn tất theo mốc nghiệp vụ được hệ thống quy định.
+### 6.2. Order edits can invalidate previously met conditions
 
-Hai đại lượng `activeClaimQty` và `completedQty` phải không đếm trùng cùng đơn vị hàng.
+For example:
+
+```text
+Version 8:
+    total amount due = 800,000 VND
+    captured = 800,000 VND
+    approved
+
+Customer adds an item:
+Version 9:
+    total amount due = 1,100,000 VND
+    captured is still 800,000 VND
+```
+
+An eligibility result at version 8 cannot authorize fulfilling version 9. Modifications must either be blocked at that stage or go through an order-edit, additional-payment, and re-approval workflow.
+
+Money should be represented in the smallest currency unit by currency convention or an exact decimal type. Do not use binary floating-point numbers to decide "paid in full". Totals must be calculated server-side from verified components, with appropriate rounding rules and numeric bounds checks.
+
+Postpaid or credit-limit models require a separate authoritative condition. Do not let a client-supplied `paymentMethod=INVOICE` field become a way to bypass payment.
+
+## 7. Quantities must be controlled per order line
+
+### 7.1. Do not infer remaining quantity from aggregate status
+
+An order may have multiple lines, multiple warehouses, and multiple shipments. An order-level `fulfilled=false` flag does not tell you which lines have already been claimed or shipped.
+
+For an order line, define:
+
+- `orderedQty`: valid ordered quantity.
+- `cancelledQty`: portion cancelled prior to fulfillment.
+- `activeClaimQty`: portion held by an active fulfillment request, not yet recorded as completed.
+- `completedQty`: portion completed according to the system-defined business milestone.
+
+The quantities `activeClaimQty` and `completedQty` must not double-count the same unit of goods.
 
 ```text
 remainingQty =
@@ -256,23 +256,23 @@ remainingQty =
 0 < requestedQty <= remainingQty
 ```
 
-Khi một claim hoàn tất, số lượng được chuyển từ `activeClaimQty` sang `completedQty`; không cộng vào phần hoàn tất mà quên giảm phần đang giữ.
+When a claim completes, the quantity is moved from `activeClaimQty` to `completedQty`; do not add to the completed total while forgetting to decrement the active claim.
 
-Ví dụ:
+For example:
 
 ```text
-Đặt 5, hủy 1, claim đang chạy 2, đã hoàn tất 1:
+Ordered 5, cancelled 1, active claim 2, completed 1:
     remainingQty = 5 - 1 - 2 - 1 = 1
 
-Request mới đòi xuất 2:
-    phải từ chối.
+New request asks to release 2:
+    must deny.
 ```
 
-Việc claim được tạo trước khi worker gọi kho. Nếu chỉ trừ số lượng sau khi nhận xác nhận giao hàng, khoảng chờ giữa gửi lệnh và xác nhận sẽ cho phép request khác claim lại cùng phần hàng.
+The claim must be created before the worker calls the warehouse. If you only deduct quantity after receiving a delivery confirmation, the window between dispatching the command and receiving confirmation allows another request to claim the same units.
 
-### 7.2. Cập nhật số lượng có điều kiện
+### 7.2. Conditional quantity update
 
-Một phép claim có thể được bảo vệ như sau:
+A claim operation can be guarded as follows:
 
 ```sql
 UPDATE order_lines
@@ -291,104 +291,104 @@ WHERE id = :line_id
   );
 ```
 
-Ứng dụng chỉ chấp nhận claim khi cập nhật đúng một hàng. Nếu một yêu cầu gồm nhiều dòng và mô hình yêu cầu thực hiện toàn bộ, lỗi ở bất kỳ dòng nào phải rollback toàn bộ các claim của yêu cầu.
+The application accepts the claim only if exactly one row is updated. If a request includes multiple lines and the model requires full-order fulfillment, a failure on any line must roll back all claims for that request.
 
-SQL trên minh họa giới hạn số lượng, không tự kiểm tra thanh toán, phê duyệt, quyền kho hay trạng thái đơn. Nó phải nằm trong giao thức transaction chung.
+The SQL above illustrates the quantity limit; it does not check payment, approval, warehouse authorization, or order state on its own. It must be part of the overall transaction protocol.
 
-Cần chuẩn hóa danh sách dòng hàng trước khi kiểm tra:
+The line list must be normalized before checking:
 
-- Từ chối số lượng bằng không, âm hoặc vượt giới hạn kiểu số.
-- Không cho một `lineId` thuộc đơn khác.
-- Từ chối hoặc gộp các dòng lặp bằng phép cộng được kiểm tra tràn số.
-- Không để cùng một dòng xuất hiện hai lần rồi mỗi lần đều được kiểm tra với cùng `remainingQty` cũ.
-- Kiểm tra đơn vị tính; không đồng nhất “hộp” và “cái” nếu chưa có quy tắc quy đổi.
+- Reject zero, negative, or out-of-range numeric quantities.
+- Disallow a `lineId` belonging to a different order.
+- Reject or merge duplicate lines using overflow-checked addition.
+- Do not let the same line appear twice and be checked each time against the same stale `remainingQty`.
+- Check units of measure; do not equate "box" and "piece" without conversion rules.
 
-### 7.3. Trả hàng không tự khôi phục quota được giao
+### 7.3. Returns do not automatically restore fulfillment quota
 
-Khách trả một sản phẩm không mặc nhiên được xuất thêm một sản phẩm từ đơn cũ. Số lượng đã thực hiện vẫn là sự thật lịch sử.
+A customer returning an item does not implicitly grant permission to ship another item from the old order. The fulfilled quantity remains historical fact.
 
-Nếu có đổi hàng hoặc giao bù, tạo nghĩa vụ thay thế với nguyên nhân, hạn mức và định danh riêng. Nếu đơn giản trừ hàng trả khỏi `completedQty`, kẻ lạm dụng có thể dùng quy trình trả hàng để mở lại quyền nhận hàng nhiều lần.
+If there is an exchange or replacement shipment, create a replacement obligation with a separate reason, quota, and identifier. If you simply subtract returned items from `completedQty`, abusers can use the return flow to repeatedly reopen shipping rights.
 
-Tương tự, chỉ giải phóng một claim khi đã xác định tác động bên ngoài chưa xảy ra hoặc đã được hủy an toàn. Timeout của kho không đủ để kết luận claim thất bại.
+Similarly, release a claim only when it is confirmed that external side effects did not occur or have been safely cancelled. A warehouse timeout is not enough to conclude a claim failed.
 
-## 8. Có hàng trong kho chưa đủ: phải có reservation dùng được
+## 8. Stock on hand is not enough: there must be a usable reservation
 
-### 8.1. Available stock và reservation là hai sự thật khác nhau
+### 8.1. Available stock and reservations are two different facts
 
-`availableStock >= requestedQty` ở một lần đọc chỉ cho biết hàng có vẻ còn tại thời điểm đó. Request khác có thể lấy phần tồn này ngay sau khi kiểm tra.
+`availableStock >= requestedQty` in a single read only indicates stock appeared available at that moment. Another request may take that inventory immediately after the check.
 
-Reservation cần thể hiện tối thiểu:
+A reservation should represent at minimum:
 
 ```text
 reservationId
 tenantId
 orderId / lineId
-sku hoặc biến thể sản phẩm
+sku or product variant
 warehouseId
 reservedQuantity
 state
 expiresAt
-version hoặc định danh kiểm soát đồng thời
+version or concurrency control identifier
 ```
 
-Một reservation hợp lệ phải:
+A valid reservation must:
 
-- Thuộc đúng đơn và dòng hàng.
-- Đúng sản phẩm, kho và phạm vi tổ chức.
-- Có đủ số lượng theo đơn vị tính.
-- Chưa hết hạn và chưa bị giải phóng.
-- Chưa được gán cho một yêu cầu thực hiện khác.
-- Có thể chuyển sang allocation/claim theo giao thức của hệ thống sở hữu tồn kho.
+- Belong to the exact order and line item.
+- Match the product, warehouse, and organizational scope.
+- Have sufficient quantity in the matching unit of measure.
+- Not be expired or already released.
+- Not already be assigned to another fulfillment request.
+- Be transitionable to allocation/claim per the inventory-owning system's protocol.
 
-Dùng reservation của đơn A cho đơn B vẫn sai dù hai đơn mua cùng SKU. Nếu cho phép tái phân bổ, phải có lệnh nghiệp vụ được kiểm soát riêng.
+Using order A's reservation for order B is still wrong even if both orders buy the same SKU. If reallocation is allowed, there must be a separately controlled business command.
 
-### 8.2. Kiểm tra và tiêu thụ reservation phải đi cùng nhau
+### 8.2. Checking and consuming reservations must happen together
 
-Trong một cơ sở dữ liệu, transaction có thể khóa reservation rồi chuyển nó từ `HELD` sang `ALLOCATED` cho `fulfillmentRequestId`. Đây là việc dành hàng cho tác vụ, chưa phải bằng chứng hàng đã rời kho.
+Within a single database, a transaction can lock the reservation and transition it from `HELD` to `ALLOCATED` for `fulfillmentRequestId`. This reserves stock for the task, not yet proof that goods have left the warehouse.
 
-Tiến trình giải phóng reservation hết hạn phải tuân thủ cùng giao thức:
+The job that releases expired reservations must follow the same protocol:
 
 ```text
-Luồng release fulfillment:
-    nếu reservation HELD và chưa hết hạn:
-        chuyển ALLOCATED cho request
+Fulfillment release flow:
+    if reservation is HELD and not expired:
+        transition to ALLOCATED for request
 
-Luồng expiry:
-    nếu reservation HELD và đã hết hạn:
-        chuyển RELEASED
+Expiry flow:
+    if reservation is HELD and expired:
+        transition to RELEASED
 ```
 
-Chỉ một luồng được thay đổi cùng reservation theo các điều kiện đó. Không để expiry job đưa reservation đã `ALLOCATED` về tồn khả dụng chỉ vì timestamp giữ hàng ban đầu đã qua.
+Only one flow may modify the same reservation under those conditions. Do not let an expiry job return an `ALLOCATED` reservation to available stock just because the initial hold timestamp has passed.
 
-Cần định nghĩa thời điểm kiểm tra hạn rõ ràng. Không dùng timestamp do client cung cấp; cũng không giữ kết quả kiểm tra từ trước một thời gian chờ dài rồi mới tiêu thụ. Với cơ sở dữ liệu có nhiều hàm thời gian khác nhau, chọn ngữ nghĩa phù hợp cho thời điểm quyết định.
+The expiration check timestamp must be clearly defined. Do not use a client-supplied timestamp; also do not hold a check result across a long wait before consuming it. For databases with multiple time functions, choose the appropriate semantics for the decision timestamp.
 
-Sau khi allocation commit, hiệu lực giữ hàng chuyển sang quy trình fulfillment. Hết hạn của reservation ban đầu không tự hủy một tác vụ đã được chấp nhận.
+Once the allocation commits, the hold validity shifts to the fulfillment workflow. Expiration of the original reservation does not automatically cancel an accepted task.
 
-### 8.3. Nếu tồn kho thuộc một dịch vụ khác
+### 8.3. If inventory belongs to another service
 
-Khóa hàng `orders` không khóa được reservation ở dịch vụ tồn kho.
+Locking the `orders` row does not lock a reservation in the inventory service.
 
-Một cách phối hợp là yêu cầu dịch vụ tồn kho **xác nhận hoặc gán reservation cho cùng một định danh tác vụ ổn định**. Hợp đồng phải quy định:
+One coordination approach is to ask the inventory service to **confirm or bind the reservation to the same stable task identifier**. The contract must specify:
 
-- Ai sở hữu quyền cấp và giải phóng hàng.
-- Một mã tác vụ được gọi lại sẽ trả kết quả gì.
-- Reservation còn có thể hết hạn hay không sau khi đã được xác nhận.
-- Nếu bước sau thất bại, cách đối soát và bù trừ nào được dùng.
-- Khi không biết tác vụ đã thành công chưa, ai chịu trách nhiệm truy vấn kết quả.
+- Who owns the right to allocate and release stock.
+- What a repeated call with the same task ID returns.
+- Whether a reservation can still expire after confirmation.
+- If a subsequent step fails, what reconciliation and compensation are used.
+- When task success is unknown, who is responsible for querying the outcome.
 
-Không được coi phản hồi `available=true` từ một lần gọi mạng là một reservation đã được bảo đảm. Một transaction cục bộ cũng không thể rollback một allocation đã commit ở dịch vụ khác.
+Do not treat an `available=true` response from a network call as a guaranteed reservation. A local transaction also cannot roll back an allocation already committed in another service.
 
-## 9. Kết quả preview không phải giấy phép thực hiện
+## 9. Preview results are not an execution license
 
-### 9.1. Khoảng trống giữa check và use
+### 9.1. The gap between check and use
 
-Giao diện có thể gọi:
+The UI may call:
 
 ```http
 GET /orders/{orderId}/fulfillment-eligibility
 ```
 
-và nhận:
+and receive:
 
 ```json
 {
@@ -398,9 +398,9 @@ và nhận:
 }
 ```
 
-Ngay sau response, đơn có thể bị hủy, bị thêm hold, đổi địa chỉ hoặc có request khác claim số lượng. Vì vậy response trên là **kết quả kiểm tra phục vụ hiển thị**, không phải quyền xuất hàng vô thời hạn.
+Immediately after the response, the order could be cancelled, placed on hold, have its address changed, or have another request claim the quantity. Therefore, the response above is an **eligibility check for display**, not an indefinite shipping right.
 
-Lệnh thực hiện vẫn phải đọc và kiểm tra lại trong ranh giới đồng bộ:
+The execution command must still read and re-verify within the synchronous boundary:
 
 ```http
 POST /orders/{orderId}/fulfillment-requests
@@ -411,26 +411,26 @@ Idempotency-Key: d536a2c1-...
 }
 ```
 
-Với mô hình xuất toàn bộ, máy chủ tự lập kế hoạch từ các dòng hàng hợp lệ. Nếu API hỗ trợ lựa chọn số lượng hoặc kho, các lựa chọn này phải được kiểm tra lại theo quyền và phần còn được thực hiện.
+In a full-order fulfillment model, the server builds the plan from valid line items. If the API supports selecting quantities or warehouses, those selections must be re-validated against authorization and remaining fulfillable quantity.
 
-### 9.2. Version phải bao phủ dữ liệu ảnh hưởng quyết định
+### 9.2. Versions must cover decision-affecting data
 
-Chỉ tăng `order.version` khi đổi tên trạng thái là chưa đủ. Những thay đổi có thể làm mất eligibility phải được kiểm soát bằng phiên bản hoặc cơ chế khóa tương ứng:
+Incrementing `order.version` only on status name changes is not enough. Changes that can invalidate eligibility must be guarded by versioning or corresponding locking mechanisms:
 
-- Sửa giá trị đơn, mặt hàng hoặc số lượng.
-- Hủy một phần nghĩa vụ.
-- Thay địa chỉ hoặc phương thức giao.
-- Thêm hold.
-- Thay đổi tính hợp lệ của phê duyệt.
-- Tạo claim mới hoặc ghi nhận thay đổi thanh toán có liên quan.
+- Modifying order value, items, or quantities.
+- Partially cancelling an obligation.
+- Changing address or delivery method.
+- Adding a hold.
+- Changing approval validity.
+- Creating a new claim or recording a relevant payment change.
 
-Nếu dùng phiên bản gốc của đơn làm điểm phối hợp, mọi đường ghi liên quan phải tham gia giao thức đó. Nếu dùng phiên bản riêng cho payment, reservation và approval, bước claim phải bảo vệ các phiên bản đó hoặc dùng giao thức của nguồn sở hữu.
+If using the root order version as the coordination point, all related write paths must participate in that protocol. If using separate versions for payment, reservation, and approval, the claim step must protect those versions or use the owning source's protocol.
 
-Một token có chữ ký chứa `eligible=true` chỉ chứng minh token do bên phát hành tạo và chưa bị sửa. Nó không chứng minh dữ liệu nền chưa đổi, chưa bị thu hồi hoặc quyền trong token chưa được dùng. Nếu thiết kế permit dùng một lần, phải ràng buộc phạm vi, hạn dùng, phiên bản và tiêu thụ permit nguyên tử.
+A signed token containing `eligible=true` only proves the token was created by the issuer and has not been tampered with. It does not prove underlying data has not changed, has not been revoked, or that the right in the token has not been used. If designing a single-use permit, you must bind scope, expiration, version, and consume the permit atomically.
 
-## 10. Minh họa ranh giới transaction trong Java
+## 10. Illustrating transaction boundaries in Java
 
-Đoạn code sau là khung nghiệp vụ minh họa, không phải ứng dụng có thể chạy độc lập. Nó dùng mô hình một cơ sở dữ liệu, xuất toàn bộ và giả định các repository có hợp đồng khóa/cập nhật đúng.
+The following snippet is an illustrative business skeleton, not a standalone runnable application. It uses a single-database, full-order release model and assumes repositories enforce proper locking/update contracts.
 
 ```java
 @Transactional
@@ -448,7 +448,7 @@ public ReleaseResult requestFulfillment(
         throw new OrderConflictException("ORDER_VERSION_CONFLICT");
     }
 
-    // Khóa theo thứ tự thống nhất trên mọi đường ghi liên quan.
+    // Lock in a consistent order across all related write paths.
     List<OrderLine> lines = orderLines.lockByOrder(order.id());
     PaymentSnapshot payment = payments.lockForOrder(order.id());
     List<Reservation> heldStock =
@@ -465,15 +465,15 @@ public ReleaseResult requestFulfillment(
         throw new FulfillmentNotEligibleException(decision);
     }
 
-    // Kế hoạch do máy chủ xây dựng từ dữ liệu đã kiểm tra.
+    // Plan constructed server-side from verified data.
     ReleasePlan plan = planner.fullRemainingOrder(context);
     UUID requestId = requestIds.newId();
 
     fulfillmentRequests.insertPending(
             requestId, order.id(), plan, policy.version());
 
-    // Mỗi claim phải kiểm tra số hàng cập nhật;
-    // bất kỳ thất bại nào đều làm rollback toàn transaction.
+    // Each claim must check affected row count;
+    // any failure rolls back the entire transaction.
     orderLines.claimAllOrThrow(requestId, plan);
     reservations.allocateAllOrThrow(requestId, plan, now);
 
@@ -493,111 +493,111 @@ public ReleaseResult requestFulfillment(
 }
 ```
 
-Những điều kiện bắt buộc của cách triển khai này:
+Mandatory requirements of this implementation:
 
-1. `markFulfillmentRequestedOrThrow` chỉ chuyển từ trạng thái cho phép, kiểm tra version và tăng version.
-2. `claimAllOrThrow` kiểm tra giới hạn số lượng bằng dữ liệu đang được bảo vệ, không chỉ tin một kế hoạch đã tạo trước đó.
-3. `allocateAllOrThrow` kiểm tra đúng reservation, số lượng, trạng thái, thời hạn và định danh tác vụ.
-4. Tất cả thay đổi đơn, claim, reservation, request, audit và outbox cùng commit hoặc cùng rollback.
-5. Các ngoại lệ vi phạm điều kiện được cấu hình rollback.
-6. Các luồng hủy, sửa đơn, thanh toán, hold và reservation phải phối hợp với cùng giao thức đồng bộ tương ứng.
-7. Việc thay đổi policy đang áp dụng có quy tắc phiên bản rõ ràng; một cờ chặn mới không được bỏ qua chỉ vì bản preview dùng policy cũ.
-8. Lớp idempotency của API được triển khai cùng ranh giới ghi kết quả phù hợp; đoạn code chưa thể hiện lớp đó.
-9. Không có cuộc gọi xuất kho hoặc vận chuyển từ xa trong transaction này.
+1. `markFulfillmentRequestedOrThrow` only transitions from an allowed state, checks version, and increments version.
+2. `claimAllOrThrow` enforces quantity limits using protected data, rather than blindly trusting a pre-built plan.
+3. `allocateAllOrThrow` verifies the exact reservation, quantity, state, expiration, and task identifier.
+4. All changes to the order, claims, reservations, request, audit, and outbox commit together or roll back together.
+5. Exceptions for rule violations are configured to trigger rollback.
+6. Cancellation, order-edit, payment, hold, and reservation flows must coordinate with the corresponding synchronization protocol.
+7. Changes to the active policy have clear versioning rules; a new blocking flag must not be ignored just because a preview used an older policy.
+8. The API idempotency layer is implemented at the appropriate result-recording boundary; the snippet does not yet show that layer.
+9. No remote warehouse release or carrier calls are made inside this transaction.
 
-Khóa bản ghi không thay thế các ràng buộc đối với hàng chưa tồn tại. Ví dụ, nếu một luồng có thể chèn hold mới mà không khóa đơn hoặc tham gia giao thức chung, việc transaction fulfillment đang khóa các hàng hold hiện có chưa chắc ngăn được thao tác chèn đó.
+Row locks do not replace constraints for rows that do not yet exist. For example, if a flow can insert a new hold without locking the order or participating in the shared protocol, locking existing hold rows in the fulfillment transaction may not prevent that insert.
 
-Trong môi trường nhiều dịch vụ, không sao chép đoạn code rồi gọi repository qua HTTP trong transaction. Phải thay phần dữ liệu từ xa bằng giao thức claim/reservation có thẩm quyền, định danh ổn định và quy trình đối soát phù hợp.
+In a multi-service environment, do not copy this snippet and call repositories over HTTP inside the transaction. Remote data must be replaced with authoritative claim/reservation protocols, stable identifiers, and proper reconciliation processes.
 
-## 11. Cạnh tranh giữa thực hiện, hủy và hết hạn
+## 11. Contention between fulfillment, cancellation, and expiration
 
-Giả sử đơn đang `APPROVED`, chưa có claim và reservation còn `HELD`.
+Suppose the order is `APPROVED`, has no claims, and the reservation is still `HELD`.
 
-| Bên thắng | Kết quả hợp lệ |
+| Winner | Valid outcome |
 | --- | --- |
-| Fulfillment claim thắng | Đơn chuyển sang trạng thái đã nhận yêu cầu; reservation thành allocation; hủy thông thường phải bị chặn |
-| Hủy thắng | Phần bị hủy không được claim; không có outbox thực hiện cho phần đó |
-| Expiry thắng | Reservation không còn dùng được; fulfillment phải bị từ chối hoặc chờ giữ hàng lại |
-| Thêm hold thắng | Lệnh thực hiện phải thấy hold hoặc phát hiện phiên bản đã đổi trước khi commit |
+| Fulfillment claim wins | Order transitions to fulfillment-requested; reservation becomes allocation; standard cancellation must be blocked |
+| Cancellation wins | Cancelled portion cannot be claimed; no fulfillment outbox for that portion |
+| Expiry wins | Reservation is no longer usable; fulfillment must be denied or wait for re-reservation |
+| Add hold wins | Fulfillment command must see the hold or detect the version change before committing |
 
-“Thắng” ở đây nói về một quyết định đã commit theo giao thức chung. Nếu transaction thắng khóa nhưng sau đó rollback, transaction khác có thể tiếp tục theo quy tắc cơ sở dữ liệu.
+"Winning" here refers to a decision committed under the shared protocol. If a transaction wins a lock and later rolls back, another transaction may proceed per database rules.
 
-Điểm quan trọng là ghi nhận **ý định thực hiện đã được chấp nhận** trước khi gửi lệnh ra ngoài. Nếu cứ giữ đơn ở trạng thái có thể hủy cho đến khi kho báo giao xong, khách có thể hủy trong khi hàng đã được xuất.
+The key point is to record **accepted fulfillment intent** before sending external commands. If you leave the order cancellable until the warehouse reports delivery complete, the customer could cancel while goods are already shipped.
 
-Sau khi yêu cầu thực hiện được chấp nhận, muốn hủy cần một quy trình xác nhận dừng tác vụ ở kho/vận chuyển. Không tự giải phóng claim chỉ bằng việc đổi lại trạng thái đơn.
+Once a fulfillment request is accepted, cancelling requires a workflow that confirms stopping the task at the warehouse/carrier. Do not release claims simply by flipping the order status back.
 
-## 12. Idempotency phải bảo vệ cả API và bên thực hiện
+## 12. Idempotency must protect both the API and the executor
 
-### 12.1. Retry cùng một yêu cầu
+### 12.1. Retrying the same request
 
-Client có thể gửi lại request vì timeout. Cùng một idempotency key và cùng nội dung phải dẫn về cùng kết quả nghiệp vụ đã được chấp nhận.
+A client may resend a request due to a timeout. The same idempotency key and payload must resolve to the same accepted business outcome.
 
-Phạm vi key có thể được xác định bằng:
+Key scope can be defined as:
 
 ```text
 tenant + caller/client scope + operation + idempotency key
 ```
 
-Fingerprint của nội dung cần bao gồm đúng đối tượng và ý định:
+The payload fingerprint must include the exact target and intent:
 
 ```text
 orderId
 expectedOrderVersion
-danh sách line/quantity chuẩn hóa nếu hỗ trợ giao một phần
-warehouse hoặc fulfillment method được yêu cầu nếu có
+normalized line/quantity list if partial fulfillment is supported
+requested warehouse or fulfillment method if applicable
 ```
 
-Các quy tắc cần có:
+Required rules:
 
-- Unique constraint ngăn hai request đồng thời cùng chiếm một key.
-- Cùng key nhưng khác order hoặc payload phải bị từ chối.
-- Quyền truy cập được kiểm tra trước khi trả kết quả đã lưu.
-- `fulfillmentRequestId`, kết quả API thành công và thay đổi cục bộ được ghi nhận nhất quán.
-- Request bị retry sau commit phải trả lại request đã tạo; không sinh thêm một request nghiệp vụ mới.
-- Nếu dùng key mới, giới hạn số lượng và state machine vẫn ngăn thực hiện trùng.
+- A unique constraint prevents two concurrent requests from claiming the same key.
+- Same key with a different order or payload must be rejected.
+- Access authorization is checked before returning the stored result.
+- `fulfillmentRequestId`, the successful API result, and local state changes are recorded consistently.
+- A retried request after commit must return the already-created request; do not generate a new business request.
+- If a new key is used, quantity limits and the state machine still prevent duplicate fulfillment.
 
-Trong ví dụ Java, `requestIds.newId()` chỉ được dùng cho một lệnh mới đã được lớp idempotency xác định. Nó không phải định danh được tạo lại tùy ý cho mỗi lần client retry.
+In the Java example, `requestIds.newId()` is only called for a new command determined by the idempotency layer. It is not an identifier regenerated arbitrarily on each client retry.
 
-Khi bản ghi idempotency hết hạn, state machine, claim và ledger vẫn phải ngăn thực hiện vượt nghĩa vụ. Thời hạn lưu key không được trở thành thời hạn của toàn bộ cơ chế chống giao trùng.
+When idempotency records expire, the state machine, claims, and ledger must still prevent over-fulfillment. Key retention duration must not become the expiration of the entire duplicate-shipping defense.
 
-### 12.2. Outbox không tự làm tác động bên ngoài chỉ xảy ra một lần
+### 12.2. Outbox alone does not make external side effects exactly-once
 
-Worker có thể gửi lệnh đến kho thành công rồi chết trước khi đánh dấu outbox đã gửi. Lần chạy sau nó sẽ gửi lại.
+A worker might successfully send a command to the warehouse and crash before marking the outbox entry as sent. On the next run, it will resend.
 
-Do đó:
+Therefore:
 
 ```text
 API retry:
-    dùng idempotency key của client.
+    uses the client's idempotency key.
 
 Outbox retry:
-    dùng cùng fulfillmentRequestId/commandId đã commit.
+    uses the same committed fulfillmentRequestId/commandId.
 
-Bên kho hoặc bên cấp quyền lợi:
-    nhận lại cùng định danh thì trả kết quả cũ
-    hoặc xử lý theo cơ chế chống trùng tương đương.
+Warehouse or entitlement provider:
+    receiving the same identifier returns the previous result
+    or handles it with an equivalent deduplication mechanism.
 ```
 
-Không dùng idempotency key mới cho mỗi lần gửi từ worker. Nếu bên ngoài không hỗ trợ deduplication, cần tra cứu theo mã tham chiếu, đối soát và quy trình giải quyết tác vụ không rõ kết quả.
+Do not generate a new idempotency key for each worker send attempt. If the external party does not support deduplication, lookup by reference code, reconciliation, and a workflow for resolving uncertain tasks are required.
 
-Không được cam kết “không bao giờ giao trùng” chỉ dựa vào trạng thái `SENT` trong outbox. Tính chất đó phụ thuộc cả giao thức của nơi thực sự xuất hàng hoặc cấp quyền lợi.
+Do not promise "never double-ships" based solely on a `SENT` status in the outbox. That property also depends on the protocol of the party actually shipping goods or issuing entitlements.
 
-### 12.3. Timeout là trạng thái chưa rõ kết quả
+### 12.3. Timeout is an unknown outcome state
 
-Khi không nhận được response từ kho:
+When no response is received from the warehouse:
 
-- Không tự kết luận tác vụ chưa chạy.
-- Không trả claim về số lượng khả dụng để request khác lấy.
-- Không tạo tác vụ mới có định danh khác chỉ vì muốn thử lại.
-- Giữ liên kết đến tác vụ gốc và truy vấn/đối soát.
+- Do not assume the task did not run.
+- Do not return the claim to available quantity for another request to take.
+- Do not create a new task with a different identifier just to retry.
+- Keep the link to the original task and query/reconcile.
 
-Nếu kho xác nhận chắc chắn chưa thực hiện và đã hủy tác vụ, hệ thống mới được giải phóng claim theo cạnh chuyển trạng thái được cho phép. Nếu hàng đã xuất, phải đi theo quy trình thu hồi, hoàn trả hoặc xử lý ngoại lệ tương ứng.
+Only if the warehouse definitively confirms it did not execute and has cancelled the task may the system release the claim along an allowed state transition. If goods were already shipped, follow the corresponding recall, return, or exception-handling workflow.
 
-## 13. Quy tắc thay đổi sau khi eligibility đã đạt
+## 13. Rules for changes after eligibility has been reached
 
-### 13.1. Phê duyệt phải gắn với dữ liệu được duyệt
+### 13.1. Approval must be bound to the approved data
 
-Không chỉ lưu `approved=true`. Có thể cần lưu:
+Do not store only `approved=true`. You may need to store:
 
 ```text
 approvalId
@@ -605,82 +605,82 @@ approvedBusinessRevision
 approvedBy
 approvedAt
 policyVersion
-scope của phê duyệt
+approval scope
 ```
 
-Phân biệt phiên bản kỹ thuật và phiên bản nội dung nghiệp vụ. Một lần ghi log không nhất thiết làm mất phê duyệt; thay sản phẩm hoặc giá trị đơn thì có thể. Điều kiện vô hiệu hóa phải được định nghĩa rõ, không dựa trên cảm tính ở từng endpoint.
+Distinguish technical versions from business content revisions. Writing a log entry does not necessarily invalidate approval; changing items or order value can. Invalidation conditions must be explicitly defined, not left to ad-hoc intuition per endpoint.
 
-Nếu dữ liệu thuộc phạm vi phê duyệt đổi, cần chặn sửa hoặc vô hiệu hóa phê duyệt và yêu cầu duyệt lại. Không chỉ cập nhật `order.version` rồi vẫn coi phê duyệt cũ hợp lệ.
+If data within the approval scope changes, edits must be blocked or approval must be invalidated and re-approval required. Do not simply bump `order.version` and still treat the old approval as valid.
 
-### 13.2. Phiên bản policy phục vụ tái hiện quyết định
+### 13.2. Policy versions support decision reproducibility
 
-Nên biết quyết định đã dùng bộ quy tắc nào, nhưng không nên hiểu rằng policy cũ luôn được quyền tiếp tục.
+You should know which rule set a decision used, but do not assume an old policy always retains the right to proceed.
 
-Cần phân biệt:
+Distinguish:
 
-- Điều khoản được chốt theo đơn và được phép bảo lưu theo chính sách.
-- Điều kiện bắt buộc phải kiểm tra ở thời điểm thực hiện.
-- Lệnh chặn mới cần có hiệu lực với tác vụ chưa được chấp nhận.
-- Tác vụ đã chấp nhận nhưng cần dừng theo một quy trình thu hồi riêng.
+- Terms locked with the order and permitted to be grandfathered by policy.
+- Mandatory conditions that must be checked at execution time.
+- New blocking controls that must take effect for tasks not yet accepted.
+- Already-accepted tasks that must be stopped via a separate recall workflow.
 
-Ví dụ, một thay đổi cấm xuất từ kho đang bị khóa phải được xử lý theo nguồn kiểm soát có thẩm quyền. Token eligibility được cấp từ hôm trước không đủ để bỏ qua thay đổi đó.
+For example, a change prohibiting shipments from a locked-down warehouse must be enforced by the authoritative control source. An eligibility token issued the previous day is not enough to bypass that change.
 
-### 13.3. Hold sau commit cần quy trình dừng tác vụ
+### 13.3. Post-commit holds require a task-stop workflow
 
-Có một ranh giới thực tế giữa:
+There is a practical boundary between:
 
 ```text
-Chưa chấp nhận fulfillment:
-    hold tham gia quyết định eligibility và chặn claim.
+Before fulfillment is accepted:
+    hold participates in eligibility decision and blocks claims.
 
-Đã chấp nhận fulfillment:
-    cần lệnh pause/cancel tác vụ và xác nhận từ nơi thực hiện.
+After fulfillment is accepted:
+    requires a task pause/cancel command and confirmation from the executor.
 ```
 
-Sau khi outbox đã được tạo, cập nhật một cờ `hold=true` không tự thu hồi lệnh đang được kho xử lý. Hệ thống phải quản lý vòng đời của yêu cầu thực hiện, phối hợp việc phát lệnh và nhận xác nhận dừng.
+Once the outbox entry is created, updating a `hold=true` flag does not automatically recall a command already being processed by the warehouse. The system must manage the fulfillment request lifecycle, coordinate command dispatch, and receive stop confirmation.
 
-Nếu nghiệp vụ yêu cầu kiểm tra thêm ngay trước bàn giao, hãy đặt một cổng kiểm soát tại bước đó với giao thức phù hợp. Một lần đọc cờ mới nhất trước cuộc gọi mạng vẫn có khoảng trống đồng thời; yêu cầu dừng chắc chắn phải dựa vào sự phối hợp của bên có quyền thực hiện.
+If the business requires an extra check right before handover, place a control gate at that step with the appropriate protocol. A fresh flag read right before a network call still leaves a concurrency gap; a guaranteed stop must rely on cooperation from the party with execution authority.
 
-## 14. Mở rộng sang giao một phần và quyền lợi số
+## 14. Extending to partial shipments and digital entitlements
 
-### 14.1. Giao từng phần
+### 14.1. Partial fulfillment
 
-Khi cho phép giao từng phần, eligibility chuyển từ cấp đơn sang một **kế hoạch gồm các dòng và số lượng**.
+When partial shipments are allowed, eligibility shifts from order-level to a **plan of line items and quantities**.
 
-Cần bổ sung:
+Additional requirements:
 
-- Quota theo từng dòng, không chỉ một trạng thái tổng.
-- Quy tắc phân bổ thanh toán hoặc bảo đảm thanh toán cho phần được giao.
-- Reservation theo kho và từng phần số lượng.
-- Quy tắc hủy phần chưa thực hiện.
-- Theo dõi nhiều tác vụ có định danh riêng.
-- Cách tổng hợp trạng thái từ ledger thực hiện.
+- Quota tracking per line, not just an aggregate status.
+- Payment allocation or coverage rules for the portion being shipped.
+- Reservations per warehouse and per quantity slice.
+- Cancellation rules for the unfulfilled portion.
+- Tracking multiple tasks with distinct identifiers.
+- Status aggregation from the fulfillment ledger.
 
-Điều kiện tổng tiền đã thu đủ cho một phần phải do máy chủ tính theo chính sách phân bổ. Không để client gắn toàn bộ khoản đã thu cho từng shipment riêng để cùng một số tiền “bảo đảm” nhiều phần hàng ngoài phạm vi được phép.
+Whether total captured payment covers a slice must be calculated server-side per allocation policy. Do not let the client attach the entire captured amount to each individual shipment so that the same money "covers" multiple shipments beyond the allowed scope.
 
-Nếu API cho phép “chấp nhận các dòng đủ điều kiện”, response phải chỉ rõ dòng nào được claim và dòng nào bị từ chối. Không âm thầm chuyển từ hợp đồng “toàn bộ hoặc không có gì” sang giao một phần khi một dòng hết hàng.
+If an API allows "accepting eligible lines", the response must explicitly state which lines were claimed and which were rejected. Do not silently fall back from an "all-or-nothing" contract to partial fulfillment when one line is out of stock.
 
-### 14.2. Giấy phép và mã sử dụng
+### 14.2. Licenses and redemption codes
 
-Với sản phẩm số, tài sản cần bảo vệ có thể là entitlement hoặc mã sử dụng:
+For digital goods, the asset to protect may be an entitlement or redemption code:
 
 ```text
-Đã thanh toán
-+ đúng sản phẩm và người nhận
-+ còn quota được cấp
-+ chưa bị thu hồi hoặc chặn
-+ claim/cấp quyền nguyên tử
+Paid
++ valid product and recipient
++ remaining grantable quota
++ not revoked or blocked
++ atomic claim/grant
 ```
 
-Một ràng buộc duy nhất như `(order_line_id, entitlement_slot)` có thể giúp ngăn cấp hai tài sản cho cùng một suất quyền lợi, tùy mô hình.
+A unique constraint such as `(order_line_id, entitlement_slot)` can help prevent granting two assets for the same entitlement slot, depending on the model.
 
-Phân biệt **cấp tài sản** và **gửi thông báo**. Gửi lại email chứa cùng giấy phép không nhất thiết là cấp giấy phép mới. Retry thông báo nên tham chiếu tài sản đã được cấp, thay vì sinh mã mới mỗi lần gửi.
+Distinguish **issuing the asset** from **sending the notification**. Resending an email containing the same license is not issuing a new license. Notification retries should reference the already-issued asset rather than generating a new code on every send.
 
-Nếu mã do dịch vụ khác phát hành, dùng định danh cấp phát ổn định và đối soát khi timeout, tương tự yêu cầu xuất hàng.
+If codes are issued by another service, use a stable issuance identifier and reconcile on timeout, similar to warehouse release requests.
 
-### 14.3. Giao bù hoặc thay thế
+### 14.3. Replacement or reshipment
 
-Giao bù cần quyền và nghĩa vụ riêng:
+Replacement fulfillment requires separate permissions and obligations:
 
 ```text
 replacementRequestId
@@ -691,21 +691,21 @@ approvedBy
 claim/completion history
 ```
 
-Không mở lại toàn bộ số lượng của đơn cũ chỉ vì một nhân viên đánh dấu “khách phản ánh thiếu hàng”. Quy trình thay thế cần giới hạn rõ phạm vi và ghi nhận phần đã được cấp bù.
+Do not reopen the full quantity of the original order just because a staff member marks "customer reported missing item". The replacement workflow must clearly scope limits and record what was re-issued.
 
-## 15. Audit và vận hành phải nhìn thấy quyết định
+## 15. Audit and operations must have visibility into decisions
 
-### 15.1. Dữ liệu giải thích vì sao đã cho thực hiện
+### 15.1. Data explaining why fulfillment was allowed
 
-Một bản ghi chấp nhận fulfillment nên có:
+A fulfillment acceptance record should include:
 
 ```text
 fulfillmentRequestId, commandId
 tenantId, orderId
 actorId, actorType
 orderVersion / businessRevision
-lineId và quantity đã claim
-warehouse hoặc fulfillment method
+claimed lineId and quantity
+warehouse or fulfillment method
 reservation/allocation references
 payment evidence references
 approval reference
@@ -714,91 +714,91 @@ acceptedAt
 correlationId
 ```
 
-Dùng tham chiếu đến bằng chứng thay vì sao chép token, thông tin thanh toán nhạy cảm hoặc payload đầy đủ vào log.
+Use references to evidence rather than copying tokens, sensitive payment details, or full payloads into logs.
 
-Audit thành công cần được ghi cùng transaction với việc chấp nhận thực hiện. Nhật ký cho các lần thử bị từ chối phải dùng cơ chế phù hợp để không bị mất do rollback của transaction nghiệp vụ.
+Success audits must be written in the same transaction as fulfillment acceptance. Logs for rejected attempts must use an appropriate mechanism so they are not lost due to business transaction rollback.
 
-Định danh tác vụ trong audit, outbox và hệ thống kho phải liên kết được với nhau. Khi có phản ánh giao trùng, cần lần từ một đơn đến từng claim và tác động bên ngoài.
+Task identifiers in audit, outbox, and the warehouse system must be linkable to one another. When a duplicate shipment is reported, you need to trace from an order to each claim and external side effect.
 
-### 15.2. Những tín hiệu cần theo dõi
+### 15.2. Signals to monitor
 
-- Nhiều lần xin thực hiện đơn chưa trả tiền hoặc chưa duyệt.
-- Cùng người gọi thử nhiều đơn ngoài phạm vi.
-- Claim bị từ chối do số lượng vượt phần còn lại.
-- Tỷ lệ `DEFER` tăng vì dữ liệu nguồn không sẵn sàng.
-- Reservation hết hạn trong khi có tác vụ không rõ kết quả.
-- Request ở `RELEASE_PENDING` quá thời gian dự kiến.
-- Nhiều lần gửi lại cùng tác vụ nhưng bên ngoài trả các định danh kết quả khác nhau.
-- Audit, claim và trạng thái tổng không khớp nhau.
+- Repeated attempts to fulfill unpaid or unapproved orders.
+- Same caller probing multiple out-of-scope orders.
+- Claims rejected for exceeding remaining quantity.
+- Rising `DEFER` rates due to unavailable source data.
+- Reservations expiring while tasks have unknown outcomes.
+- Requests stuck in `RELEASE_PENDING` beyond expected duration.
+- Multiple resends of the same task returning different result identifiers from the external system.
+- Mismatches between audit, claims, and aggregate status.
 
-Khi xử lý sự cố, không dùng “force eligible” để bỏ qua toàn bộ điều kiện. Nếu có ngoại lệ được doanh nghiệp cho phép, nó phải là lệnh có phạm vi, điều kiện, quyền, lý do và audit cụ thể. Các invariant như đúng tenant và không cấp vượt nghĩa vụ vẫn phải được bảo vệ.
+During incident response, do not use "force eligible" to bypass all conditions. If a business-approved exception exists, it must be a command with explicit scope, conditions, authorization, reason, and audit. Core invariants like correct tenant and no over-fulfillment must still be protected.
 
-## 16. Ma trận kiểm thử tình huống lạm dụng
+## 16. Abuse-case testing matrix
 
-Kiểm thử phải đọc dữ liệu sau commit và quan sát tác vụ phụ. Một API trả lỗi nhưng vẫn để lại claim hoặc lệnh xuất hàng chưa được rollback vẫn là lỗi nghiêm trọng.
+Tests must read post-commit data and observe side effects. An API returning an error while still leaving an unrolled-back claim or release command is still a critical bug.
 
-| Tình huống | Cách thử | Kết quả bắt buộc |
+| Scenario | Test method | Required outcome |
 | --- | --- | --- |
-| Bỏ qua thanh toán | Gọi fulfillment khi không có giao dịch hợp lệ | Không claim, không allocation, không outbox thực hiện |
-| Giả mạo paid | Gửi `paid=true` hoặc tự gọi trang thanh toán thành công | Không được công nhận đã thanh toán |
-| Sai số tiền/tiền tệ | Giao dịch không khớp đơn đã chốt | Không cho thực hiện theo policy trả trước |
-| Nghĩa vụ hoàn tiền đang tồn tại | Dùng khoản thu đã được dành hoàn để xin giao | Không tính số tiền đó như bảo đảm chưa bị ràng buộc |
-| Bỏ qua phê duyệt | Đơn đã thu tiền nhưng chưa duyệt | Bị từ chối |
-| Phê duyệt cũ | Sửa nội dung thuộc phạm vi duyệt rồi thực hiện | Bị chặn hoặc phải duyệt lại |
-| Sai tenant | Người tenant A gửi orderId của tenant B | Không truy cập hoặc thay đổi tài sản |
-| Sai kho | Nhân viên không thuộc phạm vi kho được chọn | Bị từ chối theo quyền đối tượng |
-| Đơn đã hủy | Replay request trước khi hủy | Không phát sinh tác vụ thực hiện mới |
-| Reservation giả phạm vi | Dùng reservation của đơn, SKU hoặc kho khác | Không allocation |
-| Reservation hết hạn | Thực hiện sau thời hạn giữ hàng | Không dùng reservation cũ |
-| Preview cũ | Preview ALLOW, thêm hold rồi gửi lệnh | Lệnh cuối bị chặn hoặc phát hiện version đã đổi |
-| Số lượng bất hợp lệ | Gửi 0, số âm, quá lớn hoặc sai đơn vị | Bị từ chối trước khi ghi tác động |
-| Dòng lặp | Gửi cùng lineId nhiều lần để vượt quota | Chuẩn hóa/từ chối; tổng claim không vượt phần còn lại |
-| Claim đồng thời | Hai request khác key cùng lấy phần còn lại | Không có tổng claim vượt nghĩa vụ |
-| Một dòng thất bại | Yêu cầu toàn bộ gồm nhiều dòng, một dòng thiếu reservation | Rollback toàn bộ các claim trong yêu cầu |
-| Retry cùng key | Gửi lại sau timeout với payload giống nhau | Cùng requestId; không thêm claim |
-| Key đổi payload | Cùng key nhưng đổi đơn, kho hoặc số lượng | Bị từ chối do fingerprint khác |
-| Đổi key để nhận thêm | Gửi lệnh mới khi phần hàng đã được claim | Không cấp trùng phần đã giữ |
-| Worker gửi lại | Gửi thành công rồi chết trước khi đánh dấu outbox | Retry cùng tác vụ; không tạo yêu cầu nghiệp vụ mới |
-| Kho timeout | Không rõ kho đã thực hiện chưa | Không tự giải phóng claim; chờ đối soát |
-| Hủy/expiry cạnh tranh | Cho hủy, expiry và release tranh cùng tài nguyên | Chỉ có kết quả nhất quán theo giao thức |
-| Trả hàng rồi xin lại | Ghi nhận hàng trả và gọi release trên đơn cũ | Không tự khôi phục quota giao ban đầu |
-| Gửi lại email mã số | Retry thông báo sau khi đã cấp giấy phép | Tham chiếu giấy phép cũ, không cấp tài sản mới |
+| Payment bypass | Call fulfillment without a valid transaction | No claim, no allocation, no fulfillment outbox |
+| Spoofed paid state | Send `paid=true` or call payment success page directly | Not recognized as paid |
+| Wrong amount/currency | Transaction does not match finalized order | Disallowed under prepaid policy |
+| Existing refund obligation | Use captured funds already earmarked for refund to request shipment | Do not count that amount as unencumbered coverage |
+| Approval bypass | Order has captured payment but no approval | Denied |
+| Stale approval | Edit content within approval scope then fulfill | Blocked or requires re-approval |
+| Wrong tenant | Tenant A user sends tenant B's orderId | No access or modification of assets |
+| Wrong warehouse | Staff not authorized for the selected warehouse | Denied by object-level authorization |
+| Cancelled order | Replay request from before cancellation | No new fulfillment task generated |
+| Scoped reservation spoof | Use reservation from another order, SKU, or warehouse | No allocation |
+| Expired reservation | Execute after inventory hold deadline | Old reservation cannot be used |
+| Stale preview | Preview ALLOW, add hold, then send release command | Final command blocked or detects version change |
+| Invalid quantity | Send 0, negative, huge number, or wrong unit | Rejected before writing side effects |
+| Duplicate lines | Send same lineId multiple times to exceed quota | Normalized/rejected; total claim does not exceed remaining |
+| Concurrent claims | Two requests with different keys both take remaining quantity | Total claimed never exceeds obligation |
+| One line fails | Full-order multi-line request where one line lacks reservation | Roll back all claims in the request |
+| Retry same key | Resend after timeout with identical payload | Same requestId; no extra claim |
+| Key payload swap | Same key but different order, warehouse, or quantity | Rejected due to different fingerprint |
+| Key swap for extra goods | Send new command when goods are already claimed | Do not re-grant already-held portion |
+| Worker resend | Send succeeds then crashes before marking outbox | Retry same task; no new business request created |
+| Warehouse timeout | Unknown whether warehouse executed | Do not auto-release claim; await reconciliation |
+| Cancel/expiry contention | Race cancel, expiry, and release on same resource | Only consistent outcome per protocol |
+| Return then re-request | Record return and call release on old order | Original shipping quota not automatically restored |
+| Resend code email | Retry notification after license was issued | References existing license, does not issue new asset |
 
-### 16.1. Kiểm thử transaction và điểm lỗi
+### 16.1. Testing transactions and failure points
 
-Chủ động tạo lỗi sau từng bước ghi quan trọng:
+Actively inject failures after each critical write step:
 
 ```text
-sau khi tạo fulfillment request
-sau khi claim dòng thứ nhất
-sau khi allocation reservation
-trước khi ghi outbox
-trước commit
-sau commit nhưng trước response cho client
+after creating fulfillment request
+after claiming the first line
+after allocating reservation
+before writing outbox
+before commit
+after commit but before client response
 ```
 
-Kỳ vọng:
+Expectations:
 
-- Lỗi trước commit không để lại một phần của tác vụ đã được chấp nhận.
-- Lỗi sau commit không khiến retry tạo tác vụ thứ hai.
-- Không có lệnh ra ngoài từ transaction đã rollback.
-- Audit thành công tương ứng với trạng thái thực sự đã commit.
+- Pre-commit failure leaves no partial accepted task behind.
+- Post-commit failure does not cause retries to create a second task.
+- No external command is emitted from a rolled-back transaction.
+- Success audit corresponds to state that actually committed.
 
-Đây là các tình huống cần kiểm thử trong hệ thống triển khai; bài học không giả định rằng chỉ nhìn vào annotation `@Transactional` là đã chứng minh được chúng.
+These are scenarios to test in the actual implementation; this lesson does not assume that merely seeing a `@Transactional` annotation proves them.
 
-### 16.2. Kiểm thử cạnh tranh có điều phối
+### 16.2. Coordinated concurrency testing
 
-Dùng hai transaction thực sự với cơ chế đồng bộ để tạo các cuộc đua:
+Use two real transactions with synchronization primitives to force races:
 
 ```text
 release vs release
 release vs cancel
 release vs reservation expiry
 release vs add hold
-release vs sửa dữ liệu làm mất phê duyệt
+release vs edits invalidating approval
 ```
 
-Đọc lại dữ liệu sau khi cả hai kết thúc. Với mỗi dòng, kiểm tra invariant:
+Re-read data after both finish. For each line, check the invariant:
 
 ```text
 cancelledQty >= 0
@@ -808,36 +808,36 @@ completedQty >= 0
 cancelledQty + activeClaimQty + completedQty <= orderedQty
 ```
 
-Đồng thời kiểm tra request, allocation, audit và outbox có khớp với bên được chấp nhận hay không.
+Also verify that requests, allocations, audit, and outbox match the accepted winner.
 
-Nên chạy các bài kiểm thử này trên hệ quản trị mục tiêu hoặc môi trường có hành vi đồng thời tương ứng. Mock repository không chứng minh được hiệu quả của khóa, unique constraint hoặc cập nhật có điều kiện.
+Run these tests against the target database engine or an environment with equivalent concurrency semantics. Mock repositories do not prove the effectiveness of locks, unique constraints, or conditional updates.
 
-### 16.3. Kiểm thử chuỗi hành động
+### 16.3. Action-sequence testing
 
-Một vài chuỗi cần quan sát:
+Sequences to observe:
 
 ```text
-preview ALLOW -> thêm hold -> release
-release -> timeout -> retry cùng key
-release -> kho timeout -> retry cùng requestId -> đối soát
-claim một phần -> hủy phần còn lại -> request vượt quota
-approve -> sửa đơn -> release
-cấp license -> gửi email lỗi -> gửi lại email
+preview ALLOW -> add hold -> release
+release -> timeout -> retry same key
+release -> warehouse timeout -> retry same requestId -> reconcile
+partial claim -> cancel remaining -> request exceeding quota
+approve -> edit order -> release
+issue license -> email fails -> resend email
 ```
 
-Mục tiêu là chứng minh một điều kiện từng đúng không trở thành quyền vĩnh viễn, và một lần tác động không được biến thành nhiều lần chỉ vì các hệ thống truyền tin lại.
+The goal is to prove that a condition that was once true does not become a permanent entitlement, and a single effect is not multiplied simply because messaging systems redeliver.
 
-## 17. Câu hỏi tự đánh giá thiết kế
+## 17. Design self-review questions
 
-1. Eligibility đang cho phép hành động nào, với dòng hàng và số lượng nào?
-2. Dữ liệu nào chỉ phục vụ hiển thị, dữ liệu nào thực sự có thẩm quyền cấp quyền thực hiện?
-3. Quyền tenant, cửa hàng và kho được kiểm tra trên đúng đối tượng ở đâu?
-4. Điều kiện nào bắt buộc, điều kiện nào có thể hoãn xác minh?
-5. Có khoảng trống nào giữa kiểm tra và claim mà hủy, hold hoặc expiry chen vào được không?
-6. Claim, reservation, request, audit và outbox có cùng kết quả commit không?
-7. Request mới với key khác có lấy lại phần nghĩa vụ đã được claim không?
-8. Khi kho đã làm nhưng response bị mất, định danh nào giúp tìm lại kết quả?
-9. Thay đổi sau phê duyệt có khiến bằng chứng cũ hết hiệu lực không?
-10. Trả hàng, giao bù và gửi lại thông báo có bị trộn với quyền thực hiện ban đầu không?
+1. Which action is eligibility authorizing, and for which line items and quantities?
+2. Which data is display-only, and which data is truly authoritative for granting execution rights?
+3. Where are tenant, store, and warehouse permissions verified on the exact target objects?
+4. Which conditions are mandatory, and which can defer verification?
+5. Is there any gap between check and claim where cancellation, hold, or expiry can slip in?
+6. Do claims, reservations, requests, audit, and outbox share the same commit outcome?
+7. Can a new request with a different key re-claim an already-claimed obligation?
+8. When the warehouse has executed but the response is lost, which identifier locates the outcome?
+9. Do post-approval changes invalidate prior evidence?
+10. Are returns, replacements, and notification resends kept separate from initial fulfillment rights?
 
-Thiết kế đủ chặt cần chỉ ra được điểm mà quyền thực hiện được chấp nhận, tài nguyên nào được giữ tại điểm đó và cách theo dõi tác động đến khi hoàn tất. Cổng eligibility bảo vệ tài sản khi quyết định của nó gắn với dữ liệu có thẩm quyền, claim nguyên tử và một vòng đời thực hiện có thể truy vết.
+A sound design pinpoints where execution rights are accepted, which resources are locked at that point, and how side effects are tracked to completion. The eligibility gate protects assets when its decision is bound to authoritative data, atomic claims, and a traceable fulfillment lifecycle.

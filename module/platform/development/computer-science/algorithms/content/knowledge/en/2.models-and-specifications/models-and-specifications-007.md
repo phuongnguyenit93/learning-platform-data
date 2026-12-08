@@ -1,158 +1,158 @@
-# Đặc tả thứ tự, tính duy nhất và cách xử lý kết quả bằng nhau
+# Specifying Order, Uniqueness, and Tie-Breaking
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể: (1) viết đặc tả sắp xếp hoặc lựa chọn kết quả có thứ tự rõ ràng; (2) phân biệt **thứ tự**, **bằng nhau theo khóa so sánh** và **bằng nhau của bản ghi**; (3) xác định kết quả có duy nhất hay tồn tại nhiều đáp án hợp lệ; (4) quy định chính sách xử lý trường hợp hòa (**tie**) như chọn phần tử đầu tiên, cuối cùng, tất cả, sắp xếp ổn định hoặc dùng khóa phụ; (5) hiện thực và kiểm thử hợp đồng này trong Java 17+.
+After this lesson, you can: (1) write specifications for sorting or selecting results with clear ordering; (2) distinguish **order**, **equality under a comparison key**, and **record equality**; (3) determine whether a result is unique or multiple valid answers exist; (4) specify tie-breaking policies such as selecting the first, last, all, stable sorting, or using a secondary key; and (5) implement and test this contract in Java 17+.
 
-## 1. Vì sao đặc tả phải nói rõ cả thứ tự và trường hợp bằng nhau?
+## 1. Why Must a Specification State Both Order and Ties Clearly?
 
-Đề bài “sắp xếp các thí sinh theo điểm giảm dần” còn thiếu thông tin khi hai thí sinh có cùng điểm. Xét dãy bản ghi theo thứ tự nhập:
+The prompt "sort candidates by descending score" lacks information when two candidates share the same score. Consider a sequence of records in input order:
 
-| Vị trí đầu vào (từ 0) | Mã thí sinh | Điểm |
+| Input Position (0-based) | Candidate ID | Score |
 | ---: | :--- | ---: |
 | 0 | C | 90 |
 | 1 | B | 95 |
 | 2 | A | 95 |
 | 3 | D | 85 |
 
-Dãy `[B, A, C, D]` và dãy `[A, B, C, D]` đều thỏa yêu cầu **điểm giảm dần**. Nhưng chúng khác nhau về thứ tự hai bản ghi đồng điểm. Nếu người dùng kỳ vọng “giữ thứ tự nộp hồ sơ” thì chỉ dãy đầu là đúng; nếu yêu cầu “khi đồng điểm, mã tăng dần” thì chỉ dãy thứ hai là đúng.
+Both `[B, A, C, D]` and `[A, B, C, D]` satisfy **descending score**. Yet they differ in the order of the two tied records. If the user expects "preserve application submission order," only the first sequence is right; if the requirement is "on ties, ascending ID," only the second sequence is right.
 
-Tương tự, câu “chọn thí sinh có điểm cao nhất” xác định **điểm tối đa là 95**, nhưng chưa xác định **bản ghi được chọn**: B hay A. Một thuật toán tùy tiện chọn B và một thuật toán khác chọn A có thể đều đúng với đặc tả còn lỏng. Đặc tả càng chặt, việc chứng minh, kiểm thử và tái lập kết quả càng rõ.
+Similarly, "pick the candidate with the highest score" defines the **maximum score as 95**, but does not define the **selected record**: B or A. One algorithm arbitrarily picking B and another picking A could both satisfy a loose specification. The tighter the specification, the clearer the proof, testing, and reproducibility.
 
-**Cần phân biệt:**
+**Distinguish clearly:**
 
-- **Bài toán:** xác định tập đầu vào hợp lệ và hậu điều kiện của đầu ra.
-- **Quan hệ thứ tự:** quyết định hai phần tử nào đứng trước/sau, dựa vào khóa gì và chiều nào.
-- **Quan hệ bằng nhau khi so sánh:** khi nào hai phần tử được coi là hòa theo tiêu chí đang xét.
-- **Tính duy nhất:** hậu điều kiện có xác định đúng một đầu ra (theo khái niệm “giống nhau” đã chọn) hay chấp nhận nhiều đầu ra?
-- **Quy tắc phá hòa (tie-break):** khi có nhiều lựa chọn cùng tốt, lấy lựa chọn nào và dựa trên thông tin gì?
+- **Problem:** defines the valid input set and output postcondition.
+- **Order relation:** decides which of two elements comes before/after, based on which key and direction.
+- **Comparison equality:** when two elements are considered tied under the criterion being evaluated.
+- **Uniqueness:** whether the postcondition determines a single output (under the chosen notion of "same") or accepts multiple outputs.
+- **Tie-break rule:** when multiple choices are equally good, which one to pick and based on what information.
 
-Không thể suy ra một chính sách phá hòa chỉ từ từ khóa “lớn nhất”, “nhỏ nhất”, “xếp hạng” hay “sắp xếp”.
+A tie-breaking policy cannot be inferred solely from keywords like "largest," "smallest," "ranking," or "sort."
 
-## 2. Đặc tả thứ tự: miền dữ liệu, khóa, chiều và phạm vi áp dụng
+## 2. Specifying Order: Domain, Keys, Direction, and Scope
 
-Để mô tả một thứ tự, hãy trả lời các câu hỏi sau.
+To describe an order, answer the following questions:
 
-1. **Đối tượng so sánh là gì?** Số nguyên, chuỗi, bản ghi, thời điểm, đoạn đường hay một trạng thái?
-2. **Khóa so sánh là gì?** Điểm, độ ưu tiên, thời gian, độ dài, hoặc bộ nhiều trường?
-3. **Chiều sắp xếp là gì?** Tăng dần hay giảm dần, và chiều của từng khóa trong thứ tự nhiều khóa?
-4. **Khi khóa chính bằng nhau thì sao?** Chấp nhận đồng hạng, giữ thứ tự đầu vào, dùng khóa phụ hay trả tất cả?
-5. **Dữ liệu biên được xử lý thế nào?** `null`, mảng rỗng, số âm, trùng khóa, trùng mã, `NaN`, chuỗi khác chữ hoa/thường?
-6. **Đầu ra cần dạng gì?** Giá trị, một bản ghi, vị trí trong đầu vào, danh sách có thứ tự, tập không thứ tự hay hạng có đồng hạng?
+1. **What objects are compared?** Integers, strings, records, timestamps, path segments, or states?
+2. **What are the comparison keys?** Score, priority, timestamp, length, or a tuple of multiple fields?
+3. **What is the sort direction?** Ascending or descending, and the direction of each key in a multi-key order?
+4. **What happens when primary keys are equal?** Allow ties, preserve input order, use a secondary key, or return all?
+5. **How are boundary data handled?** `null`, empty arrays, negative numbers, duplicate keys, duplicate IDs, `NaN`, or case-differing strings?
+6. **What output format is needed?** A value, a single record, an input index, an ordered list, an unordered set, or ranks with ties?
 
-Ví dụ hợp đồng thứ tự nhiều khóa:
+Example multi-key ordering contract:
 
-> Mỗi thí sinh có `id` khác nhau và `score` là số nguyên. Sắp xếp **`score` giảm dần**; nếu bằng điểm thì **`id` tăng dần theo phép so sánh chuỗi đã quy định**. Không thay đổi bản ghi, không làm mất hay thêm bản ghi.
+> Each candidate has a distinct `id` and an integer `score`. Sort by **`score` descending**; on equal scores, sort by **`id` ascending using the specified string comparison**. Do not mutate records, and do not drop or add records.
 
-Viết dưới dạng quan hệ “x đứng trước y”:
+Written as a "x precedes y" relation:
 
-- Nếu `score(x) > score(y)` thì x đứng trước y.
-- Nếu `score(x) = score(y)` và `id(x) < id(y)` thì x đứng trước y.
-- Vì giả định các `id` khác nhau, hai bản ghi khác nhau không thể hòa trên cả cặp khóa `(score, id)`.
+- If `score(x) > score(y)`, then x precedes y.
+- If `score(x) = score(y)` and `id(x) < id(y)`, then x precedes y.
+- Because `id`s are assumed distinct, two different records cannot tie on the entire pair `(score, id)`.
 
-Trong ví dụ mã một ký tự ASCII `A`, `B`, `C`, `D`, kết quả được xác định là `[A, B, C, D]`.
+In the example with single-character ASCII IDs `A`, `B`, `C`, `D`, the result is determined as `[A, B, C, D]`.
 
-**Lưu ý về chuỗi:** “theo thứ tự chữ cái” chưa đủ cho dữ liệu đa ngôn ngữ. Cần quy định quy tắc đối chiếu chuỗi (lexicographic, không phân biệt hoa/thường, locale, chuẩn hóa Unicode...), vì các cách này có thể đưa ra thứ tự khác nhau. Với mã ASCII trong ví dụ, `String.compareTo` của Java là đủ; với tên người dùng đa ngôn ngữ nên chọn quy tắc sắp xếp phù hợp và kiểm thử riêng.
+**Note on strings:** "alphabetical order" is insufficient for multilingual data. Specify string collation rules (lexicographic, case-insensitive, locale, Unicode normalization...), as these methods can yield different orders. For the ASCII IDs in the example, Java's `String.compareTo` suffices; for multilingual user names, choose an appropriate collation rule and test it separately.
 
-### Thứ tự toàn phần, đồng hạng và thứ tự bộ phận
+### Total Order, Ties, and Partial Order
 
-- **Thứ tự toàn phần (total order):** hai phần tử bất kỳ đều so sánh được; với hai phần tử phân biệt, một phần tử đứng trước phần tử còn lại. Ví dụ: cặp khóa `(score giảm, id tăng)` khi `id` duy nhất.
-- **Đồng hạng theo khóa:** nếu chỉ so sánh `score`, hai thí sinh B và A đồng hạng dù là hai bản ghi khác nhau. Quy tắc so sánh này sắp thứ tự giữa **các nhóm điểm**, nhưng chưa xác định thứ tự bên trong nhóm.
-- **Thứ tự bộ phận (partial order):** có thể tồn tại hai phần tử không so sánh được, ví dụ hai công việc độc lập trong đồ thị phụ thuộc. Có nhiều thứ tự tô pô hợp lệ; muốn thứ tự đầu ra tái lập được, phải xác định cách chọn khi có nhiều công việc cùng sẵn sàng.
+- **Total order:** any two elements are comparable; for two distinct elements, one precedes the other. Example: key pair `(score descending, id ascending)` when `id` is unique.
+- **Ties under a key:** if comparing only `score`, candidates B and A tie even though they are distinct records. This comparison orders **score groups**, without specifying order within a group.
+- **Partial order:** two elements may be incomparable, such as two independent tasks in a dependency graph. Multiple valid topological orders exist; to make output order reproducible, specify how to choose when multiple tasks are ready simultaneously.
 
-Hãy phân biệt “hai phần tử **có khóa so sánh bằng nhau**” với “hai phần tử **chính là cùng một đối tượng/giá trị**”. Một `Comparator` trả `0` có thể chỉ nói rằng khóa đang xét giống nhau, không chứng minh hai bản ghi có cùng `id` hoặc cùng nội dung.
+Distinguish "two elements **have equal comparison keys**" from "two elements **are the exact same object/value**." A `Comparator` returning `0` may only state that the examined key matches, not that two records share the same `id` or contents.
 
-## 3. “Tính duy nhất” đang nói đến điều gì?
+## 3. What Does "Uniqueness" Refer To?
 
-Có ít nhất bốn ý nghĩa cần tách riêng:
+At least four meanings must be separated:
 
-| Loại duy nhất | Câu hỏi | Với dữ liệu ví dụ |
+| Kind of Uniqueness | Question | On the Example Data |
 | --- | --- | --- |
-| **Giá trị kết quả duy nhất** | Giá trị cực đại có xác định duy nhất không? | Giá trị lớn nhất là `95`, dù xuất hiện hai lần. |
-| **Bản ghi kết quả duy nhất** | Có đúng một bản ghi đạt cực đại không? | Không: cả B và A đều có điểm `95`. |
-| **Thứ tự đầu ra duy nhất** | Có đúng một hoán vị thỏa thứ tự yêu cầu không? | Chỉ khóa `score`: không; thêm `id` duy nhất làm khóa phụ: có. |
-| **Quy trình thực thi xác định** | Với cùng đầu vào và môi trường giả định, chương trình có luôn chọn cùng kết quả không? | Có thể có, ví dụ duyệt từ trái sang phải chọn người đầu; nhưng điều đó không tự làm đáp án toán học trở nên duy nhất. |
+| **Unique result value** | Is the extremum value uniquely determined? | Maximum value is `95`, even though it appears twice. |
+| **Unique result record** | Does exactly one record achieve the extremum? | No: both B and A have score `95`. |
+| **Unique output order** | Does exactly one permutation satisfy the required order? | With key `score` only: no; adding unique `id` as secondary key: yes. |
+| **Deterministic execution** | Given the same input and assumed environment, does the program always pick the same result? | Possibly yes, e.g., scanning left-to-right picks the first; yet that does not automatically make the mathematical answer unique. |
 
-**Thuật toán xác định** và **bài toán có nghiệm duy nhất** là hai tính chất khác nhau. Một chương trình có thể luôn chọn B vì gặp B trước, dù A cũng là đáp án tối ưu theo đặc tả chỉ xét điểm. Ngược lại, bài toán có đầu ra được xác định duy nhất vẫn có thể được giải bằng một thuật toán sử dụng bước ngẫu nhiên nhưng luôn trả đúng đầu ra ấy.
+A **deterministic algorithm** and a **problem with a unique solution** are two different properties. A program may always choose B because it encounters B first, even though A is also optimal under a score-only specification. Conversely, a problem with a uniquely defined output can still be solved by an algorithm using randomized steps that always returns that exact output.
 
-Nếu yêu cầu **mỗi mã thí sinh xuất hiện tối đa một lần**, đó là ràng buộc **tính duy nhất của dữ liệu đầu vào**. Nếu muốn **chỉ trả một thí sinh**, đó là ràng buộc **số lượng phần tử đầu ra**. Hai ràng buộc không đồng nghĩa; kể cả mã đầu vào duy nhất, vẫn có thể có nhiều người đồng điểm cao nhất.
+Requiring **each candidate ID to appear at most once** is an **input uniqueness** constraint. Wanting to **return only one candidate** is an **output cardinality** constraint. The two constraints are not synonymous; even with unique input IDs, multiple candidates can tie for the highest score.
 
-Khi phải chứng minh đầu ra là duy nhất, cần nêu rõ tiêu chuẩn phân biệt: theo **giá trị**, theo **mã định danh**, theo **vị trí ban đầu**, hay theo **toàn bộ thứ tự của dãy kết quả**.
+When required to prove an output is unique, state the criterion of distinction: by **value**, by **identifier**, by **initial position**, or by the **entire sequence order**.
 
-## 4. Các chính sách xử lý kết quả bằng nhau
+## 4. Policies for Handling Ties
 
-Giả sử cần chọn thí sinh điểm cao nhất trong dãy `[C(90), B(95), A(95), D(85)]`. Các đặc tả sau cho ra các kết quả khác nhau:
+Suppose we need the highest-scoring candidate from `[C(90), B(95), A(95), D(85)]`. Different specifications produce different outputs:
 
-| Chính sách | Quy định rõ trong đặc tả | Kết quả ví dụ |
+| Policy | Explicitly Stated in Specification | Example Output |
 | --- | --- | --- |
-| **Bất kỳ nghiệm tối ưu** | Trả một bản ghi có điểm lớn nhất; được phép chọn bất kỳ khi hòa. | B **hoặc** A đều hợp lệ. |
-| **Đầu tiên** | Khi hòa, chọn bản ghi xuất hiện sớm nhất theo thứ tự **đầu vào**. | B |
-| **Cuối cùng** | Khi hòa, chọn bản ghi xuất hiện muộn nhất theo thứ tự **đầu vào**. | A |
-| **Tất cả** | Trả mọi bản ghi đạt điểm lớn nhất, theo đúng thứ tự xuất hiện ban đầu. | `[B, A]` |
-| **Khóa phụ** | Khi điểm hòa, chọn bản ghi có mã nhỏ nhất theo thứ tự mã đã quy định. | A |
-| **Trả nhóm đồng hạng** | Trả nhóm điểm cao nhất và biểu diễn việc đồng hạng, không ép một người thắng. | Nhóm hạng 1 gồm B và A. |
+| **Any optimal solution** | Return a record with maximum score; any tied one may be chosen. | B **or** A are both valid. |
+| **First** | On ties, choose the record appearing earliest in **input order**. | B |
+| **Last** | On ties, choose the record appearing latest in **input order**. | A |
+| **All** | Return every record achieving maximum score, in original appearance order. | `[B, A]` |
+| **Secondary key** | On score ties, choose the record with smallest ID under the specified ID order. | A |
+| **Return tied group** | Return the highest-scoring group and represent the tie without forcing a single winner. | Rank-1 group consisting of B and A. |
 
-**Trước tiên phải định nghĩa “bằng nhau”**: bằng điểm tuyệt đối, bằng điểm sau làm tròn theo quy tắc cụ thể, cùng mức ưu tiên, hay cùng tổng trọng số? Những quan hệ này khác nhau và có thể làm thay đổi cả tập phần tử hòa.
+**First define "equal":** exact score equality, equality after rounding by a specific rule, same priority level, or same total weight? These relations differ and can change the set of tied elements.
 
-Khi đề bài nói “chọn phần tử đầu tiên”, cần nêu **đầu tiên ở đâu**: trong thứ tự nhập, trong thứ tự đã sắp xếp, trong danh sách sau lọc hay trong cấu trúc duyệt? Nếu dữ liệu lấy từ một cấu trúc không bảo đảm thứ tự duyệt, khái niệm “đầu tiên” không xác định nếu chưa đặt thêm quy tắc.
+When a problem states "choose the first element," specify **first where**: in input order, in sorted order, in a filtered list, or in a traversal structure? If data comes from a structure without a guaranteed traversal order, "first" is undefined unless another rule is added.
 
-### Sắp xếp ổn định (stable sorting)
+### Stable Sorting
 
-Một thuật toán sắp xếp được gọi là **ổn định** nếu các phần tử có khóa so sánh bằng nhau giữ nguyên thứ tự tương đối như trong đầu vào. Nếu B đứng trước A ở đầu vào và `compare(B, A) == 0`, sau khi sắp xếp ổn định B vẫn đứng trước A.
+A sorting algorithm is called **stable** if elements with equal comparison keys preserve their relative order from the input. If B precedes A in the input and `compare(B, A) == 0`, after stable sorting B still precedes A.
 
-- **Chỉ điểm giảm dần + sắp xếp ổn định:** `[B, A, C, D]`.
-- **Điểm giảm dần, sau đó mã tăng dần:** `[A, B, C, D]`. Đây là một **khóa phụ** chủ động đổi thứ tự B/A theo mã, nên không thể đồng thời đòi B đứng trước A chỉ vì B có trước trong đầu vào.
+- **Descending score only + stable sort:** `[B, A, C, D]`.
+- **Descending score, then ascending ID:** `[A, B, C, D]`. This is a **secondary key** actively reordering B/A by ID, so you cannot simultaneously require B to precede A just because B appeared earlier in the input.
 
-Ổn định không có nghĩa là “bất kỳ thuật toán nào cũng cho thứ tự giống nhau”, cũng không đồng nghĩa với “mọi phần tử bằng điểm đều đứng đúng một vị trí cố định bất kể thứ tự nhập”. Ổn định luôn có ý nghĩa **tương đối với thứ tự đầu vào và quan hệ so sánh cụ thể**.
+Stability does not mean "every algorithm gives the same order," nor "every equal-scored element sits at one fixed position regardless of input order." Stability always holds **relative to the input order and the specific comparison relation**.
 
-Một đặc tả có thể yêu cầu “điểm giảm dần, hòa thì giữ thứ tự đầu vào” mà không cần quyết định bằng tên/mã. Hoặc chọn “điểm giảm dần, hòa thì mã tăng dần” để có kết quả chuẩn hóa độc lập với thứ tự đầu vào (với điều kiện mã duy nhất).
+A specification may require "descending score, keeping input order on ties" without deciding by name/ID. Or it may choose "descending score, then ascending ID" to obtain a canonical output independent of input order (assuming unique IDs).
 
-## 5. Viết hậu điều kiện chặt chẽ
+## 5. Writing Tight Postconditions
 
-Với bài **sắp xếp**, đầu ra phải thỏa **cả tính bảo toàn lẫn thứ tự**. Gọi đầu vào là `S = [s₀, …, sₙ₋₁]` và đầu ra là `T = [t₀, …, tₙ₋₁]`:
+For a **sorting** problem, the output must satisfy **both preservation and ordering**. Let input be `S = [s₀, …, sₙ₋₁]` and output be `T = [t₀, …, tₙ₋₁]`:
 
-1. **Giữ số lượng và phần tử:** `T` phải là một hoán vị của `S`, giữ đúng số lần xuất hiện của từng bản ghi (không tự thêm, xóa, làm trùng).
-2. **Đúng quan hệ thứ tự:** với mọi chỉ số liền kề `i` hợp lệ, `compare(T[i], T[i+1]) ≤ 0` theo comparator đã quy định.
-3. **Đúng chính sách hòa:** nếu ổn định, hai bản ghi phân biệt mà comparator coi bằng nhau phải giữ thứ tự tương đối của đầu vào; nếu khóa phụ, thứ tự trong nhóm phải theo khóa phụ.
-4. **Đúng hợp đồng dữ liệu:** quy định kích thước rỗng, bản ghi `null`, khóa thiếu, mã trùng và cách báo lỗi.
+1. **Preserve counts and elements:** `T` must be a permutation of `S`, retaining the exact multiplicity of each record (no additions, deletions, or duplications).
+2. **Correct order relation:** for every valid adjacent index `i`, `compare(T[i], T[i+1]) ≤ 0` under the specified comparator.
+3. **Correct tie policy:** if stable, two distinct records considered equal by the comparator must keep their relative input order; if using a secondary key, order within a group follows the secondary key.
+4. **Correct data contract:** specify empty size, `null` records, missing keys, duplicate IDs, and error reporting.
 
-Với bài **chọn một cực đại**, hãy xác định:
+For a **pick one maximum** problem, specify:
 
-- **Tiền điều kiện:** dãy có ít nhất một bản ghi hợp lệ hay chấp nhận dãy rỗng?
-- **Điều kiện tối ưu:** bản ghi trả về thuộc dãy đầu vào và có `score` lớn hơn hoặc bằng điểm của mọi bản ghi.
-- **Quy tắc hòa:** nếu có nhiều bản ghi cùng `score` tối đa, chọn đầu tiên, cuối cùng, mã nhỏ nhất, hay bất kỳ?
-- **Trường hợp không có đáp án:** ném ngoại lệ, trả `Optional.empty()`, trả danh sách rỗng, hay dùng một quy ước khác? Không âm thầm dùng `null` khi hợp đồng không cho phép.
+- **Precondition:** does the sequence have at least one valid record or accept an empty sequence?
+- **Optimality condition:** the returned record belongs to the input sequence and has `score` greater than or equal to every record's score.
+- **Tie rule:** if multiple records share the maximum `score`, pick the first, last, smallest ID, or any?
+- **No-answer case:** throw an exception, return `Optional.empty()`, return an empty list, or use another convention? Never silently return `null` when the contract forbids it.
 
-Ví dụ đặc tả hoàn chỉnh, đủ để kiểm thử:
+Complete, testable specification examples:
 
-> **SORT-CANDIDATES** — Input: danh sách độ dài `n ≥ 0` gồm các bản ghi không `null`, mỗi bản ghi có `id` là chuỗi ASCII không `null` và **khác nhau trên toàn danh sách**, `score` là số nguyên Java. Output: một danh sách mới chứa mỗi bản ghi đúng một lần, sắp theo `score` giảm dần và khi bằng điểm thì theo `id` tăng dần theo `String.compareTo`. Danh sách rỗng trả danh sách rỗng. Không thay đổi đầu vào. Với các giả định này, thứ tự đầu ra là duy nhất theo `id`.
+> **SORT-CANDIDATES** — Input: a list of length `n ≥ 0` containing non-`null` records, each having a non-`null` ASCII string `id` **distinct across the entire list**, and a Java integer `score`. Output: a new list containing each record once, sorted by `score` descending and on equal scores by `id` ascending via `String.compareTo`. An empty list returns an empty list. Do not modify the input. Under these assumptions, output order is unique by `id`.
 
-> **FIRST-MAX-CANDIDATE** — Input: danh sách không rỗng theo cùng miền trên. Output: bản ghi có điểm lớn nhất, chọn bản ghi có **vị trí đầu vào nhỏ nhất** nếu hòa. Nếu danh sách `null` hoặc rỗng thì ném `IllegalArgumentException`; mỗi phần tử đầu vào và `id` phải hợp lệ theo tiền điều kiện.
+> **FIRST-MAX-CANDIDATE** — Input: a nonempty list over the same domain above. Output: the record with the largest score, selecting the record with the **smallest input position** on ties. If the list is `null` or empty, throw `IllegalArgumentException`; each input element and `id` must satisfy the precondition.
 
-Đây là hai **bài toán khác nhau**; đừng giả định đầu ra FIRST-MAX là bản ghi đầu của SORT-CANDIDATES khi SORT dùng khóa phụ theo `id`. Trong ví dụ, FIRST-MAX trả B, còn bản ghi đầu sau SORT-CANDIDATES là A.
+These are two **different problems**; do not assume the output of FIRST-MAX is the first record of SORT-CANDIDATES when SORT uses `id` as a secondary key. In the example, FIRST-MAX returns B, whereas the first record after SORT-CANDIDATES is A.
 
-## 6. Giả mã: thay dấu so sánh là thay hợp đồng
+## 6. Pseudocode: Changing the Comparison Operator Changes the Contract
 
-Thuật toán chọn cực đại đầu tiên (dãy có ít nhất một phần tử):
+Algorithm to select the first maximum (sequence with at least one element):
 
 ```text
 FIRST_MAX(items):
     best ← items[0]
-    for i từ 1 đến length(items) - 1:
+    for i from 1 to length(items) - 1:
         if score(items[i]) > score(best):
             best ← items[i]
     return best
 ```
 
-**Bất biến:** sau khi duyệt đoạn đầu dãy, `best` là bản ghi có điểm lớn nhất trong đoạn đó; nếu có nhiều bản ghi đồng điểm lớn nhất thì `best` có vị trí đầu tiên trong đoạn. Dùng so sánh **`>`** bảo toàn người xuất hiện trước khi bằng điểm.
+**Invariant:** after scanning the prefix of the sequence, `best` is the record with the highest score in that prefix; if multiple records tie for highest score, `best` has the earliest position in the prefix. Using **`>`** preserves the earlier entry on score ties.
 
-Nếu yêu cầu bản ghi cuối cùng cùng điểm cao nhất, điều kiện cập nhật đổi thành **`>=`**, khiến bản ghi xuất hiện sau thay bản ghi trước khi hòa. Thay một ký hiệu trong chương trình có thể đổi **nghĩa đầu ra của thuật toán**, dù điểm được trả về vẫn giống nhau.
+If the requirement asks for the last record with the highest score, the update condition changes to **`>=`**, causing a later entry to replace an earlier one on ties. Changing a single character in code can alter the **output semantics of the algorithm**, even though the returned score value remains identical.
 
-Muốn **tất cả** bản ghi đạt điểm tối đa, có thể duyệt một lần để tìm giá trị tối đa, rồi duyệt lại để thu thập tất cả bản ghi có điểm ấy vào danh sách theo thứ tự đầu vào. Nếu đầu vào có các bản ghi trùng nội dung nhưng khác vị trí và đặc tả yêu cầu giữ cả hai lần xuất hiện, danh sách kết quả phải giữ đúng số lần xuất hiện.
+To get **all** records achieving the maximum score, you can scan once to find the maximum value, then scan again to collect all records with that score into a list in input order. If the input contains records with identical contents at different positions and the specification requires keeping both occurrences, the result list must preserve the exact count of occurrences.
 
-## 7. Chương trình Java 17+ có thể biên dịch và chạy
+## 7. Compilable and Runnable Java 17+ Program
 
-Tệp hoàn chỉnh `TiePolicyDemo.java` bên dưới minh họa bốn hợp đồng trên **cùng một đầu vào**: sắp xếp ổn định theo điểm, sắp xếp theo điểm và mã, lấy cực đại đầu tiên, cuối cùng và tất cả. Ví dụ giả định mỗi phần tử và mỗi `id` đều không `null`, các `id` là duy nhất, và chỉ sử dụng mã ASCII.
+The complete file `TiePolicyDemo.java` below demonstrates four contracts on the **same input**: stable sort by score, sort by score and ID, first maximum, last maximum, and all maxima. The example assumes every element and every `id` is non-`null`, `id`s are unique, and only ASCII IDs are used.
 
 ```java
 import java.util.ArrayList;
@@ -218,11 +218,11 @@ public class TiePolicyDemo {
                 new Candidate("A", 95),
                 new Candidate("D", 85));
 
-        // Tuong duong comparator khi cung diem; List.sort on dinh.
+        // Comparator ties on equal score; List.sort is stable.
         List<Candidate> stable = new ArrayList<>(input);
         stable.sort(Comparator.comparingInt(Candidate::score).reversed());
 
-        // Khoa phu ID de tao mot thu tu xac dinh duy nhat.
+        // Secondary key ID establishes a unique deterministic order.
         List<Candidate> canonical = new ArrayList<>(input);
         canonical.sort(
                 Comparator.comparingInt(Candidate::score)
@@ -239,14 +239,14 @@ public class TiePolicyDemo {
 }
 ```
 
-Chạy trong thư mục chứa tệp, với JDK 17 hoặc mới hơn:
+Run in the directory containing the file, with JDK 17 or newer:
 
 ```bash
 javac TiePolicyDemo.java
 java TiePolicyDemo
 ```
 
-Đầu ra chuẩn **chính xác**:
+Exact standard output:
 
 ```text
 Input: C, B, A, D
@@ -257,112 +257,112 @@ Last max: A
 All max: B, A
 ```
 
-Giải thích các lựa chọn quan trọng:
+Explanation of key choices:
 
-- `List.sort` với `Comparator` trên kiểu đối tượng là **ổn định** theo hợp đồng Java: khi chỉ so sánh `score`, B tiếp tục đứng trước A.
-- `thenComparing(Candidate::id)` đặt ra **khóa phụ**. B và A không còn được coi là bằng nhau bởi comparator kết hợp: A đứng trước B vì mã tăng dần. Với `id` duy nhất, ta có một thứ tự toàn phần của các bản ghi theo hai khóa.
-- `firstMax` dùng `>` để giữ phần tử đồng điểm gặp trước; `lastMax` dùng `>=` để giữ phần tử gặp sau.
-- `allMax` giữ **tất cả bản ghi đạt điểm tối đa**, và thứ tự thu thập giống đầu vào.
-- Việc sao chép bằng `new ArrayList<>(input)` bảo vệ thứ tự của danh sách đầu vào. Ví dụ không thay đổi các `Candidate` bất biến.
-- `Comparator.comparingInt(...).reversed()` tránh lỗi tràn số có thể xảy ra nếu tự viết phép so sánh `return b.score() - a.score();` với các điểm nguyên rất lớn/trái dấu.
+- `List.sort` with a `Comparator` over object types is **stable** per Java's contract: when comparing only `score`, B remains ahead of A.
+- `thenComparing(Candidate::id)` sets a **secondary key**. B and A are no longer treated as equal by the combined comparator: A precedes B by ascending ID. With unique `id`s, we get a total order of records over the two keys.
+- `firstMax` uses `>` to retain the earlier tied element; `lastMax` uses `>=` to retain the later one.
+- `allMax` keeps **all records achieving the maximum score**, collected in input order.
+- Copying via `new ArrayList<>(input)` protects the input list's order. The example does not mutate the immutable `Candidate` records.
+- `Comparator.comparingInt(...).reversed()` avoids overflow bugs that can occur when hand-writing `return b.score() - a.score();` with very large or opposite-signed integers.
 
-Đừng nhầm thứ tự kết quả được quyết định bởi khóa phụ với tính ổn định. Ngay cả một phép sắp xếp ổn định cũng sẽ đưa A lên trước B khi comparator yêu cầu mã tăng dần.
+Do not confuse output order determined by a secondary key with stability. Even a stable sort will place A before B when the comparator specifies ascending ID.
 
-## 8. Làm sao chứng minh hợp đồng đã được thực hiện?
+## 8. How to Prove the Contract Is Fulfilled?
 
-### Chọn cực đại có quy tắc hòa
+### Selecting a Maximum with a Tie Rule
 
-Với `firstMax`, sau mỗi bước duyệt, bất biến là: **`best` có điểm tối đa trong đoạn đã xem, và là phần tử xuất hiện sớm nhất trong các phần tử cùng đạt mức tối đa đó**.
+For `firstMax`, after each iteration, the invariant is: **`best` has the maximum score in the prefix examined so far, and is the earliest-appearing element among those achieving that maximum**.
 
-- **Ban đầu:** đoạn đã xem chỉ có phần tử đầu tiên; bất biến đúng.
-- **Bước lặp:** nếu điểm mới lớn hơn, phần tử mới trở thành cực đại duy nhất của đoạn đã xem; nếu bằng hoặc nhỏ hơn, giữ `best` để bảo toàn vị trí đầu tiên.
-- **Kết thúc:** toàn bộ dãy được xét; `best` thỏa hậu điều kiện. Vòng lặp đi qua đúng `n - 1` vị trí còn lại nên dừng với mọi đầu vào hữu hạn hợp lệ.
+- **Initialization:** the examined prefix has only the first element; the invariant holds.
+- **Iteration:** if the new score is strictly greater, the new element becomes the unique maximum of the examined prefix; if equal or smaller, keep `best` to preserve the earliest position.
+- **Termination:** the entire sequence is examined; `best` satisfies the postcondition. The loop traverses exactly the remaining `n - 1` positions and thus halts on every finite valid input.
 
-Với `lastMax`, thay tính “xuất hiện sớm nhất” bằng “xuất hiện muộn nhất”, vì gặp phần tử đồng điểm mới thì cập nhật. Đây là lập luận về **cả tối ưu lẫn cách phá hòa**, không chỉ về giá trị điểm.
+For `lastMax`, replace "earliest-appearing" with "latest-appearing," because encountering a new tied element updates `best`. This is reasoning about **both optimality and tie-breaking**, not merely the score value.
 
-### Sắp xếp có quy tắc hòa
+### Sorting with a Tie Rule
 
-Cần kiểm tra đồng thời:
+Verify simultaneously:
 
-- **Không mất dữ liệu:** mỗi bản ghi đầu vào xuất hiện đúng một lần ở đầu ra.
-- **Thứ tự đúng:** mọi cặp kề nhau thỏa comparator được chọn.
-- **Hòa đúng chính sách:** nếu chỉ so sánh điểm và yêu cầu ổn định thì vị trí tương đối của các bản ghi đồng điểm phải được giữ; nếu có khóa phụ, cặp đồng điểm được xếp theo khóa phụ.
-- **Giả định cần thiết:** nếu chứng minh kết quả là thứ tự duy nhất dựa vào `id` thì phải bảo đảm `id` không trùng; nếu hai bản ghi có cùng cả `score` lẫn `id` thì comparator không phân biệt chúng.
+- **No lost data:** each input record appears exactly once in the output.
+- **Correct order:** every adjacent pair satisfies the chosen comparator.
+- **Correct tie policy:** if comparing only score and stability is required, the relative positions of tied records must be preserved; if a secondary key is present, tied pairs are ordered by the secondary key.
+- **Required assumptions:** if proving the result is a unique order based on `id`, ensure `id` has no duplicates; if two records share both `score` and `id`, the comparator does not distinguish them.
 
-Kiểm thử vài ví dụ giúp phát hiện vi phạm. Để bảo đảm thuật toán sắp xếp thực sự đúng trên mọi đầu vào hợp lệ, còn cần dựa vào tính đúng của thuật toán sắp xếp được dùng và hợp đồng của comparator; kiểm thử đơn lẻ không thay thế lập luận tính đúng.
+Testing a few examples helps detect violations. To guarantee the sorting algorithm truly works on all valid inputs, one must also rely on the correctness of the sorting algorithm used and the comparator's contract; isolated tests do not replace correctness reasoning.
 
-## 9. Hợp đồng Comparator và các cạm bẫy khi hòa
+## 9. Comparator Contracts and Tie Pitfalls
 
-Trong Java, `Comparator<T>` trả một số âm, `0`, hoặc số dương khi đối tượng thứ nhất lần lượt đứng trước, bằng hoặc đứng sau đối tượng thứ hai theo **quy tắc so sánh**. Không nên dựa vào độ lớn tuyệt đối của giá trị trả về.
+In Java, `Comparator<T>` returns a negative number, `0`, or a positive number when the first object respectively precedes, equals, or follows the second under the **comparison rule**. Do not rely on the absolute magnitude of the return value.
 
-Một comparator dùng cho sắp xếp phải nhất quán, đặc biệt:
+A comparator used for sorting must be consistent, in particular:
 
-- **Đảo dấu đối xứng:** dấu của `compare(a,b)` ngược với dấu của `compare(b,a)`.
-- **Bắc cầu:** nếu a đứng trước b và b đứng trước c thì a phải đứng trước c.
-- **Nhất quán khi coi bằng nhau:** nếu `compare(a,b) == 0` thì a và b phải có quan hệ so sánh như nhau với mọi đối tượng c theo quy tắc tương ứng.
+- **Antisymmetry:** the sign of `compare(a,b)` is opposite to the sign of `compare(b,a)`.
+- **Transitivity:** if a precedes b and b precedes c, then a must precede c.
+- **Consistency with equivalence:** if `compare(a,b) == 0`, then a and b must have identical comparison relationships with every object c under that rule.
 
-Với comparator chỉ xét `score`, `compare(B,A) == 0` dù `B.id` khác `A.id`. Điều đó **không có nghĩa** `B.equals(A)` là true. Khi dùng `TreeSet` hoặc `TreeMap`, hai phần tử/khóa mà comparator trả `0` được coi là một khóa theo quan hệ thứ tự của cấu trúc, nên có thể làm mất bản ghi mong muốn nếu chỉ dùng `score` làm khóa. Nếu dữ liệu cần chứa nhiều bản ghi cùng điểm, không chọn comparator chỉ theo điểm cho một `TreeSet<Candidate>` mà lại kỳ vọng giữ đủ mọi thí sinh khác mã.
+With a score-only comparator, `compare(B,A) == 0` even though `B.id` differs from `A.id`. That **does not mean** `B.equals(A)` is true. When using `TreeSet` or `TreeMap`, two elements/keys for which the comparator returns `0` are treated as the same key under the structure's ordering relation, which can drop desired records if using `score` alone as the key. If the structure must hold multiple records with equal scores, do not choose a score-only comparator for a `TreeSet<Candidate>` while expecting to keep all distinct-ID candidates.
 
-Một số lỗi cụ thể:
+Specific mistakes:
 
-1. **Bỏ quy tắc hòa:** “sắp điểm giảm dần” nhưng test lại đòi một thứ tự đồng điểm duy nhất mà đề bài chưa quy định.
-2. **Lẫn khóa và định danh:** coi hai bản ghi bằng nhau chỉ vì có cùng `score`.
-3. **Viết comparator bằng phép trừ:** `b.score() - a.score()` có thể tràn `int`; nên dùng `Integer.compare(b.score(), a.score())` hoặc builder như trong ví dụ.
-4. **Sắp xếp rồi dùng “vị trí đầu tiên” mà không nói vị trí thuộc dãy nào:** vị trí sau sắp xếp khác vị trí đầu vào.
-5. **Dựa vào thứ tự không bảo đảm của cấu trúc:** `HashMap` không bảo đảm thứ tự duyệt; `PriorityQueue` không hứa trả các phần tử có cùng mức ưu tiên theo thứ tự thêm vào. Nếu cần FIFO khi hòa, thêm số thứ tự tăng dần làm khóa phụ.
-6. **Bỏ qua ngoại lệ của miền dữ liệu:** `null` hoặc `NaN` cần quy tắc riêng, không tự coi là giá trị bình thường theo mọi phép so sánh.
-7. **So sánh gần bằng bằng ngưỡng tùy tiện:** quy tắc “`|a-b| < ε` thì coi bằng nhau” có thể **không bắc cầu** (ví dụ `a=0`, `b=0.6`, `c=1.2`, `ε=1`: a gần b và b gần c nhưng a không gần c); dùng trực tiếp làm comparator sắp xếp có thể vi phạm hợp đồng. Nếu nghiệp vụ cần nhóm điểm gần nhau, hãy đặc tả bước phân nhóm/làm tròn hoặc bộ khóa có tính bắc cầu trước khi sắp xếp.
+1. **Omitting the tie rule:** "sort descending by score" while tests demand a unique tie order never specified in the problem.
+2. **Confusing key with identity:** treating two records as identical just because they have the same `score`.
+3. **Writing a comparator with subtraction:** `b.score() - a.score()` can overflow `int`; use `Integer.compare(b.score(), a.score())` or a builder as in the example.
+4. **Sorting then saying "first position" without specifying which sequence:** post-sort position differs from input position.
+5. **Relying on unguaranteed structure order:** `HashMap` does not guarantee iteration order; `PriorityQueue` does not promise to dequeue equal-priority elements in insertion order. If FIFO on ties is needed, add an increasing sequence number as a secondary key.
+6. **Ignoring domain edge values:** `null` or `NaN` require explicit rules, not automatic treatment as normal values under every comparison.
+7. **Approximate equality with an arbitrary threshold:** a rule like "`|a-b| < ε` counts as equal" can be **non-transitive** (e.g., `a=0`, `b=0.6`, `c=1.2`, `ε=1`: a is close to b and b is close to c, yet a is not close to c); using it directly as a sorting comparator can violate the contract. If business logic requires grouping nearby scores, specify a transitive bucketing/rounding step or key tuple before sorting.
 
-Đối với thuật toán có ràng buộc phụ thuộc (ví dụ lập lịch theo DAG), các phần tử “không so sánh được” không nên bị tùy tiện gán nghĩa “bằng nhau”. Cần nói rõ chọn một thứ tự tô pô bất kỳ hay một thứ tự tô pô chuẩn hóa bằng khóa phụ ở mỗi bước.
+For algorithms with dependency constraints (e.g., DAG scheduling), "incomparable" elements should not be arbitrarily assigned the meaning "equal." State clearly whether any valid topological order is accepted or a canonical topological order using a secondary key at each step is required.
 
-## 10. Chi phí và ảnh hưởng của quy tắc hòa
+## 10. Cost and Impact of Tie-Breaking Rules
 
-Các phương án đều có thể đúng, nhưng chi phí và bộ nhớ khác nhau:
+Different policies can all be valid, yet their time and memory costs differ:
 
-| Yêu cầu | Một hướng thực hiện | Chi phí điển hình |
+| Requirement | One Implementation Approach | Typical Cost |
 | --- | --- | --- |
-| Chọn cực đại đầu tiên/cuối cùng | Duyệt một lần, cập nhật bằng `>`/`>=` | `O(n)` thời gian, `O(1)` bộ nhớ phụ |
-| Lấy tất cả bản ghi cùng cực đại | Một lượt tìm cực đại, một lượt thu thập | `O(n)` thời gian, `O(k)` đầu ra với k bản ghi hòa |
-| Sắp xếp ổn định theo một khóa | Thuật toán sắp xếp ổn định, comparator theo khóa | `O(n log n)` phép so sánh trong cách triển khai thông dụng |
-| Sắp xếp theo khóa chính và khóa phụ | Sắp xếp bằng comparator kết hợp | Thường `O(n log n)` phép so sánh; tính cả chi phí so sánh khóa phụ khi cần |
-| Chọn một bản ghi cực đại theo khóa phụ | Duyệt một lượt với phép so sánh hai khóa | `O(n)` thời gian, `O(1)` bộ nhớ phụ nếu chỉ giữ một bản ghi |
+| Pick first/last maximum | Single scan, updating with `>`/`>=` | `O(n)` time, `O(1)` auxiliary space |
+| Get all records sharing maximum | One pass to find max, one pass to collect | `O(n)` time, `O(k)` output for k tied records |
+| Stable sort by one key | Stable sorting algorithm, key comparator | `O(n log n)` comparisons in common implementations |
+| Sort by primary and secondary keys | Sort with combined comparator | Typically `O(n log n)` comparisons; include secondary-key comparison cost when relevant |
+| Pick one maximum record by secondary key | Single pass with two-key comparison | `O(n)` time, `O(1)` auxiliary space if keeping only one record |
 
-`n` là số bản ghi và `k` là số bản ghi đạt cực đại. Nếu mã là chuỗi dài, so sánh mã không nhất thiết có chi phí hằng số; phân tích thực tế cần xét độ dài và quy tắc đối chiếu chuỗi. Chương trình Java ở mục 7 còn sao chép danh sách để giữ nguyên đầu vào, nên phần sao chép dùng thêm `O(n)` bộ nhớ. Chi phí lưu danh sách đầu ra `allMax` tăng theo `k`.
+`n` is the number of records and `k` is the number of records achieving the maximum. If IDs are long strings, comparing IDs does not necessarily take constant time; practical analysis must account for length and string collation rules. The Java program in Section 7 also copies the list to preserve the input, so copying uses an extra `O(n)` memory. Storing the `allMax` output list scales with `k`.
 
-**Không cần sắp xếp toàn bộ dãy chỉ để tìm một cực đại có quy tắc hòa.** Có thể duyệt tuyến tính và so sánh cặp khóa. Hãy chọn cách giải theo đầu ra thực sự cần: **một** phần tử, **tất cả** phần tử hòa, **nhóm đồng hạng**, hay **danh sách đã sắp xếp**.
+**There is no need to sort the entire sequence just to find a single maximum with a tie-breaking rule.** A linear scan with two-key comparison suffices. Choose the approach matching the output actually needed: **one** element, **all** tied elements, **tied rank groups**, or a **sorted list**.
 
-## 11. Kiểm thử các trường hợp dễ bị bỏ sót
+## 11. Testing Commonly Missed Cases
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to Confirm |
 | --- | --- |
-| Dãy rỗng | Sắp xếp trả dãy rỗng; FIRST-MAX xử lý theo quy tắc đã định, ví dụ ném `IllegalArgumentException`. |
-| Một phần tử | Phần tử ấy được giữ nguyên; không có xung đột tie. |
-| Hai điểm cao nhất bằng nhau | First/last/all/khóa phụ cho kết quả theo chính sách; không tự chọn ngẫu nhiên khi đặc tả không cho phép. |
-| Mọi điểm bằng nhau | Stable sort giữ toàn bộ thứ tự đầu vào; khóa phụ có thể sắp xếp lại; allMax trả đủ n bản ghi. |
-| Điểm âm và cực trị nguyên | So sánh đúng với cả số âm, `Integer.MIN_VALUE` và `Integer.MAX_VALUE`; không dùng phép trừ tràn số. |
-| Mã trùng hoặc mã `null` | Đầu vào ngoài miền giả định bị từ chối theo hợp đồng; nếu muốn hỗ trợ phải bổ sung quy tắc. |
-| Hoán vị đầu vào nhưng cùng các bản ghi | Khóa phụ `id` duy nhất cho thứ tự chuẩn hóa giống nhau; stable sort chỉ theo `score` có thể đổi thứ tự trong nhóm đồng điểm. |
-| Bản ghi có khóa bằng nhau nhưng định danh khác | Cấu trúc phải giữ được cả hai nếu đặc tả yêu cầu đa tập bản ghi; không vô tình mất bản ghi vì comparator trả `0`. |
+| Empty sequence | Sort returns empty sequence; FIRST-MAX handles as specified, e.g., throws `IllegalArgumentException`. |
+| Single element | That element is preserved; no tie conflict exists. |
+| Two highest scores tied | First/last/all/secondary key yields results per policy; do not pick randomly when disallowed by specification. |
+| All scores equal | Stable sort preserves full input order; secondary key may reorder; allMax returns all n records. |
+| Negative scores and int extremes | Compares accurately with negative numbers, `Integer.MIN_VALUE`, and `Integer.MAX_VALUE`; no overflowing subtraction. |
+| Duplicate or `null` IDs | Inputs outside the assumed domain are rejected per contract; if supported, rules must be added. |
+| Permuted input with same records | Unique `id` secondary key gives identical canonical order; stable sort by `score` only can change order within tied groups. |
+| Records with equal key but different IDs | Structure preserves both if specification requires a multiset of records; do not accidentally drop a record because comparator returns `0`. |
 
-Có thể viết các **thuộc tính kiểm thử** (property-based tests) cho sắp xếp: độ dài đầu ra bằng đầu vào; mỗi `id` xuất hiện đúng một lần; điểm không tăng từ trái sang phải; nếu điểm kề nhau bằng nhau thì `id` không giảm khi có khóa phụ; nếu dùng stable sort thì thứ tự tương đối các bản ghi bằng điểm được giữ. Với FIRST-MAX, kiểm tra điểm của kết quả là cực đại và không có bản ghi cùng điểm nào đứng trước kết quả trong đầu vào.
+You can write **property-based tests** for sorting: output length equals input length; each `id` appears once; scores are nonincreasing left-to-right; if adjacent scores are equal then `id` is nondecreasing when using a secondary key; if using stable sort then relative order of equal-scored records is preserved. For FIRST-MAX, verify the result's score is maximal and no record with the same score precedes the result in the input.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Bài 1.** Cho `[(X, 7), (Z, 9), (Y, 9), (W, 7)]` theo thứ tự nhập. Hãy viết đầu ra khi (a) sắp điểm giảm dần ổn định, (b) điểm giảm dần rồi mã tăng dần, (c) chỉ chọn cực đại đầu tiên, (d) trả tất cả cực đại theo thứ tự nhập.
+**Exercise 1.** Given `[(X, 7), (Z, 9), (Y, 9), (W, 7)]` in input order, write the output when (a) stably sorted by descending score, (b) descending score then ascending ID, (c) picking only the first maximum, (d) returning all maxima in input order.
 
-**Bài 2.** Một API trả “vị trí của bản ghi điểm cao nhất” nhưng không quy định cách xử lý đồng điểm. Hãy nêu hai cách sửa đặc tả để kết quả kiểm thử có thể đối chiếu chính xác.
+**Exercise 2.** An API returns "the position of the record with the highest score" without specifying how ties are handled. State two ways to fix the specification so test results can be verified accurately.
 
-**Bài 3.** Có hai bản ghi khác mã cùng điểm. Nếu comparator chỉ so sánh điểm, `compare(a,b) == 0` có cho phép kết luận hai bản ghi là một không? Điều gì có thể xảy ra khi đưa chúng vào `TreeSet` dùng comparator ấy?
+**Exercise 3.** Two records have different IDs and the same score. If the comparator compares only score, does `compare(a,b) == 0` allow concluding the two records are the same? What can happen when inserting them into a `TreeSet` using that comparator?
 
-**Bài 4.** Tại sao một quy tắc phá hòa bằng vị trí đầu vào có thể cho kết quả khác nhau khi hai hệ thống nhận cùng tập bản ghi nhưng thứ tự nhập khác nhau? Làm thế nào để đầu ra chuẩn hóa giữa các hệ thống?
+**Exercise 4.** Why can a tie-breaking rule based on input position yield different results when two systems receive the same set of records in different arrival orders? How can outputs be canonicalized across systems?
 
-**Đáp án gợi ý:**
+**Suggested Answers:**
 
-1. (a) `[Z, Y, X, W]`; (b) `[Y, Z, W, X]` (trong nhóm điểm 7, W đứng trước X theo mã); (c) Z; (d) `[Z, Y]`.
-2. Ví dụ “lấy vị trí đầu tiên trong dãy gốc khi cùng điểm” hoặc “lấy vị trí có mã nhỏ nhất theo thứ tự mã quy định khi cùng điểm”; đồng thời quy định dãy rỗng và cách đếm vị trí.
-3. Không; comparator chỉ nói hai điểm bằng nhau. `TreeSet` có thể coi chúng là cùng một khóa so sánh và chỉ giữ một bản ghi.
-4. Vì chỉ số đầu vào thay đổi theo thứ tự nhận. Muốn độc lập với thứ tự nhập, dùng một khóa phụ ổn định, duy nhất, có quy tắc so sánh thống nhất, chẳng hạn mã định danh duy nhất.
+1. (a) `[Z, Y, X, W]`; (b) `[Y, Z, W, X]` (within the score-7 group, W precedes X by ID); (c) Z; (d) `[Z, Y]`.
+2. For instance, "take the first position in the original sequence on equal scores" or "take the position with the smallest ID under the specified ID order on equal scores"; also specify empty sequences and indexing convention.
+3. No; the comparator only states that the two scores are equal. `TreeSet` may treat them as the same comparison key and retain only one record.
+4. Because input indices change with arrival order. To be independent of input order, use a stable, unique secondary key with an agreed comparison rule, such as a unique identifier.
 
-## Ghi nhớ
+## Key Takeaway
 
-**Đặc tả thứ tự** phải nêu đối tượng, khóa, chiều và quan hệ so sánh. **Tính duy nhất** phải chỉ rõ duy nhất của giá trị, bản ghi hay thứ tự đầu ra. **Khi hòa**, phải nói rõ chấp nhận bất kỳ, chọn đầu/cuối, trả tất cả, giữ thứ tự tương đối bằng sắp xếp ổn định, hay dùng khóa phụ. Chỉ khi những điều này đã rõ ta mới có thể chứng minh thuật toán đúng, viết comparator hợp lệ và tạo bộ kiểm thử không mơ hồ.
+An **order specification** must state the objects, keys, direction, and comparison relation. **Uniqueness** must specify whether it applies to value, record, or output order. **On ties**, state explicitly whether any is accepted, first/last is chosen, all are returned, relative order is kept via stable sorting, or a secondary key is used. Only once these are clear can you prove an algorithm correct, write a valid comparator, and build unambiguous tests.

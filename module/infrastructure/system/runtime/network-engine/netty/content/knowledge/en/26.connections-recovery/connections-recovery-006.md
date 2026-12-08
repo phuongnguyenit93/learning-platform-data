@@ -1,88 +1,88 @@
-# Phân biệt retry kết nối với retry yêu cầu nghiệp vụ
+# Distinguishing Connection Retries from Business Request Retries
 
-Trong mô-đun **RUNTIME_NETWORK_ENGINE_NETTY**, client/server dùng Netty để truyền dữ liệu bất đồng bộ qua `Channel`, `EventLoop` và pipeline handler. Khi mạng chập chờn, có hai việc dễ bị gọi chung là “retry”: **kết nối lại để khôi phục đường truyền** và **gửi lại yêu cầu để đạt kết quả nghiệp vụ**. Chúng tác động lên hai loại trạng thái khác nhau, có điều kiện an toàn khác nhau và cần được thiết kế thành hai chính sách độc lập.
+In the **RUNTIME_NETWORK_ENGINE_NETTY** module, clients/servers use Netty to transfer data asynchronously via `Channel`, `EventLoop`, and pipeline handlers. When the network is flaky, two distinct actions are easily lumped together as "retry": **reconnecting to restore the transport path** and **resending a request to achieve a business outcome**. They operate on different state, carry different safety conditions, and must be designed as two independent policies.
 
-Ví dụ, một client gửi yêu cầu **tạo đơn hàng** qua TCP. Sau khi `writeAndFlush()` báo thành công, kết nối bị đóng trước khi client nhận phản hồi. Kết nối lại giúp client có `Channel` mới; thao tác đó **không chứng minh** đơn hàng trước đã được tạo hay chưa. Gửi lại yêu cầu có thể tạo hai đơn hàng nếu server không có cơ chế chống trùng.
+For example, a client sends an **order creation** request over TCP. After `writeAndFlush()` reports success, the connection closes before the client receives a response. Reconnecting gives the client a new `Channel`; that action **does not prove** whether the previous order was created or not. Resending the request could create two orders if the server lacks deduplication.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt trạng thái kết nối (transport) và trạng thái thực thi thao tác (business operation).
-- Quyết định khi nào chỉ reconnect, khi nào retry yêu cầu và khi nào phải truy vấn trạng thái hoặc chuyển sang xử lý thủ công.
-- Thiết kế reconnect bất đồng bộ bằng `EventLoop.schedule(...)`, giới hạn backoff và jitter; tránh tạo đồng thời nhiều lần connect.
-- Áp dụng `requestId`, idempotency key, deadline và cơ chế lưu kết quả chống trùng để retry nghiệp vụ an toàn.
-- Kiểm tra các tình huống mất kết nối, timeout, phản hồi chậm, backpressure và shutdown trong hệ thống Netty.
+- Distinguish connection state (transport) from operation execution state (business operation).
+- Decide when to only reconnect, when to retry a request, and when to query status or escalate to manual handling.
+- Design asynchronous reconnects using `EventLoop.schedule(...)`, backoff limits, and jitter; avoid launching multiple concurrent connects.
+- Apply `requestId`, idempotency keys, deadlines, and deduplication result storage for safe business retries.
+- Test disconnect, timeout, slow response, backpressure, and shutdown scenarios in Netty systems.
 
-## 2. Hai tầng có trách nhiệm khác nhau
+## 2. Two Layers with Different Responsibilities
 
-| Khía cạnh | Retry kết nối (reconnect) | Retry yêu cầu nghiệp vụ (request retry) |
+| Aspect | Connection Retry (Reconnect) | Business Request Retry (Request Retry) |
 | --- | --- | --- |
-| Mục tiêu | Có lại kênh truyền có thể sử dụng | Nhận được kết quả cho một thao tác logic |
-| Đối tượng | `Bootstrap.connect(...)`, `Channel`, TLS/khởi tạo phiên | Lệnh nghiệp vụ và mã định danh yêu cầu |
-| Tín hiệu kích hoạt | Connect thất bại, `closeFuture` hoàn tất, channel mất kết nối | Timeout phản hồi, lỗi tạm thời, mã lỗi cho phép thử lại |
-| Điều kiện thành công | Channel đã kết nối **và** hoàn tất các bước sẵn sàng cần thiết | Có phản hồi/biên nhận xác nhận kết quả nghiệp vụ |
-| Trạng thái cần giữ | Địa chỉ đích, lần connect thất bại, kênh hiện tại, timer | `requestId`, payload, deadline, số lần gửi, trạng thái trả lời |
-| Rủi ro chính | Vòng kết nối liên tục, bão kết nối, tiêu thụ tài nguyên | Thực hiện trùng, tính tiền hai lần, ghi dữ liệu hai lần |
-| Cơ chế bảo vệ | Single-flight connect, exponential backoff + jitter, giới hạn tài nguyên | Idempotency/deduplication, phân loại lỗi, retry budget, deadline |
-| Ý nghĩa khi thành công | Có thể trao đổi thông điệp mới | Thao tác logic đã đạt kết quả được xác nhận |
+| Goal | Regain a usable transport channel | Obtain the result for a logical operation |
+| Subject | `Bootstrap.connect(...)`, `Channel`, TLS/session setup | Business command and request identifier |
+| Trigger signal | Connect failure, `closeFuture` completion, channel disconnect | Response timeout, transient error, retryable error code |
+| Success condition | Channel connected **and** required readiness steps completed | Receipt/response confirming business outcome |
+| State to maintain | Target address, failed attempts, current channel, timer | `requestId`, payload, deadline, attempt count, reply state |
+| Primary risk | Continuous connect loop, connection storm, resource exhaustion | Duplicate execution, double billing, double writes |
+| Protection mechanism | Single-flight connect, exponential backoff + jitter, resource limits | Idempotency/deduplication, error classification, retry budget, deadline |
+| Meaning on success | Ready to exchange new messages | Logical operation reached a confirmed outcome |
 
-**Quy tắc cốt lõi:** thành công của `ChannelFuture` khi `connect` nghĩa là kết nối transport đã được thiết lập. Thành công của `ChannelFuture` từ `writeAndFlush` chỉ cho biết thao tác ghi outbound được Netty hoàn tất theo ngữ nghĩa của pipeline/transport; nó **không đồng nghĩa** server đã xử lý và commit lệnh nghiệp vụ.
+**Core rule:** `ChannelFuture` success on `connect` means the transport connection was established. `ChannelFuture` success from `writeAndFlush` only tells you Netty completed the outbound write according to pipeline/transport semantics; it **does not mean** the server processed and committed the business command.
 
-Nếu giao thức yêu cầu TLS, xác thực, thương lượng phiên hoặc đăng ký subscription, cần phân biệt:
+If the protocol requires TLS, authentication, session negotiation, or subscription registration, distinguish:
 
-1. **TCP_CONNECTED:** connect thành công nhưng còn khởi tạo giao thức.
-2. **APP_READY:** TLS handshake, xác thực và các bước bắt buộc đã xong; mới cho phép gửi nghiệp vụ.
-3. **BUSINESS_CONFIRMED:** đã nhận phản hồi/ACK nghiệp vụ tương ứng với `requestId`, hoặc tra cứu trạng thái và xác minh kết quả.
+1. **TCP_CONNECTED:** connect succeeded, but protocol initialization remains.
+2. **APP_READY:** TLS handshake, authentication, and mandatory steps finished; business traffic is now allowed.
+3. **BUSINESS_CONFIRMED:** business response/ACK matching `requestId` was received, or status was queried and outcome verified.
 
-Có thể có `APP_READY` mà chưa có bất kỳ `BUSINESS_CONFIRMED` nào. Mất `APP_READY` không tự động làm thay đổi kết quả nghiệp vụ đã commit ở phía server.
+You can have `APP_READY` without any `BUSINESS_CONFIRMED` yet. Losing `APP_READY` does not automatically alter business outcomes already committed on the server.
 
-## 3. Vì sao mất kết nối không cho biết lệnh đã chạy hay chưa?
+## 3. Why Disconnection Does Not Tell You Whether a Command Ran
 
-Xem chuỗi sự kiện dưới đây. Cùng một biểu hiện “timeout” ở client có thể tương ứng với hai lịch sử khác nhau: server chưa nhận lệnh, hoặc server đã commit nhưng phản hồi bị thất lạc.
+Look at the event sequence below. The exact same "timeout" symptom on the client can correspond to two different histories: the server never received the command, or the server committed it and the response was lost.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Netty client
-    participant N as Mạng / Channel
-    participant S as Server nghiệp vụ
-    C->>N: Request(id=R42, tạo đơn)
-    N->>S: Chuyển request R42
-    S->>S: Kiểm tra idempotency, commit đơn
-    S-->>N: Response(R42, đã tạo)
-    Note over N,C: Mạng đứt trước khi response đến client
-    N--xC: Channel đóng / request timeout
-    C->>N: Reconnect (Channel mới)
-    Note over C: Kết quả R42 vẫn CHƯA BIẾT
-    C->>S: Retry R42 nếu có bảo đảm an toàn
-    S-->>C: Trả lại kết quả đã lưu của R42
+    participant N as Network / Channel
+    participant S as Business server
+    C->>N: Request(id=R42, create order)
+    N->>S: Deliver request R42
+    S->>S: Check idempotency, commit order
+    S-->>N: Response(R42, created)
+    Note over N,C: Network drops before response reaches client
+    N--xC: Channel closed / request timeout
+    C->>N: Reconnect (new Channel)
+    Note over C: Outcome of R42 is still UNKNOWN
+    C->>S: Retry R42 if safety guarantees exist
+    S-->>C: Return stored result of R42
 ~~~
 
-Phân biệt ba khái niệm thường bị lẫn:
+Distinguish three frequently confused concepts:
 
-- **Ghi thành công:** Netty đã hoàn thành `ChannelPromise` của outbound write. Điều đó không xác nhận việc xử lý ứng dụng ở peer.
-- **Đã gửi nhưng không có ACK:** lệnh đang ở trạng thái **không chắc chắn** (ambiguous outcome). Không được suy ra “chưa chạy”.
-- **ACK nghiệp vụ:** server xác nhận lệnh theo giao thức và hợp đồng cụ thể. ACK “đã nhận vào hàng đợi” vẫn khác ACK “đã commit”; phải biết chính xác cấp độ xác nhận.
+- **Write succeeded:** Netty completed the outbound write's `ChannelPromise`. That does not confirm application processing at the peer.
+- **Sent without ACK:** the command is in an **ambiguous outcome** state. Never deduce "it did not run."
+- **Business ACK:** the server confirms the command per the specific protocol and contract. An ACK meaning "enqueued" still differs from an ACK meaning "committed"; know the exact confirmation level.
 
-Với các nghiệp vụ có tác dụng phụ, trạng thái “không chắc chắn” thường cần **tra cứu kết quả theo mã yêu cầu** hoặc **retry với idempotency key đã được server bảo vệ**. Nếu server không hỗ trợ một trong hai, không thể tự khẳng định việc gửi lại là an toàn.
+For operations with side effects, an "unknown" state typically requires **querying status by request ID** or **retrying with a server-enforced idempotency key**. If the server supports neither, resending cannot be assumed safe.
 
-## 4. Chính sách reconnect ở tầng Netty
+## 4. Reconnect Policy at the Netty Layer
 
-Một client có thể quản lý các trạng thái: `DISCONNECTED → CONNECTING → INITIALIZING → READY → DISCONNECTED`; có thêm `STOPPED` khi ứng dụng chủ động dừng. Backoff là một khoảng chờ khi chuyển từ thất bại hoặc kết nối bị đóng sang lần `CONNECTING` tiếp theo.
+A client can manage states: `DISCONNECTED → CONNECTING → INITIALIZING → READY → DISCONNECTED`; plus `STOPPED` when the application intentionally stops. Backoff is a waiting interval when transitioning from a failure or closed connection to the next `CONNECTING` attempt.
 
-### 4.1. Quy tắc vận hành
+### 4.1. Operational Rules
 
-1. Tại một thời điểm, mỗi đích logic chỉ có **một** lần connect hoặc lịch reconnect đang chờ (single-flight). Sự kiện `channelInactive`, `closeFuture` và lỗi connect có thể cùng biểu hiện một sự cố; chọn một nơi điều phối để không lên lịch trùng.
-2. Dùng **exponential backoff có jitter**. Ví dụ ngưỡng chờ tối đa 30 giây, mức cơ sở 1 giây: `cap = min(30s, 1s × 2^(n-1))` và chọn ngẫu nhiên `delay ∈ [0, cap]`. Khi đạt `READY` ổn định mới đặt lại bộ đếm thất bại.
-3. Dùng `EventLoop.schedule(...)` hoặc scheduler phi chặn; **không** gọi `Thread.sleep()`, `Future.sync()` hay thực hiện I/O chặn bên trong EventLoop.
-4. Cấu hình `ChannelOption.CONNECT_TIMEOUT_MILLIS` để tránh một lần connect treo quá lâu; timeout của connect **khác** timeout chờ phản hồi nghiệp vụ.
-5. Kênh mới cần pipeline handler, codec, TLS, xác thực và khởi tạo phiên theo hợp đồng ứng dụng. Chỉ sau khi hoàn tất mới báo `READY`.
-6. Khi dừng chủ động, hủy timer, ngăn connect tiếp theo, đóng channel và giải phóng `EventLoopGroup` theo vòng đời của ứng dụng. Tránh retry vô hạn khi service đang shutdown.
-7. Giới hạn kết nối, bộ đệm và số thông điệp chờ. Việc mạng mất lâu không được làm hàng đợi tăng không giới hạn.
+1. At any moment, each logical destination has **at most one** active connect or pending reconnect schedule (single-flight). `channelInactive`, `closeFuture`, and connect errors can all report the same failure; pick one coordination point to avoid scheduling duplicates.
+2. Use **exponential backoff with jitter**. For example, max wait 30 seconds, base 1 second: `cap = min(30s, 1s × 2^(n-1))` and pick random `delay ∈ [0, cap]`. Reset the failure counter only after reaching stable `READY`.
+3. Use `EventLoop.schedule(...)` or a non-blocking scheduler; **never** call `Thread.sleep()`, `Future.sync()`, or perform blocking I/O inside the EventLoop.
+4. Configure `ChannelOption.CONNECT_TIMEOUT_MILLIS` so a single connect does not hang too long; connect timeout is **distinct** from business response timeout.
+5. A new channel needs pipeline handlers, codecs, TLS, authentication, and session setup per application contract. Emit `READY` only after completion.
+6. On intentional stop, cancel timers, prevent further connects, close the channel, and release `EventLoopGroup` per application lifecycle. Avoid infinite retries while the service is shutting down.
+7. Bound connections, buffers, and pending messages. Prolonged network outages must not cause queues to grow without limit.
 
-### 4.2. Mẫu điều phối reconnect bất đồng bộ
+### 4.2. Asynchronous Reconnect Coordination Pattern
 
-Ví dụ Java/Netty sau tập trung vào **tầng kết nối**. `Bootstrap` phải được cấu hình sẵn với `group(...)`, `channel(...)`, `handler(...)` và connect timeout. Toàn bộ trạng thái mutable nằm trên một `controlLoop`. Ở ví dụ này, `markReady(...)` được gọi từ handler khi TLS/xác thực/khởi tạo phiên đã hoàn tất; TCP connect thành công chưa được coi là ứng dụng sẵn sàng.
+The Java/Netty example below focuses on the **connection layer**. `Bootstrap` must already be configured with `group(...)`, `channel(...)`, `handler(...)`, and connect timeout. All mutable state lives on one `controlLoop`. In this example, `markReady(...)` is called by the handler once TLS/auth/session setup completes; TCP connect success alone is not treated as application readiness.
 
 ~~~java
 import io.netty.bootstrap.Bootstrap;
@@ -95,8 +95,8 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
 public final class ReconnectingTransport {
-    private final Bootstrap bootstrap;    // Đã cấu hình group/channel/handler
-    private final EventLoop controlLoop;   // Cùng nhóm event loop với Bootstrap
+    private final Bootstrap bootstrap;    // Pre-configured group/channel/handler
+    private final EventLoop controlLoop;   // Same event loop group as Bootstrap
     private final SocketAddress remote;
     private ScheduledFuture<?> timer;
     private Channel current;
@@ -116,7 +116,7 @@ public final class ReconnectingTransport {
     }
 
     private void scheduleConnect(long delayMs) {
-        // Các biến bên dưới chỉ được đọc/ghi trên controlLoop.
+        // Variables below are read/written only on controlLoop.
         if (stopped || connecting || current != null || timer != null) return;
         timer = controlLoop.schedule(() -> {
             timer = null;
@@ -136,7 +136,7 @@ public final class ReconnectingTransport {
                         return;
                     }
 
-                    current = f.channel(); // TCP connected; CHƯA chắc APP_READY
+                    current = f.channel(); // TCP connected; NOT yet APP_READY
                     Channel opened = current;
                     opened.closeFuture().addListener(ignored ->
                         controlLoop.execute(() -> {
@@ -149,12 +149,12 @@ public final class ReconnectingTransport {
         }, delayMs, TimeUnit.MILLISECONDS);
     }
 
-    // Handler gọi khi TLS, auth và khởi tạo phiên đã thành công.
+    // Handler calls this once TLS, auth, and session init succeed.
     public void markReady(Channel readyChannel) {
         controlLoop.execute(() -> {
             if (!stopped && current == readyChannel && readyChannel.isActive()) {
                 failures = 0;
-                // Phát tín hiệu APP_READY cho tầng quản lý request tại đây.
+                // Emit APP_READY signal to request manager layer here.
             }
         });
     }
@@ -178,51 +178,51 @@ public final class ReconnectingTransport {
 }
 ~~~
 
-Đoạn mã minh họa cách **serialize** thao tác điều phối và lập lịch một lần duy nhất; ứng dụng thực tế cần chính sách thêm cho lỗi TLS/xác thực vĩnh viễn, giới hạn thời gian khởi tạo phiên, quản lý lifecycle của `EventLoopGroup` và thông báo trạng thái `APP_READY` tới bộ quản lý request. Nếu handshake hoặc auth thất bại, handler phải xử lý và đóng kênh, hoặc báo một lỗi không nên retry (chẳng hạn chứng chỉ không hợp lệ). Đừng coi mọi lỗi TLS hoặc sai credential là lỗi mạng tạm thời.
+This snippet illustrates how to **serialize** coordination and single-shot scheduling; real applications need extra policies for permanent TLS/auth errors, session initialization deadlines, `EventLoopGroup` lifecycle management, and signaling `APP_READY` to the request manager. If handshake or auth fails, the handler must handle it and close the channel, or report a non-retryable error (such as an invalid certificate). Never treat every TLS error or bad credential as a transient network error.
 
-**Không dùng reconnect để replay hàng đợi lệnh.** Có thể giữ một hàng đợi outbound chờ kết nối sẵn sàng, nhưng phải có giới hạn số phần tử, tổng byte và deadline. Với yêu cầu đã gửi qua kênh cũ, việc quyết định gửi lại thuộc về chính sách nghiệp vụ bên dưới.
+**Do not use reconnect to replay a command queue blindly.** You may keep an outbound queue waiting for connection readiness, but it must have bounded item count, total bytes, and deadlines. For requests already sent over an old channel, deciding whether to resend belongs to the business policy below.
 
-## 5. Chính sách retry yêu cầu nghiệp vụ
+## 5. Business Request Retry Policy
 
-Đơn vị retry là **một thao tác logic**, có định danh ổn định qua các lần gửi: `requestId = R42`, cùng ý định nghiệp vụ và payload tương ứng. Mỗi lần gửi trên mạng có thể có `attempt = 1, 2, 3` nhưng vẫn phải liên kết với cùng `requestId`.
+The unit of retry is **one logical operation**, with a stable identifier across attempts: `requestId = R42`, along with the same business intent and payload. Each network send may carry `attempt = 1, 2, 3`, yet must still link to the same `requestId`.
 
-### 5.1. Phân loại lỗi trước khi retry
+### 5.1. Classify Errors Before Retrying
 
-| Tình huống | Nên làm gì? | Lý do |
+| Situation | What Should Be Done? | Reason |
 | --- | --- | --- |
-| Chưa kết nối được TCP | Reconnect theo chính sách; request mới chờ có giới hạn hoặc fail fast | Chưa có đường truyền, chưa tự suy ra yêu cầu nào được xử lý |
-| Channel mất sau khi gửi, chưa có ACK nghiệp vụ | Đánh dấu kết quả **unknown**; tra cứu trạng thái hoặc retry an toàn bằng idempotency key | Server có thể đã commit |
-| Server báo quá tải/tạm thời không sẵn sàng (ví dụ 429, 503 theo giao thức HTTP) | Retry có backoff, deadline; tôn trọng `Retry-After` nếu có | Có thể hồi phục sau một khoảng chờ |
-| Lỗi validation, payload sai, điều kiện nghiệp vụ không thỏa | Trả lỗi cho caller, sửa dữ liệu trước khi thử lại | Gửi lại cùng dữ liệu thường vẫn thất bại |
-| Lỗi credential/certificate/authorization cố định | Xử lý cấu hình hoặc luồng làm mới credential hợp lệ | Reconnect liên tục không sửa lỗi gốc |
-| Mã lỗi xung đột nghiệp vụ (ví dụ 409) | Áp dụng hợp đồng API: đọc trạng thái, hòa giải hoặc từ chối | Không thể mặc định mọi xung đột là tạm thời |
-| Caller đã hủy hoặc quá deadline | Dừng lịch thử lại, giải phóng state và pending promise | Kết quả đến muộn có thể không còn hữu ích |
+| TCP not yet connected | Reconnect per policy; new requests wait boundedly or fail fast | No transport path yet; cannot assume any request ran |
+| Channel lost after send, no business ACK | Mark outcome **unknown**; query status or safely retry with idempotency key | Server may have committed |
+| Server reports overload/temporary unavailability (e.g., HTTP 429, 503) | Retry with backoff and deadline; honor `Retry-After` if present | Likely to recover after waiting |
+| Validation error, malformed payload, unmet business condition | Return error to caller, fix data before retrying | Resending the same data will usually keep failing |
+| Permanent credential/certificate/authorization error | Fix configuration or run valid credential refresh flow | Repeatedly reconnecting will not fix root cause |
+| Business conflict code (e.g., 409) | Follow API contract: read state, reconcile, or reject | Cannot assume every conflict is transient |
+| Caller cancelled or deadline exceeded | Stop retry schedule, release state and pending promise | Late results may no longer be useful |
 
-Các mã HTTP chỉ là **ví dụ phân loại**. Nếu ứng dụng dùng giao thức nhị phân tùy chỉnh trên TCP/UDP, cần định nghĩa mã lỗi tương đương, ACK và hợp đồng retry ngay trong protocol.
+HTTP codes are merely **classification examples**. If the application uses a custom binary protocol over TCP/UDP, define equivalent error codes, ACKs, and retry contracts directly in the protocol.
 
-### 5.2. Phân biệt ba loại an toàn của thao tác
+### 5.2. Distinguish Three Operation Safety Levels
 
-- **Đọc không gây tác dụng phụ:** thường có thể retry, miễn là hợp đồng cho phép và caller chấp nhận tính nhất quán của dữ liệu.
-- **Thao tác idempotent:** gọi lại nhiều lần với cùng ý định cho cùng hiệu ứng mong muốn, ví dụ đặt giá trị cấu hình thành `enabled=true`. Cần kiểm tra tiền điều kiện và phiên bản khi có cập nhật đồng thời.
-- **Thao tác không idempotent:** ví dụ “cộng thêm 100”, “tạo đơn mới” hoặc “trừ tiền”. Chỉ retry tự động nếu server hỗ trợ **idempotency key/deduplication** đáng tin cậy, hoặc có cơ chế kiểm tra trạng thái đủ mạnh.
+- **Side-effect-free reads:** generally safe to retry, provided the contract allows it and the caller accepts data consistency semantics.
+- **Idempotent operations:** calling multiple times with the same intent yields the same desired effect, e.g., setting a config flag to `enabled=true`. Check preconditions and versions under concurrent updates.
+- **Non-idempotent operations:** e.g., "add 100", "create new order", or "debit funds". Retry automatically only if the server supports reliable **idempotency keys/deduplication**, or has a strong status-checking mechanism.
 
-Đối với một thao tác không idempotent, **cùng `requestId`** chỉ giúp an toàn khi **server thực sự ràng buộc `requestId` với việc thực thi một lần**. Client tự gắn ID nhưng server bỏ qua ID không tạo ra bảo đảm chống trùng.
+For a non-idempotent operation, the **same `requestId`** is safe only when the **server genuinely binds `requestId` to execute-once semantics**. The client attaching an ID that the server ignores provides no deduplication guarantee.
 
-### 5.3. Thiết kế bộ retry nghiệp vụ
+### 5.3. Designing a Business Retry Engine
 
-Một bộ retry nghiệp vụ tối thiểu nên lưu:
+At a minimum, a business retry engine should store:
 
-- `requestId`, loại thao tác, payload/hàm băm payload và chính sách replay.
-- `deadline` tổng cho thao tác, không chỉ timeout từng attempt; `maxAttempts` hữu hạn.
-- Mã lỗi cuối cùng, số lần thử, backoff/jitter và trạng thái `PENDING / SUCCEEDED / FAILED / UNKNOWN / CANCELLED`.
-- `requestId → promise/callback` để ghép phản hồi inbound theo ID; phản hồi trễ phải được nhận diện thay vì hoàn thành nhầm request khác.
-- Chính sách khi `APP_READY` chưa có: fail fast hoặc đợi trong hàng đợi có dung lượng và deadline giới hạn.
+- `requestId`, operation type, payload/payload hash, and replay policy.
+- Overall `deadline` for the operation, not just per-attempt timeout; finite `maxAttempts`.
+- Last error code, attempt count, backoff/jitter, and state `PENDING / SUCCEEDED / FAILED / UNKNOWN / CANCELLED`.
+- `requestId → promise/callback` to correlate inbound replies by ID; late replies must be recognized rather than completing a different request.
+- Policy when `APP_READY` is absent: fail fast or wait in a queue with bounded capacity and deadline.
 
-Ví dụ dưới là **pseudocode cho tầng nghiệp vụ**; `sendOnce` là hàm bất đồng bộ phải đưa request lên một channel đã `APP_READY`. `isRetrySafe` phụ thuộc hợp đồng API/server, không được suy ra chỉ từ việc có kết nối mới.
+The example below is **pseudocode for the business layer**; `sendOnce` is an async function that must send the request over an `APP_READY` channel. `isRetrySafe` depends on the API/server contract and must never be inferred solely from having a new connection.
 
 ~~~text
 execute(command):
-    requestId = command.requestId      # Giữ nguyên qua mọi attempt
+    requestId = command.requestId      # Kept identical across attempts
     deadline  = now + overallTimeout
     attempt   = 1
 
@@ -231,14 +231,14 @@ execute(command):
             finishWithTimeoutOrUnknown()
             return
         if not appReady:
-            waitBoundedUntilReadyOrFail() # không chờ vô hạn
+            waitBoundedUntilReadyOrFail() # never wait unboundedly
             return
 
         sendOnce(command, requestId).whenComplete(reply, error):
-            if reply xác nhận đã commit:
+            if reply confirms committed:
                 completeSuccess(reply)
                 return
-            if lỗi không thể retry:
+            if non-retryable error:
                 completeFailure(error/reply)
                 return
             if not isRetrySafe(command, serverContract):
@@ -258,13 +258,13 @@ execute(command):
     sendAttempt()
 ~~~
 
-Lưu ý: `whenComplete` có thể chạy trên thread hoàn tất future. Khi nó cập nhật bộ đếm, map request hoặc timer do EventLoop sở hữu, phải chuyển tiếp công việc bằng `eventLoop.execute(...)` để duy trì đúng tính tuần tự. Phần đợi channel sẵn sàng cũng phải là non-blocking; tuyệt đối tránh `sync()`, `await()` hoặc `sleep()` trong handler.
+Note: `whenComplete` may run on the thread that completes the future. When it updates counters, request maps, or timers owned by the EventLoop, dispatch the work via `eventLoop.execute(...)` to maintain strict serialization. Waiting for channel readiness must also be non-blocking; strictly avoid `sync()`, `await()`, or `sleep()` in handlers.
 
-**Giới hạn retry theo tổng ngân sách.** Ví dụ deadline 5 giây, tối đa 3 lần gửi, mỗi attempt có timeout riêng tối đa bằng thời gian còn lại. Sau deadline, request có thể ở trạng thái `UNKNOWN` nếu outcome ambiguous; không báo “chưa thực hiện” chỉ vì client đã timeout. Retry storm từ nhiều client có thể làm server quá tải nặng hơn, vì thế cần jitter, circuit breaker hoặc giới hạn concurrency ở cấp dịch vụ nếu cần.
+**Bound retries by an overall budget.** For example, a 5-second deadline, max 3 sends, each attempt capped at the remaining time. After the deadline, a request may end in `UNKNOWN` if the outcome is ambiguous; do not report "not executed" merely because the client timed out. Retry storms from many clients can overload a server further, so apply jitter, circuit breakers, or service-level concurrency caps as needed.
 
-## 6. Làm cho retry nghiệp vụ an toàn: idempotency và tra cứu trạng thái
+## 6. Making Business Retries Safe: Idempotency and Status Lookup
 
-Với thao tác “thanh toán đơn”, một giao thức có thể yêu cầu:
+For a "pay order" operation, a protocol might specify:
 
 ~~~text
 Request:
@@ -280,105 +280,105 @@ Response:
   transactionId: "txn-20481"
 ~~~
 
-Client giữ nguyên `requestId` và nội dung logic khi retry. Server xử lý atomically theo một khóa chống trùng trong phạm vi đúng tenant/khách hàng/loại thao tác:
+The client keeps the same `requestId` and logical content across retries. The server processes atomically using a deduplication key scoped to the right tenant/customer/operation type:
 
-1. Tìm record `(tenant, requestId)` trong kho có ràng buộc unique.
-2. Nếu đã hoàn tất và payload tương ứng khớp, trả **kết quả đã lưu** mà không lặp lại tác dụng phụ.
-3. Nếu cùng key nhưng payload khác, trả lỗi xung đột; không tái sử dụng một key cho nghiệp vụ khác.
-4. Nếu lần đầu, chiếm quyền xử lý một cách atomic, thực thi thao tác và lưu trạng thái/kết quả theo một cơ chế nhất quán.
-5. Nếu còn `IN_PROGRESS`, định nghĩa rõ chờ, báo “đang xử lý”, hoặc tra cứu lại sau; không thực hiện song song lần thứ hai.
+1. Look up record `(tenant, requestId)` in a store with a unique constraint.
+2. If already completed and the payload matches, return the **stored result** without repeating side effects.
+3. If the same key has a different payload, return a conflict error; never reuse one key for a different operation.
+4. If this is the first time, claim execution atomically, run the operation, and store state/result consistently.
+5. If still `IN_PROGRESS`, clearly define whether to wait, return "in progress," or query later; do not execute a second time concurrently.
 
-**Ranh giới transaction rất quan trọng.** Nếu thao tác nghiệp vụ và record dedup ở cùng database, có thể dùng transaction và unique constraint để ràng buộc chúng. Nếu tác dụng phụ nằm tại một hệ thống bên ngoài (ví dụ cổng thanh toán), cần truyền idempotency key xuống chính hệ thống đó hoặc dùng mô hình outbox/inbox và reconciliation phù hợp; chỉ lưu key trong bộ nhớ hoặc Redis mà không phối hợp với side effect có thể vẫn bị nhân đôi sau crash.
+**Transaction boundaries are critical.** If the business operation and dedup record live in the same database, a transaction and unique constraint can bind them together. If side effects occur in an external system (such as a payment gateway), propagate the idempotency key down to that system or use an outbox/inbox pattern and appropriate reconciliation; storing keys only in memory or Redis without coordinating side effects can still duplicate actions after a crash.
 
-Cần có chính sách **thời gian lưu key đủ dài** so với thời gian retry và khả năng phản hồi muộn, giới hạn dung lượng storage, kiểm soát phạm vi key theo tenant và quyền truy cập. Hết TTL quá sớm cho phép một retry cũ trở thành thao tác mới.
+Establish a **key retention/TTL policy longer** than the client's full retry and reconciliation window, including prolonged offline periods. Once TTL expires and the record is purged, an old request could be treated as new and re-executed. For money, orders, permissions, or high-impact actions, design longer retention and business keys, possibly preserving audit records long-term. TTL is not an absolute safety guarantee if clients can send unexpectedly late retries.
 
-Các thuật ngữ delivery hay gặp:
+Common delivery terms:
 
-| Khái niệm | Ý nghĩa thực tế |
+| Term | Practical Meaning |
 | --- | --- |
-| **At-most-once** | Không chủ động phát lại khi kết quả mơ hồ; có thể mất thao tác hoặc không biết outcome |
-| **At-least-once** | Phát lại đến khi xác nhận hoặc hết budget; thao tác có thể được nhận nhiều lần |
-| **Effectively-once** | Cho phép giao hàng lặp nhưng server chống trùng để tác dụng phụ quan sát được chỉ xảy ra một lần trong phạm vi cam kết |
-| **Exactly-once end-to-end** | Yêu cầu các bảo đảm giao dịch/phối hợp rất mạnh; không tự xuất hiện nhờ TCP, Netty, reconnect hoặc một requestId |
+| **At-most-once** | Does not proactively resend on ambiguous outcomes; operations may be lost or have unknown outcomes |
+| **At-least-once** | Resends until confirmed or budget exhausted; operations may be received multiple times |
+| **Effectively-once** | Allows duplicate deliveries while the server deduplicates so observable side effects happen only once within the guaranteed scope |
+| **Exactly-once end-to-end** | Requires very strong transactional/coordination guarantees; does not arise automatically from TCP, Netty, reconnect, or a requestId |
 
-Trong nhiều hệ thống thực tế, **at-least-once delivery + idempotent processing** là tổ hợp phù hợp, nhưng phạm vi và thời hạn chống trùng phải được ghi rõ trong hợp đồng API.
+In many real systems, **at-least-once delivery + idempotent processing** is the right combination, though the deduplication scope and retention duration must be documented in the API contract.
 
-## 7. Kết nối lại và retry nghiệp vụ phối hợp như thế nào?
+## 7. How Reconnecting and Business Retries Coordinate
 
-Hai tầng giao tiếp qua một tín hiệu trạng thái sẵn sàng, không chia sẻ quyền quyết định gửi lại request:
+The two layers communicate via a readiness signal without sharing authority over request resending:
 
 ~~~mermaid
 flowchart TD
-    A[Channel đóng / Connect thất bại] --> B[Transport: lập lịch reconnect]
-    B --> C{TCP, TLS, auth đã sẵn sàng?}
-    C -->|Chưa| B
-    C -->|Rồi| D[Phát APP_READY]
-    D --> E[Request manager xem xét pending]
-    E --> F{Kết quả yêu cầu cũ đã rõ?}
-    F -->|Đã xác nhận thành công| G[Hoàn tất, không gửi lại]
-    F -->|Lỗi không retry| H[Trả lỗi]
-    F -->|Chưa rõ| I{Có bảo đảm replay an toàn?}
-    I -->|Không| J[Tra cứu trạng thái / xử lý UNKNOWN]
-    I -->|Có| K{Còn deadline và retry budget?}
-    K -->|Không| J
-    K -->|Có| L[Gửi lại cùng requestId]
-    L --> M[Đối chiếu ACK theo requestId]
+    A[Channel closed / Connect failed] --> B[Transport: schedule reconnect]
+    B --> C{TCP, TLS, auth ready?}
+    C -->|No| B
+    C -->|Yes| D[Emit APP_READY]
+    D --> E[Request manager inspects pending]
+    E --> F{Old request outcome known?}
+    F -->|Confirmed success| G[Complete, do not resend]
+    F -->|Non-retryable error| H[Return error]
+    F -->|Unknown| I{Safe replay guarantee exists?}
+    I -->|No| J[Query status / handle UNKNOWN]
+    I -->|Yes| K{Deadline and retry budget left?}
+    K -->|No| J
+    K -->|Yes| L[Resend with same requestId]
+    L --> M[Match ACK by requestId]
 ~~~
 
-Một mẫu phân quyền rõ ràng:
+A clean separation of responsibilities:
 
-- **Transport manager:** tạo/đóng channel, reconnect, TLS, auth, tín hiệu `APP_READY`, trạng thái `STOPPED`. Không tự replay payload nghiệp vụ.
-- **Request manager:** cấp và theo dõi `requestId`, timeout, correlation, số lần gửi, hủy và quyết định `retry/UNKNOWN`. Chỉ gửi qua channel đã sẵn sàng.
-- **Server business handler:** xác thực yêu cầu, kiểm soát idempotency, lưu kết quả/biên nhận, trả ACK có ý nghĩa rõ.
-- **Observability:** ghi log và metric của hai tầng với tên riêng để biết vấn đề là kết nối hay xử lý nghiệp vụ.
+- **Transport manager:** creates/closes channels, reconnects, handles TLS/auth, emits `APP_READY`, manages `STOPPED` state. Never replays business payloads itself.
+- **Request manager:** allocates and tracks `requestId`, timeouts, correlation, attempt counts, cancellation, and `retry/UNKNOWN` decisions. Sends only over a ready channel.
+- **Server business handler:** authenticates requests, enforces idempotency, stores results/receipts, returns unambiguous ACKs.
+- **Observability:** logs and records metrics for both layers under separate names to tell connection problems apart from business processing issues.
 
-Nếu có queue chờ khi mất kết nối, cần phân biệt **request chưa từng gửi** với **request đã write nhưng chưa được xác nhận**. Trường hợp đầu có thể gửi khi `APP_READY`, còn trường hợp sau phải đi qua chính sách outcome ambiguous; không thể đơn giản “đổ lại tất cả pending” khi channel mới xuất hiện.
+If using a queue while disconnected, distinguish **requests never sent** from **requests written but unconfirmed**. The former can be sent once `APP_READY` fires, while the latter must pass through the ambiguous-outcome policy; you cannot simply "flush all pending items" onto a new channel.
 
-## 8. Các bẫy Netty thường gặp
+## 8. Common Netty Traps
 
-**1. Retry trong `channelInactive()` cho mọi request đang pending.** Sự kiện này chỉ báo transport đóng; request có thể đã commit phía server. Cách đúng: phát tín hiệu mất kết nối, để request manager đánh giá replay safety và trạng thái từng request.
+**1. Retrying inside `channelInactive()` for all pending requests.** This event only reports transport closure; requests may have already committed on the server. Proper approach: emit a disconnect signal and let the request manager evaluate replay safety and each request's state.
 
-**2. Dùng `writeAndFlush().addListener(...)` làm ACK nghiệp vụ.** Listener chỉ theo dõi write future. Với giao thức request–response, cần một handler inbound giải mã `requestId` và kết quả để hoàn tất promise logic. Một request timeout không chứng minh thao tác đã thất bại phía server.
+**2. Using `writeAndFlush().addListener(...)` as a business ACK.** That listener only tracks the write future. For request–response protocols, an inbound handler must decode `requestId` and the result to complete the logical promise. A request timeout does not prove the server failed to execute the operation.
 
-**3. Gọi `Bootstrap.connect(...)` từ nhiều callback mất kết nối.** Connect lỗi, `channelInactive` và `closeFuture` có thể cùng kích hoạt. Điều phối qua một state machine single-flight, ưu tiên một nguồn lifecycle đáng tin cậy và chặn timer trùng.
+**3. Calling `Bootstrap.connect(...)` from multiple disconnect callbacks.** Connect errors, `channelInactive`, and `closeFuture` can fire together. Coordinate through a single-flight state machine, rely on one trusted lifecycle hook, and prevent duplicate timers.
 
-**4. `Thread.sleep` hoặc retry vòng `while` trong EventLoop.** Điều này chặn xử lý các channel khác trong cùng event loop, kéo dài latency, gây timeout dây chuyền. Dùng `schedule(...)` và callback bất đồng bộ.
+**4. `Thread.sleep` or `while`-loop retries on the EventLoop.** This blocks all other channels sharing that event loop, increases latency, and triggers cascading timeouts. Use `schedule(...)` and async callbacks.
 
-**5. Buffer lệnh không giới hạn trong thời gian offline.** Mất mạng lâu sẽ làm tăng heap/direct memory; với `ByteBuf` phải tuân thủ reference counting và release đúng owner. Chỉ giữ payload khi có lý do, có giới hạn byte/số request/deadline; nếu cần giữ payload lâu, hãy lưu dạng dữ liệu sở hữu rõ ràng thay vì giữ `ByteBuf` chưa giải phóng.
+**5. Unbounded command buffering while offline.** Long outages inflate heap/direct memory; for `ByteBuf`, respect reference counting and release by owner. Buffer payloads only with justification, bounded bytes/count/deadlines; for longer retention, store owned data structures instead of holding unreleased `ByteBuf` instances.
 
-**6. Gửi tiếp dù channel không writable.** Khi `Channel.isWritable()` báo false, áp dụng backpressure (giới hạn producer, queue hoặc fail fast tùy hợp đồng); reconnect không giải quyết được mọi tình huống quá tải outbound. Quan sát `channelWritabilityChanged` và watermarks thích hợp.
+**6. Continuing to send when the channel is not writable.** When `Channel.isWritable()` returns false, apply backpressure (throttle producers, queue boundedly, or fail fast per contract); reconnecting does not solve outbound overload. Observe `channelWritabilityChanged` and appropriate watermarks.
 
-**7. Kết nối TCP xong là gửi ngay nghiệp vụ.** `SslHandler.handshakeFuture()` và các bước xác thực/khởi tạo phiên phải thành công trước khi đánh dấu `APP_READY`. Nếu server giữ trạng thái phiên trong bộ nhớ, cần biết phiên mới có tiếp tục được các subscription hoặc request cũ hay không.
+**7. Sending business traffic as soon as TCP connects.** `SslHandler.handshakeFuture()` and auth/session setup must finish before marking `APP_READY`. If the server holds in-memory session state, clarify whether a new session can resume previous subscriptions or requests.
 
-**8. Không hủy retry sau khi caller hủy hoặc request đã hoàn thành.** Phản hồi muộn có thể đến sau timeout, hoặc nhiều attempt cùng trả lời. Dùng trạng thái hoàn tất một lần, correlation theo ID, hủy timer còn thừa và tránh hoàn thành hai lần.
+**8. Failing to cancel retries after caller cancellation or completion.** Late responses may arrive after timeouts, or multiple attempts may answer. Use single-completion state, ID correlation, cancel leftover timers, and avoid double completion.
 
-## 9. Kịch bản kiểm tra và tiêu chí quan sát
+## 9. Test Scenarios and Observability Criteria
 
-Có thể dùng `EmbeddedChannel` để kiểm tra handler/correlation/giải phóng `ByteBuf`, kết hợp scheduler hoặc fake transport để kiểm tra state machine và chính sách retry. Những hành vi thật của TCP/TLS, connect timeout và lỗi mạng cần integration test với server giả lập hoặc proxy điều khiển lỗi.
+Use `EmbeddedChannel` to test handlers/correlation/`ByteBuf` release, paired with a controllable scheduler or fake transport to verify state machines and retry policies. Real TCP/TLS behavior, connect timeouts, and network errors require integration tests with mock servers or fault-injecting proxies.
 
-| Kịch bản kiểm thử | Kỳ vọng |
+| Test Scenario | Expectation |
 | --- | --- |
-| Connect thất bại liên tục | Chỉ một connect đang chạy, số lần thử tăng, delay có giới hạn và jitter, không chặn EventLoop |
-| TCP connect thành công nhưng TLS/auth lỗi | Không phát `APP_READY`; phân loại lỗi để ngừng hoặc retry đúng chính sách |
-| Channel đóng khi không có request | Reconnect theo backoff; không tạo request nghiệp vụ mới |
-| Server commit lệnh rồi mất ACK | Client đánh dấu `UNKNOWN`; nếu retry với cùng idempotency key, server trả kết quả cũ và không commit lần hai |
-| Server trả lỗi validation | Không retry; chuyển lỗi cho caller |
-| Phản hồi đến sau timeout | Không hoàn thành nhầm một request mới; quyết định ghi nhận kết quả trễ theo hợp đồng |
-| Channel chưa ready và queue chạm ngưỡng | Fail fast hoặc backpressure có kiểm soát; không tăng bộ nhớ vô hạn |
-| Shutdown trong lúc timer đang chờ | Timer bị hủy; không tạo connect mới |
+| Connect fails repeatedly | Only one active connect, attempt count rises, delays are bounded with jitter, EventLoop unblocked |
+| TCP connects but TLS/auth fails | Does not emit `APP_READY`; classifies error to stop or retry per policy |
+| Channel closes with no active requests | Reconnects with backoff; generates no new business requests |
+| Server commits command then loses ACK | Client marks `UNKNOWN`; if retried with same idempotency key, server returns old result without committing twice |
+| Server returns validation error | Does not retry; propagates error to caller |
+| Reply arrives after timeout | Does not wrongly complete a new request; records late result per contract |
+| Channel not ready and queue reaches limit | Fails fast or applies controlled backpressure; memory stays bounded |
+| Shutdown while timer is pending | Timer cancelled; no new connect started |
 
-Nên tách metric như `connect_attempt_total`, `reconnect_delay_ms`, `channel_ready`, `request_attempt_total{operation}`, `request_timeout_total`, `request_unknown_total`, `idempotency_dedup_hit_total`. Log có thể liên kết `channelId`, `requestId`, `attempt` và trace ID, nhưng không ghi credential, token hoặc payload nhạy cảm. Quan sát tỷ lệ request phải retry giúp phát hiện lỗi mạng; tỷ lệ dedup hit giúp phát hiện ACK thất lạc hoặc client retry quá mức.
+Separate metrics such as `connect_attempt_total`, `reconnect_delay_ms`, `channel_ready`, `request_attempt_total{operation}`, `request_timeout_total`, `request_unknown_total`, `idempotency_dedup_hit_total`. Logs can link `channelId`, `requestId`, `attempt`, and trace IDs, without logging credentials, tokens, or sensitive payloads. Monitoring retry rates reveals network instability; dedup hit rates reveal lost ACKs or excessive client retries.
 
-## 10. Tình huống thực hành: tạo đơn hàng khi mạng gián đoạn
+## 10. Practice Scenario: Creating an Order Over an Interrupted Network
 
-Giả sử mobile gateway dùng Netty gửi lệnh `CreateOrder(id=O-317, requestId=R-317)` đến Order Service. API đã cam kết idempotency theo `(tenantId, requestId)` trong 24 giờ. Client đặt deadline 8 giây, tối đa 3 lần gửi và timeout phản hồi riêng cho từng attempt.
+Suppose a mobile gateway uses Netty to send `CreateOrder(id=O-317, requestId=R-317)` to an Order Service. The API guarantees idempotency by `(tenantId, requestId)` for 24 hours. The client sets an 8-second deadline, max 3 send attempts, and a per-attempt response timeout.
 
-1. `APP_READY` trên channel A. Client gửi lệnh R-317, attempt 1.
-2. `writeAndFlush` thành công, server commit đơn; channel A đóng trước khi ACK đến client. Request manager đánh dấu kết quả chưa rõ.
-3. Transport manager lên lịch reconnect với jitter, tạo channel B và chờ TLS + xác thực xong mới phát `APP_READY`.
-4. Request manager kiểm tra deadline, budget và hợp đồng idempotency. Nếu vẫn hợp lệ, gửi **cùng R-317 và cùng payload** trên B ở attempt 2. Nếu đã hết deadline, kết thúc ở trạng thái `UNKNOWN` và cung cấp cách tra cứu.
-5. Server nhìn thấy R-317 đã commit, trả lại `orderId` đã lưu; không tạo đơn mới. Client hoàn tất promise một lần và hủy timer còn thừa.
+1. `APP_READY` on channel A. Client sends command R-317, attempt 1.
+2. `writeAndFlush` succeeds, server commits the order; channel A closes before the ACK reaches the client. Request manager marks the outcome unknown.
+3. Transport manager schedules reconnect with jitter, creates channel B, and waits for TLS + auth before emitting `APP_READY`.
+4. Request manager checks deadline, budget, and idempotency contract. If still valid, sends **the same R-317 and same payload** on B as attempt 2. If deadline expired, finishes as `UNKNOWN` and provides a lookup path.
+5. Server sees R-317 already committed and returns the stored `orderId`; no duplicate order is created. Client completes the promise once and cancels leftover timers.
 
-Đổi duy nhất một giả thiết: **server không chống trùng và không hỗ trợ tra cứu**. Khi đó bước 4 không thể tự động gửi lại an toàn, dù reconnect đã thành công. Hệ thống phải trả outcome không chắc chắn và chuyển sang cơ chế hòa giải nghiệp vụ; việc “thử lại cho đến khi có phản hồi” có thể sinh đơn trùng.
+Change just one assumption: **the server does not deduplicate and provides no lookup**. Then step 4 cannot safely retry automatically, even after a successful reconnect. The system must return an uncertain outcome and hand off to business reconciliation; "retrying until a response arrives" risks duplicate orders.
 
-**Tự kiểm tra:** nếu `ChannelFuture` của write hoàn tất thành công nhưng ACK nghiệp vụ timeout, bạn biết chắc điều gì? Bạn biết thao tác ghi outbound đã hoàn thành theo tầng Netty; bạn **chưa** biết lệnh đã được thực thi/commit hay chưa. Hành động tiếp theo phụ thuộc hợp đồng idempotency, khả năng truy vấn trạng thái và deadline của thao tác, không phụ thuộc riêng việc reconnect có thành công hay không.
+**Self-check:** if a write `ChannelFuture` completes successfully yet the business ACK times out, what do you know for sure? You know the outbound write finished at the Netty layer; you **do not** yet know whether the command ran/committed. Next actions depend on the idempotency contract, status query capability, and operation deadline—not merely on whether reconnecting succeeded.

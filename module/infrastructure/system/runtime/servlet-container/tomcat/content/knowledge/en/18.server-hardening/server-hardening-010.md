@@ -1,52 +1,52 @@
-# Bảo vệ tệp tạm, log và dữ liệu nhạy cảm
+# Protecting Temporary Files, Logs, and Sensitive Data
 
-Apache Tomcat là servlet container phục vụ ứng dụng web Java. Ngoài Connector, vòng đời Servlet và WAR, một instance còn phải đọc và tạo nhiều file: file tạm khi upload, JSP đã biên dịch, session serialized, log truy cập, log ứng dụng và cấu hình chứa credential. Nếu quyền filesystem quá rộng hoặc ứng dụng ghi dữ liệu nhạy cảm sai chỗ, những file này có thể trở thành nguồn rò rỉ hoặc điểm duy trì tấn công sau khi một ứng dụng bị xâm nhập.
+Apache Tomcat is a servlet container serving Java web applications. Beyond Connectors, Servlet lifecycles, and WARs, an instance also reads and creates many files: temporary upload files, compiled JSPs, serialized sessions, access logs, application logs, and configurations containing credentials. If filesystem permissions are too broad or an application writes sensitive data to the wrong place, these files can become leakage sources or persistence points after an application is compromised.
 
-**Bảo vệ file không chỉ là đặt chmod cho một thư mục.** Cần biết dữ liệu nào tồn tại, ai được đọc/ghi, thời gian lưu, nơi backup và đường dẫn nào có thể bị truy cập qua HTTP. Trong Tomcat 11, một thiết kế tốt thường để tiến trình Tomcat **đọc code/config nhưng không tự sửa**, và chỉ cấp quyền ghi cho `logs`, `temp`, `work` và vùng lưu trữ nghiệp vụ thật sự cần thiết.
+**Protecting files is not just running `chmod` on one directory.** You need to know what data exists, who can read/write it, retention durations, backup destinations, and which paths are reachable over HTTP. In Tomcat 11, a sound design lets the Tomcat process **read code/configs without modifying them**, granting write permissions only to `logs`, `temp`, `work`, and genuinely required business storage areas.
 
-Bài này tập trung vào bảo vệ tệp tạm, log và secret trong vận hành Tomcat: `CATALINA_HOME`/`CATALINA_BASE`, phân quyền Linux/Windows, systemd/container sandbox, multipart upload, JULI/AccessLogValve, secret ở JNDI/TLS, session/heap dumps, retention, kiểm thử và xử lý sự cố production.
+This lesson focuses on protecting temporary files, logs, and secrets in Tomcat operations: `CATALINA_HOME`/`CATALINA_BASE`, Linux/Windows permissions, systemd/container sandboxing, multipart uploads, JULI/`AccessLogValve`, JNDI/TLS secrets, session/heap dumps, retention, testing, and production troubleshooting.
 
-## 1. Mô hình đe dọa
+## 1. Threat model
 
-### 1.1. Những rủi ro điển hình
+### 1.1. Typical risks
 
-| Rủi ro | Ví dụ | Tác động |
+| Risk | Example | Impact |
 |---|---|---|
-| Quyền đọc quá rộng | User OS khác đọc `server.xml`, logs hoặc keystore | Lộ database password/token/PII |
-| Quyền ghi quá rộng | Tomcat bị RCE và sửa `webapps` hoặc `conf` | Cấy mã độc, duy trì truy cập |
-| Upload path traversal | Filename do client gửi là `../../conf/server.xml` | Ghi đè file ngoài vùng cho phép |
-| Tệp tạm còn sót | Upload bị ngắt hoặc process bị kill | Rò dữ liệu, cạn disk |
-| Log chứa secret | Ghi query string, Cookie, Authorization header | Lộ session ID, API token |
-| Log tăng không giới hạn | Debug/stack trace liên tục, không retention | Disk full, lỗi upload/ghi log/JSP |
-| File dump bị lấy cắp | Heap dump chứa token, session object | Lộ dữ liệu tồn tại trong RAM |
-| Backup thiếu kiểm soát | Copy nguyên `CATALINA_BASE` sang bucket public | Nhân bản dữ liệu nhạy cảm |
-| Symlink và file race | Directory tạm cho nhiều account ghi | Thoát ra ngoài storage root |
-| Dữ liệu serialized bị sửa | File session persistence bị ghi trái phép | Rủi ro mất trạng thái/deserialization |
+| Overly broad read permissions | Another OS user reads `server.xml`, logs, or keystores | Leaks DB passwords/tokens/PII |
+| Overly broad write permissions | Tomcat suffers RCE and modifies `webapps` or `conf` | Plants malware, establishes persistence |
+| Upload path traversal | Client-sent filename `../../conf/server.xml` | Overwrites files outside permitted zone |
+| Leftover temporary files | Aborted upload or killed process | Data leakage, disk exhaustion |
+| Logs containing secrets | Logging query strings, Cookies, Authorization headers | Leaks session IDs, API tokens |
+| Unbounded log growth | Continuous debug/stack traces without retention | Disk full; upload/logging/JSP failures |
+| Stolen dump files | Heap dump holds tokens or session objects | Exposes data present in RAM |
+| Uncontrolled backups | Copying entire `CATALINA_BASE` to a public bucket | Replicates sensitive data |
+| Symlinks and file races | Temp directory writable by multiple accounts | Escapes storage root |
+| Tampered serialized data | Session persistence file written without authorization | State tampering / deserialization risks |
 
-### 1.2. Phòng thủ nhiều lớp
+### 1.2. Defense in depth
 
-Một kiến trúc đủ mạnh cần kết hợp:
+A robust architecture combines:
 
-1. **Service account riêng** cho Tomcat, không chạy root hoặc Administrator.
-2. **Least privilege:** tách quyền của runtime khỏi quyền deploy và quản trị.
-3. **Không public** file tạm, log, backup, certificate/key hoặc diagnostic.
-4. **Input validation:** kiểm soát filename, MIME/content, size, số lượng và path.
-5. **Logging an toàn:** chỉ ghi field được phép, redaction trước khi ghi.
-6. **Quản lý vòng đời:** retention, cleanup, rotation, backup và revoke.
-7. **Giám sát:** free disk, inode, old temp files, log growth và file permissions.
-8. **Kiểm thử:** chạy với đúng identity của service account, không chỉ kiểm tra bằng user admin.
+1. **Dedicated service account** for Tomcat, never root or Administrator.
+2. **Least privilege:** separating runtime permissions from deployment and administrative permissions.
+3. **No public exposure** of temp files, logs, backups, certificates/keys, or diagnostics.
+4. **Input validation:** enforcing filename, MIME/content, size, count, and path checks.
+5. **Safe logging:** logging only permitted fields with pre-write redaction.
+6. **Lifecycle management:** retention, cleanup, rotation, backups, and revocation.
+7. **Monitoring:** free disk, inodes, old temp files, log growth, and file permissions.
+8. **Testing:** running checks as the actual service identity, not only as an admin user.
 
-Không có một thuộc tính Connector/Context nào thay thế toàn bộ các lớp trên.
+No single Connector/Context attribute replaces these layered controls.
 
-## 2. Bản đồ file và thư mục Tomcat
+## 2. Map of Tomcat files and directories
 
-### 2.1. Phân biệt CATALINA_HOME và CATALINA_BASE
+### 2.1. Distinguishing CATALINA_HOME and CATALINA_BASE
 
-- `CATALINA_HOME` trỏ tới bộ cài Tomcat, ví dụ `bin` và `lib` của container.
-- `CATALINA_BASE` trỏ tới dữ liệu và cấu hình của một instance: `conf`, `logs`, `temp`, `work` và `webapps`.
-- Khi không tách instance riêng, `CATALINA_BASE` thường bằng `CATALINA_HOME`.
+- `CATALINA_HOME` points to the Tomcat installation, such as container `bin` and `lib`.
+- `CATALINA_BASE` points to an instance's data and configuration: `conf`, `logs`, `temp`, `work`, and `webapps`.
+- When instances are not separated, `CATALINA_BASE` typically equals `CATALINA_HOME`.
 
-Ví dụ trên Linux:
+Linux example:
 
 ~~~text
 /opt/tomcat/                       <- CATALINA_HOME
@@ -62,28 +62,28 @@ Ví dụ trên Linux:
     work/
 ~~~
 
-Tách hai thư mục giúp nâng Tomcat mà không sửa trực tiếp cấu hình instance, đồng thời phân quyền riêng cho từng vùng.
+Separating the two lets you upgrade Tomcat without directly altering instance configurations, while assigning distinct permissions to each area.
 
-### 2.2. Bảng kiểm soát truy cập
+### 2.2. Access control table
 
-| Vị trí | Nội dung và mức nhạy cảm | Quyền ghi thường cần |
+| Location | Contents and sensitivity | Typically required write access |
 |---|---|---|
-| `HOME/bin`, `HOME/lib` | Script/JAR container, quyền cao | Administrator/deployment pipeline |
-| `BASE/conf` | `server.xml`, Context, Realm, secret refs | Administrator/config pipeline |
-| `BASE/lib` | JAR chung, JDBC driver | Administrator |
-| `BASE/webapps` | WAR, exploded application | Deployment pipeline; không nhất thiết runtime |
-| `BASE/logs` | JULI, access log, stdout tùy cách chạy | Tomcat/logging agent |
-| `BASE/temp` | JVM temp files, multipart upload trong một số trường hợp | Tomcat |
-| `BASE/work` | JSP generated code, per-app workDir, file session | Tomcat |
-| Vùng upload được duyệt ngoài webroot | Attachment, export, tài liệu | Chỉ service được ủy quyền |
-| Directory chứa heap/core dumps | Dữ liệu RAM và diagnostic | Admin/incident response |
-| Backup/archive | Bản sao cấu hình, log, dữ liệu | Backup service có quyền hạn chế |
+| `HOME/bin`, `HOME/lib` | Container scripts/JARs, high privilege | Administrator/deployment pipeline |
+| `BASE/conf` | `server.xml`, Contexts, Realms, secret refs | Administrator/config pipeline |
+| `BASE/lib` | Shared JARs, JDBC drivers | Administrator |
+| `BASE/webapps` | WARs, exploded applications | Deployment pipeline; not necessarily runtime |
+| `BASE/logs` | JULI, access logs, stdout depending on setup | Tomcat/logging agent |
+| `BASE/temp` | JVM temp files, multipart uploads in some cases | Tomcat |
+| `BASE/work` | JSP generated code, per-app `workDir`, file sessions | Tomcat |
+| Approved upload area outside webroot | Attachments, exports, documents | Only authorized service |
+| Heap/core dump directory | RAM contents and diagnostics | Admin/incident response |
+| Backups/archives | Copies of configs, logs, data | Restricted backup service |
 
-### 2.3. Hai loại thư mục tạm không giống nhau
+### 2.3. Two distinct kinds of temporary directories
 
-**JVM temp:** `java.io.tmpdir` thường được Tomcat startup script đặt thành `$CATALINA_BASE/temp`. Một số thao tác multipart hoặc library có thể dùng vị trí này.
+**JVM temp:** `java.io.tmpdir` is usually set by Tomcat startup scripts to `$CATALINA_BASE/temp`. Certain multipart operations or libraries use this location.
 
-**Servlet context tempdir:** `jakarta.servlet.context.tempdir` là attribute kiểu `java.io.File` được ServletContext cung cấp. Tomcat thường tạo nó dưới `$CATALINA_BASE/work` nếu không cấu hình `workDir` cho Context/Host.
+**Servlet context tempdir:** `jakarta.servlet.context.tempdir` is a `java.io.File` attribute provided by `ServletContext`. Tomcat typically creates it under `$CATALINA_BASE/work` unless `workDir` is configured on Context/Host.
 
 ~~~java
 String jvmTemp = System.getProperty("java.io.tmpdir");
@@ -92,43 +92,43 @@ File servletTemp = (File) servletContext.getAttribute(
         "jakarta.servlet.context.tempdir");
 ~~~
 
-Không giả định hai đường dẫn luôn giống nhau. Với **embedded Tomcat**, các startup script không nhất thiết đã cấu hình `java.io.tmpdir`; chương trình nhúng phải kiểm soát đường dẫn thực tế.
+Do not assume these two paths are always identical. With **embedded Tomcat**, startup scripts may not configure `java.io.tmpdir` automatically; the host program must manage the actual path.
 
-### 2.4. Những file dễ bị bỏ sót
+### 2.4. Easily overlooked files
 
-- `SESSIONS.ser` nếu Manager bật session persistence.
-- File JSP Java/class Jasper sinh dưới `work`.
-- File copy WAR khi Context bật `antiResourceLocking`.
-- Log của Logback/Log4j ở đường dẫn ngoài `logs`.
-- `catalina.out` hoặc stdout được service manager chuyển thành log.
-- File `hs_err_pid*.log`, heap dump, JFR hoặc core dump.
-- File export CSV/PDF chưa gửi xong.
-- File upload bị bỏ dở do client disconnect.
+- `SESSIONS.ser` when Manager enables session persistence.
+- JSP Java/class files generated by Jasper under `work`.
+- Copied WAR files when Context enables `antiResourceLocking`.
+- Logback/Log4j logs written outside `logs`.
+- `catalina.out` or stdout redirected to logs by a service manager.
+- `hs_err_pid*.log`, heap dumps, JFR recordings, or core dumps.
+- Partially written CSV/PDF export files.
+- Abandoned upload files from client disconnects.
 
-Hãy kiểm tra nơi file **thực sự được tạo**, thay vì chỉ suy ra từ tên thư mục.
+Verify where files are **actually created**, rather than inferring solely from directory names.
 
-## 3. Tách quyền runtime, deploy và quản trị trên Linux
+## 3. Separating runtime, deployment, and admin rights on Linux
 
-### 3.1. Vì sao Tomcat không nên chạy root?
+### 3.1. Why shouldn't Tomcat run as root?
 
-Nếu một WAR có lỗi thực thi mã, mã độc có thể sử dụng quyền của tiến trình Tomcat. Chạy bằng root sẽ mở rộng tác động tới cấu hình hệ thống, file của user khác và các service.
+If a WAR suffers a code execution vulnerability, malicious code inherits the privileges of the Tomcat process. Running as root expands impact across system configurations, other users' files, and other services.
 
-Tomcat Security Considerations khuyến nghị account chuyên dụng có quyền tối thiểu. Account này không nên được phép SSH/login từ xa nếu không cần.
+Tomcat Security Considerations recommends a dedicated least-privilege account. This account should not allow remote SSH/interactive login unless needed.
 
-### 3.2. Mô hình owner/group
+### 3.2. Owner/group model
 
-Trong triển khai **tắt autoDeploy và dùng pipeline riêng để phát hành**, có thể áp dụng:
+In a deployment that **disables `autoDeploy` and releases via a separate pipeline**, you can apply:
 
-- `HOME`, `BASE/conf`, `BASE/lib`, `BASE/webapps`: owner `root`, group `tomcat`, runtime đọc nhưng không được sửa.
-- `BASE/logs`, `BASE/temp`, `BASE/work`: owner `tomcat`, không cấp quyền world.
-- File secret: chỉ admin và service cần đọc; không cho account chạy WAR tự thay.
-- Data directory nghiệp vụ: tách khỏi `webapps`, có owner/ACL theo service cụ thể.
+- `HOME`, `BASE/conf`, `BASE/lib`, `BASE/webapps`: owner `root`, group `tomcat`; runtime reads without modifying.
+- `BASE/logs`, `BASE/temp`, `BASE/work`: owner `tomcat`; no world permissions.
+- Secret files: readable only by admins and the required service; runtime WAR cannot replace them.
+- Business data directories: separated from `webapps`, with per-service owner/ACLs.
 
-Nếu tổ chức đang dùng Tomcat Manager hoặc Host `autoDeploy` để triển khai động, không được tự ý khóa quyền ghi appBase khi chưa thay đổi quy trình deploy. Hardening phải phù hợp deployment model.
+If the organization relies on Tomcat Manager or Host `autoDeploy` for dynamic deployment, do not lock `appBase` write permissions without first updating the deployment workflow. Hardening must fit the deployment model.
 
-### 3.3. Lệnh mẫu
+### 3.3. Sample commands
 
-Chỉ áp dụng sau khi **xác minh đường dẫn, group và service account** trên staging:
+Apply only after **verifying paths, groups, and service accounts** in staging:
 
 ~~~bash
 sudo install -d -o tomcat -g tomcat -m 0700 \
@@ -145,15 +145,15 @@ sudo chown root:tomcat /srv/tomcat/base/conf/server.xml
 sudo chmod 0640 /srv/tomcat/base/conf/server.xml
 ~~~
 
-Các lệnh chỉ minh họa **một phần** cấu hình permission. Phải rà soát toàn bộ các file trong `conf`, certificate/private key, thư mục cha, symlink và ACL. Đừng dùng `chmod -R 777` hoặc `chown -R tomcat` lên toàn bộ Tomcat: chúng có thể cho kẻ tấn công đã chiếm quyền runtime sửa code/config.
+These commands illustrate only **part** of permission configuration. Review all files in `conf`, certificates/private keys, parent directories, symlinks, and ACLs. Never run `chmod -R 777` or `chown -R tomcat` across all of Tomcat: doing so lets an attacker who compromises runtime modify code and configs.
 
 ### 3.4. Umask
 
-`umask` giới hạn quyền được cấp cho file mới. Tomcat 11 documentation ghi startup scripts trên Unix thường đặt `umask 0027`; ví dụ hardening của Apache Tomcat Foundation dùng `007` với mô hình owner/group riêng.
+`umask` limits permissions granted on newly created files. Tomcat 11 documentation notes that Unix startup scripts normally set `umask 0027`; Apache Tomcat Foundation's hardening examples use `007` with a dedicated owner/group model.
 
-Có thể chọn `UMask=0077` trong systemd nếu chỉ service user cần đọc những file mới. Đây không phải giá trị bắt buộc cho mọi tổ chức: log collector có thể cần ACL đọc. **Quan sát file thực tế sau khi được tạo** thay vì chỉ kiểm tra biến umask.
+You may choose `UMask=0077` in systemd if only the service user needs to read new files. This is not mandatory everywhere: log collectors may require group-read ACLs. **Inspect actual files after creation** rather than checking the umask variable alone.
 
-### 3.5. Kiểm tra quyền theo toàn bộ đường dẫn
+### 3.5. Verifying permissions along the full path
 
 ~~~bash
 namei -l /srv/tomcat/base/conf/server.xml
@@ -161,32 +161,32 @@ ls -ld /srv/tomcat/base/{conf,lib,webapps,logs,temp,work}
 stat /srv/tomcat/base/conf/server.xml
 ~~~
 
-Các thư mục cha phải cho service account quyền traverse cần thiết. `ls -l` có thể chưa thể hiện đầy đủ ACL hoặc chính sách bind mount; dùng `getfacl` và kiểm tra effective permissions nếu filesystem hỗ trợ.
+Parent directories must grant the service account necessary traverse permissions. `ls -l` may not reveal extended ACLs or bind-mount policies; use `getfacl` and check effective permissions where supported.
 
-## 4. Windows, systemd và container
+## 4. Windows, systemd, and containers
 
-### 4.1. Windows Service và NTFS ACL
+### 4.1. Windows Service and NTFS ACLs
 
-Trên Windows, dùng NTFS ACL thay vì chmod. Nguyên tắc:
+On Windows, use NTFS ACLs instead of `chmod`. Principles:
 
-- Windows Service chạy dưới account ít quyền, không phải Administrator.
-- `conf`, `bin`, `lib`, WAR chỉ cho runtime đọc.
-- `logs`, `temp`, `work` và data store thật sự cần ghi.
-- Không cấp quyền Modify cho `Everyone` hoặc `Users` trên thư mục Tomcat.
-- Kiểm tra quyền kế thừa từ thư mục cha, service identity và file upload directory.
+- Windows Service runs under a low-privilege account, never Administrator.
+- `conf`, `bin`, `lib`, and WARs are read-only at runtime.
+- `logs`, `temp`, `work`, and genuinely required data stores are writable.
+- Never grant Modify to `Everyone` or `Users` on Tomcat directories.
+- Check inherited permissions from parent folders, service identities, and upload directories.
 
-Lệnh chỉ xem:
+Read-only inspection commands:
 
 ~~~powershell
 icacls "C:\Tomcat\base\conf"
 icacls "C:\Tomcat\base\temp"
 ~~~
 
-Không sửa ACL hàng loạt cho hệ thống thật khi chưa kiểm chứng account và quyền kế thừa.
+Do not bulk-modify ACLs on live systems before verifying accounts and inheritance.
 
-### 4.2. systemd sandbox
+### 4.2. systemd sandboxing
 
-Một số tùy chọn bổ sung có thể dùng trong unit hiện có:
+Additional options can be placed in the existing unit:
 
 ~~~ini
 [Service]
@@ -199,49 +199,49 @@ ProtectSystem=strict
 ReadWritePaths=/srv/tomcat/base/logs /srv/tomcat/base/temp /srv/tomcat/base/work
 ~~~
 
-Đây **không phải unit hoàn chỉnh**. `ProtectSystem=strict` có thể ngăn ứng dụng ghi PID file, tạo dump, cập nhật appBase khi autoDeploy hoặc ghi dữ liệu ở directory khác. Cần bổ sung write paths theo inventory và thử startup/shutdown/redeploy trước khi áp dụng.
+This is **not a complete unit file**. `ProtectSystem=strict` can prevent writing PID files, generating dumps, updating `appBase` on `autoDeploy`, or writing data elsewhere. Add write paths per inventory and test startup/shutdown/redeploy before adopting.
 
-`PrivateTmp=true` tách OS `/tmp`/`/var/tmp`, **không tự đặt lại** `java.io.tmpdir` nếu JVM đã cấu hình một path khác.
+`PrivateTmp=true` isolates OS `/tmp`/`/var/tmp` and **does not automatically redirect** `java.io.tmpdir` if the JVM is configured with another path.
 
-### 4.3. Tomcat trong container/Kubernetes
+### 4.3. Tomcat in containers/Kubernetes
 
-Một mô hình container có thể kết hợp:
+A container model can combine:
 
 - Non-root container user.
 - Read-only image filesystem.
-- Secret mount có kiểm soát quyền và vòng đời.
-- Volume writable riêng cho temp/work và dữ liệu được phép.
-- Ephemeral storage limit/quota.
-- Log đi qua stdout/stderr hoặc collector, có retention rõ ràng.
-- Không mount host filesystem, Docker socket hoặc secret store quá rộng.
+- Secret mounts with controlled permissions and lifecycles.
+- Dedicated writable volumes for temp/work and approved data.
+- Ephemeral storage limits/quotas.
+- Logs routed to stdout/stderr or a collector with clear retention.
+- No mounting of host filesystems, Docker socket, or broad secret stores.
 
-Nếu đặt `readOnlyRootFilesystem` mà không mount `temp/work` thì JSP, upload hoặc JVM temporary operation có thể thất bại. Container isolation **không** thay việc kiểm tra dữ liệu upload hoặc redaction log.
+Enabling `readOnlyRootFilesystem` without mounting `temp`/`work` can break JSPs, uploads, or JVM temporary operations. Container isolation **does not** replace upload validation or log redaction.
 
-## 5. File tạm và file copy của web application
+## 5. Temporary files and copied web applications
 
-### 5.1. Vì sao temp nhạy cảm?
+### 5.1. Why is temp sensitive?
 
-Một file tạm có thể chứa nguyên bản upload PDF, export CSV, ảnh, báo cáo nội bộ, số giấy tờ, token hoặc dữ liệu đã giải mã. Tên file ngẫu nhiên không làm dữ liệu đó an toàn nếu account khác có quyền đọc.
+A temporary file can contain raw uploaded PDFs, CSV exports, images, internal reports, ID numbers, tokens, or decrypted payloads. Random filenames do not protect data if other accounts have read access.
 
-Với Servlet upload, Tomcat có thể dùng `java.io.tmpdir` hoặc một directory được cấu hình qua multipart. Với API của ứng dụng, library có thể dùng `ServletContext.TEMPDIR` hay directory riêng. Phải kiểm tra vị trí thực tế.
+For Servlet uploads, Tomcat may use `java.io.tmpdir` or a multipart-configured directory. For application APIs, libraries may use `ServletContext.TEMPDIR` or custom directories. Check actual locations.
 
 ### 5.2. antiResourceLocking
 
-Theo Tomcat Security Considerations, nếu bật `antiResourceLocking`, Tomcat có thể copy web application đã unpack vào `java.io.tmpdir`, thường là `CATALINA_BASE/temp` khi chạy qua scripts.
+Per Tomcat Security Considerations, enabling `antiResourceLocking` can cause Tomcat to copy unpacked web applications into `java.io.tmpdir`, usually `CATALINA_BASE/temp` when launched via standard scripts.
 
-Điều này có thể đưa bản copy của code và resource vào thư mục tạm. Không bật `antiResourceLocking` chỉ để “tăng bảo mật”; nó giải quyết vấn đề resource locking. Nếu thật sự cần, bảo vệ directory tạm bằng permission thích hợp.
+This puts copies of code and resources inside the temp directory. Never enable `antiResourceLocking` thinking it "adds security"; it addresses resource-locking issues. When genuinely needed, lock down temp directory permissions appropriately.
 
-### 5.3. Không dùng thư mục temp chia sẻ tùy tiện
+### 5.3. Do not use arbitrarily shared temp directories
 
-Directory staging do nhiều account không liên quan được phép ghi có thể dẫn đến race, symlink substitution hoặc đọc file của nhau. Dùng directory riêng, owner đúng service, quyền chặt và API tạo file random an toàn.
+Staging directories writable by unrelated accounts invite races, symlink substitution, or cross-reading files. Use a dedicated directory owned by the service with tight permissions and secure random temp-file APIs.
 
-Không đặt temp file dưới `CATALINA_BASE/webapps` để có URL truy cập trực tiếp. Web root không phải kho lưu trữ file chưa được kiểm tra.
+Never place temp files beneath `CATALINA_BASE/webapps` to create direct download URLs. The web root is not a staging store for unvalidated files.
 
-## 6. Upload multipart: giới hạn, đặt tên và cleanup
+## 6. Multipart uploads: limits, naming, and cleanup
 
-### 6.1. Cấu hình multipart
+### 6.1. Multipart configuration
 
-Ví dụ Jakarta Servlet trên Tomcat 11:
+Example Jakarta Servlet on Tomcat 11:
 
 ~~~java
 import jakarta.servlet.annotation.MultipartConfig;
@@ -256,32 +256,32 @@ import jakarta.servlet.http.HttpServlet;
     maxRequestSize=12L * 1024 * 1024
 )
 public class UploadServlet extends HttpServlet {
-    // doPost minh họa phía dưới.
+    // doPost illustrated below.
 }
 ~~~
 
-| Thuộc tính | Công dụng |
+| Attribute | Purpose |
 |---|---|
-| `location` | Nơi container có thể tạo multipart temp files |
-| `fileSizeThreshold` | Ngưỡng byte để part nằm trên disk thay vì RAM |
-| `maxFileSize` | Kích thước tối đa của một part |
-| `maxRequestSize` | Kích thước tối đa toàn multipart request |
+| `location` | Directory where the container may create multipart temp files |
+| `fileSizeThreshold` | Byte threshold above which parts spill to disk instead of RAM |
+| `maxFileSize` | Maximum size of a single part |
+| `maxRequestSize` | Maximum size of the entire multipart request |
 
-Thư mục minh họa là đường dẫn tuyệt đối Linux, cần được admin tạo trước. Proxy và framework có thể có giới hạn request riêng.
+The illustrative directory is an absolute Linux path that administrators must create beforehand. Proxies and frameworks may enforce separate request limits.
 
-### 6.2. Không tin filename từ client
+### 6.2. Never trust client-supplied filenames
 
-Client có thể gửi:
+Clients can send:
 
 ~~~http
 Content-Disposition: form-data; name="file"; filename="../../conf/server.xml"
 ~~~
 
-`Part.getSubmittedFileName()` là dữ liệu không tin cậy. Không ghép trực tiếp nó vào đường dẫn lưu file. Dùng tên được server tạo (UUID/object ID); filename gốc chỉ là metadata đã kiểm tra và được escape khi hiển thị.
+`Part.getSubmittedFileName()` is untrusted data. Never concatenate it directly into file storage paths. Use server-generated names (UUID/object ID); treat the original filename strictly as validated, escaped display metadata.
 
-### 6.3. File tạm do ứng dụng tạo và Part nội bộ
+### 6.3. Application temp files and internal Part cleanup
 
-Ví dụ phần xử lý trong `UploadServlet`:
+Example handling inside `UploadServlet`:
 
 ~~~java
 import jakarta.servlet.ServletException;
@@ -303,7 +303,7 @@ protected void doPost(HttpServletRequest request,
     Part part = request.getPart("file");
     Path staging = Path.of("/srv/tomcat/base/temp/uploads");
 
-    // Staging phải được provision với ACL chặt từ trước.
+    // Staging must be pre-provisioned with strict ACLs.
     Path tmp = Files.createTempFile(staging, "upload-", ".part");
 
     try {
@@ -327,37 +327,37 @@ protected void doPost(HttpServletRequest request,
 }
 ~~~
 
-`validateAndStoreApprovedUpload` là phương thức do ứng dụng triển khai, **không phải API Tomcat**. Nó cần xác thực người gọi, kiểm tra loại nội dung thực tế, extension, malware scanning khi thích hợp và chỉ lưu bản hợp lệ trong storage ngoài web root.
+`validateAndStoreApprovedUpload` is an application-implemented method, **not a Tomcat API**. It must authenticate the caller, validate real content type and extensions, run malware scanning where appropriate, and persist only validated files in storage outside web root.
 
-Container có thể giữ một bản multipart tạm, còn ứng dụng tạo một bản khác; cleanup cả `Part` và file tự tạo. Nếu JVM crash, `finally` có thể không chạy: cần orphan-cleaner chọn đúng file do ứng dụng sở hữu, đã đủ cũ, không còn request sử dụng.
+The container may hold one temporary multipart copy while the application creates another; clean up both `Part` and app-created temp files. If the JVM crashes, `finally` will not run: run an orphan cleaner targeting only app-owned files past a safe age threshold no longer tied to active requests.
 
-### 6.4. Vị trí lưu file sau kiểm tra
+### 6.4. Where to store validated files
 
-Tránh:
+Avoid:
 
 ~~~text
 CATALINA_BASE/webapps/ROOT/uploads/file.jsp
 ~~~
 
-Thay bằng:
+Prefer:
 
 ~~~text
-/srv/tomcat/base/temp/uploads/       <- chưa kiểm tra
-/srv/app-data/attachments/           <- đã được duyệt
-/srv/tomcat/base/webapps/            <- code, không upload
+/srv/tomcat/base/temp/uploads/       <- unverified
+/srv/app-data/attachments/           <- approved
+/srv/tomcat/base/webapps/            <- code, no uploads
 ~~~
 
-Download phải kiểm tra authorization theo user/tenant và trả đúng MIME, `Content-Disposition` cùng `X-Content-Type-Options: nosniff` khi phù hợp.
+Downloads must enforce user/tenant authorization and emit proper MIME types, `Content-Disposition`, and `X-Content-Type-Options: nosniff` where appropriate.
 
-### 6.5. Hạn mức tổng thể
+### 6.5. Overall quotas
 
-`maxFileSize` không ngăn hàng nghìn request đồng thời làm đầy ổ. Cần quota/rate limit, concurrency cap, disk/inode monitoring và retention/cleanup. Không xóa toàn bộ `temp` khi Tomcat còn hoạt động.
+`maxFileSize` does not stop thousands of concurrent requests from filling the disk. Enforce quotas/rate limits, concurrency caps, disk/inode monitoring, and retention/cleanup. Never wipe all of `temp` while Tomcat is actively running.
 
-## 7. Work directory và serialized session
+## 7. Work directory and serialized sessions
 
-### 7.1. JSP được Jasper biên dịch
+### 7.1. JSPs compiled by Jasper
 
-`CATALINA_BASE/work` có thể chứa:
+`CATALINA_BASE/work` can contain:
 
 ~~~text
 work/
@@ -369,7 +369,7 @@ work/
                 └── index_jsp.class
 ~~~
 
-Đây không phải nội dung web public. Một reverse proxy alias hoặc Context docBase trỏ nhầm vào `work` có thể làm lộ code/resource.
+This is not public web content. A reverse proxy alias or Context `docBase` mistakenly pointing to `work` can leak code/resources.
 
 ### 7.2. ServletContext tempdir
 
@@ -378,56 +378,56 @@ File appTemp = (File) servletContext.getAttribute(
         "jakarta.servlet.context.tempdir");
 ~~~
 
-Đường dẫn phụ thuộc `workDir` của Context/Host, thường dưới `CATALINA_BASE/work`. Không trả directory listing hoặc absolute path của nó qua endpoint debug công khai.
+The path depends on Context/Host `workDir`, usually under `CATALINA_BASE/work`. Never expose directory listings or its absolute path via public debug endpoints.
 
 ### 7.3. Session persistence
 
-Khi bật `StandardManager pathname="SESSIONS.ser"`, file serialized có thể nằm trong work directory nếu dùng relative path. Tomcat 11 mô tả mặc định `pathname=null`, tức không mặc định persist session qua restart.
+When `StandardManager pathname="SESSIONS.ser"` is enabled, serialized files can reside in the work directory if a relative path is used. Tomcat 11 documents `pathname=null` as the default, meaning sessions are not persisted across restarts by default.
 
-Serialized session **không được mã hóa**. Nó có thể chứa thông tin người dùng, object trong giỏ hàng hoặc dữ liệu riêng. Không cho account không tin cậy sửa file serialized hoặc đọc được backup chứa nó.
+Serialized sessions **are not encrypted**. They can contain user details, shopping cart objects, or private data. Never allow untrusted accounts to modify serialized files or read backups containing them.
 
-### 7.4. Dọn work một cách có kiểm soát
+### 7.4. Cleaning work in a controlled manner
 
-Không xóa JSP-generated files, session file hoặc scratch directory khi request đang chạy. Nếu cần dọn: xác định Context, đánh giá session, dừng/maintenance, giữ evidence nếu cần, chỉ xóa path đã duyệt rồi start và kiểm tra log.
+Never delete JSP-generated files, session files, or scratch directories while requests are active. When cleanup is required: identify the Context, evaluate active sessions, stop/enter maintenance, preserve evidence if needed, remove only approved paths, then start and inspect logs.
 
-## 8. Những nguồn log trong một Tomcat instance
+## 8. Log sources in a Tomcat instance
 
-| Loại | Đơn vị tạo | Dữ liệu thường có |
+| Type | Producer | Typical contents |
 |---|---|---|
 | JULI container logs | Tomcat internal logging | Startup, deploy, Connector failures |
 | Access logs | `AccessLogValve` | Request metadata, status, duration |
-| Application logs | SLF4J/Logback/Log4j/JUL | Exception, audit/business events |
-| stdout/stderr | JVM và libraries | Stack traces, diagnostics |
-| Reverse proxy/CDN | Edge/network tier | Public URL, client address |
+| Application logs | SLF4J/Logback/Log4j/JUL | Exceptions, audit/business events |
+| stdout/stderr | JVM and libraries | Stack traces, diagnostics |
+| Reverse proxy/CDN | Edge/network tier | Public URLs, client addresses |
 | JVM dumps | JVM/tooling | Heap, crash, thread data |
 
-### 8.1. JULI không quản lý mọi log
+### 8.1. JULI does not manage all logs
 
-Tomcat nội bộ dùng JULI, thường cấu hình tại `CATALINA_BASE/conf/logging.properties`. JULI có thể ghi `AsyncFileHandler` và `ConsoleHandler` đồng thời. Khi console output bị redirect thành `catalina.out`, một thông điệp có thể bị ghi hai lần.
+Tomcat internally uses JULI, usually configured in `CATALINA_BASE/conf/logging.properties`. JULI may write to `AsyncFileHandler` and `ConsoleHandler` simultaneously. When console output redirects to `catalina.out`, messages can be written twice.
 
-### 8.2. Access log, catalina.out và application log là riêng biệt
+### 8.2. Access logs, catalina.out, and application logs are separate
 
-`AccessLogValve` có pattern/rotation riêng. `catalina.out` được tạo bởi startup wrapper hoặc service configuration, không tự chịu `maxDays` của JULI. Systemd/Kubernetes có thể gửi stdout vào journald/container runtime.
+`AccessLogValve` has its own pattern/rotation settings. `catalina.out` is produced by startup wrappers or service configs and does not automatically obey JULI's `maxDays`. Systemd/Kubernetes may route stdout into journald/container runtimes.
 
-Logback/Log4j của WAR cũng có thể ghi ở đường khác ngoài `CATALINA_BASE/logs`. Cần inventory mọi log destination, không chỉ nhìn cấu hình JULI.
+Logback/Log4j inside WARs can also log outside `CATALINA_BASE/logs`. Inventory every log destination rather than checking JULI configs alone.
 
-## 9. AccessLogValve: tránh ghi token và dữ liệu cá nhân
+## 9. AccessLogValve: avoiding logging tokens and personal data
 
-### 9.1. Full request line có thể làm lộ secret
+### 9.1. Full request lines can leak secrets
 
-Ví dụ request:
+Example request:
 
 ~~~http
 GET /reset-password?token=DEMO_NOT_A_REAL_SECRET HTTP/1.1
 ~~~
 
-Nếu AccessLogValve ghi `%r` (request line) hoặc `%q` (query string), token có thể đi vào log local, collector, search index và backup. Không chỉ hạn chế quyền log; tốt hơn là **tránh đặt secret trong URL ngay từ thiết kế API**.
+If `AccessLogValve` records `%r` (request line) or `%q` (query string), tokens flow into local logs, collectors, search indexes, and backups. Beyond restricting log permissions, it is better to **keep secrets out of URLs in API design**.
 
-Các trường nên tránh hoặc kiểm soát nghiêm ngặt: `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, session ID, OTP/password/reset token, request body và Referer có URL nhạy cảm.
+Fields to avoid or tightly control: `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, session IDs, OTP/password/reset tokens, request bodies, and `Referer` containing sensitive URLs.
 
-### 9.2. Pattern tối giản
+### 9.2. Minimalist pattern
 
-Ví dụ trong `Host` của `server.xml`:
+Example inside `Host` in `server.xml`:
 
 ~~~xml
 <Valve className="org.apache.catalina.valves.AccessLogValve"
@@ -440,22 +440,22 @@ Ví dụ trong `Host` của `server.xml`:
        pattern="%a %t &quot;%m %U %H&quot; %s %b %{ms}T" />
 ~~~
 
-| Ký hiệu | Ý nghĩa |
+| Token | Meaning |
 |---|---|
 | `%a` | Remote IP address |
 | `%t` | Timestamp |
 | `%m` | HTTP method |
-| `%U` | URL path, không có query string |
+| `%U` | URL path, without query string |
 | `%H` | HTTP protocol |
 | `%s` | Status code |
-| `%b` | Số byte response body, không gồm HTTP headers |
-| `%{ms}T` | Thời gian xử lý tính bằng **milliseconds** |
+| `%b` | Response body bytes, excluding HTTP headers |
+| `%{ms}T` | Processing time in **milliseconds** |
 
-**Chi tiết quan trọng:** Trong Tomcat 11, `%D` là thời gian tính bằng **microseconds**, không phải milliseconds. Ví dụ dùng `%{ms}T` khi cần mili giây.
+**Important detail:** In Tomcat 11, `%D` measures time in **microseconds**, not milliseconds. Use `%{ms}T` when milliseconds are desired.
 
-`%U` không loại bỏ dữ liệu nhạy cảm nằm **trong path**. Nếu endpoint chứa secret ở path segment, cần đổi API hoặc thêm cơ chế log normalization/redaction trước khi ghi.
+`%U` does not scrub sensitive data embedded **inside path segments**. If an endpoint places secrets in path segments, redesign the API or add log normalization/redaction before writing.
 
-### 9.3. Các field không nên dùng mặc định
+### 9.3. Fields not to enable by default
 
 ~~~text
 %r                    -> full request line
@@ -467,19 +467,19 @@ Ví dụ trong `Host` của `server.xml`:
 %{JSESSIONID}c         -> session cookie
 ~~~
 
-`common` pattern có `%r`; `combined` còn bổ sung Referer và User-Agent. Không mặc định các format này phù hợp với chính sách bảo vệ dữ liệu của mọi ứng dụng.
+The `common` pattern includes `%r`; `combined` adds `Referer` and `User-Agent`. Do not assume those presets fit every application's data-protection policy.
 
-### 9.4. Reverse proxy và client IP
+### 9.4. Reverse proxies and client IPs
 
-`%a` có thể ghi IP reverse proxy thay vì IP client tùy topology. Nếu cần client IP, cấu hình `RemoteIpValve` với danh sách proxy đáng tin cậy. Không coi `X-Forwarded-For` do Internet client tự gửi là nguồn xác thực.
+`%a` may record the reverse proxy IP instead of the client IP depending on topology. When client IPs are needed, configure `RemoteIpValve` with a list of trusted proxies. Never treat client-supplied `X-Forwarded-For` headers from the Internet as authoritative.
 
-IP address có thể được xem là dữ liệu cá nhân; cần retention, quyền xem và masking phù hợp.
+IP addresses may be considered personal data; enforce matching retention, read controls, and masking.
 
-## 10. JULI logging.properties, mức log và retention
+## 10. JULI logging.properties, log levels, and retention
 
-### 10.1. Cấu hình handler
+### 10.1. Handler configuration
 
-Trong `CATALINA_BASE/conf/logging.properties`:
+In `CATALINA_BASE/conf/logging.properties`:
 
 ~~~properties
 1catalina.org.apache.juli.AsyncFileHandler.level = INFO
@@ -489,32 +489,32 @@ Trong `CATALINA_BASE/conf/logging.properties`:
 1catalina.org.apache.juli.AsyncFileHandler.encoding = UTF-8
 ~~~
 
-Đây chỉ là phần cấu hình một handler đã được khai báo trong `handlers`/`.handlers`, không phải file logging.properties đầy đủ. Mức log còn phụ thuộc logger-specific level.
+This configures only one handler already declared in `handlers`/`.handlers`, not a complete `logging.properties` file. Effective verbosity also depends on logger-specific levels.
 
-Theo tài liệu Tomcat 11, JULI file handlers mặc định có retention **90 ngày**; `maxDays ≤ 0` có nghĩa giữ mãi. Giá trị 14 là ví dụ, cần chọn theo chính sách bảo mật và audit.
+Per Tomcat 11 documentation, JULI file handlers default to **90-day retention**; `maxDays ≤ 0` means keep indefinitely. `14` is illustrative; choose based on security and audit policies.
 
-### 10.2. Hạn chế FINEST và log trùng
+### 10.2. Limiting FINEST and duplicate logs
 
-`FINE`, `FINER`, `FINEST` có thể hữu ích khi điều tra nhưng tăng disk/CPU và rủi ro in metadata nhạy cảm. Chỉ bật phạm vi hẹp, trong khoảng thời gian rõ ràng rồi tắt.
+`FINE`, `FINER`, and `FINEST` help during diagnostics but increase disk/CPU load and the risk of printing sensitive metadata. Enable them narrowly for a bounded time, then revert.
 
-Nếu đồng thời ghi `AsyncFileHandler` và `ConsoleHandler`, trong một số cách chạy thông điệp có thể xuất hiện thêm ở `catalina.out`. Kiểm tra pipeline để tránh log trùng và retention lệch nhau.
+Writing simultaneously to `AsyncFileHandler` and `ConsoleHandler` can duplicate messages into `catalina.out` under certain launch methods. Audit the pipeline to prevent duplicate logs and mismatched retention.
 
-### 10.3. App logger không do JULI quản lý hết
+### 10.3. App loggers are not fully managed by JULI
 
-Một WAR dùng Logback/Log4j có thể tạo:
+A WAR using Logback/Log4j may write to:
 
 ~~~text
 /srv/app-data/logs/orders.log
 /var/log/orders/application.log
 ~~~
 
-Cần rà soát file logging config riêng, exception handlers, HTTP client wire logs, database logging và log collector sidecar.
+Audit separate app logging configs, exception handlers, HTTP client wire logs, database logging, and log-collector sidecars.
 
-## 11. Redaction: chỉ log trường cần thiết
+## 11. Redaction: log only required fields
 
-### 11.1. Ghi sự kiện theo allowlist
+### 11.1. Allowlist-based event logging
 
-Ví dụ `java.util.logging`:
+Example with `java.util.logging`:
 
 ~~~java
 import java.util.logging.Level;
@@ -528,9 +528,9 @@ LOGGER.log(Level.INFO,
         new Object[] { requestId, "SUCCESS" });
 ~~~
 
-`requestId` phải do ứng dụng tạo hoặc được kiểm soát format và length. Nếu cần user/tenant ID, cân nhắc pseudonymization và retention. Không ghi password, token hay toàn bộ object nhạy cảm.
+`requestId` must be generated by the app or validated for format and length. When user/tenant IDs are needed, consider pseudonymization and retention. Never log passwords, tokens, or full sensitive objects.
 
-### 11.2. Những mẫu không an toàn
+### 11.2. Unsafe patterns
 
 ~~~java
 LOGGER.info("Authorization=" +
@@ -543,69 +543,69 @@ LOGGER.info("Full URL=" +
         request.getRequestURL() + "?" + request.getQueryString());
 ~~~
 
-Ngoài header, một exception có thể chứa connection string hoặc URL với password/query. `LOGGER.log(Level.SEVERE, "Failure", ex)` không tự động che chuỗi nhạy cảm có trong exception message.
+Beyond headers, exceptions can contain connection strings or URLs with passwords/queries. `LOGGER.log(Level.SEVERE, "Failure", ex)` does not automatically mask sensitive substrings inside exception messages.
 
-### 11.3. Redaction tại nguồn tốt hơn ở collector
+### 11.3. Redacting at the source beats redacting at the collector
 
-Collector có thể mask chuỗi bằng regex nhưng local file, queue hoặc bản sao trước đó có thể đã chứa secret. Regex có thể bỏ sót dữ liệu được encode hoặc format mới.
+Collectors can mask strings via regex, yet local files, queues, or earlier copies may already hold secrets. Regexes can also miss encoded variants or new formats.
 
-Ưu tiên **không log secret ngay từ nguồn**, sau đó dùng filter/collector như lớp bổ sung. Test với dữ liệu giả và kiểm tra toàn bộ pipeline, kể cả proxy logs.
+Prefer **never logging secrets at the source**, using collector filters as a secondary safeguard. Test with dummy data and inspect the entire pipeline, including proxy logs.
 
-### 11.4. Chống log injection
+### 11.4. Preventing log injection
 
-Tên file upload, User-Agent và request fields có thể chứa control characters. Log JSON nên dùng serializer chuẩn để escape và giới hạn độ dài, không ghép chuỗi tùy tiện. AccessLogValve có quy tắc escape theo tài liệu, nhưng không suy ra mọi application logger cũng tự làm như vậy.
+Uploaded filenames, `User-Agent`, and request fields can contain control characters. JSON logs should use a standard serializer for escaping and enforce length limits rather than raw string concatenation. `AccessLogValve` has documented escaping rules, but do not assume every app logger behaves identically.
 
-## 12. Log rotation, retention và disk capacity
+## 12. Log rotation, retention, and disk capacity
 
-### 12.1. Phân biệt rotation và retention
+### 12.1. Distinguishing rotation from retention
 
-- Rotation: chuyển file active sang file khác theo thời gian/kích thước.
-- Retention: giữ log cũ trong thời gian đã định.
-- Archival: chuyển log đã đóng sang kho lưu tập trung.
-- Deletion: xóa sau khi đủ thời gian và không còn yêu cầu giữ evidence.
+- Rotation: rolling the active file to a new file by time or size.
+- Retention: keeping old logs for a defined duration.
+- Archival: shipping closed logs to centralized storage.
+- Deletion: purging after the retention period when no evidence hold applies.
 
-`AccessLogValve` trong Tomcat 11 mặc định `rotatable=true`, nhưng `maxDays=-1` nếu không chỉ định, nghĩa là **không tự xóa log cũ theo tuổi**.
+In Tomcat 11, `AccessLogValve` defaults to `rotatable=true`, yet `maxDays=-1` if unspecified, meaning **old logs are not deleted automatically by age**.
 
-### 12.2. Không có một maxDays cho mọi nguồn
+### 12.2. No single maxDays covers every source
 
-| Log | Cơ chế cần xem |
+| Log | Mechanism to inspect |
 |---|---|
-| AccessLogValve | `rotatable`, `fileDateFormat`, `maxDays` |
-| JULI AsyncFileHandler | `maxDays` của handler |
-| `catalina.out` | Startup wrapper hoặc OS rotation |
-| Application Logback/Log4j | Rolling appender của framework |
-| journald/stdout container | Service manager/logging driver |
-| Reverse proxy/CDN | Chính sách của edge |
+| `AccessLogValve` | `rotatable`, `fileDateFormat`, `maxDays` |
+| JULI `AsyncFileHandler` | Handler `maxDays` |
+| `catalina.out` | Startup wrapper or OS rotation |
+| App Logback/Log4j | Framework rolling appender |
+| `journald`/container stdout | Service manager/logging driver |
+| Reverse proxy/CDN | Edge policy |
 
-Không cấu hình hai cơ chế rotate xung đột trên cùng một file. `copytruncate` trong logrotate có thể bỏ sót dữ liệu giữa copy và truncate; ưu tiên cơ chế rotate/reopen đã được kiểm thử.
+Never configure two conflicting rotation tools on the same file. `copytruncate` in `logrotate` can drop data between copy and truncate; prefer tested rotate/reopen mechanisms.
 
-### 12.3. Bảo vệ availability
+### 12.3. Protecting availability
 
-Một log spam có thể làm hết dung lượng của filesystem dùng chung với `temp`/`work`, dẫn tới lỗi upload/JSP và thất bại khi ghi log.
+Log spam can fill a filesystem shared with `temp`/`work`, causing upload/JSP failures and further logging errors.
 
-Theo dõi disk bytes/inodes, log growth, số file tạm, heap dump size và failure counters. Dùng quota/volume riêng khi phù hợp. Không xóa bừa file active đang mở: có thể không giải phóng disk ngay và làm mất evidence.
+Monitor disk bytes/inodes, log growth, temp file counts, heap dump sizes, and failure counters. Use separate quotas/volumes when appropriate. Never blindly delete an open active log file: it may not free disk space immediately and destroys evidence.
 
-### 12.4. Privacy và backup
+### 12.4. Privacy and backups
 
-Retention của access, debug, audit và incident log nên khác nhau. Khi đưa vào SaaS/search index, phải kiểm soát region, mã hóa, quyền xem, snapshot/backup và lịch xóa theo policy.
+Retention for access, debug, audit, and incident logs should differ. When shipping to SaaS/search indexes, enforce region controls, encryption, read access controls, snapshots/backups, and deletion schedules per policy.
 
-## 13. Secret trong cấu hình, JNDI và TLS
+## 13. Secrets in configuration, JNDI, and TLS
 
-### 13.1. Những nơi có thể chứa credential
+### 13.1. Places that can hold credentials
 
-- `conf/server.xml`, `context.xml`, Context descriptor.
-- `conf/tomcat-users.xml` nếu có tài khoản quản trị.
-- `WEB-INF/classes` configuration của framework.
-- JNDI datasource, JDBC, message broker credentials.
-- Environment variables và JVM system properties.
-- TLS keystore, private key và password file.
-- CI/CD variables, deployment scripts và backup.
+- `conf/server.xml`, `context.xml`, Context descriptors.
+- `conf/tomcat-users.xml` if administrative accounts exist.
+- `WEB-INF/classes` framework configuration files.
+- JNDI datasources, JDBC, and message broker credentials.
+- Environment variables and JVM system properties.
+- TLS keystores, private keys, and password files.
+- CI/CD variables, deployment scripts, and backups.
 
-Không commit password/token/private key vào repository hoặc đóng gói bí mật vào WAR public.
+Never commit passwords/tokens/private keys to repositories or package secrets into public WARs.
 
-### 13.2. Placeholder không phải secret manager
+### 13.2. Placeholders are not a secret manager
 
-Ví dụ minh họa ý tưởng cấu hình JNDI:
+Conceptual JNDI configuration example:
 
 ~~~xml
 <Context>
@@ -617,68 +617,68 @@ Ví dụ minh họa ý tưởng cấu hình JNDI:
 </Context>
 ~~~
 
-Snippet này chưa đủ chạy: còn thiếu URL/driver/pool và **cần Tomcat property source/system-property resolver đã cấu hình** để thay placeholder. Không mặc định mọi biến môi trường đều được Tomcat tự đọc và resolve từ XML.
+This snippet is not runnable by itself: it omits URL/driver/pool settings and **requires a configured Tomcat property source/system-property resolver** to substitute placeholders. Do not assume Tomcat automatically resolves every OS environment variable inside XML.
 
-Dùng secret manager hoặc file do hệ thống quản lý với ACL chặt. Tránh truyền password bằng argument `-D...` nếu tool/process listing có thể đọc command line.
+Use a secret manager or OS-managed files with strict ACLs. Avoid passing passwords via `-D...` flags if tools/process listings can inspect command lines.
 
-### 13.3. Environment variables vẫn có rủi ro
+### 13.3. Environment variables still carry risk
 
-Env có thể tránh commit nhầm nhưng vẫn có thể bị lộ qua process inspection, container metadata, debug dump và log khởi động. Không dump toàn bộ env khi xử lý lỗi.
+Env vars prevent accidental Git commits, yet remain exposed via process inspection, container metadata, debug dumps, and startup logs. Never dump the full environment on errors.
 
-### 13.4. Keystore và rotation
+### 13.4. Keystores and rotation
 
-File TLS keystore/truststore, private key, CA certificates và password source cần owner/ACL tối thiểu, bảo vệ backup và có lịch rotate. Mật khẩu keystore **không thay thế quyền file**.
+TLS keystores/truststores, private keys, CA certificates, and password sources require minimal owner/ACLs, protected backups, and rotation schedules. A keystore password **does not replace file permissions**.
 
-Khi đổi DB secret, session pool hoặc SSL context có thể chưa tự reload. Cần quy trình overlap, reload/restart, test connection mới, revoke credential cũ và ghi audit không chứa giá trị secret.
+When rotating a DB secret, connection pools or SSL contexts may not reload automatically. Maintain an overlap workflow, reload/restart, test new connections, revoke old credentials, and log audits without secret values.
 
-## 14. Heap dump, crash dump và session cũng là dữ liệu nhạy cảm
+## 14. Heap dumps, crash dumps, and sessions are also sensitive data
 
-### 14.1. Heap dump có thể giữ bí mật trong RAM
+### 14.1. Heap dumps can retain secrets in RAM
 
-Một heap dump có thể chứa:
+A heap dump can contain:
 
-- Password/token trong `String`, `char[]` hoặc cache.
-- Nội dung `HttpSession`.
-- Một phần request body, file upload hay export.
+- Passwords/tokens in `String`, `char[]`, or caches.
+- `HttpSession` contents.
+- Parts of request bodies, file uploads, or exports.
 - JDBC connection parameters.
-- Business object có dữ liệu cá nhân.
+- Business objects holding personal data.
 
-Heap dump không phải một log bình thường. Nó có thể nhạy cảm **hơn** application log vì phản ánh trạng thái bộ nhớ tại thời điểm thu thập.
+A heap dump is not an ordinary log. It can be **even more** sensitive than application logs because it snapshots live memory at capture time.
 
-### 14.2. Nếu bật OOM heap dump, chọn nơi lưu riêng
+### 14.2. If enabling OOM heap dumps, choose an isolated location
 
-Ví dụ tham số JVM:
+Example JVM flags:
 
 ~~~text
 -XX:+HeapDumpOnOutOfMemoryError
 -XX:HeapDumpPath=/srv/tomcat/secure-dumps
 ~~~
 
-Thư mục `secure-dumps` phải tồn tại, có quyền rất chặt và đủ dung lượng. Một dump có thể lớn hàng gigabyte và làm đầy filesystem nếu không có quota.
+`secure-dumps` must exist beforehand with very tight permissions and ample capacity. A single dump can be gigabytes and fill a filesystem without quotas.
 
-Các dạng JFR, core dump, `hs_err_pid*.log` và thread diagnostic cũng cần inventory, kiểm soát quyền và retention. Không upload heap dump lên website phân tích công khai hoặc đính kèm ticket không bảo vệ.
+JFR files, core dumps, `hs_err_pid*.log`, and thread diagnostics also need inventory, access controls, and retention. Never upload heap dumps to public analyzer websites or attach them to unprotected tickets.
 
-### 14.3. Không tạo endpoint debug public
+### 14.3. Never create public debug endpoints
 
-Không tạo servlet trả về:
+Never build servlets returning:
 
-- Toàn bộ environment variables hoặc system properties.
-- List file ở `conf`/`temp`/`work`.
-- Session object graph.
+- Full environment variables or system properties.
+- Directory listings of `conf`/`temp`/`work`.
+- Session object graphs.
 - Keystore paths/passwords.
-- Thread/heap data hoặc full stack trace nội bộ.
+- Thread/heap dumps or full internal stack traces.
 
-Tomcat Manager/JMX là bề mặt quản trị có quyền mạnh, phải hạn chế truy cập, TLS, role và network ACL. Chỉ dùng diagnostic khi có mục đích, người chịu trách nhiệm và thời hạn lưu evidence.
+Tomcat Manager/JMX are high-privilege management surfaces requiring restricted access, TLS, roles, and network ACLs. Use diagnostics only with a clear purpose, accountable owner, and retention limit for collected evidence.
 
-### 14.4. Session persistence không phải encryption
+### 14.4. Session persistence is not encryption
 
-File `SESSIONS.ser` được tạo khi StandardManager bật `pathname` có thể chứa dữ liệu nhạy cảm. Cần bảo vệ file, backup và quyền write vì khôi phục Java serialization từ file bị sửa không tin cậy có thể nguy hiểm. Không để user có quyền upload thay thế file serialized session.
+The `SESSIONS.ser` file written when `StandardManager` configures `pathname` can hold sensitive data. Protect the file, backups, and write permissions because deserializing untrusted tampered files is dangerous. Never let users with upload privileges overwrite serialized session files.
 
-## 15. Path traversal, symlink và archive extraction
+## 15. Path traversal, symlinks, and archive extraction
 
-### 15.1. File path từ request là dữ liệu không tin cậy
+### 15.1. File paths from requests are untrusted data
 
-Ví dụ input nguy hiểm:
+Dangerous inputs:
 
 ~~~text
 ../../conf/server.xml
@@ -686,95 +686,95 @@ Ví dụ input nguy hiểm:
 %2e%2e%2f...
 ~~~
 
-Không nối input như vậy vào storage root rồi gọi `Files.readAllBytes` hay `Files.copy`. Cần:
+Never concatenate such inputs onto a storage root and call `Files.readAllBytes` or `Files.copy`. Instead:
 
-1. Dùng storage root lấy từ cấu hình tin cậy.
-2. Lưu file bằng object ID/tên do server sinh.
-3. Sử dụng `Path` và API filesystem thay cho nối chuỗi thủ công.
-4. Kiểm tra normalized/canonical path và symlink policy.
-5. Áp dụng ACL để process không thể ghi ngoài vùng được phép.
-6. Kiểm tra authorization trên mỗi lần download, không chỉ lúc upload.
+1. Read the storage root from trusted configuration.
+2. Store files under server-generated object IDs/names.
+3. Use `Path` and filesystem APIs instead of manual string concatenation.
+4. Check normalized/canonical paths and symlink policies.
+5. Enforce OS ACLs so the process cannot write outside permitted zones.
+6. Check authorization on every download, not only at upload time.
 
-Việc kiểm tra một lần rồi mở path ở thao tác sau có thể gặp race trên thư mục cho account khác ghi. Hãy hạn chế quyền directory ngay từ hệ điều hành, không chỉ kiểm tra string.
+Checking once and opening later can suffer races in directories writable by other accounts. Restrict directory permissions at the OS level, not solely via string checks.
 
-### 15.2. Zip Slip và compression bomb
+### 15.2. Zip Slip and compression bombs
 
-Khi ứng dụng giải nén ZIP/TAR, archive entry có thể có tên `../conf/...` hoặc absolute path. Phải xác minh từng entry vẫn nằm trong extraction root, từ chối symlink/hardlink ngoài policy, giới hạn số entry, tổng byte **sau giải nén**, depth và thời gian xử lý.
+When extracting ZIP/TAR archives, entries may carry names like `../conf/...` or absolute paths. Verify each entry stays within the extraction root, reject symlinks/hardlinks outside policy, and cap entry count, total **post-extraction** bytes, nesting depth, and processing time.
 
-Một file ZIP nhỏ có thể nở thành lượng dữ liệu rất lớn. `maxRequestSize` không đủ để chống disk exhaustion do archive expansion.
+A tiny ZIP can expand enormously. `maxRequestSize` is insufficient to prevent disk exhaustion from archive expansion.
 
-### 15.3. Không tùy tiện bật allowLinking
+### 15.3. Never enable allowLinking casually
 
-Tomcat Resources có thuộc tính `allowLinking`, mặc định là `false`. Tomcat Security Considerations cảnh báo bật giá trị này trên filesystem không phân biệt hoa/thường (như Windows) có thể vô hiệu các biện pháp bảo vệ và dẫn tới truy cập trực tiếp vùng `WEB-INF`.
+Tomcat Resources include `allowLinking`, defaulting to `false`. Tomcat Security Considerations warns that enabling it on case-insensitive filesystems (like Windows) can bypass protections and allow direct access to `WEB-INF`.
 
-Không bật `allowLinking=true` chỉ để “cho phép một shortcut” mà chưa phân tích rủi ro. Nếu cần file ngoài docBase, hãy dùng cơ chế mapping tài nguyên có phạm vi, quyền và kiểm thử riêng.
+Never set `allowLinking=true` simply to "enable a shortcut" without risk analysis. If external files outside `docBase` are required, use a scoped, permissioned, and tested resource-mapping mechanism.
 
-## 16. Cleanup, retention và ứng phó sự cố
+## 16. Cleanup, retention, and incident response
 
-### 16.1. Cleanup file tạm phải tôn trọng lifecycle
+### 16.1. Temp file cleanup must respect lifecycle
 
-Một orphan-cleaner cần biết:
+An orphan cleaner needs to know:
 
-- Directory được phép xử lý.
-- File prefix/type thuộc ứng dụng.
-- Thời gian không được cập nhật trước khi coi là orphan.
-- Có process/request đang mở file không.
-- Có symlink hoặc mount bất thường không.
-- File có đang được giữ làm incident evidence không.
+- Which directory it is allowed to operate in.
+- File prefixes/types owned by the application.
+- Minimum unmodified age before treating a file as orphaned.
+- Whether any process/request still holds the file open.
+- Whether unusual symlinks or mounts exist.
+- Whether files are preserved under an incident evidence hold.
 
-Không chạy lệnh xóa toàn bộ `$CATALINA_BASE/temp` hoặc `work` khi server đang hoạt động. Không xóa `logs` nếu có yêu cầu audit/forensics.
+Never delete all of `$CATALINA_BASE/temp` or `work` while the server is running. Never delete `logs` if audit/forensic retention applies.
 
-### 16.2. Delete không bảo đảm secure erase
+### 16.2. Deletion does not guarantee secure erasure
 
-`Files.delete` hoặc `rm` thường xóa directory entry, không bảo đảm byte không thể khôi phục từ SSD, snapshot hoặc backup. Không hứa rằng `shred` có thể chắc chắn xóa dữ liệu trên mọi cloud volume/SSD.
+`Files.delete` or `rm` usually unlinks directory entries without guaranteeing bytes cannot be recovered from SSDs, snapshots, or backups. Do not promise `shred` securely wipes data across all cloud volumes/SSDs.
 
-Với dữ liệu nhạy cảm, cần encryption-at-rest, key management, crypto-erasure khi phù hợp, retention và khả năng xóa dữ liệu khỏi backup theo policy.
+For sensitive data, rely on encryption-at-rest, key management, crypto-erasure where appropriate, retention policies, and backup purge capabilities.
 
-### 16.3. Khi phát hiện credential lọt vào log
+### 16.3. When credentials are found in logs
 
-Một runbook tối thiểu:
+A minimal runbook:
 
-1. Xác định loại secret, phạm vi leak và nơi lưu bản sao.
-2. Ngăn ứng dụng tiếp tục ghi secret.
-3. Giới hạn truy cập log/file đã lộ.
-4. Revoke/rotate token, password, session hoặc key liên quan.
-5. Giữ evidence theo quy trình điều tra.
-6. Kiểm tra log collector, backup, CI/CD, ticket và chat có bản copy.
-7. Đánh giá người dùng/hệ thống bị ảnh hưởng và nghĩa vụ báo cáo.
-8. Bổ sung test redaction và permission để ngăn lặp lại.
+1. Identify secret type, leak scope, and where copies landed.
+2. Stop the application from writing further secrets.
+3. Restrict access to exposed logs/files.
+4. Revoke/rotate affected tokens, passwords, sessions, or keys.
+5. Preserve evidence per investigation procedures.
+6. Check log collectors, backups, CI/CD, tickets, and chats for copies.
+7. Assess impacted users/systems and notification obligations.
+8. Add redaction and permission tests to prevent recurrence.
 
-**Chỉ xóa log mà không revoke secret đã lộ là chưa đủ.**
+**Deleting logs without revoking exposed secrets is insufficient.**
 
-### 16.4. Backup phải phân loại dữ liệu
+### 16.4. Backups must classify data
 
-Không nhất thiết cần backup nguyên `CATALINA_BASE`. Một thiết kế có thể:
+You do not necessarily need to back up all of `CATALINA_BASE`. A clean design can:
 
-- Backup cấu hình và artifact đã phát hành.
-- Backup dữ liệu nghiệp vụ lâu dài.
-- Giữ audit log theo retention riêng.
-- Loại trừ temp/orphan files không có giá trị khôi phục.
-- Cân nhắc có nên lưu session persistence hoặc dumps.
-- Mã hóa và giới hạn quyền trên backup/snapshot.
+- Back up configurations and released artifacts.
+- Back up durable business data.
+- Retain audit logs under separate retention.
+- Exclude temporary/orphan files of no recovery value.
+- Deliberately decide whether to back up session persistence or dumps.
+- Encrypt and restrict access to backups/snapshots.
 
-Khi restore, không khôi phục lại credential cũ đã revoke rồi đưa chúng vào môi trường production.
+On restore, never reintroduce previously revoked credentials back into production.
 
-## 17. Giám sát và kiểm tra quyền
+## 17. Monitoring and permission audits
 
-### 17.1. Metric nên theo dõi
+### 17.1. Metrics to watch
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Free bytes và filesystem usage | Phát hiện sắp hết dung lượng |
-| Free inodes | Phát hiện không thể tạo file dù còn bytes |
-| File count và byte ở temp/uploads | Phát hiện orphan hoặc upload flood |
-| Oldest temp file age | Đánh giá cleanup |
-| Log growth per minute | Phát hiện log spam, debug quá mức |
-| Write failures/access denied | Phát hiện sai permission hoặc disk error |
-| New heap/core dumps | Có thêm artifact nhạy cảm |
-| File mode/owner drift | Phát hiện quyền thay đổi trái phép |
-| Credential/certificate expiry | Lên kế hoạch rotate trước hạn |
+| Free bytes and filesystem usage | Detects approaching disk exhaustion |
+| Free inodes | Detects inability to create files despite free bytes |
+| File count and bytes in temp/uploads | Detects orphans or upload floods |
+| Oldest temp file age | Evaluates cleanup health |
+| Log growth per minute | Detects log spam or excessive debug output |
+| Write failures / access denied | Detects permission mismatches or disk faults |
+| New heap/core dumps | Signals newly created sensitive artifacts |
+| File mode/owner drift | Detects unauthorized permission changes |
+| Credential/certificate expiry | Schedules proactive rotation |
 
-### 17.2. Lệnh kiểm tra Linux chỉ đọc
+### 17.2. Read-only Linux inspection commands
 
 ~~~bash
 ls -ld /srv/tomcat/base/{conf,webapps,logs,temp,work}
@@ -788,26 +788,26 @@ du -sh /srv/tomcat/base/logs /srv/tomcat/base/temp
 find /srv/tomcat/base/temp -maxdepth 1 -type f -printf '%f\n'
 ~~~
 
-`find` và `du` trên cây lớn có thể tăng I/O; chạy đúng phạm vi và thời điểm. Không biến lệnh này thành `find ... -delete` nếu chưa có dry-run, tiêu chí ownership/TTL và phê duyệt.
+Running `find` and `du` on large trees increases I/O; scope carefully and schedule appropriately. Never convert these into `find ... -delete` without dry-runs, ownership/TTL criteria, and approval.
 
-### 17.3. Kiểm tra không truy cập được qua HTTP
+### 17.3. Verifying no HTTP accessibility
 
-Xác minh:
+Confirm:
 
-- Không có URL tới `conf/server.xml`, log hoặc heap dump.
-- Proxy không alias vào `work/temp/logs`.
-- Context `docBase` không trỏ tới `CATALINA_BASE` hoặc thư mục cha chứa secret.
-- Directory listing không làm lộ dữ liệu nhạy cảm.
-- Download endpoint có authorization và không nhận arbitrary file path.
-- `allowLinking` không cho vượt vùng tài nguyên.
+- No URL reaches `conf/server.xml`, logs, or heap dumps.
+- Proxies do not alias into `work`/`temp`/`logs`.
+- Context `docBase` never points to `CATALINA_BASE` or parent directories holding secrets.
+- Directory listings never expose sensitive data.
+- Download endpoints enforce authorization and reject arbitrary file paths.
+- `allowLinking` cannot escape resource boundaries.
 
-Không dùng secret thật làm dữ liệu test; chỉ dùng marker giả trong môi trường kiểm soát.
+Never use real secrets as test data; use dummy markers only in controlled environments.
 
-## 18. Bài thực hành: audit một Tomcat instance
+## 18. Hands-on exercise: auditing a Tomcat instance
 
-### 18.1. Bối cảnh
+### 18.1. Context
 
-Hệ thống giả định có:
+Assumed layout:
 
 ~~~text
 /opt/tomcat/                    <- CATALINA_HOME
@@ -815,11 +815,11 @@ Hệ thống giả định có:
 /srv/app-data/attachments/      <- approved uploads
 ~~~
 
-Ứng dụng `/orders` có JSP, nhận PDF upload, viết access log và dùng JNDI DataSource. Mục tiêu: runtime không sửa WAR/config, account khác không đọc được temp/log/credential.
+The `/orders` app uses JSPs, accepts PDF uploads, writes access logs, and uses a JNDI DataSource. Goal: runtime cannot modify WARs/configs, and other accounts cannot read temp/logs/credentials.
 
-### 18.2. Bước 1: inventory
+### 18.2. Step 1: inventory
 
-Với từng directory, ghi:
+For each directory, record:
 
 ~~~text
 path:
@@ -833,117 +833,113 @@ cleanup owner:
 alert threshold:
 ~~~
 
-Không thay permission khi chưa biết app đang cần quyền ghi ở đâu.
+Do not change permissions before knowing where the app legitimately needs write access.
 
-### 18.3. Bước 2: kiểm tra quyền runtime
+### 18.3. Step 2: check runtime permissions
 
-Dùng `namei -l`, `stat`, `icacls` hoặc công cụ ACL tương ứng. Xác minh:
+Use `namei -l`, `stat`, `icacls`, or matching ACL tools. Confirm:
 
-- Tomcat đọc được cấu hình nhưng không thể tự sửa `server.xml`.
-- Không ghi được `lib`/`webapps` nếu deploy qua pipeline riêng.
-- Có thể tạo file trong `logs`, `temp`, `work`.
-- Các tài khoản không liên quan không đọc được upload staging.
-- Log collector chỉ được đọc log cần thiết.
+- Tomcat can read configs but cannot modify `server.xml`.
+- Cannot write `lib`/`webapps` when deployed via separate pipeline.
+- Can create files in `logs`, `temp`, and `work`.
+- Unrelated accounts cannot read upload staging.
+- Log collectors can read only necessary logs.
 
-### 18.4. Bước 3: thử query token giả
+### 18.4. Step 3: test a dummy query token
 
 ~~~bash
 curl -i \
   'http://localhost:8080/orders/health?test_token=FAKE_TOKEN_ONLY'
 ~~~
 
-Kiểm tra access log: nếu pattern chỉ dùng `%U` mà không ghi `%q`/`%r`, marker query giả không nên xuất hiện **ở trường request path** của AccessLogValve.
+Inspect the access log: if the pattern uses `%U` without `%q`/`%r`, the dummy query marker should not appear **in the request path field** of `AccessLogValve`.
 
-Vẫn phải kiểm tra application log, proxy log và collector, vì các lớp khác có thể ghi query. Không đưa credential thật vào URL hoặc shell history.
+Still check application logs, proxy logs, and collectors, since other layers may record query strings. Never put real credentials into URLs or shell history.
 
-### 18.5. Bước 4: upload test
+### 18.5. Step 4: upload tests
 
-Dùng file không nhạy cảm và kiểm tra:
+Using non-sensitive files, verify:
 
-1. File vượt `maxRequestSize` bị từ chối.
-2. Filename có `../` không thể đổi path lưu ngoài staging.
-3. File chưa duyệt không có URL public.
-4. File đã duyệt lưu bằng ID do server sinh.
-5. Validation fail sẽ cleanup temp.
-6. Client abort/host crash để lại orphan có chính sách xử lý.
-7. Endpoint download yêu cầu authorization.
+1. Files exceeding `maxRequestSize` are rejected.
+2. Filenames with `../` cannot alter storage paths outside staging.
+3. Unapproved files have no public URL.
+4. Approved files are saved under server-generated IDs.
+5. Failed validation cleans up temp files.
+6. Client aborts/host crashes leave orphans handled by cleanup policy.
+7. Download endpoints require authorization.
 
-### 18.6. Bước 5: log và backup
+### 18.6. Step 5: logs and backups
 
-Kiểm tra riêng rotation của AccessLogValve, JULI, `catalina.out`/journald và application logger. So sánh retention và disk alert.
+Check rotation separately for `AccessLogValve`, JULI, `catalina.out`/journald, and application loggers. Compare retention and disk alerts.
 
-Kiểm chứng secret property source đã resolve đúng mà không in secret ra log. Kiểm tra backup không gom vô tội vạ temp/heap dumps và có thể restore phần cấu hình/dữ liệu cần thiết.
+Verify secret property sources resolve cleanly without printing secret values to logs. Confirm backups do not sweep up temp/heap dumps indiscriminately and can restore required configs/data.
 
-## 19. Troubleshooting thường gặp
+## 19. Common troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| `AccessDeniedException` khi upload | ACL/owner sai hoặc systemd sandbox chặn | Service account, staging path, ReadWritePaths |
-| JSP không compile | Work directory không writable hoặc full disk | `workDir`, filesystem, inode |
-| File tạm tồn tại quá lâu | Cleanup lỗi, client abort, process crash | TTL, owner, orphan cleaner |
-| Không có JULI log | Handler/path/quyền/log level sai | logging.properties, startup output |
-| `catalina.out` tăng vô hạn | Không có OS rotation | Launcher, systemd/journald policy |
-| Access log lộ token | Pattern có `%r`/`%q` hoặc URL path chứa secret | Sửa API, pattern, revoke token |
-| Log bị ghi hai bản | ConsoleHandler và file handler | Kiểm tra handler pipeline |
-| Không đọc được DB secret | Property source/permission sai | Resolve config, ACL, tránh in giá trị |
-| Đổi secret nhưng app vẫn dùng credential cũ | Pool/component chưa reload | Reconnect/restart/rotation runbook |
-| Session file chứa PII | Đã bật persistence | Giới hạn file/backup permission |
-| Heap dump làm đầy ổ | Dump path chung volume không có quota | Directory riêng, quota và retention |
-| URL truy cập được file tạm | Proxy alias/docBase sai, file ở web root | Loại mapping và điều tra leak |
-| Runtime sửa được WAR | Service có quyền ghi quá rộng | Tách runtime và deployment account |
-| Disk vẫn đầy sau khi xóa log | File descriptor còn mở hoặc snapshot | Kiểm tra handle và rotation |
-| Windows chạy được với admin nhưng không với service | NTFS ACL cho account dịch vụ chưa đủ | icacls và effective permissions |
+| `AccessDeniedException` on upload | Wrong ACL/owner or blocked by systemd sandbox | Service account, staging path, `ReadWritePaths` |
+| JSP fails to compile | Work directory not writable or disk full | `workDir`, filesystem, inodes |
+| Temp files linger too long | Cleanup bug, client abort, process crash | TTL, owner, orphan cleaner |
+| Missing JULI logs | Wrong handler/path/permissions/log level | `logging.properties`, startup output |
+| `catalina.out` grows endlessly | No OS rotation configured | Launcher, systemd/journald policy |
+| Access log leaks tokens | Pattern has `%r`/`%q` or URL path holds secret | Fix API, pattern, revoke tokens |
+| Logs written twice | Both `ConsoleHandler` and file handler active | Check handler pipeline |
+| Cannot read DB secret | Wrong property source/permissions | Config resolution, ACLs; avoid printing values |
+| Rotated secret yet app uses old credentials | Pool/component has not reloaded | Reconnect/restart/rotation runbook |
+| Session file holds PII | Persistence enabled | Restrict file/backup permissions |
+| Heap dump fills drive | Dump path shares volume without quotas | Separate directory, quotas, retention |
+| URL serves temporary files | Misconfigured proxy alias/`docBase`, file in web root | Remove mapping and investigate leak |
+| Runtime modifies WAR | Service has overly broad write rights | Separate runtime and deploy accounts |
+| Disk still full after deleting log | Open file descriptor or snapshot remains | Check open handles and rotation |
+| Works as Windows admin, fails as service | Insufficient NTFS ACL for service account | `icacls` and effective permissions |
 
-## 20. Checklist production
+## 20. Production checklist
 
-Trước khi vận hành:
+Before going live:
 
-1. Tomcat chạy bằng service account riêng, không phải root/Administrator.
-2. Đã xác định đúng `CATALINA_HOME` và `CATALINA_BASE`.
-3. Runtime không thể sửa `conf`, `lib`, WAR khi không cần.
-4. `logs`, `temp`, `work` có owner/ACL chặt, chỉ cấp write cần thiết.
-5. Umask/NTFS ACL/container permissions được kiểm tra bằng account thật.
-6. Phân biệt `java.io.tmpdir` với `jakarta.servlet.context.tempdir`.
-7. Multipart upload có giới hạn, staging riêng, filename do server sinh.
-8. Có xử lý file tạm dở dang và orphan cleaner.
-9. File upload chưa duyệt không nằm trong webapps hoặc static public path.
-10. Path traversal/symlink/Zip Slip đã được kiểm thử.
-11. `allowLinking` không bật ngoài nhu cầu được phê duyệt.
-12. Access log không ghi query token, Cookie, Authorization hoặc session ID.
-13. App log có redaction/structured logging và giới hạn debug.
-14. JULI, access, application, stdout và proxy logs có retention riêng.
-15. Có cảnh báo disk/inode/log growth/temp age.
-16. Không hard-code credential trong source/WAR hoặc commit vào repo.
-17. Secret property resolver/file permission/rotation được kiểm chứng.
-18. Keystore/private key/DB credentials có ACL và backup thích hợp.
-19. Heap dump, core dump và session files được bảo vệ như dữ liệu nhạy cảm.
-20. Backup có encryption, retention và restore test.
-21. Cleanup không xóa file request đang chạy hoặc evidence cần giữ.
-22. Systemd/container sandbox không vô tình chặn thư mục cần ghi.
-23. Có runbook xử lý token leak, disk full và secret compromise.
-24. Permission drift và thay đổi deployment được kiểm tra định kỳ.
+1. Tomcat runs under a dedicated service account, not root/Administrator.
+2. Exact `CATALINA_HOME` and `CATALINA_BASE` are identified.
+3. Runtime cannot modify `conf`, `lib`, or WARs when unnecessary.
+4. `logs`, `temp`, and `work` have tight owners/ACLs granting only necessary write access.
+5. Umask/NTFS ACLs/container permissions are tested under the real account.
+6. `java.io.tmpdir` is distinguished from `jakarta.servlet.context.tempdir`.
+7. Multipart uploads enforce size caps, dedicated staging, and server-generated filenames.
+8. Aborted temp files and orphan cleaning are handled.
+9. Unverified uploaded files never reside inside `webapps` or public static paths.
+10. Path traversal/symlink/Zip Slip protections are tested.
+11. `allowLinking` is not enabled outside approved requirements.
+12. Access logs never record query tokens, Cookies, Authorization headers, or session IDs.
+13. App logs enforce redaction/structured logging and limit debug levels.
+14. JULI, access, application, stdout, and proxy logs have distinct retention policies.
+15. Alerts monitor disk/inodes/log growth/temp age.
+16. No credentials are hardcoded in source/WARs or committed to repositories.
+17. Secret property resolvers/file permissions/rotations are verified.
+18. Keystores/private keys/DB credentials have proper ACLs and backups.
+19. Heap dumps, core dumps, and session files are protected as sensitive data.
+20. Backups have encryption, retention, and tested restores.
+21. Cleanup never deletes active in-flight files or preserved evidence.
+22. Systemd/container sandboxing does not accidentally block required writable paths.
+23. Runbooks exist for token leaks, disk full, and secret compromise.
+24. Permission drift and deployment changes are audited periodically.
 
-## 21. Tổng kết
+## 21. Summary
 
-Bảo vệ **tệp tạm, log và dữ liệu nhạy cảm** là kiểm soát vòng đời của dữ liệu, không chỉ chọn một permission bit. `temp` và `work` có thể chứa upload, generated JSP hoặc serialized session; `logs` có thể chứa token/PII nếu app hoặc AccessLogValve cấu hình sai; `conf` và các nguồn secret có thể chứa credential đặc quyền.
+Protecting **temporary files, logs, and sensitive data** is about controlling the entire data lifecycle, not just toggling a single permission bit. `temp` and `work` can hold uploads, generated JSPs, or serialized sessions; `logs` can hold tokens/PII if the app or `AccessLogValve` is misconfigured; `conf` and secret sources can contain privileged credentials.
 
-Thiết kế production nên tách **quyền đọc code/config** khỏi **quyền ghi runtime**, không public file tạm, không log secret từ đầu, có rotation/retention/cleanup/backup rõ ràng và kiểm chứng trên đúng OS/container identity. Khi phát hiện lộ secret, cần vừa chặn leak tiếp diễn, vừa revoke/rotate dữ liệu xác thực đã bị lộ.
+Production design should separate **code/config read access** from **runtime write access**, keep temp files non-public, avoid logging secrets at the source, enforce clear rotation/retention/cleanup/backup policies, and verify on the actual OS/container identity. Whenever a secret leak is detected, both stop ongoing leakage and revoke/rotate exposed credentials.
 
-Nguyên tắc cuối cùng: **ít quyền nhất, ít dữ liệu nhạy cảm nhất, retention hợp lý, giám sát liên tục và thử nghiệm các đường thất bại thực tế**.
+Final principle: **least privilege, minimal sensitive data, sound retention, continuous monitoring, and testing realistic failure paths**.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Tomcat 11.0.29 – Security Considerations](https://tomcat.apache.org/tomcat-11.0-doc/security-howto.html): filesystem permissions, umask, temp, upload, antiResourceLocking, allowLinking và dữ liệu nhạy cảm.
-- [Apache Tomcat 11.0.29 – Logging in Tomcat](https://tomcat.apache.org/tomcat-11.0-doc/logging.html): JULI, AsyncFileHandler, ConsoleHandler, log retention và logging.properties.
-- [Apache Tomcat 11 – The Valve Component](https://tomcat.apache.org/tomcat-11.0-doc/config/valve.html): AccessLogValve, patterns %U/%r/%q/%{ms}T, rotation và maxDays.
-- [Apache Tomcat 11 – Context Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/context.html): workDir, ServletContext tempdir và web resources.
-- [Apache Tomcat 11 – Manager Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/manager.html): StandardManager persistence, pathname và session handling.
-- [Apache Tomcat 11 – JNDI Resources How-To](https://tomcat.apache.org/tomcat-11.0-doc/jndi-resources-howto.html): JNDI resource và DB configuration.
-- [Apache Tomcat 11 – Introduction](https://tomcat.apache.org/tomcat-11.0-doc/introduction.html): CATALINA_HOME/BASE và thư mục logs/temp/work.
-- [Jakarta Servlet 6.1 Specification](https://jakarta.ee/specifications/servlet/6.1/jakarta-servlet-spec-6.1.html): multipart, ServletContext tempdir và lifecycle.
-- [OWASP Cheat Sheet – File Upload](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html): kiểm soát tên, loại và vị trí lưu file.
-- [OWASP Cheat Sheet – Logging](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): tránh ghi sensitive data và log injection.
-
-
-
-
+- [Apache Tomcat 11.0.29 – Security Considerations](https://tomcat.apache.org/tomcat-11.0-doc/security-howto.html): filesystem permissions, umask, temp, upload, `antiResourceLocking`, `allowLinking`, and sensitive data.
+- [Apache Tomcat 11.0.29 – Logging in Tomcat](https://tomcat.apache.org/tomcat-11.0-doc/logging.html): JULI, `AsyncFileHandler`, `ConsoleHandler`, log retention, and `logging.properties`.
+- [Apache Tomcat 11 – The Valve Component](https://tomcat.apache.org/tomcat-11.0-doc/config/valve.html): `AccessLogValve`, `%U`/`%r`/`%q`/`%{ms}T` patterns, rotation, and `maxDays`.
+- [Apache Tomcat 11 – Context Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/context.html): `workDir`, `ServletContext` tempdir, and web resources.
+- [Apache Tomcat 11 – Manager Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/manager.html): `StandardManager` persistence, `pathname`, and session handling.
+- [Apache Tomcat 11 – JNDI Resources How-To](https://tomcat.apache.org/tomcat-11.0-doc/jndi-resources-howto.html): JNDI resources and DB configuration.
+- [Apache Tomcat 11 – Introduction](https://tomcat.apache.org/tomcat-11.0-doc/introduction.html): `CATALINA_HOME`/`BASE` and `logs`/`temp`/`work` directories.
+- [Jakarta Servlet 6.1 Specification](https://jakarta.ee/specifications/servlet/6.1/jakarta-servlet-spec-6.1.html): multipart, `ServletContext` tempdir, and lifecycle.
+- [OWASP Cheat Sheet – File Upload](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html): controlling filenames, types, and storage locations.
+- [OWASP Cheat Sheet – Logging](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): avoiding sensitive data logging and log injection.

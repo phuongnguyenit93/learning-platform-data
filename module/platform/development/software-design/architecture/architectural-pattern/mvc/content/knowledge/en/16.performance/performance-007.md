@@ -1,21 +1,21 @@
-# Chi phí kết xuất khuôn mẫu và tái sử dụng thành phần
+# Template Rendering Cost and Component Reuse
 
-Trong ứng dụng MVC server-rendered, View thường được tạo từ một khuôn mẫu (template) cùng dữ liệu do Controller chuẩn bị. Một trang có thể ghép layout, header, navigation, form, bảng dữ liệu và nhiều thành phần dùng chung. Tái sử dụng template fragment hoặc component giúp giao diện nhất quán và giảm mã lặp, nhưng mỗi lần phân giải template, đánh giá biểu thức, lặp dữ liệu và ghép thành phần đều có chi phí.
+In a server-rendered MVC application, the View is typically generated from a template paired with data prepared by the Controller. A single page may compose a layout, header, navigation, forms, data tables, and many shared components. Reusing template fragments or components keeps the UI consistent and reduces code duplication, yet resolving templates, evaluating expressions, iterating over data, and assembling components each carry a cost.
 
-Tối ưu hiệu năng không có nghĩa là loại bỏ mọi fragment hoặc viết toàn bộ HTML vào một file lớn. Cần chọn ranh giới component hợp lý, để View chỉ trình bày dữ liệu đã chuẩn bị, tận dụng cache đúng tầng và đo thời gian render trong bối cảnh request thực tế. Trong MVC, Controller điều phối request, Model và dịch vụ ứng dụng cung cấp dữ liệu, còn View chịu trách nhiệm tạo nội dung phản hồi. Khi các trách nhiệm rõ ràng, có thể xác định chi phí nằm ở truy vấn, ánh xạ dữ liệu, template hay kích thước phản hồi.
+Performance optimization does not mean eliminating every fragment or dumping all HTML into one giant file. Pick sensible component boundaries, keep the View focused solely on presenting prepared data, leverage caching at the appropriate layers, and measure rendering time in realistic request contexts. In MVC, the Controller coordinates requests, the Model and application services supply data, and the View generates the response content. When responsibilities stay clear, you can tell whether cost lies in queries, data mapping, templates, or response size.
 
-## 1. Vòng đời kết xuất View
+## 1. View Rendering Lifecycle
 
-Một request server-rendered thường đi qua các bước:
+A server-rendered request typically proceeds through these steps:
 
-1. Trình duyệt gửi HTTP request.
-2. Controller gọi application service hoặc query service để lấy dữ liệu.
-3. Dữ liệu được chuyển thành View Model phù hợp với màn hình.
-4. View resolver xác định template cần render.
-5. Template engine phân tích hoặc lấy biểu diễn đã phân tích từ cache.
-6. Engine đánh giá biểu thức, điều kiện, vòng lặp và các fragment được sử dụng.
-7. HTML được tạo, escape dữ liệu theo ngữ cảnh và ghi vào response.
-8. Trình duyệt nhận HTML rồi tiếp tục tải CSS, JavaScript, ảnh và các tài nguyên khác.
+1. The browser sends an HTTP request.
+2. The Controller calls an application service or query service to fetch data.
+3. Data is shaped into a View Model tailored to the screen.
+4. The View resolver locates the template to render.
+5. The template engine parses the template or retrieves a parsed representation from cache.
+6. The engine evaluates expressions, conditionals, loops, and referenced fragments.
+7. HTML is generated, escaped according to context, and written to the response.
+8. The browser receives the HTML and fetches CSS, JavaScript, images, and other assets.
 
 ```mermaid
 flowchart TD
@@ -24,63 +24,63 @@ flowchart TD
     C --> D[View Model]
     D --> E[View Resolver]
     E --> F{Template cache hit?}
-    F -->|Có| G[Biểu diễn template đã phân tích]
-    F -->|Không| H[Đọc và phân tích template]
+    F -->|Yes| G[Parsed template representation]
+    F -->|No| H[Read and parse template]
     H --> G
-    G --> I[Đánh giá expression, loop, fragment]
+    G --> I[Evaluate expressions, loops, fragments]
     I --> J[HTML Response]
-    J --> K[Trình duyệt]
+    J --> K[Browser]
 ```
 
-Tùy engine, bước phân tích có thể là parse thành cấu trúc nội bộ, biên dịch hoặc chuẩn bị một biểu diễn có thể tái sử dụng. Không phải template engine nào cũng biên dịch thành bytecode. Cần phân biệt chi phí lần đầu với chi phí render các request tiếp theo khi template đã nằm trong cache.
+Depending on the engine, parsing may produce an internal AST, compiled bytecode, or a reusable representation. Not every template engine compiles to bytecode. Distinguish first-time costs from steady-state rendering costs once templates are cached.
 
-### 1.1. Những thành phần tạo nên thời gian phản hồi
+### 1.1. Components Making Up Response Time
 
-Thời gian request có thể được nhìn theo mô hình khái quát:
+Request time can be viewed conceptually as:
 
 \[
 T_{response} = T_{controller} + T_{service} + T_{database} + T_{mapping} + T_{render} + T_{network}
 \]
 
-Đây là cách phân rã để điều tra, không phải công thức cộng chính xác trong mọi hệ thống vì một số công việc có thể chồng lấp hoặc bị đo ở tầng khác nhau. `T_render` thường gồm:
+This is an investigative breakdown rather than an exact additive formula across every system, because some work overlaps or gets measured at different layers. `T_render` typically covers:
 
-- Tìm và phân giải template.
-- Phân tích template nếu chưa có cache.
-- Đánh giá biểu thức và điều kiện.
-- Duyệt danh sách và render từng phần tử.
-- Phân giải và ghép fragment hoặc layout.
-- Escape dữ liệu và tạo chuỗi HTML.
+- Locating and resolving the template.
+- Parsing the template if not cached.
+- Evaluating expressions and conditionals.
+- Iterating over lists and rendering each item.
+- Resolving and composing fragments or layouts.
+- Escaping data and building HTML output.
 
-Kích thước HTML ảnh hưởng đến thời gian truyền mạng và xử lý ở trình duyệt. Nó không hoàn toàn là chi phí template engine, nhưng vẫn là một phần của hiệu năng người dùng cảm nhận.
+HTML size also impacts network transfer and browser processing. While not purely template engine CPU cost, it directly affects user-perceived performance.
 
-### 1.2. Render lần đầu và render lặp lại
+### 1.2. First Render vs. Repeated Renders
 
-Request đầu tiên sau khi ứng dụng khởi động có thể phải đọc và phân tích template. Những request tiếp theo có thể dùng cấu trúc đã phân tích nếu engine bật template cache. Vì vậy, phép đo ngay sau khi khởi động có thể cao hơn đáng kể so với tải ổn định.
+The first request after startup may need to read and parse templates. Subsequent requests reuse parsed structures if template caching is enabled. Consequently, measurements taken right after startup can be noticeably higher than steady-state load.
 
-Khi đo, nên ghi nhận riêng:
+When measuring, record separately:
 
-- Cold start hoặc request đầu sau khi cache bị xóa.
-- Warm request sau khi template cache đã được làm nóng.
-- Hành vi khi thay đổi template trong môi trường phát triển.
-- Hành vi khi cache bị giới hạn hoặc bị loại bỏ do áp lực bộ nhớ.
+- Cold start or the first request after cache eviction.
+- Warm requests after the template cache is primed.
+- Behavior when editing templates in development.
+- Behavior when caches are size-bounded or evicted under memory pressure.
 
-Không nên kết luận template chậm chỉ từ một request đầu tiên. Ngược lại, cũng không nên chỉ đo warm cache nếu hệ thống thường xuyên khởi động lại hoặc có nhiều template hiếm khi được truy cập.
+Do not conclude a template is slow from a single initial request. Conversely, do not measure only warm caches if the system restarts frequently or has many rarely visited templates.
 
-## 2. Những yếu tố làm template render chậm
+## 2. Factors That Slow Down Template Rendering
 
-### 2.1. Phân tích và phân giải template quá thường xuyên
+### 2.1. Parsing and Resolving Templates Too Often
 
-Nếu engine phải đọc và parse template ở mọi request, chi phí I/O và phân tích sẽ lặp lại. Trong môi trường production, thường nên bật cơ chế cache biểu diễn template đã phân tích theo khuyến nghị của engine.
+If the engine reads and parses templates on every request, I/O and parsing costs repeat constantly. In production, enable parsed-template caching per engine recommendations.
 
-Một số engine có cache template riêng; cấu hình và hành vi cache khác nhau giữa Thymeleaf, FreeMarker, Mustache, JSP và các công cụ khác. Cần kiểm tra cấu hình thực tế của framework, không mặc định chỉ vì ứng dụng dùng Spring MVC thì mọi template đều tự động được cache giống nhau.
+Engines maintain their own template caches; configuration and caching behavior differ across Thymeleaf, FreeMarker, Mustache, JSP, and others. Inspect your framework's actual settings rather than assuming Spring MVC caches all templates identically out of the box.
 
-Trong môi trường phát triển, tắt cache có thể giúp thấy thay đổi template ngay mà không restart. Cấu hình này nên được tách khỏi production để tránh vô tình làm tăng chi phí render ở môi trường thật.
+In development, disabling cache lets edits appear immediately without restarting. Keep this configuration separate from production to avoid accidentally crippling production rendering performance.
 
-### 2.2. Quá nhiều biểu thức và logic trong template
+### 2.2. Too Many Expressions and Logic Inside Templates
 
-Template nên mô tả cách trình bày dữ liệu. Nếu mỗi dòng HTML gọi các hàm phức tạp, tính toán nhiều lần hoặc chứa nhiều nhánh nghiệp vụ, chi phí đánh giá biểu thức sẽ tăng và khó xác định lỗi.
+Templates should describe how to present data. If every HTML row invokes complex methods, repeats calculations, or embeds business branching, expression evaluation overhead grows and debugging becomes harder.
 
-Ví dụ không nên:
+Example to avoid:
 
 ```html
 <tr th:each="order : ${orders}">
@@ -90,9 +90,9 @@ Ví dụ không nên:
 </tr>
 ```
 
-Biểu thức trên có thể đi qua nhiều quan hệ lazy, gọi phép tính lặp lại hoặc kích hoạt truy vấn khi render. Template cũng đang phụ thuộc sâu vào cấu trúc domain.
+These expressions can traverse multiple lazy relationships, repeat calculations, or fire database queries during rendering. The template is also tightly coupled to domain internals.
 
-Nên chuẩn bị dữ liệu trình bày trước:
+Prepare presentation data beforehand instead:
 
 ```java
 public record OrderRowViewModel(
@@ -109,87 +109,87 @@ public record OrderListViewModel(
 ) {}
 ```
 
-Query service hoặc mapper tạo `OrderListViewModel` với dữ liệu cần thiết. Template chỉ lặp qua `rows` và hiển thị các trường đã có. Cách này giúp chi phí truy vấn và mapping được kiểm soát ở tầng ứng dụng, đồng thời giảm logic trong View.
+The query service or mapper builds `OrderListViewModel` with ready-to-display data. The template simply loops over `rows` and renders existing fields. This keeps query and mapping costs controlled in the application layer while simplifying View logic.
 
-### 2.3. N+1 query phát sinh trong lúc render
+### 2.3. N+1 Queries Triggered During Rendering
 
-Một vấn đề phổ biến là Controller tải danh sách entity, nhưng template truy cập một quan hệ lazy cho từng dòng. Nếu có N đơn hàng, engine có thể kích hoạt thêm N truy vấn lấy khách hàng hoặc thông tin liên quan. Thời gian tưởng như thuộc `T_render` thực chất đang bao gồm truy vấn database.
+A frequent issue occurs when the Controller loads a list of entities and the template accesses a lazy relationship on each row. With N orders, the engine may trigger N extra queries to fetch customer or related data. Time that appears inside `T_render` is actually database querying.
 
-Ví dụ, template lặp qua 50 đơn và đọc `order.customer.name`; nếu quan hệ customer chưa được tải, ORM có thể thực hiện thêm truy vấn cho từng đơn. Để tránh N+1:
+For example, the template loops over 50 orders and reads `order.customer.name`; if customer is unloaded, the ORM may execute an extra query per order. To avoid N+1:
 
-- Dùng projection hoặc query trả đúng trường View cần.
-- Chọn fetch join hoặc entity graph phù hợp với use case.
-- Batch fetch quan hệ khi cần và khi ORM hỗ trợ.
-- Đo số lượng query của request, không chỉ đo thời gian render.
-- Không gọi repository hoặc service có truy vấn từ template.
+- Use projections or queries returning exact fields the View needs.
+- Select fetch joins or entity graphs suited to the use case.
+- Batch fetch relationships when needed and supported by the ORM.
+- Measure request query counts, not just rendering time.
+- Never call repositories or querying services from templates.
 
-Không nên dùng fetch join một cách máy móc cho mọi quan hệ. Fetch nhiều collection cùng lúc có thể nhân số dòng kết quả, gây dữ liệu lặp hoặc làm phân trang không đúng. Với danh sách lớn, projection và truy vấn theo trang thường dễ kiểm soát hơn.
+Do not apply fetch joins blindly across every relationship. Fetching multiple collections simultaneously can multiply result rows, duplicate data, or break pagination. For large lists, projections and paginated queries are easier to control.
 
-### 2.4. Vòng lặp lớn và HTML quá nhiều
+### 2.4. Large Loops and Excessive HTML
 
-Một template có thể render hàng nghìn dòng trong một response. Chi phí lặp, tạo chuỗi, bộ nhớ và kích thước HTML tăng theo số phần tử. Trình duyệt cũng phải parse và layout một DOM lớn.
+A template may render thousands of rows in a single response. Iteration, string building, memory allocation, and HTML payload size all grow with item count. The browser must also parse and lay out a huge DOM.
 
-Với danh sách lớn, hãy cân nhắc:
+For large lists, consider:
 
-- Phân trang ở database và chỉ render một trang dữ liệu.
-- Tìm kiếm và lọc ở server thay vì tải toàn bộ rồi lọc trong template.
-- Giới hạn số cột hoặc trường cần hiển thị.
-- Dùng tải thêm hoặc endpoint bất đồng bộ cho vùng dữ liệu phụ.
-- Với SPA hoặc danh sách phía client rất lớn, cân nhắc virtualization để chỉ render phần tử đang nhìn thấy.
+- Paginating in the database and rendering only one page of data.
+- Filtering and searching on the server instead of loading everything and filtering in the template.
+- Limiting displayed columns or fields.
+- Using "load more" or asynchronous endpoints for secondary sections.
+- For SPAs or huge client-side lists, considering virtualization to render only visible items.
 
-Phân trang cần có thứ tự ổn định, chẳng hạn sắp xếp thêm theo khóa duy nhất, để tránh bản ghi trùng hoặc bị bỏ sót khi dữ liệu thay đổi giữa các trang.
+Pagination needs deterministic ordering, such as appending a unique key, to avoid duplicate or skipped records when data changes between pages.
 
-### 2.5. Quá nhiều fragment lồng nhau
+### 2.5. Overly Deep Fragment Nesting
 
-Fragment giúp tái sử dụng layout và component, nhưng một cây template quá sâu hoặc có nhiều lần include động sẽ làm việc theo dõi luồng render khó hơn. Mỗi fragment có thể cần phân giải tên, truyền tham số và đánh giá nội dung riêng.
+Fragments promote layout and component reuse, yet deep template trees or frequent dynamic includes make rendering flows harder to trace. Each fragment can incur name resolution, parameter passing, and content evaluation.
 
-Không có ngưỡng số fragment cố định phù hợp mọi engine. Một trang có nhiều fragment đơn giản vẫn có thể render nhanh nhờ cache; một fragment duy nhất chứa truy vấn và logic phức tạp vẫn có thể rất chậm. Hãy đo theo template và theo fragment có chi phí lớn thay vì chỉ đếm số file.
+No universal fragment-count threshold fits every engine. A page with many simple fragments can still render quickly when cached; a single fragment containing queries and heavy logic can be very slow. Profile by template and expensive fragments rather than counting files alone.
 
-## 3. Tái sử dụng thành phần giao diện đúng mức
+## 3. Right-Sizing UI Component Reuse
 
-Tái sử dụng thành phần giúp các trang dùng chung bố cục, quy tắc trình bày và hành vi. Trong server-side template, thành phần có thể là layout, fragment, macro, partial hoặc component tùy engine.
+Component reuse shares layouts, presentation conventions, and UI behaviors across pages. In server-side templates, components may be layouts, fragments, macros, partials, or components depending on the engine.
 
-Ví dụ các phần thường có thể tái sử dụng:
+Common candidates for reuse:
 
-- Header, navigation và footer.
-- Breadcrumb và tiêu đề trang.
-- Thông báo thành công hoặc lỗi.
-- Trường biểu mẫu có label, hint và validation message.
-- Badge trạng thái, nút hành động và phân trang.
-- Hàng dữ liệu hoặc card có cấu trúc ổn định.
+- Headers, navigation, and footers.
+- Breadcrumbs and page headings.
+- Success or error alerts.
+- Form fields with labels, hints, and validation messages.
+- Status badges, action buttons, and pagination controls.
+- Consistently structured data rows or cards.
 
-### 3.1. Tách component theo ý nghĩa giao diện
+### 3.1. Split Components by UI Meaning
 
-Một component nên đại diện cho một khối giao diện có ý nghĩa, có đầu vào và trách nhiệm rõ ràng. Ví dụ `field-error` nhận thông điệp lỗi và hiển thị cạnh trường; `pagination` nhận trang hiện tại, tổng số trang và URL hoặc callback phù hợp.
+A component should represent a meaningful UI block with clear inputs and responsibility. For instance, `field-error` accepts an error message and renders beside an input; `pagination` accepts current page, total pages, and URLs or callbacks.
 
-Không nên tách mọi thẻ HTML thành một file fragment riêng. Nếu một fragment chỉ được dùng một lần, không có ý nghĩa độc lập và không giúp kiểm soát độ phức tạp, việc tách nó có thể làm luồng render khó theo dõi hơn.
+Do not extract every single HTML tag into a separate fragment file. If a fragment is used only once, lacks standalone meaning, and adds no clarity, splitting it makes rendering flows harder to follow.
 
-### 3.2. Truyền dữ liệu tường minh
+### 3.2. Pass Data Explicitly
 
-Component nên nhận các giá trị nó cần thay vì phụ thuộc vào toàn bộ model toàn cục hoặc tự đọc dữ liệu từ session. Đầu vào tường minh giúp component dễ kiểm thử, tái sử dụng ở nhiều trang và tránh vô tình hiển thị dữ liệu sai người dùng.
+Components should accept the values they need rather than relying on the global model or reading directly from the session. Explicit inputs make components easier to test, reuse across pages, and safe from accidentally displaying another user's data.
 
-Ví dụ với Thymeleaf:
+Thymeleaf example:
 
 ```html
 <!-- fragments/alerts.html -->
 <div th:fragment="notice(message, kind)"
      th:class="|notice notice-${kind}|"
      role="status">
-  <span th:text="${message}">Thông báo</span>
+  <span th:text="${message}">Notice</span>
 </div>
 ```
 
-Trang gọi fragment và truyền đúng dữ liệu:
+Page invoking the fragment with explicit arguments:
 
 ```html
 <div th:replace="~{fragments/alerts :: notice(${successMessage}, 'success')}"></div>
 ```
 
-Ví dụ minh họa cách truyền tham số fragment trong Thymeleaf; cú pháp cụ thể có thể thay đổi theo phiên bản và cách tổ chức template. Giá trị `kind` nên đến từ tập giá trị do ứng dụng kiểm soát, không nhận class CSS tùy ý từ người dùng. Nội dung thông báo được render bằng `th:text` để engine escape văn bản.
+This illustrates fragment parameter passing in Thymeleaf; exact syntax varies by version and template conventions. `kind` should come from an application-controlled set of values rather than arbitrary user-supplied CSS classes. Message text renders with `th:text` so the engine escapes it properly.
 
-### 3.3. Dùng layout cho cấu trúc chung
+### 3.3. Use Layouts for Shared Structure
 
-Layout giúp các trang chia sẻ phần khung như header, navigation, vùng nội dung và footer. Mỗi trang cung cấp phần nội dung riêng theo một hợp đồng rõ ràng. Khi thay đổi navigation hoặc footer, chỉ cần cập nhật layout dùng chung.
+Layouts let pages share an outer shell such as header, navigation, main content area, and footer. Each page supplies its specific body under a clear contract. Updating navigation or footer requires editing only the shared layout.
 
 ```text
 templates/
@@ -204,53 +204,53 @@ templates/
     └── detail.html
 ```
 
-Không nên để layout tự tải dữ liệu phức tạp hoặc gọi dịch vụ. Controller hoặc một thành phần chuẩn bị model cho request cần cung cấp dữ liệu layout cần, ví dụ tên người dùng đã xác thực và các mục navigation phù hợp. Dữ liệu cá nhân vẫn phải được kiểm soát theo quyền.
+Do not let layouts fetch complex data or call services directly. The Controller or a request model preparer should supply layout data, such as the authenticated username and visible navigation items. Personal data remains subject to authorization checks.
 
-## 4. Chi phí và lợi ích của fragment/component
+## 4. Costs and Benefits of Fragments/Components
 
-Tách component có lợi ích về bảo trì, nhưng cũng có chi phí. Cần cân bằng theo số lần tái sử dụng, độ ổn định của giao diện và độ phức tạp khi truyền dữ liệu.
+Extracting components improves maintainability while introducing indirection. Balance reuse frequency, UI stability, and parameter-passing complexity.
 
-| Cách tổ chức | Lợi ích | Chi phí hoặc rủi ro |
+| Organization | Benefits | Costs or Risks |
 |---|---|---|
-| Một template lớn | Luồng render trực tiếp, ít include | Mã lặp, khó bảo trì, dễ tạo file quá phức tạp |
-| Fragment dùng chung | Tái sử dụng, nhất quán, sửa một nơi | Phải phân giải fragment và quản lý tham số |
-| Component quá nhỏ | Có thể tái sử dụng từng phần | Nhiều file, nhiều tầng gọi, khó tìm luồng hiển thị |
-| Layout + fragment theo chức năng | Tách phần chung và phần riêng rõ ràng | Cần quy ước dữ liệu và cấu trúc thư mục |
+| One large template | Direct rendering flow, fewer includes | Duplication, harder maintenance, bloated files |
+| Shared fragments | Reuse, consistency, single point of change | Fragment resolution and parameter management |
+| Overly granular components | Piece-by-piece reuse | Many files, deep call stacks, harder to trace markup |
+| Layouts + feature-oriented fragments | Clear separation of shared shell vs. page body | Requires data conventions and directory structure |
 
-### 4.1. Khi nào nên trích xuất component?
+### 4.1. When Should You Extract a Component?
 
-Nên cân nhắc trích xuất khi:
+Consider extracting when:
 
-- Cùng một cấu trúc xuất hiện ở nhiều trang.
-- Một khối có hành vi hoặc quy tắc hiển thị riêng.
-- Component có đầu vào ổn định và có thể kiểm thử độc lập.
-- Việc sửa một nơi giúp giảm lỗi không nhất quán.
-- Component giúp trang chính dễ đọc hơn mà không tạo quá nhiều gián đoạn.
+- The same structure appears on multiple pages.
+- A UI block encapsulates distinct presentation rules or behavior.
+- The component has stable inputs and can be tested independently.
+- Fixing in one place prevents inconsistent UI bugs.
+- Extracting makes the parent page easier to read without fragmentation.
 
-Chưa cần trích xuất khi:
+Hold off on extracting when:
 
-- Đoạn mã rất nhỏ và chỉ xuất hiện một lần.
-- Component chỉ bọc một thẻ mà không tạo ra hợp đồng có ý nghĩa.
-- Component cần quá nhiều tham số đặc biệt để phục vụ một trang duy nhất.
-- Việc tách khiến người đọc phải mở nhiều file mới hiểu được một khối đơn giản.
+- The snippet is tiny and appears only once.
+- The component merely wraps one HTML tag without defining a meaningful contract.
+- It requires numerous special-case parameters for a single page.
+- Splitting forces readers to jump across many files to understand simple markup.
 
-### 4.2. Tránh component phụ thuộc ngầm
+### 4.2. Avoid Implicit Component Dependencies
 
-Một fragment phụ thuộc vào biến toàn cục như `currentUser`, `request`, `orders` hoặc `errors` mà không khai báo rõ có thể khó tái sử dụng. Khi dùng ở trang khác, fragment có thể thiếu dữ liệu hoặc vô tình hiển thị giá trị từ model không phù hợp.
+A fragment relying implicitly on global variables like `currentUser`, `request`, `orders`, or `errors` is brittle to reuse. Used on another page, it may break from missing keys or display unintended data from the surrounding model.
 
-Hãy định nghĩa tham số cần thiết, quy định kiểu dữ liệu và cách xử lý khi thiếu. Với component quan trọng, có thể tạo View Model riêng thay vì truyền một map chứa nhiều khóa không được kiểm soát.
+Declare required parameters, expected types, and missing-value behavior. For complex components, pass a dedicated View Model rather than an unstructured map of arbitrary keys.
 
-## 5. Chuẩn bị dữ liệu trước khi render
+## 5. Prepare Data Before Rendering
 
-Một nguyên tắc quan trọng để giữ View nhanh là Controller hoặc presenter chỉ chuyển dữ liệu đã được chuẩn bị sang template. View không nên:
+A core rule for keeping Views fast is ensuring the Controller or presenter passes already-prepared data to templates. Views should never:
 
-- Gọi repository hoặc thực hiện truy vấn database.
-- Tính toán nghiệp vụ như thuế, giá hoặc quyền phê duyệt.
-- Gọi dịch vụ ngoài.
-- Tự tải dữ liệu bổ sung cho từng phần tử trong vòng lặp.
-- Truy cập sâu vào entity ORM và kích hoạt lazy loading không kiểm soát.
+- Call repositories or run database queries.
+- Compute business rules like taxes, pricing, or approval eligibility.
+- Call external services.
+- Fetch supplemental data per item inside a loop.
+- Traverse deep ORM entity graphs and trigger uncontrolled lazy loading.
 
-Ví dụ Controller:
+Controller example:
 
 ```java
 @Controller
@@ -274,66 +274,66 @@ public class OrderController {
 }
 ```
 
-Query service thực hiện phân trang và trả projection/View Model chỉ gồm dữ liệu cần hiển thị. Template không cần truy cập entity hoặc gọi service cho từng hàng.
+The query service performs pagination and returns a projection/View Model containing only display data. Templates never touch entities or invoke services per row.
 
-### 5.1. Chọn dữ liệu đúng nhu cầu View
+### 5.1. Select Data Tailored to the View
 
-Nếu trang danh sách chỉ cần mã đơn, tên khách hàng, trạng thái và ngày tạo, query nên trả đúng các trường đó. Không tải toàn bộ lịch sử thanh toán, địa chỉ, danh sách sản phẩm và quan hệ không được hiển thị.
+If a list page displays only order number, customer name, status, and creation date, the query should return just those fields. Skip full payment histories, shipping addresses, product lists, and undisplayed relationships.
 
-Projection giảm lượng dữ liệu đọc và tránh tải đồ thị entity lớn. Tuy nhiên, không nên tạo một projection riêng cho mọi thẻ nhỏ nếu các trường giống nhau và không có lý do thay đổi độc lập. Chọn hợp đồng dữ liệu theo use case và trang.
+Projections reduce read volume and avoid hydrating large entity graphs. Still, avoid creating distinct projections for trivial cards if fields match and do not evolve independently. Align data contracts with pages and use cases.
 
-### 5.2. Phân trang ở tầng truy vấn
+### 5.2. Paginate in the Query Layer
 
-Không nên tải toàn bộ danh sách rồi dùng template chỉ hiển thị 20 phần tử đầu. Khi số bản ghi tăng, database, bộ nhớ ứng dụng và render vẫn phải xử lý dữ liệu không cần thiết.
+Never load the entire list and have the template render only the first 20 items. As records grow, database, application memory, and rendering still process unneeded rows.
 
-Hãy truyền page, size và sort đã được kiểm tra vào query service. Giới hạn kích thước trang tối đa, dùng thứ tự ổn định và chỉ truy vấn tổng số bản ghi nếu giao diện thực sự cần. Với dữ liệu lớn hoặc cập nhật liên tục, cursor/keyset pagination có thể phù hợp hơn offset pagination.
+Pass validated page, size, and sort parameters into the query service. Cap maximum page sizes, enforce deterministic ordering, and query total counts only when the UI genuinely needs them. For huge or fast-changing datasets, cursor/keyset pagination may outperform offset pagination.
 
-## 6. Các lớp cache liên quan đến View
+## 6. Caching Layers Related to Views
 
-Không phải mọi cache đều cache HTML. Cần phân biệt cache template, cache dữ liệu, cache fragment đã render và HTTP/browser cache.
+Not all caches store rendered HTML. Distinguish template caches, data caches, rendered fragment caches, and HTTP/browser caches.
 
-| Loại cache | Nội dung được lưu | Lợi ích | Rủi ro chính |
+| Cache Type | Stored Content | Benefit | Primary Risk |
 |---|---|---|---|
-| Template cache | Cấu trúc template đã parse/compile | Tránh đọc và phân tích template lặp lại | Cấu hình phát triển/production sai; cache chiếm bộ nhớ |
-| Data/query cache | Kết quả truy vấn hoặc dữ liệu tham chiếu | Giảm truy vấn lặp và tải database | Dữ liệu cũ, key thiếu tenant hoặc quyền |
-| Fragment/output cache | HTML đã render của một component hoặc vùng | Tránh render lại nội dung ít thay đổi | Cache nhầm nội dung cá nhân, locale hoặc quyền |
-| HTTP response cache | Response theo URL/header và chính sách cache | Giảm tải server và mạng | Lộ dữ liệu cá nhân hoặc trả nội dung cũ |
-| Browser/static asset cache | CSS, JavaScript, ảnh, font | Giảm tải tài nguyên tĩnh | Cache cũ nếu versioning không rõ |
+| Template cache | Parsed/compiled template structure | Avoids repeated template I/O and parsing | Misconfigured dev/prod settings; memory usage |
+| Data/query cache | Query results or reference data | Reduces repeated queries and DB load | Stale data, keys omitting tenant or permissions |
+| Fragment/output cache | Rendered HTML of a component or region | Avoids re-rendering slowly changing sections | Mixing personalized content, locales, or permissions |
+| HTTP response cache | Full responses keyed by URL/headers/policies | Reduces server and network load | Leaking private data or serving stale pages |
+| Browser/static asset cache | CSS, JavaScript, images, fonts | Reduces static asset requests | Stale assets without proper versioning |
 
-### 6.1. Template cache
+### 6.1. Template Cache
 
-Template cache thường lưu biểu diễn đã phân tích để engine không phải đọc và parse file ở mỗi request. Đây là cache tương đối an toàn vì nó lưu cấu trúc template, không lưu nội dung cá nhân đã render.
+Template caches store parsed structures so the engine skips reading and parsing files on every request. This cache is relatively safe because it stores template structure rather than personalized rendered output.
 
-Trong production, nên dùng cấu hình cache theo khuyến nghị của template engine. Trong development, có thể tắt hoặc rút ngắn thời gian cache để thay đổi template được nhận biết nhanh. Không nên dùng cùng một cấu hình cho mọi môi trường nếu nhu cầu khác nhau.
+In production, follow template engine cache recommendations. In development, disable or shorten cache TTLs so edits show up quickly. Keep environment configurations separate.
 
-Template cache không làm biến mất chi phí đánh giá biểu thức, lặp danh sách hoặc truy vấn phát sinh trong lúc render. Nếu một trang vẫn chậm khi cache đã warm, cần đo các bước render và dữ liệu thay vì chỉ bật thêm cache.
+Template caching does not eliminate expression evaluation, large loops, or queries triggered during rendering. If a page stays slow with a warm template cache, measure rendering steps and data access rather than tweaking template caches further.
 
-### 6.2. Data cache
+### 6.2. Data Cache
 
-Cache dữ liệu thường đặt ở service hoặc query layer. Ví dụ, danh sách quốc gia, loại sản phẩm hoặc cấu hình ít thay đổi có thể được cache để tránh truy vấn lặp. Key cần chứa các yếu tố làm thay đổi kết quả như tenant, locale, quyền hoặc phiên bản dữ liệu nếu các yếu tố đó ảnh hưởng kết quả.
+Data caching usually lives in the service or query layer. Slowly changing country lists, product categories, or settings can be cached to avoid repeated queries. Keys must include dimensions affecting output such as tenant, locale, permissions, or data version.
 
-Không nên cache một đối tượng `HttpServletRequest`, `ModelAndView` hoặc View Model chứa dữ liệu cá nhân mà không có khóa phân vùng chính xác. Cache dùng chung giữa người dùng có thể làm lộ dữ liệu của người khác.
+Never cache `HttpServletRequest`, `ModelAndView`, or View Models holding private data without strict partitioning keys. Shared caches across users can leak sensitive information.
 
-### 6.3. Fragment cache
+### 6.3. Fragment Cache
 
-Fragment cache lưu HTML đã render của một vùng. Nó hữu ích với component tốn chi phí render và ít thay đổi, chẳng hạn một khối nội dung công khai hoặc navigation chung.
+Fragment caches store rendered HTML for a UI section. They help for expensive-to-render, rarely changing components such as public announcements or shared navigation.
 
-Cache key phải bao gồm mọi đầu vào ảnh hưởng nội dung:
+Cache keys must include every input affecting the HTML:
 
-- Locale hoặc ngôn ngữ hiển thị.
-- Tenant hoặc phạm vi tổ chức.
-- Vai trò và quyền nếu nội dung phụ thuộc quyền.
-- Người dùng nếu component chứa dữ liệu cá nhân.
-- Bộ lọc, tham số trang hoặc feature flag.
-- Phiên bản dữ liệu hoặc mốc thời gian cần làm mới.
+- Locale or display language.
+- Tenant or organization scope.
+- Roles and permissions if visibility varies.
+- User ID if the component displays user-specific data.
+- Active filters, page parameters, or feature flags.
+- Data version or refresh timestamp.
 
-Nếu không thể xây key an toàn hoặc nội dung chứa dữ liệu nhạy cảm, không nên cache fragment dùng chung. Một TTL ngắn không tự loại bỏ nguy cơ lộ dữ liệu giữa người dùng.
+If a safe key cannot be constructed or the fragment holds sensitive data, do not use a shared fragment cache. Short TTLs do not eliminate cross-user data leak risks.
 
-### 6.4. HTTP response cache
+### 6.4. HTTP Response Cache
 
-HTTP cache có thể được điều khiển bằng `Cache-Control`, `ETag`, `Last-Modified` và `Vary`. Trang công khai ít thay đổi có thể cho phép cache ở proxy hoặc browser. Trang cá nhân hoặc có dữ liệu nhạy cảm thường cần chính sách `private` hoặc `no-store` tùy yêu cầu.
+HTTP caching is controlled via `Cache-Control`, `ETag`, `Last-Modified`, and `Vary`. Rarely changing public pages can allow proxy or browser caching. Personalized or sensitive pages typically need `private` or `no-store` per requirements.
 
-Ví dụ:
+Example:
 
 ```http
 Cache-Control: public, max-age=300
@@ -341,81 +341,81 @@ ETag: "catalog-v42"
 Vary: Accept-Language
 ```
 
-Ví dụ này phù hợp với nội dung catalog công khai có biến thể theo ngôn ngữ, nếu chính sách ứng dụng cho phép cache. Với trang tài khoản, hồ sơ hoặc biểu mẫu chứa token theo phiên, không nên áp dụng cùng chính sách public. Nếu locale được chọn bằng cookie thay vì header, phải cân nhắc cách cache phân biệt biến thể; `Vary: Accept-Language` không đủ khi nội dung phụ thuộc cookie.
+This fits public catalog pages varying by language when application policy permits caching. Do not apply the same public policy to account pages, profiles, or forms containing per-session CSRF tokens. If locale is selected via cookie rather than request headers, ensure caches distinguish variants properly; `Vary: Accept-Language` alone is insufficient when content depends on cookies.
 
-`ETag` giúp client hoặc cache trung gian hỏi liệu nội dung có thay đổi không. Nó không tự làm cho response an toàn để cache công khai; vẫn phải xác định phạm vi người dùng và quyền truy cập.
+`ETag` lets clients or intermediary caches ask whether content has changed. It does not make private responses safe for public caching; user scope and authorization still apply.
 
-### 6.5. Cache invalidation sau khi dữ liệu thay đổi
+### 6.5. Cache Invalidation After Data Updates
 
-Khi người dùng cập nhật sản phẩm hoặc đơn hàng, cache liên quan có thể trở nên cũ. Có thể dùng TTL, xóa key theo sự kiện hoặc versioned key. Chính sách cần cân bằng độ mới của dữ liệu và chi phí truy vấn.
+When users update products or orders, related caches can become stale. Use TTLs, event-driven key eviction, or versioned keys, balancing freshness against query cost.
 
-Với dữ liệu quan trọng như số dư hoặc trạng thái đơn hàng, không nên hiển thị kết quả cache cũ như trạng thái đã xác nhận. Cần xác định use case nào chấp nhận eventual consistency và use case nào phải đọc dữ liệu mới nhất.
+For critical state such as account balances or order confirmation statuses, never present stale cached output as confirmed current truth. Separate use cases that tolerate eventual consistency from those requiring fresh reads.
 
-## 7. Tối ưu render mà vẫn giữ giao diện dễ bảo trì
+## 7. Optimizing Rendering While Keeping Views Maintainable
 
-Một số thực hành hữu ích:
+Helpful practices:
 
-- Bật template cache trong production theo cấu hình engine.
-- Dùng View Model/projection để template nhận đúng dữ liệu cần.
-- Tránh truy vấn hoặc gọi service từ biểu thức template.
-- Phân trang dữ liệu lớn trước khi render.
-- Giữ component có giao diện đầu vào rõ ràng và mức tái sử dụng thực tế.
-- Dùng layout cho cấu trúc trang chung, fragment cho khối có ý nghĩa độc lập.
-- Tránh include động hoặc cây fragment quá sâu nếu không có lợi ích rõ.
-- Chỉ cache output khi key bao phủ mọi yếu tố làm thay đổi nội dung.
-- Nén response và cache tài nguyên tĩnh bằng version/hash phù hợp ở tầng HTTP/CDN.
-- Đo số query, thời gian render và kích thước HTML riêng để xác định đúng nút thắt.
+- Enable template caching in production per engine guidelines.
+- Use View Models/projections so templates receive exact needed data.
+- Avoid database queries or service calls inside template expressions.
+- Paginate large datasets before rendering.
+- Keep component inputs explicit and reuse practical.
+- Use layouts for shared shells and fragments for standalone blocks.
+- Avoid unnecessary dynamic includes or overly deep fragment trees.
+- Cache output only when keys cover every factor affecting rendered markup.
+- Compress responses and cache static assets with hashed filenames at HTTP/CDN layers.
+- Measure query count, rendering duration, and HTML size separately to pinpoint bottlenecks.
 
-Không nên tối ưu bằng cách bỏ escape dữ liệu, bỏ validation hoặc đưa logic nghiệp vụ vào template. Những thay đổi đó có thể làm giảm một phần chi phí nhưng tạo lỗi bảo mật và khó bảo trì.
+Do not optimize by disabling HTML escaping, skipping validation, or pushing business logic into templates. Those shortcuts shave trivial time while introducing security vulnerabilities and maintenance debt.
 
-## 8. Đo lường chi phí render
+## 8. Measuring Rendering Cost
 
-Tối ưu cần bắt đầu từ số liệu. Nếu request chậm chủ yếu do database, việc rút một fragment khỏi template có thể không tạo khác biệt đáng kể. Nếu thời gian render cao vì một danh sách lớn, tối ưu query mà không giảm số phần tử HTML vẫn chưa giải quyết được toàn bộ vấn đề.
+Optimization must start from numbers. If a request is slow mainly due to database queries, removing one template fragment makes little difference. If rendering time is high because of a massive list, tuning SQL without reducing HTML elements leaves the problem half-solved.
 
-### 8.1. Các chỉ số nên theo dõi
+### 8.1. Metrics to Track
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tổng thời gian request (p50, p95, p99) | Trải nghiệm phản hồi ở các mức tải khác nhau |
-| Thời gian service/query | Chi phí lấy dữ liệu và xử lý nghiệp vụ |
-| Thời gian render View | Chi phí template engine tạo response |
-| Số truy vấn và thời gian truy vấn | Phát hiện N+1 và truy vấn chậm |
-| Số lần resolve/include fragment | Tìm template có cấu trúc lặp hoặc lồng quá sâu |
-| Kích thước HTML response | Chi phí bộ nhớ, truyền mạng và parse DOM |
-| CPU, allocation và GC | Phát hiện render tạo nhiều đối tượng hoặc chuỗi lớn |
-| Template cache hit/miss | Xác định chi phí parse có lặp lại không |
+| Total request time (p50, p95, p99) | Response experience across traffic percentiles |
+| Service/query duration | Cost of data fetching and business processing |
+| View rendering duration | Template engine cost to generate the response |
+| Query count and query duration | Detects N+1 and slow SQL |
+| Fragment resolve/include counts | Identifies overly nested or repeated templates |
+| HTML response size | Memory, network transfer, and DOM parsing cost |
+| CPU, allocation, and GC | Spots renders allocating many objects or huge strings |
+| Template cache hit/miss | Verifies templates are not repeatedly re-parsed |
 
-Không phải template engine nào cũng cung cấp metric fragment trực tiếp. Có thể dùng profiler, tracing hoặc instrument tại View rendering boundary để đo theo template. Tránh ghi dữ liệu cá nhân hoặc toàn bộ HTML vào log chỉ để đo hiệu năng.
+Not every template engine exposes per-fragment metrics directly. Use profilers, tracing, or instrumentation at the View rendering boundary to measure per template. Avoid logging personal data or full HTML payloads solely for performance measurement.
 
-### 8.2. Quy trình đo
+### 8.2. Measurement Workflow
 
-1. Chọn một trang có lưu lượng hoặc thời gian phản hồi đáng quan tâm.
-2. Dùng dữ liệu đại diện, gồm cả trang ít và nhiều bản ghi.
-3. Chạy ở cấu hình gần production và làm nóng JVM/template cache.
-4. Đo tổng request, thời gian query, mapping, render và kích thước response.
-5. Kiểm tra số query để tìm N+1 hoặc truy vấn phát sinh từ template.
-6. Thay đổi một yếu tố, ví dụ projection, phân trang hoặc fragment composition.
-7. Đo lại cùng điều kiện và so sánh p95/p99, CPU, query count và output size.
-8. Kiểm tra nội dung, quyền và locale sau tối ưu để bảo đảm cache/render vẫn đúng.
+1. Pick a page with notable traffic or slow response times.
+2. Seed representative data, covering both small and large page sizes.
+3. Run under production-like settings and warm up JVM and template caches.
+4. Measure total request time, query time, mapping time, rendering time, and response size.
+5. Check query counts for N+1 or queries fired from templates.
+6. Change one variable—such as projections, pagination, or fragment structure.
+7. Re-measure under identical conditions and compare p95/p99, CPU, query count, and output size.
+8. Verify rendered content, permissions, and locales after optimizing to confirm correctness.
 
-### 8.3. Phân biệt tối ưu hóa thật với thay đổi không có tác dụng
+### 8.3. Distinguishing Real Optimizations from Noise
 
-Nếu thời gian render giảm 2 ms nhưng database chiếm 300 ms, lợi ích tổng thể có thể không đáng kể. Nếu fragment được tái sử dụng giúp giảm lỗi giao diện nhưng thời gian render gần như không đổi, đó vẫn có thể là một cải thiện bảo trì có giá trị. Hãy đánh giá cả mục tiêu hiệu năng và mục tiêu cấu trúc mã, không dùng số lượng fragment làm thước đo duy nhất.
+If rendering drops by 2 ms while the database takes 300 ms, overall impact is negligible. Conversely, if extracting a shared fragment prevents UI bugs while keeping rendering time flat, that remains a worthwhile maintainability gain. Evaluate both performance targets and code clarity rather than treating fragment count as a sole metric.
 
-## 9. Ví dụ tổng hợp: danh sách đơn hàng
+## 9. End-to-End Example: Order List Page
 
-Giả sử trang `/orders` hiển thị 20 đơn mỗi trang, có trạng thái, khách hàng và tổng tiền. Một thiết kế dễ gây chậm là Controller tải danh sách entity, template truy cập từng quan hệ lazy, fragment của mỗi dòng lại gọi formatter hoặc service, và pagination render toàn bộ số trang không giới hạn.
+Suppose `/orders` shows 20 orders per page with status, customer, and total amount. A slow anti-pattern has the Controller load entities, the template touch lazy relationships, per-row fragments invoke formatters or services, and pagination render unbounded page links.
 
-Một thiết kế có ranh giới rõ hơn:
+A cleaner design with clear boundaries:
 
-1. Controller đọc page và filter, kiểm tra giới hạn đầu vào.
-2. Query service truy vấn projection với các trường cần thiết và thứ tự ổn định.
-3. Mapper tạo `OrderRowViewModel`, gồm nhãn trạng thái và số tiền đã định dạng.
-4. Controller đưa `OrderListViewModel` vào View.
-5. Template dùng layout chung, fragment cho thông báo và phân trang, lặp qua 20 dòng.
-6. Template cache cấu trúc được bật trong production.
-7. Chỉ cache dữ liệu tham chiếu ít thay đổi; không cache HTML chứa thông tin đơn hàng theo user bằng key dùng chung.
-8. Theo dõi query count, thời gian render và response size để xác định bước tiếp theo.
+1. Controller reads page and filters, validating input bounds.
+2. Query service runs a projection query with needed fields and deterministic sort order.
+3. Mapper creates `OrderRowViewModel`, including localized status labels and formatted amounts.
+4. Controller puts `OrderListViewModel` into the View.
+5. Template uses a shared layout plus alert and pagination fragments, iterating over 20 rows.
+6. Structural template caching is enabled in production.
+7. Only slowly changing reference data is cached; personalized order HTML is never cached under shared keys.
+8. Query count, rendering time, and response size are monitored to guide further tuning.
 
 ```mermaid
 flowchart LR
@@ -429,45 +429,45 @@ flowchart LR
     F --> R
 ```
 
-Kết quả là template không truy cập entity hoặc database; fragment được dùng ở nơi có ý nghĩa; số dòng được giới hạn trước khi render; và mỗi tầng có thể được đo riêng.
+As a result, the template never touches entities or the database; fragments sit at meaningful boundaries; row count is bounded before rendering; and each layer can be measured independently.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Mistakes
 
-**Cho rằng nhiều fragment luôn chậm.** Số fragment không phản ánh đầy đủ chi phí. Template cache, độ phức tạp biểu thức, dữ liệu và engine đều ảnh hưởng. Hãy đo thời gian render thực tế.
+**Assuming many fragments are always slow.** Fragment count alone does not dictate cost. Template caches, expression complexity, data size, and the engine matter. Measure real rendering times.
 
-**Cho rằng template cache giải quyết mọi vấn đề.** Cache parse không loại bỏ vòng lặp lớn, truy vấn N+1 hoặc logic phức tạp. Cần đo cả cache hit và thời gian render warm.
+**Assuming template caching solves everything.** Parse caching does not eliminate huge loops, N+1 queries, or heavy logic. Measure both cache hits and warm rendering times.
 
-**Đặt truy vấn hoặc logic nghiệp vụ trong template.** Điều này làm View khó kiểm soát và có thể kích hoạt truy vấn cho từng dòng. Hãy chuẩn bị View Model ở tầng ứng dụng.
+**Placing queries or business logic in templates.** This makes Views unpredictable and can fire per-row queries. Prepare View Models in the application layer.
 
-**Tách component quá nhỏ.** Quá nhiều file fragment và tầng lồng làm luồng hiển thị khó đọc. Trích xuất theo ý nghĩa và nhu cầu tái sử dụng.
+**Splitting components too finely.** Excessive fragment files and deep nesting obscure markup flow. Extract based on meaning and genuine reuse.
 
-**Truyền toàn bộ Model vào component.** Component phụ thuộc ngầm vào biến toàn cục, khó tái sử dụng và có thể hiển thị dữ liệu sai. Truyền tham số tường minh.
+**Passing the entire Model into components.** Components become implicitly coupled to global keys, fragile to reuse, and prone to displaying wrong data. Pass parameters explicitly.
 
-**Cache HTML cá nhân bằng key chung.** Nội dung có thể bị dùng nhầm giữa user, tenant hoặc locale. Chỉ cache output khi key bao phủ mọi yếu tố liên quan và chính sách quyền cho phép.
+**Caching personalized HTML under shared keys.** Content can leak across users, tenants, or locales. Cache rendered output only when keys cover every dependency and authorization rules permit.
 
-**Dùng cache public cho trang có token hoặc dữ liệu nhạy cảm.** CSRF token, thông tin tài khoản và nội dung riêng tư không nên bị lưu trong cache công khai. Chọn `private` hoặc `no-store` theo yêu cầu.
+**Using public caching on pages with tokens or sensitive data.** CSRF tokens, account details, and private content must not enter shared caches. Use `private` or `no-store` as required.
 
-**Tải tất cả dữ liệu rồi mới phân trang trong template.** Chi phí query, bộ nhớ và render vẫn tăng theo toàn bộ dữ liệu. Phân trang ở query layer.
+**Loading all rows and paginating inside templates.** Query, memory, and rendering costs still grow with the full dataset. Paginate in the query layer.
 
-**Tối ưu mà không đo.** Thay đổi cấu trúc có thể làm code phức tạp nhưng không cải thiện response. Hãy có baseline và so sánh cùng điều kiện.
+**Optimizing without measuring.** Structural changes can complicate code without improving latency. Establish baselines and compare under identical conditions.
 
-## 11. Checklist tối ưu template và component
+## 11. Checklist for Optimizing Templates and Components
 
-Khi review một trang MVC, hãy kiểm tra:
+When reviewing an MVC page, check:
 
-1. Template cache có được cấu hình phù hợp với production không?
-2. Có phân biệt cold render và warm render khi đo không?
-3. Template có chỉ trình bày View Model thay vì gọi repository hoặc logic nghiệp vụ không?
-4. Có quan hệ lazy nào bị truy cập trong vòng lặp và gây N+1 không?
-5. Danh sách lớn đã được phân trang hoặc giới hạn ở query layer chưa?
-6. Fragment/component có đại diện cho khối giao diện có ý nghĩa và đầu vào rõ ràng không?
-7. Có fragment quá nhỏ, quá sâu hoặc include động không cần thiết không?
-8. Component có phụ thuộc ngầm vào model toàn cục, session hoặc request không?
-9. Template cache, data cache, fragment cache và HTTP cache đã được phân biệt chưa?
-10. Cache key có bao gồm user, tenant, locale, quyền và filter khi các yếu tố đó ảnh hưởng nội dung không?
-11. Response cá nhân và token có bị cache công khai không?
-12. Đã đo thời gian render, query count, response size và p95/p99 trước/sau thay đổi chưa?
+1. Is template caching configured properly for production?
+2. Are cold renders and warm renders distinguished during measurements?
+3. Does the template purely present the View Model instead of calling repositories or business logic?
+4. Are any lazy relationships accessed in loops, causing N+1 queries?
+5. Are large lists paginated or bounded in the query layer?
+6. Do fragments/components represent meaningful UI blocks with explicit inputs?
+7. Are there overly tiny fragments, deep nesting, or unnecessary dynamic includes?
+8. Do components rely implicitly on global model keys, sessions, or requests?
+9. Are template caches, data caches, fragment caches, and HTTP caches kept distinct?
+10. Do cache keys include user, tenant, locale, permissions, and filters whenever they affect output?
+11. Are personalized responses and tokens protected from public caching?
+12. Were rendering time, query count, response size, and p95/p99 measured before and after changes?
 
-## Kết luận
+## Conclusion
 
-Chi phí kết xuất View phụ thuộc vào cách template được phân tích, số biểu thức và vòng lặp, việc ghép fragment, dữ liệu cần render và các truy vấn có thể phát sinh trong lúc truy cập entity. Tái sử dụng component giúp giao diện nhất quán và giảm mã lặp khi component có ranh giới, đầu vào rõ ràng; tách quá nhỏ hoặc lồng quá sâu có thể làm luồng khó theo dõi. Trong MVC, hãy chuẩn bị View Model ở tầng ứng dụng, tránh truy vấn trong template, phân trang dữ liệu lớn, bật template cache phù hợp và phân biệt cache template với cache dữ liệu, fragment và HTTP response. Đo thời gian render cùng query count và kích thước phản hồi trước khi tối ưu để cải thiện hiệu năng mà vẫn giữ cấu trúc View dễ bảo trì.
+View rendering cost depends on template parsing, expression and loop counts, fragment composition, data volume, and any queries triggered while accessing entities. Component reuse keeps UIs consistent and reduces duplication when components have clear boundaries and explicit inputs; splitting too finely or nesting too deeply obscures rendering flows. In MVC, prepare View Models in the application layer, keep queries out of templates, paginate large lists, enable appropriate template caching, and distinguish template caches from data, fragment, and HTTP response caches. Measure rendering time alongside query count and response size before optimizing so performance improves without sacrificing maintainable Views.

@@ -1,19 +1,10 @@
-# Tương thích ngược
+# Backward Compatibility
 
-## 1. Tương thích ngược là gì?
+## 1. What Is Backward Compatibility?
 
-Tương thích ngược (backward compatibility) là khả năng một phiên bản mới tiếp tục hỗ trợ những chương trình, dữ liệu, giao diện hoặc artifact đã được tạo bằng phiên bản cũ theo một hợp đồng đã công bố. Khi một DSL phát triển, người dùng thường có nhiều tệp quy tắc, cấu hình, schema và mã sinh đang chạy trong môi trường khác nhau. Nếu mỗi lần nâng cấp ngôn ngữ đều buộc họ sửa toàn bộ nội dung cũ, chi phí bảo trì và rủi ro triển khai sẽ tăng cao.
+Backward compatibility is the ability of a newer version to continue supporting programs, data, interfaces, or artifacts created with an older version under a published contract. As a DSL evolves, users often accumulate many rule files, configurations, schemas, and generated code running across diverse environments. If every language upgrade forces them to rewrite all legacy content, maintenance costs and deployment risks rise sharply.
 
-Ví dụ, phiên bản 1 của DSL cho phép:
-
-~~~text
-rule large-order {
-    when order.total > 1000000
-    then requireReview(order.id)
-}
-~~~
-
-Ở phiên bản 2, nhóm phát triển muốn đổi tên hàm thành requireManualReview. Một hệ thống tương thích ngược có thể tiếp tục hiểu tên cũ trong một khoảng thời gian:
+For example, version 1 of a DSL allows:
 
 ~~~text
 rule large-order {
@@ -22,7 +13,16 @@ rule large-order {
 }
 ~~~
 
-hoặc cung cấp alias tương thích để chương trình cũ vẫn chạy:
+In version 2, the development team wants to rename the function to `requireManualReview`. A backward-compatible system can continue recognizing the old name for a transition period:
+
+~~~text
+rule large-order {
+    when order.total > 1000000
+    then requireReview(order.id)
+}
+~~~
+
+or provide a compatibility alias so legacy programs keep running:
 
 ~~~text
 function requireReview(orderId) {
@@ -30,86 +30,86 @@ function requireReview(orderId) {
 }
 ~~~
 
-Tương thích ngược không có nghĩa một sản phẩm không bao giờ được thay đổi. Nó có nghĩa thay đổi được quản lý theo chính sách rõ ràng: phần nào phải tiếp tục hoạt động, phần nào được đánh dấu lỗi thời, phiên bản nào được hỗ trợ và người dùng có thể chuyển đổi ra sao.
+Backward compatibility does not mean a product can never change. It means changes are managed under an explicit policy: what must keep working, what is marked deprecated, which versions remain supported, and how users can migrate.
 
-Trong một hệ thống biến đổi ngôn ngữ, khái niệm này có phạm vi rộng hơn cú pháp DSL. Nó có thể liên quan tới grammar, ngữ nghĩa, AST, IR, compiler, runtime, API extension, schema, bytecode và mã nguồn được sinh ra.
+In a language transformation system, this concept spans far beyond DSL syntax. It can involve grammars, semantics, ASTs, IR, compilers, runtimes, extension APIs, schemas, bytecode, and generated source code.
 
-## 2. Tương thích ngược và tương thích xuôi
+## 2. Backward Compatibility vs. Forward Compatibility
 
-Hai khái niệm thường được nhắc cùng nhau:
+Two concepts are frequently discussed together:
 
-- **Tương thích ngược:** phiên bản mới có thể tiếp tục xử lý đầu vào hoặc artifact của phiên bản cũ.
-- **Tương thích xuôi (forward compatibility):** một thành phần cũ có thể xử lý dữ liệu hoặc đầu vào được tạo bởi phiên bản mới ở mức đã định nghĩa.
+- **Backward compatibility:** a newer version can continue processing inputs or artifacts from an older version.
+- **Forward compatibility:** an older component can handle data or inputs produced by a newer version at a defined level.
 
-Ví dụ, compiler DSL phiên bản 2 đọc được tệp viết theo phiên bản 1 là tương thích ngược. Ngược lại, một công cụ phiên bản 1 đọc được tệp phiên bản 2 mà không bị lỗi, có thể bỏ qua trường mở rộng theo quy tắc, là một dạng tương thích xuôi.
+For example, a version 2 DSL compiler reading a file written for version 1 is backward compatibility. Conversely, a version 1 tool reading a version 2 file without failing—perhaps ignoring extension fields per rules—is a form of forward compatibility.
 
-| Tình huống | Phiên bản tạo | Phiên bản sử dụng | Loại tương thích |
+| Scenario | Producer version | Consumer version | Compatibility kind |
 |---|---|---|---|
-| Compiler mới đọc DSL cũ | DSL v1 | Compiler v2 | Ngược |
-| Runtime mới chạy bytecode cũ | Bytecode v1 | Runtime v2 | Ngược |
-| Tool cũ bỏ qua trường mới được thêm | Data v2 | Tool v1 | Xuôi, nếu schema cho phép |
-| Compiler cũ đọc cú pháp mới chưa biết | DSL v2 | Compiler v1 | Thường không tương thích nếu không có quy tắc mở rộng |
+| New compiler reads old DSL | DSL v1 | Compiler v2 | Backward |
+| New runtime executes old bytecode | Bytecode v1 | Runtime v2 | Backward |
+| Old tool ignores newly added field | Data v2 | Tool v1 | Forward, if schema permits |
+| Old compiler reads unknown new syntax | DSL v2 | Compiler v1 | Usually incompatible without extension rules |
 
-Không nên giả định hỗ trợ tương thích xuôi chỉ vì một parser có thể bỏ qua token lạ. Bỏ qua cú pháp không hiểu có thể làm chương trình bị diễn giải thiếu và gây sai hành vi. Cần quy định chính xác thành phần nào có thể được bỏ qua an toàn.
+Never assume forward compatibility is supported merely because a parser skips unknown tokens. Skipping unrecognized syntax can cause programs to be misinterpreted partially and produce wrong behavior. Specify precisely which elements may be safely ignored.
 
-## 3. Các lớp tương thích trong hệ sinh thái DSL
+## 3. Compatibility Layers in a DSL Ecosystem
 
-Một hệ thống DSL có thể có nhiều loại hợp đồng. Tương thích cần được xem xét theo từng lớp:
+A DSL system can carry multiple contracts. Compatibility must be evaluated per layer:
 
-| Lớp | Điều cần được giữ ổn định | Ví dụ thay đổi phá vỡ |
+| Layer | What must stay stable | Example breaking change |
 |---|---|---|
-| Source compatibility | Mã DSL cũ vẫn được phân tích hoặc biên dịch | Xóa keyword hoặc đổi cú pháp bắt buộc |
-| Semantic compatibility | Cùng chương trình và đầu vào vẫn có ý nghĩa tương đương | Đổi cách tính ngưỡng hoặc thứ tự đánh giá |
-| API compatibility | Extension hoặc ứng dụng tích hợp vẫn gọi được API cũ | Xóa method trong compiler SDK |
-| Binary compatibility | Bytecode hoặc artifact đã tạo vẫn liên kết được | Đổi instruction hoặc ABI mà không có adapter |
-| Data/schema compatibility | Tệp cấu hình và dữ liệu lưu trữ cũ vẫn được đọc | Đổi tên trường mà không hỗ trợ alias |
-| Generated-code compatibility | Mã sinh cũ vẫn biên dịch hoặc chạy trong môi trường được hỗ trợ | Đổi signature runtime mà generated source phụ thuộc |
-| Operational compatibility | Quy trình triển khai và vận hành cũ vẫn hoạt động | Đổi định dạng cache hoặc giao thức service |
+| Source compatibility | Legacy DSL code still parses or compiles | Removing a keyword or changing required syntax |
+| Semantic compatibility | Same program and inputs still yield equivalent meaning | Changing threshold calculation or evaluation order |
+| API compatibility | Extensions or host integrations still compile/call old APIs | Removing a method in the compiler SDK |
+| Binary compatibility | Existing bytecode or built artifacts still link/run | Changing instructions or ABI without adapters |
+| Data/schema compatibility | Legacy config files and stored data still load | Renaming a field without alias support |
+| Generated-code compatibility | Previously generated code still builds or runs in supported environments | Changing runtime signatures that generated source depends on |
+| Operational compatibility | Legacy deployment and operational workflows keep working | Changing cache formats or service protocols |
 
-Một thay đổi có thể tương thích ở lớp này nhưng phá vỡ lớp khác. Ví dụ, compiler mới vẫn parse được DSL cũ nhưng sinh ra mã có thứ tự thực thi khác. Khi đó source compatibility được giữ, còn semantic compatibility bị phá vỡ.
+A change may be compatible at one layer while breaking another. For instance, a new compiler may still parse legacy DSL yet emit code with a different execution order. Source compatibility holds, whereas semantic compatibility breaks.
 
-Vì vậy, tuyên bố “phiên bản này tương thích ngược” cần nêu rõ phạm vi: tương thích với source, API, bytecode, schema hay toàn bộ artifact trong một khoảng phiên bản cụ thể.
+Therefore, stating "this release is backward compatible" must specify scope: compatible with source, API, bytecode, schemas, or all artifacts across a specific version range.
 
-## 4. Xác định hợp đồng cần bảo vệ
+## 4. Identifying the Contract to Protect
 
-Không thể duy trì tương thích nếu nhóm phát triển không biết người dùng đang phụ thuộc vào điều gì. Trước khi thay đổi DSL, cần xác định public contract:
+Compatibility cannot be maintained if the team does not know what users depend on. Before modifying a DSL, define the public contract:
 
-- Cú pháp công khai và từ khóa được hỗ trợ.
-- Kiểu dữ liệu, toán tử và quy tắc suy luận kiểu.
-- Ý nghĩa của biểu thức, giá trị mặc định và thứ tự thực thi.
-- Tên hàm, chữ ký, overload và extension point.
-- Định dạng tệp, schema và quy tắc import.
-- AST, IR hoặc bytecode nếu chúng được lưu hoặc trao đổi ra ngoài.
-- API của compiler, interpreter và runtime.
-- Mã lỗi, diagnostic và các định dạng báo cáo mà công cụ bên ngoài đọc.
+- Public syntax and supported keywords.
+- Data types, operators, and type inference rules.
+- Expression meanings, default values, and execution order.
+- Function names, signatures, overloads, and extension points.
+- File formats, schemas, and import rules.
+- AST, IR, or bytecode if persisted or exchanged externally.
+- Compiler, interpreter, and runtime APIs.
+- Error codes, diagnostics, and report formats consumed by external tooling.
 
-Một chi tiết nội bộ chỉ trở thành hợp đồng khi người dùng được phép phụ thuộc vào nó hoặc tài liệu cam kết hỗ trợ nó. Ngược lại, nếu AST chỉ là cấu trúc private bên trong compiler và không được serialize, nhóm có thể thay đổi nó tự do hơn.
+An internal detail becomes part of the contract only when users are permitted to depend on it or documentation commits to supporting it. Conversely, if the AST is strictly private inside the compiler and never serialized, the team can evolve it more freely.
 
-Nên phân loại thành:
+Classify components into:
 
-1. **Public stable:** được cam kết tương thích theo chính sách versioning.
-2. **Public experimental:** có thể thay đổi với cảnh báo và giới hạn hỗ trợ rõ.
-3. **Internal:** không được đảm bảo ổn định và không nên bị ứng dụng bên ngoài phụ thuộc.
+1. **Public stable:** guaranteed compatible under versioning policy.
+2. **Public experimental:** subject to change with clear warnings and limited support.
+3. **Internal:** no stability guarantees; external applications should not depend on it.
 
-Tài liệu API và package boundary cần phản ánh đúng các phân loại này. Không nên vô tình công khai một lớp nội bộ rồi sau đó phải duy trì nó lâu dài chỉ vì người dùng đã bắt đầu phụ thuộc.
+API docs and package boundaries must reflect these classifications. Avoid accidentally exposing an internal class publicly and then being forced to maintain it long-term because users started relying on it.
 
-## 5. Tương thích ngược của cú pháp DSL
+## 5. Backward Compatibility of DSL Syntax
 
-Grammar là một trong những bề mặt tương thích dễ nhận thấy nhất. Một compiler mới thường cần tiếp tục nhận các chương trình hợp lệ đã được viết theo grammar cũ.
+Grammar is one of the most visible compatibility surfaces. A new compiler often needs to keep accepting valid programs written under older grammars.
 
-Ví dụ, DSL v1 dùng:
+For example, DSL v1 uses:
 
 ~~~text
 when order.total > 1000000
 ~~~
 
-DSL v2 muốn hỗ trợ cú pháp biểu thức rõ hơn:
+DSL v2 introduces clearer expression syntax:
 
 ~~~text
 when order.total exceeds money(1000000, VND)
 ~~~
 
-Có thể giữ cú pháp cũ trong giai đoạn chuyển tiếp và ánh xạ cả hai dạng về cùng một AST:
+Both forms can be kept during transition and mapped to the same AST:
 
 ~~~text
 ComparisonExpression
@@ -118,34 +118,34 @@ ComparisonExpression
   right: money(1000000, VND)
 ~~~
 
-Cách này giúp các bước semantic analysis và code generation không cần biết biểu thức đến từ cú pháp cũ hay mới.
+This keeps semantic analysis and code generation unaware of whether an expression came from legacy or new syntax.
 
-### 5.1. Thêm cú pháp thường dễ hơn xóa cú pháp
+### 5.1. Adding Syntax Is Usually Easier Than Removing Syntax
 
-Thêm một keyword hoặc một dạng biểu thức mới thường ít phá vỡ chương trình hiện tại hơn xóa hoặc đổi ý nghĩa cú pháp cũ. Tuy nhiên, ngay cả việc thêm keyword cũng có thể gây xung đột nếu trước đó người dùng được phép đặt identifier cùng tên.
+Adding a new keyword or expression form generally disrupts fewer existing programs than removing or altering old syntax. Even adding keywords, however, can collide if users were previously allowed to name identifiers identically.
 
-Ví dụ, nếu v2 thêm keyword match nhưng v1 cho phép biến tên match, chương trình cũ:
+For instance, if v2 adds a `match` keyword while v1 allowed variables named `match`, legacy code:
 
 ~~~text
 let match = "approved";
 ~~~
 
-có thể bị parser mới diễn giải khác. Các lựa chọn xử lý gồm:
+may be parsed differently by the new parser. Handling options include:
 
-- Dùng soft keyword chỉ có ý nghĩa ở một vị trí cú pháp cụ thể.
-- Tiếp tục cho phép identifier match ở ngữ cảnh cũ.
-- Yêu cầu bật language version mới để dùng keyword.
-- Cung cấp escape syntax cho identifier trùng keyword.
+- Using soft/contextual keywords valid only in specific syntactic positions.
+- Continuing to allow `match` as an identifier in legacy contexts.
+- Requiring opt-in to the new language version to enable the keyword.
+- Providing escape syntax for identifiers colliding with keywords.
 
-### 5.2. Không đổi ngữ nghĩa âm thầm
+### 5.2. Never Silently Change Semantics
 
-Nguy hiểm hơn việc đổi grammar là giữ cú pháp cũ nhưng đổi ý nghĩa. Ví dụ, v1 hiểu and theo short-circuit, còn v2 đánh giá cả hai vế. Chương trình vẫn parse nhưng có thể phát sinh side effect hoặc lỗi null khác trước.
+More dangerous than changing grammar is keeping old syntax while altering meaning. For example, v1 evaluates `and` with short-circuiting, whereas v2 evaluates both sides. Programs still parse, yet trigger different side effects or null errors.
 
-Thay đổi ngữ nghĩa cần được xem là breaking change nếu nó ảnh hưởng kết quả có thể quan sát. Nếu cần thay đổi, nên cung cấp chế độ ngôn ngữ theo phiên bản hoặc migration rõ ràng.
+Semantic changes must be treated as breaking changes whenever they affect observable results. If needed, provide versioned language modes or explicit migrations.
 
-## 6. Language version và lựa chọn grammar
+## 6. Language Versions and Grammar Selection
 
-Một cách kiểm soát tương thích là gắn phiên bản ngôn ngữ vào chương trình:
+One way to control compatibility is tagging programs with a language version:
 
 ~~~text
 languageVersion = "1";
@@ -156,7 +156,7 @@ rule discount {
 }
 ~~~
 
-Compiler mới có thể hỗ trợ nhiều language version:
+A new compiler can support multiple language versions:
 
 ~~~text
 Compiler v3
@@ -165,31 +165,31 @@ Compiler v3
   └── Parser for DSL v3
 ~~~
 
-Có thể chọn phiên bản qua:
+Versions can be selected via:
 
-- Header trong tệp DSL.
-- Manifest của project.
-- Cấu hình build.
-- Metadata gắn với artifact đã biên dịch.
+- File headers in the DSL file.
+- Project manifests.
+- Build configuration.
+- Metadata attached to compiled artifacts.
 
-Không nên tự động dùng grammar mới nhất cho mọi tệp cũ nếu ngữ nghĩa đã thay đổi. Phiên bản rõ ràng giúp compiler biết cách parse và diễn giải chương trình.
+Do not automatically apply the newest grammar to every legacy file if semantics changed. Explicit versions tell the compiler how to parse and interpret the program.
 
-### 6.1. Default version
+### 6.1. Default Version
 
-Nếu tệp không khai báo phiên bản, compiler cần một chính sách:
+If a file omits a version, the compiler needs a policy:
 
-- Mặc định về phiên bản cũ nhất được hỗ trợ.
-- Mặc định theo cấu hình project.
-- Mặc định về phiên bản hiện tại nhưng phát warning.
-- Yêu cầu khai báo version trong các dự án mới.
+- Default to the oldest supported version.
+- Default from project configuration.
+- Default to the current version while emitting a warning.
+- Require explicit version declarations in new projects.
 
-Mỗi lựa chọn có đánh đổi. Mặc định theo project giúp nâng cấp đồng bộ; yêu cầu khai báo version rõ ràng giúp tái lập nhưng tăng cấu hình. Cần tránh để cùng một tệp có ý nghĩa khác nhau chỉ vì chạy trên compiler có default version khác.
+Each option involves trade-offs. Project-wide defaults aid synchronized upgrades; mandatory explicit versions aid reproducibility at the cost of extra config. Avoid letting the exact same file change meaning simply because it ran on a compiler with a different default version.
 
-## 7. Tương thích AST và IR
+## 7. AST and IR Compatibility
 
-AST (Abstract Syntax Tree) và IR (Intermediate Representation) thường là cấu trúc nội bộ giữa parser, semantic analysis và code generator. Nếu chúng chỉ tồn tại trong bộ nhớ của một lần compile, có thể thay đổi linh hoạt. Nếu được serialize, cache lâu dài, dùng trong plugin hoặc trao đổi giữa các process, chúng trở thành định dạng có version và cần chính sách tương thích.
+ASTs (Abstract Syntax Trees) and IRs (Intermediate Representations) are typically internal structures bridging the parser, semantic analysis, and code generator. When they exist purely in memory during a single compilation, they can evolve flexibly. Once serialized, cached long-term, exposed to plugins, or exchanged across processes, they become versioned formats requiring compatibility policies.
 
-Ví dụ AST v1 biểu diễn phép so sánh:
+Example AST v1 representing a comparison:
 
 ~~~text
 BinaryExpression
@@ -198,7 +198,7 @@ BinaryExpression
   right: NumberLiteral(1000000)
 ~~~
 
-AST v2 có thể chuẩn hóa thành:
+AST v2 may normalize to:
 
 ~~~text
 ComparisonExpression
@@ -208,20 +208,20 @@ ComparisonExpression
     - MoneyLiteral(1000000, VND)
 ~~~
 
-Nếu AST v1 được lưu trên đĩa, compiler v2 cần một trong các cách:
+If AST v1 is persisted on disk, compiler v2 needs one of these strategies:
 
-1. Tiếp tục đọc định dạng v1.
-2. Chuyển đổi AST v1 sang mô hình nội bộ mới.
-3. Yêu cầu tái tạo cache từ DSL source.
-4. Từ chối cache cũ với thông báo rõ và fallback sang parse lại.
+1. Continue reading the v1 format.
+2. Migrate AST v1 to the new internal model.
+3. Require regenerating caches from DSL sources.
+4. Reject stale caches clearly and fall back to re-parsing.
 
-Cache thường có thể bị xóa và tạo lại, nên không nhất thiết phải duy trì tương thích lâu dài. Nhưng phải phân biệt cache nội bộ với artifact được người dùng lưu hoặc trao đổi.
+Caches can generally be purged and rebuilt, so they do not necessarily require long-term compatibility. Distinguish ephemeral internal caches from user-saved or exchanged artifacts.
 
-## 8. Tương thích bytecode và runtime
+## 8. Bytecode and Runtime Compatibility
 
-Nếu DSL được biên dịch thành bytecode riêng, instruction set là một hợp đồng giữa compiler và virtual machine.
+If a DSL compiles to custom bytecode, the instruction set is a contract between the compiler and the virtual machine.
 
-Ví dụ bytecode v1:
+Example bytecode v1:
 
 ~~~text
 LOAD_FIELD order.total
@@ -230,14 +230,14 @@ GREATER_THAN
 CALL requireReview 1
 ~~~
 
-Runtime v2 muốn thay GREATER_THAN bằng COMPARE_GT. Có thể:
+Runtime v2 wants to replace `GREATER_THAN` with `COMPARE_GT`. Options include:
 
-- Giữ instruction cũ như alias.
-- Thêm bước chuyển bytecode v1 sang v2.
-- Dùng bytecode version header để chọn decoder.
-- Chỉ hỗ trợ một số phiên bản bytecode cũ trong khoảng thời gian đã công bố.
+- Keeping the old instruction as an alias.
+- Adding a bytecode v1-to-v2 conversion step.
+- Using a bytecode version header to pick the right decoder.
+- Supporting a published window of older bytecode versions.
 
-Artifact bytecode nên ghi metadata:
+Bytecode artifacts should embed metadata:
 
 ~~~text
 artifactVersion: 2
@@ -246,15 +246,15 @@ compilerVersion: 3.4
 runtimeAbi: 2
 ~~~
 
-Các phiên bản này có mục đích khác nhau. Language version mô tả cú pháp/ngữ nghĩa DSL; artifact version mô tả định dạng file hoặc bytecode; runtime ABI mô tả hợp đồng gọi giữa artifact và runtime.
+These versions serve distinct purposes. `languageVersion` describes DSL syntax/semantics; `artifactVersion` describes the file or bytecode container format; `runtimeAbi` describes the calling contract between artifact and runtime.
 
-Không nên dùng một số version duy nhất để đại diện cho mọi lớp nếu các lớp có vòng đời thay đổi độc lập.
+Do not collapse all layers into a single version number when layers evolve independently.
 
-## 9. Tương thích API và extension point
+## 9. API and Extension Point Compatibility
 
-Một DSL thường cho phép ứng dụng chủ đăng ký function, custom type, plugin hoặc provider. Khi API extension thay đổi, extension đã triển khai có thể không biên dịch hoặc không chạy được.
+A DSL often lets host applications register functions, custom types, plugins, or providers. When extension APIs change, existing extensions may fail to compile or run.
 
-Ví dụ interface v1:
+Example interface v1:
 
 ~~~java
 public interface DslFunction {
@@ -263,7 +263,7 @@ public interface DslFunction {
 }
 ~~~
 
-V2 cần truyền thêm execution context:
+V2 needs to pass an execution context:
 
 ~~~java
 public interface DslFunctionV2 {
@@ -272,7 +272,7 @@ public interface DslFunctionV2 {
 }
 ~~~
 
-Có thể hỗ trợ chuyển tiếp bằng adapter:
+Transition can be supported via an adapter:
 
 ~~~java
 public final class LegacyFunctionAdapter implements DslFunctionV2 {
@@ -296,11 +296,11 @@ public final class LegacyFunctionAdapter implements DslFunctionV2 {
 }
 ~~~
 
-Adapter cho phép extension cũ tiếp tục hoạt động trong thời gian chuyển tiếp. Tuy nhiên, nếu API mới cung cấp capability hoặc dữ liệu cần thiết cho tính đúng đắn, adapter không nên giả lập một giá trị mặc định nguy hiểm. Cần báo rõ phần chức năng nào của API mới không thể cung cấp qua adapter.
+Adapters let legacy extensions keep working during migration. However, if the new API supplies capabilities or data needed for correctness, an adapter should not synthesize a dangerous dummy default. Clearly surface which parts of the new API cannot be satisfied through the adapter.
 
-### 9.1. Thêm method vào interface
+### 9.1. Adding Methods to Interfaces
 
-Trong Java, thêm abstract method vào interface công khai có thể làm implementation của người dùng không còn biên dịch. Default method đôi khi giúp duy trì source và binary compatibility:
+In Java, adding an abstract method to a public interface breaks compilation of user implementations. Default methods sometimes preserve source and binary compatibility:
 
 ~~~java
 public interface Rule {
@@ -312,158 +312,158 @@ public interface Rule {
 }
 ~~~
 
-Nhưng default method chỉ an toàn nếu hành vi mặc định có ý nghĩa cho mọi implementation cũ. Nó cũng cần xem xét xung đột với method từ interface khác và side effect.
+Default methods are safe only when the default behavior makes sense for every legacy implementation. Watch for method collisions with other interfaces and unintended side effects.
 
-### 9.2. Giữ adapter và facade nhỏ
+### 9.2. Keep Adapters and Facades Small
 
-Khi đổi API, nên đặt tương thích ở ranh giới:
+When changing APIs, place compatibility shims at the boundary:
 
-- Facade duy trì tên API cũ.
-- Adapter chuyển kiểu cũ sang kiểu mới.
-- Deprecated wrapper chuyển lời gọi sang implementation hiện tại.
-- Registry hỗ trợ nhiều phiên bản extension trong thời gian chuyển tiếp.
+- Facades preserving old API names.
+- Adapters translating old types to new types.
+- Deprecated wrappers forwarding calls to current implementations.
+- Registries supporting multiple extension versions during transition.
 
-Không nên để logic cũ và mới phát triển thành hai implementation độc lập lâu dài nếu có thể dùng một implementation chung với adapter mỏng.
+Avoid letting legacy and new logic diverge into two separate long-term implementations when a shared implementation behind a thin adapter suffices.
 
-## 10. Tương thích schema và dữ liệu cấu hình
+## 10. Schema and Configuration Data Compatibility
 
-DSL cấu hình thường đọc hoặc ghi dữ liệu có cấu trúc như YAML, JSON, XML, HCL hoặc định dạng riêng. Khi schema thay đổi, tệp cũ có thể không còn hợp lệ.
+Configuration DSLs typically read or write structured formats like YAML, JSON, XML, HCL, or custom formats. When schemas evolve, old files may stop validating.
 
-Ví dụ v1:
+Example v1:
 
 ~~~yaml
 retryCount: 3
 timeout: 30
 ~~~
 
-V2 đổi tên trường:
+V2 renames fields:
 
 ~~~yaml
 maxAttempts: 3
 timeoutSeconds: 30
 ~~~
 
-Để đọc cấu hình cũ, loader có thể hỗ trợ alias:
+To read legacy configs, loaders can accept aliases:
 
 ~~~yaml
 retryCount: 3
 ~~~
 
-được ánh xạ thành trường nội bộ maxAttempts. Nếu cả retryCount và maxAttempts cùng xuất hiện, cần quy tắc rõ ràng: báo lỗi xung đột, ưu tiên trường mới hoặc chỉ cho phép khi giá trị bằng nhau.
+mapped onto the internal `maxAttempts` field. If both `retryCount` and `maxAttempts` appear together, define an explicit rule: raise a conflict error, prefer the new field, or allow only when values match.
 
-Các thay đổi schema thường gặp:
+Common schema changes:
 
-- Thêm trường tùy chọn.
-- Thêm trường bắt buộc.
-- Đổi tên trường.
-- Đổi kiểu dữ liệu.
-- Đổi giá trị mặc định.
-- Chuyển một trường đơn thành danh sách.
-- Đổi cách biểu diễn enum hoặc trạng thái.
+- Adding optional fields.
+- Adding required fields.
+- Renaming fields.
+- Changing data types.
+- Changing default values.
+- Turning a single field into a list.
+- Changing enum or state representations.
 
-Thêm trường tùy chọn thường ít phá vỡ hơn thêm trường bắt buộc. Đổi kiểu hoặc giá trị mặc định có thể làm thay đổi hành vi dù file cũ vẫn parse được.
+Adding optional fields is usually less disruptive than adding required fields. Changing types or defaults can alter behavior even when old files still parse.
 
-## 11. Tương thích của mã nguồn được sinh
+## 11. Compatibility of Generated Source Code
 
-Code generator tạo source code phụ thuộc vào API và runtime mà nó nhắm tới. Nếu runtime thay đổi, mã sinh từ compiler cũ có thể không còn biên dịch.
+Code generators emit source code targeting specific APIs and runtimes. If the runtime changes, code generated by an older compiler may fail to compile.
 
-Ví dụ generated code v1 gọi:
+For example, generated v1 code calls:
 
 ~~~java
 RuntimeRules.evaluate(ruleId, context);
 ~~~
 
-Runtime v2 đổi API:
+Runtime v2 changes the API:
 
 ~~~java
 RuleEngine.execute(ruleId, context, executionOptions);
 ~~~
 
-Các cách duy trì tương thích:
+Ways to preserve compatibility:
 
-- Giữ method cũ như deprecated wrapper.
-- Sinh mã theo runtime target version được chỉ định.
-- Có adapter package cho generated source cũ.
-- Cung cấp migration tool để cập nhật source.
-- Ghi runtime ABI version vào metadata của artifact.
+- Keep the old method as a deprecated wrapper.
+- Generate code targeting a specified runtime target version.
+- Provide an adapter package for legacy generated source.
+- Ship a migration tool to update generated source.
+- Record runtime ABI version in artifact metadata.
 
-Code generator nên tách language target khỏi runtime target. Một DSL source version có thể được sinh sang nhiều phiên bản API runtime nếu generator có backend tương ứng.
+Code generators should decouple language target from runtime target. One DSL source version can emit code for multiple runtime API versions if the generator supports corresponding backends.
 
-### 11.1. Generated source có phải public contract?
+### 11.1. Is Generated Source a Public Contract?
 
-Nếu generated source được người dùng lưu, chỉnh sửa, review hoặc tích hợp với code riêng, nó có thể trở thành một artifact công khai. Khi đó cần cân nhắc:
+If users save, edit, review, or integrate generated source with custom code, it effectively becomes a public artifact. Consider:
 
-- Signature và tên class sinh ra.
-- Package và import.
-- Annotation và interface được implement.
-- Cách khởi tạo runtime dependency.
-- Cách source map và comment được tạo.
+- Generated class names and signatures.
+- Packages and imports.
+- Implemented interfaces and annotations.
+- How runtime dependencies are initialized.
+- How source maps and comments are formatted.
 
-Nếu generated source chỉ là file tạm trong build và có thể tạo lại từ DSL, có thể thay đổi tự do hơn, miễn build contract được giữ.
+If generated source is purely an ephemeral build artifact regenerated from DSL, it can change more freely as long as the build contract holds.
 
-## 12. Thay đổi tương thích và breaking change
+## 12. Compatible vs. Breaking Changes
 
-Có thể phân loại thay đổi theo ảnh hưởng:
+Changes can be classified by impact:
 
-| Loại thay đổi | Ví dụ | Đánh giá thường gặp |
+| Change kind | Example | Typical assessment |
 |---|---|---|
-| Thêm cú pháp không xung đột | Thêm toán tử mới ở vị trí không ảnh hưởng identifier cũ | Thường tương thích |
-| Thêm API mới | Thêm function hoặc overload không mơ hồ | Thường tương thích |
-| Thêm trường tùy chọn | Thêm mô tả vào schema | Thường tương thích nếu reader bỏ qua được |
-| Đổi tên API | Xóa tên cũ và chỉ giữ tên mới | Breaking |
-| Xóa cú pháp cũ | Bỏ một dạng khai báo đang được dùng | Breaking |
-| Đổi giá trị mặc định | Timeout mặc định từ 30 sang 5 giây | Có thể breaking về hành vi |
-| Đổi thứ tự đánh giá | Thay short-circuit bằng eager evaluation | Breaking về ngữ nghĩa |
-| Đổi kiểu trả về | API trả về Money thay vì Decimal | Có thể breaking source và binary |
-| Đổi định dạng bytecode | Thay instruction encoding | Breaking nếu không có reader cũ |
+| Adding non-conflicting syntax | Adding a new operator where old identifiers are unaffected | Usually compatible |
+| Adding new APIs | Adding a function or unambiguous overload | Usually compatible |
+| Adding optional fields | Adding `description` to a schema | Usually compatible if readers ignore or default it |
+| Renaming APIs | Removing old name and keeping only new name | Breaking |
+| Removing old syntax | Dropping a declaration form in active use | Breaking |
+| Changing defaults | Default timeout changed from 30s to 5s | Potentially behavior-breaking |
+| Changing evaluation order | Replacing short-circuiting with eager evaluation | Semantically breaking |
+| Changing return types | API returns `Money` instead of `Decimal` | Potentially source- and binary-breaking |
+| Changing bytecode format | Changing instruction encoding | Breaking without legacy decoders |
 
-Đánh giá phải dựa trên hợp đồng thực tế, không chỉ dựa vào việc mã có biên dịch hay không. Một thay đổi không làm lỗi compile vẫn có thể làm chương trình chạy khác.
+Assess impact against the real contract, not merely whether code compiles. A change causing zero compile errors can still alter runtime execution.
 
-## 13. Versioning và Semantic Versioning
+## 13. Versioning and Semantic Versioning
 
-Semantic Versioning (SemVer) thường dùng dạng MAJOR.MINOR.PATCH:
+Semantic Versioning (SemVer) uses `MAJOR.MINOR.PATCH`:
 
-- **MAJOR:** thay đổi không tương thích với hợp đồng đã công bố.
-- **MINOR:** thêm chức năng tương thích ngược.
-- **PATCH:** sửa lỗi tương thích với hợp đồng hiện tại.
+- **MAJOR:** incompatible changes to published contracts.
+- **MINOR:** backward-compatible feature additions.
+- **PATCH:** backward-compatible bug fixes.
 
-Ví dụ:
+For example:
 
 ~~~text
 2.4.1
 | | |
-| | +-- PATCH: sửa lỗi
-| +---- MINOR: thêm chức năng
-+------ MAJOR: thay đổi không tương thích
+| | +-- PATCH: bug fixes
+| +---- MINOR: feature additions
++------ MAJOR: incompatible changes
 ~~~
 
-Với DSL, cần định nghĩa rõ phạm vi SemVer:
+For DSLs, explicitly define SemVer scope across:
 
-- Version của compiler/runtime.
-- Version của language specification.
-- Version của grammar hoặc schema.
-- Version của bytecode/artifact.
-- Version của extension API.
+- Compiler/runtime version.
+- Language specification version.
+- Grammar or schema version.
+- Bytecode/artifact version.
+- Extension API version.
 
-Các thành phần này có thể không tăng cùng nhau. Ví dụ compiler v4 có thể hỗ trợ language version 1, 2 và 3; runtime ABI v2 có thể chạy bytecode artifact version 1 và 2.
+These components need not increment in lockstep. Compiler v4 might support language versions 1, 2, and 3; runtime ABI v2 might run bytecode artifact versions 1 and 2.
 
-Không nên gọi một bản phát hành là minor nếu nó đổi hành vi công khai mà người dùng phụ thuộc, kể cả khi chữ ký API không thay đổi.
+Do not label a release "minor" if it alters public behavior users rely on, even if API signatures stayed identical.
 
-## 14. Deprecation: cảnh báo trước khi loại bỏ
+## 14. Deprecation: Warning Before Removal
 
-Deprecation là quá trình công bố một API hoặc cú pháp không còn được khuyến nghị và sẽ được loại bỏ theo lộ trình.
+Deprecation announces that an API or syntax is no longer recommended and is scheduled for removal.
 
-Một quy trình deprecation có thể gồm:
+A deprecation workflow may include:
 
-1. Giới thiệu cách mới.
-2. Đánh dấu cách cũ là deprecated.
-3. Giải thích lý do và cung cấp ví dụ chuyển đổi.
-4. Phát warning khi người dùng tiếp tục dùng cú pháp cũ.
-5. Theo dõi mức độ sử dụng nếu hệ thống có telemetry phù hợp và được phép.
-6. Duy trì trong khoảng thời gian đã công bố.
-7. Chỉ loại bỏ trong phiên bản major hoặc mốc tương thích đã quy định.
+1. Introduce the replacement approach.
+2. Mark the legacy approach as deprecated.
+3. Explain why and provide migration examples.
+4. Emit warnings when users continue using legacy syntax.
+5. Track usage if appropriate, permitted telemetry exists.
+6. Maintain support for the announced window.
+7. Remove only in a major release or scheduled compatibility milestone.
 
-Ví dụ:
+For example:
 
 ~~~text
 @deprecated(
@@ -475,165 +475,165 @@ function requireReview(orderId) {
 }
 ~~~
 
-Một warning tốt nêu tên phần tử cũ, phiên bản bắt đầu deprecated, phần tử thay thế và thời điểm dự kiến loại bỏ nếu đã xác định.
+A good warning names the legacy element, deprecation start version, replacement, and planned removal milestone if determined.
 
-Không nên đánh dấu API là deprecated nếu chưa có phương án thay thế hoặc chưa có kế hoạch hỗ trợ. Deprecation kéo dài mà không có lộ trình sẽ khiến người dùng không biết nên hành động thế nào.
+Never deprecate an API without providing a replacement or support plan. Perpetual deprecations with no roadmap leave users unsure how to act.
 
-## 15. Migration và chuyển đổi chương trình cũ
+## 15. Migration and Converting Legacy Programs
 
-Khi một thay đổi không thể duy trì vô thời hạn, migration giúp người dùng chuyển sang phiên bản mới.
+When a legacy feature cannot be maintained indefinitely, migrations help users upgrade.
 
-Các hình thức:
+Approaches:
 
-- Hướng dẫn sửa thủ công.
-- Công cụ tự động chuyển đổi cú pháp.
-- Adapter ở runtime.
-- Schema migration.
-- Chuyển đổi bytecode hoặc artifact.
-- Codemod dựa trên AST.
+- Manual upgrade guides.
+- Automated syntax migration tools.
+- Runtime adapters.
+- Schema migrations.
+- Bytecode or artifact converters.
+- AST-based codemods.
 
-Ví dụ, đổi hàm requireReview thành requireManualReview. Một codemod có thể:
+For example, renaming `requireReview` to `requireManualReview`. A codemod can:
 
-1. Parse source DSL thành AST.
-2. Tìm FunctionCall có tên requireReview.
-3. Thay tên function trong node.
-4. Giữ nguyên đối số, comment và source metadata.
-5. In lại DSL theo formatter.
-6. Xuất diff để người dùng review.
+1. Parse DSL source into an AST.
+2. Locate `FunctionCall` nodes named `requireReview`.
+3. Update the function name in the node.
+4. Preserve arguments, comments, and source metadata.
+5. Pretty-print DSL via the formatter.
+6. Output a diff for user review.
 
-Sửa dựa trên AST thường an toàn hơn thay thế chuỗi toàn cục vì nó chỉ đổi đúng vị trí cú pháp. Một phép thay thế văn bản có thể vô tình đổi comment, string literal hoặc tên có tiền tố giống nhau.
+AST-based edits are far safer than global string replacement because they modify only exact syntactic positions. Plain text replacement can accidentally alter comments, string literals, or prefix-matching names.
 
-### 15.1. Migration cần có tính lặp lại an toàn
+### 15.1. Migrations Must Be Safely Repeatable
 
-Migration nên có khả năng chạy lại mà không làm thay đổi thêm kết quả nếu đã áp dụng. Có thể kiểm tra marker phiên bản hoặc xác định rằng source đã ở dạng mới.
+Migrations should be idempotent—re-running makes no further edits once applied. Check version markers or verify the source already uses the new form.
 
-Với dữ liệu quan trọng, migration cần:
+For critical data, migrations need:
 
-- Backup hoặc snapshot trước khi chạy.
-- Dry-run để hiển thị thay đổi.
-- Báo các trường hợp không tự chuyển được.
-- Ghi log kết quả theo từng file.
-- Có chiến lược rollback hoặc phục hồi.
+- Backups or snapshots beforehand.
+- Dry-run mode previewing changes.
+- Reports on cases that cannot convert automatically.
+- Per-file execution logs.
+- Rollback or recovery strategies.
 
-Không nên tự động chuyển đổi trường hợp mơ hồ mà không yêu cầu người dùng xác nhận.
+Never automatically rewrite ambiguous cases without user confirmation.
 
-## 16. Kiểm thử tương thích ngược
+## 16. Testing Backward Compatibility
 
-Kiểm thử tương thích cần dùng artifact thực tế của các phiên bản cũ, không chỉ tạo lại test bằng API mới.
+Compatibility testing must use real artifacts from older versions, not merely recreated tests using new APIs.
 
-### 16.1. Golden corpus
+### 16.1. Golden Corpus
 
-Lưu tập chương trình DSL hợp lệ từ các phiên bản trước. Mỗi lần nâng cấp compiler, chạy parser và semantic checker mới trên corpus đó.
+Maintain a corpus of valid DSL programs from prior releases. On every compiler upgrade, run the new parser and semantic checker over the corpus.
 
-### 16.2. Semantic regression
+### 16.2. Semantic Regression Testing
 
-Chạy cùng bộ đầu vào và so sánh kết quả quan sát được giữa runtime cũ và mới. Với chương trình có side effect, dùng test double hoặc sandbox để ghi lại hành động thay vì gọi hệ thống thật.
+Run identical inputs and compare observable outputs between old and new runtimes. For programs with side effects, use test doubles or sandboxes to record actions instead of hitting live systems.
 
-### 16.3. API compatibility
+### 16.3. API Compatibility Testing
 
-Dùng tool kiểm tra public API hoặc biên dịch các extension mẫu đã được build với SDK cũ. Điều này giúp phát hiện thay đổi chữ ký, class hoặc interface.
+Use public API checkers or compile sample extensions built against older SDKs to catch signature, class, or interface breaks.
 
-### 16.4. Binary và artifact compatibility
+### 16.4. Binary and Artifact Compatibility
 
-Lưu bytecode hoặc generated artifact từ compiler cũ rồi chạy trên runtime mới trong ma trận phiên bản được hỗ trợ.
+Store bytecode or generated artifacts from older compilers and execute them on newer runtimes across the supported compatibility matrix.
 
-### 16.5. Schema compatibility
+### 16.5. Schema Compatibility
 
-Dùng file cấu hình, manifest và schema cũ để kiểm tra reader mới. Kiểm tra cả trường thiếu, trường thừa, giá trị mặc định và alias.
+Test new readers against legacy config files, manifests, and schemas—covering missing fields, extra fields, defaults, and aliases.
 
-### 16.6. Migration test
+### 16.6. Migration Testing
 
-Chạy migration trên fixture cũ, xác nhận kết quả mong đợi và chạy lần thứ hai để kiểm tra tính idempotent. Với tool sửa source, kiểm tra comment, whitespace hoặc source mapping được giữ theo yêu cầu.
+Run migrations on legacy fixtures, verify expected outputs, and run a second pass to verify idempotence. For source-rewriting tools, verify comments, whitespace, and source mappings are retained as required.
 
-## 17. Ma trận tương thích
+## 17. Compatibility Matrices
 
-Nếu có nhiều phiên bản compiler, runtime và artifact, cần ghi rõ tổ hợp được hỗ trợ. Ví dụ:
+When multiple compiler, runtime, and artifact versions exist, document supported combinations explicitly. For example:
 
-| Compiler | Language version | Artifact version | Runtime hỗ trợ |
+| Compiler | Language version | Artifact version | Supported runtime |
 |---|---|---|---|
 | Compiler 3.x | DSL 1, 2 | 1, 2 | Runtime 2.x |
 | Compiler 4.x | DSL 1, 2, 3 | 2, 3 | Runtime 3.x |
 | Compiler 5.x | DSL 2, 3, 4 | 3, 4 | Runtime 4.x |
 
-Bảng chỉ là ví dụ minh họa. Dự án thực tế cần xác định thời gian hỗ trợ và các tổ hợp cụ thể. Không nên để người dùng phải thử từng cặp phiên bản mới biết có tương thích hay không.
+This table is illustrative. Real projects must specify support timelines and exact combinations. Never force users into trial-and-error across version pairs to discover compatibility.
 
-Ma trận nên bao gồm:
+Matrices should cover:
 
-- Compiler và language version.
-- Runtime và bytecode version.
-- Generated source và runtime API.
-- Extension SDK và plugin version.
-- Schema và dữ liệu cấu hình.
-- Phiên bản formatter hoặc code generator nếu output là artifact được lưu.
+- Compiler and language versions.
+- Runtime and bytecode versions.
+- Generated source and runtime APIs.
+- Extension SDK and plugin versions.
+- Schemas and configuration data.
+- Formatter or code generator versions if outputs are persisted artifacts.
 
-## 18. Tài liệu và truyền thông thay đổi
+## 18. Documentation and Communicating Changes
 
-Mỗi bản phát hành nên có release notes phân biệt:
+Every release should publish release notes distinguishing:
 
-- Tính năng mới.
-- Cải tiến không phá vỡ hợp đồng.
-- Bug fix có thể ảnh hưởng chương trình trước đây dựa vào hành vi sai.
-- API/cú pháp deprecated.
+- New features.
+- Non-breaking improvements.
+- Bug fixes that may affect programs previously relying on buggy behavior.
+- Deprecated APIs/syntax.
 - Breaking changes.
-- Hướng dẫn migration.
-- Phiên bản cũ còn được hỗ trợ.
+- Migration instructions.
+- Older versions still supported.
 
-Với thay đổi ngữ nghĩa, cần có ví dụ trước và sau cùng giải thích kết quả khác nhau. Với thay đổi API, nên cung cấp đoạn mã thay thế. Với thay đổi schema, nên cung cấp mẫu file mới và công cụ chuyển đổi nếu có thể.
+For semantic changes, show before-and-after examples explaining differing results. For API changes, supply replacement snippets. For schema changes, supply updated sample files and migration tools where possible.
 
-Tài liệu tương thích cần được lưu ở nơi người dùng tìm thấy trước khi nâng cấp, không chỉ trong ghi chú nội bộ sau khi phát hành.
+Compatibility documentation must live where users find it before upgrading, not solely in internal post-release notes.
 
-## 19. Những lỗi thiết kế thường gặp
+## 19. Common Design Mistakes
 
-### Đổi ngữ nghĩa nhưng chỉ tăng PATCH
+### Changing Semantics Under a PATCH Bump
 
-Chương trình cũ vẫn biên dịch nhưng kết quả thay đổi. Đây có thể là breaking change và cần được đánh giá theo hành vi công khai.
+Old programs still compile, yet produce different outputs. That can be a breaking change and must be judged against public behavior.
 
-### Thêm keyword làm hỏng identifier cũ
+### Adding Keywords That Break Old Identifiers
 
-Một tên hợp lệ trong phiên bản trước có thể trở thành từ khóa. Dùng soft keyword, language version hoặc escape identifier để quản lý.
+An identifier valid in an earlier version suddenly becomes a keyword. Manage this using soft keywords, language versions, or escaped identifiers.
 
-### Xóa API trước khi có thời gian chuyển đổi
+### Removing APIs Without a Transition Window
 
-Extension và ứng dụng tích hợp có thể ngừng biên dịch. Cung cấp wrapper, adapter và deprecation window.
+Extensions and integrated apps break mid-build. Provide wrappers, adapters, and deprecation windows.
 
-### Không version hóa artifact
+### Failing to Version Artifacts
 
-Runtime không biết bytecode được tạo bằng instruction set nào. Gắn version vào artifact và xác định các phiên bản runtime hỗ trợ.
+The runtime cannot tell which instruction set produced the bytecode. Embed version metadata in artifacts and document supported runtime versions.
 
-### Dựa vào cache như dữ liệu lâu dài
+### Treating Caches as Durable Data
 
-Cache AST hoặc IR cũ có thể không còn phù hợp với compiler mới. Xác định cache có thể tái tạo hay là artifact được cam kết hỗ trợ.
+Legacy AST or IR caches may not fit a newer compiler. Distinguish regenerable caches from committed, supported artifacts.
 
-### Migration bằng thay thế chuỗi
+### Migrating via String Replacement
 
-Thay thế toàn văn có thể sửa nhầm comment hoặc string literal. Dùng parser, AST và source span cho chuyển đổi cấu trúc.
+Global find-and-replace corrupts comments or string literals. Use parsers, ASTs, and source spans for structural migrations.
 
-### Không có corpus chương trình cũ
+### Lacking a Legacy Program Corpus
 
-Chỉ kiểm thử ví dụ mới không phát hiện được chương trình thực tế bị phá vỡ. Lưu golden corpus đại diện cho các phiên bản được hỗ trợ.
+Testing only fresh examples misses real-world regressions. Maintain a golden corpus spanning supported versions.
 
-### Tuyên bố tương thích không có phạm vi
+### Unscoped Compatibility Claims
 
-“Backward compatible” không rõ đang nói về source, runtime, schema hay API. Công bố ma trận và lớp tương thích cụ thể.
+Saying "backward compatible" without clarifying source, runtime, schema, or API scope breeds confusion. Publish concrete matrices and compatibility layers.
 
-## 20. Quy trình quản lý một thay đổi có nguy cơ phá vỡ tương thích
+## 20. Process for Managing a Potentially Breaking Change
 
-Khi cần thay đổi DSL hoặc runtime, có thể áp dụng quy trình:
+When changing a DSL or runtime, apply this workflow:
 
-1. **Xác định hợp đồng bị ảnh hưởng.** Grammar, semantics, API, schema, bytecode hay generated code?
-2. **Tìm người dùng và artifact phụ thuộc.** Xem extension, chương trình lưu trữ, cache và runtime đang dùng.
-3. **Phân loại mức độ thay đổi.** Tương thích, deprecated hay breaking.
-4. **Chọn chiến lược chuyển tiếp.** Alias, adapter, versioned parser, dual reader hoặc migration tool.
-5. **Định nghĩa language/artifact version.** Bảo đảm compiler và runtime biết cách diễn giải đầu vào.
-6. **Viết kiểm thử từ phiên bản cũ.** Dùng source, binary và schema thật hoặc fixture đại diện.
-7. **Công bố release notes và migration guide.** Nêu phạm vi, thời gian và hành động người dùng cần thực hiện.
-8. **Theo dõi giai đoạn deprecation.** Đưa warning rõ ràng và duy trì hỗ trợ theo cam kết.
-9. **Loại bỏ theo mốc đã công bố.** Chỉ xóa khi phiên bản và chính sách cho phép.
-10. **Giữ lại kiểm thử hồi quy.** Đưa các trường hợp từng gây breaking change vào corpus lâu dài.
+1. **Identify affected contracts.** Grammar, semantics, API, schema, bytecode, or generated code?
+2. **Find dependent users and artifacts.** Check extensions, stored programs, caches, and active runtimes.
+3. **Classify change severity.** Compatible, deprecated, or breaking?
+4. **Choose a transition strategy.** Aliases, adapters, versioned parsers, dual readers, or migration tools.
+5. **Define language/artifact versions.** Ensure compiler and runtime know how to interpret inputs.
+6. **Write tests from legacy versions.** Use real sources, binaries, schemas, or representative fixtures.
+7. **Publish release notes and migration guides.** State scope, timelines, and required user actions.
+8. **Monitor the deprecation window.** Emit clear warnings and maintain support per commitments.
+9. **Remove at the announced milestone.** Delete only when version and policy allow.
+10. **Retain regression tests.** Add past breaking-change cases to the long-term corpus.
 
-## 21. Ví dụ end-to-end: nâng cấp DSL từ v1 lên v2
+## 21. End-to-End Example: Upgrading a DSL from v1 to v2
 
-Giả sử DSL v1 có:
+Suppose DSL v1 has:
 
 ~~~text
 languageVersion = "1";
@@ -644,13 +644,13 @@ rule approval {
 }
 ~~~
 
-DSL v2 muốn:
+DSL v2 wants to:
 
-- Dùng Money literal có đơn vị.
-- Đổi tên hàm requireReview.
-- Chuẩn hóa cú pháp condition.
+- Use unit-aware `Money` literals.
+- Rename `requireReview`.
+- Standardize condition syntax.
 
-Một chương trình v2:
+A v2 program:
 
 ~~~text
 languageVersion = "2";
@@ -661,7 +661,7 @@ rule approval {
 }
 ~~~
 
-Compiler v2 có thể xử lý source v1 bằng parser v1 và chuyển AST về IR chung:
+Compiler v2 can process v1 sources via parser v1 and lower ASTs into a shared IR:
 
 ~~~mermaid
 flowchart TD
@@ -674,23 +674,23 @@ flowchart TD
     G --> H["Code generation"]
 ~~~
 
-Trong bước semantic analysis, compiler có thể ánh xạ requireReview sang implementation hiện tại của requireManualReview. Đồng thời, nó phát warning cho cú pháp hoặc tên đã deprecated.
+During semantic analysis, the compiler can map `requireReview` to the current implementation of `requireManualReview` while emitting warnings for deprecated syntax and names.
 
-Người dùng có thể chạy migration tool để:
+Users can run a migration tool to:
 
-1. Thêm languageVersion = 2.
-2. Chuyển biểu thức so sánh sang cú pháp mới.
-3. Đổi tên function call trong AST.
-4. Giữ comment và vị trí nguồn.
-5. In lại file bằng formatter DSL.
-6. Chạy lại parser và test hành vi.
+1. Update `languageVersion = 2`.
+2. Rewrite comparison expressions to the new syntax.
+3. Rename the function call in the AST.
+4. Preserve comments and source locations.
+5. Re-print the file using the DSL formatter.
+6. Re-parse and run behavioral tests.
 
-Trong giai đoạn chuyển tiếp, compiler có thể hỗ trợ cả v1 và v2. Sau mốc hỗ trợ đã công bố, phiên bản major tiếp theo có thể loại bỏ v1 nếu migration đã có đủ thời gian và công cụ.
+During the transition window, the compiler can support both v1 and v2. After the announced support milestone, the next major release can remove v1 once migrations have had sufficient tooling and adoption time.
 
-## 22. Kết luận
+## 22. Conclusion
 
-Tương thích ngược giúp chương trình, dữ liệu và extension được tạo bằng phiên bản cũ tiếp tục hoạt động khi hệ sinh thái DSL phát triển. Nó bao gồm nhiều lớp: source, semantics, API, binary, schema, generated code và vận hành. Giữ mã cũ biên dịch là chưa đủ nếu kết quả hoặc side effect thay đổi ngoài hợp đồng.
+Backward compatibility allows programs, data, and extensions built under older versions to keep operating as a DSL ecosystem evolves. It spans multiple layers: source, semantics, API, binary, schema, generated code, and operations. Keeping legacy code compiling is insufficient if results or side effects shift outside the contract.
 
-Một chiến lược hiệu quả cần xác định public contract, version hóa language và artifact, quản lý deprecation, cung cấp adapter hoặc migration tool và kiểm thử bằng corpus từ các phiên bản cũ. Những thay đổi cú pháp và API nên có giai đoạn chuyển tiếp; thay đổi ngữ nghĩa cần được xem xét cẩn thận vì có thể phá vỡ hành vi dù source vẫn hợp lệ.
+An effective strategy defines public contracts, versions languages and artifacts, manages deprecations, supplies adapters or migration tools, and tests against legacy corpora. Syntax and API changes need transition windows; semantic changes demand extra care because they can break behavior even while sources remain syntactically valid.
 
-Khi phát triển DSL, hãy công bố rõ phiên bản nào đọc được source hoặc artifact nào, phần nào còn được hỗ trợ và người dùng cần làm gì khi nâng cấp. Tương thích ngược được quản lý có chủ đích sẽ giúp ngôn ngữ tiến hóa mà không buộc mọi ứng dụng phải thay đổi cùng lúc.
+As a DSL evolves, communicate clearly which versions read which sources or artifacts, what remains supported, and what users must do when upgrading. Intentionally managed backward compatibility lets a language evolve without forcing every application to rewrite at once.

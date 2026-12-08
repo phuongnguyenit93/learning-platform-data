@@ -1,76 +1,76 @@
-# Vòng đời tài nguyên khi reload, redeploy và shutdown
+# Resource Lifecycle on Reload, Redeploy, and Shutdown
 
-Ứng dụng Java chạy trên Apache Tomcat thường sử dụng các tài nguyên không thuộc bản thân request: JDBC connection pool, JNDI DataSource, Jakarta Mail Session, JMS client, executor, cache, HTTP client hoặc tài nguyên đặt trong `GlobalNamingResources`. Những tài nguyên này có thể giữ socket, thread, connection, bộ nhớ native và đối tượng Java. Khi một web application được **reload**, **redeploy** hoặc khi Tomcat **shutdown**, việc đóng sai hoặc không đóng các tài nguyên ấy có thể làm gián đoạn request, giữ lại classloader cũ, cạn kết nối database hoặc khiến ứng dụng khác mất dịch vụ.
+Java applications running on Apache Tomcat routinely use resources that do not belong to a single request: JDBC connection pools, JNDI DataSources, Jakarta Mail Sessions, JMS clients, executors, caches, HTTP clients, or resources placed in `GlobalNamingResources`. These resources can hold sockets, threads, connections, native memory, and Java objects. When a web application is **reloaded**, **redeployed**, or when Tomcat **shuts down**, closing them improperly—or failing to close them—can disrupt requests, pin old classloaders, exhaust database connections, or break other applications.
 
-Một quy tắc quan trọng của Jakarta Servlet và Tomcat là phân biệt **resource handle do ứng dụng mượn**, **tài nguyên JNDI do Context quản lý**, **tài nguyên JNDI global do Server quản lý** và **tài nguyên do ứng dụng tự tạo**. Không phải đối tượng nào lấy từ `InitialContext.lookup()` cũng nên được ứng dụng gọi `close()` khi Context dừng. Ngược lại, nếu ứng dụng tự tạo một executor hoặc connection pool và quên hủy, Tomcat thường không thể biết cách đóng chính xác.
+A critical rule in Jakarta Servlet and Tomcat is distinguishing **borrowed application resource handles**, **Context-managed JNDI resources**, **Server-managed global JNDI resources**, and **application-created resources**. Not every object retrieved from `InitialContext.lookup()` should be closed via `close()` by the application when a Context stops. Conversely, if an application creates its own executor or connection pool and forgets to destroy it, Tomcat usually cannot know how to shut it down cleanly.
 
-Bài học thuộc chương **JNDI và tài nguyên** của module vận hành Apache Tomcat. Nội dung sử dụng Tomcat **10.1** và Java/Jakarta Servlet hiện đại làm ngữ cảnh; hướng dẫn nhận diện ownership, phân biệt các sự kiện vòng đời, dùng `Resource`/`ResourceLink` và `closeMethod`, lập lịch shutdown an toàn, xử lý pool/JDBC leak, quan sát trạng thái và thực hành kiểm chứng qua nhiều lần deploy.
+This lesson belongs to the **JNDI and Resources** chapter of the Apache Tomcat operations module. Using Tomcat **10.1** and modern Java/Jakarta Servlet as context, it covers identifying ownership, distinguishing lifecycle events, using `Resource`/`ResourceLink` and `closeMethod`, scheduling safe shutdowns, handling pool/JDBC leaks, monitoring state, and verifying across repeated deployments.
 
-> **Nguyên tắc xuyên suốt:** Thành phần tạo và sở hữu tài nguyên chịu trách nhiệm hủy nó, trừ khi hợp đồng container hoặc thư viện chỉ định khác. **Luôn đóng JDBC `Connection` mượn từ pool; không tự đóng `DataSource` do Tomcat quản lý; phải đóng pool do ứng dụng tự tạo.** Với `ResourceLink` tới global resource, một webapp dừng không đồng nghĩa toàn bộ tài nguyên chia sẻ được phép dừng.
+> **Guiding principle:** Whichever component creates and owns a resource is responsible for destroying it, unless a container or library contract specifies otherwise. **Always close a JDBC `Connection` borrowed from a pool; never close a Tomcat-managed `DataSource` yourself; always close pools your application created itself.** With a `ResourceLink` to a global resource, one webapp stopping does not allow the shared resource itself to be stopped.
 
-## 1. Tại sao vòng đời tài nguyên là vấn đề production?
+## 1. Why is resource lifecycle a production issue?
 
-Một lần deploy WAR có thể trông như đã thành công dù vẫn còn tài nguyên của phiên bản trước:
+A WAR deploy can look successful while previous-version resources remain behind:
 
-- Các connection còn active nhưng không được trả lại pool.
-- Thread background tiếp tục chạy code do classloader của WAR cũ nạp.
-- Global singleton giữ reference tới object của Context vừa undeploy.
-- Cơ chế reconnect mở thêm pool mới trong lúc pool cũ chưa đóng.
-- Resource bị đóng bởi một webapp nhưng webapp khác vẫn đang sử dụng.
-- Stop/restart nhận tín hiệu từ orchestrator nhưng tác vụ nền không kết thúc trước deadline.
-- JNDI lookup sau Context stop thất bại, nhưng task cũ vẫn tiếp tục retry.
-- Database đạt `max_connections` sau nhiều lần redeploy.
+- Active connections never returned to the pool.
+- Background threads continuing to run code loaded by the old WAR's classloader.
+- Global singletons holding references to objects from an undeployed Context.
+- Reconnect logic spinning up new pools while old pools stay unclosed.
+- Resources closed by one webapp while another webapp still depends on them.
+- Stop/restart signals arriving from an orchestrator while background tasks miss the deadline.
+- JNDI lookups failing after Context stop while old tasks keep retrying.
+- Databases hitting `max_connections` after repeated redeploys.
 
-Những hiện tượng này liên quan chặt chẽ tới kiến trúc Tomcat, servlet lifecycle, classloader, triển khai WAR và vận hành production. Chỉ restart toàn bộ JVM thường làm tình trạng tạm thời biến mất; muốn xử lý triệt để phải biết **resource được sở hữu bởi ai và được đóng ở mốc nào**.
+These symptoms tie closely to Tomcat architecture, servlet lifecycles, classloaders, WAR deployment, and production operations. Simply restarting the whole JVM only masks the problem temporarily; fixing it permanently requires knowing **who owns each resource and at which milestone it closes**.
 
-### 1.1. Các loại tài nguyên khác nhau
+### 1.1. Different resource types
 
-| Tài nguyên | Ví dụ | Chi phí cần dọn |
+| Resource | Example | Cleanup cost |
 |---|---|---|
-| JDBC connection | Một `java.sql.Connection` đang mượn | Transaction, socket/connection lease, statement |
-| Connection pool | DBCP 2 hoặc Tomcat JDBC pool | Nhiều kết nối vật lý, housekeeping thread, MBean |
-| JNDI object | `java:comp/env/jdbc/OrdersDB` | Object factory, resource instance và naming entry |
-| Global resource | `GlobalNamingResources` + `ResourceLink` | Được nhiều Context dùng, phạm vi Server |
-| Executor/timer | `ScheduledExecutorService` | Thread, queue, task chưa kết thúc |
-| Message/HTTP client | JMS consumer, HTTP connection manager | Socket, listener, async callback |
-| Application cache | Local cache, file watcher | Reference tới webapp class và memory |
-| Servlet instance/listener | Servlet, Filter, `ServletContextListener` | Cleanup callback theo vòng đời Context |
+| JDBC connection | A borrowed `java.sql.Connection` | Transaction, socket/connection lease, statements |
+| Connection pool | DBCP 2 or Tomcat JDBC pool | Multiple physical connections, housekeeping threads, MBeans |
+| JNDI object | `java:comp/env/jdbc/OrdersDB` | Object factory, resource instance, naming entry |
+| Global resource | `GlobalNamingResources` + `ResourceLink` | Shared across Contexts, Server scope |
+| Executor/timer | `ScheduledExecutorService` | Threads, queues, unfinished tasks |
+| Messaging/HTTP client | JMS consumer, HTTP connection manager | Sockets, listeners, async callbacks |
+| Application cache | Local cache, file watcher | References to webapp classes and memory |
+| Servlet instance/listener | Servlet, Filter, `ServletContextListener` | Cleanup callbacks tied to Context lifecycle |
 
-Không đánh đồng `JNDI lookup` với `new Connection`. Lookup thường trả về DataSource/handle; khi gọi `getConnection()`, pool cấp một connection cần được trả về bằng `close()`.
+Never equate `JNDI lookup` with `new Connection`. Lookup normally returns a DataSource/handle; calling `getConnection()` yields a connection from the pool that must be returned with `close()`.
 
-## 2. Phân cấp ownership: JVM, Server, Context, ứng dụng, request
+## 2. Ownership hierarchy: JVM, Server, Context, application, request
 
-Tomcat có các phạm vi sống khác nhau:
+Tomcat maintains distinct lifetime scopes:
 
 ~~~mermaid
 flowchart TD
     J["JVM process"] --> S["Tomcat Server"]
     S --> G["GlobalNamingResources"]
-    S --> H["Host/Engine và các Context"]
+    S --> H["Host/Engine and Contexts"]
     H --> A["Context /orders: JNDI namespace"]
     H --> B["Context /billing: JNDI namespace"]
     A --> R["Resource: jdbc/OrdersDB"]
     B --> L["ResourceLink: jdbc/SharedDB"]
     L --> G
     A --> P["App-owned executor/cache"]
-    R --> C["JDBC Connection được mượn theo request"]
+    R --> C["JDBC Connection borrowed per request"]
 ~~~
 
-Sơ đồ mang tính logic, không khẳng định mọi tài nguyên luôn được tạo ngay lúc start. Việc khởi tạo thực tế có thể xảy ra khi JNDI lookup lần đầu hoặc khi factory/pool thực hiện eager initialization.
+This diagram is logical and does not assert every resource is instantiated immediately on startup. Actual creation may happen on first JNDI lookup or during eager factory/pool initialization.
 
-| Phạm vi | Được tạo khi | Thường kết thúc khi | Owner |
+| Scope | Created when | Typically ends when | Owner |
 |---|---|---|---|
-| Request/transaction | Mượn Connection hoặc mở Statement | Kết thúc operation, kể cả exception | Code mượn handle |
-| Application-owned object | Ứng dụng tự tạo client, pool, executor | App/Context stop hoặc bean destroy | Ứng dụng/framework |
-| Context JNDI Resource | Theo Context config và factory; thường lazy khi lookup | Context stop/reload/undeploy | Tomcat Context |
-| Global JNDI Resource | Server global config và factory | Server stop, hoặc quản trị lifecycle riêng | Tomcat Server |
-| JVM singleton/registry | Khi class/provider được khởi tạo | JVM stop hoặc unregister rõ ràng | Runtime hoặc thành phần tạo |
+| Request/transaction | Connection borrowed or Statement opened | Operation finishes, even on exception | Borrowing code |
+| Application-owned object | App creates client, pool, executor | App/Context stops or bean destroyed | Application/framework |
+| Context JNDI Resource | Per Context config and factory; often lazy on lookup | Context stop/reload/undeploy | Tomcat Context |
+| Global JNDI Resource | Server global config and factory | Server stop, or separate lifecycle management | Tomcat Server |
+| JVM singleton/registry | When class/provider initializes | JVM stop or explicit unregistration | Runtime or creating component |
 
-**Quyết định cleanup theo ownership thực tế, không theo nơi code đang chạy.** Một webapp có thể lookup global DataSource nhưng không trở thành chủ sở hữu global pool.
+**Base cleanup decisions on real ownership, not where code happens to run.** A webapp can look up a global DataSource without becoming the owner of the global pool.
 
-## 3. JNDI namespace của một ứng dụng
+## 3. An application's JNDI namespace
 
-Tomcat cấp cho từng web application một naming context, thông thường truy cập qua `java:comp/env`. Ví dụ:
+Tomcat gives each web application a naming context, normally accessed under `java:comp/env`. For example:
 
 ~~~text
 java:comp/env/
@@ -79,11 +79,11 @@ java:comp/env/
     config/RetryLimit
 ~~~
 
-Đây không phải thư mục filesystem. JNDI là cơ chế đặt tên và tra cứu object/resource theo namespace.
+This is not a filesystem directory. JNDI is a namespace-based object/resource naming and lookup mechanism.
 
-### 3.1. Ví dụ khai báo Resource trong Context
+### 3.1. Example Resource declaration in Context
 
-Fragment Context descriptor cho một pool JDBC thuộc ứng dụng:
+Context descriptor fragment for an application's JDBC pool:
 
 ~~~xml
 <Context>
@@ -107,20 +107,20 @@ Fragment Context descriptor cho một pool JDBC thuộc ứng dụng:
 </Context>
 ~~~
 
-Đây là **fragment minh họa**, không phải file để copy trực tiếp vào production. `password` chỉ là placeholder; Tomcat không tự diễn giải mọi chuỗi placeholder. Phải dùng nguồn secret/configuration được hệ thống triển khai và kiểm chứng.
+This is an **illustrative fragment**, not a file to copy straight into production. `password` is only a placeholder; Tomcat does not automatically resolve arbitrary placeholder strings. Use a secret/configuration source implemented and verified for your system.
 
-Điểm cần nhớ:
+Key notes:
 
-- `Resource.name="jdbc/OrdersDB"` là tên tương đối với `java:comp/env`.
-- `type="javax.sql.DataSource"` **vẫn** dùng package `javax.sql` trong Tomcat 10.1; Jakarta migration không đổi Java SE JDBC API.
-- `BasicDataSourceFactory` là DBCP 2 mà Tomcat phân phối; các thuộc tính `maxTotal`/`maxWaitMillis` là thuộc pool này.
-- `singleton=true` nghĩa là các lookup của resource trả về cùng một instance do factory/context quản lý; đây **không** phải một Connection duy nhất cho mọi request.
-- `closeMethod="close"` yêu cầu gọi phương thức zero-argument của resource khi không còn cần nữa. Với Context `DataSource` hỗ trợ `AutoCloseable` của DBCP 2 và pool mặc định phù hợp, Tomcat 10.1 có cơ chế mặc định close; khai báo rõ có thể giúp chính sách dễ kiểm tra.
-- Nếu đổi sang `org.apache.tomcat.jdbc.pool.DataSourceFactory`, cấu hình pool khác, ví dụ `maxActive`/`maxWait`; không sao chép nguyên các thuộc tính DBCP 2 sang Tomcat JDBC pool.
+- `Resource.name="jdbc/OrdersDB"` is relative to `java:comp/env`.
+- `type="javax.sql.DataSource"` **still** uses the `javax.sql` package on Tomcat 10.1; Jakarta migration did not alter Java SE JDBC APIs.
+- `BasicDataSourceFactory` is Tomcat's bundled DBCP 2; `maxTotal`/`maxWaitMillis` belong to this pool.
+- `singleton=true` means lookups of the resource return the same factory/context-managed instance; this **does not** mean one single Connection for all requests.
+- `closeMethod="close"` asks Tomcat to invoke the zero-argument method on the resource when no longer needed. For Context `DataSource`s supporting DBCP 2's `AutoCloseable` and compatible default pools, Tomcat 10.1 provides default closing; declaring it explicitly makes policy easier to audit.
+- If switching to `org.apache.tomcat.jdbc.pool.DataSourceFactory`, pool attributes differ (e.g., `maxActive`/`maxWait`); never copy DBCP 2 attributes verbatim into Tomcat JDBC pool.
 
-### 3.2. Khai báo dependency trong web.xml
+### 3.2. Declaring dependencies in web.xml
 
-Có thể thêm `resource-ref` để mô tả nhu cầu của ứng dụng:
+`resource-ref` can be added to document the application's requirements:
 
 ~~~xml
 <resource-ref>
@@ -130,9 +130,9 @@ Có thể thêm `resource-ref` để mô tả nhu cầu của ứng dụng:
 </resource-ref>
 ~~~
 
-Trong Tomcat, khi Resource đã khai báo trong Context, không bắt buộc phải khai báo trùng trong `web.xml`, nhưng việc giữ `resource-ref` hữu ích để tài liệu hóa hợp đồng triển khai.
+In Tomcat, when the Resource is already declared in Context, duplicating it in `web.xml` is not strictly required, yet keeping `resource-ref` is useful to document the deployment contract.
 
-### 3.3. Tra cứu DataSource trong ứng dụng
+### 3.3. Looking up the DataSource in the application
 
 ~~~java
 import javax.naming.InitialContext;
@@ -142,15 +142,15 @@ DataSource ds = (DataSource) new InitialContext()
     .lookup("java:comp/env/jdbc/OrdersDB");
 ~~~
 
-Lookup trả về một DataSource. Bản thân thao tác lookup không đồng nghĩa có một JDBC Connection đang mở dành riêng cho request.
+Lookup returns a DataSource. The lookup operation itself does not mean an open JDBC Connection is reserved for the request.
 
-Không lưu `InitialContext` hay DataSource Context-specific trong static cache sống xuyên các lần redeploy qua classloader chung. Nếu dùng injection `@Resource` hoặc framework-managed injection, vẫn cần hiểu ai sở hữu resource.
+Never cache `InitialContext` or a Context-specific DataSource in a static cache surviving across redeploys in a shared classloader. When using `@Resource` injection or framework-managed injection, still understand who owns the resource.
 
-## 4. Connection được mượn từ pool phải được trả lại
+## 4. Connections borrowed from a pool must be returned
 
-Đây là lớp cleanup quan trọng nhất ở mức request.
+This is the most critical cleanup layer at request level.
 
-### 4.1. Mẫu Java đúng với try-with-resources
+### 4.1. Proper Java pattern with try-with-resources
 
 ~~~java
 import java.sql.Connection;
@@ -183,67 +183,67 @@ public final class OrderRepository {
 }
 ~~~
 
-`Connection.close()` đối với một Connection được cấp từ pool thường **trả lease về pool**, không nhất thiết đóng socket vật lý ngay. Khi resource thực sự bị đóng thì pool có thể đóng những kết nối vật lý của nó theo implementation.
+`Connection.close()` on a pool-issued Connection typically **returns the lease to the pool** rather than immediately closing the physical socket. When the pool resource itself closes, the pool closes its physical connections per its implementation.
 
-Mỗi lần borrow cần đóng đầy đủ trong `finally` hoặc try-with-resources, kể cả khi xảy ra timeout, exception hoặc request bị hủy.
+Every borrow must close completely inside `finally` or try-with-resources, even on timeouts, exceptions, or canceled requests.
 
-### 4.2. Điều không nên làm
+### 4.2. What not to do
 
 ~~~java
-// SAI: lưu Connection lâu dài trong field/session.
+// WRONG: holding a Connection long-term in a field/session.
 static Connection sharedConnection;
 
-// SAI: chỉ đóng DataSource mà quên connection đang mượn.
+// WRONG: running a statement without closing the borrowed connection.
 dataSource.getConnection().createStatement().executeQuery("SELECT 1");
 
-// SAI: ứng dụng tự đóng pool JNDI do container sở hữu.
+// WRONG: app closing a container-owned JNDI pool itself.
 ((AutoCloseable) dataSource).close();
 ~~~
 
-Một `Connection` không nên được chia sẻ mặc định giữa các request đồng thời. Không đặt Connection/PreparedStatement vào `HttpSession`, singleton hoặc static field rồi kỳ vọng chúng tự an toàn khi reload.
+A `Connection` should never be shared across concurrent requests by default. Never put a Connection/PreparedStatement into `HttpSession`, a singleton, or a static field expecting it to remain safe across reloads.
 
-### 4.3. Transaction còn mở khi dừng
+### 4.3. Transactions still open on stop
 
-Nếu stop xảy ra trong lúc transaction chưa commit/rollback:
+If a stop occurs while a transaction has neither committed nor rolled back:
 
-- Application phải có deadline, statement/query timeout và khả năng xử lý cancel.
-- Cleanup phải rollback hoặc xử lý transaction theo chính sách.
-- Pool bị stop có thể làm các tác vụ đang dùng connection thất bại.
-- Không dựa vào pool tự quyết định nghiệp vụ có nên commit.
+- The application must enforce deadlines, statement/query timeouts, and cancellation handling.
+- Cleanup must roll back or resolve transactions per policy.
+- Stopping the pool can cause tasks currently holding connections to fail.
+- Never rely on the pool itself to decide business commit semantics.
 
-**Đóng connection không thay thế transaction semantics.** Hãy dùng transaction manager/framework phù hợp hoặc rollback rõ khi quản lý transaction thủ công.
+**Closing a connection does not replace transaction semantics.** Use an appropriate transaction manager/framework or explicit rollback when managing transactions manually.
 
-## 5. Singleton Resource, closeMethod và thời điểm khởi tạo
+## 5. Singleton Resource, closeMethod, and instantiation timing
 
-Theo tài liệu Tomcat 10.1, `Resource` có các thuộc tính như:
+Per Tomcat 10.1 documentation, `Resource` includes attributes such as:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `name` | Tên JNDI tương đối với `java:comp/env` |
-| `type` | Kiểu object ứng dụng mong đợi |
-| `auth` | `Container` hay `Application` |
-| `singleton` | Nếu `true`, lookup trả về một resource instance cho definition |
-| `closeMethod` | Tên phương thức không tham số để cleanup singleton |
-| `scope` | `Shareable` hoặc `Unshareable` theo semantics của resource manager |
-| `factory` | Object factory dùng tạo resource |
+| `name` | JNDI name relative to `java:comp/env` |
+| `type` | Java type expected by the application |
+| `auth` | `Container` or `Application` |
+| `singleton` | If `true`, lookups return a single instance for this resource definition |
+| `closeMethod` | Zero-argument method name to clean up a singleton |
+| `scope` | `Shareable` or `Unshareable` per resource manager semantics |
+| `factory` | Object factory used to create the resource |
 
-`singleton` mặc định là `true`. Nếu `singleton=false`, `closeMethod` bị bỏ qua theo hợp đồng cấu hình. Đừng dùng `singleton=false` để “không cần dọn pool”: mỗi lookup có thể tạo instance khác và việc hủy chúng sẽ khó quản lý hơn.
+`singleton` defaults to `true`. If `singleton=false`, `closeMethod` is ignored per configuration contract. Never set `singleton=false` thinking "then the pool does not need cleanup": each lookup can instantiate a separate instance, making teardown harder to manage.
 
-### 5.1. Khi nào Resource thật sự được tạo?
+### 5.1. When is a Resource actually created?
 
-JNDI binding được cấu hình trong startup của Context, nhưng factory có thể tạo instance **khi tra cứu lần đầu**. Connection pool cũng có thể mở các kết nối theo `initialSize`/cơ chế khởi tạo của implementation. Vì vậy:
+JNDI bindings are configured during Context startup, yet the factory may instantiate the object **upon first lookup**. Connection pools may also open connections per `initialSize`/implementation initialization behavior. Therefore:
 
-- Context started không chứng minh mọi pool đã mở kết nối.
-- Pool active=0 không chứng minh resource chưa được tạo.
-- Context start thành công không đảm bảo database sẵn sàng nếu chưa từng lấy Connection.
-- Cần readiness check có giới hạn thời gian để xác minh dependency thực sự.
+- Context started does not prove every pool has opened connections.
+- Pool active=0 does not prove the resource has not been created.
+- Context startup succeeding does not guarantee the database is reachable if no Connection has ever been borrowed.
+- Use a time-bounded readiness check to verify real dependencies.
 
-### 5.2. closeMethod không phải phép màu
+### 5.2. closeMethod is not magic
 
-Tomcat chỉ có thể gọi phương thức mà resource/factory thực sự hỗ trợ. Với loại resource tự định nghĩa, phải chỉ định phương thức cleanup đúng và bảo đảm nó thực sự giải phóng tài nguyên.
+Tomcat can only invoke a method that the resource/factory actually provides. For custom resource types, specify the right cleanup method and verify it truly frees resources.
 
 ~~~xml
-<!-- Minh họa cho resource tùy biến có phương thức close() không tham số -->
+<!-- Illustrative custom resource with a zero-argument close() method -->
 <Resource name="service/ExternalClient"
           type="com.example.shared.ExternalClient"
           factory="com.example.tomcat.ExternalClientFactory"
@@ -251,24 +251,24 @@ Tomcat chỉ có thể gọi phương thức mà resource/factory thực sự h�
           closeMethod="close" />
 ~~~
 
-Không copy fragment này nếu factory/class không được cung cấp hoặc không được đặt trong classloader phù hợp. Với custom factory, hãy kiểm chứng cleanup thực tế khi reload và stop; không chỉ tin việc có attribute trong XML.
+Do not copy this fragment without providing the factory/class in the right classloader. For custom factories, verify cleanup experimentally across reload and stop rather than trusting the XML attribute alone.
 
-### 5.3. Không cấu hình closeMethod giả hoặc để rỗng vô tình
+### 5.3. Avoid fake closeMethod values or accidentally leaving it blank
 
-- `closeMethod="close"` chỉ phù hợp khi object có phương thức phù hợp.
-- `closeMethod=""` có thể vô hiệu cleanup mặc định cho một số DataSource theo tài liệu Context.
-- Với loại resource không có default closeMethod, Tomcat không tự biết cách đóng.
-- Nếu method ném exception, phải kiểm tra log và xác nhận các connection/thread đã được giải phóng.
+- `closeMethod="close"` only works when the object has a matching method.
+- `closeMethod=""` can disable default cleanup for certain DataSources per Context docs.
+- For resource types lacking a default closeMethod, Tomcat has no way to know how to close them automatically.
+- If the method throws an exception, inspect logs and verify connections/threads were released.
 
-Không xem một lỗi cleanup của resource là lỗi vô hại: nó có thể giữ toàn bộ pool còn sống trong JVM.
+Never dismiss a resource cleanup exception as harmless: it can leave an entire pool alive inside the JVM.
 
-## 6. GlobalNamingResources và ResourceLink: ownership khác Context
+## 6. GlobalNamingResources and ResourceLink: ownership differs from Context
 
-Tomcat có namespace **global** ở cấp `Server`. Resource khai báo trong `GlobalNamingResources` không tự động xuất hiện ở `java:comp/env` của từng webapp. Cần `ResourceLink`.
+Tomcat has a **global** namespace at the `Server` level. A Resource declared in `GlobalNamingResources` does not appear automatically under `java:comp/env` in each webapp; a `ResourceLink` is required.
 
-### 6.1. Khai báo một shared DataSource toàn Server
+### 6.1. Declaring a Server-wide shared DataSource
 
-Fragment trong `$CATALINA_BASE/conf/server.xml`:
+Fragment in `$CATALINA_BASE/conf/server.xml`:
 
 ~~~xml
 <GlobalNamingResources>
@@ -287,11 +287,11 @@ Fragment trong `$CATALINA_BASE/conf/server.xml`:
 </GlobalNamingResources>
 ~~~
 
-`closeMethod="close"` được khai báo rõ cho global DBCP 2 resource để giúp bảo đảm pool cleanup khi Server dừng. Các chi tiết mặc định `closeMethod` giữa Context resource và global resource cần đối chiếu tài liệu đúng phiên bản/factory; **đừng mặc định mọi global DBCP 2 pool đều được đóng nếu bạn không khai báo và chưa kiểm thử**.
+`closeMethod="close"` is declared explicitly on the global DBCP 2 resource to ensure pool cleanup on Server shutdown. Default `closeMethod` details between Context resources and global resources must be verified against your exact version/factory docs; **never assume every global DBCP 2 pool closes automatically without declaring and testing it**.
 
-### 6.2. Context truy cập qua ResourceLink
+### 6.2. Context access via ResourceLink
 
-Trong Context `/orders`:
+In Context `/orders`:
 
 ~~~xml
 <Context>
@@ -301,7 +301,7 @@ Trong Context `/orders`:
 </Context>
 ~~~
 
-Trong Context `/billing` có thể có link khác:
+In Context `/billing`, a different link name may be used:
 
 ~~~xml
 <Context>
@@ -311,70 +311,70 @@ Trong Context `/billing` có thể có link khác:
 </Context>
 ~~~
 
-Ứng dụng `/orders` lookup `java:comp/env/jdbc/Reports`; `/billing` lookup `java:comp/env/jdbc/SharedBillingReports`. Cả hai liên kết về global resource.
+Application `/orders` looks up `java:comp/env/jdbc/Reports`; `/billing` looks up `java:comp/env/jdbc/SharedBillingReports`. Both link to the global resource.
 
-**Khi một Context stop hoặc reload, ResourceLink của Context đó bị tháo khỏi namespace ứng dụng, nhưng không có nghĩa global pool nên bị đóng**. Global pool có thể vẫn đang phục vụ ứng dụng khác; owner là Server, không phải webapp đang tra cứu.
+**When a Context stops or reloads, that Context's ResourceLink is removed from its naming namespace, yet the global pool should not be closed.** The global pool may still serve other applications; the owner is Server, not the individual webapp looking it up.
 
-### 6.3. Khi nào không nên chia sẻ global DataSource?
+### 6.3. When should you avoid sharing a global DataSource?
 
-- Các ứng dụng có mức độ tin cậy khác nhau và không nên cùng database credential.
-- Một ứng dụng có burst load làm cạn pool chung, ảnh hưởng ứng dụng còn lại.
-- Cần rotation secret độc lập hoặc release lifecycle riêng.
-- Muốn xác định chính xác owner của connection leak/metrics.
-- Có yêu cầu isolation, quota, tenant hoặc compliance riêng.
+- Applications with differing trust levels that must not share database credentials.
+- One application having burst loads that exhaust the shared pool and starve the rest.
+- Need for independent secret rotation or independent release lifecycles.
+- Need to attribute connection leaks and metrics accurately to an owner.
+- Separate isolation, quota, tenant, or compliance requirements.
 
-Nếu dùng chung, phải có pool capacity, quyền DB và quy trình thay đổi được nhiều ứng dụng chấp nhận. `ResourceLink` không tạo ra một quota per-app độc lập.
+If shared, enforce pool capacity, DB privileges, and change workflows acceptable to all sharing apps. `ResourceLink` does not create independent per-app quotas.
 
-## 7. Application-owned và container-owned resource: ai được đóng?
+## 7. Application-owned vs. container-owned resources: who closes what?
 
-Bảng phân biệt thực tế:
+Practical distinction table:
 
-| Resource/handle | Ai tạo? | Ai đóng? | Khi nào |
+| Resource/handle | Created by? | Closed by? | When |
 |---|---|---|---|
-| `Connection` mượn từ `DataSource` JNDI | Code gọi `getConnection()` | **Code mượn** gọi `close()` | Cuối operation/transaction |
-| JNDI Context `DataSource` | Tomcat `Resource`/factory | **Tomcat** theo Context lifecycle | Context stop/reload/undeploy |
-| JNDI Global `DataSource` | Tomcat `GlobalNamingResources` | **Tomcat Server** | Server lifecycle |
-| `ResourceLink` | Context configuration | Tomcat tháo binding theo Context | Context stop |
-| App-created `HikariDataSource` | Code/framework ứng dụng | App/framework | Bean destroy/Context stop |
-| App-created `ExecutorService` | Code ứng dụng | App/framework | Ngừng nhận task rồi shutdown |
-| JNDI `Mail Session` | Container/factory | Theo factory/owner; không mặc định gọi close | Theo loại resource |
-| JNDI object custom | Container/factory | Tomcat qua `closeMethod` nếu khai báo/hỗ trợ | Khi resource không còn cần |
-| JMS client/consumer do app tạo | App hoặc framework | App/framework | Context stop hoặc bean destroy |
+| `Connection` borrowed from JNDI `DataSource` | Code calling `getConnection()` | **Borrowing code** calls `close()` | End of operation/transaction |
+| Context JNDI `DataSource` | Tomcat `Resource`/factory | **Tomcat** per Context lifecycle | Context stop/reload/undeploy |
+| Global JNDI `DataSource` | Tomcat `GlobalNamingResources` | **Tomcat Server** | Server lifecycle |
+| `ResourceLink` | Context configuration | Tomcat unbinds per Context | Context stop |
+| App-created `HikariDataSource` | App code/framework | App/framework | Bean destroy / Context stop |
+| App-created `ExecutorService` | App code | App/framework | Stop accepting tasks then shutdown |
+| JNDI `Mail Session` | Container/factory | Per factory/owner; do not assume close() | Per resource type |
+| Custom JNDI object | Container/factory | Tomcat via `closeMethod` if declared/supported | When resource is no longer needed |
+| App-created JMS client/consumer | App or framework | App/framework | Context stop or bean destroy |
 
-Một dữ liệu JNDI được lookup **không trở thành sở hữu của ứng dụng** chỉ vì ứng dụng giữ reference trong field.
+Looking up a JNDI resource **does not make the application its owner** merely because the app stores the reference in a field.
 
-### 7.1. Anti-pattern: đóng nhầm global DataSource
+### 7.1. Anti-pattern: accidentally closing a global DataSource
 
 ~~~java
-// SAI: DataSource có thể thuộc Tomcat/Server hoặc dùng chung.
+// WRONG: DataSource may belong to Tomcat/Server or be shared.
 DataSource shared = lookup("java:comp/env/jdbc/Reports");
 ((AutoCloseable) shared).close();
 ~~~
 
-Nếu đây là global resource được liên kết từ nhiều Context, đóng nó trong `contextDestroyed()` của một ứng dụng có thể khiến ứng dụng khác mất kết nối.
+If this is a global resource linked by multiple Contexts, closing it inside one app's `contextDestroyed()` drops connections for all other apps.
 
-### 7.2. Anti-pattern: không đóng resource do app tự tạo
+### 7.2. Anti-pattern: failing to close app-created resources
 
 ~~~java
-// SAI: app tạo executor rồi không shutdown khi Context stop.
+// WRONG: app creates an executor without shutting it down on Context stop.
 ScheduledExecutorService scheduler =
     Executors.newScheduledThreadPool(4);
 scheduler.scheduleAtFixedRate(this::poll, 0, 10, TimeUnit.SECONDS);
 ~~~
 
-Thread còn sống có thể giữ WebappClassLoader cũ sau reload, gây leak cả thread lẫn Metaspace.
+Surviving threads keep the old WebappClassLoader alive after reload, leaking both threads and Metaspace.
 
-### 7.3. Không đóng “mọi object có close()”
+### 7.3. Do not blindly close "every object implementing close()"
 
-Một số object cung cấp `close()` nhưng thuộc vòng đời khác. Biện pháp đúng không phải quét reflection để gọi close, mà là xác định owner và cleanup contract.
+Some objects expose `close()` while belonging to a different lifecycle. The right practice is not scanning via reflection to call close, but knowing the owner and cleanup contract.
 
-## 8. Reload là gì, tài nguyên nào bị ảnh hưởng?
+## 8. What is Reload, and which resources are affected?
 
-**Reload Context** làm Tomcat dừng rồi khởi động lại một web application tại cùng Context path. Đây không phải restart toàn JVM.
+**Context Reload** tells Tomcat to stop and restart a web application at the same Context path. It is not a full JVM restart.
 
-Một reload có thể do Manager, cấu hình `reloadable` trong môi trường development hoặc tài nguyên được cấu hình watched trigger.
+A reload can be triggered via Manager, `reloadable` configuration in development, or changes to watched resources.
 
-### 8.1. Vòng đời khái quát
+### 8.1. High-level lifecycle
 
 ~~~mermaid
 sequenceDiagram
@@ -382,167 +382,167 @@ sequenceDiagram
     participant A as App / Servlet listeners
     participant N as Context JNDI Resource
     participant G as Global Resource
-    T->>A: Context đang chạy
-    A->>N: Lookup DataSource và borrow Connection
-    Note over T: Reload được yêu cầu
-    T->>A: Dừng request/task theo lifecycle
+    T->>A: Context running
+    A->>N: Lookup DataSource and borrow Connection
+    Note over T: Reload requested
+    T->>A: Stop requests/tasks per lifecycle
     A->>A: Destroy app-owned clients/executors
     T->>N: Cleanup Context-owned Resource
-    Note over G: Global Resource vẫn sống nếu Server còn chạy
-    T->>T: Tạo lớp Context/classloader mới
-    T->>N: Cấu hình/khởi tạo Context Resource mới
-    T->>A: Khởi tạo ứng dụng phiên mới
+    Note over G: Global Resource stays alive while Server runs
+    T->>T: Create new Context/classloader generation
+    T->>N: Configure/initialize new Context Resource
+    T->>A: Initialize new application instance
 ~~~
 
-Thứ tự thao tác thực tế trong container có nhiều bước nội bộ và phụ thuộc phiên bản/implementation. Không xây code dựa vào giả định tất cả JNDI resource sẽ luôn còn hoạt động trong toàn bộ `contextDestroyed()` hoặc tất cả request dừng ngay khi có reload.
+Exact internal ordering in the container has multiple steps and depends on version/implementation. Never write code assuming all JNDI resources remain usable throughout `contextDestroyed()` or that all requests halt instantaneously when reload begins.
 
-### 8.2. Tài nguyên thường thay đổi khi reload
+### 8.2. Resources that normally reset on reload
 
-- Servlet/Filter/Listener được destroy rồi tạo lại.
-- Classloader của webapp cũ có thể được thay thế, tùy trình tự reload.
-- Context JNDI namespace được thiết lập lại; Context resource có thể bị cleanup rồi được tạo lại.
-- Pool thuộc Context có thể có một thế hệ mới.
-- App-owned scheduler/client phải dừng.
-- GlobalNamingResources không trở thành tài nguyên mới chỉ vì một webapp reload.
+- Servlets/Filters/Listeners are destroyed and recreated.
+- The old webapp classloader can be replaced, depending on reload sequence.
+- Context JNDI namespace is rebuilt; Context resources may be cleaned up and recreated.
+- Context-owned pools start a fresh generation.
+- App-owned schedulers/clients must stop.
+- GlobalNamingResources do not recreate themselves simply because one webapp reloaded.
 
-### 8.3. Điều không tự xảy ra
+### 8.3. What does NOT happen automatically
 
-Reload **không**:
+Reload **does not**:
 
-- Restart JVM hoặc reset tất cả static object của Common classloader.
-- Bắt mọi thread do app tự tạo phải dừng an toàn.
-- Thu hồi mọi Connection chưa được trả về từ code lỗi.
-- Đóng global pool dùng chung chỉ vì một Context reload.
-- Đảm bảo mọi người dùng giữ được HTTP session; phụ thuộc Session Manager/persistence.
+- Restart the JVM or reset static objects in the Common classloader.
+- Force arbitrary app-created threads to terminate safely.
+- Reclaim unreturned Connections left open by buggy code.
+- Close a shared global pool simply because one Context reloaded.
+- Guarantee every user preserves their HTTP session; that depends on Session Manager/persistence.
 
-Vì vậy cần kiểm thử resource leak sau **nhiều lần** reload, không chỉ một lần.
+Therefore test for resource leaks across **multiple** reloads, not just one.
 
-## 9. Redeploy khác reload thế nào?
+## 9. How Redeploy differs from Reload
 
-**Redeploy** thường gỡ bỏ bản triển khai cũ rồi triển khai artifact WAR/descriptor mới. Nó có thể thay đổi cấu hình Resource, thư viện, version, Context metadata và classloader.
+**Redeploy** usually removes the old deployment and deploys a new WAR/descriptor artifact. It can alter Resource configuration, libraries, version, Context metadata, and classloaders.
 
-| Sự kiện | Tác động khái quát | Điểm cần xác minh |
+| Event | General impact | What to verify |
 |---|---|---|
-| Reload Context | Stop/start cùng Context | App-owned cleanup, Context pool cũ, thread leak |
-| Redeploy WAR | Gỡ và triển khai lại phiên bản/metadata | Cấu hình Resource, classloader, JNDI, session |
-| Undeploy | Gỡ Context, không khởi tạo phiên mới | Connection/thread/JMX còn sót sau stop |
-| Parallel deployment | Nhiều version cùng Context path | Mỗi version có lifecycle riêng, resource chia sẻ hay tách |
-| Server shutdown | Stop các Context và thành phần Server | Global pool, shutdown deadline, external dependencies |
-| Kill process | OS/JVM kết thúc cưỡng bức | Không đảm bảo callback cleanup Java được gọi |
+| Context Reload | Stop/start same Context | App-owned cleanup, old Context pool, thread leaks |
+| WAR Redeploy | Undeploy and deploy version/metadata | Resource config, classloader, JNDI, sessions |
+| Undeploy | Remove Context without starting a new one | Lingering connections/threads/JMX after stop |
+| Parallel deployment | Multiple versions on same Context path | Separate lifecycle per version; shared vs. split resources |
+| Server shutdown | Stop Contexts and Server components | Global pools, shutdown deadline, external dependencies |
+| Process kill | Forced OS/JVM termination | No guarantee Java cleanup callbacks execute |
 
-### 9.1. Thay Resource declaration có cần restart Tomcat?
+### 9.1. Does changing a Resource declaration require restarting Tomcat?
 
-Nếu resource khai báo trong Context descriptor và Context được redeploy, resource definition của Context mới có thể được áp dụng khi Context khởi tạo lại. Nếu resource khai báo trong `GlobalNamingResources` bên trong `server.xml`, thay đổi server-level cấu hình thường cần restart Tomcat theo quy trình quản trị thay vì chỉ reload WAR.
+If the resource is declared in a Context descriptor and the Context is redeployed, the new Context resource definition can take effect when the Context reinitializes. If the resource is declared in `GlobalNamingResources` inside `server.xml`, Server-level config changes normally require restarting Tomcat per ops procedure rather than merely reloading a WAR.
 
-Không coi sửa `server.xml` rồi reload một Context là đã thay đổi global DataSource.
+Never edit `server.xml`, reload a Context, and assume the global DataSource changed.
 
-### 9.2. Thay JAR driver khi redeploy
+### 9.2. Updating driver JARs across redeploys
 
-Với JNDI DataSource do Tomcat quản lý, JDBC driver thường cần nằm ở classloader mà factory/container có thể nhìn thấy, chẳng hạn `$CATALINA_BASE/lib`. Driver chỉ nằm ở `WEB-INF/lib` có thể không được object factory/JVM DriverManager khởi tạo đúng cách trong một số cấu hình.
+For a Tomcat-managed JNDI DataSource, the JDBC driver normally needs to live in a classloader visible to the factory/container, such as `$CATALINA_BASE/lib`. A driver solely in `WEB-INF/lib` may fail to initialize properly under the object factory/JVM DriverManager in some setups.
 
-Để nâng JDBC driver đặt ở Common classloader, chỉ redeploy WAR có thể không thay được class đã nạp vào Common. Cần đánh giá restart Tomcat và test compatibility. Không trộn nhiều bản driver ở Common và WAR mà không biết classloading precedence.
+To upgrade a JDBC driver placed in the Common classloader, redeploying the WAR alone will not replace classes already loaded into Common. Plan a Tomcat restart and test compatibility. Never mix multiple driver versions across Common and WAR without knowing classloading precedence.
 
-## 10. Parallel deployment và resource theo version
+## 10. Parallel deployment and per-version resources
 
-Tomcat hỗ trợ WAR dạng `orders##v1.war`, `orders##v2.war`. Cả hai có thể có cùng Context path `/orders` nhưng là hai Context version khác nhau.
+Tomcat supports WAR names like `orders##v1.war`, `orders##v2.war`. Both serve Context path `/orders` while running as two distinct Context versions.
 
 ~~~text
 /orders##v1  -> Context v1 -> Context Resource v1
 /orders##v2  -> Context v2 -> Context Resource v2
            \                /
-            -> Global Resource (nếu cả hai link chung)
+            -> Global Resource (if both link to it)
 ~~~
 
-### 10.1. Hai trường hợp
+### 10.1. Two cases
 
-**Context Resource riêng:** mỗi version có pool riêng nếu mỗi Context khai báo `Resource` riêng. Trong giai đoạn overlap, tổng số kết nối database có thể **tăng gần gấp đôi** đối với pool cùng maxTotal.
+**Separate Context Resources:** each version gets its own pool if each Context declares its own `Resource`. During overlap, total database connections can **nearly double** for identical maxTotal settings.
 
-**Global ResourceLink chung:** cả v1 và v2 dùng một global pool. Số pool không tăng vì version, nhưng hai ứng dụng tranh chấp cùng capacity và credential; phải kiểm tra backward compatibility schema.
+**Shared Global ResourceLink:** both v1 and v2 share one global pool. Pool count stays flat across versions, yet the two versions share capacity and credentials; verify schema backward compatibility.
 
-### 10.2. Cleanup old version
+### 10.2. Cleaning up the old version
 
-Tomcat có cơ chế để quản lý phiên bản cũ theo Host configuration và session. Tuy nhiên một version cũ vẫn còn session/thread hoặc resource cần dọn; đừng xóa quá sớm nếu có request đang dùng, cũng đừng giữ vô thời hạn làm tăng pool/Metaspace.
+Tomcat manages retiring older versions according to Host configuration and sessions. However, an old version may still hold active sessions/threads or resources to clean up; do not drop it too early while requests run, nor keep it indefinitely inflating pools/Metaspace.
 
-Cần theo dõi:
+Monitor:
 
-- Số Context version hiện hoạt.
-- Số connection pool theo Context.
-- Session còn gắn với old version.
-- Thread dùng classloader cũ.
-- DB connection tổng trên mọi node.
-- Khi version cũ được undeploy, pool cũ có đóng không.
+- Active Context version count.
+- Connection pool count per Context.
+- Sessions still bound to the old version.
+- Threads referencing the old classloader.
+- Total DB connections across all nodes.
+- Whether the old pool closes once the old version undeploys.
 
-## 11. Shutdown Tomcat: thứ tự trách nhiệm
+## 11. Tomcat Shutdown: order of responsibilities
 
-Khi tiến trình nhận tín hiệu dừng hoặc quản trị gọi stop, có nhiều lớp cleanup:
+When the process receives a stop signal or an administrator runs shutdown, multiple cleanup layers run:
 
 ~~~mermaid
 flowchart TD
-    A["Ngừng nhận lưu lượng mới"] --> B["Drain request và job đang chạy"]
+    A["Stop accepting new traffic"] --> B["Drain in-flight requests and jobs"]
     B --> C["Application lifecycle: Servlet/Filter/Listener destroy"]
-    C --> D["Application-owned scheduler, HTTP/JMS clients stop"]
+    C --> D["Stop app-owned schedulers, HTTP/JMS clients"]
     D --> E["Context JNDI Resource cleanup"]
     E --> F["Server-global Resource cleanup"]
-    F --> G["JVM kết thúc"]
-    B -. "Timeout/forced termination" .-> H["Không đảm bảo callbacks"]
+    F --> G["JVM exits"]
+    B -. "Timeout/forced termination" .-> H["Callbacks not guaranteed"]
 ~~~
 
-Sơ đồ là **thứ tự trách nhiệm vận hành**, không phải contract thứ tự gọi nội bộ tuyệt đối của Tomcat. Orchestrator hoặc load balancer phải phối hợp readiness/drain với lệnh dừng của JVM.
+This diagram illustrates **operational order of responsibility**, not an absolute guarantee of Tomcat's internal callback sequence. Orchestrators or load balancers must coordinate readiness/draining with the JVM stop command.
 
-### 11.1. Không dùng shutdown hook để thay Servlet lifecycle
+### 11.1. Never use shutdown hooks to replace Servlet lifecycle
 
-`Runtime.addShutdownHook` chạy khi JVM bắt đầu shutdown thông thường, nhưng **không chạy khi chỉ reload/undeploy một WAR**. Nếu hook giữ classloader của ứng dụng, còn có nguy cơ memory leak sau redeploy.
+`Runtime.addShutdownHook` runs during normal JVM shutdown, yet **never runs when a single WAR reloads or undeploys**. If a hook retains an application classloader reference, it also causes a memory leak on redeploy.
 
-Đối với tài nguyên do app sở hữu, dùng Servlet lifecycle hoặc framework bean destroy. Shutdown hook chỉ dùng khi lifecycle owner thực sự là JVM và có kế hoạch hủy đăng ký khi cần.
+For app-owned resources, use Servlet lifecycles or framework bean destroy hooks. Use JVM shutdown hooks only when the true lifecycle owner is the JVM itself and unregister them when needed.
 
-### 11.2. SIGTERM và SIGKILL
+### 11.2. SIGTERM and SIGKILL
 
-- SIGTERM thường cho tiến trình cơ hội shutdown có kiểm soát.
-- SIGKILL/kết thúc cưỡng bức không chạy logic Java cleanup.
-- Nếu Kubernetes `terminationGracePeriodSeconds` hoặc service manager deadline quá ngắn, task chưa hoàn tất có thể bị cắt.
-- Hệ thống phải an toàn khi shutdown đột ngột: transaction, queue ack, lock lease, idempotency và retry cần được thiết kế riêng.
+- SIGTERM normally gives the process a chance for controlled shutdown.
+- SIGKILL/forced kill executes zero Java cleanup logic.
+- If Kubernetes `terminationGracePeriodSeconds` or a service manager timeout is too short, unfinished tasks get terminated mid-flight.
+- Systems must remain safe under abrupt shutdown: transactions, queue acks, lock leases, idempotency, and retries must be designed independently.
 
-Không đảm bảo zero downtime chỉ bằng cách đặt `awaitTermination` trong Listener.
+Zero downtime is never guaranteed merely by calling `awaitTermination` inside a Listener.
 
-## 12. Thiết kế stop/drain có deadline
+## 12. Designing bounded stop/drain procedures
 
-Một shutdown hợp lý thường bao gồm:
+A sound shutdown flow typically includes:
 
-1. Không nhận công việc nền mới.
-2. Rút node khỏi load balancer hoặc trả readiness failure theo strategy.
-3. Đợi request/transaction đang chạy có thời hạn.
-4. Hủy hoặc hoàn tất scheduled job.
-5. Đóng app-owned client/consumer và executor.
-6. Trả các Connection đang mượn.
-7. Để container đóng Context JNDI Resource.
-8. Nếu shutdown toàn JVM, để Server cleanup global Resource.
-9. Đối chiếu log, metric, connection còn mở và deadline.
+1. Stop accepting new background tasks.
+2. Drain the node from the load balancer or return readiness failure per strategy.
+3. Wait up to a deadline for in-flight requests/transactions.
+4. Cancel or finish scheduled jobs.
+5. Close app-owned clients/consumers and executors.
+6. Return all borrowed Connections.
+7. Let the container close Context JNDI Resources.
+8. If shutting down the whole JVM, let Server clean up global Resources.
+9. Audit logs, metrics, remaining open connections, and deadline adherence.
 
-### 12.1. Readiness khác liveness
+### 12.1. Readiness vs. liveness
 
-- **Liveness:** tiến trình còn hoạt động hay không.
-- **Readiness:** instance có thể nhận traffic mới mà không gây lỗi hay không.
+- **Liveness:** whether the process is still healthy/alive.
+- **Readiness:** whether the instance can accept new traffic without errors.
 
-Khi drain, readiness có thể chuyển sang “không sẵn sàng” trước khi tiến trình dừng. Cần kiểm tra cách ingress/sidecar/service discovery thực sự phản ứng, tránh giả định thay đổi readiness được áp dụng ngay lập tức.
+During draining, readiness transitions to unready before the process stops. Verify how your ingress/sidecar/service discovery actually reacts instead of assuming readiness changes propagate instantaneously.
 
-### 12.2. Deadline nên có ngân sách
+### 12.2. Budgets need explicit deadlines
 
-Ví dụ ngân sách triển khai:
+Illustrative rollout budget:
 
 ~~~text
-Termination grace period: 45 giây
+Termination grace period: 45 seconds
 
 0–5s:      deregister/readiness + propagation
-5–30s:     in-flight request/transaction có giới hạn
-30–40s:    app-owned scheduler, clients, consumer stop
-40–45s:    final cleanup và JVM exit margin
+5–30s:     bounded in-flight requests/transactions
+30–40s:    app-owned schedulers, clients, consumers stop
+40–45s:    final cleanup and JVM exit margin
 ~~~
 
-Các con số chỉ minh họa. Giá trị thật phụ thuộc workload, orchestrator, database và tiêu chí SLO. Nếu query hợp lệ có thể chạy 90 giây, deadline 45 giây không tự làm transaction an toàn; phải thay đổi timeout hoặc chiến lược triển khai.
+Numbers are illustrative. Real values depend on workload, orchestrator, database, and SLOs. If legitimate queries run 90 seconds, a 45-second deadline cannot make those transactions safe by itself; adjust timeouts or rollout strategy.
 
-## 13. ServletContextListener để dọn tài nguyên của ứng dụng
+## 13. ServletContextListener for cleaning up app-owned resources
 
-Đoạn sau minh họa một app **tự tạo executor**, còn DataSource được lấy qua JNDI do Tomcat quản lý.
+The snippet below illustrates an app **creating its own executor** while obtaining its DataSource via Tomcat-managed JNDI.
 
 ~~~java
 package com.example.orders;
@@ -598,10 +598,10 @@ public final class OrdersResourceLifecycle
 
         try (Connection c = dataSource.getConnection();
              Statement st = c.createStatement()) {
-            st.setQueryTimeout(3); // Driver support cần xác minh.
+            st.setQueryTimeout(3); // Driver support must be verified.
             st.execute("SELECT 1");
         } catch (Exception ex) {
-            // Ghi metric/log đã redact; không log password/URL secret.
+            // Record redacted metric/log; never log passwords/secret URLs.
         }
     }
 
@@ -610,7 +610,7 @@ public final class OrdersResourceLifecycle
         stopOwnedExecutor(event);
         dataSource = null;
 
-        // KHÔNG close() DataSource JNDI do Tomcat sở hữu.
+        // DO NOT close() Tomcat-owned JNDI DataSource.
     }
 
     private void stopOwnedExecutor(ServletContextEvent event) {
@@ -640,24 +640,24 @@ public final class OrdersResourceLifecycle
 }
 ~~~
 
-### 13.1. Vì sao ví dụ không gọi DataSource.close?
+### 13.1. Why doesn't the example call DataSource.close?
 
-`dataSource` là đối tượng JNDI lấy từ Context; **Tomcat là owner của resource**. Application chỉ borrow/close từng `Connection`. Khi Context stop, Tomcat xử lý cleanup theo Resource definition và factory.
+`dataSource` is a JNDI object obtained from Context; **Tomcat owns that resource**. The app only borrows/closes each `Connection`. When the Context stops, Tomcat handles cleanup according to the Resource definition and factory.
 
-### 13.2. Các giới hạn của ví dụ
+### 13.2. Limitations of this example
 
-- Nếu `Statement.setQueryTimeout` không được driver hỗ trợ, task có thể kẹt I/O; cần JDBC socket/connect timeout và query timeout phù hợp.
-- `shutdownNow` chỉ gửi interrupt/cancel cho task; không đảm bảo mọi I/O ngừng ngay.
-- Callback cleanup có thể gặp resource đang trong quá trình dừng; không dựa vào JNDI lookup mới trong giai đoạn cuối.
-- Nếu khởi tạo nhiều app-owned resource rồi lỗi giữa chừng, phải dọn cả phần đã tạo; đừng chỉ hy vọng `contextDestroyed` sẽ luôn được gọi.
-- Trong production, thường dùng scheduler/lifecycle manager của framework thay vì tự tạo thread tràn lan.
-- Với nhiều job, cần metric, backpressure, concurrency giới hạn, timeout và idempotency.
+- If `Statement.setQueryTimeout` is unsupported by the driver, the task can hang in I/O; configure proper JDBC socket/connect and query timeouts.
+- `shutdownNow` only interrupts/cancels tasks; it does not guarantee blocking I/O halts immediately.
+- Cleanup callbacks can encounter resources already stopping; avoid performing new JNDI lookups late during teardown.
+- If initialization creates multiple app-owned resources and fails halfway, clean up everything created so far instead of assuming `contextDestroyed` always runs.
+- In production, prefer framework-managed schedulers/lifecycle managers rather than spawning ad-hoc threads everywhere.
+- With multiple jobs, enforce metrics, backpressure, bounded concurrency, timeouts, and idempotency.
 
-## 14. Nếu ứng dụng tự tạo connection pool thì sao?
+## 14. What if the application creates its own connection pool?
 
-Khi code thực sự tạo pool, ví dụ dùng `HikariDataSource` hoặc một `BasicDataSource` thông qua constructor/factory của ứng dụng (không phải JNDI container-managed), chính ứng dụng/framework phải đóng nó.
+When code actually instantiates a pool, such as `HikariDataSource` or a `BasicDataSource` via an app constructor/factory (not container-managed JNDI), the application/framework itself must close it.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 public final class OwnedPoolComponent {
@@ -669,49 +669,49 @@ public final class OwnedPoolComponent {
 
         cfg.setJdbcUrl("jdbc:postgresql://db.internal:5432/orders");
         cfg.setMaximumPoolSize(12);
-        // Credential phải lấy từ nguồn secret được bảo vệ.
+        // Credentials must come from a protected secret source.
         pool = new com.zaxxer.hikari.HikariDataSource(cfg);
     }
 
     public void stop() {
         if (pool != null) {
-            pool.close();  // Pool do chính component này tạo.
+            pool.close();  // Pool created by this component itself.
             pool = null;
         }
     }
 }
 ~~~
 
-Đây là ví dụ API của thư viện ngoài, không thuộc JDK/Tomcat sẵn có; chỉ dùng khi dependency thực sự được cấu hình.
+This uses an external library API not bundled in JDK/Tomcat; use only when the dependency is configured.
 
-Nếu framework quản lý component như Spring Bean và có destroy callback, không vừa tự gọi `close` trong listener vừa để framework đóng lại mà không biết semantics. Chọn **một owner** và **một điểm cleanup** rõ ràng.
+If a framework manages the component (such as a Spring Bean with a destroy callback), avoid both calling `close` manually in a listener and letting the framework close it without understanding semantics. Pick **one clear owner** and **one cleanup point**.
 
-### 14.1. Nguy cơ tạo hai pool ngoài ý muốn
+### 14.1. Risk of accidentally creating two pools
 
-Nếu cùng ứng dụng vừa khai báo JNDI DataSource trong Tomcat vừa tạo một Hikari pool trong code cho cùng database:
+If the same app declares a JNDI DataSource in Tomcat while also creating a Hikari pool in code for the same database:
 
-- Tổng connection có thể gấp đôi.
-- Metrics không khớp nếu chỉ quan sát một pool.
-- Rotation credential và timeout lệch nhau.
-- Một pool được đóng, pool còn lại vẫn sống qua classloader cũ.
-- Incident response khó biết nguồn connection leak.
+- Total connections can double.
+- Metrics mismatch when inspecting only one pool.
+- Credential rotation and timeouts diverge.
+- One pool closes while the other stays alive via an old classloader.
+- Incident responders struggle to locate leak sources.
 
-Lập inventory tất cả datasource và chọn một mô hình owner cho từng database/use case.
+Inventory all datasources and enforce one clear ownership model per database/use case.
 
-## 15. DriverManager, JDBC driver và classloader leak
+## 15. DriverManager, JDBC drivers, and classloader leaks
 
-`DriverManager` là registry ở phạm vi JVM. Một JDBC driver được nạp bởi WebappClassLoader và được đăng ký mà không deregister có thể giữ classloader cũ sau redeploy.
+`DriverManager` is a JVM-wide registry. A JDBC driver loaded by WebappClassLoader and registered without deregistration can pin the old classloader after redeploy.
 
-Tomcat có các cơ chế hỗ trợ phát hiện và cleanup một số JDBC driver khi Context stop, nhưng ứng dụng không nên dựa hoàn toàn vào cơ chế khắc phục của container.
+Tomcat has listeners/mechanisms to detect and clean up certain JDBC drivers on Context stop, yet applications should not rely entirely on container remediation.
 
-### 15.1. Quy tắc ownership
+### 15.1. Ownership rules
 
-- Driver nằm ở `$CATALINA_BASE/lib` và được pool/container dùng chung: quản lý theo vòng đời Common/Server.
-- Driver do ứng dụng tự nạp/đăng ký từ `WEB-INF/lib`: ứng dụng có thể cần deregister đúng driver của mình.
-- Không deregister driver Common đang được ứng dụng khác sử dụng.
-- Không chỉ đóng pool rồi cho rằng mọi driver/static thread đều đã biến mất.
+- Driver in `$CATALINA_BASE/lib` shared by container/pools: managed under Common/Server lifecycle.
+- Driver loaded/registered by the app from `WEB-INF/lib`: the app may need to deregister its own driver.
+- Never deregister a Common driver in use by other applications.
+- Never assume closing a pool removes all registered drivers or static driver threads.
 
-### 15.2. Ví dụ cleanup driver do webapp sở hữu
+### 15.2. Example cleanup for webapp-owned drivers
 
 ~~~java
 import jakarta.servlet.ServletContextEvent;
@@ -750,133 +750,133 @@ public final class WebappJdbcDriverCleanup
 }
 ~~~
 
-Đoạn này chỉ áp dụng khi ứng dụng thực sự sở hữu các driver đó và có thể nhìn thấy chúng qua `DriverManager.getDrivers()`. API DriverManager có cơ chế lọc caller/visibility; phải kiểm tra kết quả thực tế bằng log/heap nếu driver có hành vi đặc biệt.
+This only applies when the app genuinely owns those drivers and can see them through `DriverManager.getDrivers()`. DriverManager enforces caller/visibility filtering; verify real results via logs/heap dumps if a driver exhibits special behavior.
 
-## 16. Thread, TCCL và ThreadLocal sau Context stop
+## 16. Threads, TCCL, and ThreadLocal after Context stop
 
-Một thread nền do ứng dụng tạo có thể giữ:
+An app-created background thread can hold:
 
-- Runnable/callback là object của WAR.
-- Thread Context ClassLoader (TCCL) trỏ đến WebappClassLoader cũ.
-- `ThreadLocal` value thuộc class của WAR.
-- JDBC Connection hoặc client chứa class/library của ứng dụng.
-- Registry/cache của thư viện Common giữ object webapp.
+- A Runnable/callback instantiated from a WAR class.
+- A Thread Context ClassLoader (TCCL) pointing to the old WebappClassLoader.
+- A `ThreadLocal` value whose class came from the WAR.
+- A JDBC Connection or client retaining app classes/libraries.
+- A Common-library registry/cache holding webapp objects.
 
 ~~~text
 GC root: running Thread
   -> thread target / TCCL / ThreadLocalMap
-  -> object hoặc class của WAR cũ
-  -> WebappClassLoader cũ
-  -> metadata/JAR/heap của phiên bản cũ
+  -> object or class from old WAR
+  -> old WebappClassLoader
+  -> metadata/JARs/heap of previous deployment
 ~~~
 
-Vì vậy “đã đóng DataSource” vẫn chưa đủ nếu background thread vẫn sống. Task phải có lifecycle, cancellation và giới hạn thời gian. `ThreadLocal.remove()` phải gọi trên đúng thread đã `set()`; không thể xóa giá trị của mọi worker bằng một lời gọi ở `contextDestroyed`.
+Thus "we closed the DataSource" is insufficient if a background thread remains alive. Tasks need lifecycle control, cancellation, and time bounds. `ThreadLocal.remove()` must run on the exact thread that called `set()`; one call inside `contextDestroyed` cannot clear values across all worker threads.
 
-Tomcat cung cấp một số listener/cơ chế giảm memory leak như `JreMemoryLeakPreventionListener` và `ThreadLocalLeakPreventionListener`, nhưng không thể thay thế cleanup đúng của ứng dụng.
+Tomcat provides leak-mitigation listeners like `JreMemoryLeakPreventionListener` and `ThreadLocalLeakPreventionListener`, though they cannot replace proper application cleanup.
 
-## 17. JNDI resource không nhất thiết có API close
+## 17. Not all JNDI resources have a close API
 
-Một số resource JNDI không phải pool:
+Some JNDI resources are not pools:
 
-| Loại | Ví dụ | Cách xử lý lifecycle |
+| Type | Example | Lifecycle handling |
 |---|---|---|
-| `Environment` | Số nguyên hoặc chuỗi cấu hình | Không có connection/thread để close |
-| `javax.mail.Session` / Jakarta Mail Session | Cấu hình tạo email client | Session không nhất thiết là một client cần đóng; transport mở riêng phải cleanup |
-| `DataSource` | JDBC pool | Trả Connection sau use; container quản lý pool |
-| `ResourceLink` | Alias tới global object | Không tự close global object khi app stop |
-| Custom `ObjectFactory` | HTTP client, cache, remote connector | Có contract cleanup riêng, có thể qua `closeMethod` |
-| JMS Connection/Consumer | Message resources tùy library | Đóng consumer/session/connection theo API và owner |
-| File/URL resource | URL hoặc metadata | Phụ thuộc object thực tế, không mặc định close |
+| `Environment` | Integer or config string | No connections/threads to close |
+| `javax.mail.Session` / Jakarta Mail Session | Email client config | Session itself is not a client to close; any opened Transport must be closed |
+| `DataSource` | JDBC pool | Return Connection after use; container manages pool |
+| `ResourceLink` | Alias to global object | Never auto-close global object on app stop |
+| Custom `ObjectFactory` | HTTP client, cache, remote connector | Has custom cleanup contract, possibly via `closeMethod` |
+| JMS Connection/Consumer | Library-specific messaging resources | Close consumer/session/connection per API and owner |
+| File/URL resource | URL or metadata | Depends on actual object; do not assume close |
 
-Không giả định mọi object có thể `(AutoCloseable)`. Nếu factory tạo singleton cần cleanup, đọc tài liệu của factory và cấu hình `closeMethod` phù hợp.
+Never assume every object is `(AutoCloseable)`. If a factory creates a singleton needing cleanup, consult the factory docs and configure `closeMethod` accordingly.
 
-### 17.1. Custom factory có thể giữ tài nguyên ngầm
+### 17.1. Custom factories can hold hidden resources
 
-Một factory tự viết có thể mở socket hoặc tạo timer trong lần lookup đầu. Nếu chỉ trả về một POJO nhưng không có cách đóng, các thread/socket ấy có thể ở lại sau Context unload.
+A custom factory can open sockets or spawn timers during the first lookup. If it returns a plain POJO with no close mechanism, those threads/sockets survive Context unload.
 
-Checklist cho custom factory:
+Checklist for custom factories:
 
-- Object thuộc Context hay Global?
-- Factory/class được nạp bởi Common hay WebappClassLoader?
-- Tài nguyên mở khi factory init hay lookup?
-- Có `close()` zero-argument an toàn/idempotent không?
-- `singleton` và `closeMethod` đã cấu hình phù hợp chưa?
-- Cần thử reload/redeploy nhiều lần và xem còn thread/sockets không?
+- Does the object belong to Context or Global?
+- Are factory/classes loaded by Common or WebappClassLoader?
+- Are resources opened on factory init or on lookup?
+- Is there a safe/idempotent zero-argument `close()`?
+- Are `singleton` and `closeMethod` configured appropriately?
+- Have repeated reloads/redeploys been tested to verify zero leftover threads/sockets?
 
-## 18. Đổi cấu hình pool và rotation secret
+## 18. Updating pool settings and rotating secrets
 
-Một DataSource có thể sử dụng username/password, URL, TLS certificate và cấu hình pool như `maxTotal`, `maxWaitMillis` hoặc `validationQuery`.
+A DataSource can use username/password, URL, TLS certificates, and pool settings like `maxTotal`, `maxWaitMillis`, or `validationQuery`.
 
 ### 18.1. Context Resource
 
-Khi đổi Context-specific Resource config, cần kế hoạch reload/redeploy phù hợp để tạo pool với cấu hình mới. Những connection cũ có thể còn đang được mượn nếu ứng dụng chưa drain xong. Không nên sửa XML rồi mặc định một pool đang chạy sẽ cập nhật mọi thuộc tính ngay.
+When modifying Context-specific Resource config, plan an appropriate reload/redeploy to instantiate the pool with new settings. Existing connections may still be borrowed until draining completes. Never edit XML and assume a running pool updates all attributes immediately.
 
 ### 18.2. Global Resource
 
-Thay Resource ở `GlobalNamingResources` thường là thay đổi Server-level và cần restart/rolling restart Tomcat để áp dụng chắc chắn. Reload một WAR không bảo đảm global pool/credential được tái tạo.
+Changing a Resource in `GlobalNamingResources` is normally a Server-level change requiring a Tomcat restart / rolling restart to apply reliably. Reloading a single WAR does not guarantee the global pool/credentials are recreated.
 
-### 18.3. Rotation database credential
+### 18.3. Database credential rotation
 
-Một quy trình an toàn:
+Safe procedure:
 
-1. Tạo credential mới ở database/secret store theo chính sách.
-2. Cập nhật nguồn config, version và quyền.
-3. Tạo/rotate pool bằng rollout của đúng owner (Context hoặc Server).
-4. Chạy readiness query và smoke test.
-5. Xác minh pool mới dùng credential mới, pool cũ không còn borrowed connection.
-6. Thu hồi credential cũ sau khi mọi node đã chuyển.
-7. Đối chiếu DB sessions/log và cập nhật runbook.
+1. Create new credentials in the database/secret store per policy.
+2. Update the config source, version, and permissions.
+3. Rebuild/rotate the pool via a rollout at the true owner scope (Context or Server).
+4. Run readiness queries and smoke tests.
+5. Verify the new pool uses the new credentials and the old pool has zero borrowed connections.
+6. Revoke old credentials only after every node has switched.
+7. Cross-check DB sessions/logs and update runbooks.
 
-Không log JDBC password trong startup exception hoặc dump. Đừng xóa credential cũ trước khi node cuối cùng chuyển xong, nếu không sẽ gây outage.
+Never log JDBC passwords in startup exceptions or dumps. Never delete old credentials before the last node finishes switching, or you will trigger an outage.
 
-## 19. Theo dõi pool và tính toán capacity
+## 19. Tracking pools and calculating capacity
 
-Một pool có thể mở nhiều physical connections. Với nhiều Tomcat node, Context và phiên bản WAR, tổng số connection cần được tính theo cấu trúc triển khai.
+A pool opens multiple physical connections. Across multiple Tomcat nodes, Contexts, and WAR versions, total connections must be calculated against the deployment topology.
 
-### 19.1. Bài toán capacity
+### 19.1. Capacity example
 
-Giả sử:
+Suppose:
 
 ~~~text
 4 Tomcat nodes
-mỗi node có 2 Context versions cùng active
-mỗi Context version có maxTotal = 20
-mỗi version có Context-local pool riêng
+each node runs 2 active Context versions
+each Context version has maxTotal = 20
+each version has its own Context-local pool
 
-Tổng mức trần lý thuyết = 4 x 2 x 20 = 160 connections
+Theoretical upper bound = 4 x 2 x 20 = 160 connections
 ~~~
 
-Nếu database giới hạn 120 connections, rollout parallel deployment có thể làm cạn tài nguyên dù trước rollout hệ thống vẫn ổn. Đây là trần cấu hình minh họa; connection thực tế phụ thuộc borrow, initialSize, pool implementation và khả năng thiết lập kết nối.
+If the database limits connections to 120, parallel deployment rollouts can exhaust connections even when steady state looked healthy beforehand. This is an illustrative config ceiling; actual connections depend on borrows, initialSize, pool implementation, and connection establishment.
 
-Nếu các Context versions cùng dùng **một global pool trên mỗi Tomcat node**, tổng trần tính toán khác. Đừng nhân đôi nhầm pool khi thực tế ResourceLink cùng trỏ một global resource.
+If Context versions share **a single global pool per Tomcat node**, the calculation changes. Never double-count pools when ResourceLinks actually point to one global resource.
 
-### 19.2. Metrics quan trọng
+### 19.2. Key metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Active/borrowed connection | Connection đang dùng |
-| Idle connection | Connection có thể tái sử dụng |
-| Waiters / borrow wait | Request chờ pool cấp Connection |
-| Creation/destruction count | Churn hoặc reconnect |
-| Validation failures | Connection DB không còn hợp lệ |
-| Abandoned/suspect warnings | Borrow lâu bất thường |
-| DB session count | Góc nhìn phía database |
-| Housekeeping threads | Pool/scheduler còn chạy |
-| Old WebappClassLoader count | Dấu hiệu leak qua các thế hệ deploy |
+| Active/borrowed connections | Connections currently in use |
+| Idle connections | Reusable connections available |
+| Waiters / borrow wait | Requests waiting for pool Connections |
+| Creation/destruction count | Churn or reconnect rate |
+| Validation failures | Stale/broken DB connections caught |
+| Abandoned/suspect warnings | Unusually long borrows |
+| DB session count | Database-side view |
+| Housekeeping threads | Remaining pool/scheduler threads |
+| Old WebappClassLoader count | Leak indicator across deploy generations |
 
-Tên metric cụ thể tùy DBCP 2, Tomcat JDBC pool, JMX exporter hoặc APM. Không giả định mọi implementation có cùng MBean hay field name.
+Exact metric names depend on DBCP 2, Tomcat JDBC pool, JMX exporters, or APMs. Never assume identical MBean or field names across implementations.
 
-### 19.3. Pool cleanup có thể không ngay lập tức
+### 19.3. Pool cleanup may not be instantaneous
 
-Sau reload, số DB connections có thể giảm theo timing của close, network timeout hoặc database observation. Nhưng **nếu không giảm qua nhiều lần redeploy**, cần tìm connection còn borrowed, thread cũ, pool chưa được close hoặc global pool đang dùng hợp lệ.
+After reload, DB connection counts may fall gradually depending on close timing, network timeouts, or database observation intervals. Yet **if they fail to drop across repeated redeploys**, hunt for leaked borrows, lingering threads, unclosed pools, or legitimate global pool traffic.
 
-Không kết luận leak chỉ vì còn connection của global pool: đó có thể là hành vi đúng.
+Never diagnose a leak solely because a global pool retains connections: that may be intended behavior.
 
-## 20. Abandoned connection: cứu hộ chứ không phải sửa bug
+## 20. Abandoned connections: rescue net, not a bug fix
 
-Tomcat JDBC pool và DBCP 2 có các thuộc tính phát hiện/kết thúc connection được mượn quá lâu, với tên và semantics không hoàn toàn giống nhau.
+Tomcat JDBC pool and DBCP 2 offer attributes to detect/terminate long-borrowed connections, with differing names and semantics.
 
-Ví dụ thuộc **Tomcat JDBC pool**, không phải DBCP 2:
+Example for **Tomcat JDBC pool**, not DBCP 2:
 
 ~~~xml
 <Context>
@@ -903,53 +903,53 @@ Ví dụ thuộc **Tomcat JDBC pool**, không phải DBCP 2:
 </Context>
 ~~~
 
-### 20.1. Vì sao không bật removeAbandoned tùy tiện?
+### 20.1. Why not enable removeAbandoned carelessly?
 
-Một query hợp lệ nhưng chậm có thể bị coi là abandoned nếu timeout quá thấp. Việc pool thu hồi connection đang dùng có thể làm transaction lỗi hoặc ứng dụng nhận exception giữa operation.
+A legitimate slow query can be treated as abandoned if the timeout is too low. Reclaiming an active connection mid-operation can break transactions and throw unexpected exceptions.
 
-- Dùng `suspectTimeout` để phát hiện trước (với cơ chế/logging tương ứng).
-- Chọn timeout theo workload thực tế.
-- Kiểm tra `logAbandoned` có overhead khi ghi stack trace.
-- Thêm query/socket timeout và đóng Connection ở code.
-- Xem `removeAbandoned` như biện pháp tạm/hạn chế thiệt hại, không thay cleanup đúng.
+- Start with `suspectTimeout` to detect issues first (with matching logging/monitoring).
+- Pick timeouts matching real workloads.
+- Account for `logAbandoned` overhead when capturing stack traces.
+- Pair with query/socket timeouts and proper Connection closing in code.
+- Treat `removeAbandoned` as a temporary damage-limiter, not a replacement for proper cleanup.
 
-## 21. Chẩn đoán khi reload/redeploy gây lỗi
+## 21. Diagnosing errors caused by reload/redeploy
 
-### 21.1. Bảng triệu chứng
+### 21.1. Symptom matrix
 
-| Triệu chứng | Nguyên nhân có thể | Bước kiểm tra |
+| Symptom | Possible cause | Check |
 |---|---|---|
-| Context mới lên nhưng DB connection tăng gấp đôi | Old pool còn sống hoặc parallel deployment nhiều version | Đếm pool theo Context/version và node |
-| Tomcat log JDBC driver chưa deregister | Driver thuộc classloader cũ còn trong DriverManager | Kiểm tra owner driver, classloader và cleanup |
-| Context stop lâu | Task nền hoặc query không kết thúc | Thread dump, transaction timeout, listener logs |
-| Context mới bị `NameNotFoundException` | JNDI name/ResourceLink sai hoặc chưa được cấu hình | Đối chiếu `java:comp/env` và Context descriptor |
-| `ClassNotFoundException` cho driver | Driver không nhìn thấy từ JNDI factory/Common | Kiểm tra JAR placement và restart scope |
-| `Cannot get a connection, pool exhausted` | Leak borrow, spike traffic, DB saturation | Active/idle/waiters và code try-with-resources |
-| Ứng dụng A reload làm B lỗi JDBC | A đóng nhầm global DataSource | Kiểm tra ResourceLink ownership và `close()` |
-| Reload không nhận secret mới | Đã sửa global Server resource nhưng chỉ reload Context | Rolling restart đúng owner |
-| Metaspace tăng qua redeploy | Old WebappClassLoader còn reachable | Heap dump, Path to GC Roots |
-| Thấy task cũ truy cập DB sau stop | Executor không shutdown | Thread dump, listener/contextDestroyed |
-| Startup lỗi sau khi sửa pool properties | Nhầm factory/thuộc tính DBCP 2 và Tomcat JDBC pool | Kiểm tra pool factory và config reference |
-| Connection thất bại sau rollback | Thay schema/credential không backward compatible | Release/change record và DB migration |
+| New Context comes up yet DB connections double | Old pool still alive or parallel deployment versions active | Count pools per Context/version and node |
+| Tomcat logs JDBC driver not deregistered | Old-classloader driver still in DriverManager | Check driver owner, classloader, cleanup |
+| Context takes long to stop | Background tasks or queries not finishing | Thread dumps, transaction timeouts, listener logs |
+| New Context hits `NameNotFoundException` | Wrong/unconfigured JNDI name or ResourceLink | Compare `java:comp/env` and Context descriptor |
+| `ClassNotFoundException` for driver | Driver invisible to JNDI factory/Common | Check JAR placement and restart scope |
+| `Cannot get a connection, pool exhausted` | Borrow leak, traffic spike, DB saturation | Active/idle/waiters and try-with-resources code |
+| App A reload causes JDBC errors in B | A accidentally closed global DataSource | Check ResourceLink ownership and `close()` calls |
+| Reload ignores new secret | Edited global Server resource yet only reloaded Context | Rolling restart at right owner scope |
+| Metaspace climbs across redeploys | Old WebappClassLoader still reachable | Heap dump, Path to GC Roots |
+| Old tasks hit DB after stop | Executor was never shut down | Thread dump, listener/`contextDestroyed` |
+| Startup fails after editing pool properties | Mixed DBCP 2 and Tomcat JDBC pool factories/attributes | Check pool factory and config reference |
+| Connections fail after rollback | Backward-incompatible schema/credential change | Release/change records and DB migrations |
 
-### 21.2. Đọc log theo timeline
+### 21.2. Reading logs along a timeline
 
-Thu thập:
+Collect:
 
-- Thời điểm deploy/reload/undeploy.
-- Context path và version.
-- JNDI Resource name, factory loại nào.
-- Log Listener `contextInitialized`/`contextDestroyed`.
-- Lỗi pool/JDBC driver và DB availability.
-- Pool count trước/sau.
-- Thread count và heap/Metaspace.
-- Deadline của ingress/orchestrator.
+- Deploy/reload/undeploy timestamps.
+- Context path and version.
+- JNDI Resource name and factory type.
+- Listener `contextInitialized`/`contextDestroyed` logs.
+- Pool/JDBC driver errors and DB reachability.
+- Pool counts before/after.
+- Thread counts and heap/Metaspace.
+- Ingress/orchestrator deadlines.
 
-Không ghi password, toàn bộ JDBC URL chứa secret hoặc session token vào log/ticket.
+Never record passwords, full JDBC URLs containing secrets, or session tokens in logs or tickets.
 
-## 22. Chẩn đoán bằng thread dump và heap dump
+## 22. Diagnosing with thread dumps and heap dumps
 
-Khi có JDK tools trên môi trường được quản lý:
+When JDK tools are available in a managed environment:
 
 ~~~bash
 jcmd <PID> Thread.print -l
@@ -957,107 +957,107 @@ jcmd <PID> VM.metaspace
 jcmd <PID> VM.classloaders
 ~~~
 
-Các lệnh `jcmd` hỗ trợ có thể thay đổi theo JDK; kiểm tra `jcmd <PID> help`.
+Supported `jcmd` commands vary by JDK; check `jcmd <PID> help`.
 
-Nếu nghi ngờ classloader leak và được phép lấy heap dump:
+If suspecting a classloader leak and authorized to take a heap dump:
 
 ~~~bash
 jcmd <PID> GC.heap_dump /secure-diagnostics/tomcat-resources.hprof
 ~~~
 
-Heap dump có thể chứa credential, session, dữ liệu khách hàng và đối tượng nhạy cảm. Phải kiểm soát quyền truy cập, thời gian lưu và ảnh hưởng hiệu năng/pause.
+Heap dumps can contain credentials, sessions, customer data, and sensitive objects. Control access permissions, retention, and performance/pause impact strictly.
 
 ### 22.1. Path to GC Roots
 
-Trong Eclipse Memory Analyzer hoặc công cụ tương đương:
+In Eclipse Memory Analyzer or equivalent tools:
 
-1. Tìm `WebappClassLoaderBase`/`ParallelWebappClassLoader` thuộc Context đã stop.
-2. Xem instance driver, scheduler, pool, ThreadLocal hoặc custom client.
-3. Xác định đường tham chiếu mạnh tới GC root.
-4. Phân biệt global resource hợp lệ với instance của Context cũ.
-5. Tìm code/registry đã giữ reference.
-6. Sửa đúng owner, thử lại qua nhiều chu kỳ redeploy.
+1. Locate `WebappClassLoaderBase`/`ParallelWebappClassLoader` instances belonging to stopped Contexts.
+2. Inspect driver, scheduler, pool, ThreadLocal, or custom client instances.
+3. Trace strong reference chains back to GC roots.
+4. Separate valid global resources from stale Context instances.
+5. Identify the code or registry holding the reference.
+6. Fix at the right owner and retest across multiple redeploy cycles.
 
-Đừng dùng một snapshot heap khi nhiều Context còn hoạt động hợp lệ để kết luận tất cả classloader là leak.
+Do not inspect one heap snapshot while multiple Contexts are legitimately running and label all classloaders as leaks.
 
-### 22.2. Thận trọng với trình tự cleanup nội bộ
+### 22.2. Caution regarding internal cleanup ordering
 
-Nếu log cho thấy `contextDestroyed` chạy nhưng JNDI lookup đã lỗi, không vội kết luận Tomcat hoạt động sai. Lifecycle container có nhiều bước, và ứng dụng không nên dựa vào lookup resource mới trong callback dừng. Đúng hơn là giữ handle đã được cấp trong Context lúc đang chạy, dừng app-owned task sớm, trả Connection đúng hạn và để Tomcat quản lý pool.
+If logs show `contextDestroyed` running while a JNDI lookup already fails, do not jump to blaming Tomcat. Container lifecycles involve multiple steps, and applications should not rely on fresh JNDI lookups inside teardown callbacks. Keep references acquired while the Context was running, stop app-owned tasks early, return Connections promptly, and let Tomcat manage its own pools.
 
-## 23. Kubernetes, systemd và VM: tác động tới resource lifecycle
+## 23. Kubernetes, systemd, and VMs: impact on resource lifecycle
 
 ### 23.1. Kubernetes
 
-Với Tomcat trong container:
+For containerized Tomcat:
 
-- Readiness probe phải phản ánh khả năng nhận request.
-- `preStop`/termination grace period cần phối hợp với drain, nhưng không có bảo đảm tuyệt đối về thứ tự traffic.
-- SIGTERM cho JVM cơ hội shutdown; hết deadline có thể bị SIGKILL.
-- DB pool có thể mất connection đột ngột; ứng dụng phải chịu được transaction retry/recovery.
-- Với rolling rollout, old Pod và new Pod có thể cùng giữ pool trong một khoảng thời gian.
+- Readiness probes must reflect ability to accept requests.
+- `preStop`/termination grace periods must coordinate with draining, though exact traffic cutover ordering is never guaranteed.
+- SIGTERM gives the JVM a graceful shutdown chance; hitting the deadline triggers SIGKILL.
+- DB pools can lose connections abruptly; applications must handle transaction retries/recovery safely.
+- During rolling updates, old Pods and new Pods hold pools concurrently for a window.
 
-Khi cấu hình `maxSurge`, cần tính peak connections của **old + new Pods**, không chỉ replica count ở trạng thái ổn định.
+When configuring `maxSurge`, budget peak connections across **old + new Pods**, not just steady-state replica count.
 
-### 23.2. systemd hoặc service manager
+### 23.2. systemd or service managers
 
-Cần xác định timeout stop, signal policy và khả năng service manager buộc dừng tiến trình. Không tăng timeout vô hạn để che giấu task leak; thay vào đó, đặt timeout cho I/O và cleanup.
+Check stop timeouts, signal policies, and when the service manager forces process termination. Never raise timeouts indefinitely to mask hung tasks; instead set proper I/O and cleanup timeouts.
 
-### 23.3. Máy chủ VM/truyền thống
+### 23.3. Traditional VMs / bare-metal servers
 
-Dù chạy không dùng orchestrator, deploy script phải có:
+Even without an orchestrator, deployment scripts must:
 
-- Rút node khỏi load balancer.
-- Đợi request hoàn tất có giới hạn.
-- Stop/redeploy hoặc restart đúng phạm vi.
-- Health check, DB metrics và log confirmation.
-- Rollback artifact/config nếu lỗi.
+- Drain the node from the load balancer.
+- Wait with a bounded timeout for in-flight requests to finish.
+- Stop/redeploy or restart at the right scope.
+- Verify health checks, DB metrics, and logs.
+- Roll back artifacts/configs on error.
 
-## 24. Thay đổi tài nguyên dùng chung trong hệ thống nhiều ứng dụng
+## 24. Modifying shared resources in multi-application systems
 
-Một global pool dùng chung có thể giúp tái sử dụng connection, nhưng làm tăng liên kết vận hành.
+A shared global pool saves connections, yet tightens operational coupling.
 
-### 24.1. Ví dụ rủi ro
+### 24.1. Example risks
 
 ~~~text
 /orders -> ResourceLink jdbc/SharedReporting
 /billing -> ResourceLink jdbc/SharedReporting
 
-Operator sửa credential hoặc maxTotal của global pool
+Operator edits credentials or maxTotal on the global pool
         |
-        +-- Có thể tác động cả /orders và /billing
+        +-- Can impact both /orders and /billing
 ~~~
 
-Nếu một ứng dụng tự gọi `close()` trên DataSource global, ứng dụng còn lại có thể lỗi ngay. Nếu operator restart Tomcat để sửa global Resource, mọi Context trên instance bị tác động.
+If one app calls `close()` on the global DataSource, the other fails immediately. If an operator restarts Tomcat to modify a global Resource, every Context in the instance is affected.
 
-### 24.2. Chính sách thay đổi
+### 24.2. Change policy
 
-- Chỉ server/operator quản lý shared pool.
-- Các application owner cùng tham gia review nếu thay schema/capacity/credential.
-- Không để một WAR tùy ý thay shared pool lifecycle.
-- Có canary/rolling restart theo node.
-- Có quota/capacity, timeout, DB permissions và monitoring riêng.
-- Nếu cần isolation mạnh, cân nhắc tách DataSource/instance thay vì ResourceLink chung.
+- Only server/platform operators manage shared pools.
+- All application owners review schema/capacity/credential changes together.
+- Never allow a single WAR to alter shared pool lifecycles.
+- Use canary/rolling restarts per node.
+- Define quotas/capacity, timeouts, DB permissions, and dedicated monitoring.
+- When strong isolation is needed, split DataSources or instances instead of sharing ResourceLinks.
 
-## 25. Bài lab: quan sát resource lifecycle qua ba sự kiện
+## 25. Lab exercise: observing resource lifecycle across three events
 
-Lab dùng Tomcat 10.1, Java 17/21, PostgreSQL test hoặc database tương đương. Không sử dụng DB production hoặc secret thật.
+Lab uses Tomcat 10.1, Java 17/21, test PostgreSQL or equivalent DB. Never use production DBs or real secrets.
 
-### Bước 1. Chuẩn bị hai ứng dụng
+### Step 1. Prepare two applications
 
-Tạo:
+Create:
 
-- `orders.war`: JNDI Context-local `jdbc/OrdersDB` và endpoint `/orders/health/db`.
-- `billing.war`: sử dụng `ResourceLink` tới global `jdbc/SharedReporting`.
-- Một endpoint lab chỉ trả trạng thái DB reachable và request ID, không trả password hoặc metadata nhạy cảm.
-- Một `ServletContextListener` có app-owned scheduled executor và cleanup như mục 13.
+- `orders.war`: Context-local JNDI `jdbc/OrdersDB` and endpoint `/orders/health/db`.
+- `billing.war`: uses `ResourceLink` to global `jdbc/SharedReporting`.
+- A lab endpoint returning only DB reachability and request ID, never passwords or sensitive metadata.
+- A `ServletContextListener` with an app-owned scheduled executor and cleanup as in Section 13.
 
-### Bước 2. Đo baseline
+### Step 2. Measure baseline
 
-Ghi:
+Record:
 
 ~~~text
 Tomcat PID:
-Context: /orders và /billing
+Contexts: /orders and /billing
 OrdersDB pool: active / idle / total
 SharedReporting pool: active / idle / total
 DB connection count:
@@ -1066,127 +1066,126 @@ WebappClassLoader count:
 Time:
 ~~~
 
-Nếu pool được tạo lazy, hãy gọi endpoint thực sự borrow Connection trước khi ghi baseline.
+If pools initialize lazily, hit the endpoints to borrow Connections before recording the baseline.
 
-### Bước 3. Reload /orders
+### Step 3. Reload /orders
 
-Qua Tomcat Manager lab hoặc workflow được phê duyệt, reload `/orders`.
+Using Tomcat Manager in the lab or an approved workflow, reload `/orders`.
 
-Kiểm tra:
+Verify:
 
-1. `contextDestroyed` chạy đối với old Context nếu lifecycle bình thường.
-2. App-owned scheduler cũ đã dừng.
-3. Context-local pool được cleanup theo Resource lifecycle.
-4. `/orders` khởi tạo lại và có thể borrow Connection từ pool mới.
-5. Global pool mà `/billing` dùng vẫn hoạt động.
-6. Không xuất hiện thêm old classloader/thread tồn tại lâu.
+1. `contextDestroyed` runs on the old Context under normal lifecycle.
+2. Old app-owned scheduler stops.
+3. Context-local pool cleans up per Resource lifecycle.
+4. `/orders` reinitializes and borrows Connections from the new pool.
+5. Global pool used by `/billing` keeps operating normally.
+6. No lingering old classloaders or threads remain.
 
-### Bước 4. Redeploy /orders với phiên bản mới
+### Step 4. Redeploy /orders with a new version
 
-Thay `orders.war` bằng bản thử nghiệm v2, giữ Context resource config. Kiểm tra:
+Replace `orders.war` with test v2 while keeping Context resource config. Verify:
 
-- Pool lifecycle giống thiết kế.
-- Không còn Connection từ v1 bị giữ ngoài ý muốn.
-- Version/Context path đúng.
-- App không tự close DataSource JNDI.
-- Không có warning về JDBC driver/thread của v1.
+- Pool lifecycle behaves as designed.
+- No Connections from v1 remain unintentionally held.
+- Version/Context path matches expectations.
+- App does not close the JNDI DataSource itself.
+- No warnings appear about v1 JDBC drivers/threads.
 
-### Bước 5. Thử đóng nhầm pool trong lab riêng
+### Step 5. Test accidentally closing the pool in an isolated lab
 
-Chỉ trong môi trường cô lập, viết một biến thể **sai** cố gọi `close()` trên shared global DataSource từ `/billing`. Quan sát việc các ứng dụng dùng pool chung có thể bị ảnh hưởng, sau đó **xóa anti-pattern** và khôi phục pool.
+Only in an isolated environment, write a **flawed** variant calling `close()` on the shared global DataSource from `/billing`. Observe how other apps sharing the pool are disrupted, then **remove the anti-pattern** and restore the pool.
 
-Không thực hiện tình huống phá hoại này trên staging dùng chung hoặc production. Nếu không có quyền thực hiện, dùng unit test/mô phỏng owner contract thay vì đóng pool thật.
+Never run this destructive test on shared staging or production. If restricted, use a unit test/mock of the owner contract instead of closing a live pool.
 
-### Bước 6. Test shutdown toàn JVM
+### Step 6. Test full JVM shutdown
 
-Rút node lab khỏi load balancer (nếu có), stop Tomcat theo cơ chế bình thường. Kiểm tra:
+Drain the lab node from any load balancer and stop Tomcat normally. Verify:
 
-- App-owned threads ngừng.
-- Context-local pool đóng.
-- Global pool đóng ở Server lifecycle theo `closeMethod` và factory.
-- DB sessions giảm theo timing phù hợp.
-- Log không còn cảnh báo stop timeout/leak bất thường.
+- App-owned threads exit.
+- Context-local pool closes.
+- Global pool closes at Server lifecycle per `closeMethod` and factory.
+- DB sessions drop within expected timing.
+- Logs show no abnormal stop timeout or leak warnings.
 
-### Bước 7. Kiểm thử forced shutdown
+### Step 7. Test forced shutdown
 
-Chỉ trong lab, mô phỏng tiến trình bị kill không có graceful period. Kỳ vọng cleanup Java **không được đảm bảo**; DB cuối cùng nhận biết connection bị ngắt theo TCP/DB timeout. Thiết kế nghiệp vụ phải chịu được trạng thái dang dở.
+In the lab only, kill the process without a graceful period. Expect Java cleanup **not to be guaranteed**; the DB eventually drops broken connections per TCP/DB timeouts. Business logic must tolerate incomplete operations cleanly.
 
-### Bước 8. Bảng đối chiếu
+### Step 8. Comparison table
 
-| Kiểm thử | Trước | Sau | PASS nếu |
+| Test | Before | After | PASS if |
 |---|---|---|---|
-| Context-local pool sau reload | Ghi metric | Ghi metric | Old pool không còn giữ connection ngoài ý muốn |
-| App-owned executor | Thread count | Thread count | Thread cũ biến mất |
-| Global pool khi /orders reload | Ghi trạng thái | Ghi trạng thái | Ứng dụng khác vẫn hoạt động |
-| Parallel deployment | Pool count | Pool count | Tổng connection nằm trong ngân sách |
-| Redeploy v2 | Old version resource | New version resource | Không còn old classloader bị giữ |
-| Server shutdown | DB sessions | DB sessions | Context và global cleanup đúng |
-| Forced kill | Ghi failure | Ghi recovery | Hệ thống phục hồi nhất quán |
-| Secret rotation | Credential version | Version mới | Không cắt kết nối ngoài kế hoạch |
+| Context-local pool after reload | Record metric | Record metric | Old pool holds no unintended connections |
+| App-owned executor | Thread count | Thread count | Old threads vanish |
+| Global pool when /orders reloads | Record state | Record state | Other apps keep running |
+| Parallel deployment | Pool count | Pool count | Total connections stay within budget |
+| Redeploy v2 | Old version resources | New version resources | No old classloader retained |
+| Server shutdown | DB sessions | DB sessions | Context and global cleanup succeed |
+| Forced kill | Record failure | Record recovery | System recovers consistently |
+| Secret rotation | Credential version | New version | No unplanned connection drops |
 
-## 26. Checklist production trước reload, redeploy hoặc restart
+## 26. Production checklist before reload, redeploy, or restart
 
-### Ownership và cấu hình
+### Ownership and configuration
 
-- [ ] Có inventory resource theo JVM/Server/Context/application/request.
-- [ ] Mỗi DataSource có owner, factory và phạm vi lifecycle rõ.
-- [ ] Context-local Resource có `singleton` và `closeMethod` phù hợp.
-- [ ] Global resource có `ResourceLink` đúng và cleanup theo Server, không theo từng webapp.
-- [ ] Không tự đóng container-managed DataSource trong listener/bean.
-- [ ] App-owned pool/executor/client có destroy callback.
-- [ ] JDBC driver thuộc Common/Webapp được quản lý đúng classloader.
-- [ ] Không trộn thuộc tính DBCP 2 và Tomcat JDBC pool.
+- [ ] Resource inventory classified by JVM/Server/Context/application/request.
+- [ ] Every DataSource has a clear owner, factory, and lifecycle scope.
+- [ ] Context-local Resources have suitable `singleton` and `closeMethod`.
+- [ ] Global resources have proper `ResourceLink`s and Server-level cleanup rather than per-webapp cleanup.
+- [ ] Never close container-managed DataSources inside listeners/beans.
+- [ ] App-owned pools/executors/clients have destroy callbacks.
+- [ ] JDBC drivers in Common/Webapp managed in the right classloader.
+- [ ] Never mix DBCP 2 and Tomcat JDBC pool attributes.
 
-### Code ứng dụng
+### Application code
 
-- [ ] `Connection`, `Statement` và `ResultSet` được đóng bằng try-with-resources.
-- [ ] Không giữ Connection trong static field, singleton hoặc HTTP session.
-- [ ] Task background có deadline, cancellation, timeout I/O và cleanup.
-- [ ] Không dùng shutdown hook để thay vòng đời Context.
-- [ ] ThreadLocal được remove ở đúng thread; executor không giữ TCCL cũ.
-- [ ] Startup thất bại có cleanup những resource đã tạo.
-- [ ] Không lookup JNDI mới trong shutdown khi đã có handle và lifecycle không đảm bảo.
-- [ ] Không log JDBC password, secret, session token hoặc full heap dump.
+- [ ] `Connection`, `Statement`, and `ResultSet` closed via try-with-resources.
+- [ ] Never store Connections in static fields, singletons, or HTTP sessions.
+- [ ] Background tasks enforce deadlines, cancellation, I/O timeouts, and cleanup.
+- [ ] Never use JVM shutdown hooks to replace Context lifecycle.
+- [ ] ThreadLocals removed on the exact owning thread; executors do not retain old TCCLs.
+- [ ] Partial startup failures clean up any already-created resources.
+- [ ] Avoid fresh JNDI lookups during shutdown when handles already exist and lifecycle is ending.
+- [ ] Never log JDBC passwords, secrets, session tokens, or full heap dumps.
 
-### Rollout và vận hành
+### Rollout and operations
 
-- [ ] Đã tính tổng số Connection theo nodes × versions × pools.
-- [ ] Readiness/drain đủ thời gian cho request/transaction.
-- [ ] Context Resource change có kế hoạch reload/redeploy.
-- [ ] Global Resource change có kế hoạch restart/rolling restart.
-- [ ] Credential rotation không thu hồi secret cũ quá sớm.
-- [ ] Có health check thực sự thử borrow/return connection khi phù hợp.
-- [ ] Theo dõi active/idle/waiters, DB sessions, thread count và Metaspace.
-- [ ] Có cảnh báo old pool/driver/thread sau redeploy.
-- [ ] Có rollback artifact, config và DB compatibility plan.
-- [ ] Đã test graceful stop và hiểu giới hạn khi forced kill.
+- [ ] Total Connections budgeted across nodes × versions × pools.
+- [ ] Readiness/drain windows give requests/transactions sufficient time.
+- [ ] Context Resource edits paired with reload/redeploy plans.
+- [ ] Global Resource edits paired with restart/rolling restart plans.
+- [ ] Credential rotation never revokes old secrets prematurely.
+- [ ] Health checks actually test borrowing/returning a connection where appropriate.
+- [ ] Active/idle/waiters, DB sessions, thread counts, and Metaspace are monitored.
+- [ ] Alerts watch for leftover old pools/drivers/threads after redeploy.
+- [ ] Rollback plans cover artifacts, configs, and DB compatibility.
+- [ ] Tested graceful stop and documented forced-kill limitations.
 
-## 27. Kết quả cần đạt sau bài học
+## 27. Target outcomes after this lesson
 
-Sau bài này, người học cần có thể:
+After this lesson, learners should be able to:
 
-1. Phân biệt vòng đời JDBC Connection, DataSource pool, JNDI Resource, ResourceLink và app-owned executor.
-2. Giải thích vì sao lookup JNDI không có nghĩa ứng dụng sở hữu resource.
-3. Cấu hình Context Resource với `singleton` và `closeMethod` phù hợp.
-4. Khai báo global DataSource ở `GlobalNamingResources` và liên kết bằng `ResourceLink` mà không đóng nhầm pool dùng chung.
-5. Dùng try-with-resources để trả JDBC Connection, Statement và ResultSet.
-6. Thực hiện cleanup app-owned resource bằng ServletContextListener/framework lifecycle.
-7. Phân tích khác biệt của reload, redeploy, parallel deployment và full server shutdown.
-8. Ước lượng tăng kết nối khi nhiều version/nodes hoạt động đồng thời.
-9. Nhận diện classloader leak, thread leak và JDBC driver leak khi Context stop.
-10. Thiết kế drain, secret rotation, metrics, lab và runbook vận hành khi thay đổi resource.
+1. Distinguish lifecycles of JDBC Connections, DataSource pools, JNDI Resources, ResourceLinks, and app-owned executors.
+2. Explain why a JNDI lookup does not imply application ownership of the resource.
+3. Configure Context Resources with appropriate `singleton` and `closeMethod`.
+4. Declare global DataSources in `GlobalNamingResources` and link them via `ResourceLink` without closing shared pools accidentally.
+5. Use try-with-resources to return JDBC Connections, Statements, and ResultSets.
+6. Clean up app-owned resources via ServletContextListener/framework lifecycles.
+7. Analyze differences among reload, redeploy, parallel deployment, and full server shutdown.
+8. Estimate connection growth when multiple versions/nodes run concurrently.
+9. Detect classloader leaks, thread leaks, and JDBC driver leaks on Context stop.
+10. Design draining, secret rotation, metrics, lab tests, and operational runbooks for resource changes.
 
-Điểm cốt lõi: **mượn tài nguyên thì trả handle đúng hạn; tạo tài nguyên thì chịu trách nhiệm đóng; dùng tài nguyên do Tomcat quản lý thì để Tomcat đóng đúng phạm vi.** Đặc biệt, một Context dừng không có quyền tùy tiện kết thúc tài nguyên global đang được Context khác sử dụng.
+Core principle: **borrow a resource, return the handle on time; create a resource, take responsibility for closing it; use a Tomcat-managed resource, let Tomcat close it within its proper scope.** Above all, one Context stopping has no business arbitrarily terminating a global resource still serving other Contexts.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Tomcat 10.1 — JNDI Resources How-To](https://tomcat.apache.org/tomcat-10.1-doc/jndi-resources-howto.html): namespace, Context Resource, GlobalNamingResources và ResourceLink.
-- [Apache Tomcat 10.1 — Context Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/context.html): Resource/closeMethod/singleton, Context reload và parallel deployment.
-- [Apache Tomcat 10.1 — GlobalNamingResources Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/globalresources.html): global Resource lifecycle và closeMethod.
-- [Apache Tomcat 10.1 — JNDI DataSource Examples](https://tomcat.apache.org/tomcat-10.1-doc/jndi-datasource-examples-howto.html): connection pool và DriverManager.
-- [Apache Tomcat 10.1 — Tomcat JDBC Connection Pool](https://tomcat.apache.org/tomcat-10.1-doc/jdbc-pool.html): Tomcat JDBC pool, timeout, JMX, abandoned/suspect connections.
-- [Apache Tomcat 10.1 — Host Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/host.html): autoDeploy, deployment lifecycle và Host.
-- [Apache Tomcat 10.1 — Cluster How-To](https://tomcat.apache.org/tomcat-10.1-doc/cluster-howto.html): session/cluster behavior khi rolling upgrade.
-- [Jakarta Servlet 6.0 Specification](https://jakarta.ee/specifications/servlet/6.0/): ServletContextListener và application lifecycle.
-- [Java SE 17 — AutoCloseable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/AutoCloseable.html): try-with-resources và close semantics.
-
+- [Apache Tomcat 10.1 — JNDI Resources How-To](https://tomcat.apache.org/tomcat-10.1-doc/jndi-resources-howto.html): namespaces, Context Resources, GlobalNamingResources, and ResourceLink.
+- [Apache Tomcat 10.1 — Context Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/context.html): Resource/closeMethod/singleton, Context reload, and parallel deployment.
+- [Apache Tomcat 10.1 — GlobalNamingResources Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/globalresources.html): global Resource lifecycle and closeMethod.
+- [Apache Tomcat 10.1 — JNDI DataSource Examples](https://tomcat.apache.org/tomcat-10.1-doc/jndi-datasource-examples-howto.html): connection pools and DriverManager.
+- [Apache Tomcat 10.1 — Tomcat JDBC Connection Pool](https://tomcat.apache.org/tomcat-10.1-doc/jdbc-pool.html): Tomcat JDBC pool, timeouts, JMX, abandoned/suspect connections.
+- [Apache Tomcat 10.1 — Host Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/host.html): autoDeploy, deployment lifecycle, and Host.
+- [Apache Tomcat 10.1 — Cluster How-To](https://tomcat.apache.org/tomcat-10.1-doc/cluster-howto.html): session/cluster behavior during rolling upgrades.
+- [Jakarta Servlet 6.0 Specification](https://jakarta.ee/specifications/servlet/6.0/): ServletContextListener and application lifecycle.
+- [Java SE 17 — AutoCloseable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/AutoCloseable.html): try-with-resources and close semantics.

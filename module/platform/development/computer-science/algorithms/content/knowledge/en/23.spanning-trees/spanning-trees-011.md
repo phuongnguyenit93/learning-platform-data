@@ -1,129 +1,129 @@
-# Lựa chọn thuật toán theo mật độ đồ thị và bộ nhớ
+# Choosing an Algorithm by Graph Density and Memory
 
-Trong bài toán **cây khung nhỏ nhất (Minimum Spanning Tree — MST)**, biết sử dụng Kruskal hoặc Prim chưa đủ: cùng một đồ thị có thể có hàng trăm nghìn đỉnh và rất ít cạnh, hoặc chỉ vài nghìn đỉnh nhưng gần như mọi cặp đỉnh đều có cạnh. Khi đó, **mật độ đồ thị**, **kiểu dữ liệu đầu vào**, **giới hạn bộ nhớ**, **chi phí sắp xếp** và **chi phí quản lý heap** ảnh hưởng trực tiếp tới việc chọn thuật toán.
+In the **Minimum Spanning Tree (MST)** problem, simply knowing how to write Kruskal or Prim is not enough: a graph might have hundreds of thousands of vertices and very few edges, or only a few thousand vertices yet nearly every vertex pair connected. In such settings, **graph density**, **input format**, **memory limits**, **sorting cost**, and **heap-management overhead** directly govern algorithm selection.
 
-Ba lựa chọn thực tế cần phân biệt:
+Three practical choices must be distinguished:
 
-- **Kruskal + DSU:** xử lý danh sách cạnh theo trọng số tăng dần. Thường rất phù hợp với **đồ thị thưa** hoặc khi đã có sẵn danh sách cạnh.
-- **Prim + adjacency list + priority queue:** phát triển cây từ các đỉnh đã chọn, dùng heap để ưu tiên cạnh nhẹ nối ra ngoài. Phù hợp với đồ thị **thưa đến trung bình**, đặc biệt khi biểu diễn bằng danh sách kề.
-- **Prim + adjacency matrix + tìm tuyến tính:** mỗi lần chọn đỉnh có chi phí nối nhỏ nhất bằng cách quét các đỉnh chưa chọn. Có thời gian **O(n²)** và hợp lý khi đồ thị **dày**, n vừa đủ nhỏ để chứa bảng n×n trong RAM.
+- **Kruskal + DSU:** processes an edge list in ascending weight order. Often ideal for **sparse graphs** or when an edge list is already given.
+- **Prim + adjacency list + priority queue:** grows a tree from chosen vertices, using a heap to prioritize light outgoing edges. Fits **sparse to medium** graphs, especially when represented as adjacency lists.
+- **Prim + adjacency matrix + linear scan:** selects the vertex with minimum connection cost each step by scanning unselected vertices. Takes **`O(n²)`** time and fits **dense** graphs when `n` is small enough for an `n×n` table to fit in RAM.
 
-Bài học cũng làm rõ trường hợp **đồ thị không liên thông**: khi không có một MST bao phủ tất cả đỉnh, các thuật toán có thể trả **rừng khung nhỏ nhất (Minimum Spanning Forest — MSF)**, gồm cây khung nhỏ nhất trên từng thành phần liên thông.
+This lesson also clarifies **disconnected graphs**: when no single MST covers all vertices, the algorithms can return a **Minimum Spanning Forest (MSF)** consisting of an MST for each connected component.
 
-Mục tiêu không phải tìm một thuật toán luôn tốt hơn hai thuật toán còn lại. Mục tiêu là **ước lượng số cạnh, bộ nhớ, cấu trúc dữ liệu và công việc thực tế** để chọn đúng phương án cho giới hạn của đề.
+The goal is not to crown one algorithm universally faster than the other two. The goal is to **estimate edge count, memory, data structures, and actual work** to choose the right approach for the problem's constraints.
 
-## 1. Nhắc lại MST và MSF
+## 1. Review of MST and MSF
 
-Xét đồ thị **vô hướng**, có n đỉnh và m cạnh. Mỗi cạnh e nối hai đỉnh u,v và có trọng số w(e), có thể âm, 0 hoặc dương.
+Consider an **undirected** graph with `n` vertices and `m` edges. Each edge `e` joins two vertices `u,v` with weight `w(e)`, which may be negative, zero, or positive.
 
-**Cây khung (spanning tree)** của một đồ thị liên thông là tập n−1 cạnh:
+A **spanning tree** of a connected graph is a set of `n−1` edges that:
 
-1. Nối được **toàn bộ n đỉnh**.
-2. **Không chứa chu trình**.
-3. Tổng số cạnh bằng n−1.
+1. Connects **all `n` vertices**.
+2. **Contains no cycles**.
+3. Has total edge count `n−1`.
 
-**Cây khung nhỏ nhất (MST)** là cây khung có tổng trọng số **nhỏ nhất** trong tất cả cây khung của đồ thị.
+A **minimum spanning tree (MST)** is a spanning tree with the **smallest** total weight among all spanning trees of the graph.
 
-Nếu đồ thị **không liên thông**, không tồn tại một cây khung bao phủ toàn bộ n đỉnh. Thay vào đó, ta có thể tìm **MSF**: trong mỗi thành phần liên thông, chọn một cây khung nhỏ nhất. Tổng trọng số MSF là tổng trọng số các cây thành phần.
+If the graph is **disconnected**, no single spanning tree covers all `n` vertices. Instead, we find an **MSF**: within each connected component, choose one minimum spanning tree. The MSF total weight is the sum of the component trees' weights.
 
-Gọi c là số thành phần liên thông của toàn bộ đồ thị, kể cả đỉnh cô lập. Một MSF có:
+Let `c` be the number of connected components of the entire graph, including isolated vertices. An MSF has:
 
-**n−c cạnh**.
+**`n−c` edges**.
 
-Ví dụ, có sáu đỉnh chia thành ba thành phần, thì rừng khung có sáu trừ ba bằng **ba cạnh**.
+For example, six vertices split into three components yield a spanning forest of six minus three equals **three edges**.
 
-### Ba điều cần phân biệt
+### Three Concepts to Distinguish
 
-- **MST:** tồn tại cho đồ thị vô hướng liên thông có ít nhất một đỉnh; với n=1, MST là tập cạnh rỗng trọng số 0.
-- **MSF:** luôn xác định theo từng thành phần khi n hữu hạn; cho đồ thị rỗng n=0, thường quy ước rừng rỗng trọng số 0.
-- **Shortest path tree:** tối ưu khoảng cách từ **một nguồn** tới các đỉnh; không phải MST. Cây đường đi ngắn nhất và cây khung nhỏ nhất có thể khác nhau.
+- **MST:** exists for any connected undirected graph with at least one vertex; for `n=1`, the MST is the empty edge set of weight 0.
+- **MSF:** always well-defined component-by-component for finite `n`; for empty graph `n=0`, conventionally an empty forest of weight 0.
+- **Shortest path tree:** optimizes distances from **one source** to all vertices; not an MST. Shortest-path trees and minimum spanning trees can differ.
 
-MST **không yêu cầu** các đường từ một đỉnh cố định đến các đỉnh khác là ngắn nhất. Nó chỉ tối thiểu hóa **tổng trọng số của các cạnh trong cây**.
+An MST **does not require** paths from a fixed vertex to others to be shortest. It solely minimizes **the total weight of edges in the tree**.
 
-## 2. Đồ thị thưa hay dày: đếm n, m và mật độ
+## 2. Sparse vs. Dense Graphs: Counting `n`, `m`, and Density
 
-Với **đồ thị vô hướng đơn, không khuyên và không cạnh song song**, số cạnh tối đa là:
+For a **simple undirected graph with no self-loops or parallel edges**, the maximum edge count is:
 
-**m_max = n(n−1)/2**.
+**`m_max = n(n−1)/2`**.
 
-Có thể định nghĩa mật độ:
+Density can be defined as:
 
-**density = m / m_max = 2m / [n(n−1)]**,
+**`density = m / m_max = 2m / [n(n−1)]`**,
 
-khi n≥2. Mật độ nằm trong [0,1]:
+for `n≥2`. Density lies in `[0,1]`:
 
-- **Thưa:** m nhỏ so với n², chẳng hạn m=O(n), hoặc chỉ vài cạnh trên mỗi đỉnh.
-- **Dày:** m có cùng bậc n², ví dụ graph đầy đủ hoặc gần đầy đủ.
-- **Trung bình:** nằm giữa hai vùng; cần xét cả n, m, kiểu input và tài nguyên.
+- **Sparse:** `m` is small compared to `n²`, e.g., `m=O(n)`, or only a few edges per vertex.
+- **Dense:** `m` is on the order of `n²`, e.g., complete or nearly complete graphs.
+- **Medium:** in between; consider `n`, `m`, input format, and resources together.
 
-Không có một ngưỡng density cố định như 0,3 hoặc 0,5 bảo đảm chọn được thuật toán tối ưu trên mọi môi trường.
+No fixed density threshold such as `0.3` or `0.5` guarantees the fastest algorithm across all environments.
 
-### Đồ thị có cạnh song song
+### Graphs with Parallel Edges
 
-Nếu graph là **đa đồ thị**, m có thể lớn hơn n(n−1)/2 vì có nhiều cạnh giữa cùng hai đỉnh. Công thức density trên có thể vượt 1, không còn là tỷ lệ cạnh của đồ thị đơn.
+If the graph is a **multigraph**, `m` can exceed `n(n−1)/2` due to multiple edges between the same two vertices. The density formula above can exceed 1 and is no longer a simple-graph ratio.
 
-Để đánh giá chi phí thuật toán:
+To estimate algorithm cost:
 
-- Dùng **m thực tế** khi ước lượng số cạnh phải duyệt hoặc sắp xếp.
-- Dùng **số cặp đỉnh có cạnh khác nhau** nếu muốn tính mật độ hình học của graph sau khi gộp cạnh song song.
-- Với MST, trong các cạnh song song cùng cặp đỉnh, **chỉ cạnh nhẹ nhất** mới cần để xây một MST; cạnh nặng hơn không hữu ích cho trọng số tối ưu.
+- Use **actual `m`** when estimating edges to scan or sort.
+- Use **number of distinct adjacent vertex pairs** if measuring geometric graph density after collapsing parallel edges.
+- For MST, among parallel edges sharing a vertex pair, **only the lightest edge** is ever needed to build an MST; heavier ones cannot improve optimal weight.
 
-**Self-loop** không giúp nối thêm đỉnh nào nên luôn có thể bỏ qua khi tìm MST/MSF, kể cả khuyên có trọng số âm rất nhỏ.
+**Self-loops** connect no additional vertices and can always be ignored when finding an MST/MSF, even with very negative weights.
 
-### Hai kịch bản đối lập
+### Two Contrasting Scenarios
 
-**Kịch bản thưa:** n=100.000, m=200.000. Danh sách kề hoặc danh sách cạnh có kích thước cùng bậc n+m. Một ma trận n×n cần **10 tỷ vị trí**, không thực tế với giới hạn RAM phổ biến.
+**Sparse scenario:** `n=100,000, m=200,000`. An adjacency list or edge list has size on the order of `n+m`. An `n×n` matrix requires **10 billion entries**, impractical under typical RAM limits.
 
-**Kịch bản dày:** n=2.000, graph gần đầy đủ. Số cạnh có thể gần **2 triệu**. Ma trận n×n có 4 triệu vị trí, có thể được cân nhắc nếu RAM cho phép. Prim ma trận có khoảng O(n²) vòng quét, không cần sắp xếp hàng triệu cạnh theo trọng số.
+**Dense scenario:** `n=2,000`, nearly complete graph. Edge count may approach **2 million**. An `n×n` matrix has 4 million entries, feasible if RAM permits. Matrix Prim performs roughly `O(n²)` scanning steps without sorting millions of weighted edges.
 
-Đây là lý do phải đọc **n, m và giới hạn bộ nhớ** trước khi chọn cách giải.
+That is why you must check **`n`, `m`, and memory limits** before picking an implementation.
 
-## 3. Biểu diễn dữ liệu quyết định bộ nhớ nền tảng
+## 3. Data Representation Governs Baseline Memory
 
-Ba biểu diễn phổ biến:
+Three common representations:
 
-| Biểu diễn | Bộ nhớ chính | Hợp với |
+| Representation | Main memory | Suits |
 | --- | --- | --- |
-| Danh sách cạnh: (u,v,w) | O(m) | Kruskal và input dạng m cạnh |
-| Danh sách kề (adjacency list) | O(n+m) | Prim heap và phần lớn graph thưa |
-| Ma trận kề (adjacency matrix) | O(n²) | Prim ma trận và graph dày n vừa phải |
+| Edge list: `(u,v,w)` | `O(m)` | Kruskal and `m`-edge inputs |
+| Adjacency list | `O(n+m)` | Heap Prim and most sparse graphs |
+| Adjacency matrix | `O(n²)` | Matrix Prim and moderate-`n` dense graphs |
 
-### Danh sách cạnh
+### Edge List
 
-Mỗi cạnh chỉ cần một bản ghi gồm hai đầu và trọng số. Với Kruskal, ta sắp các bản ghi rồi duyệt theo thứ tự tăng dần.
+Each edge needs only one record with two endpoints and weight. In Kruskal, we sort those records and scan ascending.
 
-Nếu graph có cạnh song song, mỗi bản ghi vẫn là một cạnh riêng. Nếu graph có hướng thì **không** được áp dụng MST vô hướng như không có gì khác biệt; bài cây có hướng là bài toán khác.
+If parallel edges exist, each record remains a separate edge. If the graph is directed, **never** run undirected MST as if nothing differed; directed spanning trees are a different problem.
 
-### Danh sách kề
+### Adjacency List
 
-Mỗi đỉnh lưu các cạnh kề. Đối với một cạnh vô hướng không phải khuyên, thường lưu hai mục kề: u→v và v→u, cùng trọng số và ID cạnh. Tổng mục kề O(m).
+Each vertex stores its incident edges. For a non-loop undirected edge, typically two adjacency entries are stored: `u→v` and `v→u`, with weight and edge ID. Total entries are `O(m)`.
 
-Prim heap dễ mở rộng từ đỉnh vừa chọn bằng việc duyệt chính các cạnh kề của nó.
+Heap Prim easily expands from a newly chosen vertex by scanning its adjacency list.
 
-### Ma trận kề
+### Adjacency Matrix
 
-Đặt một bảng **weight[u][v]** cho chi phí nối u−v. Nếu không có cạnh, phải có cách phân biệt **không tồn tại cạnh** với **trọng số hợp lệ**.
+Maintain a table `weight[u][v]` for the cost between `u` and `v`. When no edge exists, you must distinguish **no edge** from **a valid weight**.
 
-Trong code, dùng:
+In code, use:
 
-- **boolean[][] hasEdge**: cặp đỉnh có cạnh hay không.
-- **long[][] minWeight**: trọng số nhỏ nhất giữa hai đỉnh, nếu có cạnh.
+- **`boolean[][] hasEdge`**: whether the vertex pair has an edge.
+- **`long[][] minWeight`**: smallest weight between the two vertices, if an edge exists.
 
-Cách này không nhầm một cạnh trọng số Long.MAX_VALUE với một sentinel báo “không có cạnh”. Đối với MST, các cạnh song song có thể gộp bằng trọng số nhỏ nhất theo cặp.
+This avoids confusing an edge of weight `Long.MAX_VALUE` with a "no edge" sentinel. For MST, parallel edges collapse to the minimum weight per pair.
 
-**Bộ nhớ ma trận luôn O(n²)** dù chỉ có m=5 cạnh. Đây là điểm bất lợi chính trên đồ thị thưa.
+**Matrix memory is always `O(n²)`** even with only `m=5` edges. That is its main drawback on sparse graphs.
 
-## 4. Kruskal: sắp cạnh và nối bằng DSU
+## 4. Kruskal: Sort Edges and Connect with DSU
 
-**Kruskal** bắt đầu với n thành phần rời nhau và một tập cạnh kết quả rỗng.
+**Kruskal** starts with `n` disjoint components and an empty result edge set.
 
-1. Sắp toàn bộ m cạnh theo trọng số **tăng dần**.
-2. Duyệt cạnh e=(u,v,w) theo thứ tự ấy.
-3. Nếu u và v đang thuộc **hai thành phần khác nhau** trong rừng hiện tại, chọn cạnh e và hợp nhất hai thành phần.
-4. Nếu u,v đã cùng thành phần, bỏ e vì thêm nó tạo chu trình.
-5. Kết thúc sau khi xét đủ cạnh, hoặc đã chọn n−1 cạnh nếu graph được biết là liên thông.
+1. Sort all `m` edges in **ascending** weight order.
+2. Scan each edge `e=(u,v,w)` in that order.
+3. If `u` and `v` currently lie in **two different components** of the forest, pick `e` and merge both components.
+4. If `u,v` already share a component, skip `e` because adding it forms a cycle.
+5. Finish after scanning all edges, or after picking `n−1` edges if the graph is known connected.
 
-**DSU / Union-Find** hỗ trợ tìm đại diện tập và hợp nhất hai tập gần như hằng thời gian khấu hao: O(α(n)) cho một phép, với path compression và union by size/rank.
+**DSU / Union-Find** supports finding set representatives and merging sets in nearly constant amortized time: `O(α(n))` per operation with path compression and union by size/rank.
 
 Pseudocode:
 
@@ -142,34 +142,34 @@ for (u,v,w) in sorted edges:
 return total, chosen, numberOfComponents
 ~~~
 
-### Độ phức tạp Kruskal
+### Kruskal Complexity
 
-- Sắp xếp: **O(m log m)**, với m≥2; thường viết O(m log m).
-- DSU: **O(m α(n)+n)**.
-- Tổng: **O(m log m + m α(n)+n)**.
-- Bộ nhớ làm việc: **O(n+m)** nếu tính cả m cạnh; DSU tự nó cần O(n). Nếu sort in-place trên mảng cạnh đã có, phần bổ sung cho sort/DSU có thể nhỏ hơn O(m) nhưng cách bố trí dữ liệu cụ thể vẫn quan trọng.
+- Sorting: **`O(m log m)`** for `m≥2`; commonly written `O(m log m)`.
+- DSU: **`O(m α(n)+n)`**.
+- Total: **`O(m log m + m α(n)+n)`**.
+- Working memory: **`O(n+m)`** counting the `m` edges; DSU alone needs `O(n)`. Sorting in-place on an existing edge array can reduce extra overhead beyond `O(m)`, though actual data layout still matters.
 
-Đối với graph đơn với m≤n(n−1)/2, ta có log m=O(log n), nên cách nói gọn thường là **O(m log n)** khi có cạnh đủ để m phù hợp.
+For simple graphs with `m≤n(n−1)/2`, `log m=O(log n)`, so it is often stated concisely as **`O(m log n)`** when `m` is sufficiently large.
 
-### Vì sao phù hợp graph thưa?
+### Why Does It Fit Sparse Graphs?
 
-Khi m=O(n), thời gian sắp m cạnh cỡ O(n log n) và lưu dữ liệu O(n). Không cần tạo một ma trận n×n.
+When `m=O(n)`, sorting `m` edges takes roughly `O(n log n)` and storage is `O(n)`. No `n×n` matrix is needed.
 
-Kruskal đặc biệt hấp dẫn khi đề cho **danh sách cạnh đầu vào** và chỉ cần tổng trọng số MST, danh sách cạnh hoặc các cạnh được chọn.
+Kruskal is particularly attractive when input is already an **edge list** and only MST weight, edge list, or chosen edges are needed.
 
-### Nhược điểm
+### Drawbacks
 
-Nếu graph dày có m≈n², Kruskal thường phải **sắp O(n²) cạnh**: thời gian O(n² log n), đồng thời có áp lực bộ nhớ do nhiều đối tượng cạnh và mảng sort.
+On dense graphs with `m≈n²`, Kruskal typically must **sort `O(n²)` edges**: `O(n² log n)` time plus memory pressure from many edge objects and sorting arrays.
 
-Kruskal không phải lúc nào cũng chậm trên graph dày; ví dụ input vốn đã được sắp hoặc graph có cấu trúc đặc biệt có thể thay đổi thực tế. Nhưng đối với graph dày tổng quát, Prim ma trận thường có lợi thế bậc thời gian.
+Kruskal is not always slow on dense graphs; pre-sorted inputs or special graph structures can change actual runtime. Still, on general dense graphs, matrix Prim often holds an asymptotic advantage.
 
-## 5. Prim bằng heap và danh sách kề
+## 5. Prim with Heap and Adjacency List
 
-**Prim** duy trì một tập đỉnh **đã vào cây**. Ở mỗi bước, chọn cạnh **nhẹ nhất** nối một đỉnh đã vào cây với một đỉnh chưa vào cây.
+**Prim** maintains a set of vertices **already in the tree**. At each step, pick a **lightest** edge connecting a vertex in the tree to one not yet in the tree.
 
-Đối với graph không liên thông, có thể khởi động Prim lại từ từng đỉnh chưa thăm để tạo **MSF**.
+For disconnected graphs, Prim can restart from each unvisited vertex to build an **MSF**.
 
-Một cách cài đơn giản dùng **priority queue chứa cạnh ứng viên**:
+A simple implementation uses a **priority queue of candidate edges**:
 
 ~~~text
 adj = adjacency lists
@@ -194,43 +194,43 @@ for root = 1..n:
         push all edges (e.to -> notVisited) into heap
 ~~~
 
-**Cạnh trong heap có thể trở nên lỗi thời**: từ lúc được thêm, đầu đến có thể đã được chọn bằng cạnh khác. Khi pop thấy đầu đến đã visited, ta bỏ ứng viên đó.
+**Edges in the heap can become stale**: since being pushed, the target endpoint may have been reached via another edge. When popping an already-visited target, skip that candidate.
 
-### Độ phức tạp của cách lazy edge-heap
+### Complexity of Lazy Edge-Heap Prim
 
-Với đồ thị vô hướng có m cạnh, mỗi cạnh thực có thể được đưa vào heap tối đa một lần khi một đầu vừa được chọn và đầu kia chưa chọn (self-loop bị bỏ qua). Có O(m) lần offer/poll.
+In an undirected graph with `m` edges, each real edge enters the heap at most once when one endpoint is first picked and the other is unvisited (self-loops skipped). There are `O(m)` offers/polls.
 
-- Xây danh sách kề: O(n+m).
-- Tối đa O(m) phép heap, mỗi phép O(log(m+1)).
-- Tổng **O(n+m log(m+1))**.
-- Bộ nhớ **O(n+m)**, bao gồm danh sách kề, visited và heap có thể chứa O(m) ứng viên.
+- Build adjacency lists: `O(n+m)`.
+- Up to `O(m)` heap operations, each `O(log(m+1))`.
+- Total **`O(n+m log(m+1))`**.
+- Space **`O(n+m)`**, covering adjacency lists, `visited`, and a heap holding up to `O(m)` candidates.
 
-Trong graph đơn, m≤O(n²), nên log(m+1)=O(log(n+1)). Vì vậy Prim heap thường được mô tả là **O((n+m) log n)** trên graph đơn khi dùng biến thể phù hợp.
+In simple graphs, `m≤O(n²)`, so `log(m+1)=O(log(n+1))`. Hence heap Prim is commonly described as **`O((n+m) log n)`** on simple graphs with an appropriate variant.
 
-Một biến thể khác dùng **best[v]** và heap chứa khóa của đỉnh, có thể giảm số mục heap ở một số thời điểm nhưng vẫn cần chú ý phần tử lỗi thời khi dùng PriorityQueue Java không hỗ trợ decrease-key trực tiếp.
+Another variant tracks `best[v]` and stores vertex keys in the heap, reducing heap items at some moments yet still needing stale-entry filtering with Java's `PriorityQueue`, which lacks direct decrease-key.
 
-### Vì sao hợp graph thưa hoặc trung bình?
+### Why Does It Fit Sparse or Medium Graphs?
 
-Khi m gần n, cả dữ liệu adjacency lẫn heap chỉ có số mục cùng bậc n. Prim không phải lập ma trận n×n.
+When `m` is near `n`, both adjacency data and heap hold `O(n)` items. Prim avoids allocating an `n×n` matrix.
 
-Ngoài ra, thuật toán có thể hiệu quả nếu graph ban đầu đã được lưu bằng adjacency list. Tránh chuyển sang ma trận chỉ để chạy Prim nếu n rất lớn mà m nhỏ.
+Moreover, it shines if the graph is already stored as an adjacency list. Avoid converting to a matrix just to run Prim when `n` is huge and `m` is small.
 
-## 6. Prim bằng ma trận: O(n²) không cần heap
+## 6. Matrix Prim: `O(n²)` Without a Heap
 
-**Prim dense** không dùng priority queue. Nó dùng:
+**Dense Prim** uses no priority queue. It maintains:
 
-- **used[v]**: đỉnh v đã được đưa vào cây chưa.
-- **best[v]**: trọng số cạnh nhẹ nhất hiện biết nối v với một đỉnh đã được chọn trong thành phần hiện tại.
-- **parent[v]**: đỉnh nối v vào cây, nếu cần xuất cạnh.
-- **hasEdge[u][v]** và **minWeight[u][v]**: dữ liệu ma trận.
+- **`used[v]`**: whether vertex `v` is already in the tree.
+- **`best[v]`**: lightest known edge weight connecting `v` to a selected vertex in the current component.
+- **`parent[v]`**: vertex connecting `v` to the tree, if edge recovery is needed.
+- **`hasEdge[u][v]`** and **`minWeight[u][v]`**: matrix data.
 
-Ở mỗi lần chọn đỉnh mới:
+Each vertex-selection iteration:
 
-1. Quét toàn bộ n đỉnh để tìm v chưa chọn có best nhỏ nhất.
-2. Thêm v vào cây; cộng best[v] nếu v không phải gốc thành phần.
-3. Quét toàn bộ n đỉnh để cải thiện best của hàng xóm.
-4. Lặp đến khi không còn đỉnh có best hữu hạn trong thành phần.
-5. Chọn một gốc khác nếu còn đỉnh chưa chọn, để trả MSF.
+1. Scan all `n` vertices to pick unselected `v` with smallest `best`.
+2. Add `v` to the tree; add `best[v]` unless `v` is a component root.
+3. Scan all `n` vertices to relax neighbors' `best`.
+4. Repeat until no unselected vertex in the component has a finite `best`.
+5. Pick another root if unvisited vertices remain, producing an MSF.
 
 Pseudocode:
 
@@ -258,100 +258,100 @@ for each unvisited root:
                     parent[v] = u
 ~~~
 
-### Độ phức tạp
+### Complexity
 
-- Nếu input là danh sách cạnh, xây ma trận: O(n²+m) thời gian để cấp phát/khởi tạo và nạp dữ liệu.
-- Mỗi đỉnh được chọn tối đa một lần; chọn một đỉnh quét n mục và cập nhật hàng xóm quét n mục.
-- Tổng tìm MST/MSF: **O(n²)**.
-- Bộ nhớ ma trận: **O(n²)**; các mảng phụ O(n).
+- If input is an edge list, building the matrix takes `O(n²+m)` time to allocate/initialize and fill.
+- Each vertex is picked at most once; each pick scans `n` entries and relaxes `n` entries.
+- Total MST/MSF search: **`O(n²)`**.
+- Matrix memory: **`O(n²)`**; auxiliary arrays `O(n)`.
 
-**Nếu vẫn giữ nguyên một Edge[] dài m trong RAM rồi tạo ma trận**, peak memory của chương trình minh họa là **O(n²+m)**. Khi input ban đầu đã ở dạng ma trận hoặc có thể nạp từng cạnh trực tiếp vào ma trận, có thể tránh giữ đồng thời cả hai biểu diễn.
+**If an `Edge[]` of length `m` also remains in RAM alongside the matrix**, peak memory of the demo is **`O(n²+m)`**. When input arrives directly as a matrix or streams directly into the matrix, holding both simultaneously can be avoided.
 
-### Khi nào đáng dùng?
+### When Is It Worth Using?
 
-Nếu m≈n² và n vừa đủ để ma trận nằm trong RAM, Prim ma trận có thời gian **O(n²)** thay vì phải sắp m cạnh bằng Kruskal hoặc xử lý m ứng viên heap.
+If `m≈n²` and `n` is small enough for the matrix to fit in RAM, matrix Prim runs in **`O(n²)`** instead of sorting `m` edges in Kruskal or handling `m` heap candidates.
 
-Nhưng nếu n lớn đến mức ma trận không vừa bộ nhớ, **O(n²) là bất lợi chí mạng**, dù nó có vẻ nhanh hơn về Big-O thời gian trong tình huống graph rất dày.
+Yet if `n` is too large for memory, **`O(n²)` is a fatal flaw**, regardless of how fast it looks asymptotically on very dense graphs.
 
-### Không dùng một sentinel dễ va chạm
+### Never Use a Collidable Sentinel
 
-Một ma trận dùng Long.MAX_VALUE để biểu thị “không có cạnh” sẽ sai nếu input cho phép cạnh hợp lệ có trọng số đúng bằng Long.MAX_VALUE. Mã Java dùng **boolean hasEdge[][] riêng**, nên phân biệt được hai trường hợp.
+A matrix using `Long.MAX_VALUE` to mean "no edge" fails if the input allows a valid edge weighing `Long.MAX_VALUE`. The Java code uses a separate **`boolean hasEdge[][]`**, cleanly distinguishing both cases.
 
-## 7. So sánh đầy đủ ba phương án
+## 7. Complete Comparison of All Three Approaches
 
-| Tiêu chí | Kruskal + DSU | Prim heap + adjacency | Prim ma trận |
+| Criterion | Kruskal + DSU | Heap Prim + Adjacency | Matrix Prim |
 | --- | --- | --- | --- |
-| Dữ liệu tự nhiên | Danh sách cạnh | Danh sách kề | Ma trận |
-| Thao tác chính | Sort cạnh rồi union | Heap cạnh nhỏ nhất qua cut | Quét best và hàng ma trận |
-| Thời gian điển hình | O(m log m + mα(n)+n) | O(n+m log(m+1)) với lazy edge heap | O(n²+m) nếu dựng ma trận từ list |
-| Bộ nhớ graph + cấu trúc chính | O(n+m) | O(n+m) | O(n²), cộng Edge[] nếu còn giữ |
-| Graph rất thưa | Rất hợp | Rất hợp | Thường không hợp |
-| Graph rất dày, n vừa | Có thể tốn sort | Heap thao tác rất nhiều | Thường nên cân nhắc |
-| Graph không liên thông | Trả MSF tự nhiên | Chạy lại từ các gốc | Chạy lại từ các gốc |
-| Cạnh âm | Hỗ trợ | Hỗ trợ | Hỗ trợ |
-| Self-loop | DSU bỏ qua | Bỏ qua vì đã visited | Bỏ qua khi dựng ma trận |
-| Cạnh song song | Xét từng cạnh | Xét từng cạnh | Gộp cạnh nhẹ nhất của mỗi cặp |
-| Rủi ro bộ nhớ chính | M cạnh object/sort | Adjacency + heap O(m) | Bảng n×n |
-| Muốn xuất danh sách cạnh | Dễ lưu cạnh union thành công | Dễ lưu cạnh được chọn | Dùng parent[v] |
+| Natural input | Edge list | Adjacency list | Matrix |
+| Main operation | Sort edges then union | Heap of lightest crossing edge | Scan `best` and matrix row |
+| Typical time | `O(m log m + mα(n)+n)` | `O(n+m log(m+1))` with lazy edge heap | `O(n²+m)` if built from edge list |
+| Graph + main structure memory | `O(n+m)` | `O(n+m)` | `O(n²)`, plus `Edge[]` if retained |
+| Very sparse graph | Great fit | Great fit | Usually poor fit |
+| Very dense graph, moderate `n` | Sorting can be costly | Heavy heap activity | Often worth considering |
+| Disconnected graph | Returns MSF naturally | Restarts from roots | Restarts from roots |
+| Negative edges | Supported | Supported | Supported |
+| Self-loops | DSU skips | Skipped as already visited | Skipped when building matrix |
+| Parallel edges | Inspects each edge | Inspects each edge | Keeps min weight per pair |
+| Primary memory risk | `m` edge objects / sort | Adjacency + `O(m)` heap | `n×n` tables |
+| Recovering edge list | Easy to save successful unions | Easy to save accepted candidates | Use `parent[v]` |
 
-Bảng là hướng dẫn thiết kế, **không phải bảng xếp hạng tuyệt đối**. Nhiều cài đặt và dữ liệu có thể khiến một thuật toán chậm trên graph tưởng phù hợp.
+This table is a design guide, **not an absolute ranking**. Specific implementations and data distributions can make an algorithm slower on a seemingly favorable graph.
 
-## 8. Chọn theo n và m, không chỉ theo density
+## 8. Choose Based on `n` and `m`, Not Just Density
 
-Một quy trình thực tế:
+A practical decision flow:
 
-1. Đọc **n**, **m**, loại graph, trọng số và giới hạn RAM.
-2. Kiểm tra graph có phải **vô hướng** không; nếu là directed MST/arborescence, không dùng ba thuật toán này như cũ.
-3. Đánh giá liệu **n² vị trí** có thể được cấp phát an toàn không.
-4. Nếu ma trận không khả thi, chỉ cân nhắc **Kruskal** hoặc **Prim heap/danh sách kề**.
-5. Nếu graph rất dày và ma trận khả thi, thử **Prim ma trận O(n²)**.
-6. Nếu graph thưa, chọn Kruskal khi đã có edge list và việc sort dễ; chọn Prim heap khi đã có adjacency hoặc muốn phát triển từ một gốc.
-7. Nếu graph không liên thông, xác định đề muốn **NO MST** hay cho phép **MSF**.
-8. Nếu có nhiều bộ dữ liệu, tính cả **chi phí cấp phát và khởi tạo lại**.
+1. Read **`n`**, **`m`**, graph type, weight range, and RAM limit.
+2. Verify the graph is **undirected**; for directed MST/arborescence, none of these three applies unmodified.
+3. Check whether **`n²` entries** can be safely allocated.
+4. If a matrix is infeasible, consider only **Kruskal** or **heap/adjacency Prim**.
+5. If the graph is very dense and a matrix fits, try **`O(n²)` matrix Prim**.
+6. If sparse, pick Kruskal when an edge list is given and sorting is cheap; pick heap Prim when adjacency lists exist or growing from a root is preferred.
+7. If disconnected, check whether the problem demands **NO MST** or allows **MSF**.
+8. With multiple test cases, account for **allocation and re-initialization overhead**.
 
-### Minh họa bộ nhớ ma trận
+### Illustrating Matrix Memory
 
-Trong Java, một bảng long[n][n] lưu n² giá trị 8 byte; một bảng boolean[n][n] có khoảng n² giá trị boolean. Bỏ qua overhead đối tượng và alignment, tổng dữ liệu thô khoảng **9n² byte**.
+In Java, a `long[n][n]` table holds `n²` 8-byte values; `boolean[n][n]` holds roughly `n²` booleans. Ignoring object headers and alignment, raw array data totals roughly **`9n²` bytes**.
 
-| n | n² vị trí | Long + boolean thô, gần đúng |
+| `n` | `n²` entries | Approximate raw `long` + `boolean` |
 | ---: | ---: | ---: |
-| 1.000 | 1.000.000 | ~9 MB |
-| 5.000 | 25.000.000 | ~225 MB |
-| 10.000 | 100.000.000 | ~900 MB |
-| 100.000 | 10.000.000.000 | ~90 GB |
+| 1,000 | 1,000,000 | ~9 MB |
+| 5,000 | 25,000,000 | ~225 MB |
+| 10,000 | 100,000,000 | ~900 MB |
+| 100,000 | 10,000,000,000 | ~90 GB |
 
-**Đây chỉ là ước lượng sàn cho mảng dữ liệu**, chưa gồm overhead của hàng ma trận, đối tượng Java, danh sách cạnh input, DSU, heap, JVM và hệ điều hành. Vì vậy tại n=10.000, một ma trận đôi long+boolean đã có thể vượt mức RAM của nhiều bài thi.
+**These are lower-bound estimates for raw array payloads**, excluding row-array headers, Java objects, input edge lists, DSU, heaps, JVM, and OS overhead. So at `n=10,000`, a dual `long+boolean` matrix can already exceed common contest RAM limits.
 
-Không nên tuyên bố n≤5.000 luôn an toàn: nếu giới hạn bộ nhớ chỉ 128 MB thì ~225 MB dữ liệu thô đã vượt giới hạn.
+Never claim `n≤5,000` is always safe: under a 128 MB memory limit, ~225 MB of raw data already overflows.
 
-### Bài toán từ input dạng ma trận
+### Problems Given as Matrix Input
 
-Nếu n=1.500 và đề cung cấp n×n trọng số, Prim ma trận có thể xử lý trực tiếp, không cần tạo m≈n²/2 Edge objects chỉ để sort. Khi input vốn là ma trận, đây là lợi thế cả thời gian chuyển đổi lẫn peak memory.
+If `n=1,500` and the problem gives an `n×n` weight matrix, matrix Prim processes it directly without creating `m≈n²/2` `Edge` objects just to sort them. When input starts as a matrix, this saves both conversion time and peak memory.
 
-## 9. Mật độ không phải yếu tố duy nhất
+## 9. Density Is Not the Only Factor
 
-Cần xem thêm:
+Also weigh:
 
-- **Giới hạn RAM:** ma trận chỉ khả thi nếu n² vị trí vừa bộ nhớ.
-- **Định dạng input:** edge list, adjacency list hay matrix.
-- **Graph có song song/khuyên:** m có thể rất lớn dù số cặp đỉnh nhỏ.
-- **Độ lớn trọng số:** tổng MST có thể vượt int, long; cần cận số học rõ ràng.
-- **Kết quả cần xuất:** chỉ tổng trọng số, danh sách cạnh, số thành phần, hoặc xác nhận tồn tại MST.
-- **Tình trạng liên thông:** graph thưa m<n−1 chắc chắn không có MST phủ n đỉnh, nhưng vẫn có MSF.
-- **Nhiều test case:** cấp phát ma trận cho nhiều bộ dữ liệu có thể tốn thời gian và gây áp lực GC.
-- **Hằng số triển khai:** heap chứa nhiều object, boxing, mảng primitive, cách sort, cache locality.
-- **Có thể xử lý streaming không:** nếu chỉ đọc từng cạnh một lần, Kruskal cần giữ/sắp tập cạnh hoặc biến thể thuật toán thích hợp; Prim ma trận có thể nạp cạnh vào bảng khi n nhỏ.
-- **Trọng số bằng nhau:** nhiều MST hợp lệ; không nên coi danh sách cạnh khác nhau là kết quả sai nếu tổng trọng số bằng nhau và cấu trúc hợp lệ.
+- **RAM limits:** matrices are viable only when `n²` entries fit in memory.
+- **Input format:** edge list, adjacency list, or matrix.
+- **Parallel edges / loops:** `m` can be huge even when distinct vertex pairs are few.
+- **Weight magnitudes:** MST total can exceed `int` or `long`; verify numeric bounds.
+- **Required output:** total weight only, edge list, component count, or existence check.
+- **Connectivity status:** sparse graphs with `m<n−1` certainly lack a graph-wide MST, yet still have an MSF.
+- **Multiple test cases:** allocating matrices repeatedly adds time and GC pressure.
+- **Implementation constants:** object-heavy heaps, boxing, primitive arrays, sorting speed, cache locality.
+- **Streaming constraints:** if reading edges once, Kruskal needs storage/sorting or a streaming variant; matrix Prim can fold edges directly into the table when `n` is small.
+- **Equal weights:** multiple MSTs are valid; never treat differing edge lists as errors when totals match and structure is valid.
 
-### Khi nào còn chọn Borůvka?
+### When Else Is Borůvka Chosen?
 
-**Borůvka** lặp theo pha: mỗi thành phần hiện tại chọn một cạnh rẻ nhất đi ra, hợp nhất các thành phần, lặp cho tới khi không còn cạnh nối thành phần khác. Số thành phần thường giảm đáng kể sau mỗi pha; với DSU và quét cạnh, thời gian tiêu chuẩn **O(m log n)**.
+**Borůvka** proceeds in phases: each current component picks a cheapest outgoing edge, components merge, and the loop repeats until no cross-component edges remain. Component counts drop rapidly per phase; with DSU and edge scans, standard time is **`O(m log n)`**.
 
-Borůvka hữu ích trong một số thiết kế song song/phân tán và các biến thể kết hợp, nhưng thường không phải lựa chọn đơn giản nhất nếu chỉ cần MST trên một máy với input quen thuộc. Không cần cố dùng Borůvka chỉ vì graph dày; quyết định vẫn dựa trên triển khai và tài nguyên.
+Borůvka shines in parallel/distributed settings and hybrid designs, though it is rarely the simplest single-machine choice for standard inputs. Do not force Borůvka merely because a graph is dense; base the decision on implementation and resources.
 
-## 10. Các ví dụ tính MST/MSF
+## 10. MST/MSF Calculation Examples
 
-### Ví dụ A: graph thưa liên thông
+### Example A: Sparse Connected Graph
 
 ~~~text
 n=5
@@ -359,29 +359,29 @@ n=5
 (2,4,5) (3,4,8) (3,5,10) (4,5,2)
 ~~~
 
-Kruskal theo trọng số tăng dần chọn:
+Kruskal in ascending weight order picks:
 
-1. (2,3,1).
-2. (1,3,2).
-3. (4,5,2).
-4. (2,4,5) để nối hai thành phần.
+1. `(2,3,1)`.
+2. `(1,3,2)`.
+3. `(4,5,2)`.
+4. `(2,4,5)` to join the two components.
 
-Tổng: **1+2+2+5=10**. Có **4 cạnh**, **1 thành phần**, nên tồn tại MST toàn graph.
+Total: **1+2+2+5=10**. **4 edges**, **1 component**, so a graph-wide MST exists.
 
-Prim heap và Prim ma trận có thể chọn cạnh theo thứ tự khác nhưng cùng tổng 10.
+Heap Prim and matrix Prim may pick edges in different orders yet achieve the same total 10.
 
-### Ví dụ B: graph dày 4 đỉnh
+### Example B: Dense 4-Vertex Graph
 
 ~~~text
 (1,2,3) (1,3,1) (1,4,4)
 (2,3,2) (2,4,7) (3,4,5)
 ~~~
 
-Cây tối ưu chọn các cạnh có trọng số **1,2,4**, tổng **7**, có 3 cạnh và 1 thành phần.
+Optimal tree picks edges weighing **1,2,4**, total **7**, with 3 edges and 1 component.
 
-Nếu số đỉnh chỉ vài nghìn nhưng graph gần đầy đủ, lựa chọn Prim ma trận rất đáng cân nhắc vì không cần sort tất cả các cạnh.
+When `n` is a few thousand and the graph is nearly complete, matrix Prim is well worth considering to avoid sorting all edges.
 
-### Ví dụ C: không liên thông, có trọng số âm, cạnh song song và khuyên
+### Example C: Disconnected, Negative Weights, Parallel Edges, and Loop
 
 ~~~text
 n=6
@@ -390,56 +390,56 @@ n=6
 (6,6,-9)
 ~~~
 
-Các thành phần liên thông:
+Connected components:
 
-- {1,2,3}: chọn cạnh −4 và 2, tổng −2.
-- {4,5}: chọn cạnh nhẹ hơn trong hai cạnh song song, trọng số 1.
-- {6}: đỉnh cô lập về mặt nối các đỉnh khác; khuyên (6,6,−9) không được chọn.
+- `{1,2,3}`: picks `−4` and `2`, total `−2`.
+- `{4,5}`: picks the lighter parallel edge, weight `1`.
+- `{6}`: isolated from other vertices; self-loop `(6,6,−9)` is not chosen.
 
-MSF có **3 cạnh**, tổng **−1**, gồm **3 thành phần**. Đồ thị **không có MST bao phủ cả 6 đỉnh**, dù có MSF hợp lệ.
+The MSF has **3 edges**, total **`−1`**, and **3 components**. The graph has **no MST spanning all 6 vertices**, though it has a valid MSF.
 
-Lưu ý: một khuyên trọng số −9 vẫn bị bỏ vì chọn nó không nối thêm đỉnh nào và tạo chu trình ngay.
+Note: a weight-`−9` self-loop is still skipped because choosing it connects no new vertices and immediately forms a cycle.
 
-### Ví dụ D: trường hợp biên
+### Example D: Boundary Cases
 
-- n=0, m=0: theo quy ước rừng rỗng có tổng 0, 0 cạnh, 0 thành phần.
-- n=1, có một khuyên âm: MSF/MST một đỉnh vẫn có 0 cạnh, tổng 0, 1 thành phần.
-- n=4, không cạnh: 4 thành phần cô lập, MSF có 0 cạnh, tổng 0.
-- n=2, cạnh song song có trọng số 8 và −2, cùng khuyên −100: MST lấy cạnh −2, tổng −2.
+- `n=0, m=0`: by convention an empty forest with total 0, 0 edges, 0 components.
+- `n=1`, one negative loop: single-vertex MST/MSF has 0 edges, total 0, 1 component.
+- `n=4`, no edges: 4 isolated components, MSF has 0 edges, total 0.
+- `n=2`, parallel edges `8` and `−2`, plus loop `−100`: MST picks `−2`, total `−2`.
 
-## 11. Chứng minh ngắn bằng tính chất cắt
+## 11. Brief Proof via the Cut Property
 
-**Tính chất cắt (cut property)** là căn cứ để Kruskal và Prim đều an toàn.
+The **cut property** guarantees both Kruskal and Prim are safe.
 
-Xét một **cut** phân hoạch đỉnh thành S và V\S. Một cạnh crossing có một đầu thuộc S, đầu kia thuộc V\S.
+Consider a **cut** partitioning vertices into `S` and `V\S`. A crossing edge has one endpoint in `S` and the other in `V\S`.
 
-Một cạnh có trọng số nhỏ nhất băng qua cut là **cạnh an toàn**: tồn tại một MST chứa cạnh đó (khi xét trong bối cảnh rừng đã chọn tương thích). Nếu có nhiều cạnh đồng trọng số thấp nhất, có thể chọn một trong số chúng.
+A minimum-weight edge crossing the cut is a **safe edge**: there exists an MST containing it (in the context of a compatible already-selected forest). When multiple edges tie for lowest weight, any one of them can be picked.
 
-### Kruskal an toàn vì sao?
+### Why Is Kruskal Safe?
 
-Ở thời điểm chọn e=(u,v), u và v thuộc hai thành phần DSU khác nhau. Xét cut chia phần liên thông của u trong rừng hiện tại với phần còn lại. Do duyệt cạnh theo trọng số tăng dần, e là một cạnh nhẹ nhất hợp lệ băng qua cut tương ứng. Chọn e không tạo chu trình và có thể được đưa vào một MST.
+When picking `e=(u,v)`, `u` and `v` lie in two distinct DSU components. Consider the cut separating `u`'s component in the current forest from the rest. Because edges are scanned ascending by weight, `e` is a lightest valid edge crossing that cut. Selecting `e` creates no cycle and fits into an MST.
 
-Nếu u,v đã cùng thành phần, e sẽ tạo chu trình nên bỏ e là hợp lệ.
+If `u,v` already share a component, `e` would form a cycle and is rightly skipped.
 
-### Prim an toàn vì sao?
+### Why Is Prim Safe?
 
-Ở mỗi bước, S là các đỉnh đã vào cây đang xây. Prim chọn cạnh nhẹ nhất từ S tới V\S. Theo cut property, việc thêm cạnh ấy an toàn. Lặp đến khi thành phần được nối hết.
+At each step, `S` holds the vertices in the growing tree. Prim picks a lightest edge from `S` to `V\S`. By the cut property, adding that edge is safe. Repeat until the component is fully connected.
 
-Nếu graph không liên thông, khi không còn cạnh nối ra ngoài S, thành phần hiện tại đã hoàn thành; bắt đầu gốc mới tạo cây cho thành phần tiếp theo.
+If the graph is disconnected, once no edges leave `S`, the current component is done; starting a new root builds the next component's tree.
 
-**Trọng số âm không phá tính chất cắt.** Chứng minh so sánh trọng số, không đòi trọng số không âm. Vì vậy cả Kruskal và Prim đều hỗ trợ cạnh âm.
+**Negative weights do not break the cut property.** The proof compares edge weights without requiring non-negativity. Hence both Kruskal and Prim support negative edges.
 
-## 12. Java 17+: cùng một input, chạy ba thuật toán
+## 12. Java 17+: Same Input, Running Three Algorithms
 
-Chương trình dưới đây triển khai:
+The program below implements:
 
-1. **Kruskal** với DSU gồm path compression và union by size.
-2. **PrimHeap** với adjacency list và PriorityQueue chứa cạnh ứng viên.
-3. **PrimDense** với ma trận long[][] + boolean[][] và quét tuyến tính để chọn best.
+1. **Kruskal** with DSU (path compression and union by size).
+2. **PrimHeap** with adjacency lists and a `PriorityQueue` of candidate edges.
+3. **PrimDense** with `long[][]` + `boolean[][]` matrices and linear scanning for `best`.
 
-Input là graph vô hướng, đỉnh đánh số **1..n**. Mỗi cạnh được tạo bằng **new Edge(u,v,weight)**. Cạnh song song hợp lệ, self-loop hợp lệ nhưng không được đưa vào rừng khung. Đồ thị không liên thông trả **MSF** và số thành phần.
+The input is an undirected graph with vertices numbered **`1..n`**. Each edge is created via **`new Edge(u,v,weight)`**. Parallel edges are valid, and self-loops are accepted in input yet excluded from the spanning forest. Disconnected graphs return an **MSF** and component count.
 
-Để tổng trọng số không bị tràn, chương trình cộng bằng **BigInteger**, dù mỗi cạnh có trọng số long. Nếu bài có giới hạn tổng nằm trong long, có thể tối ưu bằng long sau khi chứng minh giới hạn đó.
+To prevent total weight overflow, sums use **`BigInteger`**, even though individual edges have `long` weights. If a problem proves sums stay within `long`, `long` can be used for speed.
 
 ~~~java
 import java.math.BigInteger;
@@ -745,14 +745,14 @@ public class MstDensityMemoryDemo {
 }
 ~~~
 
-Lưu thành **MstDensityMemoryDemo.java**, biên dịch và chạy bằng JDK 17 hoặc mới hơn:
+Save as **`MstDensityMemoryDemo.java`**, compile and run with JDK 17 or newer:
 
 ~~~bash
 javac -encoding UTF-8 MstDensityMemoryDemo.java
 java MstDensityMemoryDemo
 ~~~
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ~~~text
 Sparse connected: K=Result[totalWeight=10, edgesUsed=4, components=1]; PH=Result[totalWeight=10, edgesUsed=4, components=1]; PM=Result[totalWeight=10, edgesUsed=4, components=1]
@@ -764,251 +764,251 @@ Single vertex: K=Result[totalWeight=0, edgesUsed=0, components=1]; PH=Result[tot
 Empty: K=Result[totalWeight=0, edgesUsed=0, components=0]; PH=Result[totalWeight=0, edgesUsed=0, components=0]; PM=Result[totalWeight=0, edgesUsed=0, components=0]
 ~~~
 
-### Tại sao các cách luôn có cùng tổng?
+### Why Do All Variants Always Match in Total?
 
-Kruskal chọn cạnh an toàn theo cut và loại chu trình bằng DSU. Prim chọn cạnh nhẹ nhất băng qua cut của cây hiện tại. Cả hai đều tối ưu trên từng thành phần liên thông nên phải cho **cùng tổng MSF** và **cùng số cạnh n−c**, dù có thể chọn **các cạnh cụ thể khác nhau** khi trọng số bằng nhau.
+Kruskal selects safe edges across cuts and excludes cycles via DSU. Prim selects lightest edges crossing the current tree's cut. Both optimize each connected component and therefore produce **the exact same MSF total** and **the exact same edge count `n−c`**, even though they may select **different specific edges** under ties.
 
-### Vì sao không dùng PrimDense cho n rất lớn?
+### Why Not Run `PrimDense` for Huge `n`?
 
-Chương trình gọi ba thuật toán để **so sánh trên các ví dụ nhỏ**. Trong bài thực tế, chỉ gọi thuật toán được chọn, tránh cấp phát ma trận n×n khi n vượt ngân sách RAM.
+The program invokes all three algorithms for **comparison on small examples**. In real problems, invoke only your chosen algorithm, avoiding allocating an `n×n` matrix when `n` exceeds the RAM budget.
 
-Nếu cần chạy đồng thời cả ba để benchmark, phải tính peak memory của **toàn bộ chương trình**, không chỉ công thức một phương án độc lập.
+If benchmarking all three in one process, account for the **whole program's** peak memory, not just one algorithm's formula in isolation.
 
-### Thu hồi danh sách cạnh MST
+### Recovering the MST Edge List
 
-- Với **Kruskal**, mỗi lần DSU.union thành công, lưu cạnh đang xét.
-- Với **PrimHeap**, mỗi Candidate được chấp nhận là một cạnh nối đỉnh mới vào rừng; lưu thêm đầu nguồn hoặc ID để xuất.
-- Với **PrimDense**, khi chọn đỉnh u có parent[u] khác −1, lưu cạnh parent[u]→u với trọng số best[u].
+- **Kruskal:** save each inspected edge whenever `DSU.union` succeeds.
+- **PrimHeap:** each accepted `Candidate` connects a new vertex into the forest; save its source endpoint or edge ID as well.
+- **PrimDense:** when picking `u` with `parent[u]` not `-1`, save edge `parent[u]→u` of weight `best[u]`.
 
-Code demo chỉ xuất tổng, số cạnh và số thành phần; đó là đủ cho ví dụ lựa chọn thuật toán theo mật độ và bộ nhớ.
+The demo prints only total, edge count, and component count; that suffices to illustrate choosing an algorithm by density and memory.
 
-## 13. Tự kiểm tra chọn thuật toán trên các quy mô khác nhau
+## 13. Self-Testing Algorithm Selection at Different Scales
 
-### Trường hợp 1: n=100.000, m=150.000
+### Case 1: `n=100,000, m=150,000`
 
-Graph rất thưa, thường dữ liệu đầu vào là edge list. Không thể tạo ma trận 100.000×100.000 trong RAM bình thường. Kruskal + DSU hoặc Prim heap + danh sách kề đều phù hợp về bậc tài nguyên.
+Very sparse graph, typically provided as an edge list. A `100,000×100,000` matrix cannot fit in ordinary RAM. Both Kruskal + DSU and heap Prim + adjacency list fit the resource order.
 
-Nếu chỉ cần tổng MST và input đã là danh sách cạnh, **Kruskal** thường là điểm bắt đầu đơn giản. Nếu đã có adjacency và muốn xử lý từng thành phần từ gốc, **Prim heap** đáng cân nhắc.
+If only MST total is needed and input is already an edge list, **Kruskal** is usually the simplest starting point. If adjacency lists already exist and growing per component from roots is preferred, **heap Prim** is well worth considering.
 
-### Trường hợp 2: n=2.000, m gần 2.000.000
+### Case 2: `n=2,000`, `m` near `2,000,000`
 
-Graph gần đầy đủ. Dữ liệu ma trận 2.000×2.000 có 4 triệu vị trí; trong ngân sách RAM đủ lớn, **Prim ma trận O(n²)** có thể cạnh tranh tốt hơn phương án phải sort gần 2 triệu cạnh.
+Nearly complete graph. A `2,000×2,000` matrix has 4 million entries; with sufficient RAM, **`O(n²)` matrix Prim** competes very well against sorting nearly 2 million edges.
 
-Nhưng nếu chỉ có 64 MB RAM mà vẫn giữ Edge objects input và hai ma trận, cần tính kỹ. Ma trận không tự động rẻ hơn mọi cách biểu diễn.
+Yet with only 64 MB RAM while still retaining input `Edge` objects and two matrices, calculate carefully. A matrix is not automatically cheaper than every alternative.
 
-### Trường hợp 3: n=100.000, m=0
+### Case 3: `n=100,000, m=0`
 
-Graph có 100.000 thành phần cô lập, MSF gồm 0 cạnh tổng trọng số 0. Không có MST bao phủ mọi đỉnh.
+The graph has 100,000 isolated components; MSF has 0 edges and total weight 0. No MST covers all vertices.
 
-Kruskal chỉ khởi tạo DSU O(n), Prim heap chỉ duyệt các gốc O(n). Prim ma trận sẽ cấp phát O(n²) ô vô ích.
+Kruskal merely initializes `O(n)` DSU, and heap Prim simply loops over `O(n)` roots. Matrix Prim would wastefully allocate `O(n²)` cells.
 
-### Trường hợp 4: n=5.000, m=5.000.000 nhưng có rất nhiều cạnh song song
+### Case 4: `n=5,000, m=5,000,000` with Many Parallel Edges
 
-Số m lớn chưa chắc tương đương graph dày theo **số cặp đỉnh khác nhau**. Nếu các cạnh chủ yếu tập trung vào một vài cặp:
+A large `m` does not necessarily mean a dense graph by **distinct vertex pairs**. If edges cluster heavily on a few pairs:
 
-- Có thể **gộp mỗi cặp** về cạnh nhẹ nhất trước MST.
-- Số cạnh hiệu dụng giảm nhiều, giúp Kruskal và Prim heap nhẹ hơn.
-- Nếu n vẫn lớn, ma trận n² có thể còn nặng hơn việc giữ tập cạnh đã khử trùng.
+- You can **collapse each pair** to its lightest edge before running MST.
+- Effective edge count drops sharply, lightening both Kruskal and heap Prim.
+- When `n` is still large, an `n²` matrix may still be heavier than keeping the deduplicated edge set.
 
-Mỗi bước gộp cần tính chi phí bộ nhớ và thời gian của cấu trúc map/sort; không áp dụng nếu đề yêu cầu phân biệt ID cạnh trong một nhiệm vụ khác.
+Account for map/sort time and memory when collapsing; never apply this if a problem requires distinguishing edge IDs for another task.
 
-## 14. Cách kiểm tra đúng: MSF và đồ thị không liên thông
+## 14. Proper Verification: MSF and Disconnected Graphs
 
-Đừng chỉ so tổng trọng số của hai phương pháp mà quên điều kiện **spanning**.
+Never compare just totals between two methods while forgetting the **spanning** requirement.
 
-Với n đỉnh và c thành phần liên thông:
+With `n` vertices and `c` connected components:
 
-- Một rừng khung phải **không có chu trình**.
-- Nó phải có **n−c cạnh**.
-- Trong mỗi thành phần gốc, các đỉnh phải được nối bởi cây tương ứng.
-- Tổng trọng số phải nhỏ nhất trong mọi rừng khung thỏa các điều kiện trên.
+- A spanning forest must be **acyclic**.
+- It must have **`n−c` edges**.
+- Within each original component, vertices must be connected by the corresponding tree.
+- Total weight must be minimum among all spanning forests meeting these conditions.
 
-Trong code, Result trả **components**:
+In code, `Result` returns **`components`**:
 
-- Nếu n≥1 và components=1: MSF cũng là MST của toàn graph.
-- Nếu components>1: có MSF nhưng **không có một MST phủ tất cả các đỉnh**.
-- Nếu n=0: không có đỉnh, convention rừng rỗng, không gọi đó là cây khung n−1 cạnh.
+- If `n≥1` and `components=1`: the MSF is also an MST of the whole graph.
+- If `components>1`: an MSF exists, yet **no single MST spans all vertices**.
+- If `n=0`: no vertices, empty-forest convention; never call it an `(n−1)`-edge spanning tree.
 
-Một lỗi phổ biến là **chọn n−1 cạnh bằng Kruskal rồi mặc định graph liên thông**. Khi graph không liên thông, thuật toán chỉ có thể chọn n−c cạnh, nhỏ hơn n−1 nếu c>1.
+A common bug is **selecting `n−1` edges in Kruskal and assuming connectivity**. When disconnected, the algorithm can pick only `n−c` edges, fewer than `n−1` whenever `c>1`.
 
-### Trọng số âm và khuyên âm
+### Negative Weights and Negative Self-Loops
 
-Một self-loop có trọng số −100 không được đưa vào MST: nó không nối hai thành phần, và bản thân là một chu trình. Cây khung có định nghĩa **không chu trình**, nên “cứ thấy cạnh âm thì chọn” là sai.
+A self-loop weighing `−100` cannot enter an MST: it connects no two components and forms a cycle by itself. Spanning trees are **acyclic** by definition, so "pick every negative edge" is wrong.
 
-Ngược lại, một cạnh âm nối hai thành phần khác nhau có thể được chọn hoàn toàn hợp lệ. Kruskal và Prim không cần giả định trọng số không âm.
+Conversely, a negative edge joining two distinct components can be selected completely legally. Kruskal and Prim never assume non-negative weights.
 
-## 15. Bộ nhớ Java: Big-O và chi phí thật
+## 15. Java Memory: Big-O vs. Actual Footprint
 
-Big-O ghi O(n+m) hoặc O(n²) nhưng trên Java còn nhiều thành phần:
+Big-O reads `O(n+m)` or `O(n²)`, yet in Java several factors add up:
 
-- **Edge record** là object, có overhead, pointer mảng và alignment.
-- **ArrayList** có mảng lưu tham chiếu, thường có phần dung lượng dư.
-- **PriorityQueue** lưu các tham chiếu tới Candidate; một graph dày có thể tạo nhiều Candidate objects.
-- **long[][]** và **boolean[][]** là mảng của các mảng, gồm overhead mỗi hàng.
-- **DSU** có các mảng parent,size dùng int[n].
-- **BigInteger** có object và mảng biểu diễn số khi tổng trọng số đủ lớn.
+- **`Edge` records** are objects with headers, array references, and alignment.
+- **`ArrayList`** holds a backing reference array, typically with spare capacity.
+- **`PriorityQueue`** holds references to `Candidate` objects; dense graphs can allocate many `Candidate` instances.
+- **`long[][]`** and **`boolean[][]`** are arrays of arrays, incurring per-row array overhead.
+- **`DSU`** holds `int[n]` `parent` and `size` arrays.
+- **`BigInteger`** allocates objects and digit arrays when sums grow large.
 
-Do đó công thức khoảng 9n² byte cho ma trận đôi chỉ là **ước tính phần dữ liệu thô tối thiểu**, không phải bộ nhớ toàn chương trình hoặc bảo đảm phù hợp với RAM cụ thể.
+Hence the ~`9n²` bytes estimate for dual matrices is **a lower bound on raw payload data**, not total process memory or a guarantee of fitting within a given RAM limit.
 
-### Cách giảm bộ nhớ khi cần
+### Reducing Memory When Necessary
 
-- Nếu Kruskal đã có Edge[], **sort trực tiếp trong mảng** nếu không cần giữ nguyên thứ tự input, tránh clone.
-- Khi n và m rất lớn, dùng **mảng primitive song song** u[],v[],w[] hoặc cấu trúc compact để tránh một object cho mỗi cạnh.
-- Trong Prim heap, cân nhắc lưu thông tin cần thiết nhất trong Candidate; không lưu toàn bộ đường đi hoặc parent chain không cần thiết.
-- Với đồ thị dày có matrix input, chạy Prim trực tiếp trên ma trận, tránh đồng thời tạo một Edge object cho từng cặp.
-- Nếu graph là đồ thị đơn và mật độ tương đối thấp, danh sách kề tiết kiệm hơn ma trận rất nhiều.
-- Nếu chỉ cần xác định graph có MST hay không, cần **kết nối**, có thể dùng BFS/DFS/DSU trong O(n+m) thay vì luôn tính trọng số tối ưu.
+- If Kruskal already has an `Edge[]` and preserving input order is unnecessary, **sort it in-place** to avoid cloning.
+- When `n` and `m` are huge, use **parallel primitive arrays** `u[], v[], w[]` or compact structs to avoid one heap object per edge.
+- In heap Prim, store only essential fields in `Candidate`; avoid storing full paths or parent chains unnecessarily.
+- On dense graphs with matrix input, run Prim directly on the matrix instead of allocating an `Edge` object per pair simultaneously.
+- For simple graphs of relatively low density, adjacency lists save huge memory over matrices.
+- If only checking whether an MST exists (just **connectivity**), BFS/DFS/DSU runs in `O(n+m)` without needing to optimize weights.
 
-Lưu ý việc tự tối ưu mảng primitive làm code khó đọc; chỉ nên ưu tiên khi giới hạn dữ liệu và RAM thực sự yêu cầu.
+Note that manual primitive-array packing hurts readability; prioritize it only when data limits and RAM genuinely demand it.
 
-## 16. Độ phức tạp khác nhau khi thay biến thể Prim
+## 16. Complexity Varies Across Prim Implementations
 
-Tên “Prim” không đủ để xác định Big-O. Phải hỏi **Prim với cấu trúc gì**:
+Saying "Prim" alone does not fix Big-O. Ask **Prim with which data structure**:
 
-- **Prim + ma trận + quét tuyến tính:** O(n²) thời gian, O(n²) bộ nhớ ma trận.
-- **Prim + adjacency list + binary heap** (lazy cạnh): O(n+m log(m+1)) thời gian, O(n+m) bộ nhớ.
-- **Prim + Fibonacci heap / decrease-key** ở mô hình lý thuyết thích hợp: O(m+n log n) thời gian khấu hao, đổi lại triển khai phức tạp hơn nhiều.
+- **Prim + matrix + linear scan:** `O(n²)` time, `O(n²)` matrix space.
+- **Prim + adjacency list + binary heap** (lazy edge): `O(n+m log(m+1))` time, `O(n+m)` space.
+- **Prim + Fibonacci heap / decrease-key** in the appropriate theoretical model: `O(m+n log n)` amortized time, at far higher implementation complexity.
 
-Bản Java PriorityQueue chuẩn không cung cấp thao tác **decrease-key** bằng cách sửa trực tiếp khóa của phần tử trong heap và tự tái cân bằng. Nếu muốn dùng key tốt nhất cho từng đỉnh, cách phổ biến là thêm **entry mới** và bỏ entry cũ khi pop; phải phân tích số entry và bộ nhớ.
+Standard Java `PriorityQueue` provides no in-place **decrease-key** that mutates a heap element's key and re-heapifies. To track best keys per vertex, the common idiom pushes a **new entry** and skips stale entries on pop; entry count and memory must be analyzed accordingly.
 
-Không nên ghi “Prim luôn O(n²)” hoặc “Prim luôn O(m log n)” mà không nêu cấu trúc dữ liệu.
+Never state "Prim is always `O(n²)`" or "Prim is always `O(m log n)`" without naming the data structure.
 
-### Tính toán crossover
+### Calculating the Crossover
 
-Khi m gần n, Kruskal/Prim heap thường có số thao tác xấp xỉ n log n, trong khi Prim ma trận quét n² vị trí.
+When `m` is near `n`, Kruskal / heap Prim perform roughly `n log n` operations, whereas matrix Prim scans `n²` entries.
 
-Khi m gần n², Kruskal hoặc heap có thể cần n² log n thao tác trên cạnh, còn Prim ma trận quét n² vị trí.
+When `m` approaches `n²`, Kruskal or heaps may perform `n² log n` operations over edges, whereas matrix Prim scans `n²` entries.
 
-Tuy nhiên, thời gian thực còn có yếu tố **cache locality, object allocation, cost của comparator, GC, overhead của input**, nên ranh giới crossover cần được đo trên máy và bài cụ thể. Không có công thức mật độ duy nhất giải quyết mọi trường hợp.
+Still, actual runtime depends on **cache locality, object allocation, comparator cost, GC, and input overhead**, so the crossover point must be measured on the target machine and workload. No universal density formula settles every case.
 
-## 17. Kiểm thử độc lập: vét cạn rừng khung trên graph nhỏ
+## 17. Independent Testing: Brute-Forcing Spanning Forests on Small Graphs
 
-Để QA ba thuật toán trên, có thể dùng một oracle **không dựa trên Kruskal hoặc Prim** cho n nhỏ và m nhỏ.
+To QA all three algorithms, use an oracle **independent of Kruskal and Prim** for small `n` and `m`.
 
-1. Dùng connectivity của graph gốc để tính số thành phần c.
-2. Duyệt mọi tập con cạnh bằng bitmask từ 0 đến 2^m−1.
-3. Với mỗi tập con, kiểm tra **không có chu trình**. Nếu xuất hiện chu trình, loại tập con.
-4. Kiểm tra tập con có đúng **n−c cạnh**. Một rừng không chu trình có n−c cạnh là rừng bao phủ mỗi thành phần của graph gốc.
-5. Tính tổng trọng số và lấy giá trị nhỏ nhất.
+1. Use original graph connectivity to compute component count `c`.
+2. Iterate all edge subsets via bitmask from `0` to `2^m−1`.
+3. For each subset, verify **acyclicity**. If a cycle appears, reject the subset.
+4. Check the subset has exactly **`n−c` edges**. An acyclic forest with `n−c` edges spans every original component.
+5. Sum edge weights and take the minimum.
 
-Với m≤11, số tập con nhiều nhất 2.048, nên có thể thử hàng trăm graph nhỏ gồm cạnh song song, self-loop và trọng số âm.
+With `m≤11`, at most 2,048 subsets exist, letting you test hundreds of small graphs with parallel edges, self-loops, and negative weights.
 
-So kết quả của cả ba:
+Verify all three match:
 
-- **totalWeight** đúng bằng oracle.
-- **edgesUsed** bằng n−c.
-- **components** bằng c.
-- Nếu có danh sách cạnh được xuất, kiểm tra mỗi cạnh có trong input, không trùng ID, không chu trình, và nối đủ thành phần.
+- **`totalWeight`** equals the oracle.
+- **`edgesUsed`** equals `n−c`.
+- **`components`** equals `c`.
+- If an edge list is returned, verify every edge is in the input, no duplicate IDs, acyclic, and spans components properly.
 
-### Vì sao không chỉ so Kruskal với Prim?
+### Why Not Only Compare Kruskal Against Prim?
 
-Nếu hai thuật toán có cùng một lỗi trong xử lý self-loop, ví dụ gộp trọng số cạnh âm vào tổng mà không chọn cạnh, chúng có thể cùng sai. Oracle độc lập kiểm tra **tính tối ưu của một tập con thực sự** và điều kiện không chu trình, giúp phát hiện lỗi mà chỉ đối chiếu hai lời giải có thể bỏ qua.
+If both share a bug in handling self-loops (e.g., adding a negative loop's weight without selecting it), they could fail identically. An independent oracle checks **the optimality of an actual edge subset** and acyclicity, catching mistakes that comparing two heuristics might miss.
 
-### Những ca QA quan trọng
+### Important QA Cases
 
-| Ca | Kết quả kỳ vọng |
+| Case | Expected result |
 | --- | --- |
-| n=0, m=0 | MSF rỗng, tổng 0, c=0 |
-| n=1, có self-loop âm | Tổng 0, c=1 |
-| n=4, không cạnh | Tổng 0, c=4 |
-| n=2, hai cạnh song song 8 và −2 | Chọn cạnh −2 |
-| Hai tam giác rời nhau | Có MSF nhưng không MST chung |
-| Graph thưa nối thành đường | Tất cả cạnh đường thường phải chọn |
-| Graph đầy đủ có nhiều trọng số bằng nhau | Có thể nhiều MST, tổng phải giống |
-| Graph có trọng số âm và 0 | Không được loại cạnh chỉ vì âm |
-| Input có cạnh trọng số Long.MAX_VALUE | Không nhầm với không có cạnh |
-| Tổng MST vượt long | BigInteger giữ được tổng chính xác |
-| Một component cô lập khỏi các component còn lại | MSF vẫn bao gồm cây của mỗi component |
+| `n=0, m=0` | Empty MSF, sum 0, `c=0` |
+| `n=1`, negative self-loop | Sum 0, `c=1` |
+| `n=4`, no edges | Sum 0, `c=4` |
+| `n=2`, parallel edges `8` and `−2` | Selects `−2` edge |
+| Two disjoint triangles | MSF exists, no shared MST |
+| Sparse graph forming a path | All path edges must be selected |
+| Complete graph with many equal weights | Multiple MSTs possible, totals must match |
+| Graph with negative and zero weights | Never reject edges merely for being negative |
+| Input edge weighing `Long.MAX_VALUE` | Never confuse with missing edge |
+| MST sum exceeding `long` | `BigInteger` preserves exact sum |
+| One component isolated from others | MSF still includes each component's tree |
 
-**Kiểm thử không thay thế chứng minh tính chất cắt.** Kết hợp thử nghiệm trên đồ thị nhỏ với chứng minh cut property mới cho độ tin cậy cao.
+**Testing does not replace the cut-property proof.** Combining small-graph testing with cut-property proofs gives high confidence.
 
-## 18. Những lỗi phổ biến cần tránh
+## 18. Common Mistakes to Avoid
 
-1. **Chọn thuật toán theo m mà bỏ qua n**, không kiểm tra n² có vừa RAM hay không.
-2. **Tạo ma trận n×n cho graph thưa n rất lớn**, gây hết bộ nhớ.
-3. **Tuyên bố Prim luôn O(n²)** hoặc luôn O(m log n) mà không nêu cách cài.
-4. **Tính density=2m/[n(n−1)] với multigraph rồi tin luôn nằm trong [0,1]**.
-5. **Dùng adjacency matrix nhưng vẫn giữ tất cả Edge objects trong RAM** khi không cần.
-6. **Dùng comparator lấy hiệu hai trọng số long rồi ép int**, có thể tràn và sort sai.
-7. **Dùng một sentinel Long.MAX_VALUE trong ma trận**, nhầm cạnh hợp lệ có trọng số ấy với không có cạnh.
-8. **Không bỏ qua self-loop**, dù nó không nối thêm đỉnh.
-9. **Gộp cạnh song song bằng trung bình trọng số hoặc cạnh cuối**, thay vì cạnh nhẹ nhất nếu muốn tối ưu.
-10. **Dùng visited[vertex] để loại cạnh Kruskal**, thay vì DSU để xác định chu trình.
-11. **Thêm cạnh vào Prim dù cả hai đầu đã visited**, tạo chu trình.
-12. **Không bỏ entry heap lỗi thời**, có thể tính một đỉnh nhiều lần.
-13. **Không khởi động lại Prim cho thành phần mới**, trả rừng thiếu cây.
-14. **Coi MSF của graph không liên thông là MST toàn graph**, sai yêu cầu connected spanning.
-15. **Nhầm MST với shortest path tree**, tối ưu sai tiêu chí.
-16. **Cho rằng cạnh âm không được phép trong MST**, dù cut property vẫn đúng.
-17. **Chọn mọi cạnh âm**, kể cả self-loop hoặc cạnh tạo chu trình.
-18. **Dùng tổng int hoặc long thiếu cận**, có thể tràn khi có nhiều cạnh lớn.
-19. **Chỉ so tổng weight trong QA**, không kiểm tra số cạnh n−c và tính nối/cyclic.
-20. **Không tính cả input và cấu trúc phụ khi ước lượng RAM**, báo sai phương án an toàn.
-21. **Dùng ma trận cho graph có hướng rồi coi như MST vô hướng**, trong khi directed arborescence là bài khác.
-22. **Cố dừng Kruskal khi chọn n−1 cạnh** trên graph không liên thông mà không xem c thật.
-23. **Giữ PriorityQueue với entry cũ nhưng thay khóa object đang ở trong heap**, có thể phá heap order.
-24. **Tuyên bố graph dày luôn Prim ma trận**, ngay cả khi n² không thể cấp phát.
-25. **Không phân biệt đồ thị đơn với đa đồ thị khi tính số cạnh tối đa**.
-26. **Không đọc đúng định dạng đầu ra MST/MSF của đề**, gây WA dù tổng weight hợp lý.
+1. **Choosing an algorithm by `m` while ignoring `n`**, failing to check whether `n²` fits in RAM.
+2. **Allocating an `n×n` matrix for huge sparse `n`**, causing out-of-memory crashes.
+3. **Claiming Prim is always `O(n²)`** or always `O(m log n)` without specifying implementation.
+4. **Computing `density=2m/[n(n−1)]` on a multigraph and assuming it stays in `[0,1]`**.
+5. **Using an adjacency matrix while needlessly keeping all `Edge` objects in RAM**.
+6. **Writing a comparator by subtracting `long` weights cast to `int`**, risking overflow and broken sorting.
+7. **Using a `Long.MAX_VALUE` sentinel in the matrix**, confusing a valid edge of that weight with no edge.
+8. **Failing to skip self-loops**, even though they connect no new vertices.
+9. **Collapsing parallel edges by average weight or last edge**, instead of minimum weight for optimization.
+10. **Using `visited[vertex]` to filter edges in Kruskal**, instead of DSU to detect cycles.
+11. **Adding an edge in Prim when both endpoints are already visited**, forming cycles.
+12. **Failing to skip stale heap entries**, processing a vertex multiple times.
+13. **Not restarting Prim for new components**, returning an incomplete forest.
+14. **Treating an MSF of a disconnected graph as a graph-wide MST**, violating connected spanning.
+15. **Confusing MST with shortest-path tree**, optimizing the wrong objective.
+16. **Believing negative edges are disallowed in MST**, despite the cut property holding.
+17. **Selecting every negative edge**, including self-loops or cycle-forming edges.
+18. **Using `int` or unchecked `long` sums**, risking overflow with many large edges.
+19. **Checking only total weight in QA**, ignoring edge count `n−c` and connectivity/acyclicity checks.
+20. **Ignoring input and auxiliary structures when estimating RAM**, misjudging safety limits.
+21. **Putting a directed graph into a matrix and treating it as undirected MST**, when directed arborescence is a separate problem.
+22. **Stopping Kruskal after `n−1` edges** on disconnected graphs without knowing true `c`.
+23. **Mutating keys of objects already inside a `PriorityQueue`**, corrupting heap order.
+24. **Claiming dense graphs always mean matrix Prim**, even when `n²` cannot be allocated.
+25. **Not distinguishing simple graphs from multigraphs when bounding max edges**.
+26. **Not reading the problem's exact MST/MSF output format**, causing WA despite the right weight.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**Câu 1.** n=100.000, m=200.000, giới hạn RAM 256 MB. Có nên dựng ma trận n×n?  
-**Đáp án:** Không. Ma trận có 10 tỷ ô, vượt xa RAM. Ưu tiên Kruskal hoặc Prim heap trên cấu trúc thưa.
+**Question 1.** `n=100,000, m=200,000`, RAM limit 256 MB. Should you build an `n×n` matrix?  
+**Answer:** No. The matrix has 10 billion entries, far exceeding RAM. Prefer Kruskal or heap Prim on sparse structures.
 
-**Câu 2.** Graph vô hướng đơn có n đỉnh tối đa bao nhiêu cạnh?  
-**Đáp án:** n(n−1)/2, khi không có self-loop và không có cạnh song song.
+**Question 2.** At most how many edges can a simple undirected graph on `n` vertices have?  
+**Answer:** `n(n−1)/2`, with no self-loops and no parallel edges.
 
-**Câu 3.** Graph không liên thông có tồn tại MST phủ hết mọi đỉnh không?  
-**Đáp án:** Không. Có thể tìm MSF trên từng thành phần.
+**Question 3.** Does a disconnected graph have an MST spanning all vertices?  
+**Answer:** No. You can find an MSF across each component instead.
 
-**Câu 4.** MSF của graph n đỉnh với c thành phần có bao nhiêu cạnh?  
-**Đáp án:** n−c cạnh.
+**Question 4.** How many edges does an MSF of an `n`-vertex graph with `c` components have?  
+**Answer:** `n−c` edges.
 
-**Câu 5.** Kruskal dựa trên thao tác nào để tránh chu trình?  
-**Đáp án:** DSU kiểm tra hai đầu cạnh thuộc hai thành phần khác nhau rồi mới union.
+**Question 5.** What check does Kruskal rely on to avoid cycles?  
+**Answer:** DSU checks that both endpoints belong to different components before unioning.
 
-**Câu 6.** Prim heap lazy cần xử lý entry lỗi thời thế nào?  
-**Đáp án:** Nếu đầu đến đã visited khi lấy entry khỏi heap, bỏ entry đó.
+**Question 6.** How should lazy heap Prim handle stale entries?  
+**Answer:** If the target endpoint is already visited when popped from the heap, discard the entry.
 
-**Câu 7.** Prim ma trận O(n²) có ưu thế gì khi graph gần đầy đủ?  
-**Đáp án:** Không phải sort/heap gần n² cạnh; chỉ quét n² khóa/cạnh ma trận.
+**Question 7.** What advantage does `O(n²)` matrix Prim have on nearly complete graphs?  
+**Answer:** It avoids sorting or heap-managing nearly `n²` edges; it only scans `n²` keys/matrix entries.
 
-**Câu 8.** Nếu có self-loop trọng số −100, MST có chọn không?  
-**Đáp án:** Không. Self-loop không nối đỉnh khác và tạo chu trình.
+**Question 8.** If a self-loop weighs `−100`, does the MST select it?  
+**Answer:** No. Self-loops connect no distinct vertices and form cycles.
 
-**Câu 9.** Nhiều cạnh giữa cùng hai đỉnh với trọng số 5,2,9. Cạnh nào đủ để xét MST?  
-**Đáp án:** Cạnh trọng số 2; các cạnh song song nặng hơn không thể cải thiện tổng.
+**Question 9.** Multiple edges between the same two vertices have weights `5, 2, 9`. Which suffices for MST?  
+**Answer:** The weight-2 edge; heavier parallel edges cannot improve the total.
 
-**Câu 10.** Trong graph đơn, m≈n, chọn Kruskal hay Prim ma trận?  
-**Đáp án:** Thường Kruskal/Prim heap vì O(n+m) bộ nhớ; Prim ma trận O(n²) lãng phí.
+**Question 10.** In a simple graph with `m≈n`, pick Kruskal or matrix Prim?  
+**Answer:** Typically Kruskal/heap Prim due to `O(n+m)` memory; `O(n²)` matrix Prim is wasteful.
 
-**Câu 11.** Prim ma trận muốn phân biệt không có cạnh với cạnh weight=Long.MAX_VALUE cần gì?  
-**Đáp án:** Cờ hasEdge hoặc một biểu diễn existence tách biệt, không dùng sentinel trùng trọng số.
+**Question 11.** What does matrix Prim need to distinguish no edge from an edge weighing `Long.MAX_VALUE`?  
+**Answer:** A `hasEdge` flag or separate existence representation, never a sentinel colliding with valid weights.
 
-**Câu 12.** Hai MST có thể khác tập cạnh nhưng cùng tổng không?  
-**Đáp án:** Có khi nhiều cạnh bằng trọng số hoặc có nhiều lựa chọn tối ưu.
+**Question 12.** Can two MSTs have different edge sets yet identical total?  
+**Answer:** Yes, when equal-weight edges or multiple optimal choices exist.
 
-**Câu 13.** Graph có hướng có thể áp dụng trực tiếp Kruskal/Prim vô hướng không?  
-**Đáp án:** Không. Bài cây khung định hướng có mô hình và thuật toán riêng.
+**Question 13.** Can undirected Kruskal/Prim be applied directly to directed graphs?  
+**Answer:** No. Directed spanning trees have their own models and algorithms.
 
-**Câu 14.** Vì sao BigInteger hữu ích khi tổng trọng số lớn?  
-**Đáp án:** Tránh overflow của tổng qua nhiều cạnh, dù từng trọng số riêng lẻ nằm trong long.
+**Question 14.** Why is `BigInteger` helpful when total weight is large?  
+**Answer:** Prevents overflow when summing across many edges, even when individual weights fit in `long`.
 
-**Câu 15.** Để kiểm tra ba thuật toán trên graph n,m nhỏ, oracle nào độc lập?  
-**Đáp án:** Duyệt tất cả tập con m cạnh, chỉ giữ tập con không chu trình có n−c cạnh, rồi lấy tổng nhỏ nhất.
+**Question 15.** What independent oracle tests all three algorithms on small `n,m`?  
+**Answer:** Enumerate all subsets of `m` edges, keep only acyclic subsets with `n−c` edges, and take the minimum total.
 
-## 20. Tổng kết
+## 20. Summary
 
-**Mật độ và bộ nhớ là hai trục chính khi chọn thuật toán MST**:
+**Density and memory are the two primary axes when choosing an MST algorithm**:
 
-- **Đồ thị thưa (m gần n):** Kruskal + DSU hoặc Prim + adjacency list + heap. Tránh ma trận n².
-- **Đồ thị dày (m gần n²) và n vừa RAM:** Prim ma trận có lợi thế O(n²) thời gian.
-- **Graph input là danh sách cạnh:** Kruskal thường thuận tiện; Prim heap cần dựng adjacency.
-- **Graph input là ma trận:** Prim ma trận có thể dùng trực tiếp, không phải tạo và sort mọi cạnh.
-- **Graph không liên thông:** ba thuật toán có thể trả MSF; nếu đề yêu cầu MST toàn graph, phải báo không tồn tại khi components>1.
-- **Cạnh âm, cạnh song song, self-loop:** đều có thể xuất hiện trong dữ liệu; cạnh âm hợp lệ, song song cần giữ/gộp đúng, còn khuyên tự nối không thuộc rừng khung.
-- **Độ phức tạp cụ thể:** Kruskal phụ thuộc sort m cạnh, Prim heap phụ thuộc thao tác heap, Prim ma trận phụ thuộc n².
-- **Big-O chỉ là một phần:** khi dùng Java, overhead objects, queue, mảng hàng và input gốc cũng tiêu thụ RAM đáng kể.
+- **Sparse graphs (`m` near `n`):** Kruskal + DSU or Prim + adjacency list + heap. Avoid `n²` matrices.
+- **Dense graphs (`m` near `n²`) with `n` fitting RAM:** matrix Prim offers an `O(n²)` time advantage.
+- **Edge-list input:** Kruskal is usually convenient; heap Prim must construct adjacency lists.
+- **Matrix input:** matrix Prim runs directly without allocating and sorting all edges.
+- **Disconnected graphs:** all three can return an MSF; if a problem requires a graph-wide MST, report nonexistent when `components>1`.
+- **Negative edges, parallel edges, self-loops:** all can occur in input; negative edges are valid, parallel edges must be kept/collapsed properly, and self-loops never belong to a spanning forest.
+- **Specific complexities:** Kruskal depends on sorting `m` edges, heap Prim on heap operations, matrix Prim on `n²`.
+- **Big-O is only part of the picture:** in Java, object overhead, queues, 2D arrays, and raw input consume significant RAM too.
 
-**Quy tắc tư duy:** hãy ước lượng **n, m, m/n², RAM và kiểu input** trước, sau đó chọn biểu diễn và thuật toán phù hợp. Đừng chọn chỉ vì một thuật toán có tên quen thuộc hoặc vì mật độ vượt một tỷ lệ tùy ý.
+**Rule of thumb:** estimate **`n`, `m`, `m/n²`, RAM, and input format** first, then select the matching representation and algorithm. Never choose solely because an algorithm name is familiar or because density crosses an arbitrary threshold.

@@ -1,15 +1,15 @@
-# Thông tin tĩnh và ngữ cảnh động của một join point trong AOP
+# Static Information and Dynamic Context of a Join Point in AOP
 
-## 1. Vấn đề cốt lõi: một điểm được mô tả trước, nhiều lần xuất hiện khi chạy
+## 1. The Core Problem: One Pre-Described Point, Many Occurrences at Runtime
 
-Trong **lập trình hướng khía cạnh (Aspect-Oriented Programming — AOP)**, một **join point** là điểm trong mô hình thực thi mà cơ chế AOP có thể quan sát hoặc can thiệp. Ví dụ: một lần thực thi phương thức, một vị trí gọi phương thức, hoặc một lần đọc trường dữ liệu, nếu mô hình join point của công cụ hỗ trợ loại đó.
+In **Aspect-Oriented Programming (AOP)**, a **join point** is a point in the execution model that an AOP mechanism can observe or intervene at. Examples: a method execution, a method call site, or a field read, if the tool's join point model supports that kind.
 
-Khi phân tích một join point, cần tách hai câu hỏi:
+When analyzing a join point, separate two questions:
 
-1. **Thông tin tĩnh (static information):** đây là loại điểm nào, gắn với thành phần mã nào, chữ ký nào, vị trí mã nào? Những đặc điểm này có thể xác định từ cấu trúc chương trình và mô hình weaving trước khi biết dữ liệu cụ thể của từng lần chạy.
-2. **Ngữ cảnh động (dynamic context):** lần thực thi hiện tại đang xảy ra trên đối tượng nào, với tham số gì, trong điều kiện nào, kết thúc bằng kết quả hay ngoại lệ nào? Những thông tin này chỉ có thể biết tại thời điểm thích hợp của một lần chạy cụ thể.
+1. **Static information:** which kind of point is this, which code element is it attached to, which signature, which code location? These characteristics can be determined from program structure and the weaving model before knowing the specific data of each run.
+2. **Dynamic context:** on which object is the current execution running, with what arguments, under what conditions, and ending with which result or exception? This information can only be known at the appropriate moment of a specific run.
 
-Ví dụ, cùng một phương thức:
+For example, the same method:
 
 ```java
 String transfer(String account, long amount) {
@@ -17,17 +17,17 @@ String transfer(String account, long amount) {
 }
 ```
 
-Đây là **đoạn minh họa** trong một kiểu Java, không phải chương trình độc lập. Chữ ký `transfer(String,long):String` không đổi giữa các lần gọi. Nhưng `transfer("A", 100)` và `transfer("B", 500)` có tham số và kết quả khác nhau.
+This is an **illustrative snippet** inside a Java type, not a standalone program. The signature `transfer(String,long):String` stays the same across calls. Yet `transfer("A", 100)` and `transfer("B", 500)` have different arguments and results.
 
-Nếu một aspect ghi log phương thức, thông tin tĩnh giúp xác định **đang áp dụng vào phương thức nào**; ngữ cảnh động giúp xác định **lần gọi nào**, **dữ liệu nào**, và **đã xảy ra điều gì**.
+If an aspect logs methods, static information identifies **which method it applies to**; dynamic context identifies **which call**, **which data**, and **what happened**.
 
-**Mấu chốt:** tĩnh không có nghĩa “không bao giờ thay đổi trong suốt đời phần mềm”; nó nghĩa là đặc điểm của **vị trí/kiểu join point trong phiên bản mã đang xét**, tương đối độc lập với từng lần xuất hiện động. Khi thay mã, nạp lớp khác hoặc thay cấu hình weaving, tập thông tin tĩnh có thể thay đổi.
+**Key point:** static does not mean "never changes across the entire lifetime of the software"; it means characteristics of **the join point location/kind in the code version under consideration**, relatively independent of each dynamic occurrence. When code changes, a different class is loaded, or weaving configuration changes, the static information set can change.
 
-## 2. Khái niệm join-point shadow và lần xuất hiện động
+## 2. The Concept of Join-Point Shadow and Dynamic Occurrence
 
-Trong các mô hình AOP có phân biệt hai tầng, **join-point shadow** là vị trí hoặc cấu trúc mã tĩnh *có thể phát sinh* một hay nhiều join point khi chạy. Mỗi lần luồng điều khiển thực sự đi qua vị trí đó có thể tạo ra **một lần xuất hiện động (dynamic occurrence)**.
+In AOP models that distinguish two layers, a **join-point shadow** is a static code location or construct *capable of generating* one or more join points at runtime. Each time control flow actually passes through that location, it can produce **a dynamic occurrence**.
 
-Minh họa:
+Illustration:
 
 ```java
 for (int i = 1; i <= 3; i++) {
@@ -35,140 +35,140 @@ for (int i = 1; i <= 3; i++) {
 }
 ```
 
-Đây là mã minh họa, trong đó `gateway` giả định là đối tượng có phương thức `pay`. Lệnh gọi `gateway.pay(...)` xuất hiện **một vị trí tĩnh** nhưng vòng lặp tạo ra **ba lần gọi động**:
+This is illustrative code where `gateway` is assumed to be an object with a `pay` method. The call `gateway.pay(...)` appears at **one static location**, yet the loop produces **three dynamic calls**:
 
 ```text
-Vị trí tĩnh: gateway.pay(String, int)
+Static location: gateway.pay(String, int)
    |
-   +-- Lần 1: pay("ORDER-1", 100)
-   +-- Lần 2: pay("ORDER-2", 200)
-   +-- Lần 3: pay("ORDER-3", 300)
+   +-- Run 1: pay("ORDER-1", 100)
+   +-- Run 2: pay("ORDER-2", 200)
+   +-- Run 3: pay("ORDER-3", 300)
 ```
 
-Tùy mô hình, vị trí trên có thể đại diện một *method-call join point shadow*; khi phần thân `pay` được chạy, có thể phát sinh một *method-execution join point* khác ở phía phương thức được gọi.
+Depending on the model, the location above may represent a *method-call join point shadow*; when the body of `pay` executes, another *method-execution join point* may arise on the called method's side.
 
-Hai hệ quả cần nhớ:
+Two takeaways to remember:
 
-- Không được suy ra **số lần advice chạy** chỉ từ số vị trí mã nguồn. Một shadow có thể được đi qua nhiều lần, không lần nào hoặc lồng nhau trong đệ quy.
-- Không phải shadow tiềm năng nào cũng được advice xử lý. Pointcut có thể chọn theo điều kiện tĩnh hoặc kiểm tra thêm điều kiện động; phạm vi weaving còn phụ thuộc công cụ.
+- Do not infer **how many times advice runs** solely from the number of source-code locations. One shadow can be traversed many times, zero times, or nested in recursion.
+- Not every potential shadow is processed by advice. A pointcut may select by static conditions or additionally check dynamic conditions; weaving scope also depends on the tool.
 
-Thuật ngữ *shadow* không bắt buộc có trong mọi API AOP, nhưng cách phân biệt **vị trí trong mã** và **lần thực thi cụ thể** là nền tảng để hiểu chủ đề này.
+The term *shadow* is not required to exist in every AOP API, yet distinguishing **a location in code** from **a concrete execution** is fundamental to understanding this topic.
 
-## 3. Những gì thường được xem là thông tin tĩnh
+## 3. What Is Typically Considered Static Information
 
-Thông tin tĩnh mô tả hình dạng/định danh của join point. Cụ thể đến đâu phụ thuộc loại join point và metadata mà công cụ cung cấp.
+Static information describes the shape/identity of a join point. How detailed it is depends on the join point kind and metadata provided by the tool.
 
-| Thông tin tĩnh | Ý nghĩa | Ví dụ |
+| Static information | Meaning | Example |
 | --- | --- | --- |
-| **Loại join point (kind)** | Sự kiện nào đang được mô hình hóa | Method call, method execution, field read |
-| **Chữ ký (signature)** | Tên, kiểu khai báo, danh sách kiểu tham số, kiểu trả về nếu áp dụng | `PaymentService.pay(String,long):Receipt` |
-| **Kiểu khai báo (declaring type)** | Kiểu mà thành viên/chữ ký được khai báo | `PaymentService` |
-| **Modifier/visibility** | Các thuộc tính như `public`, `static` nếu được biểu diễn | `public` |
-| **Vị trí mã (source location)** | Tệp/dòng/vị trí được liên kết với shadow nếu có | `Checkout.java:42` |
-| **Đặc tính cấu trúc khác** | Quan hệ kiểu, annotation, kiểu field, constructor… | Phương thức có dấu đánh dấu kiểm toán |
+| **Join point kind** | Which event is being modeled | Method call, method execution, field read |
+| **Signature** | Name, declaring type, parameter type list, return type if applicable | `PaymentService.pay(String,long):Receipt` |
+| **Declaring type** | Type where the member/signature is declared | `PaymentService` |
+| **Modifiers/visibility** | Attributes such as `public`, `static` if represented | `public` |
+| **Source location** | File/line/position linked to the shadow if available | `Checkout.java:42` |
+| **Other structural traits** | Type relationships, annotations, field types, constructors... | Method carrying an audit marker |
 
-Một số lưu ý quan trọng:
+Several important notes:
 
-1. **Source location không luôn tồn tại.** Mã tạo tự động, lớp biên dịch không kèm thông tin gỡ lỗi, mã native hoặc nền tảng không lưu ánh xạ nguồn có thể không cung cấp tệp/dòng.
-2. **Chữ ký của điểm gọi và điểm thực thi có thể khác góc nhìn.** Một call join point thường gắn với vị trí gọi; execution join point gắn với phần thân được thực thi. Đừng mặc định chữ ký/đối tượng nhìn từ bên gọi luôn trùng với đích thực tế.
-3. **Kiểu khai báo khác kiểu runtime.** Giao diện `PaymentGateway` có thể khai báo `pay`, còn lúc chạy đối tượng thực tế là `RemotePaymentGateway`.
-4. **Cùng tên không đủ định danh phương thức.** Java có overload, nên `pay(String)` và `pay(String,long)` là hai chữ ký khác nhau.
-5. **Thông tin tĩnh là metadata, không phải bảo đảm can thiệp.** Việc công cụ đọc được chữ ký chưa chứng minh mọi đường gọi đã được weaving.
+1. **Source location does not always exist.** Generated code, classes compiled without debug info, native code, or platforms not retaining source mappings may omit file/line info.
+2. **Signatures at call sites and execution sites can differ in perspective.** A call join point usually ties to the call location; an execution join point ties to the executed body. Do not assume the signature/object seen from the caller always matches the actual target.
+3. **Declaring type differs from runtime type.** Interface `PaymentGateway` may declare `pay`, while at runtime the actual object is `RemotePaymentGateway`.
+4. **Same name does not suffice to identify a method.** Java has overloading, so `pay(String)` and `pay(String,long)` are two distinct signatures.
+5. **Static information is metadata, not an interception guarantee.** The tool being able to read a signature does not prove every call path was woven.
 
-### 3.1. “Tĩnh” tương đối với chính join point đang xét
+### 3.1. "Static" Relative to the Join Point Under Consideration
 
-Nếu một ứng dụng có cùng chữ ký phương thức ở hai lớp khác nhau thì thông tin tĩnh của chúng vẫn khác bởi **kiểu khai báo**. Nếu một phương thức xuất hiện ở nhiều vị trí gọi, các **call shadows** có thể có source location khác nhau nhưng cùng nhắm tới chữ ký liên quan.
+If an application has the same method signature in two different classes, their static information still differs by **declaring type**. If a method appears at multiple call sites, the **call shadows** may have different source locations while targeting the related signature.
 
-Điều này quan trọng khi yêu cầu là “theo dõi *mọi lần thực thi của một phương thức*” so với “theo dõi *lời gọi xuất phát từ một tệp/đoạn mã cụ thể*”. Hai yêu cầu có thể cần chọn loại join point và tiêu chí tĩnh khác nhau.
+This matters when the requirement is "track *every execution of a method*" versus "track *calls originating from a specific file/code block*". The two requirements can require different join point kinds and different static criteria.
 
-## 4. Những gì thường thuộc ngữ cảnh động
+## 4. What Typically Belongs to Dynamic Context
 
-Ngữ cảnh động thuộc về **một lần xuất hiện cụ thể** của join point. Tùy loại điểm và kiểu advice, hệ thống có thể cung cấp các dữ liệu sau:
+Dynamic context belongs to **one specific occurrence** of a join point. Depending on the point kind and advice kind, the system may provide the following data:
 
-| Ngữ cảnh động | Ví dụ | Thời điểm/giới hạn |
+| Dynamic context | Example | Timing/limitations |
 | --- | --- | --- |
-| **Đối tượng đang thực thi (nếu có)** | Instance của `CheckoutService` | Không phải join point nào cũng có một đối tượng |
-| **Đối tượng đích nhận thao tác (nếu có)** | Instance của `PaymentGatewayImpl` | Khác đối tượng bên gọi trong nhiều trường hợp |
-| **Giá trị tham số** | `["A-01", 500]` | Có khi bắt đầu lời gọi; có thể bị thay đổi bởi advice/cơ chế |
-| **Thông tin thread hoặc execution context** | Thread hiện tại, trace ID | Có thể thay đổi khi chuyển luồng; không luôn tự động lan truyền |
-| **Giá trị trả về** | Một `Receipt` | Chỉ biết sau khi hoàn tất bình thường ở điểm tương ứng |
-| **Ngoại lệ thoát ra** | `IllegalArgumentException` | Chỉ có trên đường thất bại mà ranh giới quan sát nhận thấy |
-| **Thời điểm/duration** | Bắt đầu và thời gian xử lý | Phải tự đo/ghi bằng advice hoặc cơ chế quan sát |
-| **Trạng thái runtime liên quan** | Dữ liệu dùng trong điều kiện chọn điểm | Tùy hợp đồng ứng dụng và công cụ |
+| **Currently executing object (if any)** | Instance of `CheckoutService` | Not every join point has an associated object |
+| **Target object receiving the operation (if any)** | Instance of `PaymentGatewayImpl` | Often differs from the calling object |
+| **Parameter values** | `["A-01", 500]` | Available when the call starts; may be altered by advice/mechanisms |
+| **Thread or execution context info** | Current thread, trace ID | Can change across thread hops; not always propagated automatically |
+| **Return value** | A `Receipt` | Known only after normal completion at the corresponding point |
+| **Thrown exception** | `IllegalArgumentException` | Available only on failure paths seen by the observed boundary |
+| **Timestamp/duration** | Start time and processing duration | Must be measured/recorded explicitly via advice or observation mechanism |
+| **Related runtime state** | Data used in point-selection predicates | Depends on application and tool contracts |
 
-Không phải mọi mục đều là trường API có sẵn trên đối tượng `JoinPoint`. Ví dụ, **thời gian thực thi** thường phải được đo bằng cách lấy mốc bắt đầu/kết thúc, và **trace ID** có thể nằm trong ngữ cảnh riêng của ứng dụng. Bảng phân biệt thông tin *có thể thu thập/quan sát* với những trường mặc định mà một API nhất định hứa cung cấp.
+Not every item is a built-in API field on a `JoinPoint` object. For instance, **execution duration** usually has to be measured by capturing start/end timestamps, and a **trace ID** may live in application-specific context. The table distinguishes information *that can be collected/observed* from default fields promised by a specific API.
 
-### 4.1. Giá trị thay đổi trong một lần chạy
+### 4.1. Values Changing Within a Single Run
 
-Tham số là ngữ cảnh động ngay cả khi **kiểu tham số** là thông tin tĩnh. Một tham số tham chiếu đến đối tượng mutable có thể thay đổi trạng thái trong khi thao tác chạy. Tương tự, giá trị trả về chưa có ở thời điểm before advice, còn ngoại lệ chưa có cho tới khi nhánh ném lỗi thực sự xuất hiện.
+Arguments are dynamic context even though **parameter types** are static information. An argument referencing a mutable object can change state while the operation runs. Likewise, a return value does not exist yet at `before` advice time, and an exception does not exist until the throwing branch actually occurs.
 
-Ví dụ:
+Example:
 
 ```text
 Static:
   kind = method execution
   signature = OrderService.place(String, int):String
 
-Lần gọi #1:
+Call #1:
   target = OrderServiceImpl instance X
   args = ["ORD-7", 2]
   outcome = return "ACCEPTED:ORD-7"
 
-Lần gọi #2:
+Call #2:
   target = OrderServiceImpl instance Y
   args = ["ORD-8", -1]
   outcome = throw IllegalArgumentException
 ```
 
-Bảng thông tin tĩnh của hai lần gọi **có thể giống nhau**, nhưng kết quả động khác hẳn. Tên instance X/Y chỉ là nhãn minh họa; không nên đưa địa chỉ bộ nhớ ngẫu nhiên vào log hay coi identity hash là danh tính nghiệp vụ.
+The static metadata of both calls **can be identical**, while dynamic outcomes differ completely. Instance names X/Y are illustrative labels; avoid putting raw memory addresses in logs or treating identity hashes as business identities.
 
-## 5. Thời điểm các thông tin xuất hiện trong luồng advice
+## 5. When Information Appears in the Advice Flow
 
-Một mô hình đơn giản cho thao tác đồng bộ:
+A simple model for a synchronous operation:
 
 ```text
-[Có thông tin tĩnh về điểm được chọn]
+[Static info about the selected point is available]
                  |
                  v
-Join point bắt đầu một lần thực thi
-  |  + Có tham số thực tế / đối tượng phù hợp (nếu loại điểm hỗ trợ)
-  |  + Before advice có thể quan sát ngữ cảnh bắt đầu
+Join point begins one execution
+  |  + Actual args / relevant objects (if supported by point kind)
+  |  + Before advice can observe starting context
   |
   v
-Thực thi phần gốc (hoặc lớp around tiếp theo)
+Original body executes (or next around layer)
   |
-  +---- trả về bình thường ----> Có giá trị trả về cho nhánh thành công
+  +---- normal return ---------> Return value exists for success branch
   |                                  |
-  |                                  +--> After returning advice
+  |                                  +--> After-returning advice
   |
-  +---- ném ngoại lệ ----------> Có ngoại lệ thoát ra tại ranh giới
+  +---- throws exception ------> Escaping exception exists at boundary
                                      |
-                                     +--> After throwing advice
+                                     +--> After-throwing advice
 
-Các bước kết thúc/finally của chuỗi advice (nếu được hỗ trợ)
+Advice chain completion/finally steps (if supported)
                  |
                  v
-Bên gọi nhận kết quả hoặc ngoại lệ sau can thiệp
+Caller receives result or exception after intervention
 ```
 
-Sơ đồ khái niệm này không ấn định thứ tự mặc định cho mọi công cụ và không bảo đảm tất cả advice chạy trong mọi tình huống. **Around advice** có thể không gọi tiếp phần gốc; nó cũng có thể thay đổi tham số, kết quả hoặc ngoại lệ nếu giải pháp AOP cho phép.
+This conceptual diagram does not mandate a default order for every tool and does not guarantee all advice runs in every situation. **Around advice** may skip calling the original part; it may also modify arguments, results, or exceptions if the AOP solution permits.
 
-Từ đó rút ra nguyên tắc:
+From this follow practical principles:
 
-- **Before:** hợp lý để dùng metadata tĩnh, giá trị tham số và đối tượng của lần bắt đầu. Không nên đòi “kết quả đã trả” khi thao tác chưa chạy.
-- **After returning:** có thể gắn kết quả với chữ ký và tham số của lần chạy thành công.
-- **After throwing:** có thể gắn ngoại lệ thoát ra với điểm và lần thực thi thất bại.
-- **Around:** có thể thấy nhiều giai đoạn, đo thời lượng hoặc thay đổi luồng; phải xác định rõ hành vi khi không `proceed`.
+- **Before:** suited for static metadata, argument values, and start-time objects. Do not ask for the "returned result" before the operation has run.
+- **After returning:** can correlate the return value with the signature and arguments of a successful run.
+- **After throwing:** can correlate the escaping exception with the point and the failed execution.
+- **Around:** can see multiple stages, measure duration, or alter flow; clearly define behavior when not calling `proceed`.
 
-**Không có kiểu dữ liệu “result hoặc exception” duy nhất trong mọi join-point API.** Kết quả và ngoại lệ thường do advice hoặc cơ chế interception cung cấp ở giai đoạn kết thúc thích hợp.
+**There is no single "result or exception" field across every join-point API.** Outcomes and exceptions are typically supplied by advice or the interception mechanism at the appropriate completion stage.
 
-## 6. Ví dụ Java 17 chạy được: một chữ ký tĩnh, hai ngữ cảnh động
+## 6. Runnable Java 17 Example: One Static Signature, Two Dynamic Contexts
 
-Java thông thường không tự có cú pháp aspect/pointcut thống nhất. Ví dụ dưới đây sử dụng **proxy giao diện của JDK** để quan sát các lời gọi đi qua proxy. `java.lang.reflect.Method` cung cấp một số metadata tương ứng thông tin tĩnh; `target`, `arguments` và kết quả/ngoại lệ của từng lời gọi là phần ngữ cảnh động được handler thu thập.
+Standard Java does not natively include a unified aspect/pointcut syntax. The example below uses a **JDK interface proxy** to observe calls passing through the proxy. `java.lang.reflect.Method` supplies metadata corresponding to static information; `target`, `arguments`, and each call's result/exception are dynamic context collected by the handler.
 
-Đây là **mô hình minh họa interception có giới hạn**, không phải hiện thực của mọi loại join point AOP. Nó chỉ quan sát các lời gọi được chuyển qua proxy đang tạo.
+This is a **limited interception illustration model**, not an implementation of all AOP join point kinds. It only observes calls routed through the created proxy.
 
-Lưu vào `JoinPointContextDemo.java`:
+Save to `JoinPointContextDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -241,14 +241,14 @@ public class JoinPointContextDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac JoinPointContextDemo.java
 java JoinPointContextDemo
 ```
 
-Đầu ra xác định:
+Deterministic output:
 
 ```text
 static: Operation.execute(String,int):String
@@ -263,27 +263,27 @@ outcome: throw IllegalArgumentException: units must be nonnegative
 caller caught: units must be nonnegative
 ```
 
-### 6.1. Giải thích sự khác nhau giữa các dòng
+### 6.1. Explaining Differences Across Output Lines
 
-- Hai lần đều in `static: Operation.execute(String,int):String`. Tại handler, đối tượng `Method` mô tả cùng phương thức giao diện, vì vậy tên, kiểu tham số và kiểu trả về không thay đổi giữa hai lời gọi.
-- `target=DefaultOperation` là loại đối tượng thực được chuyển tiếp tới trong ví dụ; đây là **thông tin runtime** được suy từ `target`. Việc cả hai lần có cùng loại target không biến nó thành chữ ký tĩnh.
-- Mảng tham số `[JOB-7, 2]` và `[BAD, -1]` khác nhau; đây là **ngữ cảnh động**.
-- Sau khi phần nghiệp vụ chạy, kết quả thành công `JOB-7:2` chỉ có ở lần thứ nhất. Lần thứ hai phát sinh `IllegalArgumentException`; handler gỡ lớp bọc `InvocationTargetException` do reflection tạo ra rồi ném lại lỗi gốc.
-- Caller nhận kết quả hoặc bắt ngoại lệ **sau khi** cơ chế chặn hoàn tất phần xử lý của nó.
+- Both runs print `static: Operation.execute(String,int):String`. In the handler, the `Method` object describes the same interface method, so name, parameter types, and return type do not change between the two calls.
+- `target=DefaultOperation` is the actual object type forwarded to in the example; this is **runtime info** inferred from `target`. Having the same target type in both runs does not make it part of the static signature.
+- Argument arrays `[JOB-7, 2]` and `[BAD, -1]` differ; this is **dynamic context**.
+- After business logic runs, the success outcome `JOB-7:2` appears only on the first run. The second run triggers `IllegalArgumentException`; the handler unwraps `InvocationTargetException` produced by reflection and rethrows the original error.
+- The caller receives the result or catches the exception **after** the interception mechanism finishes its handling.
 
-### 6.2. Chính xác thì ví dụ mô phỏng điều gì?
+### 6.2. What Exactly Does the Example Simulate?
 
-Proxy minh họa cách tách **metadata tương đối ổn định** khỏi **dữ liệu theo invocation**. Nó không có bộ pointcut tổng quát, không cho phép mặc nhiên can thiệp vào field access hay mọi lời gọi nội bộ, và `Method` trong handler là phương thức tương ứng trên giao diện proxy, không nhất thiết là mọi metadata của một execution join point trong công cụ weaving thực thụ.
+The proxy illustrates separating **relatively stable metadata** from **per-invocation data**. It lacks a general pointcut engine, cannot automatically intercept field accesses or internal calls, and `Method` in the handler is the method on the proxy's interface—not necessarily all metadata of an execution join point in a full weaving tool.
 
-Cũng không nên suy rằng `getDeclaringClass()` luôn trả về **lớp cài đặt thực tế**. Ở ví dụ này, nó trả `Operation` vì handler nhận `Method` của giao diện; `target.getClass().getSimpleName()` trả `DefaultOperation`. Đây chính là lý do cần phân biệt **declaring type** với **runtime target type**.
+Nor should you infer that `getDeclaringClass()` always returns **the actual implementation class**. In this example it returns `Operation` because the handler receives the interface `Method`; `target.getClass().getSimpleName()` returns `DefaultOperation`. This is precisely why **declaring type** must be separated from **runtime target type**.
 
-### 6.3. Điều không được suy từ kết quả
+### 6.3. What Must Not Be Inferred From the Output
 
-Ví dụ không chứng minh mọi công cụ AOP đều thu được source location, caller object, tên tham số nguồn, giá trị trả về ở before advice, hay toàn bộ ngữ cảnh của cuộc gọi được thực thi bên ngoài proxy. Nó chỉ chứng minh những gì handler JDK đang thực sự quan sát.
+The example does not prove that every AOP tool obtains source locations, caller objects, source parameter names, return values in before advice, or full context of calls executed outside proxies. It only proves what the JDK handler actually observes.
 
-## 7. Static signature, declaring type và runtime target khác nhau thế nào?
+## 7. How Do Static Signature, Declaring Type, and Runtime Target Differ?
 
-Trong Java, tính đa hình khiến cùng một chữ ký nhìn từ bên gọi có thể dẫn tới các hiện thực khác nhau.
+In Java, polymorphism lets the same signature viewed from the caller lead to different implementations.
 
 ```java
 interface Formatter {
@@ -303,75 +303,75 @@ final class LowerFormatter implements Formatter {
 }
 ```
 
-Đoạn trên chỉ minh họa kiểu và cài đặt; không có `main` riêng. Với lời gọi `Formatter formatter = ...; formatter.format("AbC")`:
+The snippet above only illustrates types and implementations; it has no standalone `main`. Given `Formatter formatter = ...; formatter.format("AbC")`:
 
-- Chữ ký quan sát từ kiểu giao diện có thể là `Formatter.format(String):String`.
-- Nếu đối tượng thực là `UpperFormatter`, kết quả là `"ABC"`.
-- Nếu đối tượng thực là `LowerFormatter`, kết quả là `"abc"`.
-- Tùy kiểu join point, thông tin tĩnh có thể gắn với **vị trí lời gọi**, **khai báo trên giao diện** hoặc **điểm thực thi của cài đặt**.
+- The signature observed from the interface type may be `Formatter.format(String):String`.
+- If the actual object is `UpperFormatter`, the result is `"ABC"`.
+- If the actual object is `LowerFormatter`, the result is `"abc"`.
+- Depending on join point kind, static info may attach to **the call site**, **the interface declaration**, or **the implementation's execution point**.
 
-Đừng áp đặt một cách diễn giải duy nhất cho toàn bộ mô hình AOP. Trước khi thiết kế pointcut/advice, phải xác định rõ: **đang quan sát method call hay method execution, và metadata do giải pháp cụ thể trả về mang ngữ nghĩa nào?**
+Do not impose a single interpretation across all AOP models. Before designing pointcuts/advice, clarify: **am I observing method call or method execution, and what semantics does the metadata returned by the specific solution carry?**
 
-### 7.1. Overload và override không giống nhau
+### 7.1. Overloading and Overriding Are Not the Same
 
-- **Overload:** `pay(String)` và `pay(String,long)` có các danh sách kiểu tham số khác nhau; chỉ dùng tên `pay` là không đủ để định danh.
-- **Override:** lớp con ghi đè một phương thức có cùng chữ ký tương ứng; kiểu runtime có thể quyết định phần thực thi thật sự.
-- **Generic/bridge methods:** trình biên dịch Java có thể sinh phương thức cầu nối để giữ ngữ nghĩa đa hình sau type erasure. Công cụ chặn/weaving có thể thấy metadata mức bytecode khác với hình dung ở mã nguồn.
+- **Overload:** `pay(String)` and `pay(String,long)` have different parameter type lists; the name `pay` alone does not uniquely identify a method.
+- **Override:** a subclass overrides a method with a matching signature; the runtime type can determine which implementation actually runs.
+- **Generic/bridge methods:** the Java compiler can generate bridge methods to preserve polymorphism after type erasure. Interception/weaving tools may see bytecode-level metadata different from source expectations.
 
-Vì vậy, đừng xây các chính sách quan trọng chỉ từ chuỗi tên phương thức; hãy hiểu cách xác định chữ ký và điểm thực thi của nền tảng.
+Therefore, do not build critical policies purely on method-name strings; understand how your platform identifies signatures and execution points.
 
-## 8. Đối tượng bên gọi, đối tượng đích và đối tượng hiện tại
+## 8. Caller Object, Target Object, and Current Object
 
-Một mô hình join point có thể phân biệt nhiều vai trò:
+A join point model can distinguish multiple roles:
 
-- **Caller:** thành phần kích hoạt một lời gọi, nếu loại join point cho phép nhận diện.
-- **Current/this object:** đối tượng gắn với phần mã đang chạy ở một phía của điểm thực thi, tùy định nghĩa ngữ nghĩa của công cụ.
-- **Target object:** đối tượng nhận thao tác hoặc đối tượng đích liên quan đến join point.
-- **Proxy/interceptor object:** đối tượng trung gian mà caller có thể thấy ở một số cơ chế triển khai.
+- **Caller:** the component initiating a call, if the join point kind allows identifying it.
+- **Current/`this` object:** the object associated with the currently executing code on one side of the point, depending on tool semantics.
+- **Target object:** the object receiving the operation or the target object associated with the join point.
+- **Proxy/interceptor object:** an intermediary object callers may see in some implementation mechanisms.
 
-Chúng có thể trùng nhau hoặc khác nhau. Với lời gọi `checkoutService.checkout()` bên trong có `gateway.charge()`, `checkoutService` có thể là phía gọi còn `gateway` là đích, trong khi một proxy có thể đứng giữa.
+They may coincide or differ. In `checkoutService.checkout()` calling `gateway.charge()` internally, `checkoutService` can be the calling side while `gateway` is the target, with a proxy possibly sitting in between.
 
-Ví dụ sơ đồ:
+Diagram example:
 
 ```text
 CheckoutService instance X
     |
     | gateway.charge("ORD-7")
     v
-Gateway proxy P (nếu có)
+Gateway proxy P (if present)
     |
-    | chuyển tiếp lời gọi
+    | forwards call
     v
 GatewayImpl instance Y
 ```
 
-Nếu advice nhận được các đối tượng đó, phải biết công cụ mô tả chúng ở **loại join point nào**. Không nên giả định `this`, `target`, proxy và caller luôn là một đối tượng. Ở điểm `static` hoặc một loại sự kiện không gắn với instance, một số vai trò thậm chí không tồn tại.
+If advice receives these objects, know at **which join point kind** the tool defines them. Do not assume `this`, `target`, proxy, and caller are always the same object. At `static` points or non-instance events, some roles do not even exist.
 
-Quan trọng hơn, **identity của đối tượng** khác **loại của đối tượng**: `GatewayImpl` có thể dùng chung cho hàng nghìn lần gọi; từng instance khác nhau vẫn có cùng tên lớp. Đừng dựa vào `toString()` mặc định hoặc địa chỉ bộ nhớ thay cho mã nghiệp vụ/trace ID ổn định.
+More importantly, **object identity** differs from **object type**: `GatewayImpl` can be shared across thousands of calls; distinct instances still share the same class name. Do not rely on default `toString()` or memory addresses instead of stable business IDs or trace IDs.
 
-## 9. Ngữ cảnh kết quả và ngoại lệ không có cùng vòng đời
+## 9. Outcome Context and Exception Context Do Not Share the Same Lifecycle
 
-Cùng một lần thực thi có thể được quan sát tại nhiều giai đoạn:
+A single execution can be observed across multiple stages:
 
 ```text
 Before:
   static  = kind/signature/location
-  dynamic = target + args + context khả dụng
+  dynamic = target + args + available context
 
 Proceed:
-  phần nghiệp vụ gốc chạy
+  original business logic runs
 
 After returning:
-  kết quả trả về + context gắn với lần thực thi
+  return value + context tied to this execution
 
 After throwing:
-  ngoại lệ thoát ra + context gắn với lần thực thi
+  escaping exception + context tied to this execution
 
 After/finally:
-  hành vi kết thúc theo ngữ nghĩa advice của công cụ
+  closing behavior per tool advice semantics
 ```
 
-Ví dụ phương thức:
+Example method:
 
 ```java
 String lookup(int code) {
@@ -382,9 +382,9 @@ String lookup(int code) {
 }
 ```
 
-Đây là đoạn minh họa, không độc lập có `main`. Một advice ở thời điểm trước khi chạy có thể biết `code=-1` và chữ ký, nhưng **chưa có ngoại lệ thoát ra**. Một advice quan sát sau khi ném lỗi có thể biết ngoại lệ `IllegalArgumentException` vì khi đó đường thực thi đã thất bại.
+This is an illustrative snippet without standalone `main`. Advice before execution can know `code=-1` and the signature, yet **no escaping exception exists yet**. Advice observing after throwing can know `IllegalArgumentException` because by then the execution path has failed.
 
-### 9.1. Ngoại lệ được bắt bên trong không phải ngoại lệ thoát khỏi join point
+### 9.1. Internally Caught Exceptions Do Not Escape the Join Point
 
 ```java
 String safeLookup(int code) {
@@ -396,17 +396,17 @@ String safeLookup(int code) {
 }
 ```
 
-Nếu join point đang quan sát là **method execution của `safeLookup`**, nó có thể kết thúc bình thường với `"FALLBACK"`. Ngoại lệ phát sinh tại `lookup` đã được xử lý trước khi thoát khỏi `safeLookup`. Muốn quan sát chính exception handler hay lần thực thi `lookup`, cần điểm can thiệp tương ứng **nếu công cụ hỗ trợ**.
+If the observed join point is **method execution of `safeLookup`**, it can terminate normally with `"FALLBACK"`. The exception raised inside `lookup` was handled before exiting `safeLookup`. To observe the exception handler itself or `lookup`'s execution, you need the corresponding join point **if supported by the tool**.
 
-### 9.2. Advice cũng có thể thay đổi thứ mà lớp ngoài nhìn thấy
+### 9.2. Advice Can Also Change What Outer Layers See
 
-Một around advice có thể bắt ngoại lệ rồi trả fallback, hoặc tự ném ngoại lệ mới. Advice ở vòng ngoài khi đó thấy kết quả/ngoại lệ sau chuyển đổi, có thể khác kết quả/ngoại lệ gốc. Vì thế, khi phân tích **dynamic outcome**, phải xác định **ranh giới đang quan sát**: phần thân nghiệp vụ, một lớp advice bên trong hay toàn bộ chuỗi advice.
+An around advice can catch an exception and return a fallback, or throw a new exception itself. Outer advice then observes the transformed result/exception, which can differ from the original result/exception. Thus, when analyzing **dynamic outcome**, specify **the observed boundary**: the original business body, an inner advice layer, or the full advice chain.
 
-## 10. Điều kiện tĩnh và điều kiện động trong pointcut
+## 10. Static Conditions and Dynamic Conditions in Pointcuts
 
-Một pointcut có thể kết hợp điều kiện dựa trên cấu trúc chương trình và điều kiện dựa trên lần chạy. Cách biểu đạt cụ thể tùy giải pháp AOP.
+A pointcut can combine conditions based on program structure and conditions based on a runtime invocation. Exact expression syntax depends on the AOP solution.
 
-Mã giả (không phải cú pháp Java hoặc cú pháp chung cho mọi công cụ):
+Pseudocode (not Java syntax or universal syntax for every tool):
 
 ```text
 pointcut largeTransfer:
@@ -418,55 +418,55 @@ before largeTransfer(context):
     recordAudit(context.signature, context.arguments)
 ```
 
-Phân tích:
+Analysis:
 
-- `kind == METHOD_EXECUTION` là điều kiện theo **loại join point**, thuộc cấu trúc tĩnh.
-- `signature == ...` là điều kiện **theo chữ ký**.
-- `amount > 1000` là điều kiện **theo giá trị động** của một lần thực thi.
-- `recordAudit` sử dụng cả metadata tĩnh và dữ liệu động.
+- `kind == METHOD_EXECUTION` is a condition on **join point kind**, belonging to static structure.
+- `signature == ...` is a condition **on the signature**.
+- `amount > 1000` is a condition **on a dynamic value** of a single execution.
+- `recordAudit` uses both static metadata and dynamic data.
 
-Cùng một shadow có thể đi qua nhiều lần:
+The same shadow can be traversed multiple times:
 
-| Lần gọi | Chữ ký | Amount | Pointcut có khớp? |
+| Call | Signature | Amount | Does pointcut match? |
 | --- | --- | ---: | --- |
-| #1 | `transfer(String,long)` | 100 | Không |
-| #2 | `transfer(String,long)` | 1001 | Có |
-| #3 | `transfer(String,long)` | 5000 | Có |
+| #1 | `transfer(String,long)` | 100 | No |
+| #2 | `transfer(String,long)` | 1001 | Yes |
+| #3 | `transfer(String,long)` | 5000 | Yes |
 
-Bảng là kết quả **theo quy tắc mã giả** và giả định điểm thực thi đã được công cụ can thiệp. Không phải mọi công cụ đều hỗ trợ chọn join point dựa vào giá trị tham số hoặc tên tham số nguồn.
+The table reflects **the pseudocode rules** and assumes the execution point is intercepted by the tool. Not every tool supports selecting join points by parameter values or source parameter names.
 
-### 10.1. Điều kiện động được kiểm tra khi nào?
+### 10.1. When Are Dynamic Conditions Checked?
 
-Tùy cơ chế, một phần pointcut có thể được xác định lúc biên dịch/nạp mã, nhưng điều kiện phụ thuộc tham số/chủ thể vẫn phải kiểm tra **ở lần chạy liên quan**. Điều này có thể phát sinh chi phí khi điểm tĩnh xuất hiện rất thường xuyên.
+Depending on the mechanism, part of a pointcut may be resolved at compile/load time, while conditions depending on arguments or subjects still must be checked **at the relevant runtime invocation**. This can incur overhead when static points are hit very frequently.
 
-Không nên giả định “pointcut đã khớp một lần” thì mọi invocation sau cũng khớp. Ngược lại, một chính sách có điều kiện động kiểm tra sai thời điểm có thể đọc trạng thái đã thay đổi và tạo ra kết quả khó giải thích.
+Do not assume "the pointcut matched once" means every subsequent invocation will match. Conversely, a policy whose dynamic condition checks at the wrong time can read mutated state and yield confusing results.
 
-### 10.2. Kiểu tham số tĩnh khác giá trị tham số động
+### 10.2. Static Parameter Types Differ From Dynamic Parameter Values
 
-Với chữ ký `save(List<String> items)`:
+For signature `save(List<String> items)`:
 
-- Kiểu khai báo được lưu ở bytecode Java chịu ảnh hưởng của **type erasure**; generic type information có thể cần cơ chế metadata khác để đọc.
-- Giá trị động `items` là **một đối tượng danh sách cụ thể** ở từng invocation, có thể rỗng hoặc có hàng trăm phần tử.
-- Suy ra số phần tử từ **chữ ký** là sai; muốn biết `items.size()` phải quan sát đối tượng ở lần chạy phù hợp.
+- The declared type stored in Java bytecode is affected by **type erasure**; generic type information may require separate metadata access.
+- The dynamic value `items` is **a concrete list object** at each invocation, which may be empty or hold hundreds of elements.
+- Inferring element count from the **signature** is wrong; to know `items.size()`, observe the object at the appropriate runtime invocation.
 
-## 11. Nhiều luồng, đệ quy và trạng thái theo invocation
+## 11. Multithreading, Recursion, and Per-Invocation State
 
-Thông tin tĩnh có thể dùng chung cho vô số lần thực thi, nhưng ngữ cảnh động của mỗi lần phải được quản lý đúng ranh giới.
+Static information can be shared across countless executions, whereas each run's dynamic context must be managed within proper boundaries.
 
-### 11.1. Nhiều luồng dùng cùng phương thức
+### 11.1. Multiple Threads Using the Same Method
 
-Hai thread cùng gọi `transfer`:
+Two threads concurrently call `transfer`:
 
 ```text
 Thread A:  static S  | args ["A", 100]  | start A ------- end A
 Thread B:  static S  | args ["B", 900]  |    start B -------- end B
 ```
 
-Cả hai có thể có chữ ký tĩnh S như nhau. Nhưng trạng thái `startTime`, `requestId`, `outcome` không được đặt trong một biến instance dùng chung rồi ghi đè tùy ý. Nếu không, duration và trace có thể nhầm qua lại giữa các lần gọi.
+Both can share the same static signature S. However, state like `startTime`, `requestId`, and `outcome` must not be placed in a shared instance variable and arbitrarily overwritten. Otherwise, durations and traces can bleed across calls.
 
-Một around advice đồng bộ thường có thể giữ biến local cho từng lời gọi; nếu dùng bộ nhớ dùng chung, cần thiết kế khóa hoặc cấu trúc dữ liệu phù hợp.
+Synchronous around advice can usually keep local variables per call; if shared memory is used, design locks or thread-safe data structures appropriately.
 
-### 11.2. Đệ quy: cùng chữ ký, nhiều frame sống đồng thời
+### 11.2. Recursion: Same Signature, Multiple Live Frames Simultaneously
 
 ```text
 factorial(3)
@@ -477,60 +477,60 @@ factorial(3)
 <- result 6
 ```
 
-Cùng kiểu điểm thực thi `factorial(int)` có nhiều lần xuất hiện lồng nhau. Nếu advice ghi mốc thời gian bằng biến dùng chung, một lần gọi sâu có thể ghi đè lần gọi ngoài. Thông tin động phải được gắn với **đúng invocation/frame**, không chỉ với chữ ký.
+The same `factorial(int)` execution point kind has multiple nested occurrences. If advice stores timestamps in a shared variable, a deeper call overwrites the outer call. Dynamic data must be tied to **the exact invocation/frame**, not merely the signature.
 
-### 11.3. Ngữ cảnh thread-local không luôn đi theo tác vụ
+### 11.3. Thread-Local Context Does Not Always Follow the Task
 
-Một số hệ thống dùng `ThreadLocal` cho trace ID hoặc thông tin tạm thời. Nếu một thao tác chuyển sang worker thread hoặc dùng mô hình bất đồng bộ, context đó **không tự được mang qua mọi ranh giới**. Cần cơ chế truyền ngữ cảnh rõ ràng theo tác vụ nếu thiết kế yêu cầu.
+Some systems use `ThreadLocal` for trace IDs or temporary data. If an operation switches to a worker thread or uses an asynchronous model, that context **does not automatically cross every boundary**. Explicit context propagation per task is required if the design needs it.
 
-## 12. Bất đồng bộ: kết quả trả về khác thời điểm công việc hoàn tất
+## 12. Asynchrony: Method Return Differs From Work Completion
 
-Giả sử một phương thức `startExport()` trả về `CompletableFuture<Report>`:
+Suppose a method `startExport()` returns `CompletableFuture<Report>`:
 
 ```text
-Gọi startExport()
+Call startExport()
    |
    | static = startExport():CompletableFuture
-   | dynamic args = dữ liệu request
+   | dynamic args = request data
    v
-Method return -> Future chưa hoàn tất
+Method return -> Incomplete Future
    |
-   | ... công việc tiếp tục ...
+   | ... work continues ...
    v
-Future hoàn tất với Report hoặc lỗi
+Future completes with Report or error
 ```
 
-Nếu join point là **method execution của `startExport`**, advice sau khi phương thức trả về có thể chỉ thấy **đối tượng Future**, không thấy báo cáo cuối cùng. Ngoại lệ từ tác vụ bất đồng bộ có thể được biểu diễn trong Future thay vì thoát trực tiếp khỏi phương thức khởi tạo.
+If the join point is **method execution of `startExport`**, advice after the method returns may only see **the Future object**, not the final report. Exceptions from the asynchronous task may be represented inside the Future rather than escaping directly from the initiating method.
 
-Muốn ghi nhận kết quả cuối cùng, cần quan sát thêm ranh giới completion của tác vụ (callback/completion stage hoặc điểm phù hợp khác). Không được đánh đồng:
+To record the final outcome, also observe the task's completion boundary (completion stage/callback or another suitable point). Never equate:
 
-- **Return value động của method execution:** đối tượng Future.
-- **Kết quả động của tác vụ bất đồng bộ:** giá trị Report hoặc lỗi ở thời điểm hoàn thành về sau.
+- **Dynamic return value of method execution:** the Future object.
+- **Dynamic outcome of the asynchronous task:** the Report value or error at completion later.
 
-Điều này cũng ảnh hưởng tới đo thời gian, log và truyền ngữ cảnh qua luồng.
+This also impacts timing, logging, and propagating context across threads.
 
-## 13. Dữ liệu tĩnh không bảo đảm lúc chạy sẽ can thiệp được
+## 13. Static Data Does Not Guarantee Runtime Interception
 
-Một hệ thống AOP có thể thực hiện weaving khi biên dịch, khi nạp mã hoặc chặn lời gọi tại thời điểm chạy. Các phương thức này không có cùng tập join point.
+An AOP system can perform compile-time weaving, load-time weaving, or runtime call interception. These approaches do not share the same join point set.
 
-- **Compile-time weaving:** mã thực thi có thể đã được kết hợp với advice khi tạo bản build.
-- **Load-time weaving:** mã có thể được thay đổi khi thành phần được nạp.
-- **Runtime interception:** lời gọi có thể cần đi qua đối tượng trung gian cụ thể.
+- **Compile-time weaving:** executable code may already have advice combined at build time.
+- **Load-time weaving:** code may be transformed as components load.
+- **Runtime interception:** calls may need to traverse a specific intermediary object.
 
-Một tình huống dễ nhầm: phản xạ Java có thể đọc metadata của `method.execute()`, nhưng nếu ứng dụng gọi trực tiếp `target.execute()` mà không đi qua proxy ở ví dụ, handler **không chạy**, cho dù chữ ký vẫn tồn tại.
+An easy point of confusion: Java reflection can read metadata of `method.execute()`, yet if the application invokes `target.execute()` directly without going through the proxy in the example, the handler **does not run**, even though the signature exists.
 
-Vậy cần phân biệt hai câu hỏi:
+Thus separate two questions:
 
-1. **Điểm này mô tả được bằng metadata hay không?**
-2. **Cơ chế AOP hiện tại có thực sự can thiệp được ở đường chạy này hay không?**
+1. **Can this point be described by metadata?**
+2. **Can the current AOP mechanism actually intervene on this runtime path?**
 
-Chỉ câu thứ hai mới trả lời chuyện advice có chạy trong invocation đang xét. Các biến thể như self-invocation, gọi từ mã thư viện, code được nạp động hoặc điểm field access cần được xác minh riêng theo công cụ.
+Only the second answers whether advice runs for the invocation in question. Variants such as self-invocation, library calls, dynamically loaded code, or field accesses must be verified separately per tool.
 
-## 14. Dùng static information và dynamic context để logging, audit, metrics
+## 14. Using Static Information and Dynamic Context for Logging, Auditing, and Metrics
 
-### 14.1. Thiết kế một bản ghi có cấu trúc
+### 14.1. Designing a Structured Record
 
-Một bản ghi quan sát hữu ích có thể tách phần định danh điểm thực thi và phần dữ liệu theo lần gọi:
+A useful observation record can separate execution-point identity from per-call data:
 
 ```json
 {
@@ -546,109 +546,109 @@ Một bản ghi quan sát hữu ích có thể tách phần định danh điểm
 }
 ```
 
-Đây là **mẫu dữ liệu minh họa**, không phải đầu ra của một API mặc định. `durationMs` và `correlationId` phải do ứng dụng/cơ chế đo tạo ra, không phải cứ có join point là tự phát sinh.
+This is an **illustrative data sample**, not output from a default API. `durationMs` and `correlationId` must be generated by the application/measurement mechanism, not automatically produced merely because a join point exists.
 
-Thông thường nên dùng:
+In general, use:
 
-- Metadata tĩnh để **phân nhóm** theo phương thức, loại điểm, thành phần.
-- Dynamic context để **liên kết lần gọi**, đếm thành công/thất bại và đo thời lượng.
-- Một định danh correlation riêng để gắn các log thuộc cùng yêu cầu/tác vụ.
-- Bộ nhãn metrics có cardinality kiểm soát được; không dùng các giá trị ngẫu nhiên như từng request ID làm nhãn metrics có số lượng vô hạn.
+- Static metadata to **group** by method, point kind, and component.
+- Dynamic context to **correlate invocations**, count successes/failures, and measure duration.
+- A dedicated correlation ID to link logs belonging to the same request/task.
+- Metric label sets with bounded cardinality; avoid using unbounded values such as per-request IDs as metric labels.
 
-### 14.2. Bảo vệ dữ liệu nhạy cảm
+### 14.2. Protecting Sensitive Data
 
-Các tham số và kết quả động có thể chứa mật khẩu, token, dữ liệu cá nhân hoặc thông tin thanh toán. Một aspect tự động `toString()` toàn bộ `args` hoặc `result` có thể vô tình làm rò rỉ dữ liệu.
+Dynamic parameters and results can contain passwords, tokens, personal data, or payment details. Advice that automatically calls `toString()` on all `args` or `result` can inadvertently leak data.
 
-Do đó cần:
+Therefore:
 
-1. Chỉ ghi các trường phục vụ mục đích quan sát đã xác định.
-2. Loại bỏ hoặc che dữ liệu nhạy cảm trước khi ghi.
-3. Giới hạn độ dài và cấu trúc của bản ghi để tránh dữ liệu quá lớn, vòng tham chiếu hoặc `toString()` ném lỗi.
-4. Xác định vòng đời và quyền truy cập dữ liệu log.
-5. Không để telemetry thay đổi hợp đồng nghiệp vụ chỉ vì một bản ghi bị lỗi, trừ khi chính sách hệ thống có chủ ý yêu cầu như vậy.
+1. Log only fields serving defined observability goals.
+2. Exclude or mask sensitive data before writing.
+3. Limit record size and depth to prevent oversized payloads, circular references, or `toString()` throwing errors.
+4. Define log retention lifecycles and access controls.
+5. Do not let telemetry break business contracts solely because logging failed, unless system policy intentionally requires it.
 
-### 14.3. Phân biệt metadata tĩnh với giá trị được suy diễn
+### 14.3. Distinguishing Static Metadata From Inferred Values
 
-Tên tệp/dòng, chữ ký và kiểu join point là những thông tin gắn với cấu trúc mã. Nhưng việc gắn nhãn `status=success` có thể phụ thuộc vào cách ứng dụng hiểu “thành công”: trả về bình thường chưa chắc đồng nghĩa giao dịch phân tán đã được hoàn tất ở hệ thống bên ngoài.
+File/line names, signatures, and join point kinds attach to code structure. Yet labeling `status=success` can depend on how the application defines "success": returning normally does not automatically mean a distributed transaction committed in an external system.
 
-Advice cần chọn **ranh giới nghiệp vụ đúng** trước khi suy diễn trạng thái động thành một sự kiện nghiệp vụ.
+Advice must pick **the right business boundary** before inferring dynamic state into a business event.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-**“Static information chỉ là tên phương thức.”** Chưa đủ. Cần xét loại join point, chữ ký, kiểu khai báo, vị trí mã và những metadata khác nếu phù hợp.
+**"Static information is just the method name."** Insufficient. Consider join point kind, signature, declaring type, code location, and other metadata as appropriate.
 
-**“Đối tượng target là một phần của chữ ký tĩnh.”** Thường sai. Chữ ký chỉ mô tả phương thức/kiểu; đối tượng đích cụ thể là dữ liệu của invocation. Kiểu runtime cũng có thể khác declaring type.
+**"The target object is part of the static signature."** Usually false. A signature only describes method/type; the concrete target object is invocation data. Runtime type can also differ from declaring type.
 
-**“Một shadow ứng với đúng một lần advice chạy.”** Sai. Một vị trí mã có thể chạy không lần nào, nhiều lần hoặc đệ quy; pointcut động còn có thể lọc một số lần.
+**"One shadow corresponds to exactly one advice run."** False. A code location can execute zero, many, or recursive times; dynamic pointcuts can also filter certain runs.
 
-**“Before advice đã biết kết quả và ngoại lệ.”** Không theo nghĩa thông thường. Kết quả và lỗi thoát ra chỉ biết khi phần được quan sát đã diễn ra, trừ các giá trị giả lập/tiên đoán của chính advice.
+**"Before advice already knows the result and exception."** Not in the ordinary sense. Results and escaping errors are known only once the observed work runs, unless mocked/predicted by the advice itself.
 
-**“Có source location trong mã nguồn thì lúc chạy luôn đọc được vị trí ấy.”** Không bảo đảm. Tùy debug metadata, công cụ, cách tạo và biến đổi mã.
+**"If a source location exists in source code, runtime can always read that location."** Not guaranteed. Depends on debug metadata, tools, code generation, and transformations.
 
-**“Method call và method execution có cùng bộ ngữ cảnh.”** Không nhất thiết. Phía gọi và phía thân thực thi có thể có vai trò đối tượng, vị trí tĩnh và thông tin khác nhau.
+**"Method call and method execution share the exact same context."** Not necessarily. Calling side and execution body side can have different object roles, static locations, and available info.
 
-**“Mọi giá trị runtime đều là trường bắt buộc của JoinPoint API.”** Không. Thread context, duration, correlation ID hoặc kết quả hoàn tất bất đồng bộ có thể cần cơ chế riêng.
+**"Every runtime value is a mandatory field of a JoinPoint API."** False. Thread context, duration, correlation ID, or async completion results may require separate mechanisms.
 
-**“Metadata của phương thức chứng minh advice đã chạy.”** Sai. Phải kiểm tra điểm có nằm trong phạm vi weaving/interception và có khớp pointcut khi chạy hay không.
+**"Method metadata proves advice ran."** False. Verify whether the point is inside weaving/interception scope and matches the pointcut at runtime.
 
-**“Ghi tất cả args/result sẽ giúp debug tốt nhất.”** Không an toàn và có thể rất tốn kém. Nên chọn lọc/che dữ liệu và kiểm soát độ lớn.
+**"Logging all args/results gives the best debugging."** Unsafe and potentially very expensive. Selectively filter/mask data and bound sizes.
 
-## 16. Cách tự kiểm chứng trên một chương trình
+## 16. How to Self-Verify on a Program
 
-Khi cần phân tích thông tin tĩnh và động của một join point cụ thể, thực hiện theo thứ tự:
+When analyzing static and dynamic information of a specific join point, proceed in order:
 
-1. **Chọn đúng loại điểm:** method call, execution, constructor, field access… tùy công cụ.
-2. **Xác định thông tin tĩnh:** chữ ký đầy đủ, declaring type, loại join point, vị trí mã nếu có.
-3. **Liệt kê những giá trị động thật sự có sẵn:** đối tượng, args, kết quả/ngoại lệ và context theo từng thời điểm advice.
-4. **Phân biệt phía gọi và phía đích:** đặc biệt khi có interface, override, proxy hoặc nhiều đường gọi.
-5. **Đánh giá pointcut:** điều kiện tĩnh có chọn đúng shadow; điều kiện động có chọn đúng invocation.
-6. **Kiểm tra đường thực thi:** điểm đã được weaving/chặn thật chưa; có đường gọi trực tiếp hoặc nội bộ bỏ qua interception không.
-7. **Thử ít nhất hai invocation khác dữ liệu:** kiểm tra static metadata ổn định và dynamic values tương ứng.
-8. **Thử đường ngoại lệ và bất đồng bộ nếu có:** xác minh advice nhận điều gì ở từng giai đoạn.
-9. **Thử đồng thời/đệ quy nếu liên quan:** tránh trộn trạng thái của các lần gọi.
+1. **Choose the right point kind:** method call, execution, constructor, field access... depending on the tool.
+2. **Identify static info:** full signature, declaring type, join point kind, code location if available.
+3. **List actually available dynamic values:** objects, args, results/exceptions, and context at each advice stage.
+4. **Separate caller side and target side:** especially with interfaces, overrides, proxies, or multiple call paths.
+5. **Evaluate the pointcut:** static conditions select the right shadows; dynamic conditions select the right invocations.
+6. **Check the execution path:** is the point actually woven/intercepted; are there direct or internal calls bypassing interception?
+7. **Test at least two invocations with different data:** verify static metadata stays stable while dynamic values match each call.
+8. **Test exception and async paths if applicable:** verify what advice receives at each stage.
+9. **Test concurrency/recursion if relevant:** avoid mixing per-call state.
 
-Bảng kiểm thử minh họa:
+Illustrative test table:
 
-| Ca | Static metadata | Dynamic context | Kỳ vọng |
+| Case | Static metadata | Dynamic context | Expectation |
 | --- | --- | --- | --- |
-| `execute("X",1)` | Cùng signature | Args X,1; trả kết quả | Truy xuất được dữ liệu riêng lần X |
-| `execute("Y",2)` | Cùng signature | Args Y,2; trả kết quả | Không lẫn với lần X |
-| `execute("BAD",-1)` | Cùng signature | Args BAD,-1; ngoại lệ | Quan sát đúng đường lỗi |
-| Lời gọi qua đường khác | Có thể cùng signature | Invocation khác | Advice chỉ chạy nếu đường đó được hỗ trợ |
-| Hai lời gọi đồng thời | Metadata dùng chung | Context khác nhau | Không lẫn dữ liệu |
-| Future chưa hoàn thành | Signature trả Future | Return là Future | Không báo tác vụ hoàn tất sớm |
+| `execute("X",1)` | Same signature | Args X,1; returns result | Accesses data specific to run X |
+| `execute("Y",2)` | Same signature | Args Y,2; returns result | Does not mix with run X |
+| `execute("BAD",-1)` | Same signature | Args BAD,-1; exception | Observes error path accurately |
+| Call via another path | May share signature | Different invocation | Advice runs only if that path is supported |
+| Two concurrent calls | Shared metadata | Separate contexts | Data does not interleave |
+| Incomplete Future | Signature returns Future | Return is Future | Does not report task completion prematurely |
 
-## 17. Câu hỏi tự luyện
+## 17. Practice Questions
 
-**1. Hai lần gọi cùng một phương thức có thể có static information khác nhau không?**
+**1. Can two calls to the same method have different static information?**
 
-Nếu chúng là cùng loại join point ở cùng vị trí/định nghĩa tĩnh thì phần metadata tương ứng thường giống nhau; tuy nhiên hai **method-call shadows ở vị trí khác nhau** hoặc khác phần khai báo/điểm thực thi có thể có thông tin tĩnh khác. Phải xác định đang so sánh *đúng loại điểm* và *đúng vị trí* nào.
+If they are the same join point kind at the same static location/definition, the corresponding metadata is generally identical; however, two **method-call shadows at different locations** or differing declarations/execution points can have different static information. Specify *which exact point kind* and *which location* are being compared.
 
-**2. Nếu một biến có kiểu `Formatter` nhưng trỏ tới `UpperFormatter`, đâu là dữ liệu tĩnh và động?**
+**2. If a variable has type `Formatter` but points to `UpperFormatter`, what is static data and what is dynamic data?**
 
-Kiểu/chữ ký được dùng để mô tả điểm gọi có thể dựa trên `Formatter.format(String)` ở phía mã gọi. Đối tượng runtime `UpperFormatter` là ngữ cảnh động. Nếu quan sát điểm **execution** của phần cài đặt, metadata tĩnh của điểm đó có thể gắn với `UpperFormatter.format(String)`.
+The type/signature describing the call site may be based on `Formatter.format(String)` on the calling side. The runtime `UpperFormatter` object is dynamic context. If observing the **execution** point of the implementation, static metadata of that point may attach to `UpperFormatter.format(String)`.
 
-**3. Một pointcut chọn phương thức `transfer(String,long)` khi amount > 1000. Hai lần gọi 100 và 5000 có cùng static signature nhưng advice chạy mấy lần?**
+**3. A pointcut selects `transfer(String,long)` when `amount > 1000`. Two calls with 100 and 5000 share the same static signature—how many times does advice run?**
 
-Theo quy tắc giả định, advice chỉ chạy ở lần 5000 **nếu** join point được hỗ trợ và pointcut thực sự đánh giá giá trị động như mô tả.
+Under the hypothetical rule, advice runs only on the 5000 call **if** the join point is supported and the pointcut truly evaluates dynamic values as described.
 
-**4. Vì sao after-returning trên phương thức trả Future không bảo đảm biết kết quả cuối cùng của tác vụ?**
+**4. Why does `after-returning` on a Future-returning method not guarantee knowing the task's final outcome?**
 
-Vì tại thời điểm phương thức trả về, Future có thể chưa hoàn tất. Đây là kết quả của *method execution*, khác với giá trị/lỗi của công việc được Future biểu diễn về sau.
+Because when the method returns, the Future may not have completed yet. That is the result of *method execution*, distinct from the value/error of the work the Future represents later.
 
-**5. Vì sao không nên lưu một biến `currentArgument` chung trong aspect cho mọi lần gọi?**
+**5. Why should you not store a shared `currentArgument` variable inside an aspect for all calls?**
 
-Vì nhiều invocation có thể đồng thời hoặc lồng nhau; trạng thái chung có thể bị ghi đè, dẫn tới ngữ cảnh sai. Cần lưu theo invocation/tác vụ hoặc đồng bộ đúng mục đích.
+Because multiple invocations can run concurrently or nested; shared state can be overwritten, leading to wrong context. Store per invocation/task or synchronize purposefully.
 
-**6. Nếu hệ thống đọc được `Method.getName()` nhưng advice không chạy, điều gì cần kiểm tra?**
+**6. If the system can read `Method.getName()` yet advice does not run, what needs checking?**
 
-Cần kiểm tra mô hình join point, pointcut, đường đi qua proxy/weaving, phạm vi lớp được áp dụng, điều kiện động và thứ tự/khả năng dừng của các advice bên ngoài. Đọc metadata chưa đủ chứng minh đường gọi bị chặn.
+Check the join point model, pointcut, path through proxy/weaving, scope of applied classes, dynamic conditions, and ordering/short-circuiting of outer advice. Reading metadata alone does not prove the call path was intercepted.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Đối với một join point, hãy luôn nhìn theo **hai tầng bổ sung**:
+For any join point, always view it across **two complementary layers**:
 
-- **Thông tin tĩnh** định danh loại điểm thực thi, cấu trúc/chữ ký, kiểu khai báo và vị trí trong mã khi có. Nó giúp xác định *điểm nào có khả năng được chọn* và hỗ trợ mô tả pointcut.
-- **Ngữ cảnh động** gắn với *mỗi lần điểm ấy thực sự diễn ra*: đối tượng, tham số, trạng thái, kết quả, ngoại lệ và những thông tin quan sát theo thời gian phù hợp. Nó giúp aspect ứng xử/ghi nhận đúng cho từng invocation.
+- **Static information** identifies the execution point kind, structure/signature, declaring type, and code location when available. It determines *which points are candidates for selection* and supports expressing pointcuts.
+- **Dynamic context** belongs to *each time that point actually occurs*: objects, parameters, state, results, exceptions, and relevant timing observations. It enables the aspect to act/record accurately per invocation.
 
-Một vị trí tĩnh có thể phát sinh nhiều lần chạy, hai lần chạy cùng chữ ký có thể có đối tượng và kết quả khác nhau, và không phải mọi đường gọi đều được cơ chế AOP can thiệp. Hiểu rõ ranh giới **static shadow — dynamic occurrence — pointcut — advice — weaving** giúp xây dựng aspect chính xác, kiểm thử được và không làm mất ngữ nghĩa nghiệp vụ.
+One static location can spawn many runtime runs, two runs with the same signature can have different objects and outcomes, and not every call path is intercepted by AOP. Clearly understanding the **static shadow — dynamic occurrence — pointcut — advice — weaving** boundaries helps build accurate, testable aspects that preserve business semantics.

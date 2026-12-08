@@ -1,63 +1,63 @@
-# Quy ước ngoại lệ, null, tài nguyên và log
+# Exception, Null, Resource, and Logging Conventions
 
-Một dịch vụ Java trả `null` khi không tìm thấy báo cáo. Một dịch vụ khác ném `IllegalStateException` cho cùng tình huống. Khi ghi tệp thất bại, lớp thứ ba bắt mọi ngoại lệ, ghi log “đã có lỗi” rồi trả về như thể công việc thành công. Người gọi phải tự nhớ quy ước của từng lớp, còn người vận hành không thể biết bản ghi lỗi nào là nguyên nhân gốc.
+One Java service returns `null` when a report is not found. Another service throws `IllegalStateException` in the same situation. When writing a file fails, a third class catches every exception, logs "an error occurred", and returns as if the job succeeded. Callers must memorize each class's convention, while operators cannot tell which log record reflects the root cause.
 
-Những lựa chọn này không chỉ là sở thích viết mã. Chúng quyết định **người gọi hiểu hợp đồng ra sao, ai chịu trách nhiệm khôi phục sau lỗi, tài nguyên có được giải phóng không và hệ thống có đủ bằng chứng để điều tra hay không**.
+These choices are not merely coding preferences. They determine **how callers understand contracts, who is responsible for error recovery, whether resources are released, and whether the system captures enough evidence to investigate**.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chúng ta học những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Ở chương **Quy ước và nhất quán**, bài này trình bày cách thống nhất bốn nhóm quyết định thường xuất hiện trên ranh giới giữa các thành phần: **ngoại lệ, giá trị thiếu, vòng đời tài nguyên và ghi log**.
+In the **CODE_QUALITY_FUNDAMENTALS** module, we learn the properties that determine whether source code is **reliable, understandable, and changeable**. In the **Conventions and Consistency** chapter, this lesson shows how to align four sets of decisions that frequently appear at component boundaries: **exceptions, missing values, resource lifecycles, and logging**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **đầu vào sai**, **trường hợp không tìm thấy theo hợp đồng**, **từ chối nghiệp vụ** và **sự cố kỹ thuật** để chọn cách báo lỗi phù hợp.
-- Định nghĩa nhất quán khi nào Java API chấp nhận `null`, trả về `Optional` hoặc collection rỗng, và khi nào cần từ chối dữ liệu ngay tại ranh giới.
-- Xác định **ai tạo, ai sở hữu, ai đóng** một tài nguyên; dùng `try-with-resources` mà không vô tình đóng tài nguyên do người gọi sở hữu.
-- Ghi log đúng mức, đúng ranh giới, đủ ngữ cảnh nhưng không lộ bí mật hoặc ghi trùng cùng một lỗi.
-- Áp dụng các quy ước trong một ví dụ Java 17 có kiểm thử JUnit 5 và nhận diện những đánh đổi cần được nhóm thống nhất.
+- Distinguish **invalid input**, **contractual not-found cases**, **business rejections**, and **technical failures** to choose appropriate error reporting.
+- Consistently define when Java APIs accept `null`, return `Optional` or empty collections, and when data must be rejected right at the boundary.
+- Determine **who creates, owns, and closes** a resource; use `try-with-resources` without accidentally closing caller-owned resources.
+- Log at the right level, at the right boundary, with sufficient context while neither leaking secrets nor duplicating the same error.
+- Apply these conventions in a Java 17 example with JUnit 5 tests and identify trade-offs a team must agree on.
 
-## 1. Quy ước là một phần của hợp đồng
+## 1. Conventions Are Part of the Contract
 
-Hợp đồng của một phương thức không chỉ gồm kiểu tham số và kiểu trả về. Người gọi cần biết **đầu vào hợp lệ là gì, trường hợp nào là kết quả bình thường, trường hợp nào là lỗi, tài nguyên nào sẽ còn mở sau lời gọi và điều gì được ghi nhận khi thất bại**.
+A method's contract is more than parameter types and return type. Callers need to know **what inputs are valid, what counts as a normal outcome, what counts as an error, which resources remain open after the call, and what is recorded on failure**.
 
-Xem cùng một nhu cầu “tìm báo cáo theo mã”:
+Look at the same requirement "find a report by ID":
 
 ~~~java
-Report findById(String id);                  // Có trả null không?
-Optional<Report> findById(String id);        // Không tìm thấy là trường hợp bình thường?
-Report requireById(String id);               // Không tìm thấy có ném ngoại lệ?
+Report findById(String id);                  // Can it return null?
+Optional<Report> findById(String id);        // Is not-found a normal outcome?
+Report requireById(String id);               // Does not-found throw an exception?
 ~~~
 
-Ba chữ ký có thể hợp lý trong ba bối cảnh. Điều gây vấn đề là **không công bố rõ hợp đồng** hoặc đổi cách xử lý ngẫu nhiên giữa những thành phần tương tự.
+All three signatures can make sense in three different contexts. What causes trouble is **failing to publish the contract clearly** or switching handling randomly across similar components.
 
-| Điều cần thống nhất | Câu hỏi của người gọi | Hệ quả nếu mơ hồ |
+| Area to align | Caller's question | Consequence of ambiguity |
 | --- | --- | --- |
-| Ngoại lệ và lỗi | Lỗi nào có thể xảy ra? Tôi xử lý hay cho lan lên? | Bắt sai loại lỗi, nuốt lỗi, trả thành công giả |
-| `null` và vắng dữ liệu | `null` là hợp lệ, chưa có dữ liệu hay lập trình sai? | `NullPointerException` bất ngờ, nhầm “không có” với “thất bại” |
-| Tài nguyên | Phương thức có đóng stream/connection của tôi không? | Rò rỉ, dùng tài nguyên đã đóng, tranh chấp vòng đời |
-| Log | Ai ghi lỗi, ghi mức nào, có chứa dữ liệu nhạy cảm không? | Log trùng, thiếu ngữ cảnh, rò rỉ thông tin |
+| Exceptions and errors | Which errors can happen? Do I handle them or let them propagate? | Catching wrong error types, swallowing errors, returning false success |
+| `null` and absence | Is `null` valid, data absent, or a programming error? | Unexpected `NullPointerException`, confusing "missing" with "failed" |
+| Resources | Does the method close my stream/connection? | Leaks, using closed resources, lifecycle conflicts |
+| Logging | Who logs errors, at what level, and does it expose sensitive data? | Duplicate logs, missing context, information leaks |
 
-Một nhóm có thể có hơn một quy tắc nếu **ranh giới khác nhau**. Chẳng hạn, tầng HTTP ánh xạ ngoại lệ thành mã trạng thái, trong khi tầng nghiệp vụ có thể trả một kiểu kết quả. Nhất quán không đồng nghĩa **mọi phương thức đều phải dùng cùng một ngoại lệ hoặc cùng một kiểu trả về**. Nó có nghĩa các lựa chọn có lý do, có tài liệu và được áp dụng nhất quán trong phạm vi tương ứng.
+A team can have more than one rule across **different boundaries**. For instance, the HTTP layer maps exceptions to status codes, whereas the business layer might return a result type. Consistency does not mean **every method must use the exact same exception or return type**. It means choices have rationale, documentation, and consistent application within their respective scope.
 
-## 2. Quy ước ngoại lệ: phân loại trước khi bắt
+## 2. Exception Conventions: Classify Before Catching
 
-Trong Java, ngoại lệ có thể là **checked exception** (ví dụ `IOException`, thường phải khai báo hoặc xử lý) hoặc **unchecked exception** (ví dụ `IllegalArgumentException`, `IllegalStateException`). Đây là cơ chế ngôn ngữ, **không phải** sự phân loại hoàn chỉnh giữa lỗi người dùng, lỗi nghiệp vụ và lỗi hệ thống.
+In Java, exceptions can be **checked exceptions** (such as `IOException`, usually declared or handled) or **unchecked exceptions** (such as `IllegalArgumentException`, `IllegalStateException`). This is a language mechanism, **not** a complete classification between user errors, business rejections, and system failures.
 
-Một cách phân loại để thảo luận trong nhóm:
+A classification for team discussion:
 
-| Tình huống | Ý nghĩa | Cách thể hiện có thể phù hợp |
+| Situation | Meaning | Potentially suitable representation |
 | --- | --- | --- |
-| Tham số sai điều kiện cục bộ | Người gọi vi phạm tiền điều kiện | `IllegalArgumentException`; `NullPointerException` cho tham số bắt buộc bị `null` |
-| Không tìm thấy dữ liệu trong thao tác tìm kiếm | Vắng dữ liệu là khả năng được dự kiến | `Optional.empty()` |
-| Không tìm thấy dữ liệu mà thao tác yêu cầu bắt buộc phải có | Không thể hoàn tất thao tác | Ngoại lệ có tên rõ, ví dụ `ReportNotFoundException`, hoặc kiểu kết quả thất bại |
-| Từ chối theo chính sách | Ví dụ hết chỗ, đơn hàng không được phép hủy | Kiểu kết quả/từ chối nghiệp vụ hoặc ngoại lệ theo hợp đồng |
-| Không đọc/ghi được tệp, mạng lỗi | Hạ tầng không thực hiện được thao tác | `IOException` hoặc một ngoại lệ tầng ứng dụng có giữ nguyên nguyên nhân |
-| Trạng thái đối tượng vi phạm điều kiện thao tác | Thao tác không hợp lệ với trạng thái hiện tại | `IllegalStateException` khi đúng ngữ nghĩa |
-| Lỗi lập trình bất ngờ | Bất biến bị phá vỡ, sai giả định | Để lỗi được phát hiện và sửa, không đổi tùy tiện thành kết quả bình thường |
+| Parameter violates local condition | Caller violated precondition | `IllegalArgumentException`; `NullPointerException` for required `null` parameters |
+| Data not found in a search operation | Absence is an expected possibility | `Optional.empty()` |
+| Missing data required by an operation | Operation cannot complete | Clearly named exception, e.g., `ReportNotFoundException`, or failure result type |
+| Rejection by business policy | E.g., out of stock, order cannot be cancelled | Business result/rejection type or exception per contract |
+| File read/write error, network failure | Infrastructure could not perform operation | `IOException` or application-layer exception preserving cause |
+| Object state violates operation precondition | Operation invalid for current state | `IllegalStateException` when semantically accurate |
+| Unexpected programming error | Broken invariant, wrong assumption | Let error surface and get fixed; do not turn into normal output |
 
-### Không dùng ngoại lệ làm đường đi “bình thường” khi có hợp đồng rõ hơn
+### Do Not Use Exceptions as the "Normal" Path When a Clearer Contract Exists
 
-Ví dụ, kho dữ liệu có thể dùng:
+For example, a repository can use:
 
 ~~~java
 public interface ReportRepository {
@@ -65,27 +65,27 @@ public interface ReportRepository {
 }
 ~~~
 
-Với phương thức **tìm**, không có báo cáo là một kết quả tự nhiên. Ngược lại, thao tác **xuất một báo cáo được yêu cầu** có thể coi “không tồn tại” là một thất bại và chuyển nó thành `ReportNotFoundException`. Đây là hai hợp đồng khác nhau, không mâu thuẫn.
+For a **find** method, having no report is a natural result. Conversely, an operation to **export a requested report** may treat "does not exist" as a failure and translate it into `ReportNotFoundException`. These are two distinct contracts, not a contradiction.
 
-Nếu hệ thống có nhiều lý do từ chối nghiệp vụ mà người dùng cần xử lý, kiểu kết quả `Success`/`Rejected(reason)` có thể rõ ràng hơn việc dùng ngoại lệ cho mọi lý do. Nhưng không nên dựng một hệ thống kiểu kết quả phức tạp chỉ để thay thế một lỗi đơn giản đã có quy ước ổn định.
+If a system has multiple business rejection reasons that callers must handle, a `Success`/`Rejected(reason)` result type can be clearer than exceptions for every reason. Yet do not build a complex result-type hierarchy just to replace a simple error that already has a stable convention.
 
-### Bắt đúng nơi có thể xử lý
+### Catch Only Where You Can Handle
 
-Một khối `catch` nên có mục đích rõ: **khôi phục**, **chuyển đổi thành hợp đồng của ranh giới**, **dọn dẹp có kiểm soát** hoặc **bổ sung ngữ cảnh mà không làm mất nguyên nhân**.
+A `catch` block should have a clear purpose: **recover**, **translate to the boundary's contract**, **perform controlled cleanup**, or **add context without losing the cause**.
 
-Không nên viết:
+Avoid writing:
 
 ~~~java
 try {
     exportReport();
 } catch (Exception ignored) {
-    // Giả vờ công việc đã hoàn tất.
+    // Pretend the job completed.
 }
 ~~~
 
-Đoạn này có thể biến lỗi đọc dữ liệu, lỗi ghi tệp và lỗi lập trình thành một đường thành công giả, khiến dữ liệu bị thiếu nhưng hệ thống không báo.
+This snippet can turn data-read errors, file-write failures, and programming bugs into a false success path, leaving data missing while the system stays silent.
 
-Nếu cần chuyển ngoại lệ hạ tầng sang ngoại lệ của dịch vụ, hãy giữ **cause**:
+When translating an infrastructure exception to a service exception, preserve **cause**:
 
 ~~~java
 public final class ReportExportException extends RuntimeException {
@@ -103,23 +103,23 @@ try {
 }
 ~~~
 
-Hai đoạn trên minh họa **mẫu chuyển đổi**, không phải các hàm đầy đủ độc lập của ví dụ ở phần sau. Việc bọc `IOException` chỉ hợp lý nếu ranh giới mới có hợp đồng thống nhất dùng `ReportExportException`. Nếu tầng gọi vẫn xử lý `IOException` được, có thể khai báo `throws IOException` và để nó đi lên; bọc một cách máy móc chỉ làm mất phân biệt lỗi.
+These two snippets illustrate a **translation pattern**, not standalone functions from the later example. Wrapping `IOException` only makes sense if the new boundary has a consistent contract using `ReportExportException`. If the calling layer can handle `IOException`, you can declare `throws IOException` and let it propagate; mechanical wrapping only obscures error distinctions.
 
-**Không bắt `Throwable` hoặc `Error` như một cơ chế xử lý nghiệp vụ thông thường.** Với `InterruptedException`, không được vô tình nuốt tín hiệu gián đoạn: nếu chuyển thành unchecked exception trong trường hợp phù hợp, cần khôi phục cờ bằng `Thread.currentThread().interrupt()` trước khi chuyển.
+**Do not catch `Throwable` or `Error` as a routine business-handling mechanism.** For `InterruptedException`, never accidentally swallow the interrupt signal: if converting to an unchecked exception where appropriate, restore the flag via `Thread.currentThread().interrupt()` beforehand.
 
-## 3. `null`: “không có” hay “không hợp lệ”?
+## 3. `null`: "Absent" or "Invalid"?
 
-Một giá trị `null` có thể mang nhiều cách hiểu: người gọi chưa cung cấp, kết quả chưa tồn tại, không áp dụng hoặc lỗi chưa được báo. **Cùng một giá trị nhưng nhiều ý nghĩa** khiến người đọc phải đoán.
+A `null` value can carry multiple interpretations: caller omitted it, result does not exist yet, not applicable, or an unreported error. **One value carrying multiple meanings** forces readers to guess.
 
-Với một API Java mới, có thể cân nhắc quy ước:
+For a new Java API, consider these conventions:
 
-1. **Tham số bắt buộc:** từ chối `null` ở ranh giới, thường với `Objects.requireNonNull`.
-2. **Tìm kiếm có thể không có kết quả:** trả `Optional<T>` nếu sự vắng mặt là một phần tự nhiên của hợp đồng.
-3. **Tập hợp không có phần tử:** thường trả collection rỗng, không trả `null`.
-4. **Dữ liệu đầu vào ngoài hệ thống:** phân biệt *trường không có*, *trường có giá trị `null`* và *trường rỗng* theo hợp đồng JSON/API, không tự gộp ba trạng thái.
-5. **API kế thừa đang cho phép `null`:** tôn trọng tương thích hiện có hoặc thay đổi bằng kế hoạch chuyển đổi; không “dọn” ngay mà không xem tác động.
+1. **Required parameters:** reject `null` at the boundary, typically with `Objects.requireNonNull`.
+2. **Searches that may find nothing:** return `Optional<T>` when absence is a natural part of the contract.
+3. **Collections with zero elements:** typically return an empty collection, not `null`.
+4. **External input data:** distinguish *field omitted*, *field set to `null`*, and *empty field* per the JSON/API contract without collapsing the three states.
+5. **Legacy APIs already allowing `null`:** respect existing compatibility or migrate on a plan; do not "clean up" abruptly without checking impact.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.List;
@@ -148,54 +148,54 @@ public final class CustomerDirectory {
 }
 ~~~
 
-Đây là **đoạn minh họa quy ước**: các kiểu `CustomerRepository` và `Customer` cần có định nghĩa của dự án. Phương thức `find` từ chối mã không hợp lệ, nhưng `Optional.empty()` có thể có nghĩa là mã hợp lệ về hình thức nhưng không tìm thấy. `findActiveCustomers` trả danh sách rỗng khi không có khách nào, đồng thời `List.copyOf` không chấp nhận phần tử `null` và tạo kết quả không thể sửa qua API.
+This snippet **illustrates the convention**: types `CustomerRepository` and `Customer` require project definitions. `find` rejects invalid IDs, while `Optional.empty()` can mean a syntactically valid ID that was not found. `findActiveCustomers` returns an empty list when no active customers exist, and `List.copyOf` rejects `null` elements while producing an unmodifiable result.
 
-### Dùng `Optional` đúng ngữ cảnh
+### Use `Optional` in the Right Context
 
-`Optional<T>` phù hợp khi **kết quả trả về có thể vắng mặt theo hợp đồng**:
+`Optional<T>` fits when **a return value can contractually be absent**:
 
 ~~~java
 Optional<Report> report = repository.findById("R-42");
 report.ifPresent(this::displayReport);
 ~~~
 
-Nhưng `Optional` không phải vật thay thế mặc định cho mọi tham số, trường dữ liệu hoặc collection. Một trường bắt buộc nên được khai báo và kiểm tra như trường bắt buộc; một tập hợp không có phần tử nên là danh sách rỗng nếu quy tắc nói vậy.
+However, `Optional` is not a default replacement for every parameter, field, or collection. A required field should be declared and validated as required; a collection with no items should be an empty list when rules specify so.
 
-Không làm như sau nếu “không tìm thấy” và “database đang lỗi” là hai trạng thái cần phân biệt:
+Do not write the following when "not found" and "database down" must be distinguished:
 
 ~~~java
 try {
     return repository.findById(reportId);
 } catch (Exception ex) {
-    return Optional.empty(); // Sai: biến sự cố thành "không có".
+    return Optional.empty(); // Wrong: turns an outage into "absent".
 }
 ~~~
 
-Sự cố kỹ thuật phải được xử lý theo hợp đồng lỗi, không tự động biến thành “không tìm thấy”. Tương tự, không dùng `null` như một kết quả thay thế cho việc phải xử lý thất bại thật.
+Technical failures must follow the error contract rather than silently becoming "not found". Likewise, never use `null` as a substitute for properly handling real failures.
 
-### Nullable annotations có ích nhưng không thay runtime checks
+### Nullable Annotations Help, Yet Do Not Replace Runtime Checks
 
-Tùy dự án, các annotation như `@Nullable` và `@NonNull` có thể giúp IDE hoặc công cụ phân tích phát hiện việc gọi sai. Tuy nhiên, chúng thuộc các thư viện và quy ước khác nhau, nên cần thống nhất **một bộ annotation được hỗ trợ** và cách công cụ hiểu chúng. Annotation không tự động kiểm tra mọi lời gọi lúc chạy. Ở ranh giới nhận dữ liệu từ HTTP hoặc nguồn không tin cậy, validation thực tế vẫn cần thiết.
+Depending on the project, annotations such as `@Nullable` and `@NonNull` can help IDEs or static analyzers catch misuse. However, they belong to different libraries and conventions, so standardize on **one supported annotation set** and how tooling interprets it. Annotations do not automatically enforce runtime checks on every call. At boundaries receiving HTTP or untrusted input, real runtime validation remains essential.
 
-## 4. Tài nguyên: ai tạo thì ai đóng?
+## 4. Resources: Who Creates, Who Closes?
 
-Tài nguyên như file stream, kết nối mạng, reader/writer, transaction và executor có **vòng đời**, không chỉ có giá trị dữ liệu. Nếu mở ra mà không đóng, hệ thống có thể cạn file descriptor, giữ kết nối quá lâu hoặc không đẩy hết dữ liệu ra đích.
+Resources such as file streams, network connections, readers/writers, transactions, and executors have **lifecycles**, not just data values. Opening without closing can exhaust file descriptors, hold connections too long, or fail to flush output to disk.
 
-Một quy ước quan trọng:
+A vital convention:
 
-**Thành phần tạo ra tài nguyên thường chịu trách nhiệm giải phóng nó, trừ khi hợp đồng thể hiện rõ quyền sở hữu được chuyển giao.**
+**The component that creates a resource is normally responsible for releasing it, unless the contract explicitly transfers ownership.**
 
-| Tình huống | Ai thường chịu trách nhiệm đóng? | Điều cần công bố |
+| Situation | Who normally closes it? | What to publish |
 | --- | --- | --- |
-| Phương thức tự gọi `Files.newBufferedWriter(...)` | Chính phương thức | Đóng/flush khi kết thúc, kể cả khi lỗi |
-| Phương thức nhận `OutputStream` do người gọi truyền | Thường là người gọi | Callee có được đóng stream không? |
-| Repository cấp một `Stream<T>` gắn với kết nối DB | Tùy hợp đồng repository | Stream có giữ connection mở và ai giải phóng |
-| Một pool kết nối được tạo khi khởi động ứng dụng | Thành phần quản lý vòng đời ứng dụng | Khi nào pool bị đóng và ai được dùng chung |
-| Một transaction phục vụ một thao tác nghiệp vụ | Ranh giới transaction | Điều kiện commit, rollback và đóng tài nguyên |
+| Method calls `Files.newBufferedWriter(...)` itself | The method itself | Close/flush upon completion, even on error |
+| Method receives an `OutputStream` passed by caller | Usually the caller | Is the callee allowed to close the stream? |
+| Repository returns a `Stream<T>` tied to a DB connection | Depends on repository contract | Does the stream keep the connection open and who closes it? |
+| Connection pool created at application startup | Application lifecycle manager | When the pool closes and who shares it |
+| A transaction serving one business operation | Transaction boundary | Commit, rollback, and resource-closing conditions |
 
-Điều cần tránh là **đóng tài nguyên do người gọi còn cần sử dụng**, hoặc trả về tài nguyên mở mà không nói ai phải đóng.
+What to avoid is **closing a resource the caller still needs**, or returning an open resource without stating who must close it.
 
-### Dùng `try-with-resources` cho tài nguyên mình sở hữu
+### Use `try-with-resources` for Resources You Own
 
 ~~~java
 import java.io.BufferedWriter;
@@ -215,75 +215,75 @@ void writeLines(Path target, List<String> lines) throws IOException {
 }
 ~~~
 
-`BufferedWriter` thực thi `AutoCloseable`. Java gọi `close()` khi rời khối, kể cả lúc `write` ném ngoại lệ; việc đóng còn flush bộ đệm theo hợp đồng của writer. Nhưng **đóng tài nguyên có thể tự phát sinh lỗi** và file có thể đã được ghi một phần trước đó. `try-with-resources` bảo đảm thực hiện bước đóng theo cơ chế ngôn ngữ, không bảo đảm toàn bộ xuất tệp là một transaction nguyên tử.
+`BufferedWriter` implements `AutoCloseable`. Java calls `close()` upon exiting the block, even if `write` throws; closing also flushes the buffer per the writer's contract. Yet **closing a resource can itself fail** and the file may already be partially written. `try-with-resources` guarantees the language-level close step—not that the entire file export is an atomic transaction.
 
-Nếu thân khối và `close()` đều ném ngoại lệ, Java giữ lỗi chính trong ngoại lệ được ném ra và có thể gắn lỗi phát sinh lúc đóng vào **suppressed exceptions**. Khi điều tra một lỗi khó, `getSuppressed()` có thể cung cấp thông tin quan trọng; không nên thay thế toàn bộ lỗi bằng một thông điệp chung làm mất dấu vết.
+If both the block body and `close()` throw exceptions, Java keeps the primary error in the thrown exception and attaches close-time errors as **suppressed exceptions**. When investigating tricky failures, `getSuppressed()` can provide vital clues; do not replace the entire exception with a generic message that erases traces.
 
-### Không tự ý đóng tài nguyên nhận từ người gọi
+### Do Not Arbitrarily Close Resources Received From Callers
 
 ~~~java
 void writeMessage(OutputStream destination, String message)
         throws IOException {
     destination.write(message.getBytes(StandardCharsets.UTF_8));
-    // Không tự đóng destination: người gọi còn sở hữu stream.
+    // Do not close destination: caller still owns the stream.
 }
 ~~~
 
-Nếu phương thức muốn nhận quyền sở hữu và tự đóng `destination`, hợp đồng phải ghi điều đó rõ ràng. Việc bao một `OutputStream` do người gọi sở hữu vào `BufferedWriter` rồi dùng `try-with-resources` sẽ **đóng luôn stream nền** khi wrapper được đóng, trừ khi dùng thiết kế chuyên biệt xử lý quyền sở hữu. Cần quyết định từ đầu, không dựa vào suy đoán.
+If a method wants to take ownership and close `destination`, the contract must state so explicitly. Wrapping a caller-owned `OutputStream` in a `BufferedWriter` inside `try-with-resources` will **close the underlying stream too** when the wrapper closes, unless handled via a dedicated ownership design. Decide upfront rather than guessing.
 
-## 5. Log: ghi sự kiện hữu ích, không ghi mọi thứ
+## 5. Logging: Record Useful Events, Not Everything
 
-Log phục vụ **chẩn đoán, quan sát và vận hành**. Nó không thay thế kết quả trả về hay cơ chế xử lý lỗi. Một dòng log hữu ích cần cho biết **điều gì xảy ra, ở đâu, với điều kiện nào đủ để điều tra** nhưng không tạo thêm rủi ro bảo mật.
+Logging serves **diagnostics, observability, and operations**. It does not replace return values or error handling. A helpful log line tells **what happened, where, and under what conditions to investigate**, without introducing security risks.
 
-Gợi ý quy ước mức độ log (có thể điều chỉnh theo hệ thống):
+Suggested log-level conventions (adaptable per system):
 
-| Mức / loại | Khi nào phù hợp | Ví dụ |
+| Level / kind | When appropriate | Examples |
 | --- | --- | --- |
-| DEBUG / FINE | Chi tiết kỹ thuật phục vụ điều tra, có thể bật/tắt | Quyết định nhánh xử lý, thời gian chờ, chỉ số không nhạy cảm |
-| INFO | Sự kiện hoạt động bình thường đáng quan sát | Job xuất báo cáo hoàn tất, thay đổi trạng thái quan trọng |
-| WARN / WARNING | Bất thường có thể xử lý nhưng đáng chú ý | Từ chối do vi phạm chính sách, retry nhiều lần (tùy lưu lượng) |
-| ERROR / SEVERE | Thao tác quan trọng thất bại, cần xử lý hoặc cảnh báo | Không ghi được tệp, mất kết nối hệ thống bắt buộc |
-| Audit record | Sự kiện có yêu cầu truy vết, kiểm soát truy cập và lưu giữ riêng | Ai phê duyệt thao tác nhạy cảm, quyết định quyền truy cập |
+| DEBUG / FINE | Technical detail for investigation, toggleable | Branch decisions, wait durations, non-sensitive metrics |
+| INFO | Notable normal operational events | Export job finished, major state transitions |
+| WARN / WARNING | Handled anomalies worth noting | Policy rejection, multiple retries (volume-dependent) |
+| ERROR / SEVERE | Critical operation failed, needs attention or alerting | Unable to write file, lost required dependency connection |
+| Audit record | Events needing traceability, access control, separate retention | Who approved a sensitive action, access decisions |
 
-Tên mức phụ thuộc framework: `java.util.logging` có `FINE`, `INFO`, `WARNING`, `SEVERE`; SLF4J thường dùng `DEBUG`, `INFO`, `WARN`, `ERROR`. Không cần mọi dự án dùng cùng thư viện, nhưng **cần thống nhất ngữ nghĩa và cách thu thập trong chính dự án**.
+Level names depend on the framework: `java.util.logging` uses `FINE`, `INFO`, `WARNING`, `SEVERE`; SLF4J commonly uses `DEBUG`, `INFO`, `WARN`, `ERROR`. Not every project needs the same library, yet **semantics and collection must be consistent within the project**.
 
-### Ghi tại nơi chịu trách nhiệm xử lý
+### Log Where Responsibility for Handling Lives
 
-Giả sử repository ném `IOException`, service bắt và ghi một stack trace rồi ném lại, controller lại ghi stack trace lần nữa, còn tầng HTTP cũng ghi lỗi. **Một sự cố có thể xuất hiện thành ba hoặc bốn “lỗi”** trong hệ thống log, làm người trực khó xác định số sự cố thực.
+Suppose a repository throws `IOException`, a service catches and logs a stack trace then rethrows, a controller logs the stack trace again, and the HTTP layer logs the error too. **A single failure can appear as three or four "errors"** in logs, making it hard for on-call operators to count real incidents.
 
-Một nguyên tắc hữu ích là: **thành phần thấp cung cấp ngoại lệ có ý nghĩa và nguyên nhân đầy đủ; ranh giới chịu trách nhiệm xử lý hoặc báo lỗi ghi log với bối cảnh vận hành thích hợp**. Nếu một lớp trung gian log để bổ sung thông tin thật sự cần thiết, phải thống nhất tránh lặp cùng stack trace tại các tầng khác.
+A useful principle: **lower components provide meaningful exceptions with full causes; the boundary responsible for handling or reporting logs with appropriate operational context**. If an intermediate layer logs to add genuinely necessary context, align on avoiding duplicate stack traces across layers.
 
-Không ghi mọi lỗi đầu vào như lỗi hệ thống nghiêm trọng. Một mã báo cáo không tồn tại có thể chỉ là kết quả nghiệp vụ thường gặp; ghi mức `SEVERE` cho mỗi request như vậy sẽ gây nhiễu cảnh báo. Ngược lại, một lỗi ghi tệp lặp lại có thể là sự cố đáng theo dõi.
+Do not log every input error as a severe system failure. A non-existent report ID may just be a normal business outcome; logging `SEVERE` on every such request creates alert noise. Conversely, repeated file-write failures are worth tracking.
 
-### Ngữ cảnh có ích và dữ liệu không nên ghi
+### Useful Context vs. Data Not to Log
 
-Một bản ghi vận hành thường có ích khi mang theo **mã sự kiện, correlation/trace ID, tên thao tác, thời gian, môi trường/phiên bản và loại lỗi** theo nhu cầu điều tra.
+An operational log entry is typically helpful when it carries **event code, correlation/trace ID, operation name, timestamp, environment/version, and error category** as needed for investigation.
 
-Tránh đưa thẳng vào log:
+Avoid placing directly into logs:
 
-- Mật khẩu, access token, API key, cookie xác thực hoặc chuỗi kết nối chứa bí mật.
-- Nội dung báo cáo, dữ liệu cá nhân hoặc dữ liệu thanh toán không cần thiết cho mục đích log.
-- Toàn bộ request body hoặc header chỉ vì gặp lỗi.
-- Chuỗi không tin cậy được dùng để tự dựng định dạng log mà không xử lý phù hợp, làm nội dung giả dòng hoặc giả trường log.
+- Passwords, access tokens, API keys, auth cookies, or connection strings containing secrets.
+- Report contents, personal data, or payment details unnecessary for logging purposes.
+- Full request bodies or headers simply because an error occurred.
+- Untrusted strings used to format log lines without sanitization, allowing fake lines or fake fields.
 
-**Stack trace cũng có thể chứa đường dẫn, tham số hoặc thông điệp từ hệ thống ngoài.** Quyết định log toàn bộ exception cần đi cùng chính sách truy cập, che dữ liệu và thời hạn lưu giữ log.
+**Stack traces can also contain file paths, arguments, or messages from external systems.** Decisions to log full exceptions must accompany log access controls, redaction, and retention limits.
 
-Nếu cần audit cho hành vi nhạy cảm, dùng cơ chế audit được thiết kế riêng cho yêu cầu truy vết và chống sửa trái phép; log ứng dụng thông thường không tự đáp ứng đầy đủ mục tiêu audit.
+When auditing sensitive actions is required, use an audit mechanism built specifically for traceability and tamper resistance; standard application logs do not inherently satisfy audit requirements.
 
-## 6. Ví dụ xuyên suốt: xuất báo cáo ra tệp
+## 6. End-to-End Example: Exporting a Report to a File
 
-Giả sử một ứng dụng có thao tác xuất báo cáo văn bản với **hợp đồng giả định**:
+Suppose an application exports a text report with a **hypothetical contract**:
 
-- `reportId` bắt buộc, không được `null` hoặc rỗng.
-- Tìm báo cáo trong repository; trường hợp không có báo cáo là một kết quả có thể xảy ra của việc tìm.
-- Khi yêu cầu **xuất** một báo cáo không tồn tại, thao tác bị từ chối bằng một ngoại lệ có tên rõ.
-- Lỗi mở, ghi hoặc đóng tệp được báo cho tầng gọi như `IOException`.
-- Dịch vụ tạo writer thì phải đóng writer đó, kể cả khi gặp lỗi.
-- Dịch vụ không tự ghi log mỗi lần ném lỗi; ranh giới ứng dụng chịu trách nhiệm ghi log và ánh xạ phản hồi.
+- `reportId` is required, neither `null` nor blank.
+- Look up the report in the repository; having no report is a possible outcome of lookup.
+- When asked to **export** a non-existent report, reject with a clearly named exception.
+- Errors opening, writing, or closing the file surface to callers as `IOException`.
+- When the service creates a writer, it must close that writer even on error.
+- The service does not log every time it throws; the application boundary handles logging and response mapping.
 
-Các đoạn sau dùng **Java 17 trở lên**. Khi đưa vào dự án thực tế, các kiểu `public` cần đặt trong tệp Java phù hợp. Ví dụ chỉ tập trung vào bốn quy ước của bài; đường dẫn đầu ra giả định **đã được thành phần đáng tin cậy lựa chọn**, không lấy trực tiếp từ đường dẫn do người dùng ngoài gửi.
+The snippets below use **Java 17+**. In a real project, `public` types belong in matching Java files. The example focuses purely on the lesson's four conventions; the output path is assumed to be **chosen by a trusted component**, not taken directly from external user input.
 
-### 6.1. Giá trị báo cáo và repository
+### 6.1. Report Value and Repository
 
 ~~~java
 import java.util.List;
@@ -296,7 +296,7 @@ public record Report(List<String> lines) {
 }
 ~~~
 
-`Report` chứa các dòng văn bản. `List.copyOf` tạo danh sách không thể sửa qua API và từ chối phần tử `null`. Vì phần tử là `String` (bất biến), người gọi không thể sửa nội dung dòng thông qua một tham chiếu được chia sẻ. Nếu bài toán thật có cấu trúc dòng phức tạp và có thể sửa, cần xem xét sao chép hoặc kiểu giá trị riêng.
+`Report` holds lines of text. `List.copyOf` produces a list unmodifiable via the API and rejects `null` elements. Since elements are `String` (immutable), callers cannot mutate line contents via a shared reference. If a real problem had complex mutable line structures, consider defensive copying or dedicated value types.
 
 ~~~java
 import java.util.Optional;
@@ -306,9 +306,9 @@ public interface ReportRepository {
 }
 ~~~
 
-Repository trả `Optional.empty()` cho trường hợp **không tìm thấy** đã được dự kiến. Lỗi kết nối hoặc truy vấn hạ tầng phải theo hợp đồng lỗi riêng của adapter; không được tự động biến mọi lỗi thành `Optional.empty()`.
+The repository returns `Optional.empty()` for expected **not-found** cases. Connection or query failures must follow the adapter's error contract; never turn all failures into `Optional.empty()`.
 
-### 6.2. Ngoại lệ có ý nghĩa
+### 6.2. Meaningful Exception
 
 ~~~java
 public final class ReportNotFoundException extends RuntimeException {
@@ -318,9 +318,9 @@ public final class ReportNotFoundException extends RuntimeException {
 }
 ~~~
 
-Ở ví dụ này, không gắn mã báo cáo vào thông điệp lỗi để tránh vô tình đẩy một định danh nhạy cảm sang các tầng log không kiểm soát. Nếu dự án cần mã phục vụ điều tra, nên quản lý theo chính sách dữ liệu và ngữ cảnh log, không mặc định cho mọi exception chứa toàn bộ input.
+In this example, the report ID is omitted from the error message to avoid accidentally leaking a sensitive identifier into uncontrolled log layers. If a project needs the ID for investigation, manage it under data policy and log context rather than putting raw inputs into every exception by default.
 
-### 6.3. Dịch vụ quản lý tài nguyên và lỗi
+### 6.3. Service Managing Resources and Errors
 
 ~~~java
 import java.io.BufferedWriter;
@@ -358,21 +358,21 @@ public final class ReportExportService {
 }
 ~~~
 
-Những quyết định có thể đọc ngay từ mã:
+Decisions directly readable from the code:
 
-1. **Tiền điều kiện:** mã trống bị từ chối trước khi tìm repository; đường dẫn `null` bị từ chối trước khi tạo writer.
-2. **Vắng dữ liệu:** repository có thể trả `Optional.empty()`, còn tác vụ xuất chuyển nó thành `ReportNotFoundException` vì không thể hoàn tất thao tác.
-3. **I/O:** phương thức công bố `throws IOException`, không biến lỗi ghi tệp thành thành công giả.
-4. **Quyền sở hữu:** chính phương thức tạo writer và đóng bằng `try-with-resources`.
-5. **Log:** service không ghi cùng một ngoại lệ ở nhiều chỗ; tầng xử lý request/job có thể bổ sung ngữ cảnh và ghi nhận theo quy ước vận hành.
+1. **Preconditions:** blank IDs are rejected before querying the repository; `null` paths are rejected before creating a writer.
+2. **Absence:** the repository may return `Optional.empty()`, while the export operation translates it into `ReportNotFoundException` because it cannot complete.
+3. **I/O:** the method declares `throws IOException`, never turning write failures into false success.
+4. **Ownership:** the method creates the writer and closes it via `try-with-resources`.
+5. **Logging:** the service avoids logging the same exception across layers; the request/job handler adds context and logs per operational convention.
 
-**Giới hạn của ví dụ:** `Files.newBufferedWriter` với tùy chọn mặc định có thể tạo tệp mới hoặc ghi đè nội dung tệp đang tồn tại. Nếu ghi lỗi giữa chừng, tệp đích có thể chứa một phần dữ liệu. Với yêu cầu xuất tệp phải **nguyên tử**, cần thiết kế thêm bước ghi tệp tạm, đồng bộ dữ liệu nếu cần, di chuyển tệp theo khả năng hỗ trợ của hệ thống tệp và quy tắc khôi phục. Không được hiểu `try-with-resources` là bảo đảm giao dịch cho filesystem.
+**Limitations of the example:** `Files.newBufferedWriter` with default options can create a new file or overwrite an existing file's content. If a mid-write failure occurs, the target file may hold partial data. If file export must be **atomic**, design an extra step to write a temp file, sync data if needed, move the file as supported by the filesystem, and handle recovery. Never mistake `try-with-resources` for a filesystem transaction guarantee.
 
-Đường dẫn do client gửi cũng có thể tạo rủi ro truy cập sai phạm vi. Ví dụ trên giả định `destination` đã được chọn ở tầng đáng tin cậy; hệ thống thật phải kiểm tra quyền ghi, vùng lưu trữ cho phép và chính sách ghi đè.
+Client-supplied paths can also create out-of-scope access risks. The example assumes `destination` was selected by a trusted layer; real systems must verify write permissions, allowed storage directories, and overwrite policies.
 
-## 7. Kiểm thử hợp đồng với JUnit 5
+## 7. Testing the Contract With JUnit 5
 
-Một bộ test nên kiểm tra **đầu vào hợp lệ, đầu vào sai, dữ liệu không tồn tại và lỗi I/O**. Ví dụ JUnit Jupiter dùng `@TempDir` để mỗi test có thư mục riêng:
+A test suite should verify **valid input, invalid input, missing data, and I/O failure**. JUnit Jupiter example using `@TempDir` so each test gets an isolated directory:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -454,13 +454,13 @@ class ReportExportServiceTest {
 }
 ~~~
 
-Các expected values xuất phát từ **hợp đồng đã mô tả**, không tự tính bằng đúng thuật toán của phương thức xuất. `@TempDir` giúp giảm rủi ro test cùng dùng một tệp cố định. Test cố ý chọn đường dẫn có thư mục cha không tồn tại để kiểm tra lỗi I/O được lan truyền; đây là trường hợp cụ thể, không chứng minh mọi loại lỗi ghi tệp đều được kiểm tra.
+Expected values come from **the described contract**, not by recomputing with the export method's own algorithm. `@TempDir` reduces the risk of tests sharing one fixed file. The test intentionally picks a path with a missing parent directory to verify `IOException` propagation; that is a specific case and does not prove every write error is covered.
 
-Test không cần gọi `close()` thủ công: kiểm tra việc dùng `try-with-resources` là phần review mã, còn integration test có thể kiểm chứng hành vi khi hệ thống tệp có sự cố và tệp ghi dở. Với kết nối database hoặc tài nguyên hạ tầng khác, cần các kiểm thử ở ranh giới tương ứng; fake repository không chứng minh adapter thật đóng connection đúng.
+Tests do not call `close()` manually: verifying `try-with-resources` is part of code review, while integration tests can check filesystem failure and partial-write behavior. For database connections or other infrastructure resources, run tests at their respective boundaries; fake repositories do not prove real adapters close connections properly.
 
-## 8. Đưa log về ranh giới xử lý, không làm mất lỗi
+## 8. Moving Logging to the Handling Boundary Without Losing Errors
 
-Giả sử job là một ranh giới vận hành có `traceId` đã được tạo từ nguồn đáng tin cậy. Job handler có thể lựa chọn mức log và chuyển thất bại theo chính sách của ứng dụng.
+Suppose a job acts as an operational boundary receiving a `traceId` generated by a trusted source. The job handler can pick log levels and propagate failures per application policy.
 
 ~~~java
 import java.io.IOException;
@@ -498,83 +498,83 @@ public final class ExportJobHandler {
 }
 ~~~
 
-Ở đây, handler ghi một bản ghi cho từng kết quả xử lý có ý nghĩa, còn service không ghi log trùng. Nếu handler ném tiếp ngoại lệ lên scheduler/controller và tầng trên cũng có quy ước ghi stack trace, nhóm cần quyết định **nơi nào là điểm ghi lỗi cuối cùng**. Đoạn mã này giả định `traceId` đã được chuẩn hóa và an toàn để đưa vào log; trong hệ thống thật không nên tin giá trị chứa ký tự điều khiển hoặc nội dung do người dùng tự chọn.
+Here, the handler writes one log record per meaningful outcome while the service avoids duplicate logging. If the handler rethrows up to a scheduler/controller that also has a stack-trace logging rule, the team must decide **where the final error-logging point is**. This snippet assumes `traceId` is already normalized and safe to log; real systems must never trust values containing control characters or arbitrary user content.
 
-Tương tự, việc truyền `ex` cho `LOG.log` có thể khiến message/cause/stack trace được ghi. Phải đánh giá chính sách bảo mật log và cách exception của adapter mang dữ liệu nhạy cảm trước khi áp dụng trực tiếp ở hệ thống thật.
+Likewise, passing `ex` to `LOG.log` can cause messages, causes, and stack traces to be logged. Evaluate log security policies and whether adapter exceptions carry sensitive data before applying directly in production.
 
-### Ghi log không phải xử lý lỗi
+### Logging Is Not Error Handling
 
-Một bản ghi `SEVERE` không làm thao tác thất bại được phục hồi, không rollback dữ liệu, không retry và không thông báo người dùng một cách có kiểm soát. Những hành vi này cần được quy định **riêng**.
+A `SEVERE` log record does not recover a failed operation, roll back data, retry, or notify users cleanly. Those behaviors must be defined **separately**.
 
-Với job có thể thử lại, handler hoặc scheduler phải biết lỗi nào được phép retry, có khả năng tạo tệp trùng/ghi đè không và cách xác định một thao tác đã hoàn tất. Nếu retry không có idempotency hoặc cơ chế kiểm tra trạng thái, cùng một lỗi có thể tạo tác dụng phụ nhiều lần. Quy ước logging tốt giúp điều tra nhưng không thay thế thiết kế retry an toàn.
+For retryable jobs, the handler or scheduler must know which errors are safe to retry, whether duplicate/overwritten files are possible, and how to detect completion. Without idempotency or state checks, retries after a single failure can repeat side effects multiple times. Good logging conventions aid investigation yet do not replace safe retry design.
 
-## 9. Các quy ước phải thống nhất với nhau
+## 9. Conventions Must Align With One Another
 
-Bốn chủ đề không thể tách rời:
+The four topics cannot be separated:
 
 ~~~text
-          Đầu vào & trạng thái
+          Inputs & state
                   |
-          null / Optional / validate
+        null / Optional / validate
                   |
-             Thao tác nghiệp vụ
+           Business operation
                   |
           +-------+--------+
           |                |
-       Thành công       Thất bại
+       Success          Failure
           |                |
-     Đóng tài nguyên   Giữ nguyên cause
+    Close resources   Preserve cause
           |                |
           +-------+--------+
                   |
-          Ranh giới xử lý
-          ghi log / phản hồi
+          Handling boundary
+         log / error response
 ~~~
 
-Một thiết kế không nhất quán thường có những tổ hợp như:
+Inconsistent designs often exhibit combinations like:
 
-- Trả `null` khi database timeout → người gọi tưởng “không có dữ liệu”.
-- Ghi log lỗi nhưng trả success → monitoring ghi thất bại trong khi API báo thành công.
-- Bắt ngoại lệ, thoát sớm mà không đóng stream → tài nguyên rò rỉ đúng khi hệ thống đang gặp lỗi.
-- Đóng stream do người gọi sở hữu → một thao tác “tiện lợi” gây lỗi cho phần xử lý tiếp theo.
-- Ném ngoại lệ không có cause, nhưng log ở từng tầng → vừa mất bằng chứng gốc vừa tạo nhiều bản ghi trùng.
+- Returning `null` on database timeout -> callers assume "no data".
+- Logging an error yet returning success -> monitoring records failure while the API reports success.
+- Catching an exception and returning early without closing streams -> resources leak right when the system is failing.
+- Closing a caller-owned stream -> a "helpful" step breaks downstream processing.
+- Throwing exceptions without cause while logging at every layer -> loses root evidence while creating duplicate logs.
 
-Chất lượng đến từ **hợp đồng đầu vào, lỗi, tài nguyên và quan sát cùng hướng về một ý nghĩa**. Khi người bảo trì nhìn thấy `Optional.empty()`, họ phải biết đó là dữ liệu không tồn tại theo hợp đồng; khi thấy `IOException`, họ phải biết thao tác I/O không hoàn tất; khi thấy log `export_io_failed`, họ phải truy vết được một lần xử lý thật sự bị lỗi.
+Quality comes from **input, error, resource, and observability contracts pointing to the same meaning**. When maintainers see `Optional.empty()`, they should know it means missing data per contract; when they see `IOException`, they should know I/O failed; when they see `export_io_failed` in logs, they should trace one genuine failed run.
 
-## 10. Chọn quy ước phù hợp theo ranh giới
+## 10. Choosing Conventions by Boundary
 
-Một số quyết định nên được nhóm ghi ngắn gọn, không nhất thiết thành tài liệu dài:
+Some decisions should be recorded briefly by the team, not necessarily as lengthy manuals:
 
-| Ranh giới | Quy ước có thể chọn | Điểm cần xem lại khi thay đổi |
+| Boundary | Candidate convention | What to re-check on change |
 | --- | --- | --- |
-| API Java công khai | `null` bắt buộc bị từ chối; absence dùng `Optional` khi phù hợp | Khả năng tương thích của người gọi hiện có |
-| Domain/service | Kết quả nghiệp vụ khác với sự cố hạ tầng | Định nghĩa lại trạng thái, lỗi và cơ chế retry |
-| Repository | “Không tìm thấy” khác “không đọc được dữ liệu” | Adapter thật có giữ đúng phân biệt không |
-| I/O adapter | Tài nguyên được tạo tại adapter và đóng đúng phạm vi | Streaming, pooling, transaction |
-| HTTP/controller | Ngoại lệ được ánh xạ thành mã lỗi và nội dung công khai | Tránh rò rỉ thông tin, ổn định lỗi API |
-| Job/scheduler | Lỗi nào retry được, lỗi nào cần dừng/cảnh báo | Idempotency, dữ liệu ghi dở, giới hạn retry |
-| Logging/observability | Mã sự kiện, trace ID, mức log và chính sách che dữ liệu | Dữ liệu nhạy cảm, retention, cảnh báo trùng |
+| Public Java API | Required `null` rejected; absence via `Optional` when fitting | Existing caller compatibility |
+| Domain/service | Business outcomes distinct from infrastructure failures | Redefining states, errors, and retry rules |
+| Repository | "Not found" distinct from "cannot read data" | Does the real adapter preserve that distinction? |
+| I/O adapter | Resources created at adapter and closed in scope | Streaming, pooling, transactions |
+| HTTP/controller | Exceptions mapped to stable error codes and public payloads | Avoid info leaks; keep error API stable |
+| Job/scheduler | Which errors retry vs. stop/alert | Idempotency, partial writes, retry limits |
+| Logging/observability | Event codes, trace ID, log levels, redaction rules | Sensitive data, retention, duplicate alerts |
 
-**Đừng thay đổi quy ước chỉ để làm mã “đẹp hơn”** nếu điều đó phá vỡ hợp đồng với client. Chuyển một API đang trả `null` sang `Optional<T>` là thay đổi chữ ký; đổi từ kết quả `false` sang ngoại lệ là thay đổi hành vi; tự đóng một `OutputStream` trước đây để mở là thay đổi vòng đời tài nguyên. Cần review khả năng tương thích, cập nhật tài liệu và kiểm thử hồi quy.
+**Do not change conventions just to make code "prettier"** if doing so breaks client contracts. Changing an API from returning `null` to `Optional<T>` changes its signature; changing from `false` to throwing an exception changes behavior; closing an `OutputStream` that used to stay open changes resource lifecycles. Review compatibility, update docs, and run regression tests.
 
-## 11. Checklist khi review mã
+## 11. Code Review Checklist
 
-1. **Đầu vào:** `null` có được chấp nhận không? Chuỗi trống, danh sách trống và đối tượng thiếu dữ liệu có ý nghĩa khác nhau không?
-2. **Kết quả:** `Optional.empty()` đại diện cho thiếu dữ liệu hay đang che một lỗi thật? Collection rỗng có phù hợp không?
-3. **Ngoại lệ:** Phân biệt đầu vào sai, từ chối nghiệp vụ và lỗi hạ tầng được chưa? Có ngoại lệ bị bắt quá rộng hoặc bị nuốt không?
-4. **Nguyên nhân lỗi:** Khi bọc ngoại lệ, `cause` và thông tin chẩn đoán cần thiết còn nguyên không? Lỗi gián đoạn luồng có được xử lý đúng không?
-5. **Quyền sở hữu:** Ai mở và ai đóng stream/connection/executor? Có đóng nhầm tài nguyên của caller không?
-6. **Đường thất bại:** Khi lỗi giữa chừng, tài nguyên có được đóng? Có tệp/transaction/dữ liệu dở dang cần khôi phục không?
-7. **Log:** Đúng tầng nào ghi log? Có log trùng hoặc ghi mọi trường hợp từ chối là lỗi nghiêm trọng không?
-8. **Bảo mật log:** Có token, dữ liệu cá nhân, nội dung tệp, đường dẫn nhạy cảm hoặc input chưa được kiểm soát không?
-9. **Tính nhất quán:** Các service tương đương có cùng cách mô tả lỗi, vắng dữ liệu và vòng đời không? Nếu khác, có lý do được công bố không?
-10. **Kiểm chứng:** Có test cho giá trị thiếu, tham số sai, kết quả bình thường và lỗi tài nguyên phù hợp không? Adapter thật có được kiểm thử tích hợp khi cần không?
+1. **Inputs:** is `null` accepted? Do blank strings, empty lists, and missing objects mean different things?
+2. **Results:** does `Optional.empty()` represent missing data or hide a real failure? Is an empty collection appropriate?
+3. **Exceptions:** are invalid inputs, business rejections, and infrastructure failures distinguished? Are exceptions caught too broadly or swallowed?
+4. **Failure causes:** when wrapping exceptions, are `cause` and necessary diagnostics intact? Are thread interrupts handled properly?
+5. **Ownership:** who opens and closes streams/connections/executors? Are caller-owned resources closed by mistake?
+6. **Failure paths:** on mid-operation failure, are resources closed? Are there partial files/transactions/data to recover?
+7. **Logging:** is the right layer logging? Are logs duplicated or are rejections logged as severe errors?
+8. **Log security:** are tokens, personal data, file contents, sensitive paths, or untrusted inputs present?
+9. **Consistency:** do comparable services describe errors, absence, and lifecycles the same way? If not, is a reason documented?
+10. **Verification:** are there tests for missing values, invalid arguments, normal outcomes, and appropriate resource failures? Are real adapters integration-tested when needed?
 
-Một quy ước tốt giúp người đọc dự đoán **điều gì xảy ra mà không cần mở toàn bộ mã nguồn của từng tầng**. Đây là lợi ích lớn của sự nhất quán trong dự án nhiều người phát triển.
+Good conventions help readers predict **what happens without opening every file across every layer**. This is a major payoff of consistency in multi-developer projects.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercise
 
-Xét phương thức đọc dòng đầu của một tệp văn bản:
+Consider a method reading the first line of a text file:
 
 ~~~java
 String readFirstLine(Path path) {
@@ -588,25 +588,25 @@ String readFirstLine(Path path) {
 }
 ~~~
 
-Giả sử hợp đồng mong muốn:
+Suppose the desired contract is:
 
-- `path` không được `null`.
-- **Tệp rỗng** là kết quả bình thường và được biểu diễn như “không có dòng đầu”.
-- **Không mở hoặc đọc được tệp** là lỗi I/O cần báo cho caller.
-- Phương thức sở hữu reader mà nó tạo ra và phải đóng reader.
-- Phương thức tiện ích này không tự quyết định chính sách log của ứng dụng.
+- `path` must not be `null`.
+- **An empty file** is a normal result represented as "no first line".
+- **Failing to open or read the file** is an I/O error reported to the caller.
+- The method owns the reader it creates and must close it.
+- This utility method does not dictate the application's logging policy.
 
-**Câu hỏi A.** Đoạn mã hiện tại có ít nhất bốn vấn đề gì về quy ước?
+**Question A.** Name at least four convention flaws in the current snippet.
 
-**Câu hỏi B.** Hãy thiết kế lại chữ ký để phân biệt “tệp rỗng” và “lỗi I/O” mà không trả `null`.
+**Question B.** Redesign the signature to distinguish "empty file" from "I/O failure" without returning `null`.
 
-**Câu hỏi C.** Nên ghi log tại đâu nếu chức năng được gọi từ một HTTP endpoint? Vì sao?
+**Question C.** Where should logging happen if this function is called from an HTTP endpoint? Why?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-**A.** Reader không được đóng; `catch (Exception)` quá rộng; `null` vừa có thể nghĩa “tệp rỗng” vừa “lỗi”; dùng `System.out.println` không có ngữ cảnh/kiểm soát bảo mật; `path == null` bị gộp vào đường lỗi chung; người gọi không biết khi nào cần thử lại.
+**A.** Reader is never closed; `catch (Exception)` is overly broad; `null` ambiguously means both "empty file" and "error"; `System.out.println` lacks context and security controls; `path == null` falls into the generic error path; callers cannot tell when to retry.
 
-**B.** Có thể dùng:
+**B.** You can use:
 
 ~~~java
 import java.io.BufferedReader;
@@ -627,12 +627,12 @@ public static Optional<String> readFirstLine(Path path) throws IOException {
 }
 ~~~
 
-`BufferedReader.readLine()` trả `null` khi tới cuối tệp mà không đọc được dòng nào; chuyển kết quả thành `Optional.empty()` mô tả rõ trường hợp tệp rỗng. Lỗi mở/đọc/đóng được báo qua `IOException`, còn `try-with-resources` xử lý việc đóng reader. Với tệp chứa dòng đầu tiên rỗng, phương thức trả `Optional.of("")` — **khác** với tệp không có dòng nào. Sự phân biệt này có ích nếu hợp đồng quan tâm tới nội dung dòng.
+`BufferedReader.readLine()` returns `null` at end-of-file without reading any line; converting the result to `Optional.empty()` clearly describes an empty file. Open/read/close errors surface via `IOException`, while `try-with-resources` handles closing the reader. For a file whose first line is blank, the method returns `Optional.of("")`—**different** from a file with zero lines. That distinction is useful if the contract cares about line content.
 
-**C.** Lớp tiện ích giữ nguyên `IOException`. HTTP handler hoặc lớp xử lý ngoại lệ được quy định trong ứng dụng nên ánh xạ lỗi thành phản hồi phù hợp và ghi log với trace ID/mã lỗi sau khi lọc thông tin nhạy cảm. Nếu tiện ích, service và handler đều log cùng stack trace, một lần lỗi có thể bị tính thành nhiều sự cố.
+**C.** The utility class lets `IOException` propagate untouched. The HTTP handler or designated application exception handler should map the error to an appropriate response and log with trace ID/error code after redacting sensitive data. If the utility, service, and handler all log the same stack trace, one failure can be counted as multiple incidents.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Quy ước ngoại lệ, null, tài nguyên và log** giúp các thành phần giao tiếp qua những hợp đồng có thể dự đoán. Ngoại lệ nói rõ vì sao thao tác không hoàn tất; `Optional` hoặc collection rỗng mô tả sự vắng mặt khi đó là kết quả bình thường; quyền sở hữu tài nguyên quyết định ai phải đóng và khôi phục; log cung cấp bằng chứng điều tra ở đúng ranh giới.
+**Exception, null, resource, and logging conventions** enable components to communicate through predictable contracts. Exceptions explain why an operation could not finish; `Optional` or empty collections describe absence when normal; resource ownership determines who closes and recovers; logging provides investigation evidence at the right boundary.
 
-Không có một lựa chọn bắt buộc cho mọi dự án. Điều quan trọng là **phân biệt đúng các tình huống**, công bố **hợp đồng phù hợp với trách nhiệm**, thực thi **nhất quán**, và có kiểm thử cho các đường lỗi. Khi các quy ước bổ trợ lẫn nhau, mã nguồn dễ đọc hơn, giảm lỗi sử dụng sai và dễ thay đổi mà không làm người gọi phải đoán.
+No single choice fits every project. What matters is **distinguishing situations accurately**, publishing **contracts aligned with responsibilities**, enforcing them **consistently**, and testing failure paths. When these conventions reinforce one another, code becomes easier to read, less prone to misuse, and easier to change without forcing callers to guess.

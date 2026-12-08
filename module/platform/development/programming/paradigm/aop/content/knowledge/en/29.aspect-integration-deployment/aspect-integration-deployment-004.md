@@ -1,59 +1,59 @@
-# Quản lý phiên bản công cụ, định dạng mã và thư viện phụ thuộc trong AOP
+# Managing Tool Versions, Code Formats, and Library Dependencies in AOP
 
-Aspect-Oriented Programming (AOP) cho phép đưa các mối quan tâm xuyên suốt như đo thời gian, kiểm toán hay quan sát vào nhiều điểm thực thi (join point). Khi tích hợp vào một hệ thống Java, aspect có thể được đưa vào bytecode lúc biên dịch, sau biên dịch, trong quá trình nạp lớp hoặc được thực hiện qua cơ chế chặn lời gọi tại runtime. Mỗi cách triển khai tạo ra yêu cầu tương thích riêng giữa **mã nguồn, compiler, bộ dệt aspect (weaver), định dạng class/JAR, JVM và các thư viện phụ thuộc**.
+Aspect-Oriented Programming (AOP) enables inserting cross-cutting concerns such as timing, auditing, or observability at many execution points (join points). When integrated into a Java system, aspects may be woven into bytecode at compile time, post-compile time, during class loading, or enforced via runtime call interception. Each deployment approach creates specific compatibility requirements across **source code, compiler, aspect weaver, class/JAR format, JVM, and dependent libraries**.
 
-Một bản nâng cấp compiler hoặc weaver có thể khiến bản build lỗi; một bản nâng cấp JDK có thể tạo bytecode runtime cũ không đọc được; một thư viện instrumentation có thể đổi cấu trúc lớp và ảnh hưởng tới class loader. Vì vậy, quản lý phiên bản AOP không chỉ là chọn phiên bản thư viện mới nhất. Cần xác định một **tập phiên bản đã kiểm chứng**, lưu rõ cấu hình tạo artifact, kiểm tra sản phẩm sau weaving và có cách quay lui khi triển khai.
+A compiler or weaver upgrade can break a build; a JDK upgrade can produce bytecode unreadable by an older runtime; an instrumentation library can alter class structures and affect classloaders. Consequently, AOP version management is not simply picking the latest library release. You must define a **verified version set**, record the exact artifact-creation configuration, verify post-weaving outputs, and maintain a rollback path for deployment.
 
-Bài này trình bày kiến thức AOP độc lập với framework ứng dụng cụ thể. Các tên như AspectJ, ASM hoặc Byte Buddy được dùng như **ví dụ về công cụ trong hệ sinh thái Java**, không đồng nhất một công cụ với toàn bộ khái niệm AOP.
+This lesson presents AOP concepts independently of any specific application framework. Names such as AspectJ, ASM, or Byte Buddy serve as **examples of tools in the Java ecosystem**, without equating a single tool with AOP as a whole.
 
-## 1. Những thành phần cần quản lý phiên bản
+## 1. Components Requiring Version Management
 
-| Thành phần | Vai trò khi sử dụng AOP | Điều cần kiểm tra |
+| Component | Role when using AOP | What to verify |
 | --- | --- | --- |
-| Mã nghiệp vụ | Định nghĩa lớp, phương thức, giao diện và hành vi gốc | Phiên bản nguồn, API/ABI, kiểu join point cần áp dụng |
-| Định nghĩa aspect | Pointcut, advice, kiểu dữ liệu và quy tắc ưu tiên | Cú pháp có được compiler/weaver hiện tại hiểu không; thứ tự advice |
-| Trình biên dịch Java | Sinh class file từ Java source | Ngôn ngữ được hỗ trợ, chế độ target/release, metadata debug |
-| Compiler/weaver AOP | Kết hợp logic aspect vào điểm thực thi | Phiên bản Java/bytecode được hỗ trợ, chế độ weaving, thay đổi hành vi |
-| Runtime AOP hoặc agent | Chặn lời gọi hoặc biến đổi lớp khi tải/chạy | Khả năng tương thích JVM, class loader, module, tham số khởi động |
-| Thư viện bytecode | Đọc, phân tích, viết class file | Có hiểu class-file version và cấu trúc bytecode của JDK mục tiêu không |
-| Runtime Java | Xác minh và chạy bytecode, quản lý lớp | Class-file version, module access, verifier, các hạn chế instrumentation |
-| Thư viện nghiệp vụ | Kiểu dữ liệu, annotations, API mà advice tham chiếu | Binary compatibility, thay đổi tên lớp/phương thức, chuyển tiếp phụ thuộc |
-| Build tool và plugin | Biên dịch, weaving, test, đóng gói và xuất bản artifact | Phiên bản wrapper, plugin API, task order, khóa dependency |
-| Hạ tầng đóng gói/phát hành | Tạo JAR, agent JAR, container và file cấu hình | Đúng artifact, manifest, classpath/module path, tính toàn vẹn đầu ra |
+| Business code | Defines classes, methods, interfaces, and core behavior | Source version, API/ABI, join point types to target |
+| Aspect definitions | Pointcuts, advice, types, and precedence rules | Whether syntax is understood by current compiler/weaver; advice ordering |
+| Java compiler | Emits class files from Java sources | Supported language level, target/release mode, debug metadata |
+| AOP compiler/weaver | Combines aspect logic at execution points | Supported Java/bytecode versions, weaving mode, behavioral changes |
+| AOP runtime or agent | Intercepts calls or transforms classes on load/run | JVM compatibility, classloaders, modules, startup flags |
+| Bytecode library | Reads, parses, and writes class files | Whether it understands target JDK class-file versions and bytecode structures |
+| Java runtime | Verifies and executes bytecode, manages classes | Class-file version, module access, verifier, instrumentation constraints |
+| Business libraries | Types, annotations, APIs referenced by advice | Binary compatibility, class/method renames, transitive dependencies |
+| Build tool and plugins | Compiles, weaves, tests, packages, and publishes artifacts | Wrapper version, plugin APIs, task order, dependency locking |
+| Packaging/release infrastructure | Builds JARs, agent JARs, containers, and config files | Right artifacts, manifests, classpath/module path, output integrity |
 
-Một bản ứng dụng hoạt động khi compile chưa chắc đã hoạt động lúc nạp lớp. Quy trình quản lý phiên bản cần phân biệt ít nhất bốn mức:
+An application that compiles cleanly is not guaranteed to work at class-loading time. Version management must distinguish at least four compatibility levels:
 
-1. **Tương thích nguồn:** mã Java/aspect được công cụ hiện tại phân tích và biên dịch thành công.
-2. **Tương thích binary:** class sau biên dịch có thể liên kết với các class/phụ thuộc khác, không vấp lỗi như NoSuchMethodError hay NoClassDefFoundError.
-3. **Tương thích runtime:** JVM và công cụ áp dụng aspect có thể nạp, xác minh và thực thi class ở đúng môi trường triển khai.
-4. **Tương thích hành vi:** pointcut vẫn bắt trúng tập join point mong muốn; advice giữ đúng thứ tự, kết quả, ngoại lệ, thread safety và side effect sau nâng cấp.
+1. **Source compatibility:** Java/aspect code is parsed and compiled cleanly by the current tools.
+2. **Binary compatibility:** compiled classes link with other classes/dependencies without hitting NoSuchMethodError or NoClassDefFoundError.
+3. **Runtime compatibility:** the JVM and aspect application mechanism can load, verify, and execute classes in the real deployment environment.
+4. **Behavioral compatibility:** pointcuts still match the intended join point set; advice preserves ordering, results, exceptions, thread safety, and side effects after upgrades.
 
-Bốn mức này phải được xác minh độc lập. “Build xanh” chỉ chứng minh một phần của hợp đồng tương thích.
+All four levels must be verified independently. A "green build" proves only part of the compatibility contract.
 
-## 2. Chọn và ghi lại cơ chế triển khai aspect
+## 2. Selecting and Documenting the Aspect Deployment Mechanism
 
-Trước khi bàn đến phiên bản, phải xác định **cơ chế áp dụng aspect**. Tên công cụ và cấu hình không thể hoán đổi tùy ý.
+Before discussing versions, identify the **mechanism used to apply aspects**. Tool names and configurations cannot be swapped arbitrarily.
 
-| Cơ chế | Thời điểm áp dụng | Thành phần có phiên bản cần kiểm soát | Rủi ro điển hình |
+| Mechanism | When applied | Versioned components to control | Typical risks |
 | --- | --- | --- | --- |
-| Compile-time weaving | Khi biên dịch source thành class | Aspect compiler, Java source/target, phụ thuộc compile | Compiler chưa hỗ trợ cú pháp hoặc class-file mới |
-| Post-compile/binary weaving | Sau biên dịch, trước khi đóng gói hoặc triển khai | Weaver, class đầu vào, classpath, bytecode writer | Dệt trùng, ghi đè metadata, thay đổi class không đúng |
-| Load-time weaving | Khi class loader nạp class | Weaving agent/runtime, JVM, class loader, file cấu hình | Bỏ lỡ lớp đã load, xung đột transformer, module access |
-| Runtime proxy/interception | Khi lời gọi đi qua đối tượng chặn | Proxy/interceptor library, quy tắc tạo proxy, API của đối tượng | Lời gọi nội bộ không đi qua proxy, hạn chế kiểu phương thức/lớp |
+| Compile-time weaving | While compiling source to classes | Aspect compiler, Java source/target, compile dependencies | Compiler does not yet support new syntax or class-file formats |
+| Post-compile/binary weaving | After compilation, before packaging or deployment | Weaver, input classes, classpath, bytecode writer | Double weaving, overwritten metadata, invalid class edits |
+| Load-time weaving | When classloaders load classes | Weaving agent/runtime, JVM, classloaders, config files | Missed pre-loaded classes, transformer conflicts, module access errors |
+| Runtime proxy/interception | When calls cross an interception object | Proxy/interceptor library, proxy creation rules, target APIs | Internal calls bypass proxy, method/class type restrictions |
 
-**Không suy ra khả năng tương thích từ tên chế độ.** Cùng một định nghĩa advice nhưng hai cơ chế có thể nhận diện tập join point khác nhau. Ví dụ JDK dynamic proxy chặn lời gọi đi qua giao diện được proxy hiện thực; nó không tự động áp dụng tới mọi constructor, field access hoặc lời gọi trực tiếp nội bộ của đối tượng đích. Các cơ chế weaving bytecode có thể hỗ trợ tập join point khác tùy ngôn ngữ pointcut và hiện thực.
+**Never infer capability compatibility from mode names.** Identical advice definitions under two mechanisms may recognize different join point sets. For instance, JDK dynamic proxies intercept calls passing through proxied interfaces; they do not automatically apply to constructors, field accesses, or direct internal self-calls on the target. Bytecode-weaving mechanisms can support different join point sets depending on their pointcut language and implementation.
 
-Quy ước rõ **một đơn vị chịu trách nhiệm weaving** cho mỗi artifact ở mỗi giai đoạn. Nếu vừa weave sau biên dịch vừa weave tiếp ở runtime mà không kiểm soát, một join point có thể nhận advice hai lần hoặc bị xung đột biến đổi. Không được giả định thao tác weaving luôn idempotent; phải kiểm tra khả năng reweave theo tài liệu của đúng phiên bản công cụ.
+Assign **a single clear owner for weaving** per artifact per stage. Combining uncontrolled post-compile weaving with runtime weaving can apply advice twice to one join point or cause conflicting transformations. Never assume weaving is idempotent; verify reweaving behavior against the exact documentation for your tool version.
 
-Trong hồ sơ phát hành, nên ghi: cơ chế weaving, task/build stage dệt mã, tập classes/jars đầu vào, điểm áp dụng agent, phiên bản weaver, file cấu hình, tập pointcut và thứ tự transformer nếu có nhiều agent.
+In release records, document: weaving mechanism, build stage/task performing weaving, input classes/JARs, agent attachment point, weaver version, config files, pointcut set, and transformer ordering if multiple agents exist.
 
-## 3. Quản lý phiên bản Java và định dạng bytecode
+## 3. Managing Java Versions and Bytecode Formats
 
-### 3.1 Source level, target và runtime là ba thứ khác nhau
+### 3.1 Source Level, Target, and Runtime Are Three Different Things
 
-Ví dụ compiler chạy trên JDK 21 vẫn có thể được cấu hình sinh bytecode cho Java 17. Với Java, tùy chọn **javac --release 17** vừa ràng buộc cú pháp ngôn ngữ, phiên bản bytecode, vừa giới hạn API nền tảng theo Java 17. Chỉ thay đổi target mà không kiểm soát API có thể gây lỗi khi chạy trên JVM cũ hơn.
+For example, a compiler running on JDK 21 can still be configured to emit Java 17 bytecode. In Java, **`javac --release 17`** constrains language syntax, bytecode version, and platform APIs to Java 17 simultaneously. Changing target alone without constraining APIs can cause runtime errors on older JVMs.
 
-Trong class file, bốn byte đầu là magic **CAFEBABE**, tiếp theo là minor và major version. Một vài mốc thường dùng:
+In a class file, the first four bytes are the **CAFEBABE** magic number, followed by minor and major versions. Common milestones:
 
 | Java | Class-file major |
 | --- | ---: |
@@ -62,29 +62,29 @@ Trong class file, bốn byte đầu là magic **CAFEBABE**, tiếp theo là mino
 | 17 | 61 |
 | 21 | 65 |
 
-JVM cũ hơn mức class-file đã phát hành thường từ chối nạp với UnsupportedClassVersionError. Nhưng JVM hỗ trợ major version **không bảo đảm** weaver hoặc thư viện đọc bytecode cũng hỗ trợ; công cụ đó có parser, quy tắc xác minh và bộ ghi class riêng.
+A JVM older than the emitted class-file version typically refuses to load it with UnsupportedClassVersionError. Yet JVM support for a major version **does not guarantee** your weaver or bytecode parser supports it; those tools maintain their own parsers, verification rules, and class writers.
 
-Mã sau weaving có thể khác mã đầu vào về cấu trúc phương thức, constant pool, stack map frames, exception table, generic signature và annotations. Một công cụ quá cũ có thể từ chối classfile mới hoặc ghi lại dữ liệu không hợp lệ. Vì vậy, cần kiểm tra **class-file major của cả lớp đầu vào và đầu ra** và thực sự nạp/chạy bytecode đầu ra trên JVM mục tiêu.
+Woven code may differ from input code in method structure, constant pool, stack map frames, exception tables, generic signatures, and annotations. An outdated tool may reject new class files or write malformed attributes. Therefore, inspect **class-file major versions of both input and output classes** and actually load/run the output bytecode on the target JVM.
 
-### 3.2 Preview features, multi-release JAR và metadata
+### 3.2 Preview Features, Multi-Release JARs, and Metadata
 
-Class file biên dịch bằng preview feature có yêu cầu runtime đặc biệt; không nên phát hành nhầm preview bytecode như một artifact tương thích Java thông thường. Nếu buộc dùng preview, cần ghi rõ phiên bản JDK và flags trong hợp đồng triển khai.
+Class files compiled with preview features have special runtime requirements; never accidentally publish preview bytecode as a standard Java-compatible artifact. If preview features are required, explicitly document the JDK version and flags in the deployment contract.
 
-JAR đa phiên bản (multi-release JAR) có thể chứa các bản class khác nhau dưới META-INF/versions/. JVM chọn nội dung tùy phiên bản runtime. Một công cụ dệt mã phải xác định nó xử lý base classes, các phiên bản phụ, hay cả hai. Việc chỉ weave base classes có thể khiến aspect xuất hiện trên JDK này nhưng mất trên JDK khác.
+Multi-release JARs may hold different class variants under META-INF/versions/. The JVM selects entries according to its runtime version. A weaving tool must clarify whether it processes base classes, versioned overlays, or both. Weaving only base classes can cause aspects to appear on one JDK and vanish on another.
 
-Khi weave, cần bảo toàn hoặc tái tạo metadata hợp lệ: annotations, signatures, parameter names khi cần, exception attributes, stack map frames, nest/module attributes và thông tin line number để debug. Không được khẳng định metadata luôn giữ nguyên chỉ vì API public trông giống nhau.
+When weaving, preserve or regenerate valid metadata: annotations, signatures, parameter names where needed, exception attributes, stack map frames, nest/module attributes, and line-number tables for debugging. Never assume metadata stays intact simply because public APIs look unchanged.
 
-### 3.3 Định dạng mã nguồn aspect không phải chuẩn chung của mọi công cụ
+### 3.3 Aspect Source Format Is Not Standardized Across Tools
 
-AOP mô tả các khái niệm join point, pointcut và advice. **Cú pháp cụ thể** là hợp đồng riêng của một công cụ/ngôn ngữ mở rộng. Một công cụ có thể dùng file aspect độc lập, một công cụ dùng annotations trên class Java, một công cụ dùng cấu hình bên ngoài, một công cụ khác dùng interceptor API. Các cú pháp không nhất thiết tương thích chéo.
+AOP defines abstract concepts: join points, pointcuts, and advice. **Concrete syntax** is specific to each tool or language extension. One tool uses standalone aspect files, another uses annotations on Java classes, another uses external configuration, and another uses interceptor APIs. Formats are not inherently cross-compatible.
 
-Chẳng hạn, trong hệ sinh thái AspectJ có kiểu source aspect dưới dạng file .aj và các pointcut expression của chính ngôn ngữ đó. Việc đổi trình biên dịch sang javac thuần mà vẫn giữ source .aj không làm javac tự hiểu cú pháp aspect. Với định nghĩa aspect bằng Java annotations, compile thành công cũng chưa chứng minh aspect sẽ được dệt vào join point: còn cần đúng weaver và cấu hình ở build hoặc runtime.
+For instance, the AspectJ ecosystem supports code-style aspect sources in `.aj` files with its own pointcut expression language. Switching the compiler to plain `javac` while keeping `.aj` files will not make `javac` understand aspect syntax. With annotation-based aspect definitions, successful compilation still does not prove aspects are woven into join points: the right weaver and build or runtime configuration are still needed.
 
-Vì thế, khi nâng cấp phải ghi cả **phiên bản cú pháp/DSL, cách định nghĩa aspect, cách kích hoạt và cấu hình loader**. Không chỉ ghi “AOP enabled”.
+Therefore, when upgrading, record **syntax/DSL version, aspect definition style, activation mechanism, and loader configuration**—not just "AOP enabled."
 
-## 4. Quy tắc quản lý phiên bản công cụ
+## 4. Rules for Managing Tool Versions
 
-Một hệ thống AOP nên dùng một **bộ phiên bản thử nghiệm chung (toolchain contract)**. Phần sau là mẫu thông tin cần quản lý, không phải cú pháp cấu hình bắt buộc của mọi công cụ:
+An AOP system should use a shared **verified toolchain contract**. Below is a template of information to track, not mandatory configuration syntax for any specific tool:
 
 ```yaml
 toolchain:
@@ -108,76 +108,76 @@ verification:
   - compare runtime behavior with controlled baseline
 ```
 
-Các trường trên phải được hoàn thiện bằng **tọa độ artifact và phiên bản cụ thể đã kiểm thử** trong lockfile/bản kê phát hành thực tế; bản mẫu chỉ diễn đạt cấu trúc hợp đồng. Không thể suy ra một phiên bản weaver hỗ trợ Java 17 hoặc Java 21 chỉ vì tên artifact tồn tại trong kho phụ thuộc. Luôn dùng compatibility matrix, release notes và thử nghiệm của nhà cung cấp đúng cho phiên bản được chọn.
+These fields must be populated with **concrete tested artifact coordinates and versions** in actual lockfiles/release manifests; the template only illustrates contract structure. Never assume a weaver version supports Java 17 or Java 21 just because its artifact exists in a repository. Always consult the compatibility matrix, release notes, and vendor tests for the exact version selected.
 
-Để giữ build tái hiện được:
+To keep builds reproducible:
 
-1. **Khóa phiên bản build tool:** commit Gradle wrapper hoặc Maven wrapper, cấu hình plugin và repository, tránh phụ thuộc môi trường máy của lập trình viên.
-2. **Khai báo cụ thể compiler/weaver và runtime AOP:** ghi phiên bản trực tiếp, đừng tự động lấy bản mới nhất khi CI chạy.
-3. **Kiểm soát transitive dependencies:** sử dụng dependency locking/verification hoặc lockfile tương ứng, để một thư viện bên dưới không tự đổi major version ngoài ý muốn.
-4. **Lưu phiên bản JDK dùng để build và chạy:** có thể dùng Java toolchain, image digest/container hoặc mô tả môi trường CI; kiểm tra artifact trên runtime thấp nhất được hỗ trợ.
-5. **Lưu checksum và nguồn tải:** dependency verification, kho artifact đã kiểm duyệt và quyền truy cập phù hợp giúp bảo vệ reproducibility và chuỗi cung ứng.
-6. **Phân loại nâng cấp:** thay đổi patch/minor vẫn có thể ảnh hưởng weaver và bytecode; mọi nâng cấp công cụ biến đổi lớp cần chạy lại ma trận kiểm tra tương thích.
-7. **Không ghi bản phát hành bằng nhãn nổi:** các cú pháp phụ thuộc kiểu latest, dấu cộng chọn phiên bản động hoặc khoảng version không được kiểm soát làm cùng một commit có thể cho artifact khác nhau.
+1. **Pin the build tool version:** commit the Gradle wrapper or Maven wrapper, plugin versions, and repositories instead of relying on developer machine installations.
+2. **Declare explicit AOP compiler/weaver and runtime versions:** specify exact versions directly rather than pulling latest dynamically in CI.
+3. **Control transitive dependencies:** use dependency locking/verification or lockfiles so underlying libraries do not silently shift major versions.
+4. **Record build and runtime JDK versions:** use Java toolchains, container image digests, or CI environment specs; test artifacts on the lowest supported runtime.
+5. **Track checksums and download sources:** dependency verification, vetted artifact repositories, and proper access controls protect reproducibility and the supply chain.
+6. **Classify upgrades:** patch/minor updates can still affect weavers and bytecode; every upgrade to a class-transforming tool requires re-running the compatibility test matrix.
+7. **Avoid floating release labels:** dynamic syntaxes like latest, plus-ranges, or unconstrained version ranges allow the same commit to yield different artifacts over time.
 
-**Khóa phiên bản không đồng nghĩa đóng băng vĩnh viễn.** Cần có lịch rà soát CVE, JDK end-of-support, compatibility matrix, ghi chép quyết định nâng cấp và kiểm thử theo từng bước nhỏ. Nên thử nâng cấp JDK và weaver ở hai nhánh/thí nghiệm riêng trước, sau đó mới kiểm tra tổ hợp.
+**Version pinning does not mean permanent freezing.** Maintain a schedule for reviewing CVEs, JDK end-of-support dates, and compatibility matrices, documenting upgrade decisions and testing in small increments. Test JDK upgrades and weaver upgrades in separate branches/experiments first before validating the combined pair.
 
-## 5. Quản lý thư viện phụ thuộc và ranh giới classpath
+## 5. Managing Library Dependencies and Classpath Boundaries
 
-### 5.1 Nhận diện đúng loại phụ thuộc
+### 5.1 Identifying Dependency Roles Properly
 
-- **Build-only:** trình biên dịch aspect, bộ weaving, plugin kiểm tra bytecode; chỉ cần trong giai đoạn build nếu sản phẩm là class đã dệt hoàn chỉnh.
-- **Compile-time:** API annotation, kiểu dữ liệu và class mà source aspect hoặc nghiệp vụ tham chiếu khi biên dịch.
-- **Runtime:** runtime library cho các lời gọi do code đã weave sinh ra, interceptor library hoặc weaver chạy lúc tải lớp; không tự động coi tất cả là build-only.
-- **Test-only:** thư viện kiểm thử, agent kiểm tra instrumentation, profiler hoặc công cụ giả lập tải; thông thường không đưa vào runtime production.
+- **Build-only:** aspect compilers, weavers, bytecode-verification plugins; needed only during build if the output is fully woven classes.
+- **Compile-time:** annotation APIs, types, and classes referenced by aspect or business sources during compilation.
+- **Runtime:** runtime libraries for calls emitted by woven code, interceptor libraries, or load-time weavers; never blindly treat all of them as build-only.
+- **Test-only:** test libraries, instrumentation verification agents, profilers, or load simulators; normally excluded from production runtime.
 
-Việc đặt nhầm dependency có thể tạo hai kiểu sự cố đối nghịch. Nếu phụ thuộc **cần ở runtime** nhưng chỉ có khi compile, ứng dụng có thể nổ NoClassDefFoundError hoặc NoSuchMethodError sau khi triển khai. Nếu thư viện compiler/weaver không cần thiết lại đóng gói vào runtime, artifact lớn hơn, tăng khả năng xung đột và bề mặt cập nhật bảo mật.
+Misplacing dependencies causes two opposite failure modes. If a **runtime-needed** dependency is compile-only, the app can crash with NoClassDefFoundError or NoSuchMethodError after deployment. If unnecessary compiler/weaver libraries leak into runtime, artifacts bloat, conflict surface expands, and security patching burden grows.
 
-Đối với Java agent, xem cả manifest và quy tắc JVM: một Java agent tải bằng tùy chọn **-javaagent** cần JAR có manifest khai báo Premain-Class và class chứa phương thức premain hợp lệ. Một số agent hỗ trợ attach sau khởi động bằng Agent-Class/agentmain, nhưng quyền attach và hành vi instrument phụ thuộc chính sách và phiên bản runtime. Không tự thay cách nạp agent khi chưa có kiểm thử tương đương.
+For Java agents, check both manifests and JVM rules: a Java agent loaded via **`-javaagent`** requires a JAR manifest declaring Premain-Class and a valid premain method. Some agents support post-startup attach via Agent-Class/agentmain, though attach permissions and instrumentation behavior depend on runtime policies and versions. Never swap agent loading methods without equivalent testing.
 
-### 5.2 Phân tích graph, không chỉ dependency trực tiếp
+### 5.2 Analyzing the Graph, Not Just Direct Dependencies
 
-Một lỗi thường gặp: ứng dụng sử dụng weaver A, thư viện đo đạc dùng ASM/Byte Buddy phiên bản B và một agent khác mang thư viện bytecode phiên bản C. Nếu các thành phần cùng chia sẻ class loader, các bản không tương thích có thể gây linkage error. Cũng có trường hợp mỗi agent cách ly classpath riêng, nhưng vẫn xung đột do cùng biến đổi một lớp.
+A common failure: an app uses weaver A, an observability library pulls ASM/Byte Buddy version B, and another agent bundles bytecode library version C. If components share a classloader, incompatible versions cause linkage errors. Even when agents isolate their own classpaths, they can still conflict by transforming the same classes.
 
-Đọc dependency graph ở **compile, runtime và test scopes**; lưu ý khác biệt giữa compileClasspath và runtimeClasspath, các excludes, shading/relocation và quy tắc resolution. Một kết quả dependency tree “không có hai version trùng tên” vẫn chưa chứng minh tương thích nếu hai agent tác động cùng bytecode. Ngược lại, hai thư viện có bản sao được relocation/cách ly có thể cùng tồn tại nếu được kiểm chứng.
+Inspect dependency graphs across **compile, runtime, and test scopes**; watch differences between compileClasspath and runtimeClasspath, excludes, shading/relocation, and resolution rules. A dependency tree showing "no duplicate version names" does not prove compatibility if two agents transform the same bytecode. Conversely, two libraries with properly relocated/isolated copies may coexist once verified.
 
-Không tùy tiện ép toàn bộ graph lên một bản ASM/Byte Buddy mới mà chưa kiểm tra các công cụ phụ thuộc có hỗ trợ API đó. Việc ép version có thể giải quyết một xung đột tên nhưng gây lỗi bytecode parser hoặc method linkage ở chỗ khác.
+Never forcibly pin the entire graph to a newer ASM/Byte Buddy version without verifying dependent tools support that API. Forcing versions can resolve a naming conflict while breaking bytecode parsers or method linkage elsewhere.
 
-### 5.3 Shading, fat JAR, module path và class loader
+### 5.3 Shading, Fat JARs, Module Paths, and Classloaders
 
-Khi đóng gói executable JAR hoặc shaded JAR, kiểm tra:
+When packaging executable JARs or shaded JARs, inspect:
 
-- **Class trùng tên:** bản nào thắng khi nhiều JAR chứa cùng FQCN? Nếu sử dụng relocation, tài nguyên và mã phản chiếu tham chiếu tên lớp có còn đúng không?
-- **ServiceLoader và metadata:** các file META-INF/services, module descriptors và resources cần được merge/copy đúng; mất chúng có thể làm weaver/extension không được tìm thấy.
-- **Manifest:** giữ thông tin Main-Class, Premain-Class, Multi-Release nếu cần, nhưng chỉ giữ các trường thực sự phù hợp sau đóng gói.
-- **Chữ ký JAR:** sửa bytecode trong JAR đã ký làm chữ ký cũ không còn hợp lệ. Nếu cần chữ ký hợp lệ, ký lại artifact **sau** bước biến đổi, với quy trình phát hành phù hợp.
-- **Class loader:** plugin/container có loader tách biệt; cùng một tên class nhưng hai loader tạo hai kiểu khác nhau. Advice có thể gặp ClassCastException nếu truyền đối tượng qua ranh giới loader sai.
-- **JPMS:** module exports/opens và quyền truy cập reflection/instrumentation có thể giới hạn tác vụ. Chỉ thêm opens/exports có phạm vi cần thiết sau khi hiểu lớp và module nào cần được truy cập.
-- **Native image/AOT:** runtime không có cùng hành vi class loading/instrumentation như JVM thông thường; cần thiết kế riêng theo khả năng của nền tảng và công cụ. Không mặc định một agent load-time sẽ hoạt động y hệt.
+- **Duplicate class names:** which copy wins when multiple JARs contain the same FQCN? If relocating, do resources and reflective class-name lookups stay valid?
+- **ServiceLoader and metadata:** META-INF/services files, module descriptors, and resources must be merged/copied properly; losing them can prevent weavers/extensions from being discovered.
+- **Manifest:** preserve Main-Class, Premain-Class, and Multi-Release where needed, keeping only entries that remain valid after repackaging.
+- **JAR signatures:** modifying bytecode inside a signed JAR invalidates old signatures. If valid signatures are required, re-sign the artifact **after** transformation using the proper release flow.
+- **Classloaders:** plugins/containers use separate loaders; identical class names across two loaders create distinct runtime types. Advice can throw ClassCastException when passing objects across improper loader boundaries.
+- **JPMS:** module exports/opens and reflection/instrumentation permissions can block operations. Add only narrowly scoped opens/exports after understanding which classes and modules require access.
+- **Native image/AOT:** runtimes do not share standard JVM class loading/instrumentation behavior; design specifically around platform and tool capabilities. Never assume a load-time agent behaves identically.
 
-Một bản build chứa đủ JAR nhưng thiếu file cấu hình pointcut vẫn có thể **chạy mà không áp dụng advice**, nguy hiểm vì không ném lỗi rõ ràng. Bước kiểm tra phát hành nên khẳng định số join point và advice thật sự chạy.
+A build containing all JARs yet missing its pointcut configuration can **run without applying advice**, which is dangerous because no obvious error is thrown. Release checks should verify join point counts and that advice actually runs.
 
-## 6. Bảo vệ tính ổn định của định nghĩa aspect và định dạng mã
+## 6. Protecting Aspect Definitions and Code Formats Over Time
 
-Khi nhiều nhóm cùng viết aspect, đặt quy ước nhằm giảm thay đổi âm thầm trong quá trình nâng cấp:
+When multiple teams author aspects, establish conventions to prevent silent regressions during upgrades:
 
-1. **Quy ước tên:** tên aspect, advice và pointcut nêu rõ mục đích; tránh biểu thức quá rộng áp dụng lên toàn bộ thư viện.
-2. **Một nguồn cho phạm vi pointcut:** đặt biểu thức/config ở vị trí kiểm soát version, có code review và test chọn join point.
-3. **Tách hành vi khỏi cơ chế:** logic ghi metric/kiểm toán nên có API nội bộ rõ ràng; syntax pointcut và weaver adapter là phần có thể thay thế có kiểm thử.
-4. **Điều kiện thực thi và thứ tự advice:** ghi lại thứ tự tương tác giữa logging, đo thời gian, xác thực, retry; thay order có thể đổi ngữ nghĩa và thời lượng đo.
-5. **Xử lý ngoại lệ:** around advice phải giữ nguyên kết quả trả về hoặc ngoại lệ gốc trừ khi hành vi thay đổi đã được thiết kế. Dùng finally cho cleanup/đo thời gian cần kết thúc kể cả khi lỗi.
-6. **Tính reentrant và concurrent:** advice thường được gọi đồng thời. Mutable shared state, counter, cache và context phải an toàn cho luồng; không dựa vào thứ tự yêu cầu.
-7. **Giới hạn tự áp dụng:** ngăn pointcut bắt vào mã hạ tầng của chính advice nếu điều đó gây recursion, double counting hoặc bão hòa logging.
-8. **Format source nhất quán:** cùng charset UTF-8, quy tắc newline/indent, formatter hỗ trợ cú pháp ngôn ngữ aspect tương ứng; không dùng formatter Java thuần trên file chứa cú pháp mà nó không hiểu.
-9. **Tài liệu hóa metadata:** nếu logic dựa vào tên tham số, annotations hoặc line number, test các thuộc tính đó còn sau build và weaving.
+1. **Naming conventions:** aspect, advice, and pointcut names express intent; avoid overly broad expressions matching entire libraries.
+2. **Single source for pointcut scope:** keep expressions/configs under version control with code review and join point selection tests.
+3. **Separate behavior from mechanism:** metric/audit emission logic should sit behind clean internal APIs; pointcut syntax and weaver adapters remain testable, replaceable layers.
+4. **Execution conditions and advice ordering:** document interactions among logging, timing, authorization, and retry; changing order alters semantics and measured durations.
+5. **Exception handling:** around advice must preserve original return values or exceptions unless transformation is explicitly designed. Use finally for cleanup/timing that must finish on error.
+6. **Reentrancy and concurrency:** advice is commonly invoked concurrently. Shared mutable state, counters, caches, and contexts must be thread-safe; never assume sequential requests.
+7. **Self-application guards:** prevent pointcuts from matching the advice's own infrastructure code if that causes recursion, double counting, or log storms.
+8. **Consistent source formatting:** uniform UTF-8 charset, newline/indentation rules, and formatters that understand the aspect language syntax; never run plain Java formatters on files containing syntax they cannot parse.
+9. **Documented metadata:** if logic relies on parameter names, annotations, or line numbers, test that those attributes survive build and weaving.
 
-Một bản thay đổi cách đặt tên package có thể vô tình làm pointcut dạng wildcard bắt quá nhiều hoặc quá ít join point. Do đó, ngoài test chức năng, phải có **kiểm thử hợp đồng pointcut**: ở đầu vào biết trước, advice X phải chạy đúng một lần cho trường hợp A và không chạy ở trường hợp B.
+A simple package rename can silently make wildcard pointcuts over-match or under-match join points. Therefore, alongside functional tests, maintain **pointcut contract tests**: given known inputs, advice X must run exactly once for case A and zero times for case B.
 
-## 7. Ví dụ Java 17: kiểm tra class-file format bằng chương trình chạy độc lập
+## 7. Java 17 Example: Checking Class-File Format with a Standalone Program
 
-Trước và sau weaving, việc kiểm tra header của class file giúp phát hiện sớm bytecode vượt phiên bản runtime mục tiêu. Ví dụ dưới đây không cần thư viện AOP; nó kiểm tra một phần của **hợp đồng artifact** và là công cụ bổ trợ, không thay thế verifier hoặc test thực thi.
+Before and after weaving, inspecting class-file headers catches bytecode exceeding the target runtime version early. The example below needs no AOP library; it verifies one part of the **artifact contract** and acts as a helper check, not a replacement for the verifier or execution tests.
 
-Lưu toàn bộ chương trình dưới tên **ClassVersionAudit.java**:
+Save the complete program as **ClassVersionAudit.java**:
 
 ```java
 import java.io.DataInputStream;
@@ -215,110 +215,110 @@ public final class ClassVersionAudit {
 }
 ```
 
-Dùng JDK 17 trở lên, biên dịch rõ mục tiêu Java 17:
+Using JDK 17 or newer, compile targeting Java 17 explicitly:
 
 ```bash
 javac --release 17 ClassVersionAudit.java
 java ClassVersionAudit ClassVersionAudit.class
 ```
 
-Kết quả xác định khi nguồn được biên dịch đúng bằng lệnh trên:
+Deterministic output when compiled with the command above:
 
 ```text
 ClassVersionAudit.class: major=61, minor=0 (Java 17)
 ```
 
-Nếu cần kiểm tra file sau weaving, chạy chương trình với **đường dẫn đến .class đã dệt** (không đưa trực tiếp đường dẫn JAR vào, vì JAR không có header classfile). Muốn đọc class nằm trong JAR, trước tiên phải lấy đúng entry ra bằng công cụ ZIP/JAR hoặc viết trình đọc archive. Với multi-release JAR, kiểm tra cả các entry ứng với runtime cần hỗ trợ.
+To inspect a woven file, pass the **path to the woven `.class` file** (do not pass a JAR path directly, since JARs do not begin with a class-file header). To inspect a class inside a JAR, extract the entry with ZIP/JAR tools first or write an archive reader. For multi-release JARs, inspect versioned entries corresponding to supported runtimes as well.
 
-**Giới hạn của chương trình:** nó chỉ xác nhận magic, major và minor trong header; nó không chứng minh constant pool, bytecode, stack map frames, references hoặc lời gọi advice hợp lệ. Một file major 61 vẫn có thể bị VerifyError, ClassFormatError hoặc linkage error. Do đó, luôn nối bước này với việc nạp lớp, chạy test thực tế trên runtime mục tiêu và, khi cần, dùng công cụ phân tích classfile/bytecode tương thích đúng phiên bản.
+**Program limitations:** it validates only the header magic, major, and minor numbers; it does not prove the constant pool, bytecode, stack map frames, references, or advice calls are valid. A major-61 file can still fail with VerifyError, ClassFormatError, or linkage errors. Always pair this step with class loading, real tests on the target runtime, and version-appropriate classfile/bytecode inspection tools where needed.
 
-## 8. Ma trận kiểm thử nâng cấp và triển khai
+## 8. Upgrade and Deployment Test Matrix
 
-Một bộ test tốt xác minh cả hành vi và sản phẩm đã weave. Ví dụ quy trình cho một lần nâng phiên bản công cụ:
+A solid test suite verifies both behavior and woven artifacts. Example gate sequence for a tool version upgrade:
 
-| Cổng kiểm tra | Thao tác | Tín hiệu PASS |
+| Gate | Action | PASS signal |
 | --- | --- | --- |
-| G1 — Resolve | Build từ clean checkout với wrapper và dependency lock đã commit | Cùng tập tọa độ/version/checksum; không còn version động |
-| G2 — Compile | Compile source Java và định nghĩa aspect theo target release | Không lỗi syntax, classpath hoặc warning tương thích nghiêm trọng |
-| G3 — Weave | Chạy bước weaving duy nhất được thiết kế; lưu danh sách class được biến đổi | Đúng lớp và join point dự kiến; không dệt trùng hoặc bỏ sót |
-| G4 — Binary audit | Kiểm tra class major/minor, manifest, service resources và chữ ký | Tương thích runtime tối thiểu, artifact hợp lệ và đủ resource |
-| G5 — Functional test | Gọi đường chạy bình thường, ngoại lệ và nested calls | Kết quả, ngoại lệ, side effect đúng; advice count/order khớp |
-| G6 — Runtime test | Chạy sản phẩm đóng gói trong JVM/container thật | Không ClassNotFound, NoClassDefFound, VerifyError, module access hoặc agent startup error |
-| G7 — Performance | So baseline và bản nâng cấp bằng tải đại diện | Độ trễ, CPU, allocation, GC và throughput nằm trong ngưỡng chấp nhận |
-| G8 — Release | Phát hành artifact bất biến cùng manifest nguồn/phiên bản | Có đường quay lui tới artifact và cấu hình tương ứng |
+| G1 — Resolve | Build from clean checkout using committed wrapper and dependency lock | Identical coordinates/versions/checksums; no dynamic versions remaining |
+| G2 — Compile | Compile Java sources and aspect definitions for target release | Zero syntax, classpath, or severe compatibility warnings/errors |
+| G3 — Weave | Run the single designed weaving step; record transformed class list | Exact expected classes and join points; no double weaving or misses |
+| G4 — Binary audit | Inspect class major/minor, manifest, service resources, and signatures | Minimum runtime compatibility, valid artifact, all resources intact |
+| G5 — Functional test | Exercise normal paths, exception paths, and nested calls | Correct results, exceptions, side effects; advice counts/order match |
+| G6 — Runtime test | Run packaged output inside real JVM/container | No ClassNotFound, NoClassDefFound, VerifyError, module access, or agent startup errors |
+| G7 — Performance | Compare baseline and upgraded build under representative load | Latency, CPU, allocation, GC, and throughput within thresholds |
+| G8 — Release | Publish immutable artifact with source/version manifest | Complete rollback path to matching artifacts and configurations |
 
-Ma trận phiên bản tối thiểu nên bao gồm JVM **thấp nhất được hỗ trợ**, JVM triển khai chính và JVM mục tiêu của đợt nâng cấp. Nếu có nhiều class loader, nhiều chế độ weaving hoặc nhiều loại archive, bổ sung đúng các tổ hợp được vận hành; tránh kiểm thử toàn bộ tích Descartes tốn kém mà thiếu rủi ro thực tế.
+The minimum version matrix should cover the **lowest supported JVM**, the primary production JVM, and the upgrade target JVM. If multiple classloaders, weaving modes, or archive types exist, test the combinations actually operated; avoid an expensive full Cartesian product lacking real risk coverage.
 
-Đối với agent/runtime interception, bổ sung kiểm tra thứ tự nhiều agent, thời điểm nạp class, khả năng retransform/redefine khi được sử dụng và chính sách module/attach của runtime mục tiêu. Khi đổi phiên bản thư viện bytecode, cần kiểm tra cả lớp dùng đặc trưng ngôn ngữ mới như records, sealed classes, invokedynamic hoặc nestmates nếu dự án có sử dụng.
+For agents/runtime interception, add tests for multi-agent ordering, class load timing, retransform/redefine behavior where used, and target runtime module/attach policies. When upgrading bytecode libraries, also test classes using newer language features such as records, sealed classes, invokedynamic, or nestmates if used in the project.
 
-### Kiểm tra tương đương hành vi khi thay đổi version
+### Behavioral Equivalence Checks Across Version Changes
 
-Viết test với danh sách trường hợp cố định:
+Write tests with a fixed checklist of scenarios:
 
-- Lời gọi phù hợp pointcut đi qua advice đúng số lần; lời gọi không phù hợp không bị tác động.
-- Advice chạy đúng thứ tự khi có nhiều aspect.
-- Giá trị trả về và ngoại lệ của phương thức gốc được giữ nguyên theo hợp đồng.
-- Context theo luồng/yêu cầu được tạo và dọn dẹp đúng khi chạy đồng thời.
-- Không có vòng lặp instrumentation hoặc log/telemetry trùng lặp.
-- Startup, class loading và chi phí advice nằm trong giới hạn đã định.
+- Calls matching pointcuts pass through advice the exact expected number of times; non-matching calls are untouched.
+- Advice executes in the right order when multiple aspects apply.
+- Return values and exceptions from target methods are preserved per contract.
+- Per-thread/per-request contexts are created and cleaned up cleanly under concurrency.
+- No instrumentation loops or duplicated logs/telemetry occur.
+- Startup, class loading, and advice overhead remain within defined budgets.
 
-Nếu kết quả khác sau nâng cấp, phân loại nguyên nhân theo **thay đổi syntax/pointcut, bytecode generation, dependency linkage, JVM behavior hay deployment configuration** trước khi sửa.
+If results change after an upgrade, classify the root cause as **syntax/pointcut change, bytecode generation, dependency linkage, JVM behavior, or deployment configuration** before applying fixes.
 
-## 9. Phát hành tái hiện được và kế hoạch quay lui
+## 9. Reproducible Releases and Rollback Planning
 
-Một chiến lược triển khai an toàn cho AOP cần quản lý **cả bản đã weave lẫn cấu hình runtime**. Quy trình tham khảo:
+A safe AOP deployment strategy manages **both the woven artifact and runtime configuration**. Reference workflow:
 
-1. Tạo artifact trong CI bằng toolchain đã khóa; chạy lại sạch từ cùng commit để phát hiện phụ thuộc version động hoặc trạng thái build sót.
-2. Gắn metadata phát hành: commit, JDK release, wrapper/plugin, aspect/weaver/runtime versions, dependency lock fingerprint, loại weaving, checksum JAR và cấu hình agent nếu có.
-3. Lưu artifact đã weave như sản phẩm bất biến. Không để môi trường sản xuất tự weave lại khác với bản kiểm thử nếu mục tiêu là dùng compile/post-compile weaving. Nếu dùng load-time weaving, phải quản lý version agent và config runtime tương ứng.
-4. Kiểm tra gói cuối cùng sau shading, signing, containerization; đảm bảo đúng lớp được thực thi, không chỉ đúng lớp trong thư mục build tạm.
-5. Triển khai theo các giai đoạn được kiểm soát, đo join point count, startup failure, latency đuôi, CPU, GC và lỗi/timeout. Một aspect không chạy mà hệ thống vẫn phục vụ yêu cầu cũng có thể là regression nghiêm trọng.
-6. Khi cần rollback, quay lui **đồng bộ** artifact, weaver/agent, JVM image hoặc cấu hình liên quan. Quay lui mỗi dependency nhưng giữ class đã weave cho bản mới có thể không tương thích.
+1. Produce artifacts in CI using a pinned toolchain; run a second clean build from the same commit to detect dynamic version dependencies or stale build state.
+2. Attach release metadata: commit, JDK release, wrapper/plugin, aspect/weaver/runtime versions, dependency lock fingerprint, weaving mode, JAR checksums, and agent config if used.
+3. Store woven artifacts as immutable products. Never let production environments re-weave differently from what was tested if your model is compile/post-compile weaving. If using load-time weaving, version-control agent and runtime configs accordingly.
+4. Test the final package after shading, signing, and containerization; ensure the actual executed classes are tested, not only temporary build directories.
+5. Roll out in controlled stages, tracking join point counts, startup failures, tail latency, CPU, GC, and errors/timeouts. An aspect silently failing to execute while requests still succeed can be a severe regression.
+6. When rolling back, revert artifacts, weavers/agents, JVM images, and related configs **together**. Rolling back a single dependency while keeping classes woven by a newer version can be incompatible.
 
-Với load-time weaving, artifact ứng dụng có thể giống nhau nhưng thay version agent hoặc cấu hình pointcut sẽ tạo bytecode trong bộ nhớ khác; do đó version của **môi trường khởi động** cũng thuộc định danh phát hành. Với compile-time weaving, artifact đã được dệt là sản phẩm kiểm thử và không nên bị công cụ khác thay đổi âm thầm về sau.
+With load-time weaving, the application artifact might stay identical while changing the agent version or pointcut config yields different in-memory bytecode; thus the **startup environment's version** belongs to the release identity. With compile-time weaving, the woven artifact is the tested product and should not be silently altered afterward by other tools.
 
-## 10. Dấu hiệu lỗi phiên bản và cách truy nguyên
+## 10. Version Failure Symptoms and Root-Cause Tracing
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to investigate | Remediation |
 | --- | --- | --- |
-| UnsupportedClassVersionError | Class được compile/weave cho Java mới hơn JVM chạy | Kiểm tra major và target; build lại với release phù hợp nếu công cụ hỗ trợ |
-| Unsupported bytecode/class file version trong weaver | Thư viện parse bytecode quá cũ với class input | Kiểm tra support matrix và cập nhật weaver/parser đồng bộ |
-| VerifyError hoặc ClassFormatError | Stack frames, bytecode, constant pool, metadata bị tạo sai | Giữ artifact trước/sau weaving; xác định transformer tạo lỗi; dùng phiên bản hỗ trợ |
-| NoSuchMethodError, NoClassDefFoundError | Dependency runtime lệch với class được compile hoặc weave | So dependency graph compile/runtime và các thư viện do advice tham chiếu |
-| ClassCastException với class cùng tên | Class được nạp bởi các class loader khác nhau | Xác định loader identity, cách ly hoặc thống nhất ranh giới type |
-| InaccessibleObjectException, IllegalAccessError | JPMS/module/package access không phù hợp | Kiểm tra exports/opens và quyền truy cập theo tài liệu runtime |
-| Agent startup failure | Sai manifest, agent JAR, quyền attach hoặc flags | Xác nhận đúng Premain-Class, thứ tự tham số và runtime hỗ trợ |
-| Build thành công nhưng advice không chạy | Pointcut không còn khớp, thiếu config hoặc weaving phase | Test join point count, xem log chẩn đoán của weaver, kiểm tra package/class loader |
-| Advice chạy hai lần | Weaving lặp, proxy lồng hoặc nhiều interceptor cùng bắt | Trace đường gọi, ghi nhận cấu hình và lần áp dụng transformer |
-| Chỉ một phiên bản JDK bị lỗi | Multi-release entries, metadata hoặc module behavior khác | Kiểm tra đúng class thực nạp trên từng JVM, không chỉ base JAR |
-| JAR đã ký không xác thực | Bytes của class/JAR bị biến đổi sau khi ký | Sắp lại pipeline để biến đổi trước rồi ký theo chính sách phát hành |
-| p99 hoặc memory tăng sau cập nhật | Weaving đổi code path, advice tạo thêm allocation/IO hoặc xung đột | So baseline, profile, kiểm tra advice count và tải đại diện |
+| UnsupportedClassVersionError | Class compiled/woven for newer Java than the running JVM | Check major version and target; rebuild with appropriate release if supported |
+| Unsupported bytecode/class file version in weaver | Bytecode parser too old for input classes | Consult support matrix and upgrade weaver/parser together |
+| VerifyError or ClassFormatError | Malformed stack frames, bytecode, constant pool, or metadata | Preserve pre/post-weaving classes; isolate offending transformer; use supported version |
+| NoSuchMethodError, NoClassDefFoundError | Runtime dependencies drift from compile or woven classes | Compare compile/runtime dependency graphs and libraries referenced by advice |
+| ClassCastException on same-named classes | Classes loaded by different classloaders | Identify loader identities, isolate or unify type boundaries |
+| InaccessibleObjectException, IllegalAccessError | Incompatible JPMS/module/package access | Check exports/opens and access permissions per runtime documentation |
+| Agent startup failure | Invalid manifest, agent JAR, attach permissions, or flags | Verify Premain-Class, argument order, and runtime support |
+| Build succeeds but advice does not run | Pointcuts no longer match, missing config, or skipped weaving phase | Test join point counts, check weaver diagnostic logs, inspect packages/classloaders |
+| Advice runs twice | Double weaving, nested proxies, or multiple interceptors matching | Trace call paths, inspect configurations and transformer applications |
+| Fails on only one JDK version | Multi-release entries, metadata, or differing module behavior | Inspect the exact classes loaded on each JVM, not only the base JAR |
+| Signed JAR fails verification | Class/JAR bytes modified after signing | Reorder pipeline to transform before signing per release policy |
+| p99 or memory spikes after upgrade | Weaving altered code paths, advice adds allocations/IO, or conflicts | Compare baseline, profile, verify advice counts under representative load |
 
-Khi báo lỗi, đính kèm tối thiểu: stack trace đầy đủ, JVM version và flags, toolchain/weaver versions, danh sách dependency ở runtime, checksum JAR, mode weaving, thông tin class loader và class trước/sau weaving. Thiếu các thông tin đó dễ dẫn tới thay phiên bản ngẫu nhiên và tạo thêm biến trong quá trình chẩn đoán.
+When reporting incidents, attach at minimum: full stack trace, JVM version and flags, toolchain/weaver versions, runtime dependency list, JAR checksums, weaving mode, classloader details, and pre/post-weaving classes. Omitting these invites random version swapping that introduces extra variables into debugging.
 
-## 11. Ví dụ quyết định nâng cấp có kiểm soát
+## 11. Controlled Upgrade Decision Example
 
-Giả sử ứng dụng đang chạy Java 17, có aspect đo thời gian được weave lúc build. Nhóm muốn nâng compiler/weaver lên một bản mới để xử lý cú pháp Java mới và giảm lỗi phân tích class. Các bước hợp lý:
+Suppose an application runs Java 17 with a build-time woven timing aspect. The team wants to upgrade the compiler/weaver to support newer Java syntax and reduce class-parsing bugs. Sensible steps:
 
-1. Chụp **baseline** của bản đang vận hành: mã nguồn, lockfile, checksum artifact, danh sách class được weave, advice count, test và số liệu hiệu năng.
-2. Chỉ nâng compiler/weaver ở nhánh thử nghiệm; tạm giữ Java release 17, runtime và dependency khác trong mức cho phép.
-3. Đọc release notes và xác nhận support matrix của chính phiên bản được chọn; chạy G1–G7. Nếu compiler mới tạo metadata khác nhưng class major vẫn 61, vẫn cần test verifier và advice.
-4. Nếu cần nâng Java runtime, tách thành phép thử thứ hai: dùng artifact đã kiểm tra trên JVM mới, rồi kiểm tra tổ hợp toolchain mới + JVM mới. Không suy ra tương thích từ từng thay đổi độc lập khi chúng có thể tương tác.
-5. Chỉ phát hành khi pointcut contract, hành vi nghiệp vụ và ngưỡng vận hành đạt yêu cầu; nếu không, giữ artifact cũ và lưu kết quả thử nghiệm để phân tích.
+1. Capture a **baseline** of the live release: source commit, lockfile, artifact checksums, woven class list, advice counts, tests, and performance metrics.
+2. Upgrade only the compiler/weaver on an experimental branch; keep Java release 17, runtime, and other dependencies fixed within allowed bounds.
+3. Read release notes and confirm the support matrix for that exact version; run G1–G7. Even if the new compiler alters metadata while keeping major version 61, still verify bytecode verification and advice behavior.
+4. If upgrading the Java runtime as well, split it into a second experiment: run the verified artifact on the new JVM, then test the combined new toolchain + new JVM. Never assume combined compatibility from independent tests when interactions exist.
+5. Release only when pointcut contracts, business behavior, and operational thresholds pass; otherwise keep the old artifact and archive experiment results for analysis.
 
-Nếu chuyển từ compile-time weaving sang load-time weaving, đây là **thay đổi kiến trúc triển khai**: đường nạp lớp, thứ tự transformer, agent manifest, module access và artifact đầu ra đều có thể khác. Nó cần hồ sơ tương thích và kiểm thử riêng, không chỉ đổi một dependency rồi xem build thành công.
+Switching from compile-time weaving to load-time weaving is a **deployment architecture change**: class loading paths, transformer ordering, agent manifests, module access, and output artifacts all differ. It requires its own compatibility profile and testing, not merely swapping a dependency and seeing a green build.
 
-## 12. Checklist bảo trì cho mỗi release
+## 12. Maintenance Checklist for Every Release
 
-- [ ] Đã ghi rõ cơ chế AOP và toàn bộ công cụ thực sự tham gia tạo/chạy aspect.
-- [ ] Compiler, weaver, runtime/agent và thư viện bytecode đã được kiểm tra tương thích với JDK mục tiêu.
-- [ ] Build wrapper, dependency versions, transitive graph và checksum được quản lý tái hiện được.
-- [ ] Mã nguồn aspect, cú pháp pointcut, cấu hình weaving và thứ tự advice nằm trong version control.
-- [ ] Không có bước weave ngoài dự kiến hoặc cùng một join point bị áp dụng trùng.
-- [ ] Đã kiểm tra class-file major/minor, metadata, multi-release entries khi có, manifest, chữ ký và classpath/module path.
-- [ ] Đã xác nhận API và hành vi: join point đúng phạm vi, kết quả/ngoại lệ/side effect không bị sai.
-- [ ] Đã chạy artifact đóng gói thật trên JVM và môi trường tối thiểu được hỗ trợ.
-- [ ] Đã so sánh startup, tải đại diện, độ trễ, CPU, bộ nhớ/GC trước khi triển khai.
-- [ ] Đã lưu đủ metadata và artifact để rollback theo một tập phiên bản nhất quán.
+- [ ] Documented the AOP mechanism and every tool involved in creating/running aspects.
+- [ ] Verified compatibility of compiler, weaver, runtime/agent, and bytecode libraries against the target JDK.
+- [ ] Build wrappers, dependency versions, transitive graphs, and checksums are managed reproducibly.
+- [ ] Aspect sources, pointcut expressions, weaving config, and advice ordering are under version control.
+- [ ] No unintended weaving steps exist and no join point is double-applied.
+- [ ] Checked class-file major/minor versions, metadata, multi-release entries if present, manifests, signatures, and classpath/module path.
+- [ ] Verified API and behavior: join points match intended scope, and results/exceptions/side effects are preserved.
+- [ ] Executed the real packaged artifact on the lowest supported JVM and target environment.
+- [ ] Compared startup, representative load, latency, CPU, and memory/GC before rollout.
+- [ ] Retained sufficient metadata and artifacts to roll back a consistent version set.
 
-Quản lý phiên bản AOP thành công nghĩa là **mỗi artifact có thể truy ngược được đã dùng compiler, weaver, thư viện, class-file format và runtime nào**, đồng thời có bằng chứng rằng advice chạy đúng chỗ, đúng hành vi và đúng mức chi phí. Khi những điều kiện đó được kiểm soát, việc nâng cấp và triển khai aspect trở nên có thể dự đoán, kiểm chứng và khôi phục.
+Successful AOP version management means **every artifact can be traced back to the exact compiler, weaver, libraries, class-file format, and runtime used**, backed by evidence that advice executes in the right places with the right behavior and cost. When those conditions are controlled, upgrading and deploying aspects becomes predictable, verifiable, and recoverable.

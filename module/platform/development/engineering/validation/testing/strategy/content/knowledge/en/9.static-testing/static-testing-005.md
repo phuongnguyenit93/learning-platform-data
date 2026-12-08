@@ -1,448 +1,448 @@
-# Xác định mức bắt buộc và cách xử lý cảnh báo
+# Defining Mandatory Levels and Handling Warnings
 
-Kiểm thử tĩnh giúp phát hiện vấn đề trong mã nguồn, cấu hình, phụ thuộc và tài liệu thiết kế mà không cần thực thi toàn bộ ứng dụng. Các hoạt động như rà soát mã, phân tích tĩnh, kiểm tra kiểu dữ liệu, quét bảo mật, kiểm tra bí mật và xác minh cấu hình hạ tầng có thể tìm ra lỗi sớm trong quy trình phát triển.
+Static testing helps detect issues in source code, configurations, dependencies, and design documents without executing the full application. Activities such as code review, static analysis, type checking, security scanning, secret scanning, and infrastructure configuration verification can catch defects early in the development workflow.
 
-Tuy nhiên, nếu mọi phát hiện đều bị xem là nghiêm trọng và chặn mọi thay đổi, quy trình sẽ chậm, tạo nhiều cảnh báo không có giá trị và khiến nhóm tìm cách bỏ qua công cụ. Ngược lại, nếu tất cả kết quả chỉ được ghi nhận để tham khảo, các lỗi có ảnh hưởng lớn có thể đi qua mà không được xử lý.
+However, if every finding is treated as critical and blocks every change, the process slows down, generates low-value alerts, and drives teams to bypass tooling. Conversely, if all results are merely logged for reference, high-impact defects may slip through unaddressed.
 
-Vì vậy, chiến lược kiểm thử cần xác định rõ mức nào là bắt buộc, phát hiện nào làm quy trình thất bại, cảnh báo nào cần được xử lý theo thời hạn và trường hợp nào có thể được miễn trừ. Quyết định cần dựa trên rủi ro của sản phẩm, độ tin cậy của công cụ, mức độ nghiêm trọng, khả năng khai thác và chi phí sửa lỗi.
+Therefore, the testing strategy must clearly define which level is mandatory, which findings fail the pipeline, which warnings require resolution within a deadline, and which cases may be exempted. Decisions must be based on product risk, tool confidence, severity, exploitability, and fix cost.
 
-Một chính sách tốt giúp nhóm hiểu cùng một cách về kết quả kiểm thử tĩnh: điều kiện nào phải đạt trước khi hợp nhất mã, điều gì cần xử lý trước phát hành, ai có quyền chấp nhận ngoại lệ và bằng chứng nào phải được lưu lại.
+A sound policy helps teams share a consistent understanding of static testing results: which conditions must pass before merging code, what must be fixed before release, who can approve exceptions, and what evidence must be retained.
 
-## 1. Kiểm thử tĩnh và cảnh báo là gì?
+## 1. What Are Static Testing and Warnings?
 
-Kiểm thử tĩnh là hoạt động đánh giá sản phẩm hoặc các tạo tác phát triển mà không thực thi phần mềm theo cách sử dụng thông thường. Hoạt động có thể được thực hiện thủ công hoặc bằng công cụ.
+Static testing is the activity of evaluating a product or development artifacts without executing the software under normal usage. It can be performed manually or with tools.
 
-Các hình thức phổ biến gồm:
+Common forms include:
 
-- **Rà soát yêu cầu và thiết kế:** tìm mâu thuẫn, thiếu điều kiện, quy tắc chưa rõ hoặc rủi ro kiến trúc trước khi triển khai.
-- **Rà soát mã nguồn:** kiểm tra tính đúng đắn, khả năng đọc, thiết kế, xử lý lỗi và các vấn đề tiềm ẩn.
-- **Phân tích tĩnh mã nguồn:** phân tích cấu trúc và luồng dữ liệu để phát hiện lỗi lập trình, mẫu mã nguy hiểm hoặc vi phạm quy tắc.
-- **Kiểm tra kiểu và biên dịch:** phát hiện kiểu dữ liệu không tương thích, tham chiếu sai hoặc lỗi cấu trúc trước khi chạy.
-- **Lint và kiểm tra quy ước:** phát hiện mẫu mã không nhất quán, cấu trúc đáng ngờ hoặc vi phạm quy ước đã thống nhất.
-- **Quét bảo mật mã nguồn:** tìm điểm yếu như dữ liệu đầu vào không được kiểm soát, cấu hình không an toàn hoặc bí mật được ghi trực tiếp trong mã.
-- **Quét thành phần phụ thuộc:** phát hiện thư viện có lỗ hổng đã biết hoặc giấy phép cần xem xét.
-- **Kiểm tra cấu hình và hạ tầng dưới dạng mã:** tìm quyền quá rộng, cấu hình mạng không an toàn hoặc tài nguyên được khai báo sai.
+- **Requirements and design review:** finding contradictions, missing conditions, unclear rules, or architectural risks before implementation.
+- **Source code review:** checking correctness, readability, design, error handling, and potential issues.
+- **Static source code analysis:** analyzing structure and data flow to detect programming errors, dangerous code patterns, or rule violations.
+- **Type checking and compilation:** catching incompatible data types, invalid references, or structural errors before execution.
+- **Linting and convention checks:** detecting inconsistent code patterns, suspicious constructs, or violations of agreed conventions.
+- **Source code security scanning:** finding weaknesses such as unvalidated input data, insecure configurations, or secrets hard-coded in source code.
+- **Dependency scanning:** identifying libraries with known vulnerabilities or licenses requiring review.
+- **Configuration and infrastructure-as-code checks:** finding overly broad permissions, insecure network settings, or misdeclared resources.
 
-Công cụ thường tạo ra một hoặc nhiều phát hiện. Tùy sản phẩm, phát hiện có thể được gọi là issue, finding, violation hoặc warning. Trong bài này, “cảnh báo” là cách gọi chung cho kết quả cần được xem xét; một số cảnh báo có thể là lỗi thật, một số là rủi ro tiềm ẩn và một số có thể không áp dụng trong ngữ cảnh cụ thể.
+Tools typically emit one or more findings. Depending on the product, a finding may be called an issue, finding, violation, or warning. In this lesson, "warning" (or alert) is used as a general term for results requiring review; some warnings may be real defects, some latent risks, and some not applicable in a specific context.
 
-### Phân biệt cảnh báo, lỗi và vi phạm chính sách
+### Distinguishing warnings, defects, and policy violations
 
-- **Cảnh báo** là tín hiệu từ công cụ hoặc người rà soát cho biết có điều cần chú ý.
-- **Lỗi thực tế** là hành vi hoặc trạng thái sai đã được xác minh.
-- **Vi phạm chính sách** là trường hợp không đáp ứng một quy tắc chất lượng hoặc bảo mật đã được tổ chức quy định.
-- **Phát hiện giả** là cảnh báo không phản ánh vấn đề trong ngữ cảnh đang xét.
-- **Rủi ro được chấp nhận** là vấn đề có thật hoặc chưa thể loại trừ nhưng được người có thẩm quyền chấp nhận trong phạm vi và thời hạn xác định.
+- **Warning:** a signal from a tool or reviewer indicating something needs attention.
+- **Actual defect:** verified incorrect behavior or state.
+- **Policy violation:** a failure to meet a quality or security rule set by the organization.
+- **False positive:** a warning that does not reflect an actual issue in the context under review.
+- **Accepted risk:** a real or uneliminated issue accepted by an authorized person within a defined scope and timeframe.
 
-Không nên tự động coi mọi cảnh báo là lỗi thực tế. Cũng không nên xem cảnh báo chưa tái hiện được là vô hại. Cần phân loại và xác minh trước khi quyết định chặn, sửa, theo dõi hoặc miễn trừ.
+Do not automatically treat every warning as an actual defect. Nor should an un-reproduced warning be treated as harmless. Classify and verify before deciding to block, fix, monitor, or exempt.
 
-## 2. Xác định mức kiểm thử tĩnh bắt buộc
+## 2. Defining Mandatory Static Testing Levels
 
-Mức bắt buộc là tập hợp các kiểm tra và ngưỡng mà một thay đổi phải đáp ứng trước khi được hợp nhất hoặc phát hành. Mức này cần đủ rõ để có thể tự động hóa, áp dụng nhất quán và giải thích được khi có ngoại lệ.
+Mandatory levels are the set of checks and thresholds a change must satisfy before merging or releasing. These levels must be clear enough to automate, enforce consistently, and explain when exceptions occur.
 
-Không có một mức duy nhất phù hợp với mọi hệ thống. Một thư viện dùng nội bộ, một dịch vụ xử lý thanh toán và một hệ thống lưu dữ liệu nhạy cảm có thể cần chính sách khác nhau. Tuy vậy, tổ chức nên có một nền tảng tối thiểu chung để tránh mỗi nhóm tự chọn mức chất lượng tùy ý.
+No single level fits every system. An internal library, a payment-processing service, and a system storing sensitive data may need different policies. Still, the organization should establish a shared minimum baseline to prevent teams from picking arbitrary quality levels.
 
-### Bắt đầu từ rủi ro và hậu quả
+### Starting from risk and consequences
 
-Khi xác định mức bắt buộc, hãy xem xét:
+When defining mandatory levels, consider:
 
-- Loại dữ liệu được xử lý: dữ liệu công khai, dữ liệu nội bộ, dữ liệu cá nhân hay dữ liệu nhạy cảm.
-- Tác động nếu có lỗi: gián đoạn dịch vụ, mất dữ liệu, thiệt hại tài chính, lộ thông tin hoặc vi phạm nghĩa vụ.
-- Mức độ phơi nhiễm: thành phần có được truy cập từ Internet, được nhiều hệ thống dùng chung hay chỉ chạy trong phạm vi hẹp.
-- Vai trò của thành phần: thư viện dùng chung, dịch vụ xác thực, thanh toán, lưu trữ hay chức năng phụ trợ.
-- Khả năng phát hiện và phục hồi: lỗi có thể được nhận biết nhanh, quay lui hoặc sửa dữ liệu an toàn không.
-- Yêu cầu hợp đồng, pháp lý, bảo mật và tiêu chuẩn nội bộ.
-- Mức độ trưởng thành của công cụ và khả năng xử lý kết quả của nhóm.
+- Types of data processed: public data, internal data, personal data, or sensitive data.
+- Impact of failure: service outage, data loss, financial damage, information exposure, or compliance breach.
+- Exposure level: whether the component is accessible from the Internet, shared across multiple systems, or narrowly scoped.
+- Role of the component: shared library, authentication service, payments, storage, or auxiliary feature.
+- Detectability and recoverability: whether defects can be detected quickly, rolled back, or safely remediated in data.
+- Contractual, legal, security, and internal standard requirements.
+- Tool maturity and the team's capacity to handle results.
 
-Một thành phần có quyền truy cập dữ liệu nhạy cảm cần kiểm tra bảo mật nghiêm ngặt hơn một trang nội dung tĩnh. Một thư viện dùng chung có thể cần quy tắc tương thích và kiểm tra phụ thuộc chặt hơn vì một lỗi có thể lan đến nhiều dịch vụ.
+A component with access to sensitive data needs stricter security checks than a static content page. A shared library may need stricter compatibility and dependency checks because a single defect can propagate to many services.
 
-### Thiết lập một nền tảng tối thiểu chung
+### Establishing a shared minimum baseline
 
-Nền tảng tối thiểu nên bao gồm những kiểm tra có chi phí thấp, phản hồi nhanh và có giá trị ổn định cho phần lớn thay đổi. Ví dụ:
+The minimum baseline should consist of low-cost, fast-feedback checks with stable value across most changes. Examples:
 
-- Mã phải biên dịch hoặc vượt qua kiểm tra cú pháp phù hợp.
-- Kiểm tra kiểu và các quy tắc lint cốt lõi phải đạt.
-- Không đưa bí mật như mật khẩu, khóa riêng hoặc token vào kho mã.
-- Không thêm phụ thuộc có lỗ hổng nghiêm trọng đã xác minh mà chưa có quyết định xử lý.
-- Các kiểm tra bắt buộc của kho mã và quy trình CI phải hoàn tất.
-- Thay đổi phải được rà soát theo quy tắc bảo vệ nhánh hoặc quy trình tương đương.
+- Code must compile or pass appropriate syntax checks.
+- Type checking and core lint rules must pass.
+- No secrets such as passwords, private keys, or tokens committed to the repository.
+- No dependencies with verified critical vulnerabilities added without a handling decision.
+- Mandatory repository and CI workflow checks must complete.
+- Changes must be reviewed under branch-protection rules or equivalent processes.
 
-Nền tảng này nên được áp dụng tự động cho mọi thay đổi liên quan. Nếu có ngoại lệ, ngoại lệ phải được ghi nhận theo quy trình thay vì bỏ qua kiểm tra âm thầm.
+This baseline should be enforced automatically on all relevant changes. If an exception occurs, it must be recorded through the proper process rather than silently bypassed.
 
-### Bổ sung yêu cầu theo mức rủi ro
+### Adding requirements by risk level
 
-Có thể chia thành ba mức tham khảo:
+Three reference levels can be used:
 
-| Mức | Đặc điểm hệ thống hoặc thành phần | Kiểm tra bổ sung gợi ý |
+| Level | System or component characteristics | Suggested additional checks |
 |---|---|---|
-| Cơ bản | Chức năng ít nhạy cảm, phạm vi ảnh hưởng nhỏ, dễ quay lui | Lint cốt lõi, kiểu dữ liệu, rà soát mã, kiểm tra bí mật và phụ thuộc |
-| Tăng cường | Có dữ liệu quan trọng, tích hợp nhiều dịch vụ hoặc ảnh hưởng đáng kể đến người dùng | Phân tích tĩnh sâu hơn, kiểm tra cấu hình, quét bảo mật và rà soát phụ thuộc có chọn lọc |
-| Nghiêm ngặt | Xử lý dữ liệu nhạy cảm, xác thực, phân quyền, thanh toán hoặc chức năng có hậu quả nghiêm trọng | Quy tắc bảo mật bắt buộc, rà soát chuyên môn, kiểm tra hạ tầng và phụ thuộc chặt, quản lý ngoại lệ có phê duyệt |
+| Basic | Low-sensitivity features, small blast radius, easy rollback | Core lint, data types, code review, secret and dependency checks |
+| Enhanced | Contains critical data, integrates multiple services, or significantly impacts users | Deeper static analysis, configuration checks, security scanning, and selective dependency review |
+| Strict | Handles sensitive data, authentication, authorization, payments, or high-consequence functions | Mandatory security rules, specialized reviews, strict infrastructure and dependency checks, approved exception management |
 
-Tên mức và danh sách kiểm tra cần được điều chỉnh theo tổ chức. Không nên áp dụng mức nghiêm ngặt chỉ vì một thành phần được gắn nhãn quan trọng; cần xác định cụ thể rủi ro nào khiến kiểm tra bổ sung trở nên cần thiết.
+Level names and check lists must be tailored to the organization. Do not apply the strict level merely because a component is labeled important; specify which exact risks make additional checks necessary.
 
-### Định nghĩa rõ điểm chặn
+### Clearly defining blocking points
 
-Một kiểm tra bắt buộc cần trả lời:
+A mandatory check must answer:
 
-- Kiểm tra chạy ở bước nào: máy phát triển, pull request, tích hợp liên tục hay trước phát hành?
-- Điều kiện đạt và không đạt là gì?
-- Phát hiện nào làm thất bại pipeline?
-- Ai nhận thông báo và chịu trách nhiệm sửa?
-- Có cho phép miễn trừ không, ai phê duyệt và thời hạn bao lâu?
-- Nếu công cụ không khả dụng, quy trình thay thế là gì?
+- At which stage does the check run: local machine, pull request, continuous integration, or pre-release?
+- What are the pass and fail conditions?
+- Which findings fail the pipeline?
+- Who receives notifications and owns the fix?
+- Are exemptions allowed, who approves them, and for how long?
+- If the tool is unavailable, what is the fallback procedure?
 
-Nếu chỉ ghi “phải chạy phân tích tĩnh”, chính sách vẫn còn mơ hồ. Cần nêu quy tắc nào là chặn, ngưỡng nào được phép và cách xử lý khi kết quả không thể phân loại tự động.
+Stating only "static analysis must run" leaves the policy ambiguous. Specify which rules block, what thresholds are allowed, and how unclassifiable automated results are handled.
 
-## 3. Phân loại mức độ nghiêm trọng của phát hiện
+## 3. Classifying Finding Severity
 
-Mức độ nghiêm trọng mô tả hậu quả tiềm tàng nếu vấn đề là thật và xảy ra. Mức này cần được định nghĩa nhất quán để các nhóm không tùy tiện diễn giải cùng một loại phát hiện.
+Severity describes the potential consequence if the issue is real and occurs. Levels must be defined consistently so teams do not interpret the same type of finding arbitrarily.
 
-Có thể dùng thang bốn mức:
+A four-level scale can be used:
 
-| Mức | Ý nghĩa | Ví dụ |
+| Level | Meaning | Examples |
 |---|---|---|
-| Nghiêm trọng (Critical) | Có thể gây xâm phạm bảo mật lớn, mất dữ liệu nghiêm trọng hoặc làm hệ thống cốt lõi không thể hoạt động | Bí mật quản trị bị lộ; lỗ hổng cho phép thực thi mã từ xa trong dịch vụ phơi nhiễm |
-| Cao (High) | Có thể gây ảnh hưởng lớn đến dữ liệu, quyền truy cập, giao dịch hoặc tính sẵn sàng | Bỏ qua kiểm tra quyền ở API nhạy cảm; lỗ hổng nghiêm trọng trong thành phần đang sử dụng |
-| Trung bình (Medium) | Có thể tạo lỗi hoặc rủi ro đáng kể trong điều kiện nhất định, nhưng phạm vi hoặc khả năng khai thác hạn chế hơn | Xử lý đầu vào chưa chặt ở một luồng ít phơi nhiễm; cấu hình có thể làm lộ thông tin hạn chế |
-| Thấp (Low) | Tác động nhỏ, khó khai thác hoặc chủ yếu ảnh hưởng khả năng bảo trì | Mẫu mã khó đọc, cảnh báo kiểu không ảnh hưởng đường chạy quan trọng |
+| Critical | Could cause a major security breach, severe data loss, or render core systems inoperable | Exposed admin secrets; remote code execution vulnerability in an exposed service |
+| High | Could heavily impact data, access permissions, transactions, or availability | Missing authorization check on a sensitive API; critical vulnerability in an active component |
+| Medium | Could create notable defects or risks under specific conditions, with more limited scope or exploitability | Loose input handling on a low-exposure flow; configuration potentially exposing limited info |
+| Low | Minor impact, hard to exploit, or primarily affects maintainability | Hard-to-read code pattern, type warning outside critical execution paths |
 
-Tên mức có thể khác nhau giữa công cụ. Tổ chức cần ánh xạ các mức từ nhiều nguồn về một cách phân loại thống nhất.
+Level names may differ across tools. The organization must map levels from multiple sources into a unified classification.
 
-### Không đồng nhất mức nghiêm trọng với mức ưu tiên
+### Do not equate severity with priority
 
-Mức nghiêm trọng nói về hậu quả nếu vấn đề xảy ra. Mức ưu tiên nói về thứ tự cần xử lý trong bối cảnh hiện tại. Một phát hiện nghiêm trọng ở mã không được triển khai hoặc không thể tiếp cận có thể cần xác minh ngữ cảnh trước khi quyết định. Một phát hiện trung bình trong thành phần được truy cập rộng và đang thay đổi thường xuyên có thể cần xử lý sớm.
+Severity refers to the consequence if an issue occurs. Priority refers to the order of resolution in the current context. A critical finding in undeployed or unreachable code may need contextual verification before deciding. A medium finding in a widely accessed and frequently changed component may need early resolution.
 
-Khi ưu tiên, hãy kết hợp:
+When prioritizing, combine:
 
-- Mức nghiêm trọng.
-- Khả năng khai thác hoặc xảy ra.
-- Mức độ phơi nhiễm của thành phần.
-- Khả năng phát hiện và giảm thiểu.
-- Tính sẵn có của bản vá hoặc biện pháp thay thế.
-- Mức độ ảnh hưởng của thay đổi nếu sửa ngay.
+- Severity.
+- Likelihood of exploitation or occurrence.
+- Component exposure level.
+- Detectability and mitigation options.
+- Availability of patches or workarounds.
+- Blast radius of the change if fixed immediately.
 
-Không nên tự hạ mức nghiêm trọng chỉ vì việc sửa lỗi khó hoặc tốn thời gian. Nếu chưa thể sửa, hãy ghi nhận rủi ro và xin quyết định ngoại lệ phù hợp.
+Do not downgrade severity simply because fixing the defect is hard or time-consuming. If it cannot be fixed immediately, record the risk and request an appropriate exception decision.
 
-## 4. Đánh giá độ tin cậy và mức chắc chắn của cảnh báo
+## 4. Assessing Confidence and Certainty of Warnings
 
-Hai cảnh báo cùng mức nghiêm trọng không nhất thiết có cùng độ tin cậy. Một cảnh báo có thể chỉ ra luồng dữ liệu nguy hiểm có thể đi đến điểm sử dụng nhạy cảm; cảnh báo khác có thể được tạo từ một mẫu mã tổng quát mà công cụ chưa hiểu đầy đủ ngữ cảnh.
+Two warnings of equal severity do not necessarily carry equal confidence. One warning may pinpoint a dangerous data flow reaching a sensitive sink; another may come from a generic code pattern where the tool lacks full context.
 
-Cần xem xét:
+Consider:
 
-- Công cụ có hỗ trợ chính xác ngôn ngữ, framework và phiên bản đang dùng không?
-- Quy tắc có được kích hoạt trong đúng ngữ cảnh hay chỉ dựa trên mẫu mã?
-- Đường dữ liệu hoặc điều kiện gây vấn đề có thể thực sự xảy ra không?
-- Phụ thuộc có được sử dụng trong sản phẩm hoặc chỉ tồn tại trong công cụ phát triển?
-- Phiên bản bị ảnh hưởng có nằm trong phạm vi triển khai không?
-- Công cụ có bằng chứng như vị trí nguồn, đường đi dữ liệu hoặc phiên bản thư viện không?
-- Cảnh báo đã được xác minh trước đây hay thường xuyên tạo kết quả giả?
+- Does the tool accurately support the language, framework, and version in use?
+- Was the rule triggered in the right context or purely on a syntax pattern?
+- Can the problematic data path or condition actually occur?
+- Is the dependency used in production or only present in development tooling?
+- Is the affected version within the deployment scope?
+- Does the tool provide evidence such as source location, data path, or library version?
+- Has the warning been verified previously, or does it frequently produce false positives?
 
-Có thể ghi thêm mức chắc chắn:
+Certainty levels can also be recorded:
 
-| Mức chắc chắn | Diễn giải | Cách xử lý gợi ý |
+| Certainty | Interpretation | Suggested handling |
 |---|---|---|
-| Cao | Có đường đi hoặc bằng chứng cụ thể hỗ trợ phát hiện | Xác minh nhanh và áp dụng chính sách theo mức nghiêm trọng |
-| Trung bình | Có dấu hiệu hợp lý nhưng cần kiểm tra ngữ cảnh | Phân tích bổ sung, kiểm tra cấu hình hoặc tái hiện phù hợp |
-| Thấp | Phát hiện dựa trên mẫu tổng quát hoặc thiếu thông tin | Triage để xác định có áp dụng; không tự động bỏ qua nếu hậu quả tiềm tàng cao |
+| High | Specific path or concrete evidence supports the finding | Verify quickly and apply policy by severity |
+| Medium | Plausible signal but requires context inspection | Further analysis, configuration check, or appropriate reproduction |
+| Low | Finding based on generic pattern or lacking information | Triage to determine applicability; do not auto-dismiss if potential consequence is high |
 
-Độ chắc chắn thấp không có nghĩa là rủi ro thấp. Nếu phát hiện có thể gây hậu quả nghiêm trọng, cần xác minh với mức ưu tiên phù hợp thay vì loại bỏ chỉ vì công cụ chưa đủ bằng chứng.
+Low certainty does not mean low risk. If a finding could cause severe consequences, verify it with appropriate priority instead of dismissing it simply because the tool lacked complete evidence.
 
-## 5. Quy định cảnh báo nào làm chặn quy trình
+## 5. Defining Which Warnings Block the Workflow
 
-Không phải mọi cảnh báo đều nên chặn pipeline. Chính sách cần phân biệt phát hiện vi phạm ngưỡng bắt buộc với khuyến nghị cải thiện.
+Not every warning should block the pipeline. Policies must distinguish findings violating mandatory thresholds from improvement recommendations.
 
-Một mô hình tham khảo:
+A reference model:
 
-| Loại phát hiện | Xử lý mặc định trong pull request | Theo dõi tiếp |
+| Finding type | Default handling in pull request | Follow-up |
 |---|---|---|
-| Lỗi biên dịch, kiểu hoặc cú pháp bắt buộc | Chặn | Sửa trước khi hợp nhất |
-| Bí mật thật được xác minh trong mã | Chặn và xử lý bí mật | Thu hồi hoặc xoay vòng bí mật, kiểm tra lịch sử |
-| Lỗ hổng nghiêm trọng có khả năng áp dụng | Chặn hoặc yêu cầu phê duyệt khẩn cấp theo chính sách | Cập nhật, loại bỏ hoặc giảm thiểu rủi ro |
-| Lỗ hổng cao | Chặn theo ngưỡng đã thống nhất hoặc đặt hạn xử lý rất ngắn | Theo dõi đến khi đóng |
-| Cảnh báo trung bình | Thường không chặn mọi thay đổi; tạo công việc có chủ sở hữu | Xử lý theo thời hạn và mức phơi nhiễm |
-| Cảnh báo thấp về khả năng bảo trì | Không chặn trừ khi vi phạm quy tắc cụ thể | Đưa vào backlog hoặc xử lý khi sửa khu vực liên quan |
-| Cảnh báo chưa rõ hoặc có khả năng là giả | Chuyển triage | Xác minh và ghi quyết định |
+| Mandatory compile, type, or syntax errors | Block | Fix before merging |
+| Verified real secret in code | Block and remediate secret | Revoke or rotate secret, check history |
+| Applicable critical vulnerability | Block or require emergency approval per policy | Update, remove, or mitigate risk |
+| High vulnerability | Block per agreed threshold or set very short deadline | Track until closed |
+| Medium warning | Typically does not block all changes; create owned work item | Resolve by deadline and exposure level |
+| Low maintainability warning | Do not block unless violating a specific rule | Add to backlog or fix when touching related area |
+| Unclear or potentially false warning | Route to triage | Verify and record decision |
 
-Bảng này là ví dụ. Chính sách thực tế cần căn cứ vào rủi ro, yêu cầu tuân thủ và độ tin cậy của công cụ. Một cảnh báo trung bình có thể trở thành điều kiện chặn nếu nó vi phạm quy tắc bắt buộc của một thành phần nhạy cảm. Một cảnh báo cao có thể cần quy trình khẩn cấp riêng nếu hệ thống đang bị khai thác.
+This table is illustrative. Actual policy must rely on risk, compliance requirements, and tool confidence. A medium warning can become a blocking condition if it violates a mandatory rule on a sensitive component. A high warning may require an emergency workflow if the system is actively being exploited.
 
-### Tránh đặt ngưỡng chỉ dựa trên số lượng
+### Avoid setting thresholds purely by count
 
-Quy tắc “không được có quá mười cảnh báo” không thể hiện rõ rủi ro. Một cảnh báo nghiêm trọng không thể được bù trừ bởi hàng trăm cảnh báo thấp. Ngược lại, hàng trăm cảnh báo cũ có thể khiến nhóm không nhìn thấy phát hiện mới.
+A rule stating "no more than ten warnings allowed" does not clearly represent risk. One critical warning cannot be offset by hundreds of low warnings. Conversely, hundreds of old warnings can obscure new findings.
 
-Nên dùng điều kiện theo mức và ngữ cảnh, ví dụ:
+Use conditions based on severity and context, for example:
 
-- Không có phát hiện Critical mới chưa được xử lý hoặc chấp nhận hợp lệ.
-- Không có phát hiện High mới trong phạm vi triển khai mà chưa có quyết định.
-- Các kiểm tra bắt buộc phải chạy thành công.
-- Phát hiện Medium có người sở hữu và thời hạn xử lý.
-- Phát hiện Low được ghi nhận hoặc xử lý cùng thay đổi liên quan.
+- Zero unresolved or unapproved new Critical findings.
+- Zero new High findings within deployment scope without a decision.
+- Mandatory checks must execute successfully.
+- Medium findings have owners and resolution deadlines.
+- Low findings are logged or addressed alongside related changes.
 
-## 6. Xử lý cảnh báo theo một quy trình thống nhất
+## 6. Handling Warnings Through a Unified Process
 
-Một quy trình xử lý cảnh báo nên đưa kết quả từ lúc công cụ phát hiện đến khi được đóng, miễn trừ hoặc chấp nhận rủi ro.
+A warning-handling workflow should take results from tool detection through to closure, exemption, or risk acceptance.
 
-### Bước 1: Tiếp nhận và chuẩn hóa
+### Step 1: Intake and normalization
 
-Thu thập mã phát hiện, công cụ, quy tắc, vị trí, phiên bản, mức nghiêm trọng, mức chắc chắn và bằng chứng. Nếu nhiều công cụ báo cùng một vấn đề, liên kết chúng để tránh tạo nhiều công việc trùng lặp.
+Collect finding ID, tool, rule, location, version, severity, certainty, and evidence. If multiple tools report the same issue, link them to avoid duplicate work items.
 
-### Bước 2: Loại bỏ trùng lặp và xác định phạm vi
+### Step 2: Deduplication and scoping
 
-Xác định phát hiện đã tồn tại hay mới xuất hiện, ảnh hưởng đến nhánh nào, môi trường nào và phiên bản nào. Kiểm tra xem mã hoặc phụ thuộc có thực sự được triển khai và sử dụng hay không.
+Determine whether the finding is pre-existing or new, and which branches, environments, and versions it affects. Check whether the code or dependency is actually deployed and used.
 
-### Bước 3: Triage và xác minh
+### Step 3: Triage and verification
 
-Người có chuyên môn xem xét liệu cảnh báo có áp dụng, đường đi có thể xảy ra và hậu quả là gì. Kết quả triage có thể là:
+Someone with domain expertise reviews whether the warning applies, possible paths, and consequences. Triage outcomes can be:
 
-- Vấn đề thật, cần sửa.
-- Vấn đề thật nhưng có biện pháp giảm thiểu tạm thời.
-- Cảnh báo không áp dụng trong ngữ cảnh này.
-- Phát hiện giả do giới hạn của công cụ.
-- Chưa đủ bằng chứng, cần điều tra thêm.
+- Real issue requiring a fix.
+- Real issue with temporary mitigation.
+- Warning not applicable in this context.
+- False positive due to tool limitations.
+- Insufficient evidence, requiring further investigation.
 
-Không nên đánh dấu false positive chỉ vì chưa tái hiện được lỗi. Cần nêu lý do kỹ thuật và bằng chứng hỗ trợ.
+Do not mark false positive solely because the defect has not been reproduced. State technical rationale and supporting evidence.
 
-### Bước 4: Chọn hành động
+### Step 4: Choosing an action
 
-Tùy kết quả, nhóm có thể:
+Depending on results, the team may:
 
-- Sửa mã hoặc cấu hình.
-- Nâng cấp, thay thế hoặc loại bỏ phụ thuộc.
-- Thu hồi và xoay vòng bí mật đã lộ.
-- Thêm kiểm tra hoặc ràng buộc để ngăn điều kiện nguy hiểm.
-- Bổ sung kiểm thử động hoặc kiểm thử tích hợp để xác minh hành vi.
-- Chấp nhận rủi ro trong thời hạn có kiểm soát.
-- Đánh dấu phát hiện không áp dụng với lý do có thể kiểm tra lại.
+- Fix code or configuration.
+- Upgrade, replace, or remove a dependency.
+- Revoke and rotate exposed secrets.
+- Add checks or constraints to prevent dangerous conditions.
+- Add dynamic or integration tests to verify behavior.
+- Accept the risk for a controlled time period.
+- Mark the finding not applicable with verifiable rationale.
 
-### Bước 5: Xác minh và đóng
+### Step 5: Verification and closure
 
-Sau khi sửa, chạy lại công cụ hoặc kiểm tra phù hợp để xác nhận phát hiện đã được xử lý. Với vấn đề bảo mật, cần kiểm tra cả khả năng khai thác và biện pháp giảm thiểu. Với thay đổi mã, cần bảo đảm sửa lỗi không tạo hồi quy.
+After fixing, re-run the tool or appropriate check to confirm the finding is resolved. For security issues, verify both exploitability and mitigations. For code changes, ensure the fix introduces no regressions.
 
-Chỉ đóng phát hiện khi có bằng chứng. Nếu vấn đề được chấp nhận hoặc miễn trừ, trạng thái phải thể hiện rõ đây là quyết định quản lý rủi ro, không phải lỗi đã được sửa.
+Close a finding only with evidence. If accepted or exempted, the status must clearly reflect a risk management decision rather than a fixed defect.
 
-## 7. Phân biệt false positive, not applicable và accepted risk
+## 7. Distinguishing False Positive, Not Applicable, and Accepted Risk
 
-Ba trạng thái này thường bị dùng lẫn lộn nhưng có ý nghĩa khác nhau.
+These three statuses are often confused, yet carry distinct meanings.
 
-- **False positive (phát hiện giả):** công cụ báo có vấn đề nhưng sau khi kiểm tra, điều kiện mà quy tắc mô tả không tồn tại trong mã hoặc ngữ cảnh thực tế. Ví dụ, công cụ nhận diện một chuỗi giống khóa bí mật nhưng đó là giá trị giả được tài liệu hóa.
-- **Not applicable (không áp dụng):** quy tắc có thể đúng trong trường hợp tổng quát nhưng không liên quan đến thành phần hoặc cấu hình cụ thể. Ví dụ, một thư viện được đánh dấu có lỗ hổng ở chức năng mà sản phẩm không sử dụng; tuy vậy cần xem xét khả năng gọi gián tiếp và điều kiện khai thác trước khi kết luận.
-- **Accepted risk (rủi ro được chấp nhận):** vấn đề là thật hoặc chưa thể loại trừ, nhưng người có thẩm quyền quyết định tạm thời không xử lý vì lý do được ghi nhận. Ví dụ, bản vá có nguy cơ làm hỏng tương thích và cần thời gian chuẩn bị triển khai.
+- **False positive:** the tool reports an issue, yet inspection shows the condition described by the rule does not exist in the actual code or context. For example, a tool flags a string resembling a secret key when it is a documented dummy value.
+- **Not applicable:** the rule may hold generally, yet does not apply to the specific component or configuration. For example, a library is flagged with a vulnerability in a function the product does not use; however, indirect calls and exploit conditions must be checked before concluding.
+- **Accepted risk:** the issue is real or cannot be ruled out, yet an authorized person decides temporarily not to address it for a documented reason. For example, a patch risks breaking compatibility and requires deployment preparation time.
 
-Không được dùng false positive để né việc sửa một vấn đề khó. Không được dùng not applicable nếu chưa xác minh cấu hình và đường sử dụng. Không được dùng accepted risk như trạng thái vô thời hạn.
+Do not use false positive to dodge fixing a hard issue. Do not use not applicable without verifying configurations and usage paths. Do not use accepted risk as an indefinite state.
 
-### Thông tin cần có khi loại trừ cảnh báo
+### Required information when excluding a warning
 
-Một quyết định loại trừ nên ghi:
+An exclusion decision should record:
 
-- Mã phát hiện và quy tắc liên quan.
-- Phạm vi loại trừ: dòng mã, tệp, thành phần, phiên bản hoặc môi trường.
-- Lý do kỹ thuật cụ thể.
-- Bằng chứng hỗ trợ.
-- Người xem xét và thời điểm.
-- Ngày hết hạn hoặc điều kiện xem xét lại.
-- Liên kết đến công việc hoặc quyết định liên quan nếu có.
+- Finding ID and related rule.
+- Exclusion scope: line of code, file, component, version, or environment.
+- Specific technical rationale.
+- Supporting evidence.
+- Reviewer and timestamp.
+- Expiration date or re-review condition.
+- Link to related work item or decision if applicable.
 
-Phạm vi loại trừ phải hẹp nhất có thể. Nếu một dòng mã không áp dụng, không nên tắt toàn bộ quy tắc cho cả kho mã. Nếu cảnh báo phụ thuộc vào một cấu hình, cần giới hạn ngoại lệ ở cấu hình đó.
+Exclusion scope must be as narrow as possible. If one line does not apply, do not disable the entire rule across the repository. If a warning depends on a configuration, limit the exception to that configuration.
 
-## 8. Quản lý baseline và cảnh báo tồn đọng
+## 8. Managing Baselines and Backlogged Warnings
 
-Ở hệ thống lâu năm, lần đầu bật phân tích tĩnh có thể tạo ra rất nhiều cảnh báo cũ. Nếu chặn toàn bộ ngay lập tức, nhóm có thể không thể hợp nhất thay đổi và mất động lực cải thiện.
+In legacy systems, enabling static analysis for the first time can surface many old warnings. Blocking everything immediately may halt merges and demotivate improvement.
 
-Baseline là tập hợp các phát hiện đã tồn tại tại một thời điểm được xác định. Baseline giúp phân biệt phát hiện cũ với phát hiện mới để nhóm cải thiện dần mà không bỏ qua rủi ro mới.
+A baseline is the set of existing findings at a defined point in time. Baselines separate old findings from new ones so teams improve gradually without ignoring new risks.
 
-Một cách triển khai:
+An implementation approach:
 
-1. Chạy công cụ trên nhánh chuẩn và lưu danh sách phát hiện hiện có.
-2. Phân loại những phát hiện nghiêm trọng, đặc biệt là bảo mật và bí mật.
-3. Đặt điều kiện không cho phát sinh thêm phát hiện vượt ngưỡng.
-4. Tạo backlog cho cảnh báo cũ, gắn người sở hữu và thời hạn theo rủi ro.
-5. Xử lý cảnh báo cũ khi sửa khu vực liên quan hoặc theo kế hoạch riêng.
-6. Cập nhật baseline khi có thay đổi chính sách hoặc phiên bản công cụ, kèm lý do.
-7. Định kỳ rà soát để tránh biến baseline thành nơi lưu trữ cảnh báo vô thời hạn.
+1. Run the tool on the main branch and save the existing findings list.
+2. Triage critical findings, especially security and secrets.
+3. Enforce conditions preventing new findings above the threshold.
+4. Create backlog items for old warnings with owners and risk-based deadlines.
+5. Resolve old warnings when modifying related areas or on a dedicated schedule.
+6. Update the baseline when policy or tool versions change, with documented rationale.
+7. Periodically review to prevent the baseline from becoming a permanent warning graveyard.
 
-Baseline không phải giấy phép bỏ qua vấn đề cũ. Những phát hiện nghiêm trọng, bí mật đã lộ hoặc rủi ro có thể bị khai thác cần được xử lý theo quy trình khẩn cấp dù chúng xuất hiện trước khi thiết lập baseline.
+A baseline is not a license to ignore old problems. Critical findings, exposed secrets, or exploitable risks must be handled via emergency procedures even if they predated the baseline.
 
-### Ngăn cảnh báo mới bị che khuất
+### Preventing new warnings from being obscured
 
-Nên hiển thị riêng phát hiện mới, phát hiện đã tồn tại và phát hiện đã được miễn trừ. Pull request cần tập trung vào thay đổi mới, nhưng người chịu trách nhiệm bảo mật vẫn cần nhìn thấy toàn bộ rủi ro đang tồn tại.
+Display new findings, pre-existing findings, and exempted findings separately. Pull requests must focus on new changes, while security owners still need visibility into all existing risks.
 
-Nếu công cụ thay đổi phiên bản hoặc bộ quy tắc, số lượng cảnh báo có thể tăng hoặc giảm mà không phải do mã nguồn thay đổi. Cần ghi nhận phiên bản công cụ, cấu hình và thời điểm cập nhật để so sánh có ý nghĩa.
+If tool versions or rule sets change, warning counts can rise or fall without source code changes. Record tool versions, configurations, and update timestamps so comparisons remain meaningful.
 
-## 9. Đặt kiểm thử tĩnh vào các giai đoạn của quy trình phát triển
+## 9. Placing Static Testing Across Stages of the Development Workflow
 
-Không phải kiểm tra nào cũng cần chạy ở mọi thời điểm. Việc phân tầng thực thi giúp phản hồi nhanh cho nhà phát triển và vẫn có kiểm tra sâu trước phát hành.
+Not every check needs to run at every stage. Tiered execution delivers fast feedback to developers while retaining deep checks before release.
 
-| Thời điểm | Kiểm tra phù hợp | Mục tiêu |
+| Stage | Suitable checks | Objective |
 |---|---|---|
-| Khi phát triển cục bộ | Lint nhanh, kiểu dữ liệu, định dạng, kiểm tra bí mật cục bộ | Phản hồi ngay khi viết mã |
-| Khi tạo pull request | Kiểm tra bắt buộc, phân tích tĩnh, quét bảo mật và phụ thuộc theo chính sách | Ngăn vấn đề mới đi vào nhánh chính |
-| Sau khi hợp nhất hoặc theo lịch | Phân tích sâu, quét toàn bộ kho mã, kiểm tra cấu hình và báo cáo xu hướng | Phát hiện vấn đề rộng hoặc phát hiện mới từ bộ quy tắc |
-| Trước phát hành | Kiểm tra phụ thuộc và cấu hình triển khai, rà soát ngoại lệ còn hiệu lực | Xác nhận điều kiện phát hành |
-| Sau triển khai | Kiểm tra vận hành, đối chiếu cấu hình và theo dõi cảnh báo liên quan | Xác minh môi trường thực tế và phát hiện sai lệch |
+| Local development | Fast lint, data types, formatting, local secret checks | Immediate feedback while coding |
+| On pull request creation | Mandatory checks, static analysis, policy-based security and dependency scans | Prevent new issues from entering the main branch |
+| Post-merge or scheduled | Deep analysis, full repo scan, configuration checks, and trend reports | Detect broad issues or new findings from rule updates |
+| Pre-release | Dependency and deployment configuration checks, reviewing active exceptions | Confirm release readiness |
+| Post-deployment | Operational checks, configuration reconciliation, and monitoring related alerts | Verify real environment and detect drift |
 
-### Phản hồi nhanh trong pull request
+### Fast feedback in pull requests
 
-Các kiểm tra ở pull request nên đủ nhanh để không làm gián đoạn vòng phản hồi. Chỉ những quy tắc có giá trị chặn rõ ràng mới nên trở thành cổng bắt buộc. Phát hiện cần hiển thị vị trí, lý do, mức độ và hướng xử lý.
+Pull request checks should be fast enough not to disrupt feedback loops. Only rules with clear blocking value should serve as mandatory gates. Findings must display location, reason, severity, and remediation guidance.
 
-### Kiểm tra sâu theo lịch hoặc trước phát hành
+### Deep checks on a schedule or pre-release
 
-Một số phân tích tốn thời gian hoặc cần quyền truy cập rộng có thể chạy theo lịch hoặc trong pipeline phát hành. Kết quả vẫn phải có chủ sở hữu và thời hạn xử lý. Chạy kiểm tra mà không ai xem kết quả không tạo ra kiểm soát thực chất.
+Time-consuming analyses or those needing broad access can run on a schedule or in release pipelines. Results still require owners and resolution deadlines. Running checks nobody reviews provides no real control.
 
-### Xử lý khi công cụ không khả dụng
+### Handling tool unavailability
 
-Chính sách cần nêu cách xử lý khi dịch vụ phân tích tĩnh ngừng hoạt động, hết license hoặc không thể tải dữ liệu quy tắc. Với kiểm tra bảo mật nghiêm trọng, có thể cần dừng hợp nhất cho đến khi có kết quả hoặc quy trình kiểm tra thay thế được phê duyệt. Với kiểm tra chất lượng ít rủi ro, có thể cho phép tiếp tục có điều kiện và chạy bù sau đó.
+Policies must specify how to proceed if a static analysis service goes down, runs out of licenses, or cannot fetch rule data. For critical security checks, merging may need to pause until results return or an approved fallback check runs. For low-risk quality checks, conditional continuation with retroactive scanning may be allowed.
 
-Không nên để trạng thái “không chạy được” bị hiểu nhầm thành “đã đạt”. Pipeline cần phân biệt rõ passed, failed, skipped và unavailable.
+"Unable to run" must never be mistaken for "passed." Pipelines must clearly distinguish passed, failed, skipped, and unavailable.
 
-## 10. Thiết kế chính sách cảnh báo có thể vận hành
+## 10. Designing an Operable Warning Policy
 
-Một chính sách tốt cần đủ cụ thể để công cụ và con người áp dụng nhất quán.
+A good policy must be concrete enough for tools and humans to apply consistently.
 
-### Nội dung chính sách
+### Policy contents
 
-Tối thiểu nên quy định:
+At minimum, specify:
 
-- Các loại kiểm tra bắt buộc theo sản phẩm hoặc mức rủi ro.
-- Phiên bản công cụ và bộ quy tắc được sử dụng.
-- Ngưỡng nghiêm trọng và điều kiện chặn.
-- Cách đánh giá độ chắc chắn và khả năng áp dụng.
-- Thời hạn xử lý theo mức ưu tiên.
-- Người hoặc nhóm chịu trách nhiệm triage và sửa lỗi.
-- Cách ghi nhận false positive, not applicable và accepted risk.
-- Quy trình phê duyệt, thời hạn và phạm vi miễn trừ.
-- Cách quản lý baseline và phát hiện cũ.
-- Cách xử lý khi công cụ lỗi hoặc kết quả không đầy đủ.
-- Nơi lưu bằng chứng và cách báo cáo.
+- Mandatory check types by product or risk level.
+- Tool versions and rule sets used.
+- Severity thresholds and blocking conditions.
+- How certainty and applicability are assessed.
+- Resolution deadlines by priority level.
+- People or teams responsible for triage and fixes.
+- How false positive, not applicable, and accepted risk are recorded.
+- Approval process, duration, and scope for exemptions.
+- How baselines and old findings are managed.
+- How tool failures or incomplete results are handled.
+- Where evidence is stored and how reporting works.
 
-### Ví dụ về thời hạn xử lý
+### Example resolution deadlines
 
-| Mức ưu tiên | Hành động gợi ý | Thời hạn tham khảo |
+| Priority | Suggested action | Reference deadline |
 |---|---|---|
-| Khẩn cấp | Cô lập, thu hồi bí mật hoặc triển khai biện pháp giảm thiểu ngay | Ngay khi xác minh |
-| Cao | Sửa trước phát hành hoặc xin quyết định ngoại lệ có thời hạn ngắn | Trong chu kỳ hiện tại |
-| Trung bình | Giao người sở hữu, lập kế hoạch và theo dõi | Theo kế hoạch đã thống nhất |
-| Thấp | Xử lý khi sửa khu vực liên quan hoặc trong đợt bảo trì | Theo backlog |
+| Urgent | Isolate, revoke secrets, or deploy mitigations immediately | Upon verification |
+| High | Fix before release or obtain short-lived exception approval | Within current cycle |
+| Medium | Assign owner, schedule, and track | Per agreed plan |
+| Low | Fix when touching related area or during maintenance | Per backlog |
 
-Thời hạn thực tế cần được điều chỉnh theo mức độ phơi nhiễm, khả năng khai thác, yêu cầu tuân thủ và năng lực phản ứng. Không nên coi thời hạn tham khảo là tiêu chuẩn phổ quát.
+Actual deadlines must adjust to exposure, exploitability, compliance requirements, and response capacity. Do not treat reference timelines as universal standards.
 
-## 11. Quy trình miễn trừ có kiểm soát
+## 11. Controlled Exemption Workflow
 
-Có những trường hợp không thể sửa ngay mà không gây rủi ro lớn hơn, chẳng hạn bản vá chưa tương thích hoặc thay đổi ảnh hưởng đến hệ thống đang vận hành. Khi đó, cần cơ chế miễn trừ rõ ràng.
+There are cases where an immediate fix creates greater risk, such as incompatible patches or changes affecting live systems. In such cases, a clear exemption mechanism is needed.
 
-Một yêu cầu miễn trừ nên nêu:
+An exemption request should state:
 
-1. Phát hiện và phạm vi bị ảnh hưởng.
-2. Lý do chưa thể sửa ngay.
-3. Hậu quả nếu vấn đề xảy ra.
-4. Biện pháp giảm thiểu tạm thời.
-5. Người chịu trách nhiệm theo dõi.
-6. Người có thẩm quyền chấp nhận.
-7. Thời hạn hết hiệu lực hoặc điều kiện bắt buộc xem xét lại.
-8. Kế hoạch xử lý lâu dài.
+1. Finding and affected scope.
+2. Reason it cannot be fixed immediately.
+3. Consequence if the issue occurs.
+4. Interim mitigation measures.
+5. Accountable person monitoring it.
+6. Authorized approver.
+7. Expiration date or mandatory re-review condition.
+8. Long-term remediation plan.
 
-Ví dụ, một phụ thuộc có lỗ hổng mức cao chưa có bản vá tương thích. Nhóm có thể hạn chế chức năng liên quan, chặn đường truy cập từ bên ngoài, tăng giám sát và đặt lịch nâng cấp. Quyết định này phải có thời hạn, người phê duyệt và điều kiện chấm dứt ngoại lệ.
+For example, a dependency has a high-severity vulnerability without a compatible patch. The team can restrict the affected feature, block external access paths, increase monitoring, and schedule an upgrade. This decision must include an expiration date, approver, and conditions ending the exception.
 
-Miễn trừ không nên áp dụng cho bí mật đã bị lộ mà chưa được thu hồi hoặc cho rủi ro đang bị khai thác nếu không có biện pháp phản ứng phù hợp. Những trường hợp đó cần xử lý sự cố và giảm thiểu khẩn cấp theo chính sách bảo mật.
+Exemptions should not apply to exposed unrevoked secrets or actively exploited risks without adequate response measures. Those require incident handling and emergency mitigation per security policy.
 
-## 12. Ví dụ: thiết lập mức bắt buộc cho một dịch vụ thanh toán
+## 12. Example: Setting Mandatory Levels for a Payment Service
 
-Giả sử một dịch vụ thanh toán xử lý thông tin giao dịch, giao tiếp với nhà cung cấp bên ngoài và cập nhật trạng thái đơn hàng. Nhóm muốn thiết lập quy tắc kiểm thử tĩnh cho mọi pull request.
+Suppose a payment service processes transaction details, communicates with external providers, and updates order statuses. The team wants to establish static testing rules for every pull request.
 
-Có thể xây dựng chính sách minh họa như sau:
+An illustrative policy can be structured as follows:
 
-| Nhóm kiểm tra | Mức bắt buộc | Cách xử lý phát hiện |
+| Check category | Mandatory level | Finding handling |
 |---|---|---|
-| Biên dịch, kiểu và lint cốt lõi | Bắt buộc trên mọi thay đổi | Chặn nếu không đạt |
-| Bí mật và khóa truy cập | Bắt buộc trên mọi thay đổi | Chặn phát hiện bí mật thật; thu hồi nếu đã lộ |
-| Phân tích bảo mật mã nguồn | Bắt buộc, áp dụng quy tắc phù hợp với dịch vụ | Chặn phát hiện nghiêm trọng đã xác minh; phát hiện cao theo ngưỡng chính sách |
-| Thành phần phụ thuộc | Bắt buộc khi thêm hoặc nâng cấp phụ thuộc và kiểm tra lại trước phát hành | Xác minh khả năng áp dụng, nâng cấp hoặc miễn trừ có thời hạn |
-| Cấu hình hạ tầng | Bắt buộc với thay đổi hạ tầng liên quan | Chặn quyền quá rộng hoặc cấu hình vi phạm chính sách |
-| Rà soát mã | Bắt buộc trước khi hợp nhất | Người rà soát xác nhận logic, xử lý lỗi và tác động dữ liệu |
-| Cảnh báo bảo trì mức thấp | Theo dõi, không tự động chặn mọi thay đổi | Giao backlog và xử lý theo kế hoạch |
+| Compile, types, and core lint | Mandatory on every change | Block if failed |
+| Secrets and access keys | Mandatory on every change | Block verified real secrets; revoke if exposed |
+| Source code security analysis | Mandatory, applying rules suited to the service | Block verified critical findings; high findings per policy threshold |
+| Dependencies | Mandatory when adding/upgrading dependencies and re-checked pre-release | Verify applicability, upgrade, or time-bound exemption |
+| Infrastructure configuration | Mandatory for related infrastructure changes | Block overly broad permissions or policy-violating settings |
+| Code review | Mandatory before merging | Reviewers verify logic, error handling, and data impact |
+| Low maintainability warnings | Monitored, does not auto-block every change | Route to backlog and address on schedule |
 
-Một cảnh báo về bí mật cần được xác minh nhanh. Nếu đó là khóa thật, việc xóa khỏi dòng mã hiện tại chưa đủ vì khóa có thể còn trong lịch sử hoặc đã được sử dụng. Nhóm cần thu hồi hoặc xoay vòng khóa và kiểm tra nơi có thể đã bị truy cập.
+A secret alert must be verified quickly. If it is a real key, deleting it from the current line of code is insufficient because it may remain in history or already have been used. The team must revoke or rotate the key and audit potentially accessed resources.
 
-Một cảnh báo về phụ thuộc cần được kiểm tra phiên bản, cấu hình triển khai và việc có sử dụng chức năng dễ bị ảnh hưởng hay không. Nếu chưa có bản vá tương thích, nhóm cần ghi nhận rủi ro, biện pháp giảm thiểu và thời hạn xem xét.
+A dependency alert must be checked for version, deployment configuration, and whether the vulnerable function is used. If no compatible patch exists, record the risk, mitigations, and review date.
 
-Ví dụ này cho thấy mức bắt buộc không chỉ là danh sách công cụ. Nó còn bao gồm ngưỡng, người xử lý, quyết định phát hành và cách quản lý rủi ro còn lại.
+This example shows mandatory levels are more than a tool list. They encompass thresholds, owners, release decisions, and residual risk management.
 
-## 13. Theo dõi chất lượng của chính quy trình cảnh báo
+## 13. Monitoring the Quality of the Warning Workflow Itself
 
-Chính sách cảnh báo cũng cần được đánh giá. Một quy trình quá nghiêm có thể tạo nhiều cảnh báo giả và làm chậm phát triển; một quy trình quá lỏng có thể để vấn đề nghiêm trọng đi qua.
+The warning policy itself requires evaluation. An overly strict workflow generates false positives and slows development; an overly loose workflow lets serious issues pass.
 
-Một số chỉ số có thể theo dõi:
+Trackable metrics include:
 
-- Số phát hiện mới theo mức nghiêm trọng và loại quy tắc.
-- Tỷ lệ phát hiện được xác minh là vấn đề thật.
-- Tỷ lệ false positive và not applicable theo công cụ hoặc quy tắc.
-- Thời gian từ khi phát hiện đến khi triage và đóng.
-- Số ngoại lệ đang hiệu lực và số ngoại lệ quá hạn.
-- Số phát hiện cũ chưa có chủ sở hữu.
-- Tỷ lệ pipeline thất bại do lỗi công cụ hoặc cấu hình.
-- Số vấn đề tĩnh dẫn đến lỗi hoặc sự cố sau phát hành.
-- Thời gian phản hồi của các kiểm tra bắt buộc.
+- New findings by severity and rule type.
+- Percentage of findings verified as real issues.
+- False positive and not applicable rates by tool or rule.
+- Time from detection to triage and closure.
+- Number of active exemptions and overdue exemptions.
+- Number of unowned old findings.
+- Pipeline failure rate due to tool or configuration errors.
+- Number of static issues leading to post-release defects or incidents.
+- Turnaround time of mandatory checks.
 
-Không nên tối ưu một chỉ số đơn lẻ. Giảm số cảnh báo có thể chỉ vì nhóm tắt quy tắc; giảm thời gian triage có thể do đánh dấu false positive quá nhanh; tăng số lỗi tìm được có thể phản ánh công cụ tốt hơn. Cần đọc chỉ số cùng chất lượng xác minh và kết quả thực tế.
+Do not optimize a single metric. Lower warning counts might only mean the team disabled rules; shorter triage time might mean marking false positives too hastily; higher defects found might reflect better tools. Interpret metrics alongside verification quality and real-world outcomes.
 
-Định kỳ xem lại các quy tắc tạo nhiều cảnh báo không có giá trị, cập nhật phiên bản công cụ, điều chỉnh ngưỡng và đào tạo nhóm cách xử lý. Mọi thay đổi chính sách chặn cần được truyền đạt rõ và có thời điểm áp dụng.
+Periodically review rules generating low-value alerts, update tool versions, tune thresholds, and train the team on handling them. Any changes to blocking policies must be clearly communicated with an effective date.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-- **Chặn mọi cảnh báo:** tạo nhiễu, kéo dài thời gian phản hồi và làm nhóm mất niềm tin vào công cụ.
-- **Không chặn bất kỳ cảnh báo nào:** phát hiện nghiêm trọng có thể bị bỏ qua hoặc không có người theo dõi.
-- **Dùng mức nghiêm trọng của công cụ mà không xem ngữ cảnh:** có thể đánh giá sai khả năng áp dụng hoặc hậu quả thực tế.
-- **Đánh đồng false positive với accepted risk:** một phát hiện giả và một rủi ro có thật cần cách quản lý khác nhau.
-- **Tắt quy tắc trên toàn kho mã để xử lý một cảnh báo:** làm giảm khả năng phát hiện ở các khu vực khác.
-- **Miễn trừ không có thời hạn:** ngoại lệ có thể trở thành trạng thái vĩnh viễn.
-- **Chỉ xử lý cảnh báo mới:** nợ cũ nghiêm trọng có thể tiếp tục gây rủi ro.
-- **Đánh dấu kiểm tra đạt khi công cụ không chạy:** làm sai lệch bằng chứng chất lượng.
-- **Không xác minh sau khi sửa:** phát hiện có thể vẫn tồn tại hoặc lỗi mới có thể xuất hiện.
-- **Đo thành công bằng số cảnh báo giảm:** số lượng thấp không chứng minh rủi ro đã được kiểm soát.
+- **Blocking on every warning:** creates noise, lengthens feedback loops, and erodes team trust in tooling.
+- **Blocking on no warnings:** critical findings may be ignored or lack follow-up owners.
+- **Using tool severity without context:** can misjudge applicability or actual consequences.
+- **Equating false positive with accepted risk:** a false alarm and a real risk require different management.
+- **Disabling a rule repo-wide to silence one alert:** weakens detection across other areas.
+- **Granting indefinite exemptions:** exceptions become permanent states.
+- **Handling only new warnings:** serious legacy debt continues posing risks.
+- **Marking skipped checks as passed when tools fail to run:** distorts quality evidence.
+- **Not verifying after fixing:** findings may persist or new defects may appear.
+- **Measuring success by declining warning counts:** low numbers do not prove risks are controlled.
 
-## 15. Mẫu quyết định cho một cảnh báo
+## 15. Decision Template for a Warning
 
-Có thể dùng mẫu sau để thống nhất cách triage và xử lý:
+The following template can standardize triage and resolution:
 
 ~~~text
-MÃ PHÁT HIỆN:
-CÔNG CỤ / QUY TẮC:
-VỊ TRÍ / PHIÊN BẢN:
-MÔ TẢ:
+FINDING ID:
+TOOL / RULE:
+LOCATION / VERSION:
+DESCRIPTION:
 
-MỨC NGHIÊM TRỌNG:
-ĐỘ CHẮC CHẮN:
-KHẢ NĂNG ÁP DỤNG:
-HẬU QUẢ TIỀM TÀNG:
+SEVERITY:
+CERTAINTY:
+APPLICABILITY:
+POTENTIAL CONSEQUENCE:
 
-KẾT QUẢ TRIAGE:
-- Vấn đề thật
+TRIAGE OUTCOME:
+- Real issue
 - False positive
 - Not applicable
-- Chưa đủ bằng chứng
+- Insufficient evidence
 - Accepted risk
 
-BẰNG CHỨNG VÀ LÝ DO:
+EVIDENCE AND RATIONALE:
 
-HÀNH ĐỘNG:
-- Sửa mã hoặc cấu hình
-- Nâng cấp hoặc loại bỏ phụ thuộc
-- Bổ sung biện pháp giảm thiểu
-- Điều tra thêm
-- Miễn trừ có thời hạn
+ACTION:
+- Fix code or configuration
+- Upgrade or remove dependency
+- Add mitigation measures
+- Investigate further
+- Time-bound exemption
 
-CHỦ SỞ HỮU:
-NGƯỜI PHÊ DUYỆT (NẾU CẦN):
-THỜI HẠN:
-NGÀY XEM XÉT LẠI:
+OWNER:
+APPROVER (IF REQUIRED):
+DEADLINE:
+REVIEW DATE:
 
-KẾT QUẢ XÁC MINH SAU XỬ LÝ:
-LIÊN KẾT BẰNG CHỨNG:
-TRẠNG THÁI CUỐI:
+POST-RESOLUTION VERIFICATION RESULT:
+EVIDENCE LINK:
+FINAL STATUS:
 ~~~
 
-Mẫu này giúp giữ lại lý do ra quyết định. Người xem xét sau này có thể hiểu vì sao một cảnh báo bị chặn, được sửa, được loại trừ hoặc được chấp nhận trong một khoảng thời gian.
+This template preserves decision rationale. Future reviewers can understand why a warning was blocked, fixed, excluded, or accepted for a set period.
 
-## Kết luận
+## Conclusion
 
-Xác định mức kiểm thử tĩnh bắt buộc là quyết định về rủi ro, ngưỡng chất lượng và trách nhiệm. Nền tảng chung giúp mọi thay đổi vượt qua các kiểm tra tối thiểu; yêu cầu bổ sung được áp dụng theo mức nhạy cảm và hậu quả của thành phần. Cảnh báo cần được đánh giá theo mức nghiêm trọng, độ chắc chắn và khả năng áp dụng trước khi quyết định chặn, sửa, theo dõi hoặc miễn trừ.
+Defining mandatory static testing levels is a decision about risk, quality thresholds, and accountability. A shared baseline ensures every change passes minimum checks; additional requirements apply based on component sensitivity and consequences. Warnings must be evaluated by severity, certainty, and applicability before deciding to block, fix, monitor, or exempt.
 
-Khi chính sách quy định rõ điều kiện chặn, quy trình triage, người sở hữu, thời hạn và bằng chứng đóng cảnh báo, kiểm thử tĩnh có thể cung cấp phản hồi sớm mà không làm quy trình phát triển mất kiểm soát. Chính sách cũng cần được xem xét định kỳ để giữ cân bằng giữa an toàn, chất lượng và tốc độ phát triển.
+When policies clearly specify blocking conditions, triage workflows, owners, deadlines, and closure evidence, static testing delivers early feedback without letting the development workflow lose control. Policies must also be reviewed periodically to maintain balance among safety, quality, and development speed.

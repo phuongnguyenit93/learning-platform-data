@@ -1,70 +1,70 @@
-# Quản lý scope, khởi tạo và kết thúc vòng đời
+# Managing Scope, Initialization, and Lifecycle Termination
 
-**DI container** (bộ chứa Dependency Injection) không chỉ giúp thay các lệnh `new` bằng cấu hình đăng ký. Khi ứng dụng cần nhiều dịch vụ và nhiều tài nguyên, container còn có thể đảm nhận các quyết định về **scope** (phạm vi tái sử dụng instance), **khởi tạo** (construction/initialization) và **kết thúc vòng đời** (destruction/disposal). Đây là những quyết định trực tiếp ảnh hưởng đến tính đúng đắn, hiệu năng, khả năng kiểm thử và việc giải phóng tài nguyên.
+A **DI container** (Dependency Injection container) does more than replace `new` calls with registration configuration. When an application needs many services and many resources, the container can also take on decisions about **scope** (instance reuse boundaries), **initialization** (construction/initialization), and **lifecycle termination** (destruction/disposal). These decisions directly affect correctness, performance, testability, and resource release.
 
-Bài thuộc chương **Bộ chứa DI** của module **Dependency Injection**. Chúng ta đi từ **constructor injection** và **composition root** bằng Java thuần đến cách một DI container tự động hóa object graph, sau đó phân tích điều container có thể quản lý và điều kiến trúc ứng dụng vẫn phải tự quyết định. Một ví dụ Java 17 mô phỏng ba phạm vi sử dụng và thứ tự dọn dẹp, không phụ thuộc Spring hoặc thư viện DI cụ thể.
+This lesson belongs to the **DI Containers** chapter of the **Dependency Injection** module. We move from **constructor injection** and the **composition root** in plain Java to how a DI container automates the object graph, then analyze what the container can manage and what the application architecture must still decide itself. A Java 17 example simulates three usage scopes and cleanup ordering without depending on Spring or any specific DI library.
 
-## 1. DI container quản lý những gì?
+## 1. What Does a DI Container Manage?
 
-Giả sử ứng dụng gồm `OrderService`, `OrderRepository` và một connection pool. Một composition root viết thủ công có thể làm:
+Suppose an application consists of `OrderService`, `OrderRepository`, and a connection pool. A manually written composition root might do:
 
 ~~~java
-// Minh họa: các lớp OrderService, JdbcOrderRepository và
-// ConnectionPool chỉ là những kiểu giả định ở đoạn này.
-ConnectionPool pool = new ConnectionPool(/* cấu hình */);
+// Illustration: OrderService, JdbcOrderRepository, and
+// ConnectionPool are hypothetical types in this snippet.
+ConnectionPool pool = new ConnectionPool(/* config */);
 OrderRepository repository = new JdbcOrderRepository(pool);
 OrderService service = new OrderService(repository);
 ~~~
 
-Cách này đã là **DI**: `OrderService` nhận cộng tác viên qua constructor, không tự biết cách tạo repository. Khi ứng dụng lớn lên, nơi lắp ghép phải tự quyết định đối tượng nào được dùng chung, đối tượng nào tạo mới, lúc nào khởi tạo và ai đóng pool.
+This is already **DI**: `OrderService` receives its collaborator via its constructor and does not know how the repository is constructed. As the application grows, the wiring layer must decide which objects are shared, which are created fresh, when they are initialized, and who closes the pool.
 
-DI container hỗ trợ biến các quyết định này thành **cấu hình/registration**. Mô hình tổng quát:
+A DI container helps turn these decisions into **configuration/registrations**. General model:
 
 ~~~mermaid
 flowchart TD
-    Root["Composition root / cấu hình ứng dụng"] --> Container["DI container"]
-    Container --> Definitions["Đăng ký / binding"]
-    Definitions --> Scope["Chính sách scope"]
-    Scope --> Graph["Tạo và tiêm object graph"]
-    Graph --> Init["Khởi tạo / kiểm tra sẵn sàng"]
-    Init --> Run["Phục vụ các tác vụ"]
-    Run --> Shutdown["Kết thúc scope / đóng resource"]
+    Root["Composition root / application config"] --> Container["DI container"]
+    Container --> Definitions["Registrations / bindings"]
+    Definitions --> Scope["Scope policies"]
+    Scope --> Graph["Build and inject object graph"]
+    Graph --> Init["Initialize / check readiness"]
+    Init --> Run["Serve operations"]
+    Run --> Shutdown["End scope / close resources"]
 ~~~
 
-Một registration thường mô tả **kiểu hoặc khóa dependency**, **cách tạo implementation** và **scope/lifecycle** mong muốn. Khi một thành phần cần dependency, container có thể giải quyết đồ thị phụ thuộc, tái sử dụng instance theo scope và thực hiện các callback vòng đời phù hợp.
+A registration typically describes the **dependency type or key**, **how to construct the implementation**, and the desired **scope/lifecycle**. When a component needs a dependency, the container can resolve the dependency graph, reuse instances according to scope, and execute appropriate lifecycle callbacks.
 
-**Giới hạn:** không phải mọi DI container hỗ trợ mọi scope hoặc mọi loại callback giống nhau. Tên scope, chế độ tạo sớm/trễ, quy tắc gọi `close()` và trách nhiệm với đối tượng do người dùng cung cấp phải được kiểm tra theo **tài liệu của container cụ thể**.
+**Limitation:** not every DI container supports every scope or every kind of callback in the same way. Scope names, eager/lazy creation modes, rules for calling `close()`, and responsibilities for user-supplied objects must be checked in the **specific container's documentation**.
 
-## 2. Scope là chính sách tái sử dụng, không phải một tính chất cố định của class
+## 2. Scope Is a Reuse Policy, Not a Fixed Property of a Class
 
-**Scope** trả lời câu hỏi: *Trong phạm vi nào, những lần yêu cầu dependency được nhận cùng instance?*
+**Scope** answers the question: *Within what boundary do requests for a dependency receive the same instance?*
 
-| Scope thường gặp | Khi được tạo | Khi nào được tái sử dụng? | Ví dụ phù hợp |
+| Common Scope | When Created | When Reused? | Suitable Examples |
 | --- | --- | --- | --- |
-| **Singleton/application** | Khi khởi động hoặc khi resolve lần đầu, tùy cấu hình | Cùng registration trong một container/application context | Pool, client hoặc service stateless được thiết kế dùng chung |
-| **Transient/prototype** | Theo từng lần resolve hoặc theo quy tắc của container | Thường không tái sử dụng theo registration đó | Bộ xử lý giữ trạng thái riêng cho mỗi tác vụ |
-| **Request/scoped** | Khi có request/scope và dependency lần đầu được cần | Trong **cùng request/scope**, không chia sẻ sang request khác | Ngữ cảnh request, đơn vị công việc theo request |
-| **Custom scope** | Theo định nghĩa do ứng dụng/framework cung cấp | Trong một phiên, tác vụ, transaction hoặc ranh giới riêng | Session, job, tenant context nếu thiết kế đúng |
+| **Singleton/application** | At startup or on first resolution, depending on configuration | Same registration within one container/application context | Pools, clients, or stateless services designed to be shared |
+| **Transient/prototype** | On each resolution or according to container rules | Typically not reused for that registration | Processors holding per-task state |
+| **Request/scoped** | When a request/scope exists and the dependency is first needed | Within the **same request/scope**, not shared across requests | Request context, per-request unit of work |
+| **Custom scope** | As defined by the application/framework | Within a session, job, transaction, or custom boundary | Session, job, or tenant context if properly designed |
 
-Không phải container nào cũng có sẵn **request scope**; thường scope đó chỉ tồn tại khi gắn với một môi trường thực thi như web framework, hoặc được ứng dụng chủ động tạo. Cũng không nên mặc định các từ **transient** và **prototype** có cùng lifecycle và cơ chế cleanup trên mọi container.
+Not every container provides a **request scope** out of the box; often that scope exists only when integrated with an execution environment like a web framework, or is created explicitly by the application. Nor should you assume **transient** and **prototype** have identical lifecycles and cleanup behavior across all containers.
 
-### Singleton của container không nhất thiết là Singleton pattern
+### A Container Singleton Is Not Necessarily the Singleton Pattern
 
-Một lớp có constructor bình thường vẫn có thể được container quản lý theo singleton scope. Container tái sử dụng **một instance theo registration trong phạm vi context**; lớp không cần có trường `static INSTANCE` hoặc constructor private.
+A class with a normal constructor can still be managed by a container under singleton scope. The container reuses **one instance per registration within the context boundary**; the class does not need a `static INSTANCE` field or a private constructor.
 
-Ngược lại, Singleton pattern đặt quyền kiểm soát instance trong lớp, thường qua điểm truy cập static. Hai container độc lập có thể tạo hai instance singleton-scoped cùng kiểu; hai binding trong cùng container cũng có thể tạo hai instance khác nhau. Vì vậy, từ **singleton** trong scope không hàm ý một object duy nhất trong toàn JVM.
+Conversely, the Singleton pattern places instance control inside the class, usually via a static access point. Two independent containers can create two singleton-scoped instances of the same type; two bindings in the same container can also produce two distinct instances. Thus, the word **singleton** in scoping does not imply a single object across the entire JVM.
 
-### Scope thuộc dependency chứ không tự lan sang consumer
+### Scope Belongs to the Dependency and Does Not Propagate Automatically to the Consumer
 
-Một `OrderService` được tạo mới mỗi request vẫn có thể nhận **cùng một connection pool** dùng chung toàn ứng dụng. Ngược lại, một service singleton-scoped có thể cần một `RequestContext` khác nhau trong từng lần xử lý. Không được gắn scope ứng dụng cho request context chỉ vì service sử dụng nó là singleton.
+An `OrderService` created fresh per request can still receive the **same application-wide connection pool**. Conversely, a singleton-scoped service may need a different `RequestContext` during each execution. Do not assign application scope to a request context merely because the service consuming it is a singleton.
 
-## 3. Ba giai đoạn vòng đời cần tách bạch
+## 3. Three Lifecycle Phases to Keep Distinct
 
-### 3.1. Construction: tạo đối tượng và giải quyết dependency
+### 3.1. Construction: Creating Objects and Resolving Dependencies
 
-Container thường phải chọn implementation, lấy/khởi tạo các dependency mà constructor yêu cầu, rồi gọi constructor của đối tượng đích.
+The container typically selects an implementation, obtains/initializes dependencies required by its constructor, and then invokes the target object's constructor.
 
-Ví dụ logic: để tạo `OrderService(repo)`, container cần có `OrderRepository` trước; để tạo repository JDBC, nó có thể cần một pool. Điều này khiến **thứ tự khởi tạo có quan hệ với đồ thị phụ thuộc**.
+Logical example: to construct `OrderService(repo)`, the container needs `OrderRepository` first; to construct the JDBC repository, it may need a pool. This ties **initialization order to the dependency graph**.
 
 ~~~mermaid
 flowchart BT
@@ -72,56 +72,56 @@ flowchart BT
     Repo --> Service["OrderService"]
 ~~~
 
-Đây là **hướng sử dụng phụ thuộc**: repository sử dụng pool và service sử dụng repository. Khi tạo service, container phải có các dependency thích hợp, có thể tạo chúng trước hoặc sử dụng proxy/provider tùy cơ chế.
+This is the **dependency-usage direction**: the repository uses the pool and the service uses the repository. When constructing the service, the container must obtain the appropriate dependencies, either creating them beforehand or using proxies/providers depending on the mechanism.
 
-**Fail fast:** với những dependency bắt buộc, lỗi không có binding, xung đột binding hoặc không tạo được dependency nên được phát hiện càng sớm càng tốt. Không nên âm thầm thay một database thật bằng No-Op chỉ để hệ thống khởi động thành công.
+**Fail fast:** for required dependencies, missing bindings, conflicting bindings, or dependency creation failures should be surfaced as early as possible. Never silently substitute a No-Op implementation for a real database just to let the system start up.
 
-### 3.2. Initialization: sau khi object đã được tạo
+### 3.2. Initialization: After the Object Is Constructed
 
-Một số container hỗ trợ callback/hook **sau khi tiêm phụ thuộc**. Đây là nơi có thể kiểm tra thêm trạng thái, thiết lập tài nguyên cần thiết hoặc đánh dấu component sẵn sàng theo hợp đồng.
+Some containers support callbacks/hooks **after dependency injection**. This is where extra state validation, required resource setup, or marking a component ready according to its contract can take place.
 
-Điều cần phân biệt:
+Points to distinguish:
 
-- **Constructor:** tạo object hợp lệ và gán những dependency bắt buộc; ưu tiên kiểm tra tham số ngay.
-- **Initialization hook:** chạy sau khi container lắp ghép theo quy tắc của framework; không phải lúc nào cũng đồng nghĩa cả ứng dụng đã sẵn sàng nhận request.
-- **Application readiness:** có thể cần kiểm tra database, queue, migration hoặc khởi động server ở cấp ứng dụng, vượt khỏi callback của một object.
+- **Constructor:** creates a valid object and assigns required dependencies; prefer validating arguments right away.
+- **Initialization hook:** runs after container wiring according to framework rules; does not always mean the entire application is ready to serve requests.
+- **Application readiness:** may require checking databases, queues, migrations, or starting servers at the application level, beyond a single object's callback.
 
-Đừng phụ thuộc vào một thứ tự callback giả định giữa các component độc lập nếu container không cam kết thứ tự đó. Nếu A **phải** hoàn tất khởi tạo trước B, hãy biểu diễn quan hệ phụ thuộc và sử dụng cơ chế khởi tạo được framework hỗ trợ, thay vì trông chờ thứ tự quét class.
+Do not rely on an assumed callback order between independent components if the container does not guarantee that order. If A **must** finish initializing before B, express that dependency relationship and use a framework-supported initialization mechanism rather than hoping on class-scanning order.
 
-### 3.3. Destruction: kết thúc scope, đóng resource
+### 3.3. Destruction: Ending Scopes and Closing Resources
 
-Khi scope/container kết thúc, hệ thống cần giải phóng những object mà nó **sở hữu**, nhất là pool, executor, socket, client và các thành phần đăng ký callback.
+When a scope/container ends, the system must release objects it **owns**, especially pools, executors, sockets, clients, and components with registered callbacks.
 
-Một số container gọi destroy callback, `close()` hoặc một interface lifecycle chuyên biệt theo registration; số khác yêu cầu người dùng khai báo rõ cleanup. Với object được cấp từ bên ngoài, container có thể **không có ownership** để đóng.
+Some containers invoke destroy callbacks, `close()`, or a specialized lifecycle interface per registration; others require explicit cleanup declarations. For externally provided objects, the container may **lack ownership** to close them.
 
-Ví dụ, nếu root tạo pool, repository mượn pool và service mượn repository, việc đóng pool phải diễn ra **sau khi** những consumer ngừng sử dụng nó. Container có thể hỗ trợ thứ tự teardown dựa trên dependency graph, nhưng **không thể mặc định mọi framework sẽ đóng theo đúng thứ tự ngược** trong mọi tình huống; cần xác minh lifecycle contract cụ thể.
+For example, if the root creates a pool, a repository borrows the pool, and a service borrows the repository, closing the pool must happen **after** its consumers stop using it. A container may support teardown ordering based on the dependency graph, but **you cannot assume every framework closes in exact reverse order** in every situation; verify the specific lifecycle contract.
 
-## 4. Eager và lazy initialization
+## 4. Eager vs. Lazy Initialization
 
-Hai chiến lược tạo instance phổ biến:
+Two common instance-creation strategies:
 
-| Chiến lược | Đặc điểm | Lợi ích | Rủi ro/đánh đổi |
+| Strategy | Characteristics | Benefits | Risks / Trade-offs |
 | --- | --- | --- | --- |
-| **Eager** | Tạo tại bootstrap hoặc lúc mở scope | Phát hiện nhiều lỗi wiring/khởi tạo sớm; lần dùng đầu ít tốn công | Thời gian khởi động và tài nguyên ban đầu cao hơn |
-| **Lazy** | Đợi đến lần resolve/sử dụng đầu | Tránh tạo đối tượng có thể không cần; khởi động nhẹ hơn | Lỗi cấu hình có thể chỉ lộ ở request đầu; độ trễ lần đầu cao hơn |
+| **Eager** | Created at bootstrap or when opening a scope | Surfaces many wiring/init errors early; low cost on first use | Higher startup time and initial resource usage |
+| **Lazy** | Deferred until first resolution/use | Avoids creating objects that may never be needed; lighter startup | Configuration errors may appear only on first request; higher first-use latency |
 
-**Không nên hiểu lazy nghĩa là “không cần cleanup”.** Một singleton được tạo trễ vẫn phải được đóng khi container dừng **nếu nó đã được tạo và container là owner**. Một registration chưa từng được khởi tạo thường không có instance để đóng.
+**Do not interpret lazy as "no cleanup needed."** A lazily created singleton still must be closed when the container stops **if it was created and the container is its owner**. A registration that was never initialized usually has no instance to close.
 
-Một ví dụ khác: nếu service dùng lazy provider, việc gọi provider sau khi scope đã kết thúc phải được xử lý đúng theo container (thường là lỗi scope/closed context). Không nên giữ provider rồi truy cập resource đã đóng trong một tác vụ chạy muộn.
+Another example: if a service uses a lazy provider, calling the provider after the scope has ended must be handled according to container rules (typically a scope/closed-context error). Do not hold onto a provider and access a closed resource from a delayed task.
 
-## 5. Ví dụ Java 17: mô phỏng singleton, request và transient
+## 5. Java 17 Example: Simulating Singleton, Request, and Transient Scopes
 
-Ví dụ này tự tạo một **MiniContainer** để quan sát các quyết định về scope và lifecycle. Nó không phải thư viện DI đầy đủ: không có auto-discovery, qualifier, proxy hoặc injection annotation. Ta cố ý viết rõ mọi bước để thấy container thực sự phải làm gì.
+This example builds a **MiniContainer** to observe scope and lifecycle decisions. It is not a full DI library: it has no auto-discovery, qualifiers, proxies, or injection annotations. Every step is written out explicitly so you can see what a container actually has to do.
 
-Chương trình minh họa:
+The program demonstrates:
 
-- `SharedPool` được tạo **lazy một lần** trong container, rồi chia sẻ cho mọi request.
-- `RequestContext` được tạo **một lần cho mỗi request scope**.
-- `RequestHandler` được tạo **mới mỗi lần yêu cầu handler**, nhưng nhận đúng pool và context của scope.
-- `RequestScope.close()` đóng context; `MiniContainer.close()` đóng các scope còn mở trước khi đóng pool.
-- Log sự kiện cho phép xác minh **identity và thứ tự cleanup**, không cần framework hoặc kết nối mạng.
+- `SharedPool` is created **lazily once** inside the container and then shared across all requests.
+- `RequestContext` is created **once per request scope**.
+- `RequestHandler` is created **fresh each time a handler is requested**, while receiving the exact pool and the scope's context.
+- `RequestScope.close()` closes the context; `MiniContainer.close()` closes any still-open scopes before closing the pool.
+- An event log verifies **identity and cleanup order** without needing a framework or network connections.
 
-Lưu toàn bộ vào `Main.java`:
+Save the entire code into `Main.java`:
 
 ~~~java
 import java.util.ArrayList;
@@ -187,7 +187,7 @@ final class RequestContext implements AutoCloseable {
     }
 }
 
-// Đối tượng transient: mỗi lần lấy handler được tạo instance mới.
+// Transient object: each handler request creates a new instance.
 final class RequestHandler {
     private final SharedPool pool;
     private final RequestContext context;
@@ -243,7 +243,7 @@ final class MiniContainer implements AutoCloseable {
 
     SharedPool pool() {
         checkOpen();
-        // Lazy singleton: tạo khi dùng lần đầu, sau đó tái sử dụng.
+        // Lazy singleton: created on first use, then reused.
         if (pool == null) {
             pool = new SharedPool(events);
         }
@@ -272,7 +272,7 @@ final class MiniContainer implements AutoCloseable {
         if (closed) {
             return;
         }
-        // Scope con kết thúc trước dependency cấp ứng dụng.
+        // Child scopes end before application-level dependencies.
         while (!activeScopes.isEmpty()) {
             activeScopes.get(activeScopes.size() - 1).close();
         }
@@ -290,16 +290,16 @@ public class Main {
 
         try (MiniContainer container = new MiniContainer(events)) {
             check(events.equals(List.of("container.start")),
-                    "Pool phải được khởi tạo lazy");
+                    "Pool must be lazily initialized");
 
             SharedPool a = container.pool();
             SharedPool b = container.pool();
-            check(a == b, "Pool cùng container phải là một instance");
+            check(a == b, "Pool in the same container must be one instance");
 
             try (RequestScope requestA = container.openRequest("A")) {
                 RequestHandler h1 = requestA.handler();
                 RequestHandler h2 = requestA.handler();
-                check(h1 != h2, "Handler phải transient");
+                check(h1 != h2, "Handler must be transient");
                 h1.handle("one");
                 h2.handle("two");
             }
@@ -309,7 +309,7 @@ public class Main {
             }
 
             check(!events.contains("pool.close"),
-                    "Pool phải sống lâu hơn các request");
+                    "Pool must outlive individual requests");
         }
 
         List<String> expected = List.of(
@@ -329,7 +329,7 @@ public class Main {
                 "container.close"
         );
         check(events.equals(expected),
-                "Sai identity hoặc thứ tự lifecycle: " + events);
+                "Wrong identity or lifecycle order: " + events);
 
         System.out.println("PASS");
     }
@@ -342,31 +342,31 @@ public class Main {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ~~~bash
 javac -encoding UTF-8 Main.java
 java Main
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 PASS
 ~~~
 
-Trong log, `pool.open` chỉ xuất hiện một lần cho cả hai request; `context.open:A`/`context.close:A` và `context.open:B`/`context.close:B` xác định hai phạm vi request độc lập; `pool.close` xuất hiện **sau** khi cả hai context đóng. Mỗi lời gọi `requestA.handler()` vẫn tạo một handler mới, nhưng các handler trong cùng request nhận **cùng context**.
+In the log, `pool.open` appears only once across both requests; `context.open:A`/`context.close:A` and `context.open:B`/`context.close:B` mark two independent request scopes; `pool.close` appears **after** both contexts close. Every `requestA.handler()` call still creates a new handler, yet handlers within the same request receive the **same context**.
 
-**Giới hạn của mô phỏng:** mã `MiniContainer` và danh sách log này dành cho luồng đơn, **không được thiết kế thread-safe cho truy cập đồng thời**; production container thường có cơ chế đồng bộ/điều phối scope riêng. Ví dụ cũng bỏ qua chính sách xử lý lỗi `close()` của nhiều resource để tập trung vào nguyên lý. Không sao chép nó như một container production.
+**Simulation limitations:** this `MiniContainer` code and event list are single-threaded and **not designed to be thread-safe for concurrent access**; production containers have their own synchronization and scope-coordination mechanisms. The example also omits multi-resource `close()` error-handling policies to stay focused on principles. Do not copy it as a production container.
 
-## 6. Đóng scope đúng lúc là một phần của tính đúng đắn
+## 6. Closing Scopes on Time Is Part of Correctness
 
-Một service singleton-scoped có thể nhận request context qua tham số phương thức hoặc provider theo scope. Điều quan trọng là context của request A **không lọt sang** request B.
+A singleton-scoped service can receive a request context via method parameters or a scoped provider. What matters is that request A's context **does not leak into** request B.
 
 ~~~mermaid
 flowchart TD
     Container["Application container"]
-    Pool["Pool singleton"]
+    Pool["Singleton pool"]
     ReqA["Request scope A"]
     ReqB["Request scope B"]
     CtxA["Context A"]
@@ -386,14 +386,14 @@ flowchart TD
     HandlerB --> Pool
 ~~~
 
-Với **manual DI**, ta có thể mô hình hóa scope bằng khối `try-with-resources` như ví dụ. Với framework, request scope có thể gắn với lifecycle request tự động, nhưng **các tác vụ bất đồng bộ và callback chạy muộn** phải được kiểm tra cẩn thận: liệu scope còn hoạt động khi provider được truy cập hay resource được dùng?
+With **manual DI**, we can model scopes using `try-with-resources` blocks as in the example. With a framework, request scopes can tie automatically to the request lifecycle, yet **asynchronous tasks and delayed callbacks** must be checked carefully: is the scope still active when the provider is accessed or the resource is used?
 
-### Captive dependency: dependency sống ngắn bị giữ trong object sống dài
+### Captive Dependency: A Short-Lived Dependency Held Inside a Long-Lived Object
 
-Một lỗi phổ biến là singleton service giữ trực tiếp `RequestContext` được tạo khi request đầu tiên bắt đầu:
+A common bug is a singleton service holding directly onto the `RequestContext` created when the first request begins:
 
 ~~~java
-// Minh họa lỗi thiết kế: class giữ context một request quá lâu.
+// Illustration of a design bug: class holds a single-request context too long.
 final class BadReportService {
     private final RequestContext context;
 
@@ -407,118 +407,118 @@ final class BadReportService {
 }
 ~~~
 
-Nếu `BadReportService` được quản lý singleton scope nhưng `RequestContext` thuộc request scope, object singleton giữ tham chiếu tới dependency có vòng đời **ngắn hơn**. Kết quả có thể là dữ liệu request bị lẫn, context đã đóng vẫn bị truy cập hoặc bộ nhớ được giữ quá lâu. Nhiều container có cơ chế phát hiện hoặc từ chối loại wiring này, nhưng không nên dựa hoàn toàn vào container để sửa thiết kế.
+If `BadReportService` is managed under singleton scope while `RequestContext` is request-scoped, the singleton object holds a reference to a dependency with a **shorter** lifetime. The outcome can be mixed request data, accessing an already-closed context, or retaining memory too long. Many containers can detect or reject this wiring, but you should not rely solely on the container to fix the design.
 
-Các hướng xử lý thường rõ hơn:
+Clearer solutions typically include:
 
-- Truyền thông tin request cần thiết qua **tham số phương thức**.
-- Sử dụng provider/proxy có **ngữ nghĩa resolve theo scope hiện tại**, nếu framework hỗ trợ và hợp đồng rõ ràng.
-- Thay đổi scope của service khi chính service cũng mang trạng thái request.
+- Passing needed request information via **method parameters**.
+- Using a provider/proxy with **current-scope resolution semantics**, if the framework supports it and the contract is clear.
+- Changing the service's scope when the service itself carries request state.
 
-**Không** biến `RequestContext` thành singleton chỉ để hết lỗi tiêm; điều đó có thể phá tính cô lập giữa người dùng.
+**Do not** turn `RequestContext` into a singleton just to silence an injection error; that can break isolation between users.
 
-## 7. Ai sở hữu và đóng tài nguyên do container cung cấp?
+## 7. Who Owns and Closes Resources Provided by the Container?
 
-Scope và ownership có liên quan nhưng **không đồng nghĩa**.
+Scope and ownership are related, yet **not synonymous**.
 
-| Tình huống | Owner cần xem xét | Điều không nên tự giả định |
+| Scenario | Owner to Consider | What Not to Assume |
 | --- | --- | --- |
-| Container tự tạo singleton pool từ registration | Container/lifecycle manager theo hợp đồng | Mọi container luôn tự `close()` tất cả các loại pool |
-| Composition root tạo HTTP client bên ngoài rồi cấp instance sẵn cho container | Thường composition root, trừ khi chuyển giao | Container đương nhiên được phép đóng client được mượn |
-| Provider thủ công tạo session mới mỗi lần `open()` | Caller hoặc transaction manager theo hợp đồng factory | Container biết mọi session đã được tạo |
-| Request scope tạo context có cleanup callback | Scope/lifecycle manager | Dùng context sau khi request kết thúc vẫn an toàn |
-| Transient/prototype chứa socket/file | Theo hợp đồng cụ thể của container hoặc consumer | Scope ngắn đồng nghĩa cleanup được thực hiện tự động |
+| Container creates a singleton pool from registration | Container/lifecycle manager per contract | That every container always calls `close()` on every pool type |
+| Composition root creates HTTP client externally and supplies instance to container | Usually composition root, unless handed off | That the container naturally has permission to close a borrowed client |
+| Manual provider creates a new session on every `open()` | Caller or transaction manager per factory contract | That the container knows about every created session |
+| Request scope creates context with cleanup callback | Scope/lifecycle manager | That using the context after the request ends is still safe |
+| Transient/prototype contains socket/file | Per specific contract of container or consumer | That a short scope means cleanup happens automatically |
 
-Một nguyên tắc quan trọng: **container chỉ quản lý vòng đời những gì nó có quyền và có cơ chế quản lý**. Việc tiêm một factory không tự biến mọi sản phẩm do factory tạo ngoài container thành resource được container theo dõi.
+An important principle: **a container only manages the lifecycle of what it has authority and mechanisms to manage**. Injecting a factory does not automatically turn every product created by that factory outside the container into a container-tracked resource.
 
-Ví dụ, container có thể sở hữu một connection pool; mỗi connection mượn từ pool thường cần được **trả lại** sau một transaction. Nếu một consumer tự đóng cả pool, các service khác có thể bị ảnh hưởng. Nếu không trả connection, pool có thể cạn dù container vẫn hoạt động bình thường.
+For instance, a container may own a connection pool; each connection borrowed from the pool typically needs to be **returned** after a transaction. If a consumer closes the entire pool itself, other services can break. If connections are not returned, the pool can be exhausted even while the container operates normally.
 
-## 8. Nếu khởi tạo hoặc teardown gặp lỗi thì sao?
+## 8. What If Initialization or Teardown Fails?
 
-Các lỗi khởi tạo/vòng đời nên được tính ngay từ khi thiết kế wiring.
+Initialization and lifecycle failures should be accounted for when designing wiring.
 
-**Lỗi trong constructor hoặc initialization hook.** Một component có thể mở resource A thành công rồi không tạo được resource B. Container có thể chỉ nhìn thấy object chưa được đăng ký hoàn chỉnh; chính factory hoặc logic khởi tạo cũng phải bảo đảm cleanup resource đã mở dở theo hợp đồng. Không mặc định container sẽ đóng những resource nó chưa từng nhận ownership.
+**Errors in constructors or initialization hooks.** A component might open resource A successfully and then fail to create resource B. The container may only see an incomplete, unregistered object; the factory or initialization logic itself must ensure partial resources are cleaned up per contract. Do not assume the container will close resources for which it never received ownership.
 
-**Lỗi khi một destroy callback ném ngoại lệ.** Đóng một resource thất bại không nên khiến hệ thống vô tình bỏ qua hoàn toàn cleanup của các resource khác. Container/framework có thể cung cấp chính sách tổng hợp lỗi và tiếp tục shutdown; trong DI thủ công, cần tự thiết kế `try/finally` hoặc đóng nhiều resource và giữ các lỗi quan trọng. Với `try-with-resources`, Java hỗ trợ **suppressed exceptions** khi cả thao tác và cleanup thất bại.
+**Errors when a destroy callback throws an exception.** One resource failing to close should not cause the system to skip cleaning up all other resources. A container/framework may provide an error-aggregation policy and continue shutdown; in manual DI, use `try/finally` or close multiple resources while preserving important exceptions. With `try-with-resources`, Java supports **suppressed exceptions** when both the main operation and cleanup fail.
 
-**Lỗi thứ tự shutdown.** Nếu client phụ thuộc pool, không thể đóng pool khi client vẫn còn tác vụ đang chạy. Cần điều phối ngừng nhận request, hoàn thành/hủy tác vụ, đóng consumer rồi mới đóng dependency nền theo chính sách rõ ràng.
+**Shutdown ordering errors.** If a client depends on a pool, the pool cannot be closed while the client still has running tasks. You must coordinate stopping incoming requests, completing/canceling active tasks, closing consumers, and only then closing underlying dependencies per an explicit policy.
 
-**Lazy dependency chưa từng được tạo.** Không cần gọi cleanup trên instance chưa tồn tại. Nhưng nếu đã tạo, container phải biết nó cần được đóng hay không theo registration.
+**Lazy dependencies never created.** There is no need to invoke cleanup on instances that do not exist. Yet if created, the container must know whether it needs to be closed per registration.
 
-**Scope kết thúc nhưng còn async task.** Việc trả về `CompletableFuture` không có nghĩa resource có thể đóng ngay lập tức. Đóng theo thời điểm công việc thực tế kết thúc hoặc lựa chọn ownership theo tác vụ bất đồng bộ.
+**Scope ends while async tasks remain.** Returning a `CompletableFuture` does not mean resources can be closed immediately. Close when the work actually finishes, or choose ownership scoped to the asynchronous task.
 
 ~~~mermaid
 flowchart TD
-    Stop["Ngừng nhận tác vụ mới"] --> Drain["Chờ hoặc hủy tác vụ đang chạy"]
-    Drain --> Scoped["Đóng scope ngắn hạn còn mở"]
-    Scoped --> Consumers["Kết thúc consumer / callback"]
-    Consumers --> Shared["Đóng pool/client dùng chung"]
-    Shared --> End["Container đóng"]
+    Stop["Stop accepting new tasks"] --> Drain["Wait for or cancel running tasks"]
+    Drain --> Scoped["Close open short-lived scopes"]
+    Scoped --> Consumers["Terminate consumers / callbacks"]
+    Consumers --> Shared["Close shared pools/clients"]
+    Shared --> End["Container closes"]
 ~~~
 
-Đây là **sơ đồ thứ tự mục tiêu**, không phải cam kết rằng mọi container tự triển khai chính xác các bước này. Với một framework cụ thể, phải xác minh cách nó quản lý server, background worker, shutdown hook và resource ownership.
+This is a **target ordering diagram**, not a guarantee that every container executes these exact steps automatically. For a specific framework, verify how it manages servers, background workers, shutdown hooks, and resource ownership.
 
-## 9. Khả năng kiểm thử: kiểm tra hành vi và kiểm tra wiring riêng
+## 9. Testability: Test Behavior and Test Wiring Separately
 
-Một bài unit test của `OrderService` có thể inject fake repository và kiểm tra nghiệp vụ **mà không khởi chạy container**. Nhưng unit test đó không chứng minh production đã đăng ký đúng scope hoặc cleanup đúng resource.
+A unit test of `OrderService` can inject a fake repository and verify business logic **without starting the container**. Yet that unit test does not prove production registered the right scope or cleans up resources properly.
 
-Nên tách hai loại kiểm thử:
+Separate two kinds of tests:
 
-1. **Unit test của consumer:** dependency được truyền qua constructor; xác minh logic với fake/stub, thời điểm lỗi và các nhánh nghiệp vụ.
-2. **Integration/wiring test của container:** tạo context, resolve các component, xác minh **identity** của singleton và request-scoped instance, lỗi cấu hình, khởi tạo/đóng đúng lifecycle.
+1. **Consumer unit tests:** dependencies are passed via constructors; verify logic with fakes/stubs, error timing, and business branches.
+2. **Container integration/wiring tests:** create the context, resolve components, verify **identity** of singleton and request-scoped instances, configuration errors, and proper initialization/closing lifecycles.
 
-Với Java thuần, ví dụ `Main.java` ở trên đã kiểm tra:
+In plain Java, `Main.java` above already verified:
 
-- Hai lần lấy pool từ một container nhận **cùng instance**.
-- Hai lần lấy handler trong request nhận **hai instance transient**.
-- Hai request có các context riêng nhưng dùng chung pool.
-- Scope đóng context trước khi ứng dụng đóng pool.
+- Two fetches of the pool from one container return the **same instance**.
+- Two fetches of the handler within a request return **two transient instances**.
+- Two requests have separate contexts while sharing the pool.
+- Scopes close contexts before the application closes the pool.
 
-Với framework thực, nên thêm các test về lifecycle callback, bean có điều kiện, resource từ external factory, request scope, tình huống lỗi khởi tạo và shutdown khi có tác vụ đang chạy. Chạy test dùng context mới giúp giảm việc state dùng chung làm các test ảnh hưởng lẫn nhau.
+With a real framework, add tests for lifecycle callbacks, conditional beans, external-factory resources, request scopes, initialization failures, and shutdown with active tasks. Running tests with fresh contexts reduces cross-test interference from shared state.
 
-## 10. Những nhầm lẫn hay gặp
+## 10. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Container luôn tạo dependency ngay lúc khởi động.” | Có thể eager hoặc lazy tùy binding/cấu hình. |
-| “Singleton scope là chỉ có một object thuộc kiểu này trong toàn JVM.” | Thường là một instance **theo registration/context**, không phải toàn kiểu ở mọi context. |
-| “Transient không cần đóng vì object sẽ được GC.” | Nếu transient giữ resource, vẫn phải có owner và cleanup rõ ràng. |
-| “Tiêm vào singleton thì dependency tự thành singleton.” | Scope của consumer và dependency là hai chính sách khác nhau; cần tránh captive dependency. |
-| “Một instance singleton tự nhiên thread-safe.” | Scope không xử lý race condition trên trạng thái mutable. |
-| “Container biết factory thì biết mọi object factory tạo.” | Sản phẩm của factory thủ công có thể ngoài quản lý. |
-| “Có annotation destroy thì tài nguyên nào cũng sẽ được đóng đúng thứ tự.” | Cần xem ownership, scope, callback và hợp đồng framework. |
-| “Đóng container là có thể bỏ mặc task async.” | Task còn dùng resource phải được điều phối kết thúc/hủy an toàn. |
+| "The container always creates dependencies right at startup." | It can be eager or lazy depending on binding/configuration. |
+| "Singleton scope means only one object of this type exists in the entire JVM." | Usually one instance **per registration/context**, not one per type across all contexts. |
+| "Transient objects don't need closing because GC will collect them." | If a transient holds resources, it still needs a clear owner and cleanup. |
+| "Injecting into a singleton automatically makes the dependency a singleton." | Consumer and dependency scopes are separate policies; avoid captive dependencies. |
+| "A singleton instance is naturally thread-safe." | Scope does not resolve race conditions on mutable state. |
+| "Because the container knows the factory, it knows every object the factory creates." | Products of manual factories may live outside container management. |
+| "Having a destroy annotation ensures every resource closes in the right order." | You must inspect ownership, scope, callbacks, and framework contracts. |
+| "Closing the container means async tasks can be ignored." | Tasks still using resources must be safely coordinated to finish/cancel. |
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-**Bài 1 — Chọn scope.** Cho `Clock`, connection pool, formatter stateless, `RequestContext` và `TransactionSession`. Chọn scope ban đầu hợp lý, giải thích điều kiện về trạng thái, thread safety và vòng đời; nêu loại nào không nên giữ toàn ứng dụng.
+**Exercise 1 — Choosing scopes.** Given `Clock`, a connection pool, a stateless formatter, `RequestContext`, and `TransactionSession`, choose reasonable initial scopes, explain state, thread-safety, and lifecycle conditions, and identify which should not be kept application-wide.
 
-**Bài 2 — Chuyển từ manual DI sang container.** Từ chuỗi `Pool → Repository → Service`, viết bảng binding với implementation, scope và owner. Mô tả thứ tự khởi tạo và teardown dự kiến mà không dựa vào một framework cụ thể.
+**Exercise 2 — Moving from manual DI to a container.** From the chain `Pool → Repository → Service`, write a binding table listing implementation, scope, and owner. Describe the expected initialization and teardown order without relying on a specific framework.
 
-**Bài 3 — Khác biệt eager/lazy.** Nếu lazy singleton chỉ được gọi trong một request rất hiếm, điều gì xảy ra khi cấu hình bị sai? Đề xuất cách kiểm tra bootstrap/wiring hoặc readiness để phát hiện lỗi sớm hơn khi cần.
+**Exercise 3 — Eager vs. lazy differences.** If a lazy singleton is only called in a very rare request, what happens when configuration is wrong? Propose bootstrap/wiring or readiness checks to surface the error earlier when needed.
 
-**Bài 4 — Captive dependency.** Một singleton `NotificationService` lưu `CurrentRequest` vào trường constructor. Xác định nguy cơ lẫn request; sửa bằng truyền dữ liệu request theo lời gọi hoặc provider theo scope hiện hành.
+**Exercise 4 — Captive dependency.** A singleton `NotificationService` stores `CurrentRequest` in a constructor field. Identify the cross-request leakage risk; fix it by passing request data per call or via a current-scope provider.
 
-**Bài 5 — Lỗi shutdown.** Connection pool đang phục vụ 3 tác vụ async. Hãy mô tả thứ tự ngừng nhận request, chờ/cancel task và đóng pool. Nếu một task lỗi khi cleanup, nên xử lý các resource còn lại thế nào?
+**Exercise 5 — Shutdown errors.** A connection pool is serving 3 async tasks. Describe the order of stopping new requests, waiting/canceling tasks, and closing the pool. If one task fails during cleanup, how should remaining resources be handled?
 
-## 12. Tự kiểm tra hiểu bài
+## 12. Self-Check
 
-**Câu 1.** Một registration singleton-scoped có nhất thiết là Singleton pattern với constructor private? **Không.** Container có thể tái sử dụng object của class bình thường.
+**Question 1.** Must a singleton-scoped registration use the Singleton pattern with a private constructor? **No.** A container can reuse an instance of a normal class.
 
-**Câu 2.** Hai lần resolve transient có bảo đảm luôn là hai object khác nhau? **Thường như vậy theo định nghĩa transient**, nhưng phải xem factory/binding: nếu factory tự trả cùng instance đã cache, ngữ nghĩa tạo mới thực tế không còn như mong đợi.
+**Question 2.** Are two transient resolutions guaranteed to always return two distinct objects? **Usually yes by the definition of transient**, yet you must inspect the factory/binding: if the factory itself returns a cached instance, fresh-creation semantics no longer hold.
 
-**Câu 3.** Container có luôn đóng `AutoCloseable` được caller tạo bên ngoài rồi cung cấp dưới dạng instance sẵn không? **Không thể khẳng định.** Cần xem quyền sở hữu và hợp đồng framework.
+**Question 3.** Does the container always close an `AutoCloseable` created externally by the caller and supplied as an existing instance? **You cannot assume that.** Inspect ownership and the framework contract.
 
-**Câu 4.** Vì sao singleton service không nên giữ trực tiếp `RequestContext` của request đầu tiên? **Vì** context sống ngắn hơn service; việc giữ lâu có thể làm lẫn trạng thái hoặc truy cập resource đã đóng.
+**Question 4.** Why shouldn't a singleton service directly hold the `RequestContext` of the first request? **Because** the context has a shorter lifetime than the service; retaining it can mix state or access closed resources.
 
-**Câu 5.** Lazy initialization có làm mất yêu cầu cleanup không? **Không.** Instance nào đã được tạo và thuộc ownership của scope vẫn cần cleanup phù hợp khi scope kết thúc.
+**Question 5.** Does lazy initialization eliminate the need for cleanup? **No.** Any instance that has been created and is owned by a scope still requires proper cleanup when that scope ends.
 
-**Câu 6.** Unit test của một service dùng fake có đủ chứng minh scope container đúng không? **Không.** Cần kiểm tra wiring và lifecycle của container trong integration test thích hợp.
+**Question 6.** Is a service unit test using fakes enough to prove container scopes are right? **No.** Container wiring and lifecycles must be verified in appropriate integration tests.
 
-## Ghi nhớ
+## Takeaways
 
-- **DI container** tự động hóa việc tạo/lắp ghép dependency **và có thể** quản lý scope, initialization, teardown theo registration và lifecycle contract.
-- **Scope** quy định phạm vi tái sử dụng instance; singleton, transient và request-scoped giải quyết những nhu cầu khác nhau, không tự xác định thread safety.
-- **Eager/lazy** quyết định lúc tạo object; khởi tạo thất bại và cleanup tài nguyên tạo dở vẫn cần được xử lý có chủ đích.
-- **Lifecycle và ownership** phải rõ ở cả container, factory/provider, scope và resource được mượn. Không suy ra container sẽ đóng mọi thứ chỉ vì có DI.
-- **Composition root, constructor injection và Java thuần** giúp hiểu đúng object graph trước khi dùng container; hãy kiểm thử cả hành vi của service lẫn **identity, scope, khởi tạo và kết thúc vòng đời** của cấu hình thực tế.
+- A **DI container** automates dependency creation/wiring **and can** manage scopes, initialization, and teardown according to registrations and lifecycle contracts.
+- **Scope** governs instance reuse boundaries; singleton, transient, and request-scoped address different needs and do not automatically establish thread safety.
+- **Eager/lazy** controls when objects are created; initialization failures and cleanup of partially created resources still require intentional handling.
+- **Lifecycle and ownership** must be clear across the container, factories/providers, scopes, and borrowed resources. Do not assume the container closes everything just because DI is used.
+- **Composition root, constructor injection, and plain Java** help you understand the object graph before adopting a container; test both service behavior and **identity, scopes, initialization, and lifecycle termination** of the actual configuration.

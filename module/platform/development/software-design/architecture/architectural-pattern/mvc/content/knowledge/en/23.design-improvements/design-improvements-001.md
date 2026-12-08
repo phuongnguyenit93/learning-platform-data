@@ -1,78 +1,78 @@
-# Nhận diện mã trộn giao diện và nghiệp vụ
+# Identifying Mixed UI and Business Logic Code
 
-Trong module **MODEL_VIEW_CONTROLLER**, ứng dụng được tổ chức để tách phần trình bày, tiếp nhận tương tác và trạng thái hoặc quy tắc nghiệp vụ. Một vấn đề thường gặp là mã giao diện bắt đầu chứa các quyết định nghiệp vụ, hoặc tầng xử lý request phải biết quá nhiều chi tiết về cách hiển thị. Ví dụ, template tự tính giá đơn hàng, JavaScript quyết định người dùng có được hoàn tiền hay không, hoặc Controller vừa truy vấn database vừa tạo HTML bằng cách nối chuỗi.
+In the **MODEL_VIEW_CONTROLLER** module, the application is organized to separate presentation, interaction handling, and business state or rules. A common problem is that UI code starts containing business decisions, or the request-handling layer has to know too many details about how data is displayed. For example, a template calculates order prices on its own, JavaScript decides whether a user is eligible for a refund, or a Controller both queries the database and builds HTML by string concatenation.
 
-Hiện tượng này được gọi là **trộn logic giao diện và logic nghiệp vụ**. Nó khiến cùng một quy tắc có thể được triển khai khác nhau ở nhiều nơi, khó kiểm thử ngoài trình duyệt và dễ bị bỏ qua khi một chức năng được gọi qua API hoặc tác vụ nền. Cách cải thiện là xác định rõ loại logic, đặt quy tắc nghiệp vụ trong Model hoặc use case, đặt logic trình bày trong View và dùng Controller làm adapter cho request/response.
+This phenomenon is called **mixing presentation logic and business logic**. It causes the same rule to be implemented differently in multiple places, makes testing outside the browser difficult, and makes rules easy to bypass when a feature is invoked via an API or background job. The improvement is to clearly identify each type of logic, place business rules in the Model or use case, place presentation logic in the View, and use the Controller as an adapter for request/response.
 
-## 1. Phân biệt logic giao diện và logic nghiệp vụ
+## 1. Distinguishing Presentation Logic from Business Logic
 
-Hai loại logic có liên quan nhưng phục vụ mục đích khác nhau:
+The two types of logic are related but serve different purposes:
 
-**Logic giao diện (presentation logic)** quyết định cách thông tin được trình bày và cách màn hình phản hồi với tương tác. Ví dụ:
+**Presentation logic** decides how information is presented and how the screen responds to interaction. For example:
 
-- Định dạng ngày, tiền tệ, số lượng và văn bản theo ngôn ngữ hiện tại.
-- Chọn màu sắc, biểu tượng hoặc kiểu hiển thị cho trạng thái.
-- Hiển thị hoặc ẩn một vùng giao diện theo trạng thái đã được cung cấp.
-- Bật/tắt trạng thái loading, mở hộp thoại hoặc chuyển tab.
-- Chọn thông báo thân thiện tương ứng với một mã lỗi đã biết.
-- Sắp xếp hoặc nhóm dữ liệu chỉ nhằm giúp người dùng đọc dễ hơn, nếu không làm thay đổi ý nghĩa nghiệp vụ.
+- Formatting dates, currency, quantities, and text according to the current locale.
+- Choosing colors, icons, or display styles for a status.
+- Showing or hiding a UI region based on a state that has already been provided.
+- Toggling a loading state, opening a dialog, or switching tabs.
+- Selecting a user-friendly message corresponding to a known error code.
+- Sorting or grouping data solely to make it easier for the user to read, provided it does not change business meaning.
 
-**Logic nghiệp vụ (business logic)** quyết định điều gì được phép xảy ra trong hệ thống và dữ liệu phải thay đổi như thế nào. Ví dụ:
+**Business logic** decides what is allowed to happen in the system and how data must change. For example:
 
-- Một đơn hàng có đủ điều kiện được xác nhận, hủy hoặc hoàn tiền hay không.
-- Giá cuối cùng, thuế, chiết khấu hoặc phí giao hàng được tính theo chính sách nào.
-- Người dùng có đủ hạn mức hoặc điều kiện để thực hiện giao dịch không.
-- Tồn kho được giữ, trừ hoặc hoàn lại theo quy tắc nào.
-- Trạng thái nào được phép chuyển sang trạng thái nào.
-- Quyền sở hữu hoặc tenant nào được phép đọc và thay đổi tài nguyên.
+- Whether an order is eligible to be confirmed, cancelled, or refunded.
+- Which policy is used to calculate the final price, tax, discount, or shipping fee.
+- Whether a user has sufficient limits or meets the conditions to perform a transaction.
+- Which rules govern reserving, deducting, or restoring inventory.
+- Which state is allowed to transition to which state.
+- Which ownership or tenant is allowed to read and modify a resource.
 
-Một cách kiểm tra nhanh là đặt câu hỏi: **nếu đổi giao diện web sang mobile app, API hoặc tác vụ nền, quyết định này có còn phải được áp dụng không?** Nếu có, nhiều khả năng đó là quy tắc nghiệp vụ và cần được bảo vệ ở phía server. Nếu quyết định chỉ thay đổi cách hiển thị, nó thường thuộc presentation layer.
+A quick test is to ask: **if the web UI is replaced with a mobile app, an API, or a background job, does this decision still need to be enforced?** If yes, it is likely a business rule and needs to be protected on the server side. If the decision only changes how something looks, it usually belongs to the presentation layer.
 
-## 2. Những dấu hiệu cho thấy hai loại logic đang bị trộn
+## 2. Signs That the Two Types of Logic Are Mixed
 
-Hãy chú ý các dấu hiệu sau khi review template, JavaScript và Controller:
+Watch for the following signs when reviewing templates, JavaScript, and Controllers:
 
-- Template chứa công thức tính tổng tiền, chiết khấu, thuế hoặc phí thay vì chỉ hiển thị kết quả server cung cấp.
-- JavaScript tự quyết định một thao tác có hợp lệ theo chính sách nghiệp vụ hay không rồi gửi request mà server không kiểm tra lại.
-- View truy cập repository, gọi database hoặc gọi dịch vụ nghiệp vụ trực tiếp.
-- Controller tạo HTML bằng cách nối chuỗi hoặc chứa nhiều câu lệnh định dạng giao diện.
-- Cùng một quy tắc được viết lại trong template, JavaScript và service.
-- Form chỉ ẩn nút thao tác theo trạng thái, nhưng endpoint server không kiểm tra trạng thái đó.
-- View phải biết cấu trúc entity hoặc quan hệ persistence để lấy dữ liệu.
-- Unit test cho quy tắc giá, quyền hoặc chuyển trạng thái phải chạy browser mới xác minh được.
-- Thay đổi chính sách nghiệp vụ buộc phải sửa nhiều template hoặc file JavaScript.
-- Một API khác không thể dùng lại hành vi vì quyết định chỉ nằm trong mã của trang web.
+- The template contains formulas for calculating totals, discounts, taxes, or fees instead of only displaying results provided by the server.
+- JavaScript decides on its own whether an operation is valid under business policy and sends a request that the server does not re-check.
+- The View accesses a repository, queries the database, or calls a business service directly.
+- The Controller builds HTML via string concatenation or contains many UI-formatting statements.
+- The same rule is rewritten across templates, JavaScript, and services.
+- A form only hides an action button based on status, while the server endpoint does not check that status.
+- The View has to know entity structure or persistence relationships to retrieve data.
+- Unit tests for pricing rules, permissions, or state transitions have to run a browser to verify.
+- Changing a business policy forces edits across multiple templates or JavaScript files.
+- Another API cannot reuse the behavior because the decision only lives in the web page code.
 
-Không phải mọi biểu thức điều kiện trong View đều là sai. View cần điều kiện để chọn cách trình bày, chẳng hạn hiển thị nhãn “Đã giao” khi status là DELIVERED. Vấn đề xuất hiện khi View tự quyết định trạng thái nào được phép chuyển, có được hoàn tiền hay không hoặc phải tính giá cuối cùng ra sao.
+Not every conditional expression in a View is wrong. A View needs conditionals to choose how to present data, such as displaying the label "Delivered" when the status is DELIVERED. The problem arises when the View decides which state transitions are allowed, whether a refund is permitted, or how the final price must be calculated.
 
-## 3. Ví dụ trộn nghiệp vụ trong template
+## 3. Example of Mixing Business Logic in a Template
 
-Giả sử trang chi tiết đơn hàng tự tính tổng tiền và quyết định đơn có được hủy:
+Suppose an order detail page calculates the total price and decides whether the order can be cancelled:
 
 ~~~html
 <div th:object="${page}">
-  <p>Đơn hàng: <span th:text="*{code}">ORD-001</span></p>
+  <p>Order: <span th:text="*{code}">ORD-001</span></p>
   <p th:text="*{unitPrice * quantity}">0</p>
 
   <div th:if="*{status == 'PENDING' and paymentStatus != 'PAID'}">
     <form method="post" action="/orders/cancel">
       <input type="hidden" name="orderId" value="1">
-      <button type="submit">Hủy đơn</button>
+      <button type="submit">Cancel order</button>
     </form>
   </div>
 </div>
 ~~~
 
-Ví dụ này có hai vấn đề khác nhau:
+This example has two distinct problems:
 
-1. Template tự tính tiền từ giá và số lượng. Nếu chính sách tính tổng còn gồm thuế, giảm giá, phí vận chuyển hoặc quy tắc làm tròn, biểu thức trong View sẽ nhanh chóng sai lệch so với server.
-2. Template tự diễn giải điều kiện hủy đơn. Dù nút bị ẩn, người dùng vẫn có thể gửi request trực tiếp. Server phải kiểm tra lại quyền và trạng thái trước khi hủy.
+1. The template calculates the total from unit price and quantity. If the total calculation policy also includes tax, discounts, shipping fees, or rounding rules, the expression in the View will quickly diverge from the server.
+2. The template interprets the order cancellation condition itself. Even if the button is hidden, a user can still send the request directly. The server must re-check permissions and status before cancelling.
 
-View có thể nhận canCancel và formattedTotal từ server để quyết định cách trình bày. Giá trị canCancel chỉ phục vụ trải nghiệm; use case hủy đơn vẫn phải xác minh điều kiện nghiệp vụ tại thời điểm thực thi.
+The View can receive `canCancel` and `formattedTotal` from the server to decide how to present the page. The `canCancel` value is only for user experience; the order cancellation use case must still verify the business conditions at execution time.
 
-## 4. Đưa quyết định nghiệp vụ về Model hoặc use case
+## 4. Moving Business Decisions to the Model or Use Case
 
-Một use case có thể tính toán kết quả và trả về dữ liệu đã sẵn sàng cho màn hình:
+A use case can compute the result and return data that is ready for the screen:
 
 ~~~java
 public record OrderDetailView(
@@ -84,7 +84,7 @@ public record OrderDetailView(
 ) {}
 ~~~
 
-Query service chuẩn bị dữ liệu:
+A query service prepares the data:
 
 ~~~java
 public class GetOrderDetail {
@@ -109,9 +109,9 @@ public class GetOrderDetail {
 }
 ~~~
 
-Ở đây, OrderPolicy chịu trách nhiệm quyết định nghiệp vụ; MoneyFormatter xử lý định dạng phục vụ trình bày; query service điều phối việc lấy dữ liệu và chuẩn bị view model. Tùy kiến trúc, formatter có thể nằm trong presentation adapter thay vì application layer. Điều quan trọng là phép tính giá trị đơn hàng phải được thực hiện bởi domain/application logic, còn việc thêm dấu phân cách hàng nghìn hoặc ký hiệu tiền tệ là định dạng hiển thị.
+Here, `OrderPolicy` is responsible for business decisions; `MoneyFormatter` handles formatting for presentation; the query service orchestrates data retrieval and prepares the view model. Depending on the architecture, the formatter may live in a presentation adapter rather than the application layer. What matters is that calculating the order amount is performed by domain/application logic, while adding thousand separators or currency symbols is display formatting.
 
-Use case thực hiện hành động hủy phải kiểm tra lại:
+The use case executing the cancellation action must re-check:
 
 ~~~java
 public class CancelOrder {
@@ -130,11 +130,11 @@ public class CancelOrder {
 }
 ~~~
 
-Không dùng giá trị canCancel từ trình duyệt làm bằng chứng quyền. Client có thể thay đổi HTML hoặc tự tạo request. Quy tắc được xác minh trong use case/domain tại thời điểm thao tác.
+Do not use the `canCancel` value from the browser as proof of authorization. The client can modify HTML or craft its own requests. Rules are verified in the use case/domain at the time of the operation.
 
-## 5. Controller làm cầu nối giữa HTTP và use case
+## 5. Controller as a Bridge Between HTTP and the Use Case
 
-Controller không cần biết công thức tính tiền hay toàn bộ cấu trúc giao diện. Nó tiếp nhận request, lấy danh tính đã xác thực, gọi query/use case và trả View:
+The Controller does not need to know pricing formulas or the full UI structure. It receives the request, obtains the authenticated identity, invokes the query/use case, and returns a View:
 
 ~~~java
 @Controller
@@ -168,84 +168,84 @@ public class OrderController {
             @AuthenticationPrincipal AppPrincipal principal,
             RedirectAttributes flash) {
         cancelOrder.execute(new OrderId(id), principal.userId());
-        flash.addFlashAttribute("message", "Đơn hàng đã được hủy.");
+        flash.addFlashAttribute("message", "The order has been cancelled.");
         return "redirect:/orders/" + id;
     }
 }
 ~~~
 
-Controller xử lý route, principal, model và redirect. Query/use case xử lý dữ liệu nghiệp vụ. Template chỉ trình bày view model. Nếu cùng hành động hủy được gọi từ REST API hoặc worker, quy tắc vẫn được áp dụng trong use case.
+The Controller handles routing, principal, model, and redirects. The query/use case handles business data. The template only presents the view model. If the same cancellation action is invoked from a REST API or a worker, the rules are still enforced in the use case.
 
-## 6. View được phép quyết định điều gì?
+## 6. What Is the View Allowed to Decide?
 
-View không cần trở thành một tệp HTML tĩnh. Nó vẫn có thể chứa logic trình bày hợp lý:
+A View does not need to become a static HTML file. It can still contain reasonable presentation logic:
 
 ~~~html
 <section th:object="${page}">
   <h1 th:text="*{code}">ORD-001</h1>
-  <p th:text="*{statusLabel}">Đang chờ</p>
-  <p th:text="*{formattedTotal}">0 đ</p>
+  <p th:text="*{statusLabel}">Pending</p>
+  <p th:text="*{formattedTotal}">0 VND</p>
 
   <form th:if="*{canCancel}"
         th:action="@{/orders/{id}/cancel(id=*{id})}"
         method="post">
-    <button type="submit">Hủy đơn</button>
+    <button type="submit">Cancel order</button>
   </form>
 </section>
 ~~~
 
-Trong ví dụ, View chọn hiển thị nút dựa trên canCancel, một giá trị đã được server cung cấp. Điều này cải thiện trải nghiệm vì người dùng không thấy thao tác không phù hợp. Tuy nhiên, endpoint cancel vẫn phải kiểm tra quyền và trạng thái.
+In the example, the View chooses whether to display the button based on `canCancel`, a value provided by the server. This improves user experience because users do not see inappropriate actions. However, the cancel endpoint must still check permissions and status.
 
-Các quyết định trình bày thường phù hợp trong View:
+Presentation decisions that generally belong in the View:
 
-- Chọn nhãn, icon hoặc class CSS theo một trạng thái đã xác định.
-- Hiển thị vùng nội dung khi một dữ liệu tùy chọn có mặt.
-- Lặp qua danh sách và tạo hàng trong bảng.
-- Định dạng ngày/giờ hoặc tiền tệ theo locale.
-- Hiển thị lỗi validation cạnh trường tương ứng.
-- Chọn layout cho màn hình nhỏ hoặc lớn.
+- Choosing a label, icon, or CSS class based on an already determined status.
+- Showing a content section when optional data is present.
+- Iterating over a list and rendering table rows.
+- Formatting dates/times or currency according to locale.
+- Displaying validation errors next to the corresponding fields.
+- Choosing a layout for small or large screens.
 
-Các quyết định nên nằm ở nghiệp vụ:
+Decisions that should live in business logic:
 
-- Trạng thái nào hợp lệ để chuyển đổi.
-- Giá trị cuối cùng phải thu bao nhiêu.
-- Có được áp dụng ưu đãi hoặc hoàn tiền không.
-- Ai có quyền thao tác trên tài nguyên.
-- Hạn mức, tồn kho hoặc điều kiện tín dụng có được đáp ứng không.
-- Hành động nào phải ghi nhận audit hoặc phát sự kiện.
+- Which state transitions are valid.
+- What final amount must be charged.
+- Whether a promotion or refund can be applied.
+- Who has permission to operate on a resource.
+- Whether limits, inventory, or credit conditions are met.
+- Which actions must record an audit entry or emit an event.
 
-## 7. Phân biệt định dạng và tính toán nghiệp vụ
+## 7. Distinguishing Formatting from Business Calculation
 
-Đôi khi cùng một phép tính nhìn giống logic trình bày nhưng thực chất là nghiệp vụ. Hãy phân biệt bằng ý nghĩa của kết quả:
+Sometimes a calculation looks like presentation logic when it is actually business logic. Distinguish them by the meaning of the result:
 
-| Công việc | Loại logic | Nơi phù hợp |
+| Task | Logic Type | Appropriate Location |
 | --- | --- | --- |
-| Hiển thị 1.250.000 ₫ theo locale | Định dạng | Presentation/formatter |
-| Tính tổng dòng từ đơn giá và số lượng theo chính sách bán hàng | Nghiệp vụ | Domain/application |
-| Tính thuế theo quy định và địa điểm giao hàng | Nghiệp vụ | Domain policy/use case |
-| Chọn màu xanh cho trạng thái đã thanh toán | Trình bày | View/CSS |
-| Quyết định thanh toán có được xem là hoàn tất | Nghiệp vụ | Domain/application |
-| Chuyển timestamp sang múi giờ hiển thị của người dùng | Định dạng | Presentation |
-| Xác định thời hạn thanh toán và tiền phạt quá hạn | Nghiệp vụ | Domain/application |
-| Ẩn cột không được hiển thị theo cấu hình giao diện | Trình bày | View |
-| Ngăn người dùng xem dữ liệu không thuộc tenant | Bảo mật/nghiệp vụ | Server-side authorization/query |
+| Display 1,250,000 VND by locale | Formatting | Presentation/formatter |
+| Calculate line total from unit price and quantity per sales policy | Business | Domain/application |
+| Calculate tax based on regulations and shipping destination | Business | Domain policy/use case |
+| Choose green color for paid status | Presentation | View/CSS |
+| Decide whether payment is considered complete | Business | Domain/application |
+| Convert timestamp to the user's display timezone | Formatting | Presentation |
+| Determine payment due date and overdue penalty | Business | Domain/application |
+| Hide a column disabled by UI configuration | Presentation | View |
+| Prevent a user from viewing data belonging to another tenant | Security/business | Server-side authorization/query |
 
-Nếu kết quả ảnh hưởng đến tiền, quyền, trạng thái, nghĩa vụ hoặc tính nhất quán dữ liệu, hãy coi đó là quyết định nghiệp vụ. Việc trình bày kết quả đã tính mới thuộc giao diện.
+If the result affects money, permissions, state, obligations, or data consistency, treat it as a business decision. Presenting the already-calculated result belongs to the UI.
 
-## 8. JavaScript phía trình duyệt không phải nơi bảo vệ quy tắc
+## 8. Browser-Side JavaScript Is Not Where Rules Are Protected
 
-JavaScript có thể hỗ trợ UX bằng cách kiểm tra dữ liệu sớm, tính toán tạm thời hoặc bật/tắt nút. Ví dụ, khi người dùng thay đổi số lượng, giao diện có thể hiển thị ước tính tổng tiền. Nhưng server vẫn phải tính lại giá trị cuối cùng từ dữ liệu đáng tin cậy và chính sách hiện hành.
+JavaScript can support UX by validating data early, performing temporary calculations, or enabling/disabling buttons. For example, when a user changes the quantity, the UI can display an estimated total. However, the server must still recalculate the final value from trusted data and the current policy.
 
-Ví dụ không an toàn nếu server tin tổng tiền client gửi:
+Unsafe example if the server trusts the total sent by the client:
 
 ~~~javascript
 const total = Number(unitPriceInput.value) * Number(quantityInput.value);
 formData.append("total", String(total));
 ~~~
 
-Người dùng có thể sửa unitPrice, total hoặc request trước khi gửi. Server không được dùng những giá trị này làm nguồn sự thật cho giao dịch.
+Users can modify `unitPrice`, `total`, or the request before sending it. The server must not use these values as the source of truth for the transaction.
 
-Thiết kế tốt hơn là chỉ gửi dữ liệu đầu vào được phép:
+A better design is to send only allowed input data:
 
 ~~~javascript
 const payload = {
@@ -260,19 +260,19 @@ await fetch("/api/orders", {
 });
 ~~~
 
-Server tải sản phẩm, lấy giá hiện hành, kiểm tra tồn kho, tính tổng và lưu đơn. JavaScript có thể hiển thị ước tính, nhưng response cuối cùng phải đến từ server.
+The server loads the product, retrieves the current price, checks inventory, calculates the total, and saves the order. JavaScript can display an estimate, but the final response must come from the server.
 
-## 9. Không để View truy cập trực tiếp database hoặc entity graph
+## 9. Do Not Let the View Directly Access the Database or Entity Graph
 
-Một template gọi trực tiếp repository hoặc truy cập quan hệ lazy của JPA entity có thể tạo ra nhiều vấn đề:
+A template calling a repository directly or accessing lazy relationships on a JPA entity can create several problems:
 
-- View phụ thuộc vào persistence model và tên thuộc tính database.
-- Vòng lặp render có thể kích hoạt N+1 query.
-- Logic truy vấn bị giấu trong template, khó quan sát và kiểm thử.
-- View có thể vô tình hiển thị trường nội bộ hoặc dữ liệu nhạy cảm.
-- Khó tái sử dụng cùng dữ liệu cho API hoặc giao diện khác.
+- The View depends on the persistence model and database attribute names.
+- Rendering loops can trigger N+1 queries.
+- Query logic is hidden in the template, making it hard to observe and test.
+- The View can accidentally expose internal fields or sensitive data.
+- It is hard to reuse the same data for an API or another UI.
 
-Thay vào đó, query/use case nên chuẩn bị một ViewModel/DTO chỉ chứa trường cần thiết:
+Instead, the query/use case should prepare a ViewModel/DTO containing only the necessary fields:
 
 ~~~java
 public record CustomerSummaryView(
@@ -282,7 +282,7 @@ public record CustomerSummaryView(
 ) {}
 ~~~
 
-Query service truy vấn và ánh xạ dữ liệu:
+The query service queries and maps the data:
 
 ~~~java
 public CustomerSummaryView getSummary(UserId userId) {
@@ -298,50 +298,50 @@ public CustomerSummaryView getSummary(UserId userId) {
 }
 ~~~
 
-View nhận dữ liệu đã được chọn lọc. Nếu cần nhiều phép định dạng phụ thuộc locale, có thể thực hiện ở presentation mapper hoặc template formatter, nhưng không để template tự truy vấn persistence.
+The View receives selected data. If extensive locale-dependent formatting is needed, it can be done in a presentation mapper or template formatter, without letting the template query persistence itself.
 
-## 10. Xử lý validation và lỗi ở đúng tầng
+## 10. Handling Validation and Errors at the Right Layer
 
-Validation cũng có thể bị trộn nếu mọi quy tắc được viết trong JavaScript hoặc template:
+Validation can also become mixed if every rule is written in JavaScript or templates:
 
-- HTML required, min và max hỗ trợ phản hồi nhanh.
-- JavaScript có thể kiểm tra định dạng hoặc mối liên hệ giữa trường để cải thiện UX.
-- Request DTO/Bean Validation kiểm tra cấu trúc và định dạng ở server.
-- Use case/Model kiểm tra quy tắc nghiệp vụ cần dữ liệu hiện tại và bảo vệ tính nhất quán.
+- HTML `required`, `min`, and `max` support quick feedback.
+- JavaScript can check formats or cross-field relationships to improve UX.
+- Request DTO/Bean Validation checks structure and format on the server.
+- Use case/Model checks business rules that require current data and protect consistency.
 
-Ví dụ quantity phải lớn hơn 0 có thể được kiểm tra ở DTO, nhưng số lượng có còn trong kho hay không phải được kiểm tra lại trong use case khi đặt hàng. Client có thể đã mở form từ lâu hoặc có người khác vừa mua hết sản phẩm.
+For example, checking that quantity must be greater than 0 can be done in the DTO, but whether the quantity is still in stock must be re-checked in the use case when placing the order. The client may have kept the form open for a long time or someone else may have just bought the remaining stock.
 
-View nên hiển thị lỗi đã được ánh xạ thành mã hoặc thông báo an toàn. Không để template tự phân tích stack trace hoặc tự quyết định cách xử lý mọi loại exception. Controller advice hoặc adapter web có thể chuyển lỗi nghiệp vụ sang status/response phù hợp.
+The View should display errors mapped to safe codes or messages. Do not let the template parse stack traces itself or decide how to handle every type of exception. Controller advice or a web adapter can translate business errors into appropriate statuses/responses.
 
-## 11. Phân quyền và hiển thị nút thao tác
+## 11. Authorization and Showing Action Buttons
 
-Ẩn nút “Xóa”, “Sửa” hoặc “Hoàn tiền” chỉ là logic trình bày. Người dùng có thể gọi endpoint bằng curl, browser devtools hoặc một client khác.
+Hiding a "Delete", "Edit", or "Refund" button is only presentation logic. A user can call the endpoint with `curl`, browser devtools, or another client.
 
-Một luồng an toàn gồm:
+A secure flow includes:
 
-1. Server xác thực người gửi.
-2. Controller lấy danh tính từ principal/security context.
-3. Use case kiểm tra quyền trên tài nguyên cụ thể.
-4. Domain Model kiểm tra trạng thái có cho phép hành động hay không.
-5. Server cập nhật dữ liệu và trả kết quả.
-6. View dùng thông tin quyền đã được server cung cấp để hiển thị hoặc ẩn nút tương ứng.
+1. The server authenticates the sender.
+2. The Controller retrieves the identity from the principal/security context.
+3. The use case checks permissions on the specific resource.
+4. The Domain Model checks whether the state permits the action.
+5. The server updates data and returns the result.
+6. The View uses permission info provided by the server to show or hide the corresponding button.
 
-Quyền truy cập cần được kiểm tra ở server mỗi lần thao tác, kể cả khi giao diện đã ẩn nút. Không đưa danh sách quyền hoặc cờ isAdmin do client tự khai báo vào làm căn cứ cho quyết định.
+Access permissions must be checked on the server on every operation, even when the UI has hidden the button. Do not accept a permission list or an `isAdmin` flag self-reported by the client as a basis for decisions.
 
-## 12. Kiểm thử khi đã tách logic
+## 12. Testing Once Logic Is Separated
 
-Khi logic giao diện và nghiệp vụ bị trộn, kiểm thử thường phải đi qua toàn bộ browser để xác nhận một quy tắc. Sau khi tách, có thể kiểm thử mỗi loại logic ở nơi phù hợp:
+When UI and business logic are mixed, tests often have to run through the entire browser to verify a single rule. After separation, each type of logic can be tested in the appropriate place:
 
-| Loại kiểm thử | Điều cần xác minh |
+| Test Type | What to Verify |
 | --- | --- |
-| Unit test domain | Giá cuối cùng, điều kiện hủy, chuyển trạng thái, giới hạn nghiệp vụ |
-| Unit test use case | Dữ liệu được tải đúng, quyền và chính sách được áp dụng, thay đổi được lưu |
-| Controller test | Route, principal, binding, status, redirect và ViewModel |
-| Template/UI test | Nhãn, định dạng, vùng hiển thị và thông báo được render đúng |
-| Integration test | Truy vấn, transaction và cập nhật trạng thái thực tế |
-| End-to-end test | Người dùng hoàn thành luồng qua giao diện mà không gặp lỗi |
+| Domain unit test | Final price, cancellation conditions, state transitions, business limits |
+| Use case unit test | Data loaded properly, permissions and policies applied, changes saved |
+| Controller test | Route, principal, binding, status, redirect, and ViewModel |
+| Template/UI test | Labels, formatting, visible regions, and messages rendered properly |
+| Integration test | Queries, transactions, and actual state updates |
+| End-to-end test | User completes the flow through the UI without errors |
 
-Ví dụ unit test cho chính sách hủy đơn:
+Example unit test for the order cancellation policy:
 
 ~~~java
 @Test
@@ -355,86 +355,86 @@ void deliveredOrderCannotBeCancelled() {
 }
 ~~~
 
-Ví dụ test này xác nhận quy tắc ngay trong Model. Không cần khởi chạy template engine hoặc browser để chứng minh một đơn đã giao không thể bị hủy.
+This example test verifies the rule directly in the Model. There is no need to launch a template engine or browser to prove that a delivered order cannot be cancelled.
 
-Controller test có thể xác nhận canCancel được đưa vào ViewModel, còn UI test xác nhận nút chỉ hiển thị khi giá trị đó là true. Một integration test khác phải gửi request hủy trực tiếp khi điều kiện không còn đúng và xác nhận server từ chối.
+A Controller test can verify that `canCancel` is put into the ViewModel, while a UI test verifies that the button is only shown when that value is `true`. Another integration test must send a cancellation request directly when the condition is no longer true and verify that the server rejects it.
 
-## 13. Refactor mã đang trộn giao diện và nghiệp vụ
+## 13. Refactoring Code That Mixes UI and Business Logic
 
-Không cần viết lại toàn bộ View hoặc Controller cùng lúc. Có thể xử lý theo từng màn hình:
+You do not need to rewrite the entire View or Controller at once. You can handle it screen by screen:
 
-1. **Liệt kê quyết định đang có:** tìm công thức, điều kiện, truy vấn và hành động trong template, JavaScript, Controller.
-2. **Phân loại từng đoạn:** xác định đó là định dạng, trạng thái UI, validation cấu trúc, quy tắc nghiệp vụ hay authorization.
-3. **Tìm nguồn sự thật:** xác định Model/use case nào phải sở hữu quy tắc và dữ liệu nào được phép làm đầu vào.
-4. **Tạo DTO/ViewModel:** cung cấp dữ liệu đã tính và các cờ phục vụ trình bày.
-5. **Chuyển quy tắc về server:** đặt bất biến trong entity/domain policy và điều phối use case.
-6. **Giữ Controller làm adapter:** nhận request, lấy principal, gọi use case và ánh xạ response.
-7. **Giảm logic trong View:** giữ định dạng, lặp danh sách và điều kiện hiển thị; bỏ công thức nghiệp vụ và truy vấn.
-8. **Giữ JavaScript ở vai trò UX:** có thể hiển thị ước tính hoặc kiểm tra sớm nhưng không thay thế validation/authorization phía server.
-9. **Viết test theo ranh giới:** unit test nghiệp vụ, controller test, template/UI test và kiểm thử endpoint trực tiếp.
-10. **Xóa mã trùng:** loại bỏ công thức hoặc điều kiện cũ sau khi xác nhận luồng mới hoạt động đúng.
+1. **List existing decisions:** find formulas, conditions, queries, and actions in templates, JavaScript, and Controllers.
+2. **Classify each piece:** determine whether it is formatting, UI state, structural validation, a business rule, or authorization.
+3. **Find the source of truth:** identify which Model/use case must own the rule and which data is allowed as input.
+4. **Create a DTO/ViewModel:** provide calculated data and flags for presentation.
+5. **Move rules to the server:** place invariants in entities/domain policies and orchestrate in use cases.
+6. **Keep the Controller as an adapter:** receive requests, extract the principal, invoke the use case, and map the response.
+7. **Reduce logic in the View:** keep formatting, list iteration, and display conditionals; remove business formulas and queries.
+8. **Keep JavaScript in a UX role:** it can show estimates or do early checks, but must not replace server-side validation/authorization.
+9. **Write tests along boundaries:** business unit tests, controller tests, template/UI tests, and direct endpoint tests.
+10. **Remove duplicate code:** delete old formulas or conditions after confirming the new flow works properly.
 
-Trong lần refactor đầu, nên giữ nguyên route và hợp đồng response nếu có thể. Điều này giảm phạm vi thay đổi và giúp phát hiện hồi quy dễ hơn.
+In the first refactor pass, keep routes and response contracts unchanged if possible. This reduces the scope of change and makes regressions easier to spot.
 
-## 14. Ví dụ trước và sau khi tách
+## 14. Before and After Separation Examples
 
-| Trước khi tách | Sau khi tách |
+| Before Separation | After Separation |
 | --- | --- |
-| Template tự tính tổng tiền | Use case/domain tính tiền; View nhận formattedTotal |
-| JavaScript tự quyết định có được hoàn tiền | Server kiểm tra quyền và trạng thái; JS chỉ cải thiện tương tác |
-| Controller truy vấn nhiều bảng rồi tự tính chính sách | Query/use case điều phối truy vấn và policy |
-| View gọi getter entity kích hoạt lazy query | Query service trả ViewModel có trường cần thiết |
-| Template tự phân tích exception | Adapter ánh xạ lỗi; View hiển thị thông báo an toàn |
-| Nhiều nơi lặp điều kiện chuyển trạng thái | Domain Model bảo vệ một quy tắc thống nhất |
+| Template calculates total amount itself | Use case/domain calculates amount; View receives `formattedTotal` |
+| JavaScript decides whether a refund is allowed | Server checks permissions and status; JS only improves interaction |
+| Controller queries multiple tables and computes policy itself | Query/use case orchestrates queries and policy |
+| View calls entity getters triggering lazy queries | Query service returns a ViewModel with necessary fields |
+| Template parses exceptions itself | Adapter maps errors; View shows safe messages |
+| Multiple places duplicate state transition conditions | Domain Model protects a single unified rule |
 
-Việc tách không nhằm chuyển mọi biểu thức ra khỏi View. Mục tiêu là để mỗi quyết định có một nơi sở hữu rõ ràng và có thể kiểm thử độc lập.
+Separation does not aim to move every expression out of the View. The goal is for every decision to have a clear owner and be independently testable.
 
-## 15. Những cách tách sai thường gặp
+## 15. Common Incorrect Separation Patterns
 
-| Cách làm | Vấn đề | Hướng xử lý |
+| Approach | Problem | How to Handle |
 | --- | --- | --- |
-| Chuyển mọi biểu thức khỏi template | View trở nên khó đọc và cần nhiều lớp trung gian | Giữ logic trình bày đơn giản trong View |
-| Chuyển toàn bộ điều kiện vào một service lớn | Tạo God Service thay cho Fat Controller | Chia theo use case và domain responsibility |
-| Để JavaScript tính giá rồi server tin kết quả | Client có thể sửa dữ liệu | Server tự tính lại từ nguồn dữ liệu đáng tin cậy |
-| Dùng cờ canEdit để bảo vệ endpoint | Người dùng có thể gọi endpoint trực tiếp | Kiểm tra quyền ở server mỗi lần thao tác |
-| Truyền toàn bộ entity cho View | Lộ dữ liệu và gắn View với persistence | Dùng DTO/ViewModel có trường tối thiểu |
-| Đưa formatter vào domain entity | Domain bị phụ thuộc locale và cách hiển thị | Tách formatter ở presentation layer |
-| Tạo ViewModel chứa quy tắc nghiệp vụ mới | Quy tắc bị giấu trong mapper | ViewModel chỉ mang dữ liệu đã được quyết định |
-| Chỉ kiểm thử giao diện | Khó xác định lỗi thuộc nghiệp vụ hay trình bày | Kiểm thử domain, use case và UI ở từng tầng |
+| Moving every expression out of the template | View becomes hard to read and needs many intermediary layers | Keep simple presentation logic in the View |
+| Moving all conditions into one large service | Creates a God Service instead of a Fat Controller | Split by use case and domain responsibility |
+| Letting JavaScript calculate price and trusting it on the server | Client can tamper with data | Server recalculates from trusted data sources |
+| Using the `canEdit` flag to protect an endpoint | Users can call the endpoint directly | Check permissions on the server for every operation |
+| Passing the entire entity to the View | Exposes data and couples View to persistence | Use a DTO/ViewModel with minimal fields |
+| Putting formatters into domain entities | Domain becomes coupled to locale and display details | Separate formatters in the presentation layer |
+| Creating a ViewModel containing new business rules | Rules become hidden inside mappers | ViewModel only carries already-decided data |
+| Testing only through the UI | Hard to tell if a bug is business or presentation | Test domain, use case, and UI at each layer |
 
-## 16. Checklist review một màn hình MVC
+## 16. Checklist for Reviewing an MVC Screen
 
-Khi review một màn hình hoặc endpoint, hãy tự hỏi:
+When reviewing a screen or endpoint, ask yourself:
 
-- Template có tự tính giá, phí, thuế hoặc điều kiện chuyển trạng thái không?
-- JavaScript có đang được xem như nơi duy nhất xác thực hoặc phân quyền không?
-- Controller có trực tiếp truy vấn nhiều repository và quyết định nghiệp vụ không?
-- View có truy cập entity graph hoặc persistence layer không?
-- Dữ liệu đưa vào View có qua DTO/ViewModel rõ ràng không?
-- Các cờ hiển thị như canCancel có được xem là gợi ý UX thay vì hàng rào bảo mật không?
-- Use case có kiểm tra lại điều kiện tại thời điểm thực hiện không?
-- Domain Model có bảo vệ bất biến quan trọng không?
-- Format tiền/ngày có tách khỏi phép tính nghiệp vụ không?
-- Có thể kiểm thử quy tắc nghiệp vụ mà không cần browser không?
-- Có cùng một quy tắc bị lặp ở template, JavaScript và server không?
+- Does the template calculate prices, fees, taxes, or state transition conditions itself?
+- Is JavaScript being treated as the sole place for validation or authorization?
+- Does the Controller directly query multiple repositories and make business decisions?
+- Does the View access the entity graph or persistence layer?
+- Does data passed to the View go through a clear DTO/ViewModel?
+- Are display flags like `canCancel` treated as UX hints rather than security barriers?
+- Does the use case re-check conditions at execution time?
+- Does the Domain Model protect important invariants?
+- Is currency/date formatting separated from business calculations?
+- Can business rules be tested without a browser?
+- Is the same rule duplicated across template, JavaScript, and server?
 
-Nếu câu trả lời cho thấy một quyết định quan trọng nằm ở View hoặc chỉ tồn tại ở client, hãy chuyển nó về server trước khi tối ưu cách trình bày.
+If the answers reveal that an important decision sits in the View or only exists on the client, move it to the server before optimizing presentation.
 
-## 17. Quy trình thiết kế chức năng mới với ranh giới rõ
+## 17. Process for Designing a New Feature with Clear Boundaries
 
-Khi xây dựng một chức năng MVC mới:
+When building a new MVC feature:
 
-1. Viết rõ hành động nghiệp vụ và điều kiện để hành động hợp lệ.
-2. Định nghĩa dữ liệu đầu vào client được phép gửi.
-3. Xác thực danh tính và quyền truy cập ở server.
-4. Đặt quy tắc và bất biến trong Model/domain policy.
-5. Tạo use case để điều phối truy vấn, thay đổi dữ liệu và transaction.
-6. Chuẩn bị DTO/ViewModel chỉ chứa dữ liệu cần cho màn hình.
-7. Để Controller xử lý request, gọi use case và chọn View/response.
-8. Để View định dạng và trình bày dữ liệu; JavaScript hỗ trợ tương tác.
-9. Kiểm thử nghiệp vụ, giao thức HTTP và cách render riêng biệt.
-10. Kiểm tra lại endpoint bằng request trực tiếp để bảo đảm client không thể bỏ qua quy tắc.
+1. Clearly specify the business action and the conditions for the action to be valid.
+2. Define the input data the client is allowed to send.
+3. Authenticate identity and check access permissions on the server.
+4. Place rules and invariants in the Model/domain policy.
+5. Create a use case to orchestrate queries, data modifications, and transactions.
+6. Prepare a DTO/ViewModel containing only data needed for the screen.
+7. Let the Controller handle the request, invoke the use case, and select the View/response.
+8. Let the View format and present data; let JavaScript assist interaction.
+9. Test business logic, HTTP protocol, and rendering separately.
+10. Re-check the endpoint with direct requests to ensure clients cannot bypass rules.
 
-## Kết luận
+## Conclusion
 
-Mã trộn giao diện và nghiệp vụ xuất hiện khi View hoặc JavaScript tự quyết định giá trị, quyền hay trạng thái nghiệp vụ, hoặc khi Controller phải biết quá nhiều chi tiết trình bày. Hãy để Model/domain policy bảo vệ quy tắc, use case điều phối hành động, Controller làm adapter HTTP và View chỉ định dạng, trình bày cùng phản hồi tương tác. DTO/ViewModel tạo hợp đồng dữ liệu rõ ràng; kiểm thử riêng từng tầng giúp quy tắc được áp dụng nhất quán dù chức năng được gọi từ web, API hay tác vụ nền.
+Mixed UI and business logic code appears when Views or JavaScript decide business values, permissions, or states on their own, or when Controllers must know too many presentation details. Let the Model/domain policy protect rules, the use case orchestrate actions, the Controller act as an HTTP adapter, and the View handle only formatting, presentation, and interaction feedback. A DTO/ViewModel establishes a clear data contract; testing each layer separately ensures rules are applied consistently whether the feature is invoked from the web, an API, or a background job.

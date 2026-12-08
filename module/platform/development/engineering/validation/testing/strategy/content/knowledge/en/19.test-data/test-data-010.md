@@ -1,681 +1,681 @@
-# Đánh giá độ đại diện và các sai lệch của dữ liệu được chọn
+# Evaluating Representativeness and Biases of Selected Data
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích độ đại diện của dữ liệu kiểm thử và xác định quần thể mục tiêu theo hành vi, nghiệp vụ và rủi ro cần kiểm tra.
-- Phân biệt dữ liệu đại diện với dữ liệu có tần suất giống production, dữ liệu biên và dữ liệu được chọn có chủ đích theo rủi ro.
-- Nhận diện sai lệch do chọn mẫu, dữ liệu thuận tiện, survivorship, thời gian, mất cân bằng lớp, thiếu dữ liệu, nhãn và môi trường.
-- Chọn nguồn dữ liệu production đã xử lý, dữ liệu tổng hợp, dữ liệu nhân tạo hoặc tập dữ liệu lai theo mục tiêu và giới hạn bảo mật.
-- Thiết kế mẫu phân tầng, mẫu theo rủi ro, mẫu biên và mẫu cho các tổ hợp quan trọng.
-- Đánh giá phân bố, quan hệ giữa trường dữ liệu, tính toàn vẹn và độ mới để xác định dữ liệu có phù hợp hay không.
-- Phát hiện rò rỉ dữ liệu, dữ liệu trùng lặp và các giả định làm sai lệch kết quả kiểm thử.
-- Ghi nhận nguồn gốc, tiêu chí chấp nhận, giới hạn và quyết định sử dụng dữ liệu một cách có thể truy vết.
+- Explain test data representativeness and define the target population by the behaviors, business rules, and risks under test.
+- Distinguish representative data from production-frequency data, boundary data, and purposefully risk-selected data.
+- Identify biases arising from sampling, convenience data, survivorship, timing, class imbalance, missing data, labels, and environments.
+- Select processed production data, synthetic data, handcrafted data, or hybrid datasets based on objectives and security constraints.
+- Design stratified, risk-based, boundary, and critical-combination samples.
+- Evaluate distributions, cross-field relationships, integrity, and freshness to determine whether data is fit for purpose.
+- Detect data leakage, duplicate data, and assumptions that skew test results.
+- Document provenance, acceptance criteria, limitations, and data usage decisions traceably.
 
-## 1. Vì sao cần đánh giá độ đại diện của dữ liệu?
+## 1. Why Evaluate Data Representativeness?
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, dữ liệu kiểm thử là một phần của bằng chứng xác minh. Dữ liệu quyết định hệ thống đi qua nhánh nào, truy vấn trả về bao nhiêu bản ghi, quy tắc nghiệp vụ được áp dụng ra sao và các thành phần phối hợp trong điều kiện nào. Một bộ test có thể có nhiều ca nhưng vẫn bỏ sót lỗi nếu dữ liệu được chọn quá đơn giản, chỉ phản ánh một nhóm người dùng hoặc không thể hiện những quan hệ xuất hiện trong thực tế.
+Within **VALIDATION_TESTING_STRATEGY**, test data is part of verification evidence. Data determines which branches the system executes, how many records queries return, how business rules apply, and under what conditions components interact. A test suite can contain many cases yet still miss defects if selected data is overly simplistic, reflects only one user segment, or lacks relationships that occur in reality.
 
-Ví dụ, một ứng dụng bán hàng được kiểm thử với 20 sản phẩm có giá gần bằng nhau, tất cả đều còn hàng và chỉ dùng một phương thức thanh toán. Bộ test có thể xác nhận luồng đặt hàng cơ bản, nhưng không đại diện cho trường hợp giỏ hàng có nhiều loại sản phẩm, tồn kho thấp, mã giảm giá, địa chỉ khác vùng, thanh toán thất bại hoặc đơn hàng có nhiều trạng thái. Lỗi về tính phí vận chuyển, giới hạn khuyến mại hoặc cập nhật tồn kho có thể không xuất hiện.
+For example, a retail application is tested with 20 similarly priced products, all in stock, using a single payment method. The suite can verify the basic order flow, yet fails to represent multi-item carts, low inventory, discount codes, cross-region addresses, failed payments, or orders in varied statuses. Defects in shipping fees, promo caps, or stock updates can go unnoticed.
 
-Độ đại diện không chỉ là việc dữ liệu trông giống dữ liệu thật. Cần xác định dữ liệu có phản ánh những đặc điểm quan trọng đối với mục tiêu kiểm thử hay không. Một tập dữ liệu nhỏ vẫn có thể đại diện tốt cho một quy tắc cụ thể nếu nó bao phủ đúng các phân vùng, điều kiện và quan hệ cần xác minh. Ngược lại, một bản sao lớn của dữ liệu production vẫn có thể thiếu đại diện nếu dữ liệu đã bị lọc, làm mất các nhóm hiếm hoặc không còn giữ được quan hệ cần thiết.
+Representativeness is not merely looking like real data. It requires determining whether the data reflects characteristics that matter to the test objective. A small dataset can still be highly representative for a specific rule if it covers the right partitions, conditions, and relationships to verify. Conversely, a large copy of production data can still lack representativeness if filtered, stripped of rare groups, or missing required relationships.
 
-Đánh giá độ đại diện giúp nhóm:
+Evaluating representativeness helps teams:
 
-- Phát hiện các nhóm người dùng, giao dịch, trạng thái hoặc điều kiện chưa được kiểm tra.
-- Tránh kết luận sai từ một mẫu quá thuận tiện hoặc quá đồng nhất.
-- Phân biệt lỗi của sản phẩm với lỗi do dữ liệu kiểm thử không phù hợp.
-- Xác định trường hợp hiếm nhưng có hậu quả lớn cần được đưa vào mẫu có chủ đích.
-- Giữ được các quan hệ dữ liệu và trình tự sự kiện cần thiết để kiểm tra hành vi xuyên hệ thống.
-- So sánh kết quả giữa các lần chạy, môi trường và phiên bản trên cùng một cơ sở dữ liệu có kiểm soát.
+- Uncover untested user groups, transactions, states, or conditions.
+- Avoid drawing wrong conclusions from overly convenient or uniform samples.
+- Distinguish product defects from failures caused by unsuitable test data.
+- Identify rare yet high-consequence cases needing purposeful inclusion.
+- Preserve data relationships and event sequences required for end-to-end behavioral verification.
+- Compare results across runs, environments, and versions on a controlled baseline.
 
-## 2. Độ đại diện là gì?
+## 2. What Is Representativeness?
 
-Độ đại diện (representativeness) mô tả mức độ mà một tập dữ liệu phản ánh những đặc điểm của quần thể mục tiêu có liên quan đến câu hỏi kiểm thử. Quần thể mục tiêu không nhất thiết là toàn bộ dữ liệu production. Nó là nhóm đối tượng, giao dịch, trạng thái hoặc sự kiện mà phép kiểm thử cần đưa ra kết luận.
+Representativeness describes how well a dataset reflects the characteristics of the target population relevant to the test question. The target population is not necessarily all production data. It is the set of objects, transactions, states, or events about which testing must draw conclusions.
 
-Ví dụ:
+Examples:
 
-- Khi kiểm tra quy tắc phí vận chuyển, quần thể mục tiêu có thể là các đơn hàng theo vùng giao, trọng lượng, giá trị và loại dịch vụ vận chuyển.
-- Khi kiểm tra phân quyền, quần thể mục tiêu có thể là các kết hợp người dùng, vai trò, tenant, tài nguyên và hành động.
-- Khi kiểm tra hiệu năng truy vấn, quần thể mục tiêu có thể là dữ liệu với kích thước, độ lệch phân bố, cardinality và tỷ lệ truy cập tương tự tải dự kiến.
-- Khi kiểm tra xử lý sự kiện, quần thể mục tiêu có thể là các chuỗi sự kiện đúng thứ tự, trễ, lặp hoặc thiếu.
+- When testing shipping fee rules, the target population may be orders across delivery regions, weights, values, and shipping service types.
+- When testing authorization, the target population may be combinations of users, roles, tenants, resources, and actions.
+- When testing query performance, the target population may be data with size, distribution skew, cardinality, and access ratios matching expected load.
+- When testing event processing, the target population may be ordered, delayed, duplicate, or missing event sequences.
 
-### 2.1. Các khái niệm cần phân biệt
+### 2.1. Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa | Câu hỏi cần trả lời |
+| Concept | Meaning | Question to answer |
 |---|---|---|
-| Quần thể mục tiêu | Toàn bộ đối tượng hoặc tình huống mà kết luận kiểm thử hướng đến | Hệ thống được kỳ vọng phục vụ nhóm nào và hành vi nào? |
-| Khung chọn mẫu | Danh sách hoặc nguồn có thể lấy các phần tử mẫu | Dữ liệu nào thực sự có sẵn để chọn? |
-| Mẫu dữ liệu | Tập con được chọn từ khung mẫu hoặc được tạo ra | Mẫu có phản ánh các đặc điểm quan trọng không? |
-| Đơn vị mẫu | Đối tượng được chọn, ví dụ người dùng, đơn hàng hoặc phiên | Mỗi phần tử được đếm và chọn theo đơn vị nào? |
-| Đặc trưng liên quan | Thuộc tính ảnh hưởng đến hành vi cần kiểm tra | Trường nào làm thay đổi nhánh, kết quả hoặc tải? |
-| Sai lệch (bias) | Xu hướng có hệ thống khiến mẫu khác quần thể theo cách ảnh hưởng kết luận | Nhóm nào hoặc điều kiện nào bị thiếu/thừa? |
+| Target population | All objects or scenarios that test conclusions address | Which groups and behaviors is the system expected to serve? |
+| Sampling frame | List or source from which sample items can be drawn | Which data is actually available to select from? |
+| Data sample | Subset chosen from the sampling frame or generated | Does the sample reflect key characteristics? |
+| Sampling unit | Object selected, e.g., user, order, or session | By what unit is each element counted and selected? |
+| Relevant features | Attributes affecting the behavior under test | Which fields alter branching, outcomes, or load? |
+| Bias | Systematic tendency causing the sample to differ from the population in ways affecting conclusions | Which groups or conditions are underrepresented or overrepresented? |
 
-Không xác định rõ đơn vị mẫu có thể dẫn đến kết luận sai. Ví dụ, 10.000 request có thể đến từ 100 người dùng rất tích cực; con số đó không đại diện cho 10.000 người dùng độc lập. Tương tự, 1.000 đơn hàng có thể chỉ thuộc một tenant hoặc một vùng địa lý.
+Failing to define the sampling unit clearly leads to wrong conclusions. For instance, 10,000 requests might come from 100 hyper-active users; that count does not represent 10,000 independent users. Similarly, 1,000 orders might belong to just one tenant or one geographic region.
 
-### 2.2. Độ đại diện phụ thuộc mục tiêu
+### 2.2. Representativeness Depends on the Objective
 
-Không tồn tại một bộ dữ liệu đại diện cho mọi phép kiểm thử. Một tập dữ liệu phù hợp để kiểm tra quy tắc tính thuế có thể quá nhỏ để kiểm tra hiệu năng truy vấn. Dữ liệu phục vụ kiểm tra phân quyền cần nhiều kết hợp vai trò và tài nguyên; dữ liệu phục vụ kiểm tra giao diện có thể cần phân bố thiết bị, ngôn ngữ và trạng thái phiên.
+No single dataset is representative for every test. A dataset suited for tax rules may be too small for query performance. Authorization test data requires rich role-resource combinations; UI test data may require varied devices, languages, and session states.
 
-Trước khi chọn dữ liệu, hãy viết rõ câu hỏi kiểm thử. Ví dụ: “Với các đơn hàng có trọng lượng, vùng giao và loại dịch vụ khác nhau, hệ thống có tính đúng phí vận chuyển không?” Câu hỏi này cho biết những đặc trưng nào phải xuất hiện trong dữ liệu. Nếu chỉ lấy ngẫu nhiên đơn hàng mà không xét vùng giao hoặc trọng lượng, mẫu có thể bỏ qua các điều kiện quyết định.
+Before selecting data, write the test question clearly. For example: "Given orders with varying weights, delivery regions, and service types, does the system compute shipping fees accurately?" This question indicates which features must appear in the data. Randomly grabbing orders without considering region or weight may omit decisive conditions.
 
-## 3. Đại diện không có nghĩa là sao chép nguyên phân bố production
+## 3. Representative Does Not Mean Copying Raw Production Distributions
 
-Một hiểu lầm thường gặp là dữ liệu kiểm thử chỉ đại diện khi tỷ lệ từng loại bản ghi giống hệt production. Điều này không đúng cho mọi mục tiêu.
+A common misconception is that test data is representative only when record ratios match production identically. This is untrue for many objectives.
 
-Nếu mục tiêu là đánh giá tải sử dụng thông thường, tỷ trọng giao dịch có thể cần gần với hành vi thực tế. Nhưng nếu mục tiêu là kiểm tra quy tắc từ chối, giới hạn, quyền truy cập hoặc lỗi hiếm, chỉ lấy mẫu theo tần suất production có thể khiến các trường hợp quan trọng gần như không xuất hiện.
+If the goal is evaluating typical usage load, transaction weights may need to resemble real behavior. Yet if the goal is testing rejections, limits, access control, or rare errors, sampling purely by production frequency can leave critical cases nearly absent.
 
-Ví dụ, 99,8% giao dịch thanh toán thành công và 0,2% bị từ chối. Một mẫu ngẫu nhiên nhỏ có thể không có giao dịch bị từ chối nào. Đối với kiểm thử luồng thanh toán, cần chủ động bổ sung các trường hợp từ chối, timeout và callback trễ. Tỷ lệ trong bộ test vì thế có thể khác production, nhưng mẫu vẫn phù hợp với mục tiêu kiểm tra.
+For example, 99.8% of payment transactions succeed and 0.2% are declined. A small random sample might include zero declined transactions. For payment flow testing, purposefully add declined cases, timeouts, and delayed callbacks. Ratios in the test suite thus differ from production, yet the sample remains fit for the verification objective.
 
-Hãy phân biệt:
+Distinguish:
 
-- **Mẫu theo phân bố sử dụng**: phản ánh tần suất hoặc tỷ lệ hành vi thường gặp, hữu ích cho một số kiểm thử tải và trải nghiệm.
-- **Mẫu theo phân vùng**: bảo đảm mỗi nhóm dữ liệu hoặc điều kiện quan trọng có đại diện.
-- **Mẫu theo rủi ro**: tăng cường trường hợp hiếm nhưng có hậu quả lớn hoặc dễ phát sinh lỗi.
-- **Mẫu biên/đối kháng**: tập trung vào giới hạn, dữ liệu bất thường, đầu vào sai và tổ hợp có thể phá vỡ giả định.
+- **Usage-distribution sample:** reflects typical frequencies or behavioral proportions, useful for certain load and UX tests.
+- **Partition-based sample:** ensures every key data group or condition is represented.
+- **Risk-based sample:** amplifies rare yet high-consequence or error-prone cases.
+- **Boundary / adversarial sample:** focuses on limits, abnormal data, invalid inputs, and assumption-breaking combinations.
 
-Một bộ dữ liệu kiểm thử chất lượng thường kết hợp các cách chọn này. Tỷ lệ giữa chúng cần được ghi nhận để người đọc hiểu vì sao bộ test không giống tỷ lệ production.
+A quality test dataset often blends these approaches. Document their proportions so readers understand why test ratios differ from production ratios.
 
-## 4. Xác định các chiều cần đại diện
+## 4. Identifying Dimensions Needing Representation
 
-Những chiều cần xem xét phụ thuộc loại hệ thống và câu hỏi kiểm thử. Không nên chọn dữ liệu chỉ dựa trên một vài trường dễ lấy.
+Which dimensions to examine depends on system type and test question. Do not pick data based solely on a few easy-to-fetch fields.
 
-### 4.1. Đối tượng và nhóm người dùng
+### 4.1. Entities and User Groups
 
-Hãy xem xét các nhóm có thể có hành vi hoặc quyền khác nhau:
+Consider groups that may have distinct behaviors or permissions:
 
-- Người dùng mới, người dùng hoạt động lâu năm và tài khoản không hoạt động.
-- Khách chưa đăng nhập, người dùng đã xác thực và người dùng có quyền đặc biệt.
-- Người dùng thuộc các tenant, tổ chức hoặc vùng khác nhau.
-- Tài khoản bị khóa, hết hạn, chờ xác minh hoặc đã bị thu hồi quyền.
-- Người dùng có thiết bị, ngôn ngữ hoặc khả năng truy cập khác nhau.
+- New users, long-tenured active users, and inactive accounts.
+- Unauthenticated guests, authenticated users, and privileged users.
+- Users across different tenants, organizations, or regions.
+- Locked, expired, pending-verification, or permission-revoked accounts.
+- Users with varying devices, languages, or accessibility needs.
 
-Không nên chỉ lấy dữ liệu từ nhóm người dùng hoạt động nhiều nhất nếu mục tiêu còn bao gồm onboarding, khôi phục tài khoản hoặc quyền của người dùng ít hoạt động.
+Do not draw data solely from the most active users if the scope also covers onboarding, account recovery, or permissions of low-activity users.
 
-### 4.2. Giá trị và phân bố số liệu
+### 4.2. Numeric Values and Distributions
 
-Đối với trường số, hãy xem xét:
+For numeric fields, examine:
 
-- Giá trị nhỏ nhất, lớn nhất và vùng phổ biến.
-- Giá trị bằng 0, âm, rỗng hoặc không hợp lệ nếu có thể xuất hiện ở đầu vào.
-- Các giá trị sát giới hạn và ngay hai phía của giới hạn.
-- Phân bố lệch, đuôi dài và ngoại lệ.
-- Giá trị lặp lại nhiều và giá trị gần như duy nhất.
-- Đơn vị đo, độ chính xác và quy tắc làm tròn.
+- Minimum, maximum, and common ranges.
+- Zero, negative, empty, or invalid values if possible in inputs.
+- Values near limits and on both sides of boundaries.
+- Skewed distributions, long tails, and outliers.
+- Frequently repeated values and near-unique values.
+- Measurement units, precision, and rounding rules.
 
-Ví dụ, số lượng sản phẩm thường nằm trong khoảng 1 đến 3 nhưng hệ thống cho phép tối đa 100. Chỉ lấy các đơn hàng có số lượng 1 hoặc 2 sẽ không kiểm tra được giới hạn, tính toán tổng và hành vi khi giỏ hàng lớn.
+For example, product quantities usually range from 1 to 3 yet the system allows up to 100. Sampling only orders with quantity 1 or 2 fails to test limits, total calculations, and behavior for large carts.
 
-### 4.3. Danh mục, trạng thái và quan hệ
+### 4.3. Categories, States, and Relationships
 
-Đối với dữ liệu phân loại hoặc trạng thái, hãy đưa vào:
+For categorical or stateful data, include:
 
-- Các giá trị phổ biến và giá trị hiếm.
-- Trạng thái khởi tạo, trung gian, cuối và trạng thái lỗi.
-- Các chuyển tiếp hợp lệ và không hợp lệ.
-- Các kết hợp giữa loại đối tượng và trạng thái.
-- Quan hệ một-một, một-nhiều và nhiều-nhiều.
-- Bản ghi không có quan hệ, quan hệ thiếu hoặc quan hệ không hợp lệ nếu hệ thống phải xử lý.
+- Common values and rare values.
+- Initial, intermediate, terminal, and error states.
+- Valid and invalid transitions.
+- Combinations of object types and states.
+- One-to-one, one-to-many, and many-to-many relationships.
+- Unlinked records, missing links, or invalid links if the system must handle them.
 
-Một bộ dữ liệu chỉ có đơn hàng đã giao sẽ không đủ để kiểm tra hủy đơn, thanh toán đang chờ, hoàn tiền hoặc xử lý giao hàng thất bại.
+A dataset containing only delivered orders cannot test order cancellation, pending payments, refunds, or failed delivery handling.
 
-### 4.4. Thời gian và trình tự
+### 4.4. Time and Sequencing
 
-Nhiều quy tắc phụ thuộc thời điểm và thứ tự:
+Many rules depend on timing and order:
 
-- Dữ liệu mới, cũ và gần hết hạn.
-- Đầu/cuối ngày, cuối tháng, năm nhuận và múi giờ.
-- Ngày lễ, mùa cao điểm hoặc chu kỳ thanh toán.
-- Sự kiện đến đúng thứ tự, đến trễ, lặp hoặc đảo thứ tự.
-- Khoảng cách thời gian giữa tạo, cập nhật, thanh toán và hủy.
-- Trạng thái kéo dài hoặc không thay đổi trong thời gian dài.
+- Fresh, old, and near-expiration data.
+- Start/end of day, month ends, leap years, and timezones.
+- Holidays, peak seasons, or billing cycles.
+- Events arriving in order, late, duplicated, or out of order.
+- Time gaps between creation, update, payment, and cancellation.
+- Long-lived or unchanged states over long intervals.
 
-Nếu hệ thống xử lý subscription, bảo hành hoặc token, chỉ dùng dữ liệu có ngày hiện tại gần nhau sẽ bỏ sót nhiều trường hợp hết hạn và chuyển kỳ.
+If the system handles subscriptions, warranties, or tokens, using only recent nearby dates misses expiration and period-rollover cases.
 
-### 4.5. Kênh, nền tảng và môi trường
+### 4.5. Channels, Platforms, and Environments
 
-Với ứng dụng đa nền tảng, dữ liệu có thể cần phản ánh:
+For cross-platform applications, data may need to reflect:
 
-- Trình duyệt, hệ điều hành, phiên bản ứng dụng và loại thiết bị.
-- Ngôn ngữ, định dạng ngày/giờ, tiền tệ và locale.
-- Mạng nhanh, mạng chậm, mất kết nối và chuyển mạng.
-- Cấu hình feature flag hoặc phiên bản API.
-- Tenant, vùng triển khai và cấu hình môi trường.
+- Browsers, OS versions, app versions, and device types.
+- Languages, date/time formats, currencies, and locales.
+- Fast networks, slow networks, disconnections, and network switches.
+- Feature flag configurations or API versions.
+- Tenants, deployment regions, and environment configurations.
 
-Không cần mọi tổ hợp thiết bị và cấu hình đều có mặt trong mọi bộ test. Hãy chọn ma trận đại diện theo lượng sử dụng, khác biệt kỹ thuật và mức độ rủi ro.
+Every device and config combination need not appear in every suite. Select a representative matrix by usage volume, technical variance, and risk level.
 
-### 4.6. Kích thước và đặc điểm vận hành
+### 4.6. Size and Operational Characteristics
 
-Đối với kiểm thử hiệu năng hoặc khả năng mở rộng, dữ liệu cần phản ánh:
+For performance or scalability testing, data must reflect:
 
-- Tổng số bản ghi và tốc độ tăng dữ liệu.
-- Kích thước payload, tệp và trường văn bản.
-- Cardinality của khóa và mức độ trùng lặp.
-- Phân bố dữ liệu theo tenant, khách hàng hoặc phân vùng.
-- Tỷ lệ đọc/ghi, cập nhật đồng thời và độ nóng của khóa.
-- Mức cache hit/miss và tính cục bộ của truy cập.
+- Total record counts and data growth rates.
+- Payload, file, and text field sizes.
+- Key cardinality and duplication levels.
+- Data distribution across tenants, customers, or partitions.
+- Read/write ratios, concurrent updates, and hot keys.
+- Cache hit/miss rates and access locality.
 
-Một triệu bản ghi có phân bố đều có thể tạo tải khác hẳn một triệu bản ghi tập trung vào một tenant hoặc một khóa nóng. Vì vậy, kích thước tổng không đủ mô tả dữ liệu hiệu năng.
+One million uniformly distributed records can generate vastly different load than one million records concentrated in one tenant or one hot key. Total count alone inadequately describes performance data.
 
-## 5. Nhận diện các dạng sai lệch dữ liệu
+## 5. Identifying Forms of Data Bias
 
-Sai lệch có thể xuất hiện ở khâu thu thập, lọc, làm sạch, tạo dữ liệu, chọn mẫu hoặc cấu hình môi trường. Cần phân tích sai lệch nào có thể làm thay đổi kết luận kiểm thử.
+Bias can enter during collection, filtering, cleaning, generation, sampling, or environment setup. Analyze which biases could alter test conclusions.
 
-### 5.1. Sai lệch chọn mẫu (selection/sampling bias)
+### 5.1. Selection / Sampling Bias
 
-Mẫu được lấy từ một nguồn hoặc cách chọn khiến một số nhóm có cơ hội xuất hiện cao hơn nhóm khác. Ví dụ, dữ liệu lấy từ người dùng đăng nhập gần đây sẽ bỏ sót tài khoản cũ, tài khoản bị khóa hoặc người dùng ít hoạt động.
+Samples are drawn from a source or method giving some groups higher odds of selection than others. For instance, pulling data from recently logged-in users misses legacy accounts, locked accounts, or infrequent users.
 
-Dấu hiệu:
+Warning signs:
 
-- Chỉ một tenant, vùng, kênh hoặc loại tài khoản xuất hiện.
-- Dữ liệu lấy từ một khoảng thời gian thuận tiện.
-- Một số trạng thái không có vì quy trình lọc đã loại bỏ chúng.
-- Người tạo dữ liệu chọn các trường hợp dễ tạo hoặc dễ kiểm tra.
+- Only one tenant, region, channel, or account type appears.
+- Data pulled from a convenient narrow time window.
+- Certain states are absent because filtering excluded them.
+- Data creators picked cases that were easy to create or verify.
 
-### 5.2. Sai lệch sống sót (survivorship bias)
+### 5.2. Survivorship Bias
 
-Chỉ giữ những đối tượng còn tồn tại hoặc giao dịch hoàn tất, bỏ qua các đối tượng đã bị hủy, thất bại, xóa hoặc rời khỏi hệ thống. Ví dụ, chỉ lấy đơn hàng giao thành công sẽ không phản ánh lỗi thanh toán, hoàn tiền, giao hàng thất bại hoặc đơn bị hủy.
+Retaining only surviving objects or completed transactions while omitting cancelled, failed, deleted, or churned ones. For example, pulling only successfully delivered orders misses payment failures, refunds, delivery failures, and cancelled orders.
 
-Để giảm sai lệch, hãy xác định các trạng thái kết thúc và nguyên nhân rời khỏi quy trình, sau đó bảo đảm chúng có mặt nếu thuộc phạm vi kiểm thử.
+To reduce bias, list terminal states and exit reasons, then ensure they appear if within test scope.
 
-### 5.3. Sai lệch thuận tiện (convenience bias)
+### 5.3. Convenience Bias
 
-Nhóm chọn dữ liệu dễ truy cập hoặc dễ chuẩn bị thay vì dữ liệu phản ánh mục tiêu. Ví dụ, mọi test dùng một khách hàng, một địa chỉ và một sản phẩm vì fixture đó có sẵn. Dữ liệu thuận tiện hữu ích cho test đơn vị nhỏ, nhưng không nên mặc nhiên đại diện cho hành vi đa dạng.
+Teams pick data that is easy to access or prepare instead of data reflecting the objective. For instance, every test reuses one customer, one address, and one product simply because that fixture already exists. Convenience data works for small unit tests, yet should not be assumed representative of diverse behavior.
 
-### 5.4. Sai lệch thời gian (temporal bias)
+### 5.4. Temporal Bias
 
-Mẫu chỉ lấy trong một giai đoạn nên không phản ánh mùa vụ, thay đổi chính sách hoặc hành vi theo thời gian. Ví dụ, dữ liệu đơn hàng trong tháng bình thường không đại diện cho đợt khuyến mại lớn, khi số lượng đơn, tỷ lệ thanh toán và phân bố giỏ hàng có thể thay đổi.
+Samples drawn from a single period miss seasonality, policy changes, or behavioral shifts over time. For instance, order data from a quiet month does not represent major promotional campaigns where volume, payment ratios, and cart composition shift.
 
-### 5.5. Mất cân bằng lớp (class imbalance)
+### 5.5. Class Imbalance
 
-Một số loại kết quả rất hiếm so với loại phổ biến. Ví dụ, phần lớn yêu cầu là hợp lệ, còn yêu cầu bị từ chối hoặc gian lận chiếm tỷ lệ nhỏ. Mẫu ngẫu nhiên có thể không có đủ trường hợp hiếm để kiểm tra.
+Some outcomes are very rare compared to dominant ones. For instance, most requests are valid while rejections or fraud represent a small fraction. Random sampling may lack enough rare cases to test properly.
 
-Trong kiểm thử phần mềm, cần chủ động đưa các trường hợp hiếm vào bộ test theo rủi ro. Nếu hệ thống có mô hình phân loại hoặc phát hiện bất thường, mất cân bằng còn ảnh hưởng đến cách đánh giá precision, recall và các chỉ số liên quan; cần chọn tập đánh giá phản ánh mục tiêu triển khai và ghi rõ cách lấy mẫu.
+In software testing, intentionally include rare cases based on risk. If the system uses classification or anomaly-detection models, imbalance also affects precision, recall, and related metrics; pick evaluation sets reflecting deployment goals and document sampling methods.
 
-### 5.6. Sai lệch do thiếu dữ liệu (missing-data bias)
+### 5.6. Missing-Data Bias
 
-Trường bị thiếu có thể không xuất hiện ngẫu nhiên. Ví dụ, địa chỉ thiếu ở nhóm khách hàng mới, hoặc trường lý do hủy chỉ có ở giao dịch thất bại. Nếu loại bỏ mọi bản ghi thiếu dữ liệu, nhóm có thể loại luôn những trường hợp cần kiểm tra nhất.
+Missing fields may not occur randomly. For example, addresses are missing for new customer segments, or cancellation reasons appear only on failed transactions. Dropping all records with missing data can eliminate the exact cases most needing verification.
 
-Phân biệt:
+Distinguish:
 
-- Thiếu do quy tắc nghiệp vụ cho phép.
-- Thiếu do người dùng không cung cấp.
-- Thiếu do lỗi đồng bộ hoặc nguồn dữ liệu.
-- Thiếu do xử lý ẩn danh hoặc lọc dữ liệu.
+- Missing because business rules allow it.
+- Missing because the user did not supply it.
+- Missing due to sync or data-source bugs.
+- Missing due to anonymization or filtering.
 
-Không tự điền giá trị mặc định nếu chưa hiểu ý nghĩa của việc thiếu. Dữ liệu null, trường không tồn tại, chuỗi rỗng và giá trị “không biết” có thể mang ngữ nghĩa khác nhau.
+Never auto-fill default values without understanding why data is missing. Nulls, omitted fields, empty strings, and "unknown" values can carry distinct semantics.
 
-### 5.7. Sai lệch đo lường và nhãn (measurement/label bias)
+### 5.7. Measurement and Label Bias
 
-Giá trị được ghi nhận có thể không phản ánh chính xác sự kiện. Ví dụ, thời điểm tạo đơn bị ghi theo múi giờ khác, nhãn “thanh toán thành công” được gán ngay khi nhận request thay vì khi giao dịch được xác nhận, hoặc mã vùng không được chuẩn hóa.
+Recorded values may not accurately represent events. For instance, order creation time was logged in another timezone, "payment succeeded" was labeled upon receiving the request rather than upon transaction confirmation, or region codes were unnormalized.
 
-Hãy xác minh nguồn, định nghĩa, đơn vị, thời điểm và quy tắc gán nhãn. Nếu nhãn sai, việc chọn mẫu cân bằng vẫn không tạo ra bằng chứng đúng.
+Verify source, definition, units, timestamps, and labeling rules. If labels are wrong, even a balanced sample yields wrong evidence.
 
-### 5.8. Sai lệch do tạo dữ liệu tổng hợp
+### 5.8. Synthetic Generation Bias
 
-Dữ liệu tổng hợp có thể quá sạch, quá đều hoặc thiếu các tương quan và ngoại lệ có thật. Một generator tạo ngày sinh, địa chỉ và số tiền độc lập có thể sinh ra bản ghi hợp lệ về kiểu nhưng không hợp lý về nghiệp vụ. Ví dụ, ngày giao hàng trước ngày đặt hàng hoặc khách hàng ở một quốc gia nhưng dùng mã tiền tệ không phù hợp.
+Synthetic data can be too clean, too uniform, or missing real correlations and anomalies. A generator producing birthdates, addresses, and amounts independently may create type-valid yet business-nonsensical records—such as a delivery date before an order date or a customer in one country using a mismatched currency code.
 
-Generator cần bảo toàn các ràng buộc và quan hệ quan trọng, đồng thời tạo được trường hợp biên và dữ liệu bất thường có chủ đích.
+Generators must preserve important constraints and relationships while purposefully creating boundary and abnormal data.
 
-### 5.9. Sai lệch môi trường (environment bias)
+### 5.9. Environment Bias
 
-Dữ liệu có thể đại diện nhưng kết quả vẫn không phản ánh thực tế nếu môi trường khác biệt đáng kể: cấu hình cache, index, phiên bản database, quota, số instance, feature flag hoặc dịch vụ phụ thuộc. Báo cáo cần phân biệt sai lệch dữ liệu với sai lệch môi trường.
+Data may be representative yet results still fail to reflect reality if the environment differs substantially: cache settings, indexes, database versions, quotas, instance counts, feature flags, or dependent services. Reports must separate data bias from environment bias.
 
-### 5.10. Rò rỉ dữ liệu (data leakage)
+### 5.10. Data Leakage
 
-Rò rỉ xảy ra khi dữ liệu hoặc thông tin không được phép ảnh hưởng đến kết quả kiểm thử, khiến kết quả có vẻ tốt hơn thực tế hoặc không còn độc lập. Trong kiểm thử phần mềm, ví dụ gồm test dùng dữ liệu được tạo từ chính kết quả mong đợi, fixture vô tình chứa trạng thái do test khác tạo, hoặc dữ liệu đầu vào bao gồm thông tin tương lai mà hệ thống tại thời điểm xử lý chưa thể biết.
+Leakage happens when unauthorized data or information influences test outcomes, making results look better than reality or breaking independence. In software testing, examples include tests using data derived from expected outputs, fixtures accidentally carrying state from other tests, or inputs containing future information unavailable to the system at processing time.
 
-Với hệ thống học máy, data leakage còn có thể xảy ra khi đặc trưng chứa thông tin được tạo sau thời điểm dự đoán hoặc khi cùng một thực thể xuất hiện trong cả tập huấn luyện và tập đánh giá. Cần xác định đúng thời điểm và ranh giới dữ liệu khi thiết kế test.
+For machine learning systems, data leakage can also occur when features contain information generated after prediction time or when the same entity appears in both training and evaluation sets. Define timestamps and data boundaries strictly during test design.
 
-## 6. Chọn nguồn dữ liệu phù hợp
+## 6. Selecting Appropriate Data Sources
 
-Không có nguồn dữ liệu duy nhất phù hợp cho mọi tình huống. Lựa chọn cần cân bằng độ đại diện, quyền sử dụng, tính bảo mật, khả năng tái tạo và chi phí duy trì.
+No single data source fits every scenario. Choices must balance representativeness, usage rights, security, reproducibility, and maintenance cost.
 
-### 6.1. Dữ liệu production đã được xử lý
+### 6.1. Processed Production Data
 
-Có thể dùng bản trích xuất từ production sau khi xử lý dữ liệu nhạy cảm và được phê duyệt theo chính sách.
+Extracts from production may be used after sanitizing sensitive data and obtaining policy approval.
 
-Ưu điểm:
+Advantages:
 
-- Phản ánh được phân bố và một số quan hệ thực tế.
-- Có thể giữ được độ lệch, cardinality và mẫu truy cập phức tạp.
-- Hữu ích cho kiểm thử hồi quy dữ liệu, migration và hiệu năng khi phù hợp.
+- Reflects real-world distributions and certain relationships.
+- Preserves skew, cardinality, and complex access patterns.
+- Useful for data regression, migration, and performance testing where appropriate.
 
-Hạn chế:
+Limitations:
 
-- Có nguy cơ tái nhận diện nếu chỉ che một vài trường định danh.
-- Dữ liệu có thể chứa secret, thông tin cá nhân hoặc nội dung không được phép sao chép.
-- Bản trích xuất nhanh lỗi thời và có thể không đại diện cho giai đoạn khác.
-- Việc làm sạch có thể phá vỡ quan hệ hoặc phân bố cần kiểm tra.
+- Risk of re-identification if only a few identifier fields are masked.
+- Data may contain secrets, personal info, or non-copyable content.
+- Extracts age quickly and may not represent other periods.
+- Sanitization can distort relationships or distributions under test.
 
-Không coi việc xóa tên hoặc thay email là đủ để bảo vệ dữ liệu. Nhiều trường kết hợp vẫn có thể nhận diện một cá nhân. Việc sử dụng phải tuân thủ quy trình phê duyệt, tối thiểu hóa dữ liệu và đánh giá nguy cơ tái nhận diện.
+Do not assume deleting names or replacing emails sufficiently protects data. Combining remaining fields can still identify individuals. Usage must follow approval processes, data minimization, and re-identification risk assessments.
 
-### 6.2. Dữ liệu tổng hợp (synthetic data)
+### 6.2. Synthetic Data
 
-Dữ liệu tổng hợp được tạo từ quy tắc, generator hoặc mô hình để mô phỏng những đặc điểm cần thiết mà không sao chép trực tiếp từng bản ghi production.
+Synthetic data is generated from rules, generators, or models to simulate needed traits without directly copying production records.
 
-Ưu điểm:
+Advantages:
 
-- Có thể tạo dữ liệu với số lượng và trạng thái xác định.
-- Dễ tái lập bằng seed và phiên bản generator.
-- Có thể tạo trường hợp hiếm, dữ liệu biên và dữ liệu lỗi có chủ đích.
-- Giảm nhu cầu đưa dữ liệu thật vào môi trường test nếu được thiết kế đúng.
+- Can produce exact volumes and states.
+- Easily reproduced via seeds and generator versions.
+- Can purposefully produce rare cases, boundary values, and error data.
+- Reduces the need to bring real data into test environments when designed well.
 
-Hạn chế:
+Limitations:
 
-- Có thể không giữ đúng phân bố hoặc tương quan thực tế.
-- Quy tắc generator có thể mã hóa giả định sai.
-- Dữ liệu nhìn hợp lệ nhưng không phản ánh hành vi của người dùng thật.
-- Cần bảo trì generator khi schema và nghiệp vụ thay đổi.
+- May fail to preserve real distributions or correlations.
+- Generator rules may encode flawed assumptions.
+- Data looks valid yet misses real user quirks.
+- Requires maintaining generators as schemas and rules evolve.
 
-### 6.3. Dữ liệu nhân tạo theo kịch bản
+### 6.3. Handcrafted Scenario Data
 
-Nhóm có thể tự tạo tập nhỏ cho một kịch bản cụ thể, chẳng hạn một đơn hàng có ba sản phẩm, một khách hàng bị khóa hoặc một callback bị lặp. Đây là cách hiệu quả cho unit/component test và test hồi quy có mục tiêu.
+Teams can craft small sets for targeted scenarios—such as an order with three items, a locked customer, or a duplicate callback. This works effectively for unit/component tests and targeted regression tests.
 
-Tập kịch bản không nhằm mô phỏng toàn bộ quần thể. Hãy ghi rõ mục đích và không dùng một tập nhỏ như vậy để suy luận về phân bố sử dụng hoặc công suất production.
+Scenario sets are not meant to model the entire population. Document their purpose clearly and never extrapolate production usage distributions or capacity from such small sets.
 
-### 6.4. Tập dữ liệu lai
+### 6.4. Hybrid Datasets
 
-Một tập dữ liệu lai có thể kết hợp:
+A hybrid dataset can combine:
 
-- Một mẫu đã được xử lý từ dữ liệu thực để giữ phân bố hoặc quan hệ quan trọng.
-- Dữ liệu tổng hợp để mở rộng số lượng và tạo nhóm thiếu.
-- Kịch bản nhân tạo cho trường hợp biên, lỗi và rủi ro hiếm.
-- Dữ liệu chuẩn (golden records) để xác minh kết quả mong đợi.
+- A processed sample from real data to keep critical distributions or relationships.
+- Synthetic data to scale volume and populate missing groups.
+- Handcrafted scenarios for boundaries, errors, and rare risks.
+- Golden records to verify expected outcomes.
 
-Khi kết hợp, cần gắn nguồn gốc và phân biệt từng nhóm. Không để bản ghi tổng hợp vô tình được hiểu là quan sát production hoặc ngược lại.
+When combining, tag origins and distinguish each group. Never let synthetic records be mistaken for production observations or vice versa.
 
-### 6.5. So sánh nguồn dữ liệu
+### 6.5. Comparing Data Sources
 
-| Nguồn | Phù hợp khi | Rủi ro cần kiểm soát |
+| Source | Suitable when | Risks to control |
 |---|---|---|
-| Production đã xử lý | Cần giữ phân bố, quan hệ hoặc quy mô thực tế | Tái nhận diện, quyền sử dụng, độ mới và biến dạng do xử lý. |
-| Synthetic generator | Cần dữ liệu lớn, tái lập và có thể điều khiển | Sai tương quan, generator lệch và dữ liệu quá sạch. |
-| Kịch bản nhân tạo | Kiểm tra quy tắc, lỗi và biên cụ thể | Không đại diện cho tần suất hoặc phân bố toàn hệ thống. |
-| Golden dataset | Xác minh kết quả chuẩn và hồi quy | Phạm vi nhỏ, có thể lỗi thời khi quy tắc thay đổi. |
-| Tập lai | Cần đồng thời phân bố thực tế và trường hợp rủi ro | Nguồn gốc, quy tắc trộn và tính nhất quán khó quản lý hơn. |
+| Processed production | Need to keep real distributions, relationships, or scale | Re-identification, usage rights, freshness, and processing distortion. |
+| Synthetic generator | Need large, reproducible, controllable data | Wrong correlations, biased generators, overly clean data. |
+| Handcrafted scenarios | Testing specific rules, errors, and boundaries | Not representative of system-wide frequencies or distributions. |
+| Golden dataset | Verifying baseline results and regressions | Small scope; can go stale as rules change. |
+| Hybrid dataset | Need both real distributions and risk cases | Origin tracking, blending rules, and consistency are harder to manage. |
 
-## 7. Thiết kế phương pháp chọn mẫu
+## 7. Designing Sampling Methods
 
-Phương pháp chọn mẫu cần phản ánh mục tiêu và cấu trúc của quần thể. Có thể kết hợp nhiều phương pháp trong cùng một bộ dữ liệu.
+Sampling methods must match the objective and population structure. Multiple methods can be combined within one dataset.
 
-### 7.1. Lấy mẫu ngẫu nhiên đơn giản
+### 7.1. Simple Random Sampling
 
-Mỗi phần tử trong khung mẫu có cơ hội được chọn như nhau. Phương pháp này hữu ích khi khung mẫu đầy đủ và quần thể tương đối đồng nhất theo các đặc trưng liên quan.
+Every item in the sampling frame has equal probability of selection. Useful when the frame is complete and the population is relatively homogeneous across relevant features.
 
-Hạn chế: nhóm nhỏ hoặc trường hợp hiếm có thể không xuất hiện trong mẫu nhỏ. Nếu cần kiểm tra trạng thái hiếm hoặc rủi ro cao, không nên dựa hoàn toàn vào lấy mẫu ngẫu nhiên.
+Limitation: small groups or rare cases may disappear in small samples. When rare or high-risk states must be tested, do not rely solely on simple random sampling.
 
-### 7.2. Lấy mẫu phân tầng (stratified sampling)
+### 7.2. Stratified Sampling
 
-Chia quần thể thành các tầng theo đặc trưng quan trọng, sau đó chọn mẫu trong từng tầng. Ví dụ, chia đơn hàng theo vùng giao, loại thanh toán hoặc trạng thái rồi chọn dữ liệu từ mỗi nhóm.
+Divide the population into strata along key features, then sample within each stratum. For example, split orders by delivery region, payment type, or status and pick data from each group.
 
-Có hai cách thường gặp:
+Two common variants:
 
-- **Phân bổ tỷ lệ**: số phần tử mỗi tầng gần với tỷ trọng của tầng trong quần thể.
-- **Phân bổ không tỷ lệ**: tăng mẫu ở tầng nhỏ nhưng quan trọng để bảo đảm có đủ trường hợp kiểm tra.
+- **Proportional allocation:** item counts per stratum mirror the stratum's population share.
+- **Disproportional allocation:** oversample small yet critical strata to guarantee sufficient test cases.
 
-Phân bổ không tỷ lệ hữu ích cho kiểm thử rủi ro. Khi báo cáo thống kê về quần thể, cần lưu trọng số hoặc tỷ lệ lấy mẫu để tránh diễn giải sai tần suất.
+Disproportional allocation works well for risk-based testing. When reporting population statistics, record weights or sampling rates to avoid misinterpreting frequencies.
 
-### 7.3. Lấy mẫu theo cụm hoặc theo nhóm vận hành
+### 7.3. Cluster or Operational Group Sampling
 
-Có thể chọn theo tenant, vùng, phiên, thiết bị hoặc nhóm giao dịch khi dữ liệu có cấu trúc cụm. Tuy nhiên, các phần tử trong cùng cụm thường tương quan; không nên coi chúng như các quan sát độc lập nếu dùng để suy luận thống kê.
+Select by tenant, region, session, device, or transaction group when data is clustered. However, items within the same cluster are often correlated; do not treat them as independent observations for statistical inference.
 
-### 7.4. Lấy mẫu có chủ đích theo rủi ro
+### 7.4. Risk-Based Purposeful Sampling
 
-Chọn trực tiếp các trường hợp có hậu quả cao, lịch sử lỗi hoặc điều kiện đặc biệt. Ví dụ: tài khoản bị khóa, giao dịch gần hạn mức, đơn hàng có nhiều loại phí, webhook lặp và cập nhật đồng thời.
+Directly pick high-consequence cases, bug histories, or special conditions. Examples: locked accounts, near-limit transactions, multi-fee orders, duplicate webhooks, and concurrent updates.
 
-Phương pháp này rất phù hợp để tạo bộ hồi quy bảo vệ rủi ro. Nó không đại diện cho tần suất production và không nên được dùng để ước lượng tỷ lệ lỗi tự nhiên nếu không điều chỉnh cách lấy mẫu.
+This excels for building risk-protecting regression suites. It does not represent production frequencies and should not be used to estimate natural defect rates without sampling adjustments.
 
-### 7.5. Lấy mẫu biên và trường hợp bất thường
+### 7.5. Boundary and Anomaly Sampling
 
-Chọn giá trị nhỏ nhất, lớn nhất, sát giới hạn, giá trị rỗng, dữ liệu sai định dạng hoặc kết hợp bất thường. Trường hợp bất thường cần được phân loại: đầu vào hợp lệ hiếm, đầu vào không hợp lệ mà hệ thống phải từ chối, hay dữ liệu hỏng từ nguồn phụ thuộc.
+Select minimum, maximum, near-limit, empty, malformed, or unusual combinations. Classify abnormal cases: rare valid inputs, invalid inputs the system must reject, or corrupted data from upstream dependencies.
 
-### 7.6. Lấy mẫu theo tổ hợp
+### 7.6. Combinatorial Sampling
 
-Khi nhiều chiều kết hợp tạo ra số tổ hợp lớn, có thể dùng pairwise hoặc combinatorial testing để chọn một tập con bao phủ các cặp hoặc tổ hợp được xác định. Cách này giảm số lượng nhưng không bảo đảm phát hiện lỗi chỉ xuất hiện ở tổ hợp bậc cao hơn. Các kết hợp có rủi ro đặc biệt cần được thêm riêng.
+When multiple dimensions create huge combinations, pairwise or combinatorial testing picks a subset covering defined pairs or combinations. This cuts case counts yet does not guarantee catching higher-order interaction defects. High-risk combinations must be added explicitly.
 
-### 7.7. Lấy mẫu theo thời gian
+### 7.7. Temporal Sampling
 
-Chọn dữ liệu từ nhiều khoảng thời gian để phản ánh mùa vụ, thay đổi chính sách và xu hướng. Với hệ thống có trạng thái, cần giữ chuỗi sự kiện theo thời gian thay vì chỉ chọn các bản ghi riêng lẻ.
+Select data from multiple time windows to reflect seasonality, policy changes, and trends. For stateful systems, preserve event sequences over time rather than picking isolated snapshots.
 
-## 8. Giữ quan hệ và tính toàn vẹn của dữ liệu
+## 8. Preserving Relationships and Data Integrity
 
-Một tập dữ liệu có thể có từng bản ghi hợp lệ nhưng toàn bộ tập lại không hợp lý nếu quan hệ bị phá vỡ.
+A dataset can have individually valid records yet make no sense overall if relationships are broken.
 
-### 8.1. Quan hệ khóa và tham chiếu
+### 8.1. Keys and Referential Integrity
 
-Kiểm tra:
+Verify:
 
-- Khóa chính là duy nhất trong phạm vi yêu cầu.
-- Khóa ngoại tham chiếu đến bản ghi tồn tại.
-- Quan hệ một-nhiều có số lượng phù hợp.
-- Không tạo quan hệ vòng hoặc trạng thái không hợp lệ nếu hệ thống không cho phép.
-- Các bản ghi thuộc đúng tenant hoặc chủ sở hữu.
+- Primary keys are unique within required scopes.
+- Foreign keys reference existing records.
+- One-to-many relationships have appropriate cardinalities.
+- No cyclic links or illegal states if disallowed by the system.
+- Records belong to the right tenant or owner.
 
-Nếu thay ID để ẩn danh, cần thay đồng bộ ở mọi bảng hoặc sự kiện liên quan. Chỉ thay khóa ở một bảng có thể làm hỏng liên kết và khiến test thất bại vì dữ liệu sai cấu trúc.
+If changing IDs for anonymization, update them synchronously across all linked tables and events. Changing keys in just one table breaks links and fails tests due to structural corruption.
 
-### 8.2. Tương quan giữa các trường
+### 8.2. Cross-Field Correlations
 
-Không nên tạo mọi trường độc lập nếu trong thực tế chúng có quan hệ. Ví dụ:
+Do not generate every field independently when real-world fields correlate. Examples:
 
-- Mã tiền tệ liên quan đến quốc gia hoặc thị trường.
-- Phí vận chuyển liên quan đến vùng, trọng lượng và loại dịch vụ.
-- Ngày giao hàng phải sau ngày đặt hàng theo quy tắc nghiệp vụ.
-- Trạng thái thanh toán phải tương thích với trạng thái đơn hàng.
-- Vai trò và quyền được cấp phụ thuộc vào loại tài khoản hoặc tổ chức.
-- Số lượng hàng tồn và số lượng bán không thể tùy ý mâu thuẫn nếu đang kiểm tra tính toàn vẹn.
+- Currency codes tie to countries or markets.
+- Shipping fees tie to region, weight, and service type.
+- Delivery dates must follow order dates per business rules.
+- Payment status must align with order status.
+- Assigned roles and permissions depend on account type or organization.
+- Inventory counts and sold counts cannot contradict arbitrarily when verifying integrity.
 
-Generator cần mã hóa những quan hệ này hoặc cố ý tạo dữ liệu vi phạm để kiểm tra cách hệ thống từ chối.
+Generators must encode these relationships or intentionally generate violations to test rejection behavior.
 
-### 8.3. Trình tự sự kiện
+### 8.3. Event Sequences
 
-Với dữ liệu sự kiện, cần giữ timestamp, sequence, correlation ID và quan hệ giữa event. Nếu chỉ trích xuất trạng thái cuối mà không có lịch sử, nhóm có thể không kiểm tra được retry, xử lý trùng, sự kiện đến trễ hoặc chuyển trạng thái không hợp lệ.
+For event data, preserve timestamps, sequences, correlation IDs, and event links. Extracting only final state without history prevents verifying retries, deduplication, late events, or illegal state transitions.
 
-### 8.4. Bất biến dữ liệu
+### 8.4. Data Invariants
 
-Định nghĩa các bất biến cần giữ, ví dụ:
+Define invariants to preserve, for example:
 
-- Tổng các dòng hàng cộng thuế và phí bằng tổng đơn hàng theo quy tắc làm tròn.
-- Mỗi giao dịch thanh toán được liên kết với đúng đơn hàng.
-- Một khóa idempotency không tạo nhiều giao dịch thành công.
-- Đơn hàng đã hủy không được chuyển thẳng sang đã giao nếu quy tắc không cho phép.
-- Mỗi bản ghi thuộc một tenant hợp lệ và không rò rỉ sang tenant khác.
+- Line items plus taxes and fees equal order total per rounding rules.
+- Every payment transaction links to the right order.
+- One idempotency key never yields multiple successful transactions.
+- Cancelled orders cannot jump straight to delivered if rules forbid it.
+- Every record belongs to a valid tenant and never leaks to another tenant.
 
-Kiểm tra bất biến trước và sau khi nạp dữ liệu giúp phân biệt lỗi generator với lỗi của hệ thống.
+Checking invariants before and after loading data distinguishes generator bugs from system bugs.
 
-## 9. Đánh giá độ đại diện bằng số liệu
+## 9. Quantitative Evaluation of Representativeness
 
-Đánh giá định lượng giúp nhận diện khác biệt giữa mẫu và quần thể, nhưng phải chọn phép đo phù hợp với loại dữ liệu và mục tiêu.
+Quantitative checks detect differences between samples and populations, provided metrics fit data types and objectives.
 
-### 9.1. Biến phân loại
+### 9.1. Categorical Variables
 
-So sánh tần suất và tỷ lệ của từng nhóm: trạng thái, phương thức thanh toán, vùng, vai trò, thiết bị hoặc loại giao dịch. Có thể dùng bảng tần suất và biểu đồ cột.
+Compare frequencies and proportions across groups: statuses, payment methods, regions, roles, devices, or transaction types. Frequency tables and bar charts help.
 
-Ví dụ, nếu production có 60% đơn giao tiêu chuẩn, 30% giao nhanh và 10% nhận tại cửa hàng, nhưng mẫu test có 100% giao tiêu chuẩn, mẫu không đại diện cho hành vi lựa chọn dịch vụ giao hàng.
+For example, if production has 60% standard shipping, 30% express, and 10% store pickup, while the test sample has 100% standard shipping, the sample fails to represent shipping selection behavior.
 
-### 9.2. Biến số
+### 9.2. Numeric Variables
 
-So sánh:
+Compare:
 
-- Trung bình và trung vị.
-- Độ lệch chuẩn hoặc độ phân tán phù hợp.
-- Các phân vị như p5, p50, p90, p95 và p99.
-- Min, max và các giá trị sát ngưỡng.
-- Histogram hoặc mật độ phân bố.
-- Tỷ lệ ngoại lệ và quy tắc xử lý ngoại lệ.
+- Mean and median.
+- Standard deviation or appropriate dispersion measures.
+- Percentiles such as p5, p50, p90, p95, and p99.
+- Min, max, and near-threshold values.
+- Histograms or density distributions.
+- Outlier rates and outlier handling rules.
 
-Trung bình giống nhau không bảo đảm phân bố giống nhau. Hai tập có thể cùng trung bình nhưng một tập tập trung quanh giá trị giữa, còn tập kia có hai cụm rất khác nhau.
+Matching means do not guarantee matching distributions. Two sets can share an identical mean while one clusters around the center and the other forms two distant clusters.
 
-### 9.3. Dữ liệu thiếu và chất lượng
+### 9.3. Missing Data and Quality
 
-So sánh tỷ lệ thiếu theo từng trường và theo từng nhóm. Nếu tỷ lệ thiếu chung là 2% nhưng nhóm tài khoản mới có 30% thiếu địa chỉ, số liệu tổng thể có thể che giấu một sai lệch quan trọng.
+Compare missing rates per field and per group. If overall missingness is 2% yet new accounts have 30% missing addresses, aggregate figures can mask a critical skew.
 
-### 9.4. Tương quan và phân bố kết hợp
+### 9.4. Correlations and Joint Distributions
 
-Ngoài từng trường riêng lẻ, cần kiểm tra một số cặp hoặc nhóm trường có quan hệ nghiệp vụ. Ví dụ, tỷ lệ giao hàng thất bại theo vùng và loại dịch vụ; tỷ lệ thanh toán từ chối theo phương thức và giá trị giao dịch; số bản ghi theo tenant và trạng thái.
+Beyond individual fields, inspect business-linked pairs or groups. For example, delivery failure rates by region and service type; declined payment rates by method and amount; record counts by tenant and status.
 
-Không thể kết luận mẫu đại diện chỉ từ việc từng cột có phân bố gần giống. Quan hệ giữa các cột có thể đã bị phá vỡ.
+You cannot conclude a sample is representative merely because each column looks similar individually. Cross-column relationships may already be broken.
 
-### 9.5. Một số phép đo thống kê
+### 9.5. Statistical Metrics
 
-Tùy loại dữ liệu, nhóm có thể sử dụng:
+Depending on data type, teams may use:
 
-- **Kolmogorov–Smirnov (KS)** cho một số so sánh phân bố của biến số liên tục.
-- **Chi-square** để kiểm tra khác biệt tần suất giữa các nhóm phân loại khi các giả định phù hợp.
-- **Jensen–Shannon divergence** để so sánh hai phân bố xác suất theo cách đối xứng và hữu hạn.
-- **Population Stability Index (PSI)** như một chỉ báo thay đổi phân bố trong một số quy trình theo dõi dữ liệu.
-- So sánh quantile, histogram, missing rate và các tỷ lệ nghiệp vụ theo phân nhóm.
+- **Kolmogorov–Smirnov (KS)** for certain continuous numeric distribution comparisons.
+- **Chi-square** to test frequency differences across categorical groups when assumptions hold.
+- **Jensen–Shannon divergence** to compare two probability distributions symmetrically and finitely.
+- **Population Stability Index (PSI)** as a distribution shift indicator in some monitoring workflows.
+- Comparisons of quantiles, histograms, missing rates, and group-level business ratios.
 
-Không có một ngưỡng thống kê phổ quát để kết luận dữ liệu đủ đại diện cho mọi mục tiêu. Kết quả phụ thuộc kích thước mẫu, cách chia nhóm, giả định thống kê và mức độ quan trọng của khác biệt. Một khác biệt nhỏ về tỷ lệ ở nhóm quyền truy cập có thể quan trọng hơn khác biệt lớn ở trường mô tả không ảnh hưởng hành vi.
+No universal statistical threshold proves data is representative enough for every goal. Results depend on sample size, binning, statistical assumptions, and impact significance. A small ratio discrepancy in an authorization group can matter far more than a huge discrepancy in a descriptive text field that never affects logic.
 
-### 9.6. Đánh giá drift theo thời gian
+### 9.6. Monitoring Drift Over Time
 
-Nếu dữ liệu được cập nhật thường xuyên, hãy so sánh các phiên bản hoặc cửa sổ thời gian để phát hiện drift. Drift có thể đến từ thay đổi người dùng, sản phẩm, chính sách, mùa vụ hoặc quy trình thu thập. Khi phân bố thay đổi, cần xác định test data có còn phù hợp với mục tiêu hiện tại không.
+If data refreshes regularly, compare versions or time windows to catch drift. Drift can stem from user changes, products, policies, seasonality, or collection pipelines. When distributions shift, check whether test data remains aligned with current objectives.
 
-## 10. Kiểm tra dữ liệu trước khi đưa vào bộ test
+## 10. Pre-Suite Data Verification
 
-Một quy trình kiểm tra dữ liệu nên gồm cả kiểm tra cấu trúc và kiểm tra ý nghĩa.
+A data validation process should cover both structural checks and semantic checks.
 
-### 10.1. Kiểm tra cấu trúc
+### 10.1. Structural Checks
 
-- Schema, kiểu dữ liệu và trường bắt buộc.
-- Định dạng ngày/giờ, số, tiền tệ và mã hóa ký tự.
-- Độ dài tối đa, miền giá trị và quy tắc null.
-- Khóa chính, khóa ngoại và uniqueness.
-- Phiên bản schema và khả năng tương thích.
+- Schema, data types, and required fields.
+- Date/time, numeric, currency, and character encoding formats.
+- Maximum lengths, value ranges, and null rules.
+- Primary keys, foreign keys, and uniqueness.
+- Schema versions and compatibility.
 
-### 10.2. Kiểm tra ý nghĩa nghiệp vụ
+### 10.2. Business Semantic Checks
 
-- Các trạng thái có hợp lệ và tương thích nhau không?
-- Thứ tự thời gian có hợp lý không?
-- Tổng tiền, số lượng và phí có thỏa bất biến không?
-- Quan hệ tenant, chủ sở hữu và quyền có chính xác không?
-- Giá trị thiếu có mang đúng ngữ nghĩa không?
-- Các trường hợp lỗi có được đánh dấu đúng loại không?
+- Are states valid and mutually consistent?
+- Is chronological ordering logical?
+- Do totals, quantities, and fees obey invariants?
+- Are tenant, ownership, and permission links accurate?
+- Do missing values carry the right semantics?
+- Are error cases tagged with the right category?
 
-### 10.3. Kiểm tra độ đại diện
+### 10.3. Representativeness Checks
 
-- Các nhóm mục tiêu có xuất hiện đủ không?
-- Các nhóm hiếm có cần tăng mẫu theo rủi ro không?
-- Phân bố và tương quan quan trọng có gần với mục tiêu không?
-- Có nhóm nào bị loại do bộ lọc hoặc quy trình ẩn danh không?
-- Dữ liệu có phản ánh thời gian, mùa vụ hoặc trạng thái cần thiết không?
-- Tập dữ liệu có quá sạch hoặc quá đồng nhất không?
+- Are target groups adequately represented?
+- Do rare groups need risk-based oversampling?
+- Do key distributions and correlations align with objectives?
+- Were any groups dropped by filters or anonymization?
+- Does data reflect necessary timing, seasonality, or states?
+- Is the dataset overly clean or overly uniform?
 
-### 10.4. Kiểm tra tái lập
+### 10.4. Reproducibility Checks
 
-- Nguồn, ngày trích xuất, truy vấn và phiên bản generator có được lưu không?
-- Có seed hoặc cách tạo lại cùng tập dữ liệu không?
-- Dữ liệu có được version hóa hoặc gắn checksum không?
-- Có quy trình nạp, reset và cleanup xác định không?
-- Thay đổi schema hoặc generator có tạo diff và review không?
+- Are origin, extraction date, queries, and generator versions saved?
+- Is there a seed or method to recreate the exact dataset?
+- Is the data versioned or checksummed?
+- Are load, reset, and cleanup workflows defined?
+- Do schema or generator changes produce diffs and reviews?
 
-## 11. Bảo vệ dữ liệu và quyền riêng tư
+## 11. Data Protection and Privacy
 
-Độ đại diện không biện minh cho việc sao chép dữ liệu nhạy cảm không cần thiết. Cần xác định quyền sử dụng, mục đích, phạm vi, nơi lưu trữ và thời hạn giữ dữ liệu.
+Representativeness does not justify copying sensitive data unnecessarily. Define usage rights, purpose, scope, storage location, and retention limits.
 
-### 11.1. Giảm thiểu dữ liệu
+### 11.1. Data Minimization
 
-Chỉ đưa vào những trường cần thiết cho câu hỏi kiểm thử. Nếu test tính phí vận chuyển không cần email hoặc số điện thoại, không nên giữ các trường đó trong bộ dữ liệu. Giảm thiểu giúp hạn chế rủi ro và làm tập dữ liệu dễ quản lý hơn.
+Include only fields needed for the test question. If a shipping fee test does not require email or phone numbers, omit them from the dataset. Minimization cuts risk and makes datasets easier to manage.
 
-### 11.2. Ẩn danh, giả danh và tokenization
+### 11.2. Anonymization, Pseudonymization, and Tokenization
 
-- **Ẩn danh (anonymization)** nhằm loại bỏ khả năng liên kết dữ liệu với cá nhân bằng các phương tiện hợp lý trong bối cảnh sử dụng. Cần đánh giá cả tổ hợp trường và dữ liệu phụ trợ có thể dùng để tái nhận diện.
-- **Giả danh (pseudonymization)** thay định danh trực tiếp bằng mã khác nhưng vẫn có thể liên kết lại nếu còn bảng ánh xạ hoặc thông tin bổ trợ. Dữ liệu giả danh vẫn cần được bảo vệ như dữ liệu có khả năng định danh.
-- **Tokenization** thay giá trị nhạy cảm bằng token và giữ ánh xạ trong hệ thống được kiểm soát. Cần bảo vệ kho ánh xạ và quyền truy cập.
+- **Anonymization** aims to eliminate the ability to link data to individuals by reasonable means in the usage context. Evaluate field combinations and auxiliary data that might enable re-identification.
+- **Pseudonymization** replaces direct identifiers with codes while remaining linkable if mapping tables or extra info exist. Pseudonymized data still requires protection as identifiable data.
+- **Tokenization** replaces sensitive values with tokens while keeping mappings in a controlled store. Protect the mapping vault and access rights strictly.
 
-Che tên, email hoặc số điện thoại đơn lẻ không bảo đảm dữ liệu đã ẩn danh. Ngày sinh, mã bưu chính, lịch sử giao dịch và tổ hợp thuộc tính hiếm có thể làm lộ danh tính.
+Masking names, emails, or phone numbers alone does not guarantee anonymization. Birthdates, postal codes, transaction histories, and rare attribute combinations can reveal identities.
 
-### 11.3. Làm biến dạng có kiểm soát
+### 11.3. Controlled Perturbation
 
-Có thể tổng quát hóa, làm tròn, xáo trộn hoặc thay thế một số trường để giảm nguy cơ nhận diện. Tuy nhiên, mỗi biến đổi có thể làm sai lệch phân bố hoặc phá vỡ quan hệ. Ví dụ, thay đổi ngày của từng bảng độc lập có thể làm thời điểm thanh toán trước thời điểm tạo đơn.
+Generalizing, rounding, shuffling, or substituting some fields reduces identification risk. Yet each transformation can skew distributions or break relationships. For instance, altering dates per table independently can push payment timestamps before order creation timestamps.
 
-Hãy xác định trường nào được phép biến đổi, quan hệ nào phải giữ và cách kiểm tra lại sau biến đổi.
+Specify which fields may change, which relationships must stay intact, and how to re-validate post-transformation.
 
-### 11.4. Kiểm soát truy cập và vòng đời
+### 11.4. Access Control and Lifecycle
 
-- Chỉ người và hệ thống được phê duyệt mới được truy cập tập dữ liệu.
-- Phân quyền tối thiểu và ghi nhận truy cập khi cần.
-- Mã hóa khi lưu trữ và truyền tải theo chính sách.
-- Không đưa dữ liệu nhạy cảm vào log, artifact hoặc báo cáo không được bảo vệ.
-- Xác định thời hạn lưu trữ và quy trình xóa an toàn.
-- Không tải dữ liệu production vào môi trường cá nhân hoặc công cụ ngoài phạm vi được phép.
+- Grant dataset access only to approved people and systems.
+- Enforce least privilege and log access where needed.
+- Encrypt at rest and in transit per policy.
+- Never place sensitive data into unprotected logs, artifacts, or reports.
+- Define retention periods and secure deletion workflows.
+- Never download production data onto personal machines or unapproved tools.
 
-## 12. Dữ liệu cho kiểm thử hiệu năng và hệ thống dữ liệu lớn
+## 12. Data for Performance and Large-Scale Systems
 
-Đối với kiểm thử hiệu năng, độ đại diện của dữ liệu có thể ảnh hưởng mạnh đến kết quả ngay cả khi tổng số bản ghi giống nhau.
+For performance testing, representativeness strongly impacts results even when total record counts match.
 
-### 12.1. Cardinality và độ lệch phân bố
+### 12.1. Cardinality and Skew
 
-Một cột có ít giá trị khác nhau (low cardinality) có thể hoạt động khác cột có giá trị gần như duy nhất. Truy vấn theo một khóa rất phổ biến có thể tạo hot partition hoặc contention. Hãy xem xét cả phân bố tổng và các khóa có tần suất cao.
+Low-cardinality columns behave differently from near-unique columns. Querying a highly frequent key can trigger hot partitions or contention. Inspect both overall distributions and high-frequency keys.
 
-### 12.2. Kích thước và độ dài dữ liệu
+### 12.2. Data Size and Lengths
 
-Chuỗi ngắn, payload nhỏ và tệp nhẹ có thể không bộc lộ giới hạn bộ nhớ, serialization hoặc truyền tải. Cần có dữ liệu phổ biến và dữ liệu sát giới hạn kích thước, nhưng không dùng dữ liệu bất thường không thuộc phạm vi sử dụng để đại diện cho tải thông thường.
+Short strings, tiny payloads, and light files may hide memory, serialization, or network limits. Include typical data and near-limit sizes without letting out-of-scope extreme anomalies stand in for normal traffic.
 
-### 12.3. Cache và tính cục bộ
+### 12.3. Cache and Locality
 
-Nếu mọi request đều truy cập cùng một vài bản ghi, cache có thể đạt tỷ lệ hit rất cao. Dữ liệu production có thể phân tán hơn hoặc có một nhóm khóa nóng. Cần mô hình hóa tỷ lệ truy cập lặp, độ mới và cache miss theo mục tiêu.
+If every request hits the same few records, caches achieve artificially high hit rates. Production traffic may be more spread out or have a cluster of hot keys. Model repeat-access rates, freshness, and cache misses to fit the objective.
 
-### 12.4. Tenant và phân vùng
+### 12.4. Tenants and Partitioning
 
-Nếu dữ liệu phân theo tenant, kích thước tenant có thể rất lệch. Một tenant lớn có thể tạo truy vấn, index hoặc hàng đợi khác với hàng trăm tenant nhỏ. Bộ test hiệu năng cần giữ được phân bố kích thước tenant hoặc tạo riêng các kịch bản tenant lớn và tenant nhỏ.
+In tenant-partitioned data, tenant sizes can be heavily skewed. One large tenant can produce different query plans, index behavior, or queues than hundreds of small tenants. Performance suites should preserve tenant size distributions or test large and small tenants separately.
 
-### 12.5. Ghi đồng thời và tranh chấp
+### 12.5. Concurrent Writes and Contention
 
-Dữ liệu cần phản ánh số người ghi đồng thời, tần suất cập nhật cùng bản ghi, mức trùng khóa và thứ tự giao dịch. Nếu tất cả test dùng ID khác nhau, nhóm có thể bỏ sót contention trên tài nguyên dùng chung.
+Data must reflect concurrent writers, same-record update frequencies, key overlap, and transaction ordering. If every test touches distinct IDs, teams miss contention on shared resources.
 
-## 13. Dữ liệu cho hệ thống sử dụng mô hình học máy
+## 13. Data for Machine Learning Systems
 
-Nếu sản phẩm có thành phần học máy, độ đại diện còn cần xét đến phân bố dữ liệu đầu vào, nhãn và sự khác biệt giữa giai đoạn huấn luyện, đánh giá và vận hành.
+If a product includes ML components, representativeness also covers input distributions, labels, and differences across training, evaluation, and production phases.
 
-### 13.1. Phân biệt tập huấn luyện, validation và test
+### 13.1. Distinguishing Training, Validation, and Test Sets
 
-- **Training set** dùng để học tham số mô hình.
-- **Validation set** hỗ trợ chọn mô hình hoặc điều chỉnh siêu tham số.
-- **Test set** được giữ riêng để đánh giá cuối cùng trên dữ liệu chưa dùng trong quá trình lựa chọn.
+- **Training set** learns model parameters.
+- **Validation set** guides model selection or hyperparameter tuning.
+- **Test set** is held out for final evaluation on data untouched during selection.
 
-Không dùng kết quả trên test set để liên tục điều chỉnh mô hình rồi vẫn xem đó là đánh giá độc lập. Khi test set đã ảnh hưởng đến quyết định phát triển, cần có tập đánh giá mới hoặc quy trình đánh giá độc lập.
+Do not repeatedly tune models against test set metrics and still treat that as independent evaluation. Once the test set influences development choices, establish a fresh evaluation set or independent evaluation process.
 
-### 13.2. Chia dữ liệu đúng theo đơn vị và thời gian
+### 13.2. Splitting Data Properly by Unit and Time
 
-Nếu nhiều bản ghi thuộc cùng một người dùng, thiết bị hoặc tổ chức, chia ngẫu nhiên từng bản ghi có thể làm thông tin của cùng một thực thể xuất hiện ở cả training và test. Cần chia theo nhóm thực thể hoặc theo thời gian tùy mục tiêu triển khai.
+When multiple records belong to one user, device, or organization, random row-level splits can put the same entity into both training and test sets. Split by entity group or by time depending on deployment goals.
 
-Với dự đoán theo thời gian, không dùng đặc trưng được tạo sau thời điểm dự đoán. Dữ liệu tương lai lọt vào tập đầu vào sẽ làm kết quả đánh giá quá lạc quan.
+For time-based predictions, never use features generated after prediction time. Future data leaking into inputs makes evaluation metrics overly optimistic.
 
-### 13.3. Nhãn và nhóm ít đại diện
+### 13.3. Labels and Underrepresented Groups
 
-Kiểm tra định nghĩa nhãn, chất lượng gán nhãn và tỷ lệ sai nhãn theo nhóm. Đánh giá theo từng nhóm có thể phát hiện hiệu năng không đồng đều bị che khuất bởi chỉ số tổng. Cần chú ý quyền riêng tư, công bằng và quy định khi xử lý thuộc tính nhạy cảm.
+Inspect label definitions, labeling quality, and mislabeling rates across subgroups. Subgroup evaluation reveals uneven performance hidden by aggregate metrics. Respect privacy, fairness, and regulations when handling sensitive attributes.
 
-### 13.4. Drift và điều kiện vận hành
+### 13.4. Drift and Operational Conditions
 
-Phân bố production có thể thay đổi sau khi triển khai. Hãy xác định cách theo dõi drift, nguồn dữ liệu mới và tiêu chí kích hoạt đánh giá lại. Một tập test đại diện cho dữ liệu năm trước không tự động đại diện cho hành vi hiện tại.
+Production distributions can shift post-deployment. Define drift monitoring, fresh data sources, and re-evaluation triggers. A test set representing last year's data does not automatically represent current behavior.
 
-## 14. Ví dụ xuyên suốt: đánh giá dữ liệu cho hệ thống đặt hàng
+## 14. End-to-End Example: Evaluating Data for an Order System
 
-Giả sử nhóm cần kiểm thử quy tắc tính phí, thanh toán, giao hàng và cập nhật trạng thái của một cửa hàng trực tuyến.
+Suppose a team needs to test fee calculation, payment, shipping, and status update rules for an online store.
 
-### 14.1. Xác định quần thể mục tiêu
+### 14.1. Defining the Target Population
 
-Nhóm xác định các đơn hàng thuộc phạm vi thị trường đang hỗ trợ, bao gồm:
+The team defines orders across supported markets, including:
 
-- Nhiều vùng giao và loại dịch vụ vận chuyển.
-- Nhiều phương thức thanh toán.
-- Giá trị đơn hàng thấp, phổ biến, cao và sát giới hạn.
-- Giỏ hàng một sản phẩm và nhiều sản phẩm.
-- Mã giảm giá hợp lệ, hết hạn, không đủ điều kiện và đã sử dụng.
-- Đơn hàng mới, đang chờ thanh toán, đã thanh toán, đã giao, bị hủy và hoàn tiền.
-- Sự kiện thanh toán thành công, từ chối, timeout, callback lặp và callback trễ.
+- Multiple delivery regions and shipping service types.
+- Multiple payment methods.
+- Low, typical, high, and near-limit order values.
+- Single-item and multi-item carts.
+- Valid, expired, ineligible, and already-used discount codes.
+- New, pending-payment, paid, shipped, cancelled, and refunded orders.
+- Payment success, decline, timeout, duplicate callback, and delayed callback events.
 
-### 14.2. Nhận diện sai lệch trong mẫu ban đầu
+### 14.2. Identifying Biases in the Initial Sample
 
-Mẫu ban đầu lấy từ các đơn hàng giao thành công trong 7 ngày gần nhất. Nhóm nhận thấy:
+The initial sample came from delivered orders over the past 7 days. The team noticed:
 
-- Không có đơn bị hủy hoặc hoàn tiền vì bộ lọc chỉ giữ trạng thái hoàn tất.
-- Chỉ có một vùng giao vì nguồn lấy mẫu đến từ một kho.
-- Gần như không có thanh toán bị từ chối.
-- Giá trị đơn hàng tập trung trong khoảng hẹp.
-- Không có sự kiện callback trễ hoặc lặp vì nguồn chỉ lưu trạng thái cuối.
+- Zero cancelled or refunded orders because filters kept only completed states.
+- Only one delivery region because the extract came from one warehouse.
+- Almost zero declined payments.
+- Order amounts clustered in a narrow band.
+- Zero delayed or duplicate callbacks because the source stored only final state.
 
-Mẫu này có thể hữu ích cho một số kiểm tra hành trình giao thành công, nhưng không đại diện cho toàn bộ rủi ro của luồng đặt hàng.
+This sample may help test some happy-path delivery checks, yet fails to represent overall order-flow risks.
 
-### 14.3. Thiết kế tập dữ liệu lai
+### 14.3. Designing a Hybrid Dataset
 
-Nhóm có thể xây dựng:
+The team builds:
 
-1. Một mẫu đã được xử lý từ dữ liệu thực để giữ phân bố vùng, giá trị đơn và phương thức thanh toán phổ biến.
-2. Các bản ghi tổng hợp để bổ sung tenant, vùng và nhóm ít xuất hiện.
-3. Kịch bản nhân tạo cho đơn bị từ chối, hủy, hoàn tiền, mã giảm giá hết hạn và callback lặp.
-4. Dữ liệu biên cho số lượng, trọng lượng, tổng tiền và giới hạn vận chuyển.
-5. Chuỗi sự kiện có timestamp để kiểm tra callback trễ và chuyển trạng thái.
+1. A processed extract from real data to preserve region, order value, and common payment method distributions.
+2. Synthetic records to fill missing tenants, regions, and infrequent groups.
+3. Handcrafted scenarios for declined, cancelled, refunded orders, expired promos, and duplicate callbacks.
+4. Boundary data for quantities, weights, totals, and shipping limits.
+5. Timestamped event sequences to test delayed callbacks and state transitions.
 
-Mỗi nhóm được gắn nguồn gốc và mục đích. Tập dữ liệu dùng cho hiệu năng có thể giữ tỷ lệ hành trình gần thực tế hơn; tập hồi quy rủi ro có thể cố ý tăng tỷ lệ trường hợp lỗi.
+Each group is tagged with origin and purpose. Performance datasets keep journey ratios closer to production; risk regression sets intentionally amplify failure cases.
 
-### 14.4. Xác minh chất lượng và độ đại diện
+### 14.4. Verifying Quality and Representativeness
 
-Trước khi sử dụng, nhóm kiểm tra:
+Before use, the team checks:
 
-- Schema, khóa và quan hệ giữa khách hàng, đơn hàng, thanh toán và giao hàng.
-- Tỷ lệ vùng giao, phương thức thanh toán và trạng thái so với mục tiêu.
-- Phân bố tổng tiền, trọng lượng và số lượng sản phẩm.
-- Tính hợp lý của timestamp và trình tự sự kiện.
-- Các nhóm rủi ro hiếm đã có dữ liệu riêng chưa.
-- Dữ liệu nhạy cảm đã được giảm thiểu và xử lý theo chính sách chưa.
-- Generator và mẫu có thể tái tạo bằng phiên bản và seed đã ghi nhận không.
+- Schemas, keys, and links across customers, orders, payments, and shipments.
+- Ratios of delivery regions, payment methods, and states against targets.
+- Distributions of totals, weights, and item counts.
+- Timestamp validity and event ordering.
+- Dedicated data coverage for rare high-risk groups.
+- Minimization and policy-compliant handling of sensitive data.
+- Reproducibility of generators and samples via recorded versions and seeds.
 
-### 14.5. Diễn giải đúng kết quả
+### 14.5. Interpreting Results Properly
 
-Nếu bộ hồi quy có 20% giao dịch bị từ chối trong khi production chỉ có 0,2%, không thể dùng tỷ lệ đó để kết luận tỷ lệ từ chối thực tế. Tỷ lệ cao hơn là có chủ đích để kiểm tra nhánh lỗi. Báo cáo phải phân biệt tập kiểm thử theo rủi ro với workload dùng để mô phỏng tần suất sử dụng.
+If a regression suite contains 20% declined transactions while production sees 0.2%, that ratio must not be used to infer real decline rates. The higher ratio is intentional to cover failure branches. Reports must distinguish risk-based suites from usage-frequency workloads.
 
-## 15. Hồ sơ lựa chọn và phê duyệt dữ liệu
+## 15. Data Selection and Approval Record
 
-Mỗi tập dữ liệu quan trọng nên có hồ sơ để người khác hiểu nó được tạo ra, đại diện cho điều gì và không đại diện cho điều gì.
+Every critical dataset should have a record explaining how it was built, what it represents, and what it does not represent.
 
-| Trường | Nội dung cần ghi |
+| Field | Information to record |
 |---|---|
-| Dataset ID / phiên bản | Mã định danh và phiên bản tập dữ liệu. |
-| Mục tiêu kiểm thử | Yêu cầu, hành trình, rủi ro hoặc chỉ số cần xác minh. |
-| Quần thể mục tiêu | Đối tượng và khoảng thời gian được đại diện. |
-| Đơn vị mẫu | Người dùng, phiên, giao dịch, bản ghi hoặc chuỗi sự kiện. |
-| Nguồn dữ liệu | Production đã xử lý, synthetic, kịch bản nhân tạo, golden hoặc tập lai. |
-| Phương pháp chọn | Ngẫu nhiên, phân tầng, theo rủi ro, biên, pairwise hoặc theo thời gian. |
-| Đặc trưng quan trọng | Phân bố, quan hệ, trạng thái, kích thước và trường biên. |
-| Biến đổi dữ liệu | Ẩn danh, tổng quát hóa, thay ID, chuẩn hóa hoặc tạo bổ sung. |
-| Kiểm tra chất lượng | Schema, integrity, missingness, distribution và invariants. |
-| Sai lệch đã biết | Nhóm thiếu/thừa, thời gian, nguồn, môi trường hoặc giới hạn khác. |
-| Quyền và thời hạn | Cơ sở sử dụng, người được truy cập, nơi lưu và thời hạn xóa. |
-| Cách tái tạo | Truy vấn, phiên bản generator, seed, script và checksum. |
-| Người sở hữu | Người chịu trách nhiệm cập nhật và xử lý vấn đề. |
+| Dataset ID / version | Unique dataset identifier and version. |
+| Test objective | Requirements, journeys, risks, or metrics to verify. |
+| Target population | Entities and time period represented. |
+| Sampling unit | User, session, transaction, record, or event sequence. |
+| Data source | Processed production, synthetic, handcrafted scenario, golden, or hybrid. |
+| Selection method | Random, stratified, risk-based, boundary, pairwise, or temporal. |
+| Key characteristics | Distributions, relationships, states, sizes, and boundary fields. |
+| Transformations | Anonymization, generalization, ID replacement, normalization, or synthetic additions. |
+| Quality checks | Schema, integrity, missingness, distributions, and invariants. |
+| Known biases | Under/overrepresented groups, timing, source, environment, or other limits. |
+| Rights and retention | Legal/policy basis, authorized users, storage location, and deletion date. |
+| Reproducibility | Queries, generator version, seed, scripts, and checksums. |
+| Owner | Person accountable for updates and issue handling. |
 
-Một tập dữ liệu chỉ nên được chấp nhận khi phù hợp với mục tiêu đã nêu, các sai lệch quan trọng được hiểu và những giới hạn không thể khắc phục được ghi nhận.
+Accept a dataset only when it fits the stated objective, key biases are understood, and unresolvable limitations are documented.
 
-## 16. Quy trình đánh giá độ đại diện và sai lệch
+## 16. Process for Evaluating Representativeness and Bias
 
-Nhóm có thể áp dụng quy trình sau:
+Teams can follow this process:
 
-1. **Xác định câu hỏi kiểm thử**: nêu hành vi, yêu cầu, rủi ro hoặc chỉ số mà dữ liệu cần hỗ trợ.
-2. **Định nghĩa quần thể mục tiêu**: xác định đơn vị mẫu, nhóm đối tượng, thời gian và phạm vi vận hành.
-3. **Chọn đặc trưng quan trọng**: liệt kê giá trị, trạng thái, quan hệ, trình tự và điều kiện biên ảnh hưởng đến hành vi.
-4. **Chọn nguồn dữ liệu**: đánh giá dữ liệu đã xử lý, tổng hợp, nhân tạo, golden hoặc tập lai theo mục tiêu và quyền sử dụng.
-5. **Chọn phương pháp lấy mẫu**: kết hợp phân tầng, ngẫu nhiên, theo rủi ro, biên, tổ hợp và thời gian.
-6. **Kiểm tra chất lượng và quan hệ**: xác minh schema, ràng buộc, bất biến, timestamp và dữ liệu thiếu.
-7. **Đánh giá sai lệch**: so sánh phân bố, nhóm bị thiếu/thừa, drift, nhãn và khác biệt môi trường.
-8. **Kiểm tra quyền riêng tư**: xác nhận giảm thiểu dữ liệu, xử lý định danh, quyền truy cập và thời hạn lưu.
-9. **Đánh giá khả năng tái lập**: lưu nguồn gốc, phiên bản, seed, truy vấn và cách nạp/cleanup.
-10. **Phê duyệt và theo dõi**: ghi nhận giới hạn, người sở hữu và thời điểm cần đánh giá lại.
+1. **Define the test question**: state behaviors, requirements, risks, or metrics data must support.
+2. **Define the target population**: specify sampling units, entity groups, timeframes, and operational scope.
+3. **Select key features**: list values, states, relationships, sequences, and boundaries affecting behavior.
+4. **Select data sources**: evaluate processed, synthetic, handcrafted, golden, or hybrid options against objectives and usage rights.
+5. **Choose sampling methods**: combine stratified, random, risk-based, boundary, combinatorial, and temporal methods.
+6. **Verify quality and relationships**: check schemas, constraints, invariants, timestamps, and missing data.
+7. **Assess biases**: compare distributions, missing/excess groups, drift, labels, and environment differences.
+8. **Check privacy**: confirm minimization, identifier handling, access permissions, and retention limits.
+9. **Evaluate reproducibility**: save provenance, versions, seeds, queries, and load/cleanup methods.
+10. **Approve and monitor**: document limitations, owners, and triggers for re-evaluation.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-- **Cho rằng dữ liệu lớn thì đại diện**: số lượng nhiều vẫn có thể thiếu nhóm hoặc sai phân bố. Hãy xác định quần thể và đặc trưng liên quan.
-- **Chỉ lấy mẫu ngẫu nhiên**: nhóm hiếm hoặc rủi ro cao có thể không xuất hiện. Hãy kết hợp phân tầng và lấy mẫu theo rủi ro.
-- **Chỉ lấy giao dịch thành công**: bỏ sót trạng thái lỗi, hủy và hoàn tiền. Hãy xem toàn bộ vòng đời nghiệp vụ.
-- **Coi tỷ lệ test phải giống production**: trường hợp hiếm có thể cần được tăng mẫu có chủ đích. Hãy phân biệt workload đại diện và tập hồi quy rủi ro.
-- **Tạo từng trường độc lập**: bản ghi đúng kiểu nhưng sai quan hệ nghiệp vụ. Hãy giữ tương quan và bất biến.
-- **Loại bỏ mọi dữ liệu thiếu**: có thể xóa mất nhóm cần kiểm tra. Hãy hiểu nguyên nhân và ngữ nghĩa của missingness.
-- **Chỉ so sánh trung bình**: khác biệt phân bố và đuôi dài bị che khuất. Hãy xem quantile, histogram và phân nhóm.
-- **Ẩn danh bằng cách xóa tên**: tổ hợp thuộc tính vẫn có thể tái nhận diện. Hãy đánh giá nguy cơ và tuân thủ quy trình dữ liệu.
-- **Tin tuyệt đối vào synthetic data**: generator có thể mã hóa giả định sai. Hãy so sánh phân bố, tương quan và quy tắc nghiệp vụ.
-- **Mất trình tự sự kiện**: chỉ còn trạng thái cuối nên không kiểm tra được retry hoặc callback trễ. Hãy giữ chuỗi sự kiện khi mục tiêu yêu cầu.
-- **Không ghi nguồn gốc và phiên bản**: test không tái lập được khi dữ liệu thay đổi. Hãy version hóa và lưu seed/truy vấn.
-- **Không đánh giá lại khi hệ thống thay đổi**: dữ liệu cũ có thể không còn đại diện. Hãy theo dõi drift và cập nhật theo mục tiêu.
+- **Assuming large data means representative:** high volume can still miss groups or distort distributions. Define the population and relevant features.
+- **Using only random sampling:** rare or high-risk groups may not appear. Combine stratified and risk-based sampling.
+- **Taking only successful transactions:** misses failures, cancellations, and refunds. Cover the full business lifecycle.
+- **Assuming test ratios must match production:** rare cases may require intentional oversampling. Separate representative workloads from risk-regression suites.
+- **Generating fields independently:** records are type-valid yet business-invalid. Preserve correlations and invariants.
+- **Dropping all missing data:** can eliminate the exact groups needing verification. Understand causes and semantics of missingness.
+- **Comparing only averages:** distribution shapes and long tails stay hidden. Inspect quantiles, histograms, and subgroups.
+- **Anonymizing by deleting names:** attribute combinations can still re-identify individuals. Assess risk and follow data governance processes.
+- **Blindly trusting synthetic data:** generators can encode flawed assumptions. Compare distributions, correlations, and business rules.
+- **Losing event sequences:** keeping only final state prevents testing retries or delayed callbacks. Retain event chains when the objective demands it.
+- **Omitting provenance and versions:** tests fail to reproduce when data shifts. Version datasets and save seeds/queries.
+- **Not re-evaluating when systems evolve:** old data can turn unrepresentative. Monitor drift and update per objectives.
 
-## 18. Tự kiểm tra
+## 18. Self-Review
 
-Trước khi chấp nhận một tập dữ liệu cho kiểm thử, hãy tự hỏi:
+Before accepting a dataset for testing, ask yourself:
 
-- Câu hỏi kiểm thử và quần thể mục tiêu đã được xác định rõ chưa?
-- Đơn vị mẫu là người dùng, phiên, giao dịch, bản ghi hay chuỗi sự kiện?
-- Những đặc trưng nào làm thay đổi hành vi hoặc rủi ro?
-- Các nhóm phổ biến, hiếm, biên và trạng thái lỗi có được bao phủ phù hợp không?
-- Phương pháp lấy mẫu có tạo sai lệch hoặc loại bỏ nhóm quan trọng không?
-- Từng trường và quan hệ giữa các trường có hợp lệ không?
-- Dữ liệu có giữ được thời gian, trình tự và bất biến cần thiết không?
-- Phân bố và dữ liệu thiếu đã được so sánh theo từng nhóm chưa?
-- Có sai lệch do nguồn, thời gian, nhãn, generator hoặc môi trường không?
-- Nguồn dữ liệu, biến đổi, quyền sử dụng và thời hạn lưu có được ghi nhận không?
-- Có thể tái tạo chính xác cùng phiên bản dữ liệu khi cần điều tra không?
-- Các giới hạn và sai lệch còn lại đã được nêu rõ trong báo cáo chưa?
+- Are the test question and target population clearly defined?
+- Is the sampling unit a user, session, transaction, record, or event sequence?
+- Which features alter behaviors or risks?
+- Are common, rare, boundary, and error-state groups properly covered?
+- Does the sampling method introduce bias or exclude key groups?
+- Are individual fields and cross-field relationships valid?
+- Does the data preserve needed timestamps, ordering, and invariants?
+- Have distributions and missing data been compared across subgroups?
+- Are there biases from source, timing, labels, generators, or environment?
+- Are data origin, transformations, usage rights, and retention limits recorded?
+- Can the exact same dataset version be reproduced when investigating failures?
+- Are remaining limitations and biases clearly stated in reports?
 
-## Kết luận
+## Conclusion
 
-Độ đại diện của dữ liệu kiểm thử phải được đánh giá theo câu hỏi, quần thể mục tiêu và rủi ro cần xác minh. Một mẫu hữu ích cần bao gồm các đặc trưng, quan hệ, trạng thái và điều kiện thời gian có ảnh hưởng đến hành vi; đồng thời phải nhận diện sai lệch do cách chọn mẫu, dữ liệu thiếu, survivorship, mất cân bằng, generator hoặc môi trường. Không phải mọi bộ test đều cần tái tạo nguyên tỷ lệ production: kiểm thử theo rủi ro có thể chủ động tăng các trường hợp hiếm, miễn là mục đích và cách diễn giải được ghi rõ. Khi kết hợp phương pháp lấy mẫu phù hợp, kiểm tra phân bố và tính toàn vẹn, bảo vệ quyền riêng tư và lưu nguồn gốc dữ liệu, nhóm có thể tạo bằng chứng kiểm thử đáng tin cậy và tái lập được.
+Test data representativeness must be judged against the test question, target population, and risks under verification. A useful sample includes features, relationships, states, and timing conditions affecting behavior, while accounting for biases from sampling, missingness, survivorship, imbalance, generators, or environments. Not every suite needs to mirror raw production ratios: risk-based testing can deliberately amplify rare cases, provided the purpose and interpretation are clearly documented. Combining sound sampling methods, distribution and integrity checks, privacy safeguards, and provenance tracking enables teams to build trustworthy, reproducible test evidence.

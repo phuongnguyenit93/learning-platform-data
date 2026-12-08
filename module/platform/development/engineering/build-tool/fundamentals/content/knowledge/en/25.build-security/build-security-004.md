@@ -1,133 +1,133 @@
-# Tránh tải nhầm artifact cùng tên từ kho không mong muốn
+# Avoiding Downloading the Wrong Artifact with the Same Name from Unintended Repositories
 
-Một dependency có thể được khai báo đúng tọa độ nhưng vẫn được tải từ nguồn không đáng tin. Trong hệ thống Java, tên thư viện hoặc tọa độ như `group:artifact:version` không tự chứng minh artifact đến từ repository nào, do ai publish hay nội dung có đúng với bản đã được review hay không. Nếu build tìm cùng một tọa độ ở nhiều repository, thứ tự tìm kiếm, cấu hình mirror, content filter và chính sách xác minh sẽ quyết định artifact nào được sử dụng.
+A dependency can be declared with the exact right coordinates and still be downloaded from an untrusted source. In the Java ecosystem, a library name or coordinates like `group:artifact:version` do not by themselves prove which repository an artifact came from, who published it, or whether its contents match what was reviewed. When a build searches for the same coordinates across multiple repositories, search order, mirror configuration, content filters, and verification policies determine which artifact gets used.
 
-Rủi ro này xuất hiện trong nhiều tình huống: thư viện nội bộ bị thiếu trên private repository rồi được tìm thấy ở public repository; một package phổ biến bị giả mạo bằng tên gần giống; cùng tọa độ được publish với nội dung khác nhau ở hai nguồn; hoặc build script thêm một repository ngoài ý muốn. Đây là các dạng supply-chain risk, trong đó dependency confusion và typosquatting là hai ví dụ nổi bật.
+This risk arises in several situations: an internal library is missing from a private repository and is instead found in a public repository; a popular package is spoofed using a look-alike name; the same coordinates are published with different contents across two sources; or a build script adds an unintended repository. These are supply-chain risks, with dependency confusion and typosquatting being two prominent examples.
 
-Để tránh tải nhầm artifact, cần kiểm soát **nguồn được phép cung cấp từng nhóm tọa độ**, giới hạn repository trong đúng phạm vi, xác minh nội dung artifact và kiểm tra nguồn thực tế trong CI. Việc khóa version hoặc xem dependency tree là cần thiết nhưng chưa đủ: version cho biết artifact nào được yêu cầu, còn repository policy và verification mới giúp kiểm soát artifact đến từ đâu và nội dung có đáng tin hay không.
+To avoid downloading the wrong artifact, you must control **which sources are allowed to provide each group of coordinates**, scope repositories appropriately, verify artifact contents, and check actual origins in CI. Locking versions or inspecting the dependency tree is necessary but not sufficient: versions specify which artifact is requested, while repository policies and verification control where the artifact comes from and whether its contents are trustworthy.
 
-## 1. Artifact identity và repository origin là hai thông tin khác nhau
+## 1. Artifact Identity and Repository Origin Are Two Different Pieces of Information
 
-Trong Maven repository layout, một dependency thường được định danh bằng:
+In the Maven repository layout, a dependency is typically identified by:
 
 ```text
 groupId:artifactId:version
 ```
 
-Ví dụ:
+Example:
 
 ```text
 com.example.billing:payment-client:3.2.1
 ```
 
-Tọa độ này giúp build tool xác định module cần resolve. Nó không tự gắn một nhà cung cấp duy nhất vào module. Nhiều repository có thể cùng chứa tọa độ trên, thậm chí cùng version nhưng nội dung JAR hoặc metadata khác nhau.
+These coordinates tell the build tool which module to resolve. They do not inherently bind a single provider to the module. Multiple repositories can host the same coordinates, even the same version with different JAR contents or metadata.
 
-Hãy phân biệt:
+Distinguish between:
 
-| Khái niệm | Câu hỏi được trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 |---|---|---|
-| Coordinates | Module nào được yêu cầu? | `com.example.billing:payment-client:3.2.1` |
-| Repository origin | Module được lấy từ server/repository nào? | `https://repo.company.example/releases` |
-| Artifact integrity | Nội dung tải về có đúng nội dung đã được xác minh không? | SHA-256 hoặc checksum đã được phê duyệt. |
-| Publisher authenticity | Artifact có được ký bởi danh tính được tin cậy không? | Chữ ký số và public key đã được xác minh. |
-| Provenance | Artifact được tạo từ source, workflow và quy trình nào? | Attestation/SLSA provenance gắn với commit và build pipeline. |
+| Coordinates | Which module is requested? | `com.example.billing:payment-client:3.2.1` |
+| Repository origin | Which server/repository was the module fetched from? | `https://repo.company.example/releases` |
+| Artifact integrity | Do the downloaded contents match verified contents? | Approved SHA-256 or checksum. |
+| Publisher authenticity | Was the artifact signed by a trusted identity? | Digital signature and verified public key. |
+| Provenance | From which source, workflow, and process was the artifact built? | Attestation/SLSA provenance bound to a commit and build pipeline. |
 
-Hai artifact có cùng tọa độ vẫn có thể khác byte. Vì vậy, “đúng group, artifact và version” chỉ là điều kiện nhận diện module, chưa phải bằng chứng về nguồn gốc hoặc tính toàn vẹn.
+Two artifacts with the same coordinates can still differ byte-for-byte. Thus, "right group, artifact, and version" is only a module identification condition, not proof of origin or integrity.
 
-## 2. Những tình huống có thể khiến build tải nhầm artifact
+## 2. Situations That Can Cause a Build to Download the Wrong Artifact
 
-### 2.1. Dependency confusion
+### 2.1. Dependency Confusion
 
-Dependency confusion xảy ra khi build mong muốn một package nội bộ nhưng repository policy cho phép tìm package đó ở nguồn public. Kẻ tấn công có thể publish một package cùng tên hoặc cùng tọa độ trong public registry với version được chọn cao hơn hoặc với nội dung độc hại.
+Dependency confusion occurs when a build expects an internal package, but the repository policy allows searching for that package in public sources. An attacker can publish a package with the same name or coordinates in a public registry with a higher selected version or malicious contents.
 
-Ví dụ tổ chức dùng tọa độ nội bộ:
+For example, an organization uses internal coordinates:
 
 ```text
 com.acme.platform:identity-client:1.0.0
 ```
 
-Private repository chưa có module này do publish chưa hoàn tất hoặc cấu hình sai. Nếu build cũng tìm public repository và không giới hạn namespace nội bộ, nó có thể lấy một artifact cùng tọa độ từ public source.
+The private repository does not yet have this module due to an incomplete publish or misconfiguration. If the build also searches public repositories and does not restrict the internal namespace, it may pull an artifact with the same coordinates from a public source.
 
 ```mermaid
 flowchart TD
-    A[Build yêu cầu com.acme.platform:identity-client] --> B{Repository policy}
-    B -->|Không giới hạn group| C[Private repository không có module]
-    C --> D[Public repository được tìm tiếp]
-    D --> E[Artifact cùng tọa độ do bên khác publish]
-    E --> F[Build dùng nhầm artifact]
-    B -->|Group nội bộ được giới hạn độc quyền| G[Chỉ tìm private repository đã chỉ định]
-    G --> H[Không có module thì resolution thất bại]
+    A[Build requests com.acme.platform:identity-client] --> B{Repository policy}
+    B -->|No group restriction| C[Module missing in private repository]
+    C --> D[Public repository searched next]
+    D --> E[Artifact with same coordinates published by third party]
+    E --> F[Build uses wrong artifact]
+    B -->|Internal group exclusively restricted| G[Search only designated private repository]
+    G --> H[If module is missing, resolution fails]
 ```
 
-Điểm nguy hiểm là build có thể vẫn thành công. Một dependency không tìm thấy sẽ báo lỗi rõ ràng; một dependency giả mạo có cùng tọa độ có thể vượt qua resolution và chỉ biểu hiện thành hành vi bất thường khi chạy.
+The danger is that the build can still succeed. A missing dependency fails loudly with an error; a spoofed dependency with the same coordinates can pass resolution and only manifest abnormal behavior at runtime.
 
-### 2.2. Typosquatting và package name confusion
+### 2.2. Typosquatting and Package Name Confusion
 
-Typosquatting dùng tên gần giống dependency phổ biến để lợi dụng lỗi gõ hoặc sự thiếu chú ý khi review. Ví dụ tên package có thể khác một ký tự, dùng dấu gạch nối thay cho dấu chấm hoặc thêm một từ khó nhận ra.
+Typosquatting uses names nearly identical to popular dependencies to exploit typos or carelessness during review. For example, a package name might differ by one character, use a hyphen instead of a dot, or add an inconspicuous word.
 
 ```text
 org.apache.commons:commons-text
 org.apache.common:commons-text
 ```
 
-Hai tọa độ trên không giống nhau. Build tool không biết người khai báo có gõ nhầm hay không; nó chỉ resolve đúng tọa độ đã được yêu cầu. Vì vậy cần review dependency diff, dùng version catalog/central dependency management, kiểm tra publisher và hạn chế thêm dependency tùy tiện.
+These two coordinates are not the same. The build tool does not know whether the author made a typo; it resolves the exact coordinates requested. Therefore, review dependency diffs, use version catalogs or centralized dependency management, verify publishers, and restrict ad-hoc dependency additions.
 
-### 2.3. Cùng tọa độ, khác nội dung giữa nhiều repository
+### 2.3. Same Coordinates, Different Contents Across Repositories
 
-Một module release nên được xem là bất biến. Nếu cùng `group:artifact:version` được publish với nội dung khác nhau lên hai repository, kết quả build có thể phụ thuộc repository được chọn, cache state hoặc môi trường.
+A released module should be treated as immutable. If the same `group:artifact:version` is published with different contents to two repositories, build results can depend on which repository is chosen, cache state, or environment.
 
-Điều này có thể xảy ra do:
+This can happen because:
 
-- Một repository nội bộ ghi đè release đã tồn tại.
-- Một mirror proxy trả về metadata/artifact khác với upstream.
-- Một artifact bị thay thế sau sự cố bảo mật.
-- Hai team publish trùng tọa độ vào hai repository độc lập.
-- Build local và CI dùng repository list hoặc mirror khác nhau.
+- An internal repository overwrites an existing release.
+- A mirror proxy returns metadata/artifacts different from upstream.
+- An artifact was replaced after a security incident.
+- Two teams publish colliding coordinates to two independent repositories.
+- Local builds and CI use different repository lists or mirrors.
 
-Không publish lại release version với nội dung mới. Nếu artifact cần thay đổi, phát hành version mới và giữ lại metadata lịch sử để build cũ có thể tái lập.
+Never republish a release version with new contents. If an artifact needs changes, release a new version and retain historical metadata so older builds remain reproducible.
 
-### 2.4. Repository ngoài ý muốn được thêm qua build script
+### 2.4. Unintended Repositories Added via Build Scripts
 
-Một subproject, plugin, included build hoặc profile Maven có thể bổ sung repository riêng. Khi build lớn, rất khó nhận ra một module đang lấy dependency từ nguồn nào nếu repository được khai báo rải rác.
+A subproject, plugin, included build, or Maven profile can add its own repositories. In a large build, it becomes very hard to tell where a module is fetching dependencies from if repositories are declared in scattered places.
 
-Các nguồn cần kiểm tra:
+Sources to inspect:
 
-- Gradle `settings.gradle(.kts)` và `build.gradle(.kts)`.
+- Gradle `settings.gradle(.kts)` and `build.gradle(.kts)`.
 - `pluginManagement.repositories`.
 - `dependencyResolutionManagement.repositories`.
-- `buildscript.repositories` và repository của included build/build logic.
-- Maven `<repositories>` và `<pluginRepositories>` trong POM.
-- Maven `settings.xml`, active profiles và mirrors.
-- Init scripts, enterprise build logic, CI setup và repository manager.
+- `buildscript.repositories` and repositories of included builds/build logic.
+- Maven `<repositories>` and `<pluginRepositories>` in POMs.
+- Maven `settings.xml`, active profiles, and mirrors.
+- Init scripts, enterprise build logic, CI setup, and the repository manager.
 
-### 2.5. Local repository hoặc cache giữ artifact cũ
+### 2.5. Local Repositories or Caches Holding Stale Artifacts
 
-Artifact local có thể che giấu nguồn thực tế. Gradle `mavenLocal()` và Maven local repository (`~/.m2/repository`) có thể chứa module do developer cài thủ công. Nếu nội dung local không giống artifact đã publish trên server, local build và CI có thể khác nhau.
+Local artifacts can obscure the real source. Gradle's `mavenLocal()` and the Maven local repository (`~/.m2/repository`) may hold modules installed manually by a developer. If local contents differ from the artifact published on the server, local builds and CI can diverge.
 
-CI cache cũng có thể khôi phục dependency đã tải trước đó. Cache là tối ưu hiệu năng, không phải bằng chứng rằng artifact vẫn đến từ nguồn được phê duyệt. Cần kết hợp cache với lockfile, repository policy và checksum/signature verification.
+CI caches can also restore previously downloaded dependencies. Caches are a performance optimization, not proof that an artifact still comes from an approved source. Combine caches with lockfiles, repository policies, and checksum/signature verification.
 
-## 3. Quy tắc nền tảng: namespace nội bộ phải có chủ sở hữu rõ ràng
+## 3. Foundational Rule: Internal Namespaces Must Have Clear Ownership
 
-Tổ chức nên xác định namespace cho artifact nội bộ và quy định repository duy nhất được phép cung cấp namespace đó.
+Organizations should define namespaces for internal artifacts and designate the sole repository permitted to serve each namespace.
 
-Ví dụ:
+Example:
 
-| Namespace | Nguồn được phép |
+| Namespace | Permitted Source |
 |---|---|
-| `com.acme.*` | Private Maven repository của công ty. |
+| `com.acme.*` | Company's private Maven repository. |
 | `com.acme.platform.gradle.*` | Private Gradle plugin repository. |
-| Dependency public đã phê duyệt | Maven Central hoặc mirror nội bộ đã kiểm soát. |
-| Artifact từ vendor riêng | Repository vendor hoặc mirror nội bộ được phê duyệt. |
+| Approved public dependencies | Maven Central or a controlled internal mirror. |
+| Vendor-specific artifacts | Vendor repository or approved internal mirror. |
 
-Quy ước group ID nên được kiểm soát ở cấp tổ chức. Không nên để team tự chọn group tùy ý mà không có ownership, vì namespace lỏng lẻo làm tăng nguy cơ trùng tên và dependency confusion.
+Group ID conventions should be governed at the organizational level. Teams should not pick arbitrary groups without ownership, as loose namespaces increase the risk of name collisions and dependency confusion.
 
-Một nguyên tắc quan trọng là: nếu một group được xác định là nội bộ, khi private repository không có module thì resolution nên thất bại thay vì tìm một module cùng group ở public repository. Điều này cần được thực thi bằng exclusive repository policy hoặc mirror/allowlist phù hợp.
+A key principle is: if a group is defined as internal, and the private repository lacks the module, resolution should fail rather than searching for a module with the same group in a public repository. This must be enforced via exclusive repository policies or appropriate mirrors/allowlists.
 
-## 4. Gradle: hiểu thứ tự repository và repository stickiness
+## 4. Gradle: Understanding Repository Order and Repository Stickiness
 
-Gradle phân giải dependency từ repository được khai báo trong repository handler. Thứ tự repository có ý nghĩa: Gradle tìm module theo danh sách. Khi tìm thấy metadata của module trong một repository, Gradle gắn module đó với repository tương ứng và lấy artifact của module từ cùng repository đó; nó không tùy tiện ghép metadata từ một nguồn với JAR cùng tọa độ từ nguồn khác.
+Gradle resolves dependencies from repositories declared in the repository handler. Repository order matters: Gradle searches for modules down the list. Once it finds a module's metadata in a repository, Gradle binds that module to that repository and fetches the module's artifacts from the same repository; it does not arbitrarily mix metadata from one source with a JAR of the same coordinates from another source.
 
-Ví dụ:
+Example:
 
 ```groovy
 repositories {
@@ -139,22 +139,22 @@ repositories {
 }
 ```
 
-Nếu `companyRepo` không có module, Gradle có thể tiếp tục tìm ở repository kế tiếp. Nếu public repository có cùng tọa độ và module được tìm thấy ở đó, public artifact có thể được sử dụng. Vì vậy, chỉ đặt private repository lên trước không phải chính sách đủ mạnh cho namespace nội bộ.
+If `companyRepo` does not have the module, Gradle can continue searching the next repository. If the public repository contains the same coordinates and the module is found there, the public artifact can be used. Thus, simply placing a private repository first is not a strong enough policy for internal namespaces.
 
-Nếu Gradle tìm thấy metadata trong repository đầu tiên nhưng artifact tương ứng bị thiếu hoặc không thể tải, resolution có thể thất bại thay vì tìm JAR cùng tọa độ từ repository khác. Tính gắn kết nguồn này giúp tránh trộn metadata/artifact giữa repository, nhưng không tự ngăn một repository không đáng tin cung cấp module ngay từ đầu.
+If Gradle finds metadata in the first repository, yet the corresponding artifact is missing or fails to download, resolution can fail instead of fetching a JAR with the same coordinates from another repository. This source stickiness helps prevent mixing metadata and artifacts across repositories, but does not stop an untrusted repository from serving a module in the first place.
 
-## 5. Gradle content filters và `exclusiveContent`
+## 5. Gradle Content Filters and `exclusiveContent`
 
-Gradle hỗ trợ content filtering để giới hạn module mà một repository được phép cung cấp. Có hai khái niệm cần phân biệt:
+Gradle supports content filtering to restrict which modules a repository is permitted to provide. Distinguish two concepts:
 
-- `content { include... }` giới hạn module được tìm trong repository đó.
-- `exclusiveContent` quy định một nhóm module chỉ được lấy từ repository được chỉ định và loại chúng khỏi các repository khác trong cùng repository handler.
+- `content { include... }` restricts which modules are searched in that repository.
+- `exclusiveContent` specifies that a set of modules may only be fetched from the designated repository and excludes them from all other repositories in the same repository handler.
 
-Nếu chỉ dùng `content { includeGroup(...) }` cho private repository, group đó có thể vẫn được tìm ở repository public khác nếu public repository cho phép mọi nội dung. Khi namespace cần được bảo vệ độc quyền, `exclusiveContent` diễn tả chính sách rõ hơn.
+If you only use `content { includeGroup(...) }` on a private repository, that group can still be searched in other public repositories if those public repositories allow all content. When a namespace needs exclusive protection, `exclusiveContent` expresses the policy more clearly.
 
-### 5.1. Ví dụ giới hạn group nội bộ
+### 5.1. Example: Restricting an Internal Group
 
-Trong `settings.gradle`:
+In `settings.gradle`:
 
 ```groovy
 dependencyResolutionManagement {
@@ -176,9 +176,9 @@ dependencyResolutionManagement {
 }
 ```
 
-Trong ví dụ, các group `com.acme` và group con được tìm độc quyền ở `companyInternal`. Nếu private repository không có một module thuộc namespace đó, Gradle sẽ không lấy module cùng group từ Maven Central.
+In this example, `com.acme` and its subgroups are searched exclusively in `companyInternal`. If the private repository lacks a module in that namespace, Gradle will not fetch a module with that group from Maven Central.
 
-Có thể giới hạn một group cụ thể:
+You can restrict a specific group:
 
 ```groovy
 content {
@@ -186,7 +186,7 @@ content {
 }
 ```
 
-Hoặc một module:
+Or a specific module:
 
 ```groovy
 content {
@@ -194,11 +194,11 @@ content {
 }
 ```
 
-Khi viết regex, cần kiểm tra nó khớp chính xác group ID. Regex quá rộng có thể đưa dependency public vào namespace nội bộ; regex quá hẹp có thể khiến module nội bộ rơi sang repository khác nếu không được bảo vệ độc quyền.
+When writing regexes, verify that they match the exact group IDs. An overly broad regex can pull public dependencies into an internal namespace; an overly narrow regex can allow internal modules to leak to other repositories if not exclusively protected.
 
-### 5.2. Dùng `exclusiveContent` cho nhiều namespace
+### 5.2. Using `exclusiveContent` for Multiple Namespaces
 
-Nếu tổ chức có nhiều repository nội bộ, có thể ánh xạ từng namespace đến nguồn sở hữu:
+If an organization has multiple internal repositories, each namespace can be mapped to its owning source:
 
 ```groovy
 dependencyResolutionManagement {
@@ -232,11 +232,11 @@ dependencyResolutionManagement {
 }
 ```
 
-Mỗi namespace được gắn với một repository cụ thể. Nếu repository manager nội bộ đã làm proxy và quản lý toàn bộ artifact, có thể dùng một repository nội bộ làm nguồn duy nhất cho nhiều namespace, tùy chính sách tổ chức.
+Each namespace is tied to a specific repository. If an internal repository manager already proxies and manages all artifacts, a single internal repository can act as the sole source for multiple namespaces, depending on organizational policy.
 
-### 5.3. Centralize repository trong settings
+### 5.3. Centralizing Repositories in Settings
 
-Với multi-project build, `dependencyResolutionManagement` cho phép quản lý repository tập trung:
+For multi-project builds, `dependencyResolutionManagement` enables centralized repository management:
 
 ```groovy
 dependencyResolutionManagement {
@@ -258,17 +258,17 @@ dependencyResolutionManagement {
 }
 ```
 
-`FAIL_ON_PROJECT_REPOS` khiến build thất bại nếu subproject cố khai báo repository riêng. Điều này giúp ngăn một module âm thầm thêm public repository hoặc một URL không được review.
+`FAIL_ON_PROJECT_REPOS` causes the build to fail if any subproject attempts to declare its own repository. This prevents a module from silently adding a public repository or an unreviewed URL.
 
-`PREFER_SETTINGS` ưu tiên repository trong settings và bỏ qua repository khai báo ở project; `PREFER_PROJECT` ưu tiên repository ở project. Chọn mode theo chính sách, nhưng nếu mục tiêu là kiểm soát chặt nguồn dependency thì `FAIL_ON_PROJECT_REPOS` thường dễ phát hiện vi phạm nhất.
+`PREFER_SETTINGS` prioritizes repositories in settings and ignores project-level repositories; `PREFER_PROJECT` prioritizes project repositories. Choose the mode based on policy, though when strict control of dependency sources is the goal, `FAIL_ON_PROJECT_REPOS` makes violations easiest to detect.
 
-Lưu ý: repository management cho dependency project và repository cho plugin DSL là hai scope riêng. `repositoriesMode` không thay thế cấu hình `pluginManagement.repositories`.
+Note: repository management for project dependencies and repositories for the plugins DSL are two separate scopes. `repositoriesMode` does not replace `pluginManagement.repositories` configuration.
 
-## 6. Gradle plugin repositories cũng cần kiểm soát riêng
+## 6. Gradle Plugin Repositories Also Need Separate Control
 
-Plugin được khai báo qua `plugins {}` được resolve trong plugin management scope. Một repository được thêm vào `dependencyResolutionManagement.repositories` không tự động trở thành nguồn plugin.
+Plugins declared via `plugins {}` are resolved in the plugin management scope. A repository added to `dependencyResolutionManagement.repositories` does not automatically become a plugin source.
 
-Ví dụ:
+Example:
 
 ```groovy
 pluginManagement {
@@ -290,30 +290,30 @@ pluginManagement {
 }
 ```
 
-Với plugin nội bộ, cần đảm bảo filter bao phủ cả marker artifact và implementation artifact. Plugin marker thường có group liên quan đến plugin ID, trong khi implementation module có thể dùng group khác. Nếu marker được tìm thấy nhưng implementation nằm ngoài filter hoặc ở repository không được khai báo, plugin resolution vẫn thất bại.
+For internal plugins, ensure filters cover both the marker artifact and the implementation artifact. A plugin marker typically has a group derived from the plugin ID, whereas the implementation module may use a different group. If the marker is found but the implementation falls outside the filter or resides in an undeclared repository, plugin resolution still fails.
 
-Nếu dùng `resolutionStrategy.eachPlugin { useModule(...) }` để ánh xạ plugin ID sang implementation module, hãy bảo đảm module đó được cung cấp từ repository nội bộ đã phê duyệt. Không để plugin ID nội bộ có thể rơi sang public portal chỉ vì marker bị thiếu.
+If using `resolutionStrategy.eachPlugin { useModule(...) }` to map plugin IDs to implementation modules, ensure that module is served from an approved internal repository. Never let an internal plugin ID fall back to the public portal simply because its marker is missing.
 
-Repository của `buildscript {}` là một scope khác nữa. Build logic kiểu cũ khai báo `buildscript.repositories` và `buildscript.dependencies { classpath(...) }` cần được kiểm soát riêng. Included build hoặc `build-logic` có settings/repository policy riêng; không nên giả định policy của root tự áp dụng cho mọi build logic độc lập.
+`buildscript {}` repositories are yet another separate scope. Legacy build logic declaring `buildscript.repositories` and `buildscript.dependencies { classpath(...) }` must be controlled separately. Included builds or `build-logic` have their own settings and repository policies; do not assume the root policy automatically applies to standalone build logic.
 
-## 7. Tránh `mavenLocal()` và repository cá nhân trong build tin cậy
+## 7. Avoid `mavenLocal()` and Personal Repositories in Trusted Builds
 
-`mavenLocal()` hữu ích khi phát triển một thư viện trên máy cá nhân rồi dùng thử trong project khác. Nhưng local repository không phải nguồn có thể kiểm soát tập trung:
+`mavenLocal()` is useful when developing a library locally and testing it in another project. However, a local repository is not a centrally governed source:
 
-- Artifact có thể được cài từ source chưa review.
-- Cùng tọa độ/version có thể chứa nội dung khác với CI.
-- Developer có thể vô tình dùng artifact cũ đã cài từ trước.
-- Build có thể thành công local nhưng CI không resolve được artifact đó.
+- Artifacts may be installed from unreviewed source code.
+- The same coordinates/version may contain different contents than CI.
+- Developers may accidentally pick up stale artifacts installed earlier.
+- Builds may pass locally while CI cannot resolve those artifacts.
 
-Không nên thêm `mavenLocal()` vào repository list của build release hoặc CI nếu không có nhu cầu cụ thể. Nếu cần kiểm thử artifact local, dùng một workflow phát triển riêng và xác nhận build phát hành chỉ lấy artifact từ repository được phê duyệt.
+Do not include `mavenLocal()` in the repository list of release or CI builds unless there is a specific, controlled reason. To test local artifacts, use a separate development workflow and confirm release builds pull artifacts strictly from approved repositories.
 
-Tương tự, tránh repository file system cá nhân, `flatDir` hoặc URL tạm thời trong build dùng chung. Các nguồn này có thể không cung cấp metadata module đầy đủ và khó xác minh nguồn gốc.
+Similarly, avoid personal filesystem repositories, `flatDir`, or temporary URLs in shared builds. Such sources may lack complete module metadata and make provenance hard to verify.
 
-## 8. Maven: kiểm soát repository bằng mirror và settings
+## 8. Maven: Controlling Repositories with Mirrors and Settings
 
-Maven xác định repository từ cấu hình trong POM, profile và settings. `settings.xml` hỗ trợ mirror để chuyển yêu cầu repository qua một endpoint khác, thường là repository manager nội bộ.
+Maven determines repositories from configurations in POMs, profiles, and settings. `settings.xml` supports mirrors to redirect repository requests through another endpoint, typically an internal repository manager.
 
-Ví dụ mirror toàn bộ repository request qua một proxy nội bộ:
+Example mirroring all repository requests through an internal proxy:
 
 ```xml
 <settings>
@@ -328,13 +328,13 @@ Ví dụ mirror toàn bộ repository request qua một proxy nội bộ:
 </settings>
 ```
 
-`mirrorOf` với `*` yêu cầu Maven dùng mirror này cho mọi repository được mirror theo cấu hình. Repository manager nội bộ chịu trách nhiệm proxy các nguồn public được phê duyệt và phục vụ artifact nội bộ. Đây là cách tập trung kiểm soát nguồn, giảm việc mỗi project tự kết nối Internet tới nhiều repository.
+A `mirrorOf` value of `*` instructs Maven to use this mirror for every mirrored repository as configured. The internal repository manager is responsible for proxying approved public sources and serving internal artifacts. This centralizes source control and avoids each project connecting directly to multiple repositories on the Internet.
 
-Trong một số tổ chức, policy chỉ mirror repository bên ngoài bằng `external:*` hoặc loại trừ một repository ID cụ thể. Cần hiểu chính xác pattern `mirrorOf` được chọn và kiểm tra effective settings để bảo đảm không có repository nào đi vòng qua proxy.
+In some organizations, policy mirrors only external repositories via `external:*` or excludes a specific repository ID. Understand the exact `mirrorOf` pattern selected and check effective settings to ensure no repository bypasses the proxy.
 
-### 8.1. Mirror khác repository declaration
+### 8.1. Mirrors Differ from Repository Declarations
 
-POM có thể khai báo repository:
+A POM can declare repositories:
 
 ```xml
 <repositories>
@@ -345,41 +345,41 @@ POM có thể khai báo repository:
 </repositories>
 ```
 
-Mirror trong settings ánh xạ repository ID/selection pattern sang một URL khác khi Maven thực hiện request. Điều này cho phép tổ chức giữ POM tương đối độc lập với hạ tầng mirror của từng môi trường.
+A mirror in settings maps a repository ID/selection pattern to a different URL when Maven makes requests. This allows an organization to keep POMs relatively independent of environment-specific mirror infrastructure.
 
-Mirror không tự tạo một bản sao artifact và không tự xác minh publisher. Repository manager đằng sau mirror cần có chính sách proxy, quarantine, allowlist, checksum/signature validation và audit phù hợp.
+A mirror does not automatically create an artifact backup or verify the publisher. The repository manager behind the mirror needs appropriate proxy policies, quarantine, allowlists, checksum/signature validation, and auditing.
 
-### 8.2. Dependency repository và plugin repository
+### 8.2. Dependency Repositories and Plugin Repositories
 
-Maven có hai loại khai báo:
+Maven has two types of declarations:
 
-- `<repositories>` cho dependency của project.
-- `<pluginRepositories>` cho Maven build plugin.
+- `<repositories>` for project dependencies.
+- `<pluginRepositories>` for Maven build plugins.
 
-Build plugin cũng là phần mềm được tải và thực thi trong quá trình build. Vì vậy, cần kiểm soát nguồn plugin như dependency thông thường. Mirror policy trong Maven settings nên được kiểm tra cho cả dependency và plugin resolution; đừng chỉ xem `dependency:tree` của thư viện ứng dụng.
+Build plugins are also software downloaded and executed during the build. Therefore, plugin sources must be controlled just like regular dependencies. Mirror policies in Maven settings should be checked for both dependency and plugin resolution; do not inspect only the `dependency:tree` of application libraries.
 
-### 8.3. Kiểm tra effective settings và effective POM
+### 8.3. Checking Effective Settings and Effective POM
 
-Maven có thể nhận repository/profile từ nhiều nơi. Dùng:
+Maven can inherit repositories and profiles from multiple places. Use:
 
 ```bash
 mvn help:effective-settings
 mvn help:effective-pom
 ```
 
-Các lệnh này giúp thấy cấu hình sau khi hợp nhất settings/POM và profile đang hoạt động. Với debug log:
+These commands show the configuration after merging settings/POMs and active profiles. For debug logs:
 
 ```bash
 mvn -X -B verify
 ```
 
-Log có thể cho biết Maven đang truy cập URL nào và artifact nào được tải. Cần xử lý log cẩn thận để không phát tán token hoặc credential.
+Logs reveal which URLs Maven accesses and which artifacts are downloaded. Handle logs carefully so tokens or credentials are not exposed.
 
-## 9. Maven dependency mediation không phải repository security
+## 9. Maven Dependency Mediation Is Not Repository Security
 
-Maven dùng quy tắc dependency mediation, thường được mô tả là nearest definition, để chọn version khi nhiều dependency bắc cầu yêu cầu cùng artifact. Quy tắc này trả lời câu hỏi **version nào được chọn trong dependency graph**, không trả lời câu hỏi **artifact được lấy từ repository nào**.
+Maven uses dependency mediation rules, commonly described as nearest definition, to pick a version when multiple transitive dependencies require the same artifact. This rule answers **which version is selected in the dependency graph**, not **which repository the artifact is downloaded from**.
 
-Ví dụ:
+Example:
 
 ```text
 application
@@ -389,13 +389,13 @@ application
     └── common-api:1.4
 ```
 
-Maven có thể chọn version theo vị trí gần project hơn trong graph hoặc theo dependency management. Dù version được chọn là `2.0`, build vẫn cần kiểm soát repository source cho tọa độ đó.
+Maven may pick a version based on proximity to the project in the graph or via `dependencyManagement`. Even if version `2.0` is selected, the build still must control the repository source for those coordinates.
 
-Tương tự, Gradle conflict resolution và dependency constraints quyết định version/variant được chọn, còn repository filtering/exclusive policy quyết định nơi module được phép resolve. Không dùng `dependencyManagement`, BOM, version catalog hoặc dependency locking như biện pháp duy nhất chống dependency confusion.
+Similarly, Gradle conflict resolution and dependency constraints decide which version/variant is selected, whereas repository filtering/exclusive policies decide where modules are allowed to resolve from. Never use `dependencyManagement`, BOMs, version catalogs, or dependency locking as the sole defense against dependency confusion.
 
-## 10. Pin version và dependency locking
+## 10. Version Pinning and Dependency Locking
 
-Version cố định giúp tránh dynamic version tự đổi theo thời gian:
+Fixed versions prevent dynamic versions from changing silently over time:
 
 ```groovy
 dependencies {
@@ -403,7 +403,7 @@ dependencies {
 }
 ```
 
-Tránh các khai báo động trong build phát hành nếu không có chính sách refresh rõ ràng:
+Avoid dynamic declarations in release builds unless there is an explicit refresh policy:
 
 ```groovy
 dependencies {
@@ -411,9 +411,9 @@ dependencies {
 }
 ```
 
-Dynamic version có thể khiến một lần build sau chọn version mới hơn. Điều đó làm tăng nguy cơ nhận artifact ngoài ý muốn nếu repository policy không giới hạn namespace.
+Dynamic versions can cause a subsequent build to select a newer version. That increases the chance of picking up an unintended artifact if repository policies do not restrict namespaces.
 
-Gradle dependency locking giữ version đã resolve:
+Gradle dependency locking preserves resolved versions:
 
 ```groovy
 dependencyLocking {
@@ -421,38 +421,38 @@ dependencyLocking {
 }
 ```
 
-Sau đó có thể tạo/cập nhật lock state bằng task phù hợp của Gradle, ví dụ chạy build với `--write-locks`. Lockfile giúp build tái lập về version. Nó không khóa repository origin và không chứng minh nội dung artifact là đáng tin.
+Lock states can then be generated/updated with the appropriate Gradle task, such as running a build with `--write-locks`. Lockfiles keep version resolution reproducible. They do not lock repository origins or prove artifact contents are trustworthy.
 
-Maven có thể dùng `dependencyManagement`/BOM, Enforcer rules và version policy để kiểm soát version. Nhưng cùng nguyên tắc: version pinning giảm sự thay đổi không mong muốn, còn mirror/repository policy và verification kiểm soát nguồn/nội dung.
+Maven can use `dependencyManagement`/BOMs, Enforcer rules, and version policies to govern versions. The same principle applies: version pinning reduces unexpected version drift, while mirror/repository policies and verification control origin and content.
 
-## 11. Xác minh checksum và chữ ký artifact
+## 11. Verifying Artifact Checksums and Signatures
 
-Repository policy giúp giới hạn nguồn. Dependency verification giúp phát hiện nội dung artifact không đúng với dữ liệu đã được phê duyệt.
+Repository policies restrict sources. Dependency verification detects artifact contents that deviate from approved data.
 
-### 11.1. Checksum
+### 11.1. Checksums
 
-Checksum như SHA-256 có thể phát hiện artifact bị thay đổi so với checksum tin cậy:
+Checksums such as SHA-256 can detect artifacts modified relative to a trusted checksum:
 
 ```text
 artifact: payment-client-3.2.1.jar
-SHA-256: 9f... (giá trị minh họa)
+SHA-256: 9f... (illustrative value)
 ```
 
-Nếu checksum được lấy từ chính repository không đáng tin trong cùng lần tải, kẻ tấn công có thể thay cả artifact lẫn checksum. Vì vậy checksum chỉ mạnh khi giá trị tham chiếu đến từ một nguồn tin cậy độc lập hoặc đã được review/commit trong repository của dự án.
+If a checksum is retrieved from the same untrusted repository during the same download, an attacker can swap both the artifact and the checksum. Thus, a checksum is only strong when the reference value comes from an independent trusted source or has been reviewed and committed to the project repository.
 
-### 11.2. Gradle dependency verification
+### 11.2. Gradle Dependency Verification
 
-Gradle hỗ trợ dependency verification bằng checksum và chữ ký. Metadata xác minh được lưu trong `gradle/verification-metadata.xml`.
+Gradle supports dependency verification using checksums and signatures. Verification metadata is stored in `gradle/verification-metadata.xml`.
 
-Có thể khởi tạo metadata checksum:
+Initial checksum metadata can be generated:
 
 ```bash
 ./gradlew --write-verification-metadata sha256 help
 ```
 
-Lệnh này tạo/cập nhật các checksum được quan sát trong quá trình resolve. Trước khi commit, cần review nguồn dependency và checksum; không nên chạy lệnh rồi chấp nhận tất cả giá trị mới mà không xác minh.
+This command writes/updates checksums observed during resolution. Before committing, review dependency origins and checksums; never run the command and blindly accept all new values without verification.
 
-Cấu hình strict verification trong settings:
+Configuring strict verification in settings:
 
 ```groovy
 dependencyVerification {
@@ -460,15 +460,15 @@ dependencyVerification {
 }
 ```
 
-Ở strict mode, dependency không có verification metadata phù hợp có thể làm build thất bại. Đây là hành vi mong muốn với build cần kiểm soát chặt, nhưng nhóm phải có quy trình cập nhật metadata khi chủ động nâng dependency hoặc thêm plugin.
+In strict mode, dependencies without matching verification metadata can fail the build. This is desirable for strictly controlled builds, though the team must follow a process to update metadata when intentionally upgrading dependencies or adding plugins.
 
-Verification metadata có thể bao gồm checksum của artifact và metadata như POM/module metadata theo cấu hình. Chữ ký cần có key được tin cậy; chỉ thấy một chữ ký hợp lệ về mặt toán học chưa đủ nếu public key không được xác minh đúng danh tính.
+Verification metadata can cover artifact checksums and metadata like POMs/module metadata depending on configuration. Signatures require trusted keys; seeing a mathematically valid signature is insufficient unless the public key's identity is verified.
 
-### 11.3. Maven checksum và signature
+### 11.3. Maven Checksums and Signatures
 
-Maven repository metadata thường cung cấp checksum. Có thể cấu hình checksum policy ở repository để yêu cầu lỗi khi checksum không khớp hoặc không có, tùy repository/tool configuration.
+Maven repository metadata typically provides checksums. Repository checksum policies can be configured to fail when checksums mismatch or are missing, depending on repository/tool configuration.
 
-Ví dụ repository policy trong POM:
+Example repository policy in a POM:
 
 ```xml
 <repositories>
@@ -486,13 +486,13 @@ Ví dụ repository policy trong POM:
 </repositories>
 ```
 
-Checksum policy giúp fail khi checksum không đáp ứng chính sách, nhưng checksum được phục vụ cùng nguồn không phải chữ ký publisher. Với artifact quan trọng, cần xác minh chữ ký số hoặc dùng repository manager có quy trình kiểm tra nguồn và quarantine.
+A checksum policy fails builds when checksums do not satisfy policy, but checksums served from the same source are not publisher signatures. For critical artifacts, verify digital signatures or use a repository manager with origin checks and quarantine workflows.
 
-## 12. Repository manager và allowlist
+## 12. Repository Managers and Allowlists
 
-Trong tổ chức, repository manager như Nexus Repository, Artifactory hoặc một proxy Maven nội bộ có thể làm điểm kiểm soát tập trung.
+In an organization, a repository manager such as Nexus Repository, Artifactory, or an internal Maven proxy can serve as a centralized control point.
 
-Một mô hình thường gặp:
+A common architecture:
 
 ```mermaid
 flowchart LR
@@ -503,182 +503,182 @@ flowchart LR
     B --> F[Quarantine / policy checks]
 ```
 
-Lợi ích:
+Benefits:
 
-- CI chỉ cần truy cập một hoặc một số endpoint được kiểm soát.
-- Public dependency có thể được proxy và cache tập trung.
-- Tổ chức có thể chặn group/artifact/version không được phê duyệt.
-- Artifact mới có thể được quarantine trước khi cho phép sử dụng.
-- Audit log có thể ghi lại ai tải/publish artifact và từ upstream nào.
-- Có thể kiểm soát release/snapshot repository riêng.
-- Có thể áp dụng retention, immutability và cleanup policy.
+- CI only needs access to one or a few controlled endpoints.
+- Public dependencies can be proxied and cached centrally.
+- The organization can block unapproved groups/artifacts/versions.
+- New artifacts can be quarantined before being allowed for use.
+- Audit logs record who downloaded/published artifacts and from which upstream.
+- Release and snapshot repositories can be governed separately.
+- Retention, immutability, and cleanup policies can be enforced.
 
-Repository manager không tự bảo đảm an toàn nếu cấu hình cho phép proxy mọi nguồn không giới hạn hoặc cho phép ghi đè release. Cần bật policy cụ thể, giới hạn quyền publish và bảo vệ tài khoản quản trị.
+A repository manager does not automatically ensure security if configured to proxy arbitrary sources without limits or allow overwriting releases. Enable explicit policies, restrict publish permissions, and protect admin accounts.
 
-## 13. Quy tắc publish artifact nội bộ
+## 13. Rules for Publishing Internal Artifacts
 
-Để tránh artifact nội bộ bị giả mạo hoặc trùng tọa độ:
+To prevent internal artifacts from being spoofed or having colliding coordinates:
 
-- Dùng group namespace thuộc quyền kiểm soát của tổ chức.
-- Chỉ pipeline release tin cậy được quyền publish vào release repository.
-- Không cho developer hoặc pull request không tin cậy ghi đè release artifact.
-- Cấm redeploy/rewrite cùng release version.
-- Dùng snapshot repository riêng và không dùng snapshot trong build phát hành nếu có thể.
-- Lưu checksum/signature và build provenance.
-- Gắn artifact với source commit, build number và workflow identity.
-- Review thay đổi group/artifact/version trong pull request.
-- Giới hạn token publish theo repository và quyền tối thiểu.
+- Use group namespaces owned and controlled by the organization.
+- Allow only trusted release pipelines to publish to release repositories.
+- Prevent developers or untrusted pull requests from overwriting release artifacts.
+- Prohibit redeploying/rewriting the same release version.
+- Use a separate snapshot repository and avoid snapshots in release builds where possible.
+- Store checksums/signatures and build provenance.
+- Bind artifacts to source commit, build number, and workflow identity.
+- Review group/artifact/version changes in pull requests.
+- Scope publish tokens by repository and least privilege.
 
-Nếu một artifact cần sửa sau khi publish, hãy phát hành version mới. Việc thay nội dung của `3.2.1` thành một JAR khác làm mọi cache và build cũ trở nên khó tái lập.
+If an artifact needs fixes after publishing, release a new version. Replacing the contents of `3.2.1` with a different JAR makes caches and historical builds difficult to reproduce.
 
-## 14. Điều tra nguồn artifact thực tế
+## 14. Investigating the Actual Artifact Origin
 
-Khi nghi ngờ build tải nhầm artifact, cần xác định cả tọa độ lẫn repository URL thực tế.
+When suspecting a build downloaded the wrong artifact, determine both the coordinates and the actual repository URL.
 
 ### 14.1. Gradle
 
-Xem dependency graph và lý do version được chọn:
+Inspect the dependency graph and version selection reasons:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency payment-client --configuration runtimeClasspath
 ```
 
-`dependencies` và `dependencyInsight` cho biết graph, version và selection reason; chúng không phải lúc nào cũng thể hiện đầy đủ repository origin trong output mặc định.
+`dependencies` and `dependencyInsight` show the graph, version, and selection reason; they do not always show full repository origins in default output.
 
-Chạy với log chi tiết:
+Run with verbose logging:
 
 ```bash
 ./gradlew build --info
 ```
 
-Log resolution có thể cho biết request đến repository URL nào. Nếu cần, dùng build scan hoặc logging phù hợp với chính sách tổ chức. Không đưa credential hoặc URL chứa token vào báo cáo chia sẻ.
+Resolution logs can reveal which repository URLs were requested. If needed, use build scans or logging per organizational policy. Never include credentials or URLs containing tokens in shared reports.
 
-Kiểm tra cấu hình repository ở settings, project, plugin management và buildscript scope. Sau khi biết JAR runtime, có thể kiểm tra nội dung và checksum:
+Inspect repository configurations across settings, projects, plugin management, and buildscript scopes. Once the runtime JAR is identified, inspect its contents and checksum:
 
 ```bash
 jar tf path/to/payment-client-3.2.1.jar
 ```
 
-Trên PowerShell, có thể tính SHA-256:
+On PowerShell, compute SHA-256:
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath 'path\to\payment-client-3.2.1.jar'
 ```
 
-So sánh với checksum trong verification metadata hoặc nguồn tin cậy độc lập.
+Compare against the checksum in verification metadata or an independent trusted source.
 
 ### 14.2. Maven
 
-Xem dependency tree:
+Inspect the dependency tree:
 
 ```bash
 mvn dependency:tree -Dincludes=com.acme.billing:payment-client
 ```
 
-Xem effective configuration:
+Inspect effective configuration:
 
 ```bash
 mvn help:effective-settings
 mvn help:effective-pom
 ```
 
-Xem URL tải artifact bằng debug log:
+Inspect artifact download URLs using debug logs:
 
 ```bash
 mvn -X -B dependency:resolve
 ```
 
-Maven debug log có thể chứa thông tin repository và authentication context. Chỉ lưu/chia sẻ log đã được rà soát, tránh công khai token, password hoặc thông tin hạ tầng nhạy cảm.
+Maven debug logs may include repository details and authentication context. Store/share only reviewed logs, avoiding exposing tokens, passwords, or sensitive infrastructure details.
 
-### 14.3. Kiểm tra artifact cuối cùng
+### 14.3. Inspecting the Final Artifact
 
-Dependency tree của build không chứng minh artifact deploy cuối cùng chứa đúng JAR. Hãy kiểm tra:
+A build's dependency tree does not prove the final deployed artifact contains the exact expected JAR. Inspect:
 
-- Nội dung JAR/WAR/EAR hoặc fat JAR.
-- Manifest và thư mục `BOOT-INF/lib`, `WEB-INF/lib` hoặc layout tương ứng.
-- Docker image layer và file được copy vào image.
-- Startup script, `-cp`, `-jar` hoặc module path.
-- Shared library của application server/container.
-- Checksum của artifact deploy so với artifact CI vừa tạo.
+- Contents of the JAR/WAR/EAR or fat JAR.
+- Manifest and `BOOT-INF/lib`, `WEB-INF/lib`, or corresponding layout.
+- Docker image layers and files copied into the image.
+- Startup scripts, `-cp`, `-jar`, or module paths.
+- Shared libraries of the application server/container.
+- Checksum of the deployed artifact compared to the artifact just produced by CI.
 
-Nếu runtime có thể nạp thư viện từ classloader riêng, dùng class-loading log hoặc `CodeSource` để xác định JAR thật sự được nạp.
+If the runtime can load libraries from a custom classloader, use class-loading logs or `CodeSource` to verify which JAR is actually loaded.
 
-## 15. Cache không thay thế repository policy
+## 15. Caches Do Not Replace Repository Policies
 
-CI cache giúp tiết kiệm thời gian nhưng có thể làm nguồn artifact khó quan sát hơn nếu nhóm không kiểm soát cache lifecycle.
+CI caches save time, but can obscure artifact origins if teams do not control cache lifecycles.
 
-Một số nguyên tắc:
+Principles:
 
-- Cache dependency theo manifest/lockfile và tool/environment phù hợp.
-- Không cache secret hoặc toàn bộ user home có cấu hình xác thực.
-- Tách cache theo trust boundary giữa pull request không tin cậy và release pipeline.
-- Không cho job không tin cậy ghi cache được release job tin cậy sử dụng.
-- Không dùng cache key quá rộng để khôi phục output project cũ.
-- Bật dependency verification để phát hiện nội dung artifact thay đổi.
-- Khi nghi ngờ cache bị nhiễm, tạo namespace mới hoặc làm mới cache theo quy trình kiểm soát.
-- Ghi nhận cache hit/miss và nguồn artifact trong log CI.
+- Key dependency caches on manifests/lockfiles and appropriate tool/environment details.
+- Never cache secrets or entire user home directories containing authentication configs.
+- Separate caches across trust boundaries between untrusted pull requests and release pipelines.
+- Do not allow untrusted jobs to write caches read by trusted release jobs.
+- Avoid overly broad cache keys that restore stale project outputs.
+- Enable dependency verification to catch altered artifact contents.
+- When cache poisoning is suspected, rotate to a new namespace or refresh the cache in a controlled way.
+- Record cache hits/misses and artifact sources in CI logs.
 
-Nếu cache trả về một artifact đã tải từ nguồn sai trong lần trước, chỉ thay repository list có thể chưa đủ nếu build tool tiếp tục dùng cache state. Hãy xác minh checksum/signature, kiểm tra metadata và làm mới dependency cache có chủ đích sau khi sửa repository policy.
+If a cache restores an artifact previously downloaded from a wrong source, changing only the repository list may not suffice if the build tool keeps using cached state. Verify checksums/signatures, check metadata, and deliberately refresh the dependency cache after fixing repository policies.
 
-## 16. Các tình huống và cách xử lý
+## 16. Scenarios and Mitigations
 
-| Tình huống | Rủi ro | Biện pháp |
+| Scenario | Risk | Mitigation |
 |---|---|---|
-| Private group không có module, public repository có cùng tọa độ | Dependency confusion | Gradle `exclusiveContent`; Maven mirror/allowlist tập trung. |
-| Module nội bộ được tìm ở Maven Central | Namespace nội bộ chưa được bảo vệ | Quy định group ownership và chặn public fallback. |
-| Plugin nội bộ không tìm thấy marker trong private repo | Gradle có thể tìm plugin ở portal nếu policy cho phép | Cấu hình plugin repository riêng và filter cả marker/implementation. |
-| Subproject tự thêm repository lạ | Dependency source policy bị bypass | Centralize repository và `FAIL_ON_PROJECT_REPOS`. |
-| Maven POM/profile thêm repository ngoài | CI có thể tải từ nguồn không mong muốn | Kiểm tra effective POM/settings, dùng mirror policy. |
-| Cùng GAV có JAR khác nhau trên hai server | Build không tái lập | Cấm redeploy release, verify checksum/signature, một nguồn sở hữu. |
-| `mavenLocal()` chứa bản cũ | Local khác CI | Không dùng trong release/CI; dùng repo riêng cho dev. |
-| Dynamic version hoặc SNAPSHOT đổi theo thời gian | Build lấy version/content mới ngoài dự kiến | Pin/lock version, kiểm soát update policy. |
-| CI cache chứa artifact đã tải sai | Build tiếp tục dùng dữ liệu cũ | Verification, cache invalidation có kiểm soát và audit origin. |
-| Fork PR ghi cache dùng chung | Cache poisoning | Tách quyền đọc/ghi và trust boundary. |
+| Private group missing module; public repository has same coordinates | Dependency confusion | Gradle `exclusiveContent`; centralized Maven mirrors/allowlists. |
+| Internal module found in Maven Central | Unprotected internal namespace | Enforce group ownership and block public fallback. |
+| Internal plugin marker missing in private repo | Gradle may search the portal if policy allows | Configure separate plugin repositories and filter both marker and implementation. |
+| Subproject adds an unfamiliar repository | Dependency source policy bypassed | Centralize repositories and use `FAIL_ON_PROJECT_REPOS`. |
+| Maven POM/profile adds external repository | CI may download from unintended source | Check effective POM/settings, enforce mirror policies. |
+| Same GAV has different JARs on two servers | Unreproducible builds | Ban release redeploys, verify checksums/signatures, enforce single owning source. |
+| `mavenLocal()` holds stale version | Local differs from CI | Do not use in release/CI; use dedicated dev repos. |
+| Dynamic version or SNAPSHOT changes over time | Build pulls unexpected version/content | Pin/lock versions, govern update policies. |
+| CI cache holds wrongly downloaded artifact | Build keeps using stale data | Verification, controlled cache invalidation, and origin audit. |
+| Fork PR writes to shared cache | Cache poisoning | Separate read/write permissions and trust boundaries. |
 
-## 17. Checklist chính sách repository an toàn
+## 17. Safe Repository Policy Checklist
 
-- [ ] Namespace/group ID nội bộ có owner và repository nguồn được xác định.
-- [ ] Private group được giới hạn độc quyền, không rơi sang public repository khi thiếu module.
-- [ ] Gradle dependency repositories được centralize hoặc kiểm soát theo project policy.
-- [ ] Gradle plugin repositories và legacy buildscript repositories được quản lý riêng.
-- [ ] Marker và implementation artifact của plugin nội bộ đều có nguồn được phê duyệt.
-- [ ] Maven `<repositories>` và `<pluginRepositories>` được kiểm soát qua effective settings/mirrors.
-- [ ] CI dùng repository manager hoặc mirror/allowlist đã được phê duyệt.
-- [ ] Release version là bất biến; không redeploy cùng tọa độ/version với nội dung khác.
-- [ ] Dependency version được pin/lock phù hợp; dynamic/SNAPSHOT có policy rõ ràng.
-- [ ] Checksum/signature verification được bật và metadata được review.
-- [ ] Cache không chứa secret và job không tin cậy không thể ghi cache dùng cho release.
-- [ ] CI log hoặc audit có thể xác định repository origin khi cần điều tra.
-- [ ] Artifact cuối cùng được kiểm tra checksum và nguồn trước khi deploy.
+- [ ] Internal namespaces/group IDs have designated owners and source repositories.
+- [ ] Private groups are exclusively restricted, with no fallback to public repositories when missing.
+- [ ] Gradle dependency repositories are centralized or governed by project policy.
+- [ ] Gradle plugin repositories and legacy buildscript repositories are managed separately.
+- [ ] Both marker and implementation artifacts of internal plugins come from approved sources.
+- [ ] Maven `<repositories>` and `<pluginRepositories>` are controlled via effective settings/mirrors.
+- [ ] CI uses an approved repository manager or mirror/allowlist.
+- [ ] Release versions are immutable; same coordinates/version are never redeployed with different contents.
+- [ ] Dependency versions are pinned/locked appropriately; dynamic/SNAPSHOT dependencies have clear policies.
+- [ ] Checksum/signature verification is enabled and metadata is reviewed.
+- [ ] Caches contain no secrets and untrusted jobs cannot write caches used for releases.
+- [ ] CI logs or audit trails can identify repository origins when investigating.
+- [ ] Final artifacts have their checksums and origins verified prior to deployment.
 
-## 18. Quy trình xử lý khi phát hiện artifact đến từ nguồn không mong muốn
+## 18. Response Procedure When an Artifact Comes from an Unintended Source
 
-1. **Dừng phát hành artifact bị nghi ngờ:** không tiếp tục promote/deploy chỉ vì build pass.
-2. **Ghi lại bằng chứng:** tọa độ, version, repository URL, checksum, build revision, job và thời điểm tải.
-3. **Xác định phạm vi:** dependency trực tiếp hay bắc cầu, plugin hay thư viện runtime, project nào sử dụng.
-4. **Kiểm tra policy:** repository list, content filters, exclusive rules, Maven mirrors, active profiles và init scripts.
-5. **So sánh nội dung:** checksum, signature, metadata và artifact từ nguồn được phê duyệt.
-6. **Cô lập nguồn:** loại repository không mong muốn hoặc giới hạn namespace độc quyền.
-7. **Làm mới cache có kiểm soát:** chỉ sau khi xác định cache path và policy đúng; không xóa mù toàn bộ user home.
-8. **Resolve lại và kiểm chứng:** xác nhận URL/source, version, checksum và dependency graph.
-9. **Chạy test và kiểm tra artifact deploy:** bảo đảm output đúng và không còn duplicate class.
-10. **Ghi nhận incident/policy change:** cập nhật repository allowlist, ownership và quy trình publish nếu cần.
+1. **Halt release of the suspected artifact:** do not promote/deploy merely because the build passed.
+2. **Preserve evidence:** coordinates, version, repository URL, checksum, build revision, job, and download timestamp.
+3. **Determine scope:** direct or transitive dependency, plugin or runtime library, and which projects use it.
+4. **Inspect policy:** repository lists, content filters, exclusive rules, Maven mirrors, active profiles, and init scripts.
+5. **Compare contents:** checksums, signatures, metadata, and the artifact from the approved source.
+6. **Isolate the source:** remove the unintended repository or restrict the namespace exclusively.
+7. **Refresh caches in a controlled manner:** only after confirming exact cache paths and policies; do not blindly wipe the entire user home.
+8. **Re-resolve and verify:** confirm URL/origin, version, checksum, and dependency graph.
+9. **Run tests and inspect the deployable artifact:** ensure correct output and no duplicate classes.
+10. **Record the incident/policy change:** update repository allowlists, ownership, and publishing workflows if needed.
 
-Nếu artifact có dấu hiệu độc hại, xử lý theo quy trình ứng phó bảo mật của tổ chức: bảo toàn log/evidence, thu hồi credential bị ảnh hưởng, quarantine artifact và đánh giá build/deploy nào đã sử dụng nó.
+If the artifact shows signs of malice, follow organizational security incident response procedures: preserve logs/evidence, revoke affected credentials, quarantine the artifact, and assess which builds/deployments used it.
 
-## 19. Nguyên tắc cần nhớ
+## 19. Principles to Remember
 
-- Tọa độ dependency xác định module được yêu cầu; nó không chứng minh repository origin.
-- Không dựa riêng vào thứ tự repository để bảo vệ namespace nội bộ.
-- Với Gradle, dùng content filter và `exclusiveContent` để ánh xạ group/module vào repository được phép.
-- Quản lý `pluginManagement.repositories`, project dependency repositories và `buildscript.repositories` trong đúng scope.
-- Với multi-project build, centralize repository và dùng `FAIL_ON_PROJECT_REPOS` khi cần ngăn repository tự phát.
-- Với Maven, dùng mirror/repository manager và kiểm tra cả dependency lẫn plugin repositories.
-- Dependency mediation, BOM, version catalog và lockfile kiểm soát version; chúng không tự xác minh origin.
-- Checksum cần nguồn tham chiếu đáng tin; chữ ký cần key được xác minh.
-- Release artifact phải bất biến; không publish lại cùng GAV/version với nội dung khác.
-- Cache là tối ưu hiệu năng, không phải ranh giới tin cậy.
-- Xác minh repository URL, checksum và artifact cuối cùng trong CI/deployment.
+- Dependency coordinates identify the requested module; they do not prove repository origin.
+- Do not rely solely on repository ordering to protect internal namespaces.
+- With Gradle, use content filters and `exclusiveContent` to map groups/modules to permitted repositories.
+- Manage `pluginManagement.repositories`, project dependency repositories, and `buildscript.repositories` in their respective scopes.
+- For multi-project builds, centralize repositories and use `FAIL_ON_PROJECT_REPOS` when preventing ad-hoc repositories.
+- With Maven, use mirrors/repository managers and check both dependency and plugin repositories.
+- Dependency mediation, BOMs, version catalogs, and lockfiles control versions; they do not verify origins on their own.
+- Checksums require trusted reference sources; signatures require verified keys.
+- Release artifacts must be immutable; never republish the same GAV/version with different contents.
+- Caches are performance optimizations, not trust boundaries.
+- Verify repository URLs, checksums, and final artifacts in CI and deployment.
 
-Tránh tải nhầm artifact bắt đầu từ việc xác định namespace nào thuộc tổ chức và repository nào được phép cung cấp namespace đó. Gradle có thể dùng `exclusiveContent` để ngăn public fallback cho group nội bộ; Maven có thể chuyển repository request qua mirror/repository manager được kiểm soát. Version pinning và lockfile giúp build ổn định, còn checksum/signature verification giúp phát hiện nội dung bị thay đổi. Khi kết hợp các lớp này với quyền publish tối thiểu, cache có trust boundary rõ ràng và kiểm tra artifact deploy, nhóm có thể giảm nguy cơ dependency confusion, typosquatting và sử dụng nhầm artifact cùng tên từ nguồn không mong muốn.
+Avoiding downloading the wrong artifact starts with defining which namespaces belong to your organization and which repositories are allowed to serve them. Gradle can use `exclusiveContent` to block public fallback for internal groups; Maven can route repository requests through controlled mirrors/repository managers. Version pinning and lockfiles stabilize builds, while checksum/signature verification detects altered contents. Combined with least-privilege publishing, clear cache trust boundaries, and deployment artifact verification, teams can reduce the risks of dependency confusion, typosquatting, and resolving unintended artifacts with matching names.

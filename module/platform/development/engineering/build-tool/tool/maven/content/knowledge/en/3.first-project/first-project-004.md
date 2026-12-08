@@ -1,24 +1,24 @@
-# Viết mã nguồn và kiểm thử theo cấu trúc Maven
+# Writing Source Code and Tests Following Maven's Structure
 
-## 1. Mục tiêu: biến một thư mục mã Java thành dự án có thể xây dựng và kiểm chứng
+## 1. Goal: Turning a Folder of Java Code into a Buildable, Verifiable Project
 
-Khi viết một chương trình Java nhỏ, ta có thể đặt tất cả tệp `.java` cạnh nhau và gọi `javac` thủ công. Nhưng khi dự án phát triển, cần phân biệt mã ứng dụng, mã kiểm thử, tài nguyên và thư viện phụ thuộc; đồng thời mọi thành viên cần chạy được cùng một quy trình build. **Maven** giải quyết vấn đề này bằng hai quy ước cốt lõi:
+When writing a small Java program, you can place all `.java` files side by side and invoke `javac` manually. However, as a project grows, you need to separate application code, test code, resources, and external libraries; at the same time, every team member needs to run the exact same build process. **Maven** solves this with two core conventions:
 
-1. **Cấu trúc thư mục chuẩn**: Maven biết tìm mã nguồn chính, mã kiểm thử và tài nguyên ở đâu.
-2. **`pom.xml`**: mô tả danh tính dự án, phiên bản Java, thư viện phụ thuộc và các plugin build.
+1. **Standard directory layout**: Maven knows where to find main sources, test sources, and resources.
+2. **`pom.xml`**: describes project identity, Java version, dependencies, and build plugins.
 
-Trong bài này, bạn sẽ tạo một dự án Maven `jar` dùng **Java 17**, viết một lớp xử lý lời chào, gọi nó từ hàm `main`, kiểm thử bằng **JUnit Jupiter 5**, chạy lệnh Maven, đọc kết quả và hiểu tệp nào được đưa vào JAR.
+In this lesson, you will create a `jar` Maven project using **Java 17**, write a greeting service class, call it from `main`, test it with **JUnit Jupiter 5**, run Maven commands, read the results, and understand which files go into the JAR.
 
-Dòng công việc cần nắm:
+Workflow to grasp:
 
 ```text
-Viết pom.xml và mã nguồn ở src/main/java
+Write pom.xml and source code in src/main/java
                 |
                 v
        mvn compile  --> target/classes
                 |
                 v
-Viết kiểm thử ở src/test/java
+Write tests in src/test/java
                 |
                 v
        mvn test     --> target/test-classes + surefire-reports
@@ -27,11 +27,11 @@ Viết kiểm thử ở src/test/java
        mvn package  --> target/hello-maven-1.0.0-SNAPSHOT.jar
 ```
 
-Đây là các mốc trong vòng đời build, không phải các thao tác phải luôn gọi riêng từng lần. Chẳng hạn `mvn package` thông thường đã chạy bước biên dịch và kiểm thử trước khi tạo JAR.
+These are milestones in the build lifecycle, not operations you always have to invoke one by one. For instance, `mvn package` normally runs compilation and testing before creating the JAR.
 
-## 2. Chuẩn bị môi trường và hiểu cấu trúc dự án
+## 2. Environment Setup and Understanding Project Structure
 
-Bạn cần **JDK 17 trở lên** và Maven có thể gọi được trong terminal. Kiểm tra:
+You need **JDK 17 or newer** and Maven callable from the terminal. Check:
 
 ```bash
 java -version
@@ -39,9 +39,9 @@ javac -version
 mvn -version
 ```
 
-`mvn -version` cần cho thấy Maven sử dụng JDK phù hợp. Nếu terminal dùng JDK cũ, hãy sửa `JAVA_HOME` và `PATH` trước khi build. Lần chạy Maven đầu tiên có thể cần mạng để tải plugin và thư viện về kho cục bộ (thường là `~/.m2/repository`).
+`mvn -version` should show that Maven is using an appropriate JDK. If the terminal uses an older JDK, fix `JAVA_HOME` and `PATH` before building. The first Maven run may require Internet access to download plugins and libraries into the local repository (usually `~/.m2/repository`).
 
-Tạo thư mục dự án `hello-maven` và các tệp theo sơ đồ sau, bằng IDE hoặc trình quản lý tệp:
+Create the `hello-maven` project directory and files according to this layout, using an IDE or file manager:
 
 ```text
 hello-maven/
@@ -62,24 +62,24 @@ hello-maven/
                         └── WelcomeServiceTest.java
 ```
 
-Ý nghĩa từng vị trí:
+Meaning of each location:
 
-| Đường dẫn | Chứa gì? | Maven xử lý như thế nào? |
+| Path | What does it contain? | How does Maven process it? |
 | --- | --- | --- |
-| `pom.xml` | Tên, phiên bản, dependency và plugin | Maven đọc để xác định cách build |
-| `src/main/java` | Mã Java của ứng dụng/thư viện | Biên dịch ở phase `compile` |
-| `src/main/resources` | Tài nguyên ứng dụng (nếu có): `.properties`, văn bản, cấu hình | Sao chép vào `target/classes`; thường được đóng gói cùng sản phẩm |
-| `src/test/java` | Mã kiểm thử Java | Biên dịch ở `test-compile`, chạy bằng công cụ kiểm thử ở `test` |
-| `src/test/resources` | Dữ liệu hoặc cấu hình dành riêng cho kiểm thử | Sao chép vào `target/test-classes`; không mặc định được đóng vào JAR chính |
-| `target/` | Tệp sinh ra: class, báo cáo test, JAR | Maven tạo khi build; thường không commit vào Git |
+| `pom.xml` | Name, version, dependencies, and plugins | Maven reads it to determine how to build |
+| `src/main/java` | Application/library Java code | Compiled in the `compile` phase |
+| `src/main/resources` | Application resources (if any): `.properties`, text, configs | Copied to `target/classes`; normally packaged with the artifact |
+| `src/test/java` | Java test code | Compiled in `test-compile`, run by the test runner in `test` |
+| `src/test/resources` | Data or configuration dedicated to tests | Copied to `target/test-classes`; not packaged into the main JAR by default |
+| `target/` | Generated files: classes, test reports, JAR | Created by Maven during build; normally not committed to Git |
 
-Hai thư mục `resources` **không bắt buộc phải tồn tại** nếu bài thực hành chưa dùng tài nguyên. Đường dẫn `dev/study/maven` tương ứng với khai báo `package dev.study.maven;` ở đầu mỗi tệp Java trong ví dụ. Tên gói Java và `groupId` là hai khái niệm khác nhau, nhưng dùng tên nhất quán giúp dự án dễ hiểu.
+The two `resources` directories **do not have to exist** if your exercise does not use resources yet. The path `dev/study/maven` matches the `package dev.study.maven;` declaration at the top of each Java file in the example. Java package names and `groupId` are two different concepts, though keeping them consistent makes the project easier to follow.
 
-**Nguyên tắc quan trọng:** giữ mã kiểm thử trong `src/test/java`. Nhờ đó Maven có thể đặt JUnit vào classpath của bước kiểm thử mà không đưa thư viện test vào phụ thuộc chạy thông thường của ứng dụng.
+**Important principle:** keep test code in `src/test/java`. That allows Maven to put JUnit on the test classpath without adding testing libraries to the application's regular runtime dependencies.
 
-## 3. Khai báo `pom.xml` tối thiểu nhưng chạy kiểm thử được
+## 3. Declaring a Minimal `pom.xml` That Can Run Tests
 
-Tạo `hello-maven/pom.xml`:
+Create `hello-maven/pom.xml`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -123,20 +123,20 @@ Tạo `hello-maven/pom.xml`:
 </project>
 ```
 
-Đọc từng thành phần theo tác dụng thực tế:
+Reading each element by its practical effect:
 
-- `groupId:artifactId:version` là **tọa độ Maven** của artifact, ở đây `dev.study:hello-maven:1.0.0-SNAPSHOT`. `SNAPSHOT` biểu thị phiên bản đang phát triển.
-- `<packaging>jar</packaging>` quy định sản phẩm chính là JAR; với cấu hình này tên mặc định là `hello-maven-1.0.0-SNAPSHOT.jar`.
-- `maven.compiler.release=17` yêu cầu Compiler Plugin biên dịch theo ngôn ngữ/API Java 17 (phải chạy với một JDK hỗ trợ release này).
-- `project.build.sourceEncoding=UTF-8` xác định cách đọc mã nguồn, quan trọng khi có chuỗi tiếng Việt trong Java.
-- Dependency `org.junit.jupiter:junit-jupiter` cung cấp API và thành phần chạy kiểm thử JUnit Jupiter. `scope=test` làm nó sẵn có khi biên dịch/chạy test, không biến JUnit thành dependency runtime của ứng dụng.
-- `maven-compiler-plugin` xử lý biên dịch; `maven-surefire-plugin` tìm và chạy unit test trong phase `test`. Ghim phiên bản plugin giúp cách build ổn định hơn giữa các môi trường.
+- `groupId:artifactId:version` are the **Maven coordinates** of the artifact, here `dev.study:hello-maven:1.0.0-SNAPSHOT`. `SNAPSHOT` denotes a version under active development.
+- `<packaging>jar</packaging>` specifies that the main artifact is a JAR; with this configuration, the default name is `hello-maven-1.0.0-SNAPSHOT.jar`.
+- `maven.compiler.release=17` tells the Compiler Plugin to compile targeting Java 17 language/APIs (must run with a JDK that supports this release).
+- `project.build.sourceEncoding=UTF-8` sets source file encoding, important when Java strings contain Vietnamese characters.
+- The `org.junit.jupiter:junit-jupiter` dependency provides the JUnit Jupiter API and test engine. `scope=test` makes it available when compiling/running tests without turning JUnit into a runtime dependency of the application.
+- `maven-compiler-plugin` handles compilation; `maven-surefire-plugin` discovers and runs unit tests in the `test` phase. Pinning plugin versions keeps builds more consistent across environments.
 
-**Phân biệt:** `<dependencies>` là thư viện mà mã ứng dụng/test dùng; `<build><plugins>` là công cụ Maven thực thi trong quá trình build. Chỉ khai báo JUnit nhưng không có mã `@Test` thì Maven không tự tạo ra bài kiểm thử.
+**Distinction:** `<dependencies>` are libraries used by application/test code; `<build><plugins>` are Maven tools executed during the build. Declaring JUnit alone without writing `@Test` code will not cause Maven to generate tests automatically.
 
-## 4. Viết mã nguồn chính trong `src/main/java`
+## 4. Writing Main Source Code in `src/main/java`
 
-Tạo `src/main/java/dev/study/maven/WelcomeService.java`:
+Create `src/main/java/dev/study/maven/WelcomeService.java`:
 
 ```java
 package dev.study.maven;
@@ -151,9 +151,9 @@ public final class WelcomeService {
 }
 ```
 
-Lớp này có một trách nhiệm cụ thể: tạo thông điệp chào. `name.isBlank()` kiểm tra chuỗi chỉ gồm khoảng trắng; `name.strip()` bỏ khoảng trắng ở đầu/cuối. Cả hai có sẵn trên Java 17. Điều kiện `name == null || name.isBlank()` an toàn vì toán tử `||` không gọi vế phải khi `name` là `null`.
+This class has one specific responsibility: creating a greeting message. `name.isBlank()` checks for whitespace-only strings; `name.strip()` trims leading and trailing whitespace. Both are available in Java 17. The condition `name == null || name.isBlank()` is safe because the `||` operator does not evaluate the right-hand side when `name` is `null`.
 
-Tạo `src/main/java/dev/study/maven/App.java`:
+Create `src/main/java/dev/study/maven/App.java`:
 
 ```java
 package dev.study.maven;
@@ -170,9 +170,9 @@ public final class App {
 }
 ```
 
-`App` là điểm bắt đầu chương trình, còn quy tắc tạo lời chào ở `WelcomeService`. Tách phần logic ra một lớp độc lập giúp test không phải khởi động cả ứng dụng hoặc chặn/đọc `System.out` để kiểm tra kết quả.
+`App` is the program entry point, while the greeting logic resides in `WelcomeService`. Separating logic into an independent class lets tests verify behavior without starting the whole application or capturing `System.out`.
 
-Tại thư mục gốc `hello-maven`, chạy:
+From the `hello-maven` root directory, run:
 
 ```bash
 mvn compile
@@ -180,7 +180,7 @@ java -cp target/classes dev.study.maven.App
 java -cp target/classes dev.study.maven.App Lan
 ```
 
-Hai lệnh `java` lần lượt in đúng:
+The two `java` commands print, respectively:
 
 ```text
 Xin chào, Maven!
@@ -190,13 +190,13 @@ Xin chào, Maven!
 Xin chào, Lan!
 ```
 
-`mvn compile` tạo `target/classes/dev/study/maven/WelcomeService.class` và `App.class`. Tham số `-cp target/classes` báo Java tìm lớp đã biên dịch ở đâu; sau đó `dev.study.maven.App` là **tên lớp đầy đủ**, gồm `package` và tên lớp. `compile` chưa biên dịch/chạy mã trong `src/test/java`.
+`mvn compile` generates `target/classes/dev/study/maven/WelcomeService.class` and `App.class`. The `-cp target/classes` argument tells Java where to find compiled classes; `dev.study.maven.App` is the **fully qualified class name**, consisting of `package` and class name. `compile` does not compile or run code in `src/test/java`.
 
-Nếu không thấy được dấu tiếng Việt trong terminal Windows, hãy kiểm tra cấu hình bảng mã hiển thị của terminal; điều đó khác với lỗi biên dịch hoặc sai giá trị chuỗi trong Java.
+If Vietnamese diacritics do not display properly in a Windows terminal, check your terminal's character encoding settings; that is distinct from a compilation error or an incorrect string value in Java.
 
-## 5. Viết kiểm thử trong `src/test/java` bằng JUnit 5
+## 5. Writing Tests in `src/test/java` with JUnit 5
 
-Tạo `src/test/java/dev/study/maven/WelcomeServiceTest.java`:
+Create `src/test/java/dev/study/maven/WelcomeServiceTest.java`:
 
 ```java
 package dev.study.maven;
@@ -228,35 +228,35 @@ class WelcomeServiceTest {
 }
 ```
 
-Đây là một lớp kiểm thử **độc lập và có thể chạy được** với `pom.xml` đã khai báo:
+This is a **standalone, runnable** test class for the declared `pom.xml`:
 
-- `@Test` đánh dấu phương thức kiểm thử.
-- `assertEquals(expected, actual)` so sánh **kết quả mong đợi** với giá trị thật.
-- `assertThrows(IllegalArgumentException.class, action)` kiểm tra hành động phải ném đúng loại ngoại lệ; nếu không ném, kiểm thử thất bại.
-- Kiểm thử trường hợp bình thường (`"  Lan  "`) và trường hợp biên (`null`, chuỗi trắng), vì kiểm tra một đầu vào đúng thôi chưa đủ.
-- Không cần viết `public static void main` trong test. JUnit/Surefire tìm và thực thi phương thức có `@Test`.
+- `@Test` marks a test method.
+- `assertEquals(expected, actual)` compares the **expected result** against the actual value.
+- `assertThrows(IllegalArgumentException.class, action)` verifies that the action throws the specified exception type; if it does not throw, the test fails.
+- Tests both the normal case (`"  Lan  "`) and edge cases (`null`, blank string), because testing only one valid input is not enough.
+- You do not write `public static void main` in tests. JUnit/Surefire discovers and executes methods annotated with `@Test`.
 
-Tên `WelcomeServiceTest` tuân theo mẫu Surefire nhận diện mặc định (`*Test`). Tên tùy ý như `WelcomeServiceCheck` có thể không được chọn nếu bạn chưa đổi cấu hình tìm test. Tên tệp `.java` và các khai báo `package` trong ví dụ phải khớp với sơ đồ thư mục.
+The name `WelcomeServiceTest` follows Surefire's default test discovery pattern (`*Test`). Arbitrary names like `WelcomeServiceCheck` may not be picked up unless you change the test discovery configuration. The `.java` filenames and `package` declarations in the example must match the directory tree.
 
-Chạy tại thư mục chứa `pom.xml`:
+Run from the directory containing `pom.xml`:
 
 ```bash
 mvn clean test
 ```
 
-Maven sẽ dọn `target`, biên dịch mã chính, biên dịch mã test, rồi chạy **3 bài kiểm thử**. Khi các phép khẳng định đúng, log cho biết cả ba đã đạt và kết thúc bằng `BUILD SUCCESS` (các dòng khác phụ thuộc môi trường). Báo cáo thường ở `target/surefire-reports/`, ví dụ `dev.study.maven.WelcomeServiceTest.txt` và tệp XML tương ứng.
+Maven will clean `target`, compile main code, compile test code, and then run **3 tests**. When all assertions pass, the log reports all three passing and ends with `BUILD SUCCESS` (other lines depend on the environment). Reports are typically written to `target/surefire-reports/`, such as `dev.study.maven.WelcomeServiceTest.txt` and the corresponding XML file.
 
-Để chỉ chạy lớp này khi dự án có nhiều test:
+To run only this class when a project has many tests:
 
 ```bash
 mvn -Dtest=WelcomeServiceTest test
 ```
 
-Chỉ định `-Dtest` là bộ lọc riêng của Surefire. Nó không biến code ở `src/test/java` thành mã ứng dụng và không làm thay đổi JAR chính.
+Passing `-Dtest` is a Surefire-specific filter. It does not turn code in `src/test/java` into application code and does not alter the main JAR.
 
-## 6. Maven nối mã nguồn và test với nhau bằng cách nào?
+## 6. How Does Maven Connect Main Source Code and Tests?
 
-Khi chạy `mvn test`, Maven đi qua những phase chính của **default lifecycle** theo thứ tự:
+When you run `mvn test`, Maven steps through the main phases of the **default lifecycle** in order:
 
 ```text
 process-resources
@@ -267,68 +267,68 @@ process-test-resources
       |
   test-compile             (src/test/java -> target/test-classes)
       |
-     test                  (Surefire chạy bài kiểm thử)
+     test                  (Surefire runs tests)
 ```
 
-Các bước xử lý resources là nơi Maven sao chép tài nguyên nếu chúng tồn tại. Trong lúc biên dịch test, test có thể tham chiếu lớp chính đã nằm trong `target/classes`. Trong lúc chạy test, classpath bao gồm lớp chính, lớp test và thư viện có phạm vi thích hợp (bao gồm dependency `test` như JUnit).
+The resource processing steps are where Maven copies resources if they exist. During test compilation, tests can reference main classes already located in `target/classes`. During test execution, the classpath includes main classes, test classes, and libraries of the appropriate scopes (including `test`-scoped dependencies like JUnit).
 
-Sự phụ thuộc theo hướng này có ý nghĩa:
+This one-way dependency has important implications:
 
-- **Mã chính không nên phụ thuộc ngược vào mã test.** Nếu trong `src/main/java` bạn import `org.junit.jupiter.api.Test`, cấu hình `scope=test` khiến mã chính không có JUnit ở compile classpath và có thể báo lỗi.
-- **Test được biên dịch riêng.** `mvn compile` có thể thành công dù test chứa lỗi cú pháp; `mvn test` mới phát hiện lỗi ở giai đoạn `test-compile`.
-- **Test thất bại làm build thất bại.** Khi Surefire báo lỗi, các phase sau như `package` trong cùng lần chạy bình thường sẽ không tiếp tục.
-- **Bài test không nằm trong JAR chính.** `src/test/java` và JUnit có nhiệm vụ bảo vệ chất lượng sản phẩm, không phải mã chức năng để phân phối.
+- **Main code must not depend back on test code.** If you import `org.junit.jupiter.api.Test` inside `src/main/java`, `scope=test` keeps JUnit off the main compile classpath and will cause a compile error.
+- **Tests are compiled separately.** `mvn compile` can succeed even if tests contain syntax errors; only `mvn test` catches errors at the `test-compile` phase.
+- **Failing tests fail the build.** When Surefire reports failures, subsequent phases like `package` in the same normal run do not proceed.
+- **Tests are not included in the main JAR.** `src/test/java` and JUnit exist to protect product quality, not as functional code to distribute.
 
-Cần phân biệt **biên dịch test** với **chạy test**: trước khi chạy, Java test cũng phải chuyển thành bytecode. Lỗi import, kiểu dữ liệu hoặc cú pháp ở test có thể khiến build dừng ngay tại `test-compile`, chưa tới bước thực thi JUnit.
+Distinguish **compiling tests** from **running tests**: before running, Java test code must also be compiled to bytecode. Import, type, or syntax errors in tests can halt the build at `test-compile` before JUnit even executes.
 
-## 7. Đóng gói và chạy chương trình từ JAR
+## 7. Packaging and Running the Program from the JAR
 
-Chạy:
+Run:
 
 ```bash
 mvn clean package
 ```
 
-Trong một dự án `jar` như ví dụ, lệnh này dọn kết quả cũ, biên dịch mã chính, biên dịch và chạy unit test, rồi tạo:
+In a `jar` project like this example, the command cleans old outputs, compiles main code, compiles and runs unit tests, and then generates:
 
 ```text
 target/hello-maven-1.0.0-SNAPSHOT.jar
 ```
 
-Dùng công cụ `jar` thuộc JDK để xem nội dung:
+Use the JDK's `jar` tool to inspect its contents:
 
 ```bash
 jar tf target/hello-maven-1.0.0-SNAPSHOT.jar
 ```
 
-Trong danh sách tệp cần có `dev/study/maven/App.class` và `dev/study/maven/WelcomeService.class`. `WelcomeServiceTest.class` thường **không có** trong JAR chính vì lớp đó thuộc cây `src/test/java`.
+The listing should include `dev/study/maven/App.class` and `dev/study/maven/WelcomeService.class`. `WelcomeServiceTest.class` is normally **absent** from the main JAR because that class lives under `src/test/java`.
 
-Chạy ứng dụng trực tiếp từ JAR:
+Run the application directly from the JAR:
 
 ```bash
 java -cp target/hello-maven-1.0.0-SNAPSHOT.jar dev.study.maven.App Hoa
 ```
 
-Kết quả:
+Output:
 
 ```text
 Xin chào, Hoa!
 ```
 
-Lệnh `java -cp ... dev.study.maven.App` chỉ định rõ lớp chính. **Không mặc định dùng `java -jar`** cho POM trên: JAR thông thường chưa có thuộc tính `Main-Class` trong manifest. Nếu muốn chạy bằng `java -jar`, phải cấu hình manifest cho lớp chính và giải quyết classpath hoặc cách đóng gói thư viện runtime ngoài JDK nếu có.
+`java -cp ... dev.study.maven.App` explicitly specifies the main class. **Do not assume `java -jar` works out of the box** for the POM above: a plain JAR does not yet have a `Main-Class` attribute in its manifest. If you want to run via `java -jar`, you must configure the manifest for the main class and handle the classpath or packaging for any external runtime libraries if present.
 
-Nếu dùng `mvn package` mà chưa `clean`, tệp cũ trong `target` có thể còn đó sau một lần build thất bại. Khi muốn đối chiếu sản phẩm với một lần build xác định, dùng `mvn clean package` và chỉ tin kết quả khi lệnh trả về thành công.
+If you run `mvn package` without `clean`, stale files in `target` may remain from a previous failed build. When comparing outputs against a specific build, use `mvn clean package` and only trust the artifact when the command returns success.
 
-## 8. Tài nguyên chính và tài nguyên test khi dự án lớn hơn
+## 8. Main Resources and Test Resources as Projects Grow
 
-Mã Java không phải là thứ duy nhất Maven quản lý. Giả sử bạn thêm hai tệp:
+Java code is not the only thing Maven manages. Suppose you add two files:
 
 ```text
 src/main/resources/banner.txt
 src/test/resources/input-name.txt
 ```
 
-Nội dung minh họa:
+Illustrative contents:
 
 ```text
 # src/main/resources/banner.txt
@@ -340,9 +340,9 @@ Chào mừng đến với ứng dụng
 Lan
 ```
 
-Maven sẽ sao chép tài nguyên ứng dụng vào `target/classes/banner.txt` và tài nguyên test vào `target/test-classes/input-name.txt`. Code có thể nạp chúng từ **classpath** bằng `getResourceAsStream("/banner.txt")` hoặc `getResourceAsStream("/input-name.txt")` ở thời điểm thích hợp. File test resource thường không nằm trong JAR chính; file main resource thường được đưa vào JAR chính.
+Maven copies application resources to `target/classes/banner.txt` and test resources to `target/test-classes/input-name.txt`. Code can load them from the **classpath** via `getResourceAsStream("/banner.txt")` or `getResourceAsStream("/input-name.txt")` at the appropriate time. Test resource files are normally excluded from the main JAR; main resource files are normally included in the main JAR.
 
-Ví dụ phương thức kiểm thử sau chỉ là **đoạn thêm vào bên trong lớp `WelcomeServiceTest`**, không phải một chương trình độc lập. Để dùng, thêm các import `java.io.InputStream`, `java.nio.charset.StandardCharsets` và `assertNotNull`:
+The following test method example is **a snippet added inside the `WelcomeServiceTest` class**, not a standalone program. To use it, add imports for `java.io.InputStream`, `java.nio.charset.StandardCharsets`, and `assertNotNull`:
 
 ```java
 @Test
@@ -357,52 +357,52 @@ void readsTestResourceFromClasspath() throws Exception {
 }
 ```
 
-Phương thức này chạy khi đã có `src/test/resources/input-name.txt` như mô tả và nằm trong lớp test từ mục 5. Đọc bằng classpath khiến ví dụ ít phụ thuộc vào thư mục làm việc của IDE hay terminal. Nếu tài nguyên không tồn tại, `getResourceAsStream` trả `null`; `assertNotNull` làm test thất bại với lý do rõ ràng.
+This method runs once `src/test/resources/input-name.txt` exists as described and is placed in the test class from section 5. Reading from the classpath makes the example far less dependent on the working directory of an IDE or terminal. If the resource does not exist, `getResourceAsStream` returns `null`, and `assertNotNull` fails the test with a clear reason.
 
-## 9. Vòng lặp viết mã và kiểm thử có kiểm soát
+## 9. A Controlled Write-and-Test Loop
 
-Một vòng thực hành hữu ích:
+A useful practice loop:
 
-1. **Viết yêu cầu qua test.** Chẳng hạn tên có khoảng trắng đầu/cuối vẫn phải tạo lời chào đúng; ghi điều đó bằng `assertEquals`.
-2. **Chạy `mvn test`.** Nếu logic chưa có, sẽ có lỗi biên dịch hoặc test thất bại. Đọc thông báo thay vì bỏ qua.
-3. **Viết mã đủ để test đạt.** Sửa `WelcomeService`, sau đó chạy lại `mvn test`.
-4. **Cải tiến mã nhưng giữ hành vi.** Đặt tên rõ ràng, tách trách nhiệm, chạy test lần nữa.
-5. **Chạy `mvn clean package`** khi cần xác nhận cả bước đóng gói và thu được JAR mới.
+1. **Express the requirement as a test.** For example, a name with leading/trailing spaces must still produce the right greeting; write that with `assertEquals`.
+2. **Run `mvn test`.** If the logic does not exist yet, there will be a compile error or test failure. Read the message instead of ignoring it.
+3. **Write just enough code to pass the test.** Update `WelcomeService`, then rerun `mvn test`.
+4. **Refactor code while preserving behavior.** Use clear names, separate responsibilities, and run tests again.
+5. **Run `mvn clean package`** when you need to confirm packaging as well and obtain a fresh JAR.
 
-Có thể thử một lỗi có chủ ý: tạm đổi kỳ vọng của `trimsSpacesBeforeGreeting` thành `"Xin chào, Mai!"`, nhưng vẫn truyền `"  Lan  "`. Khi chạy `mvn test`, JUnit báo giá trị expected/actual không khớp; Maven kết thúc bằng `BUILD FAILURE`. Khôi phục kỳ vọng về `"Xin chào, Lan!"` rồi chạy lại; test phải xanh. Đây là cách xác nhận test thực sự có khả năng bắt lỗi.
+You can try an intentional failure: temporarily change the expectation in `trimsSpacesBeforeGreeting` to `"Xin chào, Mai!"`, while still passing `"  Lan  "`. When running `mvn test`, JUnit reports an expected/actual mismatch and Maven ends with `BUILD FAILURE`. Restore the expectation to `"Xin chào, Lan!"` and rerun; the tests should turn green. This confirms that the test actually catches regressions.
 
-Đừng dùng một test duy nhất để khẳng định toàn bộ ứng dụng đúng: kiểm thử đơn vị tập trung vào hợp đồng của từng phần nhỏ. Hành vi phụ thuộc cơ sở dữ liệu, mạng, file system hoặc nhiều thành phần kết hợp cần được kiểm thử thêm ở cấp thích hợp.
+Do not rely on a single unit test to claim the whole application is correct: unit tests focus on the contract of small units. Behavior involving databases, networking, the file system, or multiple collaborating components must also be tested at the appropriate level.
 
-## 10. Các lỗi thường gặp và cách tự chẩn đoán
+## 10. Common Errors and Self-Diagnosis
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Fix |
 | --- | --- | --- |
-| `mvn: command not found` hoặc không nhận diện `mvn` | Maven chưa cài hoặc chưa có trên `PATH` | Kiểm tra cài đặt, mở terminal mới, chạy `mvn -version` |
-| `release version 17 not supported` | Maven đang dùng JDK cũ | Kiểm tra `mvn -version`, `JAVA_HOME` và cấu hình JDK của IDE |
-| `package dev.study.maven does not exist` hoặc không thấy lớp | Sai `package`, import, đường dẫn hay nguồn biên dịch | Đối chiếu package/tên lớp và vị trí tệp dưới `src/main/java` |
-| `package org.junit.jupiter.api does not exist` | JUnit chưa ở test classpath, khai báo dependency sai hoặc đặt test trong `src/main/java` | Kiểm tra `pom.xml`, `scope=test` và `src/test/java` |
-| Maven thành công nhưng không chạy test nào | Tên lớp không khớp mẫu Surefire, thiếu `@Test`, plugin/cấu hình JUnit không phù hợp | Đặt `*Test.java`, dùng `org.junit.jupiter.api.Test`, kiểm tra phiên bản Surefire |
-| `Tests run: 3, Failures: 1` | Kết quả thật khác kỳ vọng | Mở `target/surefire-reports`, đọc tên test và expected/actual |
-| `ClassNotFoundException` khi gọi `java` | Classpath hoặc tên lớp đầy đủ sai, chưa biên dịch | Dùng `mvn compile`, kiểm tra `target/classes` và lệnh `-cp` |
-| `no main manifest attribute` khi gọi `java -jar` | JAR chưa khai báo `Main-Class` | Chạy theo `java -cp ... dev.study.maven.App` hoặc cấu hình manifest |
-| Không tải được JUnit/plugin | Mạng, proxy, repository hoặc local cache gặp vấn đề | Kiểm tra log, cấu hình Maven `settings.xml` và khả năng truy cập repository |
-| Test trong IDE đạt nhưng Maven không đạt | IDE và CLI dùng JDK/cấu hình hoặc working directory khác nhau | So sánh JDK và chạy `mvn clean test` tại thư mục chứa `pom.xml` |
+| `mvn: command not found` or `mvn` not recognized | Maven is not installed or not on `PATH` | Check installation, open a new terminal, run `mvn -version` |
+| `release version 17 not supported` | Maven is running with an older JDK | Check `mvn -version`, `JAVA_HOME`, and IDE JDK settings |
+| `package dev.study.maven does not exist` or class not found | Wrong `package`, import, path, or source root | Verify package/class names and file location under `src/main/java` |
+| `package org.junit.jupiter.api does not exist` | JUnit is not on test classpath, dependency misconfigured, or test placed in `src/main/java` | Check `pom.xml`, `scope=test`, and `src/test/java` |
+| Maven succeeds but runs zero tests | Class name does not match Surefire pattern, missing `@Test`, wrong JUnit plugin/config | Name `*Test.java`, use `org.junit.jupiter.api.Test`, check Surefire version |
+| `Tests run: 3, Failures: 1` | Actual result differs from expectation | Open `target/surefire-reports`, read the test name and expected/actual |
+| `ClassNotFoundException` when invoking `java` | Wrong classpath or fully qualified class name, not compiled yet | Run `mvn compile`, check `target/classes` and the `-cp` flag |
+| `no main manifest attribute` when invoking `java -jar` | JAR does not declare `Main-Class` | Run with `java -cp ... dev.study.maven.App` or configure the manifest |
+| Cannot download JUnit/plugins | Network, proxy, repository, or local cache issue | Inspect logs, Maven `settings.xml`, and repository reachability |
+| Tests pass in IDE but fail in Maven | IDE and CLI use different JDKs, settings, or working directories | Compare JDKs and run `mvn clean test` in the directory with `pom.xml` |
 
-**Đừng chữa lỗi kiểm thử bằng cách tắt kiểm thử.** `-DskipTests` thường bỏ qua bước chạy test nhưng vẫn biên dịch test; `-Dmaven.test.skip=true` có thể bỏ cả biên dịch test. Chúng hữu ích trong tình huống đặc biệt nhưng không được xem kết quả build là đã được kiểm chứng. Khi cần chạy kiểm thử trên CI, hãy để Maven thực thi test và dừng pipeline nếu test lỗi.
+**Do not "fix" failing tests by disabling tests.** `-DskipTests` usually skips executing tests while still compiling them; `-Dmaven.test.skip=true` can skip both compiling and running tests. They can be useful in special situations, but a build produced with skipped tests must not be considered verified. When running tests in CI, let Maven execute tests and stop the pipeline if tests fail.
 
-## 11. Bài thực hành tự kiểm tra
+## 11. Self-Check Practice Exercises
 
-Hoàn thành các việc sau bằng cách chỉnh trực tiếp dự án trong bài:
+Complete the following by directly modifying the project in this lesson:
 
-1. Thêm kiểm thử cho `messageFor(" Minh ")` và dự đoán chuỗi trả về. Khi chạy, kết quả đúng là `"Xin chào, Minh!"`.
-2. Thêm kiểm thử cho chuỗi rỗng `""` bằng `assertThrows`. Chú ý nó phải bị từ chối giống chuỗi chỉ có khoảng trắng.
-3. Chạy `mvn compile`, kiểm tra `target/classes` rồi chạy `mvn test`; giải thích vì sao chỉ lệnh sau mới chứng minh các kiểm thử đã đạt.
-4. Chạy `mvn clean package`, kiểm tra JAR và chạy `App` từ JAR bằng classpath; so sánh với chạy từ `target/classes`.
-5. Chỉ sửa một giá trị expected để test thất bại, đọc báo cáo Surefire rồi sửa lại; xác nhận `mvn clean package` chỉ thành công sau khi test được khôi phục.
+1. Add a test for `messageFor(" Minh ")` and predict the returned string. When executed, the correct result is `"Xin chào, Minh!"`.
+2. Add a test for an empty string `""` using `assertThrows`. Note that it must be rejected just like a whitespace-only string.
+3. Run `mvn compile`, inspect `target/classes`, and then run `mvn test`; explain why only the second command proves that the tests passed.
+4. Run `mvn clean package`, inspect the JAR, and run `App` from the JAR via classpath; compare with running from `target/classes`.
+5. Change one expected value to make a test fail, read the Surefire report, and then fix it back; confirm `mvn clean package` only succeeds after the test is restored.
 
-Bạn đã nắm đúng cấu trúc Maven khi có thể nhìn vào một tệp và biết nó thuộc **mã chính**, **mã kiểm thử**, **tài nguyên** hay **đầu ra build**; đồng thời biết lệnh nào biên dịch, lệnh nào thực thi test và khi nào có thể tin rằng JAR mới được tạo từ mã đã qua kiểm thử.
+You have mastered Maven's structure when you can look at any file and identify whether it belongs to **main code**, **test code**, **resources**, or **build output**, while knowing which command compiles, which runs tests, and when you can trust that a new JAR was built from tested code.
 
-## 12. Nguồn tra cứu
+## 12. References
 
 - [Maven — Standard Directory Layout](https://maven.apache.org/guides/introduction/introduction-to-the-standard-directory-layout.html)
 - [Maven — Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html)

@@ -1,61 +1,61 @@
-# Phương thức dài và lớp tập trung quá nhiều trách nhiệm
+# Long Methods and Classes Carrying Too Many Responsibilities
 
-Một yêu cầu tưởng nhỏ: “Đơn hàng từ 500.000 VND được miễn phí giao hàng”. Người phát triển mở `CheckoutManager.checkout()` để sửa một điều kiện, nhưng phương thức này còn kiểm tra đầu vào, duyệt sản phẩm, tính tiền, ghi dữ liệu và gửi email. Trong cùng lớp còn có chức năng hủy đơn, xuất báo cáo CSV, đối soát thanh toán và quản lý thông báo. Muốn chắc việc sửa phí vận chuyển không làm hỏng chức năng khác, người phát triển phải hiểu nhiều phần không liên quan và chạy một bộ kiểm thử rất rộng.
+A seemingly small request: "Orders from 500,000 VND get free shipping." A developer opens `CheckoutManager.checkout()` to change one condition, only to find the method also validates input, iterates over products, computes totals, persists data, and sends emails. Inside the same class live order cancellation, CSV report export, payment reconciliation, and notification management. To be sure that changing the shipping fee will not break other features, the developer must understand many unrelated parts and run a very broad test suite.
 
-Hai dấu hiệu thường xuất hiện cùng nhau là **phương thức dài (*Long Method*)** và **lớp ôm quá nhiều trách nhiệm (*Large Class* hoặc *God Class*)**. Chúng là những *code smell* — tín hiệu thiết kế có thể cần xem xét — chứ không tự động chứng minh chương trình có lỗi. Một phương thức dài có thể giải quyết một thuật toán gắn kết rõ ràng; một lớp lớn có thể là mô hình hợp lý nếu các hành vi cùng phục vụ một bất biến. Điều cần điều tra là **mã khó hiểu và khó thay đổi vì đang trộn những trách nhiệm khác nhau hay không**.
+Two symptoms that often appear together are **Long Method** and **Large Class** (or **God Class**). They are *code smells* — design signals that may warrant inspection — rather than automatic proof that the program has a bug. A long method might solve a cohesive, clear algorithm; a large class might be a reasonable model if its behaviors all serve a single invariant. What needs investigating is **whether the code is hard to understand and change because it mixes different responsibilities**.
 
-Bài thuộc chương **Mùi mã** của module `CODE_QUALITY_FUNDAMENTALS`, với mục tiêu hiểu những đặc điểm giúp mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Chúng ta sẽ đi từ một ví dụ Java, nhận diện trách nhiệm, cải thiện theo từng bước và kiểm tra những rủi ro khi refactor.
+This lesson belongs to the **Code Smells** chapter of the `CODE_QUALITY_FUNDAMENTALS` module, aiming to understand the properties that make source code **reliable, understandable, and easy to change**. We will walk through a Java example, identify responsibilities, improve it step by step, and examine refactoring risks.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Nhận diện dấu hiệu của Long Method, Large Class và God Class mà không lệ thuộc máy móc vào số dòng.
-- Phân biệt **độ dài** với **độ phức tạp nhận thức**, **số lượng phương thức** với **số lý do thay đổi**.
-- Xác định các trách nhiệm, bất biến dữ liệu và tác dụng phụ đang bị trộn.
-- Dùng các kỹ thuật như **Extract Method**, **Extract Class**, **Move Method** và đặt tên theo nghiệp vụ đúng lúc.
-- Bảo vệ hành vi bằng test trước khi di chuyển logic, đặc biệt ở các ranh giới dữ liệu, tiền và trạng thái.
-- Tránh phân rã quá mức thành nhiều helper, interface hoặc lớp chuyển tiếp không mang thêm ý nghĩa.
+- Recognize signs of Long Method, Large Class, and God Class without mechanically relying on line count.
+- Distinguish **length** from **cognitive complexity**, and **method count** from **number of reasons to change**.
+- Identify mixed responsibilities, data invariants, and side effects.
+- Apply techniques such as **Extract Method**, **Extract Class**, **Move Method**, and domain-aligned naming at the right moment.
+- Protect behavior with tests before moving logic, especially at data, money, and state boundaries.
+- Avoid over-decomposing into many helpers, interfaces, or forwarding classes that add no meaning.
 
-## 1. “Mùi mã” là lời mời điều tra, không phải bản án
+## 1. A "Code Smell" Is an Invitation to Investigate, Not a Verdict
 
-Một bộ phân tích mã có thể cảnh báo: “Phương thức này dài 120 dòng” hoặc “Lớp này có 40 phương thức”. Cảnh báo giúp người bảo trì biết nơi nên xem kỹ, nhưng **số dòng không tự nói được đoạn mã có sai, có khó đọc hay cần refactor ngay không**.
+A code analyzer might warn: "This method is 120 lines long" or "This class has 40 methods." The warning helps maintainers see where to look closely, yet **line count alone does not tell whether code is wrong, hard to read, or needs immediate refactoring**.
 
-So sánh hai trường hợp:
+Compare two cases:
 
-- Một phương thức 100 dòng chứa bảng ánh xạ có tên rõ, không có tác dụng phụ, được kiểm thử ổn định và rất hiếm thay đổi.
-- Một phương thức 35 dòng lồng nhiều điều kiện, gọi database trong vòng lặp, thay đổi đối tượng dùng chung rồi gửi thông báo; chỉ cần sửa một nhánh đã dễ gây lỗi hồi quy.
+- A 100-line method containing a clearly named mapping table, no side effects, stable tests, and very rare changes.
+- A 35-line method with nested conditions, database calls inside a loop, mutations to shared objects, and notification sending; editing a single branch easily causes regressions.
 
-Trường hợp thứ hai có thể đáng ưu tiên hơn dù ngắn hơn nhiều.
+The second case may deserve higher priority despite being much shorter.
 
-Một code smell hữu ích khi gợi ra câu hỏi cụ thể: **Nếu ngày mai quy tắc giao hàng thay đổi, tôi phải hiểu và sửa những phần nào?** Nếu một yêu cầu hẹp liên tục buộc nhóm chạm tới nhiều trách nhiệm không liên quan, đó là bằng chứng mạnh hơn một ngưỡng dòng cố định.
+A code smell is useful when it prompts a concrete question: **If shipping rules change tomorrow, which parts must I understand and edit?** If a narrow requirement repeatedly forces the team to touch multiple unrelated responsibilities, that is stronger evidence than a fixed line-count threshold.
 
-### Ba mức cần phân biệt
+### Three Levels to Distinguish
 
-| Hiện tượng | Quan sát | Cần điều tra gì? |
+| Phenomenon | Observation | What to Investigate? |
 | --- | --- | --- |
-| **Long Method** | Một phương thức có nhiều bước, nhánh, biến tạm hoặc tác dụng phụ | Các bước có cùng một nhiệm vụ rõ nghĩa không? |
-| **Large Class** | Một lớp có nhiều trường, phương thức hoặc dòng mã | Những thành phần có cùng một lý do thay đổi không? |
-| **God Class** | Một lớp biết quá nhiều về nhiều miền và điều phối/triển khai gần như mọi việc | Có nhiều trách nhiệm độc lập đang tập trung tại một nơi không? |
+| **Long Method** | A method with many steps, branches, temporary variables, or side effects | Do the steps serve one clear, cohesive task? |
+| **Large Class** | A class with many fields, methods, or lines of code | Do those members share one reason to change? |
+| **God Class** | A class knowing too much about multiple domains and orchestrating/implementing almost everything | Are multiple independent responsibilities concentrated in one place? |
 
-Một lớp lớn chưa chắc là God Class. Một lớp 200 dòng với các thao tác nhất quán cho cùng một kiểu dữ liệu có thể dễ duy trì hơn một lớp 70 dòng gọi tới sáu registry tổng quát. Mục tiêu là **gắn kết (*cohesion*) cao và phụ thuộc (*coupling*) hợp lý**, không phải đạt số file nhỏ hay lớn tùy ý.
+A large class is not necessarily a God Class. A 200-line class with consistent operations on the same data type can be easier to maintain than a 70-line class calling six generic registries. The goal is **high cohesion and appropriate coupling**, not hitting an arbitrary small or large file count.
 
-## 2. Nhận diện Long Method qua chi phí hiểu và sửa
+## 2. Recognizing Long Method by Comprehension and Modification Cost
 
-Một phương thức dễ hiểu thường có một mục đích có thể mô tả bằng tên rõ. Những dấu hiệu sau cho thấy phương thức có thể đang làm nhiều việc hơn cần thiết:
+An easy-to-understand method typically has one purpose describable by a clear name. The following signs suggest a method may be doing more work than necessary:
 
-1. **Phải cuộn qua nhiều màn hình để thấy kết quả cuối**, trong khi có nhiều bước độc lập.
-2. **Nhiều biến tạm sống lâu**, đổi giá trị hoặc được sử dụng ở những phần cách xa nhau.
-3. **Nhiều mức lồng nhau** của `if`, `for`, `try` hoặc các nhánh điều kiện phủ định.
-4. **Trộn logic tính toán với I/O**, ví dụ vừa tính phí, vừa gọi API, vừa ghi database, vừa gửi email.
-5. **Nhiều mức trừu tượng trong cùng một đoạn**, như câu “xác nhận đơn hàng” đặt cạnh chi tiết “đọc dòng JDBC tiếp theo”.
-6. **Khó kiểm thử một quy tắc riêng** vì chỉ có thể gọi toàn bộ luồng dài.
-7. **Một sửa đổi nhỏ kéo theo việc hiểu nhiều mã không liên quan**, làm tăng rủi ro sửa nhầm.
-8. **Thêm tính năng bằng cách nối thêm một khối `if` lớn**, thay vì xác định đúng khái niệm đang thay đổi.
+1. **Having to scroll across multiple screens to see the final result**, while containing multiple independent steps.
+2. **Many long-lived temporary variables** that change value or are used in distant parts of the method.
+3. **Deep nesting** of `if`, `for`, `try`, or negated conditional branches.
+4. **Mixing computation logic with I/O**, such as computing fees, calling APIs, writing to the database, and sending emails together.
+5. **Multiple levels of abstraction in the same block**, such as "confirm order" right next to "read next JDBC row".
+6. **Hard to test one specific rule** because you can only invoke the entire long flow.
+7. **A small edit forces understanding lots of unrelated code**, increasing the risk of accidental breakage.
+8. **Adding features by appending another large `if` block**, instead of identifying the changing concept.
 
-Không nên coi mọi dấu hiệu là lỗi. Một thuật toán duyệt cây có nhiều bước liên tiếp nhưng gắn kết tốt có thể tự nhiên dài. Vấn đề là **chi phí nhận thức và phạm vi tác động**, không đơn thuần số dòng.
+Do not treat every sign as a defect. A tree-traversal algorithm with many sequential, cohesive steps can naturally be long. The issue is **cognitive cost and blast radius**, not line count alone.
 
-### Mức trừu tượng trộn lẫn
+### Mixed Abstraction Levels
 
-Đoạn sau nằm trong một phương thức điều phối nghiệp vụ:
+The following snippet sits inside a business orchestration method:
 
 ```java
 boolean eligible = subtotalVnd >= 500_000L;
@@ -66,63 +66,63 @@ while (resultSet.next()) {
 mailer.sendReceipt(...);
 ```
 
-“Đủ điều kiện”, “bind tham số SQL”, “đọc ResultSet” và “gửi biên nhận” nằm ở **những mức khái niệm khác nhau**. Nếu đưa chi tiết SQL xuống repository và phép tính vào quy tắc miền, phần điều phối có thể diễn đạt luồng nghiệp vụ rõ ràng hơn.
+"Eligible", "bind SQL parameter", "read ResultSet", and "send receipt" sit at **different conceptual levels**. Moving SQL details down to a repository and the calculation into a domain rule lets the orchestration layer express the business flow clearly.
 
-Tuy nhiên, chuyển một dòng `preparedStatement.setLong(...)` sang một lớp tên `GenericDatabaseCommandExecutor` không tự tạo cải tiến. Ranh giới chỉ có ích khi lớp mới có **trách nhiệm và hợp đồng rõ**.
+However, moving one line `preparedStatement.setLong(...)` into a class named `GenericDatabaseCommandExecutor` does not create improvement on its own. A boundary is only helpful when the new class has a **clear responsibility and contract**.
 
-## 3. Nhận diện lớp quá nhiều trách nhiệm qua “lý do phải sửa”
+## 3. Recognizing an Overloaded Class via "Reasons to Change"
 
-Hãy tưởng tượng một lớp tên `OrderManager` chứa các phương thức:
+Imagine a class named `OrderManager` containing these methods:
 
 ```java
 class OrderManager {
-    void createOrder(...) { /* kiểm tra giỏ, tính giá, lưu đơn */ }
-    void cancelOrder(...) { /* cập nhật trạng thái, trả lại tồn kho */ }
-    void sendReceipt(...) { /* định dạng và gửi email */ }
-    void exportOrdersToCsv(...) { /* định dạng CSV và ghi tệp */ }
-    void syncPaymentProvider(...) { /* giao tiếp API thanh toán */ }
-    void rebuildSearchIndex(...) { /* cập nhật chỉ mục tìm kiếm */ }
+    void createOrder(...) { /* validate cart, compute price, save order */ }
+    void cancelOrder(...) { /* update status, restore inventory */ }
+    void sendReceipt(...) { /* format and send email */ }
+    void exportOrdersToCsv(...) { /* format CSV and write file */ }
+    void syncPaymentProvider(...) { /* communicate with payment API */ }
+    void rebuildSearchIndex(...) { /* update search index */ }
 }
 ```
 
-Đây là mã minh họa về **phân bố trách nhiệm**, không phải một class biên dịch nguyên xi vì các tham số `...` chưa được định nghĩa.
+This is illustrative code about **responsibility distribution**, not a class that compiles verbatim since `...` parameters are undefined.
 
-Để nhận diện lớp quá tải, thử hỏi: “Những sự kiện nào khiến lớp này phải thay đổi?”
+To identify an overloaded class, try asking: "What events cause this class to change?"
 
-| Yêu cầu thay đổi | Phần trong `OrderManager` bị ảnh hưởng | Chủ sở hữu kiến thức |
+| Change Request | Affected Part in `OrderManager` | Knowledge Owner |
 | --- | --- | --- |
-| Đổi ngưỡng miễn phí giao hàng | Tính phí/định giá | Chính sách giá |
-| Đổi mẫu email | `sendReceipt` | Trình bày/thông báo |
-| Đổi định dạng CSV | `exportOrdersToCsv` | Xuất báo cáo |
-| Đổi giao thức cổng thanh toán | `syncPaymentProvider` | Tích hợp thanh toán |
-| Đổi trạng thái hủy đơn | `cancelOrder` | Vòng đời đơn hàng |
-| Đổi cách đánh chỉ mục | `rebuildSearchIndex` | Tìm kiếm |
+| Change free-shipping threshold | Fee/pricing calculation | Pricing policy |
+| Change email template | `sendReceipt` | Presentation/notifications |
+| Change CSV format | `exportOrdersToCsv` | Reporting export |
+| Change payment gateway protocol | `syncPaymentProvider` | Payment integration |
+| Change cancellation status rules | `cancelOrder` | Order lifecycle |
+| Change indexing strategy | `rebuildSearchIndex` | Search |
 
-Nếu những thay đổi này thường **độc lập**, nhưng đều phải sửa và kiểm thử một lớp lớn, lớp có nhiều lý do thay đổi không liên quan. Đây là một cách vận dụng tư duy *Single Responsibility Principle* (SRP): mỗi thành phần nên có một **lý do thay đổi có tính gắn kết**, không phải “chỉ được có một phương thức”.
+If these changes are usually **independent**, yet all require editing and testing one large class, the class has multiple unrelated reasons to change. This is one way to apply *Single Responsibility Principle* (SRP) thinking: each component should have one **cohesive reason to change**, not "only one method allowed".
 
-### Dấu hiệu Large/God Class thường gặp
+### Common Large/God Class Signs
 
-- Có nhiều nhóm trường chỉ phục vụ một vài phương thức khác nhau, ví dụ `mailClient` chỉ dùng ở `sendReceipt`, `csvWriter` chỉ dùng ở `exportOrders`.
-- Có nhiều phương thức không chia sẻ cùng bất biến hoặc dữ liệu miền.
-- Một thay đổi ở một tính năng làm lớp phải biên dịch, review hoặc test lại những phần khác.
-- Lớp biết chi tiết nhiều thư viện và hạ tầng: SQL, HTTP, SMTP, định dạng file.
-- Constructor nhận một danh sách phụ thuộc dài vì lớp làm quá nhiều việc.
-- Tên lớp rất rộng như `Manager`, `Processor`, `Helper`, `Util` nhưng chức năng thực tế trải rộng.
-- Các phương thức liên tục truyền đi nhiều biến/đối tượng chỉ để vượt qua phần logic không liên quan.
+- Groups of fields serving only a few different methods, e.g. `mailClient` used only in `sendReceipt`, `csvWriter` used only in `exportOrders`.
+- Multiple methods sharing neither invariants nor domain data.
+- A change in one feature forces recompiling, reviewing, or retesting unrelated parts of the class.
+- The class knows details of many libraries and infrastructure layers: SQL, HTTP, SMTP, file formats.
+- The constructor takes a long list of dependencies because the class does too much.
+- Very broad class names like `Manager`, `Processor`, `Helper`, `Util` with sprawling actual behavior.
+- Methods constantly pass around many variables/objects just to carry them past unrelated logic.
 
-Tên `Manager` hoặc nhiều dependency **chỉ là tín hiệu**, không phải kết luận. Một application service có nhiệm vụ điều phối nhiều hệ thống có thể hợp lý nếu nó không tự ôm chi tiết từng hệ thống. Cần xét lớp có **ra quyết định và thực hiện mọi việc** hay chỉ **điều phối hợp đồng đã tách rõ**.
+A `Manager` name or many dependencies **is only a signal**, not a verdict. An application service coordinating several systems can be reasonable if it does not implement each system's details itself. Examine whether the class **makes every decision and does all the work** or simply **orchestrates clearly separated contracts**.
 
-## 4. Ví dụ Java: một phương thức checkout đang làm quá nhiều
+## 4. Java Example: A Checkout Method Doing Too Much
 
-Giả sử hệ thống bán hàng có những quy tắc đơn giản:
+Suppose a retail system has simple rules:
 
-- Mã đơn và email không được rỗng.
-- Giỏ phải có ít nhất một mặt hàng; SKU không rỗng, số lượng dương, đơn giá VND không âm.
-- Tạm tính bằng tổng `quantity × unitPriceVnd`; phát hiện tràn số.
-- Khách VIP hoặc giỏ từ 500.000 VND được miễn phí giao hàng; trường hợp còn lại phí 25.000 VND.
-- Lưu đơn trước, sau đó gửi biên nhận. Nếu bước lưu thất bại, không gửi biên nhận.
+- Order ID and email must not be blank.
+- The cart must have at least one item; SKU must not be blank, quantity positive, unit price in VND non-negative.
+- Subtotal equals the sum of `quantity × unitPriceVnd`; detect overflow.
+- VIP customers or carts from 500,000 VND get free shipping; otherwise the fee is 25,000 VND.
+- Save the order first, then send the receipt. If saving fails, do not send the receipt.
 
-Mô hình dữ liệu và hai hợp đồng I/O:
+Data model and two I/O contracts:
 
 ```java
 import java.util.List;
@@ -152,7 +152,7 @@ interface ReceiptSender {
 }
 ```
 
-Phiên bản đầu tập trung phần lớn logic vào một phương thức:
+The initial version concentrates most logic into a single method:
 
 ```java
 import java.util.Objects;
@@ -219,26 +219,26 @@ final class CheckoutManager {
 }
 ```
 
-Đoạn mã có thể hoạt động đúng với yêu cầu giả định. Nhưng để hiểu `checkout`, người đọc phải chuyển qua ít nhất bốn nhóm công việc:
+The code may work correctly for the assumed requirements. Yet to understand `checkout`, readers must switch across at least four groups of work:
 
-1. Kiểm tra thông tin đầu vào.
-2. Kiểm tra từng mặt hàng và tính tạm tính.
-3. Áp dụng chính sách phí vận chuyển.
-4. Lưu và gửi biên nhận.
+1. Validating header input.
+2. Validating each item and computing the subtotal.
+3. Applying the shipping fee policy.
+4. Saving and sending the receipt.
 
-Đây là dấu hiệu ứng viên **Extract Method/Extract Class**, chưa phải bằng chứng phải lập tức tạo bốn mươi lớp. Một bước tốt là **đặt tên rõ cho phần tính toán và tách phần thuần túy khỏi I/O**, đồng thời giữ thứ tự xử lý như cũ.
+This is a candidate signal for **Extract Method/Extract Class**, not proof that forty classes must be created immediately. A good step is **naming the calculation clearly and separating pure calculation from I/O**, while keeping the processing order unchanged.
 
-### Vấn đề testability nhìn từ ví dụ
+### Testability Issues Seen in the Example
 
-Nếu muốn kiểm tra ngưỡng 499.999/500.000 VND, test phải gọi `checkout` và cung cấp `OrderStore`, `ReceiptSender`. Điều này vẫn có thể thực hiện bằng fake, nhưng phép tính giá có thể đáng được kiểm thử như một quy tắc độc lập.
+To test the 499,999 / 500,000 VND threshold, a test has to call `checkout` and supply `OrderStore` and `ReceiptSender`. While doable with fakes, pricing calculation likely deserves testing as an independent rule.
 
-Nếu sửa chính sách phí, hàm hiện phải được đọc chung với luồng email và lưu dữ liệu. Khi tính giá phức tạp hơn (khuyến mãi, thuế, vùng giao hàng), phương thức sẽ tiếp tục dài ra.
+When changing the fee policy, the function currently has to be read alongside the email and persistence flow. As pricing grows more complex (promotions, taxes, delivery zones), the method will continue to expand.
 
-## 5. Bắt đầu bằng Extract Method nhỏ và có tên nghiệp vụ
+## 5. Start with Small, Domain-Named Extract Method
 
-**Extract Method** là đưa một đoạn mã làm nhiệm vụ rõ ràng vào phương thức riêng, rồi gọi phương thức đó từ chỗ cũ.
+**Extract Method** moves a code block doing a clear task into its own method, then calls that method from the original location.
 
-Thay vì viết:
+Instead of writing:
 
 ```java
 long shippingFeeVnd;
@@ -249,7 +249,7 @@ if (vip || subtotalVnd >= 500_000L) {
 }
 ```
 
-ta có thể có:
+we can have:
 
 ```java
 private static final long FREE_SHIPPING_THRESHOLD_VND = 500_000L;
@@ -263,27 +263,27 @@ private static long shippingFeeVnd(boolean vip, long subtotalVnd) {
 }
 ```
 
-Dòng sử dụng trở thành:
+The call site becomes:
 
 ```java
 long feeVnd = shippingFeeVnd(input.vip(), subtotalVnd);
 ```
 
-Tên hàm cho biết **điều gì được tính**; hằng cho biết **ý nghĩa của ngưỡng**. Đây có thể là đủ nếu logic chỉ sử dụng tại một nơi và chưa có lý do thay đổi độc lập.
+The method name tells **what is being computed**; the constants tell **the meaning of the threshold**. This may be enough if the logic is only used in one place and has no independent reason to change yet.
 
-### Một extraction có ích thường có ba đặc điểm
+### A Useful Extraction Typically Has Three Traits
 
-- Đoạn được trích có **đầu vào và kết quả có thể giải thích**, không buộc người đọc biết biến mutable ở xa.
-- Tên phương thức mô tả **khái niệm hoặc ý định**, không chỉ `doStep2`, `processData`.
-- Phần gọi trở nên đọc được như các bước của bài toán, trong khi chi tiết ở tầng dưới có trách nhiệm riêng.
+- The extracted block has **explainable inputs and output**, without forcing readers to know distant mutable variables.
+- The method name describes a **concept or intent**, not just `doStep2` or `processData`.
+- The caller reads like the steps of the problem, while lower-level details have their own responsibility.
 
-Ví dụ, `validateCartItems` có nghĩa hơn `helper1`. Nhưng nếu đưa một khối 5 dòng vào `calculatePartA` rồi thêm `calculatePartB` chỉ để hạ số dòng, mã có thể khó theo dõi hơn.
+For example, `validateCartItems` carries more meaning than `helper1`. Yet moving a 5-line block into `calculatePartA` and adding `calculatePartB` just to lower line count can make the code harder to follow.
 
-## 6. Tách phần định giá khi nó có lý do thay đổi riêng
+## 6. Extract Pricing When It Has Its Own Reason to Change
 
-Nếu quy tắc tính giá có khả năng phát triển độc lập (thay ngưỡng, thêm chương trình thành viên hoặc thuế), một lớp nhỏ theo nghiệp vụ có thể hữu ích.
+If pricing rules are likely to evolve independently (changing thresholds, adding loyalty tiers or taxes), a small domain-aligned class can be helpful.
 
-Định nghĩa kết quả có tên:
+Define a named result:
 
 ```java
 record CheckoutTotals(
@@ -293,7 +293,7 @@ record CheckoutTotals(
 ) {}
 ```
 
-Lớp chịu trách nhiệm kiểm tra các mặt hàng và tính phí:
+A class responsible for validating items and calculating fees:
 
 ```java
 import java.util.List;
@@ -340,13 +340,13 @@ final class CartPricing {
 }
 ```
 
-Lớp này **không gọi database, email hoặc đồng hồ hệ thống**. Với cùng đầu vào và không có trạng thái ngoại vi, nó trả cùng kết quả hoặc ném cùng loại lỗi đã xác định. Vì vậy, các ca 499.999/500.000 VND hoặc tràn số có thể được kiểm thử cục bộ.
+This class **does not call a database, email, or system clock**. Given the same input and no external state, it returns the same result or throws the same defined error type. Hence cases like 499,999 / 500,000 VND or overflow can be tested locally.
 
-Không cần bắt `CartPricing` thực thi mọi thứ liên quan đến đơn hàng. Nó không nên biết cách gửi email, bắt lỗi JDBC hoặc xử lý retry của giao thức thanh toán. Tên và trách nhiệm đi cùng nhau.
+Do not force `CartPricing` to handle everything related to orders. It should not know how to send emails, catch JDBC errors, or handle payment protocol retries. Naming and responsibility go together.
 
-### Chuyển dữ liệu có cấu trúc, tránh trích phương thức nhận quá nhiều tham số
+### Pass Structured Data, Avoid Extracting Methods with Too Many Parameters
 
-Một dấu hiệu extraction chưa tốt:
+A sign of a poor extraction:
 
 ```java
 long calculate(
@@ -363,13 +363,13 @@ long calculate(
 }
 ```
 
-Nếu các tham số cùng thuộc một khái niệm ổn định, có thể dùng một kiểu dữ liệu miền với tên và bất biến phù hợp. Tuy nhiên, **đừng tạo một “context” chứa toàn bộ trạng thái hệ thống** chỉ để tránh danh sách tham số: `Map<String, Object>` hoặc `GenericContext` thường che mất hợp đồng và lỗi truyền nhầm.
+If parameters belong to a stable concept, you can use a domain data type with an appropriate name and invariants. However, **do not create a "context" holding all system state** just to avoid parameter lists: `Map<String, Object>` or `GenericContext` often obscures the contract and hides mispassed-argument bugs.
 
-Trong ví dụ định giá, `List<CartItem>` và `boolean vip` đã mô tả đủ dữ liệu đầu vào; `CheckoutTotals` giúp trả ba giá trị liên quan mà không cần mutable output parameters.
+In the pricing example, `List<CartItem>` and `boolean vip` sufficiently describe the inputs; `CheckoutTotals` returns three related values without mutable output parameters.
 
-## 7. Phương thức điều phối sau khi tách trách nhiệm
+## 7. The Orchestrating Method After Extracting Responsibilities
 
-`CheckoutService` có thể giữ trách nhiệm **điều phối một lần tạo đơn**, trong khi chi tiết tính giá nằm ở `CartPricing`:
+`CheckoutService` can keep the responsibility of **orchestrating a single order creation**, while pricing details live in `CartPricing`:
 
 ```java
 import java.util.Objects;
@@ -417,56 +417,56 @@ final class CheckoutService {
 }
 ```
 
-Ở phiên bản mới, người đọc có thể thấy **trình tự nghiệp vụ** ngay trong `checkout`:
+In the new version, readers can see the **business sequence** directly inside `checkout`:
 
 ```text
-Kiểm tra thông tin bắt buộc
+Validate required information
           |
           v
-Định giá giỏ hàng
+Price the cart
           |
           v
-Tạo biên nhận
+Build receipt
           |
           v
-Lưu biên nhận
+Save receipt
           |
           v
-Gửi thông báo
+Send notification
           |
           v
-Trả kết quả
+Return result
 ```
 
-Lợi ích không chỉ là ít dòng hơn. Mỗi thành phần có một lý do thay đổi dễ giải thích:
+The benefit is not merely fewer lines. Each component has an easily explainable reason to change:
 
-- `CartPricing`: quy tắc tính tiền và kiểm tra dòng hàng.
-- `CheckoutService`: thứ tự điều phối quy trình checkout.
-- `OrderStore`: hợp đồng lưu trữ.
-- `ReceiptSender`: hợp đồng gửi biên nhận.
+- `CartPricing`: money calculation rules and line-item validation.
+- `CheckoutService`: orchestration order of the checkout flow.
+- `OrderStore`: persistence contract.
+- `ReceiptSender`: receipt-sending contract.
 
-**Lưu ý:** ví dụ chưa giải quyết yêu cầu phân tán “lưu và gửi email phải cùng thành công hoặc cùng thất bại”. Nếu `store.save` đã ghi thành công mà `sender.send` thất bại, đơn vẫn có thể đã được lưu dù người gọi nhận exception. Điều này đã tồn tại ở bản cũ. Chỉ tách lớp **không tự sửa vấn đề tính nhất quán**; cần quyết định nghiệp vụ riêng và cơ chế phù hợp như outbox/idempotency khi có yêu cầu. Không được âm thầm thay hành vi trong một refactor được mô tả là “chỉ đổi cấu trúc”.
+**Note:** the example does not solve the distributed requirement "saving and sending email must succeed together or fail together". If `store.save` succeeds and `sender.send` fails, the order may already be saved even though the caller receives an exception. This existed in the old version as well. Merely splitting classes **does not automatically fix consistency issues**; a separate business decision and suitable mechanism like outbox/idempotency are needed when required. Never silently alter behavior in a refactoring described as "structure-only".
 
-## 8. Từ Large Class tới các thành phần có tính gắn kết
+## 8. From Large Class to Cohesive Components
 
-Khi một lớp gồm nhiều nhóm phương thức ít liên quan, **Extract Class** có thể đưa một nhóm dữ liệu và hành vi có cùng lý do thay đổi sang thành phần riêng.
+When a class contains multiple loosely related method groups, **Extract Class** can move a group of data and behavior sharing a reason to change into its own component.
 
-Ví dụ lớp `OrderManager` ban đầu kiêm tính giá, xuất file và gửi thông báo. Có thể tổ chức lại theo ranh giới:
+For instance, the original `OrderManager` handled pricing, file export, and notifications. It could be reorganized along boundaries:
 
-| Trách nhiệm | Thành phần có thể sở hữu | Điều cần giữ rõ |
+| Responsibility | Potential Owning Component | What to Keep Clear |
 | --- | --- | --- |
-| Tính tạm tính, phí, giảm giá | `CartPricing` hoặc `OrderPricingPolicy` | Quy tắc tiền và làm tròn |
-| Điều phối checkout | `CheckoutService` | Thứ tự, lỗi và kết quả |
-| Lưu/truy vấn đơn | `OrderStore` / `OrderRepository` | Hợp đồng dữ liệu, transaction |
-| Tạo nội dung CSV | `OrderCsvExporter` | Header, escaping, encoding |
-| Gửi biên nhận | `ReceiptSender` | Hợp đồng gửi, lỗi và retry |
-| Hủy và chuyển trạng thái đơn | `OrderLifecycleService` hoặc mô hình `Order` | Chuyển trạng thái và bất biến |
+| Subtotal, fees, discounts | `CartPricing` or `OrderPricingPolicy` | Money rules and rounding |
+| Checkout orchestration | `CheckoutService` | Sequence, errors, and outcome |
+| Save/query orders | `OrderStore` / `OrderRepository` | Data contract, transactions |
+| Generate CSV content | `OrderCsvExporter` | Headers, escaping, encoding |
+| Send receipts | `ReceiptSender` | Sending contract, errors, and retries |
+| Cancel and transition order status | `OrderLifecycleService` or `Order` model | State transitions and invariants |
 
-Đây là **phân tích ví dụ**, không phải kiến trúc bắt buộc cho mọi ứng dụng. Nếu lớp chỉ có hai phương thức tính giá nhỏ và không có yêu cầu thay đổi độc lập, thêm một `PricingFactory`, `PricingRegistry` và `AbstractPricingHandler` có thể khiến hệ thống khó hiểu hơn.
+This is an **illustrative analysis**, not a mandatory architecture for every application. If a class only has two small pricing methods and no independent change requirements, adding a `PricingFactory`, `PricingRegistry`, and `AbstractPricingHandler` can make the system harder to understand.
 
-### Tập trung theo lý do thay đổi, không phải ép từng động từ vào một lớp
+### Group by Reason to Change, Not by Forcing Every Verb Into a Class
 
-Một phản ứng quá mức có thể là:
+An overreaction might look like:
 
 ```text
 ValidateOrderService
@@ -478,57 +478,57 @@ SendReceiptService
 CheckoutCoordinatorService
 ```
 
-Nếu mỗi service chỉ chứa một lời gọi chuyển tiếp, người đọc phải mở nhiều file để hiểu một quy trình đơn giản. Sự phân tách tốt cần **ranh giới có ý nghĩa**, không chỉ chia số dòng.
+If each service only contains a forwarding call, readers must open many files to understand one simple workflow. Good decomposition needs **meaningful boundaries**, not just splitting line counts.
 
-Một lớp `CartPricing` có thể sở hữu nhiều phép toán giá liên quan, vì chúng có thể chia sẻ quy tắc làm tròn, đơn vị tiền và bất biến. Không nhất thiết tách `addLineTotals` và `checkShippingThreshold` thành hai dịch vụ độc lập khi chúng cùng thay đổi và không có phụ thuộc riêng.
+One `CartPricing` class can own several related pricing operations because they may share rounding rules, currency units, and invariants. There is no need to split `addLineTotals` and `checkShippingThreshold` into two independent services when they change together and have no separate dependencies.
 
-## 9. Tính gắn kết và phụ thuộc: kiểm tra sau khi tách
+## 9. Cohesion and Coupling: Checking After Extraction
 
-Hai khái niệm giúp đánh giá kết quả refactor:
+Two concepts help evaluate refactoring results:
 
-**Cohesion (tính gắn kết):** các phương thức và dữ liệu trong cùng thành phần có phục vụ một khái niệm/mục đích chung không?
+**Cohesion:** do the methods and data inside a component serve a shared concept/purpose?
 
-**Coupling (mức phụ thuộc):** để thay đổi hoặc kiểm thử thành phần này, phải hiểu và tác động bao nhiêu thành phần khác?
+**Coupling:** to change or test this component, how many other components must be understood and affected?
 
-Ví dụ `CartPricing` có tính gắn kết tương đối rõ: dữ liệu đầu vào là mặt hàng và thông tin VIP, đầu ra là các số tiền. Nó không cần phụ thuộc SMTP hay SQL.
+For example, `CartPricing` has relatively clear cohesion: inputs are cart items and VIP status, outputs are money amounts. It needs no SMTP or SQL dependencies.
 
-Một `CheckoutService` vẫn phụ thuộc `OrderStore` và `ReceiptSender`, nhưng phụ thuộc ở **cấp hợp đồng**, vì nó phải điều phối việc lưu và gửi. Một điều phối viên có nhiều phụ thuộc không nhất thiết là God Class nếu nó không tự triển khai chi tiết của từng adapter.
+`CheckoutService` still depends on `OrderStore` and `ReceiptSender`, but depends at the **contract level**, because it must orchestrate saving and sending. An orchestrator with multiple dependencies is not necessarily a God Class if it does not implement each adapter's details itself.
 
-Cách đánh giá thực dụng:
+A pragmatic evaluation:
 
-- Khi đổi định dạng email, có cần sửa `CartPricing` không?
-- Khi đổi quy tắc phí, có cần sửa adapter JDBC không?
-- Khi đổi nhà cung cấp gửi email, có cần sửa công thức tiền không?
-- Khi thêm cột CSV, có cần sửa quy trình checkout không?
-- Khi chạy test phí tại ngưỡng, có phải khởi động database không?
+- When email formatting changes, does `CartPricing` need editing?
+- When fee rules change, does the JDBC adapter need editing?
+- When the email provider changes, does the money formula need editing?
+- When adding a CSV column, does the checkout flow need editing?
+- When running fee threshold tests, must a database be started?
 
-Nếu câu trả lời đa số là **không**, ranh giới có thể đã cải thiện sự độc lập. Nhưng cũng cần tránh tạo quá nhiều tầng trừu tượng khiến mỗi thay đổi nhỏ phải sửa thêm factory, registry và cấu hình.
+If most answers are **no**, the boundaries have likely improved independence. Yet also avoid creating so many abstraction layers that every small change requires editing a factory, registry, and configuration.
 
-## 10. Rủi ro khi refactor: giữ nguyên hành vi trước khi cải tiến thiết kế
+## 10. Refactoring Risks: Preserve Behavior Before Improving Design
 
-Chia một phương thức dài có thể làm thay đổi hành vi không chủ ý, dù mục tiêu chỉ là “dễ đọc hơn”.
+Splitting a long method can unintentionally alter behavior, even when the goal is merely "easier to read".
 
-Những điểm rủi ro trong ví dụ checkout:
+Risk areas in the checkout example:
 
-1. **Thứ tự validation:** trường hợp vừa thiếu email vừa có item sai trước đây báo lỗi email trước; nếu đổi thứ tự, kết quả lỗi quan sát được thay đổi.
-2. **Điều kiện biên:** `>= 500_000` khác `> 500_000`.
-3. **Số học:** `Math.addExact` và `Math.multiplyExact` báo lỗi tràn số; thay thành toán tử thường có thể tạo giá trị sai.
-4. **Tác dụng phụ:** `store.save` phải xảy ra trước `sender.send` theo hợp đồng hiện tại.
-5. **Thời điểm lỗi:** input sai hoặc phép tính sai phải bị từ chối trước khi ghi dữ liệu.
-6. **Bản chất collection:** sao chép, sắp xếp hoặc lọc lại giỏ hàng có thể đổi thứ tự hoặc nội dung.
-7. **Transaction và retry:** di chuyển lệnh qua ranh giới transaction hoặc đổi cách bắt exception có thể làm thay đổi tính nhất quán.
+1. **Validation order:** a case missing both email and having an invalid item previously reported the email error first; changing order alters the observable error result.
+2. **Boundary conditions:** `>= 500_000` differs from `> 500_000`.
+3. **Arithmetic:** `Math.addExact` and `Math.multiplyExact` report overflow; replacing them with regular operators can produce wrong values.
+4. **Side effects:** `store.save` must occur before `sender.send` under the current contract.
+5. **Failure timing:** invalid input or invalid calculation must be rejected before writing data.
+6. **Collection nature:** copying, sorting, or re-filtering the cart can alter order or contents.
+7. **Transactions and retries:** moving calls across transaction boundaries or changing exception catching can alter consistency.
 
-Một refactor an toàn cần xác định **hành vi hiện hành** trước khi sửa. Nếu phát hiện hành vi cũ thực sự là lỗi, có thể sửa, nhưng nên coi đó là **thay đổi chức năng riêng** với test và đánh giá tác động tương ứng.
+A safe refactoring requires identifying **current behavior** before editing. If old behavior is found to actually be a bug, it can be fixed, but should be treated as a **separate functional change** with corresponding tests and impact assessment.
 
-### Đừng thay exception thành giá trị mặc định vô tình
+### Do Not Accidentally Turn Exceptions Into Default Values
 
-Ví dụ khi `CartPricing` phát hiện giá âm, nó từ chối đơn. Nếu một helper mới “tiện tay” dùng `Math.max(0, price)`, việc sửa tên và tách code đã lặng lẽ biến dữ liệu không hợp lệ thành giá 0. Đó không còn là refactor thuần cấu trúc.
+For example, when `CartPricing` detects a negative price, it rejects the order. If a new helper "conveniently" uses `Math.max(0, price)`, renaming and splitting code has quietly turned invalid data into a zero price. That is no longer a pure structural refactoring.
 
-Với nghiệp vụ tiền và quyền truy cập, giữ chính xác ý nghĩa lỗi thường quan trọng hơn việc giảm số nhánh.
+For money and access-control logic, preserving exact error semantics is usually more important than reducing branch count.
 
-## 11. Viết test đặc tả trước khi di chuyển logic
+## 11. Write Characterization Tests Before Moving Logic
 
-Một bộ test nhỏ có thể bảo vệ những quy tắc quan trọng. Ví dụ JUnit 5 cho `CartPricing`:
+A small test suite can protect critical rules. JUnit 5 example for `CartPricing`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -576,9 +576,9 @@ class CartPricingTest {
 }
 ```
 
-Test này chứng minh các điều kiện **trên tập đã thử**, không khẳng định mọi trạng thái nghiệp vụ đều được bao phủ. Có thể bổ sung test đơn giá âm, SKU rỗng, tổng nhiều dòng tràn và đầu vào null.
+These tests prove the conditions **for the tested set**, not that every business state is covered. Additional tests can be added for negative unit prices, blank SKUs, multi-line subtotal overflow, and null inputs.
 
-Khi chuyển từ `CheckoutManager` sang `CheckoutService`, test theo hành vi của quy trình nên giữ vai trò kiểm tra trình tự I/O:
+When migrating from `CheckoutManager` to `CheckoutService`, workflow behavioral tests should retain the role of verifying I/O sequence:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -646,69 +646,69 @@ class CheckoutServiceTest {
 }
 ```
 
-Các test dùng fake/lambda để quan sát hành vi, không phụ thuộc database hoặc hệ thống email thật. Chúng **không thay thế integration test** cho transaction, lưu trữ và giao thức gửi. Khi thay đổi ranh giới dữ liệu hoặc xử lý lỗi, phải kiểm tra thêm ở mức phù hợp.
+These tests use fakes/lambdas to observe behavior without depending on a real database or email system. They **do not replace integration tests** for transactions, persistence, and delivery protocols. When changing data boundaries or error handling, additional verification at the appropriate level is required.
 
-### Test tính tương đương giữa phiên bản cũ và mới
+### Equivalence Testing Between Old and New Versions
 
-Có thể chạy cả `CheckoutManager` và `CheckoutService` với cùng đầu vào và fake riêng, rồi so sánh `Receipt` và chuỗi sự kiện. Với một tập đầu vào tiêu biểu, việc này giúp nhận ra sự khác biệt ngoài ý muốn. Tuy nhiên, nếu cả hai triển khai cùng chứa một lỗi nghiệp vụ, phép so sánh tương đương không thể phát hiện lỗi đó; vẫn cần test dựa trên yêu cầu.
+You can run both `CheckoutManager` and `CheckoutService` with the same inputs and separate fakes, then compare `Receipt` and event sequences. On a representative input set, this helps catch unintended differences. However, if both implementations share a business bug, equivalence comparison cannot detect that bug; requirement-based tests are still needed.
 
-## 12. Kỹ thuật refactor cho phương thức dài: chọn đúng công cụ
+## 12. Refactoring Techniques for Long Methods: Choosing the Right Tool
 
-| Kỹ thuật | Khi nên cân nhắc | Rủi ro cần chú ý |
+| Technique | When to Consider | Risks to Watch For |
 | --- | --- | --- |
-| **Extract Method** | Một khối có ý định riêng và đầu vào/đầu ra rõ | Tên chung chung, truyền quá nhiều biến, giấu side effect |
-| **Introduce/Extract Parameter Object** | Nhiều tham số cùng một khái niệm hoặc luôn đi chung | Tạo “context” quá rộng, mutable và thiếu validation |
-| **Replace Temp with Query** | Biến tạm chỉ lưu một kết quả thuần túy có tên rõ | Tính lại nhiều lần gây tốn chi phí hoặc thay hành vi |
-| **Guard Clauses** | Các trường hợp loại trừ sớm làm giảm lồng nhau | Thứ tự điều kiện và exception có thể thay đổi |
-| **Split Phase** | Quy trình gồm các giai đoạn tự nhiên: parse → validate → compute | Làm thay đổi thứ tự tác dụng phụ hoặc mất trạng thái cần thiết |
-| **Extract Class** | Một nhóm phương thức và dữ liệu có lý do thay đổi riêng | Tăng phụ thuộc chéo, phá bất biến khi di chuyển dữ liệu |
-| **Move Method** | Hành vi sử dụng chủ yếu dữ liệu và quy tắc của thành phần khác | Vô tình mở rộng API nội bộ hoặc gây vòng phụ thuộc |
+| **Extract Method** | A block has a clear intent and clear inputs/outputs | Generic names, passing too many variables, hiding side effects |
+| **Introduce/Extract Parameter Object** | Several parameters share one concept or always travel together | Creating an overly broad, mutable "context" lacking validation |
+| **Replace Temp with Query** | A temporary variable merely holds a clearly named pure result | Repeated recomputation adding cost or changing behavior |
+| **Guard Clauses** | Early-exclusion cases reduce nesting | Condition ordering and exceptions may shift |
+| **Split Phase** | A workflow has natural stages: parse → validate → compute | Changing side-effect order or losing needed state |
+| **Extract Class** | A group of methods and data has its own reason to change | Increasing cross-dependencies, breaking invariants when moving data |
+| **Move Method** | Behavior mostly uses another component's data and rules | Accidentally widening internal APIs or creating circular dependencies |
 
-Đây là các kỹ thuật có thể phối hợp, không phải một chuỗi bắt buộc. Đôi khi chỉ cần đổi tên biến và dùng early return, không cần tạo thêm lớp.
+These techniques can be combined rather than forming a mandatory sequence. Sometimes renaming variables and using early returns is enough without adding new classes.
 
-### Bài toán “biến tạm” và phạm vi trạng thái
+### The "Temporary Variables" and State Scope Problem
 
-Một phương thức dài thường dùng các biến như `subtotal`, `discount`, `tax`, `fee`, `total`, `error` và `result`. Khi trích khối tính toán, nếu phải truyền 12 biến vào và ra, đó là dấu hiệu nên xem:
+A long method often uses variables like `subtotal`, `discount`, `tax`, `fee`, `total`, `error`, and `result`. When extracting a calculation block, having to pass 12 variables in and out is a sign to examine:
 
-- Các giá trị nào cùng thuộc một khái niệm như `CheckoutTotals`?
-- Có thể trả kết quả bất biến thay vì truyền mutable output không?
-- Có cần tách giai đoạn tính toán và giai đoạn lưu trữ không?
-- Có biến nào chỉ dùng vì các bước trước đang thay đổi trạng thái dùng chung không?
+- Which values belong to one concept like `CheckoutTotals`?
+- Can an immutable result be returned instead of passing mutable output parameters?
+- Do computation and persistence phases need separating?
+- Are some variables only used because earlier steps mutate shared state?
 
-Không nên “sửa” bằng cách chuyển mọi biến cục bộ thành field của class. Việc đó có thể tạo **trạng thái chia sẻ và lỗi đồng thời** khi service được nhiều request sử dụng.
+Do not "fix" this by turning every local variable into a class field. Doing so can create **shared state and concurrency bugs** when the service handles multiple requests.
 
-## 13. Refactor một lớp lớn: giữ bất biến và ranh giới sở hữu
+## 13. Refactoring a Large Class: Preserving Invariants and Ownership Boundaries
 
-Tách logic khỏi một lớp lớn đòi hỏi biết ai **sở hữu dữ liệu và đảm bảo tính nhất quán**. Ví dụ một lớp `Inventory` vừa quản lý số lượng, vừa tính phí giao hàng, vừa ghi log. Có thể tách định giá khỏi kho. Nhưng không nên tách thao tác trừ tồn kho thành ba lớp độc lập nếu chúng phải phối hợp nguyên tử để bảo vệ bất biến.
+Extracting logic out of a large class requires knowing who **owns the data and ensures consistency**. For example, an `Inventory` class manages quantities, computes shipping fees, and writes logs. Pricing can be separated from inventory. Yet deducting stock should not be split across three independent classes if they must coordinate atomically to protect invariants.
 
-Một quyết định sai:
+A wrong decision:
 
 ```text
-InventoryReader đọc số lượng còn lại
+InventoryReader reads remaining quantity
        |
        v
-InventoryPolicy quyết định có thể trừ
+InventoryPolicy decides deduction is possible
        |
        v
-InventoryWriter ghi số lượng mới
+InventoryWriter writes new quantity
 ```
 
-Nếu hai request chạy đồng thời, cả hai có thể cùng đọc “còn 1” rồi cùng quyết định thành công. Việc “chia trách nhiệm” không thay transaction hoặc cập nhật nguyên tử.
+If two requests run concurrently, both may read "1 remaining" and both decide to succeed. "Splitting responsibilities" does not replace transactions or atomic updates.
 
-Với những bất biến liên quan trạng thái dùng chung, cần cân nhắc:
+For invariants involving shared state, consider:
 
-- Giữ quyết định và cập nhật trong một ranh giới transaction hợp lý.
-- Dùng cập nhật có điều kiện hoặc khóa/phiên bản khi cần chống ghi đè cạnh tranh.
-- Tách phần tính toán thuần túy khỏi I/O **mà không phá một thao tác nguyên tử**.
-- Ghi rõ kết quả nào còn không chắc chắn khi phụ thuộc ngoài timeout.
+- Keeping decision and update within an appropriate transaction boundary.
+- Using conditional updates or locking/versioning when guarding against concurrent overwrites.
+- Separating pure calculation from I/O **without breaking an atomic operation**.
+- Clearly specifying which outcomes remain uncertain when external dependencies time out.
 
-Điểm đến của refactor là **phân quyền sở hữu rõ hơn**, không phải phân tán mọi bước thành các service độc lập rồi hy vọng trạng thái vẫn nhất quán.
+The destination of refactoring is **clearer ownership**, not scattering every step into independent services and hoping state stays consistent.
 
-## 14. Phương thức dài do điều kiện nghiệp vụ phức tạp: xử lý thế nào?
+## 14. Long Methods Caused by Complex Business Conditions: How to Handle?
 
-Không phải mọi phương thức dài đều nên chia nhỏ đơn giản theo độ dài. Đôi khi vấn đề là bảng quy tắc hoặc máy trạng thái.
+Not every long method should be split merely by length. Sometimes the issue is a rule table or state machine.
 
-Ví dụ:
+Example:
 
 ```java
 if (status == PENDING && paymentConfirmed) {
@@ -720,162 +720,162 @@ if (status == PENDING && paymentConfirmed) {
 }
 ```
 
-Nhiều nhánh có thể là dấu hiệu quy trình có **trạng thái và chuyển trạng thái** cần mô hình hóa. Một bảng chuyển trạng thái, enum hoặc phương thức theo hành vi nghiệp vụ có thể rõ hơn chia mỗi `if` thành `check1()`, `check2()`.
+Many branches may indicate the process has **states and transitions** needing modeling. A transition table, enum, or domain-behavior methods can be clearer than splitting every `if` into `check1()`, `check2()`.
 
-Khi điều kiện phụ thuộc nhiều chiều như vùng giao hàng, phân khúc khách hàng, ngày hiệu lực và sản phẩm, có thể dùng các chính sách chuyên biệt nếu chúng **thật sự thay đổi độc lập**. Nhưng đừng tạo rule engine động cho một vài điều kiện ổn định chỉ vì một phương thức đã dài.
+When conditions depend on multiple dimensions such as delivery region, customer tier, effective date, and product, specialized policies can be used if they **genuinely change independently**. Yet do not build a dynamic rule engine for a few stable conditions just because one method got long.
 
-Câu hỏi dẫn đường: “Người đọc đang gặp khó vì phải **nhớ nhiều điều kiện**, vì **quy tắc bị trộn**, hay vì **các quy tắc thực sự phức tạp**?” Mỗi nguyên nhân cần biện pháp khác nhau.
+Guiding question: "Are readers struggling because they must **remember too many conditions**, because **rules are mixed together**, or because **the rules themselves are genuinely complex**?" Each cause requires a different measure.
 
-## 15. Số dòng, complexity, coupling và churn: tín hiệu hỗ trợ
+## 15. Line Count, Complexity, Coupling, and Churn: Supporting Signals
 
-Các công cụ phân tích có thể chỉ ra:
+Analysis tools can report:
 
-- **Method length / số dòng:** phương thức có nhiều chi tiết cần đọc.
-- **Cyclomatic complexity:** số điểm quyết định của luồng điều khiển theo quy ước công cụ.
-- **Cognitive complexity / độ sâu lồng nhau:** dấu hiệu người đọc phải giữ nhiều ngữ cảnh.
-- **Class size / field count / dependency count:** lớp có phạm vi rộng hoặc nhiều yếu tố cần biết.
-- **Churn:** file/lớp thay đổi nhiều trong một khoảng thời gian.
-- **Lỗi hồi quy:** vùng mã thường xảy ra sự cố sau chỉnh sửa.
+- **Method length / line count:** the method has many details to read.
+- **Cyclomatic complexity:** number of independent control-flow decision points per the tool's convention.
+- **Cognitive complexity / nesting depth:** sign that readers must hold lots of context.
+- **Class size / field count / dependency count:** the class has broad scope or many elements to know.
+- **Churn:** a file/class changes often over a time window.
+- **Regression bugs:** code areas where incidents frequently follow edits.
 
-Không có ngưỡng “quá 30 dòng chắc chắn phải tách” phù hợp mọi dự án. Định nghĩa điểm complexity có thể khác giữa công cụ hoặc phiên bản. Những chỉ số này nên tạo **danh sách vị trí cần điều tra**, rồi kết hợp lịch sử thay đổi và rủi ro nghiệp vụ.
+There is no threshold like "over 30 lines must definitely be split" that fits all projects. Complexity score definitions can vary across tools or versions. These metrics should yield an **investigation candidate list**, then be combined with change history and business risk.
 
-Một bảng phân tích giả định:
+A hypothetical analysis table:
 
-| Thành phần | Dấu hiệu | Bối cảnh | Ưu tiên điều tra |
+| Component | Signal | Context | Investigation Priority |
 | --- | --- | --- | --- |
-| `CheckoutManager` | Nhiều trách nhiệm, sửa liên tục | Các thay đổi về phí, email, lưu trữ thường xung đột | Cao |
-| `CsvParser.parse` | 120 dòng, nhiều nhánh | Mã ổn định, nhiều test, ít lỗi | Cần đánh giá trước khi sửa |
-| `PaymentStateMachine` | Có nhiều trạng thái | Mô hình miền phức tạp thật, rủi ro cao | Cao dù không phải God Class |
-| `ReportFormatter` | Nhiều dòng tạo nội dung | Một trách nhiệm rõ, đầu vào/ra minh bạch | Không nhất thiết refactor |
+| `CheckoutManager` | Multiple responsibilities, edited constantly | Fee, email, and storage edits frequently conflict | High |
+| `CsvParser.parse` | 120 lines, many branches | Stable code, well tested, few bugs | Evaluate before changing |
+| `PaymentStateMachine` | Many states | Genuinely complex domain model, high risk | High even if not a God Class |
+| `ReportFormatter` | Many lines building output | One clear responsibility, transparent inputs/outputs | Not necessarily worth refactoring |
 
-**Các đánh giá trong bảng chỉ là ví dụ minh họa**, không phải kết quả đo một repository cụ thể.
+**Ratings in the table are illustrative examples only**, not measurements from a specific repository.
 
-Một kỹ thuật thực tế là chọn **điểm giao nhau giữa khó hiểu, hay thay đổi và có tác động lớn**, thay vì chỉ chọn file dài nhất.
+A practical technique is choosing **the intersection of hard to understand, frequently changing, and high impact**, rather than simply picking the longest file.
 
-## 16. Quy trình refactor an toàn theo từng bước
+## 16. Safe Step-by-Step Refactoring Process
 
-Khi cần cải thiện Long Method hoặc Large Class, có thể dùng quy trình sau:
+When a Long Method or Large Class needs improvement, you can use the following process:
 
-### Bước 1: Chọn một yêu cầu thay đổi cụ thể
+### Step 1: Pick a Concrete Change Requirement
 
-Ví dụ: “Đổi chính sách miễn phí giao hàng nhưng không thay cách lưu hoặc gửi email”. Đừng bắt đầu bằng việc xóa nguyên một lớp chỉ vì nó bị công cụ cảnh báo.
+For example: "Change the free-shipping policy without changing persistence or email sending." Do not start by deleting an entire class just because a tool flagged it.
 
-### Bước 2: Ghi lại hợp đồng và tác dụng phụ
+### Step 2: Document the Contract and Side Effects
 
-Liệt kê đầu vào hợp lệ, kết quả, exception, thứ tự I/O và bất biến. Nếu có transaction, xác định ranh giới transaction hiện tại. Với `CheckoutManager`, thứ tự “validate → calculate → save → send” là một phần cần chú ý.
+List valid inputs, outputs, exceptions, I/O order, and invariants. If transactions exist, identify current transaction boundaries. For `CheckoutManager`, the sequence "validate → calculate → save → send" is one part to watch.
 
-### Bước 3: Viết hoặc củng cố test đặc tả
+### Step 3: Write or Strengthen Characterization Tests
 
-Bảo vệ các trường hợp tại ngưỡng, đầu vào rỗng/âm, overflow, lỗi lưu và thứ tự tác dụng phụ. Nếu hành vi hiện tại có lỗi nhưng chưa có yêu cầu sửa, ghi lại vấn đề để tách thay đổi chức năng khỏi refactor.
+Protect cases at thresholds, empty/negative inputs, overflow, persistence errors, and side-effect ordering. If current behavior has a bug with no fix request yet, note the issue to separate functional changes from refactoring.
 
-### Bước 4: Trích phương thức có tên rõ
+### Step 4: Extract Clearly Named Methods
 
-Chọn một khối độc lập như `calculateShippingFeeVnd` hoặc `validateItems`. Kiểm tra đoạn trích có đưa vào quá nhiều biến hoặc phụ thuộc ẩn không.
+Pick an independent block such as `calculateShippingFeeVnd` or `validateItems`. Check whether the extracted snippet introduces too many variables or hidden dependencies.
 
-### Bước 5: Chỉ tách lớp khi có lý do thay đổi riêng
+### Step 5: Extract a Class Only When There Is an Independent Reason to Change
 
-Nếu tính giá tiếp tục phát triển và có thể kiểm thử độc lập, chuyển nó sang `CartPricing`. Nếu nó chỉ là phép so sánh hai dòng ổn định, có thể giữ một phương thức nhỏ trong lớp.
+If pricing continues to evolve and benefits from independent testing, move it to `CartPricing`. If it is just a stable two-line comparison, keeping a small method in the class may suffice.
 
-### Bước 6: Giữ và xác minh các ranh giới nhất quán
+### Step 6: Preserve and Verify Consistency Boundaries
 
-Không di chuyển lời gọi DB ra ngoài transaction, không tự đổi thứ tự gửi sự kiện và không nuốt lỗi chỉ để làm code ngắn. Với hoạt động I/O, bổ sung integration test khi cần.
+Do not move DB calls outside transactions, do not alter event-sending order, and do not swallow errors just to shorten code. For I/O operations, add integration tests when needed.
 
-### Bước 7: Chạy lại test và đọc như người bảo trì
+### Step 7: Re-Run Tests and Read as a Maintainer
 
-Test pass chưa đủ nếu mã mới bắt người đọc đi qua quá nhiều lớp. Hãy mô phỏng một yêu cầu mới: “thêm phí vùng xa”. Nếu nơi cần sửa rõ ràng và tác động hẹp hơn, refactor có khả năng đạt mục tiêu.
+Passing tests is not enough if the new code forces readers through too many classes. Simulate a new requirement: "add remote-area fee." If the edit location is clearer and impact is narrower, the refactoring likely met its goal.
 
-### Bước 8: Ghi nhận quyết định trong review
+### Step 8: Record Decisions in Review
 
-Mô tả trách nhiệm nào đã được tách, hành vi nào được giữ và test nào bảo vệ. Khi quan trọng, ghi rõ những vấn đề chưa giải quyết như email thất bại sau khi đã lưu đơn.
+Describe which responsibilities were separated, which behaviors were preserved, and which tests protect them. Where important, note unresolved issues such as email failing after order persistence.
 
-Thực hiện từng bước nhỏ giúp dễ hoàn tác khi phát hiện thay đổi hành vi không chủ ý.
+Working in small steps makes it easy to revert if an unintended behavior change is discovered.
 
-## 17. Những giải pháp sai thường gặp
+## 17. Common Wrong Fixes
 
-**Chỉ nhìn số dòng để tách.** Một phương thức xử lý một bảng ánh xạ rõ ràng có thể dài nhưng gắn kết; chia nhỏ có thể chỉ tăng số nơi phải mở.
+**Splitting solely by line count.** A method handling a clear mapping table can be long yet cohesive; splitting it may only increase the number of places to open.
 
-**Đặt helper tên chung chung.** `stepOne`, `processPart`, `doWork` không giúp người đọc hiểu nghiệp vụ, dù giảm số dòng trong phương thức gốc.
+**Giving helpers generic names.** `stepOne`, `processPart`, `doWork` do not help readers understand the domain, even if they shorten the original method.
 
-**Tạo class cho mỗi phép tính nhỏ.** Một lớp `SubtractDiscountService` chỉ có một dòng và một interface riêng có thể tạo thêm gián tiếp mà không giảm rủi ro.
+**Creating a class for every small calculation.** A `SubtractDiscountService` class with one line and its own interface can add indirection without reducing risk.
 
-**Chuyển biến cục bộ thành field chia sẻ.** Có thể gây lỗi concurrency, state rò rỉ giữa request và khó test.
+**Turning local variables into shared fields.** This can cause concurrency bugs, state leaks across requests, and harder testing.
 
-**Dùng một “Context” rất lớn để truyền mọi thứ.** `Map<String, Object>` hoặc DTO chứa hàng chục thuộc tính không liên quan giấu hợp đồng và tăng phụ thuộc.
+**Using a huge "Context" to pass everything.** A `Map<String, Object>` or DTO with dozens of unrelated attributes hides the contract and increases coupling.
 
-**Tách theo tầng mà không xét bất biến.** Di chuyển thao tác cập nhật ra ngoài transaction có thể làm mất tính nguyên tử.
+**Splitting by layer without checking invariants.** Moving update operations outside a transaction can break atomicity.
 
-**Đổi điều kiện trong lúc refactor.** Một ký hiệu `>` thành `>=`, đảo thứ tự nhánh hoặc sửa cách bắt lỗi có thể đổi hành vi.
+**Changing conditions during refactoring.** A `>` turning into `>=`, flipping branch order, or altering error catching can change behavior.
 
-**Đánh đồng nhiều dependency với God Class.** Một lớp điều phối có thể hợp lý khi các dependency là hợp đồng rõ ràng và lớp không tự cài đặt hết chi tiết.
+**Equating many dependencies with God Class.** An orchestrator class can be sound when its dependencies are clear contracts and it does not implement all details itself.
 
-**Di chuyển logic sang quá nhiều lớp.** Mỗi điểm complexity giảm nhưng đường đọc xuyên lớp dài hơn; kết quả có thể khó bảo trì hơn.
+**Spreading logic across too many classes.** Per-method complexity drops while cross-class reading paths grow longer; overall maintainability can worsen.
 
-**Giữ nguyên mọi thứ vì “đã chạy ổn”.** Nếu một vùng mã làm mọi thay đổi trở nên rủi ro và đã có lỗi hồi quy, việc bỏ qua code smell cũng có chi phí thực.
+**Keeping everything untouched because "it runs fine."** If a code region makes every change risky and already causes regressions, ignoring the code smell also has a real cost.
 
-## 18. Khi nào không nên vội refactor?
+## 18. When Not to Rush Refactoring
 
-Có những tình huống giữ một phương thức hoặc lớp tương đối lớn là lựa chọn có cơ sở:
+There are situations where keeping a relatively large method or class is a justified choice:
 
-- Một thuật toán tuyến tính nhiều bước nhưng cùng mục tiêu, có tên và test rõ, người đọc dễ theo từ đầu đến cuối.
-- Mã mô tả bảng trạng thái hoặc định dạng phức tạp nhưng ít thay đổi; chia nhỏ sẽ làm mất tầm nhìn tổng thể.
-- Mã sinh tự động không nên sửa tay; cần thay generator hoặc schema nếu thật sự có vấn đề.
-- Phần mã rất cũ, ổn định, ít thay đổi nhưng rủi ro cao khi tách; nên củng cố test/quan sát trước.
-- Một đối tượng miền cần giữ nhiều thao tác cùng một bất biến; tách ra có thể làm mất quyền sở hữu trạng thái.
+- A multi-step linear algorithm serving one goal, clearly named and tested, easy for readers to follow end-to-end.
+- Code describing a complex state table or layout that rarely changes; splitting it breaks the bird's-eye view.
+- Auto-generated code should not be edited by hand; change the generator or schema if there truly is an issue.
+- Very old, stable, rarely modified code that is high-risk to split; strengthen tests/observability first.
+- A domain object that must keep multiple operations around one invariant; splitting may lose state ownership.
 
-**Tránh refactor** không có nghĩa “không cần làm gì”. Có thể thêm test, tài liệu hóa quy tắc khó hoặc chuẩn bị ranh giới thay đổi trước khi tính năng tiếp theo xuất hiện.
+**Avoiding refactoring** does not mean "doing nothing." You can add tests, document tricky rules, or prepare change boundaries before the next feature arrives.
 
-Ngược lại, nếu một phương thức đang gây xung đột thường xuyên, một lớp bị nhiều nhóm sửa vì nhiều trách nhiệm không liên quan hoặc việc test một quy tắc nhỏ luôn đòi chạy toàn hệ thống, đó là bằng chứng thực tế để ưu tiên cải thiện.
+Conversely, if a method causes frequent conflicts, a class is edited by multiple teams for unrelated responsibilities, or testing a small rule always requires booting the whole system, that is real evidence to prioritize improvement.
 
-## 19. Bài tập tình huống
+## 19. Case Study Exercises
 
-### Tình huống A: phương thức 150 dòng nhưng chỉ một thuật toán
+### Scenario A: A 150-Line Method That Is One Algorithm
 
-Một bộ phân tích CSV gồm 150 dòng, có các bước đọc ký tự, nhận dạng dấu nháy, xử lý escape và kết thúc bản ghi. Mã có test tốt và ít thay đổi.
+A 150-line CSV parser handles reading characters, recognizing quotes, handling escapes, and terminating records. The code is well tested and rarely changes.
 
-Bạn sẽ quyết định refactor dựa vào số dòng hay đánh giá khả năng theo dõi trạng thái? Nếu tách, ranh giới nào giúp người đọc hiểu hơn mà không phá tính nhất quán của máy trạng thái?
+Will you decide to refactor based on line count or evaluate state-tracking readability? If splitting, which boundaries help readers understand without breaking the state machine's consistency?
 
-### Tình huống B: lớp quản lý đơn hàng 2.000 dòng
+### Scenario B: A 2,000-Line Order Management Class
 
-`OrderManager` vừa tính giá, quản lý tồn kho, gửi email, tạo PDF và gọi cổng thanh toán. Các nhóm thay đổi template email thường xung đột với thay đổi logic thanh toán.
+`OrderManager` calculates prices, manages inventory, sends emails, generates PDFs, and calls payment gateways. Teams changing email templates frequently conflict with changes to payment logic.
 
-Hãy lập bảng “lý do thay đổi → nhóm phương thức/trường → chủ sở hữu mới”. Chọn một trách nhiệm để tách trước và xác định test cần bảo vệ.
+Build a table of "reason to change → method/field group → new owner". Choose one responsibility to extract first and identify the tests needed to protect it.
 
-### Tình huống C: refactor làm mất transaction
+### Scenario C: Refactoring Breaks a Transaction
 
-Một phương thức cũ cập nhật tồn kho và tạo đơn trong cùng transaction. Sau khi tách thành `InventoryService` và `OrderService`, hai thao tác được gọi độc lập, có thể thành công một phần.
+An old method updated inventory and created an order in the same transaction. After splitting into `InventoryService` and `OrderService`, the two operations are called independently and can partially succeed.
 
-Hãy phân biệt việc tách trách nhiệm với việc chuyển ranh giới nguyên tử. Đề xuất vị trí điều phối transaction và một integration test cho trường hợp bước thứ hai thất bại.
+Distinguish separating responsibilities from moving atomic boundaries. Propose where transaction orchestration belongs and an integration test for when the second step fails.
 
-### Tình huống D: nhiều helper hơn nhưng khó đọc hơn
+### Scenario D: More Helpers Yet Harder to Read
 
-Một phương thức `calculateShippingFee` ban đầu 30 dòng bị chia thành 12 helper tên `partA`…`partL` và ba interface; người sửa cần mở sáu file để đổi một điều kiện.
+An originally 30-line `calculateShippingFee` method is split into 12 helpers named `partA`…`partL` and three interfaces; changing one condition now requires opening six files.
 
-Hãy chỉ ra vì sao số dòng của phương thức gốc giảm không đủ chứng minh cải tiến. Đề xuất cách đặt tên và tập hợp logic theo khái niệm thay vì số dòng.
+Explain why reducing lines in the original method is not enough proof of improvement. Propose naming and grouping logic by concept rather than line count.
 
-### Tình huống E: lỗi đúng ngưỡng tiền
+### Scenario E: Off-by-One Bug at Money Threshold
 
-Trong lúc chuyển logic sang `CartPricing`, lập trình viên đổi `subtotalVnd >= 500_000L` thành `subtotalVnd > 500_000L`. Các test chỉ dùng 400.000 và 600.000 VND nên vẫn qua.
+While moving logic into `CartPricing`, a developer changes `subtotalVnd >= 500_000L` to `subtotalVnd > 500_000L`. Existing tests only used 400,000 and 600,000 VND so they still pass.
 
-Hãy viết test tại 499.999, 500.000 và 500.001 VND. Giải thích vì sao kiểm thử biên quan trọng khi làm Extract Method/Class.
+Write tests at 499,999, 500,000, and 500,001 VND. Explain why boundary testing matters during Extract Method/Class.
 
-### Tình huống F: gửi email sau khi lưu thất bại
+### Scenario F: Email Fails After Successful Save
 
-Một hệ thống checkout lưu đơn thành công nhưng dịch vụ email timeout. Lớp mới được tách đẹp, nhưng người dùng thử lại và tạo đơn trùng vì API trả lỗi.
+A checkout system saves the order successfully, then the email service times out. The new classes are cleanly separated, yet users retry and create duplicate orders because the API returns an error.
 
-Hãy phân biệt **mùi mã do nhiều trách nhiệm** với **bài toán nhất quán phân tán và idempotency**. Việc tách lớp giúp phát hiện ranh giới nào, và cần quyết định nghiệp vụ/kiểm thử bổ sung gì trước khi đổi hành vi?
+Distinguish **the multi-responsibility code smell** from **the distributed consistency and idempotency problem**. What boundary did class extraction help expose, and what business decisions/extra tests are needed before changing behavior?
 
-Với mỗi tình huống, trả lời theo chuỗi: **triệu chứng → trách nhiệm đang trộn → nguyên nhân và rủi ro → thay đổi nhỏ nhất → test xác minh → chi phí trừu tượng mới**.
+For each scenario, answer along the chain: **symptom → mixed responsibilities → cause and risk → smallest change → verification test → new abstraction cost**.
 
-## 20. Ghi nhớ
+## 20. Takeaways
 
-**Phương thức dài** và **lớp tập trung quá nhiều trách nhiệm** là dấu hiệu cần đặt câu hỏi về chi phí đọc, thay đổi và kiểm thử, không phải lời kết luận tự động từ số dòng.
+**Long methods** and **classes concentrating too many responsibilities** are signals to question comprehension, modification, and testing costs, not automatic conclusions from line count.
 
-- Với phương thức dài, tìm các khối nghiệp vụ, mức trừu tượng bị trộn, biến tạm kéo dài và tác dụng phụ xen kẽ.
-- Với lớp lớn, phân tích **những lý do thay đổi độc lập** và nhóm hành vi/dữ liệu có tính gắn kết.
-- Bắt đầu bằng tên rõ và Extract Method; chỉ dùng Extract Class khi có ranh giới trách nhiệm thật sự.
-- Giữ phần điều phối nghiệp vụ dễ theo dõi, không đẩy logic sang hàng loạt helper hoặc registry tổng quát.
-- Đặc biệt bảo vệ điều kiện biên, xử lý lỗi, thứ tự side effect và transaction khi refactor.
-- Dùng test hành vi, lịch sử thay đổi, complexity và phản hồi review để đánh giá lợi ích thật.
-- Một lớp dài nhưng gắn kết có thể chấp nhận được; một lớp ngắn nhưng nhiều trách nhiệm vẫn có thể là mùi mã.
+- For long methods, look for business blocks, mixed abstraction levels, long-lived temporary variables, and interleaved side effects.
+- For large classes, analyze **independent reasons to change** and cohesive groups of behavior and data.
+- Start with clear naming and Extract Method; only use Extract Class when a genuine responsibility boundary exists.
+- Keep business orchestration easy to follow without pushing logic into dozens of helpers or generic registries.
+- Take special care to protect boundary conditions, error handling, side-effect order, and transactions when refactoring.
+- Use behavioral tests, change history, complexity metrics, and review feedback to evaluate real benefit.
+- A long yet cohesive class can be acceptable; a short class with multiple responsibilities can still be a code smell.
 
-Một thiết kế chất lượng không nhất thiết có ít dòng nhất hay nhiều lớp nhất. Nó giúp người bảo trì nhìn ra **mỗi trách nhiệm thuộc về đâu, vì sao cần sửa ở đó và có thể kiểm chứng thay đổi mà không làm hỏng phần khác**.
+A quality design does not necessarily have the fewest lines or the most classes. It helps maintainers see **where each responsibility belongs, why edits go there, and how to verify changes without breaking other parts**.

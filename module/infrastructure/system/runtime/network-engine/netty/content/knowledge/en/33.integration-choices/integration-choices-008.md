@@ -1,26 +1,26 @@
-# Dùng chung hay tách EventLoop giữa các thành phần
+# Sharing vs. Splitting EventLoops Across Components
 
-Khi một ứng dụng Netty có nhiều thành phần mạng, chẳng hạn API công khai, API quản trị, client gọi dịch vụ bên ngoài và các kết nối nội bộ, kiến trúc cần quyết định những thành phần nào dùng chung **EventLoopGroup** và những thành phần nào có nhóm I/O riêng. Quyết định này ảnh hưởng trực tiếp đến độ trễ, khả năng chịu tải, mức độ cô lập sự cố và cách quản lý vòng đời tài nguyên.
+When a Netty application has multiple networking components—such as a public API, an admin API, clients calling external services, and internal connections—the architecture must decide which components share an **EventLoopGroup** and which get dedicated I/O groups. This decision directly affects latency, load capacity, fault isolation, and resource lifecycle management.
 
-Nguyên tắc quan trọng là: một **EventLoop** có thể phục vụ nhiều **Channel**, còn một **EventLoopGroup** quản lý nhiều **EventLoop**. Chia sẻ nhóm giúp tiết kiệm thread và đơn giản hóa vận hành. Tách nhóm tạo ranh giới tài nguyên rõ hơn khi các luồng công việc có tải, yêu cầu độ trễ hoặc vòng đời khác nhau. Cần chọn dựa trên đặc tính tải và số liệu quan sát được, không dựa trên số lượng thành phần trong sơ đồ kiến trúc.
+The key principle is: a single **EventLoop** can serve multiple **Channels**, while an **EventLoopGroup** manages multiple **EventLoops**. Sharing a group saves threads and simplifies operations. Splitting groups establishes clearer resource boundaries when workloads have different traffic profiles, latency targets, or lifecycles. Choose based on load characteristics and observed metrics rather than the number of boxes in an architecture diagram.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **EventLoop**, **EventLoopGroup** và **Channel**, đồng thời mô tả quan hệ giữa chúng.
-- Giải thích điều gì xảy ra khi nhiều server, client hoặc thành phần ứng dụng dùng chung một **EventLoopGroup**.
-- Chọn giữa chia sẻ và tách nhóm I/O dựa trên tải, độ trễ, mức độ tin cậy và vòng đời.
-- Nhận diện rủi ro khi một handler chặn event loop hoặc đưa quá nhiều công việc vào hàng đợi.
-- Tổ chức việc khởi tạo, giám sát và đóng các nhóm event loop đúng cách.
+- Distinguish **EventLoop**, **EventLoopGroup**, and **Channel**, and describe their relationships.
+- Explain what happens when multiple servers, clients, or application components share an **EventLoopGroup**.
+- Choose between sharing and splitting I/O groups based on load, latency, reliability, and lifecycle.
+- Identify risks when a handler blocks an event loop or queues excessive work.
+- Organize initialization, monitoring, and shutdown of event loop groups properly.
 
-## 1. Hiểu đúng EventLoop và EventLoopGroup
+## 1. Understanding EventLoop and EventLoopGroup Properly
 
-**Channel** đại diện cho một kết nối hoặc một kênh I/O. Với TCP, mỗi kết nối đã được chấp nhận thường có một channel riêng; socket lắng nghe cũng có channel riêng. Với UDP, channel thường đại diện cho socket datagram và có thể trao đổi dữ liệu với nhiều địa chỉ từ xa.
+A **Channel** represents a connection or an I/O channel. With TCP, each accepted connection typically gets its own channel; the listening socket also has its own channel. With UDP, a channel typically represents a datagram socket and can exchange data with multiple remote addresses.
 
-**EventLoop** là vòng lặp xử lý I/O và các tác vụ được lên lịch. Trong transport NIO, nó thường gắn với một thread xử lý việc chọn sự kiện I/O, gọi các callback tương ứng và chạy các tác vụ nằm trong hàng đợi. Mô hình này giúp Netty tránh tạo một thread cho mỗi kết nối.
+An **EventLoop** is the loop processing I/O and scheduled tasks. In NIO transports, it is typically tied to a single thread that selects I/O events, invokes corresponding callbacks, and executes queued tasks. This model lets Netty avoid allocating one thread per connection.
 
-**EventLoopGroup** quản lý một tập hợp các event loop. Khi channel được đăng ký vào group, group chọn một event loop để phục vụ channel đó. Sau khi đăng ký, channel gắn với event loop đã chọn trong vòng đời đăng ký của nó. Một event loop có thể phục vụ nhiều channel.
+An **EventLoopGroup** manages a collection of event loops. When a channel registers with a group, the group chooses an event loop to serve that channel. Once registered, the channel remains bound to that chosen event loop for the lifetime of its registration. One event loop can serve many channels.
 
 ~~~mermaid
 flowchart TB
@@ -35,28 +35,28 @@ flowchart TB
     L3 --> C5["Channel 5"]
 ~~~
 
-Sơ đồ minh họa một group có ba event loop. Mỗi channel được gắn với một loop; nhiều channel có thể cùng dùng một loop. Việc group chọn loop nào do cơ chế chọn của group quyết định. Không nên xây dựng giả định rằng mỗi thành phần ứng dụng luôn nhận một thread riêng, hoặc số channel sẽ được chia đều tuyệt đối giữa các loop.
+The diagram illustrates a group with three event loops. Each channel is assigned to one loop; multiple channels can share one loop. Which loop the group picks is determined by the group's selection strategy. Never build assumptions that every application component receives its own thread or that channels are split strictly evenly across loops.
 
-Với pipeline thông thường, các handler được gọi trên event loop của channel. Vì vậy, những handler của nhiều channel cùng gắn với một event loop có thể lần lượt chạy trên cùng một thread. Đây là cơ sở để Netty giảm chi phí đồng bộ hóa và chuyển đổi thread. Một handler được cấu hình dùng executor riêng là trường hợp khác; phần đó được trình bày ở mục 6.
+In a typical pipeline, handlers are invoked on the channel's event loop. Consequently, handlers for multiple channels bound to the same event loop may run sequentially on the same thread. This is how Netty reduces synchronization and thread-switching overhead. A handler configured with a separate executor is a different case, covered in Section 6.
 
-### EventLoopGroup không phải là một EventLoop duy nhất
+### EventLoopGroup Is Not a Single EventLoop
 
-Trong trao đổi kiến trúc, cụm từ “dùng chung EventLoop” đôi khi được dùng để nói về hai quyết định khác nhau:
+In architectural discussions, the phrase "sharing an EventLoop" is sometimes used to refer to two distinct decisions:
 
-1. **Dùng chung EventLoopGroup:** nhiều thành phần đăng ký channel vào cùng một nhóm. Group có thể có nhiều event loop và phân công các channel vào các loop đó.
-2. **Cùng chạy trên một EventLoop cụ thể:** các channel được gắn vào cùng một loop và vì thế dùng chung thread xử lý I/O của loop đó.
+1. **Sharing an EventLoopGroup:** multiple components register channels into the same group. The group may have multiple event loops and distribute channels across them.
+2. **Running on the exact same EventLoop:** channels are bound to the same loop and therefore share that loop's I/O processing thread.
 
-Thông thường, ứng dụng chia sẻ ở cấp **EventLoopGroup**, để Netty chọn loop phù hợp cho từng channel. Khi nhiều channel được gắn vào cùng một loop, chúng vẫn chia sẻ năng lực xử lý của thread đó. Nếu cần một ranh giới phân bổ tài nguyên có thể dự đoán giữa hai nhóm thành phần, hãy cân nhắc tạo các group riêng.
+Normally, applications share at the **EventLoopGroup** level, letting Netty choose the loop for each channel. When multiple channels land on the same loop, they still share that thread's processing capacity. If you need a predictable resource allocation boundary between two groups of components, consider creating separate groups.
 
-## 2. Chia sẻ nhóm I/O có ý nghĩa gì?
+## 2. What Does Sharing an I/O Group Mean?
 
-Giả sử một ứng dụng có ba thành phần:
+Suppose an application has three components:
 
-- API công khai nhận kết nối từ người dùng.
-- API nội bộ trao đổi dữ liệu với các dịch vụ trong cùng hệ thống.
-- Client Netty tạo kết nối đi tới một dịch vụ thanh toán.
+- A public API accepting user connections.
+- An internal API exchanging data with services in the same system.
+- A Netty client opening outbound connections to a payment service.
 
-Nếu cả ba dùng chung một **EventLoopGroup**, các channel của chúng được đăng ký vào cùng một tập event loop. Một số channel của API công khai có thể ở loop A, một số channel nội bộ ở loop B, và channel client đi ra cũng có thể được phân vào một trong các loop của group. Thành phần ứng dụng không sở hữu một thread riêng chỉ vì nó có một **Bootstrap** hoặc **ServerBootstrap** riêng.
+If all three share one **EventLoopGroup**, their channels register onto the same set of event loops. Some public API channels may land on loop A, some internal channels on loop B, and outbound client channels may also be placed on one of the group's loops. An application component does not own dedicated threads simply because it has its own **Bootstrap** or **ServerBootstrap**.
 
 ~~~mermaid
 flowchart TB
@@ -69,20 +69,20 @@ flowchart TB
     G --> C["EventLoop C"]
 ~~~
 
-Chia sẻ như vậy thường phù hợp khi các thành phần có những đặc điểm tương đồng:
+Such sharing usually works well when components have similar traits:
 
-- Handler chủ yếu thực hiện I/O bất đồng bộ và xử lý nhanh.
-- Tải của các thành phần không tạo ra sự cạnh tranh đáng kể cho cùng một thread.
-- Chúng có yêu cầu độ trễ và mức độ ưu tiên tương tự.
-- Chúng có thể dùng chung chính sách cấu hình, giám sát và thời điểm đóng tài nguyên.
+- Handlers primarily perform asynchronous I/O and complete quickly.
+- Component loads do not create heavy contention on the same threads.
+- They have similar latency targets and priority levels.
+- They can share configuration, monitoring policies, and resource shutdown timing.
 
-Chia sẻ không có nghĩa là mọi channel chạy trên cùng một thread. Ngược lại, nó cũng không bảo đảm mỗi thành phần sẽ được cấp một phần cố định của group. Nếu API công khai có một đợt tăng tải lớn, các channel của nó có thể chiếm nhiều năng lực xử lý trong group và làm tăng độ trễ của thành phần khác.
+Sharing does not mean all channels run on one thread. Conversely, it does not guarantee each component receives a fixed slice of the group. If the public API experiences a traffic spike, its channels can consume most of the group's processing capacity and raise latency for other components.
 
-## 3. Khi nào nên dùng chung?
+## 3. When Should You Share?
 
-Dùng chung group là lựa chọn khởi đầu hợp lý cho các thành phần I/O có cùng đặc tính vận hành. Nó giúp giảm số thread, giảm số cấu hình cần theo dõi và tránh tạo nhiều pool nhỏ khó sử dụng hết năng lực.
+Sharing a group is a sensible starting point for I/O components with similar operational profiles. It reduces thread count, cuts down configuration to monitor, and avoids creating many small underutilized pools.
 
-Ví dụ, một ứng dụng có nhiều server nội bộ cùng phục vụ các kết nối TCP ngắn, handler không chặn và cùng yêu cầu độ trễ. Các server này có thể dùng chung worker group. Một **Bootstrap** client gọi dịch vụ nội bộ cũng có thể dùng group đó nếu tải và yêu cầu vận hành tương đồng.
+For example, an application has several internal servers handling short TCP connections with non-blocking handlers and matching latency targets. These servers can share a worker group. A client **Bootstrap** calling internal services can also use that group if its load and operational profile are similar.
 
 ~~~java
 EventLoopGroup bossGroup = new NioEventLoopGroup(1);
@@ -103,25 +103,25 @@ Bootstrap upstreamClient = new Bootstrap()
     .channel(NioSocketChannel.class)
     .handler(new UpstreamClientInitializer());
 
-// Khởi động các bootstrap tại đây.
-// Chủ sở hữu vòng đời ứng dụng đóng các channel trước,
-// sau đó shutdown mỗi group đúng một lần.
+// Start the bootstraps here.
+// The application lifecycle owner closes channels first,
+// then shuts down each group exactly once.
 ~~~
 
-Các lớp **PublicApiInitializer**, **InternalApiInitializer** và **UpstreamClientInitializer** là lớp cấu hình pipeline do ứng dụng định nghĩa. Ví dụ tập trung vào việc truyền cùng một **sharedIoGroup** cho nhiều bootstrap. **bossGroup** nhận kết nối mới cho server; **sharedIoGroup** phục vụ các channel con đã được chấp nhận và channel client đi ra.
+`PublicApiInitializer`, `InternalApiInitializer`, and `UpstreamClientInitializer` are application-defined pipeline configurators. The example highlights passing the same `sharedIoGroup` into multiple bootstraps. `bossGroup` accepts incoming connections for the servers; `sharedIoGroup` serves accepted child channels and outbound client channels.
 
-Lợi ích chính:
+Key benefits:
 
-- Ít thread hơn so với việc tạo một group riêng cho từng thành phần.
-- Cấu hình số event loop và giám sát tập trung.
-- Tận dụng tốt hơn năng lực xử lý khi tải giữa các thành phần thay đổi theo thời gian.
-- Dễ dùng chung cơ chế khởi tạo và đóng tài nguyên ở cấp ứng dụng.
+- Fewer threads than creating a dedicated group per component.
+- Centralized event loop count configuration and monitoring.
+- Better utilization of processing capacity as load shifts across components over time.
+- Easy reuse of application-level initialization and shutdown mechanisms.
 
-Chỉ nên chia sẻ khi các handler không chặn event loop. Một handler gọi truy vấn cơ sở dữ liệu đồng bộ, chờ khóa lâu, đọc file đồng bộ hoặc thực hiện tính toán kéo dài có thể làm thread xử lý I/O ngừng phục vụ mọi channel đang gắn với loop đó. Khi group được chia sẻ, tác động có thể lan sang nhiều thành phần.
+Only share when handlers do not block the event loop. A handler executing synchronous database queries, waiting long on locks, reading files synchronously, or running long computations can stop the I/O thread from serving all channels bound to that loop. When a group is shared, that impact can spill across multiple components.
 
-## 4. Khi nào nên tách EventLoopGroup?
+## 4. When Should You Split EventLoopGroups?
 
-Tách group tạo ra các tập event loop và thread riêng. Điều này hữu ích khi cần giới hạn ảnh hưởng qua lại giữa các thành phần.
+Splitting groups creates separate sets of event loops and threads. This helps when you need to limit cross-component interference.
 
 ~~~mermaid
 flowchart TB
@@ -135,43 +135,43 @@ flowchart TB
     UG --> U2["Outbound loop B"]
 ~~~
 
-Các dấu hiệu nên cân nhắc tách:
+Signs to consider splitting:
 
-- **Yêu cầu độ trễ khác nhau:** API giao dịch cần độ trễ ổn định, trong khi kết nối đồng bộ dữ liệu có thể tạo tải theo đợt.
-- **Mức độ tin cậy khác nhau:** một thành phần tích hợp bên ngoài hoặc thành phần có handler chưa được kiểm soát tốt không nên dễ dàng làm chậm luồng quan trọng.
-- **Mẫu tải khác nhau:** một nhóm có nhiều kết nối dài hạn, lưu lượng liên tục; nhóm khác có nhiều kết nối ngắn và tăng giảm đột ngột.
-- **Cần điều chỉnh độc lập:** mỗi nhóm cần số event loop, cấu hình transport hoặc chính sách giám sát khác nhau.
-- **Vòng đời khác nhau:** một thành phần được triển khai, khởi động lại hoặc dừng độc lập và cần đóng tài nguyên mạng riêng.
-- **Cần giới hạn miền ảnh hưởng:** sự cố hoặc tải tăng bất thường của một thành phần không nên làm các thành phần khác cùng chia sẻ event loop bị chậm theo.
+- **Different latency requirements:** transactional APIs require consistent low latency, whereas data-sync connections generate bursty batch load.
+- **Different reliability levels:** an external integration or component with less-controlled handlers should not easily slow down critical paths.
+- **Different traffic patterns:** one group handles many long-lived connections with steady traffic; another handles short-lived connections with sharp spikes.
+- **Need independent tuning:** each group needs different event loop counts, transport options, or monitoring policies.
+- **Different lifecycles:** one component deploys, restarts, or stops independently and must close its own network resources.
+- **Need blast-radius containment:** failures or abnormal traffic spikes in one component should not degrade other components sharing an event loop.
 
-Ví dụ, API thanh toán có mục tiêu độ trễ nghiêm ngặt, còn client đồng bộ báo cáo chạy theo đợt. Tách group có thể giúp tải đồng bộ báo cáo ít cạnh tranh thread I/O với API thanh toán. Tuy vậy, group riêng không tự động bảo đảm chất lượng dịch vụ: hai nhóm vẫn dùng chung CPU, bộ nhớ, garbage collector, card mạng và các tài nguyên của tiến trình. Cần kết hợp giới hạn tải, backpressure, timeout và đo đạc.
+For example, a payment API has strict latency targets while a report-sync client runs in periodic bursts. Splitting groups keeps report-sync traffic from competing with the payment API for I/O threads. However, separate groups do not automatically guarantee quality of service: both groups still share CPU, memory, garbage collection, NICs, and process resources. Combine group separation with load limits, backpressure, timeouts, and measurement.
 
-Không nên tạo một **EventLoopGroup** cho từng channel hoặc từng kết nối. Mỗi group có thread và chi phí quản lý riêng. Quá nhiều group nhỏ làm tăng số thread, chuyển đổi ngữ cảnh, chi phí bộ nhớ và độ phức tạp khi shutdown; chúng cũng có thể tranh chấp CPU mà không tăng thông lượng.
+Never create a separate **EventLoopGroup** per channel or per connection. Each group carries threads and management overhead. Too many tiny groups inflate thread count, context switching, memory usage, and shutdown complexity; they can also contend for CPU without increasing throughput.
 
-## 5. So sánh các lựa chọn
+## 5. Comparing the Options
 
-| Tiêu chí | Dùng chung một EventLoopGroup | Tách thành nhiều EventLoopGroup |
+| Criterion | Share One EventLoopGroup | Split into Multiple EventLoopGroups |
 |---|---|---|
-| Số thread | Thường ít hơn | Thường nhiều hơn |
-| Sử dụng tài nguyên | Dễ chia sẻ năng lực giữa các thành phần | Có ranh giới pool rõ hơn, nhưng có thể dư hoặc thiếu thread giữa các pool |
-| Cô lập tải | Thấp hơn; các channel có thể cùng cạnh tranh loop | Tốt hơn ở cấp thread pool |
-| Điều chỉnh cấu hình | Tập trung, đơn giản | Có thể điều chỉnh từng thành phần |
-| Vận hành và shutdown | Cần một chủ sở hữu chung rõ ràng | Cần quản lý vòng đời từng group |
-| Độ phức tạp | Thấp hơn | Cao hơn |
-| Trường hợp phù hợp | Thành phần có tải và yêu cầu tương tự, handler ngắn | Thành phần có tải, độ ưu tiên hoặc vòng đời khác nhau |
+| Thread count | Usually lower | Usually higher |
+| Resource utilization | Easy to share capacity across components | Clearer pool boundaries, though pools may over- or under-utilize threads |
+| Load isolation | Lower; channels may contend on the same loop | Better at the thread-pool level |
+| Configuration tuning | Centralized, simpler | Can tune per component |
+| Operations and shutdown | Needs one clear shared owner | Must manage lifecycle per group |
+| Complexity | Lower | Higher |
+| Appropriate for | Components with similar load and requirements, short handlers | Components with distinct traffic, priorities, or lifecycles |
 
-| Tình huống | Hướng lựa chọn ban đầu |
+| Scenario | Initial Choice Direction |
 |---|---|
-| Nhiều server nội bộ, handler nhanh, cùng mục tiêu độ trễ | Dùng chung worker group |
-| Client đi ra và server nội bộ có tải ổn định, tương đồng | Có thể dùng chung group |
-| API giao dịch và tác vụ đồng bộ theo đợt | Cân nhắc tách group |
-| Thành phần tích hợp bên ngoài có lưu lượng khó dự đoán | Cân nhắc group riêng và giới hạn tải |
-| Handler cần gọi thư viện blocking | Offload sang executor chuyên dụng; đánh giá tách group nếu vẫn có cạnh tranh I/O |
-| Mỗi kết nối cần một group | Không chọn; dùng group dùng chung cho nhiều channel |
+| Multiple internal servers, fast handlers, same latency goal | Share worker group |
+| Outbound client and internal server with steady, similar load | Can share group |
+| Transactional API and bursty batch sync job | Consider splitting groups |
+| External integration with unpredictable traffic | Consider dedicated group and load limits |
+| Handler needs to call a blocking library | Offload to a dedicated executor; evaluate splitting groups if I/O contention persists |
+| One group per connection | Do not choose; share a group across many channels |
 
-## 6. Tách công việc blocking khỏi event loop
+## 6. Isolating Blocking Work from the Event Loop
 
-Tách **EventLoopGroup** giữa các thành phần không phải cách duy nhất để xử lý công việc chậm. Nếu vấn đề nằm ở một handler cụ thể, có thể cấu hình handler chạy trên **EventExecutorGroup** riêng trong pipeline. Đây là executor xử lý callback của handler, không phải nhóm event loop I/O của channel.
+Splitting **EventLoopGroup** instances across components is not the only way to handle slow work. If the issue is isolated to one specific handler, you can configure that handler to run on a separate **EventExecutorGroup** in the pipeline. This is an executor handling the handler's callbacks, not the channel's I/O event loop group.
 
 ~~~java
 EventExecutorGroup blockingHandlers = new DefaultEventExecutorGroup(8);
@@ -185,130 +185,130 @@ pipeline.addLast(
 pipeline.addLast("encoder", new ResponseEncoder());
 ~~~
 
-Trong ví dụ, **LegacyStoreHandler** được thực thi trên executor group riêng. Cách này có thể bảo vệ event loop khỏi một đoạn xử lý blocking. Cần thiết kế cẩn thận vì callback của handler không còn chạy trên thread event loop của channel. Hãy kiểm tra tính thread-safe của trạng thái handler, thứ tự xử lý, cách chuyển tiếp sự kiện và giới hạn hàng đợi của executor.
+In this example, `LegacyStoreHandler` executes on a separate executor group. This protects the event loop from a blocking step. Design carefully because the handler's callbacks no longer run on the channel's event loop thread. Verify thread-safety of handler state, execution ordering, event forwarding, and executor queue bounds.
 
-Nếu handler nhận một **ByteBuf** rồi chuyển việc xử lý sang tác vụ bất đồng bộ tự quản lý, phải bảo đảm buffer còn hiệu lực trong suốt thời gian tác vụ sử dụng nó. Có thể cần **retain()** trước khi chuyển quyền sử dụng và **release()** đúng một lần khi hoàn tất. Nếu không quản lý reference count, việc offload có thể gây lỗi truy cập buffer đã giải phóng hoặc rò rỉ bộ nhớ.
+If a handler receives a **ByteBuf** and offloads processing to a self-managed async task, ensure the buffer remains valid for the task's entire usage window. You may need to call **retain()** before transferring usage and **release()** exactly once upon completion. Without proper reference-count management, offloading causes use-after-release errors or memory leaks.
 
-Đối với công việc CPU nặng, hãy dùng pool có giới hạn và đo thời gian xử lý. Đối với công việc blocking, dùng executor chuyên dụng hoặc API bất đồng bộ của thư viện bên dưới. Không đưa công việc vào một hàng đợi không giới hạn: khi tốc độ nhận lớn hơn tốc độ xử lý, hàng đợi sẽ tăng, làm bộ nhớ tiêu thụ tăng và độ trễ kéo dài.
+For CPU-heavy work, use a bounded pool and measure processing duration. For blocking work, use a dedicated executor or asynchronous APIs in the underlying library. Never feed work into an unbounded queue: when arrival rate exceeds processing rate, queues grow, driving up memory consumption and latency.
 
-Một số nguyên tắc thực hành:
+Practical rules:
 
-- Không gọi **Future.get()**, **join()** hoặc thao tác chờ đồng bộ trên event loop nếu kết quả phụ thuộc vào công việc khác.
-- Không thực hiện truy cập file, truy vấn cơ sở dữ liệu hoặc gọi HTTP đồng bộ trong handler I/O.
-- Giữ callback trên event loop ngắn; chỉ cập nhật trạng thái nhỏ và lên lịch công việc cần thiết.
-- Khi chuyển về xử lý trên channel, dùng executor/event loop phù hợp và kiểm tra channel vẫn còn mở.
-- Nếu handler được dùng chung giữa nhiều channel, chỉ chia sẻ instance khi handler an toàn luồng và được thiết kế phù hợp, ví dụ có đánh dấu **@Sharable** khi đáp ứng điều kiện của Netty.
+- Never call **Future.get()**, **join()**, or synchronous waits on the event loop when results depend on other work.
+- Never perform file access, database queries, or synchronous HTTP calls inside I/O handlers.
+- Keep callbacks on the event loop short; only perform lightweight state updates and schedule needed work.
+- When dispatching back to channel operations, use the appropriate executor/event loop and verify the channel is still open.
+- If a handler is shared across multiple channels, share the instance only when thread-safe and properly designed, e.g., annotated with **@Sharable** when meeting Netty's criteria.
 
-## 7. Kết hợp lựa chọn group với backpressure
+## 7. Combining Group Choice with Backpressure
 
-Chia sẻ group làm tăng khả năng các thành phần cùng cạnh tranh năng lực xử lý. Tách group có thể giới hạn phạm vi cạnh tranh thread, nhưng không thay thế backpressure. Mỗi thành phần vẫn phải kiểm soát tốc độ nhận, tốc độ xử lý và lượng dữ liệu đang chờ.
+Sharing a group increases the chance that components contend for processing capacity. Splitting groups limits thread contention boundaries, but does not replace backpressure. Every component must still regulate receive rates, processing rates, and pending data volumes.
 
-Với inbound, ứng dụng có thể tạm dừng đọc khi hàng đợi xử lý đã đạt ngưỡng, chẳng hạn điều chỉnh **ChannelConfig.setAutoRead(false)** và bật đọc lại khi backlog giảm. Với outbound, cần theo dõi **Channel.isWritable()** và các ngưỡng write buffer watermark để hạn chế ghi thêm khi channel đang quá tải.
+For inbound traffic, applications can pause reads when processing queues hit thresholds—for instance, via **ChannelConfig.setAutoRead(false)**—and resume reading when the backlog shrinks. For outbound traffic, monitor **Channel.isWritable()** and write buffer watermarks to throttle writes when a channel is backed up.
 
 ~~~mermaid
 flowchart TD
-    IN["Dữ liệu đến"] --> Q{"Backlog dưới ngưỡng?"}
-    Q -->|Có| READ["Tiếp tục nhận và xử lý"]
-    Q -->|Không| PAUSE["Tạm dừng đọc hoặc giảm tốc"]
-    READ --> DONE["Xử lý xong, giải phóng tài nguyên"]
-    PAUSE --> DRAIN["Worker xử lý backlog"]
-    DRAIN --> LOW{"Backlog đã giảm?"}
-    LOW -->|Có| RESUME["Bật đọc lại"]
-    LOW -->|Chưa| DRAIN
+    IN["Incoming data"] --> Q{"Backlog below threshold?"}
+    Q -->|Yes| READ["Continue receiving and processing"]
+    Q -->|No| PAUSE["Pause reading or throttle"]
+    READ --> DONE["Processing done, release resources"]
+    PAUSE --> DRAIN["Workers drain backlog"]
+    DRAIN --> LOW{"Backlog reduced?"}
+    LOW -->|Yes| RESUME["Resume reading"]
+    LOW -->|No| DRAIN
     RESUME --> IN
 ~~~
 
-Khi dùng chung group, hãy xem xét tải tổng hợp và độ trễ của từng thành phần. Một thành phần có thể không làm event loop bị block nhưng vẫn tạo ra quá nhiều tác vụ nhỏ, khiến hàng đợi event loop tăng. Khi đó, việc chia sẻ vẫn có thể gây chậm chéo. Tách group, giới hạn tốc độ, giới hạn số kết nối và giới hạn hàng đợi là các biện pháp có thể kết hợp.
+When sharing a group, inspect aggregate load and per-component latency. One component might never block an event loop yet still enqueue excessive small tasks, growing the event loop's task queue. In that case, sharing still causes cross-component slowdowns. Group splitting, rate limiting, connection limits, and queue bounds can be combined.
 
-## 8. Quản lý vòng đời của group dùng chung
+## 8. Managing the Lifecycle of a Shared Group
 
-Một **EventLoopGroup** có thể được truyền cho nhiều **Bootstrap** hoặc **ServerBootstrap**. Khi làm vậy, cần có một chủ sở hữu vòng đời duy nhất chịu trách nhiệm đóng group. Không để từng thành phần tự gọi **shutdownGracefully()** trên group dùng chung, vì thành phần dừng trước có thể làm các thành phần còn lại mất khả năng đăng ký channel hoặc xử lý I/O.
+A single **EventLoopGroup** can be passed to multiple **Bootstrap** or **ServerBootstrap** instances. When doing so, designate one single lifecycle owner responsible for shutting down the group. Do not let individual components call **shutdownGracefully()** on a shared group, because the first component to stop would strip remaining components of channel registration and I/O processing.
 
-Trình tự dừng ứng dụng thường gồm:
+The typical application shutdown sequence is:
 
-1. Ngừng nhận công việc mới và ngừng chấp nhận kết nối mới ở các server.
-2. Đóng hoặc chờ hoàn tất các channel theo chính sách shutdown của ứng dụng.
-3. Đóng các client channel và giải phóng tài nguyên phụ thuộc.
-4. Gọi **shutdownGracefully()** một lần cho mỗi group do ứng dụng sở hữu và chờ hoàn tất ở thread quản lý vòng đời.
+1. Stop accepting new work and stop accepting new connections on servers.
+2. Close or wait for completion of channels according to the application's shutdown policy.
+3. Close client channels and release dependent resources.
+4. Call **shutdownGracefully()** once for each application-owned group and wait for completion on a lifecycle management thread.
 
-Không chờ shutdown đồng bộ từ chính event loop đang cần thực hiện việc đóng. Tránh gọi **sync()** hoặc thao tác chặn tương tự trong callback I/O. Nếu framework quản lý group thay cho ứng dụng, tuân theo hợp đồng vòng đời của framework và không tự đóng tài nguyên do framework sở hữu.
+Never wait synchronously for shutdown from the very event loop responsible for performing the close. Avoid calling **sync()** or similar blocking waits inside I/O callbacks. If a framework manages groups on the application's behalf, follow the framework's lifecycle contract and do not shut down framework-owned resources yourself.
 
-Khi tách group, mỗi group cần có chủ sở hữu và chính sách shutdown rõ ràng. Nếu một thành phần được phép dừng độc lập, chỉ group riêng của thành phần đó mới nên được đóng tại thời điểm ấy. Các group chia sẻ vẫn do chủ sở hữu chung quản lý.
+When splitting groups, each group needs an explicit owner and shutdown policy. If one component is allowed to stop independently, only that component's dedicated group should shut down at that point. Shared groups remain managed by the shared owner.
 
-## 9. Quan sát trước khi thay đổi kiến trúc
+## 9. Observing Before Changing Architecture
 
-Không nên quyết định tách group chỉ vì thấy số lượng channel tăng. Hãy đo hành vi thực tế và tìm nguyên nhân gây trễ.
+Do not decide to split groups merely because channel count rises. Measure real behavior and pinpoint what causes latency.
 
-Các chỉ số nên theo dõi:
+Metrics to monitor:
 
-- Độ trễ xử lý và thời gian phản hồi theo từng thành phần, đặc biệt là p95 và p99.
-- Thông lượng, số channel hoạt động, số kết nối mới và tỷ lệ đóng kết nối.
-- Thời gian chạy của handler, thời gian tác vụ nằm trong hàng đợi và độ trễ lập lịch trên event loop.
-- Số tác vụ pending, backlog của executor và tỷ lệ từ chối tác vụ nếu có giới hạn.
-- Mức sử dụng CPU, thời gian garbage collection và mức tiêu thụ bộ nhớ.
-- Số lần channel không writable, thời gian bị backpressure và lượng dữ liệu chờ ghi.
+- Processing latency and response time per component, especially p95 and p99.
+- Throughput, active channel count, new connection rate, and connection close rate.
+- Handler execution time, task queue dwell time, and event loop scheduling lag.
+- Pending task count, executor backlog, and task rejection rate when bounded.
+- CPU utilization, garbage collection time, and memory consumption.
+- Non-writable channel counts, time spent under backpressure, and pending write bytes.
 
-Một quy trình đánh giá thực tế:
+A practical evaluation workflow:
 
-1. Ghi nhận đường cơ sở khi các thành phần đang dùng cấu hình hiện tại.
-2. Xác định thành phần nào có tải tăng đồng thời với độ trễ của thành phần khác.
-3. Kiểm tra handler có blocking, vòng lặp CPU dài hoặc hàng đợi tăng không.
-4. Sửa công việc blocking và giới hạn hàng đợi trước; đo lại.
-5. Nếu vẫn có cạnh tranh I/O đáng kể và yêu cầu cô lập rõ ràng, tách group cho thành phần phù hợp.
-6. Chạy lại tải đại diện, so sánh độ trễ, thông lượng, CPU, số thread và hành vi shutdown.
+1. Record a baseline while components run with the current setup.
+2. Identify which component's load spikes coincide with latency spikes in another component.
+3. Check handlers for blocking calls, long CPU loops, or growing queues.
+4. Fix blocking work and bound queues first; re-measure.
+5. If significant I/O contention remains and isolation requirements are clear, split the group for the appropriate component.
+6. Re-run representative load, comparing latency, throughput, CPU, thread counts, and shutdown behavior.
 
-Việc tách group có hiệu quả khi giảm được ảnh hưởng chéo mà không tạo thêm chi phí thread quá lớn. Nếu độ trễ không cải thiện hoặc CPU tăng mạnh, cần xem lại kích thước group, số lượng group và bản chất nút thắt.
+Splitting groups pays off when it reduces cross-impact without adding excessive thread overhead. If latency does not improve or CPU rises sharply, re-evaluate group sizes, group counts, and the true nature of the bottleneck.
 
-## 10. Một số lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Tạo group mới cho mỗi kết nối | Số thread và chi phí quản lý tăng nhanh | Dùng một số group có vòng đời rõ ràng cho nhiều channel |
-| Chia sẻ group giữa các thành phần có handler blocking | Một loop bị chặn có thể làm chậm nhiều channel và thành phần | Loại bỏ blocking hoặc offload; cân nhắc tách group |
-| Nghĩ rằng mỗi bootstrap có thread riêng | Đánh giá sai mức độ cô lập | Theo dõi group thực tế được truyền vào bootstrap |
-| Mỗi thành phần tự shutdown group dùng chung | Thành phần khác bị ngắt I/O ngoài ý muốn | Giao quyền sở hữu group cho tầng ứng dụng |
-| Tách quá nhiều group nhưng không đo tải | Dư thread, tăng chuyển đổi ngữ cảnh và khó vận hành | Chỉ tách theo ranh giới tải hoặc vòng đời có căn cứ |
-| Offload vào executor có hàng đợi không giới hạn | Backlog và bộ nhớ có thể tăng không kiểm soát | Đặt giới hạn, timeout, backpressure và chính sách từ chối |
-| Chỉ nhìn CPU tổng thể | Bỏ sót một event loop riêng lẻ đang quá tải | Theo dõi độ trễ và hàng đợi theo group/loop/thành phần |
+| Creating a new group per connection | Thread count and management overhead spike rapidly | Use a small number of clearly owned groups across many channels |
+| Sharing a group among components with blocking handlers | One blocked loop stalls many channels and components | Eliminate blocking or offload; consider splitting groups |
+| Assuming every bootstrap gets dedicated threads | Misjudges isolation guarantees | Track which group is actually passed into each bootstrap |
+| Every component shuts down the shared group itself | Other components suffer unexpected I/O termination | Assign group ownership to the application lifecycle layer |
+| Splitting into too many groups without measuring load | Excess threads, more context switching, harder operations | Split only along validated load or lifecycle boundaries |
+| Offloading to an executor with an unbounded queue | Backlog and memory grow unchecked | Enforce bounds, timeouts, backpressure, and rejection policies |
+| Looking only at total CPU | Misses an individual overloaded event loop | Track latency and queues per group/loop/component |
 
-## 11. Bài tập thiết kế
+## 11. Design Exercise
 
-Một dịch vụ Netty có ba luồng:
+A Netty service has three traffic flows:
 
-- **public-api**: nhận nhiều kết nối TCP, handler giải mã và kiểm tra dữ liệu nhanh.
-- **report-sync**: kết nối tới hệ thống đối tác, thường tăng lưu lượng mạnh vào cuối mỗi giờ.
-- **admin-api**: ít kết nối, cần hoạt động được khi **report-sync** đang quá tải.
+- **public-api**: accepts many TCP connections; handlers decode and validate payloads quickly.
+- **report-sync**: connects to partner systems, typically spiking heavily at the end of every hour.
+- **admin-api**: few connections; must remain responsive when **report-sync** is overloaded.
 
-Hãy đề xuất cách bố trí group và giải thích lựa chọn.
+Propose a group layout and justify your choice.
 
-Một phương án khởi đầu có thể là:
+One initial design could be:
 
-- Dùng **publicIoGroup** cho API công khai.
-- Dùng **reportIoGroup** cho client đồng bộ báo cáo, kết hợp giới hạn số kết nối, timeout và backpressure.
-- Dùng **adminIoGroup** riêng nếu yêu cầu quản trị cần tiếp tục đáp ứng trong lúc các luồng khác tăng tải.
-- Dùng **bossGroup** riêng để nhận kết nối cho các server; worker group của từng server được chọn theo ranh giới tải đã xác định.
-- Chuyển các thao tác blocking của báo cáo sang executor chuyên dụng có giới hạn, kể cả khi đã tách **reportIoGroup**.
+- Use **publicIoGroup** for the public API.
+- Use **reportIoGroup** for the report-sync client, combined with connection limits, timeouts, and backpressure.
+- Use a dedicated **adminIoGroup** if administrative commands must stay responsive while other flows spike.
+- Use a separate **bossGroup** to accept server connections; each server's worker group matches its identified load boundary.
+- Offload blocking report operations to a bounded dedicated executor, even with **reportIoGroup** already separated.
 
-Đây là phương án ưu tiên cô lập. Nếu đo tải cho thấy **public-api** và **admin-api** có lưu lượng nhỏ, handler nhanh và không có yêu cầu cô lập nghiêm ngặt, hai thành phần có thể dùng chung group để giảm số thread. Hãy ghi rõ giả định, ngưỡng tải, cách theo dõi và điều kiện khiến bạn sẽ tách hoặc gộp lại group.
+This layout prioritizes isolation. If load measurements show **public-api** and **admin-api** have light traffic, fast handlers, and no strict isolation requirement, those two components could share a group to reduce thread count. Document assumptions, load thresholds, monitoring signals, and conditions that would trigger splitting or merging groups.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. Một **EventLoopGroup** có ba event loop và phục vụ ba mươi channel. Có phải mỗi channel có một thread riêng không? Vì sao?
-2. Hai **Bootstrap** dùng chung một **EventLoopGroup**. Điều đó có bảo đảm channel của chúng chạy trên cùng một event loop không?
-3. Một handler của client gọi API cơ sở dữ liệu đồng bộ. Những channel nào có thể bị ảnh hưởng nếu client và server dùng chung group?
-4. Khi nào nên dùng **DefaultEventExecutorGroup** cho một handler, và điều gì cần kiểm tra khi handler chuyển sang executor khác?
-5. Vì sao tách **EventLoopGroup** không thay thế backpressure hoặc giới hạn hàng đợi?
-6. Ai nên gọi **shutdownGracefully()** khi nhiều thành phần dùng chung một group?
+1. An **EventLoopGroup** has three event loops and serves thirty channels. Does every channel have its own thread? Why or why not?
+2. Two **Bootstrap** instances share one **EventLoopGroup**. Does that guarantee their channels run on the same event loop?
+3. A client handler invokes a synchronous database API. Which channels can be affected if client and server share a group?
+4. When should **DefaultEventExecutorGroup** be used for a handler, and what must be checked when moving a handler to another executor?
+5. Why doesn't splitting **EventLoopGroup** replace backpressure or queue limits?
+6. Who should call **shutdownGracefully()** when multiple components share one group?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. Không. Một event loop có thể phục vụ nhiều channel; thread gắn với loop xử lý các sự kiện của những channel đó.
-2. Không. Group chọn event loop cho từng channel. Các channel có thể được phân vào những loop khác nhau trong cùng group.
-3. Các channel đang gắn với cùng event loop bị chặn trực tiếp; khi nhiều thành phần chia sẻ group, độ trễ của thành phần khác cũng có thể tăng do cạnh tranh thread hoặc hàng đợi.
-4. Dùng khi một handler cần xử lý blocking hoặc công việc riêng khỏi event loop. Cần kiểm tra thread safety, thứ tự callback, cách chuyển tiếp sự kiện, reference count của **ByteBuf** và giới hạn hàng đợi.
-5. Các group vẫn dùng chung CPU, bộ nhớ và tài nguyên tiến trình. Nếu đầu vào vượt tốc độ xử lý, backlog vẫn tăng trong từng group.
-6. Chủ sở hữu vòng đời ở cấp ứng dụng hoặc thành phần quản lý group. Mỗi group dùng chung chỉ được shutdown theo một chính sách thống nhất.
+1. No. One event loop can serve many channels; the thread bound to a loop processes events for those channels.
+2. No. The group picks an event loop per channel. Channels may be assigned to different loops within the same group.
+3. Channels attached to the same event loop are blocked directly; when multiple components share a group, latency of other components can also rise due to thread or queue contention.
+4. Use when a handler needs blocking processing or separate work off the event loop. Verify thread safety, callback ordering, event forwarding, **ByteBuf** reference counts, and queue bounds.
+5. Groups still share CPU, memory, and process resources. If input exceeds processing speed, backlogs still build inside each group.
+6. The application-level lifecycle owner or group manager component. Each shared group should be shut down exactly once under a unified policy.
 
-## Kết luận vận hành
+## Operational Takeaways
 
-Hãy bắt đầu bằng một số ít **EventLoopGroup** có vòng đời rõ ràng. Cho các thành phần có tải tương đồng và handler ngắn dùng chung group. Tách group khi có nhu cầu cô lập độ trễ, tải, mức độ tin cậy hoặc vòng đời được xác nhận bằng yêu cầu và số liệu. Giữ event loop không bị chặn, giới hạn backlog, triển khai backpressure và theo dõi từng thành phần để quyết định có căn cứ.
+Start with a small number of **EventLoopGroup** instances with explicit lifecycles. Let components with similar loads and short handlers share groups. Split groups when latency, load, reliability, or lifecycle isolation needs are backed by requirements and metrics. Keep event loops unblocked, bound backlogs, implement backpressure, and monitor per component to make data-driven decisions.

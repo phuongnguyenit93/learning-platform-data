@@ -1,10 +1,10 @@
-# Khởi tạo nhiều lần và lựa chọn lời giải tốt nhất
+# Multi-Start Initialization and Selecting the Best Solution
 
-## 1. Vấn đề: một lần chạy heuristic có thể bị mắc kẹt
+## 1. The Problem: A Single Heuristic Run Can Get Trapped
 
-Trong nhóm **xấp xỉ và kinh nghiệm (approximation and heuristics)**, nhiều thuật toán cải thiện dần một lời giải từ một điểm khởi tạo. Điểm bắt đầu khác nhau có thể dẫn đến **nghiệm cuối khác nhau**, ngay cả khi dùng cùng quy tắc cải thiện.
+In **approximation and heuristics**, many algorithms iteratively improve a solution from a starting point. Different starting points can lead to **different final solutions**, even with the exact same improvement rule.
 
-Ý tưởng **multi-start / random restart**: thay vì tin vào một lần khởi tạo, chạy nhiều lần từ các lời giải ban đầu khác nhau, cải thiện từng lời giải, **đánh giá bằng cùng một hàm mục tiêu**, rồi trả lời giải tốt nhất trong những lời giải đã thấy.
+The **multi-start / random restart** idea: instead of trusting one initialization, run multiple times from diverse initial solutions, improve each locally, **evaluate all under the exact same objective function**, and return the best solution seen.
 
 ~~~text
 best = none
@@ -19,37 +19,37 @@ repeat r times:
 return best
 ~~~
 
-Một ví dụ dễ nhìn: trên đồ thị là **chu trình 6 đỉnh**, thuật toán cải thiện bằng cách đổi phía một đỉnh của bài toán Max-Cut có thể dừng ở một **cực đại cục bộ trọng số 4**, dù cực đại toàn cục là **6**. Một lần khởi tạo khác có thể đưa ta tới nghiệm 6. Chọn lời giải tốt nhất trong nhiều lần chạy giúp giảm rủi ro bị kẹt ở một miền kém.
+A clear example: on a **6-vertex cycle**, an algorithm improving Max-Cut by flipping one vertex side at a time can stop at a **local maximum of weight 4**, even though the global maximum is **6**. Another initialization can reach 6. Picking the best across multiple runs lowers the risk of getting trapped in a poor basin.
 
-### Câu hỏi phải xác định trước khi áp dụng
+### Questions to Settle Before Applying Multi-Start
 
-- Bài toán đang **tối đa hóa** hay **tối thiểu hóa**?
-- Một lời giải **hợp lệ (feasible)** cần thỏa điều kiện nào?
-- Có thể tính **giá trị mục tiêu** của các lời giải trên cùng thang đo không?
-- Bước cải thiện chỉ chấp nhận thay đổi **tốt hơn nghiêm ngặt** hay chấp nhận cả bằng nhau?
-- Một lần chạy kết thúc theo **cực trị cục bộ**, **ngân sách bước**, hay **giới hạn thời gian**?
-- Các điểm bắt đầu có đủ **đa dạng** không? Các lần khởi tạo có thật sự dùng randomness mới?
-- Lời giải cuối phải là **tối ưu có chứng minh**, **xấp xỉ có bảo đảm**, hay **nghiệm kinh nghiệm tốt nhất quan sát được**?
+- Is the problem **maximization** or **minimization**?
+- What conditions must a **feasible** solution satisfy?
+- Can solutions be scored on the **exact same objective scale**?
+- Does the improvement step accept only **strictly better** moves or equal ones too?
+- Does each run stop at a **local extremum**, a **step budget**, or a **time limit**?
+- Are starting points sufficiently **diverse**? Do restarts genuinely use fresh randomness?
+- Must the final output be **provably optimal**, a **guaranteed approximation**, or the **best observed heuristic solution**?
 
-Không được gọi một nghiệm là “tối ưu toàn cục” chỉ vì nó tốt nhất trong 100 lần chạy. Từ “best” ở đây nghĩa là **best observed / incumbent**, trừ khi đã có chứng minh độc lập.
+Never call a solution “globally optimal” simply because it won across 100 runs. Here “best” means **best observed / incumbent**, unless an independent proof exists.
 
-## 2. Mô hình toán học của multi-start
+## 2. Mathematical Model of Multi-Start
 
-Gọi \(\mathcal F\) là tập tất cả lời giải hợp lệ. Với bài **tối đa hóa**, cần:
+Let \(\mathcal F\) be the set of all feasible solutions. For **maximization**:
 
 ~~~text
 maximize f(x)
 subject to x in F
 ~~~
 
-Với bài **tối thiểu hóa**, cần:
+For **minimization**:
 
 ~~~text
 minimize f(x)
 subject to x in F
 ~~~
 
-Quy trình gồm hai ánh xạ:
+The procedure uses two mappings:
 
 ~~~text
 Initialize(randomness, input) -> x0 in F
@@ -57,38 +57,38 @@ Initialize(randomness, input) -> x0 in F
 Improve(x0, input) -> x* in F
 ~~~
 
-`Improve` có thể là hill climbing, local search, greedy improvement, 2-opt, coordinate descent hoặc một thuật toán chuyên biệt; không nhất thiết tối ưu toàn cục. Một lần thử trả cặp `(x*,f(x*))`.
+`Improve` may be hill climbing, local search, greedy improvement, 2-opt, coordinate descent, or a domain-specific routine; it need not find a global optimum. Each trial returns `(x*,f(x*))`.
 
-Sau r lần khởi tạo và cải thiện:
+After r initializations and improvements:
 
 ~~~text
 Maximize: best = argmax_{i=1..r} f(x_i*)
 Minimize: best = argmin_{i=1..r} f(x_i*)
 ~~~
 
-Tất cả `x_i*` phải được kiểm tra trên **cùng một định nghĩa mục tiêu và tính hợp lệ**. Không được so điểm sau khi mỗi lần dùng một hàm chuẩn hóa hoặc một hệ số phạt khác nhau rồi xem số lớn hơn là tốt hơn.
+All `x_i*` must be evaluated under the **same objective definition and feasibility rules**. Never compare scores when different runs used different normalizations or penalty weights and simply pick the largest number.
 
-### Hai cấp độ kết quả
+### Two Outcome Levels
 
-1. **Best of initializations:** sinh nhiều x0, không cải thiện, chọn tốt nhất. Có thể hữu ích nhưng thường bỏ lỡ khả năng tìm kiếm cục bộ.
-2. **Best of local optima:** với mỗi x0, chạy một thủ tục cải thiện, rồi chọn nghiệm cuối tốt nhất. Đây là multi-start local search thường gặp.
+1. **Best of initializations:** generate many x0, do not improve, pick best. Can help, yet misses local search refinement.
+2. **Best of local optima:** for each x0, run an improvement procedure, then pick the best final solution. This is standard multi-start local search.
 
-Bài này tập trung vào cấp độ thứ hai.
+This lesson focuses on the second level.
 
-### Bảo toàn tính hợp lệ
+### Preserving Feasibility
 
-Nếu một phép biến đổi trong `Improve` tạo lời giải không hợp lệ, không được chỉ so f rồi chọn nó. Cách an toàn là:
+If a transformation inside `Improve` can produce an infeasible solution, never pick it solely by f. The safe check is:
 
 ~~~text
 if feasible(candidate) AND better(candidate,best):
     best = deepCopy(candidate)
 ~~~
 
-Với bài toán có ràng buộc mềm dùng penalty, phải mô tả rõ score và so sánh tính hợp lệ; một điểm penalty cao/thấp không tự đại diện cho nghiệm hợp lệ.
+For problems with soft constraints using penalties, clearly document scores and validity checks; a high/low penalty score does not automatically mean feasibility.
 
-## 3. Khung thuật toán, bất biến và quy tắc chọn tốt nhất
+## 3. Algorithmic Framework, Invariants, and Selection Rule
 
-Giả mã tổng quát cho bài tối đa hóa:
+General pseudocode for maximization:
 
 ~~~text
 multiStart(input, restarts, rng):
@@ -113,56 +113,56 @@ multiStart(input, restarts, rng):
     return best, bestScore, bestScoreAfterRun
 ~~~
 
-Đối với **tối thiểu hóa**, thay `score>bestScore` bằng `score<bestScore` và khởi tạo `+infinity`.
+For **minimization**, replace `score>bestScore` with `score<bestScore` and initialize with `+infinity`.
 
-### Bất biến best-so-far
+### Best-So-Far Invariant
 
-Sau khi xử lý t lần chạy:
+After t runs:
 
 ~~~text
 bestScore_t = max(score_1,score_2,...,score_t)
 ~~~
 
-Vì thế:
+Hence:
 
 ~~~text
 bestScore_(t+1) >= bestScore_t
 ~~~
 
-cho bài tối đa hóa; với tối thiểu hóa bất đẳng thức đảo chiều.
+for maximization; for minimization the inequality reverses.
 
-**Chứng minh:** lần t+1 chỉ cập nhật khi ứng viên tốt hơn nghiêm ngặt, nên best mới bằng `max(best cũ,score mới)`. Do đó best không bao giờ tệ đi.
+**Proof:** run t+1 updates `best` only when the candidate is strictly better, so the new best equals `max(old best, new score)`. Thus `best` never worsens.
 
-### Khi bằng điểm thì sao?
+### What About Ties?
 
-Nếu hai lời giải cùng score, quy tắc đơn giản là **giữ lời giải gặp trước**. Quy tắc này ổn định để tái hiện test và không làm sai giá trị mục tiêu.
+When two solutions have the same score, the simple rule is **keep the earlier solution**. This keeps tests deterministic and leaves the objective untouched.
 
-Có thể dùng tie-break khác như ít tài nguyên, khoảng cách ngắn hơn theo tiêu chí phụ hoặc so từ điển, nhưng phải nói rõ. **Không được thay đổi thước đo tối ưu chính** chỉ để phá hòa nếu đề không cho phép.
+Alternative tie-breakers such as lower resource usage, secondary criteria, or lexicographic order may be used if stated explicitly. **Never alter the primary optimization metric** just to break ties unless the specification permits it.
 
-### Vì sao phải sao chép lời giải tốt nhất?
+### Why Must the Best Solution Be Copied?
 
-Nếu mảng `best` trỏ tới cùng vùng dữ liệu mà lượt chạy sau tiếp tục sửa, lời giải tốt nhất có thể bị thay đổi ngoài ý muốn:
+If array `best` aliases mutable data modified in later iterations, the best solution can be silently corrupted:
 
 ~~~text
-best = currentArray       // alias nguy hiem
-mutate(currentArray)      // best cung thay doi
+best = currentArray       // dangerous alias
+mutate(currentArray)      // best mutates too
 ~~~
 
-Cần dùng `clone()` hoặc copy đúng kiểu dữ liệu, đặc biệt với danh sách, ma trận, object mutable. Mã Java phía dưới tạo bản sao và trả bản sao của mảng partition, tránh lỗi alias.
+Always use `clone()` or deep copy appropriate to the data structure, especially for lists, matrices, and mutable objects. The Java code below clones arrays in constructors and getters to avoid aliasing bugs.
 
-## 4. Hai lực đối lập: đa dạng hóa và khai thác vùng tốt
+## 4. Two Opposing Forces: Diversification and Intensification
 
-Multi-start thường kết hợp:
+Multi-start typically combines:
 
-- **Diversification (đa dạng hóa):** khởi tạo từ những vùng khác nhau của không gian nghiệm, tăng cơ hội thăm nhiều “lưu vực” cực trị cục bộ.
-- **Intensification (khai thác):** từ một điểm bắt đầu, cải thiện tích cực đến khi không còn bước cải thiện hợp lệ trong lân cận đang xét.
+- **Diversification:** initializing across different regions of solution space, raising the chance of visiting multiple basins of local extrema.
+- **Intensification:** from a starting point, aggressively improving until no valid improving move remains in the neighborhood.
 
-Nếu chỉ đa dạng hóa mà không cải thiện, thuật toán có thể chọn các nghiệm thô rất kém. Nếu chỉ cải thiện từ một điểm mà không thay đổi khởi tạo, thuật toán có thể mắc kẹt tại cùng cực trị cục bộ mãi.
+Diversifying without improving yields poor raw samples. Improving from one point without changing initialization risks remaining stuck in the same local extremum forever.
 
-### Hình dung trên cảnh quan mục tiêu
+### Visualizing the Objective Landscape
 
 ~~~text
-gia tri f(x)
+value f(x)
      ^
      |           GLOBAL BEST
      |              /\
@@ -176,89 +176,89 @@ x0_b -> global best
 x0_c -> local opt C
 ~~~
 
-Hình vẽ chỉ là ẩn dụ cho không gian nghiệm; trong bài tổ hợp, nghiệm thường là bitmask, hoán vị, tập con hoặc phương án phân bổ, không phải một số thực x duy nhất.
+This diagram is only a metaphor for the search space; in combinatorial problems, solutions are bitmasks, permutations, subsets, or assignments rather than a single real variable x.
 
-### Nguồn đa dạng
+### Sources of Diversity
 
-- Random partition hoặc random permutation.
-- Greedy ngẫu nhiên: lựa chọn trong danh sách ứng viên tốt gần nhất.
-- Perturbation từ nghiệm hiện tại bằng nhiều bước thay đổi.
-- Khởi tạo từ các lời giải xây dựng khác nhau (constructive heuristics).
-- Chia vùng tìm kiếm, ràng buộc seed hoặc các thông số khởi tạo có chủ đích.
+- Random partitions or random permutations.
+- Randomized greedy: selecting from a restricted candidate list of good choices.
+- Perturbing the current solution by multiple steps.
+- Initializing from diverse constructive heuristics.
+- Partitioning the search space, varying seeds, or deliberately varying initial parameters.
 
-**Nhiều lần chạy giống hệt nhau không tạo ra nhiều vùng tìm kiếm.** Khi local search xác định, cùng điểm bắt đầu sẽ cho cùng kết quả.
+**Identical runs explore no new regions.** When local search is deterministic, identical starting points produce identical results.
 
-## 5. Thiết kế hàm khởi tạo để có lời giải hợp lệ và đa dạng
+## 5. Designing Initializers for Feasible and Diverse Solutions
 
-Khởi tạo không chỉ là bốc ngẫu nhiên một dãy byte. Nó phải trả **một lời giải hợp lệ** mà bộ cải thiện xử lý được.
+Initialization is not just picking random bytes. It must return a **valid solution** that the improvement procedure can process.
 
-### Ví dụ theo cấu trúc
+### Examples by Structure
 
-| Bài toán | Một kiểu khởi tạo hợp lệ |
+| Problem | One Feasible Initialization Style |
 | --- | --- |
-| Max-Cut | Gán mỗi đỉnh ngẫu nhiên vào phía A hoặc B |
-| TSP | Hoán vị ngẫu nhiên danh sách thành phố |
-| Knapsack 0/1 | Sinh tập con rồi sửa/kiểm để không vượt capacity |
-| Scheduling | Sinh thứ tự tác vụ hợp lệ với ràng buộc trước–sau |
-| Graph coloring với k màu | Gán màu rồi sửa vi phạm, hoặc dùng xây dựng hợp lệ |
-| Clustering | Chọn tâm ban đầu theo chiến lược phù hợp với thuật toán |
-| Timetable | Xây lịch hợp lệ trước khi thử cải thiện |
+| Max-Cut | Randomly assign each vertex to side A or B |
+| TSP | Random permutation of the city list |
+| 0/1 Knapsack | Generate a subset and repair/check to respect capacity |
+| Scheduling | Generate a valid task order obeying precedence constraints |
+| k-Coloring | Assign colors and repair conflicts, or build greedily |
+| Clustering | Pick initial centers using a strategy suited to the algorithm |
+| Timetabling | Construct a valid timetable before running improvements |
 
-### Uniform không phải lúc nào cũng tốt nhất
+### Uniform Random Is Not Always Best
 
-Khởi tạo đồng đều trên mọi lời giải hợp lệ có thể khó thực hiện hoặc quá tốn chi phí. Một cách xây dựng ngẫu nhiên thiên về nghiệm tốt có thể hiệu quả hơn trên mỗi lần thử, miễn **không bị thiên lệch quá mức vào cùng một lưu vực**.
+Uniformly sampling all feasible solutions can be hard or costly. A randomized constructive heuristic biased toward good solutions can be more effective per trial, provided it **does not collapse excessively into a single basin**.
 
-Có thể phối hợp, ví dụ 50% khởi tạo ngẫu nhiên hoàn toàn và 50% khởi tạo greedy ngẫu nhiên. Nhưng tỷ lệ này là **tham số thí nghiệm**, không có bảo đảm tối ưu cho mọi bài.
+One can mix strategies, e.g., 50% pure random starts and 50% randomized greedy starts. Still, such ratios are **experimental parameters**, carrying no universal optimality guarantee.
 
-### Sinh rồi sửa (repair)
+### Generate and Repair
 
-Một số bài toán dùng khởi tạo chưa hoàn toàn hợp lệ, sau đó sửa để vào tập F. Khi đó cần:
+Some problems start from slightly infeasible guesses and repair them into F. When doing so:
 
-1. Chứng minh/kiểm rằng repair luôn kết thúc.
-2. Bảo đảm nghiệm sau sửa thuộc F.
-3. Tính chi phí repair vào ngân sách chạy.
-4. Không chọn nghiệm chưa sửa chỉ vì có score hấp dẫn.
+1. Prove/verify repair always terminates.
+2. Ensure the repaired solution lies in F.
+3. Include repair cost in the runtime budget.
+4. Never select an unrepaired solution merely for an attractive score.
 
-### Mảng rỗng, miền nghiệm quá nhỏ
+### Empty Inputs or Tiny Solution Spaces
 
-Nếu chỉ có một lời giải hợp lệ, mọi khởi tạo đều đưa đến cùng một kết quả; random restart không giúp về chất lượng. Nếu có quá ít lời giải và n nhỏ, **liệt kê toàn bộ** có thể tốt hơn nhiều lần khởi tạo trùng.
+If only one feasible solution exists, every start leads to the same outcome; random restarts add nothing. If the feasible set is tiny and n is small, **exhaustive enumeration** beats repeated duplicate starts.
 
-## 6. Local search: lân cận, quy tắc cải thiện và điều kiện dừng
+## 6. Local Search: Neighborhood, Improvement Rule, and Stopping
 
-Gọi N(x) là tập **lời giải lân cận** của x, ví dụ các nghiệm chỉ khác x bởi một phép swap hoặc một bit flip.
+Let N(x) be the set of **neighboring solutions** of x, e.g., differing by one swap or one bit flip.
 
-Với bài tối đa hóa, x là **cực đại cục bộ theo N** nếu:
+For maximization, x is a **local maximum wrt N** if:
 
 ~~~text
 for every y in N(x):
     f(y) <= f(x)
 ~~~
 
-Điều này không có nghĩa x tốt nhất trên toàn bộ F.
+This does not imply x is best across all of F.
 
-### Ba quy tắc phổ biến
+### Three Common Rules
 
-**First improvement:** duyệt ứng viên lân cận theo thứ tự và lấy ngay ứng viên đầu tiên có `f(y)>f(x)`. Có thể giảm chi phí mỗi bước nhưng phụ thuộc mạnh vào thứ tự duyệt.
+**First improvement:** scan neighbors in order and take the first candidate with `f(y)>f(x)`. Cuts per-step cost, yet depends strongly on scan order.
 
-**Best improvement:** tính độ tăng của mọi nước đi lân cận, chọn nước đi có **mức tăng dương lớn nhất**. Bài Java dùng quy tắc này, với tie-break bằng chỉ số đỉnh nhỏ nhất.
+**Best improvement:** evaluate every neighbor's gain and pick the move with the **largest positive gain**. The Java code uses this rule, breaking ties by smallest vertex index.
 
-**Stochastic improvement:** chọn ngẫu nhiên trong các nước đi cải thiện, có thể thêm khả năng đa dạng nhưng cần chứng minh lại mọi tính chất muốn dùng.
+**Stochastic improvement:** pick randomly among improving moves, adding diversity while requiring separate verification of desired properties.
 
-### Kết thúc hữu hạn
+### Finite Termination
 
-Trên không gian nghiệm hữu hạn, nếu mỗi bước **chỉ nhận cải thiện nghiêm ngặt**, không thể quay về một nghiệm có cùng score rồi lặp vô hạn; vì vậy local search sẽ dừng. Với trọng số cạnh nguyên không âm trong Max-Cut, giá trị cut nguyên và tăng ít nhất 1 ở mỗi lần flip, nên có thể chặn số bước theo tổng trọng số W.
+Over a finite solution space, if each step **accepts only strict improvements**, it can never revisit a solution of equal score and cycle infinitely; hence local search terminates. With nonnegative integer edge weights in Max-Cut, cut weight is integer and rises by at least 1 per flip, bounding step count by total edge weight W.
 
-Nếu cho phép **bước hòa** (`f(y)=f(x)`) mà không có cơ chế chống vòng lặp, thuật toán có thể di chuyển qua nhiều nghiệm cùng điểm rồi trở về trạng thái cũ mãi.
+Allowing **neutral moves** (`f(y)=f(x)`) without cycle prevention risks wandering through equal-score states forever.
 
-### Dừng do ngân sách khác dừng ở cực trị cục bộ
+### Budget Cutoff vs. Local Extremum
 
-Nếu đặt giới hạn 100 bước rồi ngừng dù vẫn còn bước cải thiện, nghiệm trả về **không chắc là cực trị cục bộ**. Một bảo đảm dựa trên tính cực trị cục bộ **không còn được phép khẳng định** khi chỉ chạy dang dở, trừ khi chứng minh bảo đảm khác.
+Stopping after 100 steps while improving moves still exist means the returned solution **is not necessarily a local extremum**. Any guarantee relying on local optimality **no longer applies** on early cutoff unless a separate bound is proven.
 
-## 7. Ví dụ xuyên suốt: bài toán Max-Cut
+## 7. Running Example: The Max-Cut Problem
 
-Cho đồ thị vô hướng G=(V,E) với mỗi cạnh e=(u,v) có trọng số **w(e)≥0**. Ta chia các đỉnh thành hai phía S và V\S.
+Given an undirected graph G=(V,E) with edge weights **w(e)≥0**. Partition vertices into two sides S and V\S.
 
-Một cạnh được **cắt (crossing/cut edge)** nếu hai đầu mút thuộc hai phía khác nhau. Trọng số cut là:
+An edge is **cut (crossing)** if its two endpoints lie on opposite sides. The cut weight is:
 
 ~~~text
 CutWeight(S)
@@ -266,9 +266,9 @@ CutWeight(S)
       weight(u,v)
 ~~~
 
-Bài toán **Maximum Cut (Max-Cut)** tìm cách chia đỉnh để tổng trọng số các cạnh cắt là **lớn nhất**.
+The **Maximum Cut (Max-Cut)** problem seeks a vertex partition maximizing total cut edge weight.
 
-### Ví dụ chu trình sáu đỉnh, mỗi cạnh trọng số 1
+### Six-Vertex Cycle Example with Unit Weights
 
 ~~~text
 0 -- 1 -- 2
@@ -276,13 +276,13 @@ Bài toán **Maximum Cut (Max-Cut)** tìm cách chia đỉnh để tổng trọn
 5 -- 4 -- 3
 ~~~
 
-Danh sách cạnh:
+Edge list:
 
 ~~~text
 (0,1),(1,2),(2,3),(3,4),(4,5),(5,0)
 ~~~
 
-Tổng trọng số cạnh W=6. Một partition được mã hóa bởi `side[v]` nhận 0 hoặc 1.
+Total edge weight W=6. A partition is encoded by `side[v]` taking 0 or 1.
 
 Partition:
 
@@ -290,36 +290,36 @@ Partition:
 side = 010101
 ~~~
 
-cắt cả sáu cạnh vì hai đỉnh liên tiếp luôn ở hai phía khác nhau:
+cuts all six edges because consecutive vertices sit on opposite sides:
 
 ~~~text
 CutWeight = 6
 ~~~
 
-Không có partition nào đạt >6 vì tổng trọng số tất cả cạnh chỉ bằng 6. Nên **OPT=6** được chứng minh ngay bằng cận trên.
+No partition can exceed 6 since the sum of all edge weights is 6. Thus **OPT=6** is immediately proved by this upper bound.
 
-### Vì sao phù hợp để học multi-start?
+### Why Is It Great for Studying Multi-Start?
 
-Max-Cut tối ưu là bài toán NP-hard trên đồ thị tổng quát, nhưng một lời giải hợp lệ cực dễ tạo: gán 0/1 cho các đỉnh. Hàm mục tiêu có thể tính chính xác. Lân cận “lật phía đúng một đỉnh” đơn giản, khiến ta dễ thấy sự khác nhau giữa **cực trị cục bộ** và **tối ưu toàn cục**.
+Optimal Max-Cut is NP-hard on general graphs, yet generating a feasible solution is trivial: assign 0/1 to each vertex. The objective is exact. The “flip one vertex's side” neighborhood is simple, cleanly revealing the gap between **local extrema** and **global optima**.
 
-Mã Java dưới đây nhận đồ thị có trọng số nguyên không âm; ví dụ chu trình chỉ dùng trọng số 1. Chương trình **không khẳng định** multi-start giải chính xác Max-Cut tổng quát; oracle vét cạn chỉ dùng để kiểm các đồ thị rất nhỏ.
+The Java code below accepts graphs with nonnegative integer weights; the cycle example uses weight 1. The program **does not claim** multi-start solves general Max-Cut exactly; the brute-force oracle only verifies very small graphs.
 
-## 8. Lân cận 1-flip và công thức độ tăng Max-Cut
+## 8. 1-Flip Neighborhood and Max-Cut Gain Formula
 
-Một nước đi **1-flip tại đỉnh v** chuyển v từ phía 0 sang 1 hoặc ngược lại, giữ nguyên mọi đỉnh khác.
+A **1-flip move at vertex v** moves v from side 0 to 1 or vice versa, keeping all other vertices fixed.
 
-Phân các cạnh kề v thành:
+Partition edges incident to v into:
 
-- **Cạnh đang được cắt**: đầu bên kia ở phía đối diện v.
-- **Cạnh chưa được cắt**: đầu bên kia ở cùng phía v.
+- **Currently cut edges:** the other endpoint is on the opposite side from v.
+- **Currently uncut edges:** the other endpoint is on the same side as v.
 
-Nếu lật v:
+Flipping v:
 
-- Mọi cạnh đang cắt kề v trở thành **không cắt**.
-- Mọi cạnh chưa cắt kề v trở thành **cắt**.
-- Mọi cạnh không kề v giữ nguyên trạng thái.
+- Every incident cut edge becomes **uncut**.
+- Every incident uncut edge becomes **cut**.
+- Every edge not incident to v stays unchanged.
 
-Vậy:
+Therefore:
 
 ~~~text
 gain(v)
@@ -330,16 +330,16 @@ CutWeight(after flipping v)
     = CutWeight(before) + gain(v)
 ~~~
 
-Chỉ flip khi `gain(v)>0`. Nếu nhiều đỉnh cùng gain lớn nhất, Java chọn đỉnh có chỉ số nhỏ hơn.
+Flip only when `gain(v)>0`. On ties for largest gain, Java picks the smaller vertex index.
 
-### Ví dụ cực đại cục bộ nhưng chưa tối ưu
+### Example of a Suboptimal Local Maximum
 
-Trên chu trình sáu đỉnh, partition:
+On the 6-vertex cycle, partition:
 
 ~~~text
 side = 001001
 
-cach cac canh:
+edges:
 (0,1): same  -> uncut
 (1,2): diff  -> cut
 (2,3): diff  -> cut
@@ -350,22 +350,22 @@ cach cac canh:
 CutWeight = 4
 ~~~
 
-Kiểm từng đỉnh:
+Check each vertex:
 
-- v=0 hoặc 1: có một cạnh đang cắt và một cạnh chưa cắt, gain=0.
-- v=2: có hai cạnh đang cắt, gain=−2.
-- v=3 hoặc 4: có một cạnh đang cắt và một cạnh chưa cắt, gain=0.
-- v=5: có hai cạnh đang cắt, gain=−2.
+- v=0 or 1: one cut edge and one uncut edge, gain=0.
+- v=2: two cut edges, gain=−2.
+- v=3 or 4: one cut edge and one uncut edge, gain=0.
+- v=5: two cut edges, gain=−2.
 
-Không đỉnh nào có gain>0, nên thuật toán **1-flip best improvement dừng ngay ở 4**. Nhưng partition `010101` đạt 6. Đây là cực đại cục bộ không tối ưu toàn cục, không phải lỗi cài đặt.
+No vertex has gain>0, so **1-flip best improvement stops immediately at 4**. Yet partition `010101` achieves 6. This is a suboptimal local maximum, not an implementation bug.
 
-### Ví dụ khởi tạo toàn 0
+### All-Zero Initialization Example
 
 ~~~text
 start = 000000
 ~~~
 
-Theo quy tắc chọn nước đi gain dương lớn nhất và phá hòa bằng đỉnh nhỏ nhất:
+Following largest positive gain with smallest-ID tie-breaking:
 
 ~~~text
 000000 -> flip 0 -> 100000, score 2
@@ -373,27 +373,27 @@ Theo quy tắc chọn nước đi gain dương lớn nhất và phá hòa bằng
 101000 -> flip 4 -> 101010, score 6
 ~~~
 
-Kết thúc sau **3 flips**, trả `101010` với score 6. Đây là một optimum khác so với `010101`, vì đảo tất cả bit của một partition không làm thay đổi cut.
+Terminates after **3 flips**, returning `101010` with score 6. This is another optimum alongside `010101`, since flipping all bits of a partition preserves the cut.
 
-### Khởi tạo nhiều lần
+### Multiple Starts
 
-Một lần xuất phát từ `001001` dừng ở 4. Một lần xuất phát từ `010101` dừng ở 6. Chọn nghiệm tốt nhất giữa hai lần là **6**, lớn hơn mọi nghiệm từng được ghi nhận trước đó. Nhưng không có cơ chế nào bảo đảm mọi tập nhỏ điểm khởi tạo đều sẽ chứa một nghiệm của lưu vực tốt nhất.
+Starting from `001001` stops at 4. Starting from `010101` stops at 6. Taking the best of the two yields **6**, never worse than any previously seen solution. Yet no mechanism guarantees a small sample of starts will hit a globally optimal basin on an arbitrary graph.
 
-## 9. Bảo đảm xấp xỉ 1/2 cho Max-Cut tại cực đại 1-flip
+## 9. 1/2-Approximation Guarantee for Max-Cut at a 1-Flip Local Maximum
 
-Một kết quả mạnh và có thể chứng minh: với **trọng số cạnh không âm**, mọi partition không còn **bước 1-flip tăng nghiêm ngặt** đều có cut weight ít nhất **một nửa tổng trọng số cạnh**.
+A strong, provable result: with **nonnegative edge weights**, every partition having no **strictly improving 1-flip move** cuts at least **half the total edge weight**.
 
-Ký hiệu:
+Notation:
 
 ~~~text
 W    = SUM_{e in E} w(e)
-C    = tong trong so cac canh dang cat
-U    = tong trong so cac canh chua cat
+C    = total weight of currently cut edges
+U    = total weight of currently uncut edges
 
 W = C + U
 ~~~
 
-Tại cực đại cục bộ theo 1-flip, với mọi v:
+At a 1-flip local maximum, for every v:
 
 ~~~text
 gain(v) = uncutIncidentWeight(v)
@@ -401,14 +401,14 @@ gain(v) = uncutIncidentWeight(v)
         <= 0
 ~~~
 
-Suy ra:
+Hence:
 
 ~~~text
 uncutIncidentWeight(v)
     <= cutIncidentWeight(v)
 ~~~
 
-Cộng bất đẳng thức trên qua mọi đỉnh v. Mỗi cạnh vô hướng không phải self-loop có **đúng hai đầu mút**, nên được đếm hai lần ở vế tương ứng:
+Sum this inequality over all vertices v. Every undirected loop-free edge has **exactly two endpoints**, so each edge is counted twice on its respective side:
 
 ~~~text
 2*U <= 2*C
@@ -417,97 +417,97 @@ W = U+C <= 2*C
 C >= W/2
 ~~~
 
-Vì lời giải tối ưu không thể cắt nhiều hơn tổng trọng số cạnh:
+Since no optimal partition can cut more than the total weight of all edges:
 
 ~~~text
 OPT <= W
 C >= W/2 >= OPT/2
 ~~~
 
-Đó là bảo đảm **xấp xỉ 1/2** cho lời giải cực đại cục bộ 1-flip của Max-Cut trọng số không âm.
+This is a **1/2-approximation** guarantee for 1-flip locally optimal Max-Cut with nonnegative weights.
 
-### Điều kiện của chứng minh
+### Hypotheses of the Proof
 
-- Trọng số cạnh phải **không âm**.
-- Lời giải phải thực sự là **cực đại cục bộ theo mọi phép lật một đỉnh**, không chỉ đã chạy một vài bước.
-- Không được bỏ sót cạnh khi tính gain.
-- Giải thích áp dụng cho đồ thị vô hướng không self-loop (mã minh họa từ chối self-loop).
-- Giá trị mục tiêu dùng trong chọn bước và chọn best phải cùng trọng số ban đầu.
+- Edge weights must be **nonnegative**.
+- The solution must truly be a **local maximum wrt all single-vertex flips**, not stopped after a few steps.
+- No edge may be omitted when computing gains.
+- Applies to loop-free undirected graphs (the demo rejects self-loops).
+- Step selection and `best` comparison must use the same original weights.
 
-### Multi-start có cải thiện bảo đảm 1/2 không?
+### Does Multi-Start Improve the 1/2 Guarantee?
 
-Mỗi lần local search hoàn chỉnh đã đạt ít nhất `OPT/2`. Chọn **tốt nhất** trong các lần chạy giữ nguyên cận 1/2, và thực tế có thể tốt hơn. Tuy nhiên **không có bảo đảm tổng quát** rằng chỉ cần r lần restart thì sẽ tìm OPT hay có tỷ lệ tốt hơn 1/2 cho mọi graph.
+Each complete local search run already achieves at least `OPT/2`. Picking the **best** across runs preserves the 1/2 bound and can perform better in practice. However, there is **no general guarantee** that r restarts will find OPT or improve the worst-case ratio beyond 1/2 on all graphs.
 
-### Nếu có giới hạn số flips
+### With a Flip Budget
 
-Nếu dừng trước khi không còn gain dương, bất đẳng thức `gain(v)≤0` cho mọi v chưa được thiết lập. Do đó **không thể viện dẫn chứng minh 1/2 trên đây** cho nghiệm bị dừng sớm. Cần một cận khác, hoặc hoàn tất tới cực đại cục bộ.
+If stopped early while positive gains still exist, `gain(v)≤0` for all v is not established. Hence **one cannot invoke the 1/2 proof above** for early-stopped solutions. A different bound is needed, or search must run to a local maximum.
 
-## 10. Xác suất tìm nghiệm tốt với nhiều khởi tạo
+## 10. Probability of Finding a Good Solution Across Multiple Starts
 
-Giả sử một lần khởi tạo + cải thiện cho kết quả có score **ít nhất ngưỡng T** với xác suất p. Nếu các lần thử có phân phối phù hợp và **độc lập**, xác suất sau r lần có ít nhất một nghiệm đạt T là:
+Suppose a single initialization + improvement reaches score **at least threshold T** with probability p. If trials are **independent** and identically distributed, the probability of finding at least one solution ≥T in r runs is:
 
 ~~~text
 P(bestScore >= T)
     = 1 - (1-p)^r
 ~~~
 
-Đây là xác suất vượt một **ngưỡng chất lượng**, không nhất thiết là tìm tối ưu toàn cục. Khi T=OPT, p là xác suất một lần chạy tìm đúng optimum.
+This is the probability of exceeding a **quality threshold**, not necessarily reaching global optimality. When T=OPT, p is the per-run probability of finding the exact optimum.
 
-### Ví dụ chu trình sáu đỉnh
+### Six-Vertex Cycle Example
 
-Duyệt đủ 2⁶=64 partition đầu vào và chạy 1-flip best improvement với tie-break xác định:
+Enumerating all 2⁶=64 starting partitions and running deterministic-tie-break 1-flip best improvement:
 
 ~~~text
 32 initial partitions -> local optimum cut weight 4
 32 initial partitions -> local optimum cut weight 6
 ~~~
 
-Nếu khởi tạo bằng 6 bit 0/1 **độc lập đồng đều**, xác suất một lượt đạt optimum 6 là:
+With **independent uniform** 6-bit initialization, the single-run probability of hitting optimum 6 is:
 
 ~~~text
 p = 32/64 = 1/2
 ~~~
 
-Với r lần **khởi tạo độc lập đồng đều**:
+With r **independent uniform initializations**:
 
-| r | Xác suất tìm ít nhất một nghiệm score 6 |
+| r | Probability of Finding at Least One Score-6 Solution |
 | ---: | ---: |
-| 1 | 0,5 |
-| 2 | 0,75 |
-| 3 | 0,875 |
-| 4 | 0,9375 |
-| 10 | 0,9990234375 |
+| 1 | 0.5 |
+| 2 | 0.75 |
+| 3 | 0.875 |
+| 4 | 0.9375 |
+| 10 | 0.9990234375 |
 
-Đây là phân tích **cho đúng đồ thị sáu đỉnh và đúng quy tắc local search nói trên**. Không được mang p=1/2 áp dụng cho một đồ thị tùy ý.
+This analysis holds **specifically for this six-vertex graph and local search rule**. Never apply p=1/2 to an arbitrary graph.
 
-### Phụ thuộc giữa các lần chạy
+### Dependence Between Runs
 
-Nếu mọi lần đều dùng cùng partition ban đầu và local search xác định, các kết quả giống hệt nhau. Khi ấy xác suất “ít nhất một lần đạt T” vẫn bằng xác suất của một lần, không phải `1−(1−p)^r`.
+If all runs use the same initial partition and deterministic local search, every outcome is identical. Then the probability of hitting T at least once stays equal to the single-run probability, not `1−(1−p)^r`.
 
-Dùng cùng một đối tượng pseudorandom generator xuyên suốt các lượt có thể cung cấp các bit mới hữu ích trong thực hành, nhưng tính độc lập toán học là **giả thiết mô hình**, không thể chứng minh đơn thuần bằng việc gọi `nextBoolean()` nhiều lần.
+Sharing a single pseudorandom generator across trials supplies fresh bits in practice, yet mathematical independence is a **modeling assumption**, not something proven merely by calling `nextBoolean()` repeatedly.
 
-### Diminishing returns
+### Diminishing Returns
 
-Nếu p∈(0,1), lợi ích tăng xác suất khi thêm lần chạy thứ r+1 là:
+For p∈(0,1), the marginal probability gain from adding run r+1 is:
 
 ~~~text
 [1-(1-p)^(r+1)] - [1-(1-p)^r]
     = p*(1-p)^r
 ~~~
 
-Giảm dần theo r. Điều này khuyến khích cân bằng số lượt restart với chi phí mỗi lượt thay vì tăng r vô hạn.
+which decays exponentially in r. This encourages balancing restart count against per-run cost rather than increasing r indefinitely.
 
-## 11. Phân phối kết quả tốt nhất trong r lượt
+## 11. Distribution of the Best Outcome Across r Runs
 
-Không phải lúc nào cũng biết một ngưỡng T có xác suất p. Có thể mô tả kết quả sau mỗi lượt bằng biến ngẫu nhiên X, ví dụ score sau một local search.
+We do not always know a threshold T with probability p. One can model each run's result by a random variable X, e.g., score after local search.
 
-Gọi hàm phân phối tích lũy:
+Let the cumulative distribution function be:
 
 ~~~text
 F(t) = P(X <= t)
 ~~~
 
-Với **tối đa hóa**, kết quả tốt nhất sau r lượt độc lập cùng phân phối là:
+For **maximization**, the best result across r i.i.d. runs is:
 
 ~~~text
 M_r = max(X_1, X_2, ..., X_r)
@@ -515,9 +515,9 @@ M_r = max(X_1, X_2, ..., X_r)
 P(M_r <= t) = F(t)^r
 ~~~
 
-Vì mọi X_i phải đồng thời ≤t thì cực đại mới ≤t.
+because every X_i must simultaneously be ≤t for their maximum to be ≤t.
 
-Với một ngưỡng score **ít nhất T**:
+For a score threshold **at least T**:
 
 ~~~text
 P(M_r >= T)
@@ -525,44 +525,44 @@ P(M_r >= T)
     = 1 - [P(X < T)]^r
 ~~~
 
-Đây là dạng tổng quát của công thức phần 10.
+This generalizes Section 10's formula.
 
-### Với bài tối thiểu hóa
+### For Minimization
 
-Gọi:
+Let:
 
 ~~~text
 m_r = min(X_1, ..., X_r)
 ~~~
 
-Khi ấy:
+Then:
 
 ~~~text
 P(m_r > t) = [P(X > t)]^r
 P(m_r <= t) = 1 - [P(X > t)]^r
 ~~~
 
-**Không được** dùng công thức của `max` rồi chỉ đổi tên biến sang `min` mà quên đổi sự kiện.
+**Never** take the `max` formula and simply rename the variable to `min` without flipping the event.
 
-### Khi các lượt có phân phối khác nhau
+### When Runs Have Different Distributions
 
-Nếu các biến X_i độc lập nhưng không đồng phân phối, với `F_i(t)=P(X_i≤t)`:
+If X_i are independent with distinct distributions `F_i(t)=P(X_i≤t)`:
 
 ~~~text
 P(max_i X_i <= t) = PRODUCT_i F_i(t)
 ~~~
 
-Nếu các lượt có tương quan, nhìn riêng từng phân phối biên **không đủ** để lấy tích. Có thể dùng các cận xác suất khác nếu biết cấu trúc phụ thuộc, nhưng không được giả định tự động.
+If runs are correlated, marginal distributions alone **cannot** be multiplied. Specialized probability bounds may apply when dependence structure is known, never assumed blindly.
 
-### Best-so-far không luôn tăng nhiều
+### Best-So-Far Does Not Always Jump Often
 
-Dù `bestScore` không giảm, nó có thể giữ nguyên qua nhiều restart: tất cả lượt mới đều kém hoặc bằng incumbent. Một đường best-so-far phẳng **không chứng minh** đã đạt tối ưu, chỉ nói rằng chưa thấy cải thiện trong số lượt đã chạy.
+Even though `bestScore` never worsens, it may stay flat across many restarts when new runs match or trail the incumbent. A flat best-so-far curve **does not prove optimality**; it only indicates no improvement appeared in the runs executed.
 
-## 12. Chiến lược phân bổ ngân sách và dừng
+## 12. Budget Allocation and Stopping Strategies
 
-Tổng ngân sách có thể tính theo **số lần restart**, **số lần đánh giá objective**, **số lần thử nước đi**, hoặc **thời gian thực tế**. Tùy bài, các đơn vị này khác nhau đáng kể.
+Total budget can be measured by **restart count**, **objective evaluations**, **move attempts**, or **wall-clock time**. Depending on the problem, these units behave very differently.
 
-### Ngân sách cố định
+### Fixed Restart Budget
 
 ~~~text
 for r = 1..R:
@@ -571,38 +571,38 @@ for r = 1..R:
     update best
 ~~~
 
-Dễ tái hiện và so sánh khi mỗi lượt có chi phí gần tương tự. Nếu local search ở mỗi lượt chạy lâu khác nhau, số restart bằng nhau chưa chắc nghĩa là ngân sách tính toán bằng nhau.
+Easy to reproduce and compare when runs have similar cost. If local search takes wildly varying time per start, equal restart counts need not mean equal computation budgets.
 
-### Ngân sách thời gian
+### Time Budget
 
 ~~~text
 while timeRemaining > estimatedCost:
     run another initialization + improvement
 ~~~
 
-Phù hợp hệ thống thực tế, nhưng thời gian đo được phụ thuộc máy, tải hệ thống và triển khai. Không nên dùng mỗi elapsed-time của một lần đo để khẳng định hiệu quả thuật toán mang tính toán học.
+Practical in production systems, yet measured elapsed time depends on hardware, system load, and implementation details. Never rely on wall-clock timing of a single run to assert a mathematical complexity claim.
 
-### Ngưỡng chất lượng
+### Quality Threshold
 
-Nếu có **cận trên** U cho bài maximize, khi gặp score=U thì đã có chứng minh tối ưu và có thể dừng. Ví dụ chu trình 6 cạnh không âm có W=6, một cut 6 đạt đúng cận W, nên chắc chắn tối ưu.
+If an **upper bound** U is known for maximization, hitting `score=U` proves optimality and permits immediate exit. For instance, the unit-weight 6-cycle has W=6, so a cut of 6 hits W and is guaranteed optimal.
 
-Nếu chưa có cận chặt, “không cải thiện sau 10 lượt” chỉ là một heuristic dừng, **không chứng minh** global optimum.
+Without a tight bound, “no improvement in 10 restarts” is merely a heuristic stopping rule, **not a proof** of global optimality.
 
-### Phân bổ giữa số restart và độ sâu cải thiện
+### Balancing Restarts vs. Improvement Depth
 
-Với tổng ngân sách B, có thể chọn:
+Given total budget B, one can trade off:
 
-- **Nhiều restart, ít bước cải thiện:** thăm nhiều lưu vực nhưng kết thúc non-optimal local states.
-- **Ít restart, cải thiện sâu:** mỗi lượt khai thác kỹ một lưu vực, có thể bỏ sót vùng khác.
-- **Phân bổ thích nghi:** tăng restart khi nhiều lần cải thiện sâu không còn tiến triển; thay đổi cường độ perturbation.
+- **Many restarts, shallow improvement:** visits more basins, yet stops at non-optimal local states.
+- **Few restarts, deep improvement:** exploits each basin thoroughly, risking missing other basins.
+- **Adaptive allocation:** add restarts when deep runs stall; adjust perturbation strength.
 
-Phải nói rõ bảo đảm nào mất đi khi cắt ngắn local search. Trong ví dụ Max-Cut 1/2, chỉ nghiệm **đã không còn bước 1-flip dương** mới dùng trực tiếp được chứng minh.
+State clearly which guarantees are lost when truncating local search. In the Max-Cut 1/2 example, only solutions **with no remaining positive 1-flip** directly satisfy the proof.
 
-## 13. Chi phí tính toán và một bẫy giả đa thức
+## 13. Computational Cost and a Pseudopolynomial Trap
 
-Với đồ thị n đỉnh, m cạnh, một lần tính cut score mất O(m), và một lần quét tất cả gain 1-flip có thể làm O(n+m) nếu cộng gain qua tất cả cạnh rồi quét n đỉnh.
+For a graph with n vertices and m edges, scoring a cut takes O(m), and computing all 1-flip gains takes O(n+m) by accumulating edge contributions and scanning n vertices.
 
-Nếu mỗi restart chấp nhận I lần flip, cần một lần quét nữa để biết đã đạt local optimum:
+If each restart accepts I flips, one extra scan confirms local optimality:
 
 ~~~text
 Time per run = O((I+1)*(n+m))
@@ -610,48 +610,48 @@ Memory per run = O(n+m) including graph
                  O(n) auxiliary for partition/gains
 ~~~
 
-Với r restarts:
+Over r restarts:
 
 ~~~text
 O(r*(I_max+1)*(n+m))
 ~~~
 
-trong đó I_max là số flips chấp nhận lớn nhất trong các lần chạy. Lưu thêm lịch sử best-so-far dài r cần O(r) bộ nhớ.
+where `I_max` is the maximum flips accepted in any run. Storing the length-r best-so-far history uses O(r) space.
 
-### Chặn I theo trọng số nguyên
+### Bounding I by Integer Weights
 
-Mã Java dùng **trọng số long nguyên không âm**, tổng W≤Long.MAX_VALUE, và chỉ chấp nhận nước đi có gain nguyên **dương**, nên mỗi flip tăng score ít nhất 1. Vì score luôn trong [0,W]:
+The Java code uses nonnegative integer `long` weights with total W≤`Long.MAX_VALUE`, accepting only strictly **positive** integer gains, so each flip increases score by at least 1. Since score lies in `[0,W]`:
 
 ~~~text
 I <= W
 ~~~
 
-Do đó có cận **O(r*(W+1)*(n+m))** theo giá trị W. Đây chỉ là một **cận giả đa thức** khi trọng số được mã hóa nhị phân: W có thể rất lớn so với số bit input. Không được gọi thuật toán này là mạnh đa thức chỉ nhờ cận theo W.
+This yields **O(r*(W+1)*(n+m))** in W. That is only **pseudopolynomial** under binary-encoded weights: W can be exponential in input bit length. Never call this algorithm strongly polynomial based on the W bound.
 
-### Đồ thị không trọng số
+### Unweighted Graphs
 
-Khi mọi cạnh có trọng số 1, W=m và số lần flip không vượt m. Vì vậy một lần local search như mã có cận O((m+1)(n+m)); với r lượt, nhân thêm r. Cận này khá bảo thủ, nhưng hữu ích để thấy thuật toán kết thúc hữu hạn.
+When every edge has weight 1, W=m and flip count cannot exceed m. Thus one local search run has bound O((m+1)(n+m)), times r for r restarts. This bound is conservative yet shows finite termination cleanly.
 
-### Cải tiến incremental gain
+### Incremental Gain Updates
 
-Thay vì tính lại gain từ tất cả cạnh sau mỗi flip, có thể duy trì mảng gain và chỉ cập nhật các đỉnh kề với đỉnh vừa lật. Với cấu trúc ưu tiên thích hợp, việc tìm move tốt nhất cũng có thể nhanh hơn. Tuy nhiên cần quản lý update và tie-break cẩn thận để không dùng gain đã lỗi thời.
+Instead of scanning all edges after each flip, one can maintain a `gain` array and update only neighbors of the flipped vertex. With an appropriate priority structure, finding the best move can also be sped up. Still, updates and tie-breaks must be managed carefully so stale gains are never used.
 
-**Mã minh họa chọn sự đơn giản và đúng đắn**, tính lại toàn bộ gain để dễ kiểm và chứng minh. Nó không tuyên bố là cài đặt Max-Cut nhanh nhất trên đồ thị rất lớn.
+**The demo prioritizes simplicity and correctness**, recomputing all gains for easy verification and proof alignment. It does not claim to be the fastest Max-Cut solver on massive graphs.
 
-## 14. Java 17: multi-start Max-Cut với nghiệm tốt nhất được bảo toàn
+## 14. Java 17: Multi-Start Max-Cut Preserving the Best Solution
 
-Chương trình hoàn chỉnh sau cung cấp:
+The complete program below provides:
 
-- `Graph`: kiểm n≥1, đỉnh hợp lệ, trọng số `long` không âm, không self-loop; chấp nhận cạnh song song như các cạnh trọng số độc lập; tổng trọng số kiểm overflow bằng `Math.addExact`.
-- `score`: tính tổng trọng số các cạnh có hai đầu ở hai phía khác nhau.
-- `localSearch`: clone partition đầu vào; liên tiếp chọn 1-flip có **gain dương lớn nhất**, phá hòa theo đỉnh nhỏ nhất; dừng khi không còn gain dương.
-- `bestOfRandomStarts`: tạo r partition bằng `Random(seed)`, thực hiện local search, lưu kết quả tốt nhất và lịch sử best-so-far.
-- `Solution` và `Summary`: clone mảng trong constructor và getter để tránh mutation làm hỏng nghiệm đã ghi nhận.
-- `exactMaxCut`: vét cạn khi n≤20; không dùng trên input lớn.
-- `verifyAllSmallGraphs`: xét **mọi đồ thị vô hướng đơn không trọng số** với n=1..5 và **mọi partition bắt đầu**, so sánh local search với oracle vét cạn và bảo đảm 1/2.
-- Ví dụ weighted triangle, dữ liệu sai và tràn tổng trọng số.
+- `Graph`: validates n≥1, vertex bounds, nonnegative `long` weights, no self-loops; accepts parallel edges as independent weighted edges; guards total weight overflow via `Math.addExact`.
+- `score`: sums weights of edges whose endpoints lie on opposite sides.
+- `localSearch`: clones the input partition; repeatedly applies the 1-flip with **largest positive gain**, breaking ties by smallest vertex ID; stops when no positive gain exists.
+- `bestOfRandomStarts`: generates r partitions via `Random(seed)`, runs local search on each, tracks the best solution and best-so-far history.
+- `Solution` and `Summary`: clone arrays in constructors and accessors so caller mutations cannot corrupt recorded incumbents.
+- `exactMaxCut`: brute force for n≤20; never used on large inputs.
+- `verifyAllSmallGraphs`: tests **every simple unweighted undirected graph** for n=1..5 and **every starting partition**, verifying local search against the brute-force oracle and the 1/2 bound.
+- Includes weighted triangle, invalid inputs, and weight-overflow detection.
 
-**Tên tệp bắt buộc: `MultiStartMaxCutDemo.java`.**
+**Required filename: `MultiStartMaxCutDemo.java`.**
 
 ~~~java
 import java.util.ArrayList;
@@ -1094,14 +1094,14 @@ public class MultiStartMaxCutDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compiling and Running
 
 ~~~bash
 javac MultiStartMaxCutDemo.java
 java MultiStartMaxCutDemo
 ~~~
 
-**Stdout xác định:**
+**Deterministic stdout:**
 
 ~~~text
 bad local: score=4, flips=0, side=001001
@@ -1124,33 +1124,33 @@ all starting partitions checked = 33866
 all checks passed = true
 ~~~
 
-### Giải thích các kiểm thử trong main
+### Explaining the Tests in `main`
 
-- `bad local` cho thấy một nghiệm score=4 đã **không còn bước 1-flip dương**, nhưng chưa bằng OPT=6.
-- `alternating local` đạt score=6 ngay từ khởi tạo.
-- `all-zero local` chứng minh bộ cải thiện thật sự thực hiện ba bước tăng điểm.
-- `cycle 64 starts` là kiểm chứng toàn bộ các đầu vào ngẫu nhiên có thể có cho sáu bit, không phải một phép đo thống kê từ vài lượt.
-- `same seed replay` đối chiếu **toàn bộ lịch sử best-so-far, score của lượt đầu/cuối và partition tốt nhất** trên hai lần chạy cùng seed. Nó không chứng minh RNG mật mã hoặc tính độc lập toán học.
-- `best >= first` và `incumbent nondecreasing` là hai bất biến chọn lời giải tốt nhất.
-- `best is 1-flip local optimum` xác nhận có thể dùng chứng minh cận 1/2.
-- `weighted triangle` kiểm xử lý trọng số nguyên không âm. Tổng W=9 và optimum=7.
-- Các input `restarts=0` hoặc self-loop bị từ chối đúng hợp đồng.
-- Tổng trọng số vượt miền `long` bị phát hiện bằng `Math.addExact`, không âm thầm overflow.
-- `all simple graphs ...` dùng brute force để đối chiếu **33.866 lượt khởi tạo** trên **1.099 đồ thị nhỏ**, xác minh cả tính hợp lệ, cực đại cục bộ, score chính xác và cận ít nhất W/2.
+- `bad local` demonstrates a score-4 solution with **no positive 1-flip left**, yet below OPT=6.
+- `alternating local` hits score=6 immediately from initialization.
+- `all-zero local` confirms the improver actually performs three score-increasing steps.
+- `cycle 64 starts` exhaustively checks all 6-bit initial states rather than sampling a few trials.
+- `same seed replay` checks the **entire best-so-far history, first/best scores, and best partition** across two runs with the same seed. It does not prove cryptographic RNG or mathematical independence.
+- `best >= first` and `incumbent nondecreasing` check the best-selection invariants.
+- `best is 1-flip local optimum` confirms the 1/2 bound proof applies.
+- `weighted triangle` tests nonnegative integer weights: total W=9 and optimum=7.
+- Invalid inputs (`restarts=0` or self-loop) are rejected per contract.
+- Total weight exceeding `long` is caught via `Math.addExact` instead of silent overflow.
+- `all simple graphs ...` brute-forces **33,866 starting runs** across **1,099 small graphs**, checking validity, local optimality, exact scores, and the ≥W/2 bound.
 
-### Về khả năng tái lập
+### On Reproducibility
 
-`new Random(2026L)` cho chuỗi giả ngẫu nhiên xác định theo seed trong Java. Cùng seed và cùng thứ tự gọi RNG tạo kết quả lặp được trong cùng hợp đồng triển khai. Ở đây chương trình chỉ in **các thuộc tính bất biến**, không in score ngẫu nhiên cụ thể phụ thuộc seed để tránh biến một mẫu thành “bảo đảm”.
+`new Random(2026L)` produces a seed-deterministic pseudorandom sequence in Java. Same seed and RNG call sequence yield reproducible outputs within the same implementation contract. Here the program prints only **invariant properties** rather than seed-dependent random scores, avoiding mistaking a single sample for a guarantee.
 
-Nếu cần giữ đúng từng bit output qua những môi trường/triển khai khác nhau, hãy ghi rõ thuật toán PRNG, phiên bản và cách ánh xạ random bits thành các lựa chọn, hoặc lưu cả dãy initial partitions.
+To preserve bit-exact outputs across environments/implementations, document the PRNG algorithm, version, and bit-mapping logic, or persist the sequence of initial partitions.
 
-## 15. Kiểm thử exhaustive và oracle cho lời giải tốt nhất
+## 15. Exhaustive Testing and Best-Solution Oracles
 
-Một bộ test đáng tin không chỉ gọi `multiStart` vài lần rồi nhìn xem cut “có vẻ lớn”.
+A trustworthy test suite does not merely call `multiStart` a few times and admire a “large” cut.
 
-### Oracle brute force Max-Cut
+### Brute-Force Max-Cut Oracle
 
-Với n đỉnh và các bên 0/1, có tối đa 2ⁿ partition. Oracle:
+With n vertices and sides 0/1, there are 2ⁿ partitions. Oracle:
 
 ~~~text
 exactMaxCut(G):
@@ -1163,255 +1163,255 @@ exactMaxCut(G):
     return best
 ~~~
 
-Đây là O(2ⁿ·m), không phù hợp cho đồ thị lớn, nhưng với n≤5 đủ nhỏ để **kiểm chứng độc lập**.
+This takes O(2ⁿ·m), unsuitable for large graphs, yet small enough for **independent verification** when n≤5.
 
-### Liệt kê mọi đồ thị đơn không trọng số n≤5
+### Enumerating All Unweighted Simple Graphs for n≤5
 
-Một đồ thị đơn vô hướng trên n đỉnh có `n(n−1)/2` cạnh có thể có. Mỗi cạnh hoặc hiện diện hoặc không, nên tổng số đồ thị có nhãn là:
+A simple undirected graph on n vertices has `n(n−1)/2` potential edges. Each edge is present or absent, giving:
 
 ~~~text
 2^(n*(n-1)/2)
 ~~~
 
-Bảng:
+labeled graphs. Table:
 
-| n | Đồ thị đơn có nhãn | Số partition đầu vào cho mỗi graph |
+| n | Labeled Simple Graphs | Initial Partitions per Graph |
 | ---: | ---: | ---: |
 | 1 | 1 | 2 |
 | 2 | 2 | 4 |
 | 3 | 8 | 8 |
 | 4 | 64 | 16 |
-| 5 | 1.024 | 32 |
-| **Tổng** | **1.099** | **33.866 lượt (đã nhân theo mỗi graph)** |
+| 5 | 1,024 | 32 |
+| **Total** | **1,099** | **33,866 runs (summed across graphs)** |
 
-Với mọi đồ thị và mọi partition khởi tạo:
+For every graph and every initial partition:
 
-1. Chạy local search và kiểm input không bị sửa.
-2. Tính lại cut score từ danh sách cạnh, so đúng với score lưu trong `Solution`.
-3. Kiểm `score≤OPT` qua brute force.
-4. Kiểm `score≥W/2` (chỉ khi tìm kiếm đã tới cực đại 1-flip).
-5. Kiểm không có đỉnh nào có gain>0.
-6. Đếm đúng số đồ thị/lượt thử.
+1. Run local search and verify the input partition was not mutated.
+2. Recompute cut score from the edge list and match `Solution.score()`.
+3. Verify `score≤OPT` via brute force.
+4. Verify `score≥W/2` (only when search reached a 1-flip local maximum).
+5. Verify no vertex has gain>0.
+6. Verify exact graph and trial counts.
 
-Mã Java thực hiện đủ sáu nhóm kiểm này. Không phát hiện sai lệch ở 33.866 lượt được liệt kê theo định nghĩa thuật toán.
+The Java code executes all six check groups, finding zero discrepancies across all 33,866 enumerated trials.
 
-### Vì sao exhaustive này hữu ích nhưng chưa phải chứng minh tổng quát?
+### Why Exhaustive Small Testing Is Helpful Yet Not a General Proof
 
-Nó phát hiện nhiều lỗi cài đặt trên instance nhỏ, kể cả đồ thị rỗng cạnh, đồ thị đầy đủ, cấu trúc thưa, chu trình và đồ thị không liên thông. Nhưng mọi đồ thị n>5 vẫn chưa được liệt kê. Bảo đảm cho mọi n đến từ **chứng minh gain và bất đẳng thức ở phần 9**, không phải từ số lượng test.
+It catches many implementation bugs on small cases, including edgeless graphs, cliques, sparse structures, cycles, and disconnected graphs. Yet graphs with n>5 are not enumerated. The guarantee for all n comes from the **gain proof and inequality in Section 9**, not from test count.
 
-### Test mảng best-so-far
+### Testing the Best-So-Far Array
 
-Với bài maximize, `bestSoFar` phải **không giảm**. Với minimize, nó phải **không tăng**. Test bảo toàn best giúp phát hiện lỗi alias, cập nhật best khi lời giải kém, hoặc đọc score của một đối tượng đã bị sửa sau khi lưu.
+For maximization, `bestSoFar` must be **non-decreasing**. For minimization, it must be **non-increasing**. Testing incumbent monotonicity catches aliasing bugs, updating `best` with worse solutions, or reading scores of an object mutated after recording.
 
-## 16. Chọn giải pháp tốt nhất: các tiêu chí và bẫy đánh giá
+## 16. Selecting the Best Solution: Criteria and Evaluation Pitfalls
 
-### Luôn so đúng hàm mục tiêu
+### Always Compare on the Same Objective Function
 
-Giả sử một bài lịch làm việc cần giảm trễ hạn nhưng vẫn thỏa ràng buộc năng lực. Nếu lần chạy A tính score theo tổng giờ trễ còn lần chạy B theo số tác vụ trễ, lấy số nhỏ hơn trực tiếp **không có ý nghĩa**.
+Suppose a scheduling problem minimizes tardiness under capacity constraints. If run A scores by total hours late while run B scores by count of late tasks, picking the smaller number directly is **meaningless**.
 
-Trước khi multi-start, phải định nghĩa **một score thống nhất**. Nếu dùng penalty cho ràng buộc, cần công bố trọng số và biết rằng tối ưu một penalty chưa chắc bảo đảm feasibility.
+Before running multi-start, fix **one unified score**. When using constraint penalties, disclose weights and remember minimizing a penalty does not automatically guarantee feasibility.
 
-### Nghiệm tốt nhất đã quan sát không phải cận dưới/chứng minh optimum
+### Best Observed Solution Is Not a Proof of Optimality
 
-Nếu maximize và có incumbent L, thì:
+In maximization, an incumbent L satisfies:
 
 ~~~text
 L <= OPT
 ~~~
 
-L là một **cận dưới cho giá trị tối ưu** (nếu nghiệm hợp lệ). Muốn chứng minh L=OPT cần thêm **cận trên U** sao cho U=L.
+L is a **lower bound on the optimal value** (if feasible). Proving L=OPT requires an **upper bound U** with U=L.
 
-Với minimize và incumbent U, thì:
+In minimization, an incumbent U satisfies:
 
 ~~~text
 OPT <= U
 ~~~
 
-U là **cận trên** của optimum; cần thêm cận dưới bằng U để chứng minh tối ưu.
+U is an **upper bound** on the optimum; proving optimality requires a matching lower bound equal to U.
 
-### Tỷ lệ xấp xỉ với mục tiêu không âm
+### Approximation Ratio for Nonnegative Objectives
 
-Với bài maximize không âm, thuật toán có tỷ lệ α (0<α≤1) khi bảo đảm:
+For nonnegative maximization, an algorithm has ratio α (0<α≤1) when it guarantees:
 
 ~~~text
 algorithmScore >= alpha * OPT
 ~~~
 
-Với Max-Cut 1-flip local optimum có α=1/2. Với bài minimize, khái niệm xấp xỉ thường là `algorithmCost <= alpha * OPT` với α≥1, dưới các điều kiện thích hợp; không được dùng nguyên dấu bất đẳng thức của maximize.
+1-flip local-optimum Max-Cut has α=1/2. For minimization, approximation usually means `algorithmCost <= alpha * OPT` with α≥1 under appropriate assumptions; never reuse maximization's inequality direction verbatim.
 
-Nếu mục tiêu có giá trị âm, chuẩn hóa hoặc diễn giải ratio có thể không còn hợp lệ; phải phát biểu bảo đảm theo giả thiết cụ thể.
+If objectives can be negative, normalization or ratio interpretation may break down; state guarantees under explicit hypotheses.
 
-### Khi hòa điểm
+### Handling Ties
 
-Nếu hai partition cùng cut score, giữ lần xuất hiện đầu. Nếu một sản phẩm cần tính đa dạng của nghiệm, có thể lưu **nhiều nghiệm đồng hạng** thay vì một best duy nhất, nhưng sẽ tốn bộ nhớ và thay đổi API. Khi có nhiều tiêu chí, cần định nghĩa lexicographic hoặc Pareto order trước.
+When two partitions tie in cut score, keep the first seen. If an application needs solution diversity, store **multiple tied solutions** instead of a single `best`, noting higher memory usage and API changes. With multiple criteria, define lexicographic or Pareto ordering upfront.
 
-## 17. Ứng dụng khởi tạo nhiều lần trên các bài toán khác
+## 17. Applying Multi-Start to Other Problems
 
-### TSP và 2-opt
+### TSP and 2-opt
 
-Với **Traveling Salesperson Problem**, một tour hợp lệ là hoán vị mỗi thành phố đúng một lần rồi quay về điểm đầu. Có thể sinh tour ngẫu nhiên, cải thiện bằng 2-opt, sau đó chọn tour có **tổng độ dài nhỏ nhất** trong r lần chạy.
+In the **Traveling Salesperson Problem**, a valid tour visits each city once and returns to the start. Generate random tours, improve with 2-opt, and select the tour of **minimum total length** across r runs.
 
-Mỗi tour sau 2-opt có thể là cực tiểu cục bộ theo thao tác đảo đoạn, không chắc là tour toàn cục ngắn nhất. Cần kiểm khoảng cách/tour hợp lệ, kể cả trường hợp có chiều đi–về khác nhau trong TSP có hướng vì công thức delta 2-opt đối xứng có thể không đúng.
+Each tour after 2-opt may be a segment-reversal local minimum, not necessarily the global shortest tour. Validate distances and tours, especially in directed TSP where symmetric 2-opt delta formulas fail.
 
 ### Knapsack
 
-Một lời giải là bitset chọn vật, với tổng trọng lượng không vượt capacity. Random initialization có thể vi phạm capacity nếu chọn độc lập từng bit; phải có repair hoặc constructor bảo đảm hợp lệ. Sau đó dùng swap/add/drop theo neighborhood và so **tổng giá trị**.
+A solution is a bitset of selected items with total weight at most capacity. Random initialization can exceed capacity if bits are drawn independently; use a repair step or valid constructor. Then apply swap/add/drop neighborhood moves and compare **total value**.
 
-Nếu một candidate có value cao nhưng vượt capacity, không được nhận chỉ vì score cao.
+Never accept an overweight candidate just because its value is high.
 
-### Scheduling và routing
+### Scheduling and Routing
 
-Khởi tạo ngẫu nhiên/greedy theo thứ tự tác vụ, cải thiện bằng swap/insert. Phải giữ các ràng buộc cứng như precedence, giới hạn tài nguyên, ca làm việc hoặc giới hạn xe. Khi thay objective từ makespan sang tổng lateness, so giữa các lần chạy cũng phải cập nhật chính xác định nghĩa score.
+Initialize randomly or greedily over task orders, and improve via swap/insert. Preserve hard constraints like precedence, resource caps, shifts, or vehicle limits. If switching objectives from makespan to total lateness, update comparisons across runs consistently.
 
-### Clustering và nhiều cực tiểu cục bộ
+### Clustering and Multiple Local Minima
 
-Ví dụ k-means nhạy với vị trí tâm ban đầu. Dùng nhiều khởi tạo rồi chọn nghiệm có giá trị objective nhỏ nhất (tổng bình phương khoảng cách trong mô hình k-means). Nhưng cần xử lý cluster rỗng, stopping tolerance và phân biệt tốt nhất theo training objective với đánh giá tổng quát trên dữ liệu khác.
+For example, k-means is sensitive to initial center placement. Run multiple initializations and pick the solution with smallest objective (within-cluster sum of squares in standard k-means). Handle empty clusters, stopping tolerances, and distinguish training objective best from generalization on held-out data.
 
-### SAT và local search
+### SAT and Local Search
 
-Một heuristic có thể đi qua nhiều cách gán và cố tăng số mệnh đề thỏa. Nếu cần trả kết luận SAT/UNSAT chính xác, một nghiệm thỏa mọi mệnh đề có thể được kiểm nhanh; còn hết nhiều restart mà chưa thấy nghiệm **không chứng minh UNSAT**. Muốn chứng minh vô nghiệm cần một thuật toán/chứng nhận phù hợp.
+A heuristic can walk assignments trying to maximize satisfied clauses. For exact SAT/UNSAT answers, a satisfying assignment is verified quickly; however, failing across many restarts **does not prove UNSAT**. Proving unsatisfiability requires an appropriate complete solver or proof certificate.
 
-## 18. So sánh multi-start với các metaheuristic khác
+## 18. Comparing Multi-Start with Other Metaheuristics
 
-| Kỹ thuật | Cơ chế chính | Khi nên cân nhắc |
+| Technique | Core Mechanism | When to Consider |
 | --- | --- | --- |
-| Multi-start local search | Nhiều x0 độc lập, improve, chọn best | Dễ cài, dễ song song, local search nhạy khởi tạo |
-| Iterated Local Search (ILS) | Perturb một cực trị cục bộ rồi cải thiện lại | Muốn khám phá gần nghiệm tốt hiện tại |
-| Simulated Annealing | Có thể chấp nhận bước xấu theo nhiệt độ | Muốn vượt rào cục bộ mà không reset hoàn toàn |
-| Tabu Search | Ghi nhớ nước đi/trạng thái tạm cấm | Hạn chế vòng lặp, đa dạng hóa tìm kiếm |
-| GRASP | Randomized greedy construction + local search | Có phương pháp xây dựng tốt và tùy biến được |
-| Genetic/Evolutionary | Quần thể, lai ghép, đột biến, chọn lọc | Muốn dùng thông tin từ nhiều nghiệm cùng lúc |
-| Beam Search | Giữ nhiều trạng thái tốt theo lớp tìm kiếm | Không gian có cấu trúc mở rộng theo bước |
-| Exact branch-and-bound | Cận trên/dưới để loại nhánh | Muốn chứng minh tối ưu trên instance giải được |
+| Multi-start local search | Many independent x0, improve, pick best | Easy to implement, easy to parallelize, local search sensitive to starts |
+| Iterated Local Search (ILS) | Perturb a local extremum, then re-improve | Want to explore around current good solutions |
+| Simulated Annealing | Accept worsening steps probabilistically by temperature | Want to cross barriers without full resets |
+| Tabu Search | Temporarily forbid recent moves/attributes | Prevent cycling and diversify search |
+| GRASP | Randomized greedy construction + local search | Have a strong, tunable constructive heuristic |
+| Genetic / Evolutionary | Population, crossover, mutation, selection | Want to combine traits across multiple solutions |
+| Beam Search | Keep multiple top states per expansion layer | Space expands naturally step-by-step |
+| Exact branch-and-bound | Upper/lower bounds prune search tree | Need proven optimality on tractable instances |
 
-### Multi-start khác ILS ở đâu?
+### How Does Multi-Start Differ from ILS?
 
-Trong multi-start thuần túy, các lần khởi tạo thường được tạo lại từ nguồn phân phối đầu vào, không nhất thiết dựa trên nghiệm cũ. Trong ILS, một cực trị cục bộ thường được **perturb** rồi tiếp tục cải thiện, nên các lượt liên quan mạnh với nhau và có cơ chế khám phá lân cận của incumbent.
+In pure multi-start, starts are drawn afresh from an input-driven distribution rather than built from earlier solutions. In ILS, a local extremum is **perturbed** and re-improved, strongly coupling successive runs around the incumbent's neighborhood.
 
-### Chọn giải pháp phù hợp
+### Choosing the Right Approach
 
-Không có phương pháp nào luôn thắng trên mọi bài. Một baseline tốt thường là:
+No single method wins on every problem. A strong baseline typically consists of:
 
-1. Một constructive heuristic hợp lệ.
-2. Một local search rõ lân cận và điều kiện dừng.
-3. Multi-start với seed và ngân sách cố định.
-4. Đối chứng với nghiệm exact khi instance nhỏ, và với baseline đủ mạnh khi instance lớn.
+1. A valid constructive heuristic.
+2. A local search with clear neighborhood and stopping rules.
+3. Multi-start with fixed seeds and budget.
+4. Comparison against exact optima on small instances and strong baselines on large instances.
 
-Chỉ thêm metaheuristic phức tạp khi dữ liệu cho thấy baseline chưa đáp ứng yêu cầu chất lượng/thời gian.
+Add complex metaheuristics only when data shows the baseline fails quality or speed requirements.
 
-## 19. Đánh giá thực nghiệm và các lỗi triển khai thường gặp
+## 19. Empirical Evaluation and Common Implementation Bugs
 
-### Thiết kế thí nghiệm công bằng
+### Fair Experiment Design
 
-Khi so hai biến thể, hãy dùng:
+When comparing two variants, hold fixed:
 
-- Cùng tập input, kể cả trường hợp khó, cực trị và đặc biệt.
-- Cùng thước đo mục tiêu và verifier feasibility.
-- Cùng ngân sách phù hợp: số lần tính objective, số lần flip hoặc thời gian CPU/wall clock theo mục tiêu.
-- Nhiều seed được chọn trước, lưu seed và cấu hình để tái lập.
-- Báo cáo phân phối chất lượng: **best, median, mean, độ lệch/percentile**, không chỉ một lần chạy đẹp nhất.
-- Khi có OPT từ exact solver, báo khoảng cách `OPT−score` cho maximize hoặc `score−OPT` cho minimize; nếu dùng phần trăm, phải cẩn thận OPT=0.
-- Tách thời gian khởi tạo, thời gian improve và chi phí đánh giá.
-- Kiểm input chưa bị biến đổi ngoài ý muốn sau mọi lần restart.
+- The same input suite, including hard, extreme, and edge cases.
+- The same objective function and feasibility verifier.
+- The same relevant budget: objective evaluations, flips, or CPU/wall-clock time as appropriate.
+- Multiple pre-chosen seeds, recording seeds and configurations for reproducibility.
+- Full quality distributions: **best, median, mean, spread/percentiles**, not just the luckiest run.
+- When exact OPT is known, report `OPT−score` for max or `score−OPT` for min; watch OPT=0 if using percentages.
+- Separate initialization, improvement, and evaluation costs.
+- Verify inputs are never mutated across restarts.
 
-### Những lỗi phổ biến
+### Common Mistakes
 
-| Lỗi | Hậu quả | Khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng lại cùng start trong mọi restart | Lặp cùng cực trị cục bộ | Sinh khởi tạo mới |
-| Khởi tạo RNG mới với cùng seed mỗi lượt | Lặp cùng chuỗi lựa chọn | Quản lý RNG hợp lý |
-| Chọn candidate trước khi kiểm hợp lệ | Có thể lấy lời giải sai | Kiểm feasibility |
-| Dùng score không nhất quán giữa các lượt | Best vô nghĩa | Một hàm objective |
-| Maximize nhưng dùng `<` | Chọn nghiệm tệ | Chốt chiều tối ưu |
-| Ghi `best=current` rồi sửa `current` | Best bị thay đổi do alias | Deep copy |
-| Chấp nhận move gain=0 vô hạn | Có thể lặp vòng | Strict improvement hoặc chống lặp |
-| Bỏ bước kiểm local optimum | Không có bảo đảm xấp xỉ đã chứng minh | Dừng đúng hoặc đổi bảo đảm |
-| Dùng score gia tăng nhưng không kiểm lại | Lỗi cập nhật tích lũy | Tính lại objective để test |
-| Gọi “best of r” là global optimum | Quá khẳng định | Gọi incumbent; đối chiếu cận |
-| Dùng kết quả một seed để so phương pháp | Selection bias | Nhiều seed/instance |
-| So 100 restarts với 1 restart nhưng không tính thời gian | Không công bằng | So ngân sách thực |
-| Quên tính chi phí repair | Ước lượng quá lạc quan | Tính đủ pipeline |
-| Trọng số âm nhưng áp proof Max-Cut 1/2 | Chứng minh không còn hợp lệ | Ràng buộc w≥0 |
-| Cho phép self-loop trong mô hình gain không xử lý | Cạnh tự nối gây hiểu sai | Từ chối hoặc định nghĩa riêng |
-| Tổng trọng số long overflow | Score và chọn best sai | `Math.addExact`/BigInteger |
-| Test chỉ một đồ thị đơn giản | Không phát hiện lỗi tổng quát | Exhaustive nhỏ + random lớn |
-| Dừng khi best-so-far không tăng một số lượt rồi gọi tối ưu | Không có chứng minh | Gọi heuristic stop |
-| Chuyển từ minimization sang maximization mà không đổi tie/gap | So sánh sai | Viết comparator rõ |
-| Nhiều restart phụ thuộc nhưng dùng công thức p độc lập | Xác suất phóng đại | Chứng minh điều kiện |
+| Reusing the exact same start across restarts | Repeats the same local extremum | Generate fresh starts |
+| Re-seeding RNG with the same seed each run | Repeats identical random choices | Manage RNG state properly |
+| Selecting candidate before feasibility check | May pick invalid solutions | Verify feasibility first |
+| Using inconsistent scores across runs | “Best” is meaningless | One unified objective |
+| Maximizing using `<` | Picks worse solutions | Fix comparison direction |
+| Writing `best=current` then mutating `current` | Aliasing corrupts `best` | Deep copy |
+| Accepting gain=0 moves indefinitely | Risks infinite cycling | Strict improvement or cycle guard |
+| Skipping local-optimum check | Loses proven approximation bound | Run to completion or update guarantee |
+| Using incremental score without cross-check | Accumulating drift bugs | Recompute full objective in tests |
+| Calling “best of r” global optimum | Overclaiming | Call it incumbent; compare bounds |
+| Comparing methods with one seed | Selection bias | Multiple seeds/instances |
+| Comparing 100 restarts vs. 1 without counting time | Unfair comparison | Match total compute budget |
+| Omitting repair cost | Overly optimistic speed | Measure full pipeline |
+| Negative weights with Max-Cut 1/2 proof | Proof invalid | Enforce w≥0 |
+| Allowing self-loops without adapting gain logic | Self-loops distort gain | Reject or define explicitly |
+| Total weight `long` overflow | Wrong scores and `best` | `Math.addExact` / `BigInteger` |
+| Testing only one simple graph | Misses general bugs | Small exhaustive + large random tests |
+| Calling stagnant best-so-far “optimal” | Unproven | Label as heuristic cutoff |
+| Switching min/max without updating tie/gap logic | Wrong comparisons | Write explicit comparators |
+| Dependent restarts with independent p formula | Inflates probabilities | Verify independence hypotheses |
 
-### Dữ liệu có nhiều optimum
+### Instances with Multiple Optima
 
-Max-Cut có tính đối xứng: đổi toàn bộ bit 0↔1 vẫn cho cùng cut. Vì vậy **không so mảng partition bằng nhau để quyết định duy nhất**, mà so score và tính hợp lệ. Hai nghiệm tốt nhất khác nhau có thể đều đúng và đều tối ưu.
+Max-Cut is symmetric: flipping all bits 0↔1 yields the exact same cut. Hence **never assert exact partition array equality to decide correctness**, compare score and feasibility instead. Two distinct best partitions can both be valid and optimal.
 
-### Khi cần bảo mật
+### Security Considerations
 
-`Random(seed)` cho test tái lập, không được dùng làm nguồn randomness có yêu cầu không thể dự đoán trước. Cần lựa chọn RNG phù hợp mục tiêu, nhưng ngay cả RNG mật mã cũng không biến một local search thành thuật toán tối ưu toàn cục.
+`Random(seed)` is for reproducible tests, not unpredictability. Pick an appropriate RNG when unpredictability is required, though even a cryptographic RNG never turns local search into a global exact solver.
 
-## 20. Bài tập thực hành và checklist
+## 20. Practice Exercises and Checklist
 
-### Bài tập
+### Exercises
 
-1. Định nghĩa feasible solution và objective cho một bài tối đa hóa.
-2. Viết giả mã multi-start với r lần chạy và best-so-far.
-3. Chuyển giả mã sang bài **tối thiểu hóa**.
-4. Chứng minh best-so-far không giảm trong bài maximize.
-5. Giải thích vì sao phải copy incumbent thay vì lưu alias mảng mutable.
-6. So diversification và intensification bằng ví dụ.
-7. Cho lân cận N(x), định nghĩa cực đại cục bộ.
-8. Phân biệt first improvement và best improvement.
-9. Giải thích tại sao strict improvement trên không gian hữu hạn dẫn tới dừng.
-10. Mô tả một chu trình do chấp nhận move bằng điểm có thể gây ra.
-11. Tính cut score của partition 001001 trên chu trình 6 đỉnh.
-12. Tính gain từng đỉnh của partition 001001; xác nhận không còn gain>0.
-13. Chứng minh partition 010101 cho cut=6 và là optimum.
-14. Mô phỏng các flip từ 000000 tới 101010, tính từng score.
-15. Chứng minh công thức gain(v)=uncut incident weight−cut incident weight.
-16. Chứng minh một cực đại cục bộ 1-flip có cut≥W/2 khi w≥0.
-17. Từ OPT≤W, suy ra tỷ lệ xấp xỉ 1/2.
-18. Tạo một thuật toán có budget flip và nêu rõ vì sao bảo đảm local optimum có thể mất.
-19. Liệt kê 64 partition ban đầu của chu trình 6 đỉnh, đếm 32 score4/32 score6.
-20. Nếu mỗi restart có xác suất p=1/2 đạt tối ưu, tính xác suất sau 2,4,10 lần độc lập.
-21. Chứng minh `P(max(X1,...,Xr)≤t)=F(t)^r`.
-22. Viết công thức tương tự cho `min(X1,...,Xr)`.
-23. Tạo hai restart trùng start và giải thích vì sao công thức độc lập có thể sai.
-24. Viết hàm `bestOfRandomStarts` với seed và tie-break giữ lần đầu.
-25. Viết test `bestScore[r+1]≥bestScore[r]`.
-26. Kiểm partition đầu vào không bị sửa sau khi localSearch.
-27. Sửa một hàm trả record chứa mảng để tránh caller mutate incumbent.
-28. Tính exact Max-Cut bằng bitmask cho n≤12.
-29. Liệt kê mọi đồ thị đơn không trọng số n=4 và so local search với brute.
-30. Chứng minh tổng 1.099 đồ thị và 33.866 start khi n=1..5.
-31. Thử đồ thị một đỉnh, đồ thị không cạnh và đồ thị có hai thành phần.
-32. Thêm cạnh song song có trọng số 3 và kiểm objective cộng trọng số đúng.
-33. Tạo input có self-loop và kiểm API từ chối.
-34. Tạo hai cạnh tổng trọng số lớn hơn Long.MAX_VALUE và kiểm overflow.
-35. Đánh giá time complexity một lần quét gain từ m cạnh.
-36. Chứng minh I≤W khi gain là số nguyên dương và score≤W.
-37. Giải thích vì sao cận O(r(W+1)(n+m)) không mạnh đa thức theo bit trọng số.
-38. Đề xuất cách cập nhật gain sau mỗi flip mà không quét lại mọi cạnh.
-39. Áp dụng multi-start cho TSP với 2-opt, nêu điều kiện tour hợp lệ.
-40. Áp dụng cho Knapsack có capacity, nêu cách repair trước khi so score.
-41. So sánh multi-start với ILS hoặc simulated annealing.
-42. Thiết kế bảng thực nghiệm với nhiều seed, cùng ngân sách và báo cáo median/best.
-43. Nếu một heuristic tìm best score nhưng không có cận U, giải thích không thể khẳng định tối ưu.
-44. Thiết kế dừng sớm khi có cận trên U và bestScore=U.
-45. Chứng minh hoặc bác bỏ ý tưởng “nhiều restart luôn tìm được optimum sau số lượt cố định” khi xác suất vào vùng optimum rất nhỏ.
+1. Define feasible solution and objective for a maximization problem.
+2. Write multi-start pseudocode with r runs and best-so-far tracking.
+3. Convert the pseudocode to a **minimization** problem.
+4. Prove best-so-far is non-decreasing in maximization.
+5. Explain why copying the incumbent is required instead of aliasing a mutable array.
+6. Contrast diversification and intensification with an example.
+7. Given neighborhood N(x), define a local maximum.
+8. Distinguish first improvement from best improvement.
+9. Explain why strict improvement over a finite space guarantees termination.
+10. Describe a cycle that accepting equal-score moves can cause.
+11. Compute the cut score of partition `001001` on the 6-vertex cycle.
+12. Compute the gain of each vertex in `001001`; verify none has gain>0.
+13. Prove partition `010101` achieves cut=6 and is optimal.
+14. Trace flips from `000000` to `101010`, recording every score.
+15. Prove `gain(v)=uncut incident weight−cut incident weight`.
+16. Prove every 1-flip local maximum has cut≥W/2 when w≥0.
+17. Using OPT≤W, deduce the 1/2 approximation ratio.
+18. Construct a flip-budgeted algorithm and explain why the local-optimum guarantee can fail.
+19. Enumerate all 64 initial partitions of the 6-vertex cycle, counting 32 score-4 and 32 score-6 outcomes.
+20. If each restart has probability p=1/2 of hitting optimum, compute the probability after 2, 4, and 10 independent runs.
+21. Prove `P(max(X1,...,Xr)≤t)=F(t)^r`.
+22. Write the corresponding formula for `min(X1,...,Xr)`.
+23. Create two restarts with identical starts and explain why the independence formula fails.
+24. Implement `bestOfRandomStarts` with a seed and keep-first tie-breaking.
+25. Write a test asserting `bestScore[r+1]≥bestScore[r]`.
+26. Verify the input partition is never modified after `localSearch`.
+27. Fix a record returning a mutable array so callers cannot mutate the incumbent.
+28. Compute exact Max-Cut via bitmasks for n≤12.
+29. Enumerate all simple unweighted graphs for n=4 and compare local search with brute force.
+30. Prove the counts 1,099 graphs and 33,866 starts for n=1..5.
+31. Test single-vertex, edgeless, and two-component graphs.
+32. Add a parallel edge of weight 3 and verify weights sum properly.
+33. Pass a self-loop and verify the API rejects it.
+34. Create two edges summing above `Long.MAX_VALUE` and verify overflow detection.
+35. Analyze the time complexity of one gain scan over m edges.
+36. Prove I≤W when gains are positive integers and score≤W.
+37. Explain why O(r(W+1)(n+m)) is not strongly polynomial in weight bit-length.
+38. Propose an incremental gain update after each flip avoiding full edge scans.
+39. Apply multi-start to TSP with 2-opt, noting tour validity conditions.
+40. Apply it to capacity-constrained Knapsack, noting repair before scoring.
+41. Compare multi-start against ILS or simulated annealing.
+42. Design an experiment table across multiple seeds and equal budgets reporting median/best.
+43. Explain why a heuristic finding a best score without an upper bound U cannot claim optimality.
+44. Add early stopping when upper bound U is known and `bestScore=U`.
+45. Prove or refute “many restarts always find the optimum within a fixed trial count” when basin probability is tiny.
 
-### Checklist trước khi triển khai
+### Pre-Implementation Checklist
 
-- Đã chốt **max hay min**, objective và kiểm hợp lệ?
-- `initialize()` có tạo lời giải feasible và đa dạng?
-- Local search có neighborhood, tie-break và điều kiện dừng rõ?
-- Có phân biệt đạt local optimum với bị cắt ngang do budget?
-- Có sao chép nghiệm tốt nhất, không giữ alias?
-- Có ghi score + seed + budget + phiên bản thuật toán để tái lập?
-- Có test best-so-far đơn điệu theo chiều tối ưu?
-- Có tính toàn bộ chi phí khởi tạo, improve, kiểm objective và repair?
-- Nếu viện dẫn xác suất best-of-r, có đủ giả thiết độc lập/phân phối?
-- Có phân biệt lời giải tốt nhất quan sát với optimum được chứng minh?
-- Có kiểm bằng exact/brute trên instance nhỏ và random test lớn?
-- Nếu dùng Max-Cut 1/2, đồ thị có trọng số không âm và đã thật sự đạt 1-flip local optimum?
-- Có nêu rõ khi một lớp input không hỗ trợ hoặc ngân sách hết?
-- Có báo cáo kết quả thử nghiệm trên nhiều seed và cùng ngân sách?
+- Have you fixed **max vs. min**, objective, and validity checks?
+- Does `initialize()` produce feasible, diverse starts?
+- Are local search's neighborhood, tie-breaker, and stopping rule clear?
+- Do you distinguish reaching a local optimum from budget cutoff?
+- Is the best solution copied cleanly without aliasing?
+- Are score, seed, budget, and algorithm version logged for reproducibility?
+- Is there a test checking monotonicity of best-so-far in the optimization direction?
+- Are initialization, improvement, evaluation, and repair costs all counted?
+- If invoking best-of-r probabilities, do independence/distribution assumptions hold?
+- Do you distinguish best observed solution from proven optimum?
+- Have you verified against brute force on small cases and randomized tests on larger ones?
+- When using Max-Cut 1/2, are weights nonnegative and did search reach a true 1-flip local maximum?
+- Are unsupported input classes and budget exhaustion reported explicitly?
+- Are experimental results reported across multiple seeds and matched budgets?
 
-**Tổng kết:** Multi-start không phải một phép màu biến heuristic thành thuật toán exact. Nó tổ chức nhiều lần **khởi tạo → cải thiện → so sánh → giữ incumbent** để tăng cơ hội vào một vùng nghiệm tốt. Bất biến best-so-far đảm bảo chất lượng nghiệm đã chọn **không tệ đi** khi thêm restart. Với các lần độc lập có xác suất p đạt ngưỡng T, cơ hội đạt T sau r lượt là `1−(1−p)^r`. Ở Max-Cut trọng số không âm, local search hoàn chỉnh theo 1-flip còn cho cận **ít nhất 1/2 optimum**; chọn best trong nhiều lần không làm mất cận này. Khi áp dụng thực tế, điều quan trọng nhất vẫn là **tính hợp lệ, objective nhất quán, điểm bắt đầu đa dạng, ngân sách công bằng, kiểm thử độc lập và diễn giải trung thực mức bảo đảm**.
+**Summary:** Multi-start is not magic that turns a heuristic into an exact algorithm. It organizes multiple cycles of **initialize → improve → compare → keep incumbent** to raise the chance of entering a good basin. The best-so-far invariant ensures chosen solution quality **never worsens** with extra restarts. With independent trials reaching threshold T with probability p, the chance of reaching T within r runs is `1−(1−p)^r`. In nonnegative Max-Cut, complete 1-flip local search also guarantees **at least 1/2 OPT**; taking the best across runs preserves that bound. In practice, what matters most remains **feasibility, consistent objectives, diverse starts, fair budgets, independent verification, and honest interpretation of guarantees**.

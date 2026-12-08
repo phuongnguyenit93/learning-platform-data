@@ -1,104 +1,104 @@
-# Nguồn không thể giảm tốc và giới hạn của áp lực ngược
+# Sources That Cannot Slow Down and the Limits of Backpressure
 
-Backpressure cho phép consumer thông báo lượng dữ liệu mà nó sẵn sàng nhận, từ đó giúp publisher điều tiết tốc độ phát. Cơ chế này hoạt động tốt khi nguồn dữ liệu có khả năng hợp tác: nó có thể chờ demand, tạm dừng đọc, giảm tốc hoặc chỉ lấy thêm dữ liệu khi subscriber yêu cầu. Nhưng nhiều nguồn bên ngoài không có khả năng đó. Cảm biến, callback từ thư viện, sự kiện giao diện, datagram UDP hoặc thiết bị gửi dữ liệu theo nhịp riêng vẫn có thể phát phần tử dù consumer đang bận.
+Backpressure allows a consumer to signal how much data it is ready to receive, helping a publisher regulate its emission rate. This mechanism works well when the data source can cooperate: it can wait for demand, pause reading, slow down, or fetch more data only when the subscriber asks. Yet many external sources lack that capability. Sensors, library callbacks, UI events, UDP datagrams, or devices emitting on their own schedule can keep producing elements even while the consumer is busy.
 
-Trong trường hợp nguồn không thể giảm tốc, demand của Reactive Streams không làm cho dữ liệu ngừng xuất hiện ở bên ngoài. Adapter phải quyết định sẽ giữ dữ liệu trong bộ nhớ, bỏ một phần tử, giữ giá trị mới nhất, lấy mẫu, báo lỗi quá tải hay ghi dữ liệu vào một hệ thống lưu trữ có khả năng tiếp nhận. Mỗi lựa chọn có ý nghĩa khác nhau đối với nghiệp vụ. Không có một chính sách backpressure nào vừa bảo đảm giữ mọi phần tử, dùng bộ nhớ hữu hạn, vừa chấp nhận nguồn phát nhanh hơn consumer vô thời hạn.
+When a source cannot slow down, Reactive Streams demand does not stop data from appearing externally. The adapter must decide whether to hold data in memory, drop elements, keep the latest value, sample, signal an overload error, or write data to a storage system capable of ingesting it. Each choice carries different business implications. No single backpressure policy can simultaneously guarantee preserving every element, using bounded memory, and accepting a source permanently faster than the consumer indefinitely.
 
-## 1. Backpressure chỉ điều tiết được nguồn có thể hợp tác
+## 1. Backpressure only throttles sources that can cooperate
 
-Trong hợp đồng Reactive Streams, subscriber gửi demand qua `Subscription.request(n)`. Publisher có thể dùng demand để quyết định khi nào lấy hoặc phát thêm phần tử. Ví dụ, một publisher đọc file theo từng khối có thể chỉ đọc khối tiếp theo sau khi downstream yêu cầu; một driver database reactive có thể lấy thêm hàng khi cần; một message broker có thể giảm số message đang được giao hoặc tạm dừng consumer.
+In the Reactive Streams contract, the subscriber sends demand via `Subscription.request(n)`. The publisher can use that demand to decide when to fetch or emit more elements. For example, a publisher reading a file in chunks can read the next chunk only after downstream requests it; a reactive database driver can fetch additional rows when needed; a message broker can reduce delivered messages or pause the consumer.
 
-Những nguồn này có thể điều chỉnh hành vi dựa trên nhu cầu của downstream. Khi consumer chậm, demand giảm hoặc tạm thời bằng không, nguồn có thể chờ mà không tạo thêm dữ liệu trong bộ nhớ của adapter.
+These sources can adjust behavior based on downstream demand. When the consumer is slow and demand drops or temporarily hits zero, the source can wait without accumulating extra data in the adapter's memory.
 
-Ngược lại, một nguồn push không có giao thức demand có thể gọi callback bất cứ lúc nào:
+Conversely, a push source without a demand protocol can invoke a callback at any time:
 
 ```java
 sensor.addListener(reading -> process(reading));
 ```
 
-Thiết bị cảm biến quyết định lúc nào phát `reading`. Consumer không thể gọi `request(1)` trên API này nếu API không cung cấp phương thức tương ứng. Việc bọc callback vào `Flux` giúp tích hợp với Reactor, nhưng không tự bổ sung khả năng điều khiển tốc độ cho cảm biến.
+The sensor device decides when to emit `reading`. The consumer cannot call `request(1)` on this API if the API provides no corresponding method. Wrapping the callback in a `Flux` integrates it with Reactor, but does not magically add rate-control capability to the sensor.
 
-Có thể chia nguồn thành ba nhóm để chọn chiến lược:
+Sources can be divided into three groups to choose a strategy:
 
-| Loại nguồn | Khả năng điều tiết | Ví dụ | Hướng xử lý |
+| Source type | Throttling capability | Examples | Handling approach |
 | --- | --- | --- | --- |
-| Pull hoặc demand-aware | Có thể chờ và chỉ đọc khi có nhu cầu | Đọc file theo khối, driver reactive, API có credit | Truyền demand về nguồn và giới hạn số phần tử yêu cầu |
-| Push có thể tạm dừng | Có thể pause/resume hoặc giảm tốc ở một mức nào đó | Một số message consumer, socket reader, SDK có flow control | Nối demand với pause/resume, prefetch hoặc credit của nguồn |
-| Push không thể giảm tốc | Tiếp tục phát theo nhịp bên ngoài | Cảm biến, callback không có flow control, UDP telemetry | Chọn buffer hữu hạn, drop/latest, sampling, báo lỗi hoặc lưu bền |
+| Pull or demand-aware | Can wait and read only on demand | Chunked file readers, reactive drivers, credit-based APIs | Propagate demand to the source and limit requested elements |
+| Pausable push | Can pause/resume or slow down to some extent | Certain message consumers, socket readers, SDKs with flow control | Bridge demand to source pause/resume, prefetch, or credits |
+| Unthrottlable push | Continues emitting at an external pace | Sensors, callbacks without flow control, UDP telemetry | Choose bounded buffer, drop/latest, sampling, error, or durable storage |
 
-Khả năng thực tế phụ thuộc API và giao thức của nguồn. Một message broker có thể hỗ trợ prefetch hoặc acknowledgement nhưng vẫn có giới hạn về tốc độ producer; một socket có thể chịu ảnh hưởng của TCP flow control nhưng callback trong ứng dụng vẫn có thể đẩy dữ liệu nhanh hơn phần xử lý. Cần xác định ranh giới nào thật sự có thể điều tiết.
+Actual capability depends on the source's API and protocol. A message broker may support prefetch or acknowledgements while still having limits on producer speed; a socket may be subject to TCP flow control yet an application callback can still push data faster than processing. Identify which boundary can genuinely be throttled.
 
-## 2. Khi tốc độ đến lớn hơn tốc độ xử lý
+## 2. When arrival rate exceeds processing rate
 
-Gọi:
+Let:
 
-- \(\lambda\): tốc độ dữ liệu đến, tính bằng phần tử mỗi giây.
-- \(\mu\): tốc độ consumer xử lý, tính bằng phần tử mỗi giây.
-- \(B\): số phần tử tối đa có thể giữ trong buffer.
+- \(\lambda\): data arrival rate, in elements per second.
+- \(\mu\): consumer processing rate, in elements per second.
+- \(B\): maximum number of elements that can be held in the buffer.
 
-Nếu trung bình \(\lambda < \mu\), consumer có khả năng xử lý nhanh hơn tốc độ đến trong dài hạn. Buffer vẫn cần thiết để hấp thụ burst ngắn, nhưng có cơ hội trở về mức thấp sau khi burst kết thúc.
+If on average \(\lambda < \mu\), the consumer can process faster than the arrival rate over the long term. A buffer is still needed to absorb short bursts, but has the opportunity to drain back down after the burst ends.
 
-Nếu \(\lambda > \mu\) liên tục, hàng đợi tăng xấp xỉ theo tốc độ chênh lệch:
-
-\[
-\text{Tốc độ tăng hàng đợi} \approx \lambda - \mu
-\]
-
-Nếu buffer ban đầu gần rỗng và tốc độ không đổi, thời gian gần đúng để đầy là:
+If \(\lambda > \mu\) continuously, the queue grows roughly at the rate difference:
 
 \[
-T_{\text{đầy}} \approx \frac{B}{\lambda - \mu}
+\text{Queue growth rate} \approx \lambda - \mu
 \]
 
-Ví dụ, nguồn gửi 8.000 sự kiện/giây, consumer xử lý 5.000 sự kiện/giây và buffer có sức chứa 60.000 phần tử. Chênh lệch là 3.000 phần tử/giây, nên buffer có thể đầy sau khoảng 20 giây nếu tải giữ nguyên và chưa tính chi phí xử lý khác.
+If the buffer starts nearly empty and rates remain constant, the approximate time until full is:
 
-| Thời gian | Phần tử đang chờ |
+\[
+T_{\text{full}} \approx \frac{B}{\lambda - \mu}
+\]
+
+For example, a source sends 8,000 events/second, a consumer processes 5,000 events/second, and a buffer holds 60,000 elements. The mismatch is 3,000 elements/second, so the buffer can fill in about 20 seconds if load stays constant and other processing overhead is excluded.
+
+| Time | Pending elements |
 | ---: | ---: |
-| 0 giây | 0 |
-| 5 giây | 15.000 |
-| 10 giây | 30.000 |
-| 15 giây | 45.000 |
-| 20 giây | 60.000 |
+| 0 seconds | 0 |
+| 5 seconds | 15,000 |
+| 10 seconds | 30,000 |
+| 15 seconds | 45,000 |
+| 20 seconds | 60,000 |
 
-Đây là mô hình đơn giản với tốc độ đến và xử lý không đổi. Hệ thống thật có burst, độ trễ, nhiều consumer, giới hạn bộ nhớ và chi phí serialize. Tuy nhiên, kết luận cốt lõi vẫn đúng: nếu dữ liệu đến nhanh hơn khả năng xử lý trong thời gian dài và nguồn không thể giảm tốc, buffer hữu hạn cuối cùng sẽ đầy. Tăng buffer chỉ kéo dài thời gian trước khi quá tải; nó không giải quyết chênh lệch tốc độ lâu dài.
+This is a simplified model with constant arrival and processing rates. Real systems experience bursts, latency spikes, multiple consumers, memory limits, and serialization costs. Still, the core conclusion holds: if data arrives faster than processing capacity for an extended period and the source cannot slow down, a bounded buffer will eventually fill up. Enlarging the buffer only extends the time before overload; it does not resolve a long-term rate mismatch.
 
-## 3. Những lựa chọn khi nguồn không thể giảm tốc
+## 3. Options when a source cannot slow down
 
-Khi nguồn không hỗ trợ demand, adapter cần một chính sách rõ ràng tại ranh giới nhận dữ liệu. Các lựa chọn phổ biến gồm:
+When a source does not support demand, the adapter needs an explicit policy at the data-ingestion boundary. Common options include:
 
-| Chiến lược | Hành vi khi consumer chậm | Phù hợp khi | Đánh đổi |
+| Strategy | Behavior when consumer is slow | Suitable when | Trade-offs |
 | --- | --- | --- | --- |
-| Buffer không giới hạn | Giữ mọi phần tử đang chờ | Chỉ nguồn hữu hạn, kích thước đã được kiểm soát | Có thể làm cạn heap nếu nguồn lớn hoặc liên tục |
-| Buffer có giới hạn | Giữ phần tử đến khi đầy; khi vượt giới hạn thì báo lỗi hoặc áp dụng overflow policy | Cần giữ dữ liệu trong burst có giới hạn | Khi đầy phải có quyết định rõ: fail, drop hoặc xử lý khác |
-| Drop | Bỏ phần tử mới đến khi downstream chưa sẵn sàng | Sự kiện có thể mất mà không làm sai trạng thái | Mất dữ liệu; cần metric và quy tắc nghiệp vụ cho phép |
-| Latest | Chỉ giữ giá trị mới nhất đang chờ | Dữ liệu biểu diễn trạng thái hiện tại | Bỏ các trạng thái trung gian |
-| Sampling/throttling | Chỉ lấy một phần dữ liệu theo thời gian hoặc điều kiện | Telemetry, biểu đồ hoặc giám sát xu hướng | Có thể bỏ đỉnh ngắn hoặc sự kiện thoáng qua |
-| Gộp/batch | Kết hợp nhiều phần tử thành một đơn vị xử lý | Có thể cộng dồn, đếm hoặc gom theo khóa | Cần định nghĩa phép gộp có bảo toàn ý nghĩa không |
-| Lưu bền và xử lý sau | Đưa dữ liệu vào log/broker/storage rồi tiêu thụ theo tốc độ phù hợp | Cần giữ sự kiện và chấp nhận độ trễ | Thêm hạ tầng, retention, offset và vận hành |
-| Báo quá tải | Từ chối hoặc kết thúc luồng khi vượt khả năng | Không thể tiếp tục với dữ liệu thiếu hoặc trễ | Cần cơ chế phục hồi, retry hoặc cảnh báo ở cấp hệ thống |
+| Unbounded buffer | Retains all pending elements | Only finite sources whose size is already controlled | Can exhaust heap if the source is large or continuous |
+| Bounded buffer | Retains elements up to a limit; when exceeded, signals error or applies overflow policy | Need to retain data during bounded bursts | Requires an explicit decision when full: fail, drop, or handle otherwise |
+| Drop | Discards newly arriving elements while downstream is unready | Events can be lost without corrupting state | Loses data; requires metrics and business approval |
+| Latest | Retains only the newest pending value | Data represents current state | Discards intermediate states |
+| Sampling/throttling | Takes only a subset of data by time or condition | Telemetry, charts, or trend monitoring | Can miss brief spikes or transient events |
+| Aggregation/batching | Combines multiple elements into one processing unit | Can accumulate, count, or group by key | Must define whether aggregation preserves required meaning |
+| Persist and process later | Writes data to a log/broker/storage and consumes at a sustainable pace | Events must be retained and latency is acceptable | Adds infrastructure, retention, offsets, and operational overhead |
+| Signal overload | Rejects or terminates the stream when capacity is exceeded | Cannot continue with missing or delayed data | Needs system-level recovery, retries, or alerting |
 
-Không có chiến lược nào đúng cho mọi loại dữ liệu. Với số đo nhiệt độ, giữ giá trị mới nhất có thể phù hợp. Với giao dịch tài chính, bỏ một sự kiện thanh toán thường không thể chấp nhận. Với telemetry dùng cho biểu đồ xu hướng, sampling có thể đủ; với hệ thống phát hiện mọi lần vượt ngưỡng, sampling thưa có thể bỏ lỡ sự kiện quan trọng.
+No strategy fits every kind of data. For temperature readings, keeping the latest value may fit. For financial transactions, dropping a payment event is usually unacceptable. For telemetry driving trend charts, sampling may suffice; for systems detecting every threshold breach, sparse sampling can miss critical events.
 
-## 4. Buffer có giới hạn: hấp thụ burst nhưng phải định nghĩa overflow
+## 4. Bounded buffer: absorbing bursts while defining overflow
 
-Buffer hữu ích khi nguồn có burst ngắn và consumer có thể bắt kịp sau đó. Tuy nhiên, buffer phải có giới hạn dựa trên ngân sách bộ nhớ và thời gian chờ tối đa mà nghiệp vụ chấp nhận.
+Buffers are useful when a source has short bursts and the consumer can catch up afterward. However, a buffer must be bounded based on memory budget and maximum business-acceptable wait time.
 
-Trong Reactor, `onBackpressureBuffer(maxSize)` có thể đặt giới hạn số phần tử được giữ khi downstream chưa yêu cầu đủ. Khi vượt giới hạn, pipeline kết thúc bằng lỗi overflow. Ví dụ:
+In Reactor, `onBackpressureBuffer(maxSize)` can cap the number of elements retained while downstream has not requested enough. When the limit is exceeded, the pipeline terminates with an overflow error. For example:
 
 ```java
 Flux<SensorReading> readings = sensorEvents()
     .onBackpressureBuffer(10_000);
 ```
 
-Đoạn mã đặt sức chứa tối đa 10.000 phần tử trong buffer của toán tử. Đây là cách hấp thụ burst; nó không làm chậm cảm biến. Khi buffer đầy, lỗi overflow báo rằng hệ thống không thể tiếp tục giữ toàn bộ dữ liệu theo cấu hình này.
+This snippet sets a maximum capacity of 10,000 elements in the operator's buffer. It absorbs bursts; it does not slow down the sensor. When the buffer is full, an overflow error reports that the system can no longer retain all data under this configuration.
 
-Buffer nên được tính theo kích thước phần tử và ngân sách bộ nhớ, không chỉ theo số lượng. Nếu mỗi phần tử giữ một payload lớn hoặc tham chiếu đến object graph, 10.000 phần tử có thể chiếm nhiều heap hơn dự kiến. Cũng cần tính cả queue của client, scheduler, broker, serialization và các tầng khác; một buffer giới hạn riêng lẻ không đồng nghĩa tổng bộ nhớ toàn hệ thống đã được giới hạn.
+Buffers should be sized by element size and memory budget, not by count alone. If each element holds a large payload or references an object graph, 10,000 elements can occupy much more heap than anticipated. Also account for queues in clients, schedulers, brokers, serialization, and other layers; a single bounded buffer does not mean total system memory is bounded.
 
-Không nên dùng buffer vô hạn để che giấu consumer chậm. Khi nguồn liên tục và \(\lambda > \mu\), bộ nhớ sẽ tăng theo thời gian cho đến khi process gặp sự cố hoặc bị hệ điều hành giới hạn. Nếu cần giữ toàn bộ sự kiện, hãy chuyển chúng vào một hệ thống lưu bền có dung lượng và retention được quản lý.
+Do not use an infinite buffer to hide a slow consumer. When the source is continuous and \(\lambda > \mu\), memory grows over time until the process crashes or is killed by the OS. If every event must be preserved, move them into durable storage with managed capacity and retention.
 
-## 5. Drop: bỏ phần tử mới khi consumer không có demand
+## 5. Drop: discarding new elements when consumer has no demand
 
-Nếu nghiệp vụ cho phép bỏ dữ liệu đến trong lúc downstream chưa sẵn sàng, `onBackpressureDrop` có thể loại bỏ phần tử đó. Có thể truyền callback để đếm hoặc ghi nhận phần tử bị bỏ:
+If business rules allow dropping data arriving while downstream is unready, `onBackpressureDrop` can discard those elements. A callback can be passed to count or record dropped elements:
 
 ```java
 Flux<SensorReading> readings = sensorEvents()
@@ -106,41 +106,41 @@ Flux<SensorReading> readings = sensorEvents()
         metrics.increment("sensor.reading.dropped"));
 ```
 
-Toán tử không làm nguồn giảm tốc; nó nhận dữ liệu từ upstream và bỏ những phần tử không thể chuyển tiếp theo demand hiện tại. Callback drop giúp quan sát số lượng bị bỏ. Trong ứng dụng, nên tránh ghi log từng phần tử bị drop nếu tốc độ rất cao; metric tổng hợp thường ít gây áp lực bổ sung hơn.
+The operator does not slow the source down; it receives data from upstream and discards elements that cannot be forwarded under current demand. The drop callback helps observe how many elements were dropped. In applications, avoid logging every dropped element if the rate is very high; aggregated metrics usually add far less pressure.
 
-Drop phù hợp khi dữ liệu là mẫu độc lập và mất một số mẫu không làm sai kết quả tổng thể. Nó không phù hợp nếu mỗi phần tử biểu diễn một lệnh, giao dịch hoặc chuyển trạng thái bắt buộc. Nếu bỏ dữ liệu, cần nói rõ điều đó trong hợp đồng của hệ thống và đo tỷ lệ mất.
+Drop fits when data consists of independent samples and losing some samples does not distort overall results. It is unsuitable if each element represents a mandatory command, transaction, or state transition. When dropping data, state that clearly in the system contract and measure the loss rate.
 
-## 6. Latest: giữ giá trị gần nhất thay cho hàng đợi lịch sử
+## 6. Latest: keeping the most recent value instead of a history queue
 
-Với dữ liệu trạng thái, consumer đôi khi chỉ cần giá trị mới nhất. `onBackpressureLatest()` giữ phần tử gần nhất đang chờ và thay thế giá trị cũ nếu có giá trị mới đến trước khi downstream sẵn sàng:
+For state data, the consumer sometimes needs only the newest value. `onBackpressureLatest()` retains the most recent pending element and replaces the old value if a new one arrives before downstream is ready:
 
 ```java
 Flux<Temperature> currentTemperature = sensorEvents()
     .onBackpressureLatest();
 ```
 
-Giả sử consumer đang bận và nguồn lần lượt phát `21.0`, `21.2`, `21.4`, `21.7`. Khi consumer sẵn sàng nhận lại, nó có thể nhận giá trị mới nhất đang chờ là `21.7`; các giá trị trung gian đã bị thay thế. Điều này phù hợp với màn hình hiển thị nhiệt độ hiện tại, vị trí mới nhất hoặc trạng thái pin mới nhất.
+Suppose the consumer is busy while the source emits `21.0`, `21.2`, `21.4`, `21.7` in sequence. When the consumer becomes ready again, it can receive the latest pending value `21.7`; intermediate values have been replaced. This suits dashboards showing current temperature, latest location, or latest battery status.
 
-Latest không phù hợp với dữ liệu mà từng chuyển đổi đều quan trọng. Nếu một thiết bị chuyển từ “bình thường” sang “quá nhiệt” rồi trở lại “bình thường” trong lúc consumer bận, chỉ giữ giá trị mới nhất có thể khiến consumer bỏ lỡ trạng thái quá nhiệt. Hãy chọn chính sách dựa trên ý nghĩa dữ liệu, không chỉ dựa trên hiệu năng.
+Latest does not fit data where every transition matters. If a device transitions from "normal" to "overheating" and back to "normal" while the consumer is busy, keeping only the latest value can cause the consumer to miss the overheating state. Choose the policy based on data semantics, not performance alone.
 
-## 7. Sampling và gộp dữ liệu
+## 7. Sampling and data aggregation
 
-Sampling giảm lượng dữ liệu bằng cách lấy mẫu theo chu kỳ hoặc điều kiện. Ví dụ, dashboard có thể chỉ cần một điểm dữ liệu mỗi 200 mili giây:
+Sampling reduces data volume by taking samples periodically or conditionally. For example, a dashboard might need only one data point every 200 milliseconds:
 
 ```java
 Flux<SensorReading> chartReadings = sensorEvents()
     .sample(Duration.ofMillis(200));
 ```
 
-`sample` giảm tần suất giá trị downstream nhận được, nhưng nó không làm nguồn vật lý ngừng phát. Nếu callback vẫn đến rất nhanh, nguồn và đoạn adapter trước toán tử vẫn phải tiếp nhận các callback đó. Vì vậy, sampling ở downstream không tự giải quyết mọi áp lực tại ranh giới nguồn; cần cân nhắc nơi đặt sampling và khả năng xử lý callback đầu vào.
+`sample` reduces the frequency of values received downstream, but it does not stop the physical source from emitting. If callbacks still arrive very fast, the source and the adapter segment preceding the operator still have to handle those callbacks. Therefore, downstream sampling does not automatically eliminate all pressure at the source boundary; consider where sampling is placed and the capacity to handle incoming callbacks.
 
-Một lựa chọn khác là gộp nhiều phần tử thành một kết quả. Ví dụ, thay vì lưu từng số đo, hệ thống có thể tính min, max, sum và count theo cửa sổ thời gian. Cách này giữ được thông tin tổng hợp nhưng làm mất chuỗi chi tiết ban đầu. Phép gộp cần được xác định theo yêu cầu phân tích và khả năng tái dựng dữ liệu.
+Another option is aggregating multiple elements into one result. For instance, instead of storing every reading, the system can compute min, max, sum, and count over a time window. This preserves summary information while losing the original detailed sequence. Aggregation must be defined according to analytical requirements and data reconstruction needs.
 
-Với dữ liệu sự kiện có thể cộng dồn, batching có thể giảm overhead gọi downstream hoặc ghi database. Nhưng batch lớn làm tăng độ trễ và bộ nhớ; batch nhỏ tăng số lần I/O. Cần đo cả throughput lẫn latency để chọn kích thước phù hợp.
+For event data that can be accumulated, batching can reduce overhead of downstream calls or database writes. Yet large batches increase latency and memory; small batches increase I/O count. Measure both throughput and latency to pick the right size.
 
-## 8. Báo lỗi khi vượt khả năng tiếp nhận
+## 8. Signaling an error when ingestion capacity is exceeded
 
-Nếu dữ liệu bị mất không thể chấp nhận và cũng không có nơi lưu bền, kết thúc pipeline bằng lỗi có thể an toàn hơn việc âm thầm bỏ phần tử. `onBackpressureError()` chuyển tình trạng thiếu demand thành lỗi thay vì tiếp tục giữ dữ liệu:
+If data loss is unacceptable and there is no durable store, terminating the pipeline with an error can be safer than silently dropping elements. `onBackpressureError()` turns lack of demand into an error instead of continuing to retain data:
 
 ```java
 Flux<PaymentEvent> payments = paymentCallbacks()
@@ -148,13 +148,13 @@ Flux<PaymentEvent> payments = paymentCallbacks()
     .doOnError(error -> alertOperations("Payment stream overloaded", error));
 ```
 
-Ví dụ minh họa một chính sách fail-fast. Khi consumer không thể tiếp nhận phần tử theo demand, pipeline phát lỗi overflow; ứng dụng cần có cơ chế giám sát và phục hồi. Lỗi overflow không tự động làm cho nguồn bên ngoài ngừng gửi callback. Adapter phải gỡ listener hoặc chuyển trạng thái nguồn nếu có thể, nếu không callback vẫn có thể tiếp tục xuất hiện.
+This example illustrates a fail-fast policy. When the consumer cannot accept elements per demand, the pipeline emits an overflow error; the application needs monitoring and recovery mechanisms. An overflow error does not automatically make an external source stop firing callbacks. The adapter must deregister listeners or change source state if possible; otherwise callbacks may continue arriving.
 
-Với giao dịch quan trọng, fail-fast chỉ là một phần của thiết kế. Cần biết sự kiện nào đã được nhận, sự kiện nào chưa được xử lý, có thể phát lại từ offset nào và thao tác có idempotent hay không. Nếu không có nguồn bền vững để phát lại, kết thúc pipeline có thể làm mất các sự kiện đã đến nhưng chưa được xử lý.
+For critical transactions, fail-fast is only one part of the design. You need to know which events were received, which remain unprocessed, from which offset replay can start, and whether operations are idempotent. Without a durable source to replay from, terminating the pipeline can lose arrived-but-unprocessed events.
 
-## 9. Bọc callback không thể điều tiết thành Flux
+## 9. Wrapping an unthrottlable callback into a Flux
 
-Nhiều thư viện Java chỉ cung cấp listener hoặc callback push. Có thể dùng `Flux.create` để chuyển callback thành `Flux` và gắn cleanup với cancellation. Khi nguồn không thể giảm tốc, chọn overflow strategy phù hợp:
+Many Java libraries expose only listeners or push callbacks. You can use `Flux.create` to convert a callback into a `Flux` and tie cleanup to cancellation. When the source cannot slow down, pick an appropriate overflow strategy:
 
 ```java
 Flux<SensorReading> readings = Flux.create(sink -> {
@@ -163,100 +163,100 @@ Flux<SensorReading> readings = Flux.create(sink -> {
 }, FluxSink.OverflowStrategy.LATEST);
 ```
 
-Ví dụ giả định `sensor.addListener` đăng ký listener và trả về `Disposable` để gỡ listener. `sink.onDispose` bảo đảm registration được giải phóng khi luồng kết thúc hoặc bị hủy. `LATEST` giữ giá trị mới nhất khi downstream chưa thể nhận thêm; các giá trị cũ đang chờ có thể bị thay thế.
+This example assumes `sensor.addListener` registers a listener and returns a `Disposable` to unregister it. `sink.onDispose` ensures the registration is released when the stream terminates or is cancelled. `LATEST` keeps the newest value when downstream cannot receive more; older pending values may be replaced.
 
-Các overflow strategy thường gặp của `Flux.create`:
+Common overflow strategies of `Flux.create`:
 
-| Strategy | Hành vi |
+| Strategy | Behavior |
 | --- | --- |
-| `BUFFER` | Giữ các phần tử đến trong buffer; nếu không có giới hạn phù hợp, bộ nhớ có thể tăng không giới hạn |
-| `DROP` | Bỏ phần tử mới đến khi downstream không có demand để nhận |
-| `LATEST` | Giữ giá trị mới nhất đang chờ và thay thế giá trị cũ |
-| `ERROR` | Báo lỗi khi không thể phát phần tử do thiếu demand |
-| `IGNORE` | Bỏ qua demand; có thể gây quá tải hoặc lỗi ở downstream nếu consumer không theo kịp |
+| `BUFFER` | Retains incoming elements in a buffer; without an appropriate bound, memory can grow unboundedly |
+| `DROP` | Discards newly arriving elements when downstream has no demand to receive them |
+| `LATEST` | Keeps the newest pending value and replaces older values |
+| `ERROR` | Signals an error when an element cannot be emitted due to lack of demand |
+| `IGNORE` | Ignores demand; can cause overload or errors downstream if the consumer cannot keep up |
 
-Không chọn `BUFFER` chỉ vì muốn “không mất dữ liệu”; cần tính dung lượng và xử lý overflow. Không chọn `IGNORE` như một cách tắt backpressure, vì nó chuyển rủi ro sang queue và consumer downstream. `DROP`, `LATEST` và `ERROR` đều làm mất hoặc kết thúc luồng trong một số tình huống, nên phải phù hợp với semantics nghiệp vụ.
+Do not choose `BUFFER` simply because you want "no data loss"; size capacity and handle overflow. Do not choose `IGNORE` as a way to disable backpressure, as it shifts risk onto downstream queues and consumers. `DROP`, `LATEST`, and `ERROR` all discard data or terminate the stream in certain scenarios, so they must match business semantics.
 
-Nếu API nguồn có thể pause/resume hoặc request theo số lượng, nên nối demand với API đó thay vì dùng chính sách drop. Nếu nguồn hỗ trợ hủy listener, luôn gắn thao tác deregister vào lifecycle của sink. Nếu callback có thể được gọi đồng thời từ nhiều thread, cần dùng API adapter hỗ trợ phát đa luồng đúng cách và kiểm tra các lỗi phát; không giả định mọi listener source đều tuần tự hóa callback.
+If the source API supports pause/resume or count-based requests, bridge demand to that API instead of using a drop policy. If the source supports listener removal, always bind deregistration to the sink lifecycle. If callbacks can be invoked concurrently from multiple threads, use an adapter API that handles multi-threaded emission properly and check for emission errors; do not assume every listener source serializes callbacks.
 
-## 10. Khi nguồn hỗ trợ pause, resume hoặc credit
+## 10. When the source supports pause, resume, or credits
 
-Một số nguồn không hỗ trợ Reactive Streams trực tiếp nhưng vẫn có cơ chế điều tiết riêng. Ví dụ, message consumer có thể tạm dừng partition, socket reader có thể dừng đọc thêm, hoặc API có thể nhận số credit cần cấp. Trong trường hợp này, adapter có thể chuyển demand downstream thành lệnh điều khiển nguồn.
+Some sources do not support Reactive Streams directly yet still have their own throttling mechanisms. For example, a message consumer can pause a partition, a socket reader can stop reading further, or an API can accept a number of credits to grant. In this case, the adapter can translate downstream demand into source control commands.
 
-Mô hình tổng quát:
+General model:
 
 ```mermaid
 flowchart TD
-    A[Subscriber yêu cầu request(n)] --> B[Adapter nhận demand]
-    B --> C{Nguồn có flow control?}
-    C -->|Có| D[Chuyển demand thành credit / resume]
-    D --> E[Nguồn phát trong giới hạn]
-    E --> F[Adapter chuyển phần tử]
-    C -->|Không| G[Áp dụng buffer / drop / latest / error]
+    A[Subscriber issues request(n)] --> B[Adapter receives demand]
+    B --> C{Does source have flow control?}
+    C -->|Yes| D[Translate demand to credit / resume]
+    D --> E[Source emits within limits]
+    E --> F[Adapter forwards elements]
+    C -->|No| G[Apply buffer / drop / latest / error]
     G --> F
-    F --> H[Consumer xử lý]
+    F --> H[Consumer processes]
 ```
 
-Khi demand cạn, adapter có thể pause nguồn; khi demand tăng trở lại, adapter resume hoặc cấp thêm credit. Cần xử lý race khi pause/resume được gọi liên tiếp, giới hạn số phần tử đang bay (in-flight), và đảm bảo cancellation đóng nguồn hoặc gỡ listener.
+When demand runs out, the adapter can pause the source; when demand returns, the adapter resumes or grants more credits. Handle race conditions when pause/resume are called in rapid succession, cap the number of in-flight elements, and ensure cancellation closes the source or removes listeners.
 
-Với message broker, acknowledgement thường liên quan đến việc xác nhận xử lý và cho phép broker giao thêm message. Không nên ack trước khi công việc cần thiết hoàn tất nếu muốn bảo đảm xử lý. Ngược lại, chỉ giữ message chưa ack mà không giới hạn số lượng có thể làm tăng lượng in-flight và gây mất cân bằng. Prefetch, concurrency và ack strategy phải được cấu hình cùng nhau.
+With message brokers, acknowledgements typically relate to confirming processing and allowing the broker to deliver additional messages. Do not acknowledge before required work completes if processing guarantees are needed. Conversely, holding unacknowledged messages without capping their count can increase in-flight volume and cause imbalance. Prefetch, concurrency, and ack strategies must be configured together.
 
-## 11. Lưu bền khi không được phép mất dữ liệu
+## 11. Durable persistence when data loss is not allowed
 
-Nếu nguồn không thể giảm tốc và mọi sự kiện đều phải được giữ, bộ nhớ trong process thường không phải nơi phù hợp để hấp thụ chênh lệch lâu dài. Có thể cần một tầng lưu bền như message broker, append-only log hoặc queue có retention. Producer ghi sự kiện vào tầng này; consumer đọc theo tốc độ xử lý và xác nhận offset sau khi hoàn tất.
+If the source cannot slow down and every event must be kept, in-process memory is usually not the right place to absorb a long mismatch. A durable layer such as a message broker, append-only log, or queue with retention may be needed. Producers write events to this layer; consumers read at their processing pace and commit offsets after completion.
 
-Kiến trúc này tách tốc độ tiếp nhận khỏi tốc độ xử lý, nhưng không tạo dung lượng vô hạn. Broker cũng có giới hạn disk, retention, quota, partition và tốc độ ghi. Nếu producer liên tục nhanh hơn tổng consumer, backlog vẫn tăng và cuối cùng chạm giới hạn. Khi đó cần tăng năng lực consumer, giảm tải đầu vào, mở rộng partition nếu semantics cho phép, hoặc áp dụng chính sách từ chối/điều tiết ở producer.
+This architecture decouples ingestion rate from processing rate, but it does not create infinite capacity. Brokers also have disk, retention, quota, partition, and write-throughput limits. If producers are continuously faster than total consumers, the backlog still grows and eventually hits a limit. At that point you must scale consumer capacity, shed input load, expand partitions if semantics allow, or apply producer-side rejection/throttling policies.
 
-Đối với dữ liệu quan trọng, cần thêm:
+For critical data, also add:
 
-- Mã sự kiện hoặc idempotency key để xử lý trùng an toàn.
-- Offset/checkpoint để tiếp tục từ vị trí đã xử lý.
-- Chính sách retry và dead-letter cho sự kiện không xử lý được.
-- Giới hạn số message in-flight và kích thước batch.
-- Metric backlog age, queue depth, throughput producer/consumer và tỷ lệ retry.
-- Quy trình phục hồi khi broker đầy, consumer dừng hoặc dữ liệu vượt retention.
+- Event IDs or idempotency keys for safe duplicate handling.
+- Offsets/checkpoints to resume from the processed position.
+- Retry and dead-letter policies for unprocessable events.
+- Limits on in-flight messages and batch sizes.
+- Metrics for backlog age, queue depth, producer/consumer throughput, and retry rates.
+- Recovery procedures when the broker fills up, consumers stop, or data exceeds retention.
 
-Lưu bền là cách bảo vệ dữ liệu và hấp thụ burst, không phải phép thuật làm cho hệ thống xử lý nhanh hơn. Nếu tốc độ đến trung bình vượt khả năng xử lý trong dài hạn, backlog vẫn cần được giải quyết bằng năng lực, điều tiết hoặc chính sách nghiệp vụ.
+Durable persistence protects data and absorbs bursts; it is not magic that makes the system process faster. If average arrival rate exceeds processing capacity over the long term, the backlog must still be addressed through capacity, throttling, or business policies.
 
-## 12. Đặt giới hạn concurrency không thay thế backpressure ở nguồn
+## 12. Setting concurrency limits does not replace source backpressure
 
-Một cách xử lý thường gặp là dùng `flatMap` với concurrency giới hạn:
+A common approach is using `flatMap` with bounded concurrency:
 
 ```java
 Flux<Result> results = incomingEvents()
     .flatMap(this::processAsync, 32);
 ```
 
-Tham số `32` giới hạn số publisher con được subscribe đồng thời theo semantics của `flatMap`. Điều này giúp giới hạn số tác vụ xử lý đồng thời, nhưng không bảo đảm một nguồn push không thể điều tiết sẽ ngừng tạo callback. Dữ liệu vẫn có thể được giữ ở adapter hoặc hàng đợi trước vị trí `flatMap` nếu nguồn tiếp tục phát.
+The parameter `32` bounds the number of concurrently subscribed inner publishers per `flatMap` semantics. This caps concurrent processing tasks, but it does not ensure an unthrottlable push source stops firing callbacks. Data can still accumulate in the adapter or queues prior to `flatMap` if the source keeps emitting.
 
-Tương tự, `limitRate` có thể điều chỉnh cách Reactor yêu cầu dữ liệu từ upstream theo từng đợt. Nó hữu ích khi upstream tôn trọng demand. Nếu upstream là một callback source không có flow control, giới hạn demand ở downstream không thể ép thiết bị hoặc thư viện ngừng phát; adapter vẫn phải chọn cách giữ hoặc bỏ dữ liệu.
+Similarly, `limitRate` can tune how Reactor requests data from upstream in batches. It helps when upstream honors demand. If upstream is a callback source with no flow control, limiting downstream demand cannot force the device or library to stop emitting; the adapter still has to choose whether to retain or drop data.
 
-Giới hạn concurrency, giới hạn demand, giới hạn buffer và điều tiết nguồn là các lớp kiểm soát khác nhau. Hệ thống cần cấu hình chúng đồng bộ để không dồn backlog vào một tầng khuất.
+Concurrency limits, demand limits, buffer bounds, and source throttling are distinct control layers. A system must configure them coherently so backlog is not pushed into a hidden layer.
 
-## 13. Đo lường và cảnh báo quá tải
+## 13. Measuring and alerting on overload
 
-Một pipeline có thể chưa lỗi nhưng đã tiến gần đến giới hạn. Hãy quan sát cả tốc độ đến, tốc độ xử lý và lượng dữ liệu đang chờ. Các metric hữu ích gồm:
+A pipeline may not have failed yet while already approaching its limit. Observe arrival rate, processing rate, and pending data volume together. Useful metrics include:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Arrival rate | Số phần tử nguồn phát mỗi giây |
-| Processing rate | Số phần tử consumer hoàn tất mỗi giây |
-| Queue depth / buffer occupancy | Số phần tử đang chờ và tỷ lệ sử dụng dung lượng |
-| Oldest item age | Thời gian phần tử cũ nhất đã nằm trong hàng đợi |
-| Drop count / drop rate | Số lượng và tỷ lệ phần tử bị loại bỏ |
-| Overflow count | Số lần buffer chạm giới hạn hoặc pipeline báo lỗi quá tải |
-| In-flight count | Số tác vụ đã giao nhưng chưa hoàn tất/ack |
-| Consumer latency | Thời gian từ lúc nhận đến lúc xử lý xong |
+| Arrival rate | Elements emitted by the source per second |
+| Processing rate | Elements completed by the consumer per second |
+| Queue depth / buffer occupancy | Pending elements and percentage of capacity used |
+| Oldest item age | How long the oldest element has been waiting in the queue |
+| Drop count / drop rate | Number and rate of discarded elements |
+| Overflow count | Number of times a buffer hit its bound or the pipeline signaled an overload error |
+| In-flight count | Number of tasks dispatched but not yet completed/acked |
+| Consumer latency | Time from receipt to completion of processing |
 
-Nếu arrival rate liên tục cao hơn processing rate, backlog age và queue depth sẽ tăng. Cảnh báo nên dựa trên xu hướng và ngân sách thời gian, không chỉ đợi buffer đầy. Nếu dữ liệu có thời hạn hữu ích, một backlog thấp nhưng quá cũ cũng có thể vi phạm yêu cầu nghiệp vụ.
+If arrival rate stays higher than processing rate, backlog age and queue depth will rise. Alerts should be based on trends and time budgets rather than waiting until the buffer is completely full. If data has a useful lifespan, even a shallow backlog that is too old can violate business requirements.
 
-Metric drop cần được phân biệt theo loại dữ liệu và lý do. Một dashboard có thể chấp nhận drop mẫu khi quá tải; một luồng lệnh không được phép mất dữ liệu cần báo động nghiêm trọng và chuyển sang lưu bền hoặc từ chối nguồn.
+Drop metrics should be segmented by data type and reason. A dashboard may tolerate sample drops under overload; a command stream that cannot lose data requires critical alerting and a move to durable storage or source rejection.
 
-## 14. Kiểm thử chính sách khi consumer chậm
+## 14. Testing policies when the consumer is slow
 
-Kiểm thử nên chủ động tạo chênh lệch giữa tốc độ phát và tốc độ yêu cầu. Dùng `StepVerifier` với initial demand bằng 0 để giữ subscriber chưa nhận phần tử, sau đó phát dữ liệu qua nguồn test và kiểm tra chính sách đã chọn. Với `TestPublisher`, cần chọn chế độ test phù hợp để mô phỏng nguồn push có thể phát bất kể demand; test đó cố ý kiểm tra adapter/overflow policy khi upstream không tuân demand.
+Tests should deliberately create a mismatch between emission rate and request rate. Use `StepVerifier` with an initial demand of 0 to prevent the subscriber from receiving elements yet, then emit data through a test source and verify the chosen policy. With `TestPublisher`, choose an appropriate test mode to simulate a push source that can emit regardless of demand; that test intentionally checks the adapter/overflow policy when upstream ignores demand.
 
-Ví dụ kiểm thử latest theo ý tưởng:
+Conceptual example testing latest:
 
 ```java
 TestPublisher<Integer> source = TestPublisher.create();
@@ -269,54 +269,54 @@ StepVerifier.create(source.flux().onBackpressureLatest(), 0)
     .verify();
 ```
 
-Ví dụ minh họa downstream chưa yêu cầu phần tử nào trong khi toán tử backpressure vẫn nhận dữ liệu từ nguồn và giữ giá trị mới nhất. `TestPublisher` ở đây đóng vai nguồn kiểm thử có thể phát dữ liệu theo kịch bản; adapter thực tế của callback source cần được kiểm thử riêng để xác minh cách nó nhận callback và áp dụng overflow strategy. Không dùng một nguồn test cố ý vi phạm demand để kết luận publisher Reactive Streams tuân thủ giao thức.
+The example illustrates downstream requesting zero elements while the backpressure operator still receives data from the source and keeps the latest value. `TestPublisher` here serves as a controllable test source emitting per scenario; the real callback source adapter must be tested separately to verify how it receives callbacks and applies the overflow strategy. Do not use a test source that intentionally violates demand to claim a Reactive Streams publisher obeys the protocol.
 
-Các trường hợp nên kiểm tra:
+Cases to test:
 
-1. Burst ngắn vượt tốc độ xử lý nhưng vẫn nằm trong buffer.
-2. Buffer đạt đúng giới hạn và phần tử tiếp theo gây overflow.
-3. Drop/latest giữ đúng phần tử theo semantics mong muốn.
-4. Consumer yêu cầu dữ liệu trở lại sau thời gian không có demand.
-5. Cancellation gỡ listener hoặc dừng nguồn khi API hỗ trợ.
-6. Nguồn phát đồng thời từ nhiều thread.
-7. Lỗi overflow được quan sát và kích hoạt cảnh báo/phục hồi.
-8. Backlog bền vững tăng khi producer nhanh hơn consumer trong thời gian dài.
+1. Short bursts exceeding processing rate yet still fitting in the buffer.
+2. Buffer reaching exact capacity and the next element triggering overflow.
+3. Drop/latest retaining the exact elements expected by semantics.
+4. Consumer requesting data again after a period of zero demand.
+5. Cancellation removing listeners or stopping the source when the API supports it.
+6. Concurrent emission from multiple threads.
+7. Overflow errors being observed and triggering alerts/recovery.
+8. Persistent backlog growing when the producer outpaces the consumer over time.
 
-Không dùng `Thread.sleep` để tạo timing không ổn định. Dùng test publisher, virtual time hoặc đồng bộ hóa rõ ràng để điều khiển demand và thời điểm phát.
+Do not use `Thread.sleep` to create flaky timing. Use test publishers, virtual time, or explicit synchronization to control demand and emission timing deterministically.
 
-## 15. Quy trình chọn chính sách cho một nguồn không thể giảm tốc
+## 15. Process for choosing a policy for an unthrottlable source
 
-Trước khi nối nguồn vào Reactor, hãy trả lời:
+Before connecting a source into Reactor, answer:
 
-| Câu hỏi | Tác động đến thiết kế |
+| Question | Design impact |
 | --- | --- |
-| Nguồn có thể pause, resume hoặc nhận credit không? | Nếu có, nối demand với flow control; nếu không, chọn overflow policy |
-| Có được phép mất phần tử không? | Chọn drop/latest/sample chỉ khi nghiệp vụ cho phép |
-| Mất phần tử nào ít gây hại nhất? | Chọn drop incoming, latest hoặc sampling theo semantics |
-| Có cần giữ toàn bộ sự kiện qua restart? | Dùng broker/log/store bền vững thay cho buffer RAM |
-| Burst lớn nhất và kéo dài bao lâu? | Tính buffer theo tốc độ đến, tốc độ xử lý và ngân sách bộ nhớ |
-| Tốc độ trung bình có vượt năng lực consumer không? | Tăng capacity, giảm tải, mở rộng consumer hoặc thay đổi hợp đồng nguồn |
-| Khi quá tải cần hành động gì? | Báo lỗi, cảnh báo, pause nguồn, chuyển lưu bền hoặc từ chối dữ liệu |
-| Ai giải phóng listener và tài nguyên? | Gắn cleanup với cancellation và terminal signal |
+| Can the source pause, resume, or accept credits? | If yes, bridge demand to flow control; if no, choose an overflow policy |
+| Is element loss permitted? | Choose drop/latest/sample only when business rules allow |
+| Which element loss causes the least harm? | Choose drop incoming, latest, or sampling per semantics |
+| Must all events survive restarts? | Use a durable broker/log/store instead of RAM buffers |
+| What is the largest burst and how long does it last? | Size buffers from arrival rate, processing rate, and memory budget |
+| Does the average rate exceed consumer capacity? | Increase capacity, shed load, scale consumers, or renegotiate source contract |
+| What action is needed on overload? | Signal error, alert, pause source, route to durable store, or reject data |
+| Who releases listeners and resources? | Tie cleanup to cancellation and terminal signals |
 
-Hãy thử với tải đại diện và burst xấu nhất, không chỉ tốc độ trung bình. Xác định giới hạn heap, thời gian chờ, tỷ lệ mất dữ liệu chấp nhận được và cách phục hồi khi overflow. Nếu không thể đưa ra một chính sách rõ ràng, pipeline chưa có hợp đồng quá tải đủ an toàn.
+Test with representative traffic and worst-case bursts, not just average rates. Define heap limits, wait times, acceptable data loss rates, and recovery behavior on overflow. If an explicit policy cannot be stated, the pipeline lacks a safe overload contract.
 
-## 16. Những nhầm lẫn thường gặp
+## 16. Common misconceptions
 
-- **Cho rằng `request(n)` luôn làm nguồn bên ngoài giảm tốc:** chỉ nguồn hoặc adapter hỗ trợ demand/flow control mới có thể điều tiết thực sự.
-- **Bọc callback vào `Flux` rồi nghĩ đã có backpressure end-to-end:** adapter vẫn cần buffer, drop, latest, error hoặc nối demand với API nguồn.
-- **Dùng buffer vô hạn để tránh mất dữ liệu:** nếu tốc độ đến vượt tốc độ xử lý lâu dài, heap sẽ tăng đến giới hạn.
-- **Tăng buffer để giải quyết quá tải kéo dài:** tăng buffer chỉ trì hoãn thời điểm đầy và làm tăng độ trễ.
-- **Nhầm buffer backpressure với replay:** buffer phục vụ phần tử đang chờ consumer hiện tại; replay phục vụ subscriber đến muộn.
-- **Dùng drop/latest cho sự kiện giao dịch:** có thể làm mất chuyển trạng thái bắt buộc hoặc khiến dữ liệu nghiệp vụ không nhất quán.
-- **Dùng sampling cho cảnh báo mà không phân tích đỉnh ngắn:** có thể bỏ qua một lần vượt ngưỡng thoáng qua.
-- **Cho rằng giới hạn concurrency tự giới hạn nguồn push:** nó giới hạn tác vụ xử lý đồng thời, không tự dừng callback source.
-- **Dùng `IGNORE` để bỏ qua demand:** có thể chuyển quá tải xuống queue hoặc consumer và làm lỗi khó truy vết hơn.
-- **Cho rằng broker có dung lượng vô hạn:** backlog vẫn tăng nếu producer liên tục vượt tổng năng lực consumer.
-- **Không đo arrival rate, processing rate và queue age:** hệ thống có thể quá tải âm thầm trước khi xuất hiện lỗi rõ ràng.
+- **Assuming `request(n)` always slows external sources down:** only sources or adapters supporting demand/flow control can actually throttle.
+- **Wrapping a callback in `Flux` and thinking end-to-end backpressure exists:** the adapter still needs buffering, drop, latest, error, or demand wired to the source API.
+- **Using an infinite buffer to prevent data loss:** if arrival rate exceeds processing rate over the long run, heap will grow to its limit.
+- **Increasing buffer size to solve sustained overload:** larger buffers only delay filling up and increase latency.
+- **Confusing backpressure buffers with replay:** buffers serve elements waiting for the current consumer; replay serves late-subscribing subscribers.
+- **Using drop/latest for transactional events:** can drop mandatory state transitions or leave business data inconsistent.
+- **Using sampling for alerts without analyzing short spikes:** can miss transient threshold breaches.
+- **Assuming concurrency limits automatically limit push sources:** they bound concurrent processing tasks, not callback sources.
+- **Using `IGNORE` to bypass demand:** can push overload into downstream queues or consumers and make failures harder to trace.
+- **Assuming a broker has infinite capacity:** backlog still grows if producers continually exceed total consumer capacity.
+- **Not measuring arrival rate, processing rate, and queue age:** the system can overload silently before clear errors appear.
 
-## 17. Ghi nhớ khi tích hợp nguồn push
+## 17. Key takeaways when integrating push sources
 
-Backpressure là cơ chế quan trọng để điều tiết luồng dữ liệu, nhưng chỉ có thể giảm tốc nguồn khi nguồn tham gia flow control. Với cảm biến, callback hoặc giao thức push không thể tạm dừng, adapter phải quyết định dữ liệu nào được giữ, bỏ, gộp, lấy mẫu, lưu bền hoặc từ chối. Buffer hữu hạn hấp thụ burst; drop và latest phù hợp với một số dữ liệu trạng thái; sampling và aggregation giảm tải khi nghiệp vụ cho phép; broker/log bền vững bảo vệ sự kiện cần xử lý đầy đủ.
+Backpressure is an important mechanism for regulating data streams, but it can slow a source down only when the source participates in flow control. For sensors, callbacks, or push protocols that cannot pause, the adapter must decide which data is retained, dropped, aggregated, sampled, persisted, or rejected. Bounded buffers absorb bursts; drop and latest fit certain state data; sampling and aggregation reduce load when business rules permit; durable brokers/logs protect events that require complete processing.
 
-Hãy thiết kế chính sách trước khi nguồn bắt đầu phát, giới hạn bộ nhớ ở mọi tầng, gắn cleanup với cancellation, và quan sát tốc độ đến cùng tốc độ xử lý. Khi tốc độ đến vượt năng lực tiêu thụ trong thời gian dài, hệ thống phải tăng năng lực, giảm tải, lưu backlog có giới hạn hoặc từ chối dữ liệu theo một hợp đồng rõ ràng. Không có toán tử Reactor nào có thể tạo ra khả năng giảm tốc mà nguồn vật lý hoặc API bên ngoài không cung cấp.
+Design the policy before the source begins emitting, bound memory at every layer, attach cleanup to cancellation, and monitor both arrival and processing rates. When arrival rate exceeds consumption capacity over an extended period, the system must increase capacity, shed load, persist a bounded backlog, or reject data under an explicit contract. No Reactor operator can invent a slowdown capability that the physical source or external API does not provide.

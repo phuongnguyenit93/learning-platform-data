@@ -1,57 +1,57 @@
-# Kiểu dữ liệu vector, số chiều và phép đo khoảng cách trong Redis
+# Vector Data Types, Dimensions, and Distance Metrics in Redis
 
-## 1. Vì sao ứng dụng Redis cần vector?
+## 1. Why Do Redis Applications Need Vectors?
 
-Một hệ thống tìm kiếm theo từ khóa truyền thống có thể tìm tài liệu chứa cụm `"cơ sở dữ liệu"`. Nhưng người dùng đôi khi hỏi `"công nghệ lưu trữ dữ liệu nhanh"`, trong khi tài liệu phù hợp không có đúng những từ đó. Hệ thống tìm kiếm ngữ nghĩa thường biến nội dung thành **embedding vector** rồi truy vấn các vector có ý nghĩa gần nhau.
+A traditional keyword search system can find documents containing the phrase `"cơ sở dữ liệu"`. However, users sometimes ask `"công nghệ lưu trữ dữ liệu nhanh"`, while relevant documents do not contain those exact words. Semantic search systems commonly convert content into **embedding vectors** and query for vectors with nearby meaning.
 
-Ví dụ, một ứng dụng Java quản lý khóa học:
+For example, a Java application managing courses:
 
 ```text
 Document A: "Học Redis cache và TTL"
 Document B: "Sử dụng bộ nhớ đệm để giảm độ trễ"
 Document C: "Học làm bánh mì"
 
-                       Embedding model, ví dụ phiên bản M
+                       Embedding model, e.g. version M
              +--------------------------------------------+
 Document A --|                                            |--> vector A
-Document B --|         cùng một không gian vector         |--> vector B
+Document B --|           same vector space                |--> vector B
 Document C --|                                            |--> vector C
 Query ------>|                                            |--> vector Q
              +--------------------------------------------+
 
-Redis vector search: tìm các vector gần Q theo metric đã định nghĩa.
-Ứng dụng: lọc quyền truy cập, loại nội dung lỗi thời, trả tài liệu phù hợp.
+Redis vector search: find vectors close to Q under a defined metric.
+Application: enforce access permissions, exclude stale content, return relevant docs.
 ```
 
-Một vector có thể biểu diễn văn bản, ảnh, âm thanh hoặc thuộc tính sản phẩm. Tuy nhiên, **Redis không tự hiểu ngữ nghĩa từ vector**: ý nghĩa xuất phát từ mô hình embedding, dữ liệu huấn luyện và cách ứng dụng tạo vector.
+A vector can represent text, images, audio, or product attributes. However, **Redis does not understand semantics from vectors on its own**: meaning comes from the embedding model, training data, and how the application generates vectors.
 
-Bài này thuộc chương **Tìm kiếm và vector** của module `DATABASE_ENGINE_KEY_VALUE_REDIS`, kết nối Redis với các chủ đề String, Hash, JSON, Sorted Set, TTL, persistence, replication, clustering, Java client và đo hiệu năng. Trọng tâm là trả lời ba câu hỏi:
+This lesson belongs to the **Search and Vector** chapter of module `DATABASE_ENGINE_KEY_VALUE_REDIS`, connecting Redis with Strings, Hashes, JSON, Sorted Sets, TTL, persistence, replication, clustering, Java clients, and performance benchmarking. It focuses on answering three questions:
 
-1. **Vector được biểu diễn bằng kiểu dữ liệu nào** và lưu ở đâu trong Redis?
-2. **Số chiều (DIM)** ảnh hưởng thế nào đến dữ liệu, độ chính xác và tài nguyên?
-3. **Phép đo khoảng cách (distance metric)** quyết định “gần” và “tương tự” ra sao?
+1. **What data types represent vectors**, and where are they stored in Redis?
+2. **How does dimensionality (DIM)** affect data, accuracy, and resources?
+3. **How do distance metrics** define "close" and "similar"?
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích embedding, vector, dimension, norm, similarity và distance.
-- Phân biệt vector field của Redis Search với Redis **Vector Sets** và Hash/JSON chứa embedding.
-- Chọn `FLOAT32`, `FLOAT64` và các kiểu ít bit hơn theo phiên bản, kiểm soát độ dài binary payload.
-- Tính bằng tay `L2`, `COSINE` và `IP` rồi xác định thứ tự top-K.
-- Tạo vector index `FLAT` hoặc `HNSW`, truy vấn KNN và lọc metadata trong Redis Search.
-- Dùng Vector Sets `VADD`, `VDIM`, `VSIM` khi môi trường hỗ trợ Redis 8+.
-- Kiểm soát model version, dimension mismatch, normalization, precision, ANN recall và vận hành Java.
+- Explain embeddings, vectors, dimensions, norms, similarity, and distance.
+- Distinguish Redis Search vector fields from Redis **Vector Sets** and Hashes/JSON holding embeddings.
+- Choose `FLOAT32`, `FLOAT64`, and lower-bit types per version, and control binary payload lengths.
+- Hand-compute `L2`, `COSINE`, and `IP` and determine top-K ordering.
+- Create `FLAT` or `HNSW` vector indexes, run KNN queries, and apply metadata filters in Redis Search.
+- Use Vector Sets `VADD`, `VDIM`, and `VSIM` where environments support Redis 8+.
+- Manage model versions, dimension mismatches, normalization, precision, ANN recall, and Java operations.
 
-## 2. Embedding vector là gì?
+## 2. What Is an Embedding Vector?
 
-Trong không gian `d` chiều, một vector được viết:
+In a `d`-dimensional space, a vector is written:
 
 \[
 \mathbf{x}=[x_1,x_2,\ldots,x_d]
 \]
 
-Mỗi phần tử `x_i` là một thành phần số. Ví dụ:
+Each element `x_i` is a numeric component. Example:
 
 ```text
 A = [0.8, 0.1, -0.4]      d = 3
@@ -59,42 +59,42 @@ B = [0.7, 0.2, -0.5]      d = 3
 C = [-0.1, 0.9, 0.2]      d = 3
 ```
 
-Trong một bài toán minh họa, A và B có thể được mô hình ánh xạ thành các nội dung tương tự, còn C thể hiện nội dung khác. Nhưng **không được tự diễn giải** rằng chiều thứ nhất luôn là “độ quan trọng”, chiều thứ hai là “tâm trạng” hoặc rằng hai mô hình bất kỳ đều định nghĩa các chiều như nhau.
+In an illustrative problem, A and B might be mapped by a model from similar content, while C represents unrelated content. Yet **never assume** that the first dimension always means "importance," the second "sentiment," or that any two models define dimensions identically.
 
-### 2.1. Embedding khác metadata nghiệp vụ
+### 2.1. Embeddings Differ from Business Metadata
 
-| Thành phần | Ví dụ | Nơi lưu thường gặp | Vai trò |
+| Component | Example | Typical Storage | Role |
 |---|---|---|---|
-| Văn bản nguồn | `"Redis phù hợp cache"` | Database, Redis Hash/JSON | Nội dung để hiển thị/kiểm chứng |
-| Embedding | `[0.12,-0.30,...]` | Redis vector field hoặc Vector Set | Đo tương tự trong không gian số |
-| Model ID/version | `embed-v3` | Metadata + cấu hình index | Biết nguồn và ngữ nghĩa embedding |
-| Category | `database` | TAG/Hash/JSON | Filter có cấu trúc |
-| Thời gian cập nhật | `updatedAt` | NUMERIC/Hash/JSON | Filter độ mới và khôi phục |
-| ACL/tenant | `tenant-42` | Metadata và tầng quyền | Không rò rỉ kết quả giữa khách hàng |
+| Source text | `"Redis phù hợp cache"` | Database, Redis Hash/JSON | Content for display/verification |
+| Embedding | `[0.12,-0.30,...]` | Redis vector field or Vector Set | Measuring similarity in numeric space |
+| Model ID/version | `embed-v3` | Metadata + index config | Tracks origin and embedding semantics |
+| Category | `database` | TAG/Hash/JSON | Structured filtering |
+| Update timestamp | `updatedAt` | NUMERIC/Hash/JSON | Freshness filtering and recovery |
+| ACL/tenant | `tenant-42` | Metadata and permission layer | Prevents cross-customer result leaks |
 
-**Vector similarity không bằng xác thực nội dung**. Hai vector gần nhau có thể thuộc tài liệu sai, đã hết hạn hoặc người dùng không có quyền truy cập. Phải kết hợp kiểm tra metadata và nguồn dữ liệu.
+**Vector similarity does not equal content validity.** Two close vectors may belong to an inaccurate, expired, or unauthorized document. You must combine metadata and source data checks.
 
-### 2.2. Kết quả embedding phụ thuộc mô hình
+### 2.2. Embedding Outputs Depend on the Model
 
-Mô hình M có thể trả `d=384` chiều, mô hình N có thể trả `d=768` hoặc `d=1536`. Các kích thước này là **ví dụ phổ biến**, không phải tham số Redis tự chọn thay mô hình.
+Model M may output `d=384` dimensions, while Model N outputs `d=768` or `d=1536`. These sizes are **common examples**, not parameters Redis chooses for the model.
 
-Tất cả embedding trong một index dùng một vector field phải tương thích về:
+All embeddings in an index sharing one vector field must align on:
 
-1. **Số chiều**.
-2. **Thứ tự các chiều và không gian vector** (cùng model, cùng phiên bản hoặc có bảo đảm tương thích).
-3. **Tiền xử lý**: chuẩn hóa văn bản, chunking, tokenization và loại nội dung.
-4. **Chính sách chuẩn hóa vector** và metric truy vấn.
-5. **Kiểu số, serialization và endianness** nếu lưu binary.
+1. **Dimensionality**.
+2. **Coordinate ordering and vector space** (same model, same version, or compatibility guarantees).
+3. **Preprocessing**: text normalization, chunking, tokenization, and content type.
+4. **Vector normalization policy** and query metric.
+5. **Numeric type, serialization, and endianness** if stored in binary.
 
-Hai model đều tạo vector 768 chiều **không có nghĩa** khoảng cách giữa các vector do hai model tạo ra là có ý nghĩa. Khi model thay đổi, nên tái tạo embeddings và quản lý index theo version.
+Two models both producing 768-dimensional vectors **do not imply** distances between vectors from the two models are meaningful. When changing models, regenerate embeddings and version indexes.
 
-## 3. Các cách lưu vector trong Redis: đừng nhầm “field” với “data type”
+## 3. Ways to Store Vectors in Redis: Do Not Confuse "Field" with "Data Type"
 
-Có **hai hướng tính năng** nên phân biệt.
+There are **two feature tracks** to distinguish.
 
-### 3.1. Redis Search: trường VECTOR trong chỉ mục Hash/JSON
+### 3.1. Redis Search: VECTOR Field in a Hash/JSON Index
 
-Redis Query Engine / Redis Search có thể tạo **chỉ mục thứ cấp** trên một trường vector trong Redis Hash hoặc JSON document:
+Redis Query Engine / Redis Search creates a **secondary index** over a vector field inside a Redis Hash or JSON document:
 
 ```text
 Redis Hash: doc:001
@@ -109,7 +109,7 @@ FT.CREATE ... SCHEMA embedding VECTOR FLAT/HNSW ...
 FT.SEARCH ... KNN ... -> IDs, distance, metadata
 ```
 
-Hoặc:
+Or:
 
 ```text
 RedisJSON: jdoc:001
@@ -123,147 +123,147 @@ RedisJSON: jdoc:001
 FT.CREATE ... ON JSON SCHEMA $.embedding AS embedding VECTOR ...
 ```
 
-Ở đây, **vector field là một trường được Search index hóa**, không phải một Redis key có `TYPE=vector`. Source vẫn là Redis Hash hoặc RedisJSON document. Index có thể chọn `FLAT`, `HNSW` và, trên bản tương thích, `SVS-VAMANA`.
+Here, **a vector field is a Search-indexed field**, not a Redis key with `TYPE=vector`. The source remains a Redis Hash or RedisJSON document. The index can choose `FLAT`, `HNSW`, and on compatible releases, `SVS-VAMANA`.
 
-### 3.2. Redis Vector Sets: kiểu dữ liệu chuyên biệt từ Redis 8
+### 3.2. Redis Vector Sets: Dedicated Data Type from Redis 8
 
-Redis 8.0 bổ sung **Vector Sets**, có các lệnh:
+Redis 8.0 introduces **Vector Sets**, providing commands:
 
-- `VADD key ... element`: thêm/cập nhật vector của một element.
-- `VDIM key`: đọc số chiều được dùng trong Vector Set.
-- `VEMB key element`: đọc vector được khôi phục gần đúng từ dữ liệu lưu.
-- `VSIM key ...`: tìm phần tử tương tự với vector hoặc element.
-- `VCARD key`: đếm số element.
+- `VADD key ... element`: adds/updates an element's vector.
+- `VDIM key`: reads the dimensionality used in the Vector Set.
+- `VEMB key element`: retrieves an approximate reconstructed vector stored for the element.
+- `VSIM key ...`: finds elements similar to a query vector or existing element.
+- `VCARD key`: counts elements.
 
-Vector Sets dùng chỉ mục gần đúng và thường chuẩn hóa/quantize vector để tối ưu cho **cosine-style similarity**. Đây là **API và kiểu lưu trữ khác** với `FT.CREATE VECTOR`, không dùng chung schema hay metric tùy chọn như Search.
+Vector Sets use approximate indexing and commonly normalize/quantize vectors to optimize **cosine-style similarity**. This is a **different API and storage type** from `FT.CREATE VECTOR`, without shared schemas or Search's selectable metrics.
 
-| Tiêu chí | Redis Search VECTOR field | Redis Vector Sets |
+| Criterion | Redis Search VECTOR Field | Redis Vector Sets |
 |---|---|---|
-| Phần lưu gốc | Hash field binary hoặc JSON array | Vector Set key chứa các element |
-| Định nghĩa chiều | `DIM` trong schema `FT.CREATE` | Chiều của vector khi tạo Set; `VDIM` để xem |
-| Mô hình tìm | `FT.SEARCH` KNN/range, metadata filter | `VSIM` theo vector/element, filter thuộc tính Vector Set |
-| Metrics | `L2`, `IP`, `COSINE` | Similarity dựa trên định hướng cosine |
-| Index | `FLAT`, `HNSW`, `SVS-VAMANA` tùy phiên bản | Cơ chế chỉ mục vector set riêng |
-| Score trả về | **Distance** của metric trong index, thấp hơn thường tốt hơn | **Similarity score**, lớn hơn tốt hơn |
-| Hỗ trợ phiên bản | Search-capable Redis deployment | Redis Open Source 8.0+ và môi trường hỗ trợ |
+| Underlying storage | Binary Hash field or JSON array | Vector Set key holding elements |
+| Dimension definition | `DIM` in `FT.CREATE` schema | Vector dimension upon Set creation; inspect via `VDIM` |
+| Search model | `FT.SEARCH` KNN/range, metadata filters | `VSIM` by vector/element, Vector Set attribute filter |
+| Metrics | `L2`, `IP`, `COSINE` | Cosine-oriented similarity |
+| Index | `FLAT`, `HNSW`, `SVS-VAMANA` per version | Dedicated vector set indexing structure |
+| Returned score | **Distance** per index metric; lower is usually better | **Similarity score**; higher is better |
+| Version support | Search-capable Redis deployment | Redis Open Source 8.0+ and supporting environments |
 
-**Không được chuyển lẫn cú pháp**: `FT.SEARCH idx ...` không tự truy vấn nội dung một Vector Set; `VSIM key ...` không tự dùng schema `FT.CREATE`.
+**Never mix syntax across the two:** `FT.SEARCH idx ...` does not automatically query a Vector Set; `VSIM key ...` does not use an `FT.CREATE` schema.
 
-## 4. Số chiều (DIM) là gì và kiểm tra ra sao?
+## 4. What Is Dimension (DIM) and How Is It Checked?
 
-Nếu một vector gồm 3 số, `DIM=3`. Nếu embedding gồm 768 số, `DIM=768`. Trong một vector index Redis Search, query vector **phải có chính xác số chiều đã định nghĩa ở index**.
+If a vector contains 3 numbers, `DIM=3`. If an embedding contains 768 numbers, `DIM=768`. In a Redis Search vector index, the query vector **must match the exact dimensionality declared in the index**.
 
 ```text
 Index VECTOR ... TYPE FLOAT32 DIM 3
 
-Hợp lệ:
-  [0.1, -0.2, 0.7]       số phần tử = 3
+Valid:
+  [0.1, -0.2, 0.7]       element count = 3
 
-Không hợp lệ:
-  [0.1, -0.2]            thiếu 1 chiều
-  [0.1, -0.2, 0.7, 1.0]  thừa 1 chiều
+Invalid:
+  [0.1, -0.2]            missing 1 dimension
+  [0.1, -0.2, 0.7, 1.0]  1 extra dimension
 ```
 
-### 4.1. Vì sao không thể padding tùy tiện?
+### 4.1. Why Can't You Pad Arbitrarily?
 
-Nếu model trả 384 chiều mà index định nghĩa 768, **không nên tự nối thêm 384 số 0** để “đủ DIM”. Bạn đã biến đổi không gian vector mà không có bảo đảm kết quả đo khoảng cách còn có ý nghĩa với các vector trong index.
+If a model outputs 384 dimensions while an index defines 768, **never append 384 zeros** to "fill DIM." You alter the vector space with no guarantee that distance computations remain meaningful against indexed vectors.
 
-Tương tự, cắt 768 xuống 384 chiều bằng cách bỏ nửa cuối không phải một kỹ thuật giảm chiều có kiểm chứng. Nếu muốn giảm chiều, dùng model có chế độ output dimension được hỗ trợ hoặc kỹ thuật học/chiếu giảm chiều đã được đánh giá, rồi **cập nhật toàn bộ index** với phiên bản nhất quán.
+Likewise, truncating 768 down to 384 dimensions by dropping the second half is not a validated dimensionality-reduction technique. To reduce dimensions, use a model supporting configurable output dimensions or a tested projection/reduction method, then **update the entire index** consistently.
 
-### 4.2. DIM và memory payload tối thiểu
+### 4.2. DIM and Minimum Memory Payload
 
-Với `d` chiều và `b` byte mỗi phần tử:
+With `d` dimensions and `b` bytes per element:
 
 \[
 \operatorname{payloadBytes}=d\times b
 \]
 
-Ví dụ với `d=768`:
+Example with `d=768`:
 
-| Kiểu phần tử | Số byte/chiều | Payload thô của một vector 768 chiều |
+| Element Type | Bytes/Dimension | Raw Payload of One 768D Vector |
 |---|---:|---:|
-| `FLOAT64` | 8 | 6.144 byte (6 KiB) |
-| `FLOAT32` | 4 | 3.072 byte (3 KiB) |
-| `FLOAT16` hoặc `BFLOAT16` | 2 | 1.536 byte (1,5 KiB) |
-| `INT8` hoặc `UINT8` | 1 | 768 byte |
+| `FLOAT64` | 8 | 6,144 bytes (6 KiB) |
+| `FLOAT32` | 4 | 3,072 bytes (3 KiB) |
+| `FLOAT16` or `BFLOAT16` | 2 | 1,536 bytes (1.5 KiB) |
+| `INT8` or `UINT8` | 1 | 768 bytes |
 
-Đây là **payload thô**, chưa cộng index, graph edges, metadata, key/Hash/JSON overhead, allocator, replication, persistence và buffers. Nếu có 1 triệu vector FLOAT32/768 chiều, chỉ riêng payload có thể gần **3,07 GB** (đơn vị thập phân) trước overhead của index.
+This is **raw payload only**, excluding indexes, graph edges, metadata, key/Hash/JSON overhead, allocator, replication, persistence, and buffers. With 1 million FLOAT32/768D vectors, raw payloads alone reach nearly **3.07 GB** (decimal) before index overhead.
 
-### 4.3. DIM lớn hơn có luôn tốt hơn?
+### 4.3. Is Higher DIM Always Better?
 
-**Không.** DIM lớn làm tăng chi phí lưu, truyền, tính distance và xây dựng index; độ chính xác retrieval còn phụ thuộc mô hình, task, chất lượng dữ liệu, chunking, metric và training.
+**No.** Higher DIM increases storage, transfer, distance computation, and index build costs; retrieval accuracy also depends on the model, task, data quality, chunking, metric, and training.
 
-| DIM cao | DIM thấp |
+| High DIM | Low DIM |
 |---|---|
-| Có thể giữ nhiều đặc trưng theo một model phù hợp | Ít memory và băng thông hơn |
-| Chi phí distance và index thường cao hơn | Dễ đạt throughput cao hơn |
-| Không tự bảo đảm ngữ nghĩa tốt hơn | Có thể làm mất thông tin nếu giảm chiều không phù hợp |
+| Can preserve more features with a suitable model | Lower memory and bandwidth |
+| Higher distance and index costs | Easier to achieve higher throughput |
+| Does not guarantee better semantics | May lose information if reduced improperly |
 
-Quyết định nên dựa trên bộ đánh giá thực tế như recall@K, precision@K, MRR, nDCG, latency, memory và tổng chi phí, chứ không theo khẩu hiệu “nhiều chiều luôn chính xác hơn”.
+Base decisions on empirical evaluation metrics like recall@K, precision@K, MRR, nDCG, latency, memory, and total cost—not the slogan "more dimensions are always more accurate."
 
-## 5. Kiểu phần tử vector và độ chính xác số
+## 5. Vector Element Types and Numeric Precision
 
-Một embedding là **dãy số**, nhưng những con số ấy có thể được lưu ở nhiều định dạng. Redis Search hỗ trợ các kiểu tùy theo phiên bản:
+An embedding is a **sequence of numbers**, yet those numbers can be stored in several formats. Redis Search supports types depending on version:
 
-| TYPE | Đặc điểm | Lưu ý |
+| TYPE | Characteristics | Notes |
 |---|---|---|
-| `FLOAT32` | Floating-point 32-bit, lựa chọn cơ bản rộng rãi | Cân bằng độ chính xác và memory |
-| `FLOAT64` | Floating-point 64-bit, độ chính xác cao hơn | Gấp đôi byte so với FLOAT32 |
-| `FLOAT16` | 16-bit, mantissa ngắn hơn, giảm memory | Cần Redis Search 2.10+ hoặc bản tích hợp tương đương |
-| `BFLOAT16` | 16-bit, giữ phạm vi số mũ rộng, giảm precision | Cần Redis Search 2.10+ hoặc bản tích hợp tương đương |
-| `INT8` | 8-bit signed, vector lượng tử hóa | Tùy phiên bản, từ Redis 8; cần benchmark recall |
-| `UINT8` | 8-bit unsigned, vector lượng tử hóa | Tùy phiên bản, từ Redis 8; cần phép scale/zero-point phù hợp |
+| `FLOAT32` | 32-bit floating point, broad standard choice | Balances precision and memory |
+| `FLOAT64` | 64-bit floating point, higher precision | Double the bytes of FLOAT32 |
+| `FLOAT16` | 16-bit, shorter mantissa, less memory | Requires Redis Search 2.10+ or integrated equivalent |
+| `BFLOAT16` | 16-bit, retains wide exponent range, lower precision | Requires Redis Search 2.10+ or integrated equivalent |
+| `INT8` | 8-bit signed, quantized vectors | Version-dependent, from Redis 8; benchmark recall |
+| `UINT8` | 8-bit unsigned, quantized vectors | Version-dependent, from Redis 8; needs matching scale/zero-point |
 
-Đối với Redis Search, không phải **mọi index algorithm** đều dùng được tất cả TYPE. Ví dụ, các kiểu lượng tử hóa và hỗ trợ `SVS-VAMANA` có giới hạn riêng theo release. Trước khi triển khai, kiểm tra tài liệu chính thức cho **đúng Redis version, module/Query Engine version và kiến trúc CPU**.
+In Redis Search, not **every index algorithm** supports all TYPEs. For instance, quantized types and `SVS-VAMANA` support carry release-specific constraints. Before deploying, check official documentation for your **exact Redis version, module/Query Engine version, and CPU architecture**.
 
-### 5.1. FLOAT32 và FLOAT64
+### 5.1. FLOAT32 and FLOAT64
 
-FLOAT32 phù hợp với phần lớn embedding từ model. Java thường dùng `float[]` cho FLOAT32; `double[]` không tự đồng nghĩa với FLOAT64 blob vì **kiểu byte phải đúng schema**.
+FLOAT32 fits most model embeddings. Java commonly uses `float[]` for FLOAT32; `double[]` does not match a FLOAT64 blob unless **byte layout matches the schema**.
 
-Ví dụ:
+Example:
 
 ```text
 float32[3]:  3 x 4 = 12 bytes
 float64[3]:  3 x 8 = 24 bytes
 ```
 
-Nếu index yêu cầu `TYPE FLOAT32 DIM 3`, payload dạng 24 byte của ba số double **không phải** vector hợp lệ của schema đó. Redis không tự suy ra bạn muốn chuyển 64-bit sang 32-bit.
+If an index requires `TYPE FLOAT32 DIM 3`, a 24-byte payload of three doubles is **not** a valid vector for that schema. Redis does not automatically downcast 64-bit values to 32-bit.
 
-### 5.2. FLOAT16/BFLOAT16 và lượng tử hóa
+### 5.2. FLOAT16/BFLOAT16 and Quantization
 
-FLOAT16 và BFLOAT16 giảm payload xuống một nửa so với FLOAT32, nhưng hai định dạng **khác nhau**:
+FLOAT16 and BFLOAT16 halve payload size relative to FLOAT32, yet the two formats **differ**:
 
-- FLOAT16 dành nhiều bit cho độ chính xác tương đối trong một miền động hẹp hơn.
-- BFLOAT16 dành nhiều bit cho phần số mũ nên giữ được miền độ lớn gần FLOAT32, đổi lấy ít bit mantissa.
+- FLOAT16 allocates more bits to relative precision over a narrower dynamic range.
+- BFLOAT16 allocates more bits to the exponent, preserving a magnitude range close to FLOAT32 at the expense of fewer mantissa bits.
 
-INT8/UINT8 thường cần chiến lược **quantization**, scale và có thể zero-point; chuyển đơn giản `(byte) x` trên mọi embedding sẽ làm mất thông tin hoặc tràn. Compression có thể làm khoảng cách/ thứ tự gần nhất thay đổi. Hãy đánh giá recall trên dataset thật trước khi chuyển TYPE.
+INT8/UINT8 typically require **quantization** strategies with scaling and possibly zero-points; naively casting `(byte) x` across embeddings destroys information or overflows. Compression can shift distances and nearest-neighbor rankings. Evaluate recall on a real dataset before switching TYPEs.
 
-### 5.3. Giá trị NaN, infinity và vector zero
+### 5.3. NaN, Infinity, and Zero Vectors
 
-Một vector tốt cho similarity search cần:
+A healthy vector for similarity search must have:
 
-- Đúng DIM và TYPE.
-- Mỗi component hữu hạn (không NaN, `+inf`, `-inf`).
-- Với cosine, **norm khác 0**: góc với zero vector không xác định.
-- Dữ liệu không hoàn toàn rỗng vì model/encoder gặp lỗi.
-- Có model version khớp index.
+- Exact DIM and TYPE.
+- Finite components only (no NaN, `+inf`, `-inf`).
+- For cosine, **non-zero norm**: the angle with a zero vector is undefined.
+- Non-empty data rather than encoder failure outputs.
+- Model version matching the index.
 
-Kiểm tra ở Java trước khi gửi Redis; không bắt lỗi server rồi thay toàn bộ vector bằng zeros để “cho qua”.
+Validate in Java before calling Redis; never catch an error and fill the vector with zeros just to "push it through."
 
-## 6. Ba phép đo: L2, COSINE và IP
+## 6. Three Metrics: L2, COSINE, and IP
 
-Redis Search vector index hỗ trợ các `DISTANCE_METRIC` phổ biến: `L2`, `COSINE` và `IP`. Với hai vector `u` và `v` có cùng DIM, khoảng cách phải được hiểu theo **hợp đồng metric cụ thể**.
+Redis Search vector indexes support standard `DISTANCE_METRIC` values: `L2`, `COSINE`, and `IP`. Given two vectors `u` and `v` of the same DIM, distances must be interpreted under the **specific metric contract**.
 
-### 6.1. L2 — khoảng cách Euclid
+### 6.1. L2 — Euclidean Distance
 
 \[
 d_{\mathrm{L2}}(u,v)
 =\sqrt{\sum_{i=1}^{d}(u_i-v_i)^2}
 \]
 
-L2 coi vector là các điểm trong không gian, đo độ dài đoạn thẳng giữa chúng. L2 nhỏ ⇒ hai điểm gần nhau, tính cả hướng **và độ lớn**.
+L2 treats vectors as points in space, measuring straight-line segment length between them. Smaller L2 ⇒ closer points, factoring in both direction **and magnitude**.
 
-Ví dụ:
+Example:
 
 ```text
 u = [1, 2]
@@ -273,83 +273,83 @@ L2 = sqrt((1-4)^2 + (2-6)^2)
    = 5
 ```
 
-Nếu hai vector cùng hướng nhưng một vector có độ dài lớn gấp 10 lần, L2 có thể rất lớn; độ lớn của embedding do model sinh ra có thể ảnh hưởng mạnh đến kết quả.
+If two vectors share direction yet one is 10x longer, L2 can be huge; embedding magnitudes produced by the model strongly influence results.
 
-### 6.2. COSINE — khoảng cách theo góc
+### 6.2. COSINE — Angular Distance
 
-Định nghĩa cosine similarity:
+Cosine similarity is defined as:
 
 \[
 \mathrm{cosSim}(u,v)
 =\frac{u\cdot v}{\|u\|_2\|v\|_2}
 \]
 
-Redis Search dùng **cosine distance**:
+Redis Search uses **cosine distance**:
 
 \[
 d_{\mathrm{COSINE}}(u,v)=1-\mathrm{cosSim}(u,v)
 \]
 
-Với vector khác zero:
+For non-zero vectors:
 
-| Quan hệ | Cosine similarity | Cosine distance |
+| Relationship | Cosine Similarity | Cosine Distance |
 |---|---:|---:|
-| Cùng hướng | 1 | 0 |
-| Vuông góc | 0 | 1 |
-| Ngược hướng | -1 | 2 |
+| Same direction | 1 | 0 |
+| Orthogonal | 0 | 1 |
+| Opposite direction | -1 | 2 |
 
-**Khoảng cách thấp hơn nghĩa là tương tự hơn.** Không nhầm score khoảng cách Redis trả với cosine similarity: một document có `distance=0.1` nghĩa là cosine similarity gần 0.9, không phải “chỉ 10% tương tự” theo phép diễn giải tùy tiện. Ngay cả 0.9 cũng **không phải xác suất** document đúng.
+**Lower distance means more similar.** Never confuse the distance score returned by Redis with cosine similarity: a document with `distance=0.1` means cosine similarity near 0.9, not "only 10% similar" under an arbitrary interpretation. Even 0.9 is **not a probability** that the document is correct.
 
-Cosine thường phù hợp embedding ngữ nghĩa khi **hướng** quan trọng hơn độ lớn; nhưng metric tốt nhất vẫn phải dựa trên đặc điểm model và đánh giá.
+Cosine usually fits semantic embeddings where **direction** matters more than magnitude; still, the best metric depends on model training and evaluation.
 
-### 6.3. IP — inner product và cách Redis biến thành distance
+### 6.3. IP — Inner Product and How Redis Turns It Into Distance
 
-Inner product (dot product) là:
+Inner product (dot product) is:
 
 \[
 u\cdot v=\sum_{i=1}^{d}u_i v_i
 \]
 
-Trong Redis Search, metric `IP` được biểu diễn theo **distance**:
+In Redis Search, metric `IP` is expressed as a **distance**:
 
 \[
 d_{\mathrm{IP}}(u,v)=1-u\cdot v
 \]
 
-Vì thế **IP distance nhỏ hơn ⇒ dot product lớn hơn ⇒ được xếp trước**. IP distance **có thể âm** nếu dot product lớn hơn 1, và không bị giới hạn trong 0–2 như cosine distance.
+Thus **smaller IP distance ⇒ larger dot product ⇒ ranked earlier**. IP distance **can be negative** when the dot product exceeds 1, and is not bounded to 0–2 like cosine distance.
 
-Đừng lấy kết quả `distance=-9` rồi cho là lỗi; có thể đó là `IP` khi query/reference chưa chuẩn hóa và dot product bằng 10. Ngược lại, `VSIM ... WITHSCORES` của **Vector Sets** báo *similarity* theo thang riêng, không dùng công thức distance của Redis Search IP.
+Do not see `distance=-9` and assume a bug; that happens under `IP` with unnormalized vectors whose dot product equals 10. Conversely, Vector Sets' `VSIM ... WITHSCORES` reports *similarity* on its own scale, not Redis Search's IP distance formula.
 
-## 7. So sánh bằng số: cùng query, ba metric cho thứ tự khác
+## 7. Numeric Comparison: Same Query, Three Metrics Give Different Rankings
 
-Cho query và ba vector 2 chiều:
+Given a query and three 2D vectors:
 
 ```text
 q = [1,   0]       norm = 1
-A = [10,  0]       norm = 10   (cùng hướng, độ dài lớn)
-B = [0.8, 0.6]     norm = 1    (lệch góc ít, gần về tọa độ)
-C = [-1,  0]       norm = 1    (ngược hướng)
+A = [10,  0]       norm = 10   (same direction, large magnitude)
+B = [0.8, 0.6]     norm = 1    (slight angle offset, close in coordinates)
+C = [-1,  0]       norm = 1    (opposite direction)
 ```
 
-Kết quả toán học:
+Mathematical results:
 
-| Candidate | L2 từ q | Cosine distance | IP distance = 1-dot |
+| Candidate | L2 from q | Cosine Distance | IP Distance = 1-dot |
 |---|---:|---:|---:|
 | A | 9 | 0 | -9 |
 | B | \(\sqrt{0.4}\approx0.63246\) | 0.2 | 0.2 |
 | C | 2 | 2 | 2 |
 
-**Thứ tự từ gần đến xa:**
+**Order from nearest to farthest:**
 
-- Theo `L2`: **B → C → A**.
-- Theo `COSINE`: **A → B → C**.
-- Theo `IP`: **A → B → C**.
+- Under `L2`: **B → C → A**.
+- Under `COSINE`: **A → B → C**.
+- Under `IP`: **A → B → C**.
 
-Điều này giải thích vì sao **chọn metric không phải cấu hình trang trí**. Cùng ba vector, L2 coi A rất xa vì độ lớn 10, trong khi cosine coi A giống hướng query hoàn toàn.
+This demonstrates why **choosing a metric is not decorative**. On the exact same three vectors, L2 deems A very far because of magnitude 10, while cosine sees A aligned identically with the query.
 
-### 7.1. Ví dụ trực giác về chuẩn hóa
+### 7.1. Intuitive Normalization Example
 
-Với `q=[1,0]` và `A=[10,0]`:
+With `q=[1,0]` and `A=[10,0]`:
 
 ```text
 cosSim(q,A) = (1*10 + 0*0) / (1*10) = 1
@@ -358,29 +358,29 @@ L2(q,A) = 9
 IPDistance(q,A) = 1-10 = -9
 ```
 
-Vì thế, một ngưỡng như `distance < 0.3` **không thể áp dụng nguyên xi** cho cả L2, COSINE và IP. Ngưỡng phải gắn với metric, model và dữ liệu thử nghiệm.
+Therefore, a threshold such as `distance < 0.3` **cannot be transferred unchanged** across L2, COSINE, and IP. Thresholds must be tied to the metric, model, and evaluation dataset.
 
-## 8. Chuẩn hóa vector và hệ quả khi đổi metric
+## 8. Vector Normalization and Consequences When Changing Metrics
 
-L2 norm của vector:
+L2 norm of a vector:
 
 \[
 \|v\|_2=\sqrt{\sum_i v_i^2}
 \]
 
-Chuẩn hóa về vector đơn vị:
+Normalizing to a unit vector:
 
 \[
 \hat v=\frac{v}{\|v\|_2}\quad(\|v\|_2>0)
 \]
 
-Khi **cả query và document đều được chuẩn hóa unit length**:
+When **both query and document are normalized to unit length**:
 
 \[
 \hat u\cdot\hat v=\mathrm{cosSim}(\hat u,\hat v)
 \]
 
-và:
+and:
 
 \[
 \|\hat u-\hat v\|_2^2
@@ -388,38 +388,38 @@ và:
 =2\,d_{\mathrm{COSINE}}(\hat u,\hat v)
 \]
 
-Do đó, với dữ liệu chuẩn hóa nhất quán và cách tính lý tưởng, các metric này có thể **cho cùng thứ tự xếp hạng** nhưng **distance được trả ra vẫn khác thang**:
+Consequently, with consistently normalized data and exact arithmetic, these metrics can **yield identical rankings** while **returned distances remain on different scales**:
 
 - COSINE distance = `1 - dot`.
-- IP distance = `1 - dot` với vector đơn vị.
+- IP distance = `1 - dot` for unit vectors.
 - L2 distance = `sqrt(2 × cosineDistance)`.
 
-Khi vector chưa chuẩn hóa, thứ tự có thể khác đáng kể. Ngoài ra, ANN/quantization/numeric rounding có thể khiến kết quả thực tế khác phép tính lý tưởng.
+When vectors are unnormalized, rankings can diverge substantially. Additionally, ANN/quantization/numeric rounding can make actual results differ slightly from ideal math.
 
-### 8.1. Zero vector phải bị loại trước cosine
+### 8.1. Zero Vectors Must Be Rejected Before Cosine
 
-Với `v=[0,0,0]`, norm bằng 0, nên công thức cosine có mẫu số 0. Đừng ép nó thành similarity 0 rồi gửi Redis. Hãy:
+For `v=[0,0,0]`, the norm is 0, making cosine's denominator 0. Do not coerce it to similarity 0 and push to Redis. Instead:
 
-1. Phát hiện zero vector/NaN sau bước embedding.
-2. Ghi nhận nguyên nhân: input rỗng, encoder lỗi, model bị trả mặc định.
-3. Từ chối tạo index entry hoặc sử dụng fallback tìm kiếm text đã thiết kế.
-4. Không nhân bản vector zero để “đủ DIM”.
+1. Detect zero vectors/NaN right after embedding generation.
+2. Log the cause: empty input, encoder failure, fallback response.
+3. Refuse to create an index entry or fall back to a designed text search.
+4. Never synthesize zero vectors to "pad DIM."
 
-### 8.2. Chọn metric theo đúng embedding model
+### 8.2. Selecting Metrics Aligned with Your Embedding Model
 
-| Trường hợp | Lựa chọn nên thử | Vì sao |
+| Case | Option to Test | Why |
 |---|---|---|
-| Text semantic embeddings | `COSINE` thường là baseline | Hướng biểu diễn ngữ nghĩa |
-| Model huấn luyện dot-product retrieval | `IP` | Phù hợp objective của model |
-| Vectors diễn giải theo tọa độ đặc trưng có thang chuẩn | `L2` | Độ lệch theo từng chiều và độ lớn có ý nghĩa |
-| Embeddings đã L2-normalized | Thử COSINE/IP/L2 | Có liên hệ thứ tự toán học; chọn theo performance |
-| Có quantization hoặc ANN | Benchmark tất cả trên tập gán nhãn | Khoảng cách đo được có thể bị nhiễu |
+| Text semantic embeddings | `COSINE` is a common baseline | Direction encodes semantics |
+| Models trained for dot-product retrieval | `IP` | Matches the model's training objective |
+| Feature vectors on calibrated coordinate scales | `L2` | Per-dimension deviations and magnitude matter |
+| L2-normalized embeddings | Test COSINE/IP/L2 | Mathematically order-equivalent; pick by performance |
+| Quantization or ANN used | Benchmark all on labeled sets | Measured distances may carry noise |
 
-Không lựa chọn metric chỉ vì tên “similarity” hấp dẫn hơn. Tối ưu dựa trên mục tiêu truy hồi và yêu cầu latency/memory thực.
+Never pick a metric simply because "similarity" sounds nicer. Optimize around retrieval goals and real latency/memory constraints.
 
-## 9. Redis Search: khai báo VECTOR field với DIM và metric
+## 9. Redis Search: Declaring VECTOR Fields with DIM and Metric
 
-Đối với Hash, một ví dụ index dùng `FLOAT32`, ba chiều và `COSINE`:
+For Hash, an example index using `FLOAT32`, 3 dimensions, and `COSINE`:
 
 ```redis
 FT.CREATE idx:lab:vectors:hash
@@ -433,9 +433,9 @@ FT.CREATE idx:lab:vectors:hash
       DISTANCE_METRIC COSINE
 ```
 
-Đây là **một Redis command nhiều dòng để dễ đọc**; khi chạy bằng `redis-cli`, gửi các đối số trong một lần gọi hoặc một dòng. Số `6` sau `FLAT` là **số token tham số thuộc tính** (3 cặp tên/giá trị), **không phải DIM**.
+This is **one Redis command wrapped across lines for readability**; in `redis-cli`, send all arguments in one call or one line. The `6` after `FLAT` is the **count of attribute parameter tokens** (3 name/value pairs), **not DIM**.
 
-Đối với RedisJSON, có thể khai báo field từ JSONPath:
+For RedisJSON, declare the field via JSONPath:
 
 ```redis
 FT.CREATE idx:lab:vectors:json
@@ -449,7 +449,7 @@ FT.CREATE idx:lab:vectors:json
       DISTANCE_METRIC COSINE
 ```
 
-Tạo document mẫu trên Redis deployment có RedisJSON và Search:
+Create sample documents on a Redis deployment with RedisJSON and Search:
 
 ```bash
 redis-cli JSON.SET lab:vec:jdoc:001 '$' '{"title":"Cache trong Redis","category":"database","embedding":[1,0,0]}'
@@ -458,32 +458,32 @@ redis-cli JSON.SET lab:vec:jdoc:003 '$' '{"title":"Nấu ăn tại nhà","catego
 redis-cli FT.INFO idx:lab:vectors:json
 ```
 
-Ba embedding ở đây được **tự chọn để minh họa toán học**, không phải output của một model ngôn ngữ thực. Index có `DIM 3` nên vector query cũng cần ba phần tử. Một model embedding 384 chiều **không thể truy vấn** index DIM=3 chỉ bằng cách thay tên.
+These three embeddings were **hand-picked for mathematical illustration**, not output by a real language model. The index has `DIM 3` so query vectors also need three elements. A 384-dimensional embedding model **cannot query** a DIM=3 index merely by changing names.
 
-### 9.1. Phân biệt Hash binary và JSON numeric array
+### 9.1. Distinguishing Hash Binary vs. JSON Numeric Array
 
-| Storage | Trường embedding | Cách gửi |
+| Storage | Embedding Field | How Sent |
 |---|---|---|
-| `ON HASH` | Hash field chứa binary-safe blob | `HSET doc:key embedding <raw FLOAT32 bytes>` |
-| `ON JSON` | JSON property là array số | `JSON.SET doc:key '$.embedding' '[0.1,0.2,0.3]'` |
+| `ON HASH` | Hash field containing binary-safe blob | `HSET doc:key embedding <raw FLOAT32 bytes>` |
+| `ON JSON` | JSON property is numeric array | `JSON.SET doc:key '$.embedding' '[0.1,0.2,0.3]'` |
 
-Với Hash, không gửi string `"0.1,0.2,0.3"` rồi kỳ vọng Redis hiểu đây là ba float. Index Hash thường đọc **các byte dạng số thực đúng TYPE và DIM**. Với JSON, gửi array số thực, không gửi JSON string chứa dấu ngoặc mảng như `"[\\"0.1\\",...]"`.
+With Hash, never send string `"0.1,0.2,0.3"` expecting Redis to interpret three floats. Hash indexes typically expect **raw floating-point bytes matching TYPE and DIM**. With JSON, send a numeric array, not a JSON string containing array brackets like `"[\\"0.1\\",...]"`.
 
-### 9.2. Index type: FLAT, HNSW, SVS-VAMANA
+### 9.2. Index Types: FLAT, HNSW, SVS-VAMANA
 
-| Algorithm | Mô hình | Ưu điểm | Đánh đổi |
+| Algorithm | Model | Pros | Trade-offs |
 |---|---|---|---|
-| `FLAT` | Tính khoảng cách chính xác với các vector được xét | Ground truth mạnh, dễ đánh giá recall | Thời gian truy vấn thường tăng theo số vector cần duyệt |
-| `HNSW` | Graph ANN (*approximate nearest neighbor*) | Latency thấp hơn trên tập lớn | Tăng memory/index build; có thể bỏ sót hàng xóm thật sự gần nhất |
-| `SVS-VAMANA` | ANN graph với tùy chọn tối ưu/compression | Phù hợp bài toán memory và throughput lớn trên bản hỗ trợ | Tính năng, TYPE và phần cứng hỗ trợ phụ thuộc release |
+| `FLAT` | Computes exact distance across candidate vectors | Strong ground truth, easy recall evals | Query time typically scales with scanned vector count |
+| `HNSW` | ANN (*approximate nearest neighbor*) graph | Lower latency on large sets | Higher memory/build cost; may miss true nearest neighbors |
+| `SVS-VAMANA` | ANN graph with optimization/compression options | Fits large memory/throughput workloads on supporting builds | Supported features, TYPEs, and hardware depend on release |
 
-Không có thuật toán “tốt nhất cho mọi trường hợp”. `FLAT` thích hợp khi tập nhỏ hoặc cần exact baseline; `HNSW` phổ biến cho tập lớn; `SVS-VAMANA` cân nhắc khi bản Redis và hạ tầng hỗ trợ cùng nhu cầu nén.
+No algorithm is "best for every case." `FLAT` fits small sets or exact baselines; `HNSW` is common for large sets; `SVS-VAMANA` is considered when your Redis version and hardware support compression needs.
 
-Tham số index như `M`, `EF_CONSTRUCTION`, `EF_RUNTIME` hoặc compression thay đổi tradeoff memory, thời gian xây dựng, recall và latency. Khi benchmark, luôn cố định **cùng dataset, cùng query, cùng metric và model version**.
+Index parameters like `M`, `EF_CONSTRUCTION`, `EF_RUNTIME`, or compression trade off memory, build time, recall, and latency. When benchmarking, always hold **dataset, queries, metric, and model version** constant.
 
-## 10. FT.SEARCH: query vector và distance của top-K
+## 10. FT.SEARCH: Vector Queries and Top-K Distances
 
-Khi index đã được tạo, truy vấn KNN theo một query vector có dạng khái niệm:
+Once the index exists, a KNN query over a query vector takes the conceptual form:
 
 ```text
 FT.SEARCH index_name
@@ -495,29 +495,29 @@ FT.SEARCH index_name
   DIALECT 2
 ```
 
-**Không chép nguyên chuỗi** `<raw_vector_blob>` vào terminal: đây là placeholder mô tả **đối số nhị phân** được client gửi cho Redis. Với `FLOAT32 DIM 3`, blob phải chứa đúng **12 byte** mã hóa ba số float, không phải văn bản có dấu phẩy. Các lệnh KNN của Redis Search cần query dialect hỗ trợ vector (thường dùng `DIALECT 2` trở lên).
+**Never copy `<raw_vector_blob>` literally** into a terminal: it is a placeholder for the **binary argument** sent by a client to Redis. For `FLOAT32 DIM 3`, the blob must contain exact **12 bytes** encoding three floats, not comma-separated text. Redis Search KNN commands require a query dialect supporting vectors (commonly `DIALECT 2` or higher).
 
-Ý nghĩa:
+Meaning:
 
-- `KNN K`: chọn K hàng xóm gần nhất theo metric đã khai báo ở index.
-- `@embedding`: tên field đã tạo trong schema (khác tên property JSON nếu có alias).
-- `$q`: tham số binary query vector; dùng parameter binding thay vì ghép byte vào query string.
-- `AS vector_distance`: đặt alias cho score khoảng cách.
-- `SORTBY vector_distance ASC`: **khoảng cách nhỏ nhất đứng trước**.
-- `LIMIT 0 K`: yêu cầu trả đủ K kết quả; nếu không, giới hạn phân trang mặc định có thể cắt số kết quả trả về.
+- `KNN K`: picks the K nearest neighbors per the index's declared metric.
+- `@embedding`: field name created in the schema (distinct from JSON property name if aliased).
+- `$q`: binary query vector parameter; use parameter binding instead of embedding raw bytes inside the query string.
+- `AS vector_distance`: aliases the distance score.
+- `SORTBY vector_distance ASC`: **smallest distance first**.
+- `LIMIT 0 K`: requests all K results; otherwise default pagination limits can truncate returned items.
 
-**Chú ý:** FT.SEARCH có thể có cơ chế xếp hạng text score nếu không sort theo distance, vì vậy đừng suy ra thứ tự trả về luôn là top-K theo metric khi thiếu `SORTBY`.
+**Caution:** FT.SEARCH can apply text scoring if not sorted by distance, so never assume default return order is metric-sorted top-K without `SORTBY`.
 
-### 10.1. KNN khác vector range query
+### 10.1. KNN vs. Vector Range Queries
 
-Hai kiểu tìm kiếm thường gặp:
+Two common search patterns:
 
-| Truy vấn | Câu hỏi | Kết quả |
+| Query | Question | Result |
 |---|---|---|
-| KNN | “Cho tôi 10 document gần nhất” | Tối đa 10, kể cả khi tất cả tương đối xa |
-| Vector range | “Document nào có distance trong bán kính r?” | Phụ thuộc ngưỡng r, có thể 0 hoặc nhiều hơn 10 |
+| KNN | "Give me the 10 nearest documents" | Up to 10, even if all are relatively far |
+| Vector range | "Which documents have distance within radius r?" | Depends on threshold r; may be 0 or more than 10 |
 
-Cú pháp range khái niệm:
+Conceptual range syntax:
 
 ```text
 FT.SEARCH idx:lab:vectors:json
@@ -527,11 +527,11 @@ FT.SEARCH idx:lab:vectors:json
   DIALECT 2
 ```
 
-Ngưỡng `radius=0.3` có ý nghĩa theo **metric của index**. Đối với COSINE, nó khác ngưỡng L2=0.3 hay IP=0.3. Hãy hiệu chỉnh threshold bằng tập query có nhãn để cân bằng precision và recall.
+Threshold `radius=0.3` is interpreted under the **index metric**. For COSINE, 0.3 means something different from L2=0.3 or IP=0.3. Calibrate thresholds using labeled query sets to balance precision and recall.
 
-### 10.2. Kết hợp metadata filter (hybrid search)
+### 10.2. Combining Metadata Filters (Hybrid Search)
 
-Ví dụ chỉ tìm các tài liệu có category `database` rồi xếp theo vector distance:
+Example finding only `database` documents ranked by vector distance:
 
 ```text
 FT.SEARCH idx:lab:vectors:json
@@ -543,21 +543,21 @@ FT.SEARCH idx:lab:vectors:json
   DIALECT 2
 ```
 
-Filter metadata dùng schema index tương ứng (TAG, TEXT, NUMERIC, GEO...), **không tự quét mọi field ngoài index như phép JOIN SQL**. Nó giúp tránh một lỗi phổ biến của cách “KNN top 3 trước rồi mới lọc category”: nếu top-3 toàn cục đều không thuộc category yêu cầu, API có thể trả 0 dù còn nhiều tài liệu đúng category ở vị trí xa hơn.
+Metadata filters rely on indexed schema fields (TAG, TEXT, NUMERIC, GEO...), **not scanning arbitrary unindexed fields like SQL JOINs**. This avoids a common bug of "global KNN top-3 first, then filter category": if the global top-3 belong to other categories, the API could return 0 results even when valid database documents sit slightly farther away.
 
-**Vẫn cần kiểm tra quyền và dữ liệu nghiệp vụ** ở tầng phù hợp khi trả kết quả. Một filter tag trong Redis không tự thay thế ACL, đặc biệt với thông tin tenant hoặc các quyền có thể thay đổi giữa truy vấn và trả response.
+**Authorization and business-data checks remain mandatory** at the proper layer before returning results. A Redis tag filter does not replace ACLs, especially for tenant isolation or permissions that may change between query and response.
 
-### 10.3. Truy vấn KNN có kiểm soát kết quả trả về
+### 10.3. Controlling Returned KNN Payloads
 
-Nếu index có hàng triệu vector nhưng API chỉ cần ID/tên/khoảng cách, tránh trả cả embedding 1536 chiều trong mỗi kết quả. Chọn đúng trường trong `RETURN`, giới hạn K và phân trang. Một query vector lớn đã tốn băng thông đi vào; trả hàng trăm embedding lớn ra cùng lúc lại tăng áp lực mạng và Java heap.
+If an index holds millions of vectors while the API only needs ID/title/distance, avoid returning 1536-dimensional embeddings in every result. Select specific fields in `RETURN`, cap K, and paginate. Incoming query vectors already consume ingress bandwidth; returning hundreds of large embeddings simultaneously puts heavy pressure on network and Java heap.
 
-Với model mới, điểm cosine distance của cùng một tài liệu có thể thay đổi do không gian embedding mới. Không giữ nguyên ngưỡng áp dụng cho model cũ mà chưa đánh giá lại.
+With a new model, cosine distances for the exact same document shift due to the new embedding space. Never carry over old model thresholds without re-evaluation.
 
-## 11. Redis Vector Sets: VADD, VDIM, VEMB và VSIM
+## 11. Redis Vector Sets: VADD, VDIM, VEMB, and VSIM
 
-Redis Vector Sets (khả dụng từ Redis 8.0 trên deployment hỗ trợ) có API thuận tiện để thao tác **tập vector**. Không cần dựng `FT.CREATE` trước khi dùng một Vector Set.
+Redis Vector Sets (available from Redis 8.0 on supporting deployments) provide a convenient API for **sets of vectors**. No `FT.CREATE` is required prior to using a Vector Set.
 
-### 11.1. Ví dụ chạy được với dữ liệu ba chiều
+### 11.1. Runnable Example with 3D Data
 
 ```bash
 redis-cli DEL lab:vecset:demo
@@ -571,74 +571,74 @@ redis-cli VEMB lab:vecset:demo north
 redis-cli VSIM lab:vecset:demo VALUES 3 1 0 0 WITHSCORES COUNT 3
 ```
 
-Đây là các vector minh họa theo hình học. Các lệnh cho kết quả:
+These are geometric illustration vectors. The commands report:
 
-- `VCARD`: có 3 element.
-- `VDIM`: số chiều 3, trừ khi đã dùng chế độ giảm chiều được hỗ trợ.
-- `VEMB`: trả vector **gần đúng** của element đã lưu.
-- `VSIM`: trả phần tử theo **độ tương tự**, kèm similarity score khi dùng `WITHSCORES`.
+- `VCARD`: 3 elements.
+- `VDIM`: dimensionality 3, unless supported dimensionality reduction was used.
+- `VEMB`: returns an **approximate** stored vector for the element.
+- `VSIM`: returns elements by **similarity**, including similarity scores when `WITHSCORES` is passed.
 
-**Không khẳng định kết quả numeric trùng tuyệt đối** với vector đưa vào: Vector Sets có thể chuẩn hóa và lượng tử hóa dữ liệu (mặc định thường dùng dạng lượng tử 8-bit). Các điểm cực kỳ gần nhau có thể chịu sai số đo/khả năng ANN.
+**Do not assert exact numeric equality** with input vectors: Vector Sets may normalize and quantize data (often defaulting to 8-bit quantization). Nearly equidistant points can reflect measurement noise or ANN behavior.
 
-### 11.2. VSIM có semantics score khác FT.SEARCH
+### 11.2. VSIM Score Semantics Differ from FT.SEARCH
 
-Theo tài liệu Vector Sets, `VSIM WITHSCORES` trả **similarity score** trên thang từ 0 đến 1, **cao hơn nghĩa là giống hơn**. Đây không phải `d_COSINE=1-cosSim` của Redis Search, cũng không phải `d_IP=1-dot`.
+Per Vector Sets documentation, `VSIM WITHSCORES` returns a **similarity score** on a 0-to-1 scale where **higher means more similar**. This is neither Redis Search's `d_COSINE=1-cosSim` nor `d_IP=1-dot`.
 
-| Cơ chế | Trường được trả | Thứ tự mong muốn |
+| Mechanism | Returned Field | Desired Sort Direction |
 |---|---|---|
-| Redis Search `COSINE` | Distance | **ASC**: nhỏ nhất trước |
+| Redis Search `COSINE` | Distance | **ASC**: smallest first |
 | Redis Search `L2` | Distance | **ASC** |
 | Redis Search `IP` | Distance = `1-dot` | **ASC** |
-| Vector Sets `VSIM WITHSCORES` | Similarity score | **DESC**: lớn nhất trước |
+| Vector Sets `VSIM WITHSCORES` | Similarity score | **DESC**: largest first |
 
-Không gửi một ngưỡng `0.8` duy nhất qua cả FT.SEARCH và VSIM rồi kỳ vọng cùng tập kết quả. Cần quy đổi/chọn ngưỡng theo đặc tả từng API và đánh giá thực nghiệm.
+Never pass a single `0.8` cutoff across both FT.SEARCH and VSIM expecting identical results. Translate/calibrate thresholds per each API's specification and empirical testing.
 
-### 11.3. Kiểu input của VADD và lưu dữ liệu
+### 11.3. VADD Input Types and Storage
 
-`VADD` chấp nhận:
+`VADD` accepts:
 
-- `VALUES N x1 x2 ... xN`: N số dạng chuỗi, thuận tiện khi học với redis-cli.
-- `FP32 <binary_blob>`: blob FLOAT32 theo little-endian, cần client binary-safe.
-- Tùy chọn lượng tử như `NOQUANT`, `Q8`, `BIN` tùy lệnh và cấu hình.
+- `VALUES N x1 x2 ... xN`: N stringified numbers, convenient when learning in redis-cli.
+- `FP32 <binary_blob>`: little-endian FLOAT32 blob, requiring a binary-safe client.
+- Quantization options such as `NOQUANT`, `Q8`, `BIN` depending on command and config.
 
-Ví dụ lệnh đầu tiên với `NOQUANT` (khi được hỗ trợ):
+Example first insertion with `NOQUANT` (when supported):
 
 ```redis
 VADD lab:vecset:noquant VALUES 3 1 0 0 north NOQUANT
 ```
 
-Các tùy chọn về kiểu lưu/quantization có thể phải được chọn **ngay khi tạo set**; không mặc định có thể đổi toàn bộ dữ liệu hiện tại chỉ bằng việc đặt tùy chọn mới trong một VADD sau.
+Storage/quantization options may need to be set **when creating the set**; do not assume passing a new option in a later VADD converts existing elements.
 
-### 11.4. VDIM và REDUCE không giống DIM của Search
+### 11.4. VDIM and REDUCE Differ from Search DIM
 
-`VDIM key` cho biết số chiều mà Vector Set đang lưu. Nếu dùng `VADD ... REDUCE n ...` để chiếu giảm chiều, VDIM có thể trả **số chiều sau giảm**; query `VSIM` vẫn phải sử dụng kích thước input phù hợp với cơ chế REDUCE và không được tự cắt vector đầu vào tùy ý.
+`VDIM key` reports the dimensionality stored by the Vector Set. When using `VADD ... REDUCE n ...` for dimensionality reduction, VDIM may return the **reduced dimensionality**; `VSIM` queries must still follow the REDUCE input contract rather than arbitrarily truncating input vectors.
 
-Điều này **khác** `DIM` là thuộc tính field của Redis Search index. Không dùng `VDIM` để kiểm tra số chiều của một field tạo bằng `FT.CREATE`; hãy đọc index schema qua `FT.INFO` và cấu hình model.
+This **differs** from `DIM` in a Redis Search index field. Never use `VDIM` to check the dimensionality of a field created with `FT.CREATE`; check the index schema via `FT.INFO` and model configuration.
 
-### 11.5. TRUTH để kiểm chứng approximate search
+### 11.5. TRUTH to Verify Approximate Search
 
-Vector Sets hỗ trợ lựa chọn `TRUTH` trên `VSIM` để thực hiện quét tuyến tính chính xác làm baseline:
+Vector Sets support the `TRUTH` option on `VSIM` to run an exact linear scan as a baseline:
 
 ```bash
 redis-cli VSIM lab:vecset:demo VALUES 3 1 0 0 WITHSCORES COUNT 3 TRUTH
 ```
 
-So sánh kết quả của lệnh này với VSIM thông thường trên dataset đủ lớn để xem chất lượng truy hồi. Đừng dùng TRUTH một cách mặc định cho mọi request production khi tập hàng triệu vectors: phép tìm chính xác có chi phí lớn hơn ANN.
+Compare this output against regular VSIM on reasonably sized datasets to evaluate retrieval quality. Never enable TRUTH by default on all production requests over millions of vectors: exact scans cost far more than ANN.
 
-## 12. Format nhị phân: vector FLOAT32 không phải CSV
+## 12. Binary Format: FLOAT32 Vectors Are Not CSV
 
-Một trong các lỗi tích hợp thường gặp là:
+A common integration bug:
 
 ```text
 Index: TYPE FLOAT32 DIM 3
-Ứng dụng truyền: "0.1,0.2,0.3"
+App sends: "0.1,0.2,0.3"
 ```
 
-Chuỗi CSV này không phải một blob 12 byte gồm ba số IEEE‑754 float32. Nó là nhiều ký tự text ASCII/UTF‑8. Với Hash vector field và query parameter, cần **binary-safe payload đúng chuẩn**.
+This CSV string is not a 12-byte blob of three IEEE-754 float32 numbers—it is ASCII/UTF-8 text characters. For Hash vector fields and query parameters, send a **standards-compliant binary-safe payload**.
 
-### 12.1. Byte order little-endian và số byte
+### 12.1. Little-Endian Byte Order and Byte Count
 
-Ví dụ ba số float32:
+Example with three float32 numbers:
 
 ```text
 [1.0f, 0.0f, -1.0f]
@@ -651,38 +651,38 @@ IEEE-754 32-bit:
 Little-endian byte sequence:
   00 00 80 3F | 00 00 00 00 | 00 00 80 BF
 
-Tổng: 3 * 4 = 12 byte.
+Total: 3 * 4 = 12 bytes.
 ```
 
-Java `ByteBuffer` mặc định dùng **BIG_ENDIAN**, nên phải đặt thứ tự byte có chủ đích khi encoding theo chuẩn blob của client/Redis. Với Redis Vector Sets `VADD FP32`, tài liệu chính thức yêu cầu **little-endian**. Đối với Redis Search Hash blob, hãy xác nhận tiêu chuẩn binary và serializer cùng client, và áp dụng nhất quán cho dữ liệu và query.
+Java's `ByteBuffer` defaults to **BIG_ENDIAN**, so byte order must be explicitly configured when encoding per client/Redis standards. For Redis Vector Sets `VADD FP32`, official docs require **little-endian**. For Redis Search Hash blobs, confirm the binary format and serializer with your client and apply it consistently across writes and queries.
 
-### 12.2. Hash field và JSON khác nhau về encoding
+### 12.2. Hash Fields and JSON Differ in Encoding
 
-| Trường hợp | Dạng gửi | Ví dụ |
+| Case | Sent Format | Example |
 |---|---|---|
-| Redis Search `ON HASH` | Blob binary | `float[]` → ByteBuffer → byte[] |
-| Redis Search `ON JSON` | JSON array của số | `[1.0,0.0,-1.0]` |
-| Query `FT.SEARCH ... $q` | Blob binary theo TYPE/DIM index | `PARAMS 2 q <bytes>` |
-| Vector Sets `VADD VALUES 3` | Số được stringify theo cú pháp VADD | `VALUES 3 1 0 -1` |
-| Vector Sets `VADD FP32` | Blob float32 little-endian | `FP32 <12 bytes>` |
+| Redis Search `ON HASH` | Binary blob | `float[]` → ByteBuffer → byte[] |
+| Redis Search `ON JSON` | JSON numeric array | `[1.0,0.0,-1.0]` |
+| Query `FT.SEARCH ... $q` | Binary blob per index TYPE/DIM | `PARAMS 2 q <bytes>` |
+| Vector Sets `VADD VALUES 3` | Stringified numbers per VADD syntax | `VALUES 3 1 0 -1` |
+| Vector Sets `VADD FP32` | Little-endian float32 blob | `FP32 <12 bytes>` |
 
-**Một JSON array không thay thế trực tiếp cho binary query parameter** trong FT.SEARCH. JSON là cách lưu vector field của document, còn FT.SEARCH nhận query vector theo giao thức lệnh/search index.
+**A JSON array cannot directly substitute for a binary query parameter** in FT.SEARCH. JSON is a document storage format for the field, whereas FT.SEARCH accepts query vectors per the search command/index protocol.
 
-### 12.3. Validate đúng số byte
+### 12.3. Validate Exact Byte Count
 
-Với FLOAT32:
+For FLOAT32:
 
 \[
 \operatorname{expectedLength}=4\times DIM
 \]
 
-Nếu DIM=384, query blob cần 1.536 byte; DIM=768 cần 3.072 byte; DIM=1536 cần 6.144 byte. Những con số này là payload không tính overhead RESP.
+If DIM=384, the query blob requires 1,536 bytes; DIM=768 requires 3,072 bytes; DIM=1536 requires 6,144 bytes. These figures are raw payloads excluding RESP protocol overhead.
 
-Đừng dùng `String.getBytes(UTF_8)` trên danh sách số biểu diễn bằng text để tạo vector. Binary phải được mã hóa từ **giá trị số** theo datatype index, không qua bước stringify CSV.
+Never call `String.getBytes(UTF_8)` on text-formatted numbers to construct a vector. Binary payloads must be encoded from **numeric values** matching the index datatype, without CSV stringification.
 
-## 13. Java: kiểm tra DIM và tính ba phép đo
+## 13. Java: Validating DIM and Computing Three Metrics
 
-Đây là một ví dụ Java thuần, không cần Redis client, dùng để **kiểm tra toán học và dữ liệu đầu vào trước khi tích hợp**:
+This pure-Java snippet requires no Redis client and serves to **validate math and inputs prior to integration**:
 
 ```java
 import java.nio.ByteBuffer;
@@ -767,158 +767,158 @@ public final class VectorMathAndCodec {
 }
 ```
 
-Số thực như 0.8, 0.6 trong float32 có thể không biểu diễn chính xác tuyệt đối; so sánh bằng sai số epsilon khi viết test, không so sánh text output bằng equality nếu kỳ vọng số thực.
+Numbers like 0.8 and 0.6 cannot be represented with exact precision in float32; compare using an epsilon tolerance in tests rather than exact string equality.
 
-### 13.1. Xử lý dimension mismatch trước Redis
+### 13.1. Catching Dimension Mismatches Before Redis
 
-Nếu model trả `float[768]` nhưng index dùng DIM=384:
+If a model returns `float[768]` while the index uses DIM=384:
 
 ```java
 float[] embedding = encoder.embed(text);
 VectorMathAndCodec.validate(embedding, 384, true);
 ```
 
-Validation sẽ báo lỗi ngay trong ứng dụng thay vì cố truy vấn sai DIM. **Không** tự `Arrays.copyOf(embedding, 384)` rồi coi đây là embedding hợp lệ.
+Validation fails fast inside the application rather than issuing an invalid DIM query. **Never** call `Arrays.copyOf(embedding, 384)` treating a truncated slice as a valid embedding.
 
-Trong thực tế nên lưu `expectedDim` và `modelVersion` như cấu hình của một **embedding pipeline** bất biến; khi service khởi động, có thể kiểm tra FT.INFO/index schema và từ chối traffic nếu không khớp.
+In practice, store `expectedDim` and `modelVersion` as immutable configuration for each **embedding pipeline**; at service startup, inspect FT.INFO/index schema and refuse traffic if mismatched.
 
-### 13.2. Gửi binary qua Lettuce/Jedis
+### 13.2. Sending Binary via Lettuce/Jedis
 
-Với Redis Search HASH, ứng dụng phải dùng codec/command path cho phép gửi **byte[] nguyên vẹn**:
+With Redis Search HASH, the application must use a codec/command path preserving **raw `byte[]` intact**:
 
 ```java
-// PSEUDOCODE: RedisBinaryPort do dự án hiện thực,
-// không phải API chính thức của RedisCommands<String,String>.
+// PSEUDOCODE: project-implemented RedisBinaryPort,
+// not an official API of RedisCommands<String,String>.
 float[] embedding = encoder.embed(content);
 byte[] blob = VectorMathAndCodec.toFloat32Le(embedding, 768);
 
 binaryPort.hsetBytes("lab:vec:doc:001", "embedding", blob);
 binaryPort.hsetText("lab:vec:doc:001", "category", "database");
 
-// Query parameter q phải là blob byte[] (không convert sang UTF-8 String).
+// Query parameter q must be a byte[] blob (never converted to UTF-8 String).
 SearchResult result = binaryPort.searchKnn(
     "idx:course:embedding", "embedding", blob, 10, "database"
 );
 ```
 
-Các thành phần `encoder`, `RedisBinaryPort` và `SearchResult` là pseudocode cấp kiến trúc, **không phải class được cam kết có sẵn trong Lettuce**. Hãy dùng binary-safe API của phiên bản client cụ thể, tham khảo ví dụ Jedis/Redis Query Engine và kiểm thử round-trip byte[] trong lab.
+`encoder`, `RedisBinaryPort`, and `SearchResult` are architectural pseudocode, **not guaranteed Lettuce classes**. Use the binary-safe API of your specific client version, consult Jedis/Redis Query Engine examples, and test `byte[]` round-trips in the lab.
 
-### 13.3. Index trên JSON dễ đọc, query vẫn phải đúng binary
+### 13.3. JSON Indexes Are Readable to Store, Queries Still Require Binary
 
-Với RedisJSON, phần lưu vector có thể là JSON array số và Java dùng Jackson để serialize:
+With RedisJSON, stored vectors can be JSON numeric arrays serialized by Jackson in Java:
 
 ```java
-// Jackson ObjectMapper có thể serialize float[] thành JSON array.
+// Jackson ObjectMapper serializes float[] as a JSON array.
 String vectorJson = objectMapper.writeValueAsString(embedding);
-// Adapter thực thi JSON.SET docKey $.embedding vectorJson
+// Adapter executes JSON.SET docKey $.embedding vectorJson
 jsonPort.setEmbedding("lab:vec:jdoc:001", "$.embedding", vectorJson);
 ```
 
-Đây là pseudocode adapter, không phải API chuẩn của Jackson/RedisJSON. **FT.SEARCH KNN vẫn nhận vector query theo schema TYPE/DIM**, không phải cứ truyền lại JSON text array là đủ.
+This is adapter pseudocode, not a standard Jackson/RedisJSON API. **FT.SEARCH KNN still expects query vectors formatted per schema TYPE/DIM**, not merely passing back a JSON text array.
 
-## 14. Hybrid search và sự khác nhau giữa semantic search với filter
+## 14. Hybrid Search and Semantic Search vs. Filters
 
-Giả sử ứng dụng quản lý sản phẩm:
+Suppose an application manages products:
 
 ```text
-Query: "máy pha cà phê nhỏ gọn"
-Filter:
+Query: "compact coffee maker"
+Filters:
   category = home-appliance
   stock > 0
   price <= 3000000
   tenant = currentTenant
 ```
 
-Truy vấn thuần vector có thể trả sản phẩm gần về nghĩa nhưng **không còn hàng** hoặc **không được phép hiển thị**. Redis Search cho phép kết hợp KNN với các field TAG/NUMERIC/TEXT được index.
+Pure vector search might return semantically close products that are **out of stock** or **unauthorized**. Redis Search supports combining KNN with indexed TAG/NUMERIC/TEXT fields.
 
 ```text
 (@category:{home-appliance} @stock:[1 +inf] @price:[-inf 3000000])
   =>[KNN 10 @embedding $q AS distance]
 ```
 
-**Điều kiện tiên quyết:** các field category/stock/price phải được khai báo trong Search schema với kiểu phù hợp. Index chỉ có field vector thì không thể tự dùng những field khác mà chưa lập chỉ mục như một SQL WHERE tùy ý.
+**Prerequisite:** category/stock/price fields must be declared in the Search schema with compatible types. An index having only a vector field cannot filter arbitrary unindexed fields like an ad-hoc SQL WHERE clause.
 
-### 14.1. Filter trước/sau top-K khác nhau
+### 14.1. Pre-Filtering vs. Post-Filtering Top-K Differ
 
-Một lỗi thường gặp:
+A common bug:
 
 ```text
-KNN top 10 trong toàn dataset
-  -> lọc category và stock
-  -> chỉ còn 1 sản phẩm phù hợp
+Global KNN top 10 over dataset
+  -> filter category and stock
+  -> only 1 matching product remains
 ```
 
-Thực tế có thể còn nhiều sản phẩm hợp lệ ở hạng 11–100. Nếu hợp đồng API là “10 sản phẩm gần nhất **thỏa điều kiện**”, cần **hybrid vector query** hoặc lấy dư đủ và có giới hạn, không hậu lọc tùy tiện top-10 toàn cục.
+In reality, many qualifying products might sit at ranks 11–100. If the API contract promises "10 nearest products **matching conditions**", use a **hybrid vector query** or controlled candidate expansion, not arbitrary post-filtering of global top-10.
 
-Query planner có thể chọn các chiến lược filter như duyệt theo lô ứng viên hoặc brute force trên tập đã lọc để tối ưu latency. Đừng suy luận hybrid search là “phải chạy KNN toàn cục trước”.
+The query planner can pick filter execution strategies such as candidate batching or brute-force scanning on filtered sets to optimize latency. Do not assume hybrid search "always runs global KNN first."
 
-### 14.2. Re-ranking và xác minh
+### 14.2. Re-Ranking and Verification
 
-Vector search phù hợp bước lấy ứng viên. Với hệ hỏi đáp, sau khi lấy top-K:
+Vector search excels at candidate generation. In Q&A systems, after retrieving top-K:
 
-1. Xác minh tenant/ACL và metadata còn hiệu lực.
-2. Kiểm tra nội dung nguồn/phiên bản cập nhật.
-3. Có thể dùng cross-encoder/reranker để sắp xếp chính xác hơn.
-4. Cắt đoạn và trả trích dẫn/nguồn theo yêu cầu.
+1. Verify tenant/ACL and active metadata validity.
+2. Check updated source content/revision.
+3. Optionally apply a cross-encoder/reranker for sharper ordering.
+4. Slice passages and attach required citations/sources.
 
-Không dùng distance thấp làm chứng minh “tài liệu đúng về mặt sự thật”. Similarity chỉ là một **tín hiệu truy hồi**.
+Never treat low distance as proof that "a document is factually accurate." Similarity is solely a **retrieval signal**.
 
-## 15. FLAT so với ANN: recall, latency và memory
+## 15. FLAT vs. ANN: Recall, Latency, and Memory
 
-### 15.1. Exact nearest neighbors
+### 15.1. Exact Nearest Neighbors
 
-Với `FLAT`, Redis có thể dùng tính toán khoảng cách trực tiếp để tìm các hàng xóm gần nhất **trong tập được index và phù hợp filter**. Đó là baseline tốt để kiểm thử ANN.
+With `FLAT`, Redis computes exact distances to find nearest neighbors **within the indexed, filter-matching candidate set**. It serves as a reliable baseline for validating ANN.
 
-### 15.2. HNSW và approximate search
+### 15.2. HNSW and Approximate Search
 
-`HNSW` dùng graph để tìm ứng viên hiệu quả, nhưng không phải lúc nào cũng cho đúng tập K hàng xóm gần nhất theo phép tính exact. Các tham số như:
+`HNSW` uses a graph to locate candidates efficiently, yet does not always return the exact K nearest neighbors. Parameters include:
 
-- `M`: mức kết nối graph, ảnh hưởng memory và chất lượng recall.
-- `EF_CONSTRUCTION`: nỗ lực xây graph, ảnh hưởng chất lượng/tốc độ index build.
-- `EF_RUNTIME`: nỗ lực tìm kiếm, thường tăng để cải thiện recall và tốn latency hơn.
+- `M`: graph connectivity, affecting memory and recall quality.
+- `EF_CONSTRUCTION`: graph-building effort, affecting build quality/speed.
+- `EF_RUNTIME`: query-time exploration effort, typically raised for higher recall at higher latency cost.
 
-Thay đổi tham số không thể được quyết định chỉ bằng một query demo. Cần benchmark trên tập đủ đại diện, kể cả query khó, category hiếm và dữ liệu mới nhập.
+Parameter tuning cannot be decided from one demo query. Benchmark on representative sets covering hard queries, rare categories, and freshly ingested data.
 
-### 15.3. Công thức recall@K
+### 15.3. Recall@K Formula
 
-Giả sử dùng FLAT làm “ground truth”:
+Using FLAT as "ground truth":
 
 ```text
 Exact top-5:  {A, B, C, D, E}
 ANN top-5:    {A, B, D, F, G}
-Giao nhau:    {A, B, D} -> 3 phần tử
+Intersection: {A, B, D} -> 3 elements
 
 Recall@5 = 3 / 5 = 0.60
 ```
 
-Với nhiều query, tính trung bình recall@K và cùng lúc đo latency p50/p95/p99, index memory, thời gian tạo index, throughput và lượng dữ liệu cập nhật. Một hệ thống ANN đạt recall tốt nhưng quá chậm hoặc quá tốn RAM vẫn không đáp ứng sản phẩm.
+Across many queries, average recall@K while simultaneously measuring p50/p95/p99 latency, index memory, build time, throughput, and update rate. An ANN setup with high recall that is too slow or exceeds RAM still fails product needs.
 
-### 15.4. Compression và ranking có thể thay đổi
+### 15.4. Compression Can Alter Rankings
 
-Nén/quantize embedding giúp giảm memory, nhưng khoảng cách có thể bị nhiễu do lượng tử hóa. Vì vậy:
+Compressing/quantizing embeddings saves memory, yet distances suffer quantization noise. Therefore:
 
-- Đánh giá **recall@K của index sau nén** so với exact baseline.
-- Kiểm thử các vector có distance rất sát nhau; thứ tự dễ bị đảo hơn.
-- Không so sánh raw distance giữa hai TYPE khác nhau rồi coi có cùng độ chính xác.
-- Nếu dùng reranking, giữ vector full precision hoặc nội dung nguồn ở vị trí phù hợp nếu cần tính toán lại.
+- Evaluate **post-compression recall@K** against an exact baseline.
+- Test vectors with very close distances; rankings flip more easily.
+- Never compare raw distances across different TYPEs assuming equal precision.
+- If re-ranking, retain full-precision vectors or source text in an accessible tier for re-scoring.
 
-### 15.5. Khi nào chọn index nào?
+### 15.5. Choosing Which Index to Start With
 
-| Hoàn cảnh | Hướng khởi đầu | Điều phải kiểm chứng |
+| Scenario | Starting Direction | What Must Be Verified |
 |---|---|---|
-| Tập nhỏ, ưu tiên tính đúng | `FLAT` | Memory và p95 latency |
-| Tập lớn, QPS cao | `HNSW` | Recall@K khi đổi EF_RUNTIME và M |
-| Cần giảm footprint | Compression / SVS-VAMANA nếu được hỗ trợ | Tương thích TYPE/CPU, recall và tốc độ |
-| Cần cosine-style similarity đơn giản theo element | Vector Sets | Quy tắc score, quantization và chức năng filter |
-| Cần nhiều filter/metadata schema | Redis Search VECTOR | Độ chọn lọc filter, index design, ACL và cập nhật |
+| Small dataset, exactness priority | `FLAT` | Memory and p95 latency |
+| Large dataset, high QPS | `HNSW` | Recall@K when varying EF_RUNTIME and M |
+| Smaller footprint needed | Compression / SVS-VAMANA if supported | TYPE/CPU compatibility, recall, and speed |
+| Simple element cosine-style similarity | Vector Sets | Score rules, quantization, and filter features |
+| Rich filters/metadata schemas needed | Redis Search VECTOR | Filter selectivity, index design, ACLs, and updates |
 
-## 16. Model version, schema và chiến lược migration
+## 16. Model Versions, Schemas, and Migration Strategies
 
-Một lỗi nghiêm trọng trong vector search là ghi embeddings từ **hai model khác nhau** vào cùng vector field chỉ vì cả hai cùng trả 768 phần tử. Redis kiểm tra đúng số chiều và kiểu số, nhưng **không thể biết hai mô hình có cùng không gian ngữ nghĩa hay không**.
+A critical bug in vector search is storing embeddings from **two different models** in the same vector field simply because both return 768 numbers. Redis validates dimension and numeric type, yet **cannot tell whether two models share the same semantic space**.
 
-### 16.1. Các bước cập nhật model an toàn
+### 16.1. Safe Model Upgrade Steps
 
-Giả sử đang dùng:
+Suppose currently running:
 
 ```text
 Model A: embed-course-v1
@@ -928,23 +928,23 @@ Index: idx:course:v1
 Docs: course:v1:<id>
 ```
 
-Muốn chuyển sang model B với 768 chiều:
+To migrate to 768-dimensional Model B:
 
-1. Tạo pipeline embedding mới với model B, version và preprocessor rõ ràng.
-2. Tạo index mới `idx:course:v2` với `DIM 768`, `TYPE` và metric phù hợp.
-3. Re-embed mọi tài liệu cần thiết theo cùng model B.
-4. Ghi document mới vào namespace `course:v2:...`, theo dõi tỷ lệ index thành công.
-5. Chạy bộ query đánh giá trên cả v1/v2, đo recall@K, MRR, p95, memory và lỗi.
-6. Khi v2 đáp ứng SLO, chuyển traffic có kiểm soát (canary/dual-read theo thiết kế).
-7. Chỉ xóa index/tài liệu cũ sau khi có rollback và retention plan.
+1. Build a new embedding pipeline with Model B, explicit version, and preprocessor.
+2. Create a new index `idx:course:v2` with `DIM 768`, `TYPE`, and matching metric.
+3. Re-embed all required documents using Model B.
+4. Write new documents under namespace `course:v2:...`, tracking indexing success rate.
+5. Run evaluation queries against both v1 and v2; measure recall@K, MRR, p95, memory, and errors.
+6. Once v2 satisfies SLOs, shift traffic safely (canary/dual-read per design).
+7. Delete old index/documents only after rollback and retention periods conclude.
 
-**Đừng chỉ sửa `DIM` trên index cũ rồi mong dữ liệu được tự chuyển đổi.** Các embedding cũ không được Redis tự tái tính theo model mới; cần một bước migration thực sự.
+**Never simply edit `DIM` on an old index expecting existing data to convert automatically.** Redis does not recompute old embeddings for the new model; an actual backfill migration is mandatory.
 
-### 16.2. Nếu cả hai model có cùng DIM
+### 16.2. Even When Both Models Share the Same DIM
 
-Vẫn cần version hóa. Hai model khác nhau có thể đưa cùng một câu vào những vị trí rất khác nhau trong vector space. Dữ liệu trộn có thể gây kết quả kém nhưng **không báo lỗi dimension mismatch**, nên rất khó phát hiện nếu chỉ kiểm tra Redis command thành công.
+Versioning is still mandatory. Two different models can place the same sentence in completely unrelated regions of vector space. Mixing them degrades search quality **without triggering dimension-mismatch errors**, making it hard to spot if you only check Redis command success.
 
-Nên lưu:
+Store tracking metadata:
 
 ```json
 {
@@ -956,46 +956,46 @@ Nên lưu:
 }
 ```
 
-Trường `contentHash` là một gợi ý kiểm tra vector đã theo đúng nội dung mới; không dùng nó thay thế phân quyền, xác thực nguồn hoặc kiểm tra version.
+`contentHash` helps verify whether a vector reflects the latest content; do not use it in place of authorization, source validation, or version checks.
 
-### 16.3. Quy trình ingest và khả năng đồng bộ
+### 16.3. Ingestion Workflow and Sync Considerations
 
 ```mermaid
 flowchart TD
-    A["Nội dung nguồn + version"] --> B["Chuẩn hóa và chia chunk"]
-    B --> C["Embedding model đã ghim version"]
-    C --> D{"DIM / finite / norm hợp lệ?"}
-    D -- Không --> E["Quarantine, log lỗi, không ghi index"]
-    D -- Có --> F["Ghi document/hash/JSON + metadata"]
-    F --> G["Search index cập nhật"]
-    G --> H["Canary query / metrics / kiểm thử recall"]
-    H --> I["Phục vụ truy vấn"]
+    A["Source content + version"] --> B["Normalize and chunk"]
+    B --> C["Version-pinned embedding model"]
+    C --> D{"DIM / finite / norm valid?"}
+    D -- No --> E["Quarantine, log error, skip index write"]
+    D -- Yes --> F["Write document/hash/JSON + metadata"]
+    F --> G["Search index updates"]
+    G --> H["Canary queries / metrics / recall checks"]
+    H --> I["Serve queries"]
 ```
 
-Ghi xong một Redis Hash/JSON document không có nghĩa một query vừa chạy sẽ ngay lập tức thấy đúng toàn bộ trạng thái trong mọi môi trường/indexing pipeline. Với tính nhất quán đòi hỏi chặt, hãy kiểm tra đặc tính index cập nhật của deployment và thiết kế retry/observability phù hợp. Khi xóa document nguồn, phải bảo đảm index và cache/query results không tiếp tục trả nội dung đã bị xóa quá chính sách.
+Writing a Redis Hash/JSON document does not mean an immediate subsequent query always sees full consistency across every environment/indexing pipeline. Where strict consistency matters, verify your deployment's index update behavior and design retries/observability accordingly. Upon source deletion, ensure index and caches stop returning deleted content within policy bounds.
 
-## 17. Redis Cluster, persistence, TTL và giới hạn tài nguyên
+## 17. Redis Cluster, Persistence, TTL, and Resource Limits
 
-### 17.1. Một vector lớn tiêu tốn bao nhiêu tài nguyên?
+### 17.1. How Much Resource Does a Large Vector Consume?
 
-Giả sử một triệu documents, mỗi document chứa vector 1536 chiều FLOAT32:
+Suppose 1 million documents each contain a 1536D FLOAT32 vector:
 
 \[
 1{,}000{,}000\times1536\times4
-=6{,}144{,}000{,}000 \text{ byte}
+=6{,}144{,}000{,}000 \text{ bytes}
 \]
 
-Chỉ phần payload đã khoảng **6,14 GB thập phân**. Con số thực có thể lớn hơn đáng kể vì graph index, Hash/JSON objects, dữ liệu text, cấu trúc index, allocator, replication buffers, persistence và overhead khác.
+Raw payload alone is roughly **6.14 GB decimal**. Actual RAM can be much larger due to graph indexes, Hash/JSON objects, text fields, index structures, allocators, replication buffers, persistence, and other overhead.
 
-Với HNSW, tham số graph và số cạnh ảnh hưởng memory; với compression, dung lượng có thể giảm nhưng mất precision và tăng yêu cầu benchmark. Đừng quyết định size máy Redis chỉ bằng `DIM × TYPE × N`.
+For HNSW, graph settings and edge counts affect memory; with compression, footprint shrinks while losing precision and requiring extra benchmarking. Never size Redis instances using `DIM × TYPE × N` alone.
 
-### 17.2. Redis Cluster và vị trí dữ liệu
+### 17.2. Redis Cluster and Data Placement
 
-Redis Cluster phân phối dữ liệu theo **key/hash slot**, không phải chia các chiều của một vector thành nhiều primary. Một Redis document gồm vector 1536 chiều được lưu gắn với một key trên một shard dữ liệu.
+Redis Cluster distributes data by **key/hash slot**, not by splitting dimensions of one vector across multiple primaries. One Redis document holding a 1536D vector lives under one key on one data shard.
 
-Các deployment Search hỗ trợ phân tán có thể thực thi truy vấn vector trên nhiều shards rồi tổng hợp kết quả theo kiến trúc của Query Engine. Không đồng nhất điều này với **multi-key transaction nguyên tử**: khi update metadata/vectors ở các key khác nhau cần quan tâm đến slot, sự đồng bộ và quyền cập nhật.
+Distributed Search deployments can run vector queries across shards and merge results per Query Engine architecture. Do not equate this with **atomic multi-key transactions**: updating metadata/vectors across distinct keys requires handling slots, synchronization, and permissions.
 
-Thiết kế key có thể dùng:
+Key naming design can use:
 
 ```text
 course:v2:doc:000001
@@ -1004,44 +1004,44 @@ course:v2:doc:000003
 ...
 ```
 
-Nếu không có yêu cầu multi-key atomicity, tránh gắn cùng một hash tag toàn cục cho mọi document vì có thể dồn tải về một slot. Với hệ nhiều tenant, cần kết hợp phân vùng, ACL và filter theo tenant; việc thay đổi key prefix cũng ảnh hưởng phạm vi `FT.CREATE PREFIX`.
+Unless multi-key atomicity is needed, avoid placing one global hash tag on every document, which funnels all load onto a single slot. In multi-tenant designs, balance partitioning, ACLs, and tenant filters; changing key prefixes also impacts `FT.CREATE PREFIX` scope.
 
-### 17.3. TTL, eviction và hệ quả với index
+### 17.3. TTL, Eviction, and Index Impact
 
-TTL áp dụng trên **Redis key nguồn chứa Hash/JSON hoặc Vector Set**, không tự có TTL cho từng thành phần embedding của Hash/JSON. Khi document bị xóa hoặc hết hạn, kết quả index phải được cập nhật theo vòng đời tài liệu của deployment.
+TTL applies to the **source Redis key holding the Hash/JSON or Vector Set**, not independently per embedding dimension inside Hash/JSON. When a document is deleted or expires, index results update per the deployment's lifecycle.
 
-Nếu Redis chỉ là cache/index có thể tái dựng, một key bị eviction có thể được nạp lại từ nguồn dữ liệu chính. Nếu Redis là nơi lưu dữ liệu duy nhất, eviction/failover/data loss sẽ ảnh hưởng nội dung tìm kiếm và khả năng audit. Cần đánh giá:
+If Redis acts solely as a rebuildable cache/index, evicted keys can be rehydrated from the primary data source. If Redis is the sole data store, eviction/failover/data loss affects both search content and auditability. Evaluate:
 
-- `maxmemory` và chính sách eviction.
-- RDB/AOF và cấu hình fsync.
-- Replication và failover: write đã ACK có thể chưa được replica ghi bền vững.
-- Backup và quy trình rebuild từ source.
-- Thời gian index rebuild, thời gian gián đoạn và khả năng phục vụ fallback.
+- `maxmemory` and eviction policies.
+- RDB/AOF and fsync configuration.
+- Replication and failover: acknowledged writes may not yet be persisted on replicas.
+- Backups and source-rebuild procedures.
+- Index rebuild duration, downtime, and fallback capability.
 
-**Tính nguyên tử của Redis command không đồng nghĩa dữ liệu chắc chắn tồn tại qua mọi failover.**
+**Atomicity of a Redis command does not guarantee durability across every failover.**
 
-## 18. Những lỗi thường gặp khi tìm kiếm vector
+## 18. Common Errors in Vector Search
 
-| Triệu chứng | Nguyên nhân | Cách kiểm tra |
+| Symptom | Cause | How to Check |
 |---|---|---|
-| FT.CREATE báo thiếu lệnh/unknown command | Deployment không có Redis Search/Query Engine hoặc thiếu ACL | `COMMAND INFO FT.CREATE`, version và quyền |
-| FT.SEARCH lỗi query dialect | Không dùng DIALECT hỗ trợ vector | Thêm `DIALECT 2` hoặc phiên bản tương thích |
-| Không thể index/query vector 768 chiều | Index DIM 384 hoặc blob length sai | Kiểm tra `FT.INFO`, model version và length |
-| Blob FLOAT32 nhưng server từ chối | Đưa CSV, endian sai, dùng 8-byte doubles | Kiểm tra byte[], TYPE, DIM và codec |
-| Redis báo lỗi hoặc khoảng cách không hợp lệ | NaN/Infinity/zero norm, sai TYPE | Validate finite/norm trước gửi |
-| Hệ trả tài liệu không liên quan | Sai model/version, metric không phù hợp, chunking kém | Bộ query gán nhãn, test cosine/L2/IP và embeddings |
-| Điểm cosine khác dự kiến | Nhầm similarity với distance, chuẩn hóa sai | Kiểm tra công thức 1-cosine |
-| IP distance âm | dot product lớn hơn 1 | Với Redis Search IP, d=1-dot nên có thể âm |
-| VSIM score 0.95 khác distance 0.05 | Hai API có semantics khác nhau | Không so sánh trực tiếp VSIM vs FT.SEARCH |
-| Top-K trả thiếu K | LIMIT mặc định, filter chọn lọc hoặc quá ít docs | `LIMIT 0 K` và điều kiện filter |
-| HNSW bỏ sót top exact | ANN là xấp xỉ | So sánh FLAT, điều chỉnh EF_RUNTIME, đo recall |
-| Memory cao hơn d×b×N | Index/metadata/overhead | `FT.INFO`, `INFO memory`, benchmark |
-| Kết quả thiếu sau migration | Document chưa re-embed/index hoặc prefix không khớp | Kiểm tra pipeline, key prefix, version |
-| Model A/B cùng DIM nhưng kết quả tệ | Không gian embedding khác nhau dù shape giống | Kiểm tra model ID và quy trình migration |
-| Query hợp lệ nhưng tài liệu bị lộ | Thiếu tenant/ACL filter | Kiểm soát quyền ở query và bước trả kết quả |
-| Latency p99 tăng mạnh | Query lớn, filter hiếm, hot shard, memory pressure | Theo dõi số ứng viên, K, filter policy và shard |
+| FT.CREATE reports missing/unknown command | Deployment lacks Search/Query Engine or missing ACL | `COMMAND INFO FT.CREATE`, version, and permissions |
+| FT.SEARCH query dialect error | Dialect does not support vectors | Add `DIALECT 2` or compatible version |
+| Cannot index/query 768D vector | Index has DIM 384 or wrong blob length | Check `FT.INFO`, model version, and length |
+| Server rejects FLOAT32 blob | Passed CSV, wrong endianness, or 8-byte doubles | Check byte[], TYPE, DIM, and codec |
+| Redis errors or invalid distances | NaN/Infinity/zero norm, wrong TYPE | Validate finiteness/norm before sending |
+| Unrelated documents returned | Wrong model/version, wrong metric, poor chunking | Labeled queries, test cosine/L2/IP and embeddings |
+| Unexpected cosine scores | Confused similarity with distance, wrong normalization | Check `1 - cosine` formula |
+| Negative IP distance | Dot product exceeded 1 | For Redis Search IP, `d = 1 - dot`, so negative is valid |
+| VSIM score 0.95 differs from distance 0.05 | Two APIs have different semantics | Never compare VSIM vs. FT.SEARCH scores directly |
+| Top-K returns fewer than K | Default LIMIT, selective filter, or too few docs | Check `LIMIT 0 K` and filter conditions |
+| HNSW misses exact top results | ANN is approximate | Compare with FLAT, tune EF_RUNTIME, measure recall |
+| Memory exceeds `d × b × N` | Index/metadata/overhead | Check `FT.INFO`, `INFO memory`, benchmark |
+| Missing results after migration | Docs not re-embedded/indexed or prefix mismatch | Check pipeline, key prefix, versions |
+| Model A/B same DIM yet bad results | Different embedding spaces despite identical shape | Check model IDs and migration procedure |
+| Valid query leaks unauthorized docs | Missing tenant/ACL filter | Enforce authorization in query and post-retrieval |
+| p99 latency spikes | Huge queries, rare filters, hot shards, memory pressure | Inspect candidate count, K, filter policy, and shards |
 
-### 18.1. Lệnh chẩn đoán ở Redis Search
+### 18.1. Diagnostic Commands in Redis Search
 
 ```bash
 redis-cli COMMAND INFO FT.CREATE
@@ -1053,9 +1053,9 @@ redis-cli INFO replication
 redis-cli SLOWLOG GET 10
 ```
 
-`FT.INFO` giúp đọc schema/index statistics theo khả năng phiên bản. `INFO memory` phản ánh bộ nhớ Redis, còn `SLOWLOG` tập trung vào thời gian thực thi server. Kết hợp telemetry ở API Java: model embedding time, serialization time, Redis query latency, filter time, rerank time và end-to-end p95/p99.
+`FT.INFO` reports schema/index statistics per version capabilities. `INFO memory` tracks Redis instance memory, while `SLOWLOG` measures server-side command execution time. Combine with Java API telemetry: embedding generation time, serialization time, Redis query latency, filter time, rerank time, and end-to-end p95/p99.
 
-### 18.2. Lệnh chẩn đoán Vector Sets
+### 18.2. Diagnostic Commands for Vector Sets
 
 ```bash
 redis-cli COMMAND INFO VADD
@@ -1066,27 +1066,27 @@ redis-cli VEMB lab:vecset:demo north
 redis-cli VSIM lab:vecset:demo ELE north WITHSCORES COUNT 3
 ```
 
-Chỉ chạy nhóm này khi Redis hỗ trợ Vector Sets (8.0+). Nếu dùng `VADD REDUCE`, `VDIM` có thể cho chiều giảm; query phải theo hợp đồng input REDUCE, không tự hiểu rằng mọi embedding gốc đã biến thành vector cùng số phần tử thấp hơn.
+Run these only when Redis supports Vector Sets (8.0+). If `VADD REDUCE` was used, `VDIM` returns the reduced dimensionality; queries must adhere to the REDUCE input contract rather than assuming raw source embeddings shrunk silently.
 
-## 19. Tính an toàn, bảo mật và bảo vệ dữ liệu vector
+## 19. Safety, Security, and Protecting Vector Data
 
-Embedding không nhất thiết là dữ liệu vô hại. Nó có thể mã hóa thông tin về tài liệu nội bộ, người dùng, sở thích hoặc nội dung nhạy cảm; trong một số hệ thống còn có thể được dùng để suy luận thuộc tính không mong muốn.
+Embeddings are not harmless opaque numbers. They can encode sensitive details about internal documents, users, preferences, or confidential material; in certain systems they can even be inverted or probed to infer unwanted attributes.
 
-Nguyên tắc:
+Rules:
 
-1. Không cho người dùng query toàn bộ vector index của **tenant khác** chỉ vì vector tương tự.
-2. Kiểm soát ACL, TLS, secrets và quyền chạy `FT.SEARCH`/`VADD`/`VSIM`.
-3. Không log full embedding hoặc raw input tài liệu nhạy cảm nếu không cần; log metadata và diagnostic an toàn.
-4. Có chính sách xóa/chỉnh sửa dữ liệu nguồn, vector, index và kết quả cache tương ứng.
-5. Đặt giới hạn K, DIM, số request/giây và filter để tránh truy vấn tốn tài nguyên.
-6. Kiểm soát dữ liệu nhúng từ nguồn không tin cậy; semantic similarity không thể kiểm tra sự thật hay ngăn prompt injection.
-7. Với RAG, kiểm tra quyền và độ tin cậy của tài liệu **trước khi** đưa content vào context trả lời.
+1. Never let users query **another tenant's** vector space merely because embeddings look similar.
+2. Enforce ACLs, TLS, secrets management, and execution permissions for `FT.SEARCH`/`VADD`/`VSIM`.
+3. Avoid logging full embeddings or sensitive raw inputs unnecessarily; log safe metadata and diagnostics.
+4. Maintain deletion/correction policies propagating across source data, vectors, indexes, and caches.
+5. Cap K, DIM, requests/sec, and filters to prevent resource exhaustion.
+6. Guard against untrusted embedded inputs; semantic similarity neither verifies factual truth nor stops prompt injection.
+7. In RAG, validate document permissions and trustworthiness **before** placing content into answer context.
 
-Nếu ứng dụng dùng embedding từ dịch vụ bên ngoài, phải đánh giá chính sách dữ liệu, thời hạn lưu và quyền được phép gửi nội dung sang model provider.
+If calling external embedding services, review data policies, retention terms, and authorization to send content to the model provider.
 
-## 20. Tình huống áp dụng: tìm khóa học Redis bằng ngữ nghĩa
+## 20. Applied Scenario: Semantic Search for Redis Courses
 
-Một nền tảng học Java muốn trả các bài học về Redis dựa trên ý định tìm kiếm, kể cả khi query không trùng từ khóa. Nguồn dữ liệu là các bài:
+A Java learning platform wants to return Redis lessons matching search intent even without exact keyword overlap. Source lessons:
 
 ```text
 course-001: "Redis TTL và cache invalidation"
@@ -1095,32 +1095,32 @@ course-003: "Redis Cluster và replication"
 course-004: "Tối ưu bộ nhớ Redis"
 ```
 
-Kiến trúc đề xuất:
+Recommended architecture:
 
-1. **Chunking:** chia bài học dài thành những đoạn vừa đủ ý; lưu document ID và chunk ID.
-2. **Model version:** chọn một embedding model cố định, ví dụ DIM=768 theo hợp đồng thực tế của model.
-3. **Validation:** kiểm tra length=768, finite, norm khác 0 nếu dùng cosine, loại nội dung không được phép index.
-4. **Storage:** lưu mỗi chunk cùng `lessonId`, `language=vi`, `module`, `version` và `embedding` trong Hash/JSON.
-5. **Index:** `FT.CREATE ... VECTOR HNSW ... DIM 768 DISTANCE_METRIC COSINE` nếu dữ liệu/latency yêu cầu ANN; dùng FLAT baseline để so sánh.
-6. **Query:** tạo embedding từ query bằng **cùng model/pipeline**, chạy KNN với filter `language=vi` và quyền/nhóm học phù hợp.
-7. **Postprocess:** nhóm các chunk theo bài, loại trùng, rerank dựa trên relevance, freshness và metadata.
-8. **Response:** trả tiêu đề bài, phần trích dẫn ngắn và đường dẫn nội bộ; không nhầm distance thấp với đảm bảo câu trả lời đúng.
-9. **Monitor:** recall@K, CTR hoặc đánh giá bằng nhãn, latency, error rate, stale chunks và chi phí embedding.
-10. **Migration:** khi đổi model, dùng index version mới và re-embed, không trộn không gian vector cũ/mới.
+1. **Chunking:** split long lessons into coherent passages; track document ID and chunk ID.
+2. **Model version:** pin one embedding model, e.g. DIM=768 per actual model contract.
+3. **Validation:** verify length=768, finite floats, non-zero norm for cosine, exclude restricted content.
+4. **Storage:** store each chunk with `lessonId`, `language=vi`, `module`, `version`, and `embedding` in Hash/JSON.
+5. **Index:** `FT.CREATE ... VECTOR HNSW ... DIM 768 DISTANCE_METRIC COSINE` if scale/latency require ANN; keep FLAT baseline for comparison.
+6. **Query:** embed queries using the **same model/pipeline**, run KNN with `language=vi` and appropriate cohort/permission filters.
+7. **Postprocess:** group chunks by lesson, deduplicate, rerank using relevance, freshness, and metadata.
+8. **Response:** return lesson title, short excerpt, and internal route; never equate low distance with guaranteed factual accuracy.
+9. **Monitor:** track recall@K, CTR or labeled relevance evals, latency, error rates, stale chunks, and embedding costs.
+10. **Migration:** when changing models, build a versioned index and re-embed rather than mixing old and new vector spaces.
 
-### 20.1. Vì sao không thể chỉ chọn DIM=1536 để tăng chất lượng?
+### 20.1. Why Can't You Just Pick DIM=1536 for Higher Quality?
 
-Một embedding model 1536 chiều không nhất thiết tìm bài Redis tốt hơn model 384 hoặc 768 chiều trên dataset tiếng Việt. Kết quả phụ thuộc nhiều vào huấn luyện đa ngôn ngữ, chunking, query distribution, khả năng nắm thuật ngữ kỹ thuật và metric. Tăng DIM đơn thuần còn tăng memory và thời gian xử lý.
+A 1536D embedding model does not automatically outperform a 384D or 768D model on Vietnamese datasets. Results depend heavily on multilingual training, chunking, query distributions, technical vocabulary coverage, and metrics. Blindly increasing DIM raises memory and processing costs.
 
-### 20.2. Vì sao cần cả metadata filter?
+### 20.2. Why Are Metadata Filters Also Necessary?
 
-Nếu query là `"Redis TTL"` nhưng index có tài liệu tiếng Anh, tiếng Việt, tài liệu của tenant khác và bản nháp chưa publish, vector nearest neighbors có thể lấy ra tài liệu **không được hiển thị**. Filter theo `language`/`visibility` và kiểm tra ACL giúp kết quả đúng phạm vi, không chỉ đúng ngữ nghĩa.
+If a query asks `"Redis TTL"` against an index mixing English, Vietnamese, other tenants' materials, and unpublished drafts, pure nearest neighbors might surface **unauthorized or unviewable** lessons. Filtering by `language`/`visibility` and enforcing ACLs keeps results within valid boundaries, not merely semantically close.
 
-## 21. Bài tập thực hành
+## 21. Hands-On Exercises
 
-### Bài 1 — Xác định số chiều
+### Exercise 1 — Checking Dimensionality
 
-Cho các vector:
+Given vectors:
 
 ```text
 A = [0.1, 0.2, 0.3]
@@ -1128,11 +1128,11 @@ B = [0.2, 0.3]
 C = [0.1, 0.2, 0.3, 0.4]
 ```
 
-**Yêu cầu:** index khai báo DIM=3 nhận vector nào? Nếu B và C do model khác trả về, nên padding/truncate hay xử lý ra sao?
+**Task:** which vector does an index with DIM=3 accept? If B and C come from another model, should you pad/truncate or handle them differently?
 
-**Đáp án:** A hợp lệ về số chiều; B thiếu, C thừa. Không padding/truncate tùy tiện; sửa pipeline hoặc tạo index đúng model. Còn phải kiểm tra TYPE, finite và model version.
+**Answer:** A has valid dimensionality; B is too short, C is too long. Never pad or truncate arbitrarily; fix the pipeline or build an index matching the model. Also verify TYPE, finiteness, and model version.
 
-### Bài 2 — Tính L2, cosine, IP bằng tay
+### Exercise 2 — Computing L2, Cosine, and IP by Hand
 
 ```text
 q = [1, 0]
@@ -1141,17 +1141,17 @@ B = [0.8, 0.6]
 C = [-1, 0]
 ```
 
-**Đáp án:** L2 lần lượt 9, khoảng 0.63246, 2; cosine distance lần lượt 0, 0.2, 2; IP distance lần lượt -9, 0.2, 2. Thứ tự L2 là B,C,A; theo cosine/IP là A,B,C. Giải thích vì sao L2 khác cosine khi độ lớn vector khác nhau.
+**Answer:** L2 distances are 9, ~0.63246, and 2 respectively; cosine distances are 0, 0.2, and 2; IP distances are -9, 0.2, and 2. L2 order is B, C, A; cosine/IP order is A, B, C. Explain why L2 diverges from cosine when magnitudes differ.
 
-### Bài 3 — Đếm byte khi dùng FLOAT32
+### Exercise 3 — Counting Bytes for FLOAT32
 
-Một index dùng `TYPE FLOAT32 DIM 384`. Hãy tính số byte của một embedding, rồi so sánh `FLOAT64` và `FLOAT16`.
+An index uses `TYPE FLOAT32 DIM 384`. Compute byte size per embedding, then compare `FLOAT64` and `FLOAT16`.
 
-**Đáp án:** FLOAT32 = 1.536 byte; FLOAT64 = 3.072 byte; FLOAT16 = 768 byte. Đây mới là raw payload, chưa cộng overhead của Redis Index/Hash/JSON.
+**Answer:** FLOAT32 = 1,536 bytes; FLOAT64 = 3,072 bytes; FLOAT16 = 768 bytes. These are raw payloads only, excluding Redis Index/Hash/JSON overhead.
 
-### Bài 4 — Tạo Vector Set ba chiều
+### Exercise 4 — Creating a 3D Vector Set
 
-Trên Redis 8.0+:
+On Redis 8.0+:
 
 ```bash
 redis-cli DEL lab:vecset:exercise
@@ -1163,11 +1163,11 @@ redis-cli VCARD lab:vecset:exercise
 redis-cli VSIM lab:vecset:exercise VALUES 3 1 0 0 WITHSCORES COUNT 3
 ```
 
-**Dự kiến:** DIM=3, card=3. a gần query về hướng hơn b, c ngược hướng; **đọc điểm similarity** của VSIM, không gán chúng bằng cosine distance của Redis Search. Lặp lại với `TRUTH` để xem baseline chính xác cho dữ liệu bé.
+**Expected:** DIM=3, card=3. `a` is directionally closer than `b`, while `c` points opposite; **read VSIM's similarity scores** rather than equating them to Redis Search cosine distance. Repeat with `TRUTH` to see exact baseline on small data.
 
-### Bài 5 — Tạo Redis Search index
+### Exercise 5 — Creating a Redis Search Index
 
-Với Redis deployment hỗ trợ Query Engine và JSON:
+On a Redis deployment supporting Query Engine and JSON:
 
 ```bash
 redis-cli FT.CREATE idx:lab:exercise ON JSON PREFIX 1 lab:vec:exdoc: SCHEMA '$.title' AS title TEXT '$.embedding' AS embedding VECTOR FLAT 6 TYPE FLOAT32 DIM 3 DISTANCE_METRIC COSINE
@@ -1176,11 +1176,11 @@ redis-cli JSON.SET lab:vec:exdoc:2 '$' '{"title":"B","embedding":[0,1,0]}'
 redis-cli FT.INFO idx:lab:exercise
 ```
 
-**Yêu cầu:** xác định `DIM`, `TYPE`, `DISTANCE_METRIC` và lý do `FLAT 6` không nghĩa là 6 chiều. Sau đó xây query KNN bằng một client có thể truyền raw FLOAT32 12-byte blob.
+**Task:** identify `DIM`, `TYPE`, `DISTANCE_METRIC`, and why `FLAT 6` does not mean 6 dimensions. Then construct a KNN query using a client capable of passing a raw 12-byte FLOAT32 blob.
 
-### Bài 6 — Java codec
+### Exercise 6 — Java Codec
 
-Dùng lớp `VectorMathAndCodec`:
+Using `VectorMathAndCodec`:
 
 ```java
 float[] v = {1f, 0f, -1f};
@@ -1188,93 +1188,93 @@ byte[] bytes = VectorMathAndCodec.toFloat32Le(v, 3);
 System.out.println(bytes.length); // 12
 ```
 
-**Yêu cầu:** kiểm tra dãy byte little-endian với hex representation, thử DIM=4 để xác nhận validation thất bại, thử NaN và zero vector khi yêu cầu cosine.
+**Task:** verify the little-endian byte sequence in hex, test DIM=4 to confirm validation fails, and test NaN and zero vectors when requiring cosine.
 
-**Đáp án:** byte của [1,0,-1] tương ứng `00 00 80 3F 00 00 00 00 00 00 80 BF`. DIM=4 hoặc NaN phải bị từ chối; zero vector bị từ chối khi `requireNonZeroNorm=true`.
+**Answer:** bytes for `[1,0,-1]` equal `00 00 80 3F 00 00 00 00 00 00 80 BF`. DIM=4 or NaN must be rejected; zero vectors must be rejected when `requireNonZeroNorm=true`.
 
-### Bài 7 — Hybrid search và kết quả thiếu
+### Exercise 7 — Hybrid Search and Missing Results
 
-Giả sử KNN toàn cục top-5 có bốn tài liệu `category=music` và một tài liệu `category=database`, nhưng API yêu cầu năm tài liệu database. Hãy giải thích vì sao lọc sau KNN có thể trả chỉ một kết quả. Viết cấu trúc query hybrid với `(@category:{database})=>[KNN 5 ...]`.
+Suppose global KNN top-5 yields four `category=music` documents and one `category=database` document, while the API requests five database documents. Explain why post-filtering after KNN returns only one item. Write a hybrid query structure using `(@category:{database})=>[KNN 5 ...]`.
 
-### Bài 8 — Đánh giá ANN recall
+### Exercise 8 — Evaluating ANN Recall
 
-Exact top-5 là `{A,B,C,D,E}`, ANN trả `{A,B,D,F,G}`. Hãy tính recall@5; sau đó tăng effort ANN và đo lại latency p95. Không tuyên bố thuật toán nhanh hơn/tốt hơn dựa trên một query.
+Exact top-5 is `{A,B,C,D,E}`, while ANN returns `{A,B,D,F,G}`. Compute recall@5; then raise ANN search effort and re-measure p95 latency. Never claim one algorithm is faster/better from a single query.
 
-**Đáp án:** recall@5 = 3/5 = 0,6. Cần đo trung bình trên nhiều query có phân bố đại diện.
+**Answer:** recall@5 = 3/5 = 0.6. Average across many queries with representative distributions.
 
-### Bài 9 — Migration model
+### Exercise 9 — Model Migration
 
-V1 của một khóa học dùng 384 chiều, V2 dùng 768 chiều. Thiết kế:
+V1 of a course platform uses 384D, V2 uses 768D. Design:
 
-- Hai index/namespace độc lập.
-- Re-embed và backfill theo version.
-- So sánh MRR/recall@K và latency.
-- Cutover có rollback, không mất metadata/ACL.
-- Xử lý document mới được cập nhật trong lúc backfill.
+- Two independent indexes/namespaces.
+- Versioned re-embedding and backfill.
+- MRR/recall@K and latency comparisons.
+- Cutover with rollback without losing metadata/ACLs.
+- Handling documents updated mid-backfill.
 
-### Bài 10 — Ngưỡng distance và normalization
+### Exercise 10 — Distance Thresholds and Normalization
 
-Cho `cosineSimilarity=0.85`. Hãy tính cosine distance và giải thích vì sao không thể coi `0.85` là xác suất document trả lời đúng.
+Given `cosineSimilarity=0.85`. Compute cosine distance and explain why `0.85` cannot be treated as the probability that the document answers correctly.
 
-**Đáp án:** cosine distance = 1 − 0,85 = 0,15. Đây là số đo hình học, phải hiệu chỉnh threshold theo mô hình và dữ liệu thực.
+**Answer:** cosine distance = 1 − 0.85 = 0.15. It is a geometric measure requiring threshold calibration against your specific model and real data.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. Vector embedding là gì và vì sao Redis không tự sinh ý nghĩa ngữ nghĩa cho vector?
-2. Redis Search VECTOR field khác Redis Vector Sets ở phần lưu trữ và lệnh truy vấn thế nào?
-3. `DIM` trong FT.CREATE có cùng ý nghĩa với số byte của binary vector không?
-4. Vì sao vector FLOAT32 768 chiều cần 3.072 byte?
-5. Hai model cùng trả 768 chiều có thể trộn embeddings an toàn không?
-6. Khác nhau giữa FLOAT16 và BFLOAT16 về độ chính xác và miền số là gì?
-7. Vì sao quantization INT8 có thể làm thay đổi nearest neighbors?
-8. L2 có xét độ lớn vector không? Cosine thì sao?
-9. Công thức cosine distance mà Redis Search dùng là gì?
-10. Redis Search IP trả dot product hay distance bằng 1 − dot?
-11. Vì sao IP distance có thể nhỏ hơn 0?
-12. Khi cả hai vector được L2-normalized, COSINE/IP/L2 có quan hệ xếp hạng nào?
-13. Vì sao zero vector không hợp lệ cho cosine?
-14. Khi tạo VECTOR FLAT 6 TYPE FLOAT32 DIM 3 DISTANCE_METRIC COSINE, số 6 là gì?
-15. Tại sao KNN cần `SORTBY distance ASC` và `LIMIT 0 K`?
-16. Tại sao một Query Engine index trên JSON array không nghĩa là query blob cũng được truyền dạng JSON array?
-17. `VADD VALUES` khác `VADD FP32` ở cách truyền input nào?
-18. Vì sao `VDIM` trên Vector Set không thể dùng để kiểm tra DIM của FT.CREATE index?
-19. `VSIM WITHSCORES` lớn hơn hay nhỏ hơn là tốt hơn?
-20. FLAT và HNSW khác nhau thế nào về exactness, memory và latency?
-21. Recall@K được tính thế nào so với top-K chính xác?
-22. Vì sao filter sau KNN top-K toàn cục có thể trả thiếu kết quả đủ điều kiện?
-23. Một Redis Cluster primary có tự chia các chiều của một vector sang node khác không?
-24. Vì sao đổi embedding model phải quản lý index/version/migration dù DIM không đổi?
-25. Redis Search distance thấp có chứng minh một tài liệu là đúng/sẵn sàng công bố không?
+1. What is a vector embedding and why does Redis not generate semantic meaning by itself?
+2. How does a Redis Search VECTOR field differ from Redis Vector Sets in storage and query commands?
+3. Does `DIM` in FT.CREATE equal the byte length of a binary vector?
+4. Why does a 768D FLOAT32 vector require 3,072 bytes?
+5. Can embeddings from two different 768D models be mixed safely?
+6. How do FLOAT16 and BFLOAT16 differ in precision and numeric range?
+7. Why can INT8 quantization change nearest neighbors?
+8. Does L2 account for vector magnitude? What about cosine?
+9. What cosine distance formula does Redis Search use?
+10. Does Redis Search IP return dot product or distance `1 − dot`?
+11. Why can IP distance be less than 0?
+12. When both vectors are L2-normalized, what ranking relationship holds across COSINE/IP/L2?
+13. Why is a zero vector invalid for cosine?
+14. In `VECTOR FLAT 6 TYPE FLOAT32 DIM 3 DISTANCE_METRIC COSINE`, what is `6`?
+15. Why does KNN require `SORTBY distance ASC` and `LIMIT 0 K`?
+16. Why does indexing JSON arrays in Query Engine not mean query blobs are passed as JSON arrays?
+17. How does `VADD VALUES` differ from `VADD FP32` in input format?
+18. Why can't `VDIM` on a Vector Set check the DIM of an `FT.CREATE` index?
+19. In `VSIM WITHSCORES`, is higher or lower better?
+20. How do FLAT and HNSW differ in exactness, memory, and latency?
+21. How is Recall@K computed against exact top-K?
+22. Why can filtering after global top-K KNN miss qualifying results?
+23. Does a Redis Cluster primary automatically split one vector's dimensions across nodes?
+24. Why must model upgrades manage indexes/versions/migrations even when DIM stays unchanged?
+25. Does a low Redis Search distance prove a document is accurate and ready to publish?
 
-## 23. Tổng kết
+## 23. Summary
 
-| Câu hỏi | Nguyên tắc thiết kế |
+| Question | Design Principle |
 |---|---|
-| **Vector lưu ở đâu?** | Redis Search vector field trên Hash/JSON hoặc Vector Sets chuyên biệt |
-| **DIM là gì?** | Số phần tử của vector; query và index phải khớp |
-| **TYPE để làm gì?** | Quy định số bit/precision và binary payload |
-| **L2** | Euclidean distance, tính cả độ lệch tọa độ và độ lớn |
-| **COSINE** | Distance = `1 − cosineSimilarity`, so sánh hướng |
+| **Where are vectors stored?** | Redis Search vector fields on Hash/JSON, or dedicated Vector Sets |
+| **What is DIM?** | Element count of a vector; query and index must match |
+| **What is TYPE for?** | Defines bit width/precision and binary payload format |
+| **L2** | Euclidean distance, sensitive to coordinate differences and magnitude |
+| **COSINE** | Distance = `1 − cosineSimilarity`, compares direction |
 | **IP** | Redis Search distance = `1 − dotProduct` |
-| **KNN** | Lấy K hàng xóm gần nhất theo metric; thấp distance đứng trước |
-| **FLAT** | Exact baseline, phù hợp tập nhỏ hoặc yêu cầu tìm đúng nhất |
-| **HNSW** | Approximate nearest neighbor, cần đo recall–latency |
-| **Vector Sets** | VSIM trả similarity score, khác Search distance |
-| **Normalization** | Có thể làm thứ tự metric gần nhau, nhưng không làm score chung thang |
-| **Java** | Validate DIM/finite/norm, gửi đúng bytes và ByteOrder |
-| **Migration** | Model version là một phần schema, cần re-embed |
-| **Bảo mật** | Vector similarity không thay filter quyền/tenant |
-| **Vận hành** | Đo recall, latency, memory, index stats và dữ liệu stale |
+| **KNN** | Returns K nearest neighbors under metric; lower distance comes first |
+| **FLAT** | Exact baseline, fits small sets or strict exact-match needs |
+| **HNSW** | Approximate nearest neighbors, requires measuring recall–latency |
+| **Vector Sets** | VSIM returns similarity scores, unlike Search distances |
+| **Normalization** | Can align metric rankings, yet score scales still differ |
+| **Java** | Validate DIM/finiteness/norm, send exact bytes and ByteOrder |
+| **Migration** | Model version is part of schema, requiring re-embedding |
+| **Security** | Vector similarity does not replace permission/tenant filters |
+| **Operations** | Monitor recall, latency, memory, index stats, and stale data |
 
-**Thông điệp quan trọng nhất:** số chiều và kiểu phần tử quyết định **cách biểu diễn vector**, trong khi metric quyết định **đối tượng nào được coi là gần**. Ba metric `L2`, `COSINE` và `IP` có thể đưa ra thứ tự khác nhau trên cùng dữ liệu. Một hệ tìm kiếm vector đúng không chỉ chạy `FT.SEARCH` hay `VSIM` thành công: còn phải đảm bảo embedding model nhất quán, đúng DIM/TYPE/encoding, kiểm thử recall trên dữ liệu thật, xử lý quyền truy cập và quản lý migration khi model thay đổi.
+**Key takeaway:** dimensionality and element type govern **how vectors are represented**, while the metric governs **what counts as close**. Three metrics—`L2`, `COSINE`, and `IP`—can produce different rankings on the exact same data. A sound vector search system goes beyond getting `FT.SEARCH` or `VSIM` to run: it enforces consistent embedding models, exact DIM/TYPE/encoding, recall tests on real data, strict access controls, and disciplined migrations whenever models change.
 
-### Tài liệu Redis chính thức
+### Official Redis Documentation
 
-- [Vector search concepts](https://redis.io/docs/latest/develop/ai/search-and-query/vectors/) — DIM, TYPE, metrics và cách index/truy vấn.
-- [Vector field options](https://redis.io/docs/latest/develop/ai/search-and-query/indexing/field-and-type-options/) — FLAT/HNSW/SVS-VAMANA và tham số.
-- [FT.CREATE](https://redis.io/docs/latest/commands/ft.create/) — schema, VECTOR, PREFIX.
+- [Vector search concepts](https://redis.io/docs/latest/develop/ai/search-and-query/vectors/) — DIM, TYPE, metrics, and indexing/querying.
+- [Vector field options](https://redis.io/docs/latest/develop/ai/search-and-query/indexing/field-and-type-options/) — FLAT/HNSW/SVS-VAMANA and parameters.
+- [FT.CREATE](https://redis.io/docs/latest/commands/ft.create/) — schemas, VECTOR, PREFIX.
 - [FT.SEARCH](https://redis.io/docs/latest/commands/ft.search/) — KNN, PARAMS, SORTBY, DIALECT.
 - [Vector query syntax](https://redis.io/docs/latest/develop/ai/search-and-query/advanced-concepts/query_syntax/) — KNN, VECTOR_RANGE, hybrid filters.
-- [Redis Java/Jedis vector search](https://redis.io/docs/latest/develop/clients/jedis/vecsearch/) — binary Hash vectors, JSON arrays và Java query.
-- [Vector Sets overview](https://redis.io/docs/latest/develop/data-types/vector-sets/) — Vector Sets và thuật toán tương tự.
-- [VADD](https://redis.io/docs/latest/commands/vadd/), [VSIM](https://redis.io/docs/latest/commands/vsim/), [VDIM](https://redis.io/docs/latest/commands/vdim/), [VEMB](https://redis.io/docs/latest/commands/vemb/) — Vector Set commands từ Redis 8.
+- [Redis Java/Jedis vector search](https://redis.io/docs/latest/develop/clients/jedis/vecsearch/) — binary Hash vectors, JSON arrays, and Java queries.
+- [Vector Sets overview](https://redis.io/docs/latest/develop/data-types/vector-sets/) — Vector Sets and similarity algorithms.
+- [VADD](https://redis.io/docs/latest/commands/vadd/), [VSIM](https://redis.io/docs/latest/commands/vsim/), [VDIM](https://redis.io/docs/latest/commands/vdim/), [VEMB](https://redis.io/docs/latest/commands/vemb/) — Vector Set commands from Redis 8.

@@ -1,81 +1,81 @@
-# Instance bị chia sẻ ngoài ý muốn hoặc bị tạo mới quá nhiều
+# Instances Shared Unintentionally or Created Too Often
 
-## 1. Hai lỗi đối nghịch trong cùng một object graph
+## 1. Two Opposite Bugs in the Same Object Graph
 
-Trong **Dependency Injection (DI)**, một service nhận phụ thuộc từ bên ngoài, còn **composition root** hoặc DI container tạo và lắp ghép các đối tượng. Cách tổ chức này giúp giảm coupling, nhưng **không tự bảo đảm số lượng instance hoặc vòng đời instance đúng như mong đợi**.
+In **Dependency Injection (DI)**, a service receives dependencies from outside, while the **composition root** or DI container creates and wires objects. This organization reduces coupling, yet **does not automatically guarantee the expected instance count or instance lifetime**.
 
-Một object graph có thể mắc hai lỗi trái ngược:
+An object graph can suffer from two opposite bugs:
 
-- **Chia sẻ ngoài ý muốn (accidental sharing):** đối tượng có trạng thái chỉ dành cho một request hoặc tác vụ lại được giữ bởi singleton/app-scoped service. Request sau nhìn thấy dữ liệu của request trước, các thao tác đồng thời ghi đè nhau hoặc resource đã hết hiệu lực vẫn bị sử dụng.
-- **Tạo mới quá nhiều (over-creation):** một client, connection pool, bộ máy biên dịch template hoặc cache đáng ra dùng chung lại bị tạo trong mỗi request. Hệ thống tốn thời gian khởi tạo, bộ nhớ, kết nối và chi phí đóng/mở mà không cải thiện cách ly dữ liệu.
+- **Accidental sharing:** an object holding state meant for a single request or task is retained by a singleton/app-scoped service. Subsequent requests see data from earlier ones, concurrent operations overwrite one another, or expired resources remain in use.
+- **Over-creation:** a client, connection pool, template compiler, or cache meant to be shared is recreated on every request. The system wastes initialization time, memory, connections, and open/close overhead without improving data isolation.
 
-Hai lỗi đều xuất phát từ việc **scope thực tế của instance không khớp với scope thiết kế**. Chúng có thể tồn tại ngay cả khi mọi constructor đều nhận dependency hợp lệ và toàn bộ chương trình không có một lệnh `new` nào trong lớp nghiệp vụ.
+Both bugs stem from **the actual runtime scope of an instance not matching its intended design scope**. They can exist even when every constructor receives valid dependencies and there is not a single `new` statement anywhere in the business layer.
 
-Bài thuộc chương **Chẩn đoán DI** của module **DEPENDENCY_INJECTION**. Mục tiêu là quan sát đúng *instance nào được tạo, ai sử dụng, trong bao lâu và ai đóng*, thực hành chẩn đoán bằng Java thuần rồi mới liên hệ tới cơ chế singleton, prototype, request scope, provider và lifecycle của DI container.
+This lesson belongs to the **DI Diagnostics** chapter of the **DEPENDENCY_INJECTION** module. The goal is to accurately observe *which instance is created, who uses it, for how long, and who closes it*, practice diagnostics in plain Java, and then relate to singleton, prototype, request scope, provider, and lifecycle mechanisms of DI containers.
 
-### Ví dụ trực giác
+### Intuitive Example
 
-Một ứng dụng nhận hai request:
+An application receives two requests:
 
-- Request A của `alice` cần giỏ nháp riêng với `ORDER-A1`.
-- Request B của `bob` cần giỏ nháp riêng với `ORDER-B1`.
-- Cả hai có thể dùng chung một gateway gửi đơn được thiết kế cho nhiều request.
+- Request A from `alice` needs a separate draft cart with `ORDER-A1`.
+- Request B from `bob` needs a separate draft cart with `ORDER-B1`.
+- Both can share one order-submission gateway designed for multiple requests.
 
-**Đúng:** tạo hai trạng thái request độc lập nhưng chỉ một gateway dùng chung cho vòng đời ứng dụng.
+**Correct:** create two independent request states while keeping only one shared gateway for the application lifetime.
 
-**Sai kiểu 1:** một `List` đơn hàng nằm trong singleton handler khiến Bob nhìn thấy `ORDER-A1`.
+**Mistake type 1:** an order `List` stored inside a singleton handler causes Bob to see `ORDER-A1`.
 
-**Sai kiểu 2:** tạo lại một gateway/pool đắt tiền cho mỗi request dù nó không giữ trạng thái request; sau hai request đã mở và đóng hai gateway.
+**Mistake type 2:** recreating an expensive gateway/pool for every request even though it holds no request state; after two requests, two gateways have been opened and closed.
 
-## 2. Trước khi sửa, xác định số instance mong đợi
+## 2. Before Fixing, Determine the Expected Instance Count
 
-Không thể kết luận một đối tượng được tạo “quá nhiều” nếu chưa biết **scope và cardinality dự kiến**.
+You cannot conclude an object is created "too often" without knowing its **intended scope and cardinality**.
 
-| Loại đối tượng | Phạm vi dự kiến | Số lượng dự kiến với hai request A, B | Vì sao |
+| Object Type | Expected Scope | Expected Count for Two Requests A, B | Why |
 | --- | --- | ---: | --- |
-| `OrderService` không giữ state theo request | Ứng dụng | 1 | Cùng quy tắc và dependency dùng chung |
-| `GatewayClient` đủ an toàn cho cách dùng chung | Ứng dụng | 1 | Client/pool cấu hình sẵn, tái sử dụng tài nguyên |
-| `RequestSession` có danh tính và danh sách nháp | Request | 2 | Trạng thái A và B phải tách biệt |
-| `Transaction` hoặc stream riêng của tác vụ | Tác vụ | 2, nếu mỗi request cần một | Phải đóng/commit/rollback khi tác vụ kết thúc |
-| `OrderSummary` là kết quả nghiệp vụ | Từng lần tạo kết quả | Theo số đơn, không theo số request cố định | Value object không phải dependency dùng chung |
-| Cache nghiệp vụ dùng chung | Theo ứng dụng hoặc tenant, tùy thiết kế | Theo khóa/scope đã định | Cần tính đúng của dữ liệu và an toàn đồng thời |
+| Stateless `OrderService` | Application | 1 | Shared rules and shared dependencies |
+| `GatewayClient` safe for shared use | Application | 1 | Pre-configured client/pool, reusing resources |
+| `RequestSession` with identity and draft list | Request | 2 | State of A and B must remain isolated |
+| `Transaction` or per-task stream | Task | 2, if each request needs one | Must close/commit/rollback when task completes |
+| `OrderSummary` business result | Per result creation | Per order count, not fixed per request | Value object, not a shared dependency |
+| Shared business cache | Application or tenant, per design | Per defined key/scope | Needs data correctness and concurrency safety |
 
-Trong ví dụ, “1 gateway” là **giả định thiết kế** cho một client có thể dùng lại. Với client không thread-safe, một client cho mọi request chưa chắc đúng; có thể cần một pool, factory hoặc instance theo scope. **Đừng áp đặt singleton cho mọi đối tượng đắt tiền**: phải xem hợp đồng của thư viện và mô hình concurrency thực tế.
+In the example, "1 gateway" is a **design assumption** for a reusable client. With a non-thread-safe client, one client for all requests may be wrong; you might need a pool, factory, or scoped instance. **Do not force singleton onto every expensive object**: inspect the library's contract and actual concurrency model.
 
-### Sơ đồ đúng và sai
+### Correct and Incorrect Diagrams
 
 ~~~mermaid
 flowchart TB
-    subgraph WrongShare["Sai: trạng thái ngắn hạn bị giữ chung"]
-        H1["Singleton Handler"] --> C1["Một RequestCart mutable"]
+    subgraph WrongShare["Wrong: short-lived state shared globally"]
+        H1["Singleton Handler"] --> C1["One mutable RequestCart"]
         A1["Request A"] --> H1
         B1["Request B"] --> H1
     end
 
-    subgraph WrongCreate["Sai: client dùng chung bị tạo liên tục"]
+    subgraph WrongCreate["Wrong: shared client recreated continuously"]
         A2["Request A"] --> G1["GatewayClient A"]
         B2["Request B"] --> G2["GatewayClient B"]
     end
 
-    subgraph Correct["Đúng theo hợp đồng ví dụ"]
-        Root["Composition root"] --> Gateway["Một GatewayClient"]
-        Root --> Service["Một OrderService"]
+    subgraph Correct["Correct under the example contract"]
+        Root["Composition root"] --> Gateway["One GatewayClient"]
+        Root --> Service["One OrderService"]
         Service --> Gateway
         RA["Request A"] --> CA["RequestSession A"]
         RB["Request B"] --> CB["RequestSession B"]
-        CA -->|"gọi tạm thời"| Service
-        CB -->|"gọi tạm thời"| Service
+        CA -->|"calls temporarily"| Service
+        CB -->|"calls temporarily"| Service
     end
 ~~~
 
-Sơ đồ diễn tả **số instance**, không chỉ type. Một type `GatewayClient` có thể có một hoặc nhiều instance tùy nơi tạo. Đọc riêng tên class hoặc annotation là chưa đủ để biết graph lúc chạy có bao nhiêu đối tượng.
+The diagram depicts **instance counts**, not just types. A single type `GatewayClient` may have one or many instances depending on where it is created. Reading class names or annotations alone is insufficient to know how many objects exist at runtime.
 
-## 3. Lỗi thứ nhất: instance bị chia sẻ ngoài ý muốn
+## 3. First Bug: Instance Shared Unintentionally
 
-Một trường hợp hay gặp là **singleton service giữ field mutable dành cho request**:
+A frequent case is a **singleton service holding a mutable field meant for a request**:
 
 ~~~java
-// Phác họa lỗi, không phải chương trình độc lập.
+// Bug sketch, not a standalone program.
 final class WrongOrderHandler {
     private final java.util.List<String> pendingOrders =
             new java.util.ArrayList<>();
@@ -86,33 +86,33 @@ final class WrongOrderHandler {
     }
 
     private void process(java.util.List<String> orders) {
-        // Tất cả request nhìn thấy cùng danh sách.
+        // Every request sees the same list.
     }
 }
 ~~~
 
-Nếu `WrongOrderHandler` được tạo một lần và phục vụ nhiều request, `pendingOrders` không tự trở thành danh sách mới cho từng request. Request B có thể nhìn thấy dữ liệu của A; trong môi trường đồng thời, hai thread còn có thể cùng sửa `ArrayList` vốn không thread-safe.
+If `WrongOrderHandler` is created once and serves many requests, `pendingOrders` does not magically become a fresh list for each request. Request B can see A's data; under concurrency, two threads can also concurrently mutate an un-thread-safe `ArrayList`.
 
-Các biến thể tương tự:
+Similar variants:
 
-- `currentUserId` hoặc `currentTenantId` trong field của singleton.
-- `EntityManager`, transaction/session hoặc connection được mượn theo request rồi giữ lại lâu dài.
-- Builder, parser có buffer mutable hoặc formatter có trạng thái được dùng chung dù không an toàn luồng.
-- Cache toàn cục lưu trực tiếp đối tượng chứa thông tin một request.
-- Callback/lambda sống lâu bắt giữ `RequestContext` đã hết hiệu lực.
+- `currentUserId` or `currentTenantId` stored in a singleton field.
+- `EntityManager`, transaction/session, or connection borrowed per request and retained long-term.
+- Shared builders, parsers with mutable buffers, or stateful formatters that are not thread-safe.
+- Global caches storing objects directly containing single-request info.
+- Long-lived callbacks/lambdas capturing an expired `RequestContext`.
 
-### Vì sao thêm `synchronized` chưa đủ?
+### Why Is Adding `synchronized` Not Enough?
 
-Đồng bộ có thể ngăn truy cập đồng thời gây hỏng cấu trúc `List`, nhưng **không tự thay đổi ý nghĩa scope**. Sau khi xử lý request A, danh sách vẫn giữ đơn A. Request B sau đó vẫn thấy dữ liệu A dù tất cả lời gọi đều nối đuôi nhau.
+Synchronization may prevent concurrent access from corrupting the `List` structure, yet **does not change the scope semantics**. After handling request A, the list still holds order A. Subsequent request B still sees A's data even if all calls run strictly sequentially.
 
-Vấn đề cần sửa là **quyền sở hữu state và thời gian giữ tham chiếu**, không chỉ race condition.
+What needs fixing is **state ownership and reference retention duration**, not merely a race condition.
 
-## 4. Lỗi thứ hai: instance bị tạo mới quá nhiều
+## 4. Second Bug: Instance Created Too Often
 
-Một trường hợp đối nghịch:
+The opposite case:
 
 ~~~java
-// Phác họa: tạo client/pool trong từng lời gọi.
+// Sketch: creating client/pool inside every call.
 void handle(String orderId) {
     try (GatewayClient gateway = new GatewayClient(config)) {
         gateway.send(orderId);
@@ -120,76 +120,76 @@ void handle(String orderId) {
 }
 ~~~
 
-Nếu `GatewayClient` là client/pool đắt tiền và hỗ trợ tái sử dụng nhiều request, cách này có thể gây:
+If `GatewayClient` is an expensive client/pool supporting reuse across requests, this approach can cause:
 
-- Thiết lập kết nối/TLS hoặc đọc cấu hình lặp lại, tăng độ trễ request.
-- Nhiều socket, thread nền, bộ đệm hoặc pool tồn tại cùng lúc.
-- Cache không được tận dụng giữa các lời gọi.
-- Tăng áp lực GC và nguy cơ cạn giới hạn file descriptor/kết nối.
-- Nếu quên `close()`, tài nguyên rò rỉ theo số lần request.
+- Repeated connection/TLS handshakes or config parsing, increasing request latency.
+- Many sockets, background threads, buffers, or pools alive simultaneously.
+- Cache not being leveraged across calls.
+- Higher GC pressure and risk of exhausting file descriptor/connection limits.
+- If `close()` is forgotten, resources leak linearly with request count.
 
-Mã có `try-with-resources` ở trên **không rò rỉ theo hợp đồng đóng**, nhưng vẫn có thể **không hiệu quả vì tạo quá nhiều**. Đây là hai chẩn đoán khác nhau.
+The `try-with-resources` code above **does not leak under the closing contract**, yet can still be **inefficient due to over-creation**. These are two different diagnoses.
 
-Một client **không an toàn cho nhiều thread**, một transaction hoặc một request buffer lại có thể **cần tạo mới** mỗi lần: trong các tình huống ấy, tăng số instance là hành vi đúng. Chỉ kết luận “quá nhiều” sau khi đối chiếu **mục đích, scope, chi phí và khả năng chia sẻ** của đối tượng.
+A client that is **not thread-safe**, a transaction, or a per-request buffer may indeed **need fresh creation** each time: in such cases, increasing instance count is right behavior. Only conclude "too many" after checking the object's **purpose, scope, cost, and shareability**.
 
-## 5. Những nguyên nhân làm scope thực tế lệch khỏi dự kiến
+## 5. Causes That Drift Actual Scope Away from Intended Scope
 
-| Nguồn gốc | Biểu hiện | Cách xác minh |
+| Origin | Symptom | How to Verify |
 | --- | --- | --- |
-| `new` được đặt trong request handler | Số client tăng cùng số request | Ghi số lần constructor/factory được gọi |
-| Composition root được dựng lại trong mỗi lời gọi | Mỗi request nhận cả một graph mới | Tìm nơi tạo graph và vòng đời đối tượng sở hữu |
-| Container được khởi tạo nhiều lần | Mỗi application context có singleton riêng | Ghi số context và instance thuộc từng context |
-| Scope `prototype`/transient được dùng cho resource đắt tiền | Mỗi lần resolve tạo một instance | Kiểm tra scope đăng ký và số lần `get()` |
-| Factory/provider trả instance mới ngoài ý muốn | `get()` trong vòng lặp/request tạo nhiều đối tượng | Test identity bằng `==` và đếm số lần tạo |
-| Singleton giữ instance request thật | Request sau dùng state đã hết hiệu lực | Truy đường field và vòng đời dependency |
-| Cache hoặc static mutable field | Dữ liệu request A xuất hiện trong B | Test nhiều request khác nhau, kể cả tuần tự |
-| Dependency được cache trong caller lâu hơn scope | Provider lấy đúng instance nhưng caller lưu sai | Kiểm tra nơi giữ tham chiếu sau lần resolve |
-| Lazy provider thiếu đồng bộ | Hai thread cùng khởi tạo “một lần” | Kiểm tra race lúc khởi tạo, đo số constructor |
-| Tạo hai instance độc lập nhưng tưởng dùng chung | Cache không thống nhất, pool tăng đôi | So sánh identity và vị trí tạo/đăng ký |
+| `new` placed inside request handler | Client count grows with request count | Count how often constructor/factory is invoked |
+| Composition root rebuilt on every call | Each request receives an entire new graph | Locate graph creation site and owning object lifetime |
+| Container initialized multiple times | Each application context has its own singleton | Count contexts and instances per context |
+| `prototype`/transient scope used on expensive resource | Every resolve creates a new instance | Check registered scope and `get()` call count |
+| Factory/provider returns new instance unexpectedly | `get()` inside loop/request creates many objects | Test identity with `==` and count creations |
+| Singleton holds real request instance | Later request uses expired state | Trace field paths and dependency lifetimes |
+| Cache or static mutable field | Request A data appears in B | Test multiple distinct requests, even sequentially |
+| Dependency cached in caller longer than scope | Provider returns right instance but caller stores it wrongly | Check where reference is kept after resolution |
+| Unsynchronized lazy provider | Two threads initialize "once" simultaneously | Check init races, count constructor calls |
+| Two independent instances created while thinking shared | Inconsistent cache, doubled pools | Compare identity and creation/registration sites |
 
-**Lưu ý:** một container thường có khái niệm singleton **trong phạm vi của chính container/context**, không nhất thiết là singleton duy nhất trong mọi JVM hoặc mọi tiến trình. Hai application context độc lập có thể có hai instance singleton hợp lệ, nhưng vẫn gây trùng tài nguyên nếu thiết kế vận hành chỉ dự tính một pool.
+**Note:** a container typically defines singleton **within the scope of that container/context itself**, not necessarily across the entire JVM or all processes. Two independent application contexts can validly hold two singletons yet still duplicate resources when operations expect only one pool.
 
-## 6. Quy trình chẩn đoán: từ triệu chứng đến object graph
+## 6. Diagnostic Workflow: From Symptom to Object Graph
 
-Thực hiện theo trình tự, thay vì thêm annotation hoặc cache một cách thử-và-sai:
+Follow a sequence instead of adding annotations or caches by trial and error:
 
-1. **Ghi triệu chứng cụ thể.** Ví dụ request B thấy giỏ A, hoặc số client được tạo tăng theo request.
-2. **Viết kỳ vọng số lượng instance.** Nêu rõ một instance theo ứng dụng, một theo request, một theo job hay một cho mỗi lần gọi factory.
-3. **Vẽ đường tham chiếu.** Ai tạo? Ai tiêm? Ai giữ field? Caller có lưu đối tượng trả về từ provider không?
-4. **Gắn vòng đời.** Instance được tạo lúc startup, request hay task; lúc nào hết hiệu lực/được đóng?
-5. **Quan sát identity và số lần tạo.** Dùng counter, instance ID hoặc tracing có kiểm soát; không chỉ nhìn type.
-6. **Kiểm tra cả hai chiều.** Có đối tượng sống quá lâu do chia sẻ? Có đối tượng lẽ ra chia sẻ nhưng tạo lại?
-7. **Tái hiện với ít nhất hai request.** Đổi actor/tenant và xác minh không lẫn state; đo số instance client trước và sau.
-8. **Sửa ở đúng ranh giới.** Di chuyển khởi tạo về composition root, tạo state theo request hoặc dùng factory đúng scope.
-9. **Kiểm tra cleanup/shutdown.** Resource đã tạo phải có owner; sửa tạo trùng không được tạo leak hoặc use-after-close.
-10. **Bổ sung test hồi quy và quan sát vận hành.** Theo dõi count/latency trong môi trường đại diện.
+1. **Record the concrete symptom.** E.g., request B sees cart A, or created client count rises per request.
+2. **Write down expected instance cardinality.** Specify one per application, one per request, one per job, or one per factory call.
+3. **Trace reference paths.** Who creates? Who injects? Who holds fields? Does the caller store objects returned from providers?
+4. **Attach lifetimes.** Is the instance created at startup, request, or task; when does it expire/close?
+5. **Observe identity and creation count.** Use counters, instance IDs, or controlled tracing; do not look solely at types.
+6. **Check both directions.** Does any object live too long via sharing? Is any object meant to be shared being recreated?
+7. **Reproduce with at least two requests.** Switch actor/tenant and verify no state mixing; measure client instance counts before and after.
+8. **Fix at the right boundary.** Move initialization to the composition root, create per-request state, or use properly scoped factories.
+9. **Verify cleanup/shutdown.** Created resources must have an owner; fixing duplicate creation must not introduce leaks or use-after-close.
+10. **Add regression tests and runtime observability.** Track counts/latency in a representative environment.
 
 ~~~mermaid
 flowchart TD
-    Start["Phát hiện triệu chứng"] --> Expect["Viết scope và số instance kỳ vọng"]
-    Expect --> Observe["Đếm tạo/đóng + quan sát identity"]
-    Observe --> Problem{"Lệch theo hướng nào?"}
-    Problem -->|"Chia sẻ quá rộng"| Isolate["Đưa mutable state vào request/job"]
-    Problem -->|"Tạo quá thường xuyên"| Reuse["Chia sẻ dependency an toàn tại app root"]
-    Problem -->|"Không lệch"| Else["Kiểm tra logic, transaction, thread safety"]
-    Isolate --> Test["Test hai request và lifecycle"]
+    Start["Symptom detected"] --> Expect["Write expected scope and instance count"]
+    Expect --> Observe["Count create/close + observe identity"]
+    Observe --> Problem{"Which direction did it drift?"}
+    Problem -->|"Shared too broadly"| Isolate["Move mutable state into request/job"]
+    Problem -->|"Created too often"| Reuse["Share safe dependency at app root"]
+    Problem -->|"No drift"| Else["Check logic, transactions, thread safety"]
+    Isolate --> Test["Test two requests and lifecycle"]
     Reuse --> Test
-    Test --> Measure["Đo lại và xác nhận hết triệu chứng"]
+    Test --> Measure["Re-measure and confirm symptom gone"]
 ~~~
 
-### Chẩn đoán bằng identity thay vì chỉ so sánh dữ liệu
+### Diagnosing by Identity Instead of Data Equality Alone
 
-Trong Java, toán tử `a == b` kiểm tra **hai tham chiếu có trỏ đến cùng một object** hay không (với các reference thông thường). `equals()` có thể trả `true` cho hai object khác nhau có cùng dữ liệu, nên **không thích hợp để đếm identity**.
+In Java, `a == b` checks whether **two references point to the exact same object** (for ordinary references). `equals()` can return `true` for two distinct objects carrying identical data, so it is **unsuitable for counting identity**.
 
-`System.identityHashCode(object)` có thể hỗ trợ log chẩn đoán, nhưng **không cam kết duy nhất tuyệt đối** giữa mọi instance, cũng không phải mã nhận diện ổn định qua các lần chạy. Để quan sát chính xác, có thể gắn **một ID tăng dần khi xây dựng** hoặc dùng công cụ tracing/profiling phù hợp.
+`System.identityHashCode(object)` can assist diagnostic logging, yet **does not guarantee absolute uniqueness** across all instances, nor stability across runs. To observe precisely, you can attach **a monotonically increasing ID at construction** or use an appropriate tracing/profiling tool.
 
-Khi ghi log thực tế, **không log nguyên token, password, nội dung giỏ hàng hoặc dữ liệu nhạy cảm** chỉ để xác minh scope. Instance ID, scope ID, counter và request correlation ID đã được xử lý phù hợp thường đủ để chẩn đoán.
+When logging in practice, **never log raw tokens, passwords, cart contents, or sensitive data** just to verify scope. Properly sanitized instance IDs, scope IDs, counters, and request correlation IDs are usually sufficient for diagnosis.
 
-## 7. Ví dụ Java 11: mô phỏng cả hai lỗi và đồ thị đúng
+## 7. Java 11 Example: Simulating Both Bugs and the Right Graph
 
-Ví dụ dưới đây **không tạo kết nối mạng thật**. `TrackingGateway` đóng vai trò tài nguyên dùng chung và có counter theo dõi lần tạo/đóng/gửi. Mục tiêu là minh họa **identity, số lượng instance, request isolation và lifecycle** mà không gây I/O bên ngoài.
+The example below **makes no real network connections**. `TrackingGateway` acts as a shared resource with counters tracking creations, closes, and sends. The goal is illustrating **identity, instance count, request isolation, and lifecycle** without external I/O.
 
-Lưu thành **`ScopeDiagnosisDemo.java`**:
+Save as **`ScopeDiagnosisDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -433,14 +433,14 @@ public final class ScopeDiagnosisDemo {
 }
 ~~~
 
-### Chạy chương trình
+### Run the Program
 
 ~~~bash
 javac ScopeDiagnosisDemo.java
 java ScopeDiagnosisDemo
 ~~~
 
-Đầu ra dự kiến:
+Expected output:
 
 ~~~text
 BAD shared A: [alice:ORDER-A1]
@@ -450,21 +450,21 @@ GOOD during app: created=1, closed=0, sent=2
 GOOD after close: created=1, closed=1
 ~~~
 
-**Đọc số liệu cho đúng:**
+**Reading the numbers accurately:**
 
-- `BAD shared B` bao gồm đơn của Alice: lỗi scope xảy ra **ngay cả khi hai request chạy tuần tự**.
-- `BAD over-created` có `created=2, closed=2`: không phải leak; đây là tạo dư so với thiết kế dùng chung.
-- `GOOD during app` có `created=1, closed=0`: gateway đang hoạt động trong vòng đời ứng dụng.
-- `GOOD after close` có `created=1, closed=1`: composition root đã đóng resource do nó sở hữu đúng một lần.
-- `sent=2` chứng minh cùng gateway xử lý hai đơn mà `OrderService` không cần giữ state của request trước.
+- `BAD shared B` includes Alice's order: the scope bug happens **even when two requests run sequentially**.
+- `BAD over-created` shows `created=2, closed=2`: not a leak; this is over-creation relative to a shared design.
+- `GOOD during app` shows `created=1, closed=0`: the gateway stays active over the application lifetime.
+- `GOOD after close` shows `created=1, closed=1`: the composition root closed its owned resource once.
+- `sent=2` proves the same gateway processed two orders without `OrderService` retaining state from the prior request.
 
-**Giới hạn:** `TrackingGateway` chỉ mô phỏng lifecycle bằng counter, không phản ánh chi phí kết nối mạng thật. `RequestSession`, `BadSharedCart` và `ApplicationGraph` ở ví dụ được dùng **tuần tự**; đồng bộ riêng `TrackingGateway.send/close` không biến toàn bộ graph thành server an toàn khi nhiều request đồng thời hoặc khi shutdown đan xen request.
+**Limitation:** `TrackingGateway` only simulates lifecycle via counters, not real network connection costs. `RequestSession`, `BadSharedCart`, and `ApplicationGraph` in the example are used **sequentially**; synchronizing `TrackingGateway.send/close` alone does not turn the whole graph into a thread-safe server under concurrent requests or shutdown interleaved with requests.
 
-## 8. Kiểm thử chẩn đoán thay vì chỉ nhìn kết quả cuối
+## 8. Diagnostic Testing Instead of Only Checking Final Results
 
-Một lỗi scope có thể **không lộ ở request đầu tiên**. Một lỗi tạo dư có thể vẫn cho kết quả nghiệp vụ đúng. Vì vậy, test phải quan sát cả **state isolation** và **cardinality/lifecycle**.
+A scope bug may **not surface on the first request**. An over-creation bug may still produce accurate business results. Therefore, tests must observe both **state isolation** and **cardinality/lifecycle**.
 
-Lưu thành **`ScopeDiagnosisDemoTest.java`** cạnh file demo:
+Save as **`ScopeDiagnosisDemoTest.java`** beside the demo file:
 
 ~~~java
 import java.util.List;
@@ -587,44 +587,44 @@ public final class ScopeDiagnosisDemoTest {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac ScopeDiagnosisDemo.java ScopeDiagnosisDemoTest.java
 java ScopeDiagnosisDemoTest
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 Tất cả kiểm thử đều đạt.
 ~~~
 
-Các test về `BadSharedCart` và `sendWithNewGatewayPerRequest` **cố ý xác nhận lỗi có thể tái hiện**, không khuyến khích giữ thiết kế sai. Test của `ApplicationGraph` xác minh cách khắc phục theo hợp đồng ví dụ: số gateway là 1, dữ liệu A/B tách biệt, không đóng resource quá sớm và đóng một lần khi kết thúc.
+The tests for `BadSharedCart` and `sendWithNewGatewayPerRequest` **intentionally verify that the bugs are reproducible**, not to encourage keeping broken designs. The `ApplicationGraph` test verifies the fix under the example contract: gateway count is 1, A/B data stay separated, the resource is not closed prematurely, and it is closed once on shutdown.
 
-### Vì sao không chỉ test `equals()`?
+### Why Not Test `equals()` Alone?
 
-Hai `TrackingGateway` khác nhau có thể cấu hình hệt nhau và cho kết quả gửi giống hệt nhau. Test nghiệp vụ thông thường sẽ đạt, nhưng vẫn không phát hiện **hai lần tạo**. Counter `created()` và `closed()` giúp kiểm tra điều kiện về instance/lifecycle, trong khi danh sách `deliveries()` kiểm tra hành vi.
+Two separate `TrackingGateway` instances can be configured identically and return identical send results. Ordinary business tests would pass, yet fail to catch **double creation**. The `created()` and `closed()` counters verify instance/lifecycle constraints, while the `deliveries()` list verifies behavior.
 
-Trong test lớn hơn, có thể dùng fake factory ghi số lần `create()`, gắn ID cho từng instance và ghi lại luồng acquire/release. Không nên đưa counter test-only vào mọi production service khi không có nhu cầu quan sát thực tế.
+In larger tests, you can use a fake factory counting `create()` calls, assigning IDs per instance, and logging acquire/release flows. Avoid putting test-only counters inside every production service when there is no real observability need.
 
-## 9. Cách sửa trong DI thủ công: scope phải nằm đúng ranh giới
+## 9. Fixing in Manual DI: Scope Must Align with the Right Boundary
 
-Một **composition root** đúng không nhất thiết phải tạo tất cả mọi object ngay tại startup.
+A sound **composition root** does not necessarily create every single object at startup.
 
-Nó cần quyết định **loại đối tượng nào được chia sẻ**, và **cách tạo đối tượng theo request/tác vụ**:
+It must decide **which objects are shared**, and **how per-request/per-task objects are created**:
 
-- **App-scoped:** tạo ở startup hoặc lazy một lần; giữ trong graph; đóng khi graph kết thúc.
-- **Request-scoped:** tạo tại request boundary, dùng trong thời gian request, hủy/đóng ở cuối request.
-- **Job-scoped:** tạo khi nhận job, đóng sau khi job hoàn thành hoặc hủy.
-- **Transient value object:** tạo tự nhiên khi cần, thường không có lifecycle đặc biệt.
+- **App-scoped:** created at startup or lazily once; held in the graph; closed when the graph ends.
+- **Request-scoped:** created at the request boundary, used during the request, destroyed/closed at request end.
+- **Job-scoped:** created when receiving a job, closed after the job completes or cancels.
+- **Transient value object:** created naturally when needed, usually having no special lifecycle.
 
-Trong ví dụ, `ApplicationGraph` tạo `TrackingGateway` và `OrderService` **một lần**. Mỗi `handle(...)` tạo một `RequestSession` bằng `try-with-resources`, dùng nó trong lời gọi rồi kết thúc.
+In the example, `ApplicationGraph` creates `TrackingGateway` and `OrderService` **once**. Each `handle(...)` creates a `RequestSession` with `try-with-resources`, uses it in the call, and finishes it.
 
-Điều quan trọng không phải “mọi `new` chuyển vào một file” mà là **đặt quyết định tạo và ownership ở nơi phù hợp**:
+The key is not "move every `new` into one file" but **placing creation decisions and ownership in the right places**:
 
 ~~~java
-// Phác họa đúng trách nhiệm, dùng các kiểu của ví dụ.
+// Sketch of proper responsibility, using the example's types.
 try (ScopeDiagnosisDemo.ApplicationGraph app =
         ScopeDiagnosisDemo.ApplicationGraph.start(metrics)) {
     app.handle("alice", "ORDER-A1");
@@ -632,160 +632,160 @@ try (ScopeDiagnosisDemo.ApplicationGraph app =
 }
 ~~~
 
-Một cách thiết kế khác là dùng factory cho các đối tượng cần tạo theo request:
+Another design option is using a factory for objects needed per request:
 
 ~~~java
-// Phác họa API cho hệ thống lớn hơn.
+// API sketch for larger systems.
 interface RequestSessionFactory {
     ScopeDiagnosisDemo.RequestSession open(String actorId);
 }
 ~~~
 
-Nếu việc tạo `RequestSession` chỉ là một constructor đơn giản, factory riêng **chưa chắc cần thiết**. Factory có giá trị khi phải tạo một graph theo request, có tài nguyên, nhiều bước khởi tạo hoặc cần một seam giúp lựa chọn implementation.
+If creating `RequestSession` is just a simple constructor, a dedicated factory **may not be necessary**. A factory brings value when assembling a per-request graph, managing resources, multi-step initialization, or providing a seam to choose implementations.
 
-### Tránh “sửa” bằng cách cache mọi object
+### Avoid "Fixing" by Caching Every Object
 
-Nếu áp dụng cache cho tất cả instance để giảm số lần `new`, bạn có thể vô tình giữ `RequestSession` của A cho B. Việc giảm allocation là mục tiêu hiệu năng, nhưng **không được phá hợp đồng scope**.
+If you cache every instance to cut down on `new` calls, you might accidentally keep A's `RequestSession` for B. Reducing allocations is a performance goal, yet **must never break the scope contract**.
 
-Đối với connection, có thể phải dùng **pool cấp ứng dụng** và **connection được mượn cấp tác vụ**. Pool sống lâu; connection/session được acquire rồi release theo transaction. Không nên hiểu “client dùng chung” là “một connection duy nhất dùng đồng thời cho mọi request”.
+For connections, you may need an **application-level pool** and **task-level borrowed connections**. The pool lives long; connections/sessions are acquired and released per transaction. Do not interpret "shared client" as "one single connection shared concurrently across every request."
 
-## 10. Liên hệ DI container: scope annotation không thay thế việc kiểm chứng
+## 10. Connecting to DI Containers: Scope Annotations Do Not Replace Verification
 
-DI container có thể hỗ trợ singleton, prototype/transient, request scope, factory/provider, lazy initialization và lifecycle hook. Tuy nhiên, **tên scope và quy tắc chính xác khác nhau giữa Spring, CDI, Guice hoặc các công cụ khác**.
+DI containers may support singleton, prototype/transient, request scope, factories/providers, lazy initialization, and lifecycle hooks. However, **exact scope names and rules differ across Spring, CDI, Guice, or other tools**.
 
-Một lỗi có thể đến từ cấu hình như:
+Errors can stem from configurations such as:
 
-- Bean client đắt tiền bị đăng ký dạng prototype rồi được resolve ở mỗi request.
-- Bean singleton giữ tham chiếu trực tiếp đến một đối tượng chứa state theo request.
-- Component được scan/đăng ký ở nhiều application context không như dự tính.
-- Provider `get()` được gọi nhiều lần vì consumer tưởng rằng nó memoize.
-- Lazy singleton được tự viết nhưng không bảo vệ khởi tạo đồng thời.
-- Scoped proxy hoạt động đúng lúc resolve, nhưng caller lại lưu object trả về quá thời gian sống của scope.
+- An expensive client bean registered as prototype and resolved on every request.
+- A singleton bean holding a direct reference to a request-stateful object.
+- A component scanned/registered across multiple application contexts unexpectedly.
+- Provider `get()` called repeatedly because the consumer assumed it memoizes.
+- A hand-written lazy singleton lacking concurrent initialization guards.
+- A scoped proxy working properly at resolve time, yet the caller stores the returned object beyond the scope lifetime.
 
-Các đoạn sau chỉ mang tính **minh họa ý tưởng**, không phải một chương trình Spring chạy độc lập:
+The snippets below are **conceptual illustrations only**, not a standalone runnable Spring program:
 
 ~~~java
-// Trong Spring, ý nghĩa scope do metadata/configuration và context xác định.
-// @Scope("singleton") không chứng minh nội bộ bean an toàn luồng.
-// @Scope("prototype") có thể dẫn đến tạo mới nhiều lần khi được yêu cầu.
+// In Spring, scope semantics are determined by metadata/configuration and context.
+// @Scope("singleton") does not prove a bean's internals are thread-safe.
+// @Scope("prototype") can lead to repeated creation whenever requested.
 //
-// Một singleton dùng provider:
+// A singleton using a provider:
 // final class Handler {
 //     private final ObjectProvider<RequestState> states;
 //     Handler(ObjectProvider<RequestState> states) { this.states = states; }
 //     void handle() { RequestState current = states.getObject(); ... }
 // }
 //
-// Phải hiểu getObject() lấy theo scope nào, ai sở hữu và khi nào close.
+// You must know which scope getObject() uses, who owns it, and when it closes.
 ~~~
 
-Trong framework thực, cần kiểm tra **định nghĩa bean, qualifier, scope, provider, số context và shutdown** trên chính ứng dụng đó. Không suy ra vòng đời của bean từ việc có annotation `@Component` hoặc từ class name.
+In a real framework, inspect **bean definitions, qualifiers, scopes, providers, context count, and shutdown** on the actual application. Never deduce a bean's lifecycle merely from the `@Component` annotation or class name.
 
-### Scope mismatch: chỉ thay annotation có đủ không?
+### Scope Mismatch: Is Changing the Annotation Alone Enough?
 
-Chưa chắc. Một singleton giữ field `RequestContext` thực có thể tiếp tục sai nếu context hết hạn. Scoped proxy/provider có thể giải quyết **thời điểm phân giải** nhưng không tự giải quyết **việc giữ tham chiếu quá lâu**, truyền context sang background thread hoặc truy cập sau khi request đóng.
+Not necessarily. A singleton holding a real `RequestContext` field can keep failing if the context expires. A scoped proxy/provider can solve **resolution timing** yet does not automatically solve **retaining references too long**, passing contexts to background threads, or accessing after request close.
 
-Khi dữ liệu request chỉ cần trong một lời gọi đồng bộ, **method injection** hoặc một tham số ngữ nghĩa như `actorId` đã được xác thực thường dễ hiểu hơn dùng container để ẩn context.
+When request data is needed only within a synchronous call, **method injection** or a semantic parameter like a validated `actorId` is often clearer than hiding context via the container.
 
-## 11. Quan sát trong production: đếm đúng và tránh kết luận vội
+## 11. Production Observability: Count Properly and Avoid Jumping to Conclusions
 
-Trong môi trường thật, dùng counter chỉ là một phần. Cần quan sát cả chi phí và tình huống sử dụng:
+In real environments, counters are only part of the picture. Observe both cost and usage patterns:
 
-| Tín hiệu | Có thể gợi ý | Không đủ để kết luận |
+| Signal | Could Suggest | Not Enough to Conclude |
 | --- | --- | --- |
-| Số lần tạo client tăng bằng số request | Client bị dựng lại trong request path | Có thể client thực sự phải sống theo request |
-| Số connection mở tăng không giảm | Pool trùng, resource leak hoặc lưu lượng tăng | Cần xem số đóng/trả về pool và giới hạn tải |
-| P99 latency tăng ở lần gọi đầu | Lazy initialization, kết nối/TLS hoặc cache cold | Không chắc chỉ do DI |
-| GC và allocation cao | Nhiều object được tạo | Tạo value object nhiều có thể vẫn bình thường |
-| Cache hit-rate thấp bất thường | Cache bị tạo lại, scope quá hẹp | Cũng có thể do đặc tính dữ liệu hoặc invalidation |
-| Request B nhận dữ liệu A | State chia sẻ quá rộng hoặc khóa cache sai | Cần tìm đường dữ liệu, không mặc định chỉ DI |
-| Nhiều bean cùng type trong log | Nhiều registration/context | Có thể là nhiều instance hợp lệ theo cấu hình |
+| Client creations match request count | Client is recreated in the request path | Client might genuinely need to live per request |
+| Open connections climb without dropping | Duplicate pools, resource leak, or rising traffic | Must check closes/pool returns and load limits |
+| Elevated P99 latency on first calls | Lazy initialization, connection/TLS, or cold cache | Not certainly DI alone |
+| High GC and allocations | Many objects created | High value-object allocation may still be normal |
+| Unusually low cache hit rate | Cache recreated, scope too narrow | Could also be data characteristics or invalidation |
+| Request B receives A's data | State shared too broadly or wrong cache key | Must trace data path, do not assume DI alone |
+| Multiple beans of same type in logs | Multiple registrations/contexts | May be valid configured instances |
 
-**Một đo lường có ích** là số tài nguyên đang hoạt động:
+**One useful metric** is active resources:
 
 `active = created - closed`
 
-Nhưng phép tính chỉ đáng tin nếu `created`/`closed` đếm cùng loại đối tượng, trong cùng phạm vi quan sát, và mỗi lần đóng chỉ được tính một lần. Một resource của pool có thể được **mượn/trả nhiều lần** mà không được tạo/đóng vật lý; khi ấy cần chỉ số `acquire` và `release` riêng. Không lấy `active` làm số connection còn sống nếu counter đang đếm wrapper theo request.
+However, that formula is trustworthy only if `created`/`closed` count the same object kind within the same observation scope, and each close is counted once. A pooled resource can be **borrowed/returned many times** without being physically created/closed; in that case, separate `acquire` and `release` metrics are needed. Do not treat `active` as live connections if the counter tracks per-request wrappers.
 
-Không log dữ liệu người dùng để chứng minh state leak. Nên dùng request ID nội bộ, instance ID, loại bean, scope và event lifecycle đủ để khoanh vùng.
+Never log user data to prove a state leak. Use internal request IDs, instance IDs, bean types, scopes, and lifecycle events sufficient for isolation.
 
-## 12. Thread safety, scope và shutdown cần được kiểm tra cùng nhau
+## 12. Thread Safety, Scope, and Shutdown Must Be Checked Together
 
-**Chia sẻ đúng số instance** chưa đủ để đúng kiến trúc:
+**Sharing the right instance count** is not enough for sound architecture:
 
-- Một singleton với field `final` chứa `ArrayList` mutable vẫn **không tự thread-safe**.
-- Một client dùng chung có thể thread-safe về mặt API nhưng không nên bị đóng khi còn request đang sử dụng.
-- Một request-scoped object có thể được giữ trong lambda hoặc task chạy nền sau khi request kết thúc.
-- Một provider có thể trả bean theo request, nhưng callback ở thread khác có thể không có scope hoạt động.
-- Khi shutdown, cần **dừng nhận việc mới**, đợi/cancel công việc đang chạy theo chính sách, rồi đóng resource dùng chung.
+- A singleton with a `final` field holding a mutable `ArrayList` is still **not thread-safe**.
+- A shared client may have a thread-safe API yet must not be closed while requests still use it.
+- A request-scoped object can be captured in a lambda or background task outliving the request.
+- A provider may return per-request beans, yet callbacks on other threads may lack an active scope.
+- At shutdown, you must **stop accepting new work**, await/cancel running work per policy, and then close shared resources.
 
-Ví dụ demo đánh dấu `closed` bằng `boolean` đơn giản và xử lý tuần tự. Nó **không phải ứng dụng web đa luồng hoàn chỉnh**. Nếu dựng server thực, cần cơ chế bảo đảm lifecycle/concurrency giữa `handle` và `close`, không chỉ dựa vào một cờ không đồng bộ. Nếu tác vụ chạy sau khi graph đóng, có thể cần reference counting, graceful shutdown hoặc framework quản lý active requests.
+The demo marks `closed` with a simple `boolean` and executes sequentially. It **is not a complete multithreaded web app**. When building a real server, you need lifecycle/concurrency coordination between `handle` and `close`, not just an unsynchronized flag. If tasks run after the graph closes, reference counting, graceful shutdown, or framework active-request management may be required.
 
-### Chia sẻ quá ít và chia sẻ quá nhiều đôi khi xảy ra cùng lúc
+### Under-Sharing and Over-Sharing Sometimes Happen Together
 
-Một anti-pattern kết hợp:
+A combined anti-pattern:
 
-- Mỗi request tự tạo `OrderService` mới **và** một client mới (tạo quá nhiều).
-- Nhưng các service mới lại cùng giữ `static List` lưu trạng thái user (chia sẻ quá nhiều).
+- Each request creates a new `OrderService` **and** a new client (over-creation).
+- Yet those new services all share a `static List` holding user state (over-sharing).
 
-Vì vậy, đừng dừng chẩn đoán ở “scope của service”. Hãy kiểm tra **từng dependency trong object graph**, kể cả static state, provider result, factory product và tài nguyên bên trong adapter.
+Therefore, do not stop diagnosis at "the service's scope." Check **every dependency in the object graph**, including static state, provider results, factory products, and resources inside adapters.
 
-## 13. Những cách sửa nhầm thường gặp
+## 13. Common Wrong Fixes
 
-| Cách xử lý vội | Vì sao có thể sai? | Hướng kiểm tra và sửa |
+| Hasty Action | Why Can It Be Wrong? | How to Check and Fix |
 | --- | --- | --- |
-| Thêm `@Singleton` cho mọi component | Giữ cả request state và resource không an toàn luồng | Phân loại từng node theo scope thực |
-| Đổi tất cả thành transient | Tạo nhiều client/pool và mất cache | Chia sẻ những thành phần thực sự an toàn |
-| Bọc `List` bằng `synchronizedList` | Ngăn một số race nhưng không xóa dữ liệu A trước B | Cấp danh sách riêng theo request |
-| Thêm `volatile currentUserId` | Không gắn chính xác user với từng lời gọi đồng thời | Truyền actor qua phương thức/context đúng scope |
-| Cache kết quả `provider.get()` trong singleton | Giữ instance có thể thuộc request đầu tiên | Chỉ dùng kết quả trong scope hợp lệ |
-| Gọi `new Client()` rồi đóng sau mỗi request | Không leak nhưng có thể tạo quá nhiều | Chia sẻ client/pool nếu hợp đồng cho phép |
-| Dùng cùng một DB connection cho tất cả request | Connection/transaction có thể không an toàn đồng thời | Pool cấp app, mượn connection theo unit of work |
-| Tạo một container mới ở mỗi request | Mất ý nghĩa singleton trong context cũ | Quản lý application context tại startup |
-| Reset global static state giữa test | Test vẫn phụ thuộc thứ tự và có race khi chạy song song | Đưa state vào instance/scope độc lập |
-| Đo `hashCode()` để nhận diện object | Hai instance có thể equals/hashCode giống nhau | Dùng identity hoặc ID do công cụ gán |
-| Chỉ xem số instance lúc startup | Lazy hoặc factory có thể tạo sau đó | Đo trong đường xử lý runtime và shutdown |
-| Bỏ qua close vì GC sẽ thu hồi | Socket/file/pool cần đóng đúng hợp đồng | Xác định ownership và graceful shutdown |
+| Add `@Singleton` to every component | Retains request state and non-thread-safe resources | Classify each node by true scope |
+| Switch everything to transient | Creates many clients/pools and loses caches | Share genuinely safe components |
+| Wrap `List` in `synchronizedList` | Prevents some races but does not clear A's data before B | Supply separate lists per request |
+| Add `volatile currentUserId` | Fails to isolate users across concurrent calls | Pass actor via method/properly scoped context |
+| Cache `provider.get()` result in singleton | Keeps instance likely from the first request | Use result only within valid scope |
+| Call `new Client()` and close after each request | Does not leak, yet can over-create | Share client/pool if contract permits |
+| Use one single DB connection for all requests | Connection/transaction may not be thread-safe | App-level pool, borrow connection per unit of work |
+| Create a new container on every request | Defeats singletons within the original context | Manage application context at startup |
+| Reset global static state between tests | Tests remain order-dependent and racy in parallel | Move state into independent instances/scopes |
+| Compare `hashCode()` to identify objects | Two instances can have identical equals/hashCode | Use reference identity or instrumentation-assigned IDs |
+| Inspect instance count only at startup | Lazy or factories may create later | Measure along runtime paths and shutdown |
+| Skip close assuming GC will collect | Sockets/files/pools need explicit closing per contract | Define ownership and graceful shutdown |
 
-Không có một cấu hình singleton/prototype “chuẩn” cho mọi dependency. Mỗi lựa chọn phải giải thích được **vòng đời có nghĩa gì đối với tính đúng đắn và hiệu suất**.
+There is no "standard" singleton/prototype configuration for every dependency. Every choice must be justified by **what lifetime means for correctness and performance**.
 
-## 14. Bài tập thực hành và câu hỏi tự đánh giá
+## 14. Practice Exercises and Self-Assessment Questions
 
-**Bài 1 — Phát hiện captive state.** Viết `RequestCart` có danh sách đơn và một singleton handler giữ nó. Gọi tuần tự bằng hai actor khác nhau; xác nhận request B nhìn thấy đơn của A. Sửa bằng cách cấp cart mới tại request boundary, không sửa bằng cách chỉ thêm `synchronized`.
+**Exercise 1 — Detecting captive state.** Write a `RequestCart` with an order list and a singleton handler holding it. Call sequentially with two distinct actors; verify request B sees A's order. Fix by providing a fresh cart at the request boundary, not merely by adding `synchronized`.
 
-**Bài 2 — Đo instance theo thời gian.** Bổ sung một counter ghi số lần constructor của gateway được gọi. Chạy 1, 10 và 100 request ở hai mô hình tạo gateway mỗi request và tạo ở composition root. Ghi lại số tạo/đóng. Giải thích tại sao counter của fake không đo được latency thật của mạng.
+**Exercise 2 — Measuring instances over time.** Add a counter recording how often the gateway constructor runs. Run 1, 10, and 100 requests under both per-request creation and composition-root creation. Record create/close counts. Explain why a fake counter cannot measure real network latency.
 
-**Bài 3 — Đổi scope có chủ đích.** Một `ReportFormatter` bất biến được tạo một lần mỗi request. Có nên dùng chung để giảm allocation không? Đưa ra điều kiện làm việc dùng chung an toàn. Sau đó xét `ReportBuilder` mutable chứa dữ liệu request, giải thích vì sao quyết định có thể ngược lại.
+**Exercise 3 — Intentional scope change.** An immutable `ReportFormatter` is created once per request. Should it be shared to reduce allocations? State conditions for safe sharing. Next, consider a mutable `ReportBuilder` holding request data, and explain why the decision reverses.
 
-**Bài 4 — Provider không đồng nghĩa singleton.** Cho `Supplier<Client> supplier = Client::new`. Một service gọi `supplier.get()` hai lần. Dự đoán số instance. Thay supplier bằng một lazy memoizing provider và nêu những điều kiện thread-safety, xử lý lỗi khởi tạo và shutdown cần bổ sung.
+**Exercise 4 — Provider does not mean singleton.** Given `Supplier<Client> supplier = Client::new`. A service calls `supplier.get()` twice. Predict the instance count. Replace the supplier with a lazy memoizing provider and list the thread-safety, init-failure handling, and shutdown conditions to add.
 
-**Bài 5 — Nhiều application context.** Một ứng dụng vô tình tạo hai DI container độc lập, mỗi container định nghĩa một `ClientPool` singleton. Có bao nhiêu pool? Nêu cách phát hiện từ log/metrics và biện pháp bảo đảm lifecycle của container được kiểm soát.
+**Exercise 5 — Multiple application contexts.** An application accidentally creates two independent DI containers, each defining a `ClientPool` singleton. How many pools exist? Explain how to spot this from logs/metrics and ensure container lifecycle is controlled.
 
-**Bài 6 — Tài nguyên theo tác vụ.** Một singleton service giữ một connection lấy từ pool khi khởi động. Đề xuất thiết kế giữ **pool cấp ứng dụng** nhưng tạo/mượn **connection theo request/transaction**. Chỉ rõ nơi commit/rollback và trả connection.
+**Exercise 6 — Per-task resources.** A singleton service holds a connection acquired from a pool at startup. Propose a design keeping an **app-level pool** while creating/borrowing **connections per request/transaction**. Specify where commit/rollback and connection return occur.
 
-**Bài 7 — Test không chỉ kiểm kết quả.** Dùng `ScopeDiagnosisDemoTest` và bổ sung test cho `Gateway.send` sau khi đóng, test `RequestSession.orders()` sau khi đóng và test số lần tạo khi ba request sử dụng cùng `ApplicationGraph`.
+**Exercise 7 — Testing beyond output.** Using `ScopeDiagnosisDemoTest`, add tests for `Gateway.send` after close, `RequestSession.orders()` after close, and creation counts when three requests use the same `ApplicationGraph`.
 
-**Bài 8 — Shutdown dưới tải.** Một worker đang gửi dữ liệu qua gateway, trong khi ứng dụng bắt đầu shutdown. Thiết kế thứ tự dừng nhận request mới, đợi các công việc còn chạy, đóng request resource rồi đóng gateway. Vì sao chỉ có cờ `closed` chưa đủ trong trường hợp đa luồng?
+**Exercise 8 — Shutdown under load.** A worker is sending data through the gateway while the app starts shutting down. Design the sequence for stopping new requests, awaiting active work, closing request resources, and then closing the gateway. Why is a `closed` flag alone insufficient under multithreading?
 
-**Bài 9 — Chẩn đoán hỗn hợp.** Hệ thống có `static Map<tenantId, Session>` và tạo mới `HttpClient` cho mỗi request. Liệt kê cả hai lỗi, tác động lên dữ liệu/hiệu năng và thứ tự ưu tiên sửa. Đề xuất hai loại test riêng cho isolation và instance cardinality.
+**Exercise 9 — Mixed diagnosis.** A system has a `static Map<tenantId, Session>` and instantiates a new `HttpClient` for every request. List both bugs, their impact on data/performance, and fix priority. Propose two distinct tests for isolation and instance cardinality.
 
-### Checklist dùng khi debug DI
+### Checklist When Debugging DI
 
-- [ ] Tôi đã viết rõ số instance kỳ vọng **theo ứng dụng/request/job** chưa?
-- [ ] Tôi biết chính xác **nơi tạo** từng dependency và factory/provider được gọi khi nào chưa?
-- [ ] Tôi đã kiểm tra identity bằng tham chiếu hoặc instrumentation phù hợp chưa?
-- [ ] Có field singleton/static/closure giữ **state ngắn hạn** quá lâu không?
-- [ ] Có resource đáng chia sẻ bị tạo lại trong mỗi request không?
-- [ ] Các instance dùng chung có an toàn với concurrency thật không?
-- [ ] Tôi đã phân biệt **tạo dư** với **rò rỉ vì không đóng** chưa?
-- [ ] Tôi biết ai đóng resource và **thứ tự shutdown** chưa?
-- [ ] Có test ít nhất hai request, đo số lần tạo/đóng và kiểm tra dữ liệu không lẫn không?
-- [ ] Nếu dùng container, tôi đã kiểm tra số context, scope, qualifier, provider và lazy behavior thực tế chưa?
+- [ ] Have I explicitly written the expected instance count **per application/request/job**?
+- [ ] Do I know precisely **where** each dependency is created and when factories/providers are called?
+- [ ] Have I checked identity via references or appropriate instrumentation?
+- [ ] Does any singleton/static/closure hold **short-lived state** too long?
+- [ ] Is any shareable resource being recreated on every request?
+- [ ] Are shared instances safe under real concurrency?
+- [ ] Have I distinguished **over-creation** from **leaks due to not closing**?
+- [ ] Do I know who closes resources and the **shutdown order**?
+- [ ] Are there tests with at least two requests measuring create/close counts and checking data isolation?
+- [ ] If using a container, have I verified context count, scopes, qualifiers, providers, and actual lazy behavior?
 
-## 15. Tổng kết
+## 15. Summary
 
-Hai triệu chứng “instance bị chia sẻ ngoài ý muốn” và “instance bị tạo mới quá nhiều” không thể giải quyết bằng việc thêm thật nhiều interface, annotation hoặc factory. Chúng cần một mô hình chính xác về **object graph, identity, scope, thời gian sử dụng và ownership**.
+The two symptoms "instance shared unintentionally" and "instance created too often" cannot be solved by piling on interfaces, annotations, or factories. They require an accurate model of the **object graph, identity, scope, usage duration, and ownership**.
 
-Trong bài thực hành, một `OrderService` không giữ trạng thái request và một `TrackingGateway` có thể được tạo một lần cho ứng dụng; `RequestSession` được tạo riêng cho từng request và đóng khi request kết thúc. Các counter giúp phát hiện **tạo dư dù không rò rỉ**, còn test qua hai actor giúp phát hiện **chia sẻ state sai ngay cả khi chạy tuần tự**.
+In the practice example, a stateless `OrderService` and a `TrackingGateway` can be created once for the application; `RequestSession` is created separately per request and closed when the request ends. Counters help catch **over-creation even without leaks**, while two-actor tests catch **improper state sharing even sequentially**.
 
-Nguyên tắc chẩn đoán hữu ích nhất là: **“Instance này phải được dùng chung bởi ai, phải được tạo bao nhiêu lần, tồn tại đến khi nào và ai có trách nhiệm đóng?”** Khi trả lời được cả bốn câu hỏi bằng Java thuần, bạn có nền tảng để sử dụng DI container với scope và lifecycle có chủ đích, thay vì để cấu hình container che khuất lỗi thiết kế.
+The most useful diagnostic rule is: **"Who is supposed to share this instance, how many times should it be created, how long does it live, and who is responsible for closing it?"** Once you can answer all four questions in plain Java, you have the foundation to use a DI container with intentional scopes and lifecycles, rather than letting container configuration obscure design bugs.

@@ -1,61 +1,61 @@
-# Truy cập theo chỉ số và giới hạn của tìm kiếm theo giá trị
+# Indexed Access and the Limits of Value-Based Search
 
-Mảng cho phép đọc phần tử tại một **vị trí đã biết** rất nhanh. Nhưng khi chỉ biết **giá trị cần tìm** mà không biết nó nằm ở đâu, chương trình thường phải lần lượt kiểm tra các phần tử. Hai yêu cầu “lấy phần tử ở chỉ số 4” và “tìm phần tử có giá trị 4” trông giống nhau trong cách diễn đạt, nhưng là hai bài toán khác nhau về thông tin đầu vào, thuật toán và độ phức tạp.
+Arrays let you read an element at a **known position** very quickly. Yet when you only know the **value to find** without knowing where it sits, the program usually has to inspect elements one by one. The two requests "get the element at index 4" and "find the element with value 4" sound similar in phrasing, but they are two distinct problems in terms of input information, algorithms, and complexity.
 
-Bài học thuộc chương **Mảng** của mô-đun **COMPUTER_SCIENCE_DATA_STRUCTURES**. Mô-đun xây dựng nền tảng cấu trúc dữ liệu qua **mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị**; đồng thời nghiên cứu bất biến, các thao tác cùng độ phức tạp thời gian/bộ nhớ để chọn cấu trúc phù hợp. Bài này tập trung vào ưu thế truy cập theo chỉ số của mảng, giới hạn khi tìm theo giá trị và điều kiện để các cách tìm kiếm khác trở nên hiệu quả.
+This lesson belongs to the **Arrays** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** course. The course builds data-structure foundations through **arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs**; while studying invariants, operations, and time/space complexity to choose the right structure. This lesson focuses on the array's strength in indexed access, the limits of searching by value, and the conditions under which other search methods become efficient.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi hoàn thành bài, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt **chỉ số**, **giá trị**, **khóa định danh** và **địa chỉ bộ nhớ**; không đồng nhất “giá trị x” với “vị trí x”.
-2. Giải thích vì sao lấy `a[i]` ở chỉ số hợp lệ có chi phí **O(1)** trong mô hình mảng truy cập ngẫu nhiên.
-3. Viết tìm kiếm tuyến tính; phân tích trường hợp tốt nhất, xấu nhất và bộ nhớ bổ sung.
-4. Nhận biết giá trị trùng lặp, giá trị không tồn tại và điều kiện biên làm thay đổi kết quả của việc tìm kiếm.
-5. Nêu đúng tiền điều kiện để dùng tìm kiếm nhị phân và vì sao việc sắp xếp cũng có chi phí.
-6. Lựa chọn giữa quét tuyến tính, mảng đã sắp và chỉ mục theo khóa khi tần suất tìm kiếm hoặc cập nhật thay đổi.
+1. Distinguish **index**, **value**, **identifier key**, and **memory address**; never equate "value x" with "position x".
+2. Explain why reading `a[i]` at a valid index costs **O(1)** in the random-access array model.
+3. Write linear search; analyze best case, worst case, and auxiliary space.
+4. Recognize duplicate values, absent values, and boundary conditions that change search results.
+5. State the exact preconditions for using binary search and why sorting also has a cost.
+6. Choose between linear scanning, sorted arrays, and key-based indexing as search or update frequency changes.
 
-## 2. Truy cập theo chỉ số: đã biết vị trí cần lấy
+## 2. Indexed Access: The Target Position Is Already Known
 
-### 2.1. Chỉ số là một vị trí trong mảng
+### 2.1. An Index Is a Position in the Array
 
-Một mảng gồm n phần tử có các vị trí thường được đánh số từ **0** tới **n − 1**. Trong Python và nhiều ngôn ngữ phổ biến, biểu thức `a[i]` yêu cầu phần tử tại chỉ số `i`:
+An array of n elements has positions typically numbered from **0** to **n − 1**. In Python and many popular languages, the expression `a[i]` requests the element at index `i`:
 
 ~~~python
 values = [12, 35, 18, 35, 42]
 
-assert values[0] == 12  # Phần tử đầu tiên
-assert values[3] == 35  # Phần tử thứ tư
+assert values[0] == 12  # First element
+assert values[3] == 35  # Fourth element
 assert len(values) == 5
 ~~~
 
-Sơ đồ:
+Diagram:
 
 ~~~text
-Chỉ số:    0    1    2    3    4
+Index:     0    1    2    3    4
          +----+----+----+----+----+
-Giá trị: | 12 | 35 | 18 | 35 | 42 |
+Value:   | 12 | 35 | 18 | 35 | 42 |
          +----+----+----+----+----+
                          ^
                          |
                        a[3] = 35
 ~~~
 
-**Chỉ số** là vị trí; **giá trị** là nội dung ở vị trí đó. Việc `a[3] == 35` không nói gì về `a[35]`, và cũng không có nghĩa 35 chỉ xuất hiện một lần. Với mảng minh họa, giá trị 35 còn nằm ở chỉ số 1.
+An **index** is a position; a **value** is the content at that position. The fact that `a[3] == 35` says nothing about `a[35]`, nor does it mean 35 appears only once. In the sample array, the value 35 also sits at index 1.
 
-Giả sử ứng dụng có một danh sách điểm số. Câu hỏi “Điểm của phần tử thứ tư?” đã cho vị trí và chỉ cần truy cập `a[3]`. Câu hỏi “Có điểm số 35 không?” chưa cho vị trí; chương trình cần tìm vị trí nào có giá trị ấy.
+Suppose an application holds a list of scores. The question "What is the fourth element's score?" already provides the position and only needs `a[3]`. The question "Does the score 35 exist?" does not provide a position; the program must search for which positions hold that value.
 
-### 2.2. Vì sao `a[i]` thường O(1)?
+### 2.2. Why Is `a[i]` Typically O(1)?
 
-Với **mảng kiểu phần tử cố định, được lưu liên tiếp trong bộ nhớ**, địa chỉ của phần tử thứ i có thể tính theo:
+For an **array of fixed-size elements stored contiguously in memory**, the address of the i-th element can be computed by:
 
 \[
 \text{address}(a[i]) = \text{base} + i \times \text{sizeOfElement}
 \]
 
-Trong đó `base` là địa chỉ phần tử đầu và `sizeOfElement` là kích thước mỗi phần tử tính bằng byte. Chương trình không cần đi qua các phần tử `a[0]`, `a[1]`, ... trước khi tới `a[i]`.
+where `base` is the address of the first element and `sizeOfElement` is the size of each element in bytes. The program does not need to step through `a[0]`, `a[1]`, ... before reaching `a[i]`.
 
-Ví dụ C:
+C example:
 
 ~~~c
 #include <assert.h>
@@ -74,35 +74,35 @@ int main(void) {
 }
 ~~~
 
-Đây là **truy cập ngẫu nhiên (random access)** theo nghĩa có thể lấy phần tử ở một chỉ số bất kỳ mà không phải tuần tự đi qua các phần tử trước đó. Từ “ngẫu nhiên” ở đây **không** có nghĩa phần tử hoặc chỉ số được chọn bằng thuật toán tạo số ngẫu nhiên.
+This is **random access** in the sense that you can retrieve the element at any index without sequentially traversing prior elements. The word "random" here does **not** mean the element or index is picked by a random-number generator.
 
-Trong phân tích thông thường, việc tính địa chỉ và đọc/ghi một phần tử có kích thước cố định gồm số bước không tăng theo n, nên được xem là **O(1)**.
+In standard analysis, computing the address and reading/writing a fixed-size element takes a number of steps that does not grow with n, so it is regarded as **O(1)**.
 
-> **Điều kiện quan trọng:** O(1) là chi phí thao tác truy cập khi chỉ số đã biết và hợp lệ. Nó không bao gồm việc *tìm ra chỉ số* từ một giá trị chưa biết vị trí, tải dữ liệu từ đĩa, chi phí mạng hoặc một phép toán tùy ý bên trong đối tượng.
+> **Important condition:** O(1) is the cost of the access operation when the index is known and valid. It does not include *finding the index* from a value whose position is unknown, loading data from disk, network latency, or an arbitrary operation inside an object.
 
-### 2.3. Mảng động và mảng tham chiếu
+### 2.3. Dynamic Arrays and Reference Arrays
 
-Kiểu `list` của Python là **mảng động các tham chiếu đối tượng**. Các ô chứa tham chiếu được tổ chức để truy cập theo vị trí O(1), dù chính các đối tượng như chuỗi hay danh sách con có thể ở những vùng nhớ riêng.
+Python's `list` type is a **dynamic array of object references**. The slots holding references are organized for O(1) positional access, even though the objects themselves—such as strings or sublists—may live in separate memory regions.
 
 ~~~python
 items = ["mảng", "stack", "đồ thị"]
 
 assert items[1] == "stack"
-items.append("cây")  # Thêm cuối thường O(1) khấu hao
+items.append("cây")  # Appending at the end is typically amortized O(1)
 assert items[3] == "cây"
 ~~~
 
-Mảng động còn lưu dung lượng dự phòng và đôi lúc phải cấp phát lại khi mở rộng. Vì vậy, **thêm cuối O(1) khấu hao** không đồng nghĩa từng lần thêm đều mất thời gian O(1). Mặc dù vậy, lấy `items[i]` ở chỉ số hợp lệ vẫn O(1) theo mô hình độ phức tạp của danh sách Python.
+Dynamic arrays also maintain spare capacity and occasionally must reallocate when growing. Thus, **amortized O(1) end-append** does not mean every single append takes O(1) time. Even so, reading `items[i]` at a valid index remains O(1) under Python list's complexity model.
 
-### 2.4. Chỉ số hợp lệ và chỉ số âm
+### 2.4. Valid Indices and Negative Indices
 
-Với mảng n phần tử được đánh số từ 0, chỉ số không âm hợp lệ phải thỏa:
+For a 0-indexed array of n elements, a valid non-negative index must satisfy:
 
 \[
 0 \le i < n
 \]
 
-Với n = 5, `a[5]` **không** phải phần tử thứ sáu có thể đọc được. Python ném `IndexError` khi chỉ số vượt phạm vi; trong C, đọc `a[5]` với mảng chỉ có năm phần tử là truy cập ngoài biên và có thể gây **hành vi không xác định (undefined behavior)**.
+With n = 5, `a[5]` is **not** a readable sixth element. Python raises `IndexError` when an index is out of range; in C, reading `a[5]` on a five-element array is an out-of-bounds access and can cause **undefined behavior**.
 
 ~~~python
 values = [12, 35, 18, 35, 42]
@@ -114,37 +114,37 @@ else:
     print("Chỉ số nằm ngoài mảng")
 ~~~
 
-**Riêng Python**, chỉ số âm cho phép đếm từ cuối: `values[-1]` trả về 42, `values[-2]` trả về 35. Đây là quy ước của Python; không nên áp dụng nó cho mảng C. Trong C, `a[-1]` không có nghĩa là phần tử cuối mảng, và với `a` ở trên việc truy cập đó là không hợp lệ.
+**In Python specifically**, negative indices allow counting from the end: `values[-1]` returns 42, `values[-2]` returns 35. This is Python's convention; do not apply it to C arrays. In C, `a[-1]` does not mean the last element of the array, and for `a` above that access is invalid.
 
-Bất biến hữu ích khi duyệt mảng trong ngôn ngữ đánh số từ 0: **trước mỗi lần đọc `a[i]`, i phải nằm trong phạm vi phần tử được phép truy cập**.
+A helpful invariant when traversing arrays in 0-indexed languages: **before each read of `a[i]`, i must lie within the allowed element index range**.
 
-## 3. Tìm theo giá trị: chưa biết vị trí cần lấy
+## 3. Searching by Value: The Target Position Is Unknown
 
-### 3.1. “Tìm giá trị x” có thể mang nhiều nghĩa
+### 3.1. "Finding Value x" Can Mean Multiple Things
 
-Cho mảng:
+Given the array:
 
 ~~~text
-Chỉ số:      0   1   2   3   4   5
-Giá trị:     8   3   8   5   1   8
+Index:       0   1   2   3   4   5
+Value:       8   3   8   5   1   8
 ~~~
 
-Các câu hỏi khác nhau:
+Different questions:
 
-| Câu hỏi | Kết quả ví dụ | Thao tác cần làm |
+| Question | Example Result | Operation Needed |
 | --- | --- | --- |
-| `a[2]` là gì? | `8` | Lấy theo chỉ số đã biết |
-| Có giá trị `8` không? | `True` | Kiểm tra sự tồn tại |
-| Chỉ số đầu tiên có `8` là gì? | `0` | Tìm lần xuất hiện đầu |
-| Những chỉ số nào chứa `8`? | `[0, 2, 5]` | Tìm mọi lần xuất hiện |
-| Có bao nhiêu phần tử bằng `8`? | `3` | Đếm số lần xuất hiện |
-| Vị trí cuối cùng có `8` là gì? | `5` | Tìm lần xuất hiện cuối |
+| What is `a[2]`? | `8` | Fetch by known index |
+| Does value `8` exist? | `True` | Check existence |
+| What is the first index with `8`? | `0` | Find first occurrence |
+| Which indices contain `8`? | `[0, 2, 5]` | Find all occurrences |
+| How many elements equal `8`? | `3` | Count occurrences |
+| What is the last position with `8`? | `5` | Find last occurrence |
 
-Cùng một mảng nhưng **loại kết quả** và **khi nào thuật toán được dừng** sẽ khác nhau. Nếu cần chỉ biết *có hay không*, ta có thể dừng ngay khi gặp một giá trị trùng. Nếu cần *mọi vị trí*, thường phải xét toàn bộ mảng.
+On the same array, the **result type** and **when the algorithm may stop** differ. If you only need *yes or no*, you can stop as soon as one match is found. If you need *all positions*, you generally must inspect the entire array.
 
-### 3.2. Giá trị không quyết định được chỉ số
+### 3.2. Values Do Not Determine Indices
 
-Chẳng hạn:
+For example:
 
 ~~~python
 a = [8, 3, 8, 5, 1, 8]
@@ -154,15 +154,15 @@ assert a.index(8) == 0
 assert a.index(3) == 1
 ~~~
 
-Không có công thức tổng quát dạng “chỉ số bằng giá trị” hoặc “chỉ số bằng giá trị chia cho một hằng số” đối với một mảng tùy ý. Mảng có thể có **giá trị trùng lặp**, **giá trị âm**, chuỗi, đối tượng phức tạp và khoảng trống bất kỳ trong miền giá trị.
+There is no general formula like "index equals value" or "index equals value divided by a constant" for an arbitrary array. An array can contain **duplicate values**, **negative values**, strings, complex objects, and arbitrary gaps in the value domain.
 
-Ngay cả khi giá trị là số nguyên, việc lấy `a[x]` chỉ hỏi về **vị trí x**; nó không có nghĩa “hãy tìm phần tử có giá trị x”. Ngoại lệ chỉ xuất hiện khi bài toán cho thêm một bất biến đặc biệt, ví dụ mảng được thiết kế sao cho `a[i] == i`; không thể suy ra bất biến đó từ khái niệm mảng.
+Even when values are integers, reading `a[x]` asks about **position x**; it does not mean "find the element with value x". Exceptions arise only when the problem imposes an extra special invariant, such as an array constructed so that `a[i] == i`; such an invariant cannot be inferred from the definition of an array.
 
-## 4. Tìm kiếm tuyến tính trên mảng chưa sắp
+## 4. Linear Search on an Unsorted Array
 
-### 4.1. Thuật toán tìm phần tử đầu tiên
+### 4.1. Algorithm for Finding the First Occurrence
 
-**Tìm kiếm tuyến tính (linear search)** đi qua lần lượt các phần tử từ trái qua phải cho tới khi gặp giá trị cần tìm hoặc hết mảng.
+**Linear search** inspects elements sequentially from left to right until it encounters the target value or reaches the end of the array.
 
 ~~~python
 def find_first(values, target):
@@ -179,34 +179,34 @@ assert find_first(scores, 10) == -1
 assert find_first([], 9) == -1
 ~~~
 
-Hàm trả `-1` khi không tìm thấy, vì `-1` nằm ngoài miền **chỉ số không âm** 0..n−1 mà hàm quy ước trả về. Nếu dùng Python, hãy chú ý: `values[-1]` vốn là truy cập phần tử cuối, nên **không dùng trực tiếp `values[find_first(...)]` trước khi kiểm tra kết quả**.
+The function returns `-1` when not found, because `-1` lies outside the **non-negative index** domain 0..n−1 that the function specifies as its return convention. When using Python, watch out: `values[-1]` accesses the last element, so **do not use `values[find_first(...)]` directly before checking the return value**.
 
-Diễn tiến khi tìm giá trị 6:
+Trace when searching for value 6:
 
 ~~~text
-Mảng:       [7, 9, 6, 9, 8]
-Chỉ số:      0  1  2  3  4
-So sánh:    7? 9? 6?
-             x  x  ✓
-Kết quả: chỉ số 2, sau 3 phép so sánh.
+Array:       [7, 9, 6, 9, 8]
+Index:        0  1  2  3  4
+Compare:     7? 9? 6?
+              x  x  ✓
+Result: index 2, after 3 comparisons.
 ~~~
 
-Nếu giá trị cần tìm không có mặt, chẳng hạn 10, thuật toán phải kiểm tra đủ năm vị trí mới có thể kết luận không tìm thấy.
+If the target value is absent, such as 10, the algorithm must check all five positions before concluding it is not found.
 
-### 4.2. Độ phức tạp thời gian
+### 4.2. Time Complexity
 
-Gọi n là số phần tử của mảng.
+Let n be the number of elements in the array.
 
-- **Tốt nhất: O(1)** — phần tử đầu tiên đã khớp, chỉ cần một phép so sánh.
-- **Xấu nhất: O(n)** — phần tử ở cuối hoặc hoàn toàn không tồn tại, phải kiểm tra n phần tử.
-- **Trung bình: O(n)** dưới giả định thông dụng rằng vị trí cần tìm phân bố tương đối đều trên n vị trí. Nếu đích xuất hiện đúng một lần với vị trí đồng đều, số phép so sánh trung bình là \((n+1)/2\).
-- **Bộ nhớ phụ: O(1)** — chỉ cần chỉ số và một số biến tạm, ngoài bộ nhớ đầu vào.
+- **Best case: O(1)** — the first element matches, requiring only one comparison.
+- **Worst case: O(n)** — the element is at the end or completely absent, requiring checking all n elements.
+- **Average case: O(n)** under the standard assumption that the target position is roughly uniformly distributed across the n positions. If the target appears once at a uniformly random position, the average number of comparisons is \((n+1)/2\).
+- **Auxiliary space: O(1)** — only an index and a few temporary variables, beyond the input array.
 
-Những kết luận trên xét **chi phí so sánh một phần tử với target là O(1)**. Với so sánh chuỗi dài hay đối tượng có phép `==` phức tạp, chi phí mỗi lần so sánh còn phụ thuộc kích thước và quy tắc của giá trị.
+These conclusions treat **the cost of comparing an element with target as O(1)**. For comparing long strings or objects with complex `==` operators, the cost per comparison also depends on the value's size and rules.
 
-### 4.3. Nếu cần tất cả vị trí hoặc số lần xuất hiện
+### 4.3. When All Positions or Occurrence Counts Are Needed
 
-Một lần xuất hiện đầu tiên không đồng nghĩa chỉ có một lần xuất hiện:
+A first occurrence does not imply a unique occurrence:
 
 ~~~python
 def find_all(values, target):
@@ -223,59 +223,59 @@ assert find_all(values, 9) == []
 assert sum(value == 8 for value in values) == 3
 ~~~
 
-Hàm `find_all` **luôn duyệt toàn bộ mảng O(n)**, và trả về k vị trí nên cần **O(k)** bộ nhớ cho kết quả. Trong trường hợp mọi phần tử đều khớp, k = n và bộ nhớ kết quả là O(n). Nếu chỉ cần đếm, ta có thể duyệt với một biến đếm O(1) bộ nhớ phụ.
+The function `find_all` **always scans the entire array in O(n)**, and returns k positions so it requires **O(k)** space for the output. In the case where every element matches, k = n and output space is O(n). If only a count is needed, you can scan with a counter in O(1) auxiliary space.
 
-### 4.4. Bất biến vòng lặp của tìm kiếm tuyến tính
+### 4.4. Loop Invariant of Linear Search
 
-Tại đầu vòng lặp có chỉ số i trong hàm `find_first`, ta đã kiểm tra mọi vị trí từ 0 tới i−1 và chưa gặp giá trị cần tìm. Đây là **bất biến vòng lặp**.
+At the start of the loop iteration at index i in `find_first`, every position from 0 through i−1 has been checked and none equaled the target. This is the **loop invariant**.
 
-- **Khởi tạo:** trước lần đầu, i = 0; chưa có phần tử nào cần chứng minh.
-- **Duy trì:** nếu `a[i]` không bằng target, vùng đã kiểm tra được mở rộng thêm phần tử i mà vẫn không chứa target.
-- **Kết thúc:** nếu gặp target thì i là **chỉ số khớp đầu tiên**; nếu hết mảng thì không có chỉ số nào khớp.
+- **Initialization:** before the first iteration, i = 0; there are no elements to prove yet.
+- **Maintenance:** if `a[i]` does not equal target, the checked prefix grows to include element i while still not containing target.
+- **Termination:** if target is encountered, i is the **first matching index**; if the array ends, no index matches.
 
-Bất biến giải thích **tính đúng đắn**, trong khi Big-O giải thích **chi phí**. Một thuật toán nhanh nhưng trả vị trí sai khi có giá trị trùng vẫn không giải quyết đúng yêu cầu.
+The invariant explains **correctness**, whereas Big-O explains **cost**. A fast algorithm that returns the wrong position when duplicates exist still fails the specification.
 
-## 5. Giới hạn căn bản khi mảng không sắp và không có chỉ mục
+## 5. Fundamental Limits When an Array Is Unsorted and Unindexed
 
-Giả sử mảng chưa sắp chứa n giá trị, và thuật toán chỉ có thể kiểm tra một giá trị tại một vị trí mỗi lần. Nếu chưa xem vị trí cuối cùng, liệu có thể khẳng định chắc chắn rằng **không có target**?
+Suppose an unsorted array holds n values, and an algorithm can inspect only one position's value at a time. Without looking at the last position, can it guarantee with certainty that **target is absent**?
 
-Không. Vị trí chưa xem có thể chứa target. Hai mảng có thể giống hệt nhau ở mọi vị trí thuật toán đã kiểm tra nhưng khác nhau tại đúng một vị trí chưa kiểm tra — một mảng có target, mảng còn lại không. Vì vậy, để trả lời đúng trong trường hợp xấu nhất, thuật toán tra sự tồn tại bằng phép so sánh giá trị phải kiểm tra **Ω(n)** phần tử trên dữ liệu chưa có cấu trúc hỗ trợ thêm.
+No. The uninspected position might hold target. Two arrays can be identical at every position the algorithm inspected yet differ at that single uninspected position—one containing target, the other not. Therefore, to answer accurately in the worst case, any existence-checking algorithm using value comparisons must inspect **Ω(n)** elements on data without additional supporting structure.
 
-Đó là lý do tìm kiếm tuyến tính có O(n) trường hợp xấu nhất và về mặt bậc tăng trưởng là **tối ưu trong mô hình này**. Mảng hỗ trợ lấy phần tử bất kỳ trong O(1) **không** khiến việc tìm một phần tử *không biết vị trí* trở thành O(1).
+That is why linear search has O(n) worst-case time and, in order of growth, is **optimal in this model**. The fact that an array supports O(1) arbitrary-index reads does **not** make searching for an element of *unknown position* O(1).
 
-Các giả định của kết luận phải được nói rõ:
+The assumptions behind this conclusion must be stated explicitly:
 
-- **Không có thứ tự đã biết:** nếu mảng được sắp theo tiêu chí phù hợp, có thể loại bỏ nhiều vị trí sau mỗi phép so sánh.
-- **Không có chỉ mục phụ:** nếu đã xây dựng map từ giá trị/khóa sang vị trí, có thể tra cứu mà không quét toàn bộ mảng mỗi lần.
-- **Không có thông tin đặc biệt về dữ liệu:** một miền giá trị nhỏ, vị trí suy ra từ công thức, hoặc thông tin phân bố đáng tin cậy có thể tạo phương án riêng.
-- **Không tiền xử lý:** sắp xếp hoặc xây chỉ mục đều phải trả chi phí xây dựng, bộ nhớ và duy trì khi cập nhật.
+- **No known order:** if the array is sorted by an appropriate criterion, many positions can be eliminated after each comparison.
+- **No secondary index:** if a map from value/key to positions has already been built, lookups can avoid scanning the entire array each time.
+- **No special information about the data:** a small value domain, positions derivable by formula, or reliable distribution properties can enable specialized approaches.
+- **No preprocessing:** sorting or indexing must still pay construction, memory, and update-maintenance costs.
 
-Một giới hạn hữu ích khác là **chi phí đầu ra**: nếu có k vị trí khớp và cần trả đủ k vị trí, riêng việc tạo k kết quả đã cần ít nhất **Ω(k)** thời gian, dù tìm kiếm đã được hỗ trợ bằng chỉ mục.
+Another useful lower bound is **output cost**: if k positions match and all k positions must be returned, merely producing the k results requires at least **Ω(k)** time, even if search is index-assisted.
 
-## 6. Khi mảng đã sắp xếp: tìm kiếm nhị phân
+## 6. When the Array Is Sorted: Binary Search
 
-### 6.1. Tiền điều kiện
+### 6.1. Preconditions
 
-**Tìm kiếm nhị phân (binary search)** tận dụng thứ tự để liên tục loại bỏ khoảng một nửa vị trí. Với mảng tăng dần, so sánh target với phần tử giữa cho phép quyết định tiếp tục ở nửa trái hay nửa phải.
+**Binary search** exploits order to repeatedly eliminate roughly half of the remaining positions. On an ascending array, comparing target with the middle element determines whether to continue in the left half or right half.
 
 ~~~text
-Mảng tăng dần: [2, 4, 7, 9, 13, 18, 22, 27, 31]
-Chỉ số:        0  1  2  3   4   5   6   7   8
+Ascending array: [2, 4, 7, 9, 13, 18, 22, 27, 31]
+Index:            0  1  2  3   4   5   6   7   8
 
-Tìm 22:
-- Giữa chỉ số 4: 13 < 22  -> bỏ 0..4
-- Giữa chỉ số 6: 22 == 22 -> tìm thấy tại 6
+Find 22:
+- Middle index 4: 13 < 22  -> discard 0..4
+- Middle index 6: 22 == 22 -> found at 6
 ~~~
 
-Điều kiện không chỉ là “mảng có vẻ tăng”. **Toàn bộ đoạn đang tìm phải được sắp đúng theo cùng quan hệ so sánh dùng trong thuật toán**. Nếu dữ liệu chưa sắp hoặc bị cập nhật làm sai thứ tự, kết quả có thể sai dù mã vẫn chạy.
+The condition is not merely "the array looks increasing". **The entire segment being searched must be strictly ordered under the exact same comparison relation used by the algorithm**. If the data is unsorted or an update breaks the order, results can be wrong even though the code runs without error.
 
-### 6.2. Cài đặt trả về chỉ số đầu tiên
+### 6.2. Implementation Returning the First Index
 
-Bản cài dưới đây dùng khoảng tìm nửa mở `[left, right)` và tìm **vị trí đầu tiên có giá trị không nhỏ hơn target** (lower bound). Cách này xử lý trường hợp trùng lặp rõ ràng.
+The implementation below uses the half-open search range `[left, right)` and finds the **first position with value at least target** (lower bound). This handles duplicates cleanly.
 
 ~~~python
 def lower_bound(values, target):
-    """Điều kiện: values đã được sắp theo thứ tự tăng dần."""
+    """Precondition: values is sorted in ascending order."""
     left, right = 0, len(values)
 
     while left < right:
@@ -305,13 +305,13 @@ assert find_first_sorted(a, 10) == -1
 assert lower_bound(a, 10) == 7
 ~~~
 
-Tại mỗi bước, khoảng chưa loại trừ thu hẹp xấp xỉ một nửa, nên thời gian tìm **O(log n)**; thuật toán dùng một số biến chỉ số nên bộ nhớ phụ **O(1)**. Với n = 1.000.000, số lần thu hẹp khoảng có bậc khoảng 20 thay vì có thể phải so sánh một triệu phần tử trong quét tuyến tính. Đây chỉ là so sánh số bước theo mô hình, không phải cam kết thời gian chạy thực tế.
+In each step, the uneliminated interval shrinks by roughly half, so search time is **O(log n)**; the algorithm uses only a few index variables, so auxiliary space is **O(1)**. For n = 1,000,000, the number of interval halvings is on the order of 20 rather than potentially comparing a million elements in a linear scan. This compares operation counts under the model, not a guarantee of wall-clock runtime.
 
-**Bất biến cơ bản của `lower_bound`:** mọi vị trí trước `left` có giá trị nhỏ hơn target; mọi vị trí từ `right` trở đi có giá trị không nhỏ hơn target. Khi `left == right`, đó là vị trí chèn đầu tiên giữ thứ tự tăng dần. Vị trí này **có thể bằng n**, tức nằm ngay sau cuối mảng; phải kiểm tra phạm vi trước khi truy cập.
+**Core invariant of `lower_bound`:** every position before `left` has a value strictly less than target; every position from `right` onward has a value greater than or equal to target. When `left == right`, that is the first insertion position preserving ascending order. This position **may equal n**, i.e., immediately past the end of the array; check bounds before accessing.
 
-### 6.3. Dùng thư viện Python `bisect`
+### 6.3. Using Python's `bisect` Module
 
-Python có thư viện chuẩn `bisect` cho mảng đã sắp:
+Python provides the standard library module `bisect` for sorted arrays:
 
 ~~~python
 from bisect import bisect_left, bisect_right
@@ -329,27 +329,27 @@ assert i == 4
 assert i < len(a) and a[i] != 5
 ~~~
 
-Hai hàm xác định khoảng nửa mở `[left, right)` chứa các phần tử bằng target trong mảng được sắp phù hợp. Việc xác định hai biên cần **O(log n)** phép so sánh; nếu cần **trả về k phần tử** hoặc tạo một lát cắt `a[left:right]`, chi phí xuất/sao chép k phần tử còn thêm **O(k)** thời gian và bộ nhớ.
+These two functions identify the half-open interval `[left, right)` containing elements equal to target in an appropriately sorted array. Finding the two boundaries takes **O(log n)** comparisons; if you need to **return k elements** or create a slice `a[left:right]`, outputting/copying those k elements adds **O(k)** time and space.
 
-Các phép `bisect` không tự kiểm tra mảng đã sắp hay chưa. `bisect_left` cũng có thể trả một vị trí chèn hợp lệ dù target không xuất hiện — vì vậy kiểm tra `i < len(a) and a[i] == target` trước khi khẳng định đã tìm thấy.
+The `bisect` functions do not check whether the array is sorted. `bisect_left` can also return a valid insertion position even when target is absent—so check `i < len(a) and a[i] == target` before concluding it was found.
 
-### 6.4. Chi phí tạo và duy trì thứ tự
+### 6.4. Cost of Creating and Maintaining Order
 
-Nếu mảng chưa sắp, chỉ để tìm một giá trị duy nhất, việc sắp xếp trước thường không đáng:
+If an array is unsorted and you only need to look up a single value, sorting beforehand is usually not worthwhile:
 
-- **Sắp xếp bằng thuật toán so sánh thông dụng:** O(n log n).
-- **Một lượt tìm kiếm nhị phân sau sắp xếp:** O(log n).
-- **Tìm tuyến tính ngay trên mảng chưa sắp:** O(n).
+- **Sorting with standard comparison algorithms:** O(n log n).
+- **One binary search after sorting:** O(log n).
+- **Linear search directly on the unsorted array:** O(n).
 
-Do đó, `sort + binary search` có tổng thời gian thường là **O(n log n)** cho một truy vấn, tệ hơn về bậc so với một lượt quét O(n). Sắp xếp trở nên hợp lý hơn khi **có nhiều truy vấn lặp lại** và có thể tái sử dụng trạng thái đã sắp.
+Thus, `sort + binary search` typically takes **O(n log n)** total time for a single query, asymptotically worse than one O(n) scan. Sorting becomes worthwhile when **there are many repeated queries** and the sorted state can be reused.
 
-Với một mảng đã sắp, **chèn hoặc xóa tại vị trí bất kỳ** vẫn có thể tốn O(n) do phải dịch phần tử; tìm được vị trí chèn bằng O(log n) không loại bỏ chi phí dịch chuyển. Một cấu trúc khác như **cây tìm kiếm cân bằng** có thể hỗ trợ tra và cập nhật theo khóa O(log n) trong trường hợp xấu nhất, nhưng không còn cùng lợi thế truy cập trực tiếp phần tử thứ i như mảng nếu cây không được tăng cường thông tin thứ hạng.
+Even on a sorted array, **inserting or deleting at an arbitrary position** can still take O(n) due to shifting elements; finding the insertion position in O(log n) does not eliminate shifting cost. Another structure like a **balanced search tree** can support key lookups and updates in O(log n) worst-case time, though it lacks the same direct access to the i-th element as an array unless augmented with rank/order-statistic information.
 
-## 7. Dùng chỉ mục theo giá trị hoặc khóa để tra nhanh
+## 7. Using Value or Key Indexing for Fast Lookups
 
-### 7.1. Một map có thể dẫn từ giá trị tới vị trí
+### 7.1. A Map Can Lead from Values to Positions
 
-Nếu một tập dữ liệu ít thay đổi nhưng nhiều lần hỏi “giá trị x nằm ở đâu?”, ta có thể xây **chỉ mục phụ**:
+If a dataset changes infrequently yet repeatedly asks "where is value x located?", we can build a **secondary index**:
 
 ~~~python
 def build_positions_index(values):
@@ -369,18 +369,18 @@ assert positions.get("stack", []) == []
 assert positions["heap"] == [2]
 ~~~
 
-Chỉ mục dùng dictionary Python để ánh xạ mỗi **giá trị có thể băm** tới danh sách các vị trí xuất hiện. Với n phần tử:
+The index uses a Python dictionary to map each **hashable value** to a list of positions where it appears. For n elements:
 
-- Xây chỉ mục: **O(n) kỳ vọng** cho n thao tác hash/map và thêm cuối danh sách, giả định tính hash/so sánh khóa O(1) trung bình.
-- Bộ nhớ bổ sung: **O(n)** để giữ các vị trí và cấu trúc map.
-- Tra danh sách vị trí ứng với một giá trị: **O(1) kỳ vọng** để lấy tham chiếu tới danh sách; đọc hoặc xuất k vị trí có thêm **O(k)** thời gian.
-- Trường hợp xấu nhất của bảng băm có thể cao hơn do va chạm, tái băm hoặc hash/so sánh đắt đỏ.
+- Building the index: **expected O(n)** for n hash/map operations and list appends, assuming O(1) average hashing/key comparison.
+- Auxiliary space: **O(n)** to store positions and map structure.
+- Looking up the position list for a value: **expected O(1)** to fetch a reference to the list; reading or outputting k positions takes an extra **O(k)** time.
+- Hash table worst case can be higher due to collisions, rehashing, or expensive hashing/comparisons.
 
-Chỉ mục trên **không áp dụng trực tiếp cho giá trị không băm được** như `list` khi dùng chúng làm khóa dictionary trong Python. Cần chọn khóa được chuẩn hóa/biểu diễn phù hợp, hoặc dùng một phương pháp tìm kiếm khác.
+The index above **does not apply directly to unhashable values** such as `list` when used as Python dictionary keys. You must choose a normalized/hashable key representation, or use a different search method.
 
-### 7.2. Cập nhật mảng có thể làm chỉ mục sai
+### 7.2. Array Updates Can Make the Index Stale
 
-Chỉ mục vị trí phải luôn khớp mảng. Ví dụ:
+A positional index must always stay consistent with the array. For example:
 
 ~~~python
 a = ["cây", "mảng", "heap", "mảng"]
@@ -389,7 +389,7 @@ assert positions["heap"] == [2]
 
 a.insert(0, "stack")
 
-# Không được dùng positions cũ để kết luận.
+# Do not use the old positions index to draw conclusions.
 assert a[2] == "mảng"
 assert a[3] == "heap"
 
@@ -397,49 +397,49 @@ positions = build_positions_index(a)
 assert positions["heap"] == [3]
 ~~~
 
-Chèn ở đầu làm **mọi chỉ số cũ dịch sang phải một vị trí**, nên map `value -> [indices]` đã cũ. Xóa, sắp xếp lại hoặc thay giá trị cũng phải có quy tắc đồng bộ rõ ràng.
+Inserting at the front **shifts every old index right by one**, making the `value -> [indices]` map stale. Deletions, re-sorting, or value replacements must likewise have clear synchronization rules.
 
-Nếu hệ thống cần tra bằng **ID bền vững**, thường hợp lý hơn khi dùng map `id -> record` và mảng chứa thứ tự các ID. Khi đó ID gắn với bản ghi, còn chỉ số phản ánh vị trí hiện tại trong danh sách. Tuy nhiên, xóa một ID khỏi mảng thứ tự vẫn thường là O(n); không có cấu trúc nào giải quyết mọi nhu cầu miễn phí.
+If a system needs lookups by a **persistent ID**, it is often cleaner to keep an `id -> record` map alongside an array holding the ordering of IDs. Then the ID stays attached to the record while the array index reflects the current list position. However, removing an ID from the ordering array is still typically O(n); no structure gives everything for free.
 
-### 7.3. Lúc nào dùng chỉ mục?
+### 7.3. When Should You Use an Index?
 
-Hãy xét ba yếu tố:
+Consider three factors:
 
-1. **Số truy vấn:** nếu chỉ tra một hai lần, quét tuyến tính O(n) thường đơn giản và đủ tốt.
-2. **Cập nhật dữ liệu:** nếu liên tục chèn đầu, xóa giữa, đổi thứ tự, chỉ mục vị trí dễ tốn công duy trì.
-3. **Bộ nhớ:** lưu thêm map và danh sách vị trí cần O(n) bộ nhớ phụ, chưa kể metadata của bảng băm.
+1. **Number of queries:** if you only look up once or twice, an O(n) linear scan is simple and usually sufficient.
+2. **Data updates:** if you constantly insert at the front, delete in the middle, or reorder, a positional index becomes expensive to maintain.
+3. **Memory:** storing an extra map and position lists requires O(n) auxiliary space, not counting hash table metadata.
 
-Với một mảng tĩnh tra lặp lại nhiều lần, chi phí xây chỉ mục có thể được bù lại. Với một tập dữ liệu thay đổi liên tục, cần đo chi phí xây lại hoặc cập nhật chỉ mục, không chỉ xem thời gian tra cứu.
+For a static array queried repeatedly, index construction cost can pay off. For a dataset changing continuously, measure the cost of rebuilding or updating the index, not just lookup time.
 
-## 8. Bảng đối chiếu thao tác và chi phí
+## 8. Operation and Cost Comparison Table
 
-| Thao tác trên n phần tử | Tiền điều kiện | Thời gian | Bộ nhớ bổ sung | Ghi chú |
+| Operation on n Elements | Precondition | Time | Auxiliary Space | Notes |
 | --- | --- | --- | --- | --- |
-| Đọc `a[i]` | Chỉ số hợp lệ, cấu trúc hỗ trợ random access | **O(1)** | **O(1)** | Đã biết vị trí |
-| Ghi `a[i] = x` | Chỉ số hợp lệ | **O(1)** | **O(1)** | Không tính chi phí sao chép đối tượng lớn tùy ngôn ngữ |
-| Tìm lần đầu bằng quét tuyến tính | Không cần sắp xếp | **O(1)** tốt nhất; **O(n)** xấu nhất | **O(1)** | Dừng khi gặp phần tử khớp |
-| Kiểm tra không tồn tại bằng quét | Không có chỉ mục/thông tin khác | **O(n)** | **O(1)** | Thường phải xem mọi phần tử |
-| Tìm tất cả k vị trí bằng quét | Không cần sắp xếp | **O(n)** | **O(k)** cho kết quả | Có thể có k = 0 hoặc k = n |
-| Tìm bằng tìm kiếm nhị phân | Mảng đã sắp đúng thứ tự | **O(log n)** | **O(1)** khi cài đặt lặp | Với phần tử trùng, chọn quy tắc lấy biên |
-| Xuất k giá trị bằng hai biên nhị phân | Mảng đã sắp | **O(log n + k)** | **O(k)** nếu tạo bản sao kết quả | Biên tìm bằng nhị phân, sau đó xuất kết quả |
-| Sắp xếp rồi tìm một lần | Mảng chưa sắp | **O(n log n)** thường gặp | Tùy thuật toán/thư viện sắp xếp | Không thể chỉ tính riêng O(log n) |
-| Tạo map giá trị → vị trí | Khóa có thể băm phù hợp | **O(n)** kỳ vọng | **O(n)** | Chi phí tiền xử lý |
-| Tra map đã xây | Chỉ mục còn đồng bộ | **O(1)** kỳ vọng cho truy cập mục | **O(1)** cho thao tác tra | Nếu trả k vị trí thì còn chi phí xuất k |
-| Chèn/xóa đầu hoặc giữa mảng động | Không yêu cầu sắp | **O(n)** trường hợp xấu nhất | Thường **O(1)** phụ trợ ngoài tái cấp phát | Phải dịch phần tử, làm đổi chỉ số |
+| Read `a[i]` | Valid index, structure supports random access | **O(1)** | **O(1)** | Position already known |
+| Write `a[i] = x` | Valid index | **O(1)** | **O(1)** | Excludes large-object copy costs depending on language |
+| Find first via linear scan | No sorting required | **O(1)** best; **O(n)** worst | **O(1)** | Stops at first match |
+| Verify absence via scan | No index/other info | **O(n)** | **O(1)** | Usually must inspect every element |
+| Find all k positions via scan | No sorting required | **O(n)** | **O(k)** for output | k can be 0 or n |
+| Find via binary search | Array sorted in right order | **O(log n)** | **O(1)** when iterative | With duplicates, pick boundary rule |
+| Output k values via two binary bounds | Array sorted | **O(log n + k)** | **O(k)** if copying result | Bounds found via binary search, then output |
+| Sort then search once | Unsorted array | **O(n log n)** typical | Depends on sort algorithm/library | Cannot count only O(log n) |
+| Build value → positions map | Appropriately hashable keys | **O(n)** expected | **O(n)** | Preprocessing cost |
+| Lookup in built map | Index still in sync | **O(1)** expected for entry access | **O(1)** for lookup | Returning k positions adds O(k) output cost |
+| Insert/delete at front or middle of dynamic array | No sorting required | **O(n)** worst case | Usually **O(1)** aux besides reallocation | Must shift elements, altering indices |
 
-**Lưu ý đọc bảng:** thời gian được tính trong mô hình phổ biến với truy cập/chỉ số, hash và so sánh giá trị có chi phí cơ bản hợp lý. Khi mỗi giá trị là một chuỗi rất dài hoặc một đối tượng so sánh phức tạp, phải cộng thêm chi phí của phép so sánh. Các ký hiệu Big-O phân biệt **trường hợp tốt nhất**, **trường hợp xấu nhất**, **kỳ vọng** và **khấu hao**; không được đánh đồng chúng.
+**Note on reading the table:** times are measured in the standard model where indexing, hashing, and value comparison have reasonable unit cost. When each value is a very long string or complexly compared object, comparison cost must be added. Big-O notations distinguish **best case**, **worst case**, **expected**, and **amortized** bounds; do not conflate them.
 
-## 9. Các giới hạn thực tế khi so sánh giá trị
+## 9. Practical Limits When Comparing Values
 
-### 9.1. Giá trị trùng lặp
+### 9.1. Duplicate Values
 
-Một mảng có thể chứa nhiều giá trị bằng nhau. Nếu đề bài yêu cầu **vị trí đầu tiên**, hãy duyệt từ trái sang phải hoặc dùng `bisect_left` trên mảng sắp. Nếu yêu cầu **vị trí cuối**, tìm biên phải hoặc duyệt từ phải sang trái. Nếu cần **tất cả**, không được dừng ở lần khớp đầu.
+An array may contain multiple equal values. If the problem asks for the **first position**, scan left-to-right or use `bisect_left` on a sorted array. If it asks for the **last position**, find the right boundary or scan right-to-left. If **all** are needed, do not stop at the first match.
 
-Sắp xếp có thể làm thay đổi các chỉ số gốc. Nếu cần trả vị trí trong **mảng ban đầu**, hãy lưu kèm vị trí gốc trước khi sắp, hoặc xây chỉ mục phù hợp. Chỉ số sau sắp xếp không phải chỉ số trước sắp xếp.
+Sorting can alter original indices. If you must return positions in the **original array**, store original indices alongside elements before sorting, or build an appropriate index. Post-sort indices are not pre-sort indices.
 
-### 9.2. Kiểu so sánh và khóa tra cứu
+### 9.2. Comparison Semantics and Lookup Keys
 
-Trong Python, `==` do kiểu dữ liệu định nghĩa. Hai đối tượng khác nhau vẫn có thể so sánh bằng nhau theo nội dung. Nếu bài toán hỏi “cùng một đối tượng hay không”, câu hỏi đó khác với tìm `value == target`.
+In Python, `==` is defined by the data type. Two distinct objects can still compare equal by content. If a problem asks "is it the exact same object?", that differs from checking `value == target`.
 
 ~~~python
 a = [[1, 2], [3, 4]]
@@ -449,36 +449,36 @@ assert a[0] == target
 assert a[0] is not target
 ~~~
 
-Ở hệ thống sản phẩm, “tìm sản phẩm có ID 42” và “tìm sản phẩm có tên 'Bút'” cũng khác nhau: ID có thể duy nhất, còn tên có thể trùng. Chọn rõ **khóa nào** dùng để tìm; nếu khóa không duy nhất, thuật toán phải quyết định trả một hay nhiều bản ghi.
+In a product system, "find product with ID 42" and "find product named 'Pen'" also differ: IDs may be unique, whereas names can collide. Choose clearly **which key** is searched; if the key is non-unique, the algorithm must specify whether it returns one or multiple records.
 
-### 9.3. Số thực và giá trị đặc biệt
+### 9.3. Floating-Point Numbers and Special Values
 
-Với số thực dấu phẩy động, một số phép tính có sai số biểu diễn:
+With floating-point numbers, some arithmetic operations have representation rounding error:
 
 ~~~python
 x = 0.1 + 0.2
 assert x != 0.3
 ~~~
 
-Nếu bài toán yêu cầu “gần bằng” theo một **ngưỡng sai số**, phép so sánh phải được thiết kế riêng. Không nên dùng tìm kiếm nhị phân hay hash map dựa trên quan hệ bằng nhau thông thường rồi mặc định rằng nó giải quyết bài toán gần bằng.
+If a problem requires "approximately equal" within a **tolerance threshold**, the comparison must be designed explicitly. Do not use binary search or a hash map built on exact equality and assume it solves approximate matching.
 
-Giá trị `NaN` còn đặc biệt hơn: theo IEEE 754, phép so sánh bằng giữa NaN và chính nó cho kết quả sai. Vì vậy, nếu dữ liệu có NaN, cần nêu chính sách nhận diện riêng, ví dụ dùng `math.isnan`, và định nghĩa cách sắp xếp nếu muốn tìm nhị phân. Điều kiện “đã sắp” phải được hiểu theo **quan hệ thứ tự nhất quán** mà thuật toán thực sự dùng.
+`NaN` values are even subtler: under IEEE 754, equality comparison between NaN and itself evaluates to false. Thus, if data may contain NaN, state a specific detection policy—such as using `math.isnan`—and define an ordering if binary search is used. "Sorted" must be understood with respect to the **consistent ordering relation** the algorithm actually uses.
 
-### 9.4. Dữ liệu đến từ đĩa hoặc mạng
+### 9.4. Data Coming from Disk or Network
 
-Nếu mảng thực tế là một cột cơ sở dữ liệu, tệp trên đĩa hoặc vùng nhớ ngoài RAM, phép lấy `a[i]` có thể phát sinh I/O, tải trang nhớ hoặc lời gọi dịch vụ. Khi đó chi phí thực tế phụ thuộc cơ chế lưu trữ và bộ đệm, không chỉ số bước thuật toán trong RAM. Big-O O(1) cho một phép truy cập mảng **không** chứng minh thời gian phản hồi thực tế luôn cố định.
+If the array is actually a database column, a disk file, or out-of-RAM storage, fetching `a[i]` may trigger I/O, page faults, or service calls. Then real cost depends on storage and buffering mechanics, not just RAM step counts. An O(1) Big-O bound for array access does **not** prove constant wall-clock latency.
 
-Mặt khác, quét tuần tự O(n) trên mảng liên tiếp đôi khi có lợi thế về tính cục bộ bộ nhớ/cache; tra một bảng băm O(1) kỳ vọng vẫn có thể phải truy cập một số vị trí rời rạc. Không nên chọn cấu trúc chỉ dựa vào ký hiệu Big-O, nhất là với dữ liệu nhỏ hoặc thao tác xảy ra ít.
+Conversely, an O(n) sequential scan over a contiguous array sometimes benefits from memory/cache locality; an expected O(1) hash table lookup may still touch scattered memory locations. Do not choose a structure solely from Big-O notation, especially for small datasets or infrequent operations.
 
-## 10. Tình huống thực tế: danh sách bài học trong nền tảng học tập
+## 10. Real-World Scenario: Lesson List on a Learning Platform
 
-Một nền tảng có 100.000 bài học. Mỗi bài có `lesson_id`, `title` và `duration`. Giao diện cần lấy bài ở vị trí thứ i trong một danh sách hiển thị; API cần mở bài theo ID; người dùng còn muốn tìm bài có tiêu đề nhất định.
+A platform has 100,000 lessons. Each lesson has `lesson_id`, `title`, and `duration`. The UI needs to fetch the i-th lesson in a display list; the API needs to open a lesson by ID; users also want to search for lessons with a specific title.
 
-**Yêu cầu A — đọc bài thứ i theo thứ tự hiển thị.** Mảng chứa các ID trong thứ tự hiển thị cho phép lấy ID ở `order[i]` O(1), với i hợp lệ. Nếu nội dung bản ghi lưu ở map ID → bài học, bước tra tiếp có chi phí O(1) kỳ vọng.
+**Requirement A — Read the i-th lesson in display order.** An array holding IDs in display order lets you get the ID at `order[i]` in O(1) for valid i. If record contents live in an ID → lesson map, the follow-up lookup has expected O(1) cost.
 
-**Yêu cầu B — mở bài theo ID.** Không nên quét mảng 100.000 phần tử mỗi lần mở nếu hệ thống truy cập ID rất thường xuyên. Có thể dùng bảng băm `by_id` để tra ID O(1) kỳ vọng, với chi phí xây dựng và bộ nhớ phụ.
+**Requirement B — Open a lesson by ID.** You should not scan a 100,000-element array on every open if ID lookups are frequent. A hash table `by_id` can look up IDs in expected O(1), trading construction cost and auxiliary space.
 
-**Yêu cầu C — tìm theo tiêu đề.** Nếu tiêu đề trùng nhau, `title -> one_id` có nguy cơ ghi đè dữ liệu. Cần xác định có trả **danh sách ID** hoặc dùng một chỉ mục tìm kiếm phù hợp với tiêu chí như khớp chính xác, tiền tố hoặc tìm kiếm toàn văn. Mỗi loại truy vấn yêu cầu cơ chế khác nhau.
+**Requirement C — Search by title.** If titles can duplicate, `title -> one_id` risks overwriting entries. Decide whether to return a **list of IDs** or use a search index suited to exact match, prefix, or full-text queries. Each query kind requires a different mechanism.
 
 ~~~python
 lessons = [
@@ -487,11 +487,11 @@ lessons = [
     {"id": "DS-003", "title": "Mảng", "duration": 45},
 ]
 
-# Một mảng giữ thứ tự hiển thị; map hỗ trợ tra nhanh theo ID.
+# An array preserves display order; a map supports fast lookup by ID.
 order = [lesson["id"] for lesson in lessons]
 by_id = {lesson["id"]: lesson for lesson in lessons}
 
-# Chỉ mục khác phục vụ tìm chính xác theo title (có thể trùng).
+# Another index serves exact lookup by title (which may duplicate).
 by_title = {}
 for lesson in lessons:
     by_title.setdefault(lesson["title"], []).append(lesson["id"])
@@ -501,80 +501,80 @@ assert by_id["DS-003"]["duration"] == 45
 assert by_title["Mảng"] == ["DS-001", "DS-003"]
 ~~~
 
-**Bất biến khi cập nhật:**
+**Invariants under updates:**
 
-1. Mỗi ID trong `order` phải có bản ghi tương ứng trong `by_id`.
-2. ID duy nhất trong `by_id` phải xác định đúng một bài.
-3. Các danh sách trong `by_title` phải phản ánh đúng tiêu đề hiện tại của các bản ghi.
-4. Nếu cần tránh ID xuất hiện nhiều lần trong thứ tự hiển thị, `order` cũng phải duy trì tính duy nhất.
-5. Khi thêm, xóa, đổi tiêu đề hay sắp thứ tự, cần cập nhật đồng bộ những chỉ mục liên quan.
+1. Every ID in `order` must have a corresponding record in `by_id`.
+2. Each unique ID in `by_id` must identify exactly one lesson.
+3. The lists in `by_title` must reflect the current titles of the records.
+4. If duplicate IDs in display order must be prevented, `order` must also maintain uniqueness.
+5. When adding, deleting, renaming, or reordering, all related indices must be updated in sync.
 
-Mô hình nhiều chỉ mục này phù hợp khi có các **kiểu truy cập khác nhau**. Tuy nhiên, việc tạo thêm chỉ mục làm tăng bộ nhớ và chi phí cập nhật. Nếu chỉ có vài chục bài và ít yêu cầu tra cứu, mảng cùng tìm kiếm tuyến tính có thể đơn giản hơn đáng kể.
+This multi-index pattern fits when there are **distinct access patterns**. However, adding indices increases memory usage and update cost. With only a few dozen lessons and rare lookups, an array with linear search can be significantly simpler.
 
-## 11. Quy trình chọn phương án tìm kiếm
+## 11. Workflow for Choosing a Search Strategy
 
-Hãy trả lời các câu hỏi theo thứ tự:
+Answer these questions in order:
 
-1. **Đầu vào đã cho chỉ số hay chỉ cho giá trị?** Nếu đã biết chỉ số hợp lệ, lấy `a[i]` O(1). Nếu chỉ có giá trị, cần thuật toán tìm.
-2. **Mảng có thứ tự đáng tin cậy không?** Nếu không, quét tuyến tính là đáp án cơ bản. Nếu có, cân nhắc tìm kiếm nhị phân.
-3. **Cần một kết quả hay toàn bộ kết quả?** Có giá trị trùng thì “trả chỉ số đầu tiên” khác “trả mọi chỉ số”.
-4. **Bao nhiêu lần tìm, bao nhiêu lần cập nhật?** Nhiều tìm kiếm trên dữ liệu ít đổi có thể bù cho tiền xử lý sắp xếp hoặc xây map; dữ liệu thay đổi thường xuyên có thể làm chỉ mục tốn công đồng bộ.
-5. **Giới hạn bộ nhớ là gì?** Tìm tuyến tính không cần cấu trúc phụ lớn; chỉ mục hash cần thêm O(n) bộ nhớ.
-6. **Khóa có tính chất nào?** Khóa băm được, khóa có thứ tự toàn phần, khóa có thể trùng, hay yêu cầu so sánh gần bằng? Phương pháp phải thỏa đúng quan hệ so sánh.
-7. **Kết quả phải duy trì ý nghĩa chỉ số gốc không?** Sắp xếp, chèn hoặc xóa mảng có thể thay đổi vị trí, dù ID bản ghi không đổi.
+1. **Does the input give an index or only a value?** If a valid index is known, read `a[i]` in O(1). If only a value is given, a search algorithm is required.
+2. **Does the array have a reliable order?** If not, linear scan is the baseline. If yes, consider binary search.
+3. **Is one result or all results needed?** With duplicates, "return first index" differs from "return all indices".
+4. **How many searches vs. how many updates?** Many searches on rarely changing data can amortize preprocessing via sorting or map construction; frequent mutations make positional indices costly to sync.
+5. **What are the memory constraints?** Linear search needs no large auxiliary structure; a hash index requires O(n) extra memory.
+6. **What properties does the key have?** Hashable keys, totally ordered keys, duplicate keys, or approximate matching? The method must match the comparison relation.
+7. **Must results preserve original index meaning?** Sorting, inserting, or deleting in an array can alter positions even though record IDs stay the same.
 
-Một cách diễn đạt quyết định rõ ràng:
+Clear decision rules of thumb:
 
-- “Có đúng một truy vấn trên mảng chưa sắp” → thường **quét tuyến tính O(n)**.
-- “Mảng đã sắp, tra chính xác nhiều lần” → **tìm kiếm nhị phân O(log n)**.
-- “Tra ID chính xác rất nhiều, dữ liệu ít thay đổi” → cân nhắc **bảng băm** với O(1) kỳ vọng cho lookup, đổi lấy tiền xử lý và bộ nhớ.
-- “Truy vấn theo khoảng giá trị và cập nhật liên tục” → cân nhắc **cấu trúc có thứ tự** như cây tìm kiếm cân bằng, hoặc chỉ mục chuyên dụng.
-- “Cần phần tử ưu tiên cao nhất” → **heap** phục vụ truy xuất cực trị; heap không tự cho tìm một giá trị bất kỳ nhanh.
-- “Cần tìm mối quan hệ giữa các đối tượng” → đây là kiểu truy vấn của **đồ thị**, khác với tìm giá trị trong mảng.
+- "Exactly one query on an unsorted array" → usually **O(n) linear scan**.
+- "Sorted array, many exact queries" → **O(log n) binary search**.
+- "Very frequent exact ID lookups, rarely changing data" → consider a **hash table** with expected O(1) lookup, trading preprocessing and memory.
+- "Range queries plus continuous updates" → consider an **ordered structure** such as a balanced search tree or specialized index.
+- "Need the highest-priority element" → a **heap** serves extremum retrieval; a heap does not by itself provide fast arbitrary-value search.
+- "Need relationships between objects" → that is a **graph** query pattern, distinct from searching a value in an array.
 
-## 12. Lỗi tư duy thường gặp
+## 12. Common Conceptual Pitfalls
 
-**Nhầm 1: “Truy cập mảng O(1), nên tìm một số trong mảng cũng O(1).”** Lấy theo chỉ số đã biết khác hoàn toàn với tìm chỉ số từ một giá trị chưa biết vị trí.
+**Pitfall 1: "Array access is O(1), so finding a number in an array is also O(1)."** Fetching by known index is completely different from finding the index of a value whose position is unknown.
 
-**Nhầm 2: “Giá trị là 7 thì cứ lấy `a[7]`.”** Giá trị của phần tử không phải chỉ số. Phần tử mang giá trị 7 có thể nằm ở bất kỳ vị trí nào hoặc không tồn tại.
+**Pitfall 2: "If the value is 7, just read `a[7]`."** An element's value is not its index. An element holding 7 can live anywhere or not exist at all.
 
-**Nhầm 3: “Hễ dùng binary search là O(log n).”** Trước hết mảng phải có thứ tự phù hợp. Nếu phải sắp xếp từ đầu, phải tính cả chi phí sắp O(n log n).
+**Pitfall 3: "Using binary search is always O(log n)."** First the array must be suitably ordered. If you must sort from scratch, include the O(n log n) sorting cost.
 
-**Nhầm 4: “Dữ liệu đã sắp thì việc chèn cũng O(log n).”** Tìm vị trí chèn có thể O(log n), nhưng dịch các phần tử trong mảng động để chèn vẫn thường O(n).
+**Pitfall 4: "Because the data is sorted, insertion is also O(log n)."** Finding the insertion position can be O(log n), but shifting elements in a dynamic array to insert is still typically O(n).
 
-**Nhầm 5: “Hàm tìm thấy một chỉ số thì dữ liệu là duy nhất.”** Có thể có nhiều vị trí cùng giá trị. Phải nêu rõ yêu cầu lần đầu, lần cuối hay tất cả.
+**Pitfall 5: "The search found an index, so the value is unique."** Multiple positions can hold the same value. Specify whether first, last, or all occurrences are required.
 
-**Nhầm 6: “Lưu thêm map là miễn phí.”** Xây dựng map cần O(n) thời gian kỳ vọng và O(n) bộ nhớ; khi mảng thay đổi, các chỉ mục phụ có thể phải cập nhật hoặc xây lại.
+**Pitfall 6: "Keeping an extra map is free."** Building a map takes expected O(n) time and O(n) memory; when the array changes, secondary indices may need updates or rebuilding.
 
-**Nhầm 7: “Hàm tìm trả −1 có thể đưa ngay vào `a[-1]`.”** Trong Python, chỉ số `-1` có nghĩa là phần tử cuối. Phải kiểm tra kết quả tìm trước khi truy cập.
+**Pitfall 7: "A search returning −1 can be passed straight into `a[-1]`."** In Python, index `-1` means the last element. Always check the search result before indexing.
 
-**Nhầm 8: “O(1) nhất định nhanh hơn O(n) trong mọi dữ liệu thực tế.”** Big-O mô tả bậc tăng trưởng. Với n nhỏ, việc quét liên tiếp đôi khi hiệu quả hơn việc xây/tra một chỉ mục; cần cân nhắc chi phí hằng số, tính cục bộ, bộ nhớ và tần suất truy vấn.
+**Pitfall 8: "O(1) is guaranteed faster than O(n) on every real dataset."** Big-O describes asymptotic growth. For small n, scanning contiguous memory can outperform building/querying an index; weigh constant factors, locality, memory, and query frequency.
 
-## 13. Bài tập vận dụng
+## 13. Practice Exercises
 
-### Bài tập 1 — Đọc chỉ số và tìm giá trị
+### Exercise 1 — Reading Indices vs. Searching Values
 
-Cho `a = [4, 7, 4, 9, 4]`. Hãy xác định: `a[3]`; chỉ số đầu tiên chứa giá trị 4; toàn bộ chỉ số chứa 4; và số lần xuất hiện của 8.
+Given `a = [4, 7, 4, 9, 4]`. Determine: `a[3]`; the first index containing 4; all indices containing 4; and the count of 8.
 
-**Đáp án:** `a[3] == 9`; chỉ số đầu tiên có 4 là 0; các chỉ số là `[0, 2, 4]`; số lần xuất hiện của 8 là 0.
+**Answer:** `a[3] == 9`; first index with 4 is 0; all indices are `[0, 2, 4]`; occurrence count of 8 is 0.
 
-### Bài tập 2 — Số phép so sánh của tìm kiếm tuyến tính
+### Exercise 2 — Linear Search Comparison Counts
 
-Với mảng `[11, 6, 14, 2, 9]`, hãy đếm số phép so sánh nếu tìm tuần tự lần đầu các giá trị 11, 2 và 20.
+On `[11, 6, 14, 2, 9]`, count the comparisons when sequentially searching for the first occurrence of 11, 2, and 20.
 
-**Đáp án:** 11 cần 1 phép so sánh; 2 cần 4 phép; 20 không có trong mảng nên cần 5 phép để kết luận không tìm thấy. Điều này tương ứng các trường hợp tốt nhất, trung gian và xấu nhất.
+**Answer:** 11 takes 1 comparison; 2 takes 4 comparisons; 20 is absent so it takes 5 comparisons to conclude not found. These correspond to best, intermediate, and worst cases.
 
-### Bài tập 3 — Phát hiện tiền điều kiện sai
+### Exercise 3 — Spotting a Violated Precondition
 
-Một bạn dùng `bisect_left([9, 2, 7, 4], 7)` rồi cho rằng đã tìm được vị trí của 7. Hãy chỉ ra lỗi và hai phương án xử lý.
+Someone calls `bisect_left([9, 2, 7, 4], 7)` and assumes they found the position of 7. Identify the bug and give two fixes.
 
-**Đáp án:** mảng chưa sắp tăng nên không thỏa tiền điều kiện của `bisect_left`. Có thể quét tuyến tính ngay trên mảng gốc, hoặc sắp xếp theo thứ tự phù hợp trước rồi tìm nhị phân (nếu cần giữ chỉ số ban đầu, phải lưu lại chỉ số gốc).
+**Answer:** The array is not sorted ascending, violating `bisect_left`'s precondition. You can linear-scan the original array, or sort under the appropriate order first and then binary-search (if original indices must be kept, save original indices beforehand).
 
-### Bài tập 4 — Xây chỉ mục có trùng lặp
+### Exercise 4 — Building an Index with Duplicates
 
-Viết mã tạo `positions` cho `a = ["A", "B", "A", "C", "B"]`, sao cho `positions["A"] == [0, 2]` và `positions["B"] == [1, 4]`. Chi phí xây và tra cứu là gì?
+Write code to build `positions` for `a = ["A", "B", "A", "C", "B"]` so that `positions["A"] == [0, 2]` and `positions["B"] == [1, 4]`. What are the build and lookup costs?
 
-**Gợi ý đáp án:**
+**Suggested Answer:**
 
 ~~~python
 a = ["A", "B", "A", "C", "B"]
@@ -587,24 +587,24 @@ assert positions["A"] == [0, 2]
 assert positions["B"] == [1, 4]
 ~~~
 
-Xây mất O(n) thời gian kỳ vọng và O(n) bộ nhớ. Tra một mục của dictionary O(1) kỳ vọng; nếu cần xuất k chỉ số thì tính thêm O(k).
+Building takes expected O(n) time and O(n) space. Looking up one dictionary entry is expected O(1); outputting k indices adds O(k).
 
-### Bài tập 5 — Chỉ mục trở nên cũ
+### Exercise 5 — Stale Index
 
-Có `a = ["A", "B", "C"]` và map vị trí `{"A": 0, "B": 1, "C": 2}`. Sau `a.insert(0, "X")`, map có còn đúng không? Nếu không, cần sửa thành gì?
+Given `a = ["A", "B", "C"]` and position map `{"A": 0, "B": 1, "C": 2}`. After `a.insert(0, "X")`, is the map still valid? If not, what should it become?
 
-**Đáp án:** không. Chỉ số cũ đã dịch sang phải: map đúng phải có `{"X": 0, "A": 1, "B": 2, "C": 3}`. Nếu vị trí thường thay đổi, một map bền vững `id -> record` kết hợp mảng thứ tự ID có thể phù hợp hơn map `value -> index`.
+**Answer:** No. Old indices shifted right: the updated map must be `{"X": 0, "A": 1, "B": 2, "C": 3}`. If positions change often, a persistent `id -> record` map combined with an ID-order array may suit better than `value -> index`.
 
-### Bài tập 6 — Một triệu phần tử và nhiều truy vấn
+### Exercise 6 — One Million Elements and Many Queries
 
-Bạn có một triệu số nguyên không sắp. Chỉ cần tìm giá trị x **một lần**. Sau đó bài toán thay đổi: sẽ có **hàng trăm nghìn** truy vấn chính xác, còn mảng gần như không cập nhật. Hãy đề xuất hai phương án cho hai bối cảnh và nêu đánh đổi.
+You have one million unsorted integers. You only need to search for value x **once**. Later the requirements change: there will be **hundreds of thousands** of exact queries, while the array barely updates. Propose solutions for both scenarios and state the tradeoffs.
 
-**Gợi ý:** với một truy vấn, quét tuyến tính O(n) đơn giản, không tốn bộ nhớ phụ lớn. Với rất nhiều truy vấn, cân nhắc xây map/set băm O(n) thời gian kỳ vọng và O(n) bộ nhớ để kiểm tra sự tồn tại O(1) kỳ vọng; nếu cần truy vấn theo khoảng giá trị, mảng sắp + tìm nhị phân có thể thích hợp hơn. Nếu cần mọi chỉ số gốc có giá trị x, chỉ mục phải lưu danh sách vị trí thay vì một vị trí duy nhất.
+**Hint:** For a single query, an O(n) linear scan is simple and avoids large auxiliary space. For very many queries, consider building a hash map/set in expected O(n) time and O(n) space for expected O(1) existence checks; if range queries are needed, a sorted array + binary search may fit better. If all original indices matching x are required, the index must store lists of positions instead of a single position.
 
-## 14. Tổng kết
+## 14. Summary
 
-**Truy cập theo chỉ số** trả lời “phần tử tại vị trí i là gì?” và, với mảng hỗ trợ truy cập ngẫu nhiên, có chi phí O(1) khi i đã hợp lệ. **Tìm kiếm theo giá trị** trả lời “giá trị x có ở đâu không?”; nếu mảng chưa sắp và không có thông tin hỗ trợ, quét tuyến tính cần O(n) trong trường hợp xấu nhất.
+**Indexed access** answers "what is the element at position i?" and, for arrays supporting random access, costs O(1) when i is valid. **Value-based search** answers "where does value x occur?"; if the array is unsorted and lacks supporting structure, linear scanning takes O(n) in the worst case.
 
-Có thể thay đổi chi phí tìm kiếm bằng việc bổ sung cấu trúc vào dữ liệu: **sắp xếp** để tìm nhị phân O(log n), hoặc **xây chỉ mục** để tra theo khóa hiệu quả hơn trong nhiều truy vấn. Nhưng cả sắp xếp lẫn chỉ mục đều cần chi phí ban đầu, bộ nhớ và công duy trì khi dữ liệu thay đổi.
+You can alter search cost by adding structure to the data: **sorting** for O(log n) binary search, or **indexing** for faster key lookups across many queries. Yet both sorting and indexing incur upfront cost, memory overhead, and maintenance when data changes.
 
-Khi lựa chọn cách giải, cần xác định rõ **đầu vào là chỉ số hay giá trị**, **có trùng lặp hay không**, **mảng có được sắp hay không**, **tần suất tìm kiếm và cập nhật**, cùng **yêu cầu giữ nguyên thứ tự/chỉ số gốc**. Đó là cơ sở để chọn mảng, bảng băm, cây hay cấu trúc khác phù hợp với bài toán.
+When choosing a solution, clearly identify **whether the input is an index or a value**, **whether duplicates exist**, **whether the array is sorted**, **the frequency of searches vs. updates**, and **whether original order/indices must be preserved**. That is the foundation for selecting arrays, hash tables, trees, or other structures suited to your problem.

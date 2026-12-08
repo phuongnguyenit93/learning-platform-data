@@ -1,25 +1,25 @@
-# Phát hiện vòng phụ thuộc và tách ranh giới mô-đun trong Maven reactor
+# Detecting Dependency Cycles and Splitting Module Boundaries in the Maven Reactor
 
-## 1. Vòng phụ thuộc là gì và tại sao reactor không thể build?
+## 1. What Is a Dependency Cycle and Why Can't the Reactor Build?
 
-Trong dự án Maven nhiều mô-đun, mỗi module là một Maven project với `pom.xml`, tọa độ `groupId:artifactId:version` (GAV), dependencies và lifecycle riêng. **Reactor** thu thập các module, sắp xếp chúng theo những quan hệ cần thiết rồi thực hiện build.
+In a multi-module Maven project, each module is a Maven project with its own `pom.xml`, `groupId:artifactId:version` (GAV) coordinates, dependencies, and lifecycle. The **Reactor** collects the modules, orders them by required relationships, and executes the build.
 
-Giả sử có hai module `billing-core` và `billing-adapter-memory`:
+Suppose there are two modules, `billing-core` and `billing-adapter-memory`:
 
 ```text
 billing-core
     |
-    | cần lớp ở billing-adapter-memory
+    | needs class in billing-adapter-memory
     v
 billing-adapter-memory
     |
-    | lại cần lớp ở billing-core
+    | also needs class in billing-core
     +--------------------------> billing-core
 ```
 
-Đây là **vòng phụ thuộc (dependency cycle)**: A cần B, đồng thời B lại cần A. Không có thứ tự build nào thỏa mãn đồng thời hai điều kiện “B phải build trước A” và “A phải build trước B”.
+This is a **dependency cycle**: A needs B while B also needs A. No build order can satisfy both "`B` must build before `A`" and "`A` must build before `B`" simultaneously.
 
-Một vòng dài hơn cũng gây vấn đề:
+A longer cycle also causes a failure:
 
 ```text
 A ---> B ---> C ---> D
@@ -27,32 +27,32 @@ A ---> B ---> C ---> D
 +------------------+
 ```
 
-Trong các sơ đồ của bài, mũi tên `A -> B` có nghĩa **A phụ thuộc B**. Khi build, **B cần được sẵn sàng trước A**. Đường quay lại A là dấu hiệu cycle.
+In this lesson's diagrams, arrow `A -> B` means **A depends on B**. During build, **B must be ready before A**. Any path returning to A indicates a cycle.
 
-Ở Maven, vòng project dependencies trong reactor thường làm quá trình **lập đồ thị/sắp xếp project thất bại trước khi goal như `compile` hoặc `test` chạy**. Thông báo có thể gồm:
+In Maven, a cycle of project dependencies in the reactor normally makes **graph construction/project sorting fail before goals like `compile` or `test` run**. Messages may include:
 
 ```text
 [ERROR] The projects in the reactor contain a cyclic reference:
 [ERROR] Edge between ... introduces to cycle in the graph ...
 ```
 
-Đây là **mẫu thông báo rút gọn**, không phải log byte-for-byte. Tên module, cách định dạng `Vertex{...}` và đường đi của cycle tùy phiên bản Maven.
+This is an **abbreviated message sample**, not a byte-for-byte log. Module names, `Vertex{...}` formatting, and cycle paths vary by Maven version.
 
-**Cần phân biệt** lỗi “reactor có vòng phụ thuộc” với lỗi thiếu một JAR ở repository, lỗi Java `ClassNotFoundException`, hay warning trùng version. Chúng có nguyên nhân và cách sửa khác nhau.
+**Distinguish** "reactor contains a cyclic reference" from a missing JAR in a repository, a Java `ClassNotFoundException`, or a version-conflict warning. They have different causes and fixes.
 
-## 2. Reactor nhìn các quan hệ nào để sắp xếp module?
+## 2. Which Relationships Does the Reactor Inspect to Order Modules?
 
-Theo Apache Maven, reactor sorting xét các quan hệ đã được khai báo và **thực sự sử dụng** trong cùng lượt build:
+According to Apache Maven, reactor sorting considers relationships declared and **actually used** within the same build run:
 
-- Một project có **dependency** vào project khác đang nằm trong reactor.
-- Một project khai báo **build plugin** mà plugin đó là project của cùng reactor.
-- Một project có **plugin dependency** tới project khác trong reactor.
-- Một project có **build extension** tới project khác trong reactor.
-- Khi không có ràng buộc nào kể trên, thứ tự trong `<modules>` được dùng như một yếu tố quyết định thứ tự tương đối.
+- A project has a **dependency** on another project in the reactor.
+- A project declares a **build plugin** that is a project in the same reactor.
+- A project has a **plugin dependency** on another project in the reactor.
+- A project has a **build extension** targeting another project in the reactor.
+- When none of the constraints above apply, order in `<modules>` is used to decide relative order.
 
-Lưu ý quan trọng: những entry chỉ nằm trong `<dependencyManagement>` hoặc `<pluginManagement>` **không tự sinh quan hệ reactor sorting**. Management quản lý version/configuration, còn dependency/plugin thật sự được sử dụng mới là quan hệ có hiệu lực.
+Important note: entries sitting only in `<dependencyManagement>` or `<pluginManagement>` **do not automatically generate reactor sorting relationships**. Management configures versions/settings; an actually used dependency/plugin is the effective relationship.
 
-Ví dụ aggregator:
+Aggregator example:
 
 ```xml
 <packaging>pom</packaging>
@@ -64,40 +64,40 @@ Ví dụ aggregator:
 </modules>
 ```
 
-Đây là **đoạn root POM**, chưa phải POM đầy đủ. Nó liệt kê **các project tham gia reactor**, không nói rằng `billing-core` có thể import class của `billing-adapter-memory` hay ngược lại.
+This is a **root POM snippet**, not a full POM. It lists **projects participating in the reactor**, without saying `billing-core` can import classes from `billing-adapter-memory` or vice versa.
 
-Quan hệ compile/runtime phải được khai báo trong `<dependencies>` của module sử dụng. Việc chỉ thay vị trí `<module>` trong XML không biến một đồ thị có cycle thành đồ thị hợp lệ.
+Compile/runtime relationships must be declared inside `<dependencies>` of the consuming module. Merely changing `<module>` positions in XML does not turn a cyclic graph into a valid one.
 
-### Aggregation, inheritance và dependency
+### Aggregation, Inheritance, and Dependency
 
-| Cơ chế | Khai báo | Vai trò |
+| Mechanism | Declaration | Role |
 | --- | --- | --- |
-| Aggregation | Root `<modules>` | Chọn các project cùng tham gia reactor |
-| Inheritance | Child `<parent>` | Kế thừa groupId/version/properties/plugins/management |
-| Project dependency | `<dependencies><dependency>...` | Đưa artifact vào graph/classpath theo scope |
-| Dependency management | `<dependencyManagement>` | Quản lý version/scope mặc định, **không tự thêm dependency** |
-| Plugin management | `<pluginManagement>` | Quản lý plugin version/config, **không tự kích hoạt execution mới** |
+| Aggregation | Root `<modules>` | Selects projects joining the reactor together |
+| Inheritance | Child `<parent>` | Inherits `groupId`/`version`/properties/plugins/management |
+| Project dependency | `<dependencies><dependency>...` | Places artifact into graph/classpath by scope |
+| Dependency management | `<dependencyManagement>` | Manages default version/scope; **does not add dependency** |
+| Plugin management | `<pluginManagement>` | Manages plugin version/config; **does not trigger new execution** |
 
-Một parent/aggregator có thể là cùng một POM, nhưng không nên cho **parent project phụ thuộc ngược vào những child modules** chỉ để lấy class của con: parent là nơi điều phối và quản lý cấu hình, không phải consumer của implementation.
+A parent and aggregator can be the same POM, yet a **parent project should never depend back on child modules** just to use child classes: the parent coordinates and manages configuration, rather than consuming implementations.
 
-## 3. Cách Maven báo lỗi và đọc vòng trong thông báo
+## 3. How Maven Reports the Error and Reading the Cycle in the Message
 
-Nếu có dependency cycle trực tiếp:
+If a direct dependency cycle exists:
 
 ```text
 billing-core -> billing-adapter-memory -> billing-core
 ```
 
-Maven có thể dừng khi dựng reactor graph. Đầu tiên hãy **đọc đoạn lỗi đầu tiên mô tả cyclic reference**, không chỉ dòng `BUILD FAILURE` phía cuối.
+Maven stops while building the reactor graph. First **read the initial error section describing the cyclic reference**, not only the final `BUILD FAILURE` line.
 
-Đặt câu hỏi:
-1. Những tọa độ GAV nào xuất hiện trên đoạn cycle?
-2. Quan hệ giữa từng cặp phát sinh từ `<dependency>`, build plugin, plugin dependency hay extension?
-3. POM nào thực sự định nghĩa quan hệ đó — POM module, parent inheritance, profile đang bật hoặc effective model?
-4. Đây là cycle **2 chiều** hay một vòng **3+ module**?
-5. Có dependency vừa được thêm để dùng một utility/interface nhỏ từ sibling module không?
+Ask:
+1. Which GAV coordinates appear in the cycle?
+2. Does each pair's relationship come from `<dependency>`, a build plugin, a plugin dependency, or an extension?
+3. Which POM actually defines that relationship—the module POM, parent inheritance, an active profile, or the effective model?
+4. Is this a **2-way** cycle or a **3+ module** cycle?
+5. Was a dependency recently added just to use a small utility/interface from a sibling module?
 
-Ví dụ trừu tượng:
+Abstract example:
 
 ```text
 [ERROR] The projects in the reactor contain a cyclic reference:
@@ -105,47 +105,47 @@ Ví dụ trừu tượng:
 [ERROR] billing-adapter-memory:1.0.0 -> billing-core:1.0.0
 ```
 
-Các dòng trên là **đồ thị minh họa do bài học tự viết**, không phải Maven luôn in chính xác định dạng đó. Một số bản Maven in `Edge between ... introduces to cycle in the graph ...` kèm đầy đủ tọa độ.
+The lines above are an **illustrative diagram written for this lesson**; Maven does not always print that exact format. Some Maven versions print `Edge between ... introduces to cycle in the graph ...` with full coordinates.
 
-**Không đoán cycle chỉ dựa vào tên package.** Phải truy được **các cạnh dependency có thật**; class imports giúp tìm nguyên nhân nghiệp vụ nhưng không thay thế việc đọc POM/effective POM.
+**Do not guess the cycle solely from package names.** Trace the **actual dependency edges**; class imports help locate the business cause, yet do not replace reading POMs/effective POMs.
 
-## 4. Phân biệt loại vòng: Maven module graph, Java code và runtime
+## 4. Distinguishing Cycle Types: Maven Module Graph, Java Code, and Runtime
 
-### 4.1. Vòng ở cấp Maven project
+### 4.1. Cycle at the Maven Project Level
 
 ```text
 core/pom.xml:     dependency adapter
 adapter/pom.xml:  dependency core
 ```
 
-Maven cần cả hai artifact trước nhau, nên không thể chọn thứ tự build trong một reactor. Đây là lỗi trọng tâm của bài.
+Maven needs each artifact before the other, so it cannot pick a build order within one reactor. This is the core error of this lesson.
 
-### 4.2. Vòng ở cấp package/class bên trong **một** module
+### 4.2. Cycle at the Package/Class Level Inside **One** Module
 
-Hai Java classes ở cùng một Maven module có thể gọi lẫn nhau. Compiler có thể compile chúng cùng lượt nếu mã hợp lệ; Maven **reactor sorting không tự coi đó là vòng giữa modules**. Tuy nhiên, coupling vẫn có thể khó bảo trì hoặc gây recursion vô hạn ở runtime.
+Two Java classes in the same Maven module can call each other. The compiler can compile them in one pass if code is valid; Maven **reactor sorting does not treat this as an inter-module cycle**. Still, tight coupling can remain hard to maintain or cause infinite runtime recursion.
 
-### 4.3. Vòng gọi hàm lúc chạy
+### 4.3. Runtime Call Cycle
 
-Một service gọi callback, callback quay lại service không nhất thiết là Maven dependency cycle nếu code dùng interface trong module độc lập. Nhưng vòng gọi runtime không có điều kiện dừng vẫn có thể gây `StackOverflowError`.
+A service invoking a callback that calls back into the service is not necessarily a Maven dependency cycle if the code uses an interface in an independent module. However, an unbounded runtime call cycle still causes `StackOverflowError`.
 
-### 4.4. Vòng transitive dependency từ repository
+### 4.4. Transitive Dependency Cycle from a Repository
 
-Một artifact có thể phụ thuộc vào artifact khác theo nhiều tầng. Maven dependency mediation chọn version gần nhất trong nhiều tình huống, **nhưng mediation không phải thuật toán giải quyết một cycle cấu trúc tùy ý**. Nếu graph thật có vòng hoặc POM invalid, cần tìm và sửa quan hệ đúng.
+An artifact can depend on another across multiple layers. Maven dependency mediation chooses the nearest version in many situations, **yet mediation is not an algorithm that resolves arbitrary structural cycles**. If the real graph is cyclic or a POM is invalid, find and fix the right relationship.
 
-### 4.5. Vòng POM parent/BOM import
+### 4.5. POM Parent / BOM Import Cycle
 
-Parent resolution và BOM import trong `<dependencyManagement>` là cơ chế model riêng. Một POM cố import BOM được sinh từ submodule mà nó đang làm parent, hoặc các parent khai báo vòng, có thể gây lỗi resolution/model trước cả reactor build. Không gọi mọi lỗi POM/BOM là “project dependency cycle”; cần đọc thông báo thực.
+Parent resolution and BOM imports inside `<dependencyManagement>` are separate model mechanisms. A POM trying to import a BOM built by a submodule of which it is parent, or circular parent declarations, causes model/resolution failures before the reactor build. Do not label every POM/BOM error a "project dependency cycle"; read the actual message.
 
-## 5. Tình huống trước khi sửa: core phụ thuộc implementation và implementation lại phụ thuộc core
+## 5. Before Refactoring: Core Depends on Implementation and Implementation Depends on Core
 
-Giả sử hệ thống thanh toán có:
-- `billing-core`: xử lý nghiệp vụ checkout;
-- `billing-adapter-memory`: implementation cổng thanh toán trong bộ nhớ phục vụ local/demo.
+Suppose a billing system has:
+- `billing-core`: handles checkout business logic;
+- `billing-adapter-memory`: in-memory payment gateway implementation for local/demo use.
 
-Một người lập trình viết `CheckoutService` trong **core** và trực tiếp tạo class của **adapter**. Vì vậy core POM cần adapter:
+A developer writes `CheckoutService` in **core** and directly instantiates a class from **adapter**. So core's POM needs adapter:
 
 ```xml
-<!-- ĐOẠN SAI: billing-core/pom.xml trước khi tái cấu trúc -->
+<!-- INVALID SNIPPET: billing-core/pom.xml before refactoring -->
 <dependencies>
     <dependency>
         <groupId>com.example.billing</groupId>
@@ -155,10 +155,10 @@ Một người lập trình viết `CheckoutService` trong **core** và trực t
 </dependencies>
 ```
 
-Nhưng adapter lại muốn dùng các business types từ core:
+Meanwhile, adapter wants to use business types from core:
 
 ```xml
-<!-- ĐOẠN SAI: billing-adapter-memory/pom.xml trước khi tái cấu trúc -->
+<!-- INVALID SNIPPET: billing-adapter-memory/pom.xml before refactoring -->
 <dependencies>
     <dependency>
         <groupId>com.example.billing</groupId>
@@ -168,7 +168,7 @@ Nhưng adapter lại muốn dùng các business types từ core:
 </dependencies>
 ```
 
-**Hai POM fragments trên chỉ dùng để diễn giải lỗi, không phải cấu hình chạy được.** Kết quả:
+**These two POM fragments are solely to explain the error, not runnable configurations.** Result:
 
 ```text
 billing-core -------------------------> billing-adapter-memory
@@ -176,9 +176,9 @@ billing-core -------------------------> billing-adapter-memory
        |______________________________________|
 ```
 
-Nguyên nhân thực không phải Maven “đi sai thứ tự”, mà **ranh giới code** đang khiến lớp nghiệp vụ cấp cao biết trực tiếp implementation hạ tầng, còn implementation lại cần các type nghiệp vụ.
+The real cause is not Maven "picking the wrong order," but **code boundaries** allowing the high-level business layer to know infrastructure implementations directly while the implementation needs business types.
 
-Nếu chỉ đảo thứ tự `<modules>`:
+If you merely swap `<modules>` order:
 
 ```xml
 <modules>
@@ -187,13 +187,13 @@ Nếu chỉ đảo thứ tự `<modules>`:
 </modules>
 ```
 
-vòng vẫn tồn tại. Reactor không thể làm cho một module “xây trước chính nó”.
+the cycle still remains. The Reactor cannot make a module "build before itself."
 
-## 6. Tư duy sửa: dependency inversion và tách hợp đồng tối thiểu
+## 6. How to Fix: Dependency Inversion and Extracting a Minimal Contract
 
-Thay vì để core import một implementation cụ thể, ta chuyển hợp đồng cần chia sẻ sang module **API/contract** không phụ thuộc implementation. Các module cùng phụ thuộc vào API.
+Instead of letting core import a concrete implementation, move the shared contract into an **API/contract** module independent of implementations. Both modules depend on the API.
 
-Trước:
+Before:
 
 ```text
 core -------> adapter
@@ -201,7 +201,7 @@ core -------> adapter
   |______________|
 ```
 
-Sau:
+After:
 
 ```text
                    billing-cli
@@ -213,24 +213,24 @@ Sau:
                     billing-api
 ```
 
-Theo quy ước mũi tên, `billing-cli` cần core và adapter, còn cả core/adapter chỉ cần API. **Không có mũi tên từ core tới adapter.**
+By our arrow convention, `billing-cli` needs core and adapter, while both core and adapter need only API. **There is no arrow from core to adapter.**
 
-### Bốn ranh giới rõ ràng
+### Four Clear Boundaries
 
-1. **`billing-api`**: chứa interface `PaymentPort` và value object `Receipt`; **không** import core, adapter hay CLI.
-2. **`billing-core`**: chứa business logic `CheckoutService`; biết **interface** `PaymentPort`, không biết class `InMemoryPaymentAdapter`.
-3. **`billing-adapter-memory`**: cung cấp implementation `InMemoryPaymentAdapter`; biết `PaymentPort` và `Receipt`, không cần biết core.
-4. **`billing-cli`**: composition root; biết core và adapter để **lắp ráp object graph** rồi gọi nghiệp vụ.
+1. **`billing-api`**: holds interface `PaymentPort` and value object `Receipt`; **does not** import core, adapter, or CLI.
+2. **`billing-core`**: holds business logic `CheckoutService`; knows **interface** `PaymentPort`, not class `InMemoryPaymentAdapter`.
+3. **`billing-adapter-memory`**: provides implementation `InMemoryPaymentAdapter`; knows `PaymentPort` and `Receipt`, without needing core.
+4. **`billing-cli`**: composition root; knows core and adapter to **wire the object graph** and invoke business logic.
 
-Cách này không chỉ làm Maven sort được: nó còn giúp đổi implementation (database, HTTP, mock, Kafka...) mà không sửa business core.
+This does not just make Maven able to sort: it also lets you swap implementations (database, HTTP, mock, Kafka, etc.) without editing business core.
 
-**Không tách một module `common` vô hạn chứa mọi thứ.** Chỉ chuyển **những hợp đồng ổn định, dùng chung, thật sự độc lập**. Nếu hai phần luôn phát hành cùng nhau, không có API độc lập và việc tách chỉ tăng ceremony, cũng nên cân nhắc **gộp lại một module** thay vì sinh quá nhiều module giả.
+**Do not extract an unbounded `common` module holding everything.** Extract only **stable, shared, genuinely independent contracts**. If two parts always release together, lack an independent API, and splitting adds pure ceremony, consider **merging them into one module** instead of creating artificial modules.
 
-## 7. Ví dụ Maven reactor Java 17 hoàn chỉnh, không có vòng phụ thuộc
+## 7. Complete, Acyclic Java 17 Maven Reactor Example
 
-Đây là ví dụ **runnable**, gồm **một root aggregator và bốn child modules**. Unit tests của core dùng một fake `PaymentPort` thay vì phụ thuộc implementation module thật.
+This is a **runnable** example consisting of **one root aggregator and four child modules**. Core's unit tests use a fake `PaymentPort` rather than depending on the real implementation module.
 
-### 7.1. Cây thư mục
+### 7.1. Directory Tree
 
 ```text
 billing-reactor/
@@ -256,9 +256,9 @@ billing-reactor/
         └── Main.java
 ```
 
-**Cách đặt package và file:** `package com.example.billing.api` phải tương ứng với `src/main/java/com/example/billing/api/`. Mỗi `public class/interface/record` nằm trong file trùng tên.
+**Package and file placement:** `package com.example.billing.api` must match `src/main/java/com/example/billing/api/`. Each `public class/interface/record` lives in a matchingly named file.
 
-### 7.2. File billing-reactor/pom.xml — root aggregator + parent
+### 7.2. `billing-reactor/pom.xml` — Root Aggregator + Parent
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -309,11 +309,11 @@ billing-reactor/
 </project>
 ```
 
-Root có `packaging=pom` vì là aggregator, không sinh JAR gom tất cả modules. `<modules>` chỉ thu thập child projects; quan hệ phụ thuộc nằm trong mỗi child POM.
+Root has `packaging=pom` as an aggregator and does not produce a single JAR bundling all modules. `<modules>` only collects child projects; dependency relationships live inside each child POM.
 
-Các children dùng root làm `<parent>` để kế thừa groupId, version, Java release và plugin versions. **Kế thừa parent không tự đặt dependency tới mọi sibling.**
+Children use root as `<parent>` to inherit `groupId`, `version`, Java release, and plugin versions. **Inheriting a parent does not automatically declare dependencies on all siblings.**
 
-### 7.3. File billing-api/pom.xml — module chỉ chứa hợp đồng
+### 7.3. `billing-api/pom.xml` — Contract-Only Module
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -334,9 +334,9 @@ Các children dùng root làm `<parent>` để kế thừa groupId, version, Jav
 </project>
 ```
 
-**Không có dependency tới core, adapter hay CLI.** Đây là điều kiện quan trọng để module hợp đồng đứng ở đáy đồ thị.
+**No dependencies on core, adapter, or CLI.** This is crucial so the contract module sits at the base of the graph.
 
-### 7.4. File billing-api/src/main/java/com/example/billing/api/Receipt.java
+### 7.4. `billing-api/src/main/java/com/example/billing/api/Receipt.java`
 
 ```java
 package com.example.billing.api;
@@ -353,11 +353,11 @@ public record Receipt(String id, int amountCents) {
 }
 ```
 
-Đây là **Java 17 record**, dùng làm value object của API. Compact constructor kiểm tra ID không rỗng và số tiền dương.
+This is a **Java 17 record**, serving as the API's value object. The compact constructor enforces a non-blank ID and positive amount.
 
-`Receipt` không biết `CheckoutService` hay `InMemoryPaymentAdapter`, vì vậy nó có thể được cả business core lẫn adapter sử dụng mà không gây import ngược.
+`Receipt` knows nothing about `CheckoutService` or `InMemoryPaymentAdapter`, so it can be used by both business core and adapters without reverse imports.
 
-### 7.5. File billing-api/src/main/java/com/example/billing/api/PaymentPort.java
+### 7.5. `billing-api/src/main/java/com/example/billing/api/PaymentPort.java`
 
 ```java
 package com.example.billing.api;
@@ -367,11 +367,11 @@ public interface PaymentPort {
 }
 ```
 
-`PaymentPort` là **hợp đồng**. Nó không quy định charge được xử lý qua HTTP, database hay bộ nhớ. Business core chỉ cần biết `charge(int)` sẽ trả `Receipt`.
+`PaymentPort` is the **contract**. It does not prescribe whether charging happens via HTTP, database, or memory. Business core only needs to know `charge(int)` returns a `Receipt`.
 
-Kỹ thuật này được gọi là **dependency inversion**: logic cấp cao phụ thuộc abstraction, còn implementation cấp thấp cũng phụ thuộc abstraction. Không nhầm với việc business logic phụ thuộc trực tiếp implementation.
+This technique is called **dependency inversion**: high-level logic depends on an abstraction, and low-level implementations also depend on that abstraction. Do not confuse it with business logic directly depending on an implementation.
 
-### 7.6. File billing-core/pom.xml — business logic chỉ cần API
+### 7.6. `billing-core/pom.xml` — Business Logic Needs Only API
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -407,9 +407,9 @@ Kỹ thuật này được gọi là **dependency inversion**: logic cấp cao p
 </project>
 ```
 
-**Không có `<dependency>` từ core tới adapter.** Đây là cạnh đã được loại bỏ so với thiết kế lỗi ban đầu. JUnit chỉ phục vụ unit test, không trở thành dependency runtime của module business.
+**No `<dependency>` from core to adapter.** This is the edge removed from the broken initial design. JUnit serves only unit tests and does not become a runtime dependency of the business module.
 
-### 7.7. File billing-core/src/main/java/com/example/billing/core/CheckoutService.java
+### 7.7. `billing-core/src/main/java/com/example/billing/core/CheckoutService.java`
 
 ```java
 package com.example.billing.core;
@@ -438,11 +438,11 @@ public final class CheckoutService {
 }
 ```
 
-Class có business rule “số tiền phải dương”. Constructor nhận `PaymentPort` **qua interface**, nên `CheckoutService` không import module adapter. Đây là chỗ tách coupling quan trọng.
+The class enforces the business rule "amount must be positive." Its constructor accepts `PaymentPort` **via interface**, so `CheckoutService` never imports the adapter module. This is the critical decoupling point.
 
-**Lưu ý:** `PaymentPort.charge()` có thể trả một receipt, nhưng ví dụ chưa xử lý mạng, retries, transactions hoặc bảo mật thanh toán thật. Đây chỉ là demo ranh giới module và build graph.
+**Note:** `PaymentPort.charge()` returns a receipt, though the example omits networking, retries, transactions, or real payment security. This is purely a module-boundary and build-graph demo.
 
-### 7.8. File billing-core/src/test/java/com/example/billing/core/CheckoutServiceTest.java
+### 7.8. `billing-core/src/test/java/com/example/billing/core/CheckoutServiceTest.java`
 
 ```java
 package com.example.billing.core;
@@ -479,11 +479,11 @@ class CheckoutServiceTest {
 }
 ```
 
-Đây là **JUnit Jupiter test chạy được** (2 test methods). `PaymentPort` là functional interface với một abstract method nên **lambda** là hợp lệ. Test dùng fake local, **không cần billing-adapter-memory**, không cần server/database và không tạo cycle test dependency.
+This is a **runnable JUnit Jupiter test** (2 test methods). `PaymentPort` is a functional interface with one abstract method, so a **lambda** is valid. Tests use local fakes, **requiring no `billing-adapter-memory`**, no server/database, and creating no test dependency cycle.
 
-Quan trọng về kiến trúc: **core test không import adapter**. Khi cần integration test adapter thật, có thể viết test ở module adapter hoặc một module integration-test riêng nằm phía trên core/adapter, thay vì làm core phụ thuộc ngược adapter trong test scope.
+Architecturally important: **core tests do not import the adapter**. When needing integration tests against the real adapter, place them in the adapter module or a separate integration-test module above core/adapter rather than making core depend back on adapter in `test` scope.
 
-### 7.9. File billing-adapter-memory/pom.xml — implementation chỉ cần API
+### 7.9. `billing-adapter-memory/pom.xml` — Implementation Needs Only API
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -512,9 +512,9 @@ Quan trọng về kiến trúc: **core test không import adapter**. Khi cần i
 </project>
 ```
 
-Adapter phụ thuộc API để implement interface và tạo `Receipt`. Nó **không phụ thuộc billing-core**, do đó hai project core/adapter **không còn một quan hệ hai chiều**.
+Adapter depends on API to implement the interface and construct `Receipt`. It **does not depend on `billing-core`**, so core and adapter **no longer have a bidirectional relationship**.
 
-### 7.10. File billing-adapter-memory/src/main/java/com/example/billing/adapter/InMemoryPaymentAdapter.java
+### 7.10. `billing-adapter-memory/src/main/java/com/example/billing/adapter/InMemoryPaymentAdapter.java`
 
 ```java
 package com.example.billing.adapter;
@@ -531,11 +531,11 @@ public final class InMemoryPaymentAdapter implements PaymentPort {
 }
 ```
 
-Class cung cấp một implementation của hợp đồng `PaymentPort`. Nó dùng `Receipt` từ API, không import bất cứ class nào của `billing-core`.
+The class provides an implementation of the `PaymentPort` contract. It uses `Receipt` from API and imports nothing from `billing-core`.
 
-**Đây là adapter demo**; trong hệ thống thanh toán thật cần identifier khác nhau cho từng giao dịch, persistence/transactions và idempotency. Đừng dùng một receipt ID cố định trong sản phẩm production.
+**This is a demo adapter**; real payment systems require unique identifiers per transaction, persistence/transactions, and idempotency. Never use a fixed receipt ID in production.
 
-### 7.11. File billing-cli/pom.xml — composition root
+### 7.11. `billing-cli/pom.xml` — Composition Root
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -570,11 +570,11 @@ Class cung cấp một implementation của hợp đồng `PaymentPort`. Nó dù
 </project>
 ```
 
-CLI phụ thuộc cả core và adapter để lắp ráp đối tượng. Quan hệ đó **không làm core phụ thuộc adapter**, vì mỗi module có POM của riêng mình.
+CLI depends on both core and adapter to wire objects together. That relationship **does not make core depend on adapter**, because each module has its own POM.
 
-Tại thời điểm compile CLI, `PaymentPort` từ API cũng được resolve transitively qua các dependencies. Nếu mã trong CLI trực tiếp import type API, theo best practice nên khai báo dependency API trực tiếp thay vì trông cậy transitive dependency vô tình.
+When compiling CLI, `PaymentPort` from API is also resolved transitively via those dependencies. If CLI code directly imports an API type, best practice is declaring the API dependency directly rather than relying on accidental transitivity.
 
-### 7.12. File billing-cli/src/main/java/com/example/billing/cli/Main.java
+### 7.12. `billing-cli/src/main/java/com/example/billing/cli/Main.java`
 
 ```java
 package com.example.billing.cli;
@@ -596,39 +596,39 @@ public final class Main {
 }
 ```
 
-Ở đây **composition root** chủ động tạo adapter và truyền vào core service. Runtime vẫn gọi từ core tới đối tượng implementation qua interface, nhưng **compile-time dependency graph không có core -> adapter**.
+Here the **composition root** explicitly creates the adapter and passes it into the core service. At runtime, core still invokes the implementation object through the interface, yet the **compile-time dependency graph has no `core -> adapter` edge**.
 
-**Stdout chính xác của chương trình:**
+**Exact program stdout:**
 
 ```text
 Running billing-cli
 Charged LOCAL-001: 1500 cents
 ```
 
-Đây là output của `Main`, **không phải log Maven**.
+This is `Main`'s output, **not Maven logs**.
 
-## 8. Build và kiểm chứng thực tế
+## 8. Building and Verifying in Practice
 
-### 8.1. Build toàn reactor
+### 8.1. Building the Full Reactor
 
-Trong directory `billing-reactor` chứa root `pom.xml`:
+Inside directory `billing-reactor` containing root `pom.xml`:
 
 ```bash
 mvn -version
 mvn -B -ntp clean verify
 ```
 
-Yêu cầu JDK 17+, Maven 3.9.x tương thích hoặc Maven 3 bản đáp ứng yêu cầu các plugin đã chốt, repository có JUnit 5 và build plugins.
+Requires JDK 17+, compatible Maven 3.9.x or Maven 3 meeting pinned plugin requirements, and repository access to JUnit 5 and build plugins.
 
-Một lượt thành công về logic:
-1. Maven thu thập root + 4 modules.
-2. Reactor thấy `billing-api` là prerequisite của core và adapter.
-3. Reactor thấy `billing-cli` cần core và adapter.
-4. Maven build các prerequisites trước module consumer.
-5. `billing-core` chạy **2 JUnit Jupiter tests**; các module còn lại không nhất thiết có unit tests.
-6. Compiler tạo Java 17 classes; JAR Plugin tạo JAR riêng ở từng module.
+Logical flow of a successful run:
+1. Maven collects root + 4 modules.
+2. Reactor sees `billing-api` is a prerequisite of core and adapter.
+3. Reactor sees `billing-cli` needs core and adapter.
+4. Maven builds prerequisites before consuming modules.
+5. `billing-core` runs **2 JUnit Jupiter tests**; remaining modules do not have unit tests here.
+6. Compiler produces Java 17 classes; JAR Plugin creates separate JARs per module.
 
-Cấu trúc output chính:
+Main output structure:
 
 ```text
 billing-api/target/billing-api-1.0.0.jar
@@ -638,11 +638,11 @@ billing-cli/target/billing-cli-1.0.0.jar
 billing-core/target/surefire-reports/
 ```
 
-Với root packaging `pom`, **không** có một JAR root tự gộp tất cả modules. Muốn executable distribution, phải cấu hình classpath/manifest hoặc fat JAR riêng.
+With root `packaging=pom`, there is **no** root JAR automatically bundling all modules. For an executable distribution, configure classpath/manifest or a fat JAR separately.
 
-### 8.2. Build order minh họa
+### 8.2. Illustrative Build Order
 
-Một thứ tự hợp lệ:
+One valid order:
 
 ```text
 billing-reactor
@@ -652,79 +652,79 @@ billing-adapter-memory
 billing-cli
 ```
 
-`billing-core` và `billing-adapter-memory` cùng phụ thuộc `billing-api`, nhưng **không phụ thuộc lẫn nhau**, nên giữa hai module ấy có thể có nhiều thứ tự hợp lệ. Hãy xem Reactor Build Order thật của Maven, không dựa vào một sơ đồ như log chính xác 100%.
+Both `billing-core` and `billing-adapter-memory` depend on `billing-api`, yet **do not depend on each other**, so multiple valid orders exist between those two. Inspect Maven's real Reactor Build Order rather than treating one diagram as a 100% literal log.
 
-**Thử đổi thứ tự `<modules>` trên bản sao:** đặt `billing-cli` trước `billing-api`. Maven vẫn phải build những prerequisites trước CLI do quan hệ project dependencies. Một đồ thị không có vòng có thể được topo-sort; một đồ thị có vòng thì không.
+**Try reversing `<modules>` order on a copy:** place `billing-cli` before `billing-api`. Maven still builds prerequisites before CLI due to project dependencies. An acyclic graph can be topologically sorted; a cyclic graph cannot.
 
-### 8.3. Chạy Java 17 sau build
+### 8.3. Running Java 17 After Build
 
-Vì POM demo không thêm executable `Main-Class`, **không dùng `java -jar billing-cli-1.0.0.jar`** rồi mặc định application chạy được.
+Because the demo POM adds no executable `Main-Class`, **do not run `java -jar billing-cli-1.0.0.jar`** assuming the application runs automatically.
 
-Linux/macOS, từ root `billing-reactor`:
+Linux/macOS, from root `billing-reactor`:
 
 ```bash
 java -cp "billing-cli/target/classes:billing-core/target/classes:billing-adapter-memory/target/classes:billing-api/target/classes" com.example.billing.cli.Main
 ```
 
-Windows PowerShell/CMD, từ root:
+Windows PowerShell/CMD, from root:
 
 ```powershell
 java -cp "billing-cli/target/classes;billing-core/target/classes;billing-adapter-memory/target/classes;billing-api/target/classes" com.example.billing.cli.Main
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Running billing-cli
 Charged LOCAL-001: 1500 cents
 ```
 
-Nếu chỉ thêm `billing-cli/target/classes` vào classpath mà không có core/adapter/API, JVM có thể báo `NoClassDefFoundError`. Lỗi classpath runtime đó **khác** lỗi reactor cyclic reference; đừng nhầm nguyên nhân.
+If you pass only `billing-cli/target/classes` on the classpath without core/adapter/API, the JVM throws `NoClassDefFoundError`. That runtime classpath error is **different** from a reactor cyclic reference error; do not confuse causes.
 
-### 8.4. Test core không cần adapter
+### 8.4. Testing Core Without Adapter
 
-Test report dự kiến:
+Expected test report:
 
 ```text
 billing-core/target/surefire-reports/
     TEST-com.example.billing.core.CheckoutServiceTest.xml
 ```
 
-Trong module core, hai unit tests trên dự kiến có **2 tests, 0 failures, 0 errors**. Test method `rejectsNonPositiveAmount` còn xác nhận fake port **không bị gọi** nếu business input sai.
+In the core module, the two unit tests yield **2 tests, 0 failures, 0 errors**. Test method `rejectsNonPositiveAmount` also verifies the fake port **is not called** when business input is invalid.
 
-Đây là bằng chứng ranh giới module tốt: core có thể test riêng qua abstraction mà **không biết tên implementation adapter**.
+This proves clean module boundaries: core can be tested independently through an abstraction without **knowing the concrete adapter implementation's name**.
 
-## 9. Phát hiện vòng trước và sau khi refactor
+## 9. Detecting Cycles Before and After Refactoring
 
-### 9.1. Khi reactor báo cyclic reference, làm gì đầu tiên?
+### 9.1. When the Reactor Reports a Cyclic Reference, What Do You Do First?
 
-1. Lấy full error Maven ở đoạn `The projects in the reactor contain a cyclic reference`.
-2. Vẽ một sơ đồ mũi tên từ từng module tới module nó phụ thuộc.
-3. Đọc `<dependencies>` của các POM **trong vòng**, kiểm tra parent/profile/plugin nếu cần.
-4. Xác định **lớp hoặc chức năng cụ thể** khiến module A phải import B và B lại import A.
-5. Chọn cách tách: đưa hợp đồng chung xuống module API, đảo hướng dependency qua interface, tách composition root hoặc gộp modules khi phù hợp.
-6. Sửa imports, constructor wiring và POM dependencies **cùng lúc**.
-7. Chạy lại `mvn -B -ntp validate` để xác nhận Maven build graph đã hợp lệ.
-8. Chạy `mvn -B -ntp clean verify` để xác nhận compile/tests và runtime classpath.
+1. Capture Maven's full error at `The projects in the reactor contain a cyclic reference`.
+2. Draw an arrow diagram from each module to the modules it depends on.
+3. Read `<dependencies>` of the POMs **in the cycle**, checking parents/profiles/plugins if needed.
+4. Identify the **exact class or feature** causing module A to import B and B to import A.
+5. Choose how to split: extract shared contracts to an API module, invert dependencies via interfaces, isolate a composition root, or merge modules when appropriate.
+6. Update imports, constructor wiring, and POM dependencies **together**.
+7. Re-run `mvn -B -ntp validate` to confirm the Maven build graph is valid.
+8. Run `mvn -B -ntp clean verify` to verify compilation/tests and runtime classpath.
 
-Nếu project cycle ngay ở bước **reactor construction**, các goals như `dependency:tree` hoặc `help:effective-pom` chạy từ root **có thể không được thực thi**. Đừng coi “không chạy được dependency:tree” là vấn đề cần sửa bằng cờ CLI; **đọc các POM đã liên quan trực tiếp từ error và giải quyết graph trước**.
+When a project cycle occurs during **reactor construction**, goals like `dependency:tree` or `help:effective-pom` run from root **cannot execute**. Do not treat "unable to run `dependency:tree`" as something to fix with CLI flags; **read the involved POMs directly from the error and resolve the graph first**.
 
-### 9.2. `dependency:tree` hỗ trợ ở giai đoạn nào?
+### 9.2. Where Does `dependency:tree` Help?
 
-Khi graph đã hợp lệ, có thể xem dependencies với phiên bản plugin rõ ràng:
+Once the graph is valid, inspect dependencies with an explicit plugin version:
 
 ```bash
 mvn -B -ntp -pl :billing-cli -am \
     org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ```
 
-Đây là **lệnh shell Linux/macOS** có `\` nối dòng. Cách viết một dòng dùng được ở đa số shell:
+This is a **Linux/macOS shell command** with `\` line continuation. Single-line form working across most shells:
 
 ```bash
 mvn -B -ntp -pl :billing-cli -am org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ```
 
-Trong output của `billing-cli`, quan hệ chính sẽ tương đương:
+In `billing-cli`'s output, key relationships look equivalent to:
 
 ```text
 com.example.billing:billing-cli:jar:1.0.0
@@ -734,11 +734,11 @@ com.example.billing:billing-cli:jar:1.0.0
    \- com.example.billing:billing-api:jar:1.0.0:compile
 ```
 
-Đây là **sơ đồ giải thích**, không phải log chính xác: Maven có thể omit một lần xuất hiện của API vì duplicate/conflict mediation, và các modules cũng in cây riêng trong reactor. JUnit của core ở scope test không phải dependency runtime transitive thông thường của CLI.
+This is an **explanatory diagram**, not verbatim logs: Maven may omit one duplicate API branch due to conflict mediation, and earlier modules also print their own trees in the reactor. Core's test-scoped JUnit is not a normal transitive runtime dependency of CLI.
 
-### 9.3. Xuất graph DOT khi cần điều tra lớn
+### 9.3. Exporting a DOT Graph for Large Investigations
 
-Maven Dependency Plugin 3.11.0 hỗ trợ `outputType=dot` và `outputFile`:
+Maven Dependency Plugin 3.11.0 supports `outputType=dot` and `outputFile`:
 
 ```bash
 mvn -B -ntp -pl :billing-cli \
@@ -747,49 +747,49 @@ mvn -B -ntp -pl :billing-cli \
     -DoutputFile=dependency-tree.dot
 ```
 
-Dùng lệnh này **sau khi reactor đã xử lý được** và dependencies đã resolve. DOT có thể đưa vào Graphviz (nếu đã cài) để hình dung graph:
+Run this command **after the reactor can be built** and dependencies resolve. DOT files can be passed to Graphviz (if installed) to visualize the graph:
 
 ```bash
 dot -Tpng dependency-tree.dot -o dependency-tree.png
 ```
 
-Đây là lựa chọn minh họa, **không bắt buộc** để học Maven. Với mono-repo phức tạp, bạn còn nên thu thập các cạnh project/module từ nhiều POM, vì dependency tree được xuất **theo từng project**, không mặc định là một bản vẽ duy nhất của toàn reactor.
+This is an illustrative option, **not mandatory** for learning Maven. In complex monorepos, you should also gather project/module edges across multiple POMs, because `dependency:tree` outputs **per project**, not a single unified diagram of the entire reactor.
 
-### 9.4. Xem effective POM sau khi graph đã hợp lệ
+### 9.4. Inspecting Effective POMs Once the Graph Is Valid
 
 ```bash
 mvn -f billing-core/pom.xml help:effective-pom
 mvn -f billing-adapter-memory/pom.xml help:effective-pom
 ```
 
-Tìm dependencies thực tế sau khi merge parent/profile, đặc biệt những dependency bị parent `<dependencies>` áp vào mọi child mà team không nhận ra.
+Look for actual dependencies after merging parent/profiles, especially dependencies injected into every child via parent `<dependencies>` unnoticed by the team.
 
-**Không dùng hiệu quả của một module đơn lẻ để phủ nhận lỗi toàn reactor.** POM riêng có thể được resolve trong một số tình huống dù build toàn reactor đang cyclic; kết luận phải dựa trên graph của toàn bộ modules được chọn.
+**Do not use a single module's success to deny a reactor-wide error.** An individual POM might resolve in some setups even while a full reactor build is cyclic; base conclusions on the graph of all selected modules.
 
-## 10. Tại sao các cách “fix nhanh” thường không giải quyết cycle?
+## 10. Why "Quick Fixes" Usually Fail to Solve Cycles
 
-| Cách thử | Vì sao không phải cách sửa chuẩn |
+| Attempt | Why It Is Not a Proper Fix |
 | --- | --- |
-| Đổi thứ tự `<module>` | Chỉ thay thứ tự liệt kê; cycle vẫn có A cần B và B cần A |
-| Đổi `compile` thành `test` chỉ để né lỗi | Một **project dependency thực sự** vẫn có thể tạo quan hệ reactor; test code vẫn bị coupling |
-| Đổi `compile` thành `provided` | Thay classpath/transitivity, không tự tách dependency giữa hai project |
-| Đặt `<optional>true</optional>` | Optional ảnh hưởng transitivity sang consumer, không xóa direct edge trong reactor |
-| Chuyển dependency sang `<dependencyManagement>` và bỏ `<dependency>` | Có thể khiến module **không còn biên dịch**, vì management không cấp classpath |
-| Dùng `<exclusions>` bừa bãi | Exclusions chủ yếu chặn **transitive dependency** theo nhánh; không tự xóa direct project dependency sai |
-| `mvn -DskipTests` | Skip chạy test, không xóa project dependency graph |
-| `mvn -N ...` | Bỏ thu thập modules; có thể tránh thấy cycle nhưng cũng **không build sản phẩm đa module** |
-| `-pl` chỉ build một module | Có thể không thu thập toàn bộ cycle, nhưng không chứng minh project tổng thể đã đúng |
-| Chạy `install` một module cũ rồi build module kia | Dễ dùng artifact stale và che coupling; không làm checkout mới build được |
-| `mvn -fae` / `-fn` | Điều khiển xử lý failure, không tạo được topological order cho graph cyclic |
-| `mvn -T 4` | Chạy song song không thể sửa logic phụ thuộc vòng tròn |
-| Tăng/giảm dependency version tùy tiện | Version mediation không thay thế refactor quan hệ code sai |
-| Chỉ đặt một module vào `pluginManagement` | Không chắc còn thực thi plugin; có thể làm mất chức năng build thật |
+| Reordering `<module>` entries | Only changes listing order; cycle still has A needing B and B needing A |
+| Changing `compile` to `test` just to dodge the error | An **actual project dependency** can still create a reactor relationship; test code remains coupled |
+| Changing `compile` to `provided` | Alters classpath/transitivity without decoupling the two projects |
+| Setting `<optional>true</optional>` | Optional affects transitivity to downstream consumers; does not delete the direct edge in the reactor |
+| Moving dependency to `<dependencyManagement>` and dropping `<dependency>` | Causes the module to **stop compiling**, because management grants no classpath |
+| Scattering `<exclusions>` | Exclusions block **transitive dependencies** along a branch; they do not remove a wrong direct project dependency |
+| `mvn -DskipTests` | Skips running tests; does not erase the project dependency graph |
+| `mvn -N ...` | Skips collecting modules; hides the cycle yet **fails to build the multi-module product** |
+| `-pl` building one module | Avoids collecting the full cycle, yet fails to prove the overall project is sound |
+| Running `install` on an old module then building the other | Uses stale artifacts and hides coupling; fails on fresh checkouts |
+| `mvn -fae` / `-fn` | Controls failure handling; cannot create a topological order for a cyclic graph |
+| `mvn -T 4` | Parallelism cannot fix circular dependency logic |
+| Bumping/downgrading dependency versions arbitrarily | Version mediation cannot replace refactoring wrong code coupling |
+| Placing a module only in `pluginManagement` | Stops executing the plugin; can break actual build behavior |
 
-**Nguyên tắc:** sửa **cạnh sai của đồ thị** và **đường import Java gây ra cạnh ấy**. Không chỉ chữa dòng POM để Maven hết báo lỗi mà để code compile/run với classpath bị thiếu.
+**Rule:** fix the **wrong graph edge** and the **Java import path causing that edge**. Do not just patch POM lines to silence Maven while leaving code compiling/running with missing classpaths.
 
-## 11. Test dependencies cũng cần có ranh giới
+## 11. Test Dependencies Also Need Boundaries
 
-Một cycle dễ bị bỏ qua:
+An easily overlooked cycle:
 
 ```text
 billing-core (production) -> billing-api
@@ -797,14 +797,14 @@ billing-core (test)       -> billing-adapter-memory
 billing-adapter-memory    -> billing-core
 ```
 
-Người viết unit test ở core muốn dùng implementation thật, nên thêm adapter làm `scope=test`. Nhưng implementation lại import core. Như vậy **graph module có thể vẫn có quan hệ hai chiều** dù một chiều chỉ phục vụ test. Không coi `scope=test` là biện pháp an toàn để phá vòng.
+Someone writing unit tests in core wants to use the real implementation, adding adapter in `scope=test`. Meanwhile, implementation imports core. Thus **the module graph still has a bidirectional relationship** even though one direction is test-only. Never treat `scope=test` as a safe way to break cycles.
 
-Có ba cách thiết kế tốt hơn tùy nhu cầu:
-1. **Unit test core bằng fake port** (như ví dụ), không thêm adapter dependency.
-2. **Đặt integration tests trong adapter module** nếu adapter có đủ thông tin để kiểm tra hợp đồng.
-3. **Tạo một module `billing-integration-tests`** phía trên, phụ thuộc core + adapter + API, dùng Failsafe/JUnit để chạy kiểm thử phối hợp.
+Three better designs depending on need:
+1. **Unit test core with a fake port** (as in our example), adding no adapter dependency.
+2. **Put integration tests inside the adapter module** if the adapter has everything needed to verify the contract.
+3. **Create a top-level `billing-integration-tests` module** depending on core + adapter + API, using Failsafe/JUnit for combined verification.
 
-Mô hình integration-test module:
+Integration-test module model:
 
 ```text
 billing-integration-tests
@@ -816,165 +816,165 @@ billing-integration-tests
              billing-api
 ```
 
-Đây là **sơ đồ kiến trúc minh họa**, không phải phần bổ sung bắt buộc vào POM demo. Module kiểm thử tích hợp không nên trở thành dependency của core/adapter production, vì sẽ tạo chiều ngược không hợp lý.
+This is an **illustrative architectural diagram**, not a mandatory addition to the demo POMs. An integration-test module must never become a dependency of production core/adapter, which would create an illogical reverse edge.
 
-### Có cần tách `test-jar`?
+### Should You Extract a `test-jar`?
 
-Maven JAR Plugin hỗ trợ goal `test-jar` để chia sẻ test utility trong một số tình huống, nhưng việc biến nhiều module phụ thuộc test artifacts của nhau dễ gây vòng khác. Nếu hai module cần cùng test fixture, có thể đưa fixture vào module test-support độc lập hoặc test module cấp cao, thay vì tạo cycle chỉ vì reuse một helper nhỏ.
+Maven JAR Plugin supports `test-jar` for sharing test utilities in certain cases, yet having modules depend on each other's test artifacts easily creates another cycle. If two modules need shared test fixtures, put the fixtures into an independent `test-support` module or a higher-level test module rather than creating a cycle just to reuse a small helper.
 
-## 12. Chọn ranh giới module theo trách nhiệm, không theo số lượng class
+## 12. Choosing Module Boundaries by Responsibility, Not Class Count
 
-Một cách thực tế là xác định:
-- **Ai sở hữu contract?** Interface/value object ổn định nên thuộc module API hoặc domain module thấp nhất mà các consumer hợp lệ có thể dùng.
-- **Ai sở hữu business rule?** Đặt trong core, không import code truy cập DB/HTTP của adapter.
-- **Ai sở hữu infrastructure?** Adapter implements interface, không yêu cầu core import implementation.
-- **Ai tạo object thật?** Application/composition root ở tầng ngoài biết những implementations cần lắp ráp.
-- **Ai gọi ai tại runtime?** Runtime dispatch qua interface không nhất thiết phản ánh chiều compile dependency.
+A practical approach is asking:
+- **Who owns contracts?** Stable interfaces/value objects belong in an API module or the lowest domain module valid consumers can depend on.
+- **Who owns business rules?** Keep in core, never importing adapter DB/HTTP access code.
+- **Who owns infrastructure?** Adapters implement interfaces without requiring core to import implementations.
+- **Who instantiates concrete objects?** Application/composition root at the outer layer knows which implementations to wire.
+- **Who calls whom at runtime?** Runtime dispatch through an interface does not have to mirror compile-time dependency direction.
 
-Không phải cứ thấy hai module gọi nhau là phải sinh thêm module `common`. Hãy kiểm tra xem chúng có thật sự là **hai đơn vị có trách nhiệm và vòng đời release riêng** hay không.
+Do not create a `common` module on impulse whenever two modules call each other. Verify whether they genuinely represent **two units with separate responsibilities and release lifecycles**.
 
-### Khi nên gộp hai module thay vì trích xuất API?
+### When to Merge Two Modules Instead of Extracting an API?
 
-Cân nhắc gộp khi:
-- Hai phần không có interface ổn định và luôn thay đổi cùng nhau.
-- Chúng không có nhu cầu build/deploy/reuse độc lập.
-- Mọi phương thức public chỉ là chi tiết nội bộ của một cohesive component.
-- Việc tách một API module chỉ để chứa vài getters có thể làm đồ thị khó hiểu hơn.
-- Tests cần liên tục chui qua ranh giới vì abstraction giả tạo.
+Consider merging when:
+- Two parts have no stable interface and always change together.
+- They have no need for independent building, deployment, or reuse.
+- Every public method is really an internal detail of one cohesive component.
+- Extracting an API module just to hold a couple of getters makes the graph harder to read.
+- Tests constantly pierce boundaries across an artificial abstraction.
 
-Gộp module loại bỏ **cycle ở cấp Maven project** giữa hai phần, nhưng vẫn cần xử lý quality/coupling bên trong package. Không dùng gộp làm cái cớ bỏ kiến trúc rõ ràng nếu thực sự có hai trách nhiệm độc lập.
+Merging removes the **Maven-project-level cycle** between the two parts, though internal package coupling/quality still needs care. Never use merging as an excuse to abandon clean architecture when two genuinely independent responsibilities exist.
 
-### Khi nên tách module API?
+### When to Extract an API Module?
 
-Nên cân nhắc khi:
-- Core và nhiều adapters cần dùng cùng hợp đồng.
-- Có nhiều implementation (in-memory, JDBC, remote gateway).
-- Public API ít phụ thuộc và ổn định.
-- Team muốn business core test độc lập.
-- Adapter thay đổi thường xuyên nhưng core không cần compile lại theo implementation cụ thể.
+Consider extracting when:
+- Core and multiple adapters need to share the same contract.
+- Multiple implementations exist (in-memory, JDBC, remote gateway).
+- Public API has few dependencies and is stable.
+- The team wants business core tested independently.
+- Adapters change frequently while core should not recompile for concrete implementations.
 
-Module API càng nhỏ và ít dependency càng dễ tái sử dụng. Tránh để API import framework infrastructure (ví dụ Spring/JPA annotations) trừ khi đó là chủ đích và được các consumer chấp nhận.
+The smaller and fewer dependencies the API module has, the easier it is to reuse. Avoid letting the API import framework infrastructure (e.g., Spring/JPA annotations) unless intentional and accepted by all consumers.
 
-## 13. Vòng liên quan build plugin và parent POM
+## 13. Cycles Involving Build Plugins and Parent POMs
 
-Không phải cycle nào cũng là Java project dependency.
+Not every cycle is a Java project dependency.
 
-### 13.1. Build plugin là module trong cùng reactor
+### 13.1. Build Plugin as a Module in the Same Reactor
 
-Giả sử:
-- `generator-plugin` là một Maven plugin project.
-- `business-api` khai báo plugin này để generate sources.
-- Bản thân `generator-plugin` lại phụ thuộc classes của `business-api`.
+Suppose:
+- `generator-plugin` is a Maven plugin project.
+- `business-api` declares this plugin to generate sources.
+- `generator-plugin` itself depends on classes from `business-api`.
 
-Đây có thể tạo quan hệ vòng ở **reactor sorting**, dù mã Java của `business-api` không trực tiếp import `generator-plugin`. Khi điều tra, kiểm tra:
-- `<build><plugins>` thực sự instantiated;
+This can create a cycle during **reactor sorting**, even if `business-api`'s Java code does not import `generator-plugin`. When investigating, check:
+- actually instantiated `<build><plugins>`;
 - plugin dependencies;
 - build extensions;
-- artifacts trong reactor được tham chiếu bởi chúng.
+- reactor artifacts referenced by them.
 
-Giải pháp thường là trích **schema/contract/generator model** xuống module độc lập, để plugin và consumer đều dùng model từ tầng thấp, hoặc tách build plugin ra khỏi reactor ứng dụng với version/release lifecycle riêng.
+The typical fix is moving the **shared schema/contract/generator model** down into an independent module so both plugin and consumer use a lower-layer model, or separating the build plugin out of the application reactor with its own version/release lifecycle.
 
-### 13.2. Parent phụ thuộc ngược vào child
+### 13.2. Parent Depending Back on a Child
 
-Parent POM là chỗ phù hợp cho `dependencyManagement`/`pluginManagement`, **không nên khai báo project dependency tới module con** chỉ để tận dụng code ở child. Những dependency ở `<dependencies>` của parent còn có thể được inherit bởi nhiều child và tạo các cạnh không mong đợi.
+The parent POM is the right place for `dependencyManagement`/`pluginManagement`; **never declare a project dependency on a child module** just to use child code. Dependencies in a parent's `<dependencies>` can also be inherited by multiple children and create unexpected edges.
 
-**Đừng nhầm**:
-- `<dependencyManagement>` có thể quản lý version dependency của child nhưng không tự thêm dependency.
-- `<dependencies>` của parent có thể được inherit (tùy cơ chế model) và ảnh hưởng classpath/project graph.
-- Import một BOM được build từ submodule trong chính parent importer có thể gây vấn đề bootstrap/model resolution; đây có thể là vòng khác cần xử lý bằng cách tách BOM/parent trách nhiệm.
+**Do not confuse**:
+- `<dependencyManagement>` manages child dependency versions yet adds no dependencies automatically.
+- `<dependencies>` on a parent can be inherited (per model rules) and affect classpaths/project graphs.
+- Importing a BOM built from a submodule inside its own importing parent can cause bootstrap/model resolution problems; that is another cycle to fix by separating BOM/parent responsibilities.
 
-Với Maven 4, có thêm hướng dẫn về subprojects/root discovery, nhưng nguyên tắc **dependency graph phải không có cycle khi xây project** vẫn giữ giá trị. Khi gặp lỗi cụ thể, xác nhận `mvn -version` và tài liệu đúng bản.
+In Maven 4, there are updated guides on subprojects/root discovery, yet the rule **dependency graphs must be acyclic when building projects** remains valid. On specific errors, verify `mvn -version` and version-specific docs.
 
-## 14. Lộ trình refactor an toàn trên project thật
+## 14. Safe Refactoring Roadmap on a Real Project
 
-Không xóa bừa tất cả dependencies cùng lúc. Hãy làm theo một chuỗi thay đổi nhỏ, review được.
+Do not delete all dependencies indiscriminately at once. Follow a small, reviewable sequence of changes.
 
-### Bước 1 — Vẽ đồ thị và nêu quyền sở hữu
+### Step 1 — Draw the Graph and State Ownership
 
-Liệt kê tất cả modules và các cạnh `A -> B` đang tồn tại. Đánh dấu đúng **đoạn vòng** thay vì xử lý cả repository. Với mỗi cạnh, ghi tên class/interface khiến module A cần B.
+List all modules and existing `A -> B` edges. Highlight the **cycle** rather than refactoring the whole repository. For each edge, record which class/interface causes module A to need B.
 
-### Bước 2 — Chọn dependency direction mong muốn
+### Step 2 — Choose the Desired Dependency Direction
 
-Đặt nguyên tắc, ví dụ:
+Establish a rule, for example:
 
 ```text
 apps/entrypoints -> business/core -> contracts/api
 adapters         -> contracts/api
 ```
 
-Adapter và core có thể ngang nhau về mức phụ thuộc nhưng **không import nhau**. App ở tầng ngoài lắp ráp cả hai.
+Adapters and core sit at peer dependency levels and **never import each other**. Apps at the outer layer wire both.
 
-### Bước 3 — Chuyển contracts trước
+### Step 3 — Move Contracts First
 
-Di chuyển interface/value object **không phụ thuộc implementation** vào `billing-api`. Nếu contract có tên thuộc tầng hạ tầng cụ thể, cân nhắc đặt tên mang ý nghĩa nghiệp vụ hơn.
+Move interfaces/value objects **that do not depend on implementations** into `billing-api`. If a contract carries an infrastructure-specific name, consider giving it a business-oriented name.
 
-Sau đó cập nhật imports của core và adapter tới API.
+Then update core and adapter imports to point to API.
 
-### Bước 4 — Xóa cạnh core -> adapter
+### Step 4 — Remove the `core -> adapter` Edge
 
-Đổi code core từ:
+Change core code from:
 
 ```java
-// SAI VỀ RANH GIỚI — minh họa, không phải class độc lập
+// BOUNDARY VIOLATION — illustrative, not a standalone class
 private final InMemoryPaymentAdapter adapter =
         new InMemoryPaymentAdapter();
 ```
 
-thành:
+to:
 
 ```java
-// ĐÚNG VỀ RANH GIỚI — minh họa, xem CheckoutService hoàn chỉnh ở trên
+// CLEAN BOUNDARY — illustrative, see complete CheckoutService above
 private final PaymentPort paymentPort;
 ```
 
-Ở các snippet trên, biến được đặt trong class và imports tương ứng; không thể copy nguyên dòng thành file `.java` độc lập.
+In the snippets above, the fields sit inside a class with matching imports; single lines cannot be copied verbatim as standalone `.java` files.
 
-### Bước 5 — Để app tạo implementation
+### Step 5 — Let the App Instantiate the Implementation
 
-Chuyển `new InMemoryPaymentAdapter()` vào `billing-cli` (composition root) hoặc wiring module/DI configuration của ứng dụng.
+Move `new InMemoryPaymentAdapter()` into `billing-cli` (composition root) or the application's wiring/DI module.
 
-**Nguyên tắc:** core không quyết định chọn adapter nào. Core chỉ xác định hành vi hợp đồng cần có.
+**Principle:** core never decides which adapter is chosen. Core defines only the contract behavior required.
 
-### Bước 6 — Cập nhật POM dependencies
+### Step 6 — Update POM Dependencies
 
 - `billing-core -> billing-api`;
 - `billing-adapter-memory -> billing-api`;
-- `billing-cli -> billing-core` và `billing-cli -> billing-adapter-memory`;
-- **không** có `billing-core -> billing-adapter-memory` hay ngược lại.
+- `billing-cli -> billing-core` and `billing-cli -> billing-adapter-memory`;
+- **no** `billing-core -> billing-adapter-memory` or vice versa.
 
-Chạy `mvn validate` để xác nhận reactor graph hợp lệ **trước** khi chờ compile/test.
+Run `mvn validate` to verify the reactor graph is valid **before** waiting for compile/test.
 
-### Bước 7 — Test lớp và test artifact
+### Step 7 — Test Layers and Test Artifacts
 
-- Unit test core dùng fake port.
-- Adapter test kiểm tra contract.
-- Integration test tầng trên kết hợp core + adapter.
-- Chạy reactor `clean verify`, sau đó khởi động app thật với classpath/packaging đúng.
+- Core unit tests use a fake port.
+- Adapter tests verify the contract.
+- Upper-layer integration tests combine core + adapter.
+- Run reactor `clean verify`, then launch the real app with the right classpath/packaging.
 
-### Bước 8 — Phòng cycle quay lại
+### Step 8 — Prevent the Cycle from Returning
 
-Dùng code review và nếu cần thêm dependency rules để cấm core phụ thuộc adapter. Đừng để quy tắc sống chỉ trong tài liệu; kiểm tra POM changes, imports và CI phù hợp.
+Use code review and, if needed, dependency rules banning core from depending on adapters. Never let rules live solely in documentation; enforce them via POM reviews, import checks, and CI.
 
-## 15. Có thể dùng thuật toán nào để nhận biết cycle?
+## 15. Which Algorithms Detect Cycles?
 
-Đồ thị dependency có **nodes** là modules và **directed edges** là các yêu cầu phụ thuộc. Một graph **không có chu trình** gọi là DAG (directed acyclic graph), cho phép **topological sorting**.
+The dependency graph has modules as **nodes** and dependency requirements as **directed edges**. A graph **with no cycles** is a DAG (directed acyclic graph), allowing **topological sorting**.
 
-Hai cách phát hiện phổ biến:
-- **Depth-first search (DFS) với recursion stack**: nếu trong khi thăm node lại gặp một node đang nằm trên đường DFS hiện tại, có cycle. Có thể tái dựng đường đi để chỉ ra vòng.
-- **Kahn's algorithm**: mỗi bước chọn node không còn prerequisites, bỏ nó và giảm số cạnh liên quan. Nếu còn node nhưng không chọn được node tiếp theo, graph có cycle.
+Two common detection methods:
+- **Depth-first search (DFS) with recursion stack**: if while visiting a node you encounter a node currently on the active DFS path, a cycle exists. You can reconstruct the path to report the loop.
+- **Kahn's algorithm**: repeatedly pick a node with zero remaining prerequisites, remove it, and decrement incident edges. If nodes remain yet none have zero remaining prerequisites, the graph has a cycle.
 
-Ví dụ:
+Example:
 
 ```text
-billing-api                  -> build được đầu tiên
+billing-api                  -> buildable first
 billing-core -> billing-api
 billing-adapter -> billing-api
 billing-cli -> billing-core, billing-adapter
 ```
 
-Đổi chiều tư duy cho sort: khi xem `A -> B` là A **phụ thuộc** B, Kahn bắt đầu từ modules có **không có dependency prerequisites**, tức `billing-api`.
+Orienting for sorting: when reading `A -> B` as A **depends on** B, Kahn starts with modules having **no dependency prerequisites**, namely `billing-api`.
 
-Một đường hợp lệ:
+A valid path:
 
 ```text
 billing-api
@@ -983,185 +983,186 @@ billing-adapter
 billing-cli
 ```
 
-Nhưng core và adapter có thể đổi chỗ vì không có cạnh giữa chúng.
+However, core and adapter can swap because there is no edge between them.
 
-Nếu có:
+If instead you have:
 
 ```text
 billing-core -> billing-adapter
 billing-adapter -> billing-core
 ```
 
-không module nào trong cặp có thể được chọn trước sau khi xử lý các prerequisites khác. Đó là nguồn gốc toán học của lỗi Maven reactor cycle.
+neither module in the pair can be chosen next after clearing other prerequisites. That is the mathematical root cause of the Maven reactor cycle error.
 
-**Không nhất thiết phải tự code thuật toán** để dùng Maven; Maven đã dựng project dependency graph. Phần này giúp lý giải tại sao thay thứ tự XML hoặc chạy nhiều threads không thể sửa đồ thị cyclic.
+**You do not have to implement the algorithm yourself** to use Maven; Maven constructs the project dependency graph. This section explains why changing XML order or adding threads cannot fix a cyclic graph.
 
-## 16. Khi chạy trong multi-module CI
+## 16. Running in Multi-Module CI
 
-Một pipeline có thể:
+A pipeline can run:
 
 ```bash
 mvn -B -ntp clean verify
 ```
 
-để kiểm tra toàn bộ reactor. Trước khi merge PR thay đổi dependencies, bảo đảm:
-1. Tất cả POM parse được, modules paths đúng.
-2. Reactor không có cyclic references.
-3. Các module API không phụ thuộc adapters hoặc ứng dụng.
-4. Build từ một **checkout sạch** thành công, không dựa vào JAR cũ đã `install`.
-5. Test reports phản ánh đúng tests của từng module.
-6. Không “fix” bằng skip hoặc chỉ build một phần reactor.
+to check the entire reactor. Before merging a PR modifying dependencies, ensure:
+1. All POMs parse and module paths are valid.
+2. Reactor has no cyclic references.
+3. API modules do not depend on adapters or applications.
+4. Building from a **clean checkout** succeeds without relying on previously `install`ed JARs.
+5. Test reports accurately reflect each module's tests.
+6. Never "fix" by skipping tests or building only part of the reactor.
 
-### Chọn một module cùng prerequisites
+### Selecting One Module with Prerequisites
 
-Sau khi không còn cycle:
+Once acyclic:
 
 ```bash
 mvn -B -ntp -pl :billing-cli -am clean verify
 ```
 
-`-pl :billing-cli` chọn app theo artifactId; `-am` xây những reactor modules mà app phụ thuộc vào. Đây là cách kiểm tra một lát cắt hợp lệ, **không thay thế build toàn reactor** trước release.
+`-pl :billing-cli` selects the app by `artifactId`; `-am` builds reactor modules the app depends on. This validates a valid slice, **without replacing a full reactor build** before release.
 
-### Kiểm tra tác động khi đổi API
+### Checking Impact When Changing the API
 
 ```bash
 mvn -B -ntp -pl :billing-api -amd test
 ```
 
-`-amd` chọn dependents của API trong reactor, giúp kiểm tra những modules dùng API. Với ứng dụng lớn, các module phụ thuộc qua nhiều tầng cũng có thể tham gia build.
+`-amd` selects dependents of API in the reactor, testing modules that use API. In large applications, modules depending across multiple layers also join the build.
 
-`-am` và `-amd` là công cụ chọn project **khi graph đã có thể xây hợp lệ**; chúng không phải biện pháp phá chu trình.
+`-am` and `-amd` are project selection tools **once the graph can be built validly**; they are not tools to break cycles.
 
-### Thận trọng với artifact đã `install` từ lượt cũ
+### Beware Artifacts Previously `install`ed
 
-Nếu một module compile được khi chạy đơn lẻ trên máy dev nhưng CI root fail cyclic, có thể dev đang lấy **artifact cũ ở local repository** thay vì module đang thay đổi trong reactor. Hãy tin kết quả của build từ checkout sạch hơn là một lượt chạy chỉ hoạt động khi có cache.
+If a module compiles standalone on a developer's machine while CI root fails with a cycle, the developer may be resolving a **stale artifact in the local repository** instead of the edited module in the reactor. Trust a clean-checkout build over a run that works only with cache.
 
-Không cần xóa toàn bộ `.m2` để chứng minh cycle; kiểm tra POM graph trực tiếp và chạy lại đúng root reactor.
+There is no need to wipe all of `.m2` to prove a cycle; inspect the POM graph directly and re-run from the root reactor.
 
-## 17. Lỗi thường gặp và cách xử lý
+## 17. Common Errors and Resolutions
 
-| Triệu chứng | Khả năng nguyên nhân | Cách xử lý đúng |
+| Symptom | Likely Cause | Proper Resolution |
 | --- | --- | --- |
-| `The projects in the reactor contain a cyclic reference` | Có vòng trong quan hệ project/plugin/extension | Xem GAV/edge trong error, refactor graph |
-| Core cần implementation, implementation cần core | Ranh giới nghiệp vụ/hạ tầng đảo chiều | Đưa port/contract vào API, composition root tạo adapter |
-| Đổi `<modules>` mà lỗi vẫn còn | XML order không xóa dependency edge | Sửa `<dependencies>` và imports |
-| Đổi scope thành `test` vẫn lỗi | Direct dependency vẫn là cạnh reactor hoặc tests coupled | Dùng fake/test module cấp cao |
-| Đổi scope thành `provided` làm runtime thiếu class | Đã thay classpath thay vì refactor | Trả scope đúng, sửa coupling |
-| Đặt optional/exclusions mà không hết vòng | Tác động transitivity, không xóa direct dependency | Tách/đảo hướng trực tiếp |
-| `dependency:tree` ở root không chạy | Reactor thất bại trước goal | Đọc POM/error trước, chạy tree sau khi sửa |
-| App không import được API | Thiếu dependency GAV hoặc dependency scope sai | Khai báo dependency trong module tiêu thụ |
-| Core test import adapter làm cycle | Test fixture đặt sai phía kiến trúc | Dùng fake port hoặc integration-test module |
-| Shared API phụ thuộc adapter | API bị nhiễm implementation | Di chuyển infrastructure types ra adapter |
-| `ClassNotFoundException` khi chạy CLI | Java classpath thiếu module JAR | Dùng `java -cp` đủ modules hoặc phân phối runnable |
-| `mvn -N` chạy được nhưng root fail | Đã né thu thập modules | Xử lý vòng trong full reactor |
-| `mvn install` module cũ che lỗi | Dùng local artifact stale | Kiểm tra reactor sạch, POM đúng GAV |
-| `pluginManagement` tưởng là dependency | Managed-only không instantiate plugin | Xem instantiated plugins và dependency relations |
-| Parent BOM phụ thuộc child import ngược | POM bootstrap/model resolution có vòng | Tách BOM/parent khỏi child cần nó |
-| Build nhiều threads vẫn kẹt | Parallelism không giải quyết cycle logic | Loại vòng trước khi tối ưu hiệu năng |
-| Release artifact xanh nhưng API khó thay đổi | Ranh giới module phụ thuộc implementation | Test dependency direction và API contracts |
-| Không rõ chiều mũi tên graph | Nhầm “A dùng B” với “B cần A” | Quy ước A -> B nghĩa A phụ thuộc B, B build trước A |
-| Đổi tên package mà cycle vẫn còn | POM dependencies vẫn hai chiều | Sửa cả imports và Maven POM |
-| Nhiều module dồn vào `common` rồi coupling tệ hơn | Shared module thành “god module” | Tách hợp đồng ổn định có chủ sở hữu rõ |
+| `The projects in the reactor contain a cyclic reference` | Cycle across project/plugin/extension relationships | Inspect GAV/edges in error; refactor graph |
+| Core needs implementation, implementation needs core | Inverted business/infrastructure boundary | Move port/contract to API; composition root wires adapter |
+| Reordered `<modules>` yet error persists | XML order does not remove dependency edges | Fix `<dependencies>` and imports |
+| Changed scope to `test` yet still errors | Direct dependency still forms a reactor edge or coupled tests | Use fakes/higher-level test module |
+| Changed scope to `provided` causing missing runtime class | Altered classpath instead of refactoring | Restore proper scope; fix coupling |
+| Set `optional`/exclusions yet cycle remains | Affects transitivity; does not remove direct dependency | Split/invert direction directly |
+| Moving dependency to `<dependencyManagement>` broke compile | Management grants no classpath | Declare actual dependency after refactoring |
+| `dependency:tree` at root fails to run | Reactor failed before goal | Read POMs/error first; run tree after fixing |
+| App cannot import API | Missing GAV dependency or wrong scope | Declare dependency in consuming module |
+| Core test importing adapter causes cycle | Test fixture placed on wrong side of architecture | Use fake port or integration-test module |
+| Shared API depends on adapter | API polluted by implementation | Move infrastructure types to adapter |
+| `ClassNotFoundException` running CLI | Java classpath missing module JAR | Pass full `java -cp` modules or runnable distribution |
+| `mvn -N` succeeds yet root fails | Bypassed module collection | Fix cycle in full reactor |
+| `mvn install` of old module masks error | Using stale local artifact | Check clean reactor and exact POM GAVs |
+| Mistook `pluginManagement` for dependency | Managed-only does not instantiate plugin | Check instantiated plugins and dependency relations |
+| Parent BOM depends on importing child | Cyclic POM bootstrap/model resolution | Separate BOM/parent from children needing it |
+| Multi-threaded build still stuck | Parallelism cannot solve logical cycles | Eliminate cycle before tuning performance |
+| Release artifact green yet API hard to evolve | Module boundary depends on implementation | Check dependency direction and API contracts |
+| Unclear graph arrow direction | Confused "A uses B" with "B needs A" | Follow convention: `A -> B` means A depends on B, B builds before A |
+| Renamed packages yet cycle remains | POM dependencies remain bidirectional | Fix both imports and Maven POMs |
+| Dumped modules into `common` making coupling worse | Shared module became a "god module" | Extract stable contracts with clear ownership |
 
-### Debug checklist gọn
+### Compact Debug Checklist
 
-1. Đọc **first cyclic-reference error**, ghi đầy đủ các module GAV.
-2. Vẽ các cạnh direct dependency/plugin/extension có thật.
-3. Tìm đoạn cycle ngắn nhất và chức năng bị kéo qua ranh giới.
-4. Quyết định **tách API**, **inversion**, **integration-test module** hoặc **gộp cohesive modules**.
-5. Sửa Java imports và POM dependencies đồng bộ.
-6. Chạy `mvn validate` từ root để xác nhận topo-sort hợp lệ.
-7. Chạy `mvn clean verify` để kiểm tra classes/tests.
-8. Chạy app/test integration thực tế, đọc outputs.
-9. Dùng `dependency:tree` sau khi reactor hợp lệ để kiểm tra graph còn lại.
-10. Thêm quy tắc review/CI để cycle không quay lại.
+1. Read the **first cyclic-reference error**, noting full module GAVs.
+2. Draw all actual direct dependency/plugin/extension edges.
+3. Find the shortest cycle and the feature pulled across the boundary.
+4. Choose **API extraction**, **inversion**, **integration-test module**, or **merging cohesive modules**.
+5. Update Java imports and POM dependencies together.
+6. Run `mvn validate` from root to confirm valid topological sorting.
+7. Run `mvn clean verify` to verify classes/tests.
+8. Run the actual app/integration tests and inspect outputs.
+9. Run `dependency:tree` once the reactor is valid to inspect remaining graphs.
+10. Add review/CI checks so cycles do not return.
 
-## 18. Câu hỏi và bài tập
+## 18. Questions and Exercises
 
-### Bài 1 — Phát hiện vòng trực tiếp
+### Exercise 1 — Direct Cycle Detection
 
-Cho graph `A -> B`, `B -> A`. Có bao nhiêu thứ tự topo hợp lệ?
+Given graph `A -> B`, `B -> A`, how many valid topological orders exist?
 
-**Đáp án:** Không có; hai module đều cần module kia build trước.
+**Answer:** None; each module requires the other to build first.
 
-### Bài 2 — Phát hiện vòng ba module
+### Exercise 2 — Three-Module Cycle Detection
 
-Cho `web -> service`, `service -> persistence`, `persistence -> web`. Sửa chỉ bằng đảo `<modules>` được không?
+Given `web -> service`, `service -> persistence`, `persistence -> web`. Can reordering `<modules>` fix it?
 
-**Đáp án:** Không. Cần thay ít nhất một dependency edge và tương ứng code responsibility.
+**Answer:** No. At least one dependency edge and its corresponding code responsibility must change.
 
-### Bài 3 — Management có tạo dependency?
+### Exercise 3 — Does Management Create a Dependency?
 
-Parent có `<dependencyManagement>` cho `billing-api` nhưng child không khai báo `<dependency>`. Child có tự import `PaymentPort` không?
+Parent has `<dependencyManagement>` for `billing-api`, yet child omits `<dependency>`. Can the child automatically import `PaymentPort`?
 
-**Đáp án:** Không; dependencyManagement quản lý version khi dependency được khai báo, không tự cấp classpath.
+**Answer:** No; `dependencyManagement` manages versions when a dependency is declared and does not grant a classpath by itself.
 
-### Bài 4 — Core có nên `new` adapter?
+### Exercise 4 — Should Core Instantiate `new` Adapter?
 
-Nếu `CheckoutService` trực tiếp `new InMemoryPaymentAdapter()`, điều gì bất lợi?
+If `CheckoutService` directly calls `new InMemoryPaymentAdapter()`, what are the drawbacks?
 
-**Đáp án:** Core phải biết implementation và cần compile dependency adapter; việc adapter cần business types dễ gây cycle, thay adapter khó và core tests phụ thuộc hạ tầng.
+**Answer:** Core must know the implementation and needs a compile dependency on adapter; if adapter also needs business types, a cycle forms, swapping adapters is hard, and core tests become tied to infrastructure.
 
-### Bài 5 — Sửa bằng port interface
+### Exercise 5 — Fixing with a Port Interface
 
-Trong ví dụ, module nào sở hữu `PaymentPort`? Những module nào compile-depend API?
+In the example, which module owns `PaymentPort`? Which modules compile-depend on API?
 
-**Đáp án:** `billing-api` sở hữu. `billing-core` và `billing-adapter-memory` có direct dependency tới API; CLI nhận API transitively qua chúng nếu không import API trực tiếp.
+**Answer:** `billing-api` owns it. `billing-core` and `billing-adapter-memory` have direct dependencies on API; CLI receives API transitively through them unless importing API directly.
 
-### Bài 6 — Thiết kế test
+### Exercise 6 — Test Design
 
-Unit test của core cần giả lập thanh toán. Tại sao fake `PaymentPort` qua lambda tốt hơn thêm test dependency vào adapter thật?
+Core unit tests need to simulate payment. Why is a fake `PaymentPort` lambda better than adding a test dependency on the real adapter?
 
-**Đáp án:** Unit test độc lập hạ tầng, có thể xác minh business rule nhanh, không tạo cạnh phụ thuộc ngược giữa modules.
+**Answer:** Unit tests stay infrastructure-independent, verify business rules fast, and avoid creating a reverse dependency edge between modules.
 
-### Bài 7 — Không có `Main-Class`
+### Exercise 7 — Missing `Main-Class`
 
-POM `billing-cli` là packaging `jar`, nhưng chạy `java -jar ...` báo thiếu main manifest attribute. Có phải reactor vẫn bị cycle không?
+POM `billing-cli` has `jar` packaging, yet `java -jar ...` reports missing main manifest attribute. Does the reactor still have a cycle?
 
-**Đáp án:** Không. Reactor có thể build hoàn toàn đúng; lỗi launch do JAR/manifest/classpath, không phải dependency cycle.
+**Answer:** No. The reactor may have built cleanly; the launch failure comes from JAR/manifest/classpath setup, not a dependency cycle.
 
-### Bài 8 — Dùng `-pl` để che lỗi
+### Exercise 8 — Hiding Errors with `-N`
 
-`mvn -N validate` ở parent chạy được, còn `mvn clean verify` ở root fail cyclic. Kết luận dự án đã đúng chưa?
+`mvn -N validate` succeeds at parent, while `mvn clean verify` at root fails cyclic. Is the project fixed?
 
-**Đáp án:** Chưa. `-N` chỉ validate root, không chứng minh full reactor graph không có vòng.
+**Answer:** No. `-N` validates only root and does not prove the full reactor graph is acyclic.
 
-### Bài 9 — Vòng qua test
+### Exercise 9 — Cycle Through Test Scope
 
-Core có test dependency tới adapter; adapter lại có compile dependency tới core. Vì sao đổi scope `compile` sang `test` chưa chắc giúp?
+Core has a test dependency on adapter; adapter has a compile dependency on core. Why doesn't changing `compile` to `test` help?
 
-**Đáp án:** Cạnh project dependency vẫn tồn tại và test code bị coupling; tách fixtures hoặc dùng port fake/integration-test module.
+**Answer:** The project dependency edge still exists and test code remains coupled; extract fixtures or use a fake port / integration-test module.
 
-### Bài 10 — Chọn phương án thay đổi
+### Exercise 10 — Choosing the Change Strategy
 
-Hai modules A và B luôn deploy chung, không có API ổn định, các class gọi nhau khắp nơi. Nên ưu tiên tạo module `common` ngay lập tức không?
+Two modules A and B always deploy together, lack a stable API, and call each other everywhere. Should you immediately extract a `common` module?
 
-**Đáp án định hướng:** Chưa chắc. Cân nhắc gộp thành một cohesive module trước, hoặc xác định ranh giới đúng rồi mới tách abstraction.
+**Suggested answer:** Not necessarily. Consider merging into one cohesive module first, or defining proper boundaries before extracting abstractions.
 
-## 19. Checklist trước khi merge thay đổi multi-module
+## 19. Checklist Before Merging Multi-Module Changes
 
-- [ ] Root aggregator khai báo đúng các module và packaging `pom`.
-- [ ] Không có project/module dependency cycles trong full reactor.
-- [ ] Phân biệt actual dependencies với `dependencyManagement`/`pluginManagement`.
-- [ ] Core không import concrete adapter nếu kiến trúc yêu cầu độc lập infrastructure.
-- [ ] API/contract module không phụ thuộc implementation hoặc application.
-- [ ] App/composition root lắp ráp concrete implementation và core qua interface.
-- [ ] Unit tests ở core dùng fake/mock phù hợp, không tạo dependency vòng chỉ để share fixture.
-- [ ] Nếu có integration-test module, nó phụ thuộc xuống core/adapters chứ không ngược lên.
-- [ ] Child POMs dùng đúng GAV, scopes và parent inheritance.
-- [ ] Không dùng đổi `<modules>` order, `optional`, `exclusions`, `-N`, `-pl` hoặc cached artifacts để che cycle.
-- [ ] Có `mvn validate` từ root trên checkout đủ modules.
-- [ ] Có `mvn clean verify` từ root trong CI sạch.
-- [ ] Đã đọc test reports và thử chạy app với runtime classpath đúng.
-- [ ] Đã xác nhận reactor build order thay vì đoán từ thứ tự XML.
-- [ ] `dependency:tree` được dùng khi graph có thể build, không kỳ vọng goal chạy trước lỗi graph.
-- [ ] Phạm vi tách module hợp lý; không tạo “god common module”.
-- [ ] Trường hợp build plugin/extension/BOM cũng được rà soát nếu error đề cập chúng.
-- [ ] Đã ghi lại dependency direction mong muốn cho team review.
+- [ ] Root aggregator declares the right modules and `pom` packaging.
+- [ ] No project/module dependency cycles exist in the full reactor.
+- [ ] Distinguished actual dependencies from `dependencyManagement`/`pluginManagement`.
+- [ ] Core does not import concrete adapters if architecture requires infrastructure independence.
+- [ ] API/contract modules do not depend on implementations or applications.
+- [ ] App/composition root wires concrete implementations and core via interfaces.
+- [ ] Unit tests in core use appropriate fakes/mocks without creating dependency cycles to share fixtures.
+- [ ] If an integration-test module exists, it depends downward on core/adapters, never upward.
+- [ ] Child POMs use exact GAVs, scopes, and parent inheritance.
+- [ ] Did not use `<modules>` order, `optional`, `exclusions`, `-N`, `-pl`, or cached artifacts to mask a cycle.
+- [ ] Ran `mvn validate` from root on a full module checkout.
+- [ ] Ran `mvn clean verify` from root in clean CI.
+- [ ] Read test reports and ran the app with the right runtime classpath.
+- [ ] Verified reactor build order rather than guessing from XML order.
+- [ ] Used `dependency:tree` only when the graph is buildable, not expecting it to run past graph failures.
+- [ ] Module splitting scope is sensible; no "god common module" created.
+- [ ] Checked build plugins/extensions/BOMs as well if mentioned in errors.
+- [ ] Documented intended dependency direction for team review.
 
-**Tổng kết:** Vòng phụ thuộc trong Maven reactor là một vấn đề **đồ thị dependency**, không phải lỗi do sắp xếp `<modules>` chưa khéo. Maven không thể topo-sort khi có `A -> B -> A`. Cách sửa bền vững là **thay ranh giới kiến trúc**: tách hợp đồng nhỏ, chuyển core phụ thuộc abstraction, đặt implementation ở adapter và lắp ráp ở ứng dụng; hoặc **gộp** hai module nếu ranh giới tách là giả tạo. Khi graph đã không còn vòng, `mvn validate`, `mvn clean verify`, test reports và runtime test mới xác nhận refactor thật sự hoạt động.
+**Summary:** Dependency cycles in the Maven reactor are a **dependency graph** problem, not poor `<modules>` ordering. Maven cannot topologically sort `A -> B -> A`. The lasting fix is **changing architectural boundaries**: extract a small contract, make core depend on the abstraction, keep implementations in adapters, and wire in the application; or **merge** two modules if the split boundary was artificial. Once acyclic, `mvn validate`, `mvn clean verify`, test reports, and runtime execution confirm the refactor truly works.
 
-## Tài liệu Apache Maven chính thức
+## Official Apache Maven Documentation
 
 - [Maven — Guide to Working with Multiple Modules (Reactor Sorting)](https://maven.apache.org/guides/mini/guide-multiple-modules.html)
 - [Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)

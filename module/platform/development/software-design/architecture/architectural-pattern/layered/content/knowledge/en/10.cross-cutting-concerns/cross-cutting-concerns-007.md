@@ -1,33 +1,33 @@
-# Đặt log, metric và distributed trace phục vụ chẩn đoán
+# Placing Logs, Metrics, and Distributed Traces for Diagnostics
 
-Khi một ứng dụng gặp lỗi hoặc phản hồi chậm, chỉ nhìn vào một dòng log thường không đủ để biết điều gì đã xảy ra. Một yêu cầu có thể đi qua controller, application service, domain, repository và nhiều dịch vụ bên ngoài. Để chẩn đoán được luồng đó, hệ thống cần ghi lại sự kiện có ý nghĩa, đo xu hướng hoạt động và liên kết các bước xử lý xuyên qua nhiều thành phần.
+When an application fails or responds slowly, looking at a single log line is rarely enough to know what happened. A request may pass through a controller, application service, domain, repository, and multiple external services. To diagnose that flow, the system needs to record meaningful events, measure operational trends, and correlate processing steps across multiple components.
 
-Bài học này thuộc module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, tập trung vào cách tổ chức phần mềm theo kiến trúc phân tầng. Trong chương **Các mối quan tâm xuyên tầng**, ta tìm hiểu ba tín hiệu quan sát chính: log, metric và distributed trace; cách đặt chúng ở đúng vị trí trong ứng dụng Java/Spring; và cách giữ thông tin đủ hữu ích mà không làm lộ dữ liệu nhạy cảm hoặc tạo chi phí vận hành không cần thiết.
+This lesson belongs to the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module, focusing on organizing software in a layered architecture. In the **Cross-Cutting Concerns** chapter, we examine the three main observability signals: logs, metrics, and distributed traces; how to place them appropriately in a Java/Spring application; and how to keep information useful without leaking sensitive data or creating unnecessary operational overhead.
 
-## Ba tín hiệu quan sát trả lời ba câu hỏi khác nhau
+## Three Observability Signals Answer Three Different Questions
 
-Observability (khả năng quan sát) là khả năng hiểu trạng thái bên trong của hệ thống thông qua dữ liệu mà hệ thống phát ra. Log, metric và trace bổ sung cho nhau:
+Observability is the ability to understand the internal state of a system through the data it emits. Logs, metrics, and traces complement each other:
 
-| Tín hiệu | Câu hỏi chính | Dạng dữ liệu | Ví dụ |
+| Signal | Primary Question | Data Form | Example |
 |---|---|---|---|
-| Log | Sự kiện cụ thể nào đã xảy ra và có ngữ cảnh gì? | Bản ghi sự kiện theo thời gian, thường có cấp độ và trường dữ liệu | Đơn hàng `A123` bị từ chối vì không đủ tồn kho |
-| Metric | Hệ thống đang hoạt động ở mức nào và xu hướng thay đổi ra sao? | Giá trị số được tổng hợp theo thời gian | Tỷ lệ yêu cầu lỗi, số đơn mỗi phút, độ trễ p95 |
-| Distributed trace | Một yêu cầu đã đi qua những thành phần nào và thời gian tiêu tốn ở đâu? | Trace gồm nhiều span có quan hệ cha-con | API đặt hàng gọi service tồn kho mất 800 ms |
+| Log | Which specific event occurred and with what context? | Timestamped event record, typically with level and data fields | Order `A123` was rejected due to insufficient stock |
+| Metric | How is the system performing and how are trends changing? | Numeric values aggregated over time | Error request rate, orders per minute, p95 latency |
+| Distributed trace | Which components did a request traverse and where was time spent? | Trace composed of multiple parent-child spans | Order API call to inventory service took 800 ms |
 
-Log giúp điều tra một sự kiện riêng lẻ. Metric giúp phát hiện xu hướng, cảnh báo và đánh giá SLO. Trace giúp lần theo đường đi của một thao tác phân tán. Không nên kỳ vọng một loại dữ liệu thay thế hoàn toàn hai loại còn lại.
+Logs help investigate an individual event. Metrics help detect trends, trigger alerts, and evaluate SLOs. Traces help follow the path of a distributed operation. Do not expect one signal type to completely replace the other two.
 
-## Đặt instrumentation theo ranh giới kiến trúc
+## Placing Instrumentation Along Architectural Boundaries
 
-Instrumentation là mã hoặc cấu hình phát ra log, metric và trace. Vì đây là mối quan tâm xuyên tầng, nó có thể xuất hiện ở nhiều nơi, nhưng mỗi nơi nên ghi nhận điều phù hợp với trách nhiệm của mình.
+Instrumentation is the code or configuration that emits logs, metrics, and traces. Because it is a cross-cutting concern, it can appear in multiple places, yet each place should record what fits its responsibility.
 
-- **Presentation/API:** ghi nhận request đến, route, mã phản hồi, kích thước hoặc thời gian xử lý ở mức phù hợp. Không ghi toàn bộ body, cookie hay token theo mặc định.
-- **Application:** đo thời gian ca sử dụng, kết quả thành công/từ chối, các bước điều phối quan trọng và lời gọi tới cổng bên ngoài.
-- **Domain:** ghi nhận sự kiện nghiệp vụ có ý nghĩa khi thật sự cần chẩn đoán hoặc audit. Không đưa logger, HTTP request hay client metrics vào mọi entity chỉ để tiện gọi.
-- **Data access/infrastructure:** đo truy vấn, lỗi kết nối, pool, thời gian gọi database hoặc dịch vụ ngoài. Log cần tránh lộ câu SQL chứa dữ liệu nhạy cảm và thông tin xác thực.
+- **Presentation/API:** record incoming requests, routes, response codes, sizes, or processing durations at an appropriate level. Do not log full bodies, cookies, or tokens by default.
+- **Application:** measure use-case duration, success/rejection outcomes, key orchestration steps, and calls to external ports.
+- **Domain:** emit meaningful business events when genuinely needed for diagnostics or auditing. Do not inject loggers, HTTP requests, or client metrics into every entity just for convenience.
+- **Data access/infrastructure:** measure queries, connection errors, pools, and durations of calls to databases or external services. Logs must avoid exposing SQL statements containing sensitive data and credentials.
 
-Có thể dùng abstraction chung như SLF4J cho logging, Micrometer Observation/MeterRegistry cho metric và tracing, hoặc OpenTelemetry API cho trace. Adapter và cấu hình hạ tầng quyết định nơi gửi dữ liệu: console, file, hệ thống log tập trung, Prometheus-compatible backend hay trace collector. Business/domain code không nên phụ thuộc vào một nhà cung cấp quan sát cụ thể nếu không có lý do rõ ràng.
+You can use common abstractions such as SLF4J for logging, Micrometer Observation/MeterRegistry for metrics and tracing, or the OpenTelemetry API for traces. Adapters and infrastructure configuration decide where data is sent: console, file, centralized logging system, Prometheus-compatible backend, or trace collector. Business/domain code should not depend on a specific observability vendor without a clear reason.
 
-Một luồng tổng quát:
+An overview flow:
 
 ```mermaid
 flowchart TD
@@ -45,11 +45,11 @@ flowchart TD
     G --> J[Trace backend]
 ```
 
-## Log sự kiện có cấu trúc và có ngữ cảnh
+## Structured and Contextual Event Logging
 
-Một log record hữu ích thường có thời điểm, mức độ nghiêm trọng, tên logger hoặc service, thông điệp, trace/span ID nếu có và các trường nghiệp vụ đã được phép ghi. Log có cấu trúc (structured logging) lưu trường dữ liệu riêng biệt thay vì chỉ ghép mọi thứ vào một câu văn.
+A useful log record typically includes timestamp, severity level, logger or service name, message, trace/span ID if present, and permitted business fields. Structured logging stores data fields separately rather than concatenating everything into a single prose sentence.
 
-Ví dụ dùng SLF4J:
+Example using SLF4J:
 
 ```java
 @Service
@@ -59,41 +59,41 @@ class ConfirmOrderService {
 
     public void confirm(UUID orderId) {
         log.info("order.confirm.started orderId={}", orderId);
-        // Điều phối ca sử dụng...
+        // Orchestrate use case...
         log.info("order.confirm.completed orderId={} outcome={}",
             orderId, "confirmed");
     }
 }
 ```
 
-Đoạn mã trên dùng thông điệp có tên sự kiện và tham số tách biệt. Trong môi trường production, có thể cấu hình encoder JSON để các trường được lập chỉ mục và tìm kiếm riêng. Tên trường nên nhất quán giữa các service, ví dụ `service.name`, `environment`, `order.id`, `outcome` và `error.type`.
+This snippet uses event-named messages with separate parameters. In production, a JSON encoder can be configured so fields are indexed and searchable individually. Field names should be consistent across services, such as `service.name`, `environment`, `order.id`, `outcome`, and `error.type`.
 
-Chọn cấp độ log theo mục đích:
+Choose log levels according to purpose:
 
-- `ERROR`: một thao tác quan trọng thất bại và cần được điều tra hoặc xử lý.
-- `WARN`: tình trạng bất thường nhưng hệ thống vẫn có thể tiếp tục, chẳng hạn retry thành công sau một lỗi tạm thời.
-- `INFO`: sự kiện vận hành hoặc nghiệp vụ quan trọng, có ích khi theo dõi hoạt động bình thường.
-- `DEBUG`/`TRACE`: chi tiết phục vụ điều tra sâu, thường tắt hoặc giới hạn ở production vì lượng dữ liệu có thể lớn.
+- `ERROR`: an important operation failed and needs investigation or action.
+- `WARN`: an abnormal condition where the system can still continue, such as a retry succeeding after a transient failure.
+- `INFO`: important operational or business events useful for tracking normal activity.
+- `DEBUG`/`TRACE`: details for deep investigation, usually disabled or restricted in production due to high volume.
 
-Không ghi cùng một exception ở mọi tầng khi nó được ném lên qua nhiều lớp. Hãy chọn ranh giới chịu trách nhiệm xử lý hoặc chuyển lỗi để ghi stack trace một lần, đồng thời bổ sung ngữ cảnh cần thiết. Nếu mỗi tầng đều ghi `ERROR` cho cùng một lỗi, một sự cố có thể tạo ra nhiều bản ghi trùng và làm khó việc đếm lỗi.
+Do not log the same exception at every layer as it bubbles up through multiple classes. Choose the boundary responsible for handling or translating the error to log the stack trace once, adding necessary context. If every layer logs `ERROR` for the same failure, one incident creates multiple duplicate records and skews error counts.
 
-### Trace ID và correlation ID trong log
+### Trace ID and correlation ID in logs
 
-Một correlation ID giúp tìm các log liên quan tới cùng một yêu cầu hoặc tác vụ. Distributed trace có `traceId` để liên kết các span thuộc cùng một luồng; mỗi span có `spanId` riêng. Khi hệ thống tracing tích hợp với logging, trace ID và span ID có thể được đưa vào MDC hoặc trường log tự động.
+A correlation ID helps locate logs related to the same request or task. A distributed trace has a `traceId` linking spans of the same flow; each span has its own `spanId`. When tracing integrates with logging, trace ID and span ID can be placed into MDC or log fields automatically.
 
-Không nên nhầm correlation ID do ứng dụng tự tạo với trace ID của chuẩn tracing. Nếu một request đã có trace context hợp lệ, hãy tiếp tục trace đó qua các service. Nếu chỉ có correlation ID cho mục đích nghiệp vụ, đặt tên riêng và không dùng nó thay cho trace context.
+Do not confuse an application-generated correlation ID with a standard tracing trace ID. If a request already has a valid trace context, continue that trace across services. If you only have a correlation ID for business purposes, give it a distinct name and do not substitute it for trace context.
 
-## Metric: đo xu hướng thay vì ghi từng đối tượng
+## Metrics: Measuring Trends Instead of Logging Every Object
 
-Metric là chuỗi số liệu được thu thập theo thời gian. Một số metric hữu ích cho API hoặc ca sử dụng:
+Metrics are numeric series collected over time. Useful metrics for an API or use case include:
 
-- Số lượng request và tỷ lệ phản hồi theo mã kết quả.
-- Thời gian xử lý request hoặc application service, gồm p50, p95, p99.
-- Số lần lỗi gọi database hoặc dịch vụ bên ngoài.
-- Số đơn hàng được chấp nhận hoặc từ chối theo một nhóm lý do ổn định.
-- Số kết nối đang sử dụng trong connection pool hoặc số tác vụ đang chờ.
+- Request count and response rates by outcome code.
+- Processing duration of requests or application services, including p50, p95, and p99.
+- Error counts when calling databases or external services.
+- Counts of orders accepted or rejected by a stable set of reason categories.
+- Active connections in a connection pool or queued task counts.
 
-Với Micrometer, có thể đo thời gian một ca sử dụng bằng `Timer`:
+With Micrometer, you can time a use case using `Timer`:
 
 ```java
 @Service
@@ -106,33 +106,33 @@ class PlaceOrderService {
 
     public PlaceOrderResult place(PlaceOrderCommand command) {
         return Timer.builder("orders.place.duration")
-            .description("Thời gian xử lý ca sử dụng đặt hàng")
+            .description("Processing duration of the place-order use case")
             .tag("channel", command.channel())
             .record(() -> doPlace(command));
     }
 
     private PlaceOrderResult doPlace(PlaceOrderCommand command) {
-        // Tải dữ liệu, áp dụng quy tắc và lưu đơn.
+        // Load data, apply rules, and save order.
         return ...;
     }
 }
 ```
 
-Đây là ví dụ rút gọn; kiểu `PlaceOrderResult` và `PlaceOrderCommand` thuộc hợp đồng ứng dụng của ví dụ. `Timer` ghi nhận số lần gọi và thời gian, từ đó backend có thể tổng hợp phân vị hoặc histogram tùy cấu hình. Trong dự án dùng Spring Boot, Micrometer Observation cũng có thể liên kết instrumentation với metric và tracing thông qua các handler/bridge đã cấu hình.
+This is an abbreviated example; `PlaceOrderResult` and `PlaceOrderCommand` belong to the example's application contract. `Timer` records invocation count and duration, from which backends can compute percentiles or histograms depending on configuration. In Spring Boot projects, Micrometer Observation can also connect instrumentation to metrics and tracing via configured handlers/bridges.
 
-### Chọn tag có cardinality thấp
+### Choosing low-cardinality tags
 
-Mỗi tổ hợp tag có thể tạo một time series riêng. Vì vậy, tag cần có số lượng giá trị hữu hạn và được kiểm soát. Các tag thường phù hợp gồm `method`, `route` theo template, `status`, `outcome`, `operation` hoặc `region` có tập giá trị nhỏ.
+Every combination of tags can create a separate time series. Therefore, tags must have a bounded and controlled set of values. Suitable tags often include `method`, templated `route`, `status`, `outcome`, `operation`, or `region` with small value sets.
 
-Không dùng `userId`, `orderId`, email, URL đầy đủ có ID động hoặc exception message làm metric tag. Những giá trị này tạo cardinality rất cao, làm tăng bộ nhớ và chi phí backend, đồng thời có thể tiết lộ dữ liệu. Nếu cần điều tra theo một order cụ thể, dùng log hoặc trace attribute có chính sách bảo vệ phù hợp.
+Never use `userId`, `orderId`, email, full URLs with dynamic IDs, or exception messages as metric tags. Those values create very high cardinality, drive up memory and backend costs, and may expose sensitive data. If you need to investigate a specific order, use logs or trace attributes governed by appropriate protection policies.
 
-Ví dụ, tag `route="/orders/{orderId}"` có cardinality thấp hơn nhiều so với tag chứa `/orders/8f...` cho mỗi đơn hàng. Tương tự, tag `error.type="TimeoutException"` ổn định hơn nội dung thông báo exception có thể thay đổi theo từng request.
+For example, the tag `route="/orders/{orderId}"` has far lower cardinality than a tag containing `/orders/8f...` for every order. Similarly, `error.type="TimeoutException"` is far more stable than exception message text that varies per request.
 
-## Distributed trace: theo dấu một request qua nhiều thành phần
+## Distributed Traces: Following a Request Across Multiple Components
 
-Trace là tập hợp các span mô tả những đoạn công việc trong một request phân tán. Một span thường có tên thao tác, thời điểm bắt đầu/kết thúc, thuộc tính, trạng thái và quan hệ với span cha. Trace ID liên kết các span cùng một luồng.
+A trace is a collection of spans describing segments of work within a distributed request. A span typically has an operation name, start/end timestamps, attributes, status, and relationship to a parent span. The trace ID links spans belonging to the same flow.
 
-Ví dụ, request tạo đơn có thể tạo ra trace như sau:
+For example, an order creation request can produce a trace like this:
 
 ```mermaid
 flowchart TD
@@ -143,9 +143,9 @@ flowchart TD
     B --> F[Publish order event]
 ```
 
-Khi trace được thu thập, người vận hành có thể thấy span kiểm tra tồn kho chiếm 900 ms trong tổng thời gian 1.1 giây, từ đó xác định nơi cần điều tra. Tên span nên mô tả thao tác ổn định như `inventory.check` hoặc `orders.save`, không nên đưa mã đơn hàng vào tên span.
+Once collected, operators can see that the inventory check span took 900 ms out of 1.1 seconds total, pinpointing where to investigate. Span names should describe stable operations such as `inventory.check` or `orders.save`; do not embed order IDs in span names.
 
-OpenTelemetry cung cấp API và SDK để tạo span, gắn thuộc tính và truyền context. Ví dụ:
+OpenTelemetry provides APIs and SDKs to create spans, attach attributes, and propagate context. Example:
 
 ```java
 Span span = tracer.spanBuilder("inventory.check").startSpan();
@@ -161,24 +161,24 @@ try (Scope scope = span.makeCurrent()) {
 }
 ```
 
-`tracer` ở đây là OpenTelemetry `Tracer` được inject hoặc lấy từ cấu hình ứng dụng; `Scope` làm cho span trở thành span hiện hành trong phạm vi khối lệnh. Trong ứng dụng Spring Boot, instrumentation tự động cho web server, HTTP client, JDBC hoặc messaging có thể đã tạo span; chỉ thêm span thủ công cho bước nghiệp vụ có giá trị chẩn đoán để tránh tạo quá nhiều span trùng lặp.
+Here `tracer` is an injected or application-configured OpenTelemetry `Tracer`; `Scope` makes the span current for the block. In Spring Boot applications, automatic instrumentation for web servers, HTTP clients, JDBC, or messaging may already create spans; add manual spans only for business steps with diagnostic value to avoid excessive duplicate spans.
 
-### Truyền trace context qua ranh giới dịch vụ
+### Propagating trace context across service boundaries
 
-Khi service A gọi service B, trace context cần được truyền qua giao thức, thường bằng W3C Trace Context với header `traceparent` và có thể có `tracestate`. Instrumentation tương thích OpenTelemetry có thể tự inject context vào request đi và extract context ở request đến.
+When service A calls service B, trace context must be propagated over the protocol, typically using W3C Trace Context with `traceparent` and optionally `tracestate` headers. OpenTelemetry-compatible instrumentation can automatically inject context into outbound requests and extract context on inbound requests.
 
 ```text
 Client -> API Gateway -> Order Service -> Inventory Service -> Database
-          trace context được truyền xuyên suốt các lời gọi
+          trace context propagated throughout all calls
 ```
 
-Nếu mỗi service tự tạo một trace mới mà không nối parent context, người vận hành sẽ thấy nhiều trace rời rạc và khó hiểu quan hệ nhân quả. Với message broker, context cũng cần được inject vào metadata/header của message và extract ở consumer nếu instrumentation của nền tảng hỗ trợ.
+If each service starts a fresh trace without linking the parent context, operators see fragmented traces and lose causal relationships. With message brokers, context must also be injected into message metadata/headers and extracted at the consumer if supported by platform instrumentation.
 
-Với tác vụ bất đồng bộ, context không phải lúc nào cũng tự truyền qua thread pool hoặc executor. Dùng cơ chế context propagation được thư viện/framework hỗ trợ, hoặc capture và restore context rõ ràng. Không lưu `Span` hoặc context trong một biến static dùng chung giữa các request; điều đó có thể nối nhầm dữ liệu giữa người dùng.
+For asynchronous tasks, context does not always propagate automatically across thread pools or executors. Use library/framework-supported context propagation, or capture and restore context explicitly. Never store a `Span` or context in a shared static variable across requests; doing so can cross-link data between users.
 
-## Dùng Micrometer Observation để kết hợp tín hiệu
+## Using Micrometer Observation to Combine Signals
 
-Trong hệ sinh thái Spring, Micrometer Observation cung cấp một abstraction để ghi nhận một thao tác quan sát. Khi có handler thích hợp, một Observation có thể tạo metric và span từ cùng một điểm instrumentation. Điều này giúp mã ứng dụng ít phụ thuộc trực tiếp vào backend.
+In the Spring ecosystem, Micrometer Observation provides an abstraction for recording an observed operation. With appropriate handlers, a single Observation can produce both metrics and a span from one instrumentation point. This reduces direct backend coupling in application code.
 
 ```java
 @Service
@@ -197,53 +197,53 @@ class ConfirmOrderService {
     }
 
     private void doConfirm(UUID orderId) {
-        // Thực hiện ca sử dụng.
+        // Execute the use case.
     }
 }
 ```
 
-`lowCardinalityKeyValue` phù hợp với thuộc tính có tập giá trị nhỏ và có thể trở thành tag metric. Những dữ liệu chỉ có ý nghĩa ở trace nên được thêm dưới dạng high-cardinality key value nếu API và cấu hình đang dùng hỗ trợ. Không nên đưa mã người dùng hoặc mã đơn hàng vào low-cardinality key value. Observation chỉ phát ra metric/trace khi registry có handler tương ứng được cấu hình; việc tạo đối tượng Observation không tự gửi dữ liệu tới một backend chưa được thiết lập.
+`lowCardinalityKeyValue` is suitable for attributes with small value sets that can become metric tags. Data meaningful only in traces should be added as high-cardinality key values if supported by the API and configuration in use. Never put user IDs or order IDs into low-cardinality key values. Observation only emits metrics/traces when the registry has corresponding handlers configured; creating an Observation object does not send data to an unconfigured backend by itself.
 
-Chọn một cách instrumentation nhất quán trong dự án. Nếu Spring Boot đã tự động tạo Observation cho HTTP server và client, hãy tận dụng các tín hiệu đó rồi bổ sung observation cho ca sử dụng cần thiết. Tránh vừa bật instrumentation tự động vừa viết thủ công một span bao trùm y hệt mà không có mục đích, vì trace sẽ bị lặp và khó đọc.
+Choose a consistent instrumentation approach across the project. If Spring Boot already auto-creates Observations for HTTP servers and clients, leverage those signals and add observations only for needed use cases. Avoid enabling auto-instrumentation while simultaneously writing a manual span wrapping the exact same operation without purpose, as traces become duplicated and hard to read.
 
-## Bảo mật và chất lượng dữ liệu quan sát
+## Security and Quality of Observability Data
 
-Log, metric và trace có thể chứa dữ liệu nhạy cảm hoặc thông tin giúp suy ra hành vi người dùng. Cần áp dụng quy tắc bảo vệ ngay tại điểm phát dữ liệu và trong pipeline:
+Logs, metrics, and traces can contain sensitive data or information that reveals user behavior. Apply protection rules at the point of emission and within the pipeline:
 
-- Không ghi password, access token, refresh token, session cookie, khóa bí mật hoặc thông tin thanh toán.
-- Hạn chế hoặc loại bỏ PII như email, số điện thoại, địa chỉ nhà và dữ liệu định danh nếu không có mục đích hợp lệ.
-- Kiểm soát quyền truy cập, thời gian lưu trữ, vùng lưu trữ và khả năng xuất dữ liệu của hệ thống observability.
-- Làm sạch dữ liệu đầu vào trước khi ghi log để tránh log injection qua ký tự xuống dòng hoặc nội dung giả mạo.
-- Đặt giới hạn kích thước cho message, exception detail và thuộc tính span.
-- Dùng sampling cho trace khi lưu toàn bộ trace quá tốn kém; cân nhắc giữ lại trace lỗi hoặc trace chậm theo chính sách backend.
+- Never log passwords, access tokens, refresh tokens, session cookies, secret keys, or payment details.
+- Restrict or omit PII such as email addresses, phone numbers, home addresses, and personal identifiers unless there is a valid purpose.
+- Control access permissions, retention periods, storage regions, and export capabilities of the observability system.
+- Sanitize input data before logging to prevent log injection via newlines or forged content.
+- Cap sizes for messages, exception details, and span attributes.
+- Use trace sampling when storing 100% of traces is too expensive; consider retaining error traces or slow traces per backend policy.
 
-Không nên tắt hoàn toàn log hoặc trace khi có dữ liệu nhạy cảm. Thay vào đó, chọn trường an toàn, mask hoặc hash có chủ đích khi cần liên kết, và giới hạn người được truy cập. Hash không tự động làm dữ liệu vô danh nếu không gian giá trị nhỏ hoặc có thể đối chiếu ngược.
+Do not turn off logs or traces completely whenever sensitive data exists. Instead, pick safe fields, mask or deliberately hash when correlation is required, and restrict access. Hashing does not automatically anonymize data if the value space is small or reversible via lookup.
 
-## Đọc tín hiệu cùng nhau khi chẩn đoán
+## Reading Signals Together During Diagnostics
 
-Giả sử metric cho thấy tỷ lệ lỗi của `POST /orders` tăng từ 0,2% lên 8% sau một lần phát hành. Quy trình điều tra có thể là:
+Suppose metrics show the error rate for `POST /orders` jumped from 0.2% to 8% after a release. An investigation workflow might be:
 
-1. Xem dashboard metric theo route, status và phiên bản để xác định thời điểm bắt đầu và phạm vi ảnh hưởng.
-2. Chọn một trace lỗi để tìm span thất bại hoặc span có độ trễ bất thường, ví dụ `inventory.check`.
-3. Dùng trace ID hoặc span ID tìm log tương ứng để xem loại exception, mã kết quả hoặc ngữ cảnh nghiệp vụ đã được phép ghi.
-4. So sánh với trace thành công và metric của dependency để xác định lỗi nằm ở ứng dụng, database hay dịch vụ ngoài.
-5. Sau khi khắc phục, tiếp tục theo dõi metric và log để xác nhận tỷ lệ lỗi và độ trễ trở lại mức mong đợi.
+1. Inspect metric dashboards by route, status, and version to determine start time and blast radius.
+2. Pick an error trace to locate the failing span or a span with abnormal latency, such as `inventory.check`.
+3. Use the trace ID or span ID to look up corresponding logs and see the exception type, outcome code, or permitted business context.
+4. Compare against successful traces and dependency metrics to determine whether the fault lies in the application, database, or external service.
+5. After remediation, monitor metrics and logs to verify error rates and latencies return to expected levels.
 
-Metric cho biết vấn đề đang xảy ra ở quy mô nào; trace chỉ ra đường đi và nơi tiêu tốn thời gian; log giải thích sự kiện cụ thể. Liên kết ba tín hiệu bằng trace context, tên service, environment và timestamp giúp rút ngắn thời gian chẩn đoán.
+Metrics show the scale of the problem; traces show the path and where time is spent; logs explain the specific event. Connecting all three signals via trace context, service name, environment, and timestamp shortens diagnostic time.
 
-## Tránh những lỗi thường gặp
+## Avoiding Common Mistakes
 
-| Lỗi thiết kế | Hệ quả | Cách xử lý |
+| Design Mistake | Consequence | Fix |
 |---|---|---|
-| Log mọi bước ở mọi tầng | Nhiều bản ghi trùng, chi phí cao, khó tìm sự kiện quan trọng | Chọn ranh giới ghi log và cấp độ theo mục đích |
-| Metric tag chứa ID người dùng/đơn hàng | Cardinality tăng mạnh, backend quá tải | Dùng tag hữu hạn; chuyển ID sang log/trace khi phù hợp |
-| Mỗi service tạo trace mới độc lập | Mất quan hệ giữa các lời gọi | Truyền và extract trace context xuyên service |
-| Chỉ có log, không có metric | Khó phát hiện xu hướng hoặc cảnh báo sớm | Đo số lượng, tỷ lệ lỗi và độ trễ quan trọng |
-| Tạo span thủ công trùng instrumentation tự động | Trace rối và tăng chi phí | Kiểm tra span sẵn có trước khi thêm span |
-| Ghi token hoặc body nhạy cảm | Rủi ro lộ dữ liệu | Chọn trường an toàn, mask và giới hạn truy cập |
+| Logging every step in every layer | Duplicate records, high cost, hard to find important events | Choose logging boundaries and levels by purpose |
+| Metric tags containing user/order IDs | Cardinality explosion, overloaded backend | Use bounded tags; move IDs to logs/traces when appropriate |
+| Every service creates an independent trace | Loss of causal relationships across calls | Propagate and extract trace context across services |
+| Logs only, no metrics | Hard to detect trends or alert early | Measure key counts, error rates, and latencies |
+| Manual spans duplicating auto-instrumentation | Cluttered traces and higher overhead | Check existing spans before adding manual spans |
+| Logging tokens or sensitive bodies | Data exposure risk | Select safe fields, mask, and restrict access |
 
-Không phải mọi lớp đều cần phát cả ba loại tín hiệu. Hãy đặt instrumentation ở nơi có ý nghĩa và dùng convention chung để dữ liệu từ nhiều service có thể so sánh được. Với một ứng dụng nhỏ, log có cấu trúc cùng một số metric request/latency có thể đã đủ; distributed tracing trở nên có giá trị hơn khi request đi qua nhiều service hoặc dependency bất đồng bộ.
+Not every layer needs to emit all three signal types. Place instrumentation where it is meaningful and follow shared conventions so data across services can be compared. For a small application, structured logs plus core request/latency metrics may suffice; distributed tracing gains value as requests cross multiple services or asynchronous dependencies.
 
-## Kết luận về trách nhiệm xuyên tầng
+## Conclusion on Cross-Cutting Responsibilities
 
-Log, metric và distributed trace là mối quan tâm xuyên tầng vì chúng hỗ trợ vận hành toàn bộ ứng dụng, nhưng không nên làm mờ ranh giới kiến trúc. Presentation ghi nhận giao thức; application đo ca sử dụng và điều phối; domain chỉ phát ra sự kiện nghiệp vụ thật sự cần thiết; infrastructure quan sát việc truy cập tài nguyên và tích hợp. Dùng abstraction và convention thống nhất, truyền context đúng cách, kiểm soát cardinality và bảo vệ dữ liệu sẽ giúp hệ thống dễ chẩn đoán mà vẫn giữ mã nghiệp vụ tập trung vào quy tắc của bài toán.
+Logs, metrics, and distributed traces are cross-cutting concerns because they support operating the entire application, yet they should not blur architectural boundaries. Presentation records protocol behavior; application measures use cases and orchestration; domain emits only genuinely needed business events; infrastructure observes resource access and integrations. Using consistent abstractions and conventions, propagating context properly, controlling cardinality, and protecting data keep the system diagnosable while keeping business code focused on domain rules.

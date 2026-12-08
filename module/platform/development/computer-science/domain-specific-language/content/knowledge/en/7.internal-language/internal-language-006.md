@@ -1,816 +1,816 @@
-# Đọc gần ngôn ngữ miền
+# Close Reading of Domain Language
 
-Khi thiết kế ngôn ngữ chuyên biệt miền (Domain-Specific Language, DSL), nhóm phát triển cần hiểu cách cộng đồng trong một lĩnh vực thực sự gọi tên đối tượng, mô tả công việc, phân biệt trạng thái và giải thích quy tắc. Những ý nghĩa này thường được lưu trong tài liệu nội bộ, hội thoại, phiếu yêu cầu, hướng dẫn vận hành, biên bản quyết định và cả những cách nói ngắn gọn mà người trong nhóm mặc nhiên hiểu.
+When designing a Domain-Specific Language (DSL), the development team needs to understand how a community in a field actually names objects, describes work, distinguishes states, and explains rules. These meanings are often stored in internal documents, conversations, request tickets, runbooks, decision logs, and shorthand expressions that team members implicitly understand.
 
-**Đọc gần ngôn ngữ miền** là cách đọc có chủ đích, chậm và có hệ thống một phát biểu hoặc tài liệu thuộc miền để nhận ra chính xác từ ngữ, cấu trúc câu, sắc thái, ngữ cảnh và giả định đang tạo nên ý nghĩa. Người đọc không chỉ hỏi “văn bản nói về điều gì?” mà còn hỏi “tại sao người viết chọn từ này?”, “từ này có nghĩa gì trong tình huống cụ thể?”, “điều kiện nào đang được ngầm hiểu?” và “cách diễn đạt này cho biết cộng đồng tổ chức công việc ra sao?”.
+**Close reading of domain language** is the deliberate, slow, systematic reading of a statement or document from the domain to recognize the exact words, sentence structures, nuances, context, and assumptions that create meaning. Readers do not merely ask "what is the text about?"—they also ask "why did the author choose this word?", "what does this term mean in this specific situation?", "which condition is implicitly assumed?", and "what does this phrasing reveal about how the community organizes work?".
 
-Trong kiến trúc DSL, việc đọc gần giúp khám phá **ngôn ngữ nội bộ** của cộng đồng miền. Kết quả là một hiểu biết có căn cứ về thuật ngữ, cách phân loại, quan hệ, hành động, quy tắc, ngoại lệ và ranh giới ý nghĩa. Đây là cơ sở để xây dựng từ vựng và mô hình miền, rồi mới quyết định cấu trúc DSL nào có thể biểu đạt chúng một cách rõ ràng.
+In DSL architecture, close reading helps uncover the **internal language** of the domain community. The outcome is an evidence-based understanding of terminology, classifications, relationships, actions, rules, exceptions, and semantic boundaries. This forms the foundation for building a vocabulary and domain model before deciding which DSL structures can express them clearly.
 
-## 1. Đọc gần là gì?
+## 1. What Is Close Reading?
 
-Đọc gần (close reading) là phương pháp diễn giải văn bản bằng cách chú ý đến những chi tiết cụ thể trong chính văn bản và quan hệ giữa các chi tiết đó. Thay vì chỉ tóm tắt nội dung, người đọc xem xét cách từ ngữ được dùng, cấu trúc câu, lựa chọn diễn đạt, sự lặp lại, đối lập, điều kiện, giọng điệu và phần thông tin bị bỏ ngỏ.
+Close reading is a method of interpreting a text by paying attention to specific details within the text itself and the relationships among those details. Rather than simply summarizing content, the reader examines how words are used, sentence structures, phrasing choices, repetition, contrasts, conditions, tone, and unstated information.
 
-Khi áp dụng vào khám phá miền, đối tượng đọc có thể là một quy trình nghiệp vụ, một ticket kỹ thuật, một đoạn hội thoại hỗ trợ, một tiêu chuẩn nội bộ hoặc một ví dụ cấu hình. Người đọc cần giữ nguyên ngữ cảnh của phát biểu, xác định ai đang nói, nói với ai, trong tình huống nào và nhằm mục đích gì.
+When applied to domain discovery, the text under study may be a business workflow, a technical ticket, a support chat transcript, an internal standard, or a configuration example. The reader must preserve the context of the statement, identifying who is speaking, to whom, in what situation, and for what purpose.
 
-Đọc gần không phải là đoán ý định của tác giả. Mọi diễn giải quan trọng phải dựa trên dấu hiệu trong văn bản, được đặt trong ngữ cảnh và được xác nhận khi cần. Nếu văn bản không đủ căn cứ, kết quả đúng là ghi nhận một câu hỏi mở thay vì tự bổ sung một quy tắc.
+Close reading is not guessing the author's intent. Every significant interpretation must be grounded in textual evidence, situated in context, and confirmed when necessary. If the text lacks sufficient evidence, the right result is to record an open question rather than inventing a rule.
 
-### 1.1. Đọc để hiểu ý nghĩa và đọc để khám phá miền
+### 1.1. Reading to Understand Meaning vs. Reading for Domain Discovery
 
-Đọc một tài liệu thông thường thường hướng đến việc nắm nội dung chính. Đọc gần trong thiết kế DSL còn cần tìm cấu trúc khái niệm ẩn sau cách diễn đạt.
+Reading an ordinary document usually aims at grasping the main points. Close reading in DSL design also seeks the conceptual structure hidden behind phrasing.
 
-Ví dụ, câu nội bộ:
+For example, consider an internal statement:
 
-> Sau khi QA xanh thì đẩy bản vá lên production; nếu health check đỏ thì rollback ngay.
+> Once QA is green, push the patch to production; if the health check turns red, roll back immediately.
 
-Một bản tóm tắt có thể chỉ ghi “triển khai bản vá và hoàn tác nếu kiểm tra sức khỏe thất bại”. Đọc gần sẽ chú ý thêm:
+A summary might merely state "deploy the patch and revert if health checks fail." Close reading also notices:
 
-- “QA xanh” là một trạng thái được xác nhận hay chỉ là cách nói tắt về kết quả kiểm thử?
-- “Đẩy” có nghĩa là triển khai tự động, yêu cầu phê duyệt hay thực hiện thủ công?
-- “Production” chỉ môi trường chạy thật hay một nhóm cụm máy chủ cụ thể?
-- “Health check đỏ” dựa trên chỉ số, ngưỡng và khoảng thời gian nào?
-- “Ngay” có nghĩa là tức thì, trong một thời hạn vận hành hay trong ca trực hiện tại?
-- Ai được quyền thực hiện rollback và ai xác nhận hệ thống đã phục hồi?
+- Is "QA is green" a formally confirmed status or shorthand for test results?
+- Does "push" mean automated deployment, requiring approval, or manual execution?
+- Does "production" refer to the live environment as a whole or a specific cluster group?
+- Which metrics, thresholds, and time windows define "health check turns red"?
+- Does "immediately" mean instantaneously, within an operational SLA window, or during the current on-call shift?
+- Who is authorized to execute a rollback and who confirms the system has recovered?
 
-Những câu hỏi này cho thấy phát biểu chứa nhiều khái niệm và quy tắc chưa được nói đầy đủ. Nếu chuyển nguyên câu thành cú pháp DSL mà không làm rõ chúng, ngôn ngữ mới có thể đóng băng một cách hiểu sai.
+These questions show that the statement contains many concepts and rules not stated in full. Translating the sentence verbatim into DSL syntax without clarifying them could freeze a misunderstanding into the new language.
 
-### 1.2. Vì sao gọi là “đọc gần”?
+### 1.2. Why Is It Called "Close" Reading?
 
-“Gần” ở đây chỉ mức độ chú ý đến bằng chứng trong văn bản. Người đọc xem xét từng từ và cụm từ trong quan hệ với toàn câu, đoạn, tài liệu, tình huống và cộng đồng sử dụng. Một từ đơn lẻ không tự mang đầy đủ ý nghĩa miền; cách dùng và ngữ cảnh mới xác định ý nghĩa cụ thể.
+"Close" here indicates the degree of attention paid to textual evidence. The reader examines each word and phrase in relation to the full sentence, paragraph, document, situation, and user community. A single word in isolation does not carry complete domain meaning; usage and context determine specific meaning.
 
-Đọc gần không có nghĩa là phân tích từng chữ một cách tách rời. Cần di chuyển qua lại giữa chi tiết và toàn thể: một từ được hiểu nhờ câu chứa nó, câu được hiểu nhờ quy trình, còn quy trình được kiểm tra bằng nhiều tài liệu và trường hợp thực tế.
+Close reading does not mean analyzing individual words in isolation. One must move back and forth between details and the whole: a word is understood through its containing sentence, the sentence through the workflow, and the workflow verified across multiple documents and real cases.
 
-## 2. Vai trò của ngôn ngữ nội bộ trong DSL
+## 2. Role of Internal Language in DSLs
 
-**Ngôn ngữ nội bộ** là tập hợp cách gọi, cách viết tắt, biểu thức, quy ước và lối diễn đạt mà một cộng đồng miền sử dụng trong công việc. Nó có thể bao gồm thuật ngữ chính thức, biệt ngữ nghề nghiệp, mã nội bộ, tên trạng thái trong hệ thống và những cách nói ngắn chỉ người trong nhóm mới hiểu.
+An **internal language** is the set of names, abbreviations, expressions, conventions, and phrasings that a domain community uses in its work. It may include formal terminology, professional jargon, internal codes, system status names, and shorthand expressions understood only by team members.
 
-Ngôn ngữ nội bộ không nhất thiết được chuẩn hóa trong một từ điển. Một số ý nghĩa chỉ xuất hiện trong trao đổi miệng hoặc trong những tình huống lặp lại. Ví dụ, nhóm vận hành có thể nói “đưa lên xanh”, nhóm phát triển nói “merge vào nhánh release”, còn nhóm hỗ trợ nói “mở lại case”. Các cụm này có thể chỉ những hành động khác nhau, dù cùng xuất hiện trong một quy trình phát hành sản phẩm.
+Internal language is not necessarily standardized in a dictionary. Some meanings emerge only in spoken exchanges or recurring situations. For instance, operations might say "bring it to green," developers might say "merge into the release branch," and support might say "reopen the case." These phrases may denote distinct actions even when appearing in the same product release process.
 
-DSL cần phản ánh đúng những khái niệm và phân biệt có ý nghĩa đối với người dùng. Nếu ngôn ngữ bỏ qua cách cộng đồng phân biệt “yêu cầu”, “sự cố” và “thay đổi”, người dùng có thể phải chuyển sang cách diễn đạt không tự nhiên hoặc hiểu sai phạm vi câu lệnh.
+A DSL must accurately reflect concepts and distinctions that matter to its users. If the language ignores how the community distinguishes "request," "incident," and "change," users may be forced into unnatural phrasing or misunderstand the scope of a command.
 
-### 2.1. Ngôn ngữ nội bộ gồm nhiều lớp
+### 2.1. Internal Language Has Multiple Layers
 
-Trong một miền, có thể nhận ra các lớp ngôn ngữ sau:
+Within a domain, the following language layers can be identified:
 
-- **Thuật ngữ chính thức:** Tên được quy định trong chính sách, tiêu chuẩn hoặc tài liệu được phê duyệt.
-- **Biệt ngữ nghề nghiệp:** Cách gọi quen thuộc giữa những người có cùng chuyên môn.
-- **Tên gọi trong công cụ:** Tên trường dữ liệu, trạng thái, nút lệnh, mã lỗi hoặc nhãn trong phần mềm.
-- **Từ viết tắt và mã:** Những dạng rút gọn như `SLA`, `PR`, `P0`, `RC` hoặc mã quy trình.
-- **Cách nói tắt:** Cụm từ lược bỏ ngữ cảnh vì người trong nhóm đã biết phần còn lại.
-- **Ẩn dụ và tiếng lóng:** Cách nói hình tượng như “đóng băng release”, “dọn backlog” hoặc “đẩy nóng”.
-- **Cách diễn đạt theo vai trò:** Cùng một đối tượng có thể được bộ phận kỹ thuật, vận hành và kinh doanh gọi bằng tên khác nhau.
+- **Formal terminology:** Names defined in approved policies, standards, or official documents.
+- **Professional jargon:** Familiar terms used among practitioners sharing a specialty.
+- **Tool-specific names:** Field names, statuses, button labels, error codes, or tags inside software.
+- **Abbreviations and codes:** Short forms such as `SLA`, `PR`, `P0`, `RC`, or process codes.
+- **Shorthand phrases:** Phrases omitting context because insiders already know the rest.
+- **Metaphors and slang:** Figurative expressions such as "freeze the release," "clean the backlog," or "hot-push."
+- **Role-based expressions:** The same object may be called by different names by engineering, operations, and business teams.
 
-Các lớp này có thể cùng tồn tại. Đọc gần cần ghi nhận chúng trước khi chọn tên chuẩn cho DSL.
+These layers often coexist. Close reading must record them before selecting canonical names for the DSL.
 
-### 2.2. Ngôn ngữ phản ánh cách cộng đồng phân loại thế giới
+### 2.2. Language Reflects How a Community Classifies the World
 
-Từ ngữ không chỉ đặt tên cho những đối tượng có sẵn; chúng còn cho thấy cộng đồng chia thế giới thành những nhóm nào. Nếu nhóm liên tục phân biệt “lỗi chặn phát hành” với “lỗi có thể theo dõi”, sự phân biệt đó có thể phản ánh một quy tắc quyết định quan trọng.
+Words do not merely label preexisting objects; they also reveal how a community divides the world into categories. If a team consistently distinguishes a "release-blocking bug" from a "trackable bug," that distinction likely reflects an important decision rule.
 
-Ngược lại, hai nhóm có thể dùng cùng một từ nhưng phân loại khác nhau. “Hoàn tất” trong nhóm kỹ thuật có thể nghĩa là code đã merge; với nhóm vận hành, nó có thể nghĩa là thay đổi đã triển khai; với khách hàng, nó có thể nghĩa là kết quả đã được xác nhận. Đọc gần giúp phát hiện những ranh giới khái niệm này.
+Conversely, two groups may use the same word while classifying things differently. "Done" to engineering might mean code is merged; to operations, it might mean the change is deployed; to customers, it might mean the outcome is verified. Close reading helps uncover these conceptual boundaries.
 
-### 2.3. Ngôn ngữ nội bộ thay đổi theo thời gian
+### 2.3. Internal Language Evolves Over Time
 
-Thuật ngữ có thể thay đổi khi tổ chức đổi quy trình, công cụ hoặc cơ cấu. Một tên trạng thái cũ có thể vẫn xuất hiện trong ticket dù hệ thống mới đã thay thế nó. Một từ viết tắt có thể mang nghĩa khác sau khi sản phẩm mở rộng.
+Terminology can shift when an organization changes processes, tools, or structure. An old status name may still appear in tickets even after a new system replaced it. An abbreviation may take on a different meaning after a product expands.
 
-Vì vậy, mỗi phát hiện nên gắn với nguồn và thời điểm. Không nên coi mọi cách diễn đạt từng xuất hiện trong tài liệu là thuật ngữ hiện hành.
+Therefore, every finding should be anchored to its source and timestamp. Not every phrasing that ever appeared in documentation should be treated as current terminology.
 
-## 3. Đối tượng và nguồn để đọc gần
+## 3. Objects and Sources for Close Reading
 
-Đọc gần có thể áp dụng cho nhiều dạng tư liệu. Mỗi loại nguồn cho thấy một khía cạnh khác nhau của miền.
+Close reading applies to many kinds of artifacts. Each source type reveals a different facet of the domain.
 
-| Nguồn | Điều có thể khám phá |
+| Source | What Can Be Discovered |
 |---|---|
-| Chính sách và tiêu chuẩn | Định nghĩa chính thức, nghĩa vụ, điều kiện và ngoại lệ |
-| Quy trình và hướng dẫn | Trình tự thao tác, vai trò, điểm bàn giao và trạng thái |
-| Ticket và báo cáo sự cố | Cách gọi trong thực tế, trường hợp biên, nguyên nhân và mức độ ưu tiên |
-| Hội thoại nội bộ | Cách nói tắt, kiến thức ngầm, bất đồng và cách giải thích |
-| Biểu mẫu và checklist | Trường dữ liệu, phân loại, điều kiện bắt buộc và lựa chọn |
-| Cấu hình và script hiện có | Từ vựng kỹ thuật, cấu trúc lặp lại và quy ước đang được mã hóa |
-| Nhật ký quyết định | Lý do chọn một phương án, các lựa chọn bị loại và giả định |
-| Tài liệu đào tạo | Cách tổ chức muốn người mới hiểu và sử dụng thuật ngữ |
+| Policies and standards | Formal definitions, obligations, conditions, and exceptions |
+| Workflows and runbooks | Operation sequences, roles, handoff points, and states |
+| Tickets and incident reports | Practical naming, edge cases, root causes, and priority levels |
+| Internal conversations | Shorthand, tacit knowledge, disagreements, and explanations |
+| Forms and checklists | Data fields, classifications, required conditions, and options |
+| Existing configs and scripts | Technical vocabulary, repeated structures, and encoded conventions |
+| Decision logs | Rationale for choosing an approach, rejected options, and assumptions |
+| Training materials | How the organization intends newcomers to understand and use terms |
 
-Không nguồn nào tự động đại diện cho toàn bộ miền. Chính sách cho biết quy tắc chính thức nhưng có thể không mô tả ngoại lệ thực tế. Ticket cho thấy trường hợp thực tế nhưng có thể dùng từ không chuẩn. Tài liệu đào tạo phản ánh mô hình được truyền đạt nhưng có thể đơn giản hóa chi tiết.
+No single source automatically represents the entire domain. Policies show official rules but may omit practical exceptions. Tickets show real cases but may use nonstandard terms. Training materials reflect the taught model but may simplify details.
 
-### 3.1. Chọn đoạn văn bản có giá trị phân tích
+### 3.1. Selecting Passages Worth Analyzing
 
-Nên ưu tiên những đoạn:
+Prioritize passages that:
 
-- Có thuật ngữ được dùng nhiều hoặc có vẻ mang nghĩa chuyên biệt.
-- Mô tả quyết định, điều kiện, ngoại lệ hoặc chuyển trạng thái.
-- Có sự bất đồng về cách hiểu.
-- Dùng từ viết tắt hoặc cách nói tắt mà người ngoài khó hiểu.
-- Liên quan đến thao tác thường xuyên hoặc rủi ro cao.
-- Cho thấy một quy trình giữa nhiều vai trò hoặc bộ phận.
-- Đã dẫn đến lỗi, tranh luận hoặc cách xử lý khác nhau.
+- Contain frequently used terms or terms that appear to carry specialized meaning.
+- Describe decisions, conditions, exceptions, or state transitions.
+- Exhibit differing interpretations.
+- Use abbreviations or shorthand unclear to outsiders.
+- Involve frequent operations or high-risk actions.
+- Show a workflow spanning multiple roles or departments.
+- Have previously caused errors, debates, or inconsistent handling.
 
-Đọc cả đoạn trước và sau câu được chọn. Một câu riêng lẻ thường không đủ để xác định đại từ, phạm vi điều kiện hoặc đối tượng đang được nhắc đến.
+Read the paragraphs before and after the selected sentence. A single sentence in isolation is often insufficient to resolve pronouns, condition scopes, or referenced objects.
 
-### 3.2. Ghi lại bối cảnh nguồn
+### 3.2. Recording Source Context
 
-Với mỗi trích đoạn, nên ghi nhận tối thiểu:
+For each excerpt, record at minimum:
 
-- Mã hoặc tên nguồn.
-- Loại tài liệu và phiên bản.
-- Ngày tạo hoặc thời điểm phát biểu.
-- Vai trò của người viết hoặc người nói nếu được phép ghi nhận.
-- Quy trình hoặc tình huống liên quan.
-- Đối tượng đọc ban đầu và mục đích giao tiếp.
-- Trạng thái tin cậy hoặc mức độ chính thức của nguồn.
+- Source ID or name.
+- Document type and version.
+- Creation date or time of statement.
+- Role of the writer or speaker if permitted to record.
+- Related process or situation.
+- Original target audience and communication purpose.
+- Reliability status or formality level of the source.
 
-Thông tin này giúp phân biệt một thuật ngữ trong tài liệu được phê duyệt với cách gọi tạm thời trong cuộc trò chuyện.
+This metadata helps distinguish a term from an approved document from an ad-hoc phrasing in chat.
 
-## 4. Các lớp ý nghĩa cần chú ý
+## 4. Layers of Meaning to Watch For
 
-Đọc gần nên quan sát nhiều lớp ý nghĩa cùng lúc. Một cụm từ có thể là tên đối tượng ở lớp từ vựng, biểu đạt một hành động ở lớp nghiệp vụ và mang mức độ bắt buộc ở lớp quy tắc.
+Close reading should observe multiple layers of meaning simultaneously. A phrase may be an object name at the lexical layer, express an action at the business layer, and carry a degree of obligation at the rule layer.
 
-### 4.1. Nghĩa từ vựng trong ngữ cảnh
+### 4.1. Lexical Meaning in Context
 
-Hãy xác định từ hoặc cụm từ đang chỉ điều gì trong đoạn cụ thể. Không nên dựa duy nhất vào nghĩa từ điển phổ thông.
+Determine what a word or phrase refers to in the specific passage. Do not rely solely on general dictionary definitions.
 
-Ví dụ, “đóng” trong các phát biểu sau không cùng một nghĩa:
+For example, "đóng" (close/freeze) in the following statements does not share the same meaning:
 
-- “Đóng ticket sau khi người báo xác nhận.”
-- “Đóng băng nhánh release.”
-- “Đóng phiên làm việc khi hết thời gian.”
+- "Close the ticket after the reporter confirms."
+- "Freeze the release branch."
+- "Close the session when it times out."
 
-Trong DSL, ba ý nghĩa này có thể cần ba khái niệm hoặc thao tác riêng: kết thúc ticket, ngăn thay đổi nhánh và chấm dứt phiên.
+In a DSL, these three meanings may require three separate concepts or operations: finalizing a ticket, blocking branch changes, and terminating a session.
 
-### 4.2. Nghĩa chuyên biệt và cách dùng theo cộng đồng
+### 4.2. Specialized Meaning and Community Usage
 
-Một thuật ngữ có thể được cộng đồng dùng theo nghĩa hẹp hơn hoặc khác với nghĩa phổ thông. Ví dụ, “artifact” trong nhóm xây dựng phần mềm có thể chỉ gói đầu ra được tạo bởi pipeline; trong ngữ cảnh khác, nó có thể là bất kỳ sản phẩm hoặc tài liệu nào.
+A term may be used by a community in a narrower or different sense than everyday usage. For example, "artifact" in a software build team may denote an output package produced by a pipeline; in another context, it could mean any product or document.
 
-Ghi lại định nghĩa được cộng đồng dùng, ví dụ cụ thể và các trường hợp không thuộc khái niệm. Định nghĩa tốt cần nói được cả điều gì được tính là một trường hợp và điều gì không được tính.
+Record the community's definition, concrete examples, and non-examples. A good definition states both what counts as an instance and what does not.
 
-### 4.3. Sắc thái và mức độ chắc chắn
+### 4.3. Modality and Degree of Certainty
 
-Các từ “có thể”, “thường”, “nên”, “phải”, “chỉ”, “luôn” và “không được” thể hiện mức độ cam kết khác nhau.
+Words like "may," "usually," "should," "must," "only," "always," and "must not" express different levels of commitment.
 
-So sánh:
+Compare:
 
-- “Nên chạy kiểm thử trước khi merge.” Đây có thể là khuyến nghị.
-- “Phải chạy kiểm thử trước khi merge.” Đây là yêu cầu bắt buộc.
-- “Chỉ được merge khi kiểm thử đạt.” Đây là điều kiện giới hạn hành động.
-- “Thường merge sau khi kiểm thử đạt.” Đây là mô tả thói quen, chưa chắc là quy tắc.
+- "Tests should be run before merging." This may be a recommendation.
+- "Tests must be run before merging." This is a mandatory requirement.
+- "Merging is only allowed when tests pass." This is a gating condition on the action.
+- "Usually merged after tests pass." This describes a habit, not necessarily a rule.
 
-Nếu chuẩn hóa tất cả thành một câu “kiểm thử trước khi merge”, DSL có thể biến khuyến nghị thành ràng buộc hoặc bỏ mất điều kiện bắt buộc.
+If all of these are normalized into a single phrase "test before merge," the DSL may turn a recommendation into a hard constraint or drop a mandatory condition.
 
-### 4.4. Hàm ý và kiến thức ngầm
+### 4.4. Implications and Tacit Knowledge
 
-Người trong cộng đồng thường bỏ qua những điều họ cho là hiển nhiên. Câu “đẩy bản vá lên như quy trình chuẩn” có thể dựa vào một quy trình phát hành mà người viết không nhắc lại.
+Community members routinely omit things they consider obvious. The sentence "push the patch as per the standard process" may rely on a release procedure the writer does not restate.
 
-Hãy ghi nhận phần bị lược bỏ dưới dạng câu hỏi: quy trình chuẩn nào, ai có quyền khởi chạy, cần phê duyệt gì, điều kiện dừng là gì? Không được biến hàm ý thành quy tắc chính thức nếu chưa có nguồn xác nhận.
+Record omitted elements as questions: which standard process, who is authorized to trigger it, what approvals are needed, and what are the stop conditions? Do not convert an implication into an official rule without a confirming source.
 
-### 4.5. Nghĩa hàm ẩn và sắc thái đánh giá
+### 4.5. Connotations and Evaluative Nuances
 
-Các từ như “sạch”, “đỏ”, “nóng”, “nặng”, “ổn”, “nhẹ” có thể là nhãn đánh giá hoặc thuật ngữ nội bộ. Chúng có thể chứa thông tin hữu ích nhưng không phải lúc nào cũng có tiêu chí đo lường rõ.
+Words such as "clean," "red," "hot," "heavy," "stable," and "light" can be evaluative labels or internal terms. They may carry useful information yet lack explicit measurable criteria.
 
-Ví dụ, “build sạch” có thể có nghĩa không có lỗi biên dịch, không có cảnh báo, vượt qua toàn bộ test hoặc không còn lỗi nghiêm trọng. Cần xác định tiêu chí cụ thể trước khi biến từ này thành trạng thái máy.
+For example, a "clean build" might mean zero compile errors, zero warnings, passing all tests, or no critical defects. Concrete criteria must be established before turning the term into a machine state.
 
-### 4.6. Nghĩa theo vai trò
+### 4.6. Role-Based Meaning
 
-Người nói và người nhận có thể không dùng thuật ngữ giống nhau. Một kỹ sư có thể nói “rollback”, trong khi quản lý nói “khôi phục bản trước” và nhân viên hỗ trợ nói “đưa dịch vụ về trạng thái ổn định”. Các cách nói có thể chỉ cùng một hành động ở góc nhìn khác nhau hoặc thực sự chỉ những thao tác khác nhau.
+Speakers and listeners may not use identical terminology. An engineer may say "rollback," whereas a manager says "restore the previous version," and a support agent says "return the service to a stable state." These phrasings may refer to the same action from different viewpoints or genuinely different operations.
 
-Hãy ghi nhận vai trò của người dùng và tình huống. DSL có thể cần một thuật ngữ chuẩn, nhưng giao diện hướng dẫn hoặc tài liệu có thể giải thích các cách gọi tương ứng.
+Record the user's role and situation. The DSL may need one canonical term, while UI guides or documentation can explain corresponding synonyms.
 
-## 5. Đọc cấu trúc câu để tìm quy tắc miền
+## 5. Reading Sentence Structure to Uncover Domain Rules
 
-Ngữ nghĩa miền thường nằm trong cách các thành phần của câu liên kết với nhau. Chỉ trích xuất từ khóa sẽ bỏ qua điều kiện, tác nhân, phạm vi và thứ tự.
+Domain semantics often reside in how parts of a sentence relate to one another. Extracting keywords alone misses conditions, actors, scope, and ordering.
 
-### 5.1. Chủ thể và tác nhân
+### 5.1. Subject and Actor
 
-Xác định ai hoặc thành phần nào thực hiện hành động. Câu chủ động thường nêu rõ tác nhân; câu bị động có thể che khuất người chịu trách nhiệm.
+Identify who or which component performs the action. Active voice usually names the actor explicitly; passive voice can obscure responsibility.
 
-Ví dụ:
+Examples:
 
-- “Quản lý phê duyệt thay đổi.” Tác nhân được nêu rõ là quản lý.
-- “Thay đổi được phê duyệt.” Không rõ ai phê duyệt.
-- “Hệ thống tự động đóng ticket.” Tác nhân là hệ thống, hành động được tự động hóa.
+- "The manager approves the change." The actor is explicitly the manager.
+- "The change is approved." It is unclear who approves.
+- "The system automatically closes the ticket." The actor is the system, and the action is automated.
 
-Nếu quyền hạn là một phần của miền, cần xác định tác nhân và vai trò chứ không chỉ ghi nhận động từ.
+If permissions are part of the domain, identify both the actor and role rather than recording only the verb.
 
-### 5.2. Đối tượng và phạm vi tác động
+### 5.2. Target Object and Scope of Impact
 
-Xác định hành động tác động đến đối tượng nào, một đối tượng hay một tập hợp. Ví dụ “khóa tài khoản bị nghi ngờ” khác với “khóa tất cả tài khoản thuộc nhóm bị nghi ngờ”. Cụm từ chỉ số lượng và phạm vi có thể thay đổi đáng kể ngữ nghĩa.
+Determine which object an action affects—one object or a collection. For example, "lock the suspected account" differs from "lock all accounts belonging to the suspected group." Quantifiers and scope phrases can substantially alter semantics.
 
-### 5.3. Điều kiện và ngoại lệ
+### 5.3. Conditions and Exceptions
 
-Các từ “nếu”, “khi”, “chỉ khi”, “trừ khi”, “ngoại trừ”, “miễn là” và “trong trường hợp” thường mở đầu hoặc giới hạn một quy tắc.
+Words like "if," "when," "only if," "unless," "except," "provided that," and "in the event of" often introduce or constrain a rule.
 
-Hãy tách câu thành:
+Break the sentence down into:
 
-1. Hành động hoặc kết quả.
-2. Điều kiện kích hoạt.
-3. Điều kiện cần hoặc đủ.
-4. Ngoại lệ.
-5. Thứ tự ưu tiên nếu nhiều quy tắc cùng áp dụng.
+1. Action or outcome.
+2. Triggering condition.
+3. Necessary or sufficient condition.
+4. Exception.
+5. Precedence if multiple rules apply simultaneously.
 
-Ví dụ “triển khai khi tất cả kiểm thử bắt buộc đạt, trừ bản vá khẩn cấp đã được người trực phê duyệt” chứa một quy tắc chung và một ngoại lệ có điều kiện riêng. DSL cần biểu diễn được mối quan hệ đó.
+For example, "deploy when all required tests pass, except emergency patches approved by the on-call lead" contains a general rule and an exception with its own conditions. The DSL must be able to represent that relationship.
 
-### 5.4. Trình tự và quan hệ thời gian
+### 5.4. Sequence and Temporal Relations
 
-Những từ “trước khi”, “sau khi”, “đồng thời”, “trong vòng”, “cho đến khi” và “ngay lập tức” gợi ý quan hệ thời gian.
+Words such as "before," "after," "concurrently," "within," "until," and "immediately" suggest temporal relations.
 
-Ví dụ “sau khi merge, chạy pipeline rồi mới phát hành” mô tả thứ tự các sự kiện. Nhưng cần hỏi pipeline có phải hoàn tất thành công mới được phát hành hay chỉ cần bắt đầu chạy. Từ “sau” không tự động hàm ý “sau khi thành công”.
+For example, "after merging, run the pipeline before releasing" describes an event order. Yet one must ask whether the pipeline must finish *successfully* before releasing or merely start running. The word "after" does not automatically imply "after succeeding."
 
-### 5.5. Phủ định và lượng từ
+### 5.5. Negation and Quantifiers
 
-Các từ “không”, “chưa”, “mọi”, “mỗi”, “một số”, “ít nhất một”, “không có” có thể thay đổi phạm vi quy tắc.
+Words like "not," "not yet," "all," "each," "some," "at least one," and "none" can change a rule's scope.
 
-Ví dụ:
+Examples:
 
-- “Không triển khai khi có test thất bại.”
-- “Chỉ triển khai khi không còn test thất bại.”
+- "Do not deploy when there are failing tests."
+- "Only deploy when there are no failing tests."
 
-Hai câu có vẻ gần nhau nhưng có thể khác nếu hệ thống có test chưa chạy hoặc trạng thái chưa xác định. Cần làm rõ cách xử lý dữ liệu không đầy đủ.
+These two sentences look similar yet can differ if the system has tests that have not run or are in an unknown state. Clarify how incomplete data is handled.
 
-### 5.6. Điều kiện cần và điều kiện đủ
+### 5.6. Necessary vs. Sufficient Conditions
 
-“A chỉ khi B” thường nói B là điều kiện cần của A. “Nếu B thì A” thường diễn đạt B là điều kiện đủ để suy ra A trong phạm vi phát biểu. Không nên xem hai cấu trúc này là tương đương.
+"A only if B" typically states that B is a necessary condition for A. "If B then A" typically states that B is a sufficient condition to infer A within the statement's scope. Do not treat these two structures as equivalent.
 
-Ví dụ:
+Examples:
 
-- “Chỉ được phát hành khi QA đạt” không khẳng định QA đạt là đủ để phát hành; có thể còn cần phê duyệt.
-- “Nếu QA đạt thì tự động phát hành” mô tả QA đạt là điều kiện kích hoạt phát hành, trừ khi có quy tắc khác.
+- "Release is allowed only when QA passes" does not claim QA passing is sufficient to release; approval may still be needed.
+- "If QA passes, release automatically" describes QA passing as a trigger sufficient for release, unless another rule intervenes.
 
-Khi đọc các câu có quan hệ logic, nên viết lại thành điều kiện tường minh và đưa ví dụ phản chứng để kiểm tra.
+When reading sentences with logical relationships, rewrite them into explicit conditions and test them with counterexamples.
 
-## 6. Đọc các dấu hiệu đặc thù của ngôn ngữ nội bộ
+## 6. Reading Distinctive Signals of Internal Language
 
-Ngôn ngữ nội bộ thường chứa những dạng diễn đạt không xuất hiện trong tài liệu chính thức. Chúng có thể cho thấy cách tổ chức công việc, lịch sử của hệ thống hoặc kiến thức mà người trong nhóm chia sẻ.
+Internal language often contains expressions absent from formal documentation. They can reveal work organization, system history, or shared team knowledge.
 
-### 6.1. Từ viết tắt
+### 6.1. Abbreviations
 
-Một từ viết tắt có thể có nhiều cách giải nghĩa trong các nhóm khác nhau. Không nên mở rộng dựa trên kiến thức phổ thông nếu ngữ cảnh chưa đủ.
+An abbreviation can expand differently across teams. Do not expand based on general knowledge if context is insufficient.
 
-Ví dụ `RC` có thể được dùng cho release candidate, request change hoặc một mã quy trình nội bộ. Hãy tìm lần xuất hiện đầu tiên, tiêu đề tài liệu, trường dữ liệu liên quan và hỏi người dùng nếu vẫn chưa rõ.
+For example, `RC` might stand for release candidate, request change, or an internal process code. Check its first occurrence, document titles, related data fields, and ask users if it remains unclear.
 
-### 6.2. Mã và tên định danh
+### 6.2. Codes and Identifiers
 
-Mã như `P0`, `SEV1`, `R42` hoặc `ENV-PROD` có thể mã hóa mức độ ưu tiên, mức nghiêm trọng, phiên bản hoặc môi trường. Cần phân biệt mã định danh với khái niệm mà mã đại diện.
+Codes like `P0`, `SEV1`, `R42`, or `ENV-PROD` may encode priority, severity, version, or environment. Distinguish the identifier code from the concept it represents.
 
-Nếu DSL hỗ trợ mã, cần định nghĩa miền giá trị, quy tắc kiểm tra và khả năng thay đổi. Không nên để người dùng phải nhớ một danh sách mã khó hiểu nếu có thể cung cấp tên miền dễ đọc hơn.
+If the DSL supports codes, define their value domain, validation rules, and mutability. Do not force users to memorize obscure code lists when clearer domain names can be offered.
 
-### 6.3. Tên gọi lịch sử
+### 6.3. Historical Names
 
-Một thuật ngữ có thể bắt nguồn từ công cụ cũ hoặc quy trình đã thay thế. Người dùng vẫn tiếp tục dùng tên cũ vì thói quen. Cần ghi nhận cả tên lịch sử và khái niệm hiện tại để tránh nhầm lẫn trong chuyển đổi.
+A term may originate from an old tool or replaced workflow. Users continue using the old name out of habit. Record both the historical name and the current concept to avoid confusion during transitions.
 
-### 6.4. Ẩn dụ và tiếng lóng
+### 6.4. Metaphors and Slang
 
-Các cách nói như “đóng băng nhánh”, “dọn backlog”, “đẩy nóng”, “mở cửa sổ” có thể là ẩn dụ đã ổn định trong cộng đồng. Hãy tìm hành động hoặc trạng thái thực tế mà ẩn dụ chỉ đến.
+Phrases like "freeze the branch," "clean the backlog," "hot-push," or "open a window" may be established metaphors in the community. Identify the concrete action or state the metaphor denotes.
 
-Không nên đưa tiếng lóng vào cú pháp chính thức chỉ vì nó phổ biến trong một nhóm nhỏ. Có thể dùng nó làm từ đồng nghĩa trong tài liệu, trong khi DSL sử dụng thuật ngữ chuẩn được xác nhận.
+Do not put slang into official DSL syntax merely because it is popular in a small group. It can be listed as a synonym in documentation while the DSL uses confirmed canonical terms.
 
-### 6.5. Từ mượn và trộn ngôn ngữ
+### 6.5. Loanwords and Code-Mixing
 
-Trong các nhóm kỹ thuật, một câu có thể trộn tiếng Việt và tiếng Anh: “rebase branch rồi resolve conflict trước khi merge”. Cần xác định các từ này là thuật ngữ có nghĩa chuyên biệt hay chỉ là cách diễn đạt thuận tiện.
+In technical teams, a sentence may mix Vietnamese and English: "rebase branch rồi resolve conflict trước khi merge" ("rebase the branch then resolve conflicts before merging"). Determine whether these words carry specialized technical meanings or are simply convenient phrasing.
 
-Nếu DSL hỗ trợ tên tiếng Anh, tiếng Việt hoặc cả hai, cần có quy ước nhất quán về từ khóa, định danh và tài liệu. Tránh để cùng một khái niệm có nhiều cách viết không kiểm soát.
+If the DSL supports English names, Vietnamese names, or both, maintain consistent conventions for keywords, identifiers, and documentation. Avoid letting a single concept accumulate uncontrolled spelling variants.
 
-### 6.6. Danh từ hóa và cách nói rút gọn
+### 6.6. Nominalizations and Condensed Phrasing
 
-Người dùng thường biến hành động thành danh từ như “phê duyệt”, “triển khai”, “đối soát” hoặc “rollback”. Danh từ hóa có thể che khuất tác nhân và trình tự.
+Users often turn actions into nouns such as "approval," "deployment," "reconciliation," or "rollback." Nominalization can hide actors and sequence.
 
-Ví dụ “chờ phê duyệt” chưa cho biết ai phê duyệt, phê duyệt điều gì và điều kiện để chuyển sang bước tiếp theo. Đọc gần cần phục hồi cấu trúc hành động từ cụm danh từ này.
+For instance, "awaiting approval" does not specify who approves, what is approved, or the condition for moving to the next step. Close reading must recover the action structure from such noun phrases.
 
-## 7. Quy trình đọc gần một tài liệu miền
+## 7. A Process for Close Reading a Domain Document
 
-Một quy trình thực hành có thể chia thành nhiều lượt đọc. Mỗi lượt tập trung vào một nhóm câu hỏi để tránh bỏ sót chi tiết.
+A practical process can be split into multiple reading passes. Each pass focuses on one set of questions to avoid missing details.
 
-### 7.1. Lượt đọc thứ nhất: nắm tình huống và mục đích
+### 7.1. First Pass: Grasp Situation and Purpose
 
-Đọc toàn bộ tài liệu mà chưa vội chuẩn hóa thuật ngữ. Xác định:
+Read the entire document without rushing to standardize terminology. Identify:
 
-- Tài liệu được tạo ra để giải quyết vấn đề gì?
-- Ai là người viết và người đọc dự kiến?
-- Tài liệu mô tả quy trình, quy tắc, sự cố hay quyết định?
-- Phần nào là hướng dẫn bắt buộc, phần nào là ví dụ hoặc giải thích?
-- Tài liệu thuộc phiên bản và thời điểm nào?
+- What problem was this document created to solve?
+- Who is the author and who is the intended audience?
+- Does the document describe a workflow, rules, an incident, or a decision?
+- Which parts are mandatory instructions, and which are examples or explanations?
+- What version and timeframe does the document belong to?
 
-Ghi một mô tả ngắn về ngữ cảnh để các lượt đọc sau không tách câu khỏi mục đích ban đầu.
+Write a short description of the context so later passes do not detach sentences from their original purpose.
 
-### 7.2. Lượt đọc thứ hai: đánh dấu thuật ngữ và biến thể
+### 7.2. Second Pass: Mark Terms and Variants
 
-Đánh dấu các danh từ, cụm danh từ, từ viết tắt, mã và cụm từ được lặp lại. Ghi nguyên văn cách viết, không sửa ngay về tên chuẩn.
+Mark nouns, noun phrases, abbreviations, codes, and repeated phrases. Record the exact original wording without immediately normalizing to a canonical name.
 
-Với mỗi mục, ghi vị trí xuất hiện và câu chứa nó. Nếu một từ xuất hiện nhiều lần với sắc thái khác nhau, giữ các trường hợp riêng để so sánh.
+For each item, note where it occurs and the containing sentence. If a word appears multiple times with different nuances, keep the cases separate for comparison.
 
-### 7.3. Lượt đọc thứ ba: đánh dấu hành động và quan hệ
+### 7.3. Third Pass: Mark Actions and Relationships
 
-Tìm động từ, cụm động từ và các từ thể hiện quan hệ. Xác định tác nhân, đối tượng, trạng thái trước, trạng thái sau và kết quả.
+Find verbs, verb phrases, and relational words. Identify actor, target object, pre-state, post-state, and outcome.
 
-Ví dụ, “kỹ sư chuyển ticket sang trạng thái chờ xác nhận” chứa tác nhân `kỹ sư`, hành động `chuyển trạng thái`, đối tượng `ticket` và trạng thái đích `chờ xác nhận`.
+For example, "the engineer moves the ticket to awaiting verification" contains actor `engineer`, action `transition state`, target `ticket`, and destination state `awaiting verification`.
 
-### 7.4. Lượt đọc thứ tư: tìm quy tắc, điều kiện và ngoại lệ
+### 7.4. Fourth Pass: Identify Rules, Conditions, and Exceptions
 
-Đánh dấu các từ chỉ nghĩa vụ, quyền hạn, phủ định, điều kiện, thứ tự và thời hạn. Viết lại quy tắc thành cấu trúc dễ kiểm tra, nhưng giữ nguyên phát biểu gốc bên cạnh.
+Mark words indicating obligation, permission, negation, condition, sequence, and deadline. Rewrite rules into an easily checkable structure while keeping the original statement alongside.
 
-Nếu câu thiếu chủ thể hoặc điều kiện, ghi câu hỏi mở. Không tự điền những phần bị lược bỏ.
+If a sentence lacks an actor or condition, log an open question. Do not fill in omitted parts yourself.
 
-### 7.5. Lượt đọc thứ năm: tìm điểm mơ hồ và mâu thuẫn
+### 7.5. Fifth Pass: Find Ambiguities and Contradictions
 
-So sánh các lần dùng cùng thuật ngữ, các câu trong cùng tài liệu và các nguồn khác nhau. Ghi lại:
+Compare uses of the same term across sentences in the same document and across different sources. Record:
 
-- Từ có nhiều nghĩa.
-- Nhiều từ có thể chỉ cùng một khái niệm.
-- Hai phát biểu có vẻ mâu thuẫn.
-- Điều kiện hoặc ngưỡng chưa được định nghĩa.
-- Quy tắc có ngoại lệ nhưng ngoại lệ chưa rõ.
-- Trạng thái hoặc hành động không có định nghĩa.
+- Words with multiple meanings.
+- Multiple words that might refer to the same concept.
+- Two statements that appear to contradict each other.
+- Undefined conditions or thresholds.
+- Rules with unclear exceptions.
+- Undefined states or actions.
 
-Không nên xóa mâu thuẫn bằng cách chọn một phát biểu mà chưa hiểu vì sao chúng khác nhau. Có thể chúng mô tả các phiên bản quy trình hoặc vai trò khác nhau.
+Do not resolve contradictions by picking one statement without understanding why they differ. They may describe different process versions or different roles.
 
-### 7.6. Lượt đọc thứ sáu: diễn giải và kiểm chứng
+### 7.6. Sixth Pass: Interpret and Verify
 
-Tổng hợp phát hiện thành các giả thuyết về khái niệm và quy tắc. Đưa chúng cho chuyên gia miền xem lại bằng ví dụ cụ thể.
+Synthesize findings into hypotheses about concepts and rules. Review them with domain experts using concrete examples.
 
-Hỏi người tham gia xem cách diễn giải có đúng trong trường hợp bình thường, trường hợp biên và ngoại lệ không. Nếu có bất đồng, ghi lại từng cách hiểu, người đưa ra và quyết định có thẩm quyền.
+Ask participants whether the interpretation holds in normal cases, edge cases, and exceptions. If disagreements arise, record each interpretation, who proposed it, and the authoritative decision.
 
-## 8. Kỹ thuật chú giải văn bản
+## 8. Text Annotation Techniques
 
-Chú giải (annotation) giúp biến việc đọc cá nhân thành kết quả có thể trao đổi và kiểm tra. Có thể dùng màu, ký hiệu, bảng tính hoặc công cụ quản lý yêu cầu, miễn là quy ước được thống nhất.
+Annotation turns individual reading into shareable, verifiable artifacts. You can use colors, tags, spreadsheets, or requirements-management tools, as long as conventions are consistent.
 
-### 8.1. Nhóm nhãn gợi ý
+### 8.1. Suggested Tag Set
 
-| Nhãn | Đánh dấu nội dung |
+| Tag | Content Marked |
 |---|---|
-| TERM | Thuật ngữ hoặc cụm từ miền |
-| ENTITY | Thực thể hoặc đối tượng được theo dõi |
-| VALUE | Giá trị, đơn vị hoặc miền giá trị |
-| ACTION | Hành động hoặc thao tác |
-| EVENT | Sự kiện đã hoặc sẽ xảy ra |
-| STATE | Trạng thái của đối tượng hoặc quy trình |
-| RELATION | Quan hệ giữa các khái niệm |
-| CONDITION | Điều kiện hoặc biểu thức logic |
-| RULE | Quy tắc hoặc ràng buộc |
-| EXCEPTION | Ngoại lệ hoặc điều kiện loại trừ |
-| ROLE | Tác nhân, vai trò hoặc chủ thể có quyền |
-| TIME | Thời điểm, thời hạn hoặc thứ tự |
-| AMBIGUOUS | Cách diễn đạt có nhiều cách hiểu |
-| ASSUMPTION | Giả định chưa được xác nhận |
-| QUESTION | Điểm cần hỏi chuyên gia |
+| TERM | Domain term or phrase |
+| ENTITY | Tracked entity or object |
+| VALUE | Value, unit, or value domain |
+| ACTION | Action or operation |
+| EVENT | Event that has occurred or will occur |
+| STATE | State of an object or workflow |
+| RELATION | Relationship between concepts |
+| CONDITION | Condition or logical expression |
+| RULE | Rule or constraint |
+| EXCEPTION | Exception or exclusion condition |
+| ROLE | Actor, role, or authorized subject |
+| TIME | Timestamp, deadline, or order |
+| AMBIGUOUS | Phrasing with multiple interpretations |
+| ASSUMPTION | Unconfirmed assumption |
+| QUESTION | Point to ask a domain expert |
 
-Một cụm từ có thể nhận nhiều nhãn. Ví dụ “chỉ quản lý được phép phê duyệt” chứa vai trò `quản lý`, hành động `phê duyệt` và quy tắc quyền hạn.
+A single phrase can receive multiple tags. For example, "only a manager is allowed to approve" contains role `manager`, action `approve`, and an authorization rule.
 
-### 8.2. Giữ nguyên văn bản và thêm diễn giải riêng
+### 8.2. Preserve Original Text and Add Separate Interpretations
 
-Không nên sửa câu gốc để làm nó “đẹp” hơn rồi dùng bản đã sửa làm bằng chứng. Hãy giữ nguyên trích đoạn, sau đó thêm phần diễn giải, câu hỏi và trạng thái xác nhận.
+Do not edit an original sentence to make it "cleaner" and then treat the edited version as evidence. Keep the verbatim excerpt, then add interpretation, questions, and verification status.
 
-Ví dụ một bản ghi chú giải:
+Example annotation record:
 
-| Trường | Nội dung minh họa |
+| Field | Illustrative Content |
 |---|---|
-| Trích đoạn | “QA xanh thì đẩy bản vá lên production.” |
-| Thuật ngữ | QA xanh; bản vá; production |
-| Hành động | Đẩy bản vá / triển khai |
-| Điều kiện | QA xanh |
-| Diễn giải tạm thời | Kết quả kiểm thử đạt là điều kiện để triển khai bản vá |
-| Điểm chưa rõ | “QA xanh” gồm những kiểm thử nào? Ai phê duyệt? |
-| Nguồn | Hướng dẫn phát hành, mục 4.2 |
-| Trạng thái | Cần chuyên gia xác nhận |
+| Excerpt | "Once QA is green, push the patch to production." |
+| Terms | QA is green; patch; production |
+| Action | Push patch / deploy |
+| Condition | QA is green |
+| Working interpretation | Passing test results are a condition for deploying the patch |
+| Unclear points | Which tests constitute "QA is green"? Who approves? |
+| Source | Release Guide, Section 4.2 |
+| Status | Needs expert confirmation |
 
-### 8.3. Chú giải theo cụm thay vì chỉ theo từ
+### 8.3. Annotate by Phrase Rather Than Single Words Only
 
-Một cụm như “trong vòng hai ngày làm việc kể từ khi nhận đủ hồ sơ” mang ý nghĩa thời hạn đầy đủ. Nếu chỉ đánh dấu từ “hai ngày”, sẽ mất mốc bắt đầu và điều kiện “nhận đủ hồ sơ”.
+A phrase like "within two business days from receiving a complete application" carries a complete deadline meaning. Marking only "two days" loses the starting anchor and the condition "receiving a complete application."
 
-Tương tự, cụm “không được triển khai trừ khi có phê duyệt khẩn cấp” phải được giữ như một cấu trúc logic thống nhất, không tách thành các từ độc lập.
+Similarly, "must not deploy unless emergency approval is granted" must be kept as one unified logical structure rather than split into independent words.
 
-### 8.4. Phân biệt bằng chứng và nhận định
+### 8.4. Distinguish Evidence from Conclusions
 
-Nên có quy ước để phân biệt:
+Establish a convention to distinguish:
 
-- **Trích dẫn:** Nội dung nguyên văn từ nguồn.
-- **Quan sát:** Điều có thể chỉ ra trực tiếp trong văn bản.
-- **Diễn giải:** Ý nghĩa mà nhà phân tích suy ra từ quan sát.
-- **Giả thuyết:** Cách hiểu tạm thời cần kiểm tra.
-- **Quyết định:** Cách hiểu đã được người có thẩm quyền xác nhận.
+- **Quote:** Verbatim text from the source.
+- **Observation:** Something directly visible in the text.
+- **Interpretation:** Meaning inferred by the analyst from observations.
+- **Hypothesis:** Tentative understanding awaiting verification.
+- **Decision:** Understanding confirmed by an authoritative stakeholder.
 
-Phân biệt này giúp người đọc sau biết điều gì là bằng chứng, điều gì là suy luận và điều gì đã được thống nhất.
+This distinction lets later readers see what is evidence, what is inference, and what has been agreed upon.
 
-## 9. Phân biệt thuật ngữ, biến thể và khái niệm
+## 9. Distinguishing Terms, Variants, and Concepts
 
-Một phần quan trọng của đọc gần là xác định mối quan hệ giữa các cách gọi. Không nên giả định rằng từ giống nhau luôn cùng nghĩa hoặc từ khác nhau luôn chỉ những khái niệm khác nhau.
+An important part of close reading is determining relationships among names. Never assume identical words always share a meaning or different words always denote different concepts.
 
-### 9.1. Đồng nghĩa theo miền
+### 9.1. Domain Synonyms
 
-Hai cụm từ có thể được cộng đồng dùng thay thế cho nhau trong một ngữ cảnh. Ví dụ “yêu cầu thay đổi” và “change request” có thể là hai cách gọi cùng một loại hồ sơ.
+Two phrases may be used interchangeably by a community in a given context. For example, "yêu cầu thay đổi" and "change request" may be two names for the same type of record.
 
-Để xác nhận đồng nghĩa, hãy kiểm tra xem chúng có cùng thuộc tính, vòng đời, người chịu trách nhiệm và quy tắc xử lý không. Nếu chỉ giống nhau trong một số trường hợp, nên ghi là gần nghĩa hoặc có quan hệ thay vì gộp hoàn toàn.
+To confirm synonymy, check whether they share the same attributes, lifecycle, owner, and processing rules. If they match only in certain cases, mark them as near-synonyms or related rather than merging them completely.
 
-### 9.2. Từ đa nghĩa
+### 9.2. Polysemous Words
 
-Một từ có thể chỉ nhiều khái niệm. Ví dụ “release” có thể là bản phát hành, hành động phát hành hoặc một mốc trong quy trình. Cần dựa vào vai trò ngữ pháp và ngữ cảnh để xác định nghĩa cụ thể.
+One word can refer to multiple concepts. For example, "release" can mean a release package, the act of releasing, or a milestone in a workflow. Use grammatical role and context to determine the specific sense.
 
-### 9.3. Từ gần nghĩa nhưng khác ranh giới
+### 9.3. Near-Synonyms with Different Boundaries
 
-“Lỗi”, “sự cố” và “cảnh báo” có thể cùng xuất hiện trong một báo cáo nhưng không nhất thiết là một loại đối tượng. Lỗi có thể là sai sót trong phần mềm; sự cố là gián đoạn dịch vụ; cảnh báo là tín hiệu cần chú ý. Một lỗi có thể gây ra sự cố, còn một cảnh báo có thể xuất hiện mà không có lỗi.
+"Bug," "incident," and "alert" may appear together in a report yet not be the same kind of object. A bug may be a software defect; an incident is a service disruption; an alert is a signal needing attention. A bug can cause an incident, while an alert can fire without a bug.
 
-Nếu DSL cần biểu diễn các khái niệm này, phải giữ ranh giới mà miền thực sự sử dụng.
+If the DSL needs to represent these concepts, preserve the boundaries the domain actually uses.
 
-### 9.4. Tên chuẩn và bí danh
+### 9.4. Canonical Names and Aliases
 
-Sau khi xác nhận các biến thể, nhóm có thể chọn một tên chuẩn cho mô hình và DSL, đồng thời lưu bí danh để hỗ trợ tra cứu hoặc chuyển đổi tài liệu cũ.
+After verifying variants, the team can choose one canonical name for the model and DSL while storing aliases to support lookup or migrating older documents.
 
-Ví dụ:
+Example:
 
-| Tên chuẩn | Bí danh hoặc cách gọi khác | Ghi chú |
+| Canonical Name | Aliases or Alternate Names | Notes |
 |---|---|---|
-| Môi trường production | prod, môi trường thật | Chỉ môi trường phục vụ người dùng thực |
-| Yêu cầu thay đổi | change request, CR | Hồ sơ đề nghị thay đổi có kiểm soát |
-| Khôi phục phiên bản | rollback, quay lui | Cần phân biệt với khôi phục dữ liệu |
+| Production environment | prod, live environment | Only the environment serving real users |
+| Change request | change request, CR | Controlled change proposal record |
+| Version restore | rollback, revert | Must distinguish from data recovery |
 
-Tên chuẩn phải được cộng đồng chấp nhận. Nhà thiết kế không nên chọn thuật ngữ chỉ vì nó thuận tiện với mã nguồn.
+Canonical names must be accepted by the community. Designers should not pick terminology merely because it is convenient for source code.
 
-## 10. Đọc gần các quy tắc và phát biểu chuẩn tắc
+## 10. Close Reading Rules and Normative Statements
 
-Tài liệu nội bộ thường chứa phát biểu quy định điều gì được phép, bắt buộc hoặc bị cấm. Những câu này có ảnh hưởng trực tiếp đến ngữ nghĩa của DSL.
+Internal documents frequently contain statements specifying what is allowed, required, or prohibited. These sentences directly shape the semantics of the DSL.
 
-### 10.1. Từ chỉ nghĩa vụ và quyền
+### 10.1. Words Expressing Obligation and Permission
 
-Hãy phân biệt:
+Distinguish:
 
-- **Bắt buộc:** “phải”, “bắt buộc”, “không được bỏ qua”.
-- **Cho phép:** “có thể”, “được phép”, “có quyền”.
-- **Khuyến nghị:** “nên”, “khuyến khích”.
-- **Mô tả thực tế:** “thường”, “đôi khi”, “đa số trường hợp”.
-- **Cấm:** “không được”, “nghiêm cấm”.
+- **Mandatory:** "must," "required," "cannot be skipped."
+- **Permitted:** "may," "allowed," "authorized to."
+- **Recommended:** "should," "encouraged."
+- **Descriptive practice:** "usually," "sometimes," "in most cases."
+- **Prohibited:** "must not," "strictly forbidden."
 
-Một DSL chính sách có thể cần biểu diễn mức độ bắt buộc khác nhau, thay vì chỉ có điều kiện đúng hoặc sai.
+A policy DSL may need to express different levels of obligation rather than just a boolean condition.
 
-### 10.2. Phạm vi áp dụng
+### 10.2. Scope of Applicability
 
-Một quy tắc có thể áp dụng cho mọi đối tượng, một nhóm đối tượng, một vai trò, một môi trường hoặc một khoảng thời gian. Những cụm như “đối với dự án mới”, “trong môi trường production”, “chỉ với tài khoản quản trị” xác định phạm vi của quy tắc.
+A rule may apply to all objects, a subset of objects, a role, an environment, or a time window. Phrases such as "for new projects," "in production," and "only for admin accounts" define the rule's scope.
 
-Nếu bỏ phạm vi, DSL có thể áp dụng quy tắc quá rộng. Hãy xác định đối tượng, vai trò, môi trường và thời điểm hiệu lực.
+Omitting scope may cause the DSL to apply a rule too broadly. Identify the target objects, roles, environments, and effective dates.
 
-### 10.3. Thứ tự ưu tiên
+### 10.3. Precedence
 
-Hai quy tắc có thể cùng áp dụng nhưng đưa ra hành động khác nhau. Tài liệu có thể dùng các cụm “ưu tiên”, “ngoại lệ”, “trừ trường hợp”, “theo quyết định của quản lý” để xác định cách giải quyết.
+Two rules may apply simultaneously while prescribing different actions. Documents may use phrases like "takes priority," "exception," "unless," or "at manager's discretion" to specify resolution.
 
-Đọc gần cần tìm xem thứ tự ưu tiên được nói rõ hay chỉ được hiểu ngầm. Nếu chưa rõ, ghi câu hỏi thay vì tự chọn quy tắc có vẻ hợp lý.
+Close reading should check whether precedence is stated explicitly or only implied. If unclear, log a question rather than picking whichever rule seems sensible.
 
-### 10.4. Hiệu lực và phiên bản
+### 10.4. Effective Dates and Versions
 
-Phát biểu “từ đợt phát hành tháng 7, tất cả thay đổi phải có phê duyệt” chứa mốc hiệu lực. Cần xác định ngày bắt đầu, múi giờ, phạm vi hệ thống và cách xử lý các yêu cầu đã tạo trước mốc đó.
+The statement "starting from the July release, all changes require approval" contains an effective milestone. Identify the start date, timezone, system scope, and how requests created before that milestone are handled.
 
-Tài liệu nội bộ cũ có thể vẫn được dùng để giải thích lịch sử nhưng không còn là nguồn quy tắc hiện hành. Phiên bản và ngày hiệu lực là phần của ngữ cảnh, không phải metadata tùy chọn.
+Older internal documents may still explain history while no longer representing current rules. Version and effective date are part of context, not optional metadata.
 
-## 11. Ví dụ đọc gần một đoạn ngôn ngữ nội bộ
+## 11. Example: Close Reading an Internal Language Excerpt
 
-Xét đoạn trao đổi giả định trong nhóm phát triển:
+Consider a hypothetical exchange within a development team:
 
-> Khi ticket P1 đã có owner và reproduction rõ ràng thì chuyển sang In Progress. Nếu chưa tái hiện được trên staging, giữ ở Needs Info. Fix phải qua regression test; chỉ merge khi CI xanh. Với hotfix production, người trực có thể bỏ qua bước chờ review nhưng phải ghi incident link và báo lại sau khi ổn định.
+> Once a P1 ticket has an owner and clear reproduction, move it to In Progress. If it cannot be reproduced on staging, keep it in Needs Info. Fixes must pass regression tests; only merge when CI is green. For production hotfixes, the on-call engineer may skip waiting for review, but must attach an incident link and report back once stable.
 
-Đoạn này có vẻ dễ hiểu với người trong nhóm, nhưng chứa nhiều khái niệm, trạng thái, điều kiện và ngoại lệ. Đọc gần giúp tách chúng ra.
+This passage looks clear to team members, yet contains numerous concepts, states, conditions, and exceptions. Close reading separates them out.
 
-### 11.1. Nhận diện thuật ngữ nội bộ
+### 11.1. Identifying Internal Terminology
 
-| Cụm từ | Loại ứng viên | Câu hỏi cần làm rõ |
+| Phrase | Candidate Category | Questions to Clarify |
 |---|---|---|
-| Ticket P1 | Hồ sơ và mức ưu tiên | P1 được định nghĩa theo tác động hay thời hạn? |
-| Owner | Vai trò chịu trách nhiệm | Một ticket có đúng một owner không? |
-| Reproduction rõ ràng | Điều kiện chất lượng báo lỗi | Cần các bước, dữ liệu hay môi trường nào? |
-| In Progress | Trạng thái | Ai được phép chuyển trạng thái? |
-| Staging | Môi trường | Môi trường staging nào được dùng để tái hiện? |
-| Needs Info | Trạng thái chờ thông tin | Ai phải cung cấp thông tin và có thời hạn không? |
-| Regression test | Loại kiểm thử | Tập test bắt buộc nào được áp dụng? |
-| CI xanh | Điều kiện pipeline | Những job nào phải thành công? |
-| Hotfix production | Loại thay đổi khẩn cấp | Tiêu chí nào xác định hotfix? |
-| Người trực | Vai trò | Lịch trực và phạm vi quyền hạn được xác định ở đâu? |
-| Incident link | Tham chiếu | Loại incident nào được chấp nhận? |
+| P1 ticket | Record and priority level | Is P1 defined by impact or SLA timeframe? |
+| Owner | Responsible role | Does a ticket have exactly one owner? |
+| Clear reproduction | Bug-report quality condition | Which steps, data, or environments are required? |
+| In Progress | State | Who is permitted to transition state? |
+| Staging | Environment | Which staging environment is used for reproduction? |
+| Needs Info | Waiting-for-info state | Who must provide info and is there a deadline? |
+| Regression tests | Test category | Which mandatory test suite applies? |
+| CI is green | Pipeline condition | Which jobs must succeed? |
+| Production hotfix | Emergency change type | What criteria define a hotfix? |
+| On-call engineer | Role | Where are the on-call schedule and authority scope defined? |
+| Incident link | Reference | Which incident types are accepted? |
 
-### 11.2. Tách cấu trúc quy tắc
+### 11.2. Extracting Rule Structure
 
-Có thể viết lại các ý chính dưới dạng phân tích trung gian:
+Main points can be rewritten into an intermediate analysis table:
 
-| Quy tắc | Điều kiện | Hành động hoặc kết quả |
+| Rule | Condition | Action or Outcome |
 |---|---|---|
-| R1 | Ticket có mức P1, có owner và reproduction rõ | Chuyển sang `In Progress` |
-| R2 | Chưa tái hiện được trên staging | Giữ hoặc chuyển sang `Needs Info` |
-| R3 | Fix cần được kiểm tra regression | Chạy regression test trước khi merge |
-| R4 | CI chưa xanh | Không cho merge theo quy trình chuẩn |
-| R5 | Là hotfix production và người thực hiện là người trực | Có thể bỏ qua bước chờ review theo ngoại lệ |
-| R6 | Đã dùng ngoại lệ hotfix | Phải ghi incident link và báo lại sau khi ổn định |
+| R1 | Ticket has priority P1, an owner, and clear reproduction | Transition to `In Progress` |
+| R2 | Cannot be reproduced on staging | Keep or move to `Needs Info` |
+| R3 | Fix needs regression verification | Run regression tests before merging |
+| R4 | CI is not green | Disallow merging under standard workflow |
+| R5 | Is a production hotfix and actor is on-call engineer | May skip waiting for review as an exception |
+| R6 | Hotfix exception was used | Must attach incident link and report back once stable |
 
-Đây là cách diễn giải tạm thời. Cần xác nhận liệu R2 là trạng thái giữ nguyên hay hành động chuyển trạng thái, R3 có yêu cầu test đạt hay chỉ yêu cầu chạy test, và R5 có cần phê duyệt bổ sung hay không.
+This is a tentative interpretation. Confirm whether R2 means staying in place or transitioning state, whether R3 requires tests to pass or merely run, and whether R5 requires post-hoc approval.
 
-### 11.3. Phát hiện cấu trúc logic
+### 11.3. Detecting Logical Structure
 
-Trong câu “chỉ merge khi CI xanh”, CI xanh là điều kiện cần. Câu này không nói CI xanh là điều kiện đủ để merge; có thể còn cần review hoặc các điều kiện khác.
+In "only merge when CI is green," CI being green is a necessary condition. The sentence does not say green CI is sufficient to merge; review or other conditions may still be required.
 
-Trong câu “người trực có thể bỏ qua bước chờ review”, từ “có thể” biểu đạt quyền hoặc ngoại lệ được phép. Nó không có nghĩa người trực luôn phải bỏ qua review. Cần làm rõ khi nào nên dùng ngoại lệ và liệu có yêu cầu phê duyệt sau đó.
+In "the on-call engineer may skip waiting for review," the word "may" expresses permission or an allowed exception. It does not mean the on-call engineer must always skip review. Clarify when the exception should be used and whether subsequent approval is required.
 
-Trong câu “phải ghi incident link và báo lại sau khi ổn định”, có hai nghĩa vụ được kích hoạt bởi việc sử dụng ngoại lệ. Cần xác định thời điểm “sau khi ổn định” và người chịu trách nhiệm báo lại.
+In "must attach an incident link and report back once stable," two obligations are triggered by invoking the exception. Determine when "once stable" is reached and who is responsible for reporting back.
 
-### 11.4. Bản ghi chú giải
+### 11.4. Annotation Record
 
-Một bản ghi chi tiết cho cụm “CI xanh” có thể như sau:
+A detailed record for the phrase "CI is green" might look like:
 
 ```text
-Term: CI xanh
-Context: Điều kiện trước khi merge fix
-Literal evidence: "chỉ merge khi CI xanh"
-Working interpretation: Các kiểm tra CI bắt buộc đều đạt
+Term: CI is green
+Context: Pre-condition before merging a fix
+Literal evidence: "only merge when CI is green"
+Working interpretation: All required CI checks pass
 Unknowns:
-  - Những job nào được xem là bắt buộc?
-  - Job bị bỏ qua có được tính là xanh không?
-  - Trạng thái đang chạy được xử lý thế nào?
-  - Có ngoại lệ cho hotfix không?
-Validation: Cần xác nhận với maintainer của pipeline
+  - Which jobs are considered mandatory?
+  - Is a skipped job counted as green?
+  - How is an in-progress status handled?
+  - Are there exceptions for hotfixes?
+Validation: Needs confirmation with pipeline maintainers
 ```
 
-### 11.5. Từ phân tích đến biểu diễn DSL
+### 11.5. From Analysis to DSL Representation
 
-Sau khi các định nghĩa được xác nhận, nhóm có thể thiết kế một cấu trúc DSL minh họa:
+Once definitions are confirmed, the team can design an illustrative DSL structure:
 
 ```text
-quy_trinh xu_ly_ticket {
-    khi ticket.priority == P1
-         va ticket.owner != null
-         va ticket.reproduction == CLEAR {
-        chuyen_trang_thai ticket den IN_PROGRESS
+workflow ticket_handling {
+    when ticket.priority == P1
+         and ticket.owner != null
+         and ticket.reproduction == CLEAR {
+        transition ticket to IN_PROGRESS
     }
 
-    chi_cho_phep_merge khi {
+    allow_merge only_when {
         regression_test == PASSED
-        va ci_status == GREEN
+        and ci_status == GREEN
     }
 
-    ngoai_le hotfix_production {
-        khi nguoi_thuc_hien.role == ON_CALL
-        cho_phep bo_qua buoc_cho_review
-        yeu_cau incident_link
-        yeu_cau bao_cao_sau_khi_on_dinh
+    exception hotfix_production {
+        when actor.role == ON_CALL
+        allow skip_review_wait
+        require incident_link
+        require report_after_stabilized
     }
 }
 ```
 
-Đây là bản nháp để minh họa mối liên hệ giữa phát biểu, mô hình miền và cấu trúc ngôn ngữ. Cú pháp cuối cùng cần dựa trên các định nghĩa đã thống nhất, đặc biệt là quyền hạn, trạng thái pipeline và cách xử lý ngoại lệ.
+This is a draft illustrating the link between statements, the domain model, and language constructs. Final syntax must rest on agreed definitions, especially permissions, pipeline states, and exception handling.
 
-## 12. Từ kết quả đọc gần đến mô hình ngôn ngữ miền
+## 12. From Close-Reading Findings to a Domain Language Model
 
-Đọc gần tạo ra nhiều ghi chú và giả thuyết. Để dùng chúng trong thiết kế DSL, cần tổ chức thành những sản phẩm ổn định hơn.
+Close reading produces many notes and hypotheses. To use them in DSL design, organize them into more stable artifacts.
 
-### 12.1. Bảng thuật ngữ có ngữ cảnh
+### 12.1. Contextualized Glossary
 
-Mỗi thuật ngữ nên có:
+Each term entry should include:
 
-- Tên nguyên văn và tên chuẩn dự kiến.
-- Định nghĩa trong miền.
-- Vai trò hoặc nhóm sử dụng.
-- Ngữ cảnh và ví dụ xuất hiện.
-- Từ đồng nghĩa, bí danh và từ dễ nhầm.
-- Các thuộc tính hoặc quan hệ liên quan.
-- Nguồn bằng chứng và phiên bản.
-- Trạng thái xác nhận.
+- Verbatim original name and proposed canonical name.
+- Domain definition.
+- Role or group using it.
+- Context and example occurrences.
+- Synonyms, aliases, and easily confused terms.
+- Related attributes or relationships.
+- Evidence source and version.
+- Verification status.
 
-### 12.2. Bản đồ khái niệm
+### 12.2. Concept Map
 
-Nhóm các thuật ngữ thành thực thể, giá trị, trạng thái, hành động, sự kiện, vai trò và quy tắc. Nối chúng bằng quan hệ đã được xác nhận.
+Group terms into entities, values, states, actions, events, roles, and rules. Connect them using verified relationships.
 
-Ví dụ, trong quy trình ticket, có thể có `Ticket`, `Owner`, `Priority`, `Environment`, `Build`, `PipelineRun`, `Review` và `Incident`. Nhưng cần xác định `Build` và `PipelineRun` là đối tượng riêng hay chỉ là thuộc tính của ticket trong phạm vi DSL.
+For example, a ticket workflow may include `Ticket`, `Owner`, `Priority`, `Environment`, `Build`, `PipelineRun`, `Review`, and `Incident`. However, determine whether `Build` and `PipelineRun` are separate objects or merely ticket attributes within the DSL's scope.
 
-### 12.3. Danh mục quy tắc
+### 12.3. Rule Catalog
 
-Mỗi quy tắc nên được lưu dưới dạng có cấu trúc:
+Each rule should be stored in a structured format:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| ID | Mã quy tắc ổn định |
-| Mô tả | Câu diễn giải ngắn |
-| Điều kiện | Điều kiện cần và đủ đã xác định |
-| Hành động | Hành động hoặc kết quả |
-| Ngoại lệ | Trường hợp không áp dụng hoặc xử lý khác |
-| Ưu tiên | Quan hệ với các quy tắc khác |
-| Nguồn | Trích đoạn và tài liệu hỗ trợ |
-| Chủ sở hữu | Người hoặc vai trò xác nhận |
-| Hiệu lực | Phiên bản và thời điểm áp dụng |
-| Trạng thái | Đề xuất, cần làm rõ hoặc đã xác nhận |
+| ID | Stable rule identifier |
+| Description | Brief paraphrase |
+| Condition | Identified necessary and sufficient conditions |
+| Action | Action or outcome |
+| Exception | Cases where the rule does not apply or behaves differently |
+| Priority | Relationship to other rules |
+| Source | Supporting excerpts and documents |
+| Owner | Confirming person or role |
+| Effective scope | Version and effective date |
+| Status | Proposed, needs clarification, or confirmed |
 
-### 12.4. Danh sách câu hỏi mở
+### 12.4. Open Questions List
 
-Những điều chưa rõ nên được gom thành danh sách có thể xử lý. Mỗi câu hỏi cần nói rõ thuật ngữ hoặc quy tắc liên quan, vì sao câu trả lời ảnh hưởng đến DSL và ai có thể xác nhận.
+Unresolved items should be collected into an actionable list. Each question should identify the related term or rule, why the answer affects the DSL, and who can confirm it.
 
-Không nên để câu hỏi quan trọng chỉ nằm trong ghi chú cá nhân hoặc bình luận rời rạc.
+Do not leave critical questions scattered across personal notes or ad-hoc comments.
 
-### 12.5. Ma trận truy xuất
+### 12.5. Traceability Matrix
 
-Ma trận truy xuất nối nguồn ngôn ngữ với mô hình và cấu trúc DSL:
+A traceability matrix links language sources to the model and DSL constructs:
 
 ```text
-Nguồn văn bản
-    -> Trích đoạn
-        -> Thuật ngữ / Quy tắc
-            -> Khái niệm miền
-                -> Cấu trúc DSL
-                    -> Kiểm thử ngữ nghĩa
+Text source
+    -> Excerpt
+        -> Term / Rule
+            -> Domain concept
+                -> DSL construct
+                    -> Semantic test
 ```
 
-Khi thuật ngữ thay đổi hoặc tài liệu được cập nhật, nhóm có thể tìm các thành phần DSL và kiểm thử bị ảnh hưởng.
+When terminology changes or documents are updated, the team can identify affected DSL components and tests.
 
-## 13. Kiểm chứng cách diễn giải
+## 13. Validating Interpretations
 
-Đọc gần không hoàn tất khi nhà phân tích đã viết xong ghi chú. Cần kiểm tra diễn giải với cộng đồng miền và các nguồn liên quan.
+Close reading is not complete when the analyst finishes taking notes. Interpretations must be checked with the domain community and relevant sources.
 
-### 13.1. Hỏi lại bằng ví dụ cụ thể
+### 13.1. Ask Back with Concrete Examples
 
-Thay vì hỏi “định nghĩa này đúng không?”, hãy hỏi điều gì xảy ra trong trường hợp cụ thể. Ví dụ, nếu “CI xanh” là điều kiện merge, hãy đưa ra trường hợp một job tùy chọn bị lỗi nhưng mọi job bắt buộc đều đạt. Người dùng có vẫn gọi đó là xanh không?
+Instead of asking "is this definition right?", ask what happens in a concrete scenario. For example, if "CI is green" is a merge condition, present a case where an optional job fails while all mandatory jobs pass. Do users still call that green?
 
-### 13.2. Dùng trường hợp biên
+### 13.2. Use Boundary Cases
 
-Kiểm tra giá trị ngay dưới, đúng bằng và ngay trên ngưỡng; trạng thái đang chạy, thất bại và bị bỏ qua; vai trò được phép và không được phép; trường hợp thiếu thông tin.
+Check values just below, equal to, and just above thresholds; running, failed, and skipped states; authorized and unauthorized roles; and missing-information cases.
 
-Trường hợp biên giúp phát hiện các định nghĩa chỉ đúng trong tình huống thông thường.
+Boundary cases expose definitions that hold only in ordinary situations.
 
-### 13.3. So sánh nhiều người dùng
+### 13.3. Compare Across Multiple Users
 
-Đưa cùng một phát biểu cho những vai trò khác nhau. Nếu kỹ sư, quản lý và nhân viên vận hành hiểu khác nhau, cần xác định đó là bất đồng thực sự, khác biệt góc nhìn hay sự khác nhau về quyền hạn.
+Present the same statement to different roles. If engineers, managers, and operations staff interpret it differently, determine whether that reflects genuine disagreement, differing perspectives, or differences in authority.
 
-### 13.4. Đối chiếu tài liệu chính thức
+### 13.4. Cross-Check Against Official Documents
 
-Khi lời nói và quy định mâu thuẫn, cần ghi nhận cả hai. Có thể quy trình thực tế đã thay đổi nhưng tài liệu chưa cập nhật, hoặc người nói đang mô tả ngoại lệ. Người có thẩm quyền phải xác định nguồn quy tắc chuẩn cho DSL.
+When spoken remarks and written rules conflict, record both. Actual practice may have evolved while documentation lagged behind, or the speaker may be describing an exception. An authoritative owner must designate the canonical rule source for the DSL.
 
-### 13.5. Ghi nhận quyết định và bất đồng
+### 13.5. Record Decisions and Disagreements
 
-Không xóa dấu vết của cách hiểu đã bị bác bỏ nếu nó giải thích vì sao có quyết định thiết kế. Lưu lại quyết định, lý do, người xác nhận và ngày hiệu lực giúp nhóm tránh tranh luận lại khi ngữ cảnh thay đổi.
+Do not erase traces of rejected interpretations if they explain why a design decision was made. Recording decisions, rationale, approvers, and effective dates prevents re-litigating debates when context shifts.
 
-## 14. Phối hợp đọc gần trong nhóm
+## 14. Collaborative Close Reading in a Team
 
-Đọc gần có yếu tố diễn giải, vì vậy nhiều người có thể nhận ra những chi tiết khác nhau. Làm việc cộng tác giúp giảm phụ thuộc vào cách hiểu của một cá nhân.
+Close reading involves interpretation, so different readers may notice different details. Collaboration reduces reliance on a single person's understanding.
 
-### 14.1. Đọc độc lập trước khi thống nhất
+### 14.1. Independent Reading Before Alignment
 
-Với một số đoạn quan trọng, có thể yêu cầu hai người chú giải độc lập. Sau đó so sánh các nhãn, định nghĩa và câu hỏi. Những điểm không thống nhất thường cho thấy thuật ngữ mơ hồ hoặc kiến thức ngầm chưa được nói rõ.
+For key passages, have two people annotate independently, then compare tags, definitions, and questions. Discrepancies often reveal ambiguous terms or unspoken tacit knowledge.
 
-### 14.2. Thống nhất quy ước chú giải
+### 14.2. Standardize Annotation Conventions
 
-Nhóm cần có hướng dẫn ngắn về cách gắn nhãn, cách trích dẫn và cách đánh dấu giả định. Nếu mỗi người dùng một cách phân loại, kết quả khó tổng hợp.
+The team needs brief guidelines on tagging, quoting, and marking assumptions. If everyone classifies differently, results are difficult to synthesize.
 
-### 14.3. Có sự tham gia của chuyên gia miền
+### 14.3. Involve Domain Experts
 
-Nhà phân tích có thể phát hiện cấu trúc ngôn ngữ nhưng không tự quyết định ý nghĩa nghiệp vụ. Chuyên gia miền cần xác nhận các định nghĩa, ngưỡng, quyền hạn và ngoại lệ.
+Analysts can uncover linguistic structures but should not unilaterally decide business meaning. Domain experts must confirm definitions, thresholds, permissions, and exceptions.
 
-### 14.4. Quản lý bất đồng có căn cứ
+### 14.4. Manage Disagreements with Evidence
 
-Khi hai người đưa ra cách hiểu khác nhau, hãy đặt cạnh nhau trích đoạn hỗ trợ, ngữ cảnh và hệ quả nếu chọn mỗi cách. Tránh giải quyết bằng biểu quyết về từ ngữ nếu vấn đề thực chất là khác biệt quy trình hoặc quyền hạn.
+When two people propose different interpretations, place the supporting excerpts, context, and consequences of each option side by side. Avoid settling wording by vote when the real issue is a difference in process or authority.
 
-## 15. Đọc gần và các phương pháp phân tích khác
+## 15. Close Reading and Other Analytical Methods
 
-Đọc gần có thể kết hợp với phỏng vấn, phân tích nội dung, phân tích diễn ngôn và xử lý ngôn ngữ tự nhiên. Tuy nhiên, mỗi phương pháp tập trung vào một khía cạnh khác nhau.
+Close reading can be combined with interviews, content analysis, discourse analysis, and natural language processing. However, each method focuses on a different aspect.
 
-| Phương pháp | Trọng tâm | Giá trị đối với DSL |
+| Method | Focus | Value for DSLs |
 |---|---|---|
-| Đọc gần | Chi tiết từ ngữ, cấu trúc, ngữ cảnh và hàm ý của một văn bản | Làm rõ nghĩa thuật ngữ và quy tắc |
-| Phỏng vấn | Kinh nghiệm, mục tiêu và cách giải thích của người tham gia | Bổ sung kiến thức ngầm và xác nhận ý nghĩa |
-| Phân tích nội dung | Mẫu chủ đề và tần suất trong tập văn bản | Nhận ra chủ đề và nhóm khái niệm phổ biến |
-| Phân tích diễn ngôn | Cách ngôn ngữ gắn với vai trò, quyền lực và thực hành xã hội | Hiểu vì sao các nhóm dùng cách gọi khác nhau |
-| NLP | Tự động xử lý, gán nhãn và trích xuất văn bản | Hỗ trợ tìm kiếm và mở rộng quy mô phân tích |
+| Close reading | Word choice, structure, context, and implications of a text | Clarifies term meanings and rules |
+| Interviews | Participants' experiences, goals, and explanations | Surfaces tacit knowledge and confirms meaning |
+| Content analysis | Thematic patterns and frequencies across a corpus | Spots common topics and concept clusters |
+| Discourse analysis | How language ties to roles, power, and social practices | Explains why groups use different names |
+| NLP | Automated processing, tagging, and text extraction | Assists search and scales analysis |
 
-Đọc gần có thể phát hiện một câu ngoại lệ rất hiếm nhưng có ý nghĩa lớn. Phân tích tần suất có thể bỏ qua câu đó. Ngược lại, phân tích tập văn bản lớn có thể phát hiện một thuật ngữ được dùng theo nhiều ngữ cảnh mà việc đọc một tài liệu riêng lẻ không cho thấy.
+Close reading can catch a rare exception sentence with major impact that frequency analysis would miss. Conversely, analyzing a large corpus can reveal a term used across multiple contexts that reading a single document would overlook.
 
-### 15.1. Kết hợp với NLP
+### 15.1. Combining with NLP
 
-NLP có thể gợi ý cụm từ, thực thể, động từ và quan hệ để người phân tích kiểm tra. Kết quả tự động nên được xem là chỉ dẫn tìm kiếm, không phải kết luận cuối cùng.
+NLP can suggest candidate phrases, entities, verbs, and relations for analysts to inspect. Automated output should be treated as a search aid, not a final conclusion.
 
-Ví dụ, công cụ có thể nhận diện “production” trong nhiều ticket. Đọc gần từng ngữ cảnh giúp xác định từ này chỉ môi trường triển khai, dữ liệu sản xuất hay một phiên bản đang phục vụ người dùng.
+For example, a tool may flag "production" across many tickets. Close reading each context helps distinguish whether it refers to the deployment environment, production data, or a user-facing release.
 
-### 15.2. Kết hợp với phỏng vấn
+### 15.2. Combining with Interviews
 
-Khi gặp một cụm từ khó hiểu, nhà phân tích có thể mang trích đoạn vào buổi phỏng vấn và hỏi người dùng diễn giải. Cần giữ nguyên câu gốc để tránh việc câu hỏi của nhà phân tích dẫn dắt người tham gia đến một cách hiểu đã định sẵn.
+When encountering a puzzling phrase, analysts can bring the excerpt into an interview and ask users to explain it. Keep the original wording intact so the analyst's phrasing does not steer the participant toward a preconceived interpretation.
 
-## 16. Chuyển phát hiện thành quyết định thiết kế DSL
+## 16. Turning Findings into DSL Design Decisions
 
-Không phải mọi từ xuất hiện trong tài liệu đều cần trở thành từ khóa. Đọc gần cung cấp bằng chứng để quyết định khái niệm nào cần được thể hiện và ở mức trừu tượng nào.
+Not every word appearing in documentation needs to become a keyword. Close reading provides evidence for deciding which concepts deserve representation and at what level of abstraction.
 
-### 16.1. Chọn thuật ngữ chuẩn
+### 16.1. Choose Canonical Terminology
 
-Chọn tên có nghĩa ổn định trong cộng đồng, được hiểu nhất quán và phù hợp với người dùng mục tiêu. Lưu bí danh để hỗ trợ tra cứu, nhưng tránh có nhiều từ khóa đồng nghĩa nếu chúng gây khó học hoặc làm tăng độ phức tạp parser.
+Select names with stable meaning in the community, understood consistently, and appropriate for target users. Store aliases for lookup, but avoid having multiple synonymous keywords if they make the language harder to learn or increase parser complexity.
 
-### 16.2. Giữ những phân biệt có ý nghĩa
+### 16.2. Preserve Meaningful Distinctions
 
-Nếu cộng đồng phân biệt `sự_cố` với `lỗi`, DSL nên cân nhắc giữ hai khái niệm. Nếu các biến thể chỉ là cách nói khác nhau của cùng một đối tượng, có thể dùng một tên chuẩn.
+If the community distinguishes `incident` from `bug`, the DSL should consider keeping both concepts. If variants are merely different phrasings for the exact same object, a single canonical name may suffice.
 
-Quyết định phải dựa trên sự khác biệt về thuộc tính, vòng đời, quyền hạn hoặc quy tắc chứ không chỉ dựa trên hình thức từ ngữ.
+Decisions should be based on differences in attributes, lifecycle, permissions, or rules—not merely word surface forms.
 
-### 16.3. Chuyển cách nói mơ hồ thành cấu trúc tường minh
+### 16.3. Turn Vague Phrasing into Explicit Structures
 
-Những cụm như “nhanh”, “sớm”, “đỏ”, “đầy đủ” hoặc “khẩn cấp” cần tiêu chí nếu chúng điều khiển hành vi. Có thể biểu diễn bằng ngưỡng, enum, trạng thái hoặc một hàm miền đã được định nghĩa.
+Terms like "fast," "early," "red," "complete," or "urgent" need criteria if they drive behavior. They can be represented via thresholds, enums, states, or defined domain functions.
 
-Không nên biến một cách nói định tính thành số liệu cụ thể khi chưa được chuyên gia xác nhận.
+Do not turn qualitative phrasing into concrete numbers without domain expert confirmation.
 
-### 16.4. Biểu diễn ngoại lệ và mức độ nghĩa vụ
+### 16.4. Express Exceptions and Levels of Obligation
 
-Nếu miền phân biệt bắt buộc, cho phép, khuyến nghị và ngoại lệ, DSL cần có cách biểu đạt phù hợp. Không phải mọi chính sách đều chỉ là một điều kiện boolean.
+If the domain distinguishes mandatory, permitted, recommended, and exceptional rules, the DSL needs suitable constructs. Not every policy is just a boolean condition.
 
-### 16.5. Giữ cú pháp gần với tư duy miền
+### 16.5. Keep Syntax Aligned with Domain Thinking
 
-DSL nên giúp người dùng diễn đạt ý định bằng khái niệm họ quen thuộc. Tuy nhiên, cú pháp dễ đọc không đủ để bảo đảm đúng nghĩa. Mỗi cấu trúc cần có định nghĩa, quy tắc kiểu, hành vi và thông báo lỗi rõ ràng.
+A DSL should let users express intent using familiar concepts. However, readable syntax alone does not guarantee sound semantics. Every construct needs a clear definition, typing rules, behavior, and error messages.
 
-## 17. Sai lầm thường gặp khi đọc ngôn ngữ miền
+## 17. Common Mistakes When Reading Domain Language
 
-### 17.1. Chỉ đọc tiêu đề hoặc phần tóm tắt
+### 17.1. Reading Only Titles or Summaries
 
-Tiêu đề cho biết chủ đề nhưng thường bỏ qua điều kiện và ngoại lệ. Cần đọc phần thân, ví dụ, ghi chú và ngữ cảnh tham chiếu.
+Titles indicate topics but usually omit conditions and exceptions. Read the body, examples, notes, and referenced context.
 
-### 17.2. Tách từ khỏi câu và tình huống
+### 17.2. Detaching Words from Sentences and Situations
 
-Một thuật ngữ không có nghĩa ổn định khi đứng riêng. Cần giữ câu, đoạn, vai trò và mục đích giao tiếp.
+A term lacks stable meaning in isolation. Preserve the sentence, paragraph, role, and communicative purpose.
 
-### 17.3. Coi cách nói tắt là định nghĩa đầy đủ
+### 17.3. Treating Shorthand as a Complete Definition
 
-Người trong nhóm có thể nói “CI xanh” vì họ đã biết bộ job cần kiểm tra. DSL cần định nghĩa rõ job nào, trạng thái nào và cách xử lý khi một job không chạy.
+Team members may say "CI is green" because they already know which jobs must pass. The DSL must explicitly define which jobs, which states, and how unexecuted jobs are handled.
 
-### 17.4. Nhầm thói quen với quy tắc
+### 17.4. Confusing Habit with Rule
 
-“Thường làm như vậy” không đồng nghĩa “bắt buộc phải làm như vậy”. Phân biệt mô tả, khuyến nghị và nghĩa vụ.
+"Usually done this way" does not equal "must be done this way." Separate descriptions, recommendations, and obligations.
 
-### 17.5. Đồng nhất thuật ngữ giữa các bộ phận
+### 17.5. Equating Terminology Across Departments
 
-Một từ có thể có nghĩa khác theo vai trò. Cần ghi ngữ cảnh sử dụng trước khi chọn tên chuẩn.
+A word can mean different things by role. Record usage context before picking a canonical name.
 
-### 17.6. Xóa bỏ sự mơ hồ bằng suy đoán
+### 17.6. Erasing Ambiguity Through Guesswork
 
-Nếu không rõ “ngay”, “đủ”, “xanh” hoặc “khẩn cấp” nghĩa là gì, hãy ghi câu hỏi. Một DSL không nên biến phỏng đoán thành hành vi máy.
+If "immediately," "sufficient," "green," or "urgent" is unclear, log a question. A DSL should not turn guesswork into machine behavior.
 
-### 17.7. Chuẩn hóa quá sớm
+### 17.7. Standardizing Too Early
 
-Sửa tất cả biến thể về một thuật ngữ ngay từ đầu có thể làm mất dấu hiệu về vai trò, lịch sử hoặc quy trình khác nhau. Lưu cách dùng gốc trước khi quyết định hợp nhất.
+Normalizing every variant to one term upfront can erase clues about distinct roles, history, or processes. Preserve original usage before deciding to merge.
 
-### 17.8. Xem tài liệu cũ là hiện hành
+### 17.8. Treating Outdated Documents as Current
 
-Luôn kiểm tra phiên bản, ngày hiệu lực và nguồn xác nhận. Cách gọi lịch sử vẫn hữu ích để hiểu dữ liệu cũ nhưng không nhất thiết nên xuất hiện trong DSL hiện tại.
+Always check version, effective date, and confirming source. Historical names remain useful for understanding legacy data, yet do not necessarily belong in the current DSL.
 
-### 17.9. Chỉ dựa vào một người đọc
+### 17.9. Relying on a Single Reader
 
-Diễn giải cá nhân có thể bỏ sót kiến thức hoặc cách dùng của nhóm khác. Với thuật ngữ và quy tắc quan trọng, nên có đọc chéo và xác nhận chuyên gia.
+Individual interpretation can miss another group's knowledge or usage. For key terms and rules, use cross-reading and expert confirmation.
 
-## 18. Quyền riêng tư và sử dụng tài liệu nội bộ
+## 18. Privacy and Handling Internal Documents
 
-Ngôn ngữ nội bộ có thể chứa thông tin nhạy cảm như tên khách hàng, dữ liệu sự cố, thông tin bảo mật, cấu hình hạ tầng hoặc đánh giá nhân sự. Việc đọc gần cần tuân thủ quyền truy cập và mục đích sử dụng của tổ chức.
+Internal language can contain sensitive information such as customer names, incident details, security info, infrastructure configs, or personnel evaluations. Close reading must respect organizational access rights and usage boundaries.
 
-Một số nguyên tắc cần thực hiện:
+Key practices to follow:
 
-- Chỉ dùng nguồn mà nhóm có quyền truy cập và quyền phân tích.
-- Chỉ giữ thông tin nhận dạng khi thực sự cần cho mục tiêu miền.
-- Ẩn danh dữ liệu cá nhân trong ví dụ và tài liệu chia sẻ.
-- Không đưa bí mật, token, mật khẩu hoặc thông tin truy cập vào bảng thuật ngữ hay ví dụ DSL.
-- Ghi rõ tài liệu nào được phép dùng trong công cụ phân tích tự động.
-- Giới hạn quyền xem bản chú giải nếu nó chứa trích đoạn nhạy cảm.
-- Tuân thủ chính sách lưu trữ, xóa và phiên bản hóa của tổ chức.
+- Use only sources the team is authorized to access and analyze.
+- Retain identifying information only when genuinely required for domain goals.
+- Anonymize personal data in examples and shared documentation.
+- Do not place secrets, tokens, passwords, or access credentials in glossaries or DSL examples.
+- Specify which documents are permitted for use in automated analysis tools.
+- Restrict access to annotation logs if they contain sensitive excerpts.
+- Comply with organizational retention, deletion, and versioning policies.
 
-Mục tiêu là hiểu cấu trúc ngôn ngữ và quy tắc miền. Phần lớn trường hợp không cần lưu danh tính hoặc bí mật vận hành trong mô hình DSL.
+The goal is understanding language structure and domain rules. In most cases, identities or operational secrets do not need to be stored in the DSL model.
 
-## 19. Bộ câu hỏi thực hành khi đọc gần
+## 19. Practical Question Checklist for Close Reading
 
-Khi đọc một đoạn tài liệu, có thể dùng các câu hỏi sau để định hướng. Đây là công cụ tư duy, không phải biểu mẫu bắt buộc cho mọi đoạn.
+When reading a document excerpt, you can use these questions as guidance. They are a thinking aid, not a mandatory form for every paragraph.
 
-**Về nguồn và ngữ cảnh:**
+**Source and Context:**
 
-- Ai tạo ra phát biểu và dành cho ai?
-- Nó thuộc quy trình, phiên bản và thời điểm nào?
-- Đây là quy định, mô tả, ví dụ, giả định hay ý kiến?
+- Who produced the statement and for whom?
+- Which workflow, version, and timeframe does it belong to?
+- Is this a rule, description, example, assumption, or opinion?
 
-**Về thuật ngữ:**
+**Terminology:**
 
-- Từ nào có nghĩa chuyên biệt?
-- Có viết tắt, bí danh hoặc cách gọi lịch sử không?
-- Cùng một từ có được dùng theo nhiều nghĩa không?
-- Hai từ khác nhau có thật sự chỉ hai khái niệm khác nhau không?
+- Which words carry specialized meaning?
+- Are there abbreviations, aliases, or historical names?
+- Is the same word used in multiple senses?
+- Do two different words actually refer to two distinct concepts?
 
-**Về cấu trúc:**
+**Structure:**
 
-- Ai thực hiện hành động nào trên đối tượng nào?
-- Trạng thái trước và sau là gì?
-- Điều kiện, ngoại lệ, phủ định và lượng từ nằm ở đâu?
-- Có mốc thời gian, thứ tự hoặc phạm vi áp dụng không?
+- Who performs which action on which target object?
+- What are the pre-state and post-state?
+- Where are the conditions, exceptions, negations, and quantifiers?
+- Are there timestamps, ordering, or scope constraints?
 
-**Về ngữ nghĩa:**
+**Semantics:**
 
-- Từ nào thể hiện bắt buộc, cho phép hoặc khuyến nghị?
-- Có kiến thức ngầm hoặc phần bị lược bỏ không?
-- Có trường hợp biên làm thay đổi cách hiểu không?
-- Những phần nào chưa đủ căn cứ để kết luận?
+- Which words indicate obligation, permission, or recommendation?
+- Is there tacit knowledge or omitted information?
+- Could boundary cases alter the interpretation?
+- Which parts lack sufficient evidence for a conclusion?
 
-**Về DSL:**
+**DSL Design:**
 
-- Khái niệm nào cần có trong mô hình miền?
-- Phân biệt nào cần được giữ trong cú pháp hoặc kiểu dữ liệu?
-- Quy tắc nào có thể kiểm tra tự động?
-- Cần hỏi ai trước khi đưa cấu trúc vào ngôn ngữ?
+- Which concepts belong in the domain model?
+- Which distinctions must be preserved in syntax or data types?
+- Which rules can be checked automatically?
+- Whom should we consult before adding a construct to the language?
 
-## 20. Thuật ngữ cần nhớ
+## 20. Key Terms to Remember
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Close Reading (đọc gần) | Phương pháp đọc kỹ từ ngữ, cấu trúc và ngữ cảnh để diễn giải ý nghĩa có căn cứ |
-| Internal Language (ngôn ngữ nội bộ) | Cách gọi, quy ước và lối diễn đạt của một cộng đồng miền |
-| Domain Vocabulary | Tập thuật ngữ được dùng để nói về các khái niệm miền |
-| Jargon (biệt ngữ) | Từ ngữ chuyên môn hoặc cách nói quen thuộc trong một nhóm |
-| Register (ngữ vực) | Cách dùng ngôn ngữ gắn với vai trò, tình huống và mục đích giao tiếp |
-| Annotation (chú giải) | Gắn nhãn và ghi nhận diễn giải cho đoạn văn bản |
-| Ambiguity (mơ hồ) | Tình trạng một phát biểu có nhiều cách hiểu hợp lý |
-| Connotation (hàm ý sắc thái) | Sắc thái hoặc liên tưởng đi kèm cách dùng từ |
-| Normative Statement | Phát biểu quy định điều bắt buộc, được phép hoặc bị cấm |
-| Alias (bí danh) | Tên gọi khác được dùng để tham chiếu cùng một khái niệm |
-| Traceability (truy xuất nguồn gốc) | Khả năng nối khái niệm hoặc quy tắc với nguồn bằng chứng |
-| Domain Model | Mô hình biểu diễn khái niệm, quan hệ và quy tắc của miền |
+| Close Reading | Method of carefully examining wording, structure, and context to produce evidence-based interpretations |
+| Internal Language | Naming conventions, phrasing, and expressions used by a domain community |
+| Domain Vocabulary | Set of terms used to talk about domain concepts |
+| Jargon | Specialized words or familiar phrasing within a group |
+| Register | Way of using language tied to role, situation, and communicative purpose |
+| Annotation | Tagging and recording interpretations for a text passage |
+| Ambiguity | Condition where a statement has multiple plausible interpretations |
+| Connotation | Nuance or associations accompanying word choice |
+| Normative Statement | Statement specifying what is mandatory, permitted, or prohibited |
+| Alias | Alternate name used to refer to the same concept |
+| Traceability | Ability to link a concept or rule back to its supporting evidence |
+| Domain Model | Model representing domain concepts, relationships, and rules |
 
-Đọc gần ngôn ngữ miền giúp nhóm thiết kế DSL hiểu không chỉ những từ cộng đồng sử dụng mà cả cách các từ đó tạo thành khái niệm, hành động và quy tắc trong công việc. Khi giữ nguyên bằng chứng, phân tích ngữ cảnh, đánh dấu điều chưa rõ và xác nhận với người có hiểu biết miền, nhóm có thể xây dựng một từ vựng nhất quán và một mô hình đủ chính xác. Từ nền tảng đó, cú pháp DSL mới có thể phản ánh cách tư duy của người dùng và diễn đạt những quy tắc mà hệ thống cần thực hiện.
+Close reading of domain language helps a DSL design team understand not only the words a community uses, but how those words assemble into concepts, actions, and rules in daily work. By preserving evidence, analyzing context, flagging unknowns, and confirming with domain experts, a team can build a consistent vocabulary and a sufficiently accurate model. From that foundation, DSL syntax can reflect how users think and express the rules the system must enforce.

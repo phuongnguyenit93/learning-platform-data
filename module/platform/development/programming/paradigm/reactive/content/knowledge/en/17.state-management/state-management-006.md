@@ -1,53 +1,53 @@
-# Lựa chọn phạm vi đồng bộ hóa khi có tài nguyên dùng chung
+# Choosing Synchronization Scope When Sharing Resources
 
-Trong ứng dụng reactive, một pipeline có thể được đăng ký nhiều lần, nhiều subscriber có thể cùng quan sát một nguồn, và các nhánh xử lý có thể chạy đồng thời trên nhiều scheduler. Khi các nhánh đó cùng đọc hoặc cập nhật một tài nguyên như bộ đếm, cache, bản đồ trạng thái, connection hay listener, câu hỏi quan trọng là: trạng thái thuộc về một subscription, thuộc về toàn bộ pipeline hay được chia sẻ giữa nhiều thành phần?
+In a reactive application, a pipeline can be subscribed to multiple times, multiple subscribers can observe a single source, and processing branches can execute concurrently across multiple schedulers. When those branches read or update a resource such as a counter, cache, state map, connection, or listener, the key question is: does the state belong to one subscription, to the entire pipeline, or is it shared across multiple components?
 
-Chọn đúng phạm vi đồng bộ hóa giúp tránh race condition, dữ liệu bị ghi đè và giải phóng tài nguyên quá sớm. Đồng bộ hóa quá rộng lại có thể tạo điểm nghẽn, giữ event loop trong lúc chờ khóa hoặc làm giảm khả năng xử lý đồng thời. Vì vậy, trước khi thêm `synchronized` hay một cấu trúc dữ liệu concurrent, hãy xác định ai sở hữu trạng thái và những luồng nào thực sự có thể truy cập nó cùng lúc.
+Choosing the right synchronization scope prevents race conditions, overwritten data, and premature resource release. Overly broad synchronization, on the other hand, can create bottlenecks, stall event loops while waiting on locks, or reduce concurrency. Therefore, before adding `synchronized` or a concurrent data structure, determine who owns the state and which execution paths can actually access it at the same time.
 
-Bài học thuộc chương **Trạng thái** của module **REACTIVE_PROGRAMMING**. Module hướng dẫn tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; nội dung này áp dụng các nguyên tắc đó khi dùng Mono, Flux, toán tử, scheduler, xử lý lỗi và quản lý tài nguyên trong ứng dụng Java.
+This lesson belongs to the **State** chapter of the **REACTIVE_PROGRAMMING** module. The module teaches reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; this content applies those principles when using Mono, Flux, operators, schedulers, error handling, and resource management in Java applications.
 
-Các ví dụ sử dụng Project Reactor. Những tên như eventSource, AccountState, repository hoặc logger đại diện cho thành phần của ứng dụng; hãy bổ sung import và kiểu miền tương ứng khi áp dụng vào dự án.
+Examples use Project Reactor. Names such as eventSource, AccountState, repository, or logger represent application components; add the corresponding imports and domain types when applying them in a project.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt trạng thái riêng của từng subscription với trạng thái được chia sẻ giữa nhiều subscriber.
-- Xác định những đoạn pipeline có thể chạy đồng thời và có khả năng truy cập cùng một tài nguyên.
-- Chọn biến cục bộ, immutable state, atomic, concurrent collection, lock hoặc scheduler tuần tự hóa theo đúng phạm vi.
-- Hiểu giới hạn của `concatMap`, `flatMap`, `publishOn` và `share` khi bảo vệ trạng thái dùng chung.
-- Quản lý vòng đời tài nguyên chia sẻ mà không đóng tài nguyên khi subscriber khác vẫn đang sử dụng.
-- Kiểm thử cập nhật đồng thời và xác nhận trạng thái không bị mất hoặc rò rỉ.
+- Distinguish per-subscription state from state shared across multiple subscribers.
+- Identify segments of a pipeline that can execute concurrently and access the same resource.
+- Choose local variables, immutable state, atomics, concurrent collections, locks, or serializing schedulers according to scope.
+- Understand the limits of `concatMap`, `flatMap`, `publishOn`, and `share` when protecting shared state.
+- Manage the lifecycle of shared resources without closing them while other subscribers still use them.
+- Test concurrent updates and confirm state is neither lost nor leaked.
 
-## 1. Bắt đầu từ quyền sở hữu trạng thái
+## 1. Start from state ownership
 
-Đồng bộ hóa chỉ cần thiết khi nhiều luồng thực thi có thể truy cập cùng một trạng thái mutable và ít nhất một bên có thể ghi. Nếu một trạng thái chỉ được tạo và sử dụng bên trong một subscription với tín hiệu tuần tự, thường không cần khóa toàn cục.
+Synchronization is only needed when multiple execution paths can access the same mutable state and at least one of them can write. If state is created and used strictly inside a single subscription with serialized signals, global locking is usually unnecessary.
 
-Có thể chia phạm vi sở hữu thành ba loại:
+Ownership scope falls into three categories:
 
-| Phạm vi | Ví dụ | Cách quản lý thường phù hợp |
+| Scope | Examples | Usually appropriate management |
 |---|---|---|
-| Theo subscription | Bộ đếm của một lần xử lý, accumulator trong một pipeline riêng | Tạo trạng thái mới khi subscribe; ưu tiên dữ liệu immutable |
-| Theo instance/service trong một JVM | Cache dùng chung, metrics, trạng thái của nhiều request | Atomic, concurrent collection, lock hoặc một luồng sở hữu trạng thái |
-| Ngoài tiến trình hoặc dùng chung giữa nhiều node | Bản ghi trong database, trạng thái đơn hàng giữa nhiều instance | Transaction, optimistic/pessimistic locking hoặc cơ chế phối hợp phân tán |
+| Per-subscription | Single-run counter, accumulator in an isolated pipeline | Create fresh state on subscribe; prefer immutable data |
+| Per-instance/service within one JVM | Shared cache, metrics, multi-request state | Atomics, concurrent collections, locks, or a single state-owning thread |
+| Out-of-process or shared across multiple nodes | Database records, order state across multiple instances | Transactions, optimistic/pessimistic locking, or distributed coordination |
 
-Một biến được khai báo là `final` chỉ có nghĩa tham chiếu không đổi; đối tượng mà nó trỏ đến vẫn có thể mutable. Ví dụ, `final Map<String, Long> counts` không tự làm Map an toàn khi nhiều thread cập nhật.
+A variable declared `final` only means the reference cannot be reassigned; the object it points to can still be mutable. For instance, `final Map<String, Long> counts` does not automatically make the Map safe when multiple threads update it.
 
-Cũng cần phân biệt **phạm vi dữ liệu** với **phạm vi tài nguyên**. Một cache có thể được chia sẻ toàn service, nhưng một connection đang được mượn từ pool thường nên thuộc về một thao tác hoặc transaction cụ thể. Chia sẻ một connection mutable cho nhiều subscription đồng thời có thể vi phạm giả định của driver và làm lẫn transaction.
+Also distinguish **data scope** from **resource scope**. A cache may be shared service-wide, whereas a connection borrowed from a pool should usually belong to a specific operation or transaction. Sharing one mutable connection across multiple concurrent subscriptions can violate driver assumptions and mix transactions.
 
-## 2. Tín hiệu tuần tự không bảo vệ mọi trạng thái dùng chung
+## 2. Serialized signals do not protect all shared state
 
-Reactive Streams yêu cầu các tín hiệu gửi đến cùng một Subscriber được tuần tự hóa: một subscription không nhận các callback `onNext`, `onError` hoặc `onComplete` chồng lấn nhau. Điều này giúp xử lý một luồng tín hiệu theo thứ tự, nhưng không có nghĩa toàn bộ ứng dụng chỉ chạy trên một thread.
+Reactive Streams requires signals delivered to the same Subscriber to be serialized: a subscription does not receive overlapping `onNext`, `onError`, or `onComplete` callbacks. This enables orderly processing of one signal stream, but it does not mean the entire application runs on one thread.
 
-Có nhiều tình huống tạo truy cập đồng thời:
+Many situations introduce concurrent access:
 
-- Hai request HTTP tạo hai subscription độc lập và cùng cập nhật một cache.
-- `flatMap` đăng ký nhiều Publisher con, khiến các hàm tạo tác dụng phụ hoặc công việc bên trong chạy đồng thời.
-- `parallel()` chia dữ liệu thành nhiều rail chạy trên nhiều worker.
-- Một callback từ SDK gọi vào ứng dụng trên thread riêng, đồng thời pipeline đang đọc trạng thái.
-- Nhiều subscriber cùng nhận dữ liệu từ một nguồn chia sẻ và cùng cập nhật một đối tượng mutable.
+- Two HTTP requests create two independent subscriptions and update a shared cache simultaneously.
+- `flatMap` subscribes to multiple inner Publishers, causing side-effect functions or inner work to run concurrently.
+- `parallel()` splits data into multiple rails running on multiple workers.
+- A callback from an SDK calls into the application on its own thread while the pipeline reads state.
+- Multiple subscribers consume from a shared source and update the same mutable object.
 
-Ví dụ:
+Example:
 
 ~~~java
 AtomicInteger completed = new AtomicInteger();
@@ -61,13 +61,13 @@ Flux<Result> results =
         );
 ~~~
 
-Ở đây, tối đa 16 lời gọi con có thể hoạt động đồng thời. AtomicInteger phù hợp cho bộ đếm được cập nhật từ nhiều nhánh. Nếu thay nó bằng một biến `int` dùng chung rồi tăng trực tiếp, các lần đọc-sửa-ghi có thể đè lên nhau và kết quả cuối nhỏ hơn số thao tác thực tế.
+Here, up to 16 inner calls can be active concurrently. AtomicInteger suits a counter updated from multiple branches. If replaced with a shared `int` incremented directly, read-modify-write steps can overwrite one another and the final total will be smaller than the actual number of operations.
 
-Ngay cả khi downstream nhận tín hiệu đã được tuần tự hóa, các hàm bên trong những Publisher con vẫn có thể thực thi đồng thời. Hãy đặt bảo vệ ở đúng nơi trạng thái được truy cập, không suy ra thread-safety chỉ từ việc kết quả cuối đi qua một Subscriber.
+Even when downstream receives serialized signals, functions inside inner Publishers can still run concurrently. Place protection wherever state is actually accessed, rather than inferring thread safety just because final results pass through one Subscriber.
 
-## 3. Trạng thái riêng cho từng subscription
+## 3. Per-subscription state
 
-Nếu mỗi subscriber cần một accumulator độc lập, hãy tạo trạng thái tại thời điểm subscribe. Reactor cung cấp `defer` để tạo Publisher mới cho mỗi subscription:
+If each subscriber needs an independent accumulator, create the state at subscription time. Reactor provides `defer` to build a fresh Publisher for each subscription:
 
 ~~~java
 Flux<NumberedEvent> numberedEvents(Flux<Event> source) {
@@ -84,9 +84,9 @@ Flux<NumberedEvent> numberedEvents(Flux<Event> source) {
 }
 ~~~
 
-Mỗi lần subscribe, supplier của `defer` tạo một AtomicLong mới. Các subscription không dùng chung bộ đếm nên không cần khóa để bảo vệ bộ đếm giữa chúng. AtomicLong trong ví dụ cũng bảo vệ trường hợp hàm map được gọi từ một nguồn có thể phát đồng thời; với một nguồn tuân thủ tín hiệu tuần tự, một biến cục bộ đơn giản cũng có thể đủ.
+On each subscription, the `defer` supplier creates a new AtomicLong. Subscriptions do not share the counter, so no lock is needed to protect it across them. AtomicLong in this example also guards against the case where `map` is called from a source that might emit concurrently; for a source complying with signal serialization, a simple local variable can also suffice.
 
-Nếu trạng thái là phép tích lũy dữ liệu, hãy ưu tiên toán tử `scan`:
+If state represents data accumulation, prefer the `scan` operator:
 
 ~~~java
 Flux<AccountState> states =
@@ -95,15 +95,15 @@ Flux<AccountState> states =
         .skip(1);
 ~~~
 
-Mỗi subscription có accumulator riêng của toán tử scan. Nếu `AccountState` là immutable, mỗi lần cập nhật tạo trạng thái mới và không có đối tượng cũ bị sửa tại chỗ. Cách này giúp nhiều subscriber độc lập xử lý cùng một nguồn mà không tranh chấp trên accumulator.
+Each subscription has its own accumulator inside `scan`. If `AccountState` is immutable, every update produces a new state and no old object is mutated in place. This lets many independent subscribers process the same source without accumulator contention.
 
-Tuy nhiên, nếu nguồn được chia sẻ, mỗi subscriber vẫn có thể có một accumulator riêng ở phía sau điểm chia sẻ. Điều đó có thể là điều mong muốn hoặc không, tùy nghiệp vụ. Hãy xác định trạng thái cần riêng theo người tiêu thụ hay cần một kết quả chung cho toàn pipeline.
+However, if the source is shared, each subscriber still gets its own accumulator downstream of the sharing point. That may or may not be desired depending on business rules. Decide whether state must be per-consumer or a single shared result for the entire pipeline.
 
-## 4. Vị trí share quyết định trạng thái được tính một lần hay nhiều lần
+## 4. Placement of share determines whether state is computed once or many times
 
-`share()` cho phép nhiều subscriber dùng chung một subscription upstream trong khoảng thời gian có subscriber đang hoạt động. Vị trí đặt toán tử có ảnh hưởng đến việc một tác dụng phụ chạy một lần cho luồng chung hay một lần cho mỗi subscriber.
+`share()` allows multiple subscribers to share a single upstream subscription while at least one subscriber remains active. Operator placement determines whether a side effect runs once for the shared stream or once per subscriber.
 
-### Đếm một lần ở phía nguồn chung
+### Counting once on the shared source side
 
 ~~~java
 AtomicLong sourceCount = new AtomicLong();
@@ -114,9 +114,9 @@ Flux<Event> sharedEvents =
         .share();
 ~~~
 
-`doOnNext` nằm trước `share()`. Khi nhiều subscriber cùng tham gia một lượt chia sẻ, sự kiện đi qua upstream một lần và bộ đếm tăng một lần cho mỗi sự kiện nguồn.
+`doOnNext` sits before `share()`. When multiple subscribers join a shared run, each event passes through upstream once and the counter increments once per source event.
 
-### Đếm riêng cho từng subscriber
+### Counting separately per subscriber
 
 ~~~java
 AtomicLong downstreamCount = new AtomicLong();
@@ -127,17 +127,17 @@ Flux<Event> sharedEvents =
         .doOnNext(event -> downstreamCount.incrementAndGet());
 ~~~
 
-Ở đây, `doOnNext` nằm sau `share()`. Mỗi subscriber nhận sự kiện sẽ thực hiện hook của riêng mình. Nếu có ba subscriber cùng nhận một sự kiện, bộ đếm có thể tăng ba lần.
+Here, `doOnNext` sits after `share()`. Each subscriber receiving an event executes its own hook. If three subscribers receive one event, the counter can increment three times.
 
-Hai cách đặt đều hợp lệ nhưng đo hai khái niệm khác nhau: số sự kiện nguồn và tổng số lượt subscriber quan sát sự kiện. Đừng đặt hook hoặc cập nhật trạng thái dùng chung trước/sau `share()` mà không xác định rõ muốn đếm theo nguồn hay theo người tiêu thụ.
+Both placements are valid, yet they measure two different concepts: source event count versus total subscriber observation count. Do not place hooks or shared state updates before or after `share()` without deciding whether you are counting per source or per consumer.
 
-`share()` cũng không phải một khóa bảo vệ mọi truy cập đến đối tượng bên ngoài. Nó chia sẻ subscription upstream; nếu code khác hoặc subscription khác vẫn sửa cùng cache, cache vẫn cần cơ chế đồng bộ riêng.
+`share()` is also not a lock protecting external object access. It shares the upstream subscription; if other code or another subscription still mutates the same cache, that cache still needs its own synchronization mechanism.
 
-## 5. Atomic và concurrent collection cho cập nhật dùng chung
+## 5. Atomics and concurrent collections for shared updates
 
-Với trạng thái nhỏ và thao tác đơn giản, các lớp atomic thường phù hợp.
+For small state and simple operations, atomic classes are often suitable.
 
-### AtomicInteger và AtomicLong
+### AtomicInteger and AtomicLong
 
 ~~~java
 AtomicLong total = new AtomicLong();
@@ -150,11 +150,11 @@ Flux<Void> writes =
     );
 ~~~
 
-`addAndGet` thực hiện cập nhật nguyên tử. Nhiều nhánh có thể cộng đồng thời mà không làm mất phép cộng. Với một bộ đếm chỉ cần tăng/giảm, các thao tác `incrementAndGet`, `decrementAndGet` hoặc `getAndAdd` thường dễ hiểu.
+`addAndGet` performs an atomic update. Multiple branches can add concurrently without losing additions. For counters that only increment or decrement, `incrementAndGet`, `decrementAndGet`, or `getAndAdd` are straightforward.
 
-### AtomicReference cho trạng thái nhiều trường
+### AtomicReference for multi-field state
 
-Khi một trạng thái gồm nhiều trường phải thay đổi nhất quán, có thể giữ một đối tượng immutable trong AtomicReference:
+When state spanning multiple fields must change consistently, hold an immutable object in an AtomicReference:
 
 ~~~java
 AtomicReference<AccountState> state =
@@ -167,13 +167,13 @@ void apply(Event event) {
 }
 ~~~
 
-`updateAndGet` dùng cơ chế compare-and-set để cập nhật tham chiếu. Hàm cập nhật có thể được gọi lại khi có tranh chấp, vì vậy nó cần thuần (pure): không gửi email, không ghi database và không tăng metrics bên trong hàm. Hãy đặt tác dụng phụ sau khi đã xác định được kết quả cập nhật hoặc trong một pipeline riêng có chính sách rõ ràng.
+`updateAndGet` uses compare-and-set to update the reference. The update function may be retried under contention, so it must be pure: do not send emails, write to a database, or increment metrics inside it. Place side effects after the update outcome is finalized or in a separate pipeline with clear policies.
 
-Nếu invariant cần cập nhật nhiều đối tượng hoặc nhiều hệ thống cùng lúc, một AtomicReference không thay thế transaction. Ví dụ trừ tiền một tài khoản và cộng tiền tài khoản khác cần một cơ chế bảo đảm tính nguyên tử ở phạm vi nghiệp vụ tương ứng.
+If an invariant requires updating multiple objects or multiple systems together, a single AtomicReference does not replace a transaction. For example, debiting one account and crediting another requires an atomicity mechanism at the corresponding business scope.
 
-### ConcurrentHashMap và LongAdder
+### ConcurrentHashMap and LongAdder
 
-Với thống kê theo khóa:
+For keyed statistics:
 
 ~~~java
 ConcurrentHashMap<String, LongAdder> counts =
@@ -187,9 +187,9 @@ void record(String category) {
 }
 ~~~
 
-ConcurrentHashMap bảo vệ cấu trúc Map khi nhiều thread thêm hoặc tra cứu khóa. LongAdder phù hợp với bộ đếm có nhiều cập nhật đồng thời và thường giảm tranh chấp so với một biến atomic đơn khi tải ghi cao. Giá trị `sum()` là ảnh chụp tổng tại thời điểm đọc, không phải một phép đồng bộ transaction với các cập nhật đang diễn ra.
+ConcurrentHashMap protects map structure when multiple threads insert or look up keys. LongAdder fits counters with high concurrent updates and usually reduces contention compared to a single atomic variable under heavy write load. `sum()` is a snapshot total at read time, not a transactional synchronization point with ongoing updates.
 
-Nếu mỗi khóa cần cập nhật một trạng thái nhiều trường, có thể dùng `compute` để thay thế giá trị cho khóa đó:
+If each key needs to update multi-field state, use `compute` to replace the value for that key:
 
 ~~~java
 ConcurrentHashMap<String, AccountState> accounts =
@@ -205,13 +205,13 @@ void apply(String accountId, Event event) {
 }
 ~~~
 
-Hàm remapping trong `compute` được thực hiện nguyên tử đối với khóa tương ứng. Giữ hàm này ngắn và không gọi I/O, chờ khóa khác hoặc thực hiện tác dụng phụ lâu dài bên trong. Nếu cần thay đổi nhiều khóa như một giao dịch, phải dùng cơ chế khác.
+The remapping function in `compute` executes atomically with respect to that key. Keep it short and avoid I/O, waiting on other locks, or long-running side effects inside it. If multiple keys must change as a transaction, use another mechanism.
 
-## 6. Khi nào cần lock hoặc synchronized?
+## 6. When are locks or synchronized needed?
 
-Atomic phù hợp với cập nhật đơn lẻ hoặc thay thế một tham chiếu. Concurrent collection phù hợp với thao tác trên cấu trúc dữ liệu được hỗ trợ. Nhưng đôi khi một invariant liên quan đến nhiều bước cần được bảo vệ như một đơn vị.
+Atomics fit single updates or replacing one reference. Concurrent collections fit operations supported by the data structure. Sometimes, however, an invariant involving multiple steps must be protected as one unit.
 
-Ví dụ, một giới hạn dung lượng cần kiểm tra số chỗ còn trống rồi mới tăng số chỗ đã dùng. Nếu hai thread cùng kiểm tra trước khi một thread cập nhật, cả hai có thể cùng thấy còn chỗ và vượt giới hạn. Có thể dùng một vùng khóa nhỏ:
+For example, a capacity limit requires checking remaining slots before incrementing used slots. If two threads both check before either updates, both may see available capacity and exceed the limit. A small lock region can be used:
 
 ~~~java
 private final Object capacityLock = new Object();
@@ -238,21 +238,21 @@ void releaseSlot() {
 }
 ~~~
 
-Việc kiểm tra và tăng nằm trong cùng critical section, nên không có thread khác chen vào giữa hai thao tác. Trong ứng dụng thực, có thể dùng Semaphore nếu bài toán đúng là giới hạn số tác vụ đồng thời; ví dụ này nhằm minh họa invariant nhiều bước.
+Checking and incrementing sit inside the same critical section, so no other thread can interleave between the two operations. In real applications, a Semaphore can be used if the problem is strictly limiting concurrent tasks; this example illustrates a multi-step invariant.
 
-Một số nguyên tắc khi dùng lock trong pipeline reactive:
+Principles when using locks in reactive pipelines:
 
-- Giữ vùng khóa càng ngắn càng tốt.
-- Không gọi HTTP, database hoặc chờ Publisher bên trong khối synchronized.
-- Không giữ khóa qua một ranh giới bất đồng bộ hoặc trong lúc chờ một Future.
-- Tránh lấy nhiều khóa theo thứ tự không nhất quán để giảm nguy cơ deadlock.
-- Không dùng lock JVM để bảo vệ trạng thái được nhiều tiến trình hoặc nhiều pod cùng truy cập.
+- Keep lock sections as short as possible.
+- Never make HTTP calls, database calls, or await Publishers inside a synchronized block.
+- Never hold a lock across an asynchronous boundary or while waiting on a Future.
+- Avoid acquiring multiple locks in inconsistent orders to reduce deadlock risk.
+- Never use JVM locks to protect state accessed by multiple processes or pods.
 
-Lời gọi chặn khi chờ lock có thể giữ thread của scheduler. Nếu contention cao trên event loop, các request khác dùng chung event loop có thể bị chậm. Hãy cân nhắc thay đổi mô hình sở hữu hoặc tuần tự hóa cập nhật thay vì thêm khóa lớn quanh toàn bộ pipeline.
+Blocking while waiting on a lock can stall scheduler threads. Under high contention on an event loop, other requests sharing that event loop can slow down. Consider changing the ownership model or serializing updates instead of wrapping an entire pipeline in a coarse lock.
 
-## 7. Tuần tự hóa cập nhật bằng scheduler hoặc toán tử
+## 7. Serializing updates with schedulers or operators
 
-Một cách tránh nhiều thread cùng sửa trạng thái là đưa mọi cập nhật qua một luồng thực thi tuần tự. Trong Reactor, có thể dùng scheduler single chuyên biệt:
+One way to avoid multiple threads mutating state concurrently is to funnel all updates through a sequential execution stream. In Reactor, a dedicated single scheduler can be used:
 
 ~~~java
 Scheduler stateScheduler =
@@ -264,19 +264,19 @@ Flux<AccountState> states =
         .scan(AccountState.empty(), AccountState::apply);
 ~~~
 
-Các tín hiệu phía sau `publishOn` được xử lý trên scheduler đó. Nếu mọi thao tác đọc/ghi trạng thái liên quan đều đi qua cùng scheduler, chúng có thể được thực hiện tuần tự trên một worker thay vì tranh chấp trên nhiều thread.
+Signals downstream of `publishOn` are processed on that scheduler. If all related state reads/writes pass through the same scheduler, they execute sequentially on one worker rather than contending across threads.
 
-Scheduler đơn không tự bảo vệ trạng thái khỏi code bên ngoài. Nếu một thread khác cập nhật trực tiếp cùng đối tượng, hoặc một pipeline khác không dùng scheduler đó, race condition vẫn có thể xảy ra. Hãy quy định một điểm sở hữu duy nhất và đưa mọi lệnh cập nhật qua điểm đó.
+A single scheduler does not automatically protect state from external code. If another thread directly updates the same object, or another pipeline bypasses that scheduler, race conditions can still occur. Establish a single point of ownership and route all update commands through it.
 
-Scheduler do ứng dụng tạo cần được giải phóng khi thành phần sở hữu dừng hoạt động:
+Application-created schedulers must be disposed when the owning component shuts down:
 
 ~~~java
 stateScheduler.dispose();
 ~~~
 
-Chỉ dispose scheduler do thành phần của bạn tạo và sở hữu. Không tùy tiện dispose các scheduler dùng chung toàn cục như `Schedulers.parallel()` hoặc `Schedulers.single()`.
+Only dispose schedulers that your component created and owns. Never arbitrarily dispose global shared schedulers such as `Schedulers.parallel()` or `Schedulers.single()`.
 
-### concatMap và flatMap không có cùng mức tuần tự
+### concatMap and flatMap do not offer the same level of serialization
 
 ~~~java
 Flux<WriteResult> orderedWrites =
@@ -286,15 +286,15 @@ Flux<WriteResult> concurrentWrites =
     events.flatMap(repository::save, 8);
 ~~~
 
-`concatMap` chỉ đăng ký Publisher con tiếp theo sau khi Publisher hiện tại hoàn tất, nên các thao tác save trong một subscription được thực hiện tuần tự theo thứ tự nguồn. `flatMap` cho phép tối đa tám Publisher con hoạt động đồng thời trong ví dụ và kết quả có thể xen kẽ.
+`concatMap` subscribes to the next inner Publisher only after the current one completes, so save operations within one subscription execute sequentially in source order. `flatMap` allows up to eight inner Publishers to run concurrently in this example, and results can interleave.
 
-Điều đó không có nghĩa `concatMap` tạo khóa toàn cục. Hai subscription độc lập cùng dùng `concatMap` vẫn có thể gọi repository đồng thời. Nếu cần tuần tự hóa giữa nhiều request, hãy đưa chúng qua một điểm điều phối chung hoặc dùng cơ chế bảo vệ tại tài nguyên sở hữu.
+That does not mean `concatMap` creates a global lock. Two independent subscriptions using `concatMap` can still call the repository concurrently. If serialization across multiple requests is required, route them through a shared coordinator or apply protection at the owning resource.
 
-`flatMapSequential` có thể giữ thứ tự phát kết quả theo nguồn trong khi các Publisher con vẫn được thực thi đồng thời. Vì vậy, giữ thứ tự đầu ra không đồng nghĩa với việc tác dụng phụ bên trong đã được tuần tự hóa.
+`flatMapSequential` can preserve output emission order matching the source while inner Publishers still execute concurrently. Thus, preserving output order does not mean inner side effects were serialized.
 
-## 8. Nguồn phát đồng thời và Sinks
+## 8. Concurrent emitters and Sinks
 
-Khi nhiều callback phát vào cùng một sink, cần phân biệt việc sink hỗ trợ nhiều subscriber với việc sink chấp nhận nhiều producer đồng thời. Một sink có thể phát hiện các lần emit chồng lấn và trả về `FAIL_NON_SERIALIZED`.
+When multiple callbacks emit into the same sink, distinguish between a sink supporting multiple subscribers and a sink accepting multiple concurrent producers. A sink can detect overlapping emissions and return `FAIL_NON_SERIALIZED`.
 
 ~~~java
 Sinks.Many<Event> sink =
@@ -303,27 +303,27 @@ Sinks.Many<Event> sink =
 Sinks.EmitResult result = sink.tryEmitNext(event);
 
 if (result == Sinks.EmitResult.FAIL_NON_SERIALIZED) {
-    // Đưa sự kiện qua hàng đợi tuần tự hoặc áp dụng retry có giới hạn.
+    // Route event through a sequential queue or apply bounded retry.
 }
 ~~~
 
-Nếu nhiều thread có thể gọi `tryEmitNext`, hãy chọn một chiến lược rõ ràng:
+If multiple threads can call `tryEmitNext`, choose an explicit strategy:
 
-- Đưa lệnh phát vào một executor hoặc scheduler sở hữu duy nhất.
-- Tuần tự hóa tại adapter callback trước khi gọi sink.
-- Dùng EmitFailureHandler có retry cho tranh chấp phát nếu retry phù hợp với latency và chính sách dữ liệu.
+- Dispatch emissions onto a single owning executor or scheduler.
+- Serialize at the callback adapter before calling the sink.
+- Use an EmitFailureHandler with retry for emission contention if retrying suits latency and data policies.
 
-Không nên bỏ qua `EmitResult`. Với sự kiện quan trọng, thất bại phát có thể đồng nghĩa dữ liệu không vào pipeline. Hãy quyết định liệu cần retry, ghi vào hàng đợi bền vững hay báo lỗi về producer. Không dùng biến thể sink unsafe trừ khi ứng dụng đã bảo đảm việc tuần tự hóa ở bên ngoài.
+Do not ignore `EmitResult`. For critical events, a failed emit can mean data never enters the pipeline. Decide whether to retry, write to a durable queue, or report an error back to the producer. Do not use unsafe sink variants unless the application already guarantees external serialization.
 
-## 9. Tài nguyên dùng chung và vòng đời subscription
+## 9. Shared resources and subscription lifecycle
 
-Một tài nguyên chia sẻ không nên được đóng chỉ vì một subscriber kết thúc. Ví dụ, nếu một listener được tạo ở cấp service và phục vụ nhiều subscriber, một subscriber hủy không được tự ý gọi dispose listener chung khi các subscriber khác vẫn cần nó.
+A shared resource should not be closed just because one subscriber finishes. For instance, if a listener is created at service level and serves multiple subscribers, one cancelling subscriber must not arbitrarily dispose the shared listener while other subscribers still need it.
 
-Có hai mô hình sở hữu thường gặp:
+There are two common ownership models:
 
-### Tài nguyên riêng theo subscription
+### Per-subscription resource
 
-Dùng `using` hoặc `usingWhen` để cấp phát và giải phóng một tài nguyên cho mỗi subscription:
+Use `using` or `usingWhen` to allocate and release a resource per subscription:
 
 ~~~java
 Flux<String> records =
@@ -334,55 +334,55 @@ Flux<String> records =
     );
 ~~~
 
-Mỗi subscription nhận một Reader riêng. Khi subscription hoàn tất, lỗi hoặc bị hủy, cleanup đóng Reader tương ứng. Mô hình này dễ hiểu khi tài nguyên không được chia sẻ giữa các subscriber.
+Each subscription receives its own Reader. When the subscription completes, errors, or is cancelled, cleanup closes the corresponding Reader. This model is straightforward when resources are not shared across subscribers.
 
-### Tài nguyên sống cùng service
+### Service-lived resource
 
-Nếu một listener hoặc kết nối được chia sẻ, service sở hữu việc đăng ký và hủy đăng ký. Subscriber chỉ đăng ký nhận dữ liệu từ Publisher chia sẻ; việc một subscriber hủy chỉ kết thúc lượt tiêu thụ của subscriber đó.
+If a listener or connection is shared, the service owns registering and unregistering it. Subscribers only subscribe to data from the shared Publisher; a single subscriber cancelling only ends that subscriber's consumption.
 
-Cần có quy tắc dừng tài nguyên khi service đóng hoặc khi không còn subscriber nếu đó là chính sách mong muốn. Có thể dùng ref-counting hoặc lifecycle của component, nhưng phải xử lý race giữa subscriber đến mới và subscriber cuối cùng rời đi. Đừng gắn cleanup của tài nguyên toàn service vào `doFinally` của một subscriber riêng lẻ.
+There must be rules for stopping the resource when the service shuts down or when no subscribers remain if that is the desired policy. Reference counting or component lifecycle can be used, but races between arriving new subscribers and the last departing subscriber must be handled. Never attach service-wide resource cleanup to an individual subscriber's `doFinally`.
 
-Với connection pool, thường nên mượn connection theo thao tác hoặc transaction và trả lại khi thao tác đó kết thúc. Pool là thành phần quản lý tập connection dùng chung; một connection đang được mượn vẫn có một chủ sở hữu cụ thể. Tránh dùng cùng một connection mutable cho nhiều pipeline đồng thời nếu driver không hỗ trợ.
+For connection pools, usually borrow a connection per operation or transaction and return it when that operation ends. The pool manages the shared set of connections; a borrowed connection still has one specific owner. Avoid using the same mutable connection across multiple concurrent pipelines if the driver does not support it.
 
-## 10. Trạng thái trong một JVM và trạng thái phân tán
+## 10. Single-JVM state vs. distributed state
 
-`AtomicLong`, `ConcurrentHashMap`, `synchronized` và scheduler đơn chỉ phối hợp các thread trong cùng tiến trình JVM. Nếu ứng dụng chạy nhiều instance, mỗi instance có một bản sao riêng của các đối tượng đó.
+`AtomicLong`, `ConcurrentHashMap`, `synchronized`, and single schedulers only coordinate threads within the same JVM process. If the application runs multiple instances, each instance holds its own copy of those objects.
 
-Ví dụ, hai pod cùng dùng một AtomicLong để đếm số đơn sẽ có hai bộ đếm khác nhau. Không thể dùng atomic trong bộ nhớ để bảo đảm tổng số đơn trên toàn cụm hoặc giới hạn tồn kho chung.
+For example, two pods each using an AtomicLong to count orders will have two separate counters. In-memory atomics cannot guarantee cluster-wide order totals or shared inventory limits.
 
-Với trạng thái cần nhất quán giữa nhiều node, hãy đặt cơ chế đồng bộ ở nơi có quyền sở hữu chung:
+For state that must remain consistent across nodes, place synchronization where shared ownership resides:
 
-- Dùng transaction database để cập nhật nhiều bản ghi cần tính nguyên tử.
-- Dùng optimistic locking với version để phát hiện cập nhật xung đột.
-- Dùng điều kiện cập nhật nguyên tử ở database, ví dụ chỉ trừ tồn kho khi số lượng còn đủ.
-- Dùng distributed lock khi thật sự cần một chủ sở hữu độc quyền và đã có chính sách timeout, lease, fencing token.
-- Dùng message partition theo khóa để các sự kiện cùng một thực thể được xử lý tuần tự bởi một consumer tại một thời điểm.
+- Use database transactions to update multiple records atomically.
+- Use optimistic locking with version numbers to detect conflicting updates.
+- Use conditional atomic updates in the database, such as deducting stock only when available quantity suffices.
+- Use distributed locks only when exclusive ownership is genuinely required and timeout, lease, and fencing token policies are in place.
+- Partition messages by key so events for the same entity are processed sequentially by one consumer at a time.
 
-Không nên dùng distributed lock như giải pháp mặc định cho mọi cập nhật. Một câu lệnh cập nhật có điều kiện hoặc transaction thường đơn giản và đáng tin cậy hơn nếu nó đáp ứng invariant nghiệp vụ.
+Do not use distributed locks as the default solution for every update. A conditional update statement or transaction is often simpler and more reliable if it satisfies business invariants.
 
-## 11. Cách chọn phạm vi đồng bộ hóa
+## 11. How to choose synchronization scope
 
-Có thể dùng bảng sau để đưa ra lựa chọn ban đầu:
+Use the following table as an initial guide:
 
-| Tình huống | Phạm vi sở hữu | Cơ chế gợi ý |
+| Scenario | Ownership scope | Suggested mechanism |
 |---|---|---|
-| Mỗi request có accumulator riêng | Subscription | `defer`, `scan`, immutable state |
-| Một counter được cập nhật từ nhiều nhánh | Service/JVM | `AtomicLong` hoặc `LongAdder` |
-| Cache theo khóa với cập nhật độc lập từng khóa | Service/JVM | `ConcurrentHashMap`, `compute` |
-| Nhiều trường phải đổi cùng nhau trong một invariant | Service/JVM | Immutable aggregate trong `AtomicReference` hoặc lock ngắn |
-| Mọi lệnh cập nhật phải đi theo một thứ tự | Một điểm sở hữu | Scheduler đơn hoặc queue/actor |
-| Nhiều Publisher con cần ghi tuần tự trong một subscription | Subscription | `concatMap` |
-| Một listener phục vụ nhiều subscriber | Service | Service sở hữu listener; subscriber chỉ hủy lượt đăng ký riêng |
-| Tồn kho hoặc số dư dùng chung nhiều pod | Toàn hệ thống | Transaction hoặc cập nhật nguyên tử ở database |
-| Nhiều callback phát vào cùng sink | Ranh giới producer | Tuần tự hóa emit và kiểm tra `EmitResult` |
+| Each request has its own accumulator | Subscription | `defer`, `scan`, immutable state |
+| A counter updated from multiple branches | Service/JVM | `AtomicLong` or `LongAdder` |
+| Keyed cache with independent per-key updates | Service/JVM | `ConcurrentHashMap`, `compute` |
+| Multiple fields must change together in one invariant | Service/JVM | Immutable aggregate in `AtomicReference` or short lock |
+| All update commands must follow a single order | Single ownership point | Single scheduler or queue/actor |
+| Multiple inner Publishers must write sequentially in one subscription | Subscription | `concatMap` |
+| One listener serves multiple subscribers | Service | Service owns listener; subscribers only cancel their own subscription |
+| Inventory or balance shared across multiple pods | System-wide | Database transactions or atomic updates |
+| Multiple callbacks emit into the same sink | Producer boundary | Serialize emits and check `EmitResult` |
 
-Bảng là gợi ý, không phải quy tắc thay thế phân tích. Một cache trong JVM có thể chỉ là bản sao của dữ liệu chuẩn ở database; khi đó cần xác định độ trễ đồng bộ và chính sách khi hai node cập nhật cùng lúc.
+The table is a guide, not a substitute for analysis. An in-JVM cache might simply mirror canonical database data; in that case, define sync latency and policies when two nodes update concurrently.
 
-## 12. Kiểm thử trạng thái riêng và cập nhật đồng thời
+## 12. Testing isolated state and concurrent updates
 
-Kiểm thử nên xác nhận cả kết quả dữ liệu lẫn phạm vi sở hữu mà thiết kế mong muốn.
+Tests should verify both data results and the intended ownership scope.
 
-### Mỗi subscription có accumulator riêng
+### Each subscription has its own accumulator
 
 ~~~java
 Flux<Integer> numbered =
@@ -401,9 +401,9 @@ StepVerifier.create(numbered)
     .verifyComplete();
 ~~~
 
-Hai subscription đều bắt đầu lại từ một vì `defer` tạo bộ đếm mới cho mỗi lượt đăng ký.
+Both subscriptions start again from one because `defer` creates a fresh counter on every subscription.
 
-### Cập nhật an toàn khi flatMap chạy đồng thời
+### Safe updates when flatMap runs concurrently
 
 ~~~java
 AtomicInteger processed = new AtomicInteger();
@@ -423,9 +423,9 @@ StepVerifier.create(work)
 assertEquals(1_000, processed.get());
 ~~~
 
-Nhiều tác vụ có thể chạy trên parallel scheduler, nhưng AtomicInteger bảo đảm mỗi lần tăng được ghi nhận. Kiểm thử này minh họa một counter chia sẻ an toàn trong cùng JVM. Với logic nghiệp vụ phức tạp hơn, cần kiểm thử invariant chứ không chỉ tổng số lần gọi.
+Multiple tasks can run on the parallel scheduler, yet AtomicInteger guarantees every increment is recorded. This test illustrates a counter safely shared within one JVM. For more complex business logic, test invariants rather than just invocation counts.
 
-### Kiểm thử một invariant với ConcurrentHashMap
+### Testing an invariant with ConcurrentHashMap
 
 ~~~java
 ConcurrentHashMap<String, AtomicInteger> inventory =
@@ -450,60 +450,60 @@ StepVerifier.create(updates)
 assertEquals(500, inventory.get("SKU-1").get());
 ~~~
 
-StepVerifier xác nhận mọi tác vụ đã hoàn tất trước khi kiểm tra tổng. ConcurrentHashMap bảo vệ thao tác lấy hoặc tạo counter cho khóa, AtomicInteger bảo vệ cập nhật giá trị. Nếu cần kiểm tra giới hạn tồn kho thay vì đếm số lần xử lý, hãy kiểm thử thao tác kiểm tra-và-cập nhật như một đơn vị nguyên tử.
+StepVerifier confirms all tasks completed before checking the total. ConcurrentHashMap protects fetching or creating the counter for the key, and AtomicInteger protects value increments. If checking inventory limits rather than counting operations, test the check-and-update as an atomic unit.
 
-Khi test code có scheduler hoặc callback ngoài, tránh dùng `Thread.sleep`. Dùng StepVerifier, TestPublisher, scheduler ảo hoặc latch có timeout rõ ràng để đồng bộ kiểm thử.
+When testing code with schedulers or external callbacks, avoid `Thread.sleep`. Use StepVerifier, TestPublisher, virtual schedulers, or latches with explicit timeouts to synchronize tests.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common design mistakes
 
-**Dùng biến mutable dùng chung mà không có bảo vệ.** Hai subscription hoặc nhiều Publisher con có thể ghi đè cập nhật. Xác định scope trước, sau đó dùng immutable state, atomic hoặc cơ chế tuần tự hóa.
+**Using shared mutable variables without protection.** Two subscriptions or multiple inner Publishers can overwrite updates. Determine scope first, then use immutable state, atomics, or serialization mechanisms.
 
-**Cho rằng một Subscriber nhận tín hiệu tuần tự nghĩa là mọi callback trong pipeline đều chạy tuần tự.** `flatMap`, `parallel` và callback ngoài có thể thực thi đồng thời. Bảo vệ state tại điểm truy cập thực tế.
+**Assuming serialized signals to a Subscriber mean all callbacks in the pipeline run sequentially.** `flatMap`, `parallel`, and external callbacks can execute concurrently. Protect state at the actual point of access.
 
-**Dùng concatMap như khóa toàn cục.** concatMap tuần tự hóa Publisher con trong một subscription. Hai subscription vẫn có thể hoạt động cùng lúc.
+**Using concatMap as a global lock.** concatMap serializes inner Publishers within one subscription. Two subscriptions can still run concurrently.
 
-**Đặt share ở sai phía của tác dụng phụ.** Hook trước share chạy theo sự kiện nguồn chung; hook sau share có thể chạy theo từng subscriber. Chọn vị trí theo ý nghĩa metrics hoặc cập nhật mong muốn.
+**Placing share on the wrong side of a side effect.** Hooks before share run per shared source event; hooks after share can run per subscriber. Choose placement based on intended metrics or updates.
 
-**Giữ synchronized trong lúc gọi I/O.** Việc chờ trong critical section có thể chặn thread và tạo điểm nghẽn. Tách phần quyết định trạng thái khỏi phần I/O.
+**Holding synchronized during I/O calls.** Waiting inside a critical section can block threads and create bottlenecks. Separate state decisions from I/O execution.
 
-**Chia sẻ connection hoặc reader mutable cho nhiều subscriber.** Tài nguyên thường có vòng đời và quy tắc truy cập riêng. Mượn theo thao tác hoặc quản lý ở service sở hữu với hợp đồng rõ ràng.
+**Sharing a mutable connection or reader across multiple subscribers.** Resources have their own lifecycles and access rules. Borrow per operation or manage at an owning service with an explicit contract.
 
-**Dùng atomic trong bộ nhớ để bảo vệ dữ liệu nhiều node.** Atomic và lock JVM không phối hợp các tiến trình khác. Dùng transaction hoặc cơ chế đồng bộ ở tầng dữ liệu chung.
+**Using in-memory atomics to protect multi-node data.** JVM atomics and locks do not coordinate across processes. Use transactions or synchronization at the shared data tier.
 
-**Không kiểm tra EmitResult của sink.** Một lần phát thất bại có thể làm mất sự kiện. Hãy xác định cách retry, buffer hoặc từ chối.
+**Ignoring a sink's EmitResult.** A failed emission can drop events. Define retry, buffering, or rejection behavior.
 
-## 14. Quy trình quyết định trước khi thêm đồng bộ hóa
+## 14. Decision workflow before adding synchronization
 
-Trước khi dùng lock, atomic hoặc scheduler đơn, hãy trả lời các câu hỏi sau:
+Before adding locks, atomics, or a single scheduler, answer these questions:
 
-1. **Ai sở hữu trạng thái?** Một subscription, một service, một JVM hay toàn hệ thống?
-2. **Có bao nhiêu người ghi?** Một nhánh tuần tự, nhiều inner Publisher, nhiều subscriber hay callback ngoài?
-3. **Có invariant nào phải giữ?** Một bộ đếm độc lập hay nhiều trường phải đổi cùng nhau?
-4. **Có thể tránh mutable state không?** Dùng scan, map và immutable object để giảm nhu cầu khóa.
-5. **Có thể đưa cập nhật về một điểm sở hữu không?** Một scheduler hoặc queue tuần tự có thể đơn giản hóa đồng bộ hóa.
-6. **Tác dụng phụ có chặn không?** Không giữ lock hoặc event loop trong lúc chờ I/O.
-7. **Tài nguyên sống bao lâu?** Theo subscription hay theo service; ai chịu trách nhiệm cleanup?
-8. **Có nhiều node không?** Nếu có, cơ chế đồng bộ trong JVM không đủ.
-9. **Đã kiểm thử tranh chấp chưa?** Xác nhận số lần cập nhật, invariant, cancellation và cleanup dưới tải đồng thời.
+1. **Who owns the state?** One subscription, one service, one JVM, or the entire system?
+2. **How many writers exist?** One sequential branch, multiple inner Publishers, multiple subscribers, or external callbacks?
+3. **What invariants must hold?** One independent counter, or multiple fields that must change together?
+4. **Can mutable state be avoided?** Use scan, map, and immutable objects to reduce locking needs.
+5. **Can updates be routed to one ownership point?** A single scheduler or sequential queue can simplify synchronization.
+6. **Are side effects blocking?** Do not hold locks or event loops while waiting on I/O.
+7. **How long does the resource live?** Per subscription or per service; who is responsible for cleanup?
+8. **Are there multiple nodes?** If so, in-JVM synchronization is insufficient.
+9. **Has contention been tested?** Verify update counts, invariants, cancellation, and cleanup under concurrent load.
 
-Chỉ thêm cơ chế đồng bộ sau khi xác định phạm vi và invariant. Khóa toàn pipeline thường làm giảm khả năng xử lý mà vẫn có thể bỏ sót đường truy cập từ code bên ngoài.
+Add synchronization only after identifying scope and invariants. Locking an entire pipeline often reduces throughput while still missing access paths from external code.
 
-## 15. Bài tập vận dụng
+## 15. Practice exercise
 
-Một dịch vụ quản lý hạn mức tài khoản nhận nhiều yêu cầu đồng thời. Mỗi yêu cầu kiểm tra hạn mức còn lại rồi trừ số tiền tương ứng. Nhiều subscription có thể cùng cập nhật một tài khoản; ứng dụng chạy trên ba instance.
+An account limit service receives concurrent requests. Each request checks the remaining limit and deducts the corresponding amount. Multiple subscriptions can update the same account simultaneously; the application runs on three instances.
 
-Hãy thiết kế cách quản lý trạng thái và trả lời:
+Design the state management approach and answer:
 
-1. Vì sao một biến `AtomicLong` trong mỗi instance không thể bảo vệ hạn mức chung của tài khoản?
-2. Nếu chỉ xử lý trong một subscription, `scan` với immutable state có thể giúp gì?
-3. Nếu nhiều request trong cùng JVM cùng cập nhật một cache, nên dùng AtomicReference, ConcurrentHashMap hay lock? Invariant nào quyết định lựa chọn?
-4. Vì sao `concatMap` trong mỗi request không bảo đảm hai request khác nhau được xử lý tuần tự?
-5. Cơ chế transaction hoặc cập nhật có điều kiện ở database cần bảo đảm điều gì để không cho phép tổng tiền vượt hạn mức?
-6. Nếu service phát sự kiện hạn mức qua Sinks.Many, ai sở hữu sink và xử lý ra sao khi nhiều callback emit đồng thời?
-7. Khi client hủy request sau khi transaction đã commit, trạng thái nghiệp vụ cần được xử lý thế nào để không nhầm cancellation với rollback?
+1. Why can an `AtomicLong` inside each instance not protect the account's shared limit?
+2. When processing strictly within a single subscription, how can `scan` with immutable state help?
+3. If multiple requests in the same JVM update a shared cache concurrently, should you use AtomicReference, ConcurrentHashMap, or a lock? Which invariant drives the choice?
+4. Why does `concatMap` inside each request not guarantee two separate requests are processed sequentially?
+5. What must database transactions or conditional updates guarantee so the total deducted amount never exceeds the limit?
+6. If the service broadcasts limit events via Sinks.Many, who owns the sink and how are concurrent emissions from multiple callbacks handled?
+7. When a client cancels a request after the transaction has committed, how should business state be handled so cancellation is not confused with rollback?
 
-Hãy viết kiểm thử cho hai cập nhật đồng thời trên cùng tài khoản, xác nhận tổng số tiền sau cập nhật không vượt hạn mức. Bổ sung một kiểm thử cho nhiều subscription có accumulator riêng và một kiểm thử xác nhận việc hủy subscriber không đóng tài nguyên service vẫn đang chia sẻ.
+Write a test for two concurrent updates on the same account verifying the post-update total never exceeds the limit. Add a test for multiple subscriptions with isolated accumulators and a test confirming subscriber cancellation does not close a service resource still shared by others.
 
-## Kết luận
+## Conclusion
 
-Phạm vi đồng bộ hóa phải theo đúng phạm vi sở hữu của trạng thái. Dữ liệu riêng theo subscription thường có thể dùng accumulator độc lập và immutable state; trạng thái chia sẻ trong một JVM cần atomic, concurrent collection, lock ngắn hoặc một điểm cập nhật tuần tự; trạng thái giữa nhiều node cần transaction hay cơ chế phối hợp ở tầng dữ liệu chung. Các toán tử reactive giúp điều phối luồng công việc nhưng không tự biến mọi đối tượng mutable thành thread-safe. Khi xác định rõ subscriber, producer, scheduler và chủ sở hữu tài nguyên, bạn có thể bảo vệ invariant mà vẫn giữ được khả năng xử lý đồng thời của pipeline.
+Synchronization scope must match state ownership scope. Per-subscription data can usually rely on isolated accumulators and immutable state; state shared within a JVM requires atomics, concurrent collections, short locks, or a single sequential update point; state across multiple nodes requires transactions or coordination at the shared data tier. Reactive operators coordinate workflows but do not automatically make every mutable object thread-safe. By clearly identifying subscribers, producers, schedulers, and resource owners, you can protect invariants while preserving pipeline concurrency.

@@ -1,49 +1,49 @@
-# Người đọc, người sửa và người vận hành cần gì từ mã nguồn?
+# What Do Readers, Modifiers, and Operators Need from Source Code?
 
-## 1. Mã nguồn phục vụ nhiều người trong suốt vòng đời phần mềm
+## 1. Source Code Serves Multiple Roles Throughout the Software Lifecycle
 
-Khi viết một tính năng, lập trình viên thường tập trung vào câu hỏi: *"Chương trình có chạy đúng yêu cầu hiện tại không?"* Nhưng khi tính năng được bàn giao, câu hỏi thay đổi. Một người khác cần đọc để hiểu vì sao hệ thống hoạt động như vậy; người tiếp theo cần sửa khi quy tắc kinh doanh đổi; người trực vận hành phải giải thích vì sao yêu cầu của khách hàng thất bại lúc nửa đêm.
+When writing a feature, developers often focus on the question: *"Does the program run according to current requirements?"* Yet once the feature is handed over, the questions change. Someone else needs to read it to understand why the system behaves a certain way; the next person needs to modify it when business rules shift; an on-call operator has to explain why a customer request failed in the middle of the night.
 
-Trong module `CODE_QUALITY_FUNDAMENTALS`, mục tiêu là **hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không**. Để đánh giá các thuộc tính đó, cần nhìn mã nguồn từ góc độ ít nhất ba nhóm công việc:
+In the `CODE_QUALITY_FUNDAMENTALS` module, the goal is to **understand the attributes that determine whether source code is reliable, understandable, and easy to change**. To evaluate those attributes, we need to view code from the perspective of at least three types of work:
 
-| Góc nhìn | Câu hỏi trung tâm | Giá trị mong đợi từ mã nguồn |
+| Perspective | Central Question | Value Expected from Source Code |
 | --- | --- | --- |
-| **Người đọc** | "Tôi có thể hiểu hệ thống đang làm gì và tại sao không?" | Ý định rõ ràng, cấu trúc dễ lần theo, hợp đồng và giả định được thể hiện |
-| **Người sửa** | "Tôi có thể thay đổi hành vi cần thiết mà biết phạm vi ảnh hưởng không?" | Ranh giới trách nhiệm rõ, phụ thuộc kiểm soát được, kiểm thử đủ tin cậy |
-| **Người vận hành** | "Khi chạy thật có vấn đề, tôi nhận biết, khoanh vùng và khôi phục ra sao?" | Tín hiệu quan sát hữu ích, lỗi có ý nghĩa, cơ chế phục hồi và triển khai an toàn |
+| **Reader** | "Can I understand what the system is doing and why?" | Clear intent, traceable structure, explicit contracts and assumptions |
+| **Modifier** | "Can I change the needed behavior while knowing the impact scope?" | Clear responsibility boundaries, manageable dependencies, reliable tests |
+| **Operator** | "When issues occur in production, how do I detect, isolate, and recover?" | Useful observability signals, meaningful errors, safe recovery and deployment mechanisms |
 
-Đây là **vai trò theo hoạt động**, không nhất thiết là ba chức danh riêng. Một lập trình viên có thể vừa đọc, sửa, triển khai và trực sự cố. Người kiểm thử, người review, người hỗ trợ khách hàng hay kỹ sư bảo mật cũng có những nhu cầu giao nhau với ba góc nhìn này.
+These are **activity-based roles**, not necessarily three separate job titles. A single developer may read, modify, deploy, and handle incidents. Testers, reviewers, customer support, and security engineers also have overlapping needs across these three perspectives.
 
-Điểm quan trọng là: một đoạn mã chạy đúng trên máy tác giả **chưa chứng minh** rằng người khác hiểu đúng, có thể thay đổi an toàn, hoặc xử lý được sự cố khi phần mềm đi vào vận hành.
+The key point is: code running fine on its author's machine **does not prove** that others understand it accurately, can change it safely, or can resolve incidents once the software enters production.
 
-## 2. Người đọc cần hiểu ý định, hợp đồng và luồng xử lý
+## 2. Readers Need to Understand Intent, Contracts, and Control Flow
 
-Người đọc có thể là người mới vào nhóm, người review pull request, người tìm nguyên nhân lỗi hoặc chính tác giả sau vài tháng. Họ không chỉ muốn biết *cú pháp đang làm gì*; họ cần xây dựng một mô hình đúng về **ý nghĩa** của đoạn mã.
+A reader may be a new team member, a pull request reviewer, someone debugging an issue, or the author returning months later. They do not merely want to know *what the syntax does*; they need to build an accurate mental model of the code's **meaning**.
 
-### 2.1. Những câu hỏi người đọc phải trả lời được
+### 2.1. Questions a Reader Must Be Able to Answer
 
-- **Đoạn mã chịu trách nhiệm gì?** Điểm bắt đầu và điểm kết thúc của chức năng ở đâu?
-- **Đầu vào hợp lệ là gì?** Trường nào bắt buộc, giá trị biên nào được chấp nhận?
-- **Đầu ra và lỗi có ý nghĩa gì?** Khi hết hàng, timeout hoặc dữ liệu không tồn tại thì chuyện gì xảy ra?
-- **Bất biến nào phải luôn đúng?** Chẳng hạn, tồn kho không được âm và cùng một mã yêu cầu không được trừ kho hai lần.
-- **Nó phụ thuộc vào những gì?** Database, API, đồng hồ hệ thống, cấu hình, giao dịch hay tác dụng phụ nào?
-- **Tại sao lại chọn cách này?** Có ràng buộc tương thích, nghiệp vụ hoặc vận hành nào không thể nhìn thấy qua cú pháp?
+- **What is this code responsible for?** Where does the feature start and end?
+- **What are valid inputs?** Which fields are required, and what boundary values are accepted?
+- **What do outputs and errors mean?** What happens on out-of-stock, timeout, or missing data?
+- **What invariants must always hold?** For example, inventory must not go negative, and the same request ID must not deduct stock twice.
+- **What does it depend on?** Which databases, APIs, system clocks, configurations, transactions, or side effects are involved?
+- **Why was this approach chosen?** Are there compatibility, business, or operational constraints invisible in raw syntax?
 
-Các dấu hiệu giúp người đọc trả lời gồm tên gọi có nghĩa, hàm có mục đích rõ, kiểu dữ liệu phản ánh miền nghiệp vụ, dòng điều khiển đơn giản, quy ước nhất quán và ví dụ kiểm thử thể hiện trường hợp đặc biệt.
+Signals that help readers answer these include meaningful names, functions with clear purposes, types reflecting the domain, straightforward control flow, consistent conventions, and test examples illustrating special cases.
 
-### 2.2. Tên gọi tốt giúp bộc lộ quy tắc
+### 2.2. Good Naming Reveals Rules
 
-Xét hai đoạn xử lý giả định cùng một quy tắc:
+Consider two hypothetical implementations of the same rule:
 
 ```java
-// Khó hiểu ý định: 30 là gì, false có nghĩa gì?
+// Hard to grasp intent: what is 30, and what does false mean?
 if (d > 30 && !f) {
     p = p * 0.9;
 }
 ```
 
 ```java
-// Dễ lần theo mục đích hơn:
+// Easier to follow intent:
 boolean qualifiesForLoyaltyDiscount =
         membershipDays > MIN_MEMBERSHIP_DAYS_FOR_DISCOUNT
         && !hasActivePromotion;
@@ -53,92 +53,92 @@ if (qualifiesForLoyaltyDiscount) {
 }
 ```
 
-Ở phiên bản thứ hai, người đọc nhận ra quy tắc về số ngày thành viên và khuyến mãi. Đoạn mã chỉ mang tính minh họa cho **khả năng diễn đạt ý định**; trong hệ thống tính tiền thật cần định nghĩa cách làm tròn, độ chính xác, đồng tiền và kiểm chứng hằng số với quy tắc nghiệp vụ. Tên gọi tốt không tự bảo đảm thuật toán đúng.
+In the second version, readers recognize the rules regarding membership days and active promotions. This snippet illustrates **expressing intent**; a real billing system must also define rounding rules, precision, currency, and verify constants against business rules. Good naming alone does not guarantee the algorithm is right.
 
-Tên, kiểu và cấu trúc nên trả lời câu hỏi *"Đây là khái niệm gì?"* thay vì chỉ mô tả chi tiết máy móc. Ví dụ `remainingSeats`, `retryableFailure` hoặc `reservationStatus` cung cấp nhiều ngữ cảnh hơn `count`, `flag` hay `result`.
+Names, types, and structure should answer *"What concept is this?"* rather than merely describing mechanical details. For example, `remainingSeats`, `retryableFailure`, or `reservationStatus` give far more context than `count`, `flag`, or `result`.
 
-### 2.3. Bình luận giải thích lý do, không lặp lại câu lệnh
+### 2.3. Comments Explain Why, Rather Than Repeating Statements
 
-Bình luận như `// tăng biến i lên 1` hầu như không giúp hiểu hơn câu lệnh `i++`. Trong khi đó, bình luận **"Giữ trường JSON cũ vì ứng dụng di động phiên bản trước vẫn gửi tên này"** giải thích một ràng buộc quan trọng mà người sửa rất dễ vô tình phá vỡ.
+A comment like `// increment i by 1` adds almost nothing beyond `i++`. By contrast, **"Keep legacy JSON field because older mobile app versions still send this name"** explains a crucial constraint that a modifier could easily break by accident.
 
-Tài liệu hữu ích thường nằm gần nơi quyết định được áp dụng: hợp đồng ở public API, ví dụ ở test, lý do bất thường ở bình luận hoặc ghi chú quyết định kỹ thuật. Hạn chế tài liệu dài nhưng nhanh lỗi thời; nếu có sự khác nhau giữa tài liệu và hành vi thực tế, người đọc cần biết nguồn nào là chuẩn để kiểm chứng.
+Useful documentation usually lives close to where decisions apply: contracts in public APIs, examples in tests, and unusual rationales in comments or architecture decision records. Avoid lengthy documentation that quickly grows stale; if documentation and actual behavior diverge, readers need to know which source is authoritative to verify against.
 
-## 3. Người sửa cần giới hạn tác động và kiểm chứng thay đổi
+## 3. Modifiers Need Bounded Impact and Verifiable Changes
 
-Một người có thể hiểu mã nguồn hôm nay nhưng vẫn gặp khó khi sửa nó ngày mai. **Khả năng thay đổi (changeability/modifiability)** còn phụ thuộc vào việc các trách nhiệm có bị trộn lẫn không, các mô-đun có phụ thuộc chặt vào nhau không và kiểm thử có chỉ ra hành vi cần giữ nguyên không.
+Someone may understand the code today yet still struggle to modify it tomorrow. **Changeability / modifiability** also depends on whether responsibilities are mixed together, how tightly modules are coupled, and whether tests pin down behaviors that must stay intact.
 
-Ví dụ, một phương thức vừa kiểm tra đơn hàng, tính thuế, trừ kho, gửi email và ghi log sẽ buộc người sửa quy tắc thuế phải lần theo cả kho hàng, hệ thống email và cách xử lý lỗi. Điều đó làm phạm vi thay đổi khó dự đoán, nhất là khi test không cô lập được các phần.
+For instance, a method that validates orders, computes tax, deducts inventory, sends emails, and logs events forces anyone changing tax rules to trace inventory, email delivery, and error handling. That makes change scope hard to predict, especially when tests cannot isolate individual parts.
 
-### 3.1. Những đặc điểm giúp sửa mã an toàn
+### 3.1. Traits That Enable Safe Modifications
 
-| Đặc điểm | Lợi ích khi sửa | Dấu hiệu cần chú ý |
+| Trait | Benefit When Modifying | Signs to Watch Out For |
 | --- | --- | --- |
-| **Một trách nhiệm rõ ràng** | Biết nơi cần thay đổi quy tắc | Một hàm xử lý nhiều nghiệp vụ không liên quan |
-| **Ranh giới và hợp đồng ổn định** | Hạn chế tác động lên caller | Một sửa đổi trong nội bộ làm thay đổi API hoặc ý nghĩa lỗi |
-| **Phụ thuộc thể hiện rõ** | Thay thế được thành phần khi kiểm thử | Gọi trực tiếp singleton, đọc biến toàn cục, tự tạo client ở mọi nơi |
-| **Logic nghiệp vụ tách khỏi I/O** | Kiểm thử quy tắc nhanh, không cần hạ tầng thật | Mọi test đều phải khởi động database hoặc gọi mạng |
-| **Bất biến được bảo vệ** | Giữ tính đúng đắn sau thay đổi | Nhiều đường ghi có thể bỏ qua validation |
-| **Kiểm thử hành vi quan trọng** | Phát hiện hồi quy trong điều kiện thực tế | Chỉ có test đường đi thành công, thiếu giá trị biên |
-| **Thay đổi nhỏ, review được** | Dễ nhận diện sai lệch và rollback | Một PR vừa đổi API, schema, tên biến và thuật toán |
+| **Single clear responsibility** | Know where to update a rule | One function handles multiple unrelated business concerns |
+| **Stable boundaries and contracts** | Limits ripple effects on callers | Internal edits alter API shapes or error meanings |
+| **Explicit dependencies** | Components can be swapped during testing | Direct singleton calls, reading global variables, instantiating clients everywhere |
+| **Business logic separated from I/O** | Rules can be tested fast without real infrastructure | Every test must boot a database or make network calls |
+| **Protected invariants** | Preserves correctness after edits | Multiple write paths can bypass validation |
+| **Tests on key behaviors** | Catches regressions under realistic conditions | Only happy-path tests exist, missing boundary values |
+| **Small, reviewable changes** | Easier to spot deviations and roll back | One PR changes API, schema, variable names, and algorithms together |
 
-Thiết kế tốt không nhất thiết có thật nhiều lớp hoặc interface. Nếu một hàm ngắn xử lý một quy tắc rõ ràng, tạo thêm nhiều lớp trừu tượng chỉ để "đúng mẫu thiết kế" có thể khiến người đọc phải nhảy tệp nhiều hơn mà chưa giảm rủi ro thay đổi. **Ranh giới phù hợp với nhu cầu thực tế** quan trọng hơn số lượng thành phần.
+Good design does not necessarily mean lots of classes or interfaces. If a short function handles one clear rule, adding extra abstraction layers just to "follow a design pattern" can force readers to jump across more files without reducing change risk. **Boundaries suited to real needs** matter more than component count.
 
-### 3.2. Khả năng thay đổi đòi hỏi hiểu hợp đồng đang được sử dụng
+### 3.2. Changeability Requires Understanding Active Contracts
 
-Một thay đổi có thể biên dịch được nhưng vẫn phá vỡ hành vi đã có. Chẳng hạn, API cũ trả danh sách rỗng khi không có dữ liệu; API mới ném ngoại lệ. Caller trước đây có thể coi danh sách rỗng là trường hợp nghiệp vụ bình thường.
+A change can compile cleanly and still break existing behavior. For example, an old API returned an empty list when no data existed; a new API throws an exception. Previous callers might treat an empty list as a normal business case.
 
-Trước khi sửa, người phát triển cần biết:
+Before making edits, developers need to know:
 
-1. **Hành vi nào phải giữ?** Bao gồm kết quả, điều kiện lỗi, thứ tự, định dạng dữ liệu, thời gian phản hồi nếu có cam kết.
-2. **Ai đang phụ thuộc?** API client, job theo lịch, service khác, quy tắc vận hành hoặc báo cáo?
-3. **Chỉ báo nào xác nhận thay đổi đúng?** Unit test, contract test, integration test, kiểm thử đồng thời, log và số liệu sau triển khai?
-4. **Có đường quay lui không?** Bản cũ có đọc dữ liệu do bản mới tạo ra không?
+1. **Which behaviors must be preserved?** Outputs, error conditions, ordering, data formats, and latency if committed.
+2. **Who depends on it?** API clients, scheduled jobs, other services, operational rules, or reports?
+3. **Which signals verify the change is right?** Unit tests, contract tests, integration tests, concurrency tests, logs, and post-deploy metrics?
+4. **Is there a rollback path?** Can the old version read data written by the new version?
 
-Kiểm thử hữu ích phải mô tả hành vi, chứ không chỉ phản chiếu từng câu lệnh hiện tại. Một test được viết đúng theo một lỗi sai sẽ làm lỗi sai có vẻ "được bảo vệ".
+Useful tests must describe behavior rather than mirroring every current statement. A test written to match an existing bug will make that bug appear "protected."
 
-## 4. Người vận hành cần thấy, hiểu và xử lý hành vi khi chạy thật
+## 4. Operators Need to See, Understand, and Handle Production Behavior
 
-Hệ thống được vận hành trong điều kiện không thể kiểm soát hoàn toàn: lưu lượng tăng, dịch vụ đối tác chậm, mạng gián đoạn, cấu hình khác môi trường thử nghiệm, dữ liệu có lịch sử dài và triển khai có nhiều phiên bản chạy đồng thời.
+Systems run in environments that cannot be fully controlled: traffic spikes, slow partner services, network blips, configuration differences from staging, historical data quirks, and multiple versions running concurrently during rollouts.
 
-**Khả năng vận hành (operability)** là mức độ hệ thống có thể được theo dõi, điều chỉnh, chẩn đoán và khôi phục khi cần. Nó chịu ảnh hưởng trực tiếp từ những quyết định trong mã nguồn: cách phân loại lỗi, cách đặt timeout, ranh giới giao dịch, sự kiện được ghi nhận và cách thay đổi cấu hình.
+**Operability** is the degree to which a system can be monitored, tuned, diagnosed, and recovered when needed. It is directly shaped by choices in source code: how errors are classified, how timeouts are set, transaction boundaries, logged events, and how configuration changes take effect.
 
-### 4.1. Người vận hành cần những câu trả lời nào?
+### 4.1. What Answers Do Operators Need?
 
-| Câu hỏi khi có sự cố | Mã nguồn và hệ thống cần hỗ trợ như thế nào? |
+| Question During an Incident | How Should Code and System Support It? |
 | --- | --- |
-| "Có sự cố thật không?" | Chỉ số lỗi, latency, tỷ lệ hoàn tất nghiệp vụ và cảnh báo có ngưỡng rõ |
-| "Ảnh hưởng đến ai?" | Phân loại thao tác, nhóm endpoint, số lượng yêu cầu lỗi, tương quan theo thời gian |
-| "Lỗi xuất phát ở đâu?" | Log có ngữ cảnh, trace qua thành phần, mã lỗi ổn định, phân biệt lỗi nghiệp vụ và lỗi hạ tầng |
-| "Dữ liệu có bị sai không?" | Bất biến được kiểm tra, trạng thái giao dịch và cơ chế đối soát |
-| "Có thể giảm tác động ngay không?" | Timeout hợp lý, giới hạn tài nguyên, feature flag hoặc cách giảm chức năng đã được thiết kế |
-| "Có thể phục hồi an toàn không?" | Retry có điều kiện, thao tác lặp an toàn, quy trình khôi phục và rollback được kiểm chứng |
-| "Làm sao biết đã hết lỗi?" | Tín hiệu phục hồi, dashboard, kiểm tra sau triển khai và tiêu chí đóng sự cố |
+| "Is there a real incident?" | Error metrics, latency, business completion rates, and thresholded alerts |
+| "Who is affected?" | Operation categories, endpoint groups, failing request counts, time correlation |
+| "Where did the error originate?" | Contextual logs, cross-component traces, stable error codes, separation of business vs. infrastructure errors |
+| "Was data corrupted?" | Checked invariants, transaction states, and reconciliation mechanisms |
+| "Can impact be mitigated immediately?" | Sensible timeouts, resource limits, feature flags, or designed graceful degradation |
+| "Can we recover safely?" | Conditional retries, idempotent operations, tested recovery and rollback procedures |
+| "How do we know the issue is resolved?" | Recovery signals, dashboards, post-deploy checks, and incident closure criteria |
 
-Nhật ký có ích cần ghi **đủ ngữ cảnh để tìm lại một thao tác** mà tránh để lộ mật khẩu, token, thông tin thẻ thanh toán và dữ liệu cá nhân không cần thiết. Ví dụ, `requestId`, mã lỗi và tên bước xử lý thường hữu ích hơn việc ghi toàn bộ payload đầu vào.
+Helpful logs record **enough context to trace an operation** while avoiding exposure of passwords, tokens, payment card details, and unnecessary personal data. For instance, `requestId`, error code, and processing step are usually much more useful than dumping the entire raw request payload.
 
-### 4.2. Lỗi phải có ý nghĩa rõ ràng
+### 4.2. Errors Must Have Clear Meaning
 
-Xét ví dụ:
+Consider this example:
 
 ```java
 try {
     reserveInventory(order);
 } catch (Exception e) {
-    return true; // Che giấu sự cố: bên gọi tưởng giữ kho thành công.
+    return true; // Hides failure: caller assumes inventory reservation succeeded.
 }
 ```
 
-Người đọc không biết lỗi nào có thể xảy ra; người sửa khó xác định hợp đồng; người vận hành không thể truy vết sự cố; khách hàng có thể nhận xác nhận sai. Đây là một vấn đề chất lượng ảnh hưởng **cả ba góc nhìn**.
+Readers cannot tell what errors may occur; modifiers struggle to identify the contract; operators cannot trace incidents; customers may receive false confirmations. This is a quality issue affecting **all three perspectives**.
 
-Hành vi phù hợp hơn cần phân biệt ít nhất: đầu vào không hợp lệ, kết quả nghiệp vụ (ví dụ hết hàng), lỗi phụ thuộc tạm thời và trạng thái chưa thể xác nhận. Không nên đổi mọi lỗi thành giá trị thành công, cũng không nên ném thông điệp nội bộ chứa thông tin nhạy cảm thẳng ra client.
+Better behavior should distinguish at least: invalid input, business outcome (e.g., out of stock), transient dependency failure, and unconfirmed status. Never turn every error into a success value, nor expose internal messages containing sensitive information directly to clients.
 
-Lưu ý rằng một `catch` có log không tự làm hệ thống đáng tin cậy. Nếu lỗi xảy ra sau khi hệ thống đã thay đổi dữ liệu nhưng trước lúc trả phản hồi, người vận hành còn cần biết thao tác đã hoàn tất hay chưa để tránh thực hiện lại gây tác dụng phụ trùng lặp.
+Note that a `catch` block with logging does not automatically make a system reliable. If a failure occurs after data has been mutated but before the response returns, operators still need to know whether the operation completed to avoid re-running it and causing duplicate side effects.
 
-## 5. Ví dụ xuyên suốt: chức năng giữ chỗ hàng tồn kho
+## 5. End-to-End Example: Inventory Reservation Feature
 
-Giả sử có một tính năng **giữ hàng để chuẩn bị đặt đơn**. Hợp đồng nghiệp vụ ở mức khái quát là: yêu cầu phải có mã hàng, số lượng dương và mã yêu cầu; hệ thống chỉ báo đã giữ hàng khi thao tác thật sự được xác nhận; cùng một yêu cầu không được trừ tồn kho hai lần; kết quả hết hàng phải được phân biệt với lỗi dịch vụ.
+Suppose we have a feature to **reserve inventory in preparation for placing an order**. At a high level, the business contract is: requests must provide an item SKU, positive quantity, and request ID; the system reports reserved only when the operation is genuinely confirmed; the same request must not deduct stock twice; out-of-stock outcomes must be distinguished from service errors.
 
-### 5.1. Phiên bản khiến cả ba nhóm gặp khó
+### 5.1. A Version That Hurts All Three Groups
 
 ```java
 public boolean process(String x, int n) {
@@ -150,17 +150,17 @@ public boolean process(String x, int n) {
 }
 ```
 
-Mã này ngắn nhưng giấu nhiều vấn đề:
+This code is short yet hides multiple problems:
 
-- **Người đọc:** `process`, `x`, `n` và `false` không diễn đạt nghiệp vụ; không biết `false` là hết hàng, đầu vào sai hay database lỗi.
-- **Người sửa:** không rõ điều kiện số lượng, quy tắc gọi lặp và transaction đang nằm ở đâu; sửa một đường gọi có thể làm trừ kho hai lần.
-- **Người vận hành:** sự cố bị nuốt, không có thông tin để phân biệt hết hàng bình thường với database không sẵn sàng; hệ thống có thể đánh mất dấu vết để đối soát.
+- **Reader:** `process`, `x`, `n`, and `false` do not express domain concepts; it is impossible to tell whether `false` means out of stock, bad input, or database error.
+- **Modifier:** unclear where quantity checks, duplicate-call rules, and transactions live; editing a call path could double-deduct stock.
+- **Operator:** failures are swallowed, leaving no way to separate normal out-of-stock from an unavailable database; the system may lose the trail needed for reconciliation.
 
-Đổi tên hàm sẽ giúp người đọc phần nào, nhưng **không đủ**. Cần làm rõ hợp đồng và hành vi lỗi từ ranh giới nghiệp vụ đến phần lưu trữ.
+Renaming the method helps readers somewhat, yet **is not enough**. The contract and error behavior must be made explicit from the business boundary down to storage.
 
-### 5.2. Biểu diễn hợp đồng rõ ràng hơn bằng Java
+### 5.2. Expressing a Clearer Contract in Java
 
-Ví dụ sau sử dụng Java 17 trở lên. Phần repository là **hợp đồng trừu tượng**; để đưa vào production cần một triển khai có giao dịch, kiểm soát đồng thời và lưu bền vững.
+The example below uses Java 17 or newer. The repository part is an **abstract contract**; production use requires an implementation with transactions, concurrency control, and durable storage.
 
 ```java
 import java.util.Objects;
@@ -177,7 +177,7 @@ record ReservationResult(
 }
 
 interface InventoryRepository {
-    // Phải bảo vệ tồn kho không âm và chống xử lý trùng requestId.
+    // Must guard against negative stock and duplicate requestId processing.
     ReservationResult reserveAtomically(
             String sku, int quantity, String requestId);
 }
@@ -193,13 +193,13 @@ public final class ReservationService {
             String sku, int quantity, String requestId) {
 
         if (sku == null || sku.isBlank()) {
-            throw new IllegalArgumentException("Mã hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid item SKU");
         }
         if (quantity <= 0) {
-            throw new IllegalArgumentException("Số lượng phải dương");
+            throw new IllegalArgumentException("Quantity must be positive");
         }
         if (requestId == null || requestId.isBlank()) {
-            throw new IllegalArgumentException("Thiếu mã yêu cầu");
+            throw new IllegalArgumentException("Missing request ID");
         }
 
         return repository.reserveAtomically(sku, quantity, requestId);
@@ -207,19 +207,19 @@ public final class ReservationService {
 }
 ```
 
-Thay đổi cốt lõi nằm ở **ý nghĩa** của các thành phần: `reserve` nói rõ hành động; `ReservationStatus` phân biệt các kết quả nghiệp vụ; điều kiện đầu vào nằm ngay ở ranh giới; repository thể hiện yêu cầu giữ kho nguyên tử thay vì để service tự đọc số lượng rồi ghi lại một cách dễ xung đột.
+The core shift lies in the **meaning** of components: `reserve` states the action; `ReservationStatus` separates business outcomes; input validation sits right at the boundary; the repository expresses atomic reservation instead of letting the service read stock and write back in a race-prone way.
 
-Ví dụ này chưa chứng minh rằng tính nguyên tử hoặc tính lặp an toàn đã được thực hiện. Tên `reserveAtomically` là **một lời cam kết cần được kiểm thử ở lớp lưu trữ**. Chẳng hạn, triển khai có thể cần giao dịch, câu lệnh cập nhật có điều kiện, ràng buộc unique trên mã yêu cầu và quy tắc xử lý khi cùng một `requestId` được gửi với nội dung khác nhau.
+This example does not prove that atomicity or idempotency has been implemented. The name `reserveAtomically` is **a promise that must be tested at the storage layer**. For instance, the implementation may need transactions, conditional update statements, a unique constraint on request ID, and rules for handling a reused `requestId` with different payloads.
 
-### 5.3. Mỗi vai trò đọc ví dụ theo một cách khác
+### 5.3. Each Role Reads the Example Differently
 
-**Người đọc** có thể xác định ba điều kiện đầu vào và ba kết quả nghiệp vụ từ tên, kiểu dữ liệu và cấu trúc. Họ vẫn cần tài liệu nói rõ `ALREADY_PROCESSED` trả lại định danh giữ chỗ nào và ý nghĩa của `reservationId` khi hết hàng.
+**Readers** can identify the three input conditions and three business outcomes from names, types, and structure. They still need documentation clarifying which reservation ID `ALREADY_PROCESSED` returns and what `reservationId` means when out of stock.
 
-**Người sửa** có thể thay đổi quy tắc kiểm tra số lượng tại `ReservationService`, nhưng nếu sửa chính sách cấp phát kho thì phải kiểm tra cả giao dịch trong `InventoryRepository`. Một interface chỉ giúp phân tách trách nhiệm; nó không tự đảm bảo các bên hiểu hợp đồng giống nhau.
+**Modifiers** can adjust quantity validation rules in `ReservationService`, but if changing stock allocation policy, they must also inspect transactions in `InventoryRepository`. An interface separates responsibilities; it does not guarantee both sides share the same understanding of the contract.
 
-**Người vận hành** cần nhiều hơn kết quả Java: mã yêu cầu có thể truy vết, metrics cho tỷ lệ `OUT_OF_STOCK` so với lỗi phụ thuộc, thông tin đối soát khi timeout và quy trình retry an toàn. Đối với lỗi kết nối, timeout không chứng minh việc giữ kho đã thất bại; bên nhận có thể đã ghi dữ liệu nhưng phản hồi bị mất. Khi đó phải tra cứu kết quả bằng mã yêu cầu trước khi kết luận hoặc phát lại theo cơ chế khử trùng lặp đáng tin cậy.
+**Operators** need more than Java return types: traceable request IDs, metrics for `OUT_OF_STOCK` rate versus dependency error rate, reconciliation info on timeouts, and safe retry procedures. For network failures, a timeout does not prove reservation failed; the receiver may have written the data while the response was lost. Operators must look up the outcome by request ID before concluding or replaying through a reliable deduplication mechanism.
 
-### 5.4. Kiểm thử thể hiện hợp đồng cho người sửa
+### 5.4. Tests Expressing the Contract for Modifiers
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -245,116 +245,116 @@ class ReservationServiceTest {
 }
 ```
 
-Test xác nhận rằng đầu vào không hợp lệ bị chặn **trước khi có tác dụng phụ**. Kiểm thử này không thể chứng minh kho không bị trừ âm hoặc thao tác không bị xử lý trùng khi có hai yêu cầu đồng thời. Những cam kết đó phải được kiểm thử ở lớp repository thật và ở ranh giới tích hợp, đặc biệt bằng các ca cạnh tranh và thử lại sau timeout.
+The test confirms invalid input is blocked **before any side effect occurs**. This test cannot prove stock will not go negative or requests will not be double-processed under concurrent calls. Those guarantees must be tested against the real repository and integration boundaries, especially with race-condition and timeout-retry scenarios.
 
-### 5.5. Bổ sung tín hiệu vận hành ở ranh giới hệ thống
+### 5.5. Adding Operational Signals at System Boundaries
 
-Luồng xử lý có thể tổ chức như sau:
+The processing flow can be organized as follows:
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu có requestId] --> B[Kiểm tra dữ liệu đầu vào]
-    B --> C{Hợp lệ?}
-    C -->|Không| D[Trả lỗi đầu vào rõ ràng]
-    C -->|Có| E[Giữ kho bằng giao dịch và khử trùng lặp]
-    E --> F{Kết quả}
-    F -->|Đã giữ / Đã xử lý| G[Trả trạng thái và mã giữ chỗ]
-    F -->|Hết hàng| H[Trả hết hàng]
-    F -->|Lỗi phụ thuộc / Timeout| I[Trạng thái chưa xác định nếu cần đối soát]
-    I --> J[Tra cứu bằng requestId và xử lý phục hồi]
-    D --> K[Ghi nhận metrics phù hợp]
+    A[Receive request with requestId] --> B[Validate input data]
+    B --> C{Valid?}
+    C -->|No| D[Return clear input error]
+    C -->|Yes| E[Reserve stock with transaction and deduplication]
+    E --> F{Result}
+    F -->|Reserved / Already processed| G[Return status and reservation ID]
+    F -->|Out of stock| H[Return out of stock]
+    F -->|Dependency error / Timeout| I[Unknown state if reconciliation needed]
+    I --> J[Look up by requestId and run recovery]
+    D --> K[Record appropriate metrics]
     G --> K
     H --> K
     I --> K
 ```
 
-Ranh giới HTTP hoặc message consumer cần chuyển đổi kết quả thành mã phản hồi và dữ liệu có hợp đồng ổn định. Nên ghi nhận metrics theo loại kết quả, đo thời gian xử lý, liên kết log/trace bằng `requestId` hoặc correlation ID, và không ghi tràn nội dung yêu cầu có dữ liệu nhạy cảm. Việc ghi log cũng cần tần suất và mức độ phù hợp để tránh quá tải hệ thống trong sự cố.
+HTTP boundaries or message consumers need to translate outcomes into response codes and payloads with stable contracts. Record metrics by outcome type, measure processing duration, correlate logs/traces via `requestId` or correlation ID, and avoid flooding logs with payloads containing sensitive data. Logging also needs appropriate rate and level controls so incidents do not overload the system.
 
-Không nên coi `OUT_OF_STOCK` là một lỗi hạ tầng chỉ vì không giữ được hàng. Trạng thái nghiệp vụ hợp lệ và sự cố vận hành khác nhau cả về cách cảnh báo lẫn phương án xử lý.
+Do not treat `OUT_OF_STOCK` as an infrastructure failure merely because inventory could not be reserved. Valid business states and operational failures differ in both alerting rules and response actions.
 
-## 6. Những nhu cầu thường xung đột và cách đánh đổi
+## 6. Conflicting Needs and Trade-Offs
 
-Một lựa chọn giúp một vai trò có thể tăng chi phí cho vai trò khác. Chất lượng mã nguồn không phải là tối đa hóa từng thuộc tính một cách độc lập.
+A choice that helps one role can increase costs for another. Code quality is not maximizing every attribute independently.
 
-| Tình huống | Lợi ích muốn đạt | Nguy cơ hoặc chi phí | Cách quyết định |
+| Situation | Intended Benefit | Risk or Cost | How to Decide |
 | --- | --- | --- | --- |
-| Tách mọi thao tác thành nhiều lớp rất nhỏ | Dễ cô lập khi thay đổi | Người đọc phải lần qua quá nhiều tệp | Chỉ trừu tượng hóa ở ranh giới có trách nhiệm hoặc biến thể thật |
-| Ghi log thật chi tiết | Dễ tìm nguyên nhân khi sự cố | Rò rỉ dữ liệu, chi phí lưu trữ, khó tìm tín hiệu | Ghi ngữ cảnh tối thiểu hữu ích, lọc dữ liệu nhạy cảm, lấy mẫu khi cần |
-| Bắt tất cả ngoại lệ để trả mã ổn định | API trông đơn giản | Che giấu lỗi lập trình và đánh mất trạng thái thực | Phân loại lỗi, ánh xạ có chủ đích tại ranh giới, giữ ngữ cảnh nội bộ |
-| Tối ưu hiệu năng sớm | Có thể giảm độ trễ | Code phức tạp, khó sửa mà chưa rõ nút thắt | Đo trước, cải thiện đường nóng có bằng chứng |
-| Đổi public API cho "sạch" hơn | Dễ dùng ở phiên bản mới | Phá caller cũ và triển khai cuốn chiếu | Đặt lộ trình chuyển đổi, kiểm thử hợp đồng, có tiêu chí ngừng hỗ trợ |
-| Viết lại cả module trước hạn phát hành | Cơ hội thiết kế nhất quán | Phạm vi kiểm chứng rộng, hồi quy khó phát hiện | Chia thành thay đổi nhỏ, ưu tiên tính đúng đắn và đường khôi phục |
-| Thêm hệ thống giám sát phong phú | Tăng khả năng phát hiện sự cố | Tốn tài nguyên và công sức vận hành | Chọn tín hiệu gắn với tác động người dùng và hành động xử lý |
+| Splitting every operation into tiny classes | Easy to isolate changes | Readers must jump across too many files | Only abstract at boundaries with real responsibility or variation |
+| Very verbose logging | Easier root-cause search in incidents | Data leaks, storage costs, harder to spot signal | Log minimal useful context, scrub sensitive fields, sample when needed |
+| Catching all exceptions to return stable codes | API looks simple | Hides programming bugs and loses true state | Classify errors, map intentionally at boundaries, retain internal context |
+| Early performance optimization | Might lower latency | Complex, hard-to-edit code without clear bottlenecks | Measure first, optimize proven hot paths |
+| Changing public API to make it "cleaner" | Easier to use in new versions | Breaks old callers and rolling deployments | Plan migration path, contract tests, and deprecation criteria |
+| Rewriting an entire module before release deadline | Chance for consistent design | Wide verification scope, regressions hard to spot | Break into small changes, prioritize correctness and recovery paths |
+| Adding extensive monitoring | Better incident detection | Resource and operational overhead | Pick signals tied to user impact and concrete actions |
 
-Ví dụ, yêu cầu "tối ưu mọi truy vấn" không nên được ưu tiên tự động hơn lỗi thanh toán trùng. Ngược lại, một tính năng thường xuyên bị chậm do truy vấn nặng có thể cần đo đạc, lập kế hoạch chỉ mục hoặc thay đổi kiến trúc, ngay cả khi code hiện tại rất dễ đọc. **Bối cảnh quyết định mức ưu tiên**, và ưu tiên cần được giải thích bằng rủi ro, bằng chứng và chi phí thực hiện.
+For example, a demand to "optimize every query" should not automatically take precedence over a duplicate-billing bug. Conversely, a feature consistently slowed down by a heavy query may need profiling, indexing plans, or architectural changes, even if the current code is very readable. **Context determines priority**, and priority must be justified with risk, evidence, and implementation cost.
 
-## 7. Định nghĩa chất lượng bằng bằng chứng kiểm chứng được
+## 7. Defining Quality with Verifiable Evidence
 
-Các nhận xét như "đọc khá dễ", "dễ bảo trì" hoặc "ổn định" có thể là điểm khởi đầu, nhưng cần chuyển thành câu hỏi có thể kiểm tra. Mỗi vai trò nên có ít nhất một dạng bằng chứng phù hợp:
+Comments like "fairly readable," "easy to maintain," or "stable" can be starting points, yet must be translated into testable questions. Each role should have at least one fitting form of evidence:
 
-| Vai trò | Bằng chứng có thể thu thập | Giới hạn cần nhớ |
+| Role | Evidence to Collect | Limitations to Remember |
 | --- | --- | --- |
-| Người đọc | Người review diễn giải đúng luồng và quy tắc; tên/hợp đồng rõ; tài liệu khớp test | Điểm số lint hoặc ít dòng code không chứng minh người khác hiểu đúng |
-| Người sửa | Thay đổi một quy tắc trong phạm vi nhỏ; regression/contract test phát hiện sai lệch; mức độ phụ thuộc có thể kiểm soát | Nhiều unit test chưa chắc phủ được lỗi tích hợp hoặc đồng thời |
-| Người vận hành | Truy vết được một yêu cầu; nhận biết tỷ lệ lỗi; đối soát trạng thái; khôi phục theo quy trình đã thử | Có dashboard nhưng không có chỉ số liên quan đến người dùng vẫn chưa đủ |
+| Reader | Reviewers interpret flow and rules accurately; clear names/contracts; docs match tests | Lint scores or low line counts do not prove others understand accurately |
+| Modifier | One rule changes within a small scope; regression/contract tests catch drift; manageable coupling | Many unit tests still may not cover integration or concurrency bugs |
+| Operator | Requests are traceable; error rates visible; state reconcilable; tested recovery procedures | Dashboards without user-relevant metrics are still insufficient |
 
-### Các lớp kiểm thử trả lời những câu hỏi khác nhau
+### Testing Layers Answer Different Questions
 
-- **Unit test:** logic và điều kiện biên trong một đơn vị nhỏ có đúng không?
-- **Integration test:** giao dịch database, message queue hoặc phụ thuộc ngoài có tuân thủ hợp đồng không?
-- **Contract test:** bên cung cấp và bên sử dụng API có cùng hiểu dữ liệu, mã lỗi và ý nghĩa hành vi không?
-- **Concurrency/failure test:** khi có yêu cầu cùng lúc, timeout hoặc dừng tiến trình, bất biến và khả năng phục hồi có còn đúng không?
-- **Kiểm tra sau triển khai:** chỉ số nghiệp vụ, lỗi và latency thực tế có nằm trong mức chấp nhận không?
+- **Unit test:** are the logic and boundary conditions inside a small unit correct?
+- **Integration test:** do database transactions, message queues, or external dependencies honor the contract?
+- **Contract test:** do API providers and consumers agree on data shapes, error codes, and behavioral meaning?
+- **Concurrency/failure test:** under simultaneous requests, timeouts, or process crashes, do invariants and recovery still hold?
+- **Post-deploy verification:** are real business metrics, errors, and latency within acceptable bounds?
 
-Không phải phần mềm nào cũng cần mọi loại kiểm thử với quy mô như nhau. Hãy ưu tiên những tình huống mà thất bại có hậu quả lớn, khó phát hiện hoặc khó khôi phục. Một test xác nhận "hàm trả `true`" có thể ít giá trị hơn test xác nhận "không thể giữ cùng một món hàng vượt quá tồn kho dưới hai yêu cầu đồng thời".
+Not every piece of software needs every testing layer at the same scale. Prioritize scenarios where failure has severe impact, is hard to detect, or is hard to recover from. A test asserting "method returns `true`" may be less valuable than a test asserting "cannot reserve the same item beyond available stock under two concurrent requests."
 
-### Chỉ số vận hành cần có định nghĩa rõ
+### Operational Metrics Need Clear Definitions
 
-Một hệ thống có thể có nhiều phản hồi HTTP 200 nhưng vẫn trả kết quả nghiệp vụ sai. Vì vậy, chỉ số nên gắn với hành vi quan trọng: tỷ lệ đặt đơn được xác nhận đúng, tỷ lệ timeout, số yêu cầu tồn ở trạng thái chờ đối soát, số lần retry hoặc độ trễ ở phân vị phù hợp. Các mục tiêu dịch vụ (**SLO**) cần quy định cửa sổ đo, mẫu số, trường hợp loại trừ và ngưỡng chấp nhận. Không nên coi một kết quả "hết hàng" đúng nghiệp vụ là cùng loại với lỗi không kết nối được database.
+A system can return many HTTP 200 responses yet still produce wrong business outcomes. Metrics should therefore tie to critical behaviors: rate of accurately confirmed orders, timeout rate, requests stuck awaiting reconciliation, retry counts, or latency at appropriate percentiles. Service level objectives (**SLOs**) must specify the measurement window, denominator, exclusions, and acceptance threshold. A valid business "out-of-stock" result should not be grouped together with a database connection failure.
 
-## 8. Quy trình đọc, sửa và triển khai một thay đổi thực tế
+## 8. Workflow for Reading, Modifying, and Deploying a Real Change
 
-Giả sử nhóm yêu cầu bổ sung quy tắc: "Không giữ hàng vượt quá giới hạn mỗi khách". Để thay đổi an toàn, ba góc nhìn cần được kết nối thành một luồng công việc:
+Suppose the team is asked to add a rule: "Do not reserve stock exceeding the per-customer limit." To change safely, the three perspectives must connect into one workflow:
 
-1. **Đọc hợp đồng hiện tại:** xác định khi nào được giữ kho, lỗi nào đã có, nơi nào tạo và kiểm tra mã yêu cầu.
-2. **Làm rõ quy tắc mới:** giới hạn là theo khách, theo đơn hay trong một khoảng thời gian? Nếu đạt giới hạn, trả kết quả gì? Lỗi này khác hết hàng thế nào?
-3. **Xác định ranh giới lưu dữ liệu:** cần kiểm tra giới hạn ở transaction hay chỉ ở lớp Java? Hai yêu cầu đồng thời có vượt được giới hạn không?
-4. **Đặt kiểm thử hồi quy:** giữ nguyên hành vi cũ và thêm ca giá trị biên, gọi lặp, xung đột đồng thời, kết nối lỗi.
-5. **Triển khai thay đổi có phạm vi rõ:** đặt quy tắc mới ở nơi chịu trách nhiệm; cập nhật hợp đồng nếu có trạng thái mới; không đổi định dạng với client cũ khi chưa có lộ trình chuyển tiếp.
-6. **Bổ sung khả năng quan sát:** phân biệt `LIMIT_REACHED`, `OUT_OF_STOCK` và lỗi hạ tầng; cập nhật metrics, dashboard hay runbook khi ảnh hưởng vận hành.
-7. **Review theo ba góc nhìn:** reviewer hiểu ý nghĩa không, test bảo vệ bất biến không, người trực sự cố có tra cứu và phục hồi được không?
-8. **Phát hành và theo dõi:** triển khai từng bước nếu cần; xác nhận tỷ lệ lỗi và kết quả nghiệp vụ; có kế hoạch rollback hoặc vô hiệu hóa tính năng phù hợp.
+1. **Read the current contract:** determine when stock may be reserved, what errors exist, and where request IDs are generated and checked.
+2. **Clarify the new rule:** is the limit per customer, per order, or over a time window? If the limit is reached, what outcome is returned? How does this error differ from out-of-stock?
+3. **Define storage boundaries:** must the limit be checked inside a transaction or only in Java code? Could two concurrent requests bypass the limit?
+4. **Put regression tests in place:** preserve old behavior and add cases for boundary values, duplicate calls, concurrency conflicts, and connection failures.
+5. **Implement a scoped change:** place the new rule in the responsible component; update the contract if introducing a new status; avoid breaking existing clients' formats without a migration path.
+6. **Add observability:** distinguish `LIMIT_REACHED`, `OUT_OF_STOCK`, and infrastructure errors; update metrics, dashboards, or runbooks when operations are affected.
+7. **Review from all three perspectives:** do reviewers understand the intent, do tests protect invariants, and can on-call operators look up and recover?
+8. **Release and monitor:** roll out gradually if needed; verify error rates and business outcomes; keep a rollback or feature-disable plan ready.
 
-Không nên giữ "hợp đồng trong đầu" của một cá nhân. Khi quy tắc mới đã được xác nhận, hãy để tên, kiểu dữ liệu, test, tài liệu và tín hiệu vận hành thể hiện cùng một cách hiểu.
+Do not keep "contracts in the head" of one individual. Once a new rule is confirmed, let names, types, tests, docs, and operational signals reflect the same shared understanding.
 
-## 9. Các dấu hiệu cảnh báo chất lượng thấp
+## 9. Warning Signs of Low Quality
 
-| Dấu hiệu trong mã nguồn | Người đọc bị ảnh hưởng | Người sửa bị ảnh hưởng | Người vận hành bị ảnh hưởng |
+| Sign in Source Code | Impact on Reader | Impact on Modifier | Impact on Operator |
 | --- | --- | --- | --- |
-| Tên biến mơ hồ, số kỳ diệu | Không biết ý nghĩa quy tắc | Dễ thay đổi nhầm điều kiện | Khó giải thích vì sao kết quả bất thường |
-| Hàm dài trộn nghiệp vụ và I/O | Khó lần theo luồng | Phải sửa nhiều trách nhiệm cùng lúc | Không rõ bước nào đã hoàn tất khi lỗi |
-| `catch (Exception)` rồi trả mặc định | Không biết lỗi nào có thể xảy ra | Test có thể bỏ sót thất bại | Che giấu sự cố, đối soát khó |
-| Phụ thuộc ẩn, đọc cấu hình ở nhiều nơi | Không biết nguồn dữ liệu thực | Test khó cô lập, thay đổi lan rộng | Khó tái hiện chênh lệch môi trường |
-| Thiếu test trường hợp biên | Không thấy hợp đồng lỗi | Hồi quy khó phát hiện | Lỗi chỉ xuất hiện khi chạy thật |
-| Thiếu mã tương quan và metrics | Luồng qua hệ thống khó nhận biết | Không biết tác động sau sửa | Khó khoanh vùng và khôi phục |
-| Phá hợp đồng khi nâng phiên bản | Ý nghĩa API trở nên mâu thuẫn | Nhiều caller cũ hỏng | Rollout và rollback tiềm ẩn gián đoạn |
+| Vague variable names, magic numbers | Unclear what rules mean | Easy to edit the wrong condition | Hard to explain abnormal results |
+| Long functions mixing business logic and I/O | Hard to follow control flow | Must edit unrelated responsibilities together | Unclear which steps finished before failure |
+| `catch (Exception)` returning a default | Cannot see possible errors | Tests may miss failures | Masks incidents, hampers reconciliation |
+| Hidden dependencies, config read everywhere | Unclear true data sources | Hard to isolate tests, wide ripple effects | Hard to reproduce environment drift |
+| Missing boundary tests | Error contract invisible | Regressions hard to catch | Bugs surface only in production |
+| Missing correlation IDs and metrics | Cross-system flow hard to trace | Unknown impact after changes | Hard to isolate and recover |
+| Breaking contracts across versions | API meaning becomes contradictory | Old callers break | Rollout and rollback risk disruptions |
 
-Một dấu hiệu riêng lẻ không đủ để kết luận một module "kém chất lượng". Ví dụ, hàm dài có thể vẫn rõ ràng nếu thuật toán tuần tự và dễ theo dõi; một số hệ thống nhỏ chưa cần tracing phân tán. Cần xem tần suất thay đổi, hệ quả khi sai, quy mô, điều kiện vận hành và phản hồi từ những người thực sự sử dụng mã.
+A single warning sign does not suffice to label a module "poor quality." For example, a long function can still be clear if an algorithm is sequential and easy to follow; small systems may not need distributed tracing yet. Consider change frequency, failure consequences, scale, operating conditions, and feedback from people actually working with the code.
 
-## 10. Câu hỏi tự đánh giá
+## 10. Self-Assessment Questions
 
-**Tình huống 1 — Người đọc.** Một phương thức tên `update` nhận năm tham số kiểu `String`, trả `boolean` và có nhiều nhánh điều kiện. Bạn chưa biết `false` có nghĩa gì. Hãy liệt kê ít nhất ba câu hỏi cần hỏi trước khi sửa và đề xuất cách biểu diễn đầu vào, kết quả rõ hơn mà không tự làm thay đổi hợp đồng đang dùng.
+**Scenario 1 — Reader.** A method named `update` takes five `String` parameters, returns `boolean`, and has many conditional branches. You do not yet know what `false` means. List at least three questions to ask before editing, and propose a clearer representation for inputs and outcomes without unilaterally breaking active callers.
 
-**Tình huống 2 — Người sửa.** Một yêu cầu mới làm thay đổi cách tính giá. Hiện hàm tính giá gọi database và gửi email ngay bên trong. Bạn cần chia trách nhiệm như thế nào để có thể kiểm thử logic tính giá độc lập? Những kiểm thử tích hợp nào vẫn phải giữ?
+**Scenario 2 — Modifier.** A new requirement changes how prices are calculated. Currently the pricing method calls the database and sends emails directly inside. How should you split responsibilities to test pricing logic independently? Which integration tests must still be kept?
 
-**Tình huống 3 — Người vận hành.** Lúc 2 giờ sáng, tỷ lệ lỗi của API tạo đơn tăng, nhưng log chỉ ghi "operation failed". Hãy xác định ít nhất bốn tín hiệu hoặc cơ chế giúp phân biệt đầu vào sai, hết hàng, timeout và lỗi database; nêu cách ghi ngữ cảnh mà không lộ dữ liệu nhạy cảm.
+**Scenario 3 — Operator.** At 2:00 AM, the error rate of the order-creation API spikes, yet logs only say "operation failed." Identify at least four signals or mechanisms to distinguish invalid input, out of stock, timeout, and database failure; explain how to log context without exposing sensitive data.
 
-**Tình huống 4 — Cả ba góc nhìn.** Một lập trình viên đề xuất đổi API đang trả `null` khi không tìm thấy thành ném exception để "mã sạch hơn". Hãy phân tích khả năng phá vỡ hành vi của caller cũ, phương án chuyển đổi, bộ kiểm thử cần thiết và những điều người vận hành phải biết khi triển khai.
+**Scenario 4 — All three perspectives.** A developer proposes changing an API that returns `null` when not found to throw an exception for "cleaner code." Analyze how this might break old callers, a transition plan, required test suites, and what operators must know during deployment.
 
-Với mỗi tình huống, một câu trả lời tốt phải nói rõ **hợp đồng hiện tại**, **nguy cơ khi thay đổi**, **cách kiểm chứng** và **tác động lên những người sẽ làm việc với mã sau đó**.
+For each scenario, a solid answer must clearly state the **current contract**, **risks of change**, **verification approach**, and **impact on people working with the code afterward**.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-Mã nguồn chất lượng cao là mã giúp **người đọc hiểu đúng**, **người sửa thay đổi có kiểm soát** và **người vận hành nhận biết, xử lý, phục hồi khi có sự cố**. Ba nhu cầu này hỗ trợ lẫn nhau: hợp đồng rõ giúp viết test đúng; test tin cậy giúp sửa an toàn; ranh giới lỗi và trạng thái rõ giúp vận hành chẩn đoán nhanh; dữ liệu vận hành lại cho nhóm biết điểm nào cần cải thiện.
+High-quality source code helps **readers understand accurately**, **modifiers change safely with control**, and **operators detect, handle, and recover during incidents**. These three needs reinforce one another: clear contracts enable accurate tests; reliable tests enable safe edits; clear error and state boundaries enable fast operational diagnosis; operational data tells the team where to improve next.
 
-Khi đánh giá một thay đổi, đừng chỉ hỏi "code có chạy không?". Hãy hỏi thêm: **người kế tiếp có hiểu hành vi và lý do không; có kiểm chứng được khi sửa không; và khi chạy thật có đủ cơ sở để phát hiện, giới hạn tác động, khôi phục hay không?** Đó là cách liên kết khả năng hiểu, khả năng thay đổi và độ tin cậy thành chất lượng thực tế của phần mềm.
+When evaluating a change, do not just ask "does the code run?" Also ask: **will the next person understand the behavior and rationale; can changes be verified; and in production is there enough basis to detect, contain impact, and recover?** That is how understandability, changeability, and reliability combine into real software quality.

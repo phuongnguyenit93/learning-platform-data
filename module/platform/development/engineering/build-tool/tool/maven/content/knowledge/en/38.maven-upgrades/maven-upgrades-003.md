@@ -1,10 +1,10 @@
-# Nâng plugin, chạy kiểm chứng và so sánh artifact trước sau trong Maven
+# Upgrading Plugins, Running Verification, and Comparing Before/After Artifacts in Maven
 
-## 1. Bản chất của một lần nâng Maven plugin
+## 1. The Nature of a Maven Plugin Upgrade
 
-Một Maven plugin là mã thực thi trong quá trình build. Nó có thể biên dịch Java, chạy test, sinh resource, tạo JAR/WAR, kiểm chất lượng, ký hoặc phát hành artifact. Vì vậy, **nâng một plugin không chỉ thay version trong POM; nó có thể thay sản phẩm được đóng gói** dù Java source không đổi.
+A Maven plugin is executable code run during the build. It can compile Java, run tests, generate resources, build JAR/WAR archives, perform quality checks, sign, or publish artifacts. Therefore, **upgrading a plugin is not just changing a version in the POM; it can alter the packaged output** even if Java source code is unchanged.
 
-Ví dụ bài học nâng Apache Maven JAR Plugin từ `3.3.0` lên `3.4.2`:
+Lesson example: upgrading Apache Maven JAR Plugin from `3.3.0` to `3.4.2`:
 
 ~~~xml
 <plugin>
@@ -14,80 +14,80 @@ Ví dụ bài học nâng Apache Maven JAR Plugin từ `3.3.0` lên `3.4.2`:
 </plugin>
 ~~~
 
-Hai phiên bản trên đều có trong tài liệu Apache Maven và hỗ trợ `outputTimestamp` để giảm nhiễu của ZIP-entry timestamps. Dù vậy **không được dự đoán checksum của hai JAR sẽ giống hoặc khác** nếu chưa xây và đo thực tế.
+Both versions appear in Apache Maven documentation and support `outputTimestamp` to reduce noise from ZIP-entry timestamps. Even so, **you must never predict whether the checksums of the two JARs will match or differ** without actually building and measuring them.
 
-Nhiệm vụ của kỹ sư không chỉ là nhìn `BUILD SUCCESS`, mà phải trả lời: đúng goal/version đã chạy chưa; cùng tests/quality gates có đạt không; main/attached artifacts có đủ không; binary/resources/manifest/Maven metadata thay ở đâu; consumers có tương thích không; và có thể rollback an toàn không?
+An engineer's job is not merely looking at `BUILD SUCCESS`, but answering: did the intended goal/version execute; did the same tests/quality gates pass; are all main/attached artifacts present; where did binary/resources/manifest/Maven metadata change; are consumers compatible; and can we safely roll back?
 
-Bài thuộc nhóm **Nâng cấp Maven**. Sau khi hoàn thành, bạn sẽ:
+This lesson belongs to **Maven Upgrades**. Upon completion, you will:
 
-1. Lập kế hoạch nâng đúng một plugin, đúng goal và POM scope.
-2. Kiểm plugin compatibility với Maven/JDK, parameters, parent inheritance, active profiles.
-3. Lưu source commit, toolchain, commands, test reports và artifacts **trước** khi chạy `clean` lần nữa.
-4. Tạo project Java 17 hoàn chỉnh với Maven Compiler/Surefire/JAR, 4 JUnit tests và một resource được đóng gói.
-5. Chạy phép thử A/B khi chỉ thay JAR Plugin `3.3.0 → 3.4.2`.
-6. So SHA-256, ZIP entries, MANIFEST, embedded POM, class/resource bytes, public API và stdout.
-7. Phân biệt **reproducible build** với **so sánh artifacts qua hai plugin versions**.
-8. Hoàn tất nâng cấp trong POM được commit, chạy verify không CLI override.
-9. Thiết kế CI, multi-module inventory, consumer tests, review/rollback và release checks.
-10. Viết báo cáo trước/sau dựa trên kết quả đo thật, không tự tạo checksum hay tuyên bố PASS khi chưa chạy.
+1. Plan an upgrade for a single plugin, exact goal, and POM scope.
+2. Check plugin compatibility with Maven/JDK, parameters, parent inheritance, and active profiles.
+3. Preserve source commit, toolchain, commands, test reports, and artifacts **before** running `clean` again.
+4. Create a complete Java 17 project with Maven Compiler/Surefire/JAR, 4 JUnit tests, and one packaged resource.
+5. Run an A/B experiment changing only JAR Plugin `3.3.0 → 3.4.2`.
+6. Compare SHA-256, ZIP entries, MANIFEST, embedded POM, class/resource bytes, public API, and stdout.
+7. Distinguish **reproducible builds** from **comparing artifacts across two plugin versions**.
+8. Finalize the upgrade in a committed POM and run verify without CLI overrides.
+9. Design CI, multi-module inventory, consumer tests, review/rollback, and release checks.
+10. Write a before/after report grounded in real measured results without fabricating checksums or claiming PASS before running.
 
-**Môi trường mẫu:** Maven 3.8+, JDK 17+, JUnit Jupiter 5.11.4, Maven Compiler Plugin 3.13.0, Surefire 3.5.4, Clean 3.4.1, Resources 3.3.1, JAR Plugin 3.3.0/3.4.2. Các versions được ghim để dễ tái hiện, không được hiểu là mặc định mới nhất cho mọi dự án.
+**Sample environment:** Maven 3.8+, JDK 17+, JUnit Jupiter 5.11.4, Maven Compiler Plugin 3.13.0, Surefire 3.5.4, Clean 3.4.1, Resources 3.3.1, JAR Plugin 3.3.0/3.4.2. Versions are pinned for reproducibility and must not be interpreted as the latest defaults for every project.
 
-## 2. Rủi ro nằm ở plugin goal và output contract
+## 2. Risk Lies in the Plugin Goal and Output Contract
 
-Mỗi plugin có full coordinate `groupId:artifactId:version`, thường cung cấp nhiều goals. Ví dụ `jar:jar` tạo main JAR; `jar:test-jar` tạo attached test JAR nếu được cấu hình. `mvn verify` đi qua lifecycle bindings, không tự chạy mọi goal của mọi plugin.
+Each plugin has a full coordinate `groupId:artifactId:version` and typically provides multiple goals. For example, `jar:jar` builds the main JAR; `jar:test-jar` builds an attached test JAR if configured. `mvn verify` traverses lifecycle bindings and does not automatically run every goal of every plugin.
 
-Một thay đổi plugin có thể ảnh hưởng:
+A plugin change can affect:
 
-| Thứ thay đổi | Rủi ro cần kiểm |
+| What Changes | Risk to Check |
 | --- | --- |
 | Compiler Plugin | Java bytecode/API, annotation processing, `--release`, output directories. |
 | Surefire Plugin | JUnit provider, test discovery, JVM forks, XML reports, skip behavior. |
-| Failsafe Plugin | Integration-test và verify semantics, teardown, CI status. |
-| JAR Plugin | Archive entries, manifest, timestamps, metadata Maven. |
-| WAR Plugin | `WEB-INF/lib`, overlays, web.xml, resources. |
+| Failsafe Plugin | Integration-test and verify semantics, teardown, CI status. |
+| JAR Plugin | Archive entries, manifest, timestamps, Maven metadata. |
+| WAR Plugin | `WEB-INF/lib`, overlays, `web.xml`, resources. |
 | Shade Plugin | Relocation, duplicate classes, `META-INF/services`, fat JAR. |
 | Resources Plugin | Filtering, character encoding, binary resource preservation. |
 | Source/Javadoc Plugin | Attached `-sources.jar`, `-javadoc.jar`, publication metadata. |
 | GPG/Deploy/Release Plugin | Signatures, staging, remote repository side effects. |
-| JaCoCo/Enforcer/Analysis Plugin | Quality gates, rules, report format và test coverage. |
+| JaCoCo/Enforcer/Analysis Plugin | Quality gates, rules, report formats, and test coverage. |
 
-**Không coi việc nâng phiên bản dependency của ứng dụng giống việc nâng build plugin.** Plugin có riêng dependencies/classloader và có quyền đọc/ghi filesystem, network theo quyền của build runner.
+**Do not treat upgrading an application dependency the same as upgrading a build plugin.** A plugin has its own dependencies/classloader and has filesystem and network permissions matching the build runner.
 
-### PluginManagement và parent POM
+### `pluginManagement` and Parent POM
 
-- `build/plugins` trực tiếp khai báo plugin và configuration.
-- `build/pluginManagement` quản lý versions/default configurations cho plugins được dùng.
-- Parent POM có thể làm tất cả modules thừa hưởng plugin executions.
-- Active profiles có thể bật plugin, đổi phase, đổi repository hoặc parameter.
-- `reporting/plugins` dùng cho các reports/site, cần đánh giá riêng khi liên quan.
-- Direct CLI goals có thể chạy ngoài execution bind ở POM.
+- `build/plugins` directly declares the plugin and configuration.
+- `build/pluginManagement` manages versions/default configurations for plugins used.
+- A parent POM can cause all modules to inherit plugin executions.
+- Active profiles can enable plugins, alter phases, change repositories, or override parameters.
+- `reporting/plugins` serves reports/site and must be evaluated separately when relevant.
+- Direct CLI goals can run outside executions bound in the POM.
 
-Vì vậy phải biết **effective configuration** và log thực thi, không chỉ nhìn POM con. Với Maven Help Plugin được phép chạy:
+Therefore, you must inspect the **effective configuration** and execution logs, not just the child POM. With Maven Help Plugin allowed to run:
 
 ~~~bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Dverbose -Doutput=effective-pom.xml
 ~~~
 
-Lệnh chỉ nên chạy **sau khi static-review** project và trên môi trường phù hợp: Maven Help Plugin và core extensions vẫn là code thực thi. Effective POM cũng phụ thuộc active profiles/properties của chính invocation.
+Run this command only **after static-reviewing** the project and in an appropriate environment: Maven Help Plugin and core extensions are still executable code. Effective POM also depends on the active profiles/properties of that specific invocation.
 
-## 3. Kiểm trước khi chạm version
+## 3. Pre-Checks Before Touching the Version
 
-Trước khi nâng, đối chiếu:
+Before upgrading, check:
 
-1. Lý do nâng: security fix, bug fix, JDK support, reproducible output, feature, performance.
-2. Release notes của **plugin và version đích**, không chỉ latest docs.
-3. Minimum Maven/JDK; deprecated/removed parameters và thay defaults.
-4. Có thay `goal` hoặc phase binding hay không.
-5. Plugin dependencies và nguồn binary có thuộc repository allowlist không.
-6. Test frameworks/annotation processors và downstream consumers.
-7. POM parent/pluginManagement và CI profiles.
-8. Attached artifacts, signature/staging/release requirements.
-9. Kế hoạch rollback, owner review và điều kiện chấp thuận.
+1. Reason for upgrading: security fix, bug fix, JDK support, reproducible output, feature, performance.
+2. Release notes of the **plugin and target version**, not just latest docs.
+3. Minimum Maven/JDK; deprecated/removed parameters and changed defaults.
+4. Whether `goal` or phase bindings change.
+5. Plugin dependencies and binary origin against the repository allowlist.
+6. Test frameworks/annotation processors and downstream consumers.
+7. Parent POM/`pluginManagement` and CI profiles.
+8. Attached artifacts, signing/staging/release requirements.
+9. Rollback plan, owner review, and acceptance criteria.
 
-Ví dụ Apache Maven JAR Plugin 3.4.2 có trang `plugin-info.html` ghi minimum Maven 3.6.3/JDK 8; môi trường Java 17/Maven 3.8+ của lab đáp ứng. **Các plugin khác có minimum cao hơn**; không copy compatibility này sang Compiler/Surefire bản mới mà chưa kiểm.
+For example, Apache Maven JAR Plugin 3.4.2's `plugin-info.html` page lists minimum Maven 3.6.3/JDK 8; the lab's Java 17/Maven 3.8+ environment satisfies this. **Other plugins have higher minimums**; do not assume this compatibility carries over to newer Compiler/Surefire releases without checking.
 
-Ghi một upgrade card:
+Write an upgrade card:
 
 ~~~text
 Component: org.apache.maven.plugins:maven-jar-plugin
@@ -102,27 +102,27 @@ Gates: verify, XML reports, artifact diff, consumer smoke
 Rollback: restore previously approved plugin version
 ~~~
 
-Giá trị "expected unchanged" là **mục tiêu kiểm**, không phải kết quả đã đo.
+The "expected unchanged" field is a **verification target**, not a measured result.
 
-## 4. Lưu baseline: một lần clean có thể xóa bằng chứng cũ
+## 4. Save the Baseline: A Single `clean` Can Wipe Old Evidence
 
-Đừng nâng plugin và chạy `mvn clean verify` khi chưa lưu `target/*.jar`, Surefire/Failsafe XML, generated files hoặc manifest gốc. `clean` có thể xóa toàn bộ `target`.
+Do not upgrade a plugin and run `mvn clean verify` without first saving `target/*.jar`, Surefire/Failsafe XML, generated files, or the original manifest. `clean` can delete the entire `target` directory.
 
-Một bộ baseline đáng tin:
+A reliable baseline package:
 
-| Bằng chứng | Để làm gì |
+| Evidence | Purpose |
 | --- | --- |
-| Git SHA và trạng thái working tree | Xác định source thực; SHA không bao gồm uncommitted changes. |
-| `java -version`, `mvn --version` | Biết JVM Maven dùng, JDK vendor và Maven version. |
-| Full Maven command | Giữ `-P`, `-D`, `-T`, `-pl`, `-am`, `-o` nếu được dùng. |
-| Effective POM (khi cần) | Chứng minh phiên bản/goals/configuration thực. |
-| Build log và exit code | Tìm goal/version đã chạy và lỗi đầu tiên. |
-| Test XML và test count | Không cho build xanh vì test bị skip. |
-| Main JAR và attached artifacts | Dữ liệu thật để so trước/sau. |
-| File list/manifest/checksums | So archive structure và metadata. |
-| JDK/OS/CI runner information | Giảm nhiễu do môi trường. |
+| Git SHA and working tree state | Identifies exact source; SHA excludes uncommitted changes. |
+| `java -version`, `mvn --version` | Shows JVM used by Maven, JDK vendor, and Maven version. |
+| Full Maven command | Preserves `-P`, `-D`, `-T`, `-pl`, `-am`, `-o` if used. |
+| Effective POM (when needed) | Proves actual version/goals/configuration. |
+| Build log and exit code | Finds executed goals/versions and the first error. |
+| Test XML and test count | Prevents green builds caused by skipped tests. |
+| Main JAR and attached artifacts | Real data for before/after comparison. |
+| File list/manifest/checksums | Compares archive structure and metadata. |
+| JDK/OS/CI runner information | Reduces environment noise. |
 
-Đặt báo cáo ngoài `target`:
+Store reports outside `target`:
 
 ~~~text
 plugin-upgrade-lab/
@@ -147,41 +147,41 @@ plugin-upgrade-lab/
         └── TEST-demo.upgrade.BuildGreetingTest.xml
 ~~~
 
-Không tự cho rằng các file này tồn tại trước khi chạy thí nghiệm: chúng được tạo từ commands ở các mục sau.
+Do not assume these files exist before running the experiment: they are generated by the commands in the following sections.
 
-## 5. A/B design: chỉ thay một biến
+## 5. A/B Design: Change Only One Variable
 
-Có hai cách nâng plugin trong phép kiểm:
+There are two ways to bump a plugin in a verification test:
 
-**Cách A — CLI override một property.** Giữ nguyên bytes source `pom.xml` giữa hai lần và truyền:
+**Method A — CLI override of one property.** Keep `pom.xml` source bytes identical between the two runs and pass:
 
 ~~~bash
 mvn -B -ntp -Djar.plugin.version=3.3.0 clean verify
 mvn -B -ntp -Djar.plugin.version=3.4.2 clean verify
 ~~~
 
-POM khai báo version dưới dạng `${jar.plugin.version}`. Đây là cách dùng trong lab để cô lập khác biệt của **plugin implementation** mà không cần edit/revert POM liên tục.
+The POM declares the version as `${jar.plugin.version}`. This is used in the lab to isolate differences in **plugin implementation** without repeatedly editing/reverting the POM.
 
-**Cách B — hai worktrees/branches có diff POM một dòng.** Mỗi bản chứa version tường minh tương ứng; build trên cùng JDK/Maven/inputs. Đây gần release pipeline thực nhưng JAR có thể nhúng POM khác nhau, khiến artifact SHA thay do **metadata POM**, không phải do Java bytecode.
+**Method B — two worktrees/branches with a one-line POM diff.** Each copy contains the corresponding explicit version; build on the same JDK/Maven/inputs. This closely mirrors a real release pipeline, though the JAR may embed a different POM, causing the artifact SHA to change due to **POM metadata**, not Java bytecode.
 
-**Quan trọng:** CLI A/B chỉ là thí nghiệm. Với plugin version truyền bằng user property, file POM lưu trong JAR có thể vẫn phản ánh **giá trị mặc định của POM gốc**, không phản ánh CLI override. Khi quyết định nâng chính thức, phải commit plugin version mới vào POM và build **không override** để kiểm release candidate cuối.
+**Important:** CLI A/B is only an experiment. When the plugin version is passed via a user property, the POM stored inside the JAR may still reflect **the original POM's default value**, not the CLI override. When deciding to upgrade officially, you must commit the new plugin version into the POM and build **without overrides** to test the final release candidate.
 
-### Điều gì phải giữ cố định?
+### What Must Be Held Constant?
 
-- Source/test/resource files và Git revision.
-- JDK/Maven major/minor theo chính sách.
+- Source/test/resource files and Git revision.
+- JDK/Maven major/minor per policy.
 - Compiler/Surefire/Resources/Clean plugin versions.
-- Dependency versions, scopes và Maven repositories.
-- Maven command/lifecycle, ngoại trừ plugin version property.
-- Test profiles, environment, locale/timezone nếu có ảnh hưởng.
-- Workspace state: `clean verify` để không lẫn JAR cũ.
-- Concurrency level, cache state và network policy khi đo hiệu năng.
+- Dependency versions, scopes, and Maven repositories.
+- Maven command/lifecycle, except the plugin version property.
+- Test profiles, environment, locale/timezone if relevant.
+- Workspace state: `clean verify` so old JARs do not linger.
+- Concurrency level, cache state, and network policy when measuring performance.
 
-Nếu đồng thời nâng Compiler Plugin, chuyển JDK 17→21 và thay JAR Plugin thì khác biệt bytecode/archive không thể quy cho một biến.
+If you simultaneously upgrade Compiler Plugin, switch JDK 17→21, and change JAR Plugin, bytecode/archive differences cannot be attributed to a single variable.
 
-## 6. Project Java 17 runnable
+## 6. Runnable Java 17 Project
 
-Cấu trúc dự án một module:
+Single-module project structure:
 
 ~~~text
 plugin-upgrade-lab/
@@ -191,12 +191,12 @@ plugin-upgrade-lab/
 │   │   ├── java/demo/upgrade/BuildGreeting.java
 │   │   └── resources/demo/upgrade/build.properties
 │   └── test/java/demo/upgrade/BuildGreetingTest.java
-└── evidence/                      # Chỉ tạo khi chạy lab
+└── evidence/                      # Created only when running the lab
 ~~~
 
-Bài lab có một Java class, một resource và **bốn JUnit Jupiter tests**, không dùng Docker/DB/credentials, phù hợp kiểm plugin đóng gói JAR.
+The lab has one Java class, one resource, and **four JUnit Jupiter tests**, with no Docker/DB/credentials, suited for testing the JAR packaging plugin.
 
-### 6.1. `pom.xml` hoàn chỉnh
+### 6.1. Complete `pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -264,16 +264,16 @@ Bài lab có một Java class, một resource và **bốn JUnit Jupiter tests**,
 </project>
 ~~~
 
-**Lý do cấu hình:**
+**Configuration rationale:**
 
-- Maven `jar` packaging bind goal `jar:jar` ở phase `package`.
-- Maven Compiler `release=17` tạo classes cho Java 17 APIs/bytecode; runner vẫn cần JDK đủ mới.
-- Resources Plugin copy resources theo default lifecycle.
-- JUnit Jupiter chỉ có `test` scope, không đóng gói vào main JAR.
-- Surefire 3.5.4 chạy `*Test` và `failIfNoTests=true` để bắt phát hiện thiếu tests.
-- Chỉ Maven JAR Plugin version là biến A/B; plugin khác ghim cố định.
-- `project.build.outputTimestamp` là input reproducible archiving tường minh, không chứng minh toàn bộ build bit-identical.
-- POM không khai báo `Main-Class`, nên dùng `java -cp` để chạy; không dùng `java -jar`.
+- Maven `jar` packaging binds the `jar:jar` goal to the `package` phase.
+- Maven Compiler `release=17` produces classes for Java 17 APIs/bytecode; the runner still needs a sufficiently new JDK.
+- Resources Plugin copies resources per the default lifecycle.
+- JUnit Jupiter is in `test` scope only and is not packaged into the main JAR.
+- Surefire 3.5.4 runs `*Test` and `failIfNoTests=true` catches missing test discovery.
+- Only Maven JAR Plugin version is the A/B variable; other plugins are pinned.
+- `project.build.outputTimestamp` is an explicit reproducible archiving input; it does not prove the entire build is bit-identical.
+- The POM does not declare `Main-Class`, so use `java -cp` to run; do not use `java -jar`.
 
 ### 6.2. `src/main/java/demo/upgrade/BuildGreeting.java`
 
@@ -297,7 +297,7 @@ public final class BuildGreeting {
 }
 ~~~
 
-Java 17 code này không cần third-party runtime dependency. Hàm xử lý `null`/blank rõ ràng.
+This Java 17 code requires no third-party runtime dependencies. The method handles `null`/blank explicitly.
 
 ### 6.3. `src/main/resources/demo/upgrade/build.properties`
 
@@ -305,7 +305,7 @@ Java 17 code này không cần third-party runtime dependency. Hàm xử lý `nu
 role=training
 ~~~
 
-Sau resources phase, file nằm dưới `target/classes/demo/upgrade/build.properties`; JAR Plugin sẽ đưa nó vào main JAR nếu không có excludes/transformations khác. Đây là một entry dùng để kiểm đóng gói không bị mất resource.
+After the resources phase, the file resides under `target/classes/demo/upgrade/build.properties`; JAR Plugin will include it in the main JAR unless other excludes/transformations apply. This entry is used to verify that packaging does not drop resources.
 
 ### 6.4. `src/test/java/demo/upgrade/BuildGreetingTest.java`
 
@@ -354,39 +354,39 @@ class BuildGreetingTest {
 }
 ~~~
 
-Bốn tests kiểm method response, input validation và resource trong test classpath. **Bài test resource không thay kiểm entry có mặt trong JAR**, vì Surefire chạy trước `package`. Phải kiểm file JAR thật bằng `jar tf` ở mục 9.
+Four tests verify method response, input validation, and the resource on the test classpath. **The resource test does not replace checking whether the entry is present in the JAR**, because Surefire runs before `package`. Check the real JAR file using `jar tf` in Section 9.
 
-### 6.5. Chạy Java và stdout xác định
+### 6.5. Running Java and Deterministic Stdout
 
-Khi `mvn clean verify` hoàn tất:
+Once `mvn clean verify` completes:
 
 ~~~bash
 java -cp target/classes demo.upgrade.BuildGreeting
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Hello, Maven!
 ~~~
 
-Nếu chạy từ JAR được tạo:
+If running from the generated JAR:
 
 ~~~bash
 java -cp target/plugin-upgrade-lab-1.0.0-SNAPSHOT.jar demo.upgrade.BuildGreeting
 ~~~
 
-**Stdout vẫn là:**
+**Stdout is still:**
 
 ~~~text
 Hello, Maven!
 ~~~
 
-JAR không có manifest `Main-Class` nên `java -jar ...` không phải cách chạy hợp lệ trong bài này.
+The JAR has no `Main-Class` manifest attribute, so `java -jar ...` is not a valid invocation in this lesson.
 
-## 7. Build baseline và bảo toàn artifact
+## 7. Building Baseline and Preserving the Artifact
 
-Dùng Bash Linux/macOS từ root project. Các lệnh giả định Maven/JDK có sẵn, repositories resolve được; **không thực thi demo trên một repository không tin cậy hoặc runner có production secrets**.
+Use Linux/macOS Bash from the project root. The commands assume Maven/JDK are available and repositories resolve; **do not execute demos on an untrusted repository or a runner holding production secrets**.
 
 ~~~bash
 mkdir -p evidence/before evidence/after
@@ -396,9 +396,9 @@ mvn -B -ntp -Djar.plugin.version=3.3.0 clean verify > evidence/before/verify.log
 printf '%s\n' "$?" > evidence/before/exit-code.txt
 ~~~
 
-**Phải đặt `printf` ngay sau Maven** để lấy đúng exit code; script có `set -e` cần kiểm soát trường hợp failure dự kiến. Chỉ copy JAR và test report khi verify đã PASS và files tồn tại. Nếu fail, giữ log/exit status và điều tra **không cố lấy một artifact cũ**.
+**`printf` must appear right after Maven** to capture the true exit code; scripts with `set -e` must handle expected failure cases. Only copy the JAR and test report after verify PASSES and the files exist. If it fails, keep the log/exit status and investigate **without grabbing a stale artifact**.
 
-Với baseline thành công:
+On a successful baseline:
 
 ~~~bash
 cp target/plugin-upgrade-lab-1.0.0-SNAPSHOT.jar evidence/before/app.jar
@@ -408,27 +408,27 @@ unzip -p evidence/before/app.jar META-INF/MANIFEST.MF > evidence/before/manifest
 sha256sum evidence/before/app.jar > evidence/before/app.sha256
 ~~~
 
-`unzip`, `sha256sum` và `sort` là OS tools; Windows có phương án khác ở mục 10.
+`unzip`, `sha256sum`, and `sort` are OS tools; Windows alternatives are in Section 10.
 
-**Kỳ vọng (cần kiểm bằng log thật):**
+**Expectations (to be verified from real logs):**
 
-- Maven log có `maven-jar-plugin:3.3.0:jar`.
-- Surefire chạy 4 tests, 0 failures, 0 errors, 0 skipped.
-- Main JAR tồn tại đúng tọa độ `demo.upgrade:plugin-upgrade-lab:1.0.0-SNAPSHOT`.
-- JAR có class `demo/upgrade/BuildGreeting.class` và resource `demo/upgrade/build.properties`.
-- Chạy `java -cp evidence/before/app.jar demo.upgrade.BuildGreeting` in `Hello, Maven!`.
-- File `app.sha256` có một giá trị SHA-256 **được tính từ bytes thật**; không có digest cố định để chép trước.
+- Maven log contains `maven-jar-plugin:3.3.0:jar`.
+- Surefire runs 4 tests, 0 failures, 0 errors, 0 skipped.
+- Main JAR exists with exact coordinate `demo.upgrade:plugin-upgrade-lab:1.0.0-SNAPSHOT`.
+- JAR contains class `demo/upgrade/BuildGreeting.class` and resource `demo/upgrade/build.properties`.
+- Running `java -cp evidence/before/app.jar demo.upgrade.BuildGreeting` prints `Hello, Maven!`.
+- File `app.sha256` contains a SHA-256 value **computed from real bytes**; there is no fixed digest to copy beforehand.
 
-## 8. Build candidate sau khi đổi đúng một biến
+## 8. Building Candidate After Changing Exactly One Variable
 
-Giữ POM/source/resources/test files và toolchain như trước, chỉ thay plugin override:
+Keep POM/source/resources/test files and toolchain as before, changing only the plugin override:
 
 ~~~bash
 mvn -B -ntp -Djar.plugin.version=3.4.2 clean verify > evidence/after/verify.log 2>&1
 printf '%s\n' "$?" > evidence/after/exit-code.txt
 ~~~
 
-Khi candidate PASS:
+When the candidate PASSES:
 
 ~~~bash
 cp target/plugin-upgrade-lab-1.0.0-SNAPSHOT.jar evidence/after/app.jar
@@ -438,57 +438,57 @@ unzip -p evidence/after/app.jar META-INF/MANIFEST.MF > evidence/after/manifest.t
 sha256sum evidence/after/app.jar > evidence/after/app.sha256
 ~~~
 
-Kiểm trực tiếp plugin đã được dùng:
+Verify directly which plugin was used:
 
 ~~~bash
 grep "maven-jar-plugin:3.3.0:jar" evidence/before/verify.log
 grep "maven-jar-plugin:3.4.2:jar" evidence/after/verify.log
 ~~~
 
-Maven có thể in prefix khác tùy log formatter/version. Nếu không thấy dòng, mở build log và effective POM; **không tuyên bố nâng thành công** chỉ do property đầu vào đã ghi.
+Maven may print different prefixes depending on log formatter/version. If the line is missing, inspect the build log and effective POM; **do not declare the upgrade successful** just because the input property was set.
 
-Chạy đúng JAR đã lưu:
+Run the saved JARs directly:
 
 ~~~bash
 java -cp evidence/before/app.jar demo.upgrade.BuildGreeting
 java -cp evidence/after/app.jar demo.upgrade.BuildGreeting
 ~~~
 
-**Stdout dự kiến của mỗi lần:**
+**Expected stdout from each run:**
 
 ~~~text
 Hello, Maven!
 ~~~
 
-Hai JAR có thể có SHA-256 khác nhau, và điều đó **chưa tự là regression**. Phần tiếp theo giải thích phép so có ý nghĩa.
+The two JARs may have different SHA-256 hashes, and that **is not automatically a regression**. The next section explains meaningful comparison.
 
-## 9. So artifacts theo thứ tự từ ngoài vào trong
+## 9. Comparing Artifacts from Outside In
 
-### 9.1. Inventory và GAV
+### 9.1. Inventory and GAV
 
-Kiểm cả hai runs có đúng main JAR, không nhầm `-tests.jar`, `-sources.jar`, fat JAR hay module khác. Với multi-module, ghi GAV/classifier/extension cho **tất cả artifacts**. Demo chỉ cấu hình main JAR; nếu không có source/Javadoc/signature thì không đánh dấu chúng “mất”.
+Verify both runs produced the intended main JAR without confusing `-tests.jar`, `-sources.jar`, fat JAR, or another module. For multi-module builds, record GAV/classifier/extension for **all artifacts**. The demo configures only the main JAR; if source/Javadoc/signature artifacts do not exist, do not mark them "missing".
 
-### 9.2. SHA-256 và size
+### 9.2. SHA-256 and Size
 
 ~~~bash
 sha256sum evidence/before/app.jar evidence/after/app.jar
 ls -l evidence/before/app.jar evidence/after/app.jar
 ~~~
 
-- **Hash giống:** JAR bytes giống nhau dưới giả định hash collision không đáng kể; vẫn phải kiểm test/consumer contract.
-- **Hash khác:** một hoặc nhiều byte khác, có thể do ZIP metadata, MANIFEST, embedded POM, class/resource, compression hoặc entry ordering. Cần đào sâu.
-- **File size giống** không chứng minh bytes giống.
-- **File size khác** là dấu hiệu cần giải thích, không tự cho biết có breaking change.
+- **Matching hash:** JAR bytes are identical under negligible hash-collision assumptions; test/consumer contracts still need verification.
+- **Different hash:** one or more bytes differ, possibly due to ZIP metadata, MANIFEST, embedded POM, classes/resources, compression, or entry ordering. Dig deeper.
+- **Same file size** does not prove identical bytes.
+- **Different file size** is a signal requiring explanation, not automatically a breaking change.
 
-Đừng tự gán checksum giả vào tài liệu hoặc báo cáo CI khi chưa chạy.
+Never insert fabricated checksums into documentation or CI reports before running.
 
-### 9.3. ZIP/JAR entry names
+### 9.3. ZIP/JAR Entry Names
 
 ~~~bash
 diff -u evidence/before/entries.sorted.txt evidence/after/entries.sorted.txt
 ~~~
 
-Danh sách sorted tập trung vào **tên entries**, không phải bytes/timestamps. So các mục:
+The sorted list focuses on **entry names**, not bytes/timestamps. Compare entries:
 
 ~~~text
 META-INF/MANIFEST.MF
@@ -498,28 +498,28 @@ demo/upgrade/BuildGreeting.class
 demo/upgrade/build.properties
 ~~~
 
-Sự hiện diện chính xác của Maven descriptor tùy Maven Archiver configuration và defaults. Nếu tên entry trùng nhưng content khác thì sorted list vẫn giống: cần giải nén.
+The exact presence of the Maven descriptor depends on Maven Archiver configuration and defaults. If entry names match while contents differ, the sorted list still matches: you must unpack.
 
-### 9.4. MANIFEST.MF
+### 9.4. `MANIFEST.MF`
 
 ~~~bash
 diff -u evidence/before/manifest.txt evidence/after/manifest.txt
 ~~~
 
-Kiểm các trường nếu có:
+Check fields if present:
 
 - `Manifest-Version`, `Created-By`, `Build-Jdk-Spec`.
-- `Main-Class` hoặc `Class-Path` với executable JAR.
-- `Automatic-Module-Name` với Java modules.
-- `Multi-Release` cho multi-release JAR.
+- `Main-Class` or `Class-Path` for executable JARs.
+- `Automatic-Module-Name` for Java modules.
+- `Multi-Release` for multi-release JARs.
 - Implementation/Specification version/vendor.
-- Custom manifest entries do dự án yêu cầu.
+- Custom manifest entries required by the project.
 
-Không mặc định mọi trường đều có. Một thay đổi metadata có thể không ảnh hưởng class behavior nhưng vẫn ảnh hưởng người dùng đọc manifest hoặc công cụ release.
+Do not assume every field is present. A metadata change might not affect class behavior yet still impact consumers reading the manifest or release tooling.
 
-### 9.5. Giải nén và so bytes nội dung
+### 9.5. Unpacking and Comparing Content Bytes
 
-Trên Linux/macOS có `unzip`/`diff`:
+On Linux/macOS with `unzip`/`diff`:
 
 ~~~bash
 mkdir -p evidence/before/unpacked evidence/after/unpacked
@@ -528,24 +528,24 @@ unzip -q evidence/after/app.jar -d evidence/after/unpacked
 diff -r evidence/before/unpacked evidence/after/unpacked
 ~~~
 
-Từ kết quả diff, xem cụ thể:
+From the diff output, inspect specifically:
 
 ~~~bash
 unzip -p evidence/before/app.jar demo/upgrade/build.properties
 unzip -p evidence/after/app.jar demo/upgrade/build.properties
 ~~~
 
-**Resource mong đợi trong cả hai artifact:**
+**Expected resource in both artifacts:**
 
 ~~~properties
 role=training
 ~~~
 
-Khi có file khác, phân loại thành **thay đổi intentional**, **nondeterministic metadata** hoặc **nghi vấn regression**. Đừng xóa file khác biệt để biến hash thành khớp mà không hiểu tác động.
+When files differ, classify into **intentional change**, **nondeterministic metadata**, or **suspected regression**. Never delete differing files just to make hashes match without understanding the impact.
 
-### 9.6. Public API và bytecode
+### 9.6. Public API and Bytecode
 
-Dùng `javap` có trong JDK:
+Use `javap` included in the JDK:
 
 ~~~bash
 javap -public -classpath evidence/before/app.jar demo.upgrade.BuildGreeting > evidence/before/api.txt
@@ -553,7 +553,7 @@ javap -public -classpath evidence/after/app.jar demo.upgrade.BuildGreeting > evi
 diff -u evidence/before/api.txt evidence/after/api.txt
 ~~~
 
-Kiểm disassembly khi cần:
+Inspect disassembly when needed:
 
 ~~~bash
 javap -c -p -classpath evidence/before/app.jar demo.upgrade.BuildGreeting > evidence/before/bytecode.txt
@@ -561,31 +561,31 @@ javap -c -p -classpath evidence/after/app.jar demo.upgrade.BuildGreeting > evide
 diff -u evidence/before/bytecode.txt evidence/after/bytecode.txt
 ~~~
 
-`javap -public` chỉ so lớp được chọn, **không là full binary compatibility checker**. Dự án thư viện nên dùng công cụ được duyệt như Revapi/japicmp và consumer regression tests. Nếu compiler/JDK thay trong cùng PR, differences trong bytecode có thể do công cụ khác chứ không riêng JAR Plugin.
+`javap -public` compares only the selected class and **is not a full binary compatibility checker**. Library projects should use approved tools like Revapi/`japicmp` and consumer regression tests. If compiler/JDK changed in the same PR, bytecode differences may come from those tools rather than JAR Plugin alone.
 
-### 9.7. Embedded POM và Maven descriptor
+### 9.7. Embedded POM and Maven Descriptor
 
-Maven Archiver có thể thêm:
+Maven Archiver may include:
 
 ~~~text
 META-INF/maven/demo.upgrade/plugin-upgrade-lab/pom.xml
 META-INF/maven/demo.upgrade/plugin-upgrade-lab/pom.properties
 ~~~
 
-Khi commit đổi `<jar.plugin.version>3.3.0</jar.plugin.version>` thành `3.4.2`, **POM bytes nằm trong JAR có thể đổi**, dù source Java không đổi. Nếu CLI override version trong A/B, POM nguồn vẫn ghi default cũ trong trường hợp mẫu, nên embedded POM có thể chưa mô tả đúng override thực tế. **Bởi vậy candidate cuối phải được xây từ POM đã commit, không phải chỉ từ CLI override.**
+When a commit changes `<jar.plugin.version>3.3.0</jar.plugin.version>` to `3.4.2`, **the POM bytes inside the JAR can change**, even though Java source did not. If you override the version via CLI in A/B, the source POM still records the old default in the sample case, so the embedded POM may not reflect the real override. **Therefore, the final candidate must be built from the committed POM, not solely from a CLI override.**
 
-Không nên tắt `addMavenDescriptor` chỉ để có hash giống: đó là một thay đổi artifact contract khác cần review riêng.
+Do not disable `addMavenDescriptor` just to match hashes: that is a separate artifact contract change requiring its own review.
 
-## 10. Cách kiểm trên Windows PowerShell
+## 10. How to Inspect on Windows PowerShell
 
-Windows không nhất thiết có Bash `diff`, `sha256sum` hoặc `unzip`. Dùng:
+Windows does not necessarily have Bash `diff`, `sha256sum`, or `unzip`. Use:
 
 ~~~powershell
 Get-FileHash -Algorithm SHA256 evidence\before\app.jar
 Get-FileHash -Algorithm SHA256 evidence\after\app.jar
 ~~~
 
-Dùng JDK `jar` để liệt kê entries:
+Use JDK `jar` to list entries:
 
 ~~~powershell
 jar tf evidence\before\app.jar | Sort-Object | Set-Content evidence\before\entries.sorted.txt
@@ -593,7 +593,7 @@ jar tf evidence\after\app.jar | Sort-Object | Set-Content evidence\after\entries
 Compare-Object (Get-Content evidence\before\entries.sorted.txt) (Get-Content evidence\after\entries.sorted.txt)
 ~~~
 
-Giải nén bằng JDK:
+Unpack using the JDK:
 
 ~~~powershell
 New-Item -ItemType Directory -Force evidence\before\unpacked | Out-Null
@@ -608,142 +608,142 @@ jar xf ..\app.jar
 Pop-Location
 ~~~
 
-Sau đó xem manifest:
+Then compare the manifest:
 
 ~~~powershell
 Compare-Object (Get-Content evidence\before\unpacked\META-INF\MANIFEST.MF) (Get-Content evidence\after\unpacked\META-INF\MANIFEST.MF)
 ~~~
 
-**Đừng dùng text `Get-Content` để so binary `.class`**: dùng `Get-FileHash` cho từng file, binary diff hoặc `javap`. Khi PowerShell so strings, encoding/newline có thể khác, phải dựa vào bytes khi kết luận bitwise equality.
+**Do not use text `Get-Content` to compare binary `.class` files**: use `Get-FileHash` per file, binary diff, or `javap`. When PowerShell compares strings, encoding/newlines can differ; rely on bytes when concluding bitwise equality.
 
-Chạy runtime JAR:
+Run the JAR at runtime:
 
 ~~~powershell
 java -cp evidence\before\app.jar demo.upgrade.BuildGreeting
 java -cp evidence\after\app.jar demo.upgrade.BuildGreeting
 ~~~
 
-Cả hai dự kiến in `Hello, Maven!`.
+Both are expected to print `Hello, Maven!`.
 
-## 11. Reproducible builds khác so hai plugin versions
+## 11. Reproducible Builds vs Comparing Two Plugin Versions
 
-**Reproducible build** yêu cầu cùng source, environment và build instructions tạo các artifacts xác định giống từng byte. Trong bài đang xét, A và B **cố ý có build instruction khác** (plugin version), nên không bắt buộc hai JAR bit-identical để gọi mỗi version là reproducible.
+**Reproducible builds** require the same source, environment, and build instructions to produce byte-for-byte identical deterministic artifacts. In this lesson, A and B **intentionally have different build instructions** (plugin version), so the two JARs do not have to be bit-identical for each version to be called reproducible.
 
-Hai câu hỏi:
+Two separate questions:
 
-- **A1 vs A2**, cùng JAR Plugin 3.3.0 và cùng input: mỗi run có sinh bytes giống nhau không?
-- **B1 vs B2**, cùng JAR Plugin 3.4.2 và cùng input: candidate có reproducible không?
-- **A vs B**, hai plugin versions khác nhau: có thay đổi artifact contract nào không?
+- **A1 vs A2**, same JAR Plugin 3.3.0 and same inputs: does each run produce identical bytes?
+- **B1 vs B2**, same JAR Plugin 3.4.2 and same inputs: is the candidate reproducible?
+- **A vs B**, two different plugin versions: did any artifact contract change?
 
-Nếu A1/A2 đã khác nhau do timestamp, không nên tự quy mọi khác biệt A/B cho plugin upgrade.
+If A1/A2 already differ due to timestamps, do not attribute all A/B differences to the plugin upgrade.
 
 ### `project.build.outputTimestamp`
 
-POM lab có:
+The lab POM contains:
 
 ~~~xml
 <project.build.outputTimestamp>2024-01-01T00:00:00Z</project.build.outputTimestamp>
 ~~~
 
-JAR Plugin hỗ trợ `outputTimestamp` để ổn định timestamps của archive entries; nó là **một phần** của reproducibility, chưa đủ cho mọi plugin, JDK, OS hoặc file được sinh động. Ở các Maven phiên bản mới, default reproducibility behavior có thể thay; việc đặt tường minh giúp lab nhất quán trên Maven 3.8+.
+JAR Plugin supports `outputTimestamp` to stabilize archive entry timestamps; it is **one part** of reproducibility and is not sufficient for every plugin, JDK, OS, or dynamically generated file. In newer Maven versions, default reproducibility behavior may change; setting it explicitly keeps the lab consistent across Maven 3.8+.
 
 ### Maven Artifact Plugin
 
-Apache Maven cung cấp `maven-artifact-plugin` với `check-buildplan` và `compare`. Ví dụ:
+Apache Maven provides `maven-artifact-plugin` with `check-buildplan` and `compare`. Example:
 
 ~~~bash
 mvn org.apache.maven.plugins:maven-artifact-plugin:3.7.0:check-buildplan
 ~~~
 
-Goal này giúp nhận biết những plugin/goal có vấn đề reproducible build đã biết. Nó **không thay test API hoặc kiểm artifact semantic**.
+This goal helps identify plugins/goals with known reproducible build issues. It **does not replace API testing or artifact semantic checks**.
 
-Tài liệu cũng mô tả workflow kiểm **same-version rebuild** bằng reference local repository:
+The documentation also describes a **same-version rebuild** workflow using the local repository reference:
 
 ~~~bash
 mvn clean install
 mvn clean verify org.apache.maven.plugins:maven-artifact-plugin:3.7.0:compare
 ~~~
 
-Đây là **thí nghiệm cùng build instruction**; `install` sẽ ghi artifact vào local repository và có thể ghi đè reference GAV ở local. Tránh chạy trên một repository có trạng thái cần bảo toàn. Không dùng `artifact:compare` như phép thay thế duy nhất cho before/after snapshots khi nâng plugin giữa hai versions khác nhau.
+This is a **same-build-instruction experiment**; `install` writes the artifact into the local repository and can overwrite the local reference GAV. Avoid running it on a repository whose state must be preserved. Do not use `artifact:compare` as the sole replacement for before/after snapshots when upgrading a plugin between two different versions.
 
-Nếu có `diffoscope` được cài/duyệt:
+If `diffoscope` is installed/approved:
 
 ~~~bash
 diffoscope evidence/before/app.jar evidence/after/app.jar
 ~~~
 
-nó có thể giúp thấy ZIP/manifest/class differences sâu hơn. Tool có thể tạo output rất lớn; cần đánh giá dữ liệu nhạy cảm nếu share.
+it can reveal deeper ZIP/manifest/class differences. The tool can produce very large output; assess sensitive data before sharing.
 
-## 12. Test coverage và test counts quan trọng hơn một dòng xanh
+## 12. Test Coverage and Test Counts Matter More Than One Green Line
 
-Maven `clean verify` có thể kết thúc `BUILD SUCCESS` nhưng không chạy những tests mà nhóm tưởng đã chạy nếu skip flags, profiles hoặc test naming sai.
+Maven `clean verify` can end with `BUILD SUCCESS` without running the tests the team assumes ran if skip flags, profiles, or test naming are wrong.
 
-Trong demo:
+In the demo:
 
 ~~~text
 target/surefire-reports/TEST-demo.upgrade.BuildGreetingTest.xml
 ~~~
 
-nên biểu diễn **4 tests, 0 failures, 0 errors, 0 skipped** khi environment bình thường. Đây là mục tiêu kiểm, không phải kết quả đã chạy thực tế trong tài liệu.
+should show **4 tests, 0 failures, 0 errors, 0 skipped** in a normal environment. This is a verification target, not an execution result observed in this document.
 
-Một báo cáo nâng plugin nên so:
+A plugin upgrade report should compare:
 
-| Chỉ số | Before | After |
+| Metric | Before | After |
 | --- | --- | --- |
-| Unit test count | Giá trị đo | Giá trị đo |
-| Failures/errors/skipped | Giá trị đo | Giá trị đo |
-| Integration tests (nếu có) | Failsafe XML | Failsafe XML |
-| Coverage (nếu policy yêu cầu) | JaCoCo XML + metric | JaCoCo XML + metric |
-| Enforcer/static analysis | Rules/goal results | Rules/goal results |
-| Maven exit status | Mã thoát thật | Mã thoát thật |
-| Goal/plugin version | Từ Maven log | Từ Maven log |
+| Unit test count | Measured value | Measured value |
+| Failures/errors/skipped | Measured value | Measured value |
+| Integration tests (if any) | Failsafe XML | Failsafe XML |
+| Coverage (if policy requires) | JaCoCo XML + metric | JaCoCo XML + metric |
+| Enforcer/static analysis | Rule/goal results | Rule/goal results |
+| Maven exit status | Actual exit code | Actual exit code |
+| Goal/plugin version | From Maven log | From Maven log |
 
-Không sửa bằng cách tắt tests, thêm `-DskipTests`, `-Dmaven.test.skip=true` hoặc `-fn` để CI báo xanh. Nếu upgrade làm test discovery giảm từ 4 về 0, phải chặn hoặc điều tra.
+Never fix failures by disabling tests or adding `-DskipTests`, `-Dmaven.test.skip=true`, or `-fn` to turn CI green. If an upgrade causes test discovery to drop from 4 to 0, block or investigate.
 
-**`mvn verify` không tự chạy Failsafe/JaCoCo nếu chưa bind goals tương ứng.** Đừng báo “integration tests/coverage đã được xác minh” chỉ vì `verify` thành công.
+**`mvn verify` does not automatically run Failsafe/JaCoCo unless the corresponding goals are bound.** Never report "integration tests/coverage verified" simply because `verify` succeeded.
 
-## 13. Nâng chính thức: commit thay đổi vào POM
+## 13. Official Upgrade: Commit the Change into the POM
 
-A/B ở mục 7–9 dùng CLI override. Khi quyết định ứng dụng plugin mới, đổi giá trị trong POM:
+A/B in Sections 7–9 used a CLI override. Once deciding to adopt the new plugin, update the value in the POM:
 
-**Trước:**
+**Before:**
 
 ~~~xml
 <jar.plugin.version>3.3.0</jar.plugin.version>
 ~~~
 
-**Sau:**
+**After:**
 
 ~~~xml
 <jar.plugin.version>3.4.2</jar.plugin.version>
 ~~~
 
-Chạy từ source đã có diff mong muốn:
+Run from the source containing the intended diff:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-**Không truyền `-Djar.plugin.version` ở bước này.** Xác nhận Maven log có `maven-jar-plugin:3.4.2:jar`, tests đủ 4, JAR đúng GAV, resource/class có mặt và Java runtime stdout đúng.
+**Do not pass `-Djar.plugin.version` in this step.** Confirm the Maven log shows `maven-jar-plugin:3.4.2:jar`, all 4 tests run, the JAR has the right GAV, resource/class are present, and Java runtime stdout matches.
 
-Điểm khác của candidate sau commit: embedded Maven POM có thể chứa giá trị `3.4.2`, nên hash JAR cuối có thể khác thí nghiệm B bằng CLI override. Đây có thể là metadata khác biệt hợp lý; phải ghi nó trong before/after report.
+Difference of the post-commit candidate: the embedded Maven POM may contain `3.4.2`, so the final JAR hash can differ from experiment B using CLI override. This can be an expected metadata difference; document it in the before/after report.
 
-### Phân biệt kết quả của ba build
+### Distinguishing Outcomes of the Three Builds
 
 ~~~text
-A: cùng POM nguồn, CLI ép 3.3.0
-B: cùng POM nguồn, CLI ép 3.4.2
-C: POM đã commit 3.4.2, KHÔNG CLI override
+A: same source POM, CLI forces 3.3.0
+B: same source POM, CLI forces 3.4.2
+C: committed POM 3.4.2, NO CLI override
 ~~~
 
-- **A/B** cô lập plugin implementation version.
-- **C** phản ánh candidate chính thức mà developer/CI sẽ build trong tương lai.
-- Không dùng artifact B để tuyên bố artifact C đã được kiểm nếu build instructions khác.
-- Với release workflow, chỉ publish sau approval và full quality gates; không tự dùng `deploy` trong PR A/B.
+- **A/B** isolates the plugin implementation version.
+- **C** reflects the official candidate developers/CI will build going forward.
+- Never use artifact B to claim artifact C was verified when build instructions differ.
+- For release workflows, publish only after approval and full quality gates; never run `deploy` in an A/B PR.
 
-## 14. Multi-module: không chỉ so một JAR
+## 14. Multi-Module: Do Not Compare Only One JAR
 
-Một project lớn:
+A large project:
 
 ~~~text
 root/
@@ -754,7 +754,7 @@ root/
 └── distribution/pom.xml
 ~~~
 
-có thể tạo nhiều artifacts:
+can produce multiple artifacts:
 
 ~~~text
 api-version.jar
@@ -764,55 +764,55 @@ distribution-version.zip
 *-sources.jar
 *-javadoc.jar
 *.pom
-*.asc                # nếu có signing
+*.asc                # if signed
 ~~~
 
-Khi plugin được quản lý trong parent, upgrade có thể ảnh hưởng nhiều modules. Phải lập inventory theo **module + GAV + classifier + extension**, kèm size/checksum/report status. Những attached classifiers chỉ được mong đợi nếu project đã cấu hình Source/Javadoc/Test-JAR/Signing goals.
+When a plugin is managed in the parent, an upgrade can affect many modules. Build an inventory by **module + GAV + classifier + extension**, along with size/checksum/report status. Attached classifiers should only be expected if the project configures Source/Javadoc/Test-JAR/Signing goals.
 
-Chạy full Reactor:
+Run the full Reactor:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-Nếu chỉ chọn service:
+If you select only `service`:
 
 ~~~bash
 mvn -B -ntp -pl :service -am clean verify
 ~~~
 
-thì upstream dependencies được bao gồm nhưng **không chứng minh mọi module khác đã verify**. Bắt buộc có full scope theo chính sách release.
+upstream dependencies are included, **but this does not prove all other modules verified**. Full scope is required per release policy.
 
-### Artifacts nào cần soi kỹ theo plugin?
+### Which Artifacts Need Close Inspection per Plugin?
 
 - JAR Plugin: main/test JAR, manifest, class/resource entries.
 - Shade: fat JAR dependencies, service files, relocation paths.
 - Resources: filtered files, character encodings, placeholders.
 - Compiler: class file version, annotation-generated sources, public API.
-- WAR: `WEB-INF` tree, deployment descriptor và static assets.
-- Assembly: ZIP/TAR file modes, scripts và directory layout.
+- WAR: `WEB-INF` tree, deployment descriptor, and static assets.
+- Assembly: ZIP/TAR file modes, scripts, and directory layout.
 - GPG/Deploy: signed GAVs, checksums, staging repository, source/Javadoc attachments.
 
-Một version bump plugin có thể không thay Java class nhưng làm thiếu `META-INF/services`; với runtime ServiceLoader, đó là regression nghiêm trọng dù bytecode main không đổi.
+A plugin version bump might leave Java classes untouched yet drop `META-INF/services`; for `ServiceLoader` at runtime, that is a severe regression even though main bytecode is unchanged.
 
-## 15. Kiểm consumers, không chỉ binary diff
+## 15. Testing Consumers, Not Just Binary Diff
 
-Đối với thư viện dùng bởi downstream services:
+For a library used by downstream services:
 
-1. Compile một consumer project against candidate artifact.
-2. Chạy consumer integration/contract tests.
-3. Kiểm public API/binary compatibility bằng công cụ chuyên dụng khi có.
-4. So module metadata/`Automatic-Module-Name`, manifest và services.
-5. Kiểm Java bytecode target với JDK consumers hỗ trợ.
-6. Kiểm serialized data/config/resource loading.
-7. Kiểm transitive dependency POM và runtime classpath nếu packaging hoặc publication thay.
-8. Theo dõi startup/performance/resource regression khi có rủi ro.
+1. Compile a consumer project against the candidate artifact.
+2. Run consumer integration/contract tests.
+3. Check public API/binary compatibility with specialized tools when available.
+4. Compare module metadata/`Automatic-Module-Name`, manifest, and services.
+5. Check Java bytecode target against supported consumer JDKs.
+6. Verify serialized data/config/resource loading.
+7. Check transitive dependency POM and runtime classpath if packaging or publication changed.
+8. Monitor startup/performance/resource regressions when at risk.
 
-Một smoke test `Hello, Maven!` rất hữu ích cho lab nhưng không thể thay hàng trăm consumer contract tests của dự án thật. **Hash giống** cũng chưa chứng minh một bản release tương đương nếu `.pom` hoặc repository metadata đi kèm đã đổi.
+A `Hello, Maven!` smoke test is useful for the lab, but cannot replace hundreds of real project consumer contract tests. **Matching hashes** also do not prove release equivalence if the accompanying `.pom` or repository metadata changed.
 
-## 16. CI matrix so baseline và candidate
+## 16. CI Matrix Comparing Baseline and Candidate
 
-Ví dụ GitHub Actions cho chính demo:
+GitHub Actions example for this exact demo:
 
 ~~~yaml
 name: Maven Plugin Upgrade Verification
@@ -877,216 +877,216 @@ jobs:
           retention-days: 7
 ~~~
 
-**Giải thích phạm vi:**
+**Scope explanation:**
 
-- Hai matrix legs dùng cùng source event ref và các plugin versions được override.
-- `fail-fast: false` giữ job còn lại nếu một leg FAIL.
-- Build step giữ exit code; không đặt `continue-on-error: true` để che test failures.
-- `Inspect produced JAR` chạy khi prior steps success; upload vẫn chạy khi verify fail.
-- `always()` **không tạo file JAR/XML chưa tồn tại**, chỉ cố upload các files hiện có.
-- Tên artifact unique theo plugin version + run ID + attempt.
-- Upload artifact **không tự parse tests và không tự so hai JAR**. Job so sánh tự động cần download cả hai artifacts sau khi build, phân tích và áp policy riêng.
-- Major action tags có thể thay đổi; muốn pin immutable SHA cần sử dụng SHA thực do upstream/organization xác minh, không bịa.
-- Với GitHub Enterprise/self-hosted runner cũ, kiểm action/runtime compatibility.
-- PR job không có publish/signing/cloud production secrets; `contents: read` là baseline quyền tối thiểu.
+- Both matrix legs use the same source event ref and overridden plugin versions.
+- `fail-fast: false` keeps the remaining leg running if one leg FAILS.
+- The build step preserves its exit code; do not set `continue-on-error: true` to mask test failures.
+- `Inspect produced JAR` runs when prior steps succeed; upload still runs if verify fails.
+- `always()` **does not create missing JAR/XML files**; it only attempts to upload existing files.
+- Artifact names are unique by plugin version + run ID + attempt.
+- Uploading artifacts **does not automatically parse tests or compare the two JARs**. An automated comparison job must download both artifacts after the build, analyze them, and enforce its own policy.
+- Major action tags can move; to pin immutable SHAs, use real SHAs verified by upstream/organization—never fabricate them.
+- For older GitHub Enterprise/self-hosted runners, check action/runtime compatibility.
+- PR jobs hold no publish/signing/cloud production secrets; `contents: read` is the minimal baseline permission.
 
-Đây là matrix **đánh giá**, không phải release. Một candidate cuối sau commit version mới vào POM vẫn cần build không override ở required CI. Không chạy `mvn deploy` trong PR chỉ để đo ảnh hưởng plugin JAR.
+This is an **evaluation** matrix, not a release workflow. A final candidate after committing the new version into the POM still needs an override-free build in required CI. Never run `mvn deploy` in a PR just to measure JAR plugin impact.
 
-## 17. Quy trình phân loại khác biệt
+## 17. Difference Triage Workflow
 
-| Dấu hiệu | Ý nghĩa có thể | Quyết định ban đầu |
+| Indicator | Possible Meaning | Initial Decision |
 | --- | --- | --- |
-| SHA bằng nhau | JAR bytes bằng nhau. | Kiểm tests, POM ngoài JAR, consumers vẫn cần. |
-| SHA khác, entry names bằng | Metadata/entry bytes/ZIP compression khác. | Unpack và so per-entry. |
-| Chỉ manifest đổi | Plugin/JDK/Archiver metadata. | Review field có phải consumer contract không. |
-| Chỉ embedded POM đổi | Version property/source POM đổi. | Ghi metadata change, kiểm release instructions. |
-| Class bytes khác | Compiler/JDK/source/generator có thể khác. | Javap/API + kiểm toolchain. |
-| Resource bytes khác | Filtering/encoding/packaging có thể đổi. | Kiểm config, contract và runtime. |
-| Class/resource bị thiếu | Packaging regression. | Chặn nếu consumers cần. |
-| Source/Javadoc artifact thiếu | Plugin attach/phase/skip changed. | Chặn release contract nếu bắt buộc. |
-| Tests giảm từ 4 xuống 0 | Discovery hoặc skip behavior đổi. | Chặn, không gọi PASS. |
-| Build CI fail, local PASS | Toolchain/profile/repo/cache khác. | Ghi exact environment và tái hiện. |
-| Reproducibility chỉ fail ở one version | Plugin/version/toolchain nondeterminism. | Chẩn đoán same-version rebuild. |
-| Release signing khác | Signature timestamps/keys và artifact bytes. | Kiểm signing policy; không so signature vô bối cảnh. |
+| SHA identical | JAR bytes are identical. | Tests, external POM, and consumers still need checks. |
+| SHA differs, entry names match | Metadata/entry bytes/ZIP compression differ. | Unpack and compare per-entry. |
+| Only manifest changed | Plugin/JDK/Archiver metadata. | Review whether the field is a consumer contract. |
+| Only embedded POM changed | Version property/source POM changed. | Record metadata change, check release instructions. |
+| Class bytes differ | Compiler/JDK/source/generator may differ. | `javap`/API + check toolchain. |
+| Resource bytes differ | Filtering/encoding/packaging may have changed. | Check config, contract, and runtime. |
+| Missing class/resource | Packaging regression. | Block if consumers require it. |
+| Missing source/Javadoc artifact | Plugin attach/phase/skip changed. | Block release contract if required. |
+| Tests drop from 4 to 0 | Discovery or skip behavior changed. | Block, do not call PASS. |
+| CI build fails, local PASS | Toolchain/profile/repo/cache differs. | Record exact environment and reproduce. |
+| Reproducibility fails on one version | Plugin/version/toolchain nondeterminism. | Diagnose same-version rebuild. |
+| Release signing differs | Signature timestamps/keys and artifact bytes. | Check signing policy; don't compare signatures out of context. |
 
-Khi artifact khác, **không tắt Maven descriptor, manifest entries hoặc tests chỉ để hash khớp**. Những cách đó tự tạo thay đổi contract mới, có thể che regression.
+When artifacts differ, **never disable the Maven descriptor, manifest entries, or tests just to make hashes match**. Those workarounds create new contract changes that can hide regressions.
 
-## 18. Phương pháp đo hiệu năng có kiểm soát
+## 18. Controlled Performance Measurement
 
-Plugin upgrade đôi khi hứa build nhanh hơn, nhưng một lần chạy sau có cache ấm hơn chưa chứng minh gì.
+Plugin upgrades sometimes promise faster builds, but a single subsequent run with a warmer cache proves nothing.
 
-Để benchmark:
+To benchmark:
 
-- Giữ Git SHA, Maven/JDK, OS/CPU/memory và network gần tương đương.
-- Phân biệt warm/cold dependency caches, plugins chưa được download.
-- Lặp nhiều trials cho baseline/candidate, loại thông tin outlier có lý do.
-- So wall-clock duration, CPU/memory, test forks, download size, module timings.
-- Không đánh đổi build correctness/test counts lấy tốc độ.
-- Nếu baseline và candidate dùng `-T` khác, đang đo cả concurrency change; không quy hoàn toàn cho plugin.
-- Release/reproducibility có thể phụ thuộc nguồn timestamp, file ordering và archive compression; ghi các thông số này.
+- Keep Git SHA, Maven/JDK, OS/CPU/memory, and network roughly equivalent.
+- Distinguish warm/cold dependency caches and un-downloaded plugins.
+- Repeat multiple trials for baseline/candidate, excluding outliers with justification.
+- Compare wall-clock duration, CPU/memory, test forks, download sizes, and module timings.
+- Never trade build correctness/test counts for speed.
+- If baseline and candidate use different `-T`, you are also measuring a concurrency change; do not attribute it solely to the plugin.
+- Release/reproducibility can depend on timestamp sources, file ordering, and archive compression; record these parameters.
 
-Trên Linux:
+On Linux:
 
 ~~~bash
 /usr/bin/time -p mvn -B -ntp -Djar.plugin.version=3.3.0 clean verify
 /usr/bin/time -p mvn -B -ntp -Djar.plugin.version=3.4.2 clean verify
 ~~~
 
-`/usr/bin/time` không có ở mọi máy. Đây là phép đo thời gian, vẫn phải kiểm exit status và outputs. Không chạy vòng lặp chứa `deploy` hoặc thao tác ghi repository production.
+`/usr/bin/time` is not present on every machine. This measures duration; you must still check exit status and outputs. Never run benchmark loops containing `deploy` or operations that write to production repositories.
 
-## 19. Troubleshooting khi nâng plugin
+## 19. Troubleshooting Plugin Upgrades
 
-| Lỗi | Nguyên nhân thường gặp | Cách xác minh |
+| Error | Common Cause | How to Verify |
 | --- | --- | --- |
-| Maven vẫn dùng JAR Plugin cũ. | Property không áp dụng hoặc inherited version. | Build log và effective POM với cùng flags. |
-| `UnsupportedClassVersionError` | Plugin hoặc dependency yêu cầu JDK cao hơn. | Release docs/JDK đang chạy Maven. |
-| `No plugin found` | Prefix/GAV/pluginRepositories sai. | Dùng full coordinates, kiểm repository và metadata. |
-| `Could not resolve plugin` | Offline, proxy, rate limit, missing artifact. | Kiểm repo/settings và status; không chia sẻ credentials. |
-| JAR không được tạo. | Packaging khác, goal skip, build fail trước `package`. | Reactor summary/goal log. |
-| `ClassNotFoundException` chạy candidate. | Class thiếu hoặc runtime classpath sai. | `jar tf`/manifest/Java command. |
-| `java -jar` fail thiếu Main-Class. | Lab cố ý không cấu hình executable JAR. | Dùng `java -cp JAR Class`. |
-| `build.properties` mất. | Resources/packaging includes/excludes. | `jar tf` và unpack. |
-| Tests = 0. | Surefire naming/provider/skip. | `failIfNoTests` và XML. |
-| SHA khác qua A/B. | Byte differences thuộc nhiều loại. | So entries, manifest, unpack, javap. |
-| Hash khác trong hai runs cùng version. | Nondeterministic timestamp/env. | `outputTimestamp`, artifact compare, diffoscope. |
-| Candidate POM descriptor vẫn ghi old version. | CLI override không sửa POM source. | Commit property đích và rebuild không override. |
-| JAR khác dù .class giống. | Manifest/Maven metadata/ZIP bytes khác. | Unpack và archive inspection. |
-| Version nâng nhưng Failsafe IT không chạy. | Execution chưa bind hoặc chỉ `mvn test`. | Kiểm `verify`/Failsafe goals. |
-| Maven local và CI khác. | JDK/Maven/profile/OS/cache khác. | Ghi tool versions và exact flags. |
-| Multi-module artifacts thiếu. | Chỉ chạy `-pl` subset. | Full Reactor verify và inventory. |
-| Publishing thất bại sau verify. | Repository/signing/staging config khác. | Kiểm deploy stage trên môi trường được phép. |
-| PR reports bị upload chứa secrets. | Tests/plugins in stdout/exception. | Sanitization, giới hạn retention/access. |
-| Nhiều plugin cùng được nâng. | Không cô lập root cause. | Chia PR hoặc chạy incremental A/B. |
+| Maven still uses the old JAR Plugin. | Property not applied or inherited version. | Build log and effective POM with identical flags. |
+| `UnsupportedClassVersionError` | Plugin or dependency requires a higher JDK. | Release docs/JDK running Maven. |
+| `No plugin found` | Wrong prefix/GAV/`pluginRepositories`. | Use full coordinates, check repository and metadata. |
+| `Could not resolve plugin` | Offline, proxy, rate limit, missing artifact. | Check repo/settings and status; don't share credentials. |
+| JAR not created. | Different packaging, skipped goal, build failed before `package`. | Reactor summary/goal log. |
+| `ClassNotFoundException` running candidate. | Missing class or wrong runtime classpath. | `jar tf`/manifest/Java command. |
+| `java -jar` fails missing `Main-Class`. | Lab intentionally does not configure executable JAR. | Use `java -cp JAR Class`. |
+| `build.properties` missing. | Resources/packaging includes/excludes. | `jar tf` and unpack. |
+| Tests = 0. | Surefire naming/provider/skip. | `failIfNoTests` and XML. |
+| SHA differs across A/B. | Byte differences of several kinds. | Compare entries, manifest, unpack, `javap`. |
+| Hash differs across two runs of same version. | Nondeterministic timestamp/env. | `outputTimestamp`, `artifact:compare`, `diffoscope`. |
+| Candidate POM descriptor still records old version. | CLI override does not edit source POM. | Commit target property and rebuild without override. |
+| JAR differs though `.class` matches. | Manifest/Maven metadata/ZIP bytes differ. | Unpack and inspect archive. |
+| Version upgraded but Failsafe IT does not run. | Execution unbound or only `mvn test`. | Check `verify`/Failsafe goals. |
+| Local Maven and CI differ. | Different JDK/Maven/profile/OS/cache. | Record tool versions and exact flags. |
+| Multi-module artifacts missing. | Ran only `-pl` subset. | Full Reactor verify and inventory. |
+| Publishing fails after verify. | Different repository/signing/staging config. | Test deploy stage in an authorized environment. |
+| Uploaded PR reports contain secrets. | Tests/plugins print to stdout/exceptions. | Sanitization, restrict retention/access. |
+| Multiple plugins upgraded together. | Root cause not isolated. | Split PRs or run incremental A/B. |
 
-Nếu lỗi chập chờn, ghi fail frequency và điều kiện thay vì chỉ rerun đến khi build xanh. Nếu plugin là một build-time executable chưa tin cậy, không chạy A/B với quyền ký/publish chỉ để thu thêm logs.
+If failures are intermittent, record failure frequency and conditions instead of simply rerunning until green. If a plugin is an untrusted build-time executable, do not run A/B with signing/publish permissions just to collect more logs.
 
-## 20. Quyết định upgrade và rollback
+## 20. Upgrade Decision and Rollback
 
-**Chấp thuận** khi: plugin version mới thực sự được dùng; tests/quality gates PASS với số lượng hợp lệ; artifact inventory đúng; differences được giải thích và phê duyệt; API/consumer checks phù hợp; release staging và rollback sẵn sàng.
+**Approve** when: the new plugin version actually ran; tests/quality gates PASS with valid counts; artifact inventory is accurate; differences are explained and approved; API/consumer checks fit; and release staging and rollback are ready.
 
-**Chưa chấp thuận** khi: hash khác nhưng chưa phân tích entry; test counts thiếu; CI toolchain khác chưa hiểu; attached artifacts chưa kiểm; hoặc chỉ có log `BUILD SUCCESS` mà không biết goal/version.
+**Hold** when: hashes differ without entry-level analysis; test counts are missing; CI toolchain differences are unexplained; attached artifacts are unchecked; or you only have `BUILD SUCCESS` without knowing goal/version.
 
-**Chặn** khi: required tests FAIL/bị skip; class/resource/API bắt buộc mất; phiên bản plugin không tương thích JDK/Maven; artifact có lỗi bảo mật/provenance; release thiếu chữ ký; hoặc build script có destructive side effect.
+**Block** when: required tests FAIL/are skipped; required classes/resources/APIs are missing; plugin version is incompatible with JDK/Maven; artifacts have security/provenance errors; release lacks signatures; or build scripts have destructive side effects.
 
-Nếu cần rollback:
+If rollback is needed:
 
-1. Giữ revision POM/plugin version cũ và toolchain snapshot.
-2. Trước deploy, revert thay đổi và chạy clean verify lại.
-3. Nếu đã publish một release GAV bất biến, **không ghi đè artifact đó**: cần theo repository policy phát hành bản sửa mới.
-4. Kiểm signing/staging state và consumers đã lấy artifact.
-5. Lưu logs/hashes/diff và quyết định rollback.
-6. Có owner chịu trách nhiệm nâng phiên bản tiếp theo khi upstream sửa lỗi.
+1. Keep the old POM/plugin version revision and toolchain snapshot.
+2. Before deploying, revert the change and rerun `clean verify`.
+3. If an immutable release GAV has already been published, **do not overwrite that artifact**: follow repository policy to publish a new fix release.
+4. Check signing/staging state and consumers that already fetched the artifact.
+5. Save logs/hashes/diffs and the rollback decision.
+6. Assign an owner responsible for upgrading next once upstream fixes the issue.
 
-Không tự coi revert một property là đã hoàn nguyên mọi artifact production nếu release trước đã được phát hành.
+Do not assume reverting a property reverts all production artifacts if the previous release has already been published.
 
-## 21. Bài tập có đáp án
+## 21. Exercises with Answers
 
-### Bài A — thực hành A/B đầy đủ
+### Exercise A — Full A/B Practice
 
-Tạo 4 files trong mục 6, chạy baseline 3.3.0 rồi candidate 3.4.2 theo mục 7–8. Với mỗi run:
+Create the 4 files in Section 6, run baseline 3.3.0 then candidate 3.4.2 per Sections 7–8. For each run:
 
-- Ghi Maven/JDK versions, exit code, plugin goal log.
-- Kiểm 4 JUnit tests được chạy.
-- Copy main JAR và Surefire XML ra `evidence`.
-- So SHA-256, entries, manifest, extracted class/resource/POM.
-- Chạy Java từ JAR đã lưu, xác nhận stdout `Hello, Maven!`.
-- Chỉ khi mọi khác biệt có lời giải thích mới commit version đích.
-- Build lại không override, kiểm artifact cuối.
+- Record Maven/JDK versions, exit code, and plugin goal log.
+- Verify 4 JUnit tests ran.
+- Copy the main JAR and Surefire XML to `evidence`.
+- Compare SHA-256, entries, manifest, extracted class/resource/POM.
+- Run Java from the saved JAR and confirm stdout `Hello, Maven!`.
+- Only when all differences are explained, commit the target version.
+- Rebuild without override and verify the final artifact.
 
-**Đáp án định hướng:** báo cáo dựa trên **giá trị đo** từ environment thật; không giả định SHA giống hoặc khác. Nếu JAR khác chỉ vì metadata POM, phân loại metadata, không tuyên bố class regression.
+**Guided answer:** base the report on **measured values** from the real environment; do not assume SHAs match or differ. If the JAR differs only due to POM metadata, classify it as metadata rather than declaring a class regression.
 
-### Bài B — bytewise và semantic comparison
+### Exercise B — Bytewise vs Semantic Comparison
 
-Hai JAR có cùng entries và cùng Java classes nhưng MANIFEST khác `Created-By`. Có phải fail?
+Two JARs have identical entries and identical Java classes, yet `MANIFEST.MF` differs in `Created-By`. Must this fail?
 
-**Đáp án:** chưa chắc. Cần biết field đó có là contract/runtime dependency hay không, reproducibility policy và reports/consumers có đạt không. Nếu không ảnh hưởng và khác biệt được chấp thuận, upgrade có thể PASS dù hash khác.
+**Answer:** not necessarily. Determine whether that field is a contract/runtime dependency, check reproducibility policy, and verify reports/consumers pass. If unaffected and the difference is approved, the upgrade can PASS even though hashes differ.
 
-### Bài C — plugin và JDK cùng đổi
+### Exercise C — Plugin and JDK Changed Together
 
-Một PR nâng Compiler Plugin và JDK 17→21, đồng thời target `release=21`. Có thể quy bytecode khác cho Compiler Plugin không?
+A PR upgrades Compiler Plugin and JDK 17→21 while setting target `release=21`. Can bytecode differences be attributed to Compiler Plugin?
 
-**Đáp án:** không vì ít nhất ba biến. Thử plugin upgrade dưới same JDK/target khi có thể; sau đó kiểm migration JDK riêng. Bytecode target 21 không chạy trên Java 17.
+**Answer:** no, because at least three variables changed. Test the plugin upgrade under the same JDK/target whenever possible; then test the JDK migration separately. Bytecode target 21 will not run on Java 17.
 
-### Bài D — release artifacts
+### Exercise D — Release Artifacts
 
-Một reactor tạo 10 JAR, 10 sources.jar và 10 javadoc.jar. Sau plugin upgrade chỉ còn 10 JAR; full verify PASS.
+A reactor produces 10 JARs, 10 `sources.jar`, and 10 `javadoc.jar`. After a plugin upgrade, only 10 JARs remain; full `verify` PASSES.
 
-**Đáp án:** không được chấp thuận nếu release contract yêu cầu sources/Javadoc. Phải kiểm release profile và attach plugins; `verify` của config hiện tại có thể không kích hoạt các executions đó.
+**Answer:** do not approve if the release contract requires sources/Javadoc. Check the release profile and attach plugins; the current config's `verify` may not have activated those executions.
 
-### Bài E — phân biệt reproducibility
+### Exercise E — Distinguishing Reproducibility
 
-Baseline build hai lần A1/A2 có hashes khác nhau, candidate hai lần B1/B2 có hashes bằng nhau. A/B hashes khác.
+Baseline built twice (A1/A2) yields differing hashes, candidate built twice (B1/B2) yields matching hashes. A/B hashes differ.
 
-**Đáp án:** khả năng candidate đã sửa một nguồn nondeterminism, nhưng cần so từng entry và environments. **Khác biệt A/B không phải phép test định nghĩa reproducibility**; test đó là A1/A2, B1/B2 trong cùng instructions. Dùng outputTimestamp, artifact compare và diffoscope để tìm gốc.
+**Answer:** the candidate likely fixed a source of nondeterminism, though you must compare entry-by-entry and check environments. **An A/B difference is not the test defining reproducibility**; that test is A1/A2 and B1/B2 under identical instructions. Use `outputTimestamp`, `artifact:compare`, and `diffoscope` to find the root cause.
 
-## 22. Checklist trước khi merge PR nâng Maven plugin
+## 22. Checklist Before Merging a Maven Plugin Upgrade PR
 
-**Chuẩn bị**
+**Preparation**
 
-- [ ] Ghi full plugin GAV/version before/after và goals affected.
-- [ ] Kiểm release notes/min Maven/JDK/plugin dependencies.
-- [ ] Review parent/pluginManagement, CI active profiles, repositories.
-- [ ] Ghi commit SHA, working tree, versions, command và môi trường.
-- [ ] Lưu baseline JAR/report/log ở ngoài `target`.
-- [ ] Thay đúng một biến trong thí nghiệm A/B.
+- [ ] Record full before/after plugin GAV/version and affected goals.
+- [ ] Check release notes/min Maven/JDK/plugin dependencies.
+- [ ] Review parent/`pluginManagement`, CI active profiles, and repositories.
+- [ ] Record commit SHA, working tree, versions, command, and environment.
+- [ ] Save baseline JAR/report/log outside `target`.
+- [ ] Change exactly one variable in the A/B experiment.
 
-**Kiểm chứng**
+**Verification**
 
-- [ ] Cả hai runs có Maven exit code được ghi thật.
-- [ ] Goal/version trong logs đúng như thử nghiệm.
-- [ ] Unit/IT/coverage/analysis gates đã chạy đủ theo policy.
-- [ ] Test counts và failures/errors/skipped được so.
-- [ ] Main và attached artifact inventory đúng GAV/classifier/extension.
-- [ ] SHA-256 được tính từ bytes thật.
-- [ ] Entries, manifest, embedded POM, classes/resources được so.
-- [ ] Public API và consumer smoke/integration tests được chạy khi cần.
-- [ ] Những differences có giải thích và reviewer approval.
-- [ ] Có same-version reproducibility check nếu release yêu cầu.
+- [ ] Both runs have real Maven exit codes recorded.
+- [ ] Goal/version in logs match what was tested.
+- [ ] Unit/IT/coverage/analysis gates ran fully per policy.
+- [ ] Test counts and failures/errors/skipped compared.
+- [ ] Main and attached artifact inventory matches GAV/classifier/extension.
+- [ ] SHA-256 computed from real bytes.
+- [ ] Entries, manifest, embedded POM, and classes/resources compared.
+- [ ] Public API and consumer smoke/integration tests run when needed.
+- [ ] Differences have explanations and reviewer approval.
+- [ ] Same-version reproducibility check run if required by release policy.
 
 **Release**
 
-- [ ] Plugin version đích đã commit vào POM, build không CLI override.
-- [ ] Full Reactor/CI/staging profile được chạy theo scope.
-- [ ] PR build không được cấp publish/signing secrets.
-- [ ] Source/Javadoc/signatures/repository POM được kiểm nếu có.
-- [ ] Rollback/release immutability được xác nhận.
-- [ ] Không có skip flags hoặc suppressions che lỗi.
+- [ ] Target plugin version committed into POM; built without CLI overrides.
+- [ ] Full Reactor/CI/staging profile run per scope.
+- [ ] PR builds do not receive publish/signing secrets.
+- [ ] Source/Javadoc/signatures/repository POM checked if applicable.
+- [ ] Rollback/release immutability confirmed.
+- [ ] No skip flags or suppressions hiding failures.
 
-## 23. Tổng kết
+## 23. Summary
 
-**Upgrade Maven plugin thành công = kiểm đúng plugin + kiểm đúng build + kiểm đúng artifact + kiểm đúng consumer contract.**
+**Successful Maven plugin upgrade = verify the right plugin + verify the right build + verify the right artifact + verify the right consumer contract.**
 
 ~~~text
-Ghi source/toolchain + plugin GAV
+Record source/toolchain + plugin GAV
               │
               ▼
-Build trước nâng, lưu artifacts
+Build before upgrade, save artifacts
               │
               ▼
-Đổi đúng một plugin version
+Change exactly one plugin version
               │
               ▼
-Build sau nâng, lưu artifacts
+Build after upgrade, save artifacts
               │
               ▼
-So tests + hash + ZIP entries
+Compare tests + hash + ZIP entries
               │
               ▼
-So manifest + POM + class/resource + API
+Compare manifest + POM + class/resource + API
               │
               ▼
-Kiểm same-version reproducibility
+Verify same-version reproducibility
               │
               ▼
-Commit version mới, build không override
+Commit new version, build without override
               │
               ▼
 Full CI/staging + approval + rollback
 ~~~
 
-Ghi nhớ: **SHA khác chỉ cho biết bytes khác**, không tự là regression; **SHA giống không thay consumer tests**. Maven JAR có thể nhúng POM, nên nâng plugin trong source POM có thể tự làm JAR hash khác. `outputTimestamp` giúp giảm nhiễu, không chứng minh mọi plugin/tool tạo output reproducible. Luôn có before/after evidence và kiểm version thật sự trong Maven log trước khi tuyên bố đã nâng an toàn.
+Remember: **a different SHA only means different bytes**, not automatically a regression; **an identical SHA does not replace consumer tests**. A Maven JAR may embed the POM, so bumping a plugin in the source POM can itself change the JAR hash. `outputTimestamp` reduces noise and does not prove every plugin/tool produces reproducible output. Always keep before/after evidence and verify the actual version in Maven logs before declaring an upgrade safe.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - Apache Maven — Guide to Configuring Plug-ins: https://maven.apache.org/guides/mini/guide-configuring-plugins.html
 - Maven — Introduction to the Build Lifecycle: https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html

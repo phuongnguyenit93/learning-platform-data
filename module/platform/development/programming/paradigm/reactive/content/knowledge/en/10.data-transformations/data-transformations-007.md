@@ -1,29 +1,29 @@
-# Tách phần dữ liệu hợp lệ và biểu diễn lỗi xác thực
+# Separating Valid Data and Representing Validation Errors
 
-Trong module `REACTIVE_PROGRAMMING`, ta xây dựng các pipeline bất đồng bộ dựa trên hợp đồng Publisher–Subscriber và backpressure của Reactive Streams, đồng thời thực hành `Mono`, `Flux`, toán tử, scheduler, xử lý lỗi và kiểm thử trong hệ sinh thái Java. Khi một luồng chứa nhiều bản ghi đầu vào, không phải bản ghi nào cũng thỏa mãn quy tắc nghiệp vụ. Pipeline cần xác định bản ghi nào hợp lệ, bản ghi nào bị từ chối và lý do từ chối để hệ thống có thể tiếp tục xử lý dữ liệu tốt mà vẫn lưu lại thông tin cần sửa.
+In the `REACTIVE_PROGRAMMING` module, we build asynchronous pipelines based on the Publisher–Subscriber contract and Reactive Streams backpressure, while practicing `Mono`, `Flux`, operators, schedulers, error handling, and testing in the Java ecosystem. When a stream contains many input records, not every record satisfies business rules. A pipeline needs to determine which records are valid, which records are rejected, and why they were rejected so the system can continue processing good data while retaining details that need correction.
 
-Điểm cần phân biệt là **lỗi xác thực của một bản ghi** thường là kết quả nghiệp vụ của việc kiểm tra dữ liệu, còn **tín hiệu `onError`** biểu thị subscription đã thất bại và kết thúc. Nếu dùng `onError` cho mọi bản ghi sai, một lỗi xác thực có thể làm dừng toàn bộ luồng. Cách phù hợp thường là biểu diễn kết quả xác thực thành dữ liệu, rồi tách nhánh hợp lệ và không hợp lệ bằng các toán tử của Reactor.
+The distinction to make is that **a validation error on a record** is usually a business outcome of checking data, whereas **the `onError` signal** indicates that the subscription has failed and terminated. If `onError` is used for every invalid record, a single validation error can halt the entire stream. The appropriate approach is usually to represent validation outcomes as data, then separate valid and invalid branches using Reactor operators.
 
-## 1. Phân biệt lỗi xác thực và lỗi của pipeline
+## 1. Distinguishing Validation Errors from Pipeline Errors
 
-Giả sử hệ thống nhận một luồng yêu cầu tạo khách hàng. Mỗi yêu cầu cần có email đúng định dạng và tuổi nằm trong phạm vi cho phép. Có ba trường hợp khác nhau:
+Suppose a system receives a stream of customer creation requests. Each request must have a properly formatted email and an age within the allowed range. There are three distinct cases:
 
-- Bản ghi thiếu email hoặc tuổi không hợp lệ: dữ liệu đến được hệ thống nhưng không thỏa mãn quy tắc nghiệp vụ. Ta cần trả về lỗi xác thực gắn với bản ghi đó.
-- Dịch vụ kiểm tra bên ngoài không truy cập được hoặc cơ sở dữ liệu ngừng hoạt động: pipeline không thể thực hiện công việc. Đây là lỗi vận hành có thể được truyền bằng `onError`.
-- Bản ghi hợp lệ: tiếp tục sang bước lưu hoặc xử lý tiếp theo.
+- A record missing an email or having an invalid age: the data reached the system but violates business rules. We need to return validation errors tied to that record.
+- An external checking service is unreachable or the database goes down: the pipeline cannot perform its work. This is an operational error that can be propagated via `onError`.
+- A valid record: proceeds to the next step for persistence or further processing.
 
-| Tình huống | Cách biểu diễn phù hợp | Luồng có thể tiếp tục? |
+| Scenario | Appropriate Representation | Can the Stream Continue? |
 |---|---|---|
-| Một trường sai quy tắc | Kết quả xác thực không hợp lệ, chứa danh sách lỗi | Có, với các bản ghi khác |
-| Một bản ghi hợp lệ | Kết quả xác thực hợp lệ, chứa giá trị đã kiểm tra | Có |
-| Dịch vụ xác thực bị lỗi | `onError` hoặc một kiểu kết quả lỗi vận hành nếu nghiệp vụ yêu cầu cách ly từng bản ghi | Mặc định không, nếu lỗi không được phục hồi |
-| Lỗi lập trình không mong đợi | Để lỗi được truyền rõ ràng và xử lý ở ranh giới phù hợp | Thường kết thúc subscription |
+| A field violates a rule | Invalid validation result containing a list of issues | Yes, for other records |
+| A valid record | Valid validation result containing the verified value | Yes |
+| Validation service fails | `onError` or an operational-error result type if business rules require per-record isolation | Not by default, unless the error is recovered |
+| Unexpected programming bug | Let the error propagate clearly and handle it at an appropriate boundary | Usually terminates the subscription |
 
-Reactive Streams định nghĩa `onError` là tín hiệu kết thúc. Sau tín hiệu này, subscription không phát thêm `onNext` hoặc `onComplete`. Vì vậy, nếu cần thu thập nhiều lỗi xác thực trong cùng một batch, hãy coi chúng là phần dữ liệu của kết quả, thay vì biến từng lỗi thành tín hiệu kết thúc.
+Reactive Streams defines `onError` as a terminal signal. After this signal, the subscription emits no further `onNext` or `onComplete`. Therefore, if you need to collect multiple validation errors within the same batch, treat them as part of the result data rather than turning each error into a terminal signal.
 
-## 2. Biểu diễn kết quả xác thực thành dữ liệu
+## 2. Representing Validation Results as Data
 
-Một kết quả xác thực nên giữ lại đầu vào, giá trị được chấp nhận nếu hợp lệ và danh sách lỗi nếu không hợp lệ. Cách biểu diễn này cho phép downstream biết bản ghi nào bị từ chối và vì sao.
+A validation result should retain the input, the accepted value if valid, and the list of issues if invalid. This representation lets downstream know which record was rejected and why.
 
 ```java
 record ValidationIssue(
@@ -54,16 +54,16 @@ record ValidationResult<T>(
             T input,
             List<ValidationIssue> issues) {
         if (issues.isEmpty()) {
-            throw new IllegalArgumentException("Phải có ít nhất một lỗi xác thực");
+            throw new IllegalArgumentException("At least one validation issue is required");
         }
         return new ValidationResult<>(input, Optional.empty(), issues);
     }
 }
 ```
 
-`Optional<T>` giúp tránh dùng `null` để biểu diễn việc không có giá trị được chấp nhận. `issues` chứa mọi lỗi phát hiện trên bản ghi, không chỉ lỗi đầu tiên. Hàm `isValid()` dựa vào danh sách lỗi để xác định trạng thái. Trong ứng dụng thực tế, có thể bổ sung mã bản ghi, thời điểm kiểm tra, phiên bản quy tắc hoặc nguồn dữ liệu để hỗ trợ truy vết.
+`Optional<T>` avoids using `null` to represent the absence of an accepted value. `issues` contains every error detected on the record, not just the first one. The `isValid()` method determines status based on the issue list. In real applications, you can also include a record ID, validation timestamp, rule version, or data source for traceability.
 
-Ví dụ một bộ kiểm tra khách hàng:
+Example of a customer validator:
 
 ```java
 ValidationResult<Customer> validateCustomer(Customer customer) {
@@ -71,13 +71,13 @@ ValidationResult<Customer> validateCustomer(Customer customer) {
 
     if (customer.email() == null || !customer.email().contains("@")) {
         issues.add(new ValidationIssue(
-            "email", "EMAIL_INVALID", "Email không hợp lệ"
+            "email", "EMAIL_INVALID", "Invalid email"
         ));
     }
 
     if (customer.age() < 18) {
         issues.add(new ValidationIssue(
-            "age", "AGE_TOO_LOW", "Khách hàng phải từ 18 tuổi"
+            "age", "AGE_TOO_LOW", "Customer must be at least 18 years old"
         ));
     }
 
@@ -89,31 +89,31 @@ ValidationResult<Customer> validateCustomer(Customer customer) {
 }
 ```
 
-Đoạn kiểm tra có thể thu thập nhiều lỗi trên cùng một bản ghi. Quy tắc được thực hiện đồng bộ và không ném ngoại lệ cho trường hợp dữ liệu không hợp lệ. Nếu đầu vào vi phạm quy tắc, hàm trả về một `ValidationResult` mang các lỗi đó.
+The validation logic can collect multiple errors on the same record. Rules run synchronously and do not throw exceptions for invalid data. If the input violates rules, the function returns a `ValidationResult` carrying those errors.
 
-## 3. Xác thực từng phần tử trong `Flux`
+## 3. Validating Each Element in a `Flux`
 
-Khi có một `Flux<Customer>`, dùng `map` để biến mỗi bản ghi thành một kết quả xác thực:
+Given a `Flux<Customer>`, use `map` to turn each record into a validation result:
 
 ```java
 Flux<ValidationResult<Customer>> outcomes = customers
     .map(this::validateCustomer);
 ```
 
-Đây là phép biến đổi một-một: mỗi phần tử đầu vào tạo ra một `ValidationResult`. Bản ghi sai quy tắc vẫn tạo ra một phần tử đầu ra, vì lỗi xác thực đang được biểu diễn bằng dữ liệu. Do đó, một bản ghi không hợp lệ không làm kết thúc subscription và các bản ghi sau vẫn được kiểm tra.
+This is a one-to-one transformation: each input element produces one `ValidationResult`. An invalid record still produces an output element because validation errors are represented as data. Consequently, an invalid record does not terminate the subscription and subsequent records continue to be validated.
 
-Nếu dùng `filter` trực tiếp:
+If you use `filter` directly:
 
 ```java
 Flux<Customer> validCustomers = customers
     .filter(this::isValid);
 ```
 
-những bản ghi không hợp lệ bị loại bỏ mà không giữ lại lý do. Cách này chỉ phù hợp khi việc bỏ qua dữ liệu sai là chủ đích và không cần báo cáo lỗi. Nếu cần kiểm toán, trả lỗi cho người gửi hoặc cho phép sửa dữ liệu, hãy giữ kết quả xác thực trước khi tách nhánh.
+invalid records are discarded without keeping the reason. This approach is only appropriate when dropping bad data is intentional and no error reporting is needed. If auditing, returning errors to the sender, or allowing data correction is required, preserve the validation result before branching.
 
-## 4. Tách dữ liệu hợp lệ và không hợp lệ
+## 4. Separating Valid and Invalid Data
 
-Sau khi có `Flux<ValidationResult<T>>`, có thể tạo hai nhánh bằng `filter`:
+Once you have a `Flux<ValidationResult<T>>`, you can create two branches with `filter`:
 
 ```java
 Flux<Customer> validCustomers = outcomes
@@ -124,9 +124,9 @@ Flux<ValidationResult<Customer>> rejectedCustomers = outcomes
     .filter(result -> !result.isValid());
 ```
 
-Nhánh hợp lệ chỉ phát giá trị được chấp nhận; nhánh bị từ chối giữ cả bản ghi gốc và danh sách lỗi. Tuy nhiên, hai biến trên cùng tham chiếu đến Publisher `outcomes`. Nếu `outcomes` là nguồn lạnh, đăng ký độc lập vào hai nhánh có thể khiến quá trình xác thực upstream chạy hai lần. Với nguồn có side effect như gọi dịch vụ hoặc ghi log, điều này có thể gây kết quả khác nhau hoặc lặp công việc.
+The valid branch emits only accepted values; the rejected branch retains both the original record and the list of issues. However, both variables reference the same `outcomes` Publisher. If `outcomes` is a cold source, subscribing independently to the two branches can cause upstream validation to run twice. For sources with side effects such as service calls or logging, this can cause divergent results or duplicate work.
 
-Khi cần tiêu thụ đồng thời hai nhánh từ một lần chạy upstream, dùng `publish` với một hàm biến đổi để chia sẻ một subscription:
+When both branches must be consumed simultaneously from a single upstream execution, use `publish` with a transform function to share one subscription:
 
 ```java
 record ValidationReport<T>(
@@ -151,13 +151,13 @@ Mono<ValidationReport<Customer>> report = outcomes.publish(shared -> {
 });
 ```
 
-Hàm biến đổi của `publish` cho phép nhiều nhánh cùng tiêu thụ một nguồn upstream. `Mono.zip` đợi cả hai nhánh hoàn tất rồi ghép danh sách hợp lệ và danh sách bị từ chối thành một báo cáo. Cách này hữu ích với batch có kích thước vừa phải và khi cần trả về một kết quả tổng hợp.
+`publish`'s transform function allows multiple branches to consume a single upstream source together. `Mono.zip` waits for both branches to complete and combines the valid list and rejected list into a single report. This is useful for moderately sized batches when a single aggregated result must be returned.
 
-`collectList()` giữ tất cả phần tử của nhánh trong bộ nhớ cho đến khi nguồn hoàn tất. Không nên dùng cách tổng hợp này cho một luồng vô hạn hoặc batch quá lớn. Với luồng dài, hãy ghi từng kết quả vào kho dữ liệu, hàng đợi hoặc sink có giới hạn thay vì gom toàn bộ vào một danh sách.
+`collectList()` holds all elements of a branch in memory until the source completes. Do not use this aggregation approach on an infinite stream or an overly large batch. For long streams, write each result to a data store, queue, or bounded sink instead of collecting everything into a list.
 
-## 5. Lưu riêng hai nhánh trong một lần chạy
+## 5. Persisting Both Branches Separately in a Single Run
 
-Trong xử lý dữ liệu thực tế, thường cần lưu bản ghi hợp lệ vào kho chính và lưu bản ghi bị từ chối vào kho lỗi để người dùng có thể xem hoặc sửa. Có thể dùng cùng kỹ thuật chia sẻ nguồn:
+In real data processing, you often need to save valid records to a primary store and rejected records to an error store so users can inspect or fix them. You can use the same source-sharing technique:
 
 ```java
 Mono<Void> routeResults = outcomes.publish(shared -> Mono.when(
@@ -175,13 +175,13 @@ Mono<Void> routeResults = outcomes.publish(shared -> Mono.when(
 ));
 ```
 
-Ở đây, mỗi nhánh tiêu thụ các kết quả thuộc nhóm của nó. `concatMap` thực hiện thao tác lưu theo thứ tự và chỉ chuyển sang phần tử tiếp theo khi Publisher lưu trước đó hoàn tất. `Mono.when` đợi cả hai nhánh hoàn tất. `publish` chia sẻ một subscription upstream để không chạy xác thực hai lần.
+Here, each branch consumes the results belonging to its group. `concatMap` performs save operations sequentially and moves to the next element only after the previous save Publisher completes. `Mono.when` waits for both branches to complete. `publish` shares one upstream subscription so validation does not run twice.
 
-Nếu thứ tự giữa các nhánh có ý nghĩa nghiệp vụ, cần thiết kế thêm một bước điều phối hoặc ghi nhận trạng thái nhất quán. Hai nhánh được xử lý độc lập nên không có bảo đảm rằng bản ghi hợp lệ và bản ghi lỗi sẽ được lưu theo thứ tự xen kẽ ban đầu. Nếu cần thứ tự toàn cục, có thể lưu kết quả xác thực vào một kho trung gian theo sequence number rồi xử lý tuần tự.
+If ordering across branches has business significance, design an additional coordination step or record consistent state. The two branches are processed independently, so there is no guarantee that valid and invalid records will be persisted in their original interleaved order. If global ordering is required, you can persist validation results into an intermediate store with sequence numbers and then process sequentially.
 
-## 6. Xác thực bất đồng bộ
+## 6. Asynchronous Validation
 
-Một số quy tắc xác thực cần gọi dịch vụ bên ngoài, chẳng hạn kiểm tra mã khách hàng, xác nhận địa chỉ hoặc kiểm tra hạn mức. Khi đó, hàm xác thực có thể trả về `Mono<List<ValidationIssue>>` thay vì trả kết quả ngay lập tức.
+Some validation rules must call external services, such as checking a customer ID, verifying an address, or checking a quota. In that case, the validation function can return `Mono<List<ValidationIssue>>` instead of returning a result immediately.
 
 ```java
 Flux<ValidationResult<Customer>> outcomes = customers.flatMap(
@@ -193,13 +193,13 @@ Flux<ValidationResult<Customer>> outcomes = customers.flatMap(
 );
 ```
 
-Tham số `32` giới hạn số phép xác thực bất đồng bộ được chạy đồng thời qua `flatMap`. Điều này giúp tránh khởi chạy quá nhiều request cùng lúc. `flatMap` có thể phát kết quả theo thứ tự hoàn tất, không nhất thiết theo thứ tự đầu vào. Nếu cần giữ thứ tự đầu vào trong khi vẫn cho phép xử lý đồng thời có giới hạn, cân nhắc `flatMapSequential`; nếu cần tuần tự hoàn toàn, dùng `concatMap`.
+The `32` parameter caps the number of asynchronous validations running concurrently via `flatMap`. This avoids launching too many requests at once. `flatMap` may emit results in completion order, not necessarily input order. If you need to preserve input order while still allowing bounded concurrency, consider `flatMapSequential`; if strict sequentiality is needed, use `concatMap`.
 
-Lỗi nghiệp vụ do quy tắc phát hiện vẫn được trả về trong danh sách `issues`. Nếu dịch vụ xác thực không thể truy cập hoặc request thất bại, `ruleService.validate` có thể phát `onError`; theo mặc định, lỗi đó kết thúc pipeline. Nếu yêu cầu nghiệp vụ là cách ly lỗi vận hành theo từng bản ghi và tiếp tục với bản ghi khác, cần biểu diễn rõ trạng thái đó trong một kiểu kết quả riêng, ví dụ `ValidationServiceFailure`, cùng mã tương quan và chính sách retry. Không nên bắt mọi lỗi rồi biến thành “dữ liệu không hợp lệ”, vì lỗi vận hành không chứng minh bản ghi sai.
+Business errors detected by rules are still returned in the `issues` list. If the validation service is unreachable or a request fails, `ruleService.validate` may emit `onError`; by default, that error terminates the pipeline. If the business requirement is to isolate operational failures per record and continue with other records, represent that state explicitly in a separate result type—such as `ValidationServiceFailure`—along with a correlation ID and retry policy. Do not catch every error and turn it into "invalid data", because an operational failure does not prove the record is invalid.
 
-## 7. `handle` và giới hạn của việc lọc dữ liệu
+## 7. `handle` and the Limits of Filtering Data
 
-Toán tử `handle` cho phép phát không hoặc một tín hiệu đầu ra cho mỗi phần tử nguồn trong một callback đồng bộ. Nó có thể hữu ích cho việc lọc hoặc biến đổi có điều kiện:
+The `handle` operator lets you emit zero or one output signal per source element inside a synchronous callback. It can be useful for conditional filtering or transformation:
 
 ```java
 Flux<Customer> validCustomers = customers.handle((customer, sink) -> {
@@ -210,13 +210,13 @@ Flux<Customer> validCustomers = customers.handle((customer, sink) -> {
 });
 ```
 
-Ví dụ này chỉ phát khách hàng hợp lệ. Những bản ghi sai bị bỏ mà không tạo tín hiệu lỗi hay giữ danh sách lỗi. Nếu cần tách hai nhóm, `handle` một mình không tạo hai Publisher đầu ra; hãy phát `ValidationResult` làm dữ liệu trước rồi phân nhánh như các phần trên.
+This example emits only valid customers. Invalid records are dropped without emitting an error signal or retaining an issue list. If you need to separate the two groups, `handle` alone does not produce two output Publishers; emit `ValidationResult` as data first and then branch as shown above.
 
-Không nên dùng `onErrorContinue` như một cơ chế xác thực cho từng phần tử. Toán tử này xử lý một số lỗi phát sinh từ toán tử upstream trong những ngữ cảnh nhất định, nhưng hành vi phụ thuộc toán tử và nguồn. Nó không tự cung cấp cấu trúc dữ liệu để lưu bản ghi sai, mã lỗi hay nhiều lỗi của cùng một bản ghi. Kết quả xác thực rõ ràng giúp hợp đồng downstream dễ hiểu và dễ kiểm thử hơn.
+Do not use `onErrorContinue` as a per-element validation mechanism. That operator handles certain errors thrown by upstream operators in specific contexts, but its behavior depends on the operator and source. It does not itself provide a data structure for storing invalid records, error codes, or multiple errors for the same record. Explicit validation results make the downstream contract easier to understand and easier to test.
 
-## 8. Kiểm thử việc tách hai nhóm
+## 8. Testing Splitting into Two Groups
 
-Với một batch nhỏ, có thể kiểm tra cả số lượng và nội dung hai nhóm:
+For a small batch, you can verify both the counts and contents of the two groups:
 
 ```java
 Flux<Customer> customers = Flux.just(
@@ -239,24 +239,24 @@ StepVerifier.create(report)
     .verifyComplete();
 ```
 
-Kiểm thử này xác nhận bản ghi sai vẫn xuất hiện trong báo cáo cùng lý do cụ thể, trong khi các bản ghi hợp lệ vẫn được giữ lại. Ngoài ra, nên kiểm tra các trường hợp biên:
+This test confirms that the invalid record still appears in the report along with its specific reason, while valid records are retained. In addition, test boundary cases:
 
-- Tất cả bản ghi đều hợp lệ: danh sách `rejected` rỗng.
-- Tất cả bản ghi đều không hợp lệ: danh sách `accepted` rỗng.
-- Một bản ghi có nhiều lỗi: mọi lỗi đều được giữ trong `issues`.
-- Nguồn rỗng: báo cáo có hai danh sách rỗng và hoàn tất bình thường.
-- Dịch vụ xác thực bất đồng bộ lỗi: pipeline phát `onError` hoặc tạo kiểu lỗi vận hành riêng theo chính sách đã chọn.
-- Nguồn có side effect: xác nhận việc phân nhánh không khiến upstream chạy lặp ngoài ý muốn.
+- All records are valid: the `rejected` list is empty.
+- All records are invalid: the `accepted` list is empty.
+- A single record has multiple errors: all errors are preserved in `issues`.
+- Empty source: the report has two empty lists and completes normally.
+- Asynchronous validation service fails: the pipeline emits `onError` or produces a separate operational-error type according to the chosen policy.
+- Source has side effects: verify that branching does not cause upstream to run multiple times unexpectedly.
 
-## 9. Chọn cách biểu diễn phù hợp
+## 9. Choosing an Appropriate Representation
 
-| Nhu cầu | Cách làm phù hợp | Điều cần chú ý |
+| Requirement | Appropriate Approach | Things to Watch Out For |
 |---|---|---|
-| Chỉ cần bỏ qua bản ghi sai | `filter` hoặc `handle` | Không giữ lý do bị loại |
-| Cần biết bản ghi nào sai và vì sao | `ValidationResult<T>` | Biểu diễn lỗi xác thực như dữ liệu |
-| Cần trả báo cáo batch gồm hai danh sách | `publish` kết hợp `collectList` và `zip` | Chỉ phù hợp khi batch có giới hạn bộ nhớ |
-| Cần lưu hợp lệ và lỗi vào hai kho | `publish` kết hợp hai nhánh tiêu thụ | Xác định thứ tự, tính nhất quán và backpressure |
-| Xác thực cần gọi dịch vụ bất đồng bộ | `flatMap` với concurrency giới hạn | Phân biệt lỗi quy tắc với lỗi vận hành |
-| Một lỗi vận hành của một bản ghi không được làm dừng batch | Kiểu kết quả có nhánh lỗi vận hành riêng | Không ngụy trang lỗi hệ thống thành lỗi dữ liệu |
+| Only need to skip invalid records | `filter` or `handle` | Does not retain the rejection reason |
+| Need to know which records failed and why | `ValidationResult<T>` | Represent validation errors as data |
+| Need to return a batch report with two lists | `publish` combined with `collectList` and `zip` | Only suitable when batch fits in memory limits |
+| Need to persist valid and invalid records to two stores | `publish` combined with two consuming branches | Define ordering, consistency, and backpressure |
+| Validation requires calling an asynchronous service | `flatMap` with bounded concurrency | Distinguish rule violations from operational failures |
+| An operational failure on one record must not stop the batch | Result type with a dedicated operational-error branch | Do not disguise system errors as data errors |
 
-Khi thiết kế pipeline, hãy giữ ranh giới rõ ràng: **dữ liệu không hợp lệ là một kết quả xác thực có cấu trúc; lỗi khiến pipeline không thể tiếp tục là một tín hiệu lỗi reactive**. Tách hai khái niệm này giúp luồng tiếp tục xử lý các bản ghi tốt, lưu lại đầy đủ lý do từ chối và giữ cho hành vi lỗi của hệ thống dễ dự đoán.
+When designing a pipeline, keep a clear boundary: **invalid data is a structured validation result; an error that prevents the pipeline from continuing is a reactive error signal**. Separating these two concepts lets the stream continue processing good records, preserves full rejection reasons, and keeps the system's error behavior predictable.

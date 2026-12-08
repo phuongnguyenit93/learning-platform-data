@@ -1,12 +1,12 @@
-# DSL độc lập
+# Independent DSL
 
-## 1. Khái niệm DSL độc lập
+## 1. Concept of an Independent DSL
 
-Ngôn ngữ miền chuyên biệt (Domain-Specific Language — DSL) được thiết kế để biểu đạt các khái niệm và thao tác trong một miền vấn đề có ranh giới xác định. Có nhiều cách xây dựng DSL. Một cách là tận dụng cú pháp và cơ chế của ngôn ngữ lập trình chủ; cách khác là định nghĩa một ngôn ngữ có cú pháp riêng, được phân tích và xử lý bởi bộ công cụ dành cho ngôn ngữ đó.
+A Domain-Specific Language (DSL) is designed to express concepts and operations within a bounded problem domain. There are multiple ways to build a DSL. One approach leverages the syntax and mechanisms of a host programming language; another defines a language with its own syntax, parsed and processed by tooling dedicated to that language.
 
-Trong phạm vi phân biệt DSL nội bộ và DSL bên ngoài, **DSL độc lập** thường chỉ **DSL bên ngoài (external DSL)**: ngôn ngữ có cách viết, quy tắc cú pháp và cách diễn giải riêng, tách khỏi cú pháp của một ngôn ngữ lập trình chủ. Người dùng viết mô tả bằng ngôn ngữ này trong tệp hoặc môi trường chuyên biệt; một parser và các thành phần xử lý của DSL sẽ đọc, kiểm tra rồi chuyển mô tả thành kết quả.
+Within the scope of distinguishing internal and external DSLs, an **independent DSL** generally refers to an **external DSL**: a language with its own writing style, syntactic rules, and interpretation rules, separated from the syntax of a host programming language. Users write descriptions in this language inside a file or specialized environment; a DSL parser and processing components read, validate, and then turn those descriptions into results.
 
-Ví dụ, một nhóm có thể tạo DSL để khai báo pipeline xử lý dữ liệu:
+For example, a team can create a DSL to declare data processing pipelines:
 
 ```text
 pipeline "customer-revenue" {
@@ -18,32 +18,32 @@ pipeline "customer-revenue" {
 }
 ```
 
-Đoạn mã trên là cú pháp giả định để minh họa, không phải cú pháp của một công cụ có sẵn. Người viết không cần đặt các biểu thức này bên trong Java, Kotlin hay Python. Một công cụ riêng có thể đọc tệp, phân tích cấu trúc, kiểm tra tên trường và kiểu dữ liệu, rồi tạo kế hoạch thực thi pipeline.
+The snippet above is hypothetical syntax for illustration, not the syntax of an existing tool. Authors do not need to place these expressions inside Java, Kotlin, or Python. A dedicated tool can read the file, parse the structure, check field names and data types, and build a pipeline execution plan.
 
-Từ “độc lập” ở đây nói đến **sự độc lập về cú pháp và mô hình ngôn ngữ đối với ngôn ngữ chủ**. Nó không có nghĩa DSL nhất thiết phải là một chương trình thực thi độc lập, không phụ thuộc thư viện hoặc không tích hợp với ứng dụng khác. Một DSL bên ngoài vẫn có thể được triển khai bằng Java, dùng thư viện Java và chạy bên trong một ứng dụng Java. Điều quan trọng là người sử dụng DSL viết theo ngữ pháp riêng của DSL thay vì viết các biểu thức theo ngữ pháp của Java.
+Here, “independent” refers to **independence in syntax and language model from a host language**. It does not mean the DSL must be a standalone executable program, free of library dependencies, or unintegrated with other applications. An external DSL can still be implemented in Java, use Java libraries, and run inside a Java application. What matters is that DSL users write in the DSL's own grammar rather than writing expressions in Java's grammar.
 
-## 2. Đặc điểm nhận biết
+## 2. Identifying Characteristics
 
-Một DSL độc lập thường có các đặc điểm sau:
+An independent DSL typically has the following characteristics:
 
-1. **Có cú pháp riêng.** Ngôn ngữ định nghĩa các từ khóa, toán tử, dấu phân cách, quy tắc đặt tên và cách tổ chức câu lệnh.
-2. **Có ngữ pháp có thể mô tả.** Cấu trúc hợp lệ có thể được đặc tả bằng EBNF, PEG hoặc một hình thức ngữ pháp khác.
-3. **Có bộ phân tích riêng.** Công cụ đọc văn bản DSL và xây dựng cấu trúc cú pháp như AST (Abstract Syntax Tree).
-4. **Có ngữ nghĩa thuộc miền.** Các cấu trúc cú pháp được diễn giải theo khái niệm, quy tắc và ràng buộc của miền.
-5. **Có công cụ xử lý riêng.** Tùy mục tiêu, công cụ có thể kiểm tra, diễn giải, sinh mã, tạo cấu hình hoặc lập kế hoạch thực thi.
-6. **Có thể được dùng từ nhiều môi trường.** Vì không gắn cú pháp với một ngôn ngữ chủ cụ thể, nhiều ứng dụng hoặc nhóm công nghệ có thể trao đổi cùng một định dạng DSL nếu cùng tuân theo đặc tả.
+1. **Has its own syntax.** The language defines keywords, operators, delimiters, naming rules, and statement organization.
+2. **Has a describable grammar.** Valid structures can be specified using EBNF, PEG, or another grammar formalism.
+3. **Has its own parser.** A tool reads DSL text and builds a syntactic structure such as an AST (Abstract Syntax Tree).
+4. **Has domain semantics.** Syntactic constructs are interpreted according to domain concepts, rules, and constraints.
+5. **Has dedicated processing tools.** Depending on the goal, tools can validate, interpret, generate code, produce configuration, or create execution plans.
+6. **Can be used from multiple environments.** Because syntax is not tied to a specific host language, multiple applications or technology stacks can exchange the same DSL format if they follow the specification.
 
-Không phải DSL độc lập nào cũng cần một trình biên dịch đầy đủ. Một DSL nhỏ có thể được xử lý bằng parser đơn giản và bộ thông dịch. DSL lớn hơn có thể cần hệ thống kiểu, mô hình trung gian, tối ưu hóa, sinh mã, runtime và công cụ phát triển.
+Not every independent DSL needs a full compiler. A small DSL can be processed with a simple parser and an interpreter. A larger DSL may need a type system, intermediate model, optimization, code generation, runtime, and development tools.
 
-## 3. DSL độc lập trong nhóm DSL nội bộ và bên ngoài
+## 3. Independent DSLs Within Internal and External DSLs
 
-Hai hướng phổ biến là DSL nội bộ (internal hoặc embedded DSL) và DSL bên ngoài (external DSL). Chúng cùng phục vụ một miền nhưng khác nhau ở cách người dùng biểu đạt và cách công cụ xử lý.
+The two common directions are internal (or embedded) DSLs and external DSLs. They both serve a domain but differ in how users express intent and how tools process it.
 
-### 3.1. DSL nội bộ
+### 3.1. Internal DSL
 
-DSL nội bộ được xây dựng bên trong một ngôn ngữ chủ. Nó tận dụng cú pháp, hệ thống kiểu, hàm, đối tượng, biểu thức và công cụ của ngôn ngữ chủ để tạo ra cách diễn đạt gần với miền.
+An internal DSL is built inside a host language. It leverages the host language's syntax, type system, functions, objects, expressions, and tooling to create expressions close to the domain.
 
-Ví dụ giả định bằng Java:
+Hypothetical example in Java:
 
 ```java
 Pipeline pipeline = pipeline("customer-revenue")
@@ -54,11 +54,11 @@ Pipeline pipeline = pipeline("customer-revenue")
     .output("customer-revenue.csv");
 ```
 
-Đoạn mã này vẫn phải tuân theo cú pháp Java. Các hàm như `pipeline`, `field`, `sum` là API do thư viện cung cấp. Trình biên dịch Java xử lý cú pháp tổng thể; thư viện DSL cung cấp ý nghĩa miền.
+This snippet must still follow Java syntax. Functions such as `pipeline`, `field`, and `sum` are APIs provided by a library. The Java compiler handles overall syntax; the DSL library provides domain meaning.
 
-### 3.2. DSL độc lập hoặc DSL bên ngoài
+### 3.2. Independent or External DSL
 
-DSL độc lập có cú pháp tách khỏi ngôn ngữ chủ:
+An independent DSL has syntax separated from the host language:
 
 ```text
 pipeline "customer-revenue" {
@@ -70,30 +70,30 @@ pipeline "customer-revenue" {
 }
 ```
 
-Đoạn mã này không phải mã Java hợp lệ. Công cụ DSL cần lexer/parser hoặc một thư viện phân tích phù hợp để đọc cấu trúc riêng. Sau khi phân tích, ứng dụng có thể chuyển AST thành mô hình thực thi nội bộ.
+This snippet is not valid Java code. The DSL tool needs a lexer/parser or a suitable parsing library to read the dedicated structure. After parsing, the application can convert the AST into an internal execution model.
 
-### 3.3. Bảng so sánh
+### 3.3. Comparison Table
 
-| Tiêu chí | DSL nội bộ | DSL độc lập / bên ngoài |
+| Criterion | Internal DSL | Independent / External DSL |
 |---|---|---|
-| Cú pháp | Dựa trên cú pháp ngôn ngữ chủ | Có ngữ pháp và cách viết riêng |
-| Parser | Thường dùng parser của ngôn ngữ chủ | Cần parser riêng hoặc parser cho định dạng đã chọn |
-| Hệ thống kiểu | Có thể tận dụng kiểu của ngôn ngữ chủ | Có thể định nghĩa kiểu riêng hoặc ánh xạ sang kiểu nền |
-| Công cụ IDE | Thường được hưởng hỗ trợ của ngôn ngữ chủ | Có thể cần formatter, syntax highlighting, autocomplete và language server riêng |
-| Khả năng biểu đạt | Bị giới hạn phần nào bởi cú pháp chủ | Có thể thiết kế cú pháp sát với miền hơn |
-| Tích hợp với mã ứng dụng | Thường trực tiếp và thuận tiện | Cần giao tiếp qua parser, API, mô hình trung gian hoặc tệp |
-| Người sử dụng | Thường cần biết ngôn ngữ chủ | Có thể hướng đến chuyên gia miền không dùng ngôn ngữ chủ |
-| Chi phí ban đầu | Có thể thấp nếu API và ngôn ngữ chủ đã phù hợp | Thường cao hơn do phải xây dựng và duy trì công cụ ngôn ngữ |
-| Tính di động | Có thể phụ thuộc ngôn ngữ và runtime chủ | Định dạng có thể được nhiều nền tảng xử lý nếu có triển khai tương thích |
+| Syntax | Based on host language syntax | Has its own grammar and writing style |
+| Parser | Usually uses the host language's parser | Needs a custom parser or a parser for the chosen format |
+| Type system | Can leverage host language types | Can define its own types or map to platform types |
+| IDE tooling | Usually benefits from host language support | May need its own formatter, syntax highlighting, autocomplete, and language server |
+| Expressive capability | Partially constrained by host syntax | Can design syntax closer to the domain |
+| Integration with application code | Usually direct and convenient | Needs communication via parser, API, intermediate model, or files |
+| Users | Usually need to know the host language | Can target domain experts who do not use the host language |
+| Initial cost | Can be low if APIs and host language are already suitable | Usually higher due to building and maintaining language tooling |
+| Portability | May depend on the host language and runtime | Format can be processed by multiple platforms if compatible implementations exist |
 
-Không có lựa chọn luôn tốt hơn. DSL độc lập phù hợp khi lợi ích của cú pháp riêng, khả năng sử dụng bởi nhiều nhóm hoặc yêu cầu kiểm soát ngôn ngữ đủ lớn để bù cho chi phí xây dựng công cụ. DSL nội bộ phù hợp khi người dùng đã quen ngôn ngữ chủ, việc tích hợp với mã nguồn quan trọng và API có thể diễn đạt miền rõ ràng.
+Neither option is always better. An independent DSL is appropriate when the benefits of dedicated syntax, multi-team usability, or language control requirements are large enough to offset the cost of building tooling. An internal DSL is appropriate when users already know the host language, integration with source code is important, and APIs can express the domain clearly.
 
-## 4. Kiến trúc tổng quát của một DSL độc lập
+## 4. General Architecture of an Independent DSL
 
-Một công cụ xử lý DSL độc lập thường gồm nhiều giai đoạn. Không phải dự án nào cũng cần tất cả thành phần, nhưng việc tách trách nhiệm giúp ngôn ngữ dễ hiểu, kiểm thử và mở rộng.
+An independent DSL processor typically consists of multiple stages. Not every project needs every component, but separating responsibilities makes the language easier to understand, test, and extend.
 
 ```text
-Tệp DSL
+DSL file
    |
    v
 Lexer / Tokenizer
@@ -102,13 +102,13 @@ Lexer / Tokenizer
 Parser
    |
    v
-AST (cây cú pháp trừu tượng)
+AST (Abstract Syntax Tree)
    |
    v
-Phân tích ngữ nghĩa và kiểm tra ràng buộc
+Semantic analysis and constraint checking
    |
    v
-Mô hình trung gian (IR) hoặc kế hoạch thực thi
+Intermediate Representation (IR) or execution plan
    |
    +--------------------+
    |                    |
@@ -116,29 +116,29 @@ Mô hình trung gian (IR) hoặc kế hoạch thực thi
 Interpreter          Code Generator
    |                    |
    v                    v
-Runtime / Engine     Mã nguồn hoặc cấu hình đích
+Runtime / Engine     Target source code or configuration
    |                    |
    +---------+----------+
              |
              v
-       Kết quả / Báo lỗi
+       Results / Error reporting
 ```
 
-### 4.1. Tệp nguồn DSL
+### 4.1. DSL Source File
 
-Đây là nội dung do người dùng viết, thường được lưu với phần mở rộng riêng như `.pipe`, `.query`, `.flow` hoặc một phần mở rộng do dự án quy định. Phần mở rộng chỉ giúp nhận diện tệp; nó không tự định nghĩa cú pháp hay ngữ nghĩa.
+This is the content written by users, usually saved with a dedicated extension such as `.pipe`, `.query`, `.flow`, or a project-defined extension. The file extension only helps identify the file; it does not by itself define syntax or semantics.
 
-Tệp nguồn có thể chứa một khai báo, nhiều khai báo, chú thích, tham chiếu đến tài nguyên hoặc các chỉ thị import. Quy tắc mã hóa ký tự, quy ước xuống dòng và cách xử lý tệp bao gồm cũng cần được xác định.
+A source file can contain one declaration, multiple declarations, comments, references to resources, or import directives. Character encoding rules, line-ending conventions, and how included files are handled must also be specified.
 
-### 4.2. Lexer hoặc tokenizer
+### 4.2. Lexer or Tokenizer
 
-Lexer đọc chuỗi ký tự và gom chúng thành các token có ý nghĩa từ vựng. Ví dụ:
+The lexer reads character sequences and groups them into lexically meaningful tokens. For example:
 
 ```text
 filter status == "PAID"
 ```
 
-Có thể được tách thành các token:
+Can be split into tokens:
 
 ```text
 FILTER_KEYWORD
@@ -147,73 +147,73 @@ EQUAL_EQUAL
 STRING("PAID")
 ```
 
-Lexer thường nhận diện từ khóa, tên định danh, số, chuỗi, toán tử, dấu ngoặc và chú thích. Nó cũng cần ghi nhận vị trí dòng/cột để parser và các giai đoạn sau có thể báo lỗi chính xác.
+Lexers typically recognize keywords, identifiers, numbers, strings, operators, delimiters/parentheses, and comments. They also need to record line/column positions so the parser and subsequent stages can report errors accurately.
 
 ### 4.3. Parser
 
-Parser nhận chuỗi token và kiểm tra chúng có tuân theo ngữ pháp hay không. Nếu hợp lệ, parser tạo cây cú pháp. Nếu không, nó phát hiện vị trí sai và có thể cố gắng phục hồi để tiếp tục báo thêm lỗi.
+The parser receives the token stream and verifies whether it conforms to the grammar. If valid, the parser creates a syntax tree. If not, it detects the error location and may attempt recovery to continue reporting additional errors.
 
-Ví dụ, nếu ngữ pháp yêu cầu `filter` theo sau bởi một biểu thức nhưng tệp chỉ có:
+For example, if the grammar requires `filter` to be followed by an expression, yet the file only has:
 
 ```text
 filter
 ```
 
-parser có thể báo thiếu biểu thức sau từ khóa `filter`.
+the parser can report a missing expression after the `filter` keyword.
 
-### 4.4. AST — cây cú pháp trừu tượng
+### 4.4. AST — Abstract Syntax Tree
 
-AST thể hiện cấu trúc có ý nghĩa của chương trình, bỏ qua nhiều chi tiết trình bày như khoảng trắng hoặc chú thích. Với ví dụ pipeline, AST có thể gồm một nút `Pipeline` chứa nút `Source`, `Filter`, `GroupBy`, `Aggregate` và `Output`.
+The AST represents the meaningful structure of the program, omitting many formatting details such as whitespace or comments. For the pipeline example, the AST might consist of a `Pipeline` node containing `Source`, `Filter`, `GroupBy`, `Aggregate`, and `Output` nodes.
 
-AST giúp các giai đoạn sau làm việc với cấu trúc rõ ràng thay vì phải thao tác trực tiếp trên chuỗi ký tự. Nó cũng tạo điều kiện kiểm thử parser độc lập với runtime.
+The AST allows downstream stages to work with a clear structure instead of manipulating raw character strings directly. It also makes it possible to test the parser independently of the runtime.
 
-### 4.5. Phân tích ngữ nghĩa
+### 4.5. Semantic Analysis
 
-Parser chỉ xác nhận cấu trúc phù hợp với ngữ pháp. Một chương trình có thể đúng cú pháp nhưng sai ý nghĩa miền. Ví dụ:
+The parser only confirms that the structure matches the grammar. A program can be syntactically valid yet wrong in domain meaning. For example:
 
 ```text
 aggregate total = sum(status)
 ```
 
-Biểu thức này có thể đúng ngữ pháp, nhưng nếu `status` là chuỗi thì hàm `sum` không phù hợp. Bộ phân tích ngữ nghĩa cần kiểm tra tên trường, kiểu dữ liệu, phạm vi tham chiếu, số lượng đối số và các quy tắc miền.
+This expression may be syntactically valid, but if `status` is a string then the `sum` function is inappropriate. The semantic analyzer must check field names, data types, reference scopes, argument counts, and domain rules.
 
-### 4.6. Mô hình trung gian và kế hoạch thực thi
+### 4.6. Intermediate Model and Execution Plan
 
-IR (Intermediate Representation) là biểu diễn trung gian giữa cú pháp người dùng và cách thực thi. IR có thể chuẩn hóa các cấu trúc cú pháp khác nhau về cùng một mô hình, làm đơn giản việc tối ưu hóa, sinh mã hoặc thực thi.
+An IR (Intermediate Representation) is an intermediate representation between user syntax and execution method. An IR can normalize different syntactic constructs into a single model, simplifying optimization, code generation, or execution.
 
-Ví dụ, một biểu thức `filter status == "PAID"` có thể được chuyển thành nút IR gồm phép so sánh bằng, tham chiếu trường `status` và hằng chuỗi `PAID`.
+For example, an expression `filter status == "PAID"` can be turned into an IR node consisting of an equality comparison, a reference to the `status` field, and the string constant `PAID`.
 
-### 4.7. Interpreter, compiler và runtime
+### 4.7. Interpreter, Compiler, and Runtime
 
-- **Interpreter (bộ thông dịch):** đọc AST hoặc IR và thực hiện các thao tác trực tiếp.
-- **Compiler (bộ biên dịch):** chuyển DSL thành dạng đích khác, chẳng hạn mã Java, SQL hoặc cấu hình cho một engine.
-- **Runtime (môi trường thực thi):** cung cấp các dịch vụ cần thiết khi chương trình DSL chạy, như đọc dữ liệu, quản lý tài nguyên, gọi hàm miền và báo lỗi.
+- **Interpreter:** reads the AST or IR and performs operations directly.
+- **Compiler:** translates the DSL into another target form, such as Java code, SQL, or configuration for an engine.
+- **Runtime:** provides the services required when the DSL program runs, such as reading data, managing resources, invoking domain functions, and reporting errors.
 
-Một DSL có thể vừa hỗ trợ thông dịch vừa hỗ trợ sinh mã. Việc lựa chọn phụ thuộc yêu cầu hiệu năng, khả năng gỡ lỗi, môi trường triển khai và độ phức tạp của miền.
+A DSL can support both interpretation and code generation. The choice depends on performance requirements, debuggability, deployment environment, and domain complexity.
 
-## 5. Thiết kế cú pháp riêng
+## 5. Designing Custom Syntax
 
-Khi có cú pháp riêng, nhóm thiết kế cần xác định cách người dùng viết các khái niệm miền. Cú pháp cần dễ đọc, nhất quán, có thể phân tích và đủ linh hoạt cho các trường hợp trọng tâm.
+With custom syntax, the design team must determine how users write domain concepts. Syntax should be readable, consistent, parsable, and flexible enough for core use cases.
 
-### 5.1. Từ khóa, định danh và literal
+### 5.1. Keywords, Identifiers, and Literals
 
-Một DSL thường có các nhóm thành phần từ vựng:
+A DSL typically has the following groups of lexical elements:
 
-| Nhóm | Vai trò | Ví dụ |
+| Group | Role | Example |
 |---|---|---|
-| Từ khóa | Chỉ thị hoặc cấu trúc có ý nghĩa cố định | `pipeline`, `source`, `filter`, `output` |
-| Định danh | Tên do người dùng đặt hoặc tham chiếu | `customer_id`, `total_amount` |
-| Chuỗi | Giá trị văn bản | `"orders.csv"`, `"PAID"` |
-| Số | Giá trị số | `10`, `3.14` |
-| Toán tử | Biểu diễn phép so sánh hoặc tính toán | `==`, `!=`, `>=`, `+` |
-| Dấu phân cách | Xác định ranh giới cấu trúc | `{`, `}`, `(`, `)`, `,` |
-| Chú thích | Ghi chú không tham gia thực thi | `# dữ liệu đơn hàng` |
+| Keywords | Directives or constructs with fixed meaning | `pipeline`, `source`, `filter`, `output` |
+| Identifiers | User-defined names or references | `customer_id`, `total_amount` |
+| Strings | Text values | `"orders.csv"`, `"PAID"` |
+| Numbers | Numeric values | `10`, `3.14` |
+| Operators | Represent comparisons or calculations | `==`, `!=`, `>=`, `+` |
+| Delimiters | Define structural boundaries | `{`, `}`, `(`, `)`, `,` |
+| Comments | Notes that do not participate in execution | `# order data` |
 
-Quy tắc đặt tên cần được định nghĩa rõ: định danh có phân biệt hoa thường không, có hỗ trợ Unicode không, từ khóa có được dùng làm tên biến không và chuỗi được escape như thế nào.
+Naming rules must be clearly defined: are identifiers case-sensitive, is Unicode supported, can keywords be used as variable names, and how are strings escaped.
 
-### 5.2. Ngữ pháp hình thức
+### 5.2. Formal Grammar
 
-Ngữ pháp mô tả cấu trúc câu lệnh hợp lệ. Một phần ngữ pháp đơn giản cho ví dụ pipeline có thể viết bằng EBNF:
+The grammar describes valid statement structures. Part of a simple grammar for the pipeline example can be written in EBNF:
 
 ```ebnf
 pipeline      = "pipeline", string, "{", statement, { statement }, "}" ;
@@ -234,99 +234,99 @@ comparison_operator = "==" | "!=" | ">" | "<" | ">=" | "<=" ;
 literal       = string | number | "true" | "false" | "null" ;
 ```
 
-Đây chỉ là ngữ pháp minh họa cho một tập con nhỏ. Ngữ pháp thực tế cần quy định thêm cách viết chuỗi, biểu thức lồng nhau, chú thích, dấu chấm phẩy, thứ tự khai báo và các trường hợp lỗi.
+This is only an illustrative grammar for a small subset. A real grammar must also specify string syntax, nested expressions, comments, semicolons, declaration ordering, and error cases.
 
-### 5.3. Độ ưu tiên và tính kết hợp của toán tử
+### 5.3. Operator Precedence and Associativity
 
-Nếu DSL hỗ trợ biểu thức như:
+If the DSL supports expressions such as:
 
 ```text
 amount > 100 and status == "PAID" or priority == "HIGH"
 ```
 
-phải xác định `and` và `or` được đánh giá theo thứ tự nào. Nếu không, người dùng có thể hiểu khác với parser. Có thể quy định `and` có độ ưu tiên cao hơn `or`, hoặc yêu cầu ngoặc để làm rõ:
+it must define the evaluation order of `and` and `or`. Otherwise, users may interpret it differently from the parser. You can specify that `and` has higher precedence than `or`, or require parentheses for clarity:
 
 ```text
 (amount > 100 and status == "PAID") or priority == "HIGH"
 ```
 
-Quy tắc ưu tiên, kết hợp trái/phải và cách xử lý biểu thức đơn nguyên cần được ghi trong đặc tả ngôn ngữ và có kiểm thử tương ứng.
+Precedence rules, left/right associativity, and unary expression handling must be documented in the language specification and covered by corresponding tests.
 
-### 5.4. Cú pháp nên phản ánh miền
+### 5.4. Syntax Should Reflect the Domain
 
-Tên từ khóa và cấu trúc nên xuất phát từ từ vựng người dùng hiểu. Nếu người dùng nói “lọc đơn hàng”, cú pháp `filter` có thể phù hợp hơn một tên hàm kỹ thuật khó hiểu. Tuy nhiên, không nên biến mọi thuật ngữ thành từ khóa. Các cấu trúc quá dài hoặc có quá nhiều từ khóa làm DSL khó học và khó mở rộng.
+Keyword and construct names should come from vocabulary users understand. If users say “filter orders”, `filter` syntax may be more suitable than a cryptic technical function name. However, do not turn every term into a keyword. Overly verbose constructs or too many keywords make a DSL hard to learn and hard to extend.
 
-Một cú pháp tốt cân bằng ba yếu tố: khả năng đọc của người dùng, tính nhất quán của ngôn ngữ và độ đơn giản của công cụ phân tích. Cú pháp ngắn nhất chưa chắc dễ hiểu nhất; cú pháp giống ngôn ngữ tự nhiên cũng chưa chắc ít mơ hồ.
+Good syntax balances three factors: user readability, language consistency, and parser simplicity. The shortest syntax is not necessarily the easiest to understand; natural-language-like syntax is not necessarily unambiguous either.
 
-## 6. Thiết kế ngữ nghĩa
+## 6. Designing Semantics
 
-Ngữ nghĩa xác định một cấu trúc DSL có ý nghĩa gì và công cụ phải xử lý nó ra sao. Cùng một cú pháp có thể được hiểu khác nhau nếu đặc tả ngữ nghĩa không rõ.
+Semantics determines what a DSL construct means and how tools must handle it. The same syntax can be understood differently if the semantic specification is unclear.
 
-### 6.1. Ngữ nghĩa tĩnh và ngữ nghĩa động
+### 6.1. Static Semantics and Dynamic Semantics
 
-- **Ngữ nghĩa tĩnh** được kiểm tra trước khi chạy, chẳng hạn tên trường có tồn tại không, kiểu dữ liệu có tương thích không, biến có được khai báo trong phạm vi không.
-- **Ngữ nghĩa động** mô tả hành vi khi thực thi, chẳng hạn phép lọc xử lý `null` thế nào, lỗi đọc tệp có làm dừng pipeline không và thứ tự ghi đầu ra ra sao.
+- **Static semantics** are checked before execution, such as whether a field name exists, whether data types are compatible, and whether a variable is declared in scope.
+- **Dynamic semantics** describe runtime behavior, such as how filtering handles `null`, whether a file-read error halts the pipeline, and the order in which output is written.
 
-Nên kiểm tra càng nhiều lỗi càng sớm càng tốt nếu có đủ thông tin. Tuy vậy, một số điều kiện chỉ có thể biết lúc chạy, như tệp có tồn tại hay dịch vụ bên ngoài có sẵn sàng hay không.
+As many errors as possible should be caught early when sufficient information is available. However, some conditions can only be known at runtime, such as whether a file exists or an external service is available.
 
-### 6.2. Hệ thống kiểu
+### 6.2. Type System
 
-DSL có thể định nghĩa kiểu riêng hoặc ánh xạ sang kiểu của nền tảng. Với DSL xử lý dữ liệu, các kiểu cơ bản có thể gồm:
+A DSL can define its own types or map to platform types. For a data-processing DSL, basic types might include:
 
-- `String`: chuỗi ký tự.
-- `Integer`: số nguyên.
-- `Decimal`: số thập phân có độ chính xác được xác định.
-- `Boolean`: đúng hoặc sai.
-- `Date` và `DateTime`: ngày và thời điểm.
-- `Null`: giá trị không có hoặc chưa được xác định.
-- `List<T>`: danh sách các giá trị cùng kiểu hoặc theo quy tắc cho phép.
+- `String`: character string.
+- `Integer`: integer number.
+- `Decimal`: decimal number with defined precision.
+- `Boolean`: true or false.
+- `Date` and `DateTime`: date and timestamp.
+- `Null`: absent or undetermined value.
+- `List<T>`: list of values of the same type or according to permitted rules.
 
-Hệ thống kiểu giúp kiểm tra toán tử và hàm. Ví dụ, `sum(amount)` chỉ hợp lệ nếu `amount` có kiểu số được hỗ trợ; phép so sánh `date > "tomorrow"` cần có quy tắc chuyển đổi hoặc phải bị từ chối.
+The type system helps validate operators and functions. For example, `sum(amount)` is only valid if `amount` has a supported numeric type; a comparison `date > "tomorrow"` needs conversion rules or must be rejected.
 
-### 6.3. Phạm vi tên và tham chiếu
+### 6.3. Name Scoping and References
 
-Nếu DSL hỗ trợ biến, hàm, module hoặc alias, cần quy định nơi tên được khai báo và phạm vi có thể tham chiếu. Cần xử lý rõ trường hợp tên trùng, tham chiếu chưa khai báo, import vòng và thứ tự phân giải tên.
+If the DSL supports variables, functions, modules, or aliases, it must specify where names are declared and the scope in which they can be referenced. Duplicate names, undeclared references, circular imports, and name resolution order must be handled explicitly.
 
-Với DSL nhỏ, có thể không cần biến hoặc module. Không nên thêm cơ chế phạm vi chỉ vì ngôn ngữ lập trình tổng quát thường có chúng; chỉ bổ sung khi bài toán cần.
+For a small DSL, variables or modules may not be needed. Do not add scoping mechanisms merely because general-purpose programming languages usually have them; add them only when the problem requires them.
 
-### 6.4. Thứ tự thực thi và lỗi
+### 6.4. Execution Order and Errors
 
-Ngữ nghĩa cần trả lời các câu hỏi:
+Semantics must answer these questions:
 
-- Các câu lệnh được thực hiện theo thứ tự văn bản hay theo đồ thị phụ thuộc?
-- Nếu một bước thất bại, các bước tiếp theo có chạy không?
-- Có cơ chế thử lại không, và thử lại có thể tạo tác dụng phụ trùng lặp không?
-- Kết quả một phần có được giữ lại không?
-- Lỗi được gắn với bước, biểu thức hay toàn bộ chương trình?
+- Are statements executed in textual order or according to a dependency graph?
+- If a step fails, do subsequent steps run?
+- Is there a retry mechanism, and could retries create duplicate side effects?
+- Are partial results preserved?
+- Are errors attached to a step, an expression, or the entire program?
 
-Những quyết định này đặc biệt quan trọng với DSL điều phối quy trình, build hoặc triển khai hệ thống.
+These decisions are especially important for DSLs orchestrating workflows, builds, or system deployments.
 
-## 7. Quy trình xử lý một tệp DSL
+## 7. Workflow for Processing a DSL File
 
-Một luồng xử lý phổ biến có thể mô tả như sau:
+A common processing flow can be described as follows:
 
-1. Đọc tệp nguồn và xác định phiên bản ngôn ngữ.
-2. Tokenize nội dung thành token, đồng thời ghi nhận vị trí nguồn.
-3. Parse token theo ngữ pháp và tạo AST.
-4. Kiểm tra cấu trúc và các quy tắc ngữ nghĩa.
-5. Phân giải tên, kiểu dữ liệu, import và tham chiếu tài nguyên.
-6. Chuyển AST thành IR hoặc kế hoạch thực thi đã chuẩn hóa.
-7. Thực thi IR hoặc sinh mã/cấu hình đích.
-8. Thu thập kết quả, cảnh báo và lỗi để hiển thị cho người dùng.
+1. Read the source file and determine the language version.
+2. Tokenize content into tokens while recording source locations.
+3. Parse tokens according to the grammar and build an AST.
+4. Check structural and semantic rules.
+5. Resolve names, data types, imports, and resource references.
+6. Convert the AST into a normalized IR or execution plan.
+7. Execute the IR or generate target code/configuration.
+8. Collect results, warnings, and errors to display to the user.
 
-Không phải DSL nào cũng cần một giai đoạn IR riêng. Với ngôn ngữ nhỏ, parser có thể tạo trực tiếp cấu trúc dữ liệu mà interpreter sử dụng. Với DSL lớn, IR thường hữu ích vì tách cú pháp bề mặt khỏi runtime và cho phép tối ưu hóa hoặc hỗ trợ nhiều backend.
+Not every DSL needs a separate IR stage. For small languages, the parser can directly construct the data structures used by the interpreter. For large DSLs, an IR is often useful because it decouples surface syntax from the runtime and enables optimization or supporting multiple backends.
 
-## 8. Ví dụ xử lý từ văn bản đến kết quả
+## 8. Example Processing from Text to Result
 
-Xét biểu thức:
+Consider the expression:
 
 ```text
 filter status == "PAID"
 ```
 
-### 8.1. Token
+### 8.1. Tokens
 
-Lexer có thể tạo chuỗi token:
+The lexer can produce the token sequence:
 
 ```text
 FILTER
@@ -335,9 +335,9 @@ EQ_EQ
 STRING("PAID")
 ```
 
-### 8.2. AST minh họa
+### 8.2. Illustrative AST
 
-Parser tạo một nút biểu thức:
+The parser creates an expression node:
 
 ```text
 FilterNode
@@ -347,62 +347,62 @@ FilterNode
       right: StringLiteral("PAID")
 ```
 
-### 8.3. Kiểm tra ngữ nghĩa
+### 8.3. Semantic Checking
 
-Bộ kiểm tra tra cứu lược đồ của nguồn dữ liệu và xác nhận:
+The checker looks up the data source schema and verifies:
 
-- Trường `status` tồn tại.
-- Kiểu của trường có thể so sánh với chuỗi.
-- Toán tử `==` được phép cho cặp kiểu này.
-- Biểu thức trả về kiểu Boolean.
+- The `status` field exists.
+- The field's type can be compared with a string.
+- The `==` operator is allowed for this pair of types.
+- The expression returns a Boolean type.
 
-Nếu `status` không tồn tại, công cụ báo lỗi ngữ nghĩa tại vị trí tham chiếu thay vì đợi đến lúc chạy.
+If `status` does not exist, the tool reports a semantic error at the reference location instead of waiting until runtime.
 
-### 8.4. Thực thi
+### 8.4. Execution
 
-Interpreter duyệt các bản ghi và chỉ giữ bản ghi thỏa biểu thức. Quy tắc với giá trị `null` phải được đặc tả. Ví dụ, DSL có thể dùng logic ba giá trị và loại bản ghi khi kết quả điều kiện là `UNKNOWN`; một DSL khác có thể quy định hành vi riêng. Điều quan trọng là hành vi đó nhất quán và được kiểm thử.
+The interpreter iterates over records and retains only records satisfying the expression. Rules for `null` values must be specified. For example, a DSL might use three-valued logic and exclude records when the condition result is `UNKNOWN`; another DSL might define its own behavior. What matters is that the behavior is consistent and tested.
 
-## 9. Các cách triển khai DSL độc lập
+## 9. Ways to Implement an Independent DSL
 
-Có nhiều lựa chọn để xây dựng parser và công cụ xử lý. Nên chọn theo độ phức tạp ngữ pháp, năng lực nhóm, ngôn ngữ triển khai và yêu cầu bảo trì.
+There are multiple options for building parsers and processing tools. Choose based on grammar complexity, team capability, implementation language, and maintenance requirements.
 
-### 9.1. Parser viết thủ công
+### 9.1. Hand-Written Parser
 
-Với DSL nhỏ, nhóm có thể viết lexer và parser thủ công. Một số kỹ thuật phổ biến là recursive descent và Pratt parser.
+For small DSLs, a team can write a lexer and parser by hand. Common techniques include recursive descent and Pratt parsers.
 
-Ưu điểm:
+Advantages:
 
-- Kiểm soát trực tiếp cách phân tích và thông báo lỗi.
-- Có thể bắt đầu với một tập cú pháp nhỏ.
-- Không cần phụ thuộc vào công cụ sinh parser lớn.
+- Direct control over parsing logic and error messages.
+- Can start with a small subset of syntax.
+- No dependency on a large parser generation tool.
 
-Hạn chế:
+Limitations:
 
-- Dễ phát sinh lỗi khi ngữ pháp tăng độ phức tạp.
-- Cần tự duy trì quy tắc ưu tiên toán tử, phục hồi lỗi và vị trí nguồn.
-- Ngữ pháp có thể khó đọc nếu logic parser phân tán trong mã.
+- Error-prone as grammar complexity grows.
+- Must manually maintain operator precedence rules, error recovery, and source locations.
+- The grammar can become hard to read if parser logic is scattered across code.
 
-### 9.2. Dùng parser generator
+### 9.2. Using a Parser Generator
 
-Parser generator nhận một đặc tả ngữ pháp và sinh mã phân tích. Ví dụ công cụ trong hệ sinh thái JVM có ANTLR và JavaCC.
+A parser generator takes a grammar specification and generates parsing code. Examples in the JVM ecosystem include ANTLR and JavaCC.
 
-Ưu điểm:
+Advantages:
 
-- Ngữ pháp được mô tả tập trung.
-- Có thể sinh parser và một số cấu trúc hỗ trợ như visitor/listener.
-- Phù hợp với ngôn ngữ có nhiều quy tắc cú pháp.
+- The grammar is described centrally.
+- Can generate the parser and supporting structures such as visitors/listeners.
+- Suitable for languages with many syntax rules.
 
-Hạn chế:
+Limitations:
 
-- Nhóm cần học cách viết và gỡ lỗi ngữ pháp của công cụ.
-- Cấu hình sinh mã và phiên bản công cụ cần được quản lý.
-- Thông báo lỗi mặc định có thể cần tùy chỉnh để phù hợp với thuật ngữ miền.
+- The team must learn how to write and debug the tool's grammar.
+- Code generation configuration and tool versions must be managed.
+- Default error messages may need customization to match domain terminology.
 
-### 9.3. Dùng định dạng có sẵn làm cú pháp
+### 9.3. Using an Existing Format as Syntax
 
-Một DSL có thể sử dụng YAML, JSON, XML hoặc TOML làm cú pháp bề mặt. Khi đó, thư viện parser của định dạng đảm nhiệm việc đọc cấu trúc cơ bản; nhóm tập trung định nghĩa schema và ngữ nghĩa miền.
+A DSL can use YAML, JSON, XML, or TOML as surface syntax. In that case, the format's parser library handles reading the basic structure; the team focuses on defining the schema and domain semantics.
 
-Ví dụ cấu hình YAML:
+Example YAML configuration:
 
 ```yaml
 pipeline:
@@ -426,24 +426,24 @@ pipeline:
     format: csv
 ```
 
-Định dạng có sẵn giúp tận dụng parser và công cụ phổ biến. Tuy nhiên, YAML hay JSON chỉ cung cấp cú pháp cấu trúc dữ liệu; chúng không tự định nghĩa ngữ nghĩa pipeline. Nhóm vẫn cần schema, validator, quy tắc tham chiếu, kiểm tra kiểu và cơ chế thực thi.
+Existing formats let you leverage common parsers and tools. However, YAML or JSON only provide data-structure syntax; they do not automatically define pipeline semantics. The team still needs schemas, validators, reference rules, type checking, and an execution mechanism.
 
-### 9.4. Chọn chiến lược thực thi
+### 9.4. Choosing an Execution Strategy
 
-Sau khi phân tích, DSL có thể được xử lý theo nhiều cách:
+After parsing, the DSL can be processed in several ways:
 
-| Chiến lược | Cách hoạt động | Khi phù hợp |
+| Strategy | How It Works | When Appropriate |
 |---|---|---|
-| Interpreter | Duyệt AST/IR và thực hiện từng thao tác | Ngôn ngữ nhỏ, cần phản hồi nhanh, dễ gỡ lỗi |
-| Sinh mã | Chuyển DSL thành mã của ngôn ngữ hoặc nền tảng khác | Có runtime đích mạnh hoặc muốn tận dụng compiler có sẵn |
-| Sinh cấu hình | Chuyển DSL thành JSON/YAML/XML hoặc định dạng công cụ khác | DSL đóng vai trò lớp mô tả thân thiện cho hệ thống hiện hữu |
-| Lập kế hoạch | Tạo đồ thị hoặc kế hoạch, sau đó engine thực hiện | Truy vấn, pipeline dữ liệu và hệ thống điều phối |
+| Interpreter | Traverses the AST/IR and executes each operation | Small languages needing fast feedback and easy debugging |
+| Code generation | Translates DSL into code of another language or platform | Strong target runtime exists or want to leverage an existing compiler |
+| Configuration generation | Translates DSL into JSON/YAML/XML or another tool's format | DSL acts as a friendly description layer for an existing system |
+| Planning | Builds a graph or plan, then an engine executes it | Queries, data pipelines, and orchestration systems |
 
-Các chiến lược có thể kết hợp. Chẳng hạn, DSL có thể được phân tích thành IR, tối ưu hóa rồi chuyển thành truy vấn SQL cho cơ sở dữ liệu.
+Strategies can be combined. For instance, a DSL can be parsed into an IR, optimized, and then translated into SQL queries for a database.
 
-## 10. Tổ chức dự án cho DSL độc lập
+## 10. Project Organization for an Independent DSL
 
-Với một dự án triển khai bằng Java, có thể chia thành các phần theo trách nhiệm:
+For a project implemented in Java, components can be divided by responsibility:
 
 ```text
 my-dsl/
@@ -473,28 +473,28 @@ my-dsl/
     └── customer-revenue.pipe
 ```
 
-Đây là cách tổ chức tham khảo, không phải cấu trúc bắt buộc. Dự án nhỏ có thể gộp các package; dự án lớn có thể tách frontend, compiler, runtime và công cụ IDE thành module riêng.
+This is a reference organization, not a mandatory structure. Small projects can combine packages; large projects can split frontend, compiler, runtime, and IDE tooling into separate modules.
 
-Điểm quan trọng là không để mọi trách nhiệm nằm trong một lớp xử lý chuỗi lớn. Lexer/parser nên tập trung vào cú pháp; semantic analyzer xử lý quy tắc miền; runtime thực hiện thao tác; lớp giao diện dòng lệnh hoặc API điều phối các bước và hiển thị chẩn đoán.
+The key point is not to put every responsibility inside a single large string-processing class. The lexer/parser should focus on syntax; the semantic analyzer handles domain rules; the runtime executes operations; the CLI or API layer coordinates steps and displays diagnostics.
 
-## 11. Tích hợp DSL độc lập với ứng dụng
+## 11. Integrating an Independent DSL with Applications
 
-DSL độc lập về cú pháp vẫn cần một nơi sử dụng và một cách kết nối với hệ thống. Có thể tích hợp theo một số mô hình:
+A syntactically independent DSL still needs a place where it is used and a way to connect to the system. It can be integrated using several models:
 
-### 11.1. Công cụ dòng lệnh
+### 11.1. Command-Line Tool
 
-Người dùng chạy một lệnh để kiểm tra hoặc thực thi tệp DSL:
+Users run a command to validate or execute a DSL file:
 
 ```bash
 domain-tool validate customer-revenue.pipe
 domain-tool run customer-revenue.pipe
 ```
 
-CLI phù hợp với pipeline CI/CD, script tự động hóa và người dùng kỹ thuật. Cần có mã thoát rõ ràng, thông báo lỗi dễ đọc, tùy chọn cấu hình và cách xuất log.
+A CLI fits CI/CD pipelines, automation scripts, and technical users. It needs clear exit codes, readable error messages, configuration options, and log output.
 
-### 11.2. API trong ứng dụng
+### 11.2. In-Application API
 
-Một ứng dụng có thể gọi thư viện DSL để phân tích hoặc thực thi nội dung:
+An application can call the DSL library to parse or execute content:
 
 ```java
 String source = Files.readString(Path.of("customer-revenue.pipe"));
@@ -502,39 +502,39 @@ PipelinePlan plan = dslCompiler.compile(source);
 PipelineResult result = pipelineEngine.execute(plan);
 ```
 
-Đây là ví dụ minh họa. Ứng dụng chủ sử dụng API của công cụ DSL nhưng người dùng vẫn viết nội dung bằng cú pháp DSL riêng.
+This is an illustrative example. The host application uses the DSL tool's API, yet users still write content in the dedicated DSL syntax.
 
-### 11.3. Dịch vụ xử lý DSL
+### 11.3. DSL Processing Service
 
-Một dịch vụ trung tâm có thể nhận tệp DSL qua API, kiểm tra và trả kết quả hoặc trạng thái thực thi. Cách này hữu ích khi nhiều nhóm dùng chung một engine. Cần xác định xác thực, phân quyền, giới hạn tài nguyên, lưu vết và cách xử lý phiên bản ngôn ngữ.
+A central service can accept DSL files via API, validate them, and return results or execution status. This approach is useful when multiple teams share one engine. Authentication, authorization, resource limits, audit trails, and language version handling must be defined.
 
-### 11.4. Tích hợp vào IDE hoặc trình soạn thảo
+### 11.4. IDE or Editor Integration
 
-Để DSL dễ dùng, có thể bổ sung:
+To make the DSL easy to use, you can add:
 
-- Syntax highlighting để phân biệt từ khóa, định danh và literal.
-- Formatter để chuẩn hóa cách trình bày.
-- Autocomplete cho từ khóa, tên trường và hàm miền.
-- Kiểm tra lỗi trực tiếp khi người dùng gõ.
-- Điều hướng đến khai báo và tài liệu.
-- Language Server Protocol (LSP) để dùng lại dịch vụ ngôn ngữ trong nhiều editor.
+- Syntax highlighting to distinguish keywords, identifiers, and literals.
+- A formatter to standardize layout.
+- Autocomplete for keywords, field names, and domain functions.
+- Live error checking as the user types.
+- Go-to-declaration and documentation navigation.
+- Language Server Protocol (LSP) to reuse language services across multiple editors.
 
-Các tiện ích này không thay đổi ngữ nghĩa DSL nhưng ảnh hưởng lớn đến trải nghiệm phát triển và khả năng áp dụng.
+These utilities do not change DSL semantics, yet they greatly impact developer experience and adoption.
 
-## 12. Quản lý phiên bản và khả năng tương thích
+## 12. Versioning and Compatibility Management
 
-Khi DSL được nhiều người sử dụng, cú pháp và ngữ nghĩa sẽ tiến hóa. Thay đổi có thể làm tệp cũ không còn phân tích được hoặc tạo kết quả khác trước. Vì vậy, nên có chính sách phiên bản từ sớm.
+Once a DSL is used by many people, syntax and semantics will evolve. Changes can cause old files to fail parsing or produce different results than before. Therefore, a versioning policy should be established early.
 
-Một số quyết định cần làm rõ:
+Some decisions to clarify:
 
-- Cách khai báo phiên bản trong tệp hoặc metadata.
-- Phiên bản công cụ nào hỗ trợ phiên bản ngôn ngữ nào.
-- Quy tắc xử lý cú pháp cũ đã bị thay thế.
-- Có công cụ chuyển đổi tệp DSL cũ sang phiên bản mới không.
-- Thay đổi nào được xem là tương thích và thay đổi nào cần migration.
-- Cách kiểm thử lại các tệp DSL đã lưu khi nâng cấp engine.
+- How version is declared in files or metadata.
+- Which tool version supports which language version.
+- Rules for handling deprecated old syntax.
+- Whether migration tools exist to convert old DSL files to newer versions.
+- Which changes are considered compatible and which require migration.
+- How to re-test stored DSL files when upgrading the engine.
 
-Ví dụ khai báo phiên bản:
+Example version declaration:
 
 ```text
 language_version 1
@@ -545,138 +545,138 @@ pipeline "customer-revenue" {
 }
 ```
 
-Không nhất thiết phải có từ khóa phiên bản trong mọi DSL; metadata bên ngoài cũng có thể thực hiện vai trò đó. Nhưng cách xác định phiên bản cần nhất quán và có thể truy vết.
+A version keyword is not strictly required in every DSL; external metadata can serve the same role. However, the method of identifying versions must be consistent and traceable.
 
-## 13. Bảo mật và độ tin cậy
+## 13. Security and Reliability
 
-Một DSL có cú pháp giới hạn có thể giúp kiểm soát khả năng người dùng yêu cầu hệ thống thực hiện. Tuy nhiên, **có DSL riêng không tự động làm cho việc thực thi an toàn**. Rủi ro phụ thuộc vào các thao tác mà DSL cho phép và cách runtime thực hiện chúng.
+A DSL with restricted syntax can help control what users can ask the system to do. However, **having a dedicated DSL does not automatically make execution secure**. Risk depends on the operations the DSL allows and how the runtime executes them.
 
-Những điểm cần thiết kế:
+Points to design:
 
-- Chỉ cung cấp các thao tác miền được cho phép; tránh thực thi mã tùy ý nếu không có nhu cầu và cơ chế cô lập phù hợp.
-- Kiểm tra quyền truy cập vào tệp, cơ sở dữ liệu, dịch vụ mạng và tài nguyên trước khi thực thi.
-- Chuẩn hóa và kiểm soát đường dẫn để tránh truy cập ngoài vùng được phép.
-- Không đặt bí mật như mật khẩu hoặc token trực tiếp trong tệp DSL; dùng cơ chế quản lý secret của môi trường.
-- Giới hạn thời gian, bộ nhớ, số bản ghi, số bước và mức độ song song khi xử lý đầu vào không tin cậy.
-- Kiểm tra dữ liệu và kiểu trước khi gọi backend hoặc sinh câu lệnh cho hệ thống khác.
-- Tránh nối chuỗi đầu vào DSL trực tiếp vào câu SQL hoặc lệnh hệ điều hành; dùng API có tham số và cơ chế escape phù hợp.
-- Ghi log đủ để truy vết nhưng không làm lộ dữ liệu nhạy cảm.
+- Expose only permitted domain operations; avoid executing arbitrary code without real need and proper isolation mechanisms.
+- Check access permissions for files, databases, network services, and resources before execution.
+- Normalize and validate paths to prevent access outside allowed areas.
+- Do not place secrets such as passwords or tokens directly in DSL files; use the environment's secret management mechanism.
+- Limit execution time, memory, record count, step count, and concurrency when processing untrusted inputs.
+- Validate data and types before calling backends or generating commands for other systems.
+- Avoid directly concatenating DSL input strings into SQL statements or OS commands; use parameterized APIs and proper escaping.
+- Log enough for traceability without leaking sensitive data.
 
-Nếu DSL có thể gọi hàm mở rộng hoặc plugin, cần có chính sách đăng ký, phân quyền và kiểm soát phiên bản của các hàm đó.
+If the DSL can call extension functions or plugins, there must be a registration, authorization, and versioning policy for those functions.
 
-## 14. Kiểm thử DSL độc lập
+## 14. Testing an Independent DSL
 
-Kiểm thử nên bao phủ cả ngữ pháp, ngữ nghĩa và hành vi thực thi.
+Testing should cover grammar, semantics, and execution behavior.
 
-| Nhóm kiểm thử | Nội dung | Ví dụ |
+| Test Group | Content | Example |
 |---|---|---|
-| Lexer | Nhận diện token và vị trí | Chuỗi có escape, số thập phân, chú thích |
-| Parser | Xây dựng AST đúng với cú pháp | Pipeline thiếu dấu `}` phải báo lỗi |
-| AST | Cấu trúc cây phản ánh đúng nguồn | Nút `Filter` có biểu thức điều kiện phù hợp |
-| Semantic analysis | Phát hiện tham chiếu hoặc kiểu không hợp lệ | Trường không tồn tại, `sum` nhận chuỗi |
-| Runtime | Kết quả xử lý đúng | Pipeline tạo tổng doanh thu mong đợi |
-| Error handling | Chẩn đoán rõ và ổn định | Lỗi chỉ đúng dòng/cột và khái niệm miền |
-| Compatibility | Tệp cũ vẫn được xử lý theo chính sách | Chạy bộ ví dụ của phiên bản ngôn ngữ trước |
-| Security | Từ chối thao tác vượt quyền | Đường dẫn ngoài vùng cho phép bị chặn |
+| Lexer | Recognizing tokens and positions | Escaped strings, decimal numbers, comments |
+| Parser | Building ASTs matching syntax | Pipeline missing `}` must report an error |
+| AST | Tree structure accurately reflects source | `Filter` node has the appropriate condition expression |
+| Semantic analysis | Detecting invalid references or types | Non-existent field, `sum` receiving a string |
+| Runtime | Correct processing outcome | Pipeline produces expected total revenue |
+| Error handling | Clear and stable diagnostics | Error pinpoints line/column and domain concept |
+| Compatibility | Old files still handled per policy | Running sample suite from previous language version |
+| Security | Rejecting unauthorized operations | Path outside allowed area is blocked |
 
-Nên duy trì bộ ví dụ miền làm bộ kiểm thử hồi quy. Mỗi khi thay đổi grammar, semantic analyzer hoặc runtime, hãy chạy lại các ví dụ đã được xác nhận để phát hiện thay đổi hành vi ngoài ý muốn.
+Maintain a set of domain examples as a regression test suite. Whenever changing the grammar, semantic analyzer, or runtime, re-run verified examples to detect unintended behavior changes.
 
-## 15. Ưu điểm và chi phí của DSL độc lập
+## 15. Advantages and Costs of Independent DSLs
 
-### 15.1. Ưu điểm
+### 15.1. Advantages
 
-- **Cú pháp sát miền:** có thể chọn cách diễn đạt phù hợp với người dùng và thuật ngữ chuyên môn.
-- **Giảm phụ thuộc vào ngôn ngữ chủ:** người viết không nhất thiết phải biết Java, Python hoặc một ngôn ngữ cụ thể.
-- **Tách mô tả khỏi triển khai:** cùng một tệp DSL có thể được xử lý bởi các backend khác nhau nếu chúng tuân theo cùng ngữ nghĩa.
-- **Kiểm soát tập thao tác:** công cụ chỉ cần hỗ trợ những biểu thức đã định nghĩa.
-- **Có thể kiểm tra chuyên sâu:** parser và semantic analyzer có thể đưa ra chẩn đoán gắn với khái niệm miền.
-- **Có thể phục vụ nhiều công cụ:** định dạng DSL có thể được dùng trong CLI, IDE, CI/CD hoặc dịch vụ.
+- **Domain-close syntax:** expressions can be chosen to match users and specialized terminology.
+- **Reduced host-language dependency:** authors do not necessarily have to know Java, Python, or a specific language.
+- **Separating description from implementation:** the same DSL file can be processed by different backends if they obey the same semantics.
+- **Controlled operation set:** tools only need to support defined expressions.
+- **Deep validation possible:** parsers and semantic analyzers can provide diagnostics tied to domain concepts.
+- **Can serve multiple tools:** the DSL format can be used in CLIs, IDEs, CI/CD, or services.
 
-### 15.2. Chi phí và hạn chế
+### 15.2. Costs and Limitations
 
-- **Chi phí xây dựng cao hơn:** cần thiết kế cú pháp, ngữ nghĩa, parser, thông báo lỗi và runtime.
-- **Phải duy trì công cụ riêng:** formatter, autocomplete, debugger hoặc language server có thể cần đầu tư thêm.
-- **Đường cong học tập:** người dùng phải học một ngôn ngữ mới và hiểu quy tắc của nó.
-- **Nguy cơ thiết kế sai:** cú pháp hoặc mô hình miền không phù hợp có thể làm người dùng khó biểu đạt nhu cầu.
-- **Tương thích lâu dài:** thay đổi grammar và semantics có thể ảnh hưởng các tệp DSL đã tồn tại.
-- **Tích hợp phức tạp:** cần kết nối với dữ liệu, API, runtime và quyền của hệ thống bên ngoài.
+- **Higher build cost:** requires designing syntax, semantics, a parser, error messages, and a runtime.
+- **Must maintain dedicated tooling:** formatters, autocomplete, debuggers, or language servers may require extra investment.
+- **Learning curve:** users must learn a new language and understand its rules.
+- **Risk of flawed design:** unsuitable syntax or domain models can make it hard for users to express their needs.
+- **Long-term compatibility:** grammar and semantic changes can affect existing DSL files.
+- **Complex integration:** must connect with external system data, APIs, runtimes, and permissions.
 
-## 16. Khi nào nên chọn DSL độc lập?
+## 16. When Should You Choose an Independent DSL?
 
-DSL độc lập thường đáng cân nhắc khi:
+An independent DSL is generally worth considering when:
 
-1. Người dùng chính không phải lập trình viên của ngôn ngữ chủ và cần cách biểu đạt dễ tiếp cận hơn.
-2. Miền có từ vựng, cấu trúc và quy tắc đủ đặc thù để cú pháp riêng tạo ra lợi ích rõ ràng.
-3. Cùng một mô tả cần được dùng bởi nhiều ứng dụng hoặc nền tảng khác nhau.
-4. Cần kiểm soát chặt tập biểu thức mà người dùng được phép khai báo.
-5. Có nhu cầu kiểm tra, phân tích hoặc chuyển đổi mô tả trước khi thực thi.
-6. Dự án có đủ nguồn lực để xây dựng và duy trì parser, ngữ nghĩa, runtime và công cụ hỗ trợ.
+1. Primary users are not programmers of the host language and need a more approachable form of expression.
+2. The domain has sufficiently distinct vocabulary, structure, and rules that dedicated syntax provides clear value.
+3. The same description needs to be used across multiple applications or platforms.
+4. Strict control is needed over the set of expressions users are permitted to declare.
+5. There is a need to validate, analyze, or transform descriptions prior to execution.
+6. The project has sufficient resources to build and maintain a parser, semantics, runtime, and supporting tools.
 
-DSL độc lập có thể chưa phù hợp nếu:
+An independent DSL may not yet be suitable if:
 
-- Công việc chỉ có vài biểu thức đơn giản và API của ngôn ngữ chủ đã đủ rõ.
-- Người dùng đều là lập trình viên thành thạo ngôn ngữ chủ.
-- Miền thay đổi liên tục đến mức khó ổn định khái niệm và quy tắc.
-- Không có đủ tình huống thực tế để xác định cú pháp và ngữ nghĩa.
-- Chi phí duy trì một ngôn ngữ riêng lớn hơn lợi ích mà nó mang lại.
+- The task involves only a few simple expressions and a host-language API is already clear enough.
+- All users are programmers proficient in the host language.
+- The domain changes so constantly that stabilizing concepts and rules is difficult.
+- There are not enough real-world scenarios to determine syntax and semantics.
+- The cost of maintaining a custom language outweighs the benefits it brings.
 
-Trong trường hợp chưa chắc chắn, nhóm có thể tạo nguyên mẫu nhỏ với một vài ví dụ đại diện. Hãy so sánh cách viết bằng DSL độc lập với cách viết bằng API hoặc cấu hình hiện tại theo tiêu chí dễ đọc, khả năng kiểm tra, độ linh hoạt và chi phí bảo trì.
+When unsure, the team can create a small prototype with a few representative examples. Compare writing in the independent DSL against writing with an API or existing configuration in terms of readability, validatability, flexibility, and maintenance cost.
 
-## 17. Quy trình thiết kế DSL độc lập
+## 17. Process for Designing an Independent DSL
 
-Một quy trình thực hiện có thể gồm:
+An implementation process can include:
 
-1. **Xác định bài toán và người dùng.** Ghi rõ công việc cần hỗ trợ, khó khăn hiện tại và đối tượng sẽ viết hoặc đọc DSL.
-2. **Thu thập ví dụ miền.** Bao gồm trường hợp thông thường, biến thể, trường hợp biên và đầu vào không hợp lệ.
-3. **Xây dựng mô hình miền.** Xác định khái niệm, thuộc tính, quan hệ, thao tác và quy tắc.
-4. **Xác định phạm vi ngôn ngữ.** Chọn những khả năng cần hỗ trợ và nêu rõ phần nằm ngoài phạm vi.
-5. **Thiết kế cú pháp bề mặt.** Chọn từ khóa, biểu thức, cách đặt tên, cấu trúc tệp và quy tắc ngữ pháp.
-6. **Đặc tả ngữ nghĩa.** Định nghĩa kiểu, phạm vi tên, thứ tự xử lý, hành vi lỗi và kết quả của từng cấu trúc.
-7. **Chọn kiến trúc xử lý.** Quyết định parser, AST, IR, interpreter hoặc code generator theo nhu cầu.
-8. **Tạo nguyên mẫu.** Xử lý một tập ví dụ nhỏ xuyên suốt từ văn bản DSL đến kết quả.
-9. **Kiểm thử với người dùng và ví dụ thật.** Kiểm tra khả năng đọc, mức độ biểu đạt, lỗi và kết quả.
-10. **Bổ sung công cụ và tài liệu.** Tạo CLI, formatter, hướng dẫn, ví dụ và chẩn đoán hữu ích.
-11. **Quản lý phiên bản và phát hành.** Xác định tương thích, migration, quy trình nâng cấp và hỗ trợ.
+1. **Define the problem and users.** Document the work to support, current pain points, and who will write or read the DSL.
+2. **Gather domain examples.** Include typical cases, variations, edge cases, and invalid inputs.
+3. **Build the domain model.** Define concepts, properties, relationships, operations, and rules.
+4. **Define language scope.** Choose which capabilities to support and explicitly state what is out of scope.
+5. **Design surface syntax.** Choose keywords, expressions, naming conventions, file structure, and grammar rules.
+6. **Specify semantics.** Define types, name scopes, processing order, error behavior, and results for each construct.
+7. **Choose processing architecture.** Decide on parser, AST, IR, interpreter, or code generator according to needs.
+8. **Create a prototype.** Process a small set of examples end-to-end from DSL text to outcome.
+9. **Test with users and real examples.** Check readability, expressiveness, errors, and outcomes.
+10. **Add tooling and documentation.** Build CLI, formatter, guides, examples, and helpful diagnostics.
+11. **Manage versions and releases.** Define compatibility, migration, upgrade processes, and support.
 
-Các bước này thường lặp lại. Khi người dùng thử cú pháp, nhóm có thể phát hiện khái niệm miền chưa rõ. Khi runtime được xây dựng, nhóm có thể nhận ra ngữ nghĩa cần được điều chỉnh. Mỗi thay đổi cần được kiểm chứng bằng ví dụ và ghi lại trong đặc tả.
+These steps are typically iterative. When users try the syntax, the team may discover unclear domain concepts. When building the runtime, the team may realize semantics need adjustment. Every change should be verified with examples and documented in the specification.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-### 18.1. Tạo ngôn ngữ mới chỉ vì có thể
+### 18.1. Creating a New Language Just Because You Can
 
-Một parser riêng và cú pháp lạ mắt không tự tạo ra giá trị. Nếu API hiện tại đã dễ đọc, dễ kiểm tra và phù hợp với người dùng, DSL độc lập có thể chỉ làm tăng chi phí.
+A custom parser and exotic syntax do not create value on their own. If the existing API is already readable, verifiable, and suitable for users, an independent DSL may only increase costs.
 
-### 18.2. Thiết kế cú pháp trước khi hiểu miền
+### 18.2. Designing Syntax Before Understanding the Domain
 
-Nếu bắt đầu bằng việc chọn dấu ngoặc và từ khóa, nhóm có thể ép khái niệm miền vào một cấu trúc không phù hợp. Cần có ví dụ và mô hình miền làm cơ sở trước khi chốt grammar.
+If you start by picking braces and keywords, the team may force domain concepts into an unsuitable structure. Examples and a domain model must serve as the foundation before finalizing the grammar.
 
-### 18.3. Chỉ kiểm tra cú pháp
+### 18.3. Only Checking Syntax
 
-Một tệp parse thành công chưa chắc hợp lệ về miền. Cần kiểm tra tên, kiểu, quan hệ, quyền và các ràng buộc khác trước khi thực thi.
+A file that parses successfully is not necessarily valid in the domain. Names, types, relationships, permissions, and other constraints must be checked before execution.
 
-### 18.4. Để logic miền nằm trong parser
+### 18.4. Putting Domain Logic Inside the Parser
 
-Parser nên tập trung vào cấu trúc cú pháp. Nếu logic kiểm tra kiểu, truy cập dữ liệu hoặc thực thi được đặt trực tiếp trong parser, mã dễ rối và khó kiểm thử. Nên tách các giai đoạn theo trách nhiệm.
+The parser should focus on syntactic structure. If type checking, data access, or execution logic is placed directly inside the parser, code becomes tangled and hard to test. Stages should be separated by responsibility.
 
-### 18.5. Không thiết kế thông báo lỗi
+### 18.5. Not Designing Error Messages
 
-Người dùng DSL thường không đọc được mã nguồn parser. Lỗi nên dùng thuật ngữ miền, chỉ vị trí nguồn và giải thích cách sửa. Thông báo “syntax error” chung chung thường không đủ hữu ích.
+DSL users usually cannot read parser source code. Errors should use domain terminology, point to source locations, and explain how to fix them. A generic “syntax error” message is usually unhelpful.
 
-### 18.6. Bỏ qua phiên bản
+### 18.6. Ignoring Versioning
 
-Khi DSL được dùng trong nhiều tệp và quy trình, thay đổi ngữ nghĩa có thể ảnh hưởng kết quả. Cần có chính sách tương thích và bộ kiểm thử hồi quy.
+When a DSL is used across many files and workflows, semantic changes can affect outcomes. A compatibility policy and regression test suite are essential.
 
-### 18.7. Coi DSL là ranh giới bảo mật hoàn chỉnh
+### 18.7. Treating the DSL as a Complete Security Boundary
 
-Giới hạn cú pháp không thay thế việc kiểm soát quyền, tài nguyên và thao tác runtime. Một câu lệnh hợp lệ vẫn có thể gây tác động lớn nếu runtime cho phép truy cập quá rộng.
+Syntactic restrictions do not replace permission, resource, and runtime operation controls. A valid statement can still have major impact if the runtime grants overly broad access.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. DSL độc lập là gì? Từ “độc lập” nói đến khía cạnh nào của ngôn ngữ?
-2. Phân biệt DSL nội bộ với DSL độc lập bằng cú pháp, parser và cách tích hợp.
-3. Vì sao một DSL độc lập vẫn có thể được triển khai bằng Java và chạy trong ứng dụng Java?
-4. Trình bày vai trò của lexer, parser, AST, semantic analyzer, IR và runtime trong kiến trúc DSL.
-5. Một biểu thức có thể đúng cú pháp nhưng sai ngữ nghĩa như thế nào? Hãy đưa ra ví dụ.
-6. Nêu hai cách triển khai parser cho DSL độc lập và một ưu điểm, hạn chế của mỗi cách.
-7. Khi nào nên dùng YAML hoặc JSON làm cú pháp bề mặt cho DSL? Vì sao vẫn cần kiểm tra ngữ nghĩa miền?
-8. Hãy đề xuất một DSL độc lập cho một miền bạn biết, viết một ví dụ cú pháp và mô tả cách công cụ xử lý nó.
+1. What is an independent DSL? Which aspect of a language does the word “independent” refer to?
+2. Distinguish an internal DSL from an independent DSL by syntax, parser, and integration method.
+3. Why can an independent DSL still be implemented in Java and run inside a Java application?
+4. Explain the roles of the lexer, parser, AST, semantic analyzer, IR, and runtime in a DSL architecture.
+5. How can an expression be syntactically valid yet semantically invalid? Provide an example.
+6. Name two ways to implement a parser for an independent DSL along with one advantage and one limitation of each.
+7. When should YAML or JSON be used as surface syntax for a DSL? Why is domain semantic checking still necessary?
+8. Propose an independent DSL for a domain you know, write an example of its syntax, and describe how a tool would process it.

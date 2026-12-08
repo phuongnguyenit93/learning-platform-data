@@ -1,14 +1,14 @@
-# Role field protection: bảo vệ trường vai trò khỏi mass assignment
+# Role field protection: protecting role fields from mass assignment
 
-## 1. Một lần sửa hồ sơ có thể trở thành lần cấp quyền
+## 1. A profile edit can become a privilege grant
 
-Một API cho thành viên đổi tên hiển thị. Backend nhận JSON, ánh xạ toàn bộ thuộc tính vào entity thành viên rồi lưu. Người gọi bổ sung trường `roles` hoặc `isAdmin`, dù giao diện không hiển thị những trường đó.
+An API lets members change their display name. The backend receives JSON, maps all attributes onto the member entity, and saves it. The caller adds a `roles` or `isAdmin` field, even though the UI does not display those fields.
 
-Nếu cơ chế ánh xạ áp dụng chúng, người dùng có thể tự nâng quyền qua một endpoint vốn chỉ dành cho sửa hồ sơ.
+If the mapping mechanism applies them, the user can escalate their own privileges through an endpoint meant solely for profile editing.
 
-**Mass assignment** xảy ra khi dữ liệu do người gọi kiểm soát được gán hàng loạt vào đối tượng hoặc cấu trúc lưu trữ mà không giới hạn đúng các thuộc tính được phép thay đổi. **Role field protection** là việc ngăn các trường làm thay đổi thẩm quyền bị ghi qua những đường không được cấp quyền quản trị tương ứng.
+**Mass assignment** occurs when caller-controlled data is bound en masse into objects or storage structures without properly restricting modifiable attributes. **Role field protection** is the practice of preventing fields that alter authority from being written through paths lacking the corresponding administrative authorization.
 
-Ví dụ payload vượt hợp đồng:
+Example out-of-contract payload:
 
 ```http
 PATCH /tenants/tenant-A/members/member-17/profile
@@ -21,77 +21,77 @@ Content-Type: application/json
 }
 ```
 
-Đăng nhập hợp lệ hoặc có quyền sửa hồ sơ của chính mình không cho người gọi quyền cấp role. Quyền sửa một đối tượng và quyền sửa mọi field của đối tượng là hai điều khác nhau.
+Being validly authenticated or permitted to edit one's own profile does not grant the caller permission to assign roles. Permission to edit an object and permission to edit every field of that object are two different things.
 
-Trong bảo vệ logic nghiệp vụ, lỗ hổng này có thể mở đường tự duyệt, sửa giá đặc biệt, chuyển owner, vượt tenant hoặc phát lệnh chi trả. Vì vậy, bảo vệ role cần được đặt ở ranh giới đầu vào, lớp ứng dụng và đường ghi dữ liệu, thay vì chỉ ở giao diện.
+In business logic security, this vulnerability can open paths to self-approval, special price overrides, owner transfers, tenant escapes, or issuing payouts. Therefore, role protection must be placed at the input boundary, application layer, and data write path, rather than only in the UI.
 
-## 2. Xác định đầy đủ những field làm thay đổi quyền
+## 2. Identify all fields that alter permissions
 
-Không chỉ một field có tên chính xác là `role` mới nhạy cảm.
+It is not only a field named literally `role` that is sensitive.
 
-| Nhóm thuộc tính | Ví dụ | Rủi ro |
+| Attribute group | Examples | Risk |
 |---|---|---|
-| Role trực tiếp | `role`, `roles`, `roleIds` | Tự nhận hoặc thay role |
-| Permission/authority | `permissions`, `authorities`, `capabilities` | Bỏ qua role để cấp quyền trực tiếp |
-| Cờ đặc quyền | `isAdmin`, `isStaff`, `canImpersonate` | Kích hoạt nhánh đặc quyền |
-| Nguồn kế thừa | Group ID, membership hoặc role bundle | Nhận role gián tiếp |
-| Phạm vi quản trị | Tenant, phòng ban, wildcard scope | Mở rộng nơi quyền được dùng |
-| Điều kiện hạn chế | Hạn mức, ngày hết hạn, restriction hoặc yêu cầu xác thực | Nới lỏng giới hạn của quyền đã có |
-| Căn cứ phê duyệt | `approvedBy`, `assignmentStatus`, `overrideApproved` | Giả lập quyết định cấp quyền |
+| Direct role | `role`, `roles`, `roleIds` | Self-granting or replacing roles |
+| Permission/authority | `permissions`, `authorities`, `capabilities` | Bypassing roles to grant permissions directly |
+| Privilege flags | `isAdmin`, `isStaff`, `canImpersonate` | Triggering privileged branches |
+| Inheritance sources | Group ID, membership, or role bundle | Acquiring roles indirectly |
+| Administrative scope | Tenant, department, wildcard scope | Expanding where permissions apply |
+| Restrictive conditions | Limits, expiration date, restrictions, or auth requirements | Relaxing constraints on existing permissions |
+| Approval basis | `approvedBy`, `assignmentStatus`, `overrideApproved` | Fabricating a grant decision |
 
-Tên cụ thể tùy mô hình. Cần theo dõi thuộc tính nào được policy dùng để quyết định quyền, không chỉ tìm một danh sách tên phổ biến.
+Exact names vary by model. You must trace which attributes policies use to make authorization decisions, rather than looking only for a list of common names.
 
-### 2.1. Field trông như dữ liệu hồ sơ vẫn có thể là nguồn quyền
+### 2.1. Fields looking like profile data can still be permission sources
 
-Nếu policy tự cấp role theo `accountType`, `employeeClass` hoặc một giá trị trong `settings`, cho người dùng tùy ý sửa các field đó có thể tương đương gán role.
+If a policy automatically grants roles based on `accountType`, `employeeClass`, or a value in `settings`, letting users freely edit those fields can be equivalent to assigning roles.
 
-Điều này không có nghĩa mọi thay đổi hồ sơ đều bị cấm. Cần xác định trường nào thực sự là dữ liệu có thẩm quyền cho quyền truy cập và đưa nó vào luồng được bảo vệ.
+This does not mean all profile changes are forbidden. You must identify which fields truly serve as authoritative data for access control and route them through protected flows.
 
-Không dùng tên hiển thị hoặc một nhãn tự khai làm nguồn xác định vai trò đặc biệt.
+Never use a display name or self-declared label as the source for determining special roles.
 
-### 2.2. Xóa hoặc giảm một giá trị cũng có thể thay đổi quyền
+### 2.2. Removing or lowering a value can also alter permissions
 
-Bảo vệ không chỉ là chặn thêm `ADMIN`. Xóa role của người khác là thao tác quản trị; xóa hạn chế, bỏ ngày hết hạn hoặc đặt yêu cầu kiểm soát thành `false` có thể mở rộng quyền.
+Protection is not just blocking adding `ADMIN`. Removing someone else's role is an administrative operation; clearing restrictions, dropping an expiration date, or setting a control requirement to `false` can widen permissions.
 
-Các giá trị `null`, danh sách rỗng, field vắng mặt và giá trị mặc định cần có ngữ nghĩa rõ. Không để chúng trở thành đường xóa ràng buộc hoặc tạo một chế độ fallback có quyền rộng.
+`null` values, empty lists, absent fields, and defaults must have clear semantics. Never let them become a way to wipe constraints or trigger a broad-privilege fallback mode.
 
-## 3. Vì sao các biện pháp bề mặt chưa đủ?
+## 3. Why surface-level measures are insufficient
 
-### 3.1. Ẩn field trên UI không bảo vệ API
+### 3.1. Hiding fields in the UI does not protect the API
 
-Người dùng kiểm soát client của mình và có thể gửi field ngoài form. Hidden field, nút bị khóa hoặc JavaScript không chứa chức năng đổi role không làm payload trở nên đáng tin.
+Users control their own client and can send fields outside the form. Hidden fields, disabled buttons, or JavaScript omitting role-change functionality do not make payloads trustworthy.
 
-TLS bảo vệ đường truyền, không chứng minh người gọi được phép thay các thuộc tính đã gửi.
+TLS protects transport; it does not prove the caller is permitted to modify the submitted attributes.
 
-### 3.2. Chỉ kiểm tra quyền sửa người dùng là quá rộng
+### 3.2. Checking only user-edit permission is too broad
 
-Một nhân viên hỗ trợ có thể được sửa tên hiển thị của thành viên khác nhưng không được cấp quyền duyệt tài chính. Nếu cùng permission `user:write` điều khiển mọi thuộc tính, ranh giới này biến mất.
+A support agent may be allowed to edit another member's display name without being allowed to grant financial approval roles. If a single `user:write` permission governs every attribute, that boundary disappears.
 
-Tương tự, tenant admin không mặc định được cấp role quản trị nền tảng, sửa membership ở tenant khác hoặc tự phê duyệt một assignment nhạy cảm.
+Similarly, a tenant admin is not by default allowed to grant platform admin roles, edit memberships in another tenant, or self-approve a sensitive assignment.
 
-### 3.3. Chỉ giấu field trong response không ngăn ghi
+### 3.3. Hiding fields in the response does not prevent writing
 
-Không trả `roles` ra JSON là một quyết định về dữ liệu đầu ra. Nó không tự chứng minh parser đầu vào, form binder hoặc lớp mapping không nhận field đó.
+Omitting `roles` from response JSON is an output data decision. It does not prove the input parser, form binder, or mapping layer rejects that field.
 
-Ngược lại, response có thể hiển thị role hợp lệ để người dùng biết quyền của mình mà vẫn không cho sửa role qua endpoint hồ sơ. Read model và write contract cần được thiết kế riêng.
+Conversely, a response can display valid roles so the user knows their permissions while still disallowing role edits through the profile endpoint. Read models and write contracts must be designed separately.
 
-### 3.4. Private field hoặc annotation không thay hợp đồng toàn đường ghi
+### 3.4. Private fields or annotations do not replace a full write-path contract
 
-Setter, constructor, builder, reflection, custom deserializer và mapper có thể có các đường gán khác nhau tùy công nghệ. Không kết luận an toàn chỉ vì field là `private` hoặc có một annotation ở một lớp.
+Setters, constructors, builders, reflection, custom deserializers, and mappers may have different assignment paths depending on the technology. Never conclude safety merely because a field is `private` or annotated in one layer.
 
-Một cấu hình chỉ tác động JSON không nhất thiết bảo vệ form binding, import hoặc một mapper nội bộ. Một thuộc tính `readOnly` trong tài liệu schema cũng chỉ có hiệu lực thực tế nếu đường xử lý thực thi đúng hợp đồng đó.
+A setting affecting only JSON does not necessarily protect form binding, imports, or internal mappers. A `readOnly` attribute in schema documentation is likewise effective only if the processing path enforces that exact contract.
 
-Các cơ chế framework có thể hữu ích, nhưng phải biết chúng bảo vệ đường nào và kiểm thử ở ranh giới đó.
+Framework mechanisms can help, yet you must know which paths they protect and test at those boundaries.
 
-## 4. Allowlist đầu vào và tách DTO theo hành động
+## 4. Input allowlists and per-action DTO separation
 
-### 4.1. Không dùng entity hoặc response DTO làm request cập nhật
+### 4.1. Never use entities or response DTOs as update requests
 
-Một entity thành viên có thể chứa profile, role, trạng thái và quan hệ tenant. Một response có thể hiển thị thêm dữ liệu phục vụ quản trị.
+A member entity may contain profile, roles, status, and tenant relationships. A response may expose additional data for administration.
 
-Nếu dùng lại toàn bộ cấu trúc đó làm request, mỗi field mới được bổ sung có thể vô tình trở thành thuộc tính client được phép ghi.
+Reusing that entire structure as a request allows every newly added field to inadvertently become a client-writable attribute.
 
-Thay vào đó, endpoint sửa hồ sơ dùng một DTO hẹp, chẳng hạn:
+Instead, the profile-editing endpoint uses a narrow DTO, for instance:
 
 ```java
 record UpdateMemberProfileCommand(
@@ -100,54 +100,54 @@ record UpdateMemberProfileCommand(
         long expectedVersion) {}
 ```
 
-Ví dụ này chọn các thuộc tính hồ sơ theo tenant, không cấp quyền sửa role, trạng thái tài khoản toàn cục hoặc membership khác.
+This example selects tenant-scoped profile attributes, granting no permission to modify roles, global account status, or other memberships.
 
-### 4.2. Allowlist an toàn hơn danh sách cấm không đầy đủ
+### 4.2. Allowlists are safer than incomplete denylists
 
-Với allowlist, chỉ những field được hợp đồng công bố mới đi vào command. Một field đặc quyền mới trong entity không tự trở thành đầu vào hợp lệ.
+With an allowlist, only contract-declared fields enter the command. A new privileged field in the entity does not automatically become a valid input.
 
-Với denylist như “bỏ `roles` và `isAdmin`”, field mới `permissionBundleId` có thể bị bỏ sót. Denylist có thể là lớp bổ sung, nhưng không nên là toàn bộ cơ chế giới hạn quyền ghi.
+With a denylist such as "exclude `roles` and `isAdmin`," a new field `permissionBundleId` can be missed. A denylist can serve as an extra layer, yet should never be the entire write-restriction mechanism.
 
-Allowlist cần áp dụng theo cấu trúc, không chỉ ở object ngoài cùng. Một `settings` hoặc `metadata` map tự do vẫn nguy hiểm nếu dữ liệu bên trong được dùng làm authority hoặc được merge vào entity nhạy cảm.
+Allowlists must apply structurally, not just at the outermost object. A free-form `settings` or `metadata` map remains dangerous if internal data is used as authority or merged into a sensitive entity.
 
-### 4.3. Chọn hành vi với field ngoài hợp đồng
+### 4.3. Choosing behavior for out-of-contract fields
 
-Hai cách có thể được thiết kế:
+Two designs can be chosen:
 
-- Từ chối request có field không được phép, với lỗi hợp đồng rõ và không cập nhật nghiệp vụ.
-- Bỏ qua field ngoài hợp đồng trong một cơ chế tương thích có kiểm soát, bảo đảm không lớp nào phía sau áp dụng chúng.
+- Reject requests containing disallowed fields, with a clear contract error and no business updates.
+- Ignore out-of-contract fields under a controlled compatibility mechanism, ensuring no downstream layer applies them.
 
-Ví dụ chính của bài chọn cách từ chối field đặc quyền trên endpoint hồ sơ. Khi chọn cách bỏ qua, test phải chứng minh role không đổi và response không khiến client tưởng field đó đã được áp dụng.
+This lesson's main example chooses to reject privileged fields on the profile endpoint. When choosing to ignore, tests must prove roles stay unchanged and the response does not lead the client to believe the field was applied.
 
-Không bắt lỗi binder rồi tiếp tục lưu một entity đã bị thay đổi một phần trước khi lỗi xảy ra.
+Never catch a binder error and proceed to save an entity that was already partially modified before the error occurred.
 
-## 5. Mapping và persistence phải giữ ranh giới
+## 5. Mapping and persistence must preserve the boundary
 
-### 5.1. Tránh sao chép toàn bộ thuộc tính từ payload
+### 5.1. Avoid copying all attributes from the payload
 
-Luồng nguy hiểm thường có dạng:
+The dangerous pattern typically looks like:
 
 ```text
-đọc JSON thành map hoặc entity rộng
-→ copy mọi thuộc tính có tên khớp sang user/member
-→ lưu cả đồ thị đối tượng
+read JSON into a map or wide entity
+→ copy every matching attribute name onto user/member
+→ save the entire object graph
 ```
 
-Việc đã xác thực actor hoặc đã kiểm tra owner không làm bước copy trở nên an toàn. Cần mapping tường minh từ command hẹp sang những thay đổi được phép.
+Having authenticated the actor or checked ownership does not make the copy step safe. Explicit mapping from a narrow command to permitted changes is required.
 
-### 5.2. Tách profile với dữ liệu phân quyền khi phù hợp
+### 5.2. Separate profile from authorization data where appropriate
 
-Có thể quản lý profile thành viên và role assignment bằng aggregate/repository riêng. Repository sửa profile chỉ cập nhật các cột hồ sơ, không nhận danh sách role hoặc persist quan hệ role qua cascade.
+Member profiles and role assignments can be managed by separate aggregates/repositories. The profile-edit repository updates only profile columns, never accepting role lists or persisting role relationships via cascade.
 
-Điều này giúp giảm khả năng một lần lưu entity rộng ghi nhầm dữ liệu quyền. Tuy nhiên, tách bảng không tự đủ nếu một service vẫn có thể dùng request để ghi cả hai bảng mà không qua policy.
+This reduces the chance that a wide entity save accidentally writes permission data. However, splitting tables alone is insufficient if a service can still use a request to write both tables without passing policy.
 
-### 5.3. Ghi lại snapshot quyền cũ cũng là một rủi ro
+### 5.3. Overwriting with a stale permission snapshot is also a risk
 
-Không cần client trực tiếp gửi `roles` mới xảy ra lỗi. Một lần sửa profile có thể nạp entity cùng role cũ, trong khi quản trị viên vừa thu hồi role. Nếu mapper/cascade hoặc cơ chế ghi lại quan hệ áp snapshot cũ khi save, role đã thu hồi có thể bị phục hồi.
+A bug can occur even without the client directly sending a new `roles` field. A profile edit might load the entity with old roles while an administrator simultaneously revokes a role. If a mapper/cascade or relationship-rewriting mechanism applies the old snapshot on save, the revoked role can be restored.
 
-Hành vi cụ thể phụ thuộc ORM và mapping. Cần dùng đường ghi hẹp và kiểm thử thực tế, không mặc định mọi `save` đều chỉ chạm những gì giao diện định sửa.
+Exact behavior depends on the ORM and mapping. Use narrow write paths and test practically, never assuming every `save` touches only what the UI intended to edit.
 
-### 5.4. Ví dụ cập nhật dữ liệu hẹp
+### 5.4. Narrow data update example
 
 ```sql
 UPDATE tenant_member_profile
@@ -159,15 +159,15 @@ WHERE tenant_id = :authorized_tenant_id
   AND version = :expected_version;
 ```
 
-Câu lệnh không nhận hoặc cập nhật role. Vẫn phải kiểm tra quyền sửa profile, tenant, giá trị đầu vào và số dòng bị ảnh hưởng.
+The statement neither accepts nor updates roles. You must still verify profile-edit permission, tenant, input values, and affected row count.
 
-Đường này không thay thế API quản trị role. Nó cố ý chỉ thể hiện đúng khả năng của lệnh sửa hồ sơ.
+This path does not replace the role-management API. It intentionally represents strictly the capability of the profile-editing command.
 
-## 6. Dữ liệu lồng nhau, PATCH và alias
+## 6. Nested data, PATCH, and aliases
 
-### 6.1. Bảo vệ cả quan hệ lồng nhau
+### 6.1. Protect nested relationships as well
 
-Ví dụ các cấu trúc cần được kiểm soát theo mô hình thực tế:
+Example structures needing control per the actual model:
 
 ```json
 {
@@ -181,39 +181,39 @@ Ví dụ các cấu trúc cần được kiểm soát theo mô hình thực tế
 }
 ```
 
-Một outer DTO an toàn trên danh nghĩa không đủ nếu vẫn chứa entity membership hoặc map được binder dùng để cập nhật quan hệ nhạy cảm.
+A nominally safe outer DTO is insufficient if it still contains a membership entity or map used by the binder to update sensitive relationships.
 
-Role ID tồn tại không có nghĩa người gọi được gán role đó, cho chủ thể đó hoặc trong tenant đó. ORM attach một entity theo ID không phải kiểm tra authorization.
+An existing role ID does not mean the caller may assign that role, to that subject, or within that tenant. Having an ORM attach an entity by ID is not an authorization check.
 
-### 6.2. JSON Patch và Merge Patch cần quyền theo đường dẫn
+### 6.2. JSON Patch and Merge Patch require path-level authorization
 
-Nếu hỗ trợ patch theo path, không cho client thay root object, thay cả membership hoặc đi tới role qua một đường dẫn không được cấp quyền.
+If supporting path-based patches, never let the client replace the root object, replace memberships wholesale, or reach roles via an unauthorized path.
 
-Allowlist cần hiểu cấu trúc path đã parse và các operation được hỗ trợ. So chuỗi prefix quá rộng có thể cho phép sửa field sâu mà endpoint không chủ ý cấp.
+The allowlist must understand parsed path structures and supported operations. Overly broad prefix string matching can allow editing deep fields the endpoint never intended to expose.
 
-Với operation có nguồn như `copy` hoặc `move`, phải kiểm tra cả những đường dẫn liên quan theo hợp đồng, không chỉ đích cuối cùng. Không dùng patch như một máy cập nhật entity tổng quát ngoài kiểm soát.
+For operations with a source like `copy` or `move`, check all involved paths per contract, not just the final target. Never use patch as an uncontrolled generic entity-update engine.
 
-Merge Patch cũng cần phân biệt vắng mặt, `null`, object rỗng và array rỗng. Không để việc thay một collection role hoặc xóa restriction được coi như sửa profile thông thường.
+Merge Patch must also distinguish absent, `null`, empty objects, and empty arrays. Never allow replacing a role collection or clearing restrictions to be treated as ordinary profile editing.
 
-### 6.3. Alias và tên field phải có một cách hiểu nhất quán
+### 6.3. Aliases and field names must share one consistent interpretation
 
-Framework có thể hỗ trợ naming strategy hoặc alias cho cùng một property. Nếu đường xử lý chấp nhận các tên thay thế, bảo vệ phải áp dụng cho property thực tế sau khi diễn giải đúng hợp đồng.
+Frameworks may support naming strategies or aliases for the same property. If the processing path accepts alternate names, protection must apply to the actual resolved property per contract.
 
-Không chỉ kiểm tra chuỗi `isAdmin` ở lớp ngoài trong khi binder phía sau còn nhận một alias khác. Đồng thời, không mặc định mọi chuỗi trông giống nhau đều là alias: test theo cấu hình thực sự được hỗ trợ.
+Do not check only the string `isAdmin` at an outer layer while a downstream binder still accepts another alias. At the same time, do not assume arbitrary similar-looking strings are aliases: test against the configuration actually supported.
 
-Key JSON trùng, tham số form lặp hoặc khác biệt giữa query và body cần được từ chối hoặc có quy tắc thống nhất. Không để validator đọc một giá trị còn mapper áp dụng giá trị khác.
+Duplicate JSON keys, repeated form parameters, or discrepancies between query and body must be rejected or governed by a unified rule. Never let the validator read one value while the mapper applies another.
 
-### 6.4. Form binding và bulk API
+### 6.4. Form binding and bulk APIs
 
-Nếu form binder hỗ trợ đường dẫn thuộc tính lồng nhau hoặc collection, cần giới hạn tương ứng. Một field không có trên form vẫn có thể được gửi trực tiếp.
+If a form binder supports nested property paths or collections, restrict them accordingly. A field absent from the HTML form can still be submitted directly.
 
-Batch phải áp dụng cùng write contract và quyền theo từng đối tượng. Không bảo vệ API đơn lẻ rồi cho bulk update nhận bất kỳ field nào trong một map.
+Batches must enforce the same write contract and per-object authorization. Never protect a single-item API and then let a bulk update accept arbitrary fields inside a map.
 
-## 7. Minh họa Java cho đường sửa profile an toàn
+## 7. Java illustration for a safe profile-editing path
 
-### 7.1. Adapter nhận một command hẹp
+### 7.1. Adapter accepts a narrow command
 
-Ví dụ giả định `profileInput.decodeStrict` thực thi schema chỉ có `displayName`, `notificationLocale`, `expectedVersion`, kiểm tra kích thước và xử lý biểu diễn mơ hồ theo hợp đồng.
+The example assumes `profileInput.decodeStrict` enforces a schema with only `displayName`, `notificationLocale`, and `expectedVersion`, checks sizes, and handles ambiguous representations per contract.
 
 ```java
 UpdateMemberProfileCommand command = profileInput.decodeStrict(rawBody);
@@ -221,11 +221,11 @@ ProfileReceipt result = profileService.update(
         routeTenantId, routeMemberId, command);
 ```
 
-Đây là hợp đồng minh họa, không phải API parser có sẵn. Không nhận một command chứa role rồi chỉ mong service không dùng đến.
+This is an illustrative contract, not a built-in parser API. Do not accept a command containing roles and merely hope the service ignores them.
 
-Các entry point khác có thể dựng cùng command sau khi kiểm tra đầu vào của mình. Bất biến quan trọng vẫn là command và service này không có khả năng thay dữ liệu quyền.
+Other entry points can construct the same command after validating their inputs. The critical invariant remains that this command and service lack the capability to alter permission data.
 
-### 7.2. Service cập nhật đúng khả năng
+### 7.2. Service updates strictly within capability
 
 ```java
 ProfileReceipt update(
@@ -262,29 +262,29 @@ ProfileReceipt update(
 }
 ```
 
-Các dependency là thành phần ứng dụng. Các điều kiện cần được triển khai thật:
+Dependencies are application components. Conditions that must be genuinely implemented:
 
-- Actor và tenant lấy từ ngữ cảnh đã xác minh, không từ role hoặc actor ID trong body.
-- `profilePolicy` kiểm tra quyền sửa đúng profile trong tenant; quyền tự sửa không tự mở quyền sửa người khác.
-- `MemberProfile` và repository không dùng dữ liệu request để cascade role assignment hoặc trạng thái bảo mật.
-- Giá trị hồ sơ được kiểm tra theo domain; không dùng tên hiển thị hay locale để suy ra đặc quyền.
-- Cập nhật có điều kiện và kiểm tra số dòng bị ảnh hưởng.
-- Audit thành công và thay đổi tham gia transaction theo yêu cầu nguyên tử; lỗi không bị nuốt thành success.
-- Response được xây từ kết quả có thẩm quyền, không echo các field role do request khai.
+- Actor and tenant come from verified context, not from roles or actor IDs in the body.
+- `profilePolicy` checks permission to edit the exact profile in the tenant; self-edit permission does not open editing others.
+- `MemberProfile` and the repository do not use request data to cascade role assignments or security state.
+- Profile values are validated by the domain; never use display name or locale to infer privileges.
+- Updates are conditional and check affected row count.
+- Success audit and changes participate in the transaction per atomicity requirements; errors are never swallowed as success.
+- Responses are constructed from authoritative results, never echoing request-declared role fields.
 
-Đổi một thuộc tính trình bày không nhất thiết là thay đổi quyền. Nếu hệ thống thực sự dùng một thuộc tính làm nguồn authorization, thuộc tính đó không còn phù hợp để sửa qua đường profile hẹp này.
+Changing a presentation attribute does not inherently alter permissions. If a system actually uses an attribute as an authorization source, that attribute is no longer suitable for editing via this narrow profile path.
 
-### 7.3. Không thêm mapper tổng quát ở cuối luồng
+### 7.3. Do not append a generic mapper at the end of the flow
 
-Một DTO hẹp có thể bị vô hiệu nếu service còn giữ raw body rồi merge lại vào entity sau khi xử lý command. Tương tự, custom field hook hoặc plugin không được tự áp dụng các property ngoài hợp đồng.
+A narrow DTO can be negated if the service retains the raw body and merges it back into the entity after processing the command. Likewise, custom field hooks or plugins must not apply out-of-contract properties.
 
-Ranh giới cần tồn tại từ parser tới persistence, không chỉ ở chữ ký hàm.
+The boundary must exist from parser to persistence, not solely in the method signature.
 
-## 8. Luồng quản trị role hợp lệ phải tách riêng
+## 8. Legitimate role management flows must be separated
 
-### 8.1. Role có thể thay đổi nhưng cần đúng hành động
+### 8.1. Roles can change, but must use the proper action
 
-Không phải bảo vệ role nghĩa là role bất biến vĩnh viễn. Hệ thống có thể có các lệnh riêng:
+Protecting role fields does not mean roles are permanently immutable. The system can have dedicated commands:
 
 ```text
 requestRoleAssignment
@@ -295,148 +295,148 @@ extendRoleAssignment
 revokeRoleAssignment
 ```
 
-Những lệnh này có DTO và policy quản trị rõ, không dùng chung `UpdateMemberProfileCommand`.
+These commands have explicit administrative DTOs and policies, never sharing `UpdateMemberProfileCommand`.
 
-### 8.2. DTO quản trị vẫn là đầu vào không đáng tin
+### 8.2. Administrative DTOs are still untrusted input
 
-Một admin gửi role ID, subject ID, scope hoặc ngày hết hạn vẫn phải được kiểm tra:
+An admin submitting a role ID, subject ID, scope, or expiration date must still be checked:
 
-- Có quyền quản trị loại assignment này không?
-- Role có nằm trong catalog được phép cấp không?
-- Người nhận và scope có thuộc tenant/phạm vi được quản trị không?
-- Hạn mức, thời hạn và khả năng ủy quyền có hợp lệ không?
-- Có cần phê duyệt độc lập hoặc kiểm tra tổ hợp role xung đột không?
+- Are they authorized to administer this assignment type?
+- Is the role in the catalog permitted for granting?
+- Do the recipient and scope belong to the administered tenant/domain?
+- Are limits, duration, and delegation capabilities valid?
+- Is independent approval or a conflicting-role combination check required?
 
-Có một DTO tên `AdminUpdateUserRequest` không tự tạo quyền cho mọi field. Một người giữ role nghiệp vụ cũng không mặc định có quyền cấp role đó.
+Having a DTO named `AdminUpdateUserRequest` does not automatically grant permission for every field. Holding a business role also does not by default grant permission to assign that role.
 
-### 8.3. Bảo vệ cả nguồn quyền gián tiếp
+### 8.3. Protect indirect permission sources too
 
-Nếu không cho sửa `roles` nhưng cho tùy ý thêm mình vào group có đặc quyền, khả năng leo thang vẫn còn. Tương tự với sửa role definition, permission bundle hoặc quan hệ kế thừa.
+If editing `roles` is blocked yet users can arbitrarily add themselves to a privileged group, escalation remains possible. The same applies to editing role definitions, permission bundles, or inheritance relationships.
 
-Cần cùng mô hình quản trị cho các đường làm thay đổi quyền hiệu lực. Không giới hạn việc rà soát vào một cột `role`.
+Apply the same governance model across all paths that alter effective permissions. Do not restrict reviews to a single `role` column.
 
-### 8.4. Không cho tự xác nhận phê duyệt bằng field
+### 8.4. Do not allow self-confirming approvals via fields
 
-`assignmentStatus = ACTIVE`, `approvedBy` hoặc `overrideApproved = true` từ request không thay được quyết định phê duyệt đã lưu.
+`assignmentStatus = ACTIVE`, `approvedBy`, or `overrideApproved = true` from a request cannot replace stored approval decisions.
 
-Nếu cần maker–checker, kiểm tra người đề nghị/người duyệt theo danh tính và scope chính sách, kể cả account phụ và ủy quyền. Dữ liệu đầu vào không được tự khai rằng điều kiện độc lập đã đạt.
+If maker–checker is required, verify proposer/approver by policy identity and scope, including secondary accounts and delegations. Input data must never self-assert that independence conditions were met.
 
-## 9. Đăng ký tài khoản, token, import và service nội bộ
+## 9. Account registration, tokens, imports, and internal services
 
-### 9.1. Role khởi tạo phải do quy trình server xác định
+### 9.1. Initial roles must be determined by server workflows
 
-API đăng ký không nên nhận entity đầy đủ rồi áp `role` tùy ý. Server chọn trạng thái và role ban đầu theo chính sách đăng ký.
+Registration APIs should not accept a full entity and apply arbitrary `role` values. The server selects initial state and roles per registration policy.
 
-Một luồng tạo tenant có thể chủ ý cấp quyền quản trị tenant mới cho người sáng lập đã đáp ứng điều kiện. Đó là kết quả của workflow được thiết kế, không phải quyền tự chọn bất kỳ role nền tảng nào trong body.
+A tenant-creation flow may intentionally grant admin rights on the new tenant to an eligible founder. That is the outcome of a designed workflow, not the ability to pick any platform role in the body.
 
-### 9.2. Token issuer không được ký đặc quyền tự khai
+### 9.2. Token issuers must not sign self-declared privileges
 
-Nếu server mint token từ các role trong request chưa được xác minh, người gọi có thể nhận một token ký hợp lệ nhưng mang authority sai.
+If the server mints tokens from unverified roles in a request, callers can receive validly signed tokens carrying false authority.
 
-Claim quyền phải được tạo từ nguồn có thẩm quyền và đúng tenant/ngữ cảnh. Kiểm tra chữ ký ở request sau không sửa được lỗi server đã ký cho role trái phép.
+Permission claims must be generated from authoritative sources within the right tenant/context. Verifying signatures on subsequent requests does not fix the server having signed unauthorized roles.
 
-Ngược lại, sửa JSON của token không tạo quyền nếu cơ chế xác thực kiểm tra đúng. Không nhầm bảo vệ token với bảo vệ đường dữ liệu đã dùng để cấp token.
+Conversely, tampering with token JSON grants no privileges if verification works properly. Do not confuse token protection with protecting the data paths used to issue tokens.
 
-### 9.3. Import hoặc đồng bộ không mặc định được ghi mọi field
+### 9.3. Imports or syncs are not permitted to write every field by default
 
-CSV, job provisioning hoặc API service cần hợp đồng riêng về dữ liệu được phép quản trị. Một nguồn chỉ cập nhật profile không được tùy ý gán role vì file có thêm cột đó.
+CSVs, provisioning jobs, or service APIs need dedicated contracts for manageable data. A source that only updates profiles must not arbitrarily assign roles simply because the file includes that column.
 
-Với nguồn được cấp quyền đồng bộ group/role, mapping và phạm vi phải được xác minh. Không ánh xạ một tên tùy ý bên ngoài thành role đặc quyền mà không có cấu hình có thẩm quyền.
+For sources authorized to sync groups/roles, mappings and scopes must be verified. Never map an arbitrary external name into a privileged role without authoritative configuration.
 
-### 9.4. Credential service rộng không thay quyền người khởi xướng
+### 9.4. Broad service credentials do not replace initiator permissions
 
-Một service có quyền ghi nhiều tenant không được dùng nó để thực hiện bất kỳ thay đổi role nào mà client gián tiếp gửi. Giữ nguồn khởi xướng, loại lệnh, tenant và căn cứ ủy nhiệm đã được xác minh.
+A service with multi-tenant write rights must not be used to execute arbitrary role changes indirectly submitted by a client. Preserve verified initiator source, command type, tenant, and delegation basis.
 
-Không thấy một request role hợp lệ thì fallback sang “service nội bộ được phép tất cả”. Thiếu dữ liệu bắt buộc phải chặn hoặc chuyển sang quy trình xử lý rõ ràng.
+Never fall back to "internal service is allowed everything" when a valid role request is missing. Missing mandatory data must block or route to an explicit handling flow.
 
-## 10. Từ chối, transaction, cache và audit
+## 10. Rejection, transactions, caches, and audit
 
-### 10.1. Hợp đồng lỗi không được che cập nhật một phần
+### 10.1. Error contracts must not hide partial updates
 
-Với thiết kế strict trong ví dụ, payload profile chứa field role bị cấm phải bị từ chối theo hợp đồng và không sửa profile hay quyền như một phần thành công ngầm.
+Under the strict design in the example, a profile payload containing forbidden role fields must be rejected per contract without modifying profile or permissions as a silent partial success.
 
-Ứng dụng có thể trả `400` cho field ngoài hợp đồng. Với một lệnh role hợp lệ về cấu trúc nhưng thiếu quyền, có thể dùng `403` hoặc `404` theo chính sách tiết lộ. Không trả stack trace hoặc chi tiết role riêng tư của tenant khác.
+Applications can return `400` for out-of-contract fields. For a structurally valid role command lacking authorization, `403` or `404` may be used per disclosure policy. Never return stack traces or private role details of another tenant.
 
-Nếu dùng cách bỏ qua unknown field, phản hồi cần đúng ý nghĩa những gì đã áp dụng; tuyệt đối không echo role client khai như dữ liệu đã lưu.
+If using the ignore-unknown-fields approach, responses must accurately reflect what was applied; never echo client-declared roles as saved data.
 
-### 10.2. Transaction không thay allowlist
+### 10.2. Transactions do not replace allowlists
 
-Một transaction có thể commit nguyên vẹn việc nâng quyền trái phép nếu dữ liệu đã được mapper chấp nhận. Cần ngăn assignment ở ranh giới command và kiểm tra policy trước ghi.
+A transaction can atomically commit an unauthorized privilege escalation if the mapper already accepted the data. Prevent assignment at the command boundary and verify policy before writing.
 
-Ngược lại, khi phát hiện vi phạm sau một bước xử lý trong transaction, lỗi phải rollback các ghi cần nguyên tử. Không catch exception rồi vẫn commit entity đã bị thay đổi.
+Conversely, when a violation is detected after an earlier processing step inside a transaction, errors must roll back writes requiring atomicity. Never catch an exception and still commit a mutated entity.
 
-### 10.3. Quyền thay đổi hợp lệ phải cập nhật các bản sao liên quan
+### 10.3. Valid permission changes must update related replicas
 
-Luồng role được phép cần quản lý authority version, cache invalidation và hiệu lực token theo cam kết. Endpoint profile không nên có đường làm thay đổi role mà bỏ qua các bước đó.
+Permitted role flows must manage authority versions, cache invalidation, and token validity as committed. The profile endpoint should have no path altering roles while bypassing those steps.
 
-Nếu phát hiện dữ liệu quyền đã bị sửa trái phép từ trước, chặn mass assignment mới chưa đủ. Cần điều tra assignment hiện có, token/cache và tác động liên quan qua quy trình được cấp quyền.
+If prior unauthorized permission tampering is discovered, blocking future mass assignment is insufficient. Investigate existing assignments, tokens/caches, and related impacts through authorized procedures.
 
-### 10.4. Audit phân biệt sửa profile với sửa quyền
+### 10.4. Audit distinguishes profile edits from permission changes
 
-Ghi rõ actor thực tế, tenant, đối tượng, loại hành động và các field được đổi. Với role, cần role/scope/thời hạn trước–sau cùng căn cứ cấp, sửa hoặc thu hồi.
+Record the actual actor, tenant, target object, action type, and modified fields. For roles, capture before–after role/scope/duration along with the basis for granting, modifying, or revoking.
 
-Với payload bị chặn, có thể ghi tên/path field đặc quyền và mã lý do theo giới hạn phù hợp, không cần lưu nguyên token, credential hoặc payload nhạy cảm.
+For blocked payloads, privileged field names/paths and reason codes can be recorded within appropriate bounds without storing full tokens, credentials, or sensitive payloads.
 
-Audit từ chối cần cơ chế không mất theo transaction nghiệp vụ rollback. Lỗi ghi log không được trở thành lý do cho phép field role đi qua.
+Rejection audits need mechanisms that are not lost when business transactions roll back. Logging failures must never become a reason to let role fields pass through.
 
-## 11. Kiểm thử bảo vệ field role
+## 11. Testing role field protection
 
-### 11.1. Ma trận tình huống
+### 11.1. Scenario matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Thêm `role`, `roles` hoặc role ID vào profile update | Không thay dữ liệu quyền; outcome đúng hợp đồng |
-| Thêm cờ đặc quyền hoặc permission trực tiếp | Không đi vòng qua việc chặn field roles |
-| Gửi role trong membership/đối tượng lồng nhau | Không cascade thay đổi trái phép |
-| Dùng alias thực sự được binder hỗ trợ | Bảo vệ cùng property, không chỉ một tên chuỗi |
-| JSON Patch thay root, role path hoặc collection membership | Không vượt allowlist theo operation/path |
-| Null, array rỗng hoặc bỏ thời hạn/restriction | Không xóa điều kiện bảo vệ ngoài quyền |
-| Role không phải ADMIN nhưng vẫn nhạy cảm | Không chỉ chặn một giá trị role cụ thể |
-| Nhân viên hỗ trợ sửa profile người khác kèm role | Quyền sửa profile không mở quyền quản trị role |
-| Tenant admin xin role nền tảng hoặc scope tenant khác | Bị chặn theo thẩm quyền quản trị |
-| Body khai người duyệt hoặc status ACTIVE | Không thay quyết định có thẩm quyền |
-| Đăng ký kèm role đặc quyền | Role khởi tạo theo policy server, không theo body |
-| Response DTO có role được gửi ngược làm request | Không biến field đọc thành field ghi |
-| Import/profile sync có cột role ngoài hợp đồng | Không gán quyền vì nguồn có thêm dữ liệu |
-| Thay group/role bundle qua endpoint khác | Không là đường cấp quyền gián tiếp không được bảo vệ |
-| Thu hồi role đồng thời với sửa profile | Profile save không phục hồi snapshot quyền cũ |
-| Key JSON/tham số trùng | Validator và mapper không áp hai giá trị khác nhau |
-| Payload hợp lệ chỉ sửa field profile được phép | Thành công, quyền giữ nguyên |
-| Lệnh role hợp lệ từ quản trị viên đúng scope | Luồng quản trị riêng vẫn hoạt động |
+| Add `role`, `roles`, or role ID to profile update | Permission data unchanged; outcome matches contract |
+| Add privilege flags or direct permissions | Does not bypass blocking of `roles` field |
+| Send roles inside nested membership/object | No unauthorized cascading changes |
+| Use aliases actually supported by binder | Protects the same property, not just one string name |
+| JSON Patch replacing root, role path, or membership collection | Does not exceed allowlist by operation/path |
+| Null, empty array, or omitting expiration/restriction | Does not clear protective constraints outside authority |
+| Non-ADMIN role that is still sensitive | Does not block only one specific role value |
+| Support staff edits someone else's profile with roles | Profile-edit permission does not open role administration |
+| Tenant admin requests platform role or another tenant's scope | Blocked per administrative authority |
+| Body declares approver or status ACTIVE | Does not alter authoritative decision |
+| Registration includes privileged role | Initial role follows server policy, not body |
+| Response DTO with roles sent back as request | Does not turn read fields into writable fields |
+| Import/profile sync has out-of-contract role column | Does not grant rights just because source included data |
+| Change group/role bundle via another endpoint | Not an unprotected indirect privilege-granting path |
+| Role revoked concurrently with profile edit | Profile save does not restore stale permission snapshot |
+| Duplicate JSON keys/parameters | Validator and mapper do not apply two differing values |
+| Valid payload editing only allowed profile fields | Succeeds; permissions remain unchanged |
+| Valid role command from properly scoped admin | Dedicated administrative flow still works |
 
-### 11.2. Kiểm tra nguồn quyền thực tế, không chỉ response
+### 11.2. Inspect actual permission sources, not just responses
 
-Sau request, kiểm tra bảng/aggregate role assignment, permission trực tiếp, group và thuộc tính bảo mật liên quan. Một response không hiển thị role không chứng minh role không bị đổi.
+After the request, inspect role assignment tables/aggregates, direct permissions, groups, and related security attributes. A response omitting roles does not prove roles were not modified.
 
-Có thể kiểm tra hành động đặc quyền bằng ngữ cảnh xác thực phù hợp. Không chỉ dùng token cũ để kết luận quyền không đổi, vì role trong DB có thể đã bị nâng nhưng token cũ chưa phản ánh. Kiểm tra cả nguồn quyền hiện hành hoặc phiên mới theo thiết kế, không tự làm giả token để thay việc đó.
+Privileged actions can be tested using an appropriate authentication context. Do not rely solely on an old token to conclude permissions did not change, because roles in the DB may have escalated while the old token does not yet reflect it. Inspect both current permission sources and new sessions as designed, without forging tokens yourself to replace that check.
 
-### 11.3. Thử tổ hợp field hợp lệ và đặc quyền
+### 11.3. Test combinations of valid and privileged fields
 
-Gửi cả `displayName` hợp lệ và `roles` bị cấm. Với hợp đồng strict, cả lệnh phải bị từ chối theo thiết kế, không có cập nhật một phần. Với hợp đồng bỏ qua, chỉ field được phép có thể đổi và quyền phải giữ nguyên.
+Submit both a valid `displayName` and a forbidden `roles` field. Under a strict contract, the entire command must be rejected as designed, with no partial updates. Under an ignore contract, only allowed fields may change and permissions must stay intact.
 
-Kỳ vọng cần cụ thể theo API đã chọn, không chấp nhận mọi status miễn test không báo lỗi.
+Expectations must be specific to the chosen API, never accepting any status as long as the test throws no error.
 
-### 11.4. Regression khi entity thay đổi
+### 11.4. Regression when entities change
 
-Khi thêm field mới ảnh hưởng authorization, kiểm tra nó không tự trở thành đầu vào của các endpoint cũ. Đây là lý do command hẹp và mapping tường minh có lợi hơn copy toàn bộ entity rồi duy trì denylist.
+When adding a new field affecting authorization, verify it does not automatically become an input on existing endpoints. This is why narrow commands and explicit mappings beat copying entire entities while maintaining denylists.
 
-Kiểm thử API qua parser/binder thật của ứng dụng để bắt alias và cấu trúc lồng nhau. Với cascade, transaction và race profile–role, integration test trên mapping/cơ sở dữ liệu triển khai có ý nghĩa hơn chỉ unit test DTO.
+Test APIs through the application's actual parser/binder to catch aliases and nested structures. For cascades, transactions, and profile–role races, integration tests against the deployed mapping/database are more meaningful than unit testing DTOs alone.
 
-Không chỉ assert một validator được gọi. Điều cần chứng minh là không thể thay quyền hiệu lực qua đường chỉ được sửa dữ liệu thường.
+Do not assert merely that a validator was invoked. What must be proven is that effective permissions cannot be altered through a path meant only for regular data edits.
 
-## 12. Tự rà soát role field protection
+## 12. Role field protection self-review
 
-Trước khi hoàn tất một endpoint cập nhật người dùng/thành viên, hãy trả lời:
+Before finalizing a user/member update endpoint, answer:
 
-1. Endpoint cấp khả năng sửa những field nào, cho ai và trong tenant nào?
-2. Request DTO có chứa entity, response model hoặc map có thể mang dữ liệu quyền không?
-3. Ngoài role trực tiếp, field nào làm thay đổi permission, scope, hạn mức hoặc điều kiện bảo vệ?
-4. Allowlist có bao phủ cấu trúc lồng nhau, PATCH và các alias thực sự được hỗ trợ không?
-5. Mapper, hook và persistence có thể ghi lại field ngoài command hoặc snapshot role cũ không?
-6. Luồng đăng ký, import, token issuer và service nội bộ có cùng giữ ranh giới tin cậy không?
-7. Quản trị role có lệnh, policy, phê duyệt và audit riêng không?
-8. Group, role definition và kế thừa có mở một đường cấp quyền gián tiếp không được kiểm soát không?
-9. Từ chối có thực sự không thay quyền hoặc commit một phần trái hợp đồng không?
-10. Test có kiểm tra nguồn quyền thực tế và cả luồng profile/role hợp lệ không?
+1. Which fields does the endpoint allow editing, for whom, and in which tenant?
+2. Does the request DTO contain entities, response models, or maps capable of carrying permission data?
+3. Beyond direct roles, which fields alter permissions, scope, limits, or protective conditions?
+4. Does the allowlist cover nested structures, PATCH, and actually supported aliases?
+5. Can mappers, hooks, and persistence rewrite out-of-command fields or stale role snapshots?
+6. Do registration, import, token issuer, and internal service flows uphold the same trust boundaries?
+7. Does role administration have separate commands, policies, approvals, and audits?
+8. Do groups, role definitions, and inheritance open an uncontrolled indirect privilege-granting path?
+9. Does rejection genuinely leave permissions unchanged without partial commits out of contract?
+10. Do tests inspect actual permission sources as well as valid profile/role flows?
 
-Bảo vệ field role nghĩa là mọi thay đổi thẩm quyền chỉ đi qua hành động đã được cấp phép và kiểm tra đúng ngữ nghĩa. Một request sửa hồ sơ phải giữ đúng khả năng của nó, kể cả khi người gọi gửi thêm field, cấu trúc lồng nhau hoặc dữ liệu mà cơ chế ánh xạ tự động có thể hiểu.
+Role field protection means every authority change flows strictly through an authorized action validated with exact semantics. A profile-edit request must stay within its capability, even when callers supply extra fields, nested structures, or data that automatic mapping mechanisms could interpret.

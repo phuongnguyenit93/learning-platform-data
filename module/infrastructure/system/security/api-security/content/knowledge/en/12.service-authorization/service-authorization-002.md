@@ -1,150 +1,150 @@
-# Phân biệt service identity và end-user identity
+# Distinguishing Service Identity and End-User Identity
 
-## 1. Vì sao API cần phân biệt hai loại danh tính?
+## 1. Why Do APIs Need to Distinguish Both Identity Types?
 
-Một request đến API có thể được gửi bởi người dùng đang thao tác trên giao diện hoặc bởi một ứng dụng/dịch vụ tự động gọi sang hệ thống khác. Trong nhiều luồng nghiệp vụ, cả hai cùng tham gia: người dùng yêu cầu một hành động, frontend gửi request đến backend, backend gọi service thanh toán, rồi service thanh toán gọi cổng thanh toán bên ngoài.
+A request to an API can be sent by a user interacting with an interface or by an application/service automatically calling another system. In many business flows, both participate: a user requests an action, the frontend sends a request to the backend, the backend calls a payment service, and the payment service calls an external payment gateway.
 
-Nếu hệ thống chỉ ghi nhận một danh tính chung như “backend-service”, sẽ khó trả lời ai đã yêu cầu hành động. Nếu hệ thống chỉ ghi nhận user ID mà bỏ qua service thực sự gửi request, sẽ khó xác định thành phần kỹ thuật nào đã thực hiện lời gọi. Hai thông tin trả lời hai câu hỏi khác nhau:
+If the system records only a generic identity like "backend-service", it is hard to tell who requested the action. If the system records only the user ID and ignores the service that actually sent the request, it is hard to identify which technical component made the call. The two pieces of information answer different questions:
 
-- **Service identity** xác định workload, ứng dụng hoặc dịch vụ đang kết nối và thực hiện lời gọi kỹ thuật.
-- **End-user identity** xác định người dùng cuối đã đăng nhập hoặc được ủy quyền thực hiện hành động nghiệp vụ.
+- **Service identity** identifies the workload, application, or service that is connecting and making the technical call.
+- **End-user identity** identifies the end user who has logged in or been authorized to perform the business action.
 
-Một request có thể có service identity mà không có end-user identity, ví dụ tác vụ đồng bộ chạy theo lịch. Một request khác có cả hai, ví dụ backend gọi service hóa đơn thay mặt khách hàng. Cũng có request chỉ có end-user identity ở tầng ứng dụng đầu tiên, nhưng khi đi qua các service nội bộ thì từng lời gọi mạng vẫn cần được xác thực bằng workload identity.
+A request may have a service identity without an end-user identity, such as a scheduled synchronization job. Another request may have both, such as a backend calling an invoicing service on behalf of a customer. Some requests only carry an end-user identity at the first application tier, yet as they traverse internal services, each network call still needs to be authenticated with a workload identity.
 
-Trong phạm vi **SECURITY_API_SECURITY**, phân biệt đúng hai loại danh tính là nền tảng để thiết kế xác thực, phân quyền theo endpoint/object/tenant, validation, bảo vệ dữ liệu, kiểm thử và giám sát. Việc một service đã được xác thực không có nghĩa người dùng được phép thực hiện mọi hành động mà service có thể làm.
+Within **SECURITY_API_SECURITY**, properly distinguishing these two identity types is foundational for designing authentication, endpoint/object/tenant authorization, validation, data protection, testing, and monitoring. The fact that a service is authenticated does not mean the user is allowed to perform every action that the service can perform.
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt service identity, end-user identity và client/application identity.
-2. Chọn cơ chế xác thực phù hợp cho người dùng và workload.
-3. Mô hình hóa request có người dùng, service và quan hệ ủy quyền.
-4. Truyền danh tính qua nhiều service mà không tin header do caller tự khai.
-5. Thiết kế authorization chống confused deputy, privilege escalation và truy cập chéo tenant.
-6. Ghi audit, kiểm thử và giám sát để xác định được cả người khởi tạo lẫn service thực thi.
+1. Distinguish service identity, end-user identity, and client/application identity.
+2. Choose appropriate authentication mechanisms for users and workloads.
+3. Model requests involving users, services, and delegation relationships.
+4. Propagate identity across multiple services without trusting self-asserted caller headers.
+5. Design authorization to prevent confused deputy, privilege escalation, and cross-tenant access.
+6. Audit, test, and monitor so both the initiator and the executing service can be identified.
 
-## 2. Hai loại identity trả lời hai câu hỏi khác nhau
+## 2. Two Identity Types Answer Two Different Questions
 
-### 2.1. Service identity
+### 2.1. Service Identity
 
-Service identity là danh tính đại diện cho một workload hoặc thành phần phần mềm khi nó giao tiếp với một hệ thống khác. Ví dụ:
+Service identity is the identity representing a workload or software component when it communicates with another system. Examples:
 
-- order-api gọi inventory-service.
-- invoice-worker chạy tác vụ xuất hóa đơn theo lịch.
-- payment-orchestrator gọi dịch vụ thanh toán.
-- Một ứng dụng đối tác gọi API của tổ chức.
-- Một job trong Kubernetes gọi API nội bộ.
+- order-api calling inventory-service.
+- invoice-worker running a scheduled invoice generation task.
+- payment-orchestrator calling a payment service.
+- A partner application calling the organization's API.
+- A job in Kubernetes calling an internal API.
 
-Service identity thường được gắn với một workload, deployment, service account hoặc client đăng ký. Nó cho biết “thành phần nào đang kết nối?”, từ đó hệ thống có thể áp dụng quyền gọi service, chính sách mạng, giới hạn tài nguyên và audit.
+Service identity is typically bound to a workload, deployment, service account, or registered client. It answers "which component is connecting?", enabling the system to enforce service-call permissions, network policies, resource limits, and auditing.
 
-Các cơ chế thường dùng gồm:
+Common mechanisms include:
 
-- OAuth 2.0 Client Credentials để service lấy access token bằng client authentication.
-- Mutual TLS (mTLS) để xác thực workload bằng chứng thư client.
-- Workload identity của nền tảng cloud hoặc orchestration.
-- Signed request bằng HMAC hoặc chữ ký bất đối xứng trong một giao thức được thiết kế rõ ràng.
-- API key cho một số tích hợp đơn giản, nếu có quản lý vòng đời và phân quyền phù hợp.
+- OAuth 2.0 Client Credentials for services to obtain access tokens via client authentication.
+- Mutual TLS (mTLS) to authenticate workloads via client certificates.
+- Cloud or orchestration platform workload identity.
+- Signed requests using HMAC or asymmetric signatures within a well-defined protocol.
+- API keys for certain simple integrations, if managed with proper lifecycle and authorization.
 
-Service identity phải gắn với credential có thể xác minh. Một header X-Service-Name: order-api do caller tự gửi không chứng minh caller thật sự là order-api.
+Service identity must be backed by verifiable credentials. A self-asserted `X-Service-Name: order-api` header sent by the caller does not prove the caller is actually order-api.
 
-### 2.2. End-user identity
+### 2.2. End-User Identity
 
-End-user identity đại diện cho một cá nhân đang sử dụng sản phẩm hoặc được ủy quyền thao tác trong hệ thống. Ví dụ:
+End-user identity represents an individual using the product or authorized to act within the system. Examples:
 
-- Khách hàng xem đơn hàng của chính họ.
-- Nhân viên hỗ trợ tra cứu một đơn hàng được phân công.
-- Quản trị viên phê duyệt một giao dịch.
-- Người dùng doanh nghiệp truy cập dữ liệu thuộc tenant của tổ chức.
+- A customer viewing their own orders.
+- A support agent looking up an assigned order.
+- An administrator approving a transaction.
+- An enterprise user accessing data belonging to their organization's tenant.
 
-Danh tính người dùng thường được xác lập qua đăng nhập và phiên làm việc, chẳng hạn OpenID Connect, OAuth 2.0 authorization code flow, session cookie hoặc một cơ chế xác thực phù hợp với ứng dụng.
+User identity is typically established through login and session mechanisms, such as OpenID Connect, OAuth 2.0 authorization code flow, session cookies, or an authentication mechanism suited to the application.
 
-User identity có thể chứa các thuộc tính như:
+User identity may include attributes such as:
 
-- subject (sub) hoặc user identifier do identity provider cấp.
-- Tenant hoặc tổ chức người dùng đang hoạt động.
-- Vai trò, nhóm hoặc quyền đã được cấp.
-- Trạng thái tài khoản và mức độ xác minh.
-- Thông tin xác thực bổ sung như MFA hoặc mức assurance, nếu chính sách cần.
+- subject (sub) or user identifier issued by the identity provider.
+- The tenant or organization in which the user is operating.
+- Granted roles, groups, or permissions.
+- Account status and verification level.
+- Additional authentication context such as MFA or assurance level, if required by policy.
 
-Không nên coi email hoặc username do client gửi là bằng chứng danh tính. Các giá trị này có thể thay đổi, không duy nhất toàn cục hoặc bị giả mạo. Hệ thống cần dùng subject ổn định từ issuer đáng tin cậy và xác minh token/session tương ứng.
+Do not treat a client-supplied email or username as proof of identity. Those values can change, may not be globally unique, or can be spoofed. The system must use a stable subject from a trusted issuer and verify the corresponding token/session.
 
-### 2.3. Phân biệt client identity với service identity
+### 2.3. Distinguishing Client Identity from Service Identity
 
-Trong OAuth, client_id nhận diện một OAuth client đã đăng ký. Tùy kiến trúc, client đó có thể đại diện cho một ứng dụng hoặc workload. Tuy nhiên, client_id chỉ là tên định danh trong hệ thống cấp quyền; giá trị tự gửi trong request không chứng minh quyền sở hữu client.
+In OAuth, `client_id` identifies a registered OAuth client. Depending on the architecture, that client may represent an application or a workload. However, `client_id` is only an identifier within the authorization system; sending it unverified in a request does not prove ownership of the client.
 
-Service identity thường là khái niệm rộng hơn, có thể gắn với workload cụ thể, môi trường triển khai, service account, certificate hoặc workload attestation. Một client registration có thể được dùng bởi nhiều instance; nếu cần phân biệt từng workload, cần một cơ chế identity chi tiết hơn.
+Service identity is typically a broader concept that can be bound to a specific workload, deployment environment, service account, certificate, or workload attestation. A single client registration may be used by multiple instances; if individual workloads must be distinguished, a finer-grained identity mechanism is required.
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| End-user identity | Ai là người dùng? | user-4821 |
-| OAuth client identity | Ứng dụng OAuth nào được đăng ký? | billing-portal-client |
-| Service/workload identity | Workload nào đang gọi? | spiffe://prod.example/ns/payments/sa/payment-api |
-| Tenant identity | Request hoạt động trong tổ chức nào? | tenant-77 |
-| Resource identity | Đối tượng nào đang được truy cập? | invoice-9001 |
+| End-user identity | Who is the user? | user-4821 |
+| OAuth client identity | Which OAuth application is registered? | billing-portal-client |
+| Service/workload identity | Which workload is calling? | spiffe://prod.example/ns/payments/sa/payment-api |
+| Tenant identity | Within which organization is the request operating? | tenant-77 |
+| Resource identity | Which object is being accessed? | invoice-9001 |
 
-Một hệ thống có thể có tất cả các identity này trong cùng một request context, nhưng phải xác định nguồn tin cậy và vai trò của từng giá trị.
+A system can carry all of these identities in the same request context, but it must establish the source of trust and role of each value.
 
-## 3. Authentication và authorization trong bối cảnh hai identity
+## 3. Authentication and Authorization in a Dual-Identity Context
 
-Authentication xác minh danh tính hoặc credential. Authorization quyết định danh tính đã xác minh được phép thực hiện hành động nào, trên tài nguyên nào và trong điều kiện nào.
+Authentication verifies an identity or credential. Authorization decides which actions a verified identity is permitted to perform, on which resources, and under what conditions.
 
-| Câu hỏi | Lớp xử lý | Ví dụ |
+| Question | Handling Layer | Example |
 |---|---|---|
-| Workload nào đang kết nối? | Service authentication | order-api có certificate hoặc token hợp lệ |
-| Người dùng nào yêu cầu thao tác? | User authentication | Token người dùng có chữ ký hợp lệ |
-| Service có được gọi endpoint nội bộ? | Service authorization | order-api được gọi inventory:reserve |
-| User có được xem đơn hàng này? | User/object authorization | User là chủ đơn hàng hoặc được phân công |
-| Service có được thao tác thay mặt user? | Delegation authorization | order-api được phép chuyển tiếp yêu cầu xem đơn |
-| Hành động có hợp lệ ở trạng thái hiện tại? | Business authorization | Chỉ đơn đã thanh toán mới được hoàn tiền |
+| Which workload is connecting? | Service authentication | order-api has a valid certificate or token |
+| Which user requested the operation? | User authentication | User token has a valid signature |
+| Is the service allowed to call the internal endpoint? | Service authorization | order-api is allowed to call inventory:reserve |
+| Is the user allowed to view this order? | User/object authorization | User is the order owner or is assigned to it |
+| Is the service allowed to act on behalf of the user? | Delegation authorization | order-api is allowed to forward the view-order request |
+| Is the action valid in the current state? | Business authorization | Only paid orders can be refunded |
 
-Một request có thể qua authentication ở nhiều tầng. Ví dụ, gateway xác thực user token, sau đó backend dùng mTLS để gọi service nội bộ. Service nhận request cần xác minh workload caller và, nếu hành động thay mặt user, xác minh thông tin ủy quyền người dùng được truyền theo một cơ chế đáng tin cậy.
+A request may undergo authentication at multiple layers. For example, a gateway authenticates the user token, and then the backend uses mTLS to call an internal service. The service receiving the request must verify the calling workload and, if acting on behalf of a user, verify the user delegation information passed via a trustworthy mechanism.
 
-Không nên gộp tất cả thành một cờ isAuthenticated. Việc service đã xác thực không làm cho user tự động được xác thực; việc user đã đăng nhập không làm cho mọi service nội bộ được phép gọi nhau.
+Do not collapse everything into a single `isAuthenticated` flag. An authenticated service does not automatically make the user authenticated; a logged-in user does not automatically permit all internal services to call one another.
 
-## 4. Ba mô hình request phổ biến
+## 4. Three Common Request Models
 
-### 4.1. Service gọi thay mặt chính nó
+### 4.1. Service Calling on Its Own Behalf
 
-Một job đồng bộ dữ liệu chạy theo lịch không có người dùng đang đăng nhập. Request chỉ có service identity.
+A scheduled data-sync job has no logged-in user. The request carries only a service identity.
 
-Ví dụ: inventory-reconciliation-worker gọi endpoint đọc số lượng tồn kho để đối soát.
+Example: inventory-reconciliation-worker calls an endpoint to read stock levels for reconciliation.
 
-Trong trường hợp này:
+In this case:
 
-- Caller là workload đã được xác thực.
-- Không có end-user identity.
-- Quyền được gắn với nhiệm vụ của workload.
-- Phạm vi object và tenant phải bị giới hạn theo cấu hình.
-- Audit ghi service/client identity và job/correlation ID.
+- The caller is an authenticated workload.
+- There is no end-user identity.
+- Permissions are tied to the workload's responsibility.
+- Object and tenant scope must be restricted by configuration.
+- Audit records the service/client identity and job/correlation ID.
 
-Không tạo một user giả như system-admin rồi dùng tài khoản đó cho mọi job. Tài khoản dùng chung làm mờ trách nhiệm và dễ tích lũy quyền quá mức. Nên tạo workload principal riêng với quyền tối thiểu.
+Do not create a fake user like `system-admin` and share that account across all jobs. Shared accounts obscure accountability and easily accumulate excessive privileges. Create dedicated workload principals with least privilege.
 
-### 4.2. Service gọi thay mặt người dùng
+### 4.2. Service Calling on Behalf of a User
 
-Một khách hàng đăng nhập vào ứng dụng, yêu cầu xem hóa đơn. web-api nhận request rồi gọi invoice-service.
+A customer logs into the application and requests to view an invoice. web-api receives the request and calls invoice-service.
 
-Trong trường hợp này có ít nhất hai danh tính:
+In this case there are at least two identities:
 
-- End-user identity: khách hàng đã đăng nhập.
-- Service identity: web-api đang gọi invoice-service.
+- End-user identity: the logged-in customer.
+- Service identity: web-api calling invoice-service.
 
-Authorization cần trả lời cả hai câu hỏi: web-api có được gọi operation này không, và người dùng có quyền xem hóa đơn cụ thể không? Việc web-api có quyền đọc hóa đơn không có nghĩa mọi user đi qua nó đều có quyền đọc mọi hóa đơn.
+Authorization must answer both questions: is web-api allowed to call this operation, and does the user have permission to view that specific invoice? The fact that web-api has permission to read invoices does not mean every user going through it has permission to read every invoice.
 
-### 4.3. Service thực hiện tác vụ hệ thống có liên quan đến user
+### 4.3. Service Performing a System Task Related to a User
 
-Một worker gửi email xác nhận đơn hàng sau khi giao dịch hoàn tất. Worker được xác thực bằng service identity. User ID hoặc customer ID có thể xuất hiện trong event để xác định người nhận, nhưng event đó không tự biến worker thành người dùng.
+A worker sends an order confirmation email after a transaction completes. The worker is authenticated by its service identity. A user ID or customer ID may appear in the event to identify the recipient, but that event does not turn the worker into the user.
 
-Hệ thống cần xác minh event đến từ producer đáng tin cậy, dữ liệu sự kiện có toàn vẹn và worker chỉ được thực hiện hành động trong phạm vi nhiệm vụ. Nếu worker gọi API khác, nó dùng service identity của chính nó và chỉ truyền user context khi có mục đích nghiệp vụ cùng cơ chế xác minh phù hợp.
+The system must verify that the event comes from a trusted producer, that the event data has integrity, and that the worker only performs actions within its assigned task. If the worker calls another API, it uses its own service identity and only passes user context when there is a business purpose along with an appropriate verification mechanism.
 
-## 5. Mô hình end-to-end: giữ cả caller và subject
+## 5. End-to-End Model: Keeping Both Caller and Subject
 
-Một mô hình hữu ích là tách:
+A useful model separates:
 
-- **Caller/actor:** workload trực tiếp gửi request đến service hiện tại.
-- **Subject:** người dùng hoặc principal mà hành động đang được thực hiện thay mặt.
-- **Delegation:** bằng chứng cho biết actor được phép hành động thay mặt subject trong phạm vi nào.
-- **Resource context:** tenant, object và trạng thái nghiệp vụ đang được truy cập.
+- **Caller/actor:** the workload directly sending the request to the current service.
+- **Subject:** the user or principal on whose behalf the action is being performed.
+- **Delegation:** evidence indicating the scope within which the actor is permitted to act on behalf of the subject.
+- **Resource context:** tenant, object, and business state being accessed.
 
-Ví dụ request qua ba service:
+Example request across three services:
 
 ```mermaid
 sequenceDiagram
@@ -154,268 +154,268 @@ sequenceDiagram
     participant P as Payment Service
 
     U->>W: Request + user access token
-    W->>W: Xác minh user token và quyền
+    W->>W: Verify user token and permissions
     W->>O: mTLS/service token + user delegation
-    O->>O: Xác minh workload và delegation
-    O->>P: mTLS/service token + context cần thiết
-    P->>P: Xác minh caller và quyền payment
-    P-->>O: Kết quả
-    O-->>W: Kết quả đơn hàng
+    O->>O: Verify workload and delegation
+    O->>P: mTLS/service token + required context
+    P->>P: Verify caller and payment permissions
+    P-->>O: Result
+    O-->>W: Order result
     W-->>U: Response
 ```
 
-Trong sơ đồ này, mỗi service xác thực workload gọi trực tiếp nó. User identity có thể được truyền theo token được giới hạn audience, token exchange hoặc một cơ chế delegation đã được xác định. Không nên mặc định mọi service đều nhận và tin cùng một header X-User-Id.
+In this diagram, each service authenticates the workload calling it directly. User identity can be passed via an audience-restricted token, token exchange, or a defined delegation mechanism. Do not assume every service should receive and trust the same `X-User-Id` header.
 
-### 5.1. Request context không phải bằng chứng tự thân
+### 5.1. Request Context Is Not Self-Proving Evidence
 
-Một object trong memory có thể chứa userId, serviceName, tenantId và roles, nhưng các trường đó chỉ đáng tin khi được tạo từ thông tin đã xác minh. Nếu gateway hoặc middleware tạo context từ header do client gửi mà không xác thực, toàn bộ quyết định authorization phía sau có thể bị giả mạo.
+An in-memory object may hold `userId`, `serviceName`, `tenantId`, and `roles`, but those fields are trustworthy only when constructed from verified information. If a gateway or middleware builds the context from unauthenticated client headers, every downstream authorization decision can be forged.
 
-Quy tắc quan trọng:
+Key rules:
 
-- Chỉ lấy service identity từ mTLS, access token hoặc workload identity đã xác minh.
-- Chỉ lấy user identity từ token/session có chữ ký và issuer hợp lệ.
-- Tenant context phải được suy ra hoặc kiểm tra với identity và policy.
-- Object ID từ request vẫn cần authorization theo object.
-- Không cho phép client tự đặt role, scope, actor hoặc isAdmin.
+- Obtain service identity only from verified mTLS, access tokens, or workload identity.
+- Obtain user identity only from tokens/sessions with valid signatures and issuers.
+- Tenant context must be derived from or checked against identity and policy.
+- Object IDs from requests still require object-level authorization.
+- Never allow clients to set role, scope, actor, or `isAdmin` themselves.
 
-## 6. Các cơ chế xác thực service identity
+## 6. Mechanisms for Authenticating Service Identity
 
 ### 6.1. OAuth 2.0 Client Credentials
 
-Client Credentials flow thường phù hợp khi một workload cần access token để gọi API bằng danh tính ứng dụng của chính nó.
+The Client Credentials flow is generally suitable when a workload needs an access token to call an API using its own application identity.
 
-Luồng tổng quát:
+General flow:
 
-1. Service xác thực với authorization server bằng client authentication.
-2. Authorization server kiểm tra client và chính sách.
-3. Service nhận access token có audience và scope phù hợp.
-4. Service gửi token đến resource server.
-5. Resource server xác minh token và áp dụng authorization.
+1. The service authenticates to the authorization server using client authentication.
+2. The authorization server checks the client and policy.
+3. The service receives an access token with the appropriate audience and scope.
+4. The service sends the token to the resource server.
+5. The resource server verifies the token and enforces authorization.
 
-Token service-to-service không nên được coi là token của người dùng. Trong client credentials flow, principal thường đại diện cho client/application; không có end-user identity trừ khi một cơ chế ủy quyền riêng được sử dụng.
+A service-to-service token should not be treated as a user token. In the client credentials flow, the principal usually represents the client/application; there is no end-user identity unless a separate delegation mechanism is used.
 
-Các phương thức client authentication có thể gồm client_secret_basic, private_key_jwt hoặc mTLS tùy cấu hình authorization server. Không dùng client secret tĩnh như mật khẩu chia sẻ cho mọi workload nếu có cơ chế workload identity an toàn hơn.
+Client authentication methods may include `client_secret_basic`, `private_key_jwt`, or mTLS depending on the authorization server configuration. Do not use a static client secret as a shared password across all workloads when a safer workload identity mechanism is available.
 
 ### 6.2. Mutual TLS
 
-mTLS yêu cầu cả client và server xác thực certificate trong TLS handshake. Service có thể dùng certificate gắn với workload identity để chứng minh danh tính ở tầng kết nối.
+mTLS requires both client and server to validate certificates during the TLS handshake. A service can use a certificate bound to its workload identity to prove identity at the connection layer.
 
-Cần kiểm tra:
+Checks required:
 
-- Certificate chain có dẫn đến trust anchor được chấp nhận không?
-- Certificate còn hiệu lực và chưa bị thu hồi theo chính sách không?
-- SAN/URI hoặc subject được ánh xạ đến service principal nào?
-- Workload đó có được phép gọi service đích không?
-- Proxy hoặc service mesh có chuyển danh tính đã xác minh theo cách đáng tin cậy không?
+- Does the certificate chain lead to an accepted trust anchor?
+- Is the certificate still valid and unrevoked per policy?
+- Which service principal does the SAN/URI or subject map to?
+- Is that workload allowed to call the target service?
+- Does the proxy or service mesh propagate the verified identity in a trustworthy manner?
 
-Chỉ kiểm tra certificate được ký bởi CA tin cậy là chưa đủ nếu CA đó cấp certificate cho nhiều workload với quyền khác nhau. Cần mapping danh tính và authorization rõ ràng.
+Checking only that a certificate was signed by a trusted CA is insufficient if that CA issues certificates for many workloads with different permissions. Explicit identity mapping and authorization are required.
 
-### 6.3. Workload identity của nền tảng
+### 6.3. Platform Workload Identity
 
-Cloud provider, Kubernetes hoặc service mesh có thể cấp identity cho workload dựa trên service account, metadata hoặc token được phát hành tự động. Ưu điểm là giảm việc lưu client secret dài hạn trong file cấu hình.
+Cloud providers, Kubernetes, or service meshes can issue workload identities based on service accounts, metadata, or automatically issued tokens. The advantage is reducing the need to store long-lived client secrets in configuration files.
 
-Tuy nhiên, cần giới hạn trust domain, namespace, service account, audience và quyền trao đổi token. Một workload trong namespace không đáng tin không được mặc định nhận quyền như workload production chỉ vì nó chạy trong cùng cluster.
+However, you must constrain trust domains, namespaces, service accounts, audiences, and token exchange permissions. A workload in an untrusted namespace must not automatically inherit production workload privileges just because it runs in the same cluster.
 
-### 6.4. API key và HMAC
+### 6.4. API Keys and HMAC
 
-API key có thể nhận diện client trong một số tích hợp. HMAC request signing bổ sung khả năng kiểm tra tính toàn vẹn request nếu chữ ký bao phủ các thành phần cần thiết như method, path, body digest, timestamp và nonce.
+API keys can identify clients in some integrations. HMAC request signing adds request integrity checking if the signature covers necessary components such as method, path, body digest, timestamp, and nonce.
 
-Các cơ chế này không tự cung cấp end-user identity. Nếu API key đại diện cho một đối tác, hệ thống chỉ biết đối tác đã gọi; nếu cần biết người dùng cuối của đối tác, phải có token hoặc assertion được ủy quyền và có thể xác minh riêng.
+These mechanisms do not inherently provide an end-user identity. If an API key represents a partner, the system only knows the partner made the call; if the partner's end user must be known, a separate authorized and verifiable token or assertion is required.
 
-## 7. Các cơ chế xác thực end-user identity
+## 7. Mechanisms for Authenticating End-User Identity
 
-### 7.1. OpenID Connect và user session
+### 7.1. OpenID Connect and User Sessions
 
-OIDC thường dùng để xác thực người dùng và cung cấp ID Token chứa thông tin về quá trình đăng nhập. ID Token chủ yếu dành cho client OIDC để xác minh kết quả authentication; không nên tự động dùng ID Token làm access token gọi mọi API.
+OIDC is commonly used to authenticate users and provides an ID Token containing information about the login event. The ID Token is primarily meant for the OIDC client to verify authentication results; it should not automatically be used as an access token to call arbitrary APIs.
 
-API thường nhận access token được phát hành cho resource server cụ thể. Resource server cần xác minh chữ ký, issuer, audience, thời hạn và các claim cần thiết theo profile của token.
+APIs typically receive an access token issued for a specific resource server. The resource server must verify the signature, issuer, audience, expiration, and required claims according to the token profile.
 
-Nếu dùng session cookie, server cần kiểm tra session ở mỗi request, bảo vệ cookie bằng các thuộc tính phù hợp như Secure, HttpOnly, SameSite, và áp dụng biện pháp chống CSRF khi mô hình cookie yêu cầu.
+If using session cookies, the server must validate the session on every request, protect cookies with appropriate attributes such as `Secure`, `HttpOnly`, and `SameSite`, and apply CSRF defenses when required by the cookie model.
 
-### 7.2. User access token
+### 7.2. User Access Tokens
 
-Một user access token có thể mang thông tin subject, audience, scope, role hoặc tenant context. Resource server cần xác minh token theo cấu hình tin cậy:
+A user access token can carry subject, audience, scope, role, or tenant context. The resource server must verify the token against its trust configuration:
 
-- Chữ ký và thuật toán nằm trong allowlist.
-- Issuer đúng với identity provider được chấp nhận.
-- Audience bao gồm API đích.
-- exp, nbf và các thời điểm liên quan hợp lệ.
-- Subject được ánh xạ đúng sang user record.
-- Scope/role phù hợp với operation.
-- Trạng thái tài khoản hoặc quyền bị thu hồi được xử lý theo chính sách.
+- Signature and algorithm are in the allowlist.
+- Issuer matches an accepted identity provider.
+- Audience includes the target API.
+- `exp`, `nbf`, and related timestamps are valid.
+- Subject maps properly to a user record.
+- Scopes/roles match the operation.
+- Account status or revoked permissions are handled according to policy.
 
-Không chỉ decode JWT rồi tin các claim. Decode chỉ đọc payload; nó không xác minh chữ ký hay nguồn phát hành.
+Do not just decode a JWT and trust its claims. Decoding only reads the payload; it does not verify the signature or issuer.
 
-### 7.3. Danh tính người dùng có thể thay đổi theo tenant
+### 7.3. User Identity Context Can Vary by Tenant
 
-Một user có thể thuộc nhiều tenant và có vai trò khác nhau ở từng tenant. Vì vậy, user ID toàn cục không đủ để quyết định quyền.
+A user may belong to multiple tenants and hold different roles in each tenant. Therefore, a global user ID is not enough to make authorization decisions.
 
-Ví dụ user u-123 là viewer trong tenant A nhưng là approver trong tenant B. Request cần xác định tenant context và kiểm tra quan hệ thành viên, role và object trong tenant đó. Không tin tenantId do client gửi nếu chưa xác minh user có membership hợp lệ.
+For example, user `u-123` is a viewer in tenant A but an approver in tenant B. The request must establish the tenant context and verify membership, role, and object ownership within that tenant. Do not trust a client-supplied `tenantId` without verifying valid user membership.
 
-## 8. Delegation: service được hành động thay mặt user
+## 8. Delegation: Services Acting on Behalf of Users
 
-Delegation là cơ chế cho phép một actor thực hiện hành động trong phạm vi được một subject hoặc authority cho phép. Trong API, delegation giúp backend gọi service khác thay mặt người dùng mà không biến service thành user và không phải chia sẻ mật khẩu người dùng.
+Delegation is a mechanism allowing an actor to perform actions within a scope authorized by a subject or authority. In APIs, delegation enables a backend to call another service on behalf of a user without turning the service into the user and without sharing user passwords.
 
-### 8.1. Delegation khác impersonation
+### 8.1. Delegation vs. Impersonation
 
-- **Delegation:** service giữ danh tính riêng và có bằng chứng rằng nó được phép thực hiện một số hành động thay mặt user.
-- **Impersonation:** hệ thống hành xử như thể service chính là user; cách này có thể làm mất thông tin về actor thực tế nếu audit không lưu riêng.
-- **Service autonomy:** service tự thực hiện nhiệm vụ hệ thống, không có user subject.
+- **Delegation:** the service keeps its own identity and holds proof that it is permitted to perform certain actions on behalf of the user.
+- **Impersonation:** the system behaves as if the service itself were the user; this can lose information about the actual actor if auditing does not record it separately.
+- **Service autonomy:** the service performs a system task on its own, with no user subject.
 
-Delegation thường dễ audit hơn vì có thể lưu cả actor và subject. Nếu một framework yêu cầu tạo security context đại diện user, cần giữ thêm actor identity ở context/audit và giới hạn rõ phạm vi impersonation.
+Delegation is usually easier to audit because both actor and subject can be recorded. If a framework requires creating a security context representing the user, retain the actor identity in the context/audit and clearly constrain the scope of impersonation.
 
-### 8.2. Token exchange và delegated token
+### 8.2. Token Exchange and Delegated Tokens
 
-OAuth 2.0 Token Exchange (RFC 8693) định nghĩa cách đổi một token đầu vào lấy token khác cho mục tiêu cụ thể. Tùy authorization server và profile triển khai, token mới có thể thể hiện subject, actor, audience hoặc scope được thu hẹp.
+OAuth 2.0 Token Exchange (RFC 8693) defines how to exchange an input token for another token for a specific target. Depending on the authorization server and deployment profile, the new token can express the subject, actor, audience, or narrowed scope.
 
-Ví dụ khái niệm:
+Conceptual example:
 
-1. web-api nhận user access token dành cho web-api.
-2. web-api xác thực chính nó với authorization server.
-3. web-api yêu cầu token mới cho order-service, với scope cần thiết.
-4. Authorization server kiểm tra policy và phát token phù hợp.
-5. order-service xác minh token, audience và quan hệ actor/subject.
-6. order-service kiểm tra quyền trên order cụ thể.
+1. web-api receives a user access token intended for web-api.
+2. web-api authenticates itself to the authorization server.
+3. web-api requests a new token for order-service with the required scopes.
+4. The authorization server evaluates policy and issues an appropriate token.
+5. order-service verifies the token, audience, and actor/subject relationship.
+6. order-service checks permissions on the specific order.
 
-Không phải mọi authorization server đều hỗ trợ token exchange; cách biểu diễn actor và subject phụ thuộc profile và cấu hình. Không tự tạo JWT với claim tùy ý rồi coi đó là token exchange chuẩn.
+Not every authorization server supports token exchange; how actor and subject are represented depends on the profile and configuration. Do not mint your own JWT with arbitrary claims and treat it as standard token exchange.
 
-### 8.3. Giảm scope và audience
+### 8.3. Narrowing Scope and Audience
 
-Token được chuyển tiếp nên có:
+Forwarded or exchanged tokens should have:
 
-- Audience chỉ dành cho service đích.
-- Scope tối thiểu cho operation cần thực hiện.
-- Thời hạn ngắn phù hợp với luồng.
-- Subject và actor được biểu diễn rõ ràng theo profile.
-- Ràng buộc tenant hoặc context nếu chính sách yêu cầu.
+- An audience strictly for the target service.
+- Minimal scopes for the operation to be performed.
+- A short lifetime appropriate to the flow.
+- Subject and actor clearly represented per the profile.
+- Tenant or context constraints if required by policy.
 
-Không phát một token có audience rộng cho toàn bộ microservice nếu mỗi service có thể nhận token dành riêng cho nó. Điều này giảm nguy cơ token bị đánh cắp ở một service rồi dùng ở service khác.
+Do not issue a token with a broad audience for all microservices if each service can receive a token tailored to itself. This reduces the risk of a token stolen at one service being used at another.
 
-### 8.4. Không chuyển tiếp token người dùng một cách vô điều kiện
+### 8.4. Do Not Unconditionally Forward User Tokens
 
-Chuyển tiếp nguyên access token của người dùng qua nhiều service có thể tạo ra một bearer token có phạm vi và audience không phù hợp. Trước khi forward, cần xác minh token được phát hành cho service nhận hay không và chính sách có cho phép delegation không.
+Forwarding the raw user access token across multiple services can create a bearer token with inappropriate scope and audience. Before forwarding, verify whether the token was issued for the receiving service and whether policy permits delegation.
 
-Nếu token chỉ dành cho web-api, order-service không nên chấp nhận nó như token dành cho order-service. Hãy dùng token exchange, delegated token hoặc một cơ chế truyền identity được ký và giới hạn phù hợp.
+If a token is intended only for web-api, order-service should not accept it as a token for order-service. Use token exchange, delegated tokens, or a signed and appropriately scoped identity propagation mechanism.
 
-## 9. Rủi ro khi gộp hoặc nhầm lẫn identity
+## 9. Risks of Merging or Confusing Identities
 
-### 9.1. Confused deputy
+### 9.1. Confused Deputy
 
-Confused deputy xảy ra khi một service có quyền rộng bị caller thuyết phục sử dụng quyền của chính service đó cho mục đích caller không được phép.
+Confused deputy occurs when a service with broad privileges is persuaded by a caller to exercise its own privileges for a purpose the caller is not permitted to perform.
 
-Ví dụ:
+Example:
 
-- document-service có quyền đọc mọi tài liệu.
-- web-api gọi document-service và truyền X-User-Id: user-A.
-- document-service tin header và trả tài liệu của user A.
-- Attacker có thể sửa header thành user B và nhận tài liệu của B.
+- document-service has permission to read all documents.
+- web-api calls document-service and passes `X-User-Id: user-A`.
+- document-service trusts the header and returns user A's document.
+- An attacker modifies the header to user B and receives B's document.
 
-document-service đã xác thực web-api, nhưng không xác minh được user B có quyền trên tài liệu. Service trở thành deputy có quyền rộng bị sử dụng sai.
+document-service authenticated web-api, but failed to verify that user B had permission on the document. The service became an over-privileged deputy that was misused.
 
-Biện pháp:
+Mitigations:
 
-- Xác minh service caller.
-- Xác minh user/delegation context bằng token hoặc assertion đáng tin.
-- Kiểm tra object authorization tại service sở hữu dữ liệu.
-- Giới hạn quyền service theo operation và phạm vi cần thiết.
-- Không tin user ID hoặc tenant ID trong header không được ký/xác minh.
-- Ghi actor và subject riêng trong audit.
+- Verify the calling service.
+- Verify user/delegation context with a trusted token or assertion.
+- Enforce object authorization at the service owning the data.
+- Restrict service permissions to required operations and scopes.
+- Do not trust user IDs or tenant IDs in unsigned/unverified headers.
+- Record actor and subject separately in audit logs.
 
-### 9.2. Privilege escalation qua service account
+### 9.2. Privilege Escalation via Service Accounts
 
-Nếu nhiều workload dùng chung một service account có quyền admin, compromise một workload có thể mở rộng thành quyền truy cập của mọi workload.
+If multiple workloads share a single service account with administrative privileges, compromising one workload can escalate to access across all workloads.
 
-Nên:
+Best practices:
 
-- Dùng identity riêng cho từng service hoặc workload group có cùng trách nhiệm.
-- Giới hạn scope và audience.
-- Tách quyền production khỏi staging/development.
-- Hạn chế khả năng mint hoặc exchange token.
-- Theo dõi workload nào sử dụng quyền nhạy cảm.
-- Xoay vòng và thu hồi credential theo vòng đời.
+- Use separate identities for each service or workload group sharing the same responsibilities.
+- Restrict scopes and audiences.
+- Separate production identities/permissions from staging/development.
+- Limit which components can mint or exchange tokens.
+- Monitor which workloads exercise sensitive permissions.
+- Rotate and revoke credentials throughout their lifecycle.
 
-### 9.3. Tin header danh tính do client gửi
+### 9.3. Trusting Client-Supplied Identity Headers
 
-Các header như X-User-Id, X-Role, X-Tenant-Id, X-Service-Name, X-Authenticated-User có thể hữu ích như metadata sau khi một trusted gateway đã xác minh và ghi đè chúng. Nhưng nếu public client có thể gửi cùng header và gateway chuyển nguyên vẹn vào backend, attacker có thể giả mạo identity.
+Headers like `X-User-Id`, `X-Role`, `X-Tenant-Id`, `X-Service-Name`, and `X-Authenticated-User` can be useful metadata once a trusted gateway has verified and overwritten them. However, if a public client can send those same headers and the gateway passes them through unmodified to the backend, an attacker can spoof identity.
 
-Nếu dùng identity propagation qua header nội bộ:
+If propagating identity via internal headers:
 
-1. Gateway phải xóa header cùng tên do client gửi.
-2. Gateway xác minh nguồn identity.
-3. Gateway tạo header mới từ context đã xác minh.
-4. Backend chỉ chấp nhận header từ gateway trên kênh được bảo vệ và xác thực.
-5. Service-to-service trust phải được giới hạn bằng mTLS, network policy hoặc token.
-6. Không để một đường truy cập trực tiếp bypass gateway vẫn tin header đó.
+1. The gateway must strip any same-named headers sent by the client.
+2. The gateway verifies the identity source.
+3. The gateway creates new headers from the verified context.
+4. The backend only accepts headers from the gateway over a protected and authenticated channel.
+5. Service-to-service trust must be constrained by mTLS, network policy, or tokens.
+6. Ensure no direct access path bypasses the gateway while still trusting those headers.
 
-Trong kiến trúc nhiều service, token ký số hoặc token exchange thường dễ xác định trust boundary hơn một chuỗi header tự do.
+In multi-service architectures, signed tokens or token exchange usually establish clearer trust boundaries than a set of free-form headers.
 
-### 9.4. Dùng user token như service credential
+### 9.4. Using User Tokens as Service Credentials
 
-Một user token thường có audience, scope, lifetime và chính sách gắn với người dùng. Dùng nó như credential chung của service có thể làm lẫn lộn danh tính và mở rộng phạm vi nếu token bị lưu hoặc tái sử dụng.
+A user token typically has an audience, scope, lifetime, and policies tied to the user. Using it as a general service credential can blur identities and broaden exposure if the token is stored or reused.
 
-Service nên xác thực chính nó bằng workload identity. Khi cần user context, truyền riêng bằng delegation. Hai lớp credential phục vụ hai mục đích khác nhau.
+Services should authenticate themselves using workload identity. When user context is needed, pass it separately via delegation. The two credential layers serve different purposes.
 
-### 9.5. Dùng service token để bỏ qua quyền người dùng
+### 9.5. Using Service Tokens to Bypass User Permissions
 
-Một backend có quyền đọc mọi hóa đơn không được tự động dùng quyền đó cho mọi user request. Nếu user chỉ được xem hóa đơn của mình, backend phải kiểm tra user/object authorization hoặc dùng delegated token có scope và policy tương ứng.
+A backend permitted to read all invoices must not automatically exercise that privilege for every user request. If a user may only view their own invoices, the backend must perform user/object authorization or use a delegated token with matching scopes and policies.
 
-Nếu service chỉ kiểm tra “token nội bộ hợp lệ”, attacker có thể lợi dụng endpoint public làm proxy để truy cập dữ liệu mà service có quyền nhưng user không có.
+If a service checks only "valid internal token", an attacker can abuse a public endpoint as a proxy to access data the service can reach but the user cannot.
 
-## 10. Thiết kế authorization với actor, subject và resource
+## 10. Designing Authorization with Actor, Subject, and Resource
 
-Một quyết định authorization đầy đủ cần có ít nhất:
+A complete authorization decision requires at least:
 
-- Actor: workload trực tiếp gọi service.
-- Subject: người dùng hoặc principal được đại diện, nếu có.
-- Action: thao tác cần thực hiện.
-- Resource: object và tenant liên quan.
-- Context: trạng thái, thời gian, nguồn, mức assurance hoặc điều kiện nghiệp vụ.
-- Delegation: bằng chứng và giới hạn ủy quyền nếu actor hành động thay mặt subject.
+- Actor: the workload directly calling the service.
+- Subject: the user or principal being represented, if any.
+- Action: the operation to be performed.
+- Resource: the involved object and tenant.
+- Context: state, time, origin, assurance level, or business conditions.
+- Delegation: proof and bounds of delegation when the actor acts on behalf of the subject.
 
-Có thể mô hình hóa:
+This can be modeled as:
 
 \[
 Decision = Policy(Actor, Subject, Action, Resource, Context)
 \]
 
-Không phải request nào cũng có subject là người dùng. Với job hệ thống, subject có thể vắng mặt và policy chỉ cho phép một tập hành động được xác định cho service principal.
+Not every request has a human user subject. For system jobs, the subject may be absent and the policy permits only a defined set of actions for the service principal.
 
-### 10.1. Ví dụ chính sách
+### 10.1. Policy Examples
 
-| Actor/service | Subject/user | Action | Resource | Quyết định |
+| Actor/service | Subject/user | Action | Resource | Decision |
 |---|---|---|---|---|
-| order-api | User A | Read | Order của A | Cho phép nếu user có quyền |
-| order-api | User A | Read | Order của B | Từ chối |
-| invoice-worker | Không có | Generate | Batch được giao | Cho phép trong phạm vi job |
-| payment-api | User A qua delegation | Charge | Payment intent của A | Cho phép nếu delegation và trạng thái hợp lệ |
-| report-worker | Không có | Export | Tenant khác | Từ chối |
-| admin-api | Admin B | Approve | Transaction được phân công | Cho phép nếu tách nhiệm vụ được đáp ứng |
+| order-api | User A | Read | Order belonging to A | Allow if user has permission |
+| order-api | User A | Read | Order belonging to B | Deny |
+| invoice-worker | None | Generate | Assigned batch | Allow within job scope |
+| payment-api | User A via delegation | Charge | Payment intent of A | Allow if delegation and state are valid |
+| report-worker | None | Export | Different tenant | Deny |
+| admin-api | Admin B | Approve | Assigned transaction | Allow if separation of duties is met |
 
-### 10.2. Không mặc định quyền của actor và subject cộng lại
+### 10.2. Do Not Union Actor and Subject Permissions by Default
 
-Một sai lầm là gộp quyền service và user thành một tập hợp rồi cho phép nếu một trong hai có quyền. Điều đó dễ làm quyền service rộng hơn lấn át quyền user.
+A common mistake is merging service and user permissions into one set and allowing an action if either has permission. That easily lets broader service privileges override user restrictions.
 
-Policy cần xác định rõ mô hình:
+Policies must explicitly define the model:
 
-- Service có quyền gọi operation hay không.
-- User có quyền yêu cầu hành động hay không.
-- Delegation có cho phép service thực hiện đúng hành động thay mặt user không.
-- Object có thuộc phạm vi của subject hoặc client không.
-- Các điều kiện nghiệp vụ có thỏa mãn không.
+- Whether the service is permitted to call the operation.
+- Whether the user is permitted to request the action.
+- Whether delegation permits the service to perform that exact action on behalf of the user.
+- Whether the object falls within the subject's or client's scope.
+- Whether business conditions are satisfied.
 
-Trong nhiều luồng, cần đồng thời thỏa quyền service và quyền user/delegation. Không dùng phép OR tùy tiện để hợp nhất hai principal.
+In many flows, both service permission and user/delegation permission must be satisfied simultaneously. Do not use an arbitrary logical OR to merge the two principals.
 
-### 10.3. Quyền theo object và tenant
+### 10.3. Object- and Tenant-Level Permissions
 
-Ngay cả khi service và user đều được xác thực, server vẫn cần kiểm tra object. Ví dụ, invoice-service nhận invoiceId và delegated user token. Service phải xác minh invoice thuộc tenant mà user được phép truy cập và user có quyền đọc loại hóa đơn đó.
+Even when both service and user are authenticated, the server must still check the object. For example, invoice-service receives an `invoiceId` and a delegated user token. The service must verify that the invoice belongs to a tenant the user may access and that the user is authorized to read that type of invoice.
 
-Không dựa vào ID khó đoán, UUID hoặc việc API Gateway đã xác thực user để thay thế kiểm tra tại service sở hữu tài nguyên. Đây là biện pháp chống BOLA và tenant isolation failure.
+Do not rely on hard-to-guess IDs, UUIDs, or the fact that an API Gateway already authenticated the user to replace checks at the resource-owning service. This is essential for preventing BOLA and tenant isolation failures.
 
-## 11. Mô hình dữ liệu identity trong ứng dụng
+## 11. Identity Data Models in Applications
 
-Có thể tạo request context rõ ràng thay vì truyền các string ID rời rạc.
+You can define an explicit request context instead of passing separate raw ID strings around.
 
-Ví dụ Java minh họa:
+Illustrative Java example:
 
 ```java
 public record ServicePrincipal(
@@ -445,27 +445,27 @@ public record RequestIdentity(
 ) {}
 ```
 
-Đây là mô hình khái niệm; cần thêm validation, nullability và cách biểu diễn request không có user. Không nên tạo các record này từ JSON do public client gửi. Chúng phải được dựng từ security context đã xác minh và từ delegation token có nguồn tin cậy.
+This is a conceptual model; you need to add validation, nullability handling, and representation for requests without a user. Never construct these records from JSON sent by a public client. They must be built from a verified security context and a trusted delegation token.
 
-### 11.1. Tách thông tin xác thực khỏi dữ liệu nghiệp vụ
+### 11.1. Separate Authentication Material from Business Data
 
-Không đưa raw access token, API key hoặc certificate private key vào RequestIdentity. Context chỉ nên chứa các thuộc tính đã xác minh cần cho authorization và audit. Credential gốc nên được giữ trong tầng xác thực và không lan truyền vào service nghiệp vụ.
+Do not place raw access tokens, API keys, or certificate private keys into `RequestIdentity`. The context should contain only the verified attributes needed for authorization and auditing. Original credentials should stay in the authentication layer and not leak into business services.
 
-### 11.2. Tránh principal chung chung
+### 11.2. Avoid Generic String Principals
 
-Một Principal dạng chuỗi có thể gây nhầm lẫn nếu giá trị sub của user và tên service có cùng định dạng. Dùng kiểu dữ liệu riêng như ServicePrincipal và UserPrincipal giúp compiler và code review phát hiện trường hợp truyền nhầm.
+A string-based `Principal` can cause confusion if a user's `sub` and a service name share the same format. Using distinct types such as `ServicePrincipal` and `UserPrincipal` lets the compiler and code reviewers catch accidental mix-ups.
 
-Nếu framework chỉ cung cấp một interface principal chung, có thể dùng type/claim rõ ràng hoặc wrapper có kiểu để phân biệt. Không suy đoán loại principal từ prefix chuỗi hoặc email.
+If a framework provides only a single generic principal interface, use explicit type/claim fields or typed wrappers to distinguish them. Do not infer principal type from string prefixes or email formats.
 
-## 12. Ví dụ với Spring Security
+## 12. Spring Security Examples
 
-Spring Security có thể xác thực nhiều loại request khác nhau, nhưng kiến trúc ứng dụng cần quyết định rõ loại principal nào được chấp nhận ở từng endpoint.
+Spring Security can authenticate various request types, but application architecture must decide explicitly which principal types are accepted at each endpoint.
 
-### 12.1. Endpoint dành cho end user
+### 12.1. Endpoint for End Users
 
-Một resource server có thể xác minh JWT access token. Sau khi xác minh, ứng dụng lấy subject và authorities từ authentication đã được framework tạo.
+A resource server can verify a JWT access token. After verification, the application retrieves the subject and authorities from the framework-created authentication object.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 @GetMapping("/v1/me/invoices")
@@ -479,13 +479,13 @@ public List<InvoiceDto> myInvoices(
 }
 ```
 
-Ví dụ này chỉ lấy subject từ JWT đã được resource server xác minh. invoiceService vẫn cần kiểm tra tenant, quyền và phạm vi object; không được trả mọi hóa đơn chỉ dựa trên subject có mặt.
+This example only extracts the subject from a JWT already verified by the resource server. `invoiceService` must still check tenant, permissions, and object scope; never return all invoices based solely on the presence of a subject.
 
-### 12.2. Endpoint dành cho service principal
+### 12.2. Endpoint for Service Principals
 
-Một endpoint nội bộ có thể chấp nhận access token được phát hành theo client credentials hoặc identity được xác minh bằng mTLS. Authorization cần kiểm tra service principal và scope được cấp.
+An internal endpoint can accept an access token issued via client credentials or an identity verified via mTLS. Authorization must check the service principal and granted scopes.
 
-Ví dụ logic:
+Logic example:
 
 ```java
 public ReportResult generateReport(
@@ -500,28 +500,28 @@ public ReportResult generateReport(
 }
 ```
 
-Đây là ví dụ minh họa policy, không phải cấu hình đầy đủ Spring Security. ServicePrincipal phải được tạo từ token/certificate đã xác minh, không phải từ header tùy ý.
+This illustrates policy logic, not a complete Spring Security configuration. `ServicePrincipal` must be constructed from a verified token/certificate, not from arbitrary headers.
 
-### 12.3. Endpoint yêu cầu cả service và user delegation
+### 12.3. Endpoint Requiring Both Service and User Delegation
 
-Với endpoint nội bộ nhận request thay mặt user, có thể yêu cầu đồng thời:
+For internal endpoints receiving requests on behalf of a user, you can simultaneously require:
 
-- Workload caller đã được xác thực.
-- Delegated subject token hoặc assertion được xác minh.
-- Audience đúng service nhận.
-- Scope phù hợp operation.
-- Object thuộc phạm vi subject.
-- Service được phép thực hiện delegation đó.
+- An authenticated workload caller.
+- A verified delegated subject token or assertion.
+- Audience matching the receiving service.
+- Scopes matching the operation.
+- Object belonging to the subject's scope.
+- Service permitted to perform that delegation.
 
-Không chỉ kiểm tra một Authentication duy nhất rồi suy ra cả hai danh tính nếu framework hoặc custom filter đã gộp chúng. Cần giữ cả caller và subject trong một context có cấu trúc rõ ràng.
+Do not inspect only a single `Authentication` and infer both identities if the framework or a custom filter merged them. Keep both caller and subject in a clearly structured context.
 
-## 13. Truyền identity qua message queue và background job
+## 13. Propagating Identity Through Message Queues and Background Jobs
 
-Không phải mọi luồng đều là HTTP request đồng bộ. Event hoặc message có thể được phát ra sau khi request kết thúc và được xử lý bởi worker khác.
+Not all flows are synchronous HTTP requests. Events or messages may be emitted after a request finishes and processed later by another worker.
 
-### 13.1. Event chứa user ID không tự xác thực user
+### 13.1. An Event Containing a User ID Does Not Authenticate the User
 
-Ví dụ event:
+Example event:
 
 ```json
 {
@@ -533,188 +533,187 @@ Ví dụ event:
 }
 ```
 
-Trường requestedBy chỉ là dữ liệu trong event. Worker không được coi nó là bằng chứng rằng user đó đã đăng nhập hoặc có quyền. Worker cần tin producer qua cơ chế xác thực message broker, chữ ký hoặc trust boundary phù hợp; sau đó kiểm tra event có hợp lệ với nghiệp vụ không.
+The `requestedBy` field is just data inside the event. The worker must not treat it as proof that the user is logged in or authorized. The worker must trust the producer through message broker authentication, signatures, or an appropriate trust boundary, and then verify that the event is valid according to business rules.
 
-### 13.2. Lưu actor và subject trong event
+### 13.2. Recording Actor and Subject in Events
 
-Nếu cần audit ai yêu cầu và service nào xử lý, event nên lưu:
+If auditing who requested and which service processed an action is needed, events should record:
 
-- actorServiceId: service phát event.
-- subjectUserId: user khởi tạo, nếu có.
-- tenantId: tenant đã được xác minh.
-- delegationReference: tham chiếu đến bằng chứng ủy quyền nếu cần.
-- correlationId và causationId: liên kết chuỗi xử lý.
-- eventId, timestamp và version.
-- Dữ liệu nghiệp vụ tối thiểu cần cho consumer.
+- `actorServiceId`: service emitting the event.
+- `subjectUserId`: originating user, if any.
+- `tenantId`: verified tenant.
+- `delegationReference`: reference to delegation proof if needed.
+- `correlationId` and `causationId`: links in the processing chain.
+- `eventId`, timestamp, and version.
+- Minimal business data needed by the consumer.
 
-Không lưu access token hoặc API key trong event. Credential có thời hạn và phạm vi riêng; message có thể tồn tại lâu trong queue, DLQ, backup hoặc log. Nếu consumer cần tiếp tục hành động thay mặt user, thiết kế delegation cho background processing riêng, với quyền và thời hạn phù hợp.
+Do not store access tokens or API keys inside events. Credentials have dedicated lifetimes and scopes; messages can persist long-term in queues, DLQs, backups, or logs. If a consumer must continue acting on behalf of a user, design background delegation separately with appropriate permissions and lifetimes.
 
-### 13.3. Background job có thể không còn user session
+### 13.3. Background Jobs May Outlive User Sessions
 
-Một job có thể chạy sau khi user token hết hạn hoặc phiên đăng nhập kết thúc. Không nên kéo dài user token vô thời hạn chỉ để job hoàn tất. Có thể lưu yêu cầu đã được phê duyệt và cấp một job/service authority có phạm vi cụ thể, đồng thời giữ subject và actor attribution trong audit.
+A job may run after a user token has expired or a login session has ended. Do not extend user tokens indefinitely just so jobs can finish. You can persist the approved request and grant a scoped job/service authority while keeping subject and actor attribution in audit logs.
 
-## 14. Audit và truy vết trách nhiệm
+## 14. Auditing and Accountability
 
-Một audit event tốt cần phân biệt ai yêu cầu, service nào thực hiện và đối tượng nào bị tác động.
+A good audit event distinguishes who requested, which service executed, and which object was affected.
 
-| Trường audit | Ý nghĩa |
+| Audit Field | Meaning |
 |---|---|
-| actor_service_id | Workload trực tiếp thực hiện lời gọi |
-| subject_user_id | Người dùng được đại diện, nếu có |
-| issuer | Nguồn phát hành user token hoặc delegated token |
-| client_id | OAuth client hoặc integration được xác minh |
-| tenant_id | Tenant context đã được xác minh |
-| action | Hành động nghiệp vụ |
-| resource_type, resource_id | Object bị truy cập hoặc thay đổi |
-| authorization_result | Cho phép/từ chối và policy reason code phù hợp |
-| correlation_id | Liên kết request giữa nhiều service |
-| delegation_id | Tham chiếu delegation nếu có |
-| timestamp | Thời điểm sự kiện |
+| `actor_service_id` | Workload directly performing the call |
+| `subject_user_id` | User being represented, if any |
+| `issuer` | Issuer of the user token or delegated token |
+| `client_id` | Verified OAuth client or integration |
+| `tenant_id` | Verified tenant context |
+| `action` | Business action |
+| `resource_type`, `resource_id` | Object accessed or modified |
+| `authorization_result` | Allow/deny and appropriate policy reason code |
+| `correlation_id` | Links requests across multiple services |
+| `delegation_id` | Delegation reference if applicable |
+| `timestamp` | Time of event |
 
-Không ghi raw token, API key, private key, session cookie hoặc toàn bộ payload nhạy cảm. Log cần có quyền truy cập giới hạn, retention phù hợp và bảo vệ tính toàn vẹn.
+Do not log raw tokens, API keys, private keys, session cookies, or full sensitive payloads. Logs must have restricted access, appropriate retention, and integrity protection.
 
-Khi điều tra sự cố, có thể trả lời:
+During incident investigation, you should be able to answer:
 
-- User nào đã khởi tạo hành động?
-- Service nào trực tiếp gọi API?
-- Service nào đã gọi tiếp service khác?
-- Token hoặc delegation nào được dùng?
-- Object và tenant nào bị ảnh hưởng?
-- Quyết định authorization được đưa ra dựa trên policy nào?
-- Có service nào sử dụng quyền rộng hơn phạm vi user không?
+- Which user initiated the action?
+- Which service directly called the API?
+- Which services subsequently called other services?
+- Which token or delegation was used?
+- Which objects and tenants were affected?
+- Which policy drove the authorization decision?
+- Did any service exercise privileges broader than the user's scope?
 
-Nếu chỉ log user ID, khó xác định workload bị compromise. Nếu chỉ log service ID, khó xác định hành động có xuất phát từ người dùng nào.
+If only user ID is logged, compromised workloads are hard to identify. If only service ID is logged, it is hard to trace which user originated the action.
 
-## 15. Vòng đời và quản trị identity
+## 15. Identity Lifecycle and Governance
 
-### 15.1. Service identity lifecycle
+### 15.1. Service Identity Lifecycle
 
-Service identity cần được quản lý theo vòng đời workload:
+Service identities should be managed across the workload lifecycle:
 
-1. Đăng ký service hoặc workload với owner rõ ràng.
-2. Cấp identity và credential phù hợp.
-3. Gắn audience, scope và policy tối thiểu.
-4. Cấp phát identity cho đúng deployment/environment.
-5. Theo dõi việc sử dụng và thay đổi quyền.
-6. Xoay vòng certificate/secret hoặc refresh token theo cơ chế.
-7. Thu hồi khi workload bị loại bỏ, compromise hoặc không còn cần quyền.
+1. Register the service or workload with a clear owner.
+2. Issue appropriate identity and credentials.
+3. Attach minimal audience, scope, and policy.
+4. Provision the identity to the correct deployment/environment.
+5. Monitor usage and permission changes.
+6. Rotate certificates/secrets or refresh tokens per mechanism.
+7. Revoke when the workload is decommissioned, compromised, or no longer needs access.
 
-Không tái sử dụng identity production cho môi trường test. Không dùng một service account chung cho nhiều ứng dụng độc lập nếu cần phân tách quyền và audit.
+Do not reuse production identities in test environments. Do not share one service account across multiple independent applications if separation of permissions and auditing is needed.
 
-### 15.2. End-user identity lifecycle
+### 15.2. End-User Identity Lifecycle
 
-User identity có thể thay đổi theo trạng thái tài khoản:
+User identity can change with account state:
 
-- Đăng nhập, đăng xuất và hết hạn session.
-- Tài khoản bị khóa hoặc xóa.
-- Membership tenant bị thu hồi.
-- Vai trò hoặc quyền được thay đổi.
-- Phiên hoặc token bị thu hồi.
-- MFA hoặc mức assurance thay đổi.
+- Login, logout, and session expiration.
+- Account locked or deleted.
+- Tenant membership revoked.
+- Roles or permissions changed.
+- Sessions or tokens revoked.
+- MFA or assurance level changed.
 
-API cần xác định độ trễ chấp nhận được khi quyền thay đổi. JWT tự chứa có thể còn hiệu lực đến khi hết hạn nếu không có cơ chế revocation/introspection hoặc kiểm tra trạng thái bổ sung. Không giả định thay đổi role trong database lập tức cập nhật mọi token đang phát hành.
+APIs must define acceptable propagation delay when permissions change. Self-contained JWTs may remain valid until expiration without revocation/introspection or additional state checks. Do not assume a role change in a database immediately updates every already-issued token.
 
-### 15.3. Delegation lifecycle
+### 15.3. Delegation Lifecycle
 
-Delegation cần có:
+Delegation requires:
 
-- Người hoặc policy cấp quyền.
-- Actor được phép hành động.
-- Subject được đại diện.
+- Granting user or policy.
+- Actor permitted to act.
+- Subject being represented.
 - Resource/action scope.
-- Audience và thời hạn.
-- Khả năng thu hồi hoặc vô hiệu hóa.
+- Audience and expiration.
+- Ability to revoke or invalidate.
 - Audit trail.
 
-Delegation không nên rộng hơn quyền cần thiết của subject hoặc policy cho phép. Khi user bị khóa hoặc quyền bị thu hồi, hệ thống cần xác định delegated token còn hiệu lực trong bao lâu và cách chặn tiếp.
+Delegation should never be broader than the subject's needed permissions or what policy permits. When a user is locked or permissions are revoked, the system must determine how long delegated tokens remain valid and how to block further calls.
 
-## 16. Kiểm thử bảo mật cho service và user identity
+## 16. Security Testing for Service and User Identities
 
-Kiểm thử phải xác minh cả danh tính caller và subject, cũng như quan hệ giữa chúng.
+Testing must verify both caller and subject identities as well as the relationship between them.
 
-| Nhóm | Kịch bản kiểm thử | Kết quả mong đợi |
+| Category | Test Scenario | Expected Result |
 |---|---|---|
-| Service authentication | Không có service token/certificate | Từ chối |
-| Service authentication | Certificate sai trust domain hoặc token sai issuer | Từ chối |
-| Service authorization | Service hợp lệ nhưng thiếu scope | Từ chối |
-| User authentication | User token hết hạn hoặc sai audience | Từ chối |
-| User authorization | User không có membership tenant | Từ chối |
-| Object authorization | User A truy cập object của B | Từ chối |
-| Delegation | Token không có actor/delegation hợp lệ | Từ chối |
-| Audience | Token dành cho service A được gửi tới service B | Từ chối |
-| Header spoofing | Client tự gửi X-User-Id hoặc X-Service-Name | Header không được tin |
-| Confused deputy | Service có quyền rộng bị user thiếu quyền yêu cầu truy cập | Từ chối |
-| Background job | Event giả mạo hoặc producer không đáng tin | Từ chối |
-| Revocation | Workload/user/delegation bị thu hồi | Từ chối trong SLA thu hồi |
-| Audit | Request qua nhiều service | Có actor, subject và correlation chain |
+| Service authentication | Missing service token/certificate | Denied |
+| Service authentication | Certificate with wrong trust domain or token with wrong issuer | Denied |
+| Service authorization | Valid service lacking required scope | Denied |
+| User authentication | Expired user token or wrong audience | Denied |
+| User authorization | User lacks tenant membership | Denied |
+| Object authorization | User A accesses object belonging to B | Denied |
+| Delegation | Token lacks valid actor/delegation | Denied |
+| Audience | Token for service A sent to service B | Denied |
+| Header spoofing | Client sends `X-User-Id` or `X-Service-Name` | Header not trusted |
+| Confused deputy | Broadly privileged service asked by unprivileged user to access data | Denied |
+| Background job | Spoofed event or untrusted producer | Denied |
+| Revocation | Workload/user/delegation revoked | Denied within revocation SLA |
+| Audit | Request across multiple services | Contains actor, subject, and correlation chain |
 
-### 16.1. Test ma trận actor-subject
+### 16.1. Actor-Subject Matrix Testing
 
-Nên kiểm thử nhiều tổ hợp:
+Test multiple combinations:
 
 - Service A + User A + Object A.
 - Service A + User A + Object B.
 - Service A + User B + Object A.
 - Service B + User A + Object A.
-- Service A không có user + object trong phạm vi job.
-- Service A có user delegation nhưng scope không đủ.
+- Service A without user + object within job scope.
+- Service A with user delegation but insufficient scope.
 
-Những trường hợp chéo giúp phát hiện lỗi chỉ kiểm tra một principal hoặc chỉ kiểm tra role chung.
+Cross-cutting combinations help catch bugs where only one principal or only a generic role is checked.
 
-### 16.2. Test trust boundary
+### 16.2. Trust Boundary Testing
 
-Kiểm thử gateway và service trực tiếp:
+Test gateways and services directly:
 
-- Header identity từ public client phải bị loại bỏ hoặc ghi đè.
-- Service không thể gọi trực tiếp backend rồi giả mạo header trusted.
-- Token phải có audience đúng.
-- Service chỉ tin issuer/certificate đã cấu hình.
-- Không thể dùng token staging ở production.
-- Delegation không được mở rộng scope qua các service.
+- Identity headers from public clients must be stripped or overwritten.
+- Services cannot call backends directly and spoof trusted headers.
+- Tokens must carry the right audience.
+- Services trust only configured issuers/certificates.
+- Staging tokens cannot be used in production.
+- Delegation cannot escalate scope across services.
 
-## 17. Những lỗi thiết kế thường gặp
+## 17. Common Design Mistakes
 
-1. **Coi service identity là user identity.** Một service đã xác thực không chứng minh người dùng cuối có quyền.
-2. **Chỉ log service ID.** Không truy được user đã khởi tạo hành động.
-3. **Chỉ log user ID.** Không truy được workload nào thực sự thực hiện lời gọi.
-4. **Tin X-User-Id hoặc X-Tenant-Id.** Header do client tự gửi có thể bị giả mạo.
-5. **Dùng một service account chung.** Một workload bị compromise có thể chiếm quyền của nhiều service.
-6. **Dùng client credentials như user login.** Client credentials xác thực ứng dụng, không xác thực người dùng cuối.
-7. **Forward user token tới mọi service.** Token có thể sai audience và quyền quá rộng.
-8. **Không dùng token exchange/delegation khi cần.** Service nhận không có bằng chứng rõ ràng về actor và subject.
-9. **Dùng quyền service để bỏ qua quyền user.** Đây là một dạng confused deputy.
-10. **Gộp quyền actor và subject bằng phép OR.** Quyền rộng của service có thể lấn át giới hạn của user.
-11. **Không kiểm tra object ở service sở hữu dữ liệu.** Gateway đã xác thực không thay thế BOLA protection.
-12. **Không kiểm tra tenant context.** User hợp lệ vẫn có thể truy cập dữ liệu tenant khác.
-13. **Không kiểm tra audience và issuer.** Token hợp lệ ở service này có thể bị dùng sai ở service khác.
-14. **Đưa token vào message queue.** Credential có thể tồn tại lâu trong queue, DLQ và backup.
-15. **Không có kế hoạch thu hồi.** Certificate, token hoặc delegation cũ tiếp tục hoạt động sau khi quyền thay đổi.
+1. **Treating service identity as user identity.** An authenticated service does not prove the end user has permission.
+2. **Logging only service ID.** Fails to trace which user initiated the action.
+3. **Logging only user ID.** Fails to trace which workload actually made the call.
+4. **Trusting `X-User-Id` or `X-Tenant-Id`.** Client-supplied headers can be spoofed.
+5. **Using a shared service account.** One compromised workload can seize privileges of many services.
+6. **Using client credentials as user login.** Client credentials authenticate applications, not end users.
+7. **Forwarding user tokens to every service.** Tokens may have wrong audiences and excessive privileges.
+8. **Not using token exchange/delegation when needed.** The receiving service lacks clear evidence of actor and subject.
+9. **Using service permissions to bypass user permissions.** This is a form of confused deputy.
+10. **Combining actor and subject permissions with OR.** Broad service privileges can override user restrictions.
+11. **Skipping object checks at the data-owning service.** Gateway authentication does not replace BOLA protection.
+12. **Skipping tenant context checks.** Valid users can still access another tenant's data.
+13. **Skipping audience and issuer checks.** A token valid at one service can be misused at another.
+14. **Putting tokens into message queues.** Credentials can persist long-term in queues, DLQs, and backups.
+15. **Lacking a revocation plan.** Old certificates, tokens, or delegations continue working after permissions change.
 
-## 18. Checklist thiết kế
+## 18. Design Checklist
 
-Trước khi phát hành một API hoặc luồng service-to-service, hãy xác nhận:
+Before releasing an API or service-to-service flow, confirm:
 
-- [ ] Đã xác định caller trực tiếp là service/workload nào.
-- [ ] Đã xác định có end-user subject hay đây là tác vụ hệ thống độc lập.
-- [ ] Service identity được xác thực bằng cơ chế tin cậy.
-- [ ] User identity được xác minh từ token/session có issuer và audience phù hợp.
-- [ ] Không dùng header do public client tự gửi làm bằng chứng danh tính.
-- [ ] Service chỉ có quyền gọi operation cần thiết.
-- [ ] User được kiểm tra quyền trên object và tenant cụ thể.
-- [ ] Nếu thay mặt user, delegation có actor, subject, audience, scope và expiry rõ ràng.
-- [ ] Token được giới hạn audience và scope theo service đích.
-- [ ] Không dùng service token để bỏ qua user authorization.
-- [ ] Event/message không chứa raw credential và có producer trust phù hợp.
-- [ ] Audit lưu riêng actor service, subject user, resource và correlation ID.
-- [ ] Có kiểm thử confused deputy, header spoofing, audience mismatch và cross-tenant.
-- [ ] Có vòng đời cấp phát, rotation, revocation và owner cho từng identity.
-- [ ] Có monitoring cho service bất thường, delegation thất bại và truy cập ngoài phạm vi.
+- [ ] The direct calling service/workload is clearly identified.
+- [ ] Whether an end-user subject exists or this is an independent system task is determined.
+- [ ] Service identity is authenticated with a trusted mechanism.
+- [ ] User identity is verified from a token/session with appropriate issuer and audience.
+- [ ] Public-client-supplied headers are never used as proof of identity.
+- [ ] Services only have permissions to call required operations.
+- [ ] Users are authorized on specific objects and tenants.
+- [ ] When acting on behalf of a user, delegation clearly specifies actor, subject, audience, scope, and expiry.
+- [ ] Tokens are restricted in audience and scope per target service.
+- [ ] Service tokens are never used to bypass user authorization.
+- [ ] Events/messages contain no raw credentials and enforce proper producer trust.
+- [ ] Audit logs record service actor, user subject, resource, and correlation ID separately.
+- [ ] Tests cover confused deputy, header spoofing, audience mismatch, and cross-tenant scenarios.
+- [ ] Provisioning, rotation, revocation, and ownership lifecycle exist for every identity.
+- [ ] Monitoring tracks anomalous service behavior, delegation failures, and out-of-scope access.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Service identity và end-user identity đại diện cho hai vai trò khác nhau trong một request. Service identity cho biết workload nào đang kết nối và thực hiện lời gọi kỹ thuật; end-user identity cho biết người dùng nào đang được đại diện trong hành động nghiệp vụ. Một request có thể chỉ có service identity khi là tác vụ hệ thống; request thay mặt người dùng cần giữ cả workload caller và subject cùng bằng chứng delegation.
+Service identity and end-user identity represent two distinct roles in a request. Service identity identifies which workload is connecting and making the technical call; end-user identity identifies which user is being represented in the business action. A request may have only a service identity when it is a system task; requests on behalf of a user must preserve both the workload caller and the subject along with delegation proof.
 
-Thiết kế an toàn cần xác thực service và user theo cơ chế phù hợp, giữ rõ actor và subject, giới hạn token theo audience/scope, kiểm tra quyền theo object và tenant, đồng thời không tin các header tự khai. Khi service có quyền rộng hơn người dùng, authorization phải ngăn service trở thành confused deputy.
+Secure design requires authenticating services and users with appropriate mechanisms, keeping actor and subject distinct, constraining tokens by audience/scope, checking permissions by object and tenant, and never trusting self-declared headers. When a service holds broader privileges than a user, authorization must prevent the service from becoming a confused deputy.
 
-Cuối cùng, audit và kiểm thử cần giữ được mối liên hệ giữa người khởi tạo, workload thực thi, delegation, tài nguyên và quyết định policy. Nhờ đó, hệ thống có thể kiểm soát quyền ở từng endpoint, điều tra được sự cố và giảm nguy cơ một service hợp lệ bị lợi dụng để vượt qua quyền của người dùng.
-
+Finally, auditing and testing must preserve the link among initiator, executing workload, delegation, resource, and policy decision. In doing so, the system can control permissions at every endpoint, investigate incidents, and reduce the risk of a legitimate service being abused to bypass user permissions.

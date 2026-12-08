@@ -1,116 +1,116 @@
-# Xử lý client đóng kết nối trong lúc server đang ghi
+# Handling Client Disconnects While the Server Is Writing
 
-> **Chương:** TCP server  
-> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — xây dựng client/server mạng bất đồng bộ với Netty, hiểu EventLoop, Channel, pipeline handler, codec và các transport TCP/UDP; quản lý ByteBuf, reference counting, backpressure, TLS, kiểm thử EmbeddedChannel và tránh chặn EventLoop.
+> **Chapter:** TCP server  
+> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — build asynchronous network clients/servers with Netty, understand EventLoop, Channel, pipeline handlers, codecs, and TCP/UDP transports; manage ByteBuf, reference counting, backpressure, TLS, EmbeddedChannel testing, and avoid blocking the EventLoop.
 
-Client có thể đóng socket bất kỳ lúc nào: trước khi server nhận request, trong lúc server đang tạo response, khi dữ liệu còn nằm trong outbound buffer, hoặc ngay sau khi một write Future báo thành công. Vì vậy, server không thể giả định rằng **Channel còn active lúc bắt đầu ghi thì sẽ còn active tới khi ghi xong**.
+A client can close its socket at any moment: before the server receives the request, while the server is generating the response, while data sits in the outbound buffer, or right after a write Future reports success. Consequently, a server cannot assume that **a Channel that was active when writing started will still be active when writing finishes**.
 
-Trong Netty, cách xử lý đúng là phối hợp ba tín hiệu: **lifecycle event của Channel**, **kết quả `ChannelFuture` của từng lần ghi**, và **quyền sở hữu buffer đang nằm ở đâu**. `channelInactive()` cho biết Channel đã đóng; write Future cho biết thao tác ghi do Netty quản lý thành công hay thất bại; còn queue riêng của ứng dụng phải được chính ứng dụng dọn khi client rời đi.
+In Netty, the right way to handle this coordinates three signals: **Channel lifecycle events**, **each write's `ChannelFuture` outcome**, and **where buffer ownership currently resides**. `channelInactive()` signals that the Channel has closed; the write Future reports whether a Netty-managed write succeeded or failed; and any application-managed queue must be cleaned up by the application itself when the client leaves.
 
-Bài này đi từ FIN/RST và half-close của TCP tới race condition giữa kiểm tra `isActive()` và ghi dữ liệu, rồi xây dựng handler có queue bounded, tạm dừng theo backpressure và giải phóng buffer đúng cách khi client đóng kết nối.
+This lesson moves from TCP FIN/RST and half-close to the race condition between checking `isActive()` and writing data, then builds a handler with a bounded queue, backpressure pausing, and proper buffer release when a client closes the connection.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt FIN, RST, half-close và trường hợp đường mạng mất kết nối nhưng chưa phát hiện được.
-2. Giải thích vì sao `channel.isActive()` chỉ là ảnh chụp trạng thái, không bảo đảm write kế tiếp thành công.
-3. Theo dõi `ChannelFuture` của `write()/writeAndFlush()` và xử lý write failure bất đồng bộ.
-4. Phân biệt `channelInactive()`, `exceptionCaught()` và các sự kiện half-close.
-5. Hiểu Netty xử lý các write đang pending khi Channel đóng.
-6. Phân biệt `ByteBuf` đã chuyển cho outbound pipeline với buffer còn nằm trong queue do ứng dụng quản lý.
-7. Dừng producer, hủy công việc còn pending và giải phóng queue khi client disconnect.
-8. Kết hợp write watermark, `isWritable()` và `channelWritabilityChanged()` để hạn chế outbound backlog.
-9. Kiểm thử cleanup bằng `EmbeddedChannel` và kiểm tra hành vi TCP thật bằng integration test.
-10. Thiết kế metric/log đủ để phân biệt client disconnect thông thường với lỗi ghi và lỗi hệ thống.
+1. Distinguish FIN, RST, half-close, and silent network drops that have not been detected yet.
+2. Explain why `channel.isActive()` is only a point-in-time snapshot and does not guarantee the next write will succeed.
+3. Monitor the `ChannelFuture` of `write()/writeAndFlush()` and handle write failures asynchronously.
+4. Distinguish `channelInactive()`, `exceptionCaught()`, and half-close events.
+5. Understand how Netty handles pending writes when a Channel closes.
+6. Distinguish a `ByteBuf` already handed off to the outbound pipeline from buffers still sitting in an application-managed queue.
+7. Stop producers, cancel pending work, and release queues when a client disconnects.
+8. Combine write watermarks, `isWritable()`, and `channelWritabilityChanged()` to bound outbound backlogs.
+9. Test cleanup with `EmbeddedChannel` and verify real TCP behavior with integration tests.
+10. Design metrics/logs sufficient to distinguish normal client disconnects from write failures and system errors.
 
-## 2. Client đóng kết nối có thể xảy ra ở những thời điểm nào?
+## 2. At Which Moments Can a Client Close the Connection?
 
-Một response có thể đi qua các bước:
+A response can pass through several stages:
 
 ~~~text
-Server nhận request
+Server receives request
     |
     v
-Tạo response / đọc dữ liệu / sinh các chunk
+Generate response / read data / produce chunks
     |
     v
-Đưa ByteBuf vào outbound pipeline
+Submit ByteBuf to outbound pipeline
     |
     v
-Netty ghi xuống socket và kernel send buffer
+Netty writes to socket and kernel send buffer
     |
     v
-TCP truyền dữ liệu qua mạng
+TCP transmits data across the network
     |
     v
-Client nhận bytes và xử lý ở tầng ứng dụng
+Client receives bytes and processes at application layer
 ~~~
 
-Client có thể đóng kết nối ở bất kỳ điểm nào trong chuỗi. Mỗi điểm tạo ra biểu hiện khác nhau:
+A client can close the connection at any point in this chain. Each point produces different symptoms:
 
-| Thời điểm client đóng | Điều server có thể quan sát | Việc server cần làm |
+| When client closes | What the server can observe | What the server must do |
 | --- | --- | --- |
-| Trước khi request tới | Có thể không có child Channel hoặc request chưa hoàn chỉnh. | Dọn state của connection khi Channel đóng. |
-| Trong lúc server xử lý request | `channelInactive()` có thể đến trong khi worker còn chạy. | Yêu cầu dừng công việc, bỏ kết quả muộn. |
-| Khi response còn trong queue ứng dụng | Channel inactive hoặc write không còn được phép. | Release các buffer chưa handoff. |
-| Sau khi `writeAndFlush()` đã gọi | Write Future có thể thành công hoặc thất bại tùy thời điểm/kernel. | Theo dõi Future; không release lại buffer đã giao. |
-| Sau khi write Future success | Client có thể đóng trước khi ứng dụng client đọc/xử lý response. | Không coi write success là ACK nghiệp vụ. |
-| Đường mạng mất im lặng | Server có thể chưa biết client đã biến mất. | Dùng timeout, heartbeat hoặc TCP keepalive theo nhu cầu. |
+| Before request arrives | Possibly no child Channel or incomplete request. | Clean up connection state when Channel closes. |
+| While server is processing request | `channelInactive()` may arrive while worker is still running. | Request stopping work, discard late results. |
+| While response is in application queue | Channel inactive or writes no longer permitted. | Release unhanded-off buffers. |
+| After `writeAndFlush()` was called | Write Future may succeed or fail depending on timing/kernel. | Observe Future; do not double-release handed-off buffers. |
+| After write Future succeeds | Client may close before client app reads/processes response. | Do not treat write success as business ACK. |
+| Silent network loss | Server may not yet know the client vanished. | Use timeouts, heartbeats, or TCP keepalive as needed. |
 
-**Không có một callback duy nhất báo mọi trường hợp client đóng ngay tại thời điểm vật lý socket phía client biến mất.** TCP và OS cần thời gian để phát hiện; khi đã được Netty thông báo, Channel lifecycle và write Future mới phản ánh trạng thái quan sát được tại server.
+**No single callback reports every client closure at the exact physical instant the client's socket disappears.** TCP and the OS need time to detect it; once Netty is notified, Channel lifecycle and write Futures reflect the state observable at the server.
 
-## 3. FIN, RST và half-close trong TCP
+## 3. FIN, RST, and Half-Close in TCP
 
-### FIN — peer đóng chiều gửi
+### FIN — Peer Closes Its Sending Side
 
-FIN báo rằng peer không còn gửi thêm bytes theo chiều đó. TCP là full-duplex, nên đóng một chiều gửi không nhất thiết đồng nghĩa chiều còn lại đã bị đóng ngay lập tức.
+FIN signals that the peer will send no further bytes in that direction. Because TCP is full-duplex, closing one sending direction does not necessarily mean the reverse direction is immediately closed.
 
-Ví dụ client gọi `shutdownOutput()`:
+For example, a client calling `shutdownOutput()`:
 
 ~~~text
 Client -- FIN --> Server
 Client <-- response -- Server
 ~~~
 
-Client đã báo không gửi request mới, nhưng vẫn có thể tiếp tục đọc response. Đây là **half-close** hợp lệ của TCP.
+The client has signaled no more new requests, yet can keep reading the response. This is a valid TCP **half-close**.
 
-Nếu client gọi `Socket.close()` hoàn toàn, ứng dụng thường không còn tiếp tục đọc response; tuy nhiên cách TCP/OS biểu hiện và thời điểm server phát hiện còn phụ thuộc trạng thái socket và dữ liệu đang truyền.
+If the client calls `Socket.close()` completely, the application normally stops reading responses; however, how TCP/OS manifests this and when the server detects it depend on socket state and in-flight data.
 
-### RST — reset kết nối
+### RST — Connection Reset
 
-RST báo kết nối bị reset. Server có thể thấy lỗi như `Connection reset`, `Connection reset by peer` hoặc một nguyên nhân I/O tương ứng. RST thường khiến thao tác đọc/ghi đang diễn ra thất bại nhanh hơn FIN, nhưng chi tiết exception phụ thuộc OS, transport và thời điểm.
+RST signals the connection was reset. The server may see errors such as `Connection reset`, `Connection reset by peer`, or a corresponding I/O cause. RST usually causes ongoing reads/writes to fail faster than FIN, though exact exception details depend on OS, transport, and timing.
 
-### Mất mạng không có FIN/RST
+### Network Drop Without FIN/RST
 
-Nếu client mất nguồn, mạng bị blackhole hoặc route bị đứt, server có thể không nhận được FIN/RST. Channel có thể vẫn được xem là active trong một khoảng thời gian. Khi đó cần timeout đọc, heartbeat ở tầng ứng dụng hoặc TCP keepalive phù hợp.
+If the client loses power, traffic hits a blackhole, or a route breaks, the server may receive neither FIN nor RST. The Channel may still appear active for some time. In such cases, rely on read timeouts, application-layer heartbeats, or appropriate TCP keepalive.
 
-| Tín hiệu | Ý nghĩa | Có bảo đảm phát hiện ngay không? |
+| Signal | Meaning | Guaranteed immediate detection? |
 | --- | --- | --- |
-| FIN | Peer đóng chiều gửi. | Không; server phát hiện khi TCP nhận được FIN. |
-| RST | Kết nối bị reset. | Không; cần RST tới được server. |
-| `channelInactive()` | Netty đã chuyển Channel sang inactive/đóng. | Đây là lifecycle event ở phía server, không phải timestamp chính xác lúc client gọi close. |
-| Write Future failure | Thao tác ghi do Netty quản lý thất bại. | Chỉ xuất hiện khi lỗi ghi được phát hiện. |
-| Heartbeat/timeout | Ứng dụng suy ra peer không phản hồi đúng hạn. | Phụ thuộc deadline và chính sách heartbeat. |
+| FIN | Peer closed its sending side. | No; server detects when TCP receives FIN. |
+| RST | Connection was reset. | No; RST must reach the server. |
+| `channelInactive()` | Netty transitioned Channel to inactive/closed. | Server-side lifecycle event, not exact timestamp of client close. |
+| Write Future failure | Netty-managed write operation failed. | Appears only when write failure is detected. |
+| Heartbeat/timeout | Application infers peer stopped responding on time. | Depends on deadlines and heartbeat policy. |
 
-### Half-close trong Netty
+### Half-Close in Netty
 
-Với TCP socket Channel, `ChannelOption.ALLOW_HALF_CLOSURE` có thể cho phép Channel tiếp tục tồn tại sau khi peer đóng chiều gửi. Khi bật, pipeline có thể nhận `ChannelInputShutdownEvent`; sau khi đọc hết dữ liệu còn lại có thể nhận `ChannelInputShutdownReadComplete`.
+For TCP socket Channels, `ChannelOption.ALLOW_HALF_CLOSURE` allows the Channel to stay open after the peer closes its sending side. When enabled, the pipeline may receive `ChannelInputShutdownEvent`; after remaining buffered data is read, it may receive `ChannelInputShutdownReadComplete`.
 
-Nếu không bật half-closure, remote input shutdown thường dẫn tới Channel đóng theo hành vi mặc định của transport. Nếu bật, ứng dụng phải tự quyết định liệu còn cho phép ghi response hay không, và khi nào đóng hẳn Channel. Không giữ kết nối half-closed vô thời hạn.
+If half-closure is not enabled, remote input shutdown normally closes the Channel per default transport behavior. If enabled, the application must decide whether writing responses is still permitted and when to close the Channel completely. Never leave half-closed connections open indefinitely.
 
-Ví dụ cấu hình child option:
+Example child option configuration:
 
 ~~~java
 ServerBootstrap bootstrap = new ServerBootstrap()
     .childOption(ChannelOption.ALLOW_HALF_CLOSURE, true);
 ~~~
 
-Chỉ bật khi protocol cần kiểu request/response mà client có thể kết thúc chiều gửi rồi vẫn chờ response. Với client đóng hoàn toàn và không còn đọc dữ liệu, half-close không làm cho response tự đến ứng dụng client.
+Enable this only when the protocol requires request/response flows where the client closes its write side while still awaiting the response. When a client closes completely and stops reading, half-close will not magically deliver responses to the client application.
 
-## 4. Vì sao isActive() không bảo đảm write thành công?
+## 4. Why Does isActive() Not Guarantee a Write Will Succeed?
 
-Mẫu sau không an toàn:
+The following pattern is unsafe:
 
 ~~~java
 if (ctx.channel().isActive()) {
@@ -118,55 +118,55 @@ if (ctx.channel().isActive()) {
 }
 ~~~
 
-Giữa phép kiểm tra `isActive()` và thao tác write, peer có thể đóng kết nối; EventLoop cũng có thể xử lý close event trước khi write được flush. Ngược lại, Channel có thể vẫn active khi server chưa phát hiện peer đã biến mất.
+Between checking `isActive()` and calling write, the peer can close the connection; the EventLoop may also process a close event before the write is flushed. Conversely, the Channel may remain active when the server has not yet detected that the peer vanished.
 
-`isActive()` hữu ích để **tránh công việc rõ ràng không cần thiết**, nhưng không phải một phép kiểm tra nguyên tử với write. Hãy gọi write theo luồng bình thường và quan sát `ChannelFuture`:
+`isActive()` is useful to **skip obviously pointless work**, not as an atomic check paired with write. Issue writes along the normal flow and observe the `ChannelFuture`:
 
 ~~~java
 ChannelFuture writeFuture = ctx.writeAndFlush(response);
 writeFuture.addListener(future -> {
     if (future.isSuccess()) {
-        // Netty hoàn tất thao tác ghi theo contract của transport.
+        // Netty completed the write per transport contract.
     } else {
         Throwable cause = future.cause();
-        // Ghi metric/log và áp dụng policy lỗi.
+        // Record metrics/logs and apply error policy.
     }
 });
 ~~~
 
-Write Future là kết quả đáng tin cậy nhất cho **thao tác ghi cụ thể** mà Netty theo dõi. Nó không chứng minh peer đã đọc bytes, parse request hoặc commit dữ liệu nghiệp vụ.
+The write Future is the most reliable outcome for that **specific write operation** tracked by Netty. It does not prove the peer read the bytes, parsed the request, or committed business data.
 
-## 5. Write success không phải application ACK
+## 5. Write Success Is Not an Application ACK
 
-Khi `writeAndFlush()` báo success, Netty đã hoàn tất việc ghi theo contract của Channel/transport. Với TCP, điều này thường gắn với việc bytes đã được chấp nhận bởi đường gửi local/kernel, không phải xác nhận từ code phía client.
+When `writeAndFlush()` reports success, Netty has finished writing per the Channel/transport contract. For TCP, this generally corresponds to bytes being accepted by the local/kernel send path, not confirmation from client-side code.
 
-Ví dụ:
+Example:
 
-1. Server ghi `PAYMENT_OK\n`.
-2. Write Future thành công vì dữ liệu đã được chuyển qua tầng gửi local.
-3. Client reset connection trước khi ứng dụng client đọc dòng đó.
-4. Server không thể kết luận client đã nhận và hiển thị `PAYMENT_OK`.
+1. Server writes `PAYMENT_OK\n`.
+2. Write Future succeeds because data passed into the local send path.
+3. Client resets the connection before the client app reads that line.
+4. Server cannot conclude the client received and displayed `PAYMENT_OK`.
 
-Nếu nghiệp vụ cần biết client đã xử lý response, protocol phải có ACK/correlation ID riêng:
+If business logic needs confirmation that the client processed a response, the protocol needs its own ACK/correlation ID:
 
 ~~~text
 Server -> Client: RESULT requestId=42 status=OK
 Client -> Server: ACK requestId=42
 ~~~
 
-ACK cũng cần timeout, retry và idempotency policy. Không dùng `ChannelFuture.isSuccess()` thay cho ACK ở tầng nghiệp vụ.
+ACKs also require timeouts, retries, and idempotency policies. Do not use `ChannelFuture.isSuccess()` in place of a business-level ACK.
 
-## 6. Write Future thất bại: xử lý tại đúng thao tác ghi
+## 6. Write Future Failures: Handling at the Exact Write Operation
 
-Mỗi lần gọi `write()` hoặc `writeAndFlush()` trả về một `ChannelFuture`. Nếu Channel đóng khi message còn pending, Future tương ứng có thể thất bại với nguyên nhân như:
+Every `write()` or `writeAndFlush()` returns a `ChannelFuture`. If the Channel closes while messages are pending, corresponding Futures may fail with causes such as:
 
-- `ClosedChannelException` khi Channel đã đóng.
-- `IOException` hoặc exception transport cụ thể khi socket không thể ghi.
-- `Connection reset` / `Broken pipe` tùy OS, trạng thái TCP và thời điểm phát hiện.
+- `ClosedChannelException` when the Channel is already closed.
+- `IOException` or transport-specific exceptions when the socket cannot write.
+- `Connection reset` / `Broken pipe` depending on OS, TCP state, and detection timing.
 
-Không nên phụ thuộc vào đúng chuỗi message exception trên mọi hệ điều hành. Hãy dựa vào `future.isSuccess()` và `future.cause()`, ghi nhận loại lỗi cùng trạng thái Channel, rồi áp dụng chính sách.
+Do not depend on exact exception message strings across operating systems. Rely on `future.isSuccess()` and `future.cause()`, record the error category and Channel state, and apply your policy.
 
-`ChannelOption.AUTO_CLOSE` mặc định là `true` trong Netty 4.2: Channel được đóng tự động khi write failure xảy ra. Nếu ứng dụng chủ động tắt option này, nó phải tự quyết định Channel có thể tiếp tục dùng hay phải đóng sau lỗi ghi. Dù dùng mặc định nào, vẫn cần listener để ghi nhận Future failure và dọn state/queue do ứng dụng sở hữu.
+`ChannelOption.AUTO_CLOSE` defaults to `true` in Netty 4.2: the Channel closes automatically when a write failure occurs. If an application explicitly disables this option, it must decide itself whether the Channel can continue or must close after write failures. Regardless of default, listeners are still needed to record Future failures and clean up application-owned state/queues.
 
 ~~~java
 ChannelFuture write = ctx.writeAndFlush(response);
@@ -181,24 +181,24 @@ write.addListener(future -> {
 });
 ~~~
 
-`metrics` và `logger` là thành phần ứng dụng. Ví dụ này chọn đóng Channel khi write thất bại; hệ thống thật có thể phân loại lỗi, giảm log cho disconnect bình thường và chỉ alert các lỗi bất thường. Không log toàn bộ stack trace ở mức ERROR cho mọi client đóng socket, vì disconnect có thể là hành vi bình thường.
+`metrics` and `logger` are application components. This example chooses to close the Channel on write failure; real systems can classify errors, tone down logs for routine disconnects, and alert only on anomalies. Do not log full stack traces at ERROR level for every client socket closure, as disconnects can be normal behavior.
 
-**Một write Future cho một write:** nếu server gửi 10 chunk, theo dõi 10 Future hoặc gom logic completion theo response. Một Future thành công không thay thế kết quả của các write khác.
+**One write Future per write:** if the server sends 10 chunks, track all 10 Futures or aggregate completion across the response. One succeeding Future does not substitute for the outcomes of other writes.
 
-## 7. ByteBuf nào Netty sẽ dọn, ByteBuf nào ứng dụng phải dọn?
+## 7. Which ByteBufs Does Netty Clean Up, and Which Must the Application Clean Up?
 
-Đây là ranh giới ownership quan trọng nhất khi client đóng trong lúc ghi:
+This is the most important ownership boundary when a client closes mid-write:
 
 ~~~text
-Ứng dụng tạo ByteBuf
+Application allocates ByteBuf
        |
        v
-Queue riêng của ứng dụng
-       |  ownership: ứng dụng
+Application's own queue
+       |  ownership: application
        |
-       +-- client đóng / request bị hủy / queue drop
+       +-- client closes / request canceled / queue drops
        |       |
-       |       +--> ứng dụng release buffer chưa handoff
+       |       +--> application releases unhanded-off buffers
        |
        +-- ctx.writeAndFlush(buf)
                |
@@ -206,34 +206,34 @@ Queue riêng của ứng dụng
          Outbound pipeline / ChannelOutboundBuffer
                |  ownership: Netty
                |
-               +-- write thành công → Netty release theo lifecycle
+               +-- write succeeds → Netty releases per lifecycle
                |
-               +-- Channel đóng / write thất bại → Netty xử lý pending
-                   message và hoàn tất Promise tương ứng
+               +-- Channel closes / write fails → Netty handles pending
+                   messages and completes corresponding Promises
 ~~~
 
-Khi gọi `ctx.writeAndFlush(buf)`, ứng dụng chuyển reference đó cho outbound pipeline. Sau handoff:
+When calling `ctx.writeAndFlush(buf)`, the application transfers that reference to the outbound pipeline. After handoff:
 
-- Không gọi `buf.release()` trong write listener, kể cả khi Future thất bại.
-- Không giữ hoặc mutate buffer đã giao cho Netty.
-- Nếu cần một bản riêng để audit/retry, copy hoặc retain **trước** handoff và quản lý reference riêng.
-- Buffer còn nằm trong queue do ứng dụng quản lý vẫn thuộc trách nhiệm ứng dụng; phải release khi client đóng, handler bị remove, queue overflow hoặc task bị hủy.
+- Do not call `buf.release()` inside the write listener, even if the Future fails.
+- Do not keep or mutate the buffer handed over to Netty.
+- If a separate copy is needed for audit/retry, copy or retain **before** handoff and manage that separate reference.
+- Buffers still inside an application-managed queue remain the application's responsibility; they must be released on client close, handler removal, queue overflow, or task cancellation.
 
-Netty quản lý các message đã được nhận vào outbound buffer, kể cả khi Channel đóng trước khi write hoàn tất. Ứng dụng không được release lại reference đã handoff chỉ vì nhận `channelInactive()` hoặc write failure; làm vậy có thể double-release.
+Netty manages messages already accepted into the outbound buffer, even if the Channel closes before writing finishes. The application must never re-release a handed-off reference just because it received `channelInactive()` or a write failure; doing so causes double-releases.
 
-`ChannelOutboundBuffer` là cấu trúc nội bộ của transport để giữ pending outbound writes. Ứng dụng nên dùng `ChannelFuture`, `Channel.isWritable()` và lifecycle handler; không truy cập trực tiếp cấu trúc nội bộ này.
+`ChannelOutboundBuffer` is an internal transport structure holding pending outbound writes. Applications should use `ChannelFuture`, `Channel.isWritable()`, and lifecycle handlers, never manipulating this internal structure directly.
 
-## 8. channelInactive và exceptionCaught có vai trò khác nhau
+## 8. channelInactive and exceptionCaught Have Different Roles
 
-`channelInactive()` là lifecycle event báo Channel đã chuyển sang inactive. Đây là nơi thích hợp để dọn **state gắn với connection**:
+`channelInactive()` is the lifecycle event reporting that the Channel has transitioned to inactive. This is the right place to clean up **connection-scoped state**:
 
-- Đánh dấu producer không được tạo thêm response.
-- Hủy worker/task còn có thể dừng.
-- Release các ByteBuf còn trong queue ứng dụng.
-- Xóa request registry, timer và correlation state thuộc Channel.
-- Ghi metric số connection đóng và số buffer/request bị bỏ.
+- Mark the producer so no more responses are generated.
+- Cancel workers/tasks that can still be stopped.
+- Release ByteBufs remaining in application queues.
+- Clear request registries, timers, and correlation state belonging to the Channel.
+- Record metrics for closed connections and dropped buffers/requests.
 
-`exceptionCaught()` nhận exception được pipeline chuyển tới handler. Exception có thể xảy ra trước khi Channel inactive; handler cần phân loại lỗi, đóng Channel theo policy và cleanup state. Không phải mọi disconnect đều nhất thiết đi qua cùng một exception callback có ích cho business logic.
+`exceptionCaught()` receives exceptions propagated through the pipeline to the handler. Exceptions may occur before the Channel becomes inactive; handlers need to classify errors, close the Channel per policy, and clean up state. Not every disconnect necessarily passes through a business-meaningful exception callback.
 
 ~~~java
 @Override
@@ -252,13 +252,13 @@ public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
 }
 ~~~
 
-`stopProducing()`, `releaseApplicationQueue()` và `recordFailure()` là logic ứng dụng. Trong handler thật, cleanup nên idempotent vì nhiều đường kết thúc có thể cùng yêu cầu dừng. Với `SimpleChannelInboundHandler`, đừng nhầm auto-release của inbound message với queue ByteBuf do handler tự tạo và giữ.
+`stopProducing()`, `releaseApplicationQueue()`, and `recordFailure()` are application logic. In real handlers, cleanup should be idempotent because multiple termination paths can request stopping concurrently. With `SimpleChannelInboundHandler`, do not confuse auto-release of inbound messages with a handler-allocated ByteBuf queue.
 
-## 9. Half-close event và quyết định có tiếp tục ghi hay không
+## 9. Half-Close Events and Deciding Whether to Keep Writing
 
-Nếu cấu hình `ALLOW_HALF_CLOSURE=true`, peer có thể gửi FIN ở chiều gửi nhưng vẫn giữ chiều nhận để chờ response. Khi đó `channelInactive()` chưa nhất thiết xảy ra ngay tại input shutdown; pipeline có thể nhận sự kiện `ChannelInputShutdownEvent`.
+When `ALLOW_HALF_CLOSURE=true` is configured, a peer can send FIN on its sending side while keeping its receiving side open for responses. In that case, `channelInactive()` may not occur immediately upon input shutdown; the pipeline may receive `ChannelInputShutdownEvent`.
 
-Ví dụ xử lý event:
+Example handling the event:
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -267,8 +267,8 @@ import io.netty.channel.socket.ChannelInputShutdownEvent;
 @Override
 public void userEventTriggered(ChannelHandlerContext ctx, Object event) {
     if (event == ChannelInputShutdownEvent.INSTANCE) {
-        // Peer đã đóng chiều gửi.
-        // Có thể kết thúc việc parse request và hoàn tất response cuối.
+        // Peer closed its sending side.
+        // Can stop parsing new requests and finish the final response.
         finishRequestSide(ctx);
         return;
     }
@@ -276,19 +276,19 @@ public void userEventTriggered(ChannelHandlerContext ctx, Object event) {
 }
 ~~~
 
-`finishRequestSide(ctx)` là logic ứng dụng. Có thể hoàn tất response cuối nếu protocol cho phép; sau đó đóng Channel khi outbound response đã hoàn tất hoặc deadline kết thúc. Không tiếp tục chờ request mới từ peer đã gửi FIN.
+`finishRequestSide(ctx)` is application logic. It can finish the final response if the protocol permits, then close the Channel once outbound responses complete or the deadline expires. Do not keep waiting for new requests from a peer that sent FIN.
 
-Nếu half-closure không được bật, remote input shutdown thường làm Channel đóng và `channelInactive()` dọn connection. Với client đóng hoàn toàn, server không nên cố giữ socket mở chỉ để thử ghi tiếp.
+If half-closure is disabled, remote input shutdown normally closes the Channel and `channelInactive()` cleans up the connection. When a client closes completely, the server should not keep the socket open just to attempt further writes.
 
-## 10. Race condition: write, close và callback
+## 10. Race Condition: Write, Close, and Callbacks
 
-Ba sự kiện có thể xảy ra gần nhau:
+Three events can occur close together:
 
-1. Producer chuẩn bị response.
-2. Client đóng kết nối.
-3. EventLoop nhận close/error event và gọi `channelInactive()`.
-4. Producer vẫn cố gửi response.
-5. Write Future thất bại hoặc có thể thành công nếu dữ liệu đã được chấp nhận trước khi close được phát hiện.
+1. Producer prepares a response.
+2. Client closes the connection.
+3. EventLoop receives the close/error event and invokes `channelInactive()`.
+4. Producer still attempts to send the response.
+5. Write Future fails—or succeeds if the data was already accepted before close was detected.
 
 ~~~mermaid
 sequenceDiagram
@@ -296,27 +296,27 @@ sequenceDiagram
     participant Loop as Netty EventLoop
     participant Client
     Worker->>Loop: submit response
-    Client->>Loop: FIN/RST được OS báo
+    Client->>Loop: OS reports FIN/RST
     Loop->>Loop: channelInactive / close
-    Loop->>Loop: xử lý write nếu còn pending
-    Loop-->>Worker: write Future complete/fail
-    Note over Worker,Loop: Không dựa vào isActive() snapshot
+    Loop->>Loop: process write if still pending
+    Loop-->>Worker: write Future completes/fails
+    Note over Worker,Loop: Do not rely on isActive() snapshot
 ~~~
 
-### Quy tắc giảm race
+### Rules to Reduce Races
 
-- State của một Channel nên được thay đổi trên EventLoop của Channel đó nếu có thể.
-- Worker chỉ tạo dữ liệu độc lập (ví dụ `byte[]`), rồi post kết quả về `ctx.executor()`.
-- Trên EventLoop, kiểm tra state và Channel active trước khi **bắt đầu handoff**; vẫn phải xử lý write Future failure.
-- `channelInactive()` đánh dấu dừng, hủy producer và release queue chưa handoff.
-- Write listener không release message đã handoff; Netty quản lý reference đó.
-- Không chờ worker bằng `sync()/get()` trong EventLoop.
+- Mutate a Channel's state on that Channel's EventLoop whenever possible.
+- Workers should produce independent data (e.g., `byte[]`), then post results back to `ctx.executor()`.
+- On the EventLoop, check state and Channel active before **starting handoff**; still handle write Future failures.
+- `channelInactive()` marks stopped, cancels producers, and releases unhanded-off queues.
+- Write listeners do not release handed-off messages; Netty owns those references.
+- Never wait on workers with `sync()/get()` inside the EventLoop.
 
-`isActive()` là kiểm tra hữu ích để bỏ công việc muộn, nhưng **không thể khóa peer ở đầu bên kia**. Kết quả cuối vẫn phải được xác định bởi write Future và protocol ACK nếu nghiệp vụ cần xác nhận.
+`isActive()` is a useful check to drop late work, yet **cannot lock the remote peer**. Final outcomes must still be determined by write Futures and protocol ACKs if business confirmation is required.
 
-## 11. Ví dụ handler: queue bounded và dọn khi client đóng
+## 11. Example Handler: Bounded Queue and Cleanup on Client Close
 
-Handler dưới đây minh họa một response gồm nhiều chunk. Queue ứng dụng giữ tối đa 8 buffer; handler chỉ chuyển buffer sang outbound khi Channel còn active và writable. Khi Channel đóng, nó release phần queue chưa handoff. Các buffer đã chuyển qua `writeAndFlush()` thuộc outbound pipeline và không được handler release lại.
+The handler below illustrates a multi-chunk response. The application queue holds at most 8 buffers; the handler only hands buffers off outbound while the Channel is active and writable. When the Channel closes, it releases the unhanded-off portion of the queue. Buffers already passed to `writeAndFlush()` belong to the outbound pipeline and are never released again by the handler.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -332,7 +332,7 @@ import java.util.Queue;
 final class BoundedChunkWriter extends SimpleChannelInboundHandler<String> {
     private static final int MAX_CHUNKS = 8;
 
-    // Chỉ truy cập queue/state này trên EventLoop của Channel.
+    // Access this queue/state only on the Channel's EventLoop.
     private final Queue<ByteBuf> pending = new ArrayDeque<>();
     private boolean closed;
     private boolean responseInProgress;
@@ -344,7 +344,7 @@ final class BoundedChunkWriter extends SimpleChannelInboundHandler<String> {
         if (closed || inputShutdown || !ctx.channel().isActive()) {
             return;
         }
-        // Demo chỉ cho phép một response tại một thời điểm trên connection.
+        // Demo permits only one response at a time on a connection.
         if (responseInProgress) {
             ctx.close();
             return;
@@ -357,7 +357,7 @@ final class BoundedChunkWriter extends SimpleChannelInboundHandler<String> {
                 chunk.writeCharSequence(
                     request + ":chunk-" + i + "\n",
                     StandardCharsets.UTF_8);
-                pending.add(chunk); // App còn sở hữu cho tới khi write.
+                pending.add(chunk); // App retains ownership until write.
             } catch (RuntimeException | Error failure) {
                 chunk.release();
                 releasePending();
@@ -390,7 +390,7 @@ final class BoundedChunkWriter extends SimpleChannelInboundHandler<String> {
             write.addListener(future -> {
                 writesInFlight--;
                 if (!future.isSuccess()) {
-                    // next đã handoff; không release next tại đây.
+                    // next is already handed off; do not release next here.
                     stopAndReleasePending();
                     ctx.close();
                     return;
@@ -398,7 +398,7 @@ final class BoundedChunkWriter extends SimpleChannelInboundHandler<String> {
                 finishResponseIfDrained(ctx);
             });
         }
-        // Channel đã unwritable: giữ phần còn lại trong bounded app queue.
+        // Channel became unwritable: keep remainder in bounded app queue.
     }
 
     @Override
@@ -446,7 +446,7 @@ final class BoundedChunkWriter extends SimpleChannelInboundHandler<String> {
         if (pending.isEmpty() && writesInFlight == 0) {
             responseInProgress = false;
             if (inputShutdown && ctx.channel().isActive()) {
-                ctx.close(); // Đã gửi response cuối sau half-close.
+                ctx.close(); // Final response sent after half-close.
             }
         }
     }
@@ -454,7 +454,7 @@ final class BoundedChunkWriter extends SimpleChannelInboundHandler<String> {
     private void releasePending() {
         ByteBuf buffer;
         while ((buffer = pending.poll()) != null) {
-            buffer.release(); // Chỉ release buffer chưa handoff.
+            buffer.release(); // Release only unhanded-off buffers.
         }
     }
 
@@ -464,22 +464,22 @@ final class BoundedChunkWriter extends SimpleChannelInboundHandler<String> {
 }
 ~~~
 
-### Vì sao handler này xử lý disconnect đúng?
+### Why Does This Handler Handle Disconnects Correctly?
 
-1. `pending` chỉ chứa buffer mà handler còn sở hữu. Khi lấy buffer ra khỏi queue và gọi `ctx.writeAndFlush(next)`, ownership được chuyển cho Netty.
-2. Nếu Channel trở nên unwritable, vòng `drain` dừng và giữ các buffer còn lại trong queue có giới hạn.
-3. Khi client đóng, `channelInactive()` gọi `stopAndReleasePending()` để release phần queue chưa gửi.
-4. Nếu một write Future thất bại, handler dừng producer, dọn queue còn lại và đóng Channel.
-5. Write listener **không release `next`** vì buffer đó đã handoff. Netty quản lý buffer đã nhận, kể cả khi Channel đóng lúc write còn pending.
-6. `writesInFlight` ngăn handler coi response đã hoàn tất chỉ vì queue rỗng trong khi write Future cuối còn pending.
+1. `pending` holds only buffers still owned by the handler. Upon polling a buffer and calling `ctx.writeAndFlush(next)`, ownership moves to Netty.
+2. If the Channel becomes unwritable, the `drain` loop stops and keeps remaining buffers in the bounded queue.
+3. When the client closes, `channelInactive()` invokes `stopAndReleasePending()` to release the unsent queue portion.
+4. If any write Future fails, the handler stops the producer, cleans up the remaining queue, and closes the Channel.
+5. The write listener **does not release `next`** because that buffer was handed off. Netty manages accepted buffers even when the Channel closes while writes are pending.
+6. `writesInFlight` prevents the handler from treating the response as done just because the queue emptied while the last write Future is still pending.
 
-Đây là handler demo cho **một response đơn giản, một request tại một thời điểm**. Nếu client gửi request thứ hai khi response trước chưa hoàn tất, handler đóng connection để giữ giới hạn rõ ràng. Production có thể dùng request ID và queue theo từng response, nhưng phải đặt giới hạn tổng số bytes đang chờ.
+This is a demo handler for **one simple response, one request at a time**. If the client sends a second request before the first finishes, the handler closes the connection to maintain clear bounds. Production can use request IDs and per-response queues, but must enforce a cap on total pending bytes.
 
-**Giới hạn quan trọng:** queue chỉ giới hạn các buffer còn ở phía ứng dụng. Khi handler handoff nhiều buffer, outbound pending bytes vẫn có thể tăng tới write watermark; vì vậy cần giới hạn kích thước chunk, tổng response và số response đồng thời.
+**Important limitation:** the queue bounds only buffers still on the application side. Once the handler hands off multiple buffers, outbound pending bytes can still climb up to the write watermark; therefore, limit chunk size, total response size, and concurrent responses.
 
-## 12. Cấu hình write watermark và phản ứng với backpressure
+## 12. Configuring Write Watermarks and Reacting to Backpressure
 
-Netty theo dõi pending outbound bytes của Channel. Khi vượt high watermark, Channel có thể chuyển sang `isWritable()==false`; khi giảm xuống dưới low watermark, Channel có thể trở lại writable và phát `channelWritabilityChanged()`.
+Netty tracks pending outbound bytes on a Channel. Exceeding the high watermark can transition the Channel to `isWritable()==false`; dropping below the low watermark makes it writable again and fires `channelWritabilityChanged()`.
 
 ~~~java
 ServerBootstrap bootstrap = new ServerBootstrap()
@@ -488,9 +488,9 @@ ServerBootstrap bootstrap = new ServerBootstrap()
         new WriteBufferWaterMark(16 * 1024, 32 * 1024));
 ~~~
 
-Ví dụ đặt low watermark 16 KiB và high watermark 32 KiB. Đây chỉ là giá trị minh họa; cần đo theo throughput, chunk size, số kết nối và memory budget.
+The example sets a 16 KiB low watermark and 32 KiB high watermark. These are illustrative values; size them based on throughput, chunk size, connection count, and memory budget.
 
-Ghép cấu hình này với pipeline handler:
+Combine this configuration with the pipeline handler:
 
 ~~~java
 ServerBootstrap bootstrap = new ServerBootstrap()
@@ -508,36 +508,36 @@ ServerBootstrap bootstrap = new ServerBootstrap()
     });
 ~~~
 
-Đây là phần cấu hình child pipeline; server vẫn cần cấu hình boss/worker group, Channel class và bind như bài TCP server cơ bản. Khi bật half-close, `BoundedChunkWriter` nhận `ChannelInputShutdownEvent`, ngừng nhận request mới và đóng Channel sau khi response cuối đã drain hết write Future. Nếu protocol không cần half-close, bỏ child option và xử lý remote input shutdown theo chính sách đóng Channel mặc định.
+This covers the child pipeline configuration; the server still needs boss/worker groups, Channel class, and bind as shown in the basic TCP server lesson. With half-closure enabled, `BoundedChunkWriter` receives `ChannelInputShutdownEvent`, stops accepting new requests, and closes the Channel after the final response drains all write Futures. If the protocol does not need half-close, omit that child option and let remote input shutdown close the Channel by default.
 
-| Trạng thái | Hành động producer |
+| State | Producer action |
 | --- | --- |
-| `channel.isWritable()==true` | Có thể drain thêm từ queue trong giới hạn. |
-| `channel.isWritable()==false` | Tạm dừng đẩy buffer mới; giữ queue bounded hoặc dừng tạo response. |
-| `channelWritabilityChanged()` báo writable | Tiếp tục drain phần còn chờ. |
-| Channel inactive | Dừng producer và release queue chưa handoff. |
-| `ChannelInputShutdownEvent` | Peer đã đóng chiều gửi; hoàn tất response cuối nếu half-close được bật. |
-| Queue ứng dụng đạt giới hạn | Từ chối request, giảm tốc producer hoặc đóng Channel theo protocol; release buffer bị drop. |
+| `channel.isWritable()==true` | Can drain more from queue within bounds. |
+| `channel.isWritable()==false` | Pause submitting new buffers; keep queue bounded or stop generating responses. |
+| `channelWritabilityChanged()` reports writable | Resume draining remaining queued items. |
+| Channel inactive | Stop producer and release unhanded-off queue. |
+| `ChannelInputShutdownEvent` | Peer closed sending side; finish final response if half-close is enabled. |
+| Application queue hits cap | Reject request, slow down producer, or close Channel per protocol; release dropped buffers. |
 
-**Watermark không phải hard memory cap.** Một vòng drain có thể đã handoff nhiều write trước khi trạng thái unwritable được quan sát; queue riêng, TLS buffers, decoder cumulation và các worker payload cũng nằm ngoài con số outbound watermark. Hãy giới hạn cả ứng dụng queue và số response đồng thời.
+**Watermarks are not a hard memory cap.** A drain loop can hand off several writes before unwritable status is observed; custom queues, TLS buffers, decoder cumulation, and worker payloads also sit outside outbound watermark accounting. Bound both application queues and concurrent responses.
 
-## 13. Worker bất đồng bộ: dừng tính toán và bỏ kết quả muộn
+## 13. Asynchronous Workers: Stopping Computation and Dropping Late Results
 
-Nếu tạo response cần truy vấn database, đọc file hoặc tính toán nặng, không chạy công việc đó trên EventLoop. Khi client đóng giữa chừng:
+If building a response requires database queries, file reads, or heavy compute, do not run that work on the EventLoop. When a client closes mid-flight:
 
-1. `channelInactive()` đánh dấu connection đã dừng.
-2. Hủy worker Future nếu task còn có thể hủy.
-3. Worker cần kiểm tra interruption/cancellation token tại các điểm an toàn.
-4. Nếu worker vẫn hoàn tất, nó chỉ gửi dữ liệu về EventLoop; EventLoop kiểm tra Channel còn active trước khi cấp phát và handoff `ByteBuf`.
-5. Nếu EventLoop đã shutdown và không nhận được callback, dữ liệu trung gian nên là object Java không reference-counted để không cần cleanup ByteBuf.
+1. `channelInactive()` marks the connection as stopped.
+2. Cancel the worker Future if the task is still cancelable.
+3. Workers should check interruption/cancellation tokens at safe points.
+4. If the worker still finishes, it posts raw data back to the EventLoop; the EventLoop checks Channel active before allocating and handing off a `ByteBuf`.
+5. If the EventLoop has shut down and rejects the callback, intermediate data should be a non-reference-counted Java object so no ByteBuf cleanup is needed.
 
-Mẫu điều phối rút gọn:
+Condensed coordination pattern:
 
 ~~~java
 final class AsyncResponseHandler extends SimpleChannelInboundHandler<String> {
-    private final ExecutorService workers; // Bounded executor do service sở hữu.
+    private final ExecutorService workers; // Bounded executor owned by the service.
     private Future<?> currentTask;
-    private boolean closed; // Chỉ đọc/ghi trên EventLoop của Channel.
+    private boolean closed; // Read/write only on the Channel's EventLoop.
     private boolean taskInProgress;
 
     AsyncResponseHandler(ExecutorService workers) {
@@ -548,7 +548,7 @@ final class AsyncResponseHandler extends SimpleChannelInboundHandler<String> {
     protected void channelRead0(ChannelHandlerContext ctx, String request) {
         if (closed) return;
         if (taskInProgress) {
-            ctx.close(); // Demo chỉ xử lý một request tại một thời điểm.
+            ctx.close(); // Demo handles only one request at a time.
             return;
         }
         taskInProgress = true;
@@ -566,13 +566,13 @@ final class AsyncResponseHandler extends SimpleChannelInboundHandler<String> {
                     ctx.executor().execute(() -> {
                         taskInProgress = false;
                         if (closed || !ctx.channel().isActive()) {
-                            return; // Kết quả đến muộn: không tạo ByteBuf.
+                            return; // Result arrived late: do not allocate ByteBuf.
                         }
                         ByteBuf response = ctx.alloc().buffer(result.length);
                         try {
                             response.writeBytes(result);
                         } catch (RuntimeException | Error prepareFailure) {
-                            response.release(); // Chưa handoff cho outbound.
+                            response.release(); // Not yet handed off outbound.
                             throw prepareFailure;
                         }
                         ctx.writeAndFlush(response).addListener(f -> {
@@ -580,12 +580,12 @@ final class AsyncResponseHandler extends SimpleChannelInboundHandler<String> {
                         });
                     });
                 } catch (RejectedExecutionException shuttingDown) {
-                    // result là byte[]; không có ByteBuf reference cần release.
+                    // result is byte[]; no ByteBuf reference to release.
                 }
             });
         } catch (RejectedExecutionException overloaded) {
             taskInProgress = false;
-            ctx.close(); // Hoặc trả BUSY theo protocol.
+            ctx.close(); // Or return BUSY per protocol.
         }
     }
 
@@ -598,7 +598,7 @@ final class AsyncResponseHandler extends SimpleChannelInboundHandler<String> {
                 }
             });
         } catch (RejectedExecutionException shuttingDown) {
-            // EventLoop đã dừng.
+            // EventLoop already stopped.
         }
     }
 
@@ -620,62 +620,62 @@ final class AsyncResponseHandler extends SimpleChannelInboundHandler<String> {
     }
 
     private static byte[] computeResponse(String request) {
-        // Placeholder cho công việc CPU/I/O của ứng dụng.
+        // Placeholder for application CPU/I/O work.
         return ("OK:" + request + "\n").getBytes(StandardCharsets.UTF_8);
     }
 }
 ~~~
 
-Ví dụ là khung điều phối: cần thêm import `ByteBuf`, `ChannelHandlerContext`, `SimpleChannelInboundHandler`, `ExecutorService`, `Future`, `RejectedExecutionException` và `StandardCharsets` khi tích hợp. `computeResponse()` phải có timeout cho API blocking và hợp tác với interruption nếu muốn dừng sớm.
+This example is a coordination skeleton: add imports for `ByteBuf`, `ChannelHandlerContext`, `SimpleChannelInboundHandler`, `ExecutorService`, `Future`, `RejectedExecutionException`, and `StandardCharsets` when integrating. `computeResponse()` must enforce timeouts for blocking APIs and cooperate with interruption if early stopping is desired.
 
-**Không có bảo đảm `cancel(true)` dừng được công việc ngay.** Task có thể đang chạy trong thư viện không hỗ trợ interrupt hoặc đã commit side effect. Nếu cần retry an toàn, dùng idempotency key/correlation ID. Mẫu này cố ý để worker giữ `byte[]`, không giữ `ByteBuf`; nếu worker cần giữ buffer reference-counted, phải có cleanup riêng cả khi task bị cancel trước khi bắt đầu.
+**There is no guarantee `cancel(true)` stops work immediately.** Tasks may be running inside libraries that ignore interrupts or may have already committed side effects. For safe retries, use idempotency keys/correlation IDs. This pattern intentionally keeps `byte[]` rather than `ByteBuf` in the worker; if workers must hold reference-counted buffers, dedicated cleanup is required even when tasks are canceled before starting.
 
-`handlerRemoved()` cũng hủy task vì handler có thể bị gỡ khỏi pipeline khi Channel vẫn còn active. Sau khi remove, callback worker không được tiếp tục ghi bằng context của handler cũ.
+`handlerRemoved()` also cancels the task because a handler can be removed from the pipeline while the Channel stays active. Once removed, worker callbacks must not continue writing via the stale handler context.
 
-## 14. Cleanup queue: không release buffer đã handoff
+## 14. Queue Cleanup: Do Not Release Already-Handed-Off Buffers
 
-Hai danh sách thường bị nhầm:
+Two lists are often confused:
 
-| Buffer ở đâu? | Owner | Xử lý khi client đóng |
+| Where is the buffer? | Owner | Action on client close |
 | --- | --- | --- |
-| `ArrayDeque<ByteBuf>` của handler, chưa gọi write | Handler/application | Poll từng buffer và `release()`. |
-| Queue của worker/application chưa submit vào Channel | Application/task owner | Hủy task và release từng buffer còn giữ. |
-| Đã gọi `ctx.writeAndFlush(buf)` | Outbound pipeline/Netty | Không release lại; theo dõi Future. |
-| `ByteBuf` retained thêm cho audit hoặc retry | Application có reference bổ sung | Release reference riêng theo lifecycle audit/retry. |
-| `ByteBuf` trong decoder cumulation | Decoder/framework | Không tự ý release buffer nội bộ của decoder. |
+| Handler's `ArrayDeque<ByteBuf>`, not yet written | Handler/application | Poll each buffer and `release()`. |
+| Worker/application queue not yet submitted to Channel | Application/task owner | Cancel tasks and release each retained buffer. |
+| Already passed to `ctx.writeAndFlush(buf)` | Outbound pipeline/Netty | Do not release again; observe Future. |
+| `ByteBuf` additionally retained for audit or retry | Application holding extra reference | Release extra reference per audit/retry lifecycle. |
+| `ByteBuf` inside decoder cumulation | Decoder/framework | Do not manually release decoder internal buffers. |
 
-Một lỗi phổ biến là viết:
+A common mistake is writing:
 
 ~~~java
 @Override
 public void channelInactive(ChannelHandlerContext ctx) {
     for (ByteBuf buf : allResponses) {
-        buf.release(); // SAI nếu danh sách còn chứa cả buffer đã write.
+        buf.release(); // WRONG if the list still contains already-written buffers.
     }
 }
 ~~~
 
-Nếu `allResponses` vẫn giữ reference Java tới buffer đã giao cho Netty, vòng lặp này có thể release reference mà handler không còn sở hữu. Hãy xóa buffer khỏi application queue **ngay tại điểm handoff**; chỉ queue chưa gửi mới được cleanup tại `channelInactive()`.
+If `allResponses` still holds Java references to buffers already handed to Netty, this loop releases references the handler no longer owns. Remove a buffer from the application queue **at the exact handoff point**; only unsent queues should be cleaned up in `channelInactive()`.
 
-Nếu muốn theo dõi write đang pending, lưu Future/metadata riêng, không lưu cùng ByteBuf như thể ứng dụng còn quyền sở hữu. Future listener có thể cập nhật metric/trạng thái request, nhưng không release message outbound đã giao.
+If you want to track pending writes, store Futures/separate metadata—never keep the same `ByteBuf` as if the application still owned it. Future listeners can update metrics/request state, but must not release handed-off outbound messages.
 
-## 15. Write failure có tự gọi exceptionCaught không?
+## 15. Does Write Failure Automatically Call exceptionCaught?
 
-Không nên dựa vào `exceptionCaught()` để quan sát mọi lỗi ghi. Một write Future có thể hoàn tất thất bại và cung cấp `cause()` cho listener mà không phải theo cùng đường propagation như exception phát sinh trong `channelRead()`.
+Do not rely on `exceptionCaught()` to observe all write errors. A write Future can fail and deliver `cause()` to its listener without following the same propagation path as exceptions thrown during `channelRead()`.
 
-Vì vậy, với mỗi write quan trọng:
+Therefore, for every important write:
 
-- Gắn listener để quan sát `isSuccess()`/`cause()`.
-- Ghi metric write failure và phân loại disconnect.
-- Đóng Channel nếu protocol không thể tiếp tục.
-- Dọn application queue riêng.
-- Không chờ Future đồng bộ trên EventLoop.
+- Attach a listener to inspect `isSuccess()`/`cause()`.
+- Record write failure metrics and classify disconnects.
+- Close the Channel if the protocol cannot proceed.
+- Clean up your own application queues.
+- Never await Futures synchronously on the EventLoop.
 
-`exceptionCaught()` vẫn cần thiết cho lỗi pipeline/read/decode hoặc exception được handler ném ra. Hai cơ chế bổ sung cho nhau, không thay thế nhau.
+`exceptionCaught()` remains necessary for pipeline/read/decode errors or exceptions thrown by handlers. Both mechanisms complement each other; neither replaces the other.
 
-## 16. EmbeddedChannel: kiểm thử queue còn lại được release khi đóng
+## 16. EmbeddedChannel: Testing Remaining Queue Release on Close
 
-Ta có thể ép Channel trở nên unwritable bằng write watermark thấp, khiến handler giữ lại một số chunk trong application queue. Sau đó đóng Channel và xác nhận queue được dọn:
+You can force the Channel to become unwritable via low write watermarks, causing the handler to keep some chunks in the application queue. Then close the Channel and verify the queue is cleared:
 
 ~~~java
 import io.netty.channel.WriteBufferWaterMark;
@@ -686,20 +686,20 @@ public final class DisconnectQueueTest {
         BoundedChunkWriter handler = new BoundedChunkWriter();
         EmbeddedChannel channel = new EmbeddedChannel(handler);
         try {
-            // Watermark rất thấp để drain dừng sau một số write đầu.
+            // Very low watermarks so drain pauses after initial writes.
             channel.config().setWriteBufferWaterMark(
                 new WriteBufferWaterMark(0, 1));
 
             channel.writeInbound("REPORT");
             if (handler.pendingChunkCount() == 0) {
                 throw new AssertionError(
-                    "Test cần có chunk còn trong application queue");
+                    "Test requires chunks remaining in application queue");
             }
 
-            channel.close(); // Kích hoạt channelInactive.
+            channel.close(); // Triggers channelInactive.
             if (handler.pendingChunkCount() != 0) {
                 throw new AssertionError(
-                    "Queue ứng dụng phải được release khi Channel đóng");
+                    "Application queue must be released when Channel closes");
             }
         } finally {
             channel.finishAndReleaseAll();
@@ -709,13 +709,13 @@ public final class DisconnectQueueTest {
 }
 ~~~
 
-`finishAndReleaseAll()` dọn các outbound message còn nằm trong queue nội bộ của EmbeddedChannel. Các buffer đã được handler chuyển vào outbound pipeline thuộc Netty; các buffer còn trong queue `pending` được handler dọn khi `channelInactive()`.
+`finishAndReleaseAll()` cleans up outbound messages remaining in EmbeddedChannel's internal queues. Buffers already transferred by the handler to the outbound pipeline belong to Netty; buffers left in the `pending` queue are released by the handler during `channelInactive()`.
 
-**Giới hạn:** test này kiểm tra lifecycle và ownership của handler. Nó không mô phỏng TCP FIN/RST thật, kernel send buffer, retransmission hoặc lỗi `Broken pipe` trên một OS cụ thể.
+**Limitation:** this test verifies handler lifecycle and ownership. It does not simulate real TCP FIN/RST, kernel send buffers, retransmissions, or `Broken pipe` errors on a specific OS.
 
-## 17. EmbeddedChannel: mô phỏng write bị từ chối
+## 17. EmbeddedChannel: Simulating Rejected Writes
 
-Có thể thêm outbound handler test-only từ chối write để xác nhận handler nhận write Future failure và dọn phần queue còn lại:
+You can add a test-only outbound handler that rejects writes to verify the handler handles write Future failures and cleans up the rest of the queue:
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -727,15 +727,15 @@ import java.io.IOException;
 final class RejectWrites extends ChannelOutboundHandlerAdapter {
     @Override
     public void write(ChannelHandlerContext ctx, Object msg, ChannelPromise promise) {
-        ReferenceCountUtil.release(msg); // Handler này từ chối và tự dọn.
+        ReferenceCountUtil.release(msg); // This handler rejects and cleans up.
         promise.tryFailure(new IOException("Simulated peer disconnect"));
     }
 }
 ~~~
 
-Đặt `RejectWrites` **trước** `BoundedChunkWriter` trong pipeline để outbound event từ writer đi qua handler từ chối trên đường về HEAD. Handler từ chối sở hữu message vì không forward; nó phải release và fail Promise. Listener của `BoundedChunkWriter` sẽ nhận failure, dọn queue còn lại và close Channel.
+Place `RejectWrites` **before** `BoundedChunkWriter` in the pipeline so outbound events from the writer pass through the rejecting handler on their way toward HEAD. Because the rejecting handler does not forward the message, it owns the message and must release it and fail the Promise. `BoundedChunkWriter`'s listener will observe the failure, clear the remaining queue, and close the Channel.
 
-Test này kiểm tra phản ứng với write failure ở tầng pipeline. Nó không chứng minh Netty transport thật sẽ phát đúng exception class hoặc cùng thời điểm khi remote peer đóng.
+This test verifies pipeline-level reaction to write failures. It does not prove real Netty transports emit the exact same exception class or at the exact same timing when a remote peer closes.
 
 ~~~java
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -750,11 +750,11 @@ public final class RejectedWriteCleanupTest {
             channel.runPendingTasks();
             if (writer.pendingChunkCount() != 0) {
                 throw new AssertionError(
-                    "Write failure phải dọn queue còn lại");
+                    "Write failure must clean up remaining queue");
             }
             if (channel.isActive()) {
                 throw new AssertionError(
-                    "Policy của handler phải đóng Channel sau write failure");
+                    "Handler policy must close Channel after write failure");
             }
         } finally {
             channel.finishAndReleaseAll();
@@ -764,13 +764,13 @@ public final class RejectedWriteCleanupTest {
 }
 ~~~
 
-## 18. Integration test với TCP socket thật
+## 18. Integration Tests with Real TCP Sockets
 
-`EmbeddedChannel` kiểm tra logic pipeline, nhưng chỉ một TCP integration test mới quan sát được FIN/RST và lỗi socket của OS. Hai kịch bản hữu ích:
+`EmbeddedChannel` tests pipeline logic, yet only a TCP integration test observes real FIN/RST and OS socket errors. Two useful scenarios:
 
-### Kịch bản A — half-close có chủ đích
+### Scenario A — Intentional Half-Close
 
-Client gửi request, gọi `shutdownOutput()` để gửi FIN ở chiều gửi, rồi vẫn đọc response:
+Client sends a request, calls `shutdownOutput()` to send FIN on the sending side, and still reads the response:
 
 ~~~java
 try (Socket client = new Socket("127.0.0.1", port)) {
@@ -779,131 +779,131 @@ try (Socket client = new Socket("127.0.0.1", port)) {
     client.getOutputStream().flush();
     client.shutdownOutput();
 
-    // Vẫn có thể đọc chiều server -> client sau half-close.
+    // Server -> client direction can still be read after half-close.
     byte[] response = client.getInputStream().readAllBytes();
     System.out.println(new String(response, StandardCharsets.UTF_8));
 }
 ~~~
 
-Kịch bản này chỉ hoạt động theo thiết kế nếu server bật half-closure và hoàn tất response sau khi nhận input shutdown; nếu server dùng hành vi mặc định đóng Channel khi remote input shutdown, client sẽ không nhận được response. Trong test thực tế, giới hạn thời gian đọc để tránh treo.
+This scenario only works as designed if the server enables half-closure and finishes the response after input shutdown; if the server uses the default behavior of closing the Channel on remote input shutdown, the client will not receive the response. In real tests, bound read duration to prevent hangs.
 
-### Kịch bản B — client đóng hoàn toàn hoặc reset
+### Scenario B — Client Closes Completely or Resets
 
-Client gửi request kích hoạt response lớn rồi đóng socket ngay:
+Client sends a request triggering a large response and then closes the socket immediately:
 
 ~~~java
 Socket client = new Socket("127.0.0.1", port);
 client.getOutputStream().write("LARGE_REPORT\n".getBytes(StandardCharsets.UTF_8));
 client.getOutputStream().flush();
-client.setSoLinger(true, 0); // Yêu cầu RST khi close; phụ thuộc OS.
+client.setSoLinger(true, 0); // Requests RST on close; OS-dependent.
 client.close();
 ~~~
 
-`SO_LINGER(true, 0)` thường yêu cầu TCP reset thay cho close graceful, nhưng kết quả cụ thể phụ thuộc OS và trạng thái socket. Đây là cách tạo tình huống test best-effort, không phải một bảo đảm rằng server luôn nhận cùng một exception.
+`SO_LINGER(true, 0)` typically requests a TCP reset instead of a graceful close, though exact behavior depends on the OS and socket state. This is a best-effort test setup, not a guarantee that the server always receives the exact same exception.
 
-Trong integration test, hãy:
+In integration tests:
 
-1. Bật metric số write success/failure và số lần `channelInactive`.
-2. Tạo response đủ lớn hoặc gửi nhiều chunk để tăng khả năng write còn pending.
-3. Đóng client trước khi đọc hết response.
-4. Chờ server quan sát disconnect/write failure với deadline.
-5. Xác nhận application queue về 0, worker/task được dừng hoặc hoàn tất, và không có ByteBuf leak.
-6. Lặp nhiều lần dưới tải để bắt race; một lần test thành công không chứng minh mọi timing đều được bao phủ.
+1. Enable metrics for write success/failure counts and `channelInactive` counts.
+2. Produce a sufficiently large response or send many chunks to increase the chance of pending writes.
+3. Close the client before reading the entire response.
+4. Wait with a deadline for the server to observe disconnect/write failure.
+5. Verify the application queue returns to 0, workers/tasks stop or finish, and there are no ByteBuf leaks.
+6. Repeat many times under load to catch races; one passing run does not prove all timings are covered.
 
-Không khẳng định test RST phải luôn ném `Broken pipe`. Linux, Windows, macOS và các phiên bản kernel có thể báo lỗi khác nhau hoặc phát hiện ở write kế tiếp.
+Do not assert that an RST test must always throw `Broken pipe`. Linux, Windows, macOS, and kernel versions may report different errors or detect failure only on the subsequent write.
 
-## 19. Logging và metric khi client ngắt giữa lúc ghi
+## 19. Logging and Metrics When Clients Disconnect Mid-Write
 
-Client đóng kết nối thường là sự kiện bình thường trong hệ thống mạng. Nếu log mỗi disconnect thành ERROR với stack trace đầy đủ, log volume có thể tăng mạnh mà không giúp chẩn đoán.
+Clients closing connections is a normal event in networked systems. Logging every disconnect as ERROR with a full stack trace inflates log volume without aiding diagnostics.
 
-Các metric hữu ích:
+Useful metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Active child Channels | Số connection hiện đang được server phục vụ. |
-| Channel inactive count | Số connection đã đóng theo thời gian. |
-| Write success/failure count | Kết quả các thao tác outbound do Netty quản lý. |
-| Write failure cause class | Nhóm nguyên nhân như closed channel hoặc I/O error. |
-| Pending application queue bytes/chunks | Dữ liệu còn do ứng dụng sở hữu, chưa handoff. |
-| Outbound pending bytes / writable state | Áp lực ghi ở Channel outbound buffer. |
-| Worker tasks cancelled / still running after close | Công việc còn chạy sau khi peer rời đi. |
-| Response abandoned bytes | Dung lượng response bị bỏ do disconnect. |
-| Disconnect-to-cleanup duration | Thời gian từ khi Channel inactive tới khi state/queue được dọn. |
+| Active child Channels | Number of connections currently served by the server. |
+| Channel inactive count | Number of connections closed over time. |
+| Write success/failure count | Outcomes of Netty-managed outbound writes. |
+| Write failure cause class | Cause groups such as closed channel or I/O error. |
+| Pending application queue bytes/chunks | Data still owned by the application, not yet handed off. |
+| Outbound pending bytes / writable state | Write pressure in the Channel outbound buffer. |
+| Worker tasks cancelled / still running after close | Work continuing after the peer departed. |
+| Response abandoned bytes | Volume of responses dropped due to disconnect. |
+| Disconnect-to-cleanup duration | Time from Channel inactive until state/queues are cleared. |
 
-### Phân loại log
+### Log Level Classification
 
-- **DEBUG/INFO:** client đóng bình thường, peer reset, client timeout hoặc user cancel theo hành vi thường gặp.
-- **WARN:** write failure tăng bất thường, nhiều client reset cùng thời điểm, queue bị drop liên tục.
-- **ERROR:** lỗi hệ thống như allocator failure, invariant ownership bị vi phạm, lỗi cấu hình hoặc exception không mong đợi.
+- **DEBUG/INFO:** normal client close, peer reset, client timeout, or expected user cancellation.
+- **WARN:** unusual spike in write failures, many clients resetting simultaneously, sustained queue drops.
+- **ERROR:** system errors such as allocator failures, violated ownership invariants, configuration errors, or unexpected exceptions.
 
-Không đưa payload nhạy cảm, token hoặc dữ liệu cá nhân vào log chỉ để xác định client disconnect. Dùng Channel ID, remote address theo chính sách privacy, request ID và exception class là đủ cho nhiều tình huống.
+Do not put sensitive payloads, tokens, or personal data into logs merely to identify a client disconnect. Channel ID, privacy-compliant remote address, request ID, and exception class are enough for most cases.
 
-## 20. Lỗi thường gặp và cách xử lý
+## 20. Common Pitfalls and Remedies
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Remedy |
 | --- | --- | --- |
-| `isActive()==true` nhưng write vẫn fail | Peer đóng sau khi kiểm tra hoặc OS chưa báo trạng thái. | Xử lý write Future; không coi `isActive` là bảo đảm. |
-| `writeFuture.isSuccess()` nhưng client không xử lý response | Write success không phải application ACK. | Thêm ACK/correlation ID khi nghiệp vụ cần xác nhận. |
-| `ClosedChannelException` khi ghi | Channel đã đóng trước hoặc trong lúc write. | Dừng producer, dọn queue chưa handoff. |
-| `Connection reset` hoặc `Broken pipe` | Peer reset/đóng và lỗi được phát hiện ở tầng socket. | Phân loại disconnect; không phụ thuộc chính xác exception string. |
-| ByteBuf leak sau disconnect | Buffer vẫn nằm trong application queue hoặc worker closure. | Dọn queue trong `channelInactive`, `handlerRemoved`, cancel và rejection path. |
-| Double-release sau write failure | Listener release buffer đã handoff cho Netty. | Không release message trong write listener; outbound pipeline sở hữu. |
-| Queue vẫn tăng khi client đọc chậm | Producer không tôn trọng writability hoặc queue không bounded. | Dừng drain khi unwritable, giới hạn queue và số response. |
-| Worker tiếp tục xử lý sau client close | Chưa cancel task hoặc task không hợp tác. | `cancel(true)`, token, timeout và kiểm tra interruption. |
-| Worker post kết quả sau Channel close | Callback đã được xếp hàng trước/sau close. | Kiểm tra state và `isActive()` trên EventLoop trước khi tạo/write buffer. |
-| Half-close bị xử lý như disconnect hoàn toàn | Không bật `ALLOW_HALF_CLOSURE` hoặc không xử lý input shutdown event. | Chọn semantics rõ ràng; chỉ bật half-close nếu protocol cần. |
-| Đóng Channel làm response cuối bị mất | Close trước khi write hoàn tất hoặc client đã đóng chiều nhận. | Dùng response completion/deadline policy; không kỳ vọng gửi sau full close. |
-| `channelInactive` không xuất hiện ngay khi cáp mạng rút | TCP chưa phát hiện đường mạng mất im lặng. | Timeout, heartbeat hoặc keepalive theo yêu cầu. |
-| Log ERROR tăng khi người dùng đóng tab | Disconnect bình thường bị coi là lỗi hệ thống. | Hạ log level và theo dõi metric theo cause. |
-| Queue cleanup chỉ chạy trong task `finally` | Task bị cancel trước khi bắt đầu nên `finally` không chạy. | Cleanup queued task tại nơi quản lý queue; đừng chỉ dựa vào task body. |
+| `isActive()==true` yet write still fails | Peer closed after check or OS has not reported status yet. | Handle write Future; never treat `isActive` as a guarantee. |
+| `writeFuture.isSuccess()` yet client never processed response | Write success is not an application ACK. | Add ACK/correlation ID when business confirmation is needed. |
+| `ClosedChannelException` on write | Channel closed before or during write. | Stop producer, clear unhanded-off queue. |
+| `Connection reset` or `Broken pipe` | Peer reset/closed and socket layer detected it. | Classify disconnect; do not rely on exact exception string. |
+| ByteBuf leak after disconnect | Buffers remained in application queue or worker closures. | Clean queues in `channelInactive`, `handlerRemoved`, cancel, and rejection paths. |
+| Double-release after write failure | Listener released a buffer already handed to Netty. | Never release messages in write listeners; outbound pipeline owns them. |
+| Queue keeps growing on slow-reading client | Producer ignores writability or queue is unbounded. | Pause drain when unwritable, bound queues and concurrent responses. |
+| Worker keeps running after client close | Task not canceled or task ignores interruption. | `cancel(true)`, tokens, timeouts, and interruption checks. |
+| Worker posts result after Channel close | Callback enqueued around close timing. | Check state and `isActive()` on EventLoop before creating/writing buffer. |
+| Half-close treated as full disconnect | `ALLOW_HALF_CLOSURE` disabled or input shutdown event unhandled. | Choose explicit semantics; enable half-close only if protocol needs it. |
+| Closing Channel drops final response | Closed before write completed or client closed its receive side. | Use response completion/deadline policies; do not expect sending after full close. |
+| `channelInactive` missing when network cable unplugged | TCP has not detected silent link loss. | Timeouts, heartbeats, or keepalive as required. |
+| ERROR logs spike when users close tabs | Normal disconnects treated as system errors. | Lower log level and track metrics by cause. |
+| Queue cleanup runs only in task `finally` | Task canceled before starting so `finally` never runs. | Clean up queued tasks at queue management layer; do not rely solely on task body. |
 
-## 21. Bài tập thực hành
+## 21. Practical Exercises
 
-1. **Write sau close:** tạo `EmbeddedChannel`, đóng Channel rồi gọi write. Quan sát Future và `cause()`; không giả định cùng một exception trên mọi transport.
-2. **Queue cleanup:** chạy `DisconnectQueueTest`, xác nhận `pendingChunkCount()` về 0 sau `channelInactive()`.
-3. **Write rejection:** chạy `RejectedWriteCleanupTest`, xác nhận handler nhận Future failure, dọn queue và đóng Channel.
-4. **Ownership:** sửa code để cố tình release buffer trong write listener; quan sát double-release/leak detector rồi khôi phục đúng contract.
-5. **Backpressure:** giảm `WRITE_BUFFER_WATER_MARK`, gửi nhiều chunk và xác nhận drain dừng khi Channel unwritable, tiếp tục khi writable.
-6. **FIN half-close:** viết client gửi request rồi `shutdownOutput()`, đọc response; thử với `ALLOW_HALF_CLOSURE` bật và tắt.
-7. **RST:** thử `setSoLinger(true,0)` sau khi gửi request lớn; quan sát write Future, `channelInactive` và exception cause trên OS đang dùng.
-8. **Worker cancel:** offload công việc nhiều bước, đóng client giữa chừng, xác nhận token/interruption được quan sát và không tạo response ByteBuf muộn.
-9. **Late result:** làm worker hoàn tất gần thời điểm close event; xác nhận callback về EventLoop bỏ qua kết quả nếu Channel đã inactive.
-10. **Queue limit:** gửi nhiều request nhanh hơn khả năng ghi; đặt giới hạn tổng pending bytes và kiểm tra policy BUSY/drop/close.
-11. **Metric:** ghi số write failure, disconnect, queue bytes và thời gian cleanup; phân biệt client reset bình thường với lỗi server.
-12. **TLS:** đóng client trong TLS response lớn; theo dõi write Future và cleanup cả application queue lẫn TLS pending writes.
+1. **Write after close:** create an `EmbeddedChannel`, close the Channel, then call write. Observe the Future and `cause()`; do not assume the same exception across all transports.
+2. **Queue cleanup:** run `DisconnectQueueTest`, verify `pendingChunkCount()` drops to 0 after `channelInactive()`.
+3. **Write rejection:** run `RejectedWriteCleanupTest`, verify the handler observes Future failure, clears the queue, and closes the Channel.
+4. **Ownership:** deliberately modify code to release the buffer in the write listener; observe double-release/leak detector errors, then restore the proper contract.
+5. **Backpressure:** lower `WRITE_BUFFER_WATER_MARK`, send many chunks, and verify draining pauses when Channel becomes unwritable and resumes when writable.
+6. **FIN half-close:** write a client that sends a request then calls `shutdownOutput()`, reading the response; test with `ALLOW_HALF_CLOSURE` enabled and disabled.
+7. **RST:** try `setSoLinger(true,0)` after sending a large request; observe write Futures, `channelInactive`, and exception causes on your OS.
+8. **Worker cancel:** offload multi-step work, close the client mid-flight, verify cancellation tokens/interruption are observed and no late response ByteBuf is allocated.
+9. **Late result:** make a worker complete right around the close event; verify the callback back on the EventLoop drops the result if the Channel is already inactive.
+10. **Queue limit:** send requests faster than write capacity; cap total pending bytes and verify BUSY/drop/close policy.
+11. **Metrics:** record write failures, disconnects, queue bytes, and cleanup latency; separate routine client resets from server errors.
+12. **TLS:** close a client mid-large TLS response; track write Futures and clean up both application queues and pending TLS writes.
 
-## 22. Câu hỏi tự đánh giá
+## 22. Self-Assessment Questions
 
-1. **`channel.isActive()` có bảo đảm write kế tiếp thành công không?** Không; trạng thái có thể đổi ngay sau phép kiểm tra.
-2. **Write Future success chứng minh client đã đọc response không?** Không; cần application ACK nếu cần xác nhận nghiệp vụ.
-3. **FIN có luôn đóng cả hai chiều TCP ngay không?** Không; FIN đóng chiều gửi của peer, TCP hỗ trợ half-close.
-4. **RST thường biểu hiện thế nào?** Một lỗi reset/I/O ở read hoặc write; exception cụ thể phụ thuộc OS và thời điểm.
-5. **`channelInactive()` nên dọn những gì?** State connection, producer/task và buffer còn trong queue do ứng dụng sở hữu.
-6. **Sau `ctx.writeAndFlush(buf)`, có release `buf` trong `channelInactive()` không?** Không; reference đã handoff thuộc outbound pipeline.
-7. **Netty xử lý pending outbound messages khi Channel đóng thế nào?** Outbound buffer hoàn tất/fail Promise tương ứng và cleanup các message mà nó sở hữu.
-8. **Nếu buffer còn trong queue ứng dụng khi Channel đóng, ai release?** Ứng dụng/handler đang sở hữu queue.
-9. **Write failure có luôn gọi `exceptionCaught()` không?** Không nên dựa vào điều đó; quan sát Future listener riêng.
-10. **Watermark có phải hard cap cho toàn bộ memory connection không?** Không; queue ứng dụng, TLS, decoder và worker payload nằm ngoài watermark.
-11. **Khi nào dùng `ALLOW_HALF_CLOSURE`?** Khi protocol cần peer đóng chiều gửi nhưng vẫn đọc response từ server.
-12. **`cancel(true)` có dừng worker ngay không?** Không; task và thư viện phải hợp tác với interruption/cancellation.
-13. **Vì sao worker nên tạo `byte[]` rồi post về EventLoop?** Tránh giữ ByteBuf qua cancellation/queue và chỉ tạo buffer khi Channel còn dùng được.
-14. **Vì sao cần bounded queue?** Client đọc chậm hoặc disconnect có thể làm response tích lũy và tiêu thụ memory không giới hạn.
-15. **Làm sao biết client đã xử lý response?** Protocol ACK/correlation ID, không phải write Future.
+1. **Does `channel.isActive()` guarantee the next write succeeds?** No; state can change immediately after checking.
+2. **Does a succeeding write Future prove the client read the response?** No; an application ACK is needed if business confirmation is required.
+3. **Does FIN always close both TCP directions immediately?** No; FIN closes the peer's sending side; TCP supports half-close.
+4. **How does RST usually manifest?** A reset/I/O error on read or write; exact exception depends on OS and timing.
+5. **What should `channelInactive()` clean up?** Connection state, producers/tasks, and buffers remaining in application-owned queues.
+6. **After `ctx.writeAndFlush(buf)`, should `buf` be released in `channelInactive()`?** No; the handed-off reference belongs to the outbound pipeline.
+7. **How does Netty handle pending outbound messages when a Channel closes?** The outbound buffer completes/fails corresponding Promises and cleans up messages it owns.
+8. **If buffers remain in an application queue when the Channel closes, who releases them?** The application/handler owning the queue.
+9. **Does write failure always invoke `exceptionCaught()`?** Do not rely on it; observe a dedicated Future listener.
+10. **Are watermarks a hard cap on total connection memory?** No; application queues, TLS, decoders, and worker payloads sit outside watermarks.
+11. **When should `ALLOW_HALF_CLOSURE` be used?** When the protocol requires the peer to close its sending side while still reading responses from the server.
+12. **Does `cancel(true)` stop a worker immediately?** No; tasks and libraries must cooperate with interruption/cancellation.
+13. **Why should workers build `byte[]` and post back to the EventLoop?** To avoid holding ByteBufs across cancellation/queues and only allocate buffers if the Channel is still usable.
+14. **Why are bounded queues needed?** Slow-reading clients or disconnects can cause responses to pile up and consume unbounded memory.
+15. **How do you know a client processed a response?** Protocol ACK/correlation ID, not the write Future.
 
-**Tiêu chí hoàn thành:** Bạn xử lý được disconnect ở giữa quá trình ghi, theo dõi write Future, phân biệt FIN/RST/half-close, dọn queue ứng dụng mà không double-release buffer đã handoff, dừng worker, tôn trọng backpressure và có test chứng minh cleanup khi Channel đóng hoặc write bị từ chối.
+**Completion criteria:** You can handle disconnects mid-write, observe write Futures, distinguish FIN/RST/half-close, clean up application queues without double-releasing handed-off buffers, stop workers, honor backpressure, and write tests proving cleanup on Channel close or rejected writes.
 
-## 23. Tài liệu tham khảo chính thức
+## 23. Official References
 
-- [Netty 4.2 — `Channel`](https://netty.io/4.2/api/io/netty/channel/Channel.html): trạng thái active, writable, close và lifecycle.
-- [Netty 4.2 — `ChannelFuture`](https://netty.io/4.2/api/io/netty/channel/ChannelFuture.html): kết quả bất đồng bộ của bind, write và close.
-- [Netty 4.2 — `ChannelOutboundBuffer`](https://netty.io/4.2/api/io/netty/channel/ChannelOutboundBuffer.html): quản lý outbound pending messages và write state.
-- [Netty 4.2 — `ChannelOption`](https://netty.io/4.2/api/io/netty/channel/ChannelOption.html): `ALLOW_HALF_CLOSURE`, write buffer watermarks và socket options.
-- [Netty 4.2 — `DuplexChannelConfig`](https://netty.io/4.2/api/io/netty/channel/socket/DuplexChannelConfig.html): semantics của half-closure và `AUTO_CLOSE` khi write failure.
-- [Netty 4.2 — `SocketChannelConfig`](https://netty.io/4.2/api/io/netty/channel/socket/SocketChannelConfig.html): cấu hình TCP socket cho từng child Channel.
-- [Netty 4.2 — `ChannelInputShutdownEvent`](https://netty.io/4.2/api/io/netty/channel/socket/ChannelInputShutdownEvent.html): sự kiện input side shutdown khi dùng half-closure.
-- [Netty 4.2 — `ChannelInputShutdownReadComplete`](https://netty.io/4.2/api/io/netty/channel/socket/ChannelInputShutdownReadComplete.html): thông báo đọc xong dữ liệu inbound sau input shutdown.
-- [Netty 4.2 — `ChannelHandler`](https://netty.io/4.2/api/io/netty/channel/ChannelHandler.html) và [`ChannelHandlerContext`](https://netty.io/4.2/api/io/netty/channel/ChannelHandlerContext.html): callback lifecycle, write và event propagation.
-- [Netty 4.2 — `ByteBuf`](https://netty.io/4.2/api/io/netty/buffer/ByteBuf.html) và [`ReferenceCounted`](https://netty.io/4.2/api/io/netty/util/ReferenceCounted.html): ownership, retain và release.
-- [Netty 4.2 — `EmbeddedChannel`](https://netty.io/4.2/api/io/netty/channel/embedded/EmbeddedChannel.html): kiểm thử pipeline và cleanup trong bộ nhớ.
+- [Netty 4.2 — `Channel`](https://netty.io/4.2/api/io/netty/channel/Channel.html): active, writable, close state, and lifecycle.
+- [Netty 4.2 — `ChannelFuture`](https://netty.io/4.2/api/io/netty/channel/ChannelFuture.html): asynchronous results of bind, write, and close.
+- [Netty 4.2 — `ChannelOutboundBuffer`](https://netty.io/4.2/api/io/netty/channel/ChannelOutboundBuffer.html): managing pending outbound messages and write state.
+- [Netty 4.2 — `ChannelOption`](https://netty.io/4.2/api/io/netty/channel/ChannelOption.html): `ALLOW_HALF_CLOSURE`, write buffer watermarks, and socket options.
+- [Netty 4.2 — `DuplexChannelConfig`](https://netty.io/4.2/api/io/netty/channel/socket/DuplexChannelConfig.html): semantics of half-closure and `AUTO_CLOSE` on write failure.
+- [Netty 4.2 — `SocketChannelConfig`](https://netty.io/4.2/api/io/netty/channel/socket/SocketChannelConfig.html): TCP socket configuration per child Channel.
+- [Netty 4.2 — `ChannelInputShutdownEvent`](https://netty.io/4.2/api/io/netty/channel/socket/ChannelInputShutdownEvent.html): input-side shutdown event when using half-closure.
+- [Netty 4.2 — `ChannelInputShutdownReadComplete`](https://netty.io/4.2/api/io/netty/channel/socket/ChannelInputShutdownReadComplete.html): notification after reading remaining inbound data following input shutdown.
+- [Netty 4.2 — `ChannelHandler`](https://netty.io/4.2/api/io/netty/channel/ChannelHandler.html) and [`ChannelHandlerContext`](https://netty.io/4.2/api/io/netty/channel/ChannelHandlerContext.html): lifecycle callbacks, writes, and event propagation.
+- [Netty 4.2 — `ByteBuf`](https://netty.io/4.2/api/io/netty/buffer/ByteBuf.html) and [`ReferenceCounted`](https://netty.io/4.2/api/io/netty/util/ReferenceCounted.html): ownership, retain, and release.
+- [Netty 4.2 — `EmbeddedChannel`](https://netty.io/4.2/api/io/netty/channel/embedded/EmbeddedChannel.html): testing pipelines and cleanup in memory.
 
-> **Ghi nhớ:** Khi client đóng giữa lúc server ghi, hãy để **write Future** báo kết quả thao tác ghi, dùng **`channelInactive()`** để dọn state connection, và release **chỉ những ByteBuf ứng dụng vẫn còn sở hữu**. Buffer đã handoff cho outbound pipeline thuộc Netty; write success cũng chưa phải ACK nghiệp vụ.
+> **Remember:** When a client closes mid-write, let the **write Future** report the write outcome, use **`channelInactive()`** to clean up connection state, and release **only those ByteBufs the application still owns**. Buffers already handed off to the outbound pipeline belong to Netty; write success is also not a business-level ACK.

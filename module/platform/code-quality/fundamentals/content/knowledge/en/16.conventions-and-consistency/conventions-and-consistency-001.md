@@ -1,52 +1,52 @@
-# Quy ước định dạng, đặt tên và cách diễn đạt
+# Formatting, Naming, and Expression Conventions
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao **quy ước định dạng, đặt tên và cách diễn đạt** làm mã Java dễ đọc, dễ kiểm tra và dễ thay đổi hơn.
-2. Phân biệt ba nhóm vấn đề: **hình thức trình bày**, **từ vựng và ý nghĩa**, **cách biểu diễn luồng suy luận**.
-3. Áp dụng các quy ước đặt tên thông dụng của Java cho package, lớp, interface, phương thức, biến, hằng số và test mà vẫn tôn trọng ngôn ngữ nghiệp vụ.
-4. Cải thiện những biểu thức khó hiểu bằng tên gọi rõ, điều kiện có chủ đích, phương thức có trách nhiệm nhất quán và comment giải thích lý do.
-5. Chọn cách duy trì quy ước bằng formatter, linter, IDE, CI và code review, đồng thời phân biệt ngoại lệ hợp lý với sự thiếu nhất quán vô cớ.
+1. Explain why **formatting, naming, and expression conventions** make Java code easier to read, test, and change.
+2. Distinguish three problem categories: **visual presentation**, **vocabulary and meaning**, and **how reasoning flows are expressed**.
+3. Apply common Java naming conventions for packages, classes, interfaces, methods, variables, constants, and tests while respecting the domain language.
+4. Improve hard-to-understand expressions using clear names, intentional conditions, methods with consistent responsibilities, and comments explaining why.
+5. Choose how to maintain conventions through formatters, linters, IDEs, CI, and code review, while distinguishing justified exceptions from arbitrary inconsistency.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu những thuộc tính quyết định mã nguồn **có đáng tin cậy, dễ hiểu và dễ thay đổi hay không**. Quy ước là một phần của chất lượng vì mã được **đọc nhiều lần hơn là viết một lần**: người bảo trì phải hiểu ý định, dự đoán tác động và xác minh thay đổi.
+In the **CODE_QUALITY_FUNDAMENTALS** module, we explore the properties that determine whether source code is **reliable, understandable, and changeable**. Conventions are part of quality because code is **read many times rather than written once**: maintainers must understand intent, predict impact, and verify changes.
 
-Quy ước có ích không phải vì mọi người cùng thích một phong cách, mà vì chúng giảm số điều phải đoán. Khi mã dùng cùng cách đặt tên và cùng mô hình diễn đạt cho những việc tương tự, người đọc dành nhiều sự chú ý hơn cho **quy tắc nghiệp vụ**, thay vì giải mã phong cách của từng tác giả.
+Conventions help not because everyone likes the same style, but because they reduce the number of things you have to guess. When code uses the same naming and expression patterns for similar tasks, readers devote more attention to **business rules** instead of decoding each author's personal style.
 
-**Nguyên tắc xuyên suốt:** Quy ước tốt khiến ý định rõ ràng và có thể thực thi nhất quán; quy ước chỉ làm mã “trông giống nhau” nhưng che khuất ngữ nghĩa thì cần xem lại.
+**Guiding principle:** Good conventions make intent clear and can be enforced consistently; conventions that only make code "look alike" while obscuring semantics need to be reconsidered.
 
-## 1. Ba lớp của sự nhất quán trong mã nguồn
+## 1. Three Layers of Consistency in Source Code
 
-Ba nhóm quy ước có liên quan nhưng không thể thay thế cho nhau.
+The three groups of conventions are related but cannot replace one another.
 
-| Nhóm | Câu hỏi cần trả lời | Ví dụ |
+| Group | Question to answer | Examples |
 | --- | --- | --- |
-| **Định dạng (formatting)** | Mã được trình bày nhất quán như thế nào? | Thụt lề, dấu ngoặc, xuống dòng, khoảng trắng, import |
-| **Đặt tên (naming)** | Một tên giúp người đọc hiểu vai trò và ý nghĩa đến đâu? | **orderId**, **unitPriceVnd**, **calculateSubtotal()** |
-| **Cách diễn đạt (expression)** | Ý tưởng được thể hiện theo trình tự dễ suy luận không? | Điều kiện rõ ràng, ít phủ định kép, tách phép tính khỏi I/O |
+| **Formatting** | How is the code presented consistently? | Indentation, braces, line breaks, whitespace, imports |
+| **Naming** | How well does a name help the reader understand role and meaning? | **orderId**, **unitPriceVnd**, **calculateSubtotal()** |
+| **Expression** | Are ideas expressed in a sequence that is easy to reason about? | Clear conditions, fewer double negatives, separating calculations from I/O |
 
-Một đoạn mã được formatter xử lý có thể có khoảng trắng hoàn hảo nhưng vẫn rất khó hiểu vì các biến tên **a**, **x1** và phương thức tên **process()** làm quá nhiều việc. Ngược lại, mã có tên nghiệp vụ rõ nhưng định dạng tùy tiện ở mỗi tệp cũng khiến việc review và đọc diff khó hơn.
+A snippet processed by a formatter can have perfect whitespace yet remain very hard to understand because variables are named **a**, **x1**, and a method named **process()** does too many things. Conversely, code with clear domain names but arbitrary formatting in every file also makes reviewing and reading diffs harder.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~java
-// Khó hiểu dù cú pháp Java hợp lệ.
+// Hard to understand despite valid Java syntax.
 double f(double x, int y, boolean z) {
     double a=x*y;
     return z&&a<500000?a+30000:a;
 }
 ~~~
 
-Để hiểu hàm, người đọc phải đoán:
-- **x** là giá nào, có đơn vị gì?
-- **y** là số lượng hay tỷ lệ?
-- **z** biểu diễn quyết định nào?
-- Ngưỡng **500000** mang ý nghĩa gì?
-- **30000** là phí hay giảm giá?
-- Điều kiện **a < 500000** có đúng tại ranh giới không?
+To understand the function, the reader must guess:
+- What price is **x**, and in what unit?
+- Is **y** a quantity or a rate?
+- What decision does **z** represent?
+- What does the threshold **500000** mean?
+- Is **30000** a fee or a discount?
+- Does the condition **a < 500000** behave correctly at the boundary?
 
-Thêm khoảng trắng chỉ giải quyết một phần:
+Adding whitespace only solves part of it:
 
 ~~~java
 double f(double x, int y, boolean z) {
@@ -55,35 +55,35 @@ double f(double x, int y, boolean z) {
 }
 ~~~
 
-Định dạng đã dễ nhìn hơn, nhưng **ý nghĩa vẫn bị giấu**. Cần tiếp tục xác định hợp đồng và dùng tên, kiểu dữ liệu, cấu trúc biểu thức phù hợp. Đây là lý do các quy ước phải phối hợp.
+The formatting is easier on the eye, but **the meaning is still hidden**. You still need to clarify the contract and use appropriate names, data types, and expression structures. This is why conventions must work together.
 
-## 2. Quy ước định dạng: giảm tiếng ồn khi đọc và review
+## 2. Formatting Conventions: Reducing Noise When Reading and Reviewing
 
-### 2.1. Những quyết định định dạng thường gặp
+### 2.1. Common Formatting Decisions
 
-Một codebase Java nên có lựa chọn rõ và ổn định về:
-- Thụt lề và cách xuống dòng của khối lệnh.
-- Dấu ngoặc nhọn cho câu điều kiện, vòng lặp và lớp.
-- Khoảng trắng quanh toán tử và sau dấu phẩy.
-- Cách tổ chức import và tránh import không dùng.
-- Giới hạn chiều rộng dòng và cách xuống dòng biểu thức dài.
-- Dấu xuống dòng cuối tệp, mã hóa UTF-8 và kiểu line ending.
-- Định dạng lời gọi phương thức nhiều tham số, builder và chuỗi phương thức.
-- Cách đặt comment, Javadoc và annotation.
+A Java codebase should have clear and stable choices regarding:
+- Indentation and line wrapping of code blocks.
+- Curly braces for conditional statements, loops, and classes.
+- Whitespace around operators and after commas.
+- Organizing imports and avoiding unused imports.
+- Line width limits and how long expressions wrap.
+- Final newline at the end of a file, UTF-8 encoding, and line ending style.
+- Formatting multi-parameter method calls, builders, and method chains.
+- Placing comments, Javadoc, and annotations.
 
-Không có một kiểu dấu ngoặc hay một ngưỡng độ rộng dòng luôn là tốt nhất trong mọi dự án. Tuy nhiên, **một quy ước được áp dụng ổn định** giúp giảm tranh luận và tránh diff không có giá trị.
+There is no single brace style or line-width limit that is always best across every project. However, **a stably applied convention** reduces debates and avoids valueless diffs.
 
-### 2.2. Cùng một luồng nhưng khó theo dõi vì trình bày
+### 2.2. Same Flow, Hard to Follow Due to Presentation
 
-Ví dụ:
+Example:
 
 ~~~java
-// Minh họa cách viết khó đọc.
+// Illustrates a hard-to-read way of writing.
 if(quantity>0){if(customer!=null){total=price.multiply(
 BigDecimal.valueOf(quantity));}}
 ~~~
 
-Ngay cả khi logic nghiệp vụ được giữ nguyên, cách viết theo khối giúp nhìn rõ điều kiện lồng nhau:
+Even while keeping the business logic identical, block formatting makes nested conditions clearly visible:
 
 ~~~java
 if (quantity > 0) {
@@ -93,7 +93,7 @@ if (quantity > 0) {
 }
 ~~~
 
-Nhưng chưa nên dừng ở việc format. Nếu đầu vào không hợp lệ phải được từ chối, có thể diễn đạt hợp đồng rõ hơn:
+But you should not stop at formatting. If invalid input must be rejected, the contract can be expressed more clearly:
 
 ~~~java
 if (quantity <= 0) {
@@ -104,23 +104,23 @@ Objects.requireNonNull(customer, "customer");
 BigDecimal total = price.multiply(BigDecimal.valueOf(quantity));
 ~~~
 
-Đoạn cuối **khác ngữ nghĩa** với hai ví dụ đầu: nó ném lỗi thay vì lặng lẽ bỏ qua phép tính. Đây chỉ là cải tiến hợp lý **nếu hợp đồng đã yêu cầu từ chối đầu vào không hợp lệ**. Formatter không được và không thể tự quyết định thay đổi hành vi như vậy.
+The last snippet **differs semantically** from the first two examples: it throws an exception instead of silently skipping the calculation. This is only a valid improvement **if the contract already requires rejecting invalid input**. A formatter must not and cannot decide on its own to change behavior like this.
 
-### 2.3. Quy ước tự động hóa được nên giao cho công cụ
+### 2.3. Automatable Conventions Should Be Delegated to Tools
 
-Các công cụ thường gặp trong dự án Java:
+Common tools in Java projects:
 
-| Công cụ/cơ chế | Phù hợp để làm gì? | Không thay thế được điều gì? |
+| Tool/mechanism | What is it suitable for? | What can it not replace? |
 | --- | --- | --- |
-| **EditorConfig** | Một số quy tắc editor như charset, indent, line ending, final newline | Hợp đồng đặt tên và ý nghĩa nghiệp vụ |
-| **google-java-format** | Định dạng Java theo phong cách thống nhất của công cụ | Quy tắc nghiệp vụ, chất lượng abstraction |
-| **Spotless** | Tích hợp các bước format/check vào quy trình build | Test tính đúng đắn |
-| **Checkstyle** | Kiểm tra các quy ước tĩnh tùy cấu hình: tên, import, dấu ngoặc, một số quy tắc cấu trúc | Khả năng hiểu toàn bộ nghiệp vụ |
-| **PMD / static analysis** | Cảnh báo một số mẫu mã có rủi ro hoặc khó bảo trì | Phán đoán liệu mọi cảnh báo đều là lỗi |
-| **IDE formatter / inspection** | Giúp lập trình viên nhận phản hồi trước khi commit | CI và thống nhất giữa nhiều môi trường |
-| **CI** | Kiểm tra mọi thay đổi theo cùng tập công cụ và cấu hình | Review hành vi, ngữ nghĩa và đánh đổi |
+| **EditorConfig** | Certain editor rules such as charset, indent, line ending, final newline | Naming contracts and domain meaning |
+| **google-java-format** | Formatting Java according to the tool's uniform style | Business rules, abstraction quality |
+| **Spotless** | Integrating format/check steps into the build pipeline | Correctness testing |
+| **Checkstyle** | Checking configurable static conventions: naming, imports, braces, certain structural rules | Understanding the full business domain |
+| **PMD / static analysis** | Warning about risky or hard-to-maintain code patterns | Judgment on whether every warning is a bug |
+| **IDE formatter / inspection** | Helping developers get feedback before committing | CI and consistency across multiple environments |
+| **CI** | Checking every change with the same set of tools and configuration | Reviewing behavior, semantics, and trade-offs |
 
-Một ví dụ **.editorconfig** ở mức minh họa:
+An illustrative **.editorconfig** example:
 
 ~~~ini
 root = true
@@ -136,59 +136,59 @@ indent_style = space
 indent_size = 4
 ~~~
 
-**Đây không phải cấu hình bắt buộc** của mọi dự án Java. Nếu nhóm chọn formatter với quy ước khác, cần để EditorConfig, IDE và CI **không mâu thuẫn** với formatter đó.
+**This is not a mandatory configuration** for every Java project. If a team chooses a formatter with different conventions, EditorConfig, IDE, and CI must **not conflict** with that formatter.
 
-Lưu ý: formatter có thể thay cách chia dòng theo quy tắc riêng, kể cả khi một người muốn xuống dòng theo cách khác. Không nên chỉnh tay đi chỉnh tay lại một đoạn đã được formatter quản lý: điều đó gây diff lặp lại và tốn thời gian review.
+Note: a formatter may change line breaks according to its own rules, even if someone prefers wrapping lines differently. Do not manually re-edit code already managed by a formatter back and forth: that causes repeated diffs and wastes review time.
 
-### 2.4. Vì sao một pull request chỉ đổi định dạng có thể gây khó khăn?
+### 2.4. Why Can a Formatting-Only Pull Request Cause Trouble?
 
-Một thay đổi chức năng gồm 20 dòng nhưng formatter bất ngờ sửa thêm 2.000 dòng không liên quan sẽ:
-- Làm reviewer khó thấy thay đổi hành vi thật.
-- Tăng nguy cơ xung đột merge với các nhánh khác.
-- Khi truy vết lịch sử, commit định dạng có thể che ngữ cảnh của thay đổi trước.
+A 20-line functional change where a formatter unexpectedly alters 2,000 unrelated lines will:
+- Make it hard for reviewers to spot the real behavioral change.
+- Increase the risk of merge conflicts with other branches.
+- When tracing history, formatting commits can obscure the context of earlier changes.
 
-Trong codebase cũ, việc chuẩn hóa toàn bộ định dạng có thể cần thiết, nhưng nên **tách commit hoặc pull request định dạng** khỏi commit thay đổi nghiệp vụ khi có thể; nêu rõ phạm vi và kiểm tra rằng không có thay đổi ngữ nghĩa. Với mã mới, tự động format ngay từ đầu giúp tránh tích tụ nợ định dạng.
+In legacy codebases, standardizing formatting across the board may be necessary, but **formatting commits or pull requests should be separated** from business-change commits whenever possible; state the scope clearly and verify there are no semantic changes. For new code, auto-formatting from the start avoids accumulating formatting debt.
 
-## 3. Quy ước đặt tên cơ bản của Java
+## 3. Basic Java Naming Conventions
 
-Java có những quy ước phổ biến giúp người đọc nhận ra vai trò của một định danh. Dự án có thể áp dụng chuẩn cụ thể hơn, nhưng các trường hợp điển hình gồm:
+Java has widespread conventions that help readers recognize an identifier's role. A project may adopt stricter standards, but typical cases include:
 
-| Thành phần | Dạng thường dùng | Ví dụ |
+| Element | Common form | Examples |
 | --- | --- | --- |
-| Package | Chữ thường, thường dùng nhiều phân đoạn có nghĩa | **com.example.orders.pricing** |
+| Package | Lowercase, usually multiple meaningful segments | **com.example.orders.pricing** |
 | Class | **UpperCamelCase** | **OrderCalculator**, **CustomerRepository** |
-| Interface | **UpperCamelCase**, tên mô tả hợp đồng/khả năng | **PaymentGateway**, **ClockSource** |
-| Record | **UpperCamelCase**, tên một loại dữ liệu có ý nghĩa | **OrderLine**, **MoneyAmount** |
+| Interface | **UpperCamelCase**, name describing contract/capability | **PaymentGateway**, **ClockSource** |
+| Record | **UpperCamelCase**, name of a meaningful data type | **OrderLine**, **MoneyAmount** |
 | Enum | **UpperCamelCase** | **OrderStatus**, **PaymentResult** |
-| Hằng enum | **UPPER_SNAKE_CASE** | **PAID**, **PAYMENT_FAILED** |
-| Phương thức | **lowerCamelCase** | **calculateSubtotal()**, **findById()** |
-| Biến/field/tham số | **lowerCamelCase** | **orderId**, **lineTotal**, **customerTier** |
-| Hằng **static final** thật sự | **UPPER_SNAKE_CASE** theo quy ước được chọn | **MAX_ITEMS_PER_ORDER**, **DEFAULT_TIMEOUT** |
-| Tham số kiểu tổng quát | Tên ngắn có nghĩa hoặc tên theo quy ước dự án | **T**, **E**, **K**, **V**, hoặc tên mô tả hơn |
-| Test | Tên mô tả hành vi/hợp đồng | **rejectsZeroQuantity()** |
+| Enum constant | **UPPER_SNAKE_CASE** | **PAID**, **PAYMENT_FAILED** |
+| Method | **lowerCamelCase** | **calculateSubtotal()**, **findById()** |
+| Variable/field/parameter | **lowerCamelCase** | **orderId**, **lineTotal**, **customerTier** |
+| True **static final** constant | **UPPER_SNAKE_CASE** per chosen convention | **MAX_ITEMS_PER_ORDER**, **DEFAULT_TIMEOUT** |
+| Generic type parameter | Short meaningful name or per project convention | **T**, **E**, **K**, **V**, or more descriptive names |
+| Test | Name describing behavior/contract | **rejectsZeroQuantity()** |
 
-Một số phân biệt cần nhớ:
+A few distinctions to remember:
 
-- **Không phải mọi biến final đều là hằng theo nghĩa đặt tên.** Một biến cục bộ **final BigDecimal subtotal** vẫn thường dùng lowerCamelCase. Một field **static final** cũng có thể giữ đối tượng không bất biến; nên xem **ngữ nghĩa của giá trị và quy ước dự án**, không chỉ hai từ khóa.
-- **Không nhất thiết đặt tiền tố I cho interface** như **IPaymentGateway**, nếu codebase dùng **PaymentGateway** và **StripePaymentGateway**. Tính nhất quán trong hệ thống quan trọng hơn áp một quy tắc phụ không có mục đích.
-- Những từ viết tắt như **URL**, **HTTP**, **ID** có thể được viết theo nhiều quy ước trong tên Java (ví dụ **parseUrl** hay **parseURL**). Chọn quy tắc của nhóm và tránh đổi cách viết của một khái niệm trong cùng API.
-- Tên package là một phần của API/kiến trúc. Đổi package có thể tác động import, cấu hình serialization, reflection hoặc người dùng thư viện. Không nên đổi hàng loạt chỉ để làm tên “đẹp hơn” mà bỏ qua tương thích.
+- **Not every final variable is a constant in the naming sense.** A local variable **final BigDecimal subtotal** still normally uses lowerCamelCase. A **static final** field can also hold a non-immutable object; look at the **semantics of the value and project convention**, not just those two keywords.
+- **There is no need to prefix interfaces with I** like **IPaymentGateway**, if the codebase uses **PaymentGateway** and **StripePaymentGateway**. System-wide consistency matters more than enforcing an extra rule without purpose.
+- Acronyms such as **URL**, **HTTP**, **ID** can be written under different conventions in Java names (for example **parseUrl** or **parseURL**). Pick the team's rule and avoid changing how a concept is spelled within the same API.
+- Package names are part of the API/architecture. Renaming packages can affect imports, serialization configurations, reflection, or library consumers. Do not rename them en masse just to make names "prettier" while ignoring compatibility.
 
-**Điểm quan trọng hơn kiểu chữ** là cùng một loại thông tin được gọi bằng một thuật ngữ có ý nghĩa ổn định. **customerId** và **customerCode** có thể đều đặt theo camelCase, nhưng chúng không nhất thiết chỉ cùng một thứ.
+**More important than letter casing** is that the same kind of information is referred to by a stable, meaningful term. **customerId** and **customerCode** may both be written in camelCase, yet they do not necessarily refer to the same thing.
 
-## 4. Đặt tên phải diễn đạt được ý nghĩa nghiệp vụ
+## 4. Naming Must Express Domain Meaning
 
-### 4.1. Chọn từ theo miền nghiệp vụ
+### 4.1. Choosing Words From the Business Domain
 
-Giả sử hệ thống bán hàng có các khái niệm:
-- **subtotal**: tổng tiền hàng trước những điều chỉnh được định nghĩa.
-- **discountAmount**: số tiền giảm theo một chính sách.
-- **shippingFee**: phí vận chuyển.
-- **payableAmount**: số tiền khách phải trả theo công thức đã công bố.
+Suppose a sales system has these concepts:
+- **subtotal**: total item price before defined adjustments.
+- **discountAmount**: discount amount under a policy.
+- **shippingFee**: shipping fee.
+- **payableAmount**: amount the customer must pay according to the published formula.
 
-Đặt tất cả thành **amount1**, **amount2**, **total1** và **finalTotal** buộc người đọc đoán quan hệ giữa các giá trị. Tên chính xác giúp code review và test dễ hơn.
+Naming everything **amount1**, **amount2**, **total1**, and **finalTotal** forces readers to guess the relationship between values. Precise names make code review and testing easier.
 
-Ví dụ:
+Example:
 
 ~~~java
 BigDecimal subtotalVnd = new BigDecimal("500000");
@@ -200,47 +200,47 @@ BigDecimal payableVnd = subtotalVnd
         .add(shippingFeeVnd);
 ~~~
 
-Ví dụ chỉ để diễn đạt tên gọi; công thức thực tế phải dựa trên chính sách thuế, giảm giá, làm tròn và khoản phí của sản phẩm. **Vnd** trong tên làm rõ đơn vị ở một hệ thống đang quy định số tiền theo VND. Nếu hỗ trợ nhiều loại tiền, nên có **kiểu tiền mang mã tiền tệ** thay vì dựa hoàn toàn vào hậu tố tên.
+The example only illustrates naming; the actual formula must follow the product's tax, discount, rounding, and fee policies. **Vnd** in the name clarifies the unit in a system that specifies amounts in VND. If multiple currencies are supported, there should be a **money type carrying the currency code** rather than relying solely on name suffixes.
 
-### 4.2. Tên phải phân biệt các khái niệm khác nhau
+### 4.2. Names Must Distinguish Different Concepts
 
-Một số cặp dễ nhầm:
+Some easily confused pairs:
 
-| Tên | Có thể mang ý nghĩa gì? | Vì sao cần phân biệt? |
+| Name | What could it mean? | Why distinguish them? |
 | --- | --- | --- |
-| **customerId** / **customerCode** | Định danh nội bộ / mã nghiệp vụ bên ngoài | Không tự thay thế cho nhau ở tra cứu hoặc API |
-| **createdAt** / **paidAt** | Thời điểm tạo / thời điểm thanh toán | Dùng sai thời điểm khiến báo cáo sai |
-| **subtotal** / **payableAmount** | Trước / sau các điều chỉnh | Phải biết giảm giá, thuế và phí đã tính chưa |
-| **timeoutMillis** / **deadline** | Khoảng thời gian / thời điểm kết thúc | Không nên dùng chung tên **timeout** cho cả hai |
-| **sku** / **productId** | Mã hàng bán / ID thực thể sản phẩm | Một sản phẩm có thể có nhiều SKU |
-| **status** / **transition** | Trạng thái hiện tại / hành động đổi trạng thái | Giúp kiểm tra bảng chuyển trạng thái |
-| **isEligible** / **isAuthorized** | Đáp ứng điều kiện khuyến mại / có quyền truy cập | Hợp lệ nghiệp vụ không đồng nghĩa được phép truy cập |
+| **customerId** / **customerCode** | Internal identifier / external business code | Not interchangeable in lookups or APIs |
+| **createdAt** / **paidAt** | Creation timestamp / payment timestamp | Using the wrong timestamp produces wrong reports |
+| **subtotal** / **payableAmount** | Before / after adjustments | Must know whether discounts, taxes, and fees are included |
+| **timeoutMillis** / **deadline** | Duration / end point in time | Do not share the name **timeout** for both |
+| **sku** / **productId** | Sellable item code / product entity ID | One product can have multiple SKUs |
+| **status** / **transition** | Current state / state-change action | Helps verify state transition tables |
+| **isEligible** / **isAuthorized** | Meets promotion criteria / has access permission | Business eligibility does not equate to access authorization |
 
-Nên xây dựng **bảng thuật ngữ nghiệp vụ nhỏ** cho những khái niệm xuyên nhiều tính năng. Không cần tài liệu hóa mọi biến cục bộ, nhưng cần thống nhất những tên đóng vai trò hợp đồng giữa các module.
+Build a **small domain glossary** for concepts spanning multiple features. You do not need to document every local variable, but you do need to standardize names that serve as contracts between modules.
 
-### 4.3. Tránh từ mơ hồ và “tên nhiều nghĩa”
+### 4.3. Avoid Vague Words and "Overloaded Names"
 
-Những tên như **data**, **info**, **object**, **process**, **manager**, **util**, **handle**, **tmp** không phải luôn sai, nhưng trở nên yếu khi chúng che khuất trách nhiệm.
+Names such as **data**, **info**, **object**, **process**, **manager**, **util**, **handle**, **tmp** are not always wrong, but they become weak when they obscure responsibilities.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Người đọc không biết thao tác nào thực sự xảy ra.
+// The reader does not know what operation actually happens.
 void process(Order order);
 
-// Tên thể hiện kết quả hoặc tác dụng phụ cụ thể hơn.
+// Names express concrete outcomes or side effects.
 BigDecimal calculateSubtotal(Order order);
 void reserveInventory(Order order);
 void publishOrderConfirmed(Order order);
 ~~~
 
-Ba phương thức sau không nhất thiết phải cùng tồn tại. Chúng cho thấy **một tên nên giúp người gọi dự đoán việc được thực hiện**. Nếu cùng một phương thức vừa tính tiền vừa phát sự kiện, việc đổi tên vẫn không giải quyết hoàn toàn vấn đề tách trách nhiệm.
+The latter three methods do not necessarily have to coexist. They show that **a name should help callers predict what gets done**. If the same method both calculates amounts and publishes events, renaming alone still does not fully solve responsibility separation.
 
-### 4.4. Độ dài tên phụ thuộc vào phạm vi
+### 4.4. Name Length Depends on Scope
 
-Một biến đếm trong vòng lặp rất nhỏ có thể dùng **i** nếu không gây nhầm. Nhưng một biến **x** được truyền qua nhiều phương thức và giữ vai trò tổng tiền sẽ khiến người đọc trả giá cao về nhận thức.
+A counter variable in a very small loop can use **i** if it causes no confusion. But a variable **x** passed across multiple methods holding the total amount makes the reader pay a high cognitive cost.
 
-Ví dụ:
+Example:
 
 ~~~java
 for (int index = 0; index < lines.size(); index++) {
@@ -249,13 +249,13 @@ for (int index = 0; index < lines.size(); index++) {
 }
 ~~~
 
-**index** rõ vai trò hơn **i** khi có nhiều chỉ số hoặc vòng lặp lồng nhau. Nếu chỉ là một vòng lặp tuyến tính đơn giản, **i** có thể vẫn phù hợp với quy ước nhóm. Không cần tạo tên dài một cách máy móc.
+**index** clarifies the role better than **i** when there are multiple indices or nested loops. If it is just a simple linear loop, **i** may still fit the team convention. There is no need to mechanically create long names.
 
-Hãy hỏi: **Người đọc có thể hiểu vai trò của tên mà không phải tìm ngược nhiều trang code không?**
+Ask: **Can a reader understand the name's role without tracing backward through pages of code?**
 
-## 5. Tên boolean và điều kiện: tránh phủ định kép
+## 5. Boolean Names and Conditions: Avoiding Double Negatives
 
-Một boolean nên thể hiện một mệnh đề có thể đọc thành câu:
+A boolean should express a predicate that reads like a sentence:
 
 ~~~java
 boolean paymentConfirmed;
@@ -264,18 +264,18 @@ boolean isEligibleForFreeShipping;
 boolean shouldRetry;
 ~~~
 
-Cách đặt tên không nhất thiết buộc mọi biến boolean phải có tiền tố **is**. Với field trong JavaBeans hoặc framework serialization, tên property và getter có quy ước riêng cần giữ ổn định. Điều đáng quan tâm là biểu thức dễ đọc và không gây đảo ngược ý nghĩa.
+Naming conventions do not necessarily force every boolean variable to have an **is** prefix. For JavaBeans fields or serialization frameworks, property names and getters have their own conventions that must stay stable. What matters is that expressions are readable and do not invert meaning.
 
-So sánh:
+Compare:
 
 ~~~java
-// Có thể khiến người đọc phải suy luận hai lần phủ định.
+// Can force the reader to reason through two negations.
 if (!userNotBlocked && !orderNotReady) {
     submit(order);
 }
 ~~~
 
-Với các biến thể hiện cùng hợp đồng, cách đọc dễ hơn:
+With variables expressing the same contract, a more readable form:
 
 ~~~java
 if (userActive && orderReady) {
@@ -283,11 +283,11 @@ if (userActive && orderReady) {
 }
 ~~~
 
-**Lưu ý:** Hai biểu thức chỉ tương đương khi **userNotBlocked** thật sự mang nghĩa phủ định chính xác của **userActive** và **orderNotReady** phủ định chính xác của **orderReady**. Trong nghiệp vụ có nhiều trạng thái, “không bị chặn” chưa chắc là “đang hoạt động”. Khi đổi tên, phải xác nhận hợp đồng thay vì chỉ rút gọn phép phủ định.
+**Note:** The two expressions are only equivalent if **userNotBlocked** truly means the exact negation of **userActive**, and **orderNotReady** the exact negation of **orderReady**. In domains with multiple states, "not blocked" is not necessarily "active". When renaming, you must confirm the contract instead of merely simplifying negation operators.
 
-### Guard clause để giảm độ lồng nhau
+### Guard Clauses to Reduce Nesting
 
-Một phương thức từ chối dữ liệu sớm có thể tránh kéo cả luồng chính vào nhiều tầng if:
+A method that rejects data early can avoid pulling the entire main flow into many nested `if` layers:
 
 ~~~java
 void approve(Order order, User actor) {
@@ -305,46 +305,46 @@ void approve(Order order, User actor) {
 }
 ~~~
 
-Đoạn mã minh họa ngữ nghĩa: **kiểm tra tiền điều kiện → thực hiện hành động chính**. Việc gọi **canApprove** hoặc **approve** ở đây giả định các hợp đồng liên quan được xác định và thực thi đúng. Trong ứng dụng thật, quyền và thay đổi trạng thái còn phải được bảo vệ ở tầng giao dịch nếu có cập nhật đồng thời.
+The snippet illustrates the semantics: **check preconditions -> perform main action**. Calling **canApprove** or **approve** here assumes the relevant contracts are properly defined and enforced. In real applications, permissions and state transitions must also be protected at the transaction layer if concurrent updates occur.
 
-Guard clause không phải quy tắc bắt buộc ở mọi phương thức. Với thuật toán có nhiều nhánh cân đối hoặc pattern matching rõ ràng, một **switch** hoặc bảng trạng thái có thể diễn đạt tốt hơn.
+Guard clauses are not a mandatory rule in every method. For algorithms with balanced branches or clear pattern matching, a **switch** or state table may express the logic better.
 
-## 6. Tên phương thức phải khớp tác dụng phụ và hợp đồng
+## 6. Method Names Must Match Side Effects and Contracts
 
-Một tên như **calculateTotal()** thường gợi ý phép tính. Nếu phương thức này còn ghi database, gọi cổng thanh toán và gửi email, người gọi có thể không lường trước tác dụng phụ.
+A name like **calculateTotal()** usually suggests a calculation. If this method also writes to the database, calls a payment gateway, and sends an email, callers may not anticipate those side effects.
 
-Nên xem mức độ khớp giữa tên và hợp đồng:
+Examine the alignment between name and contract:
 
-| Tên | Kỳ vọng thường gặp | Điều nên tránh |
+| Name | Common expectation | What to avoid |
 | --- | --- | --- |
-| **calculateSubtotal()** | Tính ra giá trị từ đầu vào | Âm thầm lưu dữ liệu hoặc phát sự kiện |
-| **findById()** | Truy vấn theo ID, có thể không tìm thấy | Tự tạo đối tượng mới khi không thấy mà không nói rõ |
-| **save()** | Yêu cầu lưu dữ liệu theo hợp đồng repository | Vừa lưu vừa gửi email không được công bố |
-| **reserveInventory()** | Thực hiện hành vi giữ tồn kho | Chỉ kiểm tra tồn kho nhưng gọi tên “giữ” |
-| **validateOrder()** | Kiểm tra điều kiện hợp lệ | Tự sửa dữ liệu hoặc đặt hàng mà không nêu rõ |
-| **publishOrderCreated()** | Phát thông báo/sự kiện | Sửa trạng thái đơn theo cách không được hợp đồng quy định |
+| **calculateSubtotal()** | Computes a value from inputs | Silently persisting data or publishing events |
+| **findById()** | Queries by ID, may find nothing | Creating a new object when missing without stating so |
+| **save()** | Requests saving data per repository contract | Saving and also sending an undisclosed email |
+| **reserveInventory()** | Performs inventory reservation | Only checking stock while calling it "reserve" |
+| **validateOrder()** | Checks validity conditions | Mutating data or placing the order without stating so |
+| **publishOrderCreated()** | Emits notification/event | Modifying order state in ways not specified by the contract |
 
-Không nên suy từ tên rằng mọi phương thức **get...** đều phải thuần hoặc không tốn tài nguyên, vì trong API thực tế một getter có thể lazy load. Nhưng nếu chi phí, I/O hoặc tác dụng phụ đáng kể, API nên làm rõ thông qua **tên, tài liệu hoặc ranh giới sử dụng**.
+Do not infer from a name that every **get...** method must be pure or resource-free, because in real APIs a getter may lazy-load. But if the cost, I/O, or side effects are significant, the API should make that clear through **naming, documentation, or usage boundaries**.
 
-### Phân biệt thao tác truy vấn và lệnh thay đổi
+### Distinguishing Queries from Commands
 
-Một phân biệt hữu ích là:
-- **Query:** lấy dữ liệu/kết quả, người gọi thường kỳ vọng không làm thay đổi trạng thái nghiệp vụ.
-- **Command:** yêu cầu tạo tác dụng phụ hoặc thay đổi trạng thái.
+A useful distinction is:
+- **Query:** retrieves data/results; callers typically expect it not to alter business state.
+- **Command:** requests producing side effects or changing state.
 
-Không phải mọi hệ thống đều cần áp dụng CQRS hoặc hai bộ lớp riêng. Nguyên tắc đủ dùng ở đây là **người gọi biết khi nào hành động có tác dụng phụ**, tránh việc một tên đọc dữ liệu lại lặng lẽ sửa dữ liệu.
+Not every system needs CQRS or two separate class hierarchies. The sufficient principle here is that **callers know when an action has side effects**, avoiding a data-reading name that silently mutates data.
 
-## 7. Cách diễn đạt biểu thức: làm nổi bật quy tắc thay vì cú pháp
+## 7. Expressing Expressions: Highlighting Rules Instead of Syntax
 
-### 7.1. Một biểu thức quá ngắn có thể làm mất ý nghĩa
+### 7.1. Overly Terse Expressions Can Lose Meaning
 
-Ví dụ:
+Example:
 
 ~~~java
 return a >= 500000 && !b ? 0 : 30000;
 ~~~
 
-Biểu thức này có thể chính xác với một hợp đồng rất cụ thể, nhưng tên và con số không cho biết tại sao. Nếu nghiệp vụ quy định miễn phí vận chuyển cho đơn từ 500.000 đồng và không bị hủy, có thể viết:
+This expression may be accurate for a very specific contract, but the names and numbers do not explain why. If the business rule specifies free shipping for orders from 500,000 VND that are not cancelled, you can write:
 
 ~~~java
 private static final BigDecimal FREE_SHIPPING_THRESHOLD_VND =
@@ -358,7 +358,7 @@ BigDecimal shippingFee(BigDecimal subtotalVnd, boolean cancelled) {
         throw new IllegalArgumentException("negative subtotal");
     }
     if (cancelled) {
-        return BigDecimal.ZERO; // Giả định nghiệp vụ minh họa.
+        return BigDecimal.ZERO; // Illustrative business assumption.
     }
 
     boolean qualifiesForFreeShipping =
@@ -369,13 +369,13 @@ BigDecimal shippingFee(BigDecimal subtotalVnd, boolean cancelled) {
 }
 ~~~
 
-**Chú ý hợp đồng:** Việc đơn hủy có phí bằng 0 là **quy tắc giả định của ví dụ**, không nên tự áp cho mọi hệ thống. Điểm cần học là tên **qualifiesForFreeShipping** và hai hằng số giúp diễn đạt ngưỡng và kết quả.
+**Contract note:** Having cancelled orders incur a fee of 0 is an **illustrative rule of this example**, and should not be assumed for every system. The takeaway is that the name **qualifiesForFreeShipping** and the two constants express the threshold and outcome.
 
-Đồng thời, dùng **BigDecimal** cho tiền tránh nhiều vấn đề từ biểu diễn số thập phân bằng **double**, nhưng nó không tự quy định đơn vị, tiền tệ hoặc chính sách làm tròn. Những yêu cầu này cần được mô hình hóa rõ ở nơi thích hợp.
+At the same time, using **BigDecimal** for money avoids many issues from representing decimals with **double**, yet it does not by itself define units, currency, or rounding policies. Those requirements must be explicitly modeled in the appropriate place.
 
-### 7.2. Đặt tên cho điều kiện phức hợp
+### 7.2. Naming Compound Conditions
 
-Với các điều kiện có nhiều lý do nghiệp vụ:
+For conditions with multiple business reasons:
 
 ~~~java
 if (status == Status.PAID
@@ -386,7 +386,7 @@ if (status == Status.PAID
 }
 ~~~
 
-Khi đọc, người bảo trì cần giữ nhiều điều kiện trong đầu. Có thể đặt tên cho kết luận:
+When reading, the maintainer must hold several conditions in mind. You can name the conclusions:
 
 ~~~java
 boolean paymentReady = status == Status.PAID && !fraudHold;
@@ -398,48 +398,48 @@ if (paymentReady && deliveryReady && withinShippingLimit) {
 }
 ~~~
 
-Phân tích này chỉ hữu ích nếu **paymentReady** thật sự biểu diễn toàn bộ điều kiện thanh toán được phép theo nghiệp vụ. Nếu chỉ là một phần trong nhiều quy tắc khác, tên quá mạnh sẽ gây hiểu nhầm. **Tên tốt phải đúng về nghĩa, không chỉ dễ đọc về hình thức.**
+This breakdown is only helpful if **paymentReady** truly represents the complete business condition allowing payment readiness. If it is only one part among several other rules, an overly strong name will mislead. **Good names must be semantically accurate, not merely pleasant to read.**
 
-### 7.3. Kiểm soát thứ tự ưu tiên toán tử
+### 7.3. Controlling Operator Precedence
 
-Trong Java, **&&** có độ ưu tiên cao hơn **||**. Một biểu thức như:
+In Java, **&&** has higher precedence than **||**. An expression like:
 
 ~~~java
 boolean eligible = premium || reachedThreshold && !cancelled;
 ~~~
 
-có nghĩa:
+means:
 
 ~~~java
 boolean eligible =
         premium || (reachedThreshold && !cancelled);
 ~~~
 
-Nếu hợp đồng quy định **đơn bị hủy không bao giờ được hưởng ưu đãi**, phải viết:
+If the contract specifies that **cancelled orders never receive the benefit**, you must write:
 
 ~~~java
 boolean eligible =
         !cancelled && (premium || reachedThreshold);
 ~~~
 
-Không nên chỉ đổi dấu ngoặc vì “đọc đẹp hơn”: ở đây đó là **thay đổi hành vi**. Trước khi sửa, phải xác nhận quy tắc nghiệp vụ bằng bảng điều kiện và test. Dấu ngoặc rõ ràng giúp người đọc ít phải ghi nhớ thứ tự ưu tiên, nhưng không tự chứng minh biểu thức đúng.
+Do not change parentheses merely because it "reads nicer": here that is a **behavioral change**. Before editing, verify the business rule with a condition table and tests. Explicit parentheses reduce the need for readers to memorize operator precedence, though they do not by themselves prove the expression is correct.
 
-### 7.4. Chọn if, switch, biểu thức điều kiện hay bảng quy tắc
+### 7.4. Choosing Between if, switch, Conditional Expressions, or Rule Tables
 
-| Tình huống | Cách diễn đạt thường dễ hiểu |
+| Situation | Usually readable expression |
 | --- | --- |
-| Một lựa chọn ngắn giữa hai giá trị | Toán tử **?:** nếu biểu thức vẫn rõ |
-| Nhiều điều kiện độc lập hoặc có thứ tự ưu tiên | **if/else** hoặc guard clauses có tên |
-| Nhiều nhánh theo một enum khép kín | **switch** với từng trường hợp rõ |
-| Nhiều chiều điều kiện và nhiều kết quả | **Bảng quyết định** để làm rõ nghiệp vụ trước khi triển khai |
-| Trạng thái và chuyển trạng thái hợp lệ | **State machine** hoặc mô hình miền tương ứng |
-| Nhiều chính sách có lý do thay đổi độc lập | Các **policy/strategy** có hợp đồng rõ nếu có nhu cầu thật |
+| A short choice between two values | The **?:** operator if the expression remains clear |
+| Multiple independent or prioritized conditions | **if/else** or named guard clauses |
+| Multiple branches over a closed enum | **switch** with each case clear |
+| Multiple condition dimensions and multiple outcomes | **Decision table** to clarify business logic before implementation |
+| States and valid transitions | **State machine** or corresponding domain model |
+| Multiple policies with independent reasons to change | **Policy/strategy** with clear contracts when genuinely needed |
 
-Không có một cấu trúc điều khiển luôn phù hợp cho mọi nơi. Không nên đổi **if** sang **switch** chỉ để giảm một chỉ số độ phức tạp; hãy xem cách nào giúp hợp đồng và trường hợp biên dễ kiểm chứng hơn.
+No single control structure fits everywhere. Do not convert **if** to **switch** just to lower a complexity metric; look at which approach makes contracts and edge cases easier to verify.
 
-### 7.5. Stream hay vòng lặp?
+### 7.5. Streams or Loops?
 
-Dùng Stream cho biến đổi dữ liệu tuyến tính có thể rõ ràng:
+Using Streams for linear data transformations can be clear:
 
 ~~~java
 BigDecimal subtotal = lines.stream()
@@ -447,7 +447,7 @@ BigDecimal subtotal = lines.stream()
         .reduce(BigDecimal.ZERO, BigDecimal::add);
 ~~~
 
-Một vòng lặp cũng có thể rất dễ hiểu:
+A loop can also be very easy to understand:
 
 ~~~java
 BigDecimal subtotal = BigDecimal.ZERO;
@@ -456,22 +456,22 @@ for (OrderLine line : lines) {
 }
 ~~~
 
-Không nên xem một trong hai là dấu hiệu chất lượng tuyệt đối. Với tập dữ liệu lớn, yêu cầu hiệu năng, lỗi cần xử lý từng phần tử hoặc phép biến đổi có tác dụng phụ, cách chọn có thể khác. Điều quan trọng là **trình tự có thể đọc và kết quả đúng hợp đồng**; nếu tối ưu hiệu năng, hãy đo trên dữ liệu đại diện.
+Neither should be treated as an absolute indicator of quality. With large datasets, performance requirements, per-element error handling, or side-effecting transformations, the choice may differ. What matters is **a readable sequence and results matching the contract**; if optimizing performance, measure on representative data.
 
-## 8. Ví dụ Java 17 hoàn chỉnh: tên và cấu trúc làm rõ hợp đồng
+## 8. Complete Java 17 Example: Names and Structure Clarify the Contract
 
-Xét một tính năng tính tổng đơn hàng đơn giản. Giả định được xác nhận:
+Consider a simple order total calculation feature. Confirmed assumptions:
 
-1. Mỗi dòng hàng có SKU không rỗng, đơn giá VND không âm và số lượng dương.
-2. Đơn hàng có ít nhất một dòng.
-3. **subtotalVnd** bằng tổng **unitPriceVnd × quantity** của từng dòng.
-4. Nếu subtotal từ 500.000 đồng, phí vận chuyển bằng 0; thấp hơn, phí là 30.000 đồng.
+1. Each order line has a non-blank SKU, non-negative VND unit price, and positive quantity.
+2. An order has at least one line.
+3. **subtotalVnd** equals the sum of **unitPriceVnd × quantity** across all lines.
+4. If subtotal is from 500,000 VND, shipping fee is 0; below that, the fee is 30,000 VND.
 5. **payableVnd = subtotalVnd + shippingFeeVnd**.
-6. Ví dụ không xét thuế, giảm giá, giao dịch thanh toán và biểu diễn đa tiền tệ.
+6. The example excludes taxes, discounts, payment transactions, and multi-currency representation.
 
-Những giả định này giúp hiểu vì sao lớp và phương thức mang tên như vậy; chúng không phải chính sách áp dụng chung cho mọi hệ thống.
+These assumptions help explain why the classes and methods have these names; they are not universal policies for every system.
 
-### 8.1. Mô hình dữ liệu có tên giàu ý nghĩa
+### 8.1. Data Model With Meaningful Names
 
 ~~~java
 import java.math.BigDecimal;
@@ -524,13 +524,13 @@ record OrderSummary(
 }
 ~~~
 
-**OrderLine** diễn đạt một dòng hàng thay vì truyền nhiều tham số cùng kiểu qua các phương thức. Các tên **unitPriceVnd**, **quantity** và **lineTotalVnd** giúp người đọc nhận diện đơn vị và phép tính ngay tại nơi dùng.
+**OrderLine** expresses an order line instead of passing multiple parameters of the same type across methods. The names **unitPriceVnd**, **quantity**, and **lineTotalVnd** help readers recognize the unit and calculation right where they are used.
 
-**OrderSummary** đặt tên từng thành phần của kết quả. Không nên trả **List<BigDecimal>** với các vị trí 0, 1, 2 rồi bắt người gọi đoán thứ tự. Record cũng tạo dữ liệu thuận tiện cho việc kiểm tra kết quả bằng test.
+**OrderSummary** names each component of the result. Do not return **List<BigDecimal>** with indices 0, 1, 2 and force callers to guess the order. Records also produce convenient data structures for verifying results in tests.
 
-**Giới hạn của ví dụ:** Constructor OrderLine chưa áp dụng chính sách số chữ số thập phân hoặc mức tiền tối đa. Với VND hoặc tiền tệ khác, cần thêm hợp đồng về đơn vị nhỏ nhất và làm tròn nếu thực tế yêu cầu. Đoạn mã tập trung minh họa quy ước tên và diễn đạt, không phải thư viện tiền tệ hoàn chỉnh.
+**Limitations of the example:** The OrderLine constructor does not yet enforce decimal precision rules or maximum amount caps. For VND or other currencies, contracts for the smallest unit and rounding should be added if reality requires them. The snippet focuses on illustrating naming and expression conventions, not a complete money library.
 
-### 8.2. Thành phần tính toán có tên phương thức theo trách nhiệm
+### 8.2. Calculation Component With Responsibility-Based Method Names
 
 ~~~java
 final class OrderTotalCalculator {
@@ -581,19 +581,19 @@ final class OrderTotalCalculator {
 }
 ~~~
 
-Các quyết định tên giúp thể hiện cấu trúc:
-- **summarize(...)** trả một bản tóm tắt gồm nhiều giá trị, không có I/O.
-- **calculateSubtotalVnd(...)** chỉ giải quyết phép cộng thành tiền dòng hàng.
-- **calculateShippingFeeVnd(...)** diễn đạt một quy tắc phí cụ thể.
-- **FREE_SHIPPING_THRESHOLD_VND** thay con số ẩn trong điều kiện.
-- **qualifiesForFreeShipping** diễn đạt kết luận nghiệp vụ thay vì chỉ giữ một biểu thức so sánh.
-- **payableVnd** phân biệt kết quả phải trả với **subtotalVnd**.
+Naming decisions reveal the structure:
+- **summarize(...)** returns a summary containing multiple values, with no I/O.
+- **calculateSubtotalVnd(...)** handles only summing line totals.
+- **calculateShippingFeeVnd(...)** expresses a specific fee rule.
+- **FREE_SHIPPING_THRESHOLD_VND** replaces a hidden number in the condition.
+- **qualifiesForFreeShipping** expresses the business conclusion rather than holding a raw comparison expression.
+- **payableVnd** distinguishes the payable result from **subtotalVnd**.
 
-Việc tách các phương thức private không phải để thỏa một ngưỡng số dòng. Chúng có **một nhiệm vụ có tên riêng** và cho phép đọc phương thức chính như một trình tự nghiệp vụ.
+Extracting private methods is not done to satisfy a line-count threshold. They each have **a named responsibility** and let the main method be read like a business sequence.
 
-Nếu sau này chính sách phí phát triển thành nhiều biến thể thực, có thể cân nhắc truyền **ShippingFeePolicy** qua composition. **Chưa cần** tạo interface/factory chỉ vì có một quy tắc cố định trong ví dụ.
+If the fee policy later grows into multiple real variants, passing a **ShippingFeePolicy** via composition can be considered. There is **no need yet** to create an interface/factory when there is only one fixed rule in the example.
 
-### 8.3. Unit test mô tả hợp đồng, không mô tả thứ tự dòng code
+### 8.3. Unit Tests Describe the Contract, Not Line Order
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -651,276 +651,276 @@ class OrderTotalCalculatorTest {
 }
 ~~~
 
-Tên test diễn đạt **điều gì phải đúng**. Các test vẫn có giá trị nếu bên trong **calculateSubtotalVnd(...)** đổi từ vòng lặp sang Stream, miễn là kết quả và hợp đồng giữ nguyên.
+Test names express **what must hold true**. The tests remain valid if **calculateSubtotalVnd(...)** internally switches from a loop to a Stream, provided results and contracts remain unchanged.
 
-Cần phân biệt tên test có nghĩa với một quy tắc đặt tên duy nhất. Các dự án có thể dùng **should...When...**, **givenWhenThen** hoặc tên mô tả hành vi bằng lowerCamelCase. Chọn một phong cách nhóm đọc được, thay vì bắt buộc mọi test chứa đúng một từ khóa.
+Distinguish meaningful test names from a single naming pattern. Projects may use **should...When...**, **givenWhenThen**, or descriptive behavior names in lowerCamelCase. Pick a style the team reads comfortably instead of forcing every test to contain an exact keyword.
 
-## 9. Cách tổ chức tên và biểu thức ảnh hưởng khả năng thay đổi
+## 9. How Organizing Names and Expressions Affects Changeability
 
-Quy ước không chỉ là vấn đề đọc một đoạn mã hôm nay; nó còn tác động đến thay đổi trong tương lai.
+Conventions are not only about reading code today; they also affect future changes.
 
-Giả sử chính sách miễn phí vận chuyển tăng ngưỡng từ 500.000 lên 700.000 đồng. Trong ví dụ trên, người bảo trì biết giá trị nằm ở **FREE_SHIPPING_THRESHOLD_VND** và kiểm tra các test liên quan. Nếu số tiền xuất hiện rải rác bằng con số **500000** ở controller, job báo cáo và UI, cần đi tìm các bản sao.
+Suppose the free-shipping policy raises the threshold from 500,000 to 700,000 VND. In the example above, a maintainer knows the value lives in **FREE_SHIPPING_THRESHOLD_VND** and checks the related tests. If the amount appears scattered as the literal **500000** in controllers, reporting jobs, and UI, one has to hunt down every duplicate.
 
-**Nhưng không phải mọi số lặp lại đều là cùng một khái niệm.** Ngưỡng phí vận chuyển và ngưỡng giảm giá có thể tình cờ cùng là 500.000 đồng hôm nay nhưng thay đổi độc lập. Không nên gom chúng vào **GLOBAL_THRESHOLD** chỉ để tránh lặp ký tự.
+**Yet not every repeated number is the same concept.** A shipping fee threshold and a discount threshold might coincidentally both be 500,000 VND today yet change independently. Do not merge them into **GLOBAL_THRESHOLD** just to avoid repeating digits.
 
-### Đặt tên theo “lý do thay đổi”
+### Naming by "Reason to Change"
 
-Một tên tốt giúp biết **ai sở hữu quy tắc** và **điều gì thay đổi khi nghiệp vụ đổi**:
-- **FREE_SHIPPING_THRESHOLD_VND** thuộc chính sách vận chuyển.
-- **MAX_ITEMS_PER_ORDER** thuộc giới hạn đơn hàng.
-- **PAYMENT_REQUEST_TIMEOUT_MILLIS** thuộc ngân sách gọi cổng thanh toán.
-- **ORDER_ID** là định danh đơn, không phải mã khách hàng.
-- **refundAmount** khác **discountAmount** dù đều có kiểu BigDecimal.
+A good name tells you **who owns the rule** and **what changes when the business changes**:
+- **FREE_SHIPPING_THRESHOLD_VND** belongs to shipping policy.
+- **MAX_ITEMS_PER_ORDER** belongs to order limits.
+- **PAYMENT_REQUEST_TIMEOUT_MILLIS** belongs to the payment gateway call budget.
+- **ORDER_ID** is an order identifier, not a customer code.
+- **refundAmount** differs from **discountAmount** even though both are BigDecimal.
 
-Việc mô hình hóa đúng ranh giới quan trọng hơn tạo hằng số cho mọi số literal. **0** và **1** trong phép đếm đơn giản có thể rõ tự thân, trong khi **30.000 đồng phí** cần tên vì nó là chính sách có thể đổi.
+Modeling the right boundaries matters more than creating constants for every literal number. **0** and **1** in simple counting can be self-explanatory, whereas a **30,000 VND fee** needs a name because it is a policy that can change.
 
-## 10. Comment và Javadoc: diễn giải “tại sao”, không chép lại “làm gì”
+## 10. Comments and Javadoc: Explaining "Why", Not Copying "What"
 
-Comment giúp lưu lại **ngữ cảnh, lý do, bất biến hoặc hạn chế** mà người đọc không dễ suy ra từ code. Nó không nên chỉ diễn giải lại cú pháp.
+Comments preserve **context, rationale, invariants, or limitations** that readers cannot easily deduce from code. They should not merely paraphrase syntax.
 
-Ví dụ comment ít giá trị:
+Example of a low-value comment:
 
 ~~~java
-// Cộng phí vận chuyển vào tổng.
+// Add shipping fee to subtotal.
 payableVnd = subtotalVnd.add(shippingFeeVnd);
 ~~~
 
-Người đọc đã thấy phép cộng. Comment nên giải thích lý do đặc biệt:
+The reader already sees the addition. A comment should explain a non-obvious reason:
 
 ~~~java
-// Đơn hàng đã xác nhận dùng phí vận chuyển được chốt lúc xác nhận;
-// không tính lại theo biểu phí hiện tại khi chỉ hiển thị hóa đơn cũ.
+// Confirmed orders use the shipping fee locked at confirmation time;
+// do not recalculate from the current tariff when merely displaying an old invoice.
 BigDecimal shippingFeeVnd = order.confirmedShippingFeeVnd();
 ~~~
 
-Comment thứ hai diễn đạt **bất biến nghiệp vụ và quyết định lưu dữ liệu lịch sử**. Nó giúp người sửa tránh vô tình “tối ưu” bằng cách tính lại với bảng phí hiện tại.
+The second comment expresses **a business invariant and a historical data storage decision**. It prevents someone from accidentally "optimizing" by recalculating with the current fee schedule.
 
-### Những loại thông tin đáng ghi lại
+### Information Worth Recording
 
-- Quy tắc không hiển nhiên được xác nhận bởi nghiệp vụ.
-- Lý do phải giữ một thứ tự xử lý hoặc một bước kiểm tra.
-- Tình huống tương thích với API hoặc dữ liệu cũ.
-- Nguồn của một giá trị có thời hạn thay đổi, kèm tham chiếu tài liệu ổn định nếu có.
-- Lý do chọn cấu trúc phức tạp hơn bình thường, nhất là sau đo hiệu năng.
-- Ý nghĩa của phép tính có thuật toán/phân phối khó đọc.
-- Hạn chế hoặc điều kiện mà một phương thức công khai yêu cầu.
+- Non-obvious rules confirmed by the business.
+- Why a processing order or check step must be preserved.
+- Compatibility considerations with legacy APIs or data.
+- Source of a time-sensitive value, with a stable documentation reference if available.
+- Why a more complex structure than usual was chosen, especially after performance measurement.
+- Meaning of calculations involving hard-to-read algorithms or distributions.
+- Limitations or preconditions required by a public method.
 
-### Khi nào cần Javadoc?
+### When Is Javadoc Needed?
 
-Javadoc đặc biệt hữu ích cho **public API**, thư viện dùng bởi nhiều module, hợp đồng không rõ chỉ từ chữ ký và các điều kiện lỗi/tác dụng phụ.
+Javadoc is especially useful for **public APIs**, libraries used by multiple modules, contracts unclear from the signature alone, and error conditions or side effects.
 
 ~~~java
 /**
- * Tính thành tiền của dòng hàng theo đơn giá và số lượng.
+ * Calculates the line total from unit price and quantity.
  *
- * <p>Đơn giá cùng đơn vị VND, số lượng phải dương;
- * phép tính không đọc hoặc ghi dữ liệu bên ngoài.
+ * <p>Unit price is in VND and quantity must be positive;
+ * the calculation neither reads nor writes external data.
  *
- * @return thành tiền của dòng hàng, không âm
+ * @return the line total, non-negative
  */
 BigDecimal lineTotalVnd() {
     return unitPriceVnd.multiply(BigDecimal.valueOf(quantity));
 }
 ~~~
 
-Trong ví dụ, Javadoc có thể hơi chi tiết đối với một phương thức package-private nhỏ, nhưng minh họa **hợp đồng nên được mô tả**: đơn vị, tiền điều kiện, kết quả và tác dụng phụ. Không nhất thiết phải Javadoc mọi getter hoặc dòng code hiển nhiên.
+In this example, the Javadoc may be slightly verbose for a small package-private method, but it illustrates **the contract that should be described**: unit, preconditions, result, and side effects. It is not necessary to write Javadoc for every getter or obvious line of code.
 
-**Cảnh báo:** Comment sai hoặc lỗi thời còn nguy hiểm hơn không có comment. Khi thay đổi quy tắc, phải cập nhật test, code và comment/Javadoc liên quan cùng nhau.
+**Warning:** An incorrect or outdated comment is more dangerous than no comment at all. When changing a rule, update the tests, code, and related comments/Javadoc together.
 
-### TODO không phải kế hoạch thay đổi
+### A TODO Is Not a Change Plan
 
-Một TODO như **// TODO fix later** không nói gì về vấn đề và ưu tiên. Nếu cần ghi lại nợ kỹ thuật, nêu rõ:
-- Hạn chế hiện tại.
-- Rủi ro nếu chưa xử lý.
-- Điều kiện hoặc công việc để sửa.
-- Mã theo dõi hoặc chủ sở hữu khi quy trình nhóm yêu cầu.
+A TODO like **// TODO fix later** says nothing about the problem or priority. If you need to record technical debt, state clearly:
+- Current limitation.
+- Risk if left unaddressed.
+- Condition or work required to fix it.
+- Tracking ticket or owner when team process requires it.
 
-Không nên dùng comment để hợp thức hóa mã khó hiểu mà không cố cải thiện tên hoặc cấu trúc trước.
+Do not use comments to excuse hard-to-understand code without first trying to improve names or structure.
 
-## 11. Thống nhất từ ngữ trong lỗi, log và API
+## 11. Word Consistency in Errors, Logs, and APIs
 
-Quy ước cách diễn đạt còn xuất hiện ngoài tên Java:
+Expression conventions also appear outside Java identifiers:
 
-- **Mã lỗi:** cùng một trạng thái nên có tên mã ổn định, ví dụ **ORDER_NOT_FOUND**.
-- **Thông điệp lỗi:** dễ hiểu với người nhận, không lẫn ngôn ngữ hoặc khái niệm một cách bất ngờ.
-- **Trường API:** cùng ý nghĩa phải dùng cùng tên và đơn vị, đặc biệt ở ranh giới công khai.
-- **Log:** có trường định danh tương quan và tên hành động nhất quán, tránh ghi bí mật hoặc payload không cần thiết.
-- **Sự kiện nghiệp vụ:** tên thể hiện điều đã xảy ra, không nhập nhằng với lệnh yêu cầu thực hiện.
+- **Error codes:** the same state should have a stable code name, for example **ORDER_NOT_FOUND**.
+- **Error messages:** understandable to the recipient, without unexpectedly mixing languages or concepts.
+- **API fields:** the same meaning must use the same name and unit, especially at public boundaries.
+- **Logs:** include correlation identifiers and consistent action names, avoiding logging secrets or unnecessary payloads.
+- **Domain events:** names express what has happened, unambiguous with commands requesting execution.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~json
 {
   "code": "INVALID_QUANTITY",
   "field": "quantity",
-  "message": "Số lượng phải lớn hơn 0",
+  "message": "Quantity must be greater than 0",
   "requestId": "req-93a"
 }
 ~~~
 
-Định dạng trên là **một lựa chọn thiết kế**, không phải chuẩn bắt buộc mọi API. Điều quan trọng là **định nghĩa và giữ hợp đồng**: nơi này không nên trả JSON lỗi có mã, nơi khác lại trả HTTP 200 và chuỗi "FAILED" cho cùng kiểu thất bại nếu không có lý do tương thích.
+The format above is **one design choice**, not a mandatory standard for every API. What matters is **defining and keeping the contract**: one place should not return an error JSON with a code while another returns HTTP 200 and the string `"FAILED"` for the same failure type without a compatibility reason.
 
-### Nhất quán tên dữ liệu và đơn vị
+### Consistency of Data Names and Units
 
-**duration** là một tên yếu nếu không nói rõ đó là milliseconds, seconds hay một **Duration** theo kiểu dữ liệu. Trong Java có thể ưu tiên **java.time.Duration**, hoặc đặt tên **timeoutMillis** nếu buộc dùng số nguyên.
+**duration** is a weak name if it does not state whether it is milliseconds, seconds, or a typed **Duration**. In Java, prefer **java.time.Duration**, or name it **timeoutMillis** if forced to use an integer.
 
-Tương tự, **createdAt** cần được hiểu là thời điểm trên trục thời gian hay giờ địa phương. Khi dữ liệu có ý nghĩa thời gian, có thể dùng **Instant**, **LocalDate** và **ZoneId** thay vì chỉ đổi hậu tố tên một cách không có hợp đồng.
+Similarly, **createdAt** should be clear on whether it is a point on the timeline or a local clock time. When data carries temporal meaning, use **Instant**, **LocalDate**, and **ZoneId** instead of merely swapping name suffixes without a contract.
 
-Tên rõ giúp giảm nhầm lẫn, nhưng **kiểu dữ liệu và validation** vẫn cần bảo vệ bất biến. Một biến tên **amountVnd** nhưng chứa USD vẫn là lỗi.
+Clear names reduce confusion, yet **data types and validation** must still guard invariants. A variable named **amountVnd** holding USD is still a bug.
 
-## 12. Quy ước và tính tương thích: đừng đổi tên mù quáng
+## 12. Conventions and Compatibility: Do Not Rename Blindly
 
-Đổi tên có thể rất dễ trong một phương thức private, nhưng là thay đổi đáng cân nhắc đối với:
-- Public Java method hoặc class được module khác sử dụng.
-- Thuộc tính JSON được client đọc.
-- Tên cột cơ sở dữ liệu, khóa message broker hoặc schema sự kiện.
-- Key cấu hình môi trường.
-- Tên phương thức được gọi qua reflection hoặc framework convention.
-- Nội dung log hoặc metric mà dashboard/cảnh báo đang phụ thuộc.
+Renaming can be trivial in a private method, but it is a significant change for:
+- Public Java methods or classes used by other modules.
+- JSON properties read by clients.
+- Database column names, message broker keys, or event schemas.
+- Environment configuration keys.
+- Method names invoked via reflection or framework conventions.
+- Log contents or metrics that dashboards/alerts depend on.
 
-Một trường **customerCode** trong API v1 có thể không nên đổi thành **customerId** chỉ vì tên thứ hai đẹp hơn, nếu client đã phụ thuộc vào trường cũ hoặc hai khái niệm chưa được chứng minh tương đương.
+A **customerCode** field in API v1 should probably not be renamed to **customerId** merely because the second name sounds nicer, if clients already rely on the old field or the two concepts have not been proven equivalent.
 
-Khi cần chuẩn hóa, có thể dùng **adapter**, ánh xạ trường, alias có thời hạn, versioning hoặc một kế hoạch migration. Điều kiện quyết định là tính đúng đắn và tương thích, không phải phong cách.
+When standardization is needed, you can use **adapters**, field mappings, time-bounded aliases, versioning, or a migration plan. The deciding factor is correctness and compatibility, not style.
 
-### Phân biệt quy ước mới và di sản cũ
+### Distinguishing New Conventions From Legacy Heritage
 
-Trong một codebase lâu đời, có thể tồn tại:
-- Các package dùng tên cũ vì tương thích.
-- Những lớp auto-generated có quy tắc đặt tên từ schema bên ngoài.
-- Các API đối tác dùng chữ viết tắt không cùng phong cách Java.
-- Những đoạn mã có ngoại lệ hiệu năng hoặc tương thích được chứng minh.
+In a long-lived codebase, there may exist:
+- Packages using legacy names for compatibility.
+- Auto-generated classes whose naming rules come from external schemas.
+- Partner APIs using abbreviations inconsistent with Java style.
+- Code sections with proven performance or compatibility exceptions.
 
-Cách ứng xử phù hợp là **làm rõ ranh giới của ngoại lệ**. Không nhất thiết sửa ngay mọi tên, nhưng cũng không nên sao chép ngoại lệ cũ như quy ước mặc định cho mã mới.
+The right approach is to **make exception boundaries explicit**. You do not have to fix every name immediately, nor should you copy legacy exceptions as the default convention for new code.
 
-## 13. Khi nào không nên áp dụng quy tắc đặt tên một cách tuyệt đối?
+## 13. When Should Naming Rules Not Be Applied Rigidly?
 
-### 13.1. Công thức toán học
+### 13.1. Mathematical Formulas
 
-Trong một thuật toán ngắn được giải thích rõ, ký hiệu **i**, **j**, **x**, **y** hoặc **n** có thể là cách truyền đạt tốt nếu chúng khớp định nghĩa toán học. Đổi mọi ký hiệu thành tên dài có thể khiến công thức khó đối chiếu với tài liệu.
+In a short, well-explained algorithm, symbols like **i**, **j**, **x**, **y**, or **n** can communicate well if they match the mathematical definition. Turning every symbol into a long name can make the formula hard to cross-check against documentation.
 
-Nhưng khi những biến ấy rời khỏi phạm vi ngắn và trở thành khái niệm nghiệp vụ, nên dùng tên mô tả ý nghĩa hơn.
+However, once those variables leave the narrow scope and become domain concepts, use more descriptive names.
 
-### 13.2. Mã theo hợp đồng bên ngoài
+### 13.2. Code Following External Contracts
 
-Nếu thư viện hoặc API bên ngoài dùng trường **snake_case**, có thể phải giữ tên đó ở lớp DTO/serialization để tuân thủ hợp đồng. Ở mô hình miền nội bộ, Java vẫn có thể dùng lowerCamelCase và ánh xạ ở ranh giới.
+If an external library or API uses **snake_case** fields, you may need to keep those names in the DTO/serialization layer to honor the contract. In the internal domain model, Java can still use lowerCamelCase and map at the boundary.
 
-Đừng cố đổi tên trường trên wire chỉ để làm code Java “đúng chuẩn”, vì khả năng tương thích quan trọng hơn thẩm mỹ tên.
+Do not force wire-level field names to change just to make Java code "look standard", because compatibility outweighs naming aesthetics.
 
-### 13.3. Mã sinh tự động
+### 13.3. Auto-Generated Code
 
-Mã generated thường cần được **tạo lại từ schema hoặc template**. Sửa tay tên và định dạng trong tệp generated có thể bị ghi đè lần sinh sau. Nếu có vấn đề với quy ước, cần sửa nguồn sinh hoặc cấu hình generator khi được phép.
+Generated code usually needs to be **regenerated from a schema or template**. Hand-editing names and formatting inside generated files can be overwritten on the next generation. If there is a convention issue, fix the source definition or generator configuration where permitted.
 
-### 13.4. Mã hiệu năng cao
+### 13.4. High-Performance Code
 
-Một đoạn mã đã được đo là điểm nghẽn có thể dùng cấu trúc khác với phần còn lại, ví dụ vòng lặp tối ưu thay vì pipeline Stream. Điều đó không có nghĩa bỏ qua tên, comment, test hoặc quy ước cơ bản. **Ngoại lệ nên được giải thích bằng dữ liệu đo, ranh giới rõ và test giữ hợp đồng.**
+A code section measured to be a bottleneck may use a different structure than the rest, such as an optimized loop instead of a Stream pipeline. That does not mean skipping names, comments, tests, or basic conventions. **Exceptions should be explained with measurement data, clear boundaries, and contract-preserving tests.**
 
-### 13.5. Không nên “đặt tên cho mọi thứ”
+### 13.5. Do Not "Name Everything"
 
-Quá nhiều lớp, wrapper và interface tên dài có thể khiến việc tìm đúng hành vi khó hơn. Nếu một biểu thức ngắn đã rõ, trích thành phương thức có tên **doThing()** không cải thiện chất lượng.
+Too many classes, wrappers, and interfaces with long names can make finding the actual behavior harder. If a short expression is already clear, extracting it into a method named **doThing()** does not improve quality.
 
-Câu hỏi là **một tên mới có làm lộ thêm ý nghĩa và giảm số giả định không**, chứ không phải số lượng tên được tạo ra.
+The question is **whether a new name reveals additional meaning and reduces assumptions**, not the sheer number of names created.
 
-## 14. Công cụ và quy trình giữ quy ước thống nhất
+## 14. Tools and Processes to Keep Conventions Consistent
 
-Một quy ước chỉ có trong tài liệu nhưng không được áp dụng thường xuyên sẽ nhanh chóng bị quên. Quy trình hiệu quả kết hợp **thống nhất**, **tự động hóa** và **review có lý do**.
+A convention that exists only in documentation and is not practiced regularly will quickly be forgotten. An effective process combines **alignment**, **automation**, and **reasoned review**.
 
 ~~~mermaid
 flowchart LR
-    A[Thống nhất quy ước và ví dụ] --> B[IDE / EditorConfig]
-    B --> C[Formatter và lint cục bộ]
+    A[Align on conventions and examples] --> B[IDE / EditorConfig]
+    B --> C[Local formatter and lint]
     C --> D[Pull request]
-    D --> E[CI kiểm tra format và static analysis]
-    E --> F[Code review về ngữ nghĩa]
+    D --> E[CI runs format and static analysis]
+    E --> F[Semantic code review]
     F --> G[Merge]
-    F --> H[Điều chỉnh quy ước khi có bằng chứng]
+    F --> H[Refine conventions when evidence warrants]
     H --> A
 ~~~
 
-### Bước 1 — Xác định phạm vi và mục đích
+### Step 1 — Define Scope and Purpose
 
-Tài liệu ngắn nên trả lời:
-- Quy ước áp dụng cho Java production, test, generated code hay tất cả?
-- Formatter nào là nguồn sự thật cho định dạng?
-- Những quy tắc đặt tên nào được kiểm tra tự động?
-- Từ vựng nghiệp vụ nào cần thống nhất?
-- Ngoại lệ được đề xuất và chấp nhận theo cách nào?
+A brief document should answer:
+- Do conventions apply to production Java, tests, generated code, or all of them?
+- Which formatter is the source of truth for formatting?
+- Which naming rules are checked automatically?
+- Which domain terms need standardization?
+- How are exceptions proposed and approved?
 
-Không cần biến tài liệu thành bộ luật hàng trăm trang. Một vài ví dụ đúng/sai có giải thích thường hữu ích hơn các chỉ thị trừu tượng.
+There is no need to turn the document into a hundred-page rulebook. A few explained good/bad examples are usually more useful than abstract mandates.
 
-### Bước 2 — Chọn một formatter chính
+### Step 2 — Choose One Primary Formatter
 
-Một dự án có thể dùng **google-java-format qua Spotless**, hoặc một cấu hình formatter thống nhất từ IDE/build tool. Tránh để nhiều công cụ định dạng cùng phần code theo các quy tắc xung đột.
+A project may use **google-java-format via Spotless**, or a unified formatter configuration from the IDE/build tool. Avoid letting multiple tools format the same code with conflicting rules.
 
-**Quy tắc quan trọng:** Kết quả check trên máy phát triển và CI phải tương thích. Nếu CI luôn phát hiện lỗi định dạng mà IDE tự tạo ra, vấn đề nằm ở cấu hình quy trình, không phải do từng người không cẩn thận.
+**Key rule:** Check results on developer machines and CI must align. If CI constantly flags formatting errors produced by the IDE itself, the problem lies in pipeline configuration, not individual carelessness.
 
-### Bước 3 — Kiểm tra các quy tắc tĩnh
+### Step 3 — Check Static Rules
 
-Checkstyle hoặc công cụ phân tích tĩnh có thể phát hiện một số lỗi đặt tên, import, hoặc dấu ngoặc. Chỉ bật những quy tắc nhóm có thể giải thích mục đích và duy trì nhất quán.
+Checkstyle or static analysis tools can catch certain naming, import, or brace mistakes. Only enable rules the team can explain the purpose of and maintain consistently.
 
-Không biến mọi cảnh báo thành lỗi bắt buộc nếu quá nhiều false positive và chưa có cơ chế xử lý ngoại lệ. Cần ưu tiên cảnh báo có rủi ro thật về lỗi, bảo mật hoặc chi phí đọc hiểu.
+Do not turn every warning into a blocking error if there are too many false positives and no mechanism to handle exceptions. Prioritize warnings with real risks to bugs, security, or reading overhead.
 
-### Bước 4 — Để code review tập trung vào ngữ nghĩa
+### Step 4 — Let Code Review Focus on Semantics
 
-Nếu formatter đã kiểm tra khoảng trắng, reviewer không cần lặp lại tranh luận về indent. Review nên hỏi:
-- Tên phương thức có khớp tác dụng phụ không?
-- Từ vựng có phù hợp miền nghiệp vụ không?
-- Hai tên khác nhau có đang chỉ cùng một khái niệm, hoặc ngược lại?
-- Có đơn vị, trạng thái hoặc điều kiện biên nào đang bị ngầm định?
-- Biểu thức có diễn đạt đúng thứ tự ưu tiên nghiệp vụ không?
-- Một comment có ghi lại lý do cần thiết và có còn đúng không?
-- Thay đổi có làm hỏng hợp đồng API bên ngoài không?
+Once a formatter checks whitespace, reviewers do not need to repeat indentation debates. Reviews should ask:
+- Does the method name match its side effects?
+- Does the vocabulary fit the business domain?
+- Are two different names referring to the same concept, or vice versa?
+- Are any units, states, or boundary conditions implicit?
+- Does the expression convey the right business priority order?
+- Does a comment record a necessary reason, and is it still accurate?
+- Does the change break external API contracts?
 
-### Bước 5 — Cập nhật quy ước theo bằng chứng
+### Step 5 — Update Conventions Based on Evidence
 
-Nếu một quy tắc khiến code khó đọc trong một nhóm thuật toán cụ thể hoặc gây xung đột với framework, nên đánh giá và điều chỉnh ở phạm vi phù hợp. Tránh tình trạng mỗi người tự có ngoại lệ riêng mà không được giải thích; cũng tránh giữ quy tắc bất hợp lý chỉ vì đã tồn tại lâu.
+If a rule makes code hard to read in a specific group of algorithms or conflicts with a framework, evaluate and adjust it within an appropriate scope. Avoid everyone creating unexplained personal exceptions; also avoid keeping unreasonable rules merely because they have existed for a long time.
 
-## 15. Góp ý code review theo cách có thể hành động
+## 15. Giving Actionable Code Review Feedback
 
-Nhận xét chưa hữu ích:
+Unhelpful comment:
 
-> “Tên này xấu, viết clean code hơn đi.”
+> "This name is ugly, write cleaner code."
 
-Nhận xét tốt hơn:
+Better comment:
 
-> “Biến **total** hiện chứa số tiền trước phí vận chuyển, trong khi response cũng có trường **total** sau phí. Có thể đổi biến nội bộ thành **subtotalVnd**, và đặt tên rõ giá trị trả về, để tránh dùng sai trong bước tính hóa đơn không?”
+> "The variable **total** currently holds the amount before shipping fee, while the response also has a **total** field after shipping fee. Can we rename the internal variable to **subtotalVnd** and name the return value clearly to avoid misuse during invoice calculation?"
 
-Nhận xét tốt hơn vì xác định **ý nghĩa**, **rủi ro sử dụng nhầm** và **đề xuất cụ thể**.
+The better comment works because it identifies **the meaning**, **the misuse risk**, and **a concrete suggestion**.
 
-Một số ví dụ khác:
+Some other examples:
 
-| Góp ý mơ hồ | Góp ý có căn cứ |
+| Vague feedback | Grounded feedback |
 | --- | --- |
-| “Hàm này dài quá.” | “Hàm vừa kiểm tra quyền vừa tính giá và ghi DB; khó test phép tính độc lập. Có thể tách tính giá thuần khỏi phần I/O không?” |
-| “Đừng dùng magic number.” | “Giá trị 500000 là ngưỡng phí, có thể đổi theo chính sách. Đặt tên **FREE_SHIPPING_THRESHOLD_VND** sẽ làm rõ nơi cập nhật.” |
-| “Phải dùng Stream.” | “Vòng lặp hiện thể hiện từng bước rất rõ. Nếu đề xuất Stream giúp đọc tốt hơn, hãy so sánh cách diễn đạt; nếu mục tiêu là hiệu năng, cần số đo.” |
-| “Comment quá nhiều.” | “Comment này chỉ lặp lại phép cộng. Có thể bỏ và giữ comment về lý do chốt phí ở thời điểm xác nhận, vì đó mới là quy tắc khó suy ra.” |
-| “Đổi hết URL thành Url.” | “Các tên công khai đang dùng **URL** và client có thể phụ thuộc; nên xác định quy ước cho mã mới, đánh giá tương thích trước khi đổi API cũ.” |
-| “Tên bool không chuẩn.” | “**notEligible** kết hợp với phủ định gây khó đọc. Có thể dùng **eligible** nếu hai khái niệm thật sự là phủ định của nhau và đã có test biên không?” |
+| "This function is too long." | "The function checks permissions, calculates pricing, and writes to DB; it's hard to test the calculation independently. Can we separate the pure calculation from I/O?" |
+| "Don't use magic numbers." | "500000 is the fee threshold and can change by policy. Naming it **FREE_SHIPPING_THRESHOLD_VND** clarifies where to update it." |
+| "Must use Stream." | "The current loop shows each step very clearly. If proposing a Stream improves readability, let's compare expressions; if the goal is performance, we need measurements." |
+| "Too many comments." | "This comment just repeats the addition. We can remove it and keep the comment on why the fee is locked at confirmation, since that rule is hard to deduce." |
+| "Change all URL to Url." | "Public names currently use **URL** and clients may depend on them; let's define the convention for new code and evaluate compatibility before changing legacy APIs." |
+| "Non-standard bool name." | "**notEligible** combined with negation is hard to read. Can we use **eligible** if the two concepts are truly logical opposites and we have boundary tests?" |
 
-Ngôn ngữ review nên tránh biến sở thích cá nhân thành yêu cầu bắt buộc mà không có quy ước chung hoặc lý do kỹ thuật. Mục tiêu là cải thiện sản phẩm và giúp người viết hiểu **vì sao** nên đổi.
+Review language should avoid turning personal preferences into mandatory demands without shared conventions or technical reasons. The goal is to improve the product and help the author understand **why** a change helps.
 
-## 16. Những lỗi phổ biến cần nhận biết
+## 16. Common Pitfalls to Recognize
 
-| Dấu hiệu | Vấn đề tiềm ẩn | Cách xử lý nên cân nhắc |
+| Sign | Potential issue | Action to consider |
 | --- | --- | --- |
-| **x**, **a1**, **tmp2** xuất hiện xuyên nhiều phương thức | Khó biết dữ liệu nào đang được xử lý | Đặt tên theo vai trò, đơn vị hoặc trạng thái |
-| **total** có nơi trước thuế, nơi sau thuế | Cùng tên nhưng khác ý nghĩa | Phân biệt **subtotal**, **tax**, **payableAmount** |
-| Tên phương thức **get...** nhưng ghi database | Tác dụng phụ khó dự đoán | Tách trách nhiệm hoặc mô tả hợp đồng rõ |
-| Nhiều literal **500000** rải ở các nơi | Có thể trùng lặp quy tắc, khó thay đổi | Xác định hằng số/chính sách có chủ sở hữu |
-| Mọi **500000** đều gom thành một hằng | Những chính sách độc lập bị liên kết | Tách theo lý do thay đổi, không theo giá trị trùng |
-| Điều kiện có nhiều phủ định kép | Dễ nhầm logic | Xác định mệnh đề dương đúng nghĩa, thêm test |
-| Một biểu thức rất dài nhiều toán tử | Khó đọc ưu tiên và điều kiện biên | Đặt tên cho kết luận, dùng ngoặc/bảng quyết định |
-| Formatter sửa lại chính định dạng IDE tạo ra | Công cụ xung đột | Chọn nguồn sự thật, đồng bộ cấu hình |
-| Comment giải thích cú pháp hiển nhiên | Tăng nhiễu và dễ lỗi thời | Bỏ hoặc chuyển sang ghi lý do/bất biến |
-| Public field/API bị đổi tên chỉ để đồng bộ phong cách | Có thể phá tương thích | Đánh giá phụ thuộc và lộ trình migration |
-| Test tên **test1**, **test2** | Không biết hành vi nào được bảo vệ | Đặt tên theo tình huống và kỳ vọng |
-| Chỉ đếm độ dài tên hoặc số dòng | Đánh giá hình thức thay vì ý nghĩa | Kết hợp hợp đồng, độ rõ và phạm vi thay đổi |
+| **x**, **a1**, **tmp2** appear across multiple methods | Hard to tell which data is being processed | Name by role, unit, or state |
+| **total** is pre-tax in one place, post-tax in another | Same name, different meaning | Distinguish **subtotal**, **tax**, **payableAmount** |
+| Method named **get...** writes to database | Unpredictable side effects | Separate responsibilities or state contract clearly |
+| Literal **500000** scattered in many places | Possible rule duplication, hard to change | Define a constant/policy with an owner |
+| Every **500000** merged into one constant | Independent policies coupled together | Separate by reason to change, not coincident value |
+| Conditions with multiple double negatives | Easy to confuse logic | Define positive predicates accurately, add tests |
+| Very long expression with many operators | Hard to read precedence and boundaries | Name conclusions, use parentheses/decision tables |
+| Formatter reverts formatting generated by IDE | Tool conflict | Pick a source of truth, align configurations |
+| Comments explaining obvious syntax | Adds noise and goes stale easily | Remove or switch to recording rationale/invariants |
+| Public field/API renamed just for style consistency | Can break compatibility | Assess dependencies and migration path |
+| Tests named **test1**, **test2** | Unclear what behavior is protected | Name by scenario and expectation |
+| Only counting name length or line count | Judging form over meaning | Combine contract, clarity, and scope of change |
 
-Không phải mọi dấu hiệu đều chắc chắn là lỗi. Một biến **tmp** trong vài dòng xử lý thuật toán có thể chấp nhận được; một hàm dài nhưng tuyến tính có thể rõ hơn nhiều hàm con không có ý nghĩa. Cần điều tra bằng **bối cảnh**, không áp một công thức tuyệt đối.
+Not every sign is guaranteed to be a defect. A **tmp** variable across a few algorithmic lines may be acceptable; a long but linear function may be clearer than many meaningless sub-functions. Investigate using **context** rather than applying an absolute formula.
 
-## 17. Tình huống thực hành: sửa tên và biểu thức trong dịch vụ khuyến mại
+## 17. Practice Scenario: Fixing Names and Expressions in a Promotion Service
 
-Một pull request bổ sung kiểm tra miễn phí vận chuyển. Hiện có đoạn mã giả định:
+A pull request adds a free-shipping check. Currently there is this hypothetical snippet:
 
 ~~~java
 boolean a(boolean x, boolean y, BigDecimal z) {
@@ -928,37 +928,37 @@ boolean a(boolean x, boolean y, BigDecimal z) {
 }
 ~~~
 
-Tác giả giải thích:
-- **x**: khách là PREMIUM.
-- **y**: đơn còn hiệu lực.
+The author explains:
+- **x**: customer is PREMIUM.
+- **y**: order is still active.
 - **z**: subtotal VND.
-- Nguyên tắc nghiệp vụ: **đơn đã hủy không được miễn phí**; nếu đơn còn hiệu lực thì PREMIUM được miễn phí, khách thường được miễn khi subtotal từ 500.000 đồng.
+- Business rule: **cancelled orders never get free shipping**; if the order is active, PREMIUM gets free shipping, and regular customers get free shipping when subtotal is from 500,000 VND.
 
-### Câu hỏi
+### Questions
 
-1. Biểu thức hiện tại có đáp ứng quy tắc “đơn đã hủy không được miễn phí” không?
-2. Bạn sẽ đặt tên phương thức, tham số và hằng số thế nào?
-3. Nên dùng một biểu thức boolean có ngoặc hay guard clause?
-4. Những ca test nào cần có ở ngưỡng và theo trạng thái đơn?
-5. Nếu quy tắc đã tồn tại ở một nơi khác, nên xử lý trùng lặp như thế nào?
-6. Có cần lập tức tạo một framework policy với nhiều interface và factory không?
+1. Does the current expression satisfy the rule "cancelled orders never get free shipping"?
+2. How would you name the method, parameters, and constants?
+3. Should a parenthesized boolean expression or guard clauses be used?
+4. Which test cases are needed around the threshold and by order status?
+5. If the rule already exists elsewhere, how should duplication be handled?
+6. Should we immediately create a policy framework with multiple interfaces and factories?
 
-### Gợi ý phân tích
+### Analysis Hints
 
-Biểu thức trên tương đương:
+The expression above is equivalent to:
 
 ~~~java
 return premium || (orderActive && reachedThreshold);
 ~~~
 
-Khách PREMIUM vẫn được miễn phí ngay cả khi đơn không còn hiệu lực; đây là lỗi nếu hợp đồng cấm như vậy. Cách biểu đạt đúng theo quy tắc là:
+A PREMIUM customer still gets free shipping even when the order is no longer active; this is a bug if the contract forbids it. The expression matching the rule is:
 
 ~~~java
 boolean qualifiesForFreeShipping =
         orderActive && (premium || reachedThreshold);
 ~~~
 
-Ví dụ đặt tên rõ:
+Example of clear naming:
 
 ~~~java
 private static final BigDecimal FREE_SHIPPING_THRESHOLD_VND =
@@ -981,17 +981,17 @@ boolean qualifiesForFreeShipping(
 }
 ~~~
 
-Tên **orderActive** ở đây chỉ chính xác nếu nghiệp vụ đã xác nhận nó tương đương với “đơn còn hiệu lực và chưa hủy” theo chính sách khuyến mại. Nếu còn trạng thái **PAID**, **REFUNDED**, **EXPIRED** với các quy tắc khác, nên dùng điều kiện nghiệp vụ cụ thể hơn thay vì một boolean dễ che giấu nhiều trạng thái.
+The name **orderActive** here is only accurate if the business confirmed it is equivalent to "order is valid and not cancelled" under the promotion policy. If there are other states such as **PAID**, **REFUNDED**, **EXPIRED** with distinct rules, use a more specific business condition instead of a single boolean that can hide multiple states.
 
-Test nên có: **PREMIUM bị hủy**, **PREMIUM còn hiệu lực dưới ngưỡng**, **khách thường dưới ngưỡng**, **bằng ngưỡng**, **trên ngưỡng** và **subtotal âm**. Một biểu thức đẹp vẫn có thể sai nếu thiếu test trường hợp biên.
+Tests should cover: **cancelled PREMIUM**, **active PREMIUM below threshold**, **regular customer below threshold**, **at threshold**, **above threshold**, and **negative subtotal**. Even a clean expression can still be wrong without boundary tests.
 
-Nếu một chính sách tương tự được dùng ở nhiều kênh, cần xác định **nơi sở hữu quy tắc** và tránh sao chép tri thức. Nhưng không nên xây một framework trừu tượng lớn trước khi có nhiều policy với nhu cầu thay đổi thật.
+If a similar policy is used across channels, identify **who owns the rule** and avoid duplicating knowledge. However, do not build a large abstract framework before there are multiple policies with genuine reasons to vary.
 
-## 18. Bài tập tự luyện
+## 18. Self-Practice Exercises
 
-### Bài tập 1 — Cải thiện tên nhưng giữ hợp đồng
+### Exercise 1 — Improve Names While Preserving the Contract
 
-Cho mã:
+Given the code:
 
 ~~~java
 BigDecimal x = getA(order);
@@ -1000,95 +1000,95 @@ BigDecimal z = x.add(y);
 send(z);
 ~~~
 
-Giả sử **getA** trả thành tiền trước thuế, **getB** trả thuế, còn **send** gửi số tiền phải thu sang cổng thanh toán.
+Assume **getA** returns the pre-tax amount, **getB** returns the tax, and **send** submits the payable amount to the payment gateway.
 
-Hãy đặt lại tên cho các biến và phương thức để một người mới đọc có thể hiểu ý nghĩa. Phân biệt phần **tính toán** với phần **gửi lệnh thanh toán**, và nêu vì sao đổi tên **không tự bảo đảm công thức đúng**.
+Rename the variables and methods so a new reader can understand the meaning. Distinguish the **calculation** part from the **payment submission** part, and explain why renaming **does not by itself guarantee the formula is right**.
 
-*Gợi ý:* Dùng **subtotal**, **taxAmount**, **payableAmount**, **calculate...**, **submitPayment...** khi đúng hợp đồng. Kiểm tra đơn vị tiền và những khoản phí còn thiếu trước khi kết luận.
+*Hint:* Use **subtotal**, **taxAmount**, **payableAmount**, **calculate...**, **submitPayment...** when matching the contract. Verify currency units and any missing fees before concluding.
 
-### Bài tập 2 — Chọn quy ước định dạng
+### Exercise 2 — Choose Formatting Conventions
 
-Hai thành viên dùng formatter khác nhau. Một người dùng 4 spaces, người khác dùng 2 spaces; mỗi lần mở pull request lại thấy hàng trăm dòng chỉ đổi indent.
+Two team members use different formatters. One uses 4 spaces, the other uses 2 spaces; every pull request shows hundreds of lines changing only indentation.
 
-Hãy đề xuất một quy trình để thống nhất cấu hình trong editor, build và CI, đồng thời xử lý các file cũ mà không che mất thay đổi chức năng.
+Propose a process to align configurations in the editor, build, and CI, while handling legacy files without obscuring functional changes.
 
-*Gợi ý:* Chọn một nguồn sự thật, thử trên một số tệp đại diện, cập nhật hướng dẫn/CI, rồi tách đợt format lớn khỏi thay đổi nghiệp vụ.
+*Hint:* Choose one source of truth, test on representative files, update guides/CI, and separate large formatting passes from business changes.
 
-### Bài tập 3 — Phân biệt tên khác nhau có cùng nghĩa
+### Exercise 3 — Distinguish Different Names With the Same Meaning
 
-Trong ứng dụng, **clientId**, **userId** và **customerId** đang được dùng cho cùng dữ liệu ở ba lớp. Tuy nhiên, nhóm vận hành nói “client” đôi khi còn là tên một ứng dụng tích hợp.
+In the application, **clientId**, **userId**, and **customerId** are currently used for the same data across three layers. However, the operations team says "client" sometimes also names an integrating application.
 
-Bạn nên hỏi những gì trước khi đổi tên? Đề xuất bảng thuật ngữ và vị trí chuyển đổi ở ranh giới để giảm nhầm lẫn.
+What should you ask before renaming? Propose a glossary and boundary mapping locations to reduce confusion.
 
-*Gợi ý:* Không giả định ba tên luôn tương đương. Xác nhận ID thuộc thực thể nào, ai tạo và nguồn nào là thẩm quyền; cân nhắc tương thích khi đổi trường công khai.
+*Hint:* Never assume three names are always equivalent. Confirm which entity the ID belongs to, who generates it, and which source is authoritative; consider compatibility when renaming public fields.
 
-### Bài tập 4 — Điều kiện boolean và trạng thái
+### Exercise 4 — Boolean Conditions and States
 
-Cho mã:
+Given the code:
 
 ~~~java
 boolean canShip =
         !orderNotPaid && (!addressMissing || express);
 ~~~
 
-Hãy mô tả điều kiện bằng lời, sau đó hỏi xem **express** có thật sự được phép bỏ qua yêu cầu địa chỉ không. Viết phiên bản tên và biểu thức tốt hơn **sau khi xác nhận nghiệp vụ**, kèm hai test phát hiện nhầm thứ tự ưu tiên.
+Describe the condition in words, then ask whether **express** is truly allowed to bypass the address requirement. Write a better-named and better-expressed version **after confirming the business rule**, along with two tests that catch operator-precedence mistakes.
 
-*Gợi ý:* Không thể tự suy ra quy tắc chỉ từ ý muốn “làm đẹp” tên. Một trường hợp express chưa có địa chỉ là ca biên quan trọng.
+*Hint:* You cannot infer rules solely from a desire to "prettify" names. An express case missing an address is an important edge case.
 
-### Bài tập 5 — Comment về lý do
+### Exercise 5 — Comments About Why
 
-Một đoạn mã sử dụng **Instant** để tính thời điểm giao dịch, nhưng người viết thêm comment “lấy giờ hiện tại”, không ghi lý do chọn múi giờ. Nhóm báo cáo cần tổng hợp theo ngày địa phương của khách.
+A piece of code uses **Instant** to compute the transaction timestamp, and the author added the comment "get current time", without stating why a time zone is chosen. The reporting team needs to aggregate by the customer's local day.
 
-Hãy viết lại tên/kiểu dữ liệu và comment sao cho phân biệt **mốc thời gian tuyệt đối** với **ngày nghiệp vụ**, và đề xuất test cho trường hợp gần nửa đêm ở múi giờ mục tiêu.
+Rewrite the names/types and comment so as to distinguish an **absolute instant in time** from a **business day**, and propose a test for cases near midnight in the target time zone.
 
-*Gợi ý:* **Instant** không tự quyết định ngày theo khu vực; cần **ZoneId** và quy tắc định nghĩa ngày của báo cáo.
+*Hint:* **Instant** does not determine a regional calendar date on its own; **ZoneId** and a rule defining the reporting day are required.
 
-### Bài tập 6 — Review một PR có nhiều loại thay đổi
+### Exercise 6 — Review a PR With Mixed Change Types
 
-PR thay **total** thành **payableVnd**, thêm kiểm tra số lượng âm, tự động format lại toàn bộ package và đổi tên trường JSON công khai **total** thành **payableVnd**.
+A PR renames **total** to **payableVnd**, adds a check for negative quantities, auto-formats an entire package, and renames the public JSON field **total** to **payableVnd**.
 
-Hãy phân loại:
-- Điều gì chỉ liên quan định dạng?
-- Điều gì thay đổi hành vi?
-- Điều gì có nguy cơ phá hợp đồng bên ngoài?
-- Nên tách commit hoặc kiểm thử như thế nào?
+Categorize:
+- What relates only to formatting?
+- What changes behavior?
+- What risks breaking an external contract?
+- How should commits or tests be split?
 
-*Gợi ý:* Đổi tên biến nội bộ khác đổi tên trường JSON; thêm validation là thay đổi hành vi; format diện rộng nên tách để review dễ.
+*Hint:* Renaming an internal variable differs from renaming a JSON field; adding validation is a behavioral change; broad formatting should be separated for easier review.
 
-## 19. Tự kiểm tra kiến thức
+## 19. Knowledge Self-Check
 
-**Câu 1.** Nếu toàn bộ mã đi qua formatter, có thể kết luận hệ thống nhất quán về ý nghĩa và dễ bảo trì không?
+**Question 1.** If all code goes through a formatter, can we conclude the system is semantically consistent and easy to maintain?
 
-*Trả lời:* Không. Formatter chủ yếu thống nhất hình thức. Từ vựng nghiệp vụ, hợp đồng, trách nhiệm, điều kiện biên và tác dụng phụ vẫn cần thiết kế/test/review.
+*Answer:* No. A formatter mainly standardizes visual presentation. Domain vocabulary, contracts, responsibilities, boundary conditions, and side effects still require design, tests, and review.
 
-**Câu 2.** Vì sao **subtotalVnd** có thể hữu ích hơn **total**?
+**Question 2.** Why can **subtotalVnd** be more useful than **total**?
 
-*Trả lời:* Nó thể hiện loại tổng tiền và đơn vị, giảm nguy cơ nhầm với tổng sau phí hoặc sau thuế. Tuy nhiên tên phải khớp dữ liệu thật và chính sách tính toán.
+*Answer:* It expresses the kind of total and its unit, reducing the risk of confusing it with post-fee or post-tax totals. Still, the name must match the actual data and calculation policy.
 
-**Câu 3.** Một field **final** có bắt buộc dùng **UPPER_SNAKE_CASE** không?
+**Question 3.** Must a **final** field always use **UPPER_SNAKE_CASE**?
 
-*Trả lời:* Không. Tên hằng thường theo quy ước UPPER_SNAKE_CASE, nhưng biến cục bộ final hoặc field tham chiếu không thay đổi không đương nhiên mang ý nghĩa hằng số. Phải xem loại giá trị và chuẩn dự án.
+*Answer:* No. Constants typically follow UPPER_SNAKE_CASE, but final local variables or fields holding mutable references do not automatically carry constant semantics. Look at the value kind and project standard.
 
-**Câu 4.** Có nên luôn đổi **if** sang một biểu thức ternary để giảm dòng?
+**Question 4.** Should we always convert **if** into a ternary expression to reduce line count?
 
-*Trả lời:* Không. Một biểu thức ngắn chỉ tốt hơn khi làm ý định rõ hơn. Với nhiều điều kiện, nhánh hoặc tác dụng phụ, if/switch và bảng quyết định có thể dễ hiểu hơn.
+*Answer:* No. A shorter expression is only better when it makes intent clearer. With multiple conditions, branches, or side effects, if/switch and decision tables can be easier to understand.
 
-**Câu 5.** Tại sao comment “cộng phí vào tổng” thường ít hữu ích hơn comment về lý do chốt phí tại thời điểm xác nhận?
+**Question 5.** Why is the comment "add fee to total" usually less useful than a comment about why the fee is locked at confirmation time?
 
-*Trả lời:* Phép cộng đã thể hiện trong code; lý do chọn giá trị lịch sử là một quy tắc nghiệp vụ khó suy ra và cần được bảo vệ khi sửa đổi.
+*Answer:* The addition is already visible in code; the reason for selecting the historical value is a business rule hard to deduce and needs protection during future edits.
 
-**Câu 6.** Có nên đổi mọi trường public API sang camelCase mới chỉ vì nhóm vừa thống nhất chuẩn?
+**Question 6.** Should we rename every public API field to a new camelCase style just because the team agreed on a standard?
 
-*Trả lời:* Không nên đổi mù quáng. Cần xem client, serialization, phiên bản và kế hoạch tương thích; mã nội bộ và ranh giới công khai có các ràng buộc khác nhau.
+*Answer:* Do not rename blindly. Check clients, serialization, versioning, and compatibility plans; internal code and public boundaries have different constraints.
 
-**Câu 7.** Một boolean tên **notInactive** có thể đổi thành **active** ngay không?
+**Question 7.** Can a boolean named **notInactive** be immediately renamed to **active**?
 
-*Trả lời:* Chỉ khi hai tên tương đương đúng theo mô hình trạng thái. “Không inactive” có thể còn bao gồm những trạng thái khác, nên cần kiểm tra hợp đồng.
+*Answer:* Only when the two names are exact equivalents under the state model. "Not inactive" might encompass other states, so the contract must be checked.
 
-**Câu 8.** Đoạn mã nhanh hơn 10% trong microbenchmark nhưng p99 của API không đổi. Có nên giữ phiên bản khó đọc hơn?
+**Question 8.** A code snippet is 10% faster in a microbenchmark, but the API's p99 latency does not change. Should we keep the harder-to-read version?
 
-*Trả lời:* Chưa có cơ sở rõ. Cần xem điểm nghẽn của toàn luồng và đánh đổi bảo trì; cải thiện ở một phép tính không nhất thiết có tác động ở mức người dùng.
+*Answer:* Not without stronger justification. Consider the bottleneck of the overall flow and the maintenance trade-off; improving one calculation does not necessarily impact user-level latency.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Quy ước định dạng, đặt tên và cách diễn đạt** giúp người phát triển đọc mã theo các mẫu có thể dự đoán. Định dạng làm giảm tiếng ồn; tên gọi truyền đạt vai trò, đơn vị và thuật ngữ nghiệp vụ; cách diễn đạt làm lộ điều kiện, trình tự và tác dụng phụ. Trong Java, hãy sử dụng quy ước tên quen thuộc, công cụ format/lint thống nhất và test bảo vệ hành vi; đồng thời chọn tên và cấu trúc dựa trên **hợp đồng thực tế**, không dựa trên khẩu hiệu. Quy ước tốt được tự động hóa ở phần cơ học, được giải thích trong code review ở phần ngữ nghĩa và được điều chỉnh có chủ đích khi bối cảnh thay đổi.
+**Formatting, naming, and expression conventions** help developers read code through predictable patterns. Formatting reduces noise; naming communicates roles, units, and domain terms; expression clarifies conditions, sequencing, and side effects. In Java, use familiar naming conventions, consistent format/lint tools, and behavior-protecting tests, while choosing names and structure based on **real contracts** rather than slogans. Good conventions are automated for mechanical aspects, explained in code review for semantic aspects, and adjusted deliberately when context changes.

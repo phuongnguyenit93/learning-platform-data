@@ -1,121 +1,121 @@
-# Độ đúng số học khi có tràn số, làm tròn hoặc mất độ chính xác
+# Arithmetic Correctness Under Overflow, Rounding, and Precision Loss
 
-Một chương trình cộng hai số nguyên có thể trả về một số âm dù cả hai số đầu vào đều dương. Một ứng dụng tính tiền có thể xuất hiện khoản chênh một đồng sau nhiều lần tính và làm tròn. Một điều kiện tưởng như đơn giản, `0.1 + 0.2 == 0.3`, có thể cho kết quả sai trong số học dấu phẩy động thông dụng.
+A program adding two integers can return a negative number even though both inputs are positive. A billing application can end up off by one unit after repeated calculations and rounding. A seemingly simple condition, `0.1 + 0.2 == 0.3`, can evaluate to false in common floating-point arithmetic.
 
-Đây không nhất thiết là lỗi cú pháp. Vấn đề là **số học toán học** và **phép toán thực thi trên biểu diễn hữu hạn của máy tính** không luôn tương đương. Một chứng minh thuật toán đúng trên tập số nguyên vô hạn hoặc số thực chính xác có thể không còn áp dụng nguyên vẹn khi chương trình dùng kiểu nguyên 32 bit, số thực nhị phân, quy tắc làm tròn hoặc phép tính bị tràn.
+This is not necessarily a syntax error. The issue is that **mathematical arithmetic** and **operations executed on finite computer representations** are not always equivalent. An algorithm proven right on unbounded integers or exact reals may no longer hold intact when the program uses 32-bit integers, binary floating-point numbers, rounding rules, or overflowing operations.
 
-Trong chương *Độ đúng chương trình* của nền tảng khoa học máy tính, bài này kết nối logic tiền/hậu điều kiện, biểu diễn dữ liệu, thuật toán, độ phức tạp, hệ điều hành, mạng và cơ sở dữ liệu. Mục tiêu là nhận diện khi nào kết quả số **đáng tin theo đặc tả**, cách thiết kế phép tính để giảm sai lệch và cách kiểm thử những trường hợp mà các ví dụ thông thường thường bỏ sót.
+Within the *Program Correctness* chapter of computer science fundamentals, this lesson connects pre/postcondition logic, data representation, algorithms, complexity, operating systems, networks, and databases. The goal is recognizing when numeric results are **trustworthy against specification**, designing calculations to reduce discrepancies, and testing cases that ordinary examples miss.
 
-## 1. Ba tầng cần phân biệt khi nói một kết quả là “đúng”
+## 1. Three Layers to Distinguish When Saying a Result Is “Right”
 
-Xét yêu cầu: “Tính tổng doanh thu của các đơn hàng”. Có ít nhất ba tầng:
+Consider the requirement: “Compute total revenue of orders”. There are at least three layers:
 
-1. **Mô hình toán học:** doanh thu được định nghĩa bằng tổng những số nào? Đơn vị là đồng hay xu? Có cần loại đơn bị hủy hoặc hoàn tiền không?
-2. **Mô hình biểu diễn:** giá trị được lưu thành `int32`, `int64`, `float64`, số thập phân chính xác hay số nguyên theo đơn vị tiền nhỏ nhất?
-3. **Mô hình thực thi:** khi cộng có thể tràn không? Làm tròn ở mỗi dòng hay cuối kỳ? Dữ liệu từ các dịch vụ khác nhau có cùng đơn vị và cách làm tròn không?
+1. **Mathematical model:** revenue is defined as the sum of which numbers? Is the unit VND or cents? Must canceled or refunded orders be excluded?
+2. **Representation model:** are values stored as `int32`, `int64`, `float64`, exact decimals, or integers in minor currency units?
+3. **Execution model:** can addition overflow? Round per line item or at period end? Do data from different services share the same unit and rounding method?
 
-Một chương trình có thể đúng cú pháp và đúng công thức nghiệp vụ nhưng vẫn sai kết quả vì giá trị trung gian nằm ngoài miền biểu diễn hoặc vì hai phép tính được làm tròn theo cách khác nhau.
+A program can be syntactically valid and use the right business formula yet still give wrong results because an intermediate value leaves the representable domain or two calculations round differently.
 
-| Rủi ro | Ví dụ | Điều phải xác định trong đặc tả |
+| Risk | Example | What specification must define |
 | --- | --- | --- |
-| **Tràn số (overflow)** | Tích số lượng và đơn giá vượt kiểu nguyên | Miền đầu vào, kiểu chứa kết quả và xử lý khi vượt phạm vi |
-| **Làm tròn (rounding)** | Thuế 0,5 xu được làm tròn lên hoặc về số chẵn | Độ chính xác đích, quy tắc làm tròn và thời điểm áp dụng |
-| **Mất độ chính xác (loss of precision)** | Cộng số rất nhỏ vào số rất lớn rồi lấy hiệu | Mức sai số được phép và cách đánh giá kết quả |
-| **Mất thông tin khi chuyển kiểu** | Chuyển số nguyên lớn sang `float` | Kiểu đầu vào/đầu ra, phép đổi có chính xác không |
-| **Sai khác do thứ tự phép tính** | Cộng dồn một triệu số thực theo thứ tự khác | Yêu cầu tái lập kết quả, độ ổn định số |
+| **Overflow** | Product of quantity and unit price exceeds integer type | Input domain, result type, and out-of-range handling |
+| **Rounding** | 0.5-cent tax rounded up or to even | Target precision, rounding rule, and application timing |
+| **Loss of precision** | Adding a tiny number to a huge one, then subtracting | Acceptable error bound and evaluation method |
+| **Loss on type conversion** | Converting a large integer to `float` | Input/output types, whether conversion is exact |
+| **Order-dependent discrepancy** | Summing a million floats in a different order | Reproducibility requirement, numerical stability |
 
-### Đúng chính xác hay đúng trong dung sai?
+### Exact Rightness or Rightness Within Tolerance?
 
-Với chỉ số mảng, mã người dùng, số đơn hàng hoặc số tiền được quy định theo đơn vị nguyên, thường cần **kết quả chính xác tuyệt đối**: không được lệch một đơn vị.
+For array indices, user IDs, order counts, or monetary amounts specified in integer units, **absolute exactness** is usually needed: off by one unit is unacceptable.
 
-Với mô phỏng, cảm biến hoặc các phép tính số thực, có thể chấp nhận kết quả gần giá trị lý tưởng theo **dung sai đã công bố**. Khi đó, “đúng” không có nghĩa mọi bit của kết quả trùng với một số thực toán học; nó có nghĩa **sai số nằm trong giới hạn phục vụ bài toán**.
+For simulations, sensors, or real-number computations, results close to ideal values within a **published tolerance** can be acceptable. Then “right” does not mean every bit matches an exact mathematical real; it means **error lies within limits serving the problem**.
 
-Không nên quyết định dung sai tùy tiện sau khi thấy chương trình thất bại. Một hợp đồng đáng tin xác định **mục tiêu sai số và miền đầu vào trước** khi lựa chọn thuật toán.
+Never pick tolerances arbitrarily after seeing a program fail. A reliable contract defines **error targets and input domains before** selecting an algorithm.
 
-## 2. Số nguyên hữu hạn và tràn số
+## 2. Finite Integers and Overflow
 
-Một kiểu số nguyên dùng đúng \(w\) bit chỉ có thể biểu diễn hữu hạn các mẫu bit. Hai cách giải nghĩa phổ biến:
+An integer type using exactly \(w\) bits can represent only finitely many bit patterns. Two common interpretations:
 
-| Biểu diễn | Miền giá trị với \(w\) bit | Ví dụ \(w=8\) |
+| Representation | Value range with \(w\) bits | Example \(w=8\) |
 | --- | --- | --- |
-| **Unsigned** (không dấu) | \(0,\ldots,2^w-1\) | 0 đến 255 |
-| **Signed two's complement** (có dấu, bù hai) | \(-2^{w-1},\ldots,2^{w-1}-1\) | −128 đến 127 |
+| **Unsigned** | \(0,\ldots,2^w-1\) | 0 to 255 |
+| **Signed two's complement** | \(-2^{w-1},\ldots,2^{w-1}-1\) | −128 to 127 |
 
-Giả sử kiểu nguyên có dấu 8 bit và phép cộng được định nghĩa **quay vòng theo modulo \(2^8\)**:
+Suppose an 8-bit signed integer type defines addition as **wraparound modulo \(2^8\)**:
 
 \[
 120+10=130,\qquad130-256=-126.
 \]
 
-Kết quả máy có thể thành **−126** trong mô hình quay vòng đó, dù tổng toán học là 130. **Không được mặc định tất cả ngôn ngữ đều xử lý tràn theo kiểu quay vòng**.
+The machine result becomes **−126** under that wraparound model, even though the mathematical sum is 130. **Do not assume every language handles overflow by wrapping around**.
 
-### Tràn số phụ thuộc ngôn ngữ và phép toán
+### Overflow Depends on Language and Operation
 
-- **Java:** phép cộng `int` 32 bit thông thường có kết quả bù hai bị quay vòng khi tràn; `Math.addExact` có thể ném `ArithmeticException` nếu không biểu diễn được kết quả.
-- **C/C++:** phép cộng số nguyên **unsigned** được xác định modulo \(2^w\); nhưng tràn số nguyên **signed** trong các phép toán thông thường là **undefined behavior**, không được dựa vào để giả định quay vòng.
-- **Python `int`:** có độ chính xác tùy ý trong giới hạn tài nguyên; `int` không tràn tại ranh giới 32/64 bit như các kiểu cố định, nhưng phép tính rất lớn có thể tiêu tốn bộ nhớ hoặc thời gian.
-- **JavaScript `Number`:** thường là số thực nhị phân 64 bit; số nguyên chỉ được bảo đảm biểu diễn chính xác trong miền **safe integer** từ \(-(2^{53}-1)\) đến \(2^{53}-1\). `BigInt` hỗ trợ số nguyên lớn theo quy tắc riêng.
+- **Java:** ordinary 32-bit `int` addition wraps in two's complement on overflow; `Math.addExact` throws `ArithmeticException` if the result is unrepresentable.
+- **C/C++:** **unsigned** integer addition is defined modulo \(2^w\); yet **signed** integer overflow in ordinary arithmetic is **undefined behavior**, so wraparound must not be relied upon.
+- **Python `int`:** has arbitrary precision within resource limits; `int` does not overflow at 32/64-bit boundaries like fixed types, though huge numbers consume memory and time.
+- **JavaScript `Number`:** is generally 64-bit binary floating-point; integers are guaranteed exact representation only within the **safe integer** range from \(-(2^{53}-1)\) to \(2^{53}-1\). `BigInt` supports large integers under separate rules.
 
-Ví dụ Java:
+Java example:
 
 ```java
 int max = Integer.MAX_VALUE;              // 2_147_483_647
 int wrong = max + 1;                      // -2_147_483_648
 
 try {
-    int checked = Math.addExact(max, 1);  // Ném ArithmeticException
+    int checked = Math.addExact(max, 1);  // Throws ArithmeticException
 } catch (ArithmeticException e) {
-    System.out.println("Tràn int");
+    System.out.println("int overflow");
 }
 ```
 
-Khi làm việc với số nguyên lớn, **chọn kiểu dữ liệu, phép toán và cơ chế phát hiện lỗi** phải dựa trên ngôn ngữ thực tế, không chỉ công thức trong sách toán.
+When working with large integers, **choosing data types, operations, and error-detection mechanisms** must follow the actual language, not merely math-book formulas.
 
-### Tràn ở kết quả trung gian, dù đáp án cuối có thể nhỏ
+### Intermediate Overflow Even When the Final Answer Is Small
 
-Xét trung bình hai số dương:
+Consider the average of two positive numbers:
 
 \[
 \text{average}=\frac{a+b}{2}.
 \]
 
-Nếu `a` và `b` đều gần giá trị lớn nhất của kiểu, biểu thức `a+b` có thể tràn **trước** khi chia 2. Chương trình không được bảo vệ bởi việc đáp án trung bình vẫn nằm trong phạm vi.
+If `a` and `b` are both near the type's maximum, `a+b` can overflow **before** dividing by 2. The program is not protected by the fact that the true average fits in range.
 
-Trong miền số học nguyên chính xác, có thể biến đổi biểu thức thành:
+In exact integer arithmetic, one can rewrite the expression as:
 
 \[
 a+\frac{b-a}{2}
 \]
 
-nhưng khi dùng phép chia nguyên phải xác định **quy tắc làm tròn kết quả**; với số nguyên âm hoặc độ chênh lệch lẻ, nó không tự bảo toàn mọi quy ước làm tròn của biểu thức ban đầu. Ngoài ra, `b-a` có thể tràn nếu cả hai số thuộc miền có dấu bất kỳ. Mọi cách biến đổi để tránh tràn đều cần **chứng minh trên miền đầu vào cụ thể**.
+yet when using integer division, the **result rounding rule** must be defined; for negative integers or odd differences, it does not automatically preserve all rounding conventions of the original formula. Moreover, `b-a` can overflow if both numbers belong to an arbitrary signed range. Every overflow-avoiding transformation needs **proof on the concrete input domain**.
 
-## 3. Kiểm tra tràn trước khi thực hiện phép tính
+## 3. Checking for Overflow Before Performing Arithmetic
 
-Trong một ứng dụng mà đơn giá và số lượng là số nguyên **không âm**, ta có thể phát biểu:
+In an application where unit price and quantity are **non-negative** integers, we can state:
 
 \[
 0\le a,\quad 0\le b,\quad 0\le \text{result}\le MAX.
 \]
 
-Khi đó một cách kiểm tra an toàn trước phép cộng, với `a,b` đã nằm trong miền kiểu, là:
+Then a safe pre-addition check, for `a,b` already within type bounds, is:
 
 \[
 a+b\le MAX \iff a\le MAX-b.
 \]
 
-Thay vì cộng rồi mới kiểm tra kết quả, hãy kiểm tra `a <= MAX - b` **trước khi cộng**. Với \(a,b\ge0\), phép `MAX-b` vẫn không âm và nằm trong phạm vi.
+Instead of adding first and checking afterward, check `a <= MAX - b` **before adding**. For \(a,b\ge0\), `MAX-b` stays non-negative and in range.
 
-Tương tự, với phép nhân hai số nguyên không âm, nếu `b>0`:
+Similarly, for multiplying two non-negative integers, if `b>0`:
 
 \[
 a\cdot b\le MAX\iff a\le \left\lfloor\frac{MAX}{b}\right\rfloor.
 \]
 
-Nếu `b=0` thì tích bằng 0, không gây tràn trong miền vừa nêu.
+If `b=0`, the product is 0 and causes no overflow on the stated domain.
 
-### Mã minh họa kiểm tra tràn 64 bit bằng Python
+### Python Code Illustrating 64-Bit Overflow Checking
 
-Python không tràn `int` 64 bit, nên đoạn này mô phỏng hợp đồng cho kiểu số nguyên có dấu 64 bit:
+Python `int` does not overflow at 64 bits, so this snippet simulates the contract for a 64-bit signed integer type:
 
 ```python
 INT64_MAX = (1 << 63) - 1
@@ -123,107 +123,107 @@ INT64_MAX = (1 << 63) - 1
 
 def add_nonnegative_int64(a: int, b: int) -> int:
     if type(a) is not int or type(b) is not int:
-        raise TypeError("Cần hai số nguyên")
+        raise TypeError("Requires two integers")
     if not (0 <= a <= INT64_MAX and 0 <= b <= INT64_MAX):
-        raise ValueError("Đầu vào ngoài miền int64 không âm")
+        raise ValueError("Input outside non-negative int64 range")
     if a > INT64_MAX - b:
-        raise OverflowError("Tổng vượt int64")
+        raise OverflowError("Sum exceeds int64")
     return a + b
 
 
 def multiply_nonnegative_int64(a: int, b: int) -> int:
     if type(a) is not int or type(b) is not int:
-        raise TypeError("Cần hai số nguyên")
+        raise TypeError("Requires two integers")
     if not (0 <= a <= INT64_MAX and 0 <= b <= INT64_MAX):
-        raise ValueError("Đầu vào ngoài miền int64 không âm")
+        raise ValueError("Input outside non-negative int64 range")
     if b != 0 and a > INT64_MAX // b:
-        raise OverflowError("Tích vượt int64")
+        raise OverflowError("Product exceeds int64")
     return a * b
 ```
 
-Với **số âm**, phải xét cả cận dưới `MIN`, các dấu của toán hạng và những trường hợp đặc biệt. Ví dụ trên cố ý giới hạn đầu vào ở số không âm để công thức kiểm tra đơn giản và đúng theo hợp đồng. Khi thực hiện bằng C/C++ hoặc các kiểu số cố định khác, có thể ưu tiên phép cộng/nhân có kiểm tra của thư viện, kiểu số rộng hơn hoặc công cụ phát hiện tràn có hỗ trợ.
+With **negative numbers**, one must also examine lower bound `MIN`, operand signs, and special cases. The example above deliberately restricts inputs to non-negative integers so check formulas stay simple and contract-compliant. In C/C++ or other fixed-width languages, prefer checked arithmetic libraries, wider types, or supported overflow-detection tools.
 
-### Một số bẫy khác của phép nguyên
+### Other Integer Pitfalls
 
-- **Giá trị âm nhỏ nhất:** trong biểu diễn có dấu \(w\) bit, \(-2^{w-1}\) có độ lớn \(2^{w-1}\), không nằm trong miền số dương có cùng kiểu. Do đó `abs(MIN)` có thể không biểu diễn được trong kiểu ấy.
-- **Đổi kiểu trước hay sau phép toán:** nếu `a` và `b` là kiểu 32 bit, tính `a*b` trước rồi mới chuyển kết quả sang 64 bit có thể quá muộn; phải mở rộng toán hạng trước phép nhân, theo quy tắc của ngôn ngữ.
-- **Chia nguyên:** `7 // 2` và `7 / 2` trong Python cho các dạng kết quả khác nhau; với số âm, quy tắc lấy sàn khác phép chia cắt về 0 của một số ngôn ngữ.
-- **Đếm kích thước lớn:** chỉ số, tổng số byte, `count*item_size` và `offset+length` cũng có nguy cơ tràn, gây lỗi truy cập bộ nhớ hoặc kiểm tra giới hạn sai.
+- **Most negative value:** in \(w\)-bit signed representation, \(-2^{w-1}\) has magnitude \(2^{w-1}\), outside the positive range of the same type. Thus `abs(MIN)` may be unrepresentable in that type.
+- **Cast before or after operation:** if `a` and `b` are 32-bit, computing `a*b` before casting to 64-bit can be too late; widen operands before multiplying, per language rules.
+- **Integer division:** `7 // 2` and `7 / 2` in Python yield different result types; for negative numbers, floor division differs from truncation toward zero in some languages.
+- **Large size computations:** indices, byte totals, `count*item_size`, and `offset+length` also risk overflow, causing memory access errors or flawed bounds checks.
 
-Những trường hợp này thường xuất hiện trong mã xử lý tệp, bảng dữ liệu, bộ đệm và thuật toán chỉ mục, ngay cả khi chương trình không làm “toán nâng cao”.
+These cases arise frequently in file handling, tables, buffers, and indexing algorithms, even when a program does no “advanced math”.
 
-## 4. Thiết kế chỉ số và giới hạn an toàn
+## 4. Index Design and Safe Bounds
 
-Tìm kiếm nhị phân là ví dụ kinh điển về một công thức toán học đúng nhưng có thể gây lỗi trong kiểu nguyên hữu hạn.
+Binary search is a classic example of a mathematically right formula that can fail in finite integer types.
 
-Với hai ranh giới `left` và `right`:
+Given two boundaries `left` and `right`:
 
 ```text
 mid = (left + right) / 2
 ```
 
-Trong số học nguyên toán học, đây là trung điểm. Nhưng `left+right` có thể vượt giới hạn kiểu số dù cả hai chỉ số ban đầu hợp lệ.
+In mathematical integer arithmetic, this is the midpoint. Yet `left+right` can overflow numeric bounds even when both initial indices are valid.
 
-Với bất biến `0 <= left <= right <= MAX`, có thể dùng:
+With invariant `0 <= left <= right <= MAX`, we can use:
 
 ```text
 mid = left + (right - left) / 2
 ```
 
-trong đó phép chia lấy phần nguyên xuống theo quy ước đã xác định. Vì `right-left` không âm và không lớn hơn `MAX`, dạng này tránh tràn ở **phép cộng hai chỉ số lớn** trên miền đã nêu. Nó không cứu được các lỗi khác như `right` vốn đã không hợp lệ, tính sai điều kiện biên hoặc chuyển kiểu không an toàn.
+with integer floor division under defined conventions. Because `right-left` is non-negative and no greater than `MAX`, this form avoids overflow in **adding two large indices** on the stated domain. It does not rescue other bugs such as an already invalid `right`, wrong boundary conditions, or unsafe type conversions.
 
-### Cần xét cả phép nhân tính kích thước
+### Also Check Multiplications Computing Sizes
 
-Nếu ứng dụng muốn cấp phát `rows*columns*bytes_per_element` byte, phải đảm bảo **mỗi phép nhân trung gian** phù hợp với kiểu chứa kích thước. Không thể chỉ kiểm tra kích thước cuối sau khi đã tràn.
+If an application wants to allocate `rows*columns*bytes_per_element` bytes, ensure **every intermediate multiplication** fits the size type. Checking only the final size after overflow occurred does not suffice.
 
-Một cách tư duy:
+A sound mindset:
 
-1. Kiểm tra tất cả kích thước không âm và thuộc giới hạn hợp lệ.
-2. Tính tích bằng kiểu đủ rộng hoặc dùng phép nhân có kiểm tra.
-3. Kiểm tra kết quả so với giới hạn bộ nhớ/tệp và quy định của API.
-4. Chỉ sau đó mới cấp phát, đọc hoặc ghi dữ liệu.
+1. Check all dimensions are non-negative and within valid bounds.
+2. Compute products with a sufficiently wide type or checked multiplication.
+3. Check the result against memory/file limits and API rules.
+4. Only then allocate, read, or write data.
 
-Đây là ví dụ kết hợp **logic tiền điều kiện, biểu diễn số nguyên và an toàn cấu trúc dữ liệu**.
+This illustrates combining **precondition logic, integer representation, and data-structure safety**.
 
-## 5. Số dấu phẩy động không phải số thực vô hạn độ chính xác
+## 5. Floating-Point Numbers Are Not Infinite-Precision Reals
 
-Đối với số thực, máy tính thường dùng **dấu phẩy động nhị phân (binary floating-point)**. Một cách hình dung số hữu hạn khác 0 là:
+For real numbers, computers commonly use **binary floating-point**. A nonzero finite number can be viewed as:
 
 \[
 x=(-1)^s\cdot M\cdot2^e,
 \]
 
-trong đó `s` là dấu, `M` là phần trị (significand) có độ dài hữu hạn và `e` là số mũ. Các định dạng IEEE 754 còn quy định cách biểu diễn số 0, số dưới chuẩn, vô cực và NaN.
+where `s` is the sign, `M` is a finite-length significand, and `e` is the exponent. IEEE 754 formats also specify representations for zero, subnormal numbers, infinity, and NaN.
 
-Với định dạng **binary64**, thường được gọi là “double precision”, có 64 bit lưu trữ, gồm 1 bit dấu, 11 bit trường số mũ và 52 bit trường phân số. Số bình thường (normal) có **53 bit độ chính xác nhị phân có hiệu lực** nhờ bit dẫn đầu ngầm định.
+The **binary64** format, commonly called “double precision”, uses 64 storage bits: 1 sign bit, 11 exponent bits, and 52 fraction bits. Normal numbers have **53 effective bits of binary precision** thanks to the implicit leading bit.
 
-Số chữ số thập phân có thể giữ chính xác ở mức khoảng 15–17 chữ số có nghĩa, tùy cách diễn giải và chuyển đổi. Điều đó **không** có nghĩa mọi số thập phân có 15 chữ số đều được lưu đúng tuyệt đối.
+Decimal digits preserved accurately are roughly 15–17 significant digits, depending on interpretation and conversion. That **does not** mean every 15-digit decimal is stored with absolute exactness.
 
-### Vì sao 0,1 thường không biểu diễn đúng bằng nhị phân?
+### Why Is 0.1 Usually Not Represented Exactly in Binary?
 
-Tương tự phân số `1/3` có biểu diễn thập phân vô hạn `0,3333...`, một số phân số thập phân hữu hạn lại có biểu diễn **nhị phân vô hạn**. Ví dụ \(0{,}1=1/10\) không biểu diễn hữu hạn chính xác trong nhị phân.
+Just as `1/3` has an infinite decimal expansion `0.3333...`, certain terminating decimals have **infinite binary expansions**. For instance, \(0.1=1/10\) has no finite exact representation in binary.
 
-Khi ép giá trị ấy vào định dạng binary64, máy phải lưu một giá trị gần nhất theo quy tắc làm tròn tương ứng. Vì vậy:
+When fitting that value into binary64, the machine must store a nearest value per the rounding rule. Therefore:
 
 ```python
 print(0.1 + 0.2)            # 0.30000000000000004
 print(0.1 + 0.2 == 0.3)     # False
-print(0.1 + 0.2 - 0.3)      # Một sai số dương rất nhỏ
+print(0.1 + 0.2 - 0.3)      # A very small positive error
 ```
 
-Đây là hệ quả của **biểu diễn và làm tròn hữu hạn**, không chứng minh rằng phép cộng số học sai. Biểu thức `0.1` trong mã đã là một xấp xỉ nhị phân của một phân số thập phân chính xác.
+This is a consequence of **finite representation and rounding**, not proof that arithmetic addition failed. The literal `0.1` in code is already a binary approximation of an exact decimal fraction.
 
-### Các trường hợp đặc biệt của IEEE 754
+### Special Cases of IEEE 754
 
-| Dạng giá trị | Ý nghĩa và lưu ý |
+| Value kind | Meaning and notes |
 | --- | --- |
-| **Số bình thường (normal)** | Có phần trị hữu hạn với độ chính xác tương đối được kiểm soát trong dải phù hợp. |
-| **Số dưới chuẩn (subnormal)** | Cho phép biểu diễn những số rất gần 0 với độ chính xác tương đối giảm dần. |
-| **\(+\infty\), \(-\infty\)** | Có thể phát sinh trong những phép tính/vượt dải của mô hình IEEE 754; cách một ngôn ngữ báo lỗi còn tùy API và chế độ thực thi. |
-| **NaN** (*Not a Number*) | Biểu thị kết quả không phải số hợp lệ cho một số phép tính; có quy tắc so sánh đặc biệt. |
-| **\(+0\), \(-0\)** | Hai mẫu biểu diễn số 0 khác dấu; thường so sánh bằng nhau nhưng có thể ảnh hưởng một số phép toán và kết quả đặc biệt. |
+| **Normal number** | Finite significand with controlled relative precision over the normal range. |
+| **Subnormal number** | Represents values very close to 0 with gradually decreasing relative precision. |
+| **\(+\infty\), \(-\infty\)** | Can arise in IEEE 754 operations/overflows; how a language reports errors depends on API and runtime mode. |
+| **NaN** (*Not a Number*) | Indicates invalid numeric outcome for certain operations; follows special comparison rules. |
+| **\(+0\), \(-0\)** | Two bit patterns for zero with opposite signs; usually compare equal yet can affect certain operations and special outputs. |
 
-Trong Python:
+In Python:
 
 ```python
 import math
@@ -236,100 +236,100 @@ positive_inf = float("inf")
 print(math.isfinite(positive_inf))  # False
 ```
 
-Không nên dùng `x == float("nan")` để phát hiện NaN: ngay cả NaN so sánh với chính nó cũng không bằng. Trước khi lưu kết quả đo, xếp hạng hoặc tính trung bình, API có thể cần chính sách rõ đối với NaN và vô cực.
+Do not use `x == float("nan")` to detect NaN: even NaN compared to itself is false. Before storing measurements, ranking, or averaging, an API may need explicit policies for NaN and infinity.
 
-**Lưu ý ngôn ngữ:** Python sẽ ném `ZeroDivisionError` khi thực hiện phép chia `1.0 / 0.0` bằng toán tử thông thường; không nên suy rằng mọi chương trình dùng IEEE 754 đều tự trả về vô cực mà không có ngoại lệ.
+**Language note:** Python raises `ZeroDivisionError` on `1.0 / 0.0` with the ordinary operator; do not infer that every IEEE 754 program returns infinity without exceptions.
 
-## 6. Độ chính xác phụ thuộc cả độ lớn giá trị
+## 6. Precision Also Depends on Value Magnitude
 
-Trong biểu diễn dấu phẩy động, **khoảng cách giữa hai số biểu diễn được gần nhau** thay đổi theo độ lớn số. Số càng lớn, khoảng cách tuyệt đối giữa các giá trị biểu diễn lân cận thường càng lớn.
+In floating-point representation, the **spacing between adjacent representable numbers** changes with magnitude. Larger numbers generally have larger absolute gaps between neighboring representable values.
 
-Với binary64, khoảng cách giữa `1.0` và số biểu diễn được tiếp theo lớn hơn nó là:
+In binary64, the gap between `1.0` and the next larger representable number is:
 
 \[
-2^{-52}\approx2{,}22\times10^{-16}.
+2^{-52}\approx2.22\times10^{-16}.
 \]
 
-Đại lượng này thường được gọi là **machine epsilon** theo quy ước phổ biến. Nó không phải sai số tuyệt đối cố định cho mọi phép toán và mọi độ lớn số.
+This quantity is commonly called **machine epsilon**. It is not a fixed absolute error for every operation and every magnitude.
 
-### Cộng một đơn vị vào số rất lớn
+### Adding One Unit to a Very Large Number
 
 ```python
 large = 1e16
-print(large + 1.0 == large)  # True trên binary64 thông dụng
+print(large + 1.0 == large)  # True in common binary64
 print(large + 2.0 == large)  # False
 ```
 
-Ở vùng gần \(10^{16}\), khoảng cách giữa những số binary64 biểu diễn được là 2. Do đó, \(10^{16}+1\) nằm giữa hai giá trị biểu diễn lân cận và được làm tròn, khiến phép cộng “mất” một đơn vị.
+Near \(10^{16}\), the spacing between representable binary64 numbers is 2. Hence \(10^{16}+1\) falls between two adjacent representable values and rounds back, causing addition to “lose” one unit.
 
-Điều tương tự có thể xảy ra khi tổng hợp số lượt truy cập, đọc thời gian rất lớn với độ phân giải rất nhỏ, hoặc cộng giá trị cảm biến bé vào một tổng lớn.
+The same can occur when aggregating visit counts, reading large timestamps at fine resolution, or adding small sensor readings into a large accumulator.
 
-### Tràn và hụt dải ở số thực
+### Overflow and Underflow in Real Numbers
 
-- **Floating-point overflow:** giá trị toán học vượt phạm vi hữu hạn của định dạng, có thể dẫn tới vô cực hoặc lỗi tùy ngữ cảnh.
-- **Underflow:** giá trị có độ lớn quá nhỏ so với dải biểu diễn bình thường, có thể thành số dưới chuẩn hoặc làm tròn về 0.
-- **Mất chữ số có nghĩa:** số vẫn hữu hạn nhưng không giữ được tất cả các chi tiết sau phép tính.
+- **Floating-point overflow:** mathematical value exceeds finite format range, leading to infinity or error depending on context.
+- **Underflow:** magnitude is too small for the normal range, becoming subnormal or rounding to 0.
+- **Loss of significant digits:** the number stays finite yet fails to retain all details after operations.
 
-Đây là ba hiện tượng liên quan nhưng khác nhau. Dữ liệu vẫn mang kiểu `float` **không bảo đảm** mọi phép toán đã giữ được độ chính xác cần thiết.
+These are three related yet distinct phenomena. Data still having type `float` **does not guarantee** operations kept needed precision.
 
-## 7. Phân loại sai số và sự khuếch đại sai số
+## 7. Error Classification and Error Amplification
 
-Có thể phân biệt:
+We can distinguish:
 
-1. **Sai số đầu vào/đo lường:** giá trị gốc đã không hoàn toàn chính xác, ví dụ cảm biến nhiệt độ có sai lệch hiệu chuẩn.
-2. **Sai số biểu diễn:** chuyển số thập phân hoặc số thực lý tưởng vào kiểu số hữu hạn.
-3. **Sai số làm tròn phép toán:** phép cộng, nhân, chia hoặc căn tạo kết quả không biểu diễn chính xác nên phải làm tròn.
-4. **Sai số thuật toán:** cách biến đổi biểu thức làm sai số nhỏ bị khuếch đại hoặc tích lũy.
-5. **Sai số mô hình:** công thức giải bài toán không mô tả đúng hiện tượng hay quy tắc nghiệp vụ.
+1. **Input / measurement error:** original values are already slightly imprecise, e.g., temperature sensor calibration offset.
+2. **Representation error:** converting decimal or ideal real numbers into finite numeric types.
+3. **Operation rounding error:** addition, multiplication, division, or roots produce unrepresentable results requiring rounding.
+4. **Algorithmic error:** expression formulation amplifies or accumulates small errors.
+5. **Model error:** the formula solving the problem misdescribes the phenomenon or business rule.
 
-Việc tăng số bit chỉ giải quyết được **một phần** những vấn đề này. Nếu mô hình tính sai thuế hoặc cảm biến sai lệch lớn, dùng `float128` (khi môi trường có hỗ trợ) không tự chữa được lỗi nghiệp vụ.
+Adding more bits solves only **part** of these issues. If a tax model is wrong or a sensor has large bias, using `float128` (where supported) cannot fix business logic errors.
 
-### Sai số tuyệt đối và tương đối
+### Absolute and Relative Error
 
-Với kết quả tham chiếu \(x\) và kết quả tính được \(\hat x\):
+Given reference value \(x\) and computed value \(\hat x\):
 
 \[
 E_{\text{abs}}=|\hat x-x|.
 \]
 
-Khi \(x\ne0\), sai số tương đối là:
+When \(x\ne0\), relative error is:
 
 \[
 E_{\text{rel}}=\frac{|\hat x-x|}{|x|}.
 \]
 
-Ví dụ, với kết quả thực 1000 và giá trị tính 999,99:
+For example, with true value 1000 and computed value 999.99:
 
 \[
-E_{\text{abs}}=0{,}01,\qquad E_{\text{rel}}=10^{-5}.
+E_{\text{abs}}=0.01,\qquad E_{\text{rel}}=10^{-5}.
 \]
 
-Cùng sai số tuyệt đối 0,01 sẽ rất lớn nếu kết quả thực chỉ là 0,001. Khi \(x=0\), công thức sai số tương đối trên không xác định; phải xét sai số tuyệt đối hoặc tiêu chí thích hợp khác.
+The same absolute error 0.01 would be huge if the true value were 0.001. When \(x=0\), relative error above is undefined; use absolute error or another suitable criterion.
 
-### Sai số của phép toán và độ nhạy của bài toán
+### Operation Error and Problem Sensitivity
 
-Một bài toán **nhạy với nhiễu (ill-conditioned)** có thể khuếch đại thay đổi nhỏ của đầu vào thành thay đổi lớn của kết quả. Trong khi đó, một thuật toán có thể **không ổn định số** dù bản thân bài toán không quá nhạy, vì cách thực hiện làm mất chữ số có nghĩa.
+An **ill-conditioned** problem amplifies small input changes into large output changes. Meanwhile, an algorithm can be **numerically unstable** even when the problem itself is not overly sensitive, because its steps lose significant digits.
 
-Hai khái niệm cần phân biệt:
+Two concepts to distinguish:
 
-- **Conditioning:** mức độ lời giải toán học nhạy với thay đổi nhỏ ở đầu vào.
-- **Numerical stability:** mức độ thuật toán kiểm soát sai số khi tính với số hữu hạn.
+- **Conditioning:** sensitivity of the mathematical solution to small input perturbations.
+- **Numerical stability:** how well an algorithm controls error when computing with finite numbers.
 
-Không thể chỉ dùng nhiều bit hơn để giải quyết mọi bài toán vốn nhạy với dữ liệu; đôi khi cần thay đổi cách mô hình hóa, thang đo, thuật toán hoặc yêu cầu độ chính xác.
+More bits alone cannot fix every data-sensitive problem; sometimes we must change modeling, scaling, algorithms, or precision requirements.
 
-## 8. Mất chữ số có nghĩa khi trừ hai số gần nhau
+## 8. Loss of Significant Digits When Subtracting Nearly Equal Numbers
 
-**Catastrophic cancellation** là hiện tượng phép trừ hai giá trị gần bằng nhau làm mất nhiều chữ số có nghĩa, khiến sai số đã có trong từng toán hạng trở nên lớn so với kết quả nhỏ cần tìm.
+**Catastrophic cancellation** occurs when subtracting two nearly equal values wipes out many leading significant digits, making pre-existing operand errors large relative to the small sought difference.
 
-Xét:
+Consider:
 
 \[
 f(x)=\sqrt{x^2+1}-x,\qquad x>0.
 \]
 
-Với \(x\) lớn, \(\sqrt{x^2+1}\) rất gần \(x\). Nếu tính trực tiếp bằng binary64, hai số có thể bị làm tròn thành cùng một giá trị rồi phép trừ trả **0**, dù đáp án toán học dương.
+For large \(x\), \(\sqrt{x^2+1}\) is very close to \(x\). Computed directly in binary64, both numbers can round to the exact same value so subtraction returns **0**, even though the mathematical answer is positive.
 
-Ta có thể nhân tử và mẫu với liên hợp:
+We can multiply numerator and denominator by the conjugate:
 
 \[
 \begin{aligned}
@@ -339,7 +339,7 @@ f(x)&=\frac{(\sqrt{x^2+1}-x)(\sqrt{x^2+1}+x)}
 \end{aligned}
 \]
 
-Hai biểu thức **tương đương về toán học** với \(x>0\), nhưng có thể rất khác về độ ổn định số khi triển khai.
+The two expressions are **mathematically equivalent** for \(x>0\), yet can differ dramatically in numerical stability when implemented.
 
 ```python
 import math
@@ -348,85 +348,85 @@ x = 1e8
 direct = math.sqrt(x * x + 1.0) - x
 stable = 1.0 / (math.hypot(x, 1.0) + x)
 
-print(direct)   # Có thể bằng 0.0
-print(stable)   # Xấp xỉ 5e-9
+print(direct)   # May equal 0.0
+print(stable)   # Approximately 5e-9
 ```
 
-`math.hypot(x, 1.0)` được dùng để tính độ dài tương ứng theo cách giảm nguy cơ tràn/hụt dải khi lấy tổng bình phương. Biến đổi liên hợp làm tránh phép **trừ hai số gần bằng nhau**. Với những miền đầu vào khác, vẫn phải xét tràn, cực trị và giả định cụ thể trước khi tuyên bố một công thức ổn định hơn trong mọi trường hợp.
+`math.hypot(x, 1.0)` computes the corresponding length in a way that reduces overflow/underflow risk when summing squares. The conjugate rewrite avoids **subtracting two nearly equal numbers**. For other input domains, overflow, extrema, and specific assumptions must still be checked before claiming a formula is universally more stable.
 
-### Một sai lầm thường gặp
+### A Common Mistake
 
-Thay công thức bằng một công thức nhìn có vẻ “gọn hơn” chưa chắc làm chương trình chạy chính xác hơn. **Phép biến đổi đại số bảo toàn giá trị thực**, nhưng không tự bảo toàn đường đi sai số trên biểu diễn hữu hạn.
+Replacing a formula with one that looks “cleaner” does not necessarily make the program more accurate. **Algebraic transformations preserve exact real values**, yet do not automatically preserve error propagation on finite representations.
 
-Khi kết quả mong đợi rất nhỏ so với các số trung gian, hãy kiểm tra nguy cơ **trừ các giá trị gần bằng nhau** hoặc làm tròn mất chi tiết trước khi tiếp tục phép tính.
+When the expected result is much smaller than intermediate numbers, check for **subtracting nearly equal values** or rounding away details before continuing operations.
 
-## 9. Làm tròn phải có quy tắc và thời điểm rõ ràng
+## 9. Rounding Must Have Clear Rules and Timing
 
-Khi một số có nhiều chữ số hơn độ chính xác đích, ta phải **làm tròn (rounding)** hoặc cắt bớt thông tin. Những quy tắc thường gặp:
+When a number has more digits than target precision, we must **round** or truncate information. Common rules:
 
-| Quy tắc | Ý tưởng | Trường hợp ví dụ |
+| Rule | Idea | Examples |
 | --- | --- | --- |
-| **Cắt về 0 (truncate toward zero)** | Bỏ phần phân số theo hướng 0 | 2,9 → 2; −2,9 → −2 |
-| **Lấy sàn (floor)** | Số nguyên lớn nhất không vượt giá trị gốc | 2,9 → 2; −2,1 → −3 |
-| **Lấy trần (ceiling)** | Số nguyên nhỏ nhất không nhỏ hơn giá trị gốc | 2,1 → 3; −2,9 → −2 |
-| **Gần nhất, hòa chọn số chẵn (half-even)** | Khi nằm đúng giữa hai mức, chọn mức có chữ số cuối giữ lại chẵn | 2,5 → 2; 3,5 → 4 khi làm tròn số nguyên |
-| **Gần nhất, hòa ra xa 0 (half-away-from-zero)** | Khi đúng giữa, chọn mức có độ lớn lớn hơn | 2,5 → 3; −2,5 → −3 |
-| **Gần nhất, hòa hướng \(+\infty\)** | Khi đúng giữa, chọn mức lớn hơn về trị số | 2,5 → 3; −2,5 → −2 |
+| **Truncate toward zero** | Drop fractional part toward 0 | 2.9 → 2; −2.9 → −2 |
+| **Floor** | Greatest integer not exceeding original | 2.9 → 2; −2.1 → −3 |
+| **Ceiling** | Smallest integer not less than original | 2.1 → 3; −2.9 → −2 |
+| **Half to even** | At exact midpoint, pick level with even last kept digit | 2.5 → 2; 3.5 → 4 when rounding to integer |
+| **Half away from zero** | At exact midpoint, pick level with larger magnitude | 2.5 → 3; −2.5 → −3 |
+| **Half toward \(+\infty\)** | At exact midpoint, pick algebraically larger level | 2.5 → 3; −2.5 → −2 |
 
-Các chế độ có thể mang tên khác nhau giữa ngôn ngữ, thư viện và tiêu chuẩn nghiệp vụ. Ví dụ, “ROUND_HALF_UP” trong thư viện `decimal` của Python khi số chính xác bằng nửa bước sẽ làm tròn **ra xa 0** theo quy tắc của thư viện, không nên suy ra cách xử lý mọi số âm từ cụm “up” theo ngôn ngữ tự nhiên.
+Mode names can vary across languages, libraries, and business standards. For example, “ROUND_HALF_UP” in Python's `decimal` module rounds exact halfway values **away from 0** per the library's rule; do not infer negative-number behavior from the English word “up”.
 
-### Vì sao quy tắc “.5 thì làm tròn lên” chưa đủ?
+### Why “.5 Rounds Up” Is Insufficient
 
-Với số âm, “lên” có thể hiểu là **tiến về dương vô cực** hoặc **ra xa số 0**. Hai cách cho kết quả khác với −2,5. Ngoài ra, dữ liệu đang lưu bằng binary64 có thể **không bằng đúng số thập phân ghi trên màn hình**, nên không thực sự nằm tại điểm hòa.
+For negative numbers, “up” can mean **toward positive infinity** or **away from 0**. The two give different answers for −2.5. Moreover, data stored in binary64 may **not equal the exact decimal printed on screen**, so it may not truly sit at the midpoint.
 
 ```python
-print(round(2.5))       # 2 trong Python: hòa chọn số chẵn
+print(round(2.5))       # 2 in Python: half to even
 print(round(3.5))       # 4
-print(round(2.675, 2))  # Thường là 2.67 do biểu diễn nhị phân
+print(round(2.675, 2))  # Often 2.67 due to binary representation
 ```
 
-Không thể suy ra rằng mọi phần mềm đều làm tròn giống Python. API tài chính, hệ thống phân tích dữ liệu và ngôn ngữ SQL có thể dùng quy tắc riêng.
+Do not assume every system rounds like Python. Financial APIs, analytics systems, and SQL engines can use their own rules.
 
-### Làm tròn sớm và làm tròn muộn có thể khác kết quả
+### Early Rounding vs. Late Rounding Can Differ
 
-Giả sử ba khoản thuế chính xác đều bằng **0,005 đồng theo một đơn vị tiền giả định có hai chữ số thập phân đích**, và ta dùng làm tròn **half-up** tới 0,01:
+Suppose three exact taxes each equal **0.005 units in a hypothetical currency targeting two decimal places**, and we use **half-up** rounding to 0.01:
 
-- **Làm tròn từng dòng:** 0,005 → 0,01; ba dòng thành 0,03.
-- **Cộng trước rồi làm tròn:** 0,005 × 3 = 0,015; làm tròn một lần thành 0,02.
+- **Round per line:** 0.005 → 0.01; three lines total 0.03.
+- **Sum first then round:** 0.005 × 3 = 0.015; rounded once becomes 0.02.
 
-Hai kết quả khác nhau dù cùng một quy tắc làm tròn. Ví dụ này nhằm minh họa sự khác biệt giữa **thời điểm làm tròn**, không đưa ra quy tắc thuế hoặc kế toán áp dụng cho một quốc gia cụ thể.
+Two different results despite the exact same rounding rule. This example illustrates the difference in **rounding timing**, not a tax or accounting law for a specific country.
 
-Vì vậy, hợp đồng tính toán phải nêu rõ:
+Therefore, a computation contract must state clearly:
 
-1. **Đơn vị và số chữ số thập phân được giữ**.
-2. **Chế độ làm tròn** khi đúng ở điểm hòa.
-3. **Bước nào làm tròn**: từng mục, từng nhóm hay tổng cuối.
-4. **Cách xử lý số âm**, hoàn tiền, khoản điều chỉnh.
-5. **Yêu cầu đối soát**: tổng các dòng sau làm tròn có bắt buộc bằng số tổng hay không.
+1. **Units and number of decimal places kept**.
+2. **Rounding mode** at exact midpoints.
+3. **Which step rounds**: per item, per group, or final total.
+4. **Handling negative numbers**, refunds, adjustments.
+5. **Reconciliation requirements**: must the sum of rounded lines equal the rounded grand total?
 
-## 10. Tính tiền: số nguyên đơn vị nhỏ nhất hay số thập phân?
+## 10. Money Calculations: Minor-Unit Integers or Decimals?
 
-Tiền tệ là ví dụ điển hình cần **sự chính xác theo quy tắc nghiệp vụ**, không thể chấp nhận sai lệch mơ hồ do biểu diễn nhị phân.
+Currency is a prime example needing **exactness per business rules**, where ambiguous binary-representation drift is unacceptable.
 
-### Cách A — số nguyên ở đơn vị tiền nhỏ nhất
+### Approach A — Integers in Minor Currency Units
 
-Khi nghiệp vụ quy định giá trị chỉ có hai chữ số thập phân, có thể lưu **số nguyên của đơn vị 1/100** thay vì số thực. Ví dụ 12,34 đơn vị tiền được lưu là 1234 “đơn vị nhỏ”.
+When business rules fix values to two decimal places, store **integers of 1/100 units** instead of floats. E.g., 12.34 currency units are stored as 1234 “minor units”.
 
 ```python
 def total_minor_units(unit_price_minor: int, quantity: int) -> int:
     if unit_price_minor < 0 or quantity < 0:
-        raise ValueError("Giá và số lượng không được âm")
+        raise ValueError("Price and quantity must not be negative")
     return unit_price_minor * quantity
 
 
-print(total_minor_units(1234, 3))  # 3702 đơn vị nhỏ = 37,02 đơn vị lớn
+print(total_minor_units(1234, 3))  # 3702 minor units = 37.02 major units
 ```
 
-Ưu điểm: cộng/trừ và kiểm tra bằng nhau trên các giá trị nguyên **chính xác** nếu không tràn kiểu và nếu mọi thành phần cùng đơn vị. Hạn chế: phép chia, phần trăm thuế hoặc tỷ giá có thể tạo ra **phần nhỏ hơn đơn vị đang lưu**, nên vẫn phải có quy tắc làm tròn. Ngoài ra, số chữ số phụ thuộc đồng tiền và hợp đồng sản phẩm; không được tự mặc định mọi loại tiền có đúng hai chữ số thập phân.
+Pros: addition/subtraction and equality checks on integers are **exact** assuming no overflow and uniform units. Cons: division, tax percentages, or exchange rates can create **fractions smaller than the stored unit**, still requiring rounding rules. Also, decimal places vary by currency and product contract; never assume all currencies have two decimal places.
 
-### Cách B — số thập phân với ngữ nghĩa xác định
+### Approach B — Decimals with Defined Semantics
 
-Python có lớp `Decimal` biểu diễn các số thập phân theo hệ cơ số 10, phù hợp khi cần giữ chính xác những giá trị đầu vào như `"0.1"` và điều khiển việc làm tròn:
+Python's `Decimal` class represents base-10 numbers, fitting when exact input values like `"0.1"` and controlled rounding are needed:
 
 ```python
 from decimal import Decimal, ROUND_HALF_UP, ROUND_HALF_EVEN
@@ -441,18 +441,18 @@ amount = Decimal("0.1") + Decimal("0.2")
 print(amount == Decimal("0.3"))  # True
 ```
 
-**Nên tạo `Decimal` từ chuỗi thập phân hoặc dữ liệu nguồn đã có ngữ nghĩa thập phân**, không tạo từ `float` rồi mặc định mất mát trước đó đã được khôi phục:
+**Construct `Decimal` from decimal strings or decimal-semantic sources**, not from `float` while assuming prior binary loss was recovered:
 
 ```python
-print(Decimal("0.1"))  # Chính xác là 0.1 trong biểu diễn thập phân
-print(Decimal(0.1))    # Mang giá trị xấp xỉ binary64 của 0.1
+print(Decimal("0.1"))  # Exact 0.1 in decimal representation
+print(Decimal(0.1))    # Carries the binary64 approximation of 0.1
 ```
 
-`Decimal` cũng chịu **ngữ cảnh độ chính xác và quy tắc làm tròn** của các phép toán, không biến mọi phép chia thành số thập phân hữu hạn chính xác. Ví dụ \(1/3\) vẫn cần độ chính xác hữu hạn để biểu diễn thập phân.
+`Decimal` also obeys **precision context and rounding rules** of its operations; it does not turn every division into an exact terminating decimal. For example, \(1/3\) still needs finite precision to represent in decimal.
 
-### Cách C — phân số chính xác khi phù hợp
+### Approach C — Exact Fractions Where Appropriate
 
-Với tỉ lệ hoặc hệ số toán học hữu tỉ, có thể dùng cặp tử/mẫu hoặc lớp `Fraction` để giữ giá trị chính xác:
+For exact ratios or rational coefficients, use numerator/denominator pairs or `Fraction` to preserve exact values:
 
 ```python
 from fractions import Fraction
@@ -462,89 +462,89 @@ value = ratio * 6
 print(value)  # 2
 ```
 
-Nhưng tử số, mẫu số có thể tăng rất lớn và chi phí thao tác không hằng số; khi xuất ra giao diện hoặc chuyển sang đơn vị tiền, vẫn cần quy tắc làm tròn.
+Yet numerators and denominators can grow huge and operation cost is not constant; when rendering to UI or converting to currency units, rounding rules are still needed.
 
-**Nguyên tắc thiết kế:** không có kiểu số nào luôn tối ưu. Số nguyên theo đơn vị nhỏ giúp đúng và đơn giản khi đơn vị cố định; `Decimal` hỗ trợ ngữ nghĩa thập phân và làm tròn rõ ràng; `Fraction` phù hợp tính toán hữu tỉ chính xác; `float` phù hợp nhiều phép tính khoa học và thống kê có dung sai.
+**Design principle:** no single numeric type is universally optimal. Minor-unit integers are right and simple for fixed units; `Decimal` supports clear base-10 semantics and rounding; `Fraction` suits exact rational math; `float` fits many scientific and statistical calculations with tolerances.
 
-## 11. Sai số tích lũy khi tính tổng nhiều số thực
+## 11. Accumulated Error When Summing Many Floats
 
-Một phép cộng số thực đã có thể làm tròn. Khi cộng **rất nhiều** giá trị, sai số có thể tích lũy hoặc bị khuếch đại bởi thứ tự phép cộng.
+A single float addition can round. When summing **very many** values, rounding error can accumulate or amplify depending on summation order.
 
-Xét ba giá trị:
+Consider three values:
 
 \[
 10^{16},\quad1,\quad-10^{16}.
 \]
 
-Tổng toán học chính xác là **1**. Nhưng cộng từ trái sang phải trong binary64 có thể xảy ra:
+Exact mathematical sum is **1**. Yet summing left to right in binary64 can yield:
 
 \[
 \operatorname{fl}(10^{16}+1)=10^{16},
 \]
 
-sau đó:
+then:
 
 \[
 \operatorname{fl}(10^{16}-10^{16})=0.
 \]
 
-Kết quả thành **0**, không phải 1.
+Result becomes **0**, not 1.
 
 ```python
 import math
 
 values = [1e16, 1.0, -1e16]
-print(sum(values))        # 0.0 với binary64 thông dụng
+print(sum(values))        # 0.0 in common binary64
 print(math.fsum(values))  # 1.0
 ```
 
-`math.fsum` sử dụng một phương pháp cộng tổng có độ chính xác cao hơn so với phép cộng tuần tự thông thường; nó thường cho kết quả gần tổng toán học hơn. Nhưng không nên nhầm nó với **số học chính xác tùy ý** đối với mọi kiểu dữ liệu và mọi giới hạn dải biểu diễn.
+`math.fsum` uses a higher-precision summation method than ordinary sequential addition; it typically gives results much closer to the mathematical sum. Yet do not mistake it for **arbitrary-precision arithmetic** across all data types and range limits.
 
-### Những cách giảm sai số khi tổng hợp
+### Ways to Reduce Error During Aggregation
 
-- **Cộng bù (compensated summation):** các phương pháp như Kahan hoặc Neumaier dùng biến phụ để bù phần nhỏ bị mất khi làm tròn.
-- **Cộng theo nhóm/đôi (pairwise summation):** giảm chiều dài chuỗi cộng lệch quy mô, thường có kết quả tốt hơn trong nhiều trường hợp.
-- **Sắp xếp hoặc nhóm theo độ lớn:** đôi khi giúp giảm mất mát, nhưng tác dụng phụ thuộc dữ liệu, dấu và thuật toán; không có thứ tự đơn giản luôn tối ưu.
-- **Sử dụng kiểu số phù hợp:** cộng chính xác bằng số nguyên hoặc số thập phân có đủ độ chính xác nếu nghiệp vụ yêu cầu.
-- **Theo dõi quy mô dữ liệu:** số phần tử, giá trị cực đại và số bit cần thiết cho tổng.
+- **Compensated summation:** methods like Kahan or Neumaier maintain an auxiliary variable compensating for small lost rounding terms.
+- **Pairwise summation:** shortens scale-mismatched addition chains, often giving better accuracy.
+- **Sorting or grouping by magnitude:** sometimes reduces loss, though effect depends on data, signs, and algorithm; no single simple order is always optimal.
+- **Using suitable numeric types:** exact summation with integers or sufficiently precise decimals if business rules demand it.
+- **Monitoring data scale:** item count, extreme values, and bits required for the total.
 
-### Không được giả định phép cộng dấu phẩy động có tính kết hợp
+### Never Assume Floating-Point Addition Is Associative
 
-Trong số học thực:
+In real arithmetic:
 
 \[
 (a+b)+c=a+(b+c).
 \]
 
-Nhưng với số thực máy:
+Yet with machine floats:
 
 \[
 \operatorname{fl}(\operatorname{fl}(a+b)+c)
 \]
 
-không nhất thiết bằng:
+does not necessarily equal:
 
 \[
 \operatorname{fl}(a+\operatorname{fl}(b+c)).
 \]
 
-Điều này ảnh hưởng **phép tổng hợp song song**, nơi thứ tự các bước cộng có thể thay đổi theo cách chia dữ liệu hoặc thời điểm các tác vụ hoàn thành. Hai lần tính có thể khác ở vài bit cuối dù dùng cùng đầu vào. Nếu ứng dụng yêu cầu **tái lập chính xác từng bit**, cần quy định thứ tự gom nhóm, thuật toán và môi trường thực thi rõ ràng.
+This affects **parallel aggregation**, where addition order can shift with data partitioning or task completion timing. Two runs can differ in the last few bits even on identical inputs. If an application demands **bit-exact reproducibility**, specify grouping order, algorithm, and execution environment explicitly.
 
-## 12. So sánh số thực bằng dung sai thay vì bằng tuyệt đối
+## 12. Comparing Reals with Tolerance Instead of Exact Equality
 
-Với số thực nhị phân, kiểm tra `x == y` có thể không phù hợp khi `x` và `y` được tính qua những chuỗi phép toán khác nhau. Tuy vậy, **không phải lúc nào cũng nên thay mọi phép so sánh bằng dung sai**.
+For binary floats, `x == y` may be unsuitable when `x` and `y` were computed via different operation sequences. Even so, **not every comparison should be replaced with a tolerance**.
 
-Ví dụ, kiểm tra một giá trị tính toán gần `0.3`:
+For example, checking a computed value near `0.3`:
 
 ```python
 import math
 
 x = 0.1 + 0.2
 print(x == 0.3)                 # False
-print(math.isclose(x, 0.3))     # True với dung sai mặc định của Python
+print(math.isclose(x, 0.3))     # True under Python's default tolerances
 ```
 
-Một tiêu chí phổ biến dùng cả dung sai tương đối và tuyệt đối:
+A common criterion uses both relative and absolute tolerances:
 
 \[
 |a-b|\le\max\left(
@@ -553,105 +553,105 @@ Một tiêu chí phổ biến dùng cả dung sai tương đối và tuyệt đ�
 \right).
 \]
 
-Trong Python, `math.isclose(a, b, rel_tol=..., abs_tol=...)` sử dụng dạng tiêu chí này đối với số hữu hạn, với các quy tắc riêng cho vô cực và NaN.
+In Python, `math.isclose(a, b, rel_tol=..., abs_tol=...)` uses this form for finite numbers, with separate rules for infinity and NaN.
 
-### Vì sao cần cả hai loại dung sai?
+### Why Are Both Tolerances Needed?
 
-- **Dung sai tương đối** phù hợp khi sai số được phép tăng theo độ lớn của kết quả.
-- **Dung sai tuyệt đối** quan trọng khi kết quả gần 0, vì sai số tương đối tại 0 không xác định.
+- **Relative tolerance** fits when allowed error scales with result magnitude.
+- **Absolute tolerance** matters when results are near 0, because relative error at 0 is undefined.
 
-Ví dụ, nếu một cảm biến có độ chính xác được đặc tả là khoảng ±0,01 đơn vị đo, ta có thể cần `abs_tol=0.01` cho một kiểm tra tương ứng, sau khi làm rõ đây là giới hạn nào và mức tin cậy ra sao. Không nên sao chép `1e-9` hoặc một giá trị bất kỳ vào mọi lĩnh vực.
+For instance, if a sensor's specified accuracy is roughly ±0.01 measurement units, we might need `abs_tol=0.01` for a corresponding check, after clarifying what bound and confidence level that represents. Never copy `1e-9` or an arbitrary constant into every domain.
 
-### Khi nào so sánh chính xác là cần thiết?
+### When Is Exact Equality Necessary?
 
-Với:
+For:
 
-- số lượng phần tử;
-- mã định danh;
-- số tiền ở đơn vị nhỏ được lưu bằng số nguyên;
-- giá trị Boolean;
-- các trạng thái rời rạc theo đặc tả,
+- element counts;
+- identifiers;
+- integer-stored minor-unit money;
+- Boolean values;
+- discrete states per specification,
 
-phép bằng chính xác thường **đúng và cần thiết**. Nếu dùng dung sai cho chỉ số hoặc số dư nguyên, chương trình có thể chấp nhận kết quả **sai một đơn vị**.
+exact equality is generally **right and necessary**. Using tolerance for indices or integer balances could accept results **off by one unit**.
 
-### Dung sai không tự khắc phục lỗi thuật toán
+### Tolerance Does Not Fix Algorithmic Bugs
 
-Nếu kết quả đúng là 100 nhưng chương trình trả 90, tăng `abs_tol` lên 10 chỉ làm bài kiểm thử qua, chứ không sửa lỗi. Dung sai phải được chọn theo **độ nhạy, sai số đầu vào, đặc tả và mục tiêu sử dụng**, không phải theo mức thuận tiện để các bài test đều thành công.
+If the right answer is 100 yet the program returns 90, raising `abs_tol` to 10 only makes the test pass without fixing the bug. Tolerances must reflect **sensitivity, input error, specifications, and usage goals**, not convenience for getting tests green.
 
-## 13. Phép biến đổi đại số và độ ổn định của thuật toán
+## 13. Algebraic Transformations and Algorithm Stability
 
-Trong toán học, hai công thức tương đương có thể cho cùng đáp án. Nhưng khi tính trên máy, chúng có thể khác **độ nhạy với sai số trung gian**.
+In mathematics, two equivalent formulas give the exact same answer. When computed on machines, they can differ in **sensitivity to intermediate errors**.
 
-### Ví dụ: nghiệm của phương trình bậc hai
+### Example: Roots of a Quadratic Equation
 
-Với:
+For:
 
 \[
 ax^2+bx+c=0,\qquad a\ne0,
 \]
 
-biệt thức:
+discriminant:
 
 \[
 D=b^2-4ac.
 \]
 
-Khi \(D\ge0\), công thức nghiệm thực thông thường:
+When \(D\ge0\), the usual real-root formula:
 
 \[
 x_{1,2}=\frac{-b\pm\sqrt D}{2a}.
 \]
 
-Nếu `b` có độ lớn rất lớn, một trong các tử số `-b ± sqrt(D)` có thể là **hiệu của hai số gần bằng nhau**, gây mất chữ số có nghĩa. Một cách triển khai ổn định hơn trên nhiều trường hợp dùng:
+If `b` has huge magnitude, one numerator `-b ± sqrt(D)` can be the **difference of two nearly equal numbers**, losing significant digits. A more stable implementation across many cases uses:
 
 \[
 q=-\frac12\left(b+\operatorname{sign}(b)\sqrt D\right),
 \]
 
-với `sign(b)` chọn 1 khi `b>=0` và −1 khi `b<0`. Sau đó:
+with `sign(b)` chosen as 1 when `b>=0` and −1 when `b<0`. Then:
 
 \[
 x_1=\frac qa,\qquad x_2=\frac cq,
 \]
 
-trong trường hợp `q != 0`. Phép tính `x_2=c/q` dựa trên tích hai nghiệm bằng `c/a` theo hệ thức Viète.
+when `q != 0`. Computing `x_2=c/q` uses the product of roots equaling `c/a` by Vieta's formulas.
 
-Mục tiêu của công thức này là tránh trừ hai số gần nhau trong một nhánh. Nhưng nó vẫn cần xử lý **biệt thức âm, \(c=0\), \(q=0\), nguy cơ tràn \(b^2\) hoặc \(4ac\)** và các trường hợp cực trị. Một “công thức ổn định” **không đồng nghĩa** đã đủ là một thư viện giải phương trình robust cho mọi giá trị đầu vào.
+This formula aims to avoid subtracting two nearly equal numbers in one branch. Yet it still requires handling **negative discriminant, \(c=0\), \(q=0\), overflow risk in \(b^2\) or \(4ac\)**, and extreme cases. A “stable formula” **does not mean** it is a complete robust solver for every input.
 
-### Khi nào nên đổi cách giải?
+### When Should the Solution Method Change?
 
-Một số hướng thiết kế:
+Design directions include:
 
-1. **Biến đổi đại số** để tránh phép trừ hai số gần nhau.
-2. **Đổi thang đo (scaling)** khi giá trị trung gian quá lớn hoặc quá nhỏ.
-3. **Thay thứ tự phép tính** hoặc dùng tổng chính xác hơn.
-4. **Đổi loại số** sang số nguyên, thập phân hoặc số có độ chính xác cao hơn khi yêu cầu.
-5. **Chấp nhận kết quả xấp xỉ có dung sai**, nhưng phải định nghĩa rõ tiêu chí kiểm tra.
+1. **Algebraic rewriting** to avoid subtracting nearly equal numbers.
+2. **Scaling** when intermediate values grow too large or too small.
+3. **Reordering operations** or using more accurate summation.
+4. **Switching numeric types** to integers, decimals, or higher precision where required.
+5. **Accepting approximate results within tolerance**, with clearly defined check criteria.
 
-Việc thay đổi thuật toán phải dựa trên **phân tích lỗi có thể xuất hiện**, chứ không phải cứ dùng nhiều phép toán hơn thì kết quả tự chính xác hơn.
+Algorithm changes must rest on **analyzing likely errors**, not assuming more operations yield higher accuracy.
 
-## 14. Sai số số học trong cơ sở dữ liệu, mạng và hệ điều hành
+## 14. Arithmetic Errors Across Databases, Networks, and Operating Systems
 
-Độ đúng số học của một hàm có thể bị phá vỡ khi dữ liệu đi qua các **ranh giới kiểu và giao thức**.
+A function's arithmetic correctness can break when data crosses **type and protocol boundaries**.
 
-### 14.1. Cơ sở dữ liệu: kiểu số và tổng hợp
+### 14.1. Databases: Numeric Types and Aggregation
 
-Một hệ quản trị cơ sở dữ liệu thường cung cấp các kiểu như:
+A DBMS typically offers types such as:
 
-- kiểu nguyên với độ rộng giới hạn;
-- kiểu số thập phân chính xác có khai báo **precision/scale**;
-- kiểu số thực gần đúng;
-- các kiểu thời gian và khoảng thời gian.
+- fixed-width integers;
+- exact decimals with declared **precision/scale**;
+- approximate floating-point types;
+- date/time and interval types.
 
-Ví dụ, một cột `DECIMAL(12,2)` thường được hiểu là tối đa 12 chữ số thập phân tổng cộng, trong đó 2 chữ số sau dấu thập phân, nhưng **quy tắc làm tròn, kiểm tra tràn và trả lỗi** phụ thuộc hệ quản trị và cấu hình cụ thể.
+For example, `DECIMAL(12,2)` usually means up to 12 total decimal digits with 2 after the decimal point, yet **rounding rules, overflow checks, and error behavior** depend on the specific DBMS and configuration.
 
-Khi cộng dữ liệu bằng `SUM`, phải xem kiểu dữ liệu **của phép tổng hợp**, không chỉ kiểu của từng dòng. Một triệu dòng có số lượng nhỏ vẫn có thể tạo tổng lớn hơn kiểu chứa đầu vào. Nếu một cột giá được lưu dưới dạng gần đúng, phép cộng tổng có thể chịu sai số dấu phẩy động; nếu dùng số thập phân chính xác thì cần xét cách mở rộng precision/scale khi tổng hợp.
+When aggregating with `SUM`, check the **aggregate's result type**, not only per-row types. A million rows with small quantities can still exceed the input type's capacity. If a price column uses an approximate type, `SUM` suffers floating-point error; if using exact decimals, check how precision/scale expands on aggregation.
 
-**Không nên mặc định** kết quả từ `SUM(price)` ở cơ sở dữ liệu có cùng kiểu và quy tắc làm tròn như kết quả cộng từng giá trong ứng dụng. Muốn đối soát, phải thống nhất đơn vị, định dạng, giai đoạn làm tròn và kiểu nhận kết quả.
+**Do not assume** `SUM(price)` in the database has the exact same type and rounding rules as summing prices in application code. Reconciliation requires aligning units, formats, rounding stage, and target types.
 
-### 14.2. API và truyền JSON
+### 14.2. APIs and JSON Serialization
 
-Giả sử một dịch vụ gửi mã giao dịch số nguyên 64 bit bằng JSON:
+Suppose a service sends a 64-bit integer transaction ID in JSON:
 
 ```json
 {
@@ -660,9 +660,9 @@ Giả sử một dịch vụ gửi mã giao dịch số nguyên 64 bit bằng JS
 }
 ```
 
-Giá trị `9007199254740993` **lớn hơn số nguyên an toàn lớn nhất** của JavaScript `Number` là `9007199254740991`. Nếu khách JavaScript phân tích nó thành `Number`, nó có thể bị làm tròn thành **9007199254740992**, khiến mã giao dịch không còn chính xác.
+Value `9007199254740993` **exceeds the largest safe integer** of JavaScript `Number`, which is `9007199254740991`. If a JS client parses it as `Number`, it can round to **9007199254740992**, corrupting the transaction ID.
 
-Để bảo toàn định danh lớn qua nhiều nền tảng, một hợp đồng API có thể gửi mã dưới dạng **chuỗi ký tự thập phân** rồi kiểm tra/chuyển sang kiểu nguyên phù hợp ở nơi nhận:
+To preserve large identifiers across platforms, an API contract can transmit IDs as **decimal strings** and validate/parse them into appropriate integer types at the receiver:
 
 ```json
 {
@@ -671,53 +671,53 @@ Giá trị `9007199254740993` **lớn hơn số nguyên an toàn lớn nhất** 
 }
 ```
 
-Đây là một lựa chọn thiết kế giao thức, không phải quy tắc rằng mọi số lớn trong JSON đều phải là chuỗi. Điều quan trọng là **cả người gửi và người nhận cùng cam kết ngữ nghĩa và miền giá trị**.
+This is a protocol design choice, not a rule that all large JSON numbers must be strings. What matters is that **both sender and receiver commit to the same semantics and value domain**.
 
-### 14.3. Thời gian và dấu thời gian
+### 14.3. Time and Timestamps
 
-Một mốc thời gian rất lớn được lưu bằng số thực rồi cộng thêm lượng thời gian cực nhỏ có thể làm mất phần tăng vì **độ phân giải của số thực giảm ở trị tuyệt đối lớn**. Khi cần tính khoảng thời gian chính xác theo microsecond hoặc nanosecond, hệ thống có thể dùng:
+A large timestamp stored as a float with a tiny increment added can lose the increment because **float resolution coarsens at large magnitudes**. When microsecond or nanosecond precision is needed, systems may use:
 
-- số nguyên đếm đơn vị thời gian từ một mốc rõ ràng;
-- cặp giây và phần nhỏ;
-- kiểu thời gian chuyên dụng được xác định trong thư viện.
+- integer counts of time units from a clear epoch;
+- pairs of seconds and fractional parts;
+- dedicated time types defined in libraries.
 
-Nhưng số nguyên đếm nanosecond cũng có giới hạn dải thời gian và có thể tràn; phải xác định **epoch, đơn vị, phạm vi và cách chuyển đổi**.
+Yet nanosecond integer counters also have bounded time spans and can overflow; define **epoch, units, range, and conversions** explicitly.
 
-### 14.4. Thứ tự thực thi và tính tái lập
+### 14.4. Execution Order and Reproducibility
 
-Hệ điều hành và môi trường song song có thể làm các tác vụ hoàn thành theo thứ tự khác nhau. Nếu mỗi tác vụ đóng góp một số thực vào tổng, **thứ tự gộp kết quả** có thể làm khác những bit cuối của tổng.
+OS scheduling and parallel environments can finish tasks in varying orders. If each task contributes a float to a sum, **aggregation order** can alter the last bits of the sum.
 
-Các môi trường cũng có thể sử dụng những chế độ làm tròn, phép nhân-cộng hợp nhất (FMA) hoặc thư viện toán học khác nhau. Nếu hệ thống cần tái lập chính xác từng bit (ví dụ đối chiếu mô phỏng, kiểm toán quy trình tính), phải xác định rõ:
+Environments may also use different rounding modes, fused multiply-add (FMA), or math libraries. If bit-exact reproducibility is required (e.g., simulation matching, calculation audits), specify:
 
-1. Kiểu và định dạng số.
-2. Cách ghép thứ tự các phép toán.
-3. Chế độ làm tròn.
-4. Phiên bản/môi trường thư viện và những tối ưu hóa có thể thay đổi phép tính.
+1. Numeric types and formats.
+2. Operation grouping order.
+3. Rounding mode.
+4. Library version/environment and optimizations that can alter arithmetic.
 
-Không phải mọi chương trình đều cần mức kiểm soát này. Với phân tích thống kê cho phép sai số, **kiểm tra tính tương đương theo dung sai** có thể phù hợp hơn yêu cầu từng bit trùng nhau.
+Not every program needs this level of control. For statistical analyses permitting tolerance, **tolerance-based equivalence checks** may be more appropriate than bit-for-bit matching.
 
-## 15. Đặc tả và kiểm thử độ đúng số học
+## 15. Specifying and Testing Arithmetic Correctness
 
-Một đặc tả tốt không chỉ ghi công thức toán học mà còn ghi **miền biểu diễn và hợp đồng lỗi**.
+A good specification states not only mathematical formulas, but also **representation domains and error contracts**.
 
-### Ví dụ hợp đồng: tính tổng tiền theo đơn vị nguyên
+### Contract Example: Summing Money in Integer Units
 
-Giả sử cần tính tổng \(n\) khoản tiền `amounts`, từng khoản là số nguyên không âm, kết quả phải nằm trong kiểu có dấu 64 bit:
+Suppose we need the sum of \(n\) amounts `amounts`, each a non-negative integer, with result fitting in signed 64-bit integer:
 
-**Tiền điều kiện:**
+**Precondition:**
 
 \[
 \forall a_i\in amounts:\quad 0\le a_i\le 2^{63}-1.
 \]
 
-**Hậu điều kiện trên nhánh thành công:**
+**Postcondition on success branch:**
 
 \[
 \text{result}=\sum_{i=1}^{n}a_i,\qquad
 0\le\text{result}\le2^{63}-1.
 \]
 
-**Nhánh thất bại:** nếu tổng toán học vượt cận trên, trả lỗi tràn **trước khi lưu giá trị sai**. Không thay đổi đầu vào.
+**Failure branch:** if the mathematical sum exceeds the upper bound, return an overflow error **before storing a wrong value**. Do not mutate input.
 
 ```python
 INT64_MAX = (1 << 63) - 1
@@ -727,9 +727,9 @@ def sum_nonnegative_int64(amounts: list[int]) -> int:
     total = 0
     for amount in amounts:
         if type(amount) is not int or not (0 <= amount <= INT64_MAX):
-            raise ValueError("Khoản tiền không hợp lệ")
+            raise ValueError("Invalid amount")
         if total > INT64_MAX - amount:
-            raise OverflowError("Tổng vượt int64")
+            raise OverflowError("Sum exceeds int64")
         total += amount
     return total
 
@@ -738,167 +738,167 @@ print(sum_nonnegative_int64([]))              # 0
 print(sum_nonnegative_int64([100, 200, 300])) # 600
 ```
 
-**Bất biến vòng lặp:** sau khi đã xử lý \(k\) khoản, `total` bằng tổng toán học của đúng \(k\) khoản đầu và còn nằm trong \([0,INT64\_MAX]\). Mỗi lượt kiểm tra phép cộng trước khi thay đổi trạng thái, nên tính chất được duy trì.
+**Loop invariant:** after processing \(k\) amounts, `total` equals the mathematical sum of the first \(k\) amounts and remains within \([0,INT64\_MAX]\). Each iteration checks addition before mutating state, maintaining the property.
 
-Nếu phải **cập nhật cơ sở dữ liệu** sau mỗi khoản thay vì chỉ trả một giá trị trong bộ nhớ, hợp đồng còn cần quy định các tác dụng phụ khi gặp lỗi ở giữa. Chẳng hạn, nếu yêu cầu “hoặc lưu tất cả, hoặc không lưu gì”, phải xét cơ chế transaction.
+If the database must be **updated after each item** instead of only returning an in-memory value, the contract must also govern mid-execution error side effects. For example, an “all or nothing” requirement demands transaction mechanisms.
 
-### Ma trận kiểm thử các nhóm lỗi số học
+### Test Matrix for Arithmetic Bug Classes
 
-| Nhóm | Dữ liệu thử | Điều kỳ vọng |
+| Group | Test data | Expectation |
 | --- | --- | --- |
-| Biên số nguyên | `MAX`, `MAX+1`, `MIN`, `MIN-1` nếu biểu diễn được ở đầu vào | Không chuyển sai hoặc tràn âm thầm |
-| Cộng/nhân trung gian | Hai số gần `MAX` | Chặn tràn **trước** phép tính |
-| Rỗng và số 0 | Mảng rỗng, chia cho 0, nhân với 0 | Có quy tắc cơ sở/lỗi rõ ràng |
-| Số âm | Giá trị âm, `MIN`, cách làm tròn giá trị âm | Không suy diễn quy tắc của số dương |
-| Dấu phẩy động | `0.1+0.2`, `1e16+1` | Không dùng so sánh/kiểu sai |
-| Hủy chữ số có nghĩa | `sqrt(x²+1)-x` với `x` lớn | Nhận diện sai số quá lớn |
-| Tích lũy | `[1e16,1,-1e16]` | Kiểm tra tổng ổn định hoặc tham chiếu |
-| NaN / vô cực | Giá trị không hữu hạn | Từ chối hoặc định nghĩa chính sách xử lý |
-| Làm tròn tại điểm hòa | `2.665` khi làm tròn hai chữ số | Đúng chế độ và thời điểm làm tròn |
-| Giao thức | Số nguyên lớn hơn \(2^{53}-1\) đi qua JavaScript | Định danh không bị thay đổi |
+| Integer bounds | `MAX`, `MAX+1`, `MIN`, `MIN-1` if representable at input | No silent conversion or wraparound |
+| Intermediate add/mul | Two numbers near `MAX` | Catch overflow **before** operation |
+| Empty and zero | Empty array, divide by 0, multiply by 0 | Clear base/error rules |
+| Negatives | Negative values, `MIN`, rounding negative values | Do not extrapolate positive-number rules |
+| Floating-point | `0.1+0.2`, `1e16+1` | Avoid wrong comparison/type |
+| Cancellation | `sqrt(x²+1)-x` with large `x` | Detect excessive error |
+| Accumulation | `[1e16,1,-1e16]` | Check against stable sum or reference |
+| NaN / infinity | Non-finite values | Reject or follow defined handling policy |
+| Rounding ties | `2.665` rounded to two places | Right mode and timing |
+| Protocol | Integers larger than \(2^{53}-1\) passing through JS | Identifier remains unaltered |
 
-### Kiểm thử với lời giải tham chiếu
+### Testing Against Reference Solutions
 
-Khi kiểm tra thuật toán số, có thể dùng:
+When testing numerical algorithms, one can use:
 
-- **Số nguyên tùy ý** để tạo kết quả tham chiếu chính xác trước khi ép vào kiểu 32/64 bit.
-- **`Decimal` hoặc `Fraction`** từ dữ liệu chính xác để tính các trường hợp mà số thực nhị phân gây sai khác.
-- **Bài kiểm thử thuộc tính**: ví dụ một hàm cộng checked phải trả tổng toán học khi nằm trong miền, và phải báo lỗi khi vượt cận.
-- **Phản ví dụ thu nhỏ**: khi test thất bại với một bộ dữ liệu dài, giảm còn vài giá trị làm lộ nguyên nhân như `MAX+1` hoặc `[1e16,1,-1e16]`.
+- **Arbitrary-precision integers** to compute exact references before fitting into 32/64-bit types.
+- **`Decimal` or `Fraction`** from exact inputs for cases where binary floats diverge.
+- **Property-based tests**: e.g., a checked add function must return the mathematical sum when in range, and raise an error when out of range.
+- **Shrunk counterexamples**: when a large dataset fails, shrink to a few values exposing the cause like `MAX+1` or `[1e16,1,-1e16]`.
 
-Khi dùng tham chiếu, cũng phải kiểm tra **tính độc lập và độ tin cậy của oracle**. Nếu lời giải tham chiếu dùng cùng lỗi kiểu dữ liệu như mã đang kiểm thử, hai chương trình có thể đồng ý với một kết quả sai.
+When using references, also check **independence and trustworthiness of the oracle**. If the reference uses the exact same data-type bug as tested code, both may agree on a wrong result.
 
-### Kiểm chứng số học và điều kiện máy
+### Arithmetic Verification and Machine Conditions
 
-Bộ ba Hoare quen thuộc:
+The familiar Hoare triple:
 
 \[
 \{P\}\ C\ \{Q\}
 \]
 
-có ý nghĩa khi \(P\) và \(Q\) được diễn giải theo **mô hình thực thi đang dùng**. Ví dụ, chứng minh tổng số nguyên không âm tăng đơn điệu chỉ đúng khi phép cộng không quay vòng/tràn âm trong miền đang xét.
+has meaning when \(P\) and \(Q\) are interpreted under the **actual execution model**. For instance, proving non-negative integer sums increase monotonically holds only when addition neither wraps nor overflows negatively in the domain.
 
-Trong ngôn ngữ có tràn số nguyên signed không xác định, việc chứng minh dựa trên “sau khi tràn sẽ âm” không hợp lệ. Trong kiểu số thực, các biến đổi đại số như \( (a+b)+c=a+(b+c) \) có thể không được phép dùng như đẳng thức máy để thay đổi thứ tự tính nếu độ đúng yêu cầu kết quả từng bit.
+In languages with undefined signed overflow, proofs relying on “after overflow it becomes negative” are invalid. In floating-point types, algebraic identities like \( (a+b)+c=a+(b+c) \) cannot be used as machine identities to reorder calculations if correctness demands bit-exact results.
 
-**Điều kiện máy phải được đưa vào luận chứng tính đúng**, không chỉ vào phần tối ưu hiệu năng.
+**Machine conditions must enter correctness proofs**, not only performance optimization.
 
-## 16. Những ngộ nhận thường dẫn đến lỗi
+## 16. Misconceptions That Commonly Cause Bugs
 
-### Ngộ nhận 1: “Kiểu số có đủ bit cho đầu vào thì kết quả sẽ an toàn”
+### Misconception 1: “If inputs fit the numeric type, the result will be safe”
 
-Sai. Hai số đều nằm trong `int32` vẫn có thể cho tổng hoặc tích nằm ngoài `int32`. Phải xét **tất cả giá trị trung gian và đầu ra**, kể cả biểu thức tính chỉ số, số byte và tổng nhóm.
+False. Two values inside `int32` can yield a sum or product outside `int32`. Check **all intermediate and output values**, including index expressions, byte sizes, and group totals.
 
-### Ngộ nhận 2: “Tràn số nguyên sẽ luôn quay vòng”
+### Misconception 2: “Integer overflow always wraps around”
 
-Không đúng cho mọi ngôn ngữ. Java `int` có quy tắc quay vòng, số nguyên unsigned trong C/C++ có modulo, còn signed overflow thông thường trong C/C++ là undefined behavior. Kiểu Python `int` lại không có giới hạn cố định 32/64 bit như vậy.
+False across languages. Java `int` wraps, C/C++ unsigned integers use modulo, yet ordinary C/C++ signed overflow is undefined behavior. Python `int` lacks fixed 32/64-bit limits.
 
-### Ngộ nhận 3: “Số `double` có khoảng 15 chữ số, nên 0,1 được lưu chính xác”
+### Misconception 3: “`double` has ~15 digits, so 0.1 is stored accurately”
 
-Không phải mọi số thập phân ngắn đều là phân số nhị phân hữu hạn. `0.1` không biểu diễn chính xác bằng binary64; số chữ số có nghĩa là một **giới hạn độ chính xác**, không phải bảo đảm bảo toàn tất cả các phân số thập phân.
+Not every short decimal is a finite binary fraction. `0.1` has no exact binary64 representation; significant digits measure a **precision limit**, not preservation of all decimal fractions.
 
-### Ngộ nhận 4: “Làm tròn đúng từng bước thì tổng tự đúng”
+### Misconception 4: “Rounding right at each step makes the total automatically right”
 
-Nếu nghiệp vụ yêu cầu **làm tròn sau khi cộng**, việc làm tròn từng dòng có thể cho tổng khác. Ngược lại, nếu nghiệp vụ yêu cầu làm tròn từng dòng, chỉ làm tròn tổng có thể sai. Không thể tự chọn thời điểm làm tròn theo sở thích triển khai.
+If business rules require **rounding after summing**, per-line rounding can give a different total. Conversely, if per-line rounding is required, rounding only the total can be wrong. You cannot choose rounding timing arbitrarily by coding preference.
 
-### Ngộ nhận 5: “Dùng `math.isclose` cho mọi phép bằng là an toàn”
+### Misconception 5: “Using `math.isclose` for every equality check is safe”
 
-Không đúng với số lượng hàng hóa, mã định danh, chỉ số hay số tiền nguyên. Dung sai quá rộng có thể cho phép sai sót đáng lẽ phải bị từ chối. Chỉ dùng so sánh gần đúng khi **đầu ra thực sự là đại lượng xấp xỉ** và đã có tiêu chí sai số.
+Wrong for item quantities, identifiers, indices, or integer money. Too loose a tolerance can pass errors that must be rejected. Use approximate comparison only when **output is genuinely approximate** and error criteria exist.
 
-### Ngộ nhận 6: “NaN là một số như mọi số khác”
+### Misconception 6: “NaN is a number like any other”
 
-NaN có ngữ nghĩa so sánh đặc biệt: nó không bằng chính nó. Cần quy định NaN và vô cực được chấp nhận, bỏ qua, lan truyền hay làm thất bại phép xử lý. Không nên mặc định sắp xếp, so sánh biên và tính trung bình vẫn có ý nghĩa bình thường.
+NaN has special comparison semantics: it does not equal itself. Specify whether NaN and infinity are accepted, skipped, propagated, or rejected. Do not assume sorting, boundary comparisons, and averaging behave normally.
 
-### Ngộ nhận 7: “Hai công thức tương đương về đại số sẽ luôn cho cùng kết quả máy”
+### Misconception 7: “Two algebraically equivalent formulas always give the same machine result”
 
-Không phải khi phép toán làm tròn ở các bước trung gian. Thứ tự cộng, trừ hai số gần nhau, phép nhân tạo giá trị quá lớn và chuyển kiểu có thể thay đổi kết quả. **Tương đương toán học** khác **tương đương thực thi hữu hạn**.
+Not when intermediate steps round. Addition order, subtracting nearly equal values, overflowing multiplications, and casts can alter results. **Mathematical equivalence** differs from **finite execution equivalence**.
 
-### Ngộ nhận 8: “Kết quả ứng dụng đúng thì khi truyền qua mạng vẫn đúng”
+### Misconception 8: “If app results are right, sending over the network keeps them right”
 
-Một `int64` chính xác có thể bị chuyển thành `Number` không an toàn ở ứng dụng JavaScript. Một giá trị thập phân có thể bị chuyển thành nhị phân gần đúng, hoặc đơn vị tiền bị hiểu khác nhau. Độ đúng số học cần được bảo toàn **xuyên qua mọi ranh giới dữ liệu**.
+An exact `int64` can become an unsafe `Number` in a JavaScript app. A decimal value can convert to an approximate binary float, or currency units may be misinterpreted. Arithmetic correctness must hold **across all data boundaries**.
 
-## 17. Bài tập tự luyện
+## 17. Self-Practice Exercises
 
-Trước khi xem đáp án, hãy ghi rõ **kiểu dữ liệu**, **miền giá trị**, **quy tắc làm tròn** và liệu phép tính đang xét là chính xác hay xấp xỉ.
+Before checking answers, write down **data types**, **value domains**, **rounding rules**, and whether the operation is exact or approximate.
 
-**Bài 1 — Tràn số nguyên.** Một kiểu số nguyên bù hai có dấu 8 bit được định nghĩa quay vòng modulo \(2^8\) khi cộng. Tính kết quả máy của phép `120 + 10` và so sánh với tổng toán học.
+**Exercise 1 — Integer overflow.** An 8-bit signed two's-complement integer type defines addition as wraparound modulo \(2^8\). Compute the machine result of `120 + 10` and compare with the mathematical sum.
 
-**Bài 2 — Kiểm tra tràn trước phép nhân.** Với số nguyên không âm tối đa bằng \(2^{63}-1\), hãy nêu điều kiện kiểm tra trước khi tính `a*b`. Vì sao phải xử lý riêng `b=0`?
+**Exercise 2 — Pre-multiplication overflow check.** With non-negative integers up to \(2^{63}-1\), state the condition checked before computing `a*b`. Why must `b=0` be handled separately?
 
-**Bài 3 — Tràn ở giá trị trung gian.** Một hàm tính trung bình hai số nguyên gần giá trị lớn nhất bằng `(a+b)//2`. Tại sao kết quả có thể sai dù trung bình toán học nằm trong miền biểu diễn?
+**Exercise 3 — Intermediate overflow.** A function computes the average of two integers near the max value via `(a+b)//2`. Why can the result be wrong even though the mathematical average fits in range?
 
-**Bài 4 — Biểu diễn thập phân.** Giải thích vì sao `0.1 + 0.2 == 0.3` có thể sai với binary64. Nêu một lựa chọn kiểu dữ liệu phù hợp nếu cần phép cộng thập phân chính xác của những giá trị đầu vào như `"0.1"` và `"0.2"`.
+**Exercise 4 — Decimal representation.** Explain why `0.1 + 0.2 == 0.3` can be false in binary64. Name a suitable data type choice if exact decimal addition is needed for inputs like `"0.1"` and `"0.2"`.
 
-**Bài 5 — Làm tròn theo quy tắc.** Với số thập phân chính xác `2.665`, làm tròn tới hai chữ số sau dấu thập phân theo `half-up` và `half-even` cho các kết quả nào?
+**Exercise 5 — Rule-based rounding.** For exact decimal `2.665`, what results does rounding to two decimal places give under `half-up` and `half-even`?
 
-**Bài 6 — Thời điểm làm tròn.** Có ba khoản chính xác bằng `0.005` đơn vị, cần làm tròn tới `0.01` theo `half-up`. Tính tổng nếu làm tròn từng dòng rồi cộng, và nếu cộng trước rồi làm tròn một lần.
+**Exercise 6 — Rounding timing.** Three items equal exactly `0.005` units, rounded to `0.01` via `half-up`. Compute total when rounding per item then summing, vs. summing first then rounding once.
 
-**Bài 7 — Mất độ chính xác trong phép cộng.** Tại sao cộng lần lượt `[1e16, 1.0, -1e16]` bằng binary64 có thể trả 0 dù tổng toán học là 1? Đề xuất cách cải thiện.
+**Exercise 7 — Precision loss in summation.** Why can sequentially summing `[1e16, 1.0, -1e16]` in binary64 return 0 even though the mathematical sum is 1? Suggest an improvement.
 
-**Bài 8 — Hủy chữ số có nghĩa.** Với \(x=10^8\), giải thích vì sao tính `sqrt(x*x+1)-x` có thể trả gần 0 không chính xác. Viết công thức toán học tương đương giúp tránh phép trừ gần bằng nhau.
+**Exercise 8 — Cancellation.** With \(x=10^8\), explain why `sqrt(x*x+1)-x` can inaccurately return near 0. Write a mathematically equivalent formula avoiding near-equal subtraction.
 
-**Bài 9 — Dung sai gần 0.** Khi kết quả kỳ vọng là 0, chỉ dùng kiểm tra sai số tương đối `abs(error)/abs(expected)` có vấn đề gì? Nên dùng loại dung sai nào?
+**Exercise 9 — Tolerance near 0.** When expected value is 0, what fails with relative-error checking `abs(error)/abs(expected)`? Which tolerance should be used?
 
-**Bài 10 — Mã định danh qua mạng.** Một `transaction_id` mang giá trị `9007199254740993`. Giải thích vì sao khách dùng JavaScript `Number` có thể không giữ được giá trị và nêu một cách định dạng API khắc phục.
+**Exercise 10 — Identifiers over network.** A `transaction_id` carries `9007199254740993`. Explain why a client using JavaScript `Number` may fail to preserve it and state an API formatting fix.
 
-**Bài 11 — Kiểu dữ liệu của kết quả.** Dữ liệu là một triệu bản ghi, mỗi bản ghi có giá trị 10.000.000. Tính tổng toán học. Kiểu số nguyên có dấu 32 bit có đủ không? Cần lưu ý điều gì nếu dùng cơ sở dữ liệu?
+**Exercise 11 — Result data type.** Data has one million records, each valued 10,000,000. Compute the mathematical sum. Does a 32-bit signed integer suffice? What should be checked if using a database?
 
-**Bài 12 — Chứng minh bất biến khi cộng có kiểm tra.** Với hàm `sum_nonnegative_int64`, hãy phát biểu một bất biến và giải thích vì sao phép kiểm tra `total > INT64_MAX - amount` phải chạy trước `total += amount`.
+**Exercise 12 — Proving an invariant in checked addition.** For `sum_nonnegative_int64`, state an invariant and explain why `total > INT64_MAX - amount` must run before `total += amount`.
 
-**Bài 13 — Sai khác khi xử lý song song.** Vì sao một phép tính tổng số thực song song có thể cho kết quả khác vài bit cuối ở những lần chạy khác nhau? Khi nào yêu cầu “trùng từng bit” là hợp lý hơn kiểm tra dung sai?
+**Exercise 13 — Discrepancies in parallel execution.** Why can a parallel float summation differ in the last few bits across runs? When is “bit-exact match” more reasonable than tolerance checks?
 
-**Bài 14 — Đầu vào ngoại lệ.** Một thuật toán tính trung bình trên mảng số thực nhận các giá trị `NaN`, `+Infinity` và mảng rỗng. Hãy đề xuất ba quy tắc xử lý cần ghi vào đặc tả, thay vì để ngôn ngữ tự quyết định ngầm.
+**Exercise 14 — Exceptional inputs.** A real-array averaging algorithm receives `NaN`, `+Infinity`, and an empty array. Propose three handling rules to put in the specification rather than letting the language decide implicitly.
 
-### Đáp án và gợi ý đối chiếu
+### Answers and Reference Hints
 
-**Bài 1.** Miền signed 8 bit là \([-128,127]\). Tổng toán học `120+10=130` vượt cận; theo quy tắc quay vòng đã cho, `130-256=-126`. Kết quả máy là **−126**, không phải 130.
+**Exercise 1.** Signed 8-bit domain is \([-128,127]\). Mathematical sum `120+10=130` exceeds upper bound; under the given wraparound rule, `130-256=-126`. Machine result is **−126**, not 130.
 
-**Bài 2.** Với `b>0`, chỉ nhân khi `a <= INT64_MAX // b`. Nếu `b=0`, tích bằng 0, và không được tính `INT64_MAX // b` vì chia cho 0.
+**Exercise 2.** For `b>0`, multiply only when `a <= INT64_MAX // b`. If `b=0`, product is 0, and `INT64_MAX // b` must not be computed due to division by 0.
 
-**Bài 3.** Phép cộng `a+b` có thể tràn **trước** khi chia 2. Cần phép toán/kiểu đủ rộng, công thức biến đổi có chứng minh trên miền đầu vào hoặc thư viện tính trung bình an toàn theo ngôn ngữ.
+**Exercise 3.** Addition `a+b` can overflow **before** dividing by 2. Need sufficiently wide types/operations, a rewritten formula proven on the input domain, or a language-provided safe midpoint function.
 
-**Bài 4.** Phân số thập phân 0,1 và 0,2 không biểu diễn hữu hạn chính xác trong nhị phân, nên đầu vào và kết quả trung gian được làm tròn. Có thể dùng `Decimal("0.1") + Decimal("0.2")` để giữ chính xác phép cộng thập phân của các giá trị này.
+**Exercise 4.** Decimal fractions 0.1 and 0.2 have no finite exact binary representations, so inputs and intermediate values are rounded. `Decimal("0.1") + Decimal("0.2")` preserves exact decimal addition for these values.
 
-**Bài 5.** Theo `half-up`: **2.67**. Theo `half-even`: **2.66**, vì chữ số cuối giữ lại là 6 chẵn ở điểm hòa.
+**Exercise 5.** Under `half-up`: **2.67**. Under `half-even`: **2.66**, since kept digit 6 is even at the tie.
 
-**Bài 6.** Làm tròn từng dòng: `0.01+0.01+0.01=0.03`. Cộng trước: `0.005*3=0.015`, làm tròn một lần thành **0.02**.
+**Exercise 6.** Per-line rounding: `0.01+0.01+0.01=0.03`. Sum first: `0.005*3=0.015`, rounded once becomes **0.02**.
 
-**Bài 7.** `1e16+1.0` được làm tròn về `1e16`, sau đó trừ `1e16` được 0. Có thể dùng tổng độ chính xác cao hơn như `math.fsum`, cộng bù hoặc biểu diễn chính xác phù hợp.
+**Exercise 7.** `1e16+1.0` rounds to `1e16`, then subtracting `1e16` gives 0. Use higher-precision summation like `math.fsum`, compensated summation, or suitable exact representations.
 
-**Bài 8.** `sqrt(x²+1)` gần bằng `x`, phép trừ làm mất chữ số có nghĩa. Biến đổi:
+**Exercise 8.** `sqrt(x²+1)` is close to `x`, so subtraction wipes out significant digits. Rewrite:
 
 \[
 \sqrt{x^2+1}-x=\frac{1}{\sqrt{x^2+1}+x}.
 \]
 
-Với \(x=10^8\), giá trị gần \(5\times10^{-9}\). Có thể dùng `math.hypot(x, 1.0)` trong mẫu số để giảm rủi ro khi tính tổng bình phương.
+With \(x=10^8\), value is near \(5\times10^{-9}\). `math.hypot(x, 1.0)` can be used in the denominator to reduce overflow/underflow risk when summing squares.
 
-**Bài 9.** Sai số tương đối theo `abs(expected)` không xác định khi `expected=0`. Cần dùng **dung sai tuyệt đối** hoặc tiêu chí được xác định riêng quanh 0, có xét đơn vị và độ chính xác yêu cầu.
+**Exercise 9.** Relative error over `abs(expected)` is undefined at `expected=0`. Use **absolute tolerance** or a dedicated criterion around 0 accounting for units and required precision.
 
-**Bài 10.** `Number` có miền số nguyên an toàn giới hạn ở \(2^{53}-1\). Giá trị đã cho nằm ngoài miền nên có thể bị làm tròn. Một cách bảo toàn định danh là truyền **chuỗi thập phân**, sau đó phân tích bằng kiểu nguyên thích hợp, chẳng hạn `BigInt` trong JavaScript nếu cần số học nguyên.
+**Exercise 10.** `Number` has safe integers bounded at \(2^{53}-1\). The given value exceeds this bound and may round. One way to preserve IDs is sending **decimal strings**, then parsing with a suitable integer type such as `BigInt` in JavaScript if integer arithmetic is needed.
 
-**Bài 11.** Tổng là \(1.000.000\times10.000.000=10^{13}\), lớn hơn cận trên signed 32 bit \(2.147.483.647\). Cần kiểu chứa tổng phù hợp như signed 64 bit nếu mọi thao tác trung gian vẫn nằm trong miền. Với cơ sở dữ liệu, phải kiểm tra cả **kiểu của `SUM` và kiểu nhận dữ liệu** ở ứng dụng.
+**Exercise 11.** Sum is \(1,000,000\times10,000,000=10^{13}\), exceeding 32-bit signed max \(2,147,483,647\). Use a suitable type such as signed 64-bit if all intermediates stay in range. With databases, check both **`SUM`'s return type and the application's receiving type**.
 
-**Bài 12.** Sau \(k\) lượt, `total` bằng tổng chính xác của \(k\) khoản đã xét và thuộc \([0,INT64\_MAX]\). Kiểm tra trước để không thực hiện phép cộng vượt phạm vi kiểu; nếu vượt, phát hiện lỗi mà chưa phá bất biến.
+**Exercise 12.** After \(k\) iterations, `total` equals the exact sum of the \(k\) processed amounts and lies in \([0,INT64\_MAX]\). Check beforehand so out-of-range addition is never executed; if exceeded, raise error without breaking the invariant.
 
-**Bài 13.** Phép cộng float không có tính kết hợp chính xác; các lịch xử lý song song tạo thứ tự gom nhóm khác. Yêu cầu từng bit hợp lý khi cần tái lập, đối soát hoặc kiểm chứng chính xác; với một số ứng dụng khoa học, dung sai có cơ sở có thể phù hợp hơn.
+**Exercise 13.** Float addition is not strictly associative; parallel schedules yield different grouping orders. Bit-exact matching makes sense when needing reproducibility, reconciliation, or exact verification; for certain scientific apps, grounded tolerances fit better.
 
-**Bài 14.** Có thể quy định: **từ chối NaN/vô cực** hoặc xử lý theo chính sách được công bố; **không tính trung bình mảng rỗng** mà trả lỗi/`None`; **nêu rõ đơn vị, kiểu và phạm vi đầu vào**. Nếu quyết định bỏ qua giá trị thiếu, phải phân biệt `NaN` với bản ghi không có dữ liệu và nêu cách đếm mẫu.
+**Exercise 14.** One can specify: **reject NaN/infinity** or handle per published policy; **do not average an empty array**, returning an error/`None`; **state units, types, and input ranges**. If skipping missing values, distinguish `NaN` from missing records and specify sample-count calculation.
 
-## 18. Quy trình thực hành và danh sách tự kiểm
+## 18. Practical Workflow and Self-Check List
 
-Khi thiết kế bất kỳ phép tính số nào trong chương trình, hãy dùng quy trình sau:
+When designing any numeric computation in a program, follow this workflow:
 
-1. **Làm rõ đại lượng:** đang đếm, tính tiền, xử lý cảm biến, mô phỏng hay quản lý chỉ số?
-2. **Định nghĩa miền và đơn vị:** đầu vào âm được không, khoảng giá trị bao nhiêu, kết quả cần độ phân giải nào?
-3. **Chọn kiểu biểu diễn:** nguyên cố định, nguyên tùy ý, thập phân, phân số hay số thực nhị phân?
-4. **Ước lượng giá trị lớn nhất của từng phép toán trung gian:** cộng, nhân, tính kích thước, đổi đơn vị và tổng nhóm có vượt kiểu không?
-5. **Quy định xử lý tràn:** từ chối, nâng kiểu, dùng checked arithmetic hay phép tính modulo khi thực sự có ý nghĩa?
-6. **Quy định làm tròn:** chế độ, chữ số/đơn vị đích, bước áp dụng và cách xử lý số âm.
-7. **Đánh giá ổn định số:** có trừ hai số gần nhau, cộng giá trị rất chênh lệch hay tính với dải cực lớn không?
-8. **Phát biểu tiêu chí đúng:** bằng chính xác hay sai số trong dung sai; nếu dung sai, cơ sở lựa chọn là gì?
-9. **Kiểm tra đường truyền dữ liệu:** kiểu SQL, JSON, JavaScript, dữ liệu từ cảm biến và đơn vị có nhất quán không?
-10. **Thử trường hợp biên:** \(MIN,MAX\), 0, mảng rỗng, điểm hòa làm tròn, số dưới chuẩn, NaN và vô cực.
-11. **Đối chiếu với tham chiếu:** dùng kiểu có độ chính xác cao hơn hoặc cách giải độc lập nếu có thể.
-12. **Ghi chú điều kiện thực thi:** phiên bản thư viện, thứ tự song song, môi trường máy và cơ chế báo lỗi khi chúng ảnh hưởng kết quả.
+1. **Clarify the quantity:** counting, pricing, sensor readings, simulation, or index management?
+2. **Define domain and units:** are negative inputs allowed, what range, what output resolution?
+3. **Choose representation:** fixed integers, arbitrary integers, decimals, fractions, or binary floats?
+4. **Estimate peak intermediate values:** could additions, multiplications, size calculations, unit conversions, or group sums overflow?
+5. **Define overflow handling:** reject, widen types, use checked arithmetic, or modulo arithmetic when truly meaningful?
+6. **Define rounding:** mode, target digits/units, step of application, and negative-number rules.
+7. **Assess numerical stability:** subtracting nearly equal values, adding hugely different scales, or extreme-range calculations?
+8. **State correctness criteria:** exact equality or tolerance; if tolerance, what justifies the choice?
+9. **Check data pipelines:** are SQL types, JSON, JavaScript, sensor values, and units consistent?
+10. **Test edge cases:** \(MIN,MAX\), 0, empty arrays, rounding ties, subnormals, NaN, and infinity.
+11. **Compare with references:** use higher precision or independent solvers where possible.
+12. **Document execution conditions:** library versions, parallel ordering, machine environment, and error reporting whenever they affect outcomes.
 
-**Độ đúng số học** không chỉ nằm trong một công thức. Nó phụ thuộc vào **đặc tả bài toán, miền biểu diễn, thứ tự tính toán, quy tắc làm tròn và môi trường thực thi**. Với số nguyên, hãy kiểm tra tràn và miền của từng phép trung gian; với số thực, hãy phân biệt giá trị lý tưởng với xấp xỉ, chú ý mất chữ số có nghĩa và chọn tiêu chí sai số hợp lý. Khi đi qua cơ sở dữ liệu, mạng hoặc các ngôn ngữ khác nhau, phải giữ nguyên những cam kết ấy. Một chương trình thực sự đúng là chương trình **đúng theo hợp đồng số học đã công bố**, không phải chương trình chỉ tình cờ cho vài kết quả quen thuộc.
+**Arithmetic correctness** does not live inside a formula alone. It depends on **problem specification, representation domain, computation order, rounding rules, and execution environment**. For integers, check overflow and bounds of every intermediate step; for reals, distinguish ideal values from approximations, watch for cancellation, and pick sound error criteria. Across databases, networks, and languages, preserve those commitments end to end. A truly right program is one **correct under its published arithmetic contract**, not one that merely happens to give familiar outputs on a few examples.

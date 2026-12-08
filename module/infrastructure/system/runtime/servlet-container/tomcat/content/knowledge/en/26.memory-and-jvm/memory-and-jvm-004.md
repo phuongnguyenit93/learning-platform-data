@@ -1,14 +1,14 @@
-# OutOfMemoryError theo từng vùng bộ nhớ
+# `OutOfMemoryError` by Memory Region
 
-Một Tomcat process có thể gặp lỗi **java.lang.OutOfMemoryError** dù heap còn trống, hoặc bị Kubernetes kết thúc vì vượt giới hạn memory mà **không có bất kỳ OutOfMemoryError nào trong log Java**. Trái lại, hai ứng dụng cùng báo OutOfMemoryError: Java heap space nhưng nguyên nhân có thể rất khác: một bên cache không giới hạn, bên kia chỉ đơn giản đang xử lý một request tải báo cáo quá lớn so với ngân sách heap.
+A Tomcat process can throw **`java.lang.OutOfMemoryError`** even when the heap still has free space, or be terminated by Kubernetes for exceeding its memory limit **without any `OutOfMemoryError` in Java logs**. Conversely, two applications both reporting `OutOfMemoryError: Java heap space` can have very different root causes: one may have an unbounded cache, while the other is simply handling a single report request too large for its heap budget.
 
-Chìa khóa chẩn đoán không phải hỏi chung “Tomcat hết RAM phải không?”, mà là **vùng nào không thể cấp phát, giới hạn nào đang có hiệu lực, object hoặc tài nguyên nào giữ bộ nhớ và sự kiện nào xảy ra trước khi lỗi xuất hiện**. Java heap, Metaspace, Compressed Class Space, direct buffers, thread stacks, native allocations, bộ nhớ của JIT/GC và bộ nhớ được container tính vào hạn mức không phải cùng một vùng. Việc tăng -Xmx có thể giải quyết thiếu heap hợp lệ nhưng cũng có thể làm native memory còn ít hơn và khiến process bị OOMKilled sớm hơn.
+The diagnostic key is not asking vaguely "did Tomcat run out of RAM?", but rather **which region failed to allocate, which limit is actually in effect, which object or resource is holding memory, and what events preceded the error**. Java heap, Metaspace, Compressed Class Space, direct buffers, thread stacks, native allocations, JIT/GC memory, and memory charged toward the container limit are not the same region. Increasing `-Xmx` can fix legitimate heap shortages yet leave less native memory and cause the process to be `OOMKilled` even sooner.
 
-Bài thuộc chương **Bộ nhớ và JVM** của module **RUNTIME_SERVLET_CONTAINER_TOMCAT**, tập trung học kiến trúc/vận hành Apache Tomcat như servlet container cho ứng dụng web Java, từ connector, vòng đời servlet, classloader, WAR, session, JNDI đến logging, TLS, giám sát, hiệu năng và xử lý sự cố production. Mục tiêu là phân loại OutOfMemoryError theo dấu hiệu cụ thể, chọn công cụ đo đúng vùng, đọc các chỉ số JVM/OS trong bối cảnh Tomcat và xử lý sự cố có kiểm chứng thay vì thay JVM flags theo suy đoán.
+This lesson belongs to the **Memory and JVM** chapter of module **RUNTIME_SERVLET_CONTAINER_TOMCAT**, focusing on Apache Tomcat architecture/operations as a servlet container for Java web applications—from connectors, servlet lifecycle, classloaders, WARs, sessions, and JNDI to logging, TLS, monitoring, performance, and production troubleshooting. The goal is to classify `OutOfMemoryError` by specific symptoms, pick tools measuring the right region, read JVM/OS metrics in a Tomcat context, and resolve incidents with verified evidence instead of guessing JVM flags.
 
-## 1. Bản đồ bộ nhớ của một Tomcat JVM
+## 1. Memory Map of a Tomcat JVM
 
-Sơ đồ khái niệm (không thể hiện tỷ lệ kích thước thực tế):
+Conceptual diagram (not drawn to actual size scale):
 
 ~~~mermaid
 flowchart TB
@@ -25,43 +25,43 @@ flowchart TB
     D --> IO[ByteBuffer, network I/O, mapped files]
 ~~~
 
-Trong sơ đồ, Compressed Class Space là một phần chuyên biệt của bộ nhớ metadata khi compressed class pointers được bật; không nên cộng nó một cách máy móc hai lần vào mọi con số Metaspace/JVM memory. Native/OS memory còn phụ thuộc JVM vendor, hệ điều hành, filesystem mappings, container limits và các agent thư viện được nạp.
+In the diagram, Compressed Class Space is a specialized portion of metadata memory when compressed class pointers are enabled; do not mechanically double-count it against all Metaspace/JVM memory figures. Native/OS memory also depends on JVM vendor, operating system, filesystem mappings, container limits, and loaded library agents.
 
-### 1.1. Bảng phân biệt các vùng
+### 1.1. Table Distinguishing Regions
 
-| Vùng/nhóm | Chứa gì? | Giới hạn tiêu biểu | Dấu hiệu thiếu |
+| Region/group | What does it hold? | Typical limits | Exhaustion symptoms |
 |---|---|---|---|
-| Java heap | Object Java, arrays, HttpSession attributes, cache | -Xmx; container-aware heap ergonomics | Java heap space, GC overhead limit exceeded |
-| Metaspace | Metadata của classes do JVM nạp | -XX:MaxMetaspaceSize nếu đặt; native/container limits | Metaspace |
-| Compressed Class Space | Không gian metadata class chuyên biệt khi compressed class pointers được bật | -XX:CompressedClassSpaceSize và giới hạn VM | Compressed class space |
-| Direct buffers | Native memory gắn với ByteBuffer.allocateDirect hoặc NIO | -XX:MaxDirectMemorySize cho các đường cấp phát tương ứng | Cannot reserve ... direct buffer memory |
-| Platform thread stacks | Native stacks và cấu trúc OS cho threads | -Xss, limits OS/cgroup pids, address space | unable to create native thread |
-| Code cache/JIT/GC | Mã JIT, metadata và cấu trúc JVM nội bộ | Các JVM flags riêng; native/container budget | Native allocation failures, JVM-specific errors |
-| Native libraries/JNI | Thư viện C/C++, driver native, compression, image processing | Native allocator và OS/container budget | Native OOME, crash, RSS tăng không rõ |
-| OS/container accounting | RSS/cgroup memory charges, page cache và các vùng liên quan | memory.max / Kubernetes memory limit | OOMKilled/SIGKILL, có thể không có Java OOME |
+| Java heap | Java objects, arrays, `HttpSession` attributes, caches | `-Xmx`; container-aware heap ergonomics | `Java heap space`, `GC overhead limit exceeded` |
+| Metaspace | Metadata of JVM-loaded classes | `-XX:MaxMetaspaceSize` if set; native/container limits | `Metaspace` |
+| Compressed Class Space | Specialized class metadata space when compressed class pointers are enabled | `-XX:CompressedClassSpaceSize` and VM limits | `Compressed class space` |
+| Direct buffers | Native memory tied to `ByteBuffer.allocateDirect` or NIO | `-XX:MaxDirectMemorySize` for corresponding allocation paths | `Cannot reserve ... direct buffer memory` |
+| Platform thread stacks | Native stacks and OS structures for threads | `-Xss`, OS/cgroup pids limits, address space | `unable to create native thread` |
+| Code cache/JIT/GC | JIT code, metadata, and internal JVM structures | Specific JVM flags; native/container budget | Native allocation failures, JVM-specific errors |
+| Native libraries/JNI | C/C++ libraries, native drivers, compression, image processing | Native allocator and OS/container budget | Native OOME, crash, unexplained RSS growth |
+| OS/container accounting | RSS/cgroup memory charges, page cache, and related areas | `memory.max` / Kubernetes memory limit | `OOMKilled`/SIGKILL, possibly no Java OOME |
 
-Không coi tất cả những dòng của bảng là các vùng độc lập có thể cộng trực tiếp. Ví dụ NMT (Native Memory Tracking) tách reserved/committed theo category, trong khi container memory usage và RSS là số liệu theo nguyên tắc hạch toán khác. Những số liệu này **hỗ trợ đối chiếu**, không luôn có phép cộng chính xác ra một tổng duy nhất.
+Do not treat all rows in the table as independent regions that can simply be summed. For instance, NMT (Native Memory Tracking) separates `reserved`/`committed` by category, whereas container memory usage and RSS follow different accounting rules. These figures **support cross-checking**, not necessarily summing to one exact total.
 
-### 1.2. Reserved, committed, used và resident khác nhau
+### 1.2. Reserved, Committed, Used, and Resident Differ
 
-| Thuật ngữ | Cách hiểu |
+| Term | How to understand it |
 |---|---|
-| Reserved | Khoảng địa chỉ ảo mà JVM dành trước; chưa chắc đã dùng RAM vật lý |
-| Committed | Vùng đã được JVM/OS cam kết có thể sử dụng theo cơ chế tương ứng |
-| Used | Lượng được metric cụ thể tính là đã sử dụng; phụ thuộc vùng/implementation |
-| RSS | Các trang bộ nhớ cư trú được OS tính cho process ở thời điểm đo |
-| Container memory.current / working set | Lượng memory theo cách hạch toán cgroup/monitoring; có thể gồm những khoản không tương đương RSS |
-| -Xmx | Trần Java heap tối đa, **không phải** giới hạn tổng RAM của JVM |
+| Reserved | Virtual address range set aside by the JVM; may not yet consume physical RAM |
+| Committed | Region committed by the JVM/OS for use under the corresponding mechanism |
+| Used | Amount counted as in use by a specific metric; region/implementation-dependent |
+| RSS | Resident memory pages attributed to the process by the OS at measurement time |
+| Container `memory.current` / working set | Memory per cgroup/monitoring accounting; may include items not equivalent to RSS |
+| `-Xmx` | Maximum Java heap ceiling, **not** total JVM RAM limit |
 
-Ví dụ JVM có Java heap reserved 2 GiB nhưng committed 768 MiB và used 510 MiB. Không thể kết luận process đang chiếm 2 GiB RAM vật lý. Cũng không thể kết luận container chỉ cần 768 MiB vì Metaspace, native stacks, direct buffers, JIT, GC, mapped files và các nguồn khác cũng tiêu thụ tài nguyên.
+For example, a JVM has 2 GiB Java heap reserved, 768 MiB committed, and 510 MiB used. You cannot conclude the process consumes 2 GiB of physical RAM. Nor can you conclude the container only needs 768 MiB, because Metaspace, native stacks, direct buffers, JIT, GC, mapped files, and other sources also consume resources.
 
-## 2. Trước hết phân biệt OutOfMemoryError và OOMKilled
+## 2. First Distinguish `OutOfMemoryError` from `OOMKilled`
 
-### 2.1. Java OutOfMemoryError
+### 2.1. Java `OutOfMemoryError`
 
-java.lang.OutOfMemoryError là subclass của Error. Nó có thể được JVM hoặc một thư viện ném ra khi cấp phát/giới hạn tài nguyên thất bại. Message cụ thể là dấu hiệu phân loại, không phải chẩn đoán cuối cùng.
+`java.lang.OutOfMemoryError` is a subclass of `Error`. It can be thrown by the JVM or a library when resource allocation/limits fail. The specific detail message is a classification clue, not the final diagnosis.
 
-Ví dụ:
+Examples:
 
 ~~~text
 java.lang.OutOfMemoryError: Java heap space
@@ -72,51 +72,51 @@ java.lang.OutOfMemoryError: unable to create native thread
 java.lang.OutOfMemoryError: Requested array size exceeds VM limit
 ~~~
 
-Một số native/direct-memory failures có thông điệp khác theo JDK/vendor, ví dụ liên quan không thể reserve direct buffer memory. Một số JVM fatal errors xuất ra hs_err_pid*.log thay vì ném Java exception có thể catch được.
+Some native/direct-memory failures use different messages by JDK/vendor, e.g., failing to reserve direct buffer memory. Some fatal JVM errors emit `hs_err_pid*.log` rather than throwing a catchable Java exception.
 
-Không giả định mọi OutOfMemoryError luôn làm JVM dừng ngay. Nó có thể xảy ra ở một request thread, executor hoặc background task trong khi process tạm thời còn sống; tuy nhiên state của ứng dụng có thể đã không an toàn và cần chính sách fail/restart đã được thiết kế.
+Do not assume every `OutOfMemoryError` immediately stops the JVM. It can occur on a single request thread, executor, or background task while the process temporarily stays alive; however, application state may already be unsafe and require a designed fail/restart policy.
 
-### 2.2. Container OOMKilled
+### 2.2. Container `OOMKilled`
 
-Nếu cgroup/container vượt memory limit, Linux OOM killer hoặc runtime có thể kết thúc process bằng signal mà **không cho JVM tạo heap dump hay ghi stack trace**. Trong Kubernetes thường thấy reason: OOMKilled, exit code thường là 137/SIGKILL; tuy nhiên **exit 137 riêng lẻ không đủ chứng minh OOMKilled**, vì SIGKILL cũng có thể đến từ thao tác khác.
+If a cgroup/container exceeds its memory limit, the Linux OOM killer or runtime can terminate the process via signal **without letting the JVM generate a heap dump or log a stack trace**. In Kubernetes you commonly see reason `OOMKilled` and exit code `137`/SIGKILL; however, **exit 137 alone does not prove `OOMKilled`**, because SIGKILL can also come from other actions.
 
-Để phân biệt, kiểm tra:
+To distinguish, inspect:
 
-- Kubernetes container lastState.terminated.reason, exitCode và timestamps.
-- Pod events, container restart count và cgroup memory events khi được phép.
-- Peak memory/working set so với memory limit, CPU throttling và tải trước khi restart.
-- Host/kernel OOM logs, nếu môi trường cho phép truy cập.
-- Có hay không Java OOME/hs_err/heap dump ngay trước thời điểm process chết.
+- Kubernetes container `lastState.terminated.reason`, `exitCode`, and timestamps.
+- Pod events, container restart count, and cgroup memory events when authorized.
+- Peak memory/working set vs memory limit, CPU throttling, and load before restart.
+- Host/kernel OOM logs, if environment access allows.
+- Whether a Java OOME/`hs_err`/heap dump appeared just before process death.
 
-Không có dòng OutOfMemoryError trong catalina.log **không loại trừ thiếu bộ nhớ**. Ngược lại, một Java OOME có thể xuất hiện trước khi process bị restart; phải xem thứ tự sự kiện thay vì chọn một nguyên nhân duy nhất từ một dòng log.
+The absence of `OutOfMemoryError` in `catalina.log` **does not rule out memory exhaustion**. Conversely, a Java OOME may precede a process restart; check event ordering rather than picking a single cause from one log line.
 
-### 2.3. Tình huống đặc biệt
+### 2.3. Special Cases
 
-| Triệu chứng | Điều cần phân biệt |
+| Symptom | What to distinguish |
 |---|---|
-| Java OOME có stack trace và JVM tiếp tục sống | Có thể một allocation thất bại; cần xem vùng, tái phát, trạng thái ứng dụng |
-| Java OOME và process exit theo policy | Có thể bật -XX:+ExitOnOutOfMemoryError hoặc -XX:+CrashOnOutOfMemoryError |
-| Pod OOMKilled, không có heap dump | Có thể kernel kill trước khi JVM thực thi OOME handler |
-| JVM fatal error với hs_err_pid | Có thể lỗi native/JVM crash, không đồng nghĩa Java heap space |
-| 503/504 khi memory pressure cao | Có thể GC pause, thread/connection saturation, không nhất thiết đã OOME |
-| RSS tăng nhưng heap used ổn định | Nghi native/direct/metaspace/thread stacks/mapped memory, không vội tăng heap |
+| Java OOME with stack trace and JVM stays up | A single allocation failed; check region, recurrence, app health |
+| Java OOME and process exits per policy | `-XX:+ExitOnOutOfMemoryError` or `-XX:+CrashOnOutOfMemoryError` may be enabled |
+| Pod `OOMKilled`, no heap dump | Kernel may have killed before JVM ran OOME handler |
+| JVM fatal error with `hs_err_pid` | Possible native/JVM crash, not identical to Java heap space |
+| 503/504 under high memory pressure | Possible GC pauses, thread/connection saturation, not necessarily OOME yet |
+| RSS rises while heap used stays flat | Suspect native/direct/metaspace/thread stacks/mapped memory; don't rush to grow heap |
 
-## 3. Cây quyết định theo thông điệp lỗi
+## 3. Decision Tree by Error Message
 
 ~~~mermaid
 flowchart TD
-    A[Tomcat chậm, restart hoặc báo OOME] --> B{Có Java OutOfMemoryError?}
-    B -->|Không| C{Container/OS báo OOM kill?}
-    C -->|Có| D[Đo cgroup/RSS và native/heap budget]
-    C -->|Không| E[Kiểm tra GC, deadlock, crash, deploy, dependency]
-    B -->|Có| F{Detail message?}
+    A[Tomcat slow, restarting, or reporting OOME] --> B{Java OutOfMemoryError present?}
+    B -->|No| C{Container/OS reports OOM kill?}
+    C -->|Yes| D[Measure cgroup/RSS and native/heap budget]
+    C -->|No| E[Check GC, deadlock, crash, deploy, dependency]
+    B -->|Yes| F{Detail message?}
     F -->|Java heap / GC overhead| G[Heap usage, live set, heap dump, allocation]
     F -->|Metaspace / Class space| H[Class counts, classloaders, redeploy, Metaspace]
     F -->|Direct buffer| I[BufferPool, direct allocations, native budget]
     F -->|Native thread| J[Thread count, stack size, pids, OS memory]
     F -->|Array VM limit| K[Allocation length, input validation, data structure]
     F -->|Other native failure| L[NMT, RSS, JNI, OS logs, hs_err]
-    G --> M[Thu bằng chứng và chọn mitigation có kiểm chứng]
+    G --> M[Gather evidence and pick verified mitigation]
     H --> M
     I --> M
     J --> M
@@ -125,13 +125,13 @@ flowchart TD
     D --> M
 ~~~
 
-Hãy ghi lại **message nguyên văn, Java version, Tomcat version, thời điểm, thread/stack trace, cgroup memory limit, JVM flags và thao tác deploy gần nhất**. Đừng đổi -Xmx trước khi biết mình đang xử lý heap hay vùng khác.
+Record the **verbatim message, Java version, Tomcat version, timestamp, thread/stack trace, cgroup memory limit, JVM flags, and most recent deploy**. Do not change `-Xmx` before knowing whether you are dealing with heap or another region.
 
-## 4. Java heap space: object Java không còn chỗ cấp phát
+## 4. `Java heap space`: No Room Left for Java Objects
 
-### 4.1. Java heap chứa gì trong Tomcat?
+### 4.1. What Does Java Heap Contain in Tomcat?
 
-Các object và mảng phục vụ HTTP request, servlet/filter/listener, framework, session, ORM entities, collections, cache, JSON trees, log payload và nhiều cấu trúc Java khác thường được cấp phát trong heap.
+Objects and arrays serving HTTP requests, servlets/filters/listeners, frameworks, sessions, ORM entities, collections, caches, JSON trees, log payloads, and many other Java structures are typically allocated on the heap.
 
 ~~~text
 Java Heap
@@ -145,199 +145,199 @@ Java Heap
 └── References to off-heap resources (wrapper Java objects)
 ~~~
 
-Một ByteBuffer wrapper có thể nằm trên heap nhưng nội dung direct buffer ở native memory. Bởi vậy heap dump có thể thấy Java reference giữ direct buffer nhưng **không phản ánh toàn bộ bytes off-heap** qua retained heap size.
+A `ByteBuffer` wrapper can reside on the heap while the direct buffer content sits in native memory. Hence a heap dump can reveal the Java reference retaining a direct buffer while **failing to reflect total off-heap bytes** in retained heap size.
 
-### 4.2. Lỗi heap xảy ra khi nào?
+### 4.2. When Does a Heap Error Happen?
 
-Thông điệp điển hình:
+Typical message:
 
 ~~~text
 Exception in thread "http-nio-8080-exec-37"
 java.lang.OutOfMemoryError: Java heap space
 ~~~
 
-Nguyên nhân có thể là:
+Possible causes:
 
-- Live object graph tăng không giới hạn do cache, static Map hoặc session.
-- Request xử lý dữ liệu quá lớn: đọc toàn body vào byte[], chuyển JSON thành tree khổng lồ, tạo report trong bộ nhớ.
-- Concurrent requests tăng khiến tổng bộ nhớ tạm thời vượt ngân sách heap.
-- ORM/JPA giữ nhiều entities trong persistence context mà không phân trang/clear.
-- ThreadLocal, scheduler hoặc queue giữ object lâu hơn vòng đời nghiệp vụ.
-- Heap sizing thấp so với **live set hợp lệ** sau nâng workload.
+- Live object graph growing unboundedly from caches, static `Map`s, or sessions.
+- Requests processing oversized data: reading full bodies into `byte[]`, parsing huge JSON into trees, building reports in memory.
+- Rising concurrent requests pushing total transient memory past the heap budget.
+- ORM/JPA holding many entities in the persistence context without pagination/clearing.
+- `ThreadLocal`, schedulers, or queues retaining objects past their business lifecycle.
+- Heap sizing too low for the **legitimate live-set** after workload growth.
 
-Không gọi tất cả trường hợp trên là “memory leak”. **Leak** nghĩa là object không còn cần cho chức năng nhưng vẫn có đường tham chiếu giữ nó; còn workload hợp lệ có thể có live set lớn hơn heap được cấp dù không có leak.
+Do not call every case above a "memory leak." A **leak** means objects no longer needed functionally still have reference paths retaining them; a valid workload can have a live-set larger than the configured heap even without any leak.
 
-### 4.3. Phân biệt allocation spike và leak
+### 4.3. Distinguishing Allocation Spikes from Leaks
 
-| Dấu hiệu | Allocation spike / thiếu capacity | Memory leak/retention |
+| Signal | Allocation spike / insufficient capacity | Memory leak/retention |
 |---|---|---|
-| Heap used | Tăng đột ngột theo request hoặc batch lớn | Tăng dần qua thời gian |
-| After-GC occupancy | Có thể trở về baseline sau traffic | Baseline sau GC tăng liên tục |
-| Heap dump | Nhiều object có tuổi ngắn hoặc tập dữ liệu hợp lệ lớn | Dominator giữ object không còn cần |
-| Khi giảm traffic | Áp lực có thể giảm | Bộ nhớ không được thu hồi như kỳ vọng |
-| Sau restart | Tạm hết lỗi, lỗi có thể tái hiện theo tải | Tạm hết lỗi, rồi tăng lại qua thời gian |
+| Heap used | Jumps sharply on large requests or batches | Rises gradually over time |
+| After-GC occupancy | Can return to baseline after traffic subsides | Post-GC baseline climbs steadily |
+| Heap dump | Many short-lived objects or large valid dataset | Dominator retains unneeded objects |
+| When traffic drops | Pressure eases | Memory is not reclaimed as expected |
+| After restart | Error clears temporarily, may recur under load | Error clears temporarily, then climbs back over time |
 
-Đây là pattern tham khảo, không phải test tuyệt đối. Một cache có chủ đích cũng có thể làm after-GC usage tăng, và một leak có thể chỉ bộc lộ khi traffic cao. Cần kết hợp heap dump/dominator tree với nghiệp vụ thực tế.
+This is a reference pattern, not an absolute test. An intentional cache can also raise post-GC usage, and a leak may appear only under high traffic. Combine heap dumps/dominator trees with real business logic.
 
-### 4.4. Tomcat-specific heap pressure
+### 4.4. Tomcat-Specific Heap Pressure
 
-**HttpSession:** Session attributes có thể giữ cart lớn, DTO, byte[] hoặc object graph chứa entity. Số activeSessions cao không tự đồng nghĩa leak; phải nhân với **dung lượng trung bình thực tế mỗi session** và quan sát timeout/invalidation. Nếu sử dụng session replication, serialized copies/replication queues còn tăng chi phí.
+**`HttpSession`:** Session attributes can hold large carts, DTOs, `byte[]`, or object graphs containing entities. High `activeSessions` alone does not mean a leak; multiply by the **actual average size per session** and check timeouts/invalidation. With session replication, serialized copies/replication queues add further cost.
 
-**HTTP buffers/large payloads:** Một handler dùng request.getInputStream().readAllBytes() có thể tạo mảng rất lớn trong heap nếu không có body limit. Reverse proxy limit chỉ chặn request đi qua proxy đó; backend Tomcat direct access hoặc route khác vẫn phải được bảo vệ.
+**HTTP buffers/large payloads:** A handler calling `request.getInputStream().readAllBytes()` can allocate giant arrays on the heap if no body limit exists. Reverse proxy limits only block traffic passing through that proxy; direct backend Tomcat access or other routes must still be protected.
 
-**Framework caches:** Template engine, JSON serializers, Hibernate L2 cache, HTTP response caches và in-memory feature data có chính sách eviction khác nhau. Cần đo hit rate/entry count/bytes, không chỉ tắt cache mà chưa đánh giá throughput.
+**Framework caches:** Template engines, JSON serializers, Hibernate L2 caches, HTTP response caches, and in-memory feature data each have different eviction policies. Measure hit rates/entry counts/bytes rather than blindly disabling caches without assessing throughput.
 
-**JDBC:** Kết quả SELECT không giới hạn có thể bị materialize thành List hàng triệu rows; connection pool size không khống chế kích thước object graph trong heap. Phân trang hoặc streaming/fetch sizing theo đúng driver và transaction semantics.
+**JDBC:** Unbounded `SELECT` queries can be materialized into `List`s of millions of rows; connection pool size does not bound the size of object graphs on the heap. Paginate or stream/fetch-size properly according to driver and transaction semantics.
 
-### 4.5. Giảm rủi ro heap mà không tăng -Xmx mù quáng
+### 4.5. Reducing Heap Risk Without Blindly Raising `-Xmx`
 
-1. Giới hạn body, multipart, số phần tử và độ sâu JSON theo API contract.
-2. Phân trang/stream kết quả; tránh build toàn bộ report vào byte[].
-3. Giới hạn cache entries/bytes/TTL và dùng eviction policy rõ.
-4. Giữ HttpSession attributes nhỏ và có lifecycle/timeout hợp lý.
-5. Giảm concurrency/queueing khi workload bùng nổ; đặt backpressure đúng tầng.
-6. Kiểm tra ThreadLocal, static references, scheduled tasks và unbounded queues.
-7. Chỉ tăng -Xmx khi có bằng chứng live set hợp lệ cần thêm và native headroom vẫn đủ.
+1. Limit body sizes, multipart sizes, element counts, and JSON depth per API contract.
+2. Paginate/stream results; avoid building entire reports in `byte[]`.
+3. Cap cache entries/bytes/TTL with clear eviction policies.
+4. Keep `HttpSession` attributes small with sensible lifecycles/timeouts.
+5. Limit concurrency/queueing during bursts; apply backpressure at the right layers.
+6. Audit `ThreadLocal`, static references, scheduled tasks, and unbounded queues.
+7. Raise `-Xmx` only with evidence that the legitimate live-set needs more and native headroom remains adequate.
 
-## 5. GC overhead limit exceeded: quá nhiều thời gian dọn nhưng ít thu hồi
+## 5. `GC overhead limit exceeded`: Too Much Time Collecting, Too Little Reclaimed
 
-Một lỗi có thể xuất hiện dưới dạng:
+An error may appear as:
 
 ~~~text
 java.lang.OutOfMemoryError: GC overhead limit exceeded
 ~~~
 
-Đây là dấu hiệu JVM tiêu tốn nhiều thời gian chạy garbage collection nhưng thu hồi quá ít heap theo chính sách/GC được hỗ trợ. Nó thường liên quan heap pressure hoặc live set quá cao, **không đại diện cho một vùng bộ nhớ riêng tách khỏi Java heap**.
+This signals the JVM is spending excessive time running garbage collection while reclaiming too little heap according to the supported policy/GC. It generally relates to heap pressure or an overly high live-set, **not a separate memory region outside the Java heap**.
 
-### 5.1. Vì sao có thể xảy ra?
+### 5.1. Why Can It Occur?
 
-- Heap gần đầy vì cache/retained objects.
-- Nhiều allocation ngắn hạn tạo GC pressure nặng, trong khi live set lớn.
-- Heap rất nhỏ so với tải thực tế.
-- Một leak khiến GC chạy lặp lại mà không đủ chỗ sau collection.
+- Heap nearly full due to caches/retained objects.
+- Heavy short-lived allocations creating intense GC pressure alongside a large live-set.
+- Heap far too small for actual load.
+- A leak forcing GC to run repeatedly without freeing enough space afterward.
 
-Chỉ nhìn GC collection count chưa đủ; cần GC pause time, after-GC occupancy, allocation rate và thông điệp lỗi. Các GC implementations và JDK versions khác nhau có policy chi tiết khác nhau.
+Looking solely at GC collection counts is insufficient; check GC pause times, after-GC occupancy, allocation rate, and the error message. Different GC implementations and JDK versions have different exact threshold policies.
 
-### 5.2. Đừng “sửa” bằng cách tắt GC overhead limit
+### 5.2. Do Not "Fix" It by Disabling the GC Overhead Limit
 
-Một số HotSpot JVM hỗ trợ -XX:-UseGCOverheadLimit, nhưng tắt cơ chế phát hiện **không loại bỏ nguyên nhân thiếu heap**; chỉ thay đổi cách lỗi biểu hiện, có thể khiến ứng dụng tiếp tục GC thrashing lâu hơn.
+Some HotSpot JVMs support `-XX:-UseGCOverheadLimit`, yet turning off the detector **does not remove the underlying heap shortage**; it only changes how failure manifests, potentially leaving the application GC-thrashing for much longer.
 
-Cần ưu tiên tìm retention/allocation và ngân sách heap. Nếu tăng heap, quan sát latency, GC pauses, RSS và giới hạn container sau thay đổi.
+Prioritize resolving retention/allocations and heap budgeting. When increasing heap, observe latency, GC pauses, RSS, and container limits afterward.
 
-### 5.3. GC logs phục vụ điều tra
+### 5.3. GC Logs for Investigation
 
-Với JDK hỗ trợ Unified Logging, cấu hình minh họa:
+On JDKs supporting Unified Logging, an illustrative config:
 
 ~~~text
 -Xlog:gc*,safepoint:file=/var/log/tomcat/gc.log:time,uptime,level,tags:filecount=5,filesize=20M
 ~~~
 
-Chọn đường dẫn ghi có quyền phù hợp, đủ dung lượng và rotation. JVM options phải được đưa vào launch configuration thực tế trước khi restart. Không dùng cú pháp -Xlog của JDK mới trên một Java 8 cũ mà không đối chiếu hỗ trợ của runtime.
+Pick a writable path with appropriate permissions, sufficient space, and rotation. JVM options must go into the actual launch config before restarting. Do not copy new `-Xlog` syntax onto an old Java 8 runtime without checking support.
 
-GC log cung cấp diễn tiến before/after occupancy, pauses, allocations và một số dấu hiệu GC pressure, nhưng **không chỉ ra chính xác Java object nào đang được giữ**. Muốn biết ownership, cần heap dump/profiler phù hợp.
+GC logs provide pre/after occupancy progression, pauses, allocations, and GC pressure signs, yet **do not identify exactly which Java objects are retained**. For ownership, you need a heap dump/profiler.
 
-## 6. Metaspace: không gian metadata của classes
+## 6. Metaspace: Space for Class Metadata
 
-Từ HotSpot/JDK 8, class metadata chủ yếu nằm trong Metaspace được cấp phát từ native memory thay vì PermGen trong các JVM cũ. Trong Tomcat, Metaspace liên hệ đặc biệt chặt với số lượng class được tải và **vòng đời WebappClassLoader qua các lần redeploy**.
+Since HotSpot/JDK 8, class metadata primarily resides in Metaspace allocated from native memory rather than PermGen in older JVMs. In Tomcat, Metaspace ties closely to loaded class counts and **`WebappClassLoader` lifecycles across redeployments**.
 
-### 6.1. Triệu chứng và ý nghĩa
+### 6.1. Symptoms and Meaning
 
 ~~~text
 java.lang.OutOfMemoryError: Metaspace
 ~~~
 
-Metaspace có thể hết chỗ vì -XX:MaxMetaspaceSize đặt thấp, số lượng lớp hợp lệ quá lớn, hoặc classloaders không được giải phóng dù ứng dụng đã undeploy. Nếu không đặt MaxMetaspaceSize, bộ nhớ metadata vẫn chịu giới hạn native address space và container/OS, không phải tài nguyên vô hạn.
+Metaspace can run out of room because `-XX:MaxMetaspaceSize` is set low, the legitimate class count is very large, or classloaders are not reclaimed after applications undeploy. Even without `MaxMetaspaceSize`, metadata memory remains bound by native address space and container/OS limits—it is not infinite.
 
-### 6.2. Vì sao Tomcat dễ gặp khi hot deploy?
+### 6.2. Why Is Tomcat Vulnerable During Hot Deploy?
 
-Mỗi WAR có WebappClassLoader chịu trách nhiệm nạp các classes và thư viện của nó. Khi Context dừng/redeploy, những classes của bản cũ có thể được thu hồi nếu classloader cũ **không còn tham chiếu sống** và JVM thực hiện class unloading.
+Each WAR has a `WebappClassLoader` responsible for loading its classes and libraries. When a Context stops/redeploys, the old version's classes can be reclaimed if the old classloader **has no remaining live references** and the JVM performs class unloading.
 
 ~~~text
-Lần deploy 1:
+Deploy 1:
   InventoryClassLoader#1 -> app classes, objects, metadata
 
 Redeploy:
-  InventoryClassLoader#2 -> classes và metadata mới
-  InventoryClassLoader#1 -> chỉ được giải phóng nếu không còn bị giữ
+  InventoryClassLoader#2 -> new classes and metadata
+  InventoryClassLoader#1 -> freed only if no longer retained
 
-Redeploy nhiều lần:
-  InventoryClassLoader#1, #2, #3... vẫn bị giữ
-  -> Metaspace/class count tăng
+Multiple redeploys:
+  InventoryClassLoader#1, #2, #3... remain retained
+  -> Metaspace/class count grows
 ~~~
 
-Các nguồn giữ classloader cũ thường gặp:
+Common retainers of old classloaders:
 
-- Thread tự tạo hoặc scheduled executor chưa dừng, còn TCCL của webapp.
-- ThreadLocal trên thread sống lâu giữ value/type từ webapp cũ.
-- Driver JDBC được register bằng WebappClassLoader nhưng không deregister.
-- Timer, MBean, shutdown hook, static caches ở classloader cha giữ object của webapp.
-- Logging appenders/handlers, custom JDBC/HTTP client hoặc native resource không đóng.
-- Framework tạo dynamic proxies/classes quá nhiều do cấu hình bất thường.
+- Self-created threads or unstopped scheduled executors still holding the webapp's TCCL.
+- `ThreadLocal`s on long-lived threads holding values/types from the old webapp.
+- JDBC drivers registered by `WebappClassLoader` and not deregistered.
+- Timers, MBeans, shutdown hooks, or static caches in parent classloaders holding webapp objects.
+- Unclosed logging appenders/handlers, custom JDBC/HTTP clients, or native resources.
+- Frameworks generating dynamic proxies/classes uncontrollably due to misconfiguration.
 
-Không phải mọi lần redeploy đều làm Metaspace tăng bất thường: JVM có thể giữ reserved memory để tái sử dụng dù classloader đã unload. Cần phân biệt **classes currently loaded, unloaded counts, committed Metaspace, live classloaders** và cách đo; không xem một giá trị reserved cao là leak.
+Not every redeploy causes abnormal Metaspace growth: the JVM may retain reserved memory for reuse even after classloaders unload. Distinguish **currently loaded classes, unloaded counts, committed Metaspace, and live classloaders** carefully; do not mistake high reserved values for a leak.
 
-### 6.3. Công cụ điều tra
+### 6.3. Investigation Tools
 
-Với JVM HotSpot/JDK có jcmd và quyền phù hợp:
+On HotSpot/JDKs with `jcmd` and proper permissions:
 
 ~~~bash
-jcmd PID_THUC_TE VM.classloader_stats
-jcmd PID_THUC_TE VM.metaspace
-jcmd PID_THUC_TE GC.class_histogram
+jcmd ACTUAL_PID VM.classloader_stats
+jcmd ACTUAL_PID VM.metaspace
+jcmd ACTUAL_PID GC.class_histogram
 ~~~
 
-Danh sách diagnostic commands có thể thay theo JDK/vendor và một số command cần quyền/điều kiện riêng. GC.class_histogram có chi phí đáng kể, có thể gây pause; không gọi liên tục trong peak traffic. VM.classloader_stats hoặc VM.metaspace (khi khả dụng) giúp xem classloaders/Metaspace nhưng không thay thế retained-reference analysis của heap dump.
+Available diagnostic commands vary by JDK/vendor and some have specific prerequisites. `GC.class_histogram` carries significant cost and can cause pauses; avoid calling it repeatedly during peak traffic. `VM.classloader_stats` or `VM.metaspace` (where available) inspect classloaders/Metaspace, yet do not replace retained-reference analysis from a heap dump.
 
-### 6.4. Cách xử lý có hệ thống
+### 6.4. Systematic Resolution
 
-1. So sánh loaded class count, Metaspace committed và lần redeploy trên timeline.
-2. Xác định những WebappClassLoader thuộc phiên bản cũ vẫn sống.
-3. Dùng heap dump tìm GC roots giữ classloader hoặc object type từ WAR cũ.
-4. Đóng scheduler/executor/client/handlers trong Context lifecycle, xử lý ThreadLocal và JDBC deregistration.
-5. Kiểm thử nhiều lần deploy/undeploy ở staging, quan sát class unloading và after-GC Metaspace trend.
-6. Chỉ tăng MaxMetaspaceSize nếu workload class metadata hợp lệ cần thêm và native budget cho phép.
+1. Align loaded class count, committed Metaspace, and redeploy events on a timeline.
+2. Identify which old-version `WebappClassLoader`s remain alive.
+3. Use a heap dump to find GC roots retaining the classloader or objects from the old WAR.
+4. Close schedulers/executors/clients/handlers in Context lifecycle hooks, and fix `ThreadLocal` and JDBC deregistration.
+5. Test multiple deploy/undeploy cycles in staging, observing class unloading and post-GC Metaspace trends.
+6. Raise `MaxMetaspaceSize` only if legitimate class metadata needs more room and the native budget permits.
 
-Tomcat có **JreMemoryLeakPreventionListener** và một số cơ chế phát hiện/phòng tránh classloader leaks; chúng giúp xử lý những trường hợp đã biết nhưng **không thay code ứng dụng dừng thread và giải phóng references**.
+Tomcat includes **`JreMemoryLeakPreventionListener`** and certain classloader leak prevention/detection mechanisms; they handle known cases yet **cannot substitute for application code stopping its threads and releasing references**.
 
-## 7. Compressed class space: vùng metadata có giới hạn riêng
+## 7. Compressed Class Space: Metadata Region with Its Own Limit
 
-Thông điệp:
+Message:
 
 ~~~text
 java.lang.OutOfMemoryError: Compressed class space
 ~~~
 
-Khi HotSpot sử dụng compressed class pointers, một phần metadata liên quan classes được đặt trong **Compressed Class Space**. Vùng này có giới hạn/đặt trước liên quan đến -XX:CompressedClassSpaceSize và cấu hình JVM. Tùy JDK và compressed class pointers có được bật hay không, lỗi có thể biểu hiện khác.
+When HotSpot uses compressed class pointers, a portion of class-related metadata lives in **Compressed Class Space**. This region has a limit/reservation tied to `-XX:CompressedClassSpaceSize` and JVM configuration. Depending on the JDK and whether compressed class pointers are enabled, the failure may behave differently.
 
-### 7.1. Metaspace và Compressed Class Space không giống nhau
+### 7.1. Metaspace and Compressed Class Space Are Not the Same
 
-| Khía cạnh | Metaspace | Compressed Class Space |
+| Aspect | Metaspace | Compressed Class Space |
 |---|---|---|
-| Nội dung | Class metadata nói chung | Phần metadata phục vụ compressed class pointers |
-| Cấu hình | -XX:MaxMetaspaceSize | -XX:CompressedClassSpaceSize |
-| Dấu hiệu | OutOfMemoryError: Metaspace | OutOfMemoryError: Compressed class space |
-| Tín hiệu | Class count, classloader lifetime, committed metadata | Compressed class space used/committed/max |
-| Rủi ro Tomcat | Classloader leak sau redeploy, nhiều dynamic classes | Dynamic classes/classloader retention trong giới hạn CCS |
+| Contents | Class metadata in general | Metadata serving compressed class pointers |
+| Configuration | `-XX:MaxMetaspaceSize` | `-XX:CompressedClassSpaceSize` |
+| Symptom | `OutOfMemoryError: Metaspace` | `OutOfMemoryError: Compressed class space` |
+| Signals | Class count, classloader lifetime, committed metadata | Compressed class space used/committed/max |
+| Tomcat risk | Classloader leak after redeploy, many dynamic classes | Dynamic classes/classloader retention within CCS limit |
 
-**Đừng tự suy rằng tăng MaxMetaspaceSize chắc chắn giải quyết Compressed class space**. Nếu giới hạn chuyên biệt của CCS gây lỗi, phải kiểm tra giá trị -XX:CompressedClassSpaceSize cùng cấu hình compression, số classes và ràng buộc native/container.
+**Never assume raising `MaxMetaspaceSize` automatically fixes `Compressed class space`.** If the CCS-specific limit triggers the error, check `-XX:CompressedClassSpaceSize` alongside compression settings, class counts, and native/container constraints.
 
-### 7.2. Vấn đề cần xem trước khi sửa flag
+### 7.2. Questions to Check Before Editing Flags
 
-- JDK đang bật compressed class pointers không?
-- Các metrics MemoryPoolMXBean có Compressed Class Space hay không?
-- Có bao nhiêu classloaders/classes trước và sau redeploy?
-- Cấu hình framework có tạo proxy classes tăng không kiểm soát?
-- Có thể giải phóng classloader cũ thay vì tăng giới hạn không?
+- Does the JDK currently have compressed class pointers enabled?
+- Do `MemoryPoolMXBean` metrics expose Compressed Class Space?
+- How many classloaders/classes exist before and after redeploy?
+- Is framework config generating proxy classes uncontrollably?
+- Can old classloaders be freed instead of raising the limit?
 
-Với compressed class space, vùng **reserved** có thể lớn nhưng committed/used nhỏ; không coi reserved == RSS. Khi đổi heap sizing hoặc compressed oops/class pointers, HotSpot ergonomics có thể thay đổi; cần kiểm chứng đúng JDK thay vì dùng bảng từ phiên bản khác.
+With compressed class space, **reserved** space can look large while committed/used is small; do not treat `reserved == RSS`. Changing heap sizing or compressed oops/class pointers can shift HotSpot ergonomics; verify on the actual JDK rather than relying on tables from another version.
 
-## 8. Direct buffer memory: hết native buffer dù heap chưa đầy
+## 8. Direct Buffer Memory: Running Out of Native Buffers While Heap Is Fine
 
-Tomcat dùng NIO networking và một ứng dụng có thể sử dụng ByteBuffer.allocateDirect, NIO channels, TLS/network libraries hoặc các thư viện serialization/native compression. Các direct buffers lưu phần data bên ngoài Java heap, dù wrapper/reference được quản lý bởi Java objects.
+Tomcat uses NIO networking, and applications may use `ByteBuffer.allocateDirect`, NIO channels, TLS/network libraries, or serialization/native compression libraries. Direct buffers keep their data outside the Java heap, even though wrappers/references are managed as Java objects.
 
-### 8.1. Triệu chứng
+### 8.1. Symptoms
 
-Thông điệp có thể tương tự:
+Messages may look like:
 
 ~~~text
 java.lang.OutOfMemoryError:
@@ -345,73 +345,73 @@ java.lang.OutOfMemoryError:
   (allocated: ..., limit: ...)
 ~~~
 
-Thông báo thực tế phụ thuộc JDK. Trong nhiều đường cấp phát NIO direct buffer, HotSpot áp giới hạn liên quan -XX:MaxDirectMemorySize. Tuy nhiên **không phải mọi native allocation hoặc memory-mapped region đều nằm dưới cùng giới hạn này**.
+Exact messages vary by JDK. On many NIO direct-buffer allocation paths, HotSpot enforces a limit tied to `-XX:MaxDirectMemorySize`. However, **not every native allocation or memory-mapped region falls under this same limit**.
 
-### 8.2. Vì sao tăng -Xmx có thể làm tình hình tệ hơn?
+### 8.2. Why Can Raising `-Xmx` Make Things Worse?
 
-Giả sử cgroup limit là 1 GiB, heap max được đặt 800 MiB, còn toàn bộ Metaspace, direct buffers, code cache, thread stacks và native overhead phải cùng chia phần còn lại. Nếu direct buffer allocation tăng cao, process có thể bị OOMKilled ngay cả khi heap used chỉ 500 MiB.
+Suppose a cgroup limit is 1 GiB, max heap is 800 MiB, and Metaspace, direct buffers, code cache, thread stacks, and native overhead must all share the remainder. If direct buffer allocations surge, the process can be `OOMKilled` even while `heap used` is only 500 MiB.
 
-Ngược lại, nếu direct buffer limiter riêng đã đạt ngưỡng trong khi native budget còn nhiều, vấn đề có thể nằm ở direct buffer retention/concurrency hoặc cấu hình MaxDirectMemorySize. Đó là hai tình huống khác nhau cần hai phương án xử lý.
+Conversely, if the direct buffer limiter itself is reached while plenty of native budget remains, the issue may be direct buffer retention/concurrency or `MaxDirectMemorySize` sizing. Those are two different scenarios needing different fixes.
 
-### 8.3. Công cụ theo dõi BufferPoolMXBean
+### 8.3. Monitoring with `BufferPoolMXBean`
 
-Java SE cung cấp java.lang.management.BufferPoolMXBean cho các pool như direct và mapped khi JVM hỗ trợ. Những thuộc tính hữu ích:
+Java SE provides `java.lang.management.BufferPoolMXBean` for pools such as `direct` and `mapped` when supported by the JVM. Useful attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| Name | Tên pool, thường thấy direct/mapped |
-| Count | Số buffers trong pool theo JMX |
-| MemoryUsed | Số bytes memory dùng cho pool theo implementation |
-| TotalCapacity | Tổng capacity được ghi nhận của buffers |
+| `Name` | Pool name, commonly `direct`/`mapped` |
+| `Count` | Number of buffers in the pool per JMX |
+| `MemoryUsed` | Bytes of memory used by the pool per implementation |
+| `TotalCapacity` | Total recorded capacity of the buffers |
 
-BufferPoolMXBean không bao quát **mọi** allocation native/JNI, nên giá trị direct thấp không loại trừ một native memory leak ở thư viện khác. Việc bytes allocated và memoryUsed không trùng tuyệt đối với RSS/NMT là điều có thể xảy ra.
+`BufferPoolMXBean` does not cover **every** native/JNI allocation, so low direct values do not rule out a native memory leak in another library. Discrepancies between allocated bytes, `memoryUsed`, RSS, and NMT can occur.
 
-### 8.4. Nguyên nhân thực tế
+### 8.4. Practical Causes
 
-- Ứng dụng cấp phát direct buffers không giới hạn hoặc giữ reference quá lâu.
-- Quá nhiều connection/network buffers cùng lúc, đặc biệt khi concurrency tăng mạnh.
-- Framework/network client giữ ByteBuf hoặc direct buffer mà không release đúng ownership.
-- Gửi/nhận file lớn bằng thư viện dùng direct/mapped buffers mà không giới hạn.
-- Thiết lập -XX:MaxDirectMemorySize thấp hơn nhu cầu hợp lệ.
-- Native memory tổng của container không đủ dù direct pool chưa đến giới hạn riêng.
+- Application allocates direct buffers unboundedly or retains references too long.
+- Too many concurrent connections/network buffers, especially during concurrency spikes.
+- Frameworks/network clients retain `ByteBuf` or direct buffers without proper ownership release.
+- Large file sends/receives via libraries using direct/mapped buffers without bounds.
+- `-XX:MaxDirectMemorySize` configured below legitimate demand.
+- Insufficient total container native memory even before the direct pool reaches its own cap.
 
-Các thư viện như Netty có pooling/leak detection và policy cấp phát riêng; **không** giả định mọi ByteBuf của Netty được tính toàn bộ trong metrics JDK direct BufferPoolMXBean. Cần xem metric/leak detector đúng thư viện.
+Libraries like Netty have their own pooling/leak detection and allocation policies; **do not** assume every Netty `ByteBuf` appears fully in JDK direct `BufferPoolMXBean` metrics. Check the library's own metrics/leak detector.
 
-### 8.5. Hướng giải quyết
+### 8.5. Resolution Steps
 
-1. Đo direct/mapped buffers, connections, network throughput và in-flight requests theo thời gian.
-2. Xác định thư viện/endpoint tạo buffer và lifecycle reference.
-3. Đóng channels, HTTP clients và resources đúng cách; dùng pooling/release đúng contract.
-4. Giới hạn concurrency, request/response sizes và streaming buffer budget.
-5. Kiểm tra -XX:MaxDirectMemorySize và toàn bộ native headroom.
-6. Chỉ điều chỉnh giới hạn nếu workload hợp lệ, kết quả đo và cgroup limit cho phép.
+1. Measure direct/mapped buffers, connections, network throughput, and in-flight requests over time.
+2. Identify the library/endpoint creating buffers and reference lifecycles.
+3. Close channels, HTTP clients, and resources properly; follow pooling/release contracts.
+4. Cap concurrency, request/response sizes, and streaming buffer budgets.
+5. Verify `-XX:MaxDirectMemorySize` and total native headroom.
+6. Adjust limits only when legitimate workload, measurements, and cgroup limits permit.
 
-Không gọi System.gc() từ Servlet để mong dọn direct buffers ngay lập tức. Thời điểm giải phóng direct memory có thể phụ thuộc GC/cleaner/reference processing hoặc explicit release của thư viện, không được bảo đảm theo lời gọi đó.
+Do not call `System.gc()` from a Servlet hoping to reclaim direct buffers immediately. Release timing can depend on GC/cleaner/reference processing or explicit library release, and is not guaranteed by that call.
 
-## 9. unable to create native thread: không chỉ là heap
+## 9. `unable to create native thread`: Not Just a Heap Issue
 
-Ví dụ lỗi:
+Example error:
 
 ~~~text
 java.lang.OutOfMemoryError: unable to create native thread
 ~~~
 
-Thông điệp này có thể xuất hiện khi JVM không tạo thêm platform thread OS, do thiếu native memory/virtual address space, chạm giới hạn processes/threads (ulimit, cgroup pids.max, systemd TasksMax), hoặc các ràng buộc OS tương tự. Một số Java versions thông báo chi tiết bằng chuỗi khác.
+This message can appear when the JVM cannot create another OS platform thread due to low native memory/virtual address space, hitting process/thread limits (`ulimit`, cgroup `pids.max`, systemd `TasksMax`), or similar OS constraints. Some Java versions report detailed strings differently.
 
-### 9.1. Tomcat có thể sinh nhiều threads từ đâu?
+### 9.1. Where Can Tomcat Spawn Many Threads?
 
-- Connector request executor hoặc custom Executor maxThreads.
-- Scheduler do webapps tự tạo, không được dừng sau redeploy.
-- JDBC pool housekeeper/validation threads và HTTP client event loops.
-- Framework async executors không giới hạn.
-- Thread-per-task thiết kế thiếu capacity control.
-- Các native/platform threads phục vụ JIT, GC, JVM services.
+- Connector request executor or custom `Executor` `maxThreads`.
+- Webapp-created schedulers left unstopped after redeploy.
+- JDBC pool housekeeper/validation threads and HTTP client event loops.
+- Unbounded framework async executors.
+- Thread-per-task designs lacking capacity control.
+- Native/platform threads for JIT, GC, and JVM services.
 
-**Virtual threads** có cơ chế stack khác platform threads và không tương ứng một-một với OS threads; không dùng -Xss × số virtual threads để suy RSS. Tuy nhiên carrier/platform threads, heap objects, scheduling và các giới hạn OS vẫn là tài nguyên cần quan tâm.
+**Virtual threads** have a different stack mechanism from platform threads and do not map one-to-one to OS threads; do not use `-Xss × virtual thread count` to estimate RSS. Nevertheless, carrier/platform threads, heap objects, scheduling, and OS limits remain important resources.
 
-### 9.2. Giới hạn stack và PID
+### 9.2. Stack and PID Limits
 
-Một platform thread thường có native stack với quy mô chịu ảnh hưởng -Xss và cơ chế OS. Tăng số platform threads có thể tiêu tốn virtual address space/resident memory, đồng thời chạm giới hạn OS/cgroup pids.
+A platform thread typically has a native stack whose scale is influenced by `-Xss` and OS mechanisms. Raising platform thread counts consumes virtual address space/resident memory and approaches OS/cgroup pid limits.
 
 ~~~text
 Service threads:
@@ -419,73 +419,73 @@ Service threads:
   150 app custom pool threads
    80 scheduler / client / JVM threads
   -----------------------------------
-  480 platform threads (ví dụ minh họa)
+  480 platform threads (illustrative example)
 ~~~
 
-Phép cộng trên chỉ minh họa capacity planning; không xem mỗi thread có cùng native memory đã commit. Thread stacks có phần reserved/committed khác nhau. Tùy OS, cgroup pids còn tính task/process và các threads khác trong cùng group.
+The sum above only illustrates capacity planning; do not assume every thread commits the same native memory. Thread stacks differ in reserved vs committed memory. Depending on the OS, cgroup pids also count tasks/processes and other threads in the same group.
 
-### 9.3. Công cụ cần kiểm tra
+### 9.3. Tools to Check
 
-Trên Linux, trong môi trường được phép:
+On Linux, in an authorized environment:
 
 ~~~bash
-# Tổng số threads của một process.
-ps -o pid,nlwp,rss,vsz,cmd -p PID_THUC_TE
+# Total threads of a process.
+ps -o pid,nlwp,rss,vsz,cmd -p ACTUAL_PID
 
-# Giới hạn OS và service account.
+# OS and service account limits.
 ulimit -u
 
-# Container cgroup v2 (nếu đường dẫn tồn tại).
+# Container cgroup v2 (if paths exist).
 cat /sys/fs/cgroup/pids.max
 cat /sys/fs/cgroup/pids.current
 
-# Thread dump JVM, có thể có chi phí khi process đang quá tải.
-jcmd PID_THUC_TE Thread.print -l
+# JVM thread dump; may carry overhead on an overloaded process.
+jcmd ACTUAL_PID Thread.print -l
 ~~~
 
-Các lệnh chỉ phục vụ thao tác đọc trong hệ thống được cấp quyền. Đường cgroup có thể khác trên cgroup v1 hoặc môi trường containerized; không tự kết luận pids.max nếu file không có. ulimit -u của shell điều tra không nhất thiết bằng giới hạn của **service process**; phải kiểm tra service manager hoặc /proc/PID/limits đúng tiến trình.
+These commands are read-only in authorized systems. Cgroup paths differ on cgroup v1 or certain containerized setups; do not infer `pids.max` if the file is absent. `ulimit -u` in an interactive diagnostic shell does not necessarily equal the **service process's** limit; inspect the service manager or `/proc/PID/limits` for the exact process.
 
-### 9.4. Sửa đúng chỗ
+### 9.4. Fix the Right Spot
 
-Nếu maxThreads cao, hãy quan sát đồng thời DB pool, queueing và p95 latency; giảm thread count có kiểm soát và áp backpressure đôi khi tốt hơn tăng tiếp. Nếu app tạo unbounded cached thread pool, hãy thay bằng bounded executor, quản lý cancellation và shutdown lifecycle.
+If `maxThreads` is high, inspect DB pool, queueing, and p95 latency simultaneously; controlled reduction of thread counts with backpressure can work better than raising them further. If the app creates unbounded cached thread pools, replace them with bounded executors, cancellation, and shutdown lifecycles.
 
-Nếu pids cgroup là giới hạn thực sự và workload threads hợp lệ, có thể cần tăng giới hạn sau capacity review; nhưng **tăng pids.max không chữa được thread leak**. Giảm -Xss có thể tăng số threads trong một số trường hợp nhưng lại tăng nguy cơ StackOverflowError đối với stack sâu; không dùng -Xss quá nhỏ làm biện pháp vá nhanh.
+If cgroup pids is a genuine bottleneck for legitimate threads, you may need to raise the limit after a capacity review; yet **raising `pids.max` will not cure a thread leak**. Lowering `-Xss` can allow more threads in some cases yet raises `StackOverflowError` risk for deep call stacks; do not use an overly small `-Xss` as a quick patch.
 
-## 10. Requested array size exceeds VM limit
+## 10. `Requested array size exceeds VM limit`
 
-Ví dụ:
+Example:
 
 ~~~text
 java.lang.OutOfMemoryError: Requested array size exceeds VM limit
 ~~~
 
-Lỗi này có thể xuất hiện khi code hoặc thư viện cố tạo array lớn hơn giới hạn cho phép bởi JVM, **ngay cả khi heap còn nhiều**. Một mảng Java không nhất thiết sử dụng được toàn bộ không gian heap; có giới hạn biểu diễn/implementation cho số phần tử.
+This error appears when code or a library tries to allocate an array larger than the JVM permits, **even when ample heap remains**. A single Java array cannot necessarily span the entire heap; representation/implementation limits bound element counts.
 
-Nguyên nhân điển hình:
+Typical causes:
 
-- Chuyển kích thước file hoặc Content-Length thành int không kiểm tra overflow.
-- Cố ghép nhiều byte arrays vào một mảng duy nhất.
-- Tính capacity của List/ByteArrayOutputStream sai với input không giới hạn.
-- Dùng một array để chứa toàn bộ báo cáo/file lớn thay vì streaming.
+- Casting file size or `Content-Length` to `int` without overflow checks.
+- Merging multiple byte arrays into a single massive array.
+- Miscalculating `List`/`ByteArrayOutputStream` capacity on unbounded input.
+- Using one array to hold an entire large report/file instead of streaming.
 
-Giải pháp thường là giới hạn input, kiểm tra phép tính độ dài, chunking/streaming hoặc thay cấu trúc dữ liệu. **Tăng -Xmx không xóa giới hạn độ dài array của VM**.
+Remediation usually involves bounding inputs, checking length math, chunking/streaming, or changing data structures. **Increasing `-Xmx` does not remove the VM array length limit.**
 
-Ví dụ validator tối giản:
+Minimal validator example:
 
 ~~~java
 public static int checkedBufferSize(long requestedBytes, int allowedBytes) {
     if (requestedBytes < 0 || requestedBytes > allowedBytes) {
-        throw new IllegalArgumentException("Request vượt giới hạn bộ đệm");
+        throw new IllegalArgumentException("Request exceeds buffer limit");
     }
     return Math.toIntExact(requestedBytes);
 }
 ~~~
 
-Mẫu này đặt một limit do ứng dụng sở hữu và tránh ép kiểu long → int không kiểm soát; allowedBytes phải là giá trị hợp lý, nhỏ hơn giới hạn array/JVM và ngân sách heap/concurrency thực tế. Trong production, nếu file quá lớn nên dùng streaming, không chỉ nâng allowedBytes.
+This pattern enforces an application-owned limit and avoids unchecked `long → int` casts; `allowedBytes` must be reasonable—well below VM array limits and actual heap/concurrency budgets. In production, use streaming for large files rather than simply raising `allowedBytes`.
 
-## 11. Native allocation failure, swap và memory mappings
+## 11. Native Allocation Failures, Swap, and Memory Mappings
 
-Không phải mọi native memory failure được JVM báo bằng một chuỗi lỗi giống nhau. Một số HotSpot diagnostics có thể liên quan:
+Not every native memory failure is reported by the JVM with one identical string. Some HotSpot diagnostics include:
 
 ~~~text
 java.lang.OutOfMemoryError: request ... bytes for ... Out of swap space?
@@ -494,85 +494,85 @@ Native memory allocation (malloc) failed to allocate ... bytes
 There is insufficient memory for the Java Runtime Environment to continue.
 ~~~
 
-Những chuỗi trên là **ví dụ các họ thông điệp**; có trường hợp là Java OutOfMemoryError, có trường hợp là JVM fatal error với hs_err_pid*.log. Thông điệp có thể khác đáng kể theo JVM/JDK/OS. Không gộp mọi native allocation failure thành Java heap leak.
+These strings are **illustrative message families**; some are Java `OutOfMemoryError`s and some are fatal JVM errors producing `hs_err_pid*.log`. Exact wording varies widely by JVM/JDK/OS. Do not lump all native allocation failures under "Java heap leak."
 
-### 11.1. Nguồn native memory
+### 11.1. Native Memory Sources
 
-- JVM GC data structures, JIT compiler và compiled code cache.
-- Native libraries gọi qua JNI/JNA, native compression, crypto hoặc image processing.
-- Direct/mapped ByteBuffers và NIO internals.
-- Platform thread stacks và OS thread structures.
-- Class metadata và Metaspace.
-- Memory-mapped files hoặc class data sharing (CDS).
-- C runtime allocator, memory fragmentation và per-thread caches.
-- Các monitoring/profiling agents hoặc javaagents.
+- JVM GC data structures, JIT compiler, and compiled code cache.
+- Native libraries called via JNI/JNA, native compression, crypto, or image processing.
+- Direct/mapped `ByteBuffer`s and NIO internals.
+- Platform thread stacks and OS thread structures.
+- Class metadata and Metaspace.
+- Memory-mapped files or Class Data Sharing (CDS).
+- C runtime allocator, memory fragmentation, and per-thread arenas/caches.
+- Monitoring/profiling agents or `javaagent`s.
 
-### 11.2. Native memory fragmentation
+### 11.2. Native Memory Fragmentation
 
-Process có thể không cấp phát được một vùng lớn liên tiếp vì hạn chế virtual address space hoặc fragmentation, ngay cả khi tổng free memory vẫn có vẻ đủ. Trên hệ thống 32-bit hoặc giới hạn address space thấp, vấn đề này dễ xuất hiện hơn; JVM 64-bit cũng chịu OS/container policy.
+A process may fail to allocate a large contiguous region due to virtual address space limits or fragmentation, even when total free memory looks sufficient. On 32-bit systems or tight address-space limits this happens more easily; 64-bit JVMs are still subject to OS/container policies.
 
-Theo dõi RSS, virtual size (VSZ), mappings, native committed và các lỗi OS. Không kết luận “còn 500 MiB free RAM thì malloc 500 MiB chắc chắn thành công” nếu allocation cần vùng liên tục, cgroup charge khác, hoặc ràng buộc commit/swap khác.
+Monitor RSS, virtual size (VSZ), mappings, native committed, and OS errors. Do not assume "500 MiB free RAM means a 500 MiB `malloc` will succeed" if contiguous space is needed or cgroup/commit/swap policies differ.
 
-### 11.3. Memory-mapped files
+### 11.3. Memory-Mapped Files
 
-MappedByteBuffer thường thể hiện file mapping vào address space. Việc giữ reference/channel/file mapping quá lâu có thể gây rủi ro virtual address space, file handle và native memory theo OS; RSS của mapped pages còn phụ thuộc những trang nào được chạm.
+`MappedByteBuffer` typically represents a file mapped into address space. Holding references/channels/mappings too long threatens virtual address space, file handles, and OS native memory; RSS of mapped pages also depends on which pages are touched.
 
-Không mặc định -XX:MaxDirectMemorySize áp như nhau cho tất cả memory mappings. Cần xác minh hành vi NIO implementation/JDK thực tế và theo dõi BufferPoolMXBean, OS mappings cùng các native allocations liên quan.
+Do not assume `-XX:MaxDirectMemorySize` governs all memory mappings identically. Verify actual NIO/JDK behavior and track `BufferPoolMXBean`, OS mappings, and related native allocations.
 
-### 11.4. JVM code cache
+### 11.4. JVM Code Cache
 
-JIT-compiled code nằm trong code cache, thường có các vùng/code heaps khác nhau tùy JDK. Khi code cache đầy, có thể thấy cảnh báo JIT compilation bị hạn chế hoặc thông báo JVM-specific, **không nhất thiết có java.lang.OutOfMemoryError**. Bật/tăng ReservedCodeCacheSize không phải biện pháp xử lý Java heap space.
+JIT-compiled code lives in the code cache, often split into distinct code heaps depending on the JDK. When full, you may see warnings that JIT compilation is restricted or JVM-specific messages, **not necessarily `java.lang.OutOfMemoryError`**. Enabling/raising `ReservedCodeCacheSize` is not a fix for `Java heap space`.
 
-Đối với ứng dụng có nhiều dynamically generated methods hoặc framework instrumentation, theo dõi CodeCache MemoryPoolMXBean, compilation activity và logs. Đọc những thông tin này cùng Metaspace/class count khi một release làm xuất hiện nhiều generated classes.
+For applications with many dynamically generated methods or framework instrumentation, monitor the `CodeCache` `MemoryPoolMXBean`, compilation activity, and logs. Inspect these alongside Metaspace/class counts when a release introduces many generated classes.
 
-### 11.5. Khi nào đọc hs_err_pid?
+### 11.5. When to Read `hs_err_pid`?
 
-Với một JVM fatal error, HotSpot có thể tạo file hs_err_pidPID.log cùng native stack và thông tin bộ nhớ/JVM. Đây là dữ liệu cần giữ trong incident nhưng có thể chứa command line, environment, paths, register/memory dumps và thông tin nhạy cảm. Không upload nguyên file lên ticket công khai. Hãy xác định đường output từ -XX:ErrorFile nếu đã cấu hình, xem disk permissions/capacity và bảo vệ file.
+On a fatal JVM error, HotSpot may write `hs_err_pidPID.log` containing native stacks and memory/JVM info. Preserve it during incidents, noting it can contain command lines, environment variables, paths, register/memory dumps, and sensitive data. Never upload the raw file to public tickets. Check `-XX:ErrorFile` if configured, verify disk permissions/capacity, and protect the file.
 
-## 12. Budget tổng bộ nhớ của Tomcat trong VM/container
+## 12. Total Tomcat Memory Budget in VMs/Containers
 
-### 12.1. Một mô hình năng lực, không phải công thức đo RSS tuyệt đối
+### 12.1. A Capacity Model, Not an Absolute RSS Formula
 
 ~~~text
-Memory budget cho Java process
+Java process memory budget
   Java heap committed / used
-+ Metaspace và Compressed Class Space committed
-+ Direct/mapped buffers và native I/O
++ Metaspace and Compressed Class Space committed
++ Direct/mapped buffers and native I/O
 + Platform thread stacks
-+ JVM native cho GC/JIT/code cache
++ JVM native for GC/JIT/code cache
 + JNI/native libraries/agents/runtime
-+ OS mappings, allocator overhead, các vùng khác
++ OS mappings, allocator overhead, other regions
 ------------------------------------------------
-  So với cgroup memory limit và thực tế RSS/working set
+  Compared against cgroup memory limit and actual RSS/working set
 ~~~
 
-Các dòng có thể chồng lấn tùy cách đo và không được cộng trực tiếp số NMT committed với OS page cache để kết luận exact memory.current. Đây là mô hình **đặt ngân sách** và xác định những nhóm cần theo dõi.
+Lines may overlap depending on measurement tools, and you must not blindly sum NMT committed with OS page cache to equal exact `memory.current`. This is a **budgeting model** identifying groups to track.
 
-### 12.2. Ví dụ sizing trên container 2 GiB
+### 12.2. Sizing Example on a 2 GiB Container
 
-Giả sử (toàn bộ là số minh họa, cần đo workload):
+Suppose (all numbers illustrative; measure your workload):
 
-| Hạng mục | Ngân sách ví dụ |
+| Category | Example budget |
 |---|---:|
-| Container memory limit | 2.048 MiB |
-| JVM max Java heap -Xmx | 1.024 MiB |
-| Metaspace và class metadata | 180 MiB |
+| Container memory limit | 2,048 MiB |
+| JVM max Java heap `-Xmx` | 1,024 MiB |
+| Metaspace and class metadata | 180 MiB |
 | Direct buffers/native I/O | 200 MiB |
-| Platform threads/stacks và runtime | 180 MiB |
-| GC/JIT/code cache/agents/native khác | 180 MiB |
-| Dự phòng cho tải đột biến/OS charges | 284 MiB |
+| Platform threads/stacks and runtime | 180 MiB |
+| GC/JIT/code cache/agents/other native | 180 MiB |
+| Margin for traffic bursts/OS charges | 284 MiB |
 
-Tổng phần phân bổ minh họa đúng 2.048 MiB, nhưng đây **không phải phép dự đoán RSS chính xác**. Các vùng native thay đổi theo thời gian, một số khoản thực tế có thể lớn hoặc nhỏ hơn, số committed khác với resident. Trong production cần đo peak RSS/container memory, after-GC heap, NMT, direct buffer, thread count và GC/JVM native overhead.
+The illustrative allocation sums to exactly 2,048 MiB, yet this **is not an exact RSS prediction**. Native regions fluctuate over time, actual items may be larger or smaller, and committed differs from resident. In production measure peak RSS/container memory, post-GC heap, NMT, direct buffers, thread counts, and GC/JVM native overhead.
 
-### 12.3. Vì sao -Xmx gần bằng container limit dễ nguy hiểm?
+### 12.3. Why Is `-Xmx` Close to the Container Limit Dangerous?
 
-Một pod memory limit 2 GiB với -Xmx 1900m có thể bị OOMKilled do native memory dù heap chưa chạm 1900 MiB. Nếu ứng dụng cần heap lớn như vậy, thường phải tăng container memory budget hoặc giảm tiêu thụ các vùng khác, sau khi đo; không chỉ ép heap chiếm gần toàn bộ giới hạn.
+A 2 GiB pod memory limit with `-Xmx 1900m` can be `OOMKilled` due to native memory even before heap touches 1900 MiB. If the app genuinely requires that much heap, raise the container memory budget or trim other regions after measuring, rather than letting heap claim nearly the entire cap.
 
-Ngược lại, đặt -Xmx quá nhỏ cũng có thể gây heap OOME trong khi container còn nhiều chỗ. Cần cân bằng theo workload, không suy tỷ lệ heap cố định 50%, 70% hay 80% là tối ưu mọi ứng dụng.
+Conversely, setting `-Xmx` too small can trigger heap OOMEs while the container still has ample room. Balance against workload rather than assuming 50%, 70%, or 80% is optimal for every app.
 
-### 12.4. Heap ergonomics trong container
+### 12.4. Heap Ergonomics in Containers
 
-HotSpot JVM hiện đại có cơ chế container-aware sizing và flags như:
+Modern HotSpot JVMs include container-aware sizing and flags such as:
 
 ~~~text
 -XX:MaxRAMPercentage=...
@@ -580,55 +580,55 @@ HotSpot JVM hiện đại có cơ chế container-aware sizing và flags như:
 -XX:MinRAMPercentage=...
 ~~~
 
-Chúng là lựa chọn để JVM tính heap theo memory được nhận diện phù hợp; **không** có nghĩa JVM sẽ tự giới hạn toàn bộ native memory trong container. Nếu đã đặt -Xmx, giá trị heap max có thể bị quyết định bởi thiết lập explicit đó; hãy xem JVM flags đang có hiệu lực.
+These let the JVM compute heap relative to detected memory; they **do not** cause the JVM to cap total native memory in the container. If `-Xmx` is set, that explicit setting can govern max heap; inspect effective JVM flags.
 
-Để xác minh (trên JDK hỗ trợ và có quyền):
+To verify (on a supporting JDK with permissions):
 
 ~~~bash
-jcmd PID_THUC_TE VM.command_line
-jcmd PID_THUC_TE VM.flags
-jcmd PID_THUC_TE GC.heap_info
+jcmd ACTUAL_PID VM.command_line
+jcmd ACTUAL_PID VM.flags
+jcmd ACTUAL_PID GC.heap_info
 ~~~
 
-Không suy cấu hình JVM từ giá trị trong Dockerfile hoặc Helm values nếu process runtime đã nhận các options khác qua JAVA_OPTS, CATALINA_OPTS hoặc service wrapper. Phải xác nhận instance Tomcat đang chạy cùng Java version và flags thực tế.
+Do not infer JVM configuration from Dockerfile or Helm values if the runtime process received different options via `JAVA_OPTS`, `CATALINA_OPTS`, or a service wrapper. Verify the running Tomcat instance's actual Java version and flags.
 
-### 12.5. Multi-process pod và sidecars
+### 12.5. Multi-Process Pods and Sidecars
 
-Nếu một pod có Tomcat và sidecar collector/proxy, chúng có thể có memory limits khác nhau ở mức container; một số cấu hình cũng đặt giới hạn ở pod level tùy platform. Cần xác định đúng cgroup của Java process. Không lấy tổng memory của pod rồi áp nhầm thành MaxRAM được JVM nhận diện. Metrics scraper/sidecar có thể dùng memory riêng nhưng vẫn chia host resources.
+If a pod runs Tomcat plus a sidecar collector/proxy, they typically have separate container-level memory limits; some platforms also enforce pod-level limits. Identify the exact cgroup of the Java process. Never take total pod memory as the JVM's detected `MaxRAM`. Sidecars/metrics scrapers use their own memory yet still share host resources.
 
-### 12.6. Tải ảnh hưởng bộ nhớ theo tích số
+### 12.6. Load Multiplies Memory Usage
 
-Với mỗi in-flight request giữ một object graph trung bình 2 MiB (ví dụ), 300 request đồng thời có thể cần hàng trăm MiB transient memory chưa tính ứng dụng khác. Do vậy hiệu năng và memory sizing không thể tách khỏi:
+If each in-flight request holds an average 2 MiB object graph (for instance), 300 concurrent requests demand hundreds of MiB of transient memory on top of baseline app state. Hence performance and memory sizing cannot be separated from:
 
-- Tomcat maxThreads/Executor/concurrency.
-- Request payload và response serialization.
-- JDBC pool size và thời gian chờ DB.
-- Async tasks, executor queue và retries.
-- Buffer sizes, compression và HTTP clients.
+- Tomcat `maxThreads`/Executor/concurrency.
+- Request payloads and response serialization.
+- JDBC pool size and DB wait duration.
+- Async tasks, executor queues, and retries.
+- Buffer sizes, compression, and HTTP clients.
 
-Nếu tăng maxThreads từ 200 lên 800 trong khi DB pool vẫn 20, số request chờ có thể tăng khiến heap pressure lớn hơn, dù database throughput không đổi.
+Raising `maxThreads` from 200 to 800 while the DB pool stays at 20 simply increases waiting requests and heap pressure without increasing database throughput.
 
-## 13. Monitoring: dấu hiệu nào chỉ tới vùng nào?
+## 13. Monitoring: Which Signals Point to Which Region?
 
-Một dashboard cần phân tách memory ở JVM, process/OS và container:
+A dashboard should separate JVM, process/OS, and container memory:
 
-| Metric | Thu từ đâu? | Ý nghĩa/giới hạn |
+| Metric | Where to collect | Meaning/limitations |
 |---|---|---|
-| Heap used, committed, max | MemoryMXBean/metrics framework | Không gồm native direct buffers hay stacks |
-| MemoryPool Metaspace used/committed | JMX MemoryPoolMXBean | Phân biệt với Heap |
-| Compressed Class Space used/committed | JMX, khi khả dụng | Không đại diện toàn bộ Metaspace |
-| BufferPool direct count/memoryUsed | BufferPoolMXBean | Không bao hết JNI native allocations |
-| Loaded/unloaded class count | ClassLoadingMXBean | Gợi ý classloader lifecycle |
-| Live/peak thread count | ThreadMXBean | Cần phân biệt platform vs virtual threads |
-| GC pause, after-GC occupancy | JFR/GC logs/Micrometer | Phát hiện heap pressure/GC thrashing |
-| Process RSS/VSZ | OS process metrics | Resident vs reserved virtual address khác nhau |
-| Container memory usage/limit | cgroup/cAdvisor/Kubernetes metrics | Có thể gồm OS charges ngoài JVM |
-| Container OOM events/restart | cgroup/Kubernetes | Có thể xảy ra không có Java OOME |
-| NMT committed by subsystem | jcmd VM.native_memory | Theo dõi phần HotSpot VM quản lý, không hoàn toàn bao JNI |
+| Heap used, committed, max | `MemoryMXBean`/metrics framework | Excludes native direct buffers and stacks |
+| MemoryPool Metaspace used/committed | JMX `MemoryPoolMXBean` | Distinct from Heap |
+| Compressed Class Space used/committed | JMX, when available | Does not represent all of Metaspace |
+| BufferPool direct count/memoryUsed | `BufferPoolMXBean` | Does not cover all JNI native allocations |
+| Loaded/unloaded class count | `ClassLoadingMXBean` | Hints at classloader lifecycle |
+| Live/peak thread count | `ThreadMXBean` | Distinguish platform vs virtual threads |
+| GC pauses, after-GC occupancy | JFR/GC logs/Micrometer | Detects heap pressure/GC thrashing |
+| Process RSS/VSZ | OS process metrics | Resident vs reserved virtual address differ |
+| Container memory usage/limit | cgroup/cAdvisor/Kubernetes metrics | May include off-JVM OS charges |
+| Container OOM events/restarts | cgroup/Kubernetes | Can occur without a Java OOME |
+| NMT committed by subsystem | `jcmd VM.native_memory` | Tracks HotSpot VM-managed parts, not fully JNI |
 
-### 13.1. Tín hiệu nên đặt cạnh nhau
+### 13.1. Signals to Place Side-by-Side
 
-Một dashboard hữu ích có ít nhất ba panel trên cùng time axis:
+A helpful dashboard has at least three panels sharing a time axis:
 
 ~~~text
 Panel A: Java heap used / committed / max + GC pause
@@ -636,127 +636,127 @@ Panel B: Metaspace used + Direct BufferPool memory + Live threads
 Panel C: Container memory working set / limit + RSS + restart/OOMKilled
 ~~~
 
-Nếu heap ổn định nhưng RSS tăng nhanh, chuyển hướng điều tra native memory. Nếu after-GC heap tăng dần, tìm retained Java objects. Nếu class count/Metaspace tăng sau redeploy, tìm WebappClassLoader cũ. Nếu threads tăng cùng lỗi unable to create native thread, kiểm tra executors/pids/stack budget.
+If heap is flat while RSS jumps quickly, pivot investigation to native memory. If post-GC heap climbs steadily, search for retained Java objects. If class counts/Metaspace rise after redeploys, search for old `WebappClassLoader`s. If threads climb alongside `unable to create native thread`, check executors/pids/stack budgets.
 
-### 13.2. Tránh các kết luận từ một giá trị đơn lẻ
+### 13.2. Avoid Concluding from Single Numbers
 
-- Heap used=90% của committed heap không tự có nghĩa sắp OOME; cần xem max và after-GC occupancy.
-- Metaspace reserved lớn không tự có nghĩa memory leak.
-- Max thread count=200 không chứng minh 200 threads đang chạy nếu executor chưa tạo đến max.
-- Direct buffer pool metrics nhỏ không chứng minh JNI/native memory không leak.
-- Pod memory working set tăng không tự chỉ ra object Java nào gây ra.
+- `Heap used = 90%` of committed heap does not automatically mean impending OOME; check max and after-GC occupancy.
+- Large Metaspace reserved does not automatically mean a memory leak.
+- `maxThreads = 200` does not prove 200 threads exist if the executor hasn't spawned up to max.
+- Small direct buffer pool metrics do not prove JNI/native memory isn't leaking.
+- Rising Pod memory working set does not automatically point to a Java object.
 
-### 13.3. Điều kiện alert có ý nghĩa
+### 13.3. Meaningful Alert Conditions
 
-| Tín hiệu | Alert tham khảo | Điều kiện phụ cần quan tâm |
+| Signal | Reference alert | Secondary conditions to watch |
 |---|---|---|
-| Heap after-GC usage liên tục tăng sát max | Warning/page theo rủi ro | GC pauses, allocation rate, app latency |
-| Metaspace committed tăng sau nhiều redeploy | Warning | Class unload count, classloader retention |
-| RSS/container memory sát limit | Warning khẩn/canary rollback | Native breakdown và xu hướng |
-| OOMKilled event hoặc process restart bất thường | Page nếu customer impact | Pod readiness và affected traffic |
-| Platform threads tăng nhanh sát pids.max | Warning | Thread dumps, executor queue và lifecycle |
-| Direct buffer memory gần giới hạn | Warning | Connections/buffer owners, error rate |
+| Post-GC heap usage steadily climbing near max | Warning/page by risk | GC pauses, allocation rate, app latency |
+| Metaspace committed rising across multiple redeploys | Warning | Class unload count, classloader retention |
+| RSS/container memory approaching limit | Urgent warning/canary rollback | Native breakdown and trend |
+| `OOMKilled` event or abnormal process restart | Page if customer impact | Pod readiness and affected traffic |
+| Platform threads rising fast toward `pids.max` | Warning | Thread dumps, executor queues, and lifecycle |
+| Direct buffer memory near limit | Warning | Connections/buffer owners, error rate |
 
-Không page chỉ vì một biểu đồ đang 80% mà thiếu ngữ cảnh tải và latency. Tuy nhiên nếu một workload đã mất request/đang OOMKilled, phải ưu tiên impact alert dù chưa thu thập được đầy đủ native breakdown.
+Do not page merely because a chart sits at 80% without load and latency context. Conversely, if a workload is dropping requests or actively `OOMKilled`, prioritize impact alerts even before collecting a complete native breakdown.
 
-## 14. Thu thập bằng chứng: lệnh nào cho câu hỏi nào?
+## 14. Evidence Gathering: Which Command Answers Which Question?
 
-### 14.1. Cấu hình và thông tin JVM đang chạy
-
-~~~bash
-jcmd PID_THUC_TE VM.command_line
-jcmd PID_THUC_TE VM.flags
-jcmd PID_THUC_TE VM.system_properties
-jcmd PID_THUC_TE GC.heap_info
-~~~
-
-VM.system_properties có thể hiển thị URL, paths hoặc properties chứa dữ liệu nhạy cảm; chỉ thực hiện khi cần và **không đính kèm output nguyên văn vào ticket công khai**. jcmd thường yêu cầu quyền OS tương ứng và JVM có diagnostic attach hỗ trợ. Nếu attach mechanism bị tắt hoặc process đã chết, những lệnh này có thể không hoạt động.
-
-### 14.2. Heap histogram
+### 14.1. Configuration and Running JVM Info
 
 ~~~bash
-jcmd PID_THUC_TE GC.class_histogram
+jcmd ACTUAL_PID VM.command_line
+jcmd ACTUAL_PID VM.flags
+jcmd ACTUAL_PID VM.system_properties
+jcmd ACTUAL_PID GC.heap_info
 ~~~
 
-Histogram cho biết số lượng objects và shallow bytes theo class. Hữu ích để thấy byte[], char[], String, Map entries, session objects hoặc framework entities chiếm nhiều heap.
+`VM.system_properties` can expose URLs, paths, or properties with sensitive data; run only when needed and **never attach raw output to public tickets**. `jcmd` generally requires matching OS privileges and a JVM with diagnostic attach enabled. If attach is disabled or the process has died, these commands will not work.
 
-Nhưng histogram không chỉ ra đầy đủ **đường giữ tham chiếu** (GC roots/dominator tree), nên có thể thấy rất nhiều byte[] mà chưa biết cache nào giữ chúng. Công cụ có thể tạo pause đáng kể, đặc biệt với heap lớn; không chạy liên tục trong peak traffic.
-
-### 14.3. Heap dump
-
-Với JDK hỗ trợ và đủ quyền/dung lượng:
+### 14.2. Heap Histogram
 
 ~~~bash
-jcmd PID_THUC_TE GC.heap_dump /secure-dumps/inventory-incident.hprof
+jcmd ACTUAL_PID GC.class_histogram
 ~~~
 
-Heap dump có thể rất lớn, dừng ứng dụng tạm thời hoặc tạo áp lực disk. Một số lệnh mặc định có thể kích hoạt Full GC; behavior phụ thuộc JDK/flags. Dùng trên production chỉ khi impact và capacity đã được đánh giá, theo incident runbook.
+The histogram shows object counts and shallow bytes per class. Useful for spotting `byte[]`, `char[]`, `String`, `Map` entries, session objects, or framework entities occupying large heap shares.
 
-Heap dump thường chứa object values: session tokens, personal data, API credentials, SQL query values, JWTs và thông tin nhạy cảm khác. Cần mã hóa, giới hạn quyền, retention ngắn và kênh chia sẻ được phê duyệt. Không gửi heap dump tới công cụ bên ngoài thiếu phê duyệt dữ liệu.
+However, a histogram does not show **reference-retaining paths** (GC roots/dominator tree), so you may see tons of `byte[]` without knowing which cache owns them. The command can trigger a significant pause, especially on large heaps; do not run repeatedly during peak traffic.
 
-### 14.4. Automatic heap dump on OOME
+### 14.3. Heap Dump
 
-Một cấu hình dự phòng:
+On a supporting JDK with sufficient permissions/capacity:
+
+~~~bash
+jcmd ACTUAL_PID GC.heap_dump /secure-dumps/inventory-incident.hprof
+~~~
+
+A heap dump can be huge, pause the app briefly, or create disk pressure. Some commands may trigger a Full GC by default; behavior depends on JDK/flags. Use in production only after assessing impact and capacity, per incident runbook.
+
+Heap dumps often contain object values: session tokens, personal data, API credentials, SQL values, JWTs, and other sensitive data. Encrypt them, restrict permissions, keep retention short, and use approved transfer channels. Never upload heap dumps to external tools lacking data approval.
+
+### 14.4. Automatic Heap Dump on OOME
+
+A fallback config:
 
 ~~~text
 -XX:+HeapDumpOnOutOfMemoryError
 -XX:HeapDumpPath=/secure-dumps
 ~~~
 
-Phải chuẩn bị volume/disk/ACL đủ lớn và kiểm thử đường dẫn trong môi trường tương đương. Một JVM OOME không bảo đảm heap dump luôn được tạo thành công; nếu OS kill process trước, path không ghi được hoặc lỗi nằm ở native allocation, có thể không có file hữu ích.
+Provision volume/disk/ACLs with ample capacity and test the path in an equivalent environment. A JVM OOME does not guarantee a heap dump succeeds; if the OS kills the process first, the path is unwritable, or the failure is native allocation, no useful file may appear.
 
-Không đặt heap dump vào webapps, static resource directory hoặc log collector public. Kiểm tra tên file theo cách JVM thực tế sinh ra, vì mỗi lần lỗi hoặc restart có thể tạo file khác.
+Never store heap dumps in `webapps`, static resource directories, or public log collectors. Check file naming as generated by the JVM, since subsequent failures or restarts may generate different files.
 
-### 14.5. Thread dump
+### 14.5. Thread Dump
 
 ~~~bash
-jcmd PID_THUC_TE Thread.print -l
+jcmd ACTUAL_PID Thread.print -l
 ~~~
 
-Thread dump giúp tìm quá nhiều platform threads, thread names, trạng thái WAITING/BLOCKED, stack traces trong HTTP clients/DB calls và deadlocks. Đối với virtual threads, JDK có các cơ chế dump/JFR riêng; thread dump truyền thống có thể không biểu diễn mọi virtual-thread activity như mong muốn.
+Thread dumps help locate excessive platform threads, thread names, `WAITING`/`BLOCKED` states, stack traces inside HTTP clients/DB calls, and deadlocks. For virtual threads, the JDK provides dedicated dump/JFR mechanisms; traditional thread dumps may not show all virtual-thread activity as expected.
 
-Thread dump cũng có thể chứa tên thread, paths, args hoặc dữ liệu ứng dụng gián tiếp; phải bảo vệ output. Đừng đọc mỗi thread count rồi gọi đó là thread leak; cần so sánh qua thời gian, trạng thái và ownership.
+Thread dumps can also expose thread names, paths, arguments, or indirect app data; protect outputs. Do not read thread count alone and call it a thread leak; compare trends over time, states, and ownership.
 
 ### 14.6. Java Flight Recorder (JFR)
 
-JFR có thể thu allocation profiling, GC events, thread/monitor events, I/O và một số native memory signals tùy JDK/config. Nó hữu ích khi lỗi khó tái hiện và cần quan sát trước khi OOME.
+JFR captures allocation profiling, GC events, thread/monitor events, I/O, and some native memory signals depending on JDK/config. It is useful for hard-to-reproduce issues and observations prior to OOME.
 
-Ví dụ command khi JFR khả dụng:
+Example command when JFR is available:
 
 ~~~bash
-jcmd PID_THUC_TE JFR.start name=memory-incident settings=profile duration=120s filename=/secure-dumps/memory-incident.jfr
+jcmd ACTUAL_PID JFR.start name=memory-incident settings=profile duration=120s filename=/secure-dumps/memory-incident.jfr
 ~~~
 
-Recording settings=profile có chi phí và độ chi tiết riêng; cần đo và chọn trước khi dùng production. JFR file có thể chứa stack traces, class names, URLs và dữ liệu nhạy cảm. Không coi JFR là cách thu heap dump tương đương: chúng trả lời những câu hỏi khác.
+`settings=profile` carries distinct overhead and detail; measure and evaluate before production use. `.jfr` files can contain stack traces, class names, URLs, and sensitive data. Do not treat JFR as an equivalent to a heap dump: they answer different questions.
 
 ### 14.7. NMT: Native Memory Tracking
 
-NMT là công cụ HotSpot theo dõi memory do JVM quản lý theo các categories như Java Heap, Class, Thread, Code, GC, Compiler, Internal và các nhóm khác. Phải **bật NMT từ lúc khởi động JVM**:
+NMT is a HotSpot tool tracking JVM-managed memory across categories like Java Heap, Class, Thread, Code, GC, Compiler, Internal, and others. **NMT must be enabled at JVM startup**:
 
 ~~~text
 -XX:NativeMemoryTracking=summary
 ~~~
 
-Hoặc detail nếu cần mức granularity cao hơn, kèm đánh giá overhead:
+Or `detail` if finer granularity is needed, after weighing overhead:
 
 ~~~text
 -XX:NativeMemoryTracking=detail
 ~~~
 
-Lệnh thu thập:
+Collection commands:
 
 ~~~bash
-jcmd PID_THUC_TE VM.native_memory summary scale=MB
-jcmd PID_THUC_TE VM.native_memory baseline
-# Đợi qua một chu kỳ workload đã định và thu diff:
-jcmd PID_THUC_TE VM.native_memory summary.diff scale=MB
+jcmd ACTUAL_PID VM.native_memory summary scale=MB
+jcmd ACTUAL_PID VM.native_memory baseline
+# Wait across a defined workload cycle and take diff:
+jcmd ACTUAL_PID VM.native_memory summary.diff scale=MB
 ~~~
 
-NMT có overhead (tài liệu Oracle đề cập có thể khoảng 5–10% tùy workload/mode), cần kiểm chứng trước khi bật thường trực. **Không thể bật NMT từ chế độ off sang summary/detail ngay trong JVM đang chạy chỉ bằng jcmd**; phải khởi động JVM mới với flag phù hợp. NMT cũng không theo dõi đầy đủ JNI/third-party native memory và một số JDK class library allocations, vì vậy NMT không phải phép đo toàn bộ RSS.
+NMT carries overhead (Oracle documentation mentions roughly 5–10% depending on workload/mode), so test before permanent enablement. **You cannot switch NMT from off to summary/detail inside an already-running JVM with `jcmd`**; you must launch a new JVM with the flag. NMT also does not fully track JNI/third-party native memory and some JDK class library allocations, so it is not a full RSS measure.
 
-### 14.8. NMT reserved và committed
+### 14.8. NMT Reserved and Committed
 
-Ví dụ cấu trúc output:
+Example output structure:
 
 ~~~text
 Native Memory Tracking:
@@ -769,95 +769,95 @@ Total: reserved=..., committed=...
 - GC        (reserved=..., committed=...)
 ~~~
 
-Reserved cao không đồng nghĩa đã dùng RAM vật lý. Khi NMT Thread committed tăng cùng số platform threads, đó là một manh mối; khi NMT Class committed tăng cùng classloader retention, đó là manh mối khác. So sánh **diff sau baseline với cùng workload**, đừng dựa vào ảnh chụp đơn lẻ rồi kết luận leak.
+High `reserved` does not mean physical RAM is in use. When NMT `Thread` committed grows alongside platform thread count, that is one clue; when NMT `Class` committed grows alongside classloader retention, that is another. Compare **diffs after baseline under identical workloads**, rather than calling a leak from one snapshot.
 
-### 14.9. OS/cgroup evidence
+### 14.9. OS/Cgroup Evidence
 
-Trên Linux, khi có quyền:
+On Linux, when authorized:
 
 ~~~bash
-ps -o pid,rss,vsz,nlwp,etime,cmd -p PID_THUC_TE
-cat /proc/PID_THUC_TE/status
-cat /proc/PID_THUC_TE/limits
+ps -o pid,rss,vsz,nlwp,etime,cmd -p ACTUAL_PID
+cat /proc/ACTUAL_PID/status
+cat /proc/ACTUAL_PID/limits
 cat /sys/fs/cgroup/memory.current
 cat /sys/fs/cgroup/memory.max
 cat /sys/fs/cgroup/memory.events
 ~~~
 
-Đường cgroup v2 trên chỉ áp dụng nếu runtime/container cho phép truy cập file tương ứng; cgroup v1 hoặc Kubernetes runtime khác có layout riêng. Trong Kubernetes, cũng có thể xem pod status/events và metrics từ node/cAdvisor được phép. Đừng thay đổi cgroup files chỉ để điều tra và không dùng một lệnh shell đọc sai cgroup của process rồi kết luận.
+These cgroup v2 paths apply only if the runtime/container exposes those files; cgroup v1 or other Kubernetes runtimes use different layouts. In Kubernetes, also check pod status/events and authorized node/cAdvisor metrics. Never modify cgroup files to investigate, and avoid drawing conclusions from reading the wrong process's cgroup.
 
-## 15. Chọn công cụ theo vùng bộ nhớ
+## 15. Choosing Tools by Memory Region
 
-| Thông điệp/tín hiệu | Công cụ ưu tiên | Bằng chứng cần tìm |
+| Message/signal | Priority tools | Evidence to look for |
 |---|---|---|
-| Java heap space | GC logs, heap dump, histogram, heap metrics | Dominators, retained objects, after-GC live set |
-| GC overhead limit exceeded | GC logs, allocation profiling, heap dump | GC thrashing, live set cao, allocation spikes |
-| Metaspace | ClassLoadingMXBean, VM.classloader_stats, VM.metaspace, heap dump | WebappClassLoaders cũ, dynamic classes, class counts |
-| Compressed class space | MemoryPoolMXBean, class stats, flags | CCS committed/used/max, retained classloaders |
-| Direct buffer memory | BufferPoolMXBean, NMT, library pool metrics | Direct allocations, channels/ByteBuf lifecycle |
-| Unable to create native thread | Thread dumps, OS nlwp, pids.current/max, -Xss | Thread leak, pids limit, stack budget |
-| Requested array size exceeds VM limit | Stack trace, heap/allocation context, code review | Invalid length/overflow, huge contiguous arrays |
-| Native allocation/fatal JVM error | NMT, RSS/maps, hs_err, native profiler | JNI/native allocations, fragmentation, code cache |
-| Container OOMKilled | cgroup events, pod status, RSS/memory.current | OS kill and process peak vs container limit |
+| `Java heap space` | GC logs, heap dump, histogram, heap metrics | Dominators, retained objects, after-GC live-set |
+| `GC overhead limit exceeded` | GC logs, allocation profiling, heap dump | GC thrashing, high live-set, allocation spikes |
+| `Metaspace` | `ClassLoadingMXBean`, `VM.classloader_stats`, `VM.metaspace`, heap dump | Old `WebappClassLoader`s, dynamic classes, class counts |
+| `Compressed class space` | `MemoryPoolMXBean`, class stats, flags | CCS committed/used/max, retained classloaders |
+| `Direct buffer memory` | `BufferPoolMXBean`, NMT, library pool metrics | Direct allocations, channels/`ByteBuf` lifecycle |
+| `Unable to create native thread` | Thread dumps, OS `nlwp`, `pids.current`/max, `-Xss` | Thread leaks, pids limit, stack budget |
+| `Requested array size exceeds VM limit` | Stack trace, heap/allocation context, code review | Invalid length/overflow, huge contiguous arrays |
+| Native allocation/fatal JVM error | NMT, RSS/maps, `hs_err`, native profiler | JNI/native allocations, fragmentation, code cache |
+| Container `OOMKilled` | cgroup events, pod status, RSS/`memory.current` | OS kill and process peak vs container limit |
 
-**Một lỗi có thể cần nhiều công cụ.** Ví dụ DirectByteBuffer wrapper giữ native memory: heap dump cho đường giữ Java reference, BufferPoolMXBean cho tổng direct capacity, NMT/RSS cho native budget. Không nên chọn một nguồn rồi bỏ qua các số liệu mâu thuẫn.
+**One failure may require multiple tools.** For example, a `DirectByteBuffer` wrapper pinning native memory: a heap dump shows the Java retaining reference chain, `BufferPoolMXBean` gives total direct capacity, and NMT/RSS tracks the native budget. Never rely on one source while ignoring conflicting figures.
 
-## 16. Runbook production khi Tomcat báo OOME
+## 16. Production Runbook When Tomcat Reports OOME
 
-Một incident memory có thể gây restart liên tục, tạo thêm tải lên những Tomcat nodes còn sống, làm mất session hoặc khiến database chịu retry storm. Runbook cần ưu tiên **giữ dịch vụ và dữ liệu an toàn**, sau đó thu thập bằng chứng phù hợp với mức tác động.
+A memory incident can cause continuous restarts, shift extra load onto surviving Tomcat nodes, drop sessions, or trigger database retry storms. Runbooks must prioritize **keeping the service and data safe**, then collecting evidence proportionate to impact.
 
-### 16.1. 0–2 phút: xác nhận tác động và phân loại lỗi
+### 16.1. 0–2 Minutes: Confirm Impact and Classify Error
 
-1. Xác định service/Host/Context, node/pod, artifact version và thời điểm lỗi.
-2. Kiểm tra edge/proxy 5xx, p95/p99 latency, Tomcat readiness và số nodes khỏe.
-3. Xác định Java OutOfMemoryError message hay container OOMKilled/fatal crash.
-4. Ghi flags Xmx/MaxRAMPercentage/MaxMetaspaceSize/MaxDirectMemorySize, memory limit, classloader/deploy events.
-5. Kiểm tra có reload/restart loop hoặc retry amplification đang diễn ra không.
+1. Identify service/Host/Context, node/pod, artifact version, and failure timestamp.
+2. Check edge/proxy 5xx, p95/p99 latency, Tomcat readiness, and healthy node count.
+3. Identify whether it is a Java `OutOfMemoryError` message, container `OOMKilled`, or fatal crash.
+4. Record `Xmx`/`MaxRAMPercentage`/`MaxMetaspaceSize`/`MaxDirectMemorySize` flags, memory limit, and classloader/deploy events.
+5. Check whether a reload/restart loop or retry amplification is underway.
 
-Nếu một node đã bị kill, không cố chạy jcmd vào PID cũ. Lấy pod previous logs, events, heap dump/JFR đã được lưu trước, GC logs và metrics đã có trong collector.
+If a node was already killed, do not try running `jcmd` on the old PID. Pull previous pod logs, events, pre-saved heap dumps/JFR, GC logs, and metrics already in collectors.
 
-### 16.2. 2–5 phút: ổn định traffic và giữ bằng chứng
+### 16.2. 2–5 Minutes: Stabilize Traffic and Preserve Evidence
 
-- Theo chính sách LB, đưa node không ready khỏi pool và drain connections nếu phù hợp.
-- Dừng/defer batch import hoặc traffic không thiết yếu đang gây allocation spike.
-- Giảm concurrency/rate limits có kiểm soát để không lan áp lực sang DB và nodes khác.
-- Không restart mọi nodes đồng thời khi chưa có capacity và rollback plan.
-- Nếu có thể, giữ một node/canary để thu diagnostics mà không gây rủi ro dữ liệu.
-- Bảo đảm các file heap dump/GC/JFR được lưu trên volume đúng, đủ dung lượng và có quyền phù hợp.
+- Per LB policy, pull unready nodes out of rotation and drain connections if appropriate.
+- Pause/defer non-essential batch imports or traffic causing allocation spikes.
+- Apply controlled concurrency/rate limits so pressure does not cascade to DB and other nodes.
+- Avoid restarting all nodes simultaneously without capacity and a rollback plan.
+- If possible, keep one node/canary aside to gather diagnostics without risking user data.
+- Ensure heap dump/GC/JFR files sit on proper volumes with adequate space and permissions.
 
-Không tạo heap dump trên một JVM đang sát giới hạn container mà không đánh giá I/O/pause; thao tác này có thể làm incident nặng hơn. Với JVM đã chết, ưu tiên dữ liệu được thu **trước** sự cố.
+Do not take a heap dump on a JVM riding the container limit without evaluating I/O/pauses; doing so can worsen the outage. For dead JVMs, rely on data collected **before** the crash.
 
-### 16.3. 5–15 phút: quyết định theo vùng
+### 16.3. 5–15 Minutes: Region-Specific Decisions
 
-| Nhóm | Ưu tiên |
+| Group | Priority |
 |---|---|
-| Heap space / GC overhead | After-GC usage, heap dump nếu an toàn, allocation source, giảm tải, bounded cache/queue |
-| Metaspace / CCS | Class count, redeploy history, classloaders cũ, cleanup thread/driver/static references |
-| Direct buffer | Direct BufferPool, network connection count, buffer owners, native headroom |
-| Native thread | JVM/OS thread count, pids limit, executor leak, -Xss |
-| Native/OOMKilled | Cgroup events, RSS/NMT, JNI/native allocations, container sizing |
-| Huge array | Stack trace nơi tính array length, request body/report size, bounds validation |
+| Heap space / GC overhead | After-GC usage, safe heap dump, allocation sources, load shedding, bounded caches/queues |
+| Metaspace / CCS | Class counts, redeploy history, old classloaders, thread/driver/static-ref cleanup |
+| Direct buffer | Direct `BufferPool`, network connection count, buffer owners, native headroom |
+| Native thread | JVM/OS thread count, pids limit, executor leak, `-Xss` |
+| Native/`OOMKilled` | Cgroup events, RSS/NMT, JNI/native allocations, container sizing |
+| Huge array | Stack trace computing array length, request body/report size, bounds validation |
 
-Nếu có bằng chứng rất mạnh rằng một release mới gây retention leak hoặc allocation spike, **rollback release** thường an toàn hơn sửa JVM flags không qua test. Tuy nhiên rollback phải lưu ý schema migration, cache/session compatibility và request đang xử lý.
+If strong evidence shows a new release introduced a retention leak or allocation spike, **rolling back the release** is usually safer than shipping untested JVM flag changes. Still mind schema migrations, cache/session compatibility, and in-flight requests.
 
-### 16.4. Sau khi giảm impact: root cause và hành động lâu dài
+### 16.4. After Reducing Impact: Root Cause and Long-Term Action
 
-1. Ghi timeline heap/RSS/Metaspace/direct/threads và các deploy/restart events.
-2. Phân tích dump/dominator roots hoặc NMT diff đúng vùng, tránh xử lý chỉ dựa trên symptom.
-3. Chọn fix code/config, tạo test tái hiện memory trend.
-4. Định nghĩa SLO latency/error rate và memory headroom criteria cho canary.
-5. Rollout theo node, đo hậu quả của GC, native RSS và request tail latency.
-6. Lưu bài học trong runbook, bổ sung cảnh báo sớm khi after-GC live set/class count/RSS tăng.
+1. Record the timeline of heap/RSS/Metaspace/direct/threads and deploy/restart events.
+2. Analyze dumps/dominator roots or region-specific NMT diffs rather than treating symptoms only.
+3. Implement code/config fixes and add tests reproducing the memory trend.
+4. Define latency/error-rate SLOs and memory headroom criteria for canary validation.
+5. Roll out node-by-node and measure GC, native RSS, and request tail latency.
+6. Document lessons in the runbook and add early alerts for rising post-GC live-set/class count/RSS.
 
-## 17. Tomcat WebappClassLoader và lỗi sau redeploy
+## 17. Tomcat `WebappClassLoader` and Post-Redeploy Failures
 
-### 17.1. Vì sao “restart Tomcat hết OOME” chưa phải cách sửa?
+### 17.1. Why "Restarting Tomcat Clears OOME" Is Not a Fix
 
-Restart JVM xóa mọi heap objects, classloaders, native buffers, threads và pools gắn với process. Nếu source leak vẫn tồn tại, memory lại tăng sau vài giờ hoặc vài đợt deploy. Restart là biện pháp giảm impact có thể cần thiết, không chứng minh root cause được xử lý.
+Restarting the JVM wipes all heap objects, classloaders, native buffers, threads, and pools bound to the process. If the leak source persists, memory grows back in hours or across subsequent deploys. Restarting is an impact mitigation when needed, not proof the root cause is fixed.
 
-### 17.2. Servlet lifecycle và tài nguyên phải dừng
+### 17.2. Servlet Lifecycle and Resources That Must Stop
 
-Khi ứng dụng undeploy, các thành phần tự tạo nên được quản lý dọn dẹp qua cơ chế lifecycle thích hợp, chẳng hạn ServletContextListener.contextDestroyed cho executor/client do ứng dụng sở hữu:
+When an application undeploys, self-created components should be cleaned up via proper lifecycle hooks—such as `ServletContextListener.contextDestroyed` for app-owned executors/clients:
 
 ~~~java
 import jakarta.servlet.ServletContextEvent;
@@ -899,11 +899,11 @@ public final class InventoryBackgroundLifecycle
 }
 ~~~
 
-Đây là **ví dụ cơ chế sở hữu/cleanup** tương thích cú pháp Java 11+/Jakarta Servlet, không phải cấu hình executor production đầy đủ. FixedThreadPool có queue mặc định có thể không giới hạn; trong production nên dùng ThreadPoolExecutor với bounded queue, rejection policy, task deadlines, cancellation và cách stop phù hợp workload. Không đặt tasks không thể dừng vào executor rồi giả định shutdownNow sẽ kết thúc mọi I/O/blocking operation.
+This is an **ownership/cleanup mechanism example** compatible with Java 11+/Jakarta Servlet syntax, not a complete production executor config. `FixedThreadPool` uses a default queue that can be unbounded; in production use `ThreadPoolExecutor` with a bounded queue, rejection policy, task deadlines, cancellation, and workload-appropriate shutdown. Never submit unstoppable tasks and assume `shutdownNow` terminates every blocking I/O operation.
 
-### 17.3. ThreadLocal trên Tomcat request threads
+### 17.3. `ThreadLocal` on Tomcat Request Threads
 
-Các request threads của Tomcat có thể được reuse qua nhiều requests, trong khi ThreadLocal của ứng dụng giữ lại object graph:
+Tomcat request threads can be reused across many requests while an app's `ThreadLocal` retains an object graph:
 
 ~~~java
 private static final ThreadLocal<String> REQUEST_CONTEXT =
@@ -912,52 +912,52 @@ private static final ThreadLocal<String> REQUEST_CONTEXT =
 public void handle(String requestId) {
     try {
         REQUEST_CONTEXT.set(requestId);
-        // Xử lý request.
+        // Process request.
     } finally {
         REQUEST_CONTEXT.remove();
     }
 }
 ~~~
 
-Ví dụ dùng String nhỏ nhưng cùng nguyên lý với context chứa nhiều objects. Nếu ThreadLocal không được remove trong finally, object có thể tồn tại lâu hơn request. Trong trường hợp classloader lifecycle, thread lâu sống do container hoặc thread pool giữ lại value/class từ WAR cũ có thể ngăn unloading.
+The example uses a small `String`, though the same principle applies to large context object graphs. If `ThreadLocal` is not removed in `finally`, objects outlive the request. In classloader lifecycles, long-lived container/pool threads retaining values/classes from an old WAR can block unloading.
 
-Không lưu ServletRequest/HttpSession hoặc large DTOs trong global ThreadLocal mà không có scope cleanup rõ. Với async dispatch, request có thể chuyển thread; cần giải pháp context propagation và cleanup phù hợp framework.
+Do not store `ServletRequest`/`HttpSession` or large DTOs in global `ThreadLocal`s without explicit scoped cleanup. With async dispatches, requests can hop threads; use framework-appropriate context propagation and cleanup.
 
-### 17.4. JDBC DriverManager và shared resources
+### 17.4. JDBC `DriverManager` and Shared Resources
 
-Driver JDBC được register từ WebappClassLoader có thể tạo reference trong DriverManager hoặc thư viện khác giữ lớp thuộc WAR cũ. Tomcat có cơ chế phòng tránh một số trường hợp classloader leak, nhưng ứng dụng vẫn phải quản lý JDBC drivers/pools tùy ownership.
+JDBC drivers registered from `WebappClassLoader` can create references inside `DriverManager` or other libraries pinning classes from an old WAR. Tomcat prevents several classloader leak cases, yet applications remain responsible for JDBC drivers/pools based on ownership.
 
-Nếu DataSource/JNDI do Tomcat container tạo và quản lý, **đừng đóng pool dùng chung trong Servlet.destroy()**. Nếu app tự tạo HikariDataSource/HTTP client/Executor, app chịu trách nhiệm đóng chúng khi Context dừng.
+If Tomcat creates and manages a `DataSource`/JNDI pool, **do not close the shared pool in `Servlet.destroy()`**. If the app itself creates a `HikariDataSource`/HTTP client/Executor, the app is responsible for closing it when the Context stops.
 
-### 17.5. Dấu hiệu memory leak qua nhiều lần WAR redeploy
+### 17.5. Signs of Memory Leaks Across Multiple WAR Redeploys
 
-| Vòng triển khai | Classes loaded/live | Metaspace committed | Heap after GC | Điều đáng nghi |
+| Deploy cycle | Loaded/live classes | Metaspace committed | Heap after GC | What to suspect |
 |---|---:|---:|---:|---|
-| Deploy 1 | 14.000 | 120 MiB | 220 MiB | Baseline |
-| Redeploy 2 | 23.000 | 180 MiB | 310 MiB | Classloader cũ còn giữ? |
-| Redeploy 3 | 32.000 | 250 MiB | 400 MiB | Nghi retention |
-| Redeploy 4 | 41.000 | 330 MiB | 495 MiB | Cần kiểm tra GC roots |
+| Deploy 1 | 14,000 | 120 MiB | 220 MiB | Baseline |
+| Redeploy 2 | 23,000 | 180 MiB | 310 MiB | Old classloader retained? |
+| Redeploy 3 | 32,000 | 250 MiB | 400 MiB | Retention suspected |
+| Redeploy 4 | 41,000 | 330 MiB | 495 MiB | Inspect GC roots |
 
-Toàn bộ số liệu là **tình huống giả định**, không có ngưỡng chung cho mọi ứng dụng. Cần đặt cạnh class unload events, live classloader references và trạng thái sau đủ thời gian/GC phù hợp, vì JVM có thể giữ committed capacity để tái sử dụng dù không còn leak.
+All figures are **hypothetical scenarios**, not universal thresholds. Evaluate alongside class unload events, live classloader references, and status after adequate time/GC, because the JVM may retain committed capacity for reuse without any leak.
 
-### 17.6. JreMemoryLeakPreventionListener có tác dụng gì?
+### 17.6. What Does `JreMemoryLeakPreventionListener` Do?
 
-JreMemoryLeakPreventionListener là Tomcat Server-level lifecycle listener giúp phòng ngừa một số tình huống JRE code khởi tạo singleton với WebappClassLoader làm thread context classloader, gây classloader retention hoặc locked JAR files. Nó nên được xem là **lớp phòng ngừa của container**, không phải garbage collector thay thế cho việc cleanup app threads, static references và native resources.
+`JreMemoryLeakPreventionListener` is a Tomcat Server-level lifecycle listener that helps prevent situations where JRE code initializes a singleton while `WebappClassLoader` is the thread context classloader, causing classloader retention or locked JAR files. Treat it as **container defense-in-depth**, not a replacement for cleaning up app threads, static references, and native resources.
 
-Đừng tự sửa hoặc xóa Listener được bản phân phối Tomcat cấu hình sẵn khi chưa hiểu mục đích và tác động; đọc tài liệu đúng phiên bản trước khi thay.
+Do not modify or remove listeners preconfigured by your Tomcat distribution without understanding their purpose and impact; check documentation for your exact version first.
 
-## 18. Các mẫu code gây áp lực bộ nhớ và cách thay thế
+## 18. Code Patterns That Cause Memory Pressure and Alternatives
 
-### 18.1. Đọc toàn bộ HTTP body thành một byte array
+### 18.1. Reading an Entire HTTP Body into One Byte Array
 
-Mẫu rủi ro:
+Risky pattern:
 
 ~~~java
 byte[] bytes = request.getInputStream().readAllBytes();
-// Nếu body lớn hoặc nhiều requests đồng thời, heap spike mạnh.
+// With large bodies or high concurrency, heap spikes sharply.
 ~~~
 
-Mẫu streaming theo chunks khi phù hợp:
+Chunked streaming pattern when appropriate:
 
 ~~~java
 byte[] buffer = new byte[64 * 1024];
@@ -966,61 +966,61 @@ int read;
 while ((read = request.getInputStream().read(buffer)) != -1) {
     total += read;
     if (total > MAX_BODY_BYTES) {
-        throw new IllegalArgumentException("Body vượt giới hạn");
+        throw new IllegalArgumentException("Body exceeds limit");
     }
-    // Chuyển chunk vào sink được quản lý quota; không gom toàn bộ vào List.
+    // Forward chunk to a quota-managed sink; do not accumulate all chunks in a List.
 }
 ~~~
 
-Đoạn này chỉ minh họa bounded reading; MAX_BODY_BYTES là giới hạn đã được định nghĩa bởi ứng dụng, sink phải được thiết kế có backpressure/authorization và xử lý cleanup khi lỗi. Với HTTP upload, nên áp dụng cả giới hạn ở reverse proxy và Servlet multipart/application layers để chặn sớm.
+This snippet only illustrates bounded reading; `MAX_BODY_BYTES` is an app-defined limit, and the sink must implement backpressure/authorization and error cleanup. For HTTP uploads, enforce limits at both reverse proxy and Servlet multipart/application layers to reject early.
 
-### 18.2. Cache không giới hạn
+### 18.2. Unbounded Caches
 
-Mẫu rủi ro:
+Risky pattern:
 
 ~~~java
 private static final java.util.Map<String, byte[]> CACHE =
         new java.util.concurrent.ConcurrentHashMap<>();
 
 public static void remember(String key, byte[] payload) {
-    CACHE.put(key, payload); // Không TTL, không size quota.
+    CACHE.put(key, payload); // No TTL, no size quota.
 }
 ~~~
 
-Nếu key mới liên tục xuất hiện, CACHE có thể giữ bytes vô hạn. Giải pháp là bounded cache có maximumSize/maximumWeight/TTL/eviction policy hoặc chuyển dữ liệu sang storage bên ngoài phù hợp. Cache phải có metrics entry count, hit/miss, eviction và bytes budget; không dùng heap max làm giới hạn cache mặc định.
+If new keys keep arriving, `CACHE` can grow unboundedly until OOM. The fix is a bounded cache with `maximumSize`/`maximumWeight`/TTL/eviction policy or offloading to appropriate external storage. Track cache entry counts, hit/miss ratios, evictions, and byte budgets; do not rely on max heap as the default cache limit.
 
-### 18.3. ORM kết quả lớn
+### 18.3. Large ORM Results
 
-Mẫu rủi ro:
+Risky pattern:
 
 ~~~text
-SELECT hàng triệu rows
-    -> framework materialize List<Entity>
-    -> JSON serializer tạo object graph/byte arrays bổ sung
+SELECT millions of rows
+    -> framework materializes List<Entity>
+    -> JSON serializer allocates extra object graphs/byte arrays
     -> HTTP response
 ~~~
 
-Giải pháp có thể là pagination, cursor/streaming theo transaction, giới hạn page size và serialization theo chunks. Không chuyển sang streaming nếu framework/JDBC driver sẽ giữ transaction mở vô hạn mà không có timeout/backpressure.
+Solutions include pagination, transaction-scoped cursors/streaming, page-size limits, and chunked serialization. Do not switch to streaming if the framework/JDBC driver keeps transactions open indefinitely without timeouts/backpressure.
 
-### 18.4. Executor queue không giới hạn
+### 18.4. Unbounded Executor Queues
 
-Một số executor factories dùng queue rất lớn hoặc không giới hạn, làm nhiệm vụ tồn đọng giữ request/context objects trong heap. Chỉ nhìn active thread count có thể không thấy vấn đề vì threads vẫn ở max cố định, trong khi **queued tasks** tăng.
+Some executor factories default to huge or unbounded queues, piling up queued tasks that retain request/context objects on the heap. Looking only at active thread counts hides the problem because active threads stay at max while **queued tasks** grow.
 
-Nên dùng bounded queue với rejection/backpressure, task timeout và cancellation. Những công việc bền vững cần queue/message broker có khả năng persistence và quota, không biến JVM heap thành kho lưu hàng triệu pending jobs.
+Use bounded queues with rejection/backpressure, task timeouts, and cancellation. Durable background jobs belong in persistent, quota-bounded message brokers/queues rather than turning JVM heap into storage for millions of pending jobs.
 
-### 18.5. Cache session và JSP compiled classes
+### 18.5. Session Caches and Compiled JSP Classes
 
-Một ứng dụng giữ nhiều HttpSession object graphs hoặc liên tục tạo dynamic classes/proxies có thể làm heap và Metaspace tăng theo những cơ chế khác nhau. JSP compilation, framework class generation hoặc hot reload cần được đo theo class count/Metaspace, còn session object size cần đo bằng heap analysis.
+An app holding large `HttpSession` graphs or continuously generating dynamic classes/proxies grows heap and Metaspace via distinct mechanisms. Measure JSP compilation, framework class generation, or hot reloads via class counts/Metaspace, and measure session sizes via heap analysis.
 
-Không thay cả session timeout, classloader settings và -Xmx trong một lần rollout nếu muốn biết biện pháp nào giải quyết nguyên nhân.
+Do not alter session timeout, classloader settings, and `-Xmx` in one rollout if you want to know which change fixed the root cause.
 
-## 19. Thực hành trên staging: tái hiện và phân loại có giới hạn
+## 19. Staging Labs: Controlled Reproduction and Classification
 
-Bài thực hành chỉ dành cho môi trường cô lập được cấp quyền. **Không** cố tạo OOME, OOMKilled, đầy disk hoặc pids exhaustion trên production. Trước khi làm, bảo đảm test JVM có giới hạn tài nguyên, không dùng dữ liệu thật và không ảnh hưởng workload chung.
+Lab exercises are strictly for authorized isolated environments. **Never** induce OOME, `OOMKilled`, disk exhaustion, or pid exhaustion in production. Ensure test JVMs have resource caps, synthetic data only, and zero impact on shared workloads.
 
-### 19.1. Lab A — heap OOME trên JVM riêng
+### 19.1. Lab A — Heap OOME in a Dedicated JVM
 
-Mục tiêu: quan sát heap limit, heap dump và after-GC behavior. Java class sau chỉ dùng trong JVM thử nghiệm với kích thước heap nhỏ:
+Goal: observe heap limits, heap dumps, and post-GC behavior. This Java class is solely for an isolated test JVM with a small heap:
 
 ~~~java
 import java.util.ArrayList;
@@ -1036,280 +1036,280 @@ public final class HeapPressureLab {
 }
 ~~~
 
-Chạy **chỉ trên lab process riêng** với -Xmx64m và -XX:+HeapDumpOnOutOfMemoryError; không dùng cùng process Tomcat hoặc database shared. Trên nền tảng phù hợp, heap sẽ hết chỗ vì retained List. Sau đó dùng heap analyzer để tìm ArrayList/byte[] retained. Nếu không được phép chạy synthetic OOME trong môi trường hiện tại, có thể dùng một heap dump mẫu đã được làm sạch dữ liệu.
+Run **only in a standalone lab process** with `-Xmx64m` and `-XX:+HeapDumpOnOutOfMemoryError`; never inside a Tomcat process or shared environment. On a supporting platform, heap runs out due to the retained `List`. Then use a heap analyzer to spot the retained `ArrayList`/`byte[]`. If synthetic OOM execution is not allowed in your environment, inspect a sanitized sample heap dump instead.
 
-### 19.2. Lab B — JMX MemoryPools
+### 19.2. Lab B — JMX `MemoryPool`s
 
-Trên Tomcat staging, xem HeapMemoryUsage, Metaspace, Compressed Class Space, BufferPool direct/mapped, thread count, loaded classes. Ghi:
+On staging Tomcat, inspect `HeapMemoryUsage`, `Metaspace`, `Compressed Class Space`, `BufferPool` `direct`/`mapped`, thread count, and loaded classes. Record:
 
 ~~~text
 Timestamp | Heap used/max | Metaspace used | CCS used
           | Direct memory | Live threads   | Pod RSS/limit
 ~~~
 
-Không giả định mọi JDK/collector có cùng MBean names hoặc mọi metrics đã được exporter xuất. Xác minh source trước khi vẽ Grafana panels.
+Do not assume every JDK/collector uses identical MBean names or that exporters expose every metric by default. Verify sources before building Grafana panels.
 
-### 19.3. Lab C — redeploy nhiều lần, đo Metaspace
+### 19.3. Lab C — Repeated Redeploys and Measuring Metaspace
 
-Thực hiện trên một bản WAR **staging có thể redeploy an toàn**:
+Run against a **safely redeployable staging WAR**:
 
-1. Ghi class count/Metaspace baseline sau warm-up.
-2. Redeploy WAR, chờ startup ổn định và đo lại.
-3. Lặp lại vài vòng với thời gian chờ/traffic tương đương.
-4. Kiểm tra lớp từ những WebappClassLoaders cũ có còn giữ references không.
-5. Xem Tomcat warning logs về threads/JDBC drivers/ThreadLocal.
-6. Sửa cleanup code nếu có bằng chứng leak; thử lại với cùng điều kiện.
+1. Record baseline class count/Metaspace after warm-up.
+2. Redeploy the WAR, wait for startup stabilization, and re-measure.
+3. Repeat several cycles with comparable wait intervals/traffic.
+4. Check whether classes from old `WebappClassLoader`s remain referenced.
+5. Check Tomcat warning logs for threads/JDBC drivers/`ThreadLocal`s.
+6. Fix cleanup code if leak evidence appears; re-test under identical conditions.
 
-Chỉ số reserved Metaspace không giảm ngay sau redeploy **không tự đủ** để kết luận leak; quan sát class unloading, committed/used và retained roots mới có ý nghĩa.
+Reserved Metaspace failing to drop right after redeploy **does not prove a leak**; look at class unloading, committed/used, and retained roots.
 
-### 19.4. Lab D — NMT baseline và diff
+### 19.4. Lab D — NMT Baseline and Diff
 
-Nếu đã bật NMT khi startup của JVM thử:
+If NMT was enabled at startup on the test JVM:
 
 ~~~bash
-jcmd PID_THUC_TE VM.native_memory baseline
-# Thực hiện một workload staging đã đo.
-jcmd PID_THUC_TE VM.native_memory summary.diff scale=MB
+jcmd ACTUAL_PID VM.native_memory baseline
+# Run a measured staging workload.
+jcmd ACTUAL_PID VM.native_memory summary.diff scale=MB
 ~~~
 
-So sánh Java Heap/Class/Thread/Code/GC categories và dữ liệu OS. Nếu RSS tăng nhưng NMT tracked committed không giải thích đủ, mở rộng điều tra tới native library/JNI, mapped memory, allocator hoặc page accounting.
+Compare Java Heap/Class/Thread/Code/GC categories against OS metrics. If RSS climbs without NMT tracked committed explaining it, expand investigation to native libraries/JNI, mapped memory, allocators, or page accounting.
 
-### 19.5. Lab E — thread/pids và bounded executor
+### 19.5. Lab E — Threads/Pids and Bounded Executors
 
-Không tạo hàng chục nghìn OS threads để ép production hết pids. Trên staging, dùng một ThreadPoolExecutor giới hạn size/queue và đo queue depth, active threads, rejected tasks. Kiểm tra sau undeploy, các threads app tự tạo được dừng. Quan sát -Xss, pids.current/max và process NLWP.
+Never spawn tens of thousands of OS threads to exhaust pids on shared/production hosts. In staging, use a `ThreadPoolExecutor` with bounded size/queue and measure queue depth, active threads, and rejected tasks. Verify app-created threads stop after undeploy. Observe `-Xss`, `pids.current`/max, and process `NLWP`.
 
-### 19.6. Điều kiện PASS của lab
+### 19.6. Lab Pass Criteria
 
-- Xác định chính xác **vùng** bị gây áp lực.
-- Biết log/metric nào chứng minh tình trạng.
-- Biết vì sao một metric khác có thể vẫn thấp.
-- Biết thao tác nào làm dữ liệu tăng và khi nào nó được giải phóng.
-- Có giải pháp giới hạn/cancellation/cleanup hơn là chỉ tăng memory flags.
-- Có phương án kết thúc thử nghiệm, xóa bản dump theo policy và khôi phục staging.
+- Accurately identify **which region** is under pressure.
+- Know which log/metric proves the condition.
+- Explain why another metric might remain low.
+- Know which action grows the resource and when it is released.
+- Provide bounding/cancellation/cleanup fixes rather than just raising memory flags.
+- Have a teardown plan to stop tests, delete dumps per policy, and restore staging.
 
-## 20. Case study: cùng là “hết bộ nhớ” nhưng nguyên nhân khác nhau
+## 20. Case Studies: Same "Out of Memory," Different Root Causes
 
-Các case study dưới đây là **tình huống giả định** nhằm luyện cách suy luận và chọn bằng chứng, không phải dữ liệu từ một sự cố cụ thể.
+These case studies are **hypothetical scenarios** for practicing reasoning and evidence selection, not real incident records.
 
-### 20.1. Case A — Tomcat bị OOMKilled sau khi nâng -Xmx
+### 20.1. Case A — Tomcat `OOMKilled` After Raising `-Xmx`
 
-Topology: 3 pods Tomcat, mỗi pod memory limit 2 GiB. Sau khi nâng -Xmx từ 1 GiB lên 1,8 GiB, một pod thường xuyên bị OOMKilled khi traffic upload tăng.
+Topology: 3 Tomcat pods, each with a 2 GiB memory limit. After raising `-Xmx` from 1 GiB to 1.8 GiB, pods frequently get `OOMKilled` during upload spikes.
 
-| Tín hiệu | Quan sát |
+| Signal | Observation |
 |---|---|
-| Java heap used | Khoảng 1,1 GiB trước khi pod chết |
+| Java heap used | ~1.1 GiB before pod died |
 | Metaspace | 150 MiB |
-| Direct buffers | Tăng khi upload concurrency cao |
-| Cgroup memory | Chạm 2 GiB limit |
-| Java OOME message | Không có |
-| Kubernetes reason | OOMKilled |
+| Direct buffers | Rising during high upload concurrency |
+| Cgroup memory | Hit 2 GiB limit |
+| Java OOME message | None |
+| Kubernetes reason | `OOMKilled` |
 
-**Không nên kết luận:** Java heap leak, vì heap used chưa chạm -Xmx và kernel kill trước khi JVM ném OOME.
+**Do not conclude:** Java heap leak, because `heap used` never hit `-Xmx` and the kernel killed the process before the JVM threw OOME.
 
-**Hướng điều tra:** container memory accounting, direct buffers, in-flight uploads, thread stacks, heap committed, native memory và JDK/GC ergonomics. Hạ -Xmx về một mức có native headroom hoặc tăng container limit sau capacity review; đồng thời kiểm soát upload concurrency/streaming và đo peak usage.
+**Investigation direction:** container memory accounting, direct buffers, in-flight uploads, thread stacks, committed heap, native memory, and JDK/GC ergonomics. Lower `-Xmx` to restore native headroom or raise the container limit after capacity review; also bound upload concurrency/streaming and measure peak usage.
 
-**Bằng chứng PASS:** pod memory peak có margin ổn định; upload hợp lệ thành công; không OOMKilled trong thử tải tương đương; p95/p99 latency và GC pauses không xấu đi.
+**PASS evidence:** pod peak memory keeps stable headroom; valid uploads succeed; zero `OOMKilled` events under equivalent load; p95/p99 latency and GC pauses do not degrade.
 
-### 20.2. Case B — Metaspace tăng qua từng lần WAR redeploy
+### 20.2. Case B — Metaspace Grows Across WAR Redeploys
 
-Triệu chứng: cứ sau 10 lần deploy, Metaspace committed tăng, loaded class count gần như chỉ tăng, dù traffic thấp. Tomcat log có warning về thread của webapp cũ chưa dừng.
+Symptoms: every ~10 deploys, committed Metaspace rises and loaded class count climbs steadily even at low traffic. Tomcat logs warn about unstopped webapp threads.
 
-**Hypothesis:** một scheduled executor giữ TCCL hoặc callback thuộc WebappClassLoader cũ, khiến class metadata không được unload.
+**Hypothesis:** a scheduled executor retains a TCCL or callback from an old `WebappClassLoader`, blocking class metadata unloading.
 
-**Xác minh:** xem classloader stats và dump để thấy root path từ live thread → classloader cũ; đối chiếu sau khi xử lý executor.shutdown/awaitTermination và cleanup references trong Context lifecycle.
+**Verification:** inspect classloader stats and heap dump to find root paths `live thread → old classloader`; re-check after adding `executor.shutdown`/`awaitTermination` and reference cleanup in Context lifecycle hooks.
 
-**Fix:** quản lý executor/app-owned clients đúng lifecycle, bounded queue và cancel tasks. Tăng MaxMetaspaceSize chỉ có thể kéo dài thời gian trước khi lỗi tái phát, không thay root cause.
+**Fix:** manage executor/app-owned clients via lifecycle hooks with bounded queues and task cancellation. Raising `MaxMetaspaceSize` only buys time before recurrence without fixing the root cause.
 
-### 20.3. Case C — Heap OOME khi xuất báo cáo CSV
+### 20.3. Case C — Heap OOME During CSV Report Export
 
-Triệu chứng: GET /reports/export đôi lúc trả 500; log Java heap space; heap dump có một byte[] và StringBuilder lớn, giữ bởi report service.
+Symptoms: `GET /reports/export` occasionally returns 500; logs show `Java heap space`; heap dump shows huge `byte[]` and `StringBuilder` held by the report service.
 
-**Hypothesis:** ứng dụng dựng toàn bộ báo cáo trong bộ nhớ trước khi trả response. Với 200 requests concurrent, peak heap tăng theo tích số của số report và kích thước.
+**Hypothesis:** the app builds entire reports in memory before sending responses. At 200 concurrent requests, peak heap scales as `count × report size`.
 
-**Fix:** giới hạn phạm vi báo cáo, xuất theo cursor/chunk, stream vào response hoặc object storage với backpressure, quota và timeout phù hợp. Chọn -Xmx theo peak live set hợp lệ sau khi thiết kế giới hạn.
+**Fix:** limit report scope, export via cursor/chunks, stream directly to the response or object storage with backpressure, quotas, and timeouts. Size `-Xmx` from the valid post-limit peak live-set.
 
-**Test:** tải số rows nhỏ/trung bình/lớn, so sánh heap peak, p99, error rate và response correctness.
+**Test:** load small/medium/large row counts and compare heap peaks, p99, error rate, and output correctness.
 
-### 20.4. Case D — Direct memory error, heap biểu đồ vẫn xanh
+### 20.4. Case D — Direct Memory Error While Heap Charts Stay Green
 
-Triệu chứng: API upload ảnh/streaming trả lỗi, thông điệp Cannot reserve ... direct buffer memory; heap used thấp, nhưng BufferPool direct memory tiến sát giới hạn.
+Symptoms: image/streaming upload API throws `Cannot reserve ... direct buffer memory`; heap used is low, yet direct `BufferPool` approaches its cap.
 
-**Hypothesis:** một network library dùng pooled direct ByteBuf và một error path bỏ quên release, hoặc concurrent streams vượt budget.
+**Hypothesis:** a network library uses pooled direct `ByteBuf`s and an error path skips release, or concurrent streams exceed the budget.
 
-**Fix:** dùng leak detector theo đúng thư viện, kiểm tra ownership và try/finally, giới hạn streams/concurrency, xác nhận direct-memory sizing. Nếu NMT không giải thích hết RSS, xem native allocations khác.
+**Fix:** use the library's leak detector, audit ownership and `try/finally`, bound concurrent streams, and verify direct-memory sizing. If NMT does not account for all RSS, check other native allocations.
 
-**Không làm:** tăng -Xmx như cách sửa chính; nó có thể lấy thêm native headroom và khiến OOMKilled.
+**Do not:** raise `-Xmx` as the primary fix; it steals native headroom and risks `OOMKilled`.
 
-### 20.5. Case E — Không tạo được thread dù heap còn trống
+### 20.5. Case E — Unable to Create Threads Despite Free Heap
 
-Triệu chứng: OOME unable to create native thread; JVM live platform thread count tăng liên tục, gần cgroup pids.max; log có nhiều threads từ một custom executor được tạo theo từng request.
+Symptoms: OOME `unable to create native thread`; JVM live platform thread count climbs steadily toward cgroup `pids.max`; logs show threads from a custom per-request executor.
 
-**Hypothesis:** app tạo thread pool mới cho mỗi request mà không đóng, dẫn đến thread leak. -Xmx không liên quan trực tiếp.
+**Hypothesis:** the app allocates a new thread pool per request without shutting it down, causing a thread leak. `-Xmx` is not directly involved.
 
-**Fix:** dùng một executor được quản lý theo lifecycle, bounded queue và cancellation; kiểm tra OS/pids limits sau khi loại leak. Xem lại framework async design nếu request I/O-blocking gây giữ thread quá lâu.
+**Fix:** share a lifecycle-managed executor with bounded queues and cancellation; verify OS/pids limits after eliminating the leak. Review async design if blocking I/O holds threads excessively long.
 
-### 20.6. Case F — Mất bộ nhớ sau khi nâng framework
+### 20.6. Case F — Memory Jump After Framework Upgrade
 
-Triệu chứng: Metaspace/Class count tăng mạnh ngay khi startup sau release mới; không có nhiều redeploy. Heap ổn, classloader count thấp.
+Symptoms: Metaspace/class count jumps sharply at startup right after a new release with no repeated redeploys. Heap is stable and classloader count is low.
 
-**Hypothesis khả dĩ:** framework version mới sinh nhiều proxy/generated classes hợp lệ, hoặc một bug sinh classes không giới hạn.
+**Possible hypotheses:** the newer framework legitimately generates more proxies/generated classes, or a bug generates classes unboundedly.
 
-**Bước xác minh:** so sánh class histogram, number of generated classes, app startup behavior và class metadata trước/sau release. Nếu live set thực sự tăng hợp lệ, có thể tăng resource budget; nếu generated classes tăng theo request mà không ổn định, cần sửa code/config.
+**Verification steps:** compare class histograms, generated class counts, startup behavior, and class metadata before/after the release. If legitimate live-set grew, raise the resource budget; if generated classes climb per request without stabilizing, fix code/configuration.
 
-**Bài học:** Không mọi Metaspace tăng là WebappClassLoader leak; phải phân biệt nhiều classes trong một loader với nhiều loaders cũ chưa unload.
+**Lesson:** Not every Metaspace increase is a `WebappClassLoader` leak; distinguish many classes in one loader from many uncollected old loaders.
 
-### 20.7. Case G — Một lỗi “Out of swap space?” ngoài heap
+### 20.7. Case G — An Off-Heap "Out of swap space?" Error
 
-Triệu chứng: JVM báo native allocation failure khi tải cao, NMT cho thấy Thread, Code và GC có committed allocations nhưng một native image library không nằm trong tracking chi tiết; RSS tăng nhanh.
+Symptoms: the JVM reports a native allocation failure under high load; NMT shows committed allocations in Thread, Code, and GC, while a native image library is absent from detailed tracking; RSS climbs rapidly.
 
-**Hướng xử lý:** kiểm tra hs_err/native call stack, third-party native profiler nếu được phép, memory mappings, cgroup, allocator settings và kích thước batch ảnh. Giới hạn concurrent native operations và đánh giá thay thư viện/version.
+**Action plan:** inspect `hs_err`/native call stacks, approved third-party native profilers, memory mappings, cgroup stats, allocator settings, and image batch sizes. Cap concurrent native operations and evaluate library updates.
 
-**Đừng khẳng định:** chỉ cần giảm heap hoặc tăng MaxDirectMemorySize là hết; đây có thể là JNI malloc bên ngoài direct-buffer tracking.
+**Do not claim:** merely shrinking the heap or raising `MaxDirectMemorySize` will solve it; this may be JNI `malloc` outside direct-buffer tracking.
 
-## 21. Bảng quyết định: chỉnh tham số nào sau khi có bằng chứng?
+## 21. Decision Matrix: Which Parameter to Adjust With Evidence?
 
-| Phát hiện được xác minh | Có thể cân nhắc | Điều kiện và rủi ro |
+| Verified finding | Options to consider | Conditions and risks |
 |---|---|---|
-| Heap live set hợp lệ vượt -Xmx | Tăng -Xmx hoặc tối ưu memory footprint | Container/native headroom, GC latency và peak tải đủ |
-| Heap retained bởi unbounded cache | Fix eviction/bounded cache | Tăng -Xmx chỉ hoãn sự cố |
-| Heap spike do JSON/report | Chunk/stream/limit request | Giảm peak mà không phá contract API |
-| Metaspace do classloader leak | Dừng thread, cleanup references, unload | Tăng MaxMetaspaceSize không sửa ownership |
-| Metadata classes hợp lệ cần lớn hơn cap | Tăng MaxMetaspaceSize có kiểm chứng | Native memory và deployment pattern vẫn đủ |
-| Compressed class space đạt giới hạn | Phân tích CCS/class generation, cân nhắc CompressedClassSpaceSize | Không nhầm với tổng heap |
-| Direct buffer đạt limiter riêng | Giảm retention/concurrency, cân nhắc MaxDirectMemorySize | Phải chừa native headroom |
-| Platform threads chạm pids.max | Fix executor leaks, sizing pids/TasksMax nếu workload hợp lệ | Không chỉ giảm -Xss hoặc nâng limit mù quáng |
-| Native RSS tăng ngoài NMT | Điều tra JNI/allocator/mapped, giảm native tasks | NMT không bao quát mọi allocations |
-| Pod OOMKilled do tổng memory | Điều chỉnh heap/native budget hoặc cgroup limits | Phải đo tổng process/container footprint |
-| Huge array allocation | Validate length, use chunks/streaming | Tăng -Xmx không vượt VM array limit |
+| Valid heap live-set exceeds `-Xmx` | Raise `-Xmx` or optimize footprint | Sufficient container/native headroom, GC latency, and peak capacity |
+| Heap retained by unbounded cache | Add eviction/bounded cache | Raising `-Xmx` only delays failure |
+| Heap spike from JSON/reports | Chunk/stream/bound requests | Lower peaks without breaking API contracts |
+| Metaspace from classloader leak | Stop threads, clean references, unload | Raising `MaxMetaspaceSize` does not fix ownership |
+| Legitimate class metadata exceeds cap | Raise `MaxMetaspaceSize` with validation | Native memory and deploy pattern still fit |
+| Compressed class space hits cap | Analyze CCS/class generation, consider `CompressedClassSpaceSize` | Do not confuse with total heap |
+| Direct buffer hits its own limiter | Reduce retention/concurrency, consider `MaxDirectMemorySize` | Must preserve native headroom |
+| Platform threads hit `pids.max` | Fix executor leaks; size `pids`/`TasksMax` if valid | Do not blindly shrink `-Xss` or raise limits |
+| Native RSS climbs outside NMT | Investigate JNI/allocator/mappings, throttle native tasks | NMT does not track every allocation |
+| Pod `OOMKilled` on total memory | Adjust heap/native budget or cgroup limits | Must measure full process/container footprint |
+| Huge array allocation | Validate lengths, chunk/stream | Raising `-Xmx` does not bypass VM array limits |
 
-**Không có JVM flag “chống mọi OOME”.** Một flag thay đổi giới hạn của một vùng có thể khiến vùng khác chịu áp lực hơn. Các thay đổi phải được thử nghiệm với workload, JDK, GC và container topology thực tế.
+**There is no "OOM-proof" JVM flag.** Changing one region's cap can shift pressure onto another region. Always test changes against real workloads, JDKs, GCs, and container topologies.
 
-### 21.1. Có nên dùng -XX:+ExitOnOutOfMemoryError?
+### 21.1. Should You Use `-XX:+ExitOnOutOfMemoryError`?
 
-Một số HotSpot JVM hỗ trợ **-XX:+ExitOnOutOfMemoryError** hoặc **-XX:+CrashOnOutOfMemoryError**. Chúng cho phép cấu hình hành vi thoát/crash khi OutOfMemoryError được JVM ném, giúp service manager/orchestrator thay thế instance theo policy. Đây là quyết định vận hành đáng cân nhắc đối với dịch vụ không thể bảo đảm state sau OOME.
+Some HotSpot JVMs support **`-XX:+ExitOnOutOfMemoryError`** or **`-XX:+CrashOnOutOfMemoryError`**. They configure exit/crash behavior when the JVM throws `OutOfMemoryError`, letting service managers/orchestrators replace the instance per policy. This is a worthwhile operational choice for services whose state cannot be trusted after OOME.
 
-Nhưng:
+However:
 
-- ExitOnOutOfMemoryError không làm lỗi biến mất; cần fix nguyên nhân.
-- Nó có thể kết thúc cả những request khác và ảnh hưởng availability nếu deployment không có redundancy.
-- CrashOnOutOfMemoryError có thể tạo thêm crash artifacts/cores, rủi ro disk và dữ liệu nhạy cảm.
-- OOMKilled bởi OS không phụ thuộc vào việc JVM có kịp xử lý flag hay không.
-- Một số lỗi native/fatal không đi theo cùng đường Java OOME.
+- `ExitOnOutOfMemoryError` does not make the bug disappear; you still must fix the root cause.
+- It can abort other in-flight requests and hurt availability if the deployment lacks redundancy.
+- `CrashOnOutOfMemoryError` can write extra crash artifacts/cores, creating disk and sensitive-data risks.
+- OS `OOMKilled` kills the process regardless of whether the JVM has time to act on the flag.
+- Some native/fatal failures follow paths separate from Java OOME.
 
-Đưa các flags này vào incident-response policy và test restart/readiness/session behavior, không bật tùy tiện như biện pháp “tăng độ ổn định”.
+Include these flags in your incident-response policy and test restart/readiness/session behavior rather than turning them on casually as a "stability booster."
 
-### 21.2. HeapDumpOnOutOfMemoryError và ExitOnOutOfMemoryError
+### 21.2. `HeapDumpOnOutOfMemoryError` and `ExitOnOutOfMemoryError`
 
-Có thể phối hợp tự tạo heap dump khi JVM ném OOME rồi cho process kết thúc theo policy, nhưng phải kiểm thử **thứ tự, thời gian ghi dump, dung lượng ổ đĩa và tác động của việc process chờ dump** theo JDK cụ thể. Không có cam kết dump luôn tạo xong trước mọi kiểu termination hoặc OOM kill.
+You can combine dumping heap on OOME with exiting per policy, yet test **ordering, dump write time, disk capacity, and how long the process waits for the dump** on your specific JDK. There is no guarantee a dump completes before every kind of termination or OOM kill.
 
-Khi một pod trong cụm restart nhanh, volume chứa dump có thể bị xóa theo lifecycle pod/container. Dùng persistent volume được bảo vệ hoặc cơ chế thu thập incident phù hợp, không lưu secret dump vào public logs.
+When a cluster pod restarts rapidly, volumes holding dumps may vanish with the pod/container lifecycle. Use protected persistent volumes or approved incident collection pipelines, never storing secret-bearing dumps in public logs.
 
-## 22. Những hiểu nhầm cần tránh
+## 22. Misconceptions to Avoid
 
-**“OutOfMemoryError luôn nghĩa là thiếu Java heap.”** Không. Có Metaspace, Compressed Class Space, direct/native memory, native threads, array limits và các trường hợp khác.
+**"`OutOfMemoryError` always means out of Java heap."** No. It can be Metaspace, Compressed Class Space, direct/native memory, native threads, array limits, and more.
 
-**“Không có Java OOME nghĩa là không hề hết bộ nhớ.”** OS/cgroup có thể OOMKill JVM trước khi log hoặc heap dump được tạo.
+**"No Java OOME means memory wasn't exhausted."** The OS/cgroup can `OOMKill` the JVM before any log or heap dump is written.
 
-**“Exit code 137 chắc chắn là OOMKilled.”** Chưa đủ; cần Kubernetes reason, events và OS signals.
+**"Exit code 137 definitely means `OOMKilled`."** Insufficient; check Kubernetes termination reason, events, and OS signals.
 
-**“Java heap used thấp nên JVM không gây áp lực RAM.”** Native threads/direct buffers/Metaspace/GC/JIT/agents còn tiêu thụ memory.
+**"Low Java heap used means the JVM creates no RAM pressure."** Native threads/direct buffers/Metaspace/GC/JIT/agents still consume memory.
 
-**“Tăng -Xmx luôn an toàn vì server có RAM.”** Phải xem container memory limit và native headroom; tăng heap có thể làm OOMKilled sớm hơn.
+**"Raising `-Xmx` is always safe if the server has RAM."** Check container memory limits and native headroom; raising heap can trigger `OOMKilled` sooner.
 
-**“Metaspace reserved 1 GiB nghĩa là nó đang chiếm 1 GiB RSS.”** Reserved address space không đồng nhất committed hay resident.
+**"Metaspace reserved 1 GiB means it uses 1 GiB RSS."** Reserved virtual address space is not committed or resident memory.
 
-**“Metaspace tăng sau redeploy chắc chắn là leak.”** Cần class unloading, live classloaders, committed/used và GC roots, không chỉ reserved.
+**"Rising Metaspace after redeploy always means a leak."** Inspect class unloading, live classloaders, committed/used, and GC roots—not just reserved space.
 
-**“Tăng MaxMetaspaceSize luôn chữa Compressed class space.”** CCS có cấu hình/phạm vi riêng; xem đúng detail message và các limits.
+**"Raising `MaxMetaspaceSize` always fixes `Compressed class space`."** CCS has its own cap/scope; inspect the exact detail message and limits.
 
-**“NMT đo được mọi native allocation.”** NMT theo dõi các bộ phận HotSpot/JVM; third-party JNI/native và một phần JDK library memory có thể không được phản ánh đầy đủ.
+**"NMT measures every native allocation."** NMT tracks HotSpot/JVM subsystems; third-party JNI/native and some JDK library memory may be excluded.
 
-**“Heap dump cho biết chính xác bytes của mọi direct buffers.”** Heap dump chủ yếu thể hiện Java objects/references; native bytes cần nguồn đo khác.
+**"Heap dumps show exact bytes of every direct buffer."** Heap dumps primarily capture Java objects/references; native bytes require other tools.
 
-**“GC overhead limit exceeded là một vùng RAM mới.”** Đây là một dấu hiệu GC/heap pressure, không phải một segment bộ nhớ độc lập.
+**"`GC overhead limit exceeded` is a new RAM region."** It is a GC/heap pressure symptom, not a standalone memory segment.
 
-**“GC.class_histogram cho biết object nào leak.”** Histogram cho counts/bytes theo class; cần retained roots/dominator tree và đối chiếu lifecycle.
+**"`GC.class_histogram` shows which object is leaking."** Histograms show per-class counts/bytes; you still need retained roots/dominator trees and lifecycle review.
 
-**“Chạy heap dump production không có tác động.”** Heap dump có thể gây pause lớn, tốn disk và chứa secret/PII.
+**"Running a production heap dump has zero impact."** Heap dumps can trigger long pauses, consume disk, and expose secrets/PII.
 
-**“System.gc() sẽ luôn giải phóng direct buffers ngay lập tức.”** Thời điểm cleanup phụ thuộc runtime, references và ownership; đây không phải cơ chế capacity control.
+**"`System.gc()` always frees direct buffers immediately."** Cleanup timing depends on runtime, references, and ownership; it is not a capacity-control mechanism.
 
-**“JVM có 500 threads nên thread leak.”** Có thể là tải hợp lệ hoặc threads idle; phải xem trend, owners, stacks và pids/stack budget.
+**"500 threads in the JVM means a thread leak."** It may be legitimate load or idle pool threads; check trends, owners, stacks, and pids/stack budgets.
 
-**“Virtual threads cũng chiếm một platform thread stack -Xss mỗi cái.”** Không; cơ chế virtual threads khác, dù heap/concurrency/carrier resources vẫn quan trọng.
+**"Virtual threads each take one `-Xss` platform stack."** No; virtual threads work differently, though heap/concurrency/carrier resources still matter.
 
-**“Tăng database pool hoặc Tomcat maxThreads chỉ giúp nhanh hơn.”** Nhiều requests/threads có thể làm peak heap, queue và native stacks tăng trong khi DB throughput không đổi.
+**"Increasing the DB pool or Tomcat `maxThreads` only makes things faster."** More requests/threads inflate peak heap, queues, and native stacks while DB throughput may stay flat.
 
-**“Restart hết lỗi nghĩa là đã xử lý root cause.”** Restart dọn tất cả state tạm thời; leak/batch/retention sẽ tái diễn nếu code/config không đổi.
+**"Restarting fixed the error so the root cause is solved."** Restarts wipe transient state; leaks/batches/retention will recur if code/config stay unchanged.
 
-**“Tomcat process còn chạy sau OOME thì dịch vụ chắc chắn an toàn.”** Một request thread có thể sống nhưng state hoặc resource pool đã bị ảnh hưởng; cần health checks và recovery policy.
+**"If Tomcat keeps running after OOME, the service is definitely safe."** One request thread may survive while state or pools are corrupted; use health checks and recovery policies.
 
-**“Muốn test thì cứ ép production OOME.”** Không. Synthetic OOME và heap stress chỉ được thực hiện ở môi trường cô lập có quota/cấp phép.
+**"To test, just force OOME in production."** Never. Synthetic OOMEs and heap stress tests belong strictly in isolated environments with quotas and authorization.
 
-## 23. Checklist vận hành bộ nhớ và JVM
+## 23. Memory and JVM Operations Checklist
 
-### 23.1. Trước khi có incident
+### 23.1. Before an Incident
 
-- [ ] Biết Tomcat/JDK/GC version, -Xmx và cgroup/container memory limit thực tế.
-- [ ] Có memory budget cho heap, Metaspace, direct/native, thread stacks và margin.
-- [ ] Có Heap/Metaspace/BufferPool/thread metrics, process RSS và OOMKilled events.
-- [ ] Có GC logs được rotate, retention và quyền file an toàn.
-- [ ] Có kế hoạch thu heap dump/JFR/NMT cho tình huống cần điều tra.
-- [ ] Biết các JVM flags được truyền từ đâu: CATALINA_OPTS, service wrapper, container.
-- [ ] Có SLO/readiness, load test và canary sau thay đổi memory/concurrency.
-- [ ] Có định nghĩa bounded queues, cache limits, request size limits và session size policy.
-- [ ] Có quy trình leak test khi redeploy WAR và cleanup các resources do app sở hữu.
+- [ ] Know Tomcat/JDK/GC versions, `-Xmx`, and actual cgroup/container memory limit.
+- [ ] Maintain a memory budget for heap, Metaspace, direct/native, thread stacks, and margin.
+- [ ] Monitor Heap/Metaspace/`BufferPool`/thread metrics, process RSS, and `OOMKilled` events.
+- [ ] Have rotated GC logs with retention and secure file permissions.
+- [ ] Have a plan to collect heap dumps/JFR/NMT during investigations.
+- [ ] Know where JVM flags come from: `CATALINA_OPTS`, service wrappers, containers.
+- [ ] Have SLOs/readiness checks, load tests, and canaries for memory/concurrency changes.
+- [ ] Define bounded queues, cache limits, request size limits, and session size policies.
+- [ ] Run leak tests on WAR redeployments and app-owned resource cleanup.
 
-### 23.2. Khi lỗi xuất hiện
+### 23.2. When an Error Occurs
 
-- [ ] Lưu detail message/stack trace hoặc OS OOMKilled reason kèm timestamp.
-- [ ] Ghi node/Context/Host, artifact digest, deploy history và traffic peak.
-- [ ] Phân biệt Java heap error, native thread/direct/Metaspace, fatal JVM crash và OOMKilled.
-- [ ] Kiểm tra after-GC heap, class counts, BufferPool, live threads, RSS và container memory.
-- [ ] Chọn heap dump, NMT, JFR, thread dump hoặc native diagnostics đúng mục tiêu.
-- [ ] Không chạy diagnostic nặng nếu nguy cơ làm mất dịch vụ cao hơn lợi ích.
-- [ ] Không làm lộ heap dump, JVM properties, JFR hoặc hs_err chứa dữ liệu nhạy cảm.
-- [ ] Giảm impact qua LB/draining/rate limiting/rollback có kiểm soát, không restart toàn cụm mù quáng.
+- [ ] Capture verbatim detail messages/stack traces or OS `OOMKilled` reason with timestamps.
+- [ ] Record node/Context/Host, artifact digest, deploy history, and traffic peaks.
+- [ ] Distinguish Java heap errors, native thread/direct/Metaspace errors, fatal JVM crashes, and `OOMKilled`.
+- [ ] Check after-GC heap, class counts, `BufferPool`, live threads, RSS, and container memory.
+- [ ] Pick heap dump, NMT, JFR, thread dump, or native diagnostics according to the target.
+- [ ] Avoid running heavy diagnostics if outage risk outweighs diagnostic value.
+- [ ] Never leak heap dumps, JVM properties, JFR files, or `hs_err` logs containing sensitive data.
+- [ ] Reduce impact via LB/draining/rate limiting/controlled rollback rather than blind cluster-wide restarts.
 
-### 23.3. Khi sửa và rollout
+### 23.3. When Fixing and Rolling Out
 
-- [ ] Có hypothesis dựa trên dump/trend/trace, phân biệt leak và legitimate live set.
-- [ ] Fix được source retention hoặc allocation, không chỉ tăng limit.
-- [ ] Tính lại native budget khi đổi -Xmx/MaxMetaspaceSize/MaxDirectMemorySize/-Xss.
-- [ ] Kiểm thử số requests đồng thời, upload/report size, session count và redeploy.
-- [ ] Kiểm tra GC pauses, p95/p99, RSS/container peaks và dependency saturation.
-- [ ] Phát hành canary, so sánh với control và có rollback.
-- [ ] Kiểm tra OOME diagnostic/dump flag vẫn dùng được và không gây disk leak.
-- [ ] Cập nhật runbook và cảnh báo based on after-GC used/classloader/native trends.
+- [ ] Form a hypothesis grounded in dumps/trends/traces, separating leaks from legitimate live sets.
+- [ ] Fix the retention or allocation source rather than only raising limits.
+- [ ] Recalculate native budgets whenever altering `-Xmx`/`MaxMetaspaceSize`/`MaxDirectMemorySize`/`-Xss`.
+- [ ] Test concurrent requests, upload/report sizes, session counts, and redeployments.
+- [ ] Verify GC pauses, p95/p99, RSS/container peaks, and dependency saturation.
+- [ ] Canary-release, compare with control nodes, and keep rollback ready.
+- [ ] Verify OOME diagnostic/dump flags still work without causing disk leaks.
+- [ ] Update runbooks and alerts grounded in post-GC used/classloader/native trends.
 
-### 23.4. Khi kết thúc incident
+### 23.4. Closing an Incident
 
-- [ ] Ghi causal timeline, điều gì đã kích hoạt lỗi, bằng chứng vùng memory.
-- [ ] Lưu postmortem và owner của fix/monitoring gap.
-- [ ] Dọn/stored dumps theo retention, audit và chính sách PII.
-- [ ] Hoàn nguyên diagnostic flags gây overhead cao nếu không cần dài hạn.
-- [ ] Đảm bảo memory headroom và SLO ở tải tương đương trước incident.
-- [ ] Đặt test tự động để tránh regression leak/classloader retention trong CI/staging.
+- [ ] Document the causal timeline, trigger, and region-level memory evidence.
+- [ ] Save the postmortem and assign owners for code fixes/monitoring gaps.
+- [ ] Purge/store dumps per retention, audit, and PII policies.
+- [ ] Revert high-overhead diagnostic flags if not needed long-term.
+- [ ] Confirm memory headroom and SLOs under pre-incident equivalent load.
+- [ ] Add automated tests in CI/staging to catch leak/classloader regressions.
 
-## 24. Tài liệu tham khảo chính thức
+## 24. Official References
 
-- [Oracle JDK 21 — Troubleshooting Guide](https://docs.oracle.com/en/java/javase/21/troubleshoot/): phân loại OutOfMemoryError, memory leaks, JVM diagnostics và JVM fatal errors.
-- [Oracle JDK 21 — Troubleshoot Memory Leaks](https://docs.oracle.com/en/java/javase/21/troubleshoot/troubleshooting-memory-leaks.html): Java heap, Metaspace, Compressed Class Space và native memory investigation.
-- [Oracle JDK 21 — Native Memory Tracking](https://docs.oracle.com/en/java/javase/21/vm/native-memory-tracking.html): cơ chế NMT, giới hạn phạm vi tracking, baseline/diff và overhead.
-- [Oracle JDK 21 — jcmd](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html): GC.heap_dump, class_histogram, Thread.print, VM.native_memory, JFR commands.
-- [Oracle JDK 21 — java command options](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html): Xmx, Xss, JVM flags, MaxRAMPercentage và garbage collector options.
-- [Oracle JDK 21 — Java Management API](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/package-summary.html): MemoryMXBean, MemoryPoolMXBean, ThreadMXBean, BufferPoolMXBean.
-- [Oracle JDK 21 — Java Flight Recorder](https://docs.oracle.com/en/java/javase/21/jfapi/): sự kiện/chẩn đoán JVM qua JFR API.
-- [OpenJDK — JDK Flight Recorder](https://openjdk.org/jeps/328): JFR làm công cụ profiler/telemetry tích hợp.
-- [Apache Tomcat 10.1 — Memory Leak Protection](https://tomcat.apache.org/tomcat-10.1-doc/config/listeners.html): JreMemoryLeakPreventionListener và lifecycle mitigation.
-- [Apache Tomcat 10.1 — Class Loader How-To](https://tomcat.apache.org/tomcat-10.1-doc/class-loader-howto.html): Common/Webapp classloaders, nguyên lý isolation và redeploy.
-- [Apache Tomcat 10.1 — Memory Leak How-To](https://tomcat.apache.org/tomcat-10.1-doc/manager-howto.html#Finding_memory_leaks): chức năng hỗ trợ tìm classloader leaks trong Manager (chỉ truy cập khi được ủy quyền).
-- [Apache Tomcat 10.1 — HTTP Connector](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): maxThreads, maxConnections và buffers/connection considerations.
-- [Apache Tomcat 10.1 — Executor](https://tomcat.apache.org/tomcat-10.1-doc/config/executor.html): thread pools, queueing và cấu hình Executor.
-- [Jakarta Servlet 6.0 Specification](https://jakarta.ee/specifications/servlet/6.0/): lifecycle và xử lý request trong Servlet container.
-- [Kubernetes — Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): memory limits, cgroups và resource behavior.
-- [Linux Kernel — Memory Control Group v2](https://docs.kernel.org/admin-guide/cgroup-v2.html): memory.current, memory.max, memory.events và các giới hạn cgroup.
+- [Oracle JDK 21 — Troubleshooting Guide](https://docs.oracle.com/en/java/javase/21/troubleshoot/): `OutOfMemoryError` classification, memory leaks, JVM diagnostics, and fatal JVM errors.
+- [Oracle JDK 21 — Troubleshoot Memory Leaks](https://docs.oracle.com/en/java/javase/21/troubleshoot/troubleshooting-memory-leaks.html): Java heap, Metaspace, Compressed Class Space, and native memory investigation.
+- [Oracle JDK 21 — Native Memory Tracking](https://docs.oracle.com/en/java/javase/21/vm/native-memory-tracking.html): NMT mechanics, tracking scope limits, baseline/diff, and overhead.
+- [Oracle JDK 21 — jcmd](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html): `GC.heap_dump`, `class_histogram`, `Thread.print`, `VM.native_memory`, JFR commands.
+- [Oracle JDK 21 — java command options](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html): `Xmx`, `Xss`, JVM flags, `MaxRAMPercentage`, and garbage collector options.
+- [Oracle JDK 21 — Java Management API](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/package-summary.html): `MemoryMXBean`, `MemoryPoolMXBean`, `ThreadMXBean`, `BufferPoolMXBean`.
+- [Oracle JDK 21 — Java Flight Recorder](https://docs.oracle.com/en/java/javase/21/jfapi/): JVM events/diagnostics via the JFR API.
+- [OpenJDK — JDK Flight Recorder](https://openjdk.org/jeps/328): JFR as an integrated profiler/telemetry engine.
+- [Apache Tomcat 10.1 — Memory Leak Protection](https://tomcat.apache.org/tomcat-10.1-doc/config/listeners.html): `JreMemoryLeakPreventionListener` and lifecycle mitigation.
+- [Apache Tomcat 10.1 — Class Loader How-To](https://tomcat.apache.org/tomcat-10.1-doc/class-loader-howto.html): Common/Webapp classloaders, isolation principles, and redeploy.
+- [Apache Tomcat 10.1 — Memory Leak How-To](https://tomcat.apache.org/tomcat-10.1-doc/manager-howto.html#Finding_memory_leaks): Manager support for finding classloader leaks (access only when authorized).
+- [Apache Tomcat 10.1 — HTTP Connector](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): `maxThreads`, `maxConnections`, and buffer/connection considerations.
+- [Apache Tomcat 10.1 — Executor](https://tomcat.apache.org/tomcat-10.1-doc/config/executor.html): thread pools, queueing, and Executor configuration.
+- [Jakarta Servlet 6.0 Specification](https://jakarta.ee/specifications/servlet/6.0/): lifecycle and request processing in a Servlet container.
+- [Kubernetes — Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): memory limits, cgroups, and resource behavior.
+- [Linux Kernel — Memory Control Group v2](https://docs.kernel.org/admin-guide/cgroup-v2.html): `memory.current`, `memory.max`, `memory.events`, and cgroup limits.
 
-Cú pháp flags, diagnostic commands, default values, GC behavior, class unloading, native memory accounting và OOME detail messages có thể khác theo Java vendor, JDK version, OS và Tomcat runtime. Các ví dụ ưu tiên HotSpot/JDK 21 và Tomcat 10.1; khi chạy Tomcat 9/11, JDK khác hoặc container runtime khác, phải kiểm tra tài liệu của **đúng bản đang vận hành**. Không lấy một ví dụ test tạo OOME để chạy trên JVM production.
+Flag syntax, diagnostic commands, defaults, GC behavior, class unloading, native memory accounting, and OOME detail messages vary by Java vendor, JDK version, OS, and Tomcat runtime. Examples favor HotSpot/JDK 21 and Tomcat 10.1; when running Tomcat 9/11, another JDK, or another container runtime, check documentation for the **exact version in operation**. Never run synthetic OOME test code on a production JVM.
 
-**Kết luận:** Một OutOfMemoryError cần được chẩn đoán theo **vùng hoặc giới hạn thực sự thất bại**, không theo cảm giác “Tomcat hết RAM”. Heap space và GC overhead liên quan live objects/GC; Metaspace/Compressed Class Space liên quan class metadata/classloaders; direct buffers, native threads và JNI dùng những nguồn ngoài heap; container OOMKilled có thể không tạo Java exception. Chọn heap dump, GC logs, classloader stats, BufferPoolMXBean, NMT, thread dump và cgroup evidence theo từng trường hợp, rồi xử lý bằng **giới hạn workload, cleanup lifecycle, capacity planning và rollout có kiểm chứng**. Tăng bộ nhớ chỉ có giá trị khi đã xác nhận nhu cầu hợp lệ và vẫn giữ đủ headroom cho các vùng khác.
+**Conclusion:** An `OutOfMemoryError` must be diagnosed by **which region or limit actually failed**, not a vague sense that "Tomcat ran out of RAM." Heap space and GC overhead concern live objects/GC; Metaspace/Compressed Class Space concern class metadata/classloaders; direct buffers, native threads, and JNI draw from off-heap sources; container `OOMKilled` may generate no Java exception at all. Choose heap dumps, GC logs, classloader stats, `BufferPoolMXBean`, NMT, thread dumps, and cgroup evidence per case, then remediate with **workload limits, lifecycle cleanup, capacity planning, and verified rollouts**. Adding memory helps only when legitimate demand is confirmed and enough headroom remains for every other region.

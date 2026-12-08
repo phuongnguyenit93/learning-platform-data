@@ -1,67 +1,67 @@
-# Kết nối Sentinel, Cluster và tự phát hiện thay đổi topology
+# Connecting to Sentinel, Cluster, and Topology Auto-Discovery
 
-## 1. Địa chỉ khởi đầu không nhất thiết là nơi phục vụ cuối cùng
+## 1. The Initial Address Is Not Necessarily the Final Serving Endpoint
 
-Một ứng dụng Java kết nối được Redis lúc khởi động nhưng lỗi sau khi chuyển primary. Ứng dụng khác đọc được một số khóa nhưng nhận `MOVED` với những khóa khác. Trong cả hai trường hợp, cấu hình một `host:port` còn thiếu thông tin về mô hình triển khai.
+A Java application connects to Redis at startup but fails after a primary switch. Another application reads some keys yet receives `MOVED` for other keys. In both cases, configuring a single `host:port` lacks information about the deployment model.
 
-**Topology** là cách các node, vai trò và phân vùng dữ liệu được tổ chức. **Discovery** tìm địa chỉ và vai trò hiện tại từ các nguồn khởi đầu. **Topology refresh** cập nhật hiểu biết của client khi có thay đổi. **Reconnect** chỉ là lập lại đường kết nối; nó không tự bảo đảm client tìm đúng vai trò hoặc đúng shard.
+**Topology** is how nodes, roles, and data partitions are organized. **Discovery** finds current addresses and roles from initial sources. **Topology refresh** updates the client's view when changes occur. **Reconnect** only re-establishes a connection path; it does not automatically ensure the client finds the right role or shard.
 
-Ba mô hình cần phân biệt:
+Three models to distinguish:
 
-| Mô hình | Client phải biết gì? | Chuyện gì có thể thay đổi? |
+| Model | What Must the Client Know? | What Can Change? |
 | --- | --- | --- |
-| Standalone | Endpoint phục vụ dữ liệu | Endpoint hoặc kết nối theo cơ chế bên ngoài |
-| Primary–replica có Sentinel | Danh sách Sentinel và tên dịch vụ được giám sát | Node nào đang là primary |
-| Redis Open Source Cluster | Một số seed node, bản đồ hash slot | Chủ sở hữu slot, node và vai trò primary/replica |
+| Standalone | Data-serving endpoint | Endpoint or connection via external mechanisms |
+| Primary–replica with Sentinel | Sentinel list and monitored service name | Which node is currently primary |
+| Redis Open Source Cluster | A set of seed nodes, hash slot map | Slot owners, nodes, and primary/replica roles |
 
-Sentinel cung cấp phát hiện primary và điều phối failover cho một nhóm replication; nó không chia dữ liệu thành các hash slot. Redis Cluster phân mảnh dữ liệu và có cơ chế phát hiện/failover của chính cụm; không cần ghép Sentinel để tạo bản đồ slot.
+Sentinel provides primary discovery and failover coordination for a replication group; it does not shard data into hash slots. Redis Cluster shards data and has the cluster's own discovery/failover mechanism; you do not combine Sentinel to build a slot map.
 
-Bài này tập trung vào client Java biết topology. Những dịch vụ có proxy hoặc endpoint do nhà cung cấp quản lý có thể yêu cầu mô hình client khác; phải theo giao thức endpoint thực sự cung cấp.
+This lesson focuses on topology-aware Java clients. Services with proxies or provider-managed endpoints may require a different client model; follow the protocol the endpoint actually exposes.
 
-## 2. Sentinel: tên dịch vụ ổn định, địa chỉ primary thay đổi
+## 2. Sentinel: Stable Service Name, Changing Primary Address
 
-Giả sử dịch vụ Redis có tên logic `orders-main`:
-
-```text
-Ứng dụng Java
-    ├── hỏi Sentinel A/B/C: primary của orders-main ở đâu?
-    └── kết nối trực tiếp tới Redis primary được trả về
-                              └── replication tới replica
-```
-
-Sentinel không đứng giữa để chuyển tiếp từng `GET` hay `SET`. Ứng dụng cần truy cập được cả Sentinel lẫn endpoint Redis được khám phá.
-
-Quy trình discovery cơ bản gồm thử các Sentinel đã biết, hỏi `SENTINEL get-master-addr-by-name`, nhận địa chỉ rồi kiểm tra/kết nối node dữ liệu phù hợp. Một client Sentinel-aware cần lặp lại discovery khi phải phục hồi kết nối hoặc vai trò. Cơ chế này được mô tả tại [Sentinel client specification](https://redis.io/docs/latest/develop/reference/sentinel-clients/).
-
-`orders-main` là tên cấu hình được Sentinel giám sát, không phải tên máy chủ tùy ý. Gõ nhầm tên có thể khiến Sentinel hoạt động bình thường nhưng không trả về primary cho ứng dụng.
-
-### 2.1. Nhiều Sentinel tăng khả năng tìm được nguồn discovery
-
-Cấu hình nhiều địa chỉ giúp client tiếp tục thử khi một Sentinel không truy cập được. Nó khác với yêu cầu quorum và bầu chọn của Sentinel ở phía điều khiển failover.
-
-Ví dụ thường dùng ba Sentinel nằm ở các vùng lỗi phù hợp. Quorum xác định khi nào đủ Sentinel đồng ý primary bị down; quyền thực hiện failover còn liên quan tới đa số Sentinel để bầu chọn. Không suy rằng “client còn truy cập được một Sentinel” đồng nghĩa nhóm Sentinel chắc chắn đủ điều kiện chuyển primary. Xem [High availability with Redis Sentinel](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/).
-
-### 2.2. Sau failover, kết nối cũ cần được thay thế
-
-Một thay đổi có thể diễn ra như sau:
+Suppose the Redis service has the logical name `orders-main`:
 
 ```text
-Redis A là primary
-    ↓ A không khả dụng theo cơ chế phát hiện
-Sentinel điều phối chuyển Redis B lên primary
-    ↓
-Client nhận lỗi/thông báo hoặc cần kết nối lại
-    ↓
-Client hỏi lại topology và nối tới B
+Java application
+    ├── asks Sentinel A/B/C: where is the primary for orders-main?
+    └── connects directly to the returned Redis primary
+                              └── replication to replicas
 ```
 
-Chi tiết nhận sự kiện, kiểm tra vai trò và thay pool/kết nối phụ thuộc client, loại connection provider và phiên bản. Không tự viết một lần hỏi Sentinel lúc startup rồi giữ IP đó suốt vòng đời ứng dụng; như vậy phần discovery đã bị biến thành cấu hình tĩnh.
+Sentinel does not sit in the middle forwarding every `GET` or `SET`. The application needs network access to both the Sentinels and the discovered Redis endpoints.
 
-Một command đang chạy ở thời điểm chuyển vai trò vẫn có thể lỗi hoặc có kết quả chưa biết. Tự tìm primary mới không biến failover thành một khoảng thời gian hoàn toàn không có lỗi ứng dụng.
+Basic discovery tries known Sentinels, queries `SENTINEL get-master-addr-by-name`, receives the address, and verifies/connects to the appropriate data node. A Sentinel-aware client must repeat discovery when recovering connectivity or roles. This mechanism is described in the [Sentinel client specification](https://redis.io/docs/latest/develop/reference/sentinel-clients/).
 
-## 3. Ví dụ Lettuce kết nối qua Sentinel
+`orders-main` is the configuration name monitored by Sentinel, not an arbitrary hostname. Misspelling the name can leave Sentinel operating normally while failing to return a primary to the application.
 
-Ví dụ Java dưới đây dùng API Lettuce và các hostname minh họa của môi trường thử nghiệm. Cần dependency `io.lettuce:lettuce-core` tương thích JDK/framework.
+### 2.1. Multiple Sentinels Improve Discovery Availability
+
+Configuring multiple addresses lets the client keep trying when one Sentinel is unreachable. This differs from Sentinel's quorum and election requirements on the failover control plane.
+
+For example, three Sentinels are commonly placed in separate failure domains. Quorum determines when enough Sentinels agree the primary is down; authority to execute failover also involves a Sentinel majority for leader election. Do not assume "the client can still reach one Sentinel" means the Sentinel group necessarily qualifies to switch primaries. See [High availability with Redis Sentinel](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/).
+
+### 2.2. After Failover, Old Connections Must Be Replaced
+
+A transition can unfold like this:
+
+```text
+Redis A is primary
+    ↓ A becomes unavailable per detection mechanism
+Sentinel coordinates promoting Redis B to primary
+    ↓
+Client receives errors/notifications or needs to reconnect
+    ↓
+Client re-queries topology and connects to B
+```
+
+Details of event reception, role verification, and pool/connection replacement depend on the client, connection provider type, and version. Do not write a one-time Sentinel query at startup and keep that IP for the rest of the application's lifetime; doing so turns discovery into static configuration.
+
+A command already in flight during a role switch can still fail or have an unknown outcome. Automatically finding the new primary does not turn failover into a period completely free of application errors.
+
+## 3. Lettuce Example Connecting via Sentinel
+
+The Java example below uses Lettuce APIs and illustrative test-environment hostnames. It requires an `io.lettuce:lettuce-core` dependency compatible with your JDK/framework.
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -91,17 +91,17 @@ try (StatefulRedisConnection<String, String> connection = client.connect()) {
 }
 ```
 
-Đặt các câu lệnh trong một phương thức thích hợp. Trong dịch vụ chạy lâu, tạo client theo vòng đời ứng dụng và tái sử dụng kết nối; không mở/đóng client cho từng request.
+Place these statements inside an appropriate method. In a long-running service, create the client for the application lifecycle and reuse connections; do not open/close clients per request.
 
-URI ở đây mang thông tin Sentinel nên client có thể tìm primary. Việc kết nối trực tiếp tới một Sentinel để chạy các lệnh quản trị Sentinel là một loại kết nối khác với kết nối dữ liệu được khám phá từ Sentinel.
+The URI here carries Sentinel information so the client can locate the primary. Connecting directly to a Sentinel to run Sentinel admin commands is a different kind of connection from the data connection discovered via Sentinel.
 
-Nếu cần đọc từ replica và nhận topology primary/replica theo provider của Lettuce, có API `MasterReplica` với cấu hình `ReadFrom`. Không tự cho rằng connection đơn giản ở trên đã phân phối đọc sang replica. Lettuce trình bày các mô hình riêng tại [High-Availability and Sharding](https://redis.github.io/lettuce/ha-sharding/).
+If you need replica reads and primary/replica topology per Lettuce's provider, there is the `MasterReplica` API with `ReadFrom` configuration. Do not assume the simple connection above already distributes reads to replicas. Lettuce documents these models separately at [High-Availability and Sharding](https://redis.github.io/lettuce/ha-sharding/).
 
-Các ví dụ địa chỉ không chứa cấu hình bảo mật đầy đủ. Khi triển khai, cấu hình riêng thông tin xác thực của Sentinel và node dữ liệu, TLS và kiểm tra chứng chỉ theo phiên bản client. Một bộ credentials đúng với Sentinel không tự được coi là đúng cho primary/replica.
+The example addresses do not include full security configuration. In deployment, separately configure Sentinel and data-node credentials, TLS, and certificate verification according to client version. Credentials valid for Sentinel are not automatically assumed valid for primaries/replicas.
 
-## 4. Ví dụ Jedis với Sentinel client hiện đại
+## 4. Jedis Example with the Modern Sentinel Client
 
-Jedis từ 7.2 có `RedisSentinelClient`; các dự án cũ có thể còn dùng `JedisSentinelPool`. Cần dùng API đúng với dependency đã chọn.
+Jedis from 7.2 onward has `RedisSentinelClient`; older projects may still use `JedisSentinelPool`. Use the API matching your selected dependency.
 
 ```java
 import redis.clients.jedis.HostAndPort;
@@ -125,48 +125,48 @@ try (RedisSentinelClient client = RedisSentinelClient.builder()
 }
 ```
 
-Client này quản lý cơ chế tìm primary và tài nguyên kết nối theo thiết kế của nó. Không lấy địa chỉ primary một lần rồi thay bằng một pooled client standalone cố định nếu vẫn muốn tự thích ứng với failover.
+This client manages primary discovery and connection resources according to its design. Do not fetch the primary address once and swap in a fixed standalone pooled client if you still want automatic adaptation to failover.
 
-Trong API hiện hành, `clientConfig()` cấu hình node dữ liệu và `sentinelClientConfig()` cấu hình Sentinel. Tài liệu cũng nêu `RedisSentinelClient` gửi lệnh tới primary, không cung cấp đọc replica trong lớp này. Xem [Jedis: kết nối Sentinel](https://redis.io/docs/latest/develop/clients/jedis/connect/).
+In the current API, `clientConfig()` configures data nodes and `sentinelClientConfig()` configures Sentinels. The docs also note `RedisSentinelClient` routes commands to the primary and does not provide replica reads in this class. See [Jedis: connect to Sentinel](https://redis.io/docs/latest/develop/clients/jedis/connect/).
 
-Chính sách pool, timeout kết nối, socket và chờ mượn phải được cấu hình theo deadline ứng dụng. Đoạn demo chỉ thể hiện discovery; không nên dùng thời gian chờ mặc định mà chưa đối chiếu yêu cầu vận hành.
+Pool policies, connection/socket timeouts, and borrow wait times must be configured to fit application deadlines. The demo snippet only shows discovery; do not use default wait times without checking operational requirements.
 
-## 5. Cluster: client giữ bản đồ slot để định tuyến
+## 5. Cluster: Clients Hold a Slot Map for Routing
 
-Redis Open Source Cluster phân phối khóa theo 16.384 hash slot. Mỗi slot thuộc một primary tại một thời điểm theo topology hiện tại; replica có thể được chuyển lên khi cơ chế failover của cụm cho phép.
+Redis Open Source Cluster distributes keys across 16,384 hash slots. Each slot belongs to one primary at a time per the current topology; replicas can be promoted when the cluster's failover mechanism permits.
 
 ```text
-Ứng dụng có slot map
-    ├── slot 0..5460      → primary A
-    ├── slot 5461..10922  → primary B
-    └── slot 10923..16383 → primary C
+Application holds slot map
+    ├── slots 0..5460     → primary A
+    ├── slots 5461..10922 → primary B
+    └── slots 10923..16383→ primary C
 ```
 
-Các khoảng trên chỉ minh họa, không phải cách phân chia bắt buộc. Client tính slot từ byte của key rồi chọn node theo bản đồ.
+These ranges are purely illustrative, not a mandatory split. The client computes the slot from the key's bytes and chooses the node from the map.
 
-Seed node là nơi bắt đầu lấy topology. Nó không nhất thiết là chủ sở hữu của mọi key và không phải một proxy để chuyển tất cả lệnh. Client cần truy cập được các node dữ liệu mà topology/redirect công bố, không chỉ một seed.
+Seed nodes are starting points for fetching topology. They are not necessarily the owners of every key, nor are they proxies forwarding all commands. The client needs network access to the data nodes announced by topology/redirects, not just one seed.
 
-`MOVED` và `ASK` là hai cơ chế giúp client xử lý khi hiểu biết hiện tại chưa khớp vị trí dữ liệu. Các quy tắc định tuyến và hash tag được nêu trong [đặc tả Redis Cluster](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/).
+`MOVED` and `ASK` are two mechanisms helping the client handle cases where its current view does not yet match data placement. Routing rules and hash tags are documented in the [Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/).
 
-### 5.1. `MOVED`: vị trí slot đã thay đổi
+### 5.1. `MOVED`: Slot Ownership Has Changed
 
-Một phản hồi có dạng:
+A response looks like:
 
 ```text
 MOVED <slot> <host>:<port>
 ```
 
-Client Cluster-aware có thể gửi lại tới node được chỉ định và cập nhật hiểu biết về slot/topology. Ứng dụng thường không cần tự bắt chuỗi lỗi rồi viết lại giao thức định tuyến.
+A Cluster-aware client can resend to the indicated node and update its slot/topology view. Applications generally should not catch raw error strings and re-implement routing protocol logic themselves.
 
-Nếu dùng client standalone trỏ vào một node của Cluster, một số key có thể trùng slot của node đó nên hoạt động, còn key khác nhận `MOVED`. Việc một lần `GET` thành công không chứng minh client đã được cấu hình đúng mô hình.
+If you point a standalone client at one Cluster node, some keys may happen to fall in that node's slots and work, while other keys get `MOVED`. One successful `GET` does not prove the client is configured for the right model.
 
-### 5.2. `ASK`: chuyển hướng tạm thời khi dịch chuyển dữ liệu
+### 5.2. `ASK`: Temporary Redirect During Data Migration
 
-Trong resharding, một lệnh có thể được yêu cầu gửi tạm tới node khác. Client cần dùng `ASKING` theo giao thức trên kết nối tới đích trước lệnh được chuyển, thay vì coi toàn bộ slot đã đổi chủ vĩnh viễn chỉ từ một phản hồi `ASK`.
+During resharding, a command may be asked to go temporarily to another node. The client must send `ASKING` per protocol on the target connection before the redirected command, rather than treating the entire slot as permanently moved from a single `ASK` response.
 
-Không nhầm hai phản hồi trên với timeout mạng. Với một redirect hợp lệ, server đang chỉ dẫn định tuyến; với timeout sau khi gửi lệnh ghi, ứng dụng có thể không biết lệnh đã được thực hiện hay chưa.
+Do not confuse these two responses with network timeouts. With a valid redirect, the server is giving routing instructions; with a timeout after sending a write command, the application may not know whether the command ran.
 
-## 6. Ví dụ Lettuce Cluster và refresh tường minh
+## 6. Lettuce Cluster Example and Explicit Refresh
 
 ```java
 import io.lettuce.core.RedisURI;
@@ -211,34 +211,34 @@ try (StatefulRedisClusterConnection<String, String> connection = client.connect(
 }
 ```
 
-Đây là ví dụ cú pháp cấu hình, không phải khuyến nghị các giá trị 2, 5 hoặc 30 giây cho mọi hệ thống. Cần điều chỉnh theo RTT, quy mô cụm, số instance, SLO và cách nhà cung cấp vận hành endpoint.
+This is a configuration syntax example, not a recommendation of 2, 5, or 30 seconds for every system. Tune based on RTT, cluster size, instance count, SLOs, and how your provider operates endpoints.
 
-`RedisClusterClient` giữ topology cho các connection thuộc client đó. Không tạo một client mới mỗi request chỉ để buộc tải lại topology; cách đó làm tăng discovery, socket và tài nguyên nền.
+`RedisClusterClient` maintains topology for connections belonging to that client. Do not create a new client on every request just to force reloading topology; doing so multiplies discovery, sockets, and background resources.
 
-Lettuce tự xử lý `MOVED`/`ASK`; refresh giúp giảm việc tiếp tục dùng bản đồ cũ. Hướng dẫn chính thức có tại [Lettuce production usage](https://redis.io/docs/latest/develop/clients/lettuce/produsage/).
+Lettuce handles `MOVED`/`ASK` automatically; refreshing helps minimize continued use of stale maps. Official guidance is at [Lettuce production usage](https://redis.io/docs/latest/develop/clients/lettuce/produsage/).
 
-### 6.1. Hai nguồn kích hoạt refresh
+### 6.1. Two Refresh Triggers
 
-| Kiểu | Khi nào chạy? | Giá trị |
+| Type | When Does It Run? | Value |
 | --- | --- | --- |
-| Periodic | Sau khoảng thời gian cấu hình | Có thể cập nhật ngay cả khi chưa có nhiều lệnh chạm vùng thay đổi |
-| Adaptive | Khi có sự kiện như redirect, reconnect kéo dài, node/slot chưa biết | Phản ứng theo dấu hiệu topology cũ |
+| Periodic | After a configured interval | Can update even without many commands hitting changed regions |
+| Adaptive | On events such as redirects, prolonged reconnects, unknown node/slot | Reacts to signs of stale topology |
 
-Adaptive trigger có giới hạn tần suất để nhiều lỗi không gây bão refresh. Periodic refresh cũng tạo tải; chu kỳ rất ngắn nhân với nhiều JVM và nhiều node có thể làm control plane bận hơn.
+Adaptive triggers have rate limits so multiple errors do not cause a refresh storm. Periodic refresh also generates load; very short intervals multiplied across many JVMs and nodes can keep the control plane busier.
 
-Đừng áp dụng một kết luận về default cho mọi phiên bản Lettuce. Ví dụ, mã nguồn hiện hành ghi nhận các thay đổi default adaptive trigger và timeout từ Lettuce 7.0. Vì vậy, đọc đúng version dependency và cấu hình tường minh khi đó là yêu cầu vận hành. Xem [ClusterTopologyRefreshOptions](https://github.com/redis/lettuce/blob/main/src/main/java/io/lettuce/core/cluster/ClusterTopologyRefreshOptions.java).
+Do not apply one conclusion about defaults to every Lettuce version. For instance, current source code records changes to default adaptive triggers and timeouts starting in Lettuce 7.0. Read your exact dependency version and configure explicitly when operationally required. See [ClusterTopologyRefreshOptions](https://github.com/redis/lettuce/blob/main/src/main/java/io/lettuce/core/cluster/ClusterTopologyRefreshOptions.java).
 
-### 6.2. Nguồn refresh và kết nối cũ
+### 6.2. Refresh Sources and Stale Connections
 
-Refresh có thể dùng seed hoặc các node được khám phá, tùy cấu hình. Dynamic refresh source không sửa được địa chỉ được công bố sai hoặc mạng không cho truy cập node mới.
+Refresh can use seeds or discovered nodes, depending on configuration. Dynamic refresh sources cannot fix misannounced addresses or networks that block access to new nodes.
 
-Kết nối tới node đã rời cụm cần được đóng theo cơ chế phù hợp, nếu không client có thể giữ tài nguyên hoặc reconnect tới node không còn phục vụ. Các tùy chọn nguồn refresh, trigger và stale connection được giải thích tại [Lettuce client options](https://github.com/redis/lettuce/blob/main/docs/advanced-usage/client-options.md).
+Connections to nodes that have left the cluster need to be closed via appropriate mechanisms, otherwise the client may hold resources or reconnect to a node no longer serving. Options for refresh sources, triggers, and stale connections are explained at [Lettuce client options](https://github.com/redis/lettuce/blob/main/docs/advanced-usage/client-options.md).
 
-Cần cân bằng khả năng tìm nguồn topology khi một seed chết với chi phí hỏi nhiều node. Không vô hiệu hóa kiểm tra node hoặc thay đổi quy tắc định tuyến chỉ để làm một lỗi mạng biến mất mà chưa hiểu endpoint triển khai.
+Balance the ability to find topology sources when a seed dies against the cost of querying many nodes. Do not disable node validation or alter routing rules just to make a network error disappear without understanding the deployment endpoints.
 
-## 7. Ví dụ Jedis Cluster
+## 7. Jedis Cluster Example
 
-Với API Jedis mới từ 7.2 trở lên:
+With the new Jedis API from 7.2 onward:
 
 ```java
 import redis.clients.jedis.HostAndPort;
@@ -259,17 +259,17 @@ try (RedisClusterClient client = RedisClusterClient.create(seeds)) {
 }
 ```
 
-Jedis cũ thường dùng `JedisCluster`; không trộn hai thế hệ API trong một cấu hình. Cluster client quản lý định tuyến và tài nguyên theo node. Chi tiết giới hạn redirect, timeout, refresh nền và pool cần đọc theo phiên bản, không sao chép tên tùy chọn của Lettuce sang Jedis.
+Older Jedis typically used `JedisCluster`; do not mix two API generations in one configuration. The Cluster client manages routing and per-node resources. Details of redirect limits, timeouts, background refresh, and pooling must be read for your exact version rather than copying Lettuce option names into Jedis.
 
-Một danh sách seed có nhiều node giúp tránh phụ thuộc duy nhất vào một node ở lúc bootstrap. Tuy nhiên, mọi seed cùng nằm sau một lỗi mạng hoặc cùng công bố địa chỉ không truy cập được vẫn làm discovery thất bại.
+A seed list with multiple nodes avoids relying on a single node at bootstrap. Still, if all seeds sit behind one network failure or announce unreachable addresses, discovery will still fail.
 
-Không giữ một kết nối thô tới node A rồi tự cho rằng nó luôn là đường ghi đúng cho mọi key sau khi reshard/failover. Các đường gọi native, pipeline, script và giao dịch cũng phải được đánh giá trong bối cảnh Cluster.
+Do not hold a raw connection to node A and assume it will always remain the right write path for every key after resharding/failover. Native calls, pipelines, scripts, and transactions must also be evaluated in the Cluster context.
 
-## 8. Hash tag và ràng buộc dữ liệu vẫn tồn tại sau discovery
+## 8. Hash Tags and Data Constraints Still Exist After Discovery
 
-Cluster client có thể định tuyến lệnh, nhưng không biến một thao tác nhiều slot thành giao dịch nguyên tử xuyên cụm.
+A Cluster client can route commands, yet it does not turn a multi-slot operation into a cross-cluster atomic transaction.
 
-Ví dụ:
+Example:
 
 ```text
 order:{o:731}:header
@@ -277,126 +277,126 @@ order:{o:731}:items
 order:{o:731}:state
 ```
 
-Các khóa cùng tag có thể phục vụ thao tác nhiều khóa trong phạm vi slot theo giao thức. Ngược lại, `order:731:header` và `inventory:sku-9` không được bảo đảm cùng slot chỉ vì cùng một ứng dụng sử dụng.
+Keys sharing a tag can serve multi-key operations within slot scope per protocol. Conversely, `order:731:header` and `inventory:sku-9` are not guaranteed to share a slot just because the same application uses them.
 
-Cần kiểm tra:
+Verify:
 
-- Script/Lua hoặc transaction dùng các key có cùng slot không?
-- Phiên bản client thực hiện một số lệnh nhiều key bằng một lệnh hay tách thành nhiều thao tác?
-- Lệnh trả lỗi chéo slot hay có thể đã thực hiện một phần ở những API hỗ trợ phân tán?
-- Có đang dùng database khác 0 từ cấu hình standalone cũ không?
+- Do Lua scripts or transactions use keys in the same slot?
+- Does your client version execute certain multi-key commands as one command or split them into multiple operations?
+- Does a command return a cross-slot error, or can it partially execute in APIs supporting scatter/gather?
+- Is a database other than 0 being carried over from an old standalone config?
 
-Redis Open Source Cluster chỉ hỗ trợ database 0 theo mô hình thông dụng của nó; không chuyển nguyên một thiết kế dựa vào nhiều logical database sang Cluster mà không xem lại namespace.
+Redis Open Source Cluster only supports database 0 in its standard model; do not migrate a design relying on multiple logical databases to Cluster without revisiting namespaces.
 
-Một logical Cluster connection có thể sử dụng nhiều kết nối vật lý. Khi tính giới hạn socket/pool, phải xét số node, kiểu đọc replica, số client trong JVM và tổng số instance ứng dụng.
+A logical Cluster connection may use multiple physical connections. When calculating socket/pool limits, factor in node count, replica read style, clients per JVM, and total application instances.
 
-## 9. Địa chỉ được công bố phải dùng được từ mạng của ứng dụng
+## 9. Announced Addresses Must Be Reachable from the Application's Network
 
-Lỗi phổ biến nhất sau discovery là “nối seed được nhưng không nối node được”. Seed hoặc Sentinel trả về địa chỉ mà Java process không thể truy cập:
+The most common failure after discovery is "can connect to seed, cannot connect to node." The seed or Sentinel returns an address the Java process cannot reach:
 
 ```text
-Java → public seed: thành công
-          ↓ topology trả 10.x.y.z:6379
-Java → địa chỉ nội bộ đó: timeout
+Java → public seed: succeeds
+          ↓ topology returns 10.x.y.z:6379
+Java → that internal address: times out
 ```
 
-Nguyên nhân có thể là NAT, container, port mapping, DNS, firewall, TLS hoặc cấu hình announce. Sửa điểm mạng/công bố địa chỉ hoặc cơ chế ánh xạ được môi trường hỗ trợ; tăng timeout không biến địa chỉ sai thành địa chỉ đúng.
+Causes can include NAT, containers, port mapping, DNS, firewalls, TLS, or announce configuration. Fix the network/announced address or an environment-supported mapping mechanism; increasing timeouts does not turn a wrong address into a reachable one.
 
-Cần kiểm tra từ đúng nơi ứng dụng chạy:
+Check from the exact place where the application runs:
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 | --- | --- |
-| DNS | Hostname được khám phá có phân giải được không? |
-| Kết nối | Node mới và port dữ liệu có truy cập được không? |
-| TLS | Chứng chỉ có phù hợp hostname endpoint không? |
-| Xác thực | Credentials/ACL có tồn tại trên mọi node cần truy cập không? |
-| Discovery | Lệnh cần lấy topology có được phép không? |
-| Định tuyến | Client có đúng loại Sentinel/Cluster theo endpoint không? |
+| DNS | Do discovered hostnames resolve? |
+| Connectivity | Are new nodes and data ports reachable? |
+| TLS | Do certificates match endpoint hostnames? |
+| Authentication | Do credentials/ACLs exist on every reachable node? |
+| Discovery | Are the commands needed to fetch topology permitted? |
+| Routing | Does the client type (Sentinel/Cluster) match the endpoint? |
 
-Phân biệt port client dùng với cluster bus dành cho liên lạc giữa node. Mở được cổng seed cho ứng dụng chưa chứng minh các kênh node–node của cụm đang khỏe, và ứng dụng không cần giả làm thành viên cluster bus.
+Distinguish client ports from the cluster bus used for inter-node communication. Having the seed port open for the application does not prove the cluster's node–node channels are healthy, and the application has no reason to pretend to be a cluster bus member.
 
-Với endpoint proxy/managed service, client có thể được yêu cầu dùng một điểm vào che topology, hoặc dùng Cluster protocol thật. Không suy mô hình từ chữ “cluster” trong tên sản phẩm; kiểm tra tài liệu endpoint cụ thể và chính sách hỗ trợ của nhà cung cấp.
+With proxy/managed-service endpoints, the client may be required to use a single entry point that hides topology, or use real Cluster protocol. Do not infer the model from the word "cluster" in a product name; check the specific endpoint documentation and provider support policy.
 
-## 10. Authentication và ACL có hai mặt: dữ liệu và discovery
+## 10. Authentication and ACLs Have Two Sides: Data and Discovery
 
-Một tài khoản chạy được `GET`/`SET` chưa chắc được phép gọi các lệnh discovery mà client sử dụng. Khi hạ quyền ACL, cần kiểm thử cả khởi động, refresh và failover, không chỉ một lệnh đọc thông thường.
+An account that can run `GET`/`SET` is not necessarily permitted to call the discovery commands the client uses. When tightening ACLs, test startup, refresh, and failover, not just a single regular read command.
 
-Với Sentinel, thường phải xem xét riêng:
+With Sentinel, three flows often require separate review:
 
-1. Ứng dụng xác thực với Sentinel để hỏi topology.
-2. Ứng dụng xác thực với node dữ liệu hiện tại và node có thể được promote.
-3. Sentinel tự xác thực với các Redis node để giám sát/điều phối theo cấu hình vận hành.
+1. The application authenticates to Sentinel to query topology.
+2. The application authenticates to the current data node and promotable nodes.
+3. Sentinel itself authenticates to Redis nodes for monitoring/coordination per operational config.
 
-Đó là các luồng cấu hình khác nhau. Đổi mật khẩu của một nơi mà bỏ sót nơi khác có thể chỉ lộ lỗi khi failover xảy ra.
+These are distinct configuration paths. Rotating a password in one place while missing another can surface errors only when failover happens.
 
-Không ghi secret, URI có mật khẩu hoặc nội dung thông điệp nhạy cảm vào log discovery. Có thể ghi endpoint, role, slot và mã lỗi sau khi che thông tin cần thiết. Cần có quyền chẩn đoán phù hợp để xác nhận topology mà không mở rộng quyền ghi dữ liệu tùy tiện.
+Do not log secrets, URIs containing passwords, or sensitive message bodies in discovery logs. You can log endpoints, roles, slots, and error codes after redacting sensitive details. Diagnostic permissions should allow verifying topology without unnecessarily granting broad data write privileges.
 
-## 11. Reconnect và refresh không đồng nghĩa retry nghiệp vụ an toàn
+## 11. Reconnect and Refresh Do Not Mean Safe Business Retries
 
-Giả sử ứng dụng gửi `INCR payment-attempts:{42}`:
+Suppose the application sends `INCR payment-attempts:{42}`:
 
 ```text
-Client gửi INCR
-Redis thực hiện tăng
-Kết nối mất trước khi response về
-Client tìm được primary mới
-Ứng dụng gửi lại INCR
+Client sends INCR
+Redis executes increment
+Connection drops before response returns
+Client discovers new primary
+Application resends INCR
 ```
 
-Discovery đã hoàn thành công việc của nó, nhưng ứng dụng vẫn phải giải quyết kết quả chưa biết. Lần gửi lại có thể tạo một tác dụng phụ nữa. Tương tự, một `XADD` hoặc một giao dịch có thể cần định danh nghiệp vụ và cơ chế chống lặp.
+Discovery did its job, yet the application still has to resolve the unknown outcome. Re-sending can create a second side effect. Similarly, an `XADD` or a transaction may require a business identifier and deduplication mechanism.
 
-Lettuce mô tả các quy tắc gửi/replay và các giới hạn khi mất kết nối trong [Command execution reliability](https://github.com/redis/lettuce/blob/main/docs/advanced-usage/command-execution-reliability.md). Với Jedis và framework, cũng phải kiểm tra số lần gửi lại ở từng lớp.
+Lettuce documents dispatch/replay rules and disconnect limits in [Command execution reliability](https://github.com/redis/lettuce/blob/main/docs/advanced-usage/command-execution-reliability.md). For Jedis and frameworks as well, check re-send behavior at each layer.
 
-Phân loại thao tác trước khi đặt retry:
+Classify operations before enabling retries:
 
-| Loại tình huống | Cách diễn giải |
+| Situation Type | Interpretation |
 | --- | --- |
-| Redirect `MOVED`/`ASK` hợp lệ | Vấn đề định tuyến theo giao thức Cluster |
-| Không nối được node trước khi gửi | Chưa lập được đường thực hiện tại node đó |
-| Mất response sau khi đã gửi | Có thể đã thực hiện, cần chính sách kết quả chưa biết |
-| Timeout khi chờ pool/queue | Thiếu tài nguyên phía client hoặc quá ngân sách chờ |
-| Lỗi dữ liệu/ACL/cross-slot | Không tự sửa chỉ bằng retry vô hạn |
+| Valid `MOVED`/`ASK` redirect | Routing issue per Cluster protocol |
+| Cannot connect to node before sending | Execution path to that node was not established |
+| Lost response after sending | May have executed; needs unknown-outcome policy |
+| Timeout waiting on pool/queue | Client-side resource shortage or wait budget exceeded |
+| Data/ACL/cross-slot error | Will not self-heal through infinite retries |
 
-Retry cần có giới hạn, backoff và deadline. Một sự cố topology diện rộng có thể khiến hàng nghìn JVM cùng reconnect/refresh/retry; hàng chờ không giới hạn sẽ làm sự cố Redis lan sang heap và thread của ứng dụng.
+Retries need limits, backoff, and deadlines. A widespread topology disruption can cause thousands of JVMs to reconnect/refresh/retry simultaneously; unbounded queues will spread a Redis incident into application heaps and threads.
 
-## 12. Phục hồi kết nối không bảo đảm không mất ghi
+## 12. Connection Recovery Does Not Guarantee Zero Lost Writes
 
-Sentinel và Cluster đều dựa trên mô hình replication có những cửa sổ dữ liệu chưa đồng bộ. Một ghi đã được primary phản hồi có thể chưa có trên replica được promote trong một số tình huống.
+Both Sentinel and Cluster rely on replication models that have windows of unsynchronized data. A write acknowledged by the primary may not yet exist on the promoted replica in certain scenarios.
 
-Tự phát hiện primary mới giải quyết câu hỏi “kết nối tới đâu tiếp”, không tự giải quyết câu hỏi “mọi ghi vừa được xác nhận còn tồn tại không”. Cần đánh giá persistence, replication, cơ chế xác nhận và khôi phục theo yêu cầu dữ liệu. Xem [Redis replication](https://redis.io/docs/latest/manual/replication/).
+Automatically finding the new primary answers "where to connect next," not "do all recently confirmed writes still exist." Evaluate persistence, replication, acknowledgment mechanisms, and recovery against data requirements. See [Redis replication](https://redis.io/docs/latest/manual/replication/).
 
-Tương tự, đọc replica có thể cung cấp dữ liệu cũ hơn. Sau một lần ghi, đọc qua đường replica không tự có read-your-writes. Thay đổi topology có thể làm lựa chọn replica và độ trễ replication khác đi; đây là một phần của hợp đồng nhất quán ứng dụng.
+Similarly, replica reads can return older data. After a write, reading via a replica path does not automatically guarantee read-your-writes. Topology changes can alter replica selection and replication lag; this is part of the application's consistency contract.
 
-Khi Redis giữ cache có thể tái tạo, chính sách phục hồi có thể ưu tiên sẵn sàng và rebuild. Khi Redis giữ công việc hoặc trạng thái cần độ tin cậy cao, phải có đường đối soát mạnh hơn. Không dùng cùng một lời hứa dữ liệu cho hai loại workload chỉ vì cùng client.
+When Redis holds rebuildable caches, recovery policy can prioritize availability and rebuilding. When Redis holds jobs or state requiring high reliability, stronger reconciliation paths are needed. Do not apply the same data promise to both workloads just because they use the same client.
 
-## 13. Ngân sách thời gian phục hồi
+## 13. Recovery Time Budget
 
-Thời gian ứng dụng nhận lại được kết quả tốt phụ thuộc nhiều thành phần:
+How long it takes the application to get good results again depends on multiple components:
 
 ```text
-phát hiện lỗi ở server/client
-    + bầu chọn/promote khi cần
-    + cập nhật hoặc hỏi lại topology
+server/client failure detection
+    + election/promotion when needed
+    + topology update or re-query
     + DNS/TCP/TLS/AUTH
-    + mượn/tạo kết nối và giải quyết công việc đang chờ
+    + borrow/create connection and resolve pending work
 ```
 
-Các phần có thể chồng lấn, nên đây là cách phân tích đường phục hồi chứ không phải công thức tổng cứng cho mọi sự cố.
+Phases can overlap, so this is a recovery-path breakdown rather than a rigid sum formula for every incident.
 
-Một chu kỳ periodic refresh 30 giây không có nghĩa failover luôn mất 30 giây. Adaptive event có thể làm client cập nhật sớm hơn; ngược lại, quorum, timeout, mạng hoặc node không đủ điều kiện có thể khiến lâu hơn nhiều.
+A 30-second periodic refresh interval does not mean failover always takes 30 seconds. Adaptive events can make the client update sooner; conversely, quorum, timeouts, networking, or ineligible nodes can make it take much longer.
 
-Nên định nghĩa các ngân sách riêng:
+Define separate budgets:
 
-- Timeout kết nối/discovery tới một endpoint.
-- Timeout command và thời gian chờ pool/queue.
-- Ngân sách tổng của request và số lần gửi lại.
-- SLO phục hồi của dịch vụ trong các kịch bản đã kiểm thử.
+- Connection/discovery timeout to an endpoint.
+- Command timeout and pool/queue wait time.
+- Total request budget and retry count.
+- Service recovery SLO across tested scenarios.
 
-Lệnh blocking cần timeout phù hợp với khoảng `BLOCK` hoặc thời gian chờ dự kiến. Không để một socket chờ vô hạn làm đường shutdown hoặc đường phục hồi treo không kiểm soát.
+Blocking commands need timeouts matching `BLOCK` intervals or expected wait times. Never let an infinite-wait socket stall shutdown or recovery paths uncontrollably.
 
-## 14. Chẩn đoán bằng bằng chứng từ cả server và JVM
+## 14. Diagnosing with Evidence from Both Server and JVM
 
-Một số lệnh đọc trong môi trường được phép chẩn đoán:
+Useful read commands in an authorized diagnostic environment:
 
 ```redis
 SENTINEL get-master-addr-by-name orders-main
@@ -408,49 +408,49 @@ CLUSTER SHARDS
 CLUSTER KEYSLOT order:{o:731}:header
 ```
 
-Các lệnh Sentinel gửi tới endpoint Sentinel; `ROLE`, `INFO replication` và các lệnh Cluster gửi tới Redis node phù hợp. `CLUSTER SHARDS` cần Redis 7.0 trở lên; với phiên bản khác dùng công cụ discovery tương thích. Một endpoint proxy có thể giới hạn tập lệnh chẩn đoán.
+Sentinel commands go to Sentinel endpoints; `ROLE`, `INFO replication`, and Cluster commands go to the appropriate Redis nodes. `CLUSTER SHARDS` requires Redis 7.0 or later; for other versions use compatible discovery tools. A proxy endpoint may restrict the diagnostic command set.
 
-| Hiện tượng | Hướng kiểm tra |
+| Symptom | Where to Check |
 | --- | --- |
-| Không tìm thấy primary theo tên | Sai master name, Sentinel chưa giám sát hoặc chưa truy cập đúng Sentinel |
-| Nối Sentinel được, nối Redis không được | Endpoint được trả về, routing, TLS và credentials dữ liệu |
-| Lỗi `READONLY` khi ghi sau thay đổi | Đang tới replica, role/map/pool chưa khớp; kiểm tra lại discovery |
-| `MOVED` lộ ra tới ứng dụng liên tục | Dùng sai client hoặc redirect/topology không được xử lý đúng |
-| `ASK` tăng khi reshard | Kiểm tra hoạt động chuyển slot, tần suất và thời gian kéo dài |
-| Refresh lặp nhưng không ổn định | Địa chỉ announce, node mới không truy cập được hoặc view chưa hội tụ |
-| `NOPERM` chỉ xuất hiện lúc failover | Quyền discovery, role và credentials trên node mới |
-| Pool tăng/chờ dài sau failover | Kết nối cũ, giới hạn pool, thời gian tạo kết nối và retry đồng loạt |
+| Primary not found by name | Wrong master name, Sentinel not monitoring it, or wrong Sentinel reached |
+| Connects to Sentinel, cannot reach Redis | Returned endpoint, routing, TLS, and data credentials |
+| `READONLY` error on writes after change | Hitting a replica; role/map/pool out of sync—recheck discovery |
+| `MOVED` surfaces repeatedly to application | Wrong client used or redirects/topology not handled properly |
+| `ASK` rises during resharding | Check slot migration activity, frequency, and duration |
+| Repeated unstable refreshes | Announced addresses, unreachable new node, or unconverged view |
+| `NOPERM` appears only during failover | Discovery permissions, roles, and credentials on the new node |
+| Pool growth/long waits after failover | Stale connections, pool limits, connection setup time, and retry storms |
 
-Ở JVM, quan sát thời gian discovery/refresh, kết nối theo node, reconnect, command timeout, pool wait, in-flight và tỷ lệ thành công theo endpoint. Đối chiếu với thời điểm server đổi role/slot; một dòng log “reconnected” chưa đủ chứng minh ứng dụng đã phục hồi nghiệp vụ.
+On the JVM side, observe discovery/refresh durations, per-node connections, reconnects, command timeouts, pool waits, in-flight counts, and per-endpoint success rates. Correlate with server role/slot change timestamps; a single "reconnected" log line does not prove the application has recovered business operations.
 
-## 15. Thực hành thay đổi topology có kiểm soát
+## 15. Practicing Controlled Topology Changes
 
-Thực hiện trong môi trường thử nghiệm với dữ liệu có thể tái tạo và các kịch bản đã chuẩn bị. Không cần tạo một vòng lặp ghi phá tải để kiểm tra discovery; một luồng kiểm tra có định danh và tốc độ giới hạn đủ giúp quan sát đường chuyển.
+Run in a test environment with reproducible data and prepared scenarios. You do not need a load-breaking write loop to test discovery; a rate-limited, identifiable test stream suffices to observe the transition path.
 
-| Kịch bản | Điều cần chứng minh |
+| Scenario | What Must Be Proven |
 | --- | --- |
-| Một Sentinel seed không truy cập được trước startup | Client còn tìm được nguồn discovery khác |
-| Sentinel promote replica thành primary | Client nối đúng primary mới mà không sửa IP trong ứng dụng |
-| Node cũ quay lại với vai trò replica | Không tiếp tục gửi ghi vào đường cũ |
-| Một Cluster seed không hoạt động | Bootstrap còn thành công qua seed khác |
-| Chuyển slot giữa hai primary | `MOVED`/`ASK` được xử lý và map hội tụ |
-| Promote replica của một shard | Lệnh cho slot tương ứng phục hồi theo ngân sách |
-| Node mới công bố địa chỉ không truy cập được | Có lỗi và số đo rõ, không chỉ retry vô hạn |
-| ACL không cho lệnh discovery | Khởi động/refresh thất bại có nguyên nhân cụ thể |
-| Mất response lệnh ghi | Cơ chế kết quả chưa biết/idempotency không làm tác dụng phụ trùng |
-| Shutdown trong lúc reconnect | Tài nguyên được dừng theo quyền sở hữu, không giữ JVM ngoài ý muốn |
+| One Sentinel seed unreachable before startup | Client still finds another discovery source |
+| Sentinel promotes replica to primary | Client connects to new primary without changing IPs in app |
+| Old node returns as replica | Writes are no longer sent to the old path |
+| One Cluster seed down | Bootstrap still succeeds via another seed |
+| Slot migration between two primaries | `MOVED`/`ASK` handled and map converges |
+| Replica promoted for a shard | Commands for those slots recover within budget |
+| New node announces unreachable address | Clear errors and metrics, not infinite silent retries |
+| ACL blocks discovery commands | Startup/refresh fails with a specific cause |
+| Lost write response | Unknown-outcome/idempotency handling avoids duplicate side effects |
+| Shutdown during reconnect | Resources stop according to ownership without holding the JVM unintentionally |
 
-Ghi lại mốc sự cố, mốc topology đổi, lần client nhận lỗi đầu, lần discovery/refresh thành công và lần nghiệp vụ thành công đầu tiên. Cũng kiểm tra dữ liệu sau sự cố: “đã nối lại” và “không mất công việc” là hai kết quả khác nhau.
+Record incident start time, topology change time, first client error, first successful discovery/refresh, and first successful business operation. Also check post-incident data: "reconnected" and "no lost work" are two different outcomes.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao kết nối tới Sentinel không giống kết nối tới Redis primary?
-2. Danh sách nhiều Sentinel của client khác quorum failover ở đâu?
-3. Seed node của Cluster có vai trò gì, và vì sao ứng dụng phải truy cập được node được khám phá?
-4. `MOVED` và `ASK` khác nhau thế nào khi cập nhật slot map?
-5. Vì sao không nên tạo lại `RedisClusterClient` cho từng request để cập nhật topology?
-6. Chu kỳ periodic refresh 30 giây có phải SLA phục hồi 30 giây không?
-7. Tại sao phát hiện primary mới không làm việc retry `INCR` sau timeout trở nên đúng một lần?
-8. Khi node mới chỉ lỗi `NOPERM`, cần kiểm tra những luồng credentials/ACL nào?
+1. Why is connecting to Sentinel not the same as connecting to the Redis primary?
+2. How does a client's list of multiple Sentinels differ from failover quorum?
+3. What is the role of Cluster seed nodes, and why must the application be able to reach discovered nodes?
+4. How do `MOVED` and `ASK` differ when updating the slot map?
+5. Why should you not recreate `RedisClusterClient` per request to refresh topology?
+6. Is a 30-second periodic refresh interval a 30-second recovery SLA?
+7. Why does discovering a new primary not make retrying `INCR` after a timeout execute exactly once?
+8. When a new node only fails with `NOPERM`, which credential/ACL flows should be checked?
 
-Một client biết topology cần cấu hình đúng mô hình, đủ nguồn khởi đầu, truy cập được endpoint được công bố và cập nhật vai trò/slot theo phiên bản thư viện. Khi kết hợp với deadline, giới hạn retry, quan sát và kiểm thử failover, khả năng tự discovery mới trở thành khả năng phục hồi có thể đánh giá được của ứng dụng.
+A topology-aware client requires configuring the right model, sufficient initial sources, reachable announced endpoints, and updating roles/slots according to the library version. Combined with deadlines, retry bounds, observability, and failover testing, auto-discovery becomes a measurable recovery capability for the application.

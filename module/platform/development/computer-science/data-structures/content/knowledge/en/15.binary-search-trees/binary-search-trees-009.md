@@ -1,18 +1,18 @@
-# Duyệt giữa để lấy các khóa theo thứ tự
+# Inorder Traversal to Retrieve Keys in Sorted Order
 
-**Cây tìm kiếm nhị phân** (*binary search tree – BST*) lưu khóa theo một quy tắc thứ tự: khóa nhỏ hơn một nút nằm trong cây con trái, khóa lớn hơn nằm trong cây con phải. Nhờ quy tắc này, phép **duyệt giữa** (*inorder traversal*) — trái, nút hiện tại, phải — tạo ra các khóa theo **thứ tự không giảm**. Đây là một cách lấy dữ liệu đã sắp xếp trực tiếp từ BST mà không cần gom toàn bộ khóa rồi gọi hàm sắp xếp.
+A **binary search tree (BST)** stores keys according to an ordering rule: keys smaller than a node lie in its left subtree, and keys greater lie in its right subtree. Thanks to this rule, **inorder traversal** — left, current node, right — produces keys in **non-decreasing order**. This is a direct way to extract sorted data from a BST without collecting all keys first and calling a sorting function.
 
-Bài thuộc chương **Cây tìm kiếm nhị phân** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Ta sẽ xác định bất biến thứ tự của BST, chứng minh vì sao inorder trả khóa có thứ tự, cài đặt bằng đệ quy và stack tường minh, xử lý khóa trùng, duyệt giảm dần, truy vấn một khoảng và phân tích chi phí theo chiều cao cây. Những nội dung này liên kết BST với **stack, mảng, danh sách, bảng băm và heap**: mỗi cấu trúc có lợi thế riêng, còn BST đặc biệt hữu ích khi vừa cần tìm theo khóa vừa cần duyệt theo thứ tự.
+This lesson belongs to the **Binary Search Trees** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. We will state the BST ordering invariant, prove why inorder yields sorted keys, implement traversal recursively and with an explicit stack, handle duplicate keys, traverse in descending order, query a range, and analyze cost in terms of tree height. These topics connect BSTs with **stacks, arrays, lists, hash tables, and heaps**: each structure has its own strengths, and a BST is especially useful when both key lookup and ordered traversal are needed.
 
-## 1. BST lưu khóa theo bất biến nào?
+## 1. Which Invariant Does a BST Use to Store Keys?
 
-Một **BST** là cây nhị phân có gốc, thỏa quy tắc thứ tự ở **toàn bộ cây con**, không chỉ giữa nút và hai con trực tiếp.
+A **BST** is a rooted binary tree that satisfies the ordering rule across **entire subtrees**, not only between a node and its two direct children.
 
-Với quy ước **không lưu khóa trùng thành nút riêng**, tại mỗi nút x:
+Under the convention of **not storing duplicate keys as separate nodes**, at every node x:
 
-- Mọi khóa trong cây con trái của x **nhỏ hơn** khóa x.
-- Mọi khóa trong cây con phải của x **lớn hơn** khóa x.
-- Hai cây con trái/phải cũng phải tự thỏa bất biến BST.
+- Every key in the left subtree of x is **smaller than** x's key.
+- Every key in the right subtree of x is **greater than** x's key.
+- Both left and right subtrees must also satisfy the BST invariant themselves.
 
 ~~~text
               8
@@ -24,30 +24,30 @@ Với quy ước **không lưu khóa trùng thành nút riêng**, tại mỗi n�
             4   7 13
 ~~~
 
-Ví dụ này là BST vì mọi khóa dưới nút 8 ở bên trái đều nhỏ hơn 8, còn bên phải đều lớn hơn 8. Dưới nút 3, khóa 1 nằm trái; 4, 6, 7 nằm trong cây con phải. Dưới nút 10, khóa 13 và 14 đều lớn hơn 10; 13 nằm trái 14.
+This example is a BST because every key under node 8 on the left is smaller than 8, while everything on the right is greater than 8. Under node 3, key 1 lies on the left; 4, 6, 7 lie in the right subtree. Under node 10, keys 13 and 14 are both greater than 10; 13 lies to the left of 14.
 
-**Điều kiện toàn cục rất quan trọng.** Chỉ kiểm tra khóa của con trái nhỏ hơn nút và khóa của con phải lớn hơn nút tại từng nút là chưa đủ; một hậu duệ sâu có thể nằm sai phía so với tổ tiên.
+**The global condition matters.** Checking only that the direct left child is smaller than the node and the direct right child is greater at each node is insufficient; a deep descendant can still lie on the wrong side of an ancestor.
 
-### Quy ước khóa trùng
+### Duplicate-Key Convention
 
-BST cần một quy ước nhất quán cho khóa bằng nhau. Bài này dùng cách **mỗi khóa phân biệt có một nút, số lần xuất hiện được lưu trong count**. Khi đó:
+A BST needs a consistent convention for equal keys. This lesson uses the approach where **each distinct key has one node, and its occurrence count is stored in `count`**. Then:
 
 \[
 \forall k\in left(x): k<x.key,\qquad
 \forall k\in right(x): k>x.key.
 \]
 
-Count là số nguyên dương và không ảnh hưởng đến vị trí nút trong cây. Cách khác là cho phép khóa bằng nhau đi về một phía, nhưng cần giữ đúng quy tắc đó trong insert, search, delete và validation; nếu không, kết quả inorder có thể khó kiểm soát.
+`count` is a positive integer and does not affect the node's position in the tree. An alternative is routing equal keys to one side, provided the rule is preserved across `insert`, `search`, `delete`, and `validation`; otherwise, inorder results can become hard to control.
 
-## 2. Duyệt giữa là trái – nút – phải
+## 2. Inorder Traversal Is Left – Node – Right
 
-**Inorder** xử lý một nút theo ba bước:
+**Inorder** processes a node in three steps:
 
-1. Duyệt hết cây con trái.
-2. Thăm nút hiện tại.
-3. Duyệt hết cây con phải.
+1. Traverse the entire left subtree.
+2. Visit the current node.
+3. Traverse the entire right subtree.
 
-Với BST ở trên:
+For the BST above:
 
 ~~~text
               8
@@ -62,45 +62,45 @@ Inorder:
 1 → 3 → 4 → 6 → 7 → 8 → 10 → 13 → 14
 ~~~
 
-Ta nhận được dãy **tăng dần** vì mọi khóa trong cây con trái nhỏ hơn khóa nút, còn mọi khóa trong cây con phải lớn hơn khóa nút.
+We obtain an **ascending** sequence because every key in the left subtree is smaller than the node's key, and every key in the right subtree is greater than the node's key.
 
-Ba thứ tự duyệt thường gặp:
+Three common traversal orders:
 
-| Kiểu duyệt | Quy tắc | Với cây ví dụ |
+| Traversal type | Rule | On the example tree |
 | --- | --- | --- |
-| **Preorder** | Nút → trái → phải | 8, 3, 1, 6, 4, 7, 10, 14, 13 |
-| **Inorder** | Trái → nút → phải | **1, 3, 4, 6, 7, 8, 10, 13, 14** |
-| **Postorder** | Trái → phải → nút | 1, 4, 7, 6, 3, 13, 14, 10, 8 |
+| **Preorder** | Node → left → right | 8, 3, 1, 6, 4, 7, 10, 14, 13 |
+| **Inorder** | Left → node → right | **1, 3, 4, 6, 7, 8, 10, 13, 14** |
+| **Postorder** | Left → right → node | 1, 4, 7, 6, 3, 13, 14, 10, 8 |
 
-Preorder thường phù hợp khi cần xử lý nút trước các cây con; postorder phù hợp với phép tính từ con lên cha. **Inorder có ý nghĩa đặc biệt với BST** vì nó khai thác trực tiếp bất biến thứ tự để xuất khóa đã sắp xếp.
+Preorder is typically useful when processing a node before its subtrees; postorder fits bottom-up calculations from children to parent. **Inorder has special significance for BSTs** because it directly exploits the ordering invariant to emit sorted keys.
 
-## 3. Vì sao inorder của BST luôn có thứ tự?
+## 3. Why Is Inorder Traversal of a BST Always Sorted?
 
-Ta chứng minh bằng quy nạp theo số nút của cây.
+We prove this by induction on the number of nodes in the tree.
 
-**Cơ sở:** cây rỗng có dãy inorder rỗng; cây chỉ có một nút có dãy một phần tử. Cả hai đều có thứ tự không giảm.
+**Base case:** an empty tree has an empty inorder sequence; a single-node tree has a one-element sequence. Both are non-decreasing.
 
-**Bước quy nạp:** giả sử mọi BST nhỏ hơn đều có dãy inorder không giảm. Xét một nút x:
+**Inductive step:** assume every smaller BST has a non-decreasing inorder sequence. Consider a node x:
 
-- Theo giả thiết quy nạp, dãy inorder của cây con trái đã có thứ tự.
-- Mọi khóa bên trái đều **nhỏ hơn x.key**.
-- Nút x được đưa vào sau toàn bộ dãy trái.
-- Mọi khóa bên phải đều **lớn hơn x.key**.
-- Theo giả thiết quy nạp, dãy inorder bên phải cũng có thứ tự.
+- By the inductive hypothesis, the left subtree's inorder sequence is sorted.
+- Every key on the left is **smaller than `x.key`**.
+- Node x is emitted after the entire left sequence.
+- Every key on the right is **greater than `x.key`**.
+- By the inductive hypothesis, the right subtree's inorder sequence is also sorted.
 
-Ghép ba phần:
+Combining the three parts:
 
 \[
 inorder(x)=inorder(x.left)\;+\;[x.key]\;+\;inorder(x.right)
 \]
 
-Ta được một dãy tăng dần nghiêm ngặt nếu các khóa phân biệt. Nếu lưu số lần xuất hiện bằng count, việc lặp lại khóa tại vị trí nút tạo dãy **không giảm**.
+yields a strictly increasing sequence when keys are distinct. When storing occurrences via `count`, repeating the key at the node produces a **non-decreasing** sequence.
 
-**Kết luận:** thứ tự của kết quả không đến từ thuật toán tự sắp xếp, mà đến từ **bất biến BST**. Nếu cấu trúc không thỏa bất biến, inorder vẫn chạy được nhưng không có bảo đảm trả khóa đã sắp xếp.
+**Conclusion:** the sorted order of the output does not come from the traversal sorting keys, but from the **BST invariant**. If the structure violates the invariant, inorder still runs yet has no guarantee of returning sorted keys.
 
-## 4. Cài đặt BST nhỏ để quan sát kết quả
+## 4. Building a Small BST to Observe Results
 
-Ví dụ dưới đây lưu mỗi khóa phân biệt một lần và đếm số lần xuất hiện bằng count. Quy tắc so sánh giả định các khóa có **thứ tự toàn phần ổn định**; ví dụ số nguyên và chuỗi cùng kiểu đáp ứng giả định này.
+The example below stores each distinct key once and counts occurrences with `count`. The comparison rule assumes keys have a **stable total order**; integers and homogeneous strings satisfy this assumption.
 
 ~~~python
 class BSTNode:
@@ -128,7 +128,7 @@ def bst_insert(root, key):
                 return root
             current = current.right
         else:
-            # Hai khóa tương đương theo quan hệ thứ tự.
+            # Two keys are equivalent under the ordering relation.
             current.count += 1
             return root
 
@@ -143,23 +143,23 @@ def build_bst(values):
 root = build_bst([8, 3, 10, 1, 6, 14, 4, 7, 13])
 ~~~
 
-**Vì sao dùng hai phép so sánh nhỏ hơn?** Nếu cả key < current.key và current.key < key đều sai, theo hợp đồng thứ tự của ví dụ, hai khóa được xem là tương đương. Cách viết này dùng được với kiểu chỉ định nghĩa phép <; tuy nhiên kiểu khóa vẫn phải tuân theo quan hệ thứ tự nhất quán. Không nên đưa NaN hoặc khóa có so sánh không nhất quán vào BST nếu chưa chuẩn hóa.
+**Why use two less-than comparisons?** If both `key < current.key` and `current.key < key` are false, under this example's ordering contract the two keys are treated as equivalent. This works even for types that only define `<`; however, the key type must still obey a consistent ordering relation. Do not insert `NaN` or keys with inconsistent comparisons into a BST without normalizing them first.
 
-Ta có thể đếm cả số nút phân biệt lẫn tổng số lần xuất hiện:
+We can track both distinct node count and total occurrence count:
 
 ~~~python
 root = build_bst([8, 3, 10, 1, 6, 14, 4, 7, 13, 6, 6])
 
-# Có 9 khóa phân biệt, 11 lần xuất hiện.
+# 9 distinct keys, 11 occurrences.
 assert root.key == 8
 assert root.left.right.count == 3
 ~~~
 
-**Phân biệt count và số nút:** với cách biểu diễn này, một triệu lần xuất hiện của khóa 6 vẫn chỉ dùng **một nút** có count = 1.000.000. Khi xuất mọi lần xuất hiện, kết quả có một triệu phần tử; khi xuất các khóa phân biệt, chỉ xuất 6 một lần.
+**Distinguishing `count` and node count:** with this representation, one million occurrences of key 6 still use **one node** with `count = 1,000,000`. Emitting every occurrence produces one million items; emitting distinct keys emits 6 only once.
 
-## 5. Inorder đệ quy: cách viết trực tiếp nhất
+## 5. Recursive Inorder: The Most Direct Implementation
 
-Phiên bản đệ quy thể hiện chính xác định nghĩa:
+The recursive version expresses the definition verbatim:
 
 ~~~python
 def inorder_recursive(root):
@@ -183,17 +183,17 @@ assert inorder_recursive(root) == [
 assert inorder_recursive(None) == []
 ~~~
 
-Lệnh visit(node.left) hoàn tất trước khi ghi node.key; visit(node.right) chỉ chạy sau đó. Chính thứ tự ba lệnh này tạo ra **trái – nút – phải**.
+The call `visit(node.left)` finishes before recording `node.key`; `visit(node.right)` runs only afterward. That exact sequence of three statements produces **left – node – right**.
 
-**Giới hạn:** mỗi lời gọi giữ một khung trên call stack. Nếu BST lệch thành một dây dài d nút, độ sâu lời gọi có thể là O(d), khiến runtime có giới hạn đệ quy báo lỗi hoặc tràn stack. Khi cây sâu không được kiểm soát, phiên bản lặp giúp quản lý stack rõ ràng.
+**Limitation:** each call keeps a frame on the call stack. If a BST skews into a chain of d nodes, call depth can be O(d), causing runtimes with recursion limits to error or overflow the stack. When tree depth is uncontrolled, an iterative version manages the stack explicitly.
 
-## 6. Inorder không đệ quy bằng stack tường minh
+## 6. Non-Recursive Inorder Using an Explicit Stack
 
-Ta mô phỏng trạng thái quay về của đệ quy:
+We simulate the backtracking state of recursion:
 
-- current là nút đang đi xuống.
-- stack lưu các tổ tiên đang chờ được thăm.
-- Khi không còn nút trái để đi tiếp, pop tổ tiên gần nhất, thăm nó rồi chuyển sang cây con phải.
+- `current` is the node currently descending.
+- `stack` stores ancestors waiting to be visited.
+- When there is no left child left to descend into, pop the nearest ancestor, visit it, then switch to its right subtree.
 
 ~~~text
               8
@@ -204,18 +204,18 @@ Ta mô phỏng trạng thái quay về của đệ quy:
              / \   /
             4   7 13
 
-Đi xuống trái: push 8, 3, 1
+Descend left: push 8, 3, 1
 current = None
 
-Pop 1  -> thăm 1
-Pop 3  -> thăm 3, chuyển sang cây con phải là 6
-Đi xuống trái của 6: push 6, 4
-Pop 4  -> thăm 4
-Pop 6  -> thăm 6, chuyển sang 7
+Pop 1  -> visit 1
+Pop 3  -> visit 3, switch to right subtree 6
+Descend left of 6: push 6, 4
+Pop 4  -> visit 4
+Pop 6  -> visit 6, switch to 7
 ...
 ~~~
 
-### Mã Python
+### Python Code
 
 ~~~python
 def inorder_iterative(root):
@@ -224,16 +224,16 @@ def inorder_iterative(root):
     current = root
 
     while current is not None or stack:
-        # Ghi nhớ toàn bộ tổ tiên khi đi hết nhánh trái.
+        # Save all ancestors while walking down the left branch.
         while current is not None:
             stack.append(current)
             current = current.left
 
-        # Không còn trái: quay lại nút gần nhất.
+        # No left child left: return to the nearest ancestor.
         current = stack.pop()
         result.extend([current.key] * current.count)
 
-        # Sau khi thăm nút, xử lý cây con phải.
+        # After visiting the node, process its right subtree.
         current = current.right
 
     return result
@@ -246,34 +246,34 @@ assert inorder_iterative(root) == [
 assert inorder_iterative(None) == []
 ~~~
 
-**Điều kiện vòng ngoài phải là current khác None HOẶC stack chưa rỗng.** Khi current trở thành None, vẫn còn các tổ tiên trong stack cần pop và thăm. Nếu chỉ lặp khi current khác None, thuật toán dừng ngay khi vừa chạm đáy nhánh trái và bỏ qua phần còn lại.
+**The outer loop condition must be `current is not None or stack`.** When `current` becomes `None`, ancestors still remain in `stack` waiting to be popped and visited. Looping only while `current` is non-None would stop immediately upon hitting the bottom of the leftmost branch and skip everything else.
 
-## 7. Bất biến của stack trong inorder
+## 7. Stack Invariant in Inorder Traversal
 
-Trước mỗi lượt của vòng ngoài:
+Before each iteration of the outer loop:
 
-1. Mọi khóa đã thêm vào result đã được thăm đúng thứ tự inorder.
-2. Mỗi nút trong stack là một tổ tiên đã được đưa vào khi đi xuống nhánh trái, nhưng **chưa được thăm**.
-3. Đỉnh stack là tổ tiên gần nhất cần quay lại sau khi hoàn tất nhánh trái hiện tại.
-4. current là gốc của cây con tiếp theo cần đi sâu; nếu current là None, ta phải quay lại từ stack.
+1. All keys already appended to `result` have been visited in valid inorder order.
+2. Every node on `stack` is an ancestor pushed while descending a left branch that **has not yet been visited**.
+3. The top of `stack` is the nearest ancestor to return to once the current left branch finishes.
+4. `current` is the root of the next subtree to descend into; if `current` is `None`, we must pop from `stack`.
 
-Khi pop nút x, cây con trái của x đã hoàn tất. Vì vậy có thể thăm x an toàn. Sau đó chuyển sang x.right; toàn bộ cây con phải sẽ được xử lý trước khi quay lại tổ tiên xa hơn.
+When popping node x, x's left subtree is already complete. Thus it is safe to visit x. Afterward we move to `x.right`; the entire right subtree will be processed before returning to higher ancestors.
 
-### Mỗi nút được push và pop bao nhiêu lần?
+### How Many Times Is Each Node Pushed and Popped?
 
-Với một cây hợp lệ:
+For a valid tree:
 
-- Mỗi nút được push đúng **một lần** khi ta đi xuống nhánh trái.
-- Mỗi nút được pop đúng **một lần** để thăm.
-- Mỗi liên kết trái/phải được xét số lần hằng.
+- Each node is pushed **once** when descending down a left branch.
+- Each node is popped **once** to be visited.
+- Each left/right link is inspected a constant number of times.
 
-Do đó thời gian duyệt toàn cây là **O(d)** nếu d là số nút phân biệt. Nếu mỗi nút phát ra count lần, thời gian tạo toàn bộ kết quả còn phải tính tổng số lần xuất hiện **N = Σ count**.
+Hence, full tree traversal takes **O(d)** time where d is the number of distinct nodes. If each node emits `count` copies, generating the full output also accounts for total occurrences **N = Σ count**.
 
-Stack giữ một đường tổ tiên, nên bộ nhớ phụ là **O(h)** với h là chiều cao tính bằng số nút. Mảng result cần thêm O(N) nếu vật chất hóa tất cả lần xuất hiện.
+The stack holds a path of ancestors, so auxiliary space is **O(h)** where h is height measured in nodes. The `result` list takes an extra O(N) if all occurrences are materialized.
 
-## 8. Sinh khóa lười bằng generator
+## 8. Lazy Key Generation with a Generator
 
-Không phải lúc nào cũng cần tạo một list chứa mọi khóa. Nếu chỉ muốn đọc tuần tự, ta có thể yield từng khóa:
+We do not always need to build a list of all keys. To read sequentially, we can yield keys one at a time:
 
 ~~~python
 def iter_inorder(root):
@@ -297,22 +297,22 @@ assert list(iter_inorder(root)) == [
 ]
 ~~~
 
-Generator có một số lợi ích:
+Generators offer several advantages:
 
-- Không cấp phát trước mảng O(N) chứa tất cả kết quả.
-- Có thể dừng ngay khi đã đọc đủ số khóa cần thiết.
-- Có thể nối trực tiếp với bộ lọc, ghi file, xử lý luồng hoặc phép tổng hợp.
+- Do not pre-allocate an O(N) array containing every result.
+- Can stop immediately once enough keys have been read.
+- Can feed directly into filters, file writers, streams, or aggregations.
 
-Với một lượt duyệt đầy đủ, thời gian vẫn O(d + N) nếu phát mỗi lần xuất hiện. Bộ nhớ stack phụ O(h); dữ liệu đầu ra có thể được xử lý từng phần thay vì giữ toàn bộ trong RAM.
+For a full pass, time remains O(d + N) when emitting every occurrence. Auxiliary stack space is O(h); output data can be processed incrementally instead of held entirely in RAM.
 
-**Lưu ý về thay đổi cây:** nếu cây bị chèn/xóa trong khi generator đang tạm dừng tại yield, kết quả có thể phản ánh trạng thái trộn giữa trước và sau thay đổi. Nếu cần iterator ổn định, quy định cây không được sửa trong thời gian duyệt hoặc dùng cơ chế version/snapshot.
+**Note on tree mutation:** if the tree is modified via insert/delete while the generator is paused at `yield`, results may reflect a mix of before and after states. If a stable iterator is required, prohibit mutations during traversal or use versioning/snapshots.
 
-## 9. Khóa trùng: xuất một lần hay lặp theo số đếm?
+## 9. Duplicate Keys: Emit Once or Repeat by Count?
 
-Với cây được cài đặt theo quy ước count, có hai nhu cầu khác nhau:
+For a tree implemented with the `count` convention, there are two distinct needs:
 
-- **Khóa phân biệt theo thứ tự:** mỗi nút chỉ xuất một lần.
-- **Mọi lần xuất hiện theo thứ tự:** mỗi khóa được lặp count lần.
+- **Distinct keys in order:** emit each node once.
+- **All occurrences in order:** repeat each key `count` times.
 
 ~~~python
 def iter_distinct_inorder(root):
@@ -333,13 +333,13 @@ assert list(iter_distinct_inorder(root)) == [2, 5, 8]
 assert list(iter_inorder(root)) == [2, 2, 5, 5, 5, 8]
 ~~~
 
-Nếu mỗi khóa trùng được lưu thành **nút riêng**, thứ tự inorder có thể vẫn không giảm, nhưng phải quy định khóa bằng nhau đi bên trái hay bên phải. Khi đó mọi thao tác insert/search/delete và validation phải cùng tuân theo quy ước; không được thay đổi chính sách giữa chừng.
+If duplicate keys are stored as **separate nodes**, inorder can still be non-decreasing, yet you must specify whether equal keys go left or right. Then all `insert`/`search`/`delete` and `validation` operations must follow that exact convention; never change the policy halfway through.
 
-**Không dùng set để loại trùng sau khi duyệt nếu cần giữ số lần xuất hiện.** Set sẽ làm mất bội số; nếu chỉ cần khóa phân biệt thì generator iter_distinct_inorder đã đáp ứng mà không cần cấp thêm set.
+**Do not use a `set` to deduplicate after traversal when occurrence counts matter.** A set destroys multiplicities; if only distinct keys are wanted, `iter_distinct_inorder` already handles it without allocating an extra set.
 
-## 10. Duyệt ngược: lấy khóa giảm dần
+## 10. Reverse Traversal: Retrieving Keys in Descending Order
 
-Đổi thứ tự hai cây con thành **phải – nút – trái** sẽ tạo khóa theo thứ tự **không tăng**. Đây thường được gọi là **reverse inorder**:
+Swapping the two subtrees to **right – node – left** yields keys in **non-increasing** order. This is commonly called **reverse inorder**:
 
 ~~~python
 def iter_reverse_inorder(root):
@@ -363,17 +363,17 @@ assert list(iter_reverse_inorder(root)) == [
 ]
 ~~~
 
-Không cần sắp xếp lại kết quả tăng dần bằng reverse. Cấu trúc BST cho phép duyệt trực tiếp theo chiều ngược. Với generator, ta có thể lấy **k khóa lớn nhất** bằng cách đọc k phần tử đầu của reverse inorder.
+There is no need to sort or reverse an ascending result. The BST structure allows direct reverse traversal. With a generator, you can retrieve the **k largest keys** by reading the first k elements from reverse inorder.
 
-## 11. Truy vấn một khoảng khóa bằng inorder có cắt tỉa
+## 11. Querying a Key Range Using Pruned Inorder
 
-Giả sử cần lấy các khóa trong đoạn đóng **[low, high]**. Duyệt toàn bộ BST rồi lọc vẫn đúng, nhưng có thể đi vào nhiều nhánh không liên quan.
+Suppose we need keys in the closed interval **[low, high]**. Traversing the entire BST and filtering works, yet visits many irrelevant branches.
 
-Nhờ bất biến BST:
+Thanks to the BST invariant:
 
-- Nếu node.key < low, toàn bộ cây con trái còn nhỏ hơn node, nên chắc chắn **không thuộc khoảng**. Bỏ qua trái, đi sang phải.
-- Nếu node.key > high, toàn bộ cây con phải còn lớn hơn node, nên **không thuộc khoảng**. Sau khi đã xử lý xong trái và gặp node này theo inorder, có thể kết thúc.
-- Nếu low <= node.key <= high, phát khóa rồi tiếp tục cây con phải; các khóa tiếp theo vẫn theo thứ tự.
+- If `node.key < low`, the entire left subtree is even smaller than `node`, so it is guaranteed **outside the range**. Skip left, go right.
+- If `node.key > high`, the entire right subtree is even greater than `node`, so it is **outside the range**. Once left has been processed and this node is reached in inorder, we can terminate.
+- If `low <= node.key <= high`, emit the key and continue to the right subtree; subsequent keys remain ordered.
 
 ~~~python
 def iter_range(root, low, high):
@@ -386,7 +386,7 @@ def iter_range(root, low, high):
     while current is not None or stack:
         while current is not None:
             if current.key < low:
-                # Trái của current chắc chắn nhỏ hơn low.
+                # Everything left of current is guaranteed smaller than low.
                 current = current.right
             else:
                 stack.append(current)
@@ -397,7 +397,7 @@ def iter_range(root, low, high):
 
         current = stack.pop()
         if high < current.key:
-            # Inorder đã tới khóa lớn hơn high; phần sau càng lớn.
+            # Inorder has reached a key past high; later keys are even larger.
             break
 
         for _ in range(current.count):
@@ -411,18 +411,18 @@ assert list(iter_range(root, 11, 12)) == []
 assert list(iter_range(root, 9, 3)) == []
 ~~~
 
-Với h là chiều cao, và q là số **nút khóa phân biệt** nằm trong khoảng, cách cắt tỉa thường tốn **O(h + q)** thời gian; nếu phát mọi bản sao thì cộng thêm số lần xuất ra. Bộ nhớ stack O(h). Trong cây lệch, h có thể là O(d), nên truy vấn khoảng xấu nhất vẫn O(d + q).
+With height h and q **distinct-key nodes** inside the range, the pruned traversal typically takes **O(h + q)** time; if all copies are emitted, add the number of emitted copies. Stack space is O(h). In a skewed tree, h can be O(d), so worst-case range query remains O(d + q).
 
-**Đây là lợi thế của BST so với heap:** heap hỗ trợ lấy phần tử ưu tiên nhất nhanh, nhưng không duy trì toàn bộ thứ tự khóa để cắt tỉa một khoảng theo cùng cách.
+**This is a key advantage of BSTs over heaps:** heaps extract the highest-priority item fast, yet do not maintain full key order to prune a range the same way.
 
-## 12. Lấy khóa nhỏ nhất, lớn nhất và phần tử thứ k
+## 12. Getting Minimum, Maximum, and k-th Element
 
-### Khóa nhỏ nhất/lớn nhất
+### Minimum/Maximum Keys
 
-Trong BST:
+In a BST:
 
-- **Nhỏ nhất** là nút ngoài cùng bên trái.
-- **Lớn nhất** là nút ngoài cùng bên phải.
+- **Minimum** is the leftmost node.
+- **Maximum** is the rightmost node.
 
 ~~~python
 def min_node(root):
@@ -448,29 +448,29 @@ assert min_node(root).key == 1
 assert max_node(root).key == 14
 ~~~
 
-Hai phép này đi theo một đường từ gốc xuống, có thời gian O(h), bộ nhớ phụ O(1).
+Both operations follow a single path from the root downward, taking O(h) time and O(1) auxiliary space.
 
-### Phần tử nhỏ thứ k
+### k-th Smallest Element
 
-Nếu count lưu số lần xuất hiện, cần nói rõ k tính theo **lần xuất hiện** hay theo **khóa phân biệt**. Phiên bản đơn giản có thể đọc k phần tử từ iterator:
+If `count` stores occurrence counts, specify whether k counts **occurrences** or **distinct keys**. A simple version reads k items from the iterator:
 
 ~~~python
 def kth_smallest(root, k):
     if k <= 0:
-        raise ValueError("k phải bắt đầu từ 1")
+        raise ValueError("k must start from 1")
     for index, key in enumerate(iter_inorder(root), start=1):
         if index == k:
             return key
-    raise IndexError("k vượt quá tổng số lần xuất hiện")
+    raise IndexError("k exceeds total number of occurrences")
 
 
 def kth_distinct_smallest(root, k):
     if k <= 0:
-        raise ValueError("k phải bắt đầu từ 1")
+        raise ValueError("k must start from 1")
     for index, key in enumerate(iter_distinct_inorder(root), start=1):
         if index == k:
             return key
-    raise IndexError("k vượt quá số khóa phân biệt")
+    raise IndexError("k exceeds number of distinct keys")
 
 
 root = build_bst([5, 2, 8, 5, 5, 2])
@@ -479,20 +479,20 @@ assert kth_smallest(root, 4) == 5
 assert kth_distinct_smallest(root, 3) == 8
 ~~~
 
-Chi phí là **O(h + k)** trong mô hình duyệt lười, vì cần đi đến phần tử thứ k; nếu k lớn, có thể gần O(d + N). Nếu truy vấn k-th xuất hiện thường xuyên, có thể **bổ sung subtree_size** vào mỗi nút và cập nhật nó sau insert/delete/rotation. Khi đó so k với kích thước cây con trái giúp đi xuống một đường, đạt O(h), nhưng đổi lại mọi phép biến đổi phải bảo trì metadata chính xác.
+Cost is **O(h + k)** in the lazy traversal model, since we must walk up to the k-th item; if k is large, this approaches O(d + N). If k-th queries are frequent, you can **augment each node with `subtree_size`** and update it on insert/delete/rotation. Comparing k against the left subtree size then lets you descend a single path in O(h), at the expense of maintaining that metadata on every mutation.
 
-## 13. Inorder như một luồng khóa đã sắp xếp
+## 13. Inorder as a Sorted Key Stream
 
-Vì inorder trả khóa không giảm, BST có thể đóng vai trò như một **nguồn dữ liệu đã sắp xếp**:
+Because inorder produces non-decreasing keys, a BST can act as a **sorted data source**:
 
-- Ghi tuần tự khóa ra file hoặc stream.
-- Tạo danh sách tăng dần mà không gọi sort.
-- Tìm phần tử thứ k bằng cách đọc k mục đầu.
-- Tìm các khóa trong khoảng bằng cắt tỉa.
-- So sánh hai BST bằng cách duyệt hai iterator song song.
-- Hợp nhất hai nguồn khóa đã sắp xếp bằng kỹ thuật hai con trỏ.
+- Stream keys sequentially to a file or network stream.
+- Produce an ascending list without calling sort.
+- Find the k-th element by reading the first k items.
+- Find keys in a range via pruning.
+- Compare two BSTs by advancing two iterators in lockstep.
+- Merge two sorted key streams using the two-pointer technique.
 
-### So sánh hai BST có cùng tập khóa và số lần xuất hiện
+### Comparing Two BSTs for Identical Key Multisets
 
 ~~~python
 def same_multiset_bst(a, b):
@@ -517,37 +517,37 @@ assert same_multiset_bst(first, second)
 assert not same_multiset_bst(first, third)
 ~~~
 
-Hai BST có hình dạng khác nhau nhưng cùng dãy inorder thì có cùng **multiset khóa** theo thứ tự. Không cần chuyển cả hai thành list; mỗi iterator chỉ cần stack O(h) và có thể dừng ngay khi gặp khác biệt.
+Two BSTs with different shapes yet identical inorder sequences hold the same **key multiset** in order. There is no need to convert either to a list; each iterator only needs an O(h) stack and can stop as soon as a mismatch appears.
 
-### Hợp nhất hai luồng tăng dần
+### Merging Two Ascending Streams
 
-Nếu có hai BST A và B, có thể lấy kết quả tăng dần từ cả hai rồi dùng hai con trỏ để tạo dãy hợp nhất trong **O(nA + nB)** thời gian. Đây là cùng kỹ thuật merge trong merge sort, nhưng nguồn dữ liệu là hai iterator inorder thay vì hai mảng đã có sẵn.
+Given two BSTs A and B, we can pull ascending results from both and merge them with two pointers in **O(nA + nB)** time. This is the exact merge step from merge sort, using two inorder iterators as sources instead of pre-existing arrays.
 
-Nếu chỉ cần xử lý một lần, không nhất thiết phải lưu cả hai mảng O(nA+nB); có thể đọc lười và phát kết quả từng phần tử.
+If processing in a single pass, there is no need to store both O(nA+nB) arrays; you can read lazily and emit elements one by one.
 
-## 14. Phân tích độ phức tạp theo số nút và chiều cao
+## 14. Complexity Analysis by Node Count and Height
 
-Đặt:
+Let:
 
-- **d:** số khóa phân biệt, tương ứng số nút BST trong cách lưu count.
-- **N:** tổng số lần xuất hiện, \(N=\sum count\).
-- **h:** chiều cao tính theo số nút.
+- **d:** number of distinct keys, matching BST node count under the `count` approach.
+- **N:** total number of occurrences, \(N=\sum count\).
+- **h:** height measured in nodes.
 
-| Công việc | Thời gian | Bộ nhớ phụ |
+| Task | Time | Auxiliary space |
 | --- | --- | --- |
-| Inorder chỉ các nút phân biệt | O(d) | O(h) stack |
-| Inorder phát mọi lần xuất hiện | O(d + N) | O(h) stack, không tính đầu ra |
-| Inorder tạo list mọi lần xuất hiện | O(d + N) | O(h + N) |
-| Reverse inorder | O(d + N) nếu phát mọi bản sao | O(h) |
+| Inorder distinct nodes only | O(d) | O(h) stack |
+| Inorder emitting all occurrences | O(d + N) | O(h) stack, excluding output |
+| Inorder building list of all occurrences | O(d + N) | O(h + N) |
+| Reverse inorder | O(d + N) if emitting all copies | O(h) |
 | Min/max | O(h) | O(1) |
-| Truy vấn khoảng, q khóa phân biệt khớp | Thường O(h + q), cộng số bản sao xuất | O(h) |
-| Tìm phần tử nhỏ thứ k bằng iterator | O(h + k) trong cách tính theo số lần pop/yield | O(h) |
+| Range query, q matching distinct keys | Typically O(h + q), plus emitted copies | O(h) |
+| Find k-th smallest via iterator | O(h + k) counting pops/yields | O(h) |
 
-**Tại sao không viết mọi truy vấn là O(log d)?** BST không tự động cân bằng. Với cây cân bằng, h = O(log d), nhưng với cây lệch, h = O(d). Bản thân inorder toàn cây luôn phải thăm mọi nút phân biệt, nên thời gian là O(d), không phải O(log d).
+**Why not write O(log d) for every query?** A BST does not self-balance automatically. For balanced trees, h = O(log d), yet for skewed trees, h = O(d). Full-tree inorder itself must always visit every distinct node, so its time is O(d), not O(log d).
 
-## 15. Hình dạng BST quyết định chi phí bộ nhớ stack
+## 15. BST Shape Determines Stack Memory Cost
 
-### Cây cân bằng tương đối
+### Reasonably Balanced Tree
 
 ~~~text
               8
@@ -559,9 +559,9 @@ Nếu chỉ cần xử lý một lần, không nhất thiết phải lưu cả h
       1  3 5 7 9 11 13 15
 ~~~
 
-Chiều cao h = O(log d). Khi đi sâu xuống nhánh trái, stack giữ tối đa một đường tổ tiên, nên bộ nhớ phụ của inorder là O(log d).
+Height h = O(log d). Descending the left branch keeps at most one ancestor path on the stack, so inorder auxiliary space is O(log d).
 
-### Cây lệch thành dây trái
+### Left-Skewed Chain Tree
 
 ~~~text
           5
@@ -575,9 +575,9 @@ Chiều cao h = O(log d). Khi đi sâu xuống nhánh trái, stack giữ tối �
   1
 ~~~
 
-Chiều cao h = d. Thuật toán phải push gần như toàn bộ đường trước khi có thể pop nút đầu tiên, nên stack có thể đạt O(d).
+Height h = d. The algorithm must push nearly the entire path before popping the first node, so the stack can reach O(d).
 
-### Cây lệch thành dây phải
+### Right-Skewed Chain Tree
 
 ~~~text
   1
@@ -591,61 +591,61 @@ Chiều cao h = d. Thuật toán phải push gần như toàn bộ đường tr�
           5
 ~~~
 
-Stack inorder có thể chỉ giữ một vài nút tại một thời điểm vì mỗi nút không có cây con trái; giới hạn tổng quát O(h) vẫn đúng. Thời gian duyệt vẫn O(d).
+The inorder stack may hold only a few nodes at a time because each node has no left subtree; the general O(h) bound still holds. Traversal time remains O(d).
 
-**Kết luận:** inorder không đệ quy tránh giới hạn call stack của ngôn ngữ, nhưng không biến một BST lệch thành cây cân bằng. Nếu cần hiệu năng ổn định cho search/insert/delete, hãy cân nhắc **AVL, Red–Black Tree** hoặc cấu trúc có bảo đảm chiều cao.
+**Conclusion:** non-recursive inorder avoids language call-stack limits, yet does not turn a skewed BST into a balanced tree. For stable search/insert/delete performance, consider **AVL, Red–Black Trees**, or structures with height guarantees.
 
-## 16. Quy tắc so sánh và dữ liệu khóa
+## 16. Comparison Rules and Key Data
 
-Inorder chỉ đảm bảo kết quả có thứ tự nếu mọi phép so sánh khóa nhất quán. Một BST cần một **quan hệ thứ tự toàn phần** hoặc hợp đồng so sánh đủ mạnh để xác định nhánh trái, nhánh phải và tương đương.
+Inorder guarantees sorted output only if all key comparisons are consistent. A BST needs a **total ordering relation** or a comparison contract strong enough to determine left branch, right branch, and equivalence.
 
-### Các khóa phải so sánh được với nhau
+### Keys Must Be Mutually Comparable
 
-Trong Python:
+In Python:
 
 ~~~python
 assert 3 < 8
 assert "apple" < "pear"
 ~~~
 
-Nhưng không nên trộn tùy ý số và chuỗi:
+However, do not arbitrarily mix numbers and strings:
 
 ~~~python
-# 3 < "apple"  # TypeError trong Python 3
+# 3 < "apple"  # TypeError in Python 3
 ~~~
 
-Nếu khóa là đối tượng, hãy cung cấp một quy tắc so sánh nhất quán, chẳng hạn so theo một trường ID duy nhất.
+If keys are objects, provide a consistent comparison rule, such as comparing by a unique ID field.
 
-### NaN và thứ tự không nhất quán
+### NaN and Inconsistent Ordering
 
-Giá trị float("nan") có các phép so sánh <, >, == không tuân theo thứ tự thông thường. Trong mã insert ở mục 4, hai phép < đều có thể sai và NaN bị coi nhầm như khóa tương đương. Vì thế **không đưa NaN vào BST theo ví dụ này** nếu chưa định nghĩa cách chuẩn hóa hoặc comparator xử lý NaN.
+The value `float("nan")` has `<`, `>`, and `==` comparisons that violate normal ordering. In the `insert` code of Section 4, both `<` checks evaluate to false and `NaN` is mistakenly treated as an equivalent key. Hence **do not insert `NaN` into a BST like this example** without defining normalization or a `NaN`-aware comparator.
 
-### Thay đổi khóa sau khi chèn
+### Mutating Keys After Insertion
 
-Nếu khóa là một đối tượng mutable và trường tham gia so sánh bị thay đổi sau khi chèn, nút có thể nằm sai nhánh. Inorder khi đó không còn đảm bảo kết quả đúng thứ tự. Cách an toàn:
+If a key is a mutable object and a field involved in comparisons changes after insertion, the node can end up in the wrong branch. Inorder then no longer guarantees sorted output. Safe practices:
 
-- Dùng khóa bất biến.
-- Hoặc xóa nút theo khóa cũ rồi chèn lại theo khóa mới.
-- Không sửa trực tiếp trường định danh của một nút đang thuộc BST.
+- Use immutable keys.
+- Or delete the node by the old key and reinsert it with the new key.
+- Never mutate the comparison field of a node while it belongs to a BST.
 
-## 17. Inorder và các cấu trúc dữ liệu khác
+## 17. Inorder vs. Other Data Structures
 
-| Cấu trúc | Lấy phần tử nhỏ nhất | Duyệt toàn bộ theo thứ tự | Điểm mạnh chính |
+| Structure | Minimum element | Full ordered traversal | Main strength |
 | --- | --- | --- | --- |
-| **BST thường** | O(h) | O(d), qua inorder | Đơn giản, hỗ trợ thứ tự nếu giữ invariant |
-| **BST tự cân bằng** | O(log d) | O(d) | Chiều cao được kiểm soát |
-| **Mảng đã sắp xếp** | O(1) ở đầu mảng | O(d) | Duyệt tuần tự nhanh, tìm kiếm nhị phân |
-| **Linked list đã sắp xếp** | O(1) nếu giữ head | O(d) | Chèn vị trí đã biết thuận tiện, tìm kiếm chậm |
-| **Hash map/set** | Không có min theo thứ tự chung | Không bảo đảm thứ tự khóa theo ngữ nghĩa | Tra cứu khóa kỳ vọng O(1) |
-| **Heap** | O(1) cho min-heap ở gốc | Không xuất toàn bộ theo thứ tự chỉ bằng duyệt | Lấy min/max ưu tiên nhanh |
+| **Plain BST** | O(h) | O(d), via inorder | Simple, supports order if invariant holds |
+| **Self-balancing BST** | O(log d) | O(d) | Controlled height |
+| **Sorted array** | O(1) at array start | O(d) | Fast sequential scan, binary search |
+| **Sorted linked list** | O(1) if head tracked | O(d) | Convenient insert at known position, slow search |
+| **Hash map/set** | No general ordered min | No semantic key order guaranteed | Expected O(1) key lookup |
+| **Heap** | O(1) for min-heap at root | Does not emit full sorted order by simple traversal | Fast priority min/max extraction |
 
-**Heap không thay thế BST khi cần duyệt mọi khóa tăng dần.** Pop liên tục từ min-heap có thể tạo dãy tăng, nhưng mỗi lần pop tốn O(log d), tổng O(d log d), và làm thay đổi heap. Inorder trên BST có thứ tự giữ nguyên cấu trúc và tốn O(d).
+**A heap does not replace a BST when all keys must be traversed in ascending order.** Repeatedly popping from a min-heap produces an ascending sequence, yet each pop costs O(log d) for O(d log d) total, and mutates the heap. Inorder on a BST preserves the structure and costs O(d).
 
-Ngược lại, BST thường không thay thế hash map khi chỉ cần tìm chính xác một khóa và không quan tâm thứ tự; hash map có thể có thao tác kỳ vọng O(1), còn BST phụ thuộc h.
+Conversely, a plain BST does not replace a hash map when only exact key lookup is needed without ordering; a hash map offers expected O(1) operations, whereas a BST depends on h.
 
-## 18. Duyệt tăng dần có làm thay đổi BST không?
+## 18. Does Ascending Traversal Mutate the BST?
 
-**Không.** Inorder chỉ đọc các liên kết và giá trị. Stack được tạo riêng cho lượt duyệt; khi kết thúc, cấu trúc cây không thay đổi.
+**No.** Inorder only reads links and values. The stack is allocated separately for the traversal pass; when finished, the tree structure is unchanged.
 
 ~~~python
 root = build_bst([8, 3, 10, 1, 6, 14, 4, 7, 13])
@@ -666,53 +666,53 @@ assert root.right is before["right"]
 assert root.left.key == before["left_key"]
 ~~~
 
-Điều này khác với phép biến đổi như mirror hoặc rotation: các phép đó thay đổi liên kết và có thể thay đổi bất biến BST nếu thực hiện sai. Một iterator inorder chỉ nên được xem là **đọc cấu trúc hiện tại**.
+This differs from mutating transforms like mirror or rotation: those alter links and can break the BST invariant if done carelessly. An inorder iterator should be viewed strictly as **reading the current structure**.
 
-### Nếu chèn/xóa trong lúc đang duyệt thì sao?
+### What If Insert/Delete Happens During Traversal?
 
-Một iterator dựa trên stack đã ghi nhớ một số tổ tiên. Nếu cấu trúc thay đổi trong khi nó đang hoạt động:
+A stack-based iterator caches certain ancestors. If the structure changes while it is active:
 
-- Nút mới có thể nằm ở một nhánh mà iterator đã đi qua.
-- Nút đang chờ có thể bị gỡ khỏi cây.
-- Một rotation có thể làm các liên kết mà iterator dựa vào thay đổi.
+- A newly inserted node may lie in a branch the iterator has already passed.
+- A pending node may be removed from the tree.
+- A rotation may alter the links the iterator relies on.
 
-Không nên giả định iterator tự động phản ánh một snapshot nhất quán. Hãy quy định **không sửa cây trong lúc duyệt**, khóa cấu trúc, dùng snapshot hoặc dùng iterator có kiểm tra version theo thiết kế.
+Do not assume an iterator automatically reflects a consistent snapshot. Specify **no tree mutations during traversal**, lock the structure, use snapshots, or use version-checked iterators by design.
 
-## 19. Kiểm thử kết quả inorder và lỗi thường gặp
+## 19. Testing Inorder Results and Common Mistakes
 
-### Kiểm thử với ví dụ và trường hợp biên
+### Testing Examples and Edge Cases
 
 ~~~python
-# Cây rỗng.
+# Empty tree.
 assert list(iter_inorder(None)) == []
 
-# Một nút.
+# Single node.
 single = BSTNode(42)
 assert list(iter_inorder(single)) == [42]
 
-# Chỉ có nhánh trái.
+# Left branch only.
 left_chain = build_bst([5, 4, 3, 2, 1])
 assert list(iter_inorder(left_chain)) == [1, 2, 3, 4, 5]
 
-# Chỉ có nhánh phải.
+# Right branch only.
 right_chain = build_bst([1, 2, 3, 4, 5])
 assert list(iter_inorder(right_chain)) == [1, 2, 3, 4, 5]
 
-# Khóa trùng được đếm trong một nút.
+# Duplicate keys counted in one node.
 duplicates = build_bst([5, 5, 2, 5, 8, 2])
 assert list(iter_inorder(duplicates)) == [2, 2, 5, 5, 5, 8]
 assert list(iter_distinct_inorder(duplicates)) == [2, 5, 8]
 ~~~
 
-### Kiểm tra thuộc tính không giảm
+### Checking the Non-Decreasing Property
 
-Với BST hợp lệ, dãy inorder phải thỏa:
+For a valid BST, the inorder sequence must satisfy:
 
 \[
 \forall i>0:\quad result[i-1]\le result[i].
 \]
 
-Có thể kiểm tra theo luồng, không cần giữ cả dãy:
+This can be checked in a streaming fashion without storing the full sequence:
 
 ~~~python
 def is_nondecreasing_inorder(root):
@@ -726,53 +726,53 @@ def is_nondecreasing_inorder(root):
     return True
 ~~~
 
-Phép kiểm tra này giúp phát hiện một số lỗi thứ tự, nhưng **không thay thế kiểm tra cấu trúc cây**. Nếu liên kết có chu trình, generator có thể không kết thúc; nếu có nút chia sẻ, một giá trị có thể được phát nhiều lần. Trước khi kiểm tra thứ tự trên dữ liệu không đáng tin cậy, cần xác minh nó là cây hữu hạn hoặc dùng duyệt đồ thị có visited phù hợp.
+This check catches certain ordering bugs, yet **does not replace structural tree validation**. If links form a cycle, the generator may never terminate; if a node is shared, a value may be emitted multiple times. Before checking ordering on untrusted data, verify it is a finite tree or use graph traversal with a `visited` set.
 
-### Bảng lỗi thường gặp
+### Common Mistakes Table
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Nghĩ inorder của mọi cây nhị phân đều tăng dần | Kết luận sai trên cây không phải BST | Kiểm tra bất biến BST |
-| Chỉ kiểm tra con trực tiếp | Bỏ sót hậu duệ nằm sai phía tổ tiên | Xét bất biến trên toàn cây con |
-| Thăm nút trước khi đi trái | Kết quả giống preorder hoặc sai thứ tự | Thực hiện trái → nút → phải |
-| Dừng vòng lặp khi current là None | Bỏ các tổ tiên đang chờ trong stack | Điều kiện current hoặc stack |
-| Push sai thứ tự khi đổi sang stack kiểu khác | Thay đổi thứ tự duyệt | Phân tích LIFO và thứ tự push/pop |
-| Quên count khi có khóa trùng | Mất số lần xuất hiện | Phân biệt khóa phân biệt và tổng multiplicity |
-| Dùng set để loại trùng | Mất bội số và có thể mất thứ tự | Dùng count hoặc generator distinct |
-| Giả định BST luôn cân bằng | Ước lượng sai O(h) thành O(log d) | Xét trường hợp h = d |
-| Gọi hàm sort sau inorder mà không cần | Tốn thêm thời gian/bộ nhớ | Dùng trực tiếp luồng inorder |
-| Sửa cây trong lúc generator chạy | Iterator có thể bỏ sót hoặc lặp nút | Dùng snapshot/khóa/version |
-| Dùng khóa không có thứ tự nhất quán | Nút đi sai nhánh, inorder không còn đúng | Chuẩn hóa comparator/khóa |
-| Dùng inorder để tìm khoảng nhưng duyệt mọi nhánh | Làm nhiều việc không cần thiết | Cắt tỉa theo low/high |
+| Thinking inorder of any binary tree is ascending | Wrong conclusions on non-BSTs | Verify BST invariant |
+| Checking only direct children | Misses descendants on the wrong side of an ancestor | Enforce invariant across entire subtrees |
+| Visiting node before going left | Produces preorder-like or unsorted output | Follow left → node → right |
+| Stopping loop when `current` is None | Skips ancestors waiting on the stack | Loop while `current` or `stack` |
+| Pushing in wrong order when changing stack style | Alters traversal order | Analyze LIFO and push/pop order |
+| Forgetting `count` with duplicate keys | Loses occurrence counts | Distinguish distinct keys from total multiplicity |
+| Using a `set` to deduplicate | Loses multiplicity and potentially order | Use `count` or a distinct generator |
+| Assuming BST is always balanced | Underestimates O(h) as O(log d) | Account for the h = d case |
+| Unnecessarily calling `sort` after inorder | Wastes time and memory | Use the inorder stream directly |
+| Mutating the tree while generator is running | Iterator may skip or repeat nodes | Use snapshot/lock/version |
+| Using keys without a consistent ordering | Nodes land in wrong branches, inorder breaks | Standardize comparator/keys |
+| Using inorder for a range by traversing all branches | Unnecessary work | Prune using `low`/`high` |
 
-## 20. Quy trình áp dụng và câu hỏi tự kiểm tra
+## 20. Application Workflow and Self-Check Questions
 
-Khi cần lấy khóa có thứ tự từ BST:
+When extracting ordered keys from a BST:
 
-1. **Xác minh cấu trúc:** dữ liệu thực sự là cây có gốc, không chu trình/chia sẻ nút ngoài ý muốn.
-2. **Xác minh bất biến BST:** khóa trái nhỏ hơn, khóa phải lớn hơn theo cùng một quy tắc so sánh toàn cục.
-3. **Chốt quy ước trùng khóa:** một nút kèm count, hay nhiều nút có quy tắc bằng nhau đi về một phía.
-4. **Chọn cách duyệt:** đệ quy cho cây nhỏ, stack tường minh cho cây sâu, generator khi muốn đọc lười.
-5. **Chọn chiều:** trái–nút–phải cho tăng dần; phải–nút–trái cho giảm dần.
-6. **Cắt tỉa nếu có khoảng:** bỏ cây con chắc chắn nằm ngoài [low, high].
-7. **Phân tích chi phí:** số nút d, số lần xuất hiện N, chiều cao h và bộ nhớ đầu ra.
-8. **Giữ ổn định khi duyệt:** không thay đổi liên kết trong lúc iterator đang hoạt động, trừ khi đã định nghĩa cơ chế snapshot/version.
+1. **Verify structure:** the data is genuinely a rooted tree, with no cycles or unintended shared nodes.
+2. **Verify BST invariant:** left keys smaller, right keys greater under one global comparison rule.
+3. **Lock down duplicate convention:** one node with `count`, or multiple nodes with a one-sided equality rule.
+4. **Choose traversal style:** recursive for small trees, explicit stack for deep trees, generator for lazy reading.
+5. **Choose direction:** left–node–right for ascending; right–node–left for descending.
+6. **Prune if bounded:** skip subtrees guaranteed outside `[low, high]`.
+7. **Analyze cost:** distinct nodes d, occurrences N, height h, and output memory.
+8. **Keep traversal stable:** do not mutate links while an iterator is active, unless snapshot/versioning is defined.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Bất biến BST khác gì so với việc chỉ yêu cầu khóa con trái nhỏ hơn nút và khóa con phải lớn hơn nút trực tiếp?
-2. Với cây ở mục 1, hãy viết kết quả preorder, inorder và postorder. Dãy nào tăng dần?
-3. Chứng minh bằng quy nạp rằng inorder của BST có khóa phân biệt trả khóa tăng dần.
-4. Vì sao inorder trên một cây nhị phân tùy ý không đảm bảo khóa có thứ tự?
-5. Trong thuật toán lặp, vai trò của current và stack là gì?
-6. Vì sao điều kiện vòng lặp phải là current khác None hoặc stack chưa rỗng?
-7. Với cây lệch có d nút, stack inorder có thể cần O(d) bộ nhớ không? Vì sao?
-8. Phân biệt iter_inorder và iter_distinct_inorder khi một nút có count > 1.
-9. Làm thế nào đổi inorder thành reverse inorder để lấy khóa giảm dần?
-10. Vì sao truy vấn [low, high] có thể bỏ cây con trái khi node.key < low?
-11. Muốn tìm phần tử nhỏ thứ k nhanh hơn khi có nhiều truy vấn, cần bổ sung metadata nào vào mỗi nút?
-12. Vì sao heap không cho phép duyệt toàn bộ khóa tăng dần chỉ bằng cách đi qua các liên kết?
-13. Điều gì có thể xảy ra nếu chèn/xóa hoặc rotation cây khi generator inorder đang tạm dừng?
-14. Vì sao cần phân biệt số khóa phân biệt d với tổng số lần xuất hiện N khi phân tích thời gian?
+1. How does the BST invariant differ from only requiring left child < node and right child > node directly?
+2. For the tree in Section 1, write the preorder, inorder, and postorder sequences. Which one is ascending?
+3. Prove by induction that inorder traversal of a BST with distinct keys returns keys in ascending order.
+4. Why does inorder on an arbitrary binary tree not guarantee sorted keys?
+5. In the iterative algorithm, what are the roles of `current` and `stack`?
+6. Why must the loop condition be `current` not None or `stack` non-empty?
+7. For a skewed tree with d nodes, can the inorder stack need O(d) memory? Why?
+8. Distinguish `iter_inorder` and `iter_distinct_inorder` when a node has `count > 1`.
+9. How do you change inorder into reverse inorder to retrieve descending keys?
+10. Why can a `[low, high]` range query skip the left subtree when `node.key < low`?
+11. To find the k-th smallest element faster across many queries, what metadata should be added to each node?
+12. Why does a heap not allow traversing all keys in ascending order merely by walking links?
+13. What can happen if an insert, delete, or tree rotation occurs while an inorder generator is paused?
+14. Why must distinct keys d be distinguished from total occurrences N when analyzing time complexity?
 
-**Ghi nhớ:** BST giữ khóa theo bất biến **mọi khóa bên trái nhỏ hơn nút, mọi khóa bên phải lớn hơn nút**. Vì thế **inorder (trái – nút – phải)** trả khóa theo thứ tự không giảm; **reverse inorder** trả theo thứ tự không tăng. Cài đặt stack tường minh duyệt mỗi nút một lần trong **O(d) thời gian và O(h) bộ nhớ phụ**; nếu xuất mọi bản sao thì cộng chi phí theo N. Kết quả có thứ tự chỉ đúng khi BST và quy tắc so sánh được giữ nhất quán — chính bất biến của cấu trúc, chứ không phải bản thân thao tác duyệt, tạo ra thứ tự đó.
+**Takeaway:** A BST maintains keys under the invariant **all left keys are smaller than the node, all right keys are greater**. Consequently, **inorder (left – node – right)** returns keys in non-decreasing order; **reverse inorder** returns them in non-increasing order. An explicit-stack implementation visits each node once in **O(d) time and O(h) auxiliary space**; emitting all copies adds cost proportional to N. Ordered output holds only when the BST and comparison rule are kept consistent — it is the structure's invariant, not the traversal itself, that creates the order.

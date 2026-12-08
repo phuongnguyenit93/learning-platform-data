@@ -1,57 +1,57 @@
-# Bộ adapter môi trường thật và môi trường mô phỏng phục vụ kiểm thử
+# Live and Simulated Environment Adapter Suites for Testing
 
-## 1. Tình huống: một ứng dụng, hai môi trường thực thi
+## 1. Scenario: One Application, Two Execution Environments
 
-Xét ứng dụng **đặt phòng**: khi người dùng xác nhận đặt phòng, hệ thống cần thực hiện hai thao tác bên ngoài logic nghiệp vụ:
+Consider a **booking** application: when a user confirms a booking, the system needs to perform two operations outside business logic:
 
-1. **Thu tiền** thông qua hệ thống thanh toán.
-2. **Gửi thông báo** xác nhận sau khi thu tiền thành công.
+1. **Capture payment** through a payment system.
+2. **Send a confirmation notification** after payment succeeds.
 
-Trong môi trường chạy thật (*production/live*), hai thao tác này có thể đi qua SDK hoặc API của nhà cung cấp. Trong môi trường mô phỏng (*simulation/test*), bài kiểm thử cần quan sát giao dịch và thông báo **mà không thật sự trừ tiền hay gửi email**.
+In the real (*production/live*) environment, these two operations may go through provider SDKs or APIs. In the simulated (*simulation/test*) environment, tests need to observe transactions and notifications **without actually charging money or sending emails**.
 
-Nếu lớp nghiệp vụ tự gọi SDK thật:
+If the business class calls real SDKs directly:
 
 ~~~java
 class BookingService {
     void confirmBooking(String bookingId, long amountCents, String email) {
-        // Mã minh họa sự phụ thuộc trực tiếp vào bên ngoài.
+        // Code illustrating direct dependency on external systems.
         String receiptId = paymentSdk.capture(bookingId, amountCents);
-        mailSdk.dispatch(email, "Xác nhận " + bookingId, receiptId);
+        mailSdk.dispatch(email, "Confirmation " + bookingId, receiptId);
     }
 }
 ~~~
 
-thì kiểm thử `BookingService` có thể phải kết nối dịch vụ bên ngoài, cần tài khoản và dữ liệu cấu hình thật, chạy chậm hoặc gây tác dụng phụ ngoài ý muốn. Nếu thêm các nhánh `if (testing)` vào từng điểm gọi SDK, mã nghiệp vụ lại phải biết nó đang chạy trong môi trường nào.
+then testing `BookingService` may require connecting to external services, needing real accounts and configuration data, running slowly, or causing unintended side effects. If `if (testing)` branches are added at every SDK call site, business code ends up having to know which environment it is running in.
 
-**Abstract Factory** là một mẫu thuộc nhóm **Creational Design Patterns** giúp giải quyết phần lựa chọn **cả một họ đối tượng liên quan**. Ở tình huống này, ta có thể định nghĩa hai họ adapter:
+**Abstract Factory** is a pattern in the **Creational Design Patterns** group that solves selecting **an entire family of related objects**. In this scenario, we can define two adapter families:
 
-- **Họ Live:** adapter thanh toán và adapter thông báo cùng kết nối các dịch vụ thật đã cấu hình.
-- **Họ Simulation:** adapter thanh toán và adapter thông báo cùng lưu vết thao tác trong bộ nhớ để kiểm thử.
+- **Live Family:** the payment adapter and notification adapter both connect to configured real services.
+- **Simulation Family:** the payment adapter and notification adapter both record operations in memory for testing.
 
-Client chỉ nhận **một factory** và sử dụng hai sản phẩm thông qua interface chung. Mục tiêu là chuyển đổi môi trường bằng việc cấp factory phù hợp, đồng thời bảo đảm bài kiểm thử không vô tình gọi một sản phẩm thật lẫn với sản phẩm mô phỏng.
+The client receives only **one factory** and uses both products through shared interfaces. The goal is to switch environments by supplying the appropriate factory, while ensuring tests never accidentally call a real product mixed with a simulated one.
 
-> Trong bài này, «môi trường thật» có nghĩa là adapter được nối với **client của nhà cung cấp bên ngoài**. Ví dụ Java tự chạy chỉ dùng họ Simulation; các adapter Live được định nghĩa để minh họa điểm tích hợp và cần được cấp client SDK/API thực khi triển khai sản phẩm.
+> In this lesson, "live environment" means adapters wired to **external provider clients**. The runnable Java example only uses the Simulation family; Live adapters are defined to illustrate the integration boundary and must be supplied real SDK/API clients when deployed in production.
 
-## 2. Xác định chính xác họ sản phẩm trong bài toán
+## 2. Identifying the Exact Product Families in the Problem
 
-Đây là trường hợp Abstract Factory vì client có **nhiều loại dependency bên ngoài** cùng cần chọn theo **một chế độ thực thi**.
+This is an Abstract Factory case because the client has **multiple types of external dependencies** that must be selected together based on **one execution mode**.
 
-| Vai trò sản phẩm | Họ Live | Họ Simulation |
+| Product Role | Live Family | Simulation Family |
 | --- | --- | --- |
-| Thu tiền | `LivePaymentAdapter` gọi client thanh toán | `FakePaymentAdapter` tạo mã biên nhận giả, ghi nhận lệnh |
-| Gửi thông báo | `LiveMessageAdapter` gọi client thông báo | `FakeMessageAdapter` lưu nội dung thông báo vào bộ nhớ |
-| Factory cung cấp họ | `LiveIntegrationFactory` | `SimulatedIntegrationFactory` |
-| Client sử dụng | `BookingService` | **Cùng** `BookingService` |
+| Payment capture | `LivePaymentAdapter` calls payment client | `FakePaymentAdapter` generates fake receipt ID, records command |
+| Notification sending | `LiveMessageAdapter` calls message client | `FakeMessageAdapter` stores notification content in memory |
+| Family-providing factory | `LiveIntegrationFactory` | `SimulatedIntegrationFactory` |
+| Consuming client | `BookingService` | **Same** `BookingService` |
 
-**Loại sản phẩm** là `PaymentPort` và `MessagePort`. Chúng có trách nhiệm riêng nên không phải cùng triển khai một interface.
+The **product types** are `PaymentPort` and `MessagePort`. They have distinct responsibilities and therefore do not implement the same interface.
 
-**Họ sản phẩm** là cặp các biến thể tương ứng với chế độ chạy. Với họ Simulation, cả thanh toán và thông báo đều được mô phỏng. Với họ Live, cả hai đều hướng tới những dịch vụ thực được cấp bởi cấu hình production.
+The **product families** are pairs of variants corresponding to the run mode. In the Simulation family, both payment and messaging are simulated. In the Live family, both target real services supplied by production configuration.
 
-Điều kiện phù hợp của Abstract Factory ở đây là **quy tắc phối hợp cấp môi trường**: đối với kiểm thử hoàn toàn cách ly, các adapter liên quan không được tạo tác dụng phụ thật; đối với môi trường thật, cả bộ adapter phải được cấu hình nhất quán theo hệ thống mà ứng dụng dự kiến sử dụng.
+The condition making Abstract Factory appropriate here is the **environment-level coordination rule**: for fully isolated testing, related adapters must not produce real side effects; for live environments, the entire adapter suite must be consistently configured for the system the application intends to use.
 
-### 2.1. Phân biệt hai tầng trừu tượng
+### 2.1. Distinguishing two layers of abstraction
 
-**Product interfaces** mô tả hành vi mà nghiệp vụ cần:
+**Product interfaces** describe the behavior the business logic needs:
 
 ~~~java
 interface PaymentPort {
@@ -67,7 +67,7 @@ interface MessagePort {
 }
 ~~~
 
-**Abstract Factory** mô tả cách yêu cầu tạo các sản phẩm đó:
+**Abstract Factory** describes how to request creation of those products:
 
 ~~~java
 interface IntegrationFactory {
@@ -76,26 +76,26 @@ interface IntegrationFactory {
 }
 ~~~
 
-`BookingService` không cần biết lớp thực thi là `LivePaymentAdapter` hay `FakePaymentAdapter`. Nó chỉ cần các hợp đồng `PaymentPort` và `MessagePort`.
+`BookingService` does not need to know whether the implementation class is `LivePaymentAdapter` or `FakePaymentAdapter`. It only needs the `PaymentPort` and `MessagePort` contracts.
 
-**Lưu ý:** interface `IntegrationFactory` không cần một phương thức `isTest()` để client tự phân nhánh. Nếu client dùng `if (factory.isTest())` để thay đổi nghiệp vụ, trách nhiệm lựa chọn môi trường đã bị đưa trở lại nơi cần tránh.
+**Note:** the `IntegrationFactory` interface does not need an `isTest()` method for the client to branch on. If the client uses `if (factory.isTest())` to alter business logic, environment-selection responsibility has leaked right back where it was supposed to be avoided.
 
-### 2.2. Adapter và Abstract Factory giải quyết hai vấn đề khác nhau
+### 2.2. Adapter and Abstract Factory solve two different problems
 
-Tên các lớp có chữ *Adapter* vì chúng **thích ứng API của hệ thống ngoài** về interface mà nghiệp vụ sử dụng:
+The class names include *Adapter* because they **adapt external system APIs** to the interfaces used by business logic:
 
-- SDK thanh toán có phương thức `provider.captureCharge(...)`; adapter trình bày nó dưới hợp đồng `PaymentPort.capture(...)`.
-- SDK gửi thư có API `provider.dispatch(...)`; adapter trình bày nó dưới hợp đồng `MessagePort.sendConfirmation(...)`.
+- The payment SDK has `provider.captureCharge(...)`; the adapter presents it under the `PaymentPort.capture(...)` contract.
+- The mail SDK has `provider.dispatch(...)`; the adapter presents it under the `MessagePort.sendConfirmation(...)` contract.
 
-Đây là vai trò của **Adapter pattern** (mẫu cấu trúc).
+That is the role of the **Adapter pattern** (a structural pattern).
 
-**Abstract Factory** không tự chuyển đổi API của SDK. Nó chịu trách nhiệm **tạo và cấp đúng bộ adapter** theo môi trường. Hai mẫu có thể phối hợp: *Adapter giúp các dependency có cùng hợp đồng, Abstract Factory giúp lựa chọn họ triển khai của các hợp đồng đó.*
+**Abstract Factory** does not translate SDK APIs itself. It is responsible for **creating and supplying the right suite of adapters** per environment. The two patterns collaborate: *Adapter gives dependencies uniform contracts; Abstract Factory selects the implementation family of those contracts.*
 
-## 3. Cấu trúc và hướng phụ thuộc
+## 3. Structure and Dependency Direction
 
 ~~~mermaid
 flowchart TB
-    Root["Composition root: chọn chế độ chạy"] --> Factory["IntegrationFactory"]
+    Root["Composition root: select execution mode"] --> Factory["IntegrationFactory"]
     Service["BookingService"] --> Factory
     Service --> Payment["PaymentPort"]
     Service --> Message["MessagePort"]
@@ -113,59 +113,59 @@ flowchart TB
     LM --> SDK2["Message Provider Client"]
 ~~~
 
-Trong cấu trúc này:
+In this structure:
 
-1. `BookingService` là **client** của Abstract Factory, hoặc có thể được khởi tạo bằng các sản phẩm do factory cấp.
-2. `PaymentPort` và `MessagePort` là **Abstract Products**.
-3. Các adapter `Live...` và `Fake...` là **Concrete Products**.
-4. Hai lớp `...IntegrationFactory` là **Concrete Factories**.
-5. **Composition root** quyết định dùng factory nào dựa trên cấu hình môi trường và chính sách cho phép.
+1. `BookingService` is the **client** of Abstract Factory, or can be initialized with the products supplied by the factory.
+2. `PaymentPort` and `MessagePort` are **Abstract Products**.
+3. The `Live...` and `Fake...` adapters are **Concrete Products**.
+4. The two `...IntegrationFactory` classes are **Concrete Factories**.
+5. The **Composition root** decides which factory to use based on environment configuration and allowlist policies.
 
-Quan hệ phụ thuộc hướng về các interface ổn định. Những chi tiết về SDK, URL, tài khoản bên ngoài hoặc fake phục vụ kiểm thử ở phía cài đặt.
+Dependencies point toward stable interfaces. Details about SDKs, URLs, external accounts, or test fakes stay on the implementation side.
 
-Một quy tắc thiết kế có ích là: **client không tự tạo adapter và không tự đọc tên môi trường**. Quyết định lựa chọn nên nằm ở nơi lắp ghép ứng dụng, trước khi logic nghiệp vụ bắt đầu thực thi.
+A useful design rule is: **the client does not instantiate adapters itself and does not read environment names itself**. The selection decision should live where the application is assembled, before business logic begins executing.
 
-## 4. Xác định hợp đồng chung trước khi hiện thực adapter
+## 4. Defining Shared Contracts Before Implementing Adapters
 
-Để thay thế được họ Live bằng Simulation, hai họ phải thống nhất các hành vi mà nghiệp vụ trông đợi.
+To substitute the Simulation family for Live, both families must agree on the behaviors expected by business logic.
 
-### 4.1. Hợp đồng PaymentPort
+### 4.1. The PaymentPort contract
 
-Trong ví dụ:
+In the example:
 
 ~~~java
 String receiptId = payment.capture(bookingId, amountCents);
 ~~~
 
-- `bookingId` định danh nghiệp vụ của lần đặt phòng.
-- `amountCents` là số tiền nguyên theo đơn vị nhỏ nhất của một đồng tiền minh họa, tránh sai số của `double`.
-- Khi thanh toán thành công, phương thức trả về **mã biên nhận không rỗng**.
-- Khi thất bại, phương thức báo lỗi; không trả về biên nhận «thành công» giả.
-- Hợp đồng của hệ thống thật còn cần làm rõ **idempotency**, timeout, xử lý mã lỗi, khả năng retry và đối soát.
+- `bookingId` is the business identifier of the booking.
+- `amountCents` is an integer amount in the smallest unit of an illustrative currency, avoiding `double` precision errors.
+- When payment succeeds, the method returns a **non-empty receipt ID**.
+- When payment fails, the method throws an error; it must not return a fake "success" receipt.
+- A real system's contract must also clarify **idempotency**, timeouts, error code handling, retryability, and reconciliation.
 
-Trong fake, mã biên nhận có thể có tiền tố `SIM-` để không nhầm với biên nhận thực, nhưng client **không được dựa vào tiền tố này để phân nhánh nghiệp vụ**. Client chỉ xem đây là một chuỗi biên nhận hợp lệ theo hợp đồng.
+In the fake, receipt IDs can carry a `SIM-` prefix to avoid confusion with real receipts, yet the client **must not branch business logic based on this prefix**. The client treats it simply as a valid receipt string under the contract.
 
-### 4.2. Hợp đồng MessagePort
+### 4.2. The MessagePort contract
 
 ~~~java
 message.sendConfirmation(email, bookingId, receiptId);
 ~~~
 
-Client gọi phương thức này **sau khi thu tiền thành công**. Trong môi trường thật, adapter chuyển yêu cầu thành thao tác gửi của nhà cung cấp; trong simulation, adapter chỉ **ghi nhận** yêu cầu gửi.
+The client invokes this method **after payment capture succeeds**. In the live environment, the adapter translates the request into a provider send operation; in simulation, the adapter simply **records** the send request.
 
-Cần thống nhất ý nghĩa «gửi thành công»: dịch vụ ngoài đã nhận yêu cầu, thư đã vào hàng đợi hay người nhận thực sự đã nhận? Ví dụ đơn giản chỉ mô hình hóa một lời gọi không ném lỗi. Ứng dụng production phải xác định trạng thái giao hàng và cơ chế retry riêng.
+"Sent successfully" must have an agreed meaning: did the external service accept the request, was the message queued, or did the recipient actually receive it? The simple example models only a call that does not throw. Production applications must define delivery states and separate retry mechanisms.
 
-### 4.3. Tính tương thích giữa hai loại sản phẩm
+### 4.3. Compatibility between the two product types
 
-Factory giúp nhóm hai adapter theo môi trường, nhưng điều đó **không tự bảo đảm một giao dịch phân tán hoàn tất nguyên tử**. Thu tiền có thể thành công trong khi gửi thông báo thất bại. Khi ấy, các chiến lược như retry có kiểm soát, outbox, bù trừ hoặc điều phối trạng thái cần được thiết kế ở tầng nghiệp vụ và hạ tầng.
+The factory groups two adapters by environment, yet that **does not automatically guarantee an atomic distributed transaction**. Payment capture can succeed while notification fails. In such cases, strategies like controlled retries, outbox, compensation, or state orchestration must be designed in the business and infrastructure layers.
 
-Vì vậy, không nên nhầm **tính nhất quán của họ sản phẩm** với **tính nguyên tử của quy trình giao dịch**. Abstract Factory giải quyết cách tạo adapter phù hợp; nó không thay thế xử lý lỗi của các hệ thống bên ngoài.
+Therefore, do not confuse **product family consistency** with **transaction workflow atomicity**. Abstract Factory solves how to create matching adapters; it does not replace error handling across external systems.
 
-## 5. Java tự chạy: factory Live và Simulation
+## 5. Runnable Java: Live and Simulation Factories
 
-Ví dụ sau đầy đủ để lưu trong một tệp `EnvironmentAdapterDemo.java`. Mã chạy với JDK thông thường, không cần thư viện ngoài. Chạy chương trình sẽ thực hiện **hai tình huống kiểm thử trên fake**, không gọi mạng, không trừ tiền và không gửi email.
+The following example is complete enough to save in a single file `EnvironmentAdapterDemo.java`. It runs with a standard JDK and no external libraries. Running the program executes **two test scenarios on fakes**, with no network calls, no charges, and no emails sent.
 
-Họ Live trong cùng tệp gồm những adapter **ủy quyền cho interface của client nhà cung cấp**. Khi tích hợp thật, ứng dụng cung cấp implementation của `PaymentProviderClient` và `MessageProviderClient` dựa trên SDK tương ứng. Ví dụ này không giả vờ có một SDK đã được kết nối.
+The Live family in the same file consists of adapters **delegating to provider client interfaces**. During real integration, the application supplies implementations of `PaymentProviderClient` and `MessageProviderClient` backed by the corresponding SDKs. This example does not pretend an SDK is already wired.
 
 ~~~java
 import java.util.ArrayList;
@@ -173,7 +173,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
-// ===== 1. Abstract Products: API mà nghiệp vụ cần =====
+// ===== 1. Abstract Products: APIs needed by business logic =====
 
 interface PaymentPort {
     String capture(String bookingId, long amountCents);
@@ -194,9 +194,9 @@ interface IntegrationFactory {
     MessagePort createMessagePort();
 }
 
-// ===== 3. Các client nhà cung cấp cần nối vào ở môi trường thật =====
-// Hai interface này biểu diễn ranh giới SDK/API bên ngoài,
-// không được BookingService sử dụng trực tiếp.
+// ===== 3. Provider clients to plug in for live environment =====
+// These two interfaces represent the external SDK/API boundary,
+// never used directly by BookingService.
 
 interface PaymentProviderClient {
     String captureCharge(String bookingId, long amountCents);
@@ -210,7 +210,7 @@ interface MessageProviderClient {
     );
 }
 
-// ===== 4. Họ Live: adapter ủy quyền cho client của nhà cung cấp =====
+// ===== 4. Live Family: adapters delegating to provider clients =====
 
 class LivePaymentAdapter implements PaymentPort {
     private final PaymentProviderClient provider;
@@ -239,8 +239,8 @@ class LiveMessageAdapter implements MessagePort {
             String receiptId) {
         provider.dispatch(
             email,
-            "Xác nhận đặt phòng " + bookingId,
-            "Biên nhận: " + receiptId
+            "Booking confirmation " + bookingId,
+            "Receipt: " + receiptId
         );
     }
 }
@@ -267,7 +267,7 @@ class LiveIntegrationFactory implements IntegrationFactory {
     }
 }
 
-// ===== 5. Họ Simulation: các fake lưu vết trong bộ nhớ =====
+// ===== 5. Simulation Family: in-memory recording fakes =====
 
 class FakePaymentAdapter implements PaymentPort {
     private final List<String> recordedCaptures = new ArrayList<>();
@@ -277,7 +277,7 @@ class FakePaymentAdapter implements PaymentPort {
     public String capture(String bookingId, long amountCents) {
         if (amountCents <= 0) {
             throw new IllegalArgumentException(
-                "Số tiền phải lớn hơn 0"
+                "Amount must be greater than 0"
             );
         }
 
@@ -309,7 +309,7 @@ class FakeMessageAdapter implements MessagePort {
             String email,
             String bookingId,
             String receiptId) {
-        // Chỉ ghi nhận ý định gửi, không gọi dịch vụ ngoài.
+        // Record send intent only; do not call external services.
         recordedMessages.add(
             email + "|" + bookingId + "|" + receiptId
         );
@@ -320,7 +320,7 @@ class FakeMessageAdapter implements MessagePort {
     }
 }
 
-// Một factory Simulation duy trì cùng các fake để test đọc kết quả.
+// One Simulation factory keeps the same fakes so tests can inspect results.
 class SimulatedIntegrationFactory implements IntegrationFactory {
     private final FakePaymentAdapter payment =
             new FakePaymentAdapter();
@@ -337,8 +337,8 @@ class SimulatedIntegrationFactory implements IntegrationFactory {
         return message;
     }
 
-    // Những phương thức kiểm tra này nằm ở concrete factory
-    // dành cho test, không nằm trong IntegrationFactory.
+    // These inspection methods belong on the concrete factory
+    // for tests, not on IntegrationFactory.
     FakePaymentAdapter recordedPayments() {
         return payment;
     }
@@ -348,7 +348,7 @@ class SimulatedIntegrationFactory implements IntegrationFactory {
     }
 }
 
-// ===== 6. Business client: không biết SDK hay fake =====
+// ===== 6. Business client: unaware of SDKs or fakes =====
 
 class BookingService {
     private final PaymentPort payment;
@@ -364,15 +364,15 @@ class BookingService {
             String bookingId,
             long amountCents,
             String email) {
-        // Thất bại ở capture() sẽ làm lời gọi ném lỗi;
-        // khi đó sendConfirmation() không được thực thi.
+        // Failure in capture() throws;
+        // sendConfirmation() will not execute in that case.
         String receiptId = payment.capture(bookingId, amountCents);
         message.sendConfirmation(email, bookingId, receiptId);
         return receiptId;
     }
 }
 
-// ===== 7. Chương trình mô phỏng và các kiểm tra thủ công =====
+// ===== 7. Simulation runner and manual checks =====
 
 public class EnvironmentAdapterDemo {
     private static void require(boolean condition, String message) {
@@ -387,31 +387,31 @@ public class EnvironmentAdapterDemo {
 
         BookingService service = new BookingService(simulation);
 
-        // Tình huống 1: thanh toán mô phỏng thành công.
+        // Scenario 1: simulated payment succeeds.
         String receipt = service.completeBooking(
             "BK-101", 150_000L, "guest@example.test"
         );
 
         require("SIM-BK-101".equals(receipt),
-            "Phải trả về biên nhận mô phỏng");
+            "Must return simulated receipt");
         require(simulation.recordedPayments().captures().size() == 1,
-            "Phải ghi nhận đúng một lần thu tiền");
+            "Must record exactly one payment capture");
         require(
             "BK-101:150000".equals(
                 simulation.recordedPayments().captures().get(0)
             ),
-            "Phải ghi nhận đúng mã đặt phòng và số tiền"
+            "Must record exact booking ID and amount"
         );
         require(simulation.recordedMessages().messages().size() == 1,
-            "Phải ghi nhận đúng một thông báo");
+            "Must record exactly one notification");
         require(
             "guest@example.test|BK-101|SIM-BK-101".equals(
                 simulation.recordedMessages().messages().get(0)
             ),
-            "Thông báo phải chứa đúng biên nhận"
+            "Notification must contain exact receipt"
         );
 
-        // Tình huống 2: fake mô phỏng thanh toán bị từ chối.
+        // Scenario 2: fake simulates payment rejection.
         simulation.recordedPayments().rejectNextCapture();
 
         boolean rejected = false;
@@ -424,11 +424,11 @@ public class EnvironmentAdapterDemo {
                     .equals(ex.getMessage());
         }
 
-        require(rejected, "Phải phát hiện thanh toán bị từ chối");
+        require(rejected, "Must detect payment rejection");
         require(simulation.recordedMessages().messages().size() == 1,
-            "Không được ghi nhận thông báo thứ hai");
+            "Must not record a second notification");
         require(simulation.recordedPayments().captures().size() == 1,
-            "Không được ghi nhận khoản thu thất bại");
+            "Must not record a failed capture");
 
         System.out.println("PASS: simulation success and rejection");
         System.out.println("Receipts recorded: "
@@ -439,16 +439,16 @@ public class EnvironmentAdapterDemo {
 }
 ~~~
 
-### 5.1. Chạy ví dụ
+### 5.1. Running the example
 
-Lưu tệp bằng UTF-8 rồi chạy:
+Save the file as UTF-8 and run:
 
 ~~~bash
 javac -encoding UTF-8 EnvironmentAdapterDemo.java
 java EnvironmentAdapterDemo
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 PASS: simulation success and rejection
@@ -456,39 +456,39 @@ Receipts recorded: 1
 Messages recorded: 1
 ~~~
 
-Dù chương trình có định nghĩa `LivePaymentAdapter` và `LiveMessageAdapter`, `main()` **chỉ chọn `SimulatedIntegrationFactory`**. Nó không khởi tạo `LiveIntegrationFactory`, không có client SDK thực, không mở kết nối mạng và không gửi thông báo bên ngoài.
+Even though the program defines `LivePaymentAdapter` and `LiveMessageAdapter`, `main()` **only selects `SimulatedIntegrationFactory`**. It never instantiates `LiveIntegrationFactory`, has no real SDK clients, opens no network connections, and sends no external notifications.
 
-### 5.2. Tại sao test có thể kiểm tra hành vi nghiệp vụ?
+### 5.2. Why can the test verify business behavior?
 
-Khi gọi `service.completeBooking(...)`, `BookingService` sử dụng đúng **hai interface mà production cũng sử dụng**. Trong lần gọi thành công:
+When calling `service.completeBooking(...)`, `BookingService` uses the exact **two interfaces that production also uses**. In the success call:
 
-1. `FakePaymentAdapter.capture(...)` nhận mã đặt phòng và số tiền.
-2. Fake ghi lại lệnh thu tiền rồi trả biên nhận `SIM-BK-101`.
-3. `BookingService` truyền biên nhận đó sang `FakeMessageAdapter`.
-4. Fake thông báo ghi nhận dữ liệu, không gửi ra bên ngoài.
-5. Test đọc danh sách từ concrete factory **chỉ ở phía kiểm thử** và xác nhận chuỗi lệnh đúng.
+1. `FakePaymentAdapter.capture(...)` receives the booking ID and amount.
+2. The fake records the capture command and returns receipt `SIM-BK-101`.
+3. `BookingService` passes that receipt to `FakeMessageAdapter`.
+4. The message fake records the data without sending externally.
+5. The test reads the lists from the concrete factory **on the test side only** and verifies the command sequence is right.
 
-Ở lần gọi bị từ chối, fake thanh toán ném `IllegalStateException`. Luồng thực thi rời khỏi `completeBooking()` trước khi gọi `sendConfirmation()`, vì vậy số thông báo được ghi nhận không tăng.
+In the rejected call, the payment fake throws `IllegalStateException`. Execution exits `completeBooking()` before invoking `sendConfirmation()`, so the recorded message count does not increase.
 
-**Điểm quan trọng:** kiểm thử đối chiếu **hành vi nghiệp vụ qua các port**. Nó không chứng minh client thanh toán thật hoặc hệ thống gửi thư thật luôn có cùng kết quả. Những ranh giới bên ngoài cần một tầng kiểm thử tích hợp riêng.
+**Key point:** the test verifies **business behavior across the ports**. It does not prove that the real payment client or real mail system always produces the same result. Those external boundaries require a dedicated integration test layer.
 
-### 5.3. Vì sao fake có phương thức quan sát riêng?
+### 5.3. Why does the fake have dedicated inspection methods?
 
-`SimulatedIntegrationFactory.recordedPayments()` và `recordedMessages()` trả về concrete fake để test quan sát. Đây là API dành cho phép kiểm thử, **không xuất hiện trong `IntegrationFactory`**.
+`SimulatedIntegrationFactory.recordedPayments()` and `recordedMessages()` return concrete fakes for test inspection. This is a test-only API and **does not appear on `IntegrationFactory`**.
 
-Nếu thêm `getCapturedPayments()` vào Abstract Factory chung chỉ vì kiểm thử, factory Live sẽ phải hỗ trợ một phương thức không có ý nghĩa đối với production. Cách chia trên giữ interface chính nhỏ, còn tiện ích kiểm thử nằm ở đối tượng cụ thể do test tạo ra.
+If `getCapturedPayments()` were added to the shared Abstract Factory purely for testing, the Live factory would have to support a method meaningless in production. Keeping it separate keeps the main interface small while test utilities live on the concrete object created by tests.
 
-### 5.4. Vòng đời fake ảnh hưởng trực tiếp tới tính đúng của test
+### 5.4. Fake lifecycle directly affects test correctness
 
-Trong ví dụ, `SimulatedIntegrationFactory` tạo một `FakePaymentAdapter` và một `FakeMessageAdapter` rồi **trả lại cùng các instance** mỗi lần được gọi. Nhờ vậy `BookingService` ghi dữ liệu vào đúng các fake mà test đang quan sát.
+In the example, `SimulatedIntegrationFactory` creates one `FakePaymentAdapter` and one `FakeMessageAdapter` and **returns the same instances** each time it is called. As a result, `BookingService` records data into the exact fakes the test is observing.
 
-Nếu factory tạo fake mới ở mỗi lần gọi và test lại gọi thêm `factory.createPaymentPort()` để kiểm tra, test có thể nhìn nhầm vào một đối tượng trống. Vì vậy cần ghi rõ **phạm vi chia sẻ trạng thái** của các sản phẩm.
+If the factory created new fakes on every call and the test called `factory.createPaymentPort()` again to inspect, the test might mistakenly look at an empty object. Therefore, the **state-sharing scope** of products must be documented clearly.
 
-Để kiểm thử cách ly, nên tạo **factory mới cho từng test case** nếu chúng không được thiết kế để dùng chung trạng thái. Fake trong ví dụ dùng `ArrayList` và không an toàn cho truy cập đồng thời; khi hệ thống chạy đa luồng, fake cũng phải mô phỏng được yêu cầu đồng bộ cần thiết hoặc được bảo vệ bằng cơ chế phù hợp.
+For isolated testing, create a **new factory per test case** if they are not designed to share state. The fakes in the example use `ArrayList` and are not thread-safe for concurrent access; in multithreaded systems, fakes must also simulate necessary synchronization requirements or be guarded appropriately.
 
-## 6. Lắp ghép môi trường thật và lựa chọn factory
+## 6. Assembling the Live Environment and Selecting the Factory
 
-Lớp `LiveIntegrationFactory` ở trên nhận hai client:
+The `LiveIntegrationFactory` class above accepts two clients:
 
 ~~~java
 LiveIntegrationFactory(
@@ -497,11 +497,11 @@ LiveIntegrationFactory(
 )
 ~~~
 
-Trong sản phẩm thật, **composition root** cần tạo hoặc nhận hai client SDK/API đã cấu hình, rồi cung cấp chúng cho factory. Ví dụ minh họa về ý tưởng (các lớp provider cụ thể phụ thuộc SDK thực của dự án):
+In a real product, the **composition root** must create or obtain two configured SDK/API clients and pass them to the factory. Conceptual illustration (concrete provider classes depend on the project's actual SDK):
 
 ~~~java
-// Pseudocode tích hợp: các provider bên dưới cần được
-// cài đặt/khởi tạo từ SDK và cấu hình của hệ thống thật.
+// Integration pseudocode: the providers below must be
+// implemented/initialized from real system SDKs and configuration.
 PaymentProviderClient payClient = createRealPaymentClient(config);
 MessageProviderClient mailClient = createRealMessageClient(config);
 
@@ -511,42 +511,42 @@ IntegrationFactory factory =
 BookingService bookingService = new BookingService(factory);
 ~~~
 
-Đoạn trên là **pseudocode**, không thuộc tệp Java tự chạy ở phần 5: `createRealPaymentClient` và `createRealMessageClient` chưa có implementation vì API nhà cung cấp thay đổi theo dự án.
+The snippet above is **pseudocode**, not part of the standalone Java file in Section 5: `createRealPaymentClient` and `createRealMessageClient` have no implementation because provider APIs vary by project.
 
-Một cách phân chia phù hợp:
+An appropriate division of responsibilities:
 
-- **Adapter Live** chuyển API của SDK thành các phương thức domain port.
-- **Factory Live** gom những adapter thích hợp vào một họ chạy thật.
-- **Factory Simulation** gom các fake dùng để kiểm thử.
-- **Composition root** giải quyết chế độ, cấu hình kết nối và việc cấp factory.
-- **BookingService** luôn thực thi cùng một quy trình nghiệp vụ, bất kể môi trường.
+- **Live Adapters** translate SDK APIs into domain port methods.
+- **Live Factory** groups the matching adapters into a production-run family.
+- **Simulation Factory** groups fakes used for testing.
+- **Composition root** resolves the mode, connection configuration, and factory wiring.
+- **BookingService** always executes the exact same business workflow regardless of environment.
 
-### 6.1. Chọn môi trường phải có quy tắc rõ ràng
+### 6.1. Environment selection must follow explicit rules
 
-Không nên dùng điều kiện kiểu:
+Do not use conditionals like:
 
 ~~~java
-// Nguy hiểm: mọi giá trị khác "live" đều mặc nhiên là fake.
+// Dangerous: any value other than "live" silently defaults to fake.
 IntegrationFactory factory = "live".equals(mode)
         ? createLiveFactory()
         : new SimulatedIntegrationFactory();
 ~~~
 
-Nếu người vận hành nhập sai `APP_MODE=liv`, ứng dụng có thể **âm thầm chuyển sang simulation**, tạo biên nhận giả mà vẫn báo thành công. Đây là lỗi nặng trong nghiệp vụ thanh toán.
+If an operator mistypes `APP_MODE=liv`, the application can **silently switch to simulation**, generating fake receipts while still reporting success. That is a severe bug in payment workflows.
 
-Chính sách lựa chọn nên có:
+Selection policy should include:
 
-1. **Danh sách giá trị cho phép** như `LIVE`, `SIMULATION`.
-2. **Kiểm tra đầu vào nghiêm ngặt**, không đoán tên môi trường khi nhập sai.
-3. **Giới hạn quyền dùng simulation**: ví dụ chỉ cho phép trong test hoặc môi trường được cấu hình rõ.
-4. **Cấu hình đầy đủ** trước khi tạo factory Live: endpoint, xác thực, timeout, phiên bản API, quyền truy cập.
-5. **Không tự fallback từ lỗi Live sang Simulation** khi dependency bên ngoài gặp sự cố.
+1. **An allowlist of values** such as `LIVE`, `SIMULATION`.
+2. **Strict input validation**, never guessing environment names on typos.
+3. **Restricted simulation privileges**: e.g., allowed only in tests or explicitly configured environments.
+4. **Complete configuration** before constructing the Live factory: endpoints, credentials, timeouts, API versions, permissions.
+5. **No automatic fallback from Live errors to Simulation** when external dependencies fail.
 
-Đối với phần mềm xử lý tiền, cấu hình không rõ nghĩa nên **fail fast**. Một bộ adapter mô phỏng không phải phương án dự phòng tương đương cho hệ thống thanh toán thật.
+For software handling money, ambiguous configuration should **fail fast**. A simulated adapter suite is not an equivalent fallback for a real payment system.
 
-### 6.2. Không để client tự chọn từng adapter
+### 6.2. Do not let the client pick individual adapters
 
-Đoạn mã sau làm mất lợi ích của một factory cho cả họ:
+The snippet below defeats the benefit of a single factory for the whole family:
 
 ~~~java
 PaymentPort payment =
@@ -555,162 +555,162 @@ MessagePort message =
         otherMode.equals("LIVE") ? liveMessage : fakeMessage;
 ~~~
 
-Hai biến cấu hình có thể không nhất quán, dẫn tới tình trạng **thu tiền thật nhưng thông báo chỉ được ghi vào bộ nhớ**, hoặc **thu tiền giả nhưng gửi email thật**.
+Two configuration variables can disagree, leading to **charging real money while only logging notifications in memory**, or **taking fake payments while sending real emails**.
 
-Chọn một `IntegrationFactory` ở ranh giới lắp ghép giúp biểu diễn yêu cầu rằng cả hai adapter phải thuộc cùng chế độ. Tuy vậy, concrete factory vẫn có thể được viết sai; cần kiểm tra cấu hình của từng factory để bảo đảm đúng họ và ngăn trộn lẫn bằng các kiểm tra tích hợp thích hợp.
+Selecting one `IntegrationFactory` at the assembly boundary expresses the requirement that both adapters belong to the same mode. Still, a concrete factory can be written incorrectly; inspect each factory's wiring to ensure family correctness and prevent mixing via proper integration checks.
 
-## 7. Tổ chức các tầng kiểm thử
+## 7. Organizing Testing Layers
 
-Một bộ fake tốt giúp chạy test nhanh, xác định và cách ly. Tuy nhiên **test với fake** và **test adapter thật** trả lời những câu hỏi khác nhau.
+A good fake suite makes tests fast, deterministic, and isolated. However, **tests with fakes** and **tests of real adapters** answer different questions.
 
-| Tầng kiểm thử | Factory/adapter sử dụng | Mục tiêu |
+| Test Layer | Factory/Adapter Used | Objective |
 | --- | --- | --- |
-| **Unit test BookingService** | `SimulatedIntegrationFactory` | Kiểm tra thứ tự xử lý, dữ liệu truyền qua port, cách phản ứng khi payment lỗi |
-| **Contract test cho adapter** | Từng adapter với client thử nghiệm theo hợp đồng | Kiểm tra chuyển đổi yêu cầu, kiểu dữ liệu, lỗi và kết quả của cổng tích hợp |
-| **Integration test** | Adapter Live trỏ đến sandbox/test endpoint có chủ đích | Kiểm tra giao tiếp thật với API/SDK, xác thực, timeout, cách trả lỗi |
-| **End-to-end test** | Hệ thống thử nghiệm đã cấu hình an toàn | Kiểm tra nhiều thành phần phối hợp trong hành trình nghiệp vụ |
-| **Production monitoring** | Factory Live thực tế | Phát hiện lỗi vận hành, độ trễ, tỷ lệ thành công và biến thể đã chọn |
+| **BookingService unit test** | `SimulatedIntegrationFactory` | Verify execution order, data passed across ports, reaction when payment fails |
+| **Adapter contract test** | Individual adapter with contract test client | Verify request translation, data types, errors, and port outputs |
+| **Integration test** | Live adapter pointed at an intentional sandbox/test endpoint | Verify real API/SDK communication, auth, timeouts, error responses |
+| **End-to-end test** | Safely configured test environment | Verify multiple components collaborating across the business journey |
+| **Production monitoring** | Actual Live factory | Detect operational errors, latency, success rates, and selected variant |
 
-### 7.1. Test fake không chứng minh API của nhà cung cấp hoạt động
+### 7.1. Fake tests do not prove provider APIs work
 
-Một test sử dụng `FakePaymentAdapter` có thể thành công dù `LivePaymentAdapter` đang:
+A test using `FakePaymentAdapter` can pass even while `LivePaymentAdapter` is:
 
-- Gửi sai trường dữ liệu hoặc sai đơn vị tiền.
-- Không truyền khóa chống trùng giao dịch (*idempotency key*).
-- Chuyển mã lỗi trả về thành biên nhận thành công.
-- Không xử lý timeout hoặc lỗi mạng.
-- Tạo mã giao dịch đúng kiểu chuỗi nhưng không hợp lệ theo nhà cung cấp thật.
+- Sending the wrong fields or wrong currency unit.
+- Omitting the idempotency key (*idempotency key*).
+- Turning a returned error code into a success receipt.
+- Failing to handle timeouts or network errors.
+- Returning a transaction ID that is a valid string type but invalid to the real provider.
 
-Những lỗi này cần **contract test** và **integration test** với adapter Live trong môi trường có kiểm soát. Fake nên tuân theo hợp đồng chung, nhưng không thể thay thế kiểm chứng thực tế của hệ thống ngoài.
+These bugs require **contract tests** and **integration tests** against the Live adapter in a controlled environment. Fakes must follow the shared contract, yet cannot replace real verification of external systems.
 
-### 7.2. Fake cần mô phỏng các nhánh lỗi quan trọng
+### 7.2. Fakes must simulate key failure branches
 
-Không nên để fake chỉ **luôn thành công**. Trong quy trình đặt phòng, các nhánh đáng kiểm tra gồm:
+Do not let fakes **always succeed**. In the booking workflow, branches worth testing include:
 
-- Thu tiền thành công, thông báo được yêu cầu đúng một lần.
-- Thu tiền bị từ chối, không yêu cầu gửi thông báo.
-- Provider báo timeout: nghiệp vụ xử lý trạng thái chưa chắc chắn theo chính sách đã định.
-- Gửi thông báo lỗi sau khi thu tiền thành công: cần xác định cách retry và tránh thu tiền lần nữa.
-- Cùng yêu cầu được gửi lại: cần kiểm tra logic chống lặp nếu hệ thống hỗ trợ idempotency.
+- Payment succeeds, notification is requested exactly once.
+- Payment is rejected, no notification is requested.
+- Provider reports timeout: business logic handles uncertain state according to defined policy.
+- Notification fails after payment capture succeeds: define retry handling and avoid double-charging.
+- Same request is resent: test deduplication logic if the system supports idempotency.
 
-Fake có thể cho phép test cấu hình lỗi theo tình huống, như phương thức `rejectNextCapture()` trong mã ví dụ. Nhưng fake không nên tự phỏng đoán đầy đủ cơ chế mạng và hệ thống phân tán; cần chọn những nhánh có ý nghĩa với quyết định nghiệp vụ.
+Fakes can let tests configure scenario-based failures, like `rejectNextCapture()` in the sample code. However, fakes should not attempt to guess every nuance of networks and distributed systems; pick branches meaningful to business decisions.
 
-### 7.3. Kiểm tra tương thích hai họ
+### 7.3. Checking compatibility across both families
 
-Một chiến lược hữu ích là mô tả tập **hợp đồng chung của mỗi product** rồi áp dụng cho các implementation thích hợp.
+A useful strategy is defining a **shared contract suite for each product** and applying it to the appropriate implementations.
 
-Ví dụ, với cả fake và adapter Live khi kiểm thử ở sandbox:
+For example, for both fakes and Live adapters tested in sandbox:
 
-- `capture(...)` trả về mã biên nhận hợp lệ khi thành công.
-- Từ chối thanh toán được biểu diễn bằng cơ chế lỗi nhất quán theo hợp đồng domain.
-- `sendConfirmation(...)` chuyển đúng email, bookingId và receiptId tới ranh giới gửi.
-- Các khóa tương quan (correlation ID) có thể đi xuyên suốt luồng nghiệp vụ khi ứng dụng yêu cầu.
+- `capture(...)` returns a valid receipt ID on success.
+- Payment rejection is represented via a consistent error mechanism per the domain contract.
+- `sendConfirmation(...)` passes the exact email, bookingId, and receiptId to the sending boundary.
+- Correlation IDs propagate across the business flow when required by the application.
 
-Lưu ý: **không nhất thiết phải tạo cùng một test kiểm tra side effect cho cả hai họ**. Đối với fake, có thể đọc danh sách ghi nhận trong bộ nhớ; đối với Live, có thể kiểm tra request tới endpoint sandbox hoặc bản ghi của nhà cung cấp. Điều cần thống nhất là **ngữ nghĩa sản phẩm**, không phải cách triển khai.
+Note: **you do not necessarily have to write the same side-effect assertion for both families**. For fakes, you can read in-memory recorded lists; for Live, you can inspect requests sent to a sandbox endpoint or provider records. What must match is **product semantics**, not implementation details.
 
-## 8. Các rủi ro khi sử dụng bộ adapter mô phỏng
+## 8. Risks When Using Simulated Adapter Suites
 
-### 8.1. Simulation rò rỉ sang môi trường thật
+### 8.1. Simulation leaking into live environments
 
-Nguy cơ lớn nhất là một cấu hình production vô tình chọn fake. Kết quả có thể trông «thành công» với biên nhận `SIM-...`, trong khi người dùng chưa trả tiền.
+The biggest risk is a production configuration accidentally selecting fakes. Outcomes may appear "successful" with `SIM-...` receipts while users have not paid.
 
-Cách phòng tránh về thiết kế là **chọn chế độ có chủ đích**, kiểm tra cấu hình bắt buộc, giới hạn điều kiện bật simulation, theo dõi chế độ đã chọn và không tự động thay lỗi production bằng fake.
+Design safeguards include **intentional mode selection**, mandatory configuration checks, restricting conditions that enable simulation, monitoring the active mode, and never replacing production errors with fakes automatically.
 
-Có thể dùng môi trường triển khai hoặc quyền truy cập để kiểm soát việc bật simulation, nhưng việc đó phải được tích hợp với hệ thống cấu hình và kiểm soát thực tế của dự án.
+Deployment environments or access controls can gate enabling simulation, provided they are integrated with the project's real configuration and control systems.
 
-### 8.2. Fake giữ trạng thái chung giữa các test
+### 8.2. Fakes sharing state across tests
 
-Nếu một `SimulatedIntegrationFactory` dùng chung cho toàn bộ bộ test, các bản ghi của test trước có thể còn lại, gây phụ thuộc vào thứ tự chạy.
+If one `SimulatedIntegrationFactory` is shared across an entire test suite, records from earlier tests can leak over, creating test-order dependencies.
 
-Cách xử lý thường đơn giản là **tạo một factory mới cho từng test**, hoặc cung cấp cơ chế reset có kiểm soát. Dùng shared fake chỉ khi thật sự cần kiểm tra tương tác giữa các thao tác trong cùng một kịch bản.
+The usual fix is simply **creating a fresh factory per test**, or providing a controlled reset mechanism. Use a shared fake only when genuinely testing interactions across operations within a single scenario.
 
-### 8.3. Dùng giả lập để che giấu thiếu sót của API thật
+### 8.3. Using simulation to mask limitations of the real API
 
-Fake có thể trả một `receiptId` ngay lập tức, trong khi dịch vụ thật trả về trạng thái *pending* và chỉ hoàn tất qua webhook. Nếu product interface chỉ định nghĩa `String capture()` và mặc định mọi giao dịch thành công tức thời, abstraction này có thể **không phản ánh đúng nghiệp vụ**.
+A fake may return a `receiptId` immediately, whereas the real service returns a *pending* status and completes only via webhook. If the product interface defines only `String capture()` and assumes every transaction completes synchronously, this abstraction may **fail to reflect real business semantics**.
 
-Lúc đó cần thiết kế lại hợp đồng domain để biểu diễn trạng thái phù hợp: `PENDING`, `SUCCEEDED`, `FAILED` hoặc một kết quả có ý nghĩa tương đương. Fake phải tuân theo hợp đồng thật sự, không buộc adapter Live che giấu tính chất bất đồng bộ của hệ thống ngoài.
+At that point, redesign the domain contract to represent proper states: `PENDING`, `SUCCEEDED`, `FAILED`, or an equivalent result type. Fakes must conform to the real contract rather than forcing Live adapters to hide the asynchronous nature of external systems.
 
-### 8.4. Cố làm fake giống hệt toàn bộ môi trường thật
+### 8.4. Trying to make fakes replicate the entire live environment
 
-Fake quá phức tạp có thể biến thành một bản sao của SDK bên ngoài, khó bảo trì và vẫn không bảo đảm đúng từng tình huống. Chỉ mô phỏng những **hành vi cần cho kiểm thử nghiệp vụ**. Những phần phụ thuộc provider nên được kiểm tra bằng sandbox/contract test riêng.
+Overly complex fakes can turn into a clone of the external SDK, becoming hard to maintain while still failing to match every edge case. Simulate only the **behaviors needed for business testing**. Provider-specific behavior should be tested via dedicated sandbox/contract tests.
 
-### 8.5. Cho client phụ thuộc vào khả năng của fake
+### 8.5. Letting the client depend on fake capabilities
 
 ~~~java
-// Không nên để mã nghiệp vụ làm việc này:
+// Do not let business code do this:
 if (payment instanceof FakePaymentAdapter) {
-    // Bỏ qua bước kiểm tra hoặc đổi quy trình xử lý.
+    // Skip validation or change workflow behavior.
 }
 ~~~
 
-Điều đó khiến chương trình thay đổi logic khi chạy simulation. Client nên chỉ dùng `PaymentPort` và `MessagePort`. Mọi quan sát đặc thù fake phải ở **mã kiểm thử**, không ở service nghiệp vụ.
+This causes the program to alter logic during simulation. The client should use only `PaymentPort` and `MessagePort`. Any fake-specific inspection belongs in **test code**, not in the business service.
 
-### 8.6. Nhầm việc chọn cùng họ với giao dịch nguyên tử
+### 8.6. Confusing family selection with atomic transactions
 
-Thu tiền và gửi email là hai hệ thống khác nhau. Abstract Factory giúp chọn đúng cặp adapter theo môi trường, **không bảo đảm** cả hai thao tác cùng thành công hoặc cùng thất bại.
+Payment capture and email sending are two separate systems. Abstract Factory helps pick the matching pair of adapters per environment; it **does not guarantee** both operations succeed or fail together.
 
-Ở production, có thể cần transaction outbox, xử lý sự kiện, idempotency, retry và đối soát khi thao tác thứ hai thất bại. Đây là những quyết định kiến trúc bổ sung, độc lập với câu hỏi tạo factory nào.
+In production, you may need transactional outbox, event processing, idempotency, retries, and reconciliation when the second operation fails. These are additional architectural decisions independent of which factory is instantiated.
 
-## 9. Khi nào nên áp dụng cấu trúc này?
+## 9. When Should This Structure Be Applied?
 
-**Phù hợp khi:**
+**Good fit when:**
 
-- Một nghiệp vụ dùng **nhiều loại dependency ngoài** và cần thay **cả bộ** giữa live, sandbox hoặc simulation.
-- Các adapter có **hợp đồng domain đủ ổn định** để cùng một client sử dụng.
-- Cần kiểm thử logic mà không gọi API thật, không cần tài khoản dịch vụ và không tạo side effect.
-- Muốn tập trung lựa chọn môi trường, cấu hình và việc tạo adapter ở một nơi.
-- Hệ thống có khả năng bổ sung **các họ mới** như `StagingIntegrationFactory` hoặc `OfflineIntegrationFactory` với cùng tập product interface.
+- A business flow uses **multiple types of external dependencies** and must swap **the entire suite** between live, sandbox, or simulation.
+- Adapters have **sufficiently stable domain contracts** shared by the same client.
+- Logic needs testing without calling real APIs, needing service accounts, or causing side effects.
+- Environment selection, configuration, and adapter creation should be centralized in one place.
+- The system is likely to add **new families** such as `StagingIntegrationFactory` or `OfflineIntegrationFactory` with the same set of product interfaces.
 
-**Chưa cần thiết khi:**
+**Not yet necessary when:**
 
-- Chỉ có một dependency đơn giản: truyền một `PaymentPort` giả vào service có thể đã đủ, không nhất thiết có Abstract Factory.
-- Các dependency cần chọn **độc lập hoàn toàn**, không có quy tắc nào buộc chúng đi cùng một họ.
-- Số loại port thay đổi liên tục khiến một `IntegrationFactory` lớn và buộc mọi concrete factory sửa liên tục.
-- Mã ứng dụng nhỏ và cách lắp ghép trực tiếp đã đủ rõ ràng.
+- There is only a single simple dependency: passing one fake `PaymentPort` to the service may suffice without Abstract Factory.
+- Dependencies must be chosen **completely independently**, with no rule binding them into a shared family.
+- The number of port types changes constantly, making `IntegrationFactory` bloated and forcing constant edits across all concrete factories.
+- Application code is small and direct wiring is already clear enough.
 
-Không nên gom mọi adapter trong hệ thống vào một factory khổng lồ. Hãy nhóm những product có **cùng quyết định môi trường hoặc ràng buộc phối hợp**. Một bộ xử lý báo cáo và một bộ thanh toán không nhất thiết thuộc cùng một factory chỉ vì chúng đều có phiên bản fake.
+Do not lump every adapter in the system into one giant factory. Group products that share **the same environment decision or coordination constraint**. A report processor and a payment suite do not necessarily belong to the same factory merely because both have fake versions.
 
-## 10. Bài tập mở rộng và tự kiểm tra
+## 10. Extension Exercises and Self-Check
 
-### 10.1. Bài tập thực hành
+### 10.1. Practice exercise
 
-Từ chương trình ở phần 5, hãy thử bổ sung **`FakeMessageAdapter` có khả năng mô phỏng gửi thất bại**. Quan sát những câu hỏi cần giải quyết:
+Starting from the program in Section 5, try adding **`FakeMessageAdapter` with the ability to simulate send failures**. Observe the questions that must be resolved:
 
-- Sau khi thanh toán fake thành công nhưng gửi thông báo thất bại, `BookingService` cần trả trạng thái gì?
-- Có nên gọi lại `payment.capture(...)` khi retry gửi thư không?
-- Nếu cả hai thao tác được retry, làm sao tránh ghi nhận hai lần thu tiền cho cùng đặt phòng?
-- Có cần tách một trạng thái `paymentSucceededButNotificationPending` trong domain?
+- After fake payment succeeds but notification fails, what status should `BookingService` return?
+- Should `payment.capture(...)` be called again when retrying email delivery?
+- If both operations are retried, how do you avoid recording two charges for the same booking?
+- Should a `paymentSucceededButNotificationPending` state be modeled explicitly in the domain?
 
-Đây là bài tập về **ứng dụng thực tế và giới hạn của bộ adapter**, không phải yêu cầu phải đưa cơ chế giao dịch phân tán vào chính factory.
+This exercise is about **practical application and limits of adapter suites**, not a requirement to put distributed transaction mechanics inside the factory itself.
 
-### 10.2. Câu hỏi nhận diện mẫu
+### 10.2. Pattern recognition questions
 
-**Câu 1.** `LivePaymentAdapter` và `LiveMessageAdapter` là hai lớp implement cùng một interface `Adapter` hay sao?
+**Q1.** Do `LivePaymentAdapter` and `LiveMessageAdapter` have to implement a single shared `Adapter` interface?
 
-**Trả lời:** Không bắt buộc. Chúng là hai **loại sản phẩm khác nhau** (`PaymentPort` và `MessagePort`), nên có những hợp đồng riêng. Chúng thuộc cùng họ Live vì được chọn cùng chế độ chạy.
+**Answer:** Not required. They are two **different product types** (`PaymentPort` and `MessagePort`), so they have separate contracts. They belong to the same Live family because they are chosen together for the same execution mode.
 
-**Câu 2.** Vì sao `SimulatedIntegrationFactory` cần trả lại những fake mà test có thể quan sát?
+**Q2.** Why must `SimulatedIntegrationFactory` return fakes that tests can inspect?
 
-**Trả lời:** `BookingService` phải dùng đúng các instance đã ghi lại thao tác; test cần đọc trạng thái của chính những instance đó. Factory trong ví dụ giữ fake theo vòng đời của một test.
+**Answer:** `BookingService` must use the exact instances that recorded the operations; tests need to read the state of those exact instances. The factory in the example holds the fakes for the lifecycle of one test.
 
-**Câu 3.** Dùng một fake thanh toán nhưng adapter gửi email thật trong cùng một bài kiểm thử có phải luôn sai không?
+**Q3.** Is using a payment fake alongside a real email adapter in the same test always wrong?
 
-**Trả lời:** Không phải mọi test phối hợp khác chế độ đều sai. Một **integration test có chủ đích** có thể dùng cấu hình hỗn hợp để kiểm tra riêng một cổng. Nhưng nếu yêu cầu của kịch bản là **mô phỏng hoàn toàn, không side effect thật**, cấu hình đó vi phạm mục tiêu; không nên xảy ra do lựa chọn môi trường vô tình.
+**Answer:** Not every mixed-mode test is wrong. An **intentional integration test** might use a mixed setup to test one port in isolation. However, if a scenario requires **full simulation with no real side effects**, that setup violates the goal and must never happen due to accidental environment selection.
 
-**Câu 4.** Một unit test chạy thành công với `FakePaymentAdapter` có chứng minh cổng thanh toán production hoạt động không?
+**Q4.** Does a passing unit test with `FakePaymentAdapter` prove the production payment gateway works?
 
-**Trả lời:** Không. Nó chứng minh logic client với hợp đồng của fake. Adapter Live phải được kiểm tra riêng về API, lỗi, trạng thái và giao tiếp thật ở môi trường thử nghiệm được kiểm soát.
+**Answer:** No. It verifies client logic against the fake's contract. The Live adapter must be tested separately for API calls, errors, states, and real communication in a controlled test environment.
 
-**Câu 5.** Nếu production payment provider bị lỗi, có nên tự thay `LiveIntegrationFactory` bằng `SimulatedIntegrationFactory` để người dùng vẫn đặt phòng thành công?
+**Q5.** If the production payment provider fails, should `LiveIntegrationFactory` automatically be swapped for `SimulatedIntegrationFactory` so users can still complete bookings?
 
-**Trả lời:** Không. Simulation không xử lý thanh toán thật và không phải cơ chế dự phòng nghiệp vụ. Cần báo trạng thái lỗi/chờ phù hợp, retry hoặc chuyển nhà cung cấp thật theo quy tắc đã được thiết kế và kiểm chứng.
+**Answer:** No. Simulation does not process real payments and is not a business fallback mechanism. Report the appropriate error/pending state, retry, or fail over to a real provider according to designed and tested rules.
 
-**Câu 6.** Nếu hệ thống có nhiều chế độ như Live, Staging và Simulation, cần sửa `BookingService` bao nhiêu chỗ khi thêm `StagingIntegrationFactory`?
+**Q6.** If the system has multiple modes such as Live, Staging, and Simulation, how many places in `BookingService` must change when adding `StagingIntegrationFactory`?
 
-**Trả lời:** Thông thường không cần sửa `BookingService` nếu các product interface giữ nguyên. Thêm concrete products/factory cho staging và cập nhật phần lắp ghép lựa chọn factory.
+**Answer:** Usually no changes in `BookingService` are needed if the product interfaces remain unchanged. Add concrete products/factory for staging and update the assembly wiring that selects the factory.
 
-## 11. Ghi nhớ
+## 11. Takeaway
 
-**Abstract Factory phù hợp để cấp một bộ adapter theo môi trường** khi nhiều loại dependency phải được lựa chọn cùng nhau. Trong tình huống đặt phòng, `IntegrationFactory` tạo `PaymentPort` và `MessagePort`; họ Live nối với nhà cung cấp thật, họ Simulation ghi nhận các tương tác trong bộ nhớ. `BookingService` luôn dùng cùng các interface và không cần biết môi trường đang chạy.
+**Abstract Factory fits supplying an environment-specific adapter suite** when multiple dependency types must be selected together. In the booking scenario, `IntegrationFactory` creates `PaymentPort` and `MessagePort`; the Live family connects to real providers, while the Simulation family records interactions in memory. `BookingService` always uses the same interfaces and does not need to know which environment is running.
 
-Lợi ích trực tiếp là **kiểm thử logic nhanh, xác định và không có tác dụng phụ bên ngoài**, đồng thời cô lập cách kết nối SDK khỏi mã nghiệp vụ. Giới hạn quan trọng là fake không kiểm chứng được giao thức thực, chọn đúng factory không làm cho nhiều hệ thống có giao dịch nguyên tử, và **simulation không được âm thầm thay thế live** khi xảy ra lỗi. Thiết kế tốt kết hợp kiểm thử với fake, kiểm thử hợp đồng, kiểm thử tích hợp ở sandbox và chính sách lựa chọn môi trường tường minh.
+The direct benefit is **fast, deterministic logic testing with no external side effects**, while isolating SDK wiring from business code. Important limitations are that fakes do not verify real protocols, choosing the right factory does not give multiple systems atomic transactions, and **simulation must never silently replace live** when failures occur. Good design combines fake tests, contract tests, sandbox integration tests, and explicit environment-selection policies.

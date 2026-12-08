@@ -1,101 +1,101 @@
-# Bảng quyết định
+# Decision Tables
 
-Trong ngôn ngữ chuyên biệt miền (Domain-Specific Language, DSL) dành cho luật và quyết định, **bảng quyết định (decision table)** là cách biểu diễn một tập quy tắc bằng các cột điều kiện và kết quả. Mỗi hàng mô tả một trường hợp: khi các điều kiện ở hàng đó thỏa mãn, hệ thống áp dụng hành động hoặc trả về kết quả tương ứng. Thay vì viết nhiều nhánh if/else lồng nhau, người thiết kế có thể nhìn toàn bộ các trường hợp trong một bảng, so sánh chúng và phát hiện những tình huống bị thiếu hoặc chồng lấn.
+In a Domain-Specific Language (DSL) for rules and decisions, a **decision table** is a way of representing a set of rules using columns of conditions and outcomes. Each row describes a case: when the conditions in that row are satisfied, the system applies the corresponding action or returns the corresponding outcome. Instead of writing deeply nested `if`/`else` branches, designers can view all cases in a single table, compare them, and spot missing or overlapping situations.
 
-Ví dụ, một dịch vụ bán hàng cần quyết định mức phí giao hàng theo khu vực, giá trị đơn hàng và loại thành viên:
+For example, a retail service needs to determine the shipping fee based on area, order value, and membership type:
 
-| Khu vực | Giá trị đơn hàng | Thành viên | Phí giao hàng |
+| Area | Order Value | Membership | Shipping Fee |
 |---|---:|---|---:|
-| Nội thành | Từ 1.000.000 VND | Bất kỳ | 0 VND |
-| Nội thành | Dưới 1.000.000 VND | VIP | 10.000 VND |
-| Nội thành | Dưới 1.000.000 VND | Thường | 25.000 VND |
-| Ngoại thành | Bất kỳ | Bất kỳ | 40.000 VND |
+| Inner city | From 1,000,000 VND | Any | 0 VND |
+| Inner city | Under 1,000,000 VND | VIP | 10,000 VND |
+| Inner city | Under 1,000,000 VND | Standard | 25,000 VND |
+| Suburban | Any | Any | 40,000 VND |
 
-Khi nhận một đơn hàng, engine đánh giá dữ liệu đầu vào, tìm hàng phù hợp theo chính sách của bảng và trả về phí giao hàng. Bảng cho phép chuyên gia nghiệp vụ kiểm tra quy tắc mà không phải đọc chi tiết thuật toán điều khiển.
+Upon receiving an order, the engine evaluates the input data, finds matching rows according to the table's policy, and returns the shipping fee. The table allows business experts to inspect rules without reading control-algorithm details.
 
-Trong một DSL, decision table có thể là cú pháp nguồn được parser chuyển thành decision model, được validator kiểm tra rồi được interpreter hoặc code generator thực thi. Để có semantics đáng tin cậy, DSL phải định nghĩa kiểu dữ liệu, cách so khớp điều kiện, chính sách khi nhiều hàng cùng khớp, cách xử lý trường hợp không có hàng nào khớp và quy tắc ưu tiên giữa các kết quả.
+In a DSL, a decision table can be source syntax transformed by a parser into a decision model, checked by a validator, and executed by an interpreter or code generator. To achieve reliable semantics, the DSL must define data types, condition matching rules, policies when multiple rows match, handling when no row matches, and priority rules among outcomes.
 
-## 1. Bảng quyết định là gì?
+## 1. What Is a Decision Table?
 
-Decision table là một biểu diễn dạng bảng cho logic quyết định. Các cột đầu vào mô tả điều kiện cần đánh giá; các cột đầu ra mô tả kết quả hoặc hành động; mỗi hàng là một rule hoặc một trường hợp có thể xảy ra.
+A decision table is a tabular representation of decision logic. Input columns describe conditions to evaluate; output columns describe results or actions; each row is a rule or a possible case.
 
-Một bảng thường có:
+A table typically has:
 
-- **Input columns:** Các giá trị hoặc biểu thức đầu vào của quyết định.
-- **Condition entries:** Điều kiện hoặc miền giá trị được yêu cầu ở từng hàng.
-- **Output columns:** Kết quả, trạng thái hoặc hành động cần trả về.
-- **Rule rows:** Các hàng quy tắc độc lập.
-- **Hit policy:** Chính sách quyết định cách xử lý khi không hàng nào, một hàng hoặc nhiều hàng cùng khớp.
-- **Metadata:** Tên, phiên bản, mô tả, người sở hữu và phạm vi hiệu lực của bảng.
+- **Input columns:** Input values or expressions for the decision.
+- **Condition entries:** Conditions or value ranges required in each row.
+- **Output columns:** Outcomes, statuses, or actions to return.
+- **Rule rows:** Independent rule rows.
+- **Hit policy:** Policy determining how to handle zero, one, or multiple matching rows.
+- **Metadata:** Name, version, description, owner, and effective scope of the table.
 
-### 1.1. Một hàng là một quy tắc
+### 1.1. One Row Is One Rule
 
-Hàng quy tắc mô tả một tổ hợp điều kiện. Ví dụ, nếu total lớn hơn hoặc bằng 1.000.000 VND và customerType là VIP thì discountRate bằng 10%. Điều kiện có thể gồm so sánh, khoảng, tập giá trị, biểu thức hoặc wildcard.
+A rule row describes a combination of conditions. For example, if `total` is greater than or equal to 1,000,000 VND and `customerType` is `VIP`, then `discountRate` equals 10%. Conditions can include comparisons, ranges, sets of values, expressions, or wildcards.
 
-### 1.2. Cột đầu vào và cột đầu ra
+### 1.2. Input Columns and Output Columns
 
-Input column lấy dữ liệu từ request, context hoặc kết quả quyết định trước đó. Output column xác định giá trị trả về hoặc hành động được chọn. Một bảng có thể có nhiều input và nhiều output.
+Input columns take data from the request, context, or previous decision results. Output columns define return values or selected actions. A table can have multiple inputs and multiple outputs.
 
-### 1.3. Decision table không phải bảng dữ liệu thông thường
+### 1.3. A Decision Table Is Not an Ordinary Data Table
 
-Bảng dữ liệu thường lưu các bản ghi; mỗi dòng là một thực thể hoặc quan sát. Decision table lưu logic; mỗi dòng là một rule được đánh giá. Vì vậy, thứ tự dòng, overlap và hit policy có thể ảnh hưởng trực tiếp đến kết quả thực thi.
+Data tables usually store records; each row is an entity or observation. Decision tables store logic; each row is an evaluated rule. Therefore, row order, overlap, and hit policy can directly affect execution results.
 
-### 1.4. Decision table không nhất thiết là truth table
+### 1.4. A Decision Table Is Not Necessarily a Truth Table
 
-Truth table thường liệt kê các tổ hợp Boolean của một số biến logic. Decision table có thể dùng số, chuỗi, enum, ngày giờ, khoảng giá trị, tập hợp và biểu thức miền. Nó cũng có thể trả về nhiều loại output thay vì chỉ true/false.
+Truth tables typically enumerate Boolean combinations of logical variables. Decision tables can use numbers, strings, enums, dates/times, value ranges, sets, and domain expressions. They can also return multiple types of outputs instead of just `true`/`false`.
 
-### 1.5. Decision table không thay thế mọi workflow
+### 1.5. A Decision Table Does Not Replace All Workflows
 
-Decision table phù hợp để chọn kết quả từ dữ liệu và quy tắc. Workflow mô tả trình tự hành động theo thời gian, dependency và trạng thái. Một quyết định có thể được gọi từ workflow, còn workflow thường điều phối những gì xảy ra sau khi quyết định được đưa ra.
+Decision tables are suited for choosing outcomes from data and rules. Workflows describe sequences of actions over time, dependencies, and states. A decision can be called from a workflow, while the workflow typically orchestrates what happens after the decision is made.
 
-## 2. Khi nào nên dùng bảng quyết định?
+## 2. When Should a Decision Table Be Used?
 
-Bảng quyết định đặc biệt hữu ích khi một nghiệp vụ có nhiều điều kiện kết hợp và cần được kiểm tra bởi cả người viết phần mềm lẫn chuyên gia miền.
+Decision tables are especially useful when a business process combines multiple conditions and must be reviewed by both software developers and domain experts.
 
-### 2.1. Nhiều điều kiện đầu vào
+### 2.1. Multiple Input Conditions
 
-Nếu quyết định phụ thuộc vào tuổi, khu vực, giá trị giao dịch, loại khách hàng và trạng thái hồ sơ, các nhánh if/else có thể nhanh chóng trở nên khó đọc. Bảng cho phép đặt các điều kiện cạnh nhau.
+If a decision depends on age, region, transaction value, customer type, and profile status, `if`/`else` branches can quickly become unreadable. A table lets conditions sit side by side.
 
-### 2.2. Quy tắc cần được chuyên gia nghiệp vụ xem xét
+### 2.2. Rules Need Review by Business Experts
 
-Nhân viên nghiệp vụ có thể kiểm tra các hàng, so sánh điều kiện và xác nhận kết quả mà không cần hiểu cú pháp điều khiển của ngôn ngữ lập trình.
+Business staff can inspect rows, compare conditions, and confirm outcomes without needing to understand programming language control syntax.
 
-### 2.3. Chính sách thay đổi thường xuyên
+### 2.3. Policies Change Frequently
 
-Bảng có thể được version hóa và cập nhật như một artifact luật. Một số hệ thống cho phép thay đổi decision table độc lập với phần code điều phối, sau khi xác thực và phát hành phiên bản mới.
+Tables can be versioned and updated as a rule artifact. Some systems allow updating decision tables independently of orchestration code, after validation and publishing a new version.
 
-### 2.4. Cần kiểm tra tính đầy đủ
+### 2.4. Completeness Needs Checking
 
-Các khoảng giá trị hoặc tổ hợp điều kiện có thể để sót một vùng đầu vào. Decision table giúp nhìn ra những khoảng trống và cho phép công cụ phân tích coverage.
+Value ranges or condition combinations can miss an input region. Decision tables make gaps visible and allow tools to analyze coverage.
 
-### 2.5. Cần phát hiện quy tắc trùng lặp
+### 2.5. Duplicate Rules Need Detection
 
-Hai hàng có thể mô tả cùng một điều kiện nhưng trả về kết quả khác nhau. Validator có thể phát hiện overlap và yêu cầu người thiết kế chọn hit policy hoặc sửa quy tắc.
+Two rows may describe the same condition yet return different outcomes. A validator can detect overlaps and prompt the designer to choose a hit policy or fix the rules.
 
-### 2.6. Cần giải thích kết quả
+### 2.6. Outcomes Need Explanation
 
-Engine có thể trả về rule ID hoặc danh sách hàng đã khớp. Điều này giúp người vận hành giải thích vì sao một hồ sơ được chấp nhận, một giao dịch bị từ chối hoặc một mức giá được chọn.
+The engine can return rule IDs or a list of matched rows. This helps operators explain why an application was accepted, a transaction was rejected, or a price was chosen.
 
-## 3. Cấu trúc của một decision table
+## 3. Structure of a Decision Table
 
-Một decision table thường được mô hình hóa bằng metadata, input definitions, output definitions và các rule row.
+A decision table is typically modeled with metadata, input definitions, output definitions, and rule rows.
 
 ### 3.1. Metadata
 
-Metadata nhận diện bảng và mô tả mục đích:
+Metadata identifies the table and describes its purpose:
 
 ~~~text
 decision-table shipping-fee {
-    description = "Tính phí giao hàng cho đơn hàng"
+    description = "Calculate shipping fee for orders"
     version = "1.0"
 }
 ~~~
 
-Tên và cú pháp chỉ minh họa. DSL cần xác định phạm vi tên, cách version hóa và metadata nào bắt buộc.
+Names and syntax are illustrative. The DSL must define naming scope, versioning approach, and which metadata fields are required.
 
-### 3.2. Input definitions
+### 3.2. Input Definitions
 
-Input definition khai báo tên, kiểu và cách lấy giá trị:
+Input definitions declare names, types, and how values are obtained:
 
 ~~~text
 inputs {
@@ -105,11 +105,11 @@ inputs {
 }
 ~~~
 
-Định nghĩa đầu vào giúp kiểm tra điều kiện và tránh so sánh những kiểu không tương thích.
+Input definitions enable condition checking and prevent comparing incompatible types.
 
-### 3.3. Output definitions
+### 3.3. Output Definitions
 
-Output definition khai báo kiểu kết quả:
+Output definitions declare outcome types:
 
 ~~~text
 outputs {
@@ -117,31 +117,31 @@ outputs {
 }
 ~~~
 
-Output có thể là scalar, enum, record hoặc một tập giá trị tùy khả năng của DSL.
+Outputs can be scalars, enums, records, or sets of values depending on the DSL's capabilities.
 
-### 3.4. Rule rows
+### 3.4. Rule Rows
 
-Mỗi row gán điều kiện cho các input và giá trị cho output. Tên rule hoặc ID ổn định giúp audit, kiểm thử và giải thích kết quả.
+Each row assigns conditions to inputs and values to outputs. Stable rule names or IDs assist auditing, testing, and outcome explanation.
 
-### 3.5. Hit policy
+### 3.5. Hit Policy
 
-Hit policy quyết định điều gì xảy ra khi có nhiều hàng cùng khớp. Đây là một phần semantics của bảng, không chỉ là cách hiển thị.
+The hit policy determines what happens when multiple rows match simultaneously. It is part of the table's semantics, not merely display formatting.
 
-## 4. Cách đọc điều kiện trong từng ô
+## 4. Reading Conditions in Each Cell
 
-Một ô điều kiện biểu diễn miền giá trị mà input phải thỏa mãn để hàng được xem là match.
+A condition cell represents the value domain an input must satisfy for the row to be considered a match.
 
-### 4.1. Giá trị bằng nhau
+### 4.1. Equality
 
-Ô có giá trị VIP có thể mang nghĩa memberType phải bằng VIP.
+A cell with value `VIP` can mean `memberType` must equal `VIP`.
 
 ### 4.2. Wildcard
 
-Ký hiệu wildcard có nghĩa hàng không giới hạn input đó. Ví dụ, bất kỳ loại thành viên nào đều thỏa mãn điều kiện ở cột memberType.
+A wildcard symbol means the row does not constrain that input. For example, any membership type satisfies the condition in the `memberType` column.
 
-### 4.3. So sánh
+### 4.3. Comparisons
 
-Một ô có thể biểu diễn:
+A cell can express:
 
 ~~~text
 < 1000000 VND
@@ -149,45 +149,45 @@ Một ô có thể biểu diễn:
 != SUSPENDED
 ~~~
 
-Toán tử được hỗ trợ phải phù hợp với kiểu dữ liệu. Không phải kiểu nào cũng có thứ tự để so sánh lớn hơn hoặc nhỏ hơn.
+Supported operators must match the data type. Not every type has an ordering for greater-than or less-than comparisons.
 
-### 4.4. Khoảng giá trị
+### 4.4. Value Ranges
 
-Điều kiện có thể dùng khoảng đóng hoặc khoảng mở:
+Conditions can use closed or open intervals:
 
 ~~~text
 [18, 65)
 ~~~
 
-Khoảng này gồm 18 và không gồm 65. DSL cần quy định cách viết và semantics của endpoint.
+This range includes 18 and excludes 65. The DSL must specify notation and endpoint semantics.
 
-### 4.5. Tập giá trị
+### 4.5. Value Sets
 
-Một ô có thể nhận một trong nhiều giá trị:
+A cell can accept one of multiple values:
 
 ~~~text
 in {HANOI, HCMC, DANANG}
 ~~~
 
-Tập hợp nên có kiểu phần tử đồng nhất và quy tắc xử lý giá trị trùng.
+Sets should have homogeneous element types and rules for handling duplicate values.
 
-### 4.6. Biểu thức
+### 4.6. Expressions
 
-Một số DSL cho phép dùng biểu thức:
+Some DSLs allow expressions:
 
 ~~~text
 total > minimumOrderValue
 ~~~
 
-Biểu thức cần được kiểm tra kiểu, giới hạn side effect và đánh giá theo một context nhất quán. Nếu biểu thức phụ thuộc dữ liệu thay đổi trong lúc đánh giá, kết quả có thể khó tái lập.
+Expressions must be type-checked, restricted from side effects, and evaluated against a consistent context. If an expression depends on data that changes during evaluation, results can be hard to reproduce.
 
-### 4.7. Giá trị thiếu và null
+### 4.7. Missing Values and Null
 
-Input không được cung cấp khác với input có giá trị null. DSL cần phân biệt missing, null và một giá trị mặc định. Wildcard có bao gồm null hay không cũng phải được định nghĩa.
+An unprovided input differs from an input whose value is `null`. The DSL must distinguish `missing`, `null`, and a default value. Whether wildcards include `null` must also be defined.
 
-## 5. Khai báo decision table bằng DSL
+## 5. Declaring Decision Tables in a DSL
 
-Một DSL dạng khai báo có thể biểu diễn bảng trực tiếp trong source file.
+A declarative DSL can represent a table directly in a source file.
 
 ~~~text
 decision-table shipping_fee {
@@ -224,11 +224,11 @@ decision-table shipping_fee {
 }
 ~~~
 
-Đây là ví dụ minh họa một bảng có chính sách UNIQUE. Engine phải bảo đảm không có hai hàng cùng match với một input hợp lệ; nếu có, đó là lỗi vi phạm hit policy.
+This example illustrates a table with the `UNIQUE` policy. The engine must ensure no two rows match a valid input simultaneously; if they do, it is a hit policy violation error.
 
-### 5.1. Cú pháp dạng hàng và cột
+### 5.1. Row-and-Column Syntax
 
-DSL khác có thể dùng bảng tường minh:
+Another DSL might use an explicit table:
 
 ~~~text
 decision-table shipping_fee
@@ -241,11 +241,11 @@ decision-table shipping_fee
 | NGOAI_THANH | -              | -        | 40000 VND |
 ~~~
 
-Ký hiệu dấu gạch ngang chỉ mang nghĩa wildcard trong ví dụ này. Một DSL thực tế cần chọn ký hiệu không xung đột với giá trị hợp lệ.
+The dash symbol simply means wildcard in this example. A real-world DSL must choose a symbol that does not conflict with valid values.
 
-### 5.2. Rule ID
+### 5.2. Rule IDs
 
-Mỗi hàng có thể có ID:
+Each row can have an ID:
 
 ~~~text
 rule R_SHIP_001:
@@ -253,84 +253,84 @@ rule R_SHIP_001:
     then fee = 0 VND
 ~~~
 
-Rule ID ổn định hữu ích cho audit và monitoring. Nếu ID tự sinh theo số dòng, việc chèn một hàng có thể làm thay đổi ID của mọi rule phía sau.
+Stable rule IDs are useful for auditing and monitoring. If IDs are auto-generated from row numbers, inserting a row can change the IDs of all subsequent rules.
 
-### 5.3. Mô tả rule
+### 5.3. Rule Descriptions
 
-Rule có thể mang description giải thích ý nghĩa nghiệp vụ, nguồn chính sách hoặc ngày hiệu lực. Mô tả không thay thế điều kiện thực thi nhưng giúp review và vận hành.
+A rule can carry a description explaining its business meaning, policy source, or effective date. Descriptions do not replace execution conditions, but they help review and operations.
 
-## 6. Các hit policy phổ biến
+## 6. Common Hit Policies
 
-Hit policy xác định cách engine xử lý số lượng hàng khớp. Nhiều chuẩn và sản phẩm dùng tên hoặc biến thể khác nhau; DSL cần công bố đúng semantics của dialect mình hỗ trợ.
+Hit policies define how the engine handles the number of matching rows. Various standards and products use different names or variants; the DSL must publish the exact semantics of the dialect it supports.
 
-| Hit policy | Ý nghĩa khái quát |
+| Hit policy | General Meaning |
 |---|---|
-| UNIQUE | Tối đa một hàng được khớp |
-| FIRST | Chọn hàng khớp đầu tiên theo thứ tự |
-| ANY | Nhiều hàng có thể khớp nếu output tương đương |
-| PRIORITY | Chọn kết quả có mức ưu tiên cao nhất |
-| COLLECT | Thu thập kết quả từ tất cả hàng khớp |
-| RULE ORDER | Trả các kết quả theo thứ tự hàng |
-| OUTPUT ORDER | Trả các kết quả theo thứ tự ưu tiên output |
+| UNIQUE | At most one row may match |
+| FIRST | Select the first matching row in order |
+| ANY | Multiple rows may match if outputs are equivalent |
+| PRIORITY | Select the outcome with the highest priority |
+| COLLECT | Gather outcomes from all matching rows |
+| RULE ORDER | Return outcomes in row order |
+| OUTPUT ORDER | Return outcomes in output priority order |
 
 ### 6.1. UNIQUE
 
-UNIQUE yêu cầu không có nhiều hơn một hàng khớp cho một input. Nếu không có hàng nào khớp, kết quả phụ thuộc default/no-match policy. Nếu nhiều hàng khớp, engine báo lỗi quyết định không duy nhất.
+`UNIQUE` requires no more than one row to match an input. If no row matches, the outcome depends on the default/no-match policy. If multiple rows match, the engine reports a non-unique decision error.
 
-UNIQUE phù hợp khi người thiết kế muốn mỗi trường hợp đầu vào có đúng một quy tắc cụ thể và overlap là lỗi mô hình.
+`UNIQUE` fits when designers want each input case to have exactly one specific rule and overlaps are modeling errors.
 
 ### 6.2. FIRST
 
-FIRST chọn hàng khớp đầu tiên theo thứ tự khai báo. Các hàng phía sau không được dùng cho kết quả của lần đánh giá đó.
+`FIRST` selects the first matching row in declaration order. Subsequent rows are not used for that evaluation's result.
 
-Policy này hữu ích khi thứ tự là một phần có chủ đích của chính sách, chẳng hạn quy tắc ngoại lệ được đặt trước quy tắc chung. Tuy nhiên, thêm hoặc sắp xếp lại hàng có thể thay đổi kết quả, vì vậy thứ tự cần được review và kiểm thử.
+This policy is useful when order is an intentional part of the policy, such as placing exception rules before general rules. However, adding or reordering rows can change results, so ordering must be reviewed and tested.
 
 ### 6.3. ANY
 
-ANY cho phép nhiều hàng cùng khớp nếu các output của chúng tương đương theo quy tắc equality đã định nghĩa. Nếu các hàng cùng match nhưng trả output khác nhau, engine báo conflict.
+`ANY` allows multiple rows to match simultaneously if their outputs are equivalent according to defined equality rules. If rows match together but return different outputs, the engine reports a conflict.
 
-ANY hữu ích khi có nhiều cách mô tả cùng một kết quả và người thiết kế muốn cho phép overlap nhưng không chấp nhận kết quả mâu thuẫn.
+`ANY` is useful when there are multiple ways to describe the same outcome and designers want to permit overlaps while disallowing conflicting outcomes.
 
 ### 6.4. PRIORITY
 
-PRIORITY chọn output có thứ tự ưu tiên cao nhất trong các kết quả của hàng khớp. Ưu tiên thường được xác định bởi thứ tự trong miền output hoặc metadata riêng.
+`PRIORITY` picks the output with the highest priority among the outputs of matching rows. Priority is typically determined by ordering within the output domain or dedicated metadata.
 
-Ví dụ, một quyết định phân loại rủi ro có thể trả LOW, MEDIUM, HIGH hoặc CRITICAL. Nếu nhiều rule match, PRIORITY có thể chọn mức nghiêm trọng nhất theo thứ tự đã công bố.
+For example, a risk-classification decision may return `LOW`, `MEDIUM`, `HIGH`, or `CRITICAL`. If multiple rules match, `PRIORITY` can choose the most severe level according to the published order.
 
 ### 6.5. COLLECT
 
-COLLECT thu thập output của tất cả hàng khớp. Kết quả thường là danh sách hoặc tập hợp. Một số dialect cho phép collector như SUM, MIN, MAX hoặc COUNT trên các output số.
+`COLLECT` gathers outputs of all matching rows. The result is usually a list or set. Some dialects allow collectors like `SUM`, `MIN`, `MAX`, or `COUNT` over numeric outputs.
 
 ~~~text
 hit-policy = COLLECT
 aggregate = SUM
 ~~~
 
-Ví dụ, nhiều quy tắc phụ phí có thể cùng match và mỗi hàng đóng góp một khoản phí. Engine cộng các khoản đó để tạo tổng phụ phí.
+For instance, multiple surcharge rules may match together and each row contributes a fee. The engine sums those fees to compute the total surcharge.
 
 ### 6.6. RULE ORDER
 
-RULE ORDER trả về các output của tất cả hàng khớp theo thứ tự khai báo. Nó giữ lại thứ tự của rule, có thể hữu ích khi thứ tự là dữ liệu có ý nghĩa đối với consumer.
+`RULE ORDER` returns outputs of all matching rows in declaration order. It preserves rule ordering, which can be useful when order carries meaning for the consumer.
 
 ### 6.7. OUTPUT ORDER
 
-OUTPUT ORDER trả về kết quả theo thứ tự ưu tiên của output thay vì thứ tự khai báo. Điều này cần một thứ tự so sánh hoặc priority rõ ràng.
+`OUTPUT ORDER` returns results according to output priority order rather than declaration order. This requires an explicit comparison order or priority.
 
-### 6.8. Hit policy phải gắn với kiểu kết quả
+### 6.8. Hit Policies Must Match Result Types
 
-COLLECT cần output có thể thu thập; SUM cần output số hoặc kiểu có phép cộng xác định; PRIORITY cần thứ tự output. Validator nên từ chối tổ hợp không có nghĩa thay vì để runtime thất bại muộn.
+`COLLECT` requires collectible outputs; `SUM` requires numeric outputs or types with defined addition; `PRIORITY` requires output ordering. Validators should reject nonsensical combinations rather than letting runtime fail late.
 
-## 7. No-match policy và default result
+## 7. No-Match Policy and Default Results
 
-Hit policy thường mô tả trường hợp có hàng match. DSL cũng phải quy định trường hợp không hàng nào match.
+Hit policies usually describe cases where rows match. The DSL must also specify what happens when no row matches.
 
-### 7.1. Không có hàng khớp
+### 7.1. No Matching Row
 
-Nếu input nằm ngoài mọi điều kiện, engine có thể trả no-match result, giá trị mặc định, trạng thái không xác định hoặc diagnostic. Hành vi phụ thuộc miền nghiệp vụ.
+If an input falls outside all conditions, the engine may return a no-match result, a default value, an unknown status, or a diagnostic. Behavior depends on the business domain.
 
-### 7.2. Default output
+### 7.2. Default Output
 
-Một bảng có thể khai báo default:
+A table can declare a default:
 
 ~~~text
 default {
@@ -338,95 +338,95 @@ default {
 }
 ~~~
 
-Default nên được phân biệt với một hàng wildcard. Hàng wildcard là rule có thể match cùng các rule khác; default thường chỉ áp dụng sau khi engine xác định không có rule nào phù hợp.
+A default should be distinguished from a wildcard row. A wildcard row is a rule that can match alongside other rules; a default usually applies only after the engine determines no rule matched.
 
-### 7.3. Reject hoặc fail closed
+### 7.3. Reject or Fail Closed
 
-Với quyết định bảo mật, quyền truy cập hoặc phê duyệt giao dịch, no-match có thể cần từ chối hoặc chuyển review. Không nên mặc định cho phép khi thiếu quy tắc.
+For security, access control, or transaction approval decisions, a no-match may need to reject or route to review. Missing rules should not default to permitting.
 
-### 7.4. Optional result
+### 7.4. Optional Result
 
-Một số API có thể trả Optional hoặc DecisionResult với trạng thái NO_MATCH. Cách này cho caller tự quyết định hành động tiếp theo nhưng phải tránh caller bỏ qua trạng thái.
+Some APIs may return an `Optional` or a `DecisionResult` with a `NO_MATCH` status. This lets the caller decide the next action, though care must be taken that callers do not ignore the status.
 
-### 7.5. Phân biệt no-match với evaluation error
+### 7.5. Distinguishing No-Match from Evaluation Error
 
-No-match nghĩa là đánh giá thành công nhưng không hàng nào thỏa điều kiện. Evaluation error nghĩa là không thể đánh giá, ví dụ thiếu input bắt buộc hoặc lỗi khi tính biểu thức. Hai trường hợp cần diagnostic khác nhau.
+No-match means evaluation succeeded but no row satisfied its conditions. Evaluation error means evaluation could not complete, such as missing a required input or an error while computing an expression. The two cases need distinct diagnostics.
 
-## 8. Tính đầy đủ của bảng
+## 8. Table Completeness
 
-Một bảng đầy đủ khi mọi đầu vào thuộc miền hợp lệ đều được xử lý theo semantics mong muốn.
+A table is complete when every input in the valid domain is handled according to intended semantics.
 
-### 8.1. Input domain
+### 8.1. Input Domain
 
-Để kiểm tra completeness, cần biết miền giá trị hợp lệ của từng input. Nếu age là Integer không âm, domain có thể là 0 trở lên; nếu area là enum, domain là tập thành viên đã khai báo.
+To check completeness, the valid value domain of each input must be known. If `age` is a non-negative `Integer`, the domain may be 0 and above; if `area` is an enum, the domain is the set of declared members.
 
 ### 8.2. Coverage
 
-Coverage cho biết phần miền đầu vào hoặc tổ hợp điều kiện đã được các rule bao phủ. Với miền hữu hạn nhỏ, có thể liệt kê mọi tổ hợp; với miền liên tục, cần phân tích khoảng và biên.
+Coverage indicates how much of the input domain or condition combinations are covered by rules. For small finite domains, all combinations can be enumerated; for continuous domains, interval and boundary analysis is needed.
 
 ### 8.3. Gaps
 
-Gap là một vùng đầu vào hợp lệ không match hàng nào. Ví dụ bảng phí chỉ có total dưới 100.000 và trên 500.000, bỏ sót khoảng từ 100.000 đến 500.000.
+A gap is a valid input region that matches no row. For example, a fee table has `total` under 100,000 and over 500,000, omitting the interval from 100,000 to 500,000.
 
-### 8.4. Wildcard và completeness
+### 8.4. Wildcards and Completeness
 
-Wildcard có thể bao phủ một miền rộng nhưng cũng có thể làm rule cụ thể trở nên unreachable hoặc gây overlap. Công cụ cần hiển thị vùng được wildcard bao phủ.
+A wildcard can cover a broad domain, but it can also make specific rules unreachable or cause overlaps. Tools should display the region covered by a wildcard.
 
-### 8.5. Completeness có điều kiện
+### 8.5. Conditional Completeness
 
-Một bảng có thể đầy đủ trong miền đầu vào đã được giới hạn bởi decision trước đó. Vì vậy, validator cần hiểu constraint và dependency thay vì chỉ xét mọi giá trị có thể về mặt kiểu.
+A table may be complete within an input domain already restricted by a prior decision. Therefore, validators should understand constraints and dependencies rather than checking every theoretically possible type value.
 
-### 8.6. Default không thay thế phân tích coverage
+### 8.6. Defaults Do Not Replace Coverage Analysis
 
-Default bảo đảm có kết quả cho no-match, nhưng có thể che một gap trong logic nghiệp vụ. Công cụ nên phân biệt coverage do rule cụ thể và fallback do default.
+A default ensures an outcome on no-match, but it can mask a gap in business logic. Tools should distinguish coverage from specific rules versus fallback from a default.
 
-## 9. Overlap, conflict và tính duy nhất
+## 9. Overlap, Conflict, and Uniqueness
 
-Overlap xảy ra khi hai hay nhiều hàng cùng thỏa mãn một input. Overlap có thể là lỗi hoặc hành vi được cho phép bởi hit policy.
+Overlap occurs when two or more rows simultaneously satisfy a single input. Overlap can be an error or allowed behavior depending on the hit policy.
 
-### 9.1. Overlap không mong muốn
+### 9.1. Unintended Overlap
 
-Giả sử hai hàng cùng match khi total lớn hơn 1.000.000 VND, nhưng một hàng trả discount 10% và hàng kia trả discount 20%. Với UNIQUE, đây là lỗi; với FIRST, thứ tự quyết định kết quả.
+Suppose two rows both match when `total` is greater than 1,000,000 VND, yet one row returns a 10% discount and the other returns a 20% discount. Under `UNIQUE`, this is an error; under `FIRST`, order determines the result.
 
-### 9.2. Equivalent overlap
+### 9.2. Equivalent Overlap
 
-Hai hàng có thể cùng match và trả cùng output. ANY có thể cho phép tình huống này, nhưng vẫn nên xem xét có cần gộp rule để tránh bảo trì trùng lặp hay không.
+Two rows may match simultaneously and return the same output. `ANY` permits this situation, though it is still worth considering whether to merge the rules to avoid duplicate maintenance.
 
-### 9.3. Conflict detection
+### 9.3. Conflict Detection
 
-Validator có thể so sánh điều kiện của các hàng để xác định giao nhau. Với biểu thức phức tạp, công cụ có thể không chứng minh được đầy đủ; khi đó nên báo trạng thái unknown thay vì khẳng định không overlap.
+A validator can compare row conditions to detect intersections. For complex expressions, the tool may not be able to fully prove intersection; in that case, it should report an `unknown` status rather than claiming no overlap exists.
 
-### 9.4. Priority giải quyết conflict như thế nào?
+### 9.4. How Does Priority Resolve Conflicts?
 
-PRIORITY chỉ giải quyết xung đột theo output priority đã khai báo. Nó không tự chứng minh các điều kiện đúng hoặc rằng ưu tiên nghiệp vụ là hợp lý.
+`PRIORITY` only resolves conflicts according to declared output priority. It does not prove that conditions are correct or that business priorities are sensible.
 
-### 9.5. Rule unreachable
+### 9.5. Unreachable Rules
 
-Một hàng có thể không bao giờ được chọn vì hàng FIRST trước đó bao phủ toàn bộ miền của nó hoặc điều kiện của nó mâu thuẫn. Validator nên cảnh báo rule unreachable.
+A row may never be selected because an earlier `FIRST` row covers its entire domain or its condition is contradictory. Validators should warn about unreachable rules.
 
-### 9.6. Dead rule
+### 9.6. Dead Rules
 
-Rule dead là rule không thể match trong mọi đầu vào hợp lệ. Nó có thể là dấu hiệu của điều kiện sai, dữ liệu schema đã đổi hoặc rule cũ không còn cần thiết.
+A dead rule is a rule that cannot match under any valid input. It can indicate a faulty condition, a changed data schema, or an obsolete rule that is no longer needed.
 
-## 10. Thứ tự quy tắc và precedence
+## 10. Rule Ordering and Precedence
 
-Thứ tự hàng có thể có hoặc không có ý nghĩa tùy hit policy.
+Row order may or may not carry meaning depending on the hit policy.
 
-### 10.1. Policy không phụ thuộc thứ tự
+### 10.1. Order-Independent Policies
 
-UNIQUE và ANY không nên dùng thứ tự dòng để giải quyết conflict. PRIORITY dùng thứ tự ưu tiên output được khai báo, không nhất thiết là vị trí hàng.
+`UNIQUE` and `ANY` should not use row order to resolve conflicts. `PRIORITY` uses declared output priority order, not necessarily row position.
 
-### 10.2. FIRST và RULE ORDER
+### 10.2. FIRST and RULE ORDER
 
-Với FIRST, thứ tự hàng quyết định rule thắng. Với RULE ORDER, thứ tự hàng quyết định thứ tự kết quả được trả. Vì vậy, thay đổi vị trí hàng là thay đổi logic có thể ảnh hưởng production.
+With `FIRST`, row order determines the winning rule. With `RULE ORDER`, row order determines the order of returned outcomes. Therefore, changing row position is a logic change that can impact production.
 
 ### 10.3. Specificity
 
-Một số DSL cung cấp policy chọn rule cụ thể nhất, ví dụ điều kiện có nhiều ràng buộc hơn được ưu tiên. Specificity cần được định nghĩa bằng thuật toán rõ ràng; không nên để engine tự suy đoán rằng điều kiện dài hơn luôn quan trọng hơn.
+Some DSLs provide a policy selecting the most specific rule, such as prioritizing a condition with more constraints. Specificity must be defined by an explicit algorithm; the engine should not guess that a longer condition is always more important.
 
-### 10.4. Explicit priority
+### 10.4. Explicit Priority
 
-Có thể khai báo priority trên từng rule:
+Priority can be declared on individual rules:
 
 ~~~text
 rule urgent_case priority 100:
@@ -434,93 +434,93 @@ rule urgent_case priority 100:
     then route = IMMEDIATE_REVIEW
 ~~~
 
-Nếu dùng priority của rule, cần định nghĩa tie-break khi bằng nhau và cách kết hợp với hit policy.
+If rule priority is used, define tie-breakers when equal and how it combines with the hit policy.
 
-### 10.5. Không trộn nhiều precedence ngầm
+### 10.5. Do Not Mix Implicit Precedences
 
-Kết hợp thứ tự dòng, rule priority, output priority và specificity mà không có quy tắc tổng thể khiến bảng khó dự đoán. Nên chọn một hit policy chính và chỉ thêm cơ chế phụ khi có nhu cầu rõ.
+Combining row order, rule priority, output priority, and specificity without an overarching rule makes tables hard to predict. Choose one primary hit policy and add secondary mechanisms only when clearly needed.
 
-## 11. Kiểu dữ liệu và so khớp điều kiện
+## 11. Data Types and Condition Matching
 
-Decision table chỉ đáng tin cậy khi các input, condition và output được kiểm tra kiểu.
+Decision tables are only reliable when inputs, conditions, and outputs are type-checked.
 
 ### 11.1. Numeric
 
-Số nguyên, số thập phân và tiền tệ cần phép so sánh phù hợp. Với Money, cần quy định currency và cách xử lý rounding; không so sánh hai số tiền khác currency như thể cùng đơn vị.
+Integers, decimals, and currencies need appropriate comparison operations. For `Money`, specify currency and rounding rules; do not compare two amounts in different currencies as if they shared a unit.
 
 ### 11.2. String
 
-So khớp chuỗi có thể phân biệt hoa thường hoặc không. Cần quy định Unicode normalization, trimming và collation nếu so sánh văn bản có ý nghĩa nghiệp vụ.
+String matching may be case-sensitive or case-insensitive. Specify Unicode normalization, trimming, and collation if text comparison carries business meaning.
 
 ### 11.3. Enum
 
-Enum giúp giới hạn miền đầu vào và output. Validator có thể phát hiện giá trị không tồn tại trước runtime.
+Enums restrict input and output domains. Validators can detect nonexistent values before runtime.
 
-### 11.4. Date và time
+### 11.4. Date and Time
 
-Điều kiện thời gian cần quy định timezone, instant, local date và biên khoảng. Ví dụ “trước 17:00” cần biết timezone nào và có bao gồm đúng 17:00 hay không.
+Temporal conditions must specify timezone, instant, local date, and interval boundaries. For example, "before 17:00" requires knowing which timezone applies and whether 17:00 itself is included.
 
 ### 11.5. Duration
 
-Duration là khoảng thời gian, không phải ngày giờ tuyệt đối. So sánh Duration cần thống nhất đơn vị hoặc chuyển về biểu diễn chuẩn.
+`Duration` is a span of time, not an absolute date/time. Comparing `Duration` values requires consistent units or conversion to a canonical representation.
 
 ### 11.6. Collection
 
-Condition có thể kiểm tra phần tử tồn tại, tập con hoặc số lượng phần tử. DSL cần quy định equality của collection là theo thứ tự, theo tập hợp hay theo multiset.
+Conditions can check element existence, subset relationships, or element count. The DSL must specify whether collection equality is ordered, set-based, or multiset-based.
 
-### 11.7. Record và object
+### 11.7. Records and Objects
 
-Một điều kiện có thể truy cập field của object đầu vào. Semantic analyzer cần xác minh field tồn tại và quyền truy cập.
+A condition can access fields of an input object. Semantic analysis must verify field existence and access permissions.
 
 ### 11.8. Coercion
 
-Không nên âm thầm chuyển chuỗi "100" sang số trong mọi ngữ cảnh. Coercion cần được xác định rõ để tránh so sánh chuỗi với số theo cách không mong muốn.
+Do not silently convert the string `"100"` to a number in all contexts. Coercion must be explicitly defined to avoid comparing strings with numbers in unintended ways.
 
-## 12. Null, missing và unknown
+## 12. Null, Missing, and Unknown
 
-Ba trạng thái này có thể tạo ra kết quả khác nhau trong logic quyết định.
+These three states can produce different outcomes in decision logic.
 
 ### 12.1. Null
 
-Null biểu diễn một giá trị được xác định là không có hoặc rỗng theo mô hình dữ liệu.
+`Null` represents a value explicitly defined as absent or empty according to the data model.
 
 ### 12.2. Missing
 
-Missing nghĩa là trường đầu vào không được cung cấp. Nó có thể là lỗi schema hoặc là trường tùy chọn.
+`Missing` means an input field was not provided. It may indicate a schema error or an optional field.
 
 ### 12.3. Unknown
 
-Unknown có thể xuất hiện khi dữ liệu chưa được xác định hoặc biểu thức không thể đánh giá do thiếu thông tin. Một số DSL dùng logic ba giá trị true/false/unknown.
+`Unknown` can occur when data is not yet determined or an expression cannot be evaluated due to missing information. Some DSLs use three-valued logic (`true`/`false`/`unknown`).
 
-### 12.4. So sánh với null
+### 12.4. Comparing with Null
 
-Trong nhiều ngôn ngữ, phép so sánh thông thường với null không trả true hoặc false như người dùng mong đợi. DSL cần định nghĩa toán tử is null, is missing hoặc exists thay vì dựa vào hành vi ngầm.
+In many languages, regular comparisons with `null` do not return `true` or `false` as users expect. The DSL must define operators like `is null`, `is missing`, or `exists` instead of relying on implicit behavior.
 
-### 12.5. Unknown trong condition
+### 12.5. Unknown in Conditions
 
-Nếu condition trả unknown, engine có thể coi hàng không match, báo lỗi hoặc truyền trạng thái unknown theo semantics riêng. Quy tắc phải nhất quán giữa các operator và hit policy.
+If a condition returns `unknown`, the engine may treat the row as non-matching, report an error, or propagate `unknown` according to dedicated semantics. Rules must be consistent across operators and hit policies.
 
-### 12.6. Không biến lỗi dữ liệu thành no-match
+### 12.6. Do Not Turn Data Errors into No-Match
 
-Nếu input bắt buộc bị thiếu, coi mọi hàng là không match có thể dẫn đến fallback sai. Thường nên xác thực input trước khi đánh giá bảng.
+If a required input is missing, treating all rows as non-matching can lead to wrong fallbacks. Usually, inputs should be validated before evaluating the table.
 
-## 13. Biểu thức và hàm trong decision table
+## 13. Expressions and Functions in Decision Tables
 
-Một decision table có thể dùng biểu thức để mô tả điều kiện phức tạp hơn phép so sánh trực tiếp.
+A decision table can use expressions to describe conditions more complex than direct comparisons.
 
-### 13.1. Input expression
+### 13.1. Input Expressions
 
-Input có thể được tính từ context:
+Inputs can be computed from context:
 
 ~~~text
 input customerAge = yearsBetween(customer.birthDate, today())
 ~~~
 
-Biểu thức cần có kiểu trả về và quy tắc xử lý lỗi.
+Expressions need a return type and error-handling rules.
 
-### 13.2. Condition expression
+### 13.2. Condition Expressions
 
-Condition có thể kết hợp nhiều thuộc tính:
+Conditions can combine multiple properties:
 
 ~~~text
 customer.active
@@ -528,38 +528,38 @@ and order.total >= policy.minimum
 and order.country in policy.allowedCountries
 ~~~
 
-### 13.3. Pure functions
+### 13.3. Pure Functions
 
-Nên ưu tiên hàm thuần trong điều kiện: cùng đầu vào cho cùng kết quả và không tạo side effect. Gọi API hoặc sửa trạng thái trong lúc đánh giá làm kết quả khó tái lập và khó kiểm thử.
+Pure functions should be preferred in conditions: identical inputs yield identical outputs with no side effects. Calling APIs or mutating state during evaluation makes results hard to reproduce and hard to test.
 
-### 13.4. Snapshot đầu vào
+### 13.4. Input Snapshots
 
-Engine nên đánh giá tất cả hàng trên cùng một snapshot input. Nếu dữ liệu bị thay đổi giữa lúc kiểm tra các hàng, hai rule có thể được đánh giá trên những trạng thái khác nhau.
+The engine should evaluate all rows against the same input snapshot. If data changes while checking rows, two rules could be evaluated on different states.
 
-### 13.5. Timeout và giới hạn
+### 13.5. Timeouts and Limits
 
-Biểu thức phức tạp hoặc hàm miền cần giới hạn thời gian và tài nguyên. Một decision table không nên có khả năng gây vòng lặp vô hạn hoặc truy vấn không giới hạn.
+Complex expressions or domain functions need time and resource bounds. A decision table must not be able to cause infinite loops or unbounded queries.
 
-### 13.6. Evaluation error
+### 13.6. Evaluation Errors
 
-Nếu hàm ném lỗi, engine cần phân biệt lỗi tính toán với điều kiện false. Có thể dừng toàn bảng, đánh dấu rule lỗi hoặc dùng error policy, nhưng hành vi phải được định nghĩa.
+If a function throws an error, the engine must distinguish computation errors from `false` conditions. It can halt the entire table, mark the rule as failed, or use an error policy, provided the behavior is defined.
 
-## 14. Nhiều output và kiểu kết quả
+## 14. Multiple Outputs and Result Types
 
-Một decision table có thể trả nhiều trường thay vì một giá trị.
+A decision table can return multiple fields instead of a single value.
 
-### 14.1. Nhiều output columns
+### 14.1. Multiple Output Columns
 
-Ví dụ quyết định khoản vay có thể trả:
+For example, a loan decision may return:
 
-- decision: APPROVE, REJECT hoặc REVIEW.
-- interestRate: tỷ lệ lãi suất.
-- creditLimit: hạn mức.
-- reasonCode: mã lý do.
+- `decision`: `APPROVE`, `REJECT`, or `REVIEW`.
+- `interestRate`: interest rate percentage.
+- `creditLimit`: credit limit.
+- `reasonCode`: reason code.
 
-### 14.2. Output record
+### 14.2. Output Records
 
-Có thể gói kết quả vào một record có kiểu:
+Results can be packaged into a typed record:
 
 ~~~text
 type LoanDecision = {
@@ -570,341 +570,341 @@ type LoanDecision = {
 }
 ~~~
 
-### 14.3. Output consistency
+### 14.3. Output Consistency
 
-Các cột output có thể có ràng buộc chéo. Ví dụ REJECT không được trả creditLimit dương; APPROVE cần có interestRate. Validator có thể kiểm tra schema hoặc constraint sau khi tính output.
+Output columns may have cross-field constraints. For example, `REJECT` must not return a positive `creditLimit`; `APPROVE` requires an `interestRate`. Validators can check schemas or constraints after computing outputs.
 
-### 14.4. Output nullability
+### 14.4. Output Nullability
 
-Một output có thể không áp dụng trong một nhánh. Cần khai báo nullable hoặc kiểu union thay vì để trống ô với ý nghĩa không rõ.
+An output may not apply in a particular branch. Declare nullable or union types rather than leaving cells blank with unclear meaning.
 
-### 14.5. Output aggregation
+### 14.5. Output Aggregation
 
-Với COLLECT, mỗi hàng có thể trả một record. Aggregator cần xác định kết quả là list, set hay phép tổng hợp và cách xử lý phần tử trùng.
+With `COLLECT`, each row may return a record. The aggregator must specify whether the result is a list, a set, or an aggregation operation, and how duplicate elements are handled.
 
-## 15. Kết hợp nhiều decision table
+## 15. Combining Multiple Decision Tables
 
-Một quyết định lớn có thể được chia thành các bảng nhỏ để quản lý từng phần nghiệp vụ.
+A large decision can be split into smaller tables to manage individual business parts.
 
-### 15.1. Decision chaining
+### 15.1. Decision Chaining
 
 ~~~mermaid
 flowchart TD
-    A[Thông tin khách hàng] --> B[Bảng phân loại rủi ro]
+    A[Customer information] --> B[Risk classification table]
     B --> C[Risk category]
-    C --> D[Bảng xác định hạn mức]
+    C --> D[Credit limit determination table]
     D --> E[Credit limit]
-    E --> F[Bảng quyết định cuối]
+    E --> F[Final decision table]
     F --> G[Approve / Reject / Review]
 ~~~
 
-### 15.2. Dependency
+### 15.2. Dependencies
 
-Decision graph cần có thứ tự rõ ràng. Bảng sau chỉ được đánh giá khi input phụ thuộc đã có giá trị.
+A decision graph requires a clear ordering. A downstream table is only evaluated once its dependent inputs have values.
 
 ### 15.3. Reuse
 
-Một bảng phân loại khách hàng có thể được dùng bởi nhiều workflow. Nên version hóa và định danh bảng để caller biết chính xác policy nào đang được áp dụng.
+A customer classification table can be used by multiple workflows. Tables should be versioned and identified so callers know exactly which policy is applied.
 
-### 15.4. Tránh dependency cycle
+### 15.4. Avoiding Dependency Cycles
 
-Nếu bảng A cần output của B và B lại cần output của A, không thể đánh giá theo mô hình tuần tự thông thường. Cần phát hiện cycle hoặc dùng một semantics giải quyết cố định được thiết kế riêng.
+If table A needs B's output and B needs A's output, standard sequential evaluation is impossible. Cycles must be detected or handled using specially designed fixed-point resolution semantics.
 
-### 15.5. Composed decisions
+### 15.5. Composed Decisions
 
-Một decision service có thể gọi nhiều bảng và kết hợp kết quả. Cần ghi nhận decision ID, version từng bảng và input snapshot để giải thích kết quả tổng thể.
+A decision service may invoke multiple tables and combine outcomes. Record decision IDs, each table's version, and input snapshots to explain the overall result.
 
-## 16. Decision table và các dạng luật khác
+## 16. Decision Tables and Other Rule Forms
 
-DSL luật có thể hỗ trợ nhiều cách biểu diễn logic. Mỗi cách phù hợp với một dạng vấn đề.
+Rule DSLs can support multiple logic representations. Each suits a different class of problem.
 
-| Dạng biểu diễn | Phù hợp khi |
+| Representation | Best suited when |
 |---|---|
-| Decision table | Nhiều tổ hợp điều kiện và kết quả cần so sánh |
-| If/else | Luồng điều khiển ngắn, có thứ tự rõ |
-| Decision tree | Muốn thể hiện các nhánh tuần tự và câu hỏi |
-| Rule set | Nhiều luật độc lập có thể kích hoạt |
-| Truth table | Logic Boolean hữu hạn |
-| State machine | Hành vi phụ thuộc trạng thái và sự kiện theo thời gian |
-| Workflow | Điều phối các bước, tác vụ và dependency |
+| Decision table | Many condition-outcome combinations need comparison |
+| If/else | Short control flow with clear ordering |
+| Decision tree | Sequential branching and questions need visualization |
+| Rule set | Many independent rules can activate |
+| Truth table | Finite Boolean logic |
+| State machine | Behavior depends on states and events over time |
+| Workflow | Orchestrating steps, tasks, and dependencies |
 
-### 16.1. Decision tree
+### 16.1. Decision Trees
 
-Decision tree biểu diễn việc kiểm tra điều kiện theo từng nhánh. Nó có thể dễ đọc khi có ít câu hỏi tuần tự, nhưng nhiều tổ hợp điều kiện có thể tạo cây sâu và lặp lại nhánh.
+Decision trees represent condition checks branch by branch. They can be easy to read with few sequential questions, but many condition combinations can create deep trees with repeated branches.
 
-### 16.2. Rule set
+### 16.2. Rule Sets
 
-Rule set có thể cho phép nhiều rule độc lập cùng kích hoạt và tạo side effect. Decision table thường tập trung vào ánh xạ input sang output, dù DSL có thể hỗ trợ output mô tả action.
+Rule sets can allow multiple independent rules to activate together and produce side effects. Decision tables usually focus on mapping inputs to outputs, though a DSL may support action-describing outputs.
 
-### 16.3. State machine
+### 16.3. State Machines
 
-State machine mô tả trạng thái hiện tại, sự kiện và chuyển trạng thái. Decision table có thể được dùng để quyết định transition hoặc guard, nhưng không tự mô tả toàn bộ lifecycle.
+State machines describe current state, events, and state transitions. A decision table can be used to decide transitions or guards, but it does not describe the entire lifecycle on its own.
 
 ### 16.4. If/else
 
-If/else phù hợp cho logic điều khiển nhỏ. Khi số điều kiện và ngoại lệ tăng, decision table giúp tách dữ liệu quy tắc khỏi flow điều khiển.
+`If`/`else` fits small control logic. As conditions and exceptions grow, decision tables help separate rule data from control flow.
 
-## 17. Tích hợp với Decision Model and Notation
+## 17. Integration with Decision Model and Notation
 
-Decision Model and Notation (DMN) là một tiêu chuẩn của OMG dùng để mô hình hóa quyết định và decision requirements, trong đó decision table là một biểu diễn quan trọng.
+Decision Model and Notation (DMN) is an OMG standard for modeling decisions and decision requirements, in which decision tables are a key representation.
 
-### 17.1. Decision requirements graph
+### 17.1. Decision Requirements Graph
 
-DMN có thể mô tả các quyết định, input data và dependency giữa chúng bằng Decision Requirements Graph (DRG). Điều này giúp người thiết kế thấy một quyết định phụ thuộc vào dữ liệu hoặc quyết định nào khác.
+DMN can describe decisions, input data, and dependencies between them using a Decision Requirements Graph (DRG). This helps designers see which data or other decisions a decision depends on.
 
 ### 17.2. FEEL
 
-DMN sử dụng Friendly Enough Expression Language (FEEL) cho biểu thức trong mô hình. FEEL có semantics riêng cho kiểu, range, list và biểu thức. Một DSL khác không nên tự nhận tương thích FEEL nếu không triển khai đúng đặc tả liên quan.
+DMN uses Friendly Enough Expression Language (FEEL) for expressions in models. FEEL has dedicated semantics for types, ranges, lists, and expressions. Another DSL should not claim FEEL compatibility without implementing the relevant specification properly.
 
-### 17.3. Hit policy
+### 17.3. Hit Policies
 
-DMN định nghĩa các hit policy như Unique, First, Any, Priority, Collect, Rule Order và Output Order. Một DSL có thể chọn hỗ trợ một tập con hoặc có policy mở rộng, nhưng cần ghi rõ điểm khác biệt.
+DMN defines hit policies such as `Unique`, `First`, `Any`, `Priority`, `Collect`, `Rule Order`, and `Output Order`. A DSL may choose to support a subset or provide extended policies, but differences must be documented clearly.
 
-### 17.4. Import/export
+### 17.4. Import/Export
 
-Nếu DSL muốn trao đổi decision model với công cụ DMN, cần ánh xạ metadata, expression, type, hit policy và output. Không phải mọi cú pháp DSL đều có thể chuyển đổi lossless sang DMN.
+If a DSL needs to exchange decision models with DMN tools, metadata, expressions, types, hit policies, and outputs must be mapped. Not every DSL syntax can be converted losslessly to DMN.
 
-### 17.5. Tiêu chuẩn và implementation
+### 17.5. Standards and Implementations
 
-Một sản phẩm có thể hỗ trợ một phần tiêu chuẩn hoặc có extension riêng. Tài liệu cần nói rõ mức tương thích, phiên bản và giới hạn để người dùng không hiểu nhầm.
+A product may support part of a standard or provide proprietary extensions. Documentation must clearly state compatibility levels, versions, and limitations so users are not misled.
 
-## 18. Validation và phân tích tĩnh
+## 18. Validation and Static Analysis
 
-Validator kiểm tra decision table trước khi phát hành hoặc thực thi.
+Validators check decision tables before publishing or execution.
 
-### 18.1. Structural validation
+### 18.1. Structural Validation
 
-Kiểm tra bảng có input và output definitions, số cột hợp lệ, mỗi hàng có đủ ô và rule ID không trùng.
+Check that the table has input and output definitions, valid column counts, enough cells per row, and no duplicate rule IDs.
 
-### 18.2. Type validation
+### 18.2. Type Validation
 
-Kiểm tra kiểu input, condition và output tương thích. Ví dụ không cho so sánh Money với Date hoặc gán String vào output Boolean nếu không có conversion được khai báo.
+Check that input, condition, and output types are compatible. For example, disallow comparing `Money` with `Date` or assigning `String` to a `Boolean` output unless a conversion is declared.
 
-### 18.3. Hit policy validation
+### 18.3. Hit Policy Validation
 
-UNIQUE cần phân tích overlap; ANY cần kiểm tra output tương đương ở vùng giao; COLLECT cần output/aggregator tương thích.
+`UNIQUE` requires overlap analysis; `ANY` requires checking output equivalence in overlapping regions; `COLLECT` requires compatible outputs and aggregators.
 
-### 18.4. Completeness analysis
+### 18.4. Completeness Analysis
 
-Phân tích vùng đầu vào chưa được bao phủ và hiển thị ví dụ hoặc constraint gây gap.
+Analyze uncovered input regions and display examples or constraints causing gaps.
 
-### 18.5. Redundancy analysis
+### 18.5. Redundancy Analysis
 
-Hai rule có điều kiện tương đương và output giống nhau có thể là redundancy. Công cụ có thể cảnh báo để người sở hữu quyết định có gộp hay giữ lại vì lý do audit.
+Two rules with equivalent conditions and identical outputs may be redundant. Tools can warn so owners decide whether to merge them or keep them for audit reasons.
 
-### 18.6. Unreachable rules
+### 18.6. Unreachable Rules
 
-Phát hiện rule bị rule khác che phủ hoàn toàn theo FIRST hoặc không thể thỏa mãn do điều kiện mâu thuẫn.
+Detect rules completely shadowed by an earlier rule under `FIRST`, or rules that cannot be satisfied due to contradictory conditions.
 
-### 18.7. Expression safety
+### 18.7. Expression Safety
 
-Kiểm tra hàm được gọi có được phép trong decision context, có side effect hay không và có thể tiêu tốn tài nguyên quá mức không.
+Check whether called functions are allowed in a decision context, whether they have side effects, and whether they can consume excessive resources.
 
-### 18.8. Static analysis limits
+### 18.8. Static Analysis Limits
 
-Với biểu thức tổng quát hoặc dữ liệu ngoài, công cụ có thể không chứng minh được overlap hay completeness. Kết quả nên có trạng thái proven, disproven hoặc unknown thay vì khẳng định quá mức.
+For general expressions or external data, tools may not be able to prove overlap or completeness. Results should have `proven`, `disproven`, or `unknown` statuses rather than making overconfident claims.
 
-## 19. Thực thi decision table trong runtime
+## 19. Executing Decision Tables at Runtime
 
-Runtime nhận input, chuẩn hóa dữ liệu, đánh giá hàng và áp dụng hit policy để tạo result.
+The runtime receives inputs, normalizes data, evaluates rows, and applies the hit policy to produce a result.
 
-### 19.1. Input binding
+### 19.1. Input Binding
 
-Caller cung cấp giá trị theo tên hoặc cấu trúc record. Engine kiểm tra trường bắt buộc, kiểu và constraint trước khi bắt đầu match.
+Callers provide values by name or record structure. The engine checks required fields, types, and constraints before starting matching.
 
 ### 19.2. Normalization
 
-Nếu DSL cho phép normalization như trim chuỗi hoặc chuẩn hóa enum, việc này nên diễn ra ở một bước được định nghĩa. Không tự ý thay đổi dữ liệu gốc theo quy tắc không công bố.
+If the DSL allows normalization such as trimming strings or normalizing enums, this should happen in a defined step. Do not silently alter original data using undocumented rules.
 
-### 19.3. Row evaluation
+### 19.3. Row Evaluation
 
-Engine đánh giá các condition của một hàng. Với điều kiện AND, có thể dừng khi một điều kiện false nếu biểu thức thuần và không có side effect. Nếu DSL có short-circuit semantics, cần đặc tả.
+The engine evaluates a row's conditions. For `AND` conditions, it can stop when one condition is `false` if expressions are pure and side-effect free. If the DSL has short-circuit semantics, specify them.
 
-### 19.4. Match collection
+### 19.4. Match Collection
 
-Engine thu thập các hàng khớp hoặc dừng sớm với policy FIRST. Với policy khác, có thể cần đánh giá mọi hàng để xác định kết quả cuối.
+The engine collects matching rows or stops early under the `FIRST` policy. For other policies, it may need to evaluate every row to determine the final outcome.
 
-### 19.5. Hit policy application
+### 19.5. Hit Policy Application
 
-Sau khi xác định tập match, engine áp dụng UNIQUE, ANY, PRIORITY, COLLECT hoặc policy đã khai báo.
+After determining the match set, the engine applies `UNIQUE`, `ANY`, `PRIORITY`, `COLLECT`, or the declared policy.
 
-### 19.6. Result object
+### 19.6. Result Object
 
-Result nên chứa output, decision/table ID, version, trạng thái match, rule IDs đã áp dụng và diagnostic nếu có. Caller có thể dùng metadata để audit mà không cần truy vấn lại source.
+The result should contain outputs, decision/table ID, version, match status, applied rule IDs, and diagnostics if any. Callers can use metadata for auditing without re-querying source.
 
 ### 19.7. Determinism
 
-Cùng version bảng và cùng input snapshot cần tạo cùng kết quả nếu biểu thức không dùng thời gian, randomness hoặc nguồn ngoài không được cố định.
+The same table version and the same input snapshot must produce the same outcome if expressions do not use time, randomness, or unpinned external sources.
 
-## 20. Hiệu năng và tối ưu hóa
+## 20. Performance and Optimization
 
-Decision table có thể có hàng trăm hoặc hàng nghìn rule. Engine cần tối ưu nhưng vẫn giữ nguyên semantics.
+A decision table may contain hundreds or thousands of rules. The engine needs to optimize while preserving semantics.
 
-### 20.1. Precompile conditions
+### 20.1. Precompiling Conditions
 
-Parser và semantic analyzer có thể chuyển condition thành biểu diễn trung gian để tránh parse lại mỗi lần đánh giá.
+Parsers and semantic analyzers can convert conditions into an intermediate representation to avoid reparsing on every evaluation.
 
-### 20.2. Index theo input
+### 20.2. Indexing by Input
 
-Các điều kiện equality trên enum hoặc key có thể được lập index để giảm số hàng cần xét. Range condition có thể dùng interval index nếu có lợi.
+Equality conditions on enums or keys can be indexed to reduce the number of rows examined. Range conditions can use interval indexes when beneficial.
 
-### 20.3. Short-circuit
+### 20.3. Short-Circuiting
 
-Với policy cho phép, engine có thể dừng khi đã biết kết quả. FIRST thường có thể dừng sau hàng đầu tiên match; UNIQUE phải tiếp tục đủ để phát hiện hàng match thứ hai.
+When the policy allows, the engine can stop as soon as the outcome is known. `FIRST` can typically stop after the first matching row; `UNIQUE` must continue far enough to detect a second matching row.
 
-### 20.4. Decision cache
+### 20.4. Decision Cache
 
-Có thể cache kết quả theo input key nếu quyết định thuần, dữ liệu phụ thuộc có version và cache invalidation được xác định. Không cache quyết định phụ thuộc vào thời gian hoặc trạng thái ngoài mà không đưa chúng vào key.
+Results can be cached by input key if the decision is pure, dependent data is versioned, and cache invalidation is defined. Do not cache decisions that depend on time or external state without including them in the key.
 
-### 20.5. Batch evaluation
+### 20.5. Batch Evaluation
 
-Một số workload cần đánh giá nhiều input. Batch API có thể giảm overhead, nhưng phải xác định mỗi input có context và result riêng.
+Some workloads evaluate many inputs. A batch API can reduce overhead, provided each input has its own context and result.
 
 ### 20.6. Profiling
 
-Theo dõi số hàng được xét, thời gian đánh giá, rule match và chi phí biểu thức. Không ghi input nhạy cảm vào profiling log.
+Track the number of rows evaluated, evaluation time, rule matches, and expression cost. Do not log sensitive inputs in profiling logs.
 
-### 20.7. Không tối ưu làm đổi thứ tự
+### 20.7. Do Not Optimize by Altering Order
 
-Reordering rule có thể thay đổi FIRST hoặc RULE ORDER. Optimizer chỉ được sắp xếp lại khi chứng minh được semantics không đổi.
+Reordering rules can change `FIRST` or `RULE ORDER`. Optimizers may reorder only when semantic equivalence is proven.
 
-## 21. Kiểm thử decision table
+## 21. Testing Decision Tables
 
-Kiểm thử nên bao phủ rule, biên điều kiện, overlap, no-match và hit policy.
+Testing should cover individual rules, condition boundaries, overlaps, no-match, and hit policies.
 
-### 21.1. Test từng hàng
+### 21.1. Per-Row Tests
 
-Tạo ít nhất một input đại diện để xác nhận mỗi rule có thể match và trả output mong đợi.
+Create at least one representative input to confirm each rule can match and return the expected output.
 
-### 21.2. Boundary tests
+### 21.2. Boundary Tests
 
-Với điều kiện total < 1.000.000 và total >= 1.000.000, kiểm thử giá trị ngay dưới, đúng bằng và ngay trên ngưỡng. Với date range, kiểm thử cả endpoint.
+For conditions `total < 1,000,000` and `total >= 1,000,000`, test values just below, equal to, and just above the threshold. For date ranges, test endpoints as well.
 
-### 21.3. No-match tests
+### 21.3. No-Match Tests
 
-Tạo input không khớp hàng nào và xác minh default, reject hoặc NO_MATCH result.
+Create inputs matching no row and verify the default, rejection, or `NO_MATCH` result.
 
-### 21.4. Overlap tests
+### 21.4. Overlap Tests
 
-Tạo input cố ý làm nhiều hàng match. Kiểm tra UNIQUE báo lỗi, FIRST chọn hàng đúng thứ tự, ANY xác minh output tương đương và COLLECT trả đủ kết quả.
+Create inputs intentionally matching multiple rows. Verify `UNIQUE` raises an error, `FIRST` selects the row in order, `ANY` checks output equivalence, and `COLLECT` returns all results.
 
-### 21.5. Type and missing input tests
+### 21.5. Type and Missing Input Tests
 
-Kiểm tra input sai kiểu, thiếu trường, null, unknown và giá trị ngoài miền.
+Test wrong-type inputs, missing fields, `null`, `unknown`, and out-of-domain values.
 
-### 21.6. Property-based testing
+### 21.6. Property-Based Testing
 
-Sinh nhiều input trong domain để kiểm tra invariant như không có phí âm, hạn mức không vượt trần hoặc decision không có trạng thái mâu thuẫn.
+Generate many inputs within the domain to check invariants such as no negative fees, limits never exceeding caps, or decisions never entering contradictory states.
 
-### 21.7. Pairwise và combinatorial testing
+### 21.7. Pairwise and Combinatorial Testing
 
-Khi có nhiều input, toàn bộ tổ hợp có thể quá lớn. Pairwise hoặc combinatorial testing chọn tập trường hợp bao phủ tương tác giữa các cặp hoặc nhóm điều kiện quan trọng.
+When there are many inputs, all combinations can be too large. Pairwise or combinatorial testing picks a set of cases covering interactions between pairs or key groups of conditions.
 
-### 21.8. Regression tests
+### 21.8. Regression Tests
 
-Mỗi thay đổi rule có thể làm thay đổi quyết định cũ. Lưu input/output của các trường hợp quan trọng để so sánh giữa version.
+Any rule change can alter old decisions. Store inputs/outputs of important cases to compare across versions.
 
-### 21.9. Golden decision tests
+### 21.9. Golden Decision Tests
 
-Có thể lưu fixture gồm input, expected output và expected rule IDs. Điều này giúp phát hiện thay đổi không chủ ý trong hit policy hoặc rule ordering.
+Store fixtures containing inputs, expected outputs, and expected rule IDs. This detects unintended changes in hit policies or rule ordering.
 
-### 21.10. Test giải thích
+### 21.10. Explanation Tests
 
-Ngoài output, kiểm tra rule IDs và reason codes để bảo đảm người dùng có thể truy vết vì sao kết quả được chọn.
+Beyond outputs, verify rule IDs and reason codes so users can trace why an outcome was chosen.
 
-## 22. Quản lý phiên bản và vòng đời luật
+## 22. Versioning and Rule Lifecycle Management
 
-Decision table thường phản ánh chính sách nghiệp vụ có hiệu lực theo thời gian. Version và lifecycle cần được quản lý rõ.
+Decision tables often reflect business policies effective over time. Versions and lifecycles must be clearly managed.
 
-### 22.1. Version bất biến
+### 22.1. Immutable Versions
 
-Một version đã phát hành nên được coi là immutable. Thay đổi rule tạo version mới để các quyết định cũ có thể được tái hiện.
+A released version should be treated as immutable. Modifying rules creates a new version so old decisions can be reproduced.
 
-### 22.2. Effective date
+### 22.2. Effective Dates
 
-Bảng có thể có thời điểm bắt đầu và kết thúc hiệu lực. Cần xác định timezone, endpoint và hành vi khi hai version có khoảng hiệu lực chồng nhau.
+Tables can have effective start and end timestamps. Specify timezone, endpoints, and behavior when two versions have overlapping effective intervals.
 
-### 22.3. Draft và published
+### 22.3. Draft and Published
 
-Draft có thể được chỉnh sửa và thử nghiệm; published version được runtime sử dụng. Việc publish nên gắn với validation và approval theo quy trình quản trị.
+Drafts can be edited and tested; published versions are used by the runtime. Publishing should tie into validation and approval under governance workflows.
 
 ### 22.4. Rollback
 
-Có thể quay lại version trước nếu version mới gây lỗi. Rollback cần xác định có áp dụng cho quyết định mới, quyết định đang xử lý hay cả hai.
+It should be possible to revert to a previous version if a new version causes errors. Rollback must specify whether it applies to new decisions, in-flight decisions, or both.
 
-### 22.5. Audit history
+### 22.5. Audit History
 
-Lưu ai tạo, ai sửa, ai phê duyệt, thay đổi gì và version nào được triển khai. Lịch sử không nên chỉ lưu nội dung cuối cùng.
+Record who created, edited, approved, what changed, and which version was deployed. History should not store only the final content.
 
 ### 22.6. Migration
 
-Đổi tên input, kiểu output hoặc hit policy có thể phá caller. Cần version schema, migration note và kiểm tra tương thích trước khi phát hành.
+Renaming inputs, output types, or hit policies can break callers. Schema versioning, migration notes, and compatibility checks are required before release.
 
-## 23. Giải thích kết quả và khả năng audit
+## 23. Explaining Results and Auditability
 
-Một hệ thống luật tốt cần giải thích được quyết định đã đưa ra.
+A good rule system must be able to explain the decisions it makes.
 
-### 23.1. Matched rule IDs
+### 23.1. Matched Rule IDs
 
-Engine có thể trả ID của các rule đã match. Với FIRST, đó là rule được chọn; với COLLECT, là toàn bộ rule đóng góp vào kết quả.
+The engine can return IDs of matched rules. With `FIRST`, that is the selected rule; with `COLLECT`, it is all rules contributing to the result.
 
-### 23.2. Decision trace
+### 23.2. Decision Trace
 
-Trace có thể ghi input đã chuẩn hóa, hàng được xét, kết quả từng condition, rule match và hit policy. Dữ liệu nhạy cảm cần được che hoặc giới hạn quyền truy cập.
+Traces can record normalized inputs, rows examined, each condition's result, rule matches, and the hit policy. Sensitive data should be masked or access-controlled.
 
-### 23.3. Reason codes
+### 23.3. Reason Codes
 
-Output có thể kèm mã lý do như HIGH_RISK, INSUFFICIENT_DATA hoặc VIP_DISCOUNT. Reason code ổn định giúp báo cáo và hỗ trợ khách hàng.
+Outputs can include reason codes such as `HIGH_RISK`, `INSUFFICIENT_DATA`, or `VIP_DISCOUNT`. Stable reason codes assist reporting and customer support.
 
-### 23.4. Explainability cho người nghiệp vụ
+### 23.4. Explainability for Business Users
 
-Một giao diện có thể hiển thị câu giải thích như “Đơn hàng thuộc nội thành và có giá trị từ 1.000.000 VND nên được miễn phí giao hàng”. Câu giải thích nên được tạo từ rule metadata và input thực tế.
+An interface can display an explanation such as "Order is inner-city and has a value of at least 1,000,000 VND, so shipping is free." Explanations should be generated from rule metadata and actual inputs.
 
-### 23.5. Không lưu quá nhiều dữ liệu
+### 23.5. Do Not Over-Store Data
 
-Audit cần đủ để tái hiện quyết định nhưng không nên lưu toàn bộ thông tin cá nhân hoặc credential nếu không cần. Có thể dùng input snapshot đã được lọc hoặc reference đến bản ghi có kiểm soát quyền.
+Audits need enough data to reproduce decisions without storing unnecessary personal data or credentials. Filtered input snapshots or access-controlled references to records can be used.
 
-### 23.6. Correlation ID
+### 23.6. Correlation IDs
 
-Gắn decision ID với request, workflow và transaction giúp truy vết từ đầu vào đến hành động cuối.
+Linking decision IDs with requests, workflows, and transactions enables tracing from initial input to final action.
 
-## 24. Bảo mật và quản trị quyền
+## 24. Security and Permission Governance
 
-Decision table có thể quyết định quyền truy cập, phê duyệt, giá và giới hạn giao dịch. Vì vậy, thay đổi bảng có thể có tác động lớn.
+Decision tables can determine access rights, approvals, pricing, and transaction limits. Therefore, table changes can have major impacts.
 
-### 24.1. Quyền chỉnh sửa
+### 24.1. Edit Permissions
 
-Chỉ người có quyền mới được tạo hoặc sửa decision table. Quyền xem, thử nghiệm và publish có thể tách biệt.
+Only authorized users may create or edit decision tables. View, test, and publish permissions can be separated.
 
-### 24.2. Approval workflow
+### 24.2. Approval Workflow
 
-Chính sách nhạy cảm có thể yêu cầu review hoặc phê duyệt hai người trước khi publish. Quy trình cần ghi nhận version được duyệt.
+Sensitive policies may require peer review or two-person approval before publishing. Workflows must record the approved version.
 
-### 24.3. Separation of duties
+### 24.3. Separation of Duties
 
-Người viết rule và người phát hành có thể là hai vai trò khác nhau để giảm nguy cơ thay đổi không được kiểm soát.
+The rule author and the publisher can be two separate roles to reduce the risk of uncontrolled changes.
 
-### 24.4. Input trust
+### 24.4. Input Trust
 
-Không giả định input từ caller là đáng tin. Kiểm tra schema, domain, authorization và nguồn dữ liệu trước khi đánh giá.
+Do not assume inputs from callers are trustworthy. Validate schema, domain, authorization, and data sources before evaluation.
 
-### 24.5. Expression sandbox
+### 24.5. Expression Sandbox
 
-Nếu DSL cho phép expression tùy ý, giới hạn hàm được gọi, side effect, thời gian và bộ nhớ. Không thực thi script không tin cậy trong quyền của runtime chính.
+If the DSL permits arbitrary expressions, restrict callable functions, side effects, time, and memory. Do not execute untrusted scripts with main runtime privileges.
 
-### 24.6. Version và integrity
+### 24.6. Versioning and Integrity
 
-Có thể ký hoặc checksum artifact luật đã phát hành để phát hiện thay đổi ngoài quy trình. Runtime chỉ nạp version từ nguồn được tin cậy.
+Released rule artifacts can be signed or checksummed to detect out-of-band modifications. The runtime only loads versions from trusted sources.
 
-### 24.7. Sensitive decision data
+### 24.7. Sensitive Decision Data
 
-Input có thể chứa dữ liệu tài chính hoặc thông tin định danh. Trace và report cần phân quyền, retention và redaction phù hợp.
+Inputs may contain financial data or identifying information. Traces and reports require proper access control, retention, and redaction.
 
-## 25. Tích hợp decision table với workflow và API
+## 25. Integrating Decision Tables with Workflows and APIs
 
-Decision table thường là một bước trong một quy trình rộng hơn.
+A decision table is often one step in a broader process.
 
-### 25.1. Gọi từ workflow
+### 25.1. Calling from a Workflow
 
 ~~~text
 workflow approve_order {
@@ -916,29 +916,29 @@ workflow approve_order {
 }
 ~~~
 
-Workflow chịu trách nhiệm lấy dữ liệu và điều phối; bảng quyết định trả kết quả nghiệp vụ.
+The workflow is responsible for fetching data and orchestrating; the decision table returns the business outcome.
 
-### 25.2. API decision service
+### 25.2. Decision Service API
 
-Một decision table có thể được cung cấp qua API nhận input record và trả output cùng metadata. API cần version endpoint hoặc version decision để caller kiểm soát thay đổi.
+A decision table can be exposed via an API that accepts an input record and returns output alongside metadata. The API needs versioned endpoints or decision versions so callers control changes.
 
-### 25.3. Error mapping
+### 25.3. Error Mapping
 
-No-match, invalid input, evaluation error và conflict nên có mã lỗi riêng. Caller cần phân biệt lỗi nghiệp vụ với lỗi kỹ thuật.
+No-match, invalid input, evaluation error, and conflict should have distinct error codes. Callers need to distinguish business errors from technical errors.
 
-### 25.4. Transaction boundary
+### 25.4. Transaction Boundaries
 
-Đánh giá decision thường nên là thao tác thuần. Nếu sau đó có side effect như ghi database hoặc gửi message, workflow hoặc service layer chịu trách nhiệm transaction và retry.
+Decision evaluation should generally be a pure operation. If subsequent side effects occur such as database writes or message publishing, the workflow or service layer is responsible for transactions and retries.
 
 ### 25.5. Idempotency
 
-Nếu quyết định kích hoạt hành động, caller cần bảo đảm request retry không tạo side effect trùng. Decision table chỉ trả kết quả; cơ chế idempotency thường nằm ở tầng xử lý nghiệp vụ.
+If a decision triggers actions, callers must ensure retried requests do not produce duplicate side effects. The decision table only returns a result; idempotency mechanisms usually live in the business processing layer.
 
-## 26. Ví dụ tổng hợp: quyết định phê duyệt đơn hàng
+## 26. Comprehensive Example: Order Approval Decision
 
-Giả sử hệ thống cần quyết định đơn hàng được tự động phê duyệt, từ chối hay chuyển nhân viên xem xét. Các input gồm tổng giá trị, trạng thái khách hàng và mức rủi ro.
+Suppose a system needs to decide whether an order is automatically approved, rejected, or routed for manual review. Inputs include total value, customer status, and risk level.
 
-### 26.1. Mô hình input và output
+### 26.1. Input and Output Model
 
 ~~~text
 enum CustomerStatus {
@@ -980,165 +980,165 @@ type ApprovalResult = {
 }
 ~~~
 
-### 26.2. Decision table
+### 26.2. Decision Table
 
-| Tổng giá trị | Khách hàng | Rủi ro | Quyết định | Lý do |
+| Total Value | Customer | Risk | Decision | Reason |
 |---|---|---|---|---|
-| Bất kỳ | SUSPENDED | Bất kỳ | REJECT | CUSTOMER_SUSPENDED |
-| Bất kỳ | Bất kỳ | CRITICAL | REJECT | CRITICAL_RISK |
-| Trên 50.000.000 VND | Bất kỳ | Bất kỳ | MANUAL_REVIEW | HIGH_VALUE |
-| Bất kỳ | NEW | HIGH | MANUAL_REVIEW | NEW_CUSTOMER_HIGH_RISK |
-| Đến 50.000.000 VND | ACTIVE | LOW | APPROVE | STANDARD_APPROVAL |
+| Any | SUSPENDED | Any | REJECT | CUSTOMER_SUSPENDED |
+| Any | Any | CRITICAL | REJECT | CRITICAL_RISK |
+| Over 50,000,000 VND | Any | Any | MANUAL_REVIEW | HIGH_VALUE |
+| Any | NEW | HIGH | MANUAL_REVIEW | NEW_CUSTOMER_HIGH_RISK |
+| Up to 50,000,000 VND | ACTIVE | LOW | APPROVE | STANDARD_APPROVAL |
 
-Bảng này minh họa nhiều rule có thể overlap. Ví dụ đơn hàng giá trị cao và rủi ro CRITICAL thỏa cả hai hàng đầu và hàng giá trị cao. Vì vậy, cần chọn hit policy phù hợp hoặc thiết kế lại điều kiện.
+This table illustrates that multiple rules can overlap. For instance, a high-value order with `CRITICAL` risk satisfies both the `CRITICAL` risk row and the high-value row. Thus, an appropriate hit policy must be selected or conditions redesigned.
 
-### 26.3. Dùng FIRST có chủ đích
+### 26.3. Intentional Use of FIRST
 
-Nếu chính sách quy định khách hàng bị khóa và rủi ro critical phải được xử lý trước, FIRST có thể được dùng với thứ tự:
+If policy dictates that suspended customers and critical risks must be handled first, `FIRST` can be used in the order:
 
-1. Khách hàng SUSPENDED.
-2. Rủi ro CRITICAL.
-3. Giá trị cao.
-4. Khách hàng mới có rủi ro cao.
-5. Điều kiện tự động phê duyệt.
+1. `SUSPENDED` customer.
+2. `CRITICAL` risk.
+3. High value.
+4. New customer with high risk.
+5. Auto-approval condition.
 
-Khi đó, vị trí hàng là một phần logic và cần được kiểm thử.
+In this case, row position is part of the logic and must be tested.
 
-### 26.4. Thiết kế UNIQUE bằng cách phân hoạch miền
+### 26.4. Designing UNIQUE by Partitioning Domains
 
-Nếu muốn dùng UNIQUE, cần tách các miền sao cho không overlap. Có thể xác định rõ điều kiện risk trước, rồi phân hoạch giá trị và trạng thái khách hàng thành các tổ hợp rời nhau. Validator cần xác nhận không có giao giữa các hàng trong miền hợp lệ.
+If `UNIQUE` is desired, domains must be split so there is no overlap. Risk conditions can be specified first, followed by partitioning value and customer status into disjoint combinations. The validator must confirm no intersection between rows within the valid domain.
 
-### 26.5. No-match
+### 26.5. No-Match
 
-Nếu không hàng nào khớp, hệ thống có thể trả MANUAL_REVIEW với reason code NO_MATCH hoặc báo lỗi nếu bảng được kỳ vọng bao phủ mọi trường hợp. Lựa chọn phải phù hợp policy và không nên ngầm cho phép giao dịch.
+If no row matches, the system can return `MANUAL_REVIEW` with reason code `NO_MATCH` or report an error if the table is expected to cover all cases. The choice must align with policy and should not implicitly permit the transaction.
 
-### 26.6. Decision trace
+### 26.6. Decision Trace
 
-Kết quả nên chứa decision table ID, version, matched rule ID, output và correlation ID. Người vận hành có thể xác định vì sao đơn được duyệt hoặc chuyển review.
+The result should include decision table ID, version, matched rule ID, output, and correlation ID. Operators can determine why the order was approved or routed for review.
 
-## 27. Những sai lầm thường gặp
+## 27. Common Mistakes
 
-### 27.1. Không khai báo hit policy
+### 27.1. Not Declaring a Hit Policy
 
-Khi nhiều hàng cùng match, engine có thể không biết nên chọn một hay thu thập tất cả. Hit policy cần được ghi rõ và validate.
+When multiple rows match, the engine may not know whether to pick one or collect all. The hit policy must be stated explicitly and validated.
 
-### 27.2. Dùng FIRST nhưng không quản lý thứ tự
+### 27.2. Using FIRST Without Managing Order
 
-Thêm một hàng lên đầu có thể thay đổi kết quả. Cần coi việc sắp xếp hàng là thay đổi logic, review và regression test.
+Inserting a row at the top can change outcomes. Treat row reordering as a logic change requiring review and regression testing.
 
-### 27.3. Dùng wildcard quá rộng
+### 27.3. Overly Broad Wildcards
 
-Wildcard có thể làm một rule bao phủ nhiều trường hợp và che các rule cụ thể phía sau. Cần phân tích overlap và unreachable.
+Wildcards can make a rule cover too many cases and shadow specific rules below it. Overlap and reachability analysis is required.
 
-### 27.4. Bỏ qua no-match
+### 27.4. Ignoring No-Match
 
-Nếu không có hàng nào khớp, runtime có thể trả trạng thái không rõ hoặc caller xử lý sai. Cần khai báo default hoặc no-match policy.
+If no row matches, the runtime may return an unclear status or the caller may mishandle it. Declare a default or no-match policy.
 
-### 27.5. Trộn null với missing
+### 27.5. Mixing Null with Missing
 
-Dữ liệu không được gửi và dữ liệu có giá trị null có thể mang ý nghĩa nghiệp vụ khác nhau. Schema phải phân biệt.
+Data not sent and data explicitly set to `null` can carry different business meanings. The schema must distinguish them.
 
-### 27.6. So sánh không cùng kiểu
+### 27.6. Comparing Incompatible Types
 
-So sánh tiền tệ khác currency hoặc ngày giờ khác timezone có thể tạo kết quả sai. Dùng kiểu miền và conversion tường minh.
+Comparing amounts in different currencies or timestamps in different timezones can yield wrong results. Use domain types and explicit conversions.
 
-### 27.7. Đưa side effect vào condition
+### 27.7. Putting Side Effects in Conditions
 
-Gọi API hoặc cập nhật trạng thái trong lúc match khiến kết quả phụ thuộc thứ tự và có thể thực hiện nhiều lần. Condition nên thuần và có thể tái lập.
+Calling APIs or updating state during matching makes results order-dependent and prone to repeated execution. Conditions should be pure and reproducible.
 
-### 27.8. Không kiểm tra coverage
+### 27.8. Not Checking Coverage
 
-Bảng có thể thiếu khoảng giá trị hoặc tổ hợp trạng thái. Cần phân tích completeness và kiểm thử biên.
+Tables may lack value ranges or status combinations. Completeness analysis and boundary testing are required.
 
-### 27.9. Không version hóa policy
+### 27.9. Not Versioning Policies
 
-Sửa trực tiếp bảng đang dùng khiến không thể giải thích quyết định lịch sử. Phát hành version bất biến và lưu version trong trace.
+Editing an active table directly makes historical decisions impossible to explain. Publish immutable versions and store the version in traces.
 
-### 27.10. Không giải thích kết quả
+### 27.10. Not Explaining Outcomes
 
-Chỉ trả APPROVE hoặc REJECT có thể không đủ để audit. Nên có rule ID, reason code và trace phù hợp.
+Returning only `APPROVE` or `REJECT` may be insufficient for auditing. Include appropriate rule IDs, reason codes, and traces.
 
-### 27.11. Coi mọi overlap đều là lỗi
+### 27.11. Treating All Overlaps as Errors
 
-Một số policy như COLLECT hoặc PRIORITY được thiết kế để xử lý nhiều hàng match. Cần phân tích overlap theo hit policy thay vì cấm tất cả.
+Policies such as `COLLECT` or `PRIORITY` are designed to handle multiple matching rows. Analyze overlaps according to the hit policy rather than forbidding all of them.
 
-### 27.12. Coi mọi overlap đều an toàn
+### 27.12. Assuming All Overlaps Are Safe
 
-FIRST hoặc PRIORITY có thể che xung đột nghiệp vụ. Dù policy cho phép overlap, vẫn cần kiểm tra và giải thích thứ tự hoặc mức ưu tiên.
+`FIRST` or `PRIORITY` can hide business conflicts. Even when the policy allows overlaps, ordering and priority levels must still be checked and explained.
 
-## 28. Nguyên tắc thiết kế decision table trong DSL
+## 28. Principles for Designing Decision Tables in a DSL
 
-Một DSL luật và quyết định tốt cần giúp người viết biểu diễn logic rõ, kiểm tra được và giải thích được.
+A good rule and decision DSL helps authors express logic clearly, checkably, and explainably.
 
-### 28.1. Định nghĩa input/output có kiểu
+### 28.1. Typed Input/Output Definitions
 
-Mỗi cột cần tên, kiểu, nguồn và constraint. Tránh để engine suy đoán kiểu từ giá trị trong từng hàng.
+Each column needs a name, type, source, and constraints. Avoid letting the engine infer types from individual cell values.
 
-### 28.2. Hit policy tường minh
+### 28.2. Explicit Hit Policies
 
-Khai báo UNIQUE, FIRST, ANY, PRIORITY, COLLECT hoặc policy được hỗ trợ. Kiểm tra output schema có tương thích với policy.
+Declare `UNIQUE`, `FIRST`, `ANY`, `PRIORITY`, `COLLECT`, or supported policies. Verify that output schemas are compatible with the policy.
 
-### 28.3. Xử lý no-match rõ ràng
+### 28.3. Clear No-Match Handling
 
-Định nghĩa default, reject, optional result hoặc lỗi. Không để caller tự suy đoán trạng thái khi bảng không match.
+Define a default, rejection, optional result, or error. Do not leave callers to guess state when no rows match.
 
-### 28.4. Phân tích completeness và overlap
+### 28.4. Completeness and Overlap Analysis
 
-Công cụ nên phát hiện gap, overlap, rule unreachable và redundancy trong giới hạn có thể chứng minh.
+Tools should detect gaps, overlaps, unreachable rules, and redundancy within provable limits.
 
-### 28.5. Điều kiện thuần
+### 28.5. Pure Conditions
 
-Giới hạn expression side effect và dùng snapshot input nhất quán để kết quả có thể tái lập.
+Restrict expression side effects and use consistent input snapshots so outcomes are reproducible.
 
-### 28.6. Output có thể giải thích
+### 28.6. Explainable Outputs
 
-Giữ rule ID, reason code, decision version và trace metadata để audit và hỗ trợ vận hành.
+Retain rule IDs, reason codes, decision versions, and trace metadata for auditing and operational support.
 
-### 28.7. Version hóa bất biến
+### 28.7. Immutable Versioning
 
-Thay đổi policy tạo version mới; quản lý effective date, approval và rollback rõ ràng.
+Policy changes create new versions; manage effective dates, approvals, and rollbacks cleanly.
 
-### 28.8. Kiểm thử biên và conflict
+### 28.8. Boundary and Conflict Testing
 
-Kiểm thử từng hàng, boundary, no-match, overlap và hit policy. Lưu regression cases cho các quyết định quan trọng.
+Test each row, boundaries, no-match, overlaps, and hit policies. Maintain regression cases for critical decisions.
 
-### 28.9. Tách quyết định khỏi điều phối
+### 28.9. Separating Decisions from Orchestration
 
-Decision table trả kết quả; workflow hoặc service điều phối side effect. Cách tách này giúp bảng dễ kiểm thử và tái sử dụng.
+Decision tables return results; workflows or services orchestrate side effects. This separation keeps tables easy to test and reuse.
 
-### 28.10. Công bố semantics của DSL
+### 28.10. Publishing DSL Semantics
 
-Tài liệu cần định nghĩa cú pháp cell, wildcard, range, null, equality, ordering, priority, aggregation và lỗi đánh giá. Tránh để hành vi phụ thuộc ngầm vào implementation.
+Documentation must define cell syntax, wildcards, ranges, null, equality, ordering, priority, aggregation, and evaluation errors. Avoid letting behavior implicitly depend on implementation details.
 
-## 29. Thuật ngữ cần nhớ
+## 29. Key Terms to Remember
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Decision Table | Bảng biểu diễn các quy tắc bằng điều kiện và kết quả |
-| Input Column | Cột khai báo dữ liệu đầu vào của quyết định |
-| Output Column | Cột khai báo kết quả của quyết định |
-| Rule Row | Một hàng quy tắc với điều kiện và output |
-| Hit Policy | Chính sách xử lý khi không, một hoặc nhiều hàng khớp |
-| UNIQUE | Yêu cầu tối đa một hàng match |
-| FIRST | Chọn hàng match đầu tiên theo thứ tự |
-| ANY | Cho phép nhiều hàng match nếu output tương đương |
-| PRIORITY | Chọn output có mức ưu tiên cao nhất |
-| COLLECT | Thu thập kết quả từ tất cả hàng match |
-| RULE ORDER | Trả kết quả theo thứ tự khai báo hàng |
-| OUTPUT ORDER | Trả kết quả theo thứ tự ưu tiên output |
-| Wildcard | Điều kiện không giới hạn một input |
-| No-match | Không có hàng nào thỏa điều kiện |
-| Completeness | Mức độ bao phủ miền đầu vào hợp lệ |
-| Coverage Gap | Vùng đầu vào không được rule nào bao phủ |
-| Overlap | Vùng đầu vào làm nhiều hàng cùng match |
-| Conflict | Nhiều rule tạo ra kết quả không tương thích |
-| Unreachable Rule | Rule không thể được chọn với đầu vào hợp lệ |
-| Decision Requirements Graph | Đồ thị mô tả dependency giữa các quyết định |
-| DMN | Tiêu chuẩn mô hình hóa quyết định của OMG |
-| FEEL | Ngôn ngữ biểu thức được dùng trong DMN |
-| Decision Trace | Dấu vết đánh giá và rule đã được áp dụng |
-| Reason Code | Mã giải thích kết quả quyết định |
-| Effective Date | Thời điểm một phiên bản policy bắt đầu có hiệu lực |
-| Regression Test | Kiểm thử để phát hiện kết quả cũ bị thay đổi ngoài ý muốn |
+| Decision Table | Table representing rules via conditions and outcomes |
+| Input Column | Column declaring input data for a decision |
+| Output Column | Column declaring outcomes of a decision |
+| Rule Row | A rule row containing conditions and outputs |
+| Hit Policy | Policy handling zero, one, or multiple matching rows |
+| UNIQUE | Requires at most one row to match |
+| FIRST | Selects the first matching row in order |
+| ANY | Permits multiple matching rows if outputs are equivalent |
+| PRIORITY | Selects the output with the highest priority |
+| COLLECT | Gathers outcomes from all matching rows |
+| RULE ORDER | Returns outcomes in row declaration order |
+| OUTPUT ORDER | Returns outcomes in output priority order |
+| Wildcard | Condition placing no restriction on an input |
+| No-match | No row satisfies its conditions |
+| Completeness | Degree of coverage over the valid input domain |
+| Coverage Gap | Input region covered by no rule |
+| Overlap | Input region causing multiple rows to match simultaneously |
+| Conflict | Multiple rules producing incompatible outcomes |
+| Unreachable Rule | Rule that cannot be selected for any valid input |
+| Decision Requirements Graph | Graph describing dependencies between decisions |
+| DMN | OMG's decision modeling standard |
+| FEEL | Expression language used in DMN |
+| Decision Trace | Evaluation trace and rules applied |
+| Reason Code | Code explaining a decision outcome |
+| Effective Date | Time at which a policy version takes effect |
+| Regression Test | Test detecting unintended changes to prior outcomes |
 
-Bảng quyết định giúp biểu diễn logic nghiệp vụ dưới dạng các điều kiện và kết quả có thể đọc, so sánh và kiểm tra. Trong DSL, decision table cần có input/output được định kiểu, cú pháp condition rõ ràng, hit policy tường minh và no-match behavior được công bố. Các phân tích completeness, overlap, conflict và unreachable rule giúp phát hiện lỗ hổng trước khi phát hành; runtime trace, version và reason code giúp giải thích quyết định sau khi vận hành. Khi điều kiện được giữ thuần, policy được version hóa và các trường hợp biên được kiểm thử, decision table trở thành một cách tổ chức luật dễ bảo trì và phù hợp cho sự phối hợp giữa chuyên gia nghiệp vụ với nhóm phát triển.
+Decision tables help express business logic as conditions and outcomes that can be read, compared, and verified. In a DSL, a decision table needs typed inputs/outputs, clear condition syntax, an explicit hit policy, and published no-match behavior. Completeness, overlap, conflict, and unreachable-rule analyses help uncover flaws before release; runtime traces, versions, and reason codes help explain decisions after deployment. When conditions are kept pure, policies are versioned, and boundary cases are tested, decision tables become a maintainable rule organization suited for collaboration between domain experts and development teams.

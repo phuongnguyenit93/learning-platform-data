@@ -1,51 +1,51 @@
-# Theo dõi trạng thái đơn hàng bằng sự kiện và `scan`
+# Tracking Order State with Events and `scan`
 
-## Mục tiêu
+## Objectives
 
-Trong bài thực hành này, bạn sẽ xây dựng một pipeline nhận các sự kiện cập nhật đơn hàng và tạo ra trạng thái mới sau mỗi sự kiện hợp lệ. Bạn sẽ dùng `Flux` để biểu diễn luồng sự kiện, `scan` để tích lũy trạng thái, các toán tử lọc và kiểm soát luồng để xử lý dữ liệu, cùng `StepVerifier` để kiểm thử hành vi bất đồng bộ.
+In this exercise, you will build a pipeline that receives order update events and produces a new state after each valid event. You will use `Flux` to represent the event stream, `scan` to accumulate state, filtering and stream-control operators to process data, and `StepVerifier` to test asynchronous behavior.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this exercise, you will be able to:
 
-- Mô hình hóa sự kiện và trạng thái đơn hàng theo hướng bất biến.
-- Xác định quy tắc chuyển trạng thái và từ chối sự kiện không hợp lệ.
-- Dùng `scan(initialState, accumulator)` để phát ra toàn bộ lịch sử trạng thái.
-- Xử lý sự kiện trùng lặp, sai thứ tự và sự kiện thuộc đơn hàng khác.
-- Kiểm soát nhu cầu dữ liệu, chọn scheduler phù hợp và kiểm thử bằng `StepVerifier`.
+- Model order events and state immutably.
+- Define state transition rules and reject invalid events.
+- Use `scan(initialState, accumulator)` to emit the full state history.
+- Handle duplicate events, out-of-order events, and events belonging to other orders.
+- Control data demand, choose appropriate schedulers, and test with `StepVerifier`.
 
-## Bối cảnh bài toán
+## Problem Context
 
-Một hệ thống bán hàng nhận sự kiện từ nhiều thành phần: thanh toán, kho hàng và đơn vị vận chuyển. Mỗi sự kiện mô tả một thay đổi của đơn hàng, chẳng hạn `PAID`, `PACKING` hoặc `SHIPPED`. Dịch vụ theo dõi cần dựng lại trạng thái hiện tại từ chuỗi sự kiện và phát ra cập nhật để giao diện hoặc dịch vụ thông báo sử dụng.
+An e-commerce system receives events from multiple components: payment, warehouse, and shipping carrier. Each event describes an order state change, such as `PAID`, `PACKING`, or `SHIPPED`. The tracking service must reconstruct the current state from the event sequence and emit updates for use by the UI or notification service.
 
-Luồng đầu vào có thể chứa sự kiện của nhiều đơn hàng, sự kiện gửi lại do retry, hoặc sự kiện đến sai thứ tự. Vì vậy, reducer phải kiểm tra mã đơn hàng, mã sự kiện, thời điểm và quy tắc chuyển trạng thái. Bài thực hành dùng một nguồn `Flux` hữu hạn để kết quả dễ tái hiện; trong ứng dụng thực tế, nguồn này có thể đến từ Kafka, RabbitMQ hoặc một adapter Reactive Streams khác.
+The input stream may contain events for multiple orders, redelivered events due to retries, or events arriving out of order. Therefore, the reducer must verify the order ID, event ID, timestamp, and transition rules. This exercise uses a finite `Flux` source so results are reproducible; in a real application, this source could come from Kafka, RabbitMQ, or another Reactive Streams adapter.
 
-## 1. Xác định hợp đồng trạng thái
+## 1. Defining the State Contract
 
-Một đơn hàng bắt đầu ở trạng thái `CREATED`. Các chuyển trạng thái hợp lệ được quy định như sau:
+An order begins in the `CREATED` state. Valid state transitions are defined as follows:
 
-| Trạng thái hiện tại | Trạng thái tiếp theo hợp lệ |
+| Current state | Valid next states |
 |---|---|
 | `CREATED` | `PAID`, `CANCELLED` |
 | `PAID` | `PACKING`, `CANCELLED` |
 | `PACKING` | `SHIPPED`, `CANCELLED` |
 | `SHIPPED` | `DELIVERED` |
-| `DELIVERED` | Không có; trạng thái kết thúc |
-| `CANCELLED` | Không có; trạng thái kết thúc |
+| `DELIVERED` | None; terminal state |
+| `CANCELLED` | None; terminal state |
 
-Mỗi `OrderEvent` mang bốn thông tin: `orderId`, `eventId`, `nextStatus` và `occurredAt`. `eventId` định danh duy nhất một sự kiện trong phạm vi đơn hàng. Khi cùng một `eventId` được gửi lại, pipeline phải bỏ qua sự kiện đó để tránh cập nhật trạng thái hai lần.
+Each `OrderEvent` carries four fields: `orderId`, `eventId`, `nextStatus`, and `occurredAt`. `eventId` uniquely identifies an event within an order. When the same `eventId` is redelivered, the pipeline must ignore that event to avoid updating state twice.
 
-Sự kiện mới cũng phải có `occurredAt` không sớm hơn thời điểm cập nhật gần nhất. Quy tắc này giúp phát hiện dữ liệu đến sai thứ tự theo thời gian nghiệp vụ. Trong hệ thống phân tán thực tế, cần thống nhất nguồn thời gian và chính sách xử lý sự kiện đến muộn; bài tập này chọn cách từ chối sự kiện cũ để giữ reducer đơn giản, dễ kiểm chứng.
+A new event must also have an `occurredAt` no earlier than the most recent update timestamp. This rule detects data arriving out of order with respect to business time. In a real distributed system, you must agree on a time source and a late-event handling policy; this exercise chooses to reject stale events to keep the reducer simple and easy to verify.
 
 ```mermaid
 flowchart LR
-    A[Event source] --> B[Lọc theo orderId]
-    B --> C[scan với trạng thái ban đầu]
-    C --> D[OrderState sau mỗi sự kiện]
-    D --> E[Lưu snapshot hoặc phát thông báo]
+    A[Event source] --> B[Filter by orderId]
+    B --> C[scan with initial state]
+    C --> D[OrderState after each event]
+    D --> E[Save snapshot or emit notification]
 ```
 
-## 2. Tạo mô hình dữ liệu và reducer
+## 2. Creating the Data Model and Reducer
 
-Sử dụng Java 17 trở lên và Reactor Core. Đặt các kiểu dữ liệu dưới đây trong file `OrderTracking.java`. Các `record` giúp trạng thái dễ so sánh và hạn chế việc sửa dữ liệu sau khi phát ra downstream.
+Use Java 17 or later and Reactor Core. Place the types below in `OrderTracking.java`. Using `record` types makes states easy to compare and limits mutation after emitting downstream.
 
 ```java
 import java.time.Instant;
@@ -79,7 +79,7 @@ public class OrderTracking {
             Objects.requireNonNull(nextStatus, "nextStatus");
             Objects.requireNonNull(occurredAt, "occurredAt");
             if (orderId.isBlank() || eventId.isBlank()) {
-                throw new IllegalArgumentException("orderId và eventId không được rỗng");
+                throw new IllegalArgumentException("orderId and eventId must not be blank");
             }
         }
     }
@@ -117,25 +117,25 @@ public class OrderTracking {
 
     static OrderState apply(OrderState current, OrderEvent event) {
         if (!current.orderId().equals(event.orderId())) {
-            throw new IllegalArgumentException("Sự kiện không thuộc đơn hàng đang xử lý");
+            throw new IllegalArgumentException("Event does not belong to the order being processed");
         }
 
-        // Một sự kiện đã xử lý có thể được broker gửi lại sau retry.
+        // An already-processed event may be redelivered by the broker after a retry.
         if (current.processedEventIds().contains(event.eventId())) {
             return current;
         }
 
         if (current.status().isTerminal()) {
-            throw new IllegalStateException("Đơn hàng đã ở trạng thái kết thúc: " + current.status());
+            throw new IllegalStateException("Order is already in a terminal state: " + current.status());
         }
         if (event.occurredAt().isBefore(current.updatedAt())) {
-            throw new IllegalStateException("Sự kiện đến muộn hơn trạng thái hiện tại");
+            throw new IllegalStateException("Event is older than the current state");
         }
 
         Set<OrderStatus> allowed = ALLOWED_TRANSITIONS.getOrDefault(current.status(), Set.of());
         if (!allowed.contains(event.nextStatus())) {
             throw new IllegalStateException(
-                    "Không thể chuyển từ " + current.status() + " sang " + event.nextStatus());
+                    "Cannot transition from " + current.status() + " to " + event.nextStatus());
         }
 
         List<OrderStatus> nextHistory = new ArrayList<>(current.history());
@@ -186,22 +186,22 @@ public class OrderTracking {
                                 "%s | %s | %s%n",
                                 state.orderId(), state.status(), state.history()),
                         error -> System.err.println(
-                                "Không thể cập nhật đơn hàng: " + error.getMessage()));
+                                "Cannot update order: " + error.getMessage()));
     }
 }
 ```
 
-Reducer `apply` là hàm đồng bộ, chỉ dựa vào trạng thái hiện tại và sự kiện đầu vào. Nó tạo một `OrderState` mới thay vì sửa danh sách hoặc tập hợp bên trong trạng thái cũ. Điều này rất quan trọng với `scan`: cùng một trạng thái đã phát ra có thể được nhiều subscriber quan sát, nên thay đổi nó về sau sẽ khiến kết quả khó dự đoán.
+The `apply` reducer is a synchronous function depending solely on the current state and the incoming event. It constructs a new `OrderState` instead of mutating lists or sets inside the previous state. This is crucial for `scan`: the same emitted state may be observed by multiple subscribers, so mutating it later would lead to unpredictable results.
 
-## 3. Đọc pipeline và kết quả
+## 3. Reading the Pipeline and Output
 
-Pipeline trong `track` có ba bước:
+The pipeline in `track` has three steps:
 
-1. `filter` giữ lại sự kiện có `orderId` đúng với đơn hàng cần theo dõi. Phải lọc trước `scan`, nếu không sự kiện của đơn hàng khác sẽ đi vào reducer.
-2. `scan(initial, OrderTracking::apply)` phát trạng thái ban đầu trước, sau đó phát một trạng thái mới sau mỗi sự kiện được xử lý. Khác với `reduce`, `scan` không đợi nguồn hoàn tất mới phát kết quả tích lũy.
-3. `distinctUntilChanged` bỏ lần phát liên tiếp có trạng thái bằng trạng thái ngay trước đó. Vì reducer trả lại cùng trạng thái khi nhận `eventId` trùng lặp, sự kiện gửi lại không tạo cập nhật giả.
+1. `filter` keeps only events matching the tracked `orderId`. Filtering must happen before `scan`; otherwise events from other orders would enter the reducer.
+2. `scan(initial, OrderTracking::apply)` emits the initial state first, then emits a new state after each processed event. Unlike `reduce`, `scan` does not wait for the source to complete before emitting accumulated results.
+3. `distinctUntilChanged` drops consecutive emissions equal to the immediately preceding state. Because the reducer returns the same state when given a duplicate `eventId`, redelivered events do not produce spurious updates.
 
-Với dữ liệu mẫu, kết quả có dạng:
+With the sample data, the output looks like:
 
 ```text
 ORD-2048 | CREATED | [CREATED]
@@ -211,19 +211,19 @@ ORD-2048 | SHIPPED | [CREATED, PAID, PACKING, SHIPPED]
 ORD-2048 | DELIVERED | [CREATED, PAID, PACKING, SHIPPED, DELIVERED]
 ```
 
-Sự kiện của `ORD-9999` bị loại ở bước `filter`. Trạng thái `CREATED` xuất hiện vì overload `scan(initial, accumulator)` phát cả giá trị khởi tạo. Nếu màn hình chỉ muốn hiển thị thay đổi sau khi có sự kiện, có thể thêm `.skip(1)` sau `scan`; hãy giữ trạng thái ban đầu nếu downstream cần biết đơn hàng tồn tại trước khi có cập nhật.
+The event for `ORD-9999` is dropped at the `filter` step. The `CREATED` state appears because the `scan(initial, accumulator)` overload emits the seed value as well. If a screen only wants to show changes after events arrive, you can add `.skip(1)` after `scan`; keep the initial state if downstream needs to know the order exists before updates arrive.
 
-`Flux` là lazy: pipeline chỉ bắt đầu khi có subscriber. Trong ví dụ chạy độc lập, `main` gọi `subscribe` để quan sát kết quả. Trong service WebFlux hoặc một service reactive khác, nên trả `Flux<OrderState>` cho framework hoặc caller quản lý subscription; tránh tự `subscribe` bên trong phương thức nghiệp vụ vì sẽ tách vòng đời xử lý khỏi caller.
+`Flux` is lazy: the pipeline starts only when subscribed to. In the standalone example, `main` calls `subscribe` to observe output. In a WebFlux service or another reactive service, return `Flux<OrderState>` so the framework or caller manages the subscription; avoid calling `subscribe` inside business methods because doing so decouples the processing lifecycle from the caller.
 
-## 4. Bài tập mở rộng: backpressure, scheduler và lưu trạng thái
+## 4. Extension Exercises: Backpressure, Schedulers, and State Persistence
 
-Thực hiện các thay đổi sau trên pipeline:
+Make the following changes to the pipeline:
 
-**A. Kiểm soát nhu cầu dữ liệu.** Thêm `.limitRate(32)` trước `scan` để điều chỉnh cách pipeline yêu cầu dữ liệu từ upstream theo từng đợt. Quan sát rằng backpressure là tín hiệu nhu cầu từ subscriber truyền ngược về publisher; nó không làm cho một nguồn không hỗ trợ backpressure tự động trở nên an toàn. Tránh thêm `onBackpressureBuffer()` không giới hạn vì hàng đợi có thể tăng liên tục khi tốc độ đầu vào vượt tốc độ xử lý.
+**A. Controlling data demand.** Add `.limitRate(32)` before `scan` to regulate how the pipeline requests data from upstream in batches. Observe that backpressure is a demand signal propagated upstream from subscriber to publisher; it does not automatically make a non-backpressured source safe. Avoid adding an unbounded `onBackpressureBuffer()` because the queue can grow indefinitely when input rate exceeds processing speed.
 
-**B. Chuyển tác vụ downstream sang scheduler.** Thêm `.publishOn(Schedulers.parallel())` sau `scan` khi phần xử lý tiếp theo là công việc CPU-bound. `publishOn` chuyển các toán tử phía sau nó sang scheduler đã chọn và vẫn giữ thứ tự tín hiệu trên một subscription. Nó không tự chia một chuỗi sự kiện thành nhiều tác vụ chạy song song. Với I/O blocking từ thư viện cũ, bọc lời gọi bằng `Mono.fromRunnable(...)` hoặc `Mono.fromCallable(...)` và dùng `subscribeOn(Schedulers.boundedElastic())`; không chạy thao tác blocking trên `parallel`.
+**B. Offloading downstream work to a scheduler.** Add `.publishOn(Schedulers.parallel())` after `scan` when subsequent processing is CPU-bound. `publishOn` switches downstream operators onto the selected scheduler while preserving signal ordering within a subscription. It does not split a single event sequence into parallel tasks by itself. For blocking I/O from legacy libraries, wrap the call with `Mono.fromRunnable(...)` or `Mono.fromCallable(...)` and use `subscribeOn(Schedulers.boundedElastic())`; do not run blocking operations on `parallel`.
 
-**C. Lưu từng snapshot.** Giả sử repository reactive có phương thức `Mono<Void> save(OrderState state)`. Nối các trạng thái bằng `concatMap`:
+**C. Persisting each snapshot.** Suppose a reactive repository provides `Mono<Void> save(OrderState state)`. Chain the states with `concatMap`:
 
 ```java
 Flux<Void> saves = track(orderId, createdAt, incomingEvents)
@@ -231,13 +231,13 @@ Flux<Void> saves = track(orderId, createdAt, incomingEvents)
         .concatMap(repository::save);
 ```
 
-`concatMap` đợi thao tác lưu hiện tại hoàn tất rồi mới chuyển sang trạng thái tiếp theo. Cách này giữ thứ tự ghi cho một đơn hàng và chỉ có một thao tác lưu đang hoạt động trên subscription đó. Nếu thay bằng `flatMap` có concurrency lớn hơn một, các thao tác lưu có thể hoàn tất không theo thứ tự phát ra. Với repository blocking, chuyển riêng lời gọi blocking sang `boundedElastic`.
+`concatMap` waits for the current save operation to finish before moving to the next state. This preserves write ordering for an order and keeps only one save operation active on that subscription. If replaced with `flatMap` with concurrency greater than one, saves could finish out of emission order. For a blocking repository, offload the blocking call specifically to `boundedElastic`.
 
-**D. Xử lý lỗi ở ranh giới phù hợp.** Reducer ném lỗi khi sự kiện vi phạm hợp đồng; lỗi đó kết thúc subscription hiện tại. Dùng `doOnError` để ghi log và `onErrorMap` để chuyển sang ngoại lệ miền nghiệp vụ nếu caller cần một kiểu lỗi ổn định. Chỉ retry lỗi I/O tạm thời ở đoạn lưu hoặc đọc dữ liệu; retry một chuyển trạng thái sai sẽ lặp lại cùng lỗi. Không dùng `onErrorContinue` như cách mặc định để bỏ qua dữ liệu lỗi vì nó có thể che giấu việc mất cập nhật.
+**D. Handling errors at the right boundary.** The reducer throws an error when an event violates the contract; that error terminates the current subscription. Use `doOnError` for logging and `onErrorMap` to translate into a domain exception if callers expect a stable error type. Retry only transient I/O errors around reading or saving data; retrying an invalid state transition simply repeats the same error. Do not use `onErrorContinue` as a default way to skip bad data, as it can hide lost updates.
 
-## 5. Kiểm thử với `StepVerifier`
+## 5. Testing with `StepVerifier`
 
-Thêm `reactor-test` và JUnit 5 vào scope test của dự án. Nếu dự án dùng Spring Boot dependency management, dùng các phiên bản được BOM của dự án quản lý.
+Add `reactor-test` and JUnit 5 to the project's test scope. If the project uses Spring Boot dependency management, rely on the versions managed by the project's BOM.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -290,38 +290,38 @@ class OrderTrackingTest {
 }
 ```
 
-Hai kiểm thử trên xác nhận trạng thái ban đầu được phát ra, mỗi sự kiện hợp lệ tạo ra snapshot mới, và một chuyển trạng thái sai làm luồng phát lỗi. Hãy bổ sung kiểm thử cho các trường hợp sau:
+These two tests verify that the initial state is emitted, each valid event produces a new snapshot, and an illegal state transition causes the stream to emit an error. Add tests for the following cases:
 
-- Một `eventId` được gửi hai lần: chỉ có một lần cập nhật trạng thái được phát ra.
-- Sự kiện có `orderId` khác: không làm thay đổi lịch sử của đơn hàng đang theo dõi.
-- `occurredAt` cũ hơn `updatedAt`: luồng phát `IllegalStateException`.
-- Đơn hàng đã `DELIVERED` hoặc `CANCELLED`: mọi chuyển trạng thái tiếp theo đều bị từ chối.
-- Subscriber yêu cầu từng phần tử bằng `StepVerifier.create(publisher, 0)` và `thenRequest(1)`: xác nhận publisher chỉ phát theo nhu cầu đã yêu cầu.
+- An `eventId` delivered twice: only one state update is emitted.
+- An event with a different `orderId`: does not alter the history of the tracked order.
+- `occurredAt` earlier than `updatedAt`: stream emits `IllegalStateException`.
+- An order already in `DELIVERED` or `CANCELLED`: any subsequent transition is rejected.
+- A subscriber requesting one element at a time using `StepVerifier.create(publisher, 0)` and `thenRequest(1)`: verify the publisher emits only according to requested demand.
 
-## 6. Thử thách: theo dõi nhiều đơn hàng
+## 6. Challenge: Tracking Multiple Orders
 
-Mở rộng nguồn sự kiện để chứa nhiều `orderId` đồng thời. Dùng `groupBy(OrderEvent::orderId)` để tạo một nhóm cho mỗi đơn hàng, sau đó áp dụng `scan` riêng trong từng nhóm với trạng thái ban đầu tương ứng. Mỗi nhóm phải có reducer và lịch sử riêng; không dùng chung một `OrderState` cho nhiều đơn hàng.
+Extend the event source to contain multiple `orderId` values concurrently. Use `groupBy(OrderEvent::orderId)` to create a group per order, then apply `scan` independently inside each group with its corresponding initial state. Each group must have its own reducer and history; never share one `OrderState` across multiple orders.
 
-Khi nối các nhóm bằng `flatMap`, trạng thái của nhiều đơn hàng có thể xen kẽ trong luồng kết quả. Điều đó phù hợp nếu downstream xử lý độc lập theo `orderId`. Nếu cần giữ thứ tự giữa các đơn hàng theo một quy tắc nghiệp vụ toàn cục, hãy xác định rõ khóa và cơ chế sắp thứ tự trước khi chọn toán tử kết hợp. Với nguồn có số lượng khóa lớn, cũng cần giới hạn và giám sát số nhóm đang hoạt động vì `groupBy` giữ các group cho đến khi chúng được tiêu thụ hoặc kết thúc.
+When flattening groups with `flatMap`, states of different orders may interleave in the output stream. That works well if downstream handles each `orderId` independently. If global ordering across orders is required by a business rule, explicitly define the ordering key and sorting mechanism before choosing a combining operator. For sources with high key cardinality, also bound and monitor the number of active groups, since `groupBy` retains groups until they are consumed or terminated.
 
-## Tiêu chí hoàn thành
+## Completion Criteria
 
-- [ ] Reducer tạo `OrderState` bất biến và chỉ chấp nhận các chuyển trạng thái trong bảng quy tắc.
-- [ ] Pipeline lọc theo `orderId` trước khi gọi `scan`.
-- [ ] Subscriber nhận trạng thái ban đầu và từng trạng thái hợp lệ tiếp theo.
-- [ ] Sự kiện trùng `eventId` không tạo cập nhật lặp; sự kiện sai thứ tự hoặc chuyển trạng thái sai phát lỗi có thể kiểm thử.
-- [ ] Các kiểm thử `StepVerifier` chạy ổn định mà không cần `Thread.sleep`.
-- [ ] Việc lưu snapshot giữ thứ tự bằng `concatMap`, và scheduler được chọn theo loại công việc.
-- [ ] Giải thích được vì sao `scan` phù hợp để phát trạng thái liên tục, trong khi `reduce` chỉ phát kết quả tích lũy khi nguồn hoàn tất.
+- [ ] Reducer creates immutable `OrderState` instances and accepts only transitions in the rule table.
+- [ ] Pipeline filters by `orderId` before calling `scan`.
+- [ ] Subscriber receives the initial state and each subsequent valid state.
+- [ ] Duplicate `eventId` events do not produce repeated updates; out-of-order or invalid transitions emit testable errors.
+- [ ] `StepVerifier` tests run deterministically without `Thread.sleep`.
+- [ ] Snapshot persistence preserves order via `concatMap`, and schedulers are chosen based on workload type.
+- [ ] You can explain why `scan` suits continuous state emission, whereas `reduce` emits the accumulated result only when the source completes.
 
-## Lỗi thường gặp cần tránh
+## Common Pitfalls to Avoid
 
-- Dùng `map` thay cho `scan`: mỗi sự kiện được xử lý độc lập, không có trạng thái tích lũy.
-- Đặt `filter` sau `scan`: sự kiện của đơn hàng khác có thể đi vào reducer.
-- Sửa trực tiếp `history` hoặc `processedEventIds` của trạng thái cũ: các subscriber có thể quan sát dữ liệu bị thay đổi ngoài dự kiến.
-- Quên rằng `scan(initial, accumulator)` phát cả trạng thái ban đầu.
-- Dùng `last()` hoặc `collectList()` cho một luồng sự kiện không bao giờ kết thúc: kết quả chỉ có khi nguồn hoàn tất, còn `collectList()` giữ toàn bộ phần tử trong bộ nhớ.
-- Gọi `subscribe()` bên trong service nghiệp vụ: caller không còn kiểm soát được subscription, lỗi và vòng đời xử lý.
-- Chuyển mọi thao tác sang `Schedulers.parallel()` hoặc bọc mọi lỗi bằng `onErrorResume`: cả hai cách đều có thể che mất đặc tính thực của công việc và lỗi miền nghiệp vụ.
+- Using `map` instead of `scan`: each event is processed independently with no accumulated state.
+- Placing `filter` after `scan`: events from other orders can enter the reducer.
+- Mutating `history` or `processedEventIds` of an old state in place: subscribers may observe unexpected mutations.
+- Forgetting that `scan(initial, accumulator)` emits the initial state as well.
+- Using `last()` or `collectList()` on an unbounded event stream: results arrive only on completion, and `collectList()` retains every element in memory.
+- Calling `subscribe()` inside a business service: callers lose control over subscription, errors, and lifecycle.
+- Moving all operations onto `Schedulers.parallel()` or wrapping all errors with `onErrorResume`: both can obscure actual workload characteristics and domain errors.
 
-Khi hoàn tất, bạn có một pipeline có thể dựng trạng thái đơn hàng từ sự kiện, kiểm tra hợp đồng chuyển trạng thái và phát snapshot theo nhu cầu của subscriber. Đây là nền tảng để kết nối nguồn sự kiện thực, lưu trạng thái và phát thông báo trong một hệ thống reactive.
+When complete, you have a pipeline capable of reconstructing order state from events, validating transition contracts, and emitting snapshots according to subscriber demand. This forms the foundation for connecting real event sources, persisting state, and publishing notifications in a reactive system.

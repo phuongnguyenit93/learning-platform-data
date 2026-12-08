@@ -1,38 +1,38 @@
-# Thuật toán Karger cho lát cắt nhỏ nhất
+# Karger’s Algorithm for Minimum Cut
 
-**Thuật toán Karger** là một thuật toán **ngẫu nhiên hóa** để tìm **lát cắt nhỏ nhất toàn cục (global minimum cut)** trên đồ thị vô hướng. Thay vì liệt kê tất cả phân hoạch đỉnh, thuật toán liên tiếp **chọn ngẫu nhiên đều một cạnh đang nối hai nhóm đỉnh khác nhau và co cạnh đó**. Khi còn hai nhóm đỉnh (hai siêu đỉnh), số cạnh bắc qua giữa chúng là một giá trị lát cắt ứng viên. Một lần chạy có thể chưa đạt tối ưu, nhưng nhiều lần chạy độc lập giúp giảm nhanh xác suất thất bại.
+**Karger’s algorithm** is a **randomized** algorithm for finding the **global minimum cut** of an undirected graph. Instead of enumerating all vertex partitions, the algorithm repeatedly **picks an edge connecting two distinct vertex groups uniformly at random and contracts that edge**. When two vertex groups (two supernodes) remain, the number of edges crossing between them is a candidate cut value. A single run may fail to hit the optimum, yet multiple independent runs rapidly drive down failure probability.
 
-Bài **“Thuật toán Karger cho lát cắt nhỏ nhất”**, thuộc nhóm **Ngẫu nhiên hóa** của Computer Science Algorithms, giải thích đầy đủ việc co cạnh của **đa đồ thị**, tác dụng của cạnh song song và self-loop, thuật toán chọn cạnh đều bằng reservoir sampling, DSU, chứng minh xác suất thành công tối thiểu **2/[n(n−1)]** trên đồ thị vô hướng liên thông, cách lặp để khuếch đại xác suất, cận thời gian của cách cài thực tế, ví dụ K4 có thể thất bại, và kiểm thử độc lập bằng vét cạn.
+This lesson **“Karger’s Algorithm for Minimum Cut”**, belonging to the **Randomization** group of Computer Science Algorithms, thoroughly explains edge contraction on **multigraphs**, the role of parallel edges and self-loops, uniform edge selection via reservoir sampling, DSU, the proof of minimum success probability **2/[n(n−1)]** on connected undirected graphs, repetition to amplify probability, time bounds of practical implementations, a failing K4 example, and independent verification via exhaustive search.
 
-Phần Java 17+ là chương trình độc lập, có kiểm thử kết quả cùng chứng cứ hai phía lát cắt. Các phép thử thực tế đã qua **1.098 đồ thị đơn vét cạn** và **1.600 đa đồ thị có seed** với cạnh song song và self-loop.
+The Java 17+ section is a standalone program checking outputs alongside two-sided cut witnesses. Practical checks pass **1,098 exhaustive simple graphs** and **1,600 seeded multigraphs** with parallel edges and self-loops.
 
-## 1. Lát cắt toàn cục là gì?
+## 1. What is a global cut?
 
-Cho đồ thị G=(V,E) vô hướng. Chọn một tập S sao cho:
+Given an undirected graph G=(V,E). Choose a set S such that:
 
 ~~~text
-S khác rỗng.
-V\S khác rỗng.
+S is nonempty.
+V\S is nonempty.
 ~~~
 
-Lát cắt δ(S) là tập những **bản sao cạnh** có đúng một đầu trong S và đầu còn lại ở V\S. Giá trị lát cắt là số cạnh bắc qua:
+The cut δ(S) is the set of **edge copies** having exactly one endpoint in S and the other endpoint in V\S. The cut value is the number of crossing edges:
 
 ~~~text
 cut(S) = |δ(S)|.
 
 λ(G) = min cut(S)
-       với mọi S khác rỗng, S khác V.
+       over all nonempty S, S != V.
 ~~~
 
-Giá trị λ(G) gọi là **global min-cut**. Nếu G có n≥2 đỉnh nhưng không liên thông, λ(G)=0: có thể lấy một thành phần liên thông làm S. Với n=0 hoặc n=1, không tồn tại phân hoạch thành hai nhóm khác rỗng; API trong bài chọn quy ước trả 0, phải nói rõ đây là quy ước phần mềm.
+The value λ(G) is called the **global min-cut**. If G has n≥2 vertices yet is disconnected, λ(G)=0: we can pick one connected component as S. For n=0 or n=1, no partition into two nonempty groups exists; the API in this lesson adopts the convention of returning 0, clearly noting this is a software convention.
 
-**Không nhầm global min-cut với s–t min-cut:** ở bài toán s–t, một đỉnh s phải nằm bên này và t bên kia, còn Karger cơ bản ở đây được tự do chọn hai phía.
+**Do not confuse global min-cut with s–t min-cut:** in the s–t problem, vertex s must lie on one side and t on the other, whereas basic Karger here is free to choose any two sides.
 
-## 2. Đa đồ thị: cạnh song song phải được giữ nguyên
+## 2. Multigraphs: parallel edges must be preserved
 
-Thuật toán Karger hoạt động tự nhiên trên **đa đồ thị (multigraph)**: có thể có nhiều cạnh với cùng hai đầu mút. Mỗi cạnh là một phần tử riêng trong danh sách E.
+Karger’s algorithm operates naturally on **multigraphs**: there may be multiple edges between the same pair of endpoints. Each edge is a separate entry in list E.
 
-Ví dụ:
+Example:
 
 ~~~text
 V={0,1}.
@@ -41,107 +41,107 @@ E={(0,1),(0,1),(1,0)}.
 Global min-cut = 3.
 ~~~
 
-Cả ba bản sao cạnh đều băng qua lát cắt {0}|{1}; cạnh (1,0) là một bản sao vô hướng riêng, không bị bỏ chỉ vì hai đầu viết ngược thứ tự.
+All three edge copies cross the cut {0}|{1}; edge (1,0) is a separate undirected copy, not discarded merely because its endpoints are written in reverse order.
 
-Nếu thêm hai self-loop (0,0) và (1,1), chúng **không băng qua bất kỳ lát cắt nào**. Khi co cạnh, các cạnh từng nối hai đỉnh có thể trở thành self-loop vì hai đầu bây giờ ở chung một siêu đỉnh; phải bỏ chúng khỏi tập cạnh hợp lệ để co tiếp.
+If two self-loops (0,0) and (1,1) are added, they **do not cross any cut**. When contracting edges, edges that previously connected two vertices can become self-loops once both endpoints belong to the same supernode; they must be excluded from eligible edges for future contractions.
 
-**Sai lầm nghiêm trọng:** chuyển List<Edge> thành Set<Edge> làm mất bản sao cạnh song song, vừa thay đổi giá trị cut vừa thay đổi phân phối xác suất của thuật toán.
+**Serious mistake:** turning List<Edge> into Set<Edge> drops parallel edge copies, altering both the cut value and the algorithm’s probability distribution.
 
-## 3. Co một cạnh là gì?
+## 3. What is contracting an edge?
 
-Chọn cạnh (u,v) sao cho u,v đang thuộc **hai siêu đỉnh khác nhau**. Co cạnh nghĩa là hợp nhất hai siêu đỉnh, coi mọi đỉnh cũ trong hai nhóm thành một nhóm mới. Các cạnh nối nhóm mới với những siêu đỉnh khác vẫn được giữ, kể cả những cạnh có cùng hai siêu đỉnh.
+Pick an edge (u,v) such that u,v currently belong to **two different supernodes**. Contracting the edge means merging the two supernodes, treating all original vertices in both groups as one new group. Edges connecting the new group to other supernodes remain, including multiple edges between the same two supernodes.
 
 ~~~text
-Trước:
-A -- B   và   A -- C, B -- C.
+Before:
+A -- B   and   A -- C, B -- C.
 
-Co A--B:
-{A,B} -- C có hai bản sao cạnh.
-A--B trở thành cạnh nội bộ (self-loop).
+Contract A--B:
+{A,B} -- C has two edge copies.
+A--B becomes an internal edge (self-loop).
 ~~~
 
-Một lần co hợp lệ làm **số siêu đỉnh giảm đúng một**. Nếu chọn cạnh đã trở thành self-loop, số siêu đỉnh không giảm và thuật toán mất bất biến tiến triển.
+One valid contraction **decreases the number of supernodes by exactly one**. Picking an edge that has already become a self-loop does not reduce the supernode count and breaks the progress invariant.
 
-Trong cách cài Java, không cần sửa danh sách cạnh gốc. DSU ghi nhận nhóm của từng đầu mút; hai đầu có cùng root thì cạnh được xem là self-loop trong đồ thị đã co, hai đầu khác root thì vẫn là cạnh hợp lệ.
+In the Java implementation, there is no need to mutate the original edge list. A DSU tracks each endpoint’s group; if both endpoints share a root, the edge is treated as a self-loop in the contracted graph; if they have different roots, it remains an eligible edge.
 
-## 4. Ví dụ tam giác
+## 4. Triangle example
 
-Cho tam giác:
+Given a triangle:
 
 ~~~text
 V={0,1,2}.
 E={(0,1),(1,2),(2,0)}.
 ~~~
 
-Mọi phân hoạch không tầm thường đều cắt hai cạnh, nên λ(G)=2. Nếu Karger chọn cạnh (0,1) để co, ta còn hai siêu đỉnh A={0,1} và B={2}. Hai cạnh cũ (1,2) và (2,0) đều trở thành cạnh A–B.
+Every nontrivial partition cuts two edges, so λ(G)=2. If Karger picks edge (0,1) to contract, two supernodes A={0,1} and B={2} remain. Both old edges (1,2) and (2,0) become A–B edges.
 
-Giá trị đếm được là **2**. Chọn cạnh đầu tiên nào trong tam giác cũng có kết quả như nhau; xác suất thành công thực tế của tam giác là 1. Điều này **không mâu thuẫn** với cận dưới tổng quát 2/[3·2]=1/3: cận dưới không phải xác suất chính xác ở mọi đồ thị.
+The counted value is **2**. Picking any first edge in the triangle yields the same outcome; the actual success probability on a triangle is 1. This **does not contradict** the general lower bound 2/[3·2]=1/3: a lower bound is not the exact probability for every graph.
 
-## 5. Pseudo-code một lượt Karger
+## 5. Single-run Karger pseudocode
 
 ~~~text
 KargerOnce(G):
-    Ban đầu mỗi đỉnh là một siêu đỉnh.
+    Initially each vertex is its own supernode.
 
-    while số siêu đỉnh > 2:
-        Chọn đều một bản sao cạnh e
-        có hai đầu ở hai siêu đỉnh khác nhau.
+    while number of supernodes > 2:
+        Pick uniformly an edge copy e
+        whose endpoints lie in different supernodes.
 
-        Nếu không còn cạnh hợp lệ:
-            Đồ thị còn lại không liên thông.
-            Dừng, có thể tạo cut bằng 0.
+        If no eligible edges remain:
+            Remaining graph is disconnected.
+            Stop, a cut of 0 can be formed.
 
-        Co hai siêu đỉnh ở hai đầu e.
+        Contract the two supernodes at endpoints of e.
 
-    Chọn một siêu đỉnh làm nhóm A,
-    tất cả đỉnh gốc còn lại làm nhóm B.
+    Choose one supernode as side A,
+    all remaining original vertices as side B.
 
-    Đếm các bản sao cạnh G gốc
-    có hai đầu thuộc hai nhóm khác nhau.
+    Count original edge copies of G
+    with endpoints in different sides.
 
-    Trả cut size cùng hai phía A và B.
+    Return cut size along with both sides A and B.
 ~~~
 
-Nếu n≥2 và đồ thị liên thông, luôn có cạnh nối giữa các siêu đỉnh khi còn hơn một siêu đỉnh, nên thuật toán có thể co tới đúng hai siêu đỉnh.
+If n≥2 and the graph is connected, an edge connecting different supernodes always exists whenever more than one supernode remains, so the algorithm can contract down to two supernodes.
 
-Với đồ thị **không liên thông**, cần kiểm tra tình huống không còn cạnh hợp lệ trước khi còn hai siêu đỉnh. Chương trình xử lý bằng cách thoát vòng lặp và trả phân hoạch có giá trị 0, thay vì chọn ngẫu nhiên từ một tập rỗng.
+For **disconnected** graphs, you must handle running out of eligible edges before reaching two supernodes. The program exits the loop and returns a partition of cut size 0, instead of sampling randomly from an empty set.
 
-## 6. Chọn cạnh phải đều trên các bản sao còn sống
+## 6. Edge selection must be uniform over surviving edge copies
 
-Giả sử sau khi co, ba siêu đỉnh A,B,C có:
+Suppose after contraction, three supernodes A,B,C have:
 
 ~~~text
-5 cạnh nối A-B.
-1 cạnh nối A-C.
-2 cạnh nối B-C.
+5 edges connecting A-B.
+1 edge connecting A-C.
+2 edges connecting B-C.
 
-Tổng 8 cạnh hợp lệ.
+Total 8 eligible edges.
 ~~~
 
-Karger chuẩn chọn một bản sao cạnh **đều trong 8 bản sao**, do đó xác suất chọn loại A-B là 5/8, A-C là 1/8 và B-C là 2/8.
+Standard Karger picks an edge copy **uniformly among all 8 copies**, so the probabilities of picking types A-B, A-C, and B-C are 5/8, 1/8, and 2/8 respectively.
 
-Nếu chọn đều ba **cặp siêu đỉnh** A-B, A-C, B-C, mỗi loại có xác suất 1/3. Đó **không còn là phân phối của Karger chuẩn**; chứng minh xác suất thành công không thể đem áp nguyên dạng.
+If you pick uniformly among the three **supernode pairs** A-B, A-C, B-C, each type gets probability 1/3. That **is no longer standard Karger’s distribution**; the success probability proof cannot be applied directly.
 
-Tương tự, chọn một đỉnh ngẫu nhiên rồi một cạnh kề cũng chưa chắc chọn đều trên cạnh, vì các đỉnh có bậc khác nhau. Muốn nhận cận Karger kinh điển, phải thực sự chọn đều từng bản sao cạnh hợp lệ.
+Similarly, picking a random vertex and then a random incident edge does not necessarily select edges uniformly, because vertices have varying degrees. To obtain the classic Karger bound, you must genuinely select uniformly over surviving edge copies.
 
-## 7. Reservoir sampling và DSU
+## 7. Reservoir sampling and DSU
 
-Một cách dễ kiểm toán là quét toàn bộ cạnh gốc, bỏ cạnh có hai đầu cùng DSU root, rồi dùng **reservoir sampling** để chọn đều một trong những cạnh còn hợp lệ:
+An easy-to-audit approach scans all original edges, skips edges whose endpoints share a DSU root, and uses **reservoir sampling** to pick uniformly among surviving eligible edges:
 
 ~~~text
-selected = không có.
+selected = none.
 seen = 0.
 
-for mỗi bản sao cạnh e:
+for each edge copy e:
     if find(e.u) != find(e.v):
         seen++
-        với xác suất 1/seen:
+        with probability 1/seen:
             selected = e.
 ~~~
 
-Chứng minh: sau k cạnh hợp lệ, mỗi cạnh đã đọc có xác suất 1/k được giữ. Cạnh thứ k được chọn với xác suất 1/k; một cạnh cũ sống từ k−1 bước với xác suất 1/(k−1), rồi không bị thay với xác suất (k−1)/k, nhân lại bằng 1/k.
+Proof: after k eligible edges, each edge seen so far has probability 1/k of being held. The k-th edge is picked with probability 1/k; an earlier edge surviving from step k−1 with probability 1/(k−1) is not replaced with probability (k−1)/k, multiplying to 1/k.
 
-Trong Java:
+In Java:
 
 ~~~java
 candidates++;
@@ -150,104 +150,104 @@ if (random.nextInt(candidates) == 0) {
 }
 ~~~
 
-DSU gồm `find` có **path compression** và `union` theo **size**. Nó biểu diễn mỗi siêu đỉnh bằng một tập các nhãn đỉnh gốc và đếm components. Mỗi cạnh hợp lệ được chọn làm giảm components một đơn vị.
+The DSU includes `find` with **path compression** and `union` by **size**. It represents each supernode as a set of original vertex labels and tracks `components`. Each selected eligible edge decreases `components` by one.
 
-## 8. Ví dụ K4 có thể thất bại
+## 8. K4 example that can fail
 
-Đồ thị đầy đủ K4 có bốn đỉnh 0,1,2,3 và 6 cạnh. Mỗi đỉnh bậc 3, nên global min-cut là **3**: tách một đỉnh khỏi ba đỉnh còn lại.
+The complete graph K4 has four vertices 0,1,2,3 and 6 edges. Every vertex has degree 3, so the global min-cut is **3**: separating one vertex from the other three.
 
-Giả sử lần co đầu chọn (0,1), tạo siêu đỉnh A={0,1}. Khi ấy ba siêu đỉnh A,2,3 có:
+Suppose the first contraction picks (0,1), forming supernode A={0,1}. Then the three supernodes A,2,3 have:
 
 ~~~text
-A--2: 2 bản sao.
-A--3: 2 bản sao.
-2--3: 1 bản sao.
-Tổng: 5 cạnh.
+A--2: 2 copies.
+A--3: 2 copies.
+2--3: 1 copy.
+Total: 5 edges.
 ~~~
 
-Nếu lần co tiếp theo chọn (2,3), ta thu hai siêu đỉnh {0,1} và {2,3}; có **4 cạnh** băng qua. Lượt Karger này trả **4**, lớn hơn min-cut thật 3.
+If the next contraction picks (2,3), we obtain two supernodes {0,1} and {2,3}; **4 edges** cross between them. This Karger run returns **4**, larger than the true min-cut 3.
 
-Nếu lần co thứ hai chọn một trong **4** cạnh nối A với 2 hoặc 3, ta nhận phân hoạch một đỉnh so với ba đỉnh còn lại, cut=3. Vì thế trong K4, xác suất thành công của một lượt là **4/5**, xác suất trả 4 là 1/5.
+If the second contraction picks one of the **4** edges linking A to 2 or 3, we obtain a 1-vs-3 vertex partition with cut=3. Thus in K4, the single-run success probability is **4/5**, and the probability of returning 4 is 1/5.
 
-Ví dụ minh họa bản chất **Monte Carlo một phía**: một lượt luôn trả **một cut hợp lệ**, nhưng có thể trả một cut chưa tối ưu.
+This example illustrates **one-sided Monte Carlo**: a single run always returns **a valid cut**, yet may return a non-optimal cut.
 
-## 9. Bất biến phân hoạch và chứng cứ kết quả
+## 9. Partition invariant and output witnesses
 
-Ở mọi thời điểm, mỗi đỉnh gốc thuộc **đúng một siêu đỉnh**. Các siêu đỉnh tạo một phân hoạch của tập V. Một lần `union` hợp lệ chỉ hợp hai nhóm, không mất đỉnh hay tạo đỉnh mới.
+At all times, every original vertex belongs to **exactly one supernode**. The supernodes form a partition of V. Each valid `union` merges two groups without losing or creating vertices.
 
-Một cạnh gốc được xem là nội bộ nếu hai đầu cùng root, hoặc đang sống nếu hai đầu khác root. Mọi cạnh song song đều xuất hiện riêng trong danh sách, nên bội số được bảo toàn trong việc đếm.
+An original edge is internal if its endpoints share a root, or surviving if they have different roots. All parallel edges appear separately in the list, preserving multiplicity during counting.
 
-Sau khi có hai phía A,B, hàm `partition` đếm trên danh sách cạnh gốc:
+Once two sides A,B are formed, `partition` counts over the original edge list:
 
 ~~~text
 crossing = 0
-for mỗi Edge(u,v) trong G.edges:
+for each Edge(u,v) in G.edges:
     if side(u) != side(v):
         crossing++
 ~~~
 
-Đây là **chứng cứ kiểm tra được**: Cut lưu size, sideA, sideB. Ta có thể tự đếm lại mà không cần tin vào trạng thái trung gian hoặc ngẫu nhiên đã tạo kết quả.
+This is a **verifiable witness**: `Cut` stores `size`, `sideA`, `sideB`. One can re-count directly without trusting intermediate state or the randomness that produced the result.
 
-## 10. Một lượt không thể trả nhỏ hơn min-cut thật
+## 10. A single run can never return less than the true min-cut
 
-Định nghĩa λ(G) là **giá trị nhỏ nhất trên tất cả phân hoạch hợp lệ**. Một lượt Karger trả một phân hoạch hợp lệ khi n≥2, do đó:
+By definition, λ(G) is the **minimum over all valid partitions**. One Karger run returns a valid partition when n≥2, hence:
 
 ~~~text
 cut(KargerOnce(G)) >= λ(G).
 ~~~
 
-Bất đẳng thức này **tất định**: không phụ thuộc may mắn của random. Một lượt có thể trả lớn hơn λ(G), nhưng không thể trả giá trị nhỏ hơn λ(G) trừ khi có lỗi ở cài đặt hoặc oracle.
+This inequality is **deterministic**: independent of random luck. A run can return more than λ(G), yet cannot return less than λ(G) unless there is a bug in the implementation or oracle.
 
-Khi chạy nhiều lượt và lấy min:
+When running multiple trials and taking the minimum:
 
 ~~~text
 best = min(cut_1, cut_2, ..., cut_T).
 best >= λ(G).
 ~~~
 
-Chỉ cần một lượt trong số đó đạt đúng min-cut, best sẽ bằng λ(G). Vì thế thuật toán giảm xác suất sai **theo hướng quá lớn**, không giảm độ tin cậy ở chiều ngược lại.
+As soon as even one run hits the true min-cut, `best` equals λ(G). Thus the algorithm reduces error probability **in the direction of overestimation**, never risking underestimation.
 
-## 11. Chứng minh cận xác suất 2/[n(n−1)]
+## 11. Proof of the 2/[n(n−1)] probability bound
 
-Giả sử G vô hướng **liên thông**, n≥2, và k=λ(G)>0. Chọn **một min-cut cố định** C gồm k bản sao cạnh.
+Suppose G is undirected and **connected**, n≥2, and k=λ(G)>0. Fix **one minimum cut** C consisting of k edge copies.
 
-Nếu toàn bộ quá trình **không co bất kỳ cạnh nào thuộc C**, hai phía của C không bao giờ bị nhập lẫn. Khi còn hai siêu đỉnh, thuật toán trả đúng C.
+If the entire process **never contracts any edge belonging to C**, the two sides of C are never merged. When two supernodes remain, the algorithm returns C exactly.
 
-Giả sử đã co đến r siêu đỉnh nhưng vẫn chưa chạm C. Mỗi siêu đỉnh tương ứng một tập đỉnh gốc không rỗng và không phải toàn bộ V, nên ranh giới của mỗi siêu đỉnh có ít nhất k bản sao cạnh (vì k là global min-cut). Tổng bậc của đồ thị đã co ít nhất rk, do đó số cạnh hợp lệ m_r thỏa:
+Suppose contraction has reached r supernodes without touching C yet. Each supernode corresponds to a nonempty proper subset of original vertices, so the boundary of each supernode has at least k edge copies (since k is the global min-cut). The total degree of the contracted graph is at least rk, so the number of eligible edges m_r satisfies:
 
 ~~~text
 m_r >= r*k/2.
 ~~~
 
-Đúng **k cạnh thuộc C** còn đi qua hai phía của lát cắt cố định. Chọn đều cạnh sống nên:
+Exactly **k edges belonging to C** still cross between the two sides of the fixed cut. Because surviving edges are chosen uniformly:
 
 ~~~text
-P(co cạnh C ở bước r | C còn nguyên)
+P(contract edge of C at step r | C intact)
      = k/m_r
      <= 2/r.
 
-P(tránh C ở bước r | C còn nguyên)
+P(avoid C at step r | C intact)
      >= (r−2)/r.
 ~~~
 
-Nhân các xác suất **có điều kiện** khi r giảm từ n xuống 3:
+Multiplying the **conditional** probabilities as r decreases from n down to 3:
 
 ~~~text
-P(giữ nguyên C)
+P(C survives intact)
  >= product_(r=3)^n [(r−2)/r]
  = [1*2*...*(n−2)]/[3*4*...*n]
  = 2/[n(n−1)].
 ~~~
 
-Vậy xác suất **một lượt trả min-cut** ít nhất bằng 2/[n(n−1)]. Đây là cận dưới, không có nghĩa mọi đồ thị thành công với đúng xác suất ấy.
+Thus the probability **a single run returns the min-cut** is at least 2/[n(n−1)]. This is a lower bound, not meaning every graph succeeds with that exact probability.
 
-Bản chứng minh phụ thuộc việc **chọn đều trên cạnh còn sống** và đa đồ thị giữ đúng bội số; nếu sửa phân phối ngẫu nhiên, các bước k/m_r có thể không còn đúng.
+The proof depends on **uniform selection over surviving edges** and multigraphs keeping exact multiplicities; changing the sampling distribution can invalidate the k/m_r steps.
 
-## 12. Khuếch đại xác suất bằng T lượt
+## 12. Amplifying probability via T trials
 
-Giả sử một lượt có xác suất thành công tối thiểu p=2/[n(n−1)]. Chạy T lượt **độc lập**, mỗi lượt bắt đầu với DSU mới, rồi giữ cut nhỏ nhất.
+Suppose one run has success probability at least p=2/[n(n−1)]. Run T **independent** trials, each starting with a fresh DSU, and keep the smallest cut.
 
-Xác suất tất cả T lượt đều thất bại được chặn:
+The probability all T trials fail is bounded by:
 
 ~~~text
 P(miss all T)
@@ -255,147 +255,147 @@ P(miss all T)
  <= exp(−p*T).
 ~~~
 
-Nếu muốn xác suất thất bại không quá δ với 0<δ<1, có thể chọn:
+To ensure failure probability at most δ for 0<δ<1, pick:
 
 ~~~text
 T >= [n(n−1)/2] * ln(1/δ).
 ~~~
 
-Do đó số lượt O(n² log(1/δ)) là đủ theo **cận kinh điển**. Với n=2, bài toán có hai đỉnh nên một lượt đã cho cut duy nhất.
+Hence O(n² log(1/δ)) trials suffice under the **classic bound**. For n=2, there are only two vertices so a single run already yields the sole cut.
 
-`java.util.Random` trong demo là **PRNG** với seed để kiểm thử tái lập được; chứng minh độc lập ở trên là mô hình các lựa chọn đều, độc lập lý tưởng. Không tự suy luận rằng một seed cố định cung cấp bảo đảm xác suất hay biến Karger thành thuật toán tất định.
+`java.util.Random` in the demo is a seeded **PRNG** for reproducible testing; the independence proof above models ideal uniform independent draws. Do not assume a fixed seed supplies probabilistic guarantees or makes Karger deterministic.
 
-## 13. Vì sao phải lấy min thay vì trung bình?
+## 13. Why take the minimum rather than the average?
 
-Karger có thể trả kết quả quá lớn; trung bình của các cut quan sát được không phải min-cut và có thể lớn hơn λ(G), ngay cả khi một vài lượt đã tìm đúng.
+Karger can return values that are too large; the average of observed cuts is not the min-cut and can exceed λ(G) even if several runs found the optimum.
 
-Một cách lặp đúng:
+Proper repetition loop:
 
 ~~~text
-best = chưa có.
+best = none.
 random = Random(seed).
 
 for t=1..T:
     current = KargerOnce(G, random).
-    if best chưa có hoặc current.size < best.size:
+    if best is none or current.size < best.size:
         best = current.
 
 return best.
 ~~~
 
-Trong mã thực tế, khi size hòa nhau, hàm `repeated` dùng **thứ tự từ điển của sideA** để phá hòa cho kết quả có thể tái hiện. Quy tắc tie này **không ảnh hưởng xác suất đạt giá trị min-cut**.
+In the actual code, on ties in size, `repeated` breaks ties using **lexicographical order of sideA** for reproducible output. This tie-breaking rule **does not affect the probability of hitting the min-cut value**.
 
-Luôn lưu cả hai phía của best nếu cần chứng cứ. Việc chỉ giữ số nguyên cut mà không thể khôi phục phân hoạch có thể khiến người dùng khó xác minh và khó sử dụng kết quả ở bước sau.
+Always preserve both sides of `best` when witnesses are required. Storing only an integer cut size without recovering the partition makes verification and downstream usage difficult.
 
-## 14. Đồ thị không liên thông
+## 14. Disconnected graphs
 
-Nếu G có từ hai thành phần liên thông, chọn một thành phần làm S, các thành phần còn lại làm V\S; không có cạnh nối giữa chúng, nên global min-cut bằng **0**.
+If G has two or more connected components, pick one component as S and the remaining components as V\S; no edges cross between them, so the global min-cut equals **0**.
 
-Ví dụ:
+Example:
 
 ~~~text
 V={0,1,2,3}.
 E={(0,1),(2,3)}.
 
-Hai thành phần: {0,1} và {2,3}.
+Two components: {0,1} and {2,3}.
 S={0,1}, V\S={2,3}.
 cut(S)=0.
 ~~~
 
-Karger không thể co hai nhóm ở hai thành phần gốc khác nhau vì không có cạnh nối chúng. Nếu không còn cạnh sống khi số siêu đỉnh vẫn lớn hơn 2, chương trình dừng, chọn nhóm chứa đỉnh 0 làm A và phần còn lại làm B. Hai phía vẫn tạo cut=0.
+Karger cannot contract two groups from different original components because no edges link them. When no surviving edges remain while supernode count is still >2, the program stops, picks the group containing vertex 0 as A and the rest as B. Both sides still form cut=0.
 
-Trường hợp này rất quan trọng: một vòng `while components>2` không kiểm tra tập cạnh hợp lệ rỗng có thể lỗi hoặc không kết thúc trên input disconnected.
+This case is crucial: a `while components>2` loop that fails to check for an empty eligible-edge set can crash or hang on disconnected inputs.
 
-## 15. Các trường hợp suy biến
+## 15. Degenerate cases
 
-| Đầu vào | Ý nghĩa/hành vi của API |
+| Input | API meaning / behavior |
 | --- | --- |
-| n=0 | Theo quy ước trả cut=0, cả hai phía rỗng |
-| n=1 | Theo quy ước trả cut=0, A=[0], B=[] |
-| n=2 có t cạnh chéo | Cut chính xác bằng t |
-| Chỉ có self-loop | Cut=0 |
-| Không có cạnh, n≥2 | Cut=0 |
-| Đồ thị đường đi liên thông | Min-cut=1 |
-| Đồ thị không liên thông n≥2 | Min-cut=0 |
-| Endpoints không thuộc [0,n) | IllegalArgumentException |
-| Gọi repeated với T≤0 | IllegalArgumentException |
+| n=0 | By convention returns cut=0, both sides empty |
+| n=1 | By convention returns cut=0, A=[0], B=[] |
+| n=2 with t parallel edges | Cut equals exactly t |
+| Only self-loops | Cut=0 |
+| No edges, n≥2 | Cut=0 |
+| Connected path graph | Min-cut=1 |
+| Disconnected graph n≥2 | Min-cut=0 |
+| Endpoints outside [0,n) | IllegalArgumentException |
+| Calling repeated with T≤0 | IllegalArgumentException |
 
-Với n=0/1, không tồn tại hai phía không rỗng nên phải nói rõ kết quả 0 là **quy ước để API có tổng quát**, không phải kết quả của phép tối ưu trên tập phân hoạch hợp lệ.
+For n=0/1, no two nonempty sides exist, so clearly state that returning 0 is a **convention for API generality**, not the result of optimization over valid partitions.
 
-Danh sách cạnh của Graph được sao chép bất biến bằng `List.copyOf`. Mã kiểm tra nhãn đỉnh và không làm thay đổi đối tượng Graph gốc khi chạy các lượt.
+The Graph edge list is copied immutably via `List.copyOf`. The code validates vertex labels and never mutates the original Graph object across runs.
 
-## 16. Độ phức tạp của bản cài DSU quét cạnh
+## 16. Complexity of the edge-scanning DSU implementation
 
-Gọi n=|V|, m=|E| gồm từng **bản sao cạnh**, cả self-loop. Mỗi lần co hợp lệ làm số siêu đỉnh giảm 1, nên tối đa **n−2** bước co.
+Let n=|V|, m=|E| counting every **edge copy**, including self-loops. Each valid contraction reduces supernode count by 1, so there are at most **n−2** contraction steps.
 
-Ở mỗi bước, mã quét toàn bộ m cạnh gốc, thực hiện hai phép `find` để kiểm tra còn sống. Với DSU dùng path compression và union by size, chi phí trung bình được chặn bởi hàm ngược Ackermann α(n).
+At each step, the code scans all m original edges, performing two `find` calls to test if still alive. With path compression and union by size, average DSU cost is bounded by the inverse Ackermann function α(n).
 
-Vì vậy:
+Therefore:
 
 ~~~text
-Một lượt:
-    O(n*m*α(n) + n) thời gian.
-    O(n) bộ nhớ bổ sung ngoài danh sách cạnh.
+Single run:
+    O(n*m*α(n) + n) time.
+    O(n) auxiliary space beyond edge list.
 
-Nếu coi DSU/find gần hằng số:
-    O(n*m) thời gian.
+Treating DSU/find as nearly constant:
+    O(n*m) time.
 
-T lượt:
+T runs:
     O(T*n*m*α(n) + T*n).
 ~~~
 
-Đồ thị lưu O(n+m) nếu tính cả danh sách cạnh và DSU. `bruteMinCut` là oracle độc lập có thời gian **O(m·2^n)** trên dữ liệu nhỏ.
+The graph itself takes O(n+m) including edge list and DSU. `bruteMinCut` is an independent oracle taking **O(m·2^n)** time on small inputs.
 
-Không gọi đoạn code này là O(n+m), cũng không dùng cận thời gian của **Karger–Stein** cho Karger đơn giản. Có những thuật toán min-cut cải tiến nhanh hơn nhưng cần cấu trúc và chứng minh riêng.
+Do not report this code as O(n+m), nor cite **Karger–Stein** bounds for basic Karger. Faster improved min-cut algorithms exist but require separate structures and proofs.
 
-## 17. Oracle vét cạn tất định
+## 17. Deterministic exhaustive oracle
 
-Để kiểm thử thuật toán xác suất, dùng một oracle cho đáp án **chắc chắn** trên input nhỏ. Mọi cách cắt S|V\S đều trùng với cách cắt đảo hai phía, nên cố định đỉnh 0 luôn thuộc S rồi liệt kê các lựa chọn của các đỉnh khác.
+To test the probabilistic algorithm, use an oracle returning the **certain** answer on small inputs. Every cut S|V\S duplicates the cut flipping the two sides, so fix vertex 0 in S and enumerate choices for the remaining vertices.
 
 ~~~text
-S phải chứa đỉnh 0.
-Mỗi đỉnh 1..n−1 chọn vào S hoặc không.
-Loại duy nhất trường hợp S=V.
+S must contain vertex 0.
+Each vertex 1..n−1 either enters S or not.
+Exclude only the S=V case.
 
-Số phân hoạch cần thử:
+Number of partitions to test:
 2^(n−1) − 1.
 ~~~
 
-Mỗi phân hoạch, duyệt mọi cạnh để đếm bản sao có hai đầu khác phía. Lấy giá trị nhỏ nhất, thu đúng **global min-cut**.
+For each partition, scan all edges to count copies with endpoints on opposite sides. Taking the minimum yields the exact **global min-cut**.
 
-Oracle này không dùng random, không dùng DSU và không co cạnh. Trong demo, hàm `bruteMinCut` giới hạn n≤15 để tránh bùng nổ 2^n; dùng kiểm thử chứ không dùng làm thuật toán chính trên input lớn.
+This oracle uses no randomness, no DSU, and no edge contraction. In the demo, `bruteMinCut` caps n≤15 to avoid 2^n explosion; it is for testing, not as a main algorithm on large inputs.
 
-## 18. Chứng cứ Cut và kiểm tra hai phía
+## 18. Cut witnesses and checking both sides
 
-Bản Java trả `Cut(size, sideA, sideB)`.
+The Java code returns `Cut(size, sideA, sideB)`.
 
-Một witness hợp lệ phải thỏa:
+A valid witness must satisfy:
 
-- Mỗi đỉnh đầu vào thuộc **đúng một phía**, không mất hay lặp.
-- Với n≥2, cả hai phía **khác rỗng**.
-- Đỉnh 0 thuộc phía A (theo quy ước của hàm `partition`).
-- Đếm lại số cạnh gốc đi qua ranh giới phải bằng đúng `size`.
-- Các self-loop luôn là cạnh cùng phía và không được tính.
-- Nhiều bản sao cạnh bắc qua ranh giới phải được tính nhiều lần.
+- Every input vertex belongs to **exactly one side**, with none missing or duplicated.
+- For n≥2, both sides are **nonempty**.
+- Vertex 0 belongs to side A (by `partition`’s convention).
+- Recounting original edges crossing the boundary equals `size` exactly.
+- Self-loops are always same-side edges and never counted.
+- Multiple parallel copies crossing the boundary are counted multiple times.
 
-Với witness hợp lệ, ta có một cận trên chắc chắn cho min-cut thật: λ(G)≤size. Khi lặp và có nhiều witness, giữ witness có size nhỏ nhất.
+Given a valid witness, we get a definite upper bound on the true min-cut: λ(G)≤size. When repeating and obtaining multiple witnesses, keep the witness with smallest `size`.
 
-Hàm `checkWitness` trong bộ test thực hiện các kiểm tra này độc lập với quá trình lấy mẫu cạnh.
+`checkWitness` in the test suite performs these checks independently of the edge-sampling process.
 
-## 19. Chương trình Java 17+ đầy đủ
+## 19. Complete Java 17+ program
 
-Lưu toàn bộ mã dưới đây vào **KargerMinimumCut.java**. Nội dung gồm:
+Save the full code below to **KargerMinimumCut.java**. Contents include:
 
-- `Edge(u,v)`: một bản sao cạnh vô hướng.
-- `Graph(vertices, edges)`: dữ liệu bất biến, kiểm tra endpoints.
-- `DSU`: union by size và path compression.
-- `kargerOnce`: một lượt chọn **đều cạnh còn sống** nhờ reservoir sampling.
-- `partition`: chuyển DSU thành hai phía và đếm lại cut trên cạnh gốc.
-- `repeated`: chạy T lượt, chọn giá trị nhỏ nhất và phá hòa có quy tắc.
-- `bruteMinCut`: duyệt mọi phân hoạch để làm oracle.
-- `checkWitness` và `verify`: kiểm tra dữ liệu, partition, min-cut thật và các trường hợp biên.
+- `Edge(u,v)`: an undirected edge copy.
+- `Graph(vertices, edges)`: immutable data, validates endpoints.
+- `DSU`: union by size and path compression.
+- `kargerOnce`: single run selecting **uniform surviving edges** via reservoir sampling.
+- `partition`: converts DSU into two sides and recounts cut over original edges.
+- `repeated`: runs T trials, selects smallest, breaks ties deterministically.
+- `bruteMinCut`: iterates all partitions as an oracle.
+- `checkWitness` and `verify`: validates inputs, partitions, true min-cuts, and boundary cases.
 
-**Lưu ý:** lõi Karger không gọi oracle. Hàm brute-force chỉ dùng trong phần kiểm thử để phát hiện lỗi. `Random` dùng seed cố định để stdout và bộ thử tái lập được trên cùng phiên bản mã.
+**Note:** the Karger core never calls the oracle. Brute force is used solely in testing to catch bugs. `Random` uses fixed seeds so stdout and tests are reproducible on the same code version.
 
 ~~~java
 import java.util.*;
@@ -727,16 +727,17 @@ public final class KargerMinimumCut {
                 + repeated(graph(1), 1, 453L).size());
         verify();
     }
+}
 ~~~
 
-Biên dịch và chạy bằng JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ~~~bash
 javac KargerMinimumCut.java
 java KargerMinimumCut
 ~~~
 
-**Stdout chính xác quan sát được:**
+**Exact observed stdout:**
 
 ~~~text
 Triangle min cut: 2
@@ -750,130 +751,130 @@ Seeded multigraphs: 1600 PASS
 Cut witnesses and boundary checks: PASS
 ~~~
 
-Dòng triangle=2, path=1, parallel=3, disconnected=0, empty=0 và one-vertex=0 đều khớp phân tích. Mọi dòng PASS được in sau khi chương trình hoàn tất các phép đối chứng, nếu mismatch thì ném AssertionError.
+The lines triangle=2, path=1, parallel=3, disconnected=0, empty=0, and one-vertex=0 all match analysis. Every PASS line prints after the program completes all cross-checks, throwing AssertionError on any mismatch.
 
-## 20. Kiểm thử 1.098 đồ thị đơn vét cạn
+## 20. Testing 1,098 simple graphs exhaustively
 
-Với một đồ thị đơn vô hướng có n đỉnh gắn nhãn, số cạnh có thể tồn tại là n(n−1)/2. Vì mỗi cạnh có thể hiện diện hoặc vắng mặt, số đồ thị có nhãn là:
+For an undirected simple graph with n labeled vertices, the number of possible edges is n(n−1)/2. Since each edge can be present or absent, the number of labeled graphs is:
 
 ~~~text
 2^[n(n−1)/2].
 ~~~
 
-Bộ test duyệt n=2..5:
+The test suite iterates n=2..5:
 
-| n | Số cạnh tiềm năng | Số đồ thị |
+| n | Potential edges | Number of graphs |
 | ---: | ---: | ---: |
 | 2 | 1 | 2 |
 | 3 | 3 | 8 |
 | 4 | 6 | 64 |
 | 5 | 10 | 1024 |
-| **Tổng** | | **1098** |
+| **Total** | | **1098** |
 
-Với mỗi đồ thị, code dùng `bruteMinCut` để tính min-cut thật, chạy một lượt Karger để xác nhận **không trả thấp hơn optimum**, rồi chạy **160 lượt** để đối chiếu kết quả tốt nhất với oracle. Cả hai lượt được kiểm tra witness hợp lệ.
+For each graph, the code uses `bruteMinCut` to compute the true min-cut, runs one Karger trial confirming it **never returns less than the optimum**, and then runs **160 trials** comparing the best outcome against the oracle. Both runs check witness validity.
 
-Các đồ thị được kiểm thử bao gồm connected, disconnected, không có cạnh, có bridge, chu trình và đồ thị đầy đủ. Thực thi cho thấy **1.098/1.098 trường hợp PASS** với seed đã chọn.
+Tested graphs include connected, disconnected, edgeless, graphs with bridges, cycles, and complete graphs. Execution showed **1,098/1,098 PASS** for the chosen seeds.
 
-## 21. Kiểm thử 1.600 đa đồ thị ngẫu nhiên
+## 21. Testing 1,600 random multigraphs
 
-Bộ thử với seed `Random(4532026L)` sinh 1.600 đồ thị, mỗi đồ thị gồm:
+The test suite with seed `Random(4532026L)` generates 1,600 graphs, each having:
 
 ~~~text
-n từ 2 tới 6.
-m từ 0 tới 22.
+n from 2 to 6.
+m from 0 to 22.
 
-Với mỗi cạnh:
+For each edge:
     u = random.nextInt(n).
     v = random.nextInt(n).
 ~~~
 
-Việc sinh này **cho phép u=v** (self-loop) và **các cạnh trùng lặp** (cạnh song song). Vì vậy nó thử đúng đặc điểm quan trọng nhất của Karger thay vì chỉ dùng đồ thị đơn.
+This generation **allows u=v** (self-loops) and **duplicate edges** (parallel edges). Hence it tests Karger’s most critical features rather than only simple graphs.
 
-Với mỗi đồ thị, code đối chiếu:
+For each graph, the code cross-checks:
 
-- Oracle chính xác bằng mọi phân hoạch.
-- Một lượt Karger cùng chứng cứ hai phía.
-- **256 lượt Karger** giữ kết quả min.
-- Kiểm tra cut≥oracle của một lượt, và cut tốt nhất bằng oracle với seed kiểm thử.
+- Exact oracle over all partitions.
+- Single Karger run with two-sided witness.
+- **256 Karger trials** keeping the minimum.
+- Checking single-run cut≥oracle and best cut equals oracle under the test seed.
 
-Kết quả **1.600 đa đồ thị PASS**. Điều đó chứng minh bộ test đã qua với dữ liệu này, không phải bảo đảm mọi run ngẫu nhiên trên đồ thị bất kỳ đều tìm được min-cut.
+Result: **1,600 multigraphs PASS**. This proves the test suite passed on these instances, not a guarantee that every random run on any arbitrary graph finds the min-cut.
 
-## 22. Sai lầm phổ biến
+## 22. Common mistakes
 
-1. Chọn đều **cặp đỉnh** thay vì đều **bản sao cạnh còn sống**.
-2. Gộp cạnh song song thành một, làm sai cả giá trị cut và phân phối chọn cạnh.
-3. Tiếp tục chọn self-loop sau khi co, khiến components không giảm.
-4. Không xử lý trường hợp hết cạnh hợp lệ khi đồ thị không liên thông.
-5. Quên khởi tạo lại DSU cho lượt chạy tiếp theo.
-6. Chỉ giữ giá trị cut mà không giữ hai phía để chứng minh.
-7. Đếm số cạnh qua ranh giới trên một adjacency list bị nhân đôi không chủ ý.
-8. Dừng trước khi còn hai siêu đỉnh trên đồ thị liên thông.
-9. Nhầm chọn cạnh ngẫu nhiên với chọn đỉnh ngẫu nhiên rồi một cạnh kề.
-10. Cho rằng một lượt luôn tìm đúng global min-cut.
-11. Hiểu cận 2/[n(n−1)] là **xác suất chính xác**, không phải cận dưới.
-12. Nhân sai các xác suất có điều kiện khi chứng minh sự sống sót của một min-cut.
-13. Không lấy **min** trong kết quả của T lượt.
-14. Coi seed cố định là bằng chứng xác suất hoặc tính tất định.
-15. Lấy kết quả trung bình của các lượt thay cho min-cut.
-16. Không xử lý n=0/1 và các quy ước suy biến.
-17. Nhầm global min-cut với min-cut s–t có source/sink.
-18. Áp Karger không hướng cho đồ thị có hướng mà thiếu biến thể và chứng minh.
-19. Áp trực tiếp cho các trọng số tổng quát mà không sửa phân phối chọn cạnh.
-20. Không đếm theo từng bản sao cạnh trong oracle.
-21. Chỉ test đồ thị đầy đủ, bỏ bridge, path, disconnected và multi-edge.
-22. Báo O(n+m) cho một lượt dù phải quét m cạnh mỗi lần co.
-23. Gán độ phức tạp của Karger–Stein cho phiên bản Karger cơ bản.
-24. Không kiểm tra hai phía của witness có phủ đủ V.
-25. Giữ một cạnh đã co như cạnh sống dù hai đầu cùng DSU root.
-26. Không kiểm tra endpoints nằm trong [0,n).
-27. Dùng Random cho bảo mật khi ứng dụng có yêu cầu ngẫu nhiên bí mật.
+1. Selecting uniformly over **vertex pairs** instead of uniformly over **surviving edge copies**.
+2. Collapsing parallel edges into one, breaking both cut values and edge-selection probabilities.
+3. Continuing to pick self-loops after contraction, failing to shrink `components`.
+4. Failing to handle running out of eligible edges on disconnected graphs.
+5. Forgetting to reinitialize DSU for the next trial.
+6. Keeping only the cut integer without keeping both sides as a witness.
+7. Counting boundary-crossing edges on an unintentionally duplicated adjacency list.
+8. Stopping before two supernodes remain on a connected graph.
+9. Confusing picking a random edge with picking a random vertex and an incident edge.
+10. Assuming one run always finds the global min-cut.
+11. Interpreting the 2/[n(n−1)] bound as an **exact probability** rather than a lower bound.
+12. Multiplying conditional probabilities wrongly when proving min-cut survival.
+13. Not taking the **min** across T trials.
+14. Treating a fixed seed as a probability proof or determinism.
+15. Taking the average of trial cuts instead of the minimum.
+16. Failing to handle n=0/1 and degenerate conventions.
+17. Confusing global min-cut with s–t min-cut having fixed source/sink.
+18. Applying undirected Karger directly to directed graphs without an appropriate variant and proof.
+19. Applying directly to general weights without adjusting edge-selection probabilities.
+20. Failing to count edge copies individually in the oracle.
+21. Testing only complete graphs while ignoring bridges, paths, disconnected graphs, and multi-edges.
+22. Reporting O(n+m) for a single run even though m edges are scanned per contraction.
+23. Attributing Karger–Stein complexity to basic Karger.
+24. Failing to verify both witness sides partition all of V.
+25. Treating a contracted edge as alive even though both endpoints share a DSU root.
+26. Not validating endpoints lie in [0,n).
+27. Using `Random` for security when secret randomness is required.
 
-## 23. Trọng số, min-cut có hướng và thuật toán liên quan
+## 23. Weights, directed min-cut, and related algorithms
 
-Với **trọng số nguyên không âm nhỏ**, một cạnh trọng số w có thể được biểu diễn như w bản sao cạnh. Khi đó giá trị và xác suất co tương ứng với tổng số bản sao. Nhưng w lớn khiến cách nhân bản cạnh rất tốn bộ nhớ; muốn thuật toán hiệu quả cần chọn cạnh **tỷ lệ trọng số** và bảo đảm cận xác suất theo biến thể thích hợp.
+For **small nonnegative integer weights**, an edge of weight w can be represented as w edge copies. Cut values and contraction probabilities then correspond to total copy counts. However, large w makes duplicating edges memory-heavy; efficient algorithms pick edges **proportional to weight** and maintain bounds per an appropriate variant.
 
-Với **cạnh có hướng**, bài toán khác về định nghĩa cạnh bắc qua ranh giới và tính đối xứng. Không dùng nguyên xi thuật toán Karger vô hướng.
+For **directed edges**, the problem differs in how boundary-crossing edges and symmetry are defined. Do not apply undirected Karger verbatim.
 
-Nếu cần giải pháp **tất định** cho global min-cut vô hướng có trọng số không âm, có thể nghiên cứu **Stoer–Wagner**. Nếu cần min-cut giữa hai đỉnh nguồn và đích cố định, dùng **max-flow/min-cut**. Họ **Karger–Stein** dùng co ngẫu nhiên theo đệ quy để cải thiện chi phí/xác suất so với chạy Karger cơ bản nhiều lượt.
+If a **deterministic** solution for undirected global min-cut with nonnegative weights is needed, study **Stoer–Wagner**. If min-cut between fixed source and sink is needed, use **max-flow/min-cut**. The **Karger–Stein** family uses recursive random contractions to improve cost/success probability over repeating basic Karger.
 
-Karger là bài học mạnh về **ngẫu nhiên hóa một phía**: mọi kết quả đều có chứng cứ hợp lệ, chỉ có việc có đạt optimum hay không phụ thuộc random.
+Karger is a strong lesson in **one-sided randomization**: every result has a valid witness, and only whether it hits the optimum depends on randomness.
 
-## 24. Bài tập tự luyện
+## 24. Practice exercises
 
-**Bài 1:** Liệt kê mọi lát cắt của tam giác K3, kiểm tra λ=2.
+**Exercise 1:** List all cuts of triangle K3 and verify λ=2.
 
-**Bài 2:** Hai đỉnh có 5 cạnh song song và 3 self-loop. Min-cut bằng mấy? Vì sao không được gộp cạnh song song?
+**Exercise 2:** Two vertices have 5 parallel edges and 3 self-loops. What is the min-cut? Why must parallel edges not be merged?
 
-**Bài 3:** Sau khi co (0,1) trong K4, liệt kê 5 cạnh còn sống, tính xác suất cho kết quả 3 hoặc 4 ở lần co kế.
+**Exercise 3:** After contracting (0,1) in K4, list the 5 surviving edges and compute the probabilities of getting 3 or 4 on the next contraction.
 
-**Bài 4:** Chứng minh reservoir sampling cho kết quả mỗi cạnh có xác suất 1/k sau khi đã duyệt k cạnh hợp lệ.
+**Exercise 4:** Prove reservoir sampling gives each edge probability 1/k after scanning k eligible edges.
 
-**Bài 5:** Theo dõi parent/size/components của DSU khi co nhiều cạnh trong đồ thị 5 đỉnh.
+**Exercise 5:** Trace DSU parent/size/components when contracting multiple edges in a 5-vertex graph.
 
-**Bài 6:** Chứng minh mỗi union giữ một phân hoạch các đỉnh gốc và vì sao đếm cạnh qua partition luôn cho một cut hợp lệ.
+**Exercise 6:** Prove each union maintains a partition of original vertices and why counting edges across the partition always yields a valid cut.
 
-**Bài 7:** Từ bậc tối thiểu k của mọi siêu đỉnh khi chưa chạm một min-cut cố định, suy ra m_r≥rk/2.
+**Exercise 7:** From the minimum degree k of every supernode while a fixed min-cut is untouched, derive m_r≥rk/2.
 
-**Bài 8:** Rút gọn tích các phân số (r−2)/r từ r=3 tới n để được 2/[n(n−1)].
+**Exercise 8:** Simplify the product of fractions (r−2)/r from r=3 to n to obtain 2/[n(n−1)].
 
-**Bài 9:** Với xác suất thành công mỗi lượt p, suy ra số lượt đủ để xác suất thất bại không quá δ.
+**Exercise 9:** Given single-run success probability p, derive how many trials suffice for failure probability at most δ.
 
-**Bài 10:** Vẽ một đồ thị n=4 gồm hai cạnh (0,1),(2,3), giải thích min-cut=0 và điều kiện thoát vòng co.
+**Exercise 10:** Draw an n=4 graph with two edges (0,1),(2,3); explain min-cut=0 and the loop exit condition.
 
-**Bài 11:** Cài oracle duyệt 2^(n−1)−1 phân hoạch bằng cách cố định đỉnh 0 ở phía A.
+**Exercise 11:** Implement an oracle checking 2^(n−1)−1 partitions by fixing vertex 0 on side A.
 
-**Bài 12:** Sinh tất cả đồ thị đơn có nhãn n=2..5 rồi so best của nhiều lượt Karger với oracle exact.
+**Exercise 12:** Generate all labeled simple graphs for n=2..5 and compare the best of repeated Karger runs against the exact oracle.
 
-**Bài 13:** Sinh đa đồ thị cho phép loop và bản sao cạnh, xác minh bội số cạnh qua partition.
+**Exercise 13:** Generate multigraphs allowing loops and parallel copies; verify edge multiplicity across the partition.
 
-**Bài 14:** Đo số lần DSU.find khi n,m tăng để thấy chi phí bản cài chọn cạnh bằng quét toàn bộ m.
+**Exercise 14:** Measure DSU.find calls as n,m grow to see the cost of edge selection by full m-scan.
 
-**Bài 15:** So kết quả và thời gian của Karger, brute-force và một thuật toán tất định trên tập đồ thị nhỏ.
+**Exercise 15:** Compare results and runtime of Karger, brute-force, and a deterministic algorithm on a small graph suite.
 
-## 25. Checklist và kết luận
+## 25. Checklist and conclusion
 
-Trước khi dùng Karger, cần chắc rằng bài yêu cầu **global min-cut trên đồ thị vô hướng**; lưu cạnh song song dưới dạng **các bản sao riêng**; loại self-loop khỏi tập cạnh co; chọn **đều cạnh còn sống**; khởi tạo lại DSU ở từng lượt; dừng ở hai siêu đỉnh hoặc xử lý không còn cạnh hợp lệ; lưu hai phía và **đếm lại số cạnh cắt**. Với đồ thị không liên thông, giá trị 0 được phát hiện; với n=0/1 cần có quy ước.
+Before using Karger, verify the task asks for **global min-cut on an undirected graph**; store parallel edges as **separate copies**; exclude self-loops from contraction; select **uniformly among surviving edges**; reset DSU per run; stop at two supernodes or handle zero eligible edges; store both sides and **recount crossing edges**. On disconnected graphs, cut 0 is detected; for n=0/1 establish a clear convention.
 
-Một lượt Karger cho một lát cắt hợp lệ và không bao giờ dưới optimum, nhưng có thể quá lớn. Trên đồ thị liên thông n≥2, xác suất bảo toàn một min-cut cố định ít nhất **2/[n(n−1)]**, nên lặp T lượt và giữ min làm xác suất thất bại giảm theo **(1−p)^T**. Bản cài DSU quét toàn bộ cạnh có thời gian **O(nm·α(n)) mỗi lượt**, không phải cận của các biến thể tối ưu hơn.
+One Karger run yields a valid cut never below the optimum, yet may overestimate. On connected graphs with n≥2, the probability of preserving a fixed min-cut is at least **2/[n(n−1)]**, so repeating T trials and taking the minimum drives failure probability down as **(1−p)^T**. The full-edge-scanning DSU implementation runs in **O(nm·α(n)) per run**, not the bound of optimized variants.
 
-**Kết luận:** Thuật toán Karger kết hợp ba ý tưởng quan trọng: **bất biến phân hoạch tất định**, **lấy mẫu ngẫu nhiên đều trên từng bản sao cạnh**, và **phân tích xác suất có điều kiện**. Việc kiểm chứng bằng oracle exact trên đồ thị nhỏ, thêm cả self-loop, cạnh song song và disconnected, giúp biến một mô tả ngắn gọn thành chương trình Java có thể tin cậy và phân tích được.
+**Conclusion:** Karger’s algorithm combines three core ideas: **deterministic partition invariants**, **uniform random sampling over edge copies**, and **conditional probability analysis**. Verifying against an exact oracle on small graphs, including self-loops, parallel edges, and disconnected cases, turns a concise description into a reliable and analyzable Java program.

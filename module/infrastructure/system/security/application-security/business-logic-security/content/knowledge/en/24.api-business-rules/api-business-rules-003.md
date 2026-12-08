@@ -1,12 +1,12 @@
-# Action endpoint authorization — Cấp quyền cho endpoint hành động nghiệp vụ
+# Action endpoint authorization — Authorizing business action endpoints
 
-## 1. Quyền trên dữ liệu chưa phải quyền thực hiện mọi hành động
+## 1. Permission on data is not permission to perform every action
 
-Một người được đọc lệnh chi không vì thế được phê duyệt nó. Người được sửa bản nháp không tự có quyền yêu cầu chuyển tiền. Quản trị viên tenant cũng không mặc nhiên là người có thẩm quyền xử lý mọi bước tài chính.
+Someone who can read a payment order is not thereby allowed to approve it. Someone permitted to edit a draft does not automatically have the right to request a funds transfer. A tenant administrator is also not inherently authorized to execute every financial step.
 
-**Action endpoint authorization** là việc kiểm tra chủ thể có được thực hiện đúng hành động nghiệp vụ trên đúng đối tượng trong điều kiện hiện tại hay không, trước khi hệ thống nhận hiệu ứng của hành động đó.
+**Action endpoint authorization** is verifying whether a subject is permitted to perform the exact business action on the exact object under current conditions, before the system accepts the effect of that action.
 
-Các endpoint như sau thường cần quyền riêng:
+Endpoints such as the following usually require dedicated permissions:
 
 ```text
 POST /payment-requests/{id}/submissions
@@ -17,161 +17,161 @@ POST /orders/{id}/refunds
 POST /documents/{id}/ownership-transfers
 ```
 
-Không thể suy quyền của chúng chỉ từ `READ`, `UPDATE`, tên controller hoặc việc người gọi biết URL. OWASP mô tả việc gọi được chức năng ngoài thẩm quyền là một dạng broken function level authorization; đường dẫn có vẻ thông thường hay có chữ `admin` không tự xác định quyền. [OWASP API5: Broken Function Level Authorization](https://github.com/OWASP/API-Security/blob/master/editions/2023/en/0xa5-broken-function-level-authorization.md)
+Their permissions cannot be inferred merely from `READ`, `UPDATE`, controller names, or the caller knowing the URL. OWASP describes invoking functions beyond one's authority as broken function level authorization; a plain-looking path or one containing `admin` does not determine permissions on its own. [OWASP API5: Broken Function Level Authorization](https://github.com/OWASP/API-Security/blob/master/editions/2023/en/0xa5-broken-function-level-authorization.md)
 
-Bài học dùng action yêu cầu thực thi lệnh chi làm ví dụ để kết hợp quyền chức năng, quyền theo đối tượng, state machine, transaction và idempotency.
+This lesson uses the payment-execution request action as an example combining functional permissions, object-level permissions, state machines, transactions, and idempotency.
 
-## 2. Phân biệt ba câu hỏi cấp quyền
+## 2. Distinguishing three authorization questions
 
-| Câu hỏi | Ví dụ thất bại nếu bỏ qua |
+| Question | Example failure if skipped |
 | --- | --- |
-| Chủ thể có được dùng chức năng này không? | Người chỉ xem hồ sơ gọi endpoint yêu cầu chuyển tiền |
-| Chủ thể có được tác động đối tượng này không? | Người có năng lực thực thi ở A gọi lệnh chi thuộc B |
-| Chủ thể có được yêu cầu thay đổi nội dung hoặc trường này không? | Payload thêm số tiền, người nhận hoặc cờ bỏ phê duyệt |
+| Is the subject allowed to use this function? | A user who can only view records calls the transfer-request endpoint |
+| Is the subject allowed to act on this object? | Someone with execution capability in A invokes a payment order belonging to B |
+| Is the subject allowed to request changing this content or field? | Payload adds amount, recipient, or an approval-bypass flag |
 
-Ba lớp cần phối hợp. Một endpoint đúng role nhưng lấy đối tượng theo ID toàn cục không kiểm tra scope vẫn có thể bị truy cập ngang. Một endpoint kiểm tra owner nhưng mở mọi action vẫn có thể cho chủ hồ sơ tự duyệt trái chính sách.
+All three layers must work together. An endpoint with the right role check that fetches objects by global ID without checking scope remains vulnerable to horizontal access. An endpoint checking ownership while exposing all actions can allow a record owner to self-approve against policy.
 
-Một quyết định đầy đủ có thể biểu diễn:
+A complete decision can be expressed as:
 
 ```text
-được_nhận_action =
-    danh_tính_hợp_lệ
-    AND có_năng_lực_cho_action
-    AND có_quyền_trên_đối_tượng_và_phạm_vi
-    AND nội_dung_yêu_cầu_nằm_trong_hợp_đồng
-    AND thỏa_điều_kiện_nghiệp_vụ_hiện_tại
+action_accepted =
+    valid_identity
+    AND has_capability_for_action
+    AND has_permission_on_object_and_scope
+    AND request_content_within_contract
+    AND current_business_conditions_satisfied
 ```
 
-Không có một điều kiện đơn lẻ nào trong đó thay thế tất cả phần còn lại.
+No single condition in that expression replaces all the others.
 
-## 3. Mô hình action bằng ý định nghiệp vụ
+## 3. Modeling actions by business intent
 
-Một danh mục action nên có ý nghĩa rõ ràng:
+An action catalog should have clear semantics:
 
-| Action | Ý định | Không tự bao gồm |
+| Action | Intent | Does not automatically include |
 | --- | --- | --- |
-| `PAYMENT_READ` | Xem dữ liệu được phép | Sửa hoặc phê duyệt |
-| `PAYMENT_EDIT_DRAFT` | Sửa những input draft được cho phép | Chọn trạng thái bất kỳ |
-| `PAYMENT_SUBMIT` | Gửi nội dung vào vòng duyệt | Tự tạo quyết định duyệt |
-| `PAYMENT_APPROVE` | Ghi quyết định theo thẩm quyền | Thay số tiền hoặc yêu cầu thực thi |
-| `PAYMENT_EXECUTION_REQUEST` | Nhận một command thực thi đủ điều kiện | Bỏ kiểm tra approval hoặc sửa người nhận |
-| `PAYMENT_CANCEL_REQUEST` | Yêu cầu hủy theo mốc nghiệp vụ | Xóa lịch sử hoặc hoàn tiền ngầm |
-| `PAYMENT_RECONCILE` | Xử lý kết quả chưa rõ bằng bằng chứng phù hợp | Tự đánh dấu đã trả tiền không có chứng cứ |
+| `PAYMENT_READ` | View permitted data | Editing or approving |
+| `PAYMENT_EDIT_DRAFT` | Edit permitted draft inputs | Choosing arbitrary states |
+| `PAYMENT_SUBMIT` | Submit content into the approval cycle | Creating an approval decision on its own |
+| `PAYMENT_APPROVE` | Record a decision within authority | Changing amount or requesting execution |
+| `PAYMENT_EXECUTION_REQUEST` | Accept an eligible execution command | Skipping approval checks or changing recipient |
+| `PAYMENT_CANCEL_REQUEST` | Request cancellation at permitted milestones | Deleting history or issuing silent refunds |
+| `PAYMENT_RECONCILE` | Resolve unknown outcomes using proper evidence | Marking paid without evidence |
 
-Tên permission là lựa chọn của hệ thống. Điều quan trọng là nó biểu diễn đúng quyền và không che nhiều hành động có rủi ro khác nhau trong một nhãn `PAYMENT_UPDATE`.
+Permission names are a system design choice. What matters is that they accurately represent authority and do not hide actions with different risk profiles behind a single `PAYMENT_UPDATE` label.
 
-### 3.1. Route phải được gắn với action phía server
+### 3.1. Routes must be bound to server-side actions
 
-Endpoint yêu cầu thực thi phải được ánh xạ vào action đã đăng ký. Không để client gửi `action=read` để được kiểm tra quyền đọc rồi handler lại thực hiện chuyển tiền.
+An execution-request endpoint must be mapped to its registered action on the server. Do not let a client send `action=read` to pass a read permission check while the handler executes a funds transfer.
 
-Nếu có endpoint tổng quát như `/actions`, cần một tập action được đăng ký rõ, schema input riêng và policy riêng cho từng action. Không dispatch tùy ý theo tên method hoặc tên class do caller gửi.
+If there is a generic endpoint such as `/actions`, require a clearly registered set of actions, distinct input schemas, and distinct policies per action. Do not dispatch arbitrarily by method name or class name sent by the caller.
 
-### 3.2. Không có policy không có nghĩa được phép
+### 3.2. Missing policy does not mean permitted
 
-Action mới hoặc rule không xác định phải có hành vi từ chối an toàn. OWASP khuyến nghị mặc định từ chối và kiểm tra permission trên từng request, thay vì coi các đường chưa khai báo là được phép. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#deny-by-default)
+New actions or undefined rules must fail closed. OWASP recommends denying by default and checking permissions on every request, rather than treating undeclared paths as allowed. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#deny-by-default)
 
-Nếu nguồn policy lỗi hoặc timeout, không tự đổi thành `PERMIT` để luồng chạy tiếp. Lỗi không thể đánh giá khác với một quyền đã được cấp.
+If the policy source errors or times out, do not switch to `PERMIT` to let the flow continue. Being unable to evaluate is different from a granted permission.
 
-## 4. Ví dụ xuyên suốt: yêu cầu thực thi lệnh chi
+## 4. Running example: requesting payment execution
 
-State machine minh họa:
+Illustrative state machine:
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> PENDING_APPROVAL: Gửi duyệt
-    PENDING_APPROVAL --> APPROVED: Đủ quyết định hợp lệ
-    APPROVED --> EXECUTION_REQUESTED: Nhận command thực thi
-    EXECUTION_REQUESTED --> EXECUTING: Worker nhận xử lý
-    EXECUTING --> PAID: Có bằng chứng thành công
+    DRAFT --> PENDING_APPROVAL: Submit for approval
+    PENDING_APPROVAL --> APPROVED: Sufficient valid decisions
+    APPROVED --> EXECUTION_REQUESTED: Accept execution command
+    EXECUTION_REQUESTED --> EXECUTING: Worker picks up processing
+    EXECUTING --> PAID: Success evidence confirmed
 ```
 
-Các nhánh hủy, lỗi, từ chối và đối soát cần được bổ sung khi triển khai. Sơ đồ chỉ tập trung vào ranh giới nhận thực thi.
+Cancellation, error, rejection, and reconciliation branches must be added in implementation. The diagram focuses solely on the execution-acceptance boundary.
 
-Một ma trận quyền minh họa:
+An illustrative permission matrix:
 
-| Chủ thể hoặc năng lực | Đọc | Sửa draft | Duyệt | Yêu cầu thực thi |
+| Subject or capability | Read | Edit draft | Approve | Request execution |
 | --- | --- | --- | --- | --- |
-| Reader | Theo scope | Không | Không | Không |
-| Maker | Theo scope | Theo trạng thái và quan hệ | Không mặc định | Không mặc định |
-| Approver | Theo scope | Không mặc định | Theo policy | Không mặc định |
-| Releaser | Theo scope | Không mặc định | Không mặc định | Theo policy |
-| Tenant administrator | Theo quyền được cấp riêng | Không mặc định | Không mặc định | Không mặc định |
-| Execution worker | Theo command được giao | Không | Không | Không nhận ý định tùy ý thay người dùng |
+| Reader | Within scope | No | No | No |
+| Maker | Within scope | By state and relationship | Not by default | Not by default |
+| Approver | Within scope | Not by default | Per policy | Not by default |
+| Releaser | Within scope | Not by default | Not by default | Per policy |
+| Tenant administrator | By explicitly granted permissions | Not by default | Not by default | Not by default |
+| Execution worker | By assigned command | No | No | Does not accept arbitrary intents on users' behalf |
 
-Nếu tenant admin có khả năng tự gán role releaser, đó là một đường quyền gián tiếp cần được quản trị. Chỉ bỏ permission thực thi khỏi role admin không đủ để hứa rằng người quản trị không thể tiếp cận nó qua các chức năng cấp quyền hoặc quản lý danh tính.
+If a tenant admin can assign themselves the releaser role, that is an indirect permission path that must be governed. Merely omitting execution permissions from the admin role is not enough to promise an administrator cannot reach it through role-assignment or identity-management features.
 
-## 5. Ngữ cảnh chủ thể và đối tượng phải đến từ nguồn có thẩm quyền
+## 5. Subject and object context must come from authoritative sources
 
-### 5.1. Chủ thể
+### 5.1. Subject
 
-Server cần xác định actor đã xác thực, tenant đang thao tác, membership và quyền hiệu lực theo cơ chế của hệ thống. Với dịch vụ gọi thay, giữ cả service principal và chủ thể được quy trách nhiệm.
+The server must determine the authenticated actor, active tenant, membership, and effective permissions using system mechanisms. For delegated service calls, preserve both the service principal and the accountable subject.
 
-Không lấy các field sau từ body làm nguồn cấp quyền:
+Do not take the following fields from the body as permission sources:
 
 ```text
 actorId
 tenantAdmin
 effectiveRole
 approvedBy
-onBehalfOf không được kiểm tra
+unverified onBehalfOf
 skipAuthorization
 ```
 
-Nếu hỗ trợ thao tác thay hoặc ủy nhiệm, đó là một cơ chế có scope và bằng chứng riêng, không phải quyền được tạo bởi một tham số tự khai.
+If acting on behalf of another user or delegation is supported, it is a mechanism with its own scope and evidence, not an entitlement created by a self-declared parameter.
 
-### 5.2. Đối tượng
+### 5.2. Object
 
-Lệnh chi cần được lấy trong phạm vi tenant đã kiểm tra. Sau đó policy còn phải xét đơn vị, quan hệ xử lý hoặc những điều kiện đối tượng khác; cùng tenant không có nghĩa được tác động mọi hồ sơ.
+The payment request must be fetched within the verified tenant scope. Then policy must check organizational unit, processing relationships, or other object conditions; sharing a tenant does not mean acting on every record.
 
-Một hợp đồng repository có thể là:
+A repository contract could look like:
 
 ```java
 requests.findByTenantAndId(verifiedTenantId, paymentRequestId);
 ```
 
-Tên method phải khớp SQL thực tế. Một lần tra bằng ID toàn cục rồi quên kiểm tra phạm vi không được sửa bằng việc URL có thêm tenant ID.
+The method name must match the actual SQL. Fetching by global ID and forgetting to verify scope is not fixed by adding a tenant ID to the URL.
 
-### 5.3. Nhiều đối tượng trong cùng action
+### 5.3. Multiple objects in the same action
 
-Với đường dẫn như:
+For a path like:
 
 ```text
 POST /orders/{orderId}/payments/{paymentId}/refunds
 ```
 
-phải kiểm tra payment thuộc đúng order và cùng miền được phép. Quyền trên order không tự bao phủ một payment bất kỳ do client thay ID.
+you must verify the payment belongs to that exact order and the same permitted domain. Permission on the order does not automatically cover an arbitrary payment whose ID the client swapped.
 
-Với action chuyển hoặc gắn tài nguyên, cần policy cho nguồn và đích theo đúng nghiệp vụ. Không nhất thiết mọi loại đích đều yêu cầu cùng quyền đọc hoặc quyền sở hữu như nguồn, nhưng không được bỏ qua điều kiện đích được phép sử dụng.
+For actions that move or attach resources, enforce policy on both source and destination per business rules. Not every destination type requires the same read or ownership permission as the source, but conditions for using the destination must never be skipped.
 
-## 6. Quyền hành động phải kết hợp trạng thái và phân tách nhiệm vụ
+## 6. Action permissions must combine state and separation of duties
 
-Trong ví dụ, quyền `PAYMENT_EXECUTION_REQUEST` chỉ là một điều kiện. Hồ sơ còn cần:
+In the example, `PAYMENT_EXECUTION_REQUEST` permission is only one condition. The record also needs:
 
-1. Đang ở `APPROVED`, chưa có command thực thi được nhận.
-2. Expected version và approval round khớp.
-3. Các quyết định phê duyệt thuộc đúng nội dung và còn đủ hiệu lực tại gate.
-4. Chủ thể đáp ứng giới hạn thẩm quyền trên số tiền, đơn vị hoặc loại giao dịch.
-5. Không vi phạm phân tách nhiệm vụ theo chính sách được chọn.
-6. Những kiểm soát tài nguyên hoặc hạn mức bắt buộc đã được đáp ứng.
+1. To be in `APPROVED`, with no execution command accepted yet.
+2. Expected version and approval round matching.
+3. Approval decisions belonging to the right content and still valid at the gate.
+4. Subject meeting authority limits for amount, unit, or transaction type.
+5. No violation of separation of duties under the chosen policy.
+6. Required resource controls or limits satisfied.
 
-### 6.1. Không mặc định cùng một chính sách độc lập cho mọi tổ chức
+### 6.1. Do not assume the same independence policy for every organization
 
-Một quy trình có thể cấm maker nhận thực thi nhưng cho approver thực hiện bước release. Quy trình khác có thể cần một releaser độc lập với cả maker và người duyệt.
+One workflow might forbid makers from requesting execution while allowing approvers to perform release. Another workflow might require a releaser independent from both maker and approvers.
 
-Cần mô tả rõ rule của hệ thống và đánh giá theo chủ thể chuẩn hóa. Không tự coi hai account hoặc hai role của cùng một người là hai người độc lập.
+Clearly specify the system's rule and evaluate against canonical subject identities. Do not treat two accounts or two roles held by the same person as two independent individuals.
 
-Lịch sử tham gia không biến mất khi một role bị gỡ. Nếu rule cấm tự xử lý công việc đã tạo, thay role hoặc đổi phiên không xóa xung đột đó.
+Participation history does not vanish when a role is removed. If the rule forbids acting on work one created, changing roles or starting a new session does not erase that conflict.
 
-### 6.2. Approval phải chứng minh đúng nội dung
+### 6.2. Approval must prove the exact content
 
-Kiểm tra `state=APPROVED` không đủ nếu số tiền hoặc người nhận đã thay đổi sau quyết định. Bằng chứng cần ràng buộc content version, digest hoặc cấu trúc tương đương theo mô hình.
+Checking `state=APPROVED` is insufficient if the amount or recipient changed after the decision. Evidence must bind content version, digest, or an equivalent structure per model.
 
-Với nhiều người duyệt, cần kiểm tra đủ vai trò, số chủ thể độc lập và hiệu lực của tập quyết định được dùng. Một người giữ nhiều role không tạo nhiều phiếu độc lập.
+With multiple approvers, verify required roles, number of independent subjects, and validity of the decision set used. One person holding multiple roles does not produce multiple independent votes.
 
-## 7. Thiết kế request theo ý định, không theo trạng thái đích
+## 7. Design requests around intent, not target state
 
-Ví dụ request:
+Example request:
 
 ```http
 POST /payment-requests/request-123/execution-requests
@@ -185,11 +185,11 @@ Content-Type: application/json
 }
 ```
 
-Request không cần gửi `state=EXECUTING`, số tiền, người nhận, tenant hay người phê duyệt. Server lấy dữ liệu từ đối tượng và snapshot có thẩm quyền, rồi tự quyết định transition.
+The request does not need to send `state=EXECUTING`, amount, recipient, tenant, or approver. The server retrieves data from authoritative objects and snapshots, then decides the transition itself.
 
-`expectedVersion` và `approvalRound` là tiền đề cần kiểm tra, không phải giá trị client được quyền ghi vào hồ sơ để làm nó khớp.
+`expectedVersion` and `approvalRound` are preconditions to verify, not values the client is authorized to write onto the record to make it match.
 
-Một response bất đồng bộ có thể chứa:
+An asynchronous response might contain:
 
 ```json
 {
@@ -201,59 +201,59 @@ Một response bất đồng bộ có thể chứa:
 }
 ```
 
-Đó là biên nhận command đã được nhận sau commit, không phải chứng minh tiền đã chuyển. Client cần đọc trạng thái operation theo hợp đồng nếu muốn biết kết quả tiếp theo.
+This is a receipt that the command was accepted after commit, not proof that funds were transferred. The client needs to read the operation status per contract to learn the subsequent outcome.
 
-### 7.1. UI chỉ gợi ý, server vẫn quyết định
+### 7.1. UI only hints; the server still decides
 
-Một danh sách `allowedActions` trong response có thể giúp hiển thị nút đúng hơn, nhưng nó là snapshot giao diện. Quyền, trạng thái hoặc thời hạn có thể đổi trước khi người dùng bấm.
+An `allowedActions` list in a response helps render buttons accurately, but it is a UI snapshot. Permissions, state, or expirations can change before the user clicks.
 
-Không chấp nhận lại `allowedActions` từ client như bằng chứng. Nếu hệ thống dùng một permit có bảo vệ, permit cần ràng buộc chủ thể, action, đối tượng, nội dung, thời hạn và nghĩa vụ bằng giao thức riêng.
+Do not accept `allowedActions` back from the client as evidence. If the system uses a protected permit, the permit must bind subject, action, object, content, expiration, and obligations via its own protocol.
 
-## 8. Đặt điểm thực thi quyền gần dữ liệu được bảo vệ
+## 8. Place authorization enforcement close to protected data
 
-Có thể dùng gateway hoặc middleware cho các điều kiện chung, nhưng quyền theo đối tượng và điều kiện nghiệp vụ phải được thực thi ở nơi có đủ dữ liệu cần thiết. OWASP mô tả kiểm tra tại service như một cách giữ action, object và tenant gần tài nguyên được bảo vệ. [OWASP Authorization Patterns](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Patterns_Cheat_Sheet.html#service-level-authorization)
+Gateways or middleware can handle general checks, but object-level permissions and business conditions must be enforced where all necessary data is available. OWASP describes service-level checks as a way to keep action, object, and tenant close to the protected resource. [OWASP Authorization Patterns](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Patterns_Cheat_Sheet.html#service-level-authorization)
 
-Một pipeline minh họa:
+An illustrative pipeline:
 
 ```text
-Parse input theo hợp đồng
-  → xác thực và xác định tenant
-  → khóa hoặc lấy snapshot quyền và đối tượng theo giao thức
-  → kiểm tra quyền đọc kết quả cũ nếu có
-  → nhận diện retry đã được nhận
-  → kiểm tra tiền đề của action mới
-  → đánh giá policy theo ngữ cảnh có thẩm quyền
-  → thực hiện các nghĩa vụ bắt buộc
-  → ghi command, transition, audit và outbox
+Parse input per contract
+  → authenticate and resolve tenant
+  → lock or snapshot permissions and object per protocol
+  → check read permission for prior result if applicable
+  → recognize already-accepted retry
+  → check preconditions for new action
+  → evaluate policy on authoritative context
+  → fulfill mandatory obligations
+  → write command, transition, audit, and outbox
   → commit
 ```
 
-Việc tách bộ đánh giá policy khỏi service không chuyển trách nhiệm thực thi sang bộ đánh giá. Nếu nó trả một nghĩa vụ bắt buộc mà caller không hỗ trợ, caller không được bỏ qua rồi tiếp tục như một quyết định cho phép hoàn chỉnh.
+Separating a policy evaluator from the service does not transfer enforcement responsibility to the evaluator. If it returns a mandatory obligation that the caller does not support, the caller must not ignore it and proceed as a full permit.
 
-### 8.1. Phân biệt điều kiện quyền với dữ liệu cần ghi
+### 8.1. Distinguish permission conditions from required writes
 
-Một kết quả policy có thể cho phép nhận command, yêu cầu giữ chỗ tài nguyên cục bộ hoặc audit bắt buộc. Các bước đó phải thực sự được bảo đảm trong giao thức nhận command.
+A policy result may allow accepting a command, require reserving local resources, or mandate auditing. Those steps must actually be guaranteed in the command-acceptance protocol.
 
-Một cờ `authorized=true` không thay việc thực hiện nghĩa vụ. Cũng không tự có nghĩa server được dùng một số tiền khác hoặc một đối tượng khác với input đã được đánh giá.
+An `authorized=true` flag does not replace fulfilling obligations. Nor does it allow the server to use a different amount or a different object than the input that was evaluated.
 
-## 9. Ví dụ Java: nhận command thực thi có kiểm tra action
+## 9. Java example: accepting an execution command with action authorization
 
-### 9.1. Giả định
+### 9.1. Assumptions
 
-Ví dụ dùng Spring transaction và một cơ sở dữ liệu cho hồ sơ, approval, command, dữ liệu quyền cục bộ cần thiết, audit và outbox.
+The example uses Spring transactions and a single database for records, approvals, commands, required local permission data, audits, and outbox.
 
-- Guard quyết định bảo vệ những dữ liệu quyền và policy cục bộ theo một giao thức tương thích với đường thay đổi chúng.
-- Mọi thay đổi approval và nội dung liên quan khóa cùng payment request hoặc dùng cơ chế nhất quán tương đương.
-- Policy đánh giá ở một mốc gate server lấy sau các điểm chờ khóa cần thiết.
-- Ví dụ chọn hợp đồng cấp quyền lúc nhận command; công việc đã được nhận được theo dõi bằng command riêng.
-- Những reservation trong ví dụ, nếu cần, chỉ là dữ liệu cục bộ cùng transaction. Tài nguyên ở dịch vụ khác cần giao thức bổ sung.
-- Không gọi nhà cung cấp chuyển tiền trong transaction nhận command.
+- Decision guard protects relevant local permission and policy data using a protocol compatible with paths that modify them.
+- Any changes to approvals and related content lock the same payment request or use an equivalent consistency mechanism.
+- Policy evaluates at a server gate timestamp obtained after necessary lock acquisitions.
+- The example chooses the command-acceptance authorization contract; already-accepted work is tracked via its own command.
+- Reservations in the example, if needed, are strictly local data within the same transaction. Resources in other services require additional protocols.
+- No payout provider is called inside the command-acceptance transaction.
 
-Các giả định này cần được hiện thực hóa. Annotation transaction không tự tạo chúng và không làm IAM hoặc dịch vụ tài nguyên bên ngoài thành một phần của cùng transaction.
+These assumptions must actually be implemented. Transaction annotations do not create them automatically and do not bring external IAM or resource services into the same transaction.
 
-### 9.2. Service minh họa
+### 9.2. Illustrative service
 
-Các repository, policy và kiểu dữ liệu cần được triển khai; constructor injection được lược bỏ. Đây không phải ứng dụng thanh toán hoàn chỉnh có thể chạy độc lập.
+Repositories, policies, and data types must be implemented; constructor injection is omitted. This is not a complete standalone payment application.
 
 ```java
 @Service
@@ -285,7 +285,7 @@ public class PaymentExecutionRequestService {
                 actor.tenantId(), command.paymentRequestId())
             .orElseThrow(PaymentRequestNotFoundException::new);
 
-        // Quyền đọc biên nhận không đồng nghĩa quyền tạo command mới.
+        // Permission to read a receipt does not imply permission to create a new command.
         policy.requireCurrentReceiptAccess(actor, current);
 
         CommandScope keyScope = new CommandScope(
@@ -352,13 +352,13 @@ public class PaymentExecutionRequestService {
 }
 ```
 
-Các dependency `final` phải được khởi tạo bằng constructor. Với Spring transaction qua proxy thông thường, lời gọi phải đi qua bean được quản lý và các repository phải dùng đúng transaction manager.
+`final` dependencies must be initialized via constructor. With standard proxy-based Spring transactions, calls must go through a managed bean and repositories must use the same transaction manager.
 
-`policy.evaluate()` phải kiểm tra permission đúng action, scope đối tượng, thẩm quyền trên giao dịch, phân tách nhiệm vụ và tập approval theo policy. Nó không chỉ kiểm tra người dùng đã đăng nhập hoặc có một role chung.
+`policy.evaluate()` must verify exact action permissions, object scope, transaction authority limits, separation of duties, and the approval set under policy. It must not merely check whether the user is logged in or holds a generic role.
 
-`toDomainException()` cần giữ loại thất bại để lớp API phân biệt thiếu thẩm quyền, không đủ bằng chứng, trạng thái không phù hợp và không thể đánh giá policy. Không đổi mọi tình huống thành một lỗi quyền chung hoặc mặc định cho phép khi có exception.
+`toDomainException()` must preserve the failure category so the API layer can distinguish lack of authority, insufficient evidence, unsuitable state, and inability to evaluate policy. Do not collapse every case into a generic permission error or default to permit on exception.
 
-### 9.3. Cập nhật transition có điều kiện
+### 9.3. Conditional transition update
 
 ```sql
 UPDATE payment_request
@@ -375,263 +375,263 @@ WHERE tenant_id = :tenantId
   AND execution_ref IS NULL;
 ```
 
-Các dấu `:` là tham số bind của lớp truy cập dữ liệu. Thành công phải cập nhật đúng một dòng.
+The `:` tokens are bind parameters in the data-access layer. Success must update exactly one row.
 
-Câu lệnh này không tự kiểm tra toàn bộ quyền và approval. Nó là phần bảo vệ ghi trong giao thức đã khóa đối tượng và đánh giá policy. Không sao chép SQL rồi bỏ các giả định bảo vệ ở service.
+This statement does not check all permissions or approvals on its own. It is the write guard within a protocol that has already locked the object and evaluated policy. Do not copy the SQL while dropping the service-level protective assumptions.
 
-Trong mẫu, command được ghi trước khi hồ sơ tham chiếu nó; nếu cập nhật thất bại, transaction phải rollback command, reservation và những bản ghi bắt buộc liên quan.
+In this pattern, the command is inserted before the request references it; if the update fails, the transaction must roll back the command, reservations, and related required records.
 
-## 10. Điểm cấp quyền, thời gian và cuộc đua
+## 10. Authorization point, timing, and races
 
-### 10.1. Chọn rõ mốc hiệu lực
+### 10.1. Choose the validity point explicitly
 
-Ví dụ dùng `checkedAt` làm gate sau khi đã có các khóa và snapshot cần thiết. Chỉ transaction commit thành công mới nhận command.
+The example uses `checkedAt` as the gate after acquiring the necessary locks and snapshots. Only a committed transaction accepts the command.
 
-Nếu approval phải còn hiệu lực tại gate, policy kiểm tra khoảng thời gian ở mốc đó. Không lấy `clientTime`, thời điểm người dùng mở màn hình hoặc mốc trước khi chờ khóa làm quyền thực thi.
+If approvals must still be valid at the gate, policy checks time windows at that point. Do not use `clientTime`, when the user opened the screen, or a timestamp prior to waiting for locks as execution authority.
 
-Gate không đồng nghĩa thời điểm nhà cung cấp nhận lệnh. Nếu hợp đồng yêu cầu hiệu lực đến dispatch hoặc đến bên ngoài chấp nhận, cần kiểm soát bổ sung phù hợp ở ranh giới đó.
+The gate is not synonymous with when the provider receives the instruction. If the contract requires validity up to dispatch or external acceptance, add appropriate checks at that boundary.
 
-### 10.2. Những thay đổi cạnh tranh cần xét
+### 10.2. Concurrent changes to consider
 
-| Thay đổi cạnh tranh | Điều phải bảo vệ |
+| Concurrent change | What must be protected |
 | --- | --- |
-| Sửa số tiền hoặc người nhận | Không nhận command bằng approval của nội dung cũ |
-| Thu hồi approval | Không dùng snapshot đã mất hiệu lực ngoài hợp đồng |
-| Thu hồi quyền releaser | Quyết định tuân theo nguồn có thẩm quyền tại gate và độ trễ được chấp nhận |
-| Yêu cầu hủy | Không cùng nhận hủy trước thực thi và nhận lệnh chi trái giao thức |
-| Hai request thực thi | Không tạo hai nghĩa vụ chi cho cùng intent bị giới hạn |
+| Editing amount or recipient | Do not accept command using approval for old content |
+| Revoking approval | Do not use invalidated snapshots outside contract |
+| Revoking releaser permission | Decision follows authoritative source at gate within accepted lag |
+| Cancellation request | Do not accept both pre-execution cancellation and payment instruction against protocol |
+| Two execution requests | Do not create two payment obligations for a restricted single intent |
 
-Các đường thay đổi phải dùng giao thức tương thích. Khóa ở service thực thi không đủ nếu một script hoặc endpoint khác có thể sửa dữ liệu liên quan mà không tuân theo quy tắc.
+Mutation paths must use a compatible protocol. Locking in the execution service is insufficient if another script or endpoint can edit related data without following the rules.
 
-### 10.3. Quyền ngoài hệ thống cục bộ
+### 10.3. Permissions outside the local system
 
-Nếu role hoặc membership đến từ IAM ngoài, cần xác định snapshot nào được chấp nhận và độ trễ thu hồi. Một token cũ không tự biết có quyền vừa bị thu hồi.
+If roles or memberships come from an external IAM, define which snapshot is acceptable and the revocation lag. An old token does not automatically know a permission was just revoked.
 
-Nếu không đáp ứng được mức nhất quán mà action yêu cầu, không nên tự suy ra vẫn có quyền. Có thể cần kiểm tra trực tiếp, permit giới hạn hoặc một quy trình khác được thiết kế rõ ràng.
+If the consistency level required by the action cannot be met, do not infer permission still holds. Direct checks, limited-lifetime permits, or an explicitly designed alternative flow may be needed.
 
-## 11. Idempotency không được trở thành một đường cấp quyền
+## 11. Idempotency must not become an authorization bypass
 
-### 11.1. Đọc kết quả cũ khác với nhận một action mới
+### 11.1. Reading an old result differs from accepting a new action
 
-Mẫu code cho phép đọc receipt đã lưu sau khi kiểm tra quyền đọc hiện tại trên đối tượng. Lần đọc đó không tạo command mới và không dùng lại permission cũ để thực hiện một khoản chi khác.
+The code sample allows reading a stored receipt after checking current read access on the object. That read creates no new command and does not reuse old permissions to execute another payout.
 
-Một hệ thống có thể yêu cầu quyền chặt hơn khi đọc receipt; điều đó cần được nêu trong hợp đồng. Trong mọi trường hợp, idempotency key không tự là credential.
+A system may require stricter permissions to read receipts; that must be stated in the contract. In all cases, an idempotency key is never a credential.
 
-### 11.2. Cùng key nhưng khác nội dung
+### 11.2. Same key with different content
 
-Fingerprint cần ràng buộc action, đối tượng và những dữ liệu xác định ý định, gồm expected version hoặc approval round theo hợp đồng ví dụ.
+The fingerprint must bind action, object, and intent-defining data, including expected version or approval round per the example contract.
 
-Cùng key nhưng đổi nội dung phải bị xử lý như xung đột, không tái diễn giải command cũ. Không tự đổi key khi kết quả lần trước chưa rõ chỉ để endpoint chấp nhận lại.
+Same key with changed content must be handled as a conflict, not reinterpreting the old command. Never automatically swap keys when the prior outcome is unknown just to make the endpoint accept again.
 
-### 11.3. Key mới không vượt bất biến nghĩa vụ
+### 11.3. A new key does not bypass obligation invariants
 
-Nếu một payment intent chỉ được thực hiện một lệnh thanh toán chính, cần ràng buộc phù hợp theo intent và loại hiệu ứng. Chỉ unique theo idempotency key hoặc approval round là chưa đủ.
+If a payment intent may execute at most one primary payout instruction, enforce appropriate constraints by intent and effect type. Uniqueness on idempotency key or approval round alone is insufficient.
 
-Nếu nghiệp vụ cho thanh toán nhiều phần, phải mô hình hóa các nghĩa vụ phần và số tiền đã nhận xử lý. Không áp dụng một unique constraint đơn giản rồi khẳng định nó đúng cho mọi loại thanh toán.
+If the business allows partial payments, model partial obligations and already-accepted amounts. Do not apply a simple unique constraint and claim it fits all payment types.
 
-Các lần thử, retry và đối soát của cùng hiệu ứng phải dùng định danh bền vững phù hợp, không tạo một nghĩa vụ mới chỉ vì approval hoặc key đã đổi.
+Attempts, retries, and reconciliation of the same effect must use an appropriate durable identifier rather than creating a new obligation just because an approval or key changed.
 
-## 12. Worker phải xử lý đúng quyền đã được nhận
+## 12. Workers must process only properly accepted authority
 
-Một service account có thể có quyền kỹ thuật gọi nhà cung cấp, nhưng không được dùng nó để chấp nhận tùy ý những payment ID trong queue.
+A service account may have technical permission to call a provider, yet it must not use that to accept arbitrary payment IDs from a queue.
 
-Message nên tham chiếu execution command đã được nhận bền vững. Worker kiểm tra nguồn message, tenant, trạng thái command và nội dung được ràng buộc trước khi thực hiện.
+Messages should reference a durably accepted execution command. Workers verify message origin, tenant, command state, and bound content before executing.
 
-Không để payload message thay người nhận, số tiền hoặc payment intent khác với snapshot mà policy đã đánh giá.
+Do not let a message payload change the recipient, amount, or payment intent away from the snapshot policy evaluated.
 
-### 12.1. Hai hợp đồng về quyền sau khi xếp hàng
+### 12.1. Two contracts for permissions after queuing
 
-| Hợp đồng | Ý nghĩa |
+| Contract | Meaning |
 | --- | --- |
-| Quyền xác lập khi nhận command | Command hợp lệ trở thành công việc hệ thống, tiếp tục theo trạng thái và điều kiện riêng |
-| Bắt buộc đánh giá lại trước bước nhạy cảm | Worker phải lấy quyền hoặc ngữ cảnh mới trước bước đó, theo giao thức được thiết kế |
+| Authority established at command acceptance | Valid command becomes system work, continuing per its own state and conditions |
+| Mandatory re-evaluation before sensitive step | Worker must fetch fresh permissions or context before that step, per designed protocol |
 
-Ví dụ trong bài chọn hợp đồng đầu cho điểm nhận. Một sản phẩm có thể cần thêm hạn gửi lệnh hoặc kiểm tra lại, nhưng phải mô hình hóa rõ chứ không giả định session còn sống đến lúc worker chạy.
+The example in this lesson chooses the first contract for the acceptance point. A product may add dispatch deadlines or re-checks, but must model them explicitly instead of assuming the user session remains alive when the worker runs.
 
-Nếu đã gửi nhà cung cấp và chưa biết kết quả, việc mất quyền hoặc hết hạn approval không chứng minh lệnh thất bại. Không đưa hồ sơ về trạng thái cho phép chi lại; phải đối soát command gốc.
+If already sent to the provider with unknown outcome, losing permission or approval expiration does not prove the instruction failed. Do not revert the record to a state allowing repayment; reconcile the original command.
 
-### 12.2. Dịch vụ gọi thay cần giữ chuỗi trách nhiệm
+### 12.2. Acting-on-behalf services must preserve the accountability chain
 
-Quyền kết quả phải phù hợp cả năng lực kỹ thuật được giao và thẩm quyền của ý định đã nhận. Không lấy hợp toàn bộ quyền người dùng với toàn bộ quyền service account để tạo một quyền rộng hơn.
+Resulting permissions must align with both granted technical capability and the accepted intent's authority. Never take the union of all user permissions and all service account permissions to create broader access.
 
-Audit cần giữ người khởi tạo, người yêu cầu action, những chủ thể phê duyệt và service thực thi theo đúng trách nhiệm của từng bước.
+Audits must preserve initiator, action requester, approving subjects, and executing service according to each step's accountability.
 
-## 13. Mọi đường vào cùng action phải giữ cùng ngữ nghĩa
+## 13. All entry points to the same action must preserve semantics
 
-### 13.1. HTTP method và URL
+### 13.1. HTTP methods and URLs
 
-Mapping phải giới hạn method của action và từ chối đường ngoài hợp đồng trước khi tạo hiệu ứng. Tuy nhiên, đúng POST hoặc có `/admin/` trong URL không thay kiểm tra quyền.
+Routing must restrict the action's HTTP method and reject out-of-contract paths before producing effects. However, using POST or having `/admin/` in a URL does not replace permission checks.
 
-GET phục vụ đọc không được gọi một helper vừa đọc vừa tự phê duyệt hoặc nhận thực thi. Alias, phiên bản API cũ và đường hỗ trợ phải được xem như những điểm vào thật sự.
+Read-serving GETs must not invoke a helper that both reads and auto-approves or accepts execution. Aliases, legacy API versions, and support paths must be treated as real entry points.
 
-### 13.2. Endpoint tổng quát và tham số điều khiển
+### 13.2. Generic endpoints and control parameters
 
-Những field như `force`, `mode=admin`, `skipApproval` hoặc `actionOverride` không được làm policy bỏ một điều kiện mà caller không có quyền thay đổi.
+Fields such as `force`, `mode=admin`, `skipApproval`, or `actionOverride` must not cause policy to skip a condition the caller has no authority to alter.
 
-Nếu có một action phục hồi đặc biệt, hãy mô hình hóa nó thành năng lực có scope và bằng chứng riêng. Không coi quyền sửa trạng thái là quyền giả lập thành công một khoản chi.
+If a special recovery action exists, model it as a capability with its own scope and evidence. Do not treat state-editing privileges as the authority to simulate a successful payout.
 
-### 13.3. Batch và import
+### 13.3. Batches and imports
 
-Batch cần kiểm tra action và đối tượng cho từng phần tử. Quyền trên phần tử đầu không bao phủ toàn bộ danh sách, kể cả khi tất cả ID đều đúng kiểu.
+Batches must verify action and object permissions for every element. Permission on the first item does not cover the entire list, even if all IDs share the same type.
 
-Nếu có tài nguyên hoặc hạn mức tổng, những phần tử hợp lệ riêng lẻ vẫn cần được nhận theo một giao thức bảo vệ tổng. Kết quả toàn bộ hoặc từng phần phải phản ánh đúng những command thực sự được nhận.
+If there are shared resources or aggregate limits, individually valid items still must be accepted under a protocol protecting the total. Full or partial results must accurately reflect only commands actually accepted.
 
-Import nội bộ không được chèn trực tiếp trạng thái `EXECUTION_REQUESTED` để bỏ service nhận command. Nếu có đường đặc biệt, nó cần bảo đảm tương đương và bằng chứng riêng.
+Internal imports must not insert `EXECUTION_REQUESTED` directly to bypass the command-acceptance service. If a special path exists, it needs equivalent guarantees and separate evidence.
 
-### 13.4. Callback và webhook
+### 13.4. Callbacks and webhooks
 
-Nhà cung cấp được phép báo kết quả cho một execution command không có nghĩa được gọi mọi action nội bộ. Event type phải được ánh xạ vào chức năng được hỗ trợ, không dispatch theo action tùy ý trong payload.
+A provider allowed to report results for an execution command does not gain permission to invoke arbitrary internal actions. Event types must be mapped to supported handlers rather than dispatching by arbitrary action strings in payloads.
 
-Nguồn hợp lệ, quan hệ command, tenant và nội dung vẫn phải được kiểm tra. Một timestamp hoặc cờ `authorized` do bên gửi khai không tự tạo quyền mới.
+Valid origin, command linkage, tenant, and content must still be verified. A timestamp or `authorized` flag declared by the sender does not create new permissions.
 
-## 14. Phản hồi và audit phải giữ đúng sự thật về action
+## 14. Responses and audits must tell the truth about actions
 
-Những nhóm kết quả cần phân biệt:
+Result categories to distinguish:
 
-| Tình huống | Ý nghĩa |
+| Situation | Meaning |
 | --- | --- |
-| Không xác thực được | Chưa có danh tính hợp lệ cho action cần xác thực |
-| Không có quyền action hoặc đối tượng | Không được tạo hiệu ứng; hạn chế chi tiết theo quyền đọc |
-| Đúng quyền nhưng version hoặc state không phù hợp | Client cần đọc lại hoặc đi theo transition khác |
-| Không đủ approval hoặc bằng chứng | Chưa đạt điều kiện nhận thực thi |
-| Nguồn policy không dùng được | Không thể đánh giá đủ, không mặc định cho phép |
-| Command đã được nhận | Trả receipt hoặc trạng thái theo hợp đồng, không gọi là chưa làm gì |
-| Kết quả thực thi chưa rõ | Theo dõi hoặc đối soát, không hướng client tạo khoản chi mới |
+| Unauthenticated | No valid identity for an action requiring authentication |
+| Lacks action or object permission | No effect produced; restrict details per read permissions |
+| Authorized but wrong version or state | Client needs to re-read or follow another transition |
+| Insufficient approval or evidence | Execution-acceptance conditions not yet met |
+| Policy source unavailable | Cannot evaluate sufficiently; do not default to permit |
+| Command accepted | Return receipt or status per contract; do not report nothing happened |
+| Execution outcome unknown | Track or reconcile; do not direct client to create a new payout |
 
-Có thể dùng 403, 404, 409 hoặc các mã lỗi thích hợp theo chính sách API, nhưng mã HTTP không tự bảo đảm không có hiệu ứng. Một response từ chối sau khi đã phát command vẫn là hành vi sai.
+403, 404, 409, or other error codes can be used per API policy, though HTTP codes do not themselves guarantee no effect occurred. Returning a rejection response after issuing a command is still buggy behavior.
 
-### 14.1. Không làm lộ đối tượng ngoài phạm vi
+### 14.1. Do not leak out-of-scope objects
 
-Caller thiếu quyền không cần biết số tiền, người nhận, owner hoặc người duyệt đang thiếu của hồ sơ khác. Error code công khai có thể tổng quát, còn reason nội bộ được lưu theo quyền điều tra.
+Callers lacking permission do not need to know the amount, recipient, owner, or missing approvers of someone else's record. Public error codes can remain general, while internal reasons are recorded under investigation-access rules.
 
-### 14.2. Audit một lần nhận action
+### 14.2. Auditing an action acceptance
 
-Audit nên liên kết actor chuẩn hóa, tenant, action, đối tượng, version, content digest, policy revision, approval ID được dùng, thời điểm gate và execution command.
+Audits should link canonical actor, tenant, action, object, version, content digest, policy revision, approval IDs used, gate timestamp, and execution command.
 
-Không chỉ ghi `allowed=true`. Cần đủ dữ liệu để giải thích quyền đến từ đâu và điều kiện nào đã được đánh giá, nhưng không ghi token, secret hoặc toàn bộ dữ liệu thanh toán nhạy cảm vào log.
+Do not log merely `allowed=true`. Record enough data to explain where authority came from and which conditions were evaluated, without logging tokens, secrets, or full sensitive payment payloads.
 
-Audit thành công và outbox bắt buộc phải commit cùng lần nhận command cục bộ. Các lần thử bị từ chối có thể cần đường ghi riêng vì transaction rollback không giữ bản ghi cùng transaction đó.
+Success audits and outbox entries must commit alongside local command acceptance. Rejected attempts may need a separate write path because transaction rollbacks discard records written inside the same transaction.
 
-## 15. Policy thay đổi, cache và giới hạn quyết định được dùng lại
+## 15. Policy changes, caching, and reuse limits on decisions
 
-### 15.1. Cache phải ràng buộc đúng action
+### 15.1. Caches must bind the exact action
 
-Một kết quả `canAccess(payment)=true` quá rộng không đủ cho approve, cancel và execute. Cache cần ngữ nghĩa về chủ thể, action, resource, tenant cùng những phiên bản hoặc giới hạn hiệu lực cần thiết.
+An overly broad `canAccess(payment)=true` result is insufficient for approve, cancel, and execute. Caches need semantics for subject, action, resource, and tenant along with required versions or validity bounds.
 
-Không tái dùng một permit của số tiền nhỏ hoặc content version cũ cho nội dung đã thay đổi. Quyết định đã ký cũng không tự mở rộng sang một action khác.
+Never reuse a permit for a smaller amount or old content version on modified content. Signed decisions also do not automatically extend to a different action.
 
-### 15.2. Quyền mới hoặc endpoint mới cần cấu hình rõ
+### 15.2. New permissions or endpoints require explicit configuration
 
-Khi thêm action, cần xác định chủ thể, scope, điều kiện và test trước khi mở đường gọi. Không để nó kế thừa một rule controller quá chung như “đã đăng nhập là được”.
+When adding an action, define subjects, scope, conditions, and tests before opening the path. Do not let it inherit an overly broad controller rule such as "authenticated is enough".
 
-Một người có quyền tạo hoặc sửa role cũng có thể mở năng lực mới gián tiếp. Thay permission, hierarchy hoặc mapping nhóm cần được xem xét theo trần quản trị và tổ hợp nhiệm vụ.
+Someone allowed to create or edit roles can also open new capabilities indirectly. Changes to permissions, hierarchies, or group mappings must be reviewed against governance ceilings and duty combinations.
 
-### 15.3. Độ trễ thu hồi phải được công bố đúng
+### 15.3. Revocation lag must be accurately stated
 
-Token tự chứa, cache hoặc replica có thể tiếp tục mang dữ liệu cũ. Cần cơ chế đáp ứng yêu cầu thu hồi của action; không chỉ giảm TTL rồi mô tả là tức thời.
+Self-contained tokens, caches, or replicas can continue serving stale data. Mechanisms meeting the action's revocation requirements are needed; do not simply lower a TTL and advertise it as instant.
 
-Khi dùng snapshot ở gate, lưu revision và bằng chứng cần thiết để giải thích quyết định. Không dùng cấu hình hiện tại để diễn giải lại như thể nó đã áp dụng cho mọi command trong quá khứ.
+When using a snapshot at the gate, store the revision and evidence needed to explain the decision. Never use current configuration to retroactively interpret past commands as if it had always applied.
 
-## 16. Kiểm thử quyền endpoint hành động
+## 16. Testing action endpoint authorization
 
-### 16.1. Đối chứng hợp lệ và ma trận chủ thể
+### 16.1. Positive controls and subject matrix
 
-Chuẩn bị một hồ sơ đủ điều kiện, approval dùng được, version đúng và actor releaser độc lập theo policy. Trước tiên chứng minh action hợp lệ được nhận đúng một lần.
+Prepare an eligible record, usable approvals, matching version, and an independent releaser actor per policy. First prove the valid action is accepted exactly once.
 
-Sau đó giữ các tiền đề còn lại hợp lệ và thay từng yếu tố:
+Then keep the remaining preconditions valid while varying one factor at a time:
 
-| Tình huống | Kết quả cần chứng minh |
+| Situation | Result to prove |
 | --- | --- |
-| Reader gọi execution-request | Quyền đọc không biến thành quyền nhận thực thi |
-| Maker hoặc approver không có năng lực releaser | Không được phép chỉ vì đã tham gia workflow |
-| Tenant admin không có quyền nghiệp vụ tương ứng | Không có đường bỏ kiểm tra theo tên admin |
-| Releaser đúng tenant nhưng sai đơn vị | Action bị giới hạn theo đối tượng |
-| Releaser A dùng ID hồ sơ B | Không đọc hoặc tác động ngoài tenant |
-| Actor có role nhưng vi phạm SoD | Không nhận command trái quy tắc độc lập |
-| Actor dùng tài khoản thứ hai cùng chủ thể | Không tạo sự độc lập giả |
-| Caller tự gửi role hoặc `authorized=true` | Không thay ngữ cảnh tin cậy |
+| Reader calls execution-request | Read permission does not become execution-request authority |
+| Maker or approver without releaser capability | Not permitted merely for participating in the workflow |
+| Tenant admin lacking corresponding business permission | No bypass path under the admin name |
+| Releaser in right tenant but wrong unit | Action restricted by object scope |
+| Releaser A uses record ID from B | No cross-tenant reads or mutations |
+| Actor has role but violates SoD | Command rejected against independence rules |
+| Actor uses a second account for the same subject | No fake independence created |
+| Caller sends role or `authorized=true` | Does not replace trusted context |
 
-Nếu request nền đã bị chặn bởi CSRF, parser, thiếu body hoặc version sai, test chưa chứng minh hàng rào quyền action. Các lỗi đó cần test riêng.
+If the base request was already blocked by CSRF, parser, missing body, or wrong version, the test has not proven the action-authorization barrier works. Those errors require separate tests.
 
-### 16.2. Trạng thái, nội dung và bằng chứng
+### 16.2. State, content, and evidence
 
-1. Gọi thẳng action thực thi từ DRAFT hoặc PENDING_APPROVAL.
-2. Dùng approval của vòng cũ hoặc nội dung khác.
-3. Thay số tiền hoặc người nhận rồi giữ nguyên trạng thái APPROVED.
-4. Dùng approval đã bị thu hồi hoặc hết hạn theo mốc gate.
-5. Một người có nhiều role được đếm thành nhiều người duyệt.
-6. Đổi nested resource ID để dùng payment hoặc bằng chứng của hồ sơ khác.
-7. Gửi thêm field trạng thái, người nhận hoặc số tiền ngoài hợp đồng.
-8. Policy không xác định hoặc có obligation bắt buộc không hỗ trợ.
+1. Call execution action directly from DRAFT or PENDING_APPROVAL.
+2. Use approval from an old round or different content.
+3. Change amount or recipient while keeping APPROVED state.
+4. Use an approval that was revoked or expired at the gate timestamp.
+5. One person with multiple roles counted as multiple approvers.
+6. Swap nested resource ID to use a payment or evidence from another record.
+7. Send extra state, recipient, or amount fields outside contract.
+8. Indeterminate policy or unsupported mandatory obligation.
 
-Trong mọi trường hợp bị từ chối, kiểm tra không có execution command, reservation hay sự kiện thành công trái phép. Audit an ninh của lần thử có thể được phép theo policy riêng.
+In all rejected cases, verify no execution command, reservation, or unauthorized success event exists. Security auditing of attempts may be permitted under its own policy.
 
-### 16.3. Concurrency và transaction
+### 16.3. Concurrency and transactions
 
-Dùng transaction độc lập cùng barrier hoặc latch để tạo lịch cụ thể, không dựa vào `sleep`.
+Use independent transactions with barriers or latches to create specific schedules rather than relying on `sleep`.
 
 ```text
-A. Hai request thực thi cạnh tranh cùng hồ sơ.
-   Kết quả: không tạo hai command hoặc hai nghĩa vụ trái quy tắc.
+A. Two concurrent execution requests on the same record.
+   Result: never create two commands or two obligations violating rules.
 
-B. Một request nhận thực thi, một transaction thu hồi approval.
-   Kết quả: quyết định theo thứ tự và gate được bảo vệ,
-   không dùng snapshot ngoài hợp đồng nhất quán.
+B. One request accepts execution; one transaction revokes approval.
+   Result: decision follows protected ordering and gate,
+   never using snapshots outside the consistency contract.
 
-C. Maker sửa nội dung trong lúc releaser chờ khóa.
-   Kết quả: không nhận command của nội dung mới bằng approval cũ.
+C. Maker edits content while releaser waits on lock.
+   Result: never accept a command for new content using old approval.
 
-D. Quyền releaser bị thu hồi hoặc scope đổi trong lúc request chạy.
-   Kết quả: bảo đảm đúng theo nguồn quyền và điểm quyết định đã định nghĩa.
+D. Releaser permission revoked or scope changed while request runs.
+   Result: guarantees align with defined permission source and decision point.
 ```
 
-Chèn lỗi tại bước audit hoặc outbox bắt buộc để kiểm tra rollback cả command và tài nguyên cục bộ đã giữ. Test phải đọc lại trạng thái sau ranh giới transaction thực, không chỉ xem entity còn trong cache test.
+Inject failures at mandatory audit or outbox steps to verify rollback of both command and held local resources. Tests must re-read state across an actual transaction boundary rather than inspecting entities left in a test cache.
 
-### 16.4. Retry, worker và các điểm vào khác
+### 16.4. Retries, workers, and alternate entry points
 
-| Tình huống | Kết quả cần chứng minh |
+| Situation | Result to prove |
 | --- | --- |
-| Mất response sau commit | Cùng key trả command cũ, không nhận hiệu ứng mới |
-| Cùng key nhưng đổi version, vòng hoặc đối tượng theo phạm vi key | Xung đột theo fingerprint của hợp đồng |
-| Key mới trên intent đã có lệnh bị giới hạn duy nhất | Không vượt ràng buộc nghĩa vụ |
-| Quyền tạo action mất nhưng còn quyền đọc receipt | Chỉ đọc kết quả cũ theo policy, không tạo quyền mới |
-| Quyền đọc receipt cũng mất | Key không thành credential |
-| Worker nhận message thay amount hoặc tenant | Không thực hiện khác command được ràng buộc |
-| Provider timeout | Không mở đường tạo lệnh chi mới trước đối soát |
-| Alias, batch, import hoặc công cụ hỗ trợ | Không có đường action ít kiểm tra hơn |
+| Response lost after commit | Same key returns old command, produces no new effect |
+| Same key but changed version, round, or object within key scope | Conflict per contract fingerprint |
+| New key on an intent with an existing unique-limited instruction | Cannot bypass obligation constraint |
+| Action creation permission lost while receipt read permission remains | Only reads old result per policy; creates no new permission |
+| Receipt read permission also lost | Key does not become a credential |
+| Worker receives message altering amount or tenant | Never executes differently from bound command |
+| Provider timeout | Never opens a path for a new payout instruction before reconciliation |
+| Alias, batch, import, or support tool | No less-checked action path exists |
 
-Mock policy trả `PERMIT` cho mọi request không chứng minh phân quyền đã đúng. Giữ logic cấp quyền và những dữ liệu cần kiểm tra ở tầng phù hợp; chỉ stub các ranh giới không phải mục tiêu như provider bên ngoài.
+Mocking policy to return `PERMIT` for all requests does not prove authorization is correct. Keep authorization logic and required data checks at the appropriate layer; stub only out-of-scope boundaries like external providers.
 
-## 17. Các lỗi thiết kế cần tránh
+## 17. Design mistakes to avoid
 
-| Cách làm | Vì sao gây lỗ hổng nghiệp vụ | Hướng thay thế |
+| Practice | Why it causes business logic vulnerabilities | Alternative |
 | --- | --- | --- |
-| Có READ hoặc UPDATE thì được dùng mọi action | Gộp những thẩm quyền khác nhau | Permission theo ý định nghiệp vụ |
-| Biết URL là đủ để gọi | Endpoint có thể bị gọi trực tiếp | Kiểm tra phía server trên mỗi action |
-| Role đúng nhưng không kiểm tra đối tượng | Có thể dùng quyền ở scope khác | Tenant, quan hệ và thuộc tính có thẩm quyền |
-| Owner được tự duyệt hoặc tự thực thi | Phá rule độc lập nếu policy cấm | SoD theo chủ thể và lịch sử |
-| State APPROVED là đủ | Approval có thể cũ, hết hạn hoặc không khớp | Đánh giá tập bằng chứng tại gate |
-| Client gửi state đích, actor hoặc cờ bypass | Người gọi tự tạo điều kiện được phép | Command hẹp và dữ liệu server quản lý |
-| Controller đã có annotation nên service không cần guard | Queue và đường khác có thể đi vòng | Thực thi quyền gần action được bảo vệ |
-| Policy lỗi thì cho tiếp tục | Không đánh giá được biến thành đủ quyền | Từ chối thực thi và phân loại lỗi phù hợp |
-| Permit cho đối tượng A được dùng cho B | Quyết định không còn đúng phạm vi | Ràng buộc action, subject, resource và nội dung |
-| Key mới là quyền thực hiện lại | Có thể tạo nghĩa vụ trùng | Idempotency cùng ràng buộc nghiệp vụ |
-| Service account được tin mọi payload | Dịch vụ thành trung gian vượt quyền | Command bền vững và chuỗi quy trách nhiệm |
-| Báo lỗi sau khi phát lệnh | Response không phản ánh hiệu ứng thật | Kiểm tra trước nhận, transaction và outbox |
+| Having READ or UPDATE allows any action | Conflates distinct authorities | Business-intent-based permissions |
+| Knowing URL is enough to call | Endpoints can be invoked directly | Server-side check on every action |
+| Right role without object check | Permissions usable across wrong scopes | Authoritative tenant, relationship, and attribute checks |
+| Owner can self-approve or self-execute | Breaks independence rules when prohibited | Subject- and history-based SoD |
+| APPROVED state is sufficient | Approval may be stale, expired, or mismatched | Evaluate evidence set at gate |
+| Client sends target state, actor, or bypass flags | Caller fabricates permitted conditions | Narrow commands and server-managed data |
+| Controller has annotations so service needs no guards | Queues and other paths can bypass | Enforce permissions close to protected action |
+| Policy error lets flow continue | Inability to evaluate becomes sufficient permission | Deny execution and classify error properly |
+| Permit for object A reused for B | Decision is no longer in scope | Bind action, subject, resource, and content |
+| New key grants permission to re-execute | Can create duplicate obligations | Idempotency combined with business constraints |
+| Service account trusted for any payload | Service becomes a privilege-escalation proxy | Durable commands and accountability chains |
+| Return error after issuing instruction | Response does not reflect real effect | Validate before acceptance, transactions, and outbox |
 
-## 18. Bài tập thiết kế
+## 18. Design exercise
 
-Thiết kế action yêu cầu thực thi lệnh chi cho hệ thống nhiều tenant có maker, approver, releaser, tenant admin và execution worker. Lệnh chi phải có đủ approval đúng nội dung, được nhận một lần theo payment intent và có thể được xử lý bất đồng bộ.
+Design the payment-execution request action for a multi-tenant system with makers, approvers, releasers, tenant admins, and execution workers. A payment request must have sufficient approvals matching the content, be accepted once per payment intent, and be processed asynchronously.
 
-Hãy mô tả:
+Describe:
 
-1. Action có permission riêng nào và vì sao READ, UPDATE hoặc APPROVE không tự bao gồm nó?
-2. Tenant, đối tượng và mọi tham chiếu liên quan được kiểm tra từ nguồn nào?
-3. SoD dựa trên chủ thể và lịch sử nào, kể cả khi một người có nhiều account?
-4. Tập approval, version và content digest được kiểm tra tại gate nào?
-5. Command, transition, reservation cục bộ, audit và outbox commit ra sao?
-6. Retry đọc receipt khác với nhận một action mới thế nào?
-7. Worker sử dụng quyền đã được nhận hay phải đánh giá lại, và xử lý mất quyền hoặc timeout theo hợp đồng nào?
-8. Những test nào chứng minh không có đường qua alias, batch, import hoặc quyền admin để bỏ các điều kiện đó?
+1. Which dedicated permission the action has, and why READ, UPDATE, or APPROVE do not automatically include it.
+2. From which sources tenant, object, and all related references are verified.
+3. Which subjects and history SoD relies on, including when one person holds multiple accounts.
+4. At which gate the approval set, version, and content digest are checked.
+5. How the command, transition, local reservations, audit, and outbox commit together.
+6. How retrying to read a receipt differs from accepting a new action.
+7. Whether the worker uses already-accepted authority or must re-evaluate, and under what contract permission loss or timeouts are handled.
+8. Which tests prove no path via aliases, batches, imports, or admin roles can bypass those conditions.
 
-Một thiết kế đạt yêu cầu phải giải thích được ai được yêu cầu hành động nào, trên đối tượng nào và trong điều kiện nào, đồng thời bảo đảm chỉ những ý định đã được cấp quyền đúng mới trở thành hiệu ứng nghiệp vụ bền vững.
+A passing design must explain who may request which action, on which object, and under which conditions, while ensuring only properly authorized intents become durable business effects.

@@ -1,54 +1,54 @@
-# Cookie fixation: ngăn kẻ tấn công cố định session ID của nạn nhân
+# Cookie fixation: preventing attackers from fixing a victim's session ID
 
-## 1. Cookie fixation là gì?
+## 1. What is cookie fixation?
 
-**Session fixation** (cố định phiên) là kiểu tấn công trong đó kẻ tấn công khiến trình duyệt của nạn nhân sử dụng một session identifier (session ID) mà kẻ tấn công đã biết hoặc có thể dự đoán. Nếu ứng dụng tiếp tục sử dụng chính session ID đó sau khi nạn nhân đăng nhập, kẻ tấn công có thể dùng lại ID đã biết để truy cập phiên đã được xác thực.
+**Session fixation** is an attack in which an attacker causes the victim's browser to use a session identifier (session ID) that the attacker already knows or can predict. If the application continues using that same session ID after the victim logs in, the attacker can reuse the known ID to access the authenticated session.
 
-Trong ứng dụng web, session ID thường được lưu trong cookie:
+In web applications, the session ID is commonly stored in a cookie:
 
 ```http
 Set-Cookie: sessionid=opaque-value; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Cookie giúp browser tự động gửi session ID tới server trong các request phù hợp. Điều này thuận tiện cho quản lý phiên, nhưng cũng tạo ra một yêu cầu quan trọng: **session ID trước đăng nhập không được tiếp tục trở thành session ID đã xác thực**.
+Cookies let the browser automatically send the session ID to the server on matching requests. This is convenient for session management, yet it creates an essential requirement: **a pre-login session ID must never continue as an authenticated session ID**.
 
-Hãy hình dung tình huống:
+Consider the scenario:
 
-1. Kẻ tấn công có được một session ID hợp lệ nhưng chưa đăng nhập, ví dụ một phiên ẩn danh.
-2. Kẻ tấn công tìm cách khiến trình duyệt nạn nhân sử dụng session ID đó.
-3. Nạn nhân đăng nhập vào ứng dụng.
-4. Nếu server gắn trạng thái đăng nhập vào cùng session ID mà không thay ID, kẻ tấn công vẫn biết ID đó.
-5. Kẻ tấn công gửi request với session ID đã biết; nếu phiên còn hiệu lực và server chấp nhận, tài khoản có thể bị truy cập trái phép.
+1. The attacker obtains a valid but unauthenticated session ID, such as an anonymous session.
+2. The attacker finds a way to make the victim's browser use that session ID.
+3. The victim logs in to the application.
+4. If the server attaches the login state to the same session ID without changing the ID, the attacker still knows that ID.
+5. The attacker sends requests with the known session ID; if the session remains active and the server accepts it, the account can be accessed unauthorizedly.
 
-**Điểm cốt lõi:** ứng dụng đã chuyển một định danh phiên mà bên tấn công biết từ trạng thái chưa xác thực sang trạng thái đã xác thực. Phòng vệ chính là **tạo session ID mới sau khi xác thực hoặc thay đổi mức đặc quyền, đồng thời vô hiệu hóa session ID cũ**.
+**Core point:** the application transitioned a session identifier known to an attacker from an unauthenticated state to an authenticated state. The primary defense is to **generate a new session ID after authentication or privilege changes, while invalidating the old session ID**.
 
-Trong module `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`, cookie fixation kết nối các khái niệm cookie scope, Domain, host-only, SameSite, HttpOnly, Secure và ranh giới tin cậy của trình duyệt. Thuộc tính cookie rất quan trọng, nhưng việc quản lý vòng đời session ở phía server mới là trọng tâm xử lý lỗi này.
+Within the `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY` module, cookie fixation connects cookie scope, `Domain`, host-only, `SameSite`, `HttpOnly`, `Secure`, and browser trust boundaries. Cookie attributes matter greatly, yet server-side session lifecycle management is central to fixing this flaw.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Mô tả được luồng session fixation và phân biệt nó với session hijacking.
-2. Nhận diện các nguồn khiến session ID bị cố định: URL, cookie injection, subdomain không tin cậy hoặc cơ chế quản lý phiên sai.
-3. Giải thích tại sao chỉ bật `HttpOnly`, `Secure` hay `SameSite` chưa đủ.
-4. Thiết kế quy trình rotate session ID sau login, MFA và thay đổi quyền.
-5. Chọn cookie host-only với prefix `__Host-` khi phù hợp để giảm rủi ro từ subdomain.
-6. Viết test xác nhận session ID trước và sau xác thực khác nhau, ID cũ không còn dùng được và phiên đăng xuất bị thu hồi.
+1. Describe the session fixation flow and distinguish it from session hijacking.
+2. Identify sources that allow a session ID to be fixed: URLs, cookie injection, untrusted subdomains, or flawed session handling.
+3. Explain why merely enabling `HttpOnly`, `Secure`, or `SameSite` is not enough.
+4. Design a workflow to rotate session IDs after login, MFA, and privilege changes.
+5. Choose host-only cookies with the `__Host-` prefix where appropriate to reduce subdomain risks.
+6. Write tests confirming that pre- and post-authentication session IDs differ, old IDs no longer work, and logged-out sessions are revoked.
 
-## 2. Session ID và vòng đời của một phiên
+## 2. Session IDs and the lifecycle of a session
 
-Một ứng dụng thường có nhiều trạng thái:
+An application typically has multiple states:
 
-| Trạng thái | Ví dụ | Quyền |
+| State | Example | Privileges |
 | --- | --- | --- |
-| Chưa có phiên | Người dùng mới mở trang | Chưa có trạng thái phiên |
-| Phiên ẩn danh | Giỏ hàng tạm, ngôn ngữ, bước đăng nhập | Không có quyền tài khoản |
-| Đang xác thực | Đã nhập mật khẩu nhưng còn chờ MFA | Chưa được cấp đầy đủ quyền |
-| Đã xác thực | Đăng nhập hoàn tất | Quyền theo tài khoản |
-| Đã nâng quyền | Xác nhận MFA hoặc thao tác quản trị | Quyền cao hơn, cần ràng buộc lại phiên |
-| Đã đăng xuất/hết hạn | Phiên bị thu hồi hoặc hết thời gian | Không được phép truy cập tài nguyên bảo vệ |
+| No session | User just opened the page | No session state |
+| Anonymous session | Temporary cart, language, login step | No account privileges |
+| Authenticating | Entered password but awaiting MFA | Full privileges not yet granted |
+| Authenticated | Login complete | Account-level privileges |
+| Elevated | Confirmed MFA or admin operation | Higher privileges, requires re-binding the session |
+| Logged out / expired | Session revoked or timed out | Access to protected resources denied |
 
-Server thường giữ một bản ghi session:
+The server usually maintains a session record:
 
 ```text
 session ID ──> session store
@@ -60,207 +60,207 @@ session ID ──> session store
                 └── expiry / revocation state
 ```
 
-Session ID nên là một chuỗi opaque, khó đoán, được tạo bằng bộ sinh số ngẫu nhiên mật mã (CSPRNG). Client không cần biết user ID, vai trò hoặc dữ liệu nhạy cảm bên trong session store; nó chỉ giữ một định danh tham chiếu.
+The session ID should be an opaque, unpredictable string generated with a cryptographically secure pseudorandom number generator (CSPRNG). The client does not need to know the user ID, roles, or sensitive data inside the session store; it holds only a reference identifier.
 
-Một session ID tốt cần:
+A good session ID needs to:
 
-- Có đủ entropy để không thể đoán bằng brute force thực tế.
-- Không chứa thông tin cá nhân hoặc dữ liệu quyền hạn có thể suy luận.
-- Được truyền qua HTTPS.
-- Được server kiểm tra trạng thái còn hiệu lực ở mọi request cần xác thực.
-- Có vòng đời rõ ràng: cấp phát, rotate, hết hạn, thu hồi và đăng xuất.
+- Have enough entropy to be infeasible to guess via brute force.
+- Contain no personal information or inferable privilege data.
+- Be transmitted over HTTPS.
+- Have its active status verified by the server on every request requiring authentication.
+- Have a clear lifecycle: issuance, rotation, expiration, revocation, and logout.
 
-Nhiều framework đã cung cấp session middleware và session store. Ưu tiên dùng thư viện đã được duy trì, cấu hình an toàn và API rotate/regenerate chính thức thay vì tự viết thuật toán tạo ID hoặc tự parse session cookie.
+Many frameworks provide built-in session middleware and session stores. Prefer maintained libraries, secure configurations, and official rotate/regenerate APIs rather than writing custom ID generation or manual session cookie parsing.
 
-## 3. Luồng session fixation
+## 3. Session fixation flow
 
-### 3.1. Sơ đồ tấn công khái quát
+### 3.1. High-level attack diagram
 
 ```mermaid
 sequenceDiagram
-    participant Attacker as Kẻ tấn công
-    participant Victim as Trình duyệt nạn nhân
-    participant App as Ứng dụng
-    Attacker->>App: Nhận session ID chưa xác thực S1
-    Attacker->>Victim: Khiến browser sử dụng S1
-    Victim->>App: Đăng nhập kèm cookie S1
-    App->>App: Lỗi: gắn trạng thái đăng nhập vào S1
-    App-->>Victim: Đăng nhập thành công, vẫn dùng S1
-    Attacker->>App: Gửi request kèm S1 đã biết
-    App-->>Attacker: Chấp nhận phiên đã xác thực (nếu S1 còn hợp lệ)
+    participant Attacker as Attacker
+    participant Victim as Victim's browser
+    participant App as Application
+    Attacker->>App: Obtain unauthenticated session ID S1
+    Attacker->>Victim: Cause browser to use S1
+    Victim->>App: Log in with cookie S1
+    App->>App: Flaw: attach login state to S1
+    App-->>Victim: Login succeeds, still using S1
+    Attacker->>App: Send request with known S1
+    App-->>Attacker: Accept authenticated session (if S1 remains valid)
 ```
 
-Sơ đồ mô tả một ứng dụng có lỗi quản lý phiên. Việc kẻ tấn công có thể khiến browser nạn nhân sử dụng ID đã biết phụ thuộc bề mặt tấn công và cấu hình ứng dụng; các kỹ thuật cụ thể có thể khác nhau. Lỗi thiết kế cốt lõi là server **không đổi session ID khi chuyển từ anonymous sang authenticated**.
+This diagram illustrates an application with flawed session management. How an attacker gets the victim's browser to use a known ID depends on the attack surface and application configuration; specific techniques vary. The core design flaw is that the server **does not change the session ID when transitioning from anonymous to authenticated**.
 
-### 3.2. Vòng đời đúng
+### 3.2. Correct lifecycle
 
 ```mermaid
 sequenceDiagram
-    participant Browser as Trình duyệt
-    participant App as Ứng dụng
+    participant Browser as Browser
+    participant App as Application
     participant Store as Session store
-    Browser->>App: Request đầu tiên
-    App->>Store: Tạo anonymous session S1
+    Browser->>App: First request
+    App->>Store: Create anonymous session S1
     App-->>Browser: Set-Cookie S1
-    Browser->>App: Đăng nhập bằng S1
-    App->>Store: Xác thực thành công
-    App->>Store: Tạo session mới S2
-    App->>Store: Chuyển dữ liệu anonymous cần thiết sang S2
-    App->>Store: Thu hồi S1
+    Browser->>App: Log in with S1
+    App->>Store: Authentication succeeds
+    App->>Store: Create new session S2
+    App->>Store: Copy allowed anonymous data to S2
+    App->>Store: Revoke S1
     App-->>Browser: Set-Cookie S2
-    Browser->>App: Request tiếp theo với S2
-    App->>Store: Kiểm tra S2 và quyền
-    Store-->>App: Phiên hợp lệ
-    App-->>Browser: Response được phép
+    Browser->>App: Next request with S2
+    App->>Store: Verify S2 and permissions
+    Store-->>App: Valid session
+    App-->>Browser: Authorized response
 ```
 
-Sau đăng nhập, session mới phải được phát hành an toàn. Server không được để session cũ tiếp tục truy cập cùng trạng thái đã xác thực. Nếu cần giữ giỏ hàng hoặc lựa chọn ngôn ngữ của phiên ẩn danh, chỉ chuyển những dữ liệu được phép sang session mới, rồi vô hiệu hóa ID cũ.
+After login, the new session must be issued securely. The server must not leave the old session able to access the authenticated state. If preserving an anonymous cart or language preference is needed, copy only permitted data to the new session and invalidate the old ID.
 
-## 4. Phân biệt session fixation với session hijacking
+## 4. Distinguishing session fixation from session hijacking
 
-Hai kiểu tấn công có thể dẫn đến hậu quả giống nhau nhưng khác điểm khởi đầu:
+Both attacks can lead to similar consequences, yet they differ in starting point:
 
-| Đặc điểm | Session fixation | Session hijacking |
+| Aspect | Session fixation | Session hijacking |
 | --- | --- | --- |
-| Ý tưởng | Khiến nạn nhân sử dụng session ID mà kẻ tấn công đã biết | Lấy cắp hoặc chiếm quyền sử dụng session ID hợp lệ của nạn nhân |
-| Thời điểm ID bị kẻ tấn công biết | Có thể biết trước khi nạn nhân đăng nhập | Thường sau khi phiên đã được tạo/xác thực |
-| Lỗi chính thường gặp | Không rotate ID sau khi xác thực hoặc chấp nhận ID do client kiểm soát | Session ID bị lộ qua XSS, mạng không an toàn, log, thiết bị hoặc kênh khác |
-| Phòng vệ trọng tâm | Regenerate ID khi xác thực/đổi quyền; không nhận ID từ nguồn không tin cậy | Bảo vệ bí mật session, TLS, XSS defense, cookie flags, phát hiện và thu hồi |
+| Core idea | Cause the victim to use a session ID the attacker already knows | Steal or take over use of the victim's valid session ID |
+| When the attacker learns the ID | Can be known before the victim logs in | Usually after the session has been created/authenticated |
+| Typical primary flaw | Not rotating the ID after authentication or accepting client-controlled IDs | Session ID leaked via XSS, insecure network, logs, devices, or other channels |
+| Central defense | Regenerate ID on authentication/privilege change; reject IDs from untrusted sources | Protect session secrecy, TLS, XSS defense, cookie flags, detection and revocation |
 
-Một ứng dụng có thể gặp cả hai. Ví dụ, XSS có thể giúp kẻ tấn công thao túng cookie hoặc đánh cắp token; cookie Domain quá rộng có thể tạo điều kiện cho subdomain không tin cậy can thiệp. Vì vậy, cần vừa bảo vệ cách session ID được tạo và truyền, vừa quản lý vòng đời của nó đúng cách.
+An application can suffer from both. For instance, XSS can let an attacker manipulate cookies or steal tokens; overly broad cookie `Domain` scopes can enable untrusted subdomains to interfere. Thus, you must both protect how session IDs are generated and transmitted and manage their lifecycle properly.
 
-## 5. Các con đường dẫn tới session fixation
+## 5. Pathways leading to session fixation
 
-### 5.1. Session ID trong URL
+### 5.1. Session IDs in URLs
 
-Một số hệ thống cũ đưa session ID vào query string hoặc path:
+Some legacy systems place session IDs in query strings or paths:
 
 ```text
 https://app.example.com/login?sessionid=known-value
 https://app.example.com;jsessionid=known-value/profile
 ```
 
-Nếu server chấp nhận session ID từ URL và dùng nó để khôi phục phiên, kẻ tấn công có thể gửi liên kết chứa ID đã biết. URL còn có thể bị ghi vào lịch sử trình duyệt, log server, analytics, bookmark hoặc header Referer tùy chính sách.
+If the server accepts a session ID from a URL and uses it to restore a session, an attacker can send a link containing a known ID. URLs can also be saved in browser history, server logs, analytics, bookmarks, or `Referer` headers depending on policy.
 
-**Phòng vệ:** không dùng URL làm phương tiện vận chuyển session ID. Chỉ nhận session token qua cookie được cấu hình an toàn hoặc một cơ chế xác thực được thiết kế rõ ràng. Từ chối tham số session ID không mong đợi; không tự động ưu tiên session ID trong URL khi cookie cũng tồn tại.
+**Defense:** never use URLs as a transport for session IDs. Accept session tokens only through securely configured cookies or a dedicated authentication mechanism. Reject unexpected session ID parameters; never automatically prefer a URL session ID when a cookie also exists.
 
-### 5.2. Cookie injection từ subdomain
+### 5.2. Cookie injection from a subdomain
 
-Giả sử ứng dụng đặt session cookie với Domain rộng:
+Suppose the application sets a session cookie with a broad `Domain`:
 
 ```http
 Set-Cookie: session=server-value; Domain=example.com; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Cookie có thể được gửi tới các subdomain phù hợp. Nếu một subdomain như `legacy.example.com` hoặc `preview.example.com` bị chiếm quyền, bên tấn công có thể tìm cách đặt cookie cùng tên cho parent domain hoặc tạo cookie gây nhập nhằng. Khi ứng dụng dùng cookie đó như session ID mà không rotate sau đăng nhập, rủi ro fixation tăng lên.
+The cookie can be sent to matching subdomains. If a subdomain like `legacy.example.com` or `preview.example.com` is compromised, an attacker can attempt to set a same-named cookie for the parent domain or create ambiguous cookies. When the application uses that cookie as a session ID without rotating after login, fixation risk rises.
 
-**Phòng vệ:** ưu tiên host-only cookie cho session. Với ứng dụng chạy trên HTTPS, cân nhắc prefix `__Host-` để browser yêu cầu `Secure`, `Path=/` và không có `Domain`. Kiểm kê subdomain, DNS/CNAME và dịch vụ bên thứ ba.
+**Defense:** prefer host-only cookies for sessions. For HTTPS applications, consider the `__Host-` prefix so browsers enforce `Secure`, `Path=/`, and no `Domain`. Inventory subdomains, DNS/CNAME records, and third-party services.
 
-### 5.3. Session ID do client tự chọn
+### 5.3. Client-chosen session IDs
 
-Nếu server cho phép client gửi một giá trị tùy ý và tạo/khôi phục session theo giá trị đó, session ID có thể bị đoán hoặc cố định. Ví dụ thiết kế sai:
+If the server lets the client send an arbitrary value and creates/restores a session under that value, the session ID can be guessed or fixed. Example flawed design:
 
 ```text
-Nếu request có ?sid=...:
-    dùng sid đó làm session ID
-Nếu chưa có session:
-    tạo session theo sid client gửi
+If request has ?sid=...:
+    use that sid as the session ID
+If no session exists:
+    create a session using the client-sent sid
 ```
 
-Server phải tự sinh session ID bằng CSPRNG và kiểm soát việc cấp phát. Không cho client tự chọn định danh phiên, kể cả khi giá trị có định dạng giống token ngẫu nhiên.
+The server must generate session IDs itself via CSPRNG and control issuance. Never let the client choose a session identifier, even if the value looks like a random token.
 
-### 5.4. Không rotate sau login hoặc nâng quyền
+### 5.4. Failing to rotate after login or privilege elevation
 
-Ngay cả khi server tự tạo ID ngẫu nhiên ban đầu, ứng dụng vẫn dễ bị fixation nếu giữ ID đó sau khi người dùng đăng nhập. Rủi ro cũng xuất hiện khi:
+Even when the server generates an initial random ID, the application remains vulnerable to fixation if it keeps that ID after login. Risk also arises when:
 
-- Người dùng hoàn thành MFA.
-- Tài khoản chuyển sang vai trò quản trị.
-- Người dùng xác nhận lại mật khẩu để thực hiện thao tác nhạy cảm.
-- Session ẩn danh được chuyển thành session tài khoản.
-- Quy trình đăng nhập liên kết (federated login) hoàn tất.
+- The user completes MFA.
+- The account switches to an administrative role.
+- The user re-confirms their password to perform a sensitive operation.
+- An anonymous session is upgraded into an account session.
+- A federated login flow completes.
 
-Rotate session ID tại ranh giới thay đổi trạng thái xác thực hoặc đặc quyền, không chỉ khi người dùng nhập mật khẩu lần đầu.
+Rotate the session ID at boundaries where authentication state or privilege changes, not only when the user enters a password the first time.
 
-## 6. Cookie flags giúp gì và không giúp gì?
+## 6. What do cookie flags help with and what do they miss?
 
-Cookie flags làm giảm một số bề mặt tấn công, nhưng không thay thế việc regenerate session ID.
+Cookie flags reduce certain attack surfaces, yet they do not replace regenerating the session ID.
 
-| Thuộc tính | Vai trò | Giới hạn đối với fixation |
+| Attribute | Role | Limitations regarding fixation |
 | --- | --- | --- |
-| `Secure` | Chỉ gửi cookie qua kết nối an toàn theo quy tắc browser | Không ngăn subdomain HTTPS không tin cậy cố đặt cookie Domain rộng |
-| `HttpOnly` | Không cho JavaScript đọc cookie qua `document.cookie` | Không ngăn browser gửi cookie; không sửa lỗi server giữ nguyên session ID |
-| `SameSite` | Hạn chế gửi cookie trong một số ngữ cảnh cross-site | Không ngăn mọi nguồn cùng site hoặc cookie injection; không thay thế session rotation |
-| `Domain` | Xác định phạm vi host nhận cookie | Domain rộng làm tăng host có thể nhận và có thể đặt cookie cùng tên |
-| `Path` | Giới hạn request path mà cookie được gửi tới | Không phải ranh giới bảo mật mạnh và không ngăn session fixation |
-| Prefix `__Host-` | Buộc host-only cookie với Secure và Path root ở browser hỗ trợ | Giảm cookie injection từ subdomain, nhưng server vẫn phải rotate ID |
+| `Secure` | Sends the cookie only over secure connections per browser rules | Does not stop an untrusted HTTPS subdomain from setting a broad `Domain` cookie |
+| `HttpOnly` | Prevents JavaScript from reading the cookie via `document.cookie` | Does not stop the browser from sending the cookie; does not fix a server reusing the session ID |
+| `SameSite` | Restricts sending cookies in certain cross-site contexts | Does not block all same-site sources or cookie injection; does not replace session rotation |
+| `Domain` | Defines the host scope receiving the cookie | A broad `Domain` increases hosts that can receive and set same-named cookies |
+| `Path` | Limits request paths to which the cookie is sent | Not a strong security boundary and does not prevent session fixation |
+| `__Host-` prefix | Enforces a host-only cookie with `Secure` and root `Path` in supporting browsers | Reduces subdomain cookie injection, yet the server must still rotate IDs |
 
-### 6.1. Cấu hình session cookie khuyến nghị
+### 6.1. Recommended session cookie configuration
 
-Với ứng dụng HTTPS trên một host, có thể dùng:
+For an HTTPS application on a single host, you can use:
 
 ```http
 Set-Cookie: __Host-session=<opaque-random-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Các điểm cần lưu ý:
+Points to note:
 
-- Không có `Domain`, nên cookie là host-only.
-- `__Host-` yêu cầu `Secure`, `Path=/` và không khai báo `Domain` trên browser hỗ trợ prefix.
-- `HttpOnly` giảm nguy cơ JavaScript đọc trực tiếp session cookie.
-- `SameSite=Lax` là lựa chọn thường gặp; ứng dụng cần đánh giá luồng đăng nhập, điều hướng và CSRF để chọn chính sách phù hợp.
-- Session ID phải được server tạo mới sau đăng nhập và các lần nâng quyền.
+- No `Domain`, so the cookie is host-only.
+- `__Host-` requires `Secure`, `Path=/`, and no `Domain` on prefix-supporting browsers.
+- `HttpOnly` reduces the risk of JavaScript reading the session cookie directly.
+- `SameSite=Lax` is a common choice; the application should evaluate login flows, navigations, and CSRF to select the right policy.
+- The session ID must be newly generated by the server after login and privilege elevation.
 
-Nếu ứng dụng thật sự cần chia sẻ phiên giữa nhiều subdomain, phải đánh giá kiến trúc và rủi ro từng host. Đừng bỏ prefix `__Host-` hoặc mở rộng Domain chỉ để giải quyết nhanh vấn đề chia sẻ session.
+If the application genuinely needs to share sessions across subdomains, evaluate the architecture and per-host risks. Never drop the `__Host-` prefix or widen `Domain` just as a quick workaround for session sharing.
 
-## 7. Quy trình phòng vệ phía server
+## 7. Server-side defense workflow
 
-### 7.1. Trước khi xác thực
+### 7.1. Before authentication
 
-- Chỉ server tạo session ID bằng CSPRNG.
-- Không nhận session ID qua URL, hidden form field hoặc tham số do client chọn.
-- Không tái sử dụng một ID do người dùng cung cấp để tạo phiên mới.
-- Nếu tạo anonymous session, chỉ gắn các dữ liệu chưa nhạy cảm và giới hạn quyền của phiên đó.
-- Cookie phải có phạm vi hẹp và flags phù hợp.
+- Only the server generates session IDs using a CSPRNG.
+- Never accept session IDs via URLs, hidden form fields, or client-chosen parameters.
+- Never reuse a user-supplied ID to create a new session.
+- If creating an anonymous session, attach only non-sensitive data and restrict that session's privileges.
+- Cookies must have narrow scope and proper flags.
 
-### 7.2. Khi xác thực thành công
+### 7.2. Upon successful authentication
 
-Một luồng đăng nhập an toàn:
+A secure login flow:
 
-1. Kiểm tra thông tin đăng nhập và các bước xác thực cần thiết.
-2. Tạo session ID mới bằng session manager/framework.
-3. Gắn danh tính người dùng và authentication level vào session mới.
-4. Chuyển dữ liệu anonymous hợp lệ nếu nghiệp vụ cần.
-5. Thu hồi session ID cũ; bảo đảm ID cũ không thể truy cập trạng thái đã xác thực.
-6. Gửi cookie mới qua `Set-Cookie` với flags phù hợp.
+1. Verify credentials and required authentication steps.
+2. Create a new session ID using the session manager/framework.
+3. Attach user identity and authentication level to the new session.
+4. Copy valid anonymous data if required by business logic.
+5. Revoke the old session ID; ensure the old ID cannot access the authenticated state.
+6. Send the new cookie via `Set-Cookie` with appropriate flags.
 
-Việc rotate và thu hồi nên được thực hiện như một thao tác nhất quán trong session store. Tránh khoảng thời gian mà cả ID cũ và ID mới đều có thể dùng để truy cập cùng phiên đã xác thực.
+Rotation and revocation should occur as a consistent operation in the session store. Avoid a window where both the old ID and new ID can be used to access the same authenticated session.
 
-### 7.3. Khi nâng quyền hoặc thay đổi trạng thái nhạy cảm
+### 7.3. Upon privilege elevation or sensitive state change
 
-Rotate hoặc tái cấp session sau các mốc:
+Rotate or re-issue the session after milestones such as:
 
-- Hoàn thành MFA hoặc xác thực step-up.
-- Chuyển từ tài khoản người dùng sang quyền quản trị.
-- Thay đổi mật khẩu, email bảo mật hoặc phương thức xác thực.
-- Liên kết hoặc gỡ bỏ tài khoản bên ngoài.
-- Hoàn tất quy trình đăng nhập qua nhà cung cấp định danh.
+- Completing MFA or step-up authentication.
+- Switching from a regular user account to administrative privileges.
+- Changing password, recovery email, or authentication methods.
+- Linking or unlinking external accounts.
+- Completing sign-in via an identity provider.
 
-Mục tiêu là không để một session ID có từ trạng thái đặc quyền thấp tiếp tục đại diện cho trạng thái đặc quyền cao.
+The goal is to ensure a session ID originating in a lower-privilege state never continues representing a higher-privilege state.
 
-### 7.4. Khi đăng xuất hoặc thu hồi phiên
+### 7.4. Upon logout or session revocation
 
-Đăng xuất cần:
+Logout must:
 
-1. Vô hiệu hóa session ở server hoặc đánh dấu token không còn hiệu lực.
-2. Xóa cookie trên browser bằng header `Set-Cookie` có cùng tên và phạm vi host-only/Domain, Path phù hợp.
-3. Thu hồi các refresh token hoặc session liên quan nếu chính sách yêu cầu.
-4. Đảm bảo request dùng ID cũ bị từ chối.
+1. Invalidate the session on the server or mark the token invalid.
+2. Delete the cookie in the browser via a `Set-Cookie` header matching the name, host-only/`Domain` scope, and `Path`.
+3. Revoke related refresh tokens or sessions if policy requires.
+4. Ensure requests using the old ID are rejected.
 
-Chỉ xóa cookie phía browser mà không thu hồi session ở server là chưa đủ: bản sao session ID đã bị lộ vẫn có thể tiếp tục dùng cho tới khi hết hạn.
+Merely deleting the cookie in the browser without revoking the session on the server is insufficient: a leaked copy of the session ID can still be used until expiration.
 
-## 8. Ví dụ triển khai: rotate session sau đăng nhập
+## 8. Implementation example: rotating the session after login
 
-Ví dụ dưới đây mô tả **luồng xử lý**, không phụ thuộc framework cụ thể. Tên hàm là minh họa; trong ứng dụng thật, sử dụng API regenerate/rotate chính thức của thư viện session đang dùng.
+The example below illustrates the **processing flow**, independent of a specific framework. Function names are illustrative; in real applications, use the official regenerate/rotate API of your session library.
 
 ```js
 async function completeLogin(req, res, credentials) {
@@ -269,10 +269,10 @@ async function completeLogin(req, res, credentials) {
     return res.status(401).json({ error: "invalid_credentials" });
   }
 
-  // Không tiếp tục dùng session ID anonymous hiện tại.
+  // Do not keep using the current anonymous session ID.
   const previousSessionId = req.session?.id;
 
-  // API minh họa: tạo session ID mới bằng CSPRNG.
+  // Illustrative API: generate a new session ID via CSPRNG.
   const newSession = await sessionStore.create({
     userId: user.id,
     authenticated: true,
@@ -280,10 +280,10 @@ async function completeLogin(req, res, credentials) {
     createdAt: Date.now()
   });
 
-  // Chỉ chuyển dữ liệu anonymous đã được kiểm tra.
+  // Only migrate vetted anonymous data.
   await migrateAllowedAnonymousData(previousSessionId, newSession.id);
 
-  // Thu hồi ID cũ; ID cũ không được ánh xạ tới session đã đăng nhập.
+  // Revoke old ID; the old ID must not map to an authenticated session.
   if (previousSessionId) {
     await sessionStore.revoke(previousSessionId);
   }
@@ -296,18 +296,18 @@ async function completeLogin(req, res, credentials) {
 }
 ```
 
-**Các điểm cần điều chỉnh trong triển khai thật:**
+**Points to adapt in real implementations:**
 
-- Dùng session manager có hỗ trợ regenerate ID và xử lý lỗi/rollback rõ ràng.
-- Đảm bảo thao tác tạo session mới và thu hồi session cũ không tạo trạng thái nửa vời.
-- Không log session ID hoặc ghi nó vào analytics.
-- Không chuyển dữ liệu quyền hạn hoặc trạng thái xác thực từ anonymous session.
-- Cấu hình cookie tại một nơi duy nhất để tránh response ghi đè nhiều `Set-Cookie` ngoài ý muốn.
-- Không gửi session ID trong response JSON; browser nhận cookie qua header.
+- Use a session manager supporting ID regeneration with clear error handling/rollback.
+- Ensure creating the new session and revoking the old session do not leave a half-completed state.
+- Never log session IDs or send them to analytics.
+- Never copy privilege data or authentication flags from an anonymous session.
+- Configure cookies in a single place to avoid inadvertently emitting multiple conflicting `Set-Cookie` headers.
+- Never return the session ID in a JSON response body; browsers receive cookies via headers.
 
-### 8.1. Ví dụ middleware/framework
+### 8.1. Middleware/framework example
 
-Trong framework có session middleware, hãy tìm API được tài liệu chính thức cung cấp cho thao tác regenerate/rotate. Ví dụ pseudocode:
+In frameworks with session middleware, look up the officially documented API for regenerate/rotate operations. Pseudocode example:
 
 ```js
 await session.regenerate();
@@ -316,99 +316,99 @@ session.authenticated = true;
 await session.save();
 ```
 
-Không giả định mọi thư viện đều có đúng tên hàm hoặc cùng semantics. Cần xác nhận rằng:
+Do not assume every library uses the same function name or exact semantics. Verify that:
 
-- Session ID mới thật sự được tạo.
-- Session cũ bị vô hiệu hóa hoặc không còn ánh xạ tới trạng thái đăng nhập.
-- Cookie mới được phát hành.
-- Dữ liệu anonymous chỉ được chuyển theo allowlist.
-- Nếu lưu session phân tán, mọi node đều thấy trạng thái thu hồi nhất quán.
+- A new session ID is genuinely created.
+- The old session is invalidated or no longer maps to the login state.
+- A new cookie is issued.
+- Anonymous data is transferred only via an allowlist.
+- In distributed session storage, all nodes observe revocation consistently.
 
-## 9. Session fixation trong hệ thống dùng JWT
+## 9. Session fixation in JWT-based systems
 
-JWT thường được dùng như bearer token và có thể được lưu trong cookie. Dù không dùng session store truyền thống, rủi ro fixation vẫn có thể xuất hiện nếu ứng dụng chấp nhận token do client cung cấp hoặc giữ nguyên token có trước khi xác thực.
+JWTs are often used as bearer tokens and can be stored in cookies. Even without a traditional session store, fixation risk can still appear if the application accepts client-supplied tokens or keeps a pre-authentication token.
 
-Các nguyên tắc:
+Principles:
 
-- Server phát hành token mới sau khi xác thực; không nâng quyền một token anonymous do client chọn.
-- Token phải có chữ ký hợp lệ, issuer/audience/expiry được kiểm tra và thuật toán được cấu hình an toàn.
-- Không đặt JWT vào URL hoặc log.
-- Nếu cần thu hồi trước `exp`, dùng cơ chế revocation như `jti` denylist, token version hoặc refresh-token rotation tùy kiến trúc.
-- Nếu token được lưu trong cookie, vẫn cấu hình `Secure`, `HttpOnly`, `SameSite` và phòng vệ CSRF tương ứng.
+- The server issues a fresh token after authentication; never elevate a client-chosen anonymous token.
+- Tokens must have a valid signature, verified `iss`/`aud`/`exp`, and securely configured algorithms.
+- Never place JWTs in URLs or logs.
+- If early revocation before `exp` is needed, use revocation mechanisms such as a `jti` denylist, token version, or refresh-token rotation depending on architecture.
+- If stored in a cookie, still configure `Secure`, `HttpOnly`, `SameSite`, and corresponding CSRF defenses.
 
-JWT tự chứa có thể khó thu hồi hơn session ID tham chiếu tới server-side store. Đừng coi chữ ký JWT là biện pháp chống fixation; chữ ký chỉ chứng minh token được phát hành bởi bên có khóa phù hợp và nội dung chưa bị sửa theo thuật toán đã xác minh.
+Self-contained JWTs can be harder to revoke than session IDs referencing a server-side store. Never treat a JWT signature as anti-fixation protection; a signature only proves the token was issued by someone with the corresponding key and has not been altered under the verified algorithm.
 
-## 10. Các biện pháp bổ sung
+## 10. Additional measures
 
-### 10.1. TLS và HSTS
+### 10.1. TLS and HSTS
 
-HTTPS bảo vệ cookie trên đường truyền và giảm nguy cơ bị quan sát hoặc sửa đổi bởi bên trung gian. `Secure` giới hạn cookie trên kết nối an toàn; HSTS yêu cầu browser dùng HTTPS cho host trong thời hạn chính sách. Các biện pháp này giúp bảo vệ vận chuyển nhưng **không thay thế rotate session ID**.
+HTTPS protects cookies in transit and reduces the risk of observation or tampering by intermediaries. `Secure` restricts cookies to secure connections; HSTS instructs browsers to use HTTPS for the host during the policy window. These measures protect transport, yet **do not replace session ID rotation**.
 
-### 10.2. Session ID entropy và thời hạn
+### 10.2. Session ID entropy and lifetime
 
-- Dùng CSPRNG và session ID có entropy đủ lớn (hướng dẫn phổ biến yêu cầu ít nhất 64 bit entropy); thiết kế mới thường chọn 128 bit ngẫu nhiên hoặc hơn cho ID opaque.
-- Áp dụng idle timeout và absolute timeout phù hợp với mức nhạy cảm.
-- Thu hồi session sau đăng xuất, đổi mật khẩu hoặc sự kiện rủi ro theo chính sách.
-- Không tái sử dụng session ID đã thu hồi.
+- Use a CSPRNG and sufficiently high-entropy session IDs (common guidance requires at least 64 bits of entropy; modern designs often choose 128 random bits or more for opaque IDs).
+- Apply idle timeouts and absolute timeouts commensurate with sensitivity.
+- Revoke sessions on logout, password change, or risk events per policy.
+- Never reuse revoked session IDs.
 
-Timeout giảm thời gian khai thác nếu ID bị lộ, nhưng không sửa lỗi fixation trong thời gian session còn hiệu lực.
+Timeouts limit the exploitation window if an ID leaks, yet do not fix fixation while the session remains active.
 
-### 10.3. Giám sát và phát hiện
+### 10.3. Monitoring and detection
 
-Có thể ghi nhận sự kiện bảo mật mà không ghi session ID thô:
+Log security events without logging raw session IDs:
 
-- Session ID bị rotate sau login/MFA/step-up.
-- Đăng nhập mới trên một phiên đã tồn tại.
-- Request dùng session đã thu hồi hoặc session cũ.
-- Session bất thường theo chính sách phát hiện rủi ro.
+- Session ID rotated after login/MFA/step-up.
+- New login on an existing session.
+- Requests using a revoked or old session.
+- Anomalous sessions per risk detection policy.
 
-Khi cần liên kết log, dùng mã tham chiếu không thể dùng làm bearer credential; không đưa cookie hoặc token vào log ứng dụng, trace, URL hay hệ thống analytics.
+When log correlation is needed, use a reference ID that cannot serve as a bearer credential; never put cookies or tokens into application logs, traces, URLs, or analytics.
 
-Không dựa vào IP hoặc User-Agent binding như lớp chống fixation duy nhất. Người dùng di động, proxy, mạng doanh nghiệp và browser update có thể làm các giá trị này thay đổi; chúng có thể là tín hiệu rủi ro phụ trợ, không phải định danh chắc chắn.
+Do not rely on IP or User-Agent binding as the sole anti-fixation layer. Mobile users, proxies, corporate networks, and browser updates can change these values; they can serve as auxiliary risk signals, not reliable identifiers.
 
-## 11. Thực hành kiểm chứng session rotation
+## 11. Practice: verifying session rotation
 
-Thực hành trên ứng dụng thử nghiệm do bạn kiểm soát, dùng tài khoản giả và session store riêng. Mục tiêu là kiểm tra **vòng đời session**, không cần triển khai kỹ thuật cố định cookie trên trình duyệt người khác.
+Practice on a test application you control using dummy accounts and an isolated session store. The goal is to verify the **session lifecycle**, without needing to perform cookie fixation attacks on another user's browser.
 
-### 11.1. Chuẩn bị
+### 11.1. Preparation
 
-Tạo ba endpoint thử nghiệm:
+Create three test endpoints:
 
-| Endpoint | Hành vi |
+| Endpoint | Behavior |
 | --- | --- |
-| `GET /session` | Tạo hoặc trả anonymous session |
-| `POST /login` | Xác thực tài khoản giả và rotate session |
-| `POST /logout` | Thu hồi session hiện tại và xóa cookie |
+| `GET /session` | Create or return an anonymous session |
+| `POST /login` | Authenticate dummy account and rotate session |
+| `POST /logout` | Revoke current session and delete cookie |
 
-Session store cần hỗ trợ tra cứu ID và trạng thái active/revoked. Mọi ID phải được sinh phía server bằng CSPRNG. Không chấp nhận tham số `sid` từ query, path hoặc form.
+The session store must support looking up IDs and active/revoked status. Every ID must be generated server-side via CSPRNG. Do not accept `sid` parameters from query strings, paths, or forms.
 
-### 11.2. Ma trận kiểm thử
+### 11.2. Test matrix
 
-| Mã | Thao tác | Kết quả kỳ vọng |
+| ID | Action | Expected result |
 | --- | --- | --- |
-| FIX-01 | Gọi `GET /session` lần đầu | Server tạo anonymous session S1 |
-| FIX-02 | Đăng nhập thành công bằng S1 | Server phát hành S2 khác S1 |
-| FIX-03 | Gửi request bảo vệ bằng S2 | Server xác nhận danh tính và cho phép theo quyền |
-| FIX-04 | Gửi request bảo vệ bằng S1 | Server từ chối vì S1 đã bị thu hồi hoặc chưa xác thực |
-| FIX-05 | Đăng nhập sai | Không nâng quyền anonymous session; không tạo trạng thái authenticated |
-| FIX-06 | Hoàn thành MFA | Session được rotate hoặc nâng authentication level theo chính sách |
-| FIX-07 | Đăng xuất bằng S2 | Server thu hồi S2 và browser nhận cookie hết hạn |
-| FIX-08 | Gửi lại request bằng S2 sau logout | Server từ chối |
-| FIX-09 | Gửi `?sid=known-value` | Server bỏ qua hoặc từ chối tham số session ID; không dùng nó làm ID |
-| FIX-10 | Đặt cookie cùng tên từ subdomain trong môi trường lab | Cookie session host-only/prefix `__Host-` của ứng dụng không bị thay bằng domain cookie do subdomain đặt |
+| FIX-01 | Call `GET /session` initially | Server creates anonymous session `S1` |
+| FIX-02 | Log in successfully using `S1` | Server issues `S2` distinct from `S1` |
+| FIX-03 | Send protected request using `S2` | Server confirms identity and allows per permissions |
+| FIX-04 | Send protected request using `S1` | Server rejects because `S1` is revoked or unauthenticated |
+| FIX-05 | Failed login | Does not elevate anonymous session; does not create authenticated state |
+| FIX-06 | Complete MFA | Session is rotated or authentication level is elevated per policy |
+| FIX-07 | Log out using `S2` | Server revokes `S2` and browser receives expired cookie |
+| FIX-08 | Resend request using `S2` after logout | Server rejects |
+| FIX-09 | Send `?sid=known-value` | Server ignores or rejects the session ID parameter; does not use it as ID |
+| FIX-10 | Set same-named cookie from subdomain in lab | App's host-only/`__Host-` session cookie is not replaced by the subdomain-set domain cookie |
 
-### 11.3. Quan sát bằng DevTools
+### 11.3. Observing in DevTools
 
-1. Mở DevTools → **Application/Storage → Cookies**.
-2. Gọi `GET /session`; ghi nhận tên cookie và session ID S1 trong môi trường lab (không đưa ID thật vào báo cáo).
-3. Đăng nhập; kiểm tra response có `Set-Cookie` mới và browser lưu ID khác S1.
-4. Mở Network, kiểm tra request sau đăng nhập gửi ID mới.
-5. Trong môi trường test server-side, gửi lại S1 và xác nhận server từ chối.
-6. Đăng xuất, kiểm tra cookie bị xóa và session store đã thu hồi ID.
+1. Open DevTools → **Application/Storage → Cookies**.
+2. Call `GET /session`; note the cookie name and session ID `S1` in the lab environment (do not put real IDs in reports).
+3. Log in; verify the response includes a new `Set-Cookie` and the browser stores an ID different from `S1`.
+4. Open Network and check that post-login requests send the new ID.
+5. In the server-side test environment, resend `S1` and verify the server rejects it.
+6. Log out, verify the cookie is deleted, and confirm the session store revoked the ID.
 
-Trong production, DevTools có thể hiển thị cookie để người dùng kiểm tra, nhưng không chụp hoặc chia sẻ giá trị session thật. Khi lập báo cáo, chỉ ghi “ID đã đổi/không đổi” hoặc dùng giá trị giả đã che.
+In production, DevTools may display cookies for debugging, yet never capture or share real session values. In reports, state only "ID changed/unchanged" or use masked dummy values.
 
-### 11.4. Pseudocode cho test tự động
+### 11.4. Pseudocode for automated tests
 
 ```js
 describe("session fixation defenses", () => {
@@ -431,76 +431,76 @@ describe("session fixation defenses", () => {
 });
 ```
 
-Đây là pseudocode vì API test client, cách đọc `Set-Cookie` và cách tạo request riêng phụ thuộc framework. Trong test thật, cần giữ `oldId` và `newId` trong scope của test, kiểm tra session store và đảm bảo các request dùng cookie chính xác.
+This is pseudocode because test client APIs, reading `Set-Cookie`, and crafting isolated requests depend on the framework. In real tests, keep `oldId` and `newId` scoped to the test, inspect the session store, and ensure requests send the intended cookies.
 
-## 12. Những sai lầm thường gặp
+## 12. Common misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Cookie có HttpOnly thì không thể bị fixation.” | HttpOnly hạn chế JavaScript đọc cookie; không bảo đảm session ID được rotate |
-| “Secure ngăn mọi cách đặt cookie giả.” | Secure bảo vệ việc gửi qua kết nối không an toàn; subdomain HTTPS không tin cậy vẫn có thể là bề mặt cookie injection nếu Domain rộng |
-| “SameSite=Strict là đủ.” | SameSite không ngăn mọi nguồn same-site và không sửa lỗi server tái sử dụng ID |
-| “Session ID ngẫu nhiên thì không cần đổi sau login.” | ID có thể đã bị kẻ tấn công biết trước; cần rotate tại ranh giới xác thực |
-| “Chỉ cần xóa cookie khi đăng xuất.” | Phải thu hồi session phía server; bản sao ID cũ vẫn có thể dùng |
-| “Có thể gửi session ID trong URL để tương thích.” | URL dễ lọt vào history, logs, referrer và liên kết; không dùng làm kênh session |
-| “Domain cookie giúp mọi subdomain dùng chung phiên an toàn.” | Domain rộng tăng số host nhận cookie và rủi ro từ subdomain không tin cậy |
-| “JWT có chữ ký nên không thể fixation.” | Chữ ký không thay thế phát hành token mới, quản lý vòng đời và thu hồi |
-| “IP/User-Agent binding là đủ.” | Các giá trị này thay đổi và chỉ nên là tín hiệu phụ trợ |
-| “Rotate ID nhưng vẫn để ID cũ hoạt động.” | ID cũ phải bị thu hồi hoặc không còn quyền truy cập trạng thái đã xác thực |
+| "If a cookie has `HttpOnly`, fixation is impossible." | `HttpOnly` restricts JavaScript from reading cookies; it does not ensure session ID rotation |
+| "`Secure` prevents all forged cookies." | `Secure` protects transmission over insecure connections; an untrusted HTTPS subdomain can still be a cookie injection surface if `Domain` is broad |
+| "`SameSite=Strict` is enough." | `SameSite` does not block all same-site sources and does not fix servers reusing IDs |
+| "A random session ID does not need to change after login." | The ID could already be known to an attacker beforehand; rotate at authentication boundaries |
+| "Just delete the cookie on logout." | You must revoke the session server-side; copies of the old ID can still be used |
+| "Session IDs can be sent in URLs for compatibility." | URLs leak into history, logs, referrers, and links; never use them as a session channel |
+| "`Domain` cookies let subdomains share sessions safely." | Broad `Domain` widens hosts receiving cookies and risk from untrusted subdomains |
+| "Signed JWTs prevent fixation." | Signatures do not replace issuing fresh tokens, lifecycle management, and revocation |
+| "IP/User-Agent binding is enough." | Those values change and should only be auxiliary signals |
+| "Rotate the ID while leaving the old ID active." | The old ID must be revoked or lose access to authenticated state |
 
-## 13. Tình huống tổng hợp: ứng dụng có anonymous cart và đăng nhập
+## 13. Capstone scenario: application with an anonymous cart and login
 
-**Bối cảnh:** cửa hàng trực tuyến tạo anonymous session để lưu giỏ hàng. Người dùng có thể đăng nhập bằng mật khẩu và hoàn thành MFA. Session cookie hiện tại là domain cookie `Domain=example.com`, dùng chung cho `shop.example.com`, `api.example.com` và `preview.example.com`.
+**Context:** an online store creates an anonymous session to store a shopping cart. Users can log in with a password and complete MFA. The current session cookie is a domain cookie `Domain=example.com`, shared across `shop.example.com`, `api.example.com`, and `preview.example.com`.
 
-Hãy thiết kế lại:
+Redesign it:
 
-1. Tách anonymous cart state khỏi trạng thái xác thực; không để anonymous session có quyền tài khoản.
-2. Chọn cookie host-only cho ứng dụng nếu kiến trúc cho phép; cân nhắc `__Host-session` với `Secure; HttpOnly; Path=/`.
-3. Sau khi mật khẩu hợp lệ, tạo session mới; sau MFA, rotate hoặc nâng authentication context theo chính sách và thu hồi phiên cũ.
-4. Chỉ chuyển cart items đã validate sang session mới; không chuyển role, user ID hoặc cờ authenticated từ client.
-5. Thu hồi phiên cũ và kiểm tra nó không thể truy cập endpoint tài khoản.
-6. Khi đăng xuất, revoke server-side và xóa cookie đúng phạm vi.
-7. Kiểm tra các subdomain preview/upload/legacy có thể nhận hoặc đặt cookie hay không.
-8. Bổ sung CSRF protection cho thao tác thay đổi trạng thái; SameSite chỉ là lớp giảm thiểu bổ sung.
+1. Separate anonymous cart state from authentication state; never grant account privileges to an anonymous session.
+2. Choose host-only cookies for the app if architecture allows; consider `__Host-session` with `Secure; HttpOnly; Path=/`.
+3. After password validation, create a new session; after MFA, rotate or elevate authentication context per policy and revoke the old session.
+4. Transfer only validated cart items to the new session; never transfer roles, user IDs, or an `authenticated` flag from the client.
+5. Revoke the old session and verify it cannot access account endpoints.
+6. Upon logout, revoke server-side and delete the cookie with the matching scope.
+7. Audit whether `preview`/`upload`/`legacy` subdomains can receive or set cookies.
+8. Add CSRF protection for state-changing operations; `SameSite` is only a supplementary mitigation layer.
 
-### Mẫu báo cáo
+### Sample report
 
-| Tài sản | Rủi ro | Biện pháp | Bằng chứng |
+| Asset | Risk | Mitigation | Evidence |
 | --- | --- | --- | --- |
-| Anonymous session | ID bị cố định trước đăng nhập | Cấp ID từ server, giới hạn quyền, không nhận ID từ URL | S1 được tạo ngẫu nhiên |
-| Phiên sau login | Kẻ tấn công biết S1 nhưng dùng được sau login | Rotate S1 → S2 và revoke S1 | S2 khác S1; request S1 bị 401 |
-| Phiên sau MFA | ID đặc quyền thấp tiếp tục đại diện quyền cao | Rotate hoặc cập nhật authentication context có kiểm soát | Session trước step-up bị vô hiệu |
-| Cookie session | Subdomain nhận hoặc ghi đè cookie | Host-only, prefix `__Host-`, rà soát subdomain | Cookie không gửi sang host khác |
-| Logout | Bản sao session ID còn hiệu lực | Revoke server-side và expire cookie | Request dùng ID cũ bị từ chối |
+| Anonymous session | ID fixed before login | Server-issued ID, limited privileges, reject URL IDs | `S1` generated randomly |
+| Post-login session | Attacker knows `S1` and uses it after login | Rotate `S1` → `S2` and revoke `S1` | `S2` differs from `S1`; request with `S1` returns 401 |
+| Post-MFA session | Low-privilege ID continues representing high privileges | Controlled rotation or authentication context upgrade | Pre-step-up session invalidated |
+| Session cookie | Subdomain receives or overwrites cookie | Host-only, `__Host-` prefix, subdomain review | Cookie not sent to other hosts |
+| Logout | Copied session ID remains valid | Server-side revocation and cookie expiration | Requests with old ID rejected |
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-Một thiết kế đạt yêu cầu khi:
+A design meets requirements when:
 
-- Session ID do server sinh, không do client lựa chọn.
-- Session ID mới được cấp sau đăng nhập và các lần nâng quyền cần thiết.
-- ID cũ không thể truy cập trạng thái đã xác thực.
-- Cookie có phạm vi và flags phù hợp với kiến trúc.
-- Đăng xuất thu hồi session ở server.
-- Các endpoint nhạy cảm vẫn có xác thực, phân quyền và CSRF protection.
-- Có test tự động hoặc bằng chứng kiểm thử cho từng điều kiện.
+- Session IDs are generated by the server, never chosen by the client.
+- A new session ID is issued after login and necessary privilege elevations.
+- Old IDs cannot access authenticated state.
+- Cookies have scope and flags matching the architecture.
+- Logout revokes the session on the server.
+- Sensitive endpoints maintain authentication, authorization, and CSRF protection.
+- Automated tests or verification evidence exist for each condition.
 
-## 14. Checklist phòng chống cookie fixation
+## 14. Cookie fixation prevention checklist
 
-- [ ] Không nhận session ID từ URL, query, path hoặc hidden form field.
-- [ ] Server tự sinh ID bằng CSPRNG, đủ entropy và opaque.
-- [ ] Rotate session ID sau login thành công.
-- [ ] Rotate hoặc tái cấp phiên khi hoàn thành MFA/step-up hoặc nâng quyền.
-- [ ] Thu hồi session ID cũ sau rotation.
-- [ ] Chỉ chuyển dữ liệu anonymous được allowlist sang phiên mới.
-- [ ] Dùng HTTPS, cookie `Secure`, `HttpOnly`, `SameSite` phù hợp.
-- [ ] Ưu tiên host-only cookie; cân nhắc prefix `__Host-`.
-- [ ] Tránh Domain rộng nếu không có nhu cầu chia sẻ thực sự.
-- [ ] Không để session ID xuất hiện trong URL, logs, analytics hoặc referrer.
-- [ ] Có idle timeout, absolute timeout và cơ chế revoke.
-- [ ] Đăng xuất phải vô hiệu hóa session ở server và xóa cookie đúng phạm vi.
-- [ ] Kiểm thử ID cũ bị từ chối sau login, MFA và logout.
+- [ ] Never accept session IDs from URLs, queries, paths, or hidden form fields.
+- [ ] Server generates IDs via CSPRNG, sufficiently random and opaque.
+- [ ] Rotate session IDs after successful login.
+- [ ] Rotate or re-issue sessions upon completing MFA/step-up or privilege elevation.
+- [ ] Revoke old session IDs after rotation.
+- [ ] Transfer only allowlisted anonymous data to the new session.
+- [ ] Use HTTPS and appropriate `Secure`, `HttpOnly`, and `SameSite` attributes.
+- [ ] Prefer host-only cookies; consider the `__Host-` prefix.
+- [ ] Avoid broad `Domain` scopes unless sharing is genuinely needed.
+- [ ] Never let session IDs appear in URLs, logs, analytics, or referrers.
+- [ ] Enforce idle timeout, absolute timeout, and revocation mechanisms.
+- [ ] Logout must invalidate the session server-side and delete the cookie with matching scope.
+- [ ] Test that old IDs are rejected after login, MFA, and logout.
 
-### Ghi nhớ
+### Key takeaway
 
-**Cookie fixation xảy ra khi ứng dụng để một session ID mà kẻ tấn công biết trước tiếp tục đại diện cho phiên đã xác thực của nạn nhân.** Phòng vệ quyết định là server tạo ID mới sau đăng nhập và các thay đổi đặc quyền, thu hồi ID cũ và không chấp nhận ID do client kiểm soát. Cookie `Secure`, `HttpOnly`, `SameSite`, host-only và prefix `__Host-` giúp thu hẹp bề mặt tấn công, nhưng không thay thế quản lý vòng đời session. Xác thực, phân quyền, CSRF protection và thu hồi phiên vẫn phải được thực hiện ở phía server.
+**Cookie fixation happens when an application lets a session ID known beforehand by an attacker continue representing the victim's authenticated session.** The decisive defense is for the server to generate a new ID after login and privilege changes, revoke the old ID, and reject client-controlled IDs. `Secure`, `HttpOnly`, `SameSite`, host-only, and the `__Host-` prefix narrow the attack surface, yet they do not replace session lifecycle management. Authentication, authorization, CSRF protection, and session revocation must still be enforced on the server.

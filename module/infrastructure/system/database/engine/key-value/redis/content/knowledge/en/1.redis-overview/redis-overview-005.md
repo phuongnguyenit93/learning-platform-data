@@ -1,39 +1,39 @@
-# Phân biệt cơ sở dữ liệu, bộ nhớ đệm và môi giới thông điệp
+# Distinguishing Database, Cache, and Message Broker
 
-## 1. Một Redis, ba vai trò rất khác nhau
+## 1. One Redis, Three Very Different Roles
 
-Redis là hệ thống dữ liệu khóa–giá trị có thể lưu và xử lý các kiểu dữ liệu như **String, Hash, Set, Sorted Set, List và Streams**. Nhờ thao tác nhanh, có TTL, cơ chế lưu bền, replication và các lệnh phục vụ truyền thông điệp, Redis thường xuất hiện trong kiến trúc dưới ba vai trò:
+Redis is a key–value data system capable of storing and processing data types such as **String, Hash, Set, Sorted Set, List, and Streams**. Thanks to fast operations, TTL, persistence mechanisms, replication, and message-passing commands, Redis commonly appears in architectures in three roles:
 
-1. **Cơ sở dữ liệu (database):** nơi hệ thống lưu và truy vấn trạng thái mà ứng dụng cần sử dụng lâu dài hoặc trong một khoảng thời gian xác định.
-2. **Bộ nhớ đệm (cache):** nơi giữ bản sao của dữ liệu có nguồn gốc ở nơi khác để giảm độ trễ và tải đọc.
-3. **Môi giới thông điệp (message broker):** nơi producer gửi thông điệp để một hay nhiều consumer nhận và xử lý, giúp các thành phần trao đổi bất đồng bộ.
+1. **Database:** where the system stores and queries state that the application needs long-term or for a defined period.
+2. **Cache:** where copies of data originating elsewhere are kept to reduce latency and read load.
+3. **Message broker:** where producers send messages for one or more consumers to receive and process, enabling asynchronous communication between components.
 
-Điểm mấu chốt: **tên sản phẩm không quyết định vai trò; cách ứng dụng sử dụng dữ liệu và các bảo đảm mà nghiệp vụ yêu cầu mới quyết định vai trò**. Một Redis instance có thể phục vụ cả ba mục đích, nhưng mỗi mục đích cần thiết kế, cấu hình và cách xử lý lỗi riêng.
+The crucial point: **the product name does not decide the role; how the application uses the data and the guarantees required by the business determine the role**. A single Redis instance can serve all three purposes, but each purpose requires its own design, configuration, and error handling.
 
-Ví dụ trong ứng dụng thương mại điện tử:
+Example in an e-commerce application:
 
-- Thông tin đơn hàng được lưu trong PostgreSQL như dữ liệu có thẩm quyền (*source of truth*).
-- Mô tả sản phẩm thường được đọc từ Redis cache để giảm truy vấn PostgreSQL.
-- Redis Streams chuyển sự kiện `OrderCreated` từ dịch vụ đơn hàng sang dịch vụ gửi thông báo.
-- Nếu Redis là nơi duy nhất lưu trạng thái phiên đăng nhập có TTL, đối với trạng thái phiên đó Redis đang đóng vai trò kho dữ liệu chính.
+- Order information is stored in PostgreSQL as the authoritative data (*source of truth*).
+- Product descriptions are frequently read from a Redis cache to reduce PostgreSQL queries.
+- Redis Streams delivers `OrderCreated` events from the order service to the notification service.
+- If Redis is the sole place storing login session state with TTL, then for that session state Redis is acting as the primary data store.
 
-Bài học này tập trung vào **phân biệt ba vai trò**, nhận diện các ranh giới dữ liệu và chọn đúng cơ chế Redis. Các chủ đề chuyên sâu như mô hình khóa, bảo mật, giao dịch, clustering, persistence, Java client và tối ưu hiệu năng sẽ liên hệ ở mức cần thiết để giải thích quyết định kiến trúc.
+This lesson focuses on **distinguishing these three roles**, identifying data boundaries, and choosing the right Redis mechanism. Advanced topics such as key modeling, security, transactions, clustering, persistence, Java clients, and performance tuning are referenced as needed to explain architectural decisions.
 
-## 2. Vai trò thứ nhất: cơ sở dữ liệu
+## 2. First Role: Database
 
-**Cơ sở dữ liệu** là hệ thống lưu trữ và truy xuất trạng thái ứng dụng. Ứng dụng tạo, đọc, cập nhật và xóa dữ liệu thông qua API hoặc truy vấn. Khi dữ liệu có vai trò lâu dài, hệ thống còn phải quan tâm đến khả năng khôi phục sau lỗi và bảo đảm nhất quán giữa các thay đổi.
+A **database** is a system for storing and retrieving application state. Applications create, read, update, and delete data through APIs or queries. When data has a long-lived role, the system must also address failure recovery and consistency guarantees across changes.
 
-Điểm phân biệt quan trọng là **quyền sở hữu dữ liệu**:
+An important distinction is **data ownership**:
 
-- Dữ liệu nào là bản gốc được các nghiệp vụ tin cậy?
-- Nếu hệ thống lưu trữ gặp sự cố, dữ liệu đó có được phục hồi đầy đủ hay tạo lại từ nguồn khác?
-- Khi hai thành phần báo những giá trị khác nhau, hệ thống nào có quyền quyết định giá trị đúng?
+- Which data is the original record trusted by business operations?
+- If the storage system fails, is that data fully recovered or regenerated from another source?
+- When two components report different values, which system has authority over the correct value?
 
-Một hệ quản trị quan hệ như PostgreSQL thường được chọn cho đơn hàng, thanh toán hoặc sổ cái khi cần quan hệ, ràng buộc, giao dịch đa bảng và truy vấn phức tạp. Redis cũng **có thể** làm cơ sở dữ liệu chính cho những trạng thái phù hợp với mô hình khóa–giá trị và yêu cầu khôi phục chấp nhận được, chẳng hạn trạng thái phiên, bộ đếm, bảng xếp hạng, trạng thái tính năng thời gian thực hoặc dữ liệu Hash/Sorted Set được ứng dụng sở hữu trực tiếp.
+A relational database management system such as PostgreSQL is typically chosen for orders, payments, or ledgers when relationships, constraints, multi-table transactions, and complex queries are needed. Redis **can** also serve as the primary database for states suited to the key–value model and acceptable recovery requirements, such as session state, counters, leaderboards, real-time feature state, or Hash/Sorted Set data directly owned by the application.
 
-### Redis lưu dữ liệu như cơ sở dữ liệu ra sao?
+### How Does Redis Store Data as a Database?
 
-Redis giữ tập dữ liệu làm việc chủ yếu trong RAM, hỗ trợ các lệnh thao tác theo kiểu:
+Redis keeps the active dataset primarily in RAM, supporting commands such as:
 
 ~~~redis
 HSET profile:user:42 name "An" language "vi"
@@ -44,130 +44,130 @@ ZINCRBY ranking:weekly 5 user:42
 ZREVRANGE ranking:weekly 0 9 WITHSCORES
 ~~~
 
-Ví dụ trên xem Redis là nơi ứng dụng truy vấn và cập nhật hồ sơ hoặc thứ hạng. Nếu không có nguồn dữ liệu khác để tái tạo hồ sơ, Redis đang giữ **dữ liệu có thẩm quyền** đối với phần đó.
+The example above treats Redis as the place where the application queries and updates profiles or rankings. If there is no other data source to regenerate profiles, Redis holds the **authoritative data** for that portion.
 
-Redis có cơ chế lưu bền như **RDB snapshots** và **AOF (Append Only File)**, cùng replication, Sentinel hoặc Cluster tùy mô hình triển khai. Tuy nhiên:
+Redis provides persistence mechanisms like **RDB snapshots** and **AOF (Append Only File)**, along with replication, Sentinel, or Cluster depending on deployment topology. However:
 
-- Có bật persistence không, ghi xuống đĩa với tần suất nào và xử lý phục hồi thế nào là **lựa chọn cấu hình**, không tự động được bảo đảm chỉ vì dùng Redis.
-- Sao chép tới replica thường mang tính **bất đồng bộ**. Mất primary hoặc failover có thể dẫn tới mất một phần ghi mới dù lệnh từng được xác nhận.
-- Redis không tự cung cấp mọi ràng buộc quan hệ, truy vấn SQL và giao dịch phân tán mà ứng dụng nghiệp vụ có thể cần.
-- Redis thao tác nhiều khóa cần quan tâm atomicity, `MULTI/EXEC`, Lua và giới hạn của Redis Cluster; một chuỗi lệnh từ client không mặc nhiên là giao dịch.
+- Whether persistence is enabled, how often data is written to disk, and how recovery is handled are **configuration choices**, not automatically guaranteed simply by using Redis.
+- Replication to replicas is normally **asynchronous**. Losing a primary or failing over can result in losing some recent writes even if commands were acknowledged.
+- Redis does not natively provide all the relational constraints, SQL queries, and distributed transactions that business applications may require.
+- Multi-key operations in Redis require attention to atomicity, `MULTI/EXEC`, Lua, and Redis Cluster constraints; a sequence of commands from a client is not implicitly a transaction.
 
-Vì vậy, câu hỏi “Redis có phải database không?” có đáp án **có, Redis là một hệ thống dữ liệu và có thể được dùng như database**. Câu hỏi hữu ích hơn là: “Dữ liệu này có thích hợp để Redis là nguồn dữ liệu chính, với giới hạn nhất quán và độ bền của cấu hình hiện tại không?”
+Thus, the question "Is Redis a database?" has the answer **yes, Redis is a data system and can be used as a database**. A more useful question is: "Is this data appropriate for Redis to be the primary data source, given the consistency and durability limits of the current configuration?"
 
-## 3. Vai trò thứ hai: bộ nhớ đệm
+## 3. Second Role: Cache
 
-**Bộ nhớ đệm** lưu bản sao của dữ liệu hoặc kết quả tính toán mà có thể lấy lại/tính lại từ nguồn có thẩm quyền. Mục tiêu chính là:
+A **cache** stores a copy of data or computed results that can be re-fetched or recomputed from an authoritative source. Its main goals are:
 
-- Giảm thời gian trả lời cho các yêu cầu đọc lặp lại.
-- Giảm tải cơ sở dữ liệu, dịch vụ bên ngoài hoặc các phép tính đắt đỏ.
-- Bảo vệ hệ thống gốc trước lưu lượng đọc tăng cao, khi thiết kế cache phù hợp.
+- Reducing response time for repeated read requests.
+- Reducing load on databases, external services, or expensive computations.
+- Protecting upstream origin systems during high read traffic, when the cache is properly designed.
 
-Ví dụ, thông tin sản phẩm gốc nằm trong PostgreSQL; Redis chỉ giữ bản JSON đã tải gần đây:
+For example, original product details reside in PostgreSQL; Redis holds only a recently loaded JSON copy:
 
 ~~~redis
-SET cache:product:42 "{\"name\":\"Bút bi\",\"price\":15000}" EX 300
+SET cache:product:42 "{\"name\":\"Ballpoint Pen\",\"price\":15000}" EX 300
 GET cache:product:42
 TTL cache:product:42
 ~~~
 
-`EX 300` đặt thời gian sống (TTL) 300 giây cùng thao tác ghi. Hết TTL, giá trị cache không còn được xem là khả dụng; một yêu cầu sau đó sẽ cần tải từ nguồn gốc hoặc áp dụng chính sách dự phòng. Redis có thể xóa khóa đã hết hạn theo cơ chế thụ động hoặc chủ động; không nên hiểu TTL là lời hứa rằng sự kiện xóa xảy ra chính xác tại từng mili giây.
+`EX 300` sets a 300-second time to live (TTL) alongside the write operation. Once TTL expires, the cached value is no longer considered available; a subsequent request will need to load from the origin or apply a fallback policy. Redis can remove expired keys passively or actively; TTL should not be interpreted as a guarantee that deletion occurs down to the exact millisecond.
 
-### Cache hit và cache miss
+### Cache Hit and Cache Miss
 
 ~~~text
 Client -> Application -> Redis cache
                             |
                     +-------+-------+
                     |               |
-                  Có dữ liệu      Không có dữ liệu
+                Data exists     Data missing
                     |               |
-                  Trả về        Đọc database gốc
+                  Return      Read origin database
                                     |
-                             Ghi lại cache + TTL
+                             Write cache + TTL
                                     |
-                                  Trả về
+                                  Return
 ~~~
 
-**Cache hit**: Redis trả được bản sao còn hợp lệ. **Cache miss**: Redis không có dữ liệu; ứng dụng cần lấy từ nơi khác. Redis cache có thể bị restart, eviction do áp lực bộ nhớ hoặc chủ động xóa toàn bộ mà ứng dụng vẫn phải có cách truy cập nguồn gốc để tiếp tục phục vụ nghiệp vụ thiết yếu.
+**Cache hit**: Redis returns a valid copy. **Cache miss**: Redis does not have the data; the application must fetch it from elsewhere. A Redis cache can experience restarts, evictions due to memory pressure, or deliberate full flushes, and the application must still have a way to access the origin source to continue serving essential business flows.
 
-Không nên đánh đồng “có TTL” với “là cache”. Một bản ghi phiên tồn tại 30 phút và không được lưu ở nơi nào khác vẫn có thể là **dữ liệu chính**, dù nó tự hết hạn. Ngược lại, một khóa cache không có TTL vẫn là cache nếu dữ liệu đó là bản sao tái tạo được, dù thiết kế như vậy cần cơ chế làm mới/xóa rõ ràng.
+Do not equate "having a TTL" with "being a cache". A session record lasting 30 minutes and stored nowhere else can still be **primary data**, even though it expires automatically. Conversely, a cache key without a TTL is still a cache if that data is a regenerable copy, though such a design requires clear refresh/deletion mechanisms.
 
-## 4. Vai trò thứ ba: môi giới thông điệp
+## 4. Third Role: Message Broker
 
-**Môi giới thông điệp** là thành phần trung gian tiếp nhận và phân phối thông điệp giữa các bên. Producer không nhất thiết phải gọi trực tiếp consumer và chờ consumer hoàn tất công việc.
+A **message broker** is an intermediary component that accepts and distributes messages between parties. Producers do not necessarily have to call consumers directly and wait for consumers to finish work.
 
 ~~~text
 Producer --publish--> Message broker --deliver--> Consumer
                                              \
-                                              --> Consumer khác (tùy mô hình)
+                                              --> Other consumer (depending on model)
 ~~~
 
-Ví dụ: sau khi tạo đơn hàng, dịch vụ đơn hàng phát sự kiện `OrderCreated`. Dịch vụ email, thống kê và kho hàng có thể xử lý sự kiện theo cách phù hợp mà không cần chạy tất cả công việc trong HTTP request ban đầu.
+For example: after creating an order, the order service emits an `OrderCreated` event. The email, analytics, and inventory services can process the event as appropriate without running all work inside the initial HTTP request.
 
-Đối với message broker, các câu hỏi quan trọng khác hẳn cache:
+For a message broker, the critical questions are completely different from caching:
 
-- Consumer **đang offline** có nhận được thông điệp sau khi quay lại không?
-- Thông điệp được gửi tới **tất cả subscriber** hay phân chia cho các worker cùng nhóm?
-- Khi consumer xử lý xong nhưng chết trước khi xác nhận, hệ thống có **giao lại** không?
-- Nếu một thông điệp được xử lý hai lần, nghiệp vụ có chịu được không?
-- Thông điệp được giữ bao lâu, khi nào bị trim/xóa và điều gì xảy ra nếu vượt quá dung lượng?
+- Will an **offline consumer** receive messages after returning?
+- Is a message sent to **all subscribers** or partitioned among workers in the same group?
+- When a consumer finishes processing but crashes before acknowledging, does the system **redeliver**?
+- If a message is processed twice, can the business logic tolerate it?
+- How long are messages retained, when are they trimmed/deleted, and what happens if capacity is exceeded?
 
-Redis cung cấp nhiều cơ chế có ngữ nghĩa khác nhau:
+Redis provides multiple mechanisms with different semantics:
 
-| Cơ chế | Cách nhận | Khi consumer offline | Xác nhận xử lý / khôi phục |
+| Mechanism | Delivery Model | When Consumer Is Offline | Processing Ack / Recovery |
 |---|---|---|---|
-| **Pub/Sub** | Đăng ký channel, nhận thông điệp đang được phát | Thông điệp phát lúc offline bị bỏ lỡ | Không có ack hay replay tích hợp |
-| **Streams** | Đọc entry theo ID; consumer group phân công entry cho consumer trong nhóm | Entry có thể còn trong stream nếu chưa bị xóa/trim và dữ liệu còn được giữ | Có pending list, `XACK` và cơ chế nhận lại pending |
-| **Lists** | Thêm bằng `LPUSH`/`RPUSH`, lấy bằng các lệnh phù hợp | Phần tử còn nếu chưa bị lấy/xóa và dữ liệu còn được giữ | Tùy giao thức tự xây; lấy và xóa ngay có rủi ro mất việc khi worker crash |
+| **Pub/Sub** | Subscribe to channels, receive messages currently being broadcast | Messages published while offline are missed | No built-in ack or replay |
+| **Streams** | Read entries by ID; consumer groups assign entries to consumers in a group | Entries may remain in the stream if not deleted/trimmed and data is still retained | Has pending list, `XACK`, and mechanisms to reclaim pending entries |
+| **Lists** | Push via `LPUSH`/`RPUSH`, pop via corresponding commands | Items remain if not popped/deleted and data is still retained | Depends on custom protocol; popping and deleting immediately risks job loss on worker crash |
 
-Như vậy, nói “Redis hỗ trợ message broker” là đúng về khả năng sử dụng; nhưng **Pub/Sub, Streams và Lists không có cùng bảo đảm giao nhận**.
+Thus, saying "Redis supports acting as a message broker" is accurate in terms of capability; however, **Pub/Sub, Streams, and Lists do not share the same delivery guarantees**.
 
-## 5. Bảng phân biệt nhanh
+## 5. Quick Comparison Table
 
-| Góc nhìn | Database | Cache | Message broker |
+| Perspective | Database | Cache | Message Broker |
 |---|---|---|---|
-| **Mục tiêu chính** | Giữ và truy vấn trạng thái nghiệp vụ | Tăng tốc truy xuất dữ liệu hoặc kết quả tính toán | Truyền công việc/sự kiện giữa các thành phần |
-| **Dữ liệu lưu** | Bản ghi hoặc trạng thái ứng dụng | Bản sao/giá trị tái tạo được | Thông điệp hoặc chuỗi sự kiện |
-| **Nguồn có thẩm quyền** | Thường là chính kho dữ liệu ấy đối với dữ liệu nó sở hữu | Thường nằm ở database/dịch vụ khác | Producer sở hữu sự kiện; broker giữ thông điệp để phân phối |
-| **Mất dữ liệu** | Có thể làm mất trạng thái nghiệp vụ | Thường chấp nhận được nếu tải/tính lại được | Có thể khiến tác vụ bị bỏ qua, tùy hợp đồng giao nhận |
-| **Vòng đời** | Theo vòng đời của bản ghi và chính sách lưu trữ | Theo TTL, invalidation, eviction, chính sách refresh | Theo thời điểm publish, ack, retention/trim và consumer |
-| **Đường truy cập** | Đọc/ghi/truy vấn khóa hoặc dữ liệu | Tra khóa trước, miss thì fallback | Publish rồi subscribe/read/ack |
-| **Độ đúng cần chú ý** | Nhất quán, ràng buộc, khôi phục | Tính mới, đồng bộ với nguồn gốc | Delivery, retry, ordering, idempotency |
-| **Chỉ số hữu ích** | Latency, lỗi ghi, dung lượng, khôi phục | Hit ratio, miss rate, evictions, độ mới dữ liệu | Backlog, pending, trễ xử lý, retry, lỗi consumer |
-| **Redis thường dùng** | String, Hash, Set, Sorted Set, Streams; RDB/AOF | `GET`/`SET`, TTL, eviction, cấu trúc dữ liệu phù hợp | `PUBLISH`/`SUBSCRIBE`, `XADD`/`XREADGROUP`, Lists |
+| **Primary goal** | Hold and query business state | Accelerate retrieval of data or computed results | Transfer work/events between components |
+| **Data stored** | Records or application state | Regenerable copies/values | Messages or event sequences |
+| **Authoritative source** | Usually this store itself for data it owns | Usually resides in another database/service | Producer owns events; broker holds messages for delivery |
+| **Data loss impact** | Can cause loss of business state | Usually tolerable if reloadable/recomputable | Can cause skipped tasks, depending on delivery contract |
+| **Lifecycle** | Follows record lifecycle and storage policy | Follows TTL, invalidation, eviction, refresh policy | Follows publish time, ack, retention/trim, and consumer progress |
+| **Access path** | Read/write/query keys or data | Check key first, fallback on miss | Publish then subscribe/read/ack |
+| **Correctness concerns** | Consistency, constraints, recovery | Freshness, synchronization with origin | Delivery, retries, ordering, idempotency |
+| **Useful metrics** | Latency, write errors, capacity, recovery | Hit ratio, miss rate, evictions, data freshness | Backlog, pending count, processing lag, retries, consumer errors |
+| **Common Redis usage** | String, Hash, Set, Sorted Set, Streams; RDB/AOF | `GET`/`SET`, TTL, eviction, suitable data structures | `PUBLISH`/`SUBSCRIBE`, `XADD`/`XREADGROUP`, Lists |
 
-Một giá trị trong Redis **không tự cho biết vai trò của nó**. Muốn phân loại, hãy xem trách nhiệm của hệ thống khi giá trị biến mất, lỗi thời hoặc chưa được consumer xử lý.
+A value inside Redis **does not declare its own role**. To classify it, look at the system's responsibility when the value disappears, becomes stale, or has not yet been processed by consumers.
 
-## 6. Cùng một dữ liệu nghiệp vụ trong ba đường đi
+## 6. Same Business Data Across Three Paths
 
-Giả sử hệ thống bán hàng có dữ liệu sản phẩm và đơn hàng.
+Suppose an e-commerce system manages product and order data.
 
 ~~~mermaid
 flowchart LR
-    U[Người dùng] --> API[Ứng dụng bán hàng]
-    API -->|1. Đọc thông tin sản phẩm| C[(Redis cache)]
-    C -->|Cache miss| DB[(Database gốc)]
-    DB -->|Bản ghi sản phẩm| API
-    API -->|2. Tạo đơn hàng| DB
-    DB -->|3. Ghi đã commit| RELAY[Outbox / Publisher]
+    U[User] --> API[Sales Application]
+    API -->|1. Read product info| C[(Redis cache)]
+    C -->|Cache miss| DB[(Origin Database)]
+    DB -->|Product record| API
+    API -->|2. Create order| DB
+    DB -->|3. Committed write| RELAY[Outbox / Publisher]
     RELAY -->|4. Publish OrderCreated| S[(Redis Streams)]
-    S -->|5. Consume / Ack| W[Worker gửi thông báo]
+    S -->|5. Consume / Ack| W[Notification Worker]
 ~~~
 
-Trong sơ đồ này:
+In this diagram:
 
-1. **Database** quyết định thông tin sản phẩm, tồn kho và trạng thái đơn hàng có thẩm quyền.
-2. **Redis cache** giữ bản sao thông tin sản phẩm để đường đọc nhanh hơn.
-3. **Redis Streams** chuyển thông điệp giữa publisher và worker. Stream có thể lưu một bản sự kiện, nhưng điều đó không biến stream thành nguồn dữ liệu có thẩm quyền của toàn bộ đơn hàng.
+1. **The database** determines authoritative product information, inventory, and order status.
+2. **Redis cache** holds a copy of product info to speed up the read path.
+3. **Redis Streams** transfers messages between publisher and worker. The stream may retain a copy of the event, but that does not turn the stream into the authoritative data source for all orders.
 
-Ba vai trò có thể chạy trên một Redis deployment hoặc tách thành các deployment để cách ly bộ nhớ, chính sách persistence và nguy cơ lỗi. Việc dùng chung là quyết định vận hành; **ranh giới dữ liệu vẫn phải được giữ rõ trong thiết kế ứng dụng**.
+The three roles can run on a single Redis deployment or be split into separate deployments to isolate memory, persistence policies, and failure domains. Sharing is an operational decision; **data boundaries must still be kept clear in application design**.
 
-## 7. Thiết kế Redis cache: Cache-aside
+## 7. Designing Redis Cache: Cache-Aside
 
-Một chiến lược phổ biến là **cache-aside**: ứng dụng tự kiểm tra cache trước, tự tải nguồn gốc khi miss và tự cập nhật/invalidate cache sau khi ghi.
+A common strategy is **cache-aside**: the application checks the cache first, loads from the origin on a miss, and updates/invalidates the cache after writes.
 
-### Luồng đọc
+### Read Flow
 
 ~~~text
 getProduct(productId):
@@ -182,37 +182,37 @@ getProduct(productId):
     return product
 ~~~
 
-Đây là **pseudocode**, không phải API Java/Redis CLI hoàn chỉnh. Nếu sản phẩm không tồn tại, có thể dùng cơ chế negative caching với TTL rất ngắn và giá trị phân biệt, nhưng cần tránh nhầm “không có sản phẩm” với lỗi tải dữ liệu.
+This is **pseudocode**, not a complete Java or Redis CLI API. If the product does not exist, negative caching with a very short TTL and a distinct sentinel value can be used, while avoiding confusing "product does not exist" with a data-loading error.
 
-### Luồng ghi
+### Write Flow
 
 ~~~text
 updateProduct(product):
-    database.updateProduct(product)  # commit dữ liệu gốc thành công
+    database.updateProduct(product)  # origin data commit succeeds
     redis.DEL("cache:product:" + product.id)
 ~~~
 
-Thông thường, cập nhật database rồi **xóa bản cache cũ** để lần đọc sau lấy dữ liệu mới. Tuy nhiên, cache-aside không tự cho tính nhất quán mạnh:
+Normally, you update the database and then **delete the stale cache entry** so the next read fetches fresh data. However, cache-aside does not inherently provide strong consistency:
 
-- Một request có thể đọc cache cũ ngay trước khi bị xóa.
-- Có race: request A miss rồi đọc bản cũ từ database; request B cập nhật database và xóa cache; sau đó A lại ghi bản cũ vào cache. Khi ấy cache vẫn lỗi thời đến lúc TTL hết hoặc có invalidation mới.
-- Nếu thao tác `DEL` thất bại sau khi database commit, cache cũ có thể tiếp tục tồn tại.
+- A request can read stale cache right before it is deleted.
+- Race condition: request A misses and reads an old version from the database; request B updates the database and deletes the cache; afterward A writes the old version back to the cache. The cache then stays stale until TTL expires or another invalidation occurs.
+- If `DEL` fails after the database commits, stale cache can persist.
 
-Những hệ thống yêu cầu độ mới chặt chẽ có thể dùng version dữ liệu, event invalidation, khóa phối hợp có kiểm soát, thời gian TTL ngắn hoặc bỏ qua cache trên một số đường đọc quan trọng. Cần xác định **mức độ lỗi thời chấp nhận được** trước khi chọn.
+Systems requiring strict freshness can use data versioning, event-driven invalidation, controlled coordination locks, short TTLs, or bypass the cache on critical read paths. Determine the **acceptable staleness window** before selecting a strategy.
 
-### Các vấn đề vận hành điển hình
+### Typical Operational Issues
 
-- **Cache stampede:** nhiều request đồng thời miss một khóa nóng rồi cùng truy vấn database; có thể dùng request coalescing, mutex/lease có timeout, chủ động làm mới hoặc TTL phân tán.
-- **Hot key:** một khóa được truy cập quá nhiều, gây nghẽn trên một shard; cần đánh giá phân phối tải hoặc cache nhiều tầng.
-- **Eviction:** Redis cache có thể loại bỏ khóa do chính sách `maxmemory-policy`; ứng dụng phải có fallback và không dựa vào việc khóa “chắc chắn còn”.
-- **Serialization:** cấu trúc JSON/schema đổi phiên bản có thể làm ứng dụng đọc sai; nên có quy ước phiên bản và xử lý lỗi deserialize.
-- **Cache failure:** nếu Redis tạm thời không khả dụng, quyết định có fallback thẳng database, giới hạn lưu lượng hay trả lỗi phải dựa trên khả năng chịu tải của nguồn gốc.
+- **Cache stampede:** many concurrent requests miss a hot key and query the database simultaneously; mitigations include request coalescing, bounded-timeout mutexes/leases, proactive refresh, or jittered TTLs.
+- **Hot key:** one key is accessed heavily, overloading a single shard; evaluate load distribution or multi-tier caching.
+- **Eviction:** a Redis cache can evict keys under `maxmemory-policy`; applications must have fallbacks and not assume keys are "guaranteed to exist".
+- **Serialization:** changing JSON/schema versions can cause misreads; maintain versioning conventions and handle deserialization errors.
+- **Cache failure:** if Redis becomes temporarily unavailable, deciding whether to fall back straight to the database, shed load, or return errors must be based on the origin's capacity.
 
-Từ góc nhìn kiến trúc, cache tốt nhất khi **mất dữ liệu cache chỉ khiến hệ thống chậm hơn trong giới hạn có kiểm soát**, thay vì làm mất vĩnh viễn thông tin nghiệp vụ.
+From an architectural perspective, caching works best when **losing cached data only slows the system down within controlled bounds**, rather than permanently losing business information.
 
-## 8. Redis làm database: chọn đúng trạng thái để sở hữu
+## 8. Redis as a Database: Choosing the Right State to Own
 
-Redis có thể là nơi giữ dữ liệu chính khi mô hình truy cập và yêu cầu độ bền phù hợp. Ví dụ ứng dụng muốn lưu **phiên đăng nhập** với thời gian hết hạn:
+Redis can hold primary data when access patterns and durability requirements fit. For example, suppose an application wants to store **login sessions** with an expiration time:
 
 ~~~redis
 HSET session:token-abc userId "42" device "mobile" createdAt "2026-11-29T01:00:00Z"
@@ -221,131 +221,131 @@ HGETALL session:token-abc
 TTL session:token-abc
 ~~~
 
-Ở đây, nếu không có nơi nào khác lưu dữ liệu phiên, Redis đang là **database cho trạng thái phiên**, dù dữ liệu chỉ tồn tại 30 phút. Nếu Redis mất phiên, người dùng có thể phải đăng nhập lại; đó là **hậu quả nghiệp vụ** cần được chấp nhận rõ ràng.
+Here, if session data is stored nowhere else, Redis is the **database for session state**, even though the data only lives for 30 minutes. If Redis loses sessions, users may have to log in again; that is an explicit **business consequence** that must be accepted.
 
-Lưu ý: ví dụ dùng hai lệnh `HSET` và `EXPIRE` để dễ quan sát. Trong hệ thống có yêu cầu “khóa mới luôn phải có TTL”, cần thiết kế để đặt giá trị và TTL như một đơn vị nguyên tử (chẳng hạn một lệnh `SET ... EX` cho giá trị serialized, hoặc transaction/script thích hợp), tránh rủi ro dừng giữa hai lệnh.
+Note: the example uses two commands `HSET` and `EXPIRE` for clarity. In systems requiring "every new key must always have a TTL", design the value and TTL to be set as one atomic unit (such as a single `SET ... EX` command for serialized values, or an appropriate transaction/script) to avoid the risk of stopping between the two commands.
 
-Một ví dụ khác là bảng xếp hạng thời gian thực:
+Another example is a real-time leaderboard:
 
 ~~~redis
 ZINCRBY leaderboard:game:season-1 10 player:42
 ZREVRANGE leaderboard:game:season-1 0 9 WITHSCORES
 ~~~
 
-Nếu Redis là nơi duy nhất ghi nhận điểm, phải xác định cách khôi phục dữ liệu khi restart/crash và mức mất dữ liệu chấp nhận được khi failover. Nếu điểm gốc được giữ trong database khác và Redis chỉ lưu ranking tính lại được, chính tập Sorted Set này lại đang đóng vai trò **cache hoặc materialized view**.
+If Redis is the only place recording scores, you must define how data is recovered after a restart/crash and how much data loss is tolerable during failover. If raw scores are kept in another database and Redis only stores a recomputable ranking, that Sorted Set is instead acting as a **cache or materialized view**.
 
-### Những câu hỏi phải trả lời khi chọn Redis làm dữ liệu chính
+### Questions to Answer When Choosing Redis as Primary Data
 
-1. **Khôi phục:** cấu hình RDB/AOF ra sao, đã thử restore chưa, chấp nhận mất bao nhiêu ghi gần nhất?
-2. **Consistency:** thao tác nghiệp vụ có cần ràng buộc trên nhiều khóa, nhiều hệ thống hoặc nhiều shard không?
-3. **Dung lượng:** dữ liệu và overhead phù hợp ngân sách RAM chưa; chính sách eviction có khả năng xóa dữ liệu chính không?
-4. **Truy vấn:** chỉ cần lookup theo khóa, thao tác cấu trúc dữ liệu, hay cần join/filter/aggregate phức tạp?
-5. **Vòng đời:** dữ liệu có hết hạn hợp lệ theo nghiệp vụ không, hay phải giữ để audit?
-6. **Failover:** độ trễ và khả năng mất ghi đã được ứng dụng xử lý thế nào?
+1. **Recovery:** what are the RDB/AOF settings, have restores been tested, and how many recent writes can be lost?
+2. **Consistency:** do business operations require invariants across multiple keys, systems, or shards?
+3. **Capacity:** do data and overhead fit within the RAM budget; could the eviction policy delete primary data?
+4. **Queries:** do you only need key lookups and data structure operations, or complex joins/filters/aggregations?
+5. **Lifecycle:** is it valid by business rules for data to expire, or must it be retained for auditing?
+6. **Failover:** how does the application handle latency and potential write loss during failover?
 
-Đừng tự suy rằng RDB/AOF làm Redis “an toàn tương đương” mọi database khác. Phải đánh giá và thử nghiệm chính những bảo đảm mà nghiệp vụ cần.
+Never assume RDB/AOF makes Redis "equally safe" to every other database. Evaluate and test the specific guarantees the business requires.
 
-## 9. Redis Pub/Sub: sự kiện thời gian thực cho người đang lắng nghe
+## 9. Redis Pub/Sub: Real-Time Events for Active Listeners
 
-Pub/Sub thích hợp để **phát thông báo trực tiếp** tới các subscriber đang kết nối: cập nhật trạng thái trên dashboard, điều khiển refresh, tín hiệu thay đổi cấu hình hoặc sự kiện chỉ mang tính gợi ý.
+Pub/Sub is suitable for **broadcasting live notifications** to connected subscribers: dashboard status updates, refresh triggers, configuration-change signals, or advisory-only events.
 
-Mở terminal A:
+Open terminal A:
 
 ~~~redis
 SUBSCRIBE notifications:online
 ~~~
 
-Mở terminal B:
+Open terminal B:
 
 ~~~redis
 PUBLISH notifications:online "{\"event\":\"presence-changed\",\"userId\":42}"
 ~~~
 
-Mỗi subscriber đang theo dõi channel có thể nhận thông điệp. Nhưng nếu terminal A chưa subscribe hoặc kết nối bị ngắt khi publish, **Pub/Sub không tự giữ lại tin để giao sau**. Redis Pub/Sub có ngữ nghĩa giao nhận **at-most-once** ở mức cơ chế: thông điệp đã phát mà subscriber không nhận được sẽ không được replay qua Pub/Sub.
+Every subscriber watching the channel can receive the message. However, if terminal A has not subscribed yet or its connection drops during publish, **Pub/Sub does not retain messages for later delivery**. Redis Pub/Sub has **at-most-once** delivery semantics at the mechanism level: messages published while a subscriber is unreachable are not replayed via Pub/Sub.
 
-Vì vậy Pub/Sub **không thích hợp làm đường truyền duy nhất** cho những sự kiện không được phép bỏ lỡ, như yêu cầu ghi nhận thanh toán hoặc yêu cầu giao hàng. Nếu cần lưu tin và biết consumer nào đã xử lý, hãy xem Redis Streams hoặc hệ thống broker chuyên dụng phù hợp.
+Therefore, Pub/Sub is **not suitable as the sole delivery channel** for events that must not be missed, such as payment recording requests or shipping requests. If you need message retention and to know which consumers have processed them, look at Redis Streams or an appropriate dedicated broker.
 
-## 10. Redis Streams: thông điệp có ID, lưu giữ và consumer group
+## 10. Redis Streams: Messages with IDs, Retention, and Consumer Groups
 
-Redis Streams là cấu trúc dữ liệu dạng chuỗi entry, mỗi entry có ID và danh sách field/value. Producer thêm một event:
+Redis Streams is a sequence-of-entries data structure, where each entry has an ID and a list of field/value pairs. A producer appends an event:
 
 ~~~redis
 XADD events:orders * eventType "OrderCreated" orderId "1001" userId "42"
 ~~~
 
-Ký hiệu `*` để Redis tự tạo ID cho entry. Một consumer có thể đọc stream theo ID:
+The `*` symbol lets Redis auto-generate the entry ID. A consumer can read the stream by ID range:
 
 ~~~redis
 XRANGE events:orders - +
 ~~~
 
-Không giống Pub/Sub, entry trong stream **được giữ lại** cho đến khi bị xóa/trim hoặc dữ liệu lưu trữ mất theo sự cố/chính sách hệ thống. Nhưng “giữ lại” không có nghĩa vô hạn và không thay thế kế hoạch persistence/backup.
+Unlike Pub/Sub, entries in a stream **are retained** until deleted/trimmed or storage data is lost per incidents/system policies. However, "retained" does not mean infinite, nor does it replace persistence/backup planning.
 
-### Consumer group phân chia việc xử lý
+### Consumer Groups Partitioning Work
 
-Giả sử dịch vụ email có hai worker cùng thuộc nhóm `email-workers`:
+Suppose the email service has two workers in the `email-workers` group:
 
 ~~~redis
 XGROUP CREATE events:orders email-workers 0 MKSTREAM
 ~~~
 
-Chỉ chạy lệnh tạo group **một lần**; nếu group đã tồn tại sẽ có lỗi `BUSYGROUP` và ứng dụng có thể xử lý như trường hợp đã khởi tạo. ID `0` cho phép nhóm đọc lại các entry hiện có từ đầu. Nếu dùng `$`, nhóm bắt đầu ở cuối stream và chỉ nhận entry thêm sau khi group được tạo.
+Run group creation **once**; if the group already exists, a `BUSYGROUP` error occurs and the application can handle it as already initialized. ID `0` allows the group to read existing entries from the beginning. Using `$` starts the group at the end of the stream, receiving only entries added after group creation.
 
-Worker A hoặc B gọi:
+Worker A or B calls:
 
 ~~~redis
 XREADGROUP GROUP email-workers worker-a COUNT 10 BLOCK 2000 STREAMS events:orders >
 ~~~
 
-Lệnh lấy các entry mới chưa được giao cho consumer trong group. Khi một worker hoàn thành công việc:
+This fetches new entries not yet delivered to any consumer in the group. When a worker finishes a job:
 
 ~~~redis
 XACK events:orders email-workers 1760000000000-0
 ~~~
 
-ID trong ví dụ `XACK` chỉ là minh họa: **phải thay bằng ID thực mà `XREADGROUP` trả về**. `XACK` xác nhận đã xử lý với consumer group; theo cách dùng cơ bản, nó **không tự xóa entry khỏi stream**. Việc giữ/xóa entry thuộc chiến lược retention/trim.
+The ID in the `XACK` example is illustrative only: **replace it with the actual ID returned by `XREADGROUP`**. `XACK` acknowledges processing within the consumer group; in basic usage, it **does not automatically delete the entry from the stream**. Keeping/deleting entries belongs to the retention/trimming strategy.
 
-Nếu worker nhận event rồi crash trước `XACK`, event có thể nằm trong **Pending Entries List (PEL)**. Cần theo dõi `XPENDING` và xây dựng quy trình nhận lại công việc đã bị treo, ví dụ với `XAUTOCLAIM`. Gọi `XREADGROUP ... >` liên tục chỉ lấy entry mới, không tự xử lý hết entry đang pending của worker bị chết.
+If a worker receives an event and crashes before `XACK`, the event remains in the **Pending Entries List (PEL)**. You need to monitor `XPENDING` and implement a process to reclaim stalled work, for example with `XAUTOCLAIM`. Repeatedly calling `XREADGROUP ... >` only fetches new entries and does not automatically clear pending entries from dead workers.
 
-### Đừng đồng nhất lưu giữ thông điệp với xử lý đúng một lần
+### Do Not Equate Message Retention with Exactly-Once Processing
 
-Với Streams, thiết kế consumer group và cơ chế retry phù hợp thường hướng đến **at-least-once processing**: cùng một event có thể đến worker nhiều lần, nhất là khi worker hoàn thành tác vụ rồi chết trước `XACK`.
+With Streams, a proper consumer group and retry design typically targets **at-least-once processing**: the same event can arrive at workers multiple times, especially when a worker finishes an action and crashes before `XACK`.
 
-Ví dụ consumer gửi email rồi crash trước ack: nếu event được giao lại, email có thể bị gửi thêm một lần. Cần:
+For example, a consumer sends an email and crashes before acking: if the event is redelivered, the email could be sent a second time. You need to:
 
-- Thiết kế xử lý **idempotent**, ví dụ ghi dấu `eventId` đã xử lý vào kho có thẩm quyền hoặc dùng idempotency key khi gọi API.
-- Chỉ ack sau khi điều kiện nghiệp vụ mà ứng dụng coi là “hoàn thành” đã được bảo đảm.
-- Giới hạn retry, phân loại lỗi không thể phục hồi và có đường xử lý thông điệp lỗi thay vì retry mãi.
-- Quy định retention, dung lượng stream và xử lý khi entry bị trim trước lúc consumer hoàn tất.
+- Design **idempotent** processing, such as recording processed `eventId`s in an authoritative store or using idempotency keys when calling APIs.
+- Only ack after the business condition considered "complete" by the application has been secured.
+- Bound retries, classify unrecoverable errors, and route failed messages rather than retrying indefinitely.
+- Define retention, stream capacity, and handling if entries are trimmed before a consumer finishes.
 
-Ngoài ra, thứ tự ID trong một stream không tự bảo đảm thứ tự **hoàn thành xử lý** khi nhiều worker chạy song song; nhiều stream/shard cũng không tạo một thứ tự toàn cục.
+Furthermore, ID ordering inside a single stream does not automatically guarantee **processing completion** order when multiple workers run concurrently; multiple streams/shards also do not establish a global order.
 
-## 11. Redis Lists: hàng đợi đơn giản và cái bẫy mất việc
+## 11. Redis Lists: Simple Queues and the Lost-Work Trap
 
-Lists có thể xây dựng work queue đơn giản:
+Lists can build simple work queues:
 
 ~~~redis
 LPUSH queue:email "send:order-1001"
 BRPOP queue:email 5
 ~~~
 
-`BRPOP` chờ tối đa 5 giây nếu List trống; khi có phần tử, lệnh lấy và **loại bỏ phần tử khỏi List**. Nếu worker nhận được rồi crash trước khi gửi email, công việc đã bị lấy ra và có thể bị mất ở cấp ứng dụng.
+`BRPOP` waits up to 5 seconds if the List is empty; when an element is present, the command returns and **removes the element from the List**. If a worker receives it and crashes before sending the email, the job has already been popped and may be lost at the application level.
 
-Muốn bảo đảm tốt hơn, cần một giao thức nhận việc có trạng thái “đang xử lý”, ack và phục hồi, hoặc sử dụng Redis Streams consumer group. Redis có các lệnh như `BLMOVE`/`LMOVE` hỗ trợ di chuyển phần tử giữa hai List để xây dựng mẫu hàng đợi an toàn hơn, nhưng **logic retry/ack vẫn do ứng dụng triển khai**.
+For stronger guarantees, you need a protocol with an "in-progress" state, ack, and recovery, or use Redis Streams consumer groups. Redis provides commands like `BLMOVE`/`LMOVE` to move elements between two Lists to build safer queue patterns, but **retry/ack logic must still be implemented by the application**.
 
-Đừng chọn Redis Lists làm broker chỉ vì lệnh ngắn: cần hiểu rõ điều gì xảy ra khi worker gặp lỗi giữa lúc lấy tin và hoàn thành công việc.
+Do not choose Redis Lists as a broker merely because the commands are short: understand clearly what happens when a worker fails between popping a message and finishing the job.
 
-## 12. Redis có thể đồng thời là cache và broker không?
+## 12. Can Redis Be Both a Cache and a Broker Simultaneously?
 
-Có, nhưng chia sẻ Redis có thể tạo **cạnh tranh tài nguyên** và **khác biệt cấu hình**:
+Yes, though sharing Redis can create **resource contention** and **configuration conflicts**:
 
-- Cache thường cho phép TTL ngắn và eviction để nhường bộ nhớ.
-- Stream giữ các thông điệp chưa xử lý cần retention phù hợp; nếu bị xóa/evict ngoài ý muốn, consumer có thể bỏ lỡ công việc.
-- Database chính có thể cần persistence, backup, giới hạn ghi và quy trình khôi phục nghiêm ngặt hơn.
-- Khi một shard quá nóng hoặc script chạy lâu, độ trễ tăng cho mọi vai trò cùng dùng shard đó.
-- Một sự cố instance chung có thể đồng thời gây cache miss, mất trạng thái phiên và gián đoạn xử lý thông điệp.
+- Caches normally allow short TTLs and eviction to free memory.
+- Streams hold unprocessed messages needing proper retention; if evicted/deleted unexpectedly, consumers can miss jobs.
+- A primary database may require stricter persistence, backups, write limits, and recovery procedures.
+- When one shard runs hot or a script runs long, latency rises for every role sharing that shard.
+- A single shared-instance outage can simultaneously cause cache misses, loss of session state, and message-processing disruption.
 
-Một cách tổ chức ở mức khóa là dùng prefix:
+One key-level organization approach is using prefixes:
 
 ~~~text
 cache:product:42
@@ -355,89 +355,89 @@ events:orders
 queue:email
 ~~~
 
-Prefix giúp quan sát, quản lý và tránh nhầm lẫn, nhưng **không tạo cách ly RAM, CPU, persistence hay quyền truy cập**. Khi yêu cầu độ tin cậy khác nhau, nên cân nhắc deployment/cluster riêng cho cache và trạng thái quan trọng hoặc dòng sự kiện; cần đánh giá chi phí vận hành và đặc tính tải thực tế.
+Prefixes aid observability, management, and avoiding confusion, but **do not isolate RAM, CPU, persistence, or access permissions**. When reliability requirements differ, consider separate deployments/clusters for caching versus critical state or event streams; weigh operational cost against actual load characteristics.
 
-Trong Redis Cluster, các khóa phân bố theo hash slot; nhiều lệnh thao tác đa khóa có yêu cầu cùng slot. Không nên xây dựng giao dịch nguyên tử trải trên nhiều shard chỉ dựa vào việc các khóa đều thuộc cùng “Redis Cluster”.
+In Redis Cluster, keys are distributed by hash slot; many multi-key commands require keys to share the same slot. Do not build atomic transactions spanning multiple shards simply assuming keys live in the same "Redis Cluster".
 
-## 13. Cẩn trọng khi nối database với broker: vấn đề dual-write
+## 13. Caution When Connecting Database and Broker: The Dual-Write Problem
 
-Một lỗi kiến trúc phổ biến là cập nhật database rồi publish sự kiện trong hai lời gọi độc lập:
+A common architectural flaw is updating the database and then publishing an event in two independent calls:
 
 ~~~text
-1. database.INSERT(order) -> COMMIT thành công
+1. database.INSERT(order) -> COMMIT succeeds
 2. redis.XADD(events:orders, OrderCreated)
 ~~~
 
-Nếu ứng dụng crash **sau bước 1 và trước bước 2**, đơn hàng đã được lưu nhưng consumer không bao giờ thấy sự kiện. Đổi thứ tự cũng không sửa triệt để: nếu publish thành công rồi transaction database rollback, consumer có thể xử lý một đơn hàng không tồn tại.
+If the application crashes **after step 1 and before step 2**, the order is saved yet consumers never see the event. Reversing the order does not fully fix it either: if publishing succeeds and the database transaction rolls back, consumers may process a nonexistent order.
 
-Một cách phổ biến để giảm khoảng trống này là **transactional outbox**:
+A common way to close this gap is the **transactional outbox**:
 
 ~~~text
-Trong một transaction của database:
+Inside a single database transaction:
     INSERT order
     INSERT outbox_event(eventId, OrderCreated, payload)
     COMMIT
 
 Outbox publisher:
-    đọc các outbox_event chưa phát
+    read unpublished outbox_event rows
     XADD events:orders ...
-    đánh dấu đã phát trong database
+    mark as published in database
 
 Consumer:
     XREADGROUP ...
-    xử lý với eventId/idempotency
+    process with eventId/idempotency
     XACK ...
 ~~~
 
-Outbox giúp bản ghi nghiệp vụ và ý định phát sự kiện **được commit cùng nhau trong database**. Publisher có thể thử lại nếu tạm thời không kết nối Redis. Tuy vậy, vẫn có tình huống `XADD` thành công nhưng publisher crash trước khi đánh dấu đã phát, khiến sự kiện được phát lại. Do đó event ID và **idempotency phía consumer** vẫn quan trọng.
+Outbox ensures the business record and intent to publish **commit together in the database**. The publisher can retry if Redis is temporarily unreachable. Still, `XADD` may succeed before the publisher crashes prior to marking the row published, causing the event to be re-published. Thus, event IDs and **consumer-side idempotency** remain essential.
 
-Outbox không biến Redis Streams và database thành một transaction phân tán; nó là thiết kế nhất quán giữa hai hệ thống thông qua trạng thái lưu bền và retry.
+Outbox does not merge Redis Streams and the database into a distributed transaction; it is a consistency pattern across two systems built on durable state and retries.
 
-## 14. Khi nào chọn Redis, khi nào chọn công cụ khác?
+## 14. When to Choose Redis, When to Choose Another Tool?
 
-Không có một công cụ luôn tốt nhất. Hãy xem **kiểu dữ liệu, vòng đời, tải, bảo đảm cần thiết và khả năng vận hành**.
+No single tool is always best. Consider **data type, lifecycle, load, required guarantees, and operability**.
 
-| Nhu cầu | Lựa chọn thường phù hợp | Vì sao / điều cần kiểm tra |
+| Need | Typically Suitable Choice | Why / What to Check |
 |---|---|---|
-| Đơn hàng, thanh toán, dữ liệu có quan hệ và quy tắc chặt chẽ | Database giao dịch như PostgreSQL | Cần giao dịch, ràng buộc, truy vấn, audit và khôi phục phù hợp |
-| Thông tin sản phẩm hay đọc, có nguồn gốc trong database | Redis cache | Đọc nhanh, có thể tái tạo; cần TTL và invalidation |
-| Bộ đếm, ranking thời gian thực, truy cập theo khóa/cấu trúc dữ liệu | Redis có thể làm database hoặc cache | Quyết định theo việc điểm/bộ đếm có nguồn gốc khác không và yêu cầu phục hồi |
-| Phiên người dùng có TTL | Redis làm kho trạng thái phiên | TTL và lookup nhanh; phải chấp nhận hoặc giảm thiểu hậu quả mất phiên |
-| Tín hiệu “hãy refresh màn hình” cho người đang online | Redis Pub/Sub | Phát trực tiếp; không cần replay khi offline |
-| Sự kiện phải được worker nhận, có ack/retry | Redis Streams hoặc broker chuyên dụng | Cần xử lý pending, retention, idempotency và phục hồi |
-| Work queue đơn giản, chấp nhận giao thức do ứng dụng quản lý | Redis Lists | Dễ xây dựng nhưng cần thiết kế ack/retry nếu không được mất việc |
-| Lưu lượng sự kiện rất lớn, replay dài hạn, nhiều consumer và retention phức tạp | Cân nhắc hệ thống log/broker chuyên dụng như Kafka | Đánh giá throughput, partition, retention, vận hành và semantics theo yêu cầu cụ thể |
-| Định tuyến thông điệp phức tạp, queue/ack theo giao thức broker chuyên biệt | Cân nhắc RabbitMQ hoặc công cụ phù hợp | Đánh giá routing, retry, dead-letter và tính năng broker cần thiết |
+| Orders, payments, relational data with strict rules | Transactional database like PostgreSQL | Needs transactions, constraints, queries, auditing, and proper recovery |
+| Frequently read product info originating in a database | Redis cache | Fast reads, regenerable; requires TTL and invalidation |
+| Counters, real-time rankings, key/data-structure access | Redis as database or cache | Decide based on whether scores/counters have another origin and recovery needs |
+| User sessions with TTL | Redis as session state store | TTL and fast lookup; must accept or mitigate session loss impact |
+| "Refresh screen" signal for online users | Redis Pub/Sub | Direct broadcast; no replay needed when offline |
+| Events workers must receive with ack/retry | Redis Streams or dedicated broker | Must handle pending entries, retention, idempotency, and recovery |
+| Simple work queue with app-managed protocol | Redis Lists | Easy to build, but needs ack/retry design if job loss is unacceptable |
+| Very high event volume, long-term replay, many consumers, complex retention | Consider dedicated log/broker systems like Kafka | Evaluate throughput, partitioning, retention, operations, and semantics for specific needs |
+| Complex message routing, broker-specific queue/ack protocols | Consider RabbitMQ or suitable tool | Evaluate routing, retries, dead-lettering, and required broker features |
 
-Lưu ý: “cân nhắc” không có nghĩa Redis không giải quyết được. Mỗi lựa chọn có trade-off; phải kiểm chứng với workload và failure mode thực tế.
+Note: "consider" does not mean Redis cannot solve it. Every option has trade-offs; validate against real workloads and failure modes.
 
-### Bộ câu hỏi ra quyết định
+### Decision-Making Checklist
 
-1. **Nếu xóa toàn bộ dữ liệu Redis, điều gì xảy ra?** Chỉ chậm đi → có thể là cache; mất trạng thái không thể tái tạo → database; mất thông điệp chờ xử lý → broker cần retention/bảo đảm giao nhận.
-2. **Ai tạo ra giá trị đúng?** Nếu database khác giữ bản gốc, Redis thường là cache hoặc projection; nếu Redis là nơi duy nhất ghi nhận giá trị, đó có thể là database.
-3. **Có người nhận bất đồng bộ không?** Nếu có producer/consumer và yêu cầu giao nhận, đang nói về message broker.
-4. **Thông điệp có được phép mất khi người nhận offline không?** Có thể mất → Pub/Sub có thể phù hợp; không thể bỏ lỡ → cần cơ chế lưu giữ, ack, retry và khôi phục.
-5. **Ứng dụng cần mức độ bảo đảm nào khi crash/failover?** Từ đó chọn persistence, replica, retention và cách phát hiện/khôi phục lỗi.
+1. **If all Redis data is wiped, what happens?** Only slower → likely a cache; unrecoverable state lost → database; pending messages lost → broker needing retention/delivery guarantees.
+2. **Who produces the authoritative value?** If another database holds the original, Redis is usually a cache or projection; if Redis is the sole place recording the value, it may be acting as a database.
+3. **Are there asynchronous receivers?** If there are producers/consumers with delivery requirements, you are dealing with a message broker.
+4. **Can messages be lost when receivers are offline?** Acceptable to lose → Pub/Sub may fit; cannot miss → need retention, ack, retry, and recovery mechanisms.
+5. **What level of guarantee does the app need during crashes/failover?** Choose persistence, replicas, retention, and failure detection/recovery accordingly.
 
-## 15. Thực hành: tự phân biệt ba vai trò
+## 15. Practice: Distinguishing the Three Roles Yourself
 
-Các ví dụ dưới đây dùng `redis-cli` trên môi trường thử nghiệm; tên khóa `lab:` tránh trùng với dữ liệu ứng dụng.
+The examples below use `redis-cli` in a test environment; the `lab:` prefix avoids colliding with application data.
 
-### Bài A — Cache có thể tái tạo
+### Exercise A — Regenerable Cache
 
 ~~~redis
-SET lab:cache:product:42 "{\"name\":\"Bút bi\"}" EX 60
+SET lab:cache:product:42 "{\"name\":\"Ballpoint Pen\"}" EX 60
 GET lab:cache:product:42
 TTL lab:cache:product:42
 DEL lab:cache:product:42
 GET lab:cache:product:42
 ~~~
 
-**Câu hỏi:** Sau `DEL`, sản phẩm thật có bị mất khỏi hệ thống không?
+**Question:** After `DEL`, is the real product lost from the system?
 
-**Gợi ý:** Nếu bản gốc nằm trong database khác thì không; request sau có thể tải lại sản phẩm và ghi cache. Nếu không có bản gốc thì giá trị đã mất và cách phân loại “cache” trước đó là sai.
+**Hint:** If the original resides in another database, no; the next request can reload the product and repopulate the cache. If there is no original source, the value has been lost and classifying it as a "cache" earlier was incorrect.
 
-### Bài B — Dữ liệu chính trong Redis
+### Exercise B — Primary Data in Redis
 
 ~~~redis
 HSET lab:profile:user:42 name "An" level "3"
@@ -446,11 +446,11 @@ HINCRBY lab:profile:user:42 level 1
 HGET lab:profile:user:42 level
 ~~~
 
-**Câu hỏi:** Nếu Redis là nơi duy nhất lưu `level`, vì sao chính sách eviction và backup quan trọng?
+**Question:** If Redis is the sole store for `level`, why do eviction policy and backups matter?
 
-**Đáp án:** Mất khóa là mất trạng thái gốc; không thể phục hồi bằng cache miss. Phải xác định độ bền, cách khôi phục và giới hạn tài nguyên.
+**Answer:** Losing the key loses the original state; it cannot be recovered via a cache miss. Durability, recovery methods, and resource limits must be defined.
 
-### Bài C — Pub/Sub bỏ lỡ khi offline
+### Exercise C — Pub/Sub Missing Messages While Offline
 
 Terminal A:
 
@@ -464,9 +464,9 @@ Terminal B:
 PUBLISH lab:news "update-1"
 ~~~
 
-Ngắt subscriber ở terminal A, publish `update-2` từ B, rồi subscribe lại. **Quan sát:** A không tự nhận lại `update-2` từ lịch sử Pub/Sub. Đây là khác biệt với cơ chế lưu giữ sự kiện.
+Disconnect the subscriber in terminal A, publish `update-2` from B, then re-subscribe. **Observation:** A does not automatically receive `update-2` from Pub/Sub history. This distinguishes it from event-retaining mechanisms.
 
-### Bài D — Stream giữ entry sau khi đọc
+### Exercise D — Stream Retaining Entries After Reading
 
 ~~~redis
 XADD lab:events * type "OrderCreated" orderId "1001"
@@ -474,7 +474,7 @@ XRANGE lab:events - +
 XRANGE lab:events - +
 ~~~
 
-Hai lần `XRANGE` đều có thể đọc cùng entry, vì đọc stream **không tự xóa entry**. Thử tạo một consumer group và quan sát ack:
+Both `XRANGE` calls read the same entry, because reading a stream **does not automatically delete entries**. Try creating a consumer group and observing ack:
 
 ~~~redis
 XGROUP CREATE lab:events lab-workers 0
@@ -482,36 +482,36 @@ XREADGROUP GROUP lab-workers worker-1 STREAMS lab:events >
 XPENDING lab:events lab-workers
 ~~~
 
-Lấy ID thực của entry từ `XREADGROUP`, sau đó:
+Take the actual entry ID from `XREADGROUP`, then run:
 
 ~~~redis
-XACK lab:events lab-workers <ID-thuc-te>
+XACK lab:events lab-workers <actual-ID>
 XPENDING lab:events lab-workers
 XRANGE lab:events - +
 ~~~
 
-Thay `<ID-thuc-te>` bằng ID Redis trả về trước khi chạy. Sau `XACK`, pending giảm nhưng entry vẫn còn khi gọi `XRANGE`. Cần retention/trim riêng để dọn stream.
+Replace `<actual-ID>` with the ID returned by Redis before running. After `XACK`, pending count decreases, yet the entry remains when calling `XRANGE`. Separate retention/trimming is needed to clean up the stream.
 
-## 16. Những nhầm lẫn thường gặp
+## 16. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| “Redis chạy trong RAM nên chỉ là cache.” | Redis là hệ thống dữ liệu, có persistence và cấu trúc dữ liệu phong phú; cũng có thể đóng vai trò database chính. |
-| “Dữ liệu có TTL chắc chắn là cache.” | TTL chỉ là chính sách hết hạn. Một phiên đăng nhập chỉ lưu trong Redis có thể là dữ liệu chính theo vòng đời phiên. |
-| “Dùng Redis cache thì không cần database gốc.” | Nếu không có nguồn khác để tái tạo dữ liệu, Redis đang nắm bản gốc và cần bảo đảm tương ứng. |
-| “Pub/Sub tương đương queue có replay.” | Pub/Sub không lưu lại thông điệp cho người không có mặt và không có ack/retry tích hợp. |
-| “Redis Streams bảo đảm exactly-once.” | Consumer group có ack/pending; nghiệp vụ phải thiết kế idempotency và phục hồi khi nhận trùng. |
-| “`XACK` xóa thông điệp khỏi Stream.” | `XACK` xác nhận xử lý trong consumer group, thường không xóa entry khỏi stream. |
-| “Có RDB/AOF thì Redis không thể mất ghi.” | Mức bền vững phụ thuộc cấu hình, crash window và failover; cần kiểm thử phục hồi. |
-| “Có một Redis Cluster nên mọi thao tác đa khóa đều nguyên tử.” | Multi-key operations có ràng buộc slot; không có transaction nguyên tử xuyên các shard tùy ý. |
-| “Ghi database và publish vào stream là một giao dịch.” | Hai thao tác tách biệt có khoảng trống lỗi; dùng outbox/retry/idempotency khi cần. |
+| "Redis runs in RAM so it is only a cache." | Redis is a data system with persistence and rich data structures; it can also serve as a primary database. |
+| "Data with a TTL is definitely a cache." | TTL is just an expiration policy. A login session stored only in Redis can be primary data over the session lifecycle. |
+| "Using Redis cache removes the need for an origin database." | If no other source can regenerate the data, Redis holds the origin and requires matching guarantees. |
+| "Pub/Sub is equivalent to a replayable queue." | Pub/Sub does not save messages for absent subscribers and has no built-in ack/retry. |
+| "Redis Streams guarantees exactly-once." | Consumer groups have ack/pending; business logic must design idempotency and recovery on duplicate delivery. |
+| "`XACK` deletes the message from the Stream." | `XACK` confirms processing within a consumer group and normally does not delete entries from the stream. |
+| "With RDB/AOF, Redis cannot lose writes." | Durability depends on configuration, crash windows, and failover; recovery must be tested. |
+| "With Redis Cluster, every multi-key operation is atomic." | Multi-key operations have slot constraints; there are no arbitrary atomic transactions spanning multiple shards. |
+| "Writing to the database and publishing to a stream are a single transaction." | Two separate operations leave a failure gap; use outbox/retry/idempotency when needed. |
 
-## 17. Tổng kết kiến thức cần nắm
+## 17. Summary of Core Knowledge
 
-Hãy đặt đúng câu hỏi khi thiết kế một khóa hoặc stream trong Redis:
+Ask the right questions when designing a Redis key or stream:
 
-- **Database:** “Đây có phải dữ liệu có thẩm quyền không, và mất nó thì khôi phục thế nào?”
-- **Cache:** “Dữ liệu gốc ở đâu, khi nào cache hết hạn và làm sao tránh dữ liệu cũ?”
-- **Message broker:** “Thông điệp gửi cho ai, người nhận offline thì sao, ack/retry/retention và idempotency hoạt động thế nào?”
+- **Database:** "Is this authoritative data, and how is it recovered if lost?"
+- **Cache:** "Where is the origin data, when does cache expire, and how do we prevent stale data?"
+- **Message broker:** "Who receives the message, what if receivers are offline, and how do ack/retry/retention and idempotency work?"
 
-Ba vai trò có thể cùng xuất hiện trong một kiến trúc Redis, nhưng không chia sẻ cùng một hợp đồng về độ bền, vòng đời và giao nhận. Phân biệt đúng chúng giúp thiết kế khóa và TTL phù hợp, chọn cấu trúc String/Hash/Set/Sorted Set/Streams có chủ đích, xác định nhu cầu persistence/replication/clustering, đồng thời xây dựng cache và đường xử lý sự kiện an toàn khi ứng dụng Java có nhiều instance hoạt động đồng thời.
+All three roles can coexist in a single Redis architecture, but they do not share the same contract for durability, lifecycle, and delivery. Distinguishing them properly helps design appropriate keys and TTLs, choose String/Hash/Set/Sorted Set/Streams intentionally, determine persistence/replication/clustering needs, and build safe caching and event-processing pipelines when Java applications run multiple concurrent instances.

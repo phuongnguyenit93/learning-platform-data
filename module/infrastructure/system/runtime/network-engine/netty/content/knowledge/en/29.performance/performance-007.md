@@ -1,45 +1,45 @@
-# SO_BACKLOG, bộ đệm socket và giới hạn hệ điều hành trong Netty
+# SO_BACKLOG, Socket Buffers, and OS Limits in Netty
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong dịch vụ TCP sử dụng Netty, một server có thể bị timeout kết nối dù pipeline vẫn xử lý tốt các client đang hoạt động. Nguyên nhân có thể ở hàng đợi TCP của kernel, tốc độ `accept()`, bộ đệm socket, giới hạn file descriptor (FD), bộ nhớ, hoặc cổng nguồn của phía client.
+In a TCP service built with Netty, a server can experience connection timeouts even while the pipeline handles active clients cleanly. The cause may lie in kernel TCP queues, `accept()` speed, socket buffers, file descriptor (FD) limits, memory, or client-side source ports.
 
-Bài thuộc chương **Hiệu năng** trong module `RUNTIME_NETWORK_ENGINE_NETTY`, tập trung vào:
+This lesson belongs to the **Performance** chapter in module `RUNTIME_NETWORK_ENGINE_NETTY`, focusing on:
 
-1. **`SO_BACKLOG`:** số kết nối đã hoàn tất bắt tay TCP nhưng đang chờ ứng dụng nhận bằng `accept()`.
-2. **`SO_RCVBUF` và `SO_SNDBUF`:** bộ đệm nhận/gửi của TCP do hệ điều hành quản lý.
-3. **Giới hạn hệ điều hành:** kernel listen queues, FD, TCP memory, ephemeral ports và giới hạn process/container.
-4. **Mối liên hệ với Netty:** parent/child channel, `EventLoop`, `ByteBuf`, write buffer watermark và backpressure.
+1. **`SO_BACKLOG`:** connections that have completed the TCP handshake and are waiting for the application to retrieve them via `accept()`.
+2. **`SO_RCVBUF` and `SO_SNDBUF`:** TCP receive/send buffers managed by the operating system.
+3. **Operating system limits:** kernel listen queues, FDs, TCP memory, ephemeral ports, and process/container limits.
+4. **Connection to Netty:** parent/child channels, `EventLoop`, `ByteBuf`, write buffer watermarks, and backpressure.
 
-Mục tiêu cuối cùng là biết **đo đúng tầng, chỉnh đúng tùy chọn và kiểm chứng tác động**. Backlog không phải giới hạn số client đang mở; socket buffer không đồng nghĩa với bộ đệm `ByteBuf` của Netty.
+The ultimate goal is knowing how to **measure the right layer, tune the right option, and verify the impact**. Backlog is not a cap on open clients; socket buffers are not Netty `ByteBuf` buffers.
 
-## 2. SO_BACKLOG và hàng đợi kết nối của kernel
+## 2. SO_BACKLOG and Kernel Connection Queues
 
-### 2.1. Hai hàng đợi trên đường thiết lập TCP
+### 2.1. Two Queues on the TCP Establishment Path
 
 ```mermaid
 flowchart LR
-    C[Client connect] --> S[SYN đến TCP stack]
-    S --> H[SYN queue: handshake chưa xong]
-    H --> Q[Accept queue: TCP đã established]
-    Q --> A[Boss EventLoop gọi accept]
+    C[Client connect] --> S[SYN arrives at TCP stack]
+    S --> H[SYN queue: handshake incomplete]
+    H --> Q[Accept queue: TCP established]
+    Q --> A[Boss EventLoop calls accept]
     A --> N[Child SocketChannel]
-    N --> P[Worker EventLoop và pipeline]
+    N --> P[Worker EventLoop and pipeline]
 ```
 
-Trên Linux hiện đại, tham số `backlog` của `listen()` kiểm soát hàng đợi những socket **đã hoàn tất TCP handshake nhưng chưa được `accept()`**. Yêu cầu bắt tay chưa hoàn tất được xử lý qua cơ chế SYN queue riêng.
+On modern Linux, the `backlog` argument to `listen()` controls the queue of sockets that **have completed the TCP handshake and await `accept()`**. Incomplete handshakes are handled through a separate SYN queue mechanism.
 
-| Thành phần | Chứa gì? | Thông số liên quan (Linux) | Dấu hiệu nghẽn |
+| Component | What It Holds | Related Parameters (Linux) | Congestion Signals |
 |---|---|---|---|
-| SYN queue | Yêu cầu TCP chưa hoàn thành handshake | `net.ipv4.tcp_max_syn_backlog`; SYN cookies | Retransmission, SYN drops/cookies tùy trạng thái |
-| Accept queue | TCP đã established, chờ ứng dụng accept | `listen(backlog)` và `net.core.somaxconn` | Queue gần đầy, overflow/drop, client timeout |
-| Child channel | Socket đã được Netty accept và xử lý | FD, CPU, memory, giới hạn ứng dụng | Chậm đọc/ghi, backpressure, hết tài nguyên |
+| SYN queue | Incomplete TCP handshake requests | `net.ipv4.tcp_max_syn_backlog`; SYN cookies | Retransmissions, SYN drops/cookies depending on state |
+| Accept queue | Established TCP connections awaiting app `accept` | `listen(backlog)` and `net.core.somaxconn` | Queue near full, overflows/drops, client timeouts |
+| Child channel | Socket already accepted and handled by Netty | FD, CPU, memory, application limits | Slow reads/writes, backpressure, resource exhaustion |
 
-Một server có backlog 512 **vẫn có thể giữ 50.000 kết nối đã accept** nếu có đủ tài nguyên. Ngược lại, backlog lớn không bảo đảm accept nhanh nếu boss `EventLoop` bị chặn.
+A server with backlog 512 **can still hold 50,000 accepted connections** if it has sufficient resources. Conversely, a large backlog does not guarantee fast accepts if the boss `EventLoop` is blocked.
 
-### 2.2. Đặt SO_BACKLOG đúng vị trí trong Netty
+### 2.2. Placing SO_BACKLOG Correctly in Netty
 
-Với `ServerBootstrap` trong Netty 4.x, backlog là tùy chọn của **parent listening channel**:
+With `ServerBootstrap` in Netty 4.x, backlog is an option on the **parent listening channel**:
 
 ```java
 ServerBootstrap server = new ServerBootstrap()
@@ -51,58 +51,58 @@ ServerBootstrap server = new ServerBootstrap()
 ChannelFuture bound = server.bind(8080).sync();
 ```
 
-Đoạn trích giả định `bossGroup`, `workerGroup` và `childInitializer` đã được tạo trong ứng dụng.
+This snippet assumes `bossGroup`, `workerGroup`, and `childInitializer` have already been created in the application.
 
-- `option(ChannelOption.SO_BACKLOG, ...)`: áp dụng cho socket lắng nghe khi `bind/listen`.
-- `childHandler(...)`: cấu hình pipeline của từng socket client được chấp nhận.
-- `childOption(...)`: dành cho các socket con; **không dùng `childOption(SO_BACKLOG)`** vì child không sở hữu accept queue.
-- Khi `bind()` hoàn tất thành công, server mới ở trạng thái lắng nghe. Giá trị backlog yêu cầu còn chịu ràng buộc của OS.
+- `option(ChannelOption.SO_BACKLOG, ...)`: applies to the listening socket during `bind/listen`.
+- `childHandler(...)`: configures the pipeline for each accepted client socket.
+- `childOption(...)`: targets child sockets; **do not use `childOption(SO_BACKLOG)`** because child sockets do not own an accept queue.
+- Only after `bind()` succeeds is the server in the listening state. The requested backlog value remains constrained by the OS.
 
-Trên Linux, kernel giới hạn backlog yêu cầu bằng `net.core.somaxconn`. Mô hình hữu ích để đọc cấu hình:
+On Linux, the kernel caps the requested backlog with `net.core.somaxconn`. A useful mental model for reading configuration:
 
 ```text
-backlog_hieu_luc ~ min(SO_BACKLOG_yeu_cau, somaxconn)
+effective_backlog ~ min(requested_SO_BACKLOG, somaxconn)
 ```
 
-Đây là ước lượng giới hạn, không phải phép đo chính xác từng slot hay hành vi tại từng phiên bản kernel. Ví dụ, `SO_BACKLOG=2048` với `somaxconn=256` sẽ không tạo hàng đợi accept 2048 slot chỉ vì Netty yêu cầu 2048.
+This is a bound estimate, not an exact per-slot measurement or guarantee of behavior across every kernel version. For example, `SO_BACKLOG=2048` with `somaxconn=256` will not create a 2048-slot accept queue just because Netty asked for 2048.
 
-### 2.3. Backlog có ích trong hoàn cảnh nào?
+### 2.3. When Does Backlog Help?
 
-Backlog cho phép kernel giữ một lượng kết nối đã hoàn tất handshake trong **đợt tăng đột biến** để Netty accept dần. Nếu có 2.000 kết nối mới/giây trong 0,25 giây mà boss tạm thời không accept kịp, có thể có khoảng 500 kết nối cần xếp hàng. Ước tính này chỉ giúp xác định mức thử nghiệm ban đầu: tốc độ accept, diễn tiến handshake và profile lưu lượng thực tế mới quyết định mức cần thiết.
+Backlog lets the kernel hold connections that finished handshaking during a **sudden burst** so Netty can `accept` them smoothly. If 2,000 new connections/second arrive for 0.25 seconds while the boss briefly falls behind, roughly 500 connections may need to queue. This estimate only gives an experimental starting point: accept rate, handshake dynamics, and actual traffic profiles determine real needs.
 
-Nếu tốc độ kết nối đến **liên tục cao hơn** tốc độ accept, backlog càng lớn chỉ càng kéo dài thời gian trước khi hàng đợi đầy. Lúc này cần xử lý nguyên nhân: boss `EventLoop` bị chặn, CPU throttling, FD đã cạn, chi phí tạo channel quá lớn hoặc phần mềm/bộ phận mạng ở phía trước.
+If the incoming connection rate **sustains higher than** the accept rate, a larger backlog only delays when the queue fills up. At that point, address the root cause: a blocked boss `EventLoop`, CPU throttling, FD exhaustion, heavy channel initialization cost, or upstream network/proxy components.
 
-**Không nhầm** `net.core.netdev_max_backlog` (một hàng đợi nhận gói mạng ở tầng khác) với tham số `listen(backlog)`; chúng không thể thay thế nhau.
+**Do not confuse** `net.core.netdev_max_backlog` (a packet receive queue at a different layer) with the `listen(backlog)` parameter; they do not substitute for each other.
 
-## 3. SO_RCVBUF, SO_SNDBUF và dữ liệu trong pipeline
+## 3. SO_RCVBUF, SO_SNDBUF, and Pipeline Data
 
-### 3.1. Các vùng đệm khác nhau
+### 3.1. Different Buffering Regions
 
 ```mermaid
 flowchart LR
-    NIC1[Card mạng vào] --> R[Kernel TCP receive buffer]
+    NIC1[Inbound NIC] --> R[Kernel TCP receive buffer]
     R --> B[Netty ByteBuf]
     B --> H[Inbound/Business handlers]
     H --> W[Netty pending outbound writes]
     W --> S[Kernel TCP send buffer]
-    S --> NIC2[Card mạng ra]
+    S --> NIC2[Outbound NIC]
 ```
 
-| Tham số | Lớp quản lý | Vai trò |
+| Parameter | Managing Layer | Role |
 |---|---|---|
-| `SO_RCVBUF` | Kernel TCP, mỗi socket | Bộ đệm dữ liệu TCP nhận từ mạng, liên quan receive window |
-| `SO_SNDBUF` | Kernel TCP, mỗi socket | Bộ đệm dữ liệu TCP gửi đi và chờ xử lý truyền tin cậy |
-| `RCVBUF_ALLOCATOR` | Netty | Chiến lược chọn kích thước `ByteBuf` cho các lần đọc |
-| `ByteBufAllocator` | Netty | Cấp phát/tái sử dụng heap và direct `ByteBuf` |
-| `WRITE_BUFFER_WATER_MARK` | Netty | Ngưỡng xác định `Channel.isWritable()` từ pending outbound data |
-| `AUTO_READ` | Netty | Bật/tắt việc tự động yêu cầu đọc từ channel |
-| `TCP_NODELAY` | TCP | Kiểm soát Nagle, không phải dung lượng buffer |
+| `SO_RCVBUF` | Kernel TCP, per socket | Buffer for TCP data received from the network, tied to receive window |
+| `SO_SNDBUF` | Kernel TCP, per socket | Buffer for TCP data sent and awaiting reliable transmission |
+| `RCVBUF_ALLOCATOR` | Netty | Strategy choosing `ByteBuf` size for read attempts |
+| `ByteBufAllocator` | Netty | Allocates/reuses heap and direct `ByteBuf`s |
+| `WRITE_BUFFER_WATER_MARK` | Netty | Thresholds determining `Channel.isWritable()` from pending outbound data |
+| `AUTO_READ` | Netty | Enables/disables automatic read requests from the channel |
+| `TCP_NODELAY` | TCP | Controls Nagle, not buffer capacity |
 
-Dữ liệu có thể đồng thời tồn tại ở kernel và Netty. Tăng `SO_RCVBUF` không tự động tăng kích thước `ByteBuf`; tăng `WRITE_BUFFER_WATER_MARK` không thay đổi `SO_SNDBUF`.
+Data can exist simultaneously in the kernel and in Netty. Raising `SO_RCVBUF` does not automatically increase `ByteBuf` sizes; raising `WRITE_BUFFER_WATER_MARK` does not alter `SO_SNDBUF`.
 
-### 3.2. Cấu hình buffer theo đúng loại channel
+### 3.2. Configuring Buffers for the Right Channel Type
 
-Server dùng `childOption` cho từng accepted connection:
+Servers use `childOption` for each accepted connection:
 
 ```java
 server.childOption(ChannelOption.SO_RCVBUF, 256 * 1024)
@@ -110,7 +110,7 @@ server.childOption(ChannelOption.SO_RCVBUF, 256 * 1024)
       .childOption(ChannelOption.TCP_NODELAY, true);
 ```
 
-Netty client dùng `option` của `Bootstrap`:
+Netty clients use `Bootstrap.option`:
 
 ```java
 Bootstrap client = new Bootstrap()
@@ -121,39 +121,39 @@ Bootstrap client = new Bootstrap()
     .handler(clientInitializer);
 ```
 
-**256 KiB chỉ là ví dụ API**, không phải giá trị mặc định khuyến nghị. Linux có thể nhân đôi số buffer ứng dụng yêu cầu thông qua `setsockopt(SO_RCVBUF/SO_SNDBUF)` để dự phòng overhead và áp dụng các giới hạn kernel, vì thế số đọc lại bằng `getsockopt` có thể khác số truyền trong Netty. Không suy rộng hành vi Linux cho mọi hệ điều hành.
+**256 KiB is only an API example**, not a recommended default. Linux may double the buffer size requested by applications via `setsockopt(SO_RCVBUF/SO_SNDBUF)` to account for overhead and apply kernel limits, so values read back via `getsockopt` can differ from those passed to Netty. Do not generalize Linux behavior to all operating systems.
 
-### 3.3. Autotuning và Bandwidth-Delay Product
+### 3.3. Autotuning and Bandwidth-Delay Product
 
-TCP muốn tận dụng đường truyền có RTT lớn cần đủ không gian chứa dữ liệu đang lưu chuyển. Có thể ước lượng sơ bộ bằng **Bandwidth-Delay Product (BDP)**:
-
-```text
-BDP (byte) = bandwidth (bit/giay) / 8 * RTT (giay)
-
-Vi du: 200 Mbit/s * 0,04 giay / 8
-       = 1.000.000 byte ~ 0,95 MiB
-```
-
-BDP không phải lệnh bắt buộc đặt `SO_RCVBUF` bằng 1 MB: TCP window scaling, tự điều chỉnh buffer, congestion control, mất gói và chiều truyền đều tác động đến thông lượng.
-
-Các tham số Linux liên quan: `net.ipv4.tcp_rmem`, `net.ipv4.tcp_wmem`, `net.ipv4.tcp_moderate_rcvbuf`, `net.core.rmem_max`, `net.core.wmem_max` và `net.ipv4.tcp_window_scaling`. Ba giá trị min/default/max trong `tcp_rmem`, `tcp_wmem` phục vụ hành vi buffer TCP; `rmem_max/wmem_max` có vai trò giới hạn các yêu cầu đặt buffer từ ứng dụng. Không coi chúng là một loại trần duy nhất.
-
-Đặc biệt, đặt `SO_RCVBUF` thủ công trên Linux có thể vô hiệu hóa receive autotuning cho socket đó. Hãy thử với workload và RTT thực, không tùy tiện khóa bộ đệm khi OS đang tự điều chỉnh tốt.
-
-### 3.4. Chi phí bộ nhớ nhân theo số socket
-
-Giả sử có 20.000 kết nối và mỗi socket có thể sử dụng 256 KiB receive buffer cộng 256 KiB send buffer:
+TCP needs enough buffer space for in-flight data to utilize high-RTT links. You can roughly estimate this using the **Bandwidth-Delay Product (BDP)**:
 
 ```text
-20.000 * (256 KiB + 256 KiB)
-= 10.240.000 KiB ~ 9,77 GiB
+BDP (bytes) = bandwidth (bits/sec) / 8 * RTT (sec)
+
+Example: 200 Mbit/s * 0.04 sec / 8
+       = 1,000,000 bytes ~ 0.95 MiB
 ```
 
-Đây là **ước lượng dung lượng nếu tất cả socket đều dùng đủ mức giả định**, không phải lượng RAM kernel luôn cấp phát ngay từ lúc kết nối. Còn phải cộng metadata TCP, bộ nhớ direct của Netty, heap, TLS, write queues và dữ liệu nghiệp vụ. Một cấu hình tốt ở 100 kết nối có thể gây áp lực RAM lớn ở 100.000 kết nối.
+BDP is not a mandate to force `SO_RCVBUF` to 1 MB: TCP window scaling, buffer autotuning, congestion control, packet loss, and traffic direction all affect throughput.
 
-## 4. Backpressure khác socket send buffer
+Related Linux sysctls: `net.ipv4.tcp_rmem`, `net.ipv4.tcp_wmem`, `net.ipv4.tcp_moderate_rcvbuf`, `net.core.rmem_max`, `net.core.wmem_max`, and `net.ipv4.tcp_window_scaling`. The min/default/max triplets in `tcp_rmem` and `tcp_wmem` govern TCP buffer behavior; `rmem_max/wmem_max` cap application-requested buffer sizes. Do not treat them as a single identical ceiling.
 
-Gọi `Channel.writeAndFlush()` không có nghĩa dữ liệu đã tới client. Khi đối tác đọc chậm, bytes có thể tích lũy ở hàng đợi ghi của Netty rồi chờ kernel TCP. `Channel.isWritable()` và `WriteBufferWaterMark` giúp ứng dụng nhận diện khi **pending writes phía Netty** vượt high watermark hoặc giảm xuống dưới low watermark.
+In particular, manually setting `SO_RCVBUF` on Linux can disable receive autotuning for that socket. Test under real workloads and RTT rather than pinning buffers when the OS autotunes well.
+
+### 3.4. Memory Cost Multiplied by Socket Count
+
+Suppose there are 20,000 connections and each socket uses 256 KiB receive buffer plus 256 KiB send buffer:
+
+```text
+20,000 * (256 KiB + 256 KiB)
+= 10,240,000 KiB ~ 9.77 GiB
+```
+
+This is an **estimate if all sockets actually consume the full assumed allocation**, not RAM the kernel always commits immediately upon connect. You must also add TCP metadata, Netty direct memory, heap, TLS, write queues, and business data. A setting that works fine at 100 connections can cause severe RAM pressure at 100,000 connections.
+
+## 4. Backpressure Differs from Socket Send Buffers
+
+Calling `Channel.writeAndFlush()` does not mean data has reached the client. When a peer reads slowly, bytes can accumulate in Netty's write queue and then wait in kernel TCP. `Channel.isWritable()` and `WriteBufferWaterMark` help applications detect when **Netty-side pending writes** cross the high watermark or drop below the low watermark.
 
 ```java
 server.childOption(
@@ -162,14 +162,14 @@ server.childOption(
 );
 ```
 
-Một handler echo đơn giản có thể tạm ngừng đọc tự động khi outbound không còn writable:
+A simple echo handler can pause automatic reading when outbound becomes unwritable:
 
 ```java
 new SimpleChannelInboundHandler<ByteBuf>() {
     @Override
     protected void channelRead0(ChannelHandlerContext ctx, ByteBuf msg) {
-        // SimpleChannelInboundHandler tự release msg sau callback.
-        // retainedDuplicate giữ tham chiếu hợp lệ cho write bất đồng bộ.
+        // SimpleChannelInboundHandler auto-releases msg after callback.
+        // retainedDuplicate keeps a valid reference for the async write.
         ctx.writeAndFlush(msg.retainedDuplicate());
     }
 
@@ -186,11 +186,11 @@ new SimpleChannelInboundHandler<ByteBuf>() {
 }
 ```
 
-Đây là ví dụ **backpressure tối giản**, không thay thế quản lý queue nghiệp vụ. `AUTO_READ=false` không xóa dữ liệu đã nhận hay các message còn đang xử lý; thực tế cần thiết kế đóng/mở đọc theo workload và bảo đảm `EventLoop` không bị chặn. Tăng `WRITE_BUFFER_WATER_MARK` đơn thuần có thể làm tăng memory pressure, chứ không tạo thêm băng thông TCP.
+This is a **minimal backpressure example**, not a replacement for business queue management. `AUTO_READ=false` does not discard data already read or messages still processing; real systems must design read pause/resume around the workload and ensure the `EventLoop` is never blocked. Merely raising `WRITE_BUFFER_WATER_MARK` can increase memory pressure without creating any extra TCP bandwidth.
 
-## 5. Ví dụ Netty 4.x: server có backlog và watermark
+## 5. Netty 4.x Example: Server with Backlog and Watermarks
 
-Ví dụ này minh họa cấu hình cùng vòng đời server TCP, không đại diện cho cấu hình tối ưu của mọi hệ thống. Giả sử ứng dụng đã khai báo dependency Netty 4.x và muốn xây dựng echo server đơn giản ở cổng 8080.
+This example illustrates TCP server lifecycle and configuration, not an optimal setup for every system. Assume the application declares Netty 4.x dependencies and wants a simple echo server on port 8080.
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -219,7 +219,7 @@ public final class SocketTuningServer {
                 .option(ChannelOption.SO_BACKLOG, 1024)
                 .childOption(ChannelOption.TCP_NODELAY, true)
                 .childOption(ChannelOption.SO_KEEPALIVE, true)
-                // Giá trị RCVBUF/SNDBUF là ví dụ: cần đo trước khi ép.
+                // RCVBUF/SNDBUF values are examples: measure before pinning.
                 .childOption(ChannelOption.SO_RCVBUF, 256 * 1024)
                 .childOption(ChannelOption.SO_SNDBUF, 256 * 1024)
                 .childOption(
@@ -249,7 +249,7 @@ public final class SocketTuningServer {
                                 public void exceptionCaught(
                                         ChannelHandlerContext ctx,
                                         Throwable cause) {
-                                    // Production cần metric/log phù hợp.
+                                    // Production needs proper metrics/logging.
                                     ctx.close();
                                 }
                             });
@@ -267,31 +267,31 @@ public final class SocketTuningServer {
 }
 ```
 
-Trong ví dụ:
+In the example:
 
-- `SO_BACKLOG` là tùy chọn parent listening socket; buffer TCP và watermark áp dụng **riêng cho child channels**.
-- `NioEventLoopGroup(1)` dành một event loop cho boss; worker group xử lý child channels. Không đưa tác vụ blocking vào `EventLoop`.
-- `SO_KEEPALIVE` bật TCP keepalive theo chính sách hệ điều hành, **không thay thế** heartbeat hoặc `IdleStateHandler` cho timeout ứng dụng.
-- `SimpleChannelInboundHandler` tự release `ByteBuf` đầu vào; `retainedDuplicate()` giữ reference hợp lệ cho thao tác gửi bất đồng bộ. Nếu ứng dụng đưa message vào queue riêng, phải giải phóng reference khi gửi xong/hủy.
-- `channelWritabilityChanged` phản ánh cơ chế watermark của Netty; ứng dụng thật phải quản lý producer, queue và việc phục hồi đọc sau thay đổi trạng thái.
-- Khi handler xử lý nghiệp vụ tốn thời gian, chuyển công việc blocking sang executor phù hợp thay vì làm nghẽn `EventLoop`.
+- `SO_BACKLOG` is an option on the parent listening socket; TCP buffers and watermarks apply **specifically to child channels**.
+- `NioEventLoopGroup(1)` dedicates one event loop to the boss; the worker group serves child channels. Do not put blocking tasks on the `EventLoop`.
+- `SO_KEEPALIVE` enables OS-policy TCP keepalive and **does not replace** heartbeats or `IdleStateHandler` for application timeouts.
+- `SimpleChannelInboundHandler` auto-releases the incoming `ByteBuf`; `retainedDuplicate()` keeps a valid reference for the async send. If the application stores messages in its own queue, it must release references upon send completion or cancellation.
+- `channelWritabilityChanged` reflects Netty's watermark mechanism; real applications must manage producers, queues, and read resumption after state transitions.
+- When handlers perform time-consuming business logic, offload blocking work to an appropriate executor rather than stalling the `EventLoop`.
 
-## 6. Giới hạn của hệ điều hành và tiến trình
+## 6. Operating System and Process Limits
 
-### 6.1. File descriptor (FD)
+### 6.1. File Descriptors (FD)
 
-Trên Linux, mỗi TCP socket đang mở thường cần một file descriptor. Process cũng dùng FD cho log, pipe, epoll và tài nguyên khác. Khi chạm giới hạn FD, `accept()` có thể thất bại với `EMFILE` hoặc lỗi tài nguyên liên quan, dù backlog đã cấu hình lớn.
+On Linux, each open TCP socket typically requires a file descriptor. Processes also use FDs for logs, pipes, epoll, and other resources. When hitting the FD limit, `accept()` can fail with `EMFILE` or related resource errors even with a large configured backlog.
 
-| Tên | Phạm vi | Ý nghĩa |
+| Name | Scope | Meaning |
 |---|---|---|
-| `RLIMIT_NOFILE` soft/hard | Process | Giới hạn số FD của tiến trình |
-| `ulimit -n` | Shell hiện tại và process kế thừa | Không chắc bằng giới hạn service đang chạy |
-| `LimitNOFILE` | systemd service | Giới hạn FD mà systemd cấp cho service |
-| `fs.file-max` | Hệ thống Linux | Trần tài nguyên file handle của toàn hệ thống |
-| `fs.nr_open` | Linux | Trần có thể thiết lập cho `RLIMIT_NOFILE` |
-| Memory limit cgroup/container | Process/cgroup | Rủi ro OOM khi socket memory và direct memory tăng |
+| `RLIMIT_NOFILE` soft/hard | Process | Process-level FD count limit |
+| `ulimit -n` | Current shell and inherited processes | Not necessarily equal to the running service's limit |
+| `LimitNOFILE` | systemd service | FD limit granted to the service by systemd |
+| `fs.file-max` | Linux system-wide | System-wide kernel file handle ceiling |
+| `fs.nr_open` | Linux | Ceiling that can be set for `RLIMIT_NOFILE` |
+| Container/cgroup memory limit | Process/cgroup | OOM risk when socket memory and direct memory grow |
 
-Kiểm tra **process thực tế**, không chỉ terminal SSH (thay PID và tên service theo môi trường):
+Inspect the **actual process**, not just an SSH terminal (substitute PID and service name for your environment):
 
 ```bash
 ulimit -n
@@ -301,11 +301,11 @@ systemctl show my-netty.service -p LimitNOFILE
 sysctl fs.file-max fs.nr_open
 ```
 
-Nếu log báo `Too many open files`, đo FD usage, kiểm tra vòng đời kết nối và khả năng rò tài nguyên. Sau đó mới nâng giới hạn phù hợp với RAM, CPU và lượng socket mong muốn. Tăng limit không sửa được kết nối không được đóng đúng cách.
+If logs report `Too many open files`, measure FD usage and check connection lifecycles and potential resource leaks. Only then raise limits appropriately for available RAM, CPU, and expected sockets. Raising limits will not fix connections that are never closed properly.
 
-### 6.2. Giới hạn các hàng đợi TCP ở Linux
+### 6.2. Linux TCP Queue Limits
 
-Tham số cần đối chiếu:
+Parameters to cross-check:
 
 ```bash
 sysctl net.core.somaxconn
@@ -313,35 +313,35 @@ sysctl net.ipv4.tcp_max_syn_backlog
 sysctl net.ipv4.tcp_syncookies
 ```
 
-- `somaxconn` giới hạn backlog listening socket.
-- `tcp_max_syn_backlog` ảnh hưởng quy mô yêu cầu TCP chưa hoàn tất handshake mà kernel ghi nhớ.
-- `tcp_syncookies` bảo vệ trước áp lực SYN queue; không thay thế năng lực phục vụ hoặc xử lý lưu lượng bất thường.
+- `somaxconn` caps listening socket backlog.
+- `tcp_max_syn_backlog` influences the capacity of incomplete TCP handshake requests remembered by the kernel.
+- `tcp_syncookies` defends against SYN queue pressure; it does not replace service capacity or handle abnormal traffic on its own.
 
-Với socket `LISTEN` trên Linux, `ss -lnt` thường thể hiện `Recv-Q` là số kết nối established đang chờ accept; `Send-Q` là giới hạn backlog accept được kernel phản ánh:
+For a `LISTEN` socket on Linux, `ss -lnt` generally shows `Recv-Q` as established connections awaiting `accept`, and `Send-Q` as the effective accept backlog limit reflected by the kernel:
 
 ```bash
 ss -lnt '( sport = :8080 )'
 ```
 
-Ví dụ đầu ra **giả định**:
+Example **hypothetical** output:
 
 ```text
 State  Recv-Q  Send-Q  Local Address:Port
 LISTEN 390     512     0.0.0.0:8080
 ```
 
-Nếu `Recv-Q` liên tục sát `Send-Q` và client connect chậm, kiểm tra tốc độ accept, boss `EventLoop`, FD và kernel counters. Snapshot bình thường không loại trừ hàng đợi đã đầy trong burst ngắn giữa hai lần đọc.
+If `Recv-Q` persistently hovers near `Send-Q` and client connects are slow, check accept rate, boss `EventLoop`, FDs, and kernel counters. A normal snapshot does not rule out brief queue saturation during bursts between samples.
 
 ```bash
 nstat -az | grep -E 'ListenOverflows|ListenDrops|SyncookiesSent'
 ss -s
 ```
 
-`nstat` thường thuộc bộ iproute2. Xem **mức tăng counter trong cùng khoảng đo**, không chỉ tổng tích lũy. Tên và cách diễn giải bộ đếm phụ thuộc kernel; đối chiếu với lỗi từ client hoặc load balancer.
+`nstat` is typically part of iproute2. Look at **counter deltas over the measurement interval**, not just cumulative totals. Counter names and interpretation depend on the kernel; correlate with client or load balancer errors.
 
-### 6.3. Bộ đệm TCP và giới hạn kernel
+### 6.3. TCP Buffers and Kernel Limits
 
-Các thông số Linux nên đọc trước khi can thiệp:
+Linux parameters to inspect before intervening:
 
 ```bash
 sysctl net.ipv4.tcp_rmem
@@ -352,11 +352,11 @@ sysctl net.core.wmem_max
 sysctl net.ipv4.tcp_window_scaling
 ```
 
-Giá trị buffer thực tế phụ thuộc autotuning, `setsockopt` của ứng dụng và trạng thái TCP. Có thể dùng `ss -ti` để xem thông tin TCP chi tiết khi kernel hỗ trợ. Đối với thông lượng cao/RTT lớn, so sánh throughput và memory giữa mặc định và giá trị thử nghiệm; không gán mọi hiện tượng chậm cho buffer nhỏ.
+Actual buffer sizes depend on autotuning, application `setsockopt` calls, and TCP state. You can use `ss -ti` to view detailed TCP info when supported by the kernel. For high throughput / high RTT, compare throughput and memory between defaults and test values; do not blame every slowdown on small buffers.
 
-### 6.4. Ephemeral ports và kết nối outbound
+### 6.4. Ephemeral Ports and Outbound Connections
 
-Netty client tạo nhiều kết nối đến cùng backend có thể hết tài nguyên ở **máy phát kết nối**: FD, source ports tạm, bộ nhớ hoặc NAT mapping. Linux cung cấp:
+A Netty client opening many connections to the same backend can exhaust resources on the **connecting host**: FDs, ephemeral source ports, memory, or NAT mappings. Linux exposes:
 
 ```bash
 sysctl net.ipv4.ip_local_port_range
@@ -364,112 +364,108 @@ ss -tan state established
 ss -tan state time-wait
 ```
 
-Giới hạn nguồn cổng còn phụ thuộc bộ bốn địa chỉ IP/port nguồn và đích, giao thức và quy tắc sử dụng cổng. `TIME_WAIT` có thể còn tồn tại sau khi ứng dụng đã đóng socket; lượng `TIME_WAIT` cao không tương đương số FD Java đang giữ.
+Source port capacity also depends on the 4-tuple of source/destination IP and port, protocol, and port allocation rules. `TIME_WAIT` entries can persist after the application closes sockets; high `TIME_WAIT` counts do not equal open Java FDs.
 
-Nếu lỗi xuất hiện khi retry/reconnect liên tục, ưu tiên thiết kế pooling, kết nối dài hợp lý, exponential backoff và giới hạn concurrent connects. Kiểm tra cả client, NAT và load balancer trước khi kết luận backend không chịu tải được.
+If errors occur under rapid reconnect/retry loops, prioritize connection pooling, reasonable persistent connections, exponential backoff, and concurrent connect limits. Inspect client, NAT, and load balancer before concluding the backend cannot handle load.
 
-### 6.5. CPU, memory, kernel và container
+### 6.5. CPU, Memory, Kernel, and Containers
 
-FD và backlog đủ vẫn có thể đi kèm hiệu năng thấp nếu boss/worker `EventLoop` bận tác vụ blocking, CPU bị throttle, GC pause kéo dài hoặc network packet drop tăng. Tổng bộ nhớ có thể gồm kernel socket buffers, direct `ByteBuf`, heap, TLS và outbound queues.
+Sufficient FDs and backlog can still accompany poor performance if boss/worker `EventLoop`s are busy with blocking work, CPU is throttled, GC pauses are long, or network packet drops rise. Total memory can include kernel socket buffers, direct `ByteBuf`s, heap, TLS, and outbound queues.
 
-Với môi trường container, giá trị process limit, cgroup và network namespace có thể khác kỳ vọng về host. Cần kiểm tra **giới hạn thực tế của process chạy Netty**, không chỉ file cấu hình mong muốn.
+In container environments, process limits, cgroups, and network namespaces may differ from host assumptions. Verify the **actual limits of the process running Netty**, not just intended config files.
 
-## 7. Chẩn đoán theo triệu chứng
+## 7. Symptom-Based Diagnostics
 
-| Hiện tượng | Giả thuyết cần kiểm tra | Dữ liệu xác minh |
+| Symptom | Hypothesis to Test | Verification Data |
 |---|---|---|
-| Client timeout khi burst connect, request trên kết nối cũ vẫn chạy | Accept queue nhỏ hoặc tốc độ accept giảm | `ss -lnt`, `ListenOverflows`, `ListenDrops`, accepted/s, boss latency |
-| `accept()` lỗi `EMFILE` | FD process cạn | `/proc/PID/limits`, FD usage, vòng đời channel |
-| Throughput thấp với RTT lớn nhưng CPU thấp | TCP window/buffer giới hạn | BDP, `ss -ti`, autotuning, packet loss, RTT |
-| `isWritable()` thường false, direct memory tăng | Pending outbound bytes quá nhiều | Watermark, producer rate, queue, ByteBuf leak |
-| Accepted/s giảm, boss CPU bão hòa | EventLoop bị chặn/nặng | CPU profile, blocking handlers, task queue |
-| Outbound connect lỗi khi reconnect liên tục | Thiếu FD/source ports, NAT/backend lỗi | Connect exceptions, ephemeral ports, `TIME_WAIT` |
-| TCP connect thành công nhưng request thất bại | Lỗi TLS hoặc pipeline ứng dụng | Handshake metrics, handler latency, logs/traces |
+| Client timeouts during connect bursts while existing connections work fine | Small accept queue or slow accept rate | `ss -lnt`, `ListenOverflows`, `ListenDrops`, accepted/s, boss latency |
+| `accept()` fails with `EMFILE` | Process FD exhaustion | `/proc/PID/limits`, FD usage, channel lifecycle |
+| Low throughput on high-RTT link despite low CPU | TCP window/buffer constraint | BDP, `ss -ti`, autotuning, packet loss, RTT |
+| `isWritable()` often false, direct memory growing | Too many pending outbound bytes | Watermarks, producer rate, queues, `ByteBuf` leaks |
+| Accepted/s drops, boss CPU saturated | Blocked/heavy `EventLoop` | CPU profile, blocking handlers, task queues |
+| Outbound connect errors on rapid reconnects | Exhausted FDs/source ports, NAT/backend failure | Connect exceptions, ephemeral ports, `TIME_WAIT` |
+| TCP connect succeeds but requests fail | TLS or application pipeline failure | Handshake metrics, handler latency, logs/traces |
 
-Không lấy số client đã accept để suy ra chính xác số SYN bị drop trước khi Netty có `Channel`. Cũng không xem `Bootstrap.connect()` thành công là bằng chứng TLS hoặc nghiệp vụ đã thành công.
+Do not use accepted client counts to infer exact SYN drops occurring before Netty receives a `Channel`. Likewise, do not treat `Bootstrap.connect()` succeeding as proof that TLS or business logic succeeded.
 
-## 8. Quy trình đo hiệu năng trước và sau khi chỉnh
+## 8. Before-and-After Performance Measurement Process
 
-### 8.1. Bộ metric nên có
+### 8.1. Recommended Metric Set
 
-Đối với Netty server chịu nhiều kết nối, nên đồng thời theo dõi:
+For a Netty server handling many connections, track simultaneously:
 
-- **Kết nối:** số child `Channel` active, accepted/s, closed/s, TCP connect failures quan sát từ client.
-- **Kernel TCP:** `Recv-Q/Send-Q` của socket LISTEN, `ListenOverflows`, `ListenDrops`, retransmissions và SYN cookies khi có.
-- **Bộ nhớ:** RSS, heap, direct memory, pending outbound bytes và socket memory nếu công cụ hỗ trợ.
-- **Tài nguyên:** FD hiện tại/giới hạn, CPU, container throttling, GC pause và ephemeral ports ở máy phát tải.
-- **Trải nghiệm:** p50/p95/p99 connect latency, TLS handshake latency, request latency, throughput và error rate.
+- **Connections:** active child `Channel`s, accepted/s, closed/s, client-observed TCP connect failures.
+- **Kernel TCP:** `Recv-Q/Send-Q` on LISTEN sockets, `ListenOverflows`, `ListenDrops`, retransmissions, and SYN cookies if enabled.
+- **Memory:** RSS, heap, direct memory, pending outbound bytes, and socket memory where tools support it.
+- **Resources:** current/max FDs, CPU, container throttling, GC pauses, and ephemeral ports on the load generator.
+- **Experience:** p50/p95/p99 connect latency, TLS handshake latency, request latency, throughput, and error rate.
 
-Số child channel có thể lớn trong khi accept queue bằng 0 vì server đang nhận kịp. Ngược lại, chỉ ít kết nối đang hoạt động nhưng một burst mới có thể làm queue đầy. Phải quan sát **trạng thái tại thời điểm** và **tốc độ thay đổi** đồng thời.
+Child channel count can be high while the accept queue is 0 if the server accepts fast enough. Conversely, even with few active connections, a new burst can fill the queue. Observe **point-in-time state** and **rates of change** together.
 
-### 8.2. Thử nghiệm có kiểm soát
+### 8.2. Controlled Experimentation
 
-1. **Lấy baseline:** ghi `SO_BACKLOG`, `somaxconn`, FD limit, kernel buffer defaults, p99 connect latency, throughput và memory.
-2. **Tạo burst tăng dần:** dùng client load generator ở máy khác, tăng số kết nối đồng thời để tránh nhầm giới hạn phát tải với lỗi server.
-3. **Theo dõi queue:** ghi `ss -lnt`, delta `ListenOverflows/ListenDrops`, CPU boss, accepted/s và số FD.
-4. **Chỉnh từng biến:** ví dụ backlog từ 256 lên 1024, đồng thời xác nhận `somaxconn` không thấp hơn giá trị muốn thử.
-5. **Lặp cùng workload:** so sánh tỷ lệ lỗi và phân vị connect latency; quan sát memory và CPU khi chạy dài hơn.
-6. **Đo buffer riêng:** với lưu lượng, RTT và độ đồng thời cụ thể, so sánh autotuning với cấu hình `SO_RCVBUF/SO_SNDBUF` thử nghiệm.
-7. **Kiểm tra cận tài nguyên:** xác định tải gần giới hạn FD/RAM/cổng nguồn của cả client và server trong môi trường kiểm thử riêng.
+1. **Capture baseline:** record `SO_BACKLOG`, `somaxconn`, FD limit, kernel buffer defaults, p99 connect latency, throughput, and memory.
+2. **Generate stepped bursts:** run the client load generator on a separate host, stepping up concurrent connections to avoid confusing generator limits with server errors.
+3. **Monitor queues:** record `ss -lnt`, `ListenOverflows/ListenDrops` deltas, boss CPU, accepted/s, and FD counts.
+4. **Vary one parameter:** e.g., raise backlog from 256 to 1024 while confirming `somaxconn` is at least as high as the test value.
+5. **Repeat the same workload:** compare error rates and connect latency percentiles; monitor memory and CPU over longer runs.
+6. **Measure buffers separately:** under specific traffic, RTT, and concurrency, compare autotuning against experimental `SO_RCVBUF/SO_SNDBUF` settings.
+7. **Test near resource limits:** find boundaries near FD/RAM/source-port limits on both client and server in an isolated test environment.
 
-Một bài test chạy toàn bộ client trên cùng máy có thể cạn source ports hoặc FD của **load generator** trước khi server Netty gặp giới hạn. Thu thập lỗi ở cả hai đầu để tránh chẩn đoán sai.
+Running all clients on the same host can exhaust source ports or FDs on the **load generator** before the Netty server hits its limit. Collect error metrics on both sides to avoid misdiagnosis.
 
-### 8.3. Ví dụ phân tích số liệu
+### 8.3. Example Data Analysis
 
-Giả sử một bài thử 800 kết nối mới mỗi giây trong 20 giây có hai cấu hình sau:
+Suppose a test of 800 new connections per second over 20 seconds yields two configurations:
 
-| Quan sát | Cấu hình A | Cấu hình B |
+| Observation | Configuration A | Configuration B |
 |---|---:|---:|
-| `SO_BACKLOG` trong Netty | 128 | 1024 |
-| `somaxconn` của Linux | 4096 | 4096 |
-| Connect failures phía client | 90 | 5 |
-| `ListenOverflows` tăng | 70 | 0 |
+| `SO_BACKLOG` in Netty | 128 | 1024 |
+| Linux `somaxconn` | 4096 | 4096 |
+| Client-side connect failures | 90 | 5 |
+| `ListenOverflows` increase | 70 | 0 |
 | p99 connect latency | 900 ms | 140 ms |
-| FD peak phía server | 6.200 | 6.300 |
+| Server FD peak | 6,200 | 6,300 |
 
-Đây là **số liệu giả định minh họa**, không phải benchmark thực tế. Có dấu hiệu cấu hình B hấp thụ burst tốt hơn, nhưng không chứng minh mọi dịch vụ nên chọn 1024. Vẫn phải kiểm tra throughput ổn định, CPU và bộ nhớ.
+These are **illustrative hypothetical figures**, not real benchmark results. They indicate Configuration B absorbed the burst better, yet do not prove every service should use 1024. Steady-state throughput, CPU, and memory still require verification.
 
-Nếu `somaxconn=128`, tăng `SO_BACKLOG` từ 128 lên 1024 có thể không thay đổi năng lực queue vì giới hạn kernel thấp hơn. Nếu lỗi do FD cạn, chỉnh cả backlog lẫn `somaxconn` cũng không xử lý nguyên nhân.
+If `somaxconn=128`, raising `SO_BACKLOG` from 128 to 1024 may not increase queue capacity because the kernel cap is lower. If failures stem from FD exhaustion, tuning both backlog and `somaxconn` fails to fix the root cause.
 
-## 9. Những sai lầm thường gặp
+## 9. Common Mistakes
 
-1. **Xem backlog là số kết nối tối đa:** backlog chỉ là hàng đợi chờ `accept`.
-2. **Đặt `SO_BACKLOG` bằng `childOption`:** child socket không có accept queue.
-3. **Chỉ tăng backlog mà bỏ qua `somaxconn`:** kernel có thể giới hạn mức yêu cầu.
-4. **Tăng queue khi boss EventLoop bị chặn:** hàng đợi cuối cùng vẫn đầy nếu tốc độ accept kém.
-5. **Ép socket buffer rất lớn trên mọi kết nối:** lượng socket memory có thể trở thành vấn đề khi số client tăng.
-6. **Nhầm `SO_SNDBUF` với Netty outbound watermark:** hai buffer thuộc hai tầng khác nhau.
-7. **Tăng watermark nhưng không có backpressure:** cho phép ứng dụng tích lũy thêm bytes mà chưa chắc gửi nhanh hơn.
-8. **Đồng nhất TCP keepalive với timeout ứng dụng:** mục tiêu và thời gian kích hoạt khác nhau.
-9. **Xem `ulimit -n` của terminal là giới hạn service:** systemd/container có thể áp giá trị khác.
-10. **Quy mọi lỗi connect cho server:** client, NAT, cổng tạm, firewall và load balancer cũng có thể là điểm nghẽn.
-11. **Dùng số accepted để ước lượng chính xác số SYN thất bại:** kernel có thể drop trước khi Netty biết tới.
-12. **Bỏ qua quản lý `ByteBuf`:** tăng bộ đệm không cứu được memory leak do reference counting sai.
+1. **Treating backlog as max concurrent connections:** backlog is only the queue waiting for `accept`.
+2. **Setting `SO_BACKLOG` with `childOption`:** child sockets have no accept queue.
+3. **Raising backlog while ignoring `somaxconn`:** the kernel may clamp the requested value.
+4. **Enlarging queues when the boss EventLoop is blocked:** queues still fill if accept throughput is poor.
+5. **Forcing huge socket buffers on every connection:** total socket memory becomes problematic as clients scale.
+6. **Confusing `SO_SNDBUF` with Netty outbound watermarks:** the two buffers belong to different layers.
+7. **Raising watermarks without backpressure:** lets the app accumulate more bytes without sending faster.
+8. **Equating TCP keepalive with application timeouts:** triggers and goals are different.
+9. **Assuming terminal `ulimit -n` equals service limits:** systemd/containers can enforce different values.
+10. **Blaming every connect failure on the server:** clients, NATs, ephemeral ports, firewalls, and load balancers can also bottleneck.
+11. **Using accepted counts to estimate exact SYN failures:** the kernel can drop SYNs before Netty ever sees them.
+12. **Ignoring `ByteBuf` management:** larger buffers cannot rescue memory leaks from broken reference counting.
 
-## 10. Bài tập thực hành và câu hỏi tự kiểm tra
+## 10. Practice Exercises and Self-Check Questions
 
-**Bài tập 1 — Tìm giới hạn backlog.** Netty yêu cầu `SO_BACKLOG=2048`, Linux có `somaxconn=256` và khách hàng báo timeout khi mở 1.000 kết nối cùng lúc. Hãy ước lượng giới hạn backlog, đề xuất ba tín hiệu để kiểm chứng accept queue bị nghẽn và giải thích vì sao tăng backlog chưa chắc giải quyết được vấn đề.
+**Exercise 1 — Find the backlog limit.** Netty requests `SO_BACKLOG=2048`, Linux has `somaxconn=256`, and clients report timeouts when opening 1,000 connections simultaneously. Estimate the effective backlog limit, propose three signals to verify accept queue saturation, and explain why raising backlog alone may not solve the problem.
 
-**Bài tập 2 — Tính ngân sách bộ nhớ.** Hệ thống có 40.000 socket. Một nhóm muốn đặt `SO_RCVBUF` và `SO_SNDBUF` cùng bằng 512 KiB. Tổng hai buffer sẽ là bao nhiêu nếu mọi socket thực sự sử dụng đủ mức giả định? Giải thích vì sao con số này không phản ánh lượng RAM cấp phát tức thời và kể thêm ít nhất ba loại bộ nhớ cần theo dõi.
+**Exercise 2 — Compute a memory budget.** A system has 40,000 sockets. A team wants to set both `SO_RCVBUF` and `SO_SNDBUF` to 512 KiB. What is the combined buffer size if every socket actually consumes the full assumed amount? Explain why this figure does not reflect immediate RAM allocation and name at least three additional memory categories to track.
 
-**Bài tập 3 — Xem triệu chứng.** Accepted/s giảm, `ListenOverflows` tăng, FD chỉ chiếm 20% giới hạn nhưng boss CPU đạt 100%. Bạn sẽ kiểm tra gì trước? Chỉnh `SO_SNDBUF` có giải quyết trực tiếp việc accept queue đầy không?
+**Exercise 3 — Read the symptoms.** Accepted/s drops, `ListenOverflows` rises, FDs are only at 20% of the limit, yet boss CPU hits 100%. What do you inspect first? Would tuning `SO_SNDBUF` directly solve the full accept queue?
 
-**Bài tập 4 — Hai lớp buffer.** Handler Netty sinh output nhanh hơn client đọc. Hãy phân biệt `Channel.isWritable()`, `WRITE_BUFFER_WATER_MARK`, `SO_SNDBUF` và lý do cần làm backpressure ở pipeline.
+**Exercise 4 — Two buffer layers.** A Netty handler generates output faster than clients read. Distinguish `Channel.isWritable()`, `WRITE_BUFFER_WATER_MARK`, `SO_SNDBUF`, and why pipeline backpressure is needed.
 
-Câu hỏi nhanh:
+Quick questions:
 
-- `SO_BACKLOG` đặt ở `ServerBootstrap.option` hay `childOption`?
-- `Recv-Q` và `Send-Q` trên socket LISTEN của Linux thường thể hiện điều gì?
-- Vì sao TCP autotuning có thể tốt hơn giá trị buffer cố định?
-- Làm sao backlog 512 vẫn phục vụ được hàng chục nghìn kết nối đã accept?
-- Vì sao load generator có thể làm sai lệch kết luận benchmark server?
+- Does `SO_BACKLOG` belong in `ServerBootstrap.option` or `childOption`?
+- What do `Recv-Q` and `Send-Q` on a Linux LISTEN socket usually indicate?
+- Why can TCP autotuning outperform fixed buffer values?
+- How can a backlog of 512 still serve tens of thousands of accepted connections?
+- Why can the load generator skew server benchmark conclusions?
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-`SO_BACKLOG` kiểm soát hàng đợi **kết nối đã hoàn tất TCP handshake nhưng chưa accept**, chịu giới hạn của `somaxconn` trên Linux. `SO_RCVBUF` và `SO_SNDBUF` là bộ đệm TCP của kernel, độc lập với `ByteBuf` và Netty write watermark. Giới hạn FD, memory, CPU, ephemeral ports, NAT và load balancer có thể quyết định điểm nghẽn trước cả pipeline xử lý.
+`SO_BACKLOG` controls the queue of **connections that completed the TCP handshake but have not yet been accepted**, capped by `somaxconn` on Linux. `SO_RCVBUF` and `SO_SNDBUF` are kernel TCP buffers, independent of `ByteBuf` and Netty write watermarks. FD limits, memory, CPU, ephemeral ports, NAT, and load balancers can become bottlenecks before the processing pipeline is even stressed.
 
-Tối ưu Netty đòi hỏi **đo đúng tầng**, từ SYN/accept queue tới child channel, `EventLoop`, TCP buffers và backpressure. Chỉ chỉnh thông số sau khi đã đo baseline, xác nhận giới hạn hiệu lực và so sánh trên cùng workload.
-
-
-
-
+Netty tuning requires **measuring at the right layer**, from SYN/accept queues through child channels, `EventLoop`s, TCP buffers, and backpressure. Adjust parameters only after capturing a baseline, confirming effective limits, and comparing on identical workloads.

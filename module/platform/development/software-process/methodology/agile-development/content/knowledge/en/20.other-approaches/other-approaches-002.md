@@ -1,794 +1,794 @@
-# Crystal: trao đổi thường xuyên, phản hồi và an toàn trong cộng tác
+# Crystal: Frequent Communication, Feedback, and Safety in Collaboration
 
-## 1. Vì sao một nhóm Agile vẫn có thể gặp khó dù quy trình đã đầy đủ?
+## 1. Why Can an Agile Team Still Struggle Even When All Ceremonies Are Followed?
 
-Một nhóm phát triển nền tảng học trực tuyến họp đúng lịch, có backlog, bảng công việc và một bản kế hoạch phát hành. Tuy vậy, khi tính năng đăng ký buổi hướng dẫn được đưa ra dùng thử, người học vẫn đăng ký trùng chỗ. Một thành viên đã nhìn thấy nguy cơ này từ sớm, nhưng ngại nêu ra vì lần trước người báo rủi ro bị xem là “cản tiến độ”. Người thiết kế giao diện lại không biết đội backend đã đổi ý nghĩa trạng thái “đang chờ”. Đại diện nghiệp vụ chỉ trả lời câu hỏi vào cuối tuần, khi phần mềm đã được xây dựa trên những giả định chưa xác nhận.
+An online learning platform team holds meetings on schedule, maintains a backlog, a work board, and a release plan. Yet when a session-registration feature is released for trial use, learners still manage to double-book the same seat. One team member spotted this risk early, but hesitated to speak up because the last person who flagged a risk was seen as "blocking progress." The UI designer did not know the backend team had changed the meaning of the "pending" status. The business representative only answered questions at the end of the week, after software had already been built on unverified assumptions.
 
-Trong tình huống này, nhóm không thiếu nghi thức. Nhóm thiếu **cách trao đổi đủ gần để phát hiện hiểu sai sớm, vòng phản hồi đủ ngắn để học kịp và môi trường đủ an toàn để mọi người nói ra điều họ biết**.
+In this situation, the team did not lack ceremonies. It lacked **communication close enough to catch misunderstandings early, feedback loops short enough to learn in time, and an environment safe enough for people to share what they know**.
 
-**Crystal** là một **họ các phương pháp phát triển phần mềm Agile**, được gắn với công trình của **Alistair Cockburn**, nhấn mạnh con người, tương tác, giao tiếp, phản hồi và việc điều chỉnh cách làm theo bối cảnh dự án. Thay vì áp đặt cùng một quy trình lên mọi đội, Crystal đặt câu hỏi:
+**Crystal** is a **family of Agile software development methodologies**, associated with the work of **Alistair Cockburn**, emphasizing people, interaction, communication, feedback, and adapting the way of working to project context. Rather than imposing the exact same process on every team, Crystal asks:
 
-> Với quy mô nhóm, mức độ rủi ro và đặc điểm công việc hiện tại, chúng ta cần phối hợp và kiểm chứng như thế nào để giao phần mềm hữu ích một cách đáng tin?
+> Given our current team size, risk level, and nature of work, how should we coordinate and verify our work to reliably deliver useful software?
 
-Crystal phù hợp với chủ đề **Các cách tiếp cận khác** của module **AGILE_DEVELOPMENT**: tìm hiểu giá trị và nguyên tắc Agile, phản hồi sớm, bàn giao tăng dần, cải tiến liên tục và lựa chọn cách phối hợp phù hợp. Crystal có thể được đặt bên cạnh Scrum, Kanban và XP để nhìn rõ hơn vai trò của **cộng tác** đối với kết quả sản phẩm, chứ không phải để khẳng định một phương pháp luôn tốt hơn những phương pháp còn lại.
+Crystal fits the **Other Approaches** chapter of the **AGILE_DEVELOPMENT** module: understanding Agile values and principles, early feedback, incremental delivery, continuous improvement, and choosing a suitable way to coordinate. Crystal can sit alongside Scrum, Kanban, and XP to highlight the role of **collaboration** in product outcomes, rather than claiming one methodology is always superior to the rest.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích Crystal là **họ phương pháp thích ứng theo bối cảnh**, không phải một bộ nghi thức bất biến.
-2. Phân tích vai trò của **giao tiếp thường xuyên**, **phản hồi nhanh** và **an toàn cá nhân trong cộng tác**.
-3. Nhận diện các thuộc tính thường được nhắc đến trong **Crystal Clear** và cách vận dụng chúng có chọn lọc.
-4. Thiết kế cách làm rõ nhu cầu, chia sẻ thông tin, phát hiện trở ngại và phản hồi phù hợp với nhóm trực tiếp, từ xa hoặc kết hợp.
-5. Phân biệt môi trường an toàn để nêu rủi ro với việc hạ tiêu chuẩn chất lượng hoặc tránh bất đồng chuyên môn.
-6. So sánh Crystal với Scrum, Kanban và XP, đồng thời chọn tín hiệu đo lường để cải tiến cách cộng tác.
+1. Explain Crystal as a **context-adaptive family of methodologies**, not a rigid set of ceremonies.
+2. Analyze the role of **frequent communication**, **fast feedback**, and **personal safety in collaboration**.
+3. Identify the properties commonly emphasized in **Crystal Clear** and how to apply them selectively.
+4. Design ways to clarify needs, share information, surface blockers, and gather feedback for co-located, remote, or hybrid teams.
+5. Distinguish a safe environment for raising risks from lowering quality standards or avoiding technical disagreement.
+6. Compare Crystal with Scrum, Kanban, and XP, and select metrics to improve collaboration.
 
-## 2. Crystal là một họ phương pháp, không phải một quy trình duy nhất
+## 2. Crystal Is a Family of Methodologies, Not a Single Process
 
-Một điểm dễ hiểu sai là gọi Crystal như thể nó tương đương một tài liệu quy định sẵn mọi cuộc họp, chức danh, thời lượng lặp và mẫu biểu. Thực chất, Crystal đặt trọng tâm vào việc **thiết kế một cách làm đủ nhẹ nhưng vẫn đáng tin cho hoàn cảnh cụ thể**.
+A common misconception is treating Crystal as equivalent to a fixed specification dictating every meeting, title, iteration length, and form. In reality, Crystal centers on **designing a way of working that is light enough yet reliable for a specific situation**.
 
-Những biến số thường ảnh hưởng lựa chọn cách làm gồm:
+Variables that typically shape the choice include:
 
-- **Quy mô và cấu trúc nhóm:** một nhóm nhỏ trao đổi trực tiếp khác với nhiều nhóm phụ thuộc lẫn nhau.
-- **Mức độ hệ trọng của hệ thống:** lỗi có thể gây bất tiện nhỏ, tổn thất tài chính đáng kể, ảnh hưởng dữ liệu nhạy cảm hay nguy hiểm đến an toàn con người.
-- **Tần suất thay đổi yêu cầu:** cần học nhanh từ người dùng đến mức nào?
-- **Sự phân tán địa lý và thời gian:** đồng bộ trực tiếp dễ hay khó?
-- **Năng lực kỹ thuật và sự quen thuộc với miền nghiệp vụ:** cần bao nhiêu hỗ trợ, kiểm chứng và chia sẻ tri thức?
-- **Hệ thống ngoài và nghĩa vụ tổ chức:** mức phụ thuộc, tiêu chuẩn pháp lý, bảo mật và vận hành bắt buộc.
+- **Team size and structure:** a small co-located team differs from multiple interdependent teams.
+- **System criticality:** defects might cause minor inconvenience, significant financial loss, exposure of sensitive data, or harm to human safety.
+- **Rate of requirement change:** how quickly does the team need to learn from users?
+- **Geographic and time-zone dispersion:** how easy or hard is direct synchronous alignment?
+- **Technical capability and domain familiarity:** how much support, verification, and knowledge sharing are needed?
+- **External systems and organizational obligations:** dependencies, legal standards, security, and mandatory operational controls.
 
-Vì những yếu tố đó, hai nhóm cùng phát triển phần mềm có thể chọn những thỏa thuận phối hợp khác nhau mà vẫn hướng tới những giá trị Agile tương đồng.
+Because of these factors, two software teams may choose different coordination agreements while aiming at the same Agile values.
 
-### 2.1. Crystal Clear và những biến thể khác
+### 2.1. Crystal Clear and Other Variants
 
-**Crystal Clear** là biến thể thường được nhắc tới khi giới thiệu Crystal, gắn với **những nhóm tương đối nhỏ, có khả năng trao đổi gần và mức độ hệ trọng cho phép cách làm gọn nhẹ**. Trong họ Crystal còn có các tên biến thể theo màu, chẳng hạn **Crystal Yellow** hoặc **Crystal Orange**, nhằm minh họa việc cách làm cần thay đổi khi hoàn cảnh trở nên phức tạp hoặc hệ trọng hơn.
+**Crystal Clear** is the variant most frequently cited in introductions to Crystal, associated with **relatively small teams able to communicate closely in contexts whose criticality allows a streamlined approach**. Within the Crystal family there are other color-named variants such as **Crystal Yellow** or **Crystal Orange**, illustrating how the way of working must change as situations become more complex or consequential.
 
-Không nên suy luận rằng chỉ cần đếm số người rồi chọn một màu là đủ. Tên màu **không thay thế việc đánh giá rủi ro, năng lực nhóm, nghĩa vụ chất lượng và cấu trúc phụ thuộc thực tế**. Bài học này dùng những đặc điểm nổi bật của Crystal Clear để giải thích tư duy Crystal; chúng không nhất thiết là checklist bắt buộc giống hệt cho mọi biến thể.
+Do not conclude that counting heads and picking a color is enough. Color names **do not replace assessing real risks, team capability, quality obligations, and dependency structures**. This lesson uses the notable characteristics of Crystal Clear to explain Crystal thinking; they are not necessarily an identical mandatory checklist for every variant.
 
-### 2.2. “Nhẹ” khác với “thiếu kỷ luật”
+### 2.2. "Lightweight" Is Not "Undisciplined"
 
-Một nhóm nhỏ có thể không cần quy trình phê duyệt nhiều tầng cho từng thay đổi văn bản trên giao diện. Nhưng nếu xử lý thanh toán hoặc dữ liệu người học, nhóm vẫn phải kiểm soát phân quyền, tính nhất quán, kiểm thử và các nghĩa vụ bắt buộc.
+A small team may not need multi-tier approval workflows for minor UI copy edits. Yet if handling payments or learner data, the team must still control permissions, consistency, testing, and mandatory obligations.
 
-Một cách làm nhẹ có nghĩa **giữ đủ hoạt động giúp tạo giá trị và giảm rủi ro, bỏ những hoạt động không còn phục vụ mục đích**, chứ không phải bỏ mọi tài liệu, kiểm thử và quyết định có trách nhiệm.
+A lightweight approach means **keeping enough activities that create value and reduce risk while dropping activities that no longer serve a purpose**—not abandoning documentation, testing, and accountable decisions.
 
-| Tình huống | Điều có thể đơn giản hóa | Điều không nên bỏ qua |
+| Situation | What Can Be Simplified | What Must Not Be Skipped |
 |---|---|---|
-| Nhóm nhỏ xây công cụ nội bộ ít rủi ro | Hạn chế bàn giao và biểu mẫu phê duyệt lặp. | Tiêu chí chấp nhận, kiểm tra cơ bản, quyền truy cập phù hợp. |
-| Nền tảng học có dữ liệu cá nhân | Trao đổi trực tiếp và giao phần giá trị nhỏ. | Bảo vệ dữ liệu, kiểm thử tích hợp, khả năng khôi phục. |
-| Nhiều nhóm cùng làm một sản phẩm | Có thể tùy chỉnh các cuộc trao đổi nội bộ từng đội. | Hợp đồng giao tiếp, trách nhiệm tích hợp, tiêu chuẩn chất lượng chung. |
-| Hệ thống có tác động đến an toàn con người | Vẫn dùng phản hồi sớm để giảm hiểu sai. | Các yêu cầu bảo đảm an toàn, bằng chứng xác minh và kiểm soát bắt buộc. |
+| Small team building a low-risk internal tool | Reduce handoffs and repetitive approval forms. | Acceptance criteria, basic checks, proper access permissions. |
+| Learning platform with personal data | Direct communication and delivering small value slices. | Data protection, integration tests, recovery capability. |
+| Multiple teams on one product | Internal communication styles can vary per team. | Interface contracts, integration accountability, shared quality standards. |
+| System impacting human safety | Still use early feedback to prevent misunderstandings. | Safety assurance requirements, verification evidence, mandatory controls. |
 
-## 3. Các thuộc tính nổi bật của Crystal Clear
+## 3. Notable Properties of Crystal Clear
 
-Những tài liệu và cách giới thiệu Crystal Clear thường nhấn mạnh **bảy thuộc tính hỗ trợ thành công** dưới đây. Đây là những định hướng để thiết kế môi trường làm việc, không phải bộ tiêu chí chấm điểm máy móc cho mọi loại dự án.
+Descriptions and introductions to Crystal Clear commonly highlight the **seven supporting properties** below. These are design guides for shaping a working environment, not a mechanical scorecard for every project type.
 
-| Thuộc tính | Ý nghĩa | Dấu hiệu thực hành |
+| Property | Meaning | Practical Signs |
 |---|---|---|
-| **Frequent delivery — bàn giao thường xuyên** | Đưa phần mềm đã được kiểm chứng đến người có thể đánh giá theo khoảng ngắn. | Có phần tăng trưởng dùng được, có phản hồi và lựa chọn điều chỉnh. |
-| **Reflective improvement — cải tiến qua phản tỉnh** | Định kỳ nhìn lại kết quả, tương tác và cách làm, rồi thử cải tiến. | Một vấn đề lặp được thay bằng thay đổi cụ thể và được kiểm tra lại. |
-| **Osmotic communication — giao tiếp thẩm thấu** | Thông tin có ích dễ đến với người cần biết qua sự gần gũi và trao đổi tự nhiên. | Thành viên phát hiện thay đổi quan trọng mà không chờ văn bản bàn giao dài. |
-| **Personal safety — an toàn cá nhân khi cộng tác** | Có thể nêu rủi ro, bất đồng, thiếu hiểu biết hoặc lỗi mà không sợ bị hạ nhục hay trừng phạt vô lý. | Mọi người dám nói “tôi chưa hiểu” hoặc “phương án này có nguy cơ”. |
-| **Focus — tập trung** | Có thời gian và sự ưu tiên đủ rõ để hoàn thành công việc quan trọng. | Hạn chế ngắt quãng, công việc dở dang và đổi mục tiêu không rõ lý do. |
-| **Easy access to expert users — tiếp cận thuận tiện người hiểu nghiệp vụ/người dùng chuyên gia** | Nhóm nhận được câu trả lời và phản hồi về nhu cầu kịp thời. | Câu hỏi nghiệp vụ được giải quyết trước khi tạo nhiều mã dựa trên giả định. |
-| **Technical environment — môi trường kỹ thuật hỗ trợ** | Công cụ và thực hành giúp tích hợp, kiểm tra và quản lý thay đổi đáng tin. | Có kiểm thử tự động thích hợp, quản lý cấu hình/phiên bản và tích hợp thường xuyên. |
+| **Frequent delivery** | Putting verified software before people able to evaluate it on short intervals. | Usable Increments exist, followed by feedback and adjustment choices. |
+| **Reflective improvement** | Periodically reviewing outcomes, interactions, and practices, then testing improvements. | A recurring problem is addressed with a concrete change and re-checked. |
+| **Osmotic communication** | Useful information reaches those who need it naturally and effortlessly through proximity and ongoing interaction. | Members catch important changes without waiting for long handoff documents. |
+| **Personal safety** | Ability to raise risks, disagreements, uncertainty, or errors without fear of humiliation or unfair punishment. | People feel able to say "I don't understand yet" or "this approach carries a risk." |
+| **Focus** | Having clear enough time and priority to finish important work. | Fewer interruptions, less half-finished work, and fewer unexplained goal shifts. |
+| **Easy access to expert users** | The team gets timely answers and feedback about real needs. | Business questions are resolved before writing large amounts of code on assumptions. |
+| **Technical environment** | Tools and practices that support reliable integration, verification, and change management. | Appropriate automated tests, version/configuration management, and frequent integration. |
 
-Ba mối quan tâm trong tiêu đề bài — **trao đổi thường xuyên, phản hồi và an toàn** — liên kết trực tiếp với hầu hết các thuộc tính còn lại. Ví dụ, giao tiếp có thể nhanh nhưng không đem lại thông tin đúng nếu người có chuyên môn không được tham gia; phản hồi có thể nhiều nhưng không dẫn đến cải tiến nếu mọi người không dám nêu vấn đề.
+The three themes in this lesson's title—**frequent communication, feedback, and safety**—connect directly to nearly every other property. For instance, communication can be fast yet inaccurate if domain experts are excluded; feedback can be abundant yet fail to improve anything if people are afraid to raise issues.
 
-### 3.1. Các thuộc tính hỗ trợ nhau
+### 3.1. How the Properties Reinforce Each Other
 
 ~~~mermaid
 flowchart TD
-    A["An toàn khi nêu vấn đề"] --> B["Giao tiếp trung thực, sớm"]
-    C["Tiếp cận người hiểu nghiệp vụ"] --> B
-    B --> D["Làm rõ nhu cầu và rủi ro"]
-    D --> E["Phần giá trị nhỏ, được kiểm chứng"]
-    F["Môi trường kỹ thuật hỗ trợ"] --> E
-    G["Tập trung và hạn chế gián đoạn"] --> E
-    E --> H["Phản hồi sản phẩm và kỹ thuật"]
-    H --> I["Phản tỉnh và thử cải tiến"]
+    A["Safety to raise issues"] --> B["Honest, early communication"]
+    C["Access to domain experts"] --> B
+    B --> D["Clarify needs and risks"]
+    D --> E["Small, verified value slices"]
+    F["Supportive technical environment"] --> E
+    G["Focus and limited interruptions"] --> E
+    E --> H["Product and technical feedback"]
+    H --> I["Reflect and experiment with improvements"]
     I --> B
     I --> F
 ~~~
 
-Sơ đồ thể hiện quan hệ hỗ trợ, không phải quy trình bắt buộc theo thứ tự. Trong thực tế, nhóm liên tục trò chuyện, thử nghiệm, kiểm tra và điều chỉnh ở nhiều nhịp khác nhau.
+This diagram shows reinforcing relationships, not a strict sequential process. In practice, teams converse, experiment, verify, and adapt continuously across multiple cadences.
 
-## 4. Frequent delivery: bàn giao thường xuyên để học trước khi quá muộn
+## 4. Frequent Delivery: Delivering Regularly to Learn Before It Is Too Late
 
-Crystal coi **bàn giao thường xuyên** là cách quan trọng để phát hiện những điều tài liệu hoặc dự đoán ban đầu chưa cho thấy. Khi có phần mềm thực sự dùng được, người dùng và các bên liên quan có thể nhận xét về trải nghiệm, giá trị và rủi ro dựa trên thứ cụ thể.
+Crystal treats **frequent delivery** as a vital way to uncover what early documents or predictions failed to show. When genuinely usable software exists, users and stakeholders can judge experience, value, and risk from something concrete.
 
-Ví dụ, thay vì dành ba tháng xây toàn bộ hệ thống quản lý lớp học gồm đăng ký, nhắc lịch, hủy, đổi lịch, danh sách chờ và báo cáo, nhóm có thể chia thành những phần:
+For example, instead of spending three months building an entire class-management system including registration, reminders, cancellations, rescheduling, waitlists, and reporting, the team can split it into parts:
 
-1. Người học xem được các buổi còn chỗ.
-2. Người học đăng ký được một buổi theo quy tắc rõ.
-3. Người học xem lại trạng thái đăng ký và nhận xác nhận chính xác.
-4. Người học có thể hủy đăng ký theo chính sách.
-5. Người học có thể tham gia danh sách chờ nếu nhu cầu được chứng minh.
+1. Learners can view sessions with open seats.
+2. Learners can register for a session under clear rules.
+3. Learners can view their registration status and receive accurate confirmation.
+4. Learners can cancel registration per policy.
+5. Learners can join a waitlist if demand warrants it.
 
-Mỗi phần cần đạt tiêu chuẩn chất lượng tương ứng, không chỉ hiển thị một màn hình giả. Việc giao thường xuyên giúp nhóm **nhận phản hồi từ sớm và giữ khả năng thay đổi thứ tự hoặc phạm vi**.
+Each part must meet appropriate quality standards, not merely show a static screen. Frequent delivery helps the team **get early feedback and retain the option to change order or scope**.
 
-### 4.1. Giao thường xuyên không bắt buộc phát hành ra toàn bộ người dùng
+### 4.1. Frequent Delivery Does Not Require Releasing to All Users
 
-“Delivery” có thể diễn ra với một nhóm người dùng thí điểm, người đại diện nghiệp vụ hoặc môi trường chấp nhận phù hợp, tùy rủi ro và chiến lược sản phẩm. Phải phân biệt:
+"Delivery" can happen with a pilot user group, business representatives, or a suitable acceptance environment, depending on risk and product strategy. Be clear on the distinctions:
 
-- **Bản demo:** có thể mô phỏng hành vi để trao đổi ý tưởng; chưa tự chứng minh phần mềm dùng được.
-- **Phần tăng trưởng dùng được:** đã tích hợp, được kiểm chứng với chất lượng phù hợp.
-- **Phát hành ra production:** cung cấp phần mềm cho nhóm đối tượng nhất định theo kiểm soát vận hành.
-- **Kết quả sản phẩm:** bằng chứng người dùng đạt được mục tiêu hoặc rủi ro đã giảm.
+- **Demo:** may simulate behavior to discuss ideas; does not by itself prove usable software.
+- **Usable Increment:** integrated and verified at appropriate quality.
+- **Production release:** made available to a target audience under operational controls.
+- **Product outcome:** evidence that users achieve their goals or risks are reduced.
 
-Nhóm có thể thu phản hồi về nguyên mẫu trước khi phát hành nhưng không được báo nguyên mẫu ấy như tính năng production đã an toàn.
+A team may gather feedback on a prototype before release, but must never present that prototype as a safe production feature.
 
-### 4.2. Nhịp giao hàng là quyết định theo bối cảnh
+### 4.2. Delivery Cadence Is a Context-Driven Decision
 
-Crystal không nhất thiết áp một độ dài Sprint hay lịch phát hành giống nhau cho mọi nhóm. Nhịp phù hợp phụ thuộc vào khả năng tích hợp, kiểm thử, chi phí phát hành và thời gian cần thu phản hồi.
+Crystal does not impose a uniform Sprint length or release calendar on every team. The right cadence depends on integration capability, testing, release cost, and the time needed to collect feedback.
 
-Với một công cụ nội bộ nhỏ, nhóm có thể bàn giao phần có ích rất thường xuyên. Với thay đổi ảnh hưởng hồ sơ y tế hoặc nghĩa vụ tuân thủ, thời gian kiểm chứng có thể dài hơn và cần được lập kế hoạch. Dù ở bối cảnh nào, nhóm vẫn nên tìm cách **thu hẹp lô thay đổi và rút ngắn thời gian phát hiện sai**.
+For a small internal tool, a team may deliver useful slices very frequently. For changes affecting medical records or compliance obligations, verification may take longer and must be planned. In any context, teams should look to **narrow change batches and shorten time to detect errors**.
 
-### 4.3. Bàn giao là cơ hội học, không chỉ là đếm tính năng
+### 4.3. Delivery Is a Learning Opportunity, Not Just Feature Counting
 
-Một phần chức năng hoàn thành nhưng không giải quyết vấn đề người học không có nghĩa vòng phản hồi thất bại; nếu được kiểm tra đúng, nó có thể tạo ra **kiến thức giúp đổi hướng**. Điều đáng lo hơn là tiếp tục xây thêm nhiều phần dựa trên giả thuyết cũ mà không xem phản hồi.
+A completed feature that fails to solve the learner's problem does not mean the feedback loop failed; properly inspected, it produces **knowledge that enables a course correction**. Far worse is continuing to build more features on old assumptions without inspecting feedback.
 
-## 5. Reflective improvement: cải tiến cách làm bằng phản tỉnh
+## 5. Reflective Improvement: Improving Ways of Working Through Reflection
 
-**Reflective improvement** là khả năng một nhóm tự xem lại cách phối hợp và chất lượng kết quả, sau đó điều chỉnh phương pháp cho phù hợp. Đây là lý do Crystal không được hiểu như một quy trình cố định phải giữ mãi.
+**Reflective improvement** is a team's ability to review how it collaborates and the quality of its outputs, then adapt its approach accordingly. This is why Crystal is never treated as a fixed process frozen forever.
 
-Nhóm có thể dành một cuộc trao đổi ngắn sau một giai đoạn bàn giao hoặc sự cố để trả lời:
+A team can hold a brief conversation after a delivery cycle or an incident to answer:
 
-1. Điều gì đã giúp chúng ta tạo giá trị hoặc giảm rủi ro?
-2. Điều gì làm phản hồi bị chậm, hiểu biết bị phân mảnh hoặc chất lượng giảm?
-3. Giả định nào trong cách làm hiện tại không còn đúng?
-4. Thay đổi nhỏ nào đáng thử ở chu kỳ tiếp theo?
-5. Làm sao biết thử nghiệm đã giúp ích, và khi nào xem lại?
+1. What helped us create value or reduce risk?
+2. What slowed feedback, fragmented understanding, or hurt quality?
+3. Which assumption in our current way of working no longer holds?
+4. What small change is worth trying in the next cycle?
+5. How will we know whether the experiment helped, and when will we review it?
 
-### 5.1. Biến nhận xét thành một thử nghiệm cải tiến
+### 5.1. Turning Observations into an Improvement Experiment
 
-Giả sử nhóm thường đợi hai ngày để được xác nhận quy tắc nghiệp vụ. Thay vì ghi chung chung “cần giao tiếp tốt hơn”, họ thử:
+Suppose a team routinely waits two days for confirmation of business rules. Instead of vaguely noting "we need better communication," they try:
 
-> Trong hai tuần tới, đại diện nghiệp vụ bố trí một khoảng trao đổi ngắn hằng ngày cho các câu hỏi đang chặn công việc; nhóm ghi quyết định cạnh user story. Sau hai tuần, xem số hạng mục chờ quyết định, thời gian chờ và số lần phải làm lại.
+> For the next two weeks, the business representative sets aside a brief daily window for blocking questions; the team records decisions next to the user story. After two weeks, inspect the count of blocked items, wait time, and rework count.
 
-Điểm mạnh của cách làm này là **có vấn đề quan sát được, có thay đổi cụ thể và có tiêu chí đánh giá**, chứ không dừng ở lời hứa.
+The strength of this approach is having **an observable problem, a concrete change, and evaluation criteria**, rather than empty promises.
 
-### 5.2. Không biến phản tỉnh thành nơi truy lỗi cá nhân
+### 5.2. Do Not Turn Reflection into Individual Blame
 
-Nếu một lỗi xuất hiện khi hai người cùng sửa luồng đăng ký, nhóm nên hỏi:
+If a bug appears when two people edit the registration flow concurrently, the team should ask:
 
-- Vì sao quy tắc chưa được nhận diện trong ví dụ?
-- Vì sao kiểm thử đồng thời không được chạy sớm?
-- Người có nhận xét khác có cơ hội nêu ra không?
-- Có phụ thuộc hoặc thiếu thông tin làm lỗi khó phát hiện không?
+- Why wasn't this rule captured in examples?
+- Why weren't concurrency tests run earlier?
+- Did anyone with a differing view have room to voice it?
+- Were there dependencies or missing context that hid the defect?
 
-Mục tiêu là sửa **cách hệ thống làm việc tạo điều kiện cho lỗi xuất hiện hoặc bị phát hiện muộn**. Trách nhiệm chuyên môn và nghĩa vụ xử lý vẫn cần rõ, nhưng không nên dùng buổi cải tiến để làm mọi người sợ báo sự thật.
+The goal is fixing **how the working system allowed the defect to occur or go undetected until late**. Professional accountability and duties to resolve issues remain clear, yet improvement sessions must never make people afraid to report the truth.
 
-### 5.3. Nhịp cải tiến cần đủ thường xuyên nhưng không tạo gánh nặng
+### 5.3. Improvement Cadence Should Be Regular Without Being Burdensome
 
-Một nhóm nhỏ có thể chỉ cần buổi trao đổi ngắn và một bảng quyết định cải tiến. Nhóm lớn hơn có thể cần nhiều điểm kiểm tra và hình thức chia sẻ liên đội. Không cần tạo một ủy ban mới cho mọi thay đổi nhỏ; điều quan trọng là **cải tiến có người thực hiện, có bằng chứng và được xem lại**.
+A small team may need only a short conversation and an improvement decision board. Larger groups may require multiple checkpoints and cross-team sharing. No new committee is required for every minor adjustment; what matters is that **improvements have an owner, evidence, and a follow-up review**.
 
-## 6. Osmotic communication: giao tiếp thẩm thấu là gì?
+## 6. Osmotic Communication: What Is It?
 
-**Osmotic communication** là khái niệm nổi bật trong Crystal, mô tả việc thông tin liên quan có thể **được nhận một cách tự nhiên và ít tốn công thông qua sự gần gũi trong không gian làm việc và các cuộc trao đổi đang diễn ra**.
+**Osmotic communication** is a signature Crystal concept describing how relevant information can **be absorbed naturally and effortlessly through physical proximity and ongoing conversations**.
 
-Ví dụ, hai lập trình viên thảo luận về việc API đổi từ trạng thái **PENDING** sang **AWAITING_CONFIRMATION**. Thành viên kiểm thử đang làm việc gần đó nghe thấy và hỏi ngay: “Trạng thái cũ có còn xuất hiện với đơn đã tạo trước khi triển khai không?”. Câu hỏi ngắn giúp phát hiện nguy cơ tương thích trước khi cả đội xây theo hai giả định khác nhau.
+For example, two developers discuss switching an API status from **PENDING** to **AWAITING_CONFIRMATION**. A tester working nearby overhears and immediately asks: "Could the old status still appear for orders created before deployment?" That short question catches a compatibility risk before the team builds on conflicting assumptions.
 
-Khái niệm “thẩm thấu” **không có nghĩa mọi người phải nghe tất cả cuộc trò chuyện hoặc mọi thông tin tự lan truyền đúng**. Nó nhấn mạnh thiết kế môi trường để **người cần biết dễ nhận được tín hiệu hữu ích vào thời điểm thích hợp**, mà không phải chờ nhiều bước bàn giao.
+"Osmotic" **does not mean everyone must hear every conversation or that all information spreads accurately on its own**. It highlights designing an environment so **people who need useful signals can easily pick them up at the right moment**, without waiting through multiple handoffs.
 
-### 6.1. Lợi ích của giao tiếp có độ ma sát thấp
+### 6.1. Benefits of Low-Friction Communication
 
-- Phát hiện thay đổi và phụ thuộc sớm.
-- Làm rõ ý nghĩa thuật ngữ nghiệp vụ ngay khi còn ngữ cảnh.
-- Nhận biết ai đang bị chặn để hỗ trợ kịp thời.
-- Chia sẻ kiến thức ngầm về hệ thống và thói quen người dùng.
-- Giảm số lần viết tài liệu giải thích dài chỉ vì không thể hỏi người phù hợp.
+- Catching changes and dependencies early.
+- Clarifying business terminology while context is fresh.
+- Noticing who is blocked to offer timely help.
+- Sharing tacit knowledge about the system and user habits.
+- Reducing long explanatory write-ups written solely because the right person is unreachable.
 
-Nhưng nếu môi trường quá ồn, các cuộc ngắt quãng diễn ra liên tục, giao tiếp thẩm thấu có thể làm suy giảm **Focus**. Crystal coi hai yếu tố này là bổ trợ, không phải lý do để mọi người phải luôn sẵn sàng bị hỏi.
+However, if the environment is too noisy and interruptions are constant, osmotic communication can erode **Focus**. Crystal treats these two properties as complementary, not an excuse to keep people perpetually interruptible.
 
-### 6.2. Giao tiếp tốt không phải càng nhiều cuộc họp càng tốt
+### 6.2. Good Communication Does Not Mean Maximum Meetings
 
-Một câu hỏi kỹ thuật cần câu trả lời trong ba phút có thể không cần cuộc họp ba mươi phút. Ngược lại, quyết định ảnh hưởng phân quyền hoặc kiến trúc tích hợp có thể cần trao đổi có cấu trúc, ghi quyết định và xem xét rủi ro.
+A technical question answerable in three minutes probably does not need a thirty-minute meeting. Conversely, a decision affecting authorization or integration architecture may warrant structured discussion, written rationale, and risk review.
 
-| Loại thông tin | Cách trao đổi có thể phù hợp | Cần ghi lại gì? |
+| Type of Information | Suitable Way to Communicate | What Should Be Recorded? |
 |---|---|---|
-| Câu hỏi nhỏ về tên trường API | Trao đổi trực tiếp hoặc kênh chat chung. | Kết luận nếu ảnh hưởng hợp đồng chung. |
-| Thay đổi quy tắc tính số chỗ | Trao đổi nghiệp vụ–phát triển–kiểm thử với ví dụ. | Quy tắc và các trường hợp chấp nhận. |
-| Trở ngại hiện tại | Thông báo ở nơi người liên quan đang theo dõi. | Hạng mục bị chặn, người hỗ trợ và bước tiếp. |
-| Quyết định thiết kế khó đảo ngược | Cuộc trao đổi có phương án và rủi ro rõ. | Quyết định, lý do, giới hạn và điều kiện xem lại. |
-| Bằng chứng người dùng trái giả thuyết | Phiên xem phản hồi và sản phẩm. | Quan sát, cách diễn giải và thay đổi backlog. |
-| Sự cố bảo mật hoặc dữ liệu | Kênh ứng phó và thẩm quyền phù hợp. | Dấu vết, hành động và nghĩa vụ báo cáo cần thiết. |
+| Quick question on an API field name | Direct conversation or shared chat channel. | Conclusion if it affects a shared contract. |
+| Change to seat-calculation rules | Business–dev–test conversation with examples. | The rule and acceptance scenarios. |
+| Current blocker | Post where relevant collaborators monitor status. | Blocked item, helper, and next step. |
+| Hard-to-reverse design decision | Discussion with clear options and risks. | Decision, rationale, boundaries, and review trigger. |
+| User evidence contradicting an assumption | Feedback and product review session. | Observations, interpretation, and backlog changes. |
+| Security or data incident | Dedicated response channel and proper authority. | Audit trail, actions taken, and required reporting. |
 
-**Nguyên tắc:** trao đổi nhanh để giảm hiểu sai; ghi lại những kết luận cần tồn tại lâu hơn cuộc trò chuyện.
+**Principle:** communicate quickly to reduce misunderstandings; write down conclusions that need to outlast the conversation.
 
-## 7. Thiết kế thỏa thuận giao tiếp thường xuyên
+## 7. Designing Frequent Communication Agreements
 
-Nhóm có thể tạo một **working agreement (thỏa thuận làm việc)** ngắn để làm rõ cách đặt câu hỏi, công bố thay đổi và xử lý bất đồng. Không cần một bộ quy tắc đồ sộ; điều cần là mọi người biết **tìm ai, nói ở đâu và khi nào có câu trả lời**.
+A team can craft a brief **working agreement** clarifying how questions are asked, changes are announced, and disagreements are resolved. No massive rulebook is needed; everyone just needs to know **who to ask, where to speak, and when to expect an answer**.
 
-### 7.1. Những nội dung nên thỏa thuận
+### 7.1. Topics Worth Agreeing On
 
-| Vấn đề | Câu hỏi nhóm cần trả lời |
+| Topic | Question the Team Must Answer |
 |---|---|
-| Kênh chung | Thông tin thay đổi API, rủi ro và quyết định quan trọng được thông báo ở đâu? |
-| Câu hỏi nghiệp vụ | Ai có thể làm rõ, khung thời gian nào thuận tiện và ai thay thế khi vắng mặt? |
-| Tình huống khẩn | Khi có nguy cơ mất dữ liệu hoặc lộ thông tin, dùng đường ứng phó nào? |
-| Thời gian tập trung | Khi nào nên hỏi trực tiếp, khi nào gửi không đồng bộ để tránh ngắt quãng? |
-| Trạng thái công việc | Làm thế nào cho người khác thấy hạng mục đang chờ ai hoặc đang vướng điều gì? |
-| Quyết định quan trọng | Kết quả trao đổi được ghi gần backlog/code/API ở đâu? |
-| Bất đồng | Làm sao nêu phản biện và xác định người có quyền quyết định? |
-| Xem lại thỏa thuận | Khi nào nhóm kiểm tra xem cách trao đổi đang hữu ích không? |
+| Shared channel | Where are API changes, risks, and major decisions announced? |
+| Business questions | Who can clarify rules, what hours work best, and who backs them up? |
+| Urgent situations | When data loss or exposure is suspected, which response channel applies? |
+| Focus time | When is a direct tap appropriate vs. async messaging to avoid disruption? |
+| Work status | How can others see who an item is waiting on or what is blocking it? |
+| Key decisions | Where are discussion outcomes recorded near the backlog/code/API? |
+| Disagreements | How are challenges raised and who holds final decision authority? |
+| Agreement review | When does the team check whether current communication habits still help? |
 
-### 7.2. Ví dụ thỏa thuận cho đội sản phẩm nhỏ
+### 7.2. Sample Agreement for a Small Product Team
 
 ~~~text
-THỎA THUẬN CỘNG TÁC - VÍ DỤ
+COLLABORATION AGREEMENT - EXAMPLE
 
-- Hành vi/luồng người dùng mới được làm rõ bằng ví dụ trước khi triển khai.
-- Thay đổi hợp đồng API phải thông báo trong kênh chung và ghi vào mô tả hợp đồng.
-- Nếu câu hỏi làm một hạng mục bị chặn, gắn người cần hỗ trợ và mốc xem lại.
-- Có khoảng trao đổi nhanh với người hiểu nghiệp vụ vào những ngày có việc cần làm rõ.
-- Khi cần tập trung, thành viên có thể tắt thông báo thường; sự cố khẩn có kênh riêng.
-- Ai cũng được nêu "tôi chưa hiểu", "tôi không đồng ý" hoặc "có rủi ro" mà không bị công kích.
-- Phản biện tập trung vào vấn đề, bằng chứng và lựa chọn, không đánh giá con người.
-- Quyết định ảnh hưởng nhiều người được ghi gần công việc; không chỉ truyền miệng.
-- Sau mỗi đợt bàn giao, nhóm chọn một cải tiến cụ thể để thử và xem lại.
+- New user flows/behaviors are clarified with examples before implementation.
+- API contract changes must be announced in the shared channel and updated in contract docs.
+- If a question blocks an item, tag the needed helper and set a follow-up checkpoint.
+- A short daily window with a business expert is reserved on days with open clarifications.
+- During focus blocks, members may mute normal notifications; urgent incidents use a dedicated channel.
+- Anyone may say "I don't understand", "I disagree", or "there is a risk" without personal attack.
+- Critique targets problems, evidence, and options—not individuals.
+- Decisions affecting multiple people are written near the work, not kept solely verbal.
+- After each delivery cycle, the team picks one concrete improvement to trial and review.
 ~~~
 
-Những dòng trên là **gợi ý để điều chỉnh**, không phải cấu phần chính thức bắt buộc của Crystal. Nếu nhóm làm việc từ xa hoặc theo nhiều múi giờ, họ cần thay đổi cách triển khai mà vẫn bảo vệ mục tiêu trao đổi và phản hồi.
+These lines are **adaptable suggestions**, not mandatory official components of Crystal. Remote or multi-time-zone teams must change the implementation while preserving the goals of communication and feedback.
 
-## 8. Personal safety: an toàn để nói sự thật và đặt câu hỏi khó
+## 8. Personal Safety: Safety to Speak the Truth and Ask Tough Questions
 
-Trong Crystal, **personal safety** là khả năng một người **nêu ý kiến, báo lỗi, thừa nhận điều chưa biết, đặt câu hỏi hoặc phản đối một hướng giải quyết** mà không sợ bị xúc phạm, hạ nhục hay chịu hậu quả bất công chỉ vì đã nói ra vấn đề.
+In Crystal, **personal safety** means a person can **share opinions, report bugs, admit not knowing something, ask questions, or challenge a proposed direction** without fearing insults, humiliation, or unfair retaliation simply for surfacing an issue.
 
-Khái niệm này gần với **psychological safety (an toàn tâm lý)** trong nghiên cứu và quản trị nhóm, nhưng không nhất thiết đồng nhất hoàn toàn về nguồn gốc hay cách định nghĩa. Trong bài học, trọng tâm là **hành vi cộng tác quan sát được**: mọi người có thể thông báo thông tin cần thiết để nhóm tránh quyết định sai.
+This concept is close to **psychological safety** in team research and management, though not necessarily identical in origin or formal definition. Here, the focus is on **observable collaborative behavior**: people can share the information needed for the team to avoid bad decisions.
 
-### 8.1. Vì sao an toàn cá nhân có tác động kỹ thuật?
+### 8.1. Why Does Personal Safety Have a Technical Impact?
 
-Giả sử kỹ sư phát hiện cơ chế đăng ký lớp có thể tạo hai bản ghi khi người dùng nhấn nút liên tục. Họ chưa có bằng chứng hoàn chỉnh, nên chỉ nói:
+Suppose an engineer suspects the class-registration mechanism could create two records if a user clicks rapidly. Without full proof yet, they say:
 
-> “Tôi nghi có một trường hợp đồng thời chưa được kiểm tra. Tôi muốn thử hai yêu cầu gần nhau trước khi xem hạng mục là xong.”
+> "I suspect there's an untested concurrency case. I want to test two near-simultaneous requests before calling this item done."
 
-Nếu câu trả lời là “Đừng làm khó nhóm, chúng ta phải demo hôm nay”, người đó có thể ngừng nêu rủi ro về sau. Nếu đồng nghiệp trả lời “Hãy mô tả kịch bản và cùng kiểm tra”, nhóm tạo ra một vòng phản hồi giúp bảo vệ dữ liệu.
+If the reply is "Stop making things difficult—we have to demo today," that person may stop raising risks in the future. If a colleague replies "Describe the scenario and let's test it together," the team creates a feedback loop that protects data integrity.
 
-Do đó, an toàn cá nhân là **điều kiện để vấn đề được phát hiện và truyền đạt sớm**, chứ không chỉ là cảm giác dễ chịu khi làm việc.
+Thus, personal safety is **a precondition for discovering and communicating problems early**, not merely feeling comfortable at work.
 
-### 8.2. An toàn không phải tránh phản biện hoặc miễn trách nhiệm
+### 8.2. Safety Does Not Mean Avoiding Critique or Accountability
 
-Một nhóm an toàn vẫn có thể:
+A safe team can still:
 
-- Tranh luận thẳng về thiết kế và bằng chứng.
-- Yêu cầu tuân thủ tiêu chuẩn chất lượng và nghĩa vụ bảo mật.
-- Chỉ ra sai lầm chuyên môn cụ thể.
-- Từ chối phát hành phần mềm chưa đáp ứng yêu cầu an toàn.
-- Đưa ra quyết định khó, có người chịu trách nhiệm rõ ràng.
+- Debate designs and evidence candidly.
+- Enforce quality standards and security obligations.
+- Point out specific professional mistakes.
+- Refuse to release software that fails safety requirements.
+- Make hard decisions with clear accountability.
 
-Điểm khác biệt là **phản biện nhắm vào vấn đề, hành vi và bằng chứng**, không dùng sự sỉ nhục, đe dọa hay đổ lỗi để chấm dứt trao đổi.
+The difference is that **critique targets issues, behaviors, and evidence**, never using humiliation, intimidation, or blame to shut down conversation.
 
-### 8.3. Dấu hiệu an toàn thấp và cách cải thiện
+### 8.3. Signs of Low Safety and Ways to Improve
 
-| Dấu hiệu | Rủi ro | Thói quen có thể thử |
+| Sign | Risk | Habit to Try |
 |---|---|---|
-| Chỉ thành viên cấp cao phát biểu trong buổi làm rõ. | Quy tắc và trường hợp biên của người khác bị bỏ sót. | Mời mọi góc nhìn, hỏi người ít nói về rủi ro còn thiếu. |
-| Người báo lỗi bị hỏi “ai gây ra?” trước khi phân tích. | Lỗi bị che giấu hoặc báo muộn. | Đầu tiên xác nhận tác động và cách bảo vệ người dùng; hậu kiểm nguyên nhân hệ thống. |
-| Thành viên ngại nói “tôi không biết”. | Các giả định không chắc bị coi là đã xác nhận. | Công khai danh sách câu hỏi và giả định; người dẫn dắt chủ động thừa nhận điều chưa rõ. |
-| Phản biện bị coi là chống đối. | Nhóm sớm chốt một giải pháp thiếu kiểm chứng. | Dùng ví dụ cụ thể, tiêu chí đánh giá và thí nghiệm nhỏ. |
-| Mọi thay đổi được quyết định trong trao đổi riêng. | Người không có mặt không hiểu lý do, khó phản biện. | Ghi kết luận và cách xem lại ở nơi dễ tìm. |
-| Lỗi lặp lại nhưng không ai dám đề nghị đổi cách làm. | Cải tiến liên tục chỉ còn hình thức. | Chọn thử nghiệm cải tiến nhỏ và công bố kết quả không đổ lỗi. |
+| Only senior members speak during clarification sessions. | Rules and edge cases spotted by others are missed. | Invite all perspectives; ask quieter members what risks might be missing. |
+| Anyone reporting a bug is asked "who caused this?" before analysis. | Defects get hidden or reported late. | First verify impact and user protection; analyze systemic causes afterward. |
+| Members hesitate to say "I don't know." | Shaky assumptions are treated as verified facts. | Keep an open list of questions/assumptions; leaders model admitting unknowns. |
+| Dissent is treated as insubordination. | Team locks onto an unverified solution early. | Use concrete examples, evaluation criteria, and small experiments. |
+| All changes are decided in side conversations. | Absent members miss rationale and cannot challenge them. | Record conclusions and review paths in an accessible place. |
+| Bugs recur yet nobody dares suggest changing the process. | Continuous improvement becomes purely ceremonial. | Pick small improvement experiments and publish results without blame. |
 
-### 8.4. Bảo vệ người báo rủi ro nhưng vẫn kiểm tra thông tin
+### 8.4. Protecting Risk Reporters While Still Checking the Facts
 
-An toàn không có nghĩa mọi cảnh báo đều tự động đúng. Khi một thành viên nói “API này có thể gây mất dữ liệu”, nhóm nên hỏi:
+Safety does not mean every warning is automatically right. When someone says "This API might lose data," the team should ask:
 
-1. Kịch bản nào có thể xảy ra?
-2. Điều gì đã được quan sát và điều gì còn là giả thuyết?
-3. Hậu quả và khả năng lan rộng là gì?
-4. Cách kiểm tra an toàn và nhanh nhất là gì?
-5. Ai cần tham gia quyết định?
+1. What scenario could occur?
+2. What has been observed vs. what is still a hypothesis?
+3. What is the consequence and blast radius?
+4. What is the fastest, safest way to check it?
+5. Who needs to be involved in the decision?
 
-Cách đó **tôn trọng người nêu vấn đề** đồng thời bảo vệ chất lượng ra quyết định. Không ai bị buộc phải chứng minh rủi ro đến mức tuyệt đối trước khi được phép đặt câu hỏi.
+This approach **respects the person raising the concern** while protecting decision quality. Nobody should be forced to prove a risk beyond a shadow of a doubt before being allowed to ask a question.
 
-## 9. Focus: giữ thời gian tập trung mà không cô lập thông tin
+## 9. Focus: Preserving Concentration Without Isolating Information
 
-Thường xuyên trao đổi không có nghĩa tất cả thành viên phải phản hồi mọi tin nhắn ngay lập tức. **Focus** nhấn mạnh việc nhóm có đủ thời gian, không gian và mục tiêu rõ để hoàn thành công việc quan trọng.
+Frequent communication does not mean everyone must answer every message instantly. **Focus** emphasizes giving the team enough time, space, and clear goals to finish important work.
 
-Một nhóm có thể có tình trạng:
+A team might fall into a state where:
 
-- Mỗi người cùng lúc theo sáu hạng mục.
-- Cuộc họp liên tục cắt ngang các phiên kiểm thử hoặc điều tra lỗi.
-- Câu hỏi nghiệp vụ nhỏ gửi riêng cho nhiều người, không ai biết đã có câu trả lời chưa.
-- Công việc vừa gần xong lại bị thay ưu tiên mà không rõ tác động.
+- Each person tracks six items simultaneously.
+- Meetings repeatedly interrupt testing or debugging sessions.
+- Small business questions are sent privately to different people, leaving everyone unsure what was answered.
+- Nearly finished work gets reprioritized without clear impact analysis.
 
-Kết quả là mọi người có vẻ bận nhưng **thời gian từ lúc bắt đầu tới khi hoàn thành một phần giá trị kéo dài**.
+The result is everyone looking busy while **the time from starting a value slice to finishing it stretches out**.
 
-### 9.1. Một số cách bảo vệ Focus
+### 9.1. Ways to Protect Focus
 
-- Thống nhất **một hoặc vài mục tiêu gần** đủ rõ, tránh đổi hướng vì từng yêu cầu nhỏ.
-- Giới hạn số hạng mục đang thực hiện phù hợp với năng lực.
-- Dành khoảng làm việc tập trung, có cách đánh dấu khi không nên bị ngắt bởi việc thường.
-- Có **kênh riêng cho sự cố thực sự khẩn**, tránh biến mọi tin nhắn thành khẩn.
-- Hỏi trực tiếp khi tiết kiệm đáng kể thời gian, nhưng ghi kết luận và tôn trọng ngữ cảnh người được hỏi.
-- Khi hạng mục bị chặn, hỗ trợ tháo chặn trước khi kéo thêm nhiều công việc mới.
+- Agree on **one or a few near-term goals** clearly enough to avoid pivoting on every minor ask.
+- Limit work in progress to match actual capacity.
+- Reserve uninterrupted focus blocks with a signal showing when routine interruptions should wait.
+- Maintain a **separate channel for genuinely urgent incidents**, preventing every message from becoming "urgent."
+- Ask directly when it saves significant time, while recording conclusions and respecting the recipient's context.
+- When an item is blocked, help unblock it before pulling in more new work.
 
-Những quy tắc này có thể sử dụng tư duy **Kanban về WIP và flow**, dù Crystal không bắt buộc một bảng Kanban hay WIP limit cố định.
+These habits can draw on **Kanban thinking around WIP and flow**, even though Crystal does not mandate a Kanban board or fixed WIP limits.
 
-### 9.2. Cân bằng giao tiếp thẩm thấu với quyền tập trung
+### 9.2. Balancing Osmotic Communication with the Right to Focus
 
-Một khu vực làm việc chung có thể giúp thông tin lan truyền nhanh nhưng cũng gây nhiễu. Nhóm có thể bố trí thời điểm thảo luận ngắn, khu vực yên tĩnh, hoặc cách ghi câu hỏi trong kênh chung để người có chuyên môn trả lời khi phù hợp.
+A shared work area speeds up information flow but can also create noise. Teams can designate brief discussion windows, quiet zones, or a shared channel for questions that experts answer at suitable moments.
 
-**Chính sách khẩn cấp rõ** giúp nhóm phân biệt lúc cần gián đoạn ngay để bảo vệ người dùng với lúc có thể chờ một khoảng hợp lý để không phá vỡ công việc đang tiến.
+**A clear urgency policy** helps distinguish when an immediate interruption is needed to protect users from when waiting briefly preserves ongoing progress.
 
-## 10. Tiếp cận thuận tiện người hiểu nghiệp vụ và người dùng chuyên gia
+## 10. Easy Access to Business Experts and Expert Users
 
-Một sản phẩm có thể được xây đúng theo tài liệu mà vẫn sai nhu cầu thực nếu **người hiểu công việc của người dùng không thể được hỏi kịp thời**. Crystal coi việc tiếp cận những người này là điều kiện quan trọng của phản hồi.
+A product can be built exactly to spec and still miss real needs if **people who understand the user's work cannot be reached in time**. Crystal views access to these people as vital for feedback.
 
-Ví dụ, user story ghi:
+For example, a user story reads:
 
-> “Là học viên, tôi muốn hủy đăng ký buổi hướng dẫn để có thể thay đổi kế hoạch.”
+> "As a learner, I want to cancel my session registration so I can change my plans."
 
-Nhóm cần biết:
+The team needs to know:
 
-- Có được hủy sau thời điểm chốt danh sách không?
-- Khi hủy, chỗ trống có ngay lập tức được cấp cho người khác không?
-- Có phải thông báo cho giảng viên hoặc học viên trong danh sách chờ không?
-- Người học gửi lại cùng yêu cầu hủy thì hệ thống xử lý thế nào?
-- Người học có quyền hủy đăng ký thay người khác hay không?
+- Can learners cancel after the roster lock deadline?
+- When canceled, is the freed seat immediately offered to someone else?
+- Must the instructor or waitlisted learners be notified?
+- If the learner sends the same cancellation request twice, how should the system behave?
+- Can a learner cancel a registration on someone else's behalf?
 
-Nếu mỗi câu hỏi phải chờ một tuần, nhóm sẽ có xu hướng tự giả định rồi làm lại sau. **Tiếp cận người hiểu nghiệp vụ sớm** giúp giảm vòng lặp sửa hiểu sai.
+If each question waits a week, the team will guess and rework later. **Early access to business experts** shrinks the loop of fixing misunderstandings.
 
-### 10.1. “Expert user” không nhất thiết là một chức danh
+### 10.1. "Expert User" Is Not Necessarily One Job Title
 
-Người có hiểu biết có thể là nhân viên vận hành lớp, giảng viên, học viên nhiều kinh nghiệm, đại diện hỗ trợ khách hàng, chủ sản phẩm hoặc chuyên gia về quy định. **Một người không nhất thiết biết mọi góc của vấn đề**.
+Knowledgeable people might be class operations staff, instructors, experienced learners, customer support reps, the product owner, or compliance specialists. **One person does not necessarily know every angle of a problem.**
 
-Ví dụ, Product Owner có thể hiểu giá trị và ưu tiên nhưng cần nhân viên vận hành giải thích quy tắc xếp chỗ. Một chuyên gia an toàn thông tin có thể cần tham gia khi chức năng liên quan phân quyền.
+For instance, a Product Owner may understand value and priorities yet rely on operations staff to explain seat-allocation rules. An information security specialist may be needed when permissions are involved.
 
-Nhóm nên phân biệt:
+Teams should distinguish:
 
-- **Ai cung cấp hiểu biết?**
-- **Ai có quyền quyết định một quy tắc hoặc ưu tiên?**
-- **Ai sẽ xác minh hành vi với người dùng thật?**
+- **Who supplies domain knowledge?**
+- **Who has authority to decide a rule or priority?**
+- **Who will verify behavior with real users?**
 
-### 10.2. Thiết lập phản hồi sớm mà không tạo nút thắt mới
+### 10.2. Setting Up Early Feedback Without Creating New Bottlenecks
 
-Một cách làm thực dụng:
+A pragmatic approach:
 
-1. Có danh sách câu hỏi nghiệp vụ đang mở cùng mức ảnh hưởng.
-2. Xác định người hoặc nhóm có thể trả lời từng loại câu hỏi.
-3. Có khung trao đổi ngắn, đủ thường xuyên cho hạng mục đang phát triển.
-4. Ghi quyết định gần user story, ví dụ và tiêu chí chấp nhận.
-5. Kiểm tra lại nếu dữ liệu thực tế cho thấy quy tắc ban đầu chưa phù hợp.
+1. Maintain an open list of business questions ranked by impact.
+2. Identify who or which group can answer each type of question.
+3. Schedule short, frequent sync windows for active items.
+4. Record decisions alongside user stories, examples, and acceptance criteria.
+5. Re-check if real data shows the initial rule does not work.
 
-Không cần mời mọi chuyên gia dự toàn bộ cuộc họp kỹ thuật; họ cần **có mặt đúng lúc quyết định phụ thuộc vào kiến thức của họ**.
+There is no need to invite every expert to every technical meeting; they need to be **present when decisions depend on their knowledge**.
 
-## 11. Môi trường kỹ thuật giúp phản hồi đáng tin
+## 11. Technical Environment for Reliable Feedback
 
-Crystal không chỉ quan tâm đến con người. Thuộc tính **technical environment** trong Crystal Clear thường nhấn mạnh những điều kiện như **kiểm thử tự động phù hợp, quản lý cấu hình/phiên bản và tích hợp thường xuyên**.
+Crystal does not focus solely on people. The **technical environment** property in Crystal Clear specifically highlights conditions like **appropriate automated tests, configuration/version management, and frequent integration**.
 
-Nhóm có thể trao đổi rất tốt, nhưng nếu mỗi thay đổi phải mất ba ngày mới biết có làm hỏng hệ thống không, việc bàn giao thường xuyên vẫn khó đạt.
+A team can communicate wonderfully, yet if each change takes three days to reveal whether it broke the system, frequent delivery remains out of reach.
 
-| Khả năng kỹ thuật | Vai trò trong vòng phản hồi | Ví dụ |
+| Technical Capability | Role in the Feedback Loop | Example |
 |---|---|---|
-| **Version/configuration management** | Biết phiên bản và cấu hình nào tạo ra kết quả; có thể kiểm tra và phục hồi thay đổi. | Xác định commit gây lỗi đăng ký, theo dõi thay đổi hợp đồng API. |
-| **Automated tests** | Kiểm tra nhanh quy tắc và hồi quy đã biết. | Test hủy đăng ký không trả chỗ trống hai lần. |
-| **Frequent integration** | Phát hiện xung đột và sai hợp đồng giữa thành phần sớm. | Giao diện và backend kiểm tra cùng trạng thái đăng ký thường xuyên. |
-| **Contract/integration tests** | Kiểm tra kỳ vọng giữa các hệ thống. | Trạng thái **WAITLISTED** được hiển thị đúng từ API tới giao diện. |
-| **Observability** | Nhận biết hành vi và lỗi thực trong môi trường sử dụng. | Theo dõi tỷ lệ lỗi ghi đăng ký và sự cố gửi xác nhận. |
-| **Môi trường dùng thử phù hợp** | Cho người dùng/chuyên gia đánh giá phần mềm thực. | Mời nhân viên lớp kiểm tra quy trình trước khi mở rộng. |
+| **Version/configuration management** | Know which version and config produced a result; inspect and revert changes. | Pinpoint the commit causing registration failure; track API contract changes. |
+| **Automated tests** | Quickly verify rules and known regressions. | Test that canceling registration does not release the seat twice. |
+| **Frequent integration** | Catch conflicts and contract mismatches between components early. | UI and backend regularly verify the same registration states. |
+| **Contract/integration tests** | Verify expectations across systems. | Verify **WAITLISTED** status propagates accurately from API to UI. |
+| **Observability** | Detect actual behavior and errors in the usage environment. | Track registration write failure rates and confirmation delivery issues. |
+| **Suitable trial environment** | Let users/experts evaluate real software. | Invite class staff to test the flow before broad rollout. |
 
-Các thực hành kỹ thuật phải phù hợp rủi ro. Với hệ thống dữ liệu cá nhân, kiểm thử quyền truy cập và bảo vệ dữ liệu là điều cần thiết; với thay đổi đồng thời trong hệ thống đăng ký, unit test riêng lẻ không đủ bảo đảm tính nhất quán.
+Technical practices must match risk. For personal data systems, permission and data protection tests are essential; for concurrent registration changes, unit tests alone cannot guarantee consistency.
 
-### 11.1. Phản hồi nhanh không đồng nghĩa “pipeline xanh”
+### 11.1. Fast Feedback Does Not Mean "Green Pipeline"
 
-Một bộ kiểm thử có thể xanh vì **không có trường hợp nào kiểm tra lỗi thực sự quan trọng**. Giả sử hai học viên cùng đăng ký chỗ cuối: mỗi request đọc thấy còn một chỗ và cả hai đều ghi thành công. Unit test của hàm kiểm tra chỗ có thể đạt, trong khi dữ liệu thực đã sai.
+A test suite can stay green because **no test covers the defect that actually matters**. Suppose two learners register for the last seat simultaneously: each request reads one seat remaining and both succeed. Unit tests for the seat-check function pass, yet real data is now corrupted.
 
-Nhóm cần kết hợp kiểm thử logic, tích hợp, tình huống đồng thời, tiêu chí nghiệp vụ và giám sát vận hành theo rủi ro. **Tín hiệu có ý nghĩa quan trọng hơn tốc độ hoặc màu sắc của dashboard**.
+Teams must combine logic, integration, concurrency, and business-criteria tests with operational monitoring proportional to risk. **Meaningful signal matters more than pipeline speed or dashboard color.**
 
-### 11.2. Mối liên hệ với XP
+### 11.2. Relationship with XP
 
-Thực hành **TDD, pair programming, refactoring và continuous integration** trong XP có thể hỗ trợ rất tốt một nhóm theo tư duy Crystal. Crystal giúp nhóm đặt câu hỏi về **môi trường cộng tác và khả năng phản hồi**; XP cung cấp những kỹ thuật cụ thể để kiểm tra thay đổi mã sớm hơn.
+Practices like **TDD, pair programming, refactoring, and continuous integration** from XP pair very well with a Crystal-minded team. Crystal prompts questions about **collaborative environment and feedback capability**; XP supplies concrete engineering techniques to test code changes sooner.
 
-Không cần tuyên bố dùng toàn bộ XP mới có thể áp dụng một vài kỹ thuật; điều quan trọng là nhóm biết **chúng giải quyết rủi ro nào**.
+You do not need to declare full XP adoption to adopt a few practices; what matters is knowing **which risks they address**.
 
-## 12. Các vòng phản hồi: từ cuộc trao đổi đến sản phẩm thực
+## 12. Feedback Loops: From Conversation to Live Product
 
-Một nhóm theo tư duy Crystal cần nhiều cấp phản hồi, thay vì phụ thuộc duy nhất vào cuộc họp tổng kết hoặc ngày release.
+A Crystal-minded team needs multiple layers of feedback instead of relying solely on end-of-phase meetings or release day.
 
-| Vòng | Nguồn phản hồi | Điều có thể học | Rủi ro nếu thiếu |
+| Loop | Feedback Source | What Can Be Learned | Risk if Missing |
 |---|---|---|---|
-| **Trong lúc trao đổi** | Đồng nghiệp, chuyên gia nghiệp vụ, người dùng. | Quy tắc, thuật ngữ và giả định có đang bị hiểu sai không? | Mã được xây theo cách hiểu không nhất quán. |
-| **Trong lúc viết mã** | Pair programming, kiểm thử đơn vị, phân tích tĩnh. | Một thay đổi nhỏ có làm sai quy tắc đã biết không? | Lỗi lan sang những phần phụ thuộc. |
-| **Khi tích hợp** | CI, contract tests, integration tests. | Các thành phần có hoạt động cùng nhau không? | Lỗi chỉ lộ khi gần phát hành. |
-| **Khi bàn giao lát giá trị** | Kiểm thử chấp nhận, trải nghiệm của người dùng phù hợp. | Phần mềm có giải quyết vấn đề và dễ sử dụng không? | Nhóm tạo nhiều output nhưng ít giá trị. |
-| **Sau khi đưa vào sử dụng** | Quan sát vận hành, phản hồi hỗ trợ, dữ liệu hành vi. | Có tác động không mong đợi hoặc rủi ro mới không? | Không nhận ra lỗi hoặc nhu cầu đã thay đổi. |
-| **Khi nhìn lại cách làm** | Phản tỉnh của nhóm. | Quy trình, tương tác và công cụ nên điều chỉnh ở đâu? | Các vấn đề về phối hợp cứ lặp lại. |
+| **During conversation** | Peers, business experts, users. | Are rules, terms, and assumptions misunderstood? | Code built on inconsistent interpretations. |
+| **While coding** | Pair programming, unit tests, static analysis. | Did a small change break known rules? | Defects spread into dependent parts. |
+| **At integration** | CI, contract tests, integration tests. | Do components actually work together? | Bugs surface only near release. |
+| **At value-slice delivery** | Acceptance testing, real user trials. | Does the software solve the problem and feel usable? | High output with little real value. |
+| **After rollout** | Operational telemetry, support feedback, usage data. | Are there unexpected side effects or new risks? | Failure to notice defects or shifting needs. |
+| **When reviewing practices** | Team reflection. | Where should process, interactions, and tools change? | Coordination problems keep repeating. |
 
-### 12.1. Phản hồi cần được chuyển thành hành động
+### 12.1. Feedback Must Turn into Action
 
-Giả sử người dùng nói “Tôi không biết đăng ký đã thành công chưa”. Một vòng phản hồi có ý nghĩa sẽ:
+Suppose users say "I don't know whether my registration went through." A meaningful feedback loop will:
 
-1. Làm rõ người dùng đã thao tác gì, ở trạng thái nào.
-2. Xác định thông báo hiện tại đã đáp ứng quy tắc và có dễ hiểu không.
-3. Chọn một thay đổi nhỏ, chẳng hạn phân biệt **đã xác nhận**, **đang chờ** và **thất bại**.
-4. Kiểm chứng kỹ thuật các trạng thái và cho người dùng thử lại.
-5. Quan sát liệu sự hiểu nhầm có giảm trong phạm vi phù hợp không.
+1. Clarify what the user did and in what state.
+2. Check whether current messaging satisfies rules and is clear.
+3. Pick a small change, such as distinguishing **confirmed**, **pending**, and **failed**.
+4. Technically verify those states and re-test with users.
+5. Observe whether confusion drops within the target scope.
 
-Nếu nhóm chỉ ghi phản hồi vào một danh sách không bao giờ xem lại, **vòng phản hồi vẫn chưa khép kín**.
+If a team merely logs feedback in a backlog nobody revisits, **the feedback loop remains unclosed**.
 
-### 12.2. Kiểm tra giả định chứ không chỉ xác nhận điều muốn tin
+### 12.2. Test Assumptions Rather Than Confirming What You Want to Believe
 
-Một buổi demo có thể chỉ dùng dữ liệu thuận lợi và người tham gia biết trước cách thao tác. Điều đó tạo cảm giác thành công, nhưng không phản ánh đủ những trường hợp thật: lỗi mạng, quyền truy cập sai, dữ liệu trống, thao tác lặp hoặc người dùng mới không hiểu ngôn ngữ trên giao diện.
+A demo using happy-path data and coached participants creates a sense of success, yet misses real-world cases: network drops, wrong permissions, empty states, repeated clicks, or new users confused by UI wording.
 
-Nhóm nên chủ động mời câu hỏi khó và kiểm tra ví dụ bất lợi; an toàn cá nhân giúp những ý kiến đó được nói ra.
+Teams should proactively invite hard questions and test unfavorable examples; personal safety enables those voices to be heard.
 
-## 13. Crystal với nhóm làm việc từ xa và kết hợp
+## 13. Crystal for Remote and Hybrid Teams
 
-Khái niệm giao tiếp thẩm thấu dễ hình dung khi mọi người ngồi gần nhau, nhưng nhiều nhóm hiện nay làm việc **remote hoặc hybrid**. Không nên giả vờ rằng một kênh chat tự động tạo ra trải nghiệm giống một phòng làm việc chung. Thay vào đó, nhóm cần **thiết kế lại đường đi của thông tin**.
+Osmotic communication is easy to picture when people sit together, yet many teams today work **remote or hybrid**. Do not pretend a chat channel automatically recreates a shared room. Instead, teams must **redesign how information travels**.
 
-### 13.1. Giữ mục tiêu, thay hình thức
+### 13.1. Keep the Goal, Change the Form
 
-| Mục tiêu Crystal | Khi gặp trực tiếp | Khi từ xa hoặc kết hợp |
+| Crystal Goal | When Co-located | When Remote or Hybrid |
 |---|---|---|
-| Phát hiện thay đổi quan trọng sớm | Có thể nghe cuộc trao đổi liên quan và tham gia ngay. | Kênh cập nhật chung, thẻ công việc liên kết thay đổi và thông báo có người nhận rõ. |
-| Hỏi nhanh người hiểu nghiệp vụ | Trao đổi tại chỗ hoặc ngay sau một phiên làm việc. | Khoảng thời gian có thể liên hệ, câu hỏi được gom và người thay thế khi vắng mặt. |
-| An toàn nêu ý kiến | Cách đáp lại phản biện trong cuộc họp. | Quy tắc phản hồi tôn trọng trong chat/call, lựa chọn trao đổi riêng khi cần, ghi kết luận công khai phù hợp. |
-| Chia sẻ ngữ cảnh kỹ thuật | Cùng xem màn hình hoặc pair programming. | Pair từ xa, chia sẻ màn hình, ghi ngắn quyết định và ví dụ kiểm thử. |
-| Bảo vệ tập trung | Khu vực yên tĩnh, tín hiệu không làm phiền. | Khung tập trung, thông báo không đồng bộ và kênh sự cố tách biệt. |
-| Cải tiến cách làm | Buổi nhìn lại cùng bảng hoặc ghi chú. | Phiên phản tỉnh có chuẩn bị, thu ý kiến trước, công bố quyết định và kiểm tra lại. |
+| Catch major changes early | Overhear relevant discussions and jump in right away. | Shared update channels, work cards linked to changes, and clear notification owners. |
+| Ask business experts quickly | Chat at a desk or right after a session. | Reserved contact hours, batched questions, and designated backups. |
+| Safety to voice concerns | How challenges are met in meetings. | Respectful response norms in chat/calls, private channels when needed, accessible public conclusions. |
+| Share technical context | Shoulder-surfing or pairing at one desk. | Remote pairing, screen sharing, concise decision notes and test examples. |
+| Protect focus | Quiet areas, do-not-disturb cues. | Focus blocks, async defaults, and separate incident channels. |
+| Improve ways of working | Retrospective around a physical board or notes. | Prepared reflection sessions, pre-collected input, published decisions and follow-ups. |
 
-### 13.2. Thông tin cần tìm được, không chỉ “đã gửi”
+### 13.2. Information Must Be Findable, Not Merely "Sent"
 
-Một câu trả lời quan trọng nằm trong tin nhắn riêng có thể giúp hai người nhưng để tám người còn lại tiếp tục theo giả định cũ. Vì vậy, sau cuộc trao đổi, cần ghi **quyết định cuối cùng**, ví dụ và ảnh hưởng vào vị trí mà người thực hiện công việc sẽ tìm.
+An important answer buried in a direct message helps two people while leaving eight others working off old assumptions. Therefore, after discussions, record **the final decision**, examples, and impacts where implementers will look.
 
-Không nhất thiết phải viết tài liệu dài. Một đoạn ngắn cạnh PBI, một hợp đồng API được cập nhật hoặc một bản ghi quyết định thiết kế phù hợp có thể đủ.
+Lengthy documents are unnecessary. A short note on the PBI, an updated API contract, or an architecture decision record often suffices.
 
-### 13.3. Hạn chế mệt mỏi do thông báo
+### 13.3. Curb Notification Fatigue
 
-Nếu mọi thay đổi nhỏ đều @all, nhân viên dần bỏ qua thông báo. Nhóm nên phân biệt:
+If every minor update uses `@all`, people soon tune out alerts. Teams should distinguish:
 
-- **Thông tin cần biết ngay:** sự cố an toàn, thay đổi làm công việc đang tiến có nguy cơ sai.
-- **Thông tin cần xem trong ngày/khung phối hợp:** làm rõ ví dụ, kết quả tích hợp, quyết định liên quan.
-- **Thông tin có thể xem không đồng bộ:** ghi chú học hỏi, thay đổi tài liệu ít ảnh hưởng.
+- **Immediate action needed:** safety incidents, changes threatening active in-flight work.
+- **Same-day / coordination window:** example clarifications, integration results, relevant decisions.
+- **Async reading:** learning notes, low-impact documentation updates.
 
-Thời gian phản hồi kỳ vọng phải dựa trên giờ làm việc, chênh lệch múi giờ và chính sách trực sự cố, không coi việc luôn online là điều kiện để được đánh giá tốt.
+Expected response times must respect working hours, time zones, and on-call policies rather than rewarding constant online presence.
 
-## 14. Tình huống xuyên suốt: nhóm phát triển tính năng đăng ký buổi học
+## 14. End-to-End Scenario: A Team Building Session Registration
 
-**Tình huống dưới đây hoàn toàn giả định**, được dùng để minh họa Crystal và các quyết định có thể điều chỉnh theo hoàn cảnh. Không phải một quy trình chính thức bắt buộc của Crystal.
+**The scenario below is purely hypothetical**, illustrating Crystal and context-dependent decisions. It is not a mandatory formal Crystal workflow.
 
-### 14.1. Bối cảnh
+### 14.1. Context
 
-Một nhóm tám người xây chức năng đăng ký buổi hướng dẫn trực tuyến cho nền tảng học lập trình. Nhóm gồm người phụ trách sản phẩm, nhà thiết kế, các kỹ sư phát triển, người có góc nhìn kiểm thử và một thành viên hiểu vận hành lớp học. Một phần nhóm ở cùng địa điểm, phần còn lại làm từ xa.
+An eight-person team builds online tutoring session registration for a coding platform. The team includes a product owner, designer, developers, testing perspective, and a member who understands class operations. Part of the team is co-located; the rest are remote.
 
-Mục tiêu sản phẩm:
+Product goal:
 
-> Học viên tìm và đăng ký được buổi hướng dẫn phù hợp, không phải liên hệ thủ công, đồng thời hệ thống không xác nhận vượt số chỗ còn lại.
+> Learners find and register for suitable tutoring sessions without manual support, and the system never confirms beyond remaining seats.
 
-Nhóm dự kiến xây trong một giai đoạn gồm tìm buổi, đăng ký, gửi thông báo, đổi buổi, hủy và danh sách chờ. Ban đầu họ định chia công việc theo lớp: hoàn thành toàn bộ database, sau đó API, rồi giao diện và kiểm thử cuối.
+The team plans to build session browsing, registration, notifications, rescheduling, cancellations, and waitlists in one phase. Initially they plan to split work by layer: finish the entire database, then the API, then UI, and test at the end.
 
-### 14.2. Những vấn đề xuất hiện
+### 14.2. Problems That Emerge
 
-| Quan sát | Tác động |
+| Observation | Impact |
 |---|---|
-| Quy tắc “chỗ còn trống” được hiểu khác nhau giữa vận hành và phát triển. | Dữ liệu và giao diện có thể thông báo sai khả năng đăng ký. |
-| Người kiểm thử biết một trường hợp gửi yêu cầu lặp nhưng ngại nêu vì đã sát mốc demo. | Rủi ro tạo đăng ký trùng bị phát hiện muộn. |
-| Các thành viên ở xa không được biết quyết định đổi trạng thái API trong cuộc nói chuyện riêng. | Hai phía tích hợp khác hợp đồng. |
-| Thành viên liên tục chuyển giữa nhiều hạng mục. | Thời gian hoàn thành một lát giá trị kéo dài. |
-| Người vận hành chỉ có mặt ở cuộc họp cuối giai đoạn. | Câu hỏi về quy tắc hủy, giới hạn và trạng thái bị chờ. |
+| "Available seats" is interpreted differently by operations and engineering. | Data and UI could report false availability. |
+| A tester spots a duplicate-request edge case but hesitates to speak up right before a demo. | Duplicate-registration risk is caught late. |
+| Remote members miss an API status change decided in a side chat. | Both sides integrate against mismatched contracts. |
+| Members constantly switch among multiple items. | Lead time for finishing a single value slice drags out. |
+| Operations only attends the end-of-phase meeting. | Questions on cancellation rules, limits, and statuses sit unanswered. |
 
-Nhóm quyết định thay đổi **cách cộng tác và vòng phản hồi**, không vội thêm nhiều biểu mẫu.
+The team decides to change **its collaboration habits and feedback loops**, without rushing to add heavy forms.
 
-### 14.3. Thiết kế lại cách làm theo các thuộc tính Crystal
+### 14.3. Redesigning Practices Around Crystal Properties
 
-| Thuộc tính | Thay đổi thử trong nhóm | Bằng chứng cần quan sát |
+| Property | Trial Change in the Team | Evidence to Observe |
 |---|---|---|
-| Frequent delivery | Chia sản phẩm thành lát xem giờ, đăng ký cơ bản, xác nhận, rồi các tình huống bổ sung. | Phần nào đã dùng được, có thể đưa người dùng đánh giá sớm? |
-| Reflective improvement | Nhìn lại sau mỗi lần bàn giao và chọn một cải tiến nhỏ. | Trở ngại lặp có giảm không? |
-| Osmotic communication | Có kênh chung cho thay đổi API và câu hỏi chặn công việc; người liên quan trao đổi trực tiếp khi cần. | Số lần tích hợp sai vì người khác không biết quyết định có giảm không? |
-| Personal safety | Thống nhất người báo rủi ro được hỏi làm rõ chứ không bị trách “làm chậm”. | Rủi ro có được nêu trước khi phần mềm được đánh dấu hoàn thành không? |
-| Focus | Hạn chế số hạng mục đang mở; ưu tiên hoàn thành lát đang làm trước khi kéo thêm. | WIP và thời gian hoàn thành hạng mục có cải thiện không? |
-| Access to expert users | Người vận hành lớp có khung trao đổi ngắn trong thời gian triển khai. | Câu hỏi nghiệp vụ được giải quyết sớm và ít làm lại không? |
-| Technical environment | Tích hợp thường xuyên, kiểm thử tự động cho quy tắc, kiểm tra API và tình huống đồng thời. | Lỗi được phát hiện ở bước nào, chất lượng có giữ được không? |
+| Frequent delivery | Split into viewing times, basic registration, confirmation, then extra cases. | What is usable and ready for early user evaluation? |
+| Reflective improvement | Review after each delivery cycle and pick one small improvement. | Do recurring blockers decrease? |
+| Osmotic communication | Shared channel for API changes and blocking questions; direct sync when needed. | Do integration mismatches from missed decisions drop? |
+| Personal safety | Agree that risk reporters get clarifying questions, not blame for "slowing down." | Are risks raised before items are marked done? |
+| Focus | Limit open items; finish the active slice before pulling more. | Do WIP and item completion times improve? |
+| Access to expert users | Operations rep holds short sync windows during implementation. | Are business questions settled earlier with less rework? |
+| Technical environment | Frequent integration, automated rule tests, API checks, concurrency scenarios. | At which stage are bugs caught, and is quality maintained? |
 
-### 14.4. Vòng giao đầu tiên: xem và chọn buổi còn chỗ
+### 14.4. First Delivery Cycle: Viewing and Selecting Available Sessions
 
-Nhóm chọn một phần nhỏ:
+The team picks a small slice:
 
-> Với vai trò là học viên, tôi muốn xem các buổi hướng dẫn còn chỗ để chọn được buổi phù hợp với lịch học.
+> As a learner, I want to view tutoring sessions with available seats so I can pick one fitting my schedule.
 
-Qua trao đổi với người vận hành:
+Through discussions with operations:
 
-- Chỗ còn trống phải phản ánh giới hạn đăng ký thực tế.
-- Buổi đã hủy hoặc đã đóng đăng ký không được hiển thị như còn nhận người.
-- Khi dữ liệu không tải được, hệ thống không được giả định là còn chỗ.
+- Remaining seats must reflect actual booking limits.
+- Canceled or closed sessions must not appear open.
+- When data fails to load, the system must not assume seats are available.
 
-Nhóm xây phần hiển thị đã tích hợp, kiểm tra các ví dụ và mời vài học viên dùng thử. Phản hồi cho thấy học viên cần lọc theo múi giờ rõ ràng hơn. Nhóm quyết định điều chỉnh cách hiển thị giờ trước khi đầu tư vào bộ lọc phức tạp.
+The team builds an integrated display, verifies examples, and invites several learners to try it. Feedback shows learners need clearer time-zone filtering. The team adjusts time display before investing in complex filters.
 
-Đây là **bàn giao thường xuyên và phản hồi sớm**: thay đổi thứ tự giá trị dựa trên hành vi quan sát, không đợi toàn bộ hệ thống hoàn thành.
+This is **frequent delivery and early feedback**: reprioritizing value based on observed behavior rather than waiting for the whole system to finish.
 
-### 14.5. Vòng giao thứ hai: đăng ký một chỗ mà không vượt sức chứa
+### 14.5. Second Delivery Cycle: Booking One Seat Without Exceeding Capacity
 
-Nhóm làm rõ story:
+The team clarifies the story:
 
-> Với vai trò là học viên đã chọn được buổi phù hợp, tôi muốn đăng ký một chỗ còn trống để biết chắc mình có thể tham gia.
+> As a learner who picked a suitable session, I want to reserve one open seat so I know I can attend.
 
-Ví dụ tiêu chí chấp nhận:
+Sample acceptance criteria:
 
-1. Học viên có quyền đăng ký được chấp nhận nếu còn chỗ và buổi đang mở.
-2. Hai yêu cầu cạnh tranh chỗ cuối không được làm số đăng ký vượt sức chứa.
-3. Gửi lặp một yêu cầu tương đương không tự tạo thêm đăng ký trùng.
-4. Nếu ghi đăng ký thất bại, không được hiển thị thông báo thành công sai.
-5. Người dùng chỉ xem hoặc thay đổi dữ liệu đăng ký trong phạm vi quyền của mình.
+1. An eligible learner is accepted if seats remain and the session is open.
+2. Two requests competing for the last seat must never exceed capacity.
+3. Resubmitting an equivalent request must not create duplicate registrations.
+4. If saving fails, no false success message may be shown.
+5. Users can view or alter registration data only within their permissions.
 
-**Bước ngoặt cộng tác:** một thành viên trẻ nêu nghi ngờ về hai yêu cầu đồng thời. Thay vì bỏ qua, người dẫn dắt hỏi nhóm mô tả ví dụ và kiểm chứng. Kiểm thử đơn vị của hàm kiểm tra chỗ đã đạt, nhưng kiểm thử tích hợp với yêu cầu gần đồng thời phát hiện lỗi do thiếu cơ chế cập nhật trạng thái nhất quán.
+**Collaboration turning point:** a junior member voices doubt about two concurrent requests. Instead of brushing it aside, the lead asks the team to describe an example and verify it. Unit tests for the seat-check function passed, yet integration tests with near-simultaneous requests uncover a bug caused by lacking consistent state updates.
 
-Nhóm sửa phần ghi dữ liệu, bổ sung kiểm tra hồi quy và chỉ coi lát đăng ký hoàn thành khi các ràng buộc thiết yếu được đáp ứng. **An toàn khi nêu vấn đề tạo tiền đề cho phản hồi kỹ thuật có giá trị**.
+The team fixes persistence, adds regression tests, and marks the slice done only after essential constraints pass. **Safety to speak up created the condition for valuable technical feedback.**
 
-### 14.6. Vòng giao thứ ba: trạng thái và phản hồi cho người học
+### 14.6. Third Delivery Cycle: Status and Learner Feedback
 
-Khi luồng đăng ký cơ bản đã an toàn, nhóm xem lại trải nghiệm. Học viên nhận thấy trang đôi khi hiển thị **đang xử lý** nhưng không biết có nên bấm lại hay không. Nhóm bàn với đại diện vận hành và người dùng để:
+Once core registration is safe, the team reviews user experience. Learners notice the page sometimes shows **processing** without clarifying whether to click again. The team works with operations and users to:
 
-- Phân biệt trạng thái chưa xác nhận với trạng thái đã thành công.
-- Hiển thị hướng dẫn an toàn khi mạng gián đoạn.
-- Không phát email “đã đăng ký” khi giao dịch chưa được xác nhận.
-- Bảo đảm thao tác lặp không làm sai dữ liệu.
+- Distinguish unconfirmed status from confirmed success.
+- Show safe guidance when network drops.
+- Avoid sending a "registered" email before the transaction is confirmed.
+- Ensure repeated actions do not corrupt data.
 
-Nhóm chia thay đổi thành phần có thể kiểm chứng và tiếp tục quan sát phản hồi. Không cần tự động xây cả hệ thống danh sách chờ nếu bằng chứng đang cho thấy điểm khó nhất là hiểu trạng thái đăng ký.
+The team splits changes into verifiable parts and continues watching feedback. There is no need to automatically build a full waitlist system if evidence shows the hardest pain point is understanding registration status.
 
-### 14.7. Phản tỉnh sau ba vòng
+### 14.7. Reflection After Three Cycles
 
-Trong buổi cải tiến, nhóm ghi nhận:
+In their improvement session, the team records:
 
-| Điều quan sát | Giả thuyết nguyên nhân | Thử nghiệm cải tiến |
+| Observation | Root-Cause Hypothesis | Improvement Experiment |
 |---|---|---|
-| Câu hỏi nghiệp vụ được trả lời nhanh hơn. | Khung trao đổi đúng lúc giảm việc chờ và tự đoán. | Tiếp tục, nhưng gom câu hỏi để không ngắt quãng liên tục. |
-| Lỗi tích hợp API giảm trong những hạng mục vừa làm. | Quyết định được ghi chung và kiểm thử hợp đồng chạy sớm. | Chuẩn hóa cách cập nhật hợp đồng khi thay đổi trạng thái. |
-| Một số thành viên vẫn thấy nhiều tin nhắn không liên quan. | Kênh chung thiếu quy tắc phân loại thông tin. | Tách tin khẩn, quyết định và thông tin tham khảo; kiểm tra tác động. |
-| Rủi ro được nêu sớm hơn. | Phản biện có ví dụ được tiếp nhận tích cực. | Duy trì cách thảo luận theo bằng chứng và người nêu ý kiến được tôn trọng. |
-| Nhóm chưa biết rõ tính năng có cải thiện outcome không. | Dữ liệu hành vi và phương pháp quan sát còn thiếu. | Thống nhất tín hiệu kết quả với người phụ trách sản phẩm trước đợt thử tiếp. |
+| Business questions get answered faster. | Timely sync windows cut waiting and guessing. | Continue, batching questions to avoid constant interruptions. |
+| API integration bugs fell in recent items. | Decisions posted publicly and contract tests run early. | Standardize contract updates when statuses change. |
+| Some members still see too many irrelevant messages. | Shared channel lacks message categorization. | Separate urgent, decisions, and FYI notes; check impact. |
+| Risks are surfaced earlier. | Evidence-backed challenges were welcomed. | Keep evidence-based discussion and respect risk reporters. |
+| Unsure whether features improved product outcomes. | Behavioral data and observation plan still missing. | Agree on outcome signals with the product owner before next trial. |
 
-Nhóm **không tuyên bố Crystal đã giải quyết mọi vấn đề**. Họ có cơ sở điều chỉnh một vài thói quen dựa trên bằng chứng, tiếp tục giữ những giới hạn của dữ liệu và rủi ro thực tế trong quyết định.
+The team **does not claim Crystal solved everything**. They have evidence-backed grounds to adjust habits while keeping data limits and real risks visible in decisions.
 
-## 15. Crystal và việc tăng quy mô hoặc mức độ hệ trọng
+## 15. Crystal as Scale or Criticality Increases
 
-Cách trao đổi của một nhóm nhỏ quen biết nhau có thể không còn đủ khi sản phẩm mở rộng sang nhiều nhóm, nhiều khu vực, nhiều hệ thống hoặc phạm vi an toàn cao hơn.
+Communication habits of a small tight-knit team may fail when the product expands across multiple teams, locations, systems, or higher safety domains.
 
-### 15.1. Quy mô nhóm tăng làm thay đổi đường đi thông tin
+### 15.1. Growing Team Size Alters Information Pathways
 
-Khi số người và số phụ thuộc tăng:
+As people and dependencies multiply:
 
-- Không phải ai cũng có thể biết mọi quyết định qua trao đổi tự nhiên.
-- Hợp đồng dữ liệu/API và ranh giới trách nhiệm cần rõ hơn.
-- Sự thay đổi của một nhóm có thể ảnh hưởng nhiều nhóm khác.
-- Việc chỉ dựa vào trí nhớ cá nhân làm tăng rủi ro khi thành viên vắng mặt.
-- Cần có cơ chế thống nhất chất lượng, tích hợp và phản hồi xuyên nhóm.
+- Not everyone can learn every decision through casual conversation.
+- Data/API contracts and ownership boundaries must be sharper.
+- One team's change can impact many other teams.
+- Relying on individual memory raises risk when members are absent.
+- Mechanisms are needed to align cross-team quality, integration, and feedback.
 
-Điều chỉnh hợp lý là **giữ giao tiếp gần nơi thực hiện công việc và tăng sự rõ ràng ở các điểm giao giữa nhóm**, không nhất thiết biến mọi câu hỏi nhỏ thành một quy trình phê duyệt trung tâm.
+A sensible adjustment is **keeping communication close to the work while increasing clarity at inter-team boundaries**, rather than turning every small question into a centralized approval gate.
 
-### 15.2. Mức độ hệ trọng tăng cần bằng chứng mạnh hơn
+### 15.2. Higher Criticality Requires Stronger Evidence
 
-Ví dụ, việc thay đổi cách ghi tiến độ học có thể ảnh hưởng trải nghiệm; việc xử lý thanh toán, hồ sơ sức khỏe hoặc an toàn vận hành có thể gây hậu quả nghiêm trọng hơn. Nhóm cần:
+For example, altering learning-progress tracking affects UX; handling payments, health records, or operational safety carries far heavier consequences. The team must:
 
-- Làm rõ tiêu chuẩn và nghĩa vụ bắt buộc.
-- Chọn kiểm thử và bằng chứng xác minh phù hợp rủi ro.
-- Xác định quyền quyết định, kiểm soát truy cập và quy trình ứng phó.
-- Ghi quyết định thiết kế quan trọng và cách truy xuất khi cần.
-- Chuẩn bị giám sát, phục hồi và quản lý thay đổi.
+- Clarify mandatory standards and obligations.
+- Select tests and verification evidence proportional to risk.
+- Define decision authority, access controls, and incident procedures.
+- Record key design decisions and traceability when required.
+- Prepare monitoring, recovery, and change management.
 
-**Một nhóm cộng tác rất tốt vẫn không thể dùng niềm tin và giao tiếp thay thế bằng chứng về an toàn hoặc tuân thủ**.
+**Even a highly collaborative team cannot substitute trust and communication for safety or compliance evidence.**
 
-### 15.3. Bảng gợi ý chọn mức phối hợp
+### 15.3. Suggested Coordination Matrix
 
-| Bối cảnh | Có thể nhấn mạnh | Cần bổ sung khi rủi ro tăng |
+| Context | What to Emphasize | What to Add as Risk Grows |
 |---|---|---|
-| Nhóm nhỏ, ít phụ thuộc, mức hệ trọng vừa phải | Trao đổi trực tiếp, phần mềm nhỏ được bàn giao thường xuyên, cải tiến phản tỉnh. | Tiêu chuẩn chất lượng rõ, ghi quyết định quan trọng. |
-| Nhóm phân tán | Kênh chung, lịch tiếp cận chuyên gia, pair từ xa, cập nhật ngắn. | Chống thất lạc quyết định, phân biệt tin khẩn và không đồng bộ. |
-| Nhiều nhóm phụ thuộc | Mục tiêu giá trị chung và phản hồi xuyên nhóm. | Hợp đồng giao tiếp, tiêu chuẩn tích hợp, điều phối phụ thuộc. |
-| Sản phẩm có yêu cầu tuân thủ cao | Giao phần kiểm chứng được, phát hiện sai sớm, trao đổi liên chức năng. | Bằng chứng kiểm thử, kiểm soát và phê duyệt bắt buộc theo tổ chức. |
-| Đội vận hành chịu sự cố liên tục | Minh bạch blocker, tiếp cận người quyết định và hậu kiểm không đổ lỗi. | Cơ chế ứng phó khẩn, trách nhiệm thông tin, dự báo năng lực và cải tiến phòng ngừa. |
+| Small team, low dependencies, moderate criticality | Direct communication, frequent small software delivery, reflective improvement. | Clear quality standards, written record of major decisions. |
+| Distributed team | Shared channels, expert access schedule, remote pairing, short updates. | Prevent lost decisions; separate urgent from async info. |
+| Multiple dependent teams | Shared value goals and cross-team feedback. | Interface contracts, integration standards, dependency coordination. |
+| High-compliance product | Verifiable increments, early defect detection, cross-functional alignment. | Test evidence, mandatory organizational controls and sign-offs. |
+| Operations team under steady incidents | Blocker visibility, access to decision-makers, blameless postmortems. | Urgent response procedures, communication ownership, capacity forecasting, preventive fixes. |
 
-Bảng này không phải quy tắc chọn màu Crystal chính thức. Nó diễn đạt **nguyên tắc điều chỉnh cách làm theo đặc điểm công việc**.
+This table is not an official Crystal color-selection rule. It expresses **the principle of adapting practices to work characteristics**.
 
-## 16. So sánh Crystal với Scrum, Kanban và XP
+## 16. Comparing Crystal with Scrum, Kanban, and XP
 
-Crystal, Scrum, Kanban và XP có thể hỗ trợ những khía cạnh khác nhau của phát triển phần mềm thích ứng. Chúng không hoàn toàn loại trừ nhau, nhưng cũng không nên gộp máy móc thành một tập hợp mọi nghi thức và mọi công cụ.
+Crystal, Scrum, Kanban, and XP support different facets of adaptive software development. They are not mutually exclusive, nor should they be mechanically merged into a pile of every ceremony and tool.
 
-| Cách tiếp cận | Trọng tâm nổi bật | Ví dụ tác dụng trong sản phẩm học trực tuyến | Điều không nên đánh đồng |
+| Approach | Primary Focus | Example Value in an Online Learning Product | What Not to Equate It With |
 |---|---|---|---|
-| **Crystal** | Con người, giao tiếp, phản hồi, an toàn cộng tác và điều chỉnh cách làm theo bối cảnh. | Thành viên dám nêu rủi ro; người hiểu nghiệp vụ trả lời nhanh; nhóm giao phần nhỏ để học. | Một bộ lịch họp, vai trò hoặc màu sắc bắt buộc như nhau cho mọi nhóm. |
-| **Scrum** | Khung thực nghiệm với Scrum Team, artifact/commitment và các sự kiện trong Sprint. | Sprint Goal tập trung vào luồng đăng ký dùng được; Review kiểm tra kết quả và thích ứng backlog. | Chỉ là các cuộc họp hoặc một bảng ticket. |
-| **Kanban** | Hiển thị dòng công việc, quản lý WIP, chính sách rõ và cải tiến flow. | Nhóm thấy việc đang chờ xác nhận nghiệp vụ và hạn chế mở thêm việc. | Chỉ là ba cột “To do–Doing–Done”. |
-| **XP** | Thực hành phát triển và cộng tác kỹ thuật để phản hồi sớm, thay đổi an toàn. | TDD cho quy tắc số chỗ, CI và kiểm thử tích hợp sớm, pair xử lý trường hợp đồng thời. | Viết mã thật nhanh hoặc không cần thiết kế. |
+| **Crystal** | People, communication, feedback, safe collaboration, and context-driven adaptation. | Members dare raise risks; business experts respond fast; team delivers small slices to learn. | One mandatory meeting schedule, role set, or color for every team. |
+| **Scrum** | Empirical framework with Scrum Team, artifacts/commitments, and Sprint events. | Sprint Goal focuses on a working registration flow; Review inspects outcomes and adapts backlog. | Merely a set of meetings or a ticket board. |
+| **Kanban** | Visualizing workflow, managing WIP, explicit policies, and improving flow. | Team sees items stuck awaiting business confirmation and limits starting more work. | Simply three columns "To do–Doing–Done." |
+| **XP** | Engineering practices and technical collaboration for fast feedback and safe change. | TDD for seat rules, early CI and integration tests, pairing on concurrency cases. | Coding fast without design. |
 
-### 16.1. Một mô hình kết hợp có chủ đích
+### 16.1. A Purposeful Combination Model
 
-Một nhóm Scrum có thể:
+A Scrum team may:
 
-- Dùng **Sprint Goal, Product Backlog, Definition of Done** để làm rõ mục tiêu và chất lượng.
-- Dùng **Kanban board và WIP** để quan sát nút thắt đang chặn mục tiêu.
-- Dùng **TDD, CI, refactoring của XP** để rút ngắn phản hồi kỹ thuật.
-- Dùng tư duy **Crystal** để xem chất lượng giao tiếp, an toàn nêu vấn đề, đường tiếp cận chuyên gia và cách điều chỉnh phương pháp.
+- Use **Sprint Goal, Product Backlog, Definition of Done** to clarify direction and quality.
+- Use **Kanban board and WIP** to surface bottlenecks blocking the goal.
+- Use **XP's TDD, CI, and refactoring** to tighten technical feedback.
+- Use **Crystal thinking** to inspect communication quality, safety to speak up, expert access, and method tailoring.
 
-Việc kết hợp nên dựa trên vấn đề thực tế: nếu chất lượng mã đã tốt nhưng yêu cầu thường bị hiểu sai, bổ sung thêm hàng trăm bài unit test không thay thế được việc trao đổi với người dùng. Nếu trao đổi rất nhanh nhưng tích hợp thường hỏng, nhóm phải cải thiện môi trường kỹ thuật chứ không chỉ tăng số cuộc họp.
+Combinations should match real problems: if code quality is solid yet requirements are routinely misunderstood, adding hundreds of unit tests will not replace talking to users. If communication is fast yet integrations constantly break, the team must improve its technical environment rather than merely adding meetings.
 
-### 16.2. Không có phương pháp nào thay thế trách nhiệm sản phẩm
+### 16.2. No Methodology Replaces Product Accountability
 
-Mỗi nhóm vẫn cần làm rõ **ai nhận giá trị, điều kiện nào cho thấy một phần sản phẩm đủ dùng, rủi ro nào bắt buộc kiểm soát và cách học từ kết quả thật**. Các phương pháp cung cấp cơ chế hỗ trợ, không tự động tạo ra outcome nếu nhóm không kiểm tra giả thuyết.
+Every team still needs clarity on **who receives value, what conditions make a product slice usable, which risks must be controlled, and how to learn from real outcomes**. Methodologies provide supporting mechanisms; they do not automatically create outcomes if teams fail to test assumptions.
 
-## 17. Đo lường giao tiếp, phản hồi và an toàn một cách có trách nhiệm
+## 17. Measuring Communication, Feedback, and Safety Responsibly
 
-Việc cải tiến Crystal không nên chỉ dựa vào cảm nhận “mọi người nói chuyện nhiều hơn”. Một nhóm có thể họp liên tục nhưng hạng mục vẫn bị chặn. Ngược lại, nhóm nói ít hơn nhưng đúng lúc, có quyết định rõ và phản hồi nhanh có thể hoạt động tốt hơn.
+Improving Crystal should never rely solely on feeling "people are talking more." A team can meet constantly while work stays blocked. Conversely, a team that talks less—yet at the right time, with clear decisions and fast feedback—can perform far better.
 
-Nên kết hợp **tín hiệu định lượng và định tính**, quan sát theo thời gian và hiểu giới hạn đo lường.
+Combine **quantitative and qualitative signals**, track trends over time, and respect measurement limits.
 
-| Nhóm tín hiệu | Ví dụ cách quan sát | Câu hỏi cần trả lời |
+| Signal Group | Observation Examples | Questions to Answer |
 |---|---|---|
-| **Độ trễ làm rõ** | Thời gian từ lúc nêu câu hỏi nghiệp vụ tới khi có quyết định đủ dùng. | Nhóm có đang chờ thông tin quá lâu không? |
-| **Làm lại vì hiểu sai** | Những lần sửa do mâu thuẫn yêu cầu hoặc hợp đồng API. | Giao tiếp có phát hiện sai lệch trước khi mã lan rộng không? |
-| **Khả năng hoàn thành** | Cycle time, work item age, WIP, blocked time. | Công việc có đi qua hệ thống đều hơn không? |
-| **Tốc độ và độ tin cậy phản hồi kỹ thuật** | Thời gian phản hồi CI, lỗi tích hợp phát hiện muộn, flaky tests. | Nhóm có biết sớm một thay đổi làm hỏng điều gì không? |
-| **Chất lượng sản phẩm** | Lỗi hồi quy, sự cố dữ liệu, rủi ro chưa kiểm soát. | Phản hồi nhanh có thực sự bảo vệ sản phẩm không? |
-| **Tần suất bàn giao giá trị** | Các lát dùng được và đã được đánh giá trong giai đoạn. | Người dùng có cơ hội nhận xét sớm không? |
-| **Kết quả người dùng** | Tỷ lệ hoàn tất đăng ký, thời gian đạt tác vụ, phản hồi khó khăn. | Nhóm có đang giải quyết đúng vấn đề không? |
-| **An toàn khi phát biểu** | Trao đổi nhóm, khảo sát tự nguyện, dấu hiệu mọi người có thể nêu rủi ro. | Ý kiến bất lợi có được lắng nghe và xử lý tôn trọng không? |
+| **Clarification delay** | Time from raising a business question to getting a usable decision. | Is the team waiting too long for information? |
+| **Rework from misunderstanding** | Fixes caused by conflicting requirements or API contracts. | Does communication catch mismatches before code spreads? |
+| **Completion capability** | Cycle time, work item age, WIP, blocked time. | Is work flowing more smoothly through the system? |
+| **Speed and reliability of tech feedback** | CI feedback time, late integration bugs, flaky tests. | Does the team learn quickly when a change breaks something? |
+| **Product quality** | Regression defects, data incidents, uncontrolled risks. | Is fast feedback genuinely protecting the product? |
+| **Value delivery frequency** | Usable slices evaluated during the period. | Do users get early opportunities to review? |
+| **User outcomes** | Registration completion rate, task time, friction feedback. | Is the team solving the right problem? |
+| **Safety to speak up** | Team discussions, voluntary surveys, signs people raise risks freely. | Are dissenting views heard and handled respectfully? |
 
-### 17.1. Ví dụ số liệu giả định
+### 17.1. Hypothetical Metrics Example
 
-Giả sử nhóm xem ba giai đoạn sau khi thay đổi cách phối hợp:
+Suppose a team reviews three periods after adjusting collaboration habits:
 
-| Tín hiệu minh họa | Giai đoạn A | Giai đoạn B | Giai đoạn C |
+| Illustrative Signal | Period A | Period B | Period C |
 |---|---:|---:|---:|
-| Trung vị thời gian chờ làm rõ nghiệp vụ (giờ làm việc) | 18 | 9 | 5 |
-| Hạng mục làm lại vì hiểu sai quy tắc (hạng mục/giai đoạn) | 7 | 5 | 3 |
-| Cycle time trung vị (ngày làm việc) | 11 | 9 | 7 |
-| Lỗi tích hợp quan trọng phát hiện muộn | 5 | 3 | 2 |
+| Median wait for business clarification (working hours) | 18 | 9 | 5 |
+| Items reworked due to misunderstood rules (items/period) | 7 | 5 | 3 |
+| Median cycle time (working days) | 11 | 9 | 7 |
+| Critical integration defects caught late | 5 | 3 | 2 |
 
-**Đây là số liệu minh họa, không phải kết quả nghiên cứu về Crystal.** Xu hướng có vẻ thuận lợi, nhưng còn cần xem số lượng và kích thước công việc, thay đổi nhân sự, mức độ phức tạp và cách đo. Không thể kết luận quan hệ nhân quả chỉ từ ba giai đoạn.
+**These figures are illustrative, not empirical research on Crystal.** Trends appear positive, yet you must check item counts and sizes, staffing changes, complexity, and measurement consistency. Causation cannot be claimed from three periods alone.
 
-Nhóm có thể dùng kết quả để lựa chọn tiếp tục cách làm đang thử, rồi kiểm tra thêm tác động tới chất lượng và outcome người dùng.
+The team can use these observations to keep trialing the changes while verifying impacts on quality and user outcomes.
 
-### 17.2. Không biến an toàn cá nhân thành chỉ tiêu cá nhân
+### 17.2. Never Turn Personal Safety into an Individual KPI
 
-Một khảo sát “Bạn có dám nêu rủi ro?” có thể hữu ích để mở cuộc đối thoại, nhưng không nên dùng câu trả lời cá nhân để xếp hạng, thưởng phạt hoặc buộc mọi người tiết lộ trải nghiệm không muốn chia sẻ.
+A survey asking "Do you feel safe raising risks?" can open useful dialogue, yet individual answers must never be used for ranking, rewards/penalties, or forcing people to disclose experiences they prefer to keep private.
 
-**An toàn không thể được tạo bằng cách ép người khác công bố rằng họ cảm thấy an toàn.** Nó cần hành vi nhất quán của người có ảnh hưởng, quy tắc phản biện tôn trọng và cách xử lý vấn đề công bằng theo thời gian.
+**Safety cannot be mandated by pressuring people to declare they feel safe.** It requires consistent behavior from influential members, respectful critique norms, and fair problem handling over time.
 
-### 17.3. Đừng chỉ tối ưu số cuộc họp hoặc số tin nhắn
+### 17.3. Do Not Optimize Meeting Counts or Message Volume Alone
 
-Số tin nhắn tăng có thể chỉ phản ánh nhiều câu hỏi lặp vì thiếu quyết định rõ. Số cuộc họp giảm có thể tốt nếu thông tin đã đi đúng nơi, nhưng xấu nếu người ít tiếng nói không còn cơ hội phát biểu.
+Rising message counts might simply signal repeated questions caused by unclear decisions. Fewer meetings can be good if information reaches the right people, or harmful if quieter voices lose their chance to speak.
 
-Những thước đo hữu ích hơn thường liên quan **thời gian nhận được câu trả lời cần thiết, sai lệch được phát hiện sớm và khả năng hoàn thành phần giá trị thực**.
+More useful metrics relate to **how quickly needed answers arrive, how early mismatches are caught, and the ability to finish real value slices**.
 
-## 18. Những ngộ nhận và phản mẫu khi áp dụng Crystal
+## 18. Misconceptions and Anti-Patterns When Applying Crystal
 
-| Ngộ nhận hoặc hành vi | Hệ quả | Hướng cải thiện |
+| Misconception or Behavior | Consequence | Improvement Direction |
 |---|---|---|
-| **Crystal nghĩa là không cần quy trình.** | Chất lượng và trách nhiệm bị bỏ trống. | Thiết kế cách làm tối thiểu nhưng đủ rõ theo rủi ro. |
-| **Mọi đội dùng một biến thể màu như nhau.** | Quy trình không phù hợp quy mô hoặc mức hệ trọng. | Đánh giá bối cảnh và điều chỉnh phương pháp. |
-| **Giao tiếp thẩm thấu nghĩa là ai cũng phải ngồi chung phòng.** | Loại bỏ đội từ xa hoặc tạo kỳ vọng không thực tế. | Thiết kế các kênh và thỏa thuận tạo phản hồi tương đương về mục đích. |
-| **Giao tiếp thường xuyên là càng nhiều họp càng tốt.** | Ngắt quãng, WIP tăng, ít thời gian hoàn thành. | Trao đổi đúng lúc, giữ thời gian tập trung, ghi quyết định quan trọng. |
-| **Chỉ nói chuyện, không cần ghi lại gì.** | Thành viên vắng mặt và nhóm ngoài mất thông tin. | Ghi quy tắc, hợp đồng, quyết định cần tồn tại lâu. |
-| **An toàn là không được phê bình.** | Vấn đề kỹ thuật không được thử thách. | Phản biện thẳng, tôn trọng, dựa trên bằng chứng. |
-| **Người nêu vấn đề phải chứng minh tuyệt đối mới được nghe.** | Rủi ro chỉ lộ khi đã gây hậu quả. | Tiếp nhận giả thuyết rủi ro, thiết kế cách kiểm tra phù hợp. |
-| **Mọi lỗi đều do một người thiếu cẩn thận.** | Thành viên giấu lỗi, hệ thống không cải tiến. | Xử lý trách nhiệm phù hợp và xem nguyên nhân về quy trình, công cụ, phối hợp. |
-| **Bàn giao thường xuyên nghĩa là demo mock liên tục.** | Cảm giác tiến bộ giả, lỗi tích hợp đến muộn. | Phân biệt nguyên mẫu với Increment đã kiểm chứng và dùng được. |
-| **Nhóm nhỏ không cần kiểm thử hoặc bảo mật.** | Rủi ro dữ liệu và lỗi nghiệp vụ bị bỏ sót. | Giữ yêu cầu chất lượng tương xứng mức hệ trọng. |
-| **Chỉ cần người quản lý trả lời thay mọi chuyên gia.** | Quy tắc nghiệp vụ và kỹ thuật bị đoán sai. | Tiếp cận đúng người hiểu vấn đề, xác định thẩm quyền quyết định. |
-| **Mọi ý kiến đều phải được đồng thuận tuyệt đối.** | Quyết định chậm và mờ accountability. | Lắng nghe đầy đủ, làm rõ ai có quyền quyết định, ghi lý do. |
-| **Cải tiến nghĩa là mỗi kỳ thêm nghi thức mới.** | Quy trình nặng hơn nhưng phản hồi không nhanh hơn. | Chọn vấn đề, thử thay đổi nhỏ, kiểm tra bằng chứng. |
-| **Đã áp dụng Crystal thì không cần Scrum/Kanban/XP.** | Bỏ lỡ những công cụ có thể giải quyết nút thắt thực. | Chọn thực hành bổ trợ có mục tiêu rõ. |
-| **Tối ưu tốc độ phản hồi bằng cách bỏ kiểm tra sâu.** | Sửa mã nhanh nhưng lỗi quan trọng lọt ra ngoài. | Cân bằng độ trễ, độ tin cậy và phạm vi rủi ro được kiểm chứng. |
+| **Crystal means no process needed.** | Quality and accountability left unguarded. | Design a minimal yet clear approach matched to risk. |
+| **Every team uses the same color variant.** | Process mismatches team scale or criticality. | Assess context and adapt the method. |
+| **Osmotic communication means everyone must sit in one room.** | Excludes remote teams or sets unrealistic expectations. | Design channels and agreements achieving equivalent feedback goals. |
+| **Frequent communication means as many meetings as possible.** | Interruptions, rising WIP, less time to finish work. | Communicate at the right time, protect focus, record key decisions. |
+| **Just talk—no need to write anything down.** | Absent members and external teams lose information. | Write down rules, contracts, and long-lived decisions. |
+| **Safety means no criticism allowed.** | Technical issues go unchallenged. | Critique candidly, respectfully, and with evidence. |
+| **Risk reporters must prove 100% certainty before being heard.** | Risks surface only after causing damage. | Accept risk hypotheses and design quick checks. |
+| **Every defect is one careless person's fault.** | Members hide errors; the system never improves. | Handle accountability fairly while examining process, tools, and coordination causes. |
+| **Frequent delivery means endless mock demos.** | False sense of progress; integration errors arrive late. | Distinguish prototypes from verified, usable Increments. |
+| **Small teams do not need testing or security.** | Data risks and business bugs slip through. | Maintain quality standards commensurate with criticality. |
+| **Only managers need to answer for every expert.** | Business and technical rules get guessed wrong. | Reach the right domain experts and clarify decision authority. |
+| **Every opinion requires unanimous consensus.** | Slow decisions and blurred accountability. | Listen fully, clarify who decides, record the rationale. |
+| **Improvement means adding a new ceremony every cycle.** | Heavier process without faster feedback. | Pick a problem, test a small change, check evidence. |
+| **Using Crystal means avoiding Scrum/Kanban/XP.** | Misses tools that solve real bottlenecks. | Adopt complementary practices with clear purpose. |
+| **Optimize feedback speed by skipping deep checks.** | Fast code edits while critical bugs escape. | Balance latency, reliability, and verified risk coverage. |
 
-## 19. Quy trình thử áp dụng Crystal cho một nhóm
+## 19. Process for Piloting Crystal in a Team
 
-Các bước dưới đây là **gợi ý triển khai có chọn lọc**, không phải quy trình chính thức bắt buộc của Crystal.
+The steps below are **selective implementation suggestions**, not a mandatory official Crystal process.
 
-### Bước 1 — Nhìn rõ bối cảnh sản phẩm và đội
+### Step 1 — Clarify Product and Team Context
 
-Thống nhất:
+Align on:
 
-- Người dùng và mục tiêu sản phẩm hiện tại.
-- Quy mô, mức phân tán và phụ thuộc giữa các nhóm.
-- Mức độ hệ trọng của lỗi; tiêu chuẩn bắt buộc.
-- Năng lực hiện có về kỹ thuật, kiểm thử và vận hành.
-- Những nơi thông tin hoặc công việc thường bị chặn.
+- Users and current product goals.
+- Team size, dispersion, and cross-team dependencies.
+- Failure criticality and mandatory standards.
+- Current technical, testing, and operational capabilities.
+- Where information or work regularly gets stuck.
 
-Đừng chọn cách làm chỉ vì tên một biến thể nghe phù hợp.
+Never choose practices just because a variant name sounds fitting.
 
-### Bước 2 — Chọn một vấn đề cộng tác đáng giải quyết
+### Step 2 — Pick One Collaboration Problem Worth Solving
 
-Ví dụ:
+For example:
 
-- Hạng mục chờ làm rõ nghiệp vụ quá lâu.
-- Đội làm việc từ xa không biết thay đổi hợp đồng API.
-- Người có ý kiến khác không dám nêu trong buổi thiết kế.
-- Nhiều việc bị mở nhưng ít phần sản phẩm thực sự hoàn thành.
+- Items waiting too long for business clarification.
+- Remote members missing API contract changes.
+- Dissenting opinions silenced during design reviews.
+- Many items opened yet few real product slices finished.
 
-Nên chọn **một hoặc hai vấn đề có tác động lớn**, thay vì đồng thời thay toàn bộ lịch họp, công cụ và cấu trúc vai trò.
+Choose **one or two high-impact problems** rather than overhauling every meeting, tool, and role at once.
 
-### Bước 3 — Thiết lập thỏa thuận giao tiếp và an toàn tối thiểu
+### Step 3 — Establish Minimal Communication and Safety Agreements
 
-Làm rõ người có thể trả lời câu hỏi, kênh quyết định, cách báo blocker, tín hiệu sự cố khẩn và cách phản biện tôn trọng. Những người có ảnh hưởng cần **thực hành việc lắng nghe và phản hồi công bằng**, không chỉ yêu cầu thành viên “cởi mở hơn”.
+Clarify who answers questions, decision channels, blocker reporting, urgent incident cues, and respectful critique norms. Influential members must **model fair listening and responses**, not just tell others to "be more open."
 
-### Bước 4 — Rút ngắn vòng phản hồi có ý nghĩa
+### Step 4 — Shorten Meaningful Feedback Loops
 
-Chia một khả năng thành phần nhỏ có thể kiểm chứng. Làm rõ ví dụ với người hiểu nghiệp vụ, tích hợp và kiểm thử phù hợp, rồi cho người dùng đánh giá khi an toàn.
+Split a capability into small verifiable parts. Clarify examples with business experts, integrate and test appropriately, and let users evaluate when safe.
 
-Chọn thời gian giao và phương tiện phản hồi dựa trên hoàn cảnh, không nhất thiết một lịch cố định cho mọi loại dự án.
+Select delivery cadence and feedback channels based on context, rather than forcing one fixed schedule onto all project types.
 
-### Bước 5 — Bảo vệ Focus và chất lượng
+### Step 5 — Protect Focus and Quality
 
-Giảm công việc dở dang, xem lại các ngắt quãng, giữ những kiểm soát kỹ thuật và an toàn bắt buộc. Khi có vấn đề nghiêm trọng, phản ứng theo chính sách sự cố phù hợp; không dùng tư duy “nhẹ” để bỏ qua trách nhiệm.
+Reduce half-finished work, review interruptions, and keep mandatory technical and safety controls intact. When severe issues arise, respond under proper incident policy; never use "lightweight" thinking to skip accountability.
 
-### Bước 6 — Đánh giá và phản tỉnh
+### Step 6 — Evaluate and Reflect
 
-Xem điều gì đã thay đổi về thời gian chờ, lỗi làm lại, khả năng bàn giao, trải nghiệm người dùng và cách mọi người nêu rủi ro. Thử cải tiến mới hoặc điều chỉnh thỏa thuận nếu cách làm chưa hiệu quả.
+Inspect changes in wait times, rework defects, delivery capability, user experience, and how freely people surface risks. Trial new improvements or adjust agreements if current habits fall short.
 
-### Bước 7 — Mở rộng khi có bằng chứng
+### Step 7 — Scale Up When Evidence Calls for It
 
-Khi nhóm lớn lên hoặc hệ thống quan trọng hơn, bổ sung các cơ chế phối hợp, chuẩn chất lượng và lưu vết cần thiết. Giữ các thói quen giúp giao tiếp và phản hồi sớm; bỏ những hoạt động không còn tạo lợi ích.
+As the team grows or the system becomes more critical, add needed coordination mechanisms, quality standards, and traceability. Keep habits enabling early communication and feedback; drop activities that no longer add value.
 
-## 20. Bài tập thực hành: thiết kế môi trường cộng tác an toàn
+## 20. Practice Exercises: Designing a Safe Collaboration Environment
 
-Giả sử bạn tham gia một nhóm phát triển ứng dụng hỗ trợ đăng ký lịch khám. Nhóm có bảy người, trong đó ba người làm việc từ xa. Gần đây có các tình huống:
+Suppose you join a team building a clinic appointment booking app. The team has seven people, three working remotely. Recently:
 
-- Một kỹ sư nghi ngờ API đặt lịch có lỗi khi hai người chọn cùng một khung giờ, nhưng không nói trong buổi demo vì sợ bị đánh giá là cản trở.
-- Nhân viên phòng khám chỉ có thể trả lời câu hỏi vào cuối tuần.
-- Hai kỹ sư sửa cùng một hợp đồng dữ liệu nhưng không biết quyết định của nhau.
-- Những buổi họp dày đặc khiến lập trình viên không có đủ thời gian tích hợp và kiểm thử.
-- Product Owner muốn mở tính năng sớm để nhận phản hồi của phòng khám.
+- An engineer suspects a booking API bug when two users pick the same slot, but stays silent in the demo fearing they will be seen as an obstacle.
+- Clinic staff can answer questions only at the end of the week.
+- Two engineers modify the same data contract without knowing each other's decisions.
+- Packed meetings leave developers little time to integrate and test.
+- The Product Owner wants to release early to gather clinic feedback.
 
-### Bài tập 1 — Chọn ba thuộc tính Crystal cần ưu tiên
+### Exercise 1 — Pick Three Priority Crystal Properties
 
-**Gợi ý:** personal safety, easy access to expert users và osmotic communication là những vấn đề trực tiếp. Focus và technical environment cũng có tác động; không nên chọn chỉ vì tên thuộc tính mà phải chỉ ra **vấn đề cụ thể và cách đo cải thiện**.
+**Hint:** personal safety, easy access to expert users, and osmotic communication address issues directly. Focus and technical environment also matter; do not pick names alone—specify **the concrete problem and how improvement will be measured**.
 
-### Bài tập 2 — Tổ chức trao đổi mà không tăng quá nhiều cuộc họp
+### Exercise 2 — Organize Communication Without Multiplying Meetings
 
-**Gợi ý:** đặt kênh dùng chung cho quyết định API; dành một khoảng trao đổi ngắn với nhân viên phòng khám; ghi ví dụ và quyết định cạnh công việc; bảo vệ khoảng tập trung của người phát triển. Có thể dùng pair programming từ xa cho phần có rủi ro cạnh tranh.
+**Hint:** create a shared channel for API decisions; reserve a short sync slot with clinic staff; record examples and decisions near the work; protect developer focus blocks. Remote pairing can help on concurrency-risk areas.
 
-### Bài tập 3 — Phản hồi với người nêu rủi ro như thế nào?
+### Exercise 3 — How Should the Team Respond to the Risk Reporter?
 
-**Gợi ý:** cảm ơn vì đã nêu kịch bản; làm rõ dấu hiệu và tác động; đề nghị thử kiểm tra hai yêu cầu đồng thời; không hứa “chắc chắn không lỗi” hoặc ép người đó im lặng chỉ vì gần mốc demo. Nếu rủi ro nghiêm trọng, cần điều chỉnh phạm vi hoặc thời điểm mở tính năng theo tiêu chuẩn an toàn.
+**Hint:** thank them for flagging the scenario; clarify signs and impact; propose testing two concurrent requests; never promise "definitely bug-free" or silence them near a demo. If the risk is severe, adjust scope or release timing to meet safety standards.
 
-### Bài tập 4 — Lát giá trị nào có thể giao trước?
+### Exercise 4 — Which Value Slice Can Ship First?
 
-**Gợi ý:** luồng xem giờ trống có thể được xác minh và cho người dùng thử trước luồng đặt lịch thật, miễn trạng thái được diễn đạt trung thực. Luồng đặt lịch chỉ được mở khi cơ chế ghi nhận không tạo trùng trái quy tắc và các kiểm soát chất lượng liên quan đã đạt.
+**Hint:** viewing available time slots can be verified and tested by users before real booking, provided status is communicated honestly. Booking must open only after preventing invalid double-bookings and meeting relevant quality controls.
 
-### Bài tập 5 — Đánh giá thử nghiệm sau hai tuần
+### Exercise 5 — Evaluate the Experiment After Two Weeks
 
-**Gợi ý:** xem thời gian chờ trả lời nghiệp vụ, số lần sai hợp đồng, WIP, thời gian hoàn thành, lỗi tích hợp và phản hồi của nhân viên phòng khám. Đồng thời tạo không gian trao đổi riêng tư, tự nguyện về cảm giác có thể nêu vấn đề; **không dùng câu trả lời làm chỉ tiêu thưởng phạt**.
+**Hint:** check wait times for business answers, contract mismatches, WIP, completion times, integration bugs, and clinic staff feedback. Also offer a private, voluntary check on whether people feel able to raise concerns; **never turn responses into reward/punishment metrics**.
 
-## 21. Checklist tự đánh giá cho nhóm
+## 21. Team Self-Assessment Checklist
 
-Về bối cảnh và cách làm:
+Context and ways of working:
 
-- [ ] Nhóm có hiểu **mục tiêu sản phẩm, mức độ hệ trọng và những phụ thuộc chính** không?
-- [ ] Quy trình có được điều chỉnh theo bối cảnh hay chỉ sao chép từ đội khác?
-- [ ] Các tiêu chuẩn chất lượng, bảo mật và tuân thủ bắt buộc có được giữ rõ ràng không?
+- [ ] Does the team understand **product goals, criticality, and key dependencies**?
+- [ ] Is the process tailored to context rather than copied from another team?
+- [ ] Are mandatory quality, security, and compliance standards kept clear?
 
-Về giao tiếp và an toàn:
+Communication and safety:
 
-- [ ] Những người cần biết thay đổi quan trọng có nhận được thông tin kịp thời không?
-- [ ] Có nơi dễ tìm các quyết định nghiệp vụ và hợp đồng kỹ thuật không?
-- [ ] Người hiểu nghiệp vụ hoặc người dùng chuyên gia có thể được hỏi đúng lúc không?
-- [ ] Thành viên có thể nêu câu hỏi, lỗi và bất đồng mà không bị công kích không?
-- [ ] Người có ảnh hưởng có chủ động làm gương khi thừa nhận điều chưa biết không?
-- [ ] Nhóm có phân biệt phản biện chuyên môn với đánh giá con người không?
-- [ ] Cách làm việc từ xa có giúp người vắng mặt tiếp cận kết luận quan trọng không?
+- [ ] Do people who need to know about major changes receive information in time?
+- [ ] Is there an easy-to-find place for business decisions and technical contracts?
+- [ ] Can domain experts or expert users be consulted at the right moment?
+- [ ] Can members raise questions, defects, and disagreements without personal attack?
+- [ ] Do influential members model admitting what they do not know?
+- [ ] Does the team separate technical critique from judging people?
+- [ ] Do remote practices give absent members access to key conclusions?
 
-Về phản hồi và tập trung:
+Feedback and focus:
 
-- [ ] Phần mềm có được giao theo những lát đủ nhỏ để kiểm chứng giá trị sớm không?
-- [ ] Nhóm có phản hồi kỹ thuật đáng tin từ kiểm thử, tích hợp và môi trường phù hợp không?
-- [ ] Có phân biệt nguyên mẫu, phần tăng trưởng dùng được và sản phẩm đã phát hành không?
-- [ ] WIP, các ngắt quãng và thời gian chờ có được nhìn thấy và cải thiện không?
-- [ ] Những phản hồi từ người dùng có dẫn tới quyết định hoặc thay đổi backlog không?
+- [ ] Is software delivered in slices small enough to verify value early?
+- [ ] Does the team receive reliable technical feedback from tests, integration, and suitable environments?
+- [ ] Are prototypes, usable Increments, and released products clearly distinguished?
+- [ ] Are WIP, interruptions, and wait times visible and actively improved?
+- [ ] Does user feedback lead to real decisions or backlog updates?
 
-Về cải tiến liên tục:
+Continuous improvement:
 
-- [ ] Nhóm có nhìn lại cách phối hợp và chất lượng trong một nhịp phù hợp không?
-- [ ] Các vấn đề được mô tả bằng quan sát và bằng chứng thay vì chỉ đổ lỗi không?
-- [ ] Mỗi thử nghiệm cải tiến có bước thực hiện và cách xem lại rõ ràng không?
-- [ ] Các chỉ số có hỗ trợ học hỏi thay vì gây cạnh tranh cá nhân hoặc che giấu rủi ro không?
-- [ ] Khi quy mô hoặc rủi ro tăng, nhóm có điều chỉnh cơ chế kiểm chứng và phối hợp không?
+- [ ] Does the team review collaboration and quality on an appropriate cadence?
+- [ ] Are problems described with observations and evidence rather than blame?
+- [ ] Does every improvement experiment have concrete steps and a clear review plan?
+- [ ] Do metrics support learning rather than personal competition or hiding risks?
+- [ ] When scale or risk grows, does the team adapt verification and coordination mechanisms?
 
-Checklist này nhằm hỗ trợ thảo luận, **không phải bài thi chứng nhận Crystal**. Nếu một câu trả lời là “chưa”, nhóm nên chọn hành động nhỏ có lợi ích rõ, thực hiện và kiểm tra lại.
+This checklist supports discussion, **not a Crystal certification exam**. If an answer is "no," the team should choose a small, clearly beneficial action, try it, and re-check.
 
-## 22. Kết luận
+## 22. Conclusion
 
-**Crystal** nhấn mạnh rằng phương pháp phát triển phần mềm phải phục vụ **con người, đặc điểm sản phẩm và mức độ rủi ro thực tế**. Với một nhóm nhỏ, trao đổi gần, bàn giao thường xuyên, phản hồi từ người dùng và cải tiến phản tỉnh có thể giúp giảm hiểu sai và rút ngắn thời gian học hỏi. Khi nhóm phân tán, tăng quy mô hoặc làm hệ thống có hậu quả nghiêm trọng hơn, cách phối hợp và bằng chứng chất lượng cũng phải được củng cố tương ứng.
+**Crystal** emphasizes that software development methods must serve **people, product characteristics, and real risk levels**. For a small team, close communication, frequent delivery, user feedback, and reflective improvement reduce misunderstandings and shorten learning time. When teams distribute, grow in size, or build systems with heavier consequences, coordination habits and quality evidence must strengthen proportionally.
 
-Ba yếu tố đặc biệt quan trọng là **giao tiếp thường xuyên để thông tin đi đúng nơi, phản hồi để kiểm tra giả định trước khi quá muộn và an toàn cá nhân để mọi người dám nói ra sự thật**. Chúng cần đi cùng Focus, tiếp cận người hiểu nghiệp vụ và môi trường kỹ thuật đáng tin; không có yếu tố nào thay thế hoàn toàn các yếu tố còn lại.
+Three elements are especially vital: **frequent communication so information reaches the right place, feedback to test assumptions before it is too late, and personal safety so everyone dares speak the truth**. These must work alongside Focus, access to domain experts, and a reliable technical environment; no single element completely replaces the others.
 
-Trong **Agile Development**, Crystal có thể bổ sung cho Scrum, Kanban và XP bằng cách làm rõ **vì sao một đội cần cộng tác theo cách nhất định** trước khi chọn nghi thức hoặc công cụ. Giá trị cốt lõi không nằm ở việc đội dùng tên biến thể nào, họp bao nhiêu lần hay có bao nhiêu tin nhắn, mà là **có tạo được phần mềm hữu ích, phát hiện sai lệch sớm, đối xử tôn trọng với người nêu vấn đề và liên tục cải tiến dựa trên kết quả thực hay không**.
+Within **Agile Development**, Crystal complements Scrum, Kanban, and XP by clarifying **why a team needs to collaborate in a particular way** before picking ceremonies or tools. Core value lies not in which variant name a team claims, how many meetings it holds, or how many messages it sends, but in **whether it produces useful software, catches mismatches early, treats problem-reporters respectfully, and continuously improves based on real results**.

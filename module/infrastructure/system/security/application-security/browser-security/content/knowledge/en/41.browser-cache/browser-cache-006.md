@@ -1,40 +1,40 @@
-# Đầu độc HTTP cache: nhận diện, khai thác trong lab và phòng vệ
+# HTTP cache poisoning: detection, lab exploitation, and defense
 
-**Chương:** Browser cache  
-**Mô-đun:** `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY` — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy (SOP), CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+**Chapter:** Browser cache  
+**Module:** `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY` — analyzing security boundaries between the browser, origin, cookies, and web applications to understand the Same-Origin Policy (SOP), CORS, and isolation mechanisms; practicing defense against XSS, CSRF, and clickjacking using CSP, Trusted Types, security headers, and verifying real-world behavior.
 
-**HTTP cache poisoning** (đầu độc bộ nhớ đệm HTTP) xảy ra khi attacker tác động vào request khiến cache lưu một response sai hoặc độc hại dưới cache key mà các request bình thường khác cũng dùng. Người dùng tiếp theo có thể nhận response đã bị đầu độc dù họ không gửi input của attacker. Rủi ro đặc biệt cao ở shared cache như reverse proxy, CDN, gateway và cache tại edge vì một response có thể được phục vụ cho nhiều người.
+**HTTP cache poisoning** occurs when an attacker manipulates a request so that a cache stores an erroneous or malicious response under a cache key also used by ordinary requests. Subsequent users can receive the poisoned response even though they never sent the attacker's input. The risk is especially severe in shared caches such as reverse proxies, CDNs, gateways, and edge caches because a single response can be served to many people.
 
-Điểm cốt lõi là sự không nhất quán giữa **cache key** và các input thực sự ảnh hưởng tới response. Cache có thể phân biệt request theo URL nhưng origin lại tạo nội dung từ một header không nằm trong cache key. Attacker gửi header đó để thay đổi response; cache lưu response dưới URL chung; người dùng khác truy cập cùng URL và nhận nội dung đã bị thay đổi.
+The core issue is a mismatch between the **cache key** and the inputs that actually influence the response. A cache may differentiate requests solely by URL while the origin constructs content from a header omitted from the cache key. The attacker sends that header to alter the response; the cache stores the response under the shared URL; other users visit the same URL and receive the altered content.
 
-Đầu độc cache không chỉ là “cache lưu nhầm file”. Nó có thể làm sai HTML, JavaScript, CSS, redirect, CORS header hoặc nội dung cá nhân hóa. Tùy vị trí cache và response, tác động có thể gồm stored XSS, chuyển hướng người dùng, rò rỉ dữ liệu, phá hỏng nội dung hoặc làm gián đoạn dịch vụ.
+Cache poisoning is not merely "the cache stored the wrong file." It can corrupt HTML, JavaScript, CSS, redirects, CORS headers, or personalized content. Depending on the cache position and response, impacts can include stored XSS, redirecting users, data leakage, content defacement, or denial of service.
 
-Bài học tập trung vào cách HTTP cache chọn response, cách phát hiện input không nằm trong cache key, phân biệt cache poisoning với cache deception, và cách cấu hình origin/CDN để không chia sẻ response sai ngữ cảnh.
+This lesson focuses on how HTTP caches select responses, how to detect unkeyed inputs, how cache poisoning differs from cache deception, and how to configure origins/CDNs so responses are never shared across wrong contexts.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cache key, cache hit/miss, freshness, validation và shared cache.
-2. Phân biệt cache poisoning với web cache deception.
-3. Nhận diện unkeyed input như Host, forwarded header, query parameter và request header.
-4. Phân tích khác biệt giữa cache key của CDN và logic routing/response của origin.
-5. Hiểu vai trò của Cache-Control, Vary, Age, ETag và conditional request.
-6. Phát hiện rủi ro từ URL/path normalization, content negotiation và CORS response.
-7. Thiết kế response cacheable có tính xác định, không chứa dữ liệu theo user.
-8. Cấu hình bypass/no-store/private và cache key theo đúng use case.
-9. Kiểm thử cache poisoning an toàn trong lab localhost.
-10. Xây dựng test matrix và quy trình purge/incident response.
+1. Explain cache keys, cache hits/misses, freshness, validation, and shared caches.
+2. Distinguish cache poisoning from web cache deception.
+3. Identify unkeyed inputs such as `Host`, forwarded headers, query parameters, and request headers.
+4. Analyze discrepancies between CDN cache keys and origin routing/response logic.
+5. Understand the roles of `Cache-Control`, `Vary`, `Age`, `ETag`, and conditional requests.
+6. Detect risks from URL/path normalization, content negotiation, and CORS responses.
+7. Design deterministic cacheable responses free of user-specific data.
+8. Configure bypass/`no-store`/`private` and cache keys per use case.
+9. Test cache poisoning safely in a localhost lab.
+10. Build a test matrix and purge/incident response procedures.
 
-## 2. HTTP cache hoạt động thế nào?
+## 2. How do HTTP caches work?
 
-### 2.1. Cache key và response reuse
+### 2.1. Cache keys and response reuse
 
-HTTP cache lưu response để phục vụ request sau mà không cần gọi origin lại trong mọi trường hợp. Một cache cần xác định request mới có thể dùng response đã lưu hay không. Khái niệm quan trọng là **cache key**: dữ liệu request dùng để nhận diện một representation đã lưu.
+An HTTP cache stores responses to serve subsequent requests without always contacting the origin. A cache must decide whether a new request may reuse a stored response. The key concept is the **cache key**: the request data used to identify a stored representation.
 
-Một cache thường dùng ít nhất method và target URI làm cơ sở cho key; implementation có thể bổ sung host, scheme, query, header hoặc thông tin riêng của CDN. Response header `Vary` chỉ ra một hay nhiều request header mà cache phải xét khi chọn representation đã lưu. Cache CDN có thể hỗ trợ thêm custom cache key, query allowlist/ignore list, cookie key hoặc cache policy riêng.
+A cache typically uses at least the method and target URI as the basis for the key; implementations may add host, scheme, query, headers, or CDN-specific attributes. The `Vary` response header indicates one or more request headers that the cache must evaluate when selecting a stored representation. CDN caches may also support custom cache keys, query allowlists/ignore lists, cookie keys, or custom cache policies.
 
-Ví dụ:
+Example:
 
 ```text
 Request A:
@@ -43,75 +43,75 @@ Host: shop.example.test
 Accept-Language: vi
 X-Forwarded-Host: public.example.test
 
-Cache key (ví dụ đơn giản):
+Cache key (simplified example):
 GET https://shop.example.test/catalog
 
 Origin response:
 <html>...</html>
 ```
 
-Nếu origin dùng `X-Forwarded-Host` để tạo link nhưng cache không đưa header đó vào key, hai request có cùng key có thể nhận response khác nhau. Đây là điều kiện nền tảng cho cache poisoning.
+If the origin uses `X-Forwarded-Host` to build links while the cache omits that header from its key, two requests sharing the same key can receive different responses. This is the foundational condition for cache poisoning.
 
-### 2.2. Cache hit, miss và revalidation
+### 2.2. Cache hit, miss, and revalidation
 
-- **MISS:** cache không có response phù hợp hoặc response không thể dùng; request được chuyển tiếp tới origin.
-- **HIT:** cache tìm thấy response phù hợp và phục vụ lại.
-- **REVALIDATED:** cache kiểm tra response cũ với origin bằng validator như ETag hoặc Last-Modified; origin có thể trả `304 Not Modified`.
-- **BYPASS/PASS:** request đi qua cache mà không đọc/ghi cache theo policy của hệ thống.
+- **MISS:** the cache has no matching response or the response is unusable; the request is forwarded to the origin.
+- **HIT:** the cache finds a matching response and serves it directly.
+- **REVALIDATED:** the cache checks an expired response with the origin using a validator such as `ETag` or `Last-Modified`; the origin may return `304 Not Modified`.
+- **BYPASS/PASS:** the request passes through the cache without reading or writing cache entries per system policy.
 
-Không phải mọi response được lưu đều được phục vụ vô thời hạn. Freshness lifetime và validation quyết định response còn dùng được không. Tuy nhiên, nếu một response sai được cache trong thời gian dài, tác động có thể kéo dài tới khi hết TTL hoặc được purge.
+Not every stored response is served indefinitely. Freshness lifetime and validation govern how long a response remains usable. However, if an erroneous response is cached with a long lifetime, its impact can persist until TTL expiration or purging.
 
-### 2.3. Private cache và shared cache
+### 2.3. Private cache and shared cache
 
-| Loại cache | Vị trí điển hình | Ai có thể nhận response? |
+| Cache type | Typical location | Who can receive the response? |
 | --- | --- | --- |
-| Private cache | Browser cache của một user agent | Cùng user agent/profile |
-| Shared cache | CDN, reverse proxy, gateway | Nhiều người dùng hoặc nhiều request |
-| Application cache | Cache do ứng dụng/framework quản lý | Tùy key và phạm vi ứng dụng |
-| Service Worker Cache Storage | Cache do script của site quản lý | Các client thuộc scope/storage context phù hợp |
+| Private cache | Browser cache of a single user agent | Same user agent/profile |
+| Shared cache | CDN, reverse proxy, gateway | Multiple users or multiple requests |
+| Application cache | Cache managed by application/framework | Depends on key and application scope |
+| Service Worker Cache Storage | Cache managed by site scripts | Clients within matching scope/storage context |
 
-Shared cache có rủi ro lan truyền cao hơn: response được tạo cho một request có thể được phục vụ cho nhiều user. Private browser cache cũng có thể bị đầu độc và ảnh hưởng user của profile đó, nhưng blast radius thường nhỏ hơn.
+Shared caches carry a broader blast radius: a response generated for one request can be served to many users. Private browser caches can also be poisoned to affect the user of that profile, though the blast radius is usually smaller.
 
-### 2.4. Không phải mọi response đều nên cache
+### 2.4. Not every response should be cached
 
-Response public, ổn định và không phụ thuộc danh tính thường phù hợp cache. Response có session, account data, quyền riêng tư hoặc nội dung theo user cần policy rõ ràng, thường là `private` hoặc `no-store` tùy yêu cầu.
+Public, stable, identity-independent responses are generally suitable for caching. Responses containing sessions, account data, privacy-sensitive records, or user-specific content require explicit policies, typically `private` or `no-store` depending on requirements.
 
-Không suy ra rằng response có `Set-Cookie` tự động không thể được cache. Theo HTTP caching semantics, chỉ riêng `Set-Cookie` không phải lúc nào cũng ngăn cache lưu response. Hãy đặt Cache-Control rõ ràng cho nội dung nhạy cảm thay vì dựa vào hành vi ngầm của proxy/browser.
+Never assume a response with `Set-Cookie` is automatically uncacheable. Under HTTP caching semantics, `Set-Cookie` alone does not always prevent caches from storing a response. Set explicit `Cache-Control` headers for sensitive content rather than relying on implicit proxy/browser behavior.
 
-## 3. Điều kiện dẫn đến HTTP cache poisoning
+## 3. Conditions leading to HTTP cache poisoning
 
-### 3.1. Input ảnh hưởng response nhưng không thuộc cache key
+### 3.1. Inputs affecting the response while omitted from the cache key
 
-Một response có thể được tạo từ nhiều input:
+A response can be shaped by many inputs:
 
-- Request target: path và query.
-- Host và scheme sau reverse proxy.
-- Forwarded headers như `X-Forwarded-Host`, `X-Forwarded-Proto`, `Forwarded`.
-- Header nội dung như `Accept`, `Accept-Language`, `Accept-Encoding`.
-- Header tùy biến như `X-Original-URL`, `X-Rewrite-URL`, `X-HTTP-Method-Override`.
-- Cookie, authorization và trạng thái session.
-- Geo, device class hoặc feature flag do edge thêm.
-- Thời gian, trạng thái backend hoặc dữ liệu người dùng.
+- Request target: path and query.
+- Host and scheme behind a reverse proxy.
+- Forwarded headers such as `X-Forwarded-Host`, `X-Forwarded-Proto`, `Forwarded`.
+- Content negotiation headers such as `Accept`, `Accept-Language`, `Accept-Encoding`.
+- Custom override headers such as `X-Original-URL`, `X-Rewrite-URL`, `X-HTTP-Method-Override`.
+- Cookies, authorization, and session state.
+- Geo, device class, or edge-injected feature flags.
+- Time, backend state, or user data.
 
-Nếu input ảnh hưởng body/header/redirect nhưng không được cache key thể hiện, cache có thể dùng chung một response cho request không tương đương.
+If an input influences the body/headers/redirects yet is omitted from the cache key, the cache can share one response across non-equivalent requests.
 
-### 3.2. Cache key và origin hiểu URL khác nhau
+### 3.2. Cache key and origin interpret URLs differently
 
-CDN có thể normalize URL theo cách khác origin hoặc framework. Ví dụ:
+A CDN may normalize URLs differently from the origin or framework. Examples:
 
-- Cache bỏ qua một query parameter nhưng ứng dụng dùng parameter đó.
-- Cache xem hai path là giống nhau nhưng origin xử lý encoded slash hoặc semicolon khác nhau.
-- Edge bỏ dấu chấm/segment path trong khi router phía origin chuẩn hóa khác.
-- Một lớp giải mã `%2F` trước lớp khác, khiến cache và origin nhìn thấy route khác nhau.
-- Cache bỏ query string hoàn toàn cho một extension hoặc path rule.
+- The cache strips a query parameter, yet the application uses it.
+- The cache treats two paths as identical, yet the origin handles encoded slashes or semicolons differently.
+- The edge strips dot segments while the origin router normalizes differently.
+- One layer decodes `%2F` before another layer, causing the cache and origin to see different routes.
+- The cache drops query strings entirely for a given file extension or path rule.
 
-Sự không nhất quán có thể khiến request mà cache xem là một key lại được origin xử lý như route hoặc nội dung khác. Chuẩn hóa URL một lần ở biên tin cậy và đảm bảo mọi lớp dùng cùng canonical representation.
+Inconsistencies can make requests that the cache maps to one key be processed by the origin as a different route or content. Normalize URLs once at a trusted boundary and ensure all layers share the same canonical representation.
 
-### 3.3. Host và forwarded header
+### 3.3. Host and forwarded headers
 
-Một số ứng dụng tạo absolute URL, canonical link, asset URL, redirect hoặc nội dung email từ Host/forwarded headers. Nếu ứng dụng tin giá trị do client gửi, attacker có thể điều khiển host được phản chiếu vào response.
+Some applications construct absolute URLs, canonical links, asset URLs, redirects, or email links from `Host`/forwarded headers. If the application trusts client-supplied values, an attacker can control the host reflected in the response.
 
-Ví dụ input rủi ro:
+Example risky input:
 
 ```http
 Host: shop.example.test
@@ -119,111 +119,111 @@ X-Forwarded-Host: attacker.invalid
 X-Forwarded-Proto: https
 ```
 
-Reverse proxy chỉ nên ghi đè forwarded headers từ kết nối client bằng giá trị do proxy tin cậy tự xác định. Origin phải chỉ tin header từ proxy nằm trong trust boundary; không lấy trực tiếp header tùy ý từ Internet. Nếu có nhiều proxy hop, cấu hình rõ cách parse danh sách forwarded value và không chọn nhầm phần tử do client thêm vào.
+Reverse proxies must overwrite forwarded headers from client connections with values determined by the trusted proxy itself. The origin must only trust headers from proxies inside its trust boundary; never accept arbitrary headers directly from the Internet. Across multiple proxy hops, configure forwarded-value parsing explicitly so client-injected entries are never selected.
 
-### 3.4. Query parameter bị loại khỏi cache key
+### 3.4. Query parameters stripped from the cache key
 
-Một CDN có thể được cấu hình bỏ qua query parameter để tăng hit ratio. Điều đó nguy hiểm nếu origin dùng parameter bị bỏ qua để thay đổi nội dung.
+A CDN may be configured to ignore query parameters to boost hit ratios. That becomes dangerous if the origin uses an ignored parameter to alter content.
 
-Ví dụ, cache key chỉ giữ `/page` nhưng origin trả body khác nhau theo `?lang=vi` hoặc `?theme=dark`. Nếu request đầu tiên làm cache lưu representation theo một biến thể, request sau có thể nhận nhầm ngôn ngữ/theme. Đây có thể là lỗi nội dung hoặc lộ dữ liệu nếu parameter điều khiển tenant/user.
+For instance, the cache key keeps only `/page` while the origin returns different bodies for `?lang=vi` or `?theme=dark`. If the first request caches one variant, subsequent requests may receive the wrong language/theme. This can cause content corruption or data exposure if parameters control tenant/user context.
 
-Chỉ ignore parameter khi chứng minh parameter không ảnh hưởng response. Dùng allowlist query parameter có ý nghĩa, không cấu hình “ignore all query strings” theo mặc định.
+Only ignore parameters proven not to affect responses. Use an allowlist of meaningful query parameters rather than defaulting to "ignore all query strings."
 
-### 3.5. Header không được vary
+### 3.5. Headers missing from Vary
 
-Nếu origin trả nội dung khác nhau theo `Accept-Language`, `Accept`, `Origin` hoặc một header tùy biến, cache cần phân biệt representation tương ứng. Nếu thiếu `Vary` hoặc custom cache key tương đương, response của một biến thể có thể được phục vụ cho biến thể khác.
+If the origin returns differing content by `Accept-Language`, `Accept`, `Origin`, or a custom header, caches must distinguish the corresponding variants. Without `Vary` or an equivalent custom cache key, one variant's response may be served to another variant.
 
-Không thêm `Vary` mù quáng cho mọi header. Một header có vô số giá trị có thể làm cache cardinality tăng mạnh. Chọn header thực sự ảnh hưởng representation, normalize giá trị, hoặc chuyển biến thể vào URL có cache key rõ ràng.
+Do not add `Vary` blindly for every header. A header with unbounded values explodes cache cardinality. Select only headers that genuinely change representations, normalize values, or move variants into URLs with explicit cache keys.
 
-## 4. Các kiểu tấn công và tác động
+## 4. Attack patterns and impacts
 
 ### 4.1. Unkeyed header reflection
 
-Origin có thể phản chiếu request header vào HTML, link, redirect hoặc response header. Nếu header đó không thuộc cache key, attacker có thể khiến cache lưu response chứa giá trị do họ chọn.
+The origin might reflect a request header into HTML, links, redirects, or response headers. If that header is not part of the cache key, an attacker can force the cache to store a response containing attacker-chosen values.
 
-Ví dụ lỗi thiết kế:
+Example design flaw:
 
 ```javascript
-// Anti-pattern: tin header do request cung cấp.
+// Anti-pattern: trusting a header supplied by the request.
 const publicHost = req.headers["x-forwarded-host"] || req.headers.host;
 const canonicalUrl = "https://" + publicHost + req.url;
 res.end('<link rel="canonical" href="' + canonicalUrl + '">');
 ```
 
-Đoạn mã còn có nguy cơ HTML injection nếu không encode. Dù đã encode đúng, việc dùng forwarded host không được xác thực vẫn có thể tạo response sai. Nếu cache không phân biệt header này, response có thể lan sang request bình thường.
+This snippet also risks HTML injection if unencoded. Even with proper encoding, relying on an unvalidated forwarded host produces corrupted responses. If the cache does not key on this header, the response can spread to normal requests.
 
-Phòng vệ tốt nhất là lấy public origin từ cấu hình server đáng tin cậy hoặc proxy đã xác thực, không dùng header do client tùy ý gửi. Encode output vẫn cần thiết nhưng không sửa được cache key mismatch.
+The best defense is deriving the public origin from trusted server configuration or validated proxy values, never arbitrary client headers. Output encoding remains mandatory, though it does not fix cache key mismatches.
 
-### 4.2. Unkeyed query hoặc cookie
+### 4.2. Unkeyed queries or cookies
 
-Một query parameter bị bỏ khỏi key nhưng được origin sử dụng có thể làm sai representation. Tương tự, nếu origin tạo nội dung từ cookie hoặc session mà shared cache không bypass/không đưa user state vào policy, response cá nhân hóa có thể bị phục vụ cho người khác.
+A query parameter omitted from the key yet read by the origin can corrupt representations. Similarly, if the origin generates content from cookies or sessions while a shared cache fails to bypass or reflect user state in policy, personalized responses can be served to other users.
 
-Không cố giải quyết session cache bằng cách đưa toàn bộ Cookie header vào key. Điều này thường tạo lượng variant rất lớn và có thể làm lộ dữ liệu nếu cache policy sai. Với response theo user, bypass shared cache hoặc dùng `Cache-Control: private`/`no-store` theo yêu cầu; cache public chỉ khi response độc lập user.
+Do not try to solve session caching by putting the entire `Cookie` header into the cache key. This creates massive variant counts and can still leak data if cache policies fail. For user-specific responses, bypass shared caches or use `Cache-Control: private`/`no-store` as required; cache publicly only when responses are user-independent.
 
-### 4.3. Poisoning response header
+### 4.3. Poisoning response headers
 
-Cache lưu cả một số response header cùng body. Header sai có thể ảnh hưởng browser khi response được phát lại:
+Caches store several response headers alongside the body. Malicious headers can affect the browser when the response is replayed:
 
-- `Location` có thể điều hướng người dùng sang host không mong muốn.
-- `Access-Control-Allow-Origin` sai có thể cho phép origin không được phép đọc response.
-- `Content-Type` sai có thể làm browser diễn giải nội dung theo cách khác.
-- `Content-Security-Policy` hoặc security header bị thay đổi có thể làm giảm bảo vệ.
-- `Set-Cookie` không mong muốn có thể làm thay đổi trạng thái browser nếu response được cache và phát lại.
+- `Location` can redirect users to an unintended host.
+- Wrong `Access-Control-Allow-Origin` can allow unauthorized origins to read responses.
+- Wrong `Content-Type` can cause browsers to interpret content differently.
+- Altered `Content-Security-Policy` or security headers can weaken protections.
+- Unintended `Set-Cookie` can alter browser state if cached and replayed.
 
-Cần kiểm tra cả body và headers trong cache review. Không chỉ tìm dấu hiệu HTML/JavaScript lạ.
+Inspect both bodies and headers during cache reviews. Do not look solely for injected HTML/JavaScript.
 
-### 4.4. CORS response và `Vary: Origin`
+### 4.4. CORS responses and `Vary: Origin`
 
-Một API có thể phản hồi `Access-Control-Allow-Origin` theo giá trị `Origin` được allowlist. Khi response khác nhau theo request `Origin`, shared cache cần phân biệt biến thể đó, thường bằng `Vary: Origin` hoặc cache key tương đương.
+An API may echo an allowlisted `Origin` into `Access-Control-Allow-Origin`. When responses differ by request `Origin`, shared caches must distinguish variants, typically using `Vary: Origin` or an equivalent cache key.
 
-Nếu response cho origin A bị cache rồi phục vụ cho origin B, có thể phát sinh CORS policy leak hoặc lỗi chức năng. Nếu response chứa dữ liệu nhạy cảm, CORS không thay thế authorization; server phải xác thực user và kiểm tra quyền trước khi trả dữ liệu.
+If a response for Origin A is cached and served to Origin B, CORS policy leaks or functional errors can arise. If the response contains sensitive data, CORS does not replace authorization; the server must authenticate users and verify permissions before returning data.
 
-Không phản chiếu Origin bất kỳ vào `Access-Control-Allow-Origin`. Chỉ trả origin đã allowlist, xử lý credentials đúng và kiểm tra cache key/`Vary` ở cả CDN lẫn reverse proxy.
+Never reflect arbitrary Origins into `Access-Control-Allow-Origin`. Return only allowlisted origins, handle credentials properly, and verify cache keys/`Vary` across both CDNs and reverse proxies.
 
-### 4.5. Content negotiation và encoding
+### 4.5. Content negotiation and encoding
 
-Response có thể khác theo `Accept`, `Accept-Language` hoặc `Accept-Encoding`. Nếu cache không phân biệt biến thể cần thiết, người dùng có thể nhận sai định dạng, ngôn ngữ hoặc encoding. Một số CDN tự xử lý compression/normalization, nên phải kiểm tra policy thực tế.
+Responses can differ by `Accept`, `Accept-Language`, or `Accept-Encoding`. If the cache does not differentiate necessary variants, users can receive the wrong format, language, or encoding. Some CDNs handle compression/normalization themselves, so verify actual policies.
 
-Dùng `Vary` đúng với request header ảnh hưởng representation, ví dụ `Vary: Accept-Encoding`. Với ngôn ngữ, cân nhắc đưa ngôn ngữ vào URL path để key dễ quan sát. Không vary theo User-Agent thô nếu có thể chuẩn hóa thành một số device class rõ ràng.
+Use `Vary` appropriately for request headers affecting representations, e.g., `Vary: Accept-Encoding`. For languages, consider placing locale in the URL path for observable keys. Avoid varying on raw `User-Agent` if it can be normalized into a small set of explicit device classes.
 
-### 4.6. Response splitting và header injection
+### 4.6. Response splitting and header injection
 
-Nếu ứng dụng đưa dữ liệu không tin cậy vào response header mà không validate, CR/LF có thể tạo header injection hoặc response splitting trong những stack lỗi thời/cấu hình sai. Khi response bị cache, tác động có thể lan sang các request khác.
+If an application writes untrusted data into response headers without validation, CR/LF characters can enable header injection or response splitting on outdated or misconfigured stacks. Once cached, the impact spreads to other requests.
 
-Framework hiện đại thường chặn CR/LF trong header value, nhưng không nên dựa vào đó như biện pháp duy nhất. Dùng API response header an toàn, validate giá trị theo allowlist, không ghép chuỗi header từ input và giữ proxy/server đã vá. Kiểm tra request smuggling/response desynchronization như một nhóm rủi ro riêng vì chúng có thể làm cache và origin không đồng bộ ranh giới message.
+Modern frameworks generally reject CR/LF in header values, though you should not rely on that alone. Use safe header APIs, validate values against allowlists, never concatenate headers from raw input, and keep proxies/servers patched. Also evaluate request smuggling/response desynchronization as a distinct risk class because they can desynchronize message boundaries between caches and origins.
 
-### 4.7. Web cache deception khác cache poisoning
+### 4.7. Web cache deception vs. cache poisoning
 
-Hai lỗi thường bị nhầm:
+Two flaws are often confused:
 
-| Kỹ thuật | Attacker làm gì? | Lỗi chính |
+| Technique | What does the attacker do? | Core flaw |
 | --- | --- | --- |
-| Cache poisoning | Tạo response sai rồi khiến cache lưu dưới key được người khác dùng | Response bị đầu độc |
-| Cache deception | Khiến cache hiểu request nhạy cảm như tài nguyên cacheable, ví dụ URL có đuôi `.css` | Nội dung riêng tư bị lưu và có thể bị lộ |
+| Cache poisoning | Crafts an erroneous response and tricks the cache into storing it under a key used by others | Poisoned response |
+| Cache deception | Tricks the cache into treating a sensitive request as a cacheable resource, e.g., a `.css`-suffixed URL | Private content stored and potentially exposed |
 
-Ví dụ cache deception: ứng dụng trả trang account cho `/account/profile.css` do router bỏ qua suffix `.css`, trong khi CDN cache URL có đuôi `.css` như static asset. Nếu response cá nhân hóa bị cache public, người khác có thể lấy được nội dung đó.
+Cache deception example: an application serves the account page for `/account/profile.css` because its router ignores the `.css` suffix, while the CDN caches URLs ending in `.css` as static assets. If the personalized response gets publicly cached, anyone else can retrieve that content.
 
-Phòng vệ cache deception: route và cache phải thống nhất cách phân loại path; không cache theo extension đơn thuần nếu backend route có thể trả nội dung động; response nhạy cảm phải `private`/`no-store`; không để URL suffix thay đổi cách cache hiểu representation mà không đổi cách origin xử lý.
+Defending against cache deception: routes and caches must agree on path classification; never cache solely by file extension if backend routes can return dynamic content; sensitive responses must be `private`/`no-store`; never let URL suffixes change how the cache treats a representation without changing how the origin handles it.
 
-## 5. Cache-Control, Vary và validator
+## 5. Cache-Control, Vary, and validators
 
-### 5.1. Các directive quan trọng
+### 5.1. Key directives
 
-| Directive | Ý nghĩa thực tế | Lưu ý bảo mật |
+| Directive | Practical meaning | Security note |
 | --- | --- | --- |
-| `no-store` | Cache không được lưu response | Dùng cho dữ liệu nhạy cảm cần tránh lưu |
-| `private` | Shared cache không được lưu; private cache có thể lưu | Phù hợp response theo user nếu browser caching được phép |
-| `no-cache` | Có thể lưu nhưng phải revalidate trước khi reuse | Không đồng nghĩa không lưu |
-| `public` | Cho phép shared cache lưu trong các trường hợp phù hợp | Chỉ dùng khi response thực sự public |
-| `max-age` | Freshness lifetime cho cache | TTL dài kéo dài thời gian response sai tồn tại |
-| `s-maxage` | Freshness lifetime cho shared cache; ưu tiên hơn max-age ở shared cache | Tách policy browser và CDN |
-| `must-revalidate` | Không reuse stale response khi hết freshness nếu chưa validate | Cân nhắc availability |
-| `proxy-revalidate` | Tương tự với shared cache | Ít dùng hơn trong thiết kế mới |
-| `immutable` | Gợi ý representation không thay đổi trong freshness lifetime | Chỉ dùng asset có version/hash |
-| `stale-while-revalidate` | Cho phép dùng stale trong lúc revalidate theo extension được hỗ trợ | Không áp dụng bừa cho dữ liệu nhạy cảm |
-| `stale-if-error` | Cho phép dùng stale khi origin lỗi theo extension được hỗ trợ | Đánh giá rủi ro phục vụ dữ liệu cũ |
+| `no-store` | Caches must not store the response | Use for sensitive data that must avoid persistence |
+| `private` | Shared caches must not store; private caches may store | Fits user-specific responses when browser caching is allowed |
+| `no-cache` | May store, but must revalidate before reuse | Does not mean do not store |
+| `public` | Permits shared caches to store in eligible cases | Use only when the response is genuinely public |
+| `max-age` | Freshness lifetime for caches | Long TTLs prolong exposure of corrupted responses |
+| `s-maxage` | Freshness lifetime for shared caches; overrides max-age in shared caches | Separates browser and CDN policies |
+| `must-revalidate` | Do not reuse expired stale responses without validation | Consider availability trade-offs |
+| `proxy-revalidate` | Similar rule for shared caches | Less common in modern designs |
+| `immutable` | Hints representation will not change during freshness lifetime | Use only for versioned/hashed assets |
+| `stale-while-revalidate` | Allows serving stale while revalidating per supported extension | Do not apply blindly to sensitive data |
+| `stale-if-error` | Allows serving stale on origin errors per supported extension | Evaluate risks of serving outdated data |
 
-Ví dụ response public có thể cache:
+Example cacheable public response:
 
 ```http
 Cache-Control: public, max-age=60, s-maxage=300
@@ -231,225 +231,225 @@ Vary: Accept-Encoding
 ETag: "catalog-v42"
 ```
 
-Ví dụ response riêng tư:
+Example private response:
 
 ```http
 Cache-Control: private, no-store
 Pragma: no-cache
 ```
 
-`Pragma: no-cache` chủ yếu để tương thích HTTP/1.0 cũ; `Cache-Control` là cơ chế hiện đại. Không dùng `no-cache` khi yêu cầu thực sự là không lưu; khi đó dùng `no-store`.
+`Pragma: no-cache` is primarily for legacy HTTP/1.0 compatibility; `Cache-Control` is the modern mechanism. Never use `no-cache` when the actual requirement is not to store; use `no-store` in that case.
 
-### 5.2. `Vary` tạo representation variant
+### 5.2. `Vary` creates representation variants
 
-`Vary` liệt kê request header mà cache phải so sánh khi chọn response. Ví dụ:
+`Vary` lists request headers that caches must compare when selecting responses. Example:
 
 ```http
 Vary: Accept-Encoding, Accept-Language
 ```
 
-Nếu response được tạo khác theo `Origin`, có thể cần `Vary: Origin`. Nếu response phụ thuộc header tùy biến, cần xác định cache CDN có hỗ trợ vary theo header đó không; một số CDN dùng custom cache key thay cho semantics `Vary` chuẩn.
+If responses are generated differently by `Origin`, `Vary: Origin` may be required. If responses depend on custom headers, verify whether the CDN supports varying on that header; some CDNs use custom cache keys instead of standard `Vary` semantics.
 
-`Vary: *` chỉ ra response không khớp với request tiếp theo theo cơ chế variant thông thường. Không dùng `Vary` như cách thay thế authorization hoặc bypass cache cho session data.
+`Vary: *` indicates the response cannot match subsequent requests under standard variant matching. Never use `Vary` as a substitute for authorization or bypassing caches for session data.
 
-### 5.3. Validator không sửa được cache key sai
+### 5.3. Validators cannot fix a broken cache key
 
-`ETag` và `Last-Modified` giúp cache kiểm tra response đã lưu còn hợp lệ hay không. Request có thể gửi `If-None-Match` hoặc `If-Modified-Since`; origin trả `304` khi representation không đổi.
+`ETag` and `Last-Modified` help caches check whether a stored response is still valid. Requests can send `If-None-Match` or `If-Modified-Since`; the origin returns `304` if the representation is unchanged.
 
-Validator chỉ có ý nghĩa nếu origin xác định đúng representation cần validate. Nếu cache key thiếu một input làm thay đổi response, cache vẫn có thể gắn validator sai với variant. ETag không phải biện pháp chống poisoning tự động.
+Validators are meaningful only if the origin identifies the right representation to validate. If the cache key omits an input that alters the response, the cache can still associate a validator with the wrong variant. `ETag` is not an automatic defense against poisoning.
 
-### 5.4. Age, Via và cache status
+### 5.4. Age, Via, and cache status
 
-`Age` cho biết thời gian response đã ở trong cache shared theo semantics HTTP. `Via` có thể cho biết intermediary đã xử lý message. CDN thường thêm header riêng như `X-Cache`, `CF-Cache-Status` hoặc `X-Served-By`; tên và giá trị phụ thuộc nhà cung cấp.
+`Age` indicates how long a response has resided in a shared cache per HTTP semantics. `Via` can show which intermediaries processed the message. CDNs often add custom headers such as `X-Cache`, `CF-Cache-Status`, or `X-Served-By`; exact names and values are provider-specific.
 
-Dùng các header này để điều tra HIT/MISS/REVALIDATED, nhưng không xem chúng là bằng chứng duy nhất. Một số edge xóa hoặc ghi đè header, cache lồng nhau có thể tạo nhiều lớp status và private cache browser có thể vẫn HIT dù CDN MISS.
+Use these headers to investigate `HIT`/`MISS`/`REVALIDATED`, but do not treat them as sole proof. Some edges strip or overwrite headers, nested caches can produce multiple layers of status, and the browser's private cache may still `HIT` even when the CDN reports `MISS`.
 
-## 6. Thiết kế cache key an toàn
+## 6. Designing safe cache keys
 
-### 6.1. Nguyên tắc completeness
+### 6.1. Completeness principle
 
-Cache key phải phân biệt mọi request khác nhau có thể tạo representation khác nhau. Nếu origin dùng input nào để quyết định body hoặc security-sensitive header, input đó phải được:
+The cache key must distinguish any two differing requests that could yield different representations. If the origin uses an input to determine the body or security-sensitive headers, that input must be:
 
-1. Loại bỏ khỏi response generation nếu không cần.
-2. Chuẩn hóa và đưa vào cache key/variant.
-3. Hoặc khiến request bypass cache.
+1. Removed from response generation if unnecessary.
+2. Normalized and included in the cache key/variant.
+3. Or cause the request to bypass the cache.
 
-Không cần đưa mọi request header vào key. Chỉ cần bảo đảm các input có ảnh hưởng đều được xử lý rõ ràng và không có hidden dependency.
+You do not need to place every request header into the key. You simply must ensure every influential input is handled explicitly with no hidden dependencies.
 
-### 6.2. Host và scheme phải đến từ cấu hình tin cậy
+### 6.2. Host and scheme must come from trusted configuration
 
-- Validate Host theo allowlist virtual host.
-- Reverse proxy ghi đè forwarded headers từ client và chỉ gửi giá trị chuẩn hóa.
-- Origin chỉ tin forwarded header từ proxy có IP/identity nằm trong trust boundary.
-- Tạo absolute URL từ cấu hình public base URL khi có thể.
-- Không cho client điều khiển redirect host, canonical host hoặc asset origin qua header tùy ý.
-- Cache key phải bao gồm host/scheme theo cách edge thực sự route request.
+- Validate `Host` against a virtual host allowlist.
+- Reverse proxies must overwrite client-supplied forwarded headers and emit only normalized values.
+- The origin must trust forwarded headers only from proxies whose IP/identity lies inside the trust boundary.
+- Construct absolute URLs from configured public base URLs whenever possible.
+- Never allow clients to control redirect hosts, canonical hosts, or asset origins via arbitrary headers.
+- The cache key must include host/scheme matching how the edge actually routes requests.
 
-### 6.3. Query string và path normalization
+### 6.3. Query strings and path normalization
 
-- Xác định query parameter nào làm thay đổi representation.
-- Không bỏ query string hoặc ignore parameter hàng loạt nếu origin còn dùng chúng.
-- Chuẩn hóa encoding, slash, dot segment, case và path separator đồng nhất giữa CDN, proxy và origin.
-- Từ chối path mơ hồ nếu các lớp xử lý không thống nhất.
-- Không phân loại cacheability chỉ dựa vào extension nếu router backend dùng rule khác.
-- Test cả URL percent-encoded, duplicate parameter và parameter ordering.
+- Identify which query parameters alter the representation.
+- Do not strip query strings or ignore parameters wholesale if the origin still reads them.
+- Normalize encoding, slashes, dot segments, case, and path separators identically across the CDN, proxy, and origin.
+- Reject ambiguous paths if processing layers disagree.
+- Do not classify cacheability purely by file extension if backend routers follow different rules.
+- Test percent-encoded URLs, duplicate parameters, and parameter ordering.
 
-### 6.4. Cookie và Authorization
+### 6.4. Cookies and Authorization
 
-Request có Cookie hoặc Authorization thường mang ngữ cảnh user. Với endpoint cá nhân hóa, mặc định bypass shared cache hoặc trả `private`/`no-store` theo yêu cầu. Chỉ cache authenticated response trong shared cache khi đã có thiết kế rõ ràng về partition key, authorization, tenant isolation, purge và negative test; không dựa vào một rule CDN chưa được kiểm chứng.
+Requests carrying `Cookie` or `Authorization` typically carry user context. For personalized endpoints, default to bypassing shared caches or returning `private`/`no-store` as required. Only cache authenticated responses in a shared cache when there is an explicit, verified design covering partition keys, authorization, tenant isolation, purging, and negative tests; never rely on an unverified CDN rule.
 
-`Vary: Cookie` không phải giải pháp tổng quát. Cookie header có thể lớn, thay đổi liên tục và làm cache key cardinality tăng mạnh; nếu CDN bỏ qua Vary hoặc normalize khác, dữ liệu vẫn có thể bị chia sẻ sai.
+`Vary: Cookie` is not a general solution. `Cookie` headers can be large, fluctuate constantly, and explode cache key cardinality; if the CDN ignores `Vary` or normalizes differently, data can still be shared improperly.
 
-### 6.5. Không cache lỗi/redirect một cách vô tình
+### 6.5. Avoid accidentally caching errors and redirects
 
-Một số cache có thể cache redirect hoặc error response theo status và header. Nếu origin tạo `302` dựa trên host/header không tin cậy, cache có thể lưu `Location` sai. Nếu cache lưu 404/403/500, một lỗi tạm thời hoặc response bị thao túng có thể tồn tại lâu hơn dự kiến.
+Some caches store redirects or error responses depending on status code and headers. If the origin generates a `302` using an untrusted host/header, the cache may store a malicious `Location`. If a cache stores `404`/`403`/`500`, a transient outage or manipulated response can persist longer than intended.
 
-Đặt TTL ngắn hoặc bypass cho redirect động, error response và endpoint có side effect. Chỉ cache status code được thiết kế rõ; kiểm tra CDN có negative caching và stale behavior nào.
+Set short TTLs or bypass caching for dynamic redirects, error responses, and endpoints with side effects. Only cache explicitly intended status codes; inspect the CDN's negative caching and stale-serving behavior.
 
-## 7. Phòng vệ ở origin, reverse proxy và CDN
+## 7. Defenses at the origin, reverse proxy, and CDN
 
-### 7.1. Cache theo allowlist
+### 7.1. Allowlist-based caching
 
-Chỉ cache route đã được xác định là public và có representation ổn định. Tạo allowlist theo method, host, path, status code và content type. Với endpoint không nằm trong allowlist, mặc định bypass shared cache.
+Only cache routes verified to be public with stable representations. Define allowlists by method, host, path, status code, and content type. For endpoints outside the allowlist, default to bypassing shared caches.
 
-Một policy mẫu:
+Sample policy:
 
-| Request/response | Chính sách đề xuất |
+| Request/response | Recommended policy |
 | --- | --- |
-| GET/HEAD asset có filename hash | Cache dài hạn, immutable |
-| GET trang public không cá nhân hóa | Cache ngắn/trung hạn theo freshness |
-| GET account/profile/cart | Bypass shared cache, private hoặc no-store |
-| POST/PUT/PATCH/DELETE | Không cache trừ thiết kế đặc biệt được đánh giá |
-| Response có Authorization/session context | Bypass shared cache theo mặc định |
-| Redirect login/logout hoặc redirect theo user | Không cache public |
-| Error response | TTL ngắn hoặc không cache theo policy |
+| GET/HEAD hashed-filename assets | Long-term cache, immutable |
+| GET non-personalized public pages | Short/medium cache per freshness needs |
+| GET account/profile/cart | Bypass shared cache, `private` or `no-store` |
+| POST/PUT/PATCH/DELETE | Do not cache unless explicitly evaluated and designed |
+| Responses with Authorization/session context | Bypass shared cache by default |
+| Login/logout redirects or user-specific redirects | Do not publicly cache |
+| Error responses | Short TTL or uncached per policy |
 
-Đây là baseline. CDN có thể có default cache behavior khác nhau; kiểm tra effective configuration thay vì chỉ nhìn dashboard rule.
+This is a baseline. CDNs can have different default caching behaviors; inspect effective configuration rather than relying solely on dashboard rules.
 
-### 7.2. Response header rõ ràng
+### 7.2. Explicit response headers
 
-Với response public, đặt `Cache-Control` và `Vary` phản ánh đúng semantics. Với dữ liệu riêng tư, đặt `private` hoặc `no-store` ở origin; không chỉ dựa vào CDN bypass vì browser cache hoặc proxy khác vẫn có thể lưu.
+For public responses, set `Cache-Control` and `Vary` reflecting true semantics. For private data, set `private` or `no-store` at the origin; do not rely solely on CDN bypass because browser caches or other proxies might still store them.
 
-Không dùng `Set-Cookie` như một tín hiệu duy nhất để ngăn cache. Không dùng `no-cache` thay cho `no-store` nếu yêu cầu là không lưu. Đảm bảo mọi response path — kể cả error, redirect và alternate host — đều có policy phù hợp.
+Never rely on `Set-Cookie` as the sole signal to block caching. Never use `no-cache` in place of `no-store` when the requirement is not to store. Ensure every response path—including errors, redirects, and alternate hosts—carries an appropriate policy.
 
-### 7.3. Trust boundary cho forwarded headers
+### 7.3. Trust boundary for forwarded headers
 
-Ở edge/reverse proxy:
+At the edge/reverse proxy:
 
-1. Xóa hoặc ghi đè `Forwarded`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Forwarded-Port` và header custom từ client.
-2. Gán lại giá trị từ thông tin kết nối và cấu hình virtual host đã xác thực.
-3. Chỉ cho phép origin nhận request từ proxy tin cậy qua network policy hoặc mutual authentication.
-4. Cấu hình framework trust-proxy chính xác theo số hop và subnet.
-5. Validate Host header và từ chối host không nằm trong allowlist.
-6. Tạo absolute URL từ cấu hình nếu không cần suy ra từ request.
+1. Strip or overwrite client-supplied `Forwarded`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Forwarded-Port`, and custom headers.
+2. Reassign values from connection metadata and validated virtual host configuration.
+3. Restrict the origin to accepting requests only from trusted proxies via network policy or mutual authentication.
+4. Configure framework trust-proxy settings accurately for hop counts and subnets.
+5. Validate the `Host` header and reject hosts outside the allowlist.
+6. Build absolute URLs from configuration whenever deriving from the request is unnecessary.
 
-Nếu ứng dụng cần giữ client-supplied value cho logging, lưu vào field riêng đã đánh dấu untrusted; không dùng nó để route, build redirect hoặc tạo response cacheable.
+If the application needs client-supplied values for logging, store them in separate fields clearly marked untrusted; never use them for routing, building redirects, or generating cacheable responses.
 
-### 7.4. Đồng bộ cache key với response generation
+### 7.4. Align cache keys with response generation
 
-Tạo danh sách dependency cho từng response cacheable: host, path, query, request headers, cookie, identity, locale, feature flag, geo, device class và các biến môi trường. Với mỗi dependency, quyết định rõ:
+Maintain a dependency inventory for each cacheable response: host, path, query, request headers, cookies, identity, locale, feature flags, geo, device class, and environment variables. For each dependency, explicitly decide:
 
-- Có được phép ảnh hưởng response không?
-- Nếu có, có nằm trong key/variant không?
-- Nếu không thể đưa vào key an toàn, request có bypass cache không?
-- Có test chứng minh hai request cùng key luôn có representation tương đương không?
+- Is it permitted to influence the response?
+- If yes, is it included in the key/variant?
+- If it cannot be safely keyed, does the request bypass the cache?
+- Are there tests proving any two requests with the same key always yield equivalent representations?
 
-Không để edge normalize một giá trị trong khi origin dùng giá trị raw. Dùng một canonicalization rule duy nhất và test request bất thường.
+Never let the edge normalize a value while the origin reads the raw value. Enforce a single canonicalization rule and test anomalous requests.
 
-### 7.5. CORS và cache policy
+### 7.5. CORS and cache policies
 
-Nếu response thay đổi `Access-Control-Allow-Origin` theo `Origin`, cấu hình `Vary: Origin` hoặc custom cache key tương đương. Nếu endpoint trả dữ liệu user, vẫn cần bypass shared cache hoặc cache partition theo identity được thiết kế rõ. CORS allowlist không tự tạo cache isolation.
+If responses change `Access-Control-Allow-Origin` based on `Origin`, configure `Vary: Origin` or an equivalent custom cache key. If the endpoint returns user data, it still needs shared cache bypass or explicitly designed identity-partitioned caching. A CORS allowlist does not create cache isolation.
 
-Đối với public static asset không có credential, `Access-Control-Allow-Origin: *` có thể phù hợp nếu nội dung thực sự public. Không kết hợp wildcard với credentialed CORS. Không phản chiếu origin tùy ý chỉ để làm request cross-origin hoạt động.
+For public static assets without credentials, `Access-Control-Allow-Origin: *` may fit if the content is genuinely public. Never combine a wildcard with credentialed CORS. Never reflect arbitrary origins simply to make cross-origin requests succeed.
 
-### 7.6. Cache tag, purge và TTL
+### 7.6. Cache tags, purging, and TTLs
 
-CDN thường hỗ trợ purge theo URL, surrogate key/cache tag hoặc zone. Thiết kế purge theo nhóm nội dung để khi deploy, đổi quyền hoặc phát hiện poisoning có thể vô hiệu hóa representation nhanh.
+CDNs commonly support purging by URL, surrogate key/cache tag, or zone. Design purges around content groups so deployments, permission changes, or poisoning incidents can invalidate representations rapidly.
 
-- Đặt TTL ngắn hơn cho response động hoặc rủi ro cao.
-- Dùng filename có content hash cho asset immutable.
-- Có thể purge theo tag khi cập nhật bài viết/product/tenant.
-- Xác định thời gian purge lan tới mọi POP/edge.
-- Không cho user không tin cậy gọi purge API.
-- Kiểm tra stale-while-revalidate và stale-if-error có thể tiếp tục phục vụ response bị đầu độc hay không.
+- Use shorter TTLs for dynamic or higher-risk responses.
+- Use content-hashed filenames for immutable assets.
+- Purge by tag when updating articles/products/tenants.
+- Measure purge propagation time across all POPs/edges.
+- Never allow untrusted users to invoke purge APIs.
+- Verify whether `stale-while-revalidate` and `stale-if-error` could keep serving a poisoned response.
 
-Purge không thay thế việc sửa nguyên nhân. Nếu cache key mismatch vẫn tồn tại, attacker có thể đầu độc lại ngay sau purge.
+Purging does not replace fixing the root cause. If the cache key mismatch remains, an attacker can re-poison the entry immediately after a purge.
 
-## 8. Quy trình phát hiện và điều tra
+## 8. Detection and investigation workflow
 
-### 8.1. Dấu hiệu nghi ngờ
+### 8.1. Suspicious indicators
 
-- Response cùng URL có body/header khác nhau không giải thích được.
-- Một số người dùng thấy link, host, locale hoặc asset URL lạ.
-- `Age` tăng hoặc cache status HIT dù response có giá trị không nên dùng chung.
-- `X-Cache`/CDN status cho thấy HIT sau request bất thường.
-- Một response chứa input từ header/query không được phép ảnh hưởng nội dung.
-- Cache hit/miss khác nhau giữa POP, region hoặc hostname.
-- CORS header, Location hoặc Content-Type thay đổi giữa request tương đương.
+- Responses for the same URL exhibit unexplained differences in body/headers.
+- Some users see strange links, hosts, locales, or asset URLs.
+- `Age` increases or cache status shows `HIT` even when the response holds values that should not be shared.
+- `X-Cache`/CDN status shows `HIT` after an anomalous request.
+- A response reflects input from a header/query that should not influence content.
+- Cache hits/misses vary across POPs, regions, or hostnames.
+- CORS headers, `Location`, or `Content-Type` fluctuate across equivalent requests.
 
-Một dấu hiệu đơn lẻ chưa chứng minh poisoning. Cache lồng nhau, deploy, stale response và origin load balancing cũng có thể tạo khác biệt.
+A single indicator does not prove poisoning. Nested caches, deployments, stale responses, and origin load balancing can also cause differences.
 
-### 8.2. So sánh request có kiểm soát
+### 8.2. Controlled request comparison
 
-Trong staging/lab:
+In staging/lab:
 
-1. Chọn URL public cacheable không chứa dữ liệu thật.
-2. Gửi request baseline và ghi body/header, cache status, Age, ETag.
-3. Gửi request khác đúng một input nghi ngờ (ví dụ forwarded header).
-4. Gửi lại request baseline qua cùng cache path.
-5. So sánh response thứ ba với baseline.
-6. Purge key sau test và xác minh response chuẩn trở lại.
+1. Pick a cacheable public URL containing no real data.
+2. Send a baseline request and record body/headers, cache status, `Age`, and `ETag`.
+3. Send a second request altering exactly one suspect input (e.g., a forwarded header).
+4. Resend the baseline request through the exact same cache path.
+5. Compare the third response against the baseline.
+6. Purge the key after testing and confirm the normal response returns.
 
-Chỉ thay một input mỗi lần để xác định biến nào tác động. Không thực hiện thử nghiệm đầu độc trên production hoặc cache dùng chung với người dùng thật nếu chưa có change plan được phê duyệt.
+Change only one input at a time to isolate which variable has impact. Never perform poisoning experiments against production or caches shared with real users without an approved change plan.
 
-### 8.3. Log phải đủ để truy vết nhưng không làm lộ dữ liệu
+### 8.3. Logs must support tracing without leaking data
 
-Log request ID, route, cache status, cache key fingerprint (không nhất thiết raw key), origin status, upstream host đã chuẩn hóa, TTL, purge event và policy version. Redact Cookie, Authorization, token, query chứa PII và header có dữ liệu nhạy cảm.
+Log request ID, route, cache status, cache key fingerprint (not necessarily the raw key), origin status, normalized upstream host, TTL, purge events, and policy version. Redact `Cookie`, `Authorization`, tokens, queries containing PII, and sensitive headers.
 
-Giữ log edge và origin có correlation ID để xác định response được tạo ở đâu, cache nào lưu và POP nào phục vụ lại. Không log raw session cookie để debug cache key.
+Include correlation IDs across edge and origin logs to identify where a response was generated, which cache stored it, and which POP re-served it. Never log raw session cookies to debug cache keys.
 
 ### 8.4. Incident response
 
-Khi nghi cache poisoning:
+When cache poisoning is suspected:
 
-1. Xác định URL, host, method, cache layer và vùng/POP bị ảnh hưởng.
-2. Bypass cache hoặc vô hiệu hóa route cacheable nếu có thể.
-3. Purge chính xác URL/tag/zone liên quan; kiểm tra stale serving và browser cache.
-4. Kiểm tra body lẫn response headers, CORS, redirects và security headers.
-5. Tìm request đầu tiên làm tạo representation bất thường qua log correlation.
-6. Sửa unkeyed input, forwarded header trust, cache key hoặc cache policy.
-7. Thêm regression test trước khi bật cache lại.
-8. Đánh giá user impact, token/cookie exposure và yêu cầu rotate/revoke nếu cần.
-9. Theo dõi cache status sau remediation để bảo đảm response chuẩn được phục vụ.
+1. Identify affected URLs, hosts, methods, cache layers, and regions/POPs.
+2. Bypass caching or disable cacheability on affected routes if feasible.
+3. Purge exact URLs/tags/zones involved; check stale serving and browser caches.
+4. Inspect both bodies and response headers, CORS, redirects, and security headers.
+5. Trace the initial request that generated the anomalous representation via log correlation.
+6. Fix unkeyed inputs, forwarded-header trust, cache keys, or cache policies.
+7. Add regression tests before re-enabling caching.
+8. Assess user impact, token/cookie exposure, and rotate/revoke credentials if needed.
+9. Monitor cache status post-remediation to confirm clean responses are served.
 
-Nếu response đầu độc chứa script hoặc nội dung thực thi, đánh giá khả năng stored XSS ở người dùng đã nhận response. Purge CDN không xóa browser cache hoặc Service Worker cache đã lưu trước đó.
+If the poisoned response contained scripts or executable payloads, evaluate stored XSS impact for users who received it. Purging the CDN does not wipe previously stored browser caches or Service Worker caches.
 
-## 9. Checklist review một cacheable endpoint
+## 9. Review checklist for a cacheable endpoint
 
-Với từng endpoint, trả lời các câu hỏi sau:
+For each endpoint, answer the following questions:
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required evidence |
 | --- | --- |
-| Endpoint có thực sự public không? | Threat model và authorization review |
-| Response có phụ thuộc user/session không? | Code path, cookie/auth handling |
-| Input nào thay đổi body/header/redirect? | Dependency list và test |
-| Cache key có chứa đủ input đó không? | CDN/proxy effective cache key |
-| Host/forwarded header có được tin cậy không? | Proxy config, allowlist và trust-proxy |
-| Path/query được normalize thống nhất không? | Edge/router test |
-| Vary có đủ và có được CDN tôn trọng không? | Response header và cache behavior |
-| Cookie/Authorization có bypass đúng không? | Negative test qua shared cache |
-| Status code/redirect/error có cache ngoài ý muốn không? | Cache policy và TTL |
-| Purge có thể chạy nhanh và an toàn không? | Runbook và quyền purge |
-| Stale policy có giữ response sai quá lâu không? | stale-while-revalidate/stale-if-error test |
-| Có regression test cache hit không? | Test request poison → baseline |
+| Is the endpoint genuinely public? | Threat model and authorization review |
+| Does the response depend on user/session? | Code paths, cookie/auth handling |
+| Which inputs change body/headers/redirects? | Dependency inventory and tests |
+| Does the cache key include all those inputs? | Effective CDN/proxy cache key |
+| Are Host/forwarded headers trusted safely? | Proxy config, allowlist, and trust-proxy settings |
+| Are paths/queries normalized consistently? | Edge/router tests |
+| Is Vary sufficient and honored by the CDN? | Response headers and cache behavior |
+| Do Cookie/Authorization bypass properly? | Negative tests through shared cache |
+| Are status codes/redirects/errors cached unintentionally? | Cache policy and TTLs |
+| Can purges run quickly and safely? | Runbook and purge permissions |
+| Do stale policies retain bad responses too long? | `stale-while-revalidate`/`stale-if-error` tests |
+| Is there a cache-hit regression test? | Poison request → baseline test |
 
-## 10. Lab localhost: mô phỏng cache poisoning do unkeyed header
+## 10. Localhost lab: simulating cache poisoning via an unkeyed header
 
-Lab tạo một cache nhỏ trong Node.js để minh họa lỗi cache key mismatch. Server chỉ bind vào loopback, không gửi request ra Internet và không dùng domain thật. Request đầu tiên có header `X-Forwarded-Host` làm thay đổi nội dung response; cache lưu body dưới key không chứa header đó; request tiếp theo không gửi header vẫn nhận body đã bị đầu độc.
+This lab builds a small cache in Node.js to illustrate a cache key mismatch. The server binds only to loopback, makes no outbound Internet requests, and uses no real domains. The first request sends an `X-Forwarded-Host` header that alters the response body; the cache stores the body under a key omitting that header; the next request without the header still receives the poisoned body.
 
-### 10.1. Tạo server mô phỏng
+### 10.1. Create the simulated server
 
-Tạo file `cache-poisoning-lab.mjs`:
+Create `cache-poisoning-lab.mjs`:
 
 ```javascript
 import { createServer } from "node:http";
@@ -507,7 +507,7 @@ const server = createServer((request, response) => {
 
   // Escape the value so this lab demonstrates poisoning without XSS execution.
   const body =
-    "<!doctype html><html lang=\"vi\"><meta charset=\"utf-8\">" +
+    "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">" +
     "<title>HTTP cache lab</title><body>" +
     "<h1>Public page</h1>" +
     "<p>Host used to render this response: " + escapeHtml(publicHost) + "</p>" +
@@ -522,15 +522,15 @@ server.listen(8080, "127.0.0.1", () => {
 });
 ```
 
-### 10.2. Chạy server
+### 10.2. Run the server
 
-Trong thư mục chứa file:
+In the directory containing the file:
 
 ```bash
 node cache-poisoning-lab.mjs
 ```
 
-Mở một terminal PowerShell khác và chạy các request theo đúng thứ tự:
+Open another PowerShell terminal and execute the requests in exact order:
 
 ```powershell
 curl.exe -i http://127.0.0.1:8080/page
@@ -538,7 +538,7 @@ curl.exe -i -H "X-Forwarded-Host: attacker.invalid" http://127.0.0.1:8080/page
 curl.exe -i http://127.0.0.1:8080/page
 ```
 
-Lần đầu là `MISS`. Lần thứ hai là `HIT` nếu cache đã được tạo ở lần đầu, vì cache key không phân biệt header. Để thấy rõ poisoning, xóa cache trước rồi gửi request có header làm request đầu tiên:
+The first call is `MISS`. The second call is `HIT` if the cache entry was created on the first call, because the cache key does not distinguish the header. To observe poisoning clearly, purge the cache first and send the header-bearing request as the first request:
 
 ```powershell
 curl.exe -i -X POST http://127.0.0.1:8080/purge
@@ -546,40 +546,40 @@ curl.exe -i -H "X-Forwarded-Host: attacker.invalid" http://127.0.0.1:8080/page
 curl.exe -i http://127.0.0.1:8080/page
 ```
 
-Ở chuỗi thứ hai, request có header tạo cache entry với body chứa `attacker.invalid`; request cuối không có header nhưng nhận lại cùng body. Quan sát `X-Demo-Cache: MISS` và `X-Demo-Cache: HIT`. Đây là mô phỏng một input ảnh hưởng response nhưng không thuộc key.
+In the second sequence, the header-bearing request creates a cache entry whose body contains `attacker.invalid`; the final request without the header still receives that same body. Observe `X-Demo-Cache: MISS` and `X-Demo-Cache: HIT`. This simulates an input affecting the response while omitted from the key.
 
-### 10.3. Sửa lỗi trong lab
+### 10.3. Fixing the flaw in the lab
 
-Có hai thay đổi chính:
+Two primary changes apply:
 
-1. Không dùng forwarded header từ client để tạo nội dung. Dùng public host lấy từ cấu hình tin cậy hoặc giá trị proxy đã xác thực.
-2. Nếu response thực sự phải thay đổi theo một input request, đưa biến thể đã chuẩn hóa vào cache key hoặc bypass cache.
+1. Never use client-supplied forwarded headers to construct content. Use a public host from trusted configuration or validated proxy values.
+2. If a response truly must vary by a request input, include the normalized variant in the cache key or bypass the cache.
 
-Ví dụ thay phần tạo public host:
+For example, replace how `publicHost` is set:
 
 ```javascript
 // Public host is deployment configuration, not a client request header.
 const publicHost = "shop.example.test";
 ```
 
-Sau khi sửa, purge cache, gửi request có `X-Forwarded-Host: attacker.invalid`, rồi gửi request baseline. Cả hai response phải dùng public host cấu hình. Trong production, không hard-code domain ví dụ này; đọc từ cấu hình deployment được bảo vệ.
+After fixing, purge the cache, send a request with `X-Forwarded-Host: attacker.invalid`, and then send a baseline request. Both responses must use the configured public host. In production, do not hard-code this example domain; read it from protected deployment configuration.
 
-### 10.4. Thử thêm query parameter
+### 10.4. Testing query parameters as well
 
-Mở rộng lab để origin thay nội dung theo query parameter, nhưng cache key bỏ query. Ví dụ thay cache key thành:
+Extend the lab so the origin changes content based on a query parameter while the cache key omits the query. For instance, keep the cache key as:
 
 ```javascript
 const cacheKey = request.method + " " + request.headers.host + url.pathname;
 ```
 
-Trong khi response đọc `url.searchParams.get("theme")`. Gửi `?theme=dark` trước rồi request `/page`; nếu cache key bỏ query, response đầu tiên có thể được dùng lại cho request thứ hai. Cách sửa là đưa query có ý nghĩa vào key hoặc bỏ dependency đó khỏi response generation.
+while the response reads `url.searchParams.get("theme")`. Send `?theme=dark` first and then request `/page`; if the cache key omits queries, the first response can be reused for the second request. The fix is including meaningful queries in the key or removing that dependency from response generation.
 
-Để thấy khác biệt, thay block tạo `body` trong server bằng đoạn sau:
+To see the difference, replace the `body` construction block in the server with:
 
 ```javascript
 const theme = url.searchParams.get("theme") || "light";
 const body =
-  "<!doctype html><html lang=\"vi\"><meta charset=\"utf-8\">" +
+  "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">" +
   "<title>HTTP cache lab</title><body>" +
   "<h1>Public page</h1>" +
   "<p>Host used to render this response: " + escapeHtml(publicHost) + "</p>" +
@@ -587,52 +587,52 @@ const body =
   "</body></html>";
 ```
 
-Giữ cache key chỉ gồm pathname như trong ví dụ. Sau khi purge, gửi `GET /page?theme=dark`, rồi `GET /page`; request thứ hai có thể nhận representation `dark` dù không có query. Map trong lab hiện thực TTL 60 giây để gần với `Cache-Control: max-age=60`; xóa cache bằng endpoint purge hoặc chờ entry hết hạn.
+Keep the cache key using only `pathname` as in the example. After purging, send `GET /page?theme=dark`, then `GET /page`; the second request can receive the `dark` representation despite having no query. The lab's `Map` implements a 60-second TTL approximating `Cache-Control: max-age=60`; clear the cache via the purge endpoint or wait for expiration.
 
-### 10.5. Dọn lab
+### 10.5. Lab cleanup
 
-Dừng Node server bằng Ctrl+C. Nếu muốn xóa cache trong tiến trình trước khi dừng, gọi endpoint `POST /purge`. Lab chỉ mô phỏng một cache đơn giản trong memory; nó không tái hiện mọi thuật toán cache của CDN, browser hay reverse proxy. Không dùng header poisoning thử nghiệm trên hệ thống production hoặc domain của bên thứ ba.
+Stop the Node server with Ctrl+C. If you want to clear the in-memory cache before stopping, call `POST /purge`. The lab simulates only a simple in-memory cache; it does not replicate every caching algorithm of a CDN, browser, or reverse proxy. Never run header poisoning tests against production systems or third-party domains.
 
-## 11. Ma trận kiểm thử HTTP cache poisoning
+## 11. HTTP cache poisoning test matrix
 
-Chạy trong lab hoặc staging riêng, với URL public và dữ liệu giả. Dùng cùng cache path cho request tạo variant và request baseline; ghi lại cache status, Age, body hash và các response header liên quan. Không thử trên cache production dùng chung nếu chưa có phê duyệt và kế hoạch purge.
+Run in a lab or isolated staging environment with public URLs and synthetic data. Route both variant-creating requests and baseline requests through the exact same cache path; record cache status, `Age`, body hash, and relevant response headers. Never test on shared production caches without approval and a purge plan.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| HC-01 | Request đầu tiên tới URL cacheable | MISS; origin tạo response chuẩn |
-| HC-02 | Lặp lại cùng request | HIT hoặc revalidated theo TTL/validator |
-| HC-03 | Gửi X-Forwarded-Host khác baseline | Không làm thay đổi response public hoặc cache key phân biệt variant được phép |
-| HC-04 | Gửi Host ngoài allowlist | Origin/edge từ chối request |
-| HC-05 | Gửi X-Forwarded-Proto giả | Scheme trong redirect/link không bị client điều khiển |
-| HC-06 | Thay query parameter bị ignore | Không làm thay đổi response; nếu có ảnh hưởng thì key phải phân biệt |
-| HC-07 | Thay thứ tự query parameter | Cache và origin dùng cùng canonicalization |
-| HC-08 | Dùng duplicate query parameter | Router và cache diễn giải nhất quán hoặc request bị từ chối |
-| HC-09 | Path có percent-encoded slash | Cache và origin xử lý cùng quy tắc |
-| HC-10 | Path có dot segment hoặc semicolon | Không tạo khác biệt route/cache classification |
-| HC-11 | Accept-Language thay đổi | Vary/key phân biệt đúng representation hoặc URL có locale rõ |
-| HC-12 | Accept-Encoding thay đổi | Compression variant được cache đúng |
-| HC-13 | Origin thay đổi trên CORS endpoint | ACAO không bị reuse sai; Vary: Origin/key được áp dụng |
-| HC-14 | Cookie session khác nhau | Shared cache bypass hoặc response được private/no-store |
-| HC-15 | Authorization header tồn tại | Không cache public ngoài policy được phê duyệt |
-| HC-16 | Response có Set-Cookie | Cache policy vẫn rõ; không giả định Set-Cookie tự cấm cache |
-| HC-17 | Redirect phụ thuộc request host | Location không bị poison và redirect không cache sai |
-| HC-18 | Response 404/403/500 | Negative caching/TTL đúng policy |
-| HC-19 | Response dùng ETag/If-None-Match | Revalidation gắn đúng representation |
-| HC-20 | Response có stale-while-revalidate | Stale policy không kéo dài response sai ngoài dự kiến |
-| HC-21 | Cache deception với path có đuôi .css | Nội dung account không bị cache public |
-| HC-22 | Response body phản chiếu header | Input được loại bỏ/encode và cache key xử lý đúng |
-| HC-23 | Response header có CR/LF từ input | Framework từ chối; không có header injection/splitting |
-| HC-24 | Nhiều cache layer (browser/CDN/reverse proxy) | Cache status và policy từng layer được xác định |
-| HC-25 | Purge URL hoặc cache tag | Entry bị loại bỏ trên các POP theo SLA |
-| HC-26 | Poisoned entry sau purge | Request baseline tạo lại response chuẩn |
-| HC-27 | Cache key có host/scheme | Virtual host khác không nhận nhầm response |
-| HC-28 | Response public và response personalized cùng route | Personalized response không rơi vào public cache |
-| HC-29 | Request method không phải GET/HEAD | Không cache ngoài policy được thiết kế |
-| HC-30 | Request từ POP/region khác | Không có variant sai do cache key/configuration không đồng bộ |
+| HC-01 | First request to cacheable URL | MISS; origin generates clean response |
+| HC-02 | Repeat identical request | HIT or revalidated per TTL/validator |
+| HC-03 | Send X-Forwarded-Host differing from baseline | Does not alter public response, or cache key isolates permitted variants |
+| HC-04 | Send Host outside allowlist | Origin/edge rejects request |
+| HC-05 | Send forged X-Forwarded-Proto | Scheme in redirects/links cannot be controlled by client |
+| HC-06 | Vary an ignored query parameter | Does not alter response; if impactful, key must differentiate |
+| HC-07 | Change query parameter ordering | Cache and origin apply identical canonicalization |
+| HC-08 | Send duplicate query parameters | Router and cache interpret consistently or reject request |
+| HC-09 | Path contains percent-encoded slash | Cache and origin apply the same rule |
+| HC-10 | Path contains dot segments or semicolons | Creates no routing/cache classification discrepancy |
+| HC-11 | Accept-Language varies | Vary/key isolates representations or URL carries explicit locale |
+| HC-12 | Accept-Encoding varies | Compression variants cached accurately |
+| HC-13 | Origin varies on CORS endpoint | ACAO not reused improperly; Vary: Origin/key applied |
+| HC-14 | Different session cookies | Shared cache bypassed or response marked private/no-store |
+| HC-15 | Authorization header present | Not publicly cached outside approved policy |
+| HC-16 | Response contains Set-Cookie | Cache policy remains explicit; never assume Set-Cookie blocks caching |
+| HC-17 | Redirect depends on request host | Location cannot be poisoned and redirects are not mis-cached |
+| HC-18 | 404/403/500 responses | Negative caching/TTL obeys policy |
+| HC-19 | Response uses ETag/If-None-Match | Revalidation binds to the right representation |
+| HC-20 | Response has stale-while-revalidate | Stale policy does not prolong corrupted responses unexpectedly |
+| HC-21 | Cache deception with .css-suffixed path | Account content is not publicly cached |
+| HC-22 | Response body reflects header | Input removed/encoded and cache key handles properly |
+| HC-23 | Response header receives CR/LF from input | Framework rejects; no header injection/splitting |
+| HC-24 | Multiple cache layers (browser/CDN/reverse proxy) | Cache status and policy identified at each layer |
+| HC-25 | Purge URL or cache tag | Entries removed across POPs within SLA |
+| HC-26 | Poisoned entry after purge | Baseline request regenerates clean response |
+| HC-27 | Cache key includes host/scheme | Different virtual hosts never receive wrong responses |
+| HC-28 | Public and personalized responses on same route | Personalized responses never enter public cache |
+| HC-29 | Request method other than GET/HEAD | Not cached outside designed policy |
+| HC-30 | Requests from different POPs/regions | No wrong variants due to out-of-sync cache keys/configurations |
 
-### 11.1. Kiểm tra cache bằng curl
+### 11.1. Inspecting caches with curl
 
-Dùng `curl.exe -i` để xem status và response headers. So sánh ít nhất:
+Use `curl.exe -i` to inspect status and response headers. Compare at least:
 
 - `Age`
 - `Cache-Control`
@@ -640,10 +640,10 @@ Dùng `curl.exe -i` để xem status và response headers. So sánh ít nhất:
 - `ETag`
 - `Location`
 - `Access-Control-Allow-Origin`
-- Cache status header do CDN cung cấp
-- Body hoặc hash của body
+- CDN-provided cache status headers
+- Body or body hash
 
-Ví dụ trong staging:
+Example in staging:
 
 ```powershell
 curl.exe -i https://staging.example.test/public/catalog
@@ -652,11 +652,11 @@ curl.exe -i -H "Accept-Language: en" https://staging.example.test/public/catalog
 curl.exe -i -H "Accept-Language: vi" https://staging.example.test/public/catalog
 ```
 
-Đừng chỉ nhìn status 200. Một response có thể là HIT nhưng sai variant; hoặc MISS ở CDN nhưng HIT ở reverse proxy. Kiểm tra toàn bộ đường đi và response body.
+Do not look solely at status `200`. A response can be a `HIT` yet the wrong variant; or `MISS` at the CDN yet `HIT` at the reverse proxy. Inspect the entire path and response body.
 
-### 11.2. Kiểm tra nhiều lớp cache
+### 11.2. Inspecting multiple cache layers
 
-Vẽ đường request thực tế:
+Map the actual request path:
 
 ```mermaid
 flowchart LR
@@ -666,121 +666,121 @@ flowchart LR
   D --> E["Origin response"]
 ```
 
-Ở mỗi lớp, ghi cache key, TTL, bypass condition, Vary behavior và purge mechanism. Không giả định header status từ edge phản ánh trạng thái browser cache hoặc application cache.
+At each layer, record the cache key, TTL, bypass conditions, `Vary` behavior, and purge mechanism. Never assume edge status headers reflect the state of the browser cache or application cache.
 
-## 12. Những ngộ nhận thường gặp
+## 12. Common misconceptions
 
-**“Chỉ cache static file mới có thể bị poisoning.”** Sai. HTML, redirect, JSON, CORS response và security header đều có thể bị cache và phát lại.
+**"Only static files can be poisoned."** False. HTML, redirects, JSON, CORS responses, and security headers can all be cached and replayed.
 
-**“Response có Set-Cookie sẽ không được cache.”** Sai. Không dựa vào Set-Cookie như cơ chế cấm cache; đặt Cache-Control rõ ràng.
+**"Responses with Set-Cookie will not be cached."** False. Do not rely on `Set-Cookie` as a cache-blocking mechanism; set explicit `Cache-Control`.
 
-**“Cache-Control: no-cache nghĩa là không lưu.”** Sai. Response có thể được lưu nhưng phải revalidate trước khi reuse. Muốn không lưu, dùng no-store.
+**"Cache-Control: no-cache means do not store."** False. Responses may be stored, but must revalidate before reuse. To prevent storage, use `no-store`.
 
-**“Vary giải quyết mọi vấn đề cache key.”** Sai. Vary chỉ xử lý request header được nêu và cache phải tôn trọng nó; query, cookie, host, custom CDN policy và logic origin vẫn cần review.
+**"Vary solves every cache key problem."** False. `Vary` only handles listed request headers and requires cache compliance; queries, cookies, hosts, custom CDN policies, and origin logic still require review.
 
-**“Đưa mọi header vào cache key là an toàn.”** Sai. Nó có thể tạo cardinality lớn, cache fragmentation và không sửa được response logic tin input không đáng tin.
+**"Putting every header into the cache key is safe."** False. It can explode cardinality, fragment caches, and still fails to fix response logic that trusts untrusted inputs.
 
-**“CORS ngăn cache poisoning.”** Sai. CORS là cơ chế browser kiểm soát đọc response; cache có thể lưu và phát lại response sai trước khi browser áp dụng CORS.
+**"CORS prevents cache poisoning."** False. CORS is a browser mechanism controlling response reads; caches can store and replay corrupted responses before the browser applies CORS.
 
-**“HTTPS ngăn attacker đầu độc cache.”** Sai. HTTPS bảo vệ transport tới endpoint; attacker vẫn có thể gửi request hợp lệ với header/query do client kiểm soát hoặc khai thác proxy/origin trust sai.
+**"HTTPS prevents attackers from poisoning caches."** False. HTTPS protects transport to the endpoint; attackers can still send valid requests with client-controlled headers/queries or exploit flawed proxy/origin trust.
 
-**“ETag tự sửa cache key mismatch.”** Sai. Validator xác định representation có thay đổi không; nó không làm cache phân biệt input bị bỏ khỏi key.
+**"ETag automatically fixes cache key mismatches."** False. Validators check whether a representation changed; they do not make caches differentiate inputs omitted from the key.
 
-**“Purge cache là đã khắc phục.”** Sai. Nếu nguyên nhân vẫn còn, entry có thể bị đầu độc lại. Browser cache và Service Worker cache cũng có thể giữ response cũ.
+**"Purging the cache fixes the issue."** False. If the root cause persists, entries can be re-poisoned. Browser caches and Service Worker caches may also retain stale copies.
 
-**“Cache poisoning và cache deception là một.”** Sai. Poisoning thay response được lưu; deception khiến response riêng tư bị cache do cache/origin phân loại URL khác nhau.
+**"Cache poisoning and cache deception are the same."** False. Poisoning alters the stored response; deception causes private responses to be cached due to divergent URL classification between cache and origin.
 
-**“Chỉ CDN mới cần kiểm tra cache key.”** Sai. Browser, reverse proxy, gateway, framework và Service Worker đều có thể cache theo key/policy riêng.
+**"Only CDNs need cache key reviews."** False. Browsers, reverse proxies, gateways, frameworks, and Service Workers can each cache with independent keys/policies.
 
-**“Response public không chứa bí mật thì không cần quan tâm host/header.”** Sai. Host hoặc redirect sai có thể gây phishing, stored XSS chain hoặc làm hỏng trust boundary ngay cả khi body không chứa PII.
+**"Public responses without secrets do not need host/header scrutiny."** False. Corrupted hosts or redirects can enable phishing, stored XSS chains, or trust-boundary breaks even when the body contains no PII.
 
-## 13. Checklist triển khai an toàn
+## 13. Safe deployment checklist
 
-Trước khi bật shared cache cho endpoint, xác nhận:
+Before enabling shared caching on an endpoint, verify:
 
-1. **Public eligibility:** response thực sự public và không phụ thuộc user/session.
-2. **Method policy:** chỉ cache method đã cho phép, thường GET/HEAD.
-3. **Cache key:** chứa host, scheme, path, query và mọi variant ảnh hưởng response.
-4. **Unkeyed input:** không dùng header/query/cookie ngoài key để tạo nội dung cacheable.
-5. **Host validation:** từ chối Host không hợp lệ và dùng public base URL đáng tin cậy.
-6. **Forwarded headers:** proxy xóa/ghi đè client value; origin chỉ tin proxy đã allowlist.
-7. **URL normalization:** edge, proxy và router thống nhất path/query canonicalization.
-8. **Query policy:** chỉ ignore parameter đã chứng minh không ảnh hưởng response.
-9. **Vary:** khai báo đúng request header và xác nhận CDN tôn trọng.
-10. **CORS:** allowlist Origin; dùng Vary: Origin hoặc key tương đương khi response thay đổi theo Origin.
-11. **Cookie/Auth:** bypass shared cache hoặc private/no-store cho response personalized.
-12. **Set-Cookie:** không dựa vào header này để tự ngăn cache.
-13. **Cache-Control:** phân biệt no-store, private, no-cache, public, max-age và s-maxage.
-14. **Redirect/error:** xác định status code nào được cache và TTL của chúng.
-15. **Content negotiation:** kiểm tra Accept, Accept-Language, Accept-Encoding và compression.
-16. **Header safety:** không phản chiếu untrusted value vào Location, CSP, CORS hoặc Content-Type.
-17. **Response splitting:** dùng API header an toàn, validate CR/LF và vá proxy/server.
-18. **Stale policy:** kiểm tra stale-while-revalidate/stale-if-error với response nhạy cảm.
-19. **Purge:** có URL/tag purge, quyền hạn, SLA và runbook.
-20. **Observability:** log request ID, cache status, policy version; redact cookie/token/PII.
-21. **Regression tests:** test poison request rồi baseline request qua cùng cache.
-22. **Multi-layer review:** kiểm tra browser, CDN, reverse proxy và application cache.
-23. **Incident plan:** có cách bypass, purge, đánh giá user impact và kiểm tra browser/Service Worker cache.
-24. **Change control:** test cấu hình CDN mới ở staging trước khi rollout.
+1. **Public eligibility:** the response is truly public and independent of user/session.
+2. **Method policy:** cache only permitted methods, typically `GET`/`HEAD`.
+3. **Cache key:** includes host, scheme, path, query, and every variant affecting the response.
+4. **Unkeyed inputs:** no unkeyed header/query/cookie is used to generate cacheable content.
+5. **Host validation:** invalid `Host` values are rejected and a trusted public base URL is used.
+6. **Forwarded headers:** proxies strip/overwrite client values; origins trust only allowlisted proxies.
+7. **URL normalization:** edge, proxy, and router agree on path/query canonicalization.
+8. **Query policy:** only parameters proven not to affect responses are ignored.
+9. **Vary:** declares necessary request headers and the CDN is verified to honor them.
+10. **CORS:** allowlist `Origin`; use `Vary: Origin` or equivalent keys when responses vary by `Origin`.
+11. **Cookie/Auth:** bypass shared caching or apply `private`/`no-store` to personalized responses.
+12. **Set-Cookie:** never rely on this header to block caching automatically.
+13. **Cache-Control:** distinguish `no-store`, `private`, `no-cache`, `public`, `max-age`, and `s-maxage`.
+14. **Redirects/errors:** specify which status codes are cached and their TTLs.
+15. **Content negotiation:** verify `Accept`, `Accept-Language`, `Accept-Encoding`, and compression.
+16. **Header safety:** never reflect untrusted values into `Location`, `CSP`, `CORS`, or `Content-Type`.
+17. **Response splitting:** use safe header APIs, validate CR/LF, and keep proxies/servers patched.
+18. **Stale policy:** check `stale-while-revalidate`/`stale-if-error` against sensitive responses.
+19. **Purging:** maintain URL/tag purge capabilities, permissions, SLAs, and runbooks.
+20. **Observability:** log request IDs, cache status, policy versions; redact cookies/tokens/PII.
+21. **Regression tests:** test a poison request followed by a baseline request through the same cache.
+22. **Multi-layer review:** verify browser, CDN, reverse proxy, and application caches.
+23. **Incident plan:** prepare bypass, purging, user impact assessment, and browser/Service Worker cache checks.
+24. **Change control:** test new CDN configurations in staging before rollout.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-**Câu 1.** HTTP cache poisoning là gì?  
-**Đáp án:** Khi attacker tác động vào request khiến cache lưu response sai dưới key được request khác sử dụng, làm người dùng sau nhận nội dung đã bị đầu độc.
+**Question 1.** What is HTTP cache poisoning?  
+**Answer:** When an attacker manipulates a request so a cache stores an erroneous response under a key used by other requests, causing subsequent users to receive poisoned content.
 
-**Câu 2.** Cache key có vai trò gì?  
-**Đáp án:** Xác định request nào có thể dùng lại cùng một cached representation.
+**Question 2.** What role does a cache key play?  
+**Answer:** It determines which requests can reuse the same cached representation.
 
-**Câu 3.** Unkeyed input là gì?  
-**Đáp án:** Input ảnh hưởng response nhưng không được cache key hoặc variant policy phân biệt.
+**Question 3.** What is an unkeyed input?  
+**Answer:** An input that influences the response yet is not differentiated by the cache key or variant policy.
 
-**Câu 4.** Vì sao X-Forwarded-Host có thể nguy hiểm?  
-**Đáp án:** Nếu origin tin giá trị client gửi để tạo link/redirect nhưng cache bỏ header khỏi key, response do attacker điều khiển có thể được reuse.
+**Question 4.** Why can `X-Forwarded-Host` be dangerous?  
+**Answer:** If the origin trusts a client-supplied value to construct links/redirects while the cache omits the header from its key, an attacker-controlled response can be reused.
 
-**Câu 5.** Vary dùng để làm gì?  
-**Đáp án:** Khai báo request header ảnh hưởng representation để cache chọn đúng variant.
+**Question 5.** What is `Vary` used for?  
+**Answer:** Declaring request headers that influence the representation so caches select the right variant.
 
-**Câu 6.** Cache-Control: no-cache có nghĩa gì?  
-**Đáp án:** Có thể lưu response nhưng phải revalidate trước khi reuse; không đồng nghĩa no-store.
+**Question 6.** What does `Cache-Control: no-cache` mean?  
+**Answer:** The response may be stored, but must revalidate before reuse; it does not mean `no-store`.
 
-**Câu 7.** Cache-Control: private bảo vệ điều gì?  
-**Đáp án:** Ngăn shared cache lưu response; private cache của user agent vẫn có thể lưu theo policy.
+**Question 7.** What does `Cache-Control: private` protect?  
+**Answer:** It prevents shared caches from storing the response; the user agent's private cache may still store it per policy.
 
-**Câu 8.** Set-Cookie có tự động ngăn cache không?  
-**Đáp án:** Không nên dựa vào Set-Cookie; cần đặt Cache-Control rõ ràng.
+**Question 8.** Does `Set-Cookie` automatically prevent caching?  
+**Answer:** Do not rely on `Set-Cookie`; set an explicit `Cache-Control` header.
 
-**Câu 9.** Vì sao Vary: Origin có thể cần cho CORS?  
-**Đáp án:** Vì ACAO có thể thay đổi theo request Origin; cache cần phân biệt response theo Origin.
+**Question 9.** Why can `Vary: Origin` be necessary for CORS?  
+**Answer:** Because ACAO can vary by request `Origin`; caches must differentiate responses by `Origin`.
 
-**Câu 10.** Cache poisoning khác cache deception thế nào?  
-**Đáp án:** Poisoning làm cache lưu response bị thao túng; deception làm cache lưu response riêng tư do cache/origin hiểu URL khác nhau.
+**Question 10.** How does cache poisoning differ from cache deception?  
+**Answer:** Poisoning tricks the cache into storing a manipulated response; deception tricks the cache into storing a private response because cache and origin interpret the URL differently.
 
-**Câu 11.** ETag có ngăn cache poisoning không?  
-**Đáp án:** Không. ETag hỗ trợ revalidation nhưng không sửa cache key thiếu input.
+**Question 11.** Does `ETag` prevent cache poisoning?  
+**Answer:** No. `ETag` supports revalidation, but does not fix a cache key missing an input.
 
-**Câu 12.** Vì sao không đưa toàn bộ Cookie vào cache key?  
-**Đáp án:** Tạo nhiều variant, tăng cardinality và không thay thế bypass/private policy cho response cá nhân hóa.
+**Question 12.** Why should the entire `Cookie` header not be placed in the cache key?  
+**Answer:** It generates numerous variants, inflates cardinality, and does not replace bypass/`private` policies for personalized responses.
 
-**Câu 13.** Purge cache có đủ để khắc phục poisoning không?  
-**Đáp án:** Không. Phải sửa nguyên nhân, nếu không entry có thể bị đầu độc lại.
+**Question 13.** Is purging the cache enough to remediate poisoning?  
+**Answer:** No. The underlying root cause must be fixed; otherwise entries can be poisoned again.
 
-**Câu 14.** Vì sao cần kiểm tra mọi cache layer?  
-**Đáp án:** Browser, CDN, reverse proxy và application cache có thể có key, TTL và policy khác nhau.
+**Question 14.** Why must every cache layer be inspected?  
+**Answer:** Browsers, CDNs, reverse proxies, and application caches can have distinct keys, TTLs, and policies.
 
-**Câu 15.** Bằng chứng nào giúp xác nhận cache poisoning trong lab?  
-**Đáp án:** Request có input khác làm response MISS được lưu; request baseline tiếp theo nhận cùng body/header qua HIT dù không gửi input đó.
+**Question 15.** What evidence confirms cache poisoning in a lab?  
+**Answer:** A request with a differing input causes a `MISS` response to be stored; a subsequent baseline request receives the same body/headers via a `HIT` without sending that input.
 
-## 15. Ghi nhớ cốt lõi
+## 15. Core takeaways
 
-HTTP cache poisoning xuất hiện khi cache chia sẻ một response giữa các request không tương đương. Điều kiện phổ biến là origin dùng một input không nằm trong cache key — ví dụ forwarded header, query parameter, cookie hoặc Origin — để tạo body/header/redirect. Cache lưu response dưới key chung và phát lại cho người dùng khác.
+HTTP cache poisoning arises when a cache shares a response across non-equivalent requests. The typical precondition is an origin using an unkeyed input—such as a forwarded header, query parameter, cookie, or `Origin`—to construct bodies/headers/redirects. The cache stores the response under a shared key and replays it to other users.
 
-Phòng vệ bắt đầu từ response generation: không tin Host/forwarded header từ client, normalize URL nhất quán, không để unkeyed input thay đổi response cacheable, và bypass shared cache cho dữ liệu theo user. Dùng Cache-Control rõ ràng, Vary đúng, cache key đầy đủ, CORS allowlist, purge có kiểm soát và regression test qua cùng cache path.
+Defense starts with response generation: never trust client-supplied `Host`/forwarded headers, normalize URLs consistently, prevent unkeyed inputs from altering cacheable responses, and bypass shared caches for user-specific data. Use explicit `Cache-Control`, accurate `Vary`, complete cache keys, CORS allowlists, controlled purging, and regression tests through the exact cache path.
 
-Cache poisoning khác cache deception: một kỹ thuật đầu độc response, kỹ thuật còn lại khiến response riêng tư bị cache do cách phân loại URL không nhất quán. Cả hai đều cần kiểm tra đồng thời origin, CDN, reverse proxy, browser cache và Service Worker.
+Cache poisoning differs from cache deception: one poisons the response, while the other causes private responses to be cached due to inconsistent URL classification. Both require simultaneous verification across the origin, CDN, reverse proxy, browser cache, and Service Worker.
 
-**Một response chỉ được chia sẻ qua cache khi mọi request cùng cache key thực sự được phép nhận cùng representation.**
+**A response may only be shared via cache when every request matching the same cache key is genuinely authorized to receive the exact same representation.**
 
-### Tài liệu tham khảo
+### References
 
 - [IETF RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111).
 - [IETF RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110).

@@ -1,48 +1,48 @@
-# Kiểm tra thẳng hàng, nằm giữa và trên đoạn
+# Collinearity, Betweenness, and Point-on-Segment Tests
 
-## 1. Bài toán và ba khái niệm cần phân biệt
+## 1. The Problem and Three Concepts to Distinguish
 
-Trong **hình học tính toán**, cần phân biệt rõ ba câu hỏi về điểm A, B, P trên mặt phẳng:
+In **computational geometry**, three questions about points A, B, and P in the plane must be clearly distinguished:
 
-1. **Thẳng hàng:** A, B, P có cùng thuộc một đường thẳng không?
-2. **Nằm giữa:** P có ở giữa A và B dọc theo đường thẳng đó không?
-3. **Nằm trên đoạn:** P có thuộc đoạn hữu hạn AB, bao gồm hoặc không bao gồm hai đầu mút không?
+1. **Collinearity:** Do A, B, and P lie on the same line?
+2. **Betweenness:** Is P between A and B along that line?
+3. **On-segment membership:** Does P belong to the finite segment AB, either including or excluding both endpoints?
 
-Ví dụ:
+Example:
 
 ~~~text
 A=(1,1)     B=(5,5)     P=(3,3)
 Q=(7,7)     R=(3,4)
 
-Tren duong thang cheo co A,B:
+On the diagonal line containing A,B:
 A ------- P ------- B ------- Q
 
-R nam lech khoi duong thang.
+R lies off the line.
 ~~~
 
-- P thẳng hàng và nằm **nghiêm ngặt giữa** A,B.
-- Q thẳng hàng nhưng **nằm ngoài** đoạn AB.
-- R không thẳng hàng.
-- A,B thuộc **đoạn đóng [A,B]**, nhưng không thuộc **phần trong (A,B)**.
-- Nếu A=B, đoạn suy biến chỉ chứa một điểm A và phần trong đoạn là rỗng.
+- P is collinear and lies **strictly between** A and B.
+- Q is collinear but lies **outside** segment AB.
+- R is not collinear.
+- A and B belong to the **closed segment [A,B]**, but not to its **interior (A,B)**.
+- If A=B, the degenerate segment contains only point A and its interior is empty.
 
-Đây không phải các câu hỏi tương đương. Kiểm tra **thẳng hàng** là điều kiện cần để nằm trên đoạn AB, nhưng **không đủ**.
+These are not equivalent questions. Checking **collinearity** is necessary for lying on segment AB, but **not sufficient**.
 
-Bài sử dụng hệ tọa độ Descartes với trục x tăng sang phải, trục y tăng lên trên. Các ví dụ chính dùng tọa độ nguyên `long` và số học `BigInteger` chính xác nhằm tránh tràn khi tính định thức.
+This lesson uses a Cartesian coordinate system with x increasing to the right and y increasing upward. The main examples use integer `long` coordinates and exact `BigInteger` arithmetic to avoid overflow when computing determinants.
 
-### Quy ước
+### Conventions
 
-- Đoạn đóng [A,B] gồm cả hai đầu mút.
-- Đoạn mở (A,B) loại hai đầu mút; nếu A=B, là tập rỗng.
-- Đường thẳng AB là vô hạn, nhưng chỉ xác định duy nhất nếu A≠B.
-- Tia A→B là tập A+t(B−A) với t≥0 và A≠B.
-- Điểm P được xem là nằm giữa theo nghĩa **strict** khi P thuộc đoạn đóng và P khác A,B.
+- Closed segment [A,B] includes both endpoints.
+- Open segment (A,B) excludes both endpoints; if A=B, it is the empty set.
+- Line AB is infinite, and uniquely defined only if A≠B.
+- Ray A→B is the set A+t(B−A) with t≥0 and A≠B.
+- Point P is considered **strictly** between A and B when P lies on the closed segment and P differs from A and B.
 
-Trong đề thi lập trình, phải đọc rõ từ ngữ “thuộc đoạn”, “nằm giữa”, “strictly between” và “including endpoints” để chọn predicate đúng.
+In programming problems, read wording such as "on the segment", "between", "strictly between", and "including endpoints" carefully to pick the right predicate.
 
-## 2. Vectơ và tích có hướng trong mặt phẳng
+## 2. Vectors and Cross Product in the Plane
 
-Đặt:
+Let:
 
 ~~~text
 A=(ax,ay), B=(bx,by), P=(px,py)
@@ -50,7 +50,7 @@ u = B-A = (bx-ax, by-ay)
 v = P-A = (px-ax, py-ay)
 ~~~
 
-**Tích có hướng trong 2D** là số vô hướng:
+The **2D cross product** is a scalar:
 
 ~~~text
 cross(u,v) = u.x*v.y - u.y*v.x
@@ -59,15 +59,15 @@ orient(A,B,P)
     = (bx-ax)*(py-ay) - (by-ay)*(px-ax)
 ~~~
 
-Dấu của định thức cho biết vị trí P so với **đường thẳng có hướng A→B**:
+The sign of this determinant indicates the position of P relative to the **directed line A→B**:
 
-| Dấu orient | Ý nghĩa trong hệ trục y tăng lên |
+| orient sign | Meaning in y-up coordinate system |
 | --- | --- |
-| Dương (>0) | P ở phía trái AB (hướng quay ngược chiều kim đồng hồ) |
-| Âm (<0) | P ở phía phải AB (hướng quay theo chiều kim đồng hồ) |
-| Bằng 0 | Hai vectơ AB,AP phụ thuộc tuyến tính; ba điểm thẳng hàng theo phép kiểm đại số |
+| Positive (>0) | P is to the left of AB (counterclockwise turn) |
+| Negative (<0) | P is to the right of AB (clockwise turn) |
+| Zero (=0) | Vectors AB and AP are linearly dependent; the three points are algebraically collinear |
 
-Ví dụ:
+Example:
 
 ~~~text
 A=(1,1), B=(5,5), P=(3,3)
@@ -75,49 +75,49 @@ B-A=(4,4), P-A=(2,2)
 cross=4*2-4*2=0
 ~~~
 
-Với R=(3,4), ta có:
+For R=(3,4), we have:
 
 ~~~text
 R-A=(2,3)
 cross(A,B,R)=4*3-4*2=4>0
 ~~~
 
-Vậy R ở phía trái hướng A→B.
+Thus R lies to the left of direction A→B.
 
-**Cẩn thận với hệ tọa độ màn hình:** nhiều ứng dụng vẽ trục y hướng xuống. Giá trị định thức không đổi theo công thức tọa độ đã nhập, nhưng cách nhìn “trái/phải” trên màn hình có thể ngược với hệ Descartes.
+**Be careful with screen coordinates:** many drawing APIs orient y downward. The determinant value remains unchanged for the given numeric inputs, but the visual "left/right" appearance on screen reverses compared to Cartesian coordinates.
 
-### Vì sao không dùng hệ số góc?
+### Why Not Use Slopes?
 
-So hai hệ số góc thường phải chia `(by-ay)/(bx-ax)`, gặp vấn đề khi bx=ax (đường thẳng đứng) và sai số số thực. Định thức không cần chia, căn bậc hai hay lượng giác; trên tọa độ nguyên, phép kiểm có thể chính xác tuyệt đối nếu dùng kiểu số đủ rộng.
+Comparing two slopes usually requires dividing `(by-ay)/(bx-ax)`, which fails when bx=ax (vertical lines) and suffers from floating-point error. Determinants require no division, square roots, or trigonometry; on integer coordinates, the test can be exact if a wide enough numeric type is used.
 
-## 3. Thẳng hàng: điều kiện cần và đủ khi A≠B
+## 3. Collinearity: Necessary and Sufficient Condition When A≠B
 
-Nếu A và B phân biệt, chúng xác định một đường thẳng duy nhất. Khi đó:
+If A and B are distinct, they uniquely determine a line. Then:
 
 ~~~text
-P thuoc duong thang vo han AB
+P lies on infinite line AB
 <=> orient(A,B,P) == 0
 ~~~
 
-**Chứng minh:** P trên đường thẳng AB khi tồn tại một số thực t sao cho `P=A+t(B−A)`. Khi ấy AP=t·AB, nên `cross(AB,AP)=t·cross(AB,AB)=0`.
+**Proof:** P lies on line AB when there exists a real number t such that `P=A+t(B−A)`. Then AP=t·AB, so `cross(AB,AP)=t·cross(AB,AB)=0`.
 
-Ngược lại, AB là vectơ khác 0 và `cross(AB,AP)=0` làm AB,AP phụ thuộc tuyến tính, tức AP=t·AB; P nằm trên đường thẳng đi qua A và B.
+Conversely, AB is a nonzero vector and `cross(AB,AP)=0` makes AB and AP linearly dependent, meaning AP=t·AB; hence P lies on the line through A and B.
 
-### Đoạn suy biến A=B
+### Degenerate Segment A=B
 
-Nếu A=B, AB=(0,0) nên:
+If A=B, AB=(0,0), so:
 
 ~~~text
-cross(A,A,P)=0 voi moi P
+cross(A,A,P)=0 for every P
 ~~~
 
-Đây là lý do một hàm chỉ kiểm `cross==0` không thể tự khẳng định P nằm trên **đường thẳng duy nhất qua A,B** khi A=B: hai đầu mút trùng nhau không xác định đường thẳng duy nhất.
+That is why a function checking only `cross==0` cannot by itself establish that P lies on **the unique line through A and B** when A=B: two coincident endpoints do not define a unique line.
 
-Một API có thể quy ước `areCollinearByCross` trả true theo định nghĩa đại số dù A=B, nhưng hàm “P thuộc đường thẳng qua A,B” nên yêu cầu A≠B hoặc xử lý suy biến rõ ràng. Còn **đoạn đóng AA** là tập chỉ chứa A, nên membership đòi P==A.
+An API may define `areCollinearByCross` to return true algebraically even when A=B, while a "P lies on line through A, B" function should require A≠B or handle degeneracy explicitly. Meanwhile, the **closed segment AA** is the singleton set {A}, so membership requires P==A.
 
-## 4. Điểm thẳng hàng vẫn có thể nằm ngoài đoạn
+## 4. Collinear Points Can Still Lie Outside the Segment
 
-Với A=(1,1), B=(5,5):
+With A=(1,1), B=(5,5):
 
 ~~~text
 P=(3,3)  -> orient=0, on segment
@@ -126,25 +126,25 @@ T=(-1,-1)-> orient=0, outside segment
 R=(3,4)  -> orient=4, off line
 ~~~
 
-Định nghĩa toán học của đoạn đóng:
+Mathematical definition of a closed segment:
 
 ~~~text
 [A,B] = { A+t*(B-A) | 0<=t<=1 }
 ~~~
 
-Định nghĩa phần trong:
+Definition of its interior:
 
 ~~~text
 (A,B) = { A+t*(B-A) | 0<t<1 }, A!=B
 ~~~
 
-Đường thẳng vô hạn cho phép **mọi** t∈R. Điểm Q có t=1,5, nằm sau B; T có t=−0,5, nằm trước A. Vì thế điều kiện “thẳng hàng” cần thêm **ràng buộc giới hạn t**.
+An infinite line allows **all** t∈R. Point Q has t=1.5, past B; T has t=−0.5, before A. Hence the "collinear" condition needs an added **constraint bounding t**.
 
-Hai kỹ thuật thực hành phổ biến tương đương nhau: giới hạn theo tọa độ (**bounding box**) và giới hạn theo **hình chiếu/tích vô hướng**.
+Two equivalent practical techniques are **coordinate bounding box** checks and **projection / dot product** bounds.
 
-## 5. Kiểm đoạn đóng bằng cross + bounding box
+## 5. Closed-Segment Test via Cross + Bounding Box
 
-Điều kiện **cần và đủ** để P thuộc đoạn đóng AB là:
+The **necessary and sufficient** condition for P to lie on closed segment AB is:
 
 ~~~text
 orient(A,B,P)==0
@@ -158,57 +158,57 @@ AND
 min(ay,by) <= py <= max(ay,by)
 ~~~
 
-Ví dụ P=(3,3) nằm trong [A=(1,1),B=(5,5)] vì cross=0, x nằm trong [1,5], y nằm trong [1,5]. Nhưng Q=(7,7) cross=0 mà x,y ngoài [1,5], nên bị loại.
+For example, P=(3,3) lies in [A=(1,1),B=(5,5)] because cross=0, x is in [1,5], and y is in [1,5]. However, Q=(7,7) has cross=0 but x,y outside [1,5], so it is rejected.
 
-### Vì sao phải kiểm cả x và y?
+### Why Check Both x and y?
 
-Xét đoạn đứng:
+Consider a vertical segment:
 
 ~~~text
 A=(2,-2), B=(2,4), P=(2,1)
 ~~~
 
-P thẳng hàng và có x=2, y trong [−2,4], nên thuộc đoạn. Tuy nhiên điểm (2,100) có cùng x và thẳng hàng nhưng nằm **ngoài** đoạn; điểm (3,1) có y nằm trong khoảng nhưng không thẳng hàng.
+P is collinear and has x=2 and y in [−2,4], so it lies on the segment. However, (2,100) shares the same x and is collinear yet lies **outside** the segment; point (3,1) has y within the range but is not collinear.
 
-Công thức kiểm cả cross lẫn hai khoảng giúp xử lý mọi hướng, kể cả đoạn đứng, ngang hoặc chéo.
+Checking both cross and both coordinate intervals handles all orientations, including vertical, horizontal, and diagonal segments.
 
-### Không phụ thuộc thứ tự đầu mút
+### Independent of Endpoint Order
 
-[A,B] là cùng đoạn với [B,A]. Dùng `min/max` làm điều kiện đúng cả khi ax>bx hoặc ay>by. Đừng mặc định A ở trái/dưới B.
+[A,B] is the same segment as [B,A]. Using `min/max` keeps the condition valid even when ax>bx or ay>by. Never assume A is to the left of or below B.
 
-### Khi A=B
+### When A=B
 
-Bounding box thu về một tọa độ duy nhất (ax,ay). Cross bằng 0 với mọi P, nhưng hai khoảng buộc P=A. Vì thế công thức cũng xử lý **đúng đoạn suy biến** theo quy ước bài.
+The bounding box collapses to a single point (ax,ay). Cross is 0 for every P, yet the two interval checks force P=A. Thus the formula also handles **the degenerate segment properly** under our convention.
 
-## 6. Kiểm đoạn bằng tích vô hướng và hình chiếu
+## 6. Segment Test via Dot Product and Projection
 
-Đặt u=B−A, v=P−A. **Tích vô hướng** là:
+Let u=B−A, v=P−A. The **dot product** is:
 
 ~~~text
 dot(u,v)=u.x*v.x+u.y*v.y
 lengthSquared(u)=dot(u,u)
 ~~~
 
-Khi A≠B và P thẳng hàng, P=A+t(B−A) với:
+When A≠B and P is collinear, P=A+t(B−A) with:
 
 ~~~text
 t = dot(P-A,B-A) / dot(B-A,B-A)
 ~~~
 
-Vì mẫu là bình phương độ dài AB, nó dương khi A≠B. Vậy membership đoạn đóng tương đương:
+Since the denominator is the squared length of AB, it is positive when A≠B. Thus closed-segment membership is equivalent to:
 
 ~~~text
 orient(A,B,P)==0
 AND 0 <= dot(P-A,B-A) <= ||B-A||^2
 ~~~
 
-Với phần trong đoạn, thay hai dấu ≤ bằng <, đồng thời yêu cầu A≠B.
+For the open interior, replace both ≤ with < and also require A≠B.
 
-**Không được bỏ điều kiện thẳng hàng.** Một điểm lệch khỏi đường thẳng có thể có hình chiếu nằm trong [A,B], tức dot nằm trong khoảng hợp lệ, nhưng chính P vẫn không nằm trên đoạn.
+**Do not omit the collinearity condition.** A point off the line can have its projection inside [A,B], placing dot within the valid range while P itself is not on the segment.
 
-### Ví dụ số học
+### Numerical Example
 
-Với A=(1,1), B=(5,5), ta có:
+With A=(1,1), B=(5,5):
 
 ~~~text
 AB=(4,4)
@@ -225,23 +225,23 @@ T=(-1,-1), AT=(-2,-2)
 dot(AT,AB)=-2*4-2*4=-16 < 0 -> BEFORE_A
 ~~~
 
-### Cách kiểm dot khác
+### Alternative Dot Check
 
-Nếu P thẳng hàng với A,B và A≠B:
+If P is collinear with A, B and A≠B:
 
 ~~~text
-(P-A) dot (P-B) <= 0   <=> P thuoc doan dong
-(P-A) dot (P-B) <  0   <=> P thuoc phan trong doan
+(P-A) dot (P-B) <= 0   <=> P on closed segment
+(P-A) dot (P-B) <  0   <=> P in segment interior
 ~~~
 
-Vì `P=A+t(B−A)`, tích này là `t(t−1)||B−A||²`, không dương đúng khi t∈[0,1].
+Because `P=A+t(B−A)`, this product equals `t(t−1)||B−A||²`, which is non-positive precisely when t∈[0,1].
 
-## 7. Phân loại vị trí theo đoạn có hướng
+## 7. Classifying Position Along a Directed Line
 
-Nếu A≠B, ta có thể phân loại chính xác P theo hai bước:
+If A≠B, we can classify P accurately in two steps:
 
-1. Nếu cross khác 0: `OFF_LINE`.
-2. Nếu cross=0, tính `along=dot(P-A,B-A)` và `len2=||B-A||²`.
+1. If cross is nonzero: `OFF_LINE`.
+2. If cross=0, compute `along=dot(P-A,B-A)` and `len2=||B-A||²`.
 
 ~~~text
 along < 0        -> BEFORE_A
@@ -251,14 +251,14 @@ along = len2     -> AT_B
 along > len2     -> AFTER_B
 ~~~
 
-Cần kiểm cross trước vì một điểm không thẳng hàng vẫn có thể có along nằm trong khoảng. Với A=B, thay vì chia cho len2=0, bài dùng hai trạng thái:
+Cross must be checked first because a non-collinear point can still have `along` within the interval. For A=B, instead of dividing by len2=0, the lesson uses two states:
 
 ~~~text
 DEGENERATE_POINT: P=A=B
-DEGENERATE_OTHER: P khac A=B
+DEGENERATE_OTHER: P != A=B
 ~~~
 
-### Đoạn đóng và đoạn mở
+### Closed vs. Open Segment
 
 ~~~text
 onClosedSegment(A,B,P):
@@ -270,7 +270,7 @@ onOpenSegment(A,B,P):
     AND P!=A AND P!=B
 ~~~
 
-| P với A=(1,1),B=(5,5) | Cross | Đoạn đóng | Đoạn mở | Phân loại |
+| P for A=(1,1),B=(5,5) | Cross | Closed segment | Open segment | Classification |
 | --- | ---: | --- | --- | --- |
 | (3,3) | 0 | true | true | BETWEEN |
 | (1,1) | 0 | true | false | AT_A |
@@ -279,15 +279,15 @@ onOpenSegment(A,B,P):
 | (−1,−1) | 0 | false | false | BEFORE_A |
 | (3,4) | 4 | false | false | OFF_LINE |
 
-Nếu đảo A,B, các giá trị membership không thay đổi, nhưng “trước A” và “sau B” mang ý nghĩa theo hướng mới.
+If A and B are swapped, membership booleans stay unchanged, while "before A" and "after B" reflect the reversed direction.
 
-## 8. Các ca biên cần phân biệt
+## 8. Edge Cases to Distinguish
 
-### Đoạn ngang, đứng và chéo
+### Horizontal, Vertical, and Diagonal Segments
 
-Đoạn ngang có ay=by; đoạn đứng có ax=bx. Cả hai đều dùng được cross+bounding box, không cần công thức hệ số góc.
+Horizontal segments have ay=by; vertical segments have ax=bx. Both work with cross+bounding box without needing slope formulas.
 
-### Đoạn suy biến
+### Degenerate Segment
 
 ~~~text
 A=B=(9,-4)
@@ -295,21 +295,21 @@ P=(9,-4): closed=true, strict=false
 Q=(9,-3): closed=false, strict=false
 ~~~
 
-Dù cross(A,A,Q)=0, bounding box loại Q. Nếu đề yêu cầu đoạn có độ dài dương, có thể từ chối A=B; còn ví dụ Java xem đoạn suy biến như tập {A}.
+Even though cross(A,A,Q)=0, the bounding box rejects Q. If a problem requires positive-length segments, you can reject A=B; the Java example treats a degenerate segment as the set {A}.
 
-### Điểm nằm trên phần kéo dài
+### Points on the Extension
 
-P có cross=0 nhưng có along<0 hoặc along>len². Đây là trường hợp thường xuyên gây sai nếu chỉ dựa vào định thức.
+P has cross=0 yet along<0 or along>len². This is a frequent bug when relying on the determinant alone.
 
-### Đầu mút
+### Endpoints
 
-P=A hoặc P=B thuộc đoạn đóng, không thuộc phần trong. So điểm bằng nhau bằng **cả x và y**, không phải chỉ x.
+P=A or P=B belongs to the closed segment, not the interior. Check point equality using **both x and y**, not just x.
 
-### Tọa độ âm, thứ tự đầu mút ngược
+### Negative Coordinates and Reversed Endpoints
 
-Không được so khoảng bằng cách mặc định ax<=bx. `min/max` đúng cho tọa độ âm và mọi hướng.
+Do not check intervals by assuming ax<=bx. `min/max` works for negative coordinates and either endpoint order.
 
-### Độ lớn cực trị
+### Extreme Magnitudes
 
 ~~~text
 A=(Long.MIN_VALUE, Long.MIN_VALUE)
@@ -317,11 +317,11 @@ B=(Long.MAX_VALUE, Long.MAX_VALUE)
 P=(0,0)
 ~~~
 
-P nằm trên đoạn AB. Nhưng `B.x-A.x` không biểu diễn được bằng `long`. Nếu không xử lý overflow, một predicate sai có thể gây lỗi dây chuyền ở giao đoạn, bao lồi và kiểm biên đa giác.
+P lies on segment AB. However, `B.x-A.x` cannot be represented as a `long`. Without overflow handling, a wrong predicate can trigger cascading failures in segment intersection, convex hulls, and polygon boundary tests.
 
-## 9. Overflow: chuyển sang BigInteger trước phép trừ
+## 9. Overflow: Convert to BigInteger Before Subtracting
 
-Một biểu thức thường thấy nhưng **không an toàn trong miền tọa độ long đầy đủ**:
+A common expression that is **unsafe across the full long coordinate domain**:
 
 ~~~java
 long dx = b.x() - a.x();
@@ -330,56 +330,56 @@ long cross = dx * (p.y() - a.y())
         - dy * (p.x() - a.x());
 ~~~
 
-Có ba nguồn overflow:
+There are three sources of overflow:
 
-- Hiệu của hai long có thể vượt miền long.
-- Tích hai hiệu có thể vượt long dù từng hiệu vừa long.
-- Phép trừ hai tích có thể lại vượt long.
+- The difference of two longs can exceed the long range.
+- The product of two differences can exceed long even when each difference fits in long.
+- Subtracting two products can overflow long again.
 
-**Sai:**
+**Wrong:**
 
 ~~~java
 BigInteger dx = BigInteger.valueOf(b.x() - a.x());
 ~~~
 
-Bởi vì phép trừ chạy bằng `long` trước khi chuyển, BigInteger có thể nhận kết quả đã tràn.
+Because the subtraction executes in `long` before conversion, BigInteger receives an already-overflowed value.
 
-**Đúng:**
+**Correct:**
 
 ~~~java
 BigInteger dx = BigInteger.valueOf(b.x())
         .subtract(BigInteger.valueOf(a.x()));
 ~~~
 
-Từ đó tính cross, dot, len² bằng BigInteger.
+From there, compute cross, dot, and len² in BigInteger.
 
-### Khi nào có thể dùng long?
+### When Can long Be Used?
 
-Nếu đề có giới hạn tọa độ nhỏ, ví dụ |x|,|y|≤10^6, thì mỗi hiệu không vượt 2·10^6, mỗi tích không vượt 4·10^12, độ lớn cross không vượt 8·10^12, vừa long. Khi ấy dùng long có thể nhanh hơn.
+If a problem enforces small coordinate bounds, say |x|,|y|≤10^6, then each difference is at most 2·10^6, each product at most 4·10^12, and |cross| at most 8·10^12, fitting comfortably in long. In that case long can be faster.
 
-Nhưng nếu giới hạn tọa độ là 10^12, 10^18 hoặc không biết, **không được ngầm giả định phép nhân vẫn an toàn**. `Math.subtractExact`, `Math.multiplyExact` giúp phát hiện overflow nhưng chỉ ném lỗi; BigInteger mới cho kết quả lớn chính xác.
+However, if coordinate bounds are 10^12, 10^18, or unknown, **never silently assume multiplication is safe**. `Math.subtractExact` and `Math.multiplyExact` detect overflow but throw exceptions; BigInteger actually computes exact large results.
 
-### Bounding box riêng lẻ không overflow
+### Bounding Box Alone Does Not Overflow
 
-`Math.min(ax,bx)<=px && px<=Math.max(ax,bx)` chỉ so long, không cộng/trừ, nên không tràn. Tuy nhiên để membership chính xác, **cross phải được tính đúng**.
+`Math.min(ax,bx)<=px && px<=Math.max(ax,bx)` only compares longs without adding or subtracting, so it cannot overflow. Still, for exact membership, **cross must be computed accurately**.
 
-## 10. Java 17: chương trình chạy độc lập
+## 10. Java 17: Standalone Runnable Program
 
-Mã gồm:
+The code includes:
 
-- `record Point(long x,long y)` đại diện điểm.
-- `cross(A,B,P)` exact bằng BigInteger.
-- `orientation` trả −1/0/+1 theo dấu.
-- `areCollinearByCross` kiểm định thức, có ngữ nghĩa đại số khi A=B.
-- `onClosedSegment`, `onOpenSegment` theo quy ước rõ.
-- `classifyOnDirectedLine` phân loại BEFORE_A, AT_A, BETWEEN, AT_B, AFTER_B, OFF_LINE và suy biến.
-- `segmentsIntersect` kiểm hai đoạn **đóng** giao nhau, gồm chạm và chồng lấn.
-- `oracleOnSegmentUsingProjection` dùng dot để kiểm độc lập so với bounding box.
-- `verifySmallGrid` đối chiếu trên **15.625 bộ ba điểm** từ lưới [−2,2]².
+- `record Point(long x,long y)` representing a point.
+- Exact `cross(A,B,P)` via BigInteger.
+- `orientation` returning −1/0/+1 by sign.
+- `areCollinearByCross` testing the determinant, with algebraic semantics when A=B.
+- `onClosedSegment`, `onOpenSegment` following explicit conventions.
+- `classifyOnDirectedLine` classifying BEFORE_A, AT_A, BETWEEN, AT_B, AFTER_B, OFF_LINE, and degenerate cases.
+- `segmentsIntersect` testing whether two **closed** segments intersect, including touches and overlaps.
+- `oracleOnSegmentUsingProjection` using dot product as an independent check against the bounding box.
+- `verifySmallGrid` checking all **15,625 point triples** from the [−2,2]² grid.
 
-Toàn bộ phương thức số học hình học chuyển tọa độ sang BigInteger **trước khi trừ**.
+Every geometric arithmetic method converts coordinates to BigInteger **before subtracting**.
 
-Lưu vào **CollinearitySegmentDemo.java**:
+Save to **CollinearitySegmentDemo.java**:
 
 ~~~java
 import java.math.BigInteger;
@@ -677,14 +677,14 @@ public class CollinearitySegmentDemo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 17:
+Compile and run on JDK 17:
 
 ~~~bash
 javac CollinearitySegmentDemo.java
 java CollinearitySegmentDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 P: cross=0, orientation=0, closed=true, strict=true, position=BETWEEN
@@ -706,73 +706,73 @@ point-segment intersection=true
 exhaustive triples=15625
 ~~~
 
-### Phân tích kết quả
+### Output Analysis
 
-P thẳng hàng và nằm trong đoạn mở. Q thẳng hàng nhưng ngoài đoạn. R có cross=4 nên không nằm trên đường thẳng AB. Đổi thứ tự A,B không thay membership. Đoạn suy biến xử lý được cả điểm trùng và điểm khác. Với hiệu tọa độ vượt miền long, BigInteger vẫn giữ đúng dấu cross. Các ví dụ giao đoạn kiểm cắt thật, rời, chồng lấn, chạm và một đoạn chỉ là một điểm.
+P is collinear and inside the open segment. Q is collinear yet outside the segment. R has cross=4, so it does not lie on line AB. Swapping A and B does not change membership. Degenerate segments handle both coincident and distinct query points. Even when coordinate differences exceed the `long` range, BigInteger preserves the exact cross sign. The segment intersection examples verify proper crossings, disjoint segments, overlaps, touches, and single-point segments.
 
-Trong lưới nhỏ x,y∈[−2,2], có 25 điểm. Chương trình thử **25³=15.625 bộ ba** (A,B,P) và so hai predicate độc lập về giới hạn, đồng thời kiểm đối xứng [A,B]=[B,A] và strict membership.
+On the small grid x,y∈[−2,2], there are 25 points. The program tests all **25³=15,625 triples** (A,B,P), comparing two independent boundary predicates while verifying [A,B]=[B,A] symmetry and strict membership.
 
-## 11. Chứng minh điều kiện cross + bounding box
+## 11. Proof of the Cross + Bounding Box Condition
 
-Hàm `onClosedSegment` dùng cross bằng 0 và hai khoảng tọa độ. Chứng minh cả hai chiều.
+The `onClosedSegment` function uses zero cross and two coordinate intervals. Let us prove both directions.
 
-**Chiều thuận.** Nếu P nằm trên đoạn AB, tồn tại t∈[0,1] sao cho:
+**Forward direction.** If P lies on segment AB, there exists t∈[0,1] such that:
 
 ~~~text
 P=A+t*(B-A)
 ~~~
 
-Khi đó cross(AB,AP)=t cross(AB,AB)=0. Từng tọa độ của P là `(1−t)*aCoord+t*bCoord`, luôn nằm giữa hai đầu mút. Do vậy cả ba điều kiện đều thỏa.
+Then cross(AB,AP)=t cross(AB,AB)=0. Each coordinate of P is `(1−t)*aCoord+t*bCoord`, which always lies between the two endpoints. Thus all three conditions hold.
 
-**Chiều đảo.** Nếu A=B, bounding box buộc P=A, đúng với đoạn suy biến. Nếu A≠B và cross=0 thì AP=t·AB. Ít nhất một thành phần của AB khác 0; điều kiện tọa độ đó nằm giữa A và B buộc 0≤t≤1. Vậy P thuộc đoạn AB.
+**Reverse direction.** If A=B, the bounding box forces P=A, which matches the degenerate segment. If A≠B and cross=0, then AP=t·AB. At least one component of AB is nonzero; the coordinate-bound condition along that axis forces 0≤t≤1. Therefore P lies on segment AB.
 
-**Đoạn mở.** Với A≠B, P=A tương đương t=0 và P=B tương đương t=1. Thêm điều kiện P≠A,B sẽ cho 0<t<1.
+**Open segment.** For A≠B, P=A corresponds to t=0 and P=B corresponds to t=1. Adding P≠A,B yields 0<t<1.
 
-**Đối xứng.** Khi đổi A và B, dấu cross có thể đổi, nhưng điều kiện bằng 0 không đổi. Min/max cũng giữ nguyên, nên membership đoạn không phụ thuộc chiều liệt kê đầu mút.
+**Symmetry.** Swapping A and B can flip the sign of cross, but the zero condition is unchanged. Min/max bounds are also preserved, so segment membership does not depend on endpoint order.
 
-## 12. Độ phức tạp và an toàn kiểu số
+## 12. Complexity and Numeric Safety
 
-Một lần kiểm đoạn đóng cần một số hằng phép trừ, nhân, cộng, so sánh và min/max. Với tọa độ được giới hạn số bit cố định, độ phức tạp theo số điểm là **O(1) thời gian, O(1) bộ nhớ phụ**.
+A single closed-segment check requires a constant number of subtractions, multiplications, additions, comparisons, and min/max operations. With fixed bit-width coordinates, complexity in the number of points is **O(1) time and O(1) auxiliary space**.
 
-Bản Java sử dụng `BigInteger` cho vài biến trung gian. Chi phí số học BigInteger phụ thuộc số bit, nhưng với các tọa độ đầu vào luôn thuộc `long` 64-bit, số bit của cross có cận cố định và số đối tượng mỗi lần kiểm cũng hữu hạn.
+The Java version uses `BigInteger` for a few intermediate values. BigInteger arithmetic cost depends on bit length, though for 64-bit `long` inputs the bit length of cross has a constant upper bound and the number of allocated objects per check is finite.
 
-Nếu bài dùng **tọa độ số nguyên có độ dài tùy ý**, chi phí BigInteger cần phân tích theo độ dài bit của các toán hạng; O(1) chỉ đúng trong mô hình số học độ lớn bị chặn.
+If a problem uses **arbitrary-length integer coordinates**, BigInteger cost must be analyzed in terms of operand bit length; O(1) holds only under a bounded-magnitude arithmetic model.
 
-| Loại phép tính | Ưu điểm | Hạn chế |
+| Arithmetic type | Pros | Limitations |
 | --- | --- | --- |
-| int | Nhanh, ngắn | Tràn rất dễ |
-| long | Nhanh khi cận tọa độ nhỏ | Không an toàn cho mọi tọa độ long |
-| `Math.*Exact` | Phát hiện overflow | Ném lỗi chứ không tính kết quả ngoài miền |
-| BigInteger | Chính xác cho hiệu và tích lớn | Cấp phát và tính toán đắt hơn |
-| double + tolerance | Hữu ích cho dữ liệu đo gần đúng | Không thay thế predicate nguyên exact |
+| int | Fast, concise | Overflows very easily |
+| long | Fast when coordinate bounds are small | Unsafe for arbitrary long coordinates |
+| `Math.*Exact` | Detects overflow | Throws exceptions instead of computing out-of-range results |
+| BigInteger | Exact for large differences and products | More expensive allocation and arithmetic |
+| double + tolerance | Useful for approximate measured data | Does not replace exact integer predicates |
 
-Nếu có nhiều truy vấn P trên cùng đoạn AB, có thể tiền tính AB, bình phương độ dài, min/max để giảm việc lặp; vẫn phải dùng kiểu số phù hợp.
+If many queries P are run against the same segment AB, you can precompute AB, squared length, and min/max bounds to reduce redundant work while still using an appropriate numeric type.
 
-## 13. Tọa độ số thực và epsilon
+## 13. Floating-Point Coordinates and Epsilon
 
-Với số thực `double`, kiểm:
+For `double` floating-point numbers, testing:
 
 ~~~java
 cross == 0.0
 ~~~
 
-có thể không phù hợp với dữ liệu đo vì làm tròn. Tuy nhiên thay thành `Math.abs(cross)<1e-9` cho **mọi bài toán** cũng không đúng về mặt ngữ nghĩa: cross có đơn vị **diện tích** và tăng theo bình phương tỷ lệ tọa độ.
+may be unsuitable for measured data due to rounding. However, replacing it with `Math.abs(cross)<1e-9` for **all problems** is also semantically flawed: cross has units of **area** and scales quadratically with coordinate magnitude.
 
-### Khoảng cách tới đường thẳng
+### Distance to a Line
 
-Nếu A≠B, khoảng cách Euclid từ P tới đường thẳng vô hạn AB là:
+If A≠B, the Euclidean distance from P to the infinite line AB is:
 
 ~~~text
 distanceToLine = abs(cross(B-A,P-A)) / length(B-A)
 ~~~
 
-Đại lượng này có đơn vị độ dài. Nếu ứng dụng chấp nhận sai số vị trí `epsDistance` theo đơn vị tọa độ, có thể xét:
+This quantity has units of length. If an application tolerates positional error `epsDistance` in coordinate units, you can check:
 
 ~~~text
 distanceToLine <= epsDistance
 ~~~
 
-Ngoài ra kiểm hình chiếu dọc AB:
+In addition, check the projection along AB:
 
 ~~~text
 along = dot(P-A, unit(B-A))
@@ -780,20 +780,20 @@ along = dot(P-A, unit(B-A))
 -epsDistance <= along <= length(B-A)+epsDistance
 ~~~
 
-Đây là một **định nghĩa gần đoạn do ứng dụng chọn**, không phải phép kiểm chính xác “thuộc đoạn” trong toán học.
+This is an **application-chosen near-segment definition**, not the exact mathematical "on segment" test.
 
-### Các cảnh báo khi dùng double
+### Warnings When Using double
 
-- Cần xác định đơn vị dữ liệu và ngưỡng thực tế trước khi chọn epsilon.
-- Xử lý NaN/Infinity thay vì để chúng đi qua so sánh.
-- Phép trừ tọa độ cực lớn có thể overflow; giá trị cực nhỏ có thể underflow.
-- Đoạn suy biến hoặc gần suy biến cần xử lý riêng để tránh chia cho độ dài gần 0.
-- Với orientation robust cho dữ liệu double, có thể cần **adaptive precision geometric predicates**.
-- Nếu đầu vào là tọa độ nguyên, nên ưu tiên **số học chính xác**, không chuyển tùy tiện sang double để lấy epsilon.
+- Determine data units and practical thresholds before choosing epsilon.
+- Handle NaN/Infinity rather than letting them pass through comparisons.
+- Subtracting extremely large coordinates can overflow; tiny values can underflow.
+- Degenerate or near-degenerate segments require special handling to avoid dividing by near-zero length.
+- For robust orientation on double inputs, **adaptive precision geometric predicates** may be necessary.
+- When inputs are integer coordinates, prefer **exact arithmetic**; do not arbitrarily cast to double just to use an epsilon.
 
-## 14. Ứng dụng: giao hai đoạn thẳng
+## 14. Application: Segment–Segment Intersection
 
-Để xác định hai đoạn đóng AB và CD có giao, tính bốn dấu:
+To determine whether two closed segments AB and CD intersect, compute four signs:
 
 ~~~text
 o1 = sign(cross(A,B,C))
@@ -802,15 +802,15 @@ o3 = sign(cross(C,D,A))
 o4 = sign(cross(C,D,B))
 ~~~
 
-**Giao cắt thực sự trong phần trong** xảy ra nếu:
+**Proper interior crossing** occurs when:
 
 ~~~text
 o1*o2<0 AND o3*o4<0
 ~~~
 
-Tức C,D ở hai phía khác nhau của đường thẳng AB và A,B ở hai phía khác nhau của đường thẳng CD.
+That is, C and D lie on opposite sides of line AB, and A and B lie on opposite sides of line CD.
 
-**Chạm đầu mút/chồng lấn** cần kiểm thêm:
+**Endpoint touching / overlapping** requires checking:
 
 ~~~text
 o1==0 AND C on [A,B]
@@ -819,89 +819,89 @@ o3==0 AND A on [C,D]
 o4==0 AND B on [C,D]
 ~~~
 
-Chỉ cần một trong bốn trường hợp đúng là hai đoạn đóng có giao.
+If any one of these four conditions holds, the two closed segments intersect.
 
-Không chỉ dùng `o1!=o2 && o3!=o4` khi có giá trị 0: một điểm nằm trên **phần kéo dài** của đường thẳng nhưng ở ngoài đoạn có thể gây kết luận sai. Mã Java kiểm các trường hợp on-segment trước rồi mới nhận giao cắt với **hai tích dấu âm**.
+Do not just write `o1!=o2 && o3!=o4` when 0 values are present: a point on the **extension** of a line outside the segment can cause false positives. The Java code checks on-segment cases first before testing **two negative sign products**.
 
-Bảng ví dụ:
+Example table:
 
-| Hai đoạn | Có giao không? | Lý do |
+| Two segments | Intersect? | Reason |
 | --- | --- | --- |
-| (0,0)-(4,4) và (0,4)-(4,0) | Có | Cắt thật sự |
-| (0,0)-(1,1) và (2,2)-(3,3) | Không | Thẳng hàng nhưng rời |
-| (0,0)-(4,0) và (2,0)-(6,0) | Có | Chồng lấn |
-| (0,0)-(2,0) và (2,0)-(4,0) | Có | Chạm đầu mút |
-| (2,2)-(2,2) và (0,0)-(4,4) | Có | Đoạn suy biến là điểm nằm trên đoạn khác |
+| (0,0)-(4,4) and (0,4)-(4,0) | Yes | Proper crossing |
+| (0,0)-(1,1) and (2,2)-(3,3) | No | Collinear yet disjoint |
+| (0,0)-(4,0) and (2,0)-(6,0) | Yes | Overlapping |
+| (0,0)-(2,0) and (2,0)-(4,0) | Yes | Endpoint touch |
+| (2,2)-(2,2) and (0,0)-(4,4) | Yes | Degenerate point segment lies on the other segment |
 
-## 15. Ứng dụng mở rộng trong hình học
+## 15. Extended Applications in Geometry
 
-### Kiểm điểm thuộc cạnh đa giác
+### Point on Polygon Boundary
 
-Khi xét một điểm nằm trên **biên đa giác**, có thể duyệt từng cạnh AB và kiểm `onClosedSegment(A,B,P)`. Nếu true ở một cạnh, P thuộc biên. Đây chỉ là **một bước**, không tự giải đầy đủ bài toán điểm nằm **trong** đa giác (cần ray casting hoặc winding number).
+When checking whether a point lies on a **polygon boundary**, iterate through each edge AB and call `onClosedSegment(A,B,P)`. If true for any edge, P lies on the boundary. This is only **one step** and does not by itself solve whether a point is **inside** the polygon (which requires ray casting or winding number).
 
-### Bao lồi (convex hull)
+### Convex Hull
 
-Thuật toán Graham scan hoặc monotone chain thường dùng dấu cross để quyết định hướng rẽ khi kiểm một điểm có nằm trên phía lồi của cạnh đang xét hay không. Quy tắc giữ hay loại điểm **thẳng hàng trên cạnh bao lồi** tùy yêu cầu đầu ra; không được nhầm “thẳng hàng” với “nằm giữa”.
+Graham scan and monotone chain algorithms commonly use cross signs to decide turn direction when checking whether a point lies on the convex side of the current edge. Whether to keep or remove **collinear points on a convex hull edge** depends on output requirements; never confuse "collinear" with "between".
 
-### Đếm điểm nguyên trên đoạn
+### Counting Integer Lattice Points on a Segment
 
-Với hai điểm nguyên phân biệt:
+For two distinct integer points:
 
 ~~~text
 dx = abs(bx-ax)
 dy = abs(by-ay)
 g  = gcd(dx,dy)
 
-so diem nguyen tren doan dong = g+1
-so diem nguyen nam giua chat  = g-1
+integer points on closed segment   = g+1
+strictly interior integer points   = g-1
 ~~~
 
-Ví dụ A=(0,0), B=(6,4), gcd(6,4)=2, các điểm nguyên trên đoạn là (0,0), (3,2), (6,4): có 3 điểm đóng và 1 điểm trong.
+For example, A=(0,0), B=(6,4), gcd(6,4)=2, the integer points on the segment are (0,0), (3,2), (6,4): 3 closed points and 1 interior point.
 
-Nếu A=B, đoạn suy biến chỉ có đúng một điểm; công thức g−1 cho số điểm trong không áp dụng theo nghĩa thông thường. Với tọa độ long cực trị, hiệu và abs cũng có thể tràn (chẳng hạn `Math.abs(Long.MIN_VALUE)`), nên cần BigInteger cho bài đếm tổng quát.
+If A=B, the degenerate segment contains exactly one point; the g−1 formula for interior points does not apply in the usual sense. For extreme long coordinates, differences and abs can overflow (such as `Math.abs(Long.MIN_VALUE)`), so BigInteger is required for general counting.
 
-### Kiểm tia (ray)
+### Ray Membership Test
 
-Tia A→B với A≠B gồm `P=A+t(B-A)` và t≥0. Predicate là:
+Ray A→B with A≠B consists of `P=A+t(B-A)` with t≥0. The predicate is:
 
 ~~~text
 cross(A,B,P)==0
 AND dot(P-A,B-A)>=0
 ~~~
 
-Không áp đặt t≤1. Do đó Q=(7,7) nằm trên tia từ (1,1) qua (5,5), nhưng ngoài đoạn giữa hai điểm ấy.
+No constraint t≤1 is imposed. Thus Q=(7,7) lies on the ray from (1,1) through (5,5), even though it lies outside the segment between them.
 
-## 16. Những lỗi thường gặp
+## 16. Common Mistakes
 
-| Lỗi | Hậu quả | Khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ kiểm cross==0 để nhận trên đoạn | Nhận điểm ngoài phần kéo dài | Thêm bounding box |
-| Chỉ kiểm bounding box | Nhận điểm lệch khỏi đường | Thêm cross |
-| Chỉ kiểm hình chiếu/dot | Nhận điểm không thẳng hàng | Thêm cross |
-| Dùng hệ số góc bằng chia | Chia cho 0 ở đoạn đứng | Dùng định thức |
-| Nhầm hệ trục y xuống | Đọc sai dấu trái/phải | Ghi rõ hệ trục |
-| Nhầm đoạn đóng với đoạn mở | Sai ở đầu mút | Chọn strict/inclusive |
-| Không xử lý A=B | Cross=0 với mọi P | Đoạn suy biến chỉ chứa A |
-| Chỉ kiểm x hoặc y | Sai ở đoạn đứng/ngang | Kiểm cả x và y |
-| Giả định ax≤bx | Sai khi đảo đầu mút | Dùng min/max |
-| Tính cross bằng int | Overflow | Long với cận hoặc BigInteger |
-| Tính cross bằng long tùy tiện | Tràn ở hiệu/tích | Chứng minh cận hoặc BigInteger |
-| Tạo BigInteger từ phép trừ long | Đã tràn trước khi chuyển | Chuyển trước khi trừ |
-| Dùng `Math.abs(Long.MIN_VALUE)` | Không trả trị tuyệt đối mong muốn | Dùng BigInteger |
-| Dùng EPS cố định trên cross | Sai thang đo | Khoảng cách/tolerance có đơn vị |
-| Không xử lý NaN/Infinity | So sánh sai | Validate double |
-| Đổi A,B nhưng giữ nghĩa BEFORE/AFTER cũ | Phân loại hướng sai | Phân biệt hướng và membership |
-| Giao đoạn chỉ kiểm signs khác nhau có 0 | Có false positive | Kiểm on-segment và tích dấu âm |
-| Không test suy biến | Sai trường hợp A=B | Test riêng |
-| Đếm điểm nguyên g−1 khi A=B | Kết quả không hợp lệ | Xử lý riêng |
-| Dùng đường thẳng vô hạn thay đoạn | Nhận sai điểm kéo dài | Kiểm miền t∈[0,1] |
-| Chỉ test tọa độ dương | Bỏ lỗi min/max và dấu | Thử âm, đảo đầu mút |
+| Checking only cross==0 for on-segment | Accepts points on line extension | Add bounding box |
+| Checking only bounding box | Accepts off-line points | Add cross |
+| Checking only projection/dot | Accepts non-collinear points | Add cross |
+| Using slope division | Division by 0 on vertical segments | Use determinant |
+| Confusing y-down screen coordinates | Misreading left/right signs | Document coordinate axes |
+| Confusing closed vs. open segments | Wrong at endpoints | Pick strict vs. inclusive |
+| Ignoring A=B | Cross=0 for all P | Degenerate segment contains only A |
+| Checking only x or only y | Wrong on vertical/horizontal segments | Check both x and y |
+| Assuming ax≤bx | Fails when endpoints are reversed | Use min/max |
+| Computing cross in int | Overflow | Bounded long or BigInteger |
+| Computing cross in arbitrary long | Overflows on subtraction/product | Prove bounds or use BigInteger |
+| Constructing BigInteger from long subtraction | Overflow happens before conversion | Convert before subtracting |
+| Using `Math.abs(Long.MIN_VALUE)` | Fails to return expected positive value | Use BigInteger |
+| Using fixed EPS on cross | Scale-dependent error | Unit-aware distance tolerance |
+| Ignoring NaN/Infinity | Invalid comparisons | Validate doubles |
+| Swapping A,B while keeping old BEFORE/AFTER meaning | Wrong directional classification | Distinguish direction from membership |
+| Checking only different signs with 0 in intersection | False positives | Check on-segment and negative sign products |
+| Not testing degenerate cases | Fails for A=B | Test explicitly |
+| Using g−1 lattice formula when A=B | Invalid result | Handle separately |
+| Treating infinite line as segment | Accepts points on extension | Bound t∈[0,1] |
+| Testing only positive coordinates | Misses min/max and sign bugs | Test negatives and reversed endpoints |
 
-## 17. Kiểm thử bằng oracle độc lập
+## 17. Testing with an Independent Oracle
 
-### Các ca mẫu
+### Sample Cases
 
-| A | B | P | Cross | Đoạn đóng | Đoạn mở |
+| A | B | P | Cross | Closed segment | Open segment |
 | --- | --- | --- | ---: | --- | --- |
 | (1,1) | (5,5) | (3,3) | 0 | true | true |
 | (1,1) | (5,5) | (1,1) | 0 | true | false |
@@ -913,126 +913,126 @@ Không áp đặt t≤1. Do đó Q=(7,7) nằm trên tia từ (1,1) qua (5,5), n
 | (9,-4) | (9,-4) | (9,-4) | 0 | true | false |
 | (9,-4) | (9,-4) | (9,-3) | 0 | false | false |
 
-### Lưới 15.625 bộ ba
+### Grid of 15,625 Triples
 
-Chọn các điểm nguyên x,y trong [−2,2], có 5×5=25 điểm. Duyệt mọi bộ ba có thứ tự A,B,P:
+Take integer points with x,y in [−2,2], giving 5×5=25 points. Iterate over every ordered triple A, B, P:
 
 ~~~text
 25 * 25 * 25 = 15625
 ~~~
 
-Với mỗi bộ ba:
+For each triple:
 
-1. So kết quả **cross + bounding box** với **cross + projection/dot**.
-2. Đảo A,B, membership đoạn đóng phải giữ nguyên.
-3. Strict membership bằng closed && A!=B && P!=A && P!=B.
-4. Không xảy ra truy cập ngoài miền, chia cho 0 hoặc lỗi số học.
+1. Compare **cross + bounding box** against **cross + projection/dot**.
+2. Swapping A and B must preserve closed-segment membership.
+3. Strict membership equals `closed && A!=B && P!=A && P!=B`.
+4. No out-of-bounds access, division by 0, or arithmetic error occurs.
 
-Oracle không lặp lại phép so min/max mà dùng tích vô hướng, nhằm tăng khả năng phát hiện lỗi điều kiện segment. Cả hai cùng sử dụng định thức exact để kiểm thẳng hàng.
+The oracle avoids duplicating min/max comparisons by using the dot product, increasing the chance of catching segment-bound bugs. Both use the exact determinant for collinearity.
 
-### Ranh giới 64-bit
+### 64-Bit Boundaries
 
-Thử A=(Long.MIN_VALUE,Long.MIN_VALUE), B=(Long.MAX_VALUE,Long.MAX_VALUE), P=(0,0): membership đóng và mở đều true. Điểm R=(Long.MAX_VALUE,Long.MIN_VALUE) cho orientation âm rất lớn; `cross` BigInteger không overflow.
+Test A=(Long.MIN_VALUE,Long.MIN_VALUE), B=(Long.MAX_VALUE,Long.MAX_VALUE), P=(0,0): both closed and open membership are true. Point R=(Long.MAX_VALUE,Long.MIN_VALUE) yields a huge negative orientation; BigInteger `cross` does not overflow.
 
-### Kiểm giao đoạn
+### Segment Intersection Checks
 
-Kiểm riêng: cắt trong phần trong, thẳng hàng rời, thẳng hàng chồng, chạm đầu mút, một hoặc hai đoạn suy biến, đoạn thẳng đứng và ngang, đường thẳng trùng nhưng không giao đoạn.
+Explicitly test: interior crossings, disjoint collinear, overlapping collinear, endpoint touches, one or two degenerate segments, vertical and horizontal segments, and coincident lines with disjoint segments.
 
-### Property-based tests
+### Property-Based Tests
 
-- `onOpenSegment => onClosedSegment` luôn đúng.
-- `onClosedSegment(A,B,A)` và `onClosedSegment(A,B,B)` luôn true.
-- `onOpenSegment(A,B,A)` và `onOpenSegment(A,B,B)` luôn false.
-- Đổi thứ tự A,B không đổi membership.
-- Nếu A=B thì onClosed đúng khi và chỉ khi P=A.
-- Nếu onClosed thì `orientation==0`.
-- Nếu P có orientation khác 0 thì onClosed và onOpen đều false.
-- Với A≠B và cross=0, classification dọc AB nhất quán với dấu của dot và length².
-- Kết quả giao đoạn đối xứng khi đổi thứ tự hai đoạn và khi đảo đầu mút mỗi đoạn.
+- `onOpenSegment => onClosedSegment` always holds.
+- `onClosedSegment(A,B,A)` and `onClosedSegment(A,B,B)` are always true.
+- `onOpenSegment(A,B,A)` and `onOpenSegment(A,B,B)` are always false.
+- Swapping A and B does not change membership.
+- If A=B, onClosed is true if and only if P=A.
+- If onClosed, then `orientation==0`.
+- If P has nonzero orientation, both onClosed and onOpen are false.
+- With A≠B and cross=0, classification along AB matches the signs of dot and length².
+- Segment intersection is symmetric when swapping the two segments or reversing endpoints of either segment.
 
-## 18. Chọn predicate đúng với câu hỏi
+## 18. Choosing the Right Predicate for the Question
 
-| Câu hỏi | Predicate |
+| Question | Predicate |
 | --- | --- |
-| “Ba điểm A,B,P thẳng hàng?” | `cross==0`, ghi rõ khi có điểm trùng |
-| “P ở trái hướng A→B?” | `cross>0` với hệ Descartes và A≠B |
-| “P trên đường thẳng vô hạn AB?” | A≠B và `cross==0` |
-| “P trên tia A→B?” | A≠B, cross==0, dot(P−A,B−A)≥0 |
-| “P trên đoạn đóng AB?” | cross==0 + bounding x/y |
-| “P nằm nghiêm ngặt giữa A,B?” | onClosed, A≠B, P≠A và P≠B |
-| “P trước A hoặc sau B?” | A≠B, cross==0, so projection với 0 và len² |
-| “Hai đoạn đóng có giao?” | orientation + onClosedSegment ở trường hợp cross=0 |
-| “P cách đoạn AB dưới ngưỡng sai số?” | Khoảng cách/project và tolerance theo ứng dụng |
+| "Are A, B, P collinear?" | `cross==0`, clarify behavior on coincident points |
+| "Is P to the left of A→B?" | `cross>0` in Cartesian coords and A≠B |
+| "Is P on infinite line AB?" | A≠B and `cross==0` |
+| "Is P on ray A→B?" | A≠B, cross==0, dot(P−A,B−A)≥0 |
+| "Is P on closed segment AB?" | cross==0 + x/y bounding box |
+| "Is P strictly between A and B?" | onClosed, A≠B, P≠A and P≠B |
+| "Is P before A or after B?" | A≠B, cross==0, compare projection against 0 and len² |
+| "Do two closed segments intersect?" | orientation + onClosedSegment when cross=0 |
+| "Is P within a tolerance of segment AB?" | Distance/projection and application-defined tolerance |
 
-Một lời giải hình học tốt bắt đầu bằng việc **chốt ngữ nghĩa**. Hai chương trình cùng dùng cross có thể trả khác nhau nếu một chương trình xét đường thẳng vô hạn, một chương trình xét tia, và một chương trình xét đoạn.
+A solid geometric solution starts by **locking down the semantics**. Two programs using the exact same cross function can return different answers if one models an infinite line, another models a ray, and a third models a segment.
 
-Khi đề mơ hồ về từ “between”, dùng ví dụ và điều kiện đầu mút để xác định có tính A,B hay không; tránh diễn giải theo tên hàm chung chung.
+When a problem uses "between" ambiguously, inspect the examples and endpoint constraints to confirm whether A and B are included; do not guess from generic function names.
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-1. Tính cross(A,B,P) với A=(1,1),B=(5,5),P=(3,3).
-2. Tính cross(A,B,R) với R=(3,4); giải thích dấu dương.
-3. Với Q=(7,7), giải thích vì sao cross=0 nhưng không thuộc AB.
-4. Viết công thức onClosedSegment không cần phép chia.
-5. Viết onOpenSegment và xử lý A=B.
-6. Tính projection/length² cho P nằm giữa A=(1,1),B=(5,5).
-7. Chứng minh dot/length² tương đương tham số t khi đã thẳng hàng.
-8. Phân loại BEFORE_A,AT_A,BETWEEN,AT_B,AFTER_B bằng dot.
-9. Kiểm đoạn đứng (2,−2)→(2,4) với (2,1), (2,100), (3,1).
-10. Kiểm đoạn ngang (−3,5)→(4,5) với (0,5), (0,6).
-11. Thử đảo A,B; chứng minh membership không đổi.
-12. Phân biệt đường thẳng AB, tia A→B và đoạn AB.
-13. Cài kiểm tia A→B, thử Q=(7,7).
-14. Giải thích vì sao cross(A,A,P)=0 với mọi P.
-15. Tính cross của (0,0),(4,0),(2,1).
-16. Chứng minh dot(P−A,P−B)≤0 cho P thẳng hàng thuộc đoạn.
-17. Tìm P có hình chiếu trong AB nhưng P không nằm trên đường thẳng.
-18. Tạo một ca hệ số góc bị chia cho 0 nhưng cross vẫn đúng.
-19. Chứng minh cross + bounding box cần và đủ bằng tham số t.
-20. Tính dấu orientation khi đổi A↔B.
-21. Viết BigInteger cross chuyển từng tọa độ trước khi trừ.
-22. Tìm tọa độ làm phép trừ long overflow.
-23. Tìm tọa độ làm phép nhân hai hiệu long overflow.
-24. So `Math.multiplyExact` với BigInteger về fail-fast.
-25. Viết test toàn bộ 15.625 bộ ba trên lưới [−2,2].
-26. Viết kiểm thử đối xứng của onClosed khi đảo đầu mút.
-27. Kiểm A=B với P=A và P≠A.
-28. Cài segmentsIntersect có xử lý chạm và chồng.
-29. Tạo hai đoạn thẳng hàng nhưng không giao.
-30. Tạo hai đoạn cắt hình chữ X và tính bốn dấu.
-31. Tìm điểm thuộc cạnh đa giác, phân biệt với điểm nằm trong đa giác.
-32. Liệt kê điểm nguyên trên đoạn (0,0)→(6,4).
-33. Chứng minh số điểm nguyên trên đoạn không suy biến bằng gcd(|dx|,|dy|)+1.
-34. Giải thích vì sao EPS trên cross không phù hợp mọi tỷ lệ hình.
-35. Thiết kế tiêu chí khoảng cách tới đoạn với epsDistance.
-36. Viết kiểm tra NaN/Infinity cho dữ liệu double.
-37. Phân biệt chiều dấu cross trong hệ trục y hướng xuống.
-38. Test property onOpen=>onClosed và một phản ví dụ cho chiều ngược.
-39. Thiết kế bộ test cho Long.MIN_VALUE và Long.MAX_VALUE.
-40. Giải thích vì sao đoạn suy biến không có phần trong.
+1. Compute cross(A,B,P) for A=(1,1), B=(5,5), P=(3,3).
+2. Compute cross(A,B,R) for R=(3,4); explain the positive sign.
+3. For Q=(7,7), explain why cross=0 yet it is not on AB.
+4. Write the `onClosedSegment` formula without division.
+5. Write `onOpenSegment` and handle A=B.
+6. Compute projection/length² for P halfway between A=(1,1) and B=(5,5).
+7. Prove dot/length² equals parameter t once collinearity holds.
+8. Classify BEFORE_A, AT_A, BETWEEN, AT_B, AFTER_B using dot product.
+9. Test vertical segment (2,−2)→(2,4) with (2,1), (2,100), (3,1).
+10. Test horizontal segment (−3,5)→(4,5) with (0,5), (0,6).
+11. Swap A and B; prove membership is unchanged.
+12. Distinguish line AB, ray A→B, and segment AB.
+13. Implement ray A→B test and check Q=(7,7).
+14. Explain why cross(A,A,P)=0 for every P.
+15. Compute cross of (0,0), (4,0), (2,1).
+16. Prove dot(P−A,P−B)≤0 for collinear P on the segment.
+17. Find a point P whose projection lies on AB while P is not on the line.
+18. Construct a case where slope divides by 0 while cross works properly.
+19. Prove cross + bounding box is necessary and sufficient using parameter t.
+20. Compute the orientation sign when swapping A↔B.
+21. Implement BigInteger cross converting each coordinate before subtracting.
+22. Find coordinates that make `long` subtraction overflow.
+23. Find coordinates that make the product of two `long` differences overflow.
+24. Compare `Math.multiplyExact` vs. BigInteger regarding fail-fast behavior.
+25. Write an exhaustive test over all 15,625 triples on the [−2,2] grid.
+26. Write a symmetry test for `onClosed` under endpoint reversal.
+27. Test A=B with P=A and P≠A.
+28. Implement `segmentsIntersect` handling touches and overlaps.
+29. Create two collinear yet disjoint segments.
+30. Create two segments crossing in an X and compute all four orientation signs.
+31. Find points on a polygon edge, distinguishing from points inside the polygon.
+32. List all integer points on segment (0,0)→(6,4).
+33. Prove the number of integer points on a non-degenerate segment is gcd(|dx|,|dy|)+1.
+34. Explain why a single EPS on cross is unsuitable across all scales.
+35. Design a distance-to-segment criterion using epsDistance.
+36. Write a NaN/Infinity validation check for double inputs.
+37. Distinguish cross sign direction in a y-down coordinate system.
+38. Test the property `onOpen=>onClosed` and give a counterexample to the converse.
+39. Design a test suite for Long.MIN_VALUE and Long.MAX_VALUE.
+40. Explain why a degenerate segment has an empty interior.
 
-## 20. Checklist và tổng kết
+## 20. Checklist and Summary
 
-Trước khi dùng một predicate hình học, kiểm tra:
+Before applying a geometric predicate, verify:
 
-- Hệ tọa độ dùng trục y hướng lên hay xuống?
-- Bài hỏi thẳng hàng, trên đường thẳng, trên tia, đoạn đóng hay nằm giữa chặt?
-- Đã xử lý A=B, P=A hoặc P=B chưa?
-- Có đủ **cross==0 và hai khoảng tọa độ** khi kiểm đoạn không?
-- Nếu dùng dot, đã xác nhận thẳng hàng chưa?
-- Có dùng min/max khi A,B có thể bị đảo không?
-- Kiểu số có chịu được hiệu và tích các hiệu tọa độ không?
-- Nếu dùng BigInteger, đã chuyển **trước** khi trừ chưa?
-- Nếu dùng double, ngưỡng tolerance có thang đo và đơn vị rõ chưa?
-- Có test đoạn ngang, đứng, âm, suy biến, ngoài phần kéo dài và tọa độ cực trị không?
-- Có oracle độc lập và test property đối xứng/strict không?
-- Khi kiểm giao đoạn, có xử lý orientation=0 bằng on-segment thay vì chỉ so dấu không?
+- Does the coordinate system point y upward or downward?
+- Does the problem ask for collinearity, on-line, on-ray, closed-segment, or strict-betweenness?
+- Are A=B, P=A, and P=B handled?
+- Are **both cross==0 and both coordinate intervals** checked for segment membership?
+- If using dot product, has collinearity already been confirmed?
+- Are min/max used in case A and B are in reverse order?
+- Can the numeric type hold coordinate differences and products of differences?
+- If using BigInteger, are coordinates converted **before** subtracting?
+- If using double, are the tolerance scale and units well-defined?
+- Are horizontal, vertical, negative, degenerate, extension, and extreme-coordinate cases tested?
+- Do you have an independent oracle and symmetry/strict property tests?
+- When testing segment intersection, are orientation=0 cases checked with on-segment rather than sign comparisons alone?
 
-**Kết luận:** Ba điểm A,B,P thẳng hàng theo định thức khi `cross(B−A,P−A)=0`. Để kiểm P nằm trên **đoạn đóng**, phải kết hợp thêm:
+**Conclusion:** Three points A, B, P are algebraically collinear when `cross(B−A,P−A)=0`. To test whether P lies on the **closed segment**, combine that with:
 
 ~~~text
 min(ax,bx) <= px <= max(ax,bx)
 min(ay,by) <= py <= max(ay,by)
 ~~~
 
-Muốn **nằm giữa chặt**, yêu cầu A≠B và P không trùng hai đầu mút. Có thể thay bounding box bằng kiểm projection/dot khi đã biết thẳng hàng. Với tọa độ nguyên long không có cận nhỏ, dùng BigInteger cho hiệu và tích nhằm tránh overflow. Phân biệt **đường thẳng vô hạn, tia, đoạn đóng, đoạn mở** cùng các trường hợp suy biến là cơ sở quan trọng để xây những thuật toán lớn hơn như giao đoạn, bao lồi và kiểm biên đa giác.
+For **strict betweenness**, require A≠B and P distinct from both endpoints. Bounding box checks can be replaced by projection/dot bounds once collinearity is verified. With unbounded `long` integer coordinates, use BigInteger for differences and products to avoid overflow. Distinguishing **infinite lines, rays, closed segments, and open segments** along with degenerate cases provides the foundation for larger algorithms such as segment intersection, convex hulls, and polygon boundary tests.

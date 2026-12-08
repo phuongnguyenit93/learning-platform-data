@@ -1,46 +1,46 @@
-# Cấu hình HTTP connection pool, connect timeout và read timeout trong Alibaba Cloud Java SDK/OpenAPI
+# Configuring HTTP Connection Pools, Connect Timeouts, and Read Timeouts in Alibaba Cloud Java SDK/OpenAPI
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng trên Alibaba Cloud: từ tài khoản, RAM, VPC, ECS, OSS, RDS đến container/serverless và tích hợp sự kiện; đồng thời bảo vệ thông tin truy cập, bảo đảm hiệu năng, giám sát và kiểm soát chi phí. Bài thuộc chương **SDK và OpenAPI cho Java** này giải thích cách thiết kế **HTTP connection pool**, đặt **connect timeout/read timeout** và hiểu những giới hạn thực tế khi một ứng dụng Java gọi **Alibaba Cloud OpenAPI** ở lưu lượng cao.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and run applications on Alibaba Cloud: spanning accounts, RAM, VPC, ECS, OSS, RDS, containers/serverless, and event integration, while safeguarding credentials, performance, observability, and cost. This lesson in the **Java SDK and OpenAPI** chapter explains how to design **HTTP connection pools**, set **connect/read timeouts**, and understand practical limits when a Java application calls **Alibaba Cloud OpenAPI** at high traffic.
 
-Bối cảnh xuyên suốt: một dịch vụ Spring Boot trên **ECS hoặc ACK** dùng **Alibaba Cloud SDK V2.0 cho Java** để gọi API `DescribeInstances` của ECS, tra cứu tài nguyên OSS/RDS và lấy thông tin vận hành. Ở tải thấp, mọi lời gọi có vẻ hoạt động, nhưng khi nhiều requests đồng thời, ứng dụng gặp `Read timed out`, connection pool cạn, số socket tăng, p95 latency xấu và API client retry dồn dập. Không thể khắc phục đúng bằng cách **tăng tất cả timeouts lên 60 giây** hoặc tạo một SDK client mới mỗi request.
+Running scenario: a Spring Boot service on **ECS or ACK** uses **Alibaba Cloud SDK V2.0 for Java** to invoke ECS's `DescribeInstances` API, look up OSS/RDS resources, and fetch operational metadata. At low load, every call appears fine, yet under high concurrency, the app hits `Read timed out`, exhausts connection pools, spikes open sockets, degrades p95 latency, and floods retries. You cannot fix this properly by **raising all timeouts to 60 seconds** or creating a new SDK client per request.
 
-**Thông điệp trung tâm:** Connection pool, connect timeout, read/response timeout, **pool-acquisition timeout**, retry budget và **deadline nghiệp vụ** là những ranh giới khác nhau. Cần biết **đúng dòng SDK** đang dùng:
+**Core takeaway:** Connection pools, connect timeouts, read/response timeouts, **pool-acquisition timeouts**, retry budgets, and **business deadlines** are separate boundaries. You must know **which exact SDK family** you are using:
 
-- **Alibaba Cloud Java SDK V2.0 đồng bộ (Darabonba/Tea)**: cấu hình `com.aliyun.teaopenapi.models.Config` và `com.aliyun.teautil.models.RuntimeOptions`, có `maxIdleConns`. Theo tài liệu V2 synchronous, đây là **số kết nối rỗi tối đa**, **không phải API để đặt tổng số active connections**.
-- **Alibaba Cloud Java asynchronous SDK (core/async gateway)**: cấu hình qua `ApacheAsyncHttpClientBuilder`, `ClientOverrideConfiguration`, `RequestConfiguration`; có các giới hạn **`maxConnections`, `maxConnectionsPerRoute`**, timeout lấy kết nối `connectRequestTimeout` và `responseTimeout`.
-- **Alibaba Cloud Java SDK V1.0 (Classic)**: dùng `DefaultAcsClient`/`HttpClientConfig`, tên methods khác.
-- **Các SDK đặc thù như OSS Java SDK** có transport/builder riêng; **không giả định** `Config.maxIdleConns` của Tea điều khiển mọi SDK Java.
+- **Alibaba Cloud Java SDK V2.0 synchronous (Darabonba/Tea)**: configured via `com.aliyun.teaopenapi.models.Config` and `com.aliyun.teautil.models.RuntimeOptions`, exposing `maxIdleConns`. Per V2 synchronous docs, this is the **maximum number of idle connections**, **not an API for setting total active connections**.
+- **Alibaba Cloud Java asynchronous SDK (core/async gateway)**: configured via `ApacheAsyncHttpClientBuilder`, `ClientOverrideConfiguration`, and `RequestConfiguration`; provides **`maxConnections`, `maxConnectionsPerRoute`**, pool acquisition `connectRequestTimeout`, and `responseTimeout`.
+- **Alibaba Cloud Java SDK V1.0 (Classic)**: uses `DefaultAcsClient`/`HttpClientConfig` with different method names.
+- **Specialized SDKs such as the OSS Java SDK** have their own transports/builders; **never assume** Tea's `Config.maxIdleConns` governs all Java SDKs.
 
-> **Mốc tham khảo:** Tài liệu Alibaba Cloud về synchronous V2 được cập nhật tới **23/06/2026**, asynchronous SDK tới **22/06/2026**, hướng dẫn riêng của connection pool synchronous ngày **12/08/2024**. Bài biên soạn **29/11/2026**. Các con số ngoài mặc định được trích nguồn đều là **giá trị lab giả định**; điều chỉnh theo phiên bản thư viện, product/Region, quota, mạng và phép đo. Code minh họa cần dependency/credential/endpoint phù hợp môi trường; không chạy trên production khi chưa review.
+> **Reference baseline:** Alibaba Cloud docs for synchronous V2 were updated through **23/06/2026**, asynchronous SDK through **22/06/2026**, and the dedicated synchronous connection pool guide on **12/08/2024**. Lesson authored **29/11/2026**. Non-default numbers cited outside official docs are **hypothetical lab values**; tune to your library version, product/Region, quotas, network, and measurements. Illustrative code requires environment-matched dependencies/credentials/endpoints; never deploy to production unreviewed.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **HTTP connection reuse** với việc mở TCP/TLS connection mới cho mỗi API call.
-2. Vẽ vòng đời một yêu cầu OpenAPI: DNS, chờ pool slot, TCP connect, TLS handshake, send, wait/read response, parse, retry.
-3. Giải thích **connection pool total size, per-route cap, idle cap, keep-alive, idle timeout** và lý do chúng không tương đương.
-4. So sánh **connect timeout**, **read/response timeout**, **pool-acquire timeout** và **overall request deadline**.
-5. Đọc đúng mặc định synchronous Java SDK V2: **connect 5.000 ms, read 10.000 ms, maxIdleConns 5**.
-6. Biết **`RuntimeOptions > Config > defaults`** là thứ tự ưu tiên timeout của synchronous V2.
-7. Thiết lập `Config.setConnectTimeout`, `setReadTimeout`, `setMaxIdleConns` trên **client** và `RuntimeOptions.connectTimeout/readTimeout` trên **một lời gọi**.
-8. Nhận biết **V2 synchronous chỉ công bố `maxIdleConns`**, không tự bịa `setMaxConnections`/`setPoolAcquireTimeout` lên `teaopenapi.models.Config`.
-9. Đọc đúng asynchronous SDK: mặc định **connect 10.000 ms, response 20.000 ms** và pool mặc định **128 total / 128 per route**, cùng timeout acquire **30.000 ms**.
-10. Thiết lập `ApacheAsyncHttpClientBuilder.maxConnections`, `maxConnectionsPerRoute`, `connectRequestTimeout`, `connectionTimeout`, `responseTimeout`.
-11. Biết ưu tiên async **RequestConfiguration > ClientOverrideConfiguration > HttpClient > defaults**.
-12. Phân biệt V1 `HttpClientConfig` với V2 `Config`, không trộn snippets giữa các dòng SDK.
-13. Sử dụng một client sống lâu và credentials provider được cache/refresh thay vì tạo client với static AccessKey mỗi request.
-14. Ước tính sizing bằng Little's Law, p95/p99, concurrency, connection reuse và giới hạn quota cloud.
-15. Lập retry/backoff/deadline budget, hiểu **timeout không chứng minh API có side effect chưa thực hiện**.
-16. Giám sát **pool leased/available/pending**, DNS/connect/TLS/read latency, TCP socket, retry/429 và application thread use.
-17. Thiết kế test với local mock, sandbox và OpenAPI read-only; không flood endpoint thật để “kiểm độ bền”.
-18. Lập runbook chẩn đoán các lỗi connect timeout, read timeout, pool acquisition timeout, connection reset và SDK throttling.
-19. Bảo vệ TLS, endpoint và credentials; không bỏ certificate verification để né timeout.
-20. Lập kế hoạch vận hành theo capacity, quotas, costs và business SLO cho ứng dụng Spring Boot trên Alibaba Cloud.
+1. Distinguish **HTTP connection reuse** from opening a new TCP/TLS connection per API call.
+2. Trace the lifecycle of an OpenAPI call: DNS, waiting for a pool slot, TCP connect, TLS handshake, send, wait/read response, parse, and retry.
+3. Explain **total connection pool size, per-route cap, idle cap, keep-alive, and idle timeout**, and why they are not interchangeable.
+4. Compare **connect timeout**, **read/response timeout**, **pool-acquire timeout**, and **overall request deadline**.
+5. Read synchronous Java SDK V2 defaults accurately: **connect 5,000 ms, read 10,000 ms, `maxIdleConns` 5**.
+6. Know that **`RuntimeOptions > Config > defaults`** is the synchronous V2 timeout precedence order.
+7. Set `Config.setConnectTimeout`, `setReadTimeout`, and `setMaxIdleConns` on the **client**, and `RuntimeOptions.connectTimeout/readTimeout` **per call**.
+8. Recognize that **synchronous V2 exposes only `maxIdleConns`**; never hallucinate `setMaxConnections`/`setPoolAcquireTimeout` on `teaopenapi.models.Config`.
+9. Read asynchronous SDK defaults accurately: **connect 10,000 ms, response 20,000 ms**, default pool **128 total / 128 per route**, and acquire timeout **30,000 ms**.
+10. Configure `ApacheAsyncHttpClientBuilder.maxConnections`, `maxConnectionsPerRoute`, `connectRequestTimeout`, `connectionTimeout`, and `responseTimeout`.
+11. Know async precedence: **`RequestConfiguration > ClientOverrideConfiguration > HttpClient > defaults`**.
+12. Distinguish V1 `HttpClientConfig` from V2 `Config`, never mixing snippets across SDK families.
+13. Reuse one long-lived client and cached/refreshing credentials provider instead of creating a client with static AccessKeys per request.
+14. Estimate pool sizing using Little's Law, p95/p99, concurrency, connection reuse, and cloud quota limits.
+15. Plan retry/backoff/deadline budgets, understanding **a timeout does not prove an API's side effects did not occur**.
+16. Monitor **leased/available/pending pool slots**, DNS/connect/TLS/read latency, TCP sockets, retries/429s, and app thread usage.
+17. Design tests with local mocks, sandboxes, and read-only OpenAPI calls; never flood live endpoints to "stress test."
+18. Build a diagnostic runbook for connect timeouts, read timeouts, pool acquisition timeouts, connection resets, and SDK throttling.
+19. Protect TLS, endpoints, and credentials; never disable certificate verification to bypass timeouts.
+20. Plan operations around capacity, quotas, costs, and business SLOs for Spring Boot apps on Alibaba Cloud.
 
-## 2. Vòng đời HTTP của một lời gọi Alibaba Cloud OpenAPI
+## 2. HTTP Lifecycle of an Alibaba Cloud OpenAPI Call
 
-### 2.1. Sơ đồ luồng request
+### 2.1. Request Flow Diagram
 
 ~~~mermaid
 sequenceDiagram
@@ -66,26 +66,26 @@ sequenceDiagram
   SDK-->>App: Response / exception
 ~~~
 
-**Đây là mô hình logic.** Từng SDK/HTTP transport có thể xử lý DNS, TLS handshake, HTTP/2, keep-alive, retry và timeout theo cách khác; **không** suy từ sơ đồ rằng tất cả thời gian đều nằm trong một đồng hồ connect timeout.
+**This is a logical model.** Individual SDKs/HTTP transports handle DNS, TLS handshakes, HTTP/2, keep-alive, retries, and timeouts differently; **do not** infer from the diagram that every step falls under a single connect-timeout clock.
 
-### 2.2. Các giai đoạn gây chậm
+### 2.2. Stages Causing Latency
 
-| Giai đoạn | Tài nguyên/khả năng chậm | Dấu hiệu |
+| Stage | Contended Resource / Bottleneck | Symptom |
 | --- | --- | --- |
-| **Chờ connection pool** | Active connections đạt giới hạn, hàng đợi lease tăng | Pending leases, thread/future chưa có socket |
-| **DNS resolution** | Resolver/VPC DNS trục trặc, cache stale | `UnknownHostException`, lookup latency |
+| **Waiting for connection pool** | Active connections hit cap, lease queue grows | Pending leases, threads/futures waiting without a socket |
+| **DNS resolution** | Resolver/VPC DNS issue, stale cache | `UnknownHostException`, lookup latency |
 | **TCP connect** | Route/security group/ACL/proxy/network path | `ConnectException`, connect timeout |
 | **TLS negotiation** | Certificate chain, cipher, handshake, proxy inspection | `SSLHandshakeException`, handshake stalls |
-| **Request write** | Payload lớn, network backpressure | Slow send, broken pipe |
-| **Server processing** | Alibaba Cloud throttling, service backend overload | High time-to-first-byte, HTTP 429/5xx |
-| **Read response** | Response body lớn/stream chậm, network jitter | Read/response timeout, socket reset |
-| **Deserialize/handle** | JSON parse, large object graphs, downstream Java work | High CPU/GC and end-to-end latency |
-| **Retry/backoff** | SDK hoặc app thử lại nhiều lần | p95 kéo dài, API call count tăng |
-| **Business deadline** | Tổng thời gian caller còn chấp nhận | Client timeout dù HTTP transport chưa báo lỗi |
+| **Request write** | Large payload, network backpressure | Slow send, broken pipe |
+| **Server processing** | Alibaba Cloud throttling, backend overload | High time-to-first-byte, HTTP 429/5xx |
+| **Read response** | Large response body/slow stream, network jitter | Read/response timeout, socket reset |
+| **Deserialize/handle** | JSON parsing, large object graphs, downstream Java work | High CPU/GC and end-to-end latency |
+| **Retry/backoff** | SDK or app retries repeatedly | Extended p95, inflated API call count |
+| **Business deadline** | Maximum time caller still accepts | Client timeout before HTTP transport errors |
 
-Nếu `connectTimeout=2s` và `readTimeout=5s`, điều đó **không** suy ra chắc chắn một API call luôn kết thúc trong **7 giây**: còn chờ pool, DNS/TLS, request writing, retries/backoff và xử lý ở application. Ngược lại, keep-alive đã có socket thì thường không tạo TCP connect mới — không có nghĩa thời gian đọc response không thể hết.
+If `connectTimeout=2s` and `readTimeout=5s`, that **does not** guarantee an API call always completes within **7 seconds**: pool wait, DNS/TLS, request writing, retries/backoff, and app processing all add up. Conversely, a keep-alive connection skips TCP connect—but can still hit read timeouts.
 
-### 2.3. Bốn timeout cần đặt tên riêng
+### 2.3. Four Timeouts Requiring Distinct Names
 
 ~~~mermaid
 flowchart LR
@@ -101,85 +101,85 @@ flowchart LR
   T4 -.-> APP
 ~~~
 
-| Timeout | Bắt đầu/điều khiển điều gì? | Điều **không** đảm bảo |
+| Timeout | What It Starts/Controls | What It Does **Not** Guarantee |
 | --- | --- | --- |
-| **Pool-acquire / connection-request timeout** | Thời gian tối đa chờ HTTP client được cấp connection từ pool | Không phải TCP connect hay read |
-| **Connect timeout** | Khoảng chờ thiết lập kết nối mới (chi tiết TLS/DNS phụ thuộc transport) | Không chặn toàn bộ server processing/read |
-| **Read / response timeout** | Chờ phản hồi/đọc dữ liệu sau khi connection được thiết lập; định nghĩa chính xác theo HTTP client | Không nhất thiết là **toàn bộ request wall clock deadline** |
-| **End-to-end deadline** | Tổng budget cho operation gồm chờ pool, connect, request, read, retries | Không tự có chỉ vì set hai timeout đầu |
+| **Pool-acquire / connection-request timeout** | Max wait for HTTP client to borrow a connection from pool | Not TCP connect or read |
+| **Connect timeout** | Wait to establish a new connection (TLS/DNS inclusion depends on transport) | Does not cap server processing/read |
+| **Read / response timeout** | Waiting for response/reading data once connected; exact meaning depends on HTTP client | Not necessarily **total wall-clock request deadline** |
+| **End-to-end deadline** | Total budget including pool wait, connect, request, read, retries | Never automatic just from setting the first two timeouts |
 
-Một số transport định nghĩa **socket read timeout** là **khoảng không nhận được bytes giữa các lần đọc**, không phải trần cho toàn bộ response stream. Một số SDK dùng **response timeout** ở phạm vi nhận response. **Đọc đúng API/transport version và kiểm bằng lab**, tránh tuyên bố mọi `readTimeout` đồng nghĩa “total request time”.
+Some transports define **socket read timeout** as **maximum idle gap between consecutive byte reads**, not a ceiling on the entire response stream. Others scope **response timeout** to receiving the response. **Check the exact API/transport version and verify in a lab** instead of treating every `readTimeout` as "total request time."
 
-## 3. HTTP connection pooling: tác dụng và giới hạn
+## 3. HTTP Connection Pooling: Benefits and Limits
 
-### 3.1. Tại sao giữ connection?
+### 3.1. Why Keep Connections?
 
-Thiết lập HTTPS mới thường gồm TCP handshake và TLS negotiation, đôi khi qua DNS/proxy. Với nhiều OpenAPI requests cùng host, **reuse một keep-alive connection** giúp:
+Establishing a new HTTPS connection typically involves a TCP handshake and TLS negotiation, sometimes via DNS/proxies. For repeated OpenAPI calls to the same host, **reusing a keep-alive connection** provides:
 
-- Giảm handshake latency và CPU ở client/server.
-- Giảm socket churn, ephemeral port usage và TIME_WAIT.
-- Hạn chế chi phí proxy/load balancer và network path.
-- Giảm p50/p95 trong workload có locality cùng endpoint.
-- Tạo nơi có thể quản lý số connections đang hoạt động.
+- Lower handshake latency and CPU usage on client and server.
+- Reduced socket churn, ephemeral port exhaustion, and `TIME_WAIT` accumulation.
+- Lower proxy/load balancer and network path overhead.
+- Better p50/p95 for workloads calling the same endpoint repeatedly.
+- A place to manage active connection counts.
 
-Nhưng pool **không** tự làm tài nguyên Alibaba Cloud mạnh lên: **quota DescribeInstances, RDS IOPS hay ECS control-plane throughput** vẫn có giới hạn và có thể trả throttling.
+However, a pool **does not** make Alibaba Cloud backends faster or larger: **`DescribeInstances` quotas, RDS IOPS, or ECS control-plane throughput** still enforce limits and can throttle requests.
 
-### 3.2. Thuật ngữ không được gộp
+### 3.2. Terms That Must Not Be Conflated
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Property | Meaning | Example |
 | --- | --- | --- |
-| **Total max connections** | Tổng active + idle connections HTTP client quản lý | Async `maxConnections=64` |
-| **Max per route/host** | Trần connections tới một route/endpoint | Async `maxConnectionsPerRoute=16` |
-| **Max idle connections** | Số socket nhàn rỗi được giữ để tái sử dụng | Sync V2 `maxIdleConns=10` |
-| **Idle timeout / max idle time** | Socket rỗi quá lâu bị đóng theo policy | Sync V2 docs nói 10 giây cố định |
-| **Keep-alive** | Giữ connection sau một response để reuse trong điều kiện cho phép | Phụ thuộc server/proxy/SDK |
-| **Acquire wait queue** | Requests đang đợi một connection slot rảnh | Async `connectRequestTimeout` |
-| **Connection lifetime** | Giới hạn tuổi kết nối bất kể vừa dùng hay không (nếu transport hỗ trợ) | Cần xem HTTP client riêng |
-| **Concurrency in application** | Số business requests đang chờ/đang gọi SDK | Bounded thread pool/semaphore |
+| **Total max connections** | Sum of active + idle connections managed by HTTP client | Async `maxConnections=64` |
+| **Max per route/host** | Connection cap per HTTP route/endpoint | Async `maxConnectionsPerRoute=16` |
+| **Max idle connections** | Number of idle sockets kept open for reuse | Sync V2 `maxIdleConns=10` |
+| **Idle timeout / max idle time** | Idle sockets older than policy are closed | Sync V2 docs state fixed 10 seconds |
+| **Keep-alive** | Retains connection after response for reuse where permitted | Depends on server/proxy/SDK |
+| **Acquire wait queue** | Requests waiting for a free connection slot | Async `connectRequestTimeout` |
+| **Connection lifetime** | Max age of a connection regardless of recent use (if supported) | Check specific HTTP client |
+| **Concurrency in application** | Number of in-flight business calls invoking the SDK | Bounded thread pool/semaphore |
 
-**Đặc biệt quan trọng:** `Config.setMaxIdleConns(10)` trong **synchronous V2** **không đặt total HTTP connections=10**. Một ứng dụng có thể mở **nhiều connections đang hoạt động hơn 10** trong burst; con số này chủ yếu tác động socket **rỗi được giữ**. Muốn **giới hạn API concurrency** cần bulkhead/executor ở ứng dụng hoặc transport cho phép cap active connections.
+**Crucial distinction:** `Config.setMaxIdleConns(10)` in **synchronous V2** **does not cap total HTTP connections at 10**. An app can open **more than 10 active connections** during bursts; that setting primarily limits how many **idle** sockets are retained. To **cap API concurrency**, enforce a bulkhead/executor in the application or use a transport supporting active connection caps.
 
-### 3.3. Hệ quả khi pool quá nhỏ hoặc quá lớn
+### 3.3. Consequences of Oversized or Undersized Pools
 
-| Cấu hình | Tác động tích cực | Rủi ro |
+| Setting | Positive Effect | Risk |
 | --- | --- | --- |
-| Idle cap quá thấp | Ít socket rỗi/RAM/FD | Kết nối bị đóng thường xuyên, handshake overhead |
-| Idle cap quá cao | Nhiều sockets sẵn dùng | FD/socket idle/NAT state nhiều, stale connections |
-| Total/per-host max quá thấp | Giữ số socket bị chặn | Acquire queue/latency/timeouts tăng |
-| Total/per-host max quá cao | Nhận nhiều requests song song | CPU/memory/GC, ephemeral ports, backend throttling |
-| Idle lifetime quá dài | Reuse lâu | Server/LB/NAT có thể đóng socket gây reset khi tái dùng |
-| Acquire timeout quá dài | Chờ lâu thay vì reject | Thread/future buildup, p99 tăng |
-| Acquire timeout quá ngắn | Fail fast bảo vệ app | False rejects khi có burst ngắn nhưng backend khỏe |
+| Idle cap too low | Fewer idle sockets/RAM/FDs | Frequent connection teardown, handshake overhead |
+| Idle cap too high | More sockets ready immediately | High FD/idle sockets/NAT state, stale connections |
+| Total/per-host max too low | Caps open sockets tightly | Rising acquire queues/latency/timeouts |
+| Total/per-host max too high | Higher parallel request capacity | CPU/memory/GC pressure, ephemeral port depletion, backend throttling |
+| Idle lifetime too long | Longer reuse | Server/LB/NAT drops idle sockets causing reset on reuse |
+| Acquire timeout too long | Waits instead of rejecting | Thread/future pileup, p99 spike |
+| Acquire timeout too short | Fails fast to protect app | False rejections during brief healthy bursts |
 
-Pool connection được chia theo **endpoint/route** (HTTP transport), không tương đương **business tenant**. Nếu cần mỗi tenant 10 requests đồng thời, phải đặt limiter riêng theo **verified tenant ID**.
+Connection pools partition by **HTTP endpoint/route** (transport level), not **business tenant**. If each tenant is limited to 10 concurrent requests, build a separate limiter keyed by **verified tenant ID**.
 
-### 3.4. Synchronous Java SDK V2 có giới hạn công khai gì?
+### 3.4. What Does Synchronous Java SDK V2 Officially Expose?
 
-Theo trang chính thức **Configure an HTTP connection pool**:
+Per the official **Configure an HTTP connection pool** guide:
 
-- Dùng `com.aliyun.teaopenapi.models.Config#setMaxIdleConns(int)`.
-- Chỉ có thể cấu hình **maximum number of idle connections** qua API đó.
-- **Idle connection timeout cố định 10 giây** trong mô tả trang V2 synchronous.
-- Bảng common config 2026 ghi **default `maxIdleConns=5`**.
-- **Không có cơ sở** gán `maxIdleConns` cho số active connections tối đa; không đưa `setMaxConnTotal` của Apache HttpClient vào chính `Config`.
-- Nếu cần quản lý concurrency chặt, dùng limiter/executor ở app và kiểm supported HTTP transport/customization của **đúng SDK version**.
+- Use `com.aliyun.teaopenapi.models.Config#setMaxIdleConns(int)`.
+- Only the **maximum number of idle connections** can be tuned via that API.
+- **Idle connection timeout is fixed at 10 seconds** in synchronous V2 pool docs.
+- The 2026 common config table states **default `maxIdleConns=5`**.
+- There is **no basis** for treating `maxIdleConns` as max active connections; do not attempt to call Apache HttpClient's `setMaxConnTotal` on `Config`.
+- For strict concurrency control, use an application limiter/executor and verify supported HTTP transport customization for your **exact SDK version**.
 
-**Lưu ý khác nhau về docs:** trang hướng dẫn advanced generic mô tả “configure pool size” ở mức rộng; với **V2 synchronous**, chính trang pool chuyên biệt quy định **chỉ max idle**. Để tránh vận hành sai, ưu tiên tài liệu sản phẩm và signature của phiên bản dependency cụ thể.
+**Note on doc discrepancies:** a broad advanced generic page mentions "configure pool size" in general terms; for **synchronous V2**, the dedicated pool page explicitly specifies **max idle only**. Rely on product docs and the actual dependency's method signatures to avoid misconfiguration.
 
-## 4. Mặc định và thứ tự ưu tiên của các dòng Java SDK
+## 4. Defaults and Precedence Across Java SDK Families
 
-### 4.1. Bảng không thể trộn lẫn
+### 4.1. Non-Interchangeable Matrix
 
-| SDK | Cách cấu hình timeout | Mặc định công bố | Connection pool knobs |
+| SDK | Timeout Configuration | Published Defaults | Connection Pool Knobs |
 | --- | --- | --- | --- |
-| **Java SDK V2 synchronous** | `Config` / per-call `RuntimeOptions` | **Connect 5s, read 10s** | `maxIdleConns` **default 5**, idle timeout cố định 10s theo docs |
+| **Java SDK V2 synchronous** | `Config` / per-call `RuntimeOptions` | **Connect 5s, read 10s** | `maxIdleConns` **default 5**, fixed 10s idle timeout per docs |
 | **Java asynchronous SDK** | `HttpClient` / `ClientOverrideConfiguration` / `RequestConfiguration` | **Connect 10s, response 20s** | `maxConnections=128`, `maxConnectionsPerRoute=128`, acquire 30s, idle 30s |
-| **Java SDK V1 Classic** | `HttpClientConfig`/client/request theo classic API | Mặc định/knobs theo V1 docs/version | `setMaxRequestsPerHost`, `setMaxIdleConnections` và connection timeout |
-| **OSS Java SDK riêng** | OSS SDK client builder/configuration | Theo product/version | Không áp Tea `Config` nếu khác runtime |
+| **Java SDK V1 Classic** | `HttpClientConfig`/client/request per classic API | Defaults/knobs per V1 docs/version | `setMaxRequestsPerHost`, `setMaxIdleConnections`, and connection timeout |
+| **Standalone OSS Java SDK** | OSS SDK client builder/configuration | Per product/version | Does not use Tea `Config` if separate runtime |
 
-**Cảnh báo:** Java asynchronous SDK cũng có các packages tên `darabonba`, nhưng **không đồng nghĩa** nó dùng `com.aliyun.teautil.models.RuntimeOptions` hay `com.aliyun.teaopenapi.models.Config`. Cần xác định client class/dependency trước khi copy code.
+**Warning:** The Java asynchronous SDK also includes packages named `darabonba`, which **does not mean** it uses `com.aliyun.teautil.models.RuntimeOptions` or `com.aliyun.teaopenapi.models.Config`. Always verify client classes/dependencies before copying snippets.
 
-### 4.2. Thứ tự ưu tiên synchronous V2
+### 4.2. Synchronous V2 Precedence Order
 
 ~~~text
 Per API call: RuntimeOptions.connectTimeout/readTimeout
@@ -191,9 +191,9 @@ Client level:   teaopenapi.models.Config.connectTimeout/readTimeout
 SDK defaults:   connectTimeout=5000ms, readTimeout=10000ms
 ~~~
 
-Đó là thứ tự ưu tiên chính thức **RuntimeOptions > Config > defaults**. Ví dụ client có read timeout 10 giây nhưng một lời gọi report query đặt 25 giây ở `RuntimeOptions`, **chỉ lời gọi đó** dùng 25 giây. **Không mutate client config đồng thời để đổi timeout theo request**, dễ race và không phù hợp API contract.
+That is the official **`RuntimeOptions > Config > defaults`** precedence. If a client has a 10s read timeout while one report query sets 25s in `RuntimeOptions`, **only that single call** uses 25s. **Never mutate client config concurrently to swap timeouts per request**, as it causes races and violates the API contract.
 
-### 4.3. Thứ tự ưu tiên asynchronous SDK
+### 4.3. Asynchronous SDK Precedence Order
 
 ~~~text
 RequestConfiguration (one request)
@@ -202,31 +202,31 @@ RequestConfiguration (one request)
     > SDK defaults
 ~~~
 
-Đây là các classes/units khác với synchronous V2: asynchronous SDK ưu tiên `Duration` thay vì số nguyên milliseconds trong một số builder APIs. **Không dùng `runtime.readTimeout=10000` để đặt timeout cho một async request dùng `RequestConfiguration`**.
+These are completely different classes and units from synchronous V2: the async SDK favors `Duration` over integer milliseconds in several builder APIs. **Never use `runtime.readTimeout=10000` expecting to configure an async request that uses `RequestConfiguration`.**
 
-## 5. Java SDK V2 đồng bộ: cấu hình ở cấp client bằng `Config`
+## 5. Synchronous Java SDK V2: Client-Level Configuration with `Config`
 
-### 5.1. Chuẩn bị dependency và identity
+### 5.1. Preparing Dependencies and Identity
 
-Hầu hết Alibaba Cloud product SDK V2 synchronous dùng **Tea/Darabonba**. Ví dụ đọc tài nguyên ECS cần product SDK `com.aliyun:ecs20140526` cùng các transitive dependencies `tea-openapi`, `tea-util`, `credentials-java`. **Phiên bản Maven chính xác lấy từ Maven Central/OpenAPI Portal của thời điểm triển khai**, không đoán một artifact version cố định từ tên API.
+Most synchronous Alibaba Cloud V2 product SDKs rely on **Tea/Darabonba**. Reading ECS resources requires product SDK `com.aliyun:ecs20140526` along with transitive dependencies `tea-openapi`, `tea-util`, and `credentials-java`. **Get exact Maven versions from Maven Central/OpenAPI Portal at deployment time** rather than guessing an artifact version from an API date.
 
 ~~~xml
-<!-- Đoạn POM minh họa: thay VERSION_TU_MAVEN bằng phiên bản đã kiểm. -->
+<!-- Illustrative POM fragment: replace VERSION_FROM_MAVEN with verified releases. -->
 <dependency>
   <groupId>com.aliyun</groupId>
   <artifactId>ecs20140526</artifactId>
-  <version>VERSION_TU_MAVEN</version>
+  <version>VERSION_FROM_MAVEN</version>
 </dependency>
 <dependency>
   <groupId>com.aliyun</groupId>
   <artifactId>credentials-java</artifactId>
-  <version>VERSION_TU_MAVEN</version>
+  <version>VERSION_FROM_MAVEN</version>
 </dependency>
 ~~~
 
-**Không** dùng project root Alibaba Cloud AccessKey trong code. Trên ECS/ECI có thể dùng **instance RAM role** với Credentials default chain; trên ACK, ưu tiên **OIDC/RAM role** hoặc identity mechanism được Alibaba Cloud hỗ trợ ở cluster và kiểm tra trust policy. Đối với local lab, environment variables/static user key có scope **read-only** và thời gian sống ngắn nếu không có provider chain phù hợp.
+**Never** embed a root Alibaba Cloud AccessKey in code. On ECS/ECI, use an **instance RAM role** with the Credentials default chain; on ACK, prefer **OIDC/RAM roles** or an Alibaba Cloud-supported cluster identity mechanism with verified trust policies. For local labs, use short-lived **read-only** env vars/user keys when no provider chain applies.
 
-### 5.2. Ví dụ client cấu hình pool và global timeouts
+### 5.2. Client Example Configuring Pool and Global Timeouts
 
 ~~~java
 import com.aliyun.ecs20140526.Client;
@@ -242,7 +242,7 @@ public final class EcsSyncV2TimeoutExample {
             throw new IllegalStateException("Set ALIBABA_CLOUD_REGION_ID");
         }
 
-        // Dùng default credential chain, gồm RAM role/STS/OIDC nếu cấu hình.
+        // Uses default credential chain, including RAM role/STS/OIDC if configured.
         com.aliyun.credentials.Client credentials =
             new com.aliyun.credentials.Client();
 
@@ -253,27 +253,27 @@ public final class EcsSyncV2TimeoutExample {
         // Client-wide settings, unit = MILLISECONDS.
         config.setConnectTimeout(2000);
         config.setReadTimeout(6000);
-        config.setMaxIdleConns(10); // Max IDLE, KHÔNG PHẢI max ACTIVE.
+        config.setMaxIdleConns(10); // Max IDLE, NOT max ACTIVE.
 
-        Client client = new Client(config); // Reuse cho nhiều requests.
+        Client client = new Client(config); // Reuse across multiple requests.
         DescribeInstancesRequest request =
             new DescribeInstancesRequest().setRegionId(region);
 
         RuntimeOptions runtime = new RuntimeOptions();
-        // Không set timeout ở runtime để dùng Config 2000/6000 cho call này.
-        runtime.autoretry = false; // Lab: tránh retry làm sai phép đo.
+        // Omit runtime timeouts to inherit Config 2000/6000 for this call.
+        runtime.autoretry = false; // Lab: prevent retries from skewing measurements.
 
         try {
             DescribeInstancesResponse response =
                 client.describeInstancesWithOptions(request, runtime);
-            // Không in toàn bộ instance inventory vào logs.
+            // Never log full instance inventory.
             System.out.println("DescribeInstances succeeded; inspect request metrics");
         } catch (com.aliyun.tea.TeaUnretryableException e) {
             // Network/retry exhaustion; classify, propagate/alert.
             System.err.println("OpenAPI transport/attempt failure");
             throw e;
         } catch (com.aliyun.tea.TeaException e) {
-            // Product auth/quota/business error, not automatically timeout.
+            // Product auth/quota/business error, not automatically a timeout.
             System.err.println("OpenAPI error code: " + e.getCode());
             throw e;
         }
@@ -281,101 +281,101 @@ public final class EcsSyncV2TimeoutExample {
 }
 ~~~
 
-**Cần kiểm thực tế:** product client packages/API signatures tương ứng với phiên bản `ecs20140526` đã chọn; tài liệu chính thức dùng `Client.describeInstancesWithOptions(DescribeInstancesRequest, RuntimeOptions)`. `setRegionId` có thể tự resolve endpoint theo cấu hình **ECS/product/Region**; nếu cần endpoint custom, dùng **endpoint hợp lệ của sản phẩm** chứ không trỏ tới domain tùy ý từ request người dùng (SSRF/credential leak). Credential chain phải được thiết lập trước; trên máy local thiếu credentials thì ví dụ không thể gọi thật.
+**Verify in practice:** check product client packages/API signatures for your exact `ecs20140526` version; official docs use `Client.describeInstancesWithOptions(DescribeInstancesRequest, RuntimeOptions)`. `setRegionId` can auto-resolve endpoints per **ECS/product/Region**; if using custom endpoints, supply **valid product endpoints** rather than arbitrary user-supplied domains (SSRF/credential leak). Configure the credential chain beforehand; locally without credentials, this cannot make live calls.
 
-### 5.3. Vì sao giữ một client sống lâu?
+### 5.3. Why Keep a Long-Lived Client?
 
-Nếu mỗi HTTP request vào Spring Boot lại thực hiện:
+If every incoming Spring Boot HTTP request executes:
 
 ~~~java
-// BAD pattern: dựng client mỗi lần API backend được gọi.
+// BAD pattern: constructs a new client per backend API call.
 public void describe() throws Exception {
     Client temporary = new Client(config);
     temporary.describeInstancesWithOptions(request, new RuntimeOptions());
 }
 ~~~
 
-thì HTTP transport/pool/connection reuse không thể tối ưu như một **client được tái sử dụng**. Tạo SDK client lặp lại có thể làm tăng GC, DNS/TLS handshakes, socket churn, credentials fetch và resource leaks.
+HTTP transport/pool/connection reuse cannot operate effectively compared to a **reused client**. Repeated SDK client instantiation drives up GC, DNS/TLS handshakes, socket churn, credential fetches, and resource leaks.
 
-Thay bằng một **Spring singleton bean** hoặc startup-managed client per product/endpoint/credential scope. Với synchronous V2, không nên giả định có một `close()` chung cho mọi generated product client nếu API không cung cấp; lifecycle của dependency thực tế cần được kiểm. Với asynchronous SDK, **phải đóng HTTP client/event-loop resources** qua API lifecycle tương ứng khi service shutdown.
+Use a **Spring singleton bean** or startup-managed client per product/endpoint/credential scope. For synchronous V2, do not assume every generated product client exposes a universal `close()` method; verify lifecycle behavior on the actual dependency. For asynchronous SDKs, **you must close HTTP client/event-loop resources** via their lifecycle APIs on service shutdown.
 
-### 5.4. Một `Config` cho toàn service, hay nhiều clients?
+### 5.4. One `Config` Service-Wide, or Multiple Clients?
 
-Tách clients khi có yêu cầu vận hành khác nhau:
+Separate clients when operational requirements diverge:
 
-| Nhóm API | Ví dụ | Cấu hình lý do |
+| API Group | Example | Reason for Separate Config |
 | --- | --- | --- |
-| Fast read-only | `DescribeInstances` | connect 2s/read 6s, retry có budget |
-| Slow control plane operation | BatchDescribe hoặc long-running task | Client/request read timeout lớn hơn nhưng có deadline |
-| Different Region/endpoint | `ecs.ap-southeast-1.aliyuncs.com` vs Region khác | Connection pool/endpoint/credential boundaries rõ |
-| Permission scopes khác | Readonly inventory vs mutate ECS | Clients/credentials roles tách biệt |
-| Distinct service transport | ECS OpenAPI vs OSS Java native upload | SDK config độc lập |
-| Tenant-isolated credentials | Tenant A/B cross-account | Không share credentials/response cache giữa tenants |
+| Fast read-only | `DescribeInstances` | Connect 2s/read 6s, bounded retries |
+| Slow control-plane operation | `BatchDescribe` or long-running tasks | Larger client/request read timeout with overall deadline |
+| Different Region/endpoint | `ecs.ap-southeast-1.aliyuncs.com` vs. another Region | Clean connection pool/endpoint/credential boundaries |
+| Different permission scopes | Read-only inventory vs. mutating ECS | Isolated client/credential roles |
+| Distinct service transport | ECS OpenAPI vs. OSS Java native upload | Independent SDK configurations |
+| Tenant-isolated credentials | Tenant A/B cross-account | Never share credentials/response caches across tenants |
 
-Thực tế có thể giữ **một client per endpoint/credentials/configuration** thay vì một global client có config bị mutate theo request. Với workload multi-tenant, tránh nhân số clients vô hạn mà không có lifecycle/cache cap.
+In practice, keep **one client per endpoint/credentials/configuration** rather than mutating a global client per request. In multi-tenant workloads, avoid unbounded client proliferation without lifecycle/cache limits.
 
-## 6. Java SDK V2 đồng bộ: timeout theo từng request bằng `RuntimeOptions`
+## 6. Synchronous Java SDK V2: Per-Request Timeouts with `RuntimeOptions`
 
-### 6.1. Per-call override mạnh hơn Config
+### 6.1. Per-Call Override Beats `Config`
 
 ~~~java
-// Giả định client đã được tạo với Config connect=2000, read=6000 ms.
+// Assumes client was already built with Config connect=2000, read=6000 ms.
 DescribeInstancesRequest request = new DescribeInstancesRequest()
     .setRegionId("ap-southeast-1");
 
 RuntimeOptions runtime = new RuntimeOptions();
-runtime.connectTimeout = 1200; // ms, override Config cho call này.
-runtime.readTimeout = 3500;    // ms, override Config cho call này.
-runtime.autoretry = false;     // Giữ bài test một attempt.
+runtime.connectTimeout = 1200; // ms, overrides Config for this call.
+runtime.readTimeout = 3500;    // ms, overrides Config for this call.
+runtime.autoretry = false;     // Keep test to a single attempt.
 
 client.describeInstancesWithOptions(request, runtime);
 ~~~
 
-**Không** đặt `RuntimeOptions` như một static singleton rồi sửa `readTimeout` cho từng người dùng, vì đó là mutable state có thể race giữa concurrent callers. Hãy tạo một `RuntimeOptions` **mới cho mỗi call hoặc mỗi policy bất biến**.
+**Never** store a shared static `RuntimeOptions` and mutate `readTimeout` per user, as mutable shared state races across concurrent callers. Instantiate a **fresh `RuntimeOptions` per call or per immutable policy**.
 
-### 6.2. Ví dụ hai API policies
+### 6.2. Example Two-Policy Setup
 
-| Operation | Global Config | Per-request RuntimeOptions | Actual policy |
+| Operation | Global Config | Per-Request `RuntimeOptions` | Effective Policy |
 | --- | --- | --- | --- |
-| Read-only `DescribeInstances` nhanh | connect 2s, read 6s | **Không set** | 2s / 6s |
-| Read-only inventory summary có thể chậm | connect 2s, read 6s | connect 1.2s, read 12s | **1.2s / 12s** |
-| Control API mutating | connect 2s, read 6s | connect 2s, read 8s | **2s / 8s**, retry theo idempotency |
-| Một call test với `RuntimeOptions` 500/500 | connect 2s, read 6s | connect 0.5s, read 0.5s | 0.5s / 0.5s, có thể false timeout |
+| Fast read-only `DescribeInstances` | connect 2s, read 6s | **Unset** | 2s / 6s |
+| Potentially slow read-only summary | connect 2s, read 6s | connect 1.2s, read 12s | **1.2s / 12s** |
+| Mutating control API | connect 2s, read 6s | connect 2s, read 8s | **2s / 8s**, retry per idempotency |
+| Test call with `RuntimeOptions` 500/500 | connect 2s, read 6s | connect 0.5s, read 0.5s | 0.5s / 0.5s, may false-timeout |
 
-Không có giá trị đúng mặc định cho mọi operation. Nếu API control-plane trả ngay **OperationId** rồi chạy bất đồng bộ, **đặt read timeout dài hơn không khiến operation hoàn tất**; cần poll/subscribe theo API contract.
+No single default fits all operations. If a control-plane API returns an **`OperationId`** immediately and runs asynchronously, **raising the read timeout does not make the operation complete faster**; poll/subscribe per the API contract instead.
 
-### 6.3. Lưu ý kiểu dữ liệu và milliseconds
+### 6.3. Data Types and Millisecond Notes
 
-- `Config#setConnectTimeout`/`setReadTimeout` của Tea V2 dùng **giá trị số milliseconds**, không phải `java.time.Duration`.
-- `RuntimeOptions.connectTimeout/readTimeout` cũng là milliseconds.
-- `5000` nghĩa là **5 giây**, không phải 5 phút.
-- **Không dùng 0 hoặc âm** để ám chỉ “infinite” khi chưa kiểm library semantics; một giá trị đặc biệt có thể bị diễn giải khác giữa các versions.
-- Chọn lower bound tránh false positives do DNS/TLS/Region RTT thật.
-- Với **SDK async**, builder thường dùng `Duration.ofMillis(...)`; hai API không hoán đổi kiểu.
+- Tea V2's `Config#setConnectTimeout`/`setReadTimeout` accept **integer milliseconds**, not `java.time.Duration`.
+- `RuntimeOptions.connectTimeout`/`readTimeout` are also milliseconds.
+- `5000` means **5 seconds**, not 5 minutes.
+- **Never pass 0 or negative values** expecting "infinite" without verifying library semantics; special values differ across versions.
+- Set lower bounds high enough to avoid false positives from real DNS/TLS/Region RTT.
+- With the **async SDK**, builders typically take `Duration.ofMillis(...)`; the two APIs are not type-interchangeable.
 
-### 6.4. Nếu caller timeout trước SDK thì sao?
+### 6.4. What If the Caller Times Out Before the SDK?
 
-Spring MVC controller có thể chờ CompletableFuture/SDK call rồi vượt **HTTP request deadline** trước khi SDK read timeout. Việc client/browser nhận 504 **không tự hủy** network call SDK đang chạy; thread/task có thể tiếp tục dùng connections. Cần **deadline propagation**, cancel/interrupt đúng theo SDK API và idempotency cho mutating operations. Tránh thread pool với unbounded queued tasks sau khi caller đã rời đi.
+A Spring MVC controller awaiting a `CompletableFuture`/SDK call can exceed the **inbound HTTP deadline** before the SDK read timeout fires. Returning 504 to the client/browser **does not automatically cancel** the in-flight SDK network call; threads/tasks may keep holding connections. Implement **deadline propagation**, proper cancellation/interruption per SDK API, and idempotency for mutating calls. Avoid thread pools with unbounded queues executing stale tasks after callers disconnect.
 
-## 7. Java asynchronous SDK: pool tổng, per-route và acquire timeout
+## 7. Java Asynchronous SDK: Total Pool, Per-Route, and Acquire Timeouts
 
-### 7.1. Mặc định khác hẳn Tea synchronous V2
+### 7.1. Defaults Differ Completely from Tea Synchronous V2
 
-Theo tài liệu Alibaba Cloud **Java asynchronous SDK HTTP connection pool configuration (22/06/2026)**, `PoolingAsyncClientConnectionManager` có những defaults:
+Per Alibaba Cloud's **Java asynchronous SDK HTTP connection pool configuration (22/06/2026)** docs, `PoolingAsyncClientConnectionManager` defaults are:
 
-| Tham số | Default | Ý nghĩa |
+| Parameter | Default | Meaning |
 | --- | ---: | --- |
-| `maxConnections` | **128** | Tổng số connections của pool |
-| `maxConnectionsPerRoute` | **128** | Trần cho mỗi HTTP route/endpoint |
-| `maxIdleTimeOut` | **30.000 ms** | Thời gian idle tối đa |
-| `keepAlive` | **20.000 ms** | Idle/lifetime behavior theo builder |
-| `connectRequestTimeout` | **30.000 ms** | Thời gian chờ lấy connection trong pool |
-| `connectionTimeout` | **10.000 ms** | Connect timeout (theo async timeout docs) |
-| `responseTimeout` | **20.000 ms** | Response timeout (theo async timeout docs) |
+| `maxConnections` | **128** | Total pool connections |
+| `maxConnectionsPerRoute` | **128** | Cap per HTTP route/endpoint |
+| `maxIdleTimeOut` | **30,000 ms** | Max idle lifetime |
+| `keepAlive` | **20,000 ms** | Idle/lifetime behavior per builder |
+| `connectRequestTimeout` | **30,000 ms** | Wait time to borrow a connection from pool |
+| `connectionTimeout` | **10,000 ms** | Connect timeout (per async timeout docs) |
+| `responseTimeout` | **20,000 ms** | Response timeout (per async timeout docs) |
 
-**Không dùng những defaults 128/30s để mô tả Tea synchronous V2.** Thứ duy nhất trang synchronous pool nêu khả năng điều chỉnh là **max idle connections**, khác async builder quản lý total/per-route pool.
+**Never cite these 128/30s defaults for Tea synchronous V2.** The synchronous pool doc exposes **max idle connections** only, unlike the async builder managing total/per-route pools.
 
-### 7.2. Ví dụ `ApacheAsyncHttpClientBuilder`
+### 7.2. `ApacheAsyncHttpClientBuilder` Example
 
 ~~~java
 import java.time.Duration;
@@ -384,7 +384,7 @@ import com.aliyun.core.http.HttpClient;
 import com.aliyun.httpcomponent.httpclient.ApacheAsyncHttpClientBuilder;
 
 public final class AsyncTransportPolicy {
-    // Tạo và reuse một transport cho client/endpoint scope.
+    // Create and reuse one transport per client/endpoint scope.
     public static HttpClient newLabHttpClient() {
         return new ApacheAsyncHttpClientBuilder()
             .maxConnections(64)                   // total HTTP pool
@@ -394,31 +394,31 @@ public final class AsyncTransportPolicy {
             .connectRequestTimeout(Duration.ofMillis(750))
             .connectionTimeout(Duration.ofMillis(1500))
             .responseTimeout(Duration.ofMillis(4500))
-            // Không cấu hình ignoreSSL(true).
+            // Never configure ignoreSSL(true).
             .build();
     }
 }
 ~~~
 
-**Các số 64/24/750/1500/4500ms là lab**, phải tune theo process concurrency, endpoint response latency, thread/future queues, API throttling và network RTT. **Không tự đẩy `maxConnections=10000` chỉ vì muốn tăng throughput**: quota product/backend có thể thấp hơn; ứng dụng sẽ tạo connection storm.
+**Values 64/24/750/1500/4500ms are lab settings**; tune them to process concurrency, endpoint latency, thread/future queues, API throttling, and network RTT. **Do not crank `maxConnections=10000` chasing throughput**: product/backend quotas may be much lower, and the app will trigger connection storms.
 
-### 7.3. Vì sao `connectRequestTimeout` có thể là chỉ số quan trọng nhất khi tải cao?
+### 7.3. Why Can `connectRequestTimeout` Matter Most Under Heavy Load?
 
-Khi total pool=64, requests đang dùng 64 connections, request thứ 65 có thể **đợi trong acquisition queue**, **chưa hề bắt đầu TCP connect**. Đặt connect timeout 1.5s **không** nghĩa request thứ 65 sẽ fail sau 1.5s nếu acquire timeout vẫn 30s. Nó có thể đợi tới 30s rồi fail **pool acquisition timeout** (tùy HTTP client behavior).
+When total pool=64 and all 64 connections are busy, request 65 **waits in the acquisition queue** before **TCP connect even begins**. A 1.5s connect timeout does **not** fail request 65 in 1.5s if acquire timeout remains 30s—it can sit for up to 30s before failing with a **pool acquisition timeout** (depending on HTTP client behavior).
 
-Với latency SLO 1 giây, acquire timeout 30 giây là không phù hợp. Cần:
+With a 1-second latency SLO, a 30-second acquire timeout is unacceptable. Do:
 
-- `connectRequestTimeout` thấp hơn deadline còn lại, thường cùng bậc với queue budget.
-- Limit concurrent requests ở application trước khi vào HTTP client.
-- Metric **pending-acquires/leased/available** khi transport exposes.
-- Retry limited và không reset toàn bộ deadline trên mỗi attempt.
-- Không tăng pool size nếu chính cloud endpoint đang throttling.
+- Set `connectRequestTimeout` below the remaining deadline, aligned with queue budgets.
+- Cap concurrent requests at the application layer before entering the HTTP client.
+- Monitor **pending-acquires/leased/available** where exposed by the transport.
+- Bound retries and avoid resetting the entire deadline on each attempt.
+- Never raise pool size when the cloud endpoint itself is throttling.
 
-### 7.4. Async Client sử dụng HTTP transport tùy chỉnh
+### 7.4. Async Client Using a Custom HTTP Transport
 
 ~~~java
-// PSEUDOCODE assembly, dựa trên API documented.
-// Credential provider phải được khởi tạo an toàn theo async SDK guide.
+// PSEUDOCODE assembly, based on documented APIs.
+// Credential provider must be securely initialized per async SDK guide.
 com.aliyun.core.http.HttpClient httpClient =
     AsyncTransportPolicy.newLabHttpClient();
 
@@ -434,21 +434,21 @@ com.aliyun.sdk.gateway.pop.clients.CommonAsyncClient client =
         .overrideConfiguration(overrides)
         .build();
 
-// Reuse client cho các CommonRequest/read-only OpenAPI calls.
-// Đóng client/transport đúng lifecycle API khi Spring service shutdown.
+// Reuse client for CommonRequest/read-only OpenAPI calls.
+// Close client/transport via lifecycle API when Spring service shuts down.
 ~~~
 
-`credentialProvider` ở đây là **placeholder được khởi tạo theo guide**; đoạn này không phải Java class tự compile độc lập. Tài liệu cho `CommonAsyncClient` khuyến nghị **singleton per credential + endpoint** vì async client **thread-safe**. Nếu dùng product-specific `AsyncClient` (ví dụ SDK SMS), tên builder khác nhưng concept `HttpClient/overrideConfiguration` tương tự theo docs.
+Here `credentialProvider` is a **placeholder initialized per guide**; this snippet is not a standalone compiling Java class. `CommonAsyncClient` docs recommend a **singleton per credential + endpoint** because the async client is **thread-safe**. For product-specific `AsyncClient`s (e.g., SMS SDK), builder names vary, though `HttpClient`/`overrideConfiguration` concepts are similar per docs.
 
-### 7.5. Per-route vs per-service và “max connections” không phải quota business
+### 7.5. Per-Route vs. Per-Service, and "Max Connections" Is Not a Business Quota
 
-Ví dụ tổng 64, per-route 24, nếu một ứng dụng chỉ gọi **một ECS endpoint**: số leased tới endpoint đó không vượt per-route limit, dù total vẫn còn 40 slots. Nếu gọi thêm RDS/SLB qua cùng shared transport có thể dùng các slots khác. Nhưng **quy tắc chia route cụ thể** phụ thuộc HTTP transport (scheme/host/port/proxy), không phải `RegionId` text mà business tự đặt.
+With total=64 and per-route=24, an app calling **one ECS endpoint** cannot lease more than 24 connections to that endpoint even with 40 total slots free. Calling RDS/SLB via the same shared transport uses remaining slots. Exact **route grouping rules** depend on the HTTP transport (scheme/host/port/proxy), not business `RegionId` strings.
 
-**Connection cap không tự giới hạn số SDK requests/giây**: nếu 24 connections hoàn thành 10 requests/giây mỗi connection, throughput có thể cao hơn 24 RPS. Muốn hạn chế quota API cần **token bucket/rate limiter** độc lập.
+**Connection caps do not automatically cap requests/second**: if 24 connections complete 10 requests/s each, throughput exceeds 24 RPS. Enforce API quotas with an independent **token bucket/rate limiter**.
 
-## 8. Java asynchronous SDK: connection vs response timeout và precedence
+## 8. Java Asynchronous SDK: Connection vs. Response Timeout and Precedence
 
-### 8.1. Ba tầng override và default
+### 8.1. Three Override Tiers Plus Defaults
 
 ~~~java
 // Transport level:
@@ -457,26 +457,26 @@ HttpClient httpClient = new ApacheAsyncHttpClientBuilder()
     .responseTimeout(Duration.ofMillis(8000))
     .build();
 
-// Client-level override (ưu tiên hơn transport):
+// Client-level override (overrides transport):
 ClientOverrideConfiguration clientOptions =
     ClientOverrideConfiguration.create()
         .setConnectTimeout(Duration.ofMillis(1500))
         .setResponseTimeout(Duration.ofMillis(6000));
 
-// Request-level override (ưu tiên cao nhất):
+// Request-level override (highest precedence):
 RequestConfiguration requestOptions =
     RequestConfiguration.create()
         .setConnectTimeout(Duration.ofMillis(900))
         .setResponseTimeout(Duration.ofMillis(3500));
 ~~~
 
-**Cần import theo docs**: `com.aliyun.core.http.HttpClient`, `com.aliyun.httpcomponent.httpclient.ApacheAsyncHttpClientBuilder`, `darabonba.core.client.ClientOverrideConfiguration` và `darabonba.core.RequestConfiguration`. Những đoạn code là các **fragments**; phải truyền `clientOptions` vào builder `.overrideConfiguration(clientOptions)` và `requestOptions` vào request cụ thể để có hiệu lực. Kết quả: request đó dùng khoảng 900/3500ms, không phải 2000/8000ms.
+**Required imports per docs**: `com.aliyun.core.http.HttpClient`, `com.aliyun.httpcomponent.httpclient.ApacheAsyncHttpClientBuilder`, `darabonba.core.client.ClientOverrideConfiguration`, and `darabonba.core.RequestConfiguration`. These snippets are **fragments**; pass `clientOptions` via `.overrideConfiguration(clientOptions)` and `requestOptions` into the specific request to take effect. Result: that request uses roughly 900/3500ms, not 2000/8000ms.
 
-### 8.2. Một request async có `RequestConfiguration`
+### 8.2. Async Request with `RequestConfiguration`
 
 ~~~java
-// Gọi theo CommonAsyncClient, metadata của DescribeInstances từ ECS.
-// Các type theo trang "Java asynchronous SDK generalized calls".
+// Invoking via CommonAsyncClient, ECS DescribeInstances metadata.
+// Types follow the "Java asynchronous SDK generalized calls" page.
 com.aliyun.sdk.gateway.pop.models.CommonRequest request =
     com.aliyun.sdk.gateway.pop.models.CommonRequest.builder()
         .product("ECS")
@@ -496,8 +496,8 @@ java.util.concurrent.CompletableFuture<
     com.aliyun.sdk.gateway.pop.models.CommonResponse> future =
         client.callApi(request);
 
-// Không block ở event-loop thread bằng join()/get().
-// Dùng async completion, deadline/retry policy, cancel khi phù hợp.
+// Never block event-loop threads with join()/get().
+// Use async completion, deadline/retry policy, and cancel when appropriate.
 future.whenComplete((response, error) -> {
     if (error == null) {
         onSuccessWithoutLoggingSensitiveData(response);
@@ -507,25 +507,25 @@ future.whenComplete((response, error) -> {
 });
 ~~~
 
-`onSuccessWithoutLoggingSensitiveData` và `onFailureWithClassification` là **placeholder nghiệp vụ**, không phải methods SDK. Nếu trình tự đang dùng `CompletableFuture.join()` trong servlet request thread, bạn có thể vô tình biến async HTTP call thành blocking call; vẫn cần timeout/deadline và bounded concurrency.
+`onSuccessWithoutLoggingSensitiveData` and `onFailureWithClassification` are **business placeholders**, not SDK methods. Calling `CompletableFuture.join()` on a servlet request thread turns an async HTTP call back into a blocking call; timeouts/deadlines and bounded concurrency remain mandatory.
 
-### 8.3. Response timeout khác overall business deadline
+### 8.3. Response Timeout Differs from Overall Business Deadline
 
-Ngay cả khi request đã nhận response headers, việc xử lý/stream response body, retry và JSON decoding có thể kéo dài theo transport. Nếu client requests phải hoàn tất trong 3 giây, set `responseTimeout=3000ms` **chưa đủ**. Cần **upper-level deadline 3 giây** và quyết định sẽ hủy/không retry như thế nào khi còn ít thời gian.
+Even after response headers arrive, body streaming, retries, and JSON decoding take extra time across the transport. If client requests must finish in 3 seconds, setting `responseTimeout=3000ms` is **not enough**. Enforce an **upper-level 3-second deadline** and decide whether to cancel or skip retries when time runs low.
 
-### 8.4. Async credentials và thread pools
+### 8.4. Async Credentials and Thread Pools
 
-- Async client nên được tạo **một lần** và reuse; mỗi client/transport có thể giữ event loops, pool, scheduler.
-- Credentials provider nên cache/refresh token, không tự gọi STS cho **mỗi API call**; refresh storms cũng có timeouts/quota.
-- SDK future callbacks không nên làm công việc CPU/SQL nặng trên **HTTP IO/event loop thread**; chuyển sang executor có giới hạn nếu cần.
-- Shutdown cần dừng nhận request, đợi in-flight có budget và close client/transport theo API của version thật.
-- Nếu dùng reactive WebFlux, đừng gọi synchronous Tea SDK trực tiếp trên Reactor event loop; chạy qua bounded elastic/worker hoặc chọn async SDK.
+- Create async clients **once** and reuse them; each client/transport holds event loops, pools, and schedulers.
+- Credential providers should cache/refresh tokens rather than calling STS on **every API call**; refresh storms also hit timeouts and quotas.
+- Future callbacks must never execute heavy CPU/SQL work on **HTTP IO/event-loop threads**; offload to bounded executors if needed.
+- Shutdown must stop accepting new requests, wait within a budget for in-flight work, and close client/transport resources per your version's lifecycle API.
+- In reactive WebFlux, never call the synchronous Tea SDK directly on a Reactor event loop; offload to a bounded elastic/worker pool or use the async SDK.
 
-## 9. Java SDK V1 Classic và các SDK riêng: tuyệt đối không trộn cấu hình
+## 9. Classic Java SDK V1 and Standalone SDKs: Never Mix Configurations
 
-### 9.1. SDK V1 có `HttpClientConfig` riêng
+### 9.1. SDK V1 Has Its Own `HttpClientConfig`
 
-Một số dự án cũ dùng **Classic SDK V1** với classes `com.aliyuncs.DefaultAcsClient`, `com.aliyuncs.profile.DefaultProfile` và `com.aliyuncs.http.HttpClientConfig`. Tài liệu V1 **Configure an HTTP connection pool (02/07/2024)** mô tả:
+Older projects use **Classic SDK V1** with `com.aliyuncs.DefaultAcsClient`, `com.aliyuncs.profile.DefaultProfile`, and `com.aliyuncs.http.HttpClientConfig`. V1 **Configure an HTTP connection pool (02/07/2024)** docs show:
 
 ~~~java
 import com.aliyuncs.DefaultAcsClient;
@@ -533,7 +533,7 @@ import com.aliyuncs.IAcsClient;
 import com.aliyuncs.http.HttpClientConfig;
 import com.aliyuncs.profile.DefaultProfile;
 
-// V1 SAMPLE ONLY, không dùng cho com.aliyun.ecs20140526.Client V2.
+// V1 SAMPLE ONLY, never use with V2 com.aliyun.ecs20140526.Client.
 DefaultProfile profile = DefaultProfile.getProfile(
     "ap-southeast-1",
     System.getenv("ALIBABA_CLOUD_ACCESS_KEY_ID"),
@@ -549,136 +549,136 @@ profile.setHttpClientConfig(http);
 IAcsClient client = new DefaultAcsClient(profile);
 ~~~
 
-**Phân biệt:** `setMaxRequestsPerHost` trong V1 dùng thuật ngữ **requests per host**, còn async builder V2 có `maxConnectionsPerRoute`. Không khẳng định hai khái niệm có implementation đồng nhất nếu chưa xem transport source của phiên bản tương ứng. Mẫu V1 dùng AccessKey từ env theo docs, **production nên ưu tiên credential provider/role** và loại bỏ key dài hạn khi có thể.
+**Distinction:** `setMaxRequestsPerHost` in V1 refers to **requests per host**, whereas async V2 builders expose `maxConnectionsPerRoute`. Never assume identical underlying behavior without reading the corresponding transport source. The V1 sample reads env AccessKeys per docs; **production should prefer credential providers/roles** and eliminate long-lived keys where possible.
 
-### 9.2. V1 request-level timeout cũng là API khác
+### 9.2. V1 Request-Level Timeouts Also Use a Different API
 
-Classic SDK có các methods timeout theo request/client/core version (xem đúng product SDK V1). Không gọi `RuntimeOptions.readTimeout` của V2 trên object `DescribeInstancesRequest` kiểu V1 hoặc dùng `Config#setReadTimeout` của Tea với `DefaultAcsClient`.
+Classic SDKs use request/client/core-version-specific timeout methods (check the exact V1 product SDK). Never call V2's `RuntimeOptions.readTimeout` on a V1 `DescribeInstancesRequest` or mix Tea's `Config#setReadTimeout` with `DefaultAcsClient`.
 
-**Cách phát hiện dòng SDK qua imports:**
+**Detecting SDK family from imports:**
 
-| Imports/code thấy trong project | Nhóm SDK | Dùng hướng dẫn |
+| Imports/Code Seen in Project | SDK Family | Guide to Follow |
 | --- | --- | --- |
 | `com.aliyun.ecs20140526.Client`, `com.aliyun.teaopenapi.models.Config` | **V2 synchronous** | `Config` + `RuntimeOptions` |
 | `com.aliyun.sdk.gateway.pop.clients.CommonAsyncClient`, `darabonba.core.RequestConfiguration` | **Java async** | `HttpClient` + override/request config |
-| `com.aliyuncs.DefaultAcsClient`, `com.aliyuncs.http.HttpClientConfig` | **V1 Classic** | `HttpClientConfig` và V1 request settings |
-| `com.aliyun.oss.OSSClientBuilder` hoặc OSS-specific client classes | **OSS SDK riêng** | OSS product HTTP client settings |
-| `java.net.http.HttpClient`, Apache HttpClient, OkHttp, WebClient | **Java generic transport** | Config riêng, không nhất thiết điều khiển Alibaba SDK |
+| `com.aliyuncs.DefaultAcsClient`, `com.aliyuncs.http.HttpClientConfig` | **V1 Classic** | `HttpClientConfig` and V1 request settings |
+| `com.aliyun.oss.OSSClientBuilder` or OSS-specific client classes | **Standalone OSS SDK** | OSS product HTTP client settings |
+| `java.net.http.HttpClient`, Apache HttpClient, OkHttp, WebClient | **Generic Java transport** | Separate config; does not necessarily govern Alibaba SDKs |
 
-Khi nghiên cứu lỗi read timeout, kiểm **Maven/Gradle effective dependency tree** (ở quy trình build được phê duyệt), class path, product client version và HTTP transport mà **process thật** dùng; đừng chỉ nhìn một class Java trong bài blog.
+When debugging read timeouts, check the **Maven/Gradle effective dependency tree** (in an approved build pipeline), classpath, product client version, and HTTP transport actually loaded by the **live process**—not just a snippet in a blog post.
 
-### 9.3. Connection pool của Redis/RDS không phải HTTP pool
+### 9.3. Redis/RDS Pools Are Not HTTP Pools
 
-- **RDS MySQL HikariCP pool** giữ **JDBC database connections**. Tham số `maximumPoolSize` của Hikari **không** tăng HTTP connections đến Alibaba Cloud OpenAPI.
-- **Tair/Redis Lettuce pool** (nếu dùng) giữ Redis TCP connections; không ảnh hưởng `Config.maxIdleConns`.
-- **ApsaraMQ Kafka producer** dùng network protocol/client buffers riêng; không chỉnh bằng `teaopenapi.Config`.
-- **OSS Java SDK** có transfer manager/multipart upload và HTTP connection config riêng, tùy version.
-- **Spring Boot embedded Tomcat worker threads** là inbound server concurrency, không phải outbound OpenAPI HTTP transport connections.
+- **RDS MySQL HikariCP pool** holds **JDBC database connections**. Hikari's `maximumPoolSize` **does not** increase Alibaba Cloud OpenAPI HTTP connections.
+- **Tair/Redis Lettuce pool** (if used) holds Redis TCP connections; it does not affect `Config.maxIdleConns`.
+- **ApsaraMQ Kafka producer** manages its own protocol/client buffers, untouched by `teaopenapi.Config`.
+- **OSS Java SDK** manages its own transfer manager/multipart uploads and HTTP connection configs per version.
+- **Spring Boot embedded Tomcat worker threads** represent inbound server concurrency, not outbound OpenAPI HTTP transport connections.
 
-Khi backend quá tải, phải xác định **bottleneck là tầng nào**, tránh tăng nhầm pool và làm lỗi tệ hơn.
+When the backend bottlenecks, identify **which layer** is saturated so you don't resize the wrong pool and worsen failures.
 
-## 10. Sizing connection pool bằng latency, concurrency và quota
+## 10. Sizing Connection Pools Using Latency, Concurrency, and Quotas
 
-### 10.1. Little's Law làm điểm bắt đầu, không phải công thức thần kỳ
+### 10.1. Little's Law as a Starting Point, Not Magic
 
-Ở trạng thái gần ổn định:
+Near steady state:
 
 \[
 L=\lambda W,
 \]
 
-trong đó:
+where:
 
-- `L`: số requests đang xử lý/trong hệ thống trung bình.
-- `λ`: throughput requests/giây.
-- `W`: thời gian trung bình (giây) của mỗi request.
+- `L`: average number of concurrent in-flight/in-system requests.
+- `λ`: throughput in requests/second.
+- `W`: average duration (seconds) per request.
 
-Ví dụ một Java application gọi OpenAPI **200 requests/s**, thời gian HTTP call trung bình **150 ms**:
+Suppose a Java app calls OpenAPI at **200 requests/s**, with mean HTTP call latency **150 ms**:
 
 \[
-L=200\times0.150=30\text{ concurrent calls (trung bình)}.
+L=200\times0.150=30\text{ concurrent calls (average)}.
 \]
 
-Nếu backend chậm thành **800 ms**, tại cùng arrival rate:
+If the backend slows to **800 ms** at the same arrival rate:
 
 \[
 L=200\times0.800=160\text{ concurrent calls}.
 \]
 
-Nếu async pool chỉ cho **64 total connections**, requests dư phải **xếp hàng chờ** hoặc fail với acquisition timeout; nếu client không có bounded admission, queue/futures có thể tăng. Tuy nhiên **L là số yêu cầu trung bình, không phải số sockets chính xác** khi có HTTP/2 multiplexing, redirects, proxy routing hoặc local wait.
+If the async pool allows only **64 total connections**, excess requests **queue** or fail with acquisition timeouts; without bounded admission in the client, queued futures grow. Still, **`L` measures average concurrent requests, not exact socket count** when HTTP/2 multiplexing, redirects, proxy routing, or local waits apply.
 
-### 10.2. Một phép chia capacity theo pods
+### 10.2. Dividing Capacity Across Pods
 
-Giả sử hệ thống ACK có **4 pods** và mỗi pod là **một process** với async pool `maxConnections=64`, `perRoute=24`. Nếu chỉ gọi một endpoint:
+Suppose ACK runs **4 pods**, each an independent **process** with async pool `maxConnections=64`, `perRoute=24`. Calling one endpoint:
 
 \[
 \text{theoretical per-route active cap across pods}\leq4\times24=96.
 \]
 
-**Đây không phải global quota có điều phối**: mỗi pool local, traffic có thể lệch pods, pods có thể scale lên 8, network policy hoặc endpoint throttling có thể từ chối trước. Nếu endpoint Alibaba Cloud cho phép QPS thấp hơn traffic sinh ra, dù pool có 96 active sockets cũng không tăng API quota.
+**This is not a coordinated global quota**: pools are local per pod, traffic skews across pods, HPA can scale pods to 8, and network policies or endpoint throttling may reject traffic sooner. If Alibaba Cloud caps QPS below your demand, 96 active sockets will not raise your API quota.
 
-Với synchronous V2 `maxIdleConns=10`/pod, **không thể** dùng công thức `4×10=40` để tuyên bố tổng active connections tối đa 40; giá trị chỉ là **idle cap**.
+With synchronous V2 `maxIdleConns=10`/pod, **you cannot** compute `4×10=40` as maximum active connections; that figure is solely the **idle cap**.
 
-### 10.3. Cách chọn giá trị ban đầu có trách nhiệm
+### 10.3. Choosing Initial Values Responsibly
 
-1. **Xác định operation mix**: `DescribeInstances` read-heavy, control APIs mutating, batch listing, OSS upload. Các operation có latency/quota rất khác nhau.
-2. **Đo baseline**: p50/p95/p99 end-to-end và connect/response; số request/giây theo endpoint/Region.
-3. **Tính concurrency trung bình** qua Little's Law, rồi kiểm **burst/p99 headroom** bằng load test.
-4. **Đặt application in-flight limit** vừa đủ cho CPU/memory và quota, thay vì phụ thuộc một idle cap.
-5. **Tách per-route cap** cho async client khi có một endpoint noisy làm đói endpoint khác.
-6. **Chọn pool acquire timeout** ngắn hơn business deadline để fail fast khi cạn slots.
-7. **Giữ timeout connect/read** khác nhau theo Region/network/operation type.
-8. **Đo retry/429**; nếu gateway/service đang throttling, giảm arrival concurrency, không chỉ tăng pool.
-9. **Test cả scale-up/scale-down** của ACK HPA, bởi tổng outbound connections và credentials refresh thay đổi theo replicas.
-10. **Giám sát socket/FD/NAT** khi tải cao hoặc nhiều endpoints, đặc biệt nếu không reuse clients.
+1. **Profile the operation mix:** read-heavy `DescribeInstances`, mutating control APIs, batch listings, OSS uploads have vastly different latencies and quotas.
+2. **Measure baselines:** p50/p95/p99 end-to-end and connect/response latency; requests/second per endpoint/Region.
+3. **Estimate average concurrency** with Little's Law, then load-test **burst/p99 headroom**.
+4. **Set application in-flight limits** sized to CPU/memory and quotas instead of relying on an idle cap.
+5. **Isolate per-route caps** in async clients so one noisy endpoint cannot starve others.
+6. **Set pool acquire timeout** shorter than the business deadline to fail fast when slots run out.
+7. **Vary connect/read timeouts** by Region, network path, and operation type.
+8. **Track retries/429s:** when the gateway/service throttles, cut arrival concurrency rather than growing the pool.
+9. **Test ACK HPA scale-up/scale-down**, as total outbound connections and credential refreshes scale with replica count.
+10. **Monitor sockets/FDs/NAT** under high load or across many endpoints, especially if clients are not reused.
 
-### 10.4. Bảng sizing giả định cho Spring Boot trên ACK
+### 10.4. Hypothetical Sizing Matrix for Spring Boot on ACK
 
-| Chỉ số | Baseline nhỏ | Thử nghiệm tăng tải | Điều quan sát |
+| Metric | Small Baseline | Load-Test Experiment | What to Observe |
 | --- | ---: | ---: | --- |
-| Incoming business RPS | 50 | 300 | Không phải mọi request đều gọi OpenAPI |
-| Outbound OpenAPI RPS | 20 | 180 | Theo endpoint, không lấy tổng trộn |
-| Mean downstream latency | 100ms | 600ms | Nhu cầu concurrency tăng |
-| Async total pool/pod | 32 | 64 | Có chạm max connections? |
-| Async per-route/pod | 16 | 24 | Có pending acquire? |
-| Acquire timeout | 500ms | 750ms | Có tạo false timeout? |
-| TCP connect timeout | 1500ms | 1500ms | Cùng network path |
-| Response timeout | 4500ms | 4500ms | Có hết read budget ở p99? |
-| Max application in-flight | 24 | 32 | Chặn đột biến tại app |
-| Retry limit | 0 trong test cơ sở | 1–2 theo lỗi idempotent | Số attempts/second |
-| Endpoint 429 | Đo | Đo | Cloud quota bị chạm? |
+| Incoming business RPS | 50 | 300 | Not every request calls OpenAPI |
+| Outbound OpenAPI RPS | 20 | 180 | Per endpoint, never blended |
+| Mean downstream latency | 100ms | 600ms | Concurrency demand rises |
+| Async total pool/pod | 32 | 64 | Does it hit max connections? |
+| Async per-route/pod | 16 | 24 | Any pending acquires? |
+| Acquire timeout | 500ms | 750ms | Any false timeouts? |
+| TCP connect timeout | 1500ms | 1500ms | Same network path |
+| Response timeout | 4500ms | 4500ms | Is read budget exhausted at p99? |
+| Max application in-flight | 24 | 32 | Absorbs app spikes |
+| Retry limit | 0 in baseline | 1–2 for idempotent errors | Attempts/second |
+| Endpoint 429 | Measured | Measured | Cloud quota reached? |
 
-**Toàn bộ số trong bảng là thí nghiệm đề xuất**, không phải benchmark thực, không phải mặc định của Alibaba Cloud hoặc lời khuyên cấu hình production.
+**All numbers in this table are suggested experiments**, not real benchmarks, Alibaba Cloud defaults, or production recommendations.
 
-### 10.5. Pool lớn không thay backend quota
+### 10.5. Large Pools Do Not Bypass Backend Quotas
 
-Nếu `DescribeInstances` có quotas theo action/account/Region, mở 200 connections để phát 1.000 RPS có thể gây **throttling**, khiến client retry và tốn thêm latency/traffic. Cần:
+If `DescribeInstances` has per-action/account/Region quotas, opening 200 connections to push 1,000 RPS triggers **throttling**, inducing client retries and wasting latency/bandwidth. Use:
 
-- Rate limiter/token bucket ở ứng dụng theo **action + Region + account**.
-- Queue/bulkhead hạn chế concurrent cloud control-plane calls.
-- Cache kết quả `DescribeInstances` với TTL hợp lý khi tính cập nhật cho phép.
-- Batching/pagination đúng API contract để giảm số calls.
-- Phân tán batch operations theo schedule, tránh cùng phút tất cả pods poll.
-- Phân tích chi phí/capacity: polling SDK nhiều lần có thể tạo load/metrics/logs; API call count không đại diện cho business success.
+- Application-side rate limiters/token buckets keyed by **action + Region + account**.
+- Queues/bulkheads capping concurrent cloud control-plane calls.
+- `DescribeInstances` caching with sensible TTLs where freshness permits.
+- Contract-compliant batching/pagination to reduce call counts.
+- Staggered batch schedules so all pods do not poll on the same minute.
+- Cost/capacity analysis: frequent SDK polling creates load/metrics/log costs; API call volume does not equal business success.
 
-### 10.6. Khi nào nên ưu tiên giảm concurrency thay vì tăng timeout?
+### 10.6. When Prefer Lowering Concurrency Over Raising Timeouts?
 
-Đặc biệt khi:
+Especially when:
 
-- Pending pool acquires tăng nhưng connect/read latency ở accepted calls không tăng.
-- Client đã nhận 429 `Throttling` hoặc 503 do overload.
-- CPU/GC/FD của JVM tăng cùng số active connections.
-- RDS/messaging backend không thể theo kịp các request downstream.
-- SDK retries đang làm request rate thực lớn hơn traffic nghiệp vụ.
-- Độ trễ p99 tăng mạnh dù p50 vẫn bình thường.
+- Pending pool acquires climb while connect/read latency on accepted calls stays flat.
+- The client is already seeing 429 `Throttling` or 503 overload errors.
+- JVM CPU/GC/FDs climb alongside active connection counts.
+- Downstream RDS/messaging cannot keep up with incoming requests.
+- SDK retries inflate actual request rates well above business traffic.
+- p99 latency spikes sharply while p50 stays normal.
 
-Tăng timeout chỉ để giữ request trong queue lâu hơn thường **làm backlog và memory pressure nặng hơn**; cần load shedding, bounded queue, rate-limit và xử lý lỗi ở đúng tầng.
+Raising timeouts just to keep requests queued longer usually **worsens backlogs and memory pressure**; apply load shedding, bounded queues, rate limiting, and error handling at the right layer.
 
-## 11. Retry, backoff và timeout budget end-to-end
+## 11. Retries, Backoff, and End-to-End Timeout Budgets
 
-### 11.1. Một timeout không phải kết quả nghiệp vụ chắc chắn
+### 11.1. A Timeout Is Not a Definitive Business Outcome
 
-Với `DescribeInstances` read-only, timeout thường có thể retry với backoff nếu quota/SDK cho phép. Nhưng với API như **CreateInstance, DeleteInstance, ModifyInstance**:
+For read-only `DescribeInstances`, timeouts can usually retry with backoff within quota/SDK bounds. For APIs like **`CreateInstance`, `DeleteInstance`, `ModifyInstance`**:
 
 ~~~mermaid
 sequenceDiagram
@@ -695,36 +695,36 @@ sequenceDiagram
   Note over A: Retry only if operation supports safe idempotency
 ~~~
 
-**Timeout không chứng minh thao tác đã thất bại trên cloud.** Nếu API tạo tài nguyên xong nhưng response bị mất, retry mù có thể tạo **hai ECS instances**, hai snapshot jobs hoặc thay đổi network/permissions không mong muốn. Ưu tiên **ClientToken/IdempotencyToken** khi **operation thực sự hỗ trợ**, hoặc query theo resource/task ID/request ID. **Không tự thêm `ClientToken` vào API không có field đó trong metadata**.
+**A timeout does not prove the cloud operation failed.** If the API created the resource yet the response dropped, blind retries can spawn **two ECS instances**, two snapshot jobs, or unintended network/permission changes. Prefer **`ClientToken`/`IdempotencyToken`** where **actually supported by the operation**, or query by resource/task ID/request ID. **Never invent `ClientToken` on an API whose metadata lacks that field.**
 
-### 11.2. Retry của synchronous Java SDK V2
+### 11.2. Synchronous Java SDK V2 Retries
 
-Theo tài liệu **V2 Java retry mechanism (14/10/2025)**:
+Per **V2 Java retry mechanism (14/10/2025)** docs:
 
-- Mặc định **`autoretry=false`**.
-- Có thể bật **`RuntimeOptions.autoretry=true`** và giới hạn bằng `maxAttempts`.
-- Tài liệu mô tả retry network exceptions, **không** retry business errors như tham số không hợp lệ/resource không tồn tại.
-- Với `maxAttempts=3`, tài liệu mô tả giới hạn attempts/retries nhưng tên có thể gây nhầm giữa SDK versions. **Đo số HTTP attempts thực** hoặc kiểm source theo dependency để tính deadline chính xác, không áp dụng mù công thức n vs n+1.
-- Với mutating API, chỉ bật khi đã hiểu **idempotency** theo API metadata; nếu không, để false và xử lý unknown outcome bằng state query.
+- Default is **`autoretry=false`**.
+- You can enable **`RuntimeOptions.autoretry=true`** and cap with `maxAttempts`.
+- Docs specify retrying network exceptions, **not** business errors like invalid parameters or missing resources.
+- For `maxAttempts=3`, docs describe limiting attempts/retries, yet naming can be ambiguous across SDK versions. **Measure actual HTTP attempts** or inspect your pinned dependency source to calculate deadlines accurately instead of guessing `n` vs. `n+1`.
+- For mutating APIs, enable only after verifying **idempotency** in API metadata; otherwise keep false and resolve unknown outcomes via state queries.
 
 ~~~java
-// Chỉ cho READ-ONLY API lab, không áp dụng mù cho Create/Delete.
+// For READ-ONLY API labs only; never blindly apply to Create/Delete.
 RuntimeOptions runtime = new RuntimeOptions();
 runtime.connectTimeout = 1500; // ms
 runtime.readTimeout = 4000;    // ms
 runtime.autoretry = true;
-runtime.maxAttempts = 3;       // Kiểm đúng semantics của SDK version.
+runtime.maxAttempts = 3;       // Verify exact semantics of your SDK version.
 client.describeInstancesWithOptions(request, runtime);
 ~~~
 
-**Đừng chồng** retry của SDK với Spring Cloud Gateway, Resilience4j, Feign và client UI cùng lúc. Nếu mỗi tầng gửi thêm 3 attempts, downstream có thể nhận **3×3×3=27 attempts** cho 1 operation logic (khi mỗi tầng **3 attempts tổng**, bao gồm lần đầu); nếu mỗi tầng cấu hình **3 retries sau lần đầu**, cận trên là **4³=64 attempts**. Đây là mô hình worst-case, không phải mỗi request đều tạo đúng số đó.
+**Never stack** SDK retries with Spring Cloud Gateway, Resilience4j, Feign, and UI retries simultaneously. If three layers each perform 3 total attempts (including initial), downstream can see **3×3×3 = 27 attempts** for 1 logical operation; if each layer runs **3 retries after the first**, the upper bound reaches **4³ = 64 attempts**. That is a worst-case bound, not every request.
 
-### 11.3. Retry policy của Java async SDK khác đồng bộ
+### 11.3. Java Async SDK Retry Policies Differ from Sync
 
-Tài liệu **Java asynchronous SDK retry policy (04/06/2026)** cho phép `RetryPolicy.builder()` trong `ClientOverrideConfiguration`:
+**Java asynchronous SDK retry policy (04/06/2026)** docs support `RetryPolicy.builder()` inside `ClientOverrideConfiguration`:
 
 ~~~java
-// ASYNC SDK POLICY SAMPLE; phải có AsyncClient/credential provider.
+// ASYNC SDK POLICY SAMPLE; requires AsyncClient/credential provider.
 darabonba.core.policy.retry.RetryPolicy policy =
     darabonba.core.policy.retry.RetryPolicy.builder()
       .backoffStrategy(
@@ -739,11 +739,11 @@ darabonba.core.client.ClientOverrideConfiguration config =
       .setRetryPolicy(policy);
 ~~~
 
-Async SDK documentation mô tả retry statuses **408, 429, 500, 502, 503, 504**, một số exceptions và exponential backoff **full jitter** (base **100ms**, cap **20.000ms**), mặc định policy tối đa **3 retries** theo trang async. **Đừng áp các mặc định async này vào synchronous V2**. Nếu API endpoint nêu `Retry-After` hoặc throttling guidance, cần xác nhận SDK policy có honor hint và cách kết hợp backoff thực tế — không giả định tất cả clients đều đọc header.
+Async SDK docs describe retrying HTTP **408, 429, 500, 502, 503, 504**, specific exceptions, and **full-jitter** exponential backoff (base **100ms**, cap **20,000ms**), with a default policy of up to **3 retries** per the async page. **Never assume these async defaults apply to synchronous V2.** When endpoints send `Retry-After` or throttling hints, verify whether the SDK policy honors the header rather than assuming all clients read it.
 
-### 11.4. Tính toán deadline nhiều attempts
+### 11.4. Computing Multi-Attempt Deadlines
 
-Một cách lập kế hoạch trần thời gian:
+A rough upper-bound planning formula:
 
 \[
 T_{\text{upper}} \gtrsim
@@ -753,34 +753,34 @@ N_{\text{attempts}}
 +T_{\text{other}},
 \]
 
-với giới hạn **đây chỉ là ước lượng bảo thủ**, không phải chứng minh chính xác cho mọi transport: các giai đoạn có thể chồng lên nhau, reused connections bỏ qua connect, read timeout có thể reset khi nhận từng chunk, DNS/TLS không nhất thiết bị cùng đồng hồ ràng buộc.
+noting **this is only a conservative estimate**, not an exact guarantee across transports: stages overlap, reused connections skip connect, read timeouts may reset per chunk, and DNS/TLS are not always governed by the same clock.
 
-Ví dụ một call có **3 attempts tổng**, mỗi attempt chờ pool 0.5s, connect 1.5s, response 4s, hai lần backoff 0.2s và 0.4s:
+For example, **3 total attempts**, each waiting 0.5s in pool, 1.5s connect, 4s response, plus backoffs 0.2s and 0.4s:
 
 \[
 T_{\text{budget approx}}=3(0.5+1.5+4)+0.2+0.4
 =18.6\ \mathrm{s}.
 \]
 
-Nếu API user-facing có SLO 3 giây, cấu hình đó rõ ràng không phù hợp. Cần deadline tổng, fewer attempts, faster failure và async job khi operation vốn dài.
+If the user-facing API has a 3-second SLO, this configuration clearly violates it. Enforce an overall deadline, fewer attempts, faster failure, and async jobs for inherently slow operations.
 
-### 11.5. Cách phân biệt lỗi retryable/permanent
+### 11.5. Distinguishing Retryable vs. Permanent Errors
 
-| Lỗi/response | Thường retry? | Điều kiện |
+| Error/Response | Usually Retry? | Condition |
 | --- | --- | --- |
-| DNS temporary failure, network reset | Có, bounded | Nếu operation idempotent hoặc có key/state-check |
-| TCP connect timeout | Có thể | Kiểm security group/route; không retry vô hạn nếu config sai |
-| Read timeout | **Unknown outcome** | Read-only có thể retry; mutating query trạng thái trước |
-| HTTP 429 `Throttling` | Có nhưng **backoff** | Đọc quota/hints, giảm rate và concurrency |
-| HTTP 503/504 | Có điều kiện | Operation/key/deadline phù hợp |
-| InvalidParameter/InvalidRegionId | Không | Sửa code/config |
-| HTTP 401/403, `Forbidden` | Không | Sửa IAM/RAM/auth/STS expiration |
-| ResourceNotFound | Không retry mù | Kiểm consistency/window của API cụ thể |
-| SSL certificate mismatch | Không | Sửa endpoint/truststore/proxy; **không tắt TLS** |
-| Pool acquisition timeout | Không giải bằng network retry ngay | Giảm concurrency hoặc tăng pool sau khi đo |
-| Client cancelled/deadline exceeded | Không nếu deadline đã hết | Trả kết quả chưa xác định và bảo đảm reconciliation |
+| Temporary DNS failure, network reset | Yes, bounded | If operation is idempotent or has key/state-check |
+| TCP connect timeout | Possibly | Check security group/route; never retry endlessly if misconfigured |
+| Read timeout | **Unknown outcome** | Read-only can retry; mutating must query state first |
+| HTTP 429 `Throttling` | Yes, with **backoff** | Read quotas/hints; cut rate and concurrency |
+| HTTP 503/504 | Conditionally | Matching operation/key/deadline |
+| `InvalidParameter`/`InvalidRegionId` | No | Fix code/config |
+| HTTP 401/403, `Forbidden` | No | Fix IAM/RAM/auth/STS expiration |
+| `ResourceNotFound` | Do not retry blindly | Check consistency/window of the specific API |
+| SSL certificate mismatch | No | Fix endpoint/truststore/proxy; **never disable TLS** |
+| Pool acquisition timeout | Do not fix via network retries | Cut concurrency or resize pool after measuring |
+| Client cancelled/deadline exceeded | No if deadline passed | Return unknown state and ensure reconciliation |
 
-### 11.6. State machine cho request retry
+### 11.6. State Machine for Request Retries
 
 ~~~mermaid
 flowchart TD
@@ -796,19 +796,19 @@ flowchart TD
   BUDGET -->|"No"| PENDING["Return retry-later / escalate; preserve operation key"]
 ~~~
 
-**SDK retries là transport behavior, không phải compensation protocol.** Tài khoản Alibaba Cloud là nguồn quản trị tài nguyên; một API đã tạo instance, snapshot hay task không được “undo” bằng cách chỉ hủy `CompletableFuture` phía client.
+**SDK retries are transport behavior, not a compensation protocol.** Your Alibaba Cloud account is the source of truth for resources; an API that already created an instance, snapshot, or task is never "undone" merely by cancelling a client-side `CompletableFuture`.
 
-## 12. Ứng dụng Spring Boot trên ACK/ECS: client reuse và resilience
+## 12. Spring Boot Apps on ACK/ECS: Client Reuse and Resilience
 
-### 12.1. Singleton SDK client cho một nhóm operation
+### 12.1. Singleton SDK Client per Operation Group
 
 ~~~java
-// Spring Boot 3 skeleton - cần cấu hình credential chain trong environment.
+// Spring Boot 3 skeleton - configure credential chain in environment.
 @Configuration
 public class AliyunSdkBeans {
     @Bean
     public com.aliyun.credentials.Client aliyunCredentials() throws Exception {
-        // Có cache + refresh token theo Credentials SDK.
+        // Handles token caching + refresh per Credentials SDK.
         return new com.aliyun.credentials.Client();
     }
 
@@ -828,13 +828,13 @@ public class AliyunSdkBeans {
 }
 ~~~
 
-**Bean singleton** không giải quyết mọi lỗi: khi 200 servlet threads đồng thời gọi client, SDK vẫn phát nhiều HTTP requests. Cần **Spring-side concurrency/bulkhead** phù hợp cloud API quota và thói quen polling. Cấu hình region/endpoint/limits lấy từ externalized config đúng môi trường, không hardcode Region thật trong production source.
+A **singleton bean** does not solve everything: when 200 servlet threads call the client concurrently, the SDK still dispatches 200 HTTP requests. Add **Spring-side concurrency/bulkhead limits** aligned with cloud API quotas and polling patterns. Load regions/endpoints/limits from externalized environment config rather than hardcoding real Regions in production source.
 
-### 12.2. Bounded executor thay unbounded futures
+### 12.2. Bounded Executors Instead of Unbounded Futures
 
-**Synchronous SDK** nên chạy trong bounded thread pool khi được gọi từ asynchronous/reactive APIs. Nếu dùng WebFlux, không block Reactor event loop. Với **async SDK**, tránh `future.join()` trên event loop, ưu tiên callback/completion chaining và bounded CPU executor cho parse/business logic.
+Run the **synchronous SDK** inside a bounded thread pool when invoked from async/reactive APIs. In WebFlux, never block Reactor event loops. With the **async SDK**, avoid `future.join()` on event loops; prefer callback/completion chaining and bounded CPU executors for parsing/business logic.
 
-Mẫu giả lập trạng thái:
+Flow model:
 
 ~~~text
 Inbound GET /admin/inventory
@@ -851,61 +851,61 @@ If app bulkhead full:
   DO NOT spawn unlimited tasks waiting for SDK connection pool
 ~~~
 
-### 12.3. Kết hợp HPA và outbound connections
+### 12.3. Coordinating HPA and Outbound Connections
 
-Trong ACK, nếu HPA tăng từ 3 pods lên 12, **mỗi pod có HTTP pool riêng**. Tổng connections, refresh calls, telemetry queries có thể tăng gần tỷ lệ số pods nếu workload phân bố, trong khi **Alibaba Cloud API quota theo account/Region không nhất thiết tăng**.
+On ACK, if HPA scales from 3 pods to 12, **each pod keeps its own HTTP pool**. Total connections, token refreshes, and telemetry calls scale nearly linearly with pod count, while **Alibaba Cloud API quotas per account/Region do not automatically grow**.
 
-Cần:
+Do:
 
-- Giới hạn per-pod concurrency và **aggregate polling rate**.
-- Distributed rate limit hoặc leader election cho hoạt động inventory refresh định kỳ.
-- Stagger cron/schedules với jitter; tránh đồng loạt 00:00 gọi `DescribeInstances`.
-- Kiểm CloudMonitor dashboards và API `Throttling` errors.
-- Dùng cache/TTL/event signals thay vì 12 pods cùng query mỗi giây.
-- Giới hạn outbound network/NAT SNAT/FD, đặc biệt khi dùng nhiều endpoints và short-lived connections.
+- Cap per-pod concurrency and **aggregate polling rates**.
+- Use distributed rate limiting or leader election for periodic inventory refreshes.
+- Stagger crons/schedules with jitter; avoid every pod calling `DescribeInstances` at `:00`.
+- Monitor CloudMonitor dashboards and API `Throttling` errors.
+- Use caches/TTLs/event signals instead of 12 pods polling every second.
+- Watch outbound network/NAT SNAT/FDs, especially with many endpoints and short-lived connections.
 
-### 12.4. Health checks không nên gọi OpenAPI liên tục
+### 12.4. Health Checks Must Not Continuously Call OpenAPI
 
-Một liveness probe gọi ECS DescribeInstances ở mỗi pod mỗi 5 giây có thể tạo **control-plane flood**, phụ thuộc network bên ngoài và khiến Kubernetes restart pods khi cloud API chậm. Liveness nên xác nhận process nội bộ còn hoạt động; readiness có thể phản ánh critical local dependencies, nhưng không nên mặc định khiến mọi pods unready chỉ vì cloud inventory API bị 429 trong vài giây.
+A liveness probe calling ECS `DescribeInstances` on every pod every 5 seconds creates a **control-plane flood**, introduces external network coupling, and triggers Kubernetes pod restarts whenever the cloud API slows down. Liveness should verify internal process health; readiness may reflect critical local dependencies without marking every pod unready over a brief 429 on an inventory API.
 
-### 12.5. Deadline propagation qua inbound gateway
+### 12.5. Deadline Propagation from Inbound Gateways
 
-Nếu caller gửi HTTP deadline 2 giây nhưng SDK read timeout 10 giây, after caller leaves, server thread có thể vẫn chờ. Cần truyền context deadline hợp lệ và đặt **per-call budgets ngắn hơn deadline còn lại**. Với mutating control API, timeout cần ghi **operation key/status-check mechanism**, không chỉ cắt connection và mong backend rollback.
+If the caller sends a 2-second HTTP deadline while the SDK read timeout is 10 seconds, server threads keep waiting after the caller gives up. Propagate request deadlines and set **per-call budgets shorter than remaining time**. For mutating control APIs, timeouts require an **operation key/status-check mechanism**, not just closing sockets hoping the backend rolls back.
 
-### 12.6. Một API client không phải queue
+### 12.6. An API Client Is Not a Queue
 
-Nếu khách hàng yêu cầu list 10.000 ECS resources mỗi phút, không nên mở 10.000 futures và hy vọng pool=128 tự xử lý tốt. Pool sẽ tạo pending queue, retry, GC và khó bảo đảm deadline. Tối ưu bằng:
+If users request 10,000 ECS resources per minute, do not fire 10,000 futures hoping `pool=128` handles it. The pool builds pending queues, triggers retries, spikes GC, and misses deadlines. Optimize with:
 
-- Pagination/batch operations theo official API.
-- Cache inventory snapshots ở OSS/RDS khi có retention đúng.
-- Periodic sync jobs với concurrency/budget.
-- Work queue cho tasks chậm, 202 Accepted nếu business cho phép.
-- Rate limiter trước OpenAPI và circuit breaker khi control-plane lỗi.
+- Official API pagination/batching.
+- Cached inventory snapshots in OSS/RDS with proper retention.
+- Periodic sync jobs with concurrency/rate budgets.
+- Work queues for slow tasks, returning `202 Accepted` if business workflows allow.
+- Rate limiters before OpenAPI and circuit breakers when the control plane degrades.
 
-## 13. Observability: đo pool, kết nối, timeout, retry ở đúng lớp
+## 13. Observability: Measuring Pools, Connections, Timeouts, and Retries at the Right Layer
 
-### 13.1. Metrics phải chia thành các giai đoạn
+### 13.1. Stage-by-Stage Metrics
 
-| Nhóm | Metric nên có | Ý nghĩa |
+| Group | Recommended Metrics | Meaning |
 | --- | --- | --- |
-| **Application inbound** | RPS, concurrent requests, p50/p95/p99, cancellation rate | Client có thực sự cần OpenAPI ngay không |
-| **Outbound calls** | Calls/s theo action/product/Region, success/4xx/5xx, SDK retry attempts | Có gọi nhiều hơn business requests? |
-| **Pool total** | Leased/active, available/idle, pending acquires, cap | Pool nghẽn hay lãng phí sockets |
-| **Pool latency** | Acquire wait p50/p95/p99, acquire timeouts | Requests bị kẹt trước TCP connect |
-| **DNS** | Lookup latency/error, stale address symptoms | VPC resolver/DNS/cache |
-| **TCP/TLS** | Connect latency/failure, TLS handshake/error | Network/SG/cert/proxy |
-| **Response** | Time-to-first-byte, read/response latency, bytes, parsing time | Slow cloud API vs slow client |
+| **Application inbound** | RPS, concurrent requests, p50/p95/p99, cancellation rate | Does the client even need a live OpenAPI call? |
+| **Outbound calls** | Calls/s by action/product/Region, success/4xx/5xx, SDK retry attempts | Are outbound calls exceeding business requests? |
+| **Pool total** | Leased/active, available/idle, pending acquires, cap | Is the pool starving or wasting sockets? |
+| **Pool latency** | Acquire wait p50/p95/p99, acquire timeouts | Requests stalled before TCP connect |
+| **DNS** | Lookup latency/errors, stale address symptoms | VPC resolver/DNS/cache |
+| **TCP/TLS** | Connect latency/failures, TLS handshake/errors | Network/SG/cert/proxy |
+| **Response** | Time-to-first-byte, read/response latency, bytes, parsing time | Slow cloud API vs. slow client |
 | **Retry** | Retry rate, backoff duration, exhausted retries, 429 rate | Amplification/quota pressure |
-| **JVM** | Threads blocked, executor queue, heap/GC, FD, socket states | Resource exhaustion |
-| **Infrastructure** | NAT/SNAT exhaustion, egress drops, VPC/security groups, ECS/ACK CPU | Network path saturation |
-| **Business** | Inventory freshness, provisioning operation completion, duplicate creates | User outcome beyond HTTP |
-| **Cost** | ECS/ACK size, NAT data processing/egress, logs, CloudMonitor/SLS | Performance tuning có đáng chi phí |
+| **JVM** | Blocked threads, executor queues, heap/GC, FDs, socket states | Resource exhaustion |
+| **Infrastructure** | NAT/SNAT exhaustion, egress drops, VPC/SGs, ECS/ACK CPU | Network path saturation |
+| **Business** | Inventory freshness, provisioning completion, duplicate creates | User outcome beyond HTTP |
+| **Cost** | ECS/ACK sizing, NAT processing/egress, logs, CloudMonitor/SLS | Is performance tuning cost-effective? |
 
-**Lưu ý:** SDK/transport có thể **không xuất sẵn** tất cả metrics leased/available/pending. Hãy dùng metrics của HTTP client nếu có, ứng dụng instrumentation/OpenTelemetry/Micrometer và system socket metrics; đừng giả vờ `Config.maxIdleConns` đã tự publish một metric `activeConnections`.
+**Note:** SDKs/transports may **not export** every leased/available/pending metric out of the box. Combine HTTP client metrics where available, OpenTelemetry/Micrometer instrumentation, and OS socket stats—never pretend `Config.maxIdleConns` automatically publishes an `activeConnections` metric.
 
-### 13.2. Tracing một OpenAPI call
+### 13.2. Tracing an OpenAPI Call
 
-Mỗi outbound call nên có metadata:
+Each outbound call should record metadata:
 
 ~~~json
 {
@@ -923,53 +923,53 @@ Mỗi outbound call nên có metadata:
 }
 ~~~
 
-Đây là **schema log tham khảo**, không phải output tự sinh của SDK. **Không log AccessKey, STS token, raw Authorization headers, full ECS inventory, request bodies chứa PII hoặc signed URLs**. Nếu một lỗi không nhận HTTP response, **có thể không có cloud RequestId**: ghi local trace/correlation ID và thời điểm thay vì invent RequestId.
+This is a **reference log schema**, not auto-generated SDK output. **Never log AccessKeys, STS tokens, raw `Authorization` headers, full ECS inventory, PII-bearing request bodies, or signed URLs.** When a failure receives no HTTP response, **no cloud `RequestId` may exist**: record your local trace/correlation ID and timestamp instead of fabricating a `RequestId`.
 
-### 13.3. Tách “timeout” thành đúng loại
+### 13.3. Splitting "Timeout" into Specific Categories
 
-Tránh metric tổng `sdk_timeout_total` thiếu nguyên nhân. Tách ít nhất:
+Avoid one opaque `sdk_timeout_total` metric hiding root causes. Split into at least:
 
-- `pool_acquire_timeout`: chưa lấy connection từ pool.
-- `connect_timeout`: không mở được TCP connection theo budget.
-- `read_response_timeout`: không nhận response/bytes như dự kiến.
-- `overall_deadline_exceeded`: business caller hết thời gian.
-- `retry_budget_exhausted`: vượt số attempts được phép.
-- `client_cancelled`: caller chủ động dừng.
-- `cloud_throttling_429`: endpoint báo quota.
-- `authentication_authorization_error`: 401/403/invalid token, không tự gọi là network timeout.
-- `tls_cert_error`: trust/hostname/proxy sai.
+- `pool_acquire_timeout`: failed to lease a connection from the pool.
+- `connect_timeout`: failed to open a TCP connection within budget.
+- `read_response_timeout`: response/bytes did not arrive as expected.
+- `overall_deadline_exceeded`: business caller ran out of time.
+- `retry_budget_exhausted`: exceeded allowed attempts.
+- `client_cancelled`: caller aborted.
+- `cloud_throttling_429`: endpoint reported quota exhaustion.
+- `authentication_authorization_error`: 401/403/invalid token, never label as network timeout.
+- `tls_cert_error`: trust/hostname/proxy error.
 
-Có khi exception được SDK gói thành `TeaUnretryableException`/`CompletionException`; cần **inspect cause chain** và response codes thay vì string-match mỗi `e.getMessage()`.
+Exceptions are often wrapped in `TeaUnretryableException`/`CompletionException`; **inspect the cause chain** and response codes instead of string-matching only `e.getMessage()`.
 
-### 13.4. CloudMonitor/SLS và tracing trên ACK
+### 13.4. CloudMonitor/SLS and Tracing on ACK
 
-Với ECS/ACK deployment:
+For ECS/ACK deployments:
 
-1. Application metrics qua Micrometer/OpenTelemetry nếu đã được đội ngũ cho phép.
-2. Alibaba Cloud **CloudMonitor** cho CPU, memory, network/NAT/instance metrics.
-3. **Simple Log Service (SLS)** nhận structured logs với retention/PII masking.
-4. APM traces nối user request → Spring service → OpenAPI action, có **endpoint/product label** an toàn.
-5. Dashboard theo **client SDK family**, tránh trộn synchronous pool idle stats với async total pool stats.
-6. SLO đo **accepted useful responses** và latency, không chỉ số connections mở.
-7. Alert gồm **error budget** và traffic window, tránh báo động vì một timeout đơn lẻ lúc hệ thống idle.
-8. Billing/Cost Center dùng để xác minh việc tăng pods/NAT/logging có tạo chi phí cao.
+1. Emit application metrics via Micrometer/OpenTelemetry where approved.
+2. Monitor CPU, memory, and network/NAT/instance metrics in **Alibaba Cloud CloudMonitor**.
+3. Ship structured logs with retention and PII masking to **Simple Log Service (SLS)**.
+4. Link APM traces across user request → Spring service → OpenAPI action with safe **endpoint/product labels**.
+5. Build dashboards per **client SDK family**, avoiding mixing synchronous idle-pool stats with async total-pool stats.
+6. Define SLOs around **accepted useful responses** and latency, not just open connection counts.
+7. Base alerts on **error budgets** and traffic windows to avoid paging on a single idle-hour timeout.
+8. Check Billing/Cost Center to ensure extra pods/NAT/logging remain within budget.
 
-## 14. Network, TLS và endpoint trên Alibaba Cloud
+## 14. Networking, TLS, and Endpoints on Alibaba Cloud
 
-### 14.1. Public vs VPC endpoint
+### 14.1. Public vs. VPC Endpoints
 
-Một Spring Boot app trên ECS/ACK có thể gọi API qua **Internet endpoint** hoặc **VPC endpoint** nếu product/Region hỗ trợ:
+A Spring Boot app on ECS/ACK can call APIs via an **Internet endpoint** or a **VPC endpoint** where supported by product/Region:
 
-| Tuyến | Lợi ích | Rủi ro/chú ý |
+| Route | Benefits | Risks / Notes |
 | --- | --- | --- |
-| **Public Internet endpoint** | Có thể gọi từ laptop/các môi trường được cho phép | Internet/NAT/proxy/firewall, egress billing/latency |
-| **VPC endpoint** | Traffic nội mạng Alibaba Cloud, hạn chế phụ thuộc public path | Phải **product/Region thực sự hỗ trợ**, DNS/VPC routing và access policy |
-| **Corporate HTTPS proxy** | Tập trung kiểm soát outbound | TLS inspection, proxy auth, thêm queue/connect/handshake |
-| **PrivateLink/VPC endpoint service** | Private network khi product cung cấp | Không phải service nào cũng có; policy/quota riêng |
+| **Public Internet endpoint** | Reachable from laptops/approved environments | Internet/NAT/proxy/firewall, egress billing/latency |
+| **VPC endpoint** | Traffic stays on Alibaba Cloud's internal network, avoiding public paths | Must be **supported by product/Region**, with valid DNS/VPC routing and access policies |
+| **Corporate HTTPS proxy** | Centralized outbound control | TLS inspection, proxy auth, added queue/connect/handshake time |
+| **PrivateLink/VPC endpoint service** | Private network when provided by product | Not offered by all services; separate policies/quotas |
 
-Theo common Config docs, `Config.network="vpc"` dùng để resolve VPC endpoint cho product hỗ trợ; riêng SLS có các giá trị `intranet/accelerate` theo product. **Không tự đổi `ecs.*.aliyuncs.com` sang một host tự đoán**, cũng không dùng HTTP không mã hóa để “tránh lỗi connect timeout”. Xác minh endpoint tại **API Explorer/Product endpoint reference**.
+Per common `Config` docs, `Config.network="vpc"` resolves VPC endpoints for supported products; SLS specifically uses `intranet`/`accelerate`. **Never change `ecs.*.aliyuncs.com` to a guessed host**, and never switch to unencrypted HTTP to "avoid connect timeouts." Verify endpoints in **API Explorer/Product endpoint references**.
 
-### 14.2. DNS/TCP/TLS có thể gây lỗi giống nhau ở application
+### 14.2. DNS/TCP/TLS Failures Can Look Alike in the Application
 
 ~~~text
 Request -> DNS resolution -> connect to resolved IP:443
@@ -978,111 +978,111 @@ Request -> DNS resolution -> connect to resolved IP:443
         -> service response
 ~~~
 
-- **DNS lỗi:** kiểm resolver, VPC DNS, network policy, DNS cache trong JVM.
-- **TCP connect timeout:** kiểm Security Groups, VPC route/NAT, outbound firewall, endpoint host/port, proxy.
-- **TLS error:** certificate expired/untrusted/hostname mismatch; **không đặt ignoreSSL=true**.
-- **Read timeout:** transport kết nối được nhưng response chậm; có thể do product quota/server processing/network.
-- **Connection reset:** server/LB/proxy đóng idle socket; client reuse stale socket, nên kiểm keep-alive/idle eviction.
-- **Proxy path:** cần kiểm NO_PROXY/noProxy đúng với private endpoints; sai config có thể đưa private API traffic qua corporate proxy hoặc public route.
-- **IPv4/IPv6:** kiểm endpoint DNS family, egress supports, Happy Eyeballs behavior của transport; không coi mọi Region hỗ trợ IPv6 như nhau.
+- **DNS error:** check resolvers, VPC DNS, network policies, and JVM DNS caching.
+- **TCP connect timeout:** check Security Groups, VPC routes/NAT, outbound firewalls, endpoint host/port, and proxies.
+- **TLS error:** expired/untrusted cert or hostname mismatch; **never set `ignoreSSL=true`**.
+- **Read timeout:** transport connected, yet response is slow; check product quotas, server processing, or network jitter.
+- **Connection reset:** server/LB/proxy closed an idle socket while client reused a stale one; tune idle eviction/keep-alive per transport.
+- **Proxy path:** ensure `NO_PROXY`/`noProxy` covers private endpoints; misconfiguration routes private API traffic through corporate public proxies unintentionally.
+- **IPv4/IPv6:** verify endpoint DNS family, egress support, and transport Happy Eyeballs behavior; never assume every Region supports IPv6 identically.
 
-### 14.3. Không dùng `ignoreSSL=true` để sửa timeout
+### 14.3. Never Use `ignoreSSL=true` to Fix Timeouts
 
 ~~~java
-// Dangerous anti-pattern — KHÔNG triển khai production:
+// Dangerous anti-pattern — NEVER deploy to production:
 // config.setIgnoreSSL(true);
 // runtime.ignoreSSL = true;
 // asyncHttpClientBuilder.ignoreSSL(true);
 ~~~
 
-Bỏ TLS verification có thể khiến request ký bằng AccessKey/STS/token bị gửi qua proxy/server giả mạo, làm lộ dữ liệu và phá integrity. Nếu chứng chỉ bị từ chối:
+Disabling TLS verification lets requests signed with AccessKeys/STS tokens traverse spoofed proxies/servers, leaking credentials and breaking integrity. If certificates fail:
 
-1. Kiểm đang gọi **đúng endpoint của Alibaba Cloud product/Region**.
-2. Kiểm truststore/JDK CA certificates và proxy TLS inspection.
-3. Kiểm đồng hồ máy, issuer, hostname/SNI và HTTP vs HTTPS.
-4. Cập nhật truststore/cert policy đúng được phê duyệt.
-5. Duy trì `ignoreSSL=false`/verification enabled.
-6. Không log thông tin nhạy cảm khi chẩn đoán TLS.
+1. Confirm you are calling the **right Alibaba Cloud product/Region endpoint**.
+2. Check the truststore/JDK CA certs and corporate TLS inspection proxies.
+3. Check machine clock, issuer, hostname/SNI, and HTTP vs. HTTPS.
+4. Update truststore/cert policies through approved security channels.
+5. Keep `ignoreSSL=false`/verification active.
+6. Never log sensitive values during TLS debugging.
 
-### 14.4. Credentials provider còn có timeout riêng
+### 14.4. Credential Providers Have Their Own Timeouts
 
-**Lấy STS token qua ECS metadata/RAM role/OIDC hoặc AssumeRole** có thể phát sinh network calls khác với API ECS chính. Credentials SDK có cache/refresh, nhưng nếu refresh bị chậm, business OpenAPI call có thể chậm **trước khi vào HTTP transport**. Vì thế:
+**Fetching STS tokens via ECS metadata/RAM roles/OIDC or `AssumeRole`** performs network calls separate from the main ECS API. Credentials SDKs cache/refresh, yet slow refreshes delay business OpenAPI calls **before HTTP transport even runs**. Therefore:
 
-- Ưu tiên **một credentials provider sống lâu** và tự refresh.
-- Không tạo new provider cho mỗi request làm metadata/STS bị gọi lặp.
-- Phân biệt **credential refresh latency** với ECS DescribeInstances latency.
-- Có thể kiểm cấu hình timeout của **Credentials SDK** riêng, không mặc định `Config.readTimeout` cũng kiểm metadata/STS client.
-- Trên ACK/ECS, dùng IAM/RAM least privilege, namespace/network isolation để không cho pod khác chiếm credentials.
-- Tránh đặt static root AccessKey ở pod env; chọn role/OIDC khi được hỗ trợ.
+- Prefer **one long-lived, auto-refreshing credentials provider**.
+- Never instantiate new providers per request, hammering metadata/STS.
+- Separate **credential refresh latency** from ECS `DescribeInstances` latency.
+- Check timeout settings on the **Credentials SDK** independently rather than assuming `Config.readTimeout` governs metadata/STS clients.
+- On ACK/ECS, use IAM/RAM least privilege plus namespace/network isolation so unrelated pods cannot grab credentials.
+- Avoid static root AccessKeys in pod env; use roles/OIDC where supported.
 
-## 15. Troubleshooting: triệu chứng, nguyên nhân và điều chỉnh
+## 15. Troubleshooting: Symptoms, Causes, and Adjustments
 
-### 15.1. Bảng kiểm lỗi phổ biến
+### 15.1. Common Fault Lookup Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Likely Cause | Remediation |
 | --- | --- | --- |
-| `connect timed out` ngay request đầu | SG/firewall/NAT/endpoint sai, proxy | Kiểm DNS/TCP reachability, endpoint và network path |
-| `Read timed out` sau khi connect | Service xử lý chậm, payload lớn, mạng trễ | Đo response latency, quotas, p95/p99, tune read budget |
-| Async pool acquire timeout | `maxConnections/PerRoute` thấp, clients giữ socket lâu | Đo leased/pending, bounded concurrency, tune pool sau load test |
-| Sync V2 `maxIdleConns=10` nhưng active vẫn >10 | `maxIdleConns` chỉ giới hạn **idle** | Không coi đây là active cap, thêm semaphore/bulkhead |
-| Timeout sau scale-out ACK | Aggregate clients/connections/requests tăng | HPA/cron jitter, global rate limiter, quotas |
-| p99 tăng, pool pending >0 | Pool đủ RPS bình thường nhưng burst/hot endpoint | Per-route cap, batch, app admission, limited retries |
-| CPU/GC tăng khi tạo SDK client mỗi request | HTTP pools/providers bị dựng lại, không reuse | Singleton clients and cached credentials |
-| Socket count/FD quá lớn | Too many clients, idle cap/lifetime, unbounded concurrency | Limit clients, close async, inspect sockets |
-| Rất nhiều TIME_WAIT | TCP/TLS connection churn do không reuse | Pool/keep-alive đúng, không per-request construction |
-| Connection reset trên idle reuse | Server/proxy đóng socket rỗi, stale reuse | Tune idle eviction/keep-alive theo transport |
-| `UnknownHostException` | DNS/VPC resolver/config | DNS, VPC, endpoint metadata; không retry mù |
-| `SSLHandshakeException` | CA/SNI/hostname/proxy mismatch | Sửa cert/truststore, giữ TLS verification |
-| 401/403/`Forbidden` | RAM/ST token hết hạn hoặc policy thiếu | Credentials provider/role/quyền, không tăng timeout |
-| 429 `Throttling` | Quota API action/account/Region | Backoff/jitter, reduce rate, cache, request quota |
-| 503/504 khi OpenAPI gọi chậm | Control plane/load balancer/timeout path | Retry có budget + classify unknown mutating |
-| Client fail vì `SocketTimeoutException` trong SDK wrapper | Cause chain/Tea error mapping | Inspect causes và request ID nếu có |
-| Config read=10s, per-call read=1s | `RuntimeOptions` có precedence cao hơn | Kiểm overrides, không mutate runtime shared |
-| Async HttpClient response=20s nhưng call timeout=5s | RequestConfiguration override | Kiểm request/client/transport precedence |
-| Synchronous V2 Config không có `setMaxConnections` | API chỉ expose `maxIdleConns` | Dùng async SDK hoặc app bulkhead |
-| Duplicate ECS Create sau timeout | API đã xử lý nhưng client retry | Query resource state, ClientToken nếu operation hỗ trợ |
-| Kết quả load test trái kỳ vọng | Retries/batching/GC/network noise | Tắt retries cho baseline, đo attempts, warm-up |
-| Thêm pool làm throughput không tăng | Cloud API quota/throttling | Reduce concurrency, cache/batch, quota planning |
-| Read timeout chỉ khi có proxy | Proxy queue/TLS inspect/idle timeout | So direct vs proxy theo policy, proxy metrics |
-| OIDC/STS refresh chậm nhưng HTTP connect ổn | Credential provider network/refresh | Metrics riêng cho credential retrieval |
-| JDK TLS fix bằng disable verification | Bypass bảo mật nghiêm trọng | Restore trust chain, không bỏ kiểm chứng |
-| Cloud SDK Classic code chạy sai với V2 | Classes/packages khác, dependencies conflict | Xác minh SDK family, version và docs |
+| `connect timed out` on first request | Bad SG/firewall/NAT/endpoint, proxy | Verify DNS/TCP reachability, endpoint, and network path |
+| `Read timed out` after connect | Slow service, large payload, network lag | Measure response latency, quotas, p95/p99; tune read budget |
+| Async pool acquire timeout | Low `maxConnections`/`PerRoute`, sockets held long | Measure leased/pending, bound concurrency, tune pool via load test |
+| Sync V2 `maxIdleConns=10` yet active >10 | `maxIdleConns` caps **idle** only | Do not treat as active cap; add semaphore/bulkhead |
+| Timeouts after ACK scale-out | Aggregate clients/connections/requests rose | HPA/cron jitter, global rate limiter, quotas |
+| p99 spikes, pool pending >0 | Pool handles normal RPS, struggles on bursts/hotspots | Per-route caps, batching, app admission, limited retries |
+| CPU/GC spikes from per-request client creation | Pools/providers rebuilt continuously | Singleton clients and cached credentials |
+| Too many sockets/FDs | Too many clients, bad idle caps/lifetimes, unbounded concurrency | Limit clients, close async resources, inspect sockets |
+| Excessive `TIME_WAIT` | TCP/TLS churn from lack of reuse | Enable pool/keep-alive; stop per-request construction |
+| Connection reset on idle reuse | Server/proxy dropped idle socket; stale reuse | Tune idle eviction/keep-alive per transport |
+| `UnknownHostException` | Bad DNS/VPC resolver/config | Check DNS, VPC, endpoint metadata; never retry blindly |
+| `SSLHandshakeException` | CA/SNI/hostname/proxy mismatch | Fix certs/truststore; preserve TLS verification |
+| 401/403/`Forbidden` | Expired RAM/STS token or missing policy | Fix credentials provider/role/permissions, not timeouts |
+| 429 `Throttling` | Account/Region/action API quota | Backoff/jitter, reduce rate, cache, check quota |
+| 503/504 on slow OpenAPI | Control plane/LB/timeout path | Bounded retries + classify unknown mutating outcomes |
+| Client fails with `SocketTimeoutException` inside wrapper | Cause chain/Tea error mapping | Inspect causes and `RequestId` if present |
+| `Config` read=10s, per-call read=1s | `RuntimeOptions` takes higher precedence | Check overrides; never mutate shared `RuntimeOptions` |
+| Async `HttpClient` response=20s, call times out at 5s | `RequestConfiguration` override | Check request/client/transport precedence |
+| Synchronous V2 `Config` lacks `setMaxConnections` | API exposes `maxIdleConns` only | Use async SDK or app bulkhead |
+| Duplicate ECS Create after timeout | API succeeded before client retried | Query resource state, use `ClientToken` if supported |
+| Load test results defy expectations | Retries/batching/GC/network noise | Disable retries for baseline, count attempts, warm up |
+| Enlarging pool yields no throughput gain | Cloud API quota/throttling | Cut concurrency, cache/batch, plan quotas |
+| Read timeout only via proxy | Proxy queue/TLS inspect/idle timeout | Compare direct vs. proxy per policy; check proxy metrics |
+| Slow OIDC/STS refresh while HTTP connects fine | Credential provider network/refresh | Separate metrics for credential acquisition |
+| "Fixed" JDK TLS by disabling verification | Severe security bypass | Restore trust chain; never skip verification |
+| Classic SDK code misbehaves with V2 | Different classes/packages, dependency conflicts | Verify SDK family, version, and docs |
 
-### 15.2. Quy trình điều tra 12 bước
+### 15.2. 12-Step Investigation Procedure
 
-1. Ghi **Region, product, action, endpoint, SDK family/version và HTTP transport**.
-2. Lấy **trace ID/local correlation** và cloud **RequestId** nếu request có response.
-3. Phân loại **pool acquire**, **DNS**, **TCP connect**, **TLS**, **read/response**, **retry exhausted** hay **business error**.
-4. Kiểm hiện có **per-request overrides** không, đặc biệt `RuntimeOptions`/`RequestConfiguration`.
-5. Kiểm **pool state** phù hợp SDK: sync V2 max idle vs async total/per-route/leased/pending.
-6. So p50/p95/p99, leased connections, backlog và active Java threads/futures.
-7. Kiểm **OpenAPI quota/throttling 429**, account/Region/endpoint, tránh flood test.
-8. Kiểm VPC/SG/NAT/DNS/proxy/TLS, endpoint public/private và credential refresh path.
-9. Kiểm **SDK retry + app retry**, thời gian backoff và end-to-end deadline.
-10. Nếu call mutating timeout, **query resource/task state trước khi retry**; không tạo duplicate.
-11. Tune **một biến mỗi lần** trên lab: acquire, connect, read, pool size, concurrency, retry.
-12. Xác minh business correctness, rollback/recovery khi cần, ghi before/after metrics và runbook.
+1. Record **Region, product, action, endpoint, SDK family/version, and HTTP transport**.
+2. Capture **trace ID/local correlation** and cloud **`RequestId`** if a response arrived.
+3. Classify as **pool acquire**, **DNS**, **TCP connect**, **TLS**, **read/response**, **retries exhausted**, or **business error**.
+4. Check for **per-request overrides**, especially `RuntimeOptions`/`RequestConfiguration`.
+5. Check **pool state** matching the SDK: sync V2 max idle vs. async total/per-route/leased/pending.
+6. Compare p50/p95/p99, leased connections, backlogs, and active Java threads/futures.
+7. Check **OpenAPI quota/429 throttling** by account/Region/endpoint without flood testing.
+8. Inspect VPC/SG/NAT/DNS/proxy/TLS, public/private endpoints, and credential refresh paths.
+9. Audit **SDK retries + app retries**, backoff durations, and end-to-end deadlines.
+10. If a mutating call timed out, **query resource/task state before retrying** to avoid duplicates.
+11. Tune **one variable at a time** in a lab: acquire, connect, read, pool size, concurrency, retries.
+12. Verify business correctness, rollback/recovery readiness, and log before/after metrics and runbooks.
 
-### 15.3. Khi nào không nên tăng timeout?
+### 15.3. When NOT to Increase Timeouts
 
-- Request đang **pending pool acquisition** chứ chưa mở connection.
-- Cloud service đang trả **429**: deadline dài có thể chỉ giữ nhiều request trong hàng đợi hơn.
-- Credentials bị **403**: lỗi authorization, không phải network.
-- Endpoint/region sai: connect/read timeout dài chỉ trì hoãn phát hiện.
-- SSL trust/hostname mismatch: tăng timeout không làm chứng chỉ hợp lệ.
-- Business API cần phản hồi dưới 2 giây nhưng SDK retry có thể giữ 30 giây.
-- Operation tạo resource đã có unknown outcome: tăng timeout có thể giảm frequency nhưng **không thay idempotency/reconciliation**.
-- Load test cho thấy p99 tăng chủ yếu do GC/deserialize chứ không phải network.
+- Requests are **stuck in pool acquisition**, not waiting on open connections.
+- The cloud service returns **429**: longer deadlines just hold more requests in queues.
+- Credentials return **403**: authorization fault, not networking.
+- Endpoint/region is wrong: longer timeouts just delay failure detection.
+- SSL trust/hostname mismatch: longer timeouts never make invalid certs valid.
+- Business APIs need <2s responses while SDK retries can stall for 30s.
+- Resource creation hit an unknown outcome: higher timeouts lower frequency but **never replace idempotency/reconciliation**.
+- Load tests show p99 rises from GC/deserialization rather than networking.
 
-## 16. Lab A: HTTP timeout có kiểm soát trên máy local
+## 16. Lab A: Controlled Local HTTP Timeouts
 
-### 16.1. Mục tiêu và điều kiện
+### 16.1. Objective and Prerequisites
 
-Lab này **không gọi cloud API, không cần Alibaba credentials**. Nó dùng **JDK `HttpServer` và `java.net.http.HttpClient`** để quan sát request nhanh và server cố ý delay. **Đây là mô hình kiểm tra thời gian tổng của generic JDK client; nó không đo trực tiếp `RuntimeOptions.readTimeout` của Tea hay `connectRequestTimeout` của Alibaba async SDK**.
+This lab **makes no cloud API calls and requires no Alibaba credentials**. It uses **JDK `HttpServer` and `java.net.http.HttpClient`** to observe fast requests against an intentionally slow server. **This models generic JDK client total request timing; it does not directly measure Tea's `RuntimeOptions.readTimeout` or Alibaba async SDK's `connectRequestTimeout`.**
 
-Điều kiện: **JDK 17+** hoặc một JDK hiện đại có `jdk.httpserver` module; chạy trên máy lab/local được ủy quyền. Bind `127.0.0.1`, không public internet. Không tải công cụ/port proxy vào production.
+Prerequisites: **JDK 17+** or a modern JDK with `jdk.httpserver`; run on an authorized local/lab machine. Bind `127.0.0.1` only, never public Internet. Never deploy lab tools/ports to production.
 
-### 16.2. Java mini-server cố ý chậm
+### 16.2. Intentionally Slow Java Mini-Server
 
 ~~~java
 import com.sun.net.httpserver.HttpServer;
@@ -1131,9 +1131,9 @@ public final class SlowLocalApi implements AutoCloseable {
 }
 ~~~
 
-**Chỉ bind loopback**. Mẫu xử lý exception tối thiểu cho lab; trong production server nên có structured logs/observability và graceful lifecycle.
+**Bind loopback only.** Exception handling is minimal for lab clarity; production servers need structured observability and graceful lifecycles.
 
-### 16.3. Java HttpClient minh họa connect vs total request timeout
+### 16.3. Java `HttpClient` Demonstrating Connect vs. Total Request Timeout
 
 ~~~java
 import java.net.URI;
@@ -1168,56 +1168,56 @@ public final class TimeoutLocalDemo {
 }
 ~~~
 
-**Kỳ vọng:** vì server ngủ 1.5s còn JDK request timeout 0.5s, client báo `HttpTimeoutException` (giả sử scheduler có timing thông thường). **TCP connect tới loopback thường thành công nhanh**, vì thế cấu hình `connectTimeout=300ms` không phải nguyên nhân chính. Nếu dùng `HttpRequest.timeout(Duration.ofSeconds(3))` thì request thường thành công trong lab.
+**Expected:** because the server sleeps 1.5s while the JDK request timeout is 0.5s, the client throws `HttpTimeoutException` (assuming normal scheduler timing). **Loopback TCP connect succeeds rapidly**, so `connectTimeout=300ms` is not the limiting factor. Changing `HttpRequest.timeout(Duration.ofSeconds(3))` typically lets the lab request succeed.
 
-**Quan trọng:** `HttpRequest.timeout` của **JDK HttpClient** là timeout request ở client đó; không dùng nó làm bằng chứng `RuntimeOptions.readTimeout` của Alibaba Cloud SDK. Test thật mỗi SDK cần mock transport/approved staging adapter tương ứng.
+**Important:** **JDK `HttpClient`'s `HttpRequest.timeout`** governs that client's request timeout; do not treat it as proof of Alibaba Cloud SDK's `RuntimeOptions.readTimeout`. Real SDK tests require mock transports or approved staging adapters.
 
-### 16.4. Các phép thử bổ sung
+### 16.4. Additional Experiments
 
-| Test | Hành động | Kỳ vọng |
+| Test | Action | Expected |
 | --- | --- | --- |
-| Fast endpoint | Server không delay | Thành công nhanh |
-| Slow endpoint (1.5s), request timeout 0.5s | Như code | HttpTimeoutException |
-| Slow endpoint (1.5s), request timeout 3s | Sửa lab request builder | Thành công (nếu máy khỏe) |
-| Shutdown server before call | Server không listen | ConnectException/ConnectTimeout tùy OS |
-| N requests, 2 server worker threads | Gửi 5–10 requests đồng thời | Server backlog làm p95 tăng |
-| Request cancelled | Hủy future trong JDK async client | Local cancellation; không chứng minh server chưa xử lý |
+| Fast endpoint | Server adds zero delay | Succeeds quickly |
+| Slow endpoint (1.5s), request timeout 0.5s | As coded | `HttpTimeoutException` |
+| Slow endpoint (1.5s), request timeout 3s | Edit lab request builder | Succeeds (on healthy machine) |
+| Shut down server before call | Server not listening | `ConnectException`/`ConnectTimeout` depending on OS |
+| N requests, 2 server worker threads | Send 5–10 concurrent requests | Server backlog increases p95 |
+| Request cancelled | Cancel future in JDK async client | Local cancellation; never proves server stopped processing |
 
-**Không tạo tình huống timeout thật bằng cách gửi request tới địa chỉ Internet ngẫu nhiên**. Nếu test network failure, dùng endpoint giả được đội ngũ quản lý, fake transport hoặc network emulator được phê duyệt trên lab.
+**Never induce real timeouts by firing requests at random Internet addresses.** Use team-managed dummy endpoints, fake transports, or approved lab network emulators to test network faults.
 
-## 17. Lab B: cấu hình Alibaba Cloud SDK trong môi trường được ủy quyền
+## 17. Lab B: Configuring the Alibaba Cloud SDK in an Authorized Environment
 
-### 17.1. Chuẩn bị một lab read-only
+### 17.1. Preparing a Read-Only Lab
 
-**Không cần tạo, sửa hoặc xóa ECS resources** để học connection pool/timeout. Chỉ cần được phép gọi `Ecs:DescribeInstances` ở một Region; chính sách RAM có thể dùng **AliyunECSReadonlyAccess** trong sandbox hoặc custom policy tối thiểu giới hạn action/resource theo API support.
+**No ECS creation, modification, or deletion is required** to practice connection pools and timeouts. You only need permission to call `Ecs:DescribeInstances` in one Region; RAM policies may use **`AliyunECSReadonlyAccess`** in a sandbox or a minimal custom policy scoped by API support.
 
-| Thành phần | Yêu cầu |
+| Component | Requirement |
 | --- | --- |
-| Môi trường | ECS/ACK namespace/laptop được phê duyệt |
-| Region | Chọn Region hợp lệ của tài khoản, ví dụ `ap-southeast-1` |
-| Java | JDK tương thích version SDK đã chọn; lab gợi ý JDK 17 |
-| SDK V2 synchronous | Product ECS `ecs20140526` + Tea OpenAPI/Credentials dependencies |
-| Optional async | `aliyun-gateway-pop` + async HTTP transport theo docs |
-| Credentials | RAM role/OIDC/STS qua provider chain; lab local dùng key read-only ngắn hạn |
-| Network | Endpoint ECS hợp lệ, TLS certificate verification |
-| Quota/budget | Dưới quota ECS action; không tạo stress trên control plane |
-| Logging | Chỉ log latency/status/RequestId có mask, không in instance inventory |
-| Cleanup | Dừng test, tắt resources lab riêng, không xóa shared roles/VPC |
+| Environment | Approved ECS/ACK namespace/laptop |
+| Region | Valid account Region, e.g., `ap-southeast-1` |
+| Java | JDK compatible with chosen SDK version; lab recommends JDK 17 |
+| Synchronous V2 SDK | ECS `ecs20140526` + Tea OpenAPI/Credentials dependencies |
+| Optional async | `aliyun-gateway-pop` + async HTTP transport per docs |
+| Credentials | RAM role/OIDC/STS via provider chain; local labs use short-lived read-only keys |
+| Network | Valid ECS endpoint, TLS certificate verification |
+| Quota/budget | Within ECS action quotas; never stress-test the control plane |
+| Logging | Log only masked latency/status/`RequestId`; never print instance inventories |
+| Cleanup | Stop tests, shut down dedicated lab resources; never delete shared roles/VPCs |
 
-**Không chạy load test 500 RPS vào DescribeInstances**. Các cloud control-plane APIs có quota/giới hạn khác nhau và làm vậy có thể ảnh hưởng tài khoản; dùng workload **10–30 requests** có pacing, hoặc chuyển sang mock adapter.
+**Never load-test `DescribeInstances` at 500 RPS.** Cloud control-plane APIs enforce quotas that could disrupt the account; use **10–30 paced requests**, or switch to a mock adapter.
 
-### 17.2. Bước 1 — Kiểm phiên bản SDK trước
+### 17.2. Step 1 — Verify SDK Versions First
 
-- Trong project Java sandbox, xác nhận import `com.aliyun.ecs20140526.Client` và `com.aliyun.teaopenapi.models.Config`.
-- Chọn version `ecs20140526` có sẵn qua **OpenAPI Portal/Maven Central**, giữ transitive Tea dependencies tương thích.
-- Kiểm credentials provider hoạt động từ IAM/RAM role/STS, không in secret.
-- Xác nhận `RegionId` và endpoint bằng product reference; không tự đổi sang hostname không thuộc Alibaba.
-- Tạo client **một lần**, không dựng mới trong vòng lặp benchmark.
-- Tách hai phép thử sync V2 và async SDK để không trộn defaults.
+- In your sandbox Java project, confirm imports `com.aliyun.ecs20140526.Client` and `com.aliyun.teaopenapi.models.Config`.
+- Pick an `ecs20140526` release from **OpenAPI Portal/Maven Central**, keeping transitive Tea dependencies aligned.
+- Verify the credentials provider resolves from IAM/RAM role/STS without printing secrets.
+- Verify `RegionId` and endpoint against product docs; never invent non-Alibaba hostnames.
+- Create the client **once**, never inside a benchmark loop.
+- Run synchronous V2 and async SDK tests separately to avoid mixing defaults.
 
-### 17.3. Bước 2 — Gọi `DescribeInstances` với global Config
+### 17.3. Step 2 — Call `DescribeInstances` with Global `Config`
 
-Dùng code ở Mục 5.2:
+Using the code in Section 5.2:
 
 ~~~text
 Lab policy:
@@ -1232,11 +1232,11 @@ Expected:
   Response is NOT dumped to shared log.
 ~~~
 
-**Không đặt kỳ vọng latency cố định** như “luôn dưới 200ms”: network/Region/instances response size và cloud condition thay đổi. Nếu test fail bằng auth/permission error, ghi đó là **permission error**, không đổi timeout để báo PASS.
+**Never hardcode a fixed latency target** like "always <200ms": network, Region, instance count, and cloud conditions vary. If the test fails with auth/permission errors, log it as a **permission error** rather than tweaking timeouts to force a PASS.
 
-### 17.4. Bước 3 — Thử per-request override
+### 17.4. Step 3 — Test Per-Request Overrides
 
-Giữ cùng client, chạy các request **lần lượt**, không đồng loạt:
+Reusing the same client, issue requests **sequentially**, not concurrently:
 
 ~~~text
 Test A:  RuntimeOptions unset -> Config 2000/6000 ms.
@@ -1247,110 +1247,110 @@ Test C:  RuntimeOptions.connectTimeout = 100;
 Test D:  RuntimeOptions unset again -> client-level remains 2000/6000.
 ~~~
 
-Kết quả A/B/D giúp xác nhận **per-call precedence**; test C **có thể** timeout nhưng không bắt buộc, vì connection reuse và endpoint khỏe đôi khi phản hồi đủ nhanh dưới 100 ms. **Không ghi FAIL nếu C tình cờ thành công**, hãy quan sát thời gian và không tạo artificial Internet outage để ép nó hỏng.
+Results A/B/D verify **per-call precedence**; test C **may** time out, though not necessarily, since reused connections and healthy endpoints often respond under 100 ms. **Do not mark FAIL if C happens to succeed**—record observed timings without artificially disrupting the Internet to force a failure.
 
-### 17.5. Bước 4 — Đánh giá reuse `maxIdleConns`
+### 17.5. Step 4 — Evaluate `maxIdleConns` Reuse
 
-Giữ một V2 synchronous client suốt 20 calls read-only, khoảng cách giữa calls đủ nhỏ để có cơ hội reuse. Thử hai `Config.maxIdleConns` **1 và 10**, mỗi config tạo một client riêng trước khi gửi:
+Keep one synchronous V2 client across 20 read-only calls spaced closely enough to reuse connections. Compare two `Config.maxIdleConns` values—**1 and 10**—creating a separate client for each config before sending:
 
-- Đo total latency, attempt count, lỗi, process socket stats nếu sẵn có.
-- Không tự kết luận `maxIdleConns=1` sẽ chặn concurrency tại 1.
-- Một client với sequential requests có thể chỉ cần **một** idle connection, nên chênh lệch hai config có thể **không thấy rõ**.
-- Muốn thấy khác biệt nên đo workload có burst/concurrency **trên mock endpoint**, không đẩy cloud control-plane vượt quota.
-- Kiểm idle sockets sau khoảng 10 giây theo docs synchronous V2, nhưng xác thực lại với HTTP client version thực; OS TIME_WAIT không bằng idle reusable socket.
+- Record total latency, attempt counts, errors, and process socket stats if available.
+- Never conclude `maxIdleConns=1` caps concurrency at 1.
+- A client making sequential requests needs only **one** idle connection, so differences between 1 and 10 may **not be visible**.
+- To observe differences, test bursty/concurrent workloads **against a mock endpoint**, never pushing cloud control planes past quotas.
+- Observe idle sockets after ~10 seconds per synchronous V2 docs, verifying against your exact HTTP client version; OS `TIME_WAIT` is not an idle reusable socket.
 
-### 17.6. Bước 5 — Thử async pool với mock/staging
+### 17.6. Step 5 — Test Async Pool with Mock/Staging
 
-Nếu có Java async SDK và mock HTTP backend được ủy quyền:
+With the Java async SDK and an authorized mock HTTP backend:
 
-1. Tạo **một** async client gắn `ApacheAsyncHttpClientBuilder`.
-2. Chọn `maxConnections=4`, `maxConnectionsPerRoute=2`, `connectRequestTimeout=500ms` trong lab.
-3. Server giả lập xử lý mỗi request trong 2 giây, cho 6 requests đồng thời.
-4. Đo pool leased/pending (nếu exposed), elapsed và acquisition timeouts.
-5. Thử tăng `maxConnectionsPerRoute=4` và giữ các biến khác như cũ, so latency/throughput.
-6. Chuyển response timeout từ 1s lên 4s **chỉ trong lab** và đối chiếu hành vi.
-7. Đo CPU/event-loop/FD, tránh block callbacks và không log payload nhạy cảm.
-8. **Không giả định** mọi request bị chặn ở 500 ms: callback timing, HTTP client queue scheduling và mock transport có thể ảnh hưởng; xác nhận bằng logs/metrics.
+1. Create **one** async client backed by `ApacheAsyncHttpClientBuilder`.
+2. Set `maxConnections=4`, `maxConnectionsPerRoute=2`, `connectRequestTimeout=500ms` for the lab.
+3. Have the mock server take 2 seconds per request and submit 6 concurrent requests.
+4. Measure leased/pending pool metrics (if exposed), elapsed time, and acquisition timeouts.
+5. Raise `maxConnectionsPerRoute=4` keeping everything else constant; compare latency/throughput.
+6. Adjust response timeout from 1s to 4s **in the lab only** and observe behavior.
+7. Watch CPU/event-loops/FDs without blocking callbacks or logging sensitive payloads.
+8. **Never assume** every call cuts off at exactly 500 ms: callback scheduling, HTTP client queue mechanics, and mock transport timing all contribute; verify via logs/metrics.
 
-**Điều kiện quan trọng:** vì OpenAPI có signature/metadata, **không** chỉ thay endpoint của SDK thành localhost rồi cho rằng request được xử lý như cloud API. Nếu dùng local mock, cần mock server/adapter hiểu request shape, hoặc thử phần transport HTTP riêng và phân biệt rõ kết quả. Không gửi credential-bearing signed request tới một endpoint giả mạo.
+**Important caveat:** because OpenAPI involves signatures and metadata, **never** simply point an SDK endpoint at localhost expecting it to behave like a real cloud API. Local mocks require mock servers/adapters understanding the request shape—or test the HTTP transport layer separately and distinguish the scope. Never send credential-bearing signed requests to untrusted endpoints.
 
-### 17.7. Bước 6 — Ghi kết quả có bằng chứng
+### 17.7. Step 6 — Record Evidence-Backed Results
 
-| Run | SDK | Pool config | Connect/read/response | Attempts | p50/p95 | Errors | Kết luận |
+| Run | SDK | Pool Config | Connect/Read/Response | Attempts | p50/p95 | Errors | Conclusion |
 | --- | --- | --- | --- | ---: | --- | --- | --- |
-| A | V2 sync | Idle=10 | 2000/6000 ms | Đo | Đo | Đo | Baseline |
-| B | V2 sync | Idle=10 | Runtime 1000/3000 | Đo | Đo | Đo | Request override |
-| C | V2 sync | Idle=1 | 2000/6000 ms | Đo | Đo | Đo | Idle reuse |
-| D | Async mock | Total=4, route=2 | Acquire=500, connect=1500, response=4000 | Đo | Đo | Đo | Pool wait |
-| E | Async mock | Total=4, route=4 | Cùng D | Đo | Đo | Đo | Per-route cap |
+| A | V2 sync | Idle=10 | 2000/6000 ms | Measured | Measured | Measured | Baseline |
+| B | V2 sync | Idle=10 | Runtime 1000/3000 | Measured | Measured | Measured | Request override |
+| C | V2 sync | Idle=1 | 2000/6000 ms | Measured | Measured | Measured | Idle reuse |
+| D | Async mock | Total=4, route=2 | Acquire=500, connect=1500, response=4000 | Measured | Measured | Measured | Pool wait |
+| E | Async mock | Total=4, route=4 | Same as D | Measured | Measured | Measured | Per-route cap |
 
-**Không điền số đo giả.** Với 10 requests, p95 chỉ là thống kê rất nhiễu; để benchmark thực phải có sample đủ lớn và môi trường ổn định (mock/staging). Với cloud real calls, ưu tiên **đo tính đúng và không tạo throttling**, không chase performance bằng nhiều requests.
+**Never fabricate measurements.** Across 10 requests, p95 is statistically noisy; real benchmarks need larger samples in stable mock/staging environments. For live cloud calls, prioritize **correctness and zero throttling**, never chasing benchmark numbers with request floods.
 
-### 17.8. Bước 7 — Kết thúc lab và cleanup
+### 17.8. Step 7 — Finish Lab and Clean Up
 
-- Đóng clients/transport có lifecycle close trong async SDK, dừng local mock/load generator.
-- Hủy test credentials/STS khi cần, xoá temporary secrets theo policy; không commit chúng vào repository.
-- Dừng ECS/ACK resources **chỉ** nếu là lab instance đã được ủy quyền; không xóa shared VPC/NAT, RAM role hay Log Project.
-- Lưu một bảng metrics/anonymized trace IDs, phiên bản SDK và config đã dùng.
-- Kiểm Billing/Cost Center đối với ECS/ACK/NAT/SLS/CloudMonitor nếu có resources tính phí.
+- Close async SDK clients/transports properly; stop local mocks/load generators.
+- Revoke test credentials/STS as needed and clear temporary secrets per policy without committing them to Git.
+- Stop ECS/ACK resources **only** if they are dedicated authorized lab instances; never delete shared VPCs/NATs, RAM roles, or Log Projects.
+- Archive a table of metrics/anonymized trace IDs, SDK versions, and configs used.
+- Check Billing/Cost Center for any billable ECS/ACK/NAT/SLS/CloudMonitor resources.
 
-## 18. Case study: Spring Boot inventory API bị timeout khi tăng số pods
+## 18. Case Study: Spring Boot Inventory API Times Out as Pods Scale
 
-### 18.1. Bối cảnh
+### 18.1. Context
 
-Một service Spring Boot trên Alibaba Cloud ACK gọi `Ecs.DescribeInstances` để hiển thị inventory tài nguyên của hệ học tập. Nhóm vận hành có **8 pods**, mỗi pod xử lý 100 inbound requests/giây. Có **25%** inbound requests gọi OpenAPI trực tiếp, không cache. Vì vậy ước lượng outbound calls **200 calls/s** toàn cluster.
+A Spring Boot service on Alibaba Cloud ACK calls `Ecs.DescribeInstances` to display learning infrastructure inventory. The ops team runs **8 pods**, each handling 100 inbound requests/second. **25%** of inbound requests call OpenAPI directly without caching, yielding **200 outbound calls/s** cluster-wide.
 
-- SDK đang dùng **V2 synchronous** nhưng đội ngũ tưởng `setMaxIdleConns(10)` nghĩa là 10 active sockets/pod.
-- Business p95 mong dưới **1.5 giây**.
-- Ban đầu OpenAPI mean latency **150 ms**, khi tăng tải lên **800 ms**.
-- Một team tự bật `autoretry=true, maxAttempts=3`, đồng thời gateway retry hai lần.
-- Network thỉnh thoảng trả 429 và read timeout; có nhiều `TeaUnretryableException`.
-- Pods scale từ 8 lên 16 trong HPA; tài khoản Alibaba Cloud vẫn có cùng OpenAPI quota.
-- Credentials provider được tạo trong mỗi request, gây STS metadata traffic.
-- Một operation tạo ECS instance cũng dùng chung retry policy của read-only DescribeInstances.
+- The SDK is **synchronous V2**, yet the team assumed `setMaxIdleConns(10)` meant 10 active sockets/pod.
+- Business p95 target is under **1.5 seconds**.
+- Initially mean OpenAPI latency was **150 ms**, climbing to **800 ms** under load.
+- One team enabled `autoretry=true, maxAttempts=3`, while the gateway also retries twice.
+- Networking occasionally returns 429s and read timeouts, surfacing many `TeaUnretryableException`s.
+- HPA scales pods from 8 to 16 while the Alibaba Cloud account keeps the same OpenAPI quota.
+- Credentials providers are instantiated per request, generating STS metadata traffic.
+- An ECS-creation operation shares the exact same retry policy as read-only `DescribeInstances`.
 
-**Mọi con số là giả định cho bài tập**, không phải số liệu thực của Alibaba Cloud.
+**All figures are hypothetical for the exercise**, not live Alibaba Cloud metrics.
 
-### 18.2. Tính toán đầu tiên
+### 18.2. Initial Calculations
 
-Số OpenAPI calls lý thuyết mỗi giây:
+Theoretical OpenAPI calls per second:
 
 \[
 8\times100\times25\%=200\ \mathrm{calls/s}.
 \]
 
-Concurrency trung bình khi mean 0.15s:
+Average concurrency at 0.15s mean latency:
 
 \[
 L_1=200\times0.15=30\ \mathrm{calls}.
 \]
 
-Khi mean 0.8s và giữ 200 calls/s:
+At 0.8s mean latency while holding 200 calls/s:
 
 \[
 L_2=200\times0.8=160\ \mathrm{calls}.
 \]
 
-Với **8 pods**, trung bình **20 calls/pod** lúc chậm; với HPA tăng 16 pods ở cùng aggregate 200 calls/s, trung bình 10 calls/pod nhưng **mỗi pod có pool/client riêng** và các background polling jobs có thể nhân đôi. Vì vậy tổng calls thực không nhất thiết giữ nguyên 200 khi scale.
+With **8 pods**, average load is **20 calls/pod** when slow; when HPA scales to 16 pods at the same 200 calls/s, average drops to 10 calls/pod, yet **each pod gets its own pool/client** and background polling jobs can double traffic—so total calls may not stay at 200 during scale-out.
 
-**Không suy** từ `maxIdleConns(10)` rằng pod chỉ gọi được 10 HTTP connections đồng thời. Nếu chuyển sang async pool, có thể thiết lập total/per-route caps và acquisition timeout, nhưng vẫn phải kiểm **Cloud API quota**, load test và priority traffic.
+**Never infer** from `maxIdleConns(10)` that a pod is limited to 10 concurrent HTTP connections. Switching to an async pool lets you configure total/per-route caps and acquisition timeouts, though you must still verify **Cloud API quotas**, load tests, and traffic prioritization.
 
-### 18.3. Điều tra cần thực hiện
+### 18.3. Investigation Steps Required
 
-1. Xác định **SDK family** bằng imports và Maven dependencies.
-2. Kiểm mức timeout thực: `RuntimeOptions` có override global `Config` hay không.
-3. Đếm **actual HTTP attempts**, không chỉ business requests.
-4. Phân biệt 429 quota với pool wait và read timeout.
-5. Đo per-pod/client counts, active calls, p95, Retry-After/SDK retries.
-6. Kiểm số client/credentials providers được tạo mỗi giây.
-7. Xem DNS/NAT/SG/proxy nếu connect timeout; không tăng read timeout để sửa DNS.
-8. Thiết kế one-owner retry policy, no blind retry for mutating ECS API.
-9. Thêm read-cache/leader refresh thay vì mỗi dashboard view gọi ECS.
-10. Dùng bounded in-flight limiter theo process và aggregate control-plane quotas.
-11. Test dưới mock/staging với failed response/slow response và kiểm idempotency.
-12. Ghi SLO, observability, rollback và cleanup.
+1. Identify the **SDK family** via imports and Maven dependencies.
+2. Check effective timeouts: whether `RuntimeOptions` overrides global `Config`.
+3. Count **actual HTTP attempts**, not only business requests.
+4. Separate 429 quota rejections from pool waits and read timeouts.
+5. Measure per-pod/client counts, active calls, p95, `Retry-After`, and SDK retries.
+6. Check how many clients/credential providers are created per second.
+7. Check DNS/NAT/SG/proxies for connect timeouts; never raise read timeouts to fix DNS.
+8. Establish a single-owner retry policy with zero blind retries on mutating ECS APIs.
+9. Add a read cache/leader refresh instead of calling ECS on every dashboard view.
+10. Enforce bounded per-process in-flight limiters and aggregate control-plane quotas.
+11. Test under mock/staging slow/failed responses and verify idempotency.
+12. Document SLOs, observability, rollback, and cleanup.
 
-### 18.4. Phương án kiến trúc sau điều chỉnh
+### 18.4. Revised Architecture
 
 ~~~mermaid
 flowchart LR
@@ -1367,102 +1367,102 @@ flowchart LR
   METRIC -.-> CLIENT
 ~~~
 
-**Chiến lược đề xuất:**
+**Recommended strategy:**
 
-- API người dùng trả snapshot hợp lệ với `lastRefreshedAt` và trạng thái freshness; không buộc browser chờ cloud control plane mỗi lần.
-- Một background job/cache refresh có **concurrency cap/rate budget**, retry có jitter.
-- SDK clients và credential providers sống lâu, không tạo mỗi request.
-- Query OpenAPI theo read-only policy, mutating operation theo idempotency/state-check policy riêng.
-- Chọn `Config.connectTimeout/readTimeout` từ đo đạc, dùng `RuntimeOptions` cho operation đặc thù; không reset timeout tùy ý.
-- Nếu cần total/per-route pool caps, đánh giá **Java async SDK** hoặc application bulkhead; không bịa API cho synchronous V2.
-- HPA/pod scaling kết hợp quota global và health checks không gọi ECS OpenAPI quá thường xuyên.
-- Theo dõi **result freshness, accepted/rejected calls, 429, retries, p95/p99, pool-acquire/FD/CPU**, không chỉ số idle sockets.
+- User-facing APIs serve a valid snapshot stamped with `lastRefreshedAt` and freshness status, rather than forcing browsers to wait on the cloud control plane.
+- One background refresh job enforces a **concurrency cap/rate budget** and jittered retries.
+- SDK clients and credential providers remain long-lived singletons rather than per-request creations.
+- Read-only OpenAPI queries follow read-only policies; mutating calls follow dedicated idempotency/state-check policies.
+- Set `Config.connectTimeout/readTimeout` from measurements, using `RuntimeOptions` for special operations without arbitrary resets.
+- If total/per-route pool caps are needed, evaluate the **Java async SDK** or an application bulkhead—never invent unsupported APIs on synchronous V2.
+- Align HPA/pod scaling with global quotas and keep health checks off frequent ECS OpenAPI calls.
+- Monitor **result freshness, accepted/rejected calls, 429s, retries, p95/p99, pool-acquire/FD/CPU**, not just idle socket counts.
 
-### 18.5. Rubric của case study
+### 18.5. Case Study Rubric
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 | --- | --- |
-| Correct SDK config | Sync V2 `maxIdleConns` không phải total cap |
-| Timeouts | Phân biệt acquire/connect/read/deadline |
-| Calculations | 200 calls/s, L1=30, L2=160 |
-| Retry | Không nhân 2–3 tầng, idempotency mutating |
-| Credentials | Reuse refreshable RAM role/OIDC provider |
-| Operational safety | Không flood cloud control plane, không tắt SSL |
-| Performance | Cache/bulkhead/quota phù hợp, p95 được đo |
+| Correct SDK config | Sync V2 `maxIdleConns` is not a total cap |
+| Timeouts | Distinguishes acquire/connect/read/deadline |
+| Calculations | 200 calls/s, $L_1=30$, $L_2=160$ |
+| Retry | No 2–3 layer stacking; idempotency on mutations |
+| Credentials | Reused auto-refreshing RAM role/OIDC provider |
+| Operational safety | No cloud control-plane floods, TLS stays enabled |
+| Performance | Appropriate cache/bulkhead/quotas, p95 measured |
 | Observability | Action/Region/client/pool/retry/error causes |
-| Resilience | State query sau timeout mutating, recovery plan |
-| Cost | ACK/EC2-like compute, NAT/logging và quota constraints |
+| Resilience | State query after mutating timeouts, recovery plan |
+| Cost | ACK/ECS compute, NAT/logging, and quota constraints |
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. HTTP connection pool giúp giảm phần chi phí nào của một HTTPS call?
-2. Connection idle cap có đồng nghĩa maximum active connections không?
-3. `Config.maxIdleConns` V2 synchronous mặc định bao nhiêu?
-4. Idle connection timeout cố định theo trang V2 synchronous pool là bao lâu?
-5. `Config.connectTimeout` và `readTimeout` V2 synchronous mặc định bao nhiêu?
-6. Với V2 synchronous, `RuntimeOptions` và `Config` cái nào ưu tiên hơn?
-7. Vì sao không nên sửa một `RuntimeOptions` dùng chung ở nhiều threads?
-8. Async Java SDK có default total/per-route connections bao nhiêu?
-9. `connectRequestTimeout` của async SDK khác `connectionTimeout` thế nào?
-10. Async SDK default response timeout bao nhiêu?
-11. `maxIdleTimeOut` và `keepAlive` trong async builder có giống total pool size không?
-12. Thứ tự RequestConfiguration, ClientOverrideConfiguration, HttpClient trong async ra sao?
-13. Vì sao `HttpRequest.timeout` của JDK HttpClient không thể dùng để giải thích toàn bộ `Tea RuntimeOptions.readTimeout`?
-14. `HttpClientConfig` thuộc Java SDK V1 hay V2?
-15. Có thể dùng `DefaultAcsClient` của V1 với `teaopenapi.models.Config` của V2 không?
-16. Tại sao một SDK client mới mỗi API call làm giảm hiệu quả connection reuse?
-17. Credentials provider tạo mới mỗi call có thể gây hệ quả gì?
-18. Connect timeout=1s, read timeout=3s có chứng minh toàn bộ call dưới 4s không?
-19. Pool-acquire timeout 30s có thể khiến caller SLO 1s thất bại dù connect timeout 1s không?
-20. Nếu một caller reused socket, giai đoạn TCP connect có nhất thiết xảy ra không?
-21. Read/socket timeout có luôn là wall-clock response deadline không?
-22. Với 200 calls/s, mean 150ms thì trung bình bao nhiêu concurrent calls?
-23. Nếu mean tăng lên 800ms, concurrency đổi thế nào nếu arrival rate không giảm?
-24. Một pool per-pod có giới hạn QPS toàn Alibaba account không?
-25. `maxConnectionsPerRoute` có thể chặn một endpoint khi total pool còn slots không?
-26. Khi nhận 429 Throttling, tăng pool total có làm quota OpenAPI tăng không?
-27. Vì sao HPA scale nhiều pods có thể tăng control-plane polling?
-28. Khi nào nên cache `DescribeInstances` thay vì gọi API cho mọi browser request?
-29. Tại sao API tạo ECS có thể đã thành công khi SDK read timeout?
-30. Muốn retry API tạo ECS, cần kiểm field/cơ chế nào theo metadata?
-31. Tea `autoretry` mặc định bật hay tắt?
-32. Java async SDK retry policy có default backoff kiểu nào?
-33. Nếu client/gateway/service mỗi tầng có 3 attempts tổng, worst-case multiplicative attempts là bao nhiêu?
-34. Nếu nhận `TeaException` với 403 thì nên chỉnh timeout hay quyền?
-35. Vì sao không thể bỏ TLS verification chỉ để né SSLHandshakeException?
-36. Public endpoint và VPC endpoint khác nhau ở rủi ro vận hành gì?
-37. Lỗi credential refresh có chắc do connect timeout chính ECS OpenAPI không?
-38. Vì sao cần log cloud RequestId và local trace ID một cách riêng biệt?
-39. Liveness probe gọi DescribeInstances liên tục có tác hại gì?
-40. Một load test read-only 20 requests thật có đủ để xác định chính xác p99 production không?
-41. Muốn biết connection pool cạn, cần những metrics nào ngoài tổng request latency?
-42. Khi idle socket bị proxy/LB đóng, lỗi nào có thể xuất hiện khi tái dùng?
-43. Để lab an toàn, nên giả lập backend chậm ở đâu thay vì phá endpoint thật?
-44. Vì sao connection pool tuning phải đi cùng retries, timeouts và quota?
-45. Trước khi nâng một SDK 2.x lên bản khác, những compatibility items nào phải kiểm?
+1. Which costs of an HTTPS call does an HTTP connection pool reduce?
+2. Does an idle connection cap equal maximum active connections?
+3. What is the default synchronous V2 `Config.maxIdleConns`?
+4. What is the fixed idle connection timeout documented for synchronous V2 pools?
+5. What are the default synchronous V2 `Config.connectTimeout` and `readTimeout`?
+6. In synchronous V2, which takes priority between `RuntimeOptions` and `Config`?
+7. Why shouldn't a shared `RuntimeOptions` instance be mutated across threads?
+8. What are the default total and per-route connection limits in the Java Async SDK?
+9. How does async SDK's `connectRequestTimeout` differ from `connectionTimeout`?
+10. What is the async SDK's default response timeout?
+11. Are `maxIdleTimeOut` and `keepAlive` in the async builder the same as total pool size?
+12. What is the precedence order among `RequestConfiguration`, `ClientOverrideConfiguration`, and `HttpClient` in async?
+13. Why can't JDK `HttpClient`'s `HttpRequest.timeout` explain everything about Tea `RuntimeOptions.readTimeout`?
+14. Does `HttpClientConfig` belong to Java SDK V1 or V2?
+15. Can V1's `DefaultAcsClient` be used with V2's `teaopenapi.models.Config`?
+16. Why does instantiating a new SDK client per API call hurt connection reuse?
+17. What can creating a new Credentials provider on every call cause?
+18. Does `connectTimeout=1s` and `readTimeout=3s` prove the whole call finishes under 4s?
+19. Can a 30s pool-acquire timeout cause a 1s-SLO caller to fail even with a 1s connect timeout?
+20. When a caller reuses a pooled socket, must a TCP connect happen?
+21. Is a read/socket timeout always a wall-clock response deadline?
+22. At 200 calls/s and 150ms mean latency, how many concurrent calls exist on average?
+23. If mean latency rises to 800ms at the same arrival rate, how does concurrency change?
+24. Does a per-pod pool enforce an Alibaba account-wide QPS limit?
+25. Can `maxConnectionsPerRoute` block an endpoint even when the total pool still has free slots?
+26. When hitting 429 `Throttling`, does raising total pool size increase OpenAPI quotas?
+27. Why can HPA scaling pods increase control-plane polling?
+28. When should `DescribeInstances` be cached instead of calling the API per browser request?
+29. Why might an ECS creation API have succeeded even when the SDK threw a read timeout?
+30. Before retrying an ECS creation API, which field/mechanism should you check in metadata?
+31. Is Tea `autoretry` enabled or disabled by default?
+32. What default backoff style is documented in the Java async SDK retry policy?
+33. If client, gateway, and service each allow 3 total attempts, what is the worst-case multiplicative attempts?
+34. When receiving a 403 `TeaException`, should you adjust timeouts or permissions?
+35. Why shouldn't TLS verification be disabled just to bypass `SSLHandshakeException`?
+36. How do public endpoints and VPC endpoints differ in operational risk?
+37. Does a credential refresh failure necessarily mean an ECS OpenAPI connect timeout?
+38. Why log cloud `RequestId` and local trace ID separately?
+39. What harm can a liveness probe calling `DescribeInstances` continuously cause?
+40. Is a 20-request live read-only load test enough to establish production p99 accurately?
+41. Beyond total request latency, which metrics reveal connection pool exhaustion?
+42. When a proxy/LB closes an idle socket, what error can appear on reuse?
+43. For safe lab testing, where should slow backends be simulated instead of stressing real endpoints?
+44. Why must connection pool tuning go hand in hand with retries, timeouts, and quotas?
+45. Before upgrading a 2.x SDK to another release, what compatibility items must be verified?
 
-**Gợi ý đáp án:** (1) TCP/TLS handshake/socket churn; (2) không; (3) 5; (4) 10 giây theo docs; (5) 5000/10000 ms; (6) RuntimeOptions; (7) mutable shared state/race; (8) 128/128; (9) chờ pool vs mở TCP; (10) 20000ms; (11) không; (12) Request > Client > HttpClient > defaults; (13) client transport khác; (14) V1; (15) không; (16) pool/handshake churn; (17) metadata/STS refresh storm; (18) không, còn acquire/DNS/retry; (19) có; (20) không; (21) không chắc; (22) 30; (23) 160; (24) không; (25) có; (26) không; (27) mỗi pod tự gọi; (28) inventory read-many/cập nhật chậm chấp nhận; (29) response có thể mất sau commit; (30) ClientToken/idempotency nếu operation hỗ trợ và state query; (31) false; (32) exponential full jitter trong async policy docs; (33) 27; (34) quyền/credential; (35) MITM risk; (36) network path/routing/support; (37) không; (38) nếu không có HTTP response sẽ thiếu RequestId; (39) tạo quota load/false restarts; (40) không; (41) leased/available/pending/acquire latency; (42) connection reset; (43) loopback/mock/staging; (44) pool không bảo vệ server quota hoặc deadline; (45) class signatures, default config, transport, retry semantics, credentials và TLS.
+**Answer hints:** (1) TCP/TLS handshakes/socket churn; (2) no; (3) 5; (4) 10 seconds per docs; (5) 5000/10000 ms; (6) `RuntimeOptions`; (7) mutable shared state/races; (8) 128/128; (9) pool wait vs. opening TCP; (10) 20000ms; (11) no; (12) `Request > Client > HttpClient > defaults`; (13) different client transports; (14) V1; (15) no; (16) pool/handshake churn; (17) metadata/STS refresh storms; (18) no, pool acquire/DNS/retries add time; (19) yes; (20) no; (21) not necessarily; (22) 30; (23) 160; (24) no; (25) yes; (26) no; (27) each pod polls independently; (28) read-heavy inventories tolerating slight staleness; (29) response may drop after server commit; (30) `ClientToken`/idempotency if supported plus state query; (31) false; (32) exponential full jitter in async policy docs; (33) 27; (34) permissions/credentials; (35) MITM risk; (36) network paths/routing/support; (37) no; (38) failed requests without HTTP responses lack `RequestId`; (39) quota load/false restarts; (40) no; (41) leased/available/pending/acquire latency; (42) connection reset; (43) loopback/mock/staging; (44) pools do not protect server quotas or deadlines; (45) class signatures, default configs, transport, retry semantics, credentials, and TLS.
 
-## 20. Tổng kết và tài liệu chính thức
+## 20. Summary and Official Documentation
 
-### 20.1. Nguyên tắc cần ghi nhớ
+### 20.1. Key Principles to Remember
 
-**Không thể cấu hình một connection pool hoặc hai timeout để tự động bảo đảm API call luôn thành công.** Trên Alibaba Cloud, cần thiết kế cả HTTP client, cloud quota, retries và business deadline:
+**Configuring one connection pool or two timeouts can never guarantee every API call succeeds.** On Alibaba Cloud, you must design HTTP clients, cloud quotas, retries, and business deadlines together:
 
-1. **Chọn đúng dòng SDK.** Java V2 đồng bộ dùng `Config/RuntimeOptions`; Java async dùng `ApacheAsyncHttpClientBuilder/ClientOverrideConfiguration/RequestConfiguration`; V1 Classic dùng `HttpClientConfig`.
-2. **Đừng coi `maxIdleConns` là total cap.** V2 synchronous docs chỉ cho điều chỉnh max idle; async SDK mới có `maxConnections` và `maxConnectionsPerRoute` theo transport guide.
-3. **Connect timeout khác pool-acquire timeout.** Khi pool đã đầy, request còn đang đợi socket; tăng connect timeout không giải quyết pending acquire.
-4. **Read/response timeout khác overall deadline.** Retry/backoff/queue/DNS/TLS có thể kéo dài một operation hơn 2 timeout cộng lại.
-5. **Mặc định phụ thuộc SDK.** Sync V2: 5s/10s, idle default 5; async: 10s/20s, pool 128/128, acquire 30s.
-6. **Tối ưu từ dữ liệu:** measure p95/p99/attempts/leased/pending/429, chọn concurrency và timeout theo workload và quotas.
-7. **Reuse clients + credential providers**, đặc biệt trên ACK/ECS khi pods scale; không refresh token/new HTTP client ở mọi request.
-8. **Không retry mutating API mù quáng sau timeout.** Query trạng thái tài nguyên và dùng idempotency key nếu operation hỗ trợ.
-9. **Bảo vệ TLS và endpoint.** Không `ignoreSSL=true`, không gửi signed OpenAPI requests tới domain không đáng tin.
-10. **Lab an toàn trước production:** local mock để tạo slow/timeout; cloud API thật chỉ read-only, pacing và budget được duyệt.
-11. **Cân nhắc chi phí:** pool lớn, HPA, NAT egress, logs/monitoring, cloud quotas và operation retries đều có chi phí.
-12. **Không xem “test code chạy được” là production-ready**; cần compatibility, load testing, rollback/runbook và Content QA riêng.
+1. **Choose the right SDK family.** Synchronous Java V2 uses `Config/RuntimeOptions`; async Java uses `ApacheAsyncHttpClientBuilder/ClientOverrideConfiguration/RequestConfiguration`; Classic V1 uses `HttpClientConfig`.
+2. **Never treat `maxIdleConns` as a total cap.** Synchronous V2 docs expose max idle only; the async SDK provides `maxConnections` and `maxConnectionsPerRoute` per the transport guide.
+3. **Connect timeout differs from pool-acquire timeout.** When the pool is full, requests wait for a socket; raising connect timeout will not fix pending acquires.
+4. **Read/response timeout differs from overall deadline.** Retries/backoff/queues/DNS/TLS can stretch an operation far past the sum of those two timeouts.
+5. **Defaults depend on the SDK.** Sync V2: 5s/10s, idle default 5; async: 10s/20s, pool 128/128, acquire 30s.
+6. **Tune from data:** measure p95/p99/attempts/leased/pending/429s, sizing concurrency and timeouts to workloads and quotas.
+7. **Reuse clients + credential providers**, especially on ACK/ECS as pods scale; never refresh tokens or instantiate HTTP clients per request.
+8. **Never blindly retry mutating APIs after timeouts.** Query resource state first and use idempotency keys where supported.
+9. **Protect TLS and endpoints.** Never use `ignoreSSL=true`, and never send signed OpenAPI requests to untrusted domains.
+10. **Lab safely before production:** use local mocks for slow/timeout tests; real cloud APIs stay read-only within paced, approved budgets.
+11. **Account for cost:** oversized pools, HPA, NAT egress, logs/monitoring, cloud quotas, and operation retries all carry costs.
+12. **Do not equate "test code runs" with production readiness**; require compatibility checks, load tests, rollback/runbooks, and separate Content QA.
 
-### 20.2. Alibaba Cloud Java SDK V2 synchronous (Tea/Darabonba)
+### 20.2. Alibaba Cloud Java SDK V2 Synchronous (Tea/Darabonba)
 
 - [V2.0 Java SDK recommended — configuration classes, defaults, credentials and params (23/06/2026)](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-java-sdk/)
 - [Configure a connection pool in Java V2 synchronous — maxIdleConns, 10s idle timeout (12/08/2024)](https://www.alibabacloud.com/help/en/sdk/developer-reference/connection-pool-of-an-http-client)
@@ -1473,7 +1473,7 @@ flowchart LR
 - [Java V2 managed credentials/RAM roles/STS/OIDC (21/06/2026)](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-manage-access-credentials)
 - [Java SDK FAQ — connect/read timeout, network and exception diagnosis (2026)](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-faq)
 
-### 20.3. Alibaba Cloud Java asynchronous SDK
+### 20.3. Alibaba Cloud Java Asynchronous SDK
 
 - [Async Java HTTP pool — maxConnections, per-route, idle and acquire (22/06/2026)](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-asynchronous-sdk-http-connection-pool-configuration)
 - [Async Java timeout configuration — 10s/20s, precedence and Duration (17/06/2026)](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-async-sdk-timeout-configuration)
@@ -1482,7 +1482,7 @@ flowchart LR
 - [Async Java advanced configuration — network, pool, security and timeouts](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-asynchronous-sdk-advanced-configuration/)
 - [Async Java credentials providers and OIDC/ECS role (22/06/2026)](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-asynchronous-sdk-manage-access-credentials)
 
-### 20.4. V1 Classic và nguyên lý hệ thống
+### 20.4. Classic V1 and System Principles
 
 - [Classic Java SDK V1 — HttpClientConfig pool settings (02/07/2024)](https://www.alibabacloud.com/help/en/sdk/developer-reference/connection-pool-of-an-http-client-1)
 - [Alibaba Cloud SDK — common Java dependencies and package boundaries](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-java-sdk/)
@@ -1492,5 +1492,4 @@ flowchart LR
 - [Alibaba Cloud CloudMonitor](https://www.alibabacloud.com/help/en/cloudmonitor/)
 - [Alibaba Cloud Simple Log Service (SLS)](https://www.alibabacloud.com/help/en/sls/)
 
-**Khi triển khai production**, phải kiểm tra lại **product SDK/transport versions, exact Config/RuntimeOptions signatures, quotas theo Action/Region/account, endpoint network compatibility, TLS trust, credentials chain, retry semantics và billing**, rồi đo workload thực trên môi trường được ủy quyền. **Không chạy stress test, gửi lệnh thay đổi tài nguyên hoặc tắt TLS verification trên production** chỉ để hoàn thành bài học.
-
+**When deploying to production**, always re-verify **product SDK/transport versions, exact `Config`/`RuntimeOptions` signatures, quotas per Action/Region/account, endpoint network compatibility, TLS trust, credential chains, retry semantics, and billing**, then measure real workloads in an authorized environment. **Never run stress tests, issue resource-mutating commands, or disable TLS verification in production** just to complete a lesson.

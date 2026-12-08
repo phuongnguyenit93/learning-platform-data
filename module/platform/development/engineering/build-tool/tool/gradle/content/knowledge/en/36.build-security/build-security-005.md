@@ -1,52 +1,52 @@
-# Không đưa token, mật khẩu hoặc khóa ký vào Git và artifact trong Gradle
+# Never Put Tokens, Passwords, or Signing Keys in Git and Artifacts in Gradle
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một Gradle build có thể chạy thành công nhưng vẫn gây sự cố nghiêm trọng khi **token, mật khẩu repository, private signing key hoặc passphrase** vô tình xuất hiện trong Git, JAR/ZIP, POM, test report, log, Build Scan hoặc CI artifact. Đây không chỉ là lỗi .gitignore: phải kiểm soát **nơi lưu**, **quyền sử dụng**, **vòng đời**, **đường truyền** và **đầu ra** của secret.
+A Gradle build can succeed and still cause a severe incident when a **token, repository password, private signing key, or passphrase** accidentally ends up in Git, a JAR/ZIP, POM, test report, log, Build Scan, or CI artifact. This is not merely a `.gitignore` mistake: you must control the **storage location**, **usage permissions**, **lifecycle**, **transmission path**, and **outputs** of a secret.
 
-Bài học thuộc nhóm **An toàn build** giúp bạn:
+This lesson in **Build Security** helps you:
 
-1. Phân biệt secret với public metadata, public key, chữ ký và checksum.
-2. Biết vì sao xóa ở HEAD không xóa token khỏi Git history/forks/clones.
-3. Dùng .gitignore và secret scanning đúng chức năng, không tự tin quá mức.
-4. Không hardcode secret vào Java class/resources, Gradle script hoặc test fixtures.
-5. Cấp private Maven credentials qua **Gradle PasswordCredentials** và **ORG_GRADLE_PROJECT_***.
-6. Sử dụng Gradle User Home, Providers và CI secrets store có kiểm soát.
-7. Dùng Signing Plugin, **useInMemoryPgpKeys** hoặc gpg-agent thay vì commit private key.
-8. Hiểu nguy cơ từ Gradle Build Cache/Configuration Cache, remote cache, logs và reports.
-9. Thiết kế GitLab/Jenkins release jobs không cho untrusted PR/MR đọc signing/publishing secrets.
-10. Chạy lab **Java 17** tạo public report, distribution ZIP và audit tên entry trong JAR/ZIP.
-11. Phát hiện và xử lý sự cố đã lộ bằng revoke/rotate, artifact quarantine, history cleanup và review.
+1. Distinguish secrets from public metadata, public keys, signatures, and checksums.
+2. Understand why deleting from `HEAD` does not remove a token from Git history/forks/clones.
+3. Use `.gitignore` and secret scanning for their proper roles without overconfidence.
+4. Avoid hardcoding secrets into Java classes/resources, Gradle scripts, or test fixtures.
+5. Supply private Maven credentials via **Gradle PasswordCredentials** and **`ORG_GRADLE_PROJECT_*`**.
+6. Use Gradle User Home, Providers, and CI secrets stores in a controlled way.
+7. Use the Signing Plugin, **`useInMemoryPgpKeys`**, or `gpg-agent` instead of committing private keys.
+8. Understand risks from Gradle Build Cache/Configuration Cache, remote caches, logs, and reports.
+9. Design GitLab/Jenkins release jobs that never allow untrusted PRs/MRs to read signing/publishing secrets.
+10. Run a **Java 17** lab producing a public report, distribution ZIP, and entry-name audit inside JAR/ZIP archives.
+11. Detect and respond to an exposure incident via revoke/rotate, artifact quarantine, history cleanup, and review.
 
-Tất cả ví dụ dùng **dữ liệu giả, không có real token/password/private key**. Các URL thuộc **example.invalid** chỉ để minh họa. Bài thực hành dùng Gradle Groovy DSL, kèm Kotlin DSL, Java17, Linux/macOS và Windows PowerShell.
+All examples use **synthetic data with no real tokens/passwords/private keys**. URLs under **example.invalid** are illustrative only. The hands-on exercises use Gradle Groovy DSL alongside Kotlin DSL, Java 17, Linux/macOS, and Windows PowerShell.
 
 ---
 
-## 1. Secret là gì?
+## 1. What Is a Secret?
 
-| Loại dữ liệu | Cần giữ kín? | Rủi ro nếu lộ |
+| Data Type | Keep Secret? | Risk If Exposed |
 | --- | --- | --- |
-| Git PAT, CI token, deploy token | Có | Thay danh tính và gọi API theo scopes |
-| Maven read password | Có | Download private modules |
-| Maven deploy password/token | Có | Publish hoặc thay package |
-| Cloud access/session token | Có | Gọi cloud API đến khi hết hạn/revoke |
-| SSH private key | Có | Mạo danh user/service |
-| OpenPGP private signing key | Có | Ký artifact giả |
-| Signing passphrase | Có | Sử dụng private key đã bị lộ |
-| Keystore .p12/.pfx có private key | Có | Giả mạo hoặc ký |
-| OpenPGP public key | Không | Verify signatures |
-| Artifact signature .asc | Thường không | Public signature |
-| SHA-256 checksum, commit SHA | Không | Integrity và version identifiers |
-| Maven username | Tùy policy | Có thể là metadata nội bộ |
-| Repository hostname/path | Tùy policy | Có thể lộ internal topology |
+| Git PAT, CI token, deploy token | Yes | Impersonate identity and call APIs per scopes |
+| Maven read password | Yes | Download private modules |
+| Maven deploy password/token | Yes | Publish or overwrite packages |
+| Cloud access/session token | Yes | Call cloud APIs until expiration/revocation |
+| SSH private key | Yes | Impersonate user/service |
+| OpenPGP private signing key | Yes | Sign forged artifacts |
+| Signing passphrase | Yes | Use an exposed private key |
+| Keystore `.p12`/`.pfx` with private key | Yes | Impersonation or signing |
+| OpenPGP public key | No | Verify signatures |
+| Artifact signature `.asc` | Usually no | Public signature |
+| SHA-256 checksum, commit SHA | No | Integrity and version identifiers |
+| Maven username | Depends on policy | Can reveal internal metadata |
+| Repository hostname/path | Depends on policy | Can expose internal topology |
 
-**Đừng chỉ dựa vào extension.** File `.asc` có thể là public signature hoặc ASCII-armored *private* key; file `.pem` có thể là certificate công khai hoặc private key. Phân loại theo nội dung.
+**Do not rely on file extensions alone.** An `.asc` file can be a public signature or an ASCII-armored *private* key; a `.pem` file can be a public certificate or a private key. Classify by content.
 
-**Least privilege:** Test cần read-only artifact token thì không được nhận deploy/admin token. Tạo scope riêng cho dependency read, publishing, deployment và signing; ưu tiên short-lived credentials, rotation và audit logs.
+**Least privilege:** Tests needing a read-only artifact token must never receive a deploy/admin token. Create separate scopes for dependency read, publishing, deployment, and signing; prefer short-lived credentials, rotation, and audit logs.
 
 ---
 
-## 2. Ba ranh giới an toàn của một Gradle build
+## 2. Three Security Boundaries of a Gradle Build
 
 ~~~text
 CI secret manager / developer private store
@@ -58,7 +58,7 @@ CI secret manager / developer private store
       |           |           |
       +-----------+-----------+
                   |
-             Các điểm rò
+            Leakage points
        +----------+-----------+
        |          |           |
    Git/history   logs       JAR/ZIP/POM
@@ -69,21 +69,21 @@ CI secret manager / developer private store
               external consumers/mirrors
 ~~~
 
-Cần xét riêng:
+Evaluate each boundary separately:
 
-- **Git boundary:** file/bytes nào được track, commit và push?
-- **Execution boundary:** build.gradle, settings.gradle, buildSrc, init scripts, included builds, plugins nào được quyền đọc env và Gradle User Home?
-- **Artifact boundary:** files/bytes nào được đưa vào JAR, ZIP, POM, test reports, container images và registry?
+- **Git boundary:** which files/bytes are tracked, committed, and pushed?
+- **Execution boundary:** which `build.gradle`, `settings.gradle`, `buildSrc`, init scripts, included builds, and plugins are permitted to read env and Gradle User Home?
+- **Artifact boundary:** which files/bytes go into JARs, ZIPs, POMs, test reports, container images, and registries?
 
-**Gradle build logic không chạy trong sandbox.** Code của một plugin/build script có quyền thực thi theo OS user của Gradle process. Vì vậy **không cấp release credentials khi chạy untrusted PR build logic**, dù token không nằm trong source code.
+**Gradle build logic does not run in a sandbox.** Plugin/build script code runs with the permissions of the Gradle process's OS user. Therefore **do not provide release credentials when running untrusted PR build logic**, even if the token is not inside the source code.
 
-Một file `.env` bị .gitignore vẫn có thể bị `Zip.from(projectDir)` đóng vào artifact. Một secret không được in trên console vẫn có thể nằm trong JAR. Một CI system che password trong log không tự redact JUnit XML hoặc generated ZIP.
+A `.env` file ignored by `.gitignore` can still be packaged into an artifact by `Zip.from(projectDir)`. A secret not printed to the console can still end up inside a JAR. A CI system masking passwords in console logs does not automatically redact JUnit XML or generated ZIPs.
 
 ---
 
-## 3. Ngăn Git commit và history leak
+## 3. Preventing Git Commits and History Leaks
 
-### 3.1. .gitignore mẫu
+### 3.1. Sample `.gitignore`
 
 ~~~gitignore
 .env
@@ -103,9 +103,9 @@ build/
 out/
 ~~~
 
-`.env.example` chỉ nên lưu **tên biến và dummy value không có quyền thật**. Patterns key file có thể false-positive với public fixtures, cần review; không ignore `gradle/wrapper/` vì Wrapper là file phiên bản build cần commit.
+`.env.example` should store only **variable names and dummy values with no real privileges**. Key-file patterns can false-positive on public fixtures and need review; do not ignore `gradle/wrapper/` because the Wrapper is a versioned build file that should be committed.
 
-### 3.2. gradle.properties có thể được commit nếu chỉ là public configuration
+### 3.2. `gradle.properties` Can Be Committed If It Contains Only Public Configuration
 
 ~~~properties
 org.gradle.caching=true
@@ -113,9 +113,9 @@ org.gradle.jvmargs=-Xmx1g
 org.gradle.warning.mode=summary
 ~~~
 
-Không đặt token/password/private key trong project-root gradle.properties đã được track. Với developer credentials, ưu tiên OS keychain/secret manager hoặc user-level `GRADLE_USER_HOME/gradle.properties` ngoài Git và có quyền hạn chế.
+Do not place tokens/passwords/private keys in a tracked project-root `gradle.properties`. For developer credentials, prefer an OS keychain/secret manager or user-level `GRADLE_USER_HOME/gradle.properties` outside Git with restricted permissions.
 
-### 3.3. Kiểm đường dẫn có được Git track hay không
+### 3.3. Checking Whether Paths Are Tracked by Git
 
 ~~~bash
 git status --short
@@ -125,41 +125,41 @@ git ls-files -- '*.p12' '*.pfx' '*.keystore'
 git check-ignore -v .env
 ~~~
 
-Những lệnh này chỉ kiểm tên file/rules, không in secret values. Lưu ý **.gitignore không tự ngăn Git tiếp tục track một file đã commit**.
+These commands only check filenames/rules without printing secret values. Note that **`.gitignore` does not stop Git from continuing to track an already-committed file**.
 
-### 3.4. Xóa file khỏi commit mới chưa xóa khỏi history
+### 3.4. Deleting a File from a New Commit Does Not Remove It from History
 
 ~~~text
-Commit A: chứa token trong .env
-Commit B: xóa .env
-HEAD hiện tại: không có file
-History: Commit A vẫn có token
+Commit A: contains token in .env
+Commit B: deletes .env
+Current HEAD: file absent
+History: Commit A still contains the token
 ~~~
 
-`git rm --cached -- .env` có thể bỏ file khỏi index mà giữ file local, nhưng **không revoke token, không xóa blobs cũ, không xóa forks/clones/backups**.
+`git rm --cached -- .env` removes the file from the index while keeping the local file, but **does not revoke the token, delete old blobs, or purge forks/clones/backups**.
 
-Khi phát hiện token thật bị commit:
-1. Báo security/repository owner.
-2. **Revoke/disable** token càng sớm càng tốt.
-3. Rotate token mới ít quyền hơn, cập nhật secret manager.
-4. Điều tra Git history, branches/tags, forks, logs, CI artifacts và mirrors.
-5. Phối hợp history cleanup với admins; không tự force-push/rewrite history trên repo nhóm.
-6. Quét lại nguồn và outputs để ngăn tái phát.
+When a real token is found committed:
+1. Notify security/repository owners.
+2. **Revoke/disable** the token as soon as possible.
+3. Rotate to a new token with narrower permissions and update the secret manager.
+4. Investigate Git history, branches/tags, forks, logs, CI artifacts, and mirrors.
+5. Coordinate history cleanup with admins; do not unilaterally force-push/rewrite history on a team repo.
+6. Rescan sources and outputs to prevent recurrence.
 
-**History rewriting không thay cho revoke.** Những bản sao ngoài tầm kiểm soát có thể vẫn chứa secret.
+**History rewriting does not replace revocation.** Copies outside your control may still hold the secret.
 
-### 3.5. Secret scanning nhiều tầng
+### 3.5. Multi-Layer Secret Scanning
 
-Nên scan pre-commit/push, PR/MR, protected branches, history theo policy và **actual build artifacts**. Một scanner có thể miss token đã mã hóa/chia nhỏ trong binary hoặc false-positive trên public cert; findings cần review và redact, không copy raw secret vào issue công khai.
+Scan pre-commit/push, PRs/MRs, protected branches, history per policy, and **actual build artifacts**. A scanner can miss encrypted/split tokens in binaries or false-positive on public certs; findings must be reviewed and redacted rather than copying raw secrets into public issues.
 
 ---
 
-## 4. Không hardcode vào Java, Groovy, Kotlin hoặc resources
+## 4. Do Not Hardcode in Java, Groovy, Kotlin, or Resources
 
-### 4.1. Anti-pattern Gradle
+### 4.1. Gradle Anti-Pattern
 
 ~~~groovy
-// Phản ví dụ — đây chỉ là chuỗi giả, không được thay bằng secret thật.
+// Anti-pattern — this is a dummy string only, never replace with a real secret.
 repositories {
     maven {
         url = uri('https://repo.example.invalid/private')
@@ -171,9 +171,9 @@ repositories {
 }
 ~~~
 
-Nếu real password được commit vào build.gradle, Git history và PR diffs đã lưu nó. Không phải chỉ khi build chạy mới có rò rỉ.
+If a real password is committed to `build.gradle`, Git history and PR diffs already store it. Exposure does not wait for the build to run.
 
-### 4.2. Java private modifier không bảo vệ secret khỏi người có JAR
+### 4.2. Java `private` Modifier Does Not Protect a Secret from Someone with the JAR
 
 ~~~java
 public final class BadConfig {
@@ -182,11 +182,11 @@ public final class BadConfig {
 }
 ~~~
 
-Compiled class có thể chứa string constant. Người nhận JAR có thể decompile hoặc dùng binary string scanner. **private** chỉ là visibility trong Java, không là encryption. Obfuscation cũng không làm hardcoded production token trở nên an toàn.
+Compiled classes can contain string constants. Anyone receiving the JAR can decompile it or run a binary string scanner. **`private`** is Java visibility, not encryption. Obfuscation does not make a hardcoded production token safe either.
 
-### 4.3. Resource packaging
+### 4.3. Resource Packaging
 
-Nếu secret được lưu dưới:
+If a secret is stored under:
 
 ~~~text
 src/main/resources/application.properties
@@ -194,59 +194,59 @@ src/main/resources/.env
 src/main/resources/private-key.asc
 ~~~
 
-nó có thể đi vào `processResources → jar → distZip` và Maven artifacts. Application resource có thể chứa **public defaults**, nhưng production secrets phải được inject khi chạy ứng dụng hoặc deploy, không nằm trong source/resources.
+it can flow through `processResources → jar → distZip` and Maven artifacts. Application resources may hold **public defaults**, whereas production secrets must be injected at runtime or deploy time, never placed in source/resources.
 
-Generated source/resources, JAR manifest, POM, sourcesJar, javadocJar và shaded JAR cũng cần được kiểm tra. Không dùng `from(projectDir)` tùy tiện trong `jar`/`zip` tasks.
+Generated sources/resources, JAR manifests, POMs, `sourcesJar`, `javadocJar`, and shaded JARs must also be checked. Never carelessly use `from(projectDir)` in `jar`/`zip` tasks.
 
-### 4.4. Test fixtures và reports
+### 4.4. Test Fixtures and Reports
 
-Tests có thể ghi HTTP Authorization headers, cookies, snapshot từ production, exception messages chứa tokens hoặc internal certificates. JUnit XML/HTML có thể giữ stdout. CI masking của console **không tự làm sạch test report files**. Dùng synthetic fixtures và redact ở nguồn.
+Tests can log HTTP Authorization headers, cookies, production snapshots, or exception messages holding tokens or internal certificates. JUnit XML/HTML can retain stdout. CI console masking **does not sanitize test report files**. Use synthetic fixtures and redact at the source.
 
 ---
 
-## 5. Gradle User Home và Provider API
+## 5. Gradle User Home and the Provider API
 
-### 5.1. GRADLE_USER_HOME không phải public artifact
+### 5.1. `GRADLE_USER_HOME` Is Not a Public Artifact
 
-Mặc định là `~/.gradle` trên Unix và `.gradle` ở user profile trên Windows. Có thể chứa:
-- `gradle.properties` của user.
+Default is `~/.gradle` on Unix and `.gradle` in the user profile on Windows. It can contain:
+- User `gradle.properties`.
 - Gradle Wrapper distributions.
-- Init scripts trong init.d.
+- Init scripts in `init.d`.
 - Daemon logs.
-- Dependency and Build Cache.
+- Dependency and Build Caches.
 - Key/configuration state.
 
-User-level `gradle.properties` thường là **plain text**, không phải secret vault mã hóa. Với file thuộc user hiện tại trên Linux/macOS:
+User-level `gradle.properties` is typically **plain text**, not an encrypted secret vault. For files owned by the current user on Linux/macOS:
 
 ~~~bash
 chmod 700 ~/.gradle
 chmod 600 ~/.gradle/gradle.properties
 ~~~
 
-Windows phải dùng NTFS ACL. Không dùng chung Gradle User Home giữa các trust domains hoặc upload nguyên thư mục như public CI artifact.
+Windows must use NTFS ACLs. Never share a Gradle User Home across trust domains or upload the entire directory as a public CI artifact.
 
-### 5.2. Environment injection qua CI secret store
+### 5.2. Environment Injection via CI Secret Store
 
-GitLab CI/CD Variables, Jenkins Credentials, Vault hoặc workload identity có thể cấp credentials chỉ trong job có quyền. Tránh đặt actual values trong `.gitlab-ci.yml`, `Jenkinsfile`, root gradle.properties hoặc shell history.
+GitLab CI/CD Variables, Jenkins Credentials, Vault, or workload identity can grant credentials only in authorized jobs. Avoid placing actual values in `.gitlab-ci.yml`, `Jenkinsfile`, root `gradle.properties`, or shell history.
 
-Env variables vẫn có thể bị process cùng OS user/privileged code đọc; vì vậy **trusted runner isolation** và least privilege quan trọng không kém việc che console output.
+Env variables can still be read by processes running as the same OS user/privileged code; hence **trusted runner isolation** and least privilege are just as critical as hiding console output.
 
-### 5.3. Project properties Gradle từ environment
+### 5.3. Gradle Project Properties from Environment
 
-Gradle nhận env names dạng:
+Gradle maps environment variable names formatted as:
 
 ~~~text
 ORG_GRADLE_PROJECT_myProperty
 ~~~
 
-thành project property `myProperty`. Với repository identity `privateReleases`, CI sẽ dùng:
+to project property `myProperty`. For repository identity `privateReleases`, CI uses:
 
 ~~~text
 ORG_GRADLE_PROJECT_privateReleasesUsername
 ORG_GRADLE_PROJECT_privateReleasesPassword
 ~~~
 
-Không có real credentials trong tên biến.
+There are no real credentials in these variable names.
 
 ### 5.4. Provider API
 
@@ -258,22 +258,22 @@ def endpoint = providers.environmentVariable('PUBLIC_ENDPOINT')
     .orElse('https://api.example.invalid')
 ~~~
 
-Đây là ví dụ **public config**. Providers giúp lazy resolution, nhưng nếu `println provider.get()` với password hoặc đặt secret vào task outputs, nó vẫn rò. Với Maven credentials hãy ưu tiên Gradle typed credentials API.
+This is an example of **public config**. Providers enable lazy resolution, but `println provider.get()` on a password or placing a secret into task outputs still leaks it. For Maven credentials, prefer Gradle's typed credentials API.
 
-### 5.5. Không truyền secret ở command line
+### 5.5. Do Not Pass Secrets on the Command Line
 
 ~~~bash
-# Phản ví dụ: dummy string, không dùng real password.
+# Anti-pattern: dummy string, never use a real password.
 ./gradlew publish -PreleasePassword=DUMMY_NOT_A_REAL_SECRET
 ~~~
 
-Real secret ở -P/-D, URL user:token@host hoặc shell command có Authorization literal có thể xuất hiện trong process listing, shell history và logs. Chuyển sang secret store/environment hoặc Gradle credential providers.
+Real secrets in `-P`/`-D`, `user:token@host` URLs, or shell commands with literal Authorization values can appear in process listings, shell history, and logs. Switch to a secret store/environment or Gradle credential providers.
 
 ---
 
-## 6. Gradle PasswordCredentials: đúng repository identity
+## 6. Gradle PasswordCredentials: Matching the Repository Identity
 
-### 6.1. Groovy DSL cho dependency repository
+### 6.1. Groovy DSL for a Dependency Repository
 
 ~~~groovy
 repositories {
@@ -285,22 +285,22 @@ repositories {
 }
 ~~~
 
-Gradle nhận repository name `privateDependencies` làm prefix, tự lookup:
+Gradle uses repository name `privateDependencies` as a prefix and automatically looks up:
 - `privateDependenciesUsername`
 - `privateDependenciesPassword`
 
-CI có thể cấp thông qua:
+CI can provide them via:
 
 ~~~text
 ORG_GRADLE_PROJECT_privateDependenciesUsername
 ORG_GRADLE_PROJECT_privateDependenciesPassword
 ~~~
 
-URL example.invalid không phải server để truy cập thật.
+The `example.invalid` URL is not a real server to reach.
 
-### 6.2. Groovy DSL cho publishing repository
+### 6.2. Groovy DSL for a Publishing Repository
 
-Project cần áp `maven-publish` trước:
+The project must apply `maven-publish` first:
 
 ~~~groovy
 publishing {
@@ -314,13 +314,13 @@ publishing {
 }
 ~~~
 
-Lookup theo:
+Looked up by:
 - `privateReleasesUsername`
 - `privateReleasesPassword`
 
-Không ghi giá trị password vào build script. **Read-only** dependency repository identity và **write** publishing identity cần được tách. Creds có thể chỉ được yêu cầu khi task thực sự cần private repository.
+Never put password values in the build script. **Read-only** dependency repository identities and **write** publishing identities must be separated. Credentials may only be requested when a task actually needs the private repository.
 
-### 6.3. Kotlin DSL tương đương
+### 6.3. Kotlin DSL Equivalent
 
 ~~~kotlin
 repositories {
@@ -342,28 +342,28 @@ publishing {
 }
 ~~~
 
-Đoạn `publishing` chỉ hợp lệ trong project áp `maven-publish`. Typed Gradle credentials giúp lookup/redact trong Gradle-managed diagnostics, nhưng plugin độc hại vẫn có thể đọc env theo OS permissions; nó không phải sandbox.
+The `publishing` block is only valid in a project applying `maven-publish`. Typed Gradle credentials enable lookup/redaction in Gradle-managed diagnostics, yet a malicious plugin can still read env under OS permissions; it is not a sandbox.
 
-### 6.4. HTTP header authentication
+### 6.4. HTTP Header Authentication
 
-Một số repository dùng HTTP header token thay Basic username/password. Gradle hỗ trợ `HttpHeaderCredentials`/`HttpHeaderAuthentication`. Chọn đúng server API, không nhét token vào URL query hay userinfo. Nếu provider hỗ trợ short-lived identity/OIDC, ưu tiên khi phù hợp.
+Some repositories use an HTTP header token instead of Basic username/password. Gradle supports `HttpHeaderCredentials`/`HttpHeaderAuthentication`. Choose the matching server API rather than stuffing tokens into URL queries or userinfo. Prefer short-lived identity/OIDC when supported by the provider.
 
 ---
 
-## 7. Private signing key và Gradle Signing Plugin
+## 7. Private Signing Keys and the Gradle Signing Plugin
 
-### 7.1. Chữ ký không mã hóa JAR
+### 7.1. Signatures Do Not Encrypt JARs
 
-Digital signature cho phép xác minh artifact gắn với signing identity và nội dung không bị sửa sau khi ký theo trust model; nó **không che file contents**. Một artifact bị hardcode password vẫn lộ dù có chữ ký hợp lệ.
+A digital signature lets consumers verify that an artifact is bound to a signing identity and has not been modified after signing per the trust model; it **does not hide file contents**. An artifact with a hardcoded password is still exposed even with a valid signature.
 
-- **Private key** và **passphrase** phải giữ kín.
-- **Public key/fingerprint** thường có thể phân phối để verify.
-- **Signature .asc** của artifact thường là output công khai.
-- File `.asc` có thể chứa armored private key; cần phân loại bằng nội dung.
+- **Private keys** and **passphrases** must stay secret.
+- **Public keys/fingerprints** can usually be distributed for verification.
+- An artifact's **`.asc` signature** is normally a public output.
+- An `.asc` file can contain an armored private key; classify by content.
 
-### 7.2. Signing publication từ environment
+### 7.2. Signing Publications from Environment
 
-Trong Java project:
+In a Java project:
 
 ~~~groovy
 plugins {
@@ -391,11 +391,11 @@ signing {
 }
 ~~~
 
-CI cần cấp ASCII-armored private key và passphrase từ protected secrets store trong release stage. Không commit vào Git, không ghi private keyring xuống build/ và không archive credentials.
+CI must supply the ASCII-armored private key and passphrase from a protected secrets store in the release stage. Never commit them to Git, write a private keyring into `build/`, or archive credentials.
 
-### 7.3. Fail closed khi release đòi chữ ký
+### 7.3. Fail Closed When Release Requires Signatures
 
-Không viết logic “key vắng thì bỏ qua sign rồi publish unsigned” nếu release policy yêu cầu signed artifacts. Trong release script đã được cấp secrets:
+Do not write logic like "if key is absent, skip signing and publish unsigned" when release policy mandates signed artifacts. In a release script supplied with secrets:
 
 ~~~bash
 test -n "$SIGNING_KEY"
@@ -404,11 +404,11 @@ test -n "$SIGNING_PASSWORD"
     publishMavenJavaPublicationToPrivateReleasesRepository
 ~~~
 
-Fragment này chỉ chạy khi thật sự có Maven publication, protected repo, ký và CI credentials. Chạy `--no-configuration-cache` có thể hợp lý cho release chưa audit configuration state; nó không loại bỏ key khỏi JVM process memory.
+This fragment only runs when a real Maven publication, protected repo, signing, and CI credentials exist. Running `--no-configuration-cache` can be reasonable for a release whose configuration state is unaudited; it does not remove the key from JVM process memory.
 
-### 7.4. gpg-agent và subkeys
+### 7.4. `gpg-agent` and Subkeys
 
-Gradle còn hỗ trợ:
+Gradle also supports:
 
 ~~~groovy
 signing {
@@ -417,58 +417,58 @@ signing {
 }
 ~~~
 
-Cần GnuPG, gpg-agent, key selection và trusted machine. Signing subkey thay master private key có thể thu hẹp phạm vi compromise và dễ revoke/rotate hơn. In-memory signing không bảo đảm secrets không bị plugin khác capture; vẫn phải cô lập Gradle process.
+Requires GnuPG, `gpg-agent`, key selection, and a trusted machine. Using a signing subkey instead of the master private key narrows compromise impact and simplifies revocation/rotation. In-memory signing does not guarantee another plugin cannot capture secrets; the Gradle process must still be isolated.
 
 ---
 
-## 8. Artifact, logs và cache: kiểm đầu ra thật
+## 8. Artifacts, Logs, and Caches: Inspect Actual Outputs
 
-### 8.1. Không đóng gói cả project root
+### 8.1. Do Not Package the Entire Project Root
 
 ~~~groovy
-// Phản ví dụ nguy hiểm:
+// Dangerous anti-pattern:
 tasks.named('jar') {
     from(projectDir)
 }
 ~~~
 
-Cấu hình này có thể lấy local config, .env và key file vào JAR. Ưu tiên output từ Java sourceSet và explicit allowlist. `exclude` globs có thể giảm lỗi tên file nhưng không ngăn Java class constants hoặc secret bên trong file có tên bình thường.
+This configuration can pull local configs, `.env`, and key files into the JAR. Prefer outputs from Java `sourceSet`s and an explicit allowlist. `exclude` globs reduce filename mistakes but cannot stop Java class constants or secrets inside normally named files.
 
-### 8.2. Scope cần audit
+### 8.2. Scope to Audit
 
-- build/libs JARs, application distribution ZIP/TAR.
-- sourcesJar, javadocJar, shaded artifacts.
+- `build/libs` JARs, application distribution ZIP/TARs.
+- `sourcesJar`, `javadocJar`, shaded artifacts.
 - POM/Gradle Module Metadata/manifests.
 - Generated resources.
 - Test XML/HTML, coverage reports, log files.
-- Docker build context và image layers.
-- CI artifacts và Maven registry publications.
+- Docker build context and image layers.
+- CI artifacts and Maven registry publications.
 
-Scan **actual bytes trước upload**, không chỉ Git diff. Một public artifact có thể chứa secret không xuất hiện ở console.
+Scan **actual bytes before uploading**, not only Git diffs. A public artifact can hold a secret that never appeared on the console.
 
-### 8.3. Log/Build Scan
+### 8.3. Logs/Build Scans
 
-Không `println` token, không log credentials qua `logger.lifecycle`, error messages, request dumps, test assertion outputs. GitLab/Jenkins masking chỉ giảm rò qua một số console patterns, không tự scan reports/binaries. Build Scan có thể publish metadata/logs/custom values ra dịch vụ bên ngoài: kiểm access control, redaction và retention.
+Never `println` tokens, nor log credentials via `logger.lifecycle`, error messages, request dumps, or test assertion outputs. GitLab/Jenkins masking only reduces leaks matching certain console patterns; it does not scan reports/binaries. Build Scans can publish metadata/logs/custom values to an external service: verify access control, redaction, and retention.
 
 ### 8.4. Gradle Build Cache
 
-Build Cache lưu task outputs. Một cacheable task tạo file chứa token sẽ khiến remote/local cache có thể lưu token và phân phối lại. Không viết secret vào @OutputFile/@OutputDirectory; không đánh dấu secret-bearing side-effect task là cacheable.
+The Build Cache stores task outputs. A cacheable task producing a file containing a token causes local/remote caches to store and redistribute that token. Never write secrets into `@OutputFile`/`@OutputDirectory`; never mark secret-bearing side-effect tasks as cacheable.
 
 ### 8.5. Configuration Cache
 
-Configuration Cache có thể lưu sensitive configuration/task graph state. Gradle có cơ chế encryption ở các versions hiện đại, nhưng phải bảo vệ directory/key/Gradle User Home và không đưa state vào shared untrusted CI cache. Review plugins bắt giữ secret lúc configuration; cân nhắc tắt cache cho release khi chưa audit.
+The Configuration Cache can store sensitive configuration/task graph state. Gradle encrypts it in modern versions, yet the directory/key/Gradle User Home must still be protected and never placed into a shared untrusted CI cache. Review plugins that capture secrets at configuration time; consider disabling the cache for releases unless audited.
 
-### 8.6. Remote cache trust
+### 8.6. Remote Cache Trust
 
-Untrusted PR builds không có quyền push trusted remote Build Cache, vì cache poisoning có thể cung cấp output giả. Dùng ACL, authentication và trusted/untrusted cache namespaces tách biệt.
+Untrusted PR builds must not have push access to a trusted remote Build Cache, because cache poisoning can supply fake outputs. Use ACLs, authentication, and separate trusted/untrusted cache namespaces.
 
 ---
 
-## 9. Lab Java 17 đầy đủ: build một artifact công khai
+## 9. Complete Java 17 Lab: Building a Public Artifact
 
-Lab không dùng token/password/key thật. Nó tạo **public report**, kiểm text và build distribution ZIP, để thấy khác nhau giữa source inputs và actual outputs.
+This lab uses no real tokens/passwords/keys. It generates a **public report**, verifies its text, and builds a distribution ZIP to show the difference between source inputs and actual outputs.
 
-### 9.1. File tree
+### 9.1. File Tree
 
 ~~~text
 safe-artifact-demo/
@@ -484,7 +484,7 @@ safe-artifact-demo/
 └── tools/ArchiveNameAudit.java
 ~~~
 
-Gradle Wrapper phải được tạo từ Gradle tin cậy hoặc lấy từ repository đã xác minh; không tự viết gradle-wrapper.jar. Sử dụng JDK17 và Wrapper tương thích.
+The Gradle Wrapper must be created from a trusted Gradle installation or taken from a verified repository; never hand-craft `gradle-wrapper.jar`. Use JDK 17 and a compatible Wrapper.
 
 ### 9.2. settings.gradle
 
@@ -558,7 +558,7 @@ publishing {
 }
 ~~~
 
-**application** cung cấp Java source set, runtime classpath và `distZip`; **maven-publish** có local publication, chưa có remote credentials. `createPublicReport` chỉ sinh public metadata, `verifyPublicReport` kiểm nội dung chuẩn.
+**`application`** provides the Java source set, runtime classpath, and `distZip`; **`maven-publish`** provides a local publication without remote credentials. `createPublicReport` only generates public metadata, and `verifyPublicReport` checks the canonical content.
 
 ### 9.4. src/main/java/demo/SafeRelease.java
 
@@ -606,9 +606,9 @@ public final class SafeRelease {
 }
 ~~~
 
-**Java17 runnable**, không đọc env secrets và không đưa absolute output path vào public file content.
+**Java 17 runnable**, reads no env secrets, and does not write the absolute output path into public file content.
 
-### 9.5. .gitignore
+### 9.5. `.gitignore`
 
 ~~~gitignore
 .gradle/
@@ -623,7 +623,7 @@ out/
 *.keystore
 ~~~
 
-### 9.6. Lệnh chạy Gradle
+### 9.6. Gradle Run Commands
 
 Linux/macOS:
 
@@ -638,14 +638,14 @@ Windows PowerShell:
 .\gradlew.bat clean verifyPublicReport distZip
 ~~~
 
-Trong clean run, stdout do code và task action in:
+In a clean run, stdout printed by the code and task action:
 
 ~~~text
 PUBLIC_REPORT_CREATED
 PUBLIC_REPORT_VERIFIED
 ~~~
 
-Gradle còn task logs/BUILD SUCCESSFUL. Sau lần đầu, Gradle có thể đánh dấu createPublicReport UP-TO-DATE, nên không in lại dòng action.
+Gradle also prints task logs/`BUILD SUCCESSFUL`. After the first run, Gradle may mark `createPublicReport` `UP-TO-DATE`, omitting the action's line.
 
 File:
 
@@ -653,22 +653,22 @@ File:
 build/reports/public-release.txt
 ~~~
 
-nội dung chính xác:
+exact content:
 
 ~~~text
 component=safe-artifact-demo
 version=1.0.0
 ~~~
 
-Application distribution thông thường:
+Typical application distribution:
 
 ~~~text
 build/distributions/safe-artifact-demo-1.0.0.zip
 ~~~
 
-ZIP bao gồm start scripts/JAR, không tự chứa tất cả các files trong build/. Chỉ audit file sẽ thực sự upload.
+The ZIP contains start scripts/JARs and does not automatically include every file under `build/`. Only audit the files that will actually be uploaded.
 
-### 9.7. Java chạy độc lập với javac
+### 9.7. Running Java Standalone with `javac`
 
 Linux/macOS:
 
@@ -697,19 +697,19 @@ java -cp out demo.SafeRelease out\public-release.txt
 Get-Content out\public-release.txt
 ~~~
 
-### 9.8. Maven local
+### 9.8. Maven Local
 
 ~~~bash
 ./gradlew publishToMavenLocal
 ~~~
 
-Xuất bản publication trong **~/.m2/repository** hoặc Maven local path tương ứng, không gọi remote publishing API, không cần secret. Local publish không thay thế kiểm binary trước khi mang đi release.
+Publishes the publication to **`~/.m2/repository`** or the corresponding Maven local path, without calling remote publishing APIs or needing secrets. Local publishing does not replace checking binaries before releasing.
 
 ---
 
-## 10. Java 17 kiểm tên entry trong JAR/ZIP
+## 10. Java 17 Entry-Name Check Inside JAR/ZIP
 
-Công cụ dưới đây kiểm một số **tên entry nguy hiểm**, không đọc contents. Nó chỉ là heuristic phụ, **không thay thế secret scanner chuyên nghiệp**, không phát hiện token trong .class, nested JAR hoặc file có tên bình thường.
+The tool below checks for certain **dangerous entry names** without reading contents. It is only an auxiliary heuristic, **does not replace a professional secret scanner**, and does not detect tokens inside `.class` files, nested JARs, or normally named files.
 
 File **tools/ArchiveNameAudit.java**:
 
@@ -769,7 +769,7 @@ public final class ArchiveNameAudit {
 }
 ~~~
 
-Compile và chạy sau build:
+Compile and run after building:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 -d out \
@@ -782,25 +782,25 @@ java -cp out ArchiveNameAudit \
     build/distributions/safe-artifact-demo-1.0.0.zip
 ~~~
 
-Với layout của lab, mỗi lần audit in:
+With the lab layout, each audit prints:
 
 ~~~text
 ARCHIVE_NAME_AUDIT_OK
 ~~~
 
-Nếu có entry name match rule, nó ném IllegalStateException không dump secret content. Chỉ pass filename check không chứng minh artifact không có secret. Production cần scan binary contents, nested archives, manifests/POM và reports với redaction và size/depth limits.
+If an entry name matches a rule, it throws `IllegalStateException` without dumping secret content. Passing a filename check alone does not prove an artifact is free of secrets. Production requires scanning binary contents, nested archives, manifests/POMs, and reports with redaction and size/depth limits.
 
 ---
 
-## 11. Kotlin DSL tương đương
+## 11. Kotlin DSL Equivalent
 
-Java files không đổi. settings.gradle.kts:
+Java files are unchanged. `settings.gradle.kts`:
 
 ~~~kotlin
 rootProject.name = "safe-artifact-demo"
 ~~~
 
-build.gradle.kts:
+`build.gradle.kts`:
 
 ~~~kotlin
 plugins {
@@ -868,7 +868,7 @@ publishing {
 }
 ~~~
 
-Không giữ cả Groovy và Kotlin settings/build files có nội dung mâu thuẫn. Kotlin release signing fragment:
+Do not keep both Groovy and Kotlin settings/build files with conflicting definitions. Kotlin release signing fragment:
 
 ~~~kotlin
 plugins {
@@ -886,13 +886,13 @@ signing {
 }
 ~~~
 
-Cần publication mavenJava và protected signing stage.
+Requires the `mavenJava` publication and a protected signing stage.
 
 ---
 
-## 12. GitLab: protected variables thay YAML plaintext
+## 12. GitLab: Protected Variables Instead of YAML Plaintext
 
-Tạo variables trong GitLab CI/CD Variables hoặc secret manager:
+Create variables in GitLab CI/CD Variables or a secret manager:
 
 ~~~text
 ORG_GRADLE_PROJECT_privateReleasesUsername
@@ -901,7 +901,7 @@ SIGNING_KEY
 SIGNING_PASSWORD
 ~~~
 
-Chỉ tên biến được ghi vào tài liệu, actual values do admin cấp; chọn protected/masked/file-type phù hợp. Không cấp release credentials cho fork MR hoặc untrusted code.
+Only the variable names are documented; actual values are provisioned by admins, using appropriate protected/masked/file-type options. Never grant release credentials to fork MRs or untrusted code.
 
 Release job fragment:
 
@@ -918,13 +918,13 @@ release_maven:
     - ./gradlew --no-daemon --no-configuration-cache publishMavenJavaPublicationToPrivateReleasesRepository
 ~~~
 
-Cần pipeline stages, trusted runner/protected tags, repository thật, publication và permission policy. `when: manual` không thay server-side protection. Không dùng artifacts paths toàn repo hoặc cache cả GRADLE_USER_HOME chứa secrets.
+Requires pipeline stages, trusted runners/protected tags, a real repository, publication, and permission policy. `when: manual` does not replace server-side protection. Do not use artifact paths covering the entire repo or cache the entire `GRADLE_USER_HOME` containing secrets.
 
 ---
 
-## 13. Jenkins: withCredentials + isolated agent
+## 13. Jenkins: `withCredentials` + Isolated Agent
 
-Jenkins admin tạo credential ID **private-repo-release** kiểu username/password. Declarative Pipeline fragment:
+Jenkins admin creates credential ID **private-repo-release** of type username/password. Declarative Pipeline fragment:
 
 ~~~groovy
 pipeline {
@@ -962,11 +962,11 @@ pipeline {
 }
 ~~~
 
-Requires Linux shell, Jenkins Pipeline/Credentials plugin, JDK/Wrapper, SCM tag context, Maven publication và protected permission. Windows agent phải dùng bat/gradlew.bat. Single-quoted Groovy sh tránh interpolate secrets thành command string trước khi shell nhận. **withCredentials masking không ngăn plugin độc hại đọc env, không scan artifact contents và không thay runner isolation**.
+Requires a Linux shell, Jenkins Pipeline/Credentials plugins, JDK/Wrapper, SCM tag context, Maven publication, and protected permissions. Windows agents must use `bat`/`gradlew.bat`. Single-quoted Groovy `sh` prevents secrets from being interpolated into the command string before the shell receives it. **`withCredentials` masking does not stop a malicious plugin from reading env, does not scan artifact contents, and does not replace runner isolation.**
 
 ---
 
-## 14. Release quality gate
+## 14. Release Quality Gate
 
 ~~~text
 Untrusted pull/merge request
@@ -986,196 +986,196 @@ Protected release tag
    -> Cleanup runner and expire credentials
 ~~~
 
-Dùng artifact allowlist, không archive cả project root/Gradle User Home. Nếu muốn publish **đúng bytes đã được test**, dùng artifact handoff với checksum/provenance; đừng build lại tùy tiện rồi giả định output giống hệt. Signatures bảo đảm integrity/identity theo trust policy, không quét secret.
+Use an artifact allowlist; never archive the entire project root or Gradle User Home. To publish **the exact bytes that were tested**, use artifact handoff with checksums/provenance rather than casually rebuilding and assuming identical outputs. Signatures guarantee integrity/identity per trust policy; they do not scan for secrets.
 
 ---
 
-## 15. Incident response
+## 15. Incident Response
 
-Khi phát hiện token/password/private key trong Git hoặc artifact:
+When a token/password/private key is discovered in Git or an artifact:
 
-1. **Báo ngay security/release owner.**
-2. **Revoke/disable credential** theo policy, không đợi cleanup Git history.
-3. **Rotate** sang credential mới với scopes hẹp hơn.
-4. **Điều tra phạm vi**: commits, forks, tags, logs, Build Scans, CI artifacts/caches, package registry/mirrors, downloads.
-5. **Sửa build source**, resource processing, packaging, logging và permissions.
-6. **Phối hợp history rewrite** với admins nếu cần; không tự force push repo shared.
-7. **Quarantine/purge** artifacts/cache có thể kiểm soát, phát hành bản sửa với provenance.
-8. **Audit misuse** và ký giả nếu signing key đã lộ.
-9. **Retest bằng synthetic data**, scanner trên actual outputs.
-10. **Post-incident review** để ngăn tái diễn.
+1. **Immediately notify security/release owners.**
+2. **Revoke/disable the credential** per policy without waiting for Git history cleanup.
+3. **Rotate** to a new credential with narrower scopes.
+4. **Investigate scope:** commits, forks, tags, logs, Build Scans, CI artifacts/caches, package registries/mirrors, downloads.
+5. **Fix the build source**, resource processing, packaging, logging, and permissions.
+6. **Coordinate history rewriting** with admins if needed; never unilaterally force-push shared repos.
+7. **Quarantine/purge** controllable artifacts/caches, and release a fixed version with provenance.
+8. **Audit misuse** and forged signatures if a signing key was exposed.
+9. **Retest with synthetic data** and run scanners against actual outputs.
+10. **Conduct a post-incident review** to prevent recurrence.
 
-Nếu private signing key lộ, phải revoke/retire key/subkey, cập nhật trusted public key cho consumers và kiểm chữ ký/artifacts đáng ngờ. **Xóa file key khỏi HEAD không khôi phục trust**.
+If a private signing key leaks, revoke/retire the key/subkey, update consumers' trusted public keys, and audit suspect signatures/artifacts. **Deleting a key file from `HEAD` does not restore trust.**
 
 ---
 
 ## 16. Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Maven auth fail | Repo name/env prefix sai | Kiểm property names, không in values |
-| Test bắt buộc phải có publish password | Credential lookup quá sớm | Chỉ yêu cầu trên publish tasks |
-| .env bị ignore nhưng ZIP chứa | Task copy project root | Whitelist inputs, scan artifact |
-| Token đã xóa khỏi Git HEAD nhưng còn | Commit history | Revoke, coordinated cleanup |
-| JAR có token | Java constant/resource | Rotate, loại source, rebuild và scan |
-| Signing Plugin không tìm key | Missing CI bindings/gpg-agent | Kiểm presence và permissions |
-| Release unsigned dù required | Fail-closed gate thiếu | Chặn publish nếu key vắng |
-| JUnit XML chứa Authorization | Test logging thiếu redaction | Sanitize ở nguồn, purge files |
-| Build Scan có token | Logger/custom values leak | Restrict scan, rotate |
-| Jenkins secret trong command | Groovy interpolation/trace | Single-quoted sh, set +x |
-| GitLab masked var vẫn rò | Binary artifact/encoded output | Scan actual files, rotate |
-| Build Cache chứa secret | Task outputs nhạy cảm | Purge, sửa task, revoke |
-| Configuration Cache nhạy cảm | Plugin capture secret | Isolate storage/key và audit plugin |
-| Audit filenames PASS nhưng scanner FAIL | Token trong binary/nested JAR | Dùng content scanner |
-| Gradle User Home bị archive | CI glob quá rộng | Restrict paths, clean up |
-| PR có publish rights | CI trust policy sai | Protected refs/runner/credentials |
-| Signing key đã lộ | Key compromise | Revoke/rotate và audit signatures |
+| Maven auth fails | Wrong repo name/env prefix | Check property names; never print values |
+| Tests require publish password | Credential lookup happens too early | Require only on publish tasks |
+| `.env` is ignored yet ZIP contains it | Task copies project root | Allowlist inputs; scan artifacts |
+| Token deleted from Git `HEAD` yet still present | Commit history | Revoke, coordinated cleanup |
+| JAR contains token | Java constant/resource | Rotate, remove source, rebuild and scan |
+| Signing Plugin cannot find key | Missing CI bindings/`gpg-agent` | Check presence and permissions |
+| Release unsigned despite requirement | Missing fail-closed gate | Block publish if key is absent |
+| JUnit XML contains Authorization | Test logging lacks redaction | Sanitize at source, purge files |
+| Build Scan contains token | Logger/custom values leak | Restrict scans, rotate |
+| Jenkins secret in command | Groovy interpolation/trace | Single-quoted `sh`, `set +x` |
+| GitLab masked var still leaks | Binary artifact/encoded output | Scan actual files, rotate |
+| Build Cache contains secret | Sensitive task outputs | Purge, fix task, revoke |
+| Configuration Cache sensitive | Plugin captures secret | Isolate storage/key and audit plugin |
+| Filename audit PASSES yet scanner FAILS | Token inside binary/nested JAR | Use a content scanner |
+| Gradle User Home archived | Overly broad CI glob | Restrict paths, clean up |
+| PR has publish rights | Misconfigured CI trust policy | Protected refs/runners/credentials |
+| Signing key exposed | Key compromise | Revoke/rotate and audit signatures |
 
 ---
 
-## 17. Bài tập có đáp án
+## 17. Exercises with Answers
 
-### Bài 1. .env đã .gitignore có thể vào ZIP không?
+### Exercise 1. Can a `.gitignore`d `.env` file end up inside a ZIP?
 
-**Đáp án:** Có. Gradle task có thể đọc file untracked. Quét actual archive.
+**Answer:** Yes. A Gradle task can read untracked files. Scan actual archives.
 
-### Bài 2. Commit A có token, commit B xóa. Có cần revoke?
+### Exercise 2. Commit A has a token; commit B deletes it. Is revocation needed?
 
-**Đáp án:** Có. Token vẫn ở Git history/forks/clones.
+**Answer:** Yes. The token remains in Git history/forks/clones.
 
-### Bài 3. privateReleases PasswordCredentials tìm property names?
+### Exercise 3. Which property names does `privateReleases` `PasswordCredentials` look up?
 
-**Đáp án:** privateReleasesUsername và privateReleasesPassword.
+**Answer:** `privateReleasesUsername` and `privateReleasesPassword`.
 
-### Bài 4. Cần đặt env names nào?
+### Exercise 4. Which environment variable names must be set?
 
-**Đáp án:** ORG_GRADLE_PROJECT_privateReleasesUsername và ORG_GRADLE_PROJECT_privateReleasesPassword.
+**Answer:** `ORG_GRADLE_PROJECT_privateReleasesUsername` and `ORG_GRADLE_PROJECT_privateReleasesPassword`.
 
-### Bài 5. ~/.gradle/gradle.properties có tự mã hóa không?
+### Exercise 5. Is `~/.gradle/gradle.properties` automatically encrypted?
 
-**Đáp án:** Không; thường là plain text, dùng ACL/secret store.
+**Answer:** No; it is normally plain text, so use ACLs/secret stores.
 
-### Bài 6. Root gradle.properties có thể commit không?
+### Exercise 6. Can root `gradle.properties` be committed?
 
-**Đáp án:** Có nếu chỉ chứa public settings và policy cho phép.
+**Answer:** Yes, if it contains only public settings and policy allows it.
 
-### Bài 7. Java private static final TOKEN có che khỏi người có JAR?
+### Exercise 7. Does Java `private static final TOKEN` hide it from someone holding the JAR?
 
-**Đáp án:** Không; class bytecode có thể decompile.
+**Answer:** No; class bytecode can be decompiled.
 
-### Bài 8. OpenPGP public key có phải secret?
+### Exercise 8. Is an OpenPGP public key a secret?
 
-**Đáp án:** Không; private key/passphrase là secret.
+**Answer:** No; the private key/passphrase are secrets.
 
-### Bài 9. Signing có mã hóa artifact không?
+### Exercise 9. Does signing encrypt an artifact?
 
-**Đáp án:** Không; signature không che bytes.
+**Answer:** No; a signature does not hide bytes.
 
-### Bài 10. useInMemoryPgpKeys có bảo đảm key không nằm trong process memory?
+### Exercise 10. Does `useInMemoryPgpKeys` keep the key out of process memory?
 
-**Đáp án:** Không; nó chính là cách cung cấp key trong process memory.
+**Answer:** No; it is literally how the key is supplied in process memory.
 
-### Bài 11. Release thiếu signing key khi policy bắt buộc?
+### Exercise 11. What if a release is missing the signing key when policy mandates signing?
 
-**Đáp án:** Fail closed, không publish unsigned.
+**Answer:** Fail closed; do not publish unsigned.
 
-### Bài 12. GitLab masked variable có redact JUnit XML không?
+### Exercise 12. Does a GitLab masked variable redact JUnit XML?
 
-**Đáp án:** Không tự động; sanitize files trước artifacts upload.
+**Answer:** Not automatically; sanitize files before uploading artifacts.
 
-### Bài 13. Jenkins sh nên dùng single-quoted Groovy string vì sao?
+### Exercise 13. Why should Jenkins `sh` use a single-quoted Groovy string?
 
-**Đáp án:** Tránh Groovy interpolation của secrets vào command arguments.
+**Answer:** To prevent Groovy interpolation of secrets into command arguments.
 
-### Bài 14. Gradle Build Cache có thể chứa token?
+### Exercise 14. Can the Gradle Build Cache contain a token?
 
-**Đáp án:** Có khi task output chứa token; không cache secret-bearing output.
+**Answer:** Yes, when a task output contains a token; never cache secret-bearing outputs.
 
-### Bài 15. Configuration Cache encrypted có nghĩa có thể public archive?
+### Exercise 15. Does an encrypted Configuration Cache mean it can be publicly archived?
 
-**Đáp án:** Không; storage/key/ACL vẫn cần bảo vệ.
+**Answer:** No; storage/key/ACLs still require protection.
 
-### Bài 16. ArchiveNameAudit PASS có nghĩa mọi token an toàn?
+### Exercise 16. Does `ArchiveNameAudit` PASS mean all tokens are safe?
 
-**Đáp án:** Không; tool chỉ kiểm filename entries.
+**Answer:** No; the tool only inspects entry filenames.
 
-### Bài 17. Lab Java in stdout nào?
+### Exercise 17. What stdout does the Java lab print?
 
-**Đáp án:** PUBLIC_REPORT_CREATED; verifyPublicReport in PUBLIC_REPORT_VERIFIED.
+**Answer:** `PUBLIC_REPORT_CREATED`; `verifyPublicReport` prints `PUBLIC_REPORT_VERIFIED`.
 
-### Bài 18. Public report trong lab chứa gì?
+### Exercise 18. What does the public report in the lab contain?
 
-**Đáp án:** Hai dòng component=safe-artifact-demo và version=1.0.0.
+**Answer:** Two lines: `component=safe-artifact-demo` and `version=1.0.0`.
 
-### Bài 19. publishToMavenLocal cần remote password?
+### Exercise 19. Does `publishToMavenLocal` need a remote password?
 
-**Đáp án:** Không trong lab. Chỉ ghi Maven local repository.
+**Answer:** No in the lab. It only writes to the Maven local repository.
 
-### Bài 20. Untrusted PR nên được cấp publish credentials?
+### Exercise 20. Should an untrusted PR receive publish credentials?
 
-**Đáp án:** Không. Tách trusted release jobs và least privilege.
+**Answer:** No. Separate trusted release jobs and apply least privilege.
 
-### Bài 21. Rewriting history thay được rotation?
+### Exercise 21. Does rewriting history replace rotation?
 
-**Đáp án:** Không. Forks/backups vẫn có thể giữ secret và credential còn hiệu lực.
+**Answer:** No. Forks/backups may still hold the secret and the credential remains active.
 
-### Bài 22. Docker image có thể chứa key dù Git sạch?
+### Exercise 22. Can a Docker image contain a key even if Git is clean?
 
-**Đáp án:** Có khi build context/layers đã copy private file.
+**Answer:** Yes, if the build context/layers copied a private file.
 
-### Bài 23. Test fixtures dùng production secret có phù hợp?
+### Exercise 23. Are production secrets appropriate in test fixtures?
 
-**Đáp án:** Không. Dùng synthetic data không có quyền thật.
+**Answer:** No. Use synthetic data with no real privileges.
 
-### Bài 24. Signing private key lộ thì sao?
+### Exercise 24. What if a signing private key leaks?
 
-**Đáp án:** Revoke/retire, cấp key mới, cập nhật trust và audit signatures.
+**Answer:** Revoke/retire it, issue a new key, update trust, and audit signatures.
 
-### Bài 25. Kiểm gì trước publish?
+### Exercise 25. What should be checked before publishing?
 
-**Đáp án:** Tests, source scan, actual artifact/report content scan, provenance, signing credentials và release permissions.
+**Answer:** Tests, source scan, actual artifact/report content scan, provenance, signing credentials, and release permissions.
 
 ---
 
-## 18. Checklist trước merge/release
+## 18. Pre-Merge/Pre-Release Checklist
 
-- [ ] Không có token/password/private key trong Git diff/history chưa xử lý?
-- [ ] .gitignore phù hợp, không bỏ Gradle Wrapper?
-- [ ] Không hardcode credential trong Java/Gradle scripts/resources?
-- [ ] Test fixtures không dùng production credentials?
-- [ ] GRADLE_USER_HOME/gradle.properties có ACL riêng?
-- [ ] Maven repositories dùng HTTPS và typed credentials?
-- [ ] Read-only dependency credential tách khỏi publish identity?
-- [ ] CI secret store cấp credentials chỉ trong protected release?
-- [ ] Untrusted PR/MR không chạy trên agent có production key?
-- [ ] Signing key/passphrase không trong Git/log/artifact?
-- [ ] Signing requirement fail closed?
-- [ ] Không truyền real secret bằng -P/-D/URL hoặc echo?
-- [ ] JAR/ZIP/sourcesJar/javadocJar/POM/test reports được scan?
-- [ ] Không archive cả project root hay Gradle User Home?
-- [ ] Build Cache/Configuration Cache được bảo vệ khỏi secret-bearing data?
-- [ ] Remote cache trusted writers, untrusted readers cách ly?
-- [ ] Không in key qua --debug, Build Scan hoặc test reports?
-- [ ] Artifacts có commit/version/checksum/provenance?
-- [ ] Release chỉ chạy sau test/security gate?
-- [ ] Có incident response: revoke, rotate, cleanup và audit?
+- [ ] No unhandled tokens/passwords/private keys in Git diff/history?
+- [ ] Appropriate `.gitignore` without ignoring the Gradle Wrapper?
+- [ ] No hardcoded credentials in Java/Gradle scripts/resources?
+- [ ] Test fixtures do not use production credentials?
+- [ ] `GRADLE_USER_HOME`/`gradle.properties` have private ACLs?
+- [ ] Maven repositories use HTTPS and typed credentials?
+- [ ] Read-only dependency credentials separated from publish identities?
+- [ ] CI secret store supplies credentials only during protected releases?
+- [ ] Untrusted PRs/MRs do not run on agents holding production keys?
+- [ ] Signing key/passphrase absent from Git/logs/artifacts?
+- [ ] Signing requirement fails closed?
+- [ ] Real secrets never passed via `-P`/`-D`/URL or `echo`?
+- [ ] JAR/ZIP/`sourcesJar`/`javadocJar`/POM/test reports scanned?
+- [ ] Entire project root or Gradle User Home never archived?
+- [ ] Build Cache/Configuration Cache protected from secret-bearing data?
+- [ ] Remote cache trusted writers and untrusted readers isolated?
+- [ ] Keys never printed via `--debug`, Build Scans, or test reports?
+- [ ] Artifacts carry commit/version/checksum/provenance?
+- [ ] Release runs only after test/security gates?
+- [ ] Incident response ready: revoke, rotate, cleanup, and audit?
 
-## 19. Tài liệu chính thức
+## 19. Official Documentation
 
-- [Gradle — Securing the Build Tool](https://docs.gradle.org/current/userguide/securing_build_tool.html): Wrapper, plugins, Gradle User Home, credentials và caches.
+- [Gradle — Securing the Build Tool](https://docs.gradle.org/current/userguide/securing_build_tool.html): Wrapper, plugins, Gradle User Home, credentials, and caches.
 - [Gradle — Securing Repositories](https://docs.gradle.org/current/userguide/securing_repositories.html): repository policy.
-- [Gradle — Supported Repository Protocols](https://docs.gradle.org/current/userguide/supported_repository_protocols.html): PasswordCredentials, lookup by repository name.
-- [Gradle — Build Environment](https://docs.gradle.org/current/userguide/build_environment.html): ORG_GRADLE_PROJECT_*, gradle.properties và Provider API.
-- [Gradle — Signing Plugin](https://docs.gradle.org/current/userguide/signing_plugin.html): useInMemoryPgpKeys, gpg-agent và signed publications.
+- [Gradle — Supported Repository Protocols](https://docs.gradle.org/current/userguide/supported_repository_protocols.html): `PasswordCredentials`, lookup by repository name.
+- [Gradle — Build Environment](https://docs.gradle.org/current/userguide/build_environment.html): `ORG_GRADLE_PROJECT_*`, `gradle.properties`, and Provider API.
+- [Gradle — Signing Plugin](https://docs.gradle.org/current/userguide/signing_plugin.html): `useInMemoryPgpKeys`, `gpg-agent`, and signed publications.
 - [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): sensitive configuration state.
-- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): task outputs và remote cache.
+- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): task outputs and remote cache.
 - [Gradle — Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html): publication metadata/artifacts.
-- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): distZip.
+- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): `distZip`.
 - [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): version pinning/verification.
 - [GitLab — CI/CD Variables](https://docs.gitlab.com/ci/variables/): masked/protected variables.
 - [GitLab — Job Artifacts](https://docs.gitlab.com/ci/jobs/job_artifacts/): artifact permissions and retention.
-- [Jenkins — Credentials Binding](https://www.jenkins.io/doc/pipeline/steps/credentials-binding/): withCredentials và shell interpolation caveats.
+- [Jenkins — Credentials Binding](https://www.jenkins.io/doc/pipeline/steps/credentials-binding/): `withCredentials` and shell interpolation caveats.
 - [Jenkins — Pipeline Syntax](https://www.jenkins.io/doc/book/pipeline/syntax/): protected release stages.
-- [GitHub — Removing Sensitive Data](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository): history cleanup và risk.
+- [GitHub — Removing Sensitive Data](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository): history cleanup and risk.
 
-**Kết luận:** Không commit secret mới chỉ là lớp đầu tiên. Hãy cấp credential từ **secret store**, dùng **typed Gradle credentials** và signing backend có trust boundary; không đưa secret vào **Git history, resources, JAR/ZIP, reports, logs, Build Scan hoặc caches**. Quét chính outputs sẽ upload và chỉ cho protected release jobs có quyền ký/publish. Nếu đã lộ, **revoke/rotate trước**, xử lý artifacts/history và tăng cường policy để tránh tái diễn.
+**Conclusion:** Not committing secrets is only the first layer. Supply credentials from a **secret store**, use **typed Gradle credentials** and a signing backend with clear trust boundaries; keep secrets out of **Git history, resources, JARs/ZIPs, reports, logs, Build Scans, and caches**. Scan the exact outputs you upload, and grant signing/publishing rights only to protected release jobs. If exposed, **revoke/rotate first**, handle artifacts/history, and strengthen policies to prevent recurrence.

@@ -1,41 +1,41 @@
-# Phụ thuộc vào lớp cụ thể và phụ thuộc vào hợp đồng
+# Depending on Concrete Classes vs. Depending on Contracts
 
-Trong **Dependency Injection (DI)**, một đối tượng cần cộng tác với đối tượng khác để hoàn thành công việc. Câu hỏi thiết kế quan trọng là: **mã nguồn của đối tượng sử dụng phụ thuộc phải biết chính xác lớp triển khai, hay chỉ cần biết một hợp đồng mô tả khả năng nó cần?** Cách chọn điểm phụ thuộc ảnh hưởng trực tiếp đến khả năng thay thế triển khai, kiểm thử và phân chia trách nhiệm khi lắp ghép hệ thống.
+In **Dependency Injection (DI)**, one object needs to collaborate with another to complete its task. An important design question is: **should the consuming object's source code know the exact implementation class, or only a contract describing the capability it needs?** Choosing where the dependency points directly affects implementation replaceability, testability, and how responsibilities are divided when assembling the system.
 
-Bài học thuộc chương **Mô hình phụ thuộc** của module **DEPENDENCY_INJECTION**. Trọng tâm là phân biệt phụ thuộc vào lớp cụ thể với phụ thuộc vào hợp đồng, rồi dùng **constructor injection** và **composition root** để tách nơi *sử dụng* phụ thuộc khỏi nơi *tạo và lắp ghép* đối tượng. Các ví dụ chạy bằng Java thuần, không cần DI container.
+This lesson belongs to the **Dependency Model** chapter of the **DEPENDENCY_INJECTION** module. The focus is on distinguishing depending on a concrete class from depending on a contract, then using **constructor injection** and a **composition root** to separate where dependencies are *used* from where objects are *created and wired*. Examples run in plain Java, without a DI container.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện được một lớp đang gắn với **lớp cụ thể** qua kiểu của trường, tham số, lời gọi khởi tạo và API được sử dụng.
-- Giải thích sự khác nhau giữa **phụ thuộc trong mã nguồn** và **đối tượng triển khai được sử dụng lúc chạy**.
-- Thiết kế một **hợp đồng** vừa đủ cho nhu cầu của lớp sử dụng, rồi tiêm triển khai qua constructor.
-- Đặt quyết định tạo và lắp ghép đối tượng tại **composition root**; kiểm thử hành vi bằng một triển khai thay thế trong Java thuần.
-- Nhận biết khi nào việc tạo thêm interface giúp ích và khi nào nó chỉ làm thiết kế phức tạp hơn.
+- Identify when a class is tied to a **concrete class** via field types, parameters, instantiation calls, and APIs used.
+- Explain the difference between **source-code dependencies** and the **implementation object used at runtime**.
+- Design a **contract** tailored to the consumer's needs, then inject implementations via constructor.
+- Place object creation and wiring decisions at the **composition root**; test behavior using a substitute implementation in plain Java.
+- Recognize when adding an interface helps and when it merely complicates the design.
 
-## 2. Hai cách biểu diễn một quan hệ phụ thuộc
+## 2. Two Ways to Express a Dependency Relationship
 
-Giả sử `RegistrationService` cần gửi lời chào mừng sau khi đăng ký. Một triển khai ban đầu là `ConsoleWelcomeSender`, in thông điệp ra màn hình; ở môi trường thực tế có thể thay bằng bộ gửi email, hàng đợi hoặc một adapter của dịch vụ ngoài.
+Suppose `RegistrationService` needs to send a welcome message after registration. An initial implementation is `ConsoleWelcomeSender`, which prints a message to the screen; in a real environment, this could be replaced with an email sender, a queue, or an external service adapter.
 
-### 2.1. Phụ thuộc vào lớp cụ thể
+### 2.1. Depending on a Concrete Class
 
 ```java
 final class RegistrationService {
     private final ConsoleWelcomeSender sender = new ConsoleWelcomeSender();
 
     void register(String email) {
-        // Xử lý đăng ký (lược bỏ để tập trung vào quan hệ phụ thuộc).
+        // Registration handling (omitted to focus on dependency relationships).
         sender.sendWelcome(email);
     }
 }
 ```
 
-`RegistrationService` biết trực tiếp tên `ConsoleWelcomeSender`, tự tạo đối tượng và gọi phương thức của nó. Đây là **phụ thuộc vào lớp cụ thể**: kiểu phụ thuộc trong mã nguồn chính là kiểu triển khai.
+`RegistrationService` knows the name `ConsoleWelcomeSender` directly, creates the object itself, and calls its method. This is **depending on a concrete class**: the dependency type in source code is the implementation type itself.
 
-Nếu muốn gửi qua SMTP, người viết có thể phải sửa `RegistrationService` để đổi trường và câu lệnh `new`. Nếu cần kiểm thử mà không in ra console, cũng khó đưa một đối tượng ghi nhận lời gọi vào thay thế. Việc tạo và sử dụng phụ thuộc bị trộn trong một lớp.
+If you want to send via SMTP, you may have to edit `RegistrationService` to change the field and the `new` statement. If you need to test without printing to the console, it is also difficult to substitute an object that records calls. Creating and using the dependency are mixed inside a single class.
 
-Lưu ý: **việc có hay không có `new` không quyết định một lớp phụ thuộc vào hợp đồng**. Đoạn sau đã nhận đối tượng từ bên ngoài nhưng vẫn phụ thuộc vào kiểu cụ thể:
+Note: **whether `new` is present does not decide whether a class depends on a contract**. The snippet below already receives the object from outside, yet still depends on a concrete type:
 
 ```java
 final class RegistrationService {
@@ -47,11 +47,11 @@ final class RegistrationService {
 }
 ```
 
-Đây là *constructor injection*, nhưng `RegistrationService` vẫn phải biết `ConsoleWelcomeSender` ở thời điểm biên dịch. DI và việc phụ thuộc vào trừu tượng là hai quyết định có liên quan, **không đồng nghĩa** với nhau.
+This is *constructor injection*, yet `RegistrationService` still has to know `ConsoleWelcomeSender` at compile time. DI and depending on abstractions are two related decisions, **not synonymous** with each other.
 
-### 2.2. Phụ thuộc vào hợp đồng
+### 2.2. Depending on a Contract
 
-Thay vì yêu cầu một bộ gửi cụ thể, `RegistrationService` chỉ yêu cầu khả năng **gửi lời chào mừng**:
+Instead of requiring a specific sender, `RegistrationService` requests only the capability to **send a welcome message**:
 
 ```java
 interface WelcomeSender {
@@ -66,38 +66,38 @@ final class RegistrationService {
     }
 
     void register(String email) {
-        // Xử lý đăng ký.
+        // Registration handling.
         sender.sendWelcome(email);
     }
 }
 ```
 
-Lúc này, `RegistrationService` phụ thuộc trong mã nguồn vào `WelcomeSender`. Lớp triển khai nào đáp ứng hợp đồng đó có thể được truyền qua constructor. `WelcomeSender` là một **interface Java**, nhưng ý tưởng rộng hơn là phụ thuộc vào một **hợp đồng ổn định**: tập khả năng và quy tắc hành vi mà bên sử dụng thực sự cần.
+Now, `RegistrationService` depends in source code on `WelcomeSender`. Any implementation class satisfying that contract can be passed through the constructor. `WelcomeSender` is a **Java interface**, though the broader idea is depending on a **stable contract**: the set of capabilities and behavioral rules the consumer genuinely needs.
 
 ```mermaid
 flowchart TB
-    Root["Composition root (Main)"] -->|tạo và tiêm| Service["RegistrationService"]
-    Root -->|tạo| Adapter["ConsoleWelcomeSender"]
-    Service -->|sử dụng| Contract["WelcomeSender (hợp đồng)"]
+    Root["Composition root (Main)"] -->|creates and injects| Service["RegistrationService"]
+    Root -->|creates| Adapter["ConsoleWelcomeSender"]
+    Service -->|uses| Contract["WelcomeSender (contract)"]
     Adapter -.->|implements| Contract
 ```
 
-Mũi tên từ `RegistrationService` đến `WelcomeSender` là **phụ thuộc khi biên dịch**. Tại **thời điểm chạy**, lời gọi `sendWelcome` vẫn phải được thực hiện bởi một đối tượng triển khai cụ thể. Hợp đồng không làm biến mất sự phụ thuộc vận hành; nó giúp lớp sử dụng không phải chọn và khởi tạo triển khai đó.
+The arrow from `RegistrationService` to `WelcomeSender` is a **compile-time dependency**. At **runtime**, the `sendWelcome` call must still be executed by a concrete implementation object. A contract does not make the operational dependency disappear; it frees the consuming class from choosing and instantiating that implementation.
 
-### 2.3. So sánh tác động
+### 2.3. Comparing the Impact
 
-| Khía cạnh | Phụ thuộc vào lớp cụ thể | Phụ thuộc vào hợp đồng |
+| Aspect | Depending on a concrete class | Depending on a contract |
 | --- | --- | --- |
-| Kiểu mà lớp sử dụng biết | `ConsoleWelcomeSender` | `WelcomeSender` |
-| Chọn triển khai | Thường nằm ngay trong lớp sử dụng hoặc rải rác trong ứng dụng | Có thể tập trung tại nơi lắp ghép |
-| Thay triển khai | Có thể phải sửa lớp sử dụng nếu bị gắn với kiểu cụ thể | Thường thay ở composition root, miễn là hợp đồng được giữ |
-| Kiểm thử độc lập | Khó thay hiệu ứng phụ khi lớp tự `new` | Có thể tiêm fake/stub/spy phù hợp |
-| Chi phí thiết kế | Ít thành phần ban đầu | Cần xác định hợp đồng và bảo trì các triển khai |
-| Rủi ro còn lại | Gắn chặt vào API của triển khai | Hợp đồng kém thiết kế vẫn tạo coupling; hành vi của từng triển khai vẫn cần kiểm chứng |
+| Type known by consumer | `ConsoleWelcomeSender` | `WelcomeSender` |
+| Implementation selection | Often inside the consumer or scattered across the app | Can be centralized at the wiring site |
+| Swapping implementations | May require editing the consumer if tied to a concrete type | Usually swapped at the composition root, provided the contract holds |
+| Isolated testing | Hard to replace side effects when the class calls `new` itself | Can inject an appropriate fake/stub/spy |
+| Design cost | Fewer components initially | Must define contracts and maintain implementations |
+| Remaining risks | Tightly coupled to the implementation's API | A poorly designed contract still creates coupling; each implementation's behavior still needs verification |
 
-## 3. Ví dụ Java thuần: hợp đồng, triển khai và composition root
+## 3. Plain Java Example: Contract, Implementation, and Composition Root
 
-Ví dụ dưới đây có thể lưu nguyên khối thành **`Main.java`**. `ConsoleWelcomeSender` là một triển khai minh họa, **chỉ in ra console, không gửi email thật**. `RecordingWelcomeSender` ghi lại địa chỉ nhận để kiểm thử mà không cần thư viện bên ngoài.
+The example below can be saved as a whole into **`Main.java`**. `ConsoleWelcomeSender` is an illustrative implementation that **only prints to the console, without sending real emails**. `RecordingWelcomeSender` records recipient addresses for testing without external libraries.
 
 ```java
 import java.util.ArrayList;
@@ -105,12 +105,12 @@ import java.util.List;
 import java.util.Objects;
 
 public class Main {
-    // Hợp đồng theo nhu cầu của nghiệp vụ đăng ký.
+    // Contract based on the registration business logic's needs.
     interface WelcomeSender {
         void sendWelcome(String email);
     }
 
-    // Một triển khai cụ thể; có thể thay bằng adapter gửi email thật.
+    // A concrete implementation; can be replaced with a real email-sending adapter.
     static final class ConsoleWelcomeSender implements WelcomeSender {
         @Override
         public void sendWelcome(String email) {
@@ -118,7 +118,7 @@ public class Main {
         }
     }
 
-    // Lớp sử dụng chỉ biết hợp đồng, không tự chọn triển khai.
+    // Consumer knows only the contract, does not choose the implementation itself.
     static final class RegistrationService {
         private final WelcomeSender sender;
 
@@ -128,13 +128,13 @@ public class Main {
 
         void register(String email) {
             Objects.requireNonNull(email, "email");
-            // Minh họa: bỏ qua bước lưu tài khoản vào cơ sở dữ liệu.
+            // Illustration: omits saving the account to a database.
             System.out.println("Registered: " + email);
             sender.sendWelcome(email);
         }
     }
 
-    // Test double: ghi lại lời gọi thay vì tạo hiệu ứng phụ bên ngoài.
+    // Test double: records calls instead of producing external side effects.
     static final class RecordingWelcomeSender implements WelcomeSender {
         private final List<String> recipients = new ArrayList<>();
 
@@ -149,12 +149,12 @@ public class Main {
     }
 
     public static void main(String[] args) {
-        // Composition root: chọn, tạo rồi nối các đối tượng của ứng dụng.
+        // Composition root: selects, creates, and connects the application's objects.
         WelcomeSender consoleSender = new ConsoleWelcomeSender();
         RegistrationService production = new RegistrationService(consoleSender);
         production.register("lan@example.com");
 
-        // Kiểm thử đơn giản trong Java thuần.
+        // Simple check in plain Java.
         RecordingWelcomeSender fakeSender = new RecordingWelcomeSender();
         RegistrationService underTest = new RegistrationService(fakeSender);
         underTest.register("test@example.com");
@@ -167,14 +167,14 @@ public class Main {
 }
 ```
 
-Chạy với JDK 11 trở lên:
+Run with JDK 11 or later:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Registered: lan@example.com
@@ -183,43 +183,43 @@ Registered: test@example.com
 Plain Java verification: PASS
 ```
 
-**Điểm cần quan sát:** hai đối tượng `RegistrationService` chạy cùng một logic, nhưng nhận hai triển khai `WelcomeSender` khác nhau. Việc lựa chọn diễn ra khi **lắp ghép đối tượng** (`main`), không nằm trong `register`. Đây là nền tảng của DI bằng tay trước khi tìm hiểu DI container.
+**What to observe:** the two `RegistrationService` objects run the exact same logic, yet receive two different `WelcomeSender` implementations. The choice happens during **object wiring** (`main`), not inside `register`. This is the foundation of manual DI before exploring DI containers.
 
-Đoạn kiểm thử chỉ xác nhận `RegistrationService` đã **yêu cầu** gửi thông báo đến đúng địa chỉ. Nó không xác nhận email đã được giao thành công, cũng không kiểm chứng một adapter SMTP thực tế. Những trách nhiệm đó cần được kiểm thử riêng theo hợp đồng và điều kiện tích hợp của triển khai.
+The check only confirms that `RegistrationService` **requested** sending a notice to the right address. It does not confirm that an email was actually delivered, nor does it verify a real SMTP adapter. Those responsibilities must be tested separately against the contract and the implementation's integration conditions.
 
-## 4. Hợp đồng tốt không chỉ là một interface
+## 4. A Good Contract Is More Than Just an Interface
 
-Thêm từ khóa `interface` không tự động tạo ra sự tách biệt có ý nghĩa. Hợp đồng phải được thiết kế từ **nhu cầu của bên sử dụng**, không sao chép toàn bộ API của một thư viện hoặc adapter.
+Adding the `interface` keyword does not automatically create meaningful separation. A contract must be designed from **the consumer's needs**, rather than copying the entire API of a library or adapter.
 
-Ví dụ, `RegistrationService` cần *yêu cầu gửi lời chào mừng*; nó không cần biết máy chủ SMTP, phiên kết nối hoặc mã phản hồi của nhà cung cấp:
+For example, `RegistrationService` needs to *request sending a welcome message*; it does not need to know about an SMTP server, connection session, or provider response codes:
 
 ```java
-// Rò rỉ chi tiết kỹ thuật vào tầng nghiệp vụ:
+// Leaks technical details into the business layer:
 interface WelcomeSender {
     SmtpSession openSession();
     SmtpResponse sendThroughSession(SmtpSession session, String email);
 }
 
-// Hợp đồng gắn với nhu cầu của lớp sử dụng:
+// Contract aligned with the consumer class's needs:
 interface WelcomeSender {
     void sendWelcome(String email);
 }
 ```
 
-Hai khai báo cùng tên ở trên là **hai phương án để so sánh**, không đặt cạnh nhau trong cùng một tệp Java. Trong phương án đầu, lớp nghiệp vụ vẫn phải hiểu khái niệm SMTP và điều phối việc gửi. Trong phương án sau, triển khai phụ trách những chi tiết đó.
+The two same-named declarations above are **two alternatives to compare**, not to be placed side by side in the same Java file. In the first option, the business class still has to understand SMTP concepts and orchestrate sending. In the second, the implementation handles those details.
 
-Một hợp đồng dùng được lâu dài cần làm rõ ít nhất:
+A long-lasting contract should clarify at least:
 
-- **Ý nghĩa thao tác:** `sendWelcome(email)` là yêu cầu gửi thông báo chào mừng, không chỉ là một lời gọi đến thư viện SMTP.
-- **Đầu vào và điều kiện hợp lệ:** ví dụ `email` có được phép rỗng hoặc `null` không, và ai kiểm tra dữ liệu.
-- **Lỗi và thời điểm hoàn thành:** lỗi gửi được ném ra cho bên gọi, trả về kết quả hay được xử lý bất đồng bộ? Khi phương thức trả về, điều gì đã được bảo đảm?
-- **Hiệu ứng phụ:** có thể gửi lặp hay không, có cần idempotency, retry hoặc giới hạn số lần gửi? Những điều này cần quy định theo yêu cầu thực tế.
+- **Operation semantics:** `sendWelcome(email)` is a request to send a welcome notice, not merely a call to an SMTP library.
+- **Inputs and validity preconditions:** for instance, whether `email` may be blank or `null`, and who validates the data.
+- **Errors and completion timing:** are send failures thrown to the caller, returned as a result, or processed asynchronously? When the method returns, what is guaranteed?
+- **Side effects:** can sending be retried/duplicated, and are idempotency, retries, or send limits needed? These must be specified according to real requirements.
 
-Ví dụ Java ở mục 3 dùng hợp đồng tối giản để minh họa DI; nó **chưa** định nghĩa mọi quy tắc xử lý lỗi, giao hàng hoặc giao dịch. Trong ứng dụng thật, hãy xác định các quy tắc ấy trước khi cho nhiều triển khai thay thế lẫn nhau.
+The Java example in Section 3 uses a minimal contract to illustrate DI; it does **not** define all rules for error handling, delivery, or transactions. In a real application, define those rules before allowing multiple implementations to substitute for one another.
 
-### Ai nên sở hữu hợp đồng?
+### Who Should Own the Contract?
 
-Nếu `WelcomeSender` mô tả nhu cầu của ca sử dụng đăng ký, có thể đặt nó gần **tầng application/domain** cùng `RegistrationService`, còn `SmtpWelcomeSender` ở tầng **infrastructure**. Khi ấy, adapter kỹ thuật triển khai một hợp đồng do nghiệp vụ định nghĩa:
+If `WelcomeSender` describes a need of the registration use case, it can be placed near the **application/domain layer** alongside `RegistrationService`, while `SmtpWelcomeSender` sits in the **infrastructure** layer. That way, the technical adapter implements a contract defined by the business logic:
 
 ```text
 registration/
@@ -232,69 +232,69 @@ registration/
     Main.java
 ```
 
-Đây là bố cục minh họa, không phải cấu trúc bắt buộc. Điều cốt lõi là **hướng phụ thuộc trong mã nguồn**: nghiệp vụ không cần import SDK gửi email chỉ để thực hiện ca sử dụng. Lớp lắp ghép (`Main`) được phép biết cả hợp đồng lẫn triển khai để nối chúng với nhau.
+This is an illustrative layout, not a mandatory structure. What matters is the **direction of dependencies in source code**: business logic does not need to import an email-sending SDK just to execute its use case. The wiring class (`Main`) is allowed to know both the contract and the implementation in order to connect them.
 
-## 5. Quan hệ với DI, IoC và Dependency Inversion Principle
+## 5. Relation to DI, IoC, and the Dependency Inversion Principle
 
-Ba khái niệm liên quan nhưng trả lời những câu hỏi khác nhau:
+Three related concepts answer different questions:
 
-| Khái niệm | Câu hỏi nó giải quyết | Trong ví dụ |
+| Concept | Question it solves | In the example |
 | --- | --- | --- |
-| **Dependency Injection (DI)** | Đối tượng nhận phụ thuộc từ đâu? | `RegistrationService(WelcomeSender sender)` nhận phụ thuộc từ bên ngoài. |
-| **Inversion of Control (IoC)** | Ai điều khiển việc cung cấp, lắp ghép hoặc kích hoạt thành phần? | `Main` kiểm soát việc chọn và cung cấp `WelcomeSender`; service không tự khởi tạo nó. |
-| **Dependency Inversion Principle (DIP)** | Mã nguồn cấp cao hướng đến kiểu nào? | `RegistrationService` và adapter đều dựa trên hợp đồng `WelcomeSender`, thay vì lớp nghiệp vụ dựa trực tiếp vào adapter. |
+| **Dependency Injection (DI)** | Where does an object receive its dependencies from? | `RegistrationService(WelcomeSender sender)` receives its dependency from outside. |
+| **Inversion of Control (IoC)** | Who controls supplying, wiring, or activating components? | `Main` controls selecting and providing `WelcomeSender`; the service does not instantiate it itself. |
+| **Dependency Inversion Principle (DIP)** | Which types does high-level source code point toward? | Both `RegistrationService` and the adapter depend on the `WelcomeSender` contract, instead of business code depending directly on the adapter. |
 
-Có thể **tiêm một lớp cụ thể** qua constructor; đó vẫn là DI, nhưng chưa tạo sự đảo chiều phụ thuộc về mặt kiểu. Ngược lại, một lớp có trường kiểu interface nhưng **tự `new` triển khai** ở bên trong thì vẫn tự quyết định cách lắp ghép. Muốn tách cả hai trách nhiệm, hãy vừa nhận **hợp đồng** qua constructor, vừa chuyển quyết định tạo đối tượng sang composition root.
+You can **inject a concrete class** via constructor; that is still DI, even though it does not yet invert type dependencies. Conversely, a class with an interface-typed field that **calls `new` on an implementation** internally still controls its own wiring. To separate both responsibilities, accept a **contract** via constructor and move object-creation decisions to the composition root.
 
-DI container chỉ là một cơ chế hỗ trợ xây dựng và quản lý object graph khi hệ thống lớn hơn. Container **không bắt buộc** để áp dụng các nguyên tắc trên, và việc sử dụng container không tự bảo đảm rằng hợp đồng đã hợp lý.
+A DI container is merely a mechanism supporting construction and management of the object graph as a system grows. A container is **not required** to apply these principles, and using a container does not automatically guarantee that contracts are well designed.
 
-## 6. Khi nào nên chọn từng cách?
+## 6. When Should You Choose Each Approach?
 
-**Ưu tiên hợp đồng** khi đối tượng cung cấp hành vi quan trọng có thể thay thế, cần fake để kiểm thử, gọi hệ thống ngoài (email, thanh toán, lưu trữ), hoặc chi tiết triển khai thay đổi theo môi trường. Hợp đồng đặc biệt hữu ích khi một ca sử dụng cần được giữ độc lập với thư viện hoặc cơ sở hạ tầng cụ thể.
+**Prefer a contract** when an object provides important behavior that may be swapped, needs a fake for testing, calls external systems (email, payments, storage), or has implementation details that vary by environment. Contracts are especially helpful when a use case needs to stay independent of a specific library or infrastructure.
 
-**Có thể phụ thuộc trực tiếp vào lớp cụ thể** đối với kiểu dữ liệu giá trị, lớp tiện ích thuần, hoặc thành phần nội bộ nhỏ có hành vi ổn định và không cần khả năng thay thế. Chẳng hạn, không cần tạo `StringInterface` chỉ để nhận `String`, hay tạo interface riêng cho mỗi lớp mà không có nhu cầu thực tế. Một interface trống ý nghĩa hoặc chỉ sao chép y nguyên mọi phương thức của lớp triển khai thường làm tăng số tệp mà không giảm coupling đáng kể.
+**Depending directly on a concrete class is fine** for value data types, pure utility classes, or small internal components with stable behavior that need no substitution. For example, there is no need to create `StringInterface` just to accept a `String`, or create a separate interface for every single class without a practical need. A meaningless interface or one that mirrors every method of an implementation class verbatim often increases file count without meaningfully reducing coupling.
 
-Một số dấu hiệu cho thấy thiết kế cần xem lại:
+Some signs that a design needs review:
 
-| Dấu hiệu | Vấn đề | Hướng điều chỉnh |
+| Sign | Problem | How to adjust |
 | --- | --- | --- |
-| Service có `new SmtpWelcomeSender()` trong constructor hoặc phương thức nghiệp vụ | Việc tạo phụ thuộc bị gắn với nơi sử dụng | Nhận `WelcomeSender` từ constructor; tạo ở composition root |
-| Constructor nhận `SmtpWelcomeSender` dù class đã được tiêm từ ngoài | Mã nguồn vẫn gắn vào adapter cụ thể | Nhận một hợp đồng phù hợp nếu cần thay thế hoặc tách tầng |
-| `WelcomeSender` trả về `SmtpResponse` của SDK | Hợp đồng làm lộ chi tiết hạ tầng | Dùng dữ liệu/kết quả có ý nghĩa với bên sử dụng |
-| Mỗi lớp đều có một interface giống hệt API triển khai | Trừu tượng được thêm theo thói quen | Chỉ tạo hợp đồng ở ranh giới thay đổi hay nơi có nhu cầu rõ ràng |
-| Có nhiều triển khai nhưng hành vi lỗi khác nhau không được mô tả | Đổi triển khai có thể phá hành vi nghiệp vụ | Xác định và kiểm thử quy tắc hợp đồng chung |
-| Truyền một đối tượng có trạng thái dùng chung vào nhiều service | Thay đổi cách dùng hoặc vòng đời gây lỗi đồng thời | Quyết định scope, thread-safety và quyền sở hữu tài nguyên tại nơi lắp ghép |
+| Service has `new SmtpWelcomeSender()` in constructor or business method | Dependency creation is coupled to the usage site | Accept `WelcomeSender` via constructor; instantiate at the composition root |
+| Constructor accepts `SmtpWelcomeSender` even though injected from outside | Source code remains tied to a concrete adapter | Accept an appropriate contract if substitution or layer separation is needed |
+| `WelcomeSender` returns an SDK's `SmtpResponse` | Contract leaks infrastructure details | Use data/results meaningful to the consumer |
+| Every class has an interface identical to the implementation API | Abstractions added out of habit | Create contracts only at change boundaries or where a clear need exists |
+| Multiple implementations exist, yet differing failure behavior is unspecified | Swapping implementations can break business behavior | Define and test shared contract rules |
+| Passing a shared stateful object into multiple services | Mutation or lifecycle mismatches cause concurrency bugs | Decide scope, thread safety, and resource ownership at the wiring site |
 
-## 7. Quy trình chuyển từ phụ thuộc cụ thể sang hợp đồng
+## 7. Process for Moving From Concrete Dependencies to Contracts
 
-1. **Tìm nhu cầu thật của lớp sử dụng.** Ghi lại những lời gọi cần thiết, chẳng hạn “gửi lời chào mừng đến địa chỉ email”, thay vì liệt kê mọi phương thức của adapter.
-2. **Định nghĩa hợp đồng nhỏ và rõ nghĩa.** Đặt tên theo khả năng nghiệp vụ (`WelcomeSender`), mô tả đầu vào, đầu ra và lỗi quan trọng.
-3. **Cho triển khai hiện có thực hiện hợp đồng.** Chuyển logic console/SMTP vào adapter mà không làm thay đổi ý nghĩa nghiệp vụ.
-4. **Tiêm qua constructor.** Trường của service mang kiểu hợp đồng; không còn `new` adapter ở trong service.
-5. **Lắp ghép tại composition root.** Tạo adapter, truyền vào service, rồi xác định phạm vi sống và ai chịu trách nhiệm đóng tài nguyên nếu có.
-6. **Kiểm chứng ở hai mức.** Dùng recording fake để xác nhận tương tác từ service; dùng kiểm thử riêng để xác nhận adapter thực thi đúng hợp đồng với hệ thống ngoài.
+1. **Find the consumer's real needs.** Note the required calls, such as "send a welcome message to an email address", instead of listing every method of the adapter.
+2. **Define a small, meaningful contract.** Name it after the business capability (`WelcomeSender`), and specify inputs, outputs, and important failure cases.
+3. **Have the existing implementation conform to the contract.** Keep console/SMTP logic inside the adapter without changing business semantics.
+4. **Inject via constructor.** The service field takes the contract type; no more `new` adapter inside the service.
+5. **Wire at the composition root.** Instantiate the adapter, pass it to the service, then determine lifetime scope and who is responsible for closing resources if any.
+6. **Verify at two levels.** Use a recording fake to verify interactions from the service; use separate tests to verify the adapter implements the contract properly against external systems.
 
-Đi theo thứ tự này giúp bảo đảm abstraction xuất phát từ hành vi cần có, thay vì bắt đầu bằng việc tạo interface hàng loạt.
+Following this sequence ensures abstractions emerge from needed behavior, rather than starting by generating interfaces everywhere.
 
-## 8. Tự kiểm tra
+## 8. Self-Check
 
-**Tình huống A.** `ReportService(PdfExporter exporter)` được truyền `PdfExporter` qua constructor. Đây có phải DI không? `ReportService` đã độc lập với triển khai xuất PDF chưa?
+**Scenario A.** `ReportService(PdfExporter exporter)` is passed a `PdfExporter` via its constructor. Is this DI? Is `ReportService` independent of the PDF export implementation?
 
-**Gợi ý:** Đây là DI vì đối tượng nhận dependency từ bên ngoài. Tuy nhiên, kiểu tham số vẫn là `PdfExporter`; nếu cần hỗ trợ HTML/CSV, có thể giới thiệu hợp đồng `ReportExporter` phù hợp rồi thay kiểu ở service. Không bắt buộc làm vậy nếu ứng dụng thực sự chỉ có một cách xuất cố định.
+**Hint:** This is DI because the object receives its dependency from outside. However, the parameter type is still `PdfExporter`; if HTML/CSV support is needed, you can introduce a suitable `ReportExporter` contract and update the type in the service. Doing so is unnecessary if the app truly has only one fixed export format.
 
-**Tình huống B.** `ReportService` có trường kiểu `ReportExporter`, nhưng constructor tự gán `new PdfExporter()`. Bài toán nào còn tồn tại?
+**Scenario B.** `ReportService` has a field of type `ReportExporter`, yet its constructor assigns `new PdfExporter()`. What problem remains?
 
-**Gợi ý:** Service vẫn chọn triển khai và phụ trách khởi tạo; kiểm thử muốn đổi sang recording exporter phải can thiệp mã nguồn. Chuyển thao tác khởi tạo ra composition root.
+**Hint:** The service still chooses the implementation and handles instantiation; tests wanting to swap in a recording exporter must modify source code. Move instantiation to the composition root.
 
-**Tình huống C.** Hai triển khai `WelcomeSender` cùng tuân thủ chữ ký `void sendWelcome(String email)`, nhưng một triển khai ném lỗi ngay khi gửi thất bại, triển khai kia âm thầm bỏ qua. Chúng đã thay thế an toàn cho nhau chưa?
+**Scenario C.** Two `WelcomeSender` implementations share the signature `void sendWelcome(String email)`, yet one throws immediately on send failure while the other silently ignores it. Can they safely substitute for one another?
 
-**Gợi ý:** Chưa chắc. Chữ ký giống nhau nhưng **hợp đồng hành vi** chưa thống nhất, khiến logic đăng ký có thể phản ứng khác nhau. Cần định nghĩa rõ chính sách lỗi và kiểm thử các triển khai theo chính sách đó.
+**Hint:** Not necessarily. The signatures match, yet the **behavioral contract** is inconsistent, causing registration logic to react differently. Define a clear error policy and test implementations against it.
 
-## 9. Ghi nhớ
+## 9. Takeaways
 
-- **Phụ thuộc vào lớp cụ thể** nghĩa là lớp sử dụng biết API và kiểu của triển khai; đưa lớp đó vào constructor vẫn không tự biến nó thành phụ thuộc hợp đồng.
-- **Phụ thuộc vào hợp đồng** nghĩa là lớp sử dụng biết những khả năng cần thiết; triển khai thực tế được chọn ở nơi lắp ghép và vẫn phải tôn trọng cả chữ ký lẫn ý nghĩa hành vi.
-- **Constructor injection** giúp khai báo rõ phụ thuộc bắt buộc; **composition root** quyết định tạo và nối các đối tượng; **DIP** giúp định hướng phụ thuộc mã nguồn theo abstraction phù hợp.
-- Không cần interface cho mọi lớp. Chỉ tạo hợp đồng khi nó làm rõ nhu cầu và tạo ra ranh giới thay đổi có ích.
+- **Depending on a concrete class** means the consumer knows the implementation's API and type; passing that class into a constructor does not by itself turn it into a contract dependency.
+- **Depending on a contract** means the consumer knows the required capabilities; the actual implementation is selected at the wiring site and must still honor both signature and behavioral semantics.
+- **Constructor injection** makes required dependencies explicit; the **composition root** decides how to create and connect objects; **DIP** aligns source-code dependencies toward suitable abstractions.
+- You do not need an interface for every class. Create a contract only when it clarifies needs and establishes a useful change boundary.
 
-Nắm chắc ranh giới giữa **kiểu được sử dụng khi biên dịch** và **đối tượng được chọn lúc chạy** sẽ giúp bạn học tiếp về constructor design, object graph, quản lý scope/vòng đời, kiểm thử và DI container mà không nhầm lẫn vai trò của từng kỹ thuật.
+A firm grasp of the boundary between **types used at compile time** and **objects chosen at runtime** prepares you to learn constructor design, object graphs, scope/lifecycle management, testing, and DI containers without confusing each technique's role.

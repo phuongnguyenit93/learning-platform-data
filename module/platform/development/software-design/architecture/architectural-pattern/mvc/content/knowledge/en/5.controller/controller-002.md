@@ -1,141 +1,141 @@
-# Ánh xạ thao tác hoặc yêu cầu tới hành động
+# Mapping Operations or Requests to Actions
 
-Trong module **MODEL_VIEW_CONTROLLER**, Controller là điểm tiếp nhận tương tác từ người dùng hoặc request từ một client, sau đó chuyển yêu cầu đó thành hành động phù hợp của ứng dụng. Trong web MVC, việc ánh xạ này thường dựa trên URL, HTTP method, tham số, kiểu nội dung và các điều kiện của endpoint. Một ánh xạ tốt giúp request đi đến đúng action, dữ liệu được diễn giải theo hợp đồng rõ ràng và kết quả được trả về nhất quán.
+In the **MODEL_VIEW_CONTROLLER** module, the Controller is the entry point for user interactions or requests from a client, and it translates those requests into appropriate application actions. In web MVC, this mapping is usually based on the URL, HTTP method, parameters, content type, and endpoint constraints. A clean mapping routes requests to the right action, interprets data according to a clear contract, and returns consistent results.
 
-Bài học thuộc chương **Controller**. Trọng tâm là cách xác định action cho một thao tác, cách route kết nối request với phương thức Controller, cách lấy dữ liệu từ path/query/body/form, và cách xử lý trường hợp request không khớp hoặc không hợp lệ. Ta cũng sẽ xem xét bảo mật, lỗi ánh xạ và cách kiểm thử để bảo đảm mỗi thao tác đến đúng nơi.
+This lesson belongs to the **Controller** chapter. The focus is on how to determine the action for an operation, how routes connect requests to Controller methods, how to extract data from path/query/body/form, and how to handle unmatched or invalid requests. We will also examine security, mapping errors, and testing to ensure every operation reaches the right destination.
 
-## 1. Từ thao tác của người dùng đến action
+## 1. From User Operation to Action
 
-Một thao tác trên giao diện thường bắt đầu bằng một sự kiện: người dùng mở trang chi tiết, tìm kiếm, gửi biểu mẫu, chọn một bộ lọc hoặc yêu cầu thay đổi trạng thái. View chuyển thao tác đó thành một request hoặc lời gọi phù hợp với giao thức mà ứng dụng sử dụng.
+A UI operation typically begins with an event: a user opens a detail page, performs a search, submits a form, selects a filter, or requests a state change. The View translates that operation into a request or call appropriate for the protocol used by the application.
 
-Controller tiếp nhận request và chọn hành động cần thực hiện. Với web MVC, một action thường là phương thức công khai của Controller được framework đăng ký thông qua cấu hình route hoặc annotation. Action nhận dữ liệu đầu vào, gọi dịch vụ ứng dụng và trả về một kết quả như View, redirect hoặc HTTP response.
+The Controller receives the request and selects the action to execute. In web MVC, an action is usually a public method on the Controller registered by the framework through route configuration or annotations. The action receives input data, calls an application service, and returns a result such as a View, redirect, or HTTP response.
 
-Ví dụ trong ứng dụng quản lý sách:
+Example in a book management application:
 
-| Thao tác | Request minh họa | Action được chọn | Kết quả mong đợi |
+| Operation | Example request | Selected action | Expected outcome |
 |---|---|---|---|
-| Xem danh sách | GET /books | list hoặc search | Trang danh sách hoặc JSON |
-| Xem một cuốn sách | GET /books/42 | detail | Trang chi tiết hoặc JSON |
-| Tìm theo từ khóa | GET /books?q=java | search | Danh sách phù hợp |
-| Mở biểu mẫu tạo | GET /books/new | newForm | Biểu mẫu rỗng |
-| Gửi biểu mẫu tạo | POST /books | create | Tạo sách, sau đó redirect hoặc trả 201 |
-| Đổi tên sách | PATCH /books/42 | update | Cập nhật và trả kết quả |
-| Xóa sách | DELETE /books/42 | delete | Xóa hoặc trả kết quả phù hợp |
-| Phát hành sách | POST /books/42/publish | publish | Thực hiện chuyển trạng thái |
+| View list | GET /books | list or search | List page or JSON |
+| View a book | GET /books/42 | detail | Detail page or JSON |
+| Search by keyword | GET /books?q=java | search | Matching list |
+| Open create form | GET /books/new | newForm | Empty form |
+| Submit create form | POST /books | create | Create book, then redirect or return 201 |
+| Rename book | PATCH /books/42 | update | Update and return result |
+| Delete book | DELETE /books/42 | delete | Delete or return appropriate result |
+| Publish book | POST /books/42/publish | publish | Perform state transition |
 
-Một thao tác nghiệp vụ có thể có nhiều request khác nhau. Ví dụ, “tạo sách” gồm request GET để mở form và request POST để gửi dữ liệu. Chúng phục vụ cùng một mục tiêu của người dùng nhưng cần hai action vì vai trò và dữ liệu đầu vào khác nhau.
+A single business operation may involve several distinct requests. For example, "create a book" includes a GET request to open the form and a POST request to submit the data. They serve the same user goal but require two actions because their roles and input data differ.
 
-Cũng cần phân biệt action với quy tắc nghiệp vụ. Action là điểm tiếp nhận và điều phối; việc một cuốn sách có được phép phát hành hay không phải do Model hoặc ca sử dụng quyết định. Controller không nên biến route thành nơi chứa toàn bộ chính sách.
+It is also important to distinguish an action from a business rule. An action is the entry and orchestration point; whether a book is allowed to be published must be decided by the Model or use case. The Controller should not turn routes into the home for all policy logic.
 
-## 2. Các bước để ánh xạ một request
+## 2. Steps to Map a Request
 
-Một request web thường đi qua nhiều bước trước khi phương thức action được gọi. Tùy framework, tên và thứ tự chính xác có thể khác nhau, nhưng luồng khái niệm phổ biến là:
+A web request usually passes through multiple steps before the action method is invoked. Depending on the framework, exact names and ordering may vary, but the common conceptual flow is:
 
-1. Client gửi request gồm method, URL, header và có thể có body.
-2. Server hoặc middleware xử lý các bước chung như giải mã request, logging, CORS, xác thực và giới hạn lưu lượng.
-3. Router so khớp path và HTTP method với các route đã đăng ký.
-4. Framework kiểm tra thêm các điều kiện của endpoint như route constraint, content type hoặc media type được hỗ trợ.
-5. Model binding chuyển giá trị từ route, query, header hoặc body thành tham số của action.
-6. Validation kiểm tra cấu trúc và ràng buộc đầu vào ở biên.
-7. Framework gọi action nếu request vượt qua các bước cần thiết.
-8. Action gọi dịch vụ ứng dụng, chuyển kết quả thành View hoặc HTTP response.
-9. Middleware và server hoàn tất response gửi về client.
+1. The client sends a request containing method, URL, headers, and optionally a body.
+2. The server or middleware handles cross-cutting steps such as request decoding, logging, CORS, authentication, and rate limiting.
+3. The router matches the path and HTTP method against registered routes.
+4. The framework checks additional endpoint conditions such as route constraints, content type, or supported media types.
+5. Model binding converts values from route, query, headers, or body into action parameters.
+6. Validation checks structure and input constraints at the boundary.
+7. The framework invokes the action if the request passes the required steps.
+8. The action invokes the application service and converts the result into a View or HTTP response.
+9. Middleware and the server finalize the response sent back to the client.
 
 ~~~mermaid
 flowchart TD
-    A["Client gửi request"] --> B["Middleware / bộ lọc chung"]
-    B --> C["Router so khớp path"]
-    C --> D{"HTTP method phù hợp?"}
-    D -- "Không" --> E["405 Method Not Allowed hoặc 404 theo cấu hình"]
-    D -- "Có" --> F["Kiểm tra điều kiện endpoint"]
+    A["Client sends request"] --> B["Middleware / common filters"]
+    B --> C["Router matches path"]
+    C --> D{"HTTP method matches?"}
+    D -- "No" --> E["405 Method Not Allowed or 404 per configuration"]
+    D -- "Yes" --> F["Check endpoint conditions"]
     F --> G["Model binding"]
-    G --> H["Validation đầu vào"]
-    H --> I{"Hợp lệ?"}
-    I -- "Không" --> J["Trả lỗi validation"]
-    I -- "Có" --> K["Gọi Controller action"]
-    K --> L["Dịch vụ ứng dụng / Model"]
-    L --> M["View, redirect hoặc HTTP response"]
-    M --> N["Client nhận response"]
+    G --> H["Input validation"]
+    H --> I{"Valid?"}
+    I -- "No" --> J["Return validation error"]
+    I -- "Yes" --> K["Invoke Controller action"]
+    K --> L["Application service / Model"]
+    L --> M["View, redirect, or HTTP response"]
+    M --> N["Client receives response"]
 ~~~
 
-Sơ đồ mô tả trình tự khái niệm. Một số framework thực hiện authorization filter trước model binding; framework khác có thể tổ chức middleware, filter và exception handler theo pipeline riêng. Khi cần hiểu chính xác thứ tự, hãy dựa vào pipeline của framework đang sử dụng.
+The diagram shows the conceptual sequence. Some frameworks run authorization filters before model binding; others organize middleware, filters, and exception handlers in their own pipelines. When you need the exact order, rely on the pipeline of the framework you are using.
 
-### 2.1. Router xác định endpoint
+### 2.1. Router identifies the endpoint
 
-Router so sánh request với các mẫu route. Một route thường gồm:
+The router compares the request against route patterns. A route typically includes:
 
-- **Path template:** mẫu đường dẫn, ví dụ /books/{bookId}.
-- **HTTP method:** GET, POST, PUT, PATCH hoặc DELETE.
-- **Route values:** các giá trị được trích từ path, ví dụ bookId.
-- **Constraints:** điều kiện cho tham số route, ví dụ bookId phải là UUID hoặc số nguyên.
-- **Metadata:** tên route, chính sách phân quyền, phiên bản API hoặc các điều kiện khác tùy framework.
+- **Path template:** a path pattern, such as `/books/{bookId}`.
+- **HTTP method:** GET, POST, PUT, PATCH, or DELETE.
+- **Route values:** values extracted from the path, such as `bookId`.
+- **Constraints:** conditions on route parameters, such as `bookId` must be a UUID or integer.
+- **Metadata:** route name, authorization policies, API version, or other framework-specific conditions.
 
-Một route có thể được khai báo theo quy ước tập trung hoặc đặt trực tiếp trên action. Route theo quy ước thường hữu ích khi ứng dụng có cấu trúc URL đồng nhất. Attribute/annotation routing hữu ích khi mỗi endpoint cần thể hiện rõ path và method ngay tại phương thức.
+Routes can be declared centrally by convention or placed directly on the action. Convention-based routing is often useful when the application has a uniform URL structure. Attribute/annotation routing is useful when each endpoint needs to show its path and method explicitly right on the method.
 
-### 2.2. HTTP method góp phần chọn action
+### 2.2. HTTP method helps select the action
 
-URL một mình chưa đủ để xác định hành động. Cùng một path có thể đại diện cho các thao tác khác nhau tùy HTTP method:
+A URL alone is not enough to identify the action. The same path can represent different operations depending on the HTTP method:
 
-| Method | Ý nghĩa thường dùng | Ví dụ |
+| Method | Common meaning | Example |
 |---|---|---|
-| GET | Đọc tài nguyên hoặc truy vấn | GET /books/42 |
-| POST | Tạo tài nguyên hoặc thực hiện một thao tác | POST /books |
-| PUT | Thay thế toàn bộ biểu diễn tài nguyên theo hợp đồng | PUT /books/42 |
-| PATCH | Thay đổi một phần tài nguyên | PATCH /books/42 |
-| DELETE | Yêu cầu xóa tài nguyên | DELETE /books/42 |
+| GET | Read resource or query | GET /books/42 |
+| POST | Create resource or perform an operation | POST /books |
+| PUT | Replace full resource representation per contract | PUT /books/42 |
+| PATCH | Partially modify resource | PATCH /books/42 |
+| DELETE | Request deletion of resource | DELETE /books/42 |
 
-GET được thiết kế để đọc và phải an toàn theo ngữ nghĩa HTTP: chỉ gọi GET không được tạo ra thay đổi nghiệp vụ ngoài ý muốn. GET cũng nên có tính idempotent, nghĩa là gửi lặp lại cùng request không làm tăng thêm hiệu ứng nghiệp vụ.
+GET is designed for reading and must be safe according to HTTP semantics: simply calling GET must not produce unintended business side effects. GET should also be idempotent, meaning repeating the same request does not multiply business effects.
 
-PUT và DELETE cũng được định nghĩa là idempotent theo ngữ nghĩa HTTP. POST thường không idempotent; nếu client có thể gửi lại do timeout hoặc retry, ứng dụng cần cân nhắc khóa idempotency hoặc cơ chế chống tạo trùng. PATCH có thể idempotent hoặc không tùy cách thiết kế thao tác.
+PUT and DELETE are also defined as idempotent under HTTP semantics. POST is typically not idempotent; if clients might retry due to timeouts, the application should consider idempotency keys or duplicate-creation safeguards. PATCH may or may not be idempotent depending on how the operation is designed.
 
-Không nên dùng GET cho thao tác xóa, thanh toán hoặc chuyển trạng thái chỉ vì nó thuận tiện để tạo liên kết. Trình duyệt, crawler, proxy hoặc công cụ prefetch có thể tự động gửi GET.
+Do not use GET for deletion, payment, or state transitions simply because it is convenient for creating links. Browsers, crawlers, proxies, or prefetch tools can trigger GET requests automatically.
 
-### 2.3. Điều kiện bổ sung của endpoint
+### 2.3. Additional endpoint conditions
 
-Ngoài path và method, framework có thể phân biệt endpoint dựa trên:
+Besides path and method, frameworks can distinguish endpoints based on:
 
-- Content-Type của request, chẳng hạn application/json hoặc application/x-www-form-urlencoded.
-- Accept header, thể hiện kiểu response client muốn nhận.
-- Phiên bản API hoặc header tùy chỉnh.
-- Route constraint, chẳng hạn chỉ nhận UUID.
-- Chính sách xác thực và phân quyền.
+- Request `Content-Type`, such as `application/json` or `application/x-www-form-urlencoded`.
+- `Accept` header, indicating the response representation the client wants.
+- API version or custom headers.
+- Route constraints, such as accepting only UUIDs.
+- Authentication and authorization policies.
 
-Ví dụ, hai action cùng nhận POST /books có thể không hợp lệ nếu không có điều kiện phân biệt. Nếu một action chỉ nhận JSON và action kia chỉ nhận form URL encoded, framework có thể dùng consumes hoặc điều kiện content type để phân biệt. Tuy nhiên, nên giữ route dễ đoán và tránh nhiều endpoint cạnh tranh mà client khó hiểu.
+For example, two actions both accepting `POST /books` may be invalid if there is no distinguishing condition. If one action only accepts JSON and the other only accepts URL-encoded forms, the framework can use `consumes` or content-type conditions to disambiguate. However, keep routes predictable and avoid competing endpoints that confuse clients.
 
-## 3. Path, query, body và form cung cấp dữ liệu khác nhau
+## 3. Path, Query, Body, and Form Provide Different Data
 
-Sau khi route chọn được action, framework cần chuyển dữ liệu request vào các tham số của phương thức. Đây là quá trình **model binding**. Nguồn dữ liệu phổ biến gồm path, query string, header, body và form.
+Once the route selects an action, the framework needs to map request data into method parameters. This process is **model binding**. Common data sources include path, query string, headers, body, and forms.
 
-| Nguồn | Dùng để biểu diễn | Ví dụ |
+| Source | Used to represent | Example |
 |---|---|---|
-| Path variable | Định danh hoặc phân cấp tài nguyên | /books/42 |
-| Query parameter | Bộ lọc, tìm kiếm, sắp xếp, phân trang | /books?q=java&page=2 |
-| Header | Metadata của giao thức hoặc client | If-Match, Accept-Language |
-| Request body | Dữ liệu tạo/cập nhật theo hợp đồng | JSON chứa title và author |
-| Form field | Dữ liệu người dùng gửi từ biểu mẫu HTML | title=Clean Code |
-| Cookie/session | Thông tin phiên theo cơ chế đã cấu hình | Cookie định danh session |
+| Path variable | Resource identifier or hierarchy | /books/42 |
+| Query parameter | Filters, search, sorting, pagination | /books?q=java&page=2 |
+| Header | Protocol or client metadata | If-Match, Accept-Language |
+| Request body | Creation/update payload per contract | JSON containing title and author |
+| Form field | User-submitted data from HTML form | title=Clean Code |
+| Cookie/session | Session information per configured mechanism | Session identifier cookie |
 
-### 3.1. Path variable định danh tài nguyên
+### 3.1. Path variable identifies resources
 
-Path thường mang định danh hoặc quan hệ cha-con. Ví dụ:
+Paths typically carry identifiers or parent-child relationships. For example:
 
-- GET /books/42: đọc sách có ID 42.
-- GET /members/7/loans: đọc các khoản mượn của thành viên 7.
-- DELETE /books/42: yêu cầu xóa sách 42.
+- `GET /books/42`: read book with ID 42.
+- `GET /members/7/loans`: read loans of member 7.
+- `DELETE /books/42`: request deletion of book 42.
 
-Tham số path thường là bắt buộc. Nếu giá trị không đúng định dạng, request có thể không khớp route constraint hoặc model binding thất bại. Nếu đúng định dạng nhưng không có tài nguyên tương ứng, action hoặc tầng ứng dụng trả kết quả không tìm thấy.
+Path parameters are usually required. If a value has an invalid format, the request may fail to match a route constraint or fail model binding. If it has a valid format but no matching resource exists, the action or application layer returns a not-found result.
 
-Không nên lấy ID từ path rồi mặc định rằng người dùng có quyền truy cập tài nguyên đó. Định danh chỉ xác định đối tượng; authorization phải kiểm tra danh tính hiện tại có quyền thực hiện hành động trên đối tượng cụ thể hay không.
+Do not take an ID from the path and assume the user has permission to access that resource. An identifier only identifies the target; authorization must verify whether the current identity has permission to act on that specific resource.
 
-### 3.2. Query parameter điều khiển việc truy vấn
+### 3.2. Query parameters control querying
 
-Query string phù hợp với tiêu chí đọc như tìm kiếm, lọc, phân trang và sắp xếp:
+The query string fits reading criteria such as search, filtering, pagination, and sorting:
 
 ~~~text
 GET /books?q=java&category=programming&page=2&size=20
 ~~~
 
-Action có thể nhận các tham số:
+The action can receive these parameters:
 
 ~~~java
 @GetMapping
@@ -149,13 +149,13 @@ public BookPageResponse search(
 }
 ~~~
 
-Giá trị query đến từ client nên cần kiểm tra giới hạn. Ví dụ, page không nên âm; size cần có mức tối đa; sort field phải nằm trong danh sách được cho phép. Không nối trực tiếp giá trị sort hoặc filter vào SQL.
+Query values come from the client and should be bounds-checked. For instance, `page` should not be negative; `size` needs a maximum limit; sort fields must belong to an allowlist. Never concatenate sort or filter values directly into SQL.
 
-Query parameter thường có thể xuất hiện trong URL, lịch sử trình duyệt và log. Không gửi mật khẩu, token bí mật hoặc dữ liệu nhạy cảm trong query string.
+Query parameters often appear in URLs, browser history, and logs. Do not send passwords, secret tokens, or sensitive data in the query string.
 
-### 3.3. Request body mang dữ liệu tạo hoặc cập nhật
+### 3.3. Request body carries create or update payloads
 
-Với API JSON, body được deserialize thành request DTO. Ví dụ:
+For JSON APIs, the body is deserialized into a request DTO. For example:
 
 ~~~http
 POST /api/books
@@ -169,7 +169,7 @@ Accept: application/json
 }
 ~~~
 
-Controller có thể nhận DTO:
+The Controller can accept the DTO:
 
 ~~~java
 @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -183,25 +183,25 @@ public ResponseEntity<BookResponse> create(
 }
 ~~~
 
-Request DTO chỉ nên chứa các trường mà client được phép gửi. Không deserialize trực tiếp vào đối tượng miền hoặc persistence entity nếu việc đó cho phép client sửa những trường như ownerId, status, createdAt hay role ngoài ý muốn. Đây là một biện pháp giảm rủi ro mass assignment.
+The request DTO should contain only fields the client is allowed to send. Do not deserialize directly into domain objects or persistence entities if doing so lets clients modify fields like `ownerId`, `status`, `createdAt`, or `role` unexpectedly. This is a key defense against mass assignment risks.
 
-### 3.4. Form binding trong ứng dụng HTML MVC
+### 3.4. Form binding in HTML MVC applications
 
-Với server-rendered MVC, form HTML gửi các field theo tên. Controller nhận dữ liệu qua model binding:
+In server-rendered MVC, HTML forms submit named fields. The Controller receives data through model binding:
 
 ~~~html
 <form method="post" action="/books">
-  <label for="title">Tên sách</label>
+  <label for="title">Book Title</label>
   <input id="title" name="title" required />
 
-  <label for="author">Tác giả</label>
+  <label for="author">Author</label>
   <input id="author" name="author" required />
 
-  <button type="submit">Lưu sách</button>
+  <button type="submit">Save Book</button>
 </form>
 ~~~
 
-Controller Spring MVC có thể dùng @ModelAttribute:
+A Spring MVC Controller can use `@ModelAttribute`:
 
 ~~~java
 @PostMapping("/books")
@@ -215,18 +215,18 @@ public String create(
     }
 
     books.create(new CreateBookCommand(form.title(), form.author(), form.isbn()));
-    redirect.addFlashAttribute("message", "Đã tạo sách");
+    redirect.addFlashAttribute("message", "Book created");
     return "redirect:/books";
 }
 ~~~
 
-Trong Spring MVC, BindingResult cần đứng ngay sau đối tượng được kiểm tra để action có thể nhận lỗi binding/validation theo cách thông thường. Form binding chỉ kiểm tra dữ liệu theo các ràng buộc đã khai báo; ca sử dụng và Model vẫn phải bảo vệ quy tắc nghiệp vụ.
+In Spring MVC, `BindingResult` must immediately follow the validated object so the action can receive binding/validation errors as expected. Form binding only checks data against declared constraints; the use case and Model must still protect business rules.
 
-## 4. Khai báo route và action trong Controller
+## 4. Declaring Routes and Actions in a Controller
 
-Có nhiều cách tổ chức route. Với attribute routing, mỗi action khai báo trực tiếp path và method mà nó xử lý. Cách này giúp người đọc nhìn thấy hợp đồng HTTP ngay tại nơi điều phối.
+There are several ways to organize routes. With attribute routing, each action declares the path and method it handles directly. This lets readers see the HTTP contract right at the orchestration point.
 
-### 4.1. Ví dụ Controller cho API
+### 4.1. Example Controller for an API
 
 ~~~java
 @RestController
@@ -290,21 +290,21 @@ public class BookController {
 }
 ~~~
 
-Ví dụ thể hiện một số quy tắc:
+This example demonstrates several practices:
 
-- @RequestMapping ở cấp lớp tạo tiền tố chung /api/books.
-- @GetMapping, @PostMapping, @PatchMapping và @DeleteMapping ràng buộc action với HTTP method cụ thể.
-- @PathVariable lấy định danh từ path.
-- @RequestParam lấy bộ lọc hoặc phân trang từ query string.
-- @RequestBody đọc biểu diễn JSON từ body.
-- @Valid kích hoạt validation ở biên.
-- ResponseEntity cho phép action kiểm soát status code và header như Location.
+- Class-level `@RequestMapping` establishes the common `/api/books` prefix.
+- `@GetMapping`, `@PostMapping`, `@PatchMapping`, and `@DeleteMapping` bind actions to specific HTTP methods.
+- `@PathVariable` extracts identifiers from the path.
+- `@RequestParam` extracts filters or pagination from the query string.
+- `@RequestBody` reads the JSON representation from the body.
+- `@Valid` triggers boundary validation.
+- `ResponseEntity` allows the action to control status codes and headers like `Location`.
 
-Các kiểu BookPageResponse, BookResponse, request DTO và BookApplicationService được lược bỏ phần triển khai. Trong ứng dụng thật, action cần ánh xạ các lỗi nghiệp vụ và lỗi không tìm thấy thành response phù hợp, thường thông qua exception handler tập trung.
+The implementations of `BookPageResponse`, `BookResponse`, request DTOs, and `BookApplicationService` are omitted. In a real application, the action needs to map business errors and not-found errors into appropriate responses, typically via a centralized exception handler.
 
-### 4.2. Action cho HTML page
+### 4.2. Actions for HTML pages
 
-Với Controller trả View, action thường trả tên template hoặc ModelAndView:
+For Controllers that return Views, actions usually return a template name or `ModelAndView`:
 
 ~~~java
 @Controller
@@ -341,195 +341,195 @@ public class BookPageController {
         var id = books.create(
             new CreateBookCommand(form.title(), form.author(), form.isbn())
         );
-        redirect.addFlashAttribute("message", "Đã tạo sách " + id);
+        redirect.addFlashAttribute("message", "Book created " + id);
         return "redirect:/books";
     }
 }
 ~~~
 
-Ở đây, GET /books/new chỉ chuẩn bị form. POST /books thực hiện lệnh tạo. Khi validation thất bại, action trả lại template cùng lỗi. Khi thành công, action redirect để trình duyệt thực hiện GET tiếp theo.
+Here, `GET /books/new` only prepares the form. `POST /books` executes the creation command. When validation fails, the action returns the template with errors. When it succeeds, the action redirects so the browser issues a subsequent GET.
 
-### 4.3. Quy ước route và tên action
+### 4.3. Route and action naming conventions
 
-Tên phương thức action có thể là list, detail, create hoặc publish; tên đó giúp người đọc hiểu mục đích. Tuy nhiên, tên method Java không tự động là URL nếu framework sử dụng annotation routing. URL công khai phải được xem là hợp đồng với client.
+Action method names can be `list`, `detail`, `create`, or `publish`; those names help readers understand the intent. However, Java method names do not automatically become URLs if the framework uses annotation routing. Public URLs must be treated as a contract with clients.
 
-Khi thiết kế route:
+When designing routes:
 
-- Dùng danh từ cho tài nguyên và cấu trúc phân cấp có ý nghĩa, ví dụ /books/{bookId}/loans.
-- Dùng HTTP method để phân biệt đọc, tạo, cập nhật và xóa.
-- Dùng endpoint hành động có chủ đích cho thao tác miền không diễn đạt tốt bằng CRUD, ví dụ POST /books/{bookId}/publish.
-- Giữ cách đặt tên nhất quán giữa các tài nguyên cùng loại.
-- Tránh route mơ hồ hoặc quá nhiều alias cho cùng một thao tác nếu không có nhu cầu tương thích.
-- Đặt route cụ thể trước route tổng quát khi framework dùng thứ tự đăng ký để phân giải.
+- Use nouns for resources and meaningful hierarchical structures, e.g., `/books/{bookId}/loans`.
+- Use HTTP methods to distinguish reading, creating, updating, and deleting.
+- Use intentional action endpoints for domain operations not well expressed as CRUD, e.g., `POST /books/{bookId}/publish`.
+- Keep naming consistent across similar resources.
+- Avoid ambiguous routes or excessive aliases for the same operation unless compatibility requires them.
+- Place specific routes before general routes when the framework uses registration order for resolution.
 
-Không cần ép mọi nghiệp vụ thành CRUD. Một hành động như approve, cancel hoặc publish có thể là một lệnh riêng vì nó biểu diễn chuyển trạng thái và có quy tắc riêng.
+Do not force every business operation into CRUD. An action like `approve`, `cancel`, or `publish` can be a dedicated command because it represents a state transition with its own rules.
 
-## 5. Binding, validation và chọn action là ba việc khác nhau
+## 5. Binding, Validation, and Action Selection Are Three Separate Concerns
 
-Các lỗi thường gặp xuất hiện khi trộn việc chọn endpoint với việc chuyển đổi và kiểm tra dữ liệu.
+Common bugs arise when mixing endpoint selection with data conversion and checking.
 
-**Routing** trả lời: request này thuộc endpoint/action nào?
+**Routing** answers: which endpoint/action does this request belong to?
 
-**Binding** trả lời: giá trị từ request được chuyển thành tham số hoặc DTO như thế nào?
+**Binding** answers: how are values from the request converted into parameters or DTOs?
 
-**Validation** trả lời: dữ liệu đã binding có thỏa các ràng buộc đầu vào hay không?
+**Validation** answers: does the bound data satisfy input constraints?
 
-Ví dụ, request PUT /books/abc có thể không khớp route nếu bookId yêu cầu UUID. Request PUT /books/{uuid} có thể khớp route nhưng body JSON sai cú pháp, khiến deserialize thất bại. Body có thể deserialize thành DTO nhưng title rỗng, khiến validation thất bại. Cả ba trường hợp đều xảy ra trước hoặc trong quá trình gọi action, nhưng bản chất và cách phản hồi khác nhau.
+For example, `PUT /books/abc` may fail to match a route if `bookId` requires a UUID. `PUT /books/{uuid}` may match the route, but malformed JSON in the body causes deserialization to fail. The body might deserialize into a DTO, yet an empty `title` causes validation to fail. All three occur before or during action invocation, but their nature and responses differ.
 
-| Tình huống | Giai đoạn | Phản hồi thường gặp |
+| Situation | Stage | Common response |
 |---|---|---|
-| Không có path nào khớp | Routing | 404 Not Found |
-| Path có nhưng method không hỗ trợ | Method matching | 405 Method Not Allowed |
-| Route value sai kiểu hoặc body không parse được | Constraint / binding | 400 Bad Request hoặc 404 tùy framework |
-| Thiếu trường hoặc vi phạm validation | Validation | 400 với chi tiết lỗi hoặc trả lại form |
-| Không đăng nhập | Authentication | 401 hoặc redirect đến trang đăng nhập |
-| Đã đăng nhập nhưng không có quyền | Authorization | 403 Forbidden |
-| Không tìm thấy tài nguyên | Use case / Model | 404 Not Found |
-| Vi phạm quy tắc hoặc xung đột trạng thái | Use case / Model | 409 Conflict hoặc mã lỗi miền |
-| Lỗi ngoài dự kiến | Exception handling | 500 Internal Server Error |
+| No path matches | Routing | 404 Not Found |
+| Path exists but method unsupported | Method matching | 405 Method Not Allowed |
+| Route value wrong type or unparseable body | Constraint / binding | 400 Bad Request or 404 depending on framework |
+| Missing field or validation violation | Validation | 400 with error details or re-render form |
+| Not logged in | Authentication | 401 or redirect to login page |
+| Logged in but unauthorized | Authorization | 403 Forbidden |
+| Resource not found | Use case / Model | 404 Not Found |
+| Rule violation or state conflict | Use case / Model | 409 Conflict or domain error code |
+| Unexpected error | Exception handling | 500 Internal Server Error |
 
-Status code chính xác phụ thuộc loại ứng dụng, hợp đồng API và cấu hình framework. Với HTML MVC, lỗi xác thực thường có thể dẫn đến redirect; với API, thường trả status code và error body.
+Exact status codes depend on application type, API contract, and framework configuration. In HTML MVC, authentication errors often redirect; in APIs, they usually return a status code and error body.
 
-### 5.1. Validation ở biên không thay thế quy tắc nghiệp vụ
+### 5.1. Boundary validation does not replace business rules
 
-Validation ở Controller phù hợp với kiểm tra cấu trúc: chuỗi có bắt buộc không, ngày có đúng định dạng không, số lượng có nằm trong giới hạn request không. Những kiểm tra này giúp client nhận phản hồi sớm.
+Validation in the Controller fits structural checks: is a string required, is a date formatted properly, is a quantity within request limits. These checks give clients early feedback.
 
-Quy tắc nghiệp vụ có thể phụ thuộc trạng thái hiện tại của hệ thống: một sách đã được cho mượn không thể bị xóa; một đơn hàng đã giao không thể bị hủy. Các quy tắc này phải được thực thi trong Model hoặc ca sử dụng, vì hành động có thể được gọi từ nhiều adapter khác nhau.
+Business rules can depend on current system state: a loaned book cannot be deleted; a delivered order cannot be cancelled. These rules must be enforced in the Model or use case, because actions can be invoked from different adapters.
 
-### 5.2. Không dùng binding tự do cho toàn bộ đối tượng
+### 5.2. Avoid unrestricted binding to full objects
 
-Nếu framework tự động bind mọi field của một Entity, client có thể gửi thêm các field mà form không hiển thị. Ví dụ, request có thể chèn ownerId, approved, role hoặc price. Đây là rủi ro mass assignment.
+If the framework automatically binds every field of an Entity, a client can send extra fields that the form does not display. For instance, a request might inject `ownerId`, `approved`, `role`, or `price`. This is the mass assignment risk.
 
-Nên tạo request DTO chỉ gồm các trường được phép chỉnh sửa. Application Service nhận command rõ nghĩa và Model kiểm tra trạng thái. Nếu có field do server quản lý, hãy gán nó từ danh tính hoặc ngữ cảnh tin cậy ở phía server.
+Create a request DTO containing only editable fields. The Application Service receives a clear command and the Model checks state. If there are server-managed fields, assign them from a trusted server-side identity or context.
 
-## 6. Xử lý trường hợp route trùng hoặc mơ hồ
+## 6. Handling Duplicate or Ambiguous Routes
 
-Khi số lượng endpoint tăng, các route có thể chồng lấn. Ví dụ:
+As endpoints grow, routes can overlap. For example:
 
-- /books/new
-- /books/{bookId}
+- `/books/new`
+- `/books/{bookId}`
 
-Nếu route tổng quát nhận mọi chuỗi, từ new có thể bị hiểu là bookId. Có thể giải quyết bằng route constraint yêu cầu UUID hoặc số nguyên, hoặc dùng cấu trúc route rõ ràng. Đừng dựa vào thứ tự ngẫu nhiên hoặc hành vi ngầm của framework.
+If the general route accepts any string, `new` might be interpreted as `bookId`. You can solve this with route constraints requiring a UUID or integer, or with clearer route structure. Do not rely on accidental ordering or implicit framework behavior.
 
-Một số nguyên nhân mơ hồ khác:
+Other sources of ambiguity:
 
-- Hai action cùng path và method nhưng không có điều kiện phân biệt.
-- Route template khác nhau về cách viết nhưng cùng khớp một request sau chuẩn hóa.
-- Route catch-all bắt quá nhiều path.
-- Route versioning hoặc content negotiation được cấu hình không nhất quán.
-- Một endpoint cũ và endpoint mới cùng nhận request mà không có chính sách ưu tiên rõ ràng.
+- Two actions sharing the same path and method without distinguishing conditions.
+- Route templates written differently that match the same request after normalization.
+- Catch-all routes capturing too many paths.
+- Inconsistently configured route versioning or content negotiation.
+- An old endpoint and a new endpoint both accepting the request without a clear precedence policy.
 
-Khi route không khớp, hãy phân biệt 404 với 405. 404 có nghĩa không tìm được endpoint/tài nguyên theo cách xử lý hiện tại. 405 có nghĩa path được nhận diện nhưng method không được hỗ trợ; response thường nên cung cấp Allow header liệt kê method được phép. Một số framework hoặc cấu hình bảo mật có thể che giấu endpoint và trả 404, vì vậy cần hiểu chính sách thực tế của ứng dụng.
+When a route does not match, distinguish `404` from `405`. `404` means no endpoint or resource was found as currently handled. `405` means the path was recognized, but the method is unsupported; the response should typically include an `Allow` header listing permitted methods. Some frameworks or security configurations hide endpoints and return `404`, so understand your application's actual policy.
 
-## 7. Ánh xạ action và bảo mật
+## 7. Action Mapping and Security
 
-Route là bề mặt công khai của ứng dụng. Bất kỳ client nào cũng có thể tự tạo request, bỏ qua nút bấm hoặc JavaScript trên giao diện. Vì vậy, việc ánh xạ action cần kết hợp với kiểm soát truy cập và bảo vệ dữ liệu.
+Routes are the public surface of the application. Any client can craft requests manually, bypassing UI buttons or JavaScript. Therefore, action mapping must be combined with access control and data protection.
 
-### 7.1. Xác thực và phân quyền
+### 7.1. Authentication and authorization
 
-- **Authentication** xác định danh tính người gửi request.
-- **Authorization** quyết định danh tính đó có quyền thực hiện hành động trên tài nguyên cụ thể hay không.
+- **Authentication** establishes the identity of the requester.
+- **Authorization** decides whether that identity has permission to perform the action on the specific resource.
 
-Có thể áp dụng chính sách ở cấp route hoặc Controller, nhưng với quyền phụ thuộc dữ liệu, cần kiểm tra cả tài nguyên đã tải. Ví dụ, người dùng có quyền sửa sách của thư viện mình nhưng không được sửa sách thuộc thư viện khác. Chỉ kiểm tra role chung có thể chưa đủ.
+Policies can be applied at the route or Controller level, but for data-dependent permissions, you must also check the loaded resource. For example, a user may edit books in their own library but not books in another library. Checking a general role alone may not be enough.
 
-### 7.2. CSRF và cookie session
+### 7.2. CSRF and cookie sessions
 
-Nếu ứng dụng dùng cookie session để xác thực, trình duyệt có thể tự gửi cookie kèm request. Một trang độc hại có thể tìm cách khiến trình duyệt của người dùng gửi request thay đổi dữ liệu. Form POST cần token chống CSRF hoặc cơ chế bảo vệ tương đương theo framework. Không dùng GET cho hành động thay đổi dữ liệu.
+If the application uses cookie-based sessions for authentication, the browser sends cookies automatically with requests. A malicious page could try to trick the user's browser into sending a state-changing request. POST forms need anti-CSRF tokens or equivalent framework protection. Never use GET for data-modifying actions.
 
-### 7.3. Kiểm tra quyền sở hữu và IDOR
+### 7.3. Ownership checks and IDOR
 
-Không được xem một ID khó đoán là biện pháp phân quyền. Nếu người dùng thay /books/42 thành /books/43 và đọc được tài nguyên của người khác, ứng dụng mắc lỗi truy cập trực tiếp đối tượng không an toàn (IDOR/BOLA). Mỗi action đọc hoặc thay đổi tài nguyên cần kiểm tra quyền theo đối tượng cụ thể.
+Never treat an unpredictable ID as an authorization mechanism. If a user changes `/books/42` to `/books/43` and can read someone else's resource, the application suffers from Insecure Direct Object Reference (IDOR/BOLA). Every action that reads or modifies a resource must verify permissions for that specific object.
 
-### 7.4. Giới hạn dữ liệu và chống lạm dụng
+### 7.4. Data limits and anti-abuse
 
-Các action tìm kiếm, export, upload hoặc tạo tài nguyên cần giới hạn kích thước và tần suất phù hợp. Phân trang phải có giới hạn page size; upload phải kiểm tra loại, kích thước và vị trí lưu; action tốn tài nguyên cần rate limit hoặc quota khi cần. Không để query parameter do client cung cấp điều khiển trực tiếp tên bảng, tên cột hoặc câu lệnh hệ thống.
+Search, export, upload, and resource-creation actions need appropriate size and rate limits. Pagination must cap page size; uploads must check file type, size, and storage location; expensive actions need rate limiting or quotas when necessary. Never let client-supplied query parameters directly control table names, column names, or system commands.
 
-## 8. Phản hồi sau khi action hoàn tất
+## 8. Responses After Action Completion
 
-Sau khi gọi dịch vụ ứng dụng, Controller cần chọn loại response phù hợp với kiểu client và hợp đồng endpoint.
+After calling the application service, the Controller needs to choose a response fitting the client type and endpoint contract.
 
-| Kết quả | HTML MVC | API |
+| Outcome | HTML MVC | API |
 |---|---|---|
-| Đọc thành công | Render View | 200 OK với representation |
-| Tạo thành công | Redirect đến trang chi tiết/danh sách | 201 Created, thường kèm Location |
-| Cập nhật thành công | Redirect hoặc render kết quả | 200 OK hoặc 204 No Content |
-| Xóa thành công | Redirect đến danh sách | 204 No Content hoặc kết quả theo hợp đồng |
-| Dữ liệu không hợp lệ | Trả form kèm lỗi | 400 Bad Request hoặc 422 theo quy ước API |
-| Không đăng nhập | Redirect login | 401 Unauthorized |
-| Không có quyền | Trang 403 | 403 Forbidden |
-| Không tìm thấy | Trang 404 | 404 Not Found |
+| Read succeeded | Render View | 200 OK with representation |
+| Create succeeded | Redirect to detail/list page | 201 Created, usually with Location |
+| Update succeeded | Redirect or render result | 200 OK or 204 No Content |
+| Delete succeeded | Redirect to list | 204 No Content or per contract |
+| Invalid data | Re-render form with errors | 400 Bad Request or 422 per API convention |
+| Unauthenticated | Redirect to login | 401 Unauthorized |
+| Forbidden | 403 page | 403 Forbidden |
+| Not found | 404 page | 404 Not Found |
 
 ### 8.1. Post/Redirect/Get
 
-Với form HTML, sau POST thành công, Controller thường redirect sang GET. Đây là mẫu Post/Redirect/Get (PRG). Nó giúp việc refresh trang kết quả không gửi lại form POST lần nữa.
+For HTML forms, after a successful POST, the Controller usually redirects to a GET. This is the Post/Redirect/Get (PRG) pattern. It prevents refreshing the result page from resubmitting the POST form.
 
-Thông báo ngắn hạn có thể được lưu trong flash attribute/session để hiển thị ở request GET tiếp theo. Không nên dùng query string để truyền dữ liệu nhạy cảm hoặc nhét toàn bộ trạng thái form vào URL.
+Short-lived messages can be stored in flash attributes/session for display on the next GET request. Do not use the query string to pass sensitive data or stuff the entire form state into the URL.
 
-### 8.2. Location và mã trạng thái khi tạo tài nguyên
+### 8.2. Location and status codes on resource creation
 
-API tạo tài nguyên thường trả 201 Created và Location trỏ đến tài nguyên mới. Client có thể dùng URL đó để đọc tài nguyên vừa tạo. Nếu thao tác chỉ chấp nhận một công việc bất đồng bộ, 202 Accepted có thể phù hợp; response nên cung cấp cách theo dõi trạng thái nếu hợp đồng yêu cầu.
+APIs that create resources typically return `201 Created` and a `Location` header pointing to the new resource. Clients can use that URL to fetch the newly created resource. If the operation only accepts an asynchronous job, `202 Accepted` may be appropriate; the response should provide a way to track status if the contract requires it.
 
 ### 8.3. Content negotiation
 
-Header Accept cho biết client muốn nhận định dạng nào; Content-Type cho biết định dạng body gửi lên. Một endpoint có thể chỉ hỗ trợ JSON hoặc có thể hỗ trợ nhiều kiểu representation. Hãy công bố rõ định dạng được chấp nhận. Nếu request gửi media type không được hỗ trợ, server có thể trả 415 Unsupported Media Type; nếu response không thể tạo theo Accept được yêu cầu, có thể trả 406 Not Acceptable.
+The `Accept` header indicates what format the client wants; `Content-Type` indicates the format of the uploaded body. An endpoint might support only JSON or multiple representations. Publish supported formats clearly. If a request sends an unsupported media type, the server can return `415 Unsupported Media Type`; if the response cannot be produced matching the requested `Accept`, it can return `406 Not Acceptable`.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-| Dấu hiệu | Hệ quả | Cách cải thiện |
+| Symptom | Consequence | How to improve |
 |---|---|---|
-| Một action xử lý nhiều thao tác không liên quan dựa vào query flag | Route khó hiểu, kiểm thử nhiều nhánh, khó kiểm soát quyền | Tách endpoint/action theo ý định và method |
-| Dùng GET để thay đổi trạng thái | Crawler, prefetch hoặc refresh có thể kích hoạt thay đổi ngoài ý muốn | Dùng POST/PATCH/DELETE phù hợp |
-| Controller bind trực tiếp persistence entity | Client có thể sửa field ngoài dự kiến | Dùng request DTO và command |
-| Action tự đọc header, parse body và chuyển đổi thủ công mọi trường | Lặp logic, bỏ qua cơ chế binding/validation chuẩn | Dùng model binding có kiểm soát và DTO |
-| Route tổng quát che route cụ thể | URL như /new bị hiểu thành ID | Dùng route constraint hoặc cấu trúc route rõ |
-| Dựa vào việc ẩn nút trên View để bảo vệ action | Client có thể gọi endpoint trực tiếp | Kiểm tra authorization ở server |
-| Một Controller có quá nhiều action thuộc nhiều tài nguyên | Trách nhiệm không rõ và khó bảo trì | Chia Controller theo tài nguyên hoặc nhóm use case |
-| Trả lỗi khác nhau tùy action cho cùng một loại tình huống | Client khó xử lý và giao diện không nhất quán | Chuẩn hóa exception handler và error response |
-| Cho phép page size hoặc filter không giới hạn | Tăng tải và có thể gây cạn tài nguyên | Validate, giới hạn và rate limit |
-| Route chỉ được kiểm tra qua happy path | Endpoint trùng, method sai hoặc binding lỗi bị bỏ sót | Viết route test và negative test |
+| One action handles multiple unrelated operations via a query flag | Hard-to-understand routes, many test branches, hard-to-control permissions | Split endpoints/actions by intent and method |
+| Using GET to change state | Crawlers, prefetch, or refreshes can trigger unintended changes | Use POST/PATCH/DELETE appropriately |
+| Controller binds directly to persistence entity | Clients can modify unintended fields | Use request DTOs and commands |
+| Action manually reads headers, parses body, and converts every field | Duplicated logic, bypassing standard binding/validation | Use controlled model binding and DTOs |
+| General route shadows specific route | URLs like `/new` get interpreted as an ID | Use route constraints or clearer route structure |
+| Relying on hiding buttons in View to protect action | Clients can call the endpoint directly | Enforce authorization on the server |
+| One Controller has too many actions across many resources | Unclear responsibilities and hard to maintain | Split Controllers by resource or use case group |
+| Returning different errors per action for the same kind of situation | Hard for clients to handle and inconsistent UI | Standardize exception handlers and error responses |
+| Allowing unlimited page size or filters | Increased load and potential resource exhaustion | Validate, cap, and rate limit |
+| Routes tested only on happy paths | Duplicate endpoints, wrong methods, or binding bugs go unnoticed | Write route tests and negative tests |
 
-Một action nên thể hiện một ý định rõ ràng. Nếu phương thức có nhiều nhánh như “nếu mode=delete thì xóa, nếu mode=update thì cập nhật, còn lại thì tạo”, hãy xem xét tách thành các action riêng với route và method tương ứng.
+An action should express one clear intent. If a method has branches like "if `mode=delete` then delete, if `mode=update` then update, otherwise create", consider splitting it into separate actions with corresponding routes and methods.
 
-## 10. Kiểm thử ánh xạ route và action
+## 10. Testing Route and Action Mapping
 
-Kiểm thử Controller không chỉ xác nhận nội dung trả về. Cần xác nhận request đúng được đưa đến đúng action và request sai bị từ chối theo hợp đồng.
+Controller tests should not only verify returned content. They must confirm valid requests reach the right action and invalid requests are rejected according to contract.
 
-Các nhóm kiểm thử hữu ích:
+Useful test categories:
 
-1. **Route matching:** path và method đúng gọi action dự kiến.
-2. **Route constraint:** ID sai định dạng không được chuyển nhầm sang action khác.
-3. **Model binding:** path, query, header và body được gán đúng tham số.
-4. **Validation:** dữ liệu sai không gọi ca sử dụng ghi dữ liệu.
-5. **Authorization:** người dùng không có quyền không thể đọc hoặc thay đổi tài nguyên.
-6. **Response contract:** status code, header, redirect, Location và body đúng như cam kết.
-7. **Error mapping:** lỗi không tìm thấy, xung đột nghiệp vụ và lỗi ngoài dự kiến được ánh xạ nhất quán.
-8. **Content negotiation:** kiểu nội dung không được hỗ trợ bị từ chối đúng cách.
+1. **Route matching:** the right path and method invoke the expected action.
+2. **Route constraints:** malformed IDs are not routed by mistake to another action.
+3. **Model binding:** path, query, header, and body map to the right parameters.
+4. **Validation:** invalid data does not invoke write use cases.
+5. **Authorization:** unauthorized users cannot read or modify resources.
+6. **Response contract:** status codes, headers, redirects, `Location`, and body match commitments.
+7. **Error mapping:** not-found errors, business conflicts, and unexpected errors are mapped consistently.
+8. **Content negotiation:** unsupported content types are rejected properly.
 
-Ví dụ các ca test cho endpoint tạo sách:
+Example test cases for a create-book endpoint:
 
-| Request | Kết quả cần xác minh |
+| Request | Result to verify |
 |---|---|
-| POST /api/books với JSON hợp lệ | Action create được gọi; trả 201 và Location |
-| POST /api/books với title rỗng | Trả lỗi validation; không gọi application service |
-| POST /api/books với body JSON hỏng | Trả lỗi request; không gọi action nghiệp vụ |
-| GET /api/books/UUID-hợp-lệ | Gọi action detail với đúng ID |
-| GET /api/books/không-phải-UUID | Route constraint hoặc binding từ chối |
-| DELETE /api/books/{id} khi không có quyền | Trả 403 hoặc phản hồi theo chính sách; không xóa |
-| GET /api/books/{id} không tồn tại | Trả 404 |
+| POST /api/books with valid JSON | `create` action is called; returns 201 and `Location` |
+| POST /api/books with empty title | Returns validation error; does not call application service |
+| POST /api/books with malformed JSON body | Returns request error; does not call business action |
+| GET /api/books/valid-UUID | Calls `detail` action with correct ID |
+| GET /api/books/non-UUID | Route constraint or binding rejects |
+| DELETE /api/books/{id} without permission | Returns 403 or policy response; does not delete |
+| GET /api/books/{id} nonexistent | Returns 404 |
 
-Có thể dùng MockMvc trong Spring để kiểm tra route, binding, validation và response mà không cần khởi chạy toàn bộ hệ thống. Integration test có thể bổ sung để kiểm tra security filter, serialization và cấu hình thực tế. Test của application service vẫn cần riêng để kiểm tra quy tắc use case.
+`MockMvc` in Spring can test routes, binding, validation, and responses without starting the entire system. Integration tests can supplement this to verify security filters, serialization, and real configuration. Application service tests remain necessary separately to verify use case rules.
 
-## 11. Checklist khi thiết kế ánh xạ action
+## 11. Checklist When Designing Action Mapping
 
-- [ ] Mỗi thao tác có route và HTTP method diễn đạt đúng ý nghĩa.
-- [ ] Path định danh tài nguyên; query thể hiện tiêu chí đọc; body/form chứa dữ liệu theo hợp đồng.
-- [ ] Route constraint loại bỏ giá trị sai định dạng và giảm nguy cơ mơ hồ.
-- [ ] Action có trách nhiệm điều phối rõ ràng và gọi dịch vụ ứng dụng phù hợp.
-- [ ] Request DTO chỉ chứa các trường client được phép gửi.
-- [ ] Binding và validation được kiểm tra trước khi gọi use case ghi dữ liệu.
-- [ ] Quy tắc nghiệp vụ vẫn được bảo vệ trong Model hoặc dịch vụ ứng dụng.
-- [ ] Authentication và authorization được áp dụng cho từng hành động và tài nguyên.
-- [ ] Response status, header, redirect và error body nhất quán với hợp đồng.
-- [ ] Có route test cho trường hợp hợp lệ, method sai, ID sai, dữ liệu sai và không có quyền.
+- [ ] Each operation has a route and HTTP method expressing its exact meaning.
+- [ ] Paths identify resources; queries express read criteria; body/forms contain contract data.
+- [ ] Route constraints reject malformed values and reduce ambiguity risk.
+- [ ] Actions have clear orchestration responsibilities and call appropriate application services.
+- [ ] Request DTOs contain only fields the client is allowed to send.
+- [ ] Binding and validation are checked before calling write use cases.
+- [ ] Business rules remain protected in the Model or application service.
+- [ ] Authentication and authorization are applied per action and per resource.
+- [ ] Response status, headers, redirects, and error bodies are consistent with the contract.
+- [ ] Route tests cover valid cases, wrong methods, invalid IDs, invalid data, and unauthorized access.
 
-Khi route, method, dữ liệu đầu vào và action được xác định rõ, Controller trở thành ranh giới điều phối dễ đọc: mỗi request có một nơi tiếp nhận, mỗi thao tác gọi đúng ca sử dụng, và kết quả được trả về theo hợp đồng mà client có thể dự đoán.
+When routes, methods, input data, and actions are clearly defined, the Controller becomes an easy-to-read orchestration boundary: every request has a single entry point, every operation calls the right use case, and results are returned under a contract clients can predict.

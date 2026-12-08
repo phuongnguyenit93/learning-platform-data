@@ -1,51 +1,51 @@
-# MVC trong ứng dụng nguyên khối và nguyên khối mô-đun
+# MVC in Monoliths and Modular Monoliths
 
-Model–View–Controller (MVC) thường được giới thiệu như cách chia ứng dụng web thành Model, View và Controller. Tuy nhiên, MVC không quyết định ứng dụng phải chạy trong một tiến trình hay nhiều dịch vụ. Một ứng dụng MVC có thể được đóng gói thành một khối triển khai duy nhất, hoặc được tổ chức thành nhiều mô-đun nghiệp vụ có ranh giới rõ ràng nhưng vẫn chạy chung trong một ứng dụng.
+Model–View–Controller (MVC) is often introduced as a way to split a web application into Model, View, and Controller. However, MVC does not dictate whether an application must run in a single process or across multiple services. An MVC application can be packaged as a single deployment unit, or organized into multiple business modules with clear boundaries while still running together inside one application.
 
-Hai khái niệm cần phân biệt:
+Two concepts to distinguish:
 
-- **Ứng dụng nguyên khối (monolith):** ứng dụng được xây dựng và triển khai như một đơn vị. Các thành phần thường cùng chạy trong một tiến trình hoặc một gói triển khai.
-- **Nguyên khối mô-đun (modular monolith):** vẫn là một đơn vị triển khai, nhưng mã nguồn và các thành phần được chia thành mô-đun nghiệp vụ với API, dữ liệu và quy tắc phụ thuộc được kiểm soát.
+- **Monolith:** an application built and deployed as a single unit. Components typically run together in one process or one deployment package.
+- **Modular monolith:** still a single deployment unit, but the codebase and components are divided into business modules with controlled APIs, data ownership, and dependency rules.
 
-MVC là pattern tổ chức tương tác và trình bày; monolith và modular monolith mô tả cách tổ chức hệ thống và ranh giới triển khai. Vì vậy, có thể dùng MVC bên trong từng mô-đun của một modular monolith. Cách kết hợp này giữ luồng web quen thuộc, đồng thời giúp nghiệp vụ không bị trộn thành một khối khó thay đổi.
+MVC is a pattern for organizing interaction and presentation; monolith and modular monolith describe system organization and deployment boundaries. Therefore, MVC can be used inside each module of a modular monolith. This combination preserves the familiar web flow while preventing business logic from becoming tangled into a hard-to-change mass.
 
-## 1. Phân biệt pattern MVC với kiểu kiến trúc triển khai
+## 1. Distinguishing the MVC pattern from deployment architecture styles
 
-MVC tập trung vào việc tiếp nhận tương tác, xử lý trạng thái và trình bày kết quả:
+MVC focuses on receiving interactions, processing state, and presenting results:
 
-- **Model:** trạng thái và quy tắc nghiệp vụ mà ứng dụng cần bảo vệ.
-- **View:** cách trình bày dữ liệu cho người dùng hoặc client.
-- **Controller:** tiếp nhận request, chuyển dữ liệu đầu vào, gọi hành vi ứng dụng và chọn phản hồi.
+- **Model:** the state and business rules that the application must protect.
+- **View:** how data is presented to the user or client.
+- **Controller:** receives the request, converts input data, invokes application behavior, and chooses the response.
 
-Monolith lại trả lời các câu hỏi khác:
+Monolith answers different questions:
 
-- Ứng dụng được đóng gói và triển khai như thế nào?
-- Các thành phần có chạy trong cùng tiến trình không?
-- Mã nguồn được chia thành những mô-đun nào?
-- Thành phần nào được phép phụ thuộc vào thành phần nào?
-- Dữ liệu và transaction được sở hữu ở đâu?
+- How is the application packaged and deployed?
+- Do components run in the same process?
+- Which modules is the codebase divided into?
+- Which component is allowed to depend on which?
+- Where are data and transactions owned?
 
-Do đó, không nên xem MVC là kiến trúc đối lập với monolith hoặc microservices. MVC có thể xuất hiện trong:
+Thus, MVC should not be seen as an architecture opposed to monoliths or microservices. MVC can appear in:
 
-- Một ứng dụng nguyên khối chia theo các tầng Controller, Service, Repository và View.
-- Một modular monolith, trong đó mỗi mô-đun nghiệp vụ có adapter web, application service và domain model riêng.
-- Một dịch vụ web trong hệ thống microservices, nơi MVC chỉ là cách tổ chức tầng giao tiếp HTTP của dịch vụ đó.
+- A monolithic application divided into Controller, Service, Repository, and View layers.
+- A modular monolith, where each business module has its own web adapter, application service, and domain model.
+- A web service in a microservices system, where MVC is simply the way to organize that service's HTTP communication layer.
 
 ~~~mermaid
 flowchart TD
-    A[Kiểu triển khai hệ thống] --> B[Monolith]
+    A[System Deployment Style] --> B[Monolith]
     A --> C[Modular Monolith]
     A --> D[Microservices]
-    B --> E[MVC có thể nằm trong ứng dụng]
-    C --> F[Mỗi module có thể có MVC adapter riêng]
-    D --> G[Mỗi service có thể dùng MVC]
+    B --> E[MVC can reside inside the application]
+    C --> F[Each module can have its own MVC adapter]
+    D --> G[Each service can use MVC]
 ~~~
 
-## 2. MVC trong ứng dụng nguyên khối truyền thống
+## 2. MVC in a traditional monolith
 
-Một ứng dụng nguyên khối thường có một codebase, một quy trình build và một đơn vị triển khai. Trong cách tổ chức theo tầng phổ biến, các Controller nhận request rồi gọi Service; Service xử lý nghiệp vụ và gọi Repository; View hiển thị dữ liệu được Controller đưa vào model.
+A monolithic application usually has one codebase, one build pipeline, and one deployment unit. In a common layered organization, Controllers receive requests and call Services; Services handle business logic and call Repositories; Views display data placed into the model by Controllers.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 src/main/java/com/example/shop/
@@ -71,23 +71,23 @@ src/main/java/com/example/shop/
     └── accounts/
 ~~~
 
-Ưu điểm của cấu trúc này là dễ nhận ra tầng kỹ thuật. Người mới có thể tìm Controller ở một nơi, Service ở một nơi khác và Repository ở nơi thứ ba. Tuy nhiên, khi hệ thống lớn lên, một thay đổi nghiệp vụ thường phải sửa nhiều package chung. Những package này chứa code của nhiều năng lực nghiệp vụ khác nhau.
+The advantage of this structure is that technical layers are easy to recognize. Newcomers can find Controllers in one place, Services in another, and Repositories in a third. However, as the system grows, a business change often requires editing multiple shared packages. These packages contain code belonging to many different business capabilities.
 
-Ví dụ, một thay đổi về quy tắc đơn hàng có thể ảnh hưởng:
+For example, a change to order rules might affect:
 
-- OrderController trong package controller.
-- OrderService trong package service.
-- OrderRepository trong package repository.
-- Order và các kiểu dữ liệu trong package model.
-- Template trong resources/templates.
+- `OrderController` in the `controller` package.
+- `OrderService` in the `service` package.
+- `OrderRepository` in the `repository` package.
+- `Order` and related types in the `model` package.
+- Templates in `resources/templates`.
 
-Khi mọi nghiệp vụ đều được chia theo loại kỹ thuật, ranh giới giữa các năng lực như đơn hàng, sản phẩm và tài khoản có thể không rõ. Các Service có thể gọi trực tiếp lẫn nhau, dùng chung entity hoặc truy vấn bảng của nhau. Theo thời gian, ứng dụng vẫn triển khai thành một khối nhưng bên trong hình thành một mạng phụ thuộc khó kiểm soát.
+When all business capabilities are grouped by technical kind, boundaries between capabilities such as orders, products, and accounts can become blurred. Services may call each other directly, share entities, or query each other's tables. Over time, the application is still deployed as a single unit, but internally an unmanageable web of dependencies forms.
 
-### 2.1. Luồng request trong monolith
+### 2.1. Request flow in a monolith
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant C as Controller
     participant S as Application Service
     participant R as Repository
@@ -95,50 +95,50 @@ sequenceDiagram
     participant V as View
 
     User->>C: POST /orders
-    C->>C: Bind và validate request
+    C->>C: Bind and validate request
     C->>S: createOrder(command)
-    S->>R: Lưu đơn hàng
+    S->>R: Save order
     R->>DB: INSERT / UPDATE
-    DB-->>R: Kết quả
+    DB-->>R: Result
     R-->>S: Order
-    S-->>C: Kết quả use case
-    C-->>V: Model dữ liệu
+    S-->>C: Use case result
+    C-->>V: Data model
     V-->>User: HTML response
 ~~~
 
-Luồng này hoàn toàn hợp lệ trong một monolith. Điểm cần chú ý là Controller không nên chứa toàn bộ quy tắc nghiệp vụ, còn View không nên truy cập trực tiếp Repository hoặc entity lazy để tự tải dữ liệu.
+This flow is completely valid in a monolith. The key points to note are that the Controller should not hold all business rules, and the View should not directly access Repositories or lazy entities to load data on its own.
 
-## 3. Giới hạn của cách chia package theo tầng khi ứng dụng phát triển
+## 3. Limits of packaging by layer as the application grows
 
-Cấu trúc theo tầng kỹ thuật không tự động tạo ra ranh giới nghiệp vụ. Một số dấu hiệu thường gặp:
+Packaging by technical layer does not automatically create business boundaries. Common symptoms include:
 
-- Package service chứa hàng chục lớp không liên quan.
-- Một service cần truy cập repository của nhiều nghiệp vụ khác nhau.
-- Entity của nghiệp vụ này được dùng làm kiểu dữ liệu đầu vào hoặc đầu ra của nghiệp vụ khác.
-- Thay đổi một bảng hoặc entity làm nhiều phần ứng dụng phải sửa.
-- Các package có vòng phụ thuộc hoặc phụ thuộc ngược.
-- Không thể xác định ai chịu trách nhiệm cho một quy tắc nghiệp vụ.
-- Test một use case phải khởi động quá nhiều thành phần không liên quan.
+- The `service` package contains dozens of unrelated classes.
+- A service needs to access repositories from many different business areas.
+- An entity from one business area is used as the input or output type of another.
+- Changing one table or entity forces changes across many parts of the application.
+- Packages have circular dependencies or reverse dependencies.
+- It is impossible to tell who owns a given business rule.
+- Testing a single use case requires booting too many unrelated components.
 
-Ví dụ, OrderService có thể trực tiếp gọi ProductRepository để đọc tồn kho, AccountRepository để đọc địa chỉ và PaymentRepository để cập nhật thanh toán. Nếu những truy vấn và quy tắc đó được thực hiện tùy tiện, OrderService trở thành nơi điều phối dữ liệu của toàn hệ thống.
+For instance, `OrderService` might directly call `ProductRepository` to read inventory, `AccountRepository` to read addresses, and `PaymentRepository` to update payments. If those queries and rules are executed arbitrarily, `OrderService` becomes a central data coordinator for the entire system.
 
-Không phải mọi lời gọi giữa các nghiệp vụ đều sai. Một use case đặt hàng có thể cần thông tin sản phẩm và thanh toán. Vấn đề nằm ở việc truy cập trực tiếp vào cấu trúc nội bộ của mô-đun khác thay vì đi qua hợp đồng được công bố.
+Not every call between business areas is wrong. An ordering use case may need product and payment information. The problem lies in directly accessing another module's internal structures instead of going through a published contract.
 
-## 4. Nguyên khối mô-đun là gì?
+## 4. What is a modular monolith?
 
-Modular monolith vẫn được build và triển khai như một ứng dụng. Điểm khác biệt là bên trong nó được chia thành các mô-đun có trách nhiệm nghiệp vụ riêng, ví dụ:
+A modular monolith is still built and deployed as a single application. The difference is that internally it is divided into modules with distinct business responsibilities, for example:
 
-- Catalog: quản lý sản phẩm và thông tin danh mục.
-- Inventory: quản lý tồn kho và khả năng cung cấp.
-- Ordering: quản lý đơn hàng và vòng đời đơn.
-- Payment: quản lý yêu cầu và trạng thái thanh toán.
-- Identity: quản lý tài khoản và danh tính.
+- Catalog: manages products and catalog information.
+- Inventory: manages stock and availability.
+- Ordering: manages orders and order lifecycle.
+- Payment: manages payment requests and statuses.
+- Identity: manages accounts and identities.
 
-Mỗi mô-đun có thể chứa các lớp web, application, domain và persistence phù hợp với trách nhiệm của nó. Mô-đun khác chỉ sử dụng chức năng đã công bố thông qua API nội bộ hoặc sự kiện, thay vì truy cập tùy ý các lớp bên trong.
+Each module can contain web, application, domain, and persistence classes suited to its responsibility. Other modules only consume published capabilities through internal APIs or events, rather than arbitrarily accessing internal classes.
 
 ~~~mermaid
 flowchart TB
-    subgraph APP[Modular Monolith - một đơn vị triển khai]
+    subgraph APP[Modular Monolith - single deployment unit]
         subgraph ORDER[Ordering]
             OC[Order Controller]
             OA[Order Application]
@@ -171,11 +171,11 @@ flowchart TB
     PR --> DB
 ~~~
 
-Sơ đồ minh họa các mô-đun nằm trong cùng ứng dụng. Chúng có thể dùng chung một database vật lý nhưng cần có quyền sở hữu bảng, schema hoặc dữ liệu rõ ràng. Dùng chung database không có nghĩa mô-đun nào cũng được phép đọc và ghi mọi bảng.
+The diagram illustrates modules living within the same application. They can share a physical database, but table, schema, or data ownership must be clear. Sharing a database does not mean every module is allowed to read and write every table.
 
-## 5. Tổ chức MVC bên trong từng mô-đun
+## 5. Organizing MVC inside each module
 
-Trong modular monolith, Controller không nhất thiết nằm trong một package toàn cục. Có thể đặt adapter web cạnh mô-đun nghiệp vụ mà nó phục vụ:
+In a modular monolith, Controllers do not have to live in a single global package. Web adapters can be placed alongside the business module they serve:
 
 ~~~text
 com.example.shop/
@@ -205,22 +205,22 @@ com.example.shop/
     └── ...
 ~~~
 
-Ở đây, MVC vẫn giữ vai trò ở ranh giới web:
+Here, MVC still plays its role at the web boundary:
 
-- OrderController nhận request của người dùng.
-- Request DTO chỉ chứa dữ liệu đầu vào được phép.
-- CreateOrderUseCase điều phối nghiệp vụ đặt hàng.
-- Order domain bảo vệ bất biến và vòng đời đơn.
-- Repository lưu trữ trạng thái do Ordering sở hữu.
-- View hoặc response DTO chỉ chứa dữ liệu được phép hiển thị.
+- `OrderController` receives user requests.
+- Request DTOs contain only allowed input data.
+- `CreateOrderUseCase` orchestrates ordering logic.
+- The `Order` domain protects invariants and the order lifecycle.
+- The Repository persists state owned by Ordering.
+- Views or response DTOs contain only data allowed to be displayed.
 
-Mô-đun Catalog không cần biết OrderController tồn tại. Nó công bố một API truy vấn sản phẩm để Ordering có thể lấy thông tin cần thiết. Mô-đun Payment cũng công bố một hợp đồng riêng cho yêu cầu thanh toán.
+The Catalog module does not need to know `OrderController` exists. It publishes a product query API so Ordering can retrieve the required information. The Payment module likewise publishes its own contract for payment requests.
 
-## 6. Ranh giới mô-đun và hợp đồng công khai
+## 6. Module boundaries and public contracts
 
-Một mô-đun nên công bố những hành vi mà mô-đun khác cần dùng, đồng thời giữ chi tiết triển khai ở bên trong.
+A module should expose the behaviors other modules need while keeping implementation details internal.
 
-Ví dụ API nội bộ của Catalog:
+Example internal API of Catalog:
 
 ~~~java
 package com.example.shop.catalog.api;
@@ -236,7 +236,7 @@ public record ProductSummary(
 ) {}
 ~~~
 
-Ordering có thể phụ thuộc vào hợp đồng này:
+Ordering can depend on this contract:
 
 ~~~java
 package com.example.shop.ordering.application;
@@ -273,21 +273,21 @@ public class CreateOrderUseCase {
 }
 ~~~
 
-Ví dụ cho thấy Ordering dùng ProductSummary thay vì phụ thuộc vào Catalog entity hoặc CatalogRepository. Giá được lấy từ nguồn sở hữu sản phẩm tại thời điểm use case chạy; Ordering có thể lưu snapshot giá vào đơn hàng để lịch sử đơn không thay đổi khi giá sản phẩm được cập nhật sau này.
+This example shows Ordering using `ProductSummary` instead of depending on a Catalog entity or `CatalogRepository`. The price is retrieved from the product's authoritative source at the time the use case runs; Ordering can store a price snapshot on the order so order history does not change when product prices are updated later.
 
-Hợp đồng công khai nên:
+A public contract should:
 
-- Chỉ chứa thao tác hoặc kiểu dữ liệu cần cho bên gọi.
-- Không để lộ entity ORM, repository implementation hoặc bảng dữ liệu.
-- Có ý nghĩa nghiệp vụ, không chỉ là wrapper quanh mọi phương thức nội bộ.
-- Có quy tắc lỗi và nullability rõ ràng.
-- Tránh dùng kiểu dữ liệu chung quá rộng khiến bên gọi phải biết chi tiết nội bộ.
+- Contain only operations or data types needed by callers.
+- Not expose ORM entities, repository implementations, or database tables.
+- Have business meaning, rather than merely wrapping every internal method.
+- Have clear error and nullability rules.
+- Avoid overly generic data types that force callers to know internal details.
 
-## 7. Hướng phụ thuộc giữa các mô-đun
+## 7. Dependency direction between modules
 
-Ranh giới mô-đun chỉ có giá trị khi phụ thuộc được kiểm soát. Một nguyên tắc hữu ích là mô-đun gọi phụ thuộc vào API công khai, không phụ thuộc vào chi tiết persistence hoặc domain nội bộ của mô-đun khác.
+Module boundaries are only valuable when dependencies are controlled. A useful rule is that a calling module depends on public APIs, not on the internal persistence or domain details of another module.
 
-Ví dụ hướng phụ thuộc:
+Example dependency direction:
 
 ~~~mermaid
 flowchart LR
@@ -300,31 +300,31 @@ flowchart LR
     INF --> DB[(Database)]
 ~~~
 
-Một số quy tắc nên được xác định:
+Rules that should be established:
 
-- Web adapter chỉ gọi application use case hoặc query service của mô-đun.
-- Application layer điều phối domain và các port cần thiết.
-- Domain không phụ thuộc Spring MVC, Servlet, JPA hoặc template engine.
-- Infrastructure triển khai repository port và adapter kỹ thuật.
-- Mô-đun khác chỉ phụ thuộc API công khai.
-- Không để hai mô-đun truy cập trực tiếp repository nội bộ của nhau.
-- Tránh vòng phụ thuộc giữa các mô-đun.
+- The web adapter only calls the module's application use cases or query services.
+- The application layer orchestrates the domain and required ports.
+- The domain does not depend on Spring MVC, Servlet, JPA, or template engines.
+- Infrastructure implements repository ports and technical adapters.
+- Other modules only depend on public APIs.
+- Do not let two modules directly access each other's internal repositories.
+- Avoid circular dependencies between modules.
 
-Không phải mọi dự án cần đủ bốn package con trong mọi mô-đun. Một mô-đun nhỏ có thể có cấu trúc đơn giản hơn. Điều quan trọng là ranh giới và hướng phụ thuộc được hiểu, không phải số lượng thư mục.
+Not every project needs all four sub-packages in every module. A small module can have a simpler structure. What matters is that boundaries and dependency directions are understood, not the number of folders.
 
-## 8. Tránh dùng chung entity và repository giữa các mô-đun
+## 8. Avoid sharing entities and repositories across modules
 
-Một dấu hiệu phá vỡ modularity là mô-đun Ordering dùng trực tiếp entity Product do Catalog quản lý:
+A sign of broken modularity is the Ordering module directly using a `Product` entity managed by Catalog:
 
 ~~~java
-// Ví dụ thiết kế dễ tạo coupling
+// Example design that easily creates coupling
 Product product = productRepository.findById(productId).orElseThrow();
 order.setProduct(product);
 ~~~
 
-Điều này khiến Ordering phụ thuộc vào mapping ORM, lifecycle và thay đổi nội bộ của Catalog. Khi Catalog đổi cấu trúc entity, Ordering có thể phải sửa theo.
+This makes Ordering depend on Catalog's ORM mappings, lifecycle, and internal changes. When Catalog changes its entity structure, Ordering may have to change as well.
 
-Thay vào đó, dùng kiểu dữ liệu công khai:
+Instead, use public data types:
 
 ~~~java
 ProductSummary product = catalogQueries
@@ -339,32 +339,32 @@ order.addLine(
 );
 ~~~
 
-Đơn hàng giữ dữ liệu snapshot cần thiết cho nghiệp vụ của nó. Nếu cần hiển thị thông tin sản phẩm hiện tại, Ordering có thể gọi Catalog query API hoặc dùng read model phù hợp. Quyết định này phụ thuộc yêu cầu lịch sử và tính nhất quán của màn hình.
+The order holds the snapshot data needed for its business logic. If current product information needs to be displayed, Ordering can call the Catalog query API or use an appropriate read model. This decision depends on historical and screen consistency requirements.
 
-## 9. Giao tiếp đồng bộ và sự kiện nội bộ
+## 9. Synchronous communication and internal events
 
-Các mô-đun trong cùng tiến trình có thể giao tiếp đồng bộ qua interface hoặc bất đồng bộ qua sự kiện nội bộ.
+Modules in the same process can communicate synchronously via interfaces or asynchronously via internal events.
 
-### 9.1. Gọi API nội bộ đồng bộ
+### 9.1. Calling internal APIs synchronously
 
-Phù hợp khi use case cần kết quả ngay:
+Suitable when a use case needs an immediate result:
 
-- Ordering hỏi Catalog sản phẩm có thể bán không.
-- Ordering yêu cầu Payment khởi tạo thanh toán và cần nhận payment reference.
-- Account hỏi Identity về trạng thái xác minh.
+- Ordering asks Catalog whether a product is available for purchase.
+- Ordering asks Payment to initiate a payment and needs a payment reference back.
+- Account asks Identity about verification status.
 
-Ưu điểm là luồng điều khiển dễ hiểu và có thể trả lỗi ngay. Nhược điểm là mô-đun gọi phụ thuộc vào khả năng sẵn sàng và thời gian thực thi của mô-đun được gọi, dù tất cả cùng chạy trong một tiến trình.
+The advantage is straightforward control flow and immediate error return. The drawback is that the calling module depends on the availability and execution time of the called module, even though all run in the same process.
 
-### 9.2. Sự kiện miền hoặc sự kiện ứng dụng
+### 9.2. Domain events or application events
 
-Phù hợp khi một mô-đun thông báo sự kiện đã xảy ra để mô-đun khác phản ứng:
+Suitable when one module announces that an event has occurred so other modules can react:
 
-- OrderPlaced.
-- PaymentCompleted.
-- InventoryReserved.
-- AccountEmailVerified.
+- `OrderPlaced`.
+- `PaymentCompleted`.
+- `InventoryReserved`.
+- `AccountEmailVerified`.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record OrderPlaced(
@@ -373,53 +373,53 @@ public record OrderPlaced(
 ) {}
 ~~~
 
-Ordering phát sự kiện sau khi đơn được tạo. Inventory có thể lắng nghe để giữ hàng, còn Notification có thể gửi thông báo.
+Ordering publishes the event after the order is created. Inventory can listen to reserve stock, while Notification can send an alert.
 
-Trong modular monolith, event handler có thể chạy đồng bộ trong cùng process hoặc được xử lý bất đồng bộ qua queue. Hai cách có ngữ nghĩa lỗi và transaction khác nhau. Không nên gọi một event listener đồng bộ là message broker hoặc giả định nó có khả năng retry bền vững nếu chưa có hạ tầng tương ứng.
+In a modular monolith, event handlers can run synchronously in the same process or be processed asynchronously via a queue. The two approaches have different error and transaction semantics. Do not call a synchronous event listener a message broker or assume it has durable retry capabilities if the corresponding infrastructure does not exist.
 
-## 10. Transaction và quyền sở hữu dữ liệu
+## 10. Transactions and data ownership
 
-Một modular monolith có thể dùng chung database và transaction manager. Tuy nhiên, ranh giới transaction nên theo use case và chính sách nhất quán, không phải tùy tiện bao trùm mọi mô-đun.
+A modular monolith can share a database and transaction manager. However, transaction boundaries should follow use cases and consistency policies, not arbitrarily span every module.
 
-Ví dụ tạo đơn có thể:
+For example, order creation might:
 
-1. Đọc thông tin sản phẩm từ Catalog.
-2. Kiểm tra và giữ tồn kho qua Inventory.
-3. Tạo đơn trong Ordering.
-4. Khởi tạo thanh toán qua Payment.
+1. Read product information from Catalog.
+2. Check and reserve inventory through Inventory.
+3. Create the order in Ordering.
+4. Initiate payment through Payment.
 
-Nếu tất cả thao tác đồng bộ và dùng cùng database transaction, có thể thiết kế một transaction bao trùm một phần thao tác. Nhưng khi có dịch vụ ngoài hoặc xử lý bất đồng bộ, không thể giả định mọi bước sẽ rollback cùng nhau.
+If all operations are synchronous and use the same database transaction, a transaction can be designed to cover part of the operations. However, when external services or asynchronous processing are involved, you cannot assume every step will roll back together.
 
-Một số nguyên tắc:
+Principles:
 
-- Mỗi mô-đun sở hữu trạng thái và quy tắc cập nhật dữ liệu của mình.
-- Mô-đun khác không ghi trực tiếp vào bảng do mô-đun kia sở hữu.
-- Transaction nên ngắn và gắn với use case rõ ràng.
-- Không giữ database transaction mở trong khi chờ một HTTP call chậm nếu có thể tránh.
-- Với quy trình nhiều bước có thể thất bại từng phần, cân nhắc state machine hoặc Saga.
-- Nếu publish event cần nhất quán với commit dữ liệu, cân nhắc transactional outbox.
+- Each module owns its state and rules for updating its data.
+- Other modules do not write directly to tables owned by another module.
+- Transactions should be short and tied to a clear use case.
+- Do not hold a database transaction open while waiting for a slow HTTP call if avoidable.
+- For multi-step processes that can partially fail, consider a state machine or Saga.
+- If publishing events must be consistent with data commits, consider a transactional outbox.
 
-### 10.1. Shared database không có nghĩa shared ownership
+### 10.1. Shared database does not mean shared ownership
 
-Các mô-đun có thể cùng dùng một database vật lý, nhưng nên xác định:
+Modules can share a physical database, but ownership should be defined:
 
-| Dữ liệu | Mô-đun sở hữu | Mô-đun khác truy cập qua |
+| Data | Owning module | Other modules access via |
 |---|---|---|
-| Product, category, giá hiện tại | Catalog | Catalog query API |
-| Order, order line, trạng thái đơn | Ordering | Order API hoặc sự kiện |
-| Payment attempt, payment status | Payment | Payment API hoặc sự kiện |
-| Stock, reservation | Inventory | Inventory API hoặc sự kiện |
+| Product, category, current price | Catalog | Catalog query API |
+| Order, order line, order status | Ordering | Order API or events |
+| Payment attempt, payment status | Payment | Payment API or events |
+| Stock, reservation | Inventory | Inventory API or events |
 
-Quyền sở hữu có nghĩa mô-đun chịu trách nhiệm về schema, quy tắc thay đổi và tính đúng của dữ liệu đó. Một báo cáo liên mô-đun có thể cần read model hoặc truy vấn tổng hợp được thiết kế rõ, thay vì để mọi module tùy ý join các bảng nội bộ.
+Ownership means the module is responsible for the schema, modification rules, and correctness of that data. A cross-module report may need a well-designed read model or aggregated query instead of letting every module arbitrarily join internal tables.
 
-## 11. Khi cần phối hợp nhiều mô-đun: orchestration và choreography
+## 11. When multiple modules must coordinate: orchestration and choreography
 
-Một use case có thể cần nhiều mô-đun phối hợp. Có hai cách tổ chức phổ biến:
+A use case may require multiple modules to coordinate. Two common organization styles exist:
 
-- **Orchestration:** một application service điều phối thứ tự các bước và quyết định hành động tiếp theo.
-- **Choreography:** các mô-đun phản ứng với sự kiện của nhau, không có một bộ điều phối trung tâm duy nhất.
+- **Orchestration:** an application service coordinates the sequence of steps and decides the next action.
+- **Choreography:** modules react to each other's events without a single central coordinator.
 
-Ví dụ quy trình đặt hàng:
+Example ordering workflow:
 
 ~~~mermaid
 flowchart TD
@@ -433,13 +433,13 @@ flowchart TD
     H --> I[Mark payment/order failed]
 ~~~
 
-Orchestration làm rõ luồng và thuận tiện cho một use case có nhiều bước. Choreography giúp giảm điều phối tập trung nhưng có thể khiến luồng nghiệp vụ khó theo dõi khi có nhiều event handler.
+Orchestration makes the flow clear and is convenient for multi-step use cases. Choreography reduces centralized coordination but can make business flows hard to trace when there are many event handlers.
 
-Nếu mọi thứ chạy trong một process, có thể bắt đầu bằng orchestration tường minh. Khi có nhu cầu xử lý bất đồng bộ, retry hoặc phục hồi sau lỗi, thiết kế event và state transition rõ ràng trước khi chuyển sang choreography.
+If everything runs in one process, you can start with explicit orchestration. When asynchronous processing, retries, or failure recovery are needed, design explicit events and state transitions before moving to choreography.
 
-## 12. Phân chia View và route theo mô-đun
+## 12. Splitting Views and routes by module
 
-Trong modular monolith, route và template có thể được nhóm theo năng lực nghiệp vụ:
+In a modular monolith, routes and templates can be grouped by business capability:
 
 ~~~text
 templates/
@@ -455,41 +455,41 @@ templates/
     └── settings.html
 ~~~
 
-Controller của từng mô-đun nên chịu trách nhiệm cho route thuộc phạm vi đó. Một trang tổng hợp có thể cần dữ liệu từ nhiều mô-đun; khi đó nên có query service hoặc page composition layer chuyên biệt để lấy các DTO cần thiết.
+Each module's Controller should be responsible for routes within its scope. A composite page may need data from multiple modules; in that case, use a dedicated query service or page composition layer to gather the required DTOs.
 
-Không nên để template gọi trực tiếp service hoặc repository của nhiều mô-đun. View nên nhận một model đã được chuẩn bị, có hợp đồng rõ và chỉ chứa dữ liệu được phép trình bày.
+Do not let templates directly call services or repositories from multiple modules. Views should receive a prepared model with a clear contract containing only data allowed for presentation.
 
-Với API, mỗi mô-đun có thể công bố endpoint theo resource hoặc capability của mình. Tuy nhiên, route public không nhất thiết phải phản chiếu tên package nội bộ. Hợp đồng HTTP nên ổn định và được thiết kế theo nhu cầu client.
+For APIs, each module can expose endpoints by its resources or capabilities. However, public routes do not have to mirror internal package names. HTTP contracts should be stable and designed around client needs.
 
-## 13. Modular monolith không bắt buộc mỗi mô-đun có database riêng
+## 13. A modular monolith does not require a separate database per module
 
-Một quan niệm sai là modular monolith phải dùng một database riêng cho từng mô-đun. Điều đó không bắt buộc. Có thể dùng:
+A common misconception is that a modular monolith must use a separate database for each module. That is not required. You can use:
 
-- Một database và schema chung, với quyền sở hữu bảng rõ.
-- Một database vật lý nhưng schema riêng cho từng mô-đun.
-- Một số database riêng khi có lý do vận hành hoặc bảo mật.
+- One shared database and schema, with clear table ownership.
+- One physical database with a separate schema per module.
+- Some separate databases when operational or security reasons require it.
 
-Điều cốt lõi là quyền sở hữu dữ liệu và cách truy cập được kiểm soát. Nếu mọi mô-đun cùng sửa bảng của nhau, chia package không tạo ra modularity thực chất.
+The core requirement is controlled data ownership and access. If every module modifies each other's tables, splitting packages does not create real modularity.
 
-Khi một mô-đun cần dữ liệu của mô-đun khác, hãy chọn một hợp đồng:
+When one module needs another module's data, choose a contract:
 
-- Query API đồng bộ cho dữ liệu cần ngay.
-- Event để thông báo thay đổi và xây dựng read model.
-- Projection hoặc view được quản lý rõ cho báo cáo.
-- Shared kernel rất nhỏ cho kiểu dữ liệu thực sự ổn định và không mang logic sở hữu.
+- Synchronous query API for data needed immediately.
+- Events to announce changes and build read models.
+- Well-managed projections or views for reporting.
+- A very small shared kernel for truly stable data types without ownership logic.
 
-Không nên tạo một package common chứa mọi entity, enum và utility rồi để tất cả mô-đun phụ thuộc vào đó. Shared kernel phình to sẽ trở thành một mô-đun trung tâm gây coupling.
+Avoid creating a `common` package containing every entity, enum, and utility and having all modules depend on it. A bloated shared kernel becomes a central module causing coupling.
 
-## 14. Kiểm soát ranh giới bằng package và module Java
+## 14. Enforcing boundaries with Java packages and modules
 
-Package naming chỉ giúp tổ chức mã nguồn; nó không tự ngăn code truy cập lớp nội bộ. Có thể tăng mức bảo vệ bằng:
+Package naming only organizes source code; it does not by itself prevent code from accessing internal classes. Protection can be strengthened with:
 
-- Quy ước package và visibility: không public mọi lớp nếu không cần.
-- JPMS module descriptor khi cấu trúc dự án phù hợp.
-- Build module riêng với dependency rõ ràng.
-- Architecture tests để phát hiện phụ thuộc trái phép.
+- Package conventions and visibility: do not make every class `public` if unnecessary.
+- JPMS module descriptors when project structure allows.
+- Separate build modules with explicit dependencies.
+- Architecture tests to detect unauthorized dependencies.
 
-Ví dụ module descriptor rút gọn:
+Condensed module descriptor example:
 
 ~~~java
 module com.example.shop.catalog {
@@ -497,11 +497,11 @@ module com.example.shop.catalog {
 }
 ~~~
 
-Chỉ package API được export cho module khác. Package domain và infrastructure vẫn là nội bộ theo ranh giới module Java. Cách dùng JPMS cần cân nhắc framework, reflection và cấu hình build; nhiều ứng dụng Spring vẫn bắt đầu bằng package boundary và architecture tests trước khi áp dụng module descriptor.
+Only the API package is exported to other modules. Domain and infrastructure packages remain internal under Java module boundaries. Using JPMS requires considering frameworks, reflection, and build configuration; many Spring applications start with package boundaries and architecture tests before adopting module descriptors.
 
-### 14.1. Kiểm thử quy tắc kiến trúc
+### 14.1. Testing architectural rules
 
-Có thể dùng ArchUnit để kiểm tra dependency direction:
+ArchUnit can be used to verify dependency directions:
 
 ~~~java
 @AnalyzeClasses(packages = "com.example.shop")
@@ -523,150 +523,150 @@ class ModuleBoundaryTest {
 }
 ~~~
 
-Ví dụ minh họa cần điều chỉnh package pattern theo dự án. Có thể bổ sung quy tắc để mô-đun chỉ phụ thuộc API công khai của mô-đun khác và không tạo vòng phụ thuộc.
+Illustrative examples need package patterns adjusted to the project. Rules can be added so modules only depend on other modules' public APIs and do not form circular dependencies.
 
-## 15. Kiểm thử trong modular monolith
+## 15. Testing in a modular monolith
 
-Modular monolith cần nhiều lớp test tương tự một ứng dụng MVC thông thường, nhưng bổ sung kiểm thử ranh giới mô-đun.
+A modular monolith needs many of the same test layers as a typical MVC application, plus module boundary tests.
 
-| Phạm vi | Nội dung kiểm thử |
+| Scope | What is tested |
 |---|---|
-| Domain từng mô-đun | Quy tắc và bất biến nội bộ |
-| Application use case | Điều phối và xử lý lỗi |
-| Repository của mô-đun | Mapping, query, transaction và quyền sở hữu dữ liệu |
-| Web adapter của mô-đun | Route, binding, validation và response |
-| Public module API | Hợp đồng input/output và lỗi |
-| Module integration | Phối hợp giữa hai hoặc nhiều mô-đun |
-| Architecture test | Dependency direction, package boundary, không có cycle |
-| End-to-end | Hành trình người dùng xuyên các mô-đun |
+| Module domain | Internal rules and invariants |
+| Application use case | Orchestration and error handling |
+| Module repository | Mapping, queries, transactions, and data ownership |
+| Module web adapter | Routes, binding, validation, and responses |
+| Public module API | Input/output contracts and errors |
+| Module integration | Collaboration across two or more modules |
+| Architecture test | Dependency direction, package boundaries, no cycles |
+| End-to-end | User journeys across modules |
 
-Test public API đặc biệt quan trọng. Nó giúp mô-đun bên gọi phụ thuộc vào hợp đồng ổn định thay vì chi tiết implementation. Khi thay đổi nội bộ Catalog, test hợp đồng có thể chứng minh Ordering vẫn nhận được ProductSummary đúng.
+Public API tests are especially important. They keep calling modules depending on stable contracts instead of implementation details. When Catalog internals change, contract tests prove Ordering still receives the right `ProductSummary`.
 
-### 15.1. Kiểm thử tích hợp mô-đun
+### 15.1. Module integration testing
 
-Một test tích hợp có thể khởi tạo các mô-đun cần thiết trong cùng application context và xác minh use case xuyên ranh giới:
+An integration test can initialize the required modules in the same application context and verify a cross-boundary use case:
 
-- Ordering gọi Catalog API để xác minh sản phẩm.
-- Ordering gọi Inventory API để giữ hàng.
-- Payment API trả kết quả khởi tạo thanh toán.
-- Order được lưu với snapshot dữ liệu cần thiết.
-- Lỗi ở một bước được ánh xạ đúng và không để lại trạng thái nửa vời ngoài thiết kế.
+- Ordering calls the Catalog API to verify the product.
+- Ordering calls the Inventory API to reserve stock.
+- The Payment API returns a payment initialization result.
+- The Order is saved with the required data snapshot.
+- An error in one step is mapped properly and does not leave an unintended half-finished state.
 
-Không cần khởi động mọi mô-đun cho mọi test. Chỉ nạp các mô-đun liên quan đến hành vi cần kiểm tra.
+You do not need to boot every module for every test. Load only the modules relevant to the behavior under test.
 
-## 16. Khi nào chọn monolith truyền thống, khi nào chọn modular monolith?
+## 16. When to choose a traditional monolith vs. a modular monolith?
 
-Một ứng dụng nhỏ với ít năng lực nghiệp vụ có thể dùng cấu trúc theo tầng đơn giản. Không cần tạo nhiều module chỉ để có nhiều thư mục.
+A small application with few business capabilities can use a simple layered structure. There is no need to create many modules just to have many folders.
 
-Modular monolith phù hợp hơn khi:
+A modular monolith is more suitable when:
 
-- Có nhiều năng lực nghiệp vụ tương đối độc lập.
-- Nhiều nhóm cùng phát triển trên một codebase.
-- Các thay đổi thường xuyên xung đột giữa các phần.
-- Cần kiểm soát quyền sở hữu dữ liệu và quy tắc nghiệp vụ.
-- Muốn giữ đơn vị triển khai đơn giản nhưng giảm coupling.
-- Có khả năng cần tách một số năng lực thành dịch vụ riêng trong tương lai, nhưng chưa có lý do vận hành để làm ngay.
+- There are multiple relatively independent business capabilities.
+- Multiple teams develop in the same codebase.
+- Changes frequently conflict across parts of the system.
+- Data ownership and business rules need strict control.
+- You want to keep a simple deployment unit while reducing coupling.
+- Some capabilities may need to be extracted into separate services in the future, without an operational reason to do so immediately.
 
-Monolith theo tầng có thể vẫn là lựa chọn hợp lý khi:
+A layered monolith can still be a reasonable choice when:
 
-- Phạm vi nghiệp vụ nhỏ và ít thay đổi.
-- Một nhóm nhỏ sở hữu toàn ứng dụng.
-- Các năng lực chưa đủ độc lập để hình thành module.
-- Chi phí thiết lập ranh giới module lớn hơn lợi ích hiện tại.
+- Business scope is small and changes infrequently.
+- A small team owns the entire application.
+- Capabilities are not independent enough to form modules.
+- The cost of establishing module boundaries outweighs current benefits.
 
-Không nên chọn modular monolith chỉ vì nó là một xu hướng. Hãy dựa trên cấu trúc nghiệp vụ, tốc độ thay đổi, mức độ phụ thuộc và khả năng kiểm soát.
+Do not choose a modular monolith just because it is a trend. Base the decision on business structure, rate of change, coupling levels, and maintainability.
 
-## 17. Modular monolith và microservices không phải hai bước bắt buộc
+## 17. Modular monolith and microservices are not two mandatory steps
 
-Modular monolith thường được xem là nền tảng thuận lợi nếu sau này cần tách dịch vụ. Tuy nhiên, không phải mọi mô-đun đều cần trở thành microservice. Một mô-đun có thể ở cùng ứng dụng trong suốt vòng đời sản phẩm.
+A modular monolith is often viewed as a favorable foundation if services need to be extracted later. However, not every module needs to become a microservice. A module can stay in the same application for the product's entire lifetime.
 
-Microservices làm xuất hiện các vấn đề vận hành và phân tán:
+Microservices introduce operational and distributed challenges:
 
-- Giao tiếp qua mạng và timeout.
-- Retry, idempotency và xử lý message trùng.
-- Consistency giữa nhiều database.
-- Quan sát xuyên dịch vụ.
-- Triển khai, cấu hình và bảo mật từng service.
-- Versioning và tương thích API.
-- Khả năng chịu lỗi khi một service không sẵn sàng.
+- Network communication and timeouts.
+- Retries, idempotency, and duplicate message handling.
+- Consistency across multiple databases.
+- Cross-service observability.
+- Per-service deployment, configuration, and security.
+- Versioning and API compatibility.
+- Fault tolerance when a service is unavailable.
 
-Trong modular monolith, lời gọi API nội bộ thường là lời gọi trong process. Khi tách mô-đun thành service, lời gọi đó trở thành giao tiếp qua mạng và cần thiết kế lại hợp đồng, lỗi, transaction và vận hành. Không nên chỉ đổi interface Java thành HTTP endpoint rồi giả định mọi thứ giữ nguyên.
+In a modular monolith, internal API calls are usually in-process calls. When extracting a module into a service, that call becomes network communication and requires redesigning contracts, error handling, transactions, and operations. Do not simply turn a Java interface into an HTTP endpoint and assume everything stays the same.
 
-### 17.1. Dấu hiệu một mô-đun có thể cần tách
+### 17.1. Signs a module may need extraction
 
-- Có nhu cầu scale độc lập rõ ràng.
-- Có yêu cầu triển khai hoặc lịch phát hành riêng.
-- Có yêu cầu cô lập bảo mật hoặc dữ liệu.
-- Có mô hình vận hành và trách nhiệm đội ngũ riêng.
-- Ranh giới nghiệp vụ và dữ liệu đã ổn định.
-- Lợi ích tách dịch vụ lớn hơn chi phí giao tiếp phân tán.
+- There is a clear need for independent scaling.
+- There are independent deployment requirements or release schedules.
+- There are security or data isolation requirements.
+- There is a separate operational model and team ownership.
+- Business and data boundaries are stable.
+- The benefits of extracting the service outweigh distributed communication costs.
 
-Nếu chưa có những nhu cầu đó, giữ mô-đun trong cùng đơn vị triển khai có thể giảm đáng kể độ phức tạp.
+Without those needs, keeping the module in the same deployment unit can significantly reduce complexity.
 
-## 18. Lộ trình chuyển từ monolith theo tầng sang modular monolith
+## 18. Roadmap for migrating from a layered monolith to a modular monolith
 
-Không cần viết lại toàn bộ ứng dụng. Có thể tiến hành từng bước:
+There is no need to rewrite the whole application. You can proceed step by step:
 
-1. **Nhận diện năng lực nghiệp vụ:** nhóm use case, dữ liệu và quy tắc liên quan thành các capability.
-2. **Chọn một vùng có ranh giới rõ:** ví dụ Catalog hoặc Ordering.
-3. **Tạo package theo mô-đun:** gom web adapter, application, domain và infrastructure thuộc vùng đó.
-4. **Định nghĩa public API:** chỉ công bố hành vi và kiểu dữ liệu cần cho bên gọi.
-5. **Ẩn chi tiết nội bộ:** giới hạn visibility của repository, entity và implementation.
-6. **Chuyển lời gọi trực tiếp sang API:** thay truy cập repository/entity của mô-đun khác bằng hợp đồng.
-7. **Làm rõ quyền sở hữu dữ liệu:** xác định mô-đun nào được ghi vào bảng hoặc aggregate nào.
-8. **Thêm architecture test:** ngăn dependency trái phép và vòng phụ thuộc quay lại.
-9. **Chuyển các vùng tiếp theo:** dựa trên coupling thực tế và lợi ích thay đổi.
-10. **Đo lại:** đánh giá số phụ thuộc chéo, phạm vi thay đổi và độ khó kiểm thử.
+1. **Identify business capabilities:** group related use cases, data, and rules into capabilities.
+2. **Pick an area with clear boundaries:** for example, Catalog or Ordering.
+3. **Create packages by module:** gather the web adapter, application, domain, and infrastructure belonging to that area.
+4. **Define the public API:** expose only the behaviors and data types callers need.
+5. **Hide internal details:** restrict visibility of repositories, entities, and implementations.
+6. **Switch direct calls to APIs:** replace direct access to another module's repositories/entities with contracts.
+7. **Clarify data ownership:** define which module is allowed to write to which tables or aggregates.
+8. **Add architecture tests:** prevent unauthorized dependencies and circular dependencies from returning.
+9. **Migrate subsequent areas:** based on actual coupling and change benefits.
+10. **Re-measure:** evaluate cross-module dependencies, change scope, and test difficulty.
 
-Một lần refactor tốt có thể bắt đầu từ việc tạo một module boundary mà không thay đổi giao diện HTTP hoặc cách triển khai. Điều này giảm rủi ro và giúp so sánh hành vi trước/sau.
+A good refactoring can start by establishing a single module boundary without changing HTTP interfaces or deployment. This lowers risk and makes before/after behavior easy to compare.
 
-## 19. Những lỗi thiết kế thường gặp
+## 19. Common design mistakes
 
-### Chỉ đổi tên package thành module
+### Only renaming packages to modules
 
-Nếu tất cả mô-đun vẫn truy cập mọi repository và entity của nhau, ranh giới chỉ tồn tại trên sơ đồ. Cần có API công khai và quy tắc phụ thuộc được kiểm tra.
+If all modules still access each other's repositories and entities, boundaries exist only on diagrams. Public APIs and checked dependency rules are required.
 
-### Tạo một module common quá lớn
+### Creating an oversized common module
 
-Đưa mọi entity, enum, helper và service vào common khiến các mô-đun lại phụ thuộc vào một trung tâm chung. Chỉ chia sẻ kiểu dữ liệu nhỏ, ổn định và thực sự có ý nghĩa chung.
+Putting every entity, enum, helper, and service into `common` makes modules depend on one central hub again. Share only small, stable data types with genuine shared meaning.
 
-### Dùng entity ORM làm public API
+### Using ORM entities as public APIs
 
-Entity mang theo mapping, lifecycle và quan hệ persistence. Hãy dùng DTO hoặc value type cho hợp đồng giữa mô-đun.
+Entities carry mappings, lifecycles, and persistence relationships. Use DTOs or value types for cross-module contracts.
 
-### Cho Controller điều phối nhiều mô-đun
+### Letting a Controller orchestrate multiple modules
 
-Controller nên điều phối giao thức web. Logic nghiệp vụ xuyên mô-đun nên nằm trong application use case hoặc page/query composition service có trách nhiệm rõ.
+Controllers should orchestrate web protocols. Cross-module business logic should live in an application use case or a page/query composition service with clear responsibility.
 
-### Dùng event cho mọi lời gọi
+### Using events for every call
 
-Nếu use case cần kết quả ngay, gọi API đồng bộ có thể rõ hơn. Event phù hợp với thông báo và xử lý bất đồng bộ có chủ đích; dùng event không đúng sẽ làm luồng nghiệp vụ khó theo dõi.
+If a use case needs an immediate result, a synchronous API call can be clearer. Events suit notifications and intentional asynchronous processing; misusing events makes business flows hard to trace.
 
-### Giả định transaction bao trùm mọi thứ
+### Assuming a transaction covers everything
 
-Một transaction database không thể tự rollback tác dụng phụ đã xảy ra ở dịch vụ bên ngoài. Cần thiết kế trạng thái, bù trừ, idempotency hoặc outbox khi có xử lý nhiều bước.
+A database transaction cannot automatically roll back side effects that occurred in external services. Design states, compensation, idempotency, or an outbox when multi-step processing exists.
 
-### Tách microservice quá sớm
+### Extracting microservices too early
 
-Tách dịch vụ trước khi ranh giới nghiệp vụ ổn định làm tăng chi phí mạng, vận hành và consistency. Modular monolith cho phép kiểm tra ranh giới trong cùng tiến trình trước.
+Splitting services before business boundaries stabilize increases network, operational, and consistency overhead. A modular monolith lets you test boundaries in the same process first.
 
-## 20. Checklist review MVC trong monolith và modular monolith
+## 20. Checklist for reviewing MVC in monoliths and modular monoliths
 
-- [ ] Đã phân biệt MVC với kiểu triển khai monolith hoặc microservices.
-- [ ] Controller tiếp nhận request và điều phối, không chứa toàn bộ nghiệp vụ.
-- [ ] View nhận DTO/View Model và không truy cập repository.
-- [ ] Domain không phụ thuộc web framework hoặc persistence framework.
-- [ ] Mô-đun được chia theo năng lực nghiệp vụ có trách nhiệm rõ.
-- [ ] Mỗi mô-đun có API công khai tối thiểu.
-- [ ] Mô-đun khác không truy cập entity hoặc repository nội bộ.
-- [ ] Hướng phụ thuộc không tạo vòng giữa các mô-đun.
-- [ ] Quyền sở hữu bảng, schema và trạng thái được xác định.
-- [ ] Transaction gắn với use case và có chính sách lỗi rõ.
-- [ ] Sự kiện nội bộ có ngữ nghĩa đồng bộ/bất đồng bộ được xác định.
-- [ ] Có architecture test cho module boundary.
-- [ ] Có unit, persistence, MVC, module integration và E2E test phù hợp.
-- [ ] Chỉ cân nhắc tách service khi có yêu cầu scale, triển khai, bảo mật hoặc vận hành cụ thể.
+- [ ] Distinguished MVC from monolith or microservices deployment styles.
+- [ ] Controllers receive requests and coordinate without holding all business logic.
+- [ ] Views receive DTOs/ViewModels and do not access repositories.
+- [ ] Domain does not depend on web frameworks or persistence frameworks.
+- [ ] Modules are divided by business capabilities with clear responsibilities.
+- [ ] Each module has a minimal public API.
+- [ ] Other modules do not access internal entities or repositories.
+- [ ] Dependency directions do not form cycles across modules.
+- [ ] Table, schema, and state ownership is defined.
+- [ ] Transactions are tied to use cases and have clear error policies.
+- [ ] Internal events have defined synchronous/asynchronous semantics.
+- [ ] Architecture tests exist for module boundaries.
+- [ ] Appropriate unit, persistence, MVC, module integration, and E2E tests exist.
+- [ ] Service extraction is considered only when specific scaling, deployment, security, or operational needs exist.
 
-## Kết luận
+## Conclusion
 
-MVC và monolith giải quyết hai câu hỏi khác nhau. MVC tổ chức tương tác giữa request, nghiệp vụ và trình bày; monolith mô tả cách ứng dụng được đóng gói và triển khai. Khi ứng dụng nguyên khối phát triển, việc chia package theo tầng kỹ thuật có thể khiến các năng lực nghiệp vụ phụ thuộc lẫn nhau. Modular monolith giữ một đơn vị triển khai nhưng tạo ranh giới theo nghiệp vụ, công bố API nội bộ và kiểm soát quyền sở hữu dữ liệu. Có thể đặt Controller, application service, domain và infrastructure trong từng mô-đun, đồng thời dùng DTO, interface và architecture test để giữ hướng phụ thuộc. Cách tổ chức này giúp ứng dụng duy trì sự đơn giản của triển khai nguyên khối mà vẫn kiểm soát được độ phức tạp khi sản phẩm lớn lên.
+MVC and monolith address two different questions. MVC organizes the interaction between requests, business logic, and presentation; monolith describes how an application is packaged and deployed. As a monolithic application grows, packaging by technical layer can cause business capabilities to become interdependent. A modular monolith keeps a single deployment unit while establishing business-aligned boundaries, publishing internal APIs, and controlling data ownership. Controllers, application services, domain, and infrastructure can live inside each module, using DTOs, interfaces, and architecture tests to preserve dependency directions. This organization helps the application maintain the simplicity of monolithic deployment while keeping complexity under control as the product grows.

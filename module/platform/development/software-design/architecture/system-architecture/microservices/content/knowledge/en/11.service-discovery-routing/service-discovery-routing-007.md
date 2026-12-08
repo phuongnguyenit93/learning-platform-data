@@ -1,25 +1,25 @@
-# Service mesh: khả năng cung cấp, chi phí và điều kiện áp dụng
+# Service Mesh: Capabilities, Costs, and Adoption Criteria
 
-> **Nguyên tắc:** Service mesh là một lớp hạ tầng giúp quản lý giao tiếp giữa các workload hoặc microservices, thường cung cấp workload identity, mTLS, định tuyến, chính sách truy cập, resilience và telemetry. Nó không phải thành phần bắt buộc của kiến trúc microservices, không thay thế thiết kế bounded context, quyền sở hữu dữ liệu, API contract hay khả năng xử lý lỗi nghiệp vụ. Quyết định áp dụng cần dựa trên nhu cầu thật, lợi ích đo được và chi phí vận hành dài hạn.
+> **Principle:** A service mesh is an infrastructure layer that manages communication between workloads or microservices, commonly providing workload identity, mTLS, routing, access policies, resilience, and telemetry. It is not a mandatory part of microservices architecture, nor does it replace bounded context design, data ownership, API contracts, or business error handling. Adoption decisions should rest on real needs, measurable benefits, and long-term operational cost.
 
-Bài học thuộc mục **Khám phá và định tuyến** trong chủ đề **Software Design, System Architecture, Microservices**. Trọng tâm của bài là câu hỏi: *service mesh cung cấp những gì, nó khiến hệ thống phức tạp thêm ra sao, và khi nào sử dụng là hợp lý?*
+This lesson belongs to **Discovery and Routing** under **Software Design, System Architecture, Microservices**. It centers on the question: *what does a service mesh provide, how does it add complexity to the system, and when is adopting it justified?*
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích service mesh, data plane, control plane, workload identity và cách luồng request đi qua proxy.
-2. Phân biệt service mesh với Kubernetes Service/DNS, ingress, API gateway, CNI, NetworkPolicy và thư viện resilience trong ứng dụng.
-3. Nhận diện các khả năng thường có: discovery nâng cao, traffic splitting, mTLS, authorization, timeout, retry, quan sát và egress policy.
-4. Xác định giới hạn: mesh không tạo distributed transaction, exactly-once, semantic API compatibility hoặc phân quyền nghiệp vụ.
-5. So sánh sidecar và một số hình thức sidecarless/ambient; nhận diện điều kiện để dùng L4 hay L7 policy.
-6. Ước lượng chi phí CPU, RAM, latency, cấu hình, telemetry, vận hành và phạm vi ảnh hưởng khi lỗi.
-7. Lập pilot với baseline, SLO, kiểm thử sự cố và phương án rollback.
-8. Quyết định áp dụng mesh hay giữ công cụ hiện tại trên cơ sở bằng chứng.
+1. Explain service mesh, data plane, control plane, workload identity, and how requests flow through proxies.
+2. Distinguish a service mesh from Kubernetes Service/DNS, ingress, API gateways, CNI, NetworkPolicy, and in-app resilience libraries.
+3. Recognize typical capabilities: advanced discovery, traffic splitting, mTLS, authorization, timeouts, retries, observability, and egress policies.
+4. Identify limitations: a mesh does not create distributed transactions, exactly-once delivery, semantic API compatibility, or business authorization.
+5. Compare sidecar and sidecarless/ambient modes; recognize conditions for L4 vs. L7 policies.
+6. Estimate CPU, RAM, latency, configuration, telemetry, operational costs, and blast radius during failures.
+7. Design a pilot with baselines, SLOs, failure testing, and a rollback plan.
+8. Decide whether to adopt a mesh or keep existing tools based on evidence.
 
-## 2. Bài toán dẫn đến service mesh
+## 2. The Problem Leading to a Service Mesh
 
-Một hệ thống có các service:
+A system has these services:
 
 ~~~text
 Client -> API Gateway -> Ordering
@@ -30,64 +30,64 @@ Catalog -> Search
 Fulfillment -> Shipping
 ~~~
 
-Giữa các service có nhiều vấn đề chung:
+Services share several cross-cutting concerns:
 
-- Ordering tìm endpoint hiện tại của Pricing khi pod được tạo/hủy thế nào?
-- Hai workload chứng minh danh tính và mã hóa lưu lượng nội bộ ra sao?
-- Service nào được gọi Inventory, ở port/endpoint nào?
-- Làm sao route 5% lưu lượng tới phiên bản Pricing mới trong canary?
-- Timeout, retry, circuit breaker và cân bằng tải được thống nhất ở đâu?
-- Làm sao đo latency, error rate và traffic giữa các service?
-- Có thể đặt policy xuyên nhiều service mà không sửa từng ứng dụng hay không?
+- How does Ordering find Pricing's current endpoints as pods are created and destroyed?
+- How do two workloads prove their identities and encrypt internal traffic?
+- Which services may call Inventory, on which ports/endpoints?
+- How do we route 5% of traffic to a new Pricing version during a canary?
+- Where are timeouts, retries, circuit breakers, and load balancing standardized?
+- How do we measure latency, error rates, and traffic between services?
+- Can policies be applied across many services without modifying every application?
 
-Ở quy mô nhỏ, Kubernetes Service + DNS, REST/gRPC client có timeout, NetworkPolicy và OpenTelemetry thường đã đủ. Ở quy mô lớn, nhiều team và nhiều ngôn ngữ có thể tự triển khai TLS, retry, metrics và routing khác nhau, gây khó quản trị. Mesh cung cấp một lớp **thực thi chính sách giao tiếp dùng chung** để giải quyết một phần các vấn đề này.
+At small scale, Kubernetes Service + DNS, REST/gRPC clients with timeouts, NetworkPolicy, and OpenTelemetry are often sufficient. At larger scale, many teams and languages may implement TLS, retries, metrics, and routing differently, making governance hard. A mesh provides a **shared communication policy enforcement layer** to address part of these problems.
 
-**Điều không nên làm:** kết luận “có nhiều container thì phải dùng service mesh”. Số service là tín hiệu quy mô, không chứng minh một tính năng cụ thể cần thiết.
+**What not to do:** conclude “having many containers means we must use a service mesh”. Service count is a scale signal, not proof that a specific feature is needed.
 
-## 3. Service mesh là gì?
+## 3. What Is a Service Mesh?
 
-Service mesh là lớp hạ tầng điều khiển, bảo vệ và quan sát traffic giữa workload. Hai khái niệm trung tâm:
+A service mesh is an infrastructure layer that controls, secures, and observes traffic between workloads. Two central concepts:
 
-**Data plane** là thành phần xử lý traffic thật: proxy cạnh workload, proxy cấp node hoặc một đường dữ liệu khác theo sản phẩm. Data plane có thể thực hiện mTLS, routing, load balancing, chính sách L4/L7 và telemetry trong phạm vi được hỗ trợ.
+**Data plane** is the component handling live traffic: sidecar proxies beside workloads, node-level proxies, or another data path depending on the product. The data plane can perform mTLS, routing, load balancing, L4/L7 policies, and telemetry within supported limits.
 
-**Control plane** cung cấp cấu hình, endpoint, chứng chỉ/danh tính và policy cho data plane. Control plane thông thường không nằm trên mọi đường request giữa hai ứng dụng; nó định hướng proxy để proxy xử lý traffic.
+**Control plane** supplies configurations, endpoints, certificates/identities, and policies to the data plane. The control plane normally does not sit in the path of every request between two apps; it configures proxies so proxies handle traffic.
 
 ~~~text
-                   +------------------------+
-                   |   Mesh Control Plane   |
-                   | endpoints / policies   |
-                   | identity / certificates|
-                   +-----------+------------+
-                               |
-                       distributes configs
-                        /               \
-                       v                 v
+                   +-------------------------+
+                   |   Mesh Control Plane    |
+                   | endpoints / policies    |
+                   | identity / certificates |
+                   +------------+------------+
+                                |
+                        distributes configs
+                         /               \
+                        v                 v
 +----------------------------+   +----------------------------+
 | Workload A Pod             |   | Workload B Pod             |
 | [Application A]            |   | [Application B]            |
 |         |                  |   |         ^                  |
-|    [Proxy A] ====== mTLS ====== [Proxy B]                 |
+|    [Proxy A] ====== mTLS ====== [Proxy B]                  |
 +----------------------------+   +----------------------------+
 ~~~
 
-Ứng dụng vẫn làm việc với contract nghiệp vụ. Ví dụ Ordering yêu cầu ReserveStock, còn Inventory quyết định giữ hàng hợp lệ hay bị từ chối. Mesh có thể đảm bảo identity, mã hóa và timeout của kết nối; nó **không quyết định** có đủ hàng hay không.
+Applications still work with business contracts. For instance, Ordering requests ReserveStock, and Inventory decides whether stock reservation succeeds or is rejected. A mesh can ensure connection identity, encryption, and timeouts; it **does not decide** whether enough stock exists.
 
-### 3.1. Không phải toàn bộ traffic tự đi qua mesh
+### 3.1. Not all traffic automatically passes through the mesh
 
-Cần xác minh workload nào đã tham gia mesh và traffic nào được proxy capture:
+Verify which workloads are enrolled in the mesh and which traffic is captured by proxies:
 
-- Namespace hoặc pod có được inject/enroll vào mesh không?
-- Có workload chạy hostNetwork hoặc đường kết nối đặc biệt không?
-- Lưu lượng TCP, HTTP, gRPC, database, UDP và giao thức tùy biến được hỗ trợ đến mức nào?
-- Có ingress/egress gateway, sidecar bypass hoặc policy ngoại lệ không?
-- App đã tự TLS và proxy chỉ thấy dữ liệu mã hóa hay chưa?
-- NetworkPolicy/CNI có cho phép luồng hợp lệ đi qua không?
+- Are namespaces or pods injected/enrolled in the mesh?
+- Are any workloads using `hostNetwork` or special connection paths?
+- To what extent are TCP, HTTP, gRPC, database, UDP, and custom protocols supported?
+- Are there ingress/egress gateways, sidecar bypasses, or exception policies?
+- Does the app already perform its own TLS so the proxy only sees encrypted bytes?
+- Do NetworkPolicy/CNI allow legitimate flows through?
 
-**Cluster đã cài mesh không có nghĩa mọi đường kết nối đều được mã hóa, quan sát hoặc kiểm soát bởi mesh.** Phải kiểm chứng data path thực tế.
+**A cluster having a mesh installed does not mean every connection is encrypted, observed, or controlled by the mesh.** Verify the actual data path.
 
-## 4. Có mesh và không có mesh: khác nhau ở trách nhiệm
+## 4. With Mesh vs. Without Mesh: Shift in Responsibilities
 
-Không có mesh, một ứng dụng Spring Boot thường dùng HTTP client, DNS, timeout/retry, TLS và telemetry SDK:
+Without a mesh, a Spring Boot app typically embeds HTTP clients, DNS, timeouts/retries, TLS, and telemetry SDKs:
 
 ~~~text
 [Ordering Application]
@@ -99,7 +99,7 @@ Không có mesh, một ứng dụng Spring Boot thường dùng HTTP client, DNS
    +-> [Inventory Service]
 ~~~
 
-Khi có mesh:
+With a mesh:
 
 ~~~text
 [Ordering Application]
@@ -114,35 +114,35 @@ Khi có mesh:
        +-> [Inventory Service]
 ~~~
 
-Một số concerns được chuyển ra lớp hạ tầng, nhưng ứng dụng vẫn phải hiểu:
+Some concerns move to the infrastructure layer, yet the application must still understand:
 
-- Timeout có phải đã xử lý thành công hay chưa xác định?
-- Có được retry thao tác tạo payment không?
-- Khi Inventory trả hết hàng, Order chuyển trạng thái gì?
-- Có được dùng giá cũ nếu Pricing unavailable không?
-- Ai sở hữu dữ liệu và bất biến của giao dịch?
+- Did a timeout succeed on the server or remain undetermined?
+- Is it safe to retry a payment creation operation?
+- When Inventory returns out of stock, what state does Order move to?
+- Can a stale price be used if Pricing is unavailable?
+- Who owns the data and transaction invariants?
 
-**Dịch chuyển chính sách giao tiếp không đồng nghĩa chuyển quyền quyết định nghiệp vụ cho mesh.**
+**Moving communication policies does not mean delegating business decisions to the mesh.**
 
-## 5. Các khả năng thường được cung cấp
+## 5. Commonly Provided Capabilities
 
-| Nhóm | Service mesh có thể cung cấp | Điều cần xác minh |
+| Category | What a Service Mesh Can Provide | What to Verify |
 | --- | --- | --- |
-| Discovery và endpoint routing | Danh sách endpoint, cân bằng tải, route theo subset | Kubernetes Service/DNS đã có nhiều chức năng cơ bản |
-| Traffic shaping | Weighted routing, canary, header-based rule nếu L7 được hỗ trợ | Phiên bản đích vẫn phải tương thích API/data |
-| mTLS | Workload authentication và mã hóa kết nối | Không bao phủ đường bypass hoặc đối tác ngoài trust domain |
-| Authorization | Chính sách theo identity nguồn/đích, namespace, port/path khi có L7 | Không thay authorization theo user, tenant, resource |
-| Resilience | Timeout, retry, outlier detection, circuit breaking tùy sản phẩm | Không tự hiểu idempotency và business failure |
-| Telemetry | Metrics request, latency, error, topology, access logs | Không thay domain metrics và tracing ứng dụng |
-| Egress | Policy outbound, kiểm soát qua egress gateway | Không tự thay TLS/auth tới nhà cung cấp bên ngoài |
-| Multi-cluster | Kết nối/trust/routing qua cluster theo khả năng sản phẩm | Network partition, CA/trust domain và vận hành phức tạp |
-| Traffic security | Bảo mật giao tiếp trong phạm vi mesh | Không thay security toàn hệ thống hoặc encryption at rest |
+| Discovery and endpoint routing | Endpoint lists, load balancing, subset routing | Kubernetes Service/DNS already covers many basics |
+| Traffic shaping | Weighted routing, canary, header-based rules when L7 is supported | Target versions must still be API/data compatible |
+| mTLS | Workload authentication and connection encryption | Does not cover bypass paths or external partners outside trust domain |
+| Authorization | Policies by source/dest identity, namespace, port/path when L7 present | Does not replace user, tenant, or resource authorization |
+| Resilience | Timeouts, retries, outlier detection, circuit breaking per product | Does not understand idempotency or business failures |
+| Telemetry | Request metrics, latency, errors, topology, access logs | Does not replace domain metrics and application tracing |
+| Egress | Outbound policies, control via egress gateway | Does not automatically manage TLS/auth to external providers |
+| Multi-cluster | Cross-cluster connectivity/trust/routing per product support | Network partitions, CA/trust domains, and operational complexity |
+| Traffic security | Securing communication within mesh scope | Does not replace whole-system security or encryption at rest |
 
-Bảng chỉ mô tả **các năng lực thường thấy**, không hứa một sản phẩm cụ thể hỗ trợ toàn bộ. Quyết định dựa vào phiên bản công cụ, data plane mode và khả năng tương thích với workload.
+This table describes **typical capabilities**, not a promise that any specific product supports all of them. Decide based on tool version, data-plane mode, and workload compatibility.
 
-## 6. Khám phá dịch vụ: mesh có bổ sung gì cho Kubernetes Service/DNS?
+## 6. Service Discovery: What Does a Mesh Add to Kubernetes Service/DNS?
 
-Kubernetes vốn có Service, EndpointSlice và DNS để giúp ứng dụng gọi một tên dịch vụ mà không cần biết từng pod IP:
+Kubernetes already provides Services, EndpointSlices, and DNS so applications call a service name without knowing individual pod IPs:
 
 ~~~text
 Ordering
@@ -154,7 +154,7 @@ pricing.commerce.svc.cluster.local
 Kubernetes Service -> Pricing Pod A / Pod B / Pod C
 ~~~
 
-Mesh có thể sử dụng cùng thông tin endpoint để áp policy chi tiết:
+A mesh can consume the same endpoint data to enforce finer-grained policies:
 
 ~~~text
 Ordering -> Mesh route
@@ -162,18 +162,18 @@ Ordering -> Mesh route
               +-- 10% -> Pricing v2 endpoints
 ~~~
 
-Lợi ích tăng thêm có thể là:
-- Traffic split theo version.
-- Route theo thuộc tính HTTP/header khi data plane hiểu L7.
-- Mô hình load balancing nâng cao hoặc locality.
-- Một bộ chính sách timeout/retry và đo latency theo source/destination.
-- Tập trung cấu hình thay vì sửa logic routing trong ứng dụng.
+Incremental benefits can include:
+- Version-based traffic splitting.
+- Routing by HTTP attributes/headers when the data plane understands L7.
+- Advanced load balancing models or locality.
+- Unified timeout/retry policies and source/destination latency metrics.
+- Centralized configuration instead of editing routing logic in applications.
 
-**Không nên cài mesh chỉ để có DNS service discovery** nếu Kubernetes đã đáp ứng đủ. Cần chỉ ra nhu cầu discovery/routing nâng cao nào hiện chưa được giải quyết.
+**Do not install a mesh solely for DNS service discovery** if Kubernetes already suffices. Identify specific unresolved discovery/routing needs first.
 
-## 7. Canary và traffic splitting
+## 7. Canary and Traffic Splitting
 
-Giả sử Catalog v2 vừa bổ sung thuật toán xếp hạng kết quả. Mesh có thể hỗ trợ route một phần lưu lượng:
+Suppose Catalog v2 introduces a new ranking algorithm. A mesh can route a portion of traffic:
 
 ~~~text
 Incoming product queries
@@ -184,26 +184,26 @@ Catalog routing policy
       +----- 5% ---> Catalog v2
 ~~~
 
-Nhưng traffic 5% **request** không nhất thiết là 5% người dùng. Một người dùng có thể đi qua cả hai phiên bản trong nhiều request nếu không có session affinity hoặc routing theo user phù hợp.
+However, 5% of **requests** does not necessarily equal 5% of users. One user may hit both versions across requests without session affinity or appropriate user-based routing.
 
-Trước canary cần:
+Before a canary:
 
-1. Contract v1/v2 cùng xử lý được request và response trong rolling window.
-2. Migration database đã theo hướng expand–migrate–contract.
-3. Dữ liệu do v2 ghi không phá rollback về v1.
-4. Có metrics theo phiên bản, lỗi kỹ thuật và business outcome.
-5. Có route rollback đã thử nghiệm.
-6. Có phân tích thao tác stateful và độ bền session.
+1. v1/v2 contracts can handle both requests and responses during the rolling window.
+2. Database migrations follow expand–migrate–contract.
+3. Data written by v2 does not break rollback to v1.
+4. Version-tagged metrics cover technical errors and business outcomes.
+5. A rollback route has been tested.
+6. Stateful operations and session durability are analyzed.
 
-**Mesh giúp chuyển traffic; nó không kiểm tra tính tương thích nghiệp vụ thay bạn.**
+**A mesh helps shift traffic; it does not verify business compatibility for you.**
 
 ### 7.1. Mirroring/shadow traffic
 
-Một số mesh hỗ trợ mirror request sang bản mới mà không lấy response bản mới trả cho client. Không mirror mù thao tác có side effect: thu tiền, tạo đơn, giữ kho hoặc gửi email. Với đọc dữ liệu, cũng phải cân nhắc quyền truy cập, dữ liệu nhạy cảm và tải nhân đôi.
+Some meshes support mirroring requests to a new version without returning the new version's response to clients. Never blindly mirror operations with side effects: charging money, creating orders, reserving stock, or sending emails. Even for reads, consider access rights, sensitive data, and doubled load.
 
-## 8. Bảo mật: mTLS và workload identity
+## 8. Security: mTLS and Workload Identity
 
-mTLS giúp hai phía kết nối xác thực lẫn nhau và mã hóa đường truyền trong phạm vi mesh. Danh tính thường gắn với workload/service account/trust domain, đôi khi dùng mô hình SPIFFE hoặc cơ chế tương đương.
+mTLS lets both ends of a connection mutually authenticate and encrypt transport within the mesh. Identities typically tie to workload/service account/trust domain, sometimes following SPIFFE or equivalent models.
 
 ~~~text
 Ordering workload identity
@@ -215,51 +215,51 @@ Inventory workload identity
   policy: allow Ordering -> Inventory
 ~~~
 
-Cần phân biệt:
-- **User identity:** người sử dụng là ai.
-- **Workload identity:** tiến trình/service nào đang gọi.
-- **Business subject:** merchant/tenant/order chịu quy tắc nghiệp vụ.
+Distinguish:
+- **User identity:** who the end user is.
+- **Workload identity:** which process/service is calling.
+- **Business subject:** merchant/tenant/order governed by business rules.
 
-Mesh có thể chứng minh Ordering được gọi Inventory; nó không chứng minh Ordering được sửa reservation của mọi merchant. Authorization theo orderId, tenant, kho hoặc vai trò của người dùng vẫn phải được kiểm tra ở miền nghiệp vụ.
+A mesh can prove Ordering is permitted to call Inventory; it cannot prove Ordering is allowed to modify every merchant's reservation. Authorization by `orderId`, tenant, warehouse, or user role must still be enforced in the business domain.
 
-### 8.1. STRICT và PERMISSIVE khi di chuyển
+### 8.1. STRICT vs. PERMISSIVE during migration
 
-Có mô hình policy cho phép một giai đoạn permissive để workload ngoài mesh vẫn giao tiếp, sau đó mới strict mTLS. Khi chuyển cần inventory tất cả nguồn traffic, gồm health probes, jobs, legacy clients và service ở namespace khác.
+Some policy models allow a permissive phase so workloads outside the mesh can still communicate before enforcing strict mTLS. Before switching, inventory all traffic sources, including health probes, jobs, legacy clients, and services in other namespaces.
 
-Bật STRICT trước khi chắc tất cả caller phù hợp sẽ tạo outage. Test cả đường hợp lệ và đường phải bị từ chối.
+Enabling STRICT before verifying all legitimate callers causes outages. Test both permitted paths and paths that must be denied.
 
-### 8.2. Chứng chỉ và vòng đời danh tính
+### 8.2. Certificates and identity lifecycle
 
-Cần vận hành issuance, rotation, expiry, đồng bộ thời gian và trust bundle. Nếu certificate hết hạn hoặc root CA đổi sai thứ tự, nhiều workload có thể đồng loạt lỗi handshake.
+You must operate issuance, rotation, expiry, clock synchronization, and trust bundles. If certificates expire or root CAs rotate out of order, many workloads fail handshakes simultaneously.
 
-Cần dashboard thời hạn chứng chỉ, owner, cảnh báo và diễn tập sự cố. Không coi mTLS là một nút bật rồi quên.
+Maintain certificate expiry dashboards, owners, alerts, and incident drills. Never treat mTLS as a switch you flip once and forget.
 
-## 9. L4 và L7: chính sách nào áp dụng ở đâu?
+## 9. L4 vs. L7: Which Policies Apply Where?
 
-**L4** quan tâm địa chỉ, port, transport và kết nối; có thể hỗ trợ mTLS/identity ở cấp đường truyền.
+**L4** concerns addresses, ports, transport, and connections; it can support transport-level mTLS/identity.
 
-**L7** hiểu nội dung protocol ứng dụng như HTTP method, host, path, header hoặc tên method gRPC, nếu proxy có khả năng giải mã và phân tích.
+**L7** understands application protocol contents like HTTP method, host, path, headers, or gRPC method names, provided the proxy can decrypt and parse them.
 
-Ví dụ:
-- Cho phép Ordering kết nối Inventory port 8080: policy ở cấp kết nối có thể đủ.
-- Chỉ cho Ordering gọi POST /reservations, không được gọi DELETE /stock: cần policy hiểu HTTP.
-- Route GET /products theo header canary: cần L7 HTTP routing.
+Examples:
+- Allowing Ordering to connect to Inventory on port 8080: connection-level policy may suffice.
+- Allowing Ordering to call `POST /reservations` while blocking `DELETE /stock`: requires HTTP-aware policy.
+- Routing `GET /products` by canary header: requires L7 HTTP routing.
 
-Nếu workload dùng custom TCP protocol hoặc TLS end-to-end mà mesh không giải mã, proxy có thể chỉ hiểu L4. Không viết policy theo HTTP path rồi giả định nó luôn có tác dụng.
+If workloads use a custom TCP protocol or end-to-end TLS the mesh does not terminate, proxies may only see L4. Never write HTTP-path policies assuming they always take effect.
 
-## 10. Resilience: timeout, retry và circuit breaking
+## 10. Resilience: Timeouts, Retries, and Circuit Breaking
 
-Mesh có thể áp traffic policy tập trung, nhưng **lỗi mạng và lỗi nghiệp vụ phải được phân biệt**.
+A mesh can centralize traffic policies, yet **network failures and business errors must be separated**.
 
-### 10.1. Timeout không có nghĩa thao tác thất bại
+### 10.1. Timeout does not mean the operation failed
 
-Ordering gọi Inventory ReserveStock. Inventory đã commit, response bị mất. Proxy hoặc client timeout. Nếu retry bằng commandId mới, Inventory có thể giữ hàng thêm lần nữa.
+Ordering calls Inventory `ReserveStock`. Inventory commits, and the response is lost. The proxy or client times out. If retried with a new `commandId`, Inventory may reserve stock a second time.
 
-Ứng dụng cần idempotency key ổn định và Inventory cần deduplication/unique constraint hoặc cơ chế tương đương. Proxy không biết hai POST đại diện cùng một ý định nghiệp vụ.
+The application needs a stable idempotency key, and Inventory needs deduplication/unique constraints or an equivalent mechanism. Proxies do not know two POSTs represent the same business intent.
 
 ### 10.2. Retry amplification
 
-Nếu app retry ba lần và mesh cũng retry ba lần:
+If the app retries three times and the mesh also retries three times:
 
 ~~~text
 App attempt 1 -> Mesh attempt 1,2,3
@@ -269,13 +269,13 @@ App attempt 3 -> Mesh attempt 1,2,3
 Possible downstream attempts: 9
 ~~~
 
-Trong outage, việc này có thể khiến downstream càng quá tải. Cần xác định lớp chịu trách nhiệm retry, giới hạn số lần, deadline, backoff/jitter và chỉ retry lỗi thật sự có thể hồi phục.
+During outages, this pushes downstreams deeper into overload. Assign clear retry ownership, limit attempts, enforce deadlines, use backoff/jitter, and retry only genuinely recoverable errors.
 
-Không áp retry đồng loạt cho POST thanh toán, hoàn tiền hay cập nhật trạng thái mà chưa xác nhận hợp đồng idempotent.
+Do not apply blanket retries to payment, refund, or state-mutation POSTs without verifying an idempotent contract.
 
-### 10.3. Deadline đầu cuối
+### 10.3. End-to-end deadlines
 
-Ví dụ client chỉ chờ 800 ms:
+Suppose a client waits only 800 ms:
 
 ~~~text
 Client deadline:       800 ms
@@ -285,38 +285,38 @@ Downstream budget:     400 ms
 Response and margin:   150 ms
 ~~~
 
-Đây là ví dụ khái niệm, không phải cấu hình chuẩn. Timeout ở mesh phải phù hợp ngân sách còn lại, không được đặt mỗi hop timeout 3 giây rồi để request vượt deadline.
+This is a conceptual example, not a standard config. Mesh timeouts must fit remaining budgets rather than giving every hop a 3-second timeout and blowing the client deadline.
 
-### 10.4. Circuit breaker và outlier detection
+### 10.4. Circuit breakers and outlier detection
 
-Proxy có thể hạn chế kết nối đến endpoint lỗi hoặc chuyển traffic khỏi endpoint bất thường. Nhưng HTTP 4xx do từ chối nghiệp vụ khác với transport failure/5xx. Một policy quá nhạy có thể loại endpoint khỏe chỉ vì API trả nhiều “không đủ hàng” hợp lệ.
+Proxies can limit connections to failing endpoints or steer traffic away from abnormal ones. Yet business rejections like HTTP 4xx differ from transport failures/5xx. Overly sensitive policies can eject healthy endpoints simply because an API legitimately returns “out of stock” frequently.
 
-Fallback phải do nghiệp vụ quyết định. Khi Pricing không phản hồi, không được tự trả “giá 0” hoặc xác nhận đơn với quote chưa hợp lệ chỉ để giảm lỗi kỹ thuật.
+Fallbacks belong to business logic. When Pricing fails to respond, never automatically return “price 0” or confirm an order with an unvalidated quote just to lower technical errors.
 
-## 11. Observability: metrics và tracing
+## 11. Observability: Metrics and Tracing
 
-Mesh có thể cung cấp request rate, latency, error rate, traffic topology, một số access log và trace/span ở đường giao tiếp. Đây là lợi ích lớn khi nhiều ngôn ngữ hoặc team sử dụng client khác nhau.
+A mesh can provide request rates, latencies, error rates, traffic topology, access logs, and communication spans. This is a major advantage when multiple languages or teams use diverse clients.
 
-Ví dụ metrics quan tâm:
-- Service A gọi Service B bao nhiêu RPS?
-- p95/p99 request latency giữa hai workload?
-- Tỷ lệ lỗi 5xx/timeout/transient errors?
-- Traffic phân bố giữa các version ra sao?
-- Có proxy bị saturation hoặc lỗi kết nối nhiều không?
+Metrics of interest:
+- How many RPS is Service A sending to Service B?
+- What is p95/p99 request latency between two workloads?
+- What are 5xx/timeout/transient error rates?
+- How is traffic split across versions?
+- Are any proxies hitting saturation or connection failures?
 
-Nhưng proxy thường không biết:
-- Có bao nhiêu đơn CONFIRMED thành công theo chính sách?
-- Một payment đã được captured hay chỉ authorized?
-- Reservation thất bại vì hết hàng hay vì lỗi dữ liệu?
-- Saga có đang ở trạng thái bù trừ hay không?
+Yet proxies typically do not know:
+- How many orders reached `CONFIRMED` per policy?
+- Was a payment captured or merely authorized?
+- Did reservation fail due to out-of-stock or corrupt data?
+- Is a Saga currently compensating?
 
-Cần bổ sung application metrics, structured logs, distributed tracing và correlation ID. Với workflow async qua queue, mesh không tự nối được toàn bộ quan hệ nghiệp vụ nếu ứng dụng không truyền causation/event identifiers.
+Supplement with application metrics, structured logs, distributed tracing, and correlation IDs. For async queue workflows, meshes cannot stitch the full business chain unless the app propagates causation/event identifiers.
 
-### 11.1. Chi phí quan sát
+### 11.1. Observability costs
 
-Access logs có thể ghi lượng lớn dữ liệu và gây nguy cơ lộ thông tin nhạy cảm nếu không lọc. Metrics với nhãn high-cardinality và tracing 100% traffic có thể khiến phí lưu trữ tăng nhanh. Cần chính sách sampling, retention, label cardinality, mask PII/secret và xác định chủ sở hữu dashboard.
+Access logs can record massive volumes and risk exposing sensitive data if unfiltered. High-cardinality metric labels and 100% trace sampling can rapidly inflate storage bills. Set policies for sampling, retention, label cardinality, PII/secret masking, and dashboard ownership.
 
-## 12. Sidecar và sidecarless/ambient
+## 12. Sidecar vs. Sidecarless/Ambient
 
 ### 12.1. Sidecar
 
@@ -327,21 +327,21 @@ Pod B: App B + Proxy B
 App A -> Proxy A -> Network -> Proxy B -> App B
 ~~~
 
-Ưu điểm:
-- Enforcement gần ứng dụng.
-- Có thể hỗ trợ nhiều chính sách L4/L7.
-- Telemetry theo workload thuận tiện.
+Pros:
+- Enforcement close to the application.
+- Rich L4/L7 policy support.
+- Per-workload telemetry is convenient.
 
-Chi phí:
-- Proxy tiêu thụ CPU/RAM ở mỗi pod.
-- Startup, shutdown và readiness phức tạp hơn.
-- Certificate và proxy config thay đổi theo vòng đời pod.
-- Lỗi injection hoặc proxy có thể làm application pod không kết nối được.
-- Nhiều workload nhỏ dẫn đến số lượng proxy lớn.
+Costs:
+- Proxy consumes CPU/RAM in every pod.
+- Startup, shutdown, and readiness become more complex.
+- Certificates and proxy config follow pod lifecycles.
+- Injection or proxy failures can block app pod connectivity.
+- Many small workloads multiply proxy counts.
 
 ### 12.2. Sidecarless/ambient
 
-Một số kiến trúc dùng đường dữ liệu dùng chung ở cấp node cho L4, và một waypoint/L7 proxy nếu cần chính sách HTTP chi tiết:
+Some architectures use a shared node-level data path for L4 and an optional waypoint/L7 proxy when fine-grained HTTP policies are required:
 
 ~~~text
 Workloads
@@ -355,34 +355,34 @@ Node-level secure tunnel (L4)
 Destination workload
 ~~~
 
-Điều này có thể giảm một số chi phí sidecar trên mỗi pod, nhưng không miễn phí. Cần đo tài nguyên của node-level component, waypoint, control plane và ảnh hưởng khi một component chung lỗi. Tính năng L7 có thể không được cung cấp nếu chỉ bật L4.
+This can cut per-pod sidecar overhead, yet it is not free. Measure resource usage of node-level components, waypoints, control plane, and blast radius when a shared component fails. L7 features may be unavailable if only L4 is enabled.
 
-**Không so sánh bằng khẩu hiệu “sidecarless luôn nhẹ hơn”.** So sánh theo workload, cấu hình policy, failure domain và chi phí thực tế.
+**Never compare with slogans like “sidecarless is always lighter”.** Compare based on workloads, policy configurations, failure domains, and actual costs.
 
-## 13. Phân biệt với các thành phần khác
+## 13. Distinguishing from Other Components
 
-| Thành phần | Vai trò chính | Quan hệ với mesh |
+| Component | Primary Role | Relationship to Mesh |
 | --- | --- | --- |
-| Kubernetes Service/DNS | Tên và endpoint dịch vụ | Có thể đủ cho discovery cơ bản |
-| Ingress/Gateway | Traffic từ bên ngoài vào cluster | Mesh chủ yếu quản lý east-west; có khả năng tích hợp |
-| API Gateway | Public API, auth client, rate limit, BFF, developer-facing policies | Chồng lấn một số chức năng, phạm vi thường khác |
-| CNI/NetworkPolicy | Network connectivity và phân đoạn L3/L4 | Bổ sung security/connectivity; không tự là full mesh |
-| App resilience library | Timeout/retry/bulkhead/circuit breaker trong code | Có thể dùng thay hoặc cùng mesh; phải tránh policy chồng |
-| OpenTelemetry SDK/collector | Trace, metrics, logs từ ứng dụng | Cần để hiểu workflow/domain ngoài proxy |
-| Contract testing | Đảm bảo các API/message version tương thích | Mesh không thay công việc này |
-| Service mesh | Workload traffic, identity, policy, telemetry | Thêm một lớp nền tảng có chi phí vận hành |
+| Kubernetes Service/DNS | Service names and endpoints | Often sufficient for basic discovery |
+| Ingress/Gateway | External traffic entering the cluster | Mesh focuses on east-west; integrates as needed |
+| API Gateway | Public API, client auth, rate limits, BFF, developer policies | Overlaps some features, usually different scope |
+| CNI/NetworkPolicy | Network connectivity and L3/L4 segmentation | Complements security/connectivity; not a full mesh itself |
+| App resilience library | In-code timeouts/retries/bulkheads/circuit breakers | Used instead of or alongside mesh; avoid conflicting policies |
+| OpenTelemetry SDK/collector | Traces, metrics, logs from applications | Needed to understand workflows/domains beyond proxies |
+| Contract testing | Ensures API/message version compatibility | Mesh does not replace this work |
+| Service mesh | Workload traffic, identity, policy, telemetry | Adds a platform layer with operational overhead |
 
-Không phải mọi hệ thống cần tất cả thành phần. Hãy lập bảng chức năng hiện đã có để tránh cấu hình hai nơi cùng kiểm soát route, retry hoặc authorization theo cách xung đột.
+Not every system needs every component. Map existing capabilities to avoid configuring two places to control routes, retries, or authorization in conflicting ways.
 
-## 14. Chi phí tài nguyên và độ trễ
+## 14. Resource and Latency Costs
 
-### 14.1. Sidecar overhead tính theo số pod
+### 14.1. Sidecar overhead scaled by pod count
 
-Một phép tính **giả định** chỉ để minh họa:
+A **hypothetical** calculation strictly for illustration:
 
 ~~~text
-200 pods có sidecar
-Mỗi sidecar reserve trung bình:
+200 pods with sidecars
+Each sidecar reserves on average:
   Memory: 80 MiB
   CPU:    50 millicores
 
@@ -390,51 +390,51 @@ Total requested memory: 200 * 80 MiB = 16,000 MiB (~15.6 GiB)
 Total requested CPU:    200 * 50m    = 10 CPU cores
 ~~~
 
-80 MiB và 50m **không phải benchmark hoặc khuyến nghị sizing**; usage thật phụ thuộc traffic, route count, proxy implementation, certificate, logs, L7 filters và cấu hình. Phân biệt CPU/RAM requests với usage thực tế. Không dùng con số này để cấp tài nguyên production nếu chưa đo.
+80 MiB and 50m **are not benchmarks or sizing recommendations**; real usage depends on traffic, route counts, proxy implementation, certificates, logs, L7 filters, and configs. Separate CPU/RAM requests from actual usage. Never use these illustrative numbers to size production without measuring.
 
 ### 14.2. Request latency
 
-Proxy có thể thêm chi phí TLS, serialization/parsing, filters, routing và telemetry. Tác động phải đo bằng:
-- p50/p95/p99 end-to-end.
-- RPS, payload size, HTTP/1.1, HTTP/2, gRPC hoặc TCP.
-- Same-node, cross-node, cross-zone traffic.
+Proxies can add TLS, serialization/parsing, filter, routing, and telemetry overhead. Measure impact via:
+- End-to-end p50/p95/p99.
+- RPS, payload sizes, HTTP/1.1, HTTP/2, gRPC, or TCP.
+- Same-node, cross-node, and cross-zone traffic.
 - Connection reuse, CPU throttling, memory pressure.
-- mTLS, L4/L7 policy và access logs bật/tắt.
-- Số hop và fan-out của các workflow quan trọng.
+- mTLS, L4/L7 policies, and access logs enabled vs. disabled.
+- Hop counts and fan-out on critical workflows.
 
-Không có quy tắc “mesh luôn thêm đúng X ms”. Một số routing policy có thể tránh endpoint lỗi và cải thiện chất lượng tổng thể, nhưng vẫn cần đo SLO của người dùng.
+There is no rule that “a mesh always adds exactly X ms”. Smart routing can sometimes avoid slow endpoints and improve overall quality, yet user SLOs must still be measured.
 
-### 14.3. Control plane và cấu hình
+### 14.3. Control plane and configuration
 
-Control plane xử lý cập nhật endpoint, policy, certificate, topology và cấu hình. Với nhiều pod churn, nhiều route và nhiều policy, CPU/memory, config convergence và network overhead có thể đáng kể. Phải thiết kế HA, cấu hình phạm vi phù hợp và cảnh báo.
+The control plane handles endpoint, policy, certificate, topology, and config updates. Under heavy pod churn, numerous routes, and complex policies, CPU/memory, config convergence, and network overhead can be substantial. Design HA, proper config scoping, and alerts.
 
 ### 14.4. Telemetry storage
 
-Proxy metrics/logs/tracing có thể làm tăng phí observability; label cardinality và log retention nên được kiểm soát. Một hệ thống có thể tiết kiệm code instrumentation nhưng phát sinh chi phí lưu trữ/cảnh báo và vận hành hơn trước.
+Proxy metrics/logs/traces can raise observability bills; label cardinality and log retention must be bounded. A system might save on app instrumentation code while incurring higher storage/alerting and operational costs.
 
-## 15. Chi phí vận hành và tổ chức
+## 15. Operational and Organizational Costs
 
-Cần một platform owner thực sự chịu trách nhiệm:
-- Cài đặt, upgrade và tương thích phiên bản mesh với Kubernetes/CNI/gateway.
-- Certificate issuance, rotation, expiry, trust domain.
-- Policy as code, review, canary và rollback.
+A real platform owner must take responsibility for:
+- Installing, upgrading, and maintaining compatibility across mesh, Kubernetes/CNI, and gateways.
+- Certificate issuance, rotation, expiry, and trust domains.
+- Policy-as-code, reviews, canaries, and rollbacks.
 - Proxy injection/enrollment, readiness, startup/shutdown.
-- Routing, TLS errors, mesh telemetry, incident response.
-- Capacity control, control-plane HA và runbook sự cố.
-- Hướng dẫn app teams về timeout/retry/idempotency và trách nhiệm ứng dụng.
-- Auditing policy, quyền sửa cấu hình và lịch deprecation.
+- Routing, TLS errors, mesh telemetry, and incident response.
+- Capacity control, control-plane HA, and incident runbooks.
+- Guiding app teams on timeouts/retries/idempotency and app responsibilities.
+- Policy auditing, config permissions, and deprecation schedules.
 
-Một rule policy sai có thể ảnh hưởng hàng chục service. Một rule route sai có thể gửi traffic tới phiên bản không tương thích. Một cơ chế retry sai có thể tăng tải diện rộng. **Mesh tập trung chính sách cũng có nghĩa nó tập trung khả năng gây sự cố nếu thiếu quản trị.**
+One bad policy rule can affect dozens of services. One bad route rule can send traffic to an incompatible release. One bad retry policy can amplify load system-wide. **Centralizing policy in a mesh also centralizes blast radius without governance.**
 
-### 15.1. Debug có thêm thành phần
+### 15.1. Debugging adds another component
 
-Không mesh:
+Without mesh:
 
 ~~~text
 Client -> App
 ~~~
 
-Có mesh:
+With mesh:
 
 ~~~text
 Client -> Proxy A -> Network -> Proxy B -> App
@@ -443,87 +443,87 @@ Client -> Proxy A -> Network -> Proxy B -> App
         timeout              health/telemetry
 ~~~
 
-Khi request lỗi phải phân biệt:
-- 403 do policy hay do application authorization?
-- 503 do không có endpoint, proxy lỗi, TLS handshake hay app unavailable?
-- Request chậm do L7 filter, connection pool, network hay database?
-- Có retry từ mesh và app cùng lúc không?
-- Proxy sidecar đã nhận config mới chưa?
+When a request fails, distinguish:
+- Was 403 from mesh policy or application authorization?
+- Was 503 from missing endpoints, proxy failure, TLS handshake, or app unavailability?
+- Is slowness in L7 filters, connection pools, network, or the database?
+- Are both mesh and app retrying simultaneously?
+- Has the sidecar proxy received the new config yet?
 
-Vận hành cần khả năng nhìn vào data plane config, identity, policy và metrics, không chỉ log ứng dụng.
+Operations needs visibility into data-plane configs, identity, policies, and metrics, not only app logs.
 
-## 16. Mesh không giải quyết những gì?
+## 16. What Does a Mesh Not Solve?
 
-**Không tự thiết kế bounded context:** 30 service chia theo controller vẫn là kiến trúc coupling cao, dù có mesh.
+**Does not design bounded contexts:** 30 services split by controller still form a tightly coupled architecture, mesh or not.
 
-**Không thay data ownership:** hai service cùng ghi một bảng vẫn cần được phân rã quyền sở hữu đúng.
+**Does not replace data ownership:** two services writing the same table still require proper ownership decomposition.
 
-**Không tạo ACID transaction xuyên database:** Ordering, Inventory, Payment vẫn cần Saga/process manager, bù trừ và reconciliation khi có workflow dài.
+**Does not create cross-database ACID transactions:** Ordering, Inventory, and Payment still need Sagas/process managers, compensation, and reconciliation for long workflows.
 
-**Không bảo đảm exactly-once business effect:** proxy retry có thể tạo request trùng; Payment/Inventory phải idempotent.
+**Does not guarantee exactly-once business effects:** proxy retries can create duplicate requests; Payment/Inventory must remain idempotent.
 
-**Không thay quản lý API version:** canary không tự giúp consumer cũ hiểu schema/semantics mới.
+**Does not replace API version management:** canary routing does not make old consumers understand breaking schemas/semantics.
 
-**Không thay object-level authorization:** mTLS workload không biết user nào có quyền xem Order cụ thể.
+**Does not replace object-level authorization:** workload mTLS does not know which user is allowed to view a specific Order.
 
-**Không tự sửa database chậm:** một SQL query 800 ms sẽ không thành nhanh chỉ vì đi qua Envoy hoặc proxy khác.
+**Does not fix slow databases:** an 800 ms SQL query does not get faster by traversing Envoy or another proxy.
 
-**Không bảo đảm tracing nghiệp vụ:** transport telemetry không tự giải thích một payment đã captured hay chỉ authorized.
+**Does not guarantee business tracing:** transport telemetry cannot tell if a payment was captured or only authorized.
 
-**Không tự cung cấp compliance hoàn chỉnh:** dữ liệu nghỉ, quản lý secret, audit, vulnerability management và quy định pháp lý vẫn là công việc riêng.
+**Does not provide complete compliance:** encryption at rest, secret management, audits, vulnerability management, and regulatory compliance remain separate work.
 
-**Không xóa chi phí của hệ phân tán:** network failure, contract versioning và dữ liệu lệch vẫn cần thiết kế đúng.
+**Does not erase distributed systems costs:** network failures, contract versioning, and data drift still require sound design.
 
-## 17. Khi nào mesh đáng cân nhắc?
+## 17. When Is a Mesh Worth Considering?
 
-### 17.1. Nhiều team và nhiều ngôn ngữ
+### 17.1. Many teams and languages
 
-Nếu mỗi nhóm tự quản lý mTLS, retry, routing và telemetry, rất khó kiểm tra chính sách và sửa lỗi đồng nhất. Mesh có thể tạo nền tảng chung nếu có platform team đủ năng lực.
+If each team manages mTLS, retries, routing, and telemetry independently, auditing policies and fixing bugs uniformly becomes difficult. A mesh can establish a shared foundation if a capable platform team exists.
 
-### 17.2. Nhu cầu workload identity/mTLS rõ
+### 17.2. Clear workload identity/mTLS requirements
 
-Khi security yêu cầu xác định workload nguồn/đích, mã hóa east-west và có policy truy cập thống nhất, mesh là một lựa chọn đáng xem xét, cùng với các giải pháp security/networking khác.
+When security requires authenticating source/destination workloads, encrypting east-west traffic, and enforcing unified access policies, a mesh is a strong candidate alongside other security/networking solutions.
 
-### 17.3. Canary/traffic policy lặp lại thường xuyên
+### 17.3. Frequent, recurring canary/traffic policies
 
-Nếu nhiều service cần traffic splitting, locality routing hoặc policy L7 phức tạp, mesh có thể tránh việc từng team tự viết proxy/routing. Phải kiểm thử contract compatibility của mọi version.
+If many services require traffic splitting, locality routing, or complex L7 policies, a mesh avoids having every team build custom proxies/routing. Still test contract compatibility across all versions.
 
-### 17.4. Incident cross-service khó quan sát
+### 17.4. Hard-to-observe cross-service incidents
 
-Nếu thiếu metrics source-destination, service topology hoặc transport-level latency, mesh telemetry có thể giúp đáng kể; vẫn cần instrumentation ứng dụng cho business events.
+When source-destination metrics, service topology, or transport-level latency visibility are lacking, mesh telemetry helps substantially; app instrumentation for business events is still needed.
 
-### 17.5. Có năng lực vận hành
+### 17.5. Operational capability exists
 
-Đội nền tảng cần CI/CD, config-as-code, alerting, certificate management, rollback và quy trình triển khai an toàn. Một mesh trên nền vận hành yếu có thể làm outage khó xử lý hơn.
+The platform team needs CI/CD, config-as-code, alerting, certificate management, rollbacks, and safe rollout procedures. Putting a mesh atop weak operations makes outages harder to resolve.
 
-## 18. Khi nào chưa nên dùng?
+## 18. When Should You Hold Off?
 
-- **Ứng dụng nhỏ** chỉ có vài service, DNS/discovery, HTTP client và metrics đã đáp ứng tốt.
-- **Không có vấn đề cụ thể** về security/telemetry/routing cần giải quyết.
-- **Chưa rõ ranh giới nghiệp vụ**, các service dùng chung database và deploy lockstep.
-- **Không có người chịu trách nhiệm** control plane và certificate lifecycle.
-- **Workload rất nhạy với latency hoặc memory** mà chưa có ngân sách proxy.
-- **Chỉ mong tự sửa reliability:** retry và circuit breaker không hiểu business semantics.
-- **Chức năng bị trùng** với gateway, CNI, SDK hoặc công cụ hiện có mà chưa có lý do hợp nhất.
-- **Thiếu khả năng đo lường:** không có baseline để biết mesh giúp hay hại.
+- **Small applications** with just a few services where DNS/discovery, HTTP clients, and metrics already work well.
+- **No concrete problem** in security/telemetry/routing needing resolution.
+- **Unclear business boundaries**, with services sharing databases and deploying in lockstep.
+- **No clear owner** for the control plane and certificate lifecycle.
+- **Workloads highly sensitive to latency or memory** with no budget for proxy overhead.
+- **Expecting automatic reliability:** retries and circuit breakers do not understand business semantics.
+- **Overlapping capabilities** with existing gateways, CNIs, SDKs, or tools without a consolidation plan.
+- **Lack of measurement:** no baseline to tell whether the mesh helps or hurts.
 
-Không có ngưỡng số lượng service nào tự quyết định “bắt buộc mesh”. Có hệ thống ít service nhưng yêu cầu bảo mật đặc biệt cần dùng; có hệ thống nhiều service vẫn vận hành tốt với công cụ khác.
+No service-count threshold automatically dictates “mesh required”. Some small systems with strict security needs justify one; many large systems run fine with other tools.
 
-## 19. Đánh giá lựa chọn thay thế
+## 19. Evaluating Alternatives
 
-**Phương án A — Giữ Kubernetes Service/DNS + thư viện ứng dụng:** phù hợp khi nhu cầu đơn giản, các nhóm tuân thủ chuẩn SDK, không cần traffic policy phức tạp. Dùng OpenTelemetry, TLS phù hợp, network policy và client resilience có kiểm soát.
+**Option A — Keep Kubernetes Service/DNS + application libraries:** fits simple needs, teams following standard SDKs, and no complex traffic policies. Use OpenTelemetry, suitable TLS, network policies, and controlled client resilience.
 
-**Phương án B — Áp mesh cho một namespace/nhóm workload:** phù hợp khi có nhu cầu cao ở một khu vực nhạy cảm hoặc cần pilot. Phải kiểm tra giao tiếp giữa meshed và unmeshed workloads.
+**Option B — Scope mesh to one namespace/workload group:** fits high-need sensitive areas or pilots. Verify communication between meshed and unmeshed workloads.
 
-**Phương án C — Mesh diện rộng:** có thể phù hợp khi nhu cầu thống nhất identity/routing/telemetry đủ lớn, có platform ownership và pilot thành công. Phải đánh giá blast radius của cấu hình chung.
+**Option C — Broad mesh adoption:** viable when cross-cutting identity/routing/telemetry demands are large, platform ownership exists, and a pilot succeeded. Evaluate blast radius of shared configs.
 
-**Phương án D — Sidecarless/ambient hoặc L4-only path:** phù hợp nếu mục tiêu chủ yếu là identity/mTLS và muốn giảm overhead per-pod, nhưng phải kiểm tra L7 waypoint, failure domain và tổng chi phí.
+**Option D — Sidecarless/ambient or L4-only path:** suits goals centered on identity/mTLS while minimizing per-pod overhead, though L7 waypoints, failure domains, and total cost must be verified.
 
-**Quyết định tốt là chọn mức phức tạp nhỏ nhất giải quyết được yêu cầu đã chứng minh.**
+**A good decision picks the lowest complexity that solves proven requirements.**
 
-## 20. Ví dụ Istio: chia traffic canary
+## 20. Istio Example: Canary Traffic Splitting
 
-Ví dụ sau mang tính **minh họa** cho một mesh sử dụng các CRD Istio. Trước khi dùng thật phải kiểm tra API/version được cluster hỗ trợ, label workload, namespace và cách enrollment.
+The following example is **illustrative** for a mesh using Istio CRDs. Before real use, verify API/versions supported by your cluster, workload labels, namespaces, and enrollment setup.
 
 ~~~yaml
 apiVersion: networking.istio.io/v1
@@ -561,18 +561,18 @@ spec:
           weight: 5
 ~~~
 
-Điều kiện:
-- Catalog v1/v2 cùng được Kubernetes Service chọn.
-- Pod có label version tương ứng.
-- Data plane của request nhận policy L7 này.
-- Hai phiên bản có API và database tương thích trong rollout.
-- Có metrics canary và rollback route đã được thử.
+Prerequisites:
+- Both Catalog v1 and v2 are selected by the Kubernetes Service.
+- Pods carry matching `version` labels.
+- The request's data plane enforces this L7 policy.
+- Both versions are API- and database-compatible during rollout.
+- Canary metrics and a tested rollback route exist.
 
-Đừng dùng traffic split làm lý do bỏ kiểm tra version compatibility. Nếu Catalog v2 ghi dữ liệu khiến v1 không đọc được, rollback route cũng không khôi phục được hệ thống.
+Do not use traffic splitting as an excuse to skip version compatibility checks. If Catalog v2 writes data v1 cannot read, rolling back the route will not restore the system.
 
-## 21. Ví dụ Istio: ý tưởng mTLS và AuthorizationPolicy
+## 21. Istio Example: mTLS and AuthorizationPolicy Concept
 
-Một policy yêu cầu mTLS cho workload Inventory theo selector:
+A policy requiring mTLS for the Inventory workload by selector:
 
 ~~~yaml
 apiVersion: security.istio.io/v1
@@ -588,7 +588,7 @@ spec:
     mode: STRICT
 ~~~
 
-Một rule minh họa chỉ nhận nguồn từ service account Ordering:
+An illustrative rule allowing traffic only from the Ordering service account:
 
 ~~~yaml
 apiVersion: security.istio.io/v1
@@ -608,11 +608,11 @@ spec:
               - cluster.local/ns/commerce/sa/ordering
 ~~~
 
-Các ví dụ chỉ thể hiện **ý định chính sách**, chưa tính ngoại lệ vận hành, health, port/path và trust domain thực tế. Trong production, phải xác minh workload identity, selector, chính sách mặc định, giao thức L4/L7, luồng ngoài mesh và khả năng rollback. Không bật STRICT trên một namespace khi còn caller không tham gia mesh mà chưa có kế hoạch di chuyển.
+These examples express **policy intent** only, omitting operational exceptions, health probes, ports/paths, and real trust domains. In production, verify workload identities, selectors, default policies, L4/L7 protocols, out-of-mesh traffic, and rollback safety. Never turn on STRICT across a namespace with non-meshed callers still active without a migration plan.
 
-## 22. Spring Boot vẫn cần xử lý nghiệp vụ và timeout
+## 22. Spring Boot Still Needs Business Handling and Timeouts
 
-Service Ordering có thể sử dụng cổng domain:
+The Ordering service can define a domain port:
 
 ~~~java
 package example.ordering.application;
@@ -631,7 +631,7 @@ public record ReservationDecision(
         String reason) {}
 ~~~
 
-Adapter HTTP:
+HTTP adapter:
 
 ~~~java
 package example.ordering.infrastructure.inventory;
@@ -665,180 +665,180 @@ class InventoryHttpAdapter implements ReservationPort {
 record ReserveRequest(String orderId, String sku, int quantity) {}
 ~~~
 
-Mã minh họa phân lớp, không phải ví dụ production đầy đủ. Việc dùng URL http trong app có thể phù hợp khi mesh thực hiện mTLS ở lớp proxy theo data path đã kiểm chứng; không được suy ra mọi traffic đều mã hóa chỉ vì có mesh. HTTP client vẫn cần timeout, TLS/auth ở chặng phù hợp, xử lý lỗi và telemetry.
+This code illustrates layering, not a complete production implementation. Using an `http` URL inside the app may be acceptable when a verified mesh proxy enforces mTLS on the data path; never assume all traffic is encrypted merely because a mesh exists. The HTTP client still needs timeouts, TLS/auth on appropriate legs, error handling, and telemetry.
 
-Header Idempotency-Key chỉ có tác dụng khi Inventory thật sự lưu và kiểm tra khóa ổn định. Timeout có thể xảy ra sau khi Inventory commit; Ordering phải tra kết quả hoặc giữ trạng thái chưa xác định, không tự tạo reservation mới.
+The `Idempotency-Key` header only works if Inventory actually persists and checks the stable key. A timeout can happen after Inventory commits; Ordering must query the status or hold an undetermined state rather than creating a fresh reservation.
 
-## 23. Điều gì xảy ra khi mesh gặp lỗi?
+## 23. What Happens When the Mesh Fails?
 
 ### 23.1. Control plane unavailable
 
-Một số data plane có thể tiếp tục dùng cấu hình đã nhận khi control plane lỗi. Nhưng proxy mới, endpoint mới, config change và certificate rotation có thể bị ảnh hưởng. Hành vi phụ thuộc implementation, không bảo đảm chung.
+Some data planes can continue using already-received configs while the control plane is down. However, new proxies, new endpoints, config updates, and certificate rotations may be impacted. Exact behavior depends on implementation, with no universal guarantee.
 
-Kiểm thử:
+Test:
 - Existing connections.
-- New connections đến endpoint hiện có.
-- Pod khởi động trong lúc control plane unavailable.
-- Chứng chỉ sắp hết hạn.
-- Cập nhật route/policy chưa được phân phối.
-- Rollback config khi control plane chưa phục hồi.
+- New connections to existing endpoints.
+- Pods starting while the control plane is unavailable.
+- Certificates nearing expiration.
+- Unpropagated route/policy updates.
+- Config rollback while the control plane is still impaired.
 
-### 23.2. Sidecar hoặc node-level data plane lỗi
+### 23.2. Sidecar or node-level data plane failure
 
-App có thể vẫn sống nhưng mọi kết nối đi qua proxy gặp lỗi. Cần readiness, startup/shutdown ordering, graceful drain, liveness và nguồn telemetry phân biệt lỗi proxy với app.
+The app may stay alive while all proxied connections fail. You need readiness, startup/shutdown ordering, graceful draining, liveness, and telemetry distinguishing proxy errors from app errors.
 
-Ở mô hình sidecarless, node-level component lỗi có thể ảnh hưởng nhiều workload cùng node. Sự tập trung tài nguyên thay đổi **failure domain** và cần được thử nghiệm.
+In sidecarless models, a node-level component failure can affect multiple workloads on the same node. Concentrating resources shifts the **failure domain** and must be tested.
 
-### 23.3. Policy sai
+### 23.3. Misconfigured policy
 
-Một AuthorizationPolicy sai có thể từ chối mọi caller. Một route sai có thể gửi 100% traffic tới bản lỗi. Một retry policy sai có thể gây retry storm. Cần GitOps/config review, phân quyền sửa policy, thử trên một phạm vi nhỏ và cách revert rõ ràng.
+A bad `AuthorizationPolicy` can reject every caller. A bad route can send 100% of traffic to a broken release. A bad retry policy can trigger a retry storm. Enforce GitOps/config review, policy-edit permissions, small-blast-radius testing, and clear revert procedures.
 
-### 23.4. Certificate lifecycle lỗi
+### 23.4. Certificate lifecycle failure
 
-Clock skew, CA rotation sai hoặc certificate expiry có thể gây handshake failure diện rộng. Cần alerts, runbook, khả năng chẩn đoán trust chain, identity và chứng chỉ.
+Clock skew, botched CA rotation, or expired certificates can cause widespread handshake failures. Maintain alerts, runbooks, and diagnostics for trust chains, identities, and certificates.
 
-## 24. Multi-cluster và egress
+## 24. Multi-Cluster and Egress
 
-Multi-cluster đòi hỏi DNS/naming, network connectivity, trust domain/CA, service identity, locality, failover, traffic cost, data residency và cách xử lý network partition. Mesh có thể hỗ trợ một phần, nhưng không biến ứng dụng thành đa vùng an toàn về dữ liệu.
+Multi-cluster setups involve DNS/naming, network reachability, trust domains/CAs, service identities, locality, failover, traffic costs, data residency, and network partition handling. A mesh can assist with parts of this, yet does not turn an application into a data-safe multi-region system.
 
-Egress tới payment gateway, email provider hoặc API đối tác cần quản lý TLS/auth riêng, API key, secret, rate limit, egress allowlist và audit. mTLS nội bộ không tự kéo dài tới đối tác nằm ngoài trust domain. Có egress gateway cũng không chứng minh toàn bộ outbound bị kiểm soát nếu có bypass.
+Egress to payment gateways, email providers, or partner APIs requires separate TLS/auth, API keys, secrets, rate limits, egress allowlists, and auditing. Internal mTLS does not extend automatically to external partners outside your trust domain. Having an egress gateway does not prove all outbound traffic is controlled if bypasses exist.
 
-## 25. Pilot: áp dụng theo bằng chứng
+## 25. Pilot: Evidence-Based Adoption
 
-### Bước 1 — Xác định mục tiêu và baseline
+### Step 1 — Define objectives and baseline
 
-Ví dụ mục tiêu:
-- 100% traffic giữa các workload được chọn dùng identity/mTLS, kiểm chứng bằng thử nghiệm.
-- Giảm thời gian điều tra sự cố cross-service.
-- Đưa canary không phải sửa code routing từng service.
-- Giữ p95/p99 và CPU/RAM overhead trong ngân sách đã định.
+Example goals:
+- 100% of traffic between selected workloads uses identity/mTLS, verified by tests.
+- Shorter cross-service incident investigation times.
+- Enable canaries without editing routing code in each service.
+- Keep p95/p99 and CPU/RAM overhead within set budgets.
 
-Thu baseline trước khi cài mesh: latency, RPS, error rate, throughput, CPU/RAM, kết nối, metrics hiện có và thời gian vận hành.
+Capture baselines before installing the mesh: latency, RPS, error rates, throughput, CPU/RAM, connections, existing metrics, and operational time.
 
-### Bước 2 — Chọn phạm vi nhỏ, rủi ro thấp
+### Step 2 — Pick a small, low-risk scope
 
-Chọn một namespace/service pair có luồng request rõ, ít side effect, dễ rollback. Không bắt đầu bằng luồng thanh toán capture nếu platform chưa có kinh nghiệm chẩn đoán proxy.
+Choose a namespace/service pair with clear request flows, minimal side effects, and easy rollback. Do not start with payment-capture flows if the platform team lacks proxy-debugging experience.
 
-### Bước 3 — Vẽ data path
+### Step 3 — Map the data path
 
-Ghi inbound/outbound, external dependencies, cổng, protocol, workload identities, service account và traffic nào bị bypass. Đảm bảo mesh policy được áp dụng ở đúng đường đi.
+Document inbound/outbound flows, external dependencies, ports, protocols, workload identities, service accounts, and bypassed traffic. Verify mesh policies apply along the intended path.
 
-### Bước 4 — Áp cấu hình tối thiểu
+### Step 4 — Apply minimal configuration
 
-Bắt đầu telemetry và policy cần thiết; không bật retry tự động diện rộng. Thử migration mTLS an toàn khi có workload cũ. Không thêm rule chỉ vì công cụ hỗ trợ.
+Start with telemetry and essential policies; do not enable broad automatic retries. Test safe mTLS migration when legacy workloads exist. Never add rules just because the tool offers them.
 
-### Bước 5 — Thử failure modes
+### Step 5 — Test failure modes
 
-Test mTLS allow/deny, policy sai, certificate rotation, pod restart, proxy crash, control-plane outage, request timeout, canary rollback và traffic ngoài mesh. Cần xác nhận thao tác side effect không bị nhân đôi.
+Test mTLS allow/deny, misconfigured policies, certificate rotation, pod restarts, proxy crashes, control-plane outages, request timeouts, canary rollbacks, and out-of-mesh traffic. Verify side-effecting operations are not duplicated.
 
-### Bước 6 — Đo tải và chi phí
+### Step 6 — Measure load and cost
 
-So sánh p95/p99, error rate, CPU/RAM, connection pool, telemetry cost, failover behavior và vận hành incident trên cùng workload. Tách số đo từng phiên bản để tránh nhầm lẫn thay đổi do tải hoặc release ứng dụng.
+Compare p95/p99, error rates, CPU/RAM, connection pools, telemetry costs, failover behavior, and incident operations on the same workload. Isolate version metrics so changes from load or app releases are not conflated.
 
-### Bước 7 — Quyết định mở rộng hoặc dừng
+### Step 7 — Decide to expand or stop
 
-Nếu mesh giải quyết mục tiêu, overhead trong giới hạn, platform team vận hành được và rollback an toàn, mở rộng theo từng nhóm workload. Nếu không có lợi ích rõ hoặc quá phức tạp, giữ kiến trúc không mesh là kết quả hợp lý.
+If the mesh meets objectives, overhead stays within limits, the platform team can operate it, and rollback is safe, expand group by group. If benefits are unclear or complexity is excessive, keeping a meshless architecture is a completely sound outcome.
 
-## 26. Tình huống thực hành
+## 26. Practice Scenarios
 
-### Bài 1 — Ít service
+### Scenario 1 — Few services
 
-Hệ thống có bốn Spring Boot service, DNS/Service discovery hoạt động tốt, có tracing và timeout. Có cần cài mesh không?
+A system has four Spring Boot services, working DNS/Service discovery, tracing, and timeouts. Does it need a mesh?
 
-**Gợi ý:** Chưa đủ bằng chứng. Hỏi nhu cầu cụ thể: mTLS giữa workload, security governance, canary hay telemetry thiếu. Nếu công cụ hiện tại đáp ứng SLO, không phải thêm mesh.
+**Hint:** Insufficient evidence. Ask what specific problem is unmet: workload mTLS, security governance, canaries, or missing telemetry. If existing tools meet SLOs, do not add a mesh.
 
-### Bài 2 — Nhiều team, chính sách lệch nhau
+### Scenario 2 — Many teams, inconsistent policies
 
-Một tổ chức có 80 service, 12 nhóm và ba ngôn ngữ; mỗi nhóm tự cấu hình TLS/retry, đội security khó kiểm chứng. Mesh có ích không?
+An organization has 80 services, 12 teams, and three languages; each team configures TLS/retries independently, making security auditing hard. Can a mesh help?
 
-**Gợi ý:** Đáng cân nhắc vì lợi ích chuẩn hóa workload identity, mTLS và policy. Phải có platform owner, pilot, baseline và so sánh phương án khác.
+**Hint:** Worth considering for standardizing workload identity, mTLS, and policies. Requires a platform owner, pilot, baseline, and comparison against alternatives.
 
-### Bài 3 — Canary tính sai tiền
+### Scenario 3 — Canary miscalculates prices
 
-Pricing v2 đổi amount từ đồng sang minor units đa currency, Ordering v1 không hiểu. Mesh chuyển 10% request tới v2 và gây sai giá.
+Pricing v2 changes amounts from whole currency units to multi-currency minor units, which Ordering v1 does not understand. The mesh shifts 10% of requests to v2 and causes wrong pricing.
 
-**Gợi ý:** Đây là lỗi semantic contract compatibility. Cần expand–migrate–contract, version API hoặc capability gate trước khi traffic split.
+**Hint:** This is a semantic contract compatibility failure. Apply expand–migrate–contract, API versioning, or capability gates before splitting traffic.
 
-### Bài 4 — Retry nhân đôi reservation
+### Scenario 4 — Retries duplicate reservations
 
-Inventory đã giữ hàng nhưng response thất lạc. Mesh retry POST, Inventory không dedup và trừ tồn hai lần.
+Inventory reserved stock yet the response was lost. The mesh retried POST, Inventory lacked deduplication, and deducted stock twice.
 
-**Gợi ý:** Không bật retry mù. Thiết kế idempotency key ổn định, unique constraint/dedup transaction, tra cứu trạng thái và reconciliation.
+**Hint:** Do not enable blind retries. Design stable idempotency keys, unique constraints/deduplicated transactions, status lookups, and reconciliation.
 
-### Bài 5 — mTLS chỉ bật một phần
+### Scenario 5 — Partial mTLS
 
-Một batch job ngoài mesh vẫn gọi Inventory bằng plaintext. Dashboard báo mesh đang bật mTLS.
+A batch job outside the mesh still calls Inventory in plaintext. Dashboards report mTLS is enabled on the mesh.
 
-**Gợi ý:** Kiểm tra enrollment, đường bypass, strict policy và network policy; không coi dashboard là bằng chứng bảo vệ toàn hệ thống.
+**Hint:** Inspect enrollment, bypass paths, strict policies, and network policies; never treat a dashboard as whole-system protection proof.
 
-### Bài 6 — p99 tệ hơn
+### Scenario 6 — Worse p99
 
-Thêm sidecar cho nhiều pod nhỏ; p50 gần như không đổi nhưng p99 tăng ở peak load.
+Sidecars are added to many small pods; p50 barely moves, yet p99 spikes under peak load.
 
-**Gợi ý:** Đo CPU throttling, memory, proxy filter, mTLS, logs, connection reuse, node saturation và kiểm tra sidecarless nếu phù hợp. So sánh với baseline thật.
+**Hint:** Measure CPU throttling, memory, proxy filters, mTLS, logs, connection reuse, node saturation, and evaluate sidecarless if appropriate. Compare against real baselines.
 
-### Bài 7 — Authorization sai phạm vi
+### Scenario 7 — Wrong authorization scope
 
-Mesh cho phép Ordering gọi Inventory nhưng merchant A vẫn đọc được reservation của merchant B.
+The mesh allows Ordering to call Inventory, yet merchant A can read merchant B's reservations.
 
-**Gợi ý:** Mesh chủ yếu kiểm tra workload identity. Inventory phải thực hiện authorization theo tenant, merchant, orderId và domain context.
+**Hint:** The mesh primarily checks workload identity. Inventory must enforce authorization by tenant, merchant, `orderId`, and domain context.
 
-### Bài 8 — Control plane lỗi
+### Scenario 8 — Control plane down
 
-Existing proxies còn hoạt động, pod mới không nhận được config/chứng chỉ.
+Existing proxies still run, yet new pods fail to receive configs/certificates.
 
-**Gợi ý:** Data plane có thể dùng cached config nhưng new proxy vẫn cần enrollment/control plane theo implementation. Cần HA, runbook, telemetry và diễn tập sự cố.
+**Hint:** Data planes may use cached configs while new proxies need enrollment/control plane depending on implementation. Ensure HA, runbooks, telemetry, and incident drills.
 
-### Bài 9 — Egress payment provider
+### Scenario 9 — Egress to payment provider
 
-Payment team nghĩ mTLS trong mesh tự bảo vệ API tới đối tác ngoài cluster.
+The Payment team thinks mTLS inside the mesh automatically protects APIs to an external partner outside the cluster.
 
-**Gợi ý:** Không. Phải cấu hình egress, TLS tới đối tác, auth credentials, giới hạn outbound, audit và idempotency.
+**Hint:** No. Configure egress, TLS to the partner, auth credentials, outbound restrictions, auditing, and idempotency.
 
-### Bài 10 — Sidecarless
+### Scenario 10 — Sidecarless
 
-Hệ thống nhiều pod nhỏ, cần mTLS phổ biến nhưng chỉ vài service cần policy L7.
+A system has many small pods needing ubiquitous mTLS while only a few services need L7 policies.
 
-**Gợi ý:** Cân nhắc node-level L4 dataplane và L7 waypoint chọn lọc nếu công cụ hỗ trợ. Đo overhead và kiểm tra failure domain, không coi sidecarless là zero cost.
+**Hint:** Consider node-level L4 dataplanes and selective L7 waypoints if tooling supports them. Measure overhead and failure domains rather than treating sidecarless as zero cost.
 
-## 27. Checklist quyết định áp dụng
+## 27. Adoption Decision Checklist
 
-### Nhu cầu
-- [ ] Có bài toán cụ thể chứ không chỉ muốn sử dụng công nghệ mới.
-- [ ] Cần workload identity/mTLS, traffic policy hoặc telemetry thống nhất ở quy mô đủ lớn.
-- [ ] Đã so sánh với DNS, API gateway, CNI, NetworkPolicy, client resilience và OpenTelemetry.
-- [ ] Có baseline và mục tiêu đo được.
+### Need
+- [ ] A concrete problem exists beyond wanting to use new technology.
+- [ ] Need unified workload identity/mTLS, traffic policies, or telemetry at sufficient scale.
+- [ ] Compared against DNS, API gateways, CNI, NetworkPolicy, client resilience, and OpenTelemetry.
+- [ ] Baselines and measurable goals exist.
 
-### Kiến trúc
-- [ ] Biết workload/namespace nào tham gia mesh và data path thực.
-- [ ] Biết điểm thực thi L4, L7, ingress/egress và đường bypass.
-- [ ] Có contract compatibility cho canary/rolling updates.
-- [ ] Application vẫn xử lý business state, idempotency, transaction và authorization.
-- [ ] Retry, timeout và circuit breaking có owner rõ.
+### Architecture
+- [ ] Known which workloads/namespaces join the mesh and the actual data path.
+- [ ] Known enforcement points for L4, L7, ingress/egress, and bypass paths.
+- [ ] Contract compatibility ensured for canaries/rolling updates.
+- [ ] Applications still handle business state, idempotency, transactions, and authorization.
+- [ ] Retries, timeouts, and circuit breaking have clear owners.
 
-### Vận hành
-- [ ] Có platform owner, security reviewer, on-call và runbook.
-- [ ] Có GitOps/config review, policy canary và cách rollback.
-- [ ] Có quản lý certificate, trust domain, rotation và expiry.
-- [ ] Có kiểm thử proxy/control-plane outage và pod lifecycle.
-- [ ] Có đo p95/p99, CPU, RAM và telemetry cost dưới tải.
-- [ ] Có cảnh báo và khả năng chẩn đoán policy/TLS/routing lỗi.
+### Operations
+- [ ] Platform owner, security reviewer, on-call rotation, and runbooks exist.
+- [ ] GitOps/config review, policy canaries, and rollback methods exist.
+- [ ] Certificate, trust domain, rotation, and expiry management in place.
+- [ ] Tested proxy/control-plane outages and pod lifecycles.
+- [ ] Measured p95/p99, CPU, RAM, and telemetry costs under load.
+- [ ] Alerts and diagnostics cover policy/TLS/routing failures.
 
-### Hiệu quả
-- [ ] Pilot chứng minh lợi ích gắn với vấn đề ban đầu.
-- [ ] Không làm tăng tail latency/error rate vượt ngân sách.
-- [ ] Chi phí vận hành và phạm vi lỗi được chấp nhận.
-- [ ] Có điều kiện mở rộng, tạm dừng hoặc loại bỏ mesh nếu không phù hợp.
+### Effectiveness
+- [ ] Pilot proved benefits tied to the initial problems.
+- [ ] Did not push tail latency/error rates past budgets.
+- [ ] Operational overhead and failure blast radius are acceptable.
+- [ ] Exit criteria defined to expand, pause, or remove the mesh if unsuitable.
 
-## 28. Ghi nhớ
+## 28. Key Takeaways
 
-1. **Mesh là lớp quản lý giao tiếp, không phải lớp giải quyết nghiệp vụ.**
-2. **Data plane xử lý traffic; control plane phân phối policy, endpoint và identity.**
-3. **mTLS, traffic routing, policy và telemetry** là các lợi ích phổ biến, tùy implementation và data path.
-4. **Kubernetes Service/DNS đã giải quyết discovery cơ bản**; không phải dùng mesh mới gọi được service theo tên.
-5. **Mesh không tự bảo đảm distributed transaction, exactly-once, semantic compatibility hoặc user authorization.**
-6. **Retry sai có thể nhân đôi side effect**; idempotency vẫn thuộc service sở hữu nghiệp vụ.
-7. **Sidecar, sidecarless và ambient đều có chi phí**, phân bố CPU/RAM và failure domain khác nhau.
-8. **Chi phí vận hành là đáng kể:** control plane, certificate, policy, proxy, telemetry và troubleshooting.
-9. **Chọn áp dụng bằng bằng chứng và pilot đo được**, không dựa vào số lượng container hay xu hướng.
-10. **Mức độ phức tạp phải tương xứng với yêu cầu.** Một hệ thống microservices có thể hoàn toàn đúng đắn mà không cần service mesh.
+1. **A mesh is a communication management layer, not a business logic layer.**
+2. **Data plane handles traffic; control plane distributes policies, endpoints, and identities.**
+3. **mTLS, traffic routing, policies, and telemetry** are common benefits, depending on implementation and data path.
+4. **Kubernetes Service/DNS already handles basic discovery**; you do not need a mesh just to call services by name.
+5. **A mesh does not guarantee distributed transactions, exactly-once delivery, semantic compatibility, or user authorization.**
+6. **Bad retries can duplicate side effects**; idempotency still belongs to the owning business service.
+7. **Sidecar, sidecarless, and ambient all carry costs**, with differing CPU/RAM footprints and failure domains.
+8. **Operational costs are significant:** control planes, certificates, policies, proxies, telemetry, and troubleshooting.
+9. **Base adoption on evidence and measurable pilots**, not container counts or hype.
+10. **Complexity must be proportional to requirements.** A microservices architecture can be completely sound without a service mesh.

@@ -1,156 +1,156 @@
-# Phân biệt đúng bộ phận với đúng toàn phần
+# Distinguishing Partial Correctness from Total Correctness
 
-## 1. Bài toán: kết quả đúng liệu đã đủ?
+## 1. The Problem: Is a Right Answer Enough?
 
-Khi đánh giá tính đúng của thuật toán, hai câu hỏi cần được trả lời **riêng biệt**:
+When evaluating the correctness of an algorithm, two questions must be answered **separately**:
 
-1. **Nếu thuật toán kết thúc, kết quả có thỏa đặc tả không?** Đây là câu hỏi về **tính đúng bộ phận (partial correctness)**.
-2. **Thuật toán có chắc chắn kết thúc với mọi đầu vào hợp lệ không?** Khi kết hợp câu trả lời có với tính đúng bộ phận, ta có **tính đúng toàn phần (total correctness)**.
+1. **If the algorithm terminates, does the result satisfy the specification?** This is the question of **partial correctness**.
+2. **Is the algorithm guaranteed to terminate for all valid inputs?** When an affirmative answer is combined with partial correctness, we have **total correctness**.
 
-Một chương trình có thể không bao giờ đưa ra kết quả sai đơn giản vì nó **không bao giờ trả về**. Vì vậy, chứng minh kết quả đúng mỗi khi dừng chưa đủ để chứng minh chương trình thực sự giải quyết xong bài toán.
+A program might never produce a wrong result simply because it **never returns**. Therefore, proving that the output is right whenever it stops is not enough to prove the program actually solves the problem.
 
-Ví dụ, một hàm cần trả 0 nhưng bị kẹt trong vòng lặp vô hạn. Hàm không trả giá trị khác 0; tuy nhiên, người gọi vẫn không nhận được câu trả lời. Đó chính là khoảng cách giữa hai mức tính đúng.
+For example, a function that should return 0 gets stuck in an infinite loop. The function never returns a nonzero value; nevertheless, the caller still receives no answer. That is the gap between the two levels of correctness.
 
-## 2. Đặc tả bằng tiền điều kiện và hậu điều kiện
+## 2. Specification via Preconditions and Postconditions
 
-Cho chương trình hoặc thuật toán S, **tiền điều kiện P** và **hậu điều kiện Q**, ta viết bộ ba Hoare:
+Given a program or algorithm S, a **precondition P**, and a **postcondition Q**, we write the Hoare triple:
 
 ~~~text
 {P} S {Q}
 ~~~
 
-- **P:** điều kiện phải đúng trước khi chạy S. Ví dụ, mảng khác null và đã được sắp xếp; hoặc hai số đầu vào đều dương.
-- **S:** đoạn chương trình cần phân tích, có thể chứa gán, rẽ nhánh, vòng lặp, lời gọi hàm hoặc đệ quy.
-- **Q:** điều kiện cần đúng ở trạng thái cuối sau khi S **kết thúc bình thường**; ví dụ kết quả bằng ước chung lớn nhất hoặc mảng đã được sắp tăng dần.
+- **P:** condition that must hold before running S. For example, the array is non-null and sorted; or both input numbers are positive.
+- **S:** the program segment under analysis, which may contain assignments, branches, loops, function calls, or recursion.
+- **Q:** condition required to hold in the final state after S **terminates normally**; for example, the result equals the greatest common divisor or the array is sorted ascending.
 
-Trong cách hiểu **đúng bộ phận**, bộ ba trên có nghĩa:
+Under **partial correctness**, the triple above means:
 
-> Với mọi trạng thái đầu thỏa P, **nếu** S kết thúc bình thường thì trạng thái cuối phải thỏa Q.
+> For every initial state satisfying P, **if** S terminates normally then the final state must satisfy Q.
 
-Trong cách hiểu **đúng toàn phần**, yêu cầu mạnh hơn:
+Under **total correctness**, the requirement is stronger:
 
-> Với mọi trạng thái đầu thỏa P, S **phải kết thúc bình thường** và trạng thái cuối phải thỏa Q.
+> For every initial state satisfying P, S **must terminate normally** and the final state must satisfy Q.
 
-Các định nghĩa ở đây xét sự kết thúc bình thường; ngoại lệ, lỗi runtime và hủy tác vụ cần được mô hình hóa riêng nếu chúng nằm trong hợp đồng. Với thuật toán có nhiều khả năng thực thi (không đơn định), chứng minh tính đúng toàn phần thường đòi hỏi **mọi cách thực thi được phép** đều kết thúc và thỏa Q, trừ khi đặc tả nêu rõ giả định như tính công bằng của bộ lập lịch.
+The definitions here consider normal termination; exceptions, runtime errors, and task cancellation must be modeled separately if they belong to the contract. For an algorithm with multiple possible executions (nondeterministic), proving total correctness usually requires that **every permitted execution** terminates and satisfies Q, unless the specification states an assumption such as scheduler fairness.
 
-**Quan hệ cốt lõi:**
+**Core relationships:**
 
-- Đúng toàn phần ⇒ đúng bộ phận.
-- Đúng bộ phận ⇏ đúng toàn phần.
-- Đúng bộ phận + chứng minh kết thúc (trên toàn bộ miền P) ⇒ đúng toàn phần.
+- Total correctness ⇒ partial correctness.
+- Partial correctness ⇏ total correctness.
+- Partial correctness + termination proof (on the entire domain P) ⇒ total correctness.
 
-Không được thay chữ “nếu dừng” trong đúng bộ phận bằng “sẽ dừng”; hai phát biểu có nội dung logic khác nhau.
+Do not replace "if it stops" in partial correctness with "will stop"; the two statements have different logical content.
 
-## 3. So sánh hai mức tính đúng
+## 3. Comparing the Two Levels of Correctness
 
-| Tiêu chí | Đúng bộ phận | Đúng toàn phần |
+| Criterion | Partial correctness | Total correctness |
 | --- | --- | --- |
-| Phải có tiền điều kiện P và hậu điều kiện Q rõ ràng | Có | Có |
-| Bảo đảm Q nếu chương trình kết thúc bình thường | Có | Có |
-| Bảo đảm chương trình kết thúc với mọi đầu vào thỏa P | Không | Có |
-| Có thể đúng khi chương trình lặp vô hạn ở một số đầu vào thỏa P | Có | Không |
-| Cần chứng minh tính đúng của trạng thái cuối | Có | Có |
-| Cần thêm chứng minh dừng | Không bắt buộc | Bắt buộc |
-| Hữu ích trong | Lập luận về kết quả, bất biến, các bước đặc tả | Chứng minh thuật toán thực sự giải xong bài toán |
+| Requires clear precondition P and postcondition Q | Yes | Yes |
+| Guarantees Q if the program terminates normally | Yes | Yes |
+| Guarantees the program terminates for every input satisfying P | No | Yes |
+| Can hold when the program loops infinitely on some inputs satisfying P | Yes | No |
+| Requires proving correctness of the final state | Yes | Yes |
+| Requires an additional termination proof | Not required | Required |
+| Useful for | Reasoning about results, invariants, specification steps | Proving the algorithm actually finishes solving the problem |
 
-Ba tình huống cần phân biệt:
+Three situations must be distinguished:
 
-1. **Dừng và trả kết quả sai:** không đạt đúng bộ phận, vì có phản ví dụ đầu vào thỏa P nhưng kết quả vi phạm Q; do đó cũng không đúng toàn phần.
-2. **Mọi lần kết thúc đều đúng, nhưng có đầu vào hợp lệ khiến thuật toán chạy mãi:** có thể đúng bộ phận nhưng không đúng toàn phần.
-3. **Mọi đầu vào hợp lệ đều dừng và trả đúng:** đạt cả hai; đây là đúng toàn phần.
+1. **Terminates and returns a wrong result:** fails partial correctness, since there is a counterexample input satisfying P whose result violates Q; hence it also fails total correctness.
+2. **Every terminating run is right, yet some valid input makes the algorithm run forever:** may be partially correct, but is not totally correct.
+3. **Every valid input terminates and returns the right result:** achieves both; this is total correctness.
 
-Chữ “mọi” là thiết yếu: chạy thử thành công trên một số ví dụ không chứng minh tính đúng toàn phần cho toàn bộ miền đầu vào.
+The word "every" is essential: succeeding on a handful of test examples does not prove total correctness across the entire input domain.
 
-## 4. Ví dụ phản trực giác: đúng bộ phận dù không dừng
+## 4. Counterintuitive Example: Partially Correct Despite Not Terminating
 
-Xét một hàm Java minh họa dưới đây. Đây **chỉ là trích đoạn minh họa**, không phải chương trình đầy đủ để chạy; **đừng gọi hàm với n > 0** vì nó sẽ chạy mãi:
+Consider the illustrative Java function below. This is **only an illustrative snippet**, not a complete runnable program; **do not call it with n > 0** because it will run forever:
 
 ~~~java
 static int maybeStops(int n) {
     while (n > 0) {
-        // n không thay đổi: n > 0 sẽ luôn đúng nếu ban đầu n > 0
+        // n does not change: n > 0 will always remain true if initially n > 0
     }
     return n;
 }
 ~~~
 
-Đặt P là “n là một số nguyên int bất kỳ” và Q là “giá trị trả về ≤ 0”.
+Let P be "n is any int integer" and Q be "return value ≤ 0".
 
-- Nếu n ≤ 0, vòng lặp không chạy, hàm trả n và Q đúng.
-- Nếu n > 0, n không bao giờ thay đổi, nên vòng lặp không kết thúc. Không có trạng thái trả về để vi phạm Q.
-- Vì **mọi lần kết thúc bình thường** đều trả số không dương, hàm thỏa **đúng bộ phận** theo P, Q này.
-- Vì có những đầu vào thỏa P (như n = 1) khiến hàm chạy vô hạn, hàm **không đúng toàn phần**.
+- If n ≤ 0, the loop does not run, the function returns n, and Q holds.
+- If n > 0, n never changes, so the loop never terminates. There is no return state to violate Q.
+- Since **every normal termination** returns a nonpositive number, the function satisfies **partial correctness** for this P, Q.
+- Since there exist inputs satisfying P (such as n = 1) that cause the function to run infinitely, the function is **not totally correct**.
 
-Một trường hợp còn cực đoan hơn là vòng lặp vô hạn không có lối ra: theo định nghĩa đúng bộ phận, bộ ba có thể đúng với bất kỳ Q nào, kể cả Q sai, vì **không có lần kết thúc bình thường nào để làm phản ví dụ**. Hiện tượng này gọi là tính đúng “rỗng” (vacuous truth). Nó cho thấy chỉ dùng đúng bộ phận có thể không đáp ứng mục tiêu của một thuật toán cần tạo ra đáp án.
+An even more extreme case is an infinite loop with no exit: by the definition of partial correctness, the triple can hold for any Q, even a false Q, because **there is no normal termination to serve as a counterexample**. This phenomenon is called **vacuous truth**. It shows that partial correctness alone may fail to meet the goal of an algorithm that must produce an answer.
 
-Lưu ý: đúng bộ phận **không có nghĩa là “chương trình đúng trên một phần dữ liệu”**. Từ “bộ phận” nói về phần nghĩa vụ chứng minh: đúng của kết quả **nếu** dừng, chứ không phải tỷ lệ test pass.
+Note: partial correctness **does not mean "the program is right on part of the data."** The word "partial" refers to the proof obligation: correctness of the result **if** it stops, not the percentage of passing tests.
 
-## 5. Chứng minh đúng bộ phận bằng bất biến vòng lặp
+## 5. Proving Partial Correctness with a Loop Invariant
 
-Với vòng lặp dạng “while B do C”, một phương pháp cơ bản là tìm **bất biến vòng lặp I (loop invariant)** — một mệnh đề đúng ở đầu mọi lần kiểm tra điều kiện B.
+For a loop of the form "while B do C", a fundamental method is finding a **loop invariant I** — a predicate that holds at the start of every evaluation of condition B.
 
-Để lập luận đúng bộ phận, thường chứng minh ba nghĩa vụ:
+To argue partial correctness, we usually prove three obligations:
 
-1. **Khởi tạo:** từ P và phần lệnh trước vòng lặp, suy ra I đúng trước lần kiểm tra B đầu tiên.
-2. **Bảo toàn:** nếu I và B đúng trước thân vòng lặp, thì chạy thân C xong vẫn có I.
-3. **Thoát:** nếu vòng lặp kết thúc, ta có I và phủ định B; từ đó cùng phần lệnh sau vòng lặp suy ra Q.
+1. **Initialization:** from P and the statements before the loop, deduce that I holds before the first evaluation of B.
+2. **Maintenance:** if I and B hold before the loop body, then after executing body C, I still holds.
+3. **Exit:** if the loop terminates, we have I and the negation of B; from these together with statements after the loop, deduce Q.
 
-Có thể ghi phác thảo:
+This can be sketched as:
 
 ~~~text
 P  =>  I
 {I ∧ B} C {I}
 I ∧ ¬B  =>  Q
 
-=> Chứng minh hậu điều kiện Q mỗi khi vòng lặp kết thúc.
+=> Proves postcondition Q whenever the loop terminates.
 ~~~
 
-Ba nghĩa vụ này **chưa tự chứng minh vòng lặp sẽ kết thúc**. Bất biến cho biết một tính chất vẫn đúng trong lúc chạy; bất biến có thể được duy trì mãi mãi trong một vòng lặp vô hạn.
+These three obligations **do not by themselves prove the loop will terminate**. An invariant states that a property remains true during execution; an invariant can be maintained forever inside an infinite loop.
 
-Ví dụ, bất biến “x ≥ 0” vẫn đúng sau câu lệnh “x = x” khi x ban đầu không âm; song không có lý do nào để tin vòng lặp “while (x > 0)” chứa câu lệnh đó sẽ dừng.
+For instance, the invariant "x ≥ 0" remains true after the statement "x = x" when x is initially nonnegative; yet there is no reason to believe the loop "while (x > 0)" containing that statement will stop.
 
-## 6. Chứng minh dừng để đạt đúng toàn phần
+## 6. Proving Termination to Achieve Total Correctness
 
-Bên cạnh bất biến, ta tìm một **hàm biến thiên giảm (loop variant, ranking function)** V trên trạng thái chương trình. Trường hợp phổ biến nhất là V nhận giá trị trong tập số nguyên không âm.
+Alongside the invariant, we find a **decreasing variant (loop variant, ranking function)** V over program state. The most common case is V taking values in the nonnegative integers.
 
-Với mỗi lần vòng lặp thực hiện thân C khi điều kiện B đúng, ta chứng minh:
+For each time the loop executes body C when condition B holds, we prove:
 
-1. **Bị chặn dưới:** V ≥ 0 tại các trạng thái liên quan.
-2. **Giảm nghiêm ngặt:** V sau mỗi lần chạy thân C nhỏ hơn V trước lần đó.
-3. **Mỗi lần lặp kết thúc hữu hạn và không phát sinh đường chạy bất thường ngoài đặc tả:** để việc giảm V thực sự gắn với quá trình thực thi.
+1. **Bounded below:** V ≥ 0 at the relevant states.
+2. **Strictly decreasing:** V after each execution of body C is strictly smaller than V before it.
+3. **Each iteration terminates finitely and raises no unspecified abnormal execution path:** so that decreasing V genuinely ties to execution progress.
 
-Không có chuỗi giảm nghiêm ngặt vô hạn của các số nguyên không âm. Vì vậy, với các giả định thực thi thích hợp, vòng lặp không thể chạy mãi: cuối cùng điều kiện lặp phải sai.
+There is no infinite strictly decreasing sequence of nonnegative integers. Therefore, under appropriate execution assumptions, the loop cannot run forever: eventually the loop condition must become false.
 
-Ví dụ với đoạn:
+For example, consider the snippet:
 
 ~~~java
-int x = n;             // Giả sử n >= 0
+int x = n;             // Assume n >= 0
 while (x > 0) {
     x = x - 1;
 }
 ~~~
 
-- **Bất biến:** 0 ≤ x ≤ n, được thiết lập lúc khởi tạo và được bảo toàn.
-- **Biến thiên giảm:** V = x. Khi x > 0 thì x giảm đúng 1 và vẫn không âm.
-- **Kết thúc:** sau n lần lặp (với n ≥ 0), x = 0.
-- **Hậu điều kiện:** x = 0 sau khi thoát vòng lặp.
+- **Invariant:** 0 ≤ x ≤ n, established at initialization and preserved.
+- **Decreasing variant:** V = x. When x > 0, x decreases by exactly 1 and remains nonnegative.
+- **Termination:** after n iterations (for n ≥ 0), x = 0.
+- **Postcondition:** x = 0 after exiting the loop.
 
-Đây là một ví dụ đúng toàn phần cho tiền điều kiện n ≥ 0 và hậu điều kiện x = 0. Đoạn mã là trích đoạn nằm trong một phương thức, không phải tệp Java độc lập.
+This is a totally correct example for precondition n ≥ 0 and postcondition x = 0. The snippet is an excerpt inside a method, not a standalone Java file.
 
-Với thuật toán đệ quy, ý tưởng tương tự: tìm đại lượng có thứ tự tốt giảm sau **mỗi** lời gọi đệ quy được thực hiện. Ví dụ, n giảm đến 0 trong một hàm đệ quy có điều kiện dừng đúng. Nếu dùng số thực không âm làm biến thiên mà chỉ chứng minh giảm nghiêm ngặt, điều đó **chưa đủ** vì có chuỗi vô hạn 1, 1/2, 1/4, ...; phải chứng minh giảm trên một tập có thứ tự tốt hoặc dùng lập luận dừng mạnh hơn.
+For recursive algorithms, the idea is similar: find a well-ordered measure that decreases after **every** recursive call made. For example, n decreases to 0 in a recursive function with a proper base case. If using a nonnegative real number as a variant and only proving strict decrease, that is **not enough** because there is the infinite sequence 1, 1/2, 1/4, ...; you must prove decrease over a well-ordered set or use a stronger termination argument.
 
-## 7. Ví dụ hoàn chỉnh Java 17+: thuật toán Euclid tìm UCLN
+## 7. Complete Java 17+ Example: Euclid's Algorithm for GCD
 
-Xét bài toán tính ước chung lớn nhất (UCLN) của hai số nguyên dương a và b bằng thuật toán Euclid.
+Consider the problem of computing the greatest common divisor (GCD) of two positive integers a and b using Euclid's algorithm.
 
-**Hợp đồng của gcd(a, b):**
+**Contract of gcd(a, b):**
 
-- **P:** a > 0 và b > 0.
-- **Q:** hàm trả về số nguyên dương g = gcd(a, b), tức UCLN toán học của hai số đầu vào.
-- **Đầu vào vi phạm P:** ném IllegalArgumentException với thông báo đã quy định; không nằm trong bảo đảm kết thúc bình thường của P, Q.
-- **Yêu cầu đúng toàn phần:** mọi cặp a, b thỏa P đều khiến hàm kết thúc bình thường và trả đúng g.
+- **P:** a > 0 and b > 0.
+- **Q:** the function returns the positive integer g = gcd(a, b), the mathematical GCD of the two inputs.
+- **Inputs violating P:** throw IllegalArgumentException with the specified message; outside the normal termination guarantee of P, Q.
+- **Total correctness requirement:** every pair a, b satisfying P causes the function to terminate normally and return the exact g.
 
-Tạo tệp **GcdCorrectnessDemo.java** với nội dung đầy đủ sau:
+Create the file **GcdCorrectnessDemo.java** with the following full content:
 
 ~~~java
 public class GcdCorrectnessDemo {
@@ -185,14 +185,14 @@ public class GcdCorrectnessDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên từ thư mục chứa tệp:
+Compile and run with JDK 17 or later from the directory containing the file:
 
 ~~~bash
 javac GcdCorrectnessDemo.java
 java GcdCorrectnessDemo
 ~~~
 
-Đầu ra chính xác:
+Exact output:
 
 ~~~text
 gcd(48, 18) = 6
@@ -201,136 +201,136 @@ gcd(12, 12) = 12
 invalid: a and b must be positive
 ~~~
 
-Ta sẽ chứng minh hai phần độc lập: **giữ đúng kết quả nếu dừng**, và **chắc chắn dừng**.
+We will prove two independent parts: **preserving the right result if it stops**, and **guaranteed to stop**.
 
-### 7.1. Phần A — Chứng minh đúng bộ phận
+### 7.1. Part A — Proof of Partial Correctness
 
-Chọn bất biến I tại đầu mỗi vòng lặp:
+Choose the invariant I at the start of each iteration:
 
 - x > 0.
 - y ≥ 0.
-- gcd(x, y) = gcd(a, b), trong đó a, b là các tham số đầu vào ban đầu.
+- gcd(x, y) = gcd(a, b), where a, b are the original input parameters.
 
-**Khởi tạo:** do a > 0 và b > 0, sau hai phép gán x = a, y = b, ba điều của I đều đúng.
+**Initialization:** since a > 0 and b > 0, after the two assignments x = a, y = b, all three clauses of I hold.
 
-**Bảo toàn:** giả sử I đúng và điều kiện lặp y != 0 đúng. Vì y ≥ 0 nên y > 0. Java tính “remainder = x % y”; với x > 0 và y > 0, ta có 0 ≤ remainder < y. Sau các lệnh gán x = y, y = remainder, ta vẫn có x > 0 và y ≥ 0. Đồng nhất thức của Euclid:
-
-~~~text
-gcd(x, y) = gcd(y, x mod y), với x > 0 và y > 0
-~~~
-
-chứng minh UCLN không đổi sau mỗi bước. Do đó I được bảo toàn.
-
-**Khi thoát:** điều kiện y != 0 sai, tức y = 0. Từ bất biến:
+**Maintenance:** assume I holds and the loop condition y != 0 holds. Since y ≥ 0, we have y > 0. Java computes "remainder = x % y"; with x > 0 and y > 0, we have 0 ≤ remainder < y. After the assignments x = y, y = remainder, we still have x > 0 and y ≥ 0. Euclid's identity:
 
 ~~~text
-gcd(x, 0) = x = gcd(a, b)   (vì x > 0)
+gcd(x, y) = gcd(y, x mod y), for x > 0 and y > 0
 ~~~
 
-Vì hàm trả x, hậu điều kiện Q đúng **nếu vòng lặp kết thúc**. Đây là chứng minh đúng bộ phận.
+proves that the GCD is unchanged after each step. Thus I is preserved.
 
-### 7.2. Phần B — Chứng minh kết thúc
+**Upon exit:** the condition y != 0 is false, meaning y = 0. From the invariant:
 
-Chọn **V = y** làm biến thiên giảm:
+~~~text
+gcd(x, 0) = x = gcd(a, b)   (since x > 0)
+~~~
 
-- Từ bất biến, y ≥ 0.
-- Mỗi lần vào vòng lặp đều có y > 0.
-- Sau phép lấy phần dư, y mới bằng x cũ mod y cũ, nên 0 ≤ y mới < y cũ.
-- Tất cả phép tính trên số nguyên dương int hợp lệ: phép lấy dư với số chia dương không gặp chia cho 0 trong thân vòng lặp, và các phép gán không gây tràn số.
+Since the function returns x, postcondition Q holds **if the loop terminates**. This is the proof of partial correctness.
 
-Vì V là số nguyên không âm và giảm nghiêm ngặt sau mỗi lần lặp, vòng lặp phải dừng. Khi đã dừng, chứng minh ở phần A bảo đảm kết quả là UCLN. **Vậy thuật toán Euclid đúng toàn phần trên miền a > 0, b > 0.**
+### 7.2. Part B — Proof of Termination
 
-Vết chạy với đầu vào (48, 18):
+Choose **V = y** as the decreasing variant:
 
-| Thời điểm | x | y (V) | Điều kiện y != 0 |
+- From the invariant, y ≥ 0.
+- Every time the loop is entered, y > 0.
+- After the remainder operation, the new y equals old x mod old y, so 0 ≤ new y < old y.
+- All arithmetic on positive `int` values is valid: remainder with a positive divisor never encounters division by zero inside the loop body, and the assignments never overflow.
+
+Because V is a nonnegative integer and strictly decreases after each iteration, the loop must stop. Once it stops, the proof in Part A guarantees the result is the GCD. **Thus Euclid's algorithm is totally correct on the domain a > 0, b > 0.**
+
+Execution trace for input (48, 18):
+
+| Point in time | x | y (V) | Condition y != 0 |
 | --- | ---: | ---: | --- |
-| Ban đầu | 48 | 18 | Đúng |
-| Sau vòng 1 | 18 | 12 | Đúng |
-| Sau vòng 2 | 12 | 6 | Đúng |
-| Sau vòng 3 | 6 | 0 | Sai; trả 6 |
+| Initial | 48 | 18 | True |
+| After iteration 1 | 18 | 12 | True |
+| After iteration 2 | 12 | 6 | True |
+| After iteration 3 | 6 | 0 | False; return 6 |
 
-Bảng chạy chỉ giúp **minh họa** lập luận. Bằng chứng tổng quát nằm ở bất biến và biến thiên giảm, không nằm ở một ví dụ có ba vòng lặp.
+The trace table only **illustrates** the argument. The general proof lies in the invariant and decreasing variant, not in an example with three iterations.
 
-## 8. Quan hệ giữa chứng minh dừng và chi phí tính toán
+## 8. Relationship Between Termination Proofs and Computational Cost
 
-Trong chủ đề **tính đúng và chi phí**, cần tách thêm hai vấn đề:
+Within **correctness and cost**, two further issues should be separated:
 
-- **Chứng minh kết thúc:** trả lời “có chắc dừng không?”.
-- **Phân tích độ phức tạp:** trả lời “cần bao nhiêu bước, thời gian hoặc bộ nhớ khi kích thước đầu vào tăng?”.
+- **Termination proof:** answers "is it guaranteed to stop?"
+- **Complexity analysis:** answers "how many steps, how much time, or how much memory are needed as input size grows?"
 
-Biến thiên nguyên không âm giảm ít nhất 1 mỗi vòng có thể cho một cận trên số vòng lặp bằng giá trị ban đầu của nó. Nhưng để có cận tốt hơn, cần phân tích mức giảm thực tế.
+A nonnegative integer variant decreasing by at least 1 per iteration can give an upper bound on the iteration count equal to its initial value. However, to get a tighter bound, the actual rate of decrease must be analyzed.
 
-Trong thuật toán Euclid, V = y đủ chứng minh dừng. Để có cận thời gian chặt hơn, dùng tính chất các số dư giảm nhanh: sau bước chuẩn hóa ban đầu nếu cần, trong nhiều nhất hai phép chia lấy dư, số dư đang xét giảm xuống dưới một nửa giá trị cũ. Vì vậy, số vòng lặp là **O(log(min(a, b) + 1))**; mỗi vòng có số lượng cố định phép toán số nguyên int, và chỉ cần O(1) bộ nhớ phụ.
+In Euclid's algorithm, V = y suffices to prove termination. For a tighter time bound, use the fact that remainders shrink rapidly: after an initial normalization step if needed, in at most two remainder operations, the remainder under consideration drops below half its previous value. Hence the number of iterations is **O(log(min(a, b) + 1))**; each iteration has a fixed number of `int` operations, and only O(1) auxiliary memory is needed.
 
-Không nên suy diễn rằng “đã có bất biến thì tự động dừng”, cũng không nên kết luận một cận O(log n) chỉ từ việc biến thiên giảm. **Chứng minh đúng, chứng minh dừng và chứng minh độ phức tạp** là ba nhiệm vụ liên quan nhưng khác nhau.
+Do not infer that "having an invariant implies automatic termination," nor conclude an O(log n) bound merely from a decreasing variant. **Proving correctness, proving termination, and proving complexity** are three related but distinct tasks.
 
-Lưu ý khi chuyển sang số nguyên kích thước tùy ý: chi phí một phép chia lấy dư phụ thuộc số bit của toán hạng; khi ấy không thể mặc nhiên coi từng phép chia là O(1) theo số bit như với mô hình số nguyên máy cố định.
+Note when moving to arbitrary-precision integers: the cost of a remainder operation depends on the bit length of the operands; then each division cannot automatically be treated as O(1) in bit length as in the fixed machine-word integer model.
 
-## 9. Phản ví dụ: dừng nhưng trả sai
+## 9. Counterexample: Terminates Yet Returns Wrong Output
 
-Chứng minh dừng **không thể thay** chứng minh hậu điều kiện. Xét đoạn minh họa:
+A termination proof **cannot replace** a postcondition proof. Consider this illustrative snippet:
 
 ~~~java
-int x = n;            // Giả sử n >= 0
+int x = n;            // Assume n >= 0
 while (x > 0) {
     x = x - 2;
 }
-// Mong muốn hậu điều kiện: x == 0
+// Desired postcondition: x == 0
 ~~~
 
-- Nếu n = 4, các giá trị x đi qua 4, 2, 0: vòng lặp dừng và x = 0.
-- Nếu n = 3, các giá trị x đi qua 3, 1, -1: vòng lặp vẫn dừng nhưng x != 0.
-- Với P là n ≥ 0 và Q là x = 0, chương trình **không đúng bộ phận** vì có phản ví dụ n = 3; do đó cũng **không đúng toàn phần**.
-- Nếu sửa tiền điều kiện thành “n là số nguyên chẵn không âm”, lập luận có thể chứng minh đúng toàn phần: x luôn chẵn không âm khi còn vào vòng lặp, giảm 2 đến 0. Đây là một **đặc tả khác**, không phải cách chứng minh chương trình cũ đúng cho mọi số không âm.
+- If n = 4, x passes through 4, 2, 0: the loop stops and x = 0.
+- If n = 3, x passes through 3, 1, -1: the loop still stops, yet x != 0.
+- With P as n ≥ 0 and Q as x = 0, the program is **not partially correct** because n = 3 is a counterexample; hence it is also **not totally correct**.
+- If the precondition is changed to "n is a nonnegative even integer," an argument can prove total correctness: x stays nonnegative and even whenever entering the loop, decreasing by 2 down to 0. That is a **different specification**, not a way to prove the old program right for all nonnegative numbers.
 
-Ví dụ này cho thấy ba khía cạnh phải khớp nhau: **miền đầu vào P**, **hậu điều kiện Q**, và **hành vi thực tế của thuật toán S**. Không được “chữa” chứng minh bằng cách tự ý thay đổi đặc tả của đề bài.
+This example shows three aspects must align: **input domain P**, **postcondition Q**, and **actual behavior of algorithm S**. Never "patch" a proof by arbitrarily altering the problem's specification.
 
-## 10. Đúng toàn phần của hàm đệ quy và chương trình thực tế
+## 10. Total Correctness of Recursive Functions and Real Programs
 
-Với đệ quy, một chứng minh đúng bộ phận có thể dựa vào giả thiết quy nạp rằng lời gọi con trả kết quả đúng nếu nó kết thúc. Để chứng minh đúng toàn phần, cần bổ sung rằng mọi nhánh đệ quy đều tiến gần trường hợp cơ sở theo một thước đo có thứ tự tốt, chẳng hạn n giảm trong tập số nguyên không âm.
+For recursion, a partial correctness proof can rely on the induction hypothesis that subcalls return right answers if they terminate. To prove total correctness, we must add that every recursive branch advances toward a base case under a well-ordered measure, such as n decreasing within the nonnegative integers.
 
-Trong chương trình thực tế, lưu ý các ranh giới sau:
+In real programs, keep the following boundaries in mind:
 
-- **Tiền điều kiện quan trọng:** với gcd ở trên, số âm và số 0 được từ chối bằng ngoại lệ. Chứng minh đúng toàn phần đã nêu chỉ áp dụng cho a > 0, b > 0; nếu muốn đặc tả hỗ trợ số âm hoặc 0, phải thiết kế và chứng minh lại miền đầu vào.
-- **Ngoại lệ hoặc lỗi:** trong một hợp đồng có xét ngoại lệ, cần mô tả cả hậu điều kiện bình thường lẫn hậu điều kiện ngoại lệ. Không được tính việc ném ngoại lệ bất ngờ là “đã dừng thành công”.
-- **Môi trường và thao tác chờ:** đọc từ mạng, chờ khóa hoặc xử lý đồng thời có thể phụ thuộc tác nhân ngoài. Chứng minh dừng có thể phải giả định tài nguyên, lịch chạy hoặc thao tác bên ngoài hoàn thành.
-- **Giới hạn thực thi:** một thuật toán có thể dừng về mặt toán học nhưng vượt thời gian, bộ nhớ hoặc stack của môi trường cụ thể; cần phân biệt đặc tả lý thuyết với giới hạn vận hành.
-- **Tính không đơn định:** nếu thuật toán có nhiều đường chạy được phép, một đường chạy đúng và dừng không đủ để chứng minh tất cả đường chạy đều dừng và đúng.
+- **Preconditions matter:** for `gcd` above, negative numbers and zero are rejected via an exception. The stated total correctness proof applies only to a > 0, b > 0; to support negatives or 0, the input domain must be redesigned and re-proven.
+- **Exceptions or errors:** in a contract involving exceptions, both the normal postcondition and exceptional postcondition must be specified. Throwing an unexpected exception must not count as "terminated successfully."
+- **Environment and blocking waits:** reading from a network, waiting for locks, or concurrent processing can depend on external actors. A termination proof may have to assume external resources, schedules, or operations complete.
+- **Execution limits:** an algorithm may terminate mathematically yet exceed a specific environment's time, memory, or stack limits; distinguish theoretical specification from operational limits.
+- **Nondeterminism:** if an algorithm permits multiple execution paths, one terminating and right path does not suffice to prove all paths terminate and are right.
 
-Những lưu ý này giúp phát biểu phạm vi chứng minh trung thực: thuật toán nào, đầu vào nào, mô hình thực thi nào và hợp đồng bình thường/ngoại lệ nào đang được xét.
+These notes help state the proof's scope honestly: which algorithm, which inputs, which execution model, and which normal/exceptional contract are under consideration.
 
-## 11. Quy trình thực hành khi đánh giá một thuật toán
+## 11. Practical Workflow When Evaluating an Algorithm
 
-**Bước 1 — Viết rõ P, Q và kiểu kết thúc cần bảo đảm.** Ví dụ, đầu vào là hai số nguyên dương, đầu ra là UCLN; hoặc mảng tăng dần và chỉ số trả về khớp khóa.
+**Step 1 — Write down P, Q, and the required termination mode.** For instance, inputs are two positive integers and output is the GCD; or an ascending array and the returned index matches the key.
 
-**Bước 2 — Chứng minh đúng bộ phận.** Với vòng lặp, tìm bất biến I, rồi kiểm tra khởi tạo, bảo toàn và suy ra Q khi thoát. Với đệ quy, xây dựng lập luận quy nạp rõ ràng.
+**Step 2 — Prove partial correctness.** For loops, find invariant I, then verify initialization, maintenance, and deriving Q upon exit. For recursion, build a clear inductive argument.
 
-**Bước 3 — Chứng minh kết thúc.** Tìm biến thiên/ranking function, chỉ ra nó nằm trong một tập có thứ tự tốt và giảm nghiêm ngặt sau mỗi bước phù hợp. Kiểm tra mọi nhánh có thể thực thi.
+**Step 3 — Prove termination.** Find a variant/ranking function, show it lies in a well-ordered set and strictly decreases after each appropriate step. Check every reachable branch.
 
-**Bước 4 — Kết luận đúng toàn phần nếu cả hai phần đều thành công.** Chỉ một trong hai phần thành công thì không thể kết luận đúng toàn phần.
+**Step 4 — Conclude total correctness if both parts succeed.** Succeeding in only one part does not justify concluding total correctness.
 
-**Bước 5 — Phân tích chi phí riêng.** Số vòng lặp, độ phức tạp, bộ nhớ phụ và giới hạn tài nguyên. Dùng kết quả chứng minh dừng để hỗ trợ phân tích nhưng đừng nhầm hai nhiệm vụ.
+**Step 5 — Analyze cost separately.** Iteration counts, complexity, auxiliary memory, and resource limits. Use the termination proof to assist analysis without conflating the two tasks.
 
-**Bước 6 — Kiểm thử các lớp đầu vào.** Ví dụ: giá trị nhỏ nhất, giá trị biên, trường hợp làm điều kiện lặp sai ngay, trường hợp chạy nhiều vòng, đầu vào không hợp lệ. Kiểm thử giúp tìm phản ví dụ nhưng không thay chứng minh với mọi đầu vào P.
+**Step 6 — Test input classes.** For example: minimum values, boundary values, cases where the loop guard fails immediately, cases running many iterations, invalid inputs. Testing helps catch counterexamples yet does not replace a proof for all inputs in P.
 
-Bảng tự kiểm tra nhanh:
+Quick self-check table:
 
-| Phát biểu | Đúng hay sai? | Vì sao? |
+| Statement | True or false? | Why? |
 | --- | --- | --- |
-| “Hàm luôn trả đúng nếu trả về; vậy nó đúng toàn phần.” | Sai | Chưa chứng minh mọi đầu vào hợp lệ đều kết thúc |
-| “Hàm dừng với mọi đầu vào; vậy nó đúng toàn phần.” | Sai | Có thể dừng và trả sai Q |
-| “Chứng minh I được bảo toàn và I ∧ ¬B suy ra Q.” | Chưa đủ | Mới cho đúng bộ phận; cần chứng minh dừng |
-| “Có biến thiên nguyên không âm và giảm nghiêm ngặt mỗi vòng.” | Đủ để suy ra vòng lặp dừng trong điều kiện thực thi phù hợp | Chưa tự chứng minh Q |
-| “Đúng bộ phận và đã chứng minh dừng cho mọi đầu vào thỏa P.” | Đúng | Đủ kết luận đúng toàn phần theo hợp đồng đã nêu |
+| "The function always returns the right answer if it returns; hence it is totally correct." | False | Has not proven every valid input terminates |
+| "The function stops on every input; hence it is totally correct." | False | Could stop and return something violating Q |
+| "Proven I is preserved and I ∧ ¬B implies Q." | Insufficient | Gives only partial correctness; still needs termination proof |
+| "There is a nonnegative integer variant strictly decreasing each iteration." | Sufficient to infer loop termination under suitable execution conditions | Does not by itself prove Q |
+| "Partially correct and proven to terminate for all inputs satisfying P." | True | Sufficient to conclude total correctness under the stated contract |
 
-## 12. Bài tập tự luyện có định hướng
+## 12. Guided Self-Practice Exercises
 
-**Bài 1.** Cho thuật toán tìm tuyến tính một phần tử trong mảng hữu hạn. Hãy viết P và Q; chứng minh bằng bất biến rằng các phần tử đã duyệt đều khác khóa khi chưa tìm thấy; dùng số phần tử chưa duyệt làm biến thiên giảm. Tách rõ trường hợp “không tìm thấy” hợp lệ khỏi đầu vào null không hợp lệ.
+**Exercise 1.** Given a linear search algorithm for an element in a finite array, write P and Q; prove via an invariant that traversed elements all differ from the key while not yet found; use the number of unexamined elements as the decreasing variant. Clearly separate the valid "not found" case from invalid `null` input.
 
-**Bài 2.** Cho đoạn lặp “while (n > 0) { n = n / 2; }” với n là số nguyên int. Chứng minh đúng toàn phần dưới P: n ≥ 0, Q: n = 0. Gợi ý: bất biến n ≥ 0; khi n > 0, phép chia nguyên cho 2 cho số nhỏ hơn n và không âm, nên dùng n làm biến thiên.
+**Exercise 2.** Given the loop snippet "while (n > 0) { n = n / 2; }" with `int` n, prove total correctness under P: n ≥ 0, Q: n = 0. Hint: invariant n ≥ 0; when n > 0, integer division by 2 gives a nonnegative number strictly smaller than n, so use n as the variant.
 
-**Bài 3.** Một thuật toán có hậu điều kiện Q được kiểm tra đúng trên 10.000 dữ liệu nhưng có một đường chạy không dừng khi điều kiện P vẫn đúng. Có thể gọi nó đúng toàn phần không? **Không**: một phản ví dụ không dừng đã bác bỏ yêu cầu dừng phổ quát. Muốn nói nó đúng bộ phận còn phải bảo đảm *mọi* lần kết thúc bình thường thỏa Q, không chỉ 10.000 mẫu.
+**Exercise 3.** An algorithm with postcondition Q passes testing on 10,000 datasets yet has one non-terminating execution path while precondition P holds. Can it be called totally correct? **No**: a single non-terminating counterexample refutes universal termination. To call it partially correct, one must also ensure *every* normal termination satisfies Q, not just 10,000 samples.
 
-**Bài 4.** Xét vòng lặp giảm biến x bằng 2 ở mục 9. Hãy chỉ ra P đủ mạnh để Q là x = 0, hoặc giữ P là x ≥ 0 rồi sửa Q thành “x bằng 0 hoặc -1”. Cần chứng minh lại bất biến và điều kiện thoát cho hợp đồng đã chọn.
+**Exercise 4.** Consider the loop decrementing x by 2 in Section 9. Identify a precondition P strong enough for Q to be x = 0, or keep P as x ≥ 0 and revise Q to "x equals 0 or -1". Re-prove the invariant and exit condition for the chosen contract.
 
-**Ghi nhớ:** **đúng bộ phận = nếu kết thúc thì đúng kết quả**; **đúng toàn phần = chắc chắn kết thúc và đúng kết quả**. Với vòng lặp, **bất biến** là công cụ trung tâm để chứng minh hậu điều kiện, còn **biến thiên giảm** là công cụ trung tâm để chứng minh dừng. Hai chứng minh kết hợp mới bảo đảm thuật toán giải xong bài toán theo đặc tả.
+**Key takeaway:** **partial correctness = if it terminates then the result is right**; **total correctness = guaranteed to terminate and the result is right**. For loops, an **invariant** is the central tool for proving the postcondition, while a **decreasing variant** is the central tool for proving termination. Only both proofs combined guarantee the algorithm finishes solving the problem according to specification.

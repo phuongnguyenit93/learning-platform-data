@@ -1,113 +1,113 @@
-# Khi nào cần trì hoãn hoặc lặp lại việc tạo phụ thuộc
+# When to Defer or Repeat Dependency Creation
 
-## 1. Constructor injection thông thường phù hợp khi nào?
+## 1. When Is Regular Constructor Injection Appropriate?
 
-Trong **Dependency Injection (DI)**, lớp sử dụng nhận các phụ thuộc từ bên ngoài; nơi lắp ghép chọn hiện thực, tạo đối tượng và quản lý vòng đời. Với Java thuần, cách phổ biến là tạo đầy đủ phụ thuộc tại **composition root** rồi truyền qua constructor:
+In **Dependency Injection (DI)**, a consuming class receives its dependencies from the outside; the wiring layer selects implementations, creates objects, and manages their lifecycles. In plain Java, a common approach is to create all dependencies up front at the **composition root** and pass them via the constructor:
 
 ~~~java
 PaymentGateway gateway = new BankPaymentGateway(config);
 OrderService orders = new OrderService(gateway);
 ~~~
 
-Đoạn mã mang tính minh họa: các kiểu là thành phần giả định của ứng dụng. Thiết kế này dễ hiểu khi `OrderService` luôn cần gateway, gateway được dùng chung trong suốt vòng đời service và việc tạo đối tượng ở startup là phù hợp.
+This snippet is illustrative: the types are hypothetical application components. This design is easy to understand when `OrderService` always needs the gateway, the gateway is shared throughout the service's lifetime, and creating objects at startup is appropriate.
 
-Nhưng có những nhu cầu khác:
+However, there are other requirements:
 
-- Một báo cáo chỉ được xuất khi người dùng yêu cầu; không cần mở file hoặc chuẩn bị phiên xuất báo cáo ngay từ lúc khởi động.
-- Mỗi lần xuất báo cáo phải dùng **một phiên làm việc riêng**, sau đó đóng phiên đó.
-- Một chỉ mục tìm kiếm tốn chi phí xây dựng và chỉ được sử dụng bởi một phần nhỏ chức năng; có thể **chờ đến lần dùng đầu tiên** rồi giữ lại kết quả.
-- Một tác vụ cần đối tượng được tạo bằng dữ liệu chỉ biết khi tác vụ bắt đầu, ví dụ `reportId`, tenant hoặc tên file.
-- Một service sống lâu cần lấy đối tượng có hiệu lực trong **scope hiện hành**; giữ trực tiếp instance của một request cũ sẽ sai vòng đời.
+- A report is exported only when a user requests it; there is no need to open a file or prepare an export session right at startup.
+- Each report export must use **a separate session**, and that session must be closed afterward.
+- A search index is expensive to build and is only used by a small subset of features; it can **wait until first use** and then retain the result.
+- A task needs an object created using data known only when the task starts, such as `reportId`, tenant, or file name.
+- A long-lived service needs to obtain an object valid in the **current scope**; holding onto an instance from a past request directly would violate its lifecycle.
 
-Khi đó, thay vì tiêm ngay **sản phẩm đã được tạo**, ta có thể tiêm một **factory** hoặc **provider** để lấy sản phẩm tại thời điểm phù hợp. Đây vẫn là DI: lớp nghiệp vụ được cung cấp cơ chế tạo/lấy phụ thuộc từ bên ngoài, trong khi chi tiết xây dựng vẫn nằm ở phía khác.
+In such cases, instead of immediately injecting **an already created product**, we can inject a **factory** or **provider** to obtain the product at the appropriate time. This is still DI: the business class is provided with a mechanism to create/obtain dependencies from the outside, while construction details remain elsewhere.
 
-Cần phân biệt hai lý do quan trọng:
+Two important reasons should be distinguished:
 
-1. **Trì hoãn (defer):** chưa tạo ngay, chỉ tạo khi thực sự cần.
-2. **Lặp lại (repeat):** tạo một instance mới cho từng lần gọi, request hoặc tác vụ, nhằm tách trạng thái và vòng đời.
+1. **Defer:** do not create immediately; create only when actually needed.
+2. **Repeat:** create a new instance for each call, request, or task, in order to isolate state and lifecycle.
 
-Hai lý do có thể xuất hiện cùng nhau, nhưng không đồng nghĩa: một phụ thuộc tạo trễ có thể chỉ được tạo **một lần**, còn factory có thể tạo **mỗi lần**.
+Both reasons can appear together, but they are not synonymous: a lazily created dependency may be created **only once**, whereas a factory may create **each time**.
 
-## 2. Factory, Provider, Supplier và lazy initialization khác nhau thế nào?
+## 2. How Do Factory, Provider, Supplier, and Lazy Initialization Differ?
 
-Tên gọi không quyết định hành vi. Hợp đồng của từng API mới cho biết `get()` hoặc `create()` trả lại cùng một instance hay một instance mới.
+The name does not determine the behavior. Each API's contract tells you whether `get()` or `create()` returns the same instance or a new instance.
 
-| Cơ chế | Ý nghĩa điển hình | Ví dụ | Điều phải nêu rõ |
+| Mechanism | Typical meaning | Example | What must be specified |
 | --- | --- | --- | --- |
-| **Constructor injection trực tiếp** | Nhận phụ thuộc đã được tạo | `new OrderService(gateway)` | Ai tạo/đóng gateway, scope sử dụng |
-| **Factory** | Yêu cầu tạo đối tượng với tham số tại thời điểm cần | `factory.open(reportId)` | Có tạo mới mỗi lần không, ai sở hữu sản phẩm |
-| **Provider** | Yêu cầu cung cấp đối tượng hiện phù hợp | `provider.get()` | Có cache không, instance theo scope nào, có thể trả `null` không |
-| **`Supplier<T>` của JDK** | Hợp đồng hàm không đối số trả về `T` | `supplier.get()` | JDK **không hứa** tạo mới, lazy hay memoization |
-| **Lazy initialization** | Trì hoãn tạo đến lần cần đầu tiên | `lazyIndex.get()` | Lần sau có dùng lại không, thread safety và xử lý lỗi |
-| **Object pool** | Mượn và trả lại tài nguyên được quản lý | `pool.acquire()` | Phải release đúng hạn; không nhầm với factory tạo mới |
+| **Direct constructor injection** | Receives an already created dependency | `new OrderService(gateway)` | Who creates/closes the gateway, usage scope |
+| **Factory** | Requests object creation with parameters when needed | `factory.open(reportId)` | Whether a new one is created each time, who owns the product |
+| **Provider** | Requests a currently appropriate object | `provider.get()` | Whether it caches, which scope the instance belongs to, whether it can return `null` |
+| **JDK's `Supplier<T>`** | Zero-argument function contract returning `T` | `supplier.get()` | The JDK **does not promise** fresh creation, laziness, or memoization |
+| **Lazy initialization** | Defers creation until first need | `lazyIndex.get()` | Whether subsequent calls reuse it, thread safety, and error handling |
+| **Object pool** | Borrows and returns managed resources | `pool.acquire()` | Must be released on time; do not confuse with a factory creating new objects |
 
-`Supplier<T>` là functional interface đơn giản của Java, có thể được dùng để **biểu diễn** factory, provider hoặc lazy access. Bản thân kiểu `Supplier<T>` không nói số lần tạo hoặc thời điểm tạo. Ví dụ:
+`Supplier<T>` is a simple Java functional interface that can be used to **represent** a factory, provider, or lazy access. The `Supplier<T>` type itself says nothing about how many times or when creation occurs. For example:
 
 ~~~java
-Supplier<Worker> alwaysNew = Worker::new;  // Mỗi get() tạo một Worker.
+Supplier<Worker> alwaysNew = Worker::new;  // Each get() creates a Worker.
 Worker one = new Worker();
-Supplier<Worker> alwaysSame = () -> one;   // Mỗi get() trả lại cùng tham chiếu.
+Supplier<Worker> alwaysSame = () -> one;   // Each get() returns the same reference.
 ~~~
 
-Đây là hai biểu thức minh họa, giả định đã định nghĩa kiểu `Worker` và import `java.util.function.Supplier`. Cùng một chữ ký `get()`, nhưng hành vi scope hoàn toàn khác.
+These are two illustrative expressions, assuming the `Worker` type is defined and `java.util.function.Supplier` is imported. The same `get()` signature, yet completely different scoping behavior.
 
-**Một quy tắc thiết kế:** khi có yêu cầu về lifecycle hoặc tham số runtime, một interface riêng như `ExportSessionFactory.open(reportId)` thường diễn đạt chính xác hơn `Supplier<ExportSession>` vì chính chữ ký nêu rõ **dữ liệu cần để tạo sản phẩm**.
+**A design rule:** when there are lifecycle requirements or runtime parameters, a dedicated interface like `ExportSessionFactory.open(reportId)` usually expresses intent more accurately than `Supplier<ExportSession>`, because the signature itself states **the data needed to create the product**.
 
-## 3. Dấu hiệu nên trì hoãn tạo phụ thuộc
+## 3. Signs You Should Defer Dependency Creation
 
-Trì hoãn hữu ích khi tất cả hoặc một vài điều sau đúng:
+Deferral is useful when all or several of the following are true:
 
-- **Tạo đối tượng tốn kém:** cần đọc cấu hình lớn, xây index, chuẩn bị bộ máy xử lý hoặc thiết lập tài nguyên.
-- **Không phải đường đi nào cũng sử dụng:** tính năng thỉnh thoảng mới được gọi; tạo sớm làm tăng chi phí khởi động mà chưa mang lại giá trị.
-- **Chỉ biết thông số khi chạy:** tenant, file, định dạng xuất, ngôn ngữ hoặc thông tin tác vụ chưa có ở composition root.
-- **Cần chờ scope tồn tại:** phụ thuộc theo request không thể được phân giải hợp lệ tại startup.
-- **Muốn tách phần có thể lỗi khỏi startup:** một tính năng tùy chọn có thể báo lỗi khi người dùng thực sự dùng đến, thay vì khiến toàn bộ ứng dụng không khởi động.
+- **Object creation is expensive:** it requires reading large configurations, building an index, preparing a processing engine, or setting up resources.
+- **Not every execution path uses it:** the feature is called only occasionally; eager creation increases startup cost without delivering immediate value.
+- **Parameters are known only at runtime:** tenant, file, export format, language, or task details are not yet available at the composition root.
+- **It must wait for a scope to exist:** a per-request dependency cannot be validly resolved at startup.
+- **You want to isolate failable parts from startup:** an optional feature can report an error when the user actually invokes it, rather than preventing the entire application from starting.
 
-Tuy nhiên, trì hoãn không phải lúc nào cũng tốt. Nó có thể **chuyển lỗi cấu hình** từ lúc startup sang request đầu tiên, làm tăng độ trễ lần đầu và khiến lỗi xuất hiện khó dự đoán. Nếu một phụ thuộc là bắt buộc để ứng dụng nhận lưu lượng, khởi tạo và kiểm tra nó ở startup thường là lựa chọn dễ vận hành hơn.
+However, deferral is not always better. It can **shift configuration errors** from startup to the first request, increase first-request latency, and make failures appear less predictable. If a dependency is mandatory for the application to serve traffic, initializing and validating it at startup is usually easier to operate.
 
-Đừng dùng lazy chỉ vì muốn thay toàn bộ lệnh `new` bằng `Supplier`. Khi dependency rẻ, luôn dùng và có vòng đời trùng với service, constructor injection trực tiếp thường rõ ràng hơn.
+Do not use laziness just to replace every `new` call with `Supplier`. When a dependency is cheap, always used, and shares the same lifecycle as the service, direct constructor injection is usually clearer.
 
-## 4. Dấu hiệu nên tạo lại phụ thuộc cho từng thao tác
+## 4. Signs You Should Recreate a Dependency Per Operation
 
-Lặp lại việc tạo đối tượng đặc biệt cần thiết khi mỗi tác vụ có **trạng thái độc lập**:
+Repeating object creation is especially necessary when each task has **independent state**:
 
-| Trường hợp | Vì sao không nên giữ cùng một instance? | Cách cấp phù hợp |
+| Case | Why not keep the same instance? | Appropriate provisioning approach |
 | --- | --- | --- |
-| Phiên xuất file/báo cáo | File đích và trạng thái ghi khác nhau; phiên cần đóng sau mỗi lần xuất | Factory `open(reportId)`, caller đóng phiên |
-| Transaction/unit of work | Transaction thuộc đúng một tác vụ, không được dùng lại sau commit/rollback | Factory hoặc request scope |
-| Bộ giải mã có bộ đệm mutable riêng | Dữ liệu xử lý của một tác vụ có thể ảnh hưởng tác vụ khác | Instance mới mỗi tác vụ |
-| Context xác thực theo request | Context hết hiệu lực khi request kết thúc | Tham số phương thức, request factory hoặc scoped provider |
-| Bộ tạo mã cần cấu hình thay đổi mỗi lần gọi | Thông số chỉ có lúc chạy | Factory nhận thông số runtime |
+| File/report export session | Target file and write state differ; session must close after each export | Factory `open(reportId)`, caller closes session |
+| Transaction/unit of work | Transaction belongs to exactly one task and must not be reused after commit/rollback | Factory or request scope |
+| Decoder with its own mutable buffer | Data processed by one task could affect another task | New instance per task |
+| Per-request authentication context | Context expires when the request ends | Method parameter, request factory, or scoped provider |
+| Generator needing configuration that varies per call | Parameters are available only at runtime | Factory accepting runtime parameters |
 
-Nếu dữ liệu đầu vào chỉ là một số hoặc một value object đơn giản, không nhất thiết phải tạo dependency mới: có thể truyền nó **trực tiếp qua tham số phương thức**. Factory thích hợp khi việc tạo một **đối tượng có hành vi/vòng đời riêng** cần được trừu tượng hóa.
+If the input data is just a number or a simple value object, there is no need to create a new dependency: it can be passed **directly as a method parameter**. A factory is appropriate when creating an **object with its own behavior/lifecycle** needs to be abstracted.
 
-## 5. Ví dụ chạy được: factory tạo một phiên xuất báo cáo mới mỗi lần
+## 5. Runnable Example: A Factory Creating a New Report Export Session Each Time
 
-Giả sử `ReportService` chịu trách nhiệm quy tắc xuất báo cáo, còn `ExportSession` đại diện cho một phiên xuất có thể đóng. Một phiên chỉ phục vụ **một báo cáo**. `ReportService` có thể sống suốt ứng dụng, nhưng nó không giữ một `ExportSession` đã mở trong field.
+Suppose `ReportService` is responsible for report export rules, while `ExportSession` represents a closeable export session. One session serves **one report**. `ReportService` may live for the lifetime of the application, but it does not store an open `ExportSession` in a field.
 
-Thiết kế:
+Design:
 
 ~~~mermaid
 flowchart TD
-    Root["Composition root: App.main()"] -->|"tiêm một lần"| Service["ReportService sống lâu"]
-    Root -->|"tạo"| Factory["ExportSessionFactory"]
-    Service -->|"giữ tham chiếu"| Factory
+    Root["Composition root: App.main()"] -->|"injected once"| Service["Long-lived ReportService"]
+    Root -->|"creates"| Factory["ExportSessionFactory"]
+    Service -->|"holds reference"| Factory
     Service -->|"export A: open(A)"| A["ExportSession A"]
     Service -->|"export B: open(B)"| B["ExportSession B"]
-    Factory -.->|"tạo riêng"| A
-    Factory -.->|"tạo riêng"| B
-    A -->|"write / close"| EndA["Kết thúc tác vụ A"]
-    B -->|"write / close"| EndB["Kết thúc tác vụ B"]
+    Factory -.->|"creates separately"| A
+    Factory -.->|"creates separately"| B
+    A -->|"write / close"| EndA["End of task A"]
+    B -->|"write / close"| EndB["End of task B"]
 ~~~
 
-Lưu chương trình sau thành **`FactoryProviderDemo.java`** (Java 11 trở lên):
+Save the following program as **`FactoryProviderDemo.java`** (Java 11 or later):
 
 ~~~java
 import java.util.Objects;
 
 public final class FactoryProviderDemo {
 
-    // Sản phẩm có vòng đời một lần xuất.
+    // Product with a single-export lifecycle.
     public interface ExportSession extends AutoCloseable {
         void writeLine(String line);
 
@@ -115,7 +115,7 @@ public final class FactoryProviderDemo {
         void close();
     }
 
-    // Hợp đồng tạo phiên mới, dùng thông tin chỉ biết tại runtime.
+    // Contract for creating a new session using data known only at runtime.
     @FunctionalInterface
     public interface ExportSessionFactory {
         ExportSession open(String reportId);
@@ -133,7 +133,7 @@ public final class FactoryProviderDemo {
         @Override
         public void writeLine(String line) {
             if (closed) {
-                throw new IllegalStateException("Phiên đã đóng");
+                throw new IllegalStateException("Session already closed");
             }
             System.out.println("WRITE " + reportId + ": " + line);
         }
@@ -155,71 +155,71 @@ public final class FactoryProviderDemo {
         }
 
         public void export(String reportId, String line) {
-            // Kiểm tra trước khi tạo sản phẩm và thực hiện tác dụng phụ.
+            // Validate before creating the product and performing side effects.
             if (reportId == null || !reportId.matches("[A-Z0-9-]+")) {
-                throw new IllegalArgumentException("reportId không hợp lệ");
+                throw new IllegalArgumentException("Invalid reportId");
             }
             if (line == null || line.isBlank()) {
-                throw new IllegalArgumentException("Dòng báo cáo không hợp lệ");
+                throw new IllegalArgumentException("Invalid report line");
             }
 
-            // Mỗi lần export() mở một phiên riêng và đóng đúng scope.
+            // Each export() opens a separate session and closes it within scope.
             try (ExportSession session = Objects.requireNonNull(
-                    sessions.open(reportId), "factory trả về null")) {
+                    sessions.open(reportId), "factory returned null")) {
                 session.writeLine(line);
             }
         }
     }
 
     public static void main(String[] args) {
-        // Composition root chọn cách tạo phiên.
+        // Composition root chooses how sessions are created.
         ExportSessionFactory factory = ConsoleExportSession::new;
         ReportService reports = new ReportService(factory);
 
-        reports.export("R-001", "Doanh thu: 100");
-        reports.export("R-002", "Doanh thu: 200");
+        reports.export("R-001", "Revenue: 100");
+        reports.export("R-002", "Revenue: 200");
     }
 }
 ~~~
 
-Chạy trong thư mục chứa tệp:
+Run in the directory containing the file:
 
 ~~~bash
 javac FactoryProviderDemo.java
 java FactoryProviderDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 OPEN R-001
-WRITE R-001: Doanh thu: 100
+WRITE R-001: Revenue: 100
 CLOSE R-001
 OPEN R-002
-WRITE R-002: Doanh thu: 200
+WRITE R-002: Revenue: 200
 CLOSE R-002
 ~~~
 
-**Điều gì đã thay đổi so với tiêm sản phẩm trực tiếp?** Constructor của `ReportService` nhận **một factory dùng lâu dài**, thay vì nhận một phiên xuất đang mở. Mỗi lần `export()`, service yêu cầu factory mở một phiên mới với `reportId` của tác vụ hiện tại. `try-with-resources` đảm bảo gọi `close()` khi thoát khối, kể cả khi ghi thất bại.
+**What changed compared to injecting the product directly?** `ReportService`'s constructor accepts **a long-lived factory**, rather than an already open export session. On each `export()`, the service asks the factory to open a new session with the current task's `reportId`. `try-with-resources` guarantees `close()` is called on block exit, even if writing fails.
 
-Trong ví dụ, `ConsoleExportSession` chỉ in ra console và dùng `close()` để minh họa. Khi thay bằng adapter ghi file thật, giao diện `writeLine` và `close` có thể khai báo `throws IOException`; khi đó service phải truyền hoặc xử lý ngoại lệ theo hợp đồng nghiệp vụ. Điểm quan trọng là **ai cấp phiên, ai dùng và ai chịu trách nhiệm đóng**.
+In the example, `ConsoleExportSession` only prints to the console and uses `close()` for illustration. When replaced with a real file-writing adapter, `writeLine` and `close` may declare `throws IOException`; in that case the service must propagate or handle the exception according to the business contract. The key point is **who provides the session, who uses it, and who is responsible for closing it**.
 
-### Factory sở hữu thứ gì?
+### What Does the Factory Own?
 
-Factory **quyết định cách tạo** phiên, nhưng theo hợp đồng ví dụ, service **sở hữu phiên được trả về** cho đến cuối lần gọi và phải đóng nó. Bản thân factory có thể sử dụng tài nguyên dùng chung như cấu hình hoặc connection pool; những tài nguyên đó có thể thuộc quyền sở hữu của composition root.
+The factory **decides how to create** the session, but under the example's contract, the service **owns the returned session** until the end of the call and must close it. The factory itself may use shared resources such as configuration or a connection pool; those resources may be owned by the composition root.
 
-Nếu mở một phiên cần nhiều bước và bước giữa thất bại, **factory phải dọn những tài nguyên nó đã mở nhưng chưa chuyển giao thành công**. Caller chỉ có thể đóng sản phẩm sau khi factory thực sự trả về nó.
+If opening a session takes multiple steps and an intermediate step fails, **the factory must clean up the resources it already opened before failing to hand off**. The caller can only close the product after the factory has actually returned it.
 
-## 6. Kiểm thử factory: tạo đúng lúc, tạo riêng và luôn đóng
+## 6. Testing a Factory: Created on Time, Created Separately, and Always Closed
 
-DI giúp kiểm thử mà không cần mở file hay dùng framework mocking. Ta thay factory bằng fake ghi lại từng phiên được mở. Bài kiểm thử cần chứng minh:
+DI enables testing without opening files or using a mocking framework. We replace the factory with a fake that records each opened session. The test should prove:
 
-1. Constructor của `ReportService` không tạo phiên.
-2. Đầu vào không hợp lệ bị chặn trước khi gọi factory.
-3. Hai lần xuất hợp lệ tạo **hai phiên khác nhau** và đóng từng phiên.
-4. Nếu ghi ném ngoại lệ, phiên tương ứng **vẫn được đóng**.
+1. `ReportService`'s constructor does not create a session.
+2. Invalid input is rejected before calling the factory.
+3. Two valid exports create **two distinct sessions** and close each one.
+4. If writing throws an exception, the corresponding session **is still closed**.
 
-Lưu đoạn sau thành **`FactoryProviderDemoTest.java`** cạnh file chính:
+Save the following as **`FactoryProviderDemoTest.java`** next to the main file:
 
 ~~~java
 import java.util.ArrayList;
@@ -257,7 +257,7 @@ public final class FactoryProviderDemoTest {
         @Override
         public void writeLine(String line) {
             if (failOnWrite) {
-                throw new IllegalStateException("Lỗi ghi mô phỏng");
+                throw new IllegalStateException("Simulated write failure");
             }
             writes++;
         }
@@ -279,58 +279,58 @@ public final class FactoryProviderDemoTest {
         FactoryProviderDemo.ReportService service =
                 new FactoryProviderDemo.ReportService(factory);
 
-        check(factory.created.isEmpty(), "Constructor không được mở phiên");
+        check(factory.created.isEmpty(), "Constructor must not open a session");
 
         try {
-            service.export("sai mã", "Dòng dữ liệu");
-            throw new AssertionError("Phải từ chối reportId");
+            service.export("bad id", "Data line");
+            throw new AssertionError("Should reject reportId");
         } catch (IllegalArgumentException expected) {
             check(factory.created.isEmpty(),
-                    "Đầu vào sai không được gọi factory");
+                    "Invalid input must not call factory");
         }
 
-        service.export("R-001", "Dòng đầu tiên");
-        service.export("R-002", "Dòng thứ hai");
+        service.export("R-001", "First line");
+        service.export("R-002", "Second line");
 
-        check(factory.created.size() == 2, "Phải mở hai phiên");
+        check(factory.created.size() == 2, "Must open two sessions");
         RecordingSession first = factory.created.get(0);
         RecordingSession second = factory.created.get(1);
-        check(first != second, "Hai lần xuất phải dùng hai phiên riêng");
-        check(first.closed && second.closed, "Mỗi phiên phải được đóng");
+        check(first != second, "Two exports must use two separate sessions");
+        check(first.closed && second.closed, "Each session must be closed");
         check(first.writes == 1 && second.writes == 1,
-                "Mỗi phiên phải ghi một dòng");
-        check("R-001".equals(first.reportId), "Sai tham số phiên đầu");
-        check("R-002".equals(second.reportId), "Sai tham số phiên thứ hai");
+                "Each session must write one line");
+        check("R-001".equals(first.reportId), "Wrong parameter for first session");
+        check("R-002".equals(second.reportId), "Wrong parameter for second session");
 
         factory.nextWriteFails = true;
         try {
-            service.export("R-003", "Dòng sẽ lỗi");
-            throw new AssertionError("Phải báo lỗi ghi");
+            service.export("R-003", "Line that will fail");
+            throw new AssertionError("Should report write error");
         } catch (IllegalStateException expected) {
-            check(factory.created.size() == 3, "Phải tạo phiên thứ ba");
+            check(factory.created.size() == 3, "Must create third session");
             check(factory.created.get(2).closed,
-                    "Phiên lỗi vẫn phải được đóng");
+                    "Failed session must still be closed");
         }
 
-        System.out.println("Tất cả kiểm thử đều đạt.");
+        System.out.println("All tests passed.");
     }
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac FactoryProviderDemo.java FactoryProviderDemoTest.java
 java FactoryProviderDemoTest
 ~~~
 
-Test fake không có tài nguyên hệ điều hành, nên có thể ghi nhận số lần tạo, hành vi và thời điểm đóng mà không phụ thuộc vào kết nối mạng hoặc khả năng khóa file trên từng hệ điều hành. Trong dự án thật, nên có thêm test adapter I/O và trường hợp **factory ném lỗi trước khi trả sản phẩm** để xác nhận quy tắc cleanup ở bên trong factory.
+The test fake has no operating system resources, so it can record creation counts, behavior, and closing timing without depending on network connections or per-OS file locking behavior. In a real project, you should also test the I/O adapter and the case where **the factory throws an error before returning the product** to verify internal factory cleanup rules.
 
-## 7. Lazy initialization: tạo muộn nhưng chỉ một lần
+## 7. Lazy Initialization: Create Late, but Only Once
 
-Nhu cầu “chưa tạo ngay” **không nhất thiết có nghĩa “tạo mới mỗi lần”**. Một chỉ mục tìm kiếm lớn có thể được xây dựng khi nhận truy vấn đầu tiên, rồi **dùng lại cùng instance** cho những truy vấn tiếp theo.
+The need for "do not create immediately" **does not necessarily mean "create a new one every time"**. A large search index can be built upon receiving the first query, and then **the same instance can be reused** for subsequent queries.
 
-Mã Java thuần dưới đây dùng `Supplier<T>`, một lớp bao (wrapper) có ghi nhớ kết quả và một service tiêu thụ. Lưu thành **`LazyCatalogDemo.java`**:
+The plain Java code below uses `Supplier<T>`, a memoizing wrapper class, and a consuming service. Save as **`LazyCatalogDemo.java`**:
 
 ~~~java
 import java.util.List;
@@ -344,7 +344,7 @@ public final class LazyCatalogDemo {
         private final List<String> entries;
 
         CatalogIndex(List<String> entries) {
-            // Tạo bản sao để dữ liệu không bị sửa qua tham chiếu gốc.
+            // Make a copy so data cannot be mutated through the original reference.
             this.entries = List.copyOf(entries);
         }
 
@@ -352,11 +352,11 @@ public final class LazyCatalogDemo {
             return entries.stream()
                     .filter(item -> item.contains(keyword))
                     .findFirst()
-                    .orElse("Không tìm thấy");
+                    .orElse("Not found");
         }
     }
 
-    // Memoization: tạo trễ một lần và lưu kết quả.
+    // Memoization: lazily create once and cache the result.
     public static final class LazyCatalogProvider
             implements Supplier<CatalogIndex> {
         private final Supplier<CatalogIndex> initializer;
@@ -371,7 +371,7 @@ public final class LazyCatalogDemo {
         public synchronized CatalogIndex get() {
             if (cached == null) {
                 cached = Objects.requireNonNull(
-                        initializer.get(), "initializer trả về null");
+                        initializer.get(), "initializer returned null");
             }
             return cached;
         }
@@ -382,12 +382,12 @@ public final class LazyCatalogDemo {
 
         SearchService(Supplier<CatalogIndex> index) {
             this.index = Objects.requireNonNull(index, "index");
-            // Không gọi index.get() ở constructor.
+            // Do not call index.get() in the constructor.
         }
 
         String search(String keyword) {
             if (keyword == null || keyword.isBlank()) {
-                throw new IllegalArgumentException("keyword không hợp lệ");
+                throw new IllegalArgumentException("Invalid keyword");
             }
             return index.get().find(keyword);
         }
@@ -402,61 +402,61 @@ public final class LazyCatalogDemo {
         });
 
         SearchService search = new SearchService(lazyIndex);
-        System.out.println("Trước khi tìm: " + buildCount.get());
+        System.out.println("Before search: " + buildCount.get());
         System.out.println(search.search("Dependency"));
         System.out.println(search.search("Scope"));
-        System.out.println("Sau hai lần tìm: " + buildCount.get());
+        System.out.println("After two searches: " + buildCount.get());
     }
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac LazyCatalogDemo.java
 java LazyCatalogDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
-Trước khi tìm: 0
+Before search: 0
 Dependency Injection
 Scope
-Sau hai lần tìm: 1
+After two searches: 1
 ~~~
 
-Phân biệt chính xác:
+Notice the exact distinction:
 
-- `SearchService` được tạo trước khi `CatalogIndex` tồn tại.
-- `index.get()` chỉ được gọi lúc xử lý truy vấn.
-- `LazyCatalogProvider` ghi nhớ index sau khi tạo, nên **hai lần `get()` trả cùng một instance**.
-- Cách triển khai này đồng bộ hóa `get()` để tránh hai luồng cùng khởi tạo index, nhưng chính instance được chia sẻ vẫn phải an toàn cho các lời gọi đồng thời. Ví dụ `CatalogIndex` bất biến nên phù hợp với cách dùng này.
-- Nếu `initializer.get()` ném lỗi, `cached` vẫn là `null` và lần `get()` sau sẽ **thử lại**; đây là một chính sách lỗi cần được quyết định, không phải hành vi chung của mọi lazy provider.
+- `SearchService` is created before `CatalogIndex` exists.
+- `index.get()` is called only when handling a query.
+- `LazyCatalogProvider` caches the index once created, so **two `get()` calls return the same instance**.
+- This implementation synchronizes `get()` to prevent two threads from initializing the index concurrently, but the shared instance itself must still be safe for concurrent calls. For example, `CatalogIndex` is immutable, so it fits this usage.
+- If `initializer.get()` throws an error, `cached` remains `null` and the next `get()` will **retry**; this is a failure policy that must be decided explicitly, not the universal behavior of every lazy provider.
 
-Với đối tượng `AutoCloseable`, chỉ memoization thôi chưa đủ: nơi sở hữu provider phải theo dõi đối tượng đã được khởi tạo chưa và đóng nó khi hết vòng đời, với cơ chế đồng bộ tương ứng. Không được giả định garbage collector sẽ đóng tài nguyên đúng lúc.
+For `AutoCloseable` objects, memoization alone is not enough: the owner of the provider must track whether the object has been initialized and close it when its lifecycle ends, with corresponding synchronization. Never assume the garbage collector will close resources in time.
 
-### Không tự động gọi `get()` trong constructor
+### Do Not Automatically Call `get()` in the Constructor
 
-Nếu viết:
+If you write:
 
 ~~~java
 SearchService(Supplier<CatalogIndex> index) {
     this.index = Objects.requireNonNull(index, "index");
-    CatalogIndex eager = index.get(); // Làm mất mục tiêu tạo muộn.
+    CatalogIndex eager = index.get(); // Defeats the goal of lazy creation.
 }
 ~~~
 
-thì dù constructor nhận provider, sản phẩm vẫn được tạo ngay. Trì hoãn hay không phụ thuộc **thời điểm phương thức tạo/lấy được gọi**, không phụ thuộc tên kiểu dữ liệu.
+then even though the constructor accepts a provider, the product is still created immediately. Whether creation is deferred depends on **when the create/get method is called**, not on the data type's name.
 
-## 8. Provider theo scope: lấy đối tượng phù hợp vào thời điểm sử dụng
+## 8. Scoped Provider: Obtaining the Right Object at Usage Time
 
-Một provider có thể không tạo instance mới, cũng không giữ duy nhất một instance. Trong hệ thống có scope request, ý nghĩa của `get()` có thể là: **trả về đối tượng thuộc request đang hoạt động**.
+A provider might neither create a new instance nor hold a single unique instance. In a system with a request scope, the meaning of `get()` can be: **return the object belonging to the active request**.
 
-Giả sử một service sống suốt ứng dụng muốn truy cập context của request hiện hành. Nếu nó lưu `RequestContext` thật trong field lúc startup hoặc trong request đầu tiên, service sẽ giữ state ngắn hạn quá lâu (captive dependency). Một scoped provider có thể giải quyết **cách phân giải vào đúng thời điểm** trong hệ sinh thái hỗ trợ nó.
+Suppose an application-lived service wants to access the current request's context. If it stores an actual `RequestContext` in a field at startup or during the first request, the service holds short-lived state for too long (captive dependency). A scoped provider can handle **resolving at the right moment** in an ecosystem that supports it.
 
 ~~~java
-// Phác họa hợp đồng; các kiểu do ứng dụng định nghĩa.
+// Contract sketch; types are defined by the application.
 interface CurrentRequestProvider {
     RequestContext current();
 }
@@ -471,20 +471,20 @@ final class AuditService {
     void recordAction(String action) {
         RequestContext request = requestProvider.current();
         audit(request.actorId(), action);
-        // Không lưu request vào field.
+        // Do not store request in a field.
     }
 
     private void audit(String actorId, String action) {
-        // Ghi sự kiện.
+        // Record the event.
     }
 }
 ~~~
 
-Đây là mã phác họa để giải thích API, không phải chương trình độc lập: cần định nghĩa `RequestContext` và môi trường phân giải scope tương ứng.
+This is a code sketch to explain the API, not a standalone program: `RequestContext` and the corresponding scope resolution environment must be defined.
 
-**Điều kiện bắt buộc:** phải có scope đang hoạt động khi gọi `current()`, và kết quả không được giữ lại sau khi scope kết thúc. Nếu service được gọi trong công việc bất đồng bộ ở thread khác, phải tuân thủ cơ chế truyền context của ứng dụng; provider không tự làm cho request cũ còn sống.
+**Mandatory condition:** an active scope must exist when calling `current()`, and the result must not be retained after the scope ends. If the service is invoked in asynchronous work on another thread, it must follow the application's context propagation mechanism; the provider does not automatically keep an old request alive.
 
-Khi dữ liệu request có thể đi vào phương thức trực tiếp, **method injection** thường rõ ràng hơn:
+When request data can be passed directly into a method, **method injection** is often clearer:
 
 ~~~java
 void recordAction(RequestContext request, String action) {
@@ -492,102 +492,102 @@ void recordAction(RequestContext request, String action) {
 }
 ~~~
 
-Không nên tạo provider chỉ để che giấu một tham số vốn có thể truyền qua API. Provider có giá trị khi việc phân giải phụ thuộc thực sự cần trì hoãn hoặc phụ thuộc vào một scope được quản lý.
+Do not create a provider just to hide a parameter that could simply be passed through the API. A provider is valuable when dependency resolution genuinely needs to be deferred or depends on a managed scope.
 
-## 9. Ownership: tạo, mượn, sử dụng và đóng khác nhau
+## 9. Ownership: Creating, Borrowing, Using, and Closing Are Different
 
-Factory/provider làm **thời điểm tạo hoặc lấy phụ thuộc** trở nên linh hoạt, nhưng không tự quyết định **quyền sở hữu (ownership)**. Hợp đồng phải quy định đối tượng được trả về có cần đóng không và ai đóng.
+A factory/provider makes **when a dependency is created or retrieved** flexible, but it does not automatically decide **ownership**. The contract must specify whether the returned object needs to be closed and who closes it.
 
-| Hợp đồng | Ai thường đóng sản phẩm? | Ví dụ |
+| Contract | Who usually closes the product? | Example |
 | --- | --- | --- |
-| `factory.open(reportId)` tạo phiên riêng mỗi lần | Caller nhận phiên và đóng sau tác vụ | `try (ExportSession s = factory.open(id))` |
-| `provider.get()` trả singleton do ứng dụng quản lý | Composition root/container sở hữu singleton | Service chỉ mượn để dùng |
-| Scoped provider trả context thuộc request hiện hành | Ranh giới request hoặc scope manager | Service không đóng context tùy tiện |
-| Factory trả object thuần túy không giữ resource | Không có thao tác close | Calculator mới cho từng cấu hình |
-| Pool trả tài nguyên theo phiên mượn | Caller release về pool, pool được đóng lúc ứng dụng dừng | JDBC connection từ pool |
+| `factory.open(reportId)` creates a separate session each time | Caller receives the session and closes it after the task | `try (ExportSession s = factory.open(id))` |
+| `provider.get()` returns an application-managed singleton | Composition root/container owns the singleton | Service only borrows it for use |
+| Scoped provider returns the context of the current request | Request boundary or scope manager | Service must not close the context arbitrarily |
+| Factory returns a pure object holding no resources | No close operation | New calculator for each configuration |
+| Pool returns a resource for a borrowing session | Caller releases back to pool; pool is closed at app shutdown | JDBC connection from a pool |
 
-Hai ý cần nhớ:
+Two points to remember:
 
-**Thứ nhất, tạo mới không tự động đồng nghĩa sở hữu.** Ví dụ pool có thể tạo vật lý một connection mới nhưng trả cho caller một đối tượng cần **trả về pool**, không được hủy pool.
+**First, creating a new object does not automatically imply ownership.** For example, a pool may physically create a new connection yet return to the caller an object that must be **returned to the pool**, not destroy the pool.
 
-**Thứ hai, provider có thể giữ tài nguyên dài hạn.** Nếu provider tạo lazy một client có socket và cache client ấy, provider hoặc lifecycle manager phải biết đóng client khi ứng dụng dừng.
+**Second, a provider may hold long-lived resources.** If a provider lazily creates a client with a socket and caches that client, the provider or lifecycle manager must know to close the client when the application stops.
 
-Nếu factory tạo sản phẩm bằng nhiều bước và bị lỗi trước khi trả về, **factory phải cleanup phần đã tạo**. Nếu caller đã nhận tài nguyên thành công, caller đóng theo hợp đồng. Với nhiều tài nguyên, lưu lỗi chính và suppressed exceptions khi cleanup thất bại, tránh bỏ sót resource khác.
+If a factory creates a product in multiple steps and fails before returning it, **the factory must clean up what it already created**. Once the caller has successfully received the resource, the caller closes it according to the contract. With multiple resources, preserve the primary exception and suppressed exceptions when cleanup fails, avoiding leaking other resources.
 
-## 10. Scope, concurrency và các cạnh vòng đời dễ sai
+## 10. Scope, Concurrency, and Error-Prone Lifecycle Edges
 
-Tiêm factory vào singleton thường hợp lý vì factory có thể sống cùng ứng dụng trong khi sản phẩm chỉ sống một request. Nhưng thiết kế đúng vẫn cần các điều kiện:
+Injecting a factory into a singleton is often reasonable because the factory can live with the application while the product lives for a single request. Yet a sound design still requires several conditions:
 
-**Mỗi sản phẩm mới cho mỗi tác vụ.** Nếu factory giữ một instance mutable và trả lại nó cho tất cả request, tên `create()` không bảo vệ khỏi trộn trạng thái. Có thể viết test kiểm tra hai lần `open()` trả hai tham chiếu khác nhau khi đó là hợp đồng.
+**A new product for each task.** If a factory keeps one mutable instance and returns it to all requests, naming the method `create()` does not protect against state mixing. You can write a test verifying that two `open()` calls return two different references when that is the contract.
 
-**Sản phẩm không thoát khỏi phạm vi hợp lệ.** Nếu mở một `ExportSession` trong `try-with-resources` rồi đưa vào lambda chạy nền sau khi khối kết thúc, task sẽ sử dụng session đã đóng. Muốn xử lý bất đồng bộ, cho tác vụ **tự mở và đóng** resource của nó hoặc chuyển dữ liệu độc lập rồi tạo phiên trong scope của worker.
+**The product must not escape its valid scope.** If you open an `ExportSession` inside `try-with-resources` and hand it to a lambda running in the background after the block exits, the task will use a closed session. For asynchronous processing, have the task **open and close** its own resource, or pass independent data and create the session within the worker's scope.
 
-**Factory dùng chung có thể chứa state.** Tạo instance mới không làm factory thread-safe; bộ đếm, cache hoặc collection mutable trong factory cần kiểm soát khi có gọi đồng thời.
+**A shared factory may hold state.** Creating new instances does not make the factory itself thread-safe; counters, caches, or mutable collections inside the factory require control under concurrent calls.
 
-**Lazy một lần cần đồng bộ phù hợp.** Hai request đồng thời cùng yêu cầu index có thể gây khởi tạo hai lần nếu memoization không an toàn luồng. Lớp `LazyCatalogProvider` ở trên dùng `synchronized` để minh họa; trong ứng dụng có chi phí lớn, cần đánh giá contention, hủy, retry và shutdown.
+**One-time lazy initialization needs proper synchronization.** Two concurrent requests asking for the index can cause double initialization if memoization is not thread-safe. `LazyCatalogProvider` above uses `synchronized` for illustration; in an application with high cost, evaluate contention, cancellation, retry, and shutdown.
 
-**Thứ tự shutdown phải phù hợp đồ thị.** Dừng nhận tác vụ, chờ tác vụ đang dùng sản phẩm hoàn thành, đóng các phiên còn thuộc quyền sở hữu, sau đó đóng resource dùng chung. Factory không nên tạo sản phẩm mới sau khi hệ thống đã chuyển sang trạng thái dừng nếu hợp đồng không cho phép.
+**Shutdown order must match the dependency graph.** Stop accepting new tasks, wait for in-flight tasks using products to finish, close any remaining owned sessions, and then close shared resources. A factory should not create new products once the system has transitioned to stopping state if the contract forbids it.
 
 ~~~mermaid
 sequenceDiagram
     participant R as Request
-    participant S as ReportService sống lâu
+    participant S as Long-lived ReportService
     participant F as ExportSessionFactory
-    participant E as ExportSession riêng
+    participant E as Separate ExportSession
     R->>S: export(reportId, data)
-    S->>S: xác thực dữ liệu
+    S->>S: validate data
     S->>F: open(reportId)
-    F-->>S: phiên E
+    F-->>S: session E
     S->>E: writeLine(data)
     S->>E: close()
-    S-->>R: hoàn tất hoặc báo lỗi
-    Note over S,F: Factory và service tiếp tục sống cho request sau
+    S-->>R: complete or report error
+    Note over S,F: Factory and service continue living for the next request
 ~~~
 
-## 11. Những lựa chọn sai thường gặp
+## 11. Common Mistakes
 
-| Cách làm | Vấn đề | Cách sửa |
+| Practice | Problem | Fix |
 | --- | --- | --- |
-| Tiêm sẵn một `ExportSession` vào singleton `ReportService` | Một phiên bị dùng lại nhiều tác vụ hoặc sau khi đóng | Tiêm factory, tạo/đóng mỗi lần xuất |
-| Đặt `Supplier<T>` nhưng gọi `get()` ngay trong constructor | Thực tế vẫn eager | Chỉ resolve lúc có nhu cầu |
-| Cho rằng provider luôn tạo mới | Có provider cache hoặc trả đối tượng scoped | Làm rõ và kiểm thử hợp đồng `get()` |
-| Cho rằng factory luôn “lazy một lần” | Factory có thể tạo lần nào cũng mới | Viết rõ `createNew`, `open` hoặc dùng memoizing provider |
-| Inject nguyên DI container để gọi `getBean(...)` ở mọi nơi | Dependency trở thành ẩn; business logic biết container | Tiêm factory/provider chuyên biệt có kiểu rõ |
-| Trả một interface chung `Object create(String type)` | Mất hợp đồng tĩnh, dễ ép kiểu và sai runtime | Dùng factory diễn đạt sản phẩm và tham số cụ thể |
-| Factory mở resource rồi lỗi nhưng không cleanup | Rò rỉ resource khi khởi tạo một phần | Factory chịu trách nhiệm rollback bước tạo dở |
-| Singleton cache sản phẩm request-scoped | Captive dependency, dữ liệu request cũ | Resolve trong scope rồi dùng ngắn hạn, hoặc method injection |
-| Tạo connection pool mới cho mỗi request | Tốn chi phí, có thể cạn tài nguyên | Một pool app-scoped; connection mượn theo request |
-| Tạo mới mọi helper không trạng thái | Độ phức tạp và allocation không cần thiết | Dùng instance chia sẻ hoặc inject trực tiếp |
-| Dùng provider như cách vá dependency cycle | Che mối quan hệ vòng, lỗi có thể xuất hiện khi chạy | Thiết kế lại trách nhiệm, coordinator hoặc abstraction |
-| Không quy định caller có đóng sản phẩm không | Đóng quá sớm hoặc không bao giờ đóng | Ghi rõ ownership trong factory contract |
+| Pre-injecting an `ExportSession` into a singleton `ReportService` | One session gets reused across tasks or after closing | Inject a factory, create/close per export |
+| Declaring `Supplier<T>` but calling `get()` immediately in the constructor | Effectively still eager | Resolve only when actually needed |
+| Assuming a provider always creates a new object | Some providers cache or return scoped objects | Clarify and test the `get()` contract |
+| Assuming a factory is always "lazy once" | A factory may create a new object every time | Name clearly (`createNew`, `open`) or use a memoizing provider |
+| Injecting the entire DI container to call `getBean(...)` everywhere | Dependencies become hidden; business logic knows the container | Inject specialized, strongly typed factories/providers |
+| Returning a generic `Object create(String type)` interface | Loses static contract, prone to casting and runtime errors | Use a factory expressing concrete product and parameter types |
+| Factory opens a resource then fails without cleanup | Resource leak on partial initialization | Factory is responsible for rolling back partial creation |
+| Singleton caches a request-scoped product | Captive dependency, stale request data | Resolve within scope and use short-lived, or use method injection |
+| Creating a new connection pool per request | Expensive, can exhaust resources | One app-scoped pool; connections borrowed per request |
+| Creating a new instance of every stateless helper | Unnecessary complexity and allocation | Use a shared instance or inject directly |
+| Using a provider to patch over a dependency cycle | Hides cyclic relationship; errors may surface at runtime | Redesign responsibilities, coordinator, or abstraction |
+| Not specifying whether the caller closes the product | Closed too early or never closed | Explicitly document ownership in the factory contract |
 
-Factory là một **ranh giới thiết kế có chủ đích**, không phải cơ chế thay mọi constructor trong toàn bộ hệ thống. Số lượng factory lớn bất thường cũng có thể báo hiệu đang mô hình hóa một service làm quá nhiều việc hoặc dùng provider như service locator.
+A factory is an **intentional design boundary**, not a mechanism to replace every constructor across the whole system. An unusually large number of factories can also signal a service doing too much or using providers like a service locator.
 
-## 12. Từ Java thuần đến DI container
+## 12. From Plain Java to a DI Container
 
-Trong Java thuần, ta đã có thể:
+In plain Java, we can already:
 
-- Tiêm factory qua constructor.
-- Truyền tham số runtime khi gọi factory.
-- Tạo instance mới theo tác vụ.
-- Dùng `try-with-resources` để đóng resource.
-- Xây một lazy provider có cache và quy tắc đồng bộ.
-- Kiểm thử việc tạo, dùng, đóng bằng fake không cần framework.
+- Inject a factory via the constructor.
+- Pass runtime parameters when invoking the factory.
+- Create new instances per task.
+- Use `try-with-resources` to close resources.
+- Build a lazy provider with caching and synchronization rules.
+- Test creation, usage, and closing with fakes without needing a framework.
 
-Một DI container có thể hỗ trợ khai báo factory method, provider, scope, lazy bean hoặc proxy. Nhưng **tên annotation và cách phân giải phụ thuộc không đồng nhất giữa các container**. Cần xác định rõ: `get()` có thể trả singleton, đối tượng request-scoped hay một instance mới; ai quyết định đóng; và lỗi xuất hiện ở startup hay lần dùng đầu tiên.
+A DI container may support declaring factory methods, providers, scopes, lazy beans, or proxies. However, **annotation names and dependency resolution behavior are not uniform across containers**. You must clarify: whether `get()` returns a singleton, a request-scoped object, or a new instance; who decides closing; and whether errors appear at startup or on first use.
 
-Khi chuyển sang container, phần quan trọng nhất vẫn là **chính sách thiết kế**: vòng đời nào hợp lệ cho sản phẩm, factory/provider sống bao lâu, lúc nào phải tạo, khi lỗi thì ai thu hồi và lúc shutdown phải giải phóng theo thứ tự nào. Container giúp thực hiện những chính sách ấy, không tự suy ra chúng từ mỗi constructor.
+When moving to a container, the most important part remains **design policy**: which lifecycle is valid for the product, how long the factory/provider lives, when creation must occur, who reclaims resources on error, and in what order they are released at shutdown. The container helps enforce those policies; it does not infer them from every constructor.
 
-## 13. Câu hỏi tự đánh giá và bài tập
+## 13. Self-Assessment Questions and Exercises
 
-**Bài tập 1 — Nhận diện lý do cần factory.** Xét `EmailService` luôn dùng chung một client HTTP, nhưng mỗi email phải có `MessageBuilder` mutable riêng. Thành phần nào nên tiêm trực tiếp, thành phần nào cần factory? Phác thảo constructor, phương thức `send` và điểm lắp ghép trong `main`.
+**Exercise 1 — Identify why a factory is needed.** Consider `EmailService`, which always shares a single HTTP client, but each email must have its own mutable `MessageBuilder`. Which component should be injected directly, and which needs a factory? Sketch the constructor, the `send` method, and the wiring point in `main`.
 
-**Bài tập 2 — Kiểm tra lazy chính xác.** Sửa `LazyCatalogProvider` để lần khởi tạo đầu tiên ném lỗi. Xác định lần `get()` tiếp theo sẽ làm gì với cách triển khai hiện tại. Sau đó thảo luận một chính sách khác: ghi nhớ lỗi và không thử lại. Chính sách nào hợp lý hơn nếu lỗi đến từ cấu hình cố định? Nếu lỗi đến từ mạng tạm thời?
+**Exercise 2 — Verify exact lazy behavior.** Modify `LazyCatalogProvider` so that the first initialization throws an exception. Determine what the next `get()` call will do with the current implementation. Then discuss an alternative policy: caching the failure and not retrying. Which policy makes more sense if the error comes from a fixed configuration issue? What if it comes from a transient network error?
 
-**Bài tập 3 — Vòng đời tài nguyên.** Thay `ConsoleExportSession` bằng phiên ghi file thật dùng `BufferedWriter`. Thiết kế hợp đồng ném `IOException`, đảm bảo session được đóng kể cả khi ghi lỗi; mô phỏng việc factory thất bại sau khi đã mở một tài nguyên thứ nhất.
+**Exercise 3 — Resource lifecycle.** Replace `ConsoleExportSession` with a real file-writing session using `BufferedWriter`. Design a contract that throws `IOException`, ensuring the session is closed even if writing fails; simulate the factory failing after already opening a first resource.
 
-**Bài tập 4 — Scoped provider.** Một singleton `AuditService` cần actor của request hiện tại. So sánh truyền `RequestContext` qua phương thức với tiêm `CurrentRequestProvider`. Xác định nơi đóng scope và điều kiện nào khiến provider không thể resolve, chẳng hạn task chạy ngoài request.
+**Exercise 4 — Scoped provider.** A singleton `AuditService` needs the actor of the current request. Compare passing `RequestContext` as a method parameter with injecting `CurrentRequestProvider`. Identify where the scope closes and what conditions prevent the provider from resolving, such as a task running outside a request.
 
-**Bài tập 5 — Truy vết graph.** Vẽ object graph cho `ReportService → ExportSessionFactory → ExportSession` và `ReportService → Supplier<CatalogIndex> → CatalogIndex`. Ghi rõ thứ tự tạo, số lượng instance sau ba tác vụ, ai sở hữu và ai đóng từng node.
+**Exercise 5 — Trace the graph.** Draw the object graph for `ReportService → ExportSessionFactory → ExportSession` and `ReportService → Supplier<CatalogIndex> → CatalogIndex`. Note the creation order, the number of instances after three tasks, who owns each node, and who closes each node.
 
-Bạn có thể chọn thiết kế bằng ba câu hỏi: **Phụ thuộc có cần tồn tại ngay không? Mỗi lần sử dụng cần cùng một instance hay một instance độc lập? Ai quản lý scope và đóng tài nguyên được cấp?** Nếu ba câu trả lời rõ ràng, việc dùng constructor injection, factory, provider hay lazy initialization sẽ trở thành quyết định có căn cứ trong Dependency Injection, trước khi cần đến DI container.
+You can choose a design with three questions: **Does the dependency need to exist immediately? Does each usage need the same instance or an independent one? Who manages the scope and closes the provisioned resource?** If those three answers are clear, choosing between constructor injection, factory, provider, or lazy initialization becomes a reasoned decision in Dependency Injection, well before needing a DI container.

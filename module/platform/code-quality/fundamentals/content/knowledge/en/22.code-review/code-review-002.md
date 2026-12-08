@@ -1,192 +1,192 @@
-# Hiểu yêu cầu, phạm vi và rủi ro của thay đổi
+# Understanding Requirements, Scope, and Risk of a Change
 
-> **Chương:** Rà soát mã  
-> **Học phần:** CODE_QUALITY_FUNDAMENTALS — Hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không.
+> **Chapter:** Code Review  
+> **Module:** CODE_QUALITY_FUNDAMENTALS — Understanding the attributes that determine whether source code is reliable, understandable, and easy to change.
 
-Khi review một pull request (PR), việc đầu tiên thường là mở tab **Files changed**. Ta nhìn các dòng được thêm hoặc xóa, tìm lỗi cú pháp, cách đặt tên và đoạn logic đáng ngờ. Nhưng một diff chỉ cho biết **mã đã thay đổi như thế nào**; nó không tự trả lời **vì sao phải thay đổi, phạm vi được phép thay đổi đến đâu và điều gì có thể bị ảnh hưởng**.
+When reviewing a pull request (PR), the first thing people often do is open the **Files changed** tab. We look at added or deleted lines, hunt for syntax issues, naming style, and suspicious logic. However, a diff only shows **how the code changed**; it does not answer **why it had to change, how far the change is allowed to reach, and what might be affected**.
 
-Ví dụ, một PR có tiêu đề “Thêm miễn phí giao hàng từ 500.000 VND” và chỉ sửa hai dòng Java. Đoạn mã mới vẫn biên dịch, test báo giá lớn vẫn xanh. Tuy nhiên, điều kiện tính trên tổng tiền **trước giảm giá**, trong khi yêu cầu nói rõ **sau giảm giá**. Một đơn 600.000 VND được giảm 150.000 VND có thể được miễn phí sai. Reviewer chỉ xem hình thức đoạn mã mà không đối chiếu yêu cầu sẽ dễ bỏ qua lỗi.
+For example, a PR is titled “Add free shipping from 500,000 VND” and modifies only two lines of Java. The new code compiles, and the large-quote test is green. However, the condition is evaluated on the total **before discount**, whereas the requirement explicitly states **after discount**. A 600,000 VND order with a 150,000 VND discount could wrongly receive free shipping. A reviewer who inspects only the form of the code without checking the requirement will easily miss the defect.
 
-**Code review có chất lượng bắt đầu từ hiểu thay đổi, rồi mới đánh giá cách cài đặt.** Reviewer cần xây dựng một hình dung đủ chính xác về mục tiêu, các hành vi phải giữ, nơi có thể bị tác động và bằng chứng kiểm chứng. Nhờ vậy, nhận xét tập trung vào tính đúng đắn, độ tin cậy, bảo mật, khả năng thay đổi — thay vì chỉ là sở thích cú pháp.
+**High-quality code review starts with understanding the change, and only then evaluates the implementation.** The reviewer must build a sufficiently accurate picture of the goal, the behaviors that must be preserved, the places that could be impacted, and the verification evidence. As a result, comments focus on correctness, reliability, security, and changeability—rather than merely syntax preferences.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chuyển yêu cầu thay đổi thành **hợp đồng và tiêu chí chấp nhận có thể kiểm tra**.
-- Phân biệt **phạm vi nghiệp vụ**, **phạm vi mã được sửa** và **phạm vi ảnh hưởng**.
-- Nhận diện các vùng rủi ro cao như quyền truy cập, tiền, dữ liệu lịch sử, lỗi ngoài hệ thống và tác dụng phụ.
-- Đọc diff trong ngữ cảnh call path, dependency, dữ liệu và điều kiện triển khai.
-- Đề xuất kiểm thử và nhận xét review dựa trên ví dụ cụ thể thay vì cảm tính.
-- Nêu rõ những điều đã được xác minh và những giả định còn cần làm rõ.
+- Translate change requirements into **testable contracts and acceptance criteria**.
+- Distinguish **business scope**, **modified-code scope**, and **impact scope**.
+- Identify high-risk areas such as access control, money, historical data, external failures, and side effects.
+- Read diffs in the context of call paths, dependencies, data, and deployment conditions.
+- Propose tests and review comments grounded in concrete examples rather than intuition.
+- Clearly state what has been verified and which assumptions still require clarification.
 
-## 1. Bốn câu hỏi trước khi đánh giá một dòng code
+## 1. Four Questions Before Evaluating a Single Line of Code
 
-Một reviewer nên có khả năng trả lời bốn câu hỏi sau:
+A reviewer should be able to answer these four questions:
 
-| Câu hỏi | Ý nghĩa | Một câu trả lời tốt |
+| Question | Meaning | A Good Answer |
 | --- | --- | --- |
-| **Vì sao?** | Vấn đề nào cần giải quyết? | Đơn đạt ngưỡng sau giảm giá cần được miễn phí giao hàng tiêu chuẩn |
-| **Thay đổi gì?** | Hành vi, dữ liệu hay giao tiếp nào được phép khác? | Chỉ quy tắc báo giá mới cho chế độ `STANDARD` |
-| **Ảnh hưởng đến đâu?** | Caller, nhánh lỗi, nơi lưu dữ liệu, hệ thống tích hợp nào liên quan? | Checkout, xem trước đơn, nơi chốt phí; không tính lại hóa đơn cũ |
-| **Rủi ro là gì?** | Nếu hiểu hoặc cài đặt sai, hậu quả và bằng chứng cần có là gì? | Thu phí sai, lệch số tiền đã chốt; cần test ngưỡng, chế độ và luồng lưu đơn |
+| **Why?** | What problem needs to be solved? | Orders reaching the post-discount threshold should receive free standard shipping |
+| **What changes?** | What behavior, data, or interface is allowed to differ? | Only the new quote rule for `STANDARD` mode |
+| **What is affected?** | Which callers, error branches, data stores, or integrated systems are involved? | Checkout, order preview, fee lock-in; do not recalculate old invoices |
+| **What is the risk?** | If misunderstood or misimplemented, what are the consequences and required evidence? | Incorrect charges, mismatched finalized totals; need threshold, mode, and order-save tests |
 
-Nếu không biết câu trả lời, reviewer có thể hỏi để làm rõ. **Không nên tự suy diễn một quy tắc nghiệp vụ mới từ tên biến hoặc một đoạn test**, nhất là khi tài liệu chưa xác định cách xử lý các trường hợp quan trọng.
+If the answers are unknown, the reviewer can ask for clarification. **Do not infer a new business rule from variable names or a single test**, especially when documentation has not specified how key cases should behave.
 
-### Review không chỉ là kiểm tra “mã có chạy không”
+### Review Is Not Just Checking “Does the Code Run?”
 
-Một thay đổi Java có thể biên dịch, qua kiểm tra style và vượt unit test sẵn có nhưng vẫn:
+A Java change can compile, pass style checks, and pass existing unit tests yet still:
 
-- Không đáp ứng câu chuyện người dùng hoặc điều kiện chấp nhận.
-- Thay đổi một luồng ngoài phạm vi PR.
-- Bỏ sót trường hợp lỗi, giá trị biên hoặc quyền truy cập.
-- Thêm tác dụng phụ gây ghi trùng, mất dữ liệu hoặc thông báo sai.
-- Làm API cũ không tương thích với client chưa nâng cấp.
-- Tăng coupling khiến các lần sửa sau khó hơn dù tính năng hôm nay chạy đúng.
+- Fail to satisfy the user story or acceptance criteria.
+- Alter a flow outside the PR's scope.
+- Miss error cases, boundary values, or access-control checks.
+- Introduce side effects causing duplicate writes, data loss, or incorrect notifications.
+- Break compatibility of an existing API with un-upgraded clients.
+- Increase coupling, making future edits harder even though today's feature works.
 
-**Bằng chứng review** phải đi từ nhu cầu đến hợp đồng, từ hợp đồng đến cách triển khai, rồi từ cách triển khai đến những kiểm chứng phù hợp.
+**Review evidence** must flow from need to contract, from contract to implementation, and from implementation to appropriate verification.
 
-## 2. Đọc yêu cầu theo hướng có thể kiểm chứng
+## 2. Reading Requirements in a Testable Way
 
-Yêu cầu thường đến từ issue, mô tả PR, tài liệu đặc tả, quyết định kỹ thuật hoặc cuộc trao đổi với người sở hữu nghiệp vụ. Mỗi nguồn có thể có mức chính thức và thời điểm khác nhau. Khi nội dung mâu thuẫn, cần xác định **nguồn có thẩm quyền** thay vì tự chọn câu phù hợp với code đang thấy.
+Requirements often come from issues, PR descriptions, specifications, technical decisions, or discussions with business owners. Each source may carry different authority and timestamps. When sources conflict, identify the **authoritative source** instead of picking whichever sentence matches the code in front of you.
 
-### 2.1. Tách mục tiêu khỏi giải pháp đề xuất
+### 2.1. Separating the Goal from the Proposed Solution
 
-Giả sử issue viết:
+Suppose an issue states:
 
-> Khi khách đặt đơn giao tiêu chuẩn có tổng tiền hàng sau giảm giá từ 500.000 VND, hệ thống không thu phí giao hàng. Giao nhanh vẫn tính phí như hiện tại. Các đơn đã chốt không được tính lại theo chính sách mới.
+> When a customer places a standard-delivery order with a post-discount merchandise subtotal of 500,000 VND or more, the system charges no shipping fee. Express delivery continues to be charged as before. Finalized orders must not be recalculated under the new policy.
 
-Issue thể hiện **hành vi mong muốn**. Nó không nhất thiết yêu cầu tạo một class mới, dùng một `if` hay thay đổi một API cụ thể. Reviewer nên phân biệt:
+The issue expresses the **desired behavior**. It does not necessarily demand creating a new class, using a specific `if`, or altering a particular API. Reviewers should distinguish:
 
-- **Mục tiêu:** áp dụng miễn phí giao hàng tiêu chuẩn đúng ngưỡng.
-- **Ràng buộc:** tính trên tổng sau giảm giá, không thay đổi giao nhanh, không sửa dữ liệu lịch sử.
-- **Giải pháp kỹ thuật:** có thể là sửa chính sách hiện có, bổ sung test và cập nhật nơi dùng, miễn giữ đúng hợp đồng.
+- **Goal:** apply free standard shipping at the right threshold.
+- **Constraints:** evaluate on post-discount subtotal, leave express delivery unchanged, do not alter historical data.
+- **Technical solution:** may involve editing the existing policy, adding tests, and updating call sites, as long as the contract holds.
 
-Một PR tự ý đổi luôn cấu trúc bảng hóa đơn hoặc thêm dịch vụ mạng mới cần có lý do và phạm vi riêng, dù tác giả cho rằng giải pháp đó “kiến trúc tốt hơn”.
+A PR that unilaterally redesigns the invoice table or adds a new network service needs its own rationale and scope, even if the author believes that solution is “better architecture.”
 
-### 2.2. Biến câu chữ thành tiêu chí chấp nhận
+### 2.2. Turning Prose into Acceptance Criteria
 
-Từ issue trên, có thể lập bảng:
+From the issue above, we can build a table:
 
-| Điều kiện | Đầu vào minh họa | Hành vi mong muốn |
+| Condition | Illustrative Input | Expected Behavior |
 | --- | --- | --- |
-| Dưới ngưỡng | 499.999 VND **sau giảm giá**, giao tiêu chuẩn | Vẫn thu phí tiêu chuẩn |
-| Đúng ngưỡng | 500.000 VND **sau giảm giá**, giao tiêu chuẩn | Miễn phí |
-| Trên ngưỡng | 500.001 VND **sau giảm giá**, giao tiêu chuẩn | Miễn phí |
-| Giao nhanh | 600.000 VND sau giảm giá, giao nhanh | Giữ mức phí giao nhanh |
-| Hóa đơn đã chốt | Đơn được tạo trước ngày chính sách đổi | Giữ phí đã ghi nhận |
-| Đầu vào không hợp lệ | Giảm giá âm hoặc vượt tổng tiền hàng | Không tạo báo giá hợp lệ giả |
+| Below threshold | 499,999 VND **after discount**, standard delivery | Standard fee still charged |
+| Exact threshold | 500,000 VND **after discount**, standard delivery | Free shipping |
+| Above threshold | 500,001 VND **after discount**, standard delivery | Free shipping |
+| Express delivery | 600,000 VND after discount, express delivery | Express fee preserved |
+| Finalized invoice | Order created before policy change date | Recorded fee preserved |
+| Invalid input | Negative discount or discount exceeding subtotal | Do not produce a valid-looking fake quote |
 
-Trong bài, giả sử phí tiêu chuẩn là **30.000 VND** và phí giao nhanh là **50.000 VND**. Đây là **chính sách minh họa**, không phải dữ liệu thực tế của một sản phẩm.
+In this lesson, assume the standard fee is **30,000 VND** and the express fee is **50,000 VND**. This is an **illustrative policy**, not real product data.
 
-Các tiêu chí trên cho reviewer cơ sở để đánh giá **đúng/sai**. Một test kiểu “đơn 700.000 VND được miễn phí” là hữu ích nhưng chưa chứng minh điều kiện **đúng ngưỡng** hoặc việc dùng số tiền sau giảm giá.
+These criteria give the reviewer a basis for judging **right/wrong**. A test like “700,000 VND order gets free shipping” is helpful, but it does not prove the **exact threshold** condition or the use of the post-discount amount.
 
-### 2.3. Đánh dấu điều chưa rõ, đừng tự bịa quy tắc
+### 2.3. Flagging Ambiguities Instead of Inventing Rules
 
-Ví dụ, issue có thể chưa nói:
+For example, the issue might not yet specify:
 
-- Phí giao hàng cho tổng tiền hàng bằng 0 là gì?
-- Các loại giảm giá có được trừ trước khi xét ngưỡng không?
-- Ngưỡng áp dụng từ thời điểm đặt đơn hay từ lúc thanh toán?
-- Nếu chính sách thay đổi giữa lúc báo giá và chốt đơn, giá nào có hiệu lực?
-- Có khác biệt theo vùng giao hàng hoặc loại sản phẩm không?
+- What is the shipping fee when merchandise subtotal is 0?
+- Are all discount types deducted before checking the threshold?
+- Does the threshold apply at order placement time or payment time?
+- If the policy changes between quoting and finalizing the order, which price takes effect?
+- Are there differences by delivery region or product category?
 
-Reviewer cần phân biệt **chỗ chưa rõ làm thay đổi quyết định triển khai** với câu hỏi không liên quan phạm vi hiện tại. Những điểm ảnh hưởng tiền, quyền hoặc tính tương thích nên được xác nhận trước khi chấp nhận PR.
+Reviewers must distinguish **ambiguities that change implementation decisions** from questions unrelated to the current scope. Points affecting money, authorization, or compatibility should be confirmed before accepting the PR.
 
-## 3. Ba lớp phạm vi không được đánh đồng
+## 3. Three Layers of Scope That Must Not Be Conflated
 
-Từ “phạm vi thay đổi” có ít nhất ba nghĩa:
+The phrase “scope of a change” has at least three meanings:
 
-1. **Phạm vi yêu cầu:** hành vi nào được phép đổi, hành vi nào phải giữ.
-2. **Phạm vi triển khai:** file, phương thức, schema, dependency và cấu hình nào tác giả sửa.
-3. **Phạm vi ảnh hưởng:** mọi đường dùng và thành phần có thể bị tác động, kể cả những nơi **không xuất hiện trong diff**.
+1. **Requirement scope:** which behaviors are allowed to change and which must be preserved.
+2. **Implementation scope:** which files, methods, schemas, dependencies, and configurations the author edits.
+3. **Impact scope:** all call paths and components that may be affected, including places **not appearing in the diff**.
 
-| Lớp phạm vi | Ví dụ trong thay đổi phí giao hàng |
+| Scope Layer | Example in the Shipping Fee Change |
 | --- | --- |
-| Yêu cầu | Miễn phí `STANDARD` khi tổng sau giảm giá đạt 500.000 VND |
-| Triển khai | Sửa `ShippingFeePolicy`, bổ sung `ShippingFeePolicyTest` |
-| Ảnh hưởng | Checkout, màn hình xem trước, dịch vụ tạo đơn, dữ liệu chốt phí, báo cáo nếu gọi lại chính sách |
+| Requirement | Free `STANDARD` shipping when post-discount total reaches 500,000 VND |
+| Implementation | Edit `ShippingFeePolicy`, add `ShippingFeePolicyTest` |
+| Impact | Checkout, preview screen, order creation service, persisted fee data, reports if they re-invoke the policy |
 
-**Một PR sửa một file không đồng nghĩa phạm vi ảnh hưởng chỉ có một file.** Một hằng số được dùng bởi nhiều đường xử lý có thể khiến mọi caller đổi hành vi. Ngược lại, một thay đổi hợp lý ở nhiều file không tự động là code smell; việc cập nhật API, test, tài liệu và adapter liên quan thường là cần thiết.
+**A PR editing one file does not mean the impact scope is only one file.** A constant used by multiple processing paths can change behavior for every caller. Conversely, a reasonable change spanning multiple files is not automatically a code smell; updating APIs, tests, docs, and related adapters together is often necessary.
 
-### 3.1. Sơ đồ giúp nhìn ngoài diff
+### 3.1. Diagramming to See Beyond the Diff
 
 ```mermaid
 flowchart TB
-    A["Yêu cầu miễn phí giao tiêu chuẩn"] --> B["ShippingFeePolicy"]
+    A["Free standard shipping requirement"] --> B["ShippingFeePolicy"]
     C["Checkout"] --> B
     D["Admin preview"] --> B
-    E["Batch tạo báo giá"] --> B
+    E["Quote generation batch"] --> B
     C --> F["Order creation"]
-    F --> G["Phí đã chốt trong đơn"]
-    H["Báo cáo lịch sử"] --> G
+    F --> G["Persisted fee in order"]
+    H["Historical reports"] --> G
 ```
 
-Sơ đồ minh họa **quan hệ trách nhiệm**: báo giá mới dùng chính sách hiện hành, còn báo cáo lịch sử phải đọc phí đã chốt. Nếu báo cáo lịch sử lại gọi `ShippingFeePolicy` để tính lại, đó là một đường cần điều tra trước khi sửa.
+The diagram illustrates **responsibility relationships**: new quotes use the current policy, whereas historical reports must read the persisted fee. If historical reports call `ShippingFeePolicy` to recalculate, that is a path to investigate before editing.
 
-### 3.2. Đọc diff cùng những nơi gọi
+### 3.2. Reading the Diff Along With Callers
 
-Reviewer nên đi theo đường:
+The reviewer should trace the path:
 
 ```text
-Input từ request / UI
+Input from request / UI
           |
           v
-Tạo dữ liệu nghiệp vụ đã chuẩn hóa
+Construct normalized business data
           |
           v
-Gọi phương thức bị thay đổi
+Call the modified method
           |
           v
-Tính giá trị trả về
+Compute return value
           |
           v
-Lưu / gửi / hiển thị / tiếp tục xử lý lỗi
+Persist / send / display / continue error handling
 ```
 
-Đừng chỉ tìm xem toán tử trong phương thức đã đúng chưa; hãy kiểm tra **caller đưa đúng loại dữ liệu vào không** và **kết quả có bị sử dụng sai ở bước sau không**.
+Do not only check whether the operator inside the method is right; check **whether callers pass the right kind of data** and **whether the result is misused downstream**.
 
-## 4. Nhận diện rủi ro: hậu quả trước, nhãn ưu tiên sau
+## 4. Identifying Risk: Consequences First, Priority Labels Second
 
-Trong review, *rủi ro* không chỉ là khả năng phát sinh ngoại lệ. Nó bao gồm **khả năng có sai lệch** và **mức độ hậu quả nếu sai lệch xuất hiện**, cộng với mức chắc chắn của bằng chứng đang có.
+In review, *risk* is not merely the chance of throwing an exception. It combines **the likelihood of a discrepancy** and **the severity of consequences if it occurs**, along with the certainty of current evidence.
 
-Các miền thường cần ưu tiên:
+Domains that commonly warrant priority:
 
-| Miền rủi ro | Câu hỏi review | Sai lệch có thể gây ra |
+| Risk Domain | Review Question | What Discrepancies Can Cause |
 | --- | --- | --- |
-| **Tiền và số liệu** | Đơn vị, làm tròn, ngưỡng, tràn số, dữ liệu lịch sử đã được bảo vệ? | Thu sai tiền, báo cáo sai, đối soát khó |
-| **Phân quyền** | Caller có quyền trên đúng đối tượng không? Có kiểm tra phía server không? | Truy cập dữ liệu hoặc thao tác không được phép |
-| **Dữ liệu** | Có thay đổi schema, migration, mặc định trường, trạng thái sau lỗi? | Mất/biến dạng dữ liệu, tương thích kém |
-| **Tác dụng phụ** | Ghi DB, gửi sự kiện, thanh toán, gửi email có lặp hay đổi thứ tự? | Giao dịch trùng, thông báo sai |
-| **API và tích hợp** | Chữ ký, JSON, mã lỗi, timeout, khả năng retry có đổi? | Client cũ hỏng, hệ thống hiểu sai trạng thái |
-| **Đồng thời** | Có trạng thái dùng chung, race condition, thao tác nguyên tử? | Kết quả không nhất quán, ghi đè cập nhật |
-| **Bảo mật dữ liệu** | Có log secrets hoặc trả dữ liệu nhạy cảm? | Rò rỉ thông tin |
-| **Hiệu năng/tài nguyên** | Có tăng số truy vấn hoặc tiêu thụ tài nguyên? | Chậm, quá tải, hết bộ nhớ |
-| **Vận hành** | Có đổi cấu hình, dependency, rollout, rollback? | Triển khai lỗi hoặc khó khôi phục |
+| **Money and numbers** | Are units, rounding, thresholds, overflow, and historical data protected? | Wrong charges, wrong reports, painful reconciliation |
+| **Authorization** | Does the caller have permission on the exact object? Is it checked server-side? | Unauthorized data access or actions |
+| **Data** | Are schemas, migrations, field defaults, or post-error state altered? | Data loss/corruption, poor compatibility |
+| **Side effects** | Could DB writes, events, payments, or emails repeat or reorder? | Duplicate transactions, wrong notifications |
+| **APIs and integrations** | Do signatures, JSON, error codes, timeouts, or retryability change? | Broken legacy clients, misinterpreted states |
+| **Concurrency** | Is there shared state, a race condition, or a need for atomic operations? | Inconsistent results, overwritten updates |
+| **Data security** | Are secrets logged or sensitive data returned? | Information leakage |
+| **Performance/resources** | Does query count or resource consumption increase? | Slowdowns, overload, out-of-memory errors |
+| **Operations** | Are configs, dependencies, rollout, or rollback changed? | Failed deployments or hard recovery |
 
-Không phải mọi PR đều cần phân tích tất cả các miền sâu như nhau. **Mức độ kiểm tra phải tương xứng với mức độ ảnh hưởng của thay đổi**.
+Not every PR needs every domain analyzed to the same depth. **Inspection rigor should match the impact of the change.**
 
-### 4.1. Ba câu hỏi giúp xác định ưu tiên
+### 4.1. Three Questions to Set Priority
 
-1. **Nếu sai thì hậu quả là gì?** Một sai lệch trong định dạng nội bộ khác với sai lệch trong phân quyền hoặc thu tiền.
-2. **Đường đi đó có thể được kích hoạt không?** Ai cung cấp đầu vào, tần suất gọi, có dữ liệu không tin cậy không?
-3. **Ta đang chắc chắn đến mức nào?** Có test, đặc tả, dữ liệu hoặc phân tích đường thực thi chưa; điều gì còn giả định?
+1. **If it is wrong, what is the consequence?** A mistake in internal formatting differs from a mistake in authorization or billing.
+2. **Can that path be triggered?** Who supplies the input, how often is it called, and is untrusted data involved?
+3. **How certain are we right now?** Are there tests, specs, data, or execution-path analyses; what remains an assumption?
 
-Một cảnh báo công cụ mang nhãn `HIGH` cần xem ngữ cảnh; một dòng code không có warning cũng có thể gây rủi ro cao nếu vi phạm nghiệp vụ. Không nên dùng **số dòng thay đổi**, **số warning** hay **độ dài PR** làm phép đo rủi ro duy nhất.
+A tool warning labeled `HIGH` needs context; a line with no warnings can still pose high risk if it violates business logic. Do not use **number of changed lines**, **warning count**, or **PR length** as the sole measure of risk.
 
-### 4.2. Bảng ưu tiên mang tính định hướng
+### 4.2. Indicative Priority Table
 
-| Tình huống | Gợi ý mức tập trung | Bằng chứng nên yêu cầu |
+| Situation | Suggested Focus Level | Evidence to Request |
 | --- | --- | --- |
-| Sửa điều kiện trả dữ liệu theo quyền chủ sở hữu | Rất cao | Kiểm thử trường hợp không có quyền, đánh giá xác thực và đường gọi |
-| Đổi ngưỡng tính phí | Cao | Ca biên, đơn vị và dữ liệu sau giảm giá, lưu phí đã chốt |
-| Đổi client từ đồng bộ sang bất đồng bộ | Cao hoặc trung bình theo tác dụng phụ | Thứ tự, timeout, retry, xử lý kết quả chưa xác định |
-| Đổi tên biến cục bộ không ảnh hưởng API | Thường thấp | Diff rõ, biên dịch hoặc kiểm tra tương ứng |
-| Chỉnh định dạng với formatter đã thống nhất | Thường thấp về nghiệp vụ | Quy ước formatter và diff không đổi logic |
+| Changing data filtering by owner permissions | Very high | Negative authorization tests, evaluation of authentication and call paths |
+| Changing a fee threshold | High | Boundary cases, units and post-discount data, persisting finalized fees |
+| Switching a client from sync to async | High or medium depending on side effects | Ordering, timeouts, retries, handling undetermined outcomes |
+| Renaming a local variable without API impact | Usually low | Clear diff, compilation or corresponding checks |
+| Formatting with an agreed formatter | Usually low on business risk | Formatter convention and logic-preserving diff |
 
-Đây không phải bảng chấm điểm bắt buộc. Một thay đổi nhỏ về format log có thể rất quan trọng nếu log chứa thông tin mật hoặc phải giữ định dạng cho hệ thống giám sát.
+This is not a mandatory scoring rubric. A tiny change to log formatting can be critical if logs contain secrets or must preserve structure for monitoring systems.
 
-## 5. Tình huống Java: đọc PR theo yêu cầu, không chỉ theo diff
+## 5. Java Scenario: Reading a PR by Requirements, Not Only by Diff
 
-Xét PR thêm miễn phí giao hàng tiêu chuẩn. Để ví dụ thống nhất, ta định nghĩa hai chế độ:
+Consider a PR adding free standard shipping. For consistency in the example, define two modes:
 
 ```java
 // DeliveryMode.java
@@ -196,20 +196,20 @@ public enum DeliveryMode {
 }
 ```
 
-Ứng dụng có một phương thức nhận:
+The application has a method receiving:
 
-- `subtotalBeforeDiscountVnd`: tổng tiền hàng trước giảm giá.
-- `discountVnd`: khoản giảm giá của đơn.
-- `mode`: chế độ giao hàng.
+- `subtotalBeforeDiscountVnd`: merchandise total before discount.
+- `discountVnd`: order discount amount.
+- `mode`: delivery mode.
 
-Hợp đồng mong muốn yêu cầu tính miễn phí từ **tổng tiền sau giảm giá**. Để tránh số tiền âm, cần kiểm tra giảm giá không âm và không vượt tổng tiền hàng.
+The desired contract requires evaluating free shipping from the **post-discount total**. To prevent negative amounts, discounts must be checked to be non-negative and not exceed the merchandise subtotal.
 
-### 5.1. Đoạn thay đổi có vẻ hợp lý nhưng sai ngữ nghĩa
+### 5.1. A Plausible-Looking Change with Wrong Semantics
 
-Một phương thức được đề xuất:
+A proposed method:
 
 ```java
-// ProposedShippingFeeService.java — ví dụ có lỗi cố ý
+// ProposedShippingFeeService.java — example with an intentional bug
 import java.util.Objects;
 
 public final class ProposedShippingFeeService {
@@ -233,22 +233,22 @@ public final class ProposedShippingFeeService {
 }
 ```
 
-Code này có nhiều điểm **đúng về mặt kỹ thuật**: kiểm tra đầu vào không âm, chỉ miễn phí chế độ `STANDARD`, giữ mức phí giao nhanh. Nhưng nó xét ngưỡng bằng **`subtotalBeforeDiscountVnd`**.
+This code gets several things **technically right**: validating non-negative inputs, applying free shipping only to `STANDARD`, and preserving the express fee. However, it evaluates the threshold against **`subtotalBeforeDiscountVnd`**.
 
-Với đơn 600.000 VND giảm 150.000 VND:
+For a 600,000 VND order with a 150,000 VND discount:
 
 ```text
-Tổng trước giảm giá: 600.000 VND
-Giảm giá:            150.000 VND
-Tổng sau giảm giá:   450.000 VND
+Subtotal before discount: 600,000 VND
+Discount:                 150,000 VND
+Subtotal after discount:  450,000 VND
 
-Kỳ vọng theo yêu cầu: 30.000 VND phí STANDARD
-Kết quả mã đề xuất:       0 VND phí STANDARD
+Expected per requirement: 30,000 VND STANDARD fee
+Proposed code output:          0 VND STANDARD fee
 ```
 
-Đây là một **lỗi đúng đắn** dù patch có thể chỉ thay vài ký tự và mọi quy tắc formatter đều đạt.
+This is a **correctness bug** even though the patch might change only a few characters and pass every formatter rule.
 
-### 5.2. Cách cài đặt phù hợp với hợp đồng minh họa
+### 5.2. An Implementation Matching the Illustrative Contract
 
 ```java
 // ShippingFeeService.java
@@ -260,11 +260,11 @@ public final class ShippingFeeService {
     private static final long EXPRESS_FEE_VND = 50_000L;
 
     /**
-     * Trả phí giao hàng cho báo giá mới, tính bằng VND.
-     * Không lưu đơn hoặc thay đổi trạng thái bên ngoài.
+     * Returns the shipping fee for a new quote, in VND.
+     * Does not persist orders or modify external state.
      *
-     * @throws IllegalArgumentException nếu tổng tiền hoặc giảm giá không hợp lệ
-     * @throws NullPointerException nếu mode là null
+     * @throws IllegalArgumentException if subtotal or discount is invalid
+     * @throws NullPointerException if mode is null
      */
     public long calculateFeeVnd(
             long subtotalBeforeDiscountVnd,
@@ -291,11 +291,11 @@ public final class ShippingFeeService {
 }
 ```
 
-Ở đây, việc trừ hai số không âm với `discountVnd <= subtotalBeforeDiscountVnd` không tạo ra kết quả âm hoặc tràn trong miền `long` đã xác định. Nếu sau này cần tính **tổng thanh toán** bằng cách cộng phí, bên sở hữu phép cộng phải xem xét tràn số, chẳng hạn với `Math.addExact(...)`.
+Here, subtracting two non-negative numbers with `discountVnd <= subtotalBeforeDiscountVnd` cannot produce a negative result or overflow in the defined `long` domain. If a **payable total** is later calculated by adding the fee, whoever owns that addition must consider overflow, for instance with `Math.addExact(...)`.
 
-Không nên áp dụng mặc định mọi quy tắc từ ví dụ vào sản phẩm thật. Chẳng hạn mức phí theo vùng, các loại giảm giá, thuế, đơn hoàn trả hoặc thời điểm hiệu lực chính sách cần đặc tả riêng.
+Do not apply every rule from this example by default to a real product. Regional fees, discount types, taxes, refunds, or policy effective dates require dedicated specifications.
 
-### 5.3. Một bộ test để reviewer thấy bằng chứng trực tiếp
+### 5.3. A Test Suite Giving Reviewers Direct Evidence
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -359,11 +359,11 @@ class ShippingFeeServiceTest {
 }
 ```
 
-Test `thresholdUsesAfterDiscountNotBeforeDiscount` **phát hiện sai lệch cụ thể** của phiên bản đề xuất. Đây là bằng chứng có mục tiêu, không chỉ là tăng số lượng test.
+The test `thresholdUsesAfterDiscountNotBeforeDiscount` **catches the specific discrepancy** of the proposed version. This is targeted evidence, not just inflating test counts.
 
-### 5.4. Reviewer còn cần nhìn nơi gọi
+### 5.4. Reviewers Must Also Inspect Call Sites
 
-Một caller:
+A caller:
 
 ```java
 long feeVnd = feeService.calculateFeeVnd(
@@ -372,307 +372,307 @@ long feeVnd = feeService.calculateFeeVnd(
         mode);
 ```
 
-Chữ ký phương thức rõ **chưa tự chứng minh** rằng hai getter trả đúng số tiền. Reviewer nên hỏi:
+A clear method signature **does not by itself prove** that the two getters return the right amounts. The reviewer should ask:
 
-- `getSubtotalVnd()` trả tổng trước giảm giá hay đã trừ một số giảm giá?
-- `getDiscountVnd()` có bao gồm voucher vận chuyển hoặc giảm giá loại khác không?
-- Dữ liệu được chốt ở thời điểm nào để tránh thay đổi giữa tính phí và tạo đơn?
-- Nếu caller trước đây có logic miễn phí riêng, logic đó đã được loại bỏ hay còn áp dụng lần thứ hai?
+- Does `getSubtotalVnd()` return the pre-discount total or has some discount already been subtracted?
+- Does `getDiscountVnd()` include shipping vouchers or other discount types?
+- At what moment is the data locked in so it cannot change between fee calculation and order creation?
+- If the caller previously had its own free-shipping logic, has that logic been removed or is it still applied a second time?
 
-Những câu hỏi này nhắm vào **ngữ nghĩa và đường dữ liệu**, không phải yêu cầu đổi tên một biến cho đẹp.
+These questions target **semantics and data paths**, not renaming a variable for aesthetics.
 
-## 6. Xác định hành vi phải giữ ngoài phần tính năng mới
+## 6. Identifying Behaviors That Must Be Preserved Outside the New Feature
 
-Một PR thêm chức năng thường cũng phải **bảo vệ hành vi không thuộc phạm vi thay đổi**.
+A feature-adding PR must usually also **protect behaviors outside the scope of the change**.
 
-Với ví dụ phí giao hàng:
+In the shipping fee example:
 
-| Hành vi | Được thay đổi? | Cần chứng minh |
+| Behavior | Allowed to Change? | Needs Proof |
 | --- | :---: | --- |
-| Miễn phí `STANDARD` theo tổng sau giảm giá | Có | Test dưới, đúng và trên ngưỡng |
-| Mức phí `EXPRESS` | Không | Test chế độ giao nhanh |
-| Kiểm tra đầu vào âm và giảm giá quá mức | Không, trừ khi yêu cầu đổi | Test ngoại lệ và trạng thái sau lỗi |
-| Phí đã chốt trong đơn cũ | Không | Luồng lịch sử đọc số tiền đã lưu |
-| Gửi email xác nhận | Không | Không thêm gửi trùng hoặc thay nội dung không có yêu cầu |
-| Thứ tự lưu đơn và phát sự kiện | Không | Xác minh nếu patch chạm vào orchestration |
-| Quyền tạo hoặc xem đơn | Không | Không bỏ kiểm tra phân quyền khi đổi service |
+| Free `STANDARD` based on post-discount total | Yes | Below, at, and above threshold tests |
+| `EXPRESS` fee rate | No | Express delivery mode test |
+| Rejecting negative inputs and excessive discounts | No, unless requested | Exception and post-error state tests |
+| Persisted fees in old orders | No | Historical flow reads saved amount |
+| Sending confirmation emails | No | No duplicate sends or unrequested content changes |
+| Order saving and event publishing sequence | No | Verify if patch touches orchestration |
+| Permissions to create or view orders | No | Do not drop authorization checks when updating services |
 
-Đây chính là **negative scope**: những điều không được phép âm thầm đổi. Nếu PR sửa một helper dùng chung, những hành vi ngoài phạm vi có thể thay đổi ngoài ý muốn; reviewer cần yêu cầu bằng chứng hoặc thu hẹp thiết kế.
+This is **negative scope**: things that must not silently change. If a PR modifies a shared helper, out-of-scope behaviors can shift unexpectedly; reviewers should request evidence or narrow the design.
 
-### 6.1. Dữ liệu lịch sử không phải báo giá mới
+### 6.1. Historical Data Is Not a New Quote
 
-Ví dụ nguy hiểm:
+A dangerous example:
 
 ```java
-// Sai nếu mục tiêu là hiển thị giá đã thu ở hóa đơn lịch sử.
+// Wrong if the goal is to display the fee charged on a historical invoice.
 long historicShippingFeeVnd = feeService.calculateFeeVnd(
         invoice.getSubtotalBeforeDiscountVnd(),
         invoice.getDiscountVnd(),
         invoice.getDeliveryMode());
 ```
 
-Đơn đã chốt phải dùng **phí thực tế đã được ghi nhận** khi giao dịch hoàn thành:
+Finalized orders must use the **actual recorded fee** captured when the transaction completed:
 
 ```java
-// Phương thức giả định của mô hình hóa đơn.
+// Hypothetical method on the invoice model.
 long historicShippingFeeVnd = invoice.getChargedShippingFeeVnd();
 ```
 
-Thay chính sách hôm nay có thể làm hàm tính báo giá mới trả kết quả khác. Nếu báo cáo lịch sử tính lại bằng chính sách hiện hành, dữ liệu đã chốt có thể bị diễn giải sai. Reviewer cần xác định **nơi sở hữu dữ liệu bất biến của giao dịch** và đường sử dụng của nó.
+Changing policy today can cause a new-quote function to return a different value. If historical reports recalculate using current policy, finalized data can be misrepresented. Reviewers need to identify **where immutable transaction data is owned** and how it is accessed.
 
-## 7. Thay đổi nhỏ vẫn có thể lan qua API và dữ liệu
+## 7. Small Changes Can Still Propagate Across APIs and Data
 
-Không phải rủi ro chỉ nằm trong giá trị trả về. Một PR “đổi tên cho rõ” có thể ảnh hưởng API:
+Risk does not live solely in return values. A “rename for clarity” PR can impact APIs:
 
-| Loại thay đổi | Rủi ro cần xét |
+| Type of Change | Risk to Consider |
 | --- | --- |
-| Đổi tên phương thức `public` Java | Nơi gọi và thư viện đã biên dịch có còn tương thích không? |
-| Đổi kiểu trả về | Caller có bị mất thông tin hoặc không biên dịch? |
-| Đổi trường JSON | Client cũ có còn gửi/đọc được dữ liệu? |
-| Đổi ý nghĩa `null` | Caller có phân biệt được “không có dữ liệu” với “lỗi” không? |
-| Đổi ngoại lệ hoặc HTTP status | Retry, xử lý lỗi và giám sát có bị ảnh hưởng? |
-| Thêm trường bắt buộc vào request | Client triển khai độc lập có cần được nâng cấp? |
-| Đổi schema lưu trữ | Dữ liệu cũ, migration và rollback có an toàn? |
-| Thay dependency bắc cầu | Có đổi API, hành vi runtime hoặc lỗ hổng được biết đến? |
+| Renaming a `public` Java method | Are callers and pre-compiled libraries still compatible? |
+| Changing a return type | Do callers lose information or fail to compile? |
+| Renaming/changing JSON fields | Can older clients still send/read the data? |
+| Changing the meaning of `null` | Can callers distinguish “no data” from “error”? |
+| Changing exceptions or HTTP statuses | Are retries, error handling, and monitoring affected? |
+| Adding a required field to a request | Do independently deployed clients need upgrades? |
+| Changing storage schema | Are legacy data, migrations, and rollback safe? |
+| Changing a transitive dependency | Does it alter APIs, runtime behavior, or known vulnerabilities? |
 
-Một thay đổi giữ nguyên chữ ký cũng có thể **phá hợp đồng hành vi**. Ví dụ, từ trả danh sách rỗng khi không tìm thấy sang ném ngoại lệ là một thay đổi có ảnh hưởng; từ bắt lỗi kết nối rồi trả danh sách rỗng cũng là thay đổi nguy hiểm vì che thất bại.
+A change that preserves the signature can still **break the behavioral contract**. For instance, switching from returning an empty list when nothing is found to throwing an exception is an impactful change; catching a connection error and returning an empty list is also dangerous because it masks failures.
 
-### 7.1. Đừng chỉ nhìn tên file trong diff
+### 7.1. Do Not Look Only at Filenames in the Diff
 
-Nếu đổi một interface hoặc DTO được nhiều module dùng, cần tìm các nơi phụ thuộc trong mã được phép truy cập và dùng tài liệu hợp đồng. Nếu đổi cấu hình build, cần chú ý plugin, runtime dependency và phiên bản môi trường. Nếu đổi một đường HTTP, cần xét caller từ bên ngoài repository mà không thể tìm bằng tìm kiếm nội bộ.
+If modifying an interface or DTO shared across modules, search for dependents in accessible code and consult contract documentation. If changing build configuration, watch plugins, runtime dependencies, and environment versions. If changing an HTTP endpoint, consider callers outside the repository that cannot be found via internal search.
 
-Không có công cụ nào nhìn hết các client nếu chúng không nằm trong phạm vi truy cập. Khi thiếu bằng chứng, reviewer nên **ghi rõ giả định**, không khẳng định “không ảnh hưởng client nào”.
+No tool sees every client if those clients lie outside accessible scope. When evidence is lacking, reviewers should **explicitly state assumptions**, not assert “no clients are affected.”
 
-## 8. Rà soát tác dụng phụ và đường thất bại
+## 8. Reviewing Side Effects and Failure Paths
 
-Trong nghiệp vụ có ghi dữ liệu, câu hỏi “hàm trả đúng chưa?” chưa đủ. Giả sử một luồng tạo đơn:
+In workflows that write data, asking “did the function return the right value?” is not enough. Consider an order-creation flow:
 
 ```text
-1. Xác thực người dùng và quyền tạo đơn.
-2. Kiểm tra giỏ hàng và tính tổng tiền.
-3. Xác định phí giao hàng hợp lệ.
-4. Lưu đơn với phí đã chốt.
-5. Công bố sự kiện hoặc gửi thông báo sau khi trạng thái phù hợp.
+1. Authenticate user and authorize order creation.
+2. Validate cart and calculate totals.
+3. Determine valid shipping fee.
+4. Persist order with finalized fee.
+5. Publish event or send notification once state is appropriate.
 ```
 
-Một refactor có thể vô tình đổi thứ tự 3 và 4, khiến đơn được lưu với phí mặc định trước khi phí thật được xác nhận. Hoặc nó có thể thực hiện bước 5 hai lần sau một retry.
+A refactor might accidentally swap steps 3 and 4, persisting the order with a default fee before the real fee is confirmed. Or it could execute step 5 twice after a retry.
 
-### 8.1. Bảng kiểm đường lỗi
+### 8.1. Error Path Inspection Table
 
-| Khi nào thất bại? | Câu hỏi reviewer cần đặt |
+| When Does Failure Occur? | Questions Reviewers Should Ask |
 | --- | --- |
-| Dữ liệu request sai | Có từ chối trước khi ghi hoặc gọi dịch vụ bên ngoài không? |
-| Không tính được phí | Có trả lỗi thật hay dùng `0 VND` như thể miễn phí? |
-| Lưu đơn thất bại | Đã có tác dụng phụ nào xảy ra và có được xử lý đúng không? |
-| Phát sự kiện thất bại | Đơn đã lưu có được đối soát hoặc phát lại theo thiết kế không? |
-| Client timeout sau khi gửi yêu cầu | Có biết chắc đơn chưa được tạo không, hay trạng thái chưa xác định? |
-| Yêu cầu được gửi lại | Có khả năng tạo hai đơn hoặc thu hai lần không? |
+| Invalid request data | Is it rejected before writing or calling external services? |
+| Fee cannot be computed | Does it return a real error or default to `0 VND` as if free? |
+| Saving order fails | Have any side effects already occurred and are they handled properly? |
+| Publishing event fails | Is the saved order reconciled or re-published as designed? |
+| Client times out after sending request | Is it certain the order was not created, or is state undetermined? |
+| Request is retried | Could two orders be created or two charges be made? |
 
-**Không nhận được phản hồi không chứng minh thao tác chưa xảy ra.** Với HTTP, hàng đợi hoặc thanh toán, reviewer cần xem idempotency, trạng thái sau lỗi và cơ chế truy vấn/đối soát thích hợp. Những bảo đảm này phụ thuộc hạ tầng thực tế; không thể suy ra chỉ từ việc Java có `try/catch`.
+**Not receiving a response does not prove an operation did not occur.** With HTTP, queues, or payments, reviewers must look at idempotency, post-failure state, and appropriate query/reconciliation mechanisms. These guarantees depend on real infrastructure; they cannot be inferred merely from having a `try/catch` in Java.
 
-### 8.2. Phân biệt unit test với kiểm thử tích hợp
+### 8.2. Distinguishing Unit Tests from Integration Tests
 
-Một unit test mock repository có thể chứng minh rằng mã định gọi `save()` một lần trong kịch bản nhất định. Nó không chứng minh transaction đã commit thành công, các hệ thống nhìn thấy dữ liệu nhất quán hoặc retry không tạo bản ghi trùng.
+A unit test mocking a repository can prove the code intends to call `save()` once in a given scenario. It does not prove the transaction committed, that other systems see consistent data, or that retries do not create duplicate records.
 
-Với thay đổi có tác dụng phụ quan trọng, reviewer có thể yêu cầu:
+For changes with critical side effects, reviewers may request:
 
-- Kiểm thử hợp đồng giữa service và repository.
-- Integration test trên dữ liệu tách biệt, có kiểm soát.
-- Ca lỗi giữa các bước và bảo đảm trạng thái cuối.
-- Bằng chứng về cấu hình idempotency hoặc giao dịch khi cần.
+- Contract tests between service and repository.
+- Integration tests on isolated, controlled data.
+- Failure cases mid-way between steps and verification of final state.
+- Evidence of idempotency or transaction configuration when needed.
 
-Không cần áp dụng mọi loại test cho mọi PR. **Yêu cầu bằng chứng nên gắn với hậu quả nếu đường đó sai.**
+There is no need to mandate every test type for every PR. **Evidence requirements should match the consequences if that path fails.**
 
-## 9. Kiểm thử theo rủi ro, không chạy theo tổng số test
+## 9. Risk-Driven Testing, Not Chasing Test Counts
 
-Một PR thêm mười test “happy path” vẫn có thể thiếu duy nhất một test phân biệt đúng/sai ở giá trị biên. Reviewer nên xem **test nào chứng minh tiêu chí chấp nhận nào**, thay vì chỉ đếm số testcase.
+A PR adding ten “happy path” tests can still omit the single test that distinguishes right from wrong at a boundary value. Reviewers should inspect **which test proves which acceptance criterion**, rather than counting test cases.
 
-### 9.1. Bản đồ yêu cầu → kiểm thử
+### 9.1. Requirement → Test Map
 
-| Tiêu chí chấp nhận | Dữ liệu thử | Kết quả mong đợi | Nơi kiểm tra |
+| Acceptance Criterion | Test Data | Expected Outcome | Where Verified |
 | --- | --- | --- | --- |
-| Ngưỡng dựa trên tiền sau giảm giá | 600.000 trước, giảm 150.000 | Phí chuẩn 30.000 | Unit test chính sách |
-| Đúng ngưỡng được miễn | 600.000 trước, giảm 100.000 | Phí chuẩn 0 | Unit test điều kiện biên |
-| Giao nhanh không đổi | 600.000 trước, giảm 100.000 | Phí nhanh 50.000 | Regression test |
-| Đầu vào sai không tạo báo giá thành công | Giảm giá lớn hơn tổng | Ngoại lệ đúng hợp đồng | Unit test + caller khi cần |
-| Checkout truyền đúng dữ liệu | Giỏ hàng có giảm giá | Phí chốt theo tổng sau giảm giá | Integration/contract test |
-| Hóa đơn cũ không tính lại | Đơn cũ có phí đã lưu | Phí lịch sử không đổi | Test đọc dữ liệu lịch sử |
+| Threshold based on post-discount subtotal | 600,000 before, 150,000 discount | Standard fee 30,000 | Policy unit test |
+| Free at exact threshold | 600,000 before, 100,000 discount | Standard fee 0 | Boundary condition unit test |
+| Express unchanged | 600,000 before, 100,000 discount | Express fee 50,000 | Regression test |
+| Invalid input produces no valid quote | Discount greater than subtotal | Contract-compliant exception | Unit test + caller if needed |
+| Checkout passes correct data | Cart with discount | Fee locked based on post-discount total | Integration/contract test |
+| Old invoices not recalculated | Old order with saved fee | Historical fee unchanged | Historical data read test |
 
-### 9.2. Coverage cao chưa bảo đảm sức phát hiện
+### 9.2. High Coverage Does Not Guarantee Detection Power
 
-Line coverage và branch coverage cho biết **mã được thực thi đến đâu**, không nói assertion có khả năng phát hiện lỗi hay không. Ví dụ, test tại 700.000 VND sẽ không phát hiện `>=` bị đổi thành `>` nếu không thử đúng 500.000.
+Line coverage and branch coverage tell you **how much code executed**, not whether assertions can catch defects. For example, a test at 700,000 VND will not detect `>=` being changed to `>` unless 500,000 is tested directly.
 
-Mutation testing có thể giúp kiểm tra test có nhạy với một số biến đổi nhỏ, nhưng cũng không bao phủ mọi sai lệch về yêu cầu và có thể có mutant tương đương. **Không chỉ dùng coverage, mutation score hoặc số test xanh làm kết luận cuối cùng.**
+Mutation testing can help check whether tests are sensitive to small edits, though it does not cover every requirement discrepancy and may produce equivalent mutants. **Do not rely solely on coverage, mutation score, or green test counts as the final verdict.**
 
-### 9.3. Khi nào cần thử hiệu năng và đồng thời?
+### 9.3. When Are Performance and Concurrency Tests Needed?
 
-Nếu thay đổi chỉ sửa một phép so sánh trong hàm thuần, kiểm thử hiệu năng quy mô lớn có thể không phải bằng chứng quan trọng nhất. Nếu PR chuyển từ một truy vấn tổng hợp sang vòng lặp gọi DB cho từng đơn, cần xem số truy vấn và hành vi trên dữ liệu lớn. Nếu cập nhật trạng thái chia sẻ trong nhiều luồng, cần xét điều kiện cạnh tranh và bảo đảm cập nhật nguyên tử.
+If a change merely adjusts a comparison inside a pure function, large-scale performance testing may not be the most important evidence. If a PR replaces a single aggregate query with a loop querying the DB per order, check query counts and behavior on large datasets. If shared state is updated across threads, check race conditions and atomic update guarantees.
 
-Review tốt **tập trung công sức vào đường rủi ro**, thay vì áp một checklist nặng như nhau lên mọi thay đổi.
+Good reviews **focus effort on risky paths**, rather than applying an equally heavy checklist to every change.
 
-## 10. Thứ tự đọc PR để tạo bức tranh chính xác
+## 10. PR Reading Order to Build an Accurate Picture
 
-Một quy trình review thực tế có thể là:
+A practical review workflow can be:
 
-1. **Đọc mục tiêu và lý do:** vấn đề người dùng hoặc nghiệp vụ cần giải quyết là gì?
-2. **Đọc tiêu chí chấp nhận:** kết quả nào phải khác, kết quả nào phải giữ?
-3. **Nhận diện phạm vi:** những module, dữ liệu, API và caller nào liên quan?
-4. **Chọn các đường rủi ro:** tiền, quyền, dữ liệu, lỗi, tác dụng phụ, tương thích, vận hành.
-5. **Đọc diff cùng ngữ cảnh:** vị trí thay đổi, dữ liệu đi vào/đi ra, dependency và đường gọi liên quan.
-6. **Đối chiếu test và bằng chứng:** test có chứng minh những yêu cầu trọng tâm và đường lỗi không?
-7. **Đánh giá thiết kế:** trách nhiệm, tính đọc được, coupling và chi phí thay đổi tiếp theo.
-8. **Viết nhận xét có thể hành động:** chỉ rõ tình huống, hậu quả, mức ưu tiên và cách kiểm chứng.
-9. **Đánh giá lại sau khi sửa:** đảm bảo phản hồi đã được xử lý đúng, không phát sinh thay đổi ngoài phạm vi.
+1. **Read goal and rationale:** what user or business problem is being solved?
+2. **Read acceptance criteria:** what outcomes must differ, and what must stay the same?
+3. **Identify scope:** which modules, data, APIs, and callers are involved?
+4. **Select risk paths:** money, permissions, data, errors, side effects, compatibility, operations.
+5. **Read the diff with context:** changed locations, incoming/outgoing data, dependencies, and related call paths.
+6. **Check tests and evidence:** do tests prove core requirements and error paths?
+7. **Evaluate design:** responsibilities, readability, coupling, and future change cost.
+8. **Write actionable comments:** specify scenario, consequence, priority, and verification method.
+9. **Re-evaluate after fixes:** verify feedback was properly addressed without introducing out-of-scope changes.
 
-Quy trình này không phải bắt buộc phải thực hiện tuần tự cứng nhắc. Với PR rất nhỏ, nhiều bước chỉ mất vài phút; với thay đổi về tiền hoặc phân quyền, một câu hỏi còn mở có thể cần được giải quyết trước khi reviewer tiếp tục.
+This sequence does not have to be followed rigidly step by step. For tiny PRs, many steps take only minutes; for changes involving money or authorization, an open question may need resolution before the reviewer proceeds.
 
-### 10.1. PR lớn cần mô tả cấu trúc thay đổi
+### 10.1. Large PRs Need a Structural Change Map
 
-Khi có nhiều file, tác giả có thể giúp reviewer bằng một bản đồ ngắn:
+When many files are involved, the author can help reviewers with a short map:
 
 ```text
-Mục tiêu: Áp dụng miễn phí giao hàng STANDARD từ 500.000 VND sau giảm giá.
-Trong phạm vi: ShippingFeeService, nơi gọi trong Checkout, kiểm thử.
-Ngoài phạm vi: Phí EXPRESS, hóa đơn đã chốt, API thanh toán.
-Rủi ro chính: Caller truyền tiền trước giảm giá, lịch sử bị tính lại.
-Bằng chứng: Unit test biên; integration test chốt phí; test hóa đơn cũ.
-Chưa kiểm tra: Bản client bên ngoài nếu có cách tự tính phí riêng.
+Goal: Apply free STANDARD shipping from 500,000 VND after discount.
+In scope: ShippingFeeService, Checkout callers, tests.
+Out of scope: EXPRESS fees, finalized invoices, payment API.
+Key risks: Callers passing pre-discount totals, historical recalculation.
+Evidence: Boundary unit tests; fee-locking integration test; old-invoice test.
+Not checked: External client apps if they compute fees independently.
 ```
 
-Đây là **mẫu mô tả** cho tình huống bài học, không phải báo cáo rằng những test đó đã thực sự được chạy. Trong PR thật, hãy ghi **lệnh đã chạy, kết quả có thể kiểm tra và phần chưa chạy** theo thực tế.
+This is a **descriptive template** for the lesson scenario, not a report claiming those tests were actually executed. In real PRs, record **commands actually run, verifiable outcomes, and unchecked areas** accurately.
 
-## 11. Cách đặt câu hỏi và nhận xét review có ích
+## 11. How to Ask Useful Review Questions and Comments
 
-Nhận xét tốt không chỉ nói “đoạn này sai” mà giúp tác giả xác định **đầu vào gây sai, hành vi mong đợi và hậu quả**.
+Good comments do not just say “this looks wrong”; they help the author pinpoint **inputs that trigger failure, expected behavior, and consequences**.
 
-| Nhận xét mơ hồ | Nhận xét dựa trên yêu cầu và rủi ro |
+| Vague Comment | Requirement- and Risk-Based Comment |
 | --- | --- |
-| “Điều kiện này có vẻ sai.” | “Issue nói ngưỡng dựa trên tổng **sau giảm giá**, nhưng ở đây so `subtotalBeforeDiscountVnd`. Với 600.000 trước và giảm 150.000, phí phải là 30.000 nhưng code trả 0. Cần đổi biến so sánh và thêm test.” |
-| “Test chưa đủ.” | “Chưa thấy ca đúng 500.000 và ngay dưới ngưỡng. Có thể thêm hai ca này để bảo vệ toán tử `>=`?” |
-| “Tại sao sửa thêm file này?” | “PR chỉ đổi phí báo giá mới; lý do cập nhật tính phí của hóa đơn đã chốt là gì? Hợp đồng lịch sử yêu cầu giữ phí đã lưu.” |
-| “Hàm này xấu quá.” | “Phương thức vừa tính phí vừa lưu đơn; khi lỗi tính phí, có khả năng lưu bản ghi trước khi biết phí đúng. Có thể tách ranh giới tính toán hoặc thêm test trạng thái sau lỗi không?” |
-| “Dùng thư viện mới có ổn không?” | “Thư viện mới kéo thêm dependency runtime nào, nguồn và phiên bản đã được xác minh chưa? Đường xử lý dữ liệu ngoài có cần kiểm tra advisory không?” |
+| “This condition looks wrong.” | “The issue states the threshold uses the total **after discount**, yet this compares `subtotalBeforeDiscountVnd`. With 600,000 before and 150,000 discount, the fee must be 30,000 but the code returns 0. Please switch the compared variable and add a test.” |
+| “Not enough tests.” | “I don't see cases for exactly 500,000 and just below the threshold. Could we add those two cases to protect the `>=` operator?” |
+| “Why edit this file too?” | “The PR only changes fees for new quotes; why update fee computation on finalized invoices? The historical contract requires preserving the recorded fee.” |
+| “This function is ugly.” | “This method both computes the fee and persists the order; if fee calculation fails, a record could be saved before the right fee is known. Can we separate the calculation boundary or add a post-error state test?” |
+| “Is using this new library okay?” | “What transitive runtime dependencies does this new library pull in, and have source and version been verified? Do external-data paths need advisory checks?” |
 
-### 11.1. Tách sự thật, giả định và câu hỏi
+### 11.1. Separating Facts, Assumptions, and Questions
 
-Cách viết:
+Format:
 
-> **Quan sát:** `calculateFeeVnd` đang dùng tổng trước giảm giá.  
-> **Yêu cầu:** tiêu chí chấp nhận ghi tổng sau giảm giá.  
-> **Rủi ro:** đơn có mã giảm giá có thể được miễn phí sai.  
-> **Đề xuất:** tính tổng sau giảm giá và kiểm thử trường hợp phân biệt.
+> **Observation:** `calculateFeeVnd` currently uses the pre-discount total.  
+> **Requirement:** acceptance criteria specify the post-discount total.  
+> **Risk:** orders with promo codes may wrongly get free shipping.  
+> **Suggestion:** compute the post-discount total and test the distinguishing case.
 
-Khi chưa có đặc tả, reviewer không nên khẳng định một quy tắc là đúng chỉ vì tên phương thức. Có thể viết:
+When a specification is missing, reviewers should not assert a rule is right purely from method names. You can write:
 
-> “Mình chưa thấy hợp đồng về việc phí được tính trước hay sau voucher. Có thể bổ sung nguồn quyết định và một ví dụ số cụ thể không? Điều này quyết định ngưỡng được áp dụng.”
+> “I don't see a contract specifying whether the fee is evaluated before or after vouchers. Could you link the decision source and add a concrete numeric example? That determines how the threshold applies.”
 
-Với yêu cầu còn mâu thuẫn, đặt câu hỏi sớm tốt hơn là đưa ra patch theo giả định chưa được chấp nhận.
+When requirements conflict, asking questions early is better than submitting a patch based on an unconfirmed assumption.
 
-### 11.2. Ghi rõ mức độ ưu tiên mà không làm mất tính hợp tác
+### 11.2. Clarifying Priority Without Losing Collaboration
 
-Nhận xét về lỗi thu tiền, dữ liệu hay quyền truy cập cần được phân biệt với đề xuất đổi tên hoặc formatter. Một số nhóm dùng nhãn như **blocker**, **must fix**, **suggestion**; tên nhãn có thể khác, nhưng thông điệp nên rõ:
+Comments about billing errors, data, or access control should be distinguished from naming or formatting suggestions. Some teams use labels such as **blocker**, **must fix**, **suggestion**; label names may vary, but the message should be clear:
 
-- **Cần sửa trước merge:** trái hợp đồng, ảnh hưởng bảo mật/dữ liệu, hoặc thiếu bằng chứng trọng yếu theo chính sách nhóm.
-- **Nên xem lại:** cấu trúc khó bảo trì, phạm vi PR rộng không có lý do hoặc test chưa phủ rủi ro đáng kể.
-- **Gợi ý:** tên, format, cách biểu đạt có nhiều lựa chọn tương đương và không gây sai ngữ nghĩa.
+- **Must fix before merge:** violates contract, impacts security/data, or lacks essential evidence per team policy.
+- **Should revisit:** hard-to-maintain structure, unjustified broad PR scope, or tests missing significant risks.
+- **Suggestion:** naming, formatting, or phrasing where equivalent choices exist with no semantic issue.
 
-Một cảnh báo format vẫn có thể là điều kiện bắt buộc theo CI, nhưng cần nói rõ đó là **quy ước thống nhất**, không phải một lỗi nghiệp vụ.
+A formatting warning can still be mandatory under CI, but make clear it is an **agreed convention**, not a business defect.
 
-## 12. Các loại PR và điểm nhấn khác nhau khi hiểu yêu cầu
+## 12. PR Types and Different Focus Points When Understanding Requirements
 
-| Loại thay đổi | Nguồn cần hiểu | Rủi ro/kiểm chứng ưu tiên |
+| Change Type | Sources to Understand | Priority Risks / Verification |
 | --- | --- | --- |
-| **Thêm tính năng** | Nhu cầu và tiêu chí chấp nhận | Đường mới, tương tác với hành vi cũ, lỗi và quyền |
-| **Sửa bug** | Hành vi sai, kết quả mong muốn, cách tái hiện | Regression test tái hiện lỗi và tránh sửa ngoài phạm vi |
-| **Refactor** | Hợp đồng phải bảo toàn và baseline | So sánh trước/sau, ngoại lệ, tác dụng phụ, caller |
-| **Nâng dependency** | Lý do nâng, bản phát hành, advisory, compatibility | Đồ thị resolved, hành vi tích hợp, artifact thực tế |
-| **Thay API/schema** | Hợp đồng cũ/mới và nhóm client | Migration, tương thích phiên bản, rollback |
-| **Tối ưu hiệu năng** | Mức đo hiện tại, mục tiêu tải và giới hạn | Benchmark phù hợp, tính đúng đắn, tài nguyên |
-| **Thay đổi bảo mật** | Mô hình đe dọa, quyền và dữ liệu | Negative tests, đường bỏ qua kiểm soát, log nhạy cảm |
-| **Chỉnh style** | Quy ước codebase | Diff không đổi logic, tránh trộn tính năng |
+| **Feature addition** | Need and acceptance criteria | New paths, interaction with old behavior, errors and permissions |
+| **Bug fix** | Wrong behavior, desired result, reproduction steps | Regression test reproducing the bug and avoiding out-of-scope edits |
+| **Refactor** | Preserved contract and baseline | Before/after equivalence, exceptions, side effects, callers |
+| **Dependency upgrade** | Upgrade reason, release notes, advisories, compatibility | Resolved graph, integration behavior, real artifacts |
+| **API/schema change** | Old/new contracts and client groups | Migrations, version compatibility, rollback |
+| **Performance tuning** | Baseline measurements, load targets, and constraints | Representative benchmarks, correctness, resources |
+| **Security change** | Threat model, permissions, and data | Negative tests, control bypass paths, sensitive logs |
+| **Style cleanup** | Codebase conventions | Logic-preserving diff, avoiding mixed feature changes |
 
-### 12.1. Refactor có yêu cầu “không đổi hành vi”
+### 12.1. Refactors Promising “No Behavior Change”
 
-Với refactor, không nên dùng “mã nhìn rõ hơn” làm bằng chứng đủ. Hãy xem characterization/regression tests, hợp đồng đầu vào/đầu ra, ngoại lệ, thứ tự tác dụng phụ và nơi gọi. Nếu phát hiện bug cũ trong lúc refactor, **sửa bug có thể cần thiết nhưng phải được ghi là thay đổi hành vi có chủ đích**, không trộn vào một tuyên bố “không đổi gì”.
+For refactors, “the code looks cleaner” is not sufficient evidence. Check characterization/regression tests, input/output contracts, exceptions, side-effect ordering, and call sites. If an old bug is discovered during a refactor, **fixing the bug may be necessary, but must be documented as an intentional behavior change**, not mixed into a “nothing changed” claim.
 
-### 12.2. Bug fix có yêu cầu “đổi đúng một hành vi”
+### 12.2. Bug Fixes Requiring “Change Exactly One Behavior”
 
-Với bug fix, reviewer cần nhìn được:
+For bug fixes, the reviewer needs to see:
 
 ```text
-Đầu vào tối thiểu tái hiện lỗi
+Minimal input reproducing the bug
            |
            v
-Hành vi sai ở bản cũ
+Incorrect behavior in old version
            |
            v
-Hành vi đúng theo hợp đồng
+Correct behavior per contract
            |
            v
-Test hồi quy khiến lỗi cũ không xuất hiện lại
+Regression test preventing the old bug from returning
 ```
 
-Nếu patch còn vô tình đổi những trường hợp không liên quan, đó có thể là mở rộng phạm vi cần đánh giá riêng.
+If the patch also inadvertently alters unrelated cases, that may constitute scope expansion needing separate evaluation.
 
-## 13. Những ngộ nhận thường gặp trong code review
+## 13. Common Misconceptions in Code Review
 
-### “Diff nhỏ thì rủi ro nhỏ”
+### “Small Diff Means Small Risk”
 
-Đổi `&&` thành `||` trong điều kiện phân quyền chỉ một ký tự nhưng có thể làm lộ dữ liệu. Ngược lại, formatter có thể tạo diff hàng trăm dòng mà không đổi logic. **Hình dạng diff không đại diện cho hậu quả.**
+Changing `&&` to `||` in an authorization check is a one-character edit yet can leak data. Conversely, a formatter can produce a hundred-line diff without altering logic. **Diff shape does not represent consequence.**
 
-### “Mô tả PR ghi đúng thì không cần xem caller”
+### “If the PR Description Sounds Right, No Need to Check Callers”
 
-Mô tả là tuyên bố của tác giả. Reviewer phải xem dữ liệu thực đi qua ranh giới: caller có thể truyền tiền trước giảm giá, bỏ kiểm tra quyền hoặc xử lý ngoại lệ như giá trị hợp lệ.
+Descriptions are the author's claims. Reviewers must inspect actual data crossing boundaries: callers might pass pre-discount money, skip permission checks, or treat exceptions as valid values.
 
-### “Test xanh nghĩa là yêu cầu đã đủ”
+### “Green Tests Mean Requirements Are Met”
 
-Test chỉ kiểm tra những trường hợp có assertion phù hợp. Một test miễn phí ở 700.000 VND chưa chứng minh đúng ngưỡng 500.000. Cần đối chiếu test với **tiêu chí chấp nhận và các đường rủi ro**.
+Tests only verify cases with suitable assertions. A free-shipping test at 700,000 VND does not prove the 500,000 threshold. Compare tests against **acceptance criteria and risk paths**.
 
-### “Chưa thấy lỗi nghĩa là có thể merge”
+### “No Bugs Spotted Means Ready to Merge”
 
-Không thấy lỗi sau một lần đọc không tương đương với đã xác minh những điều trọng yếu. Reviewer cần nêu rõ những giả định còn thiếu, đặc biệt về dữ liệu lịch sử, client ngoài, timeout và môi trường triển khai.
+Spotting no issues after one read-through does not equal having verified essential guarantees. Reviewers should explicitly state missing assumptions, especially around historical data, external clients, timeouts, and deployment environments.
 
-### “Mọi việc trong diff đều thuộc phạm vi yêu cầu”
+### “Everything in the Diff Is Within Requirement Scope”
 
-Một patch có thể chứa thay đổi phụ, refactor, nâng thư viện hoặc điều chỉnh cấu hình không cần thiết. Reviewer cần hỏi lý do và bằng chứng, không tự chấp nhận mọi sửa đổi chỉ vì chúng đi cùng PR.
+A patch may include incidental edits, refactors, library bumps, or unnecessary config tweaks. Reviewers should ask for rationale and evidence rather than accepting every edit just because it rides along in the PR.
 
-### “Chỉ reviewer mới chịu trách nhiệm hiểu yêu cầu”
+### “Only the Reviewer Is Responsible for Understanding Requirements”
 
-Tác giả cần cung cấp bối cảnh, tiêu chí chấp nhận và bằng chứng đã kiểm tra. Reviewer đưa ra đánh giá độc lập và hỏi điều chưa rõ. Trách nhiệm về yêu cầu còn có thể thuộc product owner, người thiết kế API hoặc chủ sở hữu dữ liệu.
+Authors must supply context, acceptance criteria, and verification evidence. Reviewers provide independent assessment and ask about ambiguities. Responsibility for requirements may also belong to product owners, API designers, or data owners.
 
-### “Review tốt là chỉ ra càng nhiều vấn đề càng tốt”
+### “A Good Review Points Out as Many Issues as Possible”
 
-Nhiều nhận xét nhỏ về sở thích cá nhân có thể làm loãng những vấn đề quan trọng. Review tốt là **phát hiện và giải thích rủi ro có ý nghĩa**, hỗ trợ cải thiện thiết kế và giữ khả năng cộng tác.
+Lots of small comments about personal taste can dilute critical issues. A good review **surfaces and explains meaningful risks**, supports design improvement, and maintains collaboration.
 
-### “Reviewer phải đoán giải pháp tối ưu”
+### “The Reviewer Must Guess the Optimal Solution”
 
-Không phải lúc nào reviewer cũng cần viết lại toàn bộ patch. Họ cần nêu **hợp đồng bị vi phạm, trường hợp chứng minh và yêu cầu kiểm chứng**; tác giả có thể đưa ra một cách cài đặt khác miễn bảo đảm đúng mục tiêu.
+Reviewers do not always need to rewrite the entire patch. They should state **the violated contract, proving scenario, and verification requirement**; the author can propose a different implementation as long as it guarantees the goal.
 
-## 14. Checklist hiểu yêu cầu, phạm vi và rủi ro
+## 14. Checklist for Understanding Requirements, Scope, and Risk
 
-| Câu hỏi | Dấu hiệu đã đủ để tiếp tục review |
+| Question | Sign That Review Can Proceed |
 | --- | --- |
-| **Mục tiêu rõ chưa?** | Biết vấn đề người dùng hoặc nghiệp vụ được giải quyết |
-| **Nguồn yêu cầu là gì?** | Có đặc tả/issue/hợp đồng đáng tin; điểm mâu thuẫn đã được nêu |
-| **Có tiêu chí chấp nhận?** | Biết trường hợp bình thường, biên và ngoài phạm vi |
-| **Điều gì phải giữ nguyên?** | Có negative scope và regression tests phù hợp |
-| **Diff có tương ứng với phạm vi?** | Mọi thay đổi đáng kể có lý do; không có sửa phụ khó giải thích |
-| **Đã xét các caller và dữ liệu đầu vào?** | Không chỉ đọc phương thức bị sửa |
-| **Có ranh giới API và hệ thống ngoài?** | Đã xét client, kiểu dữ liệu, lỗi, phiên bản khi liên quan |
-| **Có tác dụng phụ hay trạng thái lịch sử?** | Biết điều gì được ghi/phát và giữ nguyên sau lỗi |
-| **Rủi ro lớn nhất nằm ở đâu?** | Đã ưu tiên tiền, quyền, dữ liệu, độ tin cậy và vận hành thích hợp |
-| **Test chứng minh đúng yêu cầu?** | Có dữ liệu phân biệt đúng/sai, không chỉ happy path |
-| **Bằng chứng còn thiếu?** | Nêu rõ môi trường, đường lỗi hoặc tích hợp chưa kiểm tra |
-| **Nhận xét review có hành động được?** | Có quan sát, ví dụ tác động và đề nghị xác minh cụ thể |
+| **Is the goal clear?** | User or business problem being solved is known |
+| **What is the requirement source?** | Reliable spec/issue/contract exists; conflicts have been flagged |
+| **Are there acceptance criteria?** | Normal, boundary, and out-of-scope cases are known |
+| **What must remain unchanged?** | Negative scope and suitable regression tests exist |
+| **Does the diff match the scope?** | Every significant change has a reason; no hard-to-explain side edits |
+| **Were callers and input data checked?** | Did not read only the modified method |
+| **Are API and external boundaries covered?** | Clients, data types, errors, and versioning considered when relevant |
+| **Are side effects or historical state involved?** | Clear on what is written/published and preserved after errors |
+| **Where is the biggest risk?** | Money, authorization, data, reliability, and operations prioritized appropriately |
+| **Do tests prove the right requirement?** | Data distinguishes right/wrong, not only happy paths |
+| **What evidence is missing?** | Unchecked environments, error paths, or integrations explicitly stated |
+| **Are review comments actionable?** | Include observations, impact examples, and concrete verification requests |
 
-Checklist là **công cụ hỗ trợ suy nghĩ**, không phải máy chấm điểm. Một PR về phân quyền có thể cần phân tích sâu hơn nhiều so với PR định dạng, dù cả hai đều tích đủ các ô chung.
+A checklist is a **thinking aid**, not a grading machine. An authorization PR may require far deeper analysis than a formatting PR, even if both check off the general boxes.
 
-## 15. Bài tập: review thay đổi điều kiện hoàn tiền
+## 15. Exercise: Reviewing a Refund Condition Change
 
-Một ứng dụng cho phép hoàn tiền khi đơn **đã thanh toán**, **chưa hoàn tiền**, người yêu cầu **là chủ đơn** và thời gian từ lúc thanh toán **không quá 30 ngày**. Một PR có mục tiêu “cho phép yêu cầu hoàn tiền vào đúng ngày thứ 30”, nhưng tác giả sửa phương thức thành:
+An application allows refunds when an order is **paid**, **not yet refunded**, the requester **is the order owner**, and the time since payment is **no more than 30 days**. A PR aims to “allow refund requests on day 30 itself,” and the author edits the method to:
 
 ```java
-// Đây là ví dụ cần review, chưa phải triển khai hoàn chỉnh.
+// Example for review, not a complete implementation.
 boolean canRefund(
         boolean paid,
         boolean alreadyRefunded,
@@ -685,23 +685,23 @@ boolean canRefund(
 }
 ```
 
-Giả sử trước PR, điều kiện thời gian là `daysSincePayment < 30L`, còn các điều kiện khác đều phải đúng. Phương thức này mới xét **điều kiện đủ**, chưa thực hiện giao dịch hoàn tiền thật. Một luồng thực hiện hoàn tiền còn cần bảo đảm giá trị tiền, ghi nhận trạng thái, giao tiếp với cổng thanh toán và xử lý yêu cầu lặp.
+Assume prior to this PR the time condition was `daysSincePayment < 30L`, and all other conditions had to be true. This method only checks **eligibility** and does not execute an actual refund transaction. A real refund execution flow must also ensure monetary amounts, state recording, payment gateway communication, and duplicate request handling.
 
-Hãy thực hiện:
+Complete the following:
 
-1. **Viết lại mục tiêu:** hành vi nào được phép đổi và những điều kiện nào phải giữ nguyên?
-2. **Chỉ ra thay đổi ngoài phạm vi:** biểu thức `(!alreadyRefunded || ownerMatches)` có giữ yêu cầu “chưa hoàn tiền **và** đúng chủ đơn” không?
-3. **Lập bảng dữ liệu biên:** tại ngày 29, 30 và 31; chọn các giá trị `paid`, `alreadyRefunded` và `ownerMatches` để phân biệt code đúng/sai.
-4. **Xem giả định thời gian:** `daysSincePayment` được tính từ hai `Instant`, từ ngày lịch theo múi giờ hay từ dữ liệu khác? Giá trị âm có hợp lệ không? Khi nào một ngày bắt đầu/kết thúc?
-5. **Phân loại rủi ro:** sai điều kiện quyền, hoàn tiền trùng, sai thời hạn và lỗi khi dịch vụ thanh toán timeout có hậu quả gì?
-6. **Đề xuất sửa tối thiểu:** giữ mọi điều kiện cần và chỉ thay ngưỡng thời gian đúng yêu cầu.
-7. **Viết unit tests JUnit 5** cho trường hợp đúng ngày 30, quá hạn, không phải chủ đơn, đơn đã hoàn và chưa thanh toán.
-8. **Nêu bằng chứng bổ sung** để review luồng hoàn tiền thật: trạng thái lưu, idempotency, transaction, thông báo kết quả và khả năng đối soát.
-9. **Xác định phạm vi ảnh hưởng:** API hoàn tiền, giao diện, dữ liệu giao dịch và log có cần kiểm tra không? Cần biết thêm gì trước khi khẳng định?
-10. **Viết hai nhận xét PR:** một nhận xét cần sửa trước merge và một câu hỏi làm rõ giả định về thời gian, đều có ví dụ cụ thể.
+1. **Restate the goal:** which behavior is allowed to change and which conditions must remain unchanged?
+2. **Identify out-of-scope change:** does `(!alreadyRefunded || ownerMatches)` preserve the requirement “not yet refunded **and** matching owner”?
+3. **Build a boundary data table:** at days 29, 30, and 31; pick values for `paid`, `alreadyRefunded`, and `ownerMatches` that distinguish right/wrong code.
+4. **Examine time assumptions:** is `daysSincePayment` computed from two `Instant`s, calendar dates in a timezone, or other data? Are negative values valid? When does a day start/end?
+5. **Classify risks:** what are the consequences of wrong permission checks, duplicate refunds, wrong time limits, and payment service timeout errors?
+6. **Propose a minimal fix:** keep all required conditions and update only the time threshold to match the requirement.
+7. **Write JUnit 5 unit tests** for exactly day 30, overdue, non-owner, already refunded, and unpaid.
+8. **List additional evidence** needed to review the real refund flow: state persistence, idempotency, transactions, result notifications, and reconciliation capability.
+9. **Identify impact scope:** do refund APIs, UI, transaction data, and logs need checking? What more do you need to know before making claims?
+10. **Write two PR comments:** one requiring a fix before merge and one question clarifying time assumptions, both with concrete examples.
 
-**Gợi ý:** reviewer không chỉ xác nhận dấu `<=` ở thời hạn đã xuất hiện. Cần đảm bảo **các điều kiện không thuộc yêu cầu vẫn được giữ**, đặc biệt điều kiện phân quyền và chống hoàn trùng. Còn việc ngày thứ 30 được tính chính xác thế nào phải dựa trên hợp đồng thời gian, không suy ra từ một biến `long`.
+**Hint:** reviewers should not merely verify that `<=` appeared on the time limit. Ensure **conditions outside the request are preserved**, especially authorization and duplicate-refund prevention. How day 30 is precisely calculated must follow the time contract, not be guessed from a `long` variable.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Rà soát mã bắt đầu từ hiểu yêu cầu, phạm vi và rủi ro của thay đổi.** Đọc diff mà không biết mục tiêu dễ dẫn đến nhận xét bề mặt hoặc bỏ sót lỗi nghiệp vụ. Hãy chuyển yêu cầu thành tiêu chí kiểm tra, phân biệt hành vi được phép đổi với hành vi phải giữ, theo dõi dữ liệu qua các ranh giới, nhận diện tác dụng phụ và ưu tiên đường rủi ro cao. Khi kết luận, nói rõ **điều đã có bằng chứng, điều còn giả định và kiểm thử nào cần bổ sung**. Một review có giá trị không chỉ giúp patch hiện tại đúng hơn mà còn giúp cả nhóm hiểu vì sao thay đổi này phù hợp và có thể bảo trì an toàn.
+**Code review begins by understanding the requirements, scope, and risks of a change.** Reading a diff without knowing the goal easily leads to superficial comments or missed business bugs. Translate requirements into testable criteria, separate behaviors allowed to change from behaviors that must be preserved, trace data across boundaries, identify side effects, and prioritize high-risk paths. When concluding, state clearly **what has evidence, what remains assumed, and which tests need to be added**. A valuable review not only makes the current patch more accurate, but helps the entire team understand why the change fits and can be safely maintained.

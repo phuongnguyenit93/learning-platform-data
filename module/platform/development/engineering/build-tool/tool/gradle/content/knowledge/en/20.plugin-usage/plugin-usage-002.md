@@ -1,26 +1,26 @@
-# Core plugin, plugin ngoài và plugin tự xây dựng
+# Core Plugins, External Plugins, and Custom Plugins
 
-**Chủ đề:** Build Tool Gradle  
-**Nhóm kiến thức:** Sử dụng plugin
+**Topic:** Build Tool Gradle  
+**Knowledge Group:** Plugin Usage
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **plugin là thành phần mở rộng mô hình build**: thêm task, dependency configuration, extension DSL, conventions và các tích hợp khác.
-2. Phân biệt ba nguồn plugin: **core plugin** có sẵn trong bản phân phối Gradle, **plugin ngoài** từ Gradle Plugin Portal/Maven/Ivy repository, và **plugin tự xây dựng** ở buildSrc, included build hoặc repository riêng.
-3. Áp dụng plugin đúng với **plugins { id ... }**, biết trường hợp nào cần **version**, trường hợp nào dùng **pluginManagement** và tại sao **repositories { mavenCentral() }** cho thư viện Java khác **pluginManagement.repositories** cho plugin.
-4. Hiểu sự khác nhau giữa **script plugin**, **precompiled script/convention plugin** và **binary plugin** thực thi giao diện Plugin<Project>, cũng như phạm vi Plugin<Settings> và Plugin<Gradle>.
-5. Tạo một dự án **Java 17 + Gradle Groovy DSL** chạy được: dùng core plugin application, plugin ngoài Spotless, và một binary plugin tự viết bằng Java trong **included build build-logic**.
-6. Tạo **extension cấu hình**, dùng **managed Property<String>**, đăng ký task bằng **tasks.register**, liên kết giá trị theo Provider và nhìn thấy stdout dự đoán được khi chạy.
-7. Biết khi nào nên dùng **buildSrc**, khi nào dùng **build-logic** và khi nào publish plugin thành artifact độc lập; cách kiểm thử, version hóa và cấu hình plugin trong CI.
-8. Chẩn đoán lỗi thường gặp như **Plugin [id: ...] was not found**, không có task sau khi áp plugin, thiếu phiên bản/plugin marker, trùng plugin ID hoặc thiếu plugin dependency trong convention plugin.
+1. Explain that **a plugin is a component that extends the build model**: adding tasks, dependency configurations, DSL extensions, conventions, and other integrations.
+2. Distinguish three plugin sources: **core plugins** bundled with the Gradle distribution, **external plugins** from the Gradle Plugin Portal/Maven/Ivy repositories, and **custom plugins** in buildSrc, an included build, or a private repository.
+3. Apply plugins properly with **plugins { id ... }**, knowing when **version** is required, when to use **pluginManagement**, and why **repositories { mavenCentral() }** for Java libraries differs from **pluginManagement.repositories** for plugins.
+4. Understand the difference between a **script plugin**, a **precompiled script/convention plugin**, and a **binary plugin** implementing the Plugin<Project> interface, as well as Plugin<Settings> and Plugin<Gradle> scopes.
+5. Create a working **Java 17 + Gradle Groovy DSL** project: using the core application plugin, the external Spotless plugin, and a custom binary plugin written in Java inside an **included build build-logic**.
+6. Create a **configuration extension**, use a **managed Property<String>**, register a task with **tasks.register**, wire values via Provider, and observe predictable stdout when running.
+7. Know when to use **buildSrc**, when to use **build-logic**, and when to publish a plugin as a standalone artifact; and how to test, version, and configure plugins in CI.
+8. Diagnose common errors such as **Plugin [id: ...] was not found**, missing tasks after applying a plugin, missing version/plugin marker, duplicate plugin IDs, or missing plugin dependencies in convention plugins.
 
-**Thông điệp chính:** Một plugin được dùng bằng **ID** nhưng nguồn cung cấp rất khác nhau. Core plugin đã đi cùng Gradle; plugin ngoài cần được **resolve** từ nguồn plugin hợp lệ; plugin tự xây dựng phải được **biên dịch hoặc đưa lên plugin classpath** trước khi áp dụng. Plugin là code chạy trong quá trình cấu hình build, nên phải quản lý tương thích phiên bản và quyền thực thi cẩn thận, không coi nó như một JAR của ứng dụng Java.
+**Key Takeaway:** A plugin is referenced by its **ID**, but its sources vary greatly. Core plugins come with Gradle; external plugins must be **resolved** from valid plugin sources; custom plugins must be **compiled or placed on the plugin classpath** before being applied. A plugin is code that runs during build configuration, so version compatibility and execution permissions must be managed carefully rather than treating it like a Java application JAR.
 
-## 1. Plugin là gì và nó thay đổi build như thế nào?
+## 1. What Is a Plugin and How Does It Change a Build?
 
-Gradle giữ một phần lớn hành vi xây dựng dự án trong các plugin có thể tái sử dụng. Chẳng hạn, một build.gradle rất ngắn:
+Gradle keeps most of its project build behavior in reusable plugins. For instance, a very short build.gradle:
 
 ~~~groovy
 plugins {
@@ -28,51 +28,51 @@ plugins {
 }
 ~~~
 
-đã cung cấp một mô hình Java build gồm các nhiệm vụ và dependency configurations quen thuộc, thay vì bạn phải tự gọi javac, jar và viết task dependency thủ công.
+already provides a Java build model with familiar tasks and dependency configurations, instead of having you invoke javac, jar, and write task dependencies manually.
 
-Một plugin có thể:
+A plugin can:
 
-- **Thêm tasks:** compileJava, test, jar, run, spotlessCheck hoặc task nội bộ tự đặt tên.
-- **Thêm configurations:** implementation, compileOnly, runtimeOnly hoặc những cấu hình riêng.
-- **Thêm extensions DSL:** java { }, application { }, publishing { }, greeting { }.
-- **Đặt conventions:** mặc định toolchain Java, cấu trúc thư mục, kiểm tra chất lượng hoặc cấu hình compiler.
-- **Phản ứng với plugin khác:** ví dụ plugin kiểm tra code chỉ đăng ký phần Java khi Java plugin đã được áp dụng.
-- **Đăng ký artifact variants và tích hợp dependency resolution** khi một plugin có nhiệm vụ đó.
+- **Add tasks:** compileJava, test, jar, run, spotlessCheck, or custom-named internal tasks.
+- **Add configurations:** implementation, compileOnly, runtimeOnly, or custom configurations.
+- **Add DSL extensions:** java { }, application { }, publishing { }, greeting { }.
+- **Set conventions:** default Java toolchain, directory structure, quality checks, or compiler settings.
+- **React to other plugins:** for example, a code-checking plugin only registers Java checks when the Java plugin has been applied.
+- **Register artifact variants and integrate dependency resolution** when a plugin is designed for that role.
 
-Plugin thường được **áp dụng trong configuration phase**. Khi apply, nó tạo/cấu hình mô hình build; task actions thực sự chạy ở execution phase. **Không nên** chạy một công cụ ngoài, tải dữ liệu tùy tiện hoặc đọc toàn bộ file outputs ngay trong Plugin.apply nếu có thể đăng ký task rồi để Gradle chạy đúng giai đoạn.
+Plugins are normally **applied during the configuration phase**. When applied, they create/configure the build model; task actions actually run in the execution phase. You **should not** run an external tool, download arbitrary data, or read all output files directly inside Plugin.apply if you can register a task and let Gradle run it in the right phase.
 
-### 1.1. Ba nguồn plugin
+### 1.1. Three Plugin Sources
 
-| Tiêu chí | Core plugin | Plugin ngoài | Plugin tự xây dựng |
+| Criterion | Core Plugin | External Plugin | Custom Plugin |
 |---|---|---|---|
-| Nguồn | Đi kèm Gradle distribution | Gradle Plugin Portal hoặc plugin repository | Code của nhóm: buildSrc, included build, JAR publish |
-| Ví dụ ID | java, java-library, application, maven-publish | com.diffplug.spotless | edu.example.greeting |
-| Có phải thêm version trong plugins block? | **Không** | Thường **có**, trừ khi version được quản lý tại nơi khác | **Không** nếu có sẵn từ included build/buildSrc; có nếu được publish và resolve như plugin ngoài |
-| Plugin code ở đâu? | Trong bản Gradle đang chạy | JAR và dependencies resolve qua plugin repositories | Java/Groovy/Kotlin hoặc script được compile thành plugin |
-| Có cần mạng lúc chạy build đầu tiên? | Không để tải chính core plugin | Thường có nếu cache chưa có | Local build không cần repository ngoài cho chính plugin; code plugin vẫn có thể có dependencies ngoài |
-| Ai chịu trách nhiệm nâng cấp? | Nâng Gradle Wrapper/distribution | Chọn plugin version tương thích | Nhóm sở hữu code và chính sách release |
-| Độ phù hợp | Nhu cầu chuẩn Java, application, publishing | Formatting, coverage, framework, static analysis | Chuẩn nội bộ, task/domain đặc thù, tái sử dụng build logic |
+| Source | Bundled with Gradle distribution | Gradle Plugin Portal or plugin repository | Team's own code: buildSrc, included build, published JAR |
+| Example ID | java, java-library, application, maven-publish | com.diffplug.spotless | edu.example.greeting |
+| Must add version in plugins block? | **No** | Usually **yes**, unless version is managed elsewhere | **No** if provided by included build/buildSrc; yes if published and resolved like an external plugin |
+| Where does plugin code live? | Inside the running Gradle distribution | JAR and dependencies resolved via plugin repositories | Java/Groovy/Kotlin or script compiled into a plugin |
+| Need network on first build run? | Not to download the core plugin itself | Usually yes if not yet cached | Local build needs no external repository for the plugin itself; plugin code may still have external dependencies |
+| Who is responsible for upgrades? | Upgrading Gradle Wrapper/distribution | Choosing compatible plugin versions | Team owning the code and release policy |
+| Best suited for | Standard Java, application, publishing needs | Formatting, coverage, frameworks, static analysis | Internal standards, domain-specific tasks, reusable build logic |
 
-**Plugin ngoài không đồng nghĩa plugin kém an toàn**, còn plugin tự xây dựng không tự động đáng tin. Cả hai đều là code có thể đọc file, gọi mạng hoặc thực hiện hành động trong quyền hạn của Gradle process. Cần xác minh nguồn, version, license, maintenance, khả năng tương thích và quy trình nâng cấp.
+**External plugins do not automatically mean unsafe plugins**, and custom plugins are not automatically trustworthy. Both are code that can read files, make network calls, or perform actions under the permissions of the Gradle process. You need to verify the source, version, license, maintenance, compatibility, and upgrade process.
 
-## 2. Core plugin: có sẵn trong Gradle distribution
+## 2. Core Plugins: Built Into the Gradle Distribution
 
-Một số core plugin thường dùng:
+Some commonly used core plugins:
 
-| Plugin ID | Công dụng |
+| Plugin ID | Purpose |
 |---|---|
-| **java** | Biên dịch Java, chạy tests, tạo JAR, thiết lập Java source sets và dependency configurations |
-| **java-library** | Mở rộng Java Plugin cho thư viện, cung cấp api/implementation separation |
-| **application** | Mở rộng mô hình Java với application entry point, task run và distribution |
-| **groovy** | Hỗ trợ nguồn Groovy, dựa trên mô hình Java |
-| **maven-publish** | Định nghĩa publications, publish artifact và metadata lên Maven repository |
-| **signing** | Ký artifacts khi quy trình publication yêu cầu |
-| **checkstyle** | Tích hợp công cụ Checkstyle vào lifecycle kiểm tra Java |
-| **jacoco** | Tích hợp Java code coverage qua JaCoCo |
-| **java-gradle-plugin** | Công cụ dành cho tác giả binary Gradle plugin: descriptor, validation, TestKit, metadata |
-| **groovy-gradle-plugin** | Công cụ biên dịch precompiled Groovy DSL script plugins |
+| **java** | Compiles Java, runs tests, builds JARs, sets up Java source sets and dependency configurations |
+| **java-library** | Extends the Java Plugin for libraries, providing api/implementation separation |
+| **application** | Extends the Java model with an application entry point, run task, and distribution |
+| **groovy** | Supports Groovy sources, built on top of the Java model |
+| **maven-publish** | Defines publications, publishes artifacts and metadata to Maven repositories |
+| **signing** | Signs artifacts when publication workflows require it |
+| **checkstyle** | Integrates the Checkstyle tool into the Java verification lifecycle |
+| **jacoco** | Integrates Java code coverage via JaCoCo |
+| **java-gradle-plugin** | Tools for binary Gradle plugin authors: descriptors, validation, TestKit, metadata |
+| **groovy-gradle-plugin** | Tools for compiling precompiled Groovy DSL script plugins |
 
-Core plugin được áp dụng bằng ID ngắn, ví dụ:
+Core plugins are applied by short ID, for example:
 
 ~~~groovy
 plugins {
@@ -84,17 +84,17 @@ application {
 }
 ~~~
 
-**Không viết**:
+**Do not write**:
 
 ~~~groovy
-// Sai ý tưởng: core plugin được version theo Gradle distribution,
-// không chọn phiên bản độc lập kiểu external plugin.
+// Wrong idea: core plugins are versioned with the Gradle distribution,
+// not chosen with an independent version like external plugins.
 plugins {
     id 'java' version '17.0'
 }
 ~~~
 
-Số 17 trong ngữ cảnh Java là **Java toolchain/target**, không phải version của Gradle Java Plugin. Dùng:
+The number 17 in a Java context is the **Java toolchain/target**, not the Gradle Java Plugin version. Use:
 
 ~~~groovy
 plugins {
@@ -108,32 +108,32 @@ java {
 }
 ~~~
 
-Cần phân biệt:
-- **Gradle version:** chọn bằng Gradle Wrapper (ví dụ Gradle 9.x).
-- **Java runtime để chạy Gradle:** JDK mà Gradle daemon sử dụng, phải thỏa Gradle compatibility matrix.
-- **Java toolchain để compile/test:** cấu hình bằng JavaLanguageVersion.of(17).
-- **External plugin version:** phiên bản của JAR plugin được yêu cầu qua plugins block.
+Distinguish between:
+- **Gradle version:** chosen via the Gradle Wrapper (e.g., Gradle 9.x).
+- **Java runtime running Gradle:** the JDK used by the Gradle daemon, which must satisfy the Gradle compatibility matrix.
+- **Java toolchain for compile/test:** configured via JavaLanguageVersion.of(17).
+- **External plugin version:** the version of the plugin JAR requested via the plugins block.
 
-Bốn version này **không phải cùng một thứ**.
+These four versions **are not the same thing**.
 
-### 2.1. Một core plugin có thể áp dụng plugin khác
+### 2.1. A Core Plugin Can Apply Other Plugins
 
-Ví dụ:
-- application cung cấp tính năng Java và application.
-- java-library thêm mô hình Java library trên nền Java.
-- java-gradle-plugin giúp xây plugin và tự áp dụng các mô hình Java cần thiết.
+For example:
+- application provides Java and application capabilities.
+- java-library adds the Java library model on top of Java.
+- java-gradle-plugin helps build plugins and automatically applies the necessary Java models.
 
-Bạn không cần gọi id 'java' thêm lần nữa chỉ vì application đã cung cấp mô hình Java. Nếu một plugin được áp dụng từ hai đường, Gradle không tự tạo hai bản độc lập của cùng ID trên cùng project; nhưng việc cấu hình chồng chéo nhiều lần vẫn có thể gây khó hiểu.
+You do not need to call id 'java' again just because application already provides the Java model. If a plugin is applied via two paths, Gradle does not create two independent instances of the same ID on the same project; however, overlapping configuration multiple times can still cause confusion.
 
-### 2.2. Core plugin không bắt buộc có ID "org.gradle.*"
+### 2.2. Core Plugins Do Not Require "org.gradle.*" IDs
 
-Core plugin phổ biến dùng ID ngắn như java, application, base, jacoco. Một số plugin Gradle có tên giàu namespace, nhưng đừng dùng tiền tố org.gradle cho **plugin ID tự tạo**: namespace đó thuộc Gradle và có quy tắc reserved. Nên đặt ID plugin của tổ chức theo dạng reverse-domain như com.company.java-conventions hoặc edu.example.greeting.
+Common core plugins use short IDs such as java, application, base, jacoco. Some Gradle plugins have namespaced names, but never use the org.gradle prefix for **custom plugin IDs**: that namespace belongs to Gradle and has reserved rules. Organization plugin IDs should follow reverse-domain style like com.company.java-conventions or edu.example.greeting.
 
-## 3. Plugin ngoài: plugin được publish và cần resolution
+## 3. External Plugins: Published Plugins Requiring Resolution
 
-### 3.1. plugins block với phiên bản cụ thể
+### 3.1. plugins Block with a Specific Version
 
-Một plugin ngoài tiêu biểu là Spotless để kiểm tra/định dạng mã. Cú pháp Groovy DSL:
+A typical external plugin is Spotless for code checking/formatting. Groovy DSL syntax:
 
 ~~~groovy
 plugins {
@@ -141,9 +141,9 @@ plugins {
 }
 ~~~
 
-Phiên bản 8.11.0 là bản Spotless được đăng trên Gradle Plugin Portal vào tháng 11/2026. Không nên viết version 'latest' rồi kỳ vọng mọi build luôn tái lập. Đối với dự án thật, hãy pin một version đã kiểm thử cùng Gradle Wrapper/JDK của nhóm.
+Version 8.11.0 is a Spotless release published on the Gradle Plugin Portal in November 2026. You should not write version 'latest' and expect every build to remain reproducible. For real projects, pin a version tested with your team's Gradle Wrapper/JDK.
 
-Sau khi plugin được áp dụng:
+After the plugin is applied:
 
 ~~~groovy
 spotless {
@@ -155,13 +155,13 @@ spotless {
 }
 ~~~
 
-Bạn có thể thấy tasks như spotlessCheck và spotlessApply. Ví dụ này chỉ dùng hai formatter steps phổ biến, không cần tải formatter Java bên thứ ba. Trong dự án thật, có thể bổ sung Google Java Format/Eclipse/Prettier theo khả năng của phiên bản plugin và cấu hình công cụ formatter riêng.
+You can see tasks such as spotlessCheck and spotlessApply. This example only uses two common formatter steps and does not need to download third-party Java formatters. In a real project, Google Java Format/Eclipse/Prettier can be added depending on the plugin version's capabilities and separate formatter tool configuration.
 
-**Khác với dependency của ứng dụng:** Spotless plugin code được tải và chạy **trong Gradle build process**. Nó không đồng nghĩa application runtime có một library com.diffplug.spotless trong runtimeClasspath; application dependency nên khai báo riêng trong dependencies { implementation ... } khi mã ứng dụng cần.
+**Unlike an application dependency:** Spotless plugin code is downloaded and executed **inside the Gradle build process**. It does not mean the application runtime has a com.diffplug.spotless library on runtimeClasspath; application dependencies must be declared separately in dependencies { implementation ... } when application code needs them.
 
-### 3.2. Plugin repository khác dependency repository
+### 3.2. Plugin Repositories Differ from Dependency Repositories
 
-Hai khối nhìn tương tự nhưng làm việc khác:
+Two blocks look similar but do different jobs:
 
 **settings.gradle:**
 
@@ -173,7 +173,7 @@ pluginManagement {
 }
 ~~~
 
-Dùng để Gradle tìm **plugin implementation và marker artifacts** khi xử lý plugins { id ... version ... }. Gradle Plugin Portal là nguồn mặc định của plugins DSL nếu không tùy chỉnh nguồn; khi bạn tự định nghĩa pluginManagement.repositories, hãy thêm rõ gradlePluginPortal() nếu muốn dùng nó.
+Used by Gradle to find **plugin implementations and marker artifacts** when processing plugins { id ... version ... }. The Gradle Plugin Portal is the default source for the plugins DSL if no custom sources are configured; when you define pluginManagement.repositories yourself, explicitly add gradlePluginPortal() if you want to use it.
 
 **build.gradle:**
 
@@ -187,12 +187,12 @@ dependencies {
 }
 ~~~
 
-Dùng để tìm **library modules của ứng dụng**. Đặt mavenCentral() trong repositories của project **không tự làm** external plugin ID resolve được nếu plugin repository/marker cần thiết không được cấu hình.
+Used to find **application library modules**. Putting mavenCentral() in project repositories **does not automatically make** an external plugin ID resolve if the required plugin repository/marker is not configured.
 
-Nếu plugin được publish vào Maven repository nội bộ, có thể cấu hình:
+If a plugin is published to an internal Maven repository, you can configure:
 
 ~~~groovy
-// settings.gradle (mẫu, repository URL cần là nơi thực tế).
+// settings.gradle (sample; repository URL must point to an actual host).
 pluginManagement {
     repositories {
         maven {
@@ -203,31 +203,31 @@ pluginManagement {
 }
 ~~~
 
-Đây chỉ là **mẫu minh họa**, tên miền example.org không đại diện cho một repository thực tế có plugin. Với repository riêng cần quản lý credentials/token an toàn; không commit mật khẩu trong script.
+This is an **illustrative sample**; the example.org domain does not represent a real repository hosting plugins. For private repositories, manage credentials/tokens securely; do not commit passwords in scripts.
 
-### 3.3. Plugin marker artifact là gì?
+### 3.3. What Is a Plugin Marker Artifact?
 
-plugins DSL nhận **plugin ID + version**, trong khi Maven/Ivy repositories lưu **module coordinates**. Gradle thường tìm một **plugin marker artifact** nối ID tới JAR plugin:
+The plugins DSL accepts a **plugin ID + version**, while Maven/Ivy repositories store **module coordinates**. Gradle typically looks for a **plugin marker artifact** linking the ID to the plugin JAR:
 
 ~~~text
 Plugin request:
   id      = com.diffplug.spotless
   version = 8.11.0
 
-Plugin marker coordinates theo quy tắc:
+Plugin marker coordinates by convention:
   com.diffplug.spotless:com.diffplug.spotless.gradle.plugin:8.11.0
 
-Marker metadata --> module chứa plugin implementation
-                   --> JAR và các dependencies của plugin
+Marker metadata --> module containing plugin implementation
+                --> plugin JAR and its dependencies
 ~~~
 
-Không phải mọi JAR có chứa Plugin<Project> đều tự có marker để Gradle tìm bằng plugins DSL. Khi bạn publish plugin bằng **java-gradle-plugin + maven-publish**, Gradle có thể tạo plugin descriptors và plugin marker publications. Nếu tổ chức publish JAR thủ công nhưng quên marker, plugins { id ... version ... } có thể báo plugin không tìm thấy dù JAR tồn tại ở một Maven repository.
+Not every JAR containing a Plugin<Project> automatically has a marker for Gradle to find via the plugins DSL. When you publish a plugin using **java-gradle-plugin + maven-publish**, Gradle can generate plugin descriptors and plugin marker publications. If an organization publishes a JAR manually and forgets the marker, plugins { id ... version ... } may report plugin not found even though the JAR exists in a Maven repository.
 
-**Không nhầm marker module với application library:** Plugin marker và implementation nằm trên **plugin classpath**; không phải tự động ở implementation/runtimeOnly của mã Java ứng dụng.
+**Do not confuse the marker module with an application library:** The plugin marker and implementation reside on the **plugin classpath**; they are not automatically on implementation/runtimeOnly of Java application code.
 
-### 3.4. Quản lý version trong settings
+### 3.4. Managing Versions in Settings
 
-Bạn có thể đặt default plugin version trong pluginManagement:
+You can set a default plugin version in pluginManagement:
 
 ~~~groovy
 // settings.gradle
@@ -241,7 +241,7 @@ pluginManagement {
 }
 ~~~
 
-Khi đó project có thể dùng:
+Then a project can use:
 
 ~~~groovy
 // app/build.gradle
@@ -250,11 +250,11 @@ plugins {
 }
 ~~~
 
-Plugin vẫn được resolve từ repository, nhưng version được quản lý tập trung. Tương tự, version catalog cho phép dùng alias(libs.plugins.spotless) khi có [plugins] entry trong libs.versions.toml.
+The plugin is still resolved from the repository, but the version is managed centrally. Similarly, a version catalog allows using alias(libs.plugins.spotless) when there is a [plugins] entry in libs.versions.toml.
 
-### 3.5. apply false trong multi-project build
+### 3.5. apply false in Multi-Project Builds
 
-Nếu có nhiều subprojects, root build.gradle có thể khai báo plugin ngoài một lần mà **chưa áp vào root**:
+If there are multiple subprojects, root build.gradle can declare an external plugin once without **applying it to root**:
 
 ~~~groovy
 // root build.gradle
@@ -263,7 +263,7 @@ plugins {
 }
 ~~~
 
-Một subproject có thể yêu cầu:
+A subproject can request:
 
 ~~~groovy
 // app/build.gradle
@@ -272,28 +272,28 @@ plugins {
 }
 ~~~
 
-Ý nghĩa:
-- **apply false** đưa plugin request/version vào classpath/scope thích hợp nhưng **không áp plugin cho root project**.
-- Project muốn dùng vẫn phải áp dụng rõ ràng.
-- Không suy rằng root áp plugin thì mọi subprojects đã có spotless tasks.
-- Một core plugin không cần chọn version độc lập; không dùng apply false cho core plugin chỉ để “dự trữ” một JAR đã có sẵn.
+Meaning:
+- **apply false** places the plugin request/version into the appropriate classpath/scope, **without applying the plugin to the root project**.
+- Any project that wants to use it must still apply it explicitly.
+- Do not assume that because root declared the plugin, every subproject automatically has spotless tasks.
+- A core plugin does not need an independent version chosen; do not use apply false on a core plugin just to "reserve" a JAR that is already bundled.
 
-Khi tổ chức đã dùng pluginManagement hoặc convention plugin để quản lý version/application, không nhất thiết thêm apply false ở root nữa. Chọn một chiến lược nhất quán.
+When an organization already uses pluginManagement or convention plugins to manage versions/application, there is no strict need to add apply false at root as well. Choose one consistent strategy.
 
-## 4. Plugin tự xây dựng có những hình thức nào?
+## 4. What Forms Can Custom Plugins Take?
 
-**“Tự xây dựng” là nguồn sở hữu code**, còn **“script / precompiled / binary” là hình thức triển khai**. Đừng dùng hai cách phân loại như những nhóm hoàn toàn loại trừ nhau.
+**"Custom" refers to code ownership**, whereas **"script / precompiled / binary" refers to the deployment form**. Do not treat these two classifications as mutually exclusive groups.
 
-| Hình thức | Code nằm ở đâu? | Cách áp dụng | Khi nào dùng? |
+| Form | Where does the code live? | How is it applied? | When to use? |
 |---|---|---|---|
-| **Script plugin** | Một file .gradle riêng | apply from: 'gradle/common.gradle' | Script rất nhỏ, ngắn hạn hoặc cần duy trì hệ thống cũ |
-| **Precompiled script plugin** | buildSrc/src/main/groovy/*.gradle hoặc included build | plugins { id 'java-conventions' } | Quy ước dùng chung, ít code Java/Groovy phức tạp |
-| **Binary plugin** | Class implement Plugin<Project> biên dịch thành JAR | plugins { id 'edu.example.greeting' } | Task/extension phức tạp, cần test và tái sử dụng giữa nhiều builds |
-| **Binary plugin publish** | JAR và marker trên Maven/Ivy/Plugin Portal | plugins { id 'com.company.plugin' version 'x.y.z' } | Dùng nội bộ nhiều repository hoặc chia sẻ bên ngoài |
+| **Script plugin** | A separate .gradle file | apply from: 'gradle/common.gradle' | Very small, short-term scripts or maintaining legacy systems |
+| **Precompiled script plugin** | buildSrc/src/main/groovy/*.gradle or included build | plugins { id 'java-conventions' } | Shared conventions with little complex Java/Groovy code |
+| **Binary plugin** | Class implementing Plugin<Project> compiled into a JAR | plugins { id 'edu.example.greeting' } | Complex tasks/extensions needing testing and reuse across builds |
+| **Published binary plugin** | JAR and marker on Maven/Ivy/Plugin Portal | plugins { id 'com.company.plugin' version 'x.y.z' } | Used internally across many repositories or shared externally |
 
-### 4.1. Script plugin truyền thống
+### 4.1. Traditional Script Plugins
 
-Ví dụ một file:
+Example of a file:
 
 ~~~groovy
 // gradle/java-conventions.gradle
@@ -304,19 +304,19 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Áp dụng trong project build.gradle:
+Applied in a project build.gradle:
 
 ~~~groovy
 apply from: "$rootDir/gradle/java-conventions.gradle"
 ~~~
 
-Đây là cơ chế **legacy script plugin**. Ưu điểm: dễ viết. Nhược điểm: khó test/tái sử dụng/kiểm soát dependencies, ít type safety, có thể khó tối ưu cấu hình.
+This is the **legacy script plugin** mechanism. Pros: easy to write. Cons: hard to test/reuse/control dependencies, little type safety, and can be difficult to optimize configuration.
 
-**Quan trọng:** Một script được áp qua apply from không phải một build.gradle project thông thường. Bạn không được đặt plugins { ... } block vào script plugin legacy rồi mong cơ chế plugins DSL hoạt động như file build.gradle chính. Dùng apply plugin: ... trong script hoặc chuyển sang precompiled convention plugin.
+**Important:** A script applied via apply from is not a regular project build.gradle. You cannot put a plugins { ... } block inside a legacy script plugin and expect the plugins DSL mechanism to work like a main build.gradle file. Use apply plugin: ... inside the script or switch to a precompiled convention plugin.
 
-### 4.2. Precompiled script plugin (convention plugin)
+### 4.2. Precompiled Script Plugins (Convention Plugins)
 
-Gradle có thể compile một script .gradle thành plugin có ID riêng. Ví dụ trong buildSrc:
+Gradle can compile a .gradle script into a plugin with its own ID. For example, in buildSrc:
 
 ~~~text
 buildSrc/
@@ -350,7 +350,7 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-**build.gradle của subproject:**
+**Subproject's build.gradle:**
 
 ~~~groovy
 plugins {
@@ -358,19 +358,19 @@ plugins {
 }
 ~~~
 
-ID **java-conventions** lấy từ tên file java-conventions.gradle. Đây là **ví dụ thay thế** cho cách tự xây dựng binary plugin ở bài lab chính; không đặt đồng thời vào cùng project rồi tự suy luận thứ tự apply.
+The **java-conventions** ID comes from the filename java-conventions.gradle. This is an **alternative example** to building a binary plugin in the main lab; do not place both in the same project and guess the apply order.
 
-Ưu điểm:
-- Gọn với quy ước ứng dụng plugin khác, cấu hình toolchain và compiler.
-- Có thể kiểm thử build logic.
-- Dùng cùng cú pháp plugins { id '...' } mà các subprojects quen thuộc.
-- Nói rõ “project này chọn quy ước Java” thay vì root âm thầm cấu hình bằng subprojects { ... }.
+Advantages:
+- Concise for conventions applying other plugins, configuring toolchains, and setting compiler options.
+- Build logic can be tested.
+- Uses the same plugins { id '...' } syntax familiar to subprojects.
+- Explicitly states "this project opts into Java conventions" instead of root silently configuring via subprojects { ... }.
 
-**buildSrc** được Gradle biên dịch trước main build và đưa vào classpath của các project build scripts. Nó tiện cho project nhỏ, nhưng thay đổi buildSrc có thể làm nhiều project phải cấu hình lại. Included build **build-logic** giúp tách biệt rõ hơn và thường dễ mở rộng trong multi-project builds.
+**buildSrc** is compiled by Gradle before the main build and placed on the classpath of project build scripts. It is convenient for small projects, but changing buildSrc can cause many projects to reconfigure. An included build **build-logic** provides cleaner separation and generally scales better in multi-project builds.
 
-### 4.3. Binary plugin và Plugin<Project>
+### 4.3. Binary Plugins and Plugin<Project>
 
-Một plugin Java thường là class:
+A Java plugin is typically a class:
 
 ~~~java
 import org.gradle.api.Plugin;
@@ -384,36 +384,36 @@ public final class ExamplePlugin implements Plugin<Project> {
 }
 ~~~
 
-Đây là **class minh họa**, không phải cả dự án chạy độc lập. Gradle gọi apply(...) khi plugin được áp dụng. Trong đó bạn có thể:
-- Áp dụng core/community plugins phụ thuộc.
-- Tạo extensions và managed configuration properties.
-- Đăng ký tasks bằng project.getTasks().register(...).
-- Đặt conventions thay vì hardcode vào task actions.
-- Đăng ký dependencies, configurations, artifacts hoặc plugin callbacks.
+This is an **illustrative class**, not a standalone runnable project. Gradle calls apply(...) when the plugin is applied. Inside it, you can:
+- Apply dependent core/community plugins.
+- Create extensions and managed configuration properties.
+- Register tasks using project.getTasks().register(...).
+- Set conventions instead of hardcoding inside task actions.
+- Register dependencies, configurations, artifacts, or plugin callbacks.
 
-Với plugin nhắm **Settings** hoặc toàn Gradle build, các interface tương ứng là Plugin<Settings> và Plugin<Gradle>. Không coi mọi plugin đều áp trên Project; plugin ID phải được áp tại đúng scope mà implementation hỗ trợ.
+For plugins targeting **Settings** or the entire Gradle build, the corresponding interfaces are Plugin<Settings> and Plugin<Gradle>. Do not assume every plugin applies to Project; a plugin ID must be applied at the exact scope supported by its implementation.
 
-## 5. Bài lab hoàn chỉnh: core + external + binary plugin tự xây dựng
+## 5. Complete Lab: Core + External + Custom Binary Plugin
 
-Bài lab dưới đây dùng **Gradle Groovy DSL**, **Java 17**, một **included build build-logic** cung cấp binary plugin Java, một **application subproject** và một plugin ngoài **Spotless**.
+The lab below uses **Gradle Groovy DSL**, **Java 17**, an **included build build-logic** providing a Java binary plugin, an **application subproject**, and an external **Spotless** plugin.
 
-Ba plugin sources thực sự xuất hiện:
+Three plugin sources actually appear:
 
-- **Core:** id 'application' trong app/build.gradle; build-logic còn dùng core id 'java-gradle-plugin'.
-- **External:** id 'com.diffplug.spotless' version '8.11.0', lấy từ Gradle Plugin Portal khi chưa có cache.
-- **Custom:** id 'edu.example.greeting', do Java class GreetingPlugin trong **build-logic** cung cấp.
+- **Core:** id 'application' in app/build.gradle; build-logic also uses core id 'java-gradle-plugin'.
+- **External:** id 'com.diffplug.spotless' version '8.11.0', fetched from the Gradle Plugin Portal when not yet cached.
+- **Custom:** id 'edu.example.greeting', provided by the Java class GreetingPlugin in **build-logic**.
 
-Code plugin tự xây dựng **không phải Java application**. Nó được compile để chạy trong Gradle build process, tạo task/extension cho project app. Main.java là ứng dụng độc lập dùng để xác nhận Java 17.
+Custom plugin code **is not a Java application**. It is compiled to run inside the Gradle build process, creating tasks/extensions for the app project. Main.java is a separate application used to verify Java 17.
 
-### 5.1. Môi trường và cấu trúc
+### 5.1. Environment and Structure
 
-Cần:
-- JDK 17 hoặc mới hơn **để chạy phiên bản Gradle phù hợp**; toolchain Java 17 phải có hoặc được provision.
-- Gradle Wrapper được tạo bằng Gradle tương thích với plugin ngoài đã chọn.
-- Network/Plugin Portal khả dụng lần đầu để resolve **Spotless**.
-- Không cần Maven Central cho application sources của bài lab, vì mã app không có external library dependencies.
+Requirements:
+- JDK 17 or newer **to run a compatible Gradle version**; a Java 17 toolchain must be available or provisioned.
+- Gradle Wrapper generated with a Gradle version compatible with the chosen external plugin.
+- Network/Plugin Portal availability on the first run to resolve **Spotless**.
+- Maven Central is not needed for the lab's application sources, because the app code has no external library dependencies.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 plugin-types-lab/
@@ -433,17 +433,17 @@ plugin-types-lab/
     └── src/main/java/demo/app/Main.java
 ~~~
 
-Ban đầu bạn cần tạo hai settings.gradle, hai build.gradle và bốn file Java. Nếu chưa có Wrapper, dùng một Gradle đã cài chạy **gradle wrapper** từ root rồi commit các tệp Wrapper được sinh. Không tự chép một gradle-wrapper.jar không rõ nguồn.
+Initially, you need to create two settings.gradle files, two build.gradle files, and four Java files. If no Wrapper exists yet, use an installed Gradle to run **gradle wrapper** from root, then commit the generated Wrapper files. Do not manually copy an unknown gradle-wrapper.jar.
 
-### 5.2. Root settings.gradle: cấu hình plugin resolution
+### 5.2. Root settings.gradle: Configuring Plugin Resolution
 
 ~~~groovy
 pluginManagement {
-    // Plugin tự viết được build từ included build này.
+    // Custom plugins are built from this included build.
     includeBuild('build-logic')
 
     repositories {
-        // Plugin ngoài như Spotless được resolve ở đây.
+        // External plugins like Spotless are resolved here.
         gradlePluginPortal()
     }
 }
@@ -452,13 +452,13 @@ rootProject.name = 'plugin-types-lab'
 include('app')
 ~~~
 
-**Giải thích:**
-- pluginManagement là cấu hình **sớm**, đặt trước các phần khác của settings.gradle.
-- includeBuild('build-logic') làm Gradle biết một **included plugin build** có thể cung cấp ID custom.
-- gradlePluginPortal() giải quyết external plugin Spotless.
-- include('app') đăng ký subproject ứng dụng.
-- build-logic **không phải** project path :build-logic trong main build; nó là một **included build riêng**.
-- Không bắt buộc phải có root build.gradle trong ví dụ này; root settings.gradle và app/build.gradle đủ để cấu hình main build.
+**Explanation:**
+- pluginManagement is **early** configuration, placed before other sections of settings.gradle.
+- includeBuild('build-logic') tells Gradle that an **included plugin build** can provide custom IDs.
+- gradlePluginPortal() resolves the external Spotless plugin.
+- include('app') registers the application subproject.
+- build-logic is **not** a project path :build-logic in the main build; it is a **separate included build**.
+- A root build.gradle is not strictly required in this example; root settings.gradle and app/build.gradle are enough to configure the main build.
 
 ### 5.3. build-logic/settings.gradle
 
@@ -466,9 +466,9 @@ include('app')
 rootProject.name = 'build-logic'
 ~~~
 
-Đây là **settings của included build**, không cùng file với settings.gradle của main build. Included build có classpath/dependency resolution riêng. Khi custom plugin cần thư viện ngoài, thêm repositories/dependencies vào **build-logic** đúng nơi, không nhầm với app dependencies.
+This is the **settings file of the included build**, not the same file as the main build's settings.gradle. An included build has its own classpath/dependency resolution. When a custom plugin needs external libraries, add repositories/dependencies in **build-logic** at the right place, without confusing them with app dependencies.
 
-### 5.4. build-logic/build.gradle: đăng ký plugin ID
+### 5.4. build-logic/build.gradle: Registering the Plugin ID
 
 ~~~groovy
 plugins {
@@ -491,15 +491,15 @@ gradlePlugin {
 }
 ~~~
 
-**Cơ chế:**
-- java-gradle-plugin là **core plugin** hỗ trợ xây plugin.
-- Nó cung cấp compile dependency Gradle API và task sinh **plugin descriptors**, validation, TestKit integration.
-- gradlePlugin.plugins.register(...) tạo định nghĩa plugin với **ID** và **implementation class**.
-- Gradle tạo metadata trong META-INF/gradle-plugins khi đóng gói plugin.
-- Với included build dùng ngay trong main build, **không phải publish plugin ra Plugin Portal** và app **không khai báo version** cho edu.example.greeting.
-- Nếu bạn chuyển sang publish binary plugin như một release độc lập, cần thêm bước publish và version (xem mục 9).
+**Mechanism:**
+- java-gradle-plugin is a **core plugin** that supports building plugins.
+- It provides the Gradle API compile dependency and tasks for generating **plugin descriptors**, validation, and TestKit integration.
+- gradlePlugin.plugins.register(...) creates a plugin definition with an **ID** and an **implementation class**.
+- Gradle generates metadata in META-INF/gradle-plugins when packaging the plugin.
+- With an included build used directly inside the main build, **there is no need to publish the plugin to the Plugin Portal**, and app **does not declare a version** for edu.example.greeting.
+- If you switch to publishing the binary plugin as an independent release, you need to add publishing steps and a version (see Section 9).
 
-### 5.5. GreetingExtension.java: extension cấu hình có managed Property
+### 5.5. GreetingExtension.java: Configuration Extension with Managed Property
 
 **build-logic/src/main/java/edu/example/GreetingExtension.java**
 
@@ -513,7 +513,7 @@ public abstract class GreetingExtension {
 }
 ~~~
 
-Đây là **managed abstract property**. Gradle cấp triển khai cho property, nên không phải tự new Property<String>. Khi plugin tạo extension tên greeting, build script sẽ có DSL:
+This is a **managed abstract property**. Gradle provides the implementation for the property, so you do not have to manually instantiate Property<String>. When the plugin creates an extension named greeting, the build script gets the DSL:
 
 ~~~groovy
 greeting {
@@ -521,9 +521,9 @@ greeting {
 }
 ~~~
 
-Plugin đặt default recipient bằng convention; người dùng có thể override bằng set. Extension thể hiện **cấu hình ở cấp project**, task tiêu thụ qua Property/Provider.
+The plugin sets a default recipient via convention; users can override it with set. The extension represents **project-level configuration**, which tasks consume via Property/Provider.
 
-### 5.6. GreetingTask.java: task có đầu vào đúng mô hình Gradle
+### 5.6. GreetingTask.java: A Task with Inputs Fitting the Gradle Model
 
 **build-logic/src/main/java/edu/example/GreetingTask.java**
 
@@ -548,14 +548,14 @@ public abstract class GreetingTask extends DefaultTask {
 }
 ~~~
 
-Giải thích:
-- Getter getRecipient() là Property<String> được quản lý.
-- @Input báo Gradle giá trị nào task sử dụng.
-- @TaskAction chạy **khi task được thực thi**, không phải khi plugin apply.
-- getLogger().quiet(...) phát thông điệp có thể thấy với --quiet.
-- Task này **không khai báo output file**, nên không chứng minh up-to-date caching. Đó là chủ ý: nhiệm vụ chỉ in thông báo; nếu sau này task sinh file, cần khai báo @OutputFile/@OutputDirectory phù hợp.
+Explanation:
+- Getter getRecipient() is a managed Property<String>.
+- @Input informs Gradle which value the task uses.
+- @TaskAction runs **when the task is executed**, not when the plugin is applied.
+- getLogger().quiet(...) emits a message visible even with --quiet.
+- This task **does not declare an output file**, so it does not demonstrate up-to-date caching. That is intentional: the task only prints a message; if a task later generates files, it must declare @OutputFile/@OutputDirectory appropriately.
 
-### 5.7. GreetingPlugin.java: áp core plugin, tạo extension, đăng ký task
+### 5.7. GreetingPlugin.java: Applying Core Plugin, Creating Extension, Registering Task
 
 **build-logic/src/main/java/edu/example/GreetingPlugin.java**
 
@@ -571,10 +571,10 @@ import org.gradle.jvm.toolchain.JavaLanguageVersion;
 public final class GreetingPlugin implements Plugin<Project> {
     @Override
     public void apply(Project project) {
-        // Cho project có Java model.
+        // Give the project a Java model.
         project.getPluginManager().apply("java");
 
-        // Đặt Java 17 như convention, người dùng có thể override.
+        // Set Java 17 as a convention; users can override it.
         JavaPluginExtension javaExtension =
                 project.getExtensions()
                         .getByType(JavaPluginExtension.class);
@@ -589,7 +589,7 @@ public final class GreetingPlugin implements Plugin<Project> {
 
         greeting.getRecipient().convention("Gradle");
 
-        // Đăng ký lazy task; không gọi task action ngay.
+        // Register lazy task; do not invoke task action immediately.
         project.getTasks().register(
                 "greetFromPlugin",
                 GreetingTask.class,
@@ -604,26 +604,26 @@ public final class GreetingPlugin implements Plugin<Project> {
 }
 ~~~
 
-**Chi tiết quan trọng:**
-- Plugin<Project> đại diện một plugin được áp cho **Project**.
-- project.getPluginManager().apply("java") áp core Java plugin bằng API, có thể kết hợp với application plugin mà không cần người dùng tự lo thứ tự.
-- JavaPluginExtension cung cấp Java toolchain convention; không lấy Gradle daemon JDK bằng cách gọi System.setProperty.
-- getExtensions().create(...) tạo extension greeting với Property có default "Gradle".
-- tasks.register(...) đăng ký task **lazy**, và task recipient **lấy convention từ Provider extension**. Nếu build.gradle set recipient sau đó, task sẽ lấy giá trị phù hợp khi thực thi.
-- Không nên gọi greeting.getRecipient().get() ngay trong apply chỉ để tính một String; như vậy mất quan hệ cấu hình lười.
-- import org.gradle.api.JavaVersion ở trên không cần dùng cho ví dụ; có thể bỏ đi để file sạch imports. Tác giả plugin thực tế nên chạy compileJava và test để kiểm tra các imports thừa, compatibility.
+**Important Details:**
+- Plugin<Project> represents a plugin applied to a **Project**.
+- project.getPluginManager().apply("java") applies the core Java plugin via API, which can combine with the application plugin without requiring users to manage ordering manually.
+- JavaPluginExtension provides the Java toolchain convention; do not force the Gradle daemon JDK by calling System.setProperty.
+- getExtensions().create(...) creates the greeting extension with a Property defaulting to "Gradle".
+- tasks.register(...) registers the task **lazily**, and the task's recipient **takes its convention from the extension's Provider**. If build.gradle sets recipient afterward, the task picks up the proper value when executed.
+- Do not call greeting.getRecipient().get() directly inside apply just to compute a String; doing so breaks lazy configuration wiring.
+- The import org.gradle.api.JavaVersion above is unused in this example and can be removed to keep imports clean. Real plugin authors should run compileJava and tests to check for unused imports and compatibility.
 
-### 5.8. app/build.gradle: áp đủ ba loại plugin
+### 5.8. app/build.gradle: Applying All Three Plugin Types
 
 ~~~groovy
 plugins {
-    // Core plugin từ Gradle distribution.
+    // Core plugin from the Gradle distribution.
     id 'application'
 
-    // Plugin tự xây từ included build trong pluginManagement.
+    // Custom plugin from the included build in pluginManagement.
     id 'edu.example.greeting'
 
-    // Plugin ngoài có ID và version từ Gradle Plugin Portal.
+    // External plugin with ID and version from Gradle Plugin Portal.
     id 'com.diffplug.spotless' version '8.11.0'
 }
 
@@ -644,13 +644,13 @@ spotless {
 }
 ~~~
 
-**Tại sao không cần id 'java' trong app?** application đã mang mô hình Java và plugin tự viết cũng apply "java". Gradle xử lý việc áp cùng plugin mà không đòi khai báo lặp cho mỗi nguồn.
+**Why isn't id 'java' needed in app?** application already brings the Java model, and our custom plugin also applies "java". Gradle handles applying the same plugin without requiring duplicate declarations for every source.
 
-**Tại sao custom plugin không có version?** ID edu.example.greeting được cung cấp bởi **pluginManagement.includeBuild('build-logic')** ngay trong build này. Nó không phải module publish từ Portal cần version.
+**Why does the custom plugin have no version?** The edu.example.greeting ID is supplied by **pluginManagement.includeBuild('build-logic')** right inside this build. It is not a module published to the Portal requiring a version.
 
-**Tại sao external plugin có version?** Gradle phải biết phiên bản Spotless cần resolve. Bạn có thể đặt version ở pluginManagement hoặc version catalog thay vì lặp ở nhiều build scripts, nhưng **không nên vừa ghim version ở nhiều nơi có giá trị mâu thuẫn**.
+**Why does the external plugin have a version?** Gradle must know which Spotless version to resolve. You can put the version in pluginManagement or a version catalog instead of repeating it in many build scripts, but **never pin conflicting versions in multiple places**.
 
-### 5.9. Java 17 application source
+### 5.9. Java 17 Application Source
 
 **app/src/main/java/demo/app/Main.java**
 
@@ -667,11 +667,11 @@ public final class Main {
 }
 ~~~
 
-Lớp này không import trực tiếp GreetingPlugin hay Spotless. **Build plugin** là công cụ cấu hình build; **Java app** là chương trình chạy do build tạo. Hai classpaths và hai vòng đời khác nhau.
+This class does not directly import GreetingPlugin or Spotless. A **build plugin** is a tool that configures the build; a **Java app** is the runnable program produced by the build. They have two separate classpaths and two separate lifecycles.
 
-### 5.10. Các lệnh chạy và stdout kỳ vọng
+### 5.10. Commands to Run and Expected Stdout
 
-Linux/macOS, từ thư mục root **plugin-types-lab**:
+Linux/macOS, from the **plugin-types-lab** root directory:
 
 ~~~bash
 ./gradlew :app:greetFromPlugin --quiet
@@ -689,30 +689,30 @@ Windows PowerShell:
 .\gradlew.bat :app:tasks --all
 ~~~
 
-**Lệnh 1** chạy task của **custom plugin**. Đầu ra do task action phát:
+**Command 1** runs the **custom plugin's** task. Output emitted by the task action:
 
 ~~~text
 plugin=local; hello=Java 17
 ~~~
 
-**Lệnh 2** chạy chương trình Java qua **core application plugin**. Dòng stdout do Main.main in:
+**Command 2** runs the Java program via the **core application plugin**. Stdout line printed by Main.main:
 
 ~~~text
 app=Java 17
 ~~~
 
-**Lệnh 3** dùng **Spotless external plugin**. Nếu file Main.java không có trailing whitespace và có newline cuối theo config, task kiểm tra phải hoàn thành thành công. Log Gradle phụ thuộc cờ console/phiên bản; không cố định một đoạn stdout giả.
+**Command 3** uses the **Spotless external plugin**. If Main.java has no trailing whitespace and ends with a newline as configured, the check task should succeed. Gradle logs depend on console flags/version; do not assume a fixed fake stdout block.
 
-**Lệnh 4** liệt kê các task được đăng ký. Bạn có thể tìm:
+**Command 4** lists registered tasks. You can find:
 - greetFromPlugin (custom plugin),
-- run và các task Java (core application),
+- run and Java tasks (core application),
 - spotlessCheck / spotlessApply (Spotless plugin).
 
-Nếu phiên bản Spotless không tương thích với Gradle Wrapper/JVM đang dùng, build có thể thất bại trước khi vào task action; kiểm tra tương thích/version theo tài liệu plugin. Bản 8.11.0 là phiên bản được chọn cho ví dụ, không phải bảo đảm mọi cài đặt Gradle cũ đều chạy được.
+If the Spotless version is incompatible with your Gradle Wrapper/JVM, the build may fail before reaching task actions; check compatibility/versions against plugin documentation. Version 8.11.0 was chosen for the example, not as a guarantee that all older Gradle installations can run it.
 
-### 5.11. Đổi cấu hình extension mà không sửa plugin
+### 5.11. Changing Extension Configuration Without Editing the Plugin
 
-Đổi trong app/build.gradle:
+Change in app/build.gradle:
 
 ~~~groovy
 greeting {
@@ -720,31 +720,31 @@ greeting {
 }
 ~~~
 
-Chạy lại:
+Re-run:
 
 ~~~bash
 ./gradlew :app:greetFromPlugin --quiet
 ~~~
 
-Dòng output:
+Output line:
 
 ~~~text
 plugin=local; hello=Nam
 ~~~
 
-Nếu xóa cả block greeting khỏi app/build.gradle, extension sẽ dùng convention("Gradle"), nên task in:
+If you remove the entire greeting block from app/build.gradle, the extension uses convention("Gradle"), so the task prints:
 
 ~~~text
 plugin=local; hello=Gradle
 ~~~
 
-Điều này minh họa giá trị của plugin tự xây: nó định nghĩa **hành vi dùng chung**, còn từng project cấu hình **dữ liệu riêng** qua extension/Provider, không phải copy/paste task code.
+This illustrates the value of a custom plugin: it defines **shared behavior**, while each project configures **its own data** through extensions/Providers, without copy/pasting task code.
 
-## 6. Precompiled convention plugin trong build-logic: lựa chọn ngắn hơn
+## 6. Precompiled Convention Plugins in build-logic: A Shorter Option
 
-Ví dụ binary Java ở mục 5 phù hợp khi bạn cần custom task type, extension và logic API. Nếu chỉ muốn mọi thư viện Java dùng chung toolchain17, compiler encoding và test conventions, một **precompiled Groovy DSL script plugin** có thể gọn hơn.
+The Java binary example in Section 5 fits when you need custom task types, extensions, and API logic. If you only want all Java libraries to share toolchain 17, compiler encoding, and test conventions, a **precompiled Groovy DSL script plugin** can be more concise.
 
-Đây là **một phương án độc lập**, không thay thế trực tiếp cấu trúc Java binary plugin của mục 5 khi copy từng file. Tạo included build riêng với:
+This is a **separate alternative**, not a direct file-by-file replacement for the Java binary plugin structure in Section 5. Create a separate included build with:
 
 ~~~text
 build-logic/
@@ -785,7 +785,7 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Main settings.gradle vẫn có:
+Main settings.gradle still has:
 
 ~~~groovy
 pluginManagement {
@@ -801,17 +801,17 @@ plugins {
 }
 ~~~
 
-- File .gradle được compile thành plugin có ID dựa trên tên file: java17-library-conventions.
-- Plugin này áp dụng core java-library và đặt quy ước Java 17.
-- Không bắt buộc viết class implements Plugin<Project> bằng tay.
-- Nên dùng khi behavior chủ yếu là **áp plugin khác và cấu hình defaults**.
-- Nếu convention plugin muốn áp **external plugin**, project build-logic cần khai báo plugin đó như dependency ở **build logic build**, không chỉ để pluginManagement của main build tìm hộ.
+- The .gradle file is compiled into a plugin whose ID is based on the filename: java17-library-conventions.
+- This plugin applies core java-library and sets Java 17 conventions.
+- You do not have to write a class implementing Plugin<Project> by hand.
+- Use this when behavior mainly consists of **applying other plugins and configuring defaults**.
+- If a convention plugin wants to apply an **external plugin**, the build-logic project must declare that plugin as a dependency in the **build logic build**, not just rely on the main build's pluginManagement to find it.
 
-### 6.1. Kết hợp một external plugin trong convention plugin
+### 6.1. Combining an External Plugin Inside a Convention Plugin
 
-Đối với Spotless được áp bên trong precompiled script plugin:
+For applying Spotless inside a precompiled script plugin:
 
-**build-logic/build.gradle — đoạn bổ sung nếu đang dùng groovy-gradle-plugin:**
+**build-logic/build.gradle — additional snippet when using groovy-gradle-plugin:**
 
 ~~~groovy
 repositories {
@@ -823,7 +823,7 @@ dependencies {
 }
 ~~~
 
-**java17-library-conventions.gradle — ở plugins block của precompiled script:**
+**java17-library-conventions.gradle — in the precompiled script's plugins block:**
 
 ~~~groovy
 plugins {
@@ -832,31 +832,31 @@ plugins {
 }
 ~~~
 
-**Không thêm version trực tiếp** vào plugins block của precompiled script plugin ở đây; plugin implementation được đưa vào **classpath của build-logic** qua dependency. Đây là một khác biệt rất hay gặp so với plugins block trong build.gradle của consumer.
+**Do not add a version directly** to the precompiled script plugin's plugins block here; the plugin implementation is brought onto **build-logic's classpath** via dependency. This is a very common difference compared to the plugins block in a consumer's build.gradle.
 
-Khi consumer áp java17-library-conventions, plugin ấy sẽ áp Spotless theo cấu hình đã đóng gói. Tùy nhu cầu, convention plugin có thể bổ sung spotless { java { ... } } ở cùng script.
+When a consumer applies java17-library-conventions, that plugin will apply Spotless with the packaged configuration. As needed, the convention plugin can also add spotless { java { ... } } in the same script.
 
-**Đừng chèn hai mẫu plugin development khác nhau vào cùng một build-logic mà không tổ chức source/plugin dependencies rõ ràng.** Mục 5 dùng java-gradle-plugin + Java class; mục 6 minh họa một **lựa chọn thay thế** dùng groovy-gradle-plugin + precompiled Groovy script.
+**Do not mix two different plugin development styles in the same build-logic without clearly organizing sources and plugin dependencies.** Section 5 uses java-gradle-plugin + Java classes; Section 6 illustrates an **alternative** using groovy-gradle-plugin + precompiled Groovy scripts.
 
-## 7. buildSrc và included build build-logic: chọn cách nào?
+## 7. buildSrc vs. Included Build build-logic: Which One to Choose?
 
-### 7.1. buildSrc hoạt động ra sao?
+### 7.1. How Does buildSrc Work?
 
-Khi root build có thư mục buildSrc hợp lệ, Gradle tự nhận diện và **compile build logic** trong đó, đưa output lên classpath của các project build scripts trong build đó.
+When a root build has a valid buildSrc directory, Gradle automatically recognizes and **compiles the build logic** inside it, placing the output on the classpath of project build scripts in that build.
 
-Ưu điểm:
-- Dễ bắt đầu, không cần includeBuild thủ công.
-- Tốt cho thí nghiệm, dự án nhỏ hoặc build logic vừa phải.
-- Cho phép custom classes, tasks và convention plugins.
+Advantages:
+- Easy to start with; no manual includeBuild needed.
+- Good for experiments, small projects, or moderate build logic.
+- Allows custom classes, tasks, and convention plugins.
 
-Giới hạn:
-- Thay đổi buildSrc có thể làm main build phải cấu hình lại ở phạm vi rộng.
-- BuildSrc được đưa vào classpath của nhiều project dù không phải project nào cũng cần logic ấy.
-- Khả năng tách boundaries, cache và phân phối build logic kém linh hoạt hơn included build có tổ chức.
+Limitations:
+- Changing buildSrc can force broad reconfiguration of the main build.
+- BuildSrc is placed on the classpath of many projects even when not every project needs that logic.
+- Separation of boundaries, caching, and distribution of build logic is less flexible than a structured included build.
 
-### 7.2. included build build-logic
+### 7.2. Included Build build-logic
 
-Một included build có **settings.gradle/build.gradle riêng**; main settings.gradle kết nối nó qua:
+An included build has its own **settings.gradle/build.gradle**; main settings.gradle connects it via:
 
 ~~~groovy
 pluginManagement {
@@ -864,35 +864,35 @@ pluginManagement {
 }
 ~~~
 
-Ưu điểm:
-- Tách build logic khỏi application/libraries rõ ràng.
-- Có thể chia nhỏ build logic thành nhiều modules và publish khi cần.
-- Một thay đổi có thể ảnh hưởng đến các projects sử dụng plugin tương ứng, thay vì mọi project mặc định thấy mọi class từ buildSrc.
-- Phù hợp với convention plugins dùng nhiều trong multi-project builds.
+Advantages:
+- Cleanly separates build logic from applications/libraries.
+- Can split build logic into multiple modules and publish when needed.
+- A change can affect only the projects using the corresponding plugin, rather than every project implicitly seeing every class from buildSrc.
+- Fits convention plugins heavily used across multi-project builds.
 
-Nhược điểm:
-- Cần hiểu composite build, plugin resolution và classpath riêng.
-- Nếu có plugin bên thứ ba áp trong build logic, phải quản lý dependencies của chính build-logic.
-- Có thể thêm một số file cấu hình lúc bắt đầu.
+Disadvantages:
+- Requires understanding composite builds, plugin resolution, and separate classpaths.
+- If third-party plugins are applied inside build logic, you must manage build-logic's own dependencies.
+- Adds a few extra configuration files upfront.
 
-### 7.3. Nên dùng cách nào?
+### 7.3. Which One Should You Use?
 
-| Bối cảnh | Lựa chọn gợi ý |
+| Context | Suggested Choice |
 |---|---|
-| Một script nhỏ không tái sử dụng | Build script trực tiếp; hạn chế legacy apply from |
-| Một dự án nhỏ có vài quy ước | buildSrc + precompiled script plugin |
-| Multi-project build lớn, nhiều convention plugins | included build build-logic |
-| Plugin phức tạp có custom task type/extension | Binary plugin Java/Kotlin trong build-logic hoặc project riêng |
-| Plugin phải dùng ở nhiều repositories | Binary plugin publish lên Maven/Ivy/Plugin Portal |
-| Nhiều projects có cùng quy ước Java/toolchain | Convention plugin, tránh root subprojects/allprojects âm thầm cấu hình chéo |
+| Small, non-reusable script | Direct build script; limit legacy apply from |
+| Small project with a few conventions | buildSrc + precompiled script plugin |
+| Large multi-project build, many convention plugins | Included build build-logic |
+| Complex plugin with custom task types/extensions | Java/Kotlin binary plugin in build-logic or separate project |
+| Plugin needed across multiple repositories | Binary plugin published to Maven/Ivy/Plugin Portal |
+| Multiple projects sharing Java/toolchain conventions | Convention plugin; avoid root subprojects/allprojects silent cross-configuration |
 
-**Không biến subprojects { apply plugin: ... } thành chiến lược chia sẻ build logic mặc định.** Convention plugins diễn đạt ý định ngay trong từng project, giảm coupling và thuận lợi hơn cho isolated projects/configuration cache.
+**Do not make subprojects { apply plugin: ... } your default strategy for sharing build logic.** Convention plugins state intent explicitly in each project, reduce coupling, and are friendlier to isolated projects/configuration cache.
 
-## 8. Scope và thứ tự áp dụng plugin
+## 8. Scope and Plugin Application Order
 
-### 8.1. Áp plugin vào project nào?
+### 8.1. Which Project Should a Plugin Be Applied To?
 
-Trong multi-project build:
+In a multi-project build:
 
 ~~~text
 root
@@ -901,7 +901,7 @@ root
 └── web/
 ~~~
 
-Nếu app/build.gradle có:
+If app/build.gradle has:
 
 ~~~groovy
 plugins {
@@ -909,13 +909,13 @@ plugins {
 }
 ~~~
 
-chỉ app nhận task run và application DSL. :core không tự có run. Root build.gradle áp Spotless cũng không mặc nhiên tạo spotlessCheck trong tất cả subprojects.
+only app receives the run task and application DSL. :core does not automatically get run. Applying Spotless in root build.gradle also does not automatically create spotlessCheck in all subprojects.
 
-Nếu một plugin cần được dùng ở core và app, mỗi project phải **áp plugin theo ý định** (trực tiếp hoặc thông qua convention plugin). Áp plugin tại root không tự tương đương áp cho toàn bộ project tree.
+If a plugin is needed in both core and app, each project must **apply the plugin intentionally** (directly or via a convention plugin). Applying a plugin at root is not equivalent to applying it to the entire project tree.
 
-### 8.2. Plugin có thể áp plugin khác
+### 8.2. Plugins Can Apply Other Plugins
 
-Trong Java binary plugin:
+In a Java binary plugin:
 
 ~~~java
 @Override
@@ -924,21 +924,21 @@ public void apply(Project project) {
 }
 ~~~
 
-Plugin tự viết có thể thiết lập preconditions bằng cách áp core Java plugin, thay vì đòi người dùng áp thủ công trong một thứ tự mong manh.
+A custom plugin can establish preconditions by applying the core Java plugin, instead of requiring users to apply it manually in a fragile order.
 
-Khi plugin chỉ muốn làm việc **nếu Java plugin hiện diện**, dùng callback:
+When a plugin only wants to act **if the Java plugin is present**, use a callback:
 
 ~~~java
 project.getPluginManager().withPlugin("java", applied -> {
-    // Code cấu hình Java-specific logic.
+    // Code configuring Java-specific logic.
 });
 ~~~
 
-Đây là **snippet minh họa**, không phải toàn bộ class Java. withPlugin(...) cho phép đăng ký logic khi plugin kia đã có hoặc sẽ được áp sau, giúp tránh phụ thuộc vào thứ tự text của plugins blocks.
+This is an **illustrative snippet**, not a complete Java class. withPlugin(...) allows registering logic whether the other plugin is already present or applied later, avoiding dependence on the textual order of plugins blocks.
 
-### 8.3. plugins block có những giới hạn cú pháp
+### 8.3. Syntax Constraints of the plugins Block
 
-plugins { ... } dùng constrained DSL để Gradle biết plugin requests sớm. Trong build.gradle:
+plugins { ... } uses a constrained DSL so Gradle knows plugin requests early. In build.gradle:
 
 ~~~groovy
 plugins {
@@ -947,10 +947,10 @@ plugins {
 }
 ~~~
 
-Không viết:
+Do not write:
 
 ~~~groovy
-// Mẫu sai: plugins block không phải nơi chạy một vòng for tuỳ ý.
+// Invalid pattern: the plugins block is not a place to run an arbitrary for loop.
 plugins {
     ['java', 'application'].each { pluginId ->
         id pluginId
@@ -958,25 +958,25 @@ plugins {
 }
 ~~~
 
-Nên sử dụng **literal IDs/versions** hoặc cơ chế chuẩn như pluginManagement hoặc alias(libs.plugins...). Không tính plugin IDs động từ một vòng lặp ngẫu nhiên trong plugins block.
+Use **literal IDs/versions** or standard mechanisms such as pluginManagement or alias(libs.plugins...). Do not dynamically compute plugin IDs from an arbitrary loop inside the plugins block.
 
-Trong Groovy build script thông thường, plugins block phải xuất hiện ở phần đầu theo constraints của Gradle (sau những khối được Gradle cho phép như pluginManagement ở settings hoặc buildscript/plugins khi phù hợp). Không đặt một plugins { ... } bên trong task action hay method rồi kỳ vọng Gradle resolve như top-level plugin request.
+In a regular Groovy build script, the plugins block must appear near the top according to Gradle's constraints (after allowed blocks such as pluginManagement in settings or buildscript/plugins where appropriate). Do not place a plugins { ... } block inside a task action or method and expect Gradle to resolve it as a top-level plugin request.
 
 ### 8.4. Plugin<Project>, Plugin<Settings>, Plugin<Gradle>
 
-Ba scope API:
+Three API scopes:
 
-| Generic plugin type | Áp cho đối tượng | Thích hợp khi |
+| Generic plugin type | Applied to object | Suitable when |
 |---|---|---|
-| Plugin<Project> | Project, tasks/extensions/configurations của project | Java conventions, code quality, packaging |
-| Plugin<Settings> | Settings, include builds/projects, plugin/dependency management | Quy tắc project structure hoặc global settings |
-| Plugin<Gradle> | Gradle invocation/lifecycle | Init plugin, các hook build-wide phù hợp |
+| Plugin<Project> | Project, project tasks/extensions/configurations | Java conventions, code quality, packaging |
+| Plugin<Settings> | Settings, included builds/projects, plugin/dependency management | Project structure rules or global settings |
+| Plugin<Gradle> | Gradle invocation/lifecycle | Init plugins, appropriate build-wide hooks |
 
-Bài lab implement **Plugin<Project>**. Không lấy class đó áp vào Settings rồi mong getTasks() hoạt động: Settings không có cùng project task model.
+The lab implements **Plugin<Project>**. Do not take that class and apply it to Settings expecting getTasks() to work: Settings does not share the project task model.
 
-## 9. Publish plugin tự viết ra repository
+## 9. Publishing Custom Plugins to a Repository
 
-Khi plugin đã cần dùng ở nhiều repositories, không nhất thiết copy thư mục build-logic vào tất cả codebases. Có thể publish một **binary plugin artifact**.
+When a plugin needs to be used across multiple repositories, you do not have to copy the build-logic directory into every codebase. You can publish a **binary plugin artifact**.
 
 **plugin project/build.gradle — snippet:**
 
@@ -1007,18 +1007,18 @@ publishing {
 }
 ~~~
 
-Đây là mô hình publish plugin trong **project chứa GreetingPlugin.java**; không phải đoạn bổ sung cần thiết cho bài lab local included build ở mục 5.
+This is the publishing model in the **project containing GreetingPlugin.java**; it is not an extra snippet needed for the local included build lab in Section 5.
 
-Khi có java-gradle-plugin và maven-publish, Gradle có thể tạo:
-- **Plugin implementation JAR** chứa code và descriptor.
-- **Plugin marker publication** có tọa độ theo ID để plugins DSL tìm implementation.
-- Maven metadata/POM cần thiết cho consumer.
+With java-gradle-plugin and maven-publish, Gradle can generate:
+- **Plugin implementation JAR** containing code and descriptors.
+- **Plugin marker publication** with coordinates based on the ID so the plugins DSL can find the implementation.
+- Maven metadata/POM required by consumers.
 
-Khi publish plugin lên Gradle Plugin Portal, cần quy trình riêng theo tài liệu Gradle Plugin Publish Plugin, tài khoản và quyền phát hành; không tự coi maven-publish vào local repo là đã có mặt trên Portal.
+When publishing a plugin to the Gradle Plugin Portal, a dedicated process following the Gradle Plugin Publish Plugin documentation, an account, and publishing permissions are required; do not treat maven-publish to a local repo as already being on the Portal.
 
-### 9.1. Consumer áp plugin được publish
+### 9.1. Consumer Applying a Published Plugin
 
-**settings.gradle của consumer:**
+**Consumer's settings.gradle:**
 
 ~~~groovy
 pluginManagement {
@@ -1031,7 +1031,7 @@ pluginManagement {
 }
 ~~~
 
-**build.gradle của consumer:**
+**Consumer's build.gradle:**
 
 ~~~groovy
 plugins {
@@ -1039,276 +1039,276 @@ plugins {
 }
 ~~~
 
-Ở đây plugin **đã trở thành external published plugin đối với consumer**, dù do chính tổ chức viết. Phân loại “plugin ngoài” là theo **cách tiêu thụ/nguồn resolve**, còn “plugin tự xây dựng” là theo **ai sở hữu source**; hai cách nhìn có thể trùng nhau.
+Here the plugin **has become an external published plugin from the consumer's perspective**, even though it was written by your own organization. The "external plugin" classification is based on **how it is consumed/resolved**, while "custom plugin" is based on **who owns the source**; the two views can overlap.
 
-Mẫu path plugin-repo là ví dụ minh họa; phải trỏ tới nơi plugin implementation JAR và marker đã được publish thật. Nếu path không khớp repository output, Gradle sẽ không tìm thấy plugin.
+The plugin-repo path sample is illustrative; it must point to where the plugin implementation JAR and marker have actually been published. If the path does not match the repository output, Gradle will not find the plugin.
 
-### 9.2. TestKit và test plugin
+### 9.2. TestKit and Testing Plugins
 
-Với java-gradle-plugin, Gradle TestKit có thể giúp chạy **functional test** trên một build sample rồi kiểm tra task output. Kiểm thử plugin không chỉ là test Java method apply; nên kiểm tra:
+With java-gradle-plugin, Gradle TestKit lets you run **functional tests** on a sample build and inspect task output. Testing a plugin is not just unit-testing the Java apply method; you should test:
 
-1. Plugin ID resolve và apply thành công.
-2. Tasks/extensions được thêm đúng.
-3. Task input/output annotations hợp lệ.
-4. Behavior với cấu hình mặc định và người dùng override.
-5. Plugin phối hợp đúng với core/community plugins.
-6. Configuration cache, parallel execution, Gradle versions/JDKs được hỗ trợ.
-7. Error messages có ích khi thiếu cấu hình.
-8. Published plugin consumer có thể resolve marker và implementation.
+1. Plugin ID resolves and applies successfully.
+2. Tasks/extensions are added correctly.
+3. Task input/output annotations are valid.
+4. Behavior with default configuration and user overrides.
+5. Plugin coordinates properly with core/community plugins.
+6. Configuration cache, parallel execution, and supported Gradle/JDK versions.
+7. Helpful error messages when configuration is missing.
+8. Consumers of published plugins can resolve both the marker and the implementation.
 
-**Không gọi task action trực tiếp trong unit test rồi nghĩ đã kiểm tra plugin wiring.** Một functional test tạo build tạm, chạy GradleRunner với tasks tương ứng và kiểm tra output/metadata là cách thực tế hơn.
+**Do not call task actions directly in a unit test and assume you have verified plugin wiring.** A functional test that creates a temporary build, runs GradleRunner with the relevant tasks, and checks outputs/metadata is much more realistic.
 
-## 10. Tổ chức plugin version và tính tái lập
+## 10. Organizing Plugin Versions and Reproducibility
 
-### 10.1. Gradle Wrapper quyết định core plugin version
+### 10.1. The Gradle Wrapper Determines Core Plugin Versions
 
-Core Java/Application Plugin có code gắn với Gradle distribution. Khi nâng Gradle Wrapper, behavior của core plugin có thể thay đổi (kể cả cảnh báo deprecation). Vì vậy một plugin đã tồn tại sẵn không có nghĩa API bất biến qua mọi Gradle version.
+Core Java/Application Plugin code is tied to the Gradle distribution. When upgrading the Gradle Wrapper, core plugin behavior may change (including deprecation warnings). So just because a plugin is built-in does not mean its API is immutable across all Gradle versions.
 
-### 10.2. External plugin cần version có chủ đích
+### 10.2. External Plugins Need Intentional Versioning
 
-Pin version ở:
+Pin versions in:
 - app/build.gradle plugins block,
 - settings.gradle pluginManagement.plugins,
-- hoặc version catalog trong gradle/libs.versions.toml.
+- or version catalog in gradle/libs.versions.toml.
 
-Chọn **một cơ chế quản trị** rõ ràng. Với phiên bản mới, kiểm tra compatibility matrix, release notes và các breaking changes. Một external plugin có thể thay API/task names khi nâng major version.
+Pick **one clear governance mechanism**. For new versions, inspect compatibility matrices, release notes, and breaking changes. An external plugin can change APIs/task names across major version upgrades.
 
-### 10.3. Custom plugin cần release lifecycle
+### 10.3. Custom Plugins Need a Release Lifecycle
 
-Plugin tự xây dựng cũng cần:
-- Plugin ID ổn định, không trùng core IDs.
-- SemVer hoặc quy ước version nhất quán khi publish.
-- Tài liệu về extensions/tasks.
-- Binary compatibility nếu public Gradle API của plugin được project khác sử dụng.
-- Migration notes khi đổi plugin ID hoặc cấu hình.
-- Functional tests chạy trên những Gradle/JDK versions được hỗ trợ.
+Custom plugins also need:
+- Stable plugin IDs that do not clash with core IDs.
+- SemVer or a consistent versioning convention when published.
+- Documentation for extensions/tasks.
+- Binary compatibility if the plugin's public Gradle API is used by other projects.
+- Migration notes when renaming plugin IDs or configuration.
+- Functional tests running across supported Gradle/JDK versions.
 
-### 10.4. Plugin repositories có chính sách bảo mật riêng
+### 10.4. Plugin Repositories Have Dedicated Security Policies
 
-pluginManagement.repositories và buildscript.repositories có thể tải executable build logic từ Internet. Tổ chức nên quản lý:
-- Repository allowlist và trust boundaries.
-- Credentials qua environment/Gradle properties an toàn, không hardcode.
-- Các plugin IDs/versions được duyệt.
-- Dependency verification và checksum policy khi áp dụng.
-- Quy trình nâng phiên bản và roll back.
-- Tư cách publisher/độ tin cậy của community plugin.
+pluginManagement.repositories and buildscript.repositories can download executable build logic from the Internet. Organizations should govern:
+- Repository allowlists and trust boundaries.
+- Credentials via secure environment/Gradle properties, never hardcoded.
+- Approved plugin IDs/versions.
+- Dependency verification and checksum policies where applicable.
+- Upgrade and rollback procedures.
+- Publisher identity/trustworthiness of community plugins.
 
-**Không đánh đồng dependency locking của app/runtimeClasspath với plugin classpath locking.** Plugin resolution có lifecycle và repository khác. Một gradle.lockfile của ứng dụng Java không tự pin bytecode của mọi plugin được Gradle chạy.
+**Do not equate app/runtimeClasspath dependency locking with plugin classpath locking.** Plugin resolution has a separate lifecycle and separate repositories. A Java application's gradle.lockfile does not automatically pin the bytecode of every plugin executed by Gradle.
 
-## 11. Các lỗi thường gặp và cách chẩn đoán
+## 11. Common Errors and How to Diagnose Them
 
-### Lỗi 1 — Plugin [id: 'com.example...'] was not found
+### Error 1 — Plugin [id: 'com.example...'] was not found
 
-**Nguyên nhân có thể:** ID sai, version không tồn tại, thiếu plugin repository, thiếu plugin marker artifact, offline cache chưa có plugin hoặc private credentials sai.
+**Possible causes:** Wrong ID, non-existent version, missing plugin repository, missing plugin marker artifact, plugin missing from offline cache, or wrong private credentials.
 
-**Cách sửa:**
-1. Kiểm tra ID/version tại nguồn publish đáng tin.
-2. Kiểm tra pluginManagement.repositories trong settings.gradle.
-3. Nếu plugin local, kiểm tra includeBuild hoặc buildSrc có đăng ký đúng ID.
-4. Nếu plugin publish vào Maven, kiểm tra marker publication và implementation JAR.
-5. Đọc nguyên nhân resolution, không thêm mavenCentral() vào dependencies rồi cho rằng plugin DSL sẽ tự sửa.
+**How to fix:**
+1. Verify ID/version at a trusted publication source.
+2. Check pluginManagement.repositories in settings.gradle.
+3. If local plugin, check that includeBuild or buildSrc registers the exact ID.
+4. If published to Maven, check both the marker publication and implementation JAR.
+5. Read the resolution failure cause; do not add mavenCentral() to dependencies expecting the plugins DSL to fix itself.
 
-### Lỗi 2 — Core plugin bị yêu cầu version
+### Error 2 — A Core Plugin Was Given a Version
 
-**Nguyên nhân:** Tưởng Java language version là plugin version.
+**Cause:** Mistaking the Java language version for the plugin version.
 
-**Cách sửa:** Core plugin áp bằng id 'java' hoặc id 'application' **không có version**; Java toolchain đặt trong java { toolchain { ... } }. Gradle Wrapper chọn Gradle distribution có core plugin.
+**How to fix:** Core plugins are applied with id 'java' or id 'application' **without a version**; the Java toolchain is set inside java { toolchain { ... } }. The Gradle Wrapper selects the Gradle distribution containing core plugins.
 
-### Lỗi 3 — spotless { } không được nhận diện
+### Error 3 — spotless { } Is Not Recognized
 
-**Nguyên nhân:** Spotless plugin chưa được áp vào project có spotless block, plugin resolution thất bại hoặc code đang đặt block vào root trong khi Spotless chỉ có ở subproject.
+**Cause:** The Spotless plugin was not applied to the project containing the spotless block, plugin resolution failed, or the block was placed at root while Spotless is only applied to a subproject.
 
-**Cách sửa:** Kiểm tra plugins { id 'com.diffplug.spotless' ... } tại đúng project, chạy :app:tasks --all để xem tasks, kiểm tra Gradle/plugin versions và extension DSL.
+**How to fix:** Check plugins { id 'com.diffplug.spotless' ... } in the right project, run :app:tasks --all to check tasks, and verify Gradle/plugin versions and extension DSL.
 
-### Lỗi 4 — Không thấy greetFromPlugin
+### Error 4 — greetFromPlugin Is Missing
 
-**Nguyên nhân:** Custom plugin chưa được áp vào :app; ID chưa đăng ký; included build chưa được include trong pluginManagement; tên task khác trong code.
+**Cause:** Custom plugin not applied to :app; ID not registered; included build not included in pluginManagement; different task name in code.
 
-**Cách sửa:** Kiểm tra :app:tasks --all, settings.gradle includeBuild('build-logic'), build-logic/build.gradle gradlePlugin ID/class, app/build.gradle plugins block và compile errors của Java plugin code.
+**How to fix:** Check :app:tasks --all, settings.gradle includeBuild('build-logic'), build-logic/build.gradle gradlePlugin ID/class, app/build.gradle plugins block, and compile errors in the Java plugin code.
 
-### Lỗi 5 — Gradle báo không thấy implementation class
+### Error 5 — Gradle Reports Implementation Class Not Found
 
-**Nguyên nhân:** Tên package/class trong implementationClass sai, file Java đặt sai thư mục package, plugin JAR thiếu compiled class hoặc descriptor không chính xác.
+**Cause:** Wrong package/class name in implementationClass, Java file placed in wrong package directory, compiled class missing from plugin JAR, or inaccurate descriptor.
 
-**Cách sửa:** Đối chiếu implementationClass = 'edu.example.GreetingPlugin' với package edu.example và đúng đường dẫn file. Dùng task pluginDescriptors/validatePlugins, kiểm tra output JAR khi publish.
+**How to fix:** Match implementationClass = 'edu.example.GreetingPlugin' with package edu.example and the proper file path. Use pluginDescriptors/validatePlugins tasks and inspect output JARs when publishing.
 
-### Lỗi 6 — Plugin local bị áp như external có version
+### Error 6 — Local Plugin Applied Like a Versioned External Plugin
 
-**Nguyên nhân:** Plugin build-logic được include, nhưng consumer lại khai báo id 'edu.example.greeting' version '1.0.0' trong khi không có marker published tương ứng.
+**Cause:** The build-logic plugin is included, yet the consumer declares id 'edu.example.greeting' version '1.0.0' while no corresponding published marker exists.
 
-**Cách sửa:** Với included build, consumer thông thường chỉ dùng id 'edu.example.greeting' không có version. Nếu muốn publish và resolve theo version, hoàn thành quy trình publish marker/artifact trước.
+**How to fix:** With an included build, consumers normally just use id 'edu.example.greeting' without a version. If you want to publish and resolve by version, complete the marker/artifact publishing workflow first.
 
-### Lỗi 7 — Dùng repositories { mavenCentral() } nhưng plugin không resolve
+### Error 7 — Using repositories { mavenCentral() } Yet Plugin Fails to Resolve
 
-**Nguyên nhân:** Project dependency repositories không phải plugin resolution repositories.
+**Cause:** Project dependency repositories are not plugin resolution repositories.
 
-**Cách sửa:** Cấu hình pluginManagement.repositories trong settings.gradle, hoặc buildscript repositories trong tình huống legacy; bảo đảm portal/private repo đúng.
+**How to fix:** Configure pluginManagement.repositories in settings.gradle, or buildscript repositories in legacy scenarios; verify the portal/private repo is correct.
 
-### Lỗi 8 — Build có plugin ngoài nhưng không có network
+### Error 8 — Build Uses External Plugin Without Network Access
 
-**Nguyên nhân:** Plugin JAR hoặc transitive dependencies chưa có trong cache; hoặc offline mode được bật.
+**Cause:** Plugin JAR or transitive dependencies are not yet cached; or offline mode is enabled.
 
-**Cách sửa:** Cho phép đúng repository/proxy hoặc chuẩn bị cache artifact hợp lệ, dùng Gradle Wrapper/version cố định. --offline không tạo JAR Spotless chưa từng tải. Không copy plugin JAR không kiểm chứng vào Gradle cache.
+**How to fix:** Allow the proper repository/proxy or populate a valid artifact cache, and use a fixed Gradle Wrapper/version. --offline will not conjure a Spotless JAR that was never downloaded. Do not copy unverified plugin JARs into the Gradle cache.
 
-### Lỗi 9 — Không hiểu vì sao plugin được áp hai lần
+### Error 9 — Confusion Over Why a Plugin Appears Applied Twice
 
-**Nguyên nhân:** Một convention plugin áp Java, còn project trực tiếp khai báo Java; nhiều build logic pieces cấu hình cùng extension/toolchain.
+**Cause:** A convention plugin applies Java while the project also explicitly declares Java; multiple build logic pieces configure the same extension/toolchain.
 
-**Cách sửa:** Xem plugin ownership, thiết kế một convention plugin có trách nhiệm rõ. Gradle nhận diện plugin ID đã áp nhưng **configuration code của nhiều plugin khác nhau** vẫn có thể ghi đè conventions/set values.
+**How to fix:** Review plugin ownership and design a convention plugin with clear responsibilities. Gradle recognizes when a plugin ID is already applied, but **configuration code from different plugins** can still overwrite conventions/set values.
 
-### Lỗi 10 — Một plugin chỉ hoạt động trong root chứ không có ở subproject
+### Error 10 — A Plugin Works at Root Only and Not in Subprojects
 
-**Nguyên nhân:** Plugin được apply ở root project, trong khi task cần chạy ở :app.
+**Cause:** The plugin was applied to the root project while the task needs to run in :app.
 
-**Cách sửa:** Áp plugin ở subproject tương ứng. Root apply false chỉ khai báo version/classpath, không áp task sang subprojects. Convention plugin giúp kiểm soát tập project sử dụng.
+**How to fix:** Apply the plugin in the appropriate subproject. Root apply false only declares version/classpath, without applying tasks to subprojects. Convention plugins help control which projects receive it.
 
-### Lỗi 11 — plugins block chứa biến động hoặc vòng lặp
+### Error 11 — plugins Block Contains Dynamic Variables or Loops
 
-**Nguyên nhân:** plugins DSL có constrained syntax; ID/version trong project plugins block không được tự tính bằng code tùy ý.
+**Cause:** The plugins DSL has constrained syntax; IDs/versions in a project's plugins block cannot be computed by arbitrary code.
 
-**Cách sửa:** Dùng literal, pluginManagement phiên bản tập trung hoặc version catalog alias. Nếu cần logic plugin resolution động, dùng đúng pluginManagement.resolutionStrategy ở settings thay vì đặt if/for trong plugins block.
+**How to fix:** Use literals, centralized pluginManagement versions, or version catalog aliases. If dynamic plugin resolution logic is needed, use pluginManagement.resolutionStrategy in settings rather than putting if/for inside the plugins block.
 
-### Lỗi 12 — Precompiled plugin không tìm thấy community plugin
+### Error 12 — Precompiled Plugin Cannot Find a Community Plugin
 
-**Nguyên nhân:** Precompiled script áp id của community plugin nhưng **build-logic chưa khai báo dependency tới plugin implementation**.
+**Cause:** The precompiled script applies a community plugin's ID, yet **build-logic has not declared a dependency on the plugin implementation**.
 
-**Cách sửa:** Thêm repository gradlePluginPortal và dependency implementation 'plugin.id:plugin.id.gradle.plugin:version' trong build logic build theo tài liệu plugin; trong precompiled script plugins block dùng ID không kèm version.
+**How to fix:** Add the gradlePluginPortal repository and implementation 'plugin.id:plugin.id.gradle.plugin:version' dependency in the build logic build per plugin docs; inside the precompiled script's plugins block, use the ID without a version.
 
-### Lỗi 13 — Lỗi cấu hình Java toolchain do thiếu JDK 17
+### Error 13 — Java Toolchain Error Due to Missing JDK 17
 
-**Nguyên nhân:** Gradle có Java toolchain languageVersion=17 nhưng máy không có JDK phù hợp và chưa cấu hình mechanism provision.
+**Cause:** Gradle specifies Java toolchain languageVersion=17, yet the machine lacks a matching JDK and no provisioning mechanism is configured.
 
-**Cách sửa:** Cài JDK17 hoặc cấu hình toolchain resolver/provisioning. Không sửa Java plugin version để “có JDK17”; đây là hai vấn đề khác.
+**How to fix:** Install JDK 17 or configure a toolchain resolver/provisioning. Do not change the Java plugin version to "get JDK 17"; those are two different things.
 
-### Lỗi 14 — Đặt code tốn thời gian trong Plugin.apply
+### Error 14 — Putting Time-Consuming Code Inside Plugin.apply
 
-**Nguyên nhân:** Plugin scan file, truy cập network, chạy ProcessBuilder hoặc truy vấn task outputs ngay lúc cấu hình.
+**Cause:** The plugin scans files, accesses the network, runs ProcessBuilder, or queries task outputs at configuration time.
 
-**Cách sửa:** Đăng ký tasks lazily, khai báo inputs/outputs và chuyển công việc vào @TaskAction, Worker API hoặc build services khi thích hợp. Điều này giúp configuration cache và performance tốt hơn.
+**How to fix:** Register tasks lazily, declare inputs/outputs, and move work into @TaskAction, Worker API, or build services where appropriate. This improves configuration cache compatibility and performance.
 
-### Lỗi 15 — Plugin tự viết vi phạm Gradle API khi nâng version
+### Error 15 — Custom Plugin Breaks Gradle API on Version Upgrade
 
-**Nguyên nhân:** Plugin dùng API deprecated/removed, buildscript internal API hoặc classpath conflict khi Gradle major version đổi.
+**Cause:** The plugin uses deprecated/removed APIs, internal buildscript APIs, or hits classpath conflicts when the Gradle major version changes.
 
-**Cách sửa:** Chạy validatePlugins, TestKit functional tests trên các Gradle versions được hỗ trợ, dùng public Gradle API, đọc upgrade guides. Không chỉ tăng plugin version rồi tin mọi behavior giữ nguyên.
+**How to fix:** Run validatePlugins, run TestKit functional tests across supported Gradle versions, use public Gradle APIs, and read upgrade guides. Do not just bump the plugin version and trust all behavior stays intact.
 
-### Lỗi 16 — Duplicate ID / namespace không hợp lệ
+### Error 16 — Duplicate ID / Invalid Namespace
 
-**Nguyên nhân:** Plugin tự xây dùng tên trùng core plugin hoặc ID trong namespace reserved như org.gradle.
+**Cause:** A custom plugin uses a name colliding with a core plugin or an ID in a reserved namespace like org.gradle.
 
-**Cách sửa:** Chọn reverse-domain ID thuộc tổ chức, ví dụ edu.example.greeting, kiểm tra plugin ID restrictions và marker publication. Không publish plugin ID mà tổ chức không sở hữu.
+**How to fix:** Choose a reverse-domain ID owned by your organization, such as edu.example.greeting, and follow plugin ID restrictions and marker publication rules. Do not publish a plugin ID your organization does not own.
 
-## 12. Quy tắc chọn plugin phù hợp
+## 12. Rules for Choosing the Right Plugin Approach
 
-| Nhu cầu | Lựa chọn nên cân nhắc |
+| Need | Option to Consider |
 |---|---|
-| Build Java JAR | Core java hoặc java-library |
-| Chạy Java application | Core application |
-| Publish library Maven | Core maven-publish |
-| Format/kiểm tra source | External Spotless hoặc công cụ đã chuẩn hóa của tổ chức |
-| Mặc định Java 17, compiler encoding chung | Precompiled convention plugin |
-| Task tạo artifact đặc thù, có input/output và extension phức tạp | Binary custom plugin |
-| Shared build logic trong một repo lớn | Included build build-logic |
-| Plugin dùng ở nhiều repositories | Publish binary plugin, có ID/version/marker |
-| Thử nghiệm ngắn | Build script task hoặc buildSrc prototype |
-| Version policy cho external plugins | pluginManagement hoặc version catalog |
-| Logic chỉ áp khi plugin khác hiện diện | pluginManager.withPlugin hoặc plugins.withId |
-| Bảo đảm plugin không tự ảnh hưởng toàn build | Áp ở từng subproject, không cross-project config tùy tiện |
+| Build a Java JAR | Core java or java-library |
+| Run a Java application | Core application |
+| Publish a Maven library | Core maven-publish |
+| Format/check source | External Spotless or organization-standardized tool |
+| Shared Java 17 defaults, compiler encoding | Precompiled convention plugin |
+| Task producing custom artifacts with inputs/outputs and complex extensions | Custom binary plugin |
+| Shared build logic in a large repo | Included build build-logic |
+| Plugin used across multiple repositories | Published binary plugin with ID/version/marker |
+| Short-lived experiment | Build script task or buildSrc prototype |
+| Version policy for external plugins | pluginManagement or version catalog |
+| Logic applied only when another plugin is present | pluginManager.withPlugin or plugins.withId |
+| Ensure a plugin does not affect the entire build | Apply per subproject; avoid arbitrary cross-project config |
 
-**Quy tắc thực dụng:** Dùng core plugin khi nó đáp ứng bài toán, chọn external plugin được duy trì tốt khi có năng lực chuyên biệt, và tự viết plugin khi cần **chuẩn hóa hoặc nghiệp vụ build** không có giải pháp phù hợp. Tránh tự tạo lại JavaPlugin/Spotless từ đầu chỉ vì có thể viết Plugin<Project>.
+**Pragmatic rule:** Use core plugins when they solve the problem, choose well-maintained external plugins for specialized capabilities, and write custom plugins when you need **standardization or build business logic** with no suitable built-in solution. Avoid reinventing JavaPlugin/Spotless from scratch just because you can implement Plugin<Project>.
 
-## 13. Checklist triển khai và review plugin
+## 13. Implementation and Plugin Review Checklist
 
-1. Xác định **plugin ID** và **plugin source** rõ ràng: Gradle core, community repository, buildSrc/included build hay published internal.
-2. Plugin có áp đúng **Project/Settings/Gradle** scope không?
-3. Core plugin có đang bị gán version sai không?
-4. External plugin có version đã kiểm thử, phù hợp Gradle Wrapper/JDK không?
-5. settings.gradle pluginManagement.repositories có cho phép plugin được resolve không?
-6. Custom plugin ID có được đăng ký và mapping implementationClass đúng không?
-7. Nếu dùng included build, đã includeBuild('build-logic') trong pluginManagement khi cần chưa?
-8. Nếu dùng precompiled plugin, plugin dependency của external ID đã có trong build-logic chưa?
-9. Plugin có tạo task bằng tasks.register và quản lý inputs/outputs theo API không?
-10. Extension có dùng managed Property với convention/set rõ ràng không?
-11. Có xem plugin tasks/extensions **trong đúng subproject** không?
-12. Có giữ plugin code không can thiệp ngẫu nhiên vào root hoặc subprojects ngoài scope không?
-13. Có tránh network/file IO bất ngờ trong configuration phase không?
-14. Có functional tests bằng TestKit hoặc build sample chạy trên Gradle/JDK tương thích không?
-15. Plugin đã publish có marker metadata và artifact implementation hợp lệ không?
-16. Plugin version, repository, license và supply-chain policy có được kiểm soát không?
-17. Có hướng dẫn migration khi upgrade Gradle/plugin major version không?
-18. CI có chạy từ clean checkout để không phụ thuộc vào plugin cache sẵn có trên một máy không?
+1. Clearly identify the **plugin ID** and **plugin source**: Gradle core, community repository, buildSrc/included build, or internal published.
+2. Is the plugin applied to the right **Project/Settings/Gradle** scope?
+3. Is a core plugin mistakenly assigned a version?
+4. Does the external plugin have a tested version compatible with the Gradle Wrapper/JDK?
+5. Does settings.gradle pluginManagement.repositories allow the plugin to resolve?
+6. Is the custom plugin ID registered and mapped to the right implementationClass?
+7. If using an included build, is includeBuild('build-logic') added in pluginManagement when needed?
+8. If using a precompiled plugin, is the plugin dependency for external IDs present in build-logic?
+9. Does the plugin create tasks with tasks.register and manage inputs/outputs via the API?
+10. Does the extension use managed Properties with clear convention/set semantics?
+11. Are plugin tasks/extensions being inspected **in the right subproject**?
+12. Does the plugin code avoid arbitrarily mutating root or out-of-scope subprojects?
+13. Are unexpected network/file I/O operations avoided during the configuration phase?
+14. Are there functional tests with TestKit or sample builds running on compatible Gradle/JDK versions?
+15. Do published plugins have valid marker metadata and implementation artifacts?
+16. Are plugin versions, repositories, licenses, and supply-chain policies controlled?
+17. Are migration guides provided when upgrading Gradle/plugin major versions?
+18. Does CI run from a clean checkout so it does not rely on pre-populated plugin caches on one machine?
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Bài 1.** id 'java' thuộc loại plugin nào? Có nên viết id 'java' version '17' không?
+**Exercise 1.** What type of plugin is id 'java'? Should you write id 'java' version '17'?
 
-**Bài 2.** Spotless được thêm qua id 'com.diffplug.spotless' version '8.11.0'. Đây là dependency application runtime hay plugin chạy trong Gradle build process?
+**Exercise 2.** Spotless is added via id 'com.diffplug.spotless' version '8.11.0'. Is this an application runtime dependency or a plugin running inside the Gradle build process?
 
-**Bài 3.** Vì sao repositories { mavenCentral() } trong app/build.gradle không tự bảo đảm mọi community plugin đều resolve được?
+**Exercise 3.** Why does repositories { mavenCentral() } in app/build.gradle not automatically ensure all community plugins resolve?
 
-**Bài 4.** Trong main settings.gradle, pluginManagement { includeBuild('build-logic') } có vai trò gì?
+**Exercise 4.** In main settings.gradle, what role does pluginManagement { includeBuild('build-logic') } play?
 
-**Bài 5.** Vì sao app có thể dùng id 'edu.example.greeting' mà không ghi version trong bài lab?
+**Exercise 5.** Why can app use id 'edu.example.greeting' without specifying a version in the lab?
 
-**Bài 6.** GreetingPlugin được đăng ký implementationClass='edu.example.GreetingPlugin', nhưng source file Java có package demo.plugin. Điều gì có thể xảy ra?
+**Exercise 6.** GreetingPlugin is registered with implementationClass='edu.example.GreetingPlugin', yet the Java source file has package demo.plugin. What might happen?
 
-**Bài 7.** Vì sao plugin không nên gọi GreetingTask.greet() ngay trong apply(Project), mà nên tasks.register(...)?
+**Exercise 7.** Why shouldn't a plugin call GreetingTask.greet() directly inside apply(Project), and instead use tasks.register(...)?
 
-**Bài 8.** greeting { recipient.set('Nam') } khác gì khi bỏ cả block, nếu plugin đặt convention('Gradle')?
+**Exercise 8.** How does greeting { recipient.set('Nam') } differ from omitting the block entirely, if the plugin sets convention('Gradle')?
 
-**Bài 9.** Một subproject chưa apply plugin Spotless nhưng root đã có id 'com.diffplug.spotless' version '8.11.0' apply false. Subproject có task spotlessCheck chưa?
+**Exercise 9.** A subproject has not applied the Spotless plugin, though root has id 'com.diffplug.spotless' version '8.11.0' apply false. Does the subproject have the spotlessCheck task yet?
 
-**Bài 10.** Một convention plugin áp java-library và đặt toolchain17 dùng chung ở nhiều modules. Nên viết bằng precompiled script plugin hay copy-paste logic vào mọi build.gradle?
+**Exercise 10.** A convention plugin applies java-library and sets toolchain 17 shared across multiple modules. Should this be written as a precompiled script plugin or copy-pasted into every build.gradle?
 
-**Bài 11.** Plugin Java tự viết muốn được dùng ở năm repositories khác nhau. Nên copy class Java vào từng project hay publish versioned binary plugin với marker?
+**Exercise 11.** A custom Java plugin needs to be used across five different repositories. Should you copy the Java classes into every project or publish a versioned binary plugin with a marker?
 
-**Bài 12.** Plugin marker artifact dùng làm gì trong plugins DSL?
+**Exercise 12.** What is a plugin marker artifact used for in the plugins DSL?
 
-**Bài 13.** Muốn áp external plugin từ precompiled script plugin mà Gradle không tìm thấy class implementation, nên kiểm tra dependency ở đâu?
+**Exercise 13.** When applying an external plugin from a precompiled script plugin and Gradle cannot find the implementation class, where should you check dependencies?
 
-**Bài 14.** Plugin<Project> và Plugin<Settings> có cùng phạm vi và cùng API tasks không?
+**Exercise 14.** Do Plugin<Project> and Plugin<Settings> share the same scope and the same tasks API?
 
-**Bài 15.** Nếu nâng Gradle Wrapper mà core Java Plugin thay đổi behavior, cách nào kiểm tra compatibility an toàn?
+**Exercise 15.** If upgrading the Gradle Wrapper causes the core Java Plugin to change behavior, what is a safe way to verify compatibility?
 
-**Bài 16.** Vì sao plugin version 8.11.0 cần được pin có chủ đích thay vì trông vào latest mỗi lần build?
+**Exercise 16.** Why should plugin version 8.11.0 be pinned intentionally instead of relying on latest on every build?
 
-**Bài 17.** Khi chỉ biết một plugin bị báo not found, nên kiểm tra ID, version, marker, repositories hay đổi ngay dependencies implementation?
+**Exercise 17.** When a plugin is simply reported as not found, should you check ID, version, marker, and repositories, or immediately change implementation dependencies?
 
-**Bài 18.** Vì sao buildSrc và build-logic đều là nguồn local plugin nhưng có đặc tính classpath/configuration performance khác nhau?
+**Exercise 18.** Why do buildSrc and build-logic, despite both being local plugin sources, have different classpath/configuration performance characteristics?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. **Core plugin** đi kèm Gradle; **không** gắn version '17' cho id 'java'. Java version đặt ở toolchain.
-2. **Plugin code của Gradle build**, không phải dependency runtime của Main.java.
-3. pluginManagement.repositories giải quyết plugins DSL; repositories của project chủ yếu resolve application/library dependencies.
-4. Đăng ký included plugin build để custom plugin ID được Gradle tìm, compile và áp vào main build.
-5. ID được cung cấp từ included build, không cần resolve một published version từ Portal.
-6. Gradle có thể không tìm thấy implementation class/descriptor; tên package/class phải khớp.
-7. Task action cần chạy ở execution phase; tasks.register là lazy wiring đúng mô hình.
-8. set('Nam') override default, output Nam; nếu bỏ block thì default Gradle được sử dụng.
-9. **Chưa**. apply false không áp plugin vào root hay subproject; subproject phải apply rõ.
-10. **Precompiled convention plugin** hoặc binary plugin phù hợp; tránh copy/paste và cross-project configuration thiếu kiểm soát.
-11. **Publish binary plugin** có ID/version/marker, kiểm thử và quản lý release.
-12. Nối yêu cầu plugin ID + version tới tọa độ implementation JAR trong repository.
-13. Trong **build logic build**: repositories và implementation dependency tới plugin marker/implementation, không chỉ project dependency repositories.
-14. **Không**. Project plugin cấu hình tasks/extensions của project; Settings plugin dùng Settings lifecycle/API.
-15. TestKit/functional tests, validatePlugins, kiểm tra Gradle/JDK compatibility matrix và upgrade notes.
-16. Pin version giúp build tái lập và kiểm soát breaking changes/supply chain.
-17. Kiểm tra ID/version, pluginManagement.repositories, marker, includeBuild/buildSrc, credentials và Gradle logs.
-18. buildSrc tự đưa code vào classpath nhiều projects; included build tách build logic, giảm coupling và dễ mở rộng/testing/publishing.
+1. **Core plugin** bundled with Gradle; **do not** attach version '17' to id 'java'. Java version belongs in the toolchain.
+2. **Gradle build plugin code**, not a runtime dependency of Main.java.
+3. pluginManagement.repositories resolves the plugins DSL; project repositories primarily resolve application/library dependencies.
+4. Registers an included plugin build so custom plugin IDs can be found, compiled, and applied to the main build by Gradle.
+5. The ID is provided by the included build, so there is no need to resolve a published version from the Portal.
+6. Gradle may fail to find the implementation class/descriptor; package and class names must match.
+7. Task actions should run in the execution phase; tasks.register provides proper lazy wiring.
+8. set('Nam') overrides the default, outputting Nam; omitting the block uses the default Gradle.
+9. **No**. apply false does not apply the plugin to root or subprojects; subprojects must apply it explicitly.
+10. A **precompiled convention plugin** or binary plugin is appropriate; avoid copy/paste and uncontrolled cross-project configuration.
+11. **Publish a binary plugin** with ID/version/marker, test it, and manage its releases.
+12. Links a plugin ID + version request to the implementation JAR coordinates in a repository.
+13. Inside the **build logic build**: repositories and implementation dependency on the plugin marker/implementation, not just project dependency repositories.
+14. **No**. A Project plugin configures project tasks/extensions; a Settings plugin uses the Settings lifecycle/API.
+15. TestKit/functional tests, validatePlugins, checking the Gradle/JDK compatibility matrix, and reading upgrade notes.
+16. Pinning versions keeps builds reproducible and controls breaking changes/supply-chain risk.
+17. Check ID/version, pluginManagement.repositories, marker, includeBuild/buildSrc, credentials, and Gradle logs.
+18. buildSrc automatically puts code on the classpath of many projects; an included build isolates build logic, reduces coupling, and makes scaling/testing/publishing easier.
 
-## Tài liệu tham khảo chính thức
+## Official Gradle Documentation
 
-- [Gradle User Manual — Introduction to Plugins](https://docs.gradle.org/current/userguide/plugins.html): ba nguồn core/community/local và ba cách viết script/precompiled/binary plugins.
-- [Gradle User Manual — Working with Plugins](https://docs.gradle.org/current/userguide/plugins_intermediate.html): plugins DSL, pluginManagement, plugin repositories, plugin markers, apply false và legacy apply.
-- [Gradle User Manual — Plugin Basics](https://docs.gradle.org/current/userguide/plugin_basics.html): tasks, extensions, configurations được plugin đóng góp.
-- [Gradle User Manual — Binary Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_binary.html): Plugin<Project>, plugin ID, implementation class và artifact.
-- [Gradle User Manual — Gradle Plugin Development Plugin](https://docs.gradle.org/current/userguide/java_gradle_plugin.html): java-gradle-plugin, descriptor, validation và TestKit integration.
-- [Gradle User Manual — Convention Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_convention.html): convention plugins với buildSrc/included build.
-- [Gradle User Manual — Sharing Build Logic](https://docs.gradle.org/current/userguide/sharing_build_logic_between_subprojects.html): buildSrc, build-logic và tách cấu hình giữa các projects.
+- [Gradle User Manual — Introduction to Plugins](https://docs.gradle.org/current/userguide/plugins.html): three sources (core/community/local) and three ways to write script/precompiled/binary plugins.
+- [Gradle User Manual — Working with Plugins](https://docs.gradle.org/current/userguide/plugins_intermediate.html): plugins DSL, pluginManagement, plugin repositories, plugin markers, apply false, and legacy apply.
+- [Gradle User Manual — Plugin Basics](https://docs.gradle.org/current/userguide/plugin_basics.html): tasks, extensions, and configurations contributed by plugins.
+- [Gradle User Manual — Binary Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_binary.html): Plugin<Project>, plugin IDs, implementation classes, and artifacts.
+- [Gradle User Manual — Gradle Plugin Development Plugin](https://docs.gradle.org/current/userguide/java_gradle_plugin.html): java-gradle-plugin, descriptors, validation, and TestKit integration.
+- [Gradle User Manual — Convention Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_convention.html): convention plugins with buildSrc/included builds.
+- [Gradle User Manual — Sharing Build Logic](https://docs.gradle.org/current/userguide/sharing_build_logic_between_subprojects.html): buildSrc, build-logic, and separating configuration across projects.
 - [Gradle User Manual — Groovy Gradle Plugin](https://docs.gradle.org/current/userguide/groovy_gradle_plugin.html): precompiled Groovy DSL script plugins.
-- [Gradle Plugin Portal — Spotless](https://plugins.gradle.org/plugin/com.diffplug.spotless): plugin ID, phiên bản, cách áp dụng và dependencies.
-- [Gradle User Manual — Best Practices for Structuring Builds](https://docs.gradle.org/current/userguide/best_practices_structuring_builds.html): convention plugins, included build và tránh cross-project configuration.
+- [Gradle Plugin Portal — Spotless](https://plugins.gradle.org/plugin/com.diffplug.spotless): plugin ID, versions, usage, and dependencies.
+- [Gradle User Manual — Best Practices for Structuring Builds](https://docs.gradle.org/current/userguide/best_practices_structuring_builds.html): convention plugins, included builds, and avoiding cross-project configuration.
 - [Gradle User Manual — Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html): JDK/Gradle compatibility.
 
-**Ghi nhớ:** **Core plugins** đi kèm Gradle, không cần version riêng. **External plugins** cần plugin ID, version/source phù hợp và được resolve trên plugin classpath. **Custom plugins** là build logic do bạn sở hữu: script, precompiled convention hay binary Plugin<Project>. Dùng plugins DSL, tổ chức version bằng pluginManagement/catalog, ưu tiên included build cho build logic tái sử dụng, đăng ký task lazily, kiểm tra scope từng project và kiểm thử plugin trước khi dùng rộng rãi.
+**Remember:** **Core plugins** ship with Gradle and need no separate version. **External plugins** require a plugin ID, compatible version/source, and resolution onto the plugin classpath. **Custom plugins** are build logic you own: script, precompiled convention, or binary Plugin<Project>. Use the plugins DSL, organize versions with pluginManagement/catalogs, prefer included builds for reusable build logic, register tasks lazily, verify per-project scope, and test plugins before broad adoption.

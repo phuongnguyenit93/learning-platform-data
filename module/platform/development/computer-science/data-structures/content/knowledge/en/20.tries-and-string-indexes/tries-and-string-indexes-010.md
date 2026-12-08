@@ -1,20 +1,20 @@
-# Cây hậu tố và biểu diễn các hậu tố bằng đoạn của chuỗi gốc
+# Suffix Trees and Representing Suffixes as Slices of the Original String
 
-**Cây hậu tố** (*suffix tree*) là một trie nén chứa tất cả hậu tố của một chuỗi. Thay vì sao chép chuỗi ký tự trên từng cạnh, ta có thể lưu mỗi nhãn cạnh bằng một cặp chỉ số **[start, end)** tham chiếu trực tiếp vào chuỗi gốc đã thêm ký hiệu kết thúc. Cách biểu diễn này giữ số nút ở mức O(n), dù tổng độ dài tất cả hậu tố là O(n²). Sau khi xây dựng chỉ mục, ta có thể kiểm tra một mẫu con, tìm các vị trí xuất hiện và giải các bài toán như tìm chuỗi con lặp dài nhất.
+A **suffix tree** is a compressed trie containing all suffixes of a string. Instead of copying character strings onto every edge, each edge label can be stored as a pair of indices **[start, end)** referencing directly into the original string extended with a terminator symbol. This representation keeps the number of nodes at O(n), even though the total length of all suffixes is O(n²). Once the index is built, we can test for a substring pattern, find occurrence positions, and solve problems such as finding the longest repeated substring.
 
-Bài thuộc chương **Trie và chỉ mục chuỗi** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Ta sẽ bắt đầu từ suffix trie chưa nén, hiểu vì sao cần ký hiệu kết thúc duy nhất, nén các đường một nhánh thành cạnh, biểu diễn nhãn cạnh bằng đoạn chuỗi gốc, rồi cài đặt một phiên bản xây dựng đơn giản bằng Python. Bài cũng phân tích tìm kiếm mẫu, truy vấn vị trí, chuỗi con lặp, so sánh với suffix array và những giới hạn của cách dựng đơn giản.
+This lesson belongs to the **Tries and String Indexes** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. We will start from an uncompressed suffix trie, understand why a unique terminator symbol is needed, compress single-branch paths into edges, represent edge labels as slices of the original string, and then implement a simple construction version in Python. The lesson also analyzes pattern matching, position queries, repeated substrings, comparisons with suffix arrays, and the limitations of the simple construction.
 
-## 1. Hậu tố của một chuỗi là gì?
+## 1. What Is a Suffix of a String?
 
-Với chuỗi S có độ dài n, **hậu tố** bắt đầu tại vị trí i là phần chuỗi từ i đến cuối:
+For a string S of length n, the **suffix** starting at position i is the portion of the string from i to the end:
 
 \[
 S[i:n],\quad 0\le i<n.
 \]
 
-Ví dụ với chuỗi `banana`:
+Example with the string `banana`:
 
-| Vị trí bắt đầu i | Hậu tố S[i:n] |
+| Start position i | Suffix S[i:n] |
 | ---: | --- |
 | 0 | banana |
 | 1 | anana |
@@ -23,23 +23,23 @@ Ví dụ với chuỗi `banana`:
 | 4 | na |
 | 5 | a |
 
-Có n hậu tố không rỗng. Nếu tính cả hậu tố rỗng S[n:n], ta có n + 1 hậu tố; trong suffix tree, một cách chuẩn là thêm một ký hiệu kết thúc riêng rồi lưu tất cả n + 1 hậu tố của chuỗi đã mở rộng.
+There are n non-empty suffixes. Including the empty suffix S[n:n], there are n + 1 suffixes; in a suffix tree, a standard practice is to append a distinct terminator symbol and store all n + 1 suffixes of the extended string.
 
-Hậu tố rất hữu ích vì mọi chuỗi con của S đều là **tiền tố của ít nhất một hậu tố**. Cụ thể, chuỗi con bắt đầu ở i và kết thúc trước j là tiền tố của hậu tố S[i:n]. Do đó, nếu xây dựng chỉ mục cho mọi hậu tố, ta có thể tìm một mẫu con bằng cách đi theo các ký tự của mẫu từ gốc.
+Suffixes are useful because every substring of S is a **prefix of at least one suffix**. Specifically, a substring starting at i and ending before j is a prefix of suffix S[i:n]. Consequently, indexing all suffixes lets us search for any substring pattern by following the pattern's characters from the root.
 
-## 2. Từ trie của các hậu tố đến suffix tree
+## 2. From a Trie of Suffixes to a Suffix Tree
 
-Nếu chèn mọi hậu tố vào một trie ký tự thông thường, mỗi cạnh chỉ mang một ký tự:
+If all suffixes are inserted into an ordinary character trie, each edge carries only one character:
 
 ~~~text
-Các hậu tố của "aba$":
+Suffixes of "aba$":
 
 aba$
 ba$
 a$
 $
 
-Trie ký tự:
+Character trie:
 root
 ├── "$"
 ├── "a"
@@ -48,16 +48,16 @@ root
 └── "b" ── "a" ── "$"
 ~~~
 
-Trie này chia sẻ các tiền tố chung, nhưng có thể chứa rất nhiều nút trung gian chỉ có một con. Với chuỗi dài n, tổng độ dài tất cả hậu tố là:
+This trie shares common prefixes, yet it can contain very many intermediate nodes with only one child. For a string of length n, the total length of all suffixes is:
 
 \[
 n+(n-1)+\dots+1=\frac{n(n+1)}2=O(n^2).
 \]
 
-Một trie không nén có thể cần O(n²) nút trong trường hợp xấu nhất. **Suffix tree** nén mọi đường liên tiếp mà nút trung gian chỉ có một con thành một cạnh mang nhiều ký tự.
+An uncompressed trie can require O(n²) nodes in the worst case. A **suffix tree** compresses every consecutive chain where intermediate nodes have only one child into a single multi-character edge.
 
 ~~~text
-Trie nén:
+Compressed trie:
 
 root
 ├── "$"
@@ -67,19 +67,19 @@ root
 └── "ba$"
 ~~~
 
-Hình trên chỉ minh họa ý tưởng nén; cấu trúc cụ thể phụ thuộc tập hậu tố. Trong suffix tree chuẩn, mỗi cạnh có nhãn không rỗng, các nhánh đi ra từ cùng một nút bắt đầu bằng ký tự khác nhau, và mỗi hậu tố kết thúc tại một lá riêng.
+The diagram illustrates the compression idea; exact structure depends on the suffix set. In a standard suffix tree, every edge has a non-empty label, outgoing branches from the same node start with distinct characters, and every suffix ends at a distinct leaf.
 
-Với n hậu tố cộng ký hiệu kết thúc, suffix tree có O(n) lá và O(n) nút nội bộ. Vì vậy tổng số nút và cạnh là **O(n)**.
+With n suffixes plus the terminator symbol, a suffix tree has O(n) leaves and O(n) internal nodes. Therefore the total number of nodes and edges is **O(n)**.
 
-## 3. Vì sao cần ký hiệu kết thúc duy nhất?
+## 3. Why Is a Unique Terminator Symbol Needed?
 
-Giả sử chuỗi là `banana`. Một hậu tố có thể là tiền tố của hậu tố khác nếu không có ký hiệu kết thúc riêng. Ta thêm một ký hiệu **sentinel** không xuất hiện trong chuỗi, thường ký hiệu `$`:
+Suppose the string is `banana`. One suffix can be a prefix of another suffix if there is no dedicated end symbol. We append a **sentinel** symbol that does not appear in the string, commonly denoted `$`:
 
 ~~~text
 S = banana
 T = banana$
 
-Các hậu tố của T:
+Suffixes of T:
 banana$
 anana$
 nana$
@@ -89,29 +89,29 @@ a$
 $
 ~~~
 
-Ký hiệu `$` chỉ xuất hiện một lần và đứng cuối. Không hậu tố nào của T là tiền tố của một hậu tố khác, nên mỗi hậu tố kết thúc tại một lá riêng. Ký hiệu này cũng giúp phân biệt phần dữ liệu thật với điểm kết thúc.
+The `$` symbol appears only once and stands at the end. No suffix of T is a prefix of another suffix, so every suffix terminates at its own leaf. This symbol also separates actual data from the termination point.
 
-Trong mã Python ở bài này, ta dùng ký tự `\0` làm sentinel và yêu cầu đầu vào không chứa ký tự đó. Nếu ứng dụng cho phép mọi ký tự Unicode hoặc dữ liệu nhị phân tùy ý, có thể biểu diễn chuỗi dưới dạng dãy mã nguyên và dùng một giá trị sentinel ngoài miền dữ liệu thay vì giả định một ký tự cụ thể.
+In this lesson's Python code, we use `\0` as the sentinel and require the input not to contain that character. If an application permits arbitrary Unicode characters or binary data, represent the string as an integer sequence and use an out-of-range sentinel value rather than assuming a specific character.
 
-**Không đưa sentinel vào kết quả người dùng:** nó chỉ phục vụ cấu trúc chỉ mục. Khi trả vị trí xuất hiện, bỏ lá đại diện cho hậu tố chỉ gồm sentinel.
+**Do not include the sentinel in user-facing results:** it serves only the index structure. When returning occurrence positions, exclude the leaf representing the sentinel-only suffix.
 
-## 4. Mỗi cạnh là một đoạn của chuỗi gốc
+## 4. Every Edge Is a Slice of the Original String
 
-Nếu lưu nguyên văn nhãn cạnh, cùng một đoạn ký tự có thể bị sao chép nhiều lần. Thay vào đó, suffix tree giữ một tham chiếu:
+If edge labels are stored verbatim, the same character segment can be copied many times. Instead, a suffix tree stores a reference:
 
 \[
 [start,end)
 \]
 
-Nhãn cạnh chính là:
+The edge label is literally:
 
 \[
 T[start:end].
 \]
 
-**Quy ước chỉ số nửa mở:** start được tính, end không được tính. Độ dài nhãn cạnh bằng end − start.
+**Half-open index convention:** `start` is inclusive, `end` is exclusive. Edge label length equals `end − start`.
 
-Ví dụ:
+Example:
 
 ~~~text
 T = "banana$"
@@ -122,27 +122,27 @@ start = 1
 end   = 4
 
 T[1:4] = "ana"
-độ dài = 4 - 1 = 3
+length = 4 - 1 = 3
 ~~~
 
-Thay vì tạo một chuỗi mới `ana` cho mỗi cạnh, nút chỉ lưu hai số nguyên 1 và 4. Khi cần so sánh ký tự, ta đọc `T[start + offset]`.
+Instead of allocating a new string `ana` for every edge, the node stores only two integers 1 and 4. When characters need comparing, read `T[start + offset]`.
 
-Mỗi cạnh do đó cần O(1) metadata, không phụ thuộc độ dài nhãn. Tổng số cạnh O(n), nên phần metadata của cây là O(n); chuỗi nguồn T được lưu một lần với O(n) ký tự.
+Each edge therefore requires O(1) metadata, independent of label length. Total edges are O(n), so tree metadata is O(n); the source string T is stored once with O(n) characters.
 
-## 5. Cấu trúc một nút và một lá
+## 5. Structure of a Node and a Leaf
 
-Một nút trong suffix tree có thể được mô hình hóa bằng:
+A node in a suffix tree can be modeled with:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| start | Vị trí bắt đầu nhãn cạnh trong T |
-| end | Vị trí kết thúc nửa mở của nhãn cạnh trong T |
-| children | Bản đồ ký tự đầu cạnh → nút con |
-| suffix_start | Vị trí bắt đầu hậu tố nếu đây là lá; nếu không thì không có |
+| start | Start position of the edge label in T |
+| end | Half-open end position of the edge label in T |
+| children | Map from edge's first character → child node |
+| suffix_start | Suffix start position if this is a leaf; otherwise absent |
 
-Root không có nhãn cạnh nên dùng đoạn rỗng. Mỗi nút con có nhãn cạnh không rỗng.
+The root has no edge label and uses an empty range. Every child node has a non-empty edge label.
 
-Các con của một nút được tra cứu bằng **ký tự đầu tiên của nhãn cạnh**. Điều này bảo đảm không có hai cạnh từ cùng một nút bắt đầu bằng cùng một ký tự; nếu hai hậu tố có tiền tố chung, phần tiền tố đó phải được biểu diễn bằng cạnh chung trước khi phân nhánh.
+A node's children are looked up by **the first character of the edge label**. This ensures no two outgoing edges from the same node start with the same character; if two suffixes share a common prefix, that prefix must be represented by a shared edge before branching.
 
 ~~~text
                  root
@@ -158,11 +158,11 @@ Các con của một nút được tra cứu bằng **ký tự đầu tiên củ
           = 2           = 7
 ~~~
 
-Lưu ý: `suffix_start` của lá là chỉ số bắt đầu hậu tố trong T, không phải vị trí bắt đầu nhãn cạnh cuối cùng. Hai khái niệm này khác nhau.
+Note: a leaf's `suffix_start` is the suffix start index in T, not the start position of the final edge label. These two concepts are distinct.
 
-## 6. Ví dụ các hậu tố cùng chia sẻ tiền tố
+## 6. Example of Suffixes Sharing Prefixes
 
-Xét T = `banana$`:
+Consider T = `banana$`:
 
 - `banana$`
 - `anana$`
@@ -172,7 +172,7 @@ Xét T = `banana$`:
 - `a$`
 - `$`
 
-Các hậu tố bắt đầu bằng `a` có thể chia sẻ nhãn đầu `a`; các hậu tố bắt đầu bằng `na` chia sẻ tiền tố `na`. Khi đi tới vị trí hai hậu tố khác nhau, cây tạo một nút phân nhánh.
+Suffixes starting with `a` can share the leading label `a`; suffixes starting with `na` share the prefix `na`. Wherever two suffixes diverge, the tree creates a branching node.
 
 ~~~text
                   root
@@ -181,63 +181,63 @@ Các hậu tố bắt đầu bằng `a` có thể chia sẻ nhãn đầu `a`; c�
                |   |   |
              ...  ...  ...
                 \
-                 các nhánh tiếp theo
+                 further branches
 ~~~
 
-Ta không cần dựng toàn bộ cây bằng tay. Điều quan trọng là: **tiền tố chung được lưu một lần; nhãn cạnh có thể dài nhiều ký tự; các hậu tố kết thúc tại các lá riêng**.
+We do not need to build the whole tree by hand. The key points are: **common prefixes are stored once; edge labels can span multiple characters; suffixes terminate at distinct leaves**.
 
-## 7. Cách tìm một mẫu trong suffix tree
+## 7. How to Search for a Pattern in a Suffix Tree
 
-Muốn kiểm tra mẫu P có xuất hiện trong T hay không:
+To check whether pattern P occurs in T:
 
-1. Bắt đầu tại root.
-2. Chọn cạnh có ký tự đầu trùng với ký tự tiếp theo của P.
-3. So sánh P với nhãn cạnh, ký tự theo ký tự.
-4. Nếu khớp hết nhãn cạnh, đi xuống nút con và tiếp tục.
-5. Nếu P kết thúc ngay cả khi đang ở giữa nhãn cạnh, mẫu vẫn xuất hiện: mọi lá dưới cạnh đó đều có hậu tố bắt đầu bằng P.
-6. Nếu có ký tự không khớp hoặc không có cạnh phù hợp, mẫu không xuất hiện.
+1. Start at the root.
+2. Select the edge whose first character matches the next character of P.
+3. Compare P against the edge label, character by character.
+4. If the entire edge label matches, descend to the child node and continue.
+5. If P ends even in the middle of an edge label, the pattern still occurs: every leaf beneath that edge has a suffix starting with P.
+6. If a character mismatches or no matching edge exists, the pattern does not occur.
 
-Ví dụ tìm `ana` trong `banana`:
+Example searching for `ana` in `banana`:
 
 ~~~text
 P = "ana"
 
 root
   |
-  | chọn cạnh bắt đầu bằng 'a'
+  | choose edge starting with 'a'
   v
-so khớp các ký tự a-n-a trên nhãn cạnh/đường đi
+match characters a-n-a along edge label/path
   |
   v
-P khớp -> tìm thấy
+P matches -> found
 ~~~
 
-Không cần đi tới lá để xác nhận **tồn tại**. Khi toàn bộ P đã khớp, ta đã biết có ít nhất một hậu tố mang P làm tiền tố.
+It is unnecessary to reach a leaf to confirm **existence**. Once all of P has matched, we already know at least one suffix has P as a prefix.
 
-## 8. Tìm tất cả vị trí xuất hiện
+## 8. Finding All Occurrence Positions
 
-Nếu mẫu P khớp tới một nút hoặc vị trí giữa cạnh, mọi lá trong cây con tương ứng đều là một hậu tố bắt đầu bằng P. Vì vậy:
+If pattern P matches up to a node or mid-edge position, every leaf in the corresponding subtree is a suffix starting with P. Therefore:
 
-1. Tìm vị trí kết thúc của P trong cây.
-2. Duyệt mọi lá dưới vị trí đó.
-3. Thu thập `suffix_start` của mỗi lá.
-4. Bỏ vị trí sentinel (vị trí bằng n).
-5. Sắp xếp các vị trí tăng dần nếu API cần kết quả theo thứ tự văn bản.
+1. Locate P's ending position in the tree.
+2. Traverse all leaves beneath that position.
+3. Collect `suffix_start` from each leaf.
+4. Exclude the sentinel position (position equal to n).
+5. Sort positions ascending if the API requires text-order results.
 
-Với `banana`:
+For `banana`:
 
-| Mẫu | Các vị trí bắt đầu |
+| Pattern | Start positions |
 | --- | --- |
 | `ana` | 1, 3 |
 | `na` | 2, 4 |
 | `ban` | 0 |
-| `apple` | Không có |
+| `apple` | None |
 
-Nếu chỉ cần boolean, có thể dừng ngay khi tìm được vị trí khớp. Nếu cần mọi vị trí, chi phí còn phụ thuộc số lần xuất hiện z vì phải duyệt các lá tương ứng.
+If only a boolean is needed, stop as soon as a match is confirmed. If all positions are required, cost also depends on occurrence count z because the corresponding leaves must be visited.
 
-## 9. Cài đặt nút với đoạn tham chiếu
+## 9. Implementing Nodes with Reference Ranges
 
-Ta bắt đầu bằng một lớp nút tối giản. Không lưu chuỗi nhãn cạnh; chỉ lưu khoảng [start,end):
+We start with a minimal node class. Do not store edge label strings; store only the range `[start, end)`:
 
 ~~~python
 class SuffixNode:
@@ -251,60 +251,60 @@ class SuffixNode:
 root = SuffixNode()
 ~~~
 
-Root dùng `start = end = 0`. Với nút con, `start < end` luôn đúng. Một nút lá có `suffix_start` là chỉ số hậu tố; nút nội bộ không có `suffix_start`.
+The root uses `start = end = 0`. For child nodes, `start < end` always holds. A leaf node has `suffix_start` as the suffix index; an internal node has no `suffix_start`.
 
-Trong triển khai lớn, có thể lưu end bằng một tham chiếu dùng chung tới độ dài hiện tại hoặc dùng kiểu số nguyên phù hợp. Phiên bản học tập ở đây dùng hai chỉ số số nguyên cho mọi cạnh để làm rõ cách tham chiếu chuỗi nguồn.
+In larger implementations, `end` can be stored via a shared reference to current length or an appropriate integer scheme. This educational version uses two integer indices per edge to highlight how the source string is referenced.
 
-## 10. Xây dựng suffix tree bằng cách chèn lần lượt các hậu tố
+## 10. Building a Suffix Tree by Inserting Suffixes One by One
 
-Có nhiều thuật toán xây suffix tree. Các thuật toán tuyến tính như **Ukkonen** dùng suffix link và cơ chế mở rộng trực tuyến, nhưng khá phức tạp. Để thấy rõ cách nén cạnh và cập nhật khoảng, ta dùng thuật toán đơn giản:
+There are several algorithms to construct a suffix tree. Linear-time algorithms such as **Ukkonen's** use suffix links and online extension mechanisms, though they are fairly intricate. To clearly see edge compression and range updates, we use a simple algorithm:
 
-1. Thêm sentinel duy nhất vào cuối chuỗi.
-2. Lần lượt chèn từng hậu tố vào trie nén hiện tại.
-3. Nếu không có cạnh bắt đầu bằng ký tự cần tìm, tạo một lá với nhãn là phần hậu tố còn lại.
-4. Nếu cạnh hiện tại khớp hoàn toàn, đi xuống nút con.
-5. Nếu chỉ khớp một phần cạnh, tách cạnh thành tiền tố chung và hai nhánh riêng.
+1. Append a unique sentinel to the end of the string.
+2. Insert each suffix sequentially into the current compressed trie.
+3. If no edge starts with the required character, create a leaf labeled with the remaining suffix.
+4. If the current edge matches completely, descend to the child node.
+5. If only part of the edge matches, split the edge into the common prefix and two distinct branches.
 
 ~~~text
-Chèn hậu tố mới vào cạnh đang có:
+Inserting a new suffix into an existing edge:
 
-          cạnh cũ: [start, end)
+          old edge: [start, end)
                  |
                  v
-           so khớp l ký tự
+           match l characters
                  |
            +-----+------+
            |            |
-      prefix chung   phần còn lại
+      common prefix   remainder
         [s,s+l)       [s+l,e)
            |
-         node mới
+         new node
            |
-       thêm lá mới cho hậu tố đang chèn
+       add new leaf for inserted suffix
 ~~~
 
-Ký hiệu kết thúc duy nhất bảo đảm không có hậu tố mới kết thúc đúng giữa một nhãn cạnh đã tồn tại. Nếu không dùng sentinel, thuật toán cần xử lý riêng trường hợp một hậu tố kết thúc tại nút nội bộ.
+The unique terminator guarantees no new suffix ends right in the middle of an existing edge label. Without a sentinel, the algorithm would need special handling when a suffix ends at an internal node.
 
-## 11. Tách một cạnh khi gặp điểm khác nhau
+## 11. Splitting an Edge at a Divergence Point
 
-Giả sử cạnh hiện tại tham chiếu [a,b) và hậu tố mới bắt đầu tại vị trí p. Hai chuỗi khớp l ký tự đầu, với 0 < l < b − a:
+Suppose the current edge references `[a, b)` and the new suffix starts at position p. The two strings match on the first l characters, with 0 < l < b − a:
 
-- Tạo nút giữa có nhãn [a,a+l).
-- Dời đầu cạnh cũ thành [a+l,b).
-- Gắn cạnh cũ dưới nút giữa.
-- Tạo một lá mới với nhãn [p+l, |T|).
+- Create a middle node labeled `[a, a+l)`.
+- Shift the old edge's start to `[a+l, b)`.
+- Attach the old edge beneath the middle node.
+- Create a new leaf labeled `[p+l, |T|)`.
 
 ~~~text
-Trước:
+Before:
 parent
   |
   | [a,b) = "abcdef"
   v
  old_child
 
-Hậu tố mới bắt đầu bằng "abcXYZ..."
+New suffix starts with "abcXYZ..."
 
-Sau:
+After:
 parent
   |
   | [a,a+3) = "abc"
@@ -320,13 +320,13 @@ parent
  old_child
 ~~~
 
-Hai cạnh mới phải bắt đầu bằng ký tự khác nhau; nếu không, tiền tố chung chưa được tính đủ.
+The two new edges must start with distinct characters; otherwise, the common prefix was not computed far enough.
 
-Đây là thao tác cốt lõi để duy trì trie nén. Nút middle có ít nhất hai con sau khi tách, vì vậy nó là nút phân nhánh hợp lệ.
+This is the core operation maintaining the compressed trie. The middle node has at least two children after splitting, so it is a valid branching node.
 
-## 12. Cài đặt suffix tree đơn giản bằng Python
+## 12. Simple Suffix Tree Implementation in Python
 
-Mã sau xây dựng suffix tree bằng cách chèn từng hậu tố. Tất cả nhãn cạnh là đoạn nửa mở trong cùng một chuỗi `self.text`; không tạo bản sao nhãn cạnh.
+The following code constructs a suffix tree by inserting suffixes one by one. All edge labels are half-open ranges in the same `self.text` string; no edge label copies are created.
 
 ~~~python
 class SuffixNode:
@@ -340,7 +340,7 @@ class SuffixNode:
 class SuffixTree:
     def __init__(self, text):
         if "\0" in text:
-            raise ValueError("Đầu vào không được chứa ký tự sentinel NUL")
+            raise ValueError("Input must not contain the NUL sentinel character")
 
         self.original = text
         self.length = len(text)
@@ -381,9 +381,9 @@ class SuffixTree:
                 node = child
                 continue
 
-            # Hai hậu tố khớp một tiền tố chung rồi rẽ nhánh.
+            # Two suffixes match a common prefix and then diverge.
             if matched == 0 or pos + matched >= text_length:
-                raise AssertionError("Không thể tách cạnh với sentinel duy nhất")
+                raise AssertionError("Cannot split edge with unique sentinel")
 
             middle = SuffixNode(
                 child.start,
@@ -391,11 +391,11 @@ class SuffixTree:
             )
             node.children[first_char] = middle
 
-            # Phần còn lại của cạnh cũ chuyển xuống dưới middle.
+            # Move remainder of old edge beneath middle.
             child.start += matched
             middle.children[self.text[child.start]] = child
 
-            # Phần còn lại của hậu tố mới tạo thành một lá.
+            # Remainder of new suffix forms a leaf.
             new_leaf_start = pos + matched
             middle.children[self.text[new_leaf_start]] = SuffixNode(
                 new_leaf_start,
@@ -404,8 +404,8 @@ class SuffixTree:
             )
             return
 
-        # Với sentinel duy nhất, hai hậu tố khác nhau không thể trùng hoàn toàn.
-        raise AssertionError("Hậu tố đã tồn tại hoặc thiếu ký hiệu kết thúc")
+        # With a unique sentinel, two distinct suffixes cannot match completely.
+        raise AssertionError("Suffix already exists or terminator missing")
 
     def _match_subtree(self, pattern):
         if "\0" in pattern:
@@ -427,7 +427,7 @@ class SuffixTree:
                 pattern_pos += 1
 
             if pattern_pos == len(pattern):
-                # Mẫu có thể kết thúc ngay giữa nhãn cạnh.
+                # Pattern may end in the middle of an edge label.
                 return child
 
             if edge_pos != child.end:
@@ -463,11 +463,11 @@ class SuffixTree:
             return []
 
         starts = self._collect_suffix_starts(subtree)
-        # Loại hậu tố chỉ chứa sentinel, rồi trả vị trí theo thứ tự văn bản.
+        # Exclude sentinel-only suffix, then return positions in text order.
         return sorted(pos for pos in starts if pos < self.length)
 
     def longest_repeated_substring(self):
-        # Duyệt hậu thứ tự không đệ quy: stats[node] = (số lá, vị trí nhỏ nhất).
+        # Iterative postorder traversal: stats[node] = (leaf count, smallest position).
         stats = {}
         stack = [(self.root, 0, False)]
         best_length = 0
@@ -523,62 +523,62 @@ assert tree.occurrences("") == list(range(7))
 assert tree.longest_repeated_substring() == "ana"
 ~~~
 
-Đây là bản cài đặt giáo khoa nhằm làm rõ cách tách cạnh và tham chiếu nhãn. Nó không dùng suffix link nên không phải thuật toán dựng tuyến tính. Các hàm `contains` và `occurrences` đọc trực tiếp khoảng cạnh trong chuỗi nguồn.
+This is a textbook implementation designed to clarify edge splitting and label referencing. It does not use suffix links, so it is not a linear-time construction algorithm. `contains` and `occurrences` read edge slices directly from the source string.
 
-## 13. Vì sao thuật toán chèn từng hậu tố là O(n²)?
+## 13. Why Is Suffix-by-Suffix Insertion O(n²)?
 
-Có n + 1 hậu tố trong chuỗi đã thêm sentinel. Khi chèn một hậu tố:
+There are n + 1 suffixes in the sentinel-appended string. When inserting a suffix:
 
-- Ta đi theo một đường trong cây.
-- Mỗi lần đi xuống, số ký tự đã so khớp tăng lên.
-- Tổng số ký tự được so sánh trên đường không vượt quá độ dài hậu tố, tức O(n).
-- Tra cứu một cạnh bằng ký tự đầu trong dictionary có chi phí kỳ vọng O(1).
+- We traverse one path in the tree.
+- At each downward step, the number of matched characters increases.
+- Total characters compared along the path does not exceed suffix length, i.e., O(n).
+- Looking up an edge by first character in a dictionary takes O(1) expected time.
 
-Do đó, mỗi lần chèn tốn O(n) thời gian trong trường hợp xấu nhất; chèn n + 1 hậu tố tốn **O(n²) thời gian kỳ vọng** theo mô hình dictionary tra cứu kỳ vọng O(1).
+Thus each insertion takes O(n) time in the worst case; inserting n + 1 suffixes takes **O(n²) expected time** under the O(1) expected dictionary lookup model.
 
-Số nút vẫn là O(n): mỗi hậu tố tạo tối đa một lá mới và một lần tách tạo tối đa một nút nội bộ mới. Một cây nén có L lá thì số nút phân nhánh nội bộ không phải root không vượt L − 1 vì mỗi nút nội bộ có ít nhất hai con.
+Node count remains O(n): each suffix creates at most one new leaf, and each split creates at most one new internal node. A compressed tree with L leaves has at most L − 1 non-root branching internal nodes because each internal node has at least two children.
 
-Vì vậy:
+Therefore:
 
-| Thành phần | Độ phức tạp của bản dựng đơn giản |
+| Component | Complexity of Simple Build |
 | --- | --- |
-| Số hậu tố | O(n) |
-| Thời gian dựng | O(n²) kỳ vọng |
-| Số nút/cạnh | O(n) |
-| Metadata đoạn cạnh | O(n) |
-| Chuỗi nguồn | O(n) |
+| Number of suffixes | O(n) |
+| Build time | O(n²) expected |
+| Nodes/edges | O(n) |
+| Edge slice metadata | O(n) |
+| Source string | O(n) |
 
-Không được kết luận mọi suffix tree đều cần O(n²) để xây dựng. Các thuật toán như **Ukkonen** hoặc **McCreight** có thể dựng suffix tree trong O(n) thời gian với các giả định thích hợp về bảng chữ cái và cấu trúc tra cứu; chúng phức tạp hơn đáng kể.
+Do not conclude every suffix tree requires O(n²) to build. Algorithms such as **Ukkonen's** or **McCreight's** can build a suffix tree in O(n) time under suitable assumptions on the alphabet and transition lookup structure; they are considerably more complex.
 
-## 14. Độ phức tạp tìm kiếm mẫu
+## 14. Pattern Search Complexity
 
-Với pattern P có độ dài m:
+For a pattern P of length m:
 
-- Mỗi ký tự của P được so khớp tối đa theo đường đi trong cây.
-- Dictionary chọn cạnh theo ký tự đầu.
-- Nếu có mismatch hoặc thiếu cạnh, kết luận không tìm thấy ngay.
-- Nếu P kết thúc giữa cạnh, toàn bộ cây con dưới cạnh đó là các hậu tố khớp.
+- Each character of P is matched at most once along a path in the tree.
+- The dictionary selects an edge by its first character.
+- If a mismatch or missing edge occurs, report not found immediately.
+- If P ends mid-edge, the entire subtree beneath that edge consists of matching suffixes.
 
-Vì vậy, **kiểm tra tồn tại** tốn O(m) thời gian kỳ vọng với dictionary tra cứu kỳ vọng O(1), không tính chi phí chuẩn hóa chuỗi đầu vào.
+Therefore, **existence checking** takes O(m) expected time with O(1) expected dictionary lookup, excluding input string normalization cost.
 
-Nếu cần trả mọi vị trí xuất hiện:
+If all occurrence positions must be returned:
 
-- Gọi z là số lần xuất hiện.
-- Duyệt các lá thuộc cây con khớp tốn O(z) trong cây nén vì số nút nội bộ của cây con bị chặn bởi số lá.
-- Sắp xếp vị trí để trả kết quả tăng dần tốn O(z log z).
+- Let z be the number of occurrences.
+- Traversing the leaves of the matching subtree takes O(z) in a compressed tree because the subtree's internal node count is bounded by its leaf count.
+- Sorting positions to return ascending results takes O(z log z).
 
-Do đó, hàm `occurrences` trong ví dụ tốn **O(m + z log z)** thời gian kỳ vọng và O(z) bộ nhớ cho danh sách kết quả. Nếu không cần sắp thứ tự vị trí, có thể phát các lá bằng generator và giảm phần xử lý kết quả xuống O(m + z).
+Thus, `occurrences` in the example takes **O(m + z log z)** expected time and O(z) space for the result list. If position ordering is not required, leaves can be yielded via a generator, reducing result processing to O(m + z).
 
-## 15. Tìm chuỗi con lặp dài nhất
+## 15. Finding the Longest Repeated Substring
 
-Một chuỗi con xuất hiện ít nhất hai lần tương ứng với tiền tố chung của ít nhất hai hậu tố. Trong suffix tree:
+A substring occurring at least twice corresponds to a common prefix of at least two suffixes. In a suffix tree:
 
-- Mỗi lá đại diện cho một hậu tố.
-- Một nút nội bộ có ít nhất hai con nên có ít nhất hai hậu tố trong cây con.
-- Độ sâu chuỗi của nút là tổng độ dài các nhãn cạnh trên đường từ root tới nút.
-- Nút nội bộ sâu nhất có ít nhất hai lá cho một **chuỗi con lặp dài nhất**.
+- Each leaf represents one suffix.
+- An internal node has at least two children, so it has at least two suffixes in its subtree.
+- A node's string depth is the total length of edge labels on the path from the root to that node.
+- The deepest internal node with at least two leaves gives a **longest repeated substring**.
 
-Với `banana`, chuỗi `ana` xuất hiện tại vị trí 1 và 3:
+With `banana`, the substring `ana` occurs at positions 1 and 3:
 
 ~~~text
 Suffixes:
@@ -590,20 +590,20 @@ na$
 a$
 $
 
-"ana" là tiền tố chung của hậu tố bắt đầu tại 1 và 3.
+"ana" is the common prefix of suffixes starting at 1 and 3.
 ~~~
 
-Hai lần xuất hiện được phép **chồng lấn**. Ví dụ `aaa` xuất hiện hai lần trong `aaaa` tại vị trí 0 và 1; đây vẫn là một chuỗi con lặp.
+The two occurrences are allowed to **overlap**. For example, `aaa` occurs twice in `aaaa` at positions 0 and 1; this still counts as a repeated substring.
 
-Hàm `longest_repeated_substring` ở mục 12 duyệt hậu thứ tự để đếm số lá dưới mỗi nút và tính độ sâu chuỗi. Nó chạy O(n) trên suffix tree đã dựng, dùng O(n) bộ nhớ phụ cho bảng thống kê.
+`longest_repeated_substring` in Section 12 runs an iterative postorder traversal to count leaves under each node and compute string depth. It runs in O(n) on the built suffix tree, using O(n) auxiliary space for the stats table.
 
-## 16. Suffix tree và suffix array
+## 16. Suffix Tree vs. Suffix Array
 
-Một cách biểu diễn chỉ mục hậu tố khác là **suffix array**: lưu các vị trí bắt đầu hậu tố theo thứ tự từ điển của chính hậu tố đó.
+Another suffix index representation is the **suffix array**: storing suffix start positions in lexicographical order of the suffixes themselves.
 
-Với `banana$`, các hậu tố theo thứ tự từ điển:
+For `banana$`, suffixes in lexicographical order:
 
-| Thứ tự | Hậu tố | Vị trí |
+| Order | Suffix | Position |
 | ---: | --- | ---: |
 | 1 | `$` | 6 |
 | 2 | `a$` | 5 |
@@ -613,125 +613,125 @@ Với `banana$`, các hậu tố theo thứ tự từ điển:
 | 6 | `na$` | 4 |
 | 7 | `nana$` | 2 |
 
-Suffix array lưu dãy chỉ số `[6, 5, 3, 1, 0, 4, 2]` thay vì một cây nút-con. So sánh:
+The suffix array stores the index sequence `[6, 5, 3, 1, 0, 4, 2]` rather than a node-and-child tree. Comparison:
 
-| Tiêu chí | Suffix tree | Suffix array |
+| Criterion | Suffix Tree | Suffix Array |
 | --- | --- | --- |
-| Biểu diễn | Cây nén các hậu tố | Mảng vị trí hậu tố đã sắp |
-| Bộ nhớ lý thuyết | O(n) nút/cạnh, nhưng overhead con trỏ lớn | O(n) số nguyên, thường gọn hơn |
-| Tìm mẫu | O(m + z) để tìm và báo các lá, tùy cách xuất vị trí | O(m log n + z) với tìm nhị phân cơ bản |
-| Truy vấn tiền tố chung | Thể hiện qua độ sâu nút | Thường kết hợp LCP array |
-| Dựng chỉ mục | Có thuật toán tuyến tính nhưng phức tạp | Có nhiều thuật toán O(n log n) hoặc tuyến tính |
-| Phù hợp | Nhiều truy vấn cấu trúc trên hậu tố | Chỉ mục gọn, lưu trữ tuần tự, cache tốt |
+| Representation | Compressed tree of suffixes | Sorted array of suffix positions |
+| Theoretical space | O(n) nodes/edges, but high pointer overhead | O(n) integers, usually more compact |
+| Pattern search | O(m + z) to find and report leaves, depending on output handling | O(m log n + z) with basic binary search |
+| Common prefix queries | Expressed via node depth | Typically paired with an LCP array |
+| Index construction | Linear algorithms exist but are complex | Many O(n log n) or linear algorithms |
+| Best suited for | Structural queries over suffixes | Compact index, sequential storage, good cache behavior |
 
-Suffix tree thuận tiện để biểu diễn cấu trúc chia sẻ tiền tố và các bài toán trên cây con. Suffix array thường có hệ số bộ nhớ nhỏ hơn và dễ lưu tuần tự; kết hợp **LCP array** có thể hỗ trợ nhiều truy vấn chuỗi mạnh mẽ.
+Suffix trees conveniently express prefix-sharing structure and subtree-based problems. Suffix arrays typically have a smaller memory footprint and serialize sequentially; paired with an **LCP array**, they support many powerful string queries.
 
-## 17. Ứng dụng của suffix tree
+## 17. Applications of Suffix Trees
 
-Suffix tree có thể hỗ trợ:
+Suffix trees can support:
 
-- **Tìm mẫu con:** xác định một chuỗi có xuất hiện trong văn bản hay không.
-- **Liệt kê vị trí:** lấy tất cả vị trí bắt đầu của mẫu.
-- **Chuỗi con lặp dài nhất:** tìm tiền tố chung dài nhất của ít nhất hai hậu tố.
-- **So sánh chuỗi:** tìm tiền tố chung dài nhất giữa các hậu tố hoặc đoạn văn bản.
-- **Tìm chuỗi con chung dài nhất:** dựng chỉ mục tổng hợp từ nhiều chuỗi với sentinel riêng và phân biệt nguồn của lá.
-- **Phát hiện mẫu lặp:** tìm motif hoặc đoạn ký tự xuất hiện nhiều lần trong dữ liệu.
+- **Substring search:** determine whether a string occurs inside a text.
+- **Listing occurrences:** retrieve all starting positions of a pattern.
+- **Longest repeated substring:** find the longest common prefix of at least two suffixes.
+- **String comparison:** find longest common prefixes between suffixes or text segments.
+- **Longest common substring:** build a generalized index from multiple strings with distinct sentinels and track each leaf's source.
+- **Repeating pattern detection:** find motifs or character sequences occurring repeatedly in data.
 
-Với nhiều văn bản, cần dùng **sentinel khác nhau** cho từng văn bản và lưu thông tin lá thuộc nguồn nào. Không dùng cùng một sentinel cho nhiều chuỗi nếu cần phân biệt ranh giới giữa chúng; nếu không, đường đi có thể vô tình nối qua ranh giới dữ liệu.
+With multiple texts, use **distinct sentinels** for each text and record which source each leaf belongs to. Do not reuse the same sentinel across multiple strings if boundaries between them must be distinguished; otherwise, paths could accidentally span across data boundaries.
 
-## 18. Ký tự, byte và Unicode
+## 18. Characters, Bytes, and Unicode
 
-Trong Python, chỉ số của `str` đếm **Unicode code point**, không phải byte UTF-8 và cũng không nhất thiết là ký tự người dùng nhìn thấy. Một ký tự hiển thị có thể gồm nhiều code point (ví dụ chữ cái kết hợp dấu).
+In Python, `str` indices count **Unicode code points**, not UTF-8 bytes and not necessarily user-perceived characters. A visible character can consist of multiple code points (e.g., a letter combined with diacritics).
 
-Khi xây suffix tree, cần thống nhất đơn vị:
+When building a suffix tree, standardize the unit:
 
-- Nếu dữ liệu là văn bản Unicode, có thể lập chỉ mục trên code point của Python `str`.
-- Nếu cần chỉ mục byte chính xác cho file nhị phân hoặc giao thức, dùng `bytes` và sentinel byte riêng.
-- Nếu muốn truy vấn theo ký tự hiển thị, cần chuẩn hóa/segment grapheme cluster trước rồi lập chỉ mục trên dãy token tương ứng.
+- If data is Unicode text, index over code points of Python `str`.
+- If exact byte indexing is needed for binary files or protocols, use `bytes` and a distinct byte sentinel.
+- If queries operate on visible characters, normalize/segment grapheme clusters first and index over the resulting token sequence.
 
-Chuẩn hóa Unicode (NFC/NFD), phân biệt hoa thường và quy tắc locale là quyết định của ứng dụng. Không tự động chuẩn hóa ở trong suffix tree vì việc đó có thể làm thay đổi chỉ số so với chuỗi gốc.
+Unicode normalization (NFC/NFD), case sensitivity, and locale rules are application decisions. Do not automatically normalize inside the suffix tree, because doing so can shift indices relative to the original string.
 
-## 19. Lỗi thường gặp và cách kiểm tra
+## 19. Common Mistakes and Testing
 
-### Lỗi thường gặp
+### Common Mistakes
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 | --- | --- | --- |
-| Lưu nhãn cạnh bằng cách sao chép mọi substring | Bộ nhớ có thể tăng tới O(n²) | Lưu đoạn [start,end) trên chuỗi nguồn |
-| Dùng end inclusive nhưng tính độ dài như nửa mở | Đọc thừa hoặc thiếu ký tự | Dùng thống nhất [start,end) |
-| Quên sentinel duy nhất | Hậu tố có thể kết thúc giữa cạnh/nút | Thêm ký hiệu không xuất hiện trong dữ liệu |
-| Trả sentinel như một vị trí xuất hiện | Kết quả chứa vị trí n không phải ký tự gốc | Lọc suffix_start < n |
-| Chỉ so sánh ký tự đầu cạnh | Bỏ sót mismatch ở giữa nhãn dài | So sánh toàn bộ đoạn cần khớp |
-| Nghĩ pattern phải kết thúc đúng tại nút | Báo không tìm thấy khi pattern kết thúc giữa cạnh | Trả cây con của cạnh khi pattern đã khớp hết |
-| Sau khi tách cạnh quên dời start của cạnh cũ | Hai cạnh chồng lấn hoặc nhãn sai | Tăng child.start thêm số ký tự chung |
-| Tạo hai con bắt đầu cùng ký tự | Mất bất biến trie nén | Tách đúng tại ký tự mismatch |
-| Nghĩ thuật toán chèn từng hậu tố chạy O(n) | Ước lượng sai thời gian dựng | Bản đơn giản này là O(n²) kỳ vọng |
-| Nhầm suffix tree với suffix array | Dùng sai cách truy vấn và bộ nhớ | Phân biệt cây nhãn đoạn với mảng vị trí |
-| Không xác định đơn vị ký tự | Chỉ số lệch khi làm việc với Unicode/bytes | Chọn code point, byte hoặc token rõ ràng |
-| Dùng sentinel đã có trong dữ liệu | Ranh giới hậu tố không còn duy nhất | Kiểm tra đầu vào hoặc dùng token ngoài miền |
+| Storing edge labels by copying every substring | Space can blow up to O(n²) | Store `[start, end)` slices into the source string |
+| Using inclusive `end` while computing length as half-open | Reads one character too many or too few | Use `[start, end)` consistently |
+| Forgetting a unique sentinel | A suffix can end mid-edge/node | Append a symbol absent from data |
+| Returning the sentinel as an occurrence position | Results contain index n, not an original character | Filter `suffix_start < n` |
+| Comparing only the edge's first character | Misses mismatches inside long labels | Compare the entire slice to be matched |
+| Assuming a pattern must end exactly at a node | Reports not found when pattern ends mid-edge | Return the edge's subtree once pattern finishes matching |
+| Forgetting to shift `start` of old edge after splitting | Overlapping edges or wrong labels | Increment `child.start` by matched character count |
+| Creating two children starting with the same character | Violates compressed trie invariant | Split precisely at the mismatch character |
+| Thinking suffix-by-suffix insertion runs in O(n) | Underestimates build time | This simple version is O(n²) expected |
+| Confusing suffix tree with suffix array | Misjudges query style and memory | Distinguish slice-labeled trees from position arrays |
+| Leaving character unit unspecified | Offsets drift when working with Unicode/bytes | Choose code point, byte, or token explicitly |
+| Using a sentinel present in the data | Suffix boundaries cease to be unique | Validate input or use an out-of-range token |
 
-### Ca kiểm tra nên có
+### Essential Test Cases
 
 ~~~python
-# Chuỗi rỗng.
+# Empty string.
 empty_tree = SuffixTree("")
 assert empty_tree.contains("")
 assert empty_tree.occurrences("") == [0]
 assert empty_tree.occurrences("a") == []
 assert empty_tree.longest_repeated_substring() == ""
 
-# Một ký tự.
+# Single character.
 single_tree = SuffixTree("a")
 assert single_tree.occurrences("a") == [0]
 assert single_tree.occurrences("aa") == []
 
-# Ký tự lặp.
+# Repeated characters.
 repeat_tree = SuffixTree("aaaa")
 assert repeat_tree.occurrences("a") == [0, 1, 2, 3]
 assert repeat_tree.occurrences("aa") == [0, 1, 2]
 assert repeat_tree.longest_repeated_substring() == "aaa"
 
-# Không có ký tự lặp.
+# No repeated characters.
 plain_tree = SuffixTree("abc")
 assert plain_tree.longest_repeated_substring() == ""
 
-# Mẫu kết thúc giữa nhãn cạnh.
+# Pattern ending mid-edge label.
 banana_tree = SuffixTree("banana")
 assert banana_tree.contains("ban")
 assert banana_tree.contains("ana")
 assert banana_tree.occurrences("ana") == [1, 3]
 ~~~
 
-## 20. Quy trình xây dựng và câu hỏi tự kiểm tra
+## 20. Construction Workflow and Self-Check Questions
 
-Khi xây dựng hoặc sử dụng suffix tree:
+When building or using a suffix tree:
 
-1. **Chọn đơn vị dữ liệu:** code point, byte hay token; xác định chuẩn hóa văn bản.
-2. **Thêm sentinel duy nhất:** bảo đảm sentinel không xuất hiện trong dữ liệu và không đưa nó vào kết quả.
-3. **Định nghĩa đoạn cạnh:** dùng khoảng nửa mở [start,end) tham chiếu cùng chuỗi nguồn.
-4. **Duy trì trie nén:** các cạnh từ một nút phải bắt đầu bằng ký tự khác nhau; nút nội bộ không phải root có ít nhất hai con.
-5. **Lưu suffix_start tại lá:** phân biệt vị trí hậu tố với vị trí nhãn cạnh.
-6. **Tìm mẫu:** so khớp từng ký tự trên nhãn cạnh; mẫu có thể kết thúc giữa cạnh.
-7. **Liệt kê vị trí:** duyệt các lá của cây con khớp, bỏ hậu tố sentinel và sắp xếp nếu cần.
-8. **Chọn thuật toán dựng:** bản chèn từng hậu tố dễ học nhưng O(n²); dùng Ukkonen/McCreight khi cần xây dựng tuyến tính.
-9. **Kiểm thử biên:** chuỗi rỗng, một ký tự, ký tự lặp, mẫu không tồn tại, mẫu trùng và Unicode.
+1. **Choose the data unit:** code point, byte, or token; define text normalization.
+2. **Append a unique sentinel:** ensure the sentinel does not appear in the data and exclude it from results.
+3. **Define edge slices:** use half-open `[start, end)` intervals referencing the same source string.
+4. **Maintain compressed trie invariants:** outgoing edges from a node start with distinct characters; non-root internal nodes have at least two children.
+5. **Store `suffix_start` at leaves:** distinguish suffix positions from edge label positions.
+6. **Search patterns:** match character by character along edge labels; patterns may end mid-edge.
+7. **List positions:** traverse leaves of the matched subtree, drop the sentinel suffix, and sort if needed.
+8. **Choose build algorithm:** suffix-by-suffix insertion is easy to learn yet O(n²); use Ukkonen/McCreight when linear construction is required.
+9. **Test edge cases:** empty string, single character, repeated characters, absent pattern, overlapping matches, and Unicode.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Hậu tố bắt đầu tại i của chuỗi S được định nghĩa thế nào?
-2. Vì sao mọi chuỗi con đều là tiền tố của một hậu tố?
-3. Trie hậu tố chưa nén có thể cần O(n²) nút vì lý do nào?
-4. Suffix tree nén giảm số nút xuống O(n) nhờ quy tắc nào?
-5. Vì sao cần sentinel duy nhất ở cuối chuỗi?
-6. Nhãn cạnh [start,end) được đọc như thế nào và có độ dài bao nhiêu?
-7. Lưu đoạn tham chiếu tiết kiệm bộ nhớ ra sao so với sao chép nhãn?
-8. Khi chèn hậu tố mới, lúc nào phải tách một cạnh?
-9. Sau khi tách cạnh, vì sao cần cập nhật start của cạnh cũ?
-10. Vì sao mẫu có thể kết thúc giữa một nhãn cạnh mà vẫn được xem là tìm thấy?
-11. Làm thế nào thu thập mọi vị trí xuất hiện của một mẫu từ cây con khớp?
-12. Vì sao bản dựng chèn từng hậu tố có O(n²) thời gian nhưng chỉ O(n) nút?
-13. Nút nội bộ sâu nhất có ít nhất hai lá liên quan thế nào tới chuỗi con lặp dài nhất?
-14. Suffix tree khác suffix array ở cách biểu diễn và hệ số bộ nhớ ra sao?
-15. Khi xử lý Unicode, chỉ số Python str đại diện cho đơn vị nào?
+1. How is the suffix starting at i of string S defined?
+2. Why is every substring a prefix of some suffix?
+3. For what reason can an uncompressed suffix trie require O(n²) nodes?
+4. By what rule does a compressed suffix tree reduce node count to O(n)?
+5. Why is a unique sentinel needed at the end of the string?
+6. How is an edge label `[start, end)` read, and what is its length?
+7. How does storing reference slices save memory compared to copying labels?
+8. When inserting a new suffix, when must an edge be split?
+9. After splitting an edge, why must the old edge's `start` be updated?
+10. Why can a pattern end in the middle of an edge label and still be considered found?
+11. How do we collect all occurrence positions of a pattern from the matched subtree?
+12. Why does suffix-by-suffix insertion take O(n²) time yet only O(n) nodes?
+13. How does the deepest internal node with at least two leaves relate to the longest repeated substring?
+14. How does a suffix tree differ from a suffix array in representation and memory factor?
+15. When handling Unicode, which unit do Python `str` indices represent?
 
-**Ghi nhớ:** suffix tree là **trie nén của mọi hậu tố** sau khi thêm sentinel duy nhất. Mỗi cạnh lưu một đoạn **[start,end)** của cùng chuỗi nguồn, nhờ đó nhãn không bị sao chép và số nút chỉ **O(n)**. Tìm mẫu đi theo các cạnh và có thể kết thúc giữa cạnh; mọi lá dưới vị trí khớp cho biết các vị trí xuất hiện. Bản dựng từng hậu tố trong bài giúp hiểu thao tác tách cạnh nhưng tốn **O(n²) thời gian kỳ vọng**; các thuật toán chuyên sâu như Ukkonen mới đạt thời gian tuyến tính dưới các giả định thích hợp.
+**Key Takeaways:** A suffix tree is **a compressed trie of all suffixes** after appending a unique sentinel. Each edge stores a **[start, end)** slice of the same source string, so labels are never copied and node count is **O(n)**. Pattern search follows edges and can end mid-edge; all leaves below the match point yield occurrence positions. The suffix-by-suffix construction in this lesson clarifies edge splitting yet takes **O(n²) expected time**; advanced algorithms such as Ukkonen's achieve linear time under appropriate assumptions.

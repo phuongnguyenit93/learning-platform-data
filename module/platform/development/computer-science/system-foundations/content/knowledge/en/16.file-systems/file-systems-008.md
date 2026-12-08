@@ -1,20 +1,20 @@
-# Mount, hệ thống tệp ảo và phối hợp nhiều loại hệ thống tệp
+# Mounts, Virtual File Systems, and Coordinating Multiple File System Types
 
-## 1. Vì sao một hệ điều hành cần nhiều hệ thống tệp?
+## 1. Why does an operating system need multiple file systems?
 
-Một máy tính thường lưu nhiều loại dữ liệu với đặc tính khác nhau. Hệ điều hành có thể khởi động từ một filesystem cục bộ, gắn thêm volume dữ liệu, hiển thị thông tin tiến trình như tệp, cung cấp thiết bị qua các node trong `/dev`, truy cập thư mục dùng chung qua mạng và tạo filesystem tạm trong RAM.
+A computer typically stores many kinds of data with different characteristics. An operating system may boot from a local file system, attach additional data volumes, expose process information as files, provide devices through nodes under `/dev`, access shared directories over a network, and create temporary file systems in RAM.
 
-Nếu mỗi loại filesystem buộc ứng dụng dùng một bộ API riêng, chương trình sẽ phải biết dữ liệu nằm trên ext4, XFS, NFS, tmpfs hay một nguồn khác. Linux và nhiều hệ điều hành giải quyết vấn đề này bằng một lớp trừu tượng thống nhất.
+If each type of file system forced applications to use a separate set of APIs, programs would have to know whether data resides on ext4, XFS, NFS, tmpfs, or another source. Linux and many operating systems solve this problem with a unified abstraction layer.
 
-Trên Linux, **Virtual File System (VFS)** cung cấp giao diện chung cho thao tác tệp và thư mục. **Mount** gắn một filesystem vào cây thư mục mà tiến trình nhìn thấy. Nhờ đó, nhiều filesystem có thể cùng tồn tại trong một không gian tên đường dẫn.
+On Linux, the **Virtual File System (VFS)** provides a common interface for file and directory operations. **Mount** attaches a file system into the directory tree visible to processes. As a result, multiple file systems can coexist in a single path namespace.
 
-Chủ đề thuộc chương Hệ thống tệp của Computer Science System Foundations. Nó kết nối filesystem, kernel, bộ nhớ, thiết bị, mạng và container để giải thích cách một đường dẫn được phân giải, dữ liệu đi qua VFS đến filesystem cụ thể, và vì sao mount namespace ảnh hưởng đến những gì mỗi tiến trình nhìn thấy.
+This topic belongs to the File Systems chapter of Computer Science System Foundations. It connects file systems, the kernel, memory, devices, networking, and containers to explain how a path is resolved, how data flows through VFS to a specific file system, and why mount namespaces affect what each process sees.
 
-## 2. Cây thư mục và mount point
+## 2. Directory trees and mount points
 
-Trong Unix-like OS, tiến trình truy cập dữ liệu qua một cây đường dẫn thống nhất bắt đầu từ `/`. Một filesystem có thể được gắn tại một thư mục trong cây này, gọi là **mount point**.
+In Unix-like OSes, processes access data through a unified path tree starting from `/`. A file system can be attached at a directory in this tree, called a **mount point**.
 
-Ví dụ:
+Example:
 
 ~~~text
 /
@@ -26,409 +26,409 @@ Ví dụ:
 ├── sys
 ├── dev
 ├── var
-└── data       <- filesystem dữ liệu được mount tại đây
+└── data       <- data file system mounted here
 ~~~
 
-Giả sử phân vùng dữ liệu được mount vào `/data`. Khi ứng dụng mở `/data/report.csv`, kernel phân giải các thành phần đường dẫn từ `/`, đi đến mount point `/data`, rồi tiếp tục tra cứu trong filesystem đã gắn tại đó.
+Suppose a data partition is mounted at `/data`. When an application opens `/data/report.csv`, the kernel resolves the path components from `/`, reaches the `/data` mount point, and then continues lookup inside the file system attached there.
 
-Mount point thường là một thư mục đã tồn tại. Khi filesystem được mount lên đó, nội dung trước đó của thư mục bị che khuất trong cây mount hiện tại; dữ liệu cũ không tự động bị xóa. Khi unmount filesystem, nội dung cũ của thư mục mount point lại xuất hiện.
+A mount point is usually an existing directory. When a file system is mounted on top of it, the directory's previous contents are obscured in the current mount tree; the old data is not automatically deleted. When the file system is unmounted, the old contents of the mount point directory reappear.
 
-### 2.1. Mount không phải là copy dữ liệu
+### 2.1. Mounting is not copying data
 
-Mount không sao chép toàn bộ dữ liệu vào thư mục đích. Nó gắn root của filesystem hoặc một cây thư mục hiện có vào vị trí trong namespace. Các thao tác đọc/ghi sau đó được chuyển đến filesystem tương ứng.
+Mounting does not copy all data into the target directory. It attaches the root of a file system or an existing directory tree to a location in the namespace. Subsequent read/write operations are routed to the corresponding file system.
 
-Ví dụ:
+Example:
 
 ~~~bash
 mount /dev/sdb1 /data
 ~~~
 
-Lệnh này yêu cầu kernel gắn filesystem trên thiết bị `/dev/sdb1` tại `/data` theo loại filesystem và tùy chọn phù hợp. Nó không di chuyển các tệp cũ từ thư mục `/data` sang thiết bị mới.
+This command asks the kernel to attach the file system on device `/dev/sdb1` at `/data` with the appropriate file system type and options. It does not move old files from the `/data` directory onto the new device.
 
-### 2.2. Mount lồng nhau
+### 2.2. Nested mounts
 
-Một mount point có thể nằm bên trong một filesystem đã mount:
+A mount point can lie inside an already-mounted file system:
 
 ~~~text
 /
-└── data              <- filesystem A
+└── data              <- file system A
     ├── archive
-    └── current       <- filesystem B được mount lồng
+    └── current       <- file system B nested mount
 ~~~
 
-Đường dẫn `/data/archive` thuộc filesystem A, còn `/data/current` thuộc filesystem B. Cùng một cây đường dẫn có thể đi qua nhiều filesystem khác nhau.
+The path `/data/archive` belongs to file system A, while `/data/current` belongs to file system B. A single path tree can traverse multiple different file systems.
 
 ## 3. Virtual File System (VFS)
 
-VFS là lớp trừu tượng trong kernel giúp các syscall như `open()`, `read()`, `write()`, `mkdir()`, `stat()` và `rename()` làm việc với nhiều filesystem thông qua một mô hình thao tác chung.
+VFS is an abstraction layer in the kernel that enables syscalls such as `open()`, `read()`, `write()`, `mkdir()`, `stat()`, and `rename()` to work with many file systems through a common operation model.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng"] --> B["System calls: open/read/write/stat"]
-    B --> C["VFS trong kernel"]
-    C --> D["Filesystem driver"]
-    D --> E["Block device / mạng / thiết bị / nguồn dữ liệu"]
-    E --> F["Dữ liệu và metadata"]
+    A["Application"] --> B["System calls: open/read/write/stat"]
+    B --> C["VFS in the kernel"]
+    C --> D["File system driver"]
+    D --> E["Block device / network / device / data source"]
+    E --> F["Data and metadata"]
 ~~~
 
-Khi ứng dụng gọi `open("/data/a.txt")`, VFS tham gia phân giải đường dẫn, kiểm tra quyền và điều phối thao tác đến filesystem đang quản lý mount tương ứng. Filesystem cụ thể quyết định cách tìm metadata và đọc dữ liệu.
+When an application calls `open("/data/a.txt")`, VFS participates in path resolution, permission checks, and dispatching the operation to the file system managing the corresponding mount. The specific file system decides how to locate metadata and read data.
 
-### 3.1. VFS không phải một filesystem lưu dữ liệu
+### 3.1. VFS is not a file system that stores data
 
-VFS không tự định dạng phân vùng và không quy định một layout dữ liệu cụ thể trên đĩa. Nó là lớp giao tiếp trong kernel. ext4, XFS, Btrfs, NFS, procfs và tmpfs là những filesystem hoặc filesystem driver cụ thể có thể được VFS sử dụng.
+VFS does not format partitions itself and does not define a specific on-disk data layout. It is an interface layer in the kernel. ext4, XFS, Btrfs, NFS, procfs, and tmpfs are concrete file systems or file system drivers that VFS can use.
 
-### 3.2. Các đối tượng VFS quan trọng
+### 3.2. Important VFS objects
 
-Linux VFS dùng một số cấu trúc dữ liệu trung tâm:
+Linux VFS uses several central data structures:
 
-- **Superblock**: đại diện cho một filesystem đã được gắn hoặc một instance filesystem; chứa thông tin và thao tác ở cấp filesystem.
-- **Inode**: đại diện cho một đối tượng filesystem như tệp hoặc thư mục; chứa metadata và các thao tác liên quan. Inode trên đĩa và đối tượng inode trong RAM có liên hệ nhưng không phải cùng một thứ.
-- **Dentry (directory entry)**: biểu diễn một thành phần tên trong quá trình tra cứu đường dẫn, liên kết tên với inode hoặc trạng thái chưa tồn tại. Dentry cache giúp tăng tốc path lookup.
-- **File object (`struct file`)**: đại diện cho một lần mở tệp trong kernel, giữ trạng thái như vị trí đọc/ghi, cờ mở và các thao tác file.
-- **Mount object**: liên kết một cây filesystem hoặc một phần của cây đó vào một vị trí trong mount namespace.
+- **Superblock**: represents a mounted file system or file system instance; holds file-system-level information and operations.
+- **Inode**: represents a file system object such as a file or directory; holds metadata and related operations. On-disk inodes and in-RAM inode objects are related but not the exact same thing.
+- **Dentry (directory entry)**: represents a name component during path lookup, linking a name to an inode or a nonexistent state. The dentry cache speeds up path lookups.
+- **File object (`struct file`)**: represents an open file instance in the kernel, holding state such as read/write position, open flags, and file operations.
+- **Mount object**: attaches a file system tree or part of that tree to a location in a mount namespace.
 
-Các đối tượng này giúp kernel thống nhất cách xử lý đường dẫn và file descriptor dù dữ liệu nằm trên filesystem khác nhau.
+These objects let the kernel handle paths and file descriptors uniformly even when data resides on different file systems.
 
-### 3.3. Inode, dentry và file descriptor khác nhau
+### 3.3. Inodes, dentries, and file descriptors differ
 
-Ba khái niệm dễ bị nhầm:
+Three easily confused concepts:
 
-1. Inode mô tả đối tượng filesystem và metadata của nó.
-2. Dentry gắn một tên trong thư mục với inode trong quá trình tra cứu.
-3. File object biểu diễn trạng thái của một lần mở tệp.
+1. An inode describes a file system object and its metadata.
+2. A dentry associates a name in a directory with an inode during lookup.
+3. A file object represents the state of one open instance of a file.
 
-File descriptor là số nguyên trong bảng descriptor của tiến trình, tham chiếu đến file object trong kernel. Hai descriptor được tạo qua `dup()` có thể cùng tham chiếu một open file description và chia sẻ vị trí file offset. Hai lần `open()` riêng thường tạo trạng thái mở riêng dù cùng trỏ đến inode.
+A file descriptor is an integer in a process's descriptor table referencing a file object in the kernel. Two descriptors created via `dup()` can reference the same open file description and share the file offset. Two separate `open()` calls usually create separate open states even when pointing to the same inode.
 
-## 4. Đường đi của một thao tác mở tệp
+## 4. Path of a file-open operation
 
-Khi ứng dụng gọi:
+When an application calls:
 
 ~~~c
 int fd = open("/data/report.txt", O_RDONLY);
 ~~~
 
-Kernel thường thực hiện các bước khái quát:
+The kernel typically performs the following general steps:
 
-1. Phân giải đường dẫn từ thư mục gốc hoặc thư mục làm việc hiện tại.
-2. Đi qua các thành phần tên và kiểm tra mount point nếu gặp.
-3. Tra cứu dentry cache hoặc yêu cầu filesystem tìm metadata.
-4. Kiểm tra quyền truy cập và các quy tắc bảo mật liên quan.
-5. Tạo file object cho lần mở và trả về file descriptor cho tiến trình.
+1. Resolve the path starting from the root directory or current working directory.
+2. Traverse name components and check mount points if encountered.
+3. Look up the dentry cache or ask the file system to find metadata.
+4. Check access permissions and related security rules.
+5. Create a file object for the open instance and return a file descriptor to the process.
 
-Khi ứng dụng gọi `read(fd, ...)`, kernel dùng file object để tìm thao tác đọc phù hợp. Filesystem có thể lấy dữ liệu từ page cache hoặc yêu cầu thiết bị/network backend cung cấp dữ liệu.
+When the application calls `read(fd, ...)`, the kernel uses the file object to find the appropriate read operation. The file system can serve data from the page cache or request the device/network backend to supply the data.
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant Sys as System call
     participant VFS as VFS
-    participant FS as Filesystem driver
-    participant Dev as Thiết bị/backend
+    participant FS as File system driver
+    participant Dev as Device/backend
     App->>Sys: open("/data/report.txt")
-    Sys->>VFS: Phân giải đường dẫn
-    VFS->>FS: Tra cứu dentry/inode
-    FS-->>VFS: Metadata và thao tác file
+    Sys->>VFS: Resolve path
+    VFS->>FS: Look up dentry/inode
+    FS-->>VFS: Metadata and file operations
     VFS-->>Sys: File object
     Sys-->>App: File descriptor
     App->>Sys: read(fd)
-    Sys->>VFS: Đọc qua file object
-    VFS->>FS: Gọi thao tác đọc
-    FS->>Dev: Lấy block nếu cache miss
-    Dev-->>FS: Dữ liệu
-    FS-->>VFS: Byte đã đọc
-    VFS-->>App: Kết quả read()
+    Sys->>VFS: Read via file object
+    VFS->>FS: Invoke read operation
+    FS->>Dev: Fetch blocks on cache miss
+    Dev-->>FS: Data
+    FS-->>VFS: Bytes read
+    VFS-->>App: read() result
 ~~~
 
-Đây là mô hình khái quát. Đường đi cụ thể thay đổi theo cache, filesystem, direct I/O, network filesystem và các cơ chế kernel khác.
+This is a general model. The exact path varies with caching, file system, direct I/O, network file systems, and other kernel mechanisms.
 
-## 5. Mount một filesystem
+## 5. Mounting a file system
 
-Lệnh `mount` ở user space thường gọi system call tương ứng để yêu cầu kernel tạo mount. Trước khi mount, kernel cần nhận diện filesystem, thiết bị hoặc nguồn dữ liệu, và các tùy chọn.
+The user-space `mount` command typically invokes the corresponding system call to ask the kernel to create a mount. Before mounting, the kernel needs to identify the file system, the device or data source, and the options.
 
-Ví dụ:
+Example:
 
 ~~~bash
 mount -t ext4 /dev/sdb1 /data
 ~~~
 
-- `-t ext4` chỉ rõ filesystem type.
-- `/dev/sdb1` là thiết bị nguồn.
-- `/data` là mount point.
+- `-t ext4` specifies the file system type.
+- `/dev/sdb1` is the source device.
+- `/data` is the mount point.
 
-Nếu kernel hỗ trợ tự nhận diện filesystem, có thể không cần chỉ rõ `-t`, nhưng khai báo rõ giúp cấu hình dễ kiểm tra hơn.
+If the kernel supports auto-detecting the file system, `-t` may not be strictly necessary, though declaring it explicitly makes configurations easier to audit.
 
-### 5.1. Mount theo UUID
+### 5.1. Mounting by UUID
 
-Tên thiết bị như `/dev/sdb1` có thể thay đổi theo thứ tự phát hiện thiết bị. UUID của filesystem thường ổn định hơn:
+Device names such as `/dev/sdb1` can change depending on device detection order. File system UUIDs are usually more stable:
 
 ~~~bash
 blkid
 mount UUID=1111-2222 /data
 ~~~
 
-UUID trong ví dụ chỉ là giá trị minh họa. Cần dùng UUID thực tế của filesystem.
+The UUID in the example is an illustrative value. Use the actual UUID of the file system.
 
-### 5.2. Cấu hình tự động qua /etc/fstab
+### 5.2. Automatic configuration via /etc/fstab
 
-`/etc/fstab` mô tả các filesystem và cách hệ thống mount chúng, thường trong quá trình boot hoặc khi quản trị viên yêu cầu.
+`/etc/fstab` describes file systems and how the system mounts them, typically during boot or when requested by an administrator.
 
-Ví dụ:
+Example:
 
 ~~~fstab
 UUID=1111-2222  /data  ext4  defaults,noatime  0  2
 ~~~
 
-Các trường thường gồm nguồn, mount point, filesystem type, mount options, dump flag và fsck pass number. Ý nghĩa chi tiết phụ thuộc công cụ và filesystem.
+Fields typically include source, mount point, file system type, mount options, dump flag, and fsck pass number. Detailed meanings depend on tools and file systems.
 
-Trên hệ thống dùng systemd, các entry trong fstab có thể được chuyển thành mount unit; các tùy chọn như `nofail` hoặc `x-systemd.automount` thay đổi cách boot hoặc kích hoạt mount. Cần hiểu tác động của chúng trước khi áp dụng cho filesystem chứa dữ liệu quan trọng.
+On systems using systemd, entries in `fstab` can be converted into mount units; options such as `nofail` or `x-systemd.automount` alter boot or mount-triggering behavior. Understand their impact before applying them to file systems holding critical data.
 
 ## 6. Mount options
 
-Mount options điều chỉnh cách filesystem được sử dụng. Có tùy chọn áp dụng ở mức VFS, có tùy chọn riêng của filesystem hoặc driver.
+Mount options adjust how a file system is used. Some options apply at the VFS level, while others are specific to a file system or driver.
 
-| Tùy chọn | Ý nghĩa khái quát |
+| Option | General meaning |
 |---|---|
-| `ro` | Mount chỉ đọc |
-| `rw` | Cho phép đọc/ghi |
-| `nosuid` | Không áp dụng hiệu lực set-user-ID/set-group-ID từ tệp trên mount đó |
-| `nodev` | Không diễn giải device node trên mount đó như thiết bị |
-| `noexec` | Không cho thực thi trực tiếp chương trình từ filesystem đó theo quy tắc mount |
-| `noatime` | Không cập nhật access time khi đọc theo chính sách này |
-| `relatime` | Cập nhật access time theo điều kiện giảm số lần ghi metadata |
-| `sync` | Yêu cầu ghi đồng bộ theo ngữ nghĩa của filesystem/mount |
-| `async` | Cho phép ghi bất đồng bộ theo mặc định của filesystem |
+| `ro` | Read-only mount |
+| `rw` | Allow read/write |
+| `nosuid` | Do not honor set-user-ID/set-group-ID effects from files on that mount |
+| `nodev` | Do not interpret device nodes on that mount as devices |
+| `noexec` | Disallow direct execution of programs from that file system per mount rules |
+| `noatime` | Do not update access time on reads per this policy |
+| `relatime` | Update access time conditionally to reduce metadata writes |
+| `sync` | Request synchronous writes per file system/mount semantics |
+| `async` | Allow asynchronous writes per file system default |
 
-Không phải mọi tùy chọn đều có cùng ý nghĩa hoặc hỗ trợ trên mọi filesystem. Một số tùy chọn như `uid=`, `gid=`, `credentials=` chỉ phù hợp với một số filesystem hoặc network mount.
+Not every option has the same meaning or support across all file systems. Options such as `uid=`, `gid=`, or `credentials=` only apply to certain file systems or network mounts.
 
-### 6.1. Tùy chọn bảo mật
+### 6.1. Security options
 
-Các tùy chọn `nosuid`, `nodev` và `noexec` thường hữu ích cho mount chứa dữ liệu người dùng hoặc nội dung không đáng tin cậy.
+Options such as `nosuid`, `nodev`, and `noexec` are often useful for mounts holding user data or untrusted content.
 
-Ví dụ:
+Example:
 
 ~~~bash
 mount -o nosuid,nodev,noexec /dev/sdc1 /srv/uploads
 ~~~
 
-Những tùy chọn này giảm một số cách khai thác, nhưng không thay thế quyền Unix, ACL, SELinux/AppArmor, sandbox hoặc kiểm soát quyền của tiến trình. `noexec` cũng không ngăn một interpreter đọc và diễn giải tệp script như dữ liệu nếu tiến trình có quyền đọc.
+These options reduce certain attack vectors, though they do not replace Unix permissions, ACLs, SELinux/AppArmor, sandboxes, or process privilege controls. `noexec` also does not prevent an interpreter from reading and executing a script file as data if the process has read permission.
 
 ### 6.2. Remount
 
-Có thể thay đổi một số tùy chọn bằng thao tác remount:
+Some options can be changed via a remount operation:
 
 ~~~bash
 mount -o remount,ro /data
 ~~~
 
-Khả năng remount và tập tùy chọn thay đổi được phụ thuộc filesystem và trạng thái mount. Trước khi chuyển sang read-only, cần kiểm tra ứng dụng ghi dữ liệu và xử lý các file đang mở.
+Whether remounting works and which options can be changed depend on the file system and mount state. Before switching to read-only, check applications writing data and handle open files.
 
-## 7. Bind mount
+## 7. Bind mounts
 
-**Bind mount** gắn một thư mục hoặc cây thư mục đã tồn tại vào một vị trí khác trong mount namespace. Nó không tạo filesystem mới và không sao chép dữ liệu.
+A **bind mount** attaches an existing directory or directory tree to another location in the mount namespace. It does not create a new file system and does not copy data.
 
 ~~~bash
 mount --bind /srv/app/config /etc/myapp
 ~~~
 
-Sau thao tác này, hai đường dẫn cùng truy cập một cây dữ liệu. Thay đổi qua đường dẫn này có thể nhìn thấy qua đường dẫn kia, tùy quyền và trạng thái mount.
+After this operation, both paths access the same data tree. Changes made through one path can be visible through the other, depending on permissions and mount state.
 
-### 7.1. Bind mount và symbolic link
+### 7.1. Bind mounts vs. symbolic links
 
 | Bind mount | Symbolic link |
 |---|---|
-| Là quan hệ trong mount tree của kernel | Là một tệp chứa đường dẫn đích |
-| Path lookup đi vào cây được gắn | Path lookup đọc và theo đuổi nội dung symlink |
-| Có thể giới hạn trong mount namespace | Là đối tượng filesystem có thể được chia sẻ |
-| Có thể áp dụng mount flags cho mount | Không có mount flags riêng |
-| Không cần đổi đường dẫn ứng dụng nhìn thấy | Ứng dụng vẫn có thể thấy thành phần symlink trong đường dẫn |
+| A relationship in the kernel's mount tree | A file containing a target path |
+| Path lookup enters the attached tree | Path lookup reads and follows the symlink's content |
+| Can be scoped within a mount namespace | A file system object that can be shared |
+| Can apply mount flags to the mount | Has no separate mount flags |
+| Does not need to change the path seen by applications | Applications can still see the symlink component in the path |
 
-### 7.2. Recursive bind mount
+### 7.2. Recursive bind mounts
 
-`--bind` gắn cây thư mục được chỉ định; `--rbind` hoặc `-R` kết hợp `--bind` có thể bao gồm cả các mount con bên dưới cây nguồn.
+`--bind` attaches the specified directory tree; `--rbind` or `-R` combined with `--bind` can include sub-mounts beneath the source tree.
 
-Điều này quan trọng khi một thư mục nguồn có mount lồng nhau. Nếu chỉ bind mount không đệ quy, các mount con có thể không xuất hiện như mong đợi ở vị trí đích.
+This matters when a source directory has nested mounts. With a non-recursive bind mount, sub-mounts may not appear as expected at the destination.
 
-### 7.3. Bind mount không tự tạo bản sao độc lập
+### 7.3. Bind mounts do not automatically create independent copies
 
-Hai vị trí bind mount thường cùng nhìn thấy dữ liệu underlying. Nếu mục tiêu là snapshot hoặc bản sao độc lập, cần dùng cơ chế snapshot, copy hoặc clone của filesystem/storage phù hợp.
+Both bind-mounted locations normally see the same underlying data. If the goal is a snapshot or an independent copy, use an appropriate file system/storage snapshot, copy, or clone mechanism.
 
-## 8. Overlay filesystem
+## 8. Overlay file systems
 
-Overlay filesystem kết hợp nhiều cây thư mục thành một góc nhìn hợp nhất. Nó thường được dùng trong container image và writable layer.
+An overlay file system combines multiple directory trees into one unified view. It is commonly used for container images and writable layers.
 
-Một cấu hình điển hình:
+A typical setup:
 
-- **Lower layer**: các lớp chỉ đọc, chứa nội dung image cơ sở.
-- **Upper layer**: lớp có thể ghi, chứa thay đổi của container.
-- **Work directory**: thư mục làm việc nội bộ của overlayfs, thường phải nằm trên cùng filesystem với upperdir.
-- **Merged directory**: mount point hiển thị cây hợp nhất cho ứng dụng.
+- **Lower layer**: read-only layers containing base image content.
+- **Upper layer**: writable layer containing container modifications.
+- **Work directory**: OverlayFS's internal working directory, usually required to be on the same file system as `upperdir`.
+- **Merged directory**: mount point presenting the unified tree to applications.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng nhìn thấy merged"] --> B["OverlayFS"]
-    B --> C["Upper layer: thay đổi có thể ghi"]
-    B --> D["Lower layers: image chỉ đọc"]
-    C --> E["Filesystem lưu trữ"]
+    A["Application sees merged"] --> B["OverlayFS"]
+    B --> C["Upper layer: writable changes"]
+    B --> D["Lower layers: read-only image"]
+    C --> E["Backing file system"]
     D --> E
 ~~~
 
 ### 8.1. Copy-up
 
-Khi ứng dụng sửa một tệp chỉ có trong lower layer, OverlayFS có thể sao chép tệp đó lên upper layer rồi áp dụng thay đổi tại upper. Cơ chế này gọi là **copy-up**.
+When an application modifies a file that exists only in a lower layer, OverlayFS can copy that file up to the upper layer and apply the change in the upper layer. This mechanism is called **copy-up**.
 
-Sau copy-up, ứng dụng nhìn thấy phiên bản trong upper. Dữ liệu gốc ở lower vẫn không đổi.
+After copy-up, the application sees the version in the upper layer. Original data in the lower layer remains unchanged.
 
-### 8.2. Whiteout
+### 8.2. Whiteouts
 
-Khi ứng dụng xóa một tệp tồn tại ở lower layer, overlay cần ghi nhận rằng tệp đó phải bị ẩn trong merged view. Nó dùng một đối tượng đặc biệt gọi là **whiteout** để che tệp ở lower.
+When an application deletes a file that exists in a lower layer, the overlay needs to record that the file must be hidden in the merged view. It uses a special object called a **whiteout** to mask the lower file.
 
-Vì vậy, xóa tệp trong container không nhất thiết xóa dữ liệu khỏi image layer gốc.
+Therefore, deleting a file inside a container does not necessarily erase data from the original image layer.
 
-### 8.3. Đánh đổi của overlay
+### 8.3. Overlay trade-offs
 
-- Tiết kiệm dung lượng khi nhiều container chia sẻ các layer chỉ đọc.
-- Tạo môi trường writable riêng cho mỗi container.
-- Copy-up có thể làm thao tác ghi lần đầu tốn chi phí.
-- Hiệu năng phụ thuộc filesystem backing và workload.
-- Xóa/đổi tên, hard link, xattr và metadata có một số quy tắc riêng của overlay.
+- Saves space when multiple containers share read-only layers.
+- Provides a separate writable environment for each container.
+- Copy-up can make the first write operation expensive.
+- Performance depends on the backing file system and workload.
+- Deleting/renaming, hard links, xattrs, and metadata have specific overlay rules.
 
-Không nên xem merged view như một filesystem độc lập không có nguồn gốc layer. Khi chẩn đoán dung lượng, cần phân biệt image layers, writable layer và volume mount.
+Do not view the merged view as a standalone file system with no underlying layers. When diagnosing disk usage, distinguish image layers, the writable layer, and volume mounts.
 
-## 9. Pseudo filesystem
+## 9. Pseudo file systems
 
-Một số filesystem không lưu dữ liệu người dùng theo cách filesystem đĩa thông thường. Chúng cung cấp giao diện cho thông tin kernel, thiết bị hoặc bộ nhớ tạm.
+Some file systems do not store user data the way regular disk file systems do. They provide interfaces to kernel information, devices, or temporary memory.
 
-| Filesystem | Mount point thường gặp | Vai trò |
+| File system | Common mount point | Role |
 |---|---|---|
-| procfs | `/proc` | Thông tin tiến trình và một số trạng thái kernel |
-| sysfs | `/sys` | Mô hình thiết bị, driver và đối tượng kernel |
-| devtmpfs | `/dev` | Device node được kernel quản lý |
-| tmpfs | `/run`, `/dev/shm` và mount tạm | Lưu dữ liệu tạm trong bộ nhớ, có thể dùng swap |
-| cgroup2 | `/sys/fs/cgroup` | Giao diện quản lý và quan sát tài nguyên nhóm tiến trình |
+| procfs | `/proc` | Process information and certain kernel state |
+| sysfs | `/sys` | Device, driver, and kernel object model |
+| devtmpfs | `/dev` | Kernel-managed device nodes |
+| tmpfs | `/run`, `/dev/shm`, and temporary mounts | Stores temporary data in memory; can use swap |
+| cgroup2 | `/sys/fs/cgroup` | Interface for managing and observing process group resources |
 
 ### 9.1. procfs
 
-`/proc` hiển thị thông tin về tiến trình và kernel qua các đường dẫn như `/proc/<pid>/status`, `/proc/meminfo` hoặc `/proc/cpuinfo`.
+`/proc` exposes information about processes and the kernel through paths such as `/proc/<pid>/status`, `/proc/meminfo`, or `/proc/cpuinfo`.
 
-Nội dung thường được tạo động khi đọc. Không nên hiểu các tệp này là bản sao cố định trên ổ đĩa.
+Contents are typically generated dynamically on read. These files should not be understood as static copies on disk.
 
 ### 9.2. sysfs
 
-`/sys` biểu diễn các đối tượng thiết bị, bus, driver và thuộc tính kernel. Một số tệp cho phép ghi để yêu cầu thay đổi cấu hình thiết bị hoặc kernel; vì vậy cần tuân thủ tài liệu và quyền truy cập.
+`/sys` represents device, bus, driver, and kernel attribute objects. Some files allow writing to request device or kernel configuration changes; therefore, documentation and access permissions must be followed.
 
 ### 9.3. devtmpfs
 
-`/dev` chứa device node để tiến trình truy cập thiết bị theo cơ chế file interface. Device node không chứa dữ liệu thiết bị; nó là điểm truy cập được kernel và driver diễn giải.
+`/dev` holds device nodes so processes can access devices via a file interface. A device node does not hold device data; it is an access point interpreted by the kernel and drivers.
 
 ### 9.4. tmpfs
 
-tmpfs lưu nội dung trong bộ nhớ ảo của kernel và có thể bị swap ra thiết bị khi hệ thống cho phép. Nó có thể bị giới hạn kích thước và inode. Dữ liệu thường mất khi unmount hoặc reboot.
+tmpfs stores contents in kernel virtual memory and can be swapped out to a device when the system permits. It can have size and inode limits. Data is normally lost on unmount or reboot.
 
-tmpfs khác ramfs: tmpfs hỗ trợ giới hạn kích thước và có thể swap, còn ramfs không có cùng cơ chế giới hạn/swap thông thường.
+tmpfs differs from ramfs: tmpfs supports size limits and can swap, whereas ramfs lacks the same standard limits/swap mechanism.
 
-## 10. Filesystem cục bộ
+## 10. Local file systems
 
-Filesystem cục bộ thường quản lý block trên thiết bị hoặc volume mà kernel truy cập như block device.
+Local file systems typically manage blocks on devices or volumes that the kernel accesses as block devices.
 
-Một số ví dụ:
+Some examples:
 
-| Filesystem | Đặc điểm khái quát |
+| File system | General characteristics |
 |---|---|
-| ext4 | Phổ biến trên Linux, journaling, cân bằng giữa hiệu năng và tính đơn giản |
-| XFS | Phù hợp nhiều workload lớn và song song; hỗ trợ filesystem dung lượng lớn |
-| Btrfs | Copy-on-write, checksum, snapshot và subvolume |
-| FAT/exFAT | Tương thích rộng với thiết bị di động và hệ thống khác, metadata/permission khác Unix filesystem |
-| NTFS | Filesystem chính của Windows, hỗ trợ ACL và metadata phong phú |
+| ext4 | Common on Linux, journaling, balances performance and simplicity |
+| XFS | Suited for large and parallel workloads; supports large-capacity file systems |
+| Btrfs | Copy-on-write, checksums, snapshots, and subvolumes |
+| FAT/exFAT | Broad compatibility with removable devices and other systems; metadata/permissions differ from Unix file systems |
+| NTFS | Primary Windows file system; supports ACLs and rich metadata |
 
-Mỗi filesystem có đặc tính về journaling, copy-on-write, checksum, snapshot, quota, case sensitivity, giới hạn kích thước và công cụ phục hồi riêng.
+Each file system has its own characteristics regarding journaling, copy-on-write, checksums, snapshots, quotas, case sensitivity, size limits, and recovery tools.
 
-### 10.1. Không phải filesystem nào cũng hỗ trợ cùng tính năng
+### 10.1. Not every file system supports the same features
 
-VFS cung cấp giao diện chung nhưng không làm mọi filesystem có cùng khả năng. Ví dụ:
+VFS provides a common interface, but it does not give every file system identical capabilities. For example:
 
-- Snapshot có thể có ở Btrfs hoặc tầng volume nhưng không có cùng cách dùng trên mọi filesystem.
-- ACL, xattr, case sensitivity và quota có thể khác nhau.
-- Một filesystem có thể hỗ trợ hard link; một filesystem hoặc giao thức khác có giới hạn riêng.
-- Tính bền vững sau `fsync()` còn phụ thuộc filesystem, driver, thiết bị và backend.
+- Snapshots may exist in Btrfs or at the volume layer, yet not work the same way across every file system.
+- ACLs, xattrs, case sensitivity, and quotas can differ.
+- One file system may support hard links; another file system or protocol may have its own restrictions.
+- Durability after `fsync()` also depends on the file system, driver, device, and backend.
 
-Ứng dụng cần kiểm tra capability thay vì giả định mọi mount đều hỗ trợ mọi thao tác.
+Applications need to check capabilities rather than assuming every mount supports every operation.
 
-## 11. Network filesystem
+## 11. Network file systems
 
-Network filesystem cho phép tiến trình truy cập dữ liệu ở máy khác qua giao thức mạng. VFS vẫn cung cấp giao diện đường dẫn quen thuộc, nhưng filesystem driver phải gửi request đến server hoặc storage cluster.
+Network file systems allow processes to access data on another machine over a network protocol. VFS still presents the familiar path interface, but the file system driver must send requests to a server or storage cluster.
 
 ### 11.1. NFS
 
-Network File System (NFS) thường được dùng để chia sẻ thư mục giữa các máy Unix/Linux. Client mount export từ server và truy cập qua đường dẫn cục bộ.
+Network File System (NFS) is commonly used to share directories among Unix/Linux machines. Clients mount exports from a server and access them via local paths.
 
-Đặc điểm cần lưu ý:
+Characteristics to note:
 
-- Độ trễ phụ thuộc mạng và server.
-- Client có thể cache dữ liệu và metadata.
-- Locking và cache consistency phụ thuộc phiên bản, cấu hình và ứng dụng.
-- Mất kết nối có thể làm syscall bị chậm hoặc lỗi tùy mount options và trạng thái.
+- Latency depends on the network and server.
+- Clients can cache data and metadata.
+- Locking and cache consistency depend on version, configuration, and application.
+- Disconnection can cause syscalls to stall or fail depending on mount options and state.
 
 ### 11.2. SMB/CIFS
 
-SMB thường được dùng để chia sẻ tệp trong môi trường Windows và mạng hỗn hợp. Linux có thể mount share qua CIFS client để truy cập bằng đường dẫn thông thường.
+SMB is commonly used to share files in Windows and mixed-network environments. Linux can mount shares via the CIFS client to access them through normal paths.
 
-Quyền truy cập, identity mapping, credential, locking và cache semantics cần được cấu hình phù hợp giữa client và server.
+Access permissions, identity mapping, credentials, locking, and cache semantics must be configured properly between client and server.
 
-### 11.3. Network filesystem không giống local disk
+### 11.3. Network file systems are not like local disks
 
-Một lời gọi `read()` trên network filesystem có thể phải chờ mạng, server, cache hoặc lock. Một số lỗi chỉ xuất hiện khi mất kết nối hoặc server failover.
+A `read()` call on a network file system may have to wait for the network, server, cache, or locks. Some errors only appear during disconnections or server failovers.
 
-Không nên suy luận rằng thao tác file có latency thấp hay tính nhất quán giống hệt local filesystem chỉ vì ứng dụng dùng cùng API POSIX.
+Do not infer that file operations have low latency or consistency identical to a local file system just because the application uses the same POSIX APIs.
 
-## 12. FUSE và filesystem ở user space
+## 12. FUSE and user-space file systems
 
-**FUSE (Filesystem in Userspace)** cho phép triển khai filesystem logic trong tiến trình user space thông qua giao diện kernel FUSE.
+**FUSE (Filesystem in Userspace)** allows implementing file system logic in a user-space process via the kernel FUSE interface.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng: open/read/write"] --> B["VFS"]
+    A["Application: open/read/write"] --> B["VFS"]
     B --> C["Kernel FUSE"]
-    C --> D["Tiến trình filesystem user space"]
+    C --> D["User-space file system process"]
     D --> E["Backend: local, network, object storage..."]
     E --> D
     D --> C
     C --> B
 ~~~
 
-FUSE giúp phát triển filesystem mà không cần viết toàn bộ filesystem driver trong kernel. Ví dụ, một filesystem user space có thể ánh xạ dữ liệu từ nguồn từ xa hoặc định dạng riêng vào cây thư mục.
+FUSE enables developing file systems without writing an entire file system driver in the kernel. For example, a user-space file system can map data from a remote source or custom format into a directory tree.
 
-Đánh đổi:
+Trade-offs:
 
-- Có chuyển tiếp giữa kernel và user space, tạo overhead.
-- Tiến trình FUSE bị dừng hoặc lỗi có thể làm thao tác file bị treo hoặc thất bại.
-- Quyền truy cập và danh tính người dùng cần được kiểm tra ở cả lớp kernel và daemon.
-- Semantics của cache, locking và lỗi backend phụ thuộc implementation.
+- Context transitions between kernel and user space introduce overhead.
+- If the FUSE process stops or fails, file operations can hang or fail.
+- Access permissions and user identity must be checked at both the kernel layer and the daemon.
+- Cache, locking, and backend error semantics depend on the implementation.
 
-FUSE không có nghĩa mọi dữ liệu được lưu trong RAM; backend có thể là ổ đĩa, mạng hoặc dịch vụ khác.
+FUSE does not mean all data is stored in RAM; the backend can be a disk, network, or another service.
 
-## 13. Mount namespace
+## 13. Mount namespaces
 
-**Mount namespace** cho phép một nhóm tiến trình có góc nhìn riêng về mount tree. Hai tiến trình có thể dùng cùng một đường dẫn như `/data` nhưng nhìn thấy filesystem khác nhau nếu chúng ở mount namespace khác nhau.
+A **mount namespace** lets a group of processes have its own view of the mount tree. Two processes can use the same path such as `/data` yet see different file systems if they are in different mount namespaces.
 
-Ví dụ:
+Example:
 
 ~~~text
 Host namespace:
     /data -> /dev/sdb1
 
 Container namespace:
-    /data -> volume của container
+    /data -> container volume
 ~~~
 
-Mount namespace là một thành phần quan trọng của container. Runtime có thể tạo namespace mới, mount root filesystem riêng, bind mount các thư mục cần thiết và ẩn những mount không nên xuất hiện trong container.
+Mount namespaces are a key building block of containers. A runtime can create a new namespace, mount a separate root file system, bind-mount necessary directories, and hide mounts that should not appear inside the container.
 
-### 13.1. Namespace không tự sao chép dữ liệu
+### 13.1. Namespaces do not automatically copy data
 
-Tạo mount namespace mới tạo góc nhìn mount riêng; nó không tự sao chép toàn bộ dữ liệu filesystem. Mount có thể được chia sẻ hoặc lan truyền giữa namespace tùy propagation type.
+Creating a new mount namespace creates a separate mount view; it does not automatically copy all file system data. Mounts can be shared or propagated between namespaces depending on propagation type.
 
-### 13.2. Quan sát mount namespace
+### 13.2. Observing mount namespaces
 
-Các lệnh:
+Commands:
 
 ~~~bash
 findmnt
@@ -436,161 +436,161 @@ cat /proc/self/mountinfo
 lsns -t mnt
 ~~~
 
-- `findmnt` hiển thị mount tree theo dạng dễ đọc.
-- `/proc/self/mountinfo` mô tả mount trong namespace của tiến trình hiện tại.
-- `lsns -t mnt` liệt kê mount namespace mà người dùng có quyền quan sát.
+- `findmnt` displays the mount tree in a readable format.
+- `/proc/self/mountinfo` describes mounts in the current process's namespace.
+- `lsns -t mnt` lists mount namespaces the user has permission to inspect.
 
-`/proc/mounts` cũng hiển thị thông tin mount nhưng `mountinfo` có thêm quan hệ parent, mount ID và thông tin propagation.
+`/proc/mounts` also displays mount info, while `mountinfo` adds parent relationships, mount IDs, and propagation details.
 
 ## 14. Mount propagation
 
-Mount propagation quy định sự kiện mount/unmount có lan từ mount này sang mount khác hoặc giữa các namespace không.
+Mount propagation controls whether mount/unmount events propagate from one mount to another or across namespaces.
 
-Linux có các kiểu chính:
+Linux has main types:
 
-- **shared**: sự kiện mount có thể lan truyền giữa các mount cùng shared peer group.
-- **private**: không lan truyền mount event theo hướng chia sẻ.
-- **slave**: nhận sự kiện từ master nhưng không truyền ngược lại master.
-- **unbindable**: không cho bind mount cây đó.
+- **shared**: mount events can propagate among mounts in the same shared peer group.
+- **private**: does not propagate mount events in a shared direction.
+- **slave**: receives events from a master but does not propagate back to the master.
+- **unbindable**: disallows bind-mounting that tree.
 
 ~~~mermaid
 flowchart TD
-    A["Mount namespace host"]
-    B["Mount namespace container"]
+    A["Host mount namespace"]
+    B["Container mount namespace"]
     A -->|"shared propagation"| B
     C["Private mount"]
     D["Slave mount"]
     A -->|"master event"| D
-    D -. "không truyền ngược" .-> A
+    D -. "does not propagate back" .-> A
 ~~~
 
-### 14.1. Vì sao propagation quan trọng?
+### 14.1. Why does propagation matter?
 
-Giả sử host mount một volume mới dưới `/mnt/shared`. Nếu mount tương ứng nằm trong shared propagation group, namespace container có thể nhìn thấy mount mới. Nếu mount private, sự kiện đó không tự lan sang namespace khác.
+Suppose the host mounts a new volume under `/mnt/shared`. If the corresponding mount is in a shared propagation group, the container namespace can see the new mount. If the mount is private, that event does not automatically propagate to other namespaces.
 
-Propagation ảnh hưởng cách runtime container, systemd và công cụ quản lý volume tổ chức mount tree. Cấu hình sai có thể làm mount ngoài ý muốn lọt vào container hoặc mount cần thiết không xuất hiện.
+Propagation affects how container runtimes, systemd, and volume management tools organize mount trees. Misconfiguration can leak unintended mounts into a container or prevent required mounts from appearing.
 
-### 14.2. Kiểm tra propagation
+### 14.2. Checking propagation
 
-`findmnt -o TARGET,PROPAGATION` hoặc đọc `/proc/self/mountinfo` giúp xem propagation state. Cần kiểm tra cả namespace nguồn và đích khi điều tra mount event không lan như mong đợi.
+`findmnt -o TARGET,PROPAGATION` or reading `/proc/self/mountinfo` helps inspect propagation state. Check both source and destination namespaces when investigating mount events that fail to propagate as expected.
 
-## 15. Phối hợp nhiều filesystem trong một máy
+## 15. Coordinating multiple file systems on one machine
 
-Một máy chủ có thể kết hợp filesystem theo mục đích:
+A server can combine file systems by purpose:
 
 ~~~text
 /
-├── /                 ext4: hệ điều hành
-├── /var/lib/app      XFS: dữ liệu ứng dụng
-├── /home             NFS: thư mục người dùng dùng chung
-├── /run              tmpfs: trạng thái runtime
-├── /proc             procfs: thông tin tiến trình
-├── /sys              sysfs: thiết bị và kernel
-├── /dev              devtmpfs: device node
-└── /mnt/archive      NFS hoặc filesystem lưu trữ dài hạn
+├── /                 ext4: operating system
+├── /var/lib/app      XFS: application data
+├── /home             NFS: shared user directories
+├── /run              tmpfs: runtime state
+├── /proc             procfs: process information
+├── /sys              sysfs: devices and kernel
+├── /dev              devtmpfs: device nodes
+└── /mnt/archive      NFS or long-term storage file system
 ~~~
 
-VFS cho phép ứng dụng dùng đường dẫn thống nhất. Tuy nhiên, mỗi mount vẫn có giới hạn, độ trễ, quyền, cache và semantics riêng.
+VFS lets applications use unified paths. However, each mount still has its own limits, latency, permissions, caching, and semantics.
 
-### 15.1. Thiết kế mount theo mục đích
+### 15.1. Designing mounts by purpose
 
-Khi phân chia filesystem:
+When splitting file systems:
 
-- Tách dữ liệu ứng dụng có tốc độ tăng trưởng lớn khỏi root filesystem để tránh làm đầy hệ điều hành.
-- Dùng filesystem tạm cho dữ liệu có thể tái tạo và không cần tồn tại sau reboot.
-- Dùng network filesystem khi cần chia sẻ dữ liệu giữa máy, nhưng đánh giá latency và failure mode.
-- Dùng mount chỉ đọc cho dữ liệu bất biến hoặc image layer.
-- Dùng mount flags bảo mật phù hợp cho thư mục upload và dữ liệu không đáng tin cậy.
-- Theo dõi quota, inode và dung lượng ở từng mount riêng.
+- Separate fast-growing application data from the root file system to avoid filling up the OS.
+- Use temporary file systems for regenerable data that does not need to survive a reboot.
+- Use network file systems when data must be shared across machines, while evaluating latency and failure modes.
+- Use read-only mounts for immutable data or image layers.
+- Use appropriate security mount flags for upload directories and untrusted data.
+- Monitor quotas, inodes, and capacity on each mount individually.
 
-Không nên tách mount chỉ vì muốn có nhiều phân vùng. Mỗi filesystem bổ sung tạo thêm yêu cầu về capacity planning, backup, giám sát và xử lý sự cố.
+Do not split mounts merely to have many partitions. Every extra file system adds capacity planning, backup, monitoring, and troubleshooting requirements.
 
-### 15.2. Ví dụ: máy chủ web
+### 15.2. Example: web server
 
-Một máy chủ web có thể dùng:
+A web server might use:
 
-- Root filesystem cho OS và package.
-- `/var/lib/web` cho nội dung ứng dụng.
-- `/var/log` cho log, có quota hoặc chính sách rotation.
-- `/srv/uploads` cho tệp người dùng, mount `nosuid,nodev,noexec` nếu phù hợp.
-- `/run` cho socket và trạng thái tạm.
-- NFS mount cho thư viện nội dung chia sẻ giữa nhiều web node.
+- Root file system for OS and packages.
+- `/var/lib/web` for application content.
+- `/var/log` for logs, with quotas or rotation policies.
+- `/srv/uploads` for user files, mounted `nosuid,nodev,noexec` if appropriate.
+- `/run` for sockets and temporary state.
+- An NFS mount for a content library shared across multiple web nodes.
 
-Khi `/srv/uploads` đầy, root filesystem vẫn có thể còn dung lượng. Ngược lại, nếu `/var/log` nằm chung filesystem với `/`, log tăng nhanh có thể làm hệ điều hành không ghi được metadata hoặc cập nhật package.
+When `/srv/uploads` fills up, the root file system can still have space. Conversely, if `/var/log` shares a file system with `/`, rapidly growing logs can prevent the OS from writing metadata or updating packages.
 
-## 16. Phối hợp filesystem trong container
+## 16. Coordinating file systems in containers
 
-Container runtime thường kết hợp nhiều cơ chế mount:
+Container runtimes typically combine multiple mount mechanisms:
 
-1. Overlay filesystem cho root filesystem của container.
-2. Bind mount cho thư mục cấu hình hoặc source code.
-3. tmpfs cho thư mục tạm hoặc dữ liệu nhạy cảm cần ở RAM.
-4. Volume mount cho dữ liệu cần tồn tại ngoài vòng đời container.
-5. Pseudo filesystem như `/proc`, `/sys` và `/dev` với phạm vi được giới hạn.
+1. Overlay file system for the container's root file system.
+2. Bind mounts for configuration directories or source code.
+3. tmpfs for temporary directories or sensitive data that should stay in RAM.
+4. Volume mounts for data that must persist beyond the container's lifecycle.
+5. Pseudo file systems such as `/proc`, `/sys`, and `/dev` with restricted scope.
 
 ~~~mermaid
 flowchart TD
-    A["Container process"] --> B["Mount namespace riêng"]
-    B --> C["Overlay root filesystem"]
+    A["Container process"] --> B["Separate mount namespace"]
+    B --> C["Overlay root file system"]
     B --> D["Bind mount: config"]
     B --> E["Volume: persistent data"]
     B --> F["tmpfs: temporary data"]
     B --> G["procfs / sysfs / devtmpfs"]
-    C --> H["Kernel host và VFS"]
+    C --> H["Host kernel and VFS"]
     D --> H
     E --> H
     F --> H
     G --> H
 ~~~
 
-Container không có kernel filesystem độc lập. Các mount được tạo trong namespace riêng nhưng cuối cùng vẫn đi qua kernel host.
+A container does not have an independent file system kernel. Mounts are created in a separate namespace, yet ultimately still pass through the host kernel.
 
-### 16.1. Volume và writable layer
+### 16.1. Volumes vs. writable layers
 
-Tệp ghi vào writable layer của overlay thường gắn với vòng đời container. Khi container bị xóa, lớp ghi có thể bị xóa theo. Volume được mount riêng có vòng đời độc lập hơn và thường dùng cho dữ liệu cần giữ lại.
+Files written to the overlay's writable layer are normally tied to the container's lifecycle. When the container is removed, the writable layer can be removed with it. Separately mounted volumes have a more independent lifecycle and are typically used for data that needs to be retained.
 
-Đường dẫn bên trong container không đủ để xác định dữ liệu đang nằm ở đâu. Cần xem mount table và cấu hình runtime để phân biệt overlay, bind mount, volume và tmpfs.
+A path inside a container is not enough to tell where data resides. Inspect the mount table and runtime configuration to distinguish overlay, bind mount, volume, and tmpfs.
 
-## 17. Khác biệt khi thao tác qua ranh giới filesystem
+## 17. Differences when operating across file system boundaries
 
-VFS thống nhất syscall nhưng không xóa các ranh giới giữa filesystem.
+VFS unifies syscalls, but it does not erase boundaries between file systems.
 
-### 17.1. rename và EXDEV
+### 17.1. rename and EXDEV
 
-`rename()` thường có tính nguyên tử khi đổi tên trong cùng filesystem theo các điều kiện của filesystem. Nếu nguồn và đích nằm trên hai filesystem khác nhau, thao tác có thể thất bại với lỗi `EXDEV` (cross-device link).
+`rename()` is normally atomic when renaming within the same file system under that file system's conditions. If source and destination lie on two different file systems, the operation can fail with `EXDEV` (cross-device link).
 
-Ứng dụng cần xử lý bằng cách copy dữ liệu sang đích rồi xóa nguồn sau khi xác minh. Copy rồi delete không tương đương rename nguyên tử; tiến trình khác có thể quan sát trạng thái trung gian.
+Applications must handle this by copying data to the destination and deleting the source after verification. Copy-then-delete is not equivalent to an atomic rename; other processes may observe intermediate states.
 
-### 17.2. Hard link không đi qua filesystem
+### 17.2. Hard links do not cross file systems
 
-Hard link tạo thêm một tên tham chiếu đến cùng inode. Vì inode thuộc một filesystem, hard link thông thường không thể nối hai filesystem khác nhau. Symlink có thể trỏ qua filesystem khác vì nó lưu đường dẫn.
+A hard link creates another name referencing the same inode. Because inodes belong to one file system, regular hard links cannot link across two different file systems. Symlinks can point across file systems because they store paths.
 
-### 17.3. inode number không duy nhất toàn hệ thống
+### 17.3. Inode numbers are not globally unique
 
-Giá trị inode chỉ có ý nghĩa trong phạm vi filesystem/device tương ứng. Khi so sánh file identity, thường cần kết hợp `st_dev` và `st_ino`; chỉ so inode number có thể nhầm hai tệp ở hai filesystem khác nhau.
+An inode value only has meaning within its corresponding file system/device. When comparing file identity, you usually need to combine `st_dev` and `st_ino`; comparing only inode numbers can confuse two files on two different file systems.
 
-### 17.4. Copy metadata
+### 17.4. Copying metadata
 
-Khi copy giữa filesystem, không phải mọi thuộc tính đều được giữ nguyên:
+When copying across file systems, not every attribute is preserved:
 
-- Owner/group có thể thay đổi theo quyền và mapping.
-- ACL và extended attributes có thể không được filesystem đích hỗ trợ giống nhau.
-- Timestamp, sparse layout, hard link và file capabilities có thể cần tùy chọn riêng.
-- Permission semantics có thể khác trên filesystem không hỗ trợ Unix mode đầy đủ.
+- Owner/group can change based on privileges and mapping.
+- ACLs and extended attributes may not be supported identically by the destination file system.
+- Timestamps, sparse layouts, hard links, and file capabilities may require specific options.
+- Permission semantics can differ on file systems that do not fully support Unix modes.
 
-Với dữ liệu cần bảo toàn metadata, chọn công cụ và tùy chọn phù hợp, rồi kiểm tra kết quả trên filesystem đích.
+For data requiring metadata preservation, choose appropriate tools and options, then verify the result on the destination file system.
 
-## 18. Unmount và filesystem đang bận
+## 18. Unmounting and busy file systems
 
-Unmount gỡ một mount khỏi mount tree hiện tại:
+Unmounting detaches a mount from the current mount tree:
 
 ~~~bash
 umount /data
 ~~~
 
-Unmount có thể thất bại với thông báo filesystem đang bận nếu còn tiến trình dùng thư mục làm current working directory, còn file descriptor mở, hoặc có mount con.
+Unmounting can fail with a "target is busy" message if a process still uses the directory as its current working directory, holds open file descriptors, or has child mounts.
 
-Điều tra:
+Investigate:
 
 ~~~bash
 findmnt -R /data
@@ -598,45 +598,45 @@ fuser -vm /data
 lsof +D /data
 ~~~
 
-- `findmnt -R` hiển thị mount lồng bên dưới.
-- `fuser` giúp xác định tiến trình đang sử dụng mount.
-- `lsof` có thể liệt kê file đang mở; quét thư mục lớn có thể tốn thời gian.
+- `findmnt -R` shows nested mounts underneath.
+- `fuser` helps identify processes using the mount.
+- `lsof` can list open files; scanning large directories can take time.
 
 ### 18.1. Lazy unmount
 
-`umount -l` tách mount khỏi namespace ngay, nhưng các tham chiếu đang sử dụng có thể tiếp tục tồn tại cho đến khi được giải phóng. Đây không phải cách làm cho dữ liệu đang bận tự đóng hoặc tự đồng bộ.
+`umount -l` detaches the mount from the namespace immediately, while active references can continue existing until released. This is not a way to make busy data automatically close or flush.
 
 ### 18.2. Force unmount
 
-`umount -f` chỉ phù hợp với một số filesystem, đặc biệt một số network filesystem. Ép unmount có thể làm ứng dụng nhận lỗi I/O. Không dùng như bước dọn dẹp mặc định khi chưa hiểu tác động.
+`umount -f` is suitable only for certain file systems, particularly some network file systems. Forcing an unmount can cause applications to receive I/O errors. Do not use it as a default cleanup step without understanding the impact.
 
-### 18.3. Thứ tự unmount
+### 18.3. Unmount order
 
-Nếu có mount lồng nhau, thường phải unmount mount con trước rồi mới đến mount cha. Một mount namespace khác vẫn có thể giữ mount sống sau khi namespace hiện tại unmount.
+If nested mounts exist, child mounts must normally be unmounted before the parent mount. Another mount namespace can also keep a mount alive after the current namespace unmounts it.
 
-## 19. Consistency, cache và độ tin cậy
+## 19. Consistency, caching, and reliability
 
-Filesystem khác nhau có thể cung cấp semantics khác nhau về cache, locking, durability và lỗi.
+Different file systems can provide different semantics for caching, locking, durability, and errors.
 
 ### 19.1. Page cache
 
-VFS và filesystem thường phối hợp với page cache để giữ dữ liệu tệp trong RAM. Nhiều lần đọc có thể được phục vụ từ cache; ghi có thể được buffer trước khi writeback.
+VFS and file systems usually work with the page cache to hold file data in RAM. Many reads can be served from cache; writes can be buffered prior to writeback.
 
-Với network filesystem, còn có thể có cache ở client và server. Cache giúp hiệu năng nhưng cần quy tắc invalidation và consistency để các client nhìn thấy thay đổi đúng thời điểm.
+With network file systems, caching can also exist on both client and server. Caching helps performance, yet requires invalidation and consistency rules so clients see changes at the proper time.
 
-### 19.2. fsync và durability
+### 19.2. fsync and durability
 
-`write()` thành công không nhất thiết có nghĩa dữ liệu đã bền vững trên thiết bị. `fsync()` yêu cầu đồng bộ dữ liệu và metadata cần thiết của file theo semantics filesystem; `fdatasync()` tập trung vào dữ liệu và metadata cần cho việc truy xuất dữ liệu.
+A successful `write()` does not necessarily mean data is durable on the device. `fsync()` requests synchronizing file data and required metadata per file system semantics; `fdatasync()` focuses on data and metadata needed to retrieve the data.
 
-Tuy nhiên, bảo đảm cuối cùng còn phụ thuộc filesystem, driver, thiết bị, controller cache và backend. Network filesystem có thể có semantics riêng. Ứng dụng cần hiểu hợp đồng của storage stack mà nó dùng.
+However, final guarantees also depend on the file system, driver, device, controller cache, and backend. Network file systems can have their own semantics. Applications need to understand the contract of the storage stack they use.
 
 ### 19.3. Locking
 
-Locking trên local filesystem và network filesystem có thể khác nhau về phạm vi, độ bền và xử lý khi client mất kết nối. Không nên giả định một lock trong ứng dụng tự động bảo vệ dữ liệu trước mọi client khác hoặc mọi lỗi mạng.
+Locking on local file systems and network file systems can differ in scope, durability, and handling when a client disconnects. Do not assume an in-application lock automatically protects data from all other clients or all network failures.
 
-## 20. Kiểm tra và quan sát mount
+## 20. Checking and observing mounts
 
-Các lệnh hữu ích:
+Useful commands:
 
 ~~~bash
 findmnt
@@ -648,95 +648,95 @@ lsblk -f
 cat /proc/self/mountinfo
 ~~~
 
-Mỗi lệnh trả lời một câu hỏi:
+Each command answers a question:
 
-| Lệnh | Câu hỏi |
+| Command | Question |
 |---|---|
-| `findmnt` | Mount tree hiện tại gồm những gì? |
-| `findmnt -T path` | Đường dẫn này thuộc mount nào? |
-| `mount` | Các mount đang hiển thị có nguồn và tùy chọn gì? |
-| `df -hT` | Dung lượng và filesystem type của từng mount? |
-| `lsblk -f` | Thiết bị block, partition và filesystem liên hệ ra sao? |
-| `/proc/self/mountinfo` | Kernel mô tả mount ID, parent và propagation thế nào? |
+| `findmnt` | What is in the current mount tree? |
+| `findmnt -T path` | Which mount does this path belong to? |
+| `mount` | What sources and options do visible mounts have? |
+| `df -hT` | Capacity and file system type of each mount? |
+| `lsblk -f` | How do block devices, partitions, and file systems relate? |
+| `/proc/self/mountinfo` | How does the kernel describe mount ID, parent, and propagation? |
 
-Khi một đường dẫn không truy cập được, cần kiểm tra mount namespace của chính tiến trình gặp lỗi. Chạy `findmnt` trong shell host không đảm bảo phản ánh mount tree của container hoặc service ở namespace khác.
+When a path is inaccessible, inspect the mount namespace of the actual process encountering the error. Running `findmnt` in the host shell is not guaranteed to reflect the mount tree of a container or service in another namespace.
 
-## 21. Quy trình chẩn đoán sự cố mount
+## 21. Procedure for diagnosing mount issues
 
-Một trình tự điều tra:
+An investigation sequence:
 
-1. Ghi nhận đường dẫn và tiến trình gặp lỗi.
-2. Xác định mount namespace của tiến trình.
-3. Dùng `findmnt -T <path>` trong đúng namespace để xác định mount.
-4. Kiểm tra source, filesystem type, mount options và propagation.
-5. Kiểm tra mount point có bị mount khác che khuất hay không.
-6. Kiểm tra dung lượng block, inode, quota và trạng thái thiết bị.
-7. Nếu là network filesystem, kiểm tra DNS, route, kết nối server, latency và trạng thái backend.
-8. Nếu là FUSE, kiểm tra daemon user space và log của nó.
-9. Nếu unmount thất bại, tìm tiến trình, file descriptor và mount con đang giữ mount.
-10. Chỉ thay đổi mount hoặc restart service sau khi hiểu ảnh hưởng đến dữ liệu đang mở.
+1. Record the path and process encountering the error.
+2. Identify the process's mount namespace.
+3. Run `findmnt -T <path>` inside the right namespace to identify the mount.
+4. Check source, file system type, mount options, and propagation.
+5. Check whether the mount point is obscured by another mount.
+6. Check block capacity, inodes, quotas, and device status.
+7. If it is a network file system, check DNS, routing, server connectivity, latency, and backend state.
+8. If it is FUSE, check the user-space daemon and its logs.
+9. If unmount fails, find processes, file descriptors, and child mounts holding the mount.
+10. Change mounts or restart services only after understanding the impact on open data.
 
-### 21.1. Ví dụ: thư mục trống bất ngờ
+### 21.1. Example: unexpectedly empty directory
 
-Nếu `/data` đột nhiên trống:
+If `/data` suddenly appears empty:
 
-- Kiểm tra `findmnt -T /data` xem filesystem có còn được mount không.
-- Kiểm tra mount point có bị mount khác che lên không.
-- Xác định namespace đang quan sát.
-- Nếu mount bị mất, nội dung cũ có thể vẫn nằm trên filesystem gốc bên dưới mount point.
-- Tránh ghi dữ liệu mới vào mount point trước khi xác định filesystem đúng, vì có thể ghi vào filesystem gốc và làm phức tạp việc khôi phục.
+- Check `findmnt -T /data` to see if the file system is still mounted.
+- Check whether the mount point is obscured by another mount layered on top.
+- Identify which namespace is being observed.
+- If the mount was lost, old contents may still sit on the underlying root file system beneath the mount point.
+- Avoid writing new data into the mount point before confirming the right file system, as you may write onto the root file system and complicate recovery.
 
-## 22. Những lỗi hiểu nhầm thường gặp
+## 22. Common misconceptions
 
-| Nhầm lẫn hoặc thao tác sai | Hệ quả | Cách hiểu đúng |
+| Misconception or wrong action | Consequence | Correct understanding |
 |---|---|---|
-| Nghĩ mount là copy dữ liệu | Không hiểu vì sao thư mục cũ bị che | Mount gắn filesystem vào mount tree |
-| Nghĩ VFS là filesystem trên đĩa | Nhầm lớp giao diện với định dạng lưu trữ | VFS là abstraction trong kernel |
-| Nhầm dentry, inode và file descriptor | Sai khi phân tích cache và trạng thái mở | Mỗi đối tượng có vai trò khác nhau |
-| Nghĩ mọi namespace nhìn cùng mount tree | Container có thể không thấy mount của host | Kiểm tra mount namespace và propagation |
-| Nghĩ bind mount tạo bản sao | Sửa một đường dẫn có thể ảnh hưởng đường dẫn kia | Bind mount cùng cây dữ liệu |
-| Nghĩ xóa file trong overlay xóa layer gốc | Có thể hiểu sai vòng đời image | Overlay dùng whiteout và upper layer |
-| Nghĩ tmpfs là RAM không giới hạn | Có thể gây áp lực bộ nhớ hoặc cạn inode | Theo dõi size, inode và memory pressure |
-| Nghĩ network filesystem có semantics như local disk | Bỏ qua latency, cache và lỗi mạng | Kiểm tra giao thức và failure mode |
-| Dùng lazy unmount để xử lý mọi lỗi busy | Tham chiếu cũ vẫn còn và ứng dụng có thể tiếp tục dùng | Tìm tiến trình và mount con trước |
-| Nghĩ rename luôn nguyên tử qua mọi mount | Nhận lỗi EXDEV hoặc để lộ trạng thái copy trung gian | Atomic rename thường chỉ trong cùng filesystem |
+| Thinking mount copies data | Failing to understand why the old directory is hidden | Mount attaches a file system into the mount tree |
+| Thinking VFS is an on-disk file system | Confusing an interface layer with a storage format | VFS is a kernel abstraction |
+| Confusing dentry, inode, and file descriptor | Mistakes when analyzing caches and open state | Each object has a distinct role |
+| Thinking all namespaces see the same mount tree | Container may not see a host mount | Check mount namespace and propagation |
+| Thinking bind mount creates a copy | Modifying one path can affect the other | Bind mount shares the same data tree |
+| Thinking deleting a file in overlay deletes the original layer | Misunderstanding image lifecycle | Overlay uses whiteouts and upper layer |
+| Thinking tmpfs is unlimited RAM | Can cause memory pressure or inode exhaustion | Monitor size, inodes, and memory pressure |
+| Thinking network file systems have local-disk semantics | Overlooking latency, caching, and network errors | Check protocol and failure modes |
+| Using lazy unmount for every busy error | Old references remain and apps may keep using them | Find processes and child mounts first |
+| Thinking rename is always atomic across all mounts | Getting `EXDEV` or exposing intermediate copy states | Atomic rename normally applies only within one file system |
 
-## 23. Thiết kế và vận hành mount an toàn
+## 23. Designing and operating mounts safely
 
-Khi thiết kế cây mount:
+When designing a mount tree:
 
-- Chọn filesystem theo workload và tính năng cần dùng.
-- Đặt mount point rõ ràng, tránh mount che dữ liệu ngoài ý muốn.
-- Dùng UUID hoặc định danh ổn định thay cho tên thiết bị dễ thay đổi khi phù hợp.
-- Chọn mount options theo yêu cầu bảo mật và hiệu năng.
-- Xác định mount nào bắt buộc cho boot và mount nào có thể kích hoạt trễ.
-- Dùng namespace và propagation có chủ đích trong container.
-- Theo dõi dung lượng, inode, latency và tình trạng backend riêng cho từng mount.
-- Kiểm thử restart, mất mạng, unmount và restore trong môi trường kiểm soát.
-- Có quy trình backup và phục hồi phù hợp với từng filesystem.
+- Choose file systems based on workload and required features.
+- Place mount points clearly, avoiding accidental data masking.
+- Use UUIDs or stable identifiers instead of mutable device names where appropriate.
+- Choose mount options according to security and performance requirements.
+- Identify which mounts are required for boot and which can be activated lazily.
+- Use namespaces and propagation intentionally in containers.
+- Monitor space, inodes, latency, and backend health separately for each mount.
+- Test restarts, network loss, unmounting, and restoration in a controlled environment.
+- Maintain backup and recovery procedures tailored to each file system.
 
-Với network filesystem, cần xác định ứng dụng sẽ phản ứng thế nào khi server mất kết nối. Với tmpfs, cần tính giới hạn bộ nhớ. Với overlayfs, cần theo dõi dung lượng upper layer. Với FUSE, cần giám sát tiến trình daemon và backend.
+With network file systems, determine how applications will react when the server disconnects. With tmpfs, account for memory limits. With OverlayFS, monitor upper-layer usage. With FUSE, monitor the daemon process and backend.
 
-## 24. Tự kiểm tra
+## 24. Self-check
 
-1. Mount point là gì và nội dung cũ của thư mục mount point được xử lý thế nào?
-2. VFS giúp ứng dụng làm việc với nhiều filesystem ra sao?
-3. Superblock, inode, dentry và file object khác nhau như thế nào?
-4. File descriptor liên hệ với file object ra sao?
-5. Bind mount khác symbolic link như thế nào?
-6. OverlayFS dùng lower layer, upper layer và whiteout để làm gì?
-7. procfs, sysfs, devtmpfs và tmpfs cung cấp những loại dữ liệu nào?
-8. Vì sao network filesystem có thể có semantics khác local filesystem?
-9. FUSE cho phép triển khai filesystem ở đâu?
-10. Mount namespace thay đổi góc nhìn của tiến trình như thế nào?
-11. shared, private và slave propagation khác nhau ra sao?
-12. Vì sao rename giữa hai filesystem có thể trả về EXDEV?
-13. Tại sao hard link không thể đi qua filesystem thông thường?
-14. Vì sao unmount có thể báo busy?
-15. Cần kiểm tra gì khi một container không nhìn thấy mount của host?
+1. What is a mount point and how are the old contents of a mount point directory handled?
+2. How does VFS help applications work with multiple file systems?
+3. How do superblock, inode, dentry, and file object differ?
+4. How does a file descriptor relate to a file object?
+5. How does a bind mount differ from a symbolic link?
+6. What does OverlayFS use lower layers, the upper layer, and whiteouts for?
+7. What kinds of data do procfs, sysfs, devtmpfs, and tmpfs provide?
+8. Why can network file systems have different semantics from local file systems?
+9. Where does FUSE allow file systems to be implemented?
+10. How do mount namespaces alter a process's view?
+11. How do `shared`, `private`, and `slave` propagation differ?
+12. Why can `rename` between two file systems return `EXDEV`?
+13. Why cannot regular hard links cross file systems?
+14. Why can `umount` report busy?
+15. What should be checked when a container cannot see a host mount?
 
-**Gợi ý trả lời:** Mount point là vị trí gắn filesystem và nội dung cũ bị che cho đến khi unmount; VFS cung cấp giao diện chung; superblock đại diện filesystem, inode mô tả đối tượng, dentry gắn tên với inode, file object lưu trạng thái lần mở; descriptor là chỉ số tham chiếu file object; bind mount gắn cây thư mục còn symlink là tệp chứa đường dẫn; OverlayFS hợp nhất các lớp và whiteout che tệp lower đã xóa; procfs/sysfs/devtmpfs/tmpfs lần lượt cung cấp thông tin tiến trình/kernel, đối tượng thiết bị, device node và dữ liệu tạm; network filesystem phụ thuộc mạng/server/cache; FUSE chạy logic filesystem trong user space; mount namespace có cây mount riêng; shared lan truyền trong peer group, private không lan, slave nhận từ master nhưng không truyền ngược; rename xuyên filesystem có thể trả EXDEV; hard link tham chiếu inode trong một filesystem; mount busy do tiến trình hoặc mount con còn tham chiếu; cần kiểm tra namespace và propagation.
+**Answer hints:** A mount point is where a file system is attached and old contents are obscured until unmounted; VFS provides a common interface; superblock represents a file system, inode describes an object, dentry links a name to an inode, file object holds open-instance state; descriptor is an index referencing a file object; bind mount attaches a directory tree while symlink is a file storing a path; OverlayFS merges layers and whiteouts hide deleted lower files; procfs/sysfs/devtmpfs/tmpfs provide process/kernel info, device objects, device nodes, and temporary data respectively; network file systems depend on network/server/cache; FUSE runs file system logic in user space; mount namespaces have separate mount trees; `shared` propagates within a peer group, `private` does not propagate, `slave` receives from master without propagating back; cross-file-system `rename` can return `EXDEV`; hard links reference inodes within one file system; mount busy occurs because processes or child mounts still hold references; inspect namespace and propagation.
 
-## 25. Kết luận
+## 25. Conclusion
 
-Mount tổ chức nhiều filesystem thành một cây đường dẫn thống nhất, còn VFS cung cấp giao diện kernel chung để ứng dụng truy cập tệp mà không cần biết mọi chi tiết của filesystem bên dưới. Superblock, inode, dentry, file object và mount object phối hợp để phân giải đường dẫn và quản lý trạng thái mở. Bind mount, OverlayFS, pseudo filesystem, network filesystem và FUSE mở rộng cách hệ điều hành kết hợp dữ liệu cục bộ, dữ liệu tạm, thiết bị và dịch vụ từ xa. Mount namespace cùng propagation quyết định tiến trình nào nhìn thấy mount nào, đặc biệt trong container. Dù API thống nhất, các filesystem vẫn khác nhau về cache, quyền, durability, locking và thao tác xuyên filesystem; vận hành an toàn cần kiểm tra mount tree trong đúng namespace và hiểu đặc tính của từng backend.
+Mounts organize multiple file systems into a unified path tree, while VFS provides a common kernel interface so applications can access files without knowing every detail of the underlying file system. Superblocks, inodes, dentries, file objects, and mount objects cooperate to resolve paths and manage open state. Bind mounts, OverlayFS, pseudo file systems, network file systems, and FUSE expand how the operating system combines local data, temporary data, devices, and remote services. Mount namespaces and propagation govern which processes see which mounts, especially in containers. Despite a unified API, file systems still differ in caching, permissions, durability, locking, and cross-file-system operations; safe operations require inspecting the mount tree in the right namespace and understanding the characteristics of each backend.

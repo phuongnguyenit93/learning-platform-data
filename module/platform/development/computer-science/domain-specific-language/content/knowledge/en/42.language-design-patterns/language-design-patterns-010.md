@@ -1,99 +1,99 @@
-# Nhận diện anti-pattern
+# Identifying Anti-Patterns
 
-## 1. Anti-pattern trong thiết kế DSL là gì?
+## 1. What Is an Anti-Pattern in DSL Design?
 
-Trong thiết kế ngôn ngữ chuyên biệt miền (Domain-Specific Language — DSL), **anti-pattern** là một cách tổ chức cú pháp, semantics, compiler, runtime hoặc API thường dẫn đến khó hiểu, khó bảo trì, dễ sai hoặc khó mở rộng khi được áp dụng lặp lại.
+In Domain-Specific Language (DSL) design, an **anti-pattern** is a way of organizing syntax, semantics, the compiler, runtime, or APIs that repeatedly leads to confusion, high maintenance cost, frequent errors, or poor extensibility.
 
-Một anti-pattern không nhất thiết là một đoạn code sai cú pháp. Nó có thể hoạt động trong ví dụ nhỏ nhưng tạo ra chi phí lớn khi DSL có thêm người dùng, tính năng, plugin hoặc tích hợp.
+An anti-pattern is not necessarily syntactically invalid code. It may work fine in a small example yet incur heavy costs as the DSL gains users, features, plugins, or integrations.
 
-Ví dụ, một DSL workflow có thể cho phép người dùng gọi bất kỳ method Java nào bằng tên class và tên method dưới dạng string. Cách này có vẻ linh hoạt, nhưng làm mất kiểm tra kiểu, khó giới hạn quyền, phụ thuộc implementation của host và khó phát hiện lỗi trước khi chạy.
+For example, a workflow DSL might allow users to invoke any Java method by passing class and method names as strings. That seems flexible at first, yet eliminates type checking, makes permission boundaries hard to enforce, couples source to host implementation details, and hides errors until runtime.
 
-Nhận diện anti-pattern là khả năng quan sát triệu chứng, hiểu nguyên nhân và đánh giá hậu quả trong ngữ cảnh cụ thể. Mục tiêu không phải gắn nhãn mọi thiết kế khác biệt là sai, mà là tìm những lựa chọn đang làm giảm chất lượng hoặc cản trở mục tiêu của DSL.
+Identifying anti-patterns means observing symptoms, understanding root causes, and evaluating consequences in context. The goal is not to label every unconventional design wrong, but to spot choices that degrade quality or obstruct the DSL's goals.
 
-## 2. Vì sao cần nhận diện sớm?
+## 2. Why Identify Anti-Patterns Early?
 
-DSL thường nằm giữa domain expert và hệ thống phần mềm. Một quyết định thiết kế có thể ảnh hưởng đồng thời đến:
+A DSL sits between domain experts and software systems. One design choice can simultaneously affect:
 
-- Người viết và đọc chương trình DSL.
-- Người phát triển compiler và runtime.
-- Người tích hợp host API.
-- Người viết plugin hoặc extension.
-- Người kiểm thử và vận hành.
-- Người quản lý version, migration và tài liệu.
+- Authors and readers of DSL programs.
+- Compiler and runtime developers.
+- Host API integrators.
+- Plugin or extension authors.
+- Testers and operators.
+- Maintainers of versions, migrations, and documentation.
 
-Anti-pattern thường tích lũy dần. Một default không rõ ràng ban đầu chỉ gây nhầm lẫn nhỏ; sau này nhiều project phụ thuộc vào nó, khiến thay đổi semantics trở nên khó khăn.
+Anti-patterns accumulate gradually. An unclear default causes minor confusion at first; later, many projects depend on it, making semantic fixes painful.
 
-Nhận diện sớm giúp:
+Early identification helps:
 
-1. Giảm lỗi khó chẩn đoán.
-2. Giữ cú pháp và semantics nhất quán.
-3. Giảm coupling giữa DSL với host application.
-4. Bảo vệ ranh giới bảo mật.
-5. Giữ compiler và runtime dễ kiểm thử.
-6. Hạn chế breaking changes và chi phí migration.
-7. Giúp DSL phát triển theo nhu cầu domain thay vì theo cấu trúc implementation tình cờ.
+1. Reduce hard-to-diagnose errors.
+2. Keep syntax and semantics consistent.
+3. Reduce coupling between the DSL and the host application.
+4. Protect security boundaries.
+5. Keep the compiler and runtime testable.
+6. Limit breaking changes and migration costs.
+7. Let the DSL evolve around domain needs rather than accidental implementation structures.
 
-## 3. Cách nhận diện một anti-pattern
+## 3. How to Identify an Anti-Pattern
 
-Không nên chỉ dựa vào cảm giác rằng code "trông xấu". Hãy xem xét một vấn đề theo các bước:
+Do not rely merely on a hunch that code "looks ugly." Analyze an issue systematically:
 
 ~~~text
-Quan sát triệu chứng
+Observe symptoms
         |
         v
-Thu thập ví dụ tái hiện
+Collect reproducible examples
         |
         v
-Xác định nguyên nhân thiết kế
+Identify design root cause
         |
         v
-Đánh giá tác động và phạm vi
+Assess impact and scope
         |
         v
-So sánh với mục tiêu DSL
+Compare against DSL goals
         |
         v
-Chọn thay đổi nhỏ có thể kiểm chứng
+Choose small verifiable change
         |
         v
-Đo lại sau refactor
+Re-measure after refactor
 ~~~
 
-### 3.1 Tìm triệu chứng lặp lại
+### 3.1 Finding Recurring Symptoms
 
-Một lỗi đơn lẻ có thể chỉ là bug. Anti-pattern thường biểu hiện qua nhiều tình huống: người dùng liên tục phải đoán cú pháp, compiler có nhiều nhánh xử lý đặc biệt, plugin phụ thuộc class nội bộ hoặc cùng một quy tắc được triển khai ở nhiều nơi.
+A single error may just be a bug. Anti-patterns show up across multiple situations: users repeatedly guessing syntax, the compiler accumulating special-case branches, plugins relying on internal classes, or the same rule implemented in several places.
 
-### 3.2 Xem xét bối cảnh
+### 3.2 Considering Context
 
-Một lựa chọn có thể hợp lý trong DSL nhỏ, chỉ dùng nội bộ, nhưng không phù hợp với ngôn ngữ công khai có nhiều plugin. Cần cân nhắc:
+A choice may be reasonable in a small internal DSL yet unsuitable for a public language with many plugins. Consider:
 
-- Quy mô và vòng đời của DSL.
-- Trình độ người dùng.
-- Mức độ ổn định của domain.
-- Tính chất dữ liệu và tác động của execution.
-- Yêu cầu hiệu năng và bảo mật.
-- Chi phí migration và compatibility.
+- Scale and lifecycle of the DSL.
+- User skill level.
+- Domain stability.
+- Data sensitivity and execution impact.
+- Performance and security requirements.
+- Migration and compatibility costs.
 
-### 3.3 Tách triệu chứng khỏi nguyên nhân
+### 3.3 Separating Symptoms from Causes
 
-Ví dụ, nhiều lỗi parser có thể là triệu chứng của grammar mơ hồ, nhưng cũng có thể do diagnostic thiếu ngữ cảnh hoặc test fixture không đủ. Sửa message không giải quyết được ambiguity của grammar.
+For instance, frequent parser errors may be a symptom of an ambiguous grammar, or of context-poor diagnostics, or of weak test fixtures. Polishing messages alone will not fix an ambiguous grammar.
 
-### 3.4 Dùng bằng chứng
+### 3.4 Using Evidence
 
-Thu thập ví dụ source, test failure, thời gian compile, số lượng adapter, lỗi runtime, phản hồi người dùng và lịch sử thay đổi. Tránh đề xuất refactor lớn chỉ dựa trên một đoạn code khó đọc.
+Gather source examples, test failures, compile times, adapter counts, runtime errors, user feedback, and change history. Avoid proposing sweeping refactors based on a single hard-to-read snippet.
 
-## 4. Anti-pattern: DSL chỉ là cú pháp khác của ngôn ngữ tổng quát
+## 4. Anti-Pattern: A DSL That Is Merely Another Syntax for a General-Purpose Language
 
-Một DSL nên diễn đạt khái niệm của domain bằng mô hình phù hợp. Nếu DSL chỉ đổi dấu ngoặc hoặc tên keyword nhưng vẫn buộc người dùng hiểu toàn bộ host language, giá trị chuyên biệt có thể rất thấp.
+A DSL should express domain concepts using an appropriate model. If the DSL only swaps brackets or keyword names while still forcing users to understand the entire host language, its specialized value is very low.
 
-### Dấu hiệu
+### Signs
 
-- Người dùng phải biết nhiều chi tiết của ngôn ngữ host.
-- Cú pháp chỉ là lớp wrapper quanh API tổng quát.
-- Tài liệu DSL phải giải thích nhiều quy tắc không liên quan domain.
-- Người dùng không thể đọc một chương trình DSL mà không mở implementation.
+- Users must know many host-language details.
+- Syntax is just a thin wrapper around a general-purpose API.
+- DSL documentation must explain many non-domain rules.
+- Users cannot read a DSL program without opening its implementation.
 
-### Ví dụ
+### Example
 
 ~~~text
 execute(
@@ -104,7 +104,7 @@ execute(
 )
 ~~~
 
-Nếu mục tiêu là mô tả workflow cho domain expert, một dạng khai báo có thể dễ đọc hơn:
+If the goal is describing workflows for domain experts, a declarative form may be far more readable:
 
 ~~~text
 workflow OrderProcessing {
@@ -113,27 +113,27 @@ workflow OrderProcessing {
 }
 ~~~
 
-### Hậu quả
+### Consequences
 
-DSL không giảm được độ phức tạp nhận thức, khó phân tích tĩnh và khó cung cấp diagnostic theo domain.
+The DSL fails to reduce cognitive complexity, is hard to analyze statically, and struggles to emit domain-relevant diagnostics.
 
-### Cách khắc phục
+### Remedy
 
-Xác định những khái niệm domain quan trọng, thiết kế cú pháp biểu đạt trực tiếp các khái niệm đó và chỉ mở host-language escape hatch khi có nhu cầu được kiểm soát.
+Identify core domain concepts, design syntax expressing those concepts directly, and open host-language escape hatches only in controlled ways.
 
-## 5. Anti-pattern: Grammar quá phức tạp
+## 5. Anti-Pattern: Overly Complex Grammar
 
-Grammar có thể trở nên khó hiểu khi tích lũy quá nhiều cú pháp tương đương, ngoại lệ và quy tắc ngữ cảnh.
+A grammar becomes hard to understand when it accumulates too many equivalent syntaxes, exceptions, and context-sensitive rules.
 
-### Dấu hiệu
+### Signs
 
-- Nhiều cách viết cho cùng một ý nghĩa nhưng không có lý do rõ.
-- Một production có quá nhiều nhánh đặc biệt.
-- Parser phải kiểm tra trạng thái toàn cục để quyết định cách parse.
-- Error recovery tạo diagnostic khó đoán.
-- Thay đổi nhỏ làm phát sinh ambiguity ở nơi khác.
+- Multiple ways to write the exact same meaning without clear justification.
+- One production with too many special-case branches.
+- The parser must inspect global state to decide how to parse.
+- Error recovery produces unpredictable diagnostics.
+- Small changes introduce ambiguity elsewhere.
 
-### Ví dụ
+### Example
 
 ~~~text
 when order.total > 100
@@ -142,103 +142,103 @@ where order.total > 100
 condition(order.total > 100)
 ~~~
 
-Nếu tất cả đều có cùng semantics, người dùng phải học nhiều hình thức và compiler phải duy trì nhiều đường parse.
+If all four share identical semantics, users must learn multiple forms and the compiler must maintain multiple parse paths.
 
-### Hậu quả
+### Consequences
 
-Grammar khó tiến hóa, tài liệu phình to, formatter khó chuẩn hóa và người dùng không biết nên chọn dạng nào.
+The grammar becomes hard to evolve, documentation bloats, formatters struggle to standardize output, and users do not know which form to pick.
 
-### Cách khắc phục
+### Remedy
 
-- Chọn một dạng canonical.
-- Chỉ giữ alias khi có lợi ích rõ, chẳng hạn tương thích với syntax cũ.
-- Tách grammar theo module hoặc construct.
-- Viết test cho precedence, ambiguity và error recovery.
-- Định nghĩa quy tắc deprecation cho cú pháp cũ.
+- Choose one canonical form.
+- Retain aliases only for clear benefits, such as legacy syntax compatibility.
+- Modularize the grammar by construct or module.
+- Write tests for precedence, ambiguity, and error recovery.
+- Define deprecation rules for old syntax.
 
-Không nên đơn giản hóa grammar bằng cách loại bỏ một construct đang có semantics khác biệt chỉ vì nó trông giống construct khác.
+Do not simplify a grammar by deleting a construct that actually has distinct semantics merely because it looks similar to another.
 
-## 6. Anti-pattern: Syntax mơ hồ và semantics không nhất quán
+## 6. Anti-Pattern: Ambiguous Syntax and Inconsistent Semantics
 
-Syntax mơ hồ khiến người viết không thể dự đoán cách parser hoặc runtime diễn giải chương trình.
+Ambiguous syntax prevents authors from predicting how the parser or runtime interprets a program.
 
-### Dấu hiệu
+### Signs
 
-- Một biểu thức có thể được hiểu theo nhiều cách.
-- Cùng một keyword có semantics khác nhau ở các context không được giải thích.
-- Operator precedence không được công bố.
-- Cú pháp chấp nhận một cấu trúc nhưng runtime xử lý khác với cách người dùng kỳ vọng.
+- An expression can be read in multiple ways.
+- The same keyword has different semantics in unexplained contexts.
+- Operator precedence is unpublished.
+- Syntax accepts a construct that the runtime processes differently than users expect.
 
-### Ví dụ
+### Example
 
 ~~~text
 if a + b * c > limit
   ...
 ~~~
 
-Nếu precedence của phép nhân và phép cộng không rõ, người dùng không biết expression được nhóm như thế nào.
+If multiplication and addition precedence are unclear, users cannot tell how the expression groups.
 
-### Hậu quả
+### Consequences
 
-Người dùng phải đoán, thêm ngoặc tùy tiện hoặc phát hiện lỗi muộn khi chạy.
+Users guess, sprinkle parentheses defensively, or hit bugs late at runtime.
 
-### Cách khắc phục
+### Remedy
 
-- Công bố precedence và associativity.
-- Dùng AST shape rõ ràng.
-- Tránh để cùng token mang ý nghĩa phụ thuộc trạng thái ẩn.
-- Cung cấp diagnostic khi cấu trúc không hợp lệ.
-- Dùng ví dụ biên để kiểm tra semantics.
+- Publish precedence and associativity.
+- Use clear AST shapes.
+- Avoid making the same token mean different things based on hidden state.
+- Emit diagnostics on invalid constructs.
+- Use boundary examples to verify semantics.
 
-## 7. Anti-pattern: Implicit conversion quá nhiều
+## 7. Anti-Pattern: Excessive Implicit Conversions
 
-Implicit conversion giúp cú pháp ngắn, nhưng quá nhiều chuyển đổi ngầm khiến semantics khó dự đoán.
+Implicit conversions keep syntax terse, yet too many automatic coercions make semantics unpredictable.
 
-### Dấu hiệu
+### Signs
 
-- String tự động biến thành number, date hoặc enum.
-- Null tự động biến thành giá trị mặc định.
-- Type không tương thích vẫn được chấp nhận qua nhiều bước conversion.
-- Hai biểu thức giống nhau có kết quả khác do context conversion.
+- Strings silently convert to numbers, dates, or enums.
+- `Null` silently turns into default values.
+- Incompatible types still pass through multi-step conversions.
+- Two identical expressions yield different results due to conversion context.
 
-### Ví dụ
+### Example
 
 ~~~text
 let total = "100" + 20
 ~~~
 
-Người dùng có thể không biết kết quả là chuỗi "10020" hay số 120.
+Users may not know whether the result is the string `"10020"` or the number `120`.
 
-### Hậu quả
+### Consequences
 
-Bug logic khó tìm, type checker phức tạp và thay đổi conversion rule có thể phá nhiều chương trình.
+Logic bugs are hard to spot, the type checker grows complex, and changing conversion rules breaks existing programs.
 
-### Cách khắc phục
+### Remedy
 
-- Định nghĩa conversion matrix.
-- Chỉ cho phép implicit conversion an toàn và dễ đoán.
-- Dùng explicit conversion cho thay đổi có thể mất dữ liệu.
-- Phân biệt null, missing và default.
-- Diagnostic nên nói rõ kiểu thực tế và kiểu mong đợi.
+- Define a conversion matrix.
+- Permit only safe, predictable implicit conversions.
+- Require explicit conversions where data or precision could be lost.
+- Distinguish `null`, missing, and default.
+- Diagnostics should clearly report actual and expected types.
 
-## 8. Anti-pattern: Stringly typed DSL
+## 8. Anti-Pattern: Stringly Typed DSL
 
-Stringly typed là cách biểu diễn nhiều khái niệm có cấu trúc bằng string tùy ý.
+Stringly typed design represents structured concepts using arbitrary strings.
 
-### Dấu hiệu
+### Signs
 
-- Tên trạng thái, loại tài nguyên và operation đều là string.
-- Compiler không thể xác nhận tên function hoặc field.
-- Sai chính tả chỉ được phát hiện khi chạy.
-- Nhiều nơi dùng magic string giống nhau nhưng không có định nghĩa chung.
+- State names, resource types, and operations are all plain strings.
+- The compiler cannot validate function or field names.
+- Typos are caught only at runtime.
+- Multiple places repeat identical magic strings without a shared definition.
 
-### Ví dụ
+### Example
 
 ~~~text
 call("approveOrder", "ORD-100", "HIGH")
 ~~~
 
-Một interface có kiểu rõ ràng:
+A strongly typed interface:
 
 ~~~text
 orders.approve(
@@ -247,58 +247,58 @@ orders.approve(
 )
 ~~~
 
-### Hậu quả
+### Consequences
 
-Autocomplete, static validation và refactoring yếu; lỗi chỉ xuất hiện ở runtime.
+Autocomplete, static validation, and refactoring suffer; errors surface only at runtime.
 
-### Cách khắc phục
+### Remedy
 
-Dùng domain type, enum hoặc symbol resolution cho những giá trị có tập nghĩa xác định. String vẫn phù hợp cho text tự do, label hoặc dữ liệu không cần kiểm tra theo danh mục.
+Use domain types, enums, or symbol resolution for values with defined meanings. Strings remain appropriate for free text, labels, or uncatalogued data.
 
-## 9. Anti-pattern: Magic value và default ẩn
+## 9. Anti-Pattern: Magic Values and Hidden Defaults
 
-Một giá trị mặc định không được công bố có thể thay đổi behavior mà người dùng không nhận ra.
+Unpublished default values can alter behavior without users noticing.
 
-### Dấu hiệu
+### Signs
 
-- Thiếu field nhưng runtime tự chọn giá trị.
-- Timeout, retry hoặc timezone được lấy từ cấu hình ngầm.
-- Cùng source chạy khác nhau theo host hoặc môi trường.
-- Người dùng phải hỏi vì sao một rule được đánh giá khác.
+- Missing fields trigger arbitrary runtime defaults.
+- Timeouts, retries, or timezones come from hidden configuration.
+- Identical source behaves differently across hosts or environments.
+- Users must ask why a rule evaluated differently.
 
-### Ví dụ
+### Example
 
 ~~~text
 schedule every 1 day
 ~~~
 
-Nếu "một ngày" có thể là 24 giờ hoặc ngày lịch theo timezone của tenant, semantics phải được định nghĩa.
+Whether "one day" means 24 hours or a calendar day in the tenant's timezone must be explicitly specified.
 
-### Hậu quả
+### Consequences
 
-Khó tái lập, khó debug và dễ gây sai lệch giữa môi trường phát triển với production.
+Hard to reproduce, hard to debug, and prone to divergence between development and production.
 
-### Cách khắc phục
+### Remedy
 
-- Công bố default.
-- Cho phép cấu hình rõ ở đúng scope.
-- Dùng giá trị mặc định an toàn.
-- Ghi default đã áp dụng vào execution metadata khi cần.
-- Có diagnostic hoặc warning cho cấu hình dễ gây nhầm.
+- Publish defaults.
+- Allow explicit configuration at the proper scope.
+- Use safe defaults.
+- Record applied defaults in execution metadata when needed.
+- Emit diagnostics or warnings for error-prone configurations.
 
-## 10. Anti-pattern: Context toàn cục và trạng thái ẩn
+## 10. Anti-Pattern: Global Context and Hidden State
 
-Global mutable state khiến hành vi phụ thuộc vào những lần chạy trước hoặc execution khác.
+Global mutable state makes behavior depend on prior runs or concurrent executions.
 
-### Dấu hiệu
+### Signs
 
-- Function DSL đọc biến môi trường hoặc singleton không được truyền tường minh.
-- Một tenant thấy dữ liệu của tenant khác.
-- Test chỉ pass khi chạy theo một thứ tự nhất định.
-- Runtime dùng static map để lưu context của process.
-- Một plugin thay đổi configuration ảnh hưởng plugin khác.
+- DSL functions read environment variables or singletons not passed explicitly.
+- One tenant sees another tenant's data.
+- Tests pass only when run in a specific order.
+- The runtime stores per-process context in a static map.
+- One plugin mutating configuration affects other plugins.
 
-### Ví dụ
+### Example
 
 ~~~java
 static String currentTenant;
@@ -309,498 +309,498 @@ static void execute(String tenant, Program program) {
 }
 ~~~
 
-Hai execution đồng thời có thể ghi đè currentTenant của nhau.
+Two concurrent executions can overwrite each other's `currentTenant`.
 
-### Cách khắc phục
+### Remedy
 
-- Truyền execution context tường minh.
-- Ưu tiên immutable context.
-- Tách state theo request, tenant hoặc process.
-- Xác định thread-safety và lifecycle.
-- Viết concurrency test cho context isolation.
+- Pass execution context explicitly.
+- Prefer immutable context.
+- Isolate state by request, tenant, or process.
+- Define thread-safety and lifecycle rules.
+- Write concurrency tests for context isolation.
 
-## 11. Anti-pattern: Side effect không rõ ràng
+## 11. Anti-Pattern: Unclear Side Effects
 
-Một function trông như phép tính nhưng thực tế lại ghi database, gửi email hoặc phát event là nguồn gây bất ngờ.
+A function that looks like a pure calculation while writing to a database, sending emails, or emitting events causes nasty surprises.
 
-### Dấu hiệu
+### Signs
 
-- Function có tên như calculate hoặc lookup nhưng tạo side effect.
-- Một biểu thức được đánh giá lại làm command chạy nhiều lần.
-- Retry tự động tạo giao dịch lặp.
-- Người dùng không biết thao tác nào có thể thay đổi trạng thái ngoài chương trình.
+- Functions named `calculate` or `lookup` cause side effects.
+- Re-evaluating an expression runs commands multiple times.
+- Automatic retries trigger duplicate transactions.
+- Users cannot tell which operations mutate external state.
 
-### Ví dụ
+### Example
 
 ~~~text
 let result = customer.balance()
 ~~~
 
-Nếu balance() âm thầm ghi audit hoặc gọi API tính phí, tên function không phản ánh behavior.
+If `balance()` silently writes an audit entry or calls a billing API, the function name misrepresents behavior.
 
-### Hậu quả
+### Consequences
 
-Khó reasoning, khó cache, khó retry và nguy cơ lặp side effect.
+Hard to reason about, hard to cache, unsafe to retry, and risks duplicate side effects.
 
-### Cách khắc phục
+### Remedy
 
-- Phân biệt query với command.
-- Dùng tên thể hiện hành động.
-- Định nghĩa side-effect metadata.
-- Có idempotency key cho command có thể retry.
-- Tách transaction boundary.
-- Làm rõ semantics của replay và cancellation.
+- Separate queries from commands.
+- Use action-oriented names.
+- Define side-effect metadata.
+- Require idempotency keys for retriable commands.
+- Separate transaction boundaries.
+- Clarify replay and cancellation semantics.
 
-## 12. Anti-pattern: Compile-time và runtime bị trộn lẫn
+## 12. Anti-Pattern: Mixing Compile-Time and Runtime
 
-Compiler và runtime có trách nhiệm khác nhau. Khi ranh giới không rõ, hệ thống có thể vừa lặp logic vừa bỏ lỡ lỗi sớm.
+The compiler and runtime have distinct responsibilities. When their boundary blurs, the system duplicates logic and misses early errors.
 
-### Dấu hiệu
+### Signs
 
-- Type checking chỉ diễn ra sau khi bắt đầu execution.
-- Runtime phải parse lại source nhiều lần dù không cần.
-- Compiler gọi service production để xác định semantics.
-- Diagnostic phụ thuộc dữ liệu môi trường không được snapshot.
+- Type checking runs only after execution starts.
+- The runtime unnecessarily re-parses source repeatedly.
+- The compiler calls production services to determine semantics.
+- Diagnostics depend on unsnapshotted environment data.
 
-### Hậu quả
+### Consequences
 
-Lỗi xuất hiện muộn, build không tái lập và compile phụ thuộc hệ thống bên ngoài.
+Errors appear late, builds are non-reproducible, and compilation depends on external systems.
 
-### Cách khắc phục
+### Remedy
 
-- Đưa cú pháp, symbol và type validation vào compile-time khi có thể.
-- Giữ runtime cho evaluation và dữ liệu chỉ có lúc chạy.
-- Định nghĩa rõ phần nào cần dynamic lookup.
-- Snapshot configuration hoặc capability version ảnh hưởng compilation.
-- Không thực hiện side effect khi compile.
+- Perform syntax, symbol, and type validation at compile time whenever possible.
+- Reserve runtime for evaluation and runtime-only data.
+- Explicitly define which parts require dynamic lookup.
+- Snapshot configuration or capability versions affecting compilation.
+- Avoid side effects during compilation.
 
-Một số DSL cố ý dynamic. Điều quan trọng là phải công bố ranh giới và hệ quả của dynamic behavior.
+Some DSLs are intentionally dynamic. What matters is publishing the boundaries and consequences of dynamic behavior.
 
-## 13. Anti-pattern: Runtime reflection không giới hạn
+## 13. Anti-Pattern: Unrestricted Runtime Reflection
 
-Cho DSL gọi tùy ý class, method hoặc property của host bằng reflection tạo một escape hatch rất rộng.
+Allowing the DSL to invoke arbitrary host classes, methods, or properties via reflection creates an overly wide escape hatch.
 
-### Dấu hiệu
+### Signs
 
-- Source chứa tên class hoặc method dưới dạng string.
-- Compiler không biết function nào được phép.
-- Plugin có thể truy cập object nội bộ.
-- Authorization phụ thuộc vào việc method có public hay không.
+- Source contains class or method names as strings.
+- The compiler does not know which functions are permitted.
+- Plugins can access internal objects.
+- Authorization relies solely on whether a method happens to be public.
 
-### Hậu quả
+### Consequences
 
-Mất static checking, tăng attack surface, coupling mạnh với host implementation và khó version hóa.
+Loss of static checking, expanded attack surface, tight coupling to host implementation, and versioning pain.
 
-### Cách khắc phục
+### Remedy
 
-- Dùng function registry hoặc capability descriptor.
-- Công bố signature và return type.
-- Áp dụng allowlist.
-- Kiểm tra authorization ở runtime.
-- Giới hạn reflection ở adapter nội bộ nếu thực sự cần.
+- Use a function registry or capability descriptors.
+- Publish signatures and return types.
+- Enforce allowlists.
+- Verify authorization at runtime.
+- Restrict reflection to internal adapters if truly unavoidable.
 
-## 14. Anti-pattern: Host API bị rò rỉ vào DSL
+## 14. Anti-Pattern: Host API Leaking into the DSL
 
-DSL trở nên phụ thuộc vào framework hoặc model nội bộ của host khi trực tiếp expose object của ứng dụng.
+A DSL becomes coupled to host frameworks or internal models when it exposes application objects directly.
 
-### Dấu hiệu
+### Signs
 
-- DSL phải biết ORM entity, servlet request hoặc UI widget.
-- Một thay đổi framework buộc sửa source DSL.
-- Cùng một DSL không thể chạy trong môi trường khác.
-- Plugin phụ thuộc package nội bộ không được hỗ trợ.
+- The DSL must know about ORM entities, servlet requests, or UI widgets.
+- Framework changes force rewriting DSL source.
+- The same DSL cannot run in another environment.
+- Plugins depend on unsupported internal packages.
 
-### Hậu quả
+### Consequences
 
-Khó kiểm thử, khó thay host, khó nâng cấp framework và khó xác định public contract.
+Hard to test, hard to swap hosts, hard to upgrade frameworks, and unclear public contracts.
 
-### Cách khắc phục
+### Remedy
 
-- Thiết kế domain-oriented host API.
-- Dùng DTO hoặc immutable value object.
-- Dùng adapter/anti-corruption layer.
-- Công bố capability và API version.
-- Chỉ expose dữ liệu cần thiết cho domain.
+- Design a domain-oriented host API.
+- Use DTOs or immutable value objects.
+- Use adapters / an anti-corruption layer.
+- Publish capabilities and API versions.
+- Expose only data needed for the domain.
 
-## 15. Anti-pattern: Một abstraction tổng quát cho mọi thứ
+## 15. Anti-Pattern: One Catch-All Abstraction for Everything
 
-Một interface hoặc object lớn có thể trở thành nơi chứa mọi function, state và dependency.
+A single oversized interface or object becomes a dumping ground for every function, state, and dependency.
 
-### Dấu hiệu
+### Signs
 
-- Một HostContext có hàng trăm method.
-- Mọi module đều phụ thuộc vào ApplicationService.
-- Một thay đổi nhỏ yêu cầu sửa nhiều thành phần.
-- Quyền truy cập không thể cấp theo capability nhỏ.
+- A `HostContext` has hundreds of methods.
+- Every module depends on `ApplicationService`.
+- Small changes require editing many components.
+- Permissions cannot be granted at fine-grained capability levels.
 
-### Hậu quả
+### Consequences
 
-Coupling cao, test khó, permission rộng và ownership không rõ.
+High coupling, hard testing, overly broad permissions, and unclear ownership.
 
-### Cách khắc phục
+### Remedy
 
-Chia interface theo domain/capability như OrderReader, PaymentCommands, AuditSink hoặc ResourceResolver. Giữ API nhỏ và tập trung, nhưng không chia nhỏ đến mức mỗi method có một interface vô nghĩa.
+Split interfaces by domain/capability such as `OrderReader`, `PaymentCommands`, `AuditSink`, or `ResourceResolver`. Keep APIs small and focused without fragmenting to the point where every single method has a pointless interface.
 
-## 16. Anti-pattern: Nhiều nguồn sự thật
+## 16. Anti-Pattern: Multiple Sources of Truth
 
-Khi cùng một rule hoặc schema được khai báo ở nhiều nơi, chúng có thể lệch nhau.
+When the same rule or schema is declared in multiple places, they inevitably drift apart.
 
-### Dấu hiệu
+### Signs
 
-- Grammar và documentation mô tả khác nhau.
-- Built-in function được đăng ký riêng trong compiler, runtime và editor.
-- Type schema được lặp lại trong nhiều plugin.
-- Version compatibility được ghi ở nhiều file nhưng không đồng bộ.
+- Grammar and documentation describe different things.
+- Built-in functions are registered separately in the compiler, runtime, and editor.
+- Type schemas are duplicated across plugins.
+- Version compatibility is recorded in multiple unsynchronized files.
 
-### Hậu quả
+### Consequences
 
-Một nơi chấp nhận cú pháp nhưng nơi khác từ chối; autocomplete gợi ý function không tồn tại ở runtime; tài liệu trở nên không đáng tin.
+One tool accepts syntax that another rejects; autocomplete suggests functions missing at runtime; documentation becomes untrustworthy.
 
-### Cách khắc phục
+### Remedy
 
-- Xác định source of truth cho grammar, schema và function descriptors.
-- Sinh tài liệu hoặc registry từ metadata dùng chung khi phù hợp.
-- Kiểm tra consistency bằng contract test.
-- Tránh sinh code từ một nguồn nếu nguồn đó không phản ánh đầy đủ semantics.
+- Establish a single source of truth for grammars, schemas, and function descriptors.
+- Generate documentation or registries from shared metadata where appropriate.
+- Verify consistency via contract tests.
+- Avoid generating code from a source that fails to capture full semantics.
 
-## 17. Anti-pattern: Error message chung chung
+## 17. Anti-Pattern: Generic Error Messages
 
-Một diagnostic như "Invalid DSL" không giúp người dùng biết lỗi ở đâu và cách sửa.
+A diagnostic like `"Invalid DSL"` gives users no clue where the problem is or how to fix it.
 
-### Dấu hiệu
+### Signs
 
-- Mọi lỗi đều thành một exception chung.
-- Không có source range.
-- Không phân biệt syntax, type, permission và runtime failure.
-- Message tiết lộ stack trace nội bộ hoặc không có error code ổn định.
+- All failures collapse into one generic exception.
+- Missing source ranges.
+- No distinction between syntax, type, permission, and runtime failures.
+- Messages leak internal stack traces or lack stable error codes.
 
-### Hậu quả
+### Consequences
 
-Người dùng không tự sửa được lỗi, support tốn thời gian và test khó xác nhận behavior.
+Users cannot self-diagnose errors, support burden rises, and tests cannot reliably assert behavior.
 
-### Cách khắc phục
+### Remedy
 
-- Dùng diagnostic code ổn định.
-- Có severity, source range và related information.
-- Phân biệt lỗi người dùng với lỗi hệ thống.
-- Cung cấp suggestion khi có cơ sở.
-- Giữ message an toàn, không lộ secret hoặc nội bộ.
+- Use stable diagnostic codes.
+- Include severity, source range, and related information.
+- Distinguish user errors from system errors.
+- Suggest fixes where grounded.
+- Keep messages safe without leaking secrets or internals.
 
-## 18. Anti-pattern: Parser error recovery khó đoán
+## 18. Anti-Pattern: Unpredictable Parser Error Recovery
 
-Parser có thể cố tiếp tục sau syntax error để báo nhiều lỗi, nhưng recovery tùy tiện có thể tạo AST sai lệch.
+Parsers may try to continue after a syntax error to report multiple issues, yet careless recovery builds distorted ASTs.
 
-### Dấu hiệu
+### Signs
 
-- Một lỗi nhỏ gây hàng chục diagnostic không liên quan.
-- Parser bỏ qua quá nhiều token.
-- AST partial không có trạng thái invalid rõ.
-- Diagnostic trỏ sai source location.
+- One tiny typo triggers dozens of unrelated diagnostics.
+- The parser skips too many tokens.
+- Partial ASTs lack clear invalid markers.
+- Diagnostics point to wrong source locations.
 
-### Hậu quả
+### Consequences
 
-Editor hiển thị lỗi nhiễu, người dùng sửa sai chỗ và downstream phase nhận cấu trúc không đáng tin.
+Editors display noisy errors, users edit the wrong lines, and downstream phases receive unreliable structures.
 
-### Cách khắc phục
+### Remedy
 
-- Xác định synchronization token.
-- Đánh dấu node bị lỗi hoặc incomplete.
-- Giới hạn cascade diagnostics.
-- Không chạy semantic rule không an toàn trên node invalid.
-- Viết fixture cho malformed input và recovery behavior.
+- Define synchronization tokens.
+- Mark error or incomplete nodes explicitly.
+- Limit cascading diagnostics.
+- Skip unsafe semantic rules on invalid nodes.
+- Write fixtures for malformed inputs and recovery behavior.
 
-## 19. Anti-pattern: Grammar và domain model lệch nhau
+## 19. Anti-Pattern: Grammar and Domain Model Divergence
 
-DSL có thể bắt đầu từ một domain model nhưng dần tích lũy syntax không còn phản ánh khái niệm nghiệp vụ.
+A DSL may start aligned with a domain model yet gradually accumulate syntax that no longer reflects business concepts.
 
-### Dấu hiệu
+### Signs
 
-- Cùng một domain concept có nhiều tên.
-- Syntax buộc người dùng biết internal identifier.
-- Domain change không được phản ánh vào DSL.
-- Compiler chứa mapping đặc biệt cho từng khách hàng.
+- The same domain concept has multiple names.
+- Syntax forces users to know internal identifiers.
+- Domain changes do not reflect into the DSL.
+- The compiler holds customer-specific special-case mappings.
 
-### Hậu quả
+### Consequences
 
-DSL mất tính chuyên biệt, tài liệu khó dạy và mỗi thay đổi domain tạo thêm compatibility exception.
+The DSL loses specialization, documentation gets harder to teach, and every domain shift adds compatibility exceptions.
 
-### Cách khắc phục
+### Remedy
 
-- Duy trì glossary.
-- Làm việc với domain expert.
-- Dùng ubiquitous language nhất quán.
-- Tách domain model khỏi persistence model.
-- Đánh giá syntax qua use case thật.
+- Maintain a glossary.
+- Collaborate with domain experts.
+- Use a consistent ubiquitous language.
+- Separate the domain model from the persistence model.
+- Evaluate syntax against real use cases.
 
-## 20. Anti-pattern: Cố nhồi mọi use case vào một DSL
+## 20. Anti-Pattern: Stuffing Every Use Case into One DSL
 
-Một DSL duy nhất có thể trở nên quá rộng khi cố phục vụ nhiều domain hoặc nhóm người dùng có nhu cầu khác nhau.
+A single DSL can grow too broad when forced to serve unrelated domains or user groups with conflicting needs.
 
-### Dấu hiệu
+### Signs
 
-- Grammar có nhiều construct chỉ một nhóm dùng.
-- Người dùng phải học nhiều khái niệm không liên quan.
-- Feature flags và mode làm syntax thay đổi mạnh.
-- Mỗi domain cần nhiều exception.
+- The grammar contains many constructs used by only one group.
+- Users must learn numerous irrelevant concepts.
+- Feature flags and modes drastically alter syntax.
+- Each domain demands numerous exceptions.
 
-### Hậu quả
+### Consequences
 
-Ngôn ngữ khó học, khó test và khó duy trì backward compatibility.
+The language becomes hard to learn, hard to test, and hard to keep backward compatible.
 
-### Cách khắc phục
+### Remedy
 
-- Xác định bounded context.
-- Tách DSL hoặc module theo domain khi semantics thực sự khác.
-- Chia sẻ type/API nền tảng có chủ đích.
-- Dùng extension points cho phần mở rộng rõ ràng.
-- Không tạo một ngôn ngữ tổng quát chỉ vì muốn tránh có nhiều DSL nhỏ.
+- Define bounded contexts.
+- Split DSLs or modules by domain where semantics genuinely differ.
+- Share foundational types/APIs intentionally.
+- Use extension points for clean extensions.
+- Avoid building a general-purpose language merely to avoid having multiple small DSLs.
 
-## 21. Anti-pattern: Overengineering và abstraction quá sớm
+## 21. Anti-Pattern: Overengineering and Premature Abstraction
 
-Thiết kế framework tổng quát trước khi hiểu các use case thật có thể làm DSL phức tạp không cần thiết.
+Designing a generalized framework before understanding real use cases adds needless complexity to the DSL.
 
-### Dấu hiệu
+### Signs
 
-- Nhiều abstraction chỉ có một implementation.
-- Plugin system xuất hiện trước khi có nhu cầu extension.
-- Grammar hỗ trợ nhiều mode chưa có người dùng.
-- Configuration có hàng chục option không được sử dụng.
+- Multiple abstractions with only one implementation.
+- A plugin system built before any extension need exists.
+- Grammar supporting modes with no users.
+- Configuration exposing dozens of unused options.
 
-### Hậu quả
+### Consequences
 
-Tăng chi phí học, test, documentation và maintenance.
+Higher learning, testing, documentation, and maintenance costs.
 
-### Cách khắc phục
+### Remedy
 
-- Bắt đầu từ use case thật.
-- Giữ extension point ở nơi có khả năng thay đổi hợp lý.
-- Trì hoãn abstraction tổng quát cho đến khi có bằng chứng lặp lại.
-- Theo dõi usage và loại bỏ API không cần thiết theo policy.
+- Start from real use cases.
+- Place extension points only where change is reasonably expected.
+- Defer general abstractions until repeated evidence justifies them.
+- Monitor usage and retire unneeded APIs per policy.
 
-## 22. Anti-pattern: Không có giới hạn tài nguyên
+## 22. Anti-Pattern: Missing Resource Limits
 
-Một DSL có thể cho phép expression, loop, recursion hoặc query tiêu thụ tài nguyên không giới hạn.
+A DSL may allow expressions, loops, recursion, or queries to consume unbounded resources.
 
-### Dấu hiệu
+### Signs
 
-- Parser có thể xử lý input lồng sâu vô hạn.
-- Runtime không có execution deadline.
-- Loop không có quota hoặc cancellation.
-- Một function có thể tải toàn bộ dataset.
-- Một tenant chiếm hết worker pool.
+- The parser accepts infinitely nested inputs.
+- The runtime lacks execution deadlines.
+- Loops lack quotas or cancellation.
+- One function can load an entire dataset.
+- One tenant can monopolize the worker pool.
 
-### Hậu quả
+### Consequences
 
-Denial of service, chi phí vận hành tăng và ảnh hưởng chéo giữa tenant.
+Denial of service, rising operational costs, and cross-tenant interference.
 
-### Cách khắc phục
+### Remedy
 
-- Giới hạn source size, AST depth và node count.
-- Đặt execution timeout và instruction budget.
-- Có cancellation và concurrency quota.
-- Phân trang dữ liệu.
-- Cô lập worker và tenant.
-- Theo dõi resource consumption.
+- Limit source size, AST depth, and node counts.
+- Enforce execution timeouts and instruction budgets.
+- Support cancellation and concurrency quotas.
+- Paginate data.
+- Isolate workers and tenants.
+- Monitor resource consumption.
 
-## 23. Anti-pattern: Escape hatch không được kiểm soát
+## 23. Anti-Pattern: Uncontrolled Escape Hatches
 
-Escape hatch cho phép người dùng vượt qua DSL abstraction để gọi host language hoặc code tùy ý.
+Escape hatches let users bypass DSL abstractions to call the host language or arbitrary code.
 
-### Dấu hiệu
+### Signs
 
-- Một block script có thể truy cập filesystem/network.
-- Không có policy khác nhau giữa môi trường dev và production.
-- Compiler không thể phân tích nội dung escape block.
-- Plugin có thể mở rộng quyền vượt qua capability model.
+- A script block can access the filesystem or network.
+- No policy separation between dev and production environments.
+- The compiler cannot inspect escape-block contents.
+- Plugins can escalate privileges beyond the capability model.
 
-### Hậu quả
+### Consequences
 
-Mất portability, static analysis, reproducibility và security isolation.
+Loss of portability, static analysis, reproducibility, and security isolation.
 
-### Cách khắc phục
+### Remedy
 
-- Chỉ cung cấp escape hatch khi có use case rõ.
-- Tách quyền riêng và mặc định tắt trong môi trường không tin cậy.
-- Định nghĩa type boundary và serialization.
-- Audit mọi lần sử dụng.
-- Có kế hoạch thay thế bằng API domain khi nhu cầu ổn định.
+- Provide escape hatches only for clear use cases.
+- Assign separate permissions and disable by default in untrusted environments.
+- Define type boundaries and serialization.
+- Audit all usages.
+- Plan to replace them with domain APIs once needs stabilize.
 
-## 24. Anti-pattern: Plugin coupling và extension contract không ổn định
+## 24. Anti-Pattern: Plugin Coupling and Unstable Extension Contracts
 
-Plugin giúp mở rộng DSL nhưng có thể làm host phụ thuộc vào implementation của extension.
+Plugins extend a DSL yet can couple the host to extension implementations.
 
-### Dấu hiệu
+### Signs
 
-- Plugin truy cập class nội bộ.
-- Host thay đổi lifecycle mà không version hóa.
-- Plugin tự đăng ký global listener nhưng không dispose.
-- Dependency conflict làm plugin khác không load.
-- Không có compatibility matrix.
+- Plugins access internal classes.
+- The host changes lifecycle behavior without versioning.
+- Plugins register global listeners without disposing them.
+- Dependency conflicts block other plugins from loading.
+- No compatibility matrix exists.
 
-### Hậu quả
+### Consequences
 
-Nâng cấp host có thể phá nhiều plugin; lỗi của một plugin có thể làm hỏng toàn ứng dụng.
+Host upgrades break multiple plugins; one plugin failure can crash the entire application.
 
-### Cách khắc phục
+### Remedy
 
-- Công bố public extension API.
-- Version hóa contract và capability.
-- Định nghĩa lifecycle, thread safety và error isolation.
-- Dùng plugin descriptor và dependency validation.
-- Kiểm thử host/plugin version matrix.
+- Publish a public extension API.
+- Version contracts and capabilities.
+- Define lifecycle, thread safety, and error isolation.
+- Use plugin descriptors and dependency validation.
+- Test host/plugin version matrices.
 
-## 25. Anti-pattern: Versioning và migration bị bỏ quên
+## 25. Anti-Pattern: Neglected Versioning and Migration
 
-DSL source, AST/IR, persisted process state và plugin có thể tồn tại lâu hơn một release.
+DSL source, AST/IR, persisted process state, and plugins can outlive a single release.
 
-### Dấu hiệu
+### Signs
 
-- Compiler mới không thể đọc source cũ.
-- Persisted workflow state không có schema version.
-- API bị xóa mà không có deprecation window.
-- Người dùng phải tự đoán cách sửa syntax.
+- New compilers cannot read old source.
+- Persisted workflow state lacks a schema version.
+- APIs are removed without a deprecation window.
+- Users must guess how to fix syntax.
 
-### Hậu quả
+### Consequences
 
-Upgrade gây gián đoạn, dữ liệu không đọc được và support burden tăng.
+Disruptive upgrades, unreadable data, and heavier support burden.
 
-### Cách khắc phục
+### Remedy
 
-- Phân biệt product version, language version và API version.
-- Duy trì compatibility matrix.
-- Có deprecation policy và migration guide.
-- Version hóa persisted schema.
-- Dùng expand-and-contract khi đổi field hoặc contract.
-- Kiểm tra rollback với dữ liệu mới.
+- Distinguish product version, language version, and API version.
+- Maintain compatibility matrices.
+- Establish deprecation policies and migration guides.
+- Version persisted schemas.
+- Use expand-and-contract when changing fields or contracts.
+- Test rollbacks against new data.
 
-## 26. Anti-pattern: Test chỉ kiểm tra happy path
+## 26. Anti-Pattern: Happy-Path-Only Tests
 
-DSL có thể chạy đúng với ví dụ đơn giản nhưng thất bại ở input biên, lỗi hoặc concurrency.
+A DSL may pass simple examples yet fail on boundary inputs, errors, or concurrency.
 
-### Dấu hiệu
+### Signs
 
-- Chỉ có một vài example test.
-- Không kiểm tra malformed source.
-- Không có test cho type mismatch và error recovery.
-- Golden baseline được cập nhật mà không review.
-- Không test tenant isolation hoặc permission.
+- Only a few example tests exist.
+- Malformed source goes untested.
+- No tests for type mismatches and error recovery.
+- Golden baselines are updated without review.
+- Tenant isolation or permissions go untested.
 
-### Hậu quả
+### Consequences
 
-Regression và security issue dễ lọt vào release.
+Regressions and security flaws easily slip into releases.
 
-### Cách khắc phục
+### Remedy
 
-- Bổ sung boundary và negative cases.
-- Dùng golden test cho output có cấu trúc.
-- Dùng property/fuzz test cho parser và serializer.
-- Test error handling, cancellation và concurrency.
-- Test permission và resource limit.
-- Kết hợp unit, integration và compatibility test.
+- Add boundary and negative cases.
+- Use golden tests for structured outputs.
+- Use property/fuzz testing for parsers and serializers.
+- Test error handling, cancellation, and concurrency.
+- Test permissions and resource limits.
+- Combine unit, integration, and compatibility tests.
 
-## 27. Anti-pattern: Tài liệu không đồng bộ với implementation
+## 27. Anti-Pattern: Documentation Out of Sync with Implementation
 
-Tài liệu là một phần của interface người dùng. Tài liệu sai có thể khiến một DSL đúng về mặt kỹ thuật vẫn khó sử dụng.
+Documentation is part of the user interface. Stale docs make even a technically sound DSL hard to use.
 
-### Dấu hiệu
+### Signs
 
-- Example không chạy với version hiện tại.
-- Syntax reference thiếu construct mới.
-- Deprecation không được ghi rõ.
-- Diagnostic code không có giải thích.
-- API reference khác với function registry.
+- Examples fail on the current version.
+- Syntax reference omits new constructs.
+- Deprecations are undocumented.
+- Diagnostic codes lack explanations.
+- API reference disagrees with the function registry.
 
-### Hậu quả
+### Consequences
 
-Người dùng học sai, tạo source không hợp lệ và mất niềm tin vào tài liệu.
+Users learn wrong patterns, write invalid source, and lose trust in the documentation.
 
-### Cách khắc phục
+### Remedy
 
-- Version hóa tài liệu.
-- Chạy ví dụ trong test khi phù hợp.
-- Tạo reference từ metadata có nguồn tin cậy.
-- Cập nhật migration guide cùng breaking change.
-- Có owner cho từng phần tài liệu.
+- Version documentation.
+- Execute examples in tests where appropriate.
+- Generate references from authoritative metadata.
+- Update migration guides alongside breaking changes.
+- Assign owners for each section of documentation.
 
-## 28. Bảng tổng hợp dấu hiệu và hướng xử lý
+## 28. Summary Table of Signs and Remedies
 
-| Anti-pattern | Dấu hiệu nổi bật | Hướng xử lý chính |
+| Anti-Pattern | Key Signs | Primary Remedy |
 |---|---|---|
-| DSL chỉ bọc host language | Người dùng phải hiểu implementation host | Thiết kế syntax theo domain |
-| Grammar phức tạp | Nhiều alias và ngoại lệ | Chuẩn hóa construct |
-| Semantics mơ hồ | Cùng source có cách hiểu khác nhau | Công bố precedence và behavior |
-| Implicit conversion quá nhiều | Kiểu tự đổi khó đoán | Conversion rule tường minh |
-| Stringly typed | Tên và trạng thái là string tùy ý | Domain type và symbol resolution |
-| Magic defaults | Behavior phụ thuộc cấu hình ẩn | Default được công bố |
-| Global mutable state | Cross-request leakage | Context theo execution |
-| Side effect ẩn | Function trông như query nhưng ghi dữ liệu | Query/command separation |
-| Compile/runtime trộn lẫn | Lỗi chỉ xuất hiện khi chạy | Static validation có giới hạn rõ |
-| Reflection tùy ý | Gọi class/method bất kỳ | Function registry và allowlist |
-| Host API leakage | DSL phụ thuộc framework | Adapter và domain API |
-| God object | Một context/service làm mọi việc | Interface theo capability |
-| Nhiều source of truth | Grammar, docs, registry lệch nhau | Contract metadata thống nhất |
-| Error chung chung | Không có code/range | Diagnostic model rõ |
-| Recovery khó đoán | Diagnostic cascade | Synchronization và invalid node |
-| Overengineering | Abstraction chưa có use case | Bắt đầu từ nhu cầu thực |
-| Không giới hạn tài nguyên | Execution không có budget | Quota, timeout và isolation |
-| Escape hatch rộng | Chạy code tùy ý | Capability và audit |
-| Plugin coupling | Phụ thuộc internal API | Stable extension contract |
-| Bỏ quên versioning | Upgrade phá source/state | Version và migration policy |
-| Happy-path-only tests | Thiếu negative/boundary cases | Test theo rủi ro |
-| Docs drift | Example/reference lỗi thời | Docs-as-code và executable examples |
+| DSL wrapping host language | Users must know host internals | Design domain-oriented syntax |
+| Overly complex grammar | Many aliases and exceptions | Standardize constructs |
+| Ambiguous semantics | Same source interpreted differently | Publish precedence and behavior |
+| Excessive implicit conversions | Unpredictable type coercions | Explicit conversion rules |
+| Stringly typed | Names and states are arbitrary strings | Domain types and symbol resolution |
+| Magic defaults | Behavior depends on hidden config | Published defaults |
+| Global mutable state | Cross-request leakage | Per-execution context |
+| Hidden side effects | Query-like functions mutate data | Query/command separation |
+| Mixed compile/runtime | Errors appear only at runtime | Bounded static validation |
+| Arbitrary reflection | Invoking arbitrary classes/methods | Function registry and allowlists |
+| Host API leakage | DSL coupled to frameworks | Adapters and domain APIs |
+| God object | One context/service does everything | Capability-scoped interfaces |
+| Multiple sources of truth | Grammar, docs, registry diverge | Unified contract metadata |
+| Generic errors | Missing codes/ranges | Clear diagnostic model |
+| Unpredictable recovery | Diagnostic cascades | Synchronization and invalid nodes |
+| Overengineering | Abstractions lacking use cases | Start from real needs |
+| Missing resource limits | Unbounded execution | Quotas, timeouts, and isolation |
+| Broad escape hatches | Arbitrary code execution | Capabilities and auditing |
+| Plugin coupling | Dependence on internal APIs | Stable extension contracts |
+| Neglected versioning | Upgrades break source/state | Versioning and migration policies |
+| Happy-path-only tests | Missing negative/boundary cases | Risk-based testing |
+| Docs drift | Stale examples/references | Docs-as-code and executable examples |
 
-## 29. Cách đánh giá mức độ nghiêm trọng
+## 29. Assessing Severity
 
-Không phải anti-pattern nào cũng cần refactor ngay. Có thể đánh giá theo một số chiều:
+Not every anti-pattern requires an immediate refactor. Evaluate across multiple dimensions:
 
-### 29.1 User impact
+### 29.1 User Impact
 
-Người dùng có thường xuyên nhầm lẫn, viết workaround hoặc không thể dự đoán behavior không?
+Are users frequently confused, writing workarounds, or unable to predict behavior?
 
-### 29.2 Change cost
+### 29.2 Change Cost
 
-Một thay đổi nhỏ có cần sửa nhiều module hoặc nhiều plugin không?
+Does a small change require modifying multiple modules or plugins?
 
-### 29.3 Defect risk
+### 29.3 Defect Risk
 
-Thiết kế có làm tăng khả năng lỗi dữ liệu, sai quyết định nghiệp vụ hoặc regression không?
+Does the design increase risks of data corruption, wrong business decisions, or regressions?
 
-### 29.4 Security impact
+### 29.4 Security Impact
 
-Có thể vượt quyền, truy cập tenant khác, thực thi code không tin cậy hoặc làm cạn tài nguyên không?
+Could it allow privilege escalation, cross-tenant access, untrusted code execution, or resource exhaustion?
 
-### 29.5 Operational impact
+### 29.5 Operational Impact
 
-Có khó debug, quan sát, rollback hoặc phục hồi không?
+Is it hard to debug, observe, roll back, or recover?
 
 ### 29.6 Frequency
 
-Vấn đề xuất hiện một lần hay lặp lại trong nhiều feature và team?
+Is the problem isolated or recurring across features and teams?
 
-Một cách xếp ưu tiên đơn giản:
+A simple prioritization scheme:
 
-| Ưu tiên | Tiêu chí | Hành động |
+| Priority | Criteria | Action |
 |---|---|---|
-| Critical | Có nguy cơ bảo mật hoặc mất dữ liệu đang diễn ra | Giới hạn tác động ngay |
-| High | Gây lỗi rộng hoặc cản trở thay đổi quan trọng | Lập kế hoạch sửa gần |
-| Medium | Tăng chi phí hoặc gây lỗi lặp lại | Refactor theo phạm vi |
-| Low | Chủ yếu là readability hoặc cleanup | Xử lý khi có thay đổi liên quan |
+| Critical | Active security or data-loss risk | Contain impact immediately |
+| High | Widespread bugs or blocks important changes | Schedule near-term fix |
+| Medium | Raises costs or causes recurring errors | Refactor within scope |
+| Low | Mainly readability or cleanup | Address alongside related changes |
 
-## 30. Refactor để loại bỏ anti-pattern
+## 30. Refactoring to Eliminate Anti-Patterns
 
-Refactor nên có mục tiêu rõ và giữ behavior được cam kết.
+Refactoring should have a clear goal and preserve committed behavior.
 
-### 30.1 Viết test trước
+### 30.1 Write Tests First
 
-Tạo fixture cho behavior hiện tại và behavior mong muốn. Nếu behavior hiện tại đã sai, ghi rõ expected đúng theo đặc tả.
+Create fixtures for current and desired behavior. If current behavior is already buggy, explicitly record the specification-compliant expectation.
 
-### 30.2 Xác định boundary
+### 30.2 Identify the Boundary
 
-Chọn phần cần thay đổi: grammar, type system, host API, runtime, plugin contract hoặc documentation. Tránh refactor toàn hệ thống khi vấn đề nằm ở một boundary nhỏ.
+Choose what must change: grammar, type system, host API, runtime, plugin contract, or documentation. Avoid rewriting the whole system when the issue sits at a small boundary.
 
-### 30.3 Thay đổi theo bước
+### 30.3 Change Incrementally
 
-Ví dụ thay stringly typed function call:
+Example replacing a stringly typed function call:
 
 ~~~text
 Before:
@@ -813,76 +813,76 @@ orders.approve(
 )
 ~~~
 
-Có thể triển khai theo giai đoạn:
+Roll out in stages:
 
-1. Đăng ký function descriptor có kiểu.
-2. Thêm cú pháp mới.
-3. Duy trì alias cũ trong thời gian chuyển đổi.
-4. Phát diagnostic deprecation.
-5. Cung cấp migration tool hoặc hướng dẫn.
-6. Loại bỏ dạng cũ theo version policy.
+1. Register typed function descriptors.
+2. Add the new syntax.
+3. Keep the old alias during a transition period.
+4. Emit deprecation diagnostics.
+5. Provide a migration tool or guide.
+6. Remove the old form per version policy.
 
-### 30.4 Đo lại
+### 30.4 Re-Measure
 
-Sau refactor, so sánh:
+After refactoring, compare:
 
-- Số lượng nhánh đặc biệt.
-- Độ phức tạp grammar.
-- Tỷ lệ lỗi compile/runtime.
-- Chất lượng diagnostic.
-- Số dependency giữa module.
-- Thời gian build/test.
-- Mức độ sử dụng workaround.
+- Number of special-case branches.
+- Grammar complexity.
+- Compile/runtime error rates.
+- Diagnostic quality.
+- Cross-module dependency counts.
+- Build/test times.
+- Workaround prevalence.
 
-### 30.5 Tránh refactor hình thức
+### 30.5 Avoid Cosmetic Refactors
 
-Đổi tên class hoặc chia file không tự động loại bỏ anti-pattern. Phải thay đổi nguyên nhân khiến behavior khó hiểu hoặc khó bảo trì.
+Renaming classes or splitting files does not automatically remove an anti-pattern. Address the root cause making behavior confusing or hard to maintain.
 
-## 31. Phân biệt anti-pattern với trade-off có chủ ý
+## 31. Distinguishing Anti-Patterns from Intentional Trade-Offs
 
-Một số lựa chọn trông giống anti-pattern nhưng có thể là trade-off hợp lý.
+Some choices resemble anti-patterns yet represent reasonable trade-offs.
 
-Ví dụ:
+For example:
 
-- DSL nhỏ có thể dùng cú pháp đơn giản thay vì xây type system đầy đủ.
-- Một host nội bộ có thể expose API cụ thể thay vì framework plugin tổng quát.
-- Runtime có thể dynamic để hỗ trợ rule thay đổi thường xuyên.
-- Một số implicit conversion được giữ vì domain có quy tắc chuyển đổi rõ.
+- A small DSL may use simple syntax instead of building a full type system.
+- An internal host may expose concrete APIs rather than a generalized plugin framework.
+- A runtime may stay dynamic to support frequently changing rules.
+- Certain implicit conversions may be kept because the domain has well-established conversion rules.
 
-Để phân biệt, hãy hỏi:
+To distinguish, ask:
 
-1. Quyết định có giải quyết nhu cầu thật không?
-2. Chi phí và rủi ro có được hiểu và chấp nhận không?
-3. Hành vi có được tài liệu hóa không?
-4. Có cách giới hạn tác động không?
-5. Khi nhu cầu thay đổi, có thể migrate không?
+1. Does the decision solve a real need?
+2. Are costs and risks understood and accepted?
+3. Is the behavior documented?
+4. Are there ways to bound the impact?
+5. When needs evolve, is there a migration path?
 
-Một trade-off có chủ ý thường có lý do, phạm vi và giới hạn rõ. Anti-pattern thường tồn tại do lịch sử hoặc tiện lợi ngắn hạn mà không ai chịu trách nhiệm về hệ quả.
+An intentional trade-off has clear reasons, scope, and limits. An anti-pattern typically persists out of history or short-term convenience with nobody owning the consequences.
 
-## 32. Quy trình review thiết kế DSL
+## 32. DSL Design Review Checklist
 
-Khi review một feature hoặc kiến trúc DSL, có thể dùng các câu hỏi:
+When reviewing a DSL feature or architecture, use these questions:
 
-1. Cú pháp có diễn đạt đúng khái niệm domain không?
-2. Có nhiều cách viết tương đương không cần thiết không?
-3. Semantics có rõ và nhất quán không?
-4. Type checking có phát hiện lỗi sớm được không?
-5. Default và conversion có minh bạch không?
-6. Side effect có được thể hiện rõ không?
-7. Context và state có bị chia sẻ sai scope không?
-8. Host API có expose quá nhiều implementation detail không?
-9. Có function hoặc plugin nào vượt capability cần thiết không?
-10. Error có code, source range và recovery behavior rõ không?
-11. Có giới hạn resource cho input và execution không?
-12. Versioning và migration có được tính đến không?
-13. Test có bao gồm negative, boundary và compatibility cases không?
-14. Documentation có phản ánh contract thực tế không?
+1. Does the syntax express domain concepts accurately?
+2. Are there unnecessary equivalent ways to write the same thing?
+3. Are semantics clear and consistent?
+4. Does type checking catch errors early?
+5. Are defaults and conversions transparent?
+6. Are side effects clearly represented?
+7. Can context and state leak across scopes?
+8. Does the host API expose too many implementation details?
+9. Do any functions or plugins exceed needed capabilities?
+10. Do errors have clear codes, source ranges, and recovery behavior?
+11. Are resource limits enforced on inputs and execution?
+12. Are versioning and migration accounted for?
+13. Do tests cover negative, boundary, and compatibility cases?
+14. Does documentation reflect the actual contract?
 
-Các câu hỏi này là gợi ý để thảo luận thiết kế, không phải lý do tự động từ chối mọi thay đổi.
+These questions guide design discussion rather than serving as rigid rules to reject every change automatically.
 
-## 33. Ví dụ tổng hợp: phát hiện anti-pattern trong DSL workflow
+## 33. Comprehensive Example: Identifying Anti-Patterns in a Workflow DSL
 
-Giả sử một DSL workflow ban đầu có cú pháp:
+Suppose a workflow DSL initially uses:
 
 ~~~text
 run("validateOrder", input)
@@ -890,20 +890,20 @@ run("chargePayment", input)
 run("sendEmail", input)
 ~~~
 
-Sau một thời gian, nhiều vấn đề xuất hiện:
+Over time, several issues emerge:
 
-- Tên function là string nên sai chính tả chỉ lỗi khi chạy.
-- Không có type checking cho input.
-- run() có thể gọi function bất kỳ được đăng ký trong host.
-- Không biết function nào tạo side effect.
-- Retry workflow có thể charge payment hai lần.
-- Diagnostics chỉ trả "Execution failed".
+- Function names are strings, so typos fail only at runtime.
+- No type checking for inputs.
+- `run()` can call any function registered in the host.
+- Unclear which functions produce side effects.
+- Workflow retries risk charging payment twice.
+- Diagnostics only return `"Execution failed"`.
 
-### 33.1 Nhận diện
+### 33.1 Identification
 
-Đây là tổ hợp stringly typed API, reflection/service lookup quá rộng, side effect không rõ và error contract yếu.
+This combines a stringly typed API, overly broad reflection/service lookup, unclear side effects, and a weak error contract.
 
-### 33.2 Thiết kế mục tiêu
+### 33.2 Target Design
 
 ~~~text
 orders.validate(input.order)
@@ -914,48 +914,48 @@ payments.charge(
 notifications.sendReceipt(input.customer)
 ~~~
 
-### 33.3 Thay đổi contract
+### 33.3 Contract Changes
 
-- Function có descriptor và type signature.
-- Compiler resolve symbol và kiểm tra input.
-- Runtime cấp capability theo execution.
-- Command nhạy cảm có idempotency key.
-- Error có code ổn định và source location.
-- Host API kiểm tra authorization.
+- Functions carry descriptors and type signatures.
+- The compiler resolves symbols and checks inputs.
+- The runtime grants capabilities per execution.
+- Sensitive commands carry idempotency keys.
+- Errors include stable codes and source locations.
+- Host APIs enforce authorization.
 
 ### 33.4 Migration
 
-Giữ run() như compatibility adapter trong một thời gian, phát warning cho function cũ và cung cấp migration guide. Sau khi consumer chuyển đổi, loại bỏ theo major version đã công bố.
+Keep `run()` as a compatibility adapter for a transition window, emit warnings for legacy functions, and supply a migration guide. Once consumers migrate, remove it according to the published major-version policy.
 
-### 33.5 Kết quả mong đợi
+### 33.5 Expected Outcome
 
-Người viết DSL nhận được lỗi sớm hơn, runtime giới hạn quyền rõ hơn, retry an toàn hơn và host có thể thay implementation mà không buộc source DSL phụ thuộc vào class nội bộ.
+DSL authors get earlier errors, the runtime enforces tighter permissions, retries become safer, and the host can evolve implementations without coupling DSL source to internal classes.
 
-## 34. Câu hỏi tự kiểm tra
+## 34. Self-Check Questions
 
-1. Anti-pattern trong thiết kế DSL là gì?
-2. Vì sao một cách làm có thể chạy được nhưng vẫn là anti-pattern?
-3. Làm sao phân biệt triệu chứng với nguyên nhân thiết kế?
-4. Khi nào một DSL chỉ là wrapper của host language?
-5. Grammar quá phức tạp gây khó khăn gì cho parser và người dùng?
-6. Implicit conversion có thể làm semantics khó dự đoán ra sao?
-7. Stringly typed design ảnh hưởng static checking như thế nào?
-8. Magic default có thể làm môi trường chạy khác nhau ra sao?
-9. Vì sao global mutable context nguy hiểm trong runtime nhiều tenant?
-10. Side effect ẩn làm retry và caching khó như thế nào?
-11. Compile-time và runtime nên chia trách nhiệm ra sao?
-12. Reflection không giới hạn làm tăng attack surface như thế nào?
-13. Host API leakage gây coupling gì?
-14. God object làm giảm khả năng kiểm soát capability ra sao?
-15. Nhiều source of truth có thể làm compiler, editor và docs lệch nhau như thế nào?
-16. Diagnostic tốt cần có những thông tin nào?
-17. Parser error recovery không tốt gây cascade như thế nào?
-18. Khi nào cần tách một DSL thành nhiều DSL theo bounded context?
-19. Vì sao resource limit và escape hatch policy quan trọng?
-20. Plugin contract cần ổn định những thành phần nào?
-21. Versioning và migration giúp tránh rủi ro nào?
-22. Vì sao golden test không thay thế unit và property test?
-23. Làm sao phân biệt anti-pattern với trade-off có chủ ý?
-24. Một refactor tốt cần có bằng chứng trước và sau nào?
+1. What is an anti-pattern in DSL design?
+2. Why can a working approach still be an anti-pattern?
+3. How do you distinguish symptoms from design root causes?
+4. When is a DSL merely a wrapper around a host language?
+5. What problems does an overly complex grammar cause for parsers and users?
+6. How can excessive implicit conversions make semantics unpredictable?
+7. How does stringly typed design impair static checking?
+8. How can magic defaults cause execution environments to behave differently?
+9. Why is global mutable context dangerous in a multi-tenant runtime?
+10. How do hidden side effects complicate retries and caching?
+11. How should compile-time and runtime divide responsibilities?
+12. How does unrestricted reflection expand the attack surface?
+13. What coupling does host API leakage introduce?
+14. How does a God object hinder fine-grained capability control?
+15. How can multiple sources of truth cause the compiler, editor, and docs to diverge?
+16. What information should a good diagnostic include?
+17. How does poor parser error recovery cause cascades?
+18. When should one DSL be split into multiple DSLs by bounded context?
+19. Why are resource limits and escape hatch policies important?
+20. Which parts of a plugin contract must remain stable?
+21. Which risks do versioning and migration prevent?
+22. Why do golden tests not replace unit and property tests?
+23. How do you distinguish an anti-pattern from an intentional trade-off?
+24. What before-and-after evidence does a good refactor require?
 
-Nhận diện anti-pattern giúp nhóm phát triển hiểu những lựa chọn thiết kế đang tạo ra chi phí hoặc rủi ro cho DSL. Khi đánh giá dựa trên triệu chứng, nguyên nhân, tác động và mục tiêu domain, nhóm có thể chọn refactor đúng phạm vi, giữ compatibility cần thiết và cải thiện khả năng sử dụng, kiểm thử, bảo mật cũng như vận hành của ngôn ngữ.
+Identifying anti-patterns helps teams spot design choices that generate cost or risk for a DSL. By evaluating symptoms, root causes, impact, and domain goals, teams can apply scoped refactors, preserve necessary compatibility, and improve usability, testability, security, and operations.

@@ -1,521 +1,521 @@
-# Thủ công và khám phá: Đánh giá mức bao phủ khám phá và thông tin còn thiếu
+# Manual and Exploratory: Evaluating Exploratory Coverage and Information Gaps
 
-## 1. Vì sao phải đánh giá mức bao phủ của kiểm thử khám phá?
+## 1. Why evaluate exploratory testing coverage?
 
-Kiểm thử khám phá (exploratory testing) là hoạt động đồng thời học hỏi về sản phẩm, thiết kế thử nghiệm và thực hiện kiểm tra dựa trên thông tin vừa thu được. Người kiểm thử không chỉ chạy lại một danh sách bước cố định; họ đặt câu hỏi, hình thành giả thuyết, thử các điều kiện khác nhau, quan sát phản hồi và điều chỉnh hướng khám phá.
+Exploratory testing is an activity that combines learning about the product, designing experiments, and executing checks simultaneously based on newly gathered information. Testers do not merely follow a fixed list of steps; they ask questions, form hypotheses, test different conditions, observe responses, and adjust exploration direction.
 
-Tính linh hoạt này giúp phát hiện vấn đề mà kịch bản định sẵn có thể bỏ sót. Tuy nhiên, nếu không ghi lại phạm vi và kết quả, nhóm khó biết:
+This flexibility uncovers issues that scripted tests might miss. However, without recording scope and results, the team struggles to know:
 
-- Những hành trình, quy tắc, vai trò và trạng thái nào đã được khảo sát?
-- Khu vực nào mới chỉ được chạm tới, khu vực nào đã được thử sâu?
-- Những điều kiện quan trọng nào chưa được kiểm tra?
-- Có điểm nào chưa thể kết luận vì thiếu yêu cầu, dữ liệu, quyền hoặc môi trường?
-- Phiên khám phá tiếp theo nên tập trung vào đâu để giảm rủi ro?
+- Which journeys, rules, roles, and states have been explored?
+- Which areas were only touched lightly, and which were tested deeply?
+- Which critical conditions remain untested?
+- Are there points that cannot yet be concluded due to missing requirements, data, permissions, or environment?
+- Where should the next exploratory session focus to reduce risk?
 
-Trong **VALIDATION_TESTING_STRATEGY**, đánh giá mức bao phủ khám phá giúp biến hoạt động thủ công linh hoạt thành nguồn bằng chứng có thể truy vết. Mục tiêu không phải ép mọi phiên khám phá thành một bộ kịch bản cứng hoặc tạo ra một tỷ lệ phần trăm duy nhất. Mục tiêu là mô tả trung thực phần đã khảo sát, chất lượng bằng chứng và khoảng trống còn lại.
+Within **VALIDATION_TESTING_STRATEGY**, evaluating exploratory coverage turns flexible manual work into a traceable source of evidence. The goal is not forcing every exploratory session into a rigid script or producing a single percentage figure. The goal is honestly describing what was explored, evidence quality, and remaining gaps.
 
-Một báo cáo tốt cần phân biệt rõ “đã thử và không thấy lỗi”, “đã thử và có phát hiện”, “chưa thử” và “chưa thể thử”. Bốn trạng thái này có ý nghĩa khác nhau đối với quyết định chất lượng.
+A good report distinguishes clearly among “tried and no defect found”, “tried and finding observed”, “not yet tried”, and “could not try”. These four states carry different meanings for quality decisions.
 
-## 2. Hiểu đúng về coverage trong exploratory testing
+## 2. Understanding coverage properly in exploratory testing
 
-### 2.1. Coverage không chỉ là số lượng test đã chạy
+### 2.1. Coverage is not just the count of tests executed
 
-Trong kiểm thử tự động, nhóm có thể theo dõi số test pass, line coverage hoặc branch coverage. Những chỉ số này hữu ích trong phạm vi của chúng, nhưng không phản ánh đầy đủ mức độ khảo sát hành vi và rủi ro trong exploratory testing.
+In automated testing, teams track passed test counts, line coverage, or branch coverage. Those metrics are useful within their scope, yet they do not fully reflect behavioral and risk exploration in exploratory testing.
 
-Một phiên có thể chạy nhiều thao tác nhưng chỉ lặp lại cùng một đường đi. Một phiên khác có thể chỉ có ít thao tác nhưng kiểm tra được một quy tắc nghiệp vụ quan trọng ở các trạng thái, vai trò và điều kiện lỗi khác nhau. Số thao tác hoặc thời lượng không tự nói lên chất lượng bao phủ.
+One session might perform many clicks while repeating the exact same path. Another session might take few actions yet test a critical business rule across multiple states, roles, and failure conditions. Action counts or duration alone do not establish coverage quality.
 
-Coverage trong khám phá cần trả lời: **phạm vi nào đã được khảo sát, ở mức sâu nào, với điều kiện nào và bằng chứng nào?**
+Exploratory coverage must answer: **what scope was explored, to what depth, under which conditions, and with what evidence?**
 
-### 2.2. Phân biệt các loại coverage
+### 2.2. Distinguishing types of coverage
 
-| Loại coverage | Điều được theo dõi | Ví dụ |
+| Coverage type | What is tracked | Example |
 | --- | --- | --- |
-| Code coverage | Dòng lệnh, nhánh hoặc điều kiện mã đã được thực thi | Branch coverage của module tính phí |
-| Requirement coverage | Yêu cầu hoặc tiêu chí chấp nhận đã được xác nhận | Quy tắc hủy lịch trong hạn |
-| Workflow coverage | Hành trình và bước nghiệp vụ đã được khảo sát | Tạo, thanh toán, tra cứu và hủy lịch |
-| Risk coverage | Rủi ro và chế độ lỗi đã được điều tra | Callback lặp, đặt trùng, truy cập sai quyền |
-| State/transition coverage | Trạng thái và chuyển tiếp đã được thử | PENDING sang CONFIRMED hoặc CANCELLED |
-| Data coverage | Nhóm dữ liệu, giá trị biên và chất lượng dữ liệu đã được thử | Dữ liệu thiếu, trùng, rất lớn hoặc sai định dạng |
-| Role/permission coverage | Vai trò và ranh giới quyền đã được khảo sát | Người dùng thường, quản trị viên, người thuộc tenant khác |
-| Environment/platform coverage | Môi trường, thiết bị, trình duyệt hoặc cấu hình đã được thử | Mobile, desktop, timezone và feature flag |
-| Integration coverage | Các ranh giới và phụ thuộc đã được khảo sát | API thanh toán, queue, email provider |
+| Code coverage | Lines, branches, or code conditions executed | Branch coverage of the pricing module |
+| Requirement coverage | Requirements or acceptance criteria verified | Cancellation rules within cutoff window |
+| Workflow coverage | Business journeys and steps explored | Create, pay, look up, and cancel booking |
+| Risk coverage | Risks and failure modes investigated | Duplicate callbacks, double-booking, wrong access permissions |
+| State/transition coverage | States and transitions exercised | PENDING to CONFIRMED or CANCELLED |
+| Data coverage | Data groups, boundaries, and data quality tested | Missing, duplicate, huge, or malformed data |
+| Role/permission coverage | Roles and authorization boundaries explored | Regular user, admin, cross-tenant user |
+| Environment/platform coverage | Environments, devices, browsers, or configs tried | Mobile, desktop, time zones, and feature flags |
+| Integration coverage | Boundaries and dependencies explored | Payment API, queue, email provider |
 
-Không phải mọi chiều đều cần áp dụng cho mọi tính năng. Chọn chiều coverage dựa trên rủi ro, mục tiêu sản phẩm và cách hệ thống hoạt động.
+Not every dimension applies to every feature. Choose coverage dimensions based on risk, product goals, and how the system works.
 
-### 2.3. Phân biệt đã khảo sát với đã chứng minh
+### 2.3. Distinguishing explored from proven
 
-Trong khám phá, người kiểm thử có thể mở một màn hình, thử vài dữ liệu và không quan sát thấy lỗi. Điều đó chỉ chứng minh những thao tác và điều kiện cụ thể đã được thực hiện.
+During exploration, a tester may open a screen, try a few inputs, and observe no defects. That only demonstrates the specific actions and conditions performed.
 
-Không nên suy rộng:
+Do not over-generalize:
 
-- Đã mở trang không có nghĩa đã kiểm tra mọi trạng thái của trang.
-- Đã thử một vai trò không có nghĩa đã kiểm tra ma trận phân quyền.
-- Đã thực hiện một giao dịch thành công không có nghĩa đã xác nhận timeout, retry và callback lặp.
-- Không thấy lỗi trong phiên khám phá không có nghĩa khu vực đó không còn rủi ro.
+- Opening a page does not mean every page state was tested.
+- Testing one role does not mean the permission matrix was verified.
+- Completing one successful transaction does not mean timeouts, retries, and duplicate callbacks were confirmed.
+- Finding zero defects in a session does not mean the area carries no remaining risk.
 
-Hãy ghi rõ mức khảo sát và điều kiện. Khi bằng chứng chưa đủ để kết luận, đánh dấu khoảng trống thay vì nâng mức coverage bằng suy đoán.
+Explicitly record exploration depth and conditions. When evidence is insufficient to conclude, mark the gap instead of inflating coverage with assumptions.
 
-## 3. Xây dựng bản đồ phạm vi khám phá
+## 3. Building an exploratory coverage map
 
-### 3.1. Bắt đầu từ mục tiêu, hành trình và rủi ro
+### 3.1. Start from goals, journeys, and risks
 
-Trước phiên khám phá, xác định:
+Before a session, determine:
 
-1. Khả năng hoặc hành trình nào đang được khảo sát?
-2. Người dùng hoặc vai trò nào sử dụng khả năng đó?
-3. Kết quả nghiệp vụ nào cần được xác nhận?
-4. Rủi ro nào có thể gây hậu quả lớn?
-5. Những thay đổi gần đây hoặc khu vực có lịch sử lỗi là gì?
-6. Có giới hạn nào về môi trường, dữ liệu hoặc phụ thuộc?
+1. Which capability or journey is under exploration?
+2. Which users or roles use that capability?
+3. Which business outcomes need confirmation?
+4. Which risks could cause major consequences?
+5. What recent changes or defect-prone areas exist?
+6. Are there limits in environment, data, or dependencies?
 
-Mục tiêu nên cụ thể. “Khám phá trang đặt lịch” quá rộng; “khám phá cách trang đặt lịch phản ứng khi khung giờ hết chỗ trong lúc người dùng đang xác nhận” tạo ra một hướng điều tra rõ hơn.
+Goals should be specific. “Explore the booking page” is too broad; “explore how the booking page reacts when a slot runs out while the user is confirming” creates a far clearer investigation direction.
 
-### 3.2. Chọn các chiều cần theo dõi
+### 3.2. Choose dimensions to track
 
-Một bản đồ đơn giản có thể sử dụng các chiều sau:
+A simple map can use these dimensions:
 
-- **Chức năng:** tính năng hoặc thành phần cần khảo sát.
-- **Hành trình:** đường đi của người dùng từ điểm bắt đầu đến kết quả.
-- **Vai trò:** danh tính, quyền và loại người dùng.
-- **Trạng thái:** trạng thái ban đầu, chuyển tiếp và trạng thái kết thúc.
-- **Dữ liệu:** giá trị thường gặp, biên, bất thường và dữ liệu lịch sử.
-- **Điều kiện vận hành:** thời gian, tải, mạng, timeout và phụ thuộc.
-- **Nền tảng:** trình duyệt, thiết bị, hệ điều hành, locale hoặc cấu hình.
-- **Rủi ro:** hậu quả, khả năng xảy ra và khả năng phát hiện.
+- **Feature:** feature or component to explore.
+- **Journey:** user path from start to outcome.
+- **Role:** identities, permissions, and user types.
+- **State:** initial states, transitions, and end states.
+- **Data:** common, boundary, abnormal, and historical values.
+- **Operational conditions:** timing, load, network, timeouts, and dependencies.
+- **Platform:** browser, device, OS, locale, or configuration.
+- **Risk:** consequences, likelihood, and detectability.
 
-Không cần tạo ma trận lớn cho mọi tổ hợp. Chọn những chiều làm thay đổi hành vi hoặc mức rủi ro. Với các chiều có nhiều giá trị, có thể nhóm theo phân vùng tương đương hoặc chọn các tổ hợp đại diện.
+Do not build a massive matrix for every combination. Select dimensions that alter behavior or risk levels. For high-cardinality dimensions, group via equivalence partitions or pick representative combinations.
 
-### 3.3. Dùng trạng thái coverage có ý nghĩa
+### 3.3. Use meaningful coverage statuses
 
-Có thể dùng một thang mô tả nhất quán:
+Use a consistent descriptive scale:
 
-| Trạng thái | Ý nghĩa | Bằng chứng tối thiểu |
+| Status | Meaning | Minimum evidence |
 | --- | --- | --- |
-| Chưa khảo sát | Chưa có hoạt động khám phá cho phạm vi này | Có thể ghi lý do hoặc mức ưu tiên |
-| Đã chạm tới | Đã xem hoặc thao tác sơ bộ nhưng chưa kiểm tra có chủ đích | Ghi hành động và giới hạn |
-| Đã khảo sát một phần | Đã thử một số điều kiện hoặc đường đi nhưng còn khoảng trống rõ | Ghi điều kiện đã thử và điều chưa thử |
-| Đã khảo sát theo mục tiêu | Đã thực hiện charter, xem xét kết quả và ghi bằng chứng theo phạm vi đã định | Ghi charter, dữ liệu, môi trường, kết quả và ghi chú |
-| Cần khảo sát lại | Có thay đổi, phát hiện mới hoặc bằng chứng cho thấy kết quả cũ không còn đại diện | Ghi nguyên nhân và phạm vi bị ảnh hưởng |
-| Bị chặn | Không thể khảo sát do thiếu điều kiện, quyền, dữ liệu hoặc phụ thuộc | Ghi blocker, tác động và người cần hỗ trợ |
+| Not explored | No exploratory activity yet for this scope | Optional rationale or priority level |
+| Touched | Viewed or lightly interacted without targeted checking | Note action and limitations |
+| Partially explored | Some conditions or paths tried, with clear gaps remaining | Note tested and untested conditions |
+| Explored per goal | Executed charter, reviewed outcomes, and logged evidence within defined scope | Log charter, data, environment, results, and notes |
+| Needs re-exploration | Change, new finding, or evidence suggests old results no longer hold | Note cause and affected scope |
+| Blocked | Cannot explore due to missing conditions, permissions, data, or dependencies | Log blocker, impact, and needed support |
 
-Các trạng thái này mô tả mức độ khảo sát, không phải đánh giá pass/fail của sản phẩm. Một phạm vi có thể “đã khảo sát theo mục tiêu” nhưng vẫn có defect; ngược lại, “chưa khảo sát” không có nghĩa chắc chắn có lỗi.
+These statuses describe exploration extent, not pass/fail judgment on the product. A scope may be “explored per goal” yet still contain defects; conversely, “not explored” does not mean a defect definitely exists.
 
-### 3.4. Ma trận coverage minh họa
+### 3.4. Illustrative coverage matrix
 
-Giả sử cần khám phá hành trình đặt lịch:
+Suppose you need to explore a booking journey:
 
-| Phạm vi | Vai trò / dữ liệu | Trạng thái coverage | Bằng chứng hoặc khoảng trống |
+| Scope | Role / data | Coverage status | Evidence or gap |
 | --- | --- | --- | --- |
-| Tìm khung giờ | Người dùng thường, khung giờ còn trống | Đã khảo sát theo mục tiêu | Kết quả tìm kiếm và bộ lọc đúng |
-| Xác nhận lịch | Người dùng thường, khung giờ còn trống | Đã khảo sát một phần | Đã thử luồng thành công; chưa thử hai người xác nhận đồng thời |
-| Thanh toán | Sandbox chấp nhận | Đã khảo sát theo mục tiêu | Giao dịch được liên kết với lịch |
-| Callback thanh toán | Callback lặp hoặc đến trễ | Chưa khảo sát | Cần tạo dữ liệu và kịch bản sự kiện lặp |
-| Hủy lịch | Người dùng đã thanh toán | Đã chạm tới | Đã xem giao diện; chưa xác nhận quy tắc hoàn tiền |
-| Truy cập lịch | Người dùng khác chủ sở hữu | Bị chặn | Thiếu tài khoản có vai trò khác để kiểm tra |
+| Find time slot | Regular user, available slots | Explored per goal | Search results and filters accurate |
+| Confirm booking | Regular user, available slots | Partially explored | Tried happy path; not yet tried two users confirming concurrently |
+| Checkout | Sandbox approval | Explored per goal | Transaction linked to booking |
+| Payment callback | Duplicate or late callbacks | Not explored | Need to create duplicate-event data and scenarios |
+| Cancel booking | Paid user | Touched | Viewed UI; refund rules not yet verified |
+| Access booking | Non-owner user | Blocked | Missing account with different role to test |
 
-Ma trận này cho thấy phạm vi đã được thử, nhưng cũng chỉ ra hai khoảng trống quan trọng: callback lặp và quy tắc hủy/hoàn tiền. Nhóm có thể ưu tiên phiên khám phá tiếp theo dựa trên mức rủi ro thay vì chỉ tiếp tục những bước dễ thực hiện.
+This matrix shows what scope was tried while highlighting two critical gaps: duplicate callbacks and cancellation/refund rules. The team can prioritize the next session by risk rather than continuing easy paths.
 
-## 4. Thiết kế charter cho phiên khám phá
+## 4. Designing charters for exploratory sessions
 
-### 4.1. Charter là mục tiêu điều tra
+### 4.1. A charter is an investigation target
 
-Charter mô tả câu hỏi hoặc rủi ro cần khảo sát, phạm vi và hướng thử nghiệm. Nó tạo trọng tâm nhưng vẫn cho phép người kiểm thử điều chỉnh khi học được thông tin mới.
+A charter describes the question or risk to explore, scope, and testing direction. It gives focus while letting the tester adapt as new information emerges.
 
-Một charter nên có:
+A charter should contain:
 
-- **Mục tiêu:** điều cần hiểu hoặc xác nhận.
-- **Phạm vi:** chức năng, hành trình, vai trò hoặc ranh giới.
-- **Rủi ro/giả thuyết:** điều có thể sai và vì sao.
-- **Hướng khám phá:** dữ liệu, trạng thái, thao tác hoặc điều kiện cần thử.
-- **Giới hạn:** môi trường, tài khoản, dữ liệu và thời gian.
-- **Bằng chứng:** thông tin cần lưu để đánh giá kết quả.
+- **Goal:** what to understand or confirm.
+- **Scope:** features, journeys, roles, or boundaries.
+- **Risks/hypotheses:** what could go wrong and why.
+- **Exploration direction:** data, states, actions, or conditions to try.
+- **Boundaries:** environment, accounts, data, and time constraints.
+- **Evidence:** information to store for evaluating outcomes.
 
-Ví dụ:
+Example:
 
-> Khám phá khả năng đặt trùng khung giờ khi hai người dùng xác nhận gần như đồng thời. Thử với hai tài khoản và cùng một tài nguyên, quan sát phản hồi của cả hai yêu cầu, trạng thái cuối của lịch và tính nhất quán của dữ liệu.
+> Explore the possibility of double-booking a slot when two users confirm almost simultaneously. Test with two accounts and the same resource, observing responses to both requests, final booking state, and data consistency.
 
-Charter này cụ thể hơn “test đặt lịch”, đồng thời để người kiểm thử tự chọn cách tạo tải đồng thời hoặc thay đổi thứ tự thao tác trong giới hạn môi trường.
+This charter is sharper than “test booking”, while leaving the tester free to choose how to generate concurrency or vary action order within environment limits.
 
-### 4.2. Time-box và session-based testing
+### 4.2. Time-boxing and session-based testing
 
-Một phiên khám phá có thể được giới hạn thời gian (time-box) để tập trung và tạo nhịp phản hồi. Session-based testing thường kết hợp:
+An exploratory session can be time-boxed to maintain focus and create a feedback rhythm. Session-based testing commonly combines:
 
-- Charter đã thống nhất.
-- Thời lượng phiên.
-- Ghi chú về hành động, quan sát và câu hỏi phát sinh.
-- Danh sách defect hoặc vấn đề cần điều tra.
-- Debrief để xem xét coverage và thông tin còn thiếu.
+- Agreed charter.
+- Session duration.
+- Notes on actions, observations, and emerging questions.
+- List of defects or issues needing investigation.
+- Debrief to review coverage and missing information.
 
-Thời lượng là giới hạn tổ chức, không phải thước đo chất lượng. Một phiên dài không tự động có coverage tốt; một phiên ngắn có thể tạo ra phát hiện quan trọng nếu nhắm đúng rủi ro.
+Duration is an organizational boundary, not a quality metric. A long session does not automatically yield good coverage; a short session can produce critical findings if aimed at the right risk.
 
-### 4.3. Điều chỉnh charter khi phát hiện thông tin mới
+### 4.3. Adjusting charters when new information emerges
 
-Khám phá có thể làm lộ ra hành vi ngoài dự kiến. Ví dụ, khi thử callback lặp, người kiểm thử nhận thấy hệ thống chỉ lỗi nếu callback đến sau khi tác vụ hết hạn. Có thể:
+Exploration can expose unexpected behavior. For instance, while testing duplicate callbacks, the tester notices the system fails only if the callback arrives after an expiration job runs. You can:
 
-1. Ghi phát hiện ban đầu.
-2. Cập nhật giả thuyết về nguyên nhân hoặc điều kiện.
-3. Tách charter mới để điều tra thứ tự sự kiện.
-4. Giữ liên kết giữa charter gốc và charter mới.
-5. Cập nhật bản đồ coverage sau khi có bằng chứng.
+1. Record the initial finding.
+2. Update the hypothesis about root cause or condition.
+3. Split out a new charter to investigate event ordering.
+4. Maintain links between the original and new charters.
+5. Update the coverage map once evidence arrives.
 
-Không nên mở rộng phiên vô hạn theo mọi phát hiện. Nếu hướng mới có mục tiêu và bằng chứng riêng, hãy ghi thành nhiệm vụ hoặc charter tiếp theo.
+Do not expand one session endlessly for every finding. If a new direction has its own goal and evidence needs, log it as a follow-up task or charter.
 
-## 5. Ghi nhận thông tin còn thiếu
+## 5. Recording information gaps
 
-Thông tin còn thiếu là phần dữ liệu hoặc hiểu biết cần có để đánh giá hành vi, chọn thử nghiệm hoặc kết luận về rủi ro. Nó không chỉ là một câu hỏi chưa trả lời; nó có thể là blocker kỹ thuật, thiếu oracle hoặc giả định chưa được xác minh.
+Information gaps are missing data or understanding needed to evaluate behavior, select tests, or reach risk conclusions. A gap is not merely an unanswered question; it can be a technical blocker, missing oracle, or unverified assumption.
 
-### 5.1. Các loại khoảng trống thường gặp
+### 5.1. Common gap categories
 
-| Loại khoảng trống | Biểu hiện | Ví dụ |
+| Gap type | Symptom | Example |
 | --- | --- | --- |
-| Yêu cầu chưa rõ | Không biết kết quả mong đợi trong một tình huống | Không rõ thanh toán timeout thì lịch được giữ hay giải phóng |
-| Quy tắc nghiệp vụ thiếu | Chưa định nghĩa cách xử lý ngoại lệ | Không có chính sách cho hủy lịch sát giờ |
-| Oracle chưa có | Không biết dựa vào đâu để kết luận đúng/sai | UI báo thành công nhưng chưa rõ trạng thái cuối nào phải được lưu |
-| Dữ liệu không đủ | Không có dữ liệu hoặc danh tính để tạo điều kiện | Thiếu tài khoản thuộc tenant khác |
-| Môi trường không đại diện | Không tái hiện được điều kiện cần khảo sát | Sandbox không hỗ trợ callback lặp |
-| Phụ thuộc không sẵn sàng | Provider, queue hoặc dịch vụ khác không thể truy cập | Dịch vụ thông báo đang ngừng trong môi trường test |
-| Thiếu khả năng quan sát | Không thể theo dõi trạng thái hoặc đường đi | Không có correlation ID giữa API và worker |
-| Phạm vi chưa rõ | Không biết thành phần hoặc vai trò nào thuộc mục tiêu | Chưa xác định API quản trị có nằm trong phạm vi UAT |
-| Thời gian/quyền bị giới hạn | Không thể thực hiện hoạt động cần thiết | Không có quyền tạo dữ liệu hoặc bật feature flag |
+| Unclear requirement | Expected outcome unknown in a scenario | Unclear whether booking stays held or releases on payment timeout |
+| Missing business rule | Exception handling undefined | No policy for last-minute cancellations |
+| Missing oracle | No basis to judge right/wrong | UI reports success, unclear which final state must be persisted |
+| Insufficient data | Lack data or identities to create condition | Missing cross-tenant test accounts |
+| Unrepresentative environment | Cannot reproduce condition needing exploration | Sandbox does not support duplicate callbacks |
+| Unavailable dependency | Provider, queue, or other service unreachable | Notification service down in test environment |
+| Lack of observability | Cannot trace state or execution path | No correlation ID between API and worker |
+| Unclear scope | Unsure which components or roles belong in target | Undefined whether admin API is within UAT scope |
+| Time/permission limits | Cannot perform needed activity | Lack permission to seed data or toggle feature flags |
 
-Phân loại đúng giúp giao vấn đề cho người có thể giải quyết. QA không thể tự quyết định chính sách hoàn tiền nếu chủ nghiệp vụ chưa định nghĩa; nhóm phát triển có thể cần bổ sung telemetry nếu không có bằng chứng runtime.
+Proper classification routes the issue to whoever can resolve it. QA cannot invent refund policies if the business owner has not defined them; developers may need to add telemetry if runtime evidence is missing.
 
-### 5.2. Ghi khoảng trống dưới dạng câu hỏi có thể hành động
+### 5.2. Recording gaps as actionable questions
 
-Tránh ghi chung chung như “cần thêm thông tin về thanh toán”. Hãy ghi:
+Avoid vague notes like “need more info about checkout”. Record:
 
-- Câu hỏi cụ thể cần trả lời.
-- Vì sao câu trả lời ảnh hưởng đến kiểm thử hoặc quyết định.
-- Phạm vi và rủi ro bị ảnh hưởng.
-- Người hoặc nhóm có thể cung cấp thông tin.
-- Bằng chứng hoặc quyết định cần nhận.
-- Thời điểm cần có câu trả lời.
+- Specific question needing an answer.
+- Why the answer affects testing or decisions.
+- Affected scope and risks.
+- Person or team able to supply the information.
+- Required evidence or decision.
+- When the answer is needed.
 
-Ví dụ:
+Example:
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Câu hỏi | Khi callback thành công đến sau khi thời hạn giữ khung giờ kết thúc, hệ thống phải xác nhận lịch hay đưa giao dịch vào đối soát? |
-| Tác động | Không thể xác định oracle cho callback đến trễ; có nguy cơ xác nhận lịch đã được người khác đặt |
-| Chủ sở hữu | Chủ sản phẩm đặt lịch và nhóm thanh toán |
-| Bằng chứng cần có | Quy tắc nghiệp vụ được phê duyệt và trạng thái xử lý cuối |
-| Ưu tiên | Cao vì ảnh hưởng lịch và giao dịch |
-| Hành động tiếp theo | Làm rõ chính sách, cập nhật state model và tạo charter kiểm thử |
+| Question | When a success callback arrives after the slot-hold window expires, should the system confirm the booking or send the transaction to reconciliation? |
+| Impact | Cannot determine oracle for late callbacks; risk of confirming a slot already booked by someone else |
+| Owner | Booking product owner and payments team |
+| Required evidence | Approved business rule and final processing state |
+| Priority | High because it affects both bookings and transactions |
+| Next action | Clarify policy, update state model, and create exploratory charter |
 
-### 5.3. Phân biệt chưa biết với chưa kiểm tra
+### 5.3. Distinguishing unknown from untested
 
-Hai loại này cần được ghi riêng:
+These two must be tracked separately:
 
-- **Chưa biết:** thiếu thông tin để xác định hành vi đúng hoặc cách kiểm tra. Ví dụ, chưa có quy tắc xử lý callback đến trễ.
-- **Chưa kiểm tra:** đã biết quy tắc nhưng chưa thực hiện thử nghiệm. Ví dụ, đã có chính sách nhưng chưa có tài khoản phù hợp để kiểm tra.
+- **Unknown:** missing information to define right behavior or how to test. For example, no rule exists for late callbacks.
+- **Untested:** rule is known, yet testing has not been performed. For example, policy exists, yet no suitable account is available to test it.
 
-Nếu gộp chúng, nhóm có thể dành thời gian chạy test trong khi vẫn chưa biết oracle, hoặc tiếp tục hỏi nghiệp vụ dù chỉ cần chuẩn bị dữ liệu.
+Merging them risks wasting time running tests without an oracle, or repeatedly asking business questions when only test data setup is needed.
 
-## 6. Đánh giá chiều sâu và chất lượng bằng chứng
+## 6. Assessing depth and evidence quality
 
-### 6.1. Không đánh đồng thao tác với độ sâu
+### 6.1. Do not equate interactions with depth
 
-Một khu vực được coi là đã khảo sát sâu khi người kiểm thử đã xem xét các điều kiện phù hợp với mục tiêu, quan sát kết quả, thử các biến thể quan trọng và ghi lại giới hạn. Chỉ mở màn hình hoặc chạy một happy path không đủ để khẳng định độ sâu.
+An area is deeply explored when the tester examines conditions fitting the goal, observes outcomes, tries significant variants, and notes limits. Simply opening a screen or running one happy path does not prove depth.
 
-Có thể đánh giá chiều sâu theo các câu hỏi:
+Assess depth with these questions:
 
-- Đã thử đường đi chính và các nhánh rủi ro quan trọng chưa?
-- Đã thay đổi dữ liệu, vai trò hoặc trạng thái có thể làm thay đổi hành vi chưa?
-- Đã kiểm tra trường hợp lỗi, biên, lặp, trễ hoặc gián đoạn phù hợp chưa?
-- Có oracle đủ rõ để xác định kết quả đúng không?
-- Có thể tái hiện kết quả bằng dữ liệu và điều kiện đã ghi không?
-- Có bằng chứng đủ để phân biệt lỗi sản phẩm với lỗi môi trường hoặc phụ thuộc không?
+- Were main paths and key risk branches tried?
+- Were data, roles, or states that alter behavior varied?
+- Were relevant error, boundary, duplicate, delay, or interruption cases checked?
+- Is there a clear enough oracle to determine right outcomes?
+- Can results be reproduced using recorded data and conditions?
+- Is evidence sufficient to distinguish product bugs from environment or dependency faults?
 
-### 6.2. Đánh giá độ tin cậy của bằng chứng
+### 6.2. Evaluating evidence confidence
 
-| Mức bằng chứng | Mô tả | Cách diễn giải |
+| Evidence level | Description | Interpretation |
 | --- | --- | --- |
-| Quan sát sơ bộ | Ghi nhận giao diện hoặc phản hồi nhưng chưa xác định oracle | Chỉ dùng để hình thành câu hỏi |
-| Quan sát có điều kiện | Đã thực hiện hành động và ghi điều kiện nhưng bằng chứng kết quả còn hạn chế | Có thể chỉ ra hướng điều tra, chưa đủ kết luận rộng |
-| Bằng chứng tái lập | Có charter, dữ liệu, môi trường, hành động và kết quả có thể lặp lại | Có thể dùng để xác nhận phạm vi cụ thể |
-| Bằng chứng đối chiếu | Kết quả được xác nhận qua nhiều nguồn phù hợp, ví dụ API và trạng thái nghiệp vụ | Tăng độ tin cậy cho rủi ro quan trọng |
+| Preliminary observation | UI or response noted without confirmed oracle | Use only to form questions |
+| Conditional observation | Action performed and conditions noted, though outcome evidence is limited | Points to investigation direction; insufficient for broad conclusions |
+| Reproducible evidence | Charter, data, environment, actions, and repeatable outcomes recorded | Can confirm a specific scope |
+| Cross-checked evidence | Outcome verified across multiple appropriate sources, e.g., API and business state | Raises confidence for critical risks |
 
-Không phải mọi khám phá đều cần nhiều nguồn bằng chứng. Hãy tăng mức đối chiếu khi hậu quả của kết luận sai cao hoặc khi nguồn quan sát ban đầu không đủ tin cậy.
+Not every exploration needs multi-source evidence. Raise cross-checking rigor when consequences of a wrong conclusion are high or initial observation sources are unreliable.
 
-### 6.3. Phân biệt phát hiện, nghi vấn và lỗi đã xác nhận
+### 6.3. Distinguishing findings, suspicions, and confirmed defects
 
-- **Phát hiện (finding):** quan sát bất thường cần được ghi lại và đánh giá.
-- **Nghi vấn (suspicion):** dấu hiệu có thể là lỗi nhưng chưa đủ bằng chứng.
-- **Defect đã xác nhận:** hành vi thực tế vi phạm yêu cầu, quy tắc hoặc thuộc tính đã được thống nhất.
-- **Câu hỏi yêu cầu:** chưa có tiêu chí để quyết định hành vi là đúng hay sai.
+- **Finding:** unusual observation needing recording and evaluation.
+- **Suspicion:** sign of a possible defect lacking sufficient evidence.
+- **Confirmed defect:** actual behavior violating agreed requirements, rules, or properties.
+- **Requirement question:** lacking criteria to decide whether behavior is right or wrong.
 
-Không nên biến mọi nghi vấn thành defect mà không kiểm tra; cũng không được bỏ qua một phát hiện có tác động lớn chỉ vì chưa tái hiện được ngay. Ghi rõ mức độ chắc chắn và bằng chứng đang thiếu.
+Do not turn every suspicion into a defect without checking; equally, never ignore a high-impact finding simply because it was not immediately reproduced. Record certainty level and missing evidence.
 
-## 7. Ưu tiên khoảng trống khám phá theo rủi ro
+## 7. Prioritizing exploration gaps by risk
 
-Không thể khám phá mọi tổ hợp trong thời gian hữu hạn. Hãy ưu tiên theo hậu quả, khả năng xảy ra, độ khó phát hiện và mức thiếu bằng chứng.
+You cannot explore every combination in finite time. Prioritize by consequence, likelihood, difficulty of detection, and extent of missing evidence.
 
-### 7.1. Các tín hiệu cần ưu tiên
+### 7.1. Signals requiring priority
 
-- Luồng tạo doanh thu, giao dịch, quyền truy cập hoặc dữ liệu quan trọng.
-- Thay đổi mới ở khu vực có lịch sử lỗi.
-- Tích hợp với provider hoặc hệ thống không thuộc quyền kiểm soát của nhóm.
-- Xử lý bất đồng bộ, concurrency, timeout, retry và event đến sai thứ tự.
-- Vai trò hoặc tenant có quyền khác nhau.
-- Điều kiện biên, dữ liệu hiếm hoặc dữ liệu lịch sử.
-- Khu vực chưa có oracle hoặc thiếu telemetry.
-- Những giả định quan trọng chưa được xác minh.
+- Flows handling revenue, transactions, access permissions, or critical data.
+- Recent changes in areas with defect history.
+- Integrations with providers or systems outside team control.
+- Asynchronous processing, concurrency, timeouts, retries, and out-of-order events.
+- Roles or tenants with distinct permissions.
+- Boundary conditions, rare data, or historical data.
+- Areas lacking an oracle or lacking telemetry.
+- Key unverified assumptions.
 
-### 7.2. Ma trận ưu tiên khoảng trống
+### 7.2. Gap prioritization matrix
 
-Có thể chấm từng khoảng trống theo tác động (I), khả năng xảy ra (L) và mức thiếu bằng chứng (G), mỗi yếu tố từ 1 đến 5:
+Each gap can be scored by impact (I), likelihood (L), and evidence gap (G), each from 1 to 5:
 
 \[
 P = I \times L \times G
 \]
 
-Điểm này là công cụ sắp thứ tự, không phải xác suất. Nhóm cần thống nhất thang điểm và nâng ưu tiên cho các yêu cầu bắt buộc hoặc hậu quả nghiêm trọng.
+This score is a sorting aid, not a probability. Teams must agree on scales and elevate priority for mandatory requirements or severe consequences.
 
-| Khoảng trống | I | L | G | P | Hành động gợi ý |
+| Gap | I | L | G | P | Suggested action |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Callback thanh toán lặp | 5 | 3 | 5 | 75 | Ưu tiên charter về idempotency và trạng thái cuối |
-| Hủy lịch sát giờ | 4 | 3 | 4 | 48 | Làm rõ quy tắc và thử các giá trị biên |
-| Màu biểu tượng ở trang ít dùng | 1 | 2 | 2 | 4 | Đưa vào phiên khám phá giao diện khi có thay đổi |
+| Duplicate payment callbacks | 5 | 3 | 5 | 75 | Prioritize charter on idempotency and final state |
+| Last-minute cancellation | 4 | 3 | 4 | 48 | Clarify rules and test boundary values |
+| Icon colors on rarely used page | 1 | 2 | 2 | 4 | Fold into UI exploration when changes occur |
 
-Các điểm số chỉ minh họa cách so sánh. Đánh giá thực tế cần dựa trên dữ liệu sản phẩm, lịch sử lỗi và chính sách.
+Scores only illustrate relative comparison. Real evaluations must reflect product data, defect history, and policies.
 
-### 7.3. Quyết định bước tiếp theo
+### 7.3. Deciding next steps
 
-Mỗi khoảng trống nên dẫn đến một trong các hành động:
+Every gap should lead to one of these actions:
 
-- Làm rõ yêu cầu hoặc quy tắc với chủ sở hữu nghiệp vụ.
-- Chuẩn bị dữ liệu, tài khoản hoặc môi trường.
-- Bổ sung khả năng quan sát hoặc oracle.
-- Tạo charter khám phá có mục tiêu cụ thể.
-- Tạo kiểm thử xác định hoặc regression test khi hành vi đã rõ.
-- Chấp nhận rủi ro còn lại theo đúng thẩm quyền và ghi rõ giới hạn.
+- Clarify requirements or rules with the business owner.
+- Prepare data, accounts, or environments.
+- Improve observability or establish an oracle.
+- Create a targeted exploratory charter.
+- Write deterministic or regression tests once behavior is clear.
+- Accept residual risk under proper authority and document boundaries.
 
-Không đóng khoảng trống chỉ bằng cách đổi trạng thái trong ma trận. Cần có câu trả lời, bằng chứng hoặc quyết định chấp nhận có trách nhiệm.
+Never close a gap merely by editing a status cell in a matrix. You need an answer, evidence, or an accountable acceptance decision.
 
-## 8. Quy trình thực hiện và cập nhật coverage
+## 8. Process for executing and updating coverage
 
 ~~~mermaid
 flowchart TD
-    A["Xác định mục tiêu và rủi ro"] --> B["Chọn chiều coverage cần theo dõi"]
-    B --> C["Tạo charter và chuẩn bị dữ liệu"]
-    C --> D["Thực hiện khám phá, ghi quan sát"]
-    D --> E["Debrief: phát hiện và đánh giá bằng chứng"]
-    E --> F["Cập nhật bản đồ coverage"]
-    F --> G{"Còn khoảng trống quan trọng?"}
-    G -->|"Có"| H["Phân loại và ưu tiên khoảng trống"]
-    H --> I["Làm rõ / chuẩn bị / tạo charter mới"]
+    A["Define goals and risks"] --> B["Select coverage dimensions to track"]
+    B --> C["Create charter and prepare data"]
+    C --> D["Execute exploration, record observations"]
+    D --> E["Debrief: review findings and evidence"]
+    E --> F["Update coverage map"]
+    F --> G{"Important gaps remain?"}
+    G -->|"Yes"| H["Classify and prioritize gaps"]
+    H --> I["Clarify / prepare / create new charter"]
     I --> C
-    G -->|"Không"| J["Báo cáo phạm vi đã khảo sát<br/>và rủi ro còn lại"]
+    G -->|"No"| J["Report explored scope<br/>and residual risks"]
 ~~~
 
-### 8.1. Trước phiên khám phá
+### 8.1. Before the session
 
-- Xác định mục tiêu, charter và rủi ro.
-- Chọn chiều coverage phù hợp.
-- Chuẩn bị tài khoản, dữ liệu, môi trường và quyền.
-- Xác định nguồn quan sát và cách lưu bằng chứng.
-- Ghi các giả định và câu hỏi chưa có câu trả lời.
+- Define goals, charter, and risks.
+- Select appropriate coverage dimensions.
+- Prepare accounts, data, environment, and permissions.
+- Identify observation sources and how to store evidence.
+- Log assumptions and unanswered questions.
 
-### 8.2. Trong phiên khám phá
+### 8.2. During the session
 
-- Ghi lại hành động, dữ liệu, trạng thái và kết quả đáng chú ý.
-- Ghi giả thuyết, câu hỏi và thay đổi hướng khám phá.
-- Lưu thông tin tái hiện lỗi: thời điểm, phiên bản, vai trò, request hoặc mã tham chiếu.
-- Phân biệt phát hiện, nghi vấn và câu hỏi yêu cầu.
-- Theo dõi charter có còn phù hợp với mục tiêu hay không.
+- Record actions, data, states, and notable results.
+- Log hypotheses, questions, and direction pivots.
+- Capture defect reproduction details: timestamps, version, role, requests, or reference IDs.
+- Distinguish findings, suspicions, and requirement questions.
+- Monitor whether the charter still aligns with the goal.
 
-### 8.3. Sau phiên khám phá
+### 8.3. After the session
 
-- Debrief kết quả với người liên quan khi cần.
-- Cập nhật trạng thái coverage cho từng phạm vi.
-- Ghi các điều kiện đã thử và giới hạn kết luận.
-- Phân loại khoảng trống theo loại và mức ưu tiên.
-- Tạo defect, câu hỏi, nhiệm vụ chuẩn bị hoặc charter tiếp theo.
-- Liên kết phát hiện với yêu cầu, rủi ro và kiểm thử hồi quy nếu phù hợp.
+- Debrief outcomes with stakeholders as needed.
+- Update coverage status for each scope area.
+- Record tested conditions and conclusion limits.
+- Classify gaps by category and priority.
+- Create defects, questions, setup tasks, or follow-up charters.
+- Link findings to requirements, risks, and regression tests where appropriate.
 
-## 9. Đo lường mà không tạo cảm giác coverage giả
+## 9. Measuring without creating false coverage confidence
 
-### 9.1. Chỉ số hữu ích
+### 9.1. Useful metrics
 
-Có thể theo dõi:
+Track:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Phạm vi ưu tiên đã khảo sát | Tỷ lệ hoặc danh sách khu vực rủi ro cao đã có phiên khám phá với bằng chứng |
-| Số khoảng trống quan trọng còn mở | Những điều kiện chưa thể xác nhận hoặc chưa được thử |
-| Tỷ lệ khoảng trống được giải quyết | Khoảng trống đã có câu trả lời, bằng chứng hoặc quyết định được chấp nhận |
-| Phát hiện theo loại rủi ro | Cho biết khám phá đang phát hiện vấn đề ở chức năng, dữ liệu, quyền, tích hợp hay môi trường |
-| Khả năng tái lập finding | Mức độ đầy đủ của dữ liệu, bước và bằng chứng để người khác xác nhận |
-| Thời gian từ phát hiện đến quyết định | Tốc độ làm rõ và xử lý vấn đề |
-| Phạm vi cần khám phá lại | Các khu vực bị ảnh hưởng bởi thay đổi hoặc phát hiện mới |
+| Priority scope explored | Ratio or list of high-risk areas with exploratory sessions and evidence |
+| Open critical gaps | Conditions not yet verified or not yet tried |
+| Gap resolution rate | Gaps with answers, evidence, or accepted decisions |
+| Findings by risk type | Shows whether exploration finds bugs in logic, data, permissions, integration, or environment |
+| Finding reproducibility | Completeness of data, steps, and evidence for others to confirm |
+| Time from finding to decision | Speed of clarifying and addressing issues |
+| Scope needing re-exploration | Areas impacted by changes or new findings |
 
-### 9.2. Tránh dùng chỉ số sai cách
+### 9.2. Avoiding metric misuse
 
-Không nên:
+Do not:
 
-- Đánh giá hiệu suất người kiểm thử chỉ bằng số lỗi tìm được.
-- Dùng số giờ khám phá làm đại diện cho coverage.
-- Coi mọi ô đã chạm tới là đã được xác nhận.
-- Coi không có finding là bằng chứng không có lỗi.
-- So sánh tỷ lệ coverage giữa các tính năng có độ phức tạp và rủi ro khác nhau mà không xét ngữ cảnh.
-- Ép đạt 100% mọi chiều coverage dù không có ý nghĩa hoặc không khả thi.
+- Judge tester performance solely by bug count.
+- Use exploration hours as a proxy for coverage.
+- Treat every “touched” cell as confirmed.
+- Treat zero findings as proof of zero bugs.
+- Compare coverage ratios across features with differing complexity and risk without context.
+- Force 100% across every coverage dimension when meaningless or unfeasible.
 
-Chỉ số cần giúp quyết định nơi khám phá tiếp theo và nơi cần cải thiện khả năng quan sát. Nó không nên khuyến khích tạo thao tác hoặc ghi nhận hình thức.
+Metrics should guide where to explore next and where to improve observability. They must never incentivize busywork or checkbox documentation.
 
-### 9.3. Báo cáo coverage theo phạm vi và giới hạn
+### 9.3. Reporting coverage by scope and limitations
 
-Một báo cáo hữu ích nên trả lời:
+A useful report should answer:
 
-1. Mục tiêu và charter nào đã được thực hiện?
-2. Phạm vi, vai trò, dữ liệu và môi trường nào đã được khảo sát?
-3. Các phát hiện và rủi ro quan trọng là gì?
-4. Những điều kiện nào đã được thử và chưa được thử?
-5. Khoảng trống nào còn mở, vì sao và ai chịu trách nhiệm?
-6. Cần khám phá hoặc kiểm thử bổ sung ở đâu?
-7. Có giới hạn nào khiến kết quả không thể suy rộng?
+1. Which goals and charters were executed?
+2. Which scopes, roles, data, and environments were explored?
+3. What are the key findings and risks?
+4. Which conditions were tried and which were not?
+5. Which gaps remain open, why, and who owns them?
+6. Where is additional exploration or testing needed?
+7. What limitations prevent generalizing results?
 
-Thay vì chỉ ghi “coverage 80%”, hãy nêu rõ 8 trong 10 hành trình ưu tiên đã được khảo sát, hai hành trình còn lại bị chặn do thiếu quyền, cùng danh sách rủi ro và hành động tiếp theo.
+Instead of writing just “80% coverage”, state that 8 of 10 priority journeys were explored, the other 2 are blocked by missing permissions, alongside the risk list and next actions.
 
-## 10. Ví dụ áp dụng: khám phá quy trình đặt lịch
+## 10. Applied example: exploring an appointment booking workflow
 
-### 10.1. Mục tiêu khám phá
+### 10.1. Exploration goal
 
-Đánh giá các rủi ro trong hành trình đặt, thanh toán, tra cứu và hủy lịch, đặc biệt là tính nhất quán khi có thao tác đồng thời hoặc sự kiện đến trễ.
+Assess risks across booking, payment, lookup, and cancellation journeys, especially consistency under concurrent actions or delayed events.
 
-### 10.2. Các charter gợi ý
+### 10.2. Suggested charters
 
-| Charter | Hướng khám phá | Bằng chứng |
+| Charter | Exploration direction | Evidence |
 | --- | --- | --- |
-| Tìm khung giờ | Bộ lọc, timezone, khung giờ sát thời điểm hiện tại và dữ liệu hết chỗ | Request/response, kết quả hiển thị và dữ liệu thời gian |
-| Đặt đồng thời | Hai người dùng xác nhận cùng tài nguyên và khung giờ | Kết quả của hai yêu cầu, trạng thái lịch và bất biến không đặt trùng |
-| Thanh toán chưa rõ kết quả | Timeout, callback trễ, callback lặp và người dùng tải lại trang | Mã giao dịch, trạng thái lịch, trace và đối soát |
-| Hủy lịch | Hủy sát ngưỡng, lịch đã hủy, hoàn tiền và vai trò khác nhau | Kết quả quyết định, trạng thái cuối và yêu cầu hoàn tiền |
-| Truy cập dữ liệu | Tài khoản khác chủ sở hữu, tenant khác và vai trò quản trị | Response, audit event và dữ liệu không bị lộ |
+| Find time slot | Filters, time zones, near-current slots, and sold-out data | Request/response, displayed results, and timestamps |
+| Concurrent booking | Two users confirming the same resource and slot | Outcomes of both requests, booking state, and non-overlap invariant |
+| Uncertain payment outcome | Timeouts, late callbacks, duplicate callbacks, and page refresh | Transaction IDs, booking state, traces, and reconciliation |
+| Cancel booking | Cutoff-boundary cancellations, already-canceled bookings, refunds, and different roles | Decision outcome, final state, and refund request |
+| Data access | Non-owner accounts, other tenants, and admin roles | Responses, audit events, and zero leaked data |
 
-### 10.3. Ma trận coverage sau một đợt khám phá
+### 10.3. Coverage matrix after one exploration round
 
-| Chiều | Đã khảo sát | Còn thiếu | Mức ưu tiên |
+| Dimension | Explored | Missing | Priority |
 | --- | --- | --- | --- |
-| Hành trình thành công | Tìm, đặt và thanh toán sandbox | Đổi lịch | Trung bình |
-| Trạng thái | CREATED, PENDING, CONFIRMED | EXPIRED và callback đến trễ | Cao |
-| Vai trò | Người dùng thường | Quản trị viên và tenant khác | Cao |
-| Dữ liệu | Khung giờ còn trống, dữ liệu hợp lệ | Dữ liệu trùng và biên thời gian | Cao |
-| Tích hợp | Thanh toán thành công | Timeout, retry và callback lặp | Rất cao |
-| Môi trường | Desktop browser | Mobile browser và timezone khác | Trung bình |
+| Happy journey | Search, book, and sandbox payment | Rescheduling | Medium |
+| States | CREATED, PENDING, CONFIRMED | EXPIRED and late callbacks | High |
+| Roles | Regular user | Admin and cross-tenant user | High |
+| Data | Available slots, valid inputs | Duplicate data and time boundaries | High |
+| Integration | Successful payment | Timeouts, retries, and duplicate callbacks | Very high |
+| Environment | Desktop browser | Mobile browser and other time zones | Medium |
 
-### 10.4. Kết luận và hành động
+### 10.4. Conclusions and actions
 
-Sau đợt khám phá, nhóm có thể kết luận rằng hành trình thành công đã được khảo sát trong môi trường sandbox với một vai trò và một nền tảng. Tuy nhiên, chưa đủ bằng chứng cho xử lý callback lặp, trạng thái hết hạn và quyền truy cập giữa tenant.
+After this round, the team can conclude the happy path was explored in sandbox with one role and one platform. However, evidence is insufficient for duplicate callback handling, expired states, and cross-tenant access permissions.
 
-Hành động tiếp theo:
+Next actions:
 
-1. Làm rõ quy tắc xử lý callback đến sau khi khung giờ hết hạn.
-2. Chuẩn bị hai tài khoản thuộc tenant khác nhau.
-3. Tạo charter kiểm tra event lặp và retry.
-4. Bổ sung khả năng truy vết trạng thái thanh toán và lịch bằng correlation ID nếu đang thiếu.
-5. Chạy lại khám phá trên mobile nếu đây là nền tảng nằm trong phạm vi phát hành.
+1. Clarify the rule for callbacks arriving after a slot expires.
+2. Prepare two accounts from separate tenants.
+3. Create a charter testing duplicate events and retries.
+4. Add correlation ID traceability across payment and booking states if missing.
+5. Rerun exploration on mobile if that platform is in release scope.
 
-Kết luận này hữu ích hơn một con số tổng hợp vì nó chỉ rõ bằng chứng hiện có, giới hạn và quyết định cần thực hiện.
+This conclusion is far more actionable than a single aggregate number because it spells out current evidence, limits, and needed decisions.
 
-## 11. Mẫu ghi nhận phiên khám phá và khoảng trống
+## 11. Templates for sessions and information gaps
 
-### 11.1. Mẫu charter
+### 11.1. Charter template
 
 ~~~text
-ID / tên phiên:
-Mục tiêu:
-Hành trình / chức năng:
-Rủi ro hoặc giả thuyết:
+Session ID / name:
+Goal:
+Journey / feature:
+Risk or hypothesis:
 
-Phạm vi:
-- Vai trò:
-- Trạng thái:
-- Dữ liệu:
-- Nền tảng / môi trường:
-- Phụ thuộc:
+Scope:
+- Roles:
+- States:
+- Data:
+- Platform / environment:
+- Dependencies:
 
-Hướng khám phá:
-Điều kiện giới hạn:
-Thời lượng dự kiến:
-Oracle / nguồn quan sát:
-Bằng chứng cần lưu:
+Exploration direction:
+Boundary conditions:
+Expected duration:
+Oracle / observation sources:
+Evidence to record:
 ~~~
 
-### 11.2. Mẫu ghi chú phiên
+### 11.2. Session notes template
 
 ~~~text
-Thời điểm:
-Người thực hiện:
-Phiên bản / môi trường:
+Timestamp:
+Tester:
+Version / environment:
 Charter:
 
-Hành động:
-Dữ liệu và điều kiện:
-Quan sát:
-Kết quả mong đợi:
-Kết quả thực tế:
+Actions:
+Data and conditions:
+Observations:
+Expected result:
+Actual result:
 
-Finding / nghi vấn:
-Mức độ chắc chắn:
-Bằng chứng / mã tham chiếu:
-Câu hỏi phát sinh:
-Hướng tiếp theo:
+Finding / suspicion:
+Confidence level:
+Evidence / reference IDs:
+Questions raised:
+Next direction:
 ~~~
 
-### 11.3. Mẫu khoảng trống thông tin
+### 11.3. Information gap template
 
 ~~~text
-ID khoảng trống:
-Phạm vi / rủi ro liên quan:
-Loại: yêu cầu / quy tắc / oracle / dữ liệu / môi trường / quyền / quan sát
-Câu hỏi hoặc điều chưa biết:
-Vì sao cần thông tin này:
-Tác động nếu chưa giải quyết:
-Chủ sở hữu:
-Bằng chứng hoặc quyết định cần có:
-Mức ưu tiên:
-Hành động tiếp theo:
-Trạng thái:
+Gap ID:
+Related scope / risk:
+Type: requirement / rule / oracle / data / environment / permission / observability
+Question or unknown:
+Why this information is needed:
+Impact if unresolved:
+Owner:
+Required evidence or decision:
+Priority:
+Next action:
+Status:
 ~~~
 
-### 11.4. Mẫu báo cáo coverage khám phá
+### 11.4. Exploratory coverage report template
 
 ~~~text
-Phiên bản / build:
-Mục tiêu đợt khám phá:
-Khoảng thời gian:
-Các charter đã thực hiện:
+Version / build:
+Exploration round goal:
+Time period:
+Executed charters:
 
-Phạm vi đã khảo sát:
-- Hành trình:
-- Vai trò:
-- Trạng thái:
-- Dữ liệu:
-- Môi trường / nền tảng:
-- Tích hợp:
+Explored scope:
+- Journeys:
+- Roles:
+- States:
+- Data:
+- Environments / platforms:
+- Integrations:
 
-Phát hiện quan trọng:
-Rủi ro đã có bằng chứng:
-Khoảng trống còn mở:
-Phạm vi bị chặn và lý do:
-Giới hạn kết luận:
-Đề xuất phiên tiếp theo:
-Người chịu trách nhiệm:
+Key findings:
+Risks with evidence:
+Open gaps:
+Blocked scope and reasons:
+Conclusion limits:
+Proposed next sessions:
+Accountable owner:
 ~~~
 
-## 12. Checklist đánh giá mức bao phủ khám phá
+## 12. Checklist for evaluating exploratory coverage
 
-- [ ] Mục tiêu khám phá gắn với hành trình, yêu cầu hoặc rủi ro cụ thể.
-- [ ] Các chiều coverage được chọn theo cách sản phẩm có thể phát sinh lỗi.
-- [ ] Phân biệt rõ chưa khảo sát, đã chạm tới, khảo sát một phần, khảo sát theo mục tiêu và bị chặn.
-- [ ] Mỗi phiên có charter và điều kiện giới hạn.
-- [ ] Hành động, dữ liệu, môi trường và quan sát được ghi lại đủ để hiểu kết quả.
-- [ ] Phát hiện, nghi vấn và câu hỏi yêu cầu được phân loại riêng.
-- [ ] Khoảng trống có mô tả cụ thể, tác động, chủ sở hữu và hành động tiếp theo.
-- [ ] Mức ưu tiên phản ánh hậu quả và thiếu hụt bằng chứng.
-- [ ] Có debrief và cập nhật bản đồ coverage sau phiên.
-- [ ] Thay đổi sản phẩm hoặc phát hiện mới kích hoạt đánh giá lại phạm vi.
-- [ ] Báo cáo nêu rõ điều đã thử, chưa thử và giới hạn kết luận.
-- [ ] Chỉ số coverage không được dùng thay cho đánh giá chất lượng bằng chứng.
+- [ ] Exploration goals tie to specific journeys, requirements, or risks.
+- [ ] Coverage dimensions reflect how the product can fail.
+- [ ] Clear distinction among not explored, touched, partially explored, explored per goal, and blocked.
+- [ ] Every session has a charter and boundary conditions.
+- [ ] Actions, data, environment, and observations are recorded enough to understand outcomes.
+- [ ] Findings, suspicions, and requirement questions are classified separately.
+- [ ] Gaps have specific descriptions, impacts, owners, and next actions.
+- [ ] Priorities reflect consequences and evidence gaps.
+- [ ] Debriefs occur and coverage maps update after sessions.
+- [ ] Product changes or new findings trigger scope re-evaluation.
+- [ ] Reports clearly state what was tried, untried, and conclusion limits.
+- [ ] Coverage metrics are not used in place of evidence quality evaluation.
 
-Đánh giá mức bao phủ khám phá có giá trị khi nó cho biết nhóm đã học được gì, đã khảo sát đến đâu và còn thiếu thông tin nào để ra quyết định. Bản đồ coverage, charter, ghi chú phiên và danh sách khoảng trống giúp hoạt động khám phá duy trì tính linh hoạt mà vẫn có trọng tâm, bằng chứng và khả năng truy vết.
+Evaluating exploratory coverage adds value when it shows what the team learned, how far it explored, and what information is still missing to make decisions. Coverage maps, charters, session notes, and gap lists keep exploration flexible while preserving focus, evidence, and traceability.

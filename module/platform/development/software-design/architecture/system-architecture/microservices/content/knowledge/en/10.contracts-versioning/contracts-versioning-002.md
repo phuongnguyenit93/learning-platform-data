@@ -1,40 +1,40 @@
-# Thiết kế contract-first và code-first theo nhu cầu thực tế
+# Designing Contract-First and Code-First Based on Practical Needs
 
-## 1. Bài toán: thiết kế hợp đồng trước hay viết mã trước?
+## 1. The Problem: Design the Contract First or Write Code First?
 
-Khi xây dựng API hoặc sự kiện giữa các microservice, nhóm phát triển thường gặp hai cách làm:
+When building APIs or events between microservices, development teams typically encounter two approaches:
 
-- **Contract-first:** xác định và thống nhất hợp đồng giao tiếp trước khi triển khai phần lớn logic xử lý; sau đó dùng hợp đồng để thiết kế, tạo khung mã, giả lập và kiểm thử.
-- **Code-first:** triển khai API trong mã nguồn trước, sử dụng annotation, kiểu dữ liệu và công cụ để tạo tài liệu/hợp đồng máy đọc được từ implementation.
+- **Contract-first:** define and agree on the communication contract before implementing most of the processing logic; then use the contract to design, scaffold code, mock, and test.
+- **Code-first:** implement the API in source code first, using annotations, data types, and tooling to generate machine-readable documentation/contracts from the implementation.
 
-Không có cách nào luôn tốt hơn. Contract-first phù hợp khi **nhiều bên cần phối hợp trên một giao diện ổn định trước khi code sẵn sàng**; code-first phù hợp khi **một nhóm làm chủ giao diện, cần thử nghiệm nhanh và có quy trình công bố hợp đồng tự động đáng tin cậy**.
+Neither approach is always better. Contract-first fits when **multiple parties need to coordinate on a stable interface before code is ready**; code-first fits when **one team owns the interface, needs fast iteration, and has a reliable automated contract publishing pipeline**.
 
-Câu hỏi thực tế không phải “cách nào hiện đại hơn”, mà là:
+The practical question is not "which approach is more modern," but:
 
-> **Với mức độ phụ thuộc, số lượng consumer, tần suất thay đổi, yêu cầu ổn định và năng lực kiểm thử hiện tại, đâu là cách giúp giữ hợp đồng đúng, rõ, tương thích và dễ tiến hóa nhất?**
+> **Given the current level of coupling, number of consumers, rate of change, stability requirements, and testing capability, which approach best keeps the contract accurate, clear, compatible, and easy to evolve?**
 
-Bài học này tập trung vào thiết kế giao diện trong hệ thống phân tán: API HTTP/gRPC, sự kiện bất đồng bộ, input/output, mã lỗi, tính nhất quán, idempotency và cách kiểm soát phiên bản. Ví dụ kỹ thuật dùng OpenAPI và Java Spring; nguyên tắc vẫn áp dụng cho hệ sinh thái khác.
+This lesson focuses on interface design in distributed systems: HTTP/gRPC APIs, asynchronous events, inputs/outputs, error codes, consistency, idempotency, and version control. Technical examples use OpenAPI and Java Spring; the principles still apply to other ecosystems.
 
-## 2. “Contract” rộng hơn chữ ký hàm và schema JSON
+## 2. "Contract" Is Broader Than Function Signatures and JSON Schemas
 
-**Hợp đồng dịch vụ** là những điều producer/provider công bố để consumer sử dụng an toàn. Nó có nhiều lớp:
+A **service contract** is what the producer/provider publishes so consumers can use it safely. It has multiple layers:
 
-| Lớp hợp đồng | Ví dụ câu hỏi | Công cụ/mô tả thích hợp |
+| Contract Layer | Example Questions | Appropriate Tooling / Description |
 |---|---|---|
-| Định danh và trách nhiệm | Dịch vụ sở hữu năng lực nào, dữ liệu nào? | Service catalog, domain map, ADR |
-| Giao diện kỹ thuật | Method/path, field, kiểu dữ liệu, request/response nào? | OpenAPI, Protobuf, AsyncAPI |
-| Ngữ nghĩa nghiệp vụ | Khi trả “thành công” thì điều gì đã xảy ra? | Ví dụ, pre/post-condition, state machine |
-| Lỗi và xử lý lỗi | Mã nào retry được, mã nào là xung đột? | Error catalog, status policy |
-| Bảo đảm phân tán | Retry có gây tạo bản ghi trùng không? Event có thể tới hai lần không? | Idempotency, consistency, delivery contract |
-| Bảo mật | Ai gọi được? Scope và tenant isolation ra sao? | Security schemes, authorization policy |
-| Tương thích | Client cũ chạy được với server mới không? | Version policy, compatibility tests |
-| Vận hành | Deadline, quota, SLO và hành vi quá tải? | API policy, runbook, observability |
+| Identity and responsibility | Which capability and data does the service own? | Service catalog, domain map, ADR |
+| Technical interface | Which method/path, fields, data types, requests/responses? | OpenAPI, Protobuf, AsyncAPI |
+| Business semantics | When returning "success," what has actually occurred? | Examples, pre/post-conditions, state machine |
+| Errors and error handling | Which codes are retryable, which indicate conflicts? | Error catalog, status policy |
+| Distributed guarantees | Do retries create duplicate records? Can events arrive twice? | Idempotency, consistency, delivery contract |
+| Security | Who can call it? What are scopes and tenant isolation? | Security schemes, authorization policy |
+| Compatibility | Do old clients work with the new server? | Version policy, compatibility tests |
+| Operations | Deadlines, quotas, SLOs, and overload behavior? | API policy, runbook, observability |
 
-Một file OpenAPI đúng cú pháp có thể mô tả request và response rất chi tiết nhưng **không tự bảo đảm** rằng endpoint thực sự đúng nghiệp vụ. Ngược lại, một controller chạy được không tự trở thành một hợp đồng dễ hiểu cho những đội khác.
+A syntactically valid OpenAPI file can describe requests and responses in great detail yet **does not automatically guarantee** the endpoint is business-correct. Conversely, a working controller does not automatically become an understandable contract for other teams.
 
-### 2.1. Ví dụ sự khác biệt giữa hình dạng và ý nghĩa
+### 2.1. Example of the Difference Between Shape and Meaning
 
-Giả sử HTTP trả:
+Suppose HTTP returns:
 
 ~~~json
 {
@@ -43,112 +43,112 @@ Giả sử HTTP trả:
 }
 ~~~
 
-Schema có thể xác minh hai trường là string. Nhưng consumer vẫn cần biết:
+A schema can verify both fields are strings. Yet the consumer still needs to know:
 
-- **ACTIVE** nghĩa là tồn kho đã được giữ trong nguồn sự thật hay chỉ là lệnh đã vào queue?
-- Lượt giữ hết hạn vào thời điểm nào?
-- Sau timeout có thể retry cùng request không?
-- Có thể có hai lượt giữ cho cùng một thao tác đặt hàng không?
-- Khi nào một event về lượt giữ được phát, có thể trùng hay đến chậm không?
+- Does **ACTIVE** mean inventory has been reserved in the source of truth, or only that the command entered a queue?
+- When does the reservation expire?
+- After a timeout, can the same request be retried?
+- Can there be two reservations for the same order action?
+- When is a reservation event emitted, and can it be duplicated or delayed?
 
-Vì thế, cả contract-first và code-first đều phải bổ sung **ngữ nghĩa, giới hạn và kiểm thử hành vi**.
+Therefore, both contract-first and code-first must be supplemented with **semantics, boundaries, and behavioral testing**.
 
-## 3. Contract-first là gì?
+## 3. What Is Contract-First?
 
-Contract-first thường đi theo chuỗi:
+Contract-first typically follows this flow:
 
 ~~~text
-Nhu cầu nghiệp vụ và consumer
+Business and consumer needs
        |
        v
-Thiết kế API / event contract
+Design API / event contract
        |
        v
-Thảo luận + duyệt schema và semantics
+Discuss + review schema and semantics
        |
-       +----> Tạo mock / ví dụ cho consumer
+       +----> Create mocks / examples for consumers
        |
-       +----> Sinh model / client / server interface
+       +----> Generate models / client / server interfaces
        |
        v
-Triển khai nghiệp vụ
+Implement business logic
        |
        v
 Contract tests + integration tests
        |
        v
-Phát hành phiên bản tương thích
+Release compatible version
 ~~~
 
-Nhóm đặt hợp đồng — chẳng hạn một tài liệu OpenAPI hoặc file Protobuf — làm **đầu vào thiết kế được quản lý**. Các bên có thể xem các method, field, error và trạng thái trước khi một service có implementation hoàn chỉnh.
+The team treats the contract—such as an OpenAPI document or Protobuf file—as a **governed design input**. Stakeholders can inspect methods, fields, errors, and statuses before a service has a complete implementation.
 
-### 3.1. Lợi ích chính
+### 3.1. Key Benefits
 
-- Frontend, backend và consumer khác có thể làm việc song song dựa trên một giao diện đã thống nhất.
-- Thay đổi phá vỡ tương thích được phát hiện **trước khi** nhiều người phụ thuộc vào implementation.
-- Có thể sinh client, mock và khung server để giảm sai khác về tên/kiểu trường.
-- Mọi consumer cùng đọc một hợp đồng máy xử lý được; dễ duyệt trong pull request.
-- Phù hợp với API công khai, API đa nhóm, hợp đồng với đối tác và hệ thống có yêu cầu quản trị phiên bản nghiêm ngặt.
+- Frontend, backend, and other consumers can work in parallel against an agreed interface.
+- Compatibility-breaking changes are caught **before** many consumers depend on the implementation.
+- Clients, mocks, and server stubs can be generated to reduce discrepancies in field names/types.
+- All consumers read the same machine-processable contract; easy to review in pull requests.
+- Fits public APIs, cross-team APIs, partner contracts, and systems with strict version governance requirements.
 
-### 3.2. Chi phí và rủi ro
+### 3.2. Costs and Risks
 
-- Có thêm bước thiết kế/review trước triển khai; nếu quy trình cứng nhắc, nhóm có thể chậm thử nghiệm.
-- Spec có thể trở thành “tài liệu giả” nếu code sinh ra nhưng implementation không tuân theo.
-- Schema generator không hiểu mọi bất biến nghiệp vụ; domain rules vẫn cần code và test.
-- Đội phải quen cách diễn đạt nullability, lỗi, auth và khả năng tương thích.
-- Nếu hợp đồng thiết kế quá sớm khi domain còn chưa hiểu, dễ khóa một API sai.
+- Adds a design/review step before implementation; if the process is rigid, teams may iterate slowly.
+- Specs can become "fake documentation" if code is generated or written without the implementation adhering to it.
+- Schema generators do not understand every business invariant; domain rules still require code and tests.
+- Teams must become fluent in expressing nullability, errors, auth, and compatibility.
+- Designing contracts too early when the domain is not yet understood risks locking in the wrong API.
 
-Contract-first không có nghĩa viết hàng trăm trang tài liệu trước khi thử ý tưởng. Với thay đổi nhỏ, một bản spec tối thiểu, ví dụ request/response và một cuộc review ngắn vẫn có thể là contract-first.
+Contract-first does not mean writing hundreds of pages of documentation before testing an idea. For small changes, a minimal spec, request/response examples, and a short review still count as contract-first.
 
-## 4. Code-first là gì?
+## 4. What Is Code-First?
 
-Code-first thường có luồng:
+Code-first typically follows this flow:
 
 ~~~text
-Nhu cầu nghiệp vụ
+Business needs
        |
        v
-Thiết kế domain / DTO / controller bằng code
+Design domain / DTO / controller in code
        |
        v
-Chạy ứng dụng và kiểm thử hành vi
+Run application and test behavior
        |
        v
-Sinh OpenAPI / mô tả RPC từ code
+Generate OpenAPI / RPC descriptors from code
        |
        v
-Duyệt hợp đồng công khai + chạy diff
+Review public contract + run diff
        |
        v
-Publish spec và client nếu cần
+Publish spec and client if needed
 ~~~
 
-Trong Java Spring, code-first thường xây dựng các controller, request/response records, validation annotations và metadata API. Công cụ tích hợp sau đó sinh OpenAPI. Các ứng dụng Go, C#, TypeScript hoặc Python có cơ chế tương đương theo framework.
+In Java Spring, code-first typically builds controllers, request/response records, validation annotations, and API metadata. Integrated tooling then generates OpenAPI. Go, C#, TypeScript, or Python applications have equivalent framework mechanisms.
 
-**Code-first không đồng nghĩa “không thiết kế”.** Một nhóm code-first tốt vẫn xác định semantics, trường hợp lỗi, tác động tương thích và boundary trước hoặc trong quá trình viết mã. Khác biệt nằm ở đâu được xem là nguồn chính để mô tả giao diện kỹ thuật.
+**Code-first does not mean "no design."** A strong code-first team still defines semantics, error cases, compatibility impact, and boundaries before or during coding. The difference lies in what is treated as the primary source for describing the technical interface.
 
-### 4.1. Lợi ích chính
+### 4.1. Key Benefits
 
-- Vòng lặp thử nghiệm nhanh khi nhóm đang khám phá domain và interface chưa ổn định.
-- Ít thao tác sửa song song spec và code nếu generator có thể trích xuất chính xác.
-- DTO, validation và controller thường gần với implementation, dễ phát hiện lỗi cú pháp bằng compiler.
-- Hữu ích với API nội bộ nhỏ do một nhóm sở hữu và ít consumer.
-- Dễ áp dụng từng bước vào codebase đã có endpoint.
+- Fast experimentation loop when the team is exploring the domain and interfaces are not yet stable.
+- Fewer parallel edits to both spec and code if the generator extracts accurately.
+- DTOs, validation, and controllers sit close to the implementation, making syntax errors easy to catch with the compiler.
+- Useful for small internal APIs owned by one team with few consumers.
+- Easy to adopt incrementally in an existing codebase that already has endpoints.
 
-### 4.2. Chi phí và rủi ro
+### 4.2. Costs and Risks
 
-- Spec sinh từ code có thể chỉ phản ánh **hiện trạng implementation**, không giải thích vì sao API có hình dạng đó.
-- Annotation thiếu hoặc generator cấu hình sai khiến OpenAPI bỏ sót response, lỗi hoặc security.
-- Refactor class/DTO có thể vô tình làm thay đổi public contract.
-- Consumer chỉ thấy thay đổi sau khi provider đã triển khai xong, khiến phối hợp muộn.
-- Dễ để persistence entity hoặc model nội bộ rò rỉ vào giao diện công khai.
-- Một API “chạy được” có thể vẫn chưa có versioning, idempotency, deadline hoặc error semantics hợp lý.
+- Specs generated from code may reflect only the **current implementation state**, without explaining why the API has that shape.
+- Missing annotations or misconfigured generators can cause OpenAPI to omit responses, errors, or security details.
+- Refactoring classes/DTOs can accidentally alter the public contract.
+- Consumers only see changes after the provider has implemented them, leading to late coordination.
+- Easy to leak persistence entities or internal models into the public interface.
+- A "working" API may still lack proper versioning, idempotency, deadlines, or error semantics.
 
-Code-first cần pipeline công bố spec và kiểm tra sự tương thích. Nếu thiếu nó, việc sinh tài liệu chỉ làm API dễ nhìn hơn mà chưa làm giao tiếp giữa các nhóm an toàn hơn.
+Code-first requires a pipeline to publish specs and check compatibility. Without it, generating documentation only makes the API prettier to look at without making cross-team communication safer.
 
-## 5. Ví dụ xuyên suốt: dịch vụ giữ trước tồn kho
+## 5. Running Example: Inventory Reservation Service
 
-Giả sử Checkout cần yêu cầu Inventory Reservation giữ hàng trong một khoảng thời gian. Một yêu cầu có thể bao gồm:
+Suppose Checkout needs to ask Inventory Reservation to hold stock for a period of time. A request might include:
 
 ~~~json
 {
@@ -158,7 +158,7 @@ Giả sử Checkout cần yêu cầu Inventory Reservation giữ hàng trong m�
 }
 ~~~
 
-Kết quả thành công giả định:
+Hypothetical success result:
 
 ~~~json
 {
@@ -171,27 +171,27 @@ Kết quả thành công giả định:
 }
 ~~~
 
-Trước khi chọn contract-first hay code-first, đội cần làm rõ:
+Before choosing contract-first or code-first, the team needs to clarify:
 
-1. Chỉ Inventory Reservation được quyền cấp giữ và giảm lượng tồn có thể phân bổ.
-2. **201 Created** có nghĩa lượt giữ đã được commit, không chỉ nhận lệnh.
-3. Cùng một thao tác logic được retry với cùng **Idempotency-Key** không tạo thêm lượt giữ.
-4. Khi hết hàng, trả lỗi nghiệp vụ rõ ràng thay vì che trong 500.
-5. Thời điểm hết hạn được xác định bởi server; client không tự sửa trạng thái.
-6. Sau timeout, caller có thể tra cứu kết quả hoặc retry trong phạm vi idempotency đã công bố.
+1. Only Inventory Reservation has authority to grant holds and decrement allocatable stock.
+2. **201 Created** means the reservation has been committed, not merely queued.
+3. Retrying the same logical operation with the same **Idempotency-Key** does not create additional reservations.
+4. When out of stock, return a clear business error rather than hiding it in a `500`.
+5. Expiration time is determined by the server; clients do not modify state directly.
+6. After a timeout, the caller can look up the outcome or retry within the published idempotency window.
 
-Đây là phần **ngữ nghĩa cốt lõi**. Cả hai cách tiếp cận đều phải bảo vệ nó.
+This is the **core semantics**. Both approaches must protect it.
 
-## 6. Contract-first với OpenAPI
+## 6. Contract-First with OpenAPI
 
-Một bản OpenAPI đầu tiên có thể được duyệt trước khi code chạy. Ví dụ rút gọn dùng OpenAPI 3.1:
+An initial OpenAPI draft can be reviewed before code runs. Condensed example using OpenAPI 3.1:
 
 ~~~yaml
 openapi: 3.1.0
 info:
   title: Inventory Reservation API
   version: 1.0.0
-  description: API tạo và truy vấn lượt giữ tồn kho.
+  description: API to create and query inventory reservations.
 
 servers:
   - url: https://inventory.example.internal
@@ -200,18 +200,18 @@ paths:
   /v1/reservations:
     post:
       operationId: createReservation
-      summary: Tạo lượt giữ hàng
+      summary: Create stock reservation
       description: >
-        Khi trả 201, reservation đã được lưu bền vững.
-        Retry cùng Idempotency-Key và payload không tạo lượt giữ mới
-        trong cửa sổ idempotency đã công bố.
+        When returning 201, the reservation is durably stored.
+        Retries with the same Idempotency-Key and payload do not create
+        a new reservation within the published idempotency window.
       security:
         - bearerAuth: []
       parameters:
         - in: header
           name: Idempotency-Key
           required: true
-          description: Khóa định danh thao tác logic khi retry.
+          description: Key identifying the logical operation on retry.
           schema:
             type: string
             minLength: 1
@@ -224,7 +224,7 @@ paths:
               $ref: '#/components/schemas/CreateReservation'
       responses:
         '201':
-          description: Lượt giữ đã được tạo
+          description: Reservation created
           headers:
             Location:
               schema:
@@ -234,24 +234,24 @@ paths:
               schema:
                 $ref: '#/components/schemas/Reservation'
         '400':
-          description: Request không hợp lệ về cú pháp
+          description: Syntactically invalid request
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: Hết hàng hoặc khóa idempotency xung đột
+          description: Out of stock or idempotency key conflict
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '503':
-          description: Dịch vụ tạm thời không sẵn sàng
+          description: Service temporarily unavailable
 
   /v1/reservations/{reservationId}:
     get:
       operationId: getReservation
-      summary: Truy vấn lượt giữ
+      summary: Query reservation
       security:
         - bearerAuth: []
       parameters:
@@ -262,13 +262,13 @@ paths:
             type: string
       responses:
         '200':
-          description: Thông tin lượt giữ
+          description: Reservation details
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Reservation'
         '404':
-          description: Không tìm thấy hoặc không được phép tiết lộ
+          description: Not found or not permitted to disclose
 
 components:
   securitySchemes:
@@ -323,46 +323,46 @@ components:
           type: boolean
 ~~~
 
-Địa chỉ server, giới hạn, phiên bản và schema là **ví dụ thiết kế**. Khi dùng thực tế, nhóm cần công bố đầy đủ response, auth scopes, retry, trường optional/nullable và các trường hợp lỗi theo tiêu chuẩn tổ chức.
+The server URL, limits, versions, and schemas are **design examples**. In actual use, teams must publish complete responses, auth scopes, retries, optional/nullable fields, and error cases per organizational standards.
 
-### 6.1. Review hợp đồng trước khi viết nghiệp vụ
+### 6.1. Reviewing the Contract Before Writing Business Logic
 
-Review cần có ít nhất góc nhìn provider và consumer:
+Reviews need at least provider and consumer perspectives:
 
-- Consumer có đủ dữ liệu để tạo request và nhận diện response?
-- **201** khác **202** thế nào; đã commit hay chỉ nhận command?
-- Sau timeout có cơ chế tra cứu kết quả không?
-- Mã lỗi có ổn định và dễ xử lý bằng máy không?
-- Idempotency key áp dụng trong bao lâu, theo scope nào?
-- Trường nào thật sự bắt buộc; liệu sau này có cần thêm không?
-- Không có thông tin nào tiết lộ dữ liệu của tenant khác?
-- Thay đổi schema có thể ảnh hưởng client nghiêm ngặt không?
+- Does the consumer have enough data to build requests and interpret responses?
+- How does **201** differ from **202**; is it committed or merely accepted?
+- Is there a lookup mechanism after a timeout?
+- Are error codes stable and machine-processable?
+- How long and under what scope does the idempotency key apply?
+- Which fields are truly required; might more be added later?
+- Does anything leak data belonging to another tenant?
+- Could schema changes affect strict clients?
 
-Đừng chỉ review xem YAML có parse được. Hợp đồng là đầu ra của quyết định nghiệp vụ.
+Do not only review whether the YAML parses. A contract is the output of business decisions.
 
-### 6.2. Sinh mã từ spec có giúp gì?
+### 6.2. How Does Code Generation from Specs Help?
 
-Có thể sử dụng công cụ tương thích OpenAPI để tạo:
+OpenAPI-compatible tools can generate:
 
-- Interface controller/server stub.
-- DTO request/response.
-- HTTP client và serializer.
-- Tài liệu HTML, ví dụ request hoặc mock server.
-- Bộ kiểm tra schema cơ bản.
+- Controller/server stub interfaces.
+- Request/response DTOs.
+- HTTP clients and serializers.
+- HTML documentation, request examples, or mock servers.
+- Basic schema validators.
 
-Nhưng sinh mã **không** sinh hộ:
+However, code generation **does not** generate:
 
-- Quy tắc transaction chống bán vượt tồn kho.
-- Chính sách idempotency và khóa dedup bền vững.
-- Quy trình rollback/compensation khi hệ thống phân tán.
-- Authorization theo tenant và domain ownership.
-- Kiểm thử concurrency, sự cố và khả năng phục hồi.
+- Transaction rules preventing overselling stock.
+- Idempotency policies and durable deduplication keys.
+- Rollback/compensation workflows in a distributed system.
+- Tenant-level authorization and domain ownership.
+- Concurrency, failure, and resilience tests.
 
-Vì vậy, nên coi generated code là **bộ khung giao tiếp**, còn domain model và business rules do nhóm phát triển sở hữu.
+Therefore, treat generated code as a **communication scaffold**, while domain models and business rules remain owned by the development team.
 
-## 7. Code-first với Java Spring
+## 7. Code-First with Java Spring
 
-Một nhóm nhỏ có thể bắt đầu trực tiếp từ request/response DTO và controller, sau đó sinh OpenAPI bằng công cụ tích hợp phù hợp. Ví dụ sử dụng Java records và Jakarta Validation.
+A small team can start directly from request/response DTOs and controllers, then generate OpenAPI with appropriate integrated tooling. Example using Java records and Jakarta Validation:
 
 ~~~java
 import jakarta.validation.constraints.Max;
@@ -386,7 +386,7 @@ public record ReservationResponse(
 ) {}
 ~~~
 
-Controller minh họa:
+Illustrative controller:
 
 ~~~java
 import jakarta.validation.Valid;
@@ -426,24 +426,24 @@ public class ReservationController {
 }
 ~~~
 
-Trong ví dụ, **ReservationService** là abstraction nghiệp vụ cần được triển khai; error mapping, security, API metadata và persistence chưa được đưa vào đoạn trích. Code chỉ minh họa vị trí định nghĩa interface/DTO, không tuyên bố sẵn sàng production.
+In the example, `ReservationService` is a business abstraction to be implemented; error mapping, security, API metadata, and persistence are omitted from the snippet. The code only illustrates where interfaces/DTOs are defined and does not claim production readiness.
 
-Với cách code-first, nhóm sẽ:
+With code-first, the team will:
 
-1. Viết controller/DTO và validation.
-2. Viết unit/integration tests cho hành vi và lỗi.
-3. Dùng công cụ như **springdoc-openapi** để trích xuất schema.
-4. Thêm metadata chưa được tự suy ra (security, response errors, descriptions, examples).
-5. Xuất spec tại bước build/CI và so sánh với contract của phiên bản đang dùng.
-6. Công bố bản spec đã duyệt cùng release của service.
+1. Write controllers/DTOs and validation.
+2. Write unit/integration tests for behavior and errors.
+3. Use a tool like **springdoc-openapi** to extract the schema.
+4. Add metadata that cannot be auto-inferred (security, error responses, descriptions, examples).
+5. Export the spec at build/CI time and compare it against the currently active contract.
+6. Publish the approved spec alongside the service release.
 
-Một annotation đúng không chứng minh idempotency hay consistency đúng. Vẫn cần mô tả behavior và integration tests.
+Correct annotations do not prove idempotency or consistency is correct. Behavioral descriptions and integration tests are still required.
 
-### 7.1. Tránh dùng persistence entity làm API response
+### 7.1. Avoid Using Persistence Entities as API Responses
 
-Không nên trả thẳng một entity JPA chỉ vì cách đó ít code hơn. Entity có thể chứa field nội bộ, quan hệ lazy-loaded, trạng thái không dành cho người gọi hoặc tên field gắn chặt với database.
+Never return a JPA entity directly just because it takes less code. Entities may contain internal fields, lazy-loaded relationships, states not meant for callers, or field names tightly coupled to the database.
 
-Một boundary an toàn hơn:
+A safer boundary:
 
 ~~~text
 HTTP Request DTO
@@ -463,94 +463,94 @@ Mapping
 HTTP Response DTO
 ~~~
 
-Cách này giúp thay schema nội bộ mà không bắt client đổi theo, đồng thời tạo nơi duy trì hợp đồng rõ ràng.
+This lets you change internal schemas without forcing clients to change, while creating a clear place to maintain the contract.
 
-## 8. Khác nhau về “nguồn sự thật”
+## 8. Differences in the "Source of Truth"
 
-Điểm quan trọng nhất không chỉ là thứ tự làm việc mà còn là **nơi quyết định giao diện công khai được duy trì**.
+The most important point is not only the order of work, but **where public interface decisions are maintained**.
 
-### Contract-first
+### Contract-First
 
 ~~~text
 OpenAPI / Protobuf / AsyncAPI (authoritative)
        |
        +--> Generated interfaces / models
        |
-       +--> Consumer mock / SDK
+       +--> Consumer mocks / SDKs
        |
        +--> Contract validation
        |
        v
-Implementation tuân theo contract
+Implementation conforms to contract
 ~~~
 
-Nguồn thiết kế là hợp đồng. Không nên sửa generated DTO thủ công rồi quên cập nhật spec gốc.
+The design source is the contract. Do not manually edit generated DTOs and forget to update the original spec.
 
-### Code-first
+### Code-First
 
 ~~~text
 Controller + DTO + annotations (authoritative)
        |
        v
-OpenAPI được sinh tự động
+Auto-generated OpenAPI
        |
        +--> Contract diff / review
        |
        +--> Published docs / SDK
 ~~~
 
-Nguồn định nghĩa interface là code, nhưng spec được xuất ra vẫn là **sản phẩm phải review và kiểm tra tương thích**. Không nên sửa file OpenAPI được sinh rồi để lần build sau ghi đè mất.
+The interface definition source is the code, yet the exported spec remains an **artifact that must be reviewed and compatibility-checked**. Do not edit the generated OpenAPI file only to have the next build overwrite it.
 
 ### Hybrid
 
 ~~~text
-Nhu cầu + ví dụ + review consumer
+Needs + examples + consumer review
             |
             v
-Thiết kế hình dạng contract sơ bộ
+Design preliminary contract shape
             |
             v
 Prototyping / implementation
             |
             v
-Xuất hoặc cập nhật contract chuẩn
+Export or update canonical contract
             |
             v
 Review schema diff + contract tests
 ~~~
 
-Hybrid có thể là lựa chọn phù hợp khi domain còn biến động nhưng vẫn phải phối hợp liên nhóm. Tuy nhiên, cần định nghĩa **nguồn sự thật ở mỗi giai đoạn** và cách đồng bộ; nếu cả spec lẫn code đều tự cho là authoritative, drift sẽ xuất hiện.
+Hybrid can work well when the domain is still evolving yet cross-team coordination is needed. However, you must define the **source of truth at each stage** and how they stay synchronized; if both spec and code claim to be authoritative, drift will occur.
 
-## 9. Bảng quyết định theo nhu cầu thực tế
+## 9. Decision Table Based on Practical Needs
 
-| Tình huống | Contract-first thường phù hợp khi | Code-first thường phù hợp khi |
+| Scenario | Contract-First Often Fits When | Code-First Often Fits When |
 |---|---|---|
-| **API công khai / đối tác** | Có nhiều consumer không kiểm soát lịch phát hành | Chỉ dùng thử rất hạn chế, vẫn có review contract |
-| **Microservice liên nhóm** | Nhiều nhóm phải làm song song, dependency quan trọng | Một nhóm sở hữu toàn bộ vòng đời và contract ít thay đổi |
-| **API nội bộ nhỏ** | Đã có tiêu chuẩn spec/SDK và cần đồng nhất | Cần thử nghiệm nhanh, consumer ít và gần |
-| **Giao diện gRPC** | Protobuf thường là input thiết kế tự nhiên | Framework hỗ trợ sinh schema từ code và quy trình đảm bảo tương thích |
-| **Sự kiện bất đồng bộ** | Event schema được nhiều consumer tiêu thụ, cần quản trị version | Event chỉ nội bộ một ứng dụng, nhưng vẫn cần hợp đồng khi mở rộng |
-| **Domain chưa rõ** | Có thể bắt đầu bằng contract ví dụ và review nhỏ | Prototype giúp phát hiện mô hình thực tế nhanh hơn |
-| **Hệ thống chịu điều tiết** | Cần traceability và phê duyệt thay đổi trước triển khai | Vẫn làm được nếu artifact sinh được review, lưu và kiểm chứng |
-| **Nhiều SDK đa ngôn ngữ** | Dễ sinh client từ spec được quản lý | Cần đảm bảo spec sinh ra đầy đủ và ổn định |
-| **Legacy API chưa có spec** | Có thể khôi phục spec rồi chọn làm authoritative | Sinh spec từ code hiện có là bước chuẩn hóa khả thi |
-| **Tỷ lệ breaking change cao** | Phát hiện điểm xung đột từ khâu thiết kế | Phải có diff gate nghiêm để tránh phá vỡ client |
+| **Public / partner APIs** | Many consumers whose release schedules you cannot control | Very limited trials only, still with contract review |
+| **Cross-team microservices** | Multiple teams must work in parallel, critical dependencies | One team owns the full lifecycle and contracts rarely change |
+| **Small internal APIs** | Spec/SDK standards already exist and consistency is needed | Fast iteration is needed, consumers are few and close |
+| **gRPC interfaces** | Protobuf is usually the natural design input | Framework supports code-to-schema generation and a compatibility process |
+| **Asynchronous events** | Event schemas are consumed by many consumers, version governance needed | Events are internal to one app, though a contract is needed when expanding |
+| **Unclear domain** | Can start with example contracts and lightweight reviews | Prototypes uncover the real model faster |
+| **Regulated systems** | Need traceability and pre-implementation change approval | Still viable if generated artifacts are reviewed, stored, and verified |
+| **Multi-language SDKs** | Easy to generate clients from a governed spec | Must ensure generated specs are complete and stable |
+| **Legacy APIs without specs** | Can reconstruct specs and promote them to authoritative | Generating specs from existing code is a practical standardization step |
+| **High rate of breaking changes** | Detects conflict points during design | Needs strict diff gates to avoid breaking clients |
 
-Bảng này là **gợi ý chọn hướng**, không phải quy định cố định. Một nhóm code-first với contract tests tốt có thể vận hành API đa consumer an toàn; một nhóm contract-first nhưng không kiểm tra implementation vẫn có thể phát hành API sai.
+This table offers **directional guidance**, not rigid rules. A code-first team with strong contract tests can safely run multi-consumer APIs; a contract-first team that fails to verify its implementation can still ship broken APIs.
 
-## 10. Quy trình contract-first thực tế, không nặng giấy tờ
+## 10. Practical, Lightweight Contract-First Process
 
-### Bước 1: Xác định nghiệp vụ và consumer
+### Step 1: Identify Business Need and Consumers
 
-Viết một đoạn ngắn mô tả năng lực và phạm vi. Ai cần gọi API? Họ muốn đạt điều gì? Dữ liệu và bất biến thuộc service nào?
+Write a short paragraph describing the capability and scope. Who needs to call the API? What are they trying to achieve? Which service owns the data and invariants?
 
-Ví dụ:
+Example:
 
-> Checkout cần yêu cầu giữ một số lượng SKU trước khi xác nhận đơn. Inventory Reservation chịu trách nhiệm quyết định có đủ tồn kho và trả mã lượt giữ có thời hạn. Checkout không được cập nhật bảng tồn kho trực tiếp.
+> Checkout needs to request holding a quantity of a SKU before confirming an order. Inventory Reservation is responsible for deciding whether enough stock is available and returning a time-limited reservation ID. Checkout must not update inventory tables directly.
 
-Không định nghĩa API bằng cách bê nguyên mô hình database ra ngoài.
+Do not define an API by exposing the database model directly.
 
-### Bước 2: Vẽ luồng thành công và các lỗi quan trọng
+### Step 2: Map Success Flows and Critical Errors
 
 ~~~text
 Checkout
@@ -559,120 +559,120 @@ Checkout
    v
 Inventory Reservation
    |
-   +-- 201 Created       -> đã giữ hàng
-   +-- 409 No stock      -> không đủ hàng
-   +-- 400 Invalid input -> sửa request
-   +-- 503 Unavailable   -> có thể retry có kiểm soát
-   +-- Timeout           -> kết quả chưa rõ, cần kiểm tra/idempotency
+   +-- 201 Created       -> stock reserved
+   +-- 409 No stock      -> insufficient stock
+   +-- 400 Invalid input -> fix request
+   +-- 503 Unavailable   -> controlled retry possible
+   +-- Timeout           -> unknown outcome, needs lookup/idempotency
 ~~~
 
-Phần **timeout chưa rõ kết quả** phải có trong thiết kế, đặc biệt với thao tác tạo side effect.
+The **uncertain timeout outcome** must be part of the design, especially for side-effecting operations.
 
-### Bước 3: Thống nhất schema và semantics
+### Step 3: Agree on Schema and Semantics
 
-Ghi các field, kiểu, đơn vị, default, nullability, lỗi, security và state transitions. Tạo ít nhất một ví dụ thành công, một ví dụ lỗi nghiệp vụ và một ví dụ timeout/retry.
+Document fields, types, units, defaults, nullability, errors, security, and state transitions. Create at least one success example, one business error example, and one timeout/retry example.
 
-### Bước 4: Thảo luận với consumer
+### Step 4: Discuss with Consumers
 
-Consumer có thể phản hồi rằng họ cần **expiresAt**, một mã lỗi ổn định hoặc cơ chế truy vấn theo orderId. Đây là lúc thay đổi rẻ hơn so với sau khi ba nhóm đã triển khai dựa trên giả định khác nhau.
+Consumers may feed back that they need `expiresAt`, a stable error code, or a lookup by `orderId`. Changes here are far cheaper than after three teams have implemented against differing assumptions.
 
-### Bước 5: Chấp thuận bản contract tối thiểu
+### Step 5: Approve a Minimal Contract
 
-Lưu spec trong repository/service catalog theo version, có review và changelog. Không phải tất cả cuộc họp đều bắt buộc; review theo pull request với ví dụ cụ thể thường đủ cho nhiều đội.
+Store the spec in a repository/service catalog by version, with reviews and changelogs. Not every meeting is required; pull-request reviews with concrete examples often suffice for many teams.
 
-### Bước 6: Sinh mock và khung code nếu hữu ích
+### Step 6: Generate Mocks and Code Scaffolds If Useful
 
-Mock giúp frontend/consumer phát triển song song. Nhưng mock chỉ xác nhận giao diện, không chứng minh invariant hay hiệu năng. Đừng dùng mock success để bỏ kiểm thử server thật.
+Mocks help frontend/consumers develop in parallel. However, mocks only validate interface shape—not invariants or performance. Do not use mock successes to skip testing the real server.
 
-### Bước 7: Triển khai và chạy contract tests
+### Step 7: Implement and Run Contract Tests
 
-Provider phải tạo response đúng schema, mã lỗi đúng semantics và bảo vệ bất biến. Consumer kiểm thử những khả năng họ thực sự sử dụng.
+The provider must produce schema-compliant responses, semantically accurate error codes, and protected invariants. Consumers test the capabilities they actually use.
 
-### Bước 8: Phát hành có kiểm soát
+### Step 8: Controlled Release
 
-Publish spec đã dùng cho release, đánh dấu version, chạy compatibility diff, theo dõi adoption và chuẩn bị kế hoạch migrate khi có breaking change.
+Publish the spec used for the release, tag the version, run compatibility diffs, track adoption, and prepare migration plans for breaking changes.
 
-## 11. Quy trình code-first không làm tài liệu tụt hậu
+## 11. Code-First Process That Keeps Documentation Up to Date
 
-### Bước 1: Thống nhất ý nghĩa tối thiểu
+### Step 1: Agree on Minimal Intent
 
-Dù code-first, vẫn cần một đoạn “service contract intent”: input, output, effect, error, idempotency và owner. Không bắt đầu bằng controller khi chưa biết thành công nghĩa là gì.
+Even with code-first, write a brief "service contract intent": input, output, effects, errors, idempotency, and owner. Do not start with controllers before knowing what success means.
 
-### Bước 2: Viết DTO và domain logic tách biệt
+### Step 2: Separate DTOs from Domain Logic
 
-Cân nhắc records cho DTO, domain service cho logic và adapter cho persistence. Đừng đưa JPA entity trực tiếp vào API.
+Consider records for DTOs, domain services for logic, and adapters for persistence. Never expose JPA entities directly in the API.
 
-### Bước 3: Viết test cho lỗi và ranh giới
+### Step 3: Write Tests for Errors and Boundaries
 
-Test đầu vào không hợp lệ, duplicate request, conflict, concurrency, authorization và timeout. Nếu code-first nhưng thiếu test này, spec sinh ra sẽ có hình dạng đẹp nhưng không bảo đảm hành vi.
+Test invalid inputs, duplicate requests, conflicts, concurrency, authorization, and timeouts. With code-first lacking these tests, the generated spec will look nice without guaranteeing behavior.
 
-### Bước 4: Sinh OpenAPI theo cách lặp lại được
+### Step 4: Generate OpenAPI Reproducibly
 
-Dùng plugin hoặc bước build cố định; không phụ thuộc vào việc một developer chạy IDE với cài đặt cá nhân. Lưu hoặc xuất bản spec theo đúng source commit/release.
+Use fixed build plugins or steps; do not rely on a developer running an IDE with personal settings. Store or publish the spec tied to the exact source commit/release.
 
-### Bước 5: Review phần giao diện đã sinh
+### Step 5: Review the Generated Interface
 
-Những thay đổi nhỏ trong DTO có thể tạo thay đổi lớn trong API. Review generated spec như một artifact công khai, không coi nó là file phụ không cần xem.
+Small DTO changes can cause big API changes. Review generated specs as public artifacts, not as unimportant side files.
 
-### Bước 6: So sánh với phiên bản trước
+### Step 6: Compare Against the Previous Version
 
-Kiểm tra field bị xóa, type đổi, required tăng, auth bị siết, response status đổi hoặc enum thay đổi. Phân loại tác động tương thích dựa trên tiêu chuẩn consumer thực tế.
+Check for removed fields, changed types, newly required fields, tightened auth, changed response statuses, or changed enums. Classify compatibility impact against actual consumer standards.
 
-### Bước 7: Công bố cùng ứng dụng
+### Step 7: Publish Alongside the Application
 
-Tài liệu phải phản ánh **đúng phiên bản đang chạy**, đặc biệt nếu có nhiều environment và nhiều phiên bản song song. Gắn spec với release identifier để hỗ trợ điều tra sự cố.
+Documentation must reflect **the exact running version**, especially across multiple environments and parallel versions. Tag specs with release identifiers to aid incident investigation.
 
-## 12. Contract-first và code-first đều cần ví dụ cụ thể
+## 12. Both Contract-First and Code-First Need Concrete Examples
 
-Một API spec có thể nói **quantity: integer**, nhưng với người tiêu thụ, những câu hỏi sau rất quan trọng:
+An API spec might state `quantity: integer`, yet for consumers the following questions matter greatly:
 
-- Chấp nhận 0 hay số âm không?
-- Có giới hạn tối đa không?
-- Quantity đại diện cho đơn vị chiếc, kilogram hay gói?
-- Có cho phép giữ một phần số lượng yêu cầu không?
-- Nếu hết hàng, trả mã lỗi gì?
-- Nếu retry cùng Idempotency-Key nhưng payload khác, kết quả ra sao?
-- Sau khi trả 201, đọc từ GET có thấy reservation ngay không?
+- Are `0` or negative numbers accepted?
+- Is there a maximum limit?
+- Does quantity represent pieces, kilograms, or packages?
+- Is partial reservation of the requested quantity allowed?
+- If out of stock, which error code is returned?
+- If retried with the same `Idempotency-Key` but a different payload, what happens?
+- Immediately after returning `201`, is the reservation visible via `GET`?
 
-Nên công bố **positive examples, negative examples và edge cases**.
+Publish **positive examples, negative examples, and edge cases**.
 
-Ví dụ hợp đồng lỗi:
+Example error contract:
 
 ~~~json
 {
   "code": "STOCK_NOT_AVAILABLE",
-  "message": "Không đủ tồn kho khả dụng",
+  "message": "Insufficient available stock",
   "correlationId": "req_55ef",
   "retryable": false
 }
 ~~~
 
-Consumer nên phân nhánh bằng **code ổn định**, không bằng nội dung message có thể đổi theo ngôn ngữ. Phải công bố lỗi nào retry được, dùng backoff và có cần idempotency key khi retry không.
+Consumers should branch on **stable error codes**, not message text that can vary by locale. Publish which errors are retryable, backoff expectations, and whether an idempotency key is required when retrying.
 
-## 13. Phân biệt thay đổi tương thích và breaking changes
+## 13. Distinguishing Compatible Changes from Breaking Changes
 
-Một hợp đồng tồn tại lâu sẽ phát triển. Nếu hai service được triển khai độc lập, cập nhật hợp đồng phải tính tới **client cũ còn đang chạy**.
+A long-lived contract will evolve. When two services deploy independently, contract updates must account for **older clients still running**.
 
-| Thay đổi | Thường có tác động gì? | Cách giảm rủi ro |
+| Change | Typical Impact | How to Reduce Risk |
 |---|---|---|
-| Thêm response field tùy chọn | Có thể tương thích với client bỏ qua unknown fields | Kiểm thử consumer nghiêm ngặt và serializer |
-| Thêm optional request field | Có thể tương thích nếu default giữ hành vi cũ | Công bố default, test request cũ |
-| Xóa/đổi tên response field | Dễ phá vỡ consumer đang đọc | Deprecate, chạy song song và migrate |
-| Đổi string thành number | Thay đổi kiểu có nguy cơ breaking | Version API hoặc migration có kiểm soát |
-| Biến optional thành required | Request cũ có thể bị từ chối | Hỗ trợ default hoặc version |
-| Siết validation | Request cũ từng hợp lệ có thể thành lỗi | Đo usage và thông báo trước |
-| Thêm enum value | Có thể phá vỡ exhaustive switch trong client | Quy ước enum mở/UNKNOWN và test |
-| Đổi status 201 thành 202 | Thay đổi ý nghĩa hoàn tất | Thiết kế lại workflow, version hợp đồng |
-| Đổi ý nghĩa trường tiền tệ | Lỗi nghiêm trọng dù schema không đổi | Ghi đơn vị; version semantics |
-| Đổi error code/retryability | Consumer có thể xử lý sai | Giữ contract lỗi ổn định |
-| Bỏ quyền truy cập hoặc đổi scope | Client hợp lệ trước đây có thể bị chặn | Kế hoạch migration quyền |
-| Thay đổi event ordering | Consumer có thể xây state sai | Ghi rõ ordering, version hoặc chuyển đổi an toàn |
+| Add optional response field | Usually compatible with clients ignoring unknown fields | Test strict consumers and serializers |
+| Add optional request field | Usually compatible if default preserves old behavior | Document default; test old requests |
+| Remove/rename response field | Easily breaks reading consumers | Deprecate, run in parallel, and migrate |
+| Change string to number | Type change risks breaking | Version API or run controlled migration |
+| Turn optional into required | Old requests may be rejected | Support default or new version |
+| Tighten validation | Previously valid requests may fail | Measure usage and announce beforehand |
+| Add enum value | May break exhaustive switches in clients | Agree on open enum/`UNKNOWN` handling and test |
+| Change status `201` to `202` | Changes completion semantics | Redesign workflow; version contract |
+| Change currency/monetary field meaning | Severe bug even though schema is unchanged | Specify units; version semantics |
+| Change error code/retryability | Consumers may handle errors wrongly | Keep error contract stable |
+| Remove access or change scopes | Previously valid clients may be blocked | Plan permission migration |
+| Change event ordering | Consumers may build wrong state | Document ordering, versions, or safe transitions |
 
-**Không có quy tắc tuyệt đối rằng “thêm trường luôn non-breaking”.** Một consumer cố định schema có thể từ chối unknown fields; thêm enum value có thể khiến client lỗi. Compatibility cần dựa vào tập consumer và quy ước serializer thực tế.
+**There is no absolute rule that "adding a field is always non-breaking."** A schema-locked consumer may reject unknown fields; adding an enum value can crash clients. Compatibility depends on the real consumer set and serializer conventions.
 
-### 13.1. Hợp đồng bao gồm semantics, không chỉ shape
+### 13.1. Contracts Include Semantics, Not Just Shape
 
-Giả sử response giữ nguyên:
+Suppose the response remains:
 
 ~~~json
 {
@@ -680,60 +680,60 @@ Giả sử response giữ nguyên:
 }
 ~~~
 
-Trước đây SUCCESS nghĩa là Payment đã commit, nay SUCCESS chỉ nghĩa là command đã vào queue. Schema diff sẽ không phát hiện, nhưng đó là **breaking change về ngữ nghĩa**. Cần review điều kiện hậu nghiệm, cập nhật version hoặc sử dụng trạng thái ACCEPTED/PENDING rõ ràng.
+Previously `SUCCESS` meant Payment committed; now `SUCCESS` only means the command entered a queue. A schema diff will not catch this, yet it is a **semantic breaking change**. Post-conditions must be reviewed, versions updated, or distinct statuses like `ACCEPTED`/`PENDING` used.
 
-### 13.2. Version API có nhiều cách
+### 13.2. Multiple Ways to Version APIs
 
-- Version trên path: **/v1/reservations**, **/v2/reservations**.
-- Version qua header/media type khi hợp đồng và tooling hỗ trợ.
-- Version schema/event type cho giao tiếp bất đồng bộ.
-- SemVer hoặc chính sách version riêng cho artifact spec/SDK.
+- Path versioning: `/v1/reservations`, `/v2/reservations`.
+- Header/media type versioning when contracts and tooling support it.
+- Schema/event type versioning for asynchronous communication.
+- SemVer or dedicated versioning policies for spec/SDK artifacts.
 
-Mỗi phương án có trade-off. Chọn một chính sách dễ vận hành, có lịch deprecation và dữ liệu adoption. Version path không tự đảm bảo backward compatibility nếu dữ liệu và semantics bên trong vẫn thay đổi ngoài ý muốn.
+Each option has trade-offs. Choose an operationally practical policy with deprecation schedules and adoption telemetry. Path versioning does not automatically ensure backward compatibility if internal data and semantics still change unintentionally.
 
-## 14. Contract testing: cả producer và consumer
+## 14. Contract Testing: Both Producer and Consumer
 
-Một OpenAPI file hoặc controller annotation mới chỉ là **ý định mô tả**. Hợp đồng cần được xác minh ở runtime hoặc trong pipeline đáng tin cậy.
+A new OpenAPI file or controller annotation is only a **statement of intent**. Contracts must be verified at runtime or in a reliable pipeline.
 
-### 14.1. Provider contract tests
+### 14.1. Provider Contract Tests
 
-Kiểm tra service thực tế:
+Verify the actual service:
 
-- Nhận request hợp lệ và trả đúng status/schema.
-- Từ chối request sai format, thiếu field, sai phạm vi.
-- Trả mã lỗi ổn định và không lộ dữ liệu nhạy cảm.
-- Không tạo hai lượt giữ khi retry cùng idempotency key.
-- Đúng behavior khi request cạnh tranh giành một lượng tồn giới hạn.
-- Xác thực, phân quyền theo tenant đúng.
-- GET và POST tuân theo consistency contract đã công bố.
+- Accepts valid requests and returns expected status/schema.
+- Rejects malformed requests, missing fields, and out-of-range inputs.
+- Returns stable error codes without leaking sensitive data.
+- Does not create two reservations when retrying with the same idempotency key.
+- Behaves correctly under concurrent requests competing for limited stock.
+- Enforces authentication and tenant-scoped authorization properly.
+- `GET` and `POST` obey the published consistency contract.
 
-### 14.2. Consumer-driven contract tests
+### 14.2. Consumer-Driven Contract Tests
 
-Consumer định nghĩa những tương tác mình thực sự phụ thuộc, chẳng hạn “Checkout cần 201 với reservationId và expiresAt”. Provider kiểm tra tương tác đó trước khi phát hành. Cách này giúp nhìn thấy hợp đồng từ nhu cầu consumer thay vì chỉ từ provider.
+Consumers define the exact interactions they depend on, such as "Checkout needs `201` with `reservationId` and `expiresAt`." The provider verifies those interactions before releasing. This frames the contract from consumer needs rather than only provider assumptions.
 
-Lưu ý:
+Notes:
 
-- Consumer-driven contract tests không thay thế OpenAPI hoặc schema registry.
-- Chúng không thay thế integration tests với broker, database và giao dịch.
-- Một consumer không cover tất cả consumer; phải biết ai sử dụng contract.
-- Mock tests không chứng minh server thật có cùng bất biến và side effect.
+- Consumer-driven contract tests do not replace OpenAPI or schema registries.
+- They do not replace integration tests with real brokers, databases, and transactions.
+- One consumer does not cover all consumers; you must know who uses the contract.
+- Mock tests do not prove the real server preserves the same invariants and side effects.
 
-### 14.3. Semantic contract tests
+### 14.3. Semantic Contract Tests
 
-Những điều schema khó kiểm tra cần test riêng:
+Aspects hard for schemas to check need dedicated tests:
 
 ~~~text
-Given: còn đúng 1 đơn vị SKU
-When: hai client đồng thời yêu cầu giữ mỗi client 1
-Then: tối đa 1 request tạo reservation ACTIVE thành công
-And: tồn kho không âm
+Given: exactly 1 unit of SKU remains
+When: two clients concurrently request to reserve 1 unit each
+Then: at most 1 request creates an ACTIVE reservation successfully
+And: inventory never goes negative
 ~~~
 
-Thêm test timeout sau commit, retry cùng key và event duplicate. Những bài test này chứng minh hợp đồng nghiệp vụ, bất kể quy trình sinh spec.
+Add tests for timeouts after commit, retries with the same key, and duplicate events. These tests prove the business contract regardless of how the spec is produced.
 
-## 15. Đưa compatibility check vào CI/CD
+## 15. Bringing Compatibility Checks into CI/CD
 
-Dù chọn phương pháp nào, một pipeline tốt cần quản lý artifact công khai.
+Regardless of method, a solid pipeline manages public artifacts.
 
 ~~~text
 Pull Request
@@ -762,7 +762,7 @@ Integration & semantic tests
 Publish spec / SDK / service release
 ~~~
 
-Ví dụ pseudocode các bước CI:
+Illustrative pseudocode for CI steps:
 
 ~~~yaml
 steps:
@@ -785,31 +785,31 @@ steps:
     run: ./gradlew contractTest
 ~~~
 
-Đây là mô tả pipeline **giả định**: các script cần được cung cấp và kiểm tra theo công cụ của tổ chức; không phải tên lệnh có sẵn trong mọi dự án.
+This is a **hypothetical** pipeline description: the scripts must be provided and adapted to the organization's tooling; they are not built-in command names present in every project.
 
-### 15.1. Ngăn spec drift
+### 15.1. Preventing Spec Drift
 
-**Spec drift** xảy ra khi tài liệu và implementation khác nhau. Hai hướng đều có nguy cơ:
+**Spec drift** happens when documentation and implementation diverge. Both approaches carry risk:
 
-- Contract-first: spec đã sửa nhưng code chưa triển khai hoặc triển khai sai.
-- Code-first: code đã thay đổi nhưng spec chưa được sinh/công bố đúng.
-- Hybrid: cả spec và code được sửa độc lập, không có bước đồng bộ.
+- Contract-first: the spec is edited, but code is unimplemented or implemented wrongly.
+- Code-first: the code changed, but the spec is not generated/published accurately.
+- Hybrid: both spec and code are edited independently without a sync step.
 
-Cách giảm drift:
+Ways to reduce drift:
 
-1. Xác định artifact authoritative.
-2. Sinh các artifact còn lại từ nguồn đó khi phù hợp.
-3. Kiểm tra provider thực thi đúng theo schema và semantics.
-4. So sánh spec với phiên bản đã phát hành.
-5. Công bố version/commit của contract kèm version của service.
-6. Nếu generated artifact được commit, kiểm tra nó có thay đổi khi chạy generator không; không để thay đổi chưa commit.
-7. Không chỉnh tay generated code rồi coi đó là thiết kế chính thức.
+1. Identify the authoritative artifact.
+2. Generate remaining artifacts from that source where appropriate.
+3. Verify the provider implements the schema and semantics accurately.
+4. Diff the spec against the released version.
+5. Publish the contract version/commit alongside the service version.
+6. If generated artifacts are committed, check they do not differ when re-running the generator; disallow uncommitted diffs.
+7. Never hand-edit generated code and treat it as the official design.
 
-## 16. Contract-first trong sự kiện bất đồng bộ
+## 16. Contract-First in Asynchronous Events
 
-Với HTTP có OpenAPI; với event/message có thể dùng **AsyncAPI**, Protobuf, Avro, JSON Schema hoặc schema registry theo stack đã chọn.
+HTTP has OpenAPI; events/messages can use **AsyncAPI**, Protobuf, Avro, JSON Schema, or a schema registry depending on the chosen stack.
 
-Ví dụ event OrderPaid:
+Example `OrderPaid` event:
 
 ~~~json
 {
@@ -826,152 +826,152 @@ Ví dụ event OrderPaid:
 }
 ~~~
 
-Nhóm phải thống nhất trước khi viết producer/consumer:
+Teams must agree before writing producer/consumer code:
 
-- Event mô tả **điều gì đã xảy ra**, khác command yêu cầu làm việc.
-- Schema và phiên bản dùng để consumer giải mã.
-- eventId và khóa dedup.
-- Partition key và giới hạn ordering.
-- Event có thể giao nhiều lần không?
-- Consumer xử lý event đến chậm, out-of-order hoặc replay thế nào?
-- Producer chỉ phát event sau thời điểm commit nào?
-- PII, retention, quyền xóa và khả năng tái dựng projection?
+- Events describe **what happened**, unlike commands requesting work.
+- Schema and version used by consumers to decode.
+- `eventId` and deduplication keys.
+- Partition key and ordering boundaries.
+- Can events be delivered more than once?
+- How do consumers handle late, out-of-order, or replayed events?
+- After which commit point does the producer emit the event?
+- PII, retention, deletion rights, and projection rebuild capabilities?
 
-### 16.1. Code-first event có rủi ro riêng
+### 16.1. Code-First Events Have Specific Risks
 
-Nếu producer serialize trực tiếp một Java domain object, consumer có thể vô tình phụ thuộc vào tên class, chi tiết nội bộ và thay đổi ngẫu nhiên của serializer. Việc refactor nội bộ sẽ biến thành phá vỡ event contract.
+If a producer directly serializes a Java domain object, consumers may inadvertently depend on class names, internal details, and accidental serializer quirks. Internal refactoring then turns into breaking the event contract.
 
-Dù code-first, hãy giữ **public event DTO** và schema version độc lập với persistence/domain internals. Consumer không nên cần cùng Java classpath hay bản jar nội bộ của producer để hiểu sự kiện.
+Even with code-first, keep **public event DTOs** and schema versions independent of persistence/domain internals. Consumers should not need the producer's Java classpath or internal JARs to understand events.
 
-### 16.2. Contract của delivery không tự sinh ra từ schema
+### 16.2. Delivery Contracts Are Not Generated from Schemas
 
-AsyncAPI/schema registry có thể mô tả hình dạng event và kênh giao tiếp; delivery semantics, retention, idempotency, cách retry và dead-letter vẫn phải được xác định theo broker và implementation thực tế.
+AsyncAPI/schema registries can describe event shape and channels; delivery semantics, retention, idempotency, retry logic, and dead-letter handling must still be defined by the broker and actual implementation.
 
-Ví dụ, **at-least-once** có thể khiến cùng event đến nhiều lần. Chỉ vì schema có eventId không có nghĩa consumer đã chống trùng. Cần kiểm thử idempotency và logic replay.
+For example, **at-least-once** can deliver the same event multiple times. Simply having `eventId` in the schema does not mean consumers deduplicate. Idempotency and replay logic must be tested.
 
-## 17. Khi nào nên dùng contract-first cho microservices?
+## 17. When Should Contract-First Be Used for Microservices?
 
-Những trường hợp mang lại giá trị rõ:
+Scenarios where it delivers clear value:
 
-**Nhiều nhóm phát triển song song.** Checkout và Inventory có thể thống nhất contract rồi triển khai độc lập. Consumer dùng mock trong khi provider hoàn thiện invariant, giảm thời gian chờ nhau.
+**Multiple teams developing in parallel.** Checkout and Inventory can agree on a contract and implement independently. Consumers use mocks while the provider finishes invariants, reducing wait times.
 
-**API có consumer bên ngoài tổ chức.** Thay đổi sai làm đứt tích hợp mà bạn không thể cập nhật client ngay. Review và compatibility gate trước implementation mang lại lợi ích cao.
+**APIs with external consumers.** Wrong changes break integrations whose clients you cannot immediately update. Pre-implementation review and compatibility gates provide high value.
 
-**Sự kiện có nhiều subscriber.** Một event schema do nhiều nhóm sử dụng có vòng đời dài; contract-first giúp tránh việc producer vô tình đổi event theo internal model.
+**Events with many subscribers.** An event schema consumed by multiple teams has a long lifecycle; contract-first prevents producers from accidentally changing events to match internal models.
 
-**Yêu cầu truy vết và phê duyệt.** Hợp đồng được version, review và lưu bằng chứng; dễ truy nguồn quyết định.
+**Traceability and approval requirements.** Contracts are versioned, reviewed, and stored as evidence; easy to trace decision origins.
 
-**SDK đa ngôn ngữ.** Từ một spec có thể tạo hoặc kiểm tra SDK cho Java, TypeScript, Go,... nhưng vẫn cần test những phần generator không hỗ trợ hoàn toàn.
+**Multi-language SDKs.** One spec can generate or validate SDKs for Java, TypeScript, Go, etc., though areas not fully supported by generators still require tests.
 
-**Các interface đã ổn định về nghiệp vụ.** Khi hiểu rõ bounded context và semantics, thiết kế trước thường giảm vòng sửa đổi về sau.
+**Business-stable interfaces.** Once bounded contexts and semantics are clear, designing up front usually reduces later rework.
 
-Tuy nhiên, contract-first không phù hợp nếu nhóm mất hàng tuần duyệt API trong khi chưa biết yêu cầu thực tế. Có thể dựng một prototype nội bộ, xác định dữ liệu thật rồi mới “đóng băng” hợp đồng cho consumer bên ngoài.
+However, contract-first is ill-suited if a team spends weeks reviewing an API while real requirements remain unknown. Build an internal prototype, validate real data, and then "freeze" the contract for external consumers.
 
-## 18. Khi nào code-first thực tế hơn?
+## 18. When Is Code-First More Practical?
 
-**Prototype nội bộ của một nhóm.** Domain thay đổi theo feedback hằng ngày; việc chỉnh DTO/controller rồi sinh spec giúp khám phá nhanh.
+**Single-team internal prototypes.** The domain changes with daily feedback; editing DTOs/controllers and generating specs accelerates discovery.
 
-**Legacy cần chuẩn hóa.** Hệ thống đã có nhiều endpoint; sinh OpenAPI từ code hiện có có thể là bước đầu xây contract catalog. Sau đó mới bổ sung các phần semantics chưa biểu diễn.
+**Standardizing legacy systems.** A system already has many endpoints; generating OpenAPI from existing code can bootstrap a contract catalog, after which unrepresented semantics can be added.
 
-**API chỉ có một consumer do cùng nhóm sở hữu.** Lợi ích của phối hợp theo spec trước có thể thấp hơn chi phí quy trình; vẫn cần tests và compatibility policy tối thiểu.
+**APIs with a single consumer owned by the same team.** The coordination benefit of spec-first may be lower than its process cost; minimal tests and compatibility policies are still needed.
 
-**Framework/type system đã quản lý API khá tốt.** Nếu có generator tin cậy, DTO riêng và CI diff, code-first có thể giảm thao tác và vẫn kiểm soát contract.
+**Frameworks/type systems already manage APIs well.** With reliable generators, separate DTOs, and CI diffs, code-first can cut overhead while still governing contracts.
 
-**Nhu cầu thử nhiều phương án nhỏ.** Khi design space chưa rõ, code-first giúp dựng mẫu, đo latency, kiểm tra mô hình dữ liệu rồi mới cam kết interface dài hạn.
+**Needing to test several small alternatives.** When the design space is unclear, code-first lets you prototype, measure latency, and test data models before committing to a long-term interface.
 
-Dù vậy, khi API có thêm consumer độc lập, đặc biệt ở bên ngoài nhóm, cần nâng mức review contract. Không phải cứ bắt đầu code-first là phải mãi code-first.
+Still, when an API gains independent consumers—especially outside the team—raise the level of contract review. Starting code-first does not require staying code-first forever.
 
-## 19. Cách kết hợp theo vòng đời sản phẩm
+## 19. Combining Approaches Across the Product Lifecycle
 
-Một hệ thống có thể thay đổi phương pháp khi trưởng thành:
+A system can shift methods as it matures:
 
 ~~~text
-Giai đoạn 1: Khám phá
-  Code-first prototype hoặc hợp đồng giả lập tối thiểu
+Stage 1: Exploration
+  Code-first prototype or minimal mock contract
         |
         v
-Giai đoạn 2: Có consumer thực
-  Review ví dụ, schema và semantics xuyên nhóm
+Stage 2: Real consumers appear
+  Cross-team review of examples, schemas, and semantics
         |
         v
-Giai đoạn 3: Hợp đồng ổn định
-  Lưu contract có version, diff, provider/consumer tests
+Stage 3: Stable contract
+  Store versioned contracts, diffs, provider/consumer tests
         |
         v
-Giai đoạn 4: Nhiều consumer / public API
-  Contract-first cho thay đổi lớn, migration policy nghiêm
+Stage 4: Many consumers / public APIs
+  Contract-first for major changes, strict migration policies
 ~~~
 
-Đây không phải lộ trình bắt buộc. Cách thực tế là lựa chọn theo **rủi ro thay đổi**:
+This is not a mandatory path. A practical way is choosing based on **change risk**:
 
-- Thay đổi nhỏ, nội bộ, có rollback nhanh: code-first có thể đủ.
-- Thay đổi ảnh hưởng nhiều nhóm hoặc phá vỡ tương thích: yêu cầu review hợp đồng trước triển khai.
-- Một API đã phát hành lâu dài: mọi thay đổi cần diff, communication và tests, bất kể nguồn spec xuất phát từ code hay YAML.
+- Small, internal changes with fast rollback: code-first may suffice.
+- Changes affecting multiple teams or breaking compatibility: require contract review before implementation.
+- Long-lived released APIs: all changes need diffs, communication, and tests, whether the spec originates from code or YAML.
 
-## 20. Hợp đồng, ranh giới dữ liệu và microservice ownership
+## 20. Contracts, Data Boundaries, and Microservice Ownership
 
-Một service contract tốt phải giúp che giấu chi tiết nội bộ, chứ không chỉ biến lời gọi trong tiến trình thành HTTP.
+A good service contract hides internal details rather than merely turning in-process calls into HTTP.
 
-Các câu hỏi kiến trúc quan trọng:
+Key architectural questions:
 
-1. Dịch vụ nào sở hữu quyết định và dữ liệu nguồn sự thật?
-2. Consumer có đang đọc trực tiếp bảng dữ liệu của provider không?
-3. API mô tả một năng lực nghiệp vụ hay chỉ expose CRUD của entity nội bộ?
-4. Khi đổi schema database, có bắt buộc đổi API không?
-5. Một thay đổi nghiệp vụ phổ biến có phải chỉnh nhiều hợp đồng cùng lúc không?
-6. Có thể triển khai/rollback hai service mà không cần khóa phiên bản không?
-7. Lời gọi đồng bộ có cần giao dịch xuyên service hay có thể chuyển thành workflow rõ ràng?
-8. Khi provider lỗi, consumer có xử lý được status, retry và timeout đã công bố không?
+1. Which service owns the decisions and source-of-truth data?
+2. Are consumers reading the provider's database tables directly?
+3. Does the API describe a business capability or merely expose CRUD over internal entities?
+4. When changing the database schema, is an API change forced?
+5. Does a common business change require editing multiple contracts at once?
+6. Can two services deploy/roll back without version lockstep?
+7. Do synchronous calls require cross-service transactions, or can they become explicit workflows?
+8. When the provider fails, can consumers handle published statuses, retries, and timeouts?
 
-Contract-first **không tự sửa ranh giới sai**. Một OpenAPI đẹp bao bọc shared database và distributed transaction vẫn có thể là một distributed monolith.
+Contract-first **does not automatically fix broken boundaries**. A clean OpenAPI wrapping a shared database and distributed transactions can still be a distributed monolith.
 
-Code-first **không nhất thiết tạo coupling cao** nếu DTO riêng, ownership dữ liệu và compatibility được bảo vệ. Ranh giới nghiệp vụ quan trọng hơn hình thức soạn hợp đồng.
+Code-first **does not necessarily create high coupling** if separate DTOs, data ownership, and compatibility are protected. Business boundaries matter more than how the contract is authored.
 
-## 21. Thiết kế lỗi, retry và idempotency
+## 21. Designing Errors, Retries, and Idempotency
 
-Hai quy trình đều cần đặc tả lỗi với ý nghĩa có thể lập trình được:
+Both processes need error specifications with programmable meaning:
 
-| HTTP status | Error code ví dụ | Ý nghĩa | Gợi ý consumer |
+| HTTP Status | Example Error Code | Meaning | Consumer Guidance |
 |---|---|---|---|
-| 400 | MALFORMED_REQUEST | Cú pháp hoặc format sai | Sửa request |
-| 401 | UNAUTHENTICATED | Không có thông tin xác thực hợp lệ | Xin token phù hợp |
-| 403 | FORBIDDEN | Không đủ quyền | Không retry y nguyên |
-| 404 | RESERVATION_NOT_FOUND | Không tìm thấy / không cho tiết lộ | Kiểm tra quyền và ID |
-| 409 | STOCK_NOT_AVAILABLE | Không đủ tồn kho | Điều chỉnh số lượng hoặc thông báo |
-| 409 | IDEMPOTENCY_KEY_REUSED | Cùng key nhưng payload khác | Không đổi payload khi retry cùng key |
-| 422 | INVALID_QUANTITY | Vi phạm ràng buộc nghiệp vụ | Sửa trường đầu vào |
-| 429 | RATE_LIMITED | Quá giới hạn | Backoff; theo Retry-After nếu có |
-| 503 | SERVICE_UNAVAILABLE | Tạm thời không xử lý | Retry giới hạn theo policy |
+| 400 | MALFORMED_REQUEST | Invalid syntax or format | Fix request |
+| 401 | UNAUTHENTICATED | No valid credentials | Obtain appropriate token |
+| 403 | FORBIDDEN | Insufficient permissions | Do not retry verbatim |
+| 404 | RESERVATION_NOT_FOUND | Not found / not disclosed | Verify permissions and ID |
+| 409 | STOCK_NOT_AVAILABLE | Insufficient stock | Adjust quantity or inform user |
+| 409 | IDEMPOTENCY_KEY_REUSED | Same key with different payload | Do not change payload when retrying same key |
+| 422 | INVALID_QUANTITY | Business constraint violated | Fix input field |
+| 429 | RATE_LIMITED | Limit exceeded | Backoff; follow `Retry-After` if present |
+| 503 | SERVICE_UNAVAILABLE | Temporarily unable to process | Bounded retry per policy |
 
-Mã lỗi là ví dụ, cần thống nhất theo tiêu chuẩn tổ chức. Một contract tốt chỉ rõ:
+Error codes are examples and should align with organizational standards. A good contract specifies:
 
-- Trường hợp nào tạo side effect, dù response bị mất.
-- Cách client dùng idempotency key cho cùng thao tác logic.
-- Cửa sổ hiệu lực của key và hành vi sau khi key hết hạn.
-- Cách tra cứu kết quả chưa biết sau timeout.
-- Những lỗi nào phải dừng, những lỗi nào có thể retry có kiểm soát.
-- Có giới hạn deadline, retry budget, backoff và quota không.
+- Which cases produce side effects even if the response is lost.
+- How clients use an idempotency key for the same logical operation.
+- The key's validity window and behavior after expiration.
+- How to query unknown outcomes after a timeout.
+- Which errors must stop and which allow controlled retries.
+- Whether deadlines, retry budgets, backoff, and quotas apply.
 
-Chỉ công bố “POST trả 201” nhưng không nói gì về retry là chưa đủ với thao tác có hiệu ứng phụ.
+Simply documenting "POST returns 201" without mentioning retries is insufficient for side-effecting operations.
 
-## 22. Bảo mật là một phần của contract
+## 22. Security Is Part of the Contract
 
-Dù bắt đầu từ YAML hay controller, hãy ghi:
+Whether starting from YAML or controllers, document:
 
-- Phương thức xác thực: OAuth2, bearer token, mTLS hoặc mô hình phù hợp.
-- Authorization theo scope/role **và theo thực thể nghiệp vụ**.
-- Tenant isolation: cùng ID ở tenant khác phải không bị đọc/sửa trái phép.
-- Không trả lỗi làm lộ tài nguyên thuộc tenant khác.
-- Những trường chứa PII, dữ liệu tài chính hoặc bí mật phải được hạn chế.
-- Quy tắc log, trace, audit và dữ liệu nào không được xuất hiện trong example.
-- Header do người dùng cung cấp có thể bị giả mạo; không tin mặc định vào X-Tenant-Id hoặc X-User-Id nếu chưa có ranh giới tin cậy.
-- Chính sách rate limit và payload size để tránh bị lạm dụng.
+- Authentication method: OAuth2, bearer token, mTLS, or appropriate model.
+- Authorization by scope/role **and by business entity**.
+- Tenant isolation: the same ID in another tenant must not be read/modified without permission.
+- Never return errors that leak the existence of resources belonging to other tenants.
+- Fields containing PII, financial data, or secrets must be restricted.
+- Logging, tracing, auditing rules, and what data must not appear in examples.
+- User-supplied headers can be spoofed; do not blindly trust `X-Tenant-Id` or `X-User-Id` without a trust boundary.
+- Rate limits and payload size policies to prevent abuse.
 
-Code-first có thể đưa security vào framework annotations; contract-first có thể ghi security schemes trong OpenAPI. Cả hai đều cần test quyền ở runtime.
+Code-first can express security via framework annotations; contract-first can document security schemes in OpenAPI. Both require runtime authorization testing.
 
-## 23. Migrate breaking change mà không deploy lockstep
+## 23. Migrating Breaking Changes Without Lockstep Deployments
 
-Giả sử API v1 có:
+Suppose API v1 has:
 
 ~~~json
 {
@@ -979,198 +979,198 @@ Giả sử API v1 có:
 }
 ~~~
 
-Nhưng khách hàng quốc tế cần currency. Việc âm thầm đổi đơn vị hoặc cách tính amount sẽ phá vỡ consumer cũ. Một chiến lược an toàn:
+However, international customers need currency. Silently changing the unit or calculation of `amount` will break old consumers. A safe strategy:
 
-### Bước 1: Expand
+### Step 1: Expand
 
-- Giữ field cũ và ngữ nghĩa cũ trong thời gian chuyển đổi.
-- Bổ sung API/field/version mới, ví dụ amountMinorUnits + currency.
-- Provider chấp nhận cả request cũ và mới nếu an toàn.
-- Thêm metric để biết consumer nào dùng phiên bản nào.
+- Keep the old field and old semantics during the transition period.
+- Add the new API/field/version, e.g., `amountMinorUnits` + `currency`.
+- Provider accepts both old and new requests if safe.
+- Add metrics to know which consumers use which version.
 
-### Bước 2: Migrate
+### Step 2: Migrate
 
-- Công bố hướng dẫn chuyển đổi có ví dụ cụ thể.
-- Chạy consumer-driven contract tests cho cả hai phiên bản.
-- Chuyển từng consumer một, không buộc tất cả deploy cùng lúc.
-- Theo dõi latency, error rate, số request v1 và các lỗi chuyển đổi.
-- Xử lý dữ liệu lịch sử theo semantics đã lưu, không tự đổi ý nghĩa.
+- Publish migration guides with concrete examples.
+- Run consumer-driven contract tests for both versions.
+- Migrate consumers one by one, without forcing simultaneous deployment.
+- Monitor latency, error rate, v1 request counts, and conversion errors.
+- Handle historical data per stored semantics without silently reinterpreting meaning.
 
-### Bước 3: Contract
+### Step 3: Contract
 
-- Chỉ loại bỏ field/version cũ sau khi điều kiện deprecation được đáp ứng và consumer đã chuyển.
-- Có đường rollback hoặc biện pháp tương ứng khi không thể rollback dữ liệu.
-- Ghi ngày ngừng hỗ trợ, nhóm chịu trách nhiệm và bằng chứng adoption.
+- Remove old fields/versions only after deprecation conditions are satisfied and consumers have migrated.
+- Provide rollback paths or compensating measures when data rollback is impossible.
+- Record end-of-support date, responsible teams, and adoption evidence.
 
-Nguyên tắc **expand → migrate → contract** phù hợp với nhiều thay đổi API và schema, nhưng không thay thế kế hoạch riêng cho transaction, dữ liệu nhạy cảm hoặc event history.
+The **expand → migrate → contract** principle fits many API and schema changes, though it does not replace dedicated plans for transactions, sensitive data, or event history.
 
-## 24. Chọn phương pháp bằng tiêu chí có thể đo
+## 24. Choosing an Approach Using Measurable Criteria
 
-Đừng chỉ chọn theo cảm nhận của team. Có thể thiết lập baseline và một thử nghiệm nhỏ.
+Do not decide purely by team preference. Establish a baseline and run a small experiment.
 
-### 24.1. Các chỉ số quan sát
+### 24.1. Observable Metrics
 
-| Metric | Muốn hiểu điều gì? |
+| Metric | What It Reveals |
 |---|---|
-| Số breaking change bị phát hiện trước merge | Khả năng phát hiện sớm |
-| Số incident do API contract mismatch | Độ tin cậy tích hợp |
-| Thời gian từ đề xuất interface đến consumer dùng được | Tốc độ phối hợp |
-| Số PR phải sửa nhiều repository để đổi một contract | Change coupling |
-| Tỷ lệ release phải deploy đồng bộ | Khả năng độc lập triển khai |
-| Số consumer được xác nhận tương thích trước release | Phạm vi kiểm soát |
-| Số API thiếu error/auth semantics | Mức độ đầy đủ |
-| Thời gian cập nhật tài liệu sau khi code thay đổi | Nguy cơ spec drift |
-| Tỷ lệ test hành vi quan trọng được tự động hóa | Bằng chứng thực thi đúng contract |
+| Breaking changes caught before merge | Early detection capability |
+| Incidents caused by API contract mismatches | Integration reliability |
+| Lead time from interface proposal to consumer usability | Coordination speed |
+| PRs requiring edits across multiple repositories for one contract change | Change coupling |
+| Percentage of releases requiring synchronized deploys | Deployment independence |
+| Consumers verified compatible prior to release | Control coverage |
+| APIs missing error/auth semantics | Completeness |
+| Time to update documentation after code changes | Spec drift risk |
+| Percentage of critical behavioral tests automated | Proof of contract compliance |
 
-Ví dụ, thử code-first có CI export OpenAPI cho API nội bộ nhỏ; thử contract-first cho API đối tác đang chờ tích hợp. So sánh chi phí phối hợp, lỗi tương thích và thời gian phản hồi thay đổi. Không tối ưu “số dòng YAML” hoặc “số annotation” nếu hai cách cho kết quả vận hành khác nhau.
+For example, try code-first with CI OpenAPI export for a small internal API; try contract-first for a partner API awaiting integration. Compare coordination cost, compatibility errors, and change turnaround time. Do not optimize for "lines of YAML" or "number of annotations" when the two approaches yield different operational outcomes.
 
 ### 24.2. Guardrails
 
-Khi đẩy nhanh tốc độ phát triển, vẫn cần giữ:
+When accelerating development speed, still maintain:
 
-- Không phát hành breaking change ngoài quy trình đã thống nhất.
-- Không giảm kiểm soát authorization, tenant isolation và bảo vệ dữ liệu.
-- Không bỏ idempotency/consistency tests cho lệnh có side effect.
-- Không xuất bản spec không khớp implementation.
-- Không tạo dependency khiến nhiều nhóm bắt buộc deploy lockstep.
+- Do not release breaking changes outside the agreed process.
+- Do not weaken authorization, tenant isolation, or data protection controls.
+- Do not skip idempotency/consistency tests for side-effecting commands.
+- Do not publish specs that mismatch the implementation.
+- Do not introduce dependencies forcing teams into lockstep deploys.
 
-Một quy trình nhanh hơn nhưng tăng incident không hẳn là lựa chọn tốt.
+A faster process that increases incidents is rarely a good trade.
 
-## 25. Các lỗi thường gặp
+## 25. Common Pitfalls
 
-### 25.1. “Contract-first nghĩa là tài liệu trước, còn code không quan trọng”
+### 25.1. "Contract-first means docs first, and code doesn't matter"
 
-Sai. Spec chỉ có giá trị khi implementation và tests chứng minh nó đúng. Review phải bao gồm nghiệp vụ, không chỉ YAML.
+False. A spec only has value when implementation and tests prove it true. Reviews must cover business behavior, not just YAML.
 
-### 25.2. “Code-first nên không cần thiết kế hợp đồng”
+### 25.2. "Code-first means no contract design is needed"
 
-Sai. Implementation có thể chạy nhưng thiếu error semantics, version policy, idempotency, authorization hoặc trạng thái sau timeout.
+False. An implementation may run yet lack error semantics, version policies, idempotency, authorization, or post-timeout states.
 
-### 25.3. “Generated client là bằng chứng tương thích”
+### 25.3. "A generated client proves compatibility"
 
-Chưa đủ. Generated client có thể deserialize thành công nhưng dùng sai semantics; runtime behavior, lỗi và authorization cần test riêng.
+Insufficient. A generated client may deserialize successfully while using wrong semantics; runtime behavior, errors, and authorization require separate tests.
 
-### 25.4. “Thêm field chắc chắn tương thích”
+### 25.4. "Adding a field is definitely compatible"
 
-Không tuyệt đối. Strict JSON schema/enum handling có thể khiến consumer cũ lỗi. Cần kiểm tra consumer thực tế.
+Not unconditionally. Strict JSON schemas/enum handling can break old consumers. Real consumers must be checked.
 
-### 25.5. “Cho phép cả YAML và annotation cùng được sửa độc lập”
+### 25.5. "Allowing both YAML and annotations to be edited independently"
 
-Dễ dẫn tới hai nguồn sự thật. Hãy quy định artifact nào authoritative, artifact nào generated, và CI phải phát hiện drift.
+Easily creates two sources of truth. Designate which artifact is authoritative and which is generated, and make CI catch drift.
 
-### 25.6. “Mỗi API change phải tăng major version”
+### 25.6. "Every API change must bump the major version"
 
-Không nhất thiết. Thêm optional field với default an toàn có thể tương thích. Nhưng thay semantics hoặc tăng yêu cầu auth có thể là breaking dù schema không đổi.
+Not necessarily. Adding an optional field with a safe default can be compatible. Conversely, changing semantics or tightening auth can be breaking even if the schema is unchanged.
 
-### 25.7. “Schema là đủ cho event”
+### 25.7. "A schema is enough for events"
 
-Không. Event còn delivery, ordering, dedup, replay, retention và side effect. Một schema hợp lệ không đảm bảo consumer xử lý đúng khi message trùng.
+No. Events also involve delivery, ordering, deduplication, replay, retention, and side effects. A valid schema does not guarantee consumers handle duplicates correctly.
 
-### 25.8. “Consumer phải dùng chung domain model jar”
+### 25.8. "Consumers should share a domain model JAR"
 
-Chia sẻ model nội bộ qua thư viện chung có thể làm các service phụ thuộc phiên bản classpath và refactor của nhau. Nên chia sẻ hợp đồng được quản lý, không đưa internals thành API.
+Sharing internal models via a common library couples services to each other's classpath versions and refactors. Share governed contracts instead of exposing internals as APIs.
 
-### 25.9. “Mock pass thì provider sẽ pass”
+### 25.9. "If mocks pass, the provider will pass"
 
-Mock thường trả kết quả dựa trên ví dụ tĩnh, không thực thi DB/invariant. Vẫn cần provider contract tests và integration tests.
+Mocks typically return static examples without executing DB invariants. Provider contract tests and integration tests are still required.
 
-### 25.10. “OpenAPI đã được sinh là hoàn tất”
+### 25.10. "Once OpenAPI is generated, we are done"
 
-Một file spec được sinh chưa chứng minh auth, lỗi, consistency hay compatibility được mô tả đầy đủ. Phải có review công khai và kiểm thử hành vi.
+A generated spec does not prove auth, errors, consistency, or compatibility are fully described. Public review and behavioral testing are needed.
 
-## 26. Mẫu ADR quyết định cách thiết kế hợp đồng
+## 26. ADR Template for Deciding Contract Design Approach
 
 ~~~markdown
-# ADR: Chọn contract-first hay code-first cho <service>
+# ADR: Choosing contract-first or code-first for <service>
 
-Bối cảnh:
-- Service và bounded context:
+Context:
+- Service and bounded context:
 - Producer/provider owner:
-- Consumer hiện tại và dự kiến:
-- Độ ổn định của domain:
-- Mức độ thay đổi interface:
-- Rủi ro về dữ liệu, bảo mật và side effect:
+- Current and expected consumers:
+- Domain stability:
+- Rate of interface change:
+- Data, security, and side-effect risks:
 
-Phương án:
-1. Contract-first với OpenAPI/Protobuf/AsyncAPI
-2. Code-first + sinh contract tự động
-3. Hybrid có nguồn sự thật rõ ràng
+Options:
+1. Contract-first with OpenAPI/Protobuf/AsyncAPI
+2. Code-first + automated contract generation
+3. Hybrid with explicit source of truth
 
-Quyết định:
-- Phương án được chọn:
-- Artifact authoritative:
-- Vì sao phù hợp:
-- Điều kiện xem lại:
+Decision:
+- Chosen option:
+- Authoritative artifact:
+- Why it fits:
+- Review triggers:
 
-Quy trình thay đổi:
-- Ai review và phê duyệt:
-- Cách sinh code/schema hoặc cập nhật spec:
-- Cách kiểm tra compatibility:
-- Cách chạy provider/consumer tests:
-- Cách publish spec và version:
-- Chính sách breaking change và deprecation:
+Change Process:
+- Who reviews and approves:
+- How code/schemas are generated or specs updated:
+- How compatibility is checked:
+- How provider/consumer tests are run:
+- How specs and versions are published:
+- Breaking change and deprecation policy:
 
-Rủi ro và trade-off:
-- Tốc độ phát triển:
+Risks and Trade-offs:
+- Development velocity:
 - Spec drift:
 - Consumer coordination:
 - Versioning/migration:
-- Sự cố tương thích và rollback:
+- Compatibility incidents and rollback:
 
-Metrics đánh giá sau vài release:
+Evaluation Metrics After Several Releases:
 - Contract mismatch incidents:
 - Release coordination rate:
 - Lead time for API changes:
 - Consumer adoption:
 ~~~
 
-Một ADR tốt ghi **quyết định theo điều kiện hiện tại**, không biến contract-first/code-first thành khẩu hiệu bắt buộc mọi service của tổ chức phải giống nhau.
+A good ADR records a **decision suited to current conditions**, without turning contract-first/code-first into a slogan forcing every service in the organization to be identical.
 
-## 27. Bài tập: thiết kế API hoàn tiền
+## 27. Exercise: Designing a Refund API
 
-Bạn tham gia đội xây dựng **Refund Service**. Frontend và Payment Service của hai nhóm khác nhau cần tích hợp. API sẽ được dùng bởi một đối tác trong vài tháng tới. Yêu cầu ban đầu:
+You are on the team building the **Refund Service**. Frontend and Payment Service from two different teams need to integrate. The API will also be used by a partner in a few months. Initial requirements:
 
-- Tạo yêu cầu hoàn tiền cho một giao dịch đã được thanh toán.
-- Cho phép hoàn một phần nếu tổng tiền hoàn không vượt số tiền đã thanh toán.
-- Trả trạng thái PENDING khi nhà cung cấp chưa xác nhận.
-- Đảm bảo retry không tạo hai yêu cầu hoàn tiền.
-- Có thể truy vấn trạng thái để xử lý timeout chưa rõ kết quả.
+- Create a refund request for a paid transaction.
+- Allow partial refunds if total refunded amount does not exceed the paid amount.
+- Return status `PENDING` when the provider has not yet confirmed.
+- Ensure retries do not create two refund requests.
+- Allow querying status to resolve timeouts with unknown outcomes.
 
-**Yêu cầu thực hành:**
+**Practice tasks:**
 
-1. Liệt kê các consumer và rủi ro thay đổi hợp đồng.
-2. Chọn contract-first, code-first hay hybrid; giải thích lý do theo tiêu chí cụ thể.
-3. Thiết kế POST /v1/refunds với input paymentId, amountMinorUnits, currency, reason và Idempotency-Key. Quy định required/optional, phạm vi giá trị và authorization.
-4. Thiết kế response cho **đã nhận**, **hoàn tiền thành công**, **bị từ chối**. Phân biệt 201 và 202 theo nghĩa nghiệp vụ.
-5. Thiết kế GET /v1/refunds/{refundId} để client kiểm tra sau timeout.
-6. Đề xuất mã lỗi và quy tắc retry cho PAYMENT_NOT_FOUND, REFUND_LIMIT_EXCEEDED, IDEMPOTENCY_KEY_REUSED, RATE_LIMITED và PROVIDER_UNAVAILABLE.
-7. Cho một breaking change giả định: đổi cách biểu diễn tiền từ number sang object. Lập kế hoạch expand/migrate/contract.
-8. Viết hai provider contract tests, một consumer-driven test, một concurrency test chống hoàn quá số tiền và một test timeout sau khi provider đã commit.
-9. Vẽ pipeline để phát hiện breaking changes trước production.
-10. Nêu điều kiện khiến nhóm cần chuyển từ code-first sang contract-first khi số consumer tăng.
+1. List consumers and contract change risks.
+2. Choose contract-first, code-first, or hybrid; justify with concrete criteria.
+3. Design `POST /v1/refunds` with inputs `paymentId`, `amountMinorUnits`, `currency`, `reason`, and `Idempotency-Key`. Define required/optional, value ranges, and authorization.
+4. Design responses for **accepted**, **refund succeeded**, and **rejected**. Distinguish `201` and `202` by business meaning.
+5. Design `GET /v1/refunds/{refundId}` so clients can check after timeouts.
+6. Propose error codes and retry rules for `PAYMENT_NOT_FOUND`, `REFUND_LIMIT_EXCEEDED`, `IDEMPOTENCY_KEY_REUSED`, `RATE_LIMITED`, and `PROVIDER_UNAVAILABLE`.
+7. Given a hypothetical breaking change: changing money representation from a number to an object. Create an expand/migrate/contract plan.
+8. Write two provider contract tests, one consumer-driven test, one concurrency test preventing over-refunding, and one timeout test after provider commit.
+9. Sketch a pipeline to catch breaking changes before production.
+10. State conditions that would require shifting from code-first to contract-first as consumers grow.
 
-**Gợi ý:** Với nhiều nhóm và đối tác tương lai, có lý do rõ để review hợp đồng trước implementation. Tuy nhiên, một prototype code-first vẫn có thể giúp khám phá semantics PENDING/COMPLETED/REJECTED trước khi chốt version được công bố. Không chọn chỉ vì tên phương pháp.
+**Hint:** With multiple teams and future partners, there is a clear reason to review the contract before implementation. Still, a code-first prototype can help explore `PENDING`/`COMPLETED`/`REJECTED` semantics before locking the published version. Do not choose solely by methodology name.
 
-## 28. Checklist trước khi áp dụng
+## 28. Pre-Adoption Checklist
 
-- [ ] Đã xác định bounded context, owner và consumer chính.
-- [ ] Biết đâu là nguồn sự thật của hợp đồng.
-- [ ] Input, output, error và auth được mô tả có thể kiểm thử.
-- [ ] Có ví dụ request/response thành công và thất bại.
-- [ ] Có mô tả business invariants, idempotency và consistency.
-- [ ] Hợp đồng có version/changelog và chính sách deprecation.
-- [ ] Có CI validate spec, sinh artifact nhất quán và diff.
-- [ ] Có provider/consumer contract tests theo nhu cầu.
-- [ ] Có integration tests cho transaction, concurrency, retry và side effect.
-- [ ] Không đưa persistence entity/domain internals thành public API ngoài ý muốn.
-- [ ] Có kế hoạch phối hợp khi breaking change.
-- [ ] Consumer cũ có thời gian chuyển đổi, không bắt buộc deploy lockstep vô cớ.
-- [ ] Event contract nêu rõ ordering, duplication, replay và schema evolution khi dùng async.
-- [ ] Tài liệu công bố đúng phiên bản đang chạy.
-- [ ] Có metrics đánh giá lỗi tương thích, thời gian phối hợp và mức độ độc lập triển khai.
+- [ ] Bounded context, owner, and primary consumers identified.
+- [ ] Source of truth for the contract is clear.
+- [ ] Inputs, outputs, errors, and auth are described in a testable way.
+- [ ] Success and failure request/response examples exist.
+- [ ] Business invariants, idempotency, and consistency are documented.
+- [ ] Contract has versioning/changelog and a deprecation policy.
+- [ ] CI validates specs, builds consistent artifacts, and runs diffs.
+- [ ] Provider/consumer contract tests exist as needed.
+- [ ] Integration tests cover transactions, concurrency, retries, and side effects.
+- [ ] Persistence entities/domain internals are not unintentionally exposed in the public API.
+- [ ] Coordination plan exists for breaking changes.
+- [ ] Old consumers get a transition window rather than arbitrary lockstep deploys.
+- [ ] Event contracts state ordering, duplication, replay, and schema evolution when using async.
+- [ ] Published documentation matches the actual running version.
+- [ ] Metrics track compatibility errors, coordination time, and deployment independence.
 
-## 29. Ghi nhớ
+## 29. Key Takeaways
 
-**Contract-first** đặt hợp đồng được thống nhất trước khi implementation chi tiết, rất hữu ích khi nhiều consumer cần phối hợp và độ ổn định giao diện có giá trị cao. **Code-first** phát triển implementation trước rồi sinh hợp đồng, phù hợp với khám phá nhanh hoặc API nội bộ ít phụ thuộc nếu có kiểm soát chất lượng và compatibility tốt. **Hybrid** giúp chuyển từ thử nghiệm sang hợp đồng ổn định nhưng cần xác định nguồn sự thật rõ ràng.
+**Contract-first** establishes an agreed contract before detailed implementation, which is highly valuable when multiple consumers must coordinate and interface stability has high value. **Code-first** develops the implementation first and then generates the contract, fitting fast exploration or internal APIs with few dependencies when backed by strong quality and compatibility controls. **Hybrid** helps transition from experimentation to a stable contract but requires an explicit source of truth.
 
-Không phương pháp nào tự bảo đảm đúng nghiệp vụ. Trong microservices, điều quan trọng nhất là **hợp đồng có ý nghĩa rõ, tuân thủ ranh giới sở hữu, được version, được kiểm thử và cho phép các nhóm triển khai độc lập mà không gây lỗi cho consumer**.
+Neither method guarantees business correctness on its own. In microservices, what matters most is a **contract with clear semantics, respecting ownership boundaries, properly versioned and tested, allowing teams to deploy independently without breaking consumers**.

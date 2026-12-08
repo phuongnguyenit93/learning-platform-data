@@ -1,217 +1,217 @@
-# Chặn endpoint hoặc client theo phạm vi nhỏ nhất
+# Blocking Endpoints or Clients with Minimal Scope
 
-Trong chương **Incident response API** của module `SECURITY_API_SECURITY`, containment là bước giới hạn tác động khi một API, credential, client hoặc luồng nghiệp vụ đang bị khai thác. Mục tiêu là ngăn hành vi nguy hiểm tiếp tục xảy ra trong khi vẫn giữ các chức năng không liên quan hoạt động bình thường. Nếu chỉ biết một client bị lộ API key mà tắt toàn bộ API, hệ thống có thể gây gián đoạn lớn hơn sự cố ban đầu. Nếu chỉ chặn một IP trong khi attacker dùng nhiều credential hoặc proxy, containment lại không đủ hiệu quả.
+In the **Incident Response API** chapter of the `SECURITY_API_SECURITY` module, containment is the step that limits impact when an API, credential, client, or business flow is actively exploited. The goal is to stop dangerous behavior from continuing while keeping unrelated functionality operating normally. If only one client's API key is known to be exposed and the entire API is shut down, the system can cause greater disruption than the initial incident. Conversely, if only one IP is blocked while the attacker uses multiple credentials or proxies, containment is insufficient.
 
-Hãy chọn điểm chặn nhỏ nhất có thể chứng minh là đủ: một credential, một OAuth client, một operation, một route/version, một tenant, một loại side effect hoặc một dependency. Phạm vi phải được xác định bằng evidence, áp dụng ở enforcement point thực sự bảo vệ request, có người sở hữu, có thời hạn xem xét và có cách xác minh rằng đường vòng không còn hoạt động.
+Select the smallest blocking point provably sufficient: a credential, an OAuth client, an operation, a route/version, a tenant, a type of side effect, or a dependency. Scope must be justified by evidence, applied at the enforcement point that actually protects requests, have an owner, have a review deadline, and include a way to verify bypass paths no longer work.
 
-Containment không phải là thay thế cho điều tra nguyên nhân hoặc khắc phục lỗ hổng. Nó là biện pháp tạm thời có kiểm soát để giảm thiệt hại, bảo toàn khả năng vận hành và tạo thời gian sửa lỗi an toàn.
+Containment does not replace root-cause investigation or vulnerability remediation. It is a controlled temporary measure to reduce damage, preserve operational capability, and buy time for safe fixes.
 
-## 1. Vì sao cần containment theo phạm vi nhỏ nhất?
+## 1. Why Is Least-Scope Containment Necessary?
 
-Một API thường phục vụ nhiều client, tenant và operation trên cùng hạ tầng. Một incident có thể chỉ ảnh hưởng một phần nhỏ của bề mặt đó:
+An API typically serves multiple clients, tenants, and operations on shared infrastructure. An incident may affect only a small subset of that surface:
 
-- Một đối tác làm lộ API key dùng riêng cho integration của họ.
-- Một endpoint export có lỗi object authorization nhưng các endpoint đọc/ghi khác vẫn an toàn.
-- Một OAuth client bị compromise nhưng các client khác dùng cùng API vẫn bình thường.
-- Một tenant bị lạm dụng endpoint tạo báo cáo tốn chi phí.
-- Một version cũ chưa có validation mới, trong khi version mới đã được vá.
-- Một outbound integration đang bị lợi dụng để SSRF tới dải mạng nội bộ.
-- Một loại mutation gây side effect trùng do retry, nhưng read operation không bị ảnh hưởng.
+- One partner exposes an API key dedicated to their integration.
+- One export endpoint has an object authorization flaw while other read/write endpoints remain safe.
+- One OAuth client is compromised while other clients using the same API remain normal.
+- One tenant abuses an expensive report-generation endpoint.
+- An older version lacks new validation while the newer version is already patched.
+- One outbound integration is abused for SSRF against internal network ranges.
+- One mutation type causes duplicate side effects due to retries while read operations are unaffected.
 
-Nếu containment quá rộng, hệ quả có thể gồm ngừng dịch vụ cho khách hàng không liên quan, làm gián đoạn giao dịch đang chạy, phá vỡ SLA, tạo backlog hoặc cản trở điều tra. Nếu containment quá hẹp, attacker có thể đổi credential, route alias, tenant context hoặc phương thức gọi để tiếp tục khai thác.
+If containment is too broad, consequences can include outages for unrelated customers, disrupted in-flight transactions, SLA breaches, backlogs, or obstructed investigations. If containment is too narrow, the attacker can switch credentials, route aliases, tenant contexts, or invocation methods to continue exploitation.
 
-### 1.1. Nguyên tắc chọn phạm vi
+### 1.1. Scope Selection Principles
 
-1. **Chặn đúng hành vi có hại:** xác định operation, action, resource và side effect bị khai thác.
-2. **Ràng buộc theo danh tính đã xác minh:** dùng credential/client/workload identity do server xác thực, không tin `clientId` tự khai trong body/header.
-3. **Thu hẹp theo bằng chứng:** chỉ giới hạn tenant, client hoặc route khi có dữ liệu hỗ trợ phạm vi đó.
-4. **Giữ nguyên invariant bảo mật:** không mở một lối đi yếu hơn để duy trì availability.
-5. **Có thể quan sát và hoàn tác:** mọi thay đổi containment cần audit, metric, owner và điều kiện gỡ bỏ.
-6. **Mở rộng nhanh khi cần:** nếu evidence cho thấy phạm vi ban đầu không đủ, tăng mức chặn theo escalation criteria đã định.
+1. **Block the exact harmful behavior:** identify the exploited operation, action, resource, and side effect.
+2. **Bind to verified identity:** use server-authenticated credential, client, or workload identities; do not trust self-declared `clientId` values in bodies or headers.
+3. **Narrow based on evidence:** restrict by tenant, client, or route only when data supports that scope.
+4. **Preserve security invariants:** never open a weaker path to maintain availability.
+5. **Ensure observability and reversibility:** every containment change needs auditing, metrics, an owner, and removal criteria.
+6. **Expand quickly when needed:** if evidence shows initial scope is insufficient, increase blocking levels using predefined escalation criteria.
 
-### 1.2. Availability không được ưu tiên bằng cách bỏ authorization
+### 1.2. Availability Must Not Come at the Cost of Dropping Authorization
 
-Trong incident, có thể cần tạm dừng một operation hoặc chuyển sang chế độ read-only. Không nên bỏ object authorization, tenant isolation, signature verification hoặc authentication để “giữ API chạy”. Một fallback làm lộ dữ liệu hoặc cho phép ghi trái quyền có thể biến incident đang được khoanh vùng thành sự cố rộng hơn.
+During an incident, it may be necessary to pause an operation or switch to read-only mode. Never drop object authorization, tenant isolation, signature verification, or authentication just to "keep the API running." A fallback that exposes data or permits unauthorized writes can turn a localized incident into a wider breach.
 
-Nếu chưa thể xác minh quyền cho một thao tác nhạy cảm, fail closed cho thao tác đó và giữ các operation độc lập vẫn có thể được chứng minh an toàn.
+If permissions for a sensitive operation cannot be verified, fail closed on that operation and keep independent operations running only if they can be proven safe.
 
-## 2. Xác định đúng đối tượng cần chặn
+## 2. Identifying the Right Target to Block
 
-Trước khi thay đổi gateway hoặc application, mô tả sự cố bằng các chiều có thể kiểm chứng. Không dùng từ chung chung như “API bị tấn công” làm phạm vi chặn.
+Before modifying gateway or application configurations, describe the incident using verifiable dimensions. Do not use vague terms like "API under attack" as the blocking scope.
 
-### 2.1. Các chiều scope thường gặp
+### 2.1. Common Scope Dimensions
 
-| Chiều | Ví dụ | Khi nào phù hợp |
+| Dimension | Example | When Appropriate |
 |---|---|---|
-| Credential | Một API key, refresh token, certificate fingerprint | Secret cụ thể bị lộ hoặc bị dùng trái phép |
-| OAuth client/workload | `client_id` đã xác minh, service account, workload identity | Một ứng dụng/service bị compromise |
-| Principal | User hoặc service principal cụ thể | Một danh tính thực hiện hành vi bất thường |
-| Tenant/account | Một tenant hoặc customer account | Bằng chứng cho thấy hành vi hoặc dữ liệu chỉ liên quan tenant đó |
-| Operation | `orders.export`, `users.invite`, `payment.refund` | Một chức năng có lỗi hoặc đang bị abuse |
-| Route/method/version | `POST /v1/reports`, legacy alias | Một đường HTTP cụ thể bị khai thác |
-| Resource scope | Một project, object family hoặc region | Lỗi chỉ tác động một nhóm resource và policy hỗ trợ giới hạn đó |
-| Side effect/dependency | SMS send, export job, URL fetch, payment provider | Có thể dừng hành vi nguy hiểm ở downstream boundary |
-| Network source | Egress IP, CIDR, mTLS peer | Chỉ khi nguồn mạng là tín hiệu đáng tin và ổn định |
-| Global service | Toàn bộ API hoặc service | Chỉ khi không thể khoanh hẹp an toàn hoặc compromise có tính hệ thống |
+| Credential | An API key, refresh token, certificate fingerprint | A specific secret is exposed or used without authorization |
+| OAuth client/workload | Verified `client_id`, service account, workload identity | An application/service is compromised |
+| Principal | Specific user or service principal | A specific identity performs abnormal behavior |
+| Tenant/account | A single tenant or customer account | Evidence shows behavior or data relates only to that tenant |
+| Operation | `orders.export`, `users.invite`, `payment.refund` | A specific feature has a bug or is being abused |
+| Route/method/version | `POST /v1/reports`, legacy alias | A specific HTTP path is exploited |
+| Resource scope | A project, object family, or region | Flaw affects only one resource group and policy supports restricting it |
+| Side effect/dependency | SMS send, export job, URL fetch, payment provider | Dangerous behavior can be stopped at a downstream boundary |
+| Network source | Egress IP, CIDR, mTLS peer | Only when the network source is a reliable and stable signal |
+| Global service | Entire API or service | Only when narrow scoping cannot be made safe or compromise is systemic |
 
-### 2.2. Không nhầm client identity với header do caller tự khai
+### 2.2. Do Not Confuse Client Identity with Caller-Supplied Headers
 
-Header như `X-Client-Id`, `X-Tenant-Id`, `X-User-Id` hoặc field cùng tên trong JSON chỉ là input cho đến khi được ràng buộc với credential đã xác minh. Containment theo client phải dựa trên identity từ OAuth client authentication, API key registry, mTLS certificate mapping hoặc workload identity đã được kiểm tra.
+Headers such as `X-Client-Id`, `X-Tenant-Id`, `X-User-Id`, or JSON fields with the same names are merely untrusted inputs until bound to a verified credential. Client-scoped containment must rely on identity derived from OAuth client authentication, an API key registry, mTLS certificate mapping, or verified workload identity.
 
-Nếu gateway xác minh credential rồi inject một internal identity header, phải bảo đảm gateway xóa header cùng tên do Internet gửi vào và service chỉ nhận traffic qua trust boundary được bảo vệ. Nếu service có thể bị gọi trực tiếp, nó phải tự xác thực upstream hoặc dùng credential service-to-service; không tin header chỉ vì tên có tiền tố `X-Internal-`.
+If a gateway verifies a credential and injects an internal identity header, ensure the gateway strips any identically named headers sent from the Internet and that services accept traffic only across protected trust boundaries. If a service can be called directly, it must authenticate upstream callers itself or require service-to-service credentials; never trust a header merely because it begins with `X-Internal-`.
 
-### 2.3. IP address chỉ là một tín hiệu
+### 2.3. IP Addresses Are Only One Signal
 
-Chặn IP có thể hữu ích khi nguồn tấn công tập trung, nhưng IP có thể dùng chung qua NAT, proxy, mobile carrier hoặc thay đổi liên tục. Một attacker có thể chuyển IP; ngược lại, chặn một IP có thể làm gián đoạn nhiều khách hàng hợp lệ.
+Blocking IPs can help when attack traffic originates from a concentrated source, but IPs can be shared across NATs, proxies, or mobile carriers, or change constantly. An attacker can rotate IPs; conversely, blocking an IP can disrupt many legitimate customers.
 
-Ưu tiên credential/principal đã xác minh và behavior theo operation. Dùng IP/CIDR như lớp bổ sung khi có evidence, giới hạn thời gian và đánh giá collateral impact. Không dùng `X-Forwarded-For` do client gửi làm căn cứ block nếu proxy chain chưa được cấu hình và xác minh.
+Prioritize verified credentials/principals and per-operation behavior. Use IP/CIDR as a supplementary layer when supported by evidence, with a time limit and collateral impact assessment. Never use client-supplied `X-Forwarded-For` values as a blocking basis unless the proxy chain is properly configured and verified.
 
-### 2.4. Phân biệt abuse với traffic hợp lệ tăng đột biến
+### 2.4. Distinguishing Abuse from Legitimate Traffic Spikes
 
-Một tenant có thể tạo nhiều request do batch job, retry client hoặc chiến dịch kinh doanh. Trước khi disable client, đối chiếu operation, rate, error, credential, user-agent, thời điểm, deployment và business event. Nếu có thể, áp dụng quota/concurrency cap trước khi khóa toàn bộ client.
+A tenant can generate high request volume due to batch jobs, client retries, or business campaigns. Before disabling a client, correlate operations, rates, errors, credentials, user-agents, timestamps, deployments, and business events. Where possible, apply quota or concurrency caps before locking out an entire client.
 
-## 3. Chọn containment control nhỏ nhất đủ hiệu quả
+## 3. Choosing the Smallest Effective Containment Control
 
-Containment nên được áp dụng tại nơi có đủ ngữ cảnh và thực sự nằm trên mọi đường tới hành vi nguy hiểm. Có thể dùng nhiều lớp, nhưng mỗi lớp cần có lý do rõ.
+Containment should be applied where sufficient context exists and along every path reaching the dangerous behavior. Multiple layers may be used, each with a clear justification.
 
-### 3.1. Bảng quyết định
+### 3.1. Decision Table
 
-| Evidence | Control ưu tiên | Phạm vi dự kiến |
+| Evidence | Priority Control | Expected Scope |
 |---|---|---|
-| Một API key cụ thể bị lộ | Revoke/rotate key; giữ client khác hoạt động | Credential |
-| Một OAuth client bị compromise | Disable client hoặc thu hồi grant/token theo client | OAuth client |
-| Một user bị chiếm tài khoản | Revoke session/refresh token, step-up hoặc disable principal | Principal |
-| Một operation có BOLA/IDOR | Tạm dừng operation hoặc siết policy tại service boundary | Operation/resource |
-| Một route version cũ bỏ qua control | Chặn route/version cũ sau khi xác minh alias | Route/version |
-| Một tenant tạo tải bất thường | Tenant-scoped rate/concurrency/quota limit | Tenant + operation |
-| URL fetch bị lợi dụng SSRF | Tạm disable URL-fetch operation hoặc deny destination class | Side effect/destination |
-| Một provider gây retry storm | Circuit breaker/queue pause cho dependency đó | Dependency/queue |
-| Nhiều service bị compromise qua cùng trust root | Disable trust root/credential family, có thể mở rộng global | Identity boundary |
-| Không xác định được phạm vi và dữ liệu đang bị exfiltrate | Chặn operation nhạy cảm hoặc listener bị ảnh hưởng; escalation | Tạm thời rộng hơn |
+| Specific API key exposed | Revoke/rotate key; keep other clients active | Credential |
+| OAuth client compromised | Disable client or revoke grants/tokens by client | OAuth client |
+| User account taken over | Revoke sessions/refresh tokens, step-up, or disable principal | Principal |
+| Operation has BOLA/IDOR | Pause operation or tighten policy at service boundary | Operation/resource |
+| Old route version bypasses controls | Block old route/version after checking aliases | Route/version |
+| Tenant generates abnormal load | Tenant-scoped rate/concurrency/quota limits | Tenant + operation |
+| URL fetch abused for SSRF | Temporarily disable URL-fetch operation or deny destination class | Side effect/destination |
+| Provider causes retry storm | Circuit breaker/queue pause for that dependency | Dependency/queue |
+| Multiple services compromised via shared trust root | Disable trust root/credential family; potentially expand globally | Identity boundary |
+| Scope unknown and data actively exfiltrated | Block sensitive operations or affected listeners; escalate | Temporarily broader |
 
-### 3.2. Chặn credential trước khi chặn toàn client
+### 3.2. Block the Credential Before Blocking the Entire Client
 
-Nếu client có nhiều credential và chỉ một key bị lộ, revoke đúng key. Nếu attacker có quyền tạo key mới hoặc compromise toàn bộ client secret, disable OAuth client/service account và xử lý các token/grant liên quan. Xác minh key rotation không làm mất bằng chứng hoặc vô tình giữ credential cũ còn hiệu lực.
+If a client holds multiple credentials and only one key is exposed, revoke that exact key. If an attacker gained permission to create new keys or compromised the entire client secret, disable the OAuth client/service account and handle related tokens/grants. Verify key rotation does not destroy evidence or inadvertently leave the old credential active.
 
-### 3.3. Chặn operation trước khi chặn toàn API
+### 3.3. Block the Operation Before Blocking the Entire API
 
-Nếu endpoint export có lỗi, có thể tạm trả `503`/`404` theo contract cho operation đó, tắt chức năng export hoặc yêu cầu approval bổ sung. Các operation đọc/ghi không liên quan vẫn hoạt động nếu cùng security boundary đã được xác minh an toàn.
+If an export endpoint has a bug, temporarily return `503`/`404` per contract for that operation, disable the export feature, or require additional approval. Unrelated read/write operations can continue operating if the shared security boundary is verified safe.
 
-Chặn theo operation phải bao phủ mọi route alias, method, API version, GraphQL mutation, RPC method và background job có thể kích hoạt cùng side effect. Không chỉ chặn một path dễ thấy ở gateway.
+Operation-based blocking must cover all route aliases, methods, API versions, GraphQL mutations, RPC methods, and background jobs capable of triggering the same side effect. Do not block only one obvious path at the gateway.
 
-### 3.4. Chặn tenant khi có bằng chứng tenant-scoped
+### 3.4. Block by Tenant When Evidence Is Tenant-Scoped
 
-Tenant-level containment phù hợp khi nguồn lạm dụng được xác định gắn với tenant đã xác minh. Áp dụng limit hoặc suspend trên tenant context do server xác thực. Không lấy tenant ID từ body hoặc query để chọn tenant bị chặn, vì attacker có thể đổi giá trị để tránh policy hoặc gây khóa nhầm khách hàng khác.
+Tenant-level containment fits when abuse is tied to a verified tenant. Apply limits or suspensions on the server-authenticated tenant context. Never extract the tenant ID from the body or query to decide which tenant to block, as an attacker can alter that value to evade policy or trigger denial of service against other customers.
 
-Nếu sự cố là lỗi cross-tenant authorization, cần xem xét toàn bộ operation và tenant có thể bị ảnh hưởng; chỉ khóa tenant gửi request bất thường không giải quyết được việc attacker đọc dữ liệu tenant khác.
+If the incident is a cross-tenant authorization bug, review all potentially affected operations and tenants; blocking only the tenant sending abnormal requests does not prevent an attacker from reading other tenants' data via another tenant account.
 
-### 3.5. Chặn side effect ở downstream boundary
+### 3.5. Block Side Effects at the Downstream Boundary
 
-Khi một API có thể tạo SMS, payment, export, webhook hoặc outbound URL fetch, có thể tạm dừng side effect đó bằng circuit breaker, queue pause, provider quota hoặc policy ở adapter. Cách này hữu ích khi request vẫn cần được nhận và lưu trạng thái nhưng không được thực hiện tác động bên ngoài.
+When an API sends SMS, processes payments, exports files, triggers webhooks, or performs outbound URL fetches, that side effect can be paused via circuit breakers, queue pauses, provider quotas, or adapter policies. This is useful when requests still need to be accepted and recorded without executing external effects.
 
-Phải định nghĩa rõ API trả trạng thái gì: từ chối ngay, `202` với trạng thái pending, hay `503` để client thử lại. Không trả thành công nếu side effect chưa xảy ra; không retry tự động nếu outcome của lần gọi trước chưa rõ.
+Clearly define what status the API returns: reject immediately, `202` with pending status, or `503` for client retry. Never return success if the side effect did not occur; never retry automatically if the prior call's outcome is unknown.
 
-## 4. Runbook: từ phát hiện tới containment
+## 4. Runbook: From Detection to Containment
 
-Một runbook ngắn, rõ owner giúp tránh thao tác tùy hứng khi áp lực thời gian cao.
+A concise runbook with clear owners prevents ad-hoc actions under time pressure.
 
-### 4.1. Bước 1 — Xác nhận tín hiệu và mức độ khẩn cấp
+### 4.1. Step 1 — Confirm Signal and Urgency
 
-Thu thập những thông tin tối thiểu:
+Gather minimal details:
 
-- Thời điểm bắt đầu và hệ thống phát hiện.
-- API family, operation, method/path/version hoặc message type liên quan.
-- Credential/client/principal/tenant đã xác minh nếu có.
-- Dấu hiệu: access bất thường, data exposure, privilege escalation, SSRF, resource abuse hoặc side effect trùng.
-- Số request, tỷ lệ thành công/thất bại, dữ liệu hoặc tenant có thể bị ảnh hưởng.
-- Các deployment/config change gần thời điểm bắt đầu.
+- Start time and detecting system.
+- Affected API family, operation, method/path/version, or message type.
+- Verified credential/client/principal/tenant if available.
+- Indicators: abnormal access, data exposure, privilege escalation, SSRF, resource abuse, or duplicate side effects.
+- Request count, success/failure rate, and potentially affected data or tenants.
+- Recent deployments or configuration changes near the start time.
 
-Không chờ có đầy đủ root cause mới containment nếu đang có exfiltration hoặc side effect nguy hiểm. Ghi rõ phần nào đã xác minh, phần nào là giả thuyết.
+Do not wait for full root cause before containing if active exfiltration or dangerous side effects are occurring. Clearly distinguish verified facts from hypotheses.
 
-### 4.2. Bước 2 — Bảo toàn evidence trước và trong thay đổi
+### 4.2. Step 2 — Preserve Evidence Before and During Changes
 
-Lưu các log/audit/trace liên quan theo retention và incident procedure; snapshot cấu hình gateway, policy, key registry và deployment version trước khi sửa nếu có thể. Ghi thời điểm, người thực hiện và thay đổi. Không export payload nhạy cảm sang ticket/chat không được bảo vệ.
+Save relevant logs/audits/traces per retention and incident procedures; snapshot gateway configs, policies, key registries, and deployment versions before editing if possible. Log timestamps, operators, and changes. Do not export sensitive payloads into unprotected tickets or chats.
 
-Nếu credential có khả năng đã lộ, không sao chép giá trị secret vào incident note. Ghi fingerprint/key ID hoặc reference an toàn. Nếu cần thu hồi khẩn cấp, ưu tiên revoke trước khi hoàn tất mọi phân tích.
+If a credential is likely exposed, never copy the secret value into incident notes. Record a fingerprint/key ID or safe reference. When emergency revocation is needed, prioritize revoking before completing full analysis.
 
-### 4.3. Bước 3 — Viết containment statement
+### 4.3. Step 3 — Write a Containment Statement
 
-Trước khi áp dụng, mô tả bằng một câu có thể kiểm chứng:
+Before applying changes, state the plan in a single verifiable sentence:
 
-> Chặn `POST /v2/reports/export` cho OAuth client đã xác minh `reporting-partner-17` vì credential của client này bị lộ; các client khác và operation đọc report vẫn được phép theo policy hiện hành.
+> Block `POST /v2/reports/export` for verified OAuth client `reporting-partner-17` because its credential was exposed; other clients and report-read operations remain permitted under current policy.
 
-Một containment statement tốt chỉ rõ:
+A good containment statement specifies:
 
-- Điều gì bị chặn.
-- Ai/điều kiện nào bị chặn.
-- Ở enforcement point nào.
-- Vì sao evidence hỗ trợ scope đó.
-- Owner và thời gian đánh giá lại.
-- Test nào chứng minh chặn đúng và không ảnh hưởng ngoài phạm vi.
+- What is blocked.
+- Who/which conditions are blocked.
+- At which enforcement point.
+- Why evidence supports that scope.
+- Owner and re-evaluation time.
+- What test proves the block works without impacting out-of-scope traffic.
 
-### 4.4. Bước 4 — Áp dụng control và xác minh ngay
+### 4.4. Step 4 — Apply Controls and Verify Immediately
 
-Sau khi thay đổi:
+After making changes:
 
-1. Gọi request bằng credential/client/operation bị chặn trong môi trường kiểm thử hoặc canary được phép.
-2. Gọi request bằng client/operation không liên quan để xác minh không bị chặn nhầm.
-3. Thử alias/version/method hoặc đường async tương đương.
-4. Kiểm tra downstream side effect đã dừng hoặc bị giới hạn.
-5. Kiểm tra metric, audit và log cho thấy policy mới thực sự có hiệu lực.
+1. Send test requests using the blocked credential/client/operation in a test environment or permitted canary.
+2. Send requests using unrelated clients/operations to confirm no unintended blocking occurs.
+3. Test aliases, versions, methods, or equivalent async paths.
+4. Check that downstream side effects have stopped or are bounded.
+5. Verify metrics, audits, and logs confirm the new policy is enforced.
 
-Không kết luận containment thành công chỉ vì control plane báo “configuration updated”. Cần bằng chứng từ data plane hoặc request thực tế.
+Never conclude containment succeeded just because the control plane reported "configuration updated." Require proof from the data plane or live requests.
 
-### 4.5. Bước 5 — Theo dõi và điều chỉnh scope
+### 4.5. Step 5 — Monitor and Adjust Scope
 
-Theo dõi request bị chặn, request hợp lệ bị ảnh hưởng, queue backlog, provider cost, error rate và dấu hiệu attacker chuyển sang credential/route khác. Nếu attacker đổi đường, mở rộng scope có mục tiêu. Nếu có false positive, điều chỉnh theo evidence và audit thay đổi; không tắt toàn bộ control để giảm alert noise.
+Track blocked requests, impacted legitimate traffic, queue backlogs, provider costs, error rates, and signs of the attacker shifting to other credentials or routes. If the attacker pivots, expand scope in a targeted way. If false positives arise, adjust based on evidence and audit the change; never disable the entire control simply to reduce alert noise.
 
-## 5. Containment theo credential và client identity
+## 5. Containment by Credential and Client Identity
 
-Credential compromise thường cần hành động nhanh vì attacker có thể tiếp tục gọi API như client hợp lệ.
+Credential compromise typically requires rapid action because the attacker can continue calling the API like a legitimate client.
 
-### 5.1. API key
+### 5.1. API Keys
 
-Khi một API key bị lộ:
+When an API key is exposed:
 
-1. Xác định key bằng key ID/fingerprint trong secret registry, không tìm bằng cách copy secret vào log.
-2. Revoke key bị lộ tại nơi xác thực thực tế.
-3. Kiểm tra key có được dùng ở nhiều integration/tenant không.
-4. Phát hành key mới qua kênh secret delivery an toàn cho owner hợp lệ.
-5. Theo dõi request từ key cũ và mới, bao gồm cache hoặc replica có thể còn trạng thái cũ.
-6. Kiểm tra key cũ không còn được chấp nhận ở gateway, application hoặc service phụ.
+1. Identify the key by key ID/fingerprint in the secret registry; do not search by copying secrets into logs.
+2. Revoke the exposed key at the actual verification point.
+3. Check whether the key is shared across multiple integrations/tenants.
+4. Issue a new key over a secure secret-delivery channel to the legitimate owner.
+5. Monitor requests from both old and new keys, including caches or replicas that may still hold stale state.
+6. Verify the old key is no longer accepted at gateways, applications, or auxiliary services.
 
-Không tạo một key mới nhưng để key cũ hoạt động vô thời hạn. Nếu cần overlap để migration, đặt thời hạn ngắn, scope hạn chế và cảnh báo khi key cũ tiếp tục được dùng.
+Never create a new key while leaving the old key active indefinitely. If an overlap period is required for migration, enforce a short deadline, restricted scope, and alerts when the old key continues to be used.
 
-### 5.2. OAuth 2.0 client
+### 5.2. OAuth 2.0 Clients
 
-Nếu `client_id` hoặc client secret bị compromise, disable client hoặc thu hồi credential/grant theo khả năng của authorization server. Kiểm tra access token đã phát hành:
+If a `client_id` or client secret is compromised, disable the client or revoke credentials/grants per authorization server capabilities. Check issued access tokens:
 
-- Token opaque có thể được vô hiệu qua introspection/session state nếu resource server kiểm tra trạng thái.
-- JWT stateless có thể còn hiệu lực tới `exp` nếu resource server chỉ kiểm tra chữ ký/claim. Cần đánh giá denylist theo `jti`, client block policy, token lifetime hoặc introspection để thu hồi sớm.
-- Refresh token cần revoke/rotate; phát hiện reuse nếu hệ thống hỗ trợ.
-- Client credentials grant cần rotate secret hoặc certificate và xác minh mọi replica nhận cấu hình mới.
+- Opaque tokens can be invalidated via introspection/session state if resource servers check status.
+- Stateless JWTs may remain valid until `exp` if resource servers only check signatures and claims. Evaluate `jti` denylists, client block policies, token lifetimes, or introspection for early revocation.
+- Refresh tokens must be revoked/rotated; detect reuse if supported.
+- Client credentials grants require rotating secrets or certificates and verifying all replicas pick up the new configuration.
 
-Không giả định disable client tự động vô hiệu mọi access token đã phát hành. Xác minh semantics thực tế của authorization server và resource server.
+Never assume disabling a client automatically invalidates all issued access tokens. Verify the actual semantics of both the authorization server and resource servers.
 
-### 5.3. mTLS certificate và workload identity
+### 5.3. mTLS Certificates and Workload Identities
 
-Khi certificate bị lộ, revoke certificate/serial hoặc cập nhật trust policy và kiểm tra OCSP/CRL/cache theo cơ chế hạ tầng. Nếu dùng SPIFFE/workload identity hoặc cloud workload identity, disable principal hoặc binding bị compromise. Xác minh service mesh, gateway và service trực tiếp đều áp dụng trạng thái thu hồi.
+When a certificate is exposed, revoke the certificate/serial or update trust policies and check OCSP/CRL/caches per infrastructure mechanics. When using SPIFFE/workload identity or cloud workload identity, disable the compromised principal or binding. Verify service meshes, gateways, and direct services all enforce the revocation state.
 
-Certificate rotation có thể làm gián đoạn workload hợp lệ. Chuẩn bị certificate thay thế qua kênh tin cậy và kiểm tra identity mapping trước khi mở lại traffic.
+Certificate rotation can disrupt legitimate workloads. Prepare replacement certificates through trusted channels and check identity mappings before restoring traffic.
 
-### 5.4. User session và refresh token
+### 5.4. User Sessions and Refresh Tokens
 
-Với user bị compromise, revoke session/refresh token, yêu cầu đăng nhập lại hoặc step-up authentication theo risk policy. Nếu chỉ một session bị lộ, không nhất thiết khóa toàn bộ account; nếu evidence cho thấy account takeover hoặc recovery channel bị chiếm, mở rộng containment theo account và credential liên quan.
+For compromised users, revoke sessions/refresh tokens and require re-login or step-up authentication per risk policy. If only a single session was exposed, locking the entire account is not always necessary; if evidence indicates account takeover or compromised recovery channels, expand containment across the account and related credentials.
 
-Không dùng request ID hoặc user ID trong URL làm căn cứ thu hồi. Hành động phải dựa trên principal/session/token identifier đã xác minh.
+Never use a request ID or a URL user ID as the basis for revocation. Actions must rely on verified principal, session, or token identifiers.
 
-## 6. Containment theo endpoint, operation và API version
+## 6. Containment by Endpoint, Operation, and API Version
 
-Khi lỗ hổng nằm ở một chức năng, chặn đúng operation thường giảm tác động hơn tắt cả service.
+When a vulnerability resides in one function, blocking that specific operation causes less impact than shutting down the whole service.
 
-### 6.1. Chặn tại gateway
+### 6.1. Blocking at the Gateway
 
-Gateway có thể áp dụng deny rule theo method, route template, version, client identity hoặc scope. Ví dụ cấu hình khái niệm:
+Gateways can apply deny rules by method, route template, version, client identity, or scope. Conceptual configuration example:
 
 ```yaml
 emergencyPolicy:
@@ -227,113 +227,113 @@ emergencyPolicy:
     code: "OPERATION_TEMPORARILY_DISABLED"
 ```
 
-Đây là pseudoconfiguration; cú pháp và semantics phụ thuộc gateway. `clientIdentity` phải được gateway suy ra từ credential đã xác minh. `routeId` nên là định danh route đã quản lý thay vì regex path tùy tiện. Rule cần expiry, owner, audit và test cho traffic ngoài scope.
+This is pseudoconfiguration; syntax and semantics depend on the gateway. `clientIdentity` must be derived by the gateway from verified credentials. `routeId` should reference a managed route identifier rather than an arbitrary path regex. Rules need an expiry, owner, audit trail, and tests for out-of-scope traffic.
 
-### 6.2. Chặn trong application service
+### 6.2. Blocking Inside the Application Service
 
-Nếu một operation có nhiều đường vào (REST, GraphQL, RPC, worker), policy tại application service/domain boundary có thể bao phủ tốt hơn gateway. Ví dụ một `ExportPolicy` có thể từ chối export trong incident mode cho một client hoặc tenant đã xác minh.
+If an operation has multiple entry points (REST, GraphQL, RPC, workers), policy at the application service/domain boundary covers paths better than the gateway alone. For example, an `ExportPolicy` can reject exports in incident mode for a verified client or tenant.
 
-Không chỉ thêm `if` vào một controller. Cùng nghiệp vụ có thể được gọi từ scheduled job, message consumer, internal endpoint hoặc API version khác. Tập trung policy tại service boundary và kiểm thử mọi adapter.
+Do not just add an `if` check in a single controller. The same business logic may be invoked by scheduled jobs, message consumers, internal endpoints, or other API versions. Centralize policy at the service boundary and test all adapters.
 
-### 6.3. Feature flag/kill switch có kiểm soát
+### 6.3. Controlled Feature Flags / Kill Switches
 
-Kill switch có thể tạm disable một operation. Nó cần:
+Kill switches can temporarily disable an operation. They require:
 
-- Key/operation cụ thể, không phải boolean global khó hiểu.
-- Owner, lý do incident, người thay đổi và thời điểm.
-- Expiry hoặc review deadline bắt buộc.
-- Giá trị mặc định an toàn nếu config store unavailable.
-- Propagation time và trạng thái áp dụng trên từng instance.
-- Audit và metric về request bị chặn.
-- Test để chắc chắn chỉ operation dự kiến bị ảnh hưởng.
+- A specific key/operation, not an ambiguous global boolean.
+- Owner, incident reason, modifier, and timestamp.
+- Mandatory expiry or review deadline.
+- Safe default value if the config store is unavailable.
+- Known propagation time and enforcement status per instance.
+- Audits and metrics on blocked requests.
+- Tests confirming only the intended operation is affected.
 
-Không để `disableSecurity=false` hoặc `skipAuthorization=true` làm cơ chế containment. Kill switch phải giảm quyền/hành vi, không bỏ kiểm soát.
+Never use `disableSecurity=false` or `skipAuthorization=true` as containment patterns. Kill switches must reduce permissions/behavior, never bypass controls.
 
-### 6.4. API version cũ và route alias
+### 6.4. Legacy API Versions and Route Aliases
 
-Khi V1 có lỗ hổng nhưng V2 an toàn, có thể tạm chặn V1 hoặc operation bị ảnh hưởng và hướng dẫn consumer migrate. Trước khi áp dụng, kiểm tra:
+When V1 has a vulnerability but V2 is safe, V1 or the affected operation can be temporarily blocked while guiding consumers to migrate. Before applying, check:
 
-- Path, host, header-based version negotiation và alias.
-- HTTP method và method override nếu được hỗ trợ.
-- Gateway rewrite và direct service route.
-- GraphQL field/mutation hoặc RPC method gọi cùng service.
-- Background job/message consumer có thể kích hoạt logic cũ.
+- Paths, hosts, header-based version negotiation, and aliases.
+- HTTP methods and method overrides if supported.
+- Gateway rewrites and direct service routes.
+- GraphQL fields/mutations or RPC methods invoking the same service.
+- Background jobs or message consumers that may trigger legacy logic.
 
-Không redirect tự động một request V1 sang V2 nếu semantics, authorization hoặc payload mapping khác nhau. Redirect có thể làm client gửi lại credential/body sang endpoint không dự kiến.
+Never automatically redirect V1 requests to V2 if semantics, authorization, or payload mappings differ. Redirects can cause clients to resend credentials/bodies to unintended endpoints.
 
-## 7. Containment theo tenant, quota và resource abuse
+## 7. Containment by Tenant, Quota, and Resource Abuse
 
-Khi một tenant hoặc integration gây tải bất thường, có thể giảm tốc độ hoặc giới hạn operation thay vì disable toàn account ngay lập tức.
+When a tenant or integration causes abnormal load, throttling or restricting an operation may be preferable to immediately disabling the entire account.
 
-### 7.1. Thứ tự giảm tải
+### 7.1. Throttling Escalation Order
 
-Tùy mức độ, cân nhắc:
+Depending on severity, consider:
 
-1. Giảm concurrency cho operation tốn tài nguyên.
-2. Hạ quota theo tenant/client đã xác minh.
-3. Giới hạn batch size, export size hoặc thời gian xử lý.
-4. Tạm dừng enqueue job mới nhưng vẫn cho phép đọc trạng thái job cũ.
-5. Chặn một operation cụ thể.
-6. Suspend client/tenant nếu abuse tiếp tục hoặc có rủi ro dữ liệu.
+1. Reducing concurrency for resource-intensive operations.
+2. Lowering quotas per verified tenant/client.
+3. Capping batch sizes, export sizes, or processing durations.
+4. Pausing enqueuing of new jobs while still allowing status reads on existing jobs.
+5. Blocking a specific operation.
+6. Suspending the client/tenant if abuse continues or data is at risk.
 
-Đây không phải thứ tự bắt buộc cho mọi incident. Nếu đang exfiltrate dữ liệu hoặc thực hiện payment trái phép, cần deny ngay thay vì giảm tốc độ. Chọn control theo tác động, không theo tiện ích triển khai.
+This is not a mandatory sequence for all incidents. If data is actively being exfiltrated or unauthorized payments are occurring, deny immediately rather than rate-limiting. Select controls based on impact, not implementation convenience.
 
-### 7.2. Rate limit phải dùng identity đáng tin
+### 7.2. Rate Limits Must Use Trusted Identity
 
-Bucket có thể theo client, principal, tenant và operation. Các key này phải được tạo từ authentication context đã xác minh. Không cho caller đổi `tenantId` hoặc `clientId` để có bucket mới.
+Buckets can be keyed by client, principal, tenant, and operation. These keys must come from verified authentication context. Never let callers change `tenantId` or `clientId` to obtain a fresh bucket.
 
-Kết hợp giới hạn request count với cost unit: một request export có thể tốn hơn một request đọc metadata. Theo dõi cả concurrency, queue age và provider usage; chỉ rate limit ở gateway có thể không chặn fan-out phía sau.
+Combine request counts with cost units: one export request can cost far more than one metadata read. Also monitor concurrency, queue age, and provider usage; gateway-only rate limits may fail to stop downstream fan-out.
 
-### 7.3. Giữ các luồng thiết yếu
+### 7.3. Preserving Essential Flows
 
-Nếu cần suspend một tenant, xác định các operation thiết yếu như đọc trạng thái incident, tải dữ liệu cần thiết theo hợp đồng, hoặc endpoint quản trị tài khoản. Mọi ngoại lệ phải có authorization rõ, audit và giới hạn; không tạo một “support bypass” chung có quyền đọc mọi tenant.
+If a tenant must be suspended, identify essential operations such as reading incident status, downloading contractually required data, or account administration endpoints. Any exceptions must have explicit authorization, auditing, and limits; never create a generic "support bypass" with read access across all tenants.
 
-## 8. Containment cho SSRF và outbound request
+## 8. Containment for SSRF and Outbound Requests
 
-Khi URL fetcher hoặc integration endpoint bị khai thác, containment nên đặt ở outbound boundary để mọi route gọi tới đều được bảo vệ.
+When a URL fetcher or integration endpoint is exploited, containment should sit at the outbound boundary so all calling paths are protected.
 
-### 8.1. Tạm dừng chức năng fetch theo operation
+### 8.1. Pause Fetch Functionality by Operation
 
-Nếu chưa thể chứng minh URL policy an toàn, tạm disable preview/import/callback validation có nhận URL. Có thể giữ các API không thực hiện outbound request hoạt động. Thông báo lỗi không nên tiết lộ dải IP nội bộ hoặc rule cụ thể mà attacker có thể dùng để dò.
+If URL policy safety cannot yet be proven, temporarily disable preview, import, or callback validation features that accept URLs. APIs that perform no outbound requests can stay online. Error messages must not reveal internal IP ranges or specific rules that attackers could use for probing.
 
-### 8.2. Chặn destination class ở egress
+### 8.2. Block Destination Classes at Egress
 
-Egress firewall/proxy có thể chặn loopback, private, link-local, metadata và destination không được phê duyệt. Đây là lớp bổ sung; application vẫn phải validate scheme, DNS result, redirect, port và pin địa chỉ cho request. Không chỉ dựa vào block IP tĩnh nếu cloud/network có dải đặc thù.
+Egress firewalls/proxies can block loopback, private, link-local, metadata, and unapproved destinations. This is a supplementary layer; the application must still validate schemes, DNS results, redirects, ports, and pin request addresses. Do not rely solely on static IP blocklists if cloud/network environments use specialized ranges.
 
-### 8.3. Không chuyển correlation/credential tới host không tin cậy
+### 8.3. Do Not Forward Credentials or Correlation Data to Untrusted Hosts
 
-Trong containment, rà soát outbound headers. Không forward Authorization, Cookie, internal request ID, trace baggage hoặc credential service tới URL do user cấu hình. Nếu phát hiện secret đã gửi tới host không tin cậy, xử lý như credential exposure: revoke/rotate và đánh giá log phía nhận.
+During containment, audit outbound headers. Never forward Authorization headers, Cookies, internal request IDs, trace baggage, or service credentials to user-configured URLs. If secrets were sent to an untrusted host, treat it as a credential exposure: revoke/rotate and inspect receiver-side logs if applicable.
 
-## 9. Containment cho async job, queue và side effect
+## 9. Containment for Async Jobs, Queues, and Side Effects
 
-Một HTTP endpoint có thể trả `202` rồi worker mới thực hiện action. Chặn route producer không tự dừng message đã enqueue.
+An HTTP endpoint may return `202` before a worker executes the action. Blocking the producer route does not automatically stop already-enqueued messages.
 
-### 9.1. Dừng enqueue và xử lý backlog
+### 9.1. Stop Enqueueing and Handle Backlogs
 
-Nếu job đang gây hại:
+If jobs are causing harm:
 
-- Tạm dừng producer hoặc operation tạo job.
-- Tạm dừng consumer hoặc handler cụ thể nếu cần.
-- Giữ message trong queue/quarantine; không xóa hàng loạt.
-- Xác định message nào đã xử lý, đang chạy, pending hoặc có outcome không rõ.
-- Ngăn redrive tự động trong lúc điều tra.
-- Đối soát side effect với provider/database trước khi resume.
+- Pause producers or operations creating the jobs.
+- Pause specific consumers or handlers if needed.
+- Retain messages in queues/quarantine; do not bulk-delete them.
+- Identify which messages are processed, in-flight, pending, or have unknown outcomes.
+- Prevent automatic redrives during the investigation.
+- Reconcile side effects with providers/databases before resuming.
 
-### 9.2. Không xóa evidence để làm queue sạch
+### 9.2. Do Not Delete Evidence to Clean Queues
 
-Message có thể là bằng chứng quan trọng. Dùng quarantine/DLQ có ACL, retention và audit. Nếu payload chứa secret/PII, bảo vệ hoặc redact bản sao theo incident procedure nhưng vẫn giữ evidence cần thiết có kiểm soát.
+Messages can be vital evidence. Use quarantine/DLQs with ACLs, retention, and auditing. If payloads contain secrets/PII, protect or redact working copies per incident procedures while keeping necessary evidence under controlled access.
 
-### 9.3. Idempotency và ambiguous outcome
+### 9.3. Idempotency and Ambiguous Outcomes
 
-Nếu payment/email/SMS có thể đã được provider nhận trước khi timeout, không retry mù quáng khi mở lại consumer. Tra cứu provider reference, idempotency key và business state. Ghi nhận trạng thái `UNKNOWN`/reconciliation khi chưa thể xác định kết quả.
+If a payment, email, or SMS might have been received by a provider before a timeout, do not blindly retry when restarting consumers. Look up provider references, idempotency keys, and business state. Record `UNKNOWN`/reconciliation states when outcomes cannot yet be determined.
 
-### 9.4. Redrive có kiểm soát
+### 9.4. Controlled Redrive
 
-Chỉ redrive sau khi nguyên nhân đã được khắc phục và schema/authorization hiện tại đã được xác minh. Giữ original message ID, kiểm tra expiry, tenant và quyền tại thời điểm thực thi. Bắt đầu bằng batch nhỏ, rate limit và stop condition; không replay toàn bộ backlog cùng lúc.
+Redrive only after root causes are fixed and current schemas/authorizations are verified. Preserve original message IDs, and check expiry, tenant, and permissions at execution time. Start with small batches, rate limits, and stop conditions; never replay the entire backlog at once.
 
-## 10. Ví dụ Spring: operation kill switch và client policy
+## 10. Spring Example: Operation Kill Switch and Client Policy
 
-Ví dụ dưới đây minh họa cách đặt một policy tại service boundary. Nó không thay thế authentication hoặc object authorization.
+The example below illustrates placing a policy at the service boundary. It does not replace authentication or object authorization.
 
 ```java
 public record VerifiedClient(String clientId, String tenantId) {}
@@ -374,221 +374,221 @@ public class ReportExportService {
 }
 ```
 
-`VerifiedClient` phải được tạo từ authentication context đã xác minh; không bind trực tiếp từ request body/header. `IncidentPolicy` chỉ quyết định operation có đang bị containment hay không. Object authorization và tenant-scoped lookup vẫn được thực hiện sau đó. Nếu client không được xác định trong context, policy phải xử lý fail closed cho operation cần client identity.
+`VerifiedClient` must be constructed from verified authentication context; never bind it directly from request bodies or headers. `IncidentPolicy` only decides whether the operation is under containment. Object authorization and tenant-scoped lookups still execute afterward. If a client cannot be identified in context, the policy must fail closed for operations requiring client identity.
 
-### 10.1. Policy có expiry và audit
+### 10.1. Policies with Expiry and Audit
 
-Một policy record có thể gồm `incidentId`, operation, client/tenant scope, action, owner, `createdAt`, `expiresAt`, reason code và version. Khi hết hạn, không nên tự động mở lại một operation nhạy cảm mà không có review; có thể chuyển sang trạng thái cần xác nhận của incident owner. Cần audit cả tạo, sửa, disable và expiry.
+A policy record can include `incidentId`, operation, client/tenant scope, action, owner, `createdAt`, `expiresAt`, reason code, and version. Upon expiration, a sensitive operation should not automatically reopen without review; it can transition to requiring incident owner confirmation. Creation, modification, disabling, and expiry must all be audited.
 
-### 10.2. Tránh cache policy cũ quá lâu
+### 10.2. Avoid Overly Long Policy Caching
 
-Nếu mỗi instance cache incident policy, revoke/deny có thể không có hiệu lực ngay. Đặt TTL ngắn, push invalidation hoặc dùng control plane có consistency được hiểu rõ. Với incident nghiêm trọng, có thể cần local emergency deny list hoặc egress/gateway control độc lập. Theo dõi config version và propagation lag trên từng instance.
+If each instance caches incident policies, revocations/denies may not take effect immediately. Use short TTLs, push invalidations, or a control plane with well-understood consistency. For severe incidents, local emergency deny lists or independent egress/gateway controls may be needed. Monitor config versions and propagation lag across instances.
 
-### 10.3. Không để control plane là điểm lỗi duy nhất
+### 10.3. Do Not Make the Control Plane a Single Point of Failure
 
-Nếu policy store unavailable, hành vi phải được định nghĩa theo loại operation. Operation nhạy cảm có thể fail closed; read-only/low-risk operation có thể dùng last-known-good policy trong một cửa sổ giới hạn nếu threat model cho phép. Không để cache stale vô hạn hoặc mặc định allow khi không tải được emergency deny policy.
+If the policy store is unavailable, behavior must be defined per operation class. Sensitive operations can fail closed; read-only/low-risk operations may use last-known-good policies for a bounded window if allowed by the threat model. Never allow stale caches indefinitely or default to allow when failing to fetch an emergency deny policy.
 
-## 11. Xác minh containment ở data plane
+## 11. Verifying Containment at the Data Plane
 
-Một thay đổi cấu hình chưa chứng minh rằng attacker bị chặn. Cần kiểm thử cả đường bị chặn và đường hợp lệ.
+A configuration change does not prove the attacker is blocked. Both blocked paths and legitimate paths must be tested.
 
-### 11.1. Negative verification
+### 11.1. Negative Verification
 
-- Credential bị revoke không thể xác thực ở mọi gateway/region.
-- OAuth client bị disable không thể lấy token mới; token cũ bị xử lý theo semantics đã xác minh.
-- Operation bị chặn qua mọi version, alias, method và protocol adapter.
-- Tenant/client bị limit không thể đổi header/body để tạo bucket khác.
-- URL fetch không thể kết nối tới destination đã bị chặn qua redirect/DNS variation.
-- Queue consumer không thực hiện message thuộc scope containment.
+- Revoked credentials fail authentication across all gateways and regions.
+- Disabled OAuth clients cannot obtain new tokens; old tokens follow verified semantics.
+- Blocked operations are denied across all versions, aliases, methods, and protocol adapters.
+- Throttled tenants/clients cannot alter headers/bodies to obtain fresh buckets.
+- URL fetch cannot reach blocked destinations via redirects or DNS variations.
+- Queue consumers do not execute messages falling within containment scope.
 
-### 11.2. Positive verification
+### 11.2. Positive Verification
 
-Gọi bằng client/tenant/operation không liên quan để xác minh không bị khóa nhầm. Kiểm tra read-only operation còn hoạt động nếu được giữ lại. Kiểm tra health/monitoring path vẫn có thể phục vụ vận hành mà không expose thông tin nhạy cảm.
+Call with unrelated clients, tenants, and operations to confirm they are not blocked inadvertently. Verify read-only operations still work if kept enabled. Confirm health/monitoring paths continue serving operations without exposing sensitive information.
 
-### 11.3. Side-effect verification
+### 11.3. Side-Effect Verification
 
-Đối với mutation, export, payment hoặc outbound call, xác minh không có side effect mới sau thời điểm containment. Kiểm tra database, outbox, queue, provider dashboard/reference và audit event. HTTP `403`/`503` đơn lẻ không đủ nếu request đã enqueue job trước khi bị chặn.
+For mutations, exports, payments, or outbound calls, verify no new side effects occur after the containment timestamp. Inspect databases, outboxes, queues, provider dashboards/references, and audit events. An HTTP `403`/`503` alone is insufficient if the request already enqueued a job before being blocked.
 
-### 11.4. Kiểm tra enforcement point dự phòng
+### 11.4. Checking Fallback/Direct Enforcement Points
 
-Xác minh request không thể đi thẳng tới service qua internal load balancer, port khác, hostname cũ, alternate gateway hoặc route debug. Nếu gateway là enforcement point duy nhất, network policy phải ngăn bypass gateway. Nếu service tự enforce, kiểm tra mọi instance đã nhận policy.
+Verify requests cannot reach services directly via internal load balancers, alternate ports, legacy hostnames, alternate gateways, or debug routes. If the gateway is the sole enforcement point, network policies must block gateway bypass. If services enforce directly, verify every instance has received the policy.
 
-## 12. Giao tiếp, ownership và thay đổi containment
+## 12. Communication, Ownership, and Containment Changes
 
-Incident response cần có người chịu trách nhiệm cho quyết định và thời điểm đánh giá lại. Không để rule khẩn cấp trở thành cấu hình vĩnh viễn không ai nhớ.
+Incident response needs accountable owners for decisions and re-evaluation times. Never let emergency rules become forgotten permanent configurations.
 
-### 12.1. Ghi lại containment record
+### 12.1. Recording the Containment Record
 
-Mỗi thay đổi nên có:
+Each change should capture:
 
 - Incident/reference ID.
-- Evidence và confidence level.
-- Scope bị chặn và scope được giữ.
-- Enforcement point và policy/config version.
-- Người yêu cầu, người phê duyệt và người thực hiện theo quy trình tổ chức.
-- Thời gian áp dụng, expiry/review time.
-- Kết quả negative/positive/side-effect verification.
-- Customer/consumer impact và communication owner.
-- Điều kiện rollback hoặc mở lại.
+- Evidence and confidence level.
+- Blocked scope and preserved scope.
+- Enforcement points and policy/config versions.
+- Requester, approver, and executor per organizational procedure.
+- Effective time and expiry/review time.
+- Negative, positive, and side-effect verification results.
+- Customer/consumer impact and communication owner.
+- Conditions for rollback or reopening.
 
-Không ghi secret, token hoặc raw PII vào record. Dùng key ID, certificate serial hoặc reference đã mask.
+Never record secrets, tokens, or raw PII in the record. Use key IDs, certificate serials, or masked references.
 
-### 12.2. Thông báo cho consumer bị ảnh hưởng
+### 12.2. Notifying Affected Consumers
 
-Thông báo nên nêu operation/client scope, thời gian, response code, hành động cần làm và kênh hỗ trợ. Không tiết lộ chi tiết exploit, detection threshold hoặc network topology có thể giúp attacker điều chỉnh hành vi. Không gửi thông báo cho bên ngoài nếu chưa được incident/comms owner phê duyệt theo quy trình.
+Notifications should state the affected operation/client scope, timeframe, response codes, required actions, and support channels. Do not disclose exploit details, detection thresholds, or network topology that could help an attacker adapt. Never send external notifications without approval from incident/comms owners per procedure.
 
-### 12.3. Quản lý ngoại lệ
+### 12.3. Managing Exceptions
 
-Nếu một consumer cần ngoại lệ tạm thời, giới hạn theo identity, operation, tenant và thời gian. Ngoại lệ cần owner, lý do, compensating control, audit và expiry. Không tạo bypass chung theo IP hoặc header bí mật.
+If a consumer needs a temporary exception, scope it by identity, operation, tenant, and duration. Exceptions require an owner, justification, compensating controls, auditing, and expiry. Never create generic bypasses based on IP or secret headers.
 
-## 13. Khôi phục dịch vụ và gỡ containment
+## 13. Service Recovery and Lifting Containment
 
-Gỡ rule cũng là một quyết định bảo mật. Không tự động mở lại chỉ vì alert giảm hoặc thời gian TTL đã hết.
+Lifting a rule is also a security decision. Never automatically reopen simply because alerts dropped or a TTL expired.
 
-### 13.1. Điều kiện mở lại
+### 13.1. Reopening Criteria
 
-Trước khi gỡ containment, xác minh:
+Before lifting containment, verify:
 
-- Root cause đã được sửa hoặc có compensating control được chấp thuận.
-- Credential đã rotate/revoke và client hợp lệ đã chuyển sang credential mới.
-- Authorization, validation, SSRF hoặc quota policy đã được test trên mọi đường vào.
-- Backlog/queue đã được phân loại; message hết hạn hoặc duplicate được xử lý.
-- Data/provider reconciliation hoàn tất cho side effect có outcome không rõ.
-- Monitoring/alert đã sẵn sàng phát hiện tái diễn.
-- Consumer và support đã biết điều kiện hoạt động trở lại.
+- Root cause is fixed or an approved compensating control is in place.
+- Credentials are rotated/revoked and legitimate clients have moved to new credentials.
+- Authorization, validation, SSRF, or quota policies have been tested across all entry paths.
+- Backlogs/queues are triaged; expired or duplicate messages are handled.
+- Data/provider reconciliation is complete for side effects with unknown outcomes.
+- Monitoring/alerts are ready to detect recurrence.
+- Consumers and support know the conditions for returning to normal operation.
 
-### 13.2. Mở lại theo từng bước
+### 13.2. Stepwise Reopening
 
-1. Mở cho một canary client/tenant có danh tính đã xác minh.
-2. Bật operation với quota/concurrency thấp nếu phù hợp.
-3. Quan sát error rate, authorization denial, abuse signal và downstream side effect.
-4. Mở rộng theo batch nhỏ khi guardrail ổn định.
-5. Gỡ rule tạm thời sau khi xác minh mọi instance đã đồng bộ.
-6. Đóng incident containment record và lưu evidence.
+1. Enable for a canary client/tenant with verified identity.
+2. Enable the operation with low quota/concurrency if appropriate.
+3. Observe error rates, authorization denials, abuse signals, and downstream side effects.
+4. Expand in small batches while guardrails remain stable.
+5. Remove temporary rules after verifying all instances are synchronized.
+6. Close the incident containment record and store evidence.
 
-Nếu có dấu hiệu tái diễn, dừng rollout và quay lại trạng thái containment đã biết an toàn. Không để hai rule mâu thuẫn cùng tồn tại mà không có owner.
+If signs of recurrence appear, halt the rollout and return to the known-safe containment state. Never let conflicting rules coexist without an owner.
 
-### 13.3. Không rollback về cấu hình dễ bị khai thác
+### 13.3. Never Roll Back to a Vulnerable Configuration
 
-Rollback application có thể đưa trở lại version thiếu authorization hoặc validation. Trước rollback, kiểm tra security invariant của bản cũ. Nếu bản cũ không an toàn, giữ control ở gateway/service boundary hoặc deploy hotfix tương thích; không khôi phục lỗ hổng chỉ để phục hồi availability.
+Rolling back an application can reintroduce versions lacking authorization or validation. Before rolling back, verify the security invariants of the older version. If the older version is unsafe, keep controls at the gateway/service boundary or deploy a compatible hotfix; never reintroduce a vulnerability just to restore availability.
 
-## 14. Các tình huống mẫu
+## 14. Sample Scenarios
 
-### 14.1. API key của một đối tác bị lộ
+### 14.1. Partner API Key Exposed
 
-**Evidence:** log xác thực cho thấy một key ID của partner A được dùng từ nguồn và thời điểm bất thường; các key khác của partner A chưa có dấu hiệu bị lộ.
+**Evidence:** Authentication logs show one key ID belonging to Partner A used from an unusual source and time; other Partner A keys show no signs of exposure.
 
-**Containment:** revoke đúng key ID, phát key mới qua secret delivery an toàn, giữ các client khác hoạt động. Nếu partner có nhiều integration, kiểm tra key scope và usage trước khi quyết định disable toàn OAuth client.
+**Containment:** Revoke that exact key ID, issue a new key via secure secret delivery, and keep other clients running. If the partner runs multiple integrations, check key scopes and usage before deciding to disable the entire OAuth client.
 
-**Verification:** key cũ thất bại ở mọi region; key mới chỉ có scope đã cấp; không có side effect mới từ key cũ; alert theo dõi việc tiếp tục dùng key đã revoke.
+**Verification:** Old key fails across all regions; new key holds only granted scopes; no new side effects from the old key; alerts monitor continued use of the revoked key.
 
-### 14.2. Endpoint export có lỗi object authorization
+### 14.2. Export Endpoint Has Object Authorization Flaw
 
-**Evidence:** user tenant A có thể export report tenant B bằng cách thay ID. Các read endpoint khác đã kiểm tra tenant scope nhưng export path gọi repository riêng.
+**Evidence:** A Tenant A user can export Tenant B reports by changing IDs. Other read endpoints check tenant scope, but the export path calls a separate repository.
 
-**Containment:** tạm disable operation export hoặc chặn đúng route/mutation và job handler; giữ các read operation không liên quan hoạt động nếu đã xác minh an toàn. Không chỉ block user phát hiện lỗi vì mọi user có thể khai thác cùng bug.
+**Containment:** Temporarily disable the export operation or block the exact route/mutation and job handler; keep unrelated read operations running if verified safe. Do not merely block the user who triggered the bug, as any user can exploit the same flaw.
 
-**Verification:** test tenant A/B qua REST, GraphQL, alias/version và worker; xác minh không tạo file/export job và không lộ signed URL. Sau khi sửa shared authorization, mở lại canary rồi rollout.
+**Verification:** Test Tenant A/B via REST, GraphQL, aliases/versions, and workers; verify no export files/jobs are created and no signed URLs leak. After fixing shared authorization, reopen via canary and then roll out.
 
-### 14.3. Một tenant gây retry storm qua provider SMS
+### 14.3. Tenant Causes Retry Storm Against SMS Provider
 
-**Evidence:** tenant đã xác minh tạo lượng lớn send request; provider trả `429`; consumer retry đồng loạt và queue age tăng.
+**Evidence:** A verified tenant generates massive send requests; the provider returns `429`; consumers retry in lockstep and queue age rises.
 
-**Containment:** giảm concurrency/quota SMS theo tenant và provider, mở circuit breaker, giữ message trong delayed retry có giới hạn. Các API đọc trạng thái và tenant khác vẫn hoạt động. Không xóa backlog hoặc replay ngay khi provider phục hồi.
+**Containment:** Lower SMS concurrency/quota per tenant and provider, open a circuit breaker, and keep messages in bounded delayed retry. Status-read APIs and other tenants continue operating. Do not purge the backlog or replay immediately when the provider recovers.
 
-**Verification:** downstream call rate giảm; budget theo tenant hoạt động; message không mất; đối soát SMS đã gửi và idempotency trước redrive.
+**Verification:** Downstream call rate drops; per-tenant budgets enforce limits; messages are not lost; reconcile already-sent SMS and idempotency before redrive.
 
-### 14.4. URL preview bị khai thác SSRF
+### 14.4. URL Preview Exploited for SSRF
 
-**Evidence:** destination policy ghi nhận request tới link-local/private address; redirect hoặc DNS variation có thể bypass validation.
+**Evidence:** Destination policies log requests to link-local/private addresses; redirects or DNS variations may bypass validation.
 
-**Containment:** disable preview/fetch operation hoặc áp dụng egress deny cho destination class; giữ upload/download nội bộ không liên quan hoạt động. Thu hồi/rotate credential nếu outbound request đã gửi header secret tới host không tin cậy.
+**Containment:** Disable preview/fetch operations or apply egress denies for destination classes; keep unrelated internal uploads/downloads active. Revoke/rotate credentials if outbound requests sent secret headers to untrusted hosts.
 
-**Verification:** test redirect, A/AAAA, CNAME, IPv4/IPv6 và DNS rebinding bằng resolver/transport cô lập; xác minh không có connection tới destination bị chặn.
+**Verification:** Test redirects, A/AAAA, CNAME, IPv4/IPv6, and DNS rebinding using an isolated resolver/transport; verify no connections reach blocked destinations.
 
-### 14.5. Một version cũ bỏ qua control mới
+### 14.5. Legacy Version Bypasses New Controls
 
-**Evidence:** V2 có tenant authorization nhưng V1 còn route legacy truy cập cùng service.
+**Evidence:** V2 enforces tenant authorization while V1 keeps a legacy route reaching the same service.
 
-**Containment:** chặn V1 operation/alias tại gateway và application boundary, thông báo migration theo quy trình. Kiểm tra header-based version, rewrite và direct route.
+**Containment:** Block V1 operations/aliases at gateway and application boundaries and notify consumers of migration per procedure. Check header-based versioning, rewrites, and direct routes.
 
-**Verification:** mọi route V1/alias bị chặn; V2 vẫn áp dụng authorization; không có fallback tự động sang route cũ.
+**Verification:** All V1 routes/aliases are blocked; V2 continues enforcing authorization; no automatic fallback routes to legacy paths.
 
-## 15. Monitoring trong thời gian containment
+## 15. Monitoring During Containment
 
-Theo dõi cả hiệu quả chặn và tác động phụ. Một rule có thể block đúng attacker nhưng cũng có thể block nhiều consumer hợp lệ.
+Monitor both blocking effectiveness and side effects. A rule may block the attacker while also blocking many legitimate consumers.
 
-Metric và event nên gồm:
+Metrics and events should include:
 
-- Số request bị chặn theo incident rule, operation và identity category.
-- Tỷ lệ request bị chặn theo client/tenant đã xác minh.
-- Credential cũ tiếp tục được sử dụng sau revoke.
-- Request chuyển sang version/alias/route khác.
-- Side effect downstream trước/sau containment.
-- False-positive signal và support error từ consumer hợp lệ.
-- Policy propagation lag và số instance chưa áp dụng version mới.
-- Queue backlog, oldest message age, DLQ depth và provider cost.
-- Thay đổi rate của `401`, `403`, `404`, `429` và `503` theo operation.
+- Blocked request counts by incident rule, operation, and identity category.
+- Blocked request rates by verified client/tenant.
+- Continued usage of old credentials after revocation.
+- Requests shifting to alternate versions, aliases, or routes.
+- Downstream side effects before vs. after containment.
+- False-positive signals and support errors from legitimate consumers.
+- Policy propagation lag and count of instances not yet on the new version.
+- Queue backlogs, oldest message age, DLQ depth, and provider costs.
+- Changes in `401`, `403`, `404`, `429`, and `503` rates per operation.
 
-Không đưa token, email, raw payload hoặc correlation ID thành metric label. Dùng event/log có quyền truy cập để điều tra chi tiết và aggregate metric có cardinality hữu hạn.
+Never use tokens, emails, raw payloads, or correlation IDs as metric labels. Use access-controlled events/logs for detailed investigation and bounded-cardinality aggregate metrics.
 
-### 15.1. Alert khi containment không có hiệu lực
+### 15.1. Alerting When Containment Is Ineffective
 
-Phát cảnh báo khi request bị chặn tiếp tục xuất hiện qua một route khác, credential đã revoke vẫn được chấp nhận, policy version không đồng nhất giữa instance hoặc side effect vẫn tăng sau khi disable producer. Đây là dấu hiệu enforcement point chưa bao phủ mọi đường hoặc trạng thái cache chưa được cập nhật.
+Alert when blocked requests continue arriving via another route, revoked credentials remain accepted, policy versions diverge across instances, or side effects keep rising after disabling producers. These indicate enforcement points do not cover every path or caches have not updated.
 
-### 15.2. Alert khi containment quá rộng
+### 15.2. Alerting When Containment Is Too Broad
 
-Theo dõi tỷ lệ request hợp lệ bị từ chối, tenant/client không liên quan bị ảnh hưởng, backlog và SLA. Nếu collateral impact vượt ngưỡng, incident owner cần xem lại scope và chọn control hẹp hơn nếu không làm giảm hiệu quả chặn.
+Monitor legitimate request rejection rates, impacted unrelated tenants/clients, backlogs, and SLAs. If collateral impact exceeds thresholds, the incident owner should review scope and select a narrower control if doing so preserves blocking effectiveness.
 
-## 16. Lỗi thiết kế thường gặp
+## 16. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Tắt toàn bộ API khi một key bị lộ | Gián đoạn client không liên quan | Revoke đúng credential/client |
-| Chỉ block IP | Attacker đổi IP; NAT làm ảnh hưởng khách hàng khác | Dựa trên identity đã xác minh, IP là lớp phụ |
-| Tin `X-Client-Id` từ request | Attacker giả client hoặc gây khóa nhầm | Lấy identity từ authentication context |
-| Chỉ chặn một path | Alias, version, GraphQL hoặc worker vẫn hoạt động | Inventory mọi adapter và side effect |
-| Chặn ở gateway nhưng service có đường direct | Bypass enforcement point | Network isolation và service-side policy |
-| Disable toàn tenant khi chỉ một operation abuse | Ảnh hưởng rộng và khó khôi phục | Operation-scoped quota/deny trước nếu đủ |
-| Tắt authorization để duy trì availability | Mở rộng data exposure | Fail closed operation nhạy cảm |
-| JWT client bị disable nhưng token cũ vẫn hợp lệ | Attacker tiếp tục dùng token đã phát hành | Xác minh revocation semantics/JTI/TTL/introspection |
-| Kill switch không expiry/owner | Rule khẩn cấp thành cấu hình vĩnh viễn | Owner, audit, expiry và review |
-| Config báo cập nhật nhưng data plane chưa đổi | Request vẫn đi qua instance/cache cũ | Verify trên mọi region/instance |
-| Xóa queue để dừng abuse | Mất evidence và giao dịch hợp lệ | Pause/quarantine, phân loại và đối soát |
-| Redrive toàn backlog cùng lúc | Retry storm mới và side effect trùng | Batch, rate limit, idempotency và stop condition |
-| Mở lại chỉ vì alert giảm | Lỗ hổng gốc vẫn còn | Root-cause fix và security regression trước recovery |
+| Shutting down the entire API when one key leaks | Disrupts unrelated clients | Revoke the exact credential/client |
+| Blocking only by IP | Attacker changes IPs; NAT harms other customers | Base on verified identity; IP as a secondary layer |
+| Trusting `X-Client-Id` from request | Attacker spoofs clients or triggers wrong lockouts | Derive identity from authentication context |
+| Blocking only one path | Aliases, versions, GraphQL, or workers remain active | Inventory all adapters and side effects |
+| Blocking at gateway while service has direct routes | Enforcement point bypassed | Network isolation and service-side policy |
+| Disabling whole tenant when one operation is abused | Wide impact and hard recovery | Operation-scoped quota/deny first if sufficient |
+| Disabling authorization to keep availability | Expands data exposure | Fail closed on sensitive operations |
+| Disabling JWT client while old tokens remain valid | Attacker keeps using issued tokens | Verify revocation semantics/JTI/TTL/introspection |
+| Kill switches without expiry/owner | Emergency rules become permanent config | Owner, audit, expiry, and review |
+| Control plane reports updated but data plane unchanged | Requests pass through stale instances/caches | Verify across every region/instance |
+| Deleting queues to stop abuse | Loses evidence and legitimate transactions | Pause/quarantine, triage, and reconcile |
+| Redriving whole backlog at once | New retry storm and duplicate side effects | Batching, rate limits, idempotency, stop conditions |
+| Reopening just because alerts dropped | Root vulnerability remains | Root-cause fix and security regression before recovery |
 
-## 17. Checklist containment và recovery
+## 17. Containment and Recovery Checklist
 
-### Khi bắt đầu incident
+### When Starting an Incident
 
-- [ ] Xác định operation, route/version, side effect và dữ liệu có thể bị ảnh hưởng.
-- [ ] Xác minh client/principal/tenant từ authentication context, không từ input tự khai.
-- [ ] Ghi evidence, thời điểm, confidence và các giả thuyết chưa xác minh.
-- [ ] Bảo toàn log/audit/config snapshot theo incident procedure.
-- [ ] Viết containment statement nêu rõ scope, enforcement point, owner và review time.
+- [ ] Identify affected operations, routes/versions, side effects, and data.
+- [ ] Verify client/principal/tenant from authentication context, not self-declared inputs.
+- [ ] Record evidence, timestamps, confidence, and unverified hypotheses.
+- [ ] Preserve logs/audits/config snapshots per incident procedure.
+- [ ] Write a containment statement specifying scope, enforcement point, owner, and review time.
 
-### Khi áp dụng containment
+### When Applying Containment
 
-- [ ] Chọn credential/client/operation/tenant/dependency nhỏ nhất đủ hiệu quả.
-- [ ] Revoke credential tại nơi thực sự xác thực; kiểm tra token đã phát hành và cache.
-- [ ] Bao phủ route alias, API version, method, GraphQL/RPC và async worker.
-- [ ] Giữ authentication, authorization, tenant isolation và validation.
-- [ ] Kill switch có owner, audit, expiry/review và fail-safe behavior.
-- [ ] Xác minh request bị chặn và request không liên quan vẫn hoạt động.
-- [ ] Xác minh database, queue, provider và outbound side effect.
-- [ ] Theo dõi propagation lag, false positive và dấu hiệu attacker chuyển đường.
+- [ ] Select the smallest effective credential/client/operation/tenant/dependency control.
+- [ ] Revoke credentials at the actual verification point; check issued tokens and caches.
+- [ ] Cover route aliases, API versions, methods, GraphQL/RPC, and async workers.
+- [ ] Maintain authentication, authorization, tenant isolation, and validation.
+- [ ] Kill switches have owners, audits, expiry/review, and fail-safe behavior.
+- [ ] Verify blocked requests fail and unrelated requests still succeed.
+- [ ] Verify database, queue, provider, and outbound side effects.
+- [ ] Monitor propagation lag, false positives, and signs of attackers pivoting paths.
 
-### Khi khôi phục
+### When Recovering
 
-- [ ] Root cause đã sửa hoặc có compensating control được phê duyệt.
-- [ ] Credential mới đã phát hành; credential cũ đã bị vô hiệu ở mọi enforcement point.
-- [ ] Authorization/validation/SSRF/resource policy có regression test.
-- [ ] Backlog và ambiguous outcome đã được đối soát; redrive có giới hạn.
-- [ ] Canary client/tenant được mở trước; guardrail và stop condition đang hoạt động.
-- [ ] Gỡ rule tạm thời có audit; không rollback về cấu hình yếu hơn.
-- [ ] Incident record có owner, evidence, impact, thay đổi và bài học sau sự cố.
+- [ ] Root cause is fixed or an approved compensating control is active.
+- [ ] New credentials issued; old credentials invalidated across all enforcement points.
+- [ ] Authorization/validation/SSRF/resource policies have regression tests.
+- [ ] Backlogs and ambiguous outcomes reconciled; redrives bounded.
+- [ ] Canary client/tenant enabled first; guardrails and stop conditions active.
+- [ ] Temporary rules removed with audits; never roll back to weaker config.
+- [ ] Incident record contains owners, evidence, impact, changes, and post-incident lessons.
 
-## Kết luận
+## Conclusion
 
-Containment API hiệu quả bắt đầu từ việc xác định đúng credential, client, principal, tenant, operation và side effect bị ảnh hưởng. Chọn enforcement point nhỏ nhất đủ chặn hành vi nguy hiểm, giữ nguyên các security invariant, bảo toàn evidence và xác minh cả request bị chặn lẫn traffic không liên quan. Với credential compromise, kiểm tra cả token đã phát hành; với async và outbound integration, xử lý backlog và side effect đang chạy; khi recovery, mở lại theo canary sau khi root cause đã được khắc phục. Mọi rule khẩn cấp cần owner, audit và thời hạn review để biện pháp tạm thời không trở thành cấu hình mơ hồ lâu dài.
+Effective API containment starts by identifying the exact affected credentials, clients, principals, tenants, operations, and side effects. Choose the smallest enforcement point sufficient to stop dangerous behavior, uphold security invariants, preserve evidence, and verify both blocked requests and unrelated traffic. For credential compromise, inspect already-issued tokens; for async and outbound integrations, address backlogs and in-flight side effects; during recovery, reopen via canaries only after root causes are fixed. Every emergency rule needs an owner, audit trail, and review deadline so temporary measures never turn into long-lived ambiguous configurations.

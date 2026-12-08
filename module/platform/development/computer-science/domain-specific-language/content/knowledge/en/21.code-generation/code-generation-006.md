@@ -1,10 +1,10 @@
-# Chú thích nguồn trong quá trình sinh mã DSL
+# Source Annotations in DSL Code Generation
 
-Khi một DSL (*Domain-Specific Language*) được biên dịch hoặc chuyển thành ngôn ngữ đích, mã được sinh ra thường có cấu trúc khác với văn bản nguồn. Một câu lệnh DSL có thể tạo ra nhiều dòng mã, nhiều câu lệnh đích hoặc một đoạn mã trung gian. Khi lỗi xuất hiện trong mã được sinh, người dùng cần biết lỗi đó bắt nguồn từ phần nào của DSL.
+When a DSL (*Domain-Specific Language*) is compiled or transformed into a target language, the generated code often differs structurally from the source text. One DSL statement may produce many lines of code, multiple target statements, or intermediate code snippets. When errors appear in the generated code, users need to know which part of the DSL caused them.
 
-**Chú thích nguồn** (*source annotations*) là metadata gắn với cấu trúc hoặc đoạn mã được sinh ra để giữ lại nguồn gốc của nó. Thông tin này có thể gồm tệp DSL, dòng, cột, vùng văn bản, node AST, quy tắc sinh mã hoặc chuỗi các bước biến đổi. Compiler, runtime, debugger và editor dùng thông tin đó để liên hệ mã đích với mã nguồn DSL.
+**Source annotations** are metadata attached to generated constructs or code snippets to preserve their origin. This information may include DSL file, line, column, text span, AST node, code generation rule, or a chain of transformation steps. Compilers, runtimes, debuggers, and editors use this information to relate target code back to DSL source code.
 
-Ví dụ, người dùng viết:
+For example, a user writes:
 
 ```text
 rule "free-shipping" {
@@ -13,7 +13,7 @@ rule "free-shipping" {
 }
 ```
 
-Compiler có thể sinh mã JavaScript:
+The compiler may generate JavaScript code:
 
 ```javascript
 if (order.total >= 500000) {
@@ -21,24 +21,24 @@ if (order.total >= 500000) {
 }
 ```
 
-Nếu dòng gán trong JavaScript gây lỗi, thông tin chú thích nguồn giúp công cụ chỉ người dùng về dòng gán trong tệp DSL. Nếu không có thông tin này, người dùng có thể chỉ nhìn thấy tên tệp tạm hoặc dòng trong mã JavaScript đã sinh, vốn không phản ánh cấu trúc họ đã viết.
+If the assignment line in JavaScript causes an error, source annotation information helps tooling direct the user to the assignment line in the DSL file. Without this information, users might only see temporary file names or line numbers in generated JavaScript, which do not reflect the structure they wrote.
 
-Chú thích nguồn là một phần quan trọng của code generation. Nó hỗ trợ diagnostics, debugging, stack trace, profiling, coverage, tracing và khả năng giải thích hành vi của mã đích.
+Source annotations are an important part of code generation. They support diagnostics, debugging, stack traces, profiling, coverage, tracing, and explainability of target code behavior.
 
-## 1. Chú thích nguồn là gì?
+## 1. What Are Source Annotations?
 
-**Source annotation** là metadata mô tả mối liên hệ giữa một thành phần trong mã được sinh ra và nguồn đã tạo ra nó. Nó có thể được lưu trong AST, IR, bảng ánh xạ riêng, debug information hoặc được xuất thành directive hay comment trong mã đích.
+A **source annotation** is metadata describing the relationship between an element in generated code and the source that produced it. It can be stored in an AST, IR, a separate mapping table, debug information, or emitted as directives or comments in target code.
 
-Một source annotation thường trả lời các câu hỏi:
+A source annotation typically answers the questions:
 
-- Thành phần mã đích này được tạo từ tệp DSL nào?
-- Nó tương ứng với dòng, cột hoặc đoạn văn bản nào?
-- Node AST hay quy tắc DSL nào đã tạo ra nó?
-- Nó được sinh trực tiếp hay qua macro, template hoặc transformation?
-- Nếu mã đích được tạo từ nhiều vị trí nguồn, những vị trí nào có liên quan?
-- Nếu mã đích là phần compiler tự sinh, nó có nguồn gốc tổng hợp nào?
+- Which DSL file generated this target code element?
+- Which line, column, or text span does it correspond to?
+- Which AST node or DSL rule produced it?
+- Was it generated directly, or via a macro, template, or transformation?
+- If the target code was generated from multiple source locations, which locations are involved?
+- If the target code was synthesized by the compiler, what synthetic origin does it have?
 
-Ví dụ, một node trong IR có thể mang metadata:
+For example, a node in the IR might carry metadata:
 
 ```text
 GeneratedInstruction {
@@ -55,92 +55,92 @@ GeneratedInstruction {
 }
 ```
 
-Metadata này không nhất thiết xuất hiện trong mã thực thi. Compiler có thể giữ nó trong bộ nhớ, ghi vào source map hoặc chuyển thành debug symbol tùy target.
+This metadata does not necessarily appear in executable code. The compiler may keep it in memory, write it to a source map, or translate it into debug symbols depending on the target.
 
-### Source annotation không chỉ là comment
+### Source Annotations Are More Than Comments
 
-Comment như:
+A comment like:
 
 ```javascript
 // Generated from shipping.dsl, line 3
 shipping.fee = 0;
 ```
 
-có thể giúp người đọc mã sinh hiểu nguồn gốc, nhưng comment chỉ là văn bản. Debugger hoặc runtime không tự hiểu comment đó nếu không có công cụ riêng để phân tích.
+can help human readers of generated code understand its origin, yet comments are just plain text. Debuggers or runtimes cannot automatically interpret them without dedicated parsing tools.
 
-Source annotation có cấu trúc có thể được máy xử lý, kiểm tra, biến đổi và xuất sang định dạng mà debugger hiểu. Comment sinh ra chỉ là một trong nhiều cách trình bày metadata nguồn.
+Structured source annotations can be machine-processed, validated, transformed, and exported into formats understood by debuggers. Generated comments are merely one of many ways to present source metadata.
 
-## 2. Vì sao code generation cần giữ thông tin nguồn?
+## 2. Why Does Code Generation Need to Preserve Source Information?
 
-Mã DSL thường được viết bằng ngôn ngữ gần với miền nghiệp vụ, còn mã đích được tổ chức để phù hợp với runtime hoặc nền tảng. Sự khác biệt đó làm mất mối liên hệ trực tiếp giữa dòng nguồn và dòng đích.
+DSL code is written in terms close to the business domain, whereas target code is organized to fit the runtime or platform. That gap breaks the direct correspondence between source lines and target lines.
 
-Chú thích nguồn giúp:
+Source annotations help:
 
-### Hiển thị lỗi tại nơi người dùng viết
+### Displaying Errors Where the User Wrote Code
 
-Nếu mã sinh ném exception, compiler hoặc runtime có thể ánh xạ vị trí lỗi trở lại DSL thay vì chỉ hiển thị vị trí trong tệp sinh.
+If generated code throws an exception, the compiler or runtime can map the error location back to the DSL rather than showing only a position in the generated file.
 
-### Debug theo khái niệm của DSL
+### Debugging in DSL Concepts
 
-Người dùng có thể đặt breakpoint tại rule, biểu thức hoặc action DSL. Debugger ánh xạ breakpoint đó sang vị trí tương ứng trong mã đích.
+Users can set breakpoints at DSL rules, expressions, or actions. The debugger maps those breakpoints to the corresponding locations in target code.
 
-### Hiểu hành vi được sinh
+### Understanding Generated Behavior
 
-Khi một câu lệnh DSL tạo ra nhiều lệnh đích, source mapping giúp giải thích lệnh nào thuộc về câu lệnh nguồn nào.
+When one DSL statement produces multiple target instructions, source mappings help explain which instructions belong to which source statement.
 
-### Hỗ trợ coverage và profiling
+### Supporting Coverage and Profiling
 
-Kết quả coverage hoặc thời gian thực thi có thể được tổng hợp theo rule DSL thay vì chỉ theo hàm hoặc dòng mã đích.
+Coverage metrics or execution times can be aggregated by DSL rule rather than solely by target functions or code lines.
 
-### Hỗ trợ công cụ phân tích
+### Supporting Analysis Tools
 
-Editor, linter, debugger, tracer và công cụ kiểm tra bảo mật có thể dùng cùng metadata để đưa ra kết quả theo ngôn ngữ nguồn.
+Editors, linters, debuggers, tracers, and security checkers can use the same metadata to report findings in the source language.
 
-### Bảo trì compiler
+### Maintaining the Compiler
 
-Khi thuật toán sinh mã thay đổi, source metadata giúp xác định transformation nào tạo ra một đoạn mã và vì sao vị trí đích liên hệ với vị trí nguồn.
+When code generation algorithms change, source metadata helps identify which transformation produced a piece of code and why a target location relates to a source location.
 
-## 3. Phân biệt source location, source span và source origin
+## 3. Distinguishing Source Location, Source Span, and Source Origin
 
-Ba khái niệm này thường liên quan nhưng không hoàn toàn giống nhau.
+These three concepts are related but not identical.
 
-### Source location – vị trí nguồn
+### Source Location
 
-Một vị trí xác định một điểm trong văn bản, thường gồm source hoặc file identifier, dòng, cột và offset trong chuỗi nguồn.
+A location identifies a single point in text, typically containing source or file identifier, line, column, and character offset in the source string.
 
-Ví dụ: tệp shipping.dsl, dòng 3, cột 10.
+Example: file shipping.dsl, line 3, column 10.
 
-### Source span – vùng nguồn
+### Source Span
 
-Một span xác định đoạn văn bản bắt đầu và kết thúc tại hai vị trí. Nó phù hợp để đánh dấu cả biểu thức hoặc câu lệnh.
+A span identifies a text segment starting and ending at two positions. It is suited for marking an entire expression or statement.
 
-Ví dụ, trong biểu thức:
+For example, in the expression:
 
 ```text
 when order.total >= 500000
 ```
 
-span có thể bao phủ toàn bộ biểu thức điều kiện hoặc chỉ token 500000, tùy node cần gắn metadata.
+the span can cover the entire conditional expression or only the token 500000, depending on which node carries the metadata.
 
-Một quy ước phổ biến là dùng khoảng nửa mở: offset bắt đầu được tính vào vùng, offset kết thúc nằm ngay sau vùng. Độ dài vùng bằng endOffset trừ startOffset.
+A common convention uses half-open intervals: the start offset is inclusive, while the end offset lies immediately past the region. Region length equals endOffset minus startOffset.
 
-### Source origin – nguồn gốc
+### Source Origin
 
-Origin mô tả thành phần mã đích được tạo ra từ đâu và qua những bước nào. Nó có thể chứa một span chính, nhiều span liên quan, macro expansion, template hoặc node tổng hợp.
+Origin describes where a generated element came from and through which steps. It can contain a primary span, multiple related spans, macro expansions, templates, or synthetic nodes.
 
-Ví dụ, một câu lệnh audit có thể sinh thêm lệnh kiểm tra quyền và ghi log. Những lệnh này không có token tương ứng trực tiếp trong DSL nhưng vẫn có origin là câu lệnh audit đã kích hoạt chúng.
+For example, an audit statement may emit permission checks and log statements. Those instructions have no direct tokens in the DSL, yet still carry the origin of the audit statement that triggered them.
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Answers Question | Example |
 |---|---|---|
-| Source location | Ở điểm nào? | Tệp A, dòng 8, cột 4 |
-| Source span | Đoạn nào? | Từ offset 30 đến 48 |
-| Source origin | Được tạo từ đâu và qua bước nào? | Node RuleAction sau khi mở rộng macro |
+| Source location | At which point? | File A, line 8, column 4 |
+| Source span | Which segment? | From offset 30 to 48 |
+| Source origin | Created from where and via what steps? | RuleAction node after macro expansion |
 
-Một hệ thống code generation tốt nên phân biệt vị trí chính xác với nguồn gốc mang tính truy vết. Một đoạn mã đích có thể có source span chính để hiển thị và origin chain để giải thích quá trình tạo ra nó.
+A good code generation system should distinguish exact positions from traceable provenance. A piece of target code can have a primary source span for display and an origin chain to explain how it was produced.
 
-## 4. Source annotation đi qua pipeline như thế nào?
+## 4. How Source Annotations Flow Through the Pipeline
 
-Để metadata nguồn còn tồn tại đến mã đích, mỗi giai đoạn cần giữ hoặc chuyển tiếp thông tin đó.
+For source metadata to survive through to target code, every stage must preserve or forward it.
 
 ```mermaid
 flowchart TD
@@ -151,27 +151,27 @@ flowchart TD
     E --> F["Code generation"]
     F --> G["Generated code + source map/debug info"]
     G --> H["Runtime / debugger / editor"]
-    H --> I["Hiển thị vị trí DSL gốc"]
+    H --> I["Display original DSL location"]
 ```
 
-Một luồng điển hình:
+A typical flow:
 
-1. **Lexer** gắn vị trí nguồn cho token.
-2. **Parser** kết hợp token thành AST và xác định span của node.
-3. **Semantic analysis** bổ sung symbol, type hoặc origin cần thiết.
-4. **Lowering** chuyển AST sang IR và truyền metadata sang node mới.
-5. **Optimization** thay đổi cấu trúc nhưng giữ hoặc kết hợp origin phù hợp.
-6. **Code generator** ghi nhận vị trí đích tương ứng với origin.
-7. **Source map hoặc debug information** được xuất cùng artifact.
-8. **Runtime/tooling** dùng mapping để hiển thị vị trí DSL.
+1. **Lexer** attaches source spans to tokens.
+2. **Parser** combines tokens into AST nodes and determines node spans.
+3. **Semantic analysis** enriches symbols, types, or origins as needed.
+4. **Lowering** converts AST to IR and propagates metadata to new nodes.
+5. **Optimization** transforms structure while preserving or combining appropriate origins.
+6. **Code generator** records target positions corresponding to origins.
+7. **Source maps or debug information** are emitted alongside artifacts.
+8. **Runtime/tooling** uses mappings to display DSL locations.
 
-Nếu metadata bị bỏ ở một bước, các bước sau có thể không khôi phục được mối liên hệ chính xác. Vì vậy, source annotation cần được xem như một phần dữ liệu xuyên suốt pipeline, không phải chi tiết thêm vào cuối quá trình.
+If metadata is dropped at any step, later steps may fail to recover accurate links. Therefore, source annotations must be treated as first-class data flowing through the pipeline, not an afterthought appended at the end.
 
-## 5. Lưu metadata nguồn trong AST và IR
+## 5. Storing Source Metadata in AST and IR
 
-Một node AST có thể giữ source span ngay khi parser tạo nó.
+An AST node can hold a source span as soon as the parser constructs it.
 
-Ví dụ mô hình khái niệm:
+Conceptual model example:
 
 ```text
 BinaryExpression {
@@ -186,7 +186,7 @@ BinaryExpression {
 }
 ```
 
-Khi lowering node này sang IR, compiler có thể giữ metadata:
+When lowering this node to IR, the compiler can retain metadata:
 
 ```text
 CompareInstruction {
@@ -200,85 +200,85 @@ CompareInstruction {
 }
 ```
 
-### Gắn metadata trực tiếp vào node
+### Attaching Metadata Directly to Nodes
 
-Ưu điểm:
+Advantages:
 
-- Metadata luôn đi cùng node.
-- Transformation có thể nhận node và origin trong cùng một đối tượng.
-- Dễ tạo diagnostic từ AST hoặc IR.
+- Metadata always travels with the node.
+- Transformations receive both node and origin in a single object.
+- Easy to emit diagnostics from AST or IR.
 
-Hạn chế:
+Limitations:
 
-- Node chứa nhiều dữ liệu hơn.
-- Equality và hashing cần xác định metadata có tham gia hay không.
-- Một node có thể cần nhiều nguồn gốc nhưng trường đơn giản chỉ lưu được một span.
+- Nodes hold more data.
+- Equality and hashing must specify whether metadata participates.
+- A node may need multiple origins while a simple field stores only one span.
 
-### Dùng side table
+### Using a Side Table
 
-Một lựa chọn khác là lưu node ID hoặc node identity trong một bảng riêng, rồi ánh xạ tới source metadata.
+Another option is storing node IDs or node identities in a separate table mapped to source metadata.
 
-Ưu điểm:
+Advantages:
 
-- Cấu trúc ngữ nghĩa của AST ít phụ thuộc vào tooling.
-- Có thể lưu nhiều loại metadata theo từng giai đoạn.
-- Không phải sao chép metadata vào mọi node.
+- AST semantic structure depends less on tooling.
+- Multiple kinds of metadata can be stored per stage.
+- Avoids copying metadata into every node.
 
-Hạn chế:
+Limitations:
 
-- Bảng cần vòng đời phù hợp với AST.
-- Transformation tạo node mới cần cập nhật mapping.
-- Nếu node bị loại bỏ hoặc ID được tái sử dụng, bảng có thể chứa dữ liệu lỗi thời.
+- The table needs a lifecycle aligned with the AST.
+- Transformations creating new nodes must update mappings.
+- If nodes are removed or IDs reused, the table can retain stale data.
 
-Lựa chọn phụ thuộc kiến trúc compiler. Điều quan trọng là mọi transformation phải có quy tắc rõ ràng về metadata.
+The choice depends on compiler architecture. What matters is that every transformation has clear rules for metadata.
 
-## 6. Source map là gì?
+## 6. What Is a Source Map?
 
-**Source map** là dữ liệu ánh xạ vị trí trong một tệp được sinh ra về vị trí trong tệp nguồn ban đầu. Nó thường được dùng khi mã nguồn được chuyển đổi hoặc nén, chẳng hạn JavaScript/TypeScript, CSS hoặc các ngôn ngữ được biên dịch sang JavaScript.
+A **source map** is data mapping positions in a generated file back to positions in the original source file. It is commonly used when code is transpiled or minified, such as JavaScript/TypeScript, CSS, or languages compiled to JavaScript.
 
-Ví dụ:
+Example:
 
-- shipping.dsl là tệp nguồn.
-- rules.generated.js là mã được sinh.
-- rules.generated.js.map lưu các mapping giữa vị trí trong JavaScript và vị trí trong DSL.
+- shipping.dsl is the source file.
+- rules.generated.js is the generated code.
+- rules.generated.js.map stores mappings between JavaScript positions and DSL positions.
 
-Khi runtime hoặc debugger báo lỗi tại một vị trí của mã JavaScript, công cụ có thể tra source map để hiển thị vị trí tương ứng trong shipping.dsl.
+When a runtime or debugger reports an error at a JavaScript position, tools look up the source map to display the corresponding position in shipping.dsl.
 
-### Ánh xạ không nhất thiết là một-một
+### Mappings Are Not Necessarily One-to-One
 
-Một câu lệnh DSL có thể sinh nhiều dòng mã. Nhiều vị trí đích có thể cùng trỏ về một span nguồn.
+One DSL statement can generate many lines of code. Multiple target positions can point back to one source span.
 
-Ngược lại, một biểu thức DSL có thể được chia thành nhiều đoạn mã đích. Khi đó, một span nguồn có thể liên hệ với nhiều đoạn đích.
+Conversely, one DSL expression can be split across multiple target snippets. Thus, one source span can relate to multiple target regions.
 
-Source map thường lưu các điểm hoặc đoạn mapping chứ không phải một phép biến đổi một-một hoàn hảo.
+Source maps usually store mapping points or segments rather than an exact bijection.
 
-### Source map không phải mã nguồn
+### Source Maps Are Not Source Code
 
-Source map không thay thế tệp DSL hoặc mã đích. Nó là metadata bổ sung. Nếu source map thiếu, sai hoặc không được runtime/tooling nạp, lỗi có thể chỉ hiện ở mã đã sinh.
+A source map does not replace the DSL file or target code. It is supplementary metadata. If a source map is missing, incorrect, or unloaded by runtime/tooling, errors may appear only in generated code.
 
-## 7. Các kiểu ánh xạ nguồn
+## 7. Types of Source Mapping
 
-Tùy compiler và target, có thể chọn mức độ ánh xạ khác nhau.
+Depending on the compiler and target, different levels of mapping granularity can be chosen.
 
-### Line mapping – ánh xạ theo dòng
+### Line Mapping
 
-Mỗi dòng mã đích được gắn với một dòng DSL. Cách này đơn giản và đủ cho một số compiler nhỏ, nhưng không thể chỉ chính xác một token trong dòng dài.
+Each line of target code is associated with a DSL line. This is simple and sufficient for some small compilers, yet cannot pinpoint a specific token on a long line.
 
-### Column mapping – ánh xạ theo cột
+### Column Mapping
 
-Mapping bao gồm cả dòng và cột. Nó giúp debugger hoặc editor đánh dấu đoạn nhỏ hơn.
+Mappings include both line and column. This lets debuggers or editors highlight smaller fragments.
 
-### Segment mapping – ánh xạ theo đoạn
+### Segment Mapping
 
-Mỗi đoạn mã đích có thể liên hệ với một span nguồn cụ thể. Cách này hữu ích khi một dòng đích chứa nhiều biểu thức được sinh từ các vị trí DSL khác nhau.
+Each target code segment can link to a specific source span. Useful when one target line contains multiple expressions generated from different DSL positions.
 
-### Node mapping – ánh xạ theo node
+### Node Mapping
 
-Mã đích liên hệ với node AST hoặc IR. Tooling có thể dùng node ID để hiển thị tên rule, action hoặc biểu thức, ngoài vị trí văn bản.
+Target code links to an AST or IR node. Tooling can use node IDs to display rule, action, or expression names in addition to text positions.
 
-### Origin-chain mapping – ánh xạ chuỗi nguồn gốc
+### Origin-Chain Mapping
 
-Mapping giữ nhiều bước trung gian, chẳng hạn:
+Mappings preserve multiple intermediate steps, such as:
 
 ```text
 DSL expression
@@ -288,13 +288,13 @@ DSL expression
     -> generated JavaScript
 ```
 
-Cách này đặc biệt hữu ích khi DSL có macro, template, include hoặc code generation nhiều tầng.
+This is especially useful when the DSL features macros, templates, includes, or multi-stage code generation.
 
-## 8. Source map cho mã JavaScript
+## 8. Source Maps for JavaScript Code
 
-Trong hệ sinh thái JavaScript, source map thường được xuất thành tệp JSON có metadata về tệp đích, tệp nguồn và các mapping.
+In the JavaScript ecosystem, source maps are typically emitted as JSON files containing metadata about the target file, source files, and mappings.
 
-Ví dụ cấu trúc rút gọn:
+Abbreviated structure example:
 
 ```json
 {
@@ -307,76 +307,76 @@ Ví dụ cấu trúc rút gọn:
 }
 ```
 
-Đây là ví dụ minh họa rất nhỏ; trường mappings thực tế dùng định dạng mã hóa compact, không phải văn bản mô tả trực tiếp từng dòng.
+This is a minimal illustrative example; the actual mappings field uses a compact encoded format rather than plain line-by-line descriptions.
 
-Các trường thường gặp:
+Common fields:
 
-- version: phiên bản định dạng source map.
-- file: tệp mã đích.
-- sourceRoot: gốc dùng để giải quyết đường dẫn nguồn.
-- sources: danh sách tệp nguồn.
-- names: danh sách tên symbol nếu có.
-- mappings: dữ liệu ánh xạ vị trí đã mã hóa.
-- sourcesContent: nội dung nguồn được nhúng, nếu công cụ chọn cung cấp.
+- version: source map format version.
+- file: target code file.
+- sourceRoot: root used to resolve source paths.
+- sources: list of source files.
+- names: list of symbol names if any.
+- mappings: encoded position mapping data.
+- sourcesContent: embedded source content, if the tool chooses to provide it.
 
-### Mappings được mã hóa như thế nào?
+### How Are Mappings Encoded?
 
-Source map phiên bản phổ biến dùng các segment được mã hóa bằng Base64 VLQ. Mapping thường mô tả các trường như:
+Common source map versions use segments encoded with Base64 VLQ. Mappings typically encode fields such as:
 
-- Generated column: cột trong tệp đích.
-- Source index: chỉ số tệp nguồn.
-- Original line: dòng trong nguồn.
-- Original column: cột trong nguồn.
-- Name index: chỉ số tên, nếu có.
+- Generated column: column in the target file.
+- Source index: index of the source file.
+- Original line: line in source.
+- Original column: column in source.
+- Name index: index of name, if present.
 
-Nhiều giá trị được lưu theo dạng delta so với segment trước để giảm kích thước. Người triển khai nên dùng thư viện hoặc định dạng chuẩn thay vì tự tạo chuỗi mapping không tương thích.
+Many values are delta-encoded relative to the previous segment to reduce size. Implementers should use standard libraries or spec-compliant formats rather than crafting incompatible mapping strings manually.
 
-### Gắn source map vào tệp đích
+### Attaching Source Maps to Target Files
 
-Một tệp JavaScript có thể chứa comment cuối tệp:
+A JavaScript file can include a trailing comment:
 
 ```javascript
 //# sourceMappingURL=rules.generated.js.map
 ```
 
-Comment này cho tooling biết vị trí source map. Nó không tự làm runtime hiểu DSL; công cụ hỗ trợ cần đọc mapping và biết nguồn tương ứng.
+This comment tells tooling where the source map resides. It does not magically make the runtime understand the DSL; supporting tools must read the map and resolve corresponding sources.
 
-## 9. Line directive trong mã đích
+## 9. Line Directives in Target Code
 
-Một số ngôn ngữ đích hỗ trợ directive để thông báo cho compiler hoặc runtime rằng các dòng tiếp theo có nguồn gốc từ tệp và dòng khác.
+Some target languages support directives instructing the compiler or runtime that subsequent lines originate from another file and line.
 
-Ví dụ trong C/C++:
+Example in C/C++:
 
 ```cpp
 #line 25 "shipping.dsl"
 shipping_fee = 0;
 ```
 
-Directive #line có thể làm compiler gắn diagnostics với vị trí shipping.dsl, dòng 25, dù câu lệnh thực tế nằm trong tệp sinh. Cú pháp và semantics cụ thể phụ thuộc ngôn ngữ đích.
+The `#line` directive can make the compiler attach diagnostics to shipping.dsl, line 25, even though the actual statement sits in a generated file. Exact syntax and semantics depend on the target language.
 
-C# cũng có directive #line để điều khiển vị trí nguồn mà compiler dùng trong diagnostics và debug information.
+C# also supports `#line` directives to control source locations used by the compiler for diagnostics and debug information.
 
-### Ưu điểm
+### Advantages
 
-- Dễ tích hợp khi target đã hỗ trợ line directive.
-- Có thể cải thiện vị trí trong compiler diagnostic mà không cần source map riêng.
-- Hữu ích cho mã được sinh từ template hoặc DSL.
+- Easy to integrate when the target already supports line directives.
+- Can improve locations in compiler diagnostics without a separate source map.
+- Useful for code generated from templates or DSLs.
 
-### Giới hạn
+### Limitations
 
-- Thường chủ yếu ánh xạ theo dòng, độ chính xác cột có thể hạn chế.
-- Directive có thể ảnh hưởng tới cách compiler hiển thị tên tệp và dòng.
-- Không phải ngôn ngữ đích nào cũng hỗ trợ.
-- Một dòng mã sinh từ nhiều span nguồn có thể không biểu diễn đầy đủ bằng một directive.
-- Directive không tự lưu origin chain của macro hoặc transformation.
+- Primarily maps by line; column precision may be limited.
+- Directives can affect how the compiler displays file names and lines.
+- Not all target languages support them.
+- A generated line derived from multiple source spans cannot be fully represented by a single directive.
+- Directives do not automatically store origin chains for macros or transformations.
 
-Line directive là một cơ chế của ngôn ngữ đích. Không nên giả định có thể chèn cùng cú pháp vào mọi target.
+Line directives are a target-language mechanism. Do not assume the same syntax can be inserted into every target.
 
-## 10. Debug information và symbol information
+## 10. Debug Information and Symbol Information
 
-Một compiler native có thể xuất **debug information** để debugger liên hệ instruction hoặc địa chỉ máy với source file, dòng, biến và phạm vi lexical.
+A native compiler can emit **debug information** so debuggers relate machine instructions or addresses to source files, lines, variables, and lexical scopes.
 
-Ví dụ, khi DSL được biên dịch thành mã native:
+For example, when a DSL compiles to native code:
 
 ```text
 shipping.dsl
@@ -386,27 +386,27 @@ shipping.dsl
     -> machine code + debug information
 ```
 
-Debug information có thể chứa:
+Debug information may include:
 
-- Tên tệp nguồn.
-- Dòng và cột.
-- Phạm vi lexical.
-- Tên biến và vị trí lưu trữ.
-- Kiểu dữ liệu.
-- Quan hệ giữa instruction và source location.
-- Thông tin về inline hoặc function được sinh.
+- Source file names.
+- Lines and columns.
+- Lexical scopes.
+- Variable names and storage locations.
+- Data types.
+- Relationships between instructions and source locations.
+- Information about inlining or generated functions.
 
-Trên các nền tảng khác nhau, debug information có thể được lưu theo định dạng như DWARF hoặc PDB. Compiler thường dùng backend và toolchain tương ứng để tạo dữ liệu này.
+Across platforms, debug information can be stored in formats like DWARF or PDB. Compilers usually rely on their corresponding backends and toolchains to produce this data.
 
-### Source annotation và debug symbol
+### Source Annotations vs. Debug Symbols
 
-Source annotation là thông tin nguồn ở mức mô hình hoặc pipeline compiler. Debug information là dạng dữ liệu cụ thể mà debugger/toolchain có thể sử dụng. Compiler có thể chuyển annotation thành debug information, nhưng hai khái niệm không đồng nhất.
+Source annotations represent source provenance at the compiler model or pipeline level. Debug information is a concrete data format consumable by debuggers/toolchains. The compiler can translate annotations into debug information, yet the two concepts are not identical.
 
-## 11. Chú thích nguồn dưới dạng comment hoặc header
+## 11. Source Annotations as Comments or Headers
 
-Một số compiler chèn comment vào mã được sinh để giúp người đọc hiểu tệp đó đến từ đâu.
+Some compilers insert comments into generated code to help readers see where the file came from.
 
-Ví dụ:
+Example:
 
 ```javascript
 // Generated from rules.dsl. Do not edit this file directly.
@@ -415,32 +415,32 @@ function evaluateShipping(order) {
 }
 ```
 
-Header này hữu ích để:
+This header is useful to:
 
-- Nhận biết tệp là generated artifact.
-- Chỉ ra nguồn hoặc lệnh tạo mã.
-- Cảnh báo người dùng không sửa trực tiếp tệp sinh.
-- Hỗ trợ truy tìm generator hoặc phiên bản DSL.
+- Identify the file as a generated artifact.
+- Indicate the source or code generation command.
+- Warn users not to edit generated files directly.
+- Help trace the generator or DSL version.
 
-Tuy nhiên, header comment không đủ để ánh xạ từng đoạn mã về DSL. Nó chỉ cung cấp thông tin ở mức tệp hoặc con người đọc được.
+However, header comments are insufficient for mapping individual code snippets back to the DSL. They only provide file-level or human-readable information.
 
-### Khi nào nên dùng comment?
+### When Should Comments Be Used?
 
-Comment phù hợp khi mục tiêu là giải thích nguồn gốc chung hoặc ghi chú về quy trình sinh. Nếu cần debugger, coverage hoặc diagnostic chính xác, nên dùng source map, line directive hoặc debug metadata.
+Comments are appropriate when the goal is explaining general origin or noting generation procedures. When precise debugger, coverage, or diagnostic support is needed, use source maps, line directives, or debug metadata.
 
-Không nên chèn comment cho mọi node nếu điều đó làm mã đích quá lớn hoặc gây nhiễu. Cần chọn mức chi tiết phù hợp với mục đích.
+Do not insert comments on every node if doing so bloats target code or creates noise. Choose a detail level suited to the goal.
 
-## 12. Một nguồn sinh ra nhiều đoạn mã
+## 12. One Source Generating Multiple Code Snippets
 
-Trong code generation, một node DSL có thể sinh nhiều đoạn mã đích.
+In code generation, a single DSL node can produce multiple target code snippets.
 
-Ví dụ:
+Example:
 
 ```text
 audit order
 ```
 
-có thể sinh:
+can generate:
 
 ```javascript
 checkPermission("order.read");
@@ -448,29 +448,29 @@ const value = loadOrder();
 writeAuditLog("order.read", value);
 ```
 
-Cả ba câu lệnh có thể có origin là một node audit order, dù chỉ một phần nội dung xuất hiện trực tiếp trong DSL.
+All three statements may share the origin of the single audit order node, even though only part of the content appears directly in the DSL.
 
-Compiler có thể gắn cùng source span cho cả ba đoạn, hoặc phân biệt:
+The compiler can attach the same source span to all three snippets, or distinguish:
 
-- checkPermission: sinh từ semantics của action.
-- loadOrder: liên hệ với tên order.
-- writeAuditLog: sinh tự động để thực hiện audit.
+- checkPermission: generated from action semantics.
+- loadOrder: linked to the order name.
+- writeAuditLog: auto-generated to perform auditing.
 
-Việc phân loại origin giúp debugger hoặc diagnostic giải thích mã nào được viết trực tiếp và mã nào do compiler thêm vào.
+Classifying origins helps debuggers or diagnostics explain which code was written directly and which code was added by the compiler.
 
-## 13. Nhiều nguồn tạo thành một đoạn mã
+## 13. Multiple Sources Forming One Code Snippet
 
-Trường hợp ngược lại cũng phổ biến: một đoạn mã đích được tạo từ nhiều node hoặc nhiều tệp nguồn.
+The converse case is also common: a single target code snippet is constructed from multiple nodes or multiple source files.
 
-Ví dụ, một template có thể kết hợp:
+For example, a template might combine:
 
-- Tên dịch vụ trong service.dsl.
-- Giá trị cấu hình trong environment.dsl.
-- Biểu thức điều kiện trong policy.dsl.
+- A service name from service.dsl.
+- Configuration values from environment.dsl.
+- Conditional expressions from policy.dsl.
 
-Mã sinh ra có thể chứa một lời gọi hàm tổng hợp từ cả ba nguồn. Một source location đơn không thể mô tả đầy đủ.
+The generated code may contain one combined function call from all three sources. A single source location cannot describe this completely.
 
-Có thể lưu:
+It can store:
 
 ```text
 GeneratedNode {
@@ -482,19 +482,19 @@ GeneratedNode {
 }
 ```
 
-Primary origin dùng để đặt vị trí chính trong diagnostics; related origins giúp giải thích các thành phần khác tham gia tạo ra kết quả.
+The primary origin sets the main location in diagnostics; related origins help explain other components contributing to the result.
 
-Compiler cần quy định cách chọn primary origin. Thông thường, đó là biểu thức hoặc khai báo trực tiếp chịu trách nhiệm cho hành vi được sinh; các nguồn còn lại được giữ làm related locations.
+The compiler must define how primary origins are selected. Typically, it is the expression or declaration directly responsible for the generated behavior; remaining sources are retained as related locations.
 
-## 14. Macro, template và include
+## 14. Macros, Templates, and Includes
 
-DSL có thể hỗ trợ macro, template hoặc include để tái sử dụng cấu trúc. Các cơ chế này tạo thêm tầng nguồn gốc.
+A DSL may support macros, templates, or includes to reuse structures. These mechanisms introduce additional provenance layers.
 
-### Macro expansion
+### Macro Expansion
 
-Một macro được gọi tại vị trí A nhưng phần thân macro được định nghĩa ở vị trí B. Mã đích có thể được tạo từ cả hai.
+A macro is called at location A while its body is defined at location B. Target code may be generated from both.
 
-Ví dụ:
+Example:
 
 ```text
 macro logAction(action) {
@@ -506,38 +506,38 @@ rule "publish" {
 }
 ```
 
-Khi lỗi xảy ra trong phần writeLog, người dùng có thể cần biết:
+When an error occurs inside writeLog, users may need to know:
 
-- Vị trí gọi macro logAction.
-- Vị trí định nghĩa macro.
-- Vị trí tham số action được truyền vào.
+- Call site of macro logAction.
+- Definition site of the macro.
+- Location of the action argument passed in.
 
-Một origin chain có thể giữ cả macro call site và macro definition site.
+An origin chain can retain both the macro call site and the macro definition site.
 
-### Template expansion
+### Template Expansion
 
-Template có thể kết hợp văn bản cố định với biểu thức DSL. Mỗi phần được sinh có thể có origin khác nhau: phần literal từ template, phần giá trị từ DSL.
+Templates can mix fixed text with DSL expressions. Each generated part can have a different origin: literals from the template, values from the DSL.
 
-### Include hoặc import nguồn
+### Source Includes or Imports
 
-Khi một tệp DSL include tệp khác, compiler cần giữ tên tệp gốc của từng node. Không nên gán mọi node về tệp gốc duy nhất chỉ vì quá trình biên dịch bắt đầu từ tệp đó.
+When one DSL file includes another, the compiler must preserve each node's original file name. Do not attribute every node to a single root file just because compilation started from that file.
 
-### Call site và definition site
+### Call Site and Definition Site
 
-Hai vị trí này có mục đích khác nhau:
+These two locations serve distinct purposes:
 
-- **Call site:** nơi macro/template được gọi.
-- **Definition site:** nơi macro/template được định nghĩa.
+- **Call site:** where the macro/template is invoked.
+- **Definition site:** where the macro/template is defined.
 
-Debugger có thể ưu tiên call site để người dùng hiểu hành động nào đã kích hoạt mã. Khi lỗi nằm trong nội dung macro, definition site cũng rất quan trọng.
+Debuggers may prioritize the call site so users understand which action triggered the code. When errors lie within macro contents, the definition site is also critical.
 
-## 15. Node tổng hợp và mã do compiler sinh
+## 15. Synthetic Nodes and Compiler-Generated Code
 
-Không phải mọi lệnh trong mã đích đều có một đoạn nguồn trực tiếp. Compiler có thể tạo khởi tạo biến tạm, kiểm tra null hoặc quyền truy cập, bộ điều phối, hàm wrapper, lệnh ghi log, mã quản lý vòng đời, nhánh mặc định hoặc cleanup.
+Not every instruction in target code has a direct source snippet. Compilers can emit temporary variable initializers, null or access checks, dispatchers, wrapper functions, log calls, lifecycle management code, default branches, or cleanup.
 
-Các node này là **synthetic nodes** hoặc generated nodes. Chúng cần được đánh dấu là do compiler sinh ra.
+These are **synthetic nodes** or generated nodes. They should be marked as compiler-generated.
 
-Ví dụ metadata:
+Metadata example:
 
 ```text
 GeneratedInstruction {
@@ -550,51 +550,51 @@ GeneratedInstruction {
 }
 ```
 
-Một node synthetic có thể liên hệ với một span nguồn gần nhất, nhưng cần phân biệt “được viết trực tiếp tại đây” với “được sinh vì quy tắc tại đây”. Nếu không, diagnostics có thể gây hiểu lầm rằng người dùng đã viết một câu lệnh mà thực tế compiler tự thêm.
+A synthetic node can link to the nearest source span, yet it must distinguish “written directly here” from “generated due to a rule here”. Otherwise, diagnostics can mislead users into thinking they wrote a statement that the compiler actually inserted.
 
-Một số lệnh runtime hoặc bootstrap có thể được sinh từ cấu hình compiler chứ không từ node DSL. Khi đó, origin có thể là compiler configuration, runtime prelude hoặc built-in template. Debugger có thể ẩn các node này trong chế độ người dùng, hoặc hiển thị chúng trong chế độ chi tiết.
+Some runtime or bootstrap instructions may be generated from compiler configuration rather than DSL nodes. In that case, the origin can be compiler configuration, runtime prelude, or a built-in template. Debuggers can hide these nodes in user mode or display them in verbose mode.
 
-## 16. Truyền source annotation qua optimization
+## 16. Propagating Source Annotations Through Optimizations
 
-Optimization có thể thay đổi, gộp hoặc loại bỏ node. Metadata nguồn phải được cập nhật theo transformation.
+Optimizations can alter, merge, or eliminate nodes. Source metadata must be updated alongside transformations.
 
-Ví dụ, DSL:
+For example, the DSL:
 
 ```text
 x = 2 + 3
 ```
 
-có thể được constant folding thành:
+can be constant-folded into:
 
 ```text
 x = 5
 ```
 
-Node mới không còn hai literal và toán tử riêng. Nó được tạo từ cả biểu thức 2 + 3, vì vậy origin nên trỏ về span của toàn biểu thức hoặc giữ related origins của các thành phần.
+The new node no longer has two separate literals and an operator. It was produced from the whole expression 2 + 3, so its origin should point to the span of the full expression or keep related origins of the operands.
 
-Các trường hợp phổ biến:
+Common cases:
 
-- **Constant folding:** node kết quả mang origin của biểu thức đã tính.
-- **Inlining:** mã được inline cần giữ cả vị trí call site và vị trí định nghĩa hàm.
-- **Dead code elimination:** node bị xóa không còn mapping thực thi; metadata có thể vẫn cần cho diagnostics tĩnh.
-- **Common subexpression elimination:** một instruction có thể đại diện cho nhiều vị trí nguồn.
-- **Loop transformation:** một node có thể được nhân bản thành nhiều instruction; mỗi bản sao cần origin phù hợp.
+- **Constant folding:** result node carries the origin of the evaluated expression.
+- **Inlining:** inlined code needs both the call site and function definition site.
+- **Dead code elimination:** removed nodes no longer have execution mappings; metadata may still be needed for static diagnostics.
+- **Common subexpression elimination:** one instruction may represent multiple source locations.
+- **Loop transformation:** one node may be duplicated into multiple instructions; each copy needs an appropriate origin.
 
-Mỗi transformation nên xác định node đầu vào nào tạo ra node đầu ra, origin nào được giữ làm primary, origin nào được giữ làm related, node mới có phải synthetic không, có cần giữ call site hoặc definition site không và metadata nào không còn ý nghĩa sau biến đổi.
+Every transformation should determine which input nodes produce which output nodes, which origin remains primary, which origins stay related, whether new nodes are synthetic, whether call/definition sites must be kept, and which metadata becomes obsolete after transformation.
 
-Không nên mặc định sao chép source span của node đầu tiên sang mọi node đầu ra. Điều đó có thể tạo mapping sai khi transformation kết hợp nhiều nguồn.
+Do not blindly copy the first node's source span to all output nodes. That creates inaccurate mappings when transformations combine multiple sources.
 
-## 17. Ánh xạ nguồn và diagnostics lúc runtime
+## 17. Source Mapping and Runtime Diagnostics
 
-Một runtime có thể báo lỗi khi thực thi mã đích. Nếu có source mapping, thông báo có thể được chuyển về DSL.
+A runtime can report errors while executing target code. With source mappings, messages can be translated back to the DSL.
 
-Ví dụ, generated code gây lỗi:
+For example, generated code triggers an error:
 
 ```javascript
 const result = order.total / order.itemCount;
 ```
 
-Nếu itemCount bằng 0, runtime có thể báo lỗi ở dòng JavaScript đã sinh. Source map hoặc debug metadata có thể ánh xạ về biểu thức DSL:
+If itemCount is 0, the runtime may report an error at the generated JavaScript line. A source map or debug metadata can map back to the DSL expression:
 
 ```text
 shipping.dsl:14:18
@@ -602,166 +602,165 @@ order.total / order.itemCount
                   ^^^^^^^^^^^^^
 ```
 
-Thông báo cuối cùng nên ưu tiên thông tin có ý nghĩa với người dùng DSL. Có thể cung cấp thêm vị trí mã đích trong phần chi tiết để hỗ trợ nhóm phát triển compiler.
+The final message should prioritize information meaningful to DSL users. Target code locations can additionally be provided in details to assist compiler developers.
 
-Một lỗi runtime có thể do cấu hình được khai báo ở nơi khác, do dữ liệu nhập vào hoặc do một điều kiện ở call site. Source map chỉ giúp liên hệ instruction với source origin; nó không tự xác định nguyên nhân nghiệp vụ cuối cùng.
+A runtime error may stem from configuration declared elsewhere, input data, or a condition at a call site. Source maps only relate instructions to source origins; they do not determine final business root causes on their own.
 
-Một hệ thống tốt có thể hiển thị vị trí DSL nơi thao tác được định nghĩa, vị trí DSL nơi rule được kích hoạt, dữ liệu hoặc điều kiện gây lỗi nếu được phép hiển thị và vị trí mã đích trong chế độ debug.
+A good system can display the DSL location where the operation was defined, the DSL location where the rule was triggered, offending data or conditions if permitted, and the target code location in debug mode.
 
-## 18. Breakpoint, stepping và coverage
+## 18. Breakpoints, Stepping, and Coverage
 
-Source annotation có thể hỗ trợ các công cụ tương tác.
+Source annotations can power interactive tools.
 
-### Breakpoint
+### Breakpoints
 
-Người dùng đặt breakpoint tại dòng hoặc node DSL. Debugger tra mapping để đặt breakpoint tương ứng trong mã đích. Nếu một dòng DSL sinh nhiều đoạn mã, debugger cần quy tắc chọn điểm dừng phù hợp.
+Users set breakpoints at DSL lines or nodes. The debugger looks up mappings to place corresponding breakpoints in target code. If one DSL line generates multiple code snippets, the debugger needs rules to pick suitable stop points.
 
 ### Stepping
 
-Khi thực hiện step over hoặc step into, debugger có thể di chuyển theo node hoặc action DSL thay vì từng lệnh máy hoặc dòng mã sinh. Source mapping giúp gom nhiều lệnh đích thành một bước logic.
+When performing step over or step into, the debugger can advance by DSL node or action rather than per machine instruction or generated line. Source mappings group multiple target instructions into one logical step.
 
 ### Coverage
 
-Coverage có thể tổng hợp theo dòng DSL, rule hoặc action, biểu thức điều kiện, nhánh logic, tài nguyên hoặc workflow.
+Coverage can be aggregated by DSL line, rule or action, conditional expression, logic branch, resource, or workflow.
 
-Một dòng DSL có thể sinh nhiều lệnh; chỉ đánh dấu một lệnh được thực thi chưa chắc có nghĩa toàn bộ biểu thức nguồn đã được kiểm tra. Coverage cần định nghĩa rõ đơn vị đo và quy tắc ánh xạ.
+One DSL line can emit multiple instructions; marking a single instruction executed does not necessarily mean the whole source expression was tested. Coverage must clearly define measurement units and mapping rules.
 
 ### Profiling
 
-Profiler có thể nhóm thời gian thực thi theo rule hoặc action DSL. Nếu nhiều node nguồn cùng tạo một instruction, hệ thống cần quy tắc phân bổ hoặc giữ nhiều origin để tránh đếm sai.
+Profilers can group execution time by DSL rule or action. If multiple source nodes produce one instruction, the system needs attribution rules or retains multiple origins to avoid miscounting.
 
-## 19. Source annotation trong nhiều target code
+## 19. Source Annotations Across Multiple Target Languages
 
-Một DSL có thể sinh nhiều ngôn ngữ đích, chẳng hạn JavaScript, Java, SQL hoặc cấu hình triển khai. Mỗi target có cách hỗ trợ metadata khác nhau.
+One DSL can generate multiple target languages, such as JavaScript, Java, SQL, or deployment configs. Each target supports metadata differently.
 
-| Target | Cơ chế thường dùng | Lưu ý |
+| Target | Common Mechanism | Notes |
 |---|---|---|
-| JavaScript | Source map | Tooling cần nạp map và nguồn |
-| C/C++ | #line, debug information | Directive và debug format phụ thuộc compiler |
-| C# | #line, PDB/debug symbols | Có thể điều khiển vị trí diagnostics |
-| Java | Annotation/comment, debug line table | Không có một cơ chế source map phổ quát cho mọi DSL |
-| SQL | Comment, metadata của query engine hoặc mapping riêng | Engine thường không hiểu DSL source origin mặc định |
-| JSON/YAML | Sidecar metadata hoặc mapping của tool | Định dạng dữ liệu thường không có directive nguồn chuẩn |
+| JavaScript | Source map | Tooling must load both map and sources |
+| C/C++ | #line, debug information | Directives and debug formats depend on compiler |
+| C# | #line, PDB/debug symbols | Can control diagnostic locations |
+| Java | Annotations/comments, debug line table | No single universal source map mechanism for all DSLs |
+| SQL | Comments, query engine metadata, or custom mappings | Engines usually do not understand DSL source origins by default |
+| JSON/YAML | Sidecar metadata or tool mappings | Data formats typically lack standard source directives |
 
-Không nên cố ép một định dạng source mapping duy nhất cho mọi target. Compiler có thể giữ mô hình origin nội bộ chung rồi xuất ra cơ chế phù hợp với target.
+Do not force one single source mapping format onto every target. The compiler can maintain one internal origin model and emit mechanisms fitting each target.
 
-## 20. Đường dẫn nguồn và thông tin nhạy cảm
+## 20. Source Paths and Sensitive Information
 
-Source metadata có thể chứa đường dẫn máy phát triển, tên thư mục nội bộ hoặc nội dung nguồn. Nếu được phát hành trong artifact, những thông tin này có thể tiết lộ cấu trúc hệ thống.
+Source metadata may contain developer machine paths, internal directory names, or source content. If distributed in artifacts, this information can expose internal system structures.
 
-Một số lựa chọn:
+Several options:
 
-- Dùng đường dẫn tương đối theo source root thay vì đường dẫn tuyệt đối.
-- Chuẩn hóa separator để artifact hoạt động trên nhiều hệ điều hành.
-- Không nhúng nội dung nguồn nếu không cần thiết.
-- Có chế độ ẩn source content trong bản phân phối.
-- Không đưa token, secret hoặc dữ liệu cấu hình nhạy cảm vào source map.
-- Xác thực đường dẫn khi debugger hoặc tool mở source từ mapping.
-- Phân biệt source ID ổn định với đường dẫn hiển thị trên máy cục bộ.
+- Use paths relative to source roots rather than absolute paths.
+- Normalize path separators so artifacts work across operating systems.
+- Omit embedding source content when unnecessary.
+- Provide a mode to strip source content in release builds.
+- Never place tokens, secrets, or sensitive config values into source maps.
+- Validate paths when debuggers or tools open sources from mappings.
+- Distinguish stable source IDs from local machine display paths.
 
-Nếu source map được công bố công khai, cần quyết định rõ người dùng có được phép xem mã DSL gốc hay chỉ cần vị trí và tên tệp.
+If source maps are published publicly, explicitly decide whether users may view original DSL code or only locations and filenames.
 
-## 21. Source annotation và tính tái lập của build
+## 21. Source Annotations and Build Reproducibility
 
-Source metadata cũng ảnh hưởng tới tính tái lập (*reproducible builds*). Nếu source map ghi đường dẫn tuyệt đối hoặc timestamp thay đổi theo từng lần build, artifact có thể khác nhau dù nội dung DSL không đổi.
+Source metadata also affects *reproducible builds*. If source maps record absolute paths or timestamps varying per build, artifacts may differ even when DSL contents are unchanged.
 
-Để giữ build ổn định:
+To keep builds stable:
 
-- Chuẩn hóa đường dẫn nguồn.
-- Tránh đưa timestamp không cần thiết vào annotation.
-- Dùng thứ tự xác định khi xuất source map.
-- Giữ cách mã hóa và serialization ổn định.
-- Gắn compiler version và DSL version theo schema rõ ràng.
-- Tách metadata chỉ phục vụ môi trường phát triển khỏi artifact phát hành nếu không cần.
+- Normalize source paths.
+- Avoid putting unnecessary timestamps into annotations.
+- Use deterministic ordering when emitting source maps.
+- Keep encoding and serialization deterministic.
+- Attach compiler version and DSL version under an explicit schema.
+- Separate development-only metadata from release artifacts when unneeded.
 
-Một build tái lập giúp so sánh artifact, cache kết quả và điều tra khác biệt giữa môi trường.
+Reproducible builds make it easier to compare artifacts, cache results, and investigate differences across environments.
 
-## 22. Kiểm soát source mapping
+## 22. Controlling Source Mappings
 
-Mapping cần được duy trì cùng với mã sinh. Nếu code generator thay đổi thứ tự lệnh nhưng source map vẫn giữ vị trí cũ, debugger có thể chỉ sai dòng DSL.
+Mappings must be maintained alongside generated code. If the code generator reorders instructions while source maps retain old locations, debuggers can point to the wrong DSL lines.
 
-### Tạo mapping từ cùng một quá trình sinh mã
+### Generate Mappings in the Same Code Generation Pass
 
-Không nên sinh mã đích rồi cố suy ra source mapping bằng cách tìm kiếm chuỗi sau đó. Code generator đã biết node nào tạo ra đoạn mã nào; nó nên ghi nhận mapping ngay trong lúc phát output.
+Do not generate target code and then try to infer source mappings by string searching afterward. The code generator already knows which node produced which code snippet; it should record mappings right as it emits output.
 
-### Dùng một abstraction cho source origin
+### Use One Abstraction for Source Origins
 
-Các backend khác nhau nên nhận cùng một mô hình origin nội bộ. Backend JavaScript có thể xuất source map, backend C++ xuất line directive hoặc debug info, còn backend SQL có thể xuất sidecar metadata.
+Different backends should consume the same internal origin model. The JavaScript backend can emit source maps, the C++ backend can emit line directives or debug info, and the SQL backend can emit sidecar metadata.
 
-### Giữ mapping qua transformation
+### Preserve Mappings Through Transformations
 
-Mỗi pass cần xác định cách truyền, kết hợp hoặc đánh dấu origin. Node synthetic cần được nhận diện rõ.
+Every pass must specify how origins are propagated, combined, or marked. Synthetic nodes must be clearly identified.
 
-### Kiểm tra mapping trong các trường hợp đại diện
+### Test Mappings on Representative Cases
 
-Có thể dùng các ví dụ nguồn và vị trí mong đợi để bảo đảm mapping trỏ đúng. Đặc biệt cần chú ý macro, template, include, Unicode, inline và node tổng hợp.
+Sample sources and expected locations can verify mappings point accurately. Pay special attention to macros, templates, includes, Unicode, inlining, and synthetic nodes.
 
-### Xử lý mapping thiếu
+### Handle Missing Mappings
 
-Nếu không thể ánh xạ chính xác, công cụ nên báo vị trí gần nhất hoặc nói rõ mã được sinh tự động. Không nên hiển thị một vị trí nguồn giả chính xác.
+When exact mapping is impossible, tooling should report the nearest location or explicitly state the code was auto-generated. Do not display a falsely precise source location.
 
-## 23. Những lỗi thường gặp
+## 23. Common Mistakes
 
-**Chỉ thêm comment “Generated from...” rồi cho rằng đã có source map.** Comment giúp người đọc nhưng không đủ cho debugger hoặc diagnostic có cấu trúc.
+**Adding only “Generated from...” comments and assuming a source map exists.** Comments help human readers but are insufficient for debuggers or structured diagnostics.
 
-**Gắn mọi mã đích với một dòng nguồn duy nhất.** Một node có thể sinh nhiều lệnh hoặc một lệnh có thể đến từ nhiều nguồn. Mapping cần hỗ trợ quan hệ nhiều-nhiều.
+**Attaching all target code to a single source line.** One node can generate many instructions, or one instruction can originate from many sources. Mappings must support many-to-many relationships.
 
-**Làm mất metadata khi lowering.** Nếu một transformation tạo node mới mà không truyền origin, các bước sau không thể truy vết về DSL.
+**Losing metadata during lowering.** If a transformation creates new nodes without propagating origins, downstream stages cannot trace back to the DSL.
 
-**Sao chép span đầu vào cho mọi node đầu ra.** Node mới có thể kết hợp nhiều nguồn hoặc được sinh tự động. Cần xác định primary và related origins.
+**Copying the input span to every output node.** New nodes may combine multiple sources or be synthesized automatically. Determine primary and related origins explicitly.
 
-**Nhầm source location với source origin.** Vị trí là điểm hoặc vùng; origin có thể chứa nhiều vị trí và chuỗi biến đổi.
+**Confusing source location with source origin.** Locations are points or spans; origins can contain multiple locations and transformation chains.
 
-**Tính cột không nhất quán với Unicode.** Mapping theo byte trong khi editor dùng UTF-16 hoặc cột hiển thị có thể làm caret lệch.
+**Inconsistent column calculation with Unicode.** Byte-based mappings when editors use UTF-16 or display columns can skew carets.
 
-**Để đường dẫn tuyệt đối lọt vào artifact.** Điều này có thể làm lộ cấu trúc máy phát triển và khiến build không tái lập.
+**Leaking absolute paths into artifacts.** This can expose build machine layouts and break build reproducibility.
 
-**Không phân biệt node synthetic.** Debugger có thể đưa người dùng đến một câu lệnh không tồn tại trong DSL mà không giải thích nó do compiler sinh.
+**Not distinguishing synthetic nodes.** Debuggers might drop users onto a statement nonexistent in the DSL without explaining it was compiler-generated.
 
-**Dùng source map sai phiên bản hoặc sai artifact.** Mapping phải đi cùng đúng mã đích. Nếu file JavaScript được cập nhật nhưng map cũ còn lại, mọi vị trí có thể sai.
+**Using mismatched source map versions or artifacts.** Mappings must match the exact target code. If a JavaScript file updates while an old map remains, all positions go wrong.
 
-**Giả định source map tự giải thích semantics.** Mapping chỉ liên hệ vị trí; nó không thay thế semantic model hoặc phân tích nguyên nhân lỗi.
+**Assuming source maps explain semantics on their own.** Mappings only link positions; they do not replace semantic models or root-cause analysis.
 
-## 24. Quy trình triển khai chú thích nguồn trong DSL
+## 24. Workflow for Implementing Source Annotations in a DSL
 
-Khi xây dựng compiler hoặc generator, có thể thực hiện theo trình tự:
+When building a compiler or generator, proceed in sequence:
 
-1. Xác định tooling cần hỗ trợ: diagnostics, debugger, stack trace, coverage hay profiling.
-2. Định nghĩa mô hình SourceLocation, SourceSpan và SourceOrigin.
-3. Gắn source span cho token và AST node từ lexer/parser.
-4. Quy định cách semantic analysis bổ sung symbol và origin.
-5. Thiết kế metadata trong IR hoặc side table.
-6. Định nghĩa quy tắc truyền origin qua mỗi transformation.
-7. Đánh dấu node synthetic và lưu nguồn gốc tạo ra chúng.
-8. Ghi nhận mapping ngay khi code generator phát từng đoạn mã.
-9. Chọn output phù hợp với target: source map, line directive, debug information, comment hoặc sidecar file.
-10. Xác định primary origin và related origins cho node được tạo từ nhiều nguồn.
-11. Chuẩn hóa đường dẫn, đơn vị offset và quy ước dòng/cột.
-12. Gắn source map/debug artifact với đúng phiên bản mã đích.
-13. Kết nối runtime, debugger và editor để hiển thị vị trí DSL.
-14. Giữ metadata cần thiết qua optimization, inlining và macro expansion.
-15. Xác định chính sách bảo mật và việc có nhúng nội dung nguồn hay không.
+1. Identify tooling to support: diagnostics, debugger, stack traces, coverage, or profiling.
+2. Define SourceLocation, SourceSpan, and SourceOrigin models.
+3. Attach source spans to tokens and AST nodes from the lexer/parser.
+4. Specify how semantic analysis enriches symbols and origins.
+5. Design metadata in the IR or side tables.
+6. Define origin propagation rules across every transformation.
+7. Mark synthetic nodes and store the origin that produced them.
+8. Record mappings right when the code generator emits each code snippet.
+9. Choose target-appropriate output: source maps, line directives, debug information, comments, or sidecar files.
+10. Determine primary and related origins for nodes created from multiple sources.
+11. Normalize paths, offset units, and line/column conventions.
+12. Pair source maps/debug artifacts with the exact version of target code.
+13. Wire runtimes, debuggers, and editors to display DSL positions.
+14. Preserve required metadata across optimizations, inlining, and macro expansions.
+15. Define security policies and whether source contents are embedded.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-1. Source annotation là gì và vì sao code generation cần nó?
-2. Phân biệt source location, source span và source origin.
-3. Vì sao metadata nguồn cần được giữ từ lexer đến code generator?
-4. Source map dùng để ánh xạ những vị trí nào?
-5. Mapping một-một khác gì với mapping nhiều-nhiều?
-6. Source map JavaScript thường chứa những trường thông tin nào?
-7. Directive #line có tác dụng gì và giới hạn ra sao?
-8. Debug information khác source annotation nội bộ như thế nào?
-9. Vì sao comment “Generated from...” không thay thế source map?
-10. Một node DSL có thể sinh nhiều lệnh đích như thế nào?
-11. Khi một đoạn mã đích được tạo từ nhiều tệp DSL, cần lưu origin ra sao?
-12. Macro call site và definition site có ý nghĩa khác nhau thế nào?
-13. Compiler cần xử lý source origin ra sao khi constant folding hoặc inlining?
-14. Node synthetic là gì và debugger nên trình bày nó thế nào?
-15. Source annotation hỗ trợ breakpoint, stepping, coverage và profiling ra sao?
-16. Vì sao cần chuẩn hóa đường dẫn và đơn vị cột khi hỗ trợ Unicode?
-17. Làm thế nào để bảo đảm source map đi cùng đúng phiên bản mã được sinh?
-18. Hãy mô tả cách ánh xạ một runtime error trong JavaScript trở lại biểu thức DSL đã tạo ra nó.
+1. What are source annotations and why does code generation need them?
+2. Distinguish source location, source span, and source origin.
+3. Why must source metadata be preserved from the lexer to the code generator?
+4. Which positions do source maps map between?
+5. How does one-to-one mapping differ from many-to-many mapping?
+6. What fields does a JavaScript source map typically contain?
+7. What are the purpose and limitations of the `#line` directive?
+8. How does debug information differ from internal source annotations?
+9. Why do “Generated from...” comments not replace source maps?
+10. How can a single DSL node generate multiple target instructions?
+11. When a target code snippet is produced from multiple DSL files, how should origins be stored?
+12. How do macro call sites and definition sites carry different meanings?
+13. How should a compiler handle source origins during constant folding or inlining?
+14. What are synthetic nodes and how should debuggers present them?
+15. How do source annotations support breakpoints, stepping, coverage, and profiling?
+16. Why must paths and column units be normalized when supporting Unicode?
+17. How do you ensure a source map accompanies the exact version of generated code?
+18. Describe how a runtime error in JavaScript is mapped back to the DSL expression that produced it.
 
-Khi nắm được chú thích nguồn, người học có thể thiết kế pipeline sinh mã giữ được mối liên hệ giữa DSL và artifact đích, giúp diagnostics và debugger đưa người dùng về đúng vị trí nguồn, đồng thời duy trì khả năng truy vết qua macro, template, optimization và các bước biến đổi của compiler.
-
+By mastering source annotations, learners can design code generation pipelines that preserve the link between DSLs and target artifacts, helping diagnostics and debuggers guide users to exact source locations while maintaining traceability through macros, templates, optimizations, and compiler transformations.

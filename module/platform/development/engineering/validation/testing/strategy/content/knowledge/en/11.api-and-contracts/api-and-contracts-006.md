@@ -1,32 +1,32 @@
-# Kiểm tra hợp đồng của message và sự kiện bất đồng bộ
+# Testing Asynchronous Message and Event Contracts
 
-Trong chiến lược kiểm thử `VALIDATION_TESTING_STRATEGY`, các hệ thống giao tiếp với nhau không chỉ qua lời gọi API đồng bộ. Nhiều kiến trúc dùng message broker, hàng đợi hoặc cơ chế phát sự kiện để các thành phần trao đổi thông tin mà không cần chờ bên nhận xử lý ngay. Cách giao tiếp này giảm phụ thuộc thời gian giữa các bên, nhưng cũng tạo ra rủi ro về schema, phiên bản, định tuyến, thứ tự, gửi lặp, retry và xử lý lỗi.
+In the `VALIDATION_TESTING_STRATEGY` testing strategy, systems do not communicate solely through synchronous API calls. Many architectures use message brokers, queues, or event-publishing mechanisms so components can exchange information without waiting for immediate processing by the receiver. This communication style reduces temporal coupling between parties, yet introduces risks around schemas, versioning, routing, ordering, duplicate delivery, retries, and error handling.
 
-**Kiểm tra hợp đồng message và sự kiện bất đồng bộ** (message/event contract testing) xác nhận bên phát và bên nhận thống nhất về cấu trúc, ý nghĩa và quy tắc trao đổi thông điệp. Hợp đồng cần mô tả đủ để producer tạo message mà consumer có thể hiểu và xử lý; đồng thời consumer phải biết cách phản ứng với message hợp lệ, không hợp lệ, trùng lặp, đến trễ hoặc không tương thích.
+**Asynchronous message and event contract testing** verifies that producers and consumers agree on message structure, meaning, and exchange rules. A contract must describe enough for the producer to emit messages the consumer can understand and process; simultaneously, the consumer must know how to react to valid, invalid, duplicate, late-arriving, or incompatible messages.
 
-Kiểm tra hợp đồng giúp phát hiện sai lệch giữa các bên sớm hơn, trước khi lỗi xuất hiện trong một quy trình xuyên hệ thống. Tuy nhiên, hợp đồng hợp lệ không tự chứng minh broker, mạng, cấu hình triển khai hoặc toàn bộ quy trình nghiệp vụ vận hành đúng. Vì vậy, contract test cần được kết hợp với kiểm thử tích hợp, kiểm thử lỗi và kiểm tra vận hành theo mức rủi ro.
+Contract testing catches mismatches between parties earlier, before bugs surface in cross-system workflows. However, a valid contract does not automatically prove that the broker, network, deployment configuration, or full business workflow operates properly. Therefore, contract tests must be combined with integration tests, fault tests, and operational checks proportional to risk.
 
-## 1. Message và event trong giao tiếp bất đồng bộ
+## 1. Messages and Events in Asynchronous Communication
 
-Trong giao tiếp bất đồng bộ, bên gửi thường ghi message vào broker hoặc một kênh trung gian. Consumer nhận message vào thời điểm sau đó, có thể ngay lập tức hoặc sau một khoảng trễ. Producer không cần chờ consumer hoàn tất xử lý để tiếp tục công việc.
+In asynchronous communication, the sender typically writes a message to a broker or intermediary channel. The consumer receives the message at a later time, either almost immediately or after a delay. The producer does not wait for the consumer to finish processing before continuing its work.
 
-Hai thuật ngữ thường gặp:
+Two common terms:
 
-- **Message (thông điệp):** một đơn vị dữ liệu được gửi đến một hoặc nhiều bên nhận để yêu cầu hành động, truyền dữ liệu hoặc thông báo điều gì đó. Message có thể mang lệnh, yêu cầu, phản hồi hoặc sự kiện.
-- **Event (sự kiện):** bản ghi cho biết một điều đã xảy ra trong miền nghiệp vụ, thường được diễn đạt ở thì quá khứ, chẳng hạn `OrderPlaced` hoặc `PaymentCaptured`. Event mô tả sự thật đã xảy ra; consumer quyết định phản ứng theo nhu cầu của mình.
+- **Message:** a unit of data sent to one or more receivers to request an action, transfer data, or announce something. A message can carry a command, request, reply, or event.
+- **Event:** a record indicating something has happened in the business domain, usually named in the past tense, such as `OrderPlaced` or `PaymentCaptured`. An event describes a fact that occurred; consumers decide how to react based on their needs.
 
-Trong thực tế, event thường được truyền dưới dạng message qua broker. Tuy nhiên, không phải mọi message đều là event. Ví dụ, `ReserveInventory` có thể là một command yêu cầu thực hiện hành động, trong khi `InventoryReserved` là event thông báo việc giữ hàng đã hoàn tất.
+In practice, events are often transmitted as messages through a broker. However, not every message is an event. For example, `ReserveInventory` may be a command requesting an action, whereas `InventoryReserved` is an event announcing that inventory reservation has completed.
 
-### Các thành phần trong một luồng message
+### Components in a Message Flow
 
-Một luồng điển hình gồm:
+A typical flow includes:
 
-1. **Producer:** tạo và gửi message hoặc event.
-2. **Broker hoặc transport:** tiếp nhận, lưu tạm, định tuyến và chuyển message theo cấu hình.
-3. **Topic, queue hoặc channel:** nơi message được công bố hoặc lưu chờ consumer.
-4. **Consumer:** nhận và xử lý message.
-5. **Schema hoặc contract:** quy định cấu trúc, kiểu dữ liệu, trường bắt buộc, ý nghĩa và các quy tắc tương thích.
-6. **Dead-letter queue (DLQ):** nơi lưu message không thể xử lý sau chính sách retry hoặc theo quy tắc định tuyến.
+1. **Producer:** creates and sends messages or events.
+2. **Broker or transport:** accepts, temporarily stores, routes, and delivers messages per configuration.
+3. **Topic, queue, or channel:** where messages are published or held for consumers.
+4. **Consumer:** receives and processes messages.
+5. **Schema or contract:** defines structure, data types, required fields, meaning, and compatibility rules.
+6. **Dead-letter queue (DLQ):** where messages that cannot be processed after retry policy or rejection rules are stored.
 
 ```text
 Producer
@@ -41,64 +41,64 @@ Broker / Topic / Queue
    |
    +------> Consumer C
               |
-              +---- lỗi quá số lần retry ----> Dead-letter queue
+              +---- failures exceed retry limit ----> Dead-letter queue
 ```
 
-Tùy nền tảng, broker có thể dùng topic và subscription, queue cạnh tranh, partition hoặc routing key. Các chi tiết này ảnh hưởng đến khả năng phân phối, thứ tự, số lần nhận và phạm vi kiểm thử.
+Depending on the platform, brokers may use topics and subscriptions, competing queues, partitions, or routing keys. These details affect delivery guarantees, ordering, delivery counts, and testing scope.
 
-## 2. Hợp đồng message cần quy định những gì?
+## 2. What Must a Message Contract Specify?
 
-Hợp đồng không chỉ là một JSON schema. Nó cần mô tả cấu trúc dữ liệu và các quy tắc trao đổi để producer, broker và consumer hiểu giống nhau.
+A contract is not just a JSON schema. It must describe data structures and exchange rules so producers, brokers, and consumers share the same understanding.
 
-### Envelope và metadata
+### Envelope and Metadata
 
-Envelope là lớp bao quanh payload, chứa thông tin định danh và điều khiển message. Những trường thường gặp:
+The envelope wraps the payload and contains message identification and control information. Common fields include:
 
-- `messageId` hoặc `eventId`: định danh duy nhất của message/event.
-- `eventType` hoặc `messageType`: loại message, chẳng hạn `OrderPlaced`.
-- `occurredAt`: thời điểm sự kiện xảy ra; có thể khác thời điểm broker nhận hoặc consumer xử lý.
-- `schemaVersion`: phiên bản schema hoặc contract.
-- `producer` hoặc `source`: hệ thống phát message.
-- `correlationId`: mã liên kết các bước thuộc cùng một quy trình.
-- `causationId`: định danh message hoặc hành động gây ra message hiện tại.
-- `contentType`: định dạng payload, ví dụ `application/json` hoặc định dạng nhị phân.
-- `partitionKey`, `routingKey` hoặc key tương đương: thông tin dùng để định tuyến hoặc giữ thứ tự theo nhóm.
+- `messageId` or `eventId`: unique identifier of the message/event.
+- `eventType` or `messageType`: message type, such as `OrderPlaced`.
+- `occurredAt`: timestamp when the event occurred; may differ from broker receipt or consumer processing time.
+- `schemaVersion`: schema or contract version.
+- `producer` or `source`: system that emitted the message.
+- `correlationId`: identifier linking steps belonging to the same workflow.
+- `causationId`: identifier of the message or action that caused the current message.
+- `contentType`: payload format, such as `application/json` or a binary format.
+- `partitionKey`, `routingKey`, or equivalent key: information used for routing or preserving ordering within a group.
 
-Không phải nền tảng nào cũng sử dụng cùng tên trường. Hợp đồng phải nêu tên, kiểu, định dạng, ý nghĩa, tính bắt buộc và quy tắc sinh giá trị của từng metadata.
+Not every platform uses the same field names. The contract must specify the name, type, format, meaning, requirement status, and generation rules for each piece of metadata.
 
-### Payload và schema
+### Payload and Schema
 
-Payload chứa dữ liệu nghiệp vụ. Hợp đồng cần xác định:
+The payload holds business data. The contract must specify:
 
-- Trường bắt buộc và tùy chọn.
-- Kiểu dữ liệu, định dạng, đơn vị và miền giá trị.
-- Ý nghĩa nghiệp vụ và quan hệ giữa các trường.
-- Quy tắc null, trường vắng mặt và giá trị mặc định.
-- Định dạng thời gian, múi giờ, tiền tệ và số thập phân.
-- Quy tắc mã hóa, giới hạn kích thước và dữ liệu nhạy cảm.
-- Quy tắc tương thích khi thêm, bỏ hoặc thay đổi trường.
+- Required and optional fields.
+- Data types, formats, units, and value ranges.
+- Business meaning and relationships between fields.
+- Rules for null, omitted fields, and default values.
+- Formats for timestamps, time zones, currencies, and decimals.
+- Encoding rules, size limits, and sensitive data handling.
+- Compatibility rules when adding, removing, or changing fields.
 
-Ví dụ, trường `amount` cần nêu rõ là số tiền theo đơn vị nhỏ nhất hay số thập phân, trường `currency` dùng mã tiền tệ nào và thời điểm `occurredAt` dùng UTC hay có offset. Nếu không có các định nghĩa này, hai hệ thống có thể đọc cùng một message nhưng diễn giải khác nhau.
+For example, an `amount` field must explicitly state whether it uses the smallest currency unit or decimals, `currency` must specify which currency code standard is used, and `occurredAt` must state whether it uses UTC or an offset. Without these definitions, two systems can read the exact same message and interpret it differently.
 
-### Quy tắc vận hành và ngữ nghĩa
+### Operational Rules and Semantics
 
-Ngoài cấu trúc, hợp đồng cần nêu các quy tắc ảnh hưởng đến xử lý:
+Beyond structure, the contract must specify rules affecting processing:
 
-- Topic, queue, subscription hoặc routing key được sử dụng.
-- Producer nào có quyền phát loại message đó và consumer nào được phép nhận.
-- Delivery semantics được cam kết hoặc giả định: at-most-once, at-least-once hoặc cơ chế khác.
-- Thứ tự message có được bảo đảm hay chỉ trong một partition/key.
-- Chính sách retry, backoff, timeout, poison message và DLQ.
-- Quy tắc idempotency và cách consumer xử lý message trùng.
-- Điều kiện xác nhận message (acknowledgement) và thời điểm được coi là xử lý hoàn tất.
-- Chính sách lưu giữ, replay, retention và khả năng xử lý message cũ.
-- Quy tắc bảo mật, phân quyền, mã hóa và kiểm toán.
+- Topics, queues, subscriptions, or routing keys used.
+- Which producers are authorized to emit that message type and which consumers may receive it.
+- Committed or assumed delivery semantics: at-most-once, at-least-once, or other mechanisms.
+- Whether message ordering is guaranteed globally or only within a partition/key.
+- Retry, backoff, timeout, poison message, and DLQ policies.
+- Idempotency rules and how consumers handle duplicate messages.
+- Acknowledgement conditions and when processing is considered complete.
+- Retention, replay, and legacy-message handling policies.
+- Security, authorization, encryption, and audit rules.
 
-Hợp đồng tốt giúp các bên thống nhất cả “message trông như thế nào” lẫn “khi nhận message thì phải hiểu và xử lý ra sao”.
+A good contract aligns parties on both "what the message looks like" and "how it must be interpreted and handled upon receipt."
 
-## 3. Ví dụ một event contract
+## 3. Example Event Contract
 
-Giả sử hệ thống bán hàng phát sự kiện khi đơn hàng được tạo. Một payload JSON minh họa:
+Suppose a sales system emits an event when an order is created. An illustrative JSON payload:
 
 ```json
 {
@@ -123,330 +123,330 @@ Giả sử hệ thống bán hàng phát sự kiện khi đơn hàng được t�
 }
 ```
 
-Một contract tương ứng cần giải thích rõ:
+A corresponding contract must clearly explain:
 
-- `eventId` là duy nhất cho mỗi sự kiện logic và được dùng để nhận diện message trùng.
-- `eventType` xác định sự kiện; consumer không nên suy đoán loại message chỉ từ tên topic.
-- `schemaVersion` xác định phiên bản cấu trúc payload.
-- `occurredAt` là thời điểm đơn được tạo theo UTC, không phải thời điểm consumer nhận message.
-- `totalAmountMinor` là tổng tiền theo đơn vị nhỏ nhất của tiền tệ; consumer phải dùng `currency` để diễn giải.
-- `items` chứa ít nhất một dòng hàng; `quantity` là số nguyên dương theo quy tắc nghiệp vụ.
-- Consumer có thể nhận cùng `eventId` nhiều lần và phải xử lý idempotent.
+- `eventId` is unique per logical event and is used to detect duplicate messages.
+- `eventType` identifies the event; consumers should not infer message type solely from the topic name.
+- `schemaVersion` identifies the payload structure version.
+- `occurredAt` is the order creation timestamp in UTC, not when the consumer received the message.
+- `totalAmountMinor` is the total amount in the smallest unit of the currency; consumers must use `currency` to interpret it.
+- `items` contains at least one line item; `quantity` is a positive integer per business rules.
+- Consumers may receive the same `eventId` multiple times and must process idempotently.
 
-Ví dụ chỉ minh họa cách tổ chức event. Hệ thống thực tế cần xác định chính xác quy tắc định danh, quyền riêng tư, đơn vị tiền tệ và schema theo miền nghiệp vụ.
+This example merely illustrates event organization. Real systems must define exact identification, privacy, currency unit, and schema rules tailored to the business domain.
 
-## 4. Kiểm tra hợp đồng ở cả producer và consumer
+## 4. Testing Contracts on Both Producer and Consumer Sides
 
-Contract testing cần xem xét hai phía vì mỗi phía có thể vi phạm hợp đồng theo cách khác nhau.
+Contract testing must examine both sides because each side can violate the contract in different ways.
 
-### Kiểm tra producer
+### Producer Checks
 
-Mục tiêu là xác nhận producer tạo message tuân thủ schema và ngữ nghĩa đã công bố. Các kiểm tra có thể gồm:
+The objective is to confirm the producer emits messages conforming to the published schema and semantics. Checks may include:
 
-- Message có đúng `eventType`, `schemaVersion` và content type không?
-- Trường bắt buộc có mặt, đúng kiểu và đúng định dạng không?
-- Giá trị có nằm trong miền hợp lệ và tuân thủ quy tắc nghiệp vụ không?
-- Metadata như event ID, correlation ID, partition key có được tạo đúng không?
-- Producer có phát message vào đúng topic hoặc routing key không?
-- Một giao dịch chỉ phát event khi điều kiện nghiệp vụ tương ứng được thỏa mãn không?
-- Nếu thao tác lưu dữ liệu thành công nhưng publish thất bại, hệ thống có cơ chế bảo đảm hoặc khôi phục phù hợp không?
+- Does the message have the right `eventType`, `schemaVersion`, and content type?
+- Are required fields present with the right types and formats?
+- Are values within valid ranges and compliant with business rules?
+- Are metadata such as event ID, correlation ID, and partition key generated accurately?
+- Does the producer publish to the right topic or routing key?
+- Does a transaction emit an event only when corresponding business conditions are satisfied?
+- If data persistence succeeds yet publishing fails, does the system have appropriate guarantees or recovery mechanisms?
 
-Producer test có thể dùng schema validator, serializer thật, broker test hoặc adapter được kiểm soát. Với các luồng quan trọng, cần kiểm tra rằng event phản ánh trạng thái đã commit, tránh phát thông báo về một giao dịch sau đó bị rollback.
+Producer tests can use schema validators, real serializers, test brokers, or controlled adapters. For critical flows, verify that events reflect committed state to avoid announcing a transaction that is subsequently rolled back.
 
-### Kiểm tra consumer
+### Consumer Checks
 
-Mục tiêu là xác nhận consumer có thể đọc và xử lý các message nằm trong hợp đồng mà producer được phép phát. Các kiểm tra có thể gồm:
+The objective is to confirm the consumer can read and process messages within the contract the producer is allowed to emit. Checks may include:
 
-- Consumer deserialize được payload hợp lệ của phiên bản được hỗ trợ không?
-- Consumer xử lý đúng trường bắt buộc, trường tùy chọn và giá trị mặc định không?
-- Message có trường mới mà consumer chưa biết được xử lý theo chính sách không?
-- Message thiếu trường, sai kiểu hoặc có giá trị không hợp lệ được từ chối, cách ly hoặc đưa vào DLQ đúng không?
-- Consumer xử lý trùng lặp, đến trễ và sai thứ tự ra sao?
-- Consumer chỉ ack sau khi hoàn tất công việc theo cam kết không?
-- Khi xử lý thất bại, retry có giới hạn và không gây tác dụng phụ trùng không?
+- Can the consumer deserialize valid payloads of supported versions?
+- Does the consumer properly handle required fields, optional fields, and default values?
+- Are messages with new unknown fields handled per policy?
+- Are messages missing fields, having wrong types, or carrying invalid values rejected, quarantined, or routed to the DLQ properly?
+- How does the consumer handle duplicate, late-arriving, and out-of-order messages?
+- Does the consumer acknowledge only after completing work as committed?
+- When processing fails, are retries bounded and free of duplicate side effects?
 
-Consumer test nên bao gồm message mẫu từ các phiên bản producer còn được hỗ trợ, không chỉ payload mới nhất do nhóm tự tạo. Điều này giúp phát hiện lỗi khi dữ liệu cũ vẫn còn trong broker hoặc được replay.
+Consumer tests should include sample messages from all still-supported producer versions, not just the latest payloads authored by the team. This helps catch failures when older messages remain in the broker or are replayed.
 
-### Kiểm tra hợp đồng giữa producer và consumer
+### Contract Testing Between Producer and Consumer
 
-Khi có thể, dùng contract test để xác minh producer và consumer tương thích với cùng một hợp đồng được quản lý. Có thể kiểm tra producer tạo message mà consumer hiểu được, hoặc consumer khai báo các message/schema mà nó chấp nhận và provider xác minh khả năng đáp ứng.
+Whenever possible, use contract tests to verify producer and consumer are compatible with the same managed contract. You can verify that the producer emits messages the consumer understands, or let the consumer declare acceptable messages/schemas while the provider verifies its ability to satisfy them.
 
-Hợp đồng có thể được lưu trong schema registry, repository đặc tả hoặc kho quản lý API/event. Cần có quy trình review, versioning, phê duyệt thay đổi và kiểm tra tương thích trước khi triển khai producer hoặc consumer mới.
+Contracts may be stored in a schema registry, specification repository, or API/event catalog. Establish processes for reviewing, versioning, approving changes, and verifying compatibility before deploying new producers or consumers.
 
-## 5. Kiểm tra khả năng tương thích schema và tiến hóa phiên bản
+## 5. Testing Schema Compatibility and Version Evolution
 
-Producer và consumer thường được triển khai độc lập. Một consumer cũ có thể vẫn đang chạy khi producer mới bắt đầu phát message; hoặc message cũ có thể còn tồn tại trong queue nhiều giờ trước khi được xử lý. Vì vậy, thay đổi schema phải xét cả các phiên bản đang chạy lẫn dữ liệu đã phát.
+Producers and consumers are often deployed independently. An older consumer may still be running when a new producer starts emitting messages; or older messages may linger in queues for hours before processing. Schema changes must therefore account for both running versions and already-published data.
 
-### Các kiểu tương thích thường gặp
+### Common Compatibility Types
 
-| Kiểu tương thích | Ý nghĩa khái quát | Ví dụ thay đổi thường an toàn hơn |
+| Compatibility Type | General Meaning | Examples of Typically Safer Changes |
 |---|---|---|
-| Backward compatibility | Consumer mới có thể đọc dữ liệu được tạo theo schema cũ | Thêm trường tùy chọn có cách xử lý mặc định rõ ràng |
-| Forward compatibility | Consumer cũ có thể đọc dữ liệu theo schema mới | Producer thêm trường mà consumer cũ bỏ qua được |
-| Full compatibility | Đáp ứng cả backward và forward compatibility theo quy tắc của registry | Thay đổi được thiết kế để hai thế hệ producer/consumer cùng tương tác |
+| Backward compatibility | New consumers can read data produced under the old schema | Adding an optional field with clear default handling |
+| Forward compatibility | Old consumers can read data produced under the new schema | Producer adds a field that old consumers can ignore |
+| Full compatibility | Satisfies both backward and forward compatibility per registry rules | Changes designed so two generations of producers/consumers interoperate |
 
-Tên gọi và thuật toán kiểm tra tương thích có thể khác nhau giữa JSON Schema, Avro, Protobuf hoặc nền tảng quản lý schema. Cần xác nhận quy tắc cụ thể mà công cụ và tổ chức đang áp dụng; không nên mặc định một thay đổi luôn tương thích chỉ vì trường mới được đánh dấu optional.
+Naming and compatibility algorithms can differ across JSON Schema, Avro, Protobuf, or schema management platforms. Confirm the exact rules enforced by your tools and organization; never assume a change is compatible just because a new field is marked optional.
 
-### Thay đổi thường ít rủi ro hơn
+### Typically Lower-Risk Changes
 
-- Thêm trường tùy chọn khi consumer cũ có thể bỏ qua và consumer mới có xử lý trường vắng mặt.
-- Thêm một giá trị enum chỉ khi consumer cũ có chiến lược xử lý giá trị chưa biết.
-- Bổ sung event type mới mà không thay đổi ý nghĩa của event cũ.
-- Thêm metadata không bắt buộc và không làm thay đổi routing hoặc bảo mật.
+- Adding an optional field when old consumers can ignore it and new consumers handle its absence.
+- Adding an enum value only when old consumers have a strategy for unknown values.
+- Adding a new event type without altering the meaning of old events.
+- Adding non-required metadata that does not affect routing or security.
 
-Ngay cả những thay đổi này cũng cần kiểm tra theo công cụ, ngôn ngữ và cách deserialize thực tế. Một số consumer có thể từ chối trường lạ hoặc enum không nhận diện.
+Even these changes must be tested against actual tooling, languages, and deserialization behavior. Some consumers may reject unknown fields or unrecognized enums.
 
-### Thay đổi có nguy cơ phá vỡ tương thích
+### Changes Risking Compatibility Breaks
 
-- Đổi tên hoặc xóa trường đang được consumer sử dụng.
-- Đổi kiểu dữ liệu, đơn vị, định dạng hoặc ý nghĩa của trường.
-- Chuyển trường tùy chọn thành bắt buộc mà không có giai đoạn chuyển đổi.
-- Đổi tên event, topic, routing key hoặc quy tắc phân vùng.
-- Thay đổi ý nghĩa nghiệp vụ nhưng giữ nguyên tên và kiểu trường.
-- Thay đổi thứ tự hoặc quy tắc phát message mà consumer đang phụ thuộc.
+- Renaming or removing a field used by consumers.
+- Changing a field's data type, unit, format, or meaning.
+- Making an optional field required without a transition period.
+- Renaming events, topics, routing keys, or partitioning rules.
+- Changing business meaning while keeping field names and types identical.
+- Changing ordering or emission rules that consumers depend on.
 
-Đổi `amount` từ đơn vị đồng sang đơn vị nghìn đồng nhưng vẫn giữ kiểu số nguyên là thay đổi ngữ nghĩa có thể gây lỗi nghiêm trọng dù schema validator vẫn pass. Contract test cần kiểm tra cả ý nghĩa và đơn vị, không chỉ cấu trúc.
+Changing `amount` from dong to thousands of dong while keeping it an integer is a semantic change that can cause severe errors even while schema validators pass. Contract tests must check meaning and units, not just structure.
 
-### Chiến lược triển khai thay đổi
+### Change Rollout Strategy
 
-Với thay đổi có nguy cơ phá vỡ, có thể dùng quy trình mở rộng rồi thu hẹp:
+For changes carrying breaking risk, use an expand-then-contract process:
 
-1. Mở rộng schema bằng trường mới hoặc event version mới, giữ khả năng đọc dữ liệu cũ.
-2. Triển khai consumer có thể đọc cả định dạng cũ và mới.
-3. Chuyển producer sang phát định dạng mới sau khi consumer đã sẵn sàng.
-4. Theo dõi message lỗi, tỷ lệ xử lý và khả năng tương thích trong thời gian chuyển đổi.
-5. Chỉ ngừng phát định dạng cũ và xóa hỗ trợ cũ khi không còn consumer hoặc message tồn đọng cần nó.
+1. Expand the schema with new fields or a new event version while preserving the ability to read old data.
+2. Deploy consumers capable of reading both old and new formats.
+3. Switch producers to emit the new format after consumers are ready.
+4. Monitor error messages, processing rates, and compatibility during transition.
+5. Stop emitting the old format and remove legacy support only when no consumers or backlog messages need it.
 
-Nếu dùng event version mới, cần xác định liệu version nằm trong tên event, metadata hay schema subject, và cách định tuyến consumer. Không nên tạo version mới chỉ để né việc quản lý tương thích; version cần phản ánh thay đổi có ý nghĩa và có chính sách vòng đời.
+If using a new event version, define whether the version lives in the event name, metadata, or schema subject, and how consumer routing works. Do not create a new version merely to bypass compatibility management; versions must reflect meaningful changes and carry a lifecycle policy.
 
-## 6. Kiểm tra delivery semantics, trùng lặp và thứ tự
+## 6. Testing Delivery Semantics, Duplicates, and Ordering
 
-Hợp đồng bất đồng bộ cần nêu rõ cách message được giao và những điều consumer phải giả định.
+Asynchronous contracts must explicitly state how messages are delivered and what consumers must assume.
 
-### At-most-once, at-least-once và exactly-once
+### At-Most-Once, At-Least-Once, and Exactly-Once
 
-- **At-most-once:** message được giao không quá một lần, nhưng có thể bị mất nếu lỗi xảy ra ở thời điểm không thuận lợi.
-- **At-least-once:** message có thể được giao lại cho đến khi được xác nhận; consumer phải chấp nhận khả năng nhận trùng.
-- **Exactly-once:** một số nền tảng cung cấp bảo đảm xử lý hoặc ghi nhận đúng một lần trong phạm vi và điều kiện nhất định. Không nên hiểu đây là bảo đảm tuyệt đối cho mọi tác dụng phụ bên ngoài broker hoặc mọi hệ thống tích hợp.
+- **At-most-once:** a message is delivered no more than once, though it may be lost if failures happen at an inopportune time.
+- **At-least-once:** a message may be redelivered until acknowledged; consumers must tolerate duplicate deliveries.
+- **Exactly-once:** some platforms provide once-only processing or recording guarantees within defined scopes and conditions. Do not interpret this as an absolute guarantee for external side effects outside the broker or across integrated systems.
 
-Trong nhiều hệ thống thực tế, at-least-once kết hợp với xử lý idempotent là lựa chọn phổ biến. Hợp đồng cần nêu rõ phạm vi bảo đảm, thời hạn lưu message và cách xử lý khi consumer xử lý thành công nhưng ack bị mất.
+In many real-world systems, at-least-once combined with idempotent processing is the common choice. Contracts must specify guarantee scope, message retention limits, and what happens when a consumer succeeds yet its acknowledgement is lost.
 
-### Idempotency và xử lý message trùng
+### Idempotency and Duplicate Message Handling
 
-Consumer có thể nhận lại cùng message do timeout, retry, redelivery hoặc broker khôi phục sau sự cố. Idempotency bảo đảm việc xử lý lặp cùng một message không tạo thêm tác dụng phụ ngoài ý muốn.
+Consumers can receive the same message again due to timeouts, retries, redeliveries, or broker recovery after incidents. Idempotency ensures repeated processing of the same message produces no unintended extra side effects.
 
-Một cách thường dùng là lưu `eventId` đã xử lý trong cùng ranh giới giao dịch với thay đổi nghiệp vụ. Khi nhận lại event ID đó, consumer phát hiện đã xử lý và không lặp lại tác dụng phụ. Nếu thao tác gồm nhiều hệ thống, cần thiết kế idempotency key, outbox/inbox hoặc cơ chế đối soát phù hợp.
+A common approach is storing processed `eventId` values within the same transactional boundary as the business change. When that event ID arrives again, the consumer detects prior processing and skips repeating side effects. If operations span multiple systems, design idempotency keys, outbox/inbox tables, or appropriate reconciliation mechanisms.
 
-Test nên gửi cùng message nhiều lần, bao gồm trường hợp hai bản sao đến đồng thời, rồi xác minh dữ liệu và tác dụng phụ chỉ xuất hiện theo quy tắc đã định. Chỉ kiểm tra số lần gọi handler là chưa đủ; cần kiểm tra trạng thái lưu trữ, giao dịch và thông báo phát sinh tiếp theo.
+Tests should send the same message multiple times, including concurrent duplicates, and verify stored data and side effects appear only per defined rules. Checking handler invocation counts alone is insufficient; inspect persisted state, transactions, and downstream messages emitted.
 
-### Thứ tự message
+### Message Ordering
 
-Không phải broker nào cũng bảo đảm thứ tự toàn cục. Một số nền tảng chỉ bảo đảm thứ tự trong một queue, partition hoặc theo cùng một key. Nếu consumer cần xử lý theo thứ tự, hợp đồng phải chỉ rõ phạm vi bảo đảm và cách phát hiện sự kiện cũ.
+Not every broker guarantees global ordering. Some platforms only guarantee ordering within a queue, partition, or shared key. If consumers require ordered processing, the contract must specify the guarantee scope and how stale events are detected.
 
-Ví dụ, một đơn hàng phát `OrderCreated`, `OrderPaid` và `OrderCancelled`. Nếu `OrderCancelled` đến trước `OrderPaid`, consumer không được tự động đưa đơn về trạng thái đã thanh toán chỉ vì event đến sau. Có thể dùng sequence number, aggregate version hoặc quy tắc chuyển trạng thái để phát hiện và xử lý sự kiện sai thứ tự.
+For example, an order emits `OrderCreated`, `OrderPaid`, and `OrderCancelled`. If `OrderCancelled` arrives before `OrderPaid`, the consumer must not automatically move the order back to paid status merely because that event arrived later. Sequence numbers, aggregate versions, or state transition rules can detect and handle out-of-order events.
 
-Test nên bao gồm message đúng thứ tự, đảo thứ tự, đến trễ, thiếu một sự kiện và hai sự kiện đồng thời. Kết quả mong đợi phải phù hợp với mô hình trạng thái nghiệp vụ.
+Tests should cover in-order, reversed-order, late-arriving, missing-event, and concurrent-event scenarios. Expected outcomes must align with the business state model.
 
-## 7. Kiểm tra retry, acknowledgement và dead-letter queue
+## 7. Testing Retries, Acknowledgements, and Dead-Letter Queues
 
-Retry giúp xử lý lỗi tạm thời, nhưng cấu hình sai có thể tạo vòng lặp vô hạn, gây quá tải hoặc làm message trùng tác dụng phụ.
+Retries help handle transient failures, yet misconfiguration can create infinite loops, overload systems, or duplicate side effects.
 
-### Retry có kiểm soát
+### Controlled Retries
 
-Hợp đồng và cấu hình cần xác định:
+Contracts and configuration must define:
 
-- Loại lỗi nào có thể retry, loại lỗi nào cần từ chối ngay.
-- Số lần retry tối đa và khoảng chờ giữa các lần.
-- Backoff cố định hay tăng dần, có jitter hay không.
-- Thời hạn tối đa message được giữ để thử lại.
-- Cách tránh retry đồng loạt gây tăng tải (retry storm).
-- Consumer xử lý thế nào khi lỗi vẫn tồn tại sau lần thử cuối.
+- Which error types are retryable and which must be rejected immediately.
+- Maximum retry counts and intervals between attempts.
+- Fixed vs. exponential backoff, and whether jitter is applied.
+- Maximum duration a message is retained for retry.
+- How to prevent simultaneous retries from causing load spikes (retry storms).
+- How the consumer behaves if failures persist after the final attempt.
 
-Lỗi mạng tạm thời có thể retry; payload sai schema thường không tự hết lỗi nếu gửi lại nguyên trạng. Phân loại lỗi giúp tránh tiêu tốn tài nguyên cho message không thể xử lý.
+Transient network errors can be retried; malformed payloads usually will not heal themselves if resent unchanged. Error classification avoids wasting resources on unprocessable messages.
 
-### Acknowledgement và tính nguyên tử
+### Acknowledgements and Atomicity
 
-Nếu consumer ack trước khi lưu kết quả nghiệp vụ, message có thể bị mất khỏi luồng xử lý khi ứng dụng gặp sự cố ngay sau đó. Nếu consumer lưu kết quả rồi bị lỗi trước ack, broker có thể giao lại và tạo xử lý trùng. Vì vậy, cần xác định ranh giới giữa xử lý nghiệp vụ và ack, cùng cơ chế idempotency hoặc transaction phù hợp.
+If a consumer acknowledges before persisting business outcomes, messages can be lost from the workflow if the application crashes immediately afterward. If a consumer persists results and fails before acknowledging, the broker may redeliver and trigger duplicate processing. Therefore, define the boundary between business processing and acknowledgement, along with appropriate idempotency or transactions.
 
-Test nên mô phỏng lỗi ở các thời điểm: trước khi xử lý, giữa khi xử lý, sau khi commit nhưng trước ack và sau ack. Xác minh dữ liệu cuối cùng và số tác dụng phụ không vượt quy tắc.
+Tests should simulate failures at multiple points: before processing, mid-processing, after commit but before acknowledgement, and after acknowledgement. Verify final data and side-effect counts do not exceed rules.
 
-### Dead-letter queue
+### Dead-Letter Queues
 
-DLQ lưu message không thể xử lý sau chính sách retry hoặc do quy tắc từ chối. Cần quy định:
+DLQs store messages that cannot be processed after retry policies or due to rejection rules. Specify:
 
-- Điều kiện đưa message vào DLQ.
-- Metadata và ngữ cảnh lỗi được giữ lại.
-- Ai có quyền xem và xử lý message.
-- Cách sửa dữ liệu hoặc phiên bản consumer trước khi replay.
-- Quy tắc chống replay gây tác dụng phụ trùng.
-- Thời hạn lưu và quy trình xóa an toàn.
+- Conditions for routing messages to the DLQ.
+- Preserved metadata and error context.
+- Who has permission to inspect and process messages.
+- How data or consumer versions are fixed before replay.
+- Rules preventing replays from causing duplicate side effects.
+- Retention periods and safe deletion workflows.
 
-Test nên xác minh message lỗi được đưa vào đúng DLQ, vẫn có thể truy vết bằng ID, có lý do lỗi hữu ích và có thể replay an toàn sau khi khắc phục. Không nên replay hàng loạt message khi chưa đánh giá tác động và tính idempotent.
+Tests should verify failed messages reach the right DLQ, remain traceable by ID, carry helpful error reasons, and can be safely replayed after fixes. Never bulk-replay messages without assessing impact and idempotency.
 
-## 8. Kiểm tra bảo mật và quyền riêng tư của message
+## 8. Testing Message Security and Privacy
 
-Message có thể đi qua broker, lưu trữ trong thời gian dài hoặc được nhiều consumer nhận. Vì vậy, kiểm tra hợp đồng cần xem cả dữ liệu và quyền truy cập.
+Messages may traverse brokers, sit in storage for long periods, or reach multiple consumers. Contract validation must therefore address both data and access permissions.
 
-Những nội dung nên kiểm tra:
+Items to verify:
 
-- Producer chỉ được publish vào topic hoặc queue được cấp quyền.
-- Consumer chỉ được subscribe vào kênh cần thiết.
-- Xác thực và phân quyền broker được cấu hình đúng.
-- Dữ liệu nhạy cảm được giảm thiểu, mã hóa hoặc token hóa theo yêu cầu.
-- Không ghi secret, token, thông tin thanh toán hoặc dữ liệu cá nhân không cần thiết vào payload và log.
-- Chữ ký hoặc cơ chế xác minh nguồn gốc được kiểm tra nếu message đến qua webhook hoặc kênh không hoàn toàn tin cậy.
-- Retention, replay, DLQ và quyền quản trị tuân thủ chính sách.
+- Producers can publish only to authorized topics or queues.
+- Consumers can subscribe only to required channels.
+- Broker authentication and authorization are properly configured.
+- Sensitive data is minimized, encrypted, or tokenized as required.
+- Secrets, tokens, payment details, or unnecessary personal data are excluded from payloads and logs.
+- Signatures or origin verification are checked if messages arrive via webhooks or partially trusted channels.
+- Retention, replay, DLQ, and administrative permissions comply with policy.
 
-Kiểm thử bảo mật không chỉ kiểm tra rằng consumer đọc được message hợp lệ. Cần thử truy cập trái phép, message giả mạo, payload quá lớn, trường dữ liệu độc hại và quyền replay. Kết quả phải xác nhận hệ thống từ chối hoặc cách ly đúng cách mà không làm lộ thông tin.
+Security testing does not merely confirm consumers can read valid messages. Test unauthorized access, forged messages, oversized payloads, malicious field inputs, and replay permissions. Results must verify the system rejects or quarantines them safely without leaking information.
 
-## 9. Quy trình xây dựng bộ contract test
+## 9. Process for Building a Contract Test Suite
 
-Một quy trình thực tế có thể triển khai theo các bước sau:
+A practical process can be implemented in the following steps:
 
-### Bước 1: Xác định producer, consumer và luồng nghiệp vụ
+### Step 1: Identify Producers, Consumers, and Business Flows
 
-Liệt kê ai phát message, ai nhận, topic/queue, loại event, trạng thái nghiệp vụ và hậu quả nếu message sai, mất hoặc bị xử lý trùng. Xác định consumer hiện tại và consumer có thể được thêm trong tương lai.
+List who emits messages, who receives them, topics/queues, event types, business states, and consequences if messages are wrong, lost, or processed twice. Identify current consumers as well as likely future consumers.
 
-### Bước 2: Thu thập và chuẩn hóa hợp đồng
+### Step 2: Collect and Standardize Contracts
 
-Chọn nguồn hợp đồng có kiểm soát phiên bản, ví dụ schema registry, JSON Schema, Avro, Protobuf hoặc đặc tả AsyncAPI. Ghi rõ metadata, payload, quy tắc ngữ nghĩa, delivery, thứ tự, retry, bảo mật và tương thích.
+Choose a version-controlled contract source such as a schema registry, JSON Schema, Avro, Protobuf, or AsyncAPI specification. Document metadata, payload, semantic rules, delivery, ordering, retries, security, and compatibility.
 
-### Bước 3: Tạo bộ message mẫu
+### Step 3: Build a Sample Message Set
 
-Chuẩn bị message hợp lệ, message ở biên, message phiên bản cũ, message có trường tùy chọn vắng mặt, message có trường chưa biết, payload sai kiểu và message lỗi nghiệp vụ. Dữ liệu mẫu không chứa thông tin nhạy cảm thật.
+Prepare valid messages, boundary messages, legacy-version messages, messages with optional fields omitted, messages with unknown fields, mistyped payloads, and business-error messages. Sample data must contain no real sensitive information.
 
-### Bước 4: Kiểm tra producer
+### Step 4: Test the Producer
 
-Chạy producer với các tình huống nghiệp vụ và xác minh message được tạo đúng schema, metadata, topic và thời điểm phát. Nếu dùng outbox, xác minh bản ghi nghiệp vụ và outbox được commit nhất quán; publisher có thể gửi lại mà không làm mất sự kiện.
+Run the producer through business scenarios and verify emitted messages match expected schemas, metadata, topics, and emission timing. If using an outbox pattern, verify business records and outbox entries commit atomically, and that the publisher can retry without losing events.
 
-### Bước 5: Kiểm tra consumer
+### Step 5: Test the Consumer
 
-Phát message mẫu vào consumer hoặc harness kiểm thử. Xác minh deserialize, validation, xử lý nghiệp vụ, idempotency, trạng thái ack, retry và DLQ. Chạy cả message của các phiên bản còn được hỗ trợ.
+Feed sample messages into the consumer or test harness. Verify deserialization, validation, business handling, idempotency, acknowledgement state, retries, and DLQ routing. Run messages from all still-supported versions.
 
-### Bước 6: Kiểm tra tương thích giữa phiên bản
+### Step 6: Test Cross-Version Compatibility
 
-Đánh giá schema mới với consumer cũ và schema cũ với consumer mới theo chính sách tương thích. Thử các tổ hợp phiên bản thực tế có thể cùng tồn tại trong giai đoạn rollout.
+Evaluate new schemas against old consumers and old schemas against new consumers per compatibility policy. Test real version combinations that can coexist during rollouts.
 
-### Bước 7: Kiểm tra tích hợp với broker và môi trường đại diện
+### Step 7: Run Integration Tests with a Broker and Representative Environment
 
-Dùng broker thật hoặc môi trường tích hợp phù hợp để xác minh routing, quyền, partition, retention, retry, ack, DLQ và hành vi khi broker mất kết nối. Contract test thuần schema không thay thế bước này.
+Use a real broker or suitable integration environment to verify routing, permissions, partitions, retention, retries, acknowledgements, DLQs, and behavior when broker connectivity drops. Pure schema contract tests do not replace this step.
 
-### Bước 8: Đưa kiểm tra vào pipeline và quản lý thay đổi
+### Step 8: Integrate Checks into Pipelines and Manage Changes
 
-Chạy schema validation và contract compatibility khi hợp đồng hoặc producer/consumer thay đổi. Yêu cầu review khi có thay đổi phá vỡ tương thích, lưu báo cáo và chỉ triển khai khi các consumer liên quan đã sẵn sàng.
+Run schema validation and contract compatibility checks whenever contracts or producers/consumers change. Require reviews for breaking changes, retain reports, and deploy only when affected consumers are ready.
 
-## 10. Ví dụ xuyên suốt: sự kiện thanh toán và cập nhật đơn hàng
+## 10. End-to-End Example: Payment Events and Order Updates
 
-Giả sử Payment Service phát `PaymentCaptured` sau khi cổng thanh toán xác nhận đã thu tiền. Order Service nhận event và chuyển đơn sang trạng thái đã thanh toán; Notification Service nhận cùng event để gửi thông báo cho khách hàng.
+Suppose Payment Service emits `PaymentCaptured` after the payment gateway confirms fund capture. Order Service consumes the event to transition the order to paid; Notification Service consumes the same event to notify the customer.
 
-### Hợp đồng nghiệp vụ
+### Business Contract
 
-Event có thể gồm `eventId`, `eventType`, `schemaVersion`, `occurredAt`, `paymentId`, `orderId`, `amountMinor`, `currency`, `paymentMethod` và `correlationId`. Hợp đồng quy định:
+The event may contain `eventId`, `eventType`, `schemaVersion`, `occurredAt`, `paymentId`, `orderId`, `amountMinor`, `currency`, `paymentMethod`, and `correlationId`. The contract specifies:
 
-- Event chỉ được phát sau khi giao dịch thanh toán đã được xác nhận và trạng thái đã commit theo thiết kế.
-- `eventId` là duy nhất và ổn định khi cùng một event được gửi lại.
-- `amountMinor` dùng đơn vị tiền tệ nhỏ nhất; `currency` là mã tiền tệ chuẩn.
-- `orderId` tham chiếu đến đơn hàng liên quan.
-- Consumer có thể nhận event nhiều lần và phải xử lý idempotent.
-- Event có thể đến trễ; consumer phải kiểm tra trạng thái hiện tại và quy tắc chuyển trạng thái.
+- The event is emitted only after the payment transaction is confirmed and state is committed as designed.
+- `eventId` is unique and remains stable if the same event is resent.
+- `amountMinor` uses the smallest currency unit; `currency` is a standard currency code.
+- `orderId` references the related order.
+- Consumers may receive the event multiple times and must process idempotently.
+- Events may arrive late; consumers must check current state and transition rules.
 
-### Các bài kiểm tra cần có
+### Required Tests
 
-| Mục tiêu | Kịch bản | Kết quả mong đợi |
+| Objective | Scenario | Expected Result |
 |---|---|---|
-| Producer tuân thủ schema | Thanh toán thành công và tạo event | Đủ trường bắt buộc, đúng kiểu, đơn vị và event type |
-| Consumer đọc schema | Phát event phiên bản đang hỗ trợ | Deserialize và xử lý đúng dữ liệu |
-| Tương thích phiên bản | Consumer mới nhận event cũ; consumer cũ nhận event mới có trường tùy chọn | Hành vi đúng theo chính sách compatibility |
-| Idempotency | Gửi cùng `eventId` hai hoặc nhiều lần | Đơn chỉ chuyển trạng thái một lần, không gửi thông báo trùng theo chính sách |
-| Thứ tự | `PaymentCaptured` đến sau `PaymentRefunded` hoặc event trạng thái cũ đến trễ | Không làm trạng thái đơn quay ngược trái quy tắc |
-| Retry và ack | Consumer lỗi sau commit nhưng trước ack | Redelivery không tạo tác dụng phụ trùng |
-| DLQ | Payload sai schema hoặc lỗi không thể retry | Message được cách ly, lưu ngữ cảnh và có thể điều tra |
-| Bảo mật | Producer không có quyền publish hoặc message giả mạo | Bị từ chối, không cập nhật đơn |
+| Producer schema compliance | Payment succeeds and emits event | All required fields present with right types, units, and event type |
+| Consumer schema reading | Emit supported event version | Deserializes and processes data accurately |
+| Version compatibility | New consumer receives old event; old consumer receives new event with optional field | Behavior aligns with compatibility policy |
+| Idempotency | Send same `eventId` two or more times | Order transitions state once; no duplicate notifications per policy |
+| Ordering | `PaymentCaptured` arrives after `PaymentRefunded` or stale status event arrives late | Does not regress order status contrary to rules |
+| Retries and ack | Consumer fails after commit but before ack | Redelivery produces no duplicate side effects |
+| DLQ | Malformed schema payload or non-retryable failure | Message quarantined with context for investigation |
+| Security | Producer lacks publish permission or forged message | Rejected; order is not updated |
 
-### Phân tích một lỗi có thể xảy ra
+### Analyzing a Potential Failure
 
-Payment Service lưu giao dịch thành công nhưng ứng dụng gặp sự cố trước khi publish event. Nếu không có cơ chế bảo đảm, Order Service không bao giờ nhận được thông báo và đơn hàng vẫn ở trạng thái chờ thanh toán. Một cách xử lý thường dùng là transactional outbox: lưu thay đổi nghiệp vụ và bản ghi outbox trong cùng giao dịch; một publisher riêng đọc outbox và gửi event. Publisher có thể gửi lại nếu không chắc broker đã nhận, vì vậy consumer vẫn cần idempotency.
+Payment Service persists a successful transaction yet crashes before publishing the event. Without safeguards, Order Service never receives the notice and the order remains awaiting payment. A common solution is a transactional outbox: save business changes and an outbox record in the same transaction; a separate publisher reads the outbox and sends the event. The publisher may resend if unsure whether the broker received it, so consumers still require idempotency.
 
-Contract test xác nhận cấu trúc và ý nghĩa event; kiểm thử tích hợp xác nhận outbox, broker và consumer phối hợp đúng; kiểm thử lỗi xác nhận hệ thống phục hồi sau khi publish hoặc ack bị gián đoạn. Các lớp bằng chứng này bổ sung cho nhau.
+Contract tests verify event structure and meaning; integration tests verify outbox, broker, and consumer coordination; fault tests verify recovery when publishing or acknowledgements are disrupted. These layers of evidence reinforce one another.
 
-## 11. Tiêu chí hoàn tất và bằng chứng cần lưu
+## 11. Completion Criteria and Evidence to Retain
 
-Một bộ kiểm tra hợp đồng có thể được xem là đủ cho phạm vi đã xác định khi:
+A contract test suite can be considered sufficient for its defined scope when:
 
-- Schema và ngữ nghĩa của message được quản lý phiên bản, có chủ sở hữu và được review.
-- Producer tạo đúng message, metadata, định tuyến và thời điểm phát theo hợp đồng.
-- Consumer đọc được các phiên bản còn hỗ trợ và xử lý đúng message hợp lệ.
-- Message không hợp lệ, trường lạ, giá trị biên và lỗi nghiệp vụ được xử lý theo chính sách.
-- Tương thích schema được kiểm tra trước khi triển khai thay đổi.
-- Delivery, thứ tự, trùng lặp, retry, ack và DLQ được kiểm tra theo rủi ro.
-- Quyền truy cập, bảo mật và quyền riêng tư của payload được xem xét.
-- Giới hạn môi trường, broker giả lập và tình huống chưa kiểm tra được ghi nhận.
+- Message schemas and semantics are versioned, owned, and reviewed.
+- The producer creates accurate messages, metadata, routing, and emission timing per contract.
+- Consumers read supported versions and process valid messages accurately.
+- Invalid messages, unknown fields, boundary values, and business errors follow policy.
+- Schema compatibility is checked before deploying changes.
+- Delivery, ordering, duplicates, retries, acknowledgements, and DLQs are tested according to risk.
+- Access permissions, security, and payload privacy are reviewed.
+- Environment limitations, mocked brokers, and untested scenarios are documented.
 
-Bằng chứng nên lưu gồm phiên bản schema, phiên bản producer/consumer, message mẫu đã ẩn dữ liệu nhạy cảm, kết quả validation, kết quả contract test, cấu hình broker liên quan, log/trace, mã build và các ngoại lệ đã được phê duyệt.
+Retained evidence should include schema versions, producer/consumer versions, redacted sample messages, validation results, contract test outcomes, relevant broker settings, logs/traces, build IDs, and approved exceptions.
 
-Không nên kết luận “hợp đồng đạt” chỉ từ việc JSON parse thành công. Parse chỉ chứng minh dữ liệu có cú pháp hợp lệ; nó không chứng minh trường có đúng ý nghĩa, consumer xử lý đúng, event được phát đúng thời điểm hoặc hệ thống chịu được redelivery.
+Never conclude "contract passed" merely because JSON parsing succeeded. Parsing proves only syntactic validity; it does not prove fields carry the right meaning, consumers process them properly, events emit at the right time, or the system survives redelivery.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Pitfalls
 
-**Chỉ kiểm tra schema mà bỏ qua ngữ nghĩa.** Hai trường có cùng kiểu số vẫn có thể khác đơn vị hoặc ý nghĩa. Hợp đồng cần định nghĩa rõ miền giá trị, đơn vị và quy tắc nghiệp vụ.
+**Testing only schemas while ignoring semantics.** Two fields of the same numeric type can still differ in units or meaning. Contracts must clearly define value ranges, units, and business rules.
 
-**Chỉ kiểm tra producer hoặc chỉ kiểm tra consumer.** Producer có thể phát payload hợp lệ nhưng consumer không hỗ trợ phiên bản; consumer có thể đọc được ví dụ do nhóm tạo nhưng producer thực tế lại phát thiếu trường. Cần bằng chứng cho cả hai phía.
+**Testing only the producer or only the consumer.** The producer may emit valid payloads that the consumer version does not support; the consumer may read team-crafted samples while the real producer omits fields. Evidence is needed for both sides.
 
-**Giả định message chỉ được giao một lần.** Nhiều broker và cấu hình thực tế có thể redeliver. Consumer cần idempotency và test gửi lặp, kể cả gửi đồng thời.
+**Assuming messages are delivered only once.** Many brokers and real configurations redeliver. Consumers need idempotency and duplicate-delivery tests, including concurrent duplicates.
 
-**Coi thứ tự toàn cục là mặc định.** Bảo đảm thứ tự thường có phạm vi giới hạn. Cần nêu rõ partition/key và kiểm tra sự kiện sai thứ tự hoặc đến trễ.
+**Treating global ordering as the default.** Ordering guarantees typically have limited scope. Specify partition/key guarantees and test out-of-order or late events.
 
-**Thay đổi schema mà không kiểm tra phiên bản đang chạy.** Producer và consumer có thể được rollout ở thời điểm khác nhau; queue còn có thể chứa message cũ. Cần kiểm tra tổ hợp phiên bản trong giai đoạn chuyển đổi.
+**Changing schemas without checking running versions.** Producers and consumers may roll out at different times; queues may also hold legacy messages. Test version combinations during transitions.
 
-**Retry mọi lỗi.** Payload sai hoặc lỗi nghiệp vụ vĩnh viễn không tự hết khi gửi lại. Phân loại lỗi, giới hạn retry và sử dụng DLQ để tránh vòng lặp vô hạn.
+**Retrying every error.** Malformed payloads or permanent business errors do not resolve on retry. Classify errors, bound retries, and use DLQs to avoid infinite loops.
 
-**Ack quá sớm.** Consumer có thể xác nhận message trước khi lưu kết quả, dẫn đến mất công việc khi gặp sự cố. Cần xác định ranh giới xử lý và ack, đồng thời kiểm tra lỗi ở các thời điểm khác nhau.
+**Acknowledging too early.** Consumers may acknowledge messages before saving results, causing lost work on crash. Define processing and acknowledgement boundaries and test failures at multiple points.
 
-**Coi contract test thay thế kiểm thử broker và tích hợp.** Contract test không chứng minh cấu hình topic, quyền, mạng, retention, retry hoặc DLQ hoạt động đúng. Cần kiểm tra các phần này trong môi trường phù hợp.
+**Treating contract tests as replacements for broker and integration testing.** Contract tests do not prove topic configs, permissions, networking, retention, retries, or DLQs work properly. Verify these in appropriate environments.
 
-**Replay DLQ mà không đánh giá tác dụng phụ.** Message cũ có thể làm thay đổi trạng thái hoặc phát sinh thông báo lặp. Cần sửa nguyên nhân, kiểm tra idempotency và đánh giá phạm vi trước khi replay.
+**Replaying DLQs without assessing side effects.** Old messages can alter state or emit duplicate notifications. Fix root causes, verify idempotency, and assess scope before replaying.
 
-## 13. Checklist kiểm tra hợp đồng message và event
+## 13. Message and Event Contract Validation Checklist
 
-Khi định nghĩa hợp đồng:
+When defining contracts:
 
-- [ ] Producer, consumer, topic/queue và mục đích nghiệp vụ đã được xác định.
-- [ ] Envelope, metadata, payload, schema, đơn vị và ngữ nghĩa được mô tả rõ.
-- [ ] Trường bắt buộc/tùy chọn, null, giá trị mặc định và miền hợp lệ đã được xác định.
-- [ ] Phiên bản schema và chính sách backward/forward/full compatibility đã rõ.
-- [ ] Delivery semantics, thứ tự, idempotency, retry, ack và DLQ được quy định.
-- [ ] Quyền truy cập, dữ liệu nhạy cảm, retention và replay tuân thủ chính sách.
+- [ ] Producers, consumers, topics/queues, and business purpose are identified.
+- [ ] Envelope, metadata, payload, schema, units, and semantics are clearly described.
+- [ ] Required/optional fields, nulls, defaults, and valid ranges are defined.
+- [ ] Schema versioning and backward/forward/full compatibility policies are clear.
+- [ ] Delivery semantics, ordering, idempotency, retries, acks, and DLQs are specified.
+- [ ] Access permissions, sensitive data, retention, and replay comply with policy.
 
-Khi kiểm thử:
+When testing:
 
-- [ ] Producer được kiểm tra về schema, metadata, routing và thời điểm phát.
-- [ ] Consumer được kiểm tra với message hợp lệ, không hợp lệ và phiên bản cũ.
-- [ ] Có test message trùng, đến trễ, sai thứ tự, retry và lỗi trước/sau ack.
-- [ ] Có kiểm tra tương thích giữa các tổ hợp producer/consumer có thể cùng tồn tại.
-- [ ] Broker, quyền, topic/queue, partition, retention và DLQ được kiểm tra trong môi trường phù hợp.
-- [ ] Test dữ liệu không làm lộ thông tin thật và có thể tái lập.
+- [ ] Producers are tested for schema, metadata, routing, and emission timing.
+- [ ] Consumers are tested with valid, invalid, and legacy-version messages.
+- [ ] Tests cover duplicates, late arrivals, out-of-order delivery, retries, and failures before/after ack.
+- [ ] Compatibility is tested across producer/consumer combinations that may coexist.
+- [ ] Brokers, permissions, topics/queues, partitions, retention, and DLQs are tested in suitable environments.
+- [ ] Test data leaks no real sensitive data and is reproducible.
 
-Trước khi triển khai thay đổi:
+Before deploying changes:
 
-- [ ] Contract/schema change đã được review và kiểm tra compatibility trong pipeline.
-- [ ] Consumer liên quan đã sẵn sàng trước khi producer phát định dạng mới.
-- [ ] Kế hoạch rollout, theo dõi, rollback hoặc roll-forward đã được xác định.
-- [ ] Bằng chứng, giới hạn và rủi ro tồn dư được lưu lại.
+- [ ] Contract/schema changes are reviewed and checked for compatibility in pipelines.
+- [ ] Affected consumers are ready before producers emit new formats.
+- [ ] Rollout, monitoring, rollback, or roll-forward plans are defined.
+- [ ] Evidence, limitations, and residual risks are recorded.
 
-## 14. Tự kiểm tra mức độ hiểu
+## 14. Self-Check Scenarios
 
-**Tình huống 1:** Producer thêm trường tùy chọn `salesChannel` vào event. Consumer cũ bỏ qua trường lạ, consumer mới đọc trường nếu có và vẫn xử lý message cũ khi trường vắng mặt. Đây có thể là thay đổi tương thích, nhưng cần chạy kiểm tra theo schema format và chính sách registry đang dùng.
+**Scenario 1:** A producer adds an optional `salesChannel` field to an event. Old consumers ignore unknown fields, while new consumers read the field when present and still handle legacy messages when absent. This can be compatible, yet checks must run against the schema format and registry policy in use.
 
-**Tình huống 2:** Consumer lưu đơn hàng đã thanh toán rồi gặp lỗi trước khi ack. Broker giao lại event. Consumer cần nhận ra `eventId` đã được xử lý hoặc dùng cơ chế tương đương để không tạo đơn hay thông báo trùng.
+**Scenario 2:** A consumer persists a paid order and then crashes before acknowledging. The broker redelivers the event. The consumer must recognize `eventId` was already processed or use an equivalent mechanism to avoid creating duplicate orders or notifications.
 
-**Tình huống 3:** Event `OrderCancelled` đến trước `OrderPaid`. Consumer không nên chỉ áp dụng event theo thứ tự nhận. Cần dùng trạng thái hiện tại, sequence/version hoặc quy tắc nghiệp vụ để xử lý sự kiện cũ và sai thứ tự.
+**Scenario 3:** `OrderCancelled` arrives before `OrderPaid`. The consumer should not blindly apply events in arrival order. Use current state, sequence/version numbers, or business rules to handle stale and out-of-order events.
 
-**Tình huống 4:** Schema validator pass nhưng consumer hiểu `amount` là đồng trong khi producer gửi số tiền theo đơn vị nhỏ nhất. Đây là lỗi ngữ nghĩa mà kiểm tra cú pháp không phát hiện. Hợp đồng cần định nghĩa đơn vị và test giá trị cụ thể.
+**Scenario 4:** A schema validator passes, yet the consumer treats `amount` as dong while the producer sends amounts in minor units. This is a semantic bug undetected by syntax checks. Contracts must define units and test concrete values.
 
-**Tình huống 5:** Message sai schema bị retry liên tục và làm hàng đợi chậm. Nhóm cần phân loại đây là lỗi không thể tự hết, giới hạn retry, đưa message vào DLQ cùng ngữ cảnh và tạo quy trình điều tra/replay sau khi khắc phục.
+**Scenario 5:** Schema-invalid messages are retried endlessly and slow down the queue. Teams must classify these as non-recoverable, bound retries, route messages to a DLQ with context, and establish investigation/replay procedures after fixes.
 
-Khi đánh giá một hợp đồng bất đồng bộ, hãy tự hỏi: **hai phía có hiểu cùng cấu trúc và ý nghĩa message không, các phiên bản có tương thích khi triển khai lệch thời điểm không, và hệ thống xử lý thế nào khi message bị lặp, trễ, sai thứ tự hoặc không thể xử lý?** Trả lời được những câu hỏi này giúp hợp đồng hỗ trợ giao tiếp ổn định trong suốt vòng đời của các producer và consumer.
+When evaluating an asynchronous contract, ask yourself: **do both sides understand the same message structure and meaning, are versions compatible when deployed at staggered times, and how does the system handle duplicate, delayed, out-of-order, or unprocessable messages?** Answering these questions helps contracts sustain reliable communication throughout the lifecycle of producers and consumers.
 
-## Kết luận
+## Conclusion
 
-Kiểm tra hợp đồng message và sự kiện bất đồng bộ cần bao quát schema, metadata, ngữ nghĩa nghiệp vụ, phiên bản, delivery, thứ tự, idempotency, retry, acknowledgement, DLQ và bảo mật. Kiểm tra riêng producer và consumer giúp phát hiện lỗi ở từng phía; kiểm tra tương thích và tích hợp với broker giúp xác nhận các bên có thể phối hợp khi triển khai độc lập và khi xảy ra lỗi. Khi hợp đồng được quản lý phiên bản, kiểm tra tự động trong pipeline và bổ sung bằng chứng vận hành phù hợp, nhóm giảm nguy cơ lỗi giao tiếp lan sang các quy trình nghiệp vụ.
+Asynchronous message and event contract testing must cover schemas, metadata, business semantics, versioning, delivery, ordering, idempotency, retries, acknowledgements, DLQs, and security. Testing producers and consumers individually detects errors on each side; compatibility checks and broker integration tests confirm parties cooperate when deployed independently and under failure conditions. When contracts are versioned, automatically checked in pipelines, and paired with operational evidence, teams reduce the risk of communication defects cascading into business workflows.

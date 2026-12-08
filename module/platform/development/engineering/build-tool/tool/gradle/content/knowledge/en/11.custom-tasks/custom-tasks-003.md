@@ -1,65 +1,65 @@
-# Khai báo đầu vào bằng @Input, @InputFile, @InputFiles và @InputDirectory trong Gradle
+# Declaring Inputs with @Input, @InputFile, @InputFiles, and @InputDirectory in Gradle
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Khi tự viết một **custom task** trong Gradle, chỉ đặt code vào `@TaskAction` là chưa đủ để Gradle biết **dữ liệu nào quyết định kết quả**. Ví dụ một task tạo báo cáo phụ thuộc vào tên báo cáo, một file cấu hình, một tập file nội dung và một thư mục tài nguyên. Nếu không khai báo bốn nguồn này thành **task inputs**, Gradle khó phát hiện thay đổi, kiểm tra tính hợp lệ, tái sử dụng kết quả và suy ra dependency với task tạo dữ liệu đầu vào.
+When writing a **custom task** in Gradle, putting code inside `@TaskAction` alone is not enough for Gradle to know **which data determines the outcome**. For example, a report-generating task may depend on a report name, a configuration file, a collection of content files, and an assets directory. Without declaring these four sources as **task inputs**, Gradle struggles to detect changes, validate inputs, reuse results, and infer dependencies with tasks that produce input data.
 
-Bốn annotation quan trọng trong bài là:
+The four key annotations in this lesson are:
 
-- `@Input`: một **giá trị** ảnh hưởng đến kết quả, chẳng hạn chuỗi, số, Boolean hoặc kiểu dữ liệu có thể lưu dấu vết phù hợp.
-- `@InputFile`: **một file** đầu vào.
-- `@InputFiles`: **tập file/thư mục** đầu vào.
-- `@InputDirectory`: **một thư mục** đầu vào.
+- `@Input`: a **value** affecting the result, such as a string, number, Boolean, or a suitably trackable data type.
+- `@InputFile`: **a single input file**.
+- `@InputFiles`: **a collection of input files/directories**.
+- `@InputDirectory`: **a single input directory**.
 
-Sau bài này, bạn có thể viết custom task Kotlin DSL dùng cả bốn annotation, chạy được bằng Gradle Wrapper, giải thích up-to-date check, chọn kiểu Property thích hợp, xử lý file/thư mục thiếu, hiểu `@PathSensitive`, `@Optional`, `@SkipWhenEmpty`, và tránh những lỗi phổ biến khi nối đầu ra task này vào đầu vào task khác.
+After this lesson, you will be able to write a Kotlin DSL custom task using all four annotations, run it via the Gradle Wrapper, explain up-to-date checks, pick appropriate Property types, handle missing files/directories, understand `@PathSensitive`, `@Optional`, `@SkipWhenEmpty`, and avoid common mistakes when connecting one task's output to another task's input.
 
-Bài thuộc nhóm **Task tùy chỉnh** trong Build Tool Gradle. Các ví dụ ưu tiên Gradle Kotlin DSL trên Gradle 8.x/9.x và cách viết task dùng **Gradle Provider API**; nguyên tắc cũng áp dụng cho task class Java/Groovy nếu đặt annotation ở getter tương ứng.
+This lesson belongs to the **Custom Tasks** group in Gradle Build Tool. Examples prioritize Gradle Kotlin DSL on Gradle 8.x/9.x and writing tasks using the **Gradle Provider API**; the same principles apply to Java/Groovy task classes when annotations are placed on the corresponding getters.
 
-## 2. Task input là gì và vì sao phải khai báo?
+## 2. What are task inputs and why declare them?
 
-Một task thường có quan hệ:
+A task typically has this relationship:
 
 ~~~text
-Giá trị cấu hình ──┐
-File đầu vào ──────┤
-Tập file ──────────┼──> @TaskAction ──> File/thư mục đầu ra
-Thư mục đầu vào ───┘
+Configuration value ──┐
+Single input file ────┤
+File collection ──────┼──> @TaskAction ──> Output file/directory
+Input directory ──────┘
 ~~~
 
-Gradle dùng metadata của **inputs** và **outputs** để:
+Gradle uses **inputs** and **outputs** metadata to:
 
-1. **Fingerprint** những dữ liệu liên quan trước khi task chạy.
-2. Đối chiếu với lần build trước để xem task có thể được đánh dấu `UP-TO-DATE` không.
-3. Kiểm tra input bắt buộc có giá trị, đúng loại file/thư mục và có tồn tại không.
-4. Khi đầu vào nối với đầu ra do một task khác tạo, **suy ra task dependency**.
-5. Hỗ trợ build cache khi task đáp ứng yêu cầu về tính tái lập và caching.
-6. Theo dõi file input trong continuous build và một số công cụ phân tích build.
+1. **Fingerprint** relevant data before the task runs.
+2. Compare against the previous build to see whether the task can be marked `UP-TO-DATE`.
+3. Validate that required inputs have values, the right file/directory types, and exist.
+4. When an input is wired to an output produced by another task, **infer the task dependency**.
+5. Support the build cache when the task satisfies reproducibility and caching requirements.
+6. Monitor input files in continuous builds and certain build analysis tools.
 
-**Khai báo đủ** các đầu vào thật sự ảnh hưởng đến đầu ra. Nếu bỏ sót, Gradle có thể coi task là `UP-TO-DATE` dù kết quả cần thay đổi. Nếu khai báo quá nhiều dữ liệu không ảnh hưởng đến kết quả, task có thể chạy lại không cần thiết.
+**Declare completely** all inputs that actually affect outputs. If any are omitted, Gradle may mark the task `UP-TO-DATE` even though the result should change. If too much unrelated data is declared, the task may rerun unnecessarily.
 
-Một task chỉ khai báo đầu vào nhưng **không có đầu ra được Gradle nhận diện** thường không đủ để tận dụng up-to-date check theo cách thông thường. Khi task tạo file/thư mục, hãy khai báo `@OutputFile` hoặc `@OutputDirectory` tương ứng.
+A task that only declares inputs without **any Gradle-recognized outputs** is usually insufficient for standard up-to-date checking. When a task produces files/directories, declare `@OutputFile` or `@OutputDirectory` accordingly.
 
-## 3. Bảng phân biệt bốn annotation
+## 3. Comparison table of the four annotations
 
-| Annotation | Dữ liệu đại diện | Kiểu Property nên dùng trong Kotlin DSL | Gradle kiểm tra/ghi dấu vết |
+| Annotation | Data represented | Recommended Property type in Kotlin DSL | What Gradle checks/fingerprints |
 | --- | --- | --- | --- |
-| `@Input` | Giá trị: String, Int, Boolean, enum, một số collection/value types phù hợp | `Property<String>`, `Property<Boolean>`, `ListProperty<T>`, `MapProperty<K,V>` | Giá trị cấu hình ảnh hưởng đến kết quả |
-| `@InputFile` | Một file cụ thể | `RegularFileProperty` | Sự tồn tại, loại file, nội dung và path theo normalizer |
-| `@InputFiles` | Nhiều file hoặc thư mục | `ConfigurableFileCollection` | Tập file và nội dung theo file normalization |
-| `@InputDirectory` | Một thư mục | `DirectoryProperty` | Sự tồn tại của thư mục và nội dung bên trong |
+| `@Input` | Values: String, Int, Boolean, enum, certain supported collection/value types | `Property<String>`, `Property<Boolean>`, `ListProperty<T>`, `MapProperty<K,V>` | Configuration values affecting results |
+| `@InputFile` | A specific file | `RegularFileProperty` | Existence, file type, contents, and path per normalizer |
+| `@InputFiles` | Multiple files or directories | `ConfigurableFileCollection` | File set and contents per file normalization |
+| `@InputDirectory` | A single directory | `DirectoryProperty` | Directory existence and contents inside |
 
-Những kiểu như `Property`, `RegularFileProperty`, `DirectoryProperty`, `ConfigurableFileCollection` được Gradle quản lý để hỗ trợ **lazy configuration**. Đối với task Kotlin, annotation thường đặt trên **getter** bằng cú pháp `@get:Input`, `@get:InputFile`, v.v.
+Types such as `Property`, `RegularFileProperty`, `DirectoryProperty`, and `ConfigurableFileCollection` are managed by Gradle to support **lazy configuration**. For Kotlin tasks, annotations are usually placed on the **getter** using `@get:Input`, `@get:InputFile`, etc.
 
-Các kiểu dữ liệu cũng phải đúng ngữ nghĩa:
+Data types must also match their semantics:
 
-- Một `String` chứa `"fixtures/config.txt"` vẫn là **giá trị chuỗi** nếu đánh dấu `@Input`; nó không tự khiến Gradle fingerprint nội dung file tại path đó.
-- Một `RegularFileProperty` phải được đánh dấu `@InputFile` nếu nó là file đầu vào, không dùng `@Input` để giả vờ file chỉ là giá trị.
-- `@InputDirectory` đòi hỏi **directory**; dùng đường dẫn trỏ đến file sẽ gây lỗi validation.
-- `@InputFiles` cho phép một collection rỗng nếu không áp dụng thêm quy tắc skip; muốn bỏ qua task khi không có nguồn, xem `@SkipWhenEmpty` ở phần sau.
+- A `String` containing `"fixtures/config.txt"` remains a **string value** if marked `@Input`; it does not cause Gradle to fingerprint the contents of the file at that path.
+- A `RegularFileProperty` must be marked `@InputFile` if it is an input file; do not use `@Input` to pretend a file is just a scalar value.
+- `@InputDirectory` requires a **directory**; supplying a path pointing to a file causes a validation error.
+- `@InputFiles` permits an empty collection if no extra skip rule is applied; to skip a task when no sources exist, see `@SkipWhenEmpty` later.
 
-## 4. Mẫu khai báo custom task Kotlin DSL
+## 4. Kotlin DSL custom task declaration template
 
-Dạng skeleton theo Gradle API:
+Skeleton following the Gradle API:
 
 ~~~kotlin
 import org.gradle.api.DefaultTask
@@ -91,24 +91,24 @@ abstract class ExampleTask : DefaultTask() {
 }
 ~~~
 
-Đây là **skeleton mô tả các Property**, chưa có `@TaskAction` hay đăng ký task nên không tự tạo kết quả. `@OutputFile` xuất hiện để hoàn chỉnh quan hệ inputs → output; trọng tâm bài vẫn là bốn annotation đầu vào.
+This is a **skeleton describing Properties**, lacking `@TaskAction` or task registration, so it does not produce results on its own. `@OutputFile` appears to complete the inputs → output relationship; the lesson's focus remains the four input annotations.
 
-Với Kotlin, `@get:Input` đặt annotation lên getter của property (vị trí Gradle dùng để đọc metadata). Với Java/Groovy task class, annotation thường đặt trên phương thức getter `getMode()`, `getConfigFile()`, v.v.
+In Kotlin, `@get:Input` places the annotation on the property's getter (where Gradle reads metadata). In Java/Groovy task classes, annotations are typically placed on the getter methods `getMode()`, `getConfigFile()`, etc.
 
-## 5. Thực hành hoàn chỉnh: một task sử dụng cả bốn loại input
+## 5. Complete hands-on example: a task using all four input types
 
-Ví dụ sau tạo file báo cáo từ bốn nguồn:
+The following example creates a report file from four sources:
 
-1. `title` là chuỗi `@Input`.
-2. `templateFile` là file `@InputFile`.
-3. `fragments` là tập file `@InputFiles`.
-4. `assetsDir` là thư mục `@InputDirectory`.
+1. `title` is an `@Input` string.
+2. `templateFile` is an `@InputFile` file.
+3. `fragments` is an `@InputFiles` file collection.
+4. `assetsDir` is an `@InputDirectory` directory.
 
-Task ghi **một output file** để có thể quan sát thay đổi và up-to-date check.
+The task writes **one output file** so changes and up-to-date checks can be observed.
 
-### 5.1. Chuẩn bị thư mục và các file đầu vào
+### 5.1. Preparing directories and input files
 
-Giả sử dự án Kotlin DSL đã có Gradle Wrapper (`gradlew`, `gradlew.bat`, `gradle/wrapper/...`). Tạo cấu trúc:
+Assume a Kotlin DSL project already containing the Gradle Wrapper (`gradlew`, `gradlew.bat`, `gradle/wrapper/...`). Create the structure:
 
 ~~~text
 input-annotations-demo/
@@ -127,7 +127,7 @@ input-annotations-demo/
     └── wrapper/...
 ~~~
 
-Ghi nội dung từng file như sau:
+Write the contents of each file as follows:
 
 **fixtures/template.txt**
 
@@ -153,7 +153,7 @@ Beta
 ICON
 ~~~
 
-File `fixtures/assets/icon.txt` ở đây là file text minh họa cho nội dung tài nguyên; không cần ảnh thật. Có thể tạo các thư mục và file bằng IDE/editor hoặc công cụ terminal phù hợp. Hãy để `fixtures/assets` tồn tại, vì đây là `@InputDirectory` bắt buộc.
+The file `fixtures/assets/icon.txt` here is a text file illustrating resource content; an actual image is not required. You can create the directories and files via an IDE/editor or suitable terminal tools. Keep `fixtures/assets` present, as it is a required `@InputDirectory`.
 
 ### 5.2. settings.gradle.kts
 
@@ -161,7 +161,7 @@ File `fixtures/assets/icon.txt` ở đây là file text minh họa cho nội dun
 rootProject.name = "input-annotations-demo"
 ~~~
 
-### 5.3. build.gradle.kts — chương trình đầy đủ
+### 5.3. build.gradle.kts — complete program
 
 ~~~kotlin
 import org.gradle.api.DefaultTask
@@ -183,21 +183,21 @@ plugins {
 }
 
 abstract class BuildSampleReport : DefaultTask() {
-    // Giá trị cấu hình ảnh hưởng kết quả.
+    // Configuration value affecting the result.
     @get:Input
     abstract val title: Property<String>
 
-    // Một file; chỉ nội dung file quan trọng.
+    // Single file; only file content matters.
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val templateFile: RegularFileProperty
 
-    // Nhiều file trong thư mục snippets.
+    // Multiple files in the snippets directory.
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val fragments: ConfigurableFileCollection
 
-    // Một thư mục tài nguyên.
+    // A single assets directory.
     @get:InputDirectory
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val assetsDir: DirectoryProperty
@@ -210,8 +210,8 @@ abstract class BuildSampleReport : DefaultTask() {
         val templateText = templateFile.get().asFile
             .readText(Charsets.UTF_8).trim()
 
-        // Sắp xếp để output ổn định, không phụ thuộc
-        // thứ tự duyệt collection/file system.
+        // Sort for stable output, independent of
+        // collection/filesystem traversal order.
         val fragmentText = fragments.files
             .sortedBy { it.name }
             .joinToString("|") { file ->
@@ -265,13 +265,13 @@ tasks.register<BuildSampleReport>("buildReport") {
 }
 ~~~
 
-**Vì sao ví dụ dùng `.get()` trong `@TaskAction`?** Các Property được cấu hình theo cách lazy, nhưng khi task action thực sự chạy, việc lấy giá trị để đọc và ghi file là hợp lý. Tránh gọi `.get()` từ sớm trong cấu hình chỉ để chuyển sang chuỗi path/File.
+**Why does the example use `.get()` inside `@TaskAction`?** Properties are configured lazily, and once the task action actually executes, retrieving values to read and write files is appropriate. Avoid calling `.get()` early during configuration just to convert to path strings/Files.
 
-**Vì sao có `@PathSensitive`?** Gradle cần biết phần nào của đường dẫn file có ảnh hưởng tới kết quả. Ví dụ đọc *nội dung* template mà không in tên/path của nó nên chọn `NONE`; các tài nguyên có tên/đường dẫn tương đối trong báo cáo nên chọn `RELATIVE`. Phần 8 giải thích các mức này.
+**Why include `@PathSensitive`?** Gradle needs to know which part of a file path affects the outcome. For example, reading the *contents* of a template without printing its name or path calls for `NONE`; resources whose names/relative paths appear in the report call for `RELATIVE`. Section 10 explains these levels.
 
-**Vì sao sắp xếp file?** `@InputFiles` không xem thứ tự các phần tử collection là phần quyết định fingerprint theo cách một classpath có thứ tự. Nếu task tạo output phụ thuộc vào thứ tự duyệt file ngẫu nhiên, build có thể không tái lập. Trong ví dụ, sắp xếp các phần tử và đường dẫn giúp output ổn định.
+**Why sort files?** `@InputFiles` does not treat collection element order as part of the fingerprint the way an ordered classpath does. If a task creates outputs that depend on arbitrary filesystem traversal order, the build may become non-reproducible. In the example, sorting elements and paths keeps outputs stable.
 
-### 5.4. Chạy task trên macOS/Linux
+### 5.4. Running the task on macOS/Linux
 
 ~~~bash
 ./gradlew -q buildReport
@@ -285,13 +285,13 @@ Windows PowerShell:
 Get-Content .\build\reports\demo-report.txt
 ~~~
 
-**Dòng do task in khi action thực sự chạy lần đầu:**
+**Line printed by the task when the action actually runs the first time:**
 
 ~~~text
 Created demo-report.txt
 ~~~
 
-**Nội dung chính xác của file build/reports/demo-report.txt với fixtures trên:**
+**Exact contents of build/reports/demo-report.txt with the fixtures above:**
 
 ~~~text
 title=Demo
@@ -300,9 +300,9 @@ fragments=a.txt:Alpha|b.txt:Beta
 assets=icon.txt:ICON
 ~~~
 
-Nếu chạy cùng task lần thứ hai mà không đổi input/output, Gradle có thể đánh dấu `UP-TO-DATE` và không thực hiện `@TaskAction` nên dòng `Created demo-report.txt` không xuất hiện. Đó là hành vi mong đợi, không phải lỗi.
+If you run the same task a second time without changing inputs/outputs, Gradle may mark it `UP-TO-DATE` and skip `@TaskAction`, so the line `Created demo-report.txt` does not appear. That is expected behavior, not an error.
 
-### 5.5. Thay đổi giá trị @Input
+### 5.5. Changing the @Input value
 
 macOS/Linux:
 
@@ -316,42 +316,42 @@ PowerShell:
 .\gradlew.bat -q buildReport -PreportTitle=Release
 ~~~
 
-File báo cáo có dòng đầu:
+The report file's first line becomes:
 
 ~~~text
 title=Release
 ~~~
 
-Các dòng sau giữ nguyên nếu các input file/thư mục không đổi. Vì `title` là `@Input`, Gradle nhận biết khác biệt với lần chạy trước và có thể chạy lại task.
+Subsequent lines remain unchanged if file/directory inputs did not change. Because `title` is `@Input`, Gradle detects the difference from the previous run and can rerun the task.
 
-### 5.6. Thay đổi các input file/thư mục
+### 5.6. Changing file/directory inputs
 
-Đổi `fixtures/template.txt` thành `New Header`, Gradle thấy nội dung của **@InputFile** thay đổi. Sửa `fixtures/snippets/a.txt`, Gradle thấy một phần của **@InputFiles** thay đổi. Thêm/sửa `fixtures/assets/new.txt`, Gradle thấy nội dung **@InputDirectory** thay đổi.
+Change `fixtures/template.txt` to `New Header`, and Gradle sees the **@InputFile** content changed. Edit `fixtures/snippets/a.txt`, and Gradle sees part of **@InputFiles** changed. Add/edit `fixtures/assets/new.txt`, and Gradle sees **@InputDirectory** contents changed.
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew buildReport --info --console=plain
 ~~~
 
-Log `--info` có thể nêu lý do task không còn up-to-date. Output file phản ánh các thay đổi do task action đọc. `--info` hữu ích để phân biệt *đầu vào đổi* với *task luôn chạy vì chưa có output/khai báo không đúng*.
+The `--info` log can explain why the task is no longer up-to-date. The output file reflects changes read by the task action. `--info` helps distinguish *inputs changed* from *task always runs due to missing outputs/misdeclared inputs*.
 
-## 6. @Input: giá trị cấu hình
+## 6. @Input: configuration values
 
-`@Input` nói rằng **giá trị** của property ảnh hưởng đến kết quả task. Ví dụ:
+`@Input` states that the **value** of the property affects the task result. Example:
 
 ~~~kotlin
 @get:Input
 abstract val title: Property<String>
 ~~~
 
-Có thể gán:
+Can be assigned:
 
 ~~~kotlin
-title.set("Báo cáo tháng")
+title.set("Monthly report")
 ~~~
 
-Hoặc cung cấp giá trị mặc định/CLI:
+Or provided a default/CLI value:
 
 ~~~kotlin
 title.convention(
@@ -359,29 +359,29 @@ title.convention(
 )
 ~~~
 
-`Property<T>` hữu ích vì có thể lấy giá trị từ Provider mà không cần tự đọc môi trường trong task action. Với một property bắt buộc chưa được gán giá trị, Gradle sẽ báo lỗi validation hoặc task không thể lấy giá trị khi chạy.
+`Property<T>` is useful because it can obtain values from a Provider without manually reading the environment inside the task action. For a required property that has not been assigned a value, Gradle reports a validation error or fails when querying the value at execution time.
 
-Những dữ liệu phù hợp với `@Input` gồm:
+Data suitable for `@Input` includes:
 
-- Chuỗi tên, chế độ xử lý, mã phiên bản, tên môi trường.
-- Số lượng/ngưỡng xử lý (`Property<Int>`), cờ bật/tắt (`Property<Boolean>`).
-- Enum hoặc giá trị có cấu trúc được Gradle hỗ trợ cho input snapshots.
-- `ListProperty` hoặc `MapProperty` có các phần tử kiểu phù hợp; cần xét việc thứ tự/dữ liệu nào ảnh hưởng kết quả.
+- Strings for names, processing modes, version codes, environment names.
+- Counts/thresholds (`Property<Int>`), toggle flags (`Property<Boolean>`).
+- Enums or structured values supported by Gradle for input snapshots.
+- `ListProperty` or `MapProperty` with appropriately typed elements; consider whether element order/data affects the result.
 
-**Không dùng @Input cho `File` chỉ vì path của file là String.** Ví dụ:
+**Do not use @Input for a `File` just because its path is a String.** Example:
 
 ~~~kotlin
-// Anti-pattern: chỉ snapshot chuỗi path, không theo dõi
-// nội dung của file tại path đó.
+// Anti-pattern: only snapshots the path string, does not track
+// the contents of the file at that path.
 @get:Input
 abstract val configPath: Property<String>
 ~~~
 
-Nếu action lấy chuỗi này để mở file, việc đổi nội dung file mà không đổi chuỗi path có thể không được coi là thay đổi @Input. Hãy dùng `@InputFile RegularFileProperty` nếu chính nội dung file là đầu vào.
+If the action uses this string to open a file, changing the file contents without changing the path string may not be treated as an `@Input` change. Use `@InputFile RegularFileProperty` when the file contents themselves are an input.
 
-### 6.1. Chuỗi "true" từ -P vẫn là chuỗi
+### 6.1. The string "true" from -P is still a string
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 val enabled = providers.gradleProperty("reportEnabled")
@@ -389,13 +389,13 @@ val enabled = providers.gradleProperty("reportEnabled")
     .orElse(false)
 ~~~
 
-Đây là một Provider<Boolean> có thể dùng làm nguồn cho `Property<Boolean>` (với task class khai báo `@Input`). Nếu giá trị sai cần được báo lỗi thay vì mặc định false, phải xác thực riêng.
+This is a `Provider<Boolean>` that can serve as a source for `Property<Boolean>` (with the task class declaring `@Input`). If invalid values must raise an error rather than defaulting to false, validate separately.
 
-Không kiểm tra Boolean bằng cách chỉ hỏi một chuỗi có rỗng hay không. Các chuỗi `"false"` và `"true"` đều có nội dung.
+Do not check Booleans merely by testing whether a string is empty. Both `"false"` and `"true"` are non-empty strings.
 
-## 7. @InputFile: đúng một file
+## 7. @InputFile: exactly one file
 
-Khai báo:
+Declaration:
 
 ~~~kotlin
 @get:InputFile
@@ -403,7 +403,7 @@ Khai báo:
 abstract val templateFile: RegularFileProperty
 ~~~
 
-Trong cấu hình:
+In configuration:
 
 ~~~kotlin
 templateFile.set(
@@ -411,24 +411,24 @@ templateFile.set(
 )
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-1. Gradle biết task cần **một file**.
-2. File phải tồn tại và là file, không phải directory (nếu không có quy tắc optional thích hợp).
-3. Nội dung và các khía cạnh đường dẫn được cấu hình sẽ tham gia fingerprint.
-4. Nếu output của task khác được nối trực tiếp vào `templateFile`, Gradle có thể suy ra dependency producer → consumer.
+1. Gradle knows the task requires **a single file**.
+2. The file must exist and be a file, not a directory (unless appropriate optional rules apply).
+3. Contents and configured path aspects participate in the fingerprint.
+4. If another task's output is wired directly to `templateFile`, Gradle can infer the producer → consumer dependency.
 
-**Không dùng `@InputDirectory`** nếu path trỏ đến một file. Không dùng `@Input` cho path String khi cần theo dõi nội dung.
+**Do not use `@InputDirectory`** if the path points to a file. Do not use `@Input` for a path String when content tracking is needed.
 
-### 7.1. Path chỉ đến file không tồn tại
+### 7.1. Path pointing to a non-existent file
 
-Nếu `templateFile` trỏ tới `fixtures/missing.txt`, Gradle thường báo **input file does not exist** trước khi action xử lý. Đây là lỗi validation có ích: task nói rằng file bắt buộc nhưng file chưa được cung cấp.
+If `templateFile` points to `fixtures/missing.txt`, Gradle typically reports **input file does not exist** before the action runs. This is a helpful validation error: the task says a file is required, yet none was provided.
 
-Nếu một file **có thể vắng mặt hợp lệ**, xem `@Optional` ở mục 10 và xử lý nhánh không có file trong action. Không dùng `try/catch` để che đi thiếu đầu vào bắt buộc.
+If a file **can validly be absent**, see `@Optional` in section 10 and handle the missing-file branch inside the action. Do not use `try/catch` to mask missing required inputs.
 
-## 8. @InputFiles: tập file hoặc thư mục
+## 8. @InputFiles: collection of files or directories
 
-Khai báo:
+Declaration:
 
 ~~~kotlin
 @get:InputFiles
@@ -436,7 +436,7 @@ Khai báo:
 abstract val fragments: ConfigurableFileCollection
 ~~~
 
-Trong cấu hình:
+In configuration:
 
 ~~~kotlin
 fragments.from(
@@ -446,7 +446,7 @@ fragments.from(
 )
 ~~~
 
-Tập này chứa các file `.txt` trực tiếp trong `fixtures/snippets` theo mẫu ví dụ. Bạn cũng có thể:
+This collection contains `.txt` files directly inside `fixtures/snippets` per the example pattern. You can also write:
 
 ~~~kotlin
 fragments.from(
@@ -455,29 +455,29 @@ fragments.from(
 )
 ~~~
 
-**Chỉ là các mẫu thay thế cho cách gán input trong task ở mục 5**, không yêu cầu dùng đồng thời. `from(...)` có thể nhận nhiều nguồn và Gradle sẽ hợp nhất theo cơ chế FileCollection.
+**These are alternative ways to assign inputs in the task from section 5**, not meant to be used simultaneously. `from(...)` can accept multiple sources, and Gradle merges them via FileCollection semantics.
 
-`@InputFiles` khác `@InputFile` ở chỗ nó dùng collection. Không nên cố nhét nhiều đường dẫn vào một `RegularFileProperty` hay đánh dấu một collection là `@InputFile`.
+`@InputFiles` differs from `@InputFile` by using a collection. Do not try to cram multiple paths into a `RegularFileProperty` or mark a collection as `@InputFile`.
 
-### 8.1. Tập file rỗng thì sao?
+### 8.1. What if the file collection is empty?
 
-Nếu `fragments` rỗng mà chỉ có `@InputFiles` và **không** có `@SkipWhenEmpty`, Gradle vẫn có thể chạy task với tập file rỗng. Trong ví dụ, `fragmentText` khi đó là chuỗi rỗng và output có dòng:
+If `fragments` is empty with only `@InputFiles` and **no** `@SkipWhenEmpty`, Gradle can still run the task with an empty file set. In the example, `fragmentText` becomes an empty string and the output contains:
 
 ~~~text
 fragments=
 ~~~
 
-Nếu chức năng của task chỉ có ý nghĩa khi có file nguồn, hãy dùng thêm **`@SkipWhenEmpty`** để Gradle có thể skip task với trạng thái `NO-SOURCE` khi những input liên quan rỗng.
+If the task's function only makes sense when source files exist, add **`@SkipWhenEmpty`** so Gradle can skip the task with `NO-SOURCE` status when relevant inputs are empty.
 
-### 8.2. Thứ tự collection và kết quả task
+### 8.2. Collection ordering and task results
 
-Theo Gradle, **thứ tự các phần tử của `@InputFiles` thông thường không được tính là thay đổi của input snapshot**. Vì vậy nếu thuật toán của task coi thứ tự là có ý nghĩa, cần khai báo một input bổ sung biểu diễn thứ tự, hoặc chọn API/annotation phù hợp bản chất dữ liệu.
+In Gradle, **the order of elements in `@InputFiles` is normally not treated as a change in the input snapshot**. Therefore, if the task's algorithm treats order as significant, declare an additional input representing the order, or pick an API/annotation matching the data's nature.
 
-**Không thay bừa bằng `@Classpath` chỉ để “có thứ tự”**: `@Classpath` có cơ chế normalization riêng cho Java classpath. Với file text thông thường, tập file được duyệt/sắp xếp ổn định như ví dụ là cách dễ hiểu hơn.
+**Do not arbitrarily swap in `@Classpath` just to "have ordering"**: `@Classpath` has specialized normalization for Java classpaths. For ordinary text files, traversing and sorting files deterministically as in the example is clearer.
 
-## 9. @InputDirectory: nguyên một thư mục đầu vào
+## 9. @InputDirectory: an entire input directory
 
-Khai báo:
+Declaration:
 
 ~~~kotlin
 @get:InputDirectory
@@ -485,7 +485,7 @@ Khai báo:
 abstract val assetsDir: DirectoryProperty
 ~~~
 
-Gán:
+Assignment:
 
 ~~~kotlin
 assetsDir.set(
@@ -493,21 +493,21 @@ assetsDir.set(
 )
 ~~~
 
-Gradle coi thư mục này là input và fingerprint nội dung bên trong. `@InputDirectory` có ràng buộc **phải là directory**, nếu đường dẫn tương ứng là file thường sẽ báo validation error.
+Gradle treats this directory as an input and fingerprints the contents inside. `@InputDirectory` requires it **must be a directory**; if the corresponding path is a regular file, a validation error is raised.
 
-Trong task mẫu, action duyệt `assetsDir` rồi ghi đường dẫn tương đối và nội dung mỗi file. Vì output có sử dụng **cấu trúc đường dẫn bên trong thư mục**, chọn `PathSensitivity.RELATIVE` là hợp lý.
+In the sample task, the action walks `assetsDir` and writes each file's relative path and contents. Because the output uses the **internal path structure of the directory**, choosing `PathSensitivity.RELATIVE` makes sense.
 
-`@InputDirectory` là **một directory đầu vào**, khác `@InputFiles` vốn mô tả một hoặc nhiều đường dẫn/collection. Muốn lấy nhiều thư mục đầu vào, thường cân nhắc `@InputFiles` với FileCollection phù hợp và đặt normalizer đúng. Không tự biến danh sách thư mục thành một DirectoryProperty.
+`@InputDirectory` represents **a single input directory**, unlike `@InputFiles`, which describes one or more paths/collections. To accept multiple input directories, consider `@InputFiles` with an appropriate FileCollection and set the right normalizer. Do not try to squeeze a list of directories into a single DirectoryProperty.
 
-### 9.1. Có cần liệt kê mọi file con bằng @InputFile?
+### 9.1. Do you need to list every child file with @InputFile?
 
-Không. `@InputDirectory` đã nói Gradle theo dõi cả cây nội dung bên trong thư mục. Với task nhận **một root directory có cấu trúc quan trọng**, đây thường là mô hình rõ ràng. Nếu task chỉ xử lý một tập con được lọc theo pattern, `@InputFiles` với FileTree có thể phù hợp hơn.
+No. `@InputDirectory` tells Gradle to track the entire content tree inside the directory. For tasks taking **a single root directory whose structure matters**, this is usually a clear model. If a task only processes a filtered subset by pattern, `@InputFiles` with a FileTree may fit better.
 
-### 9.2. Khi chỉ muốn bỏ qua thay đổi thư mục rỗng
+### 9.2. When you only want to ignore empty directory changes
 
-Gradle còn có `@IgnoreEmptyDirectories` cho input file/directory phù hợp để không coi khác biệt do thư mục rỗng là thay đổi có ý nghĩa. Chỉ dùng nếu kết quả task **không phụ thuộc** vào sự tồn tại/tên của các thư mục rỗng.
+Gradle also has `@IgnoreEmptyDirectories` for compatible file/directory inputs so differences caused solely by empty directories are not treated as meaningful changes. Only use it if the task result **does not depend** on the presence/names of empty directories.
 
-Ví dụ modifier:
+Modifier example:
 
 ~~~kotlin
 @get:InputDirectory
@@ -516,20 +516,20 @@ Ví dụ modifier:
 abstract val assetsDir: DirectoryProperty
 ~~~
 
-Đây là **mảnh khai báo thay thế** cho property `assetsDir` trong task class, cần import `org.gradle.api.tasks.IgnoreEmptyDirectories`.
+This is an **alternative declaration snippet** for the `assetsDir` property in the task class, requiring importing `org.gradle.api.tasks.IgnoreEmptyDirectories`.
 
-## 10. PathSensitivity: Gradle so sánh phần nào của đường dẫn?
+## 10. PathSensitivity: which part of the path does Gradle compare?
 
-Gradle fingerprint file đầu vào bằng **nội dung** cùng với thông tin đường dẫn theo normalizer. Với file-based inputs, nên chọn mức nhạy path rõ ràng để tránh task chạy lại chỉ vì chuyển workspace hoặc, ngược lại, bỏ qua thay đổi path có ý nghĩa.
+Gradle fingerprints input files by **content** together with path information per the normalizer. For file-based inputs, choose an explicit path sensitivity level to avoid rerunning tasks just because a workspace moved, or conversely, missing meaningful path changes.
 
-| Giá trị | Phần path được coi là quan trọng | Tình huống |
+| Value | Path portion considered significant | Situation |
 | --- | --- | --- |
-| `PathSensitivity.ABSOLUTE` | Đường dẫn tuyệt đối | Chỉ dùng nếu thực sự ảnh hưởng kết quả; thường kém khả năng tái sử dụng cache giữa máy |
-| `PathSensitivity.RELATIVE` | Đường dẫn tương đối với root input | Tốt khi cấu trúc thư mục/tên file tương đối quan trọng |
-| `PathSensitivity.NAME_ONLY` | Tên file | Ít dùng, khi tên file có ý nghĩa nhưng đường dẫn cha không ảnh hưởng |
-| `PathSensitivity.NONE` | Bỏ qua path, xét nội dung | Tốt cho một file input mà tên/vị trí không ảnh hưởng output |
+| `PathSensitivity.ABSOLUTE` | Absolute path | Use only if it truly affects results; typically reduces cross-machine cache reuse |
+| `PathSensitivity.RELATIVE` | Path relative to the input root | Good when directory structure/relative filenames matter |
+| `PathSensitivity.NAME_ONLY` | Filename only | Rarely used, when filename matters but parent directories do not |
+| `PathSensitivity.NONE` | Ignore path, evaluate contents | Good for a single input file whose name/location does not affect output |
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 @get:InputFile
@@ -537,9 +537,9 @@ Ví dụ:
 abstract val configFile: RegularFileProperty
 ~~~
 
-Task chỉ đọc nội dung config để tạo output, không nhúng tên file vào output. Vì vậy chuyển file sang một vị trí khác nhưng giữ nội dung có thể không cần chạy lại chỉ vì path đổi.
+The task only reads config contents to generate output and does not embed the filename in the output. Thus moving the file to another location while keeping contents identical does not force a rerun just because the path changed.
 
-Với input directory:
+For an input directory:
 
 ~~~kotlin
 @get:InputDirectory
@@ -547,13 +547,13 @@ Với input directory:
 abstract val sourcesDir: DirectoryProperty
 ~~~
 
-Nếu task tạo output theo cấu trúc thư mục con, đổi tên/đường dẫn tương đối có thể làm kết quả thay đổi; Gradle phải thấy điều đó.
+If the task generates output mirroring the subdirectory structure, renaming/moving relative paths can change the result; Gradle must detect that.
 
-**Không dùng `NONE` nếu action có đọc hoặc xuất tên/path file.** Ví dụ code tạo report từ `file.name` thì tên file là một phần của ý nghĩa dữ liệu; bỏ qua path có thể tạo cache/up-to-date check sai. Trong ví dụ chính, `fragments` xuất tên file và `assetsDir` xuất đường dẫn tương đối nên dùng RELATIVE.
+**Do not use `NONE` if the action reads or outputs filenames/paths.** For example, if code builds a report using `file.name`, the filename is part of the data's meaning; ignoring paths can cause false cache hits/up-to-date checks. In the main example, `fragments` outputs filenames and `assetsDir` outputs relative paths, so `RELATIVE` is used.
 
-### 10.1. @Optional cho input có thể vắng mặt
+### 10.1. @Optional for inputs that may be absent
 
-`@Optional` là **modifier**, không thay thế một trong bốn annotation chính. Có thể viết:
+`@Optional` is a **modifier**, not a replacement for one of the four primary annotations. You can write:
 
 ~~~kotlin
 @get:InputFile
@@ -562,7 +562,7 @@ Nếu task tạo output theo cấu trúc thư mục con, đổi tên/đường d
 abstract val optionalConfig: RegularFileProperty
 ~~~
 
-Nếu không gán giá trị thì action phải xử lý an toàn:
+If unset, the action must handle absence safely:
 
 ~~~kotlin
 val optionalFile = optionalConfig.orNull?.asFile
@@ -571,13 +571,13 @@ if (optionalFile != null && optionalFile.isFile) {
 }
 ~~~
 
-Hai đoạn trên là **mảnh khai báo và xử lý bổ sung**, cần import `org.gradle.api.tasks.Optional` và được đặt vào custom task class/action thích hợp. Không phải script chạy độc lập.
+The two snippets above are **supplementary declaration and handling fragments**, requiring importing `org.gradle.api.tasks.Optional` and placement inside an appropriate custom task class/action. They are not standalone scripts.
 
-`@Optional` dùng khi việc vắng input là hợp lệ theo nghiệp vụ. Nếu task thực sự cần file để làm việc, hãy giữ input bắt buộc và để Gradle báo lỗi rõ ràng. Đối với file path đã cấu hình nhưng không tồn tại, đừng giả định action có thể đọc được nó chỉ vì có `@Optional`; code vẫn phải kiểm tra trước khi dùng.
+`@Optional` is used when the absence of an input is valid per business requirements. If the task truly needs the file to work, keep the input required and let Gradle fail clearly. For a file path that is configured yet does not exist, do not assume the action can read it just because `@Optional` is present; code must still check before reading.
 
-### 10.2. @SkipWhenEmpty cho task kiểu xử lý nguồn
+### 10.2. @SkipWhenEmpty for source-processing tasks
 
-Khi task có ý nghĩa duy nhất nếu có source files, có thể kết hợp:
+When a task only has meaning if source files exist, you can combine:
 
 ~~~kotlin
 @get:InputFiles
@@ -586,21 +586,21 @@ Khi task có ý nghĩa duy nhất nếu có source files, có thể kết hợp:
 abstract val sourceFiles: ConfigurableFileCollection
 ~~~
 
-Modifier này cho phép Gradle skip action khi các input được đánh dấu `@SkipWhenEmpty` không có nguồn xử lý; thường thấy trạng thái `NO-SOURCE`. Nếu có nhiều input có modifier, Gradle xét các nguồn được đánh dấu theo quy tắc của nó. Không dùng modifier này với `@Input` giá trị chuỗi chỉ để thay việc kiểm tra Boolean.
+This modifier lets Gradle skip the action when inputs marked `@SkipWhenEmpty` have no sources to process; typically resulting in `NO-SOURCE`. If multiple inputs carry this modifier, Gradle evaluates the marked sources according to its rules. Do not use this modifier with a string `@Input` just to replace a Boolean check.
 
-Khi sử dụng `@SkipWhenEmpty`, có thể kết hợp cơ chế incremental file changes (`@Incremental`, `InputChanges`) nếu task hỗ trợ xử lý thay đổi từng file. Đó là cơ chế nâng cao **khác với chỉ kiểm tra UP-TO-DATE**; phần 14 phân biệt thêm.
+When using `@SkipWhenEmpty`, you can combine it with incremental file change processing (`@Incremental`, `InputChanges`) if the task supports per-file change handling. That is an advanced mechanism **distinct from simple UP-TO-DATE checking**; section 14 distinguishes them further.
 
 ### 10.3. @NormalizeLineEndings
 
-Khi input là các file văn bản và hệ điều hành có thể đổi `CRLF` ↔ `LF` mà ý nghĩa nội dung không đổi, Gradle hỗ trợ `@NormalizeLineEndings` ở các loại input được hỗ trợ như `@InputFiles` và `@InputDirectory`. Chỉ dùng nếu task thật sự coi hai kiểu xuống dòng là tương đương.
+When inputs are text files and operating systems may switch between `CRLF` ↔ `LF` without altering content meaning, Gradle supports `@NormalizeLineEndings` on supported input types such as `@InputFiles` and `@InputDirectory`. Only use it if the task genuinely treats both line ending styles as equivalent.
 
-Nếu task của bạn xuất nguyên byte hoặc cần giữ line endings trong output, **không nên normalize** những thay đổi ấy, vì chúng có thể ảnh hưởng kết quả.
+If your task copies raw bytes or needs to preserve line endings in the output, **do not normalize** those differences, because they affect the output.
 
-## 11. Giữ Provider để Gradle suy ra dependency với task producer
+## 11. Preserving Providers so Gradle infers producer task dependencies
 
-Bốn annotation nói về input của **một task**, nhưng nhiều input được sinh ra từ task khác. Thay vì chép đường dẫn output của producer thành chuỗi, hãy nối thông qua `TaskProvider` và `Property`.
+The four annotations describe inputs of **one task**, yet many inputs are generated by another task. Instead of copying a producer's output path as a raw string, wire them through `TaskProvider` and `Property`.
 
-Ví dụ bổ sung, giả định task consumer có:
+Supplementary example, assuming the consumer task has:
 
 ~~~kotlin
 @get:InputFile
@@ -608,7 +608,7 @@ Ví dụ bổ sung, giả định task consumer có:
 abstract val templateFile: RegularFileProperty
 ~~~
 
-Một producer có thể khai báo:
+A producer can declare:
 
 ~~~kotlin
 abstract class GenerateTemplate : DefaultTask() {
@@ -624,7 +624,7 @@ abstract class GenerateTemplate : DefaultTask() {
 }
 ~~~
 
-Đăng ký producer:
+Register the producer:
 
 ~~~kotlin
 val generateTemplate = tasks.register<GenerateTemplate>(
@@ -636,7 +636,7 @@ val generateTemplate = tasks.register<GenerateTemplate>(
 }
 ~~~
 
-Và trong cấu hình consumer (task `buildReport` của ví dụ chính), **thay thế** lệnh gán `templateFile` từ fixtures bằng:
+And in the consumer configuration (`buildReport` task from the main example), **replace** the fixture assignment for `templateFile` with:
 
 ~~~kotlin
 templateFile.set(
@@ -644,30 +644,30 @@ templateFile.set(
 )
 ~~~
 
-Các mảnh ví dụ này cần đặt vào cùng build.gradle.kts với `BuildSampleReport` đã định nghĩa ở mục 5, và chỉ dùng **một** nguồn gán cho `templateFile`. Nếu triển khai theo cách đó, chạy riêng `./gradlew buildReport` có thể tự kéo theo `generateTemplate`: Gradle hiểu producer output là input của consumer.
+These example snippets belong in the same `build.gradle.kts` with `BuildSampleReport` defined in section 5, using only **one** assignment source for `templateFile`. Implemented this way, running `./gradlew buildReport` alone will automatically pull in `generateTemplate`: Gradle understands the producer's output is the consumer's input.
 
-Ở đây:
+Here:
 
-- `@OutputFile` trên producer đánh dấu file kết quả chính thức.
-- `generateTemplate` có kiểu `TaskProvider<GenerateTemplate>`.
-- `flatMap { it.generatedFile }` lấy Provider của output file mà **giữ metadata task sinh ra file**.
-- `templateFile.set(...)` nối Provider đầu ra với input file.
-- Gradle có thể suy ra task dependency; không cần thêm `dependsOn("generateTemplate")` cho đúng mối nối này.
+- `@OutputFile` on the producer marks the official result file.
+- `generateTemplate` has type `TaskProvider<GenerateTemplate>`.
+- `flatMap { it.generatedFile }` gets the output file Provider while **retaining metadata of the task that produces it**.
+- `templateFile.set(...)` wires the output Provider to the input file.
+- Gradle can infer the task dependency; no need to add `dependsOn("generateTemplate")` for this connection.
 
-**Lưu ý:** Chỉ cùng trỏ vào một path thô là **không đủ**:
+**Note:** Merely pointing to the same raw path is **not enough**:
 
 ~~~kotlin
-// Không chuyển được thông tin ai là producer.
+// Does not carry metadata about who the producer is.
 templateFile.set(
     layout.buildDirectory.file("generated/template.txt")
 )
 ~~~
 
-Nếu consumer chạy khi producer chưa tạo file, input có thể thiếu. Nếu hai task cùng chạy nhưng không có dependency đúng, Gradle còn có thể báo lỗi **implicit dependency** hoặc các vấn đề khi chạy song song.
+If the consumer runs before the producer has created the file, the input may be missing. If both tasks run without a proper dependency, Gradle may also report an **implicit dependency** error or fail during parallel execution.
 
-### 11.1. Cách nối nhiều file
+### 11.1. Wiring multiple files
 
-Nếu producer có `@OutputDirectory DirectoryProperty`, còn consumer có `@InputFiles ConfigurableFileCollection`, thường dùng:
+If the producer has `@OutputDirectory DirectoryProperty` and the consumer has `@InputFiles ConfigurableFileCollection`, you commonly write:
 
 ~~~kotlin
 sourceFiles.from(
@@ -675,13 +675,13 @@ sourceFiles.from(
 )
 ~~~
 
-Đây là **mảnh minh họa API**: giả định `generateSources` là TaskProvider của class có property `outputDirectory`. Phải khai báo producer thực tế và output property tương ứng trước khi đưa vào build script.
+This is an **API illustration snippet**: it assumes `generateSources` is a TaskProvider for a class with an `outputDirectory` property. You must declare the actual producer and corresponding output property before placing it in a build script.
 
-Với `ConfigurableFileCollection`, phương thức `from(...)` nhận nhiều nguồn/Provider. Nó giúp mô hình hóa một tập file mà không cần gọi `.get()` sớm.
+With `ConfigurableFileCollection`, `from(...)` accepts multiple sources/Providers. It models a file set without calling `.get()` early.
 
-## 12. Cách khai báo input ở runtime API thay cho annotation
+## 12. Declaring inputs via runtime API instead of annotations
 
-Không phải task nào cũng cần một class riêng. Với **ad-hoc task** đăng ký trong build script, Gradle hỗ trợ runtime API:
+Not every task needs its own class. For an **ad-hoc task** registered in a build script, Gradle supports runtime APIs:
 
 ~~~kotlin
 tasks.register("adHocReport") {
@@ -706,71 +706,71 @@ tasks.register("adHocReport") {
 }
 ~~~
 
-Đây là **task bổ sung vào build.gradle.kts đã import `PathSensitivity` ở mục 5** và sử dụng file fixture `fixtures/template.txt` đã có. Khi chạy lần đầu:
+This is an **additional task for the `build.gradle.kts` that already imported `PathSensitivity` in section 5** and uses the existing fixture `fixtures/template.txt`. On first run:
 
 ~~~bash
 ./gradlew -q adHocReport
 ~~~
 
-Dòng task in ra:
+Line printed by the task:
 
 ~~~text
 Ad-hoc report created
 ~~~
 
-Ánh xạ ý tưởng:
+Conceptual mapping:
 
-- `inputs.property(...)` tương tự `@Input`.
-- `inputs.file(...)` tương tự `@InputFile`.
-- `inputs.files(...)` tương tự `@InputFiles`.
-- `inputs.dir(...)` tương tự `@InputDirectory`.
-- `outputs.file(...)` tương tự `@OutputFile`.
+- `inputs.property(...)` corresponds to `@Input`.
+- `inputs.file(...)` corresponds to `@InputFile`.
+- `inputs.files(...)` corresponds to `@InputFiles`.
+- `inputs.dir(...)` corresponds to `@InputDirectory`.
+- `outputs.file(...)` corresponds to `@OutputFile`.
 
-Khi task nhiều property hoặc được sử dụng ở nhiều project, **custom task class với annotation** thường dễ bảo trì hơn ad-hoc task. Tránh cấu hình input/output trong `doLast`: chúng phải được Gradle biết **trước khi quyết định có cần thực thi action không**.
+When a task has many properties or is shared across projects, a **custom task class with annotations** is usually easier to maintain than an ad-hoc task. Avoid configuring inputs/outputs inside `doLast`: Gradle must know them **before deciding whether to execute the action**.
 
-## 13. Up-to-date check, build cache và thay đổi đầu vào
+## 13. Up-to-date checks, build cache, and input changes
 
-Giả sử lần đầu `buildReport` tạo `build/reports/demo-report.txt`. Gradle có thể lưu snapshot của:
+Suppose the first run of `buildReport` creates `build/reports/demo-report.txt`. Gradle can store snapshots of:
 
-- `title` từ `@Input`.
-- Nội dung `templateFile` từ `@InputFile`.
-- Các file được `fragments` cung cấp từ `@InputFiles`.
-- Cấu trúc và nội dung của `assetsDir` từ `@InputDirectory`.
-- Output report được `@OutputFile` khai báo.
+- `title` from `@Input`.
+- Contents of `templateFile` from `@InputFile`.
+- Files supplied by `fragments` from `@InputFiles`.
+- Structure and contents of `assetsDir` from `@InputDirectory`.
+- Output report declared by `@OutputFile`.
 
-Ở lần chạy tiếp theo:
+On the next run:
 
-| Thay đổi | Kết quả dự kiến |
+| Change | Expected result |
 | --- | --- |
-| Không đổi input/output và task implementation | Có thể `UP-TO-DATE`, không chạy action |
-| Đổi `-PreportTitle` | `@Input` thay đổi, task cần tạo lại output |
-| Sửa nội dung template.txt | `@InputFile` thay đổi |
-| Thêm/sửa/xóa file trong snippets | `@InputFiles` snapshot thay đổi |
-| Thêm/sửa/xóa file trong assets | `@InputDirectory` snapshot thay đổi theo normalization |
-| Xóa file report output | Output thiếu, Gradle cần xử lý lại |
-| Chỉ đổi vị trí template nhưng giữ nội dung, `PathSensitivity.NONE` | Path đổi có thể không làm input snapshot thay đổi |
-| Đổi tên một file được task đưa tên vào output, `PathSensitivity.RELATIVE` | Đường dẫn tương đối thay đổi, Gradle có thể phát hiện |
+| No changes to inputs/outputs or task implementation | Can be `UP-TO-DATE`, action skipped |
+| Change `-PreportTitle` | `@Input` changed, task needs to regenerate output |
+| Edit `template.txt` content | `@InputFile` changed |
+| Add/edit/delete files in snippets | `@InputFiles` snapshot changed |
+| Add/edit/delete files in assets | `@InputDirectory` snapshot changed per normalization |
+| Delete report output file | Output missing, Gradle needs to rerun |
+| Move template location keeping contents, `PathSensitivity.NONE` | Path change may not alter input snapshot |
+| Rename a file whose name the task writes to output, `PathSensitivity.RELATIVE` | Relative path changed, Gradle can detect it |
 
-**Phân biệt hai loại tối ưu hóa:**
+**Distinguishing two optimization types:**
 
-- `UP-TO-DATE`: kiểm tra trạng thái input/output của lần build hiện tại với lịch sử tại workspace.
-- `FROM-CACHE`: khôi phục kết quả từ **build cache** nếu task đã được đánh dấu cacheable và các điều kiện của cache được đáp ứng.
+- `UP-TO-DATE`: compares the current build's input/output state against workspace history.
+- `FROM-CACHE`: restores results from the **build cache** if the task is marked cacheable and cache conditions are met.
 
-Custom task có `@Input` và `@OutputFile` **không đương nhiên được cache kết quả giữa máy**. Task muốn dùng build cache cần thiết kế deterministic, khai báo đầy đủ input/output, và có thể cần `@CacheableTask`/cấu hình caching phù hợp. Không nên thêm `@CacheableTask` cho task có output phụ thuộc thời gian hiện tại, mạng không được khai báo hoặc random không kiểm soát.
+A custom task with `@Input` and `@OutputFile` **does not automatically have its results cached across machines**. Tasks wishing to use the build cache must be designed deterministically, declare all inputs/outputs, and may need `@CacheableTask`/proper caching configuration. Do not add `@CacheableTask` to tasks whose outputs depend on current time, undeclared network calls, or uncontrolled randomness.
 
-## 14. @InputFiles khác incremental file processing
+## 14. @InputFiles differs from incremental file processing
 
-Một điểm dễ nhầm: Gradle nói task “incremental build” khi nó biết có thể bỏ qua task không thay đổi. Nhưng **xử lý tăng dần từng file** là một cơ chế nâng cao hơn.
+A common point of confusion: Gradle calls a task "incremental build" when it knows how to skip an unchanged task. However, **processing changed files incrementally one by one** is a more advanced mechanism.
 
-Với `@InputFiles` thông thường:
+With regular `@InputFiles`:
 
-1. Nếu bất kỳ file liên quan đổi, task có thể chạy lại.
-2. Bản thân task có thể **xử lý toàn bộ tập file** một lần nữa.
-3. Annotation không tự cung cấp danh sách “file nào vừa được thêm/sửa/xóa” vào action.
+1. If any relevant file changes, the task may rerun.
+2. The task itself may **reprocess the entire collection of files** again.
+3. The annotation does not automatically supply a list of "which files were added/modified/removed" to the action.
 
-Nếu muốn chỉ xử lý file thay đổi, task có thể dùng `@Incremental` trên file input được hỗ trợ và thêm `InputChanges` vào `@TaskAction`. Gradle cung cấp `getFileChanges(...)` để biết các thay đổi có thể xử lý, đồng thời có thể báo lần chạy là **non-incremental** trong một số tình huống.
+If you want to process only changed files, a task can use `@Incremental` on supported file inputs and add `InputChanges` to `@TaskAction`. Gradle provides `getFileChanges(...)` to inspect processable changes, and may also report the run as **non-incremental** in certain situations.
 
-Ví dụ chữ ký API (không phải class chạy độc lập):
+API signature example (not a standalone runnable class):
 
 ~~~kotlin
 @get:InputFiles
@@ -781,102 +781,102 @@ abstract val sourceFiles: ConfigurableFileCollection
 @TaskAction
 fun update(changes: InputChanges) {
     if (!changes.isIncremental) {
-        // Tái tạo toàn bộ output theo nhu cầu.
+        // Regenerate entire output as needed.
     }
     for (change in changes.getFileChanges(sourceFiles)) {
-        // Xử lý ADDED, MODIFIED, REMOVED.
+        // Handle ADDED, MODIFIED, REMOVED.
     }
 }
 ~~~
 
-Cần import `org.gradle.api.tasks.Incremental` và `org.gradle.work.InputChanges`. Một implementation hoàn chỉnh còn phải cập nhật hoặc xóa output tương ứng và bảo đảm tính đúng khi mọi thứ chạy lại. **Không** sử dụng mảnh trên thay thế task ví dụ nếu chưa thiết kế thuật toán incremental đúng.
+Requires importing `org.gradle.api.tasks.Incremental` and `org.gradle.work.InputChanges`. A complete implementation must also update or delete corresponding outputs and ensure correctness on full reruns. **Do not** paste the snippet above in place of the example task without designing a proper incremental algorithm.
 
-## 15. Các lỗi thường gặp và cách sửa
+## 15. Common errors and fixes
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách sửa |
+| Symptom | Common cause | Fix |
 | --- | --- | --- |
-| File đổi nhưng task vẫn `UP-TO-DATE` | Đường dẫn file chỉ được đánh dấu `@Input` kiểu String hoặc file không được khai báo | Dùng `@InputFile` hoặc `@InputFiles` thực sự |
-| `Input file ... does not exist` | Property bắt buộc chưa có file, producer chưa chạy, sai path | Kiểm tra path, task tạo file và Provider dependency |
-| `Expected an input file but found directory` | Dùng `@InputFile` cho directory | Đổi sang `@InputDirectory` hoặc chỉ ra file đúng |
-| `Expected an input directory but found file` | Dùng `@InputDirectory` cho file | Đổi sang `@InputFile` |
-| Tập file rỗng nhưng task vẫn chạy | `@InputFiles` không tự skip khi rỗng | Dùng `@SkipWhenEmpty` nếu đúng nghiệp vụ |
-| Chuyển repository sang máy khác khiến task phải chạy lại | Path normalization quá nhạy, thường dùng ABSOLUTE | Dùng NONE/RELATIVE khi path tuyệt đối không ảnh hưởng output |
-| Đổi tên file làm output đổi nhưng Gradle không phát hiện | Dùng `PathSensitivity.NONE` trong khi action đọc tên/path | Chọn RELATIVE hoặc NAME_ONLY đúng dữ liệu |
-| `Missing normalization annotation` | File input chưa có normalizer cần thiết cho caching/validation | Thêm `@PathSensitive` hoặc classpath annotation phù hợp |
-| Truyền file bằng `.get().asFile` sớm | Mất lazy behavior và có thể mất producer metadata | Giữ Provider cho đến task action |
-| Task A sinh file, task B đọc nhưng chạy không theo thứ tự | Dùng raw path, không nối output→input | Dùng TaskProvider.flatMap hoặc dependsOn đúng nghĩa |
-| Output thay đổi theo thứ tự filesystem | Action duyệt tập file không ổn định | Sắp xếp input trước khi tạo output |
-| Output đổi mà Gradle không biết | Task không khai báo output đúng hoặc output bị ghi ngoài vùng khai báo | Khai báo `@OutputFile`/`@OutputDirectory` chính xác |
-| Configuration Cache báo lỗi ở action | Code task action truy cập Project/Script state không được hỗ trợ | Đưa dữ liệu vào Property trong configuration, action chỉ đọc input riêng |
-| Một property bị báo không có annotation | Gradle thấy getter task property chưa phân loại | Thêm annotation đúng hoặc `@Internal` nếu không phải input/output |
-| Thêm annotation lên field Kotlin nhưng Gradle vẫn không thấy | Chưa dùng đúng annotation target của Kotlin | Dùng `@get:Input`, `@get:InputFile`, ... trên abstract property |
-| Dùng @Input cho secret và in log | Lộ cấu hình nhạy cảm trong CI/log/build metadata | Dùng cơ chế quản lý secret và tránh xuất giá trị |
+| File changes yet task stays `UP-TO-DATE` | File path was only marked `@Input` String or file was not declared | Use actual `@InputFile` or `@InputFiles` |
+| `Input file ... does not exist` | Required property lacks a file, producer has not run, wrong path | Check path, producer task, and Provider dependency |
+| `Expected an input file but found directory` | Used `@InputFile` for a directory | Switch to `@InputDirectory` or point to an actual file |
+| `Expected an input directory but found file` | Used `@InputDirectory` for a file | Switch to `@InputFile` |
+| File set is empty yet task still runs | `@InputFiles` does not skip when empty by default | Use `@SkipWhenEmpty` if semantically appropriate |
+| Moving repository to another machine forces rebuild | Path normalization too sensitive, often `ABSOLUTE` | Use `NONE`/`RELATIVE` when absolute paths do not affect output |
+| Renaming a file changes output yet Gradle misses it | Used `PathSensitivity.NONE` while action reads filename/path | Choose `RELATIVE` or `NAME_ONLY` matching the data |
+| `Missing normalization annotation` | File input lacks normalizer required for caching/validation | Add `@PathSensitive` or appropriate classpath annotation |
+| Passing file via `.get().asFile` early | Loses laziness and may lose producer metadata | Keep Provider until task action |
+| Task A generates file, Task B reads it out of order | Used raw path, didn't wire output→input | Use `TaskProvider.flatMap` or proper `dependsOn` |
+| Output varies with filesystem order | Action iterates file set non-deterministically | Sort inputs before producing output |
+| Output changes without Gradle noticing | Task lacks proper output declaration or writes outside declared area | Declare `@OutputFile`/`@OutputDirectory` accurately |
+| Configuration Cache fails in action | Task action accesses unsupported Project/Script state | Put data into Properties during configuration, action reads only its own inputs |
+| Property reported missing annotation | Gradle sees unclassified task property getter | Add proper annotation or `@Internal` if not an input/output |
+| Added annotation to Kotlin field yet Gradle misses it | Incorrect Kotlin annotation target used | Use `@get:Input`, `@get:InputFile`, ... on abstract property |
+| Using @Input for secrets and printing in logs | Exposes sensitive configuration in CI/logs/build metadata | Use secret management mechanisms and avoid printing values |
 
-**Cách nghĩ khi sửa lỗi:** trước tiên hỏi “dữ liệu này có ảnh hưởng output không?”, tiếp theo hỏi “đó là giá trị, file, tập file hay thư mục?”, cuối cùng hỏi “Gradle có giữ được thông tin nguồn gốc và normalization phù hợp không?”.
+**Debugging mindset:** first ask "does this data affect the output?", next ask "is it a value, single file, file collection, or directory?", and finally ask "does Gradle preserve origin metadata and suitable normalization?"
 
-## 16. Checklist thiết kế một custom task mới
+## 16. Checklist for designing a new custom task
 
-1. Liệt kê những **giá trị cấu hình** ảnh hưởng kết quả và khai báo bằng `@Input`.
-2. Liệt kê **file đơn** và khai báo bằng `@InputFile RegularFileProperty`.
-3. Liệt kê **tập file** và khai báo bằng `@InputFiles ConfigurableFileCollection`.
-4. Liệt kê **thư mục đầu vào** và khai báo bằng `@InputDirectory DirectoryProperty`.
-5. Chọn `@PathSensitive` phù hợp với **cách action thực sự dùng tên/path**.
-6. Nếu một đầu vào có thể vắng mặt hợp lệ, cân nhắc `@Optional`; nếu tập source rỗng khiến task không có việc, cân nhắc `@SkipWhenEmpty`.
-7. Khai báo output bằng `@OutputFile`/`@OutputDirectory` và giữ output riêng cho từng task khi khả thi.
-8. Gán bằng `set(...)`, `convention(...)`, `from(...)` với Provider/TaskProvider; hạn chế gọi `get()` lúc cấu hình.
-9. Trong `@TaskAction`, chỉ đọc property của **chính task**, tạo output đúng nơi đã khai báo và bảo đảm kết quả deterministic.
-10. Chạy task ít nhất hai lần, sau đó thay đổi lần lượt một loại input để xem hành vi up-to-date/validation.
-11. Dùng `--info` khi cần lý giải tại sao Gradle chạy lại hay skip task.
-12. Với input do task khác tạo, nối đúng output Provider để Gradle có thể suy ra dependency.
+1. List **configuration values** affecting outcomes and declare them with `@Input`.
+2. List **single files** and declare them with `@InputFile RegularFileProperty`.
+3. List **file collections** and declare them with `@InputFiles ConfigurableFileCollection`.
+4. List **input directories** and declare them with `@InputDirectory DirectoryProperty`.
+5. Choose `@PathSensitive` matching **how the action actually uses names/paths**.
+6. If an input may validly be absent, consider `@Optional`; if an empty source set leaves the task with no work, consider `@SkipWhenEmpty`.
+7. Declare outputs via `@OutputFile`/`@OutputDirectory` and keep outputs isolated per task when feasible.
+8. Assign via `set(...)`, `convention(...)`, `from(...)` with Provider/TaskProvider; avoid calling `get()` during configuration.
+9. Inside `@TaskAction`, read only the **task's own properties**, write outputs to the declared locations, and ensure deterministic results.
+10. Run the task at least twice, then change one input type at a time to verify up-to-date/validation behavior.
+11. Use `--info` when needing to explain why Gradle reran or skipped the task.
+12. For inputs generated by other tasks, wire the output Provider properly so Gradle can infer dependencies.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-check exercises
 
-**Câu 1.** Task chỉ nhận `Property<String> environmentName`. Dùng annotation gì?
+**Question 1.** A task only takes `Property<String> environmentName`. Which annotation should be used?
 
-**Đáp án:** `@Input`, vì đây là một giá trị cấu hình.
+**Answer:** `@Input`, because this is a configuration value.
 
-**Câu 2.** Task đọc nội dung `config.yml` nhưng property chỉ là String `"config.yml"` được đánh dấu `@Input`. Có đủ không?
+**Question 2.** A task reads the contents of `config.yml`, yet the property is a String `"config.yml"` marked `@Input`. Is that enough?
 
-**Đáp án:** Không. Gradle chỉ thấy chuỗi path; nên dùng `@InputFile RegularFileProperty` để theo dõi nội dung file.
+**Answer:** No. Gradle only sees the path string; use `@InputFile RegularFileProperty` to track file contents.
 
-**Câu 3.** Task cần tập file `.txt` trong thư mục docs. Nên dùng gì?
+**Question 3.** A task needs `.txt` files inside a `docs` directory. What should be used?
 
-**Đáp án:** `@InputFiles` với `ConfigurableFileCollection` hoặc FileTree được gán qua `from(...)`. Nếu muốn theo dõi toàn bộ một thư mục như một input duy nhất, `@InputDirectory` cũng có thể phù hợp tùy logic.
+**Answer:** `@InputFiles` with `ConfigurableFileCollection` or a FileTree assigned via `from(...)`. If you want to track an entire directory as a single input, `@InputDirectory` may also fit depending on logic.
 
-**Câu 4.** Một task nhận `fixtures/assets` và cần biết tên các file con. Có nên đặt `@PathSensitive(NONE)` không?
+**Question 4.** A task receives `fixtures/assets` and needs to know child filenames. Should you set `@PathSensitive(NONE)`?
 
-**Đáp án:** Không. Tên/đường dẫn tương đối ảnh hưởng kết quả; nên dùng `RELATIVE`.
+**Answer:** No. Filenames/relative paths affect the result; use `RELATIVE`.
 
-**Câu 5.** Chạy task lần thứ hai mà không có dòng println trong action, có nghĩa custom task không tồn tại?
+**Question 5.** Running the task a second time produces no println line from the action — does that mean the custom task no longer exists?
 
-**Đáp án:** Không. Task có thể được Gradle đánh dấu `UP-TO-DATE` và skip action vì inputs/outputs không đổi.
+**Answer:** No. Gradle may have marked the task `UP-TO-DATE` and skipped the action because inputs/outputs did not change.
 
-**Câu 6.** Producer có outputFile được đánh dấu `@OutputFile`; consumer có inputFile được đánh dấu `@InputFile`. Làm sao nối để Gradle tự thêm producer vào graph?
+**Question 6.** A producer has `outputFile` marked `@OutputFile`; a consumer has `inputFile` marked `@InputFile`. How do you wire them so Gradle automatically adds the producer to the graph?
 
-**Đáp án:** Dùng `consumer.inputFile.set(producer.flatMap { it.outputFile })`, trong đó producer là TaskProvider phù hợp.
+**Answer:** Use `consumer.inputFile.set(producer.flatMap { it.outputFile })`, where producer is the appropriate TaskProvider.
 
-**Câu 7.** Source file collection rỗng nhưng vẫn muốn task kết thúc `NO-SOURCE`. Cần thêm gì?
+**Question 7.** The source file collection is empty and you want the task to finish with `NO-SOURCE`. What needs to be added?
 
-**Đáp án:** `@SkipWhenEmpty` với annotation file input phù hợp và định nghĩa đúng nguồn task.
+**Answer:** `@SkipWhenEmpty` with an appropriate file input annotation and proper task source definition.
 
-**Câu 8.** `@InputFiles` có tự làm task xử lý đúng mỗi file vừa thay đổi không?
+**Question 8.** Does `@InputFiles` automatically make a task process only the individual files that just changed?
 
-**Đáp án:** Không. Cần cơ chế `@Incremental`/`InputChanges` và triển khai thuật toán cập nhật output đúng.
+**Answer:** No. You need `@Incremental`/`InputChanges` and a proper output-updating algorithm.
 
-## 18. Kết luận thực hành
+## 18. Practical conclusion
 
-Bốn annotation mô tả **bốn kiểu dữ liệu khác nhau**:
+The four annotations describe **four different kinds of data**:
 
 ~~~text
-@Input          -> giá trị
-@InputFile      -> một file
-@InputFiles     -> một collection file/directory
-@InputDirectory -> một thư mục
+@Input          -> value
+@InputFile      -> single file
+@InputFiles     -> collection of files/directories
+@InputDirectory -> single directory
 ~~~
 
-Hãy chọn annotation theo **dữ liệu task thực sự sử dụng**. Với file và directory, `@PathSensitive` xác định thành phần đường dẫn nào ảnh hưởng snapshot; với nguồn có thể thiếu hoặc rỗng, `@Optional` và `@SkipWhenEmpty` diễn tả đúng điều kiện chạy. Kết hợp Property/Provider và khai báo output đúng giúp Gradle thực hiện validation, tính up-to-date, hỗ trợ caching và suy ra dependency giữa các task.
+Choose the annotation matching **the data the task actually uses**. For files and directories, `@PathSensitive` determines which path components affect snapshots; for sources that may be missing or empty, `@Optional` and `@SkipWhenEmpty` express exact run conditions. Combining Property/Provider and accurate output declarations enables Gradle to perform validation, compute up-to-date checks, support caching, and infer dependencies between tasks.
 
-## 19. Tài liệu chính thức
+## 19. Official references
 
 - Gradle – Implementing Custom Tasks: https://docs.gradle.org/current/userguide/implementing_custom_tasks.html
 - Gradle – Incremental Build (Task Inputs and Outputs): https://docs.gradle.org/current/userguide/incremental_build.html
@@ -886,4 +886,4 @@ Hãy chọn annotation theo **dữ liệu task thực sự sử dụng**. Với 
 - Gradle – Configuration Cache Requirements: https://docs.gradle.org/current/userguide/configuration_cache_requirements.html
 - Gradle – IncrementalTaskInputs / InputChanges concepts: https://docs.gradle.org/current/userguide/custom_tasks.html
 
-Các URL `current` trỏ đến tài liệu của phiên bản Gradle hiện hành. Khi dùng trong repository thực tế, đối chiếu **phiên bản Gradle Wrapper** và tài liệu đi kèm vì API, cảnh báo validation và yêu cầu cache có thể thay đổi giữa các phiên bản.
+The `current` URLs point to documentation for the latest Gradle release. When working in a real repository, verify against your **Gradle Wrapper version** and accompanying docs because APIs, validation warnings, and cache requirements can change across versions.

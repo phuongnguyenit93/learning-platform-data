@@ -1,412 +1,412 @@
-# Yêu cầu chức năng, chất lượng và bối cảnh sử dụng
+# Functional Requirements, Quality Requirements, and Context of Use
 
-Một đội phát triển nhận đề bài: “Làm ứng dụng đặt lịch khám cho bệnh nhân.” Nhóm kỹ thuật có thể lập tức nghĩ đến màn hình lịch, API tạo lịch hẹn và cơ sở dữ liệu. Nhưng **đề bài một câu chưa đủ để xây một hệ thống đúng**. Nếu bệnh nhân đặt cùng một giờ với người khác thì sao? Người lớn tuổi dùng điện thoại nhỏ có đọc được không? Khi mạng chập chờn, ứng dụng phải xử lý thế nào? Có được tiết lộ lịch khám của bệnh nhân A cho bệnh nhân B không? Phòng khám có thể hủy ca và thông báo cho người đã đặt chứ?
+A development team receives a prompt: "Build a medical appointment booking app for patients." Engineers may immediately picture a calendar screen, a booking API, and a database. Yet **a one-sentence prompt is not enough to build a right system**. What if a patient books the exact same slot as someone else? Can older adults using small phones read the screen? When the network drops intermittently, how should the app behave? Must patient A's appointment never be disclosed to patient B? Can the clinic cancel a shift and notify booked patients?
 
-Các câu hỏi ấy thuộc ba góc nhìn liên quan:
+Those questions span three interconnected perspectives:
 
-1. **Yêu cầu chức năng (*functional requirements*):** hệ thống phải cung cấp hành vi, quy tắc, dữ liệu và phản hồi nào?
-2. **Yêu cầu chất lượng (*quality requirements*):** hành vi ấy cần đạt mức hiệu năng, độ tin cậy, bảo mật, khả dụng, khả năng sử dụng, bảo trì… nào, với tiêu chí kiểm chứng gì?
-3. **Bối cảnh sử dụng (*context of use*):** ai sử dụng, để đạt mục tiêu gì, bằng thiết bị nào, trong môi trường và ràng buộc thực tế ra sao?
+1. **Functional requirements:** what behaviors, rules, data, and responses must the system provide?
+2. **Quality requirements:** what levels of performance, reliability, security, availability, usability, maintainability, etc. must those behaviors achieve, and by what verification criteria?
+3. **Context of use:** who uses it, to accomplish what goal, on what devices, and under what real-world environment and constraints?
 
-Trong chương **Phát triển phần mềm** của nền tảng **COMPUTER_SCIENCE_FUNDAMENTALS**, bài học này kết nối tư duy phân rã vấn đề, logic điều kiện, mô hình trạng thái, thiết kế thuật toán, cấu trúc dữ liệu, hệ điều hành, mạng và cơ sở dữ liệu. Mục tiêu không chỉ là viết một danh sách tính năng; đó là học cách **biến nhu cầu còn mơ hồ thành những mệnh đề rõ ràng, khả thi và có thể kiểm thử**.
+Within the **Software Development** chapter of the **COMPUTER_SCIENCE_FUNDAMENTALS** platform, this lesson bridges problem-decomposition thinking, conditional logic, state models, algorithm design, data structures, operating systems, networking, and databases. The goal is not merely writing a feature list; it is learning how to **turn vague needs into clear, feasible, and testable statements**.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you can:**
 
-- Phân biệt **mục tiêu kinh doanh, nhu cầu người dùng, yêu cầu chức năng, yêu cầu chất lượng, ràng buộc và quyết định thiết kế**.
-- Mô tả **stakeholder, người dùng, tác vụ, thiết bị, môi trường vật lý/xã hội/kỹ thuật** trong một bối cảnh sử dụng.
-- Viết user story, use case, quy tắc nghiệp vụ, yêu cầu về dữ liệu và tình huống lỗi cụ thể.
-- Biến các từ mơ hồ như “nhanh”, “an toàn”, “dễ dùng”, “ổn định” thành **kịch bản đo lường có ngưỡng và điều kiện**.
-- Chọn **acceptance criteria, test cases, traceability** và phương pháp xác nhận phù hợp.
-- Đánh giá xung đột yêu cầu, ưu tiên, giả định, rủi ro, mức thay đổi và phạm vi sản phẩm.
-- Áp dụng toàn bộ quy trình vào các ví dụ đặt lịch, thương mại điện tử, nền tảng học tập và hệ thống xử lý dữ liệu.
+- Distinguish **business goals, user needs, functional requirements, quality requirements, constraints, and design decisions**.
+- Describe **stakeholders, users, tasks, devices, and physical/social/technical environments** in a context of use.
+- Write user stories, use cases, business rules, data requirements, and concrete error scenarios.
+- Turn vague words like "fast," "secure," "easy to use," and "stable" into **measurable scenarios with thresholds and conditions**.
+- Choose appropriate **acceptance criteria, test cases, traceability**, and validation methods.
+- Assess requirement conflicts, priorities, assumptions, risks, change impact, and product scope.
+- Apply the full process across examples in appointment booking, e-commerce, learning platforms, and data-processing systems.
 
-**Lưu ý phạm vi:** Các ngưỡng hiệu năng và con số trong bài là **giả định minh họa**, không phải tiêu chuẩn áp dụng cho mọi sản phẩm. Quy định pháp luật, bảo mật, quyền riêng tư, khả năng tiếp cận, SLA và hệ thống nghiệp vụ thực tế phải được xác định theo hoàn cảnh triển khai. Bài này tập trung vào **kỹ thuật xác định và kiểm chứng yêu cầu**, không thay thế một vòng đánh giá chất lượng sản phẩm hoàn chỉnh.
+**Scope note:** Performance thresholds and numbers in this lesson are **illustrative assumptions**, not standards applicable to every product. Real legal regulations, security, privacy, accessibility, SLAs, and operational business rules must be established for each deployment context. This lesson focuses on **requirements specification and verification techniques**, not substituting for a complete product quality audit.
 
-## 1. Phần mềm đúng là phần mềm giải quyết đúng vấn đề
+## 1. Right software solves the right problem
 
-Một chương trình có thể chạy không lỗi, tất cả unit test đều xanh, nhưng vẫn **không đáp ứng nhu cầu**. Ví dụ ứng dụng đặt lịch không cho đặt trùng về mặt kỹ thuật, nhưng lại không cho người dùng chọn bác sĩ, trong khi đó là điều kiện quan trọng nhất đối với phòng khám. Ngược lại, một danh sách yêu cầu rất dài có thể mô tả mọi nút bấm nhưng bỏ qua việc hệ thống mất dữ liệu khi mạng ngắt.
+A program can run without crashes and have every unit test pass, yet still **fail to meet needs**. For instance, a booking app prevents double-booking technically, yet prevents users from selecting a doctor—even though that is the clinic's top requirement. Conversely, a massive requirements list might detail every button while ignoring that the system loses data when the network disconnects.
 
-Ta cần phân biệt hai câu hỏi:
+We must distinguish two questions:
 
-- **Are we building the product right?** Cách triển khai có đúng với đặc tả và chất lượng được yêu cầu không?
-- **Are we building the right product?** Đặc tả/sản phẩm có giải quyết đúng nhu cầu và bối cảnh thực không?
+- **Are we building the product right?** Does the implementation match the required specification and quality?
+- **Are we building the right product?** Does the specification/product solve the real need and context of use?
 
-Trong thực hành, hai câu hỏi liên hệ với **verification** (kiểm tra sự phù hợp với yêu cầu/đặc tả) và **validation** (xác nhận sản phẩm phù hợp nhu cầu sử dụng), dù cách dùng thuật ngữ có thể chi tiết khác nhau tùy quy trình.
+In practice, these correspond to **verification** (checking conformance to requirements/specs) and **validation** (confirming the product fits real usage needs), though exact terminology varies by process.
 
-### Ví dụ ngắn
+### Short example
 
 ```text
-Phát biểu ban đầu:
-    "Ứng dụng phải cho đặt lịch khám."
+Initial statement:
+    "The app must allow booking medical appointments."
 
-Sau khi tìm hiểu:
-    - Người dùng có thể chọn cơ sở, chuyên khoa, bác sĩ và giờ.
-    - Mỗi slot chỉ có sức chứa được định nghĩa.
-    - Hệ thống trả mã lịch hẹn khi giao dịch thành công.
-    - Khi hai người đặt cạnh tranh, không vượt sức chứa.
-    - Người dùng có thể xem hoặc hủy theo chính sách.
-    - Người dùng trên điện thoại, mạng yếu vẫn nhận phản hồi rõ.
+After discovery:
+    - Users can select facility, specialty, doctor, and time.
+    - Each slot has a defined capacity.
+    - The system returns an appointment code on successful transaction.
+    - When two users compete, capacity is never exceeded.
+    - Users can view or cancel per policy.
+    - Users on mobile phones over weak networks still get clear feedback.
 ```
 
-Những điểm bổ sung không chỉ là “thêm tính năng”; chúng biến lời đề nghị ban đầu thành **một bài toán có điều kiện đúng/sai quan sát được**.
+These additions do more than "add features"; they transform the initial request into **a problem with observable true/false conditions**.
 
-### Yêu cầu là hợp đồng giao tiếp
+### Requirements are a communication contract
 
-Yêu cầu tốt tạo sự hiểu chung giữa người dùng, người quyết định sản phẩm, người phát triển, kiểm thử, vận hành và bảo mật. Nó phải đủ rõ để:
+Good requirements build shared understanding across users, product decision-makers, developers, QA, operations, and security. They must be clear enough to:
 
-1. Thiết kế giải pháp phù hợp.
-2. Ước lượng chi phí, rủi ro và sự phụ thuộc.
-3. Viết kiểm thử xác nhận.
-4. Nhận biết khi nào công việc được coi là hoàn tất.
-5. Phát hiện tác động của thay đổi.
+1. Design a suitable solution.
+2. Estimate cost, risks, and dependencies.
+3. Write verification tests.
+4. Recognize when work is complete.
+5. Detect the impact of changes.
 
-Yêu cầu không phải “sự thật bất biến”. Chúng có thể thay đổi khi khám phá nhu cầu mới, nhưng thay đổi cần được **ghi nhận và đánh giá tác động**, không chỉ nói miệng rồi để từng người hiểu khác.
+Requirements are not "immutable truths." They evolve as new needs surface, yet changes must be **recorded and impact-assessed**, rather than passed verbally while each person interprets them differently.
 
-## 2. Sáu lớp cần tách: mục tiêu, nhu cầu, yêu cầu, chất lượng, ràng buộc và thiết kế
+## 2. Six layers to separate: goals, needs, requirements, quality, constraints, and design
 
-Một câu chuyện sản phẩm thường chứa nhiều lớp:
+A product story often blends several layers:
 
-| Lớp | Câu hỏi | Ví dụ đặt lịch khám |
+| Layer | Question | Medical booking example |
 | --- | --- | --- |
-| **Mục tiêu** | Tại sao tổ chức đầu tư? | Giảm cuộc gọi đặt lịch thủ công |
-| **Nhu cầu người dùng** | Người dùng đang cố hoàn thành việc gì? | Tìm giờ khám phù hợp, không phải gọi nhiều lần |
-| **Yêu cầu chức năng** | Hệ thống phải thực hiện hành vi nào? | Cho tìm slot trống và xác nhận một cuộc hẹn |
-| **Yêu cầu chất lượng** | Hành vi phải tốt đến mức nào, trong điều kiện gì? | 95% lượt tìm slot phản hồi dưới 1,5 s ở tải mục tiêu |
-| **Ràng buộc** | Phạm vi/điều kiện nào không được vi phạm? | Phải tích hợp với hệ quản lý lịch đang dùng |
-| **Quyết định thiết kế** | Xây như thế nào để đáp ứng? | Dùng cache theo bác sĩ và transaction DB khi đặt |
+| **Goal** | Why is the organization investing? | Reduce manual booking phone calls |
+| **User need** | What is the user trying to accomplish? | Find a suitable appointment time without calling repeatedly |
+| **Functional requirement** | What behavior must the system execute? | Search open slots and confirm an appointment |
+| **Quality requirement** | How well must it perform, under what conditions? | 95% of slot searches respond under 1.5 s at target load |
+| **Constraint** | What bounds/conditions must not be violated? | Must integrate with the clinic's existing scheduling system |
+| **Design decision** | How to build it to satisfy requirements? | Cache by doctor and use DB transactions when booking |
 
-Không nên coi sáu lớp là hoàn toàn tách rời: một cơ chế xác thực có thể vừa là **chức năng cần cung cấp**, vừa phục vụ một **thuộc tính bảo mật**; một ràng buộc có thể ảnh hưởng trực tiếp kiến trúc.
+Do not treat the six layers as totally isolated: an authentication mechanism can simultaneously be a **functional behavior to provide** and serve a **security quality attribute**; a constraint can directly shape architecture.
 
-### Một lỗi giao tiếp thường gặp
+### A common communication pitfall
 
-Stakeholder nói:
+A stakeholder says:
 
-> “Tôi cần Redis.”
+> "I need Redis."
 
-Đây có thể là **đề xuất giải pháp** chứ chưa phải nhu cầu gốc. Các câu hỏi tiếp theo:
+This may be a **proposed solution**, not the root need. Follow-up questions:
 
-- Có vấn đề gì đang xảy ra: phản hồi chậm, quá tải DB hay cần session chia sẻ?
-- Tác vụ nào chậm, vào thời điểm nào?
-- Mục tiêu độ trễ và tải là bao nhiêu?
-- Có ràng buộc công nghệ bắt buộc thật không?
+- What problem is occurring: slow responses, overloaded DB, or shared sessions needed?
+- Which task is slow, and when?
+- What are the target latency and load?
+- Is there a genuine mandatory technology constraint?
 
-Nếu Redis là công nghệ tổ chức **bắt buộc sử dụng**, nó có thể trở thành **ràng buộc kiến trúc**. Nếu không, nên giữ quyền chọn giải pháp cho bước thiết kế và đo lường.
+If Redis is an organizational **mandatory technology standard**, it can become an **architectural constraint**. Otherwise, keep solution selection in the design and measurement phase.
 
-### Tránh đảo ngược quan hệ nhân quả
+### Avoid reversing causality
 
 ```mermaid
 flowchart LR
-    A["Vấn đề trong bối cảnh thực"] --> B["Nhu cầu + mục tiêu"]
-    B --> C["Yêu cầu kiểm chứng được"]
-    C --> D["Thiết kế và triển khai"]
-    D --> E["Đo, kiểm thử, quan sát thực tế"]
-    E --> F["Phản hồi và điều chỉnh"]
+    A["Problem in real context"] --> B["Needs + goals"]
+    B --> C["Verifiable requirements"]
+    C --> D["Design and implementation"]
+    D --> E["Measure, test, observe in reality"]
+    E --> F["Feedback and adjustment"]
     F --> B
 ```
 
-Điểm bắt đầu của một giải pháp tốt thường là **bằng chứng về vấn đề và kết quả mong muốn**, không nhất thiết là công nghệ hấp dẫn nhất.
+The starting point of a good solution is normally **evidence of problems and desired outcomes**, not necessarily the trendiest technology.
 
-## 3. Ai là stakeholder, ai là người dùng, ai là người quyết định?
+## 3. Who is a stakeholder, user, or decision-maker?
 
-**Stakeholder** là cá nhân/nhóm có lợi ích, bị ảnh hưởng hoặc có thẩm quyền đối với sản phẩm. Không phải mọi stakeholder đều trực tiếp dùng giao diện.
+A **stakeholder** is any individual or group with an interest in, affected by, or holding authority over the product. Not all stakeholders directly use the UI.
 
-Trong hệ thống đặt lịch:
+In a booking system:
 
-| Nhóm | Quan tâm chính | Điều có thể bị bỏ sót |
+| Group | Primary concern | What can be overlooked |
 | --- | --- | --- |
-| Bệnh nhân | Tìm và giữ chỗ thuận tiện | Thiết bị cũ, chữ nhỏ, mạng yếu |
-| Lễ tân | Điều phối thay đổi lịch | Chuyển lịch, xử lý ngoại lệ |
-| Bác sĩ | Lịch chính xác, đủ thời gian khám | Slot trùng, lịch bị cập nhật muộn |
-| Quản lý phòng khám | Công suất, chi phí vận hành | Báo cáo và quyền phê duyệt |
-| Bộ phận an toàn thông tin | Kiểm soát danh tính và dữ liệu | Quyền người dùng, audit |
-| Vận hành kỹ thuật | Giám sát, phục hồi, triển khai | Backup, cảnh báo, lỗi tích hợp |
-| Đối tác tích hợp | API và hợp đồng dữ liệu | Phiên bản API, retry, consistency |
+| Patient | Convenient search and booking | Older devices, small text, weak networks |
+| Receptionist | Coordinating schedule changes | Rescheduling, exception handling |
+| Doctor | Accurate schedule, sufficient exam time | Overlapping slots, late schedule updates |
+| Clinic manager | Capacity, operating costs | Reports and approval permissions |
+| InfoSec team | Identity and data controls | User permissions, audit trails |
+| Technical ops | Monitoring, recovery, deployment | Backups, alerts, integration failures |
+| Integration partners | APIs and data contracts | API versions, retries, consistency |
 
-### Người trả tiền có thể không phải người sử dụng
+### The buyer may not be the user
 
-Một doanh nghiệp mua phần mềm cho nhân viên. Người mua muốn báo cáo quản lý, nhưng người dùng hằng ngày cần thao tác nhanh và rõ. Nếu chỉ phỏng vấn người mua, thiết kế có thể đạt mục tiêu báo cáo nhưng làm quy trình nhân viên chậm hơn.
+An enterprise buys software for its employees. Buyers want management reports, whereas daily users need fast, clear workflows. Interviewing only the buyer can yield a design that hits reporting goals while slowing employee tasks down.
 
-### Người quyết định và người chịu tác động
+### Decision-makers vs. impacted users
 
-Người quản trị có thể quyết định chính sách mật khẩu; người dùng phổ thông chịu tác động của bước đăng nhập. Bộ phận bảo mật có thể muốn session ngắn; bộ phận hỗ trợ cần giảm việc người dùng phải đăng nhập lại quá thường xuyên. Đây là **xung đột yêu cầu hợp lệ** cần được làm rõ và ra quyết định, không phải bên nào “sai”.
+Administrators may set password policies; everyday users feel the friction of logging in. Security may want short sessions; support teams want to avoid users re-authenticating too often. These are **valid requirement conflicts** needing clarification and explicit decisions, not one side being "wrong."
 
 ### Stakeholder map
 
-Một cách tổ chức hữu ích:
+A helpful taxonomy:
 
-- **Direct users:** người thao tác sản phẩm.
-- **Indirect users:** người nhận kết quả/báo cáo hoặc bị ảnh hưởng.
-- **Decision makers:** người duyệt ngân sách, phạm vi, mức rủi ro.
-- **Domain experts:** người hiểu quy tắc nghiệp vụ.
-- **Operational stakeholders:** người chạy, bảo trì, hỗ trợ, giám sát.
-- **External stakeholders:** đối tác, nhà cung cấp, cơ quan/quy tắc áp dụng.
+- **Direct users:** people operating the product.
+- **Indirect users:** people receiving outputs/reports or otherwise affected.
+- **Decision makers:** people approving budget, scope, and risk levels.
+- **Domain experts:** people knowing business rules.
+- **Operational stakeholders:** people running, maintaining, supporting, and monitoring.
+- **External stakeholders:** partners, vendors, regulators/applicable rules.
 
-Đừng gom tất cả thành một persona tên “User”. Những nhóm khác nhau thường có **mục tiêu và quyền hạn khác nhau**.
+Avoid lumping everyone into one persona named "User." Different groups usually carry **different goals and permissions**.
 
-## 4. Bối cảnh sử dụng (*context of use*) gồm những gì?
+## 4. What does *context of use* encompass?
 
-**Bối cảnh sử dụng** là tập điều kiện mà sản phẩm được sử dụng: người dùng, mục tiêu, nhiệm vụ, tài nguyên, môi trường kỹ thuật/vật lý/xã hội và những ràng buộc khác.
+**Context of use** is the set of conditions in which the product is used: users, goals, tasks, resources, technical/physical/social environments, and other constraints.
 
-Có thể khảo sát theo bộ câu hỏi:
+Survey it with a structured set of questions:
 
-- **Ai?** Trình độ, kinh nghiệm, khả năng tiếp cận, trách nhiệm và quyền.
-- **Làm gì?** Tác vụ, tần suất, độ phức tạp, hậu quả nếu sai.
-- **Ở đâu?** Văn phòng, nhà, bệnh viện, phương tiện di chuyển, ngoài trời.
-- **Khi nào?** Giờ cao điểm, ca trực, khẩn cấp, bị gián đoạn.
-- **Bằng gì?** Thiết bị, màn hình, bàn phím, cảm ứng, mạng, hệ điều hành.
-- **Với ai/cái gì?** Người phối hợp, hệ thống tích hợp, dữ liệu hoặc quy trình giấy.
-- **Điều gì được coi là thành công?** Hoàn tất tác vụ, thời gian, tỷ lệ lỗi, độ tin cậy và mức hài lòng được đo đúng cách.
+- **Who?** Skill level, experience, accessibility needs, responsibilities, and permissions.
+- **Doing what?** Tasks, frequency, complexity, and consequences of errors.
+- **Where?** Office, home, hospital, transit, outdoors.
+- **When?** Peak hours, shifts, emergencies, interrupted sessions.
+- **With what?** Devices, screens, keyboards, touchscreens, networks, operating systems.
+- **With whom/what else?** Collaborators, integrated systems, data, or paper workflows.
+- **What counts as success?** Task completion, duration, error rate, reliability, and properly measured satisfaction.
 
-### Ví dụ: cùng một chức năng, bối cảnh khác nhau
+### Example: same feature, different contexts
 
-| Bối cảnh | Cách đặt lịch cần chú ý |
+| Context | What booking design must consider |
 | --- | --- |
-| Bệnh nhân ngồi ở nhà với Wi-Fi ổn định | Luồng tìm kiếm và xác nhận rõ |
-| Người lớn tuổi dùng điện thoại có chữ lớn | Mục tiêu chạm, tương phản, trợ năng |
-| Lễ tân ở quầy nhiều khách đang chờ | Thao tác bằng bàn phím, tốc độ, đối chiếu |
-| Người dùng trên mạng 3G chập chờn | Loading/retry, không tạo lịch trùng |
-| Bác sĩ xem lịch trong ca trực | Thông tin mới, cảnh báo thay đổi, quyền riêng tư |
+| Patient at home on stable Wi-Fi | Clear search and confirmation flow |
+| Older adult using large-font phone | Touch target size, contrast, accessibility |
+| Receptionist at busy front desk | Keyboard navigation, speed, quick comparison |
+| User on spotty 3G mobile data | Loading/retry states, no duplicate bookings |
+| Doctor checking schedule on shift | Fresh updates, change alerts, privacy |
 
-Yêu cầu “giao diện trực quan” chưa nói được những điều trên. **Bối cảnh chính là phần điều kiện kiểm chứng** của nhiều yêu cầu chất lượng.
+Saying "intuitive UI" covers none of the above. **Context supplies the verification conditions** for many quality requirements.
 
-### Môi trường không chỉ là thiết bị
+### Environment means more than hardware
 
-Một nhân viên kho dùng tablet với găng tay và ánh sáng mạnh có điều kiện khác người dùng cùng tablet tại bàn làm việc. Một app được sử dụng khi cần thao tác **khẩn cấp**, trong môi trường nhiều tiếng ồn hoặc với khả năng vận động khác nhau, cần những tiêu chí có thể khác.
+A warehouse worker using a tablet with gloves under bright sunlight faces different conditions from an office worker using the identical tablet at a desk. An app used during **emergencies**, noisy spaces, or varying motor abilities requires distinct criteria.
 
-## 5. Cách viết kịch bản sử dụng từ bối cảnh
+## 5. Writing usage scenarios from context
 
-Một **usage scenario** mô tả một chủ thể trong tình huống cụ thể đang cố hoàn thành mục tiêu:
+A **usage scenario** describes an actor in a specific situation attempting to achieve a goal:
 
 ```text
-Người dùng:
-    Bệnh nhân lần đầu, sử dụng điện thoại Android màn hình nhỏ.
+User:
+    First-time patient, using a small-screen Android phone.
 
-Bối cảnh:
-    Đi xe buýt, mạng di động gián đoạn, chỉ có 3 phút.
+Context:
+    Riding a bus, intermittent cellular data, only 3 minutes available.
 
-Mục tiêu:
-    Đặt cuộc hẹn tại cơ sở gần nhà vào sáng thứ Hai.
+Goal:
+    Book an appointment near home on Monday morning.
 
-Luồng mong đợi:
-    Lọc cơ sở -> chọn bác sĩ -> chọn giờ -> xác nhận -> nhận mã hẹn.
+Expected flow:
+    Filter facility -> choose doctor -> pick time -> confirm -> receive booking code.
 
-Ngoại lệ:
-    Mất mạng sau khi nhấn Xác nhận.
+Exception:
+    Network drops right after tapping Confirm.
 
-Tiêu chí thành công:
-    Người dùng xác định được hẹn đã được tạo hay chưa,
-    không phải tạo thêm một cuộc hẹn do bấm lại.
+Success criteria:
+    User can tell whether the appointment was created or not,
+    and does not create a second appointment by tapping again.
 ```
 
-### Từ scenario sang yêu cầu
+### From scenario to requirements
 
-- **Chức năng:** tìm slot theo cơ sở/bác sĩ/ngày, tạo và tra cứu trạng thái hẹn.
-- **Chất lượng:** giao diện dễ thao tác trên màn hình nhỏ, có tín hiệu đang xử lý.
-- **Tính đúng:** không tạo hai lịch do retry trong cùng ý định đặt lịch.
-- **Bối cảnh:** mất mạng có thể xảy ra sau khi server đã ghi thành công.
-- **Thiết kế tiềm năng:** idempotency key và endpoint truy vấn trạng thái, nhưng quyết định này cần được đánh giá kỹ thuật.
+- **Functional:** filter slots by facility/doctor/date, create and look up appointment status.
+- **Quality:** UI easy to use on small screens with clear in-progress feedback.
+- **Correctness:** never create two bookings on retries of the same booking intent.
+- **Context:** connectivity loss can occur after the server commits.
+- **Candidate design:** idempotency key and status lookup endpoint, though this choice must undergo technical evaluation.
 
-### Kịch bản bất lợi cũng quan trọng
+### Adverse scenarios matter too
 
-Người dùng không chỉ đi theo “happy path”. Họ có thể đổi ý, quay lại trang trước, đóng trình duyệt, hết phiên đăng nhập, nhập ngày sai hoặc nhấn nút hai lần. Yêu cầu đầy đủ cần mô tả **những tình huống thực sự có khả năng xảy ra**, không chỉ luồng trình diễn thành công.
+Users do not walk only the "happy path." They change their minds, hit Back, close browsers, let sessions expire, enter invalid dates, or double-tap buttons. Complete requirements describe **situations likely to occur in reality**, not just demo success flows.
 
-## 6. Yêu cầu chức năng là gì?
+## 6. What is a functional requirement?
 
-Một **yêu cầu chức năng** chỉ rõ hành vi hoặc dịch vụ mà hệ thống phải cung cấp, phản hồi với đầu vào/sự kiện, thao tác trên dữ liệu, quy tắc xử lý, hoặc tương tác với bên ngoài.
+A **functional requirement** specifies behavior or services the system must provide, responses to inputs/events, data operations, processing rules, or external interactions.
 
-Ví dụ:
+Example:
 
-> FR-001: Khi một bệnh nhân đã xác thực chọn một slot còn chỗ và xác nhận đặt lịch hợp lệ, hệ thống phải tạo một cuộc hẹn gắn với bệnh nhân, bác sĩ, cơ sở và thời điểm đã chọn; phản hồi phải gồm mã hẹn và trạng thái xác nhận.
+> `FR-001`: When an authenticated patient selects an available slot and confirms a valid booking, the system must create an appointment linked to the chosen patient, doctor, facility, and timestamp; the response must include the appointment code and confirmation status.
 
-Mệnh đề này rõ hơn “Có chức năng đặt lịch”, vì chỉ ra **điều kiện, thao tác, kết quả và dữ liệu**. Nhưng để triển khai và test, còn cần hiểu thế nào là “còn chỗ”, các trạng thái hợp lệ, khi nào được coi là tạo thành công và xử lý cạnh tranh.
+This statement beats "Have a booking feature" because it names **conditions, actions, results, and data**. Yet to implement and test, we still need to define "available," valid states, when creation counts as committed, and concurrency handling.
 
-### Mô hình đầu vào → xử lý → đầu ra
+### Input → processing → output model
 
 ```mermaid
 flowchart LR
-    I["Đầu vào + trạng thái hiện tại"] --> R["Quy tắc nghiệp vụ / thuật toán"]
-    R --> O["Đầu ra + trạng thái mới"]
-    R --> E["Lỗi / ngoại lệ có kiểm soát"]
+    I["Inputs + current state"] --> R["Business rules / algorithm"]
+    R --> O["Outputs + new state"]
+    R --> E["Controlled errors / exceptions"]
 ```
 
-Yêu cầu chức năng nên giúp trả lời:
+Functional requirements should help answer:
 
-1. **Trigger:** sự kiện nào bắt đầu hành vi?
-2. **Precondition:** điều kiện trước là gì?
-3. **Input:** dữ liệu nào được chấp nhận; kiểu và miền giá trị?
-4. **Processing rule:** nghiệp vụ tính/quyết định gì?
-5. **Output:** phản hồi, thông báo hoặc sản phẩm nào được tạo?
-6. **Postcondition:** trạng thái được thay đổi thế nào khi thành công?
-7. **Failure behavior:** lỗi đầu vào, cạnh tranh, không đủ quyền, phụ thuộc ngoài có phản hồi gì?
+1. **Trigger:** what event initiates the behavior?
+2. **Precondition:** what must hold beforehand?
+3. **Input:** what data is accepted; types and value ranges?
+4. **Processing rule:** what does the business logic compute or decide?
+5. **Output:** what response, notification, or artifact is produced?
+6. **Postcondition:** how does state change upon success?
+7. **Failure behavior:** how are bad inputs, contention, insufficient permissions, or external failures reported?
 
-### Hành vi không nhất thiết phải có màn hình
+### Behaviors do not always have screens
 
-Chức năng có thể là:
+Functions can include:
 
-- Worker tính tổng chi phí và xuất báo cáo.
-- Hệ thống tự động hủy giữ chỗ hết hạn.
-- API từ chối yêu cầu không có quyền.
-- Tiến trình đồng bộ dữ liệu với đối tác.
-- Hệ thống phát sự kiện sau khi transaction commit.
+- A worker calculating total charges and exporting reports.
+- The system automatically releasing expired holds.
+- An API rejecting unauthorized requests.
+- A process synchronizing data with a partner.
+- The system emitting an event after a transaction commits.
 
-Một danh sách màn hình không đủ mô tả toàn bộ yêu cầu chức năng của sản phẩm.
+A list of UI screens cannot capture all functional requirements of a product.
 
-### Quy tắc nghiệp vụ là thành phần chức năng
+### Business rules are functional components
 
-“Mỗi bệnh nhân không được có hai lịch hẹn trùng giờ ở cùng dịch vụ” là ràng buộc logic có thể được thực thi bởi chương trình. Nó không đơn thuần là tiêu chí chất lượng “không có bug”; cần mô tả chính xác điều kiện trùng và ngoại lệ.
+"A patient cannot hold two overlapping appointments in the same service" is a logical constraint enforceable by code. It is not merely a "bug-free" quality attribute; overlap conditions and exceptions must be specified precisely.
 
-## 7. Các mức yêu cầu: business → user → system
+## 7. Requirement levels: business → user → system
 
-Một mục tiêu có thể được tinh chỉnh qua nhiều mức:
+One goal can be refined across layers:
 
 ```text
 BR-01 [Business]:
-    Giảm thời gian xử lý cuộc gọi đặt lịch và sai sót nhập tay.
+    Reduce booking call handling duration and manual entry errors.
 
 UR-01 [User]:
-    Bệnh nhân tìm được lịch trống và tự đặt lịch.
+    Patients find open slots and book appointments themselves.
 
 FR-01 [System]:
-    API trả các slot còn khả dụng theo cơ sở, bác sĩ và ngày.
+    API returns available slots filtered by facility, doctor, and date.
 
 FR-02 [System]:
-    API tạo lịch hẹn nếu slot còn sức chứa tại thời điểm commit.
+    API creates an appointment if the slot retains capacity at commit time.
 
 QR-01 [Quality]:
-    95% yêu cầu tìm slot hoàn tất dưới 1,5 giây tại tải thiết kế
-    và môi trường thử nghiệm đã xác định.
+    95% of slot search requests complete under 1.5 seconds at design load
+    and defined test environment.
 ```
 
-### Vì sao cần nhiều mức?
+### Why maintain multiple levels?
 
-Nếu đội triển khai FR-01, FR-02 đúng nhưng không giảm được cuộc gọi, cần xem lại **nghiên cứu người dùng, khả năng sử dụng, truyền thông sản phẩm hoặc phạm vi mục tiêu**, chứ không thể chỉ tuyên bố thành công vì hai endpoint hoạt động.
+If the team implements `FR-01` and `FR-02` correctly yet phone calls do not drop, revisit **user research, usability, product communication, or goal scope** rather than declaring victory just because two endpoints run.
 
-### Không biến mục tiêu thành yêu cầu kỹ thuật mơ hồ
+### Avoid turning goals into vague technical requirements
 
-“Tăng hiệu suất” là mục tiêu, không đủ để làm test. “Tạo lịch hẹn với đúng người/giờ/bác sĩ” là chức năng. “p95 dưới ngưỡng” là tiêu chí chất lượng. Các tầng có thể liên kết bằng ID truy vết để không mất lý do của việc xây tính năng.
+"Boost efficiency" is a goal, untestable on its own. "Create an appointment with right person/time/doctor" is a function. "p95 under threshold" is a quality criterion. Layers link via traceability IDs so the reason for building a feature is never lost.
 
-### Đối tượng chịu trách nhiệm khác nhau
+### Distinct accountable owners
 
-Người phụ trách sản phẩm thường quyết định **giá trị và ưu tiên**; người hiểu domain xác định **quy tắc nghiệp vụ**; kỹ thuật đánh giá **khả thi và cách đo**; QA xây phép kiểm chứng; vận hành xác định **điều kiện thực tế và khả năng phục hồi**. Việc xác nhận yêu cầu nên có người chịu trách nhiệm rõ.
+Product managers typically own **value and priority**; domain experts define **business rules**; engineers evaluate **feasibility and measurability**; QA designs verification checks; ops defines **real-world conditions and recoverability**. Sign-off needs explicit owners.
 
-## 8. User story: diễn đạt nhu cầu, không thay đặc tả đầy đủ
+## 8. User stories: expressing needs, not replacing full specs
 
-Mẫu thường dùng:
+Common template:
 
-> Là một **[vai trò]**, tôi muốn **[hành động/khả năng]**, để **[lợi ích]**.
+> As a **[role]**, I want **[action/capability]**, so that **[benefit]**.
 
-Ví dụ:
+Example:
 
-> Là một bệnh nhân, tôi muốn hủy lịch trước thời hạn quy định, để có thể thay đổi kế hoạch và nhường chỗ cho người khác.
+> As a patient, I want to cancel an appointment before the allowed cutoff, so I can adjust my plans and free the slot for others.
 
-Một story tốt giúp nhóm đặt câu hỏi và tạo cuộc hội thoại. Tuy nhiên, story **chưa tự nói hết**:
+A good story prompts conversation and questions. Still, a story **leaves much unsaid**:
 
-- Thời hạn hủy tính từ khi nào?
-- Được hủy khi đang khám không?
-- Có yêu cầu xác thực không?
-- Lịch hẹn bị hủy có hoàn tiền không?
-- Lễ tân có thể hủy thay bệnh nhân trong trường hợp nào?
-- Cần ghi nhận ai đã hủy và lý do gì?
+- When is the cancellation cutoff measured from?
+- Can an appointment be canceled during check-in?
+- Is authentication required?
+- Does canceling trigger a refund?
+- When can a receptionist cancel on a patient's behalf?
+- Must who canceled and why be recorded?
 
-### Story có thể tách thành acceptance criteria
+### Splitting stories into acceptance criteria
 
 ```gherkin
-Feature: Hủy lịch hẹn
+Feature: Appointment cancellation
 
-  Scenario: Bệnh nhân hủy lịch còn đủ thời hạn
-    Given bệnh nhân đã đăng nhập
-      And lịch hẹn thuộc bệnh nhân
-      And lịch đang ở trạng thái CONFIRMED
-      And thời điểm hủy còn trước ngưỡng cho phép
-    When bệnh nhân yêu cầu hủy lịch
-    Then trạng thái lịch chuyển thành CANCELLED
-      And slot được giải phóng theo chính sách
-      And bệnh nhân nhận xác nhận hủy
+  Scenario: Patient cancels within allowed window
+    Given the patient is logged in
+      And the appointment belongs to the patient
+      And the appointment status is CONFIRMED
+      And cancellation occurs before the allowed cutoff
+    When the patient requests cancellation
+    Then appointment status becomes CANCELLED
+      And the slot is released per policy
+      And the patient receives cancellation confirmation
 ```
 
-Đây là cú pháp kiểu **Gherkin**, nhưng vẫn cần định nghĩa cụ thể “ngưỡng cho phép” (ví dụ 12 giờ hay 24 giờ), đồng hồ nguồn, điều kiện cạnh tranh và hành vi khi thông báo thất bại.
+This uses **Gherkin-style** syntax, yet still requires concrete definitions for "allowed cutoff" (e.g., 12 vs. 24 hours), authoritative clock, race conditions, and behavior when notifications fail.
 
-### Story không nhất thiết là task lập trình
+### Stories are not programming tasks
 
-“Thêm cột `status` vào DB” thường là **công việc triển khai**, còn “Bệnh nhân biết cuộc hẹn đã được xác nhận hay chưa” là nhu cầu/khả năng người dùng. Việc tách hai loại giúp nhóm không mất mục tiêu khi thay đổi cách triển khai.
+"Add `status` column to DB" is usually an **implementation task**, whereas "Patients know whether their appointment is confirmed" is a user need/capability. Keeping them separate stops teams from losing sight of goals when implementation approaches shift.
 
-## 9. Use case: luồng chính và luồng ngoại lệ
+## 9. Use cases: primary flow and exception flows
 
-**Use case** mô tả tương tác giữa actor và hệ thống để đạt một kết quả có ý nghĩa. Với thao tác đặt lịch:
+A **use case** describes interaction between an actor and the system to achieve a meaningful outcome. For booking:
 
-| Thành phần | Mô tả |
+| Element | Description |
 | --- | --- |
-| ID | UC-BOOK-01 |
-| Actor chính | Bệnh nhân đã xác thực |
-| Mục tiêu | Đặt một slot khám còn khả dụng |
-| Trigger | Nhấn “Xác nhận đặt lịch” |
-| Precondition | Đã chọn cơ sở, dịch vụ, bác sĩ, giờ; credential hợp lệ |
-| Luồng chính | Validate input → kiểm khả dụng → tạo lịch → xác nhận |
-| Postcondition thành công | Lịch được commit với trạng thái CONFIRMED và mã hẹn duy nhất |
-| Ngoại lệ A | Slot vừa hết chỗ → báo không khả dụng, gợi ý chọn slot khác |
-| Ngoại lệ B | Session hết hạn → yêu cầu xác thực lại, không tạo lịch |
-| Ngoại lệ C | Client timeout sau commit → tra kết quả qua khóa yêu cầu, không tạo trùng |
+| ID | `UC-BOOK-01` |
+| Primary actor | Authenticated patient |
+| Goal | Book an available exam slot |
+| Trigger | Clicks "Confirm booking" |
+| Precondition | Facility, service, doctor, time chosen; valid credentials |
+| Main flow | Validate input → check availability → create appointment → confirm |
+| Success postcondition | Appointment committed as `CONFIRMED` with unique booking code |
+| Exception A | Slot just filled → report unavailable, suggest alternatives |
+| Exception B | Session expired → prompt re-authentication, create nothing |
+| Exception C | Client timeout post-commit → query result by request key, no duplicate |
 
-### Cần mô tả bất biến khi nhiều người dùng cùng thao tác
+### Describe invariants under concurrent users
 
-Giả sử một slot có sức chứa `capacity=1`. Hai bệnh nhân cùng nhấn xác nhận. Nếu cả hai lần tạo lịch đều thành công thì:
+Suppose a slot has `capacity=1`. Two patients click confirm together. If both bookings succeed:
 
 \[
 \operatorname{confirmedCount}(slot)=2>\operatorname{capacity}(slot)=1.
 \]
 
-Đây là **vi phạm bất biến**. Yêu cầu không chỉ “kiểm tra slot trống trước khi ghi”, vì hai request có thể cùng đọc thấy còn 1 chỗ rồi cùng ghi. Phải nêu **điều kiện đúng tại điểm commit**, sau đó kiến trúc chọn transaction/lock/unique constraint hoặc cơ chế phù hợp.
+This is an **invariant violation**. The requirement cannot merely say "check slot free before writing," because two requests can both read 1 free spot and both write. Specify **correctness at the commit point**, then let architecture pick transactions, locks, unique constraints, or fitting mechanisms.
 
-### Use case có thể liên quan nhiều hệ
+### Use cases can span multiple systems
 
-Một lần đặt lịch có thể qua:
+One booking may cross:
 
-- Client xác thực.
-- API kiểm quy tắc.
-- Database lưu cuộc hẹn.
-- Hàng đợi gửi thông báo.
-- Hệ thống lịch của bác sĩ.
+- Authenticated client.
+- API validating rules.
+- Database persisting the appointment.
+- Queue sending notifications.
+- Doctor's calendar system.
 
-Use case cần chỉ rõ **điểm thành công nghiệp vụ** và điều gì là việc theo sau bất đồng bộ. Email chưa tới không nhất thiết khiến transaction tạo lịch thất bại, tùy hợp đồng.
+Use cases must pinpoint the **business success boundary** and what happens asynchronously afterward. An undelivered email should not necessarily fail the booking transaction, depending on the contract.
 
-## 10. Quy tắc nghiệp vụ, dữ liệu và mô hình trạng thái
+## 10. Business rules, data, and state models
 
-Một yêu cầu chức năng thường chứa những quy tắc cần biểu diễn bằng **logic** và **trạng thái**.
+Functional requirements often contain rules best expressed through **logic** and **state**.
 
-### Quy tắc miền giá trị
+### Value domain rules
 
 ```text
 duration_minutes ∈ {15, 30, 45, 60}
-appointment_start là thời điểm có timezone/UTC convention rõ.
-doctor_id phải tham chiếu bác sĩ còn hoạt động tại cơ sở được chọn.
-patient_id phải là principal hoặc đại diện hợp pháp được xác thực/ủy quyền.
+appointment_start uses explicit timezone/UTC convention.
+doctor_id must reference an active doctor at the selected facility.
+patient_id must be the authenticated/authorized principal or legal representative.
 ```
 
-### Quy tắc trạng thái
+### State rules
 
-Một state machine đơn giản:
+A simple state machine:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> CONFIRMED: Xác nhận thành công
-    PENDING --> EXPIRED: Hết thời hạn giữ
-    CONFIRMED --> CANCELLED: Hủy hợp lệ
-    CONFIRMED --> CHECKED_IN: Bệnh nhân đến
-    CHECKED_IN --> COMPLETED: Khám xong
-    CONFIRMED --> NO_SHOW: Qua hạn không đến
+    PENDING --> CONFIRMED: Confirmed successfully
+    PENDING --> EXPIRED: Hold expired
+    CONFIRMED --> CANCELLED: Valid cancellation
+    CONFIRMED --> CHECKED_IN: Patient arrived
+    CHECKED_IN --> COMPLETED: Exam finished
+    CONFIRMED --> NO_SHOW: Past window without arrival
 ```
 
-Từ sơ đồ có thể đặt test:
+From this diagram, tests follow naturally:
 
-- Có được chuyển `COMPLETED→CANCELLED` không? Mặc định không nếu policy chưa cho.
-- Có được `PENDING→CHECKED_IN` không? Phải xác nhận theo nghiệp vụ.
-- Đã hủy rồi nhận retry yêu cầu hủy nữa trả gì?
-- Ai có quyền thực hiện từng transition?
+- Is `COMPLETED→CANCELLED` allowed? By default no unless policy permits.
+- Is `PENDING→CHECKED_IN` allowed? Confirm with domain rules.
+- What if a cancellation retry arrives when already canceled?
+- Who is authorized to trigger each transition?
 
-### Quy tắc điều kiện logic
+### Logical condition rules
 
-Một điều kiện đặt lịch có thể là:
+A booking precondition could read:
 
 \[
 \operatorname{MayBook}(u,s)=
@@ -416,43 +416,43 @@ Một điều kiện đặt lịch có thể là:
 \land\operatorname{CapacityAvailable}(s).
 \]
 
-Mô hình này hữu ích cho suy luận, nhưng giá trị `CapacityAvailable` phải được đảm bảo **tại điểm cập nhật có hiệu lực**. Một biểu thức logic đúng trên snapshot cũ vẫn có thể gây lỗi concurrency khi triển khai.
+This model aids reasoning, yet `CapacityAvailable` must hold **at the effective update point**. A logical check evaluated on a stale snapshot still suffers concurrency races at runtime.
 
-### Yêu cầu dữ liệu
+### Data requirements
 
-Yêu cầu nên xác định:
+Requirements should identify:
 
-- Trường cần lưu: `appointment_id`, `patient_id`, `doctor_id`, `start_at`, `status`.
-- Ý nghĩa, kiểu, đơn vị, nullability và quan hệ của từng trường.
-- Dữ liệu nào mang tính nhạy cảm, retention và quyền truy cập.
-- Hệ thống nào là nguồn sự thật (*source of truth*).
-- Cần lịch sử thay đổi hay chỉ trạng thái hiện hành.
+- Fields to store: `appointment_id`, `patient_id`, `doctor_id`, `start_at`, `status`.
+- Meaning, type, units, nullability, and relationships for each field.
+- Sensitivity, retention, and access permissions.
+- Which system serves as **source of truth**.
+- Whether change history is required or only current state.
 
-**Thiết kế bảng DB** là bước sau; trước tiên phải làm rõ **dữ liệu mang nghĩa gì** và điều gì không được sai.
+**DB table design** comes later; first clarify **what data means** and what must never go wrong.
 
-## 11. Yêu cầu giao diện và tích hợp với hệ thống khác
+## 11. Interface requirements and integrating external systems
 
-Phần mềm hiếm khi đứng một mình. Nó nhận input từ người dùng và kết nối API, cơ sở dữ liệu, hàng đợi, thiết bị, hệ điều hành hoặc hệ thống đối tác.
+Software rarely stands alone. It accepts user inputs and connects to APIs, databases, queues, devices, OSes, or partner systems.
 
-### Yêu cầu giao diện bên ngoài
+### External interface requirements
 
-Ví dụ một service đặt lịch tích hợp với hệ thống lịch của phòng khám:
+Example booking service integrating with a clinic calendar system:
 
 ```text
 IF-01:
-    Hệ thống phải tra danh sách bác sĩ đang hoạt động
-    từ dịch vụ danh mục theo hợp đồng phiên bản đã thống nhất.
+    The system must fetch active doctors from the directory
+    service under the agreed versioned contract.
 
 IF-02:
-    Khi tạo lịch hẹn thành công, hệ thống phát một sự kiện
-    AppointmentConfirmed với appointment_id và version.
+    On successful booking, the system emits an
+    AppointmentConfirmed event with appointment_id and version.
 
 IF-03:
-    Khi dịch vụ thông báo không sẵn sàng, lịch đã commit
-    vẫn tồn tại, và thông báo được xử lý lại theo chính sách.
+    When the notification service is unavailable, the committed
+    appointment persists and notifications retry per policy.
 ```
 
-### Hợp đồng HTTP minh họa
+### Illustrative HTTP contract
 
 ```http
 POST /api/appointments
@@ -467,7 +467,7 @@ Idempotency-Key: <unique-intent-id>
 }
 ```
 
-Phản hồi khi thành công:
+Success response:
 
 ```http
 HTTP/1.1 201 Created
@@ -479,504 +479,504 @@ Content-Type: application/json
 }
 ```
 
-Để hợp đồng có thể được kiểm thử đầy đủ, phải bổ sung:
+To make the contract fully testable, add:
 
-- Các trạng thái lỗi: `400` invalid input, `401` unauthenticated, `403` unauthorized, `409` slot không khả dụng hoặc xung đột.
-- Quy tắc response khi yêu cầu được lặp lại cùng idempotency key.
-- Thời hạn/giới hạn của token/key, phân quyền và validation.
-- Version của API, schema và tương thích.
-- Mức độ đảm bảo của việc phát event sau commit.
+- Error states: `400` invalid input, `401` unauthenticated, `403` unauthorized, `409` slot unavailable or conflict.
+- Response rules when repeating requests with the same idempotency key.
+- Token/key expiration, authorization, and validation.
+- API version, schema, and compatibility.
+- Guarantees around post-commit event emission.
 
-Đoạn HTTP chỉ là **ví dụ thiết kế**, không tự định nghĩa API production. Mã trạng thái cụ thể phải phù hợp semantics của endpoint và hợp đồng công bố.
+The HTTP snippet is a **design example**, not a live production API definition. Specific status codes must match endpoint semantics and published contracts.
 
-### Không nhầm endpoint với nhu cầu
+### Do not confuse endpoints with needs
 
-“Có endpoint `POST /appointments`” là mô tả giao diện. “Bệnh nhân có thể đặt một slot hợp lệ mà không vượt sức chứa” là **kết quả chức năng**. Có thể dùng nhiều cách triển khai khác nhau; yêu cầu nên giữ khả năng đo đúng mục tiêu.
+"Expose `POST /appointments`" describes an interface. "Patients can book an eligible slot without exceeding capacity" is the **functional outcome**. Implementations can vary; requirements should stay measurable against goals.
 
-## 12. Hành vi lỗi, tình huống biên và ngoại lệ là một phần yêu cầu
+## 12. Error behavior, edge cases, and exceptions are requirements too
 
-Những mô tả chỉ có “khi mọi thứ đúng” thường không đủ để xây phần mềm đáng tin. Hãy nêu những trường hợp đầu vào và trạng thái không bình thường.
+Specs covering only "when everything goes right" are rarely enough for reliable software. State abnormal inputs and states.
 
-### Ví dụ các lớp lỗi
+### Example error classes
 
-| Tình huống | Phản hồi/hành vi cần xác định |
+| Scenario | Behavior/response to define |
 | --- | --- |
-| Thiếu `doctor_id` | Từ chối với lỗi validation có mã rõ |
-| `slot_id` không tồn tại | Trả trạng thái không tìm thấy/không khả dụng theo hợp đồng |
-| Người dùng chưa xác thực | Không tạo lịch; yêu cầu login |
-| Người dùng không có quyền | Không lộ dữ liệu nhạy cảm về slot/bệnh nhân |
-| Slot hết chỗ bởi request cạnh tranh | Chỉ một thao tác hợp lệ thành công theo capacity |
-| Client gửi lại cùng yêu cầu | Trả kết quả trước hoặc trạng thái phù hợp, không tạo trùng |
-| Database không sẵn sàng | Không báo “đã tạo” nếu chưa xác định commit |
-| Hệ thống gửi SMS lỗi sau commit | Không tự làm mất lịch; retry/giám sát theo policy |
-| Clock hệ thống lệch | Không tự tính sai deadline hủy theo quy ước thời gian |
+| Missing `doctor_id` | Reject with coded validation error |
+| Non-existent `slot_id` | Return not-found/unavailable per contract |
+| Unauthenticated user | Create nothing; prompt login |
+| Unauthorized user | Never leak sensitive slot/patient details |
+| Slot filled by concurrent request | Only one valid operation succeeds per capacity |
+| Client retries same request | Return prior result or suitable status, no duplicate |
+| Database unavailable | Never report "created" without confirmed commit |
+| SMS gateway fails post-commit | Keep appointment; retry/alert per policy |
+| System clock drift | Never miscompute cancellation deadlines under time rules |
 
-### Cùng một lỗi, nhiều trạng thái có thể xảy ra
+### One observed failure, multiple possible server states
 
-Ví dụ client timeout sau khi gửi yêu cầu tạo lịch:
+Example client timeout after sending a booking request:
 
 ```text
-Client thấy: không có response đúng hạn.
+Client sees: no response within timeout.
 
-Server thực tế có thể:
-    - Chưa nhận request.
-    - Nhận nhưng reject trước commit.
-    - Commit thành công nhưng response bị mất.
+Server reality may be:
+    - Never received the request.
+    - Received and rejected before commit.
+    - Committed successfully, response lost in transit.
 ```
 
-Nếu đặc tả nói “timeout thì tạo lại lịch mới”, hệ thống có thể tạo **hai cuộc hẹn**. Một yêu cầu chức năng cần nói rõ **cách nhận diện cùng một ý định** và truy vấn kết quả trước đó.
+If specs say "on timeout, create a new booking," the system can create **two appointments**. Functional specs must explain **how to identify the same intent** and query previous outcomes.
 
 ### Negative requirements
 
-Một số yêu cầu mô tả điều hệ thống **không được làm**:
+Some requirements state what the system **must never do**:
 
-> FR-NEG-01: Hệ thống không được xác nhận hơn một lịch hẹn cho cùng slot có sức chứa 1, kể cả khi có nhiều yêu cầu đặt đồng thời.
+> `FR-NEG-01`: The system must never confirm more than one appointment for the same capacity-1 slot, even under concurrent booking requests.
 
-> FR-NEG-02: Hệ thống không được trả thông tin bệnh nhân khác tenant cho người dùng không có quyền.
+> `FR-NEG-02`: The system must never return cross-tenant patient data to unauthorized users.
 
-Những mệnh đề **phủ định** rất quan trọng; chúng thường chính là **bất biến cần bảo vệ**, và có thể biến thành kiểm thử đồng thời, kiểm thử quyền và property-based test.
+**Negative** statements are crucial; they frequently express **invariants to protect**, translating directly into concurrency, authorization, and property-based tests.
 
-## 13. Viết yêu cầu rõ bằng mẫu có điều kiện
+## 13. Writing clear requirements with conditional templates
 
-Từ “Hệ thống phải…” dễ viết nhưng vẫn có thể mơ hồ. Có thể sử dụng cách diễn đạt theo **sự kiện/điều kiện**, gần với những mẫu thường dùng trong kỹ thuật yêu cầu:
+"The system shall..." is easy to write yet often vague. **Event/condition** phrasing aligns closely with established requirements-engineering patterns:
 
-| Loại | Mẫu diễn đạt |
+| Pattern | Phrasing template |
 | --- | --- |
-| Mọi lúc | Hệ thống phải … |
-| Khi sự kiện xảy ra | Khi [trigger], hệ thống phải [response] |
-| Trong trạng thái | Trong khi [state], hệ thống phải [behavior] |
-| Nếu điều kiện đúng | Nếu [condition], hệ thống phải [behavior] |
-| Chức năng tùy chọn | Khi [feature enabled], hệ thống phải [behavior] |
-| Theo trình tự | Sau [event], hệ thống phải [behavior] |
+| Ubiquitous | The system shall ... |
+| Event-driven | When [trigger], the system shall [response] |
+| State-driven | While [state], the system shall [behavior] |
+| Unwanted/conditional | If [condition], then the system shall [behavior] |
+| Optional feature | Where [feature enabled], the system shall [behavior] |
+| Sequential | After [event], the system shall [behavior] |
 
-### So sánh câu mơ hồ và câu kiểm chứng được
+### Comparing vague vs. verifiable statements
 
-| Câu ban đầu | Câu được làm rõ |
+| Original statement | Clarified statement |
 | --- | --- |
-| “Hệ thống nên nhanh” | “Ở tải T và môi trường E, p95 tìm slot dưới 1,5 s trong cửa sổ đo W” |
-| “App phải dễ dùng” | “Ít nhất 85% người dùng mục tiêu hoàn thành tác vụ X mà không cần trợ giúp trong bài test Y” |
-| “Lưu dữ liệu an toàn” | “User không có quyền đọc hồ sơ R bị từ chối ở API; các lần truy cập nhạy cảm được audit theo chính sách Z” |
-| “Thông báo lịch hẹn” | “Sau commit một lịch mới, tạo yêu cầu gửi thông báo với ID và trạng thái theo workflow” |
-| “Không mất dữ liệu” | “Sau một sự cố thuộc failure model F, RPO tối đa 5 phút và RTO tối đa 30 phút” |
+| "System should be fast" | "At load T and environment E, slot search p95 is under 1.5 s in window W" |
+| "App must be easy to use" | "At least 85% of target users complete task X unaided in test Y" |
+| "Store data securely" | "Users lacking permission for record R are denied at API; sensitive reads audited per policy Z" |
+| "Notify on booking" | "Post-commit of a new booking, create a notification request with ID and workflow status" |
+| "Never lose data" | "Under failure model F, max RPO is 5 minutes and max RTO is 30 minutes" |
 
-Các số 85%, 5 phút, 30 phút chỉ là **giả định minh họa** để chỉ hình thức đo, không phải khuyến nghị mặc định.
+Values like 85%, 5 minutes, and 30 minutes are **illustrative assumptions** showing measurement form, not default recommendations.
 
-### Tránh đồng nhất “shall” với tính kiểm chứng
+### Never equate "shall" with testability
 
-Thêm từ `must` hay `shall` không làm câu “The system shall be user-friendly” trở nên có thể kiểm thử. Phải có **điều kiện, kết quả, mức đo và phương pháp xác nhận**.
+Adding `must` or `shall` does not make "The system shall be user-friendly" testable. Specify **conditions, results, measurement thresholds, and verification methods**.
 
-### Một yêu cầu nên có một ý chính
+### One requirement, one main idea
 
-Câu:
+The sentence:
 
-> “Hệ thống phải cho đăng nhập, xuất báo cáo, chạy nhanh, gửi email, bảo mật, và hỗ trợ tất cả thiết bị.”
+> "The system shall support login, report export, fast execution, email sending, security, and all devices."
 
-chứa quá nhiều cam kết khác loại. Tách thành từng requirement ID để có:
+bundles too many unrelated commitments. Split into distinct requirement IDs so each gets:
 
-- Người sở hữu và ưu tiên riêng.
-- Kiểm thử và bằng chứng riêng.
-- Thảo luận tradeoff riêng.
-- Truy vết tác động thay đổi.
+- Dedicated owner and priority.
+- Dedicated tests and evidence.
+- Dedicated trade-off discussion.
+- Change-impact traceability.
 
-## 14. Yêu cầu chất lượng là gì?
+## 14. What are quality requirements?
 
-**Yêu cầu chất lượng** mô tả những thuộc tính mà hệ thống cần đạt khi thực hiện chức năng trong điều kiện nhất định: hiệu năng, độ tin cậy, mức sẵn sàng, khả năng sử dụng, bảo mật, tương thích, khả năng bảo trì, portability, khả năng quan sát và những phẩm chất khác theo mô hình chất lượng được áp dụng.
+**Quality requirements** describe properties the system must achieve while performing functions under stated conditions: performance, reliability, availability, usability, security, compatibility, maintainability, portability, observability, and others per the chosen quality model.
 
-Các nhóm trên tương ứng với những chủ đề thường xuất hiện trong mô hình chất lượng sản phẩm phần mềm như **ISO/IEC 25010**, nhưng **không nên dùng tên nhóm làm thay tiêu chí đo**, cũng không mặc định tất cả tài liệu/phiên bản tiêu chuẩn có cùng tên phân loại.
+These categories correspond to themes in software quality models such as **ISO/IEC 25010**, yet **category names never substitute for measurement criteria**, nor do all standards/editions share identical label taxonomies.
 
-### Hai chiều của một chức năng
+### Two dimensions of one feature
 
-Chức năng:
+Function:
 
-> “Hệ thống cho phép người dùng tìm slot còn trống.”
+> "The system allows users to search open slots."
 
-Chất lượng:
+Quality:
 
-> “Tại tối đa 500 người dùng đồng thời theo workload W, p95 thời gian trả kết quả tìm slot từ API dưới 1,5 giây, không quá 1% request thất bại vì lỗi server, trong môi trường kiểm thử E.”
+> "At up to 500 concurrent users under workload W, p95 slot-search API response time is under 1.5 seconds, with under 1% server errors, in test environment E."
 
-Một hệ thống có thể **thực hiện chức năng đúng** nhưng trả kết quả sau 30 giây, khiến người dùng bỏ cuộc. Ngược lại, phản hồi trong 50 ms nhưng trả slot sai là **sai chức năng**.
+A system can **perform the function right** yet take 30 seconds, driving users away. Conversely, answering in 50 ms with wrong slots is **functionally broken**.
 
-### Chất lượng không nhất thiết là “phi chức năng” tuyệt đối
+### Quality is not always strictly "non-functional"
 
-Đôi khi người ta gọi chung là *non-functional requirements (NFR)*. Thuật ngữ tiện lợi nhưng có thể gây hiểu lầm:
+People often call them *non-functional requirements (NFR)*. That label is convenient yet misleading:
 
-- “Có chức năng đăng nhập” là hành vi chức năng.
-- “Mọi thao tác quản trị phải được xác thực bổ sung” vừa chứa hành vi kiểm soát vừa phục vụ **security quality**.
-- “Ghi audit mỗi lần thay đổi quyền” là một chức năng có liên quan bảo mật/khả năng kiểm toán.
+- "Supports login" is functional behavior.
+- "Every admin action requires step-up authentication" blends control behavior with **security quality**.
+- "Write audit logs on every permission change" is a function supporting security/auditability.
 
-Hãy phân loại theo **mục đích và cách kiểm chứng**, đừng dành thời gian tranh luận rằng yêu cầu thuộc đúng một hộp duy nhất.
+Classify by **intent and verification method**, rather than debating endlessly which single box a requirement belongs in.
 
-## 15. Những nhóm chất lượng cần cân nhắc
+## 15. Quality categories to consider
 
-| Thuộc tính | Câu hỏi chính | Ví dụ điều kiện đo |
+| Attribute | Core question | Example measurement condition |
 | --- | --- | --- |
-| **Hiệu năng** | Tốc độ, thông lượng, tài nguyên | p95 latency ở 500 concurrent users |
-| **Khả năng mở rộng** | Khi tải tăng, hệ có giữ được mức dịch vụ? | Tăng từ 100 lên 1000 request/s trong cấu hình cho phép |
-| **Khả dụng/sẵn sàng** | Có thể phục vụ khi cần? | Tỷ lệ phút phục vụ trong một kỳ báo cáo |
-| **Độ tin cậy** | Có tiếp tục đúng khi lỗi xảy ra? | Số giao dịch thất bại/vi phạm bất biến |
-| **Khôi phục** | Mất bao lâu để hoạt động lại, mất bao nhiêu dữ liệu? | RTO/RPO với failure model rõ |
-| **Bảo mật** | Chống truy cập/sửa trái phép? | Kiểm thử BOLA, MFA, quyền theo tenant |
-| **Quyền riêng tư** | Dữ liệu được thu/lưu/chia sẻ đúng mục đích? | Chính sách minimization/retention |
-| **Khả năng sử dụng** | Người mục tiêu hoàn thành việc hiệu quả? | Task success rate và lỗi thao tác |
-| **Khả năng tiếp cận** | Người có khả năng khác nhau sử dụng được? | Test keyboard, screen reader, tương phản |
-| **Tương thích/tích hợp** | Hệ khác có kết nối/trao đổi được? | Contract tests giữa phiên bản API |
-| **Khả năng bảo trì** | Có sửa và đánh giá tác động thay đổi được? | Modular tests, đo lead time/change failure |
-| **Khả năng kiểm thử** | Có xác minh được trạng thái/hành vi? | Interface quan sát, deterministic test hooks |
-| **Portability** | Chạy trên môi trường mục tiêu? | Matrix OS/browser/device được xác định |
-| **Khả năng quan sát** | Điều tra lỗi và chất lượng thế nào? | Logs/metrics/traces không lộ secret |
+| **Performance** | Speed, throughput, resources | p95 latency at 500 concurrent users |
+| **Scalability** | Under rising load, does service hold? | Scaling from 100 to 1,000 req/s within allowed config |
+| **Availability** | Ready to serve when needed? | Percentage of serving minutes per reporting period |
+| **Reliability** | Continues correctly under faults? | Failed transactions / invariant violations |
+| **Recoverability** | How fast to restore, how much data lost? | RTO/RPO under explicit failure model |
+| **Security** | Resists unauthorized access/edits? | BOLA, MFA, tenant-isolation tests |
+| **Privacy** | Data collected/stored/shared properly? | Minimization/retention policies |
+| **Usability** | Target users complete tasks effectively? | Task success rate and interaction errors |
+| **Accessibility** | Usable across diverse abilities? | Keyboard, screen-reader, contrast tests |
+| **Compatibility/interoperability** | Connects/exchanges with other systems? | Contract tests across API versions |
+| **Maintainability** | Easy to modify and assess impact? | Modular tests, lead time/change failure metrics |
+| **Testability** | Can states/behaviors be verified? | Observable interfaces, deterministic test hooks |
+| **Portability** | Runs on target environments? | Defined OS/browser/device matrix |
+| **Observability** | How are bugs and quality investigated? | Logs/metrics/traces free of secrets |
 
-### Tính khả dụng không đồng nghĩa dễ dùng
+### Availability vs. usability
 
-Trong tiếng Việt, “khả dụng” đôi khi được dùng cho **availability** (hệ thống sẵn sàng phục vụ), còn “khả năng sử dụng” cho **usability** (dễ hoàn thành tác vụ). Nên ghi rõ thuật ngữ tiếng Anh khi có nguy cơ nhầm.
+Do not confuse **availability** (the system is up and ready to serve) with **usability** (ease of completing user tasks). Clarify exact English terms when ambiguity threatens.
 
-### Chất lượng phụ thuộc phạm vi vận hành
+### Quality depends on operational scope
 
-“99,9% uptime” có thể được đo ở load balancer, API health, hoặc **giao dịch đặt lịch thành công**; ba kết quả không tự giống nhau. Muốn nghiệm thu, phải quy định **đơn vị đo, điểm đo, kỳ đo, các loại lỗi và các khoảng loại trừ nếu có**.
+"99.9% uptime" measured at load balancers, API health checks, or **successful bookings** yields three different numbers. Acceptance requires specifying **units, measurement points, windows, error types, and exclusions if any**.
 
-## 16. Yêu cầu hiệu năng: độ trễ, thông lượng, tải và tài nguyên
+## 16. Performance requirements: latency, throughput, load, and resources
 
-**Hiệu năng** không phải một giá trị duy nhất. Ít nhất cần phân biệt:
+**Performance** is not a single scalar. Distinguish at least:
 
-- **Latency/response time:** một request hoàn tất mất bao lâu theo điểm đo.
-- **Throughput:** có bao nhiêu thao tác hoàn tất trong một đơn vị thời gian.
-- **Concurrency:** bao nhiêu công việc/người dùng/request đồng thời hoạt động.
-- **Resource utilization:** CPU, RAM, disk I/O, network bandwidth, connection, pool.
-- **Tail latency:** những request chậm ở phần đuôi phân phối, như p95/p99.
-- **Error rate:** tỷ lệ request không đạt tiêu chí thành công.
+- **Latency/response time:** how long one request takes at a measurement point.
+- **Throughput:** operations completed per unit time.
+- **Concurrency:** simultaneously active jobs/users/requests.
+- **Resource utilization:** CPU, RAM, disk I/O, network bandwidth, connections, pools.
+- **Tail latency:** slow requests in the upper distribution tail, such as p95/p99.
+- **Error rate:** fraction of requests failing success criteria.
 
-### Ví dụ yêu cầu rõ
+### Example clear requirement
 
-> QR-PERF-01: Với dữ liệu 100.000 bác sĩ/slot giả lập theo bộ thử D, 500 client đồng thời thực hiện hỗn hợp 80% tìm slot, 15% xem lịch và 5% đặt lịch, API tìm slot phải có p95 thời gian từ khi gateway nhận request đến lúc gửi xong response dưới 1,5 giây trong phép thử tải 30 phút trên hạ tầng cấu hình E; server error rate dưới 1%.
+> `QR-PERF-01`: With 100,000 simulated doctors/slots in test dataset D, 500 concurrent clients running an 80% search / 15% view / 5% book mix, the slot-search API must achieve p95 under 1.5 seconds from gateway receipt to final response byte over a 30-minute load test on infra config E; server error rate below 1%.
 
-Điều cần thống nhất thêm:
+Details requiring agreement:
 
-- 500 **client đồng thời** không có nghĩa tự động bằng 500 request/s.
-- “Tìm slot” có phân trang/lọc thế nào?
-- Test dữ liệu đã được warm cache hay cold cache?
-- Kết nối tới DB/đối tác có đang giả lập hay thật?
-- Có tính thời gian chờ ở browser/mạng người dùng không?
-- Một request báo `404` vì không tìm thấy dữ liệu có được tính là error của hệ thống không?
+- 500 **concurrent clients** do not automatically equal 500 requests/second.
+- How is slot search paginated and filtered?
+- Is the test run on warm or cold caches?
+- Are DB/partner calls mocked or live?
+- Is browser/client network wait included?
+- Does a `404` on nonexistent data count as a system error?
 
-### p95 không phải thời gian lớn nhất
+### p95 is not maximum latency
 
-Nếu có 100 request, p95 xấp xỉ vị trí mà 95% thời lượng không vượt mức tương ứng theo quy ước percentile được dùng. Nó **không nói** request chậm nhất chỉ 1,5 s. Vì vậy ứng dụng có deadline nghiêm ngặt có thể cần thêm **giới hạn timeout/max hoặc phần trăm vượt ngưỡng**.
+Across 100 requests, p95 marks roughly where 95% of durations stay within the bound per the chosen percentile definition. It **does not mean** the slowest request took 1.5 s. Strict-deadline apps may need **max/timeout bounds or exceedance percentages**.
 
-### Quan hệ tải–thời gian–hệ đang xử lý
+### Load–time–in-flight relationship
 
-Trong mô hình ổn định với điều kiện của **Little's Law**, số công việc trung bình trong hệ:
+In a stable model meeting **Little's Law** conditions, average work in the system is:
 
 \[
 L=\lambda W,
 \]
 
-trong đó `L` là số công việc trung bình, `\lambda` là throughput arrival/completion dài hạn (công việc/giây), `W` là thời gian trung bình công việc nằm trong hệ (giây).
+where `L` is average in-flight items, `\lambda` is long-run arrival/completion throughput (items/second), and `W` is average time spent in the system (seconds).
 
-Ví dụ nếu hệ xử lý 100 request/s và mỗi request nằm trong hệ trung bình 0,2 s:
+Example: if a system handles 100 requests/s and each stays 0.2 s on average:
 
 \[
-L=100\times0.2=20\ \text{request trung bình}.
+L=100\times0.2=20\ \text{average requests}.
 \]
 
-Đây là công cụ ước lượng **dưới các giả định phù hợp**, không phải công thức bảo đảm từ “100 user” ra latency. Queue, tải biến động và lỗi làm số liệu thực khác.
+This is an estimation tool **under appropriate assumptions**, not a formula converting "100 users" directly to latency. Queuing, bursty load, and errors shift real numbers.
 
-### Không chọn ngưỡng chỉ vì số tròn
+### Do not pick round numbers arbitrarily
 
-Ngưỡng 1 giây hay 2 giây nên dựa trên **tác vụ, kỳ vọng người dùng, mức cạnh tranh, dữ liệu đo thực tế và chi phí đạt mục tiêu**. Các request thao tác khẩn cấp, tính tiền hay xử lý batch có kỳ vọng khác nhau.
+Thresholds like 1 s or 2 s should rest on **task type, user expectation, competitive norms, empirical measurements, and cost**. Urgent interactions, payments, and batch jobs carry distinct expectations.
 
-## 17. Phân biệt SLI, SLO, SLA và error budget
+## 17. Distinguishing SLI, SLO, SLA, and error budgets
 
-Khi mô tả chất lượng vận hành, các khái niệm thường gặp:
+When describing operational quality, key concepts include:
 
-- **SLI (Service Level Indicator):** chỉ số đo một khía cạnh dịch vụ.
-- **SLO (Service Level Objective):** mục tiêu định lượng trên SLI trong phạm vi/kỳ xác định.
-- **SLA (Service Level Agreement):** thỏa thuận dịch vụ có cam kết và hậu quả khi không đạt theo hợp đồng.
-- **Error budget:** phần mức không đạt được cho phép theo một mục tiêu SLO và kỳ đo, dùng để cân bằng thay đổi và độ tin cậy.
+- **SLI (Service Level Indicator):** a metric measuring one aspect of service.
+- **SLO (Service Level Objective):** a quantitative target on an SLI over a defined scope/window.
+- **SLA (Service Level Agreement):** a formal agreement carrying contractual commitments and remedies when missed.
+- **Error budget:** allowable shortfall under an SLO and window, balancing release velocity against reliability.
 
-### Ví dụ SLO
+### SLO example
 
 SLI:
 
 \[
 \text{availability}=
-\frac{\text{số lượt đặt lịch hợp lệ được xử lý thành công}}
-{\text{tổng lượt đặt lịch hợp lệ trong phạm vi đo}}.
+\frac{\text{valid bookings processed successfully}}
+{\text{total valid bookings in measurement scope}}.
 \]
 
-SLO minh họa:
+Illustrative SLO:
 
-> Trong mỗi chu kỳ 30 ngày, ít nhất 99,9% lượt đặt lịch hợp lệ gửi tới endpoint trong giờ phục vụ, theo định nghĩa đo M, phải nhận được kết quả hợp lệ trong thời gian tối đa T.
+> Over every 30-day rolling window, at least 99.9% of valid booking requests hitting the endpoint during service hours under measurement definition M must return a valid result within time T.
 
-Nếu SLO là 99,9%, error budget theo **tỷ lệ** là:
+If the SLO is 99.9%, the **fractional** error budget is:
 
 \[
 1-0.999=0.001=0.1\%.
 \]
 
-Với 1.000.000 lượt yêu cầu thuộc mẫu đo, budget tương ứng khoảng **1.000 lượt không đạt**. Điều này chỉ có nghĩa theo **định nghĩa mẫu đo và mục tiêu**, không tự cam kết chính xác một nghìn lỗi sẽ được chấp nhận về nghiệp vụ.
+For 1,000,000 requests in the sample, the budget corresponds to about **1,000 failed requests**. This applies strictly to the **defined measurement sample and target**, rather than granting blanket business permission to fail 1,000 bookings.
 
-### Availability kiểu “thời gian uptime”
+### Uptime-style availability
 
-Nếu giả định một kỳ 30 ngày liên tục, 99,9% thời gian khả dụng tương ứng ngân sách gián đoạn:
+Assuming a continuous 30-day window, 99.9% time availability yields an outage budget of:
 
 \[
-30\times24\times60\times0.001=43.2\ \text{phút}.
+30\times24\times60\times0.001=43.2\ \text{minutes}.
 \]
 
-Nhưng **43,2 phút không có ý nghĩa** nếu yêu cầu thực tế đo theo tỷ lệ giao dịch thành công, loại trừ bảo trì, hoặc chỉ có lịch làm việc nhất định. Hãy ghi đúng đơn vị và cách đo.
+Yet **43.2 minutes is meaningless** if actual requirements measure transaction success rates, exclude maintenance windows, or cover limited business hours. Always align units and formulas.
 
-### Không lấy SLO làm thay thiết kế nghiệp vụ
+### Do not let SLOs replace business design
 
-Một hệ đặt vé có thể đạt 99,99% availability nhưng bán vượt một chỗ cuối. Độ tin cậy vận hành không thay bất biến **không overbooking**. Chất lượng tốt cần đi cùng **tính đúng chức năng**.
+A ticketing system can achieve 99.99% availability while overselling the last seat. Operational uptime never substitutes for the **no overbooking** invariant. Quality must accompany **functional correctness**.
 
-## 18. Độ tin cậy, khôi phục và tính đúng sau sự cố
+## 18. Reliability, recovery, and post-incident correctness
 
-**Reliability** quan tâm khả năng tiếp tục cung cấp hành vi đúng dưới điều kiện và thời gian được xét; **recoverability** quan tâm khả năng quay lại hoạt động sau lỗi. Chúng liên quan nhưng không đồng nghĩa.
+**Reliability** concerns sustaining correct behavior under given conditions over time; **recoverability** concerns returning to service after failure. They relate without being identical.
 
-### Các chỉ số cần định nghĩa
+### Metrics to define
 
-- **MTTR:** thời gian phục hồi trung bình theo cách đo đã chọn.
-- **RTO (Recovery Time Objective):** mục tiêu thời gian để khôi phục dịch vụ tới mức đã thỏa thuận sau sự cố.
-- **RPO (Recovery Point Objective):** mục tiêu mức dữ liệu có thể mất, thường biểu diễn theo thời gian so với thời điểm sự cố trong một kịch bản.
-- **Failure rate:** tỷ lệ lỗi theo sự kiện, request hoặc thời gian.
-- **Integrity invariants:** điều kiện nghiệp vụ không được vi phạm, như tổng số ghế bán không vượt số ghế thật.
+- **MTTR:** mean time to recovery under the selected measurement definition.
+- **RTO (Recovery Time Objective):** target duration to restore service to agreed levels after an incident.
+- **RPO (Recovery Point Objective):** target bound on acceptable data loss, typically expressed as time prior to failure in a scenario.
+- **Failure rate:** errors per event, request, or time interval.
+- **Integrity invariants:** business rules never to be broken, such as sold seats never exceeding physical seats.
 
-### Một kịch bản rõ
+### A clear scenario
 
-> QR-REC-01: Với sự cố mất hoàn toàn một node ứng dụng đơn lẻ trong cụm N, hệ phải tiếp tục phục vụ yêu cầu đọc trong tối đa 30 giây, không mất các giao dịch đã được DB xác nhận commit, theo failure model và cấu hình E.
+> `QR-REC-01`: Upon total loss of a single application node in cluster N, the system must keep serving reads within at most 30 seconds, losing zero DB-committed transactions, under failure model and config E.
 
-Khác với:
+Contrast with:
 
-> “Hệ thống phải hoạt động liên tục trong mọi trường hợp.”
+> "The system must stay up continuously under all circumstances."
 
-Mệnh đề thứ hai gần như không có giới hạn vật lý/rủi ro để nghiệm thu. Cần nói rõ **sự cố nào nằm trong phạm vi**, mức phục vụ bị giảm có chấp nhận không, điều gì được coi là phục hồi.
+The second statement lacks physical or risk bounds for sign-off. Specify **which failures are in scope**, whether degraded mode is acceptable, and what counts as recovered.
 
-### Đồng bộ dữ liệu và kết quả “không rõ”
+### Data synchronization and "unknown" outcomes
 
-Một client timeout sau khi gửi thao tác thanh toán không thể kết luận server đã rollback. Yêu cầu cần quy định **idempotency**, trạng thái truy vấn và reconciliation. “Không làm mất giao dịch” phải có một **định nghĩa commit/durability**, không chỉ một nút “Thử lại”.
+A client timing out after sending payment cannot conclude the server rolled back. Requirements must define **idempotency**, status queries, and reconciliation. "Never lose transactions" needs an explicit **commit/durability definition**, not just a "Retry" button.
 
-### Backup chưa phải khả năng phục hồi
+### Backups are not recovery capability
 
-Có file backup không chứng minh restore sẽ thành công. Nếu yêu cầu RTO là 30 phút, phải **thử quy trình phục hồi** với dung lượng dữ liệu, quyền truy cập, khóa mã hóa và cơ sở hạ tầng đủ gần thực tế.
+Having backup files does not prove restores work. If RTO is 30 minutes, **test the restore procedure** using realistic data volume, permissions, encryption keys, and infrastructure.
 
-### Độ tin cậy và thiết kế trạng thái
+### Reliability and state design
 
-Mỗi bước nghiệp vụ nên có trạng thái rõ:
+Each business step needs explicit states:
 
 ```text
 PENDING -> CONFIRMED -> COMPLETED
         -> CANCELLED
 
-UNKNOWN/RETRYING là trạng thái xử lý kỹ thuật cần có hợp đồng riêng,
-không nên tự quy thành FAILED khi server chưa trả lời.
+UNKNOWN/RETRYING are technical handling states needing their own contract;
+never assume FAILED when the server has not answered.
 ```
 
-Việc mô hình hóa trạng thái là cầu nối từ **yêu cầu chức năng** sang **độ tin cậy**.
+State modeling bridges **functional requirements** and **reliability**.
 
-## 19. Bảo mật và quyền riêng tư phải có yêu cầu kiểm chứng được
+## 19. Security and privacy need verifiable requirements
 
-“Hệ thống phải bảo mật” không xác định **tài sản, đối thủ, khả năng, quyền và biện pháp kiểm chứng**.
+"The system must be secure" omits **assets, adversaries, capabilities, permissions, and verification checks**.
 
-### Từ bối cảnh tới threat model
+### From context to threat model
 
-Với ứng dụng đặt lịch:
+For the booking app:
 
-- **Tài sản:** thông tin bệnh nhân, thông tin cuộc hẹn, credential, lịch bác sĩ.
-- **Chủ thể:** bệnh nhân, lễ tân, bác sĩ, admin, service tích hợp.
-- **Ranh giới tin cậy:** browser, API, dịch vụ nội bộ, DB, thông báo.
-- **Rủi ro:** user A đọc lịch user B, session bị đánh cắp, nhân viên xem vượt quyền, thông báo gửi sai người.
+- **Assets:** patient info, appointments, credentials, doctor schedules.
+- **Principals:** patients, receptionists, doctors, admins, integration services.
+- **Trust boundaries:** browsers, APIs, internal services, DB, notifications.
+- **Threats:** user A reading user B's schedule, stolen sessions, staff exceeding roles, notifications sent to wrong recipients.
 
-### Ví dụ yêu cầu
+### Example requirements
 
 ```text
 QR-SEC-01:
-    Mọi API đọc/sửa cuộc hẹn phải xác thực request và kiểm tra
-    quyền theo principal, action, resource và tenant ở server.
+    Every appointment read/write API must authenticate requests and enforce
+    server-side permissions by principal, action, resource, and tenant.
 
 FR-SEC-02:
-    Hệ thống phải ghi audit khi quyền truy cập dữ liệu bệnh nhân
-    được cấp, từ chối hoặc thay đổi theo taxonomy đã định.
+    The system must emit audit records whenever patient-data access
+    is granted, denied, or modified per defined taxonomy.
 
 QR-SEC-03:
-    Secret như password, session cookie, access token
-    không được xuất vào application logs theo chính sách logging.
+    Secrets like passwords, session cookies, and access tokens
+    must never appear in application logs per logging policy.
 ```
 
-Các yêu cầu trên cần thêm **test matrix, scope và policy** nhưng ít nhất đã chỉ được hành vi/rủi ro phải kiểm tra.
+These still require **test matrices, scopes, and policies**, yet at least pinpoint verifiable behaviors and risks.
 
-### Quyền riêng tư không phải chỉ mã hóa
+### Privacy is more than encryption
 
-Privacy còn liên quan:
+Privacy also involves:
 
-- Dữ liệu được thu vì mục đích gì.
-- Ai được xem/ghi/chia sẻ và theo điều kiện nào.
-- Thời hạn lưu và quy trình xóa/ẩn danh.
-- Giới hạn thông tin trong export/log/backup.
-- Dữ liệu có rời quốc gia/tổ chức/tenant không.
-- Người dùng được cung cấp quyền và thông tin gì theo quy định áp dụng.
+- Why data is collected.
+- Who may read, write, or share it, and under what conditions.
+- Retention limits and deletion/anonymization workflows.
+- Field restrictions in exports, logs, and backups.
+- Whether data crosses national, organizational, or tenant borders.
+- What rights and disclosures users receive under applicable rules.
 
-Mã hóa bảo vệ một số khía cạnh **bí mật và toàn vẹn**, nhưng không tự sửa việc thu quá nhiều dữ liệu hoặc cấp quyền đọc sai.
+Encryption protects certain **confidentiality and integrity** aspects, yet never fixes over-collection or overly broad read permissions.
 
-### Ràng buộc pháp lý không nên tự đoán
+### Never guess legal constraints
 
-Nếu sản phẩm xử lý dữ liệu y tế/tài chính hoặc người dùng ở nhiều quốc gia, nhóm cần chuyên gia pháp chế/bảo mật xác định **quy định áp dụng và bằng chứng tuân thủ**. Không ghi “tuân thủ tất cả luật” làm acceptance criterion; hãy chuyển thành những nghĩa vụ, điều kiện kiểm chứng và người chịu trách nhiệm cụ thể.
+For medical/financial data or multi-country users, legal/security specialists must specify **applicable rules and compliance evidence**. Never use "complies with all laws" as an acceptance criterion; translate obligations into concrete verifiable conditions and owners.
 
-## 20. Usability: đo khả năng hoàn thành tác vụ, không chỉ vẻ đẹp giao diện
+## 20. Usability: measuring task completion, not just visual polish
 
-Một hệ thống có thể đẹp và thống nhất màu sắc, nhưng người dùng vẫn không biết nút nào cần nhấn. **Usability** quan tâm mức người dùng mục tiêu hoàn thành nhiệm vụ có hiệu quả, hiệu suất và mức hài lòng như thế nào **trong bối cảnh xác định**.
+A visually polished, color-consistent app still fails if users cannot tell which button to click. **Usability** measures how effectively, efficiently, and satisfactorily target users finish tasks **in a defined context**.
 
-### Ví dụ kịch bản kiểm thử
+### Example test scenario
 
-> QR-USE-01: Trong nghiên cứu usability có ít nhất 20 người đại diện nhóm bệnh nhân lần đầu sử dụng smartphone ở điều kiện thử U, ít nhất 85% hoàn thành tác vụ “tìm slot và đặt một lịch hợp lệ” mà không cần hướng dẫn từng bước trong tối đa 5 phút; nhóm nghiên cứu ghi nhận lỗi thao tác, điểm bị mắc và mức tự tin.
+> `QR-USE-01`: In a usability study of at least 20 participants representing first-time smartphone patients under test conditions U, at least 85% complete "find an open slot and book a valid appointment" without step-by-step coaching within 5 minutes; researchers log interaction errors, friction points, and confidence.
 
-Con số **20, 85%, 5 phút** chỉ minh họa một yêu cầu có thể đo. Để dùng thực tế cần xem **độ tin cậy của mẫu**, cách chọn đối tượng, nhiệm vụ và rủi ro sản phẩm.
+The values **20, 85%, 5 minutes** merely illustrate measurable requirements. Real studies must examine **sample reliability**, participant recruitment, task design, and product risk.
 
-### Ba kiểu số liệu
+### Three measurement types
 
-| Loại đo | Ví dụ | Hạn chế |
+| Metric | Example | Limitation |
 | --- | --- | --- |
-| **Effectiveness** | Tỷ lệ hoàn thành đúng tác vụ | Cần định nghĩa “hoàn thành” |
-| **Efficiency** | Thời gian/số thao tác để hoàn thành | Phụ thuộc người dùng và thiết bị |
-| **Satisfaction** | Đánh giá mức dễ hiểu, mức tin tưởng | Có tính chủ quan, cần dùng thang và cách hỏi phù hợp |
+| **Effectiveness** | Task completion rate | Requires defining "complete" |
+| **Efficiency** | Time or steps to finish | Varies by user and device |
+| **Satisfaction** | Perceived clarity, trust ratings | Subjective; needs validated scales and neutral prompts |
 
-### Không chỉ hỏi “Bạn có thích giao diện này không?”
+### Do not ask only "Do you like this UI?"
 
-Người dùng có thể nói thích nhưng vẫn không tìm được nút hủy lịch. Quan sát tác vụ thực tế, thời gian, lỗi và phỏng vấn sau nhiệm vụ thường có ích hơn một câu hỏi cảm nhận đơn lẻ.
+Users might say they like it while still failing to find the Cancel button. Observing real tasks, timings, errors, and post-task interviews beats single opinion questions.
 
-### Error prevention và recovery
+### Error prevention and recovery
 
-Một yêu cầu usability có thể là:
+Usability requirements can include:
 
-- Hiển thị rõ bác sĩ, cơ sở, ngày giờ trước xác nhận.
-- Cảnh báo khi người dùng sắp hủy lịch không hoàn tiền.
-- Khi mạng lỗi, nói rõ dữ liệu đã/đang/chưa được lưu hay còn chưa biết.
-- Sau lỗi nhập trường, giữ lại những trường hợp lệ, tránh bắt nhập lại tất cả.
-- Cung cấp khả năng quay lại/sửa nếu workflow cho phép.
+- Clearly display doctor, facility, date, and time before confirming.
+- Warn before canceling non-refundable appointments.
+- On network errors, state whether data was saved, pending, unsaved, or unknown.
+- After field validation errors, preserve valid entries rather than clearing the form.
+- Allow going back or editing where workflow permits.
 
-Usability liên hệ chặt với **yêu cầu chức năng và tính đúng dữ liệu**, không phải lớp trang trí sau cùng.
+Usability ties tightly to **functional requirements and data correctness**, not final cosmetic polish.
 
-## 21. Accessibility: bối cảnh gồm người dùng có khả năng khác nhau
+## 21. Accessibility: context includes users with diverse abilities
 
-**Accessibility (khả năng tiếp cận)** là khả năng người có những nhu cầu/khả năng khác nhau sử dụng được sản phẩm, bao gồm người dùng bàn phím, trình đọc màn hình, độ tương phản khác nhau, thiết bị hỗ trợ và tình huống hạn chế tạm thời.
+**Accessibility** is the ability for people with varied needs and abilities to use a product—including keyboard-only users, screen-reader users, varied contrast needs, assistive hardware, and temporary situational impairments.
 
-### Ví dụ một form đặt lịch
+### Booking form examples
 
-Yêu cầu có thể bao gồm:
+Requirements may include:
 
-- Có **nhãn chương trình** đúng cho trường nhập liệu.
-- Điều khiển có thể thao tác bằng bàn phím, thứ tự focus hợp lý.
-- Trạng thái lỗi/tiến trình được thông báo theo cách công nghệ hỗ trợ có thể nhận biết.
-- Kích thước mục tiêu chạm đáp ứng tiêu chí đã chọn.
-- Không dùng **màu sắc đơn lẻ** để biểu đạt trạng thái đã đặt/chưa đặt.
-- Cung cấp thông tin thời hạn và các giới hạn thời gian theo chính sách khả năng tiếp cận.
+- Proper **programmatic labels** on form inputs.
+- Full keyboard operability with logical focus order.
+- Status, progress, and error updates exposed to assistive technologies.
+- Touch targets meeting chosen size criteria.
+- Never using **color alone** to convey booked vs. open states.
+- Clear timeout warnings and time adjustments per accessibility policy.
 
-### Ví dụ yêu cầu được chỉ rõ tiêu chuẩn
+### Standard-referenced requirement example
 
-> QR-ACC-01: Những màn hình thuộc luồng đặt/hủy lịch trong danh sách S phải được đánh giá theo tập tiêu chí WCAG, phiên bản và mức tuân thủ đã thống nhất cho sản phẩm; các kiểm thử bàn phím và screen-reader theo matrix M phải đạt trước phát hành.
+> `QR-ACC-01`: Screens in the booking/cancellation list S must be evaluated against the agreed WCAG criteria, version, and conformance level; keyboard and screen-reader checks in matrix M must pass prior to release.
 
-Không nên ghi “tương thích 100% mọi công nghệ hỗ trợ”, vì điều kiện này khó định nghĩa và kiểm thử. Cần danh sách **platform/browser/assistive technology/phiên bản** cùng tiêu chí áp dụng, không nhầm kiểm tra tự động với đánh giá tiếp cận đầy đủ.
+Avoid claiming "100% compatible with all assistive technologies," which is impossible to bound or test. List supported **platforms/browsers/assistive tech/versions** and criteria, never mistaking automated scans for full accessibility audits.
 
-### Accessibility hỗ trợ nhiều bối cảnh khác
+### Accessibility benefits broader contexts
 
-Tương phản tốt giúp người dùng ngoài trời nắng; thao tác bàn phím thuận tiện cho lễ tân xử lý liên tục; thông báo lỗi rõ ràng giúp người dùng đang mệt hoặc bị phân tâm. Vì vậy khả năng tiếp cận thường có ích vượt ra ngoài một nhóm người nhất định.
+High contrast helps outdoors in sunlight; keyboard shortcuts speed up busy receptionists; clear error text aids tired or distracted users. Accessibility frequently helps far beyond a narrow group.
 
-## 22. Compatibility, portability, maintainability và testability
+## 22. Compatibility, portability, maintainability, and testability
 
-Không phải mọi thuộc tính chất lượng đều nhìn thấy ngay trên màn hình.
+Not every quality attribute is visible onscreen.
 
-### Compatibility và interoperability
+### Compatibility and interoperability
 
-Hệ thống có thể cần làm việc với:
+Systems may interact with:
 
-- Nhiều trình duyệt và hệ điều hành.
-- API đối tác có phiên bản khác nhau.
-- Thiết bị máy quét hoặc máy in hóa đơn.
-- Hệ thống quản lý bệnh án, thanh toán, lịch khám.
+- Diverse browsers and operating systems.
+- Versioned partner APIs.
+- Barcode scanners or receipt printers.
+- EHR, billing, and scheduling systems.
 
-Ví dụ:
+Example:
 
-> QR-COMP-01: API tạo lịch phải tương thích với consumer phiên bản V1 và V2 trong khoảng nâng cấp 30 ngày, theo contract tests đã công bố; một thay đổi schema phá vỡ khả năng giải mã phải có version/migration được phê duyệt.
+> `QR-COMP-01`: The booking API must remain compatible with V1 and V2 consumers over a 30-day upgrade window per published contract tests; schema changes breaking deserialization require approved versioning and migration.
 
 ### Portability
 
-Nếu phần mềm phải chạy trên Windows/Linux hoặc trên thiết bị Android/iOS trong danh sách xác định, cần ghi **phiên bản hỗ trợ**, dependency phần cứng, mạng và môi trường. “Chạy trên mọi thiết bị” không thể nghiệm thu.
+If software must run on specific Windows/Linux or Android/iOS targets, specify **supported versions**, hardware dependencies, networks, and environments. "Runs on every device" cannot be signed off.
 
 ### Maintainability
 
-Khả năng bảo trì là khả năng hiểu, sửa, kiểm tra và triển khai thay đổi với rủi ro/chi phí hợp lý. Yêu cầu như:
+Maintainability is how easily teams understand, modify, test, and deploy changes at reasonable cost and risk. A requirement like:
 
-> “Nhóm phải thay đổi quy tắc thời hạn hủy lịch bằng cấu hình đã kiểm soát, không cần sửa trực tiếp mã nguồn ở nhiều dịch vụ, và thay đổi phải có test xác nhận.”
+> "The team must be able to adjust cancellation window rules via controlled configuration without editing logic across multiple services, with tests verifying the change."
 
-cụ thể hơn “code sạch”. Tuy nhiên việc chọn module/class/config chính xác thường là **giải pháp thiết kế**, cần được thảo luận với nhóm kỹ thuật.
+beats "clean code." Still, picking exact module/class/config mechanics is a **design solution** to refine with engineers.
 
 ### Testability
 
-Một hệ thống có thể rất khó test nếu:
+Systems become hard to test when:
 
-- Không có cách tạo dữ liệu/định danh test riêng.
-- Phụ thuộc thời gian thật không điều khiển được.
-- Không thể giả lập lỗi mạng/tải.
-- Không có trạng thái/trace để xác nhận kết quả.
-- Mọi logic nằm trong một endpoint không tách được.
+- No isolated test data or test identities can be created.
+- Logic couples tightly to live unmockable clocks.
+- Network/load errors cannot be simulated.
+- No observable state or traces verify outcomes.
+- All logic sits tangled in one monolithic endpoint.
 
-Yêu cầu về khả năng kiểm thử có thể gồm **contract test environment, seed dữ liệu, fault injection và timestamp abstraction**, với ranh giới không làm suy yếu môi trường production.
+Testability requirements can include **contract test environments, data seeding, fault injection, and timestamp abstraction**, bounded so production security is never weakened.
 
-## 23. Quan sát, vận hành và khả năng hỗ trợ người dùng
+## 23. Observability, operations, and user supportability
 
-Một tính năng thường không được coi là hoàn tất nếu vận hành không thể **phát hiện và điều tra** khi nó thất bại trên production.
+A feature is rarely complete if operations cannot **detect and diagnose** failures in production.
 
 ### Observability
 
-Ba nhóm tín hiệu thường dùng:
+Three standard signal types:
 
-- **Metrics:** tỷ lệ thành công, latency, queue depth, DB pool, số lịch đặt/hủy.
-- **Logs:** sự kiện có cấu trúc, mã lỗi, context cần thiết.
-- **Traces:** chuỗi hoạt động của một request qua các dịch vụ.
+- **Metrics:** success rates, latency, queue depth, DB pools, bookings/cancellations.
+- **Logs:** structured events with error codes and correlation context.
+- **Traces:** request spans across services.
 
-Không nên bắt hệ thống log toàn bộ request/response có chứa dữ liệu bệnh nhân hoặc credential. Cần **data minimization, quyền xem log, retention và correlation IDs**.
+Never log full payloads containing patient records or credentials. Enforce **data minimization, log access controls, retention, and correlation IDs**.
 
-### Một yêu cầu quan sát được
+### An observable requirement
 
-> QR-OPS-01: Khi tỷ lệ tạo lịch lỗi do server vượt 2% trong cửa sổ 5 phút theo công thức SLI đã định, hệ giám sát phát cảnh báo tới nhóm trực với dashboard hiển thị request rate, error reason, latency và dependency status; event không chứa dữ liệu bệnh nhân nguyên văn.
+> `QR-OPS-01`: When server-side booking error rates exceed 2% over a 5-minute window per defined SLI, monitoring alerts on-call with dashboards showing request rate, error reasons, latency, and dependency health; events contain no verbatim patient records.
 
-Khi vận hành thực tế cần tránh nhầm **thiếu dữ liệu giám sát** với **hệ thống khỏe**: collector có thể hỏng, dữ liệu đến chậm, clock giữa server lệch.
+In live ops, avoid mistaking **missing telemetry** for a **healthy system**: collectors can fail, data can lag, and server clocks can drift.
 
 ### Supportability
 
-Bộ phận hỗ trợ cần được phép tra cứu trạng thái hẹn theo ID và phạm vi ủy quyền, nhưng không nhất thiết được đọc toàn bộ dữ liệu sức khỏe. Yêu cầu hỗ trợ cần có **công cụ điều tra, quy trình escalation, quyền giới hạn và audit**, thay vì cấp quyền admin chung.
+Support staff need to inspect appointment statuses by ID within authorized scope without reading full clinical notes. Support tools require **diagnostic views, escalation paths, scoped permissions, and audit trails**, never blanket admin access.
 
-### Triển khai và rollback
+### Deployment and rollback
 
-Đưa tính năng mới lên production có thể cần:
+Shipping to production may require:
 
-- Health checks có ý nghĩa nghiệp vụ, không chỉ port mở.
-- Database migration tương thích hai phiên bản.
-- Feature flag và rollback được kiểm chứng.
-- Giới hạn tác động khi một dependency gặp lỗi.
-- Backup/restore theo policy.
+- Business-meaningful health checks, not just open ports.
+- Two-version-compatible database migrations.
+- Tested feature flags and rollbacks.
+- Fault isolation when dependencies degrade.
+- Policy-compliant backup/restore.
 
-Đây là **yêu cầu vận hành/chất lượng**, không nhất thiết là user story người dùng cuối.
+These are **operational/quality requirements**, not necessarily end-user stories.
 
-## 24. Yêu cầu dữ liệu: đúng nghĩa, đúng phạm vi và đúng thời điểm
+## 24. Data requirements: right meaning, right scope, and right time
 
-Một yêu cầu có thể liên quan đến dữ liệu mà không nói rõ schema. Ví dụ “hệ thống lưu ngày khám” chưa nói:
+Requirements can reference data without specifying schemas. For example, "the system stores the exam date" leaves open:
 
-- Ngày giờ thuộc **timezone** nào?
-- Bác sĩ ở cơ sở khác giờ địa phương có thể tạo lịch?
-- Có dùng ngày theo cơ sở, bệnh nhân hay UTC?
-- Khi lịch đổi giờ, cần giữ lịch sử hay chỉ trạng thái mới?
-- Sau bao lâu được xóa dữ liệu?
-- Ai được đọc thông tin bệnh nhân?
+- Which **timezone** does the date/time belong to?
+- Can doctors in clinics across different local timezones create schedules?
+- Are dates interpreted by facility timezone, patient timezone, or UTC?
+- When rescheduled, must history stay or only the latest state?
+- After how long may data be deleted?
+- Who may read patient information?
 
-### Tách bốn trách nhiệm
+### Separating four responsibilities
 
-| Trách nhiệm | Câu hỏi |
+| Responsibility | Question |
 | --- | --- |
-| **Data definition** | Field có ý nghĩa và đơn vị nào? |
-| **Integrity** | Bất biến nào không được sai? |
-| **Access/privacy** | Principal nào có thể xem/sửa và giữ dữ liệu bao lâu? |
-| **Consistency/freshness** | Người dùng nhìn thấy bản nào, trễ tối đa bao lâu? |
+| **Data definition** | What meaning and units does each field carry? |
+| **Integrity** | Which invariants must never be violated? |
+| **Access/privacy** | Which principal may view/edit, and for how long is data retained? |
+| **Consistency/freshness** | Which version does the user see, and with what max staleness? |
 
-### Ví dụ tính đúng timestamp
+### Timestamp accuracy example
 
 ```json
 {
@@ -987,514 +987,514 @@ Một yêu cầu có thể liên quan đến dữ liệu mà không nói rõ sch
 }
 ```
 
-Ví dụ có timestamp kèm offset và vùng thời gian của cơ sở. Vùng thời gian dạng tên có thể hữu ích cho lịch tương lai và quy tắc lịch, nhưng phải thống nhất **hợp đồng serialize, quy tắc chuyển múi giờ và nguồn dữ liệu timezone**; một offset tại một thời điểm không tự mô tả mọi quy tắc DST trong tương lai ở mọi khu vực.
+The example pairs an offset timestamp with the clinic's named timezone. Named timezones aid future scheduling and calendar rules, yet you must standardize **serialization contracts, timezone conversion rules, and timezone database sources**; a single point-in-time offset does not capture all future DST transitions in every region.
 
-### Dữ liệu cũ không phải lỗi parser
+### Stale data is not a parser bug
 
-Replica ở hệ phân tán có thể trả trạng thái `PENDING` trong khi primary đã `CONFIRMED`. Nếu yêu cầu UI **đọc sau ghi thấy kết quả của chính mình**, cần một session guarantee, đọc từ nguồn phù hợp hoặc chờ tới phiên bản đã commit. Đây là **quality requirement về độ mới/consistency**, không chỉ kiểu field trong JSON.
+A distributed replica may return `PENDING` while the primary already holds `CONFIRMED`. If the UI requires **read-your-writes consistency**, specify session guarantees, reading from an authoritative source, or waiting for the committed version. This is a **freshness/consistency quality requirement**, not merely a JSON field type.
 
-### Xóa hoặc sửa dữ liệu cũng là chức năng
+### Deleting or editing data is functional behavior too
 
-“Cho người dùng yêu cầu xóa tài khoản” cần định nghĩa dữ liệu nào bị xóa, dữ liệu nào phải giữ vì nghĩa vụ chính đáng, thời hạn xử lý, hệ thống backup/log và cách xác nhận kết quả. Chỉ xóa hàng `users` trong DB chưa chắc đáp ứng toàn bộ yêu cầu.
+"Let users request account deletion" requires defining which data gets deleted, which must be retained for legitimate obligations, processing SLAs, backups/logs, and how confirmation works. Deleting only the `users` row in a DB rarely satisfies the full requirement.
 
-## 25. Bối cảnh thực tế: mạng yếu, ngoại tuyến, thiết bị hạn chế và người dùng bị gián đoạn
+## 25. Real-world context: weak networks, offline use, constrained devices, and interrupted users
 
-Bối cảnh sử dụng còn ảnh hưởng đến những yêu cầu **không thấy ở mô hình tác vụ bình thường**.
+Context of use shapes requirements **invisible in idealized task models**.
 
-### Mạng không đáng tin
+### Unreliable networks
 
-Một app phục vụ bác sĩ tại vùng mạng yếu có thể bị mất kết nối khi đang lưu ghi chú. Cần định nghĩa:
+An app used by doctors in low-connectivity clinics may drop offline while saving notes. Define:
 
-- Khi nào hiển thị “Đã lưu”?
-- Có lưu bản nháp cục bộ không? Bản nháp có chứa dữ liệu nhạy cảm không?
-- Khi kết nối lại, app đồng bộ bằng thứ tự nào?
-- Nếu người khác sửa cùng hồ sơ trong lúc offline, xung đột được xử lý thế nào?
-- Có thể kiểm tra người dùng còn quyền sửa tại lúc sync không?
+- When is "Saved" shown?
+- Are local drafts stored? Do drafts hold sensitive data?
+- On reconnect, in what order does syncing occur?
+- If someone else edited the same record offline, how are conflicts resolved?
+- Can we verify whether the user still holds edit permission at sync time?
 
-Không nên viết “hoạt động offline” như một yêu cầu duy nhất: **chức năng nào hoạt động, dữ liệu nào được lưu, hạn lưu, cách đồng bộ, bảo vệ và phục hồi** cần được mô tả.
+Never write "works offline" as a single vague requirement: **which functions work, what data persists locally, retention limits, sync rules, protection, and recovery** must be specified.
 
-### Thiết bị giới hạn
+### Constrained devices
 
-Một máy tính bảng cũ có:
+An older tablet has:
 
-- RAM/CPU thấp.
-- Dung lượng lưu trữ gần đầy.
-- Pin yếu.
-- Màn hình nhỏ hoặc độ phân giải khác.
-- Hệ điều hành/công cụ hỗ trợ khác phiên bản.
+- Low RAM/CPU.
+- Nearly full storage.
+- Low battery.
+- Small screen or unusual resolution.
+- Older OS/assistive tool versions.
 
-Một yêu cầu như “app nhẹ” phải thay bằng **ma trận thiết bị hỗ trợ**, thao tác đo, giới hạn bộ nhớ/dung lượng/battery impact khi có khả năng đo phù hợp.
+Replace "lightweight app" with a **supported device matrix**, test actions, and measurable memory/storage/battery budgets where testable.
 
-### Bối cảnh con người
+### Human context
 
-Người dùng có thể bị gián đoạn bởi cuộc gọi, phải rời màn hình để lấy tài liệu, hoặc chuyển thiết bị giữa chừng. Yêu cầu giữ trạng thái tác vụ và thời hạn session phải cân bằng **usability với privacy/security**.
+Users get interrupted by calls, step away to grab records, or switch devices mid-task. State retention and session timeouts must balance **usability against privacy/security**.
 
-### Chênh lệch giờ và văn hóa
+### Timezone and cultural differences
 
-Ứng dụng đa ngôn ngữ/địa phương cần quan tâm:
+Multilingual/multi-region apps must handle:
 
-- Bản dịch đủ chỗ trên màn hình.
-- Định dạng số, tiền tệ, ngày giờ và địa chỉ.
-- Quy ước số điện thoại.
-- Múi giờ, lịch nghỉ và ngày theo địa phương.
-- Nội dung trợ giúp phù hợp người dùng.
+- Text expansion room in layouts.
+- Number, currency, date/time, and address formats.
+- Phone number conventions.
+- Timezones, holidays, and local calendars.
+- Region-appropriate help content.
 
-Không được nhầm việc **dịch chuỗi UI** với việc đã đáp ứng toàn bộ yêu cầu **localization/internationalization**.
+Never confuse **translating UI strings** with fulfilling **localization/internationalization** requirements.
 
-## 26. Nghiên cứu và khai thác yêu cầu (*elicitation*)
+## 26. Requirements discovery and *elicitation*
 
-Nhu cầu hiếm khi nằm sẵn trong một tài liệu hoàn chỉnh. Cần phương pháp thu thập bằng chứng từ nhiều nguồn.
+Needs rarely arrive neatly packaged in a complete spec. Gather evidence from diverse sources.
 
-| Phương pháp | Hữu ích để tìm gì? | Rủi ro hoặc giới hạn |
+| Method | Best for discovering | Risks or limitations |
 | --- | --- | --- |
-| **Phỏng vấn** | Mục tiêu, nỗi đau, ngoại lệ nghiệp vụ | Người trả lời có thể nhớ sai/quên trường hợp hiếm |
-| **Quan sát tác vụ tại chỗ** | Quy trình thực, gián đoạn, workaround | Có hiệu ứng người bị quan sát |
-| **Workshop liên vai trò** | Mâu thuẫn, luồng xuyên nhóm | Người có thẩm quyền có thể lấn át người dùng |
-| **Khảo sát** | Mẫu xu hướng rộng | Câu hỏi dẫn dắt hoặc mẫu không đại diện |
-| **Phân tích log/số liệu** | Điểm rơi, hành vi hiện tại | Dữ liệu có thể thiếu nguyên nhân và bias |
-| **Prototype/usability test** | Người dùng hiểu gì, thao tác được không | Prototype không chứng minh kiến trúc production |
-| **Phân tích tài liệu/quy trình cũ** | Quy tắc và tích hợp hiện có | Tài liệu có thể lạc hậu |
-| **Phân tích sự cố/support tickets** | Những lỗi và ngoại lệ thực tế | Tập trung quá mức vào nhóm gặp lỗi và có báo cáo |
+| **Interviews** | Goals, pain points, business exceptions | Respondents misremember or forget rare edge cases |
+| **Contextual observation** | Real workflows, interruptions, workarounds | Observer effect alters behavior |
+| **Cross-role workshops** | Conflicts, cross-team flows | Authority figures may dominate actual end users |
+| **Surveys** | Broad trend patterns | Leading questions or biased samples |
+| **Log/metric analysis** | Drop-off points, current behavior | Data can lack root reasons and carry selection bias |
+| **Prototypes/usability tests** | What users understand and can operate | Prototypes do not prove production architecture |
+| **Legacy doc/process audits** | Existing rules and integrations | Docs may be outdated |
+| **Incident/support ticket audits** | Real bugs and edge exceptions | Overweights failures among users who file tickets |
 
-### Một cuộc phỏng vấn hiệu quả
+### Running an effective interview
 
-Thay vì:
+Instead of:
 
-> “Bạn muốn có nút Hủy lịch đúng không?”
+> "You want a Cancel Appointment button, right?"
 
-hãy hỏi:
+ask:
 
-> “Lần gần nhất bạn phải thay đổi lịch khám, bạn đã làm gì từ đầu đến cuối? Bước nào khiến bạn phải gọi hỗ trợ? Nếu không thực hiện được, điều gì xảy ra?”
+> "Walk me through the last time you had to reschedule or cancel an appointment from start to finish. Which step forced you to call support? When it couldn't be completed, what happened?"
 
-Cách hỏi về **hành vi/tình huống cụ thể** thường cung cấp thông tin sâu hơn câu hỏi dẫn dắt chỉ xác nhận một giải pháp có sẵn.
+Asking about **concrete past behaviors and situations** uncovers far deeper insight than leading questions confirming one pre-baked solution.
 
-### Tìm workaround
+### Spotting workarounds
 
-Một phòng khám đang dùng bảng tính riêng để đánh dấu lịch đã hủy, vì hệ hiện tại không hiển thị nguyên nhân hủy. Đó là tín hiệu:
+Clinic staff maintain a separate spreadsheet tracking canceled slots because the current system hides cancellation reasons. That signals:
 
-- Hệ thống thiếu dữ liệu cần thiết.
-- Quy trình thật khác quy trình được tài liệu hóa.
-- Nhân viên tạo một cơ chế bù bên ngoài hệ thống.
+- The system lacks required data.
+- Real workflows diverge from documented ones.
+- Staff built manual compensating processes outside the app.
 
-Nhưng đừng vội xây “một bảng tính trong ứng dụng” mà chưa hiểu **vấn đề gốc**: họ cần phân loại lý do, theo dõi khôi phục chỗ trống hay đối chiếu thanh toán?
+Yet do not rush to build "an in-app spreadsheet" before finding the **root need**: categorizing reasons, tracking reopened slots, or reconciling payments?
 
-### Tam giác hóa bằng chứng
+### Triangulating evidence
 
-Nếu quản lý nói “mọi người đều đặt trong 2 phút”, log cho thấy median 4 phút và quan sát thấy người dùng thường gọi lễ tân, phải xem xét **sự khác biệt giữa lời kể, dữ liệu và hành vi thực**. Không có một nguồn duy nhất luôn đúng.
+If managers claim "everyone books in 2 minutes," logs show a 4-minute median, and observations catch patients calling receptionists, investigate **why accounts, metrics, and observed behavior diverge**. No single source is infallible.
 
-## 27. Persona và Jobs-To-Be-Done không phải nhãn trang trí
+## 27. Personas and Jobs-To-Be-Done are not decorative labels
 
-**Persona** là một mô hình đại diện cho một nhóm người dùng có mục tiêu, hành vi và nhu cầu tương đồng, lý tưởng được xây từ dữ liệu nghiên cứu. **Jobs-To-Be-Done (JTBD)** tập trung vào công việc/kết quả người dùng cố đạt trong hoàn cảnh cụ thể.
+A **persona** models a user group sharing similar goals, behaviors, and needs—ideally grounded in research data. **Jobs-To-Be-Done (JTBD)** focuses on the job/outcome a user seeks in a specific circumstance.
 
-### Persona có ích
+### A useful persona
 
 ```text
-Persona: Người bệnh lần đầu đặt khám qua điện thoại
-Mục tiêu: tìm được slot phù hợp trong vòng vài phút.
-Kỹ năng: sử dụng ứng dụng cơ bản, ít kinh nghiệm đặt lịch y tế.
-Bối cảnh: điện thoại nhỏ, có thể kết nối mạng không ổn định.
-Rủi ro: không hiểu trạng thái xác nhận, sợ bị đặt trùng/thu phí hai lần.
+Persona: First-time patient booking via smartphone
+Goal: find a suitable slot within a few minutes.
+Skill: basic app familiarity, little medical booking experience.
+Context: small phone, potentially unstable mobile connection.
+Risk: misreading confirmation status, fearing double-booking or double-charging.
 ```
 
-Đây là **persona minh họa**, không phải kết quả nghiên cứu thực. Không nên suy ra mọi người lớn tuổi/nhóm địa lý đều có một khả năng cố định; persona cần kiểm chứng và tránh định kiến.
+This is an **illustrative persona**, not real research output. Avoid stereotyping all older adults or regions with fixed capabilities; validate personas with data.
 
 ### JTBD
 
-> “Khi cần sắp xếp một buổi khám trước giờ đi làm, tôi muốn biết nhanh slot nào chắc chắn còn trống và việc đặt đã thành công hay chưa, để chủ động kế hoạch.”
+> "When scheduling a checkup before work, I want to quickly see which slots are genuinely open and whether booking succeeded, so I can plan my day reliably."
 
-Câu này kết nối **tình huống → động lực → kết quả**, giúp tìm chức năng cần thiết:
+This connects **situation → motivation → outcome**, surfacing required features:
 
-- Tìm slot theo thời gian.
-- Hiển thị khả dụng đáng tin.
-- Xác nhận có mã hẹn.
-- Khả năng kiểm tra lại khi mạng lỗi.
+- Time-based slot search.
+- Trustworthy availability display.
+- Confirmation with a booking code.
+- Re-checking status after network drops.
 
-### Dùng persona để kiểm tra, không dùng để thay quyết định quyền
+### Use personas for validation, not access-control design
 
-Persona không phải role bảo mật. “Người hỗ trợ” trong nghiên cứu UX có thể gồm nhiều principal với quyền khác nhau. Hệ thống vẫn phải xác định **role, tenant, policy** chính xác cho authorization.
+Personas are not security roles. "Support staff" in UX research may span multiple principals with distinct permissions. Systems still require exact **roles, tenants, and policies** for authorization.
 
-## 28. Phân biệt sự thật, giả định, giả thuyết và quyết định
+## 28. Separating facts, assumptions, hypotheses, and decisions
 
-Trong giai đoạn khám phá, nhóm thường trộn lẫn bốn loại phát biểu:
+During discovery, teams frequently blur four distinct statements:
 
-| Loại | Ví dụ | Cách xử lý |
+| Type | Example | How to handle |
 | --- | --- | --- |
-| **Sự thật quan sát** | Trong 50 session đã ghi nhận, 14 người bỏ dở ở bước thanh toán | Ghi nguồn và điều kiện đo |
-| **Giả định** | Đa số người dùng có mạng ổn định | Cần kiểm chứng trước khi phụ thuộc |
-| **Giả thuyết** | Nếu hiển thị phí trước bước cuối, tỷ lệ bỏ dở sẽ giảm | Thiết kế thí nghiệm/đo |
-| **Quyết định** | Phiên bản đầu chỉ hỗ trợ thanh toán tại quầy | Ghi người duyệt, lý do và phạm vi |
+| **Observed fact** | Out of 50 recorded sessions, 14 dropped off at payment | Record source and measurement conditions |
+| **Assumption** | Most users have stable internet | Verify before relying on it |
+| **Hypothesis** | Showing fees before the final step will cut drop-off | Design an experiment/measurement |
+| **Decision** | V1 supports pay-at-clinic only | Record approver, rationale, and scope |
 
 ### Assumption log
 
-Một bảng giả định hữu ích:
+A helpful assumption table:
 
-| ID | Giả định | Hậu quả nếu sai | Cách xác minh | Chủ sở hữu |
+| ID | Assumption | Impact if wrong | Verification method | Owner |
 | --- | --- | --- | --- | --- |
-| A-01 | Người dùng luôn có email | Không gửi được xác nhận | Kiểm tra dữ liệu và phỏng vấn | Product |
-| A-02 | Mọi bác sĩ có slot 30 phút | Sai lịch/giới hạn khám | Workshop bác sĩ | Domain |
-| A-03 | API đối tác xử lý request dưới 500 ms | SLO end-to-end không đạt | Đo/contract với đối tác | Tech |
+| A-01 | Users always have email | Confirmations fail to deliver | Audit signup data and interview users | Product |
+| A-02 | Every doctor uses 30-min slots | Wrong schedules/booking limits | Doctor scheduling workshop | Domain |
+| A-03 | Partner API responds under 500 ms | End-to-end SLO missed | Benchmark/contract with partner | Tech |
 
-### Giả định nhiều rủi ro cần làm rõ sớm
+### Clarify high-risk assumptions early
 
-Nếu mọi kế hoạch dựa vào một tích hợp API chưa được kiểm chứng, hãy làm prototype/spike trước khi cam kết thời hạn đầy đủ. Điều đó giảm nguy cơ xây xong phần mềm rồi phát hiện đối tác **không có dữ liệu hoặc mức dịch vụ cần thiết**.
+If your entire timeline rests on an untested partner API, run a prototype or spike before committing firm launch dates. This avoids finishing the app only to learn the partner **lacks required data or service levels**.
 
-### Không “làm sạch” sự mơ hồ bằng cách tự đoán
+### Never "clean up" ambiguity by guessing
 
-Nếu stakeholder nói “dữ liệu phải được giữ lâu”, người viết requirement không nên tự thay bằng “giữ 7 năm” khi chưa được xác nhận. Ghi **OPEN QUESTION**, người quyết định và deadline; chỗ chưa biết cần được làm lộ chứ không phải bịa số có vẻ chuyên nghiệp.
+If a stakeholder says "data must be kept long-term," requirements authors must not unilaterally write "keep 7 years" unapproved. Log an **OPEN QUESTION**, owner, and deadline; surface unknowns rather than inventing plausible numbers.
 
-## 29. Đánh giá chất lượng của một yêu cầu
+## 29. Evaluating requirement quality
 
-Một yêu cầu tốt thường nên:
+A good requirement generally exhibits:
 
-1. **Chính xác:** phản ánh đúng nhu cầu/quy tắc đã được xác nhận.
-2. **Rõ ràng:** người đọc hiểu ít mơ hồ nhất có thể.
-3. **Đơn nhất:** có một ý định chính để kiểm tra.
-4. **Có thể kiểm chứng:** có phương pháp đánh giá kết quả.
-5. **Khả thi:** không trái giới hạn kỹ thuật/vật lý/nguồn lực đã biết.
-6. **Cần thiết:** đóng góp vào mục tiêu hoặc nghĩa vụ.
-7. **Có thể truy vết:** biết nguồn, lý do, test và thay đổi liên quan.
-8. **Nhất quán:** không mâu thuẫn yêu cầu khác khi cùng điều kiện.
-9. **Đủ điều kiện/ngoại lệ:** nêu những trường hợp quan trọng.
-10. **Được ưu tiên và sở hữu:** biết ai có quyền chấp thuận/thay đổi.
+1. **Accuracy:** reflects verified needs and rules.
+2. **Clarity:** leaves minimal room for misinterpretation.
+3. **Atomicity:** expresses one primary verifiable intent.
+4. **Verifiability:** defines how outcomes are checked.
+5. **Feasibility:** respects known technical, physical, and resource bounds.
+6. **Necessity:** serves a goal or obligation.
+7. **Traceability:** links to origin, rationale, tests, and changes.
+8. **Consistency:** never contradicts other requirements under identical conditions.
+9. **Completeness of conditions/exceptions:** states critical edge cases.
+10. **Prioritized and owned:** clear who approves and modifies it.
 
-### Hai yêu cầu có thể mâu thuẫn
+### Conflicting requirements
 
 ```text
-QR-A: Mọi request phải hoàn tất dưới 100 ms.
-QR-B: Mọi request phải đồng bộ xác nhận qua ba data center trên các lục địa.
+QR-A: Every request must finish under 100 ms.
+QR-B: Every request must synchronously replicate confirmation across three data centers on separate continents.
 ```
 
-Nếu yêu cầu thời gian 100 ms là **giới hạn tuyệt đối bao gồm mạng** và ba data center xa nhau, cần đánh giá độ trễ vật lý thực tế và khả năng đạt; hai yêu cầu có thể bất khả thi cùng lúc. Phải sửa **phạm vi điều kiện hoặc mục tiêu**, không chỉ nhắc developer “tối ưu thêm”.
+If 100 ms is an **end-to-end hard bound including network**, physical propagation latency across distant continents makes satisfying both simultaneously impossible. Adjust **conditions or targets** rather than telling developers to "optimize harder."
 
-### “Complete” là đủ cho mục tiêu hiện tại
+### "Complete" means sufficient for current decisions
 
-Không cần mô tả mọi byte của mọi giao thức ngay ở bản thảo đầu. Độ chi tiết phải đủ cho **quyết định cần đưa ra**, rủi ro và giai đoạn triển khai. Nhưng không được bỏ trống những bất biến an toàn hoặc tiêu chí nghiệm thu cốt lõi.
+Early drafts need not specify every byte of every protocol. Detail must match **decisions needed now**, risks, and delivery phase—without omitting core safety invariants or acceptance criteria.
 
-## 30. Acceptance criteria: biến yêu cầu thành bằng chứng đạt/không đạt
+## 30. Acceptance criteria: turning requirements into pass/fail evidence
 
-**Acceptance criteria** là những điều kiện xác định một hạng mục có được chấp nhận hay không. Một chức năng có thể có nhiều tiêu chí cho các nhánh trạng thái.
+**Acceptance criteria** specify conditions determining whether an item is accepted. One feature often spans multiple criteria across state branches.
 
-Ví dụ story “bệnh nhân hủy lịch”:
+Example "patient cancels appointment":
 
-| Mã | Điều kiện kiểm thử | Kết quả mong đợi |
+| ID | Test condition | Expected result |
 | --- | --- | --- |
-| AC-01 | Lịch CONFIRMED, đúng bệnh nhân, còn trước hạn hủy | Chuyển sang CANCELLED; trả xác nhận |
-| AC-02 | Lịch của bệnh nhân khác, user không được ủy quyền | Từ chối; không sửa trạng thái |
-| AC-03 | Lịch COMPLETED | Không được chuyển sang CANCELLED |
-| AC-04 | Hủy cùng lịch hai lần liên tiếp | Kết quả được định nghĩa, không nhân đôi hoàn tiền/thông báo |
-| AC-05 | Mất kết nối sau khi DB commit | Có cách lấy lại trạng thái, không sinh tác động trùng |
-| AC-06 | Giao diện điện thoại nhỏ thuộc matrix M | Trạng thái và lỗi được nhận biết trong thử nghiệm |
+| AC-01 | `CONFIRMED` appointment, right patient, before cutoff | Transitions to `CANCELLED`; returns confirmation |
+| AC-02 | Another patient's appointment, unauthorized user | Rejects; leaves state untouched |
+| AC-03 | `COMPLETED` appointment | Must not transition to `CANCELLED` |
+| AC-04 | Cancel same appointment twice consecutively | Defined response, never duplicates refunds/notifications |
+| AC-05 | Disconnect after DB commit | Status retrievable, no duplicate side effects |
+| AC-06 | Small-phone UI in matrix M | Status and errors perceivable in testing |
 
 ### Given–When–Then
 
 ```gherkin
-Scenario: Từ chối hủy lịch đã hoàn tất
-  Given cuộc hẹn A-102 đang ở trạng thái COMPLETED
-    And người dùng đã được xác thực hợp lệ
-  When người dùng gửi yêu cầu hủy cuộc hẹn A-102
-  Then trạng thái cuộc hẹn vẫn là COMPLETED
-    And không có yêu cầu hoàn tiền mới được tạo
-    And API trả mã lỗi nghiệp vụ APPOINTMENT_NOT_CANCELLABLE
+Scenario: Reject canceling a completed appointment
+  Given appointment A-102 is in COMPLETED status
+    And the user is validly authenticated
+  When the user requests cancellation of appointment A-102
+  Then appointment status remains COMPLETED
+    And no new refund request is created
+    And the API returns business error code APPOINTMENT_NOT_CANCELLABLE
 ```
 
-Đây không phải bản thiết kế database; nó mô tả **đầu vào và kết quả có thể quan sát**. Nếu người viết test và người dùng hiểu khác nhau, cần chỉnh acceptance criteria trước khi thực hiện.
+This is not a database design; it specifies **observable inputs and outcomes**. If QA and users interpret a scenario differently, refine acceptance criteria before implementing.
 
-### Test oracle
+### Test oracles
 
-Một **test oracle** là cách xác định kết quả nào đúng. Ví dụ:
+A **test oracle** determines what counts as right:
 
-- Trạng thái DB sau thao tác theo transaction.
-- Event đã được commit vào outbox.
-- Response body/HTTP status.
-- Số lượng lịch đã xác nhận so với capacity.
-- Log audit có metadata cho thao tác bị từ chối.
+- DB state post-transaction.
+- Events committed to an outbox.
+- Response body and HTTP status.
+- Confirmed bookings vs. capacity.
+- Audit log entries for denied actions.
 
-Không nên chỉ test “nút hiển thị thông báo thành công”, vì UI có thể báo đúng kiểu thông báo nhưng database không lưu kết quả.
+Never test merely "button displays success toast," as UI may show success while the DB saved nothing.
 
-### Kiểm thử không phải lúc nào cũng tự động hoàn toàn
+### Verification is not always 100% automated
 
-Yêu cầu về usability/accessibility có thể cần **quan sát con người và đánh giá chuyên gia**, ngoài automated tests. Yêu cầu chất lượng vận hành cần load, resilience, chaos, backup-restore hoặc threat-based testing theo phạm vi.
+Usability and accessibility requirements may require **human observation and expert audits** alongside automated checks. Operational qualities require load, resilience, chaos, backup-restore, or threat-based tests within scope.
 
-## 31. Quality attribute scenario: mẫu đo chất lượng có ngữ cảnh
+## 31. Quality attribute scenarios: contextual quality templates
 
-Đối với nhiều thuộc tính chất lượng, một mẫu viết hiệu quả gồm:
+For many quality attributes, an effective template includes:
 
-1. **Source of stimulus:** ai/cái gì tạo tác động?
-2. **Stimulus:** tình huống nào xảy ra?
-3. **Environment:** hệ đang trong trạng thái/tải nào?
-4. **Artifact:** thành phần/ranh giới nào bị tác động?
-5. **Response:** hệ phải hành động ra sao?
-6. **Response measure:** đo kết quả bằng gì, đạt ngưỡng nào?
+1. **Source of stimulus:** who/what triggers the event?
+2. **Stimulus:** what event occurs?
+3. **Environment:** what state/load is the system under?
+4. **Artifact:** which component/boundary is targeted?
+5. **Response:** how must the system react?
+6. **Response measure:** how is the response measured and what threshold holds?
 
-### Ví dụ performance
+### Performance example
 
 ```text
-Source: 500 client giả lập theo hành vi workload W.
-Stimulus: yêu cầu tìm slot trống.
-Environment: dữ liệu D, server E, cache warm-up theo quy tắc.
+Source: 500 simulated clients following workload W.
+Stimulus: request to search open slots.
+Environment: dataset D, server E, warm-up cache per rules.
 Artifact: API search endpoint.
-Response: trả danh sách slot có phân trang chính xác.
-Measure: p95 latency ≤ 1500 ms; error rate < 1%.
+Response: returns accurately paginated slot list.
+Measure: p95 latency <= 1500 ms; error rate < 1%.
 ```
 
-### Ví dụ availability
+### Availability example
 
 ```text
-Source: node ứng dụng bị dừng đột ngột.
-Stimulus: không thể kết nối tới một node trong cụm.
-Environment: cluster 3 nodes, 1 DB healthy, load 200 req/s.
-Artifact: API tìm slot.
-Response: các node còn lại tiếp tục phục vụ.
-Measure: trong vòng 30 giây phục hồi mức thành công S,
-         dữ liệu đã commit không mất theo failure model đã định.
+Source: application node terminates abruptly.
+Stimulus: one cluster node becomes unreachable.
+Environment: 3-node cluster, 1 healthy DB, load 200 req/s.
+Artifact: slot search API.
+Response: remaining nodes continue serving traffic.
+Measure: within 30 seconds restores success level S,
+         zero committed data lost per defined failure model.
 ```
 
-### Ví dụ security
+### Security example
 
 ```text
-Source: user thuộc tenant B đã đăng nhập hợp lệ.
-Stimulus: GET /appointments/{id} của tenant A.
-Environment: hệ thống hoạt động bình thường.
-Artifact: API đọc chi tiết lịch hẹn.
-Response: từ chối không lộ nội dung đối tượng;
-          ghi audit theo chính sách.
-Measure: 100% case của bộ test cross-tenant đã xác định
-         không trả dữ liệu ngoài phạm vi.
+Source: validly logged-in user in tenant B.
+Stimulus: GET /appointments/{id} belonging to tenant A.
+Environment: normal system operation.
+Artifact: appointment detail API.
+Response: denies without leaking object contents;
+          writes audit entry per policy.
+Measure: 100% of defined cross-tenant test cases
+         return zero out-of-scope data.
 ```
 
-Lưu ý “100% test cases được chọn đạt” **không chứng minh** mọi trạng thái có thể của hệ thống đều an toàn; cần đánh giá rủi ro và mở rộng bộ kiểm tra khi có thay đổi.
+Note that "100% of chosen test cases pass" **does not prove** every reachable system state is secure; assess risks and expand test suites as the system changes.
 
-### Ví dụ usability
+### Usability example
 
 ```text
-Source: người dùng mục tiêu lần đầu.
-Stimulus: cần đặt lịch mới trên điện thoại màn hình nhỏ.
-Environment: thiết bị và điều kiện mạng trong test plan U.
-Artifact: luồng tìm/chọn/xác nhận.
-Response: hoàn thành đúng mà không được người quan sát chỉ bước.
-Measure: task success ≥ 85% và không có lỗi nghiêm trọng
-         thuộc danh sách lỗi cần chặn phát hành.
+Source: first-time target user.
+Stimulus: needs to book a new appointment on a small phone.
+Environment: device and network conditions in test plan U.
+Artifact: search/select/confirm workflow.
+Response: completes accurately without observer coaching.
+Measure: task success >= 85% with zero critical errors
+         on the release-blocking error list.
 ```
 
-Mẫu này buộc nhóm nói rõ **hệ thống phải đáp lại điều gì**, thay vì chỉ chép tên một thuộc tính trong bảng yêu cầu.
+This template forces teams to state **what the system must respond to**, instead of pasting bare attribute labels into a table.
 
-## 32. Truy vết yêu cầu (*requirements traceability*)
+## 32. Requirements traceability
 
-Khi phần mềm phát triển qua nhiều phiên bản, cần biết **vì sao một chức năng tồn tại**, **được thực hiện ở đâu**, và **test nào xác minh**.
+As software evolves across releases, teams must know **why a feature exists**, **where it is implemented**, and **which tests verify it**.
 
-Một ma trận truy vết đơn giản:
+A simple traceability matrix:
 
-| Nguồn/nhu cầu | Yêu cầu | Thiết kế/điểm thực thi | Kiểm thử |
+| Origin/need | Requirement | Design/implementation point | Tests |
 | --- | --- | --- | --- |
-| Người dùng không muốn đặt trùng | FR-BOOK-02 | Transaction tạo lịch + idempotency protocol | T-BOOK-07, T-BOOK-08 |
-| Lễ tân cần cập nhật nhanh | QR-PERF-01 | Search query/cache strategy | T-PERF-01 |
-| Hồ sơ chỉ đúng người đọc | QR-SEC-01 | Auth middleware + object policy | T-SEC-01..T-SEC-12 |
-| Bệnh nhân dùng mạng yếu | UR-MOBILE-03 | UI trạng thái + truy vấn kết quả | T-OFFLINE-01 |
+| Users avoid double booking | `FR-BOOK-02` | Booking transaction + idempotency protocol | `T-BOOK-07`, `T-BOOK-08` |
+| Receptionists need fast updates | `QR-PERF-01` | Search query/cache strategy | `T-PERF-01` |
+| Records visible only to authorized readers | `QR-SEC-01` | Auth middleware + object policy | `T-SEC-01..T-SEC-12` |
+| Patients on weak networks | `UR-MOBILE-03` | UI states + result lookup | `T-OFFLINE-01` |
 
-### Truy vết hai chiều
+### Bidirectional traceability
 
-- **Forward traceability:** từ nhu cầu/yêu cầu đến thiết kế, code và test.
-- **Backward traceability:** từ chức năng/code/test về yêu cầu/giá trị lý giải vì sao tồn tại.
+- **Forward traceability:** from needs/requirements to design, code, and tests.
+- **Backward traceability:** from features/code/tests back to the requirement/value justifying their existence.
 
-Nếu một thay đổi xóa FR-BOOK-02, ma trận giúp phát hiện những test/đối tượng liên quan; nếu code có một cơ chế phức tạp mà không có yêu cầu nào giải thích, cần hỏi nó phục vụ mục tiêu gì.
+If a change removes `FR-BOOK-02`, the matrix reveals impacted tests and artifacts; if code houses complex machinery with no supporting requirement, ask what goal it serves.
 
-### Không phải mọi dòng code phải gắn trực tiếp một requirement ID
+### Not every line of code needs a requirement ID
 
-Traceability không nên biến thành nghi thức gắn ID vào từng dòng nhỏ. Gắn ở **mức đủ để phân tích tác động**: epic, feature, interface, policy, test plan, kiến trúc quyết định. Quan trọng là có đường dẫn điều tra thực tế.
+Traceability should never become a ritual of tagging every tiny line. Link at **granularity suited for impact analysis**: epics, features, interfaces, policies, test plans, and ADRs. What matters is a practical investigative trail.
 
-### Truy vết yêu cầu chất lượng
+### Tracing quality requirements
 
-Một chất lượng như “p95 under 1.5 s” có thể liên quan **database indexes, cache, API pagination và test tải**. Truy vết theo **scenario và kết quả đo** tốt hơn chỉ ghi “NFR performance → tất cả module”.
+A quality like "p95 under 1.5 s" may touch **DB indexes, caches, API pagination, and load tests**. Tracing by **scenario and measurement results** beats writing "NFR performance → all modules."
 
-## 33. Ưu tiên yêu cầu: giá trị, rủi ro, chi phí và sự phụ thuộc
+## 33. Prioritizing requirements: value, risk, cost, and dependencies
 
-Không phải mọi yêu cầu đều có thể triển khai trong một phiên bản. Cần ưu tiên dựa trên:
+Not every requirement fits in a single release. Prioritize by:
 
-- **Giá trị người dùng/nghiệp vụ** khi có tính năng.
-- **Thiệt hại khi thiếu** một chức năng/chất lượng.
-- **Rủi ro bảo mật, pháp lý và tính đúng dữ liệu**.
-- **Mức độ tin cậy của thông tin** (đã đo hay chỉ giả định).
-- **Chi phí và năng lực thực hiện**.
-- **Phụ thuộc kỹ thuật/ngoài tổ chức**.
-- **Thời điểm cần bàn giao**.
+- **User/business value** gained.
+- **Cost of omission** when absent.
+- **Security, legal, and data-correctness risk**.
+- **Confidence level** (measured vs. assumed).
+- **Implementation cost and capacity**.
+- **Technical or external dependencies**.
+- **Target delivery milestones**.
 
-### MoSCoW như công cụ thảo luận
+### MoSCoW as a discussion tool
 
-| Nhóm | Ý nghĩa thường dùng | Ví dụ |
+| Bucket | Typical meaning | Example |
 | --- | --- | --- |
-| **Must** | Không có thì phiên bản không đạt mục tiêu tối thiểu | Không đặt vượt sức chứa |
-| **Should** | Rất quan trọng nhưng có thể có giải pháp tạm | Nhắc lịch tự động theo chính sách |
-| **Could** | Có giá trị nhưng không thiết yếu ở phiên bản đầu | Lịch sử đề xuất bác sĩ yêu thích |
-| **Won't (this time)** | Không nằm trong phạm vi phiên bản | Tự động gợi ý chẩn đoán |
+| **Must** | Without it, the release misses minimal goals | Never book beyond capacity |
+| **Should** | Very important, though temporary workarounds exist | Automated appointment reminders per policy |
+| **Could** | Valuable yet non-essential for v1 | Favorite-doctor recommendations |
+| **Won't (this time)** | Out of scope for this release | Automated diagnosis suggestions |
 
-MoSCoW là **kỹ thuật phân loại**, không phải công thức ra quyết định đúng tuyệt đối. Nếu mọi thứ đều được gắn Must thì phương pháp không giúp cắt phạm vi.
+MoSCoW is a **classification aid**, not an infallible formula. Labeling everything `Must` defeats scope control.
 
-### Một số yêu cầu chất lượng là điều kiện không được thương lượng
+### Some quality requirements are non-negotiable
 
-Ví dụ:
+Examples:
 
-- Không lộ dữ liệu bệnh nhân giữa tenant.
-- Không bán quá số chỗ được phép nếu bất biến này bắt buộc.
-- Không ghi mật khẩu vào log.
+- Never leak patient data across tenants.
+- Never oversell capacity if that invariant is mandatory.
+- Never write passwords into logs.
 
-Không nên hạ những điều kiện an toàn cốt lõi thành “Could” chỉ vì khó ước lượng. Nếu dự án không đủ nguồn lực đáp ứng, cần **thay đổi phạm vi sản phẩm hoặc kế hoạch**, không tự phát hành với lỗ hổng đã biết.
+Never downgrade core safety conditions to `Could` simply because they are hard to estimate. If capacity is insufficient, **adjust product scope or timelines** instead of shipping known flaws.
 
-### Prioritization không chỉ xem ROI
+### Prioritization goes beyond ROI
 
-Một yêu cầu cần cho **tuân thủ, an toàn hoặc tránh rủi ro lớn** có thể không tạo doanh thu trực tiếp. Mức ưu tiên phải tính cả tác động nếu thất bại và nghĩa vụ, không chỉ số người bấm nút.
+Requirements serving **compliance, safety, or catastrophic risk avoidance** may generate zero direct revenue. Priority must weigh failure impact and obligations, not just click counts.
 
-## 34. Tradeoff giữa các yêu cầu chất lượng
+## 34. Trade-offs among quality requirements
 
-Nhiều yêu cầu hợp lệ có thể cạnh tranh tài nguyên hoặc tác động lẫn nhau:
+Legitimate requirements often compete for resources or pull in opposite directions:
 
-| Cặp tradeoff | Lý do có thể xung đột | Câu hỏi quyết định |
+| Trade-off pair | Why they can conflict | Decision question |
 | --- | --- | --- |
-| Hiệu năng ↔ độ mới dữ liệu | Cache nhanh nhưng có thể stale | Chấp nhận chậm tối đa bao lâu? |
-| Availability ↔ nhất quán mạnh | Khi partition, hệ phải phối hợp để giữ bất biến | Có thể từ chối một số thao tác ghi? |
-| Bảo mật ↔ tiện dụng | Step-up tăng bảo vệ nhưng tăng thao tác | Với hành động nào cần bước xác thực bổ sung? |
-| Tính năng ↔ bảo trì | Thêm tùy biến làm policy phức tạp | Giá trị có đáng chi phí lâu dài? |
-| Chi tiết audit ↔ quyền riêng tư | Ghi nhiều có thể hỗ trợ điều tra nhưng tăng dữ liệu nhạy cảm | Metadata tối thiểu đủ là gì? |
-| Tốc độ phát hành ↔ phạm vi kiểm thử | Gấp có thể bỏ qua kiểm chứng rủi ro cao | Rủi ro nào phải chặn phát hành? |
+| Performance ↔ data freshness | Caching speeds reads yet can serve stale data | What max staleness is acceptable? |
+| Availability ↔ strong consistency | Under partitions, coordination protects invariants | Can certain writes be rejected? |
+| Security ↔ convenience | Step-up auth boosts safety yet adds friction | Which actions justify extra verification? |
+| Features ↔ maintainability | Customizations complicate policy logic | Does value justify long-term cost? |
+| Audit detail ↔ privacy | Rich logs aid forensics yet store more sensitive data | What minimal metadata suffices? |
+| Release speed ↔ test depth | Rushing risks skipping high-risk checks | Which risks must block release? |
 
-### Không phải mọi tradeoff là phép đánh đổi ngang giá
+### Not every trade-off is an equal swap
 
-Một hệ thống xử lý quyền bệnh nhân không thể nói “bỏ kiểm tra tenant để tiết kiệm 20 ms” nếu đó là bất biến bắt buộc. Trong trường hợp ấy, cần **tối ưu thiết kế hoặc giảm phạm vi yêu cầu khác**, không được tự nới lỏng điều kiện an toàn.
+A patient-record system cannot say "skip tenant checks to save 20 ms" when isolation is mandatory. Instead, **optimize design or trim other scope**—never silently relax safety conditions.
 
-### Tradeoff có thể lượng hóa
+### Trade-offs can be quantified
 
-Một thiết kế cache có:
+A cache option might show:
 
-- Không cache: p95 = 1,2 s; dữ liệu mới nhất theo nguồn.
-- Cache 30 s: p95 = 150 ms; dữ liệu có thể trễ tối đa khoảng 30 s trong giả định cache đơn giản.
+- Uncached: p95 = 1.2 s; freshest source data.
+- 30 s cache: p95 = 150 ms; data up to ~30 s stale under simple TTL assumptions.
 
-Các con số chỉ là ví dụ; cần biết **đường invalidation, đồng bộ replica, workload và nguồn timestamp**. Nếu màn hình danh sách lịch cho phép trễ 30 s thì cache có thể phù hợp; nếu đang bán **một chỗ cuối**, quyết định tạo hẹn phải dùng điều kiện nhất quán tại điểm commit.
+Numbers are illustrative; examine **invalidation paths, replica lag, workloads, and timestamp sources**. If a listing view tolerates 30 s staleness, caching fits; when selling **the last remaining slot**, booking confirmation must enforce consistency at commit.
 
-### Tài liệu hóa quyết định
+### Documenting decisions
 
-Khi chọn giải pháp, ghi:
+When picking a trade-off, record:
 
-1. Yêu cầu nào bị tác động.
-2. Những phương án đã xét.
-3. Bằng chứng đo/giả định.
-4. Quyết định và người chấp thuận.
-5. Hậu quả và kế hoạch đo sau triển khai.
+1. Affected requirements.
+2. Alternatives considered.
+3. Measured evidence or assumptions.
+4. Decision and approver.
+5. Consequences and post-deploy measurement plan.
 
-Điều này giúp nhóm sau hiểu **vì sao đã chấp nhận một mức chất lượng** thay vì coi mọi lựa chọn cũ là chân lý bất biến.
+This helps future teams see **why a quality level was chosen** rather than treating past trade-offs as sacred dogma.
 
-## 35. Khả thi, prototype và technical spike
+## 35. Feasibility, prototypes, and technical spikes
 
-Trước khi cam kết một requirement, cần đánh giá xem nó **có thể thực hiện** trong giới hạn thực tế hay không:
+Before committing to a requirement, evaluate whether it is **achievable** within real limits:
 
-- **Khả thi kỹ thuật:** giao thức/hạ tầng có hỗ trợ? Có giới hạn vật lý?
-- **Khả thi kinh tế:** chi phí phát triển, vận hành, tích hợp và rủi ro có phù hợp?
-- **Khả thi vận hành:** đội hỗ trợ, đào tạo, bảo trì và phục hồi được không?
-- **Khả thi tổ chức/pháp lý:** ai cho phép truy cập dữ liệu, có nghĩa vụ nào?
-- **Khả thi theo lịch:** có phụ thuộc bên ngoài không, ngày cam kết có cơ sở?
+- **Technical feasibility:** do protocols/infra support it? Physical limits?
+- **Economic feasibility:** do dev, ops, integration, and risk costs fit?
+- **Operational feasibility:** can support, training, maintenance, and recovery sustain it?
+- **Organizational/legal feasibility:** who authorizes data access, what obligations apply?
+- **Schedule feasibility:** external dependencies, realistic dates?
 
-### Prototype và spike giải quyết kiểu câu hỏi khác nhau
+### Prototypes vs. technical spikes
 
-- **Prototype** có thể kiểm tra người dùng hiểu và tương tác với luồng nào, trước khi xây toàn bộ backend.
-- **Technical spike** là một hoạt động giới hạn thời gian nhằm tìm bằng chứng về khả năng tích hợp, đo hiệu năng hoặc giải quyết một rủi ro kỹ thuật.
+- **Prototypes** test which flows users understand and interact with before building full backends.
+- **Technical spikes** are time-boxed investigations gathering evidence on integration feasibility, performance benchmarks, or technical risks.
 
-Ví dụ:
+Example:
 
 ```text
-Rủi ro:
-    API lịch của đối tác không hỗ trợ truy vấn/giữ slot nguyên tử.
+Risk:
+    Partner calendar API lacks atomic slot-check-and-hold.
 
 Spike:
-    Trong một môi trường được phép, thử tình huống hai request
-    cùng giữ slot, đo phản hồi và tài liệu hóa kết quả.
+    In an authorized sandbox, test two concurrent requests
+    claiming the same slot, measure responses, and document findings.
 
-Đầu ra:
-    Đường gọi API, giới hạn, giả định, các phương án thay thế,
-    mức rủi ro còn lại và quyết định liên quan tới FR-BOOK-02.
+Output:
+    API call paths, limits, assumptions, workarounds,
+    remaining risk, and impact decision on FR-BOOK-02.
 ```
 
-### Prototype không chứng minh production readiness
+### Prototypes do not prove production readiness
 
-Một prototype giao diện nhanh có thể dùng dữ liệu giả và không có transaction. Kết quả usability tốt **không chứng minh** khả năng giữ bất biến khi hàng nghìn người đặt đồng thời. Ngược lại, một spike chứng minh API chịu 100 request/s **không chứng minh** người dùng hiểu được màn hình.
+A quick UI prototype may mock DBs and omit transactions. Good usability scores **do not prove** invariants hold under thousands of concurrent bookings. Conversely, a spike proving 100 req/s API throughput **does not prove** users understand the screen.
 
-### Dùng bằng chứng để cập nhật yêu cầu
+### Use evidence to update requirements
 
-Nếu đối tác chỉ cung cấp lịch làm mới mỗi 15 phút, yêu cầu “mọi slot hiển thị luôn chính xác tức thời” có thể bất khả thi. Các lựa chọn:
+If a partner calendar refreshes only every 15 minutes, "all displayed slots are guaranteed live" is infeasible. Options:
 
-1. Thay hợp đồng với đối tác.
-2. Chuyển xác nhận slot sang bước cuối có kiểm tra lại.
-3. Hiển thị mức **khả dụng dự kiến** và nói rõ chưa chắc chắn.
-4. Đổi phạm vi hoặc thời điểm ra mắt.
+1. Renegotiate the partner contract.
+2. Move final slot verification to checkout commit.
+3. Show **estimated availability** labeled clearly as unconfirmed.
+4. Change scope or launch timing.
 
-Đây là quyết định sản phẩm/kinh doanh với bằng chứng, không chỉ “tối ưu code”.
+That is an evidence-backed product/business decision, not merely "optimizing code."
 
-## 36. Quản lý thay đổi yêu cầu và phiên bản đặc tả
+## 36. Managing requirement changes and spec versions
 
-Sau khi nhóm thống nhất một tập yêu cầu, thực tế có thể thay đổi: quy định mới, kết quả nghiên cứu người dùng, hạ tầng đối tác đổi API, hay thị trường thay đổi.
+Once requirements stabilize, reality still shifts: new regulations, user research insights, partner API updates, or market changes.
 
-### Thay đổi có tác động lan rộng
+### Changes ripple widely
 
-Ví dụ: thời hạn hủy lịch thay từ **24 giờ** sang **12 giờ**.
+Example: changing cancellation cutoff from **24 hours** to **12 hours**.
 
-Cần xem:
+Inspect:
 
-- UI hiển thị chính sách.
-- API validation và policy tại commit.
-- Nhắc lịch/scheduled jobs.
+- UI policy text.
+- API validation and commit-time policy.
+- Reminders and scheduled jobs.
 - Refund/fee logic.
-- Tính toán timezone.
-- Test trường hợp đúng ranh giới.
-- Tài liệu/help center.
-- Dữ liệu các lịch đã tạo trước ngày đổi chính sách.
+- Timezone calculations.
+- Exact-boundary tests.
+- Help center documentation.
+- Bookings created prior to the policy change.
 
-Chỉ sửa hằng số `24` thành `12` không tự giải quyết những vấn đề trên.
+Changing a constant `24` to `12` alone misses most of those impacts.
 
-### Một change request nên chứa
+### What a change request should contain
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Change ID | CR-017 |
-| Yêu cầu gốc | FR-CANCEL-03 |
-| Đề xuất | Đổi deadline hủy 24h → 12h |
-| Lý do | Kết quả nghiên cứu/quy định/quyết định nghiệp vụ |
-| Người đề xuất/duyệt | Vai trò và trách nhiệm |
-| Tác động | UX, API, DB, tests, vận hành, hỗ trợ |
-| Cách triển khai | Phiên bản, migration, feature flag nếu cần |
-| Cách kiểm chứng | Test biên 11h59/12h00/12h01 theo quy ước |
-| Rollback | Điều kiện và kế hoạch |
+| Change ID | `CR-017` |
+| Original requirement | `FR-CANCEL-03` |
+| Proposal | Change cancellation window 24h → 12h |
+| Rationale | User research / regulation / business decision |
+| Proposer/approver | Roles and accountability |
+| Impact | UX, API, DB, tests, ops, support |
+| Rollout plan | Versioning, migration, feature flag if needed |
+| Verification | Boundary tests at 11h59 / 12h00 / 12h01 per convention |
+| Rollback | Conditions and plan |
 
-### Baseline không có nghĩa đóng băng vĩnh viễn
+### Baselines are not permanent freezes
 
-**Baseline** là một phiên bản đặc tả được chấp thuận làm mốc cho thiết kế, kiểm thử hoặc nghiệm thu. Thay đổi có thể được duyệt, nhưng nên có **lịch sử, tác động và nguồn quyết định** để biết sản phẩm phiên bản nào đang đáp ứng yêu cầu phiên bản nào.
+A **baseline** is an approved spec snapshot serving as a reference for design, testing, or sign-off. Changes can still be approved, accompanied by **history, impact analysis, and decision origin** so teams know which product version meets which spec version.
 
-### Một yêu cầu “done” không đồng nghĩa đã đo production
+### "Done" requirements are not yet measured in production
 
-Một tính năng có thể qua acceptance test trong staging nhưng chưa được đo dưới tải thật. Cần phân biệt:
+Passing acceptance tests in staging differs from validation under live traffic. Distinguish:
 
-- **Implementation complete:** mã triển khai hoàn tất theo tiêu chí.
-- **Verification passed:** test trong môi trường đã định đạt.
-- **Release ready:** các điều kiện phát hành đủ.
-- **Production outcome validated:** số liệu thực tế đạt mục tiêu/người dùng.
+- **Implementation complete:** code finished per criteria.
+- **Verification passed:** tests passed in defined environments.
+- **Release ready:** release gates satisfied.
+- **Production outcome validated:** live metrics hit user/business goals.
 
-Mỗi trạng thái có người quyết định và bằng chứng riêng.
+Each stage carries distinct owners and evidence.
 
-## 37. Bộ tài liệu yêu cầu: tối thiểu nhưng đủ sử dụng
+## 37. Minimum sufficient requirements artifacts
 
-Không nhất thiết mọi dự án phải dùng một mẫu tài liệu hàng trăm trang. Một bộ artifact có thể gồm:
+Not every project needs hundred-page binders. A lean artifact set might include:
 
-| Artifact | Dùng để | Ghi chú |
+| Artifact | Purpose | Notes |
 | --- | --- | --- |
-| **Problem statement** | Mục tiêu và tác động cần cải thiện | Không phải danh sách công nghệ |
-| **Stakeholder/context map** | Ai dùng, ở đâu, với ràng buộc gì | Cập nhật theo nghiên cứu |
-| **User journeys/scenarios** | Tác vụ thực tế và các nhánh | Bao gồm trường hợp bất lợi |
-| **User stories/use cases** | Hành vi và kết quả chức năng | Không thay toàn bộ rule/data contracts |
-| **Business rules/state model** | Bất biến, điều kiện và transition | Quan trọng với concurrency |
-| **Data/API contracts** | Giao tiếp và ý nghĩa dữ liệu | Version, error, auth và compatibility |
-| **Quality scenarios** | Thuộc tính đo bằng tải/môi trường/mức | Nêu method và boundary |
-| **Acceptance criteria/tests** | Bằng chứng điều kiện đạt/không đạt | Có positive/negative/boundary |
-| **Assumption/risk log** | Chỗ chưa biết và mức rủi ro | Có owner và deadline |
-| **Decision/change log** | Vì sao chọn một tradeoff | Liên kết requirement ID |
-| **Traceability map** | Liên kết nhu cầu → kiểm thử | Dùng ở mức phù hợp quy mô |
+| **Problem statement** | Goals and target impact | Not a tech wishlist |
+| **Stakeholder/context map** | Users, environments, constraints | Updated from research |
+| **User journeys/scenarios** | Real tasks and branches | Include adverse cases |
+| **User stories/use cases** | Functional behaviors and outcomes | Do not replace rule/data contracts |
+| **Business rules/state model** | Invariants, conditions, transitions | Vital for concurrency |
+| **Data/API contracts** | Interfaces and data semantics | Versions, errors, auth, compatibility |
+| **Quality scenarios** | Measurable load/env/threshold specs | State methods and bounds |
+| **Acceptance criteria/tests** | Pass/fail evidence | Positive, negative, boundary |
+| **Assumption/risk log** | Unknowns and risk levels | Owners and deadlines |
+| **Decision/change log** | Rationale for trade-offs | Linked to requirement IDs |
+| **Traceability map** | Needs → tests linkage | Scaled to project size |
 
-### Một yêu cầu có metadata hữu ích
+### Useful requirement metadata
 
 ```yaml
 id: FR-BOOK-02
@@ -1519,60 +1519,60 @@ related_quality_requirements:
 open_questions: []
 ```
 
-Đây là **ví dụ cấu trúc metadata**. Trường `status: Approved` trong ví dụ không liên quan tới YAML trạng thái của bài học; nó là lifecycle của một requirement trong một hệ quản lý giả định.
+This is an **illustrative metadata structure**. `status: Approved` here represents a hypothetical requirement lifecycle, unrelated to any lesson file metadata.
 
-### Chất lượng tài liệu là khả năng được dùng
+### Documentation quality means usability
 
-Một trang ngắn có use case, bất biến, câu hỏi chưa rõ và test tốt có thể hữu ích hơn 50 trang copy mẫu. Yêu cầu tốt giúp **người khác đưa ra quyết định nhất quán**; chỉ có độ dài không phải bằng chứng đầy đủ.
+One concise page with use cases, invariants, open questions, and solid tests beats 50 pages of boilerplate. Good requirements help **others make consistent decisions**; length alone proves nothing.
 
-## 38. Case study 1: hệ thống đặt lịch khám tại phòng khám
+## 38. Case study 1: clinic medical appointment booking
 
-### Vấn đề ban đầu
+### Initial problem
 
-Phòng khám đang nhận lịch qua điện thoại. Vào giờ cao điểm, lễ tân phải kiểm tra sổ lịch nhiều lần, đôi lúc nhập trùng giờ; bệnh nhân không biết chắc cuộc gọi đã giữ chỗ hay chưa.
+The clinic takes bookings by phone. At peak hours, receptionists flip through logs repeatedly and sometimes double-book; patients cannot be sure their slot is secured.
 
-Một mục tiêu có thể là:
+A target goal might be:
 
-> Trong ba tháng sau triển khai, giảm tỷ lệ lịch bị trùng và giảm thời gian lễ tân xử lý việc đặt lại lịch, với baseline đo từ quy trình cũ.
+> Within three months post-launch, reduce double-booking rates and receptionist rescheduling time relative to the legacy-process baseline.
 
-Trước khi cam kết tỷ lệ giảm cụ thể, phải đo baseline và hiểu nguồn dữ liệu; tránh tự ghi “giảm 80%” chỉ vì muốn có một con số đẹp.
+Before committing to exact percentage cuts, measure the baseline and verify data sources; never write "cut by 80%" just to look impressive.
 
-### Stakeholder và bối cảnh
+### Stakeholders and context
 
-| Nhóm | Nhu cầu | Bối cảnh |
+| Group | Need | Context |
 | --- | --- | --- |
-| Bệnh nhân | Tìm giờ phù hợp, xác nhận rõ | Mobile, có thể mạng yếu |
-| Lễ tân | Xem/sửa/hủy lịch nhanh | Máy tính quầy, nhiều khách |
-| Bác sĩ | Lịch chính xác, không trùng | Ca trực, thay đổi đột xuất |
-| Quản lý | Biết công suất và tỷ lệ hủy | Báo cáo tổng hợp |
-| Bảo mật/vận hành | Giữ riêng tư, phục hồi sau lỗi | Hệ nhiều người dùng và tích hợp |
+| Patient | Find right time, clear confirmation | Mobile, possibly weak network |
+| Receptionist | Fast view/edit/cancel | Front-desk PC, busy queue |
+| Doctor | Accurate, non-overlapping schedule | Shifts, sudden changes |
+| Manager | Capacity and cancellation visibility | Summary reports |
+| Security/ops | Privacy, post-failure recovery | Multi-user and integrations |
 
-### Yêu cầu chức năng
+### Functional requirements
 
-| ID | Yêu cầu | Trường hợp đặc biệt |
+| ID | Requirement | Special cases |
 | --- | --- | --- |
-| FR-CLINIC-01 | Tìm slot theo cơ sở, bác sĩ, ngày | Kết quả cần chỉ rõ phiên bản/thời điểm khả dụng nếu stale |
-| FR-CLINIC-02 | Tạo lịch hẹn hợp lệ không vượt sức chứa | Hai người cạnh tranh một slot |
-| FR-CLINIC-03 | Bệnh nhân xem/hủy lịch thuộc quyền mình | Từ chối lịch của người khác |
-| FR-CLINIC-04 | Lễ tân thay đổi lịch theo role và chính sách | Có lịch đã hoàn tất/khóa |
-| FR-CLINIC-05 | Ghi và gửi thông báo sau khi tạo/hủy | SMS/email có thể thất bại |
-| FR-CLINIC-06 | Tra cứu kết quả tạo lịch theo request ID | Response bị mất sau commit |
+| `FR-CLINIC-01` | Search slots by facility, doctor, date | Flag staleness/version if cached |
+| `FR-CLINIC-02` | Book valid slot within capacity | Two users racing for one slot |
+| `FR-CLINIC-03` | Patients view/cancel own bookings | Reject others' bookings |
+| `FR-CLINIC-04` | Receptionists modify per role/policy | Completed or locked bookings |
+| `FR-CLINIC-05` | Record and send post-create/cancel notifications | SMS/email failures |
+| `FR-CLINIC-06` | Look up booking status by request ID | Lost response after commit |
 
-### Yêu cầu chất lượng minh họa
+### Illustrative quality requirements
 
-| ID | Kịch bản | Mức đo giả định |
+| ID | Scenario | Hypothetical target |
 | --- | --- | --- |
-| QR-CLINIC-01 | Tìm slot với workload/môi trường đã định | p95 dưới 1,5 s |
-| QR-CLINIC-02 | Một application node crash | Read/search phục hồi trong 30 s |
-| QR-CLINIC-03 | Người dùng ở tenant A đọc lịch tenant B | 100% test được định nghĩa phải từ chối |
-| QR-CLINIC-04 | Người dùng mới đặt lịch trên matrix thiết bị U | Tỷ lệ hoàn tất tác vụ đạt ngưỡng nghiên cứu |
-| QR-CLINIC-05 | Backup mất một node DB theo failure model F | RPO/RTO được thử nghiệm |
+| `QR-CLINIC-01` | Search slots under defined workload/env | p95 under 1.5 s |
+| `QR-CLINIC-02` | One app node crashes | Reads/search recover within 30 s |
+| `QR-CLINIC-03` | Tenant A user reads tenant B record | 100% of defined tests deny |
+| `QR-CLINIC-04` | First-time user books on device matrix U | Completion meets study threshold |
+| `QR-CLINIC-05` | Backup recovery after DB node loss per model F | Tested RPO/RTO |
 
-### Một mô hình transaction
+### A transaction model
 
 ```mermaid
 sequenceDiagram
-    participant U as Bệnh nhân
+    participant U as Patient
     participant API as Appointment API
     participant DB as Database
     participant N as Notification worker
@@ -1581,70 +1581,70 @@ sequenceDiagram
     API->>DB: Conditional booking + idempotency record
     DB-->>API: Commit success, appointment_id
     API-->>U: CONFIRMED + appointment_id
-    API-->>N: Event qua cơ chế đáng tin theo hợp đồng
-    N-->>U: Notification khi thành công
+    API-->>N: Event via reliable contract mechanism
+    N-->>U: Notification on success
 ```
 
-Sơ đồ thể hiện **ý định thiết kế**, không tự đảm bảo phát event sau commit không mất. Với yêu cầu đủ mạnh, có thể cần outbox trong cùng transaction, rồi publisher và consumer có idempotency.
+This diagram expresses **design intent** and does not automatically guarantee lossless event delivery post-commit. Stronger guarantees may require transactional outboxes alongside idempotent publishers and consumers.
 
-### Acceptance tests cần có
+### Essential acceptance tests
 
-1. Một người đặt slot hợp lệ: tạo đúng một lịch, trả ID.
-2. Hai người cạnh tranh slot capacity=1: chỉ một lịch được confirm theo invariant.
-3. Client retry sau timeout: không tạo lịch thứ hai cho cùng ý định.
-4. User A dùng ID lịch của B: không xem/sửa được.
-5. SMS fail sau DB commit: lịch vẫn tồn tại, có cơ chế retry/điều tra.
-6. Trình duyệt di động mạng yếu: UI không kết luận “thất bại” khi chỉ chưa nhận response.
+1. Single user books valid slot: creates one booking, returns ID.
+2. Two users race on capacity=1 slot: only one confirms per invariant.
+3. Client retries after timeout: zero duplicate bookings for same intent.
+4. User A queries B's booking ID: denied read/edit.
+5. SMS fails after DB commit: booking persists, retry/alert triggers.
+6. Mobile browser on weak network: UI never declares "failed" on timeout alone.
 
-### Ranh giới ra quyết định
+### Decision boundaries
 
-Có cho phép giữ slot tạm thời không? Trong bao lâu? Có thanh toán trước không? Một cuộc hẹn bị hủy phải hoàn tiền theo quy tắc nào? Đây là những **câu hỏi nghiệp vụ chưa được giải bởi việc chọn database**, phải được stakeholder xác nhận.
+Are temporary holds allowed? For how long? Is prepayment required? What refund policy applies to cancellations? These are **business questions DB choices cannot answer**, requiring stakeholder sign-off.
 
-## 39. Case study 2: thương mại điện tử, thanh toán và tính nhất quán
+## 39. Case study 2: e-commerce, payment, and consistency
 
-### Vấn đề
+### Problem
 
-Một cửa hàng muốn “thêm mua hàng nhanh”. Đội kỹ thuật có thể tập trung giảm số bước checkout mà quên **đặt lại sau mất phản hồi** và **tồn kho giới hạn**.
+A store wants "fast one-click checkout." Engineering risks streamlining checkout steps while overlooking **retries after lost responses** and **finite inventory**.
 
-### Bối cảnh sử dụng
+### Context of use
 
-- Khách trên điện thoại, kết nối yếu.
-- Nhiều khách mua cùng sản phẩm trong đợt giảm giá.
-- Hệ thống thanh toán ngoài có latency/availability riêng.
-- Kho quản lý số lượng tồn và việc giữ chỗ.
-- Hỗ trợ khách hàng cần đối soát đơn hàng/hoàn tiền.
+- Shoppers on mobile with spotty connections.
+- Flash-sale surges on the same SKU.
+- External payment gateway with independent latency/availability.
+- Inventory system managing stock and holds.
+- Customer support needing order/refund reconciliation.
 
-### Phân rã yêu cầu
+### Requirement decomposition
 
 ```text
 BR-01:
-  Giảm tỷ lệ bỏ giỏ tại bước thanh toán.
+  Reduce checkout cart abandonment.
 
 UR-01:
-  Khách cần biết đơn đã được tạo và thanh toán thành công hay chưa.
+  Shoppers know clearly whether their order and payment succeeded.
 
 FR-01:
-  Cho phép xem tổng tiền, phí, địa chỉ và phương thức thanh toán
-  trước khi xác nhận.
+  Show itemized total, fees, shipping address, and payment method
+  before confirmation.
 
 FR-02:
-  Tạo một order cho một ý định checkout hợp lệ;
-  retry không tạo order duplicate theo chính sách idempotency.
+  Create one order per valid checkout intent;
+  retries never create duplicate orders per idempotency policy.
 
 FR-03:
-  Chỉ xác nhận bán vượt số lượng không quá quy tắc tồn kho đã định.
+  Confirm quantities only within defined inventory rules.
 
 FR-04:
-  Lưu trạng thái order/payment theo state machine rõ.
+  Track order/payment states via an explicit state machine.
 
 QR-01:
-  Hiển thị kết quả theo độ trễ mục tiêu trên tải/môi trường xác định.
+  Display outcomes within target latency under defined load/env.
 
 QR-02:
-  Không ghi payment credential nhạy cảm vào application log.
+  Never write sensitive payment credentials to application logs.
 ```
 
-### Trạng thái thanh toán
+### Payment state machine
 
 ```mermaid
 stateDiagram-v2
@@ -1658,51 +1658,51 @@ stateDiagram-v2
     PAID --> REFUNDED: Refund completed
 ```
 
-`PAYMENT_PENDING` hoặc `RECONCILING` **không được tùy tiện chuyển sang thất bại** chỉ vì client không nhận response. Cần hiểu khả năng callback đến trễ và cách đối soát với nhà cung cấp thanh toán.
+`PAYMENT_PENDING` or `RECONCILING` **must never arbitrarily flip to failed** merely because a client timed out. Account for delayed callbacks and payment-provider reconciliation.
 
-### Chất lượng và tradeoff
+### Quality and trade-offs
 
-Cache danh sách sản phẩm có thể tốt cho tốc độ nhưng **đếm tồn kho tại bước commit** cần quy tắc đủ mạnh. Sẵn sàng tiếp nhận order dưới network partition có thể xung đột với bất biến “không bán quá tồn kho”.
+Product catalog caching speeds browsing, yet **inventory checks at commit** demand strong guarantees. Accepting orders during network partitions can clash with "never oversell."
 
-Các lựa chọn hệ thống:
+System choices:
 
-- Từ chối/chờ xác nhận khi nguồn tồn kho không sẵn sàng.
-- Phân bổ quota bán trước cho từng vùng.
-- Cho phép oversell có chính sách bù trừ, nếu nghiệp vụ chấp nhận.
+- Reject or defer confirmation when authoritative stock is unreachable.
+- Pre-allocate regional inventory quotas.
+- Allow bounded oversell backed by compensation rules if business accepts.
 
-Đây là **quyết định về yêu cầu và rủi ro**, không phải một cấu hình cache mặc định.
+These are **requirement and risk decisions**, not default cache settings.
 
-### Test quan trọng
+### Key tests
 
-| Test | Điều cần chứng minh |
+| Test | What must be proven |
 | --- | --- |
-| Double click checkout | Một ý định không tạo side effect trùng |
-| Gateway thanh toán timeout sau charge | Không charge lần hai khi retry |
-| Hai khách tranh một sản phẩm cuối | Kết quả phù hợp invariant tồn kho |
-| Refund sau giao hàng | Chỉ trạng thái/role hợp lệ được thực hiện |
-| Thanh toán thất bại thật | Không báo PAID |
-| Export đơn hàng | Không lộ dữ liệu người mua giữa tenant |
+| Double-click checkout | One intent triggers no duplicate side effects |
+| Gateway timeout post-charge | Retrying never double-charges |
+| Two buyers race on last item | Outcome honors inventory invariant |
+| Post-delivery refund | Only valid states and roles permitted |
+| True payment failure | Order never reports `PAID` |
+| Order export | Zero cross-tenant buyer data leaks |
 
-### Điểm học được
+### Lessons learned
 
-Chức năng “mua hàng” chỉ đúng khi **workflow, các trạng thái không chắc chắn và bất biến** được xác định. Chất lượng “nhanh, sẵn sàng” phải được đánh giá cùng **tính đúng giao dịch** và hạn chế thực tế của dịch vụ thanh toán.
+"Checkout" works only when **workflows, uncertain states, and invariants** are specified. "Fast and available" must pair with **transactional correctness** and external payment realities.
 
-## 40. Case study 3: nền tảng học tập cho người dùng nhiều thiết bị
+## 40. Case study 3: cross-device learning platform
 
-### Yêu cầu ban đầu
+### Initial request
 
-“Người học xem bài và làm bài tập trên nền tảng học tập.”
+"Learners view lessons and complete exercises on the learning platform."
 
-Nếu bỏ qua bối cảnh, nhóm có thể xây một website desktop tốt nhưng người học thường:
+Ignoring context can produce a great desktop website while learners actually:
 
-- Dùng smartphone trong thời gian ngắn.
-- Mất mạng khi đang xem video/bài đọc.
-- Chuyển từ điện thoại sang laptop.
-- Cần tiếp tục ở bài vừa học.
-- Dùng screen reader hoặc điều khiển bằng bàn phím.
-- Có quyền truy cập khác nhau theo khóa học hoặc tổ chức.
+- Use smartphones in brief sessions.
+- Lose signal while reading or watching video.
+- Switch from phone to laptop.
+- Resume exactly where they left off.
+- Use screen readers or keyboard navigation.
+- Hold varying permissions across courses or organizations.
 
-### Tác vụ người dùng
+### User task
 
 ```text
 As a learner,
@@ -1710,33 +1710,33 @@ I want to resume an unfinished lesson on another device,
 so that I don't lose my progress.
 ```
 
-### Phân tách yêu cầu
+### Requirement breakdown
 
-| Nhóm | ID | Yêu cầu |
+| Group | ID | Requirement |
 | --- | --- | --- |
-| Chức năng | FR-LRN-01 | Lưu điểm hoàn thành bài theo user/course/lesson |
-| Chức năng | FR-LRN-02 | Khi mở lại, hiển thị tiến độ đã được lưu theo phiên bản |
-| Chức năng | FR-LRN-03 | Cho tải nội dung được phép để xem offline theo policy |
-| Chức năng | FR-LRN-04 | Đồng bộ tiến độ phát sinh offline khi có mạng |
-| Chức năng | FR-LRN-05 | Chỉ người có quyền với course mới được xem nội dung hạn chế |
-| Chất lượng | QR-LRN-01 | Luồng đọc bài hoạt động trên matrix thiết bị/trình duyệt |
-| Chất lượng | QR-LRN-02 | Hỗ trợ điều hướng bàn phím và screen reader theo test plan |
-| Chất lượng | QR-LRN-03 | Đồng bộ không làm mất tiến độ đã được xác nhận theo conflict policy |
-| Chất lượng | QR-LRN-04 | API tiếp tục bài đáp ứng p95 latency theo workload đã định |
+| Functional | `FR-LRN-01` | Save lesson completion per user/course/lesson |
+| Functional | `FR-LRN-02` | On reopen, display versioned saved progress |
+| Functional | `FR-LRN-03` | Allow downloading permitted content offline per policy |
+| Functional | `FR-LRN-04` | Sync offline progress once connectivity returns |
+| Functional | `FR-LRN-05` | Restrict gated course content to authorized learners |
+| Quality | `QR-LRN-01` | Reading flow works across device/browser matrix |
+| Quality | `QR-LRN-02` | Keyboard and screen-reader navigation pass test plan |
+| Quality | `QR-LRN-03` | Syncing preserves confirmed progress per conflict policy |
+| Quality | `QR-LRN-04` | Resume API meets p95 latency under defined workload |
 
-### Câu hỏi phải xác nhận
+### Questions requiring confirmation
 
-Khi hai thiết bị đồng thời học một bài:
+When two devices study the same lesson simultaneously:
 
-- “Tiến độ” là vị trí trang, phần trăm nội dung, số bài đúng hay dấu **completed**?
-- Có cho điểm completed quay về incomplete không?
-- Nếu người học sửa câu trả lời offline sau khi đã nộp online, chính sách nào áp dụng?
-- Có cần chứng cứ thời gian học thực tế hay chỉ trạng thái hoàn thành?
-- Dữ liệu offline có hết hiệu lực khi hết quyền truy cập khóa học không?
+- Is "progress" page position, percentage read, quiz score, or a **completed** flag?
+- Can completed status revert to incomplete?
+- If a learner edits quiz answers offline after submitting online, which policy wins?
+- Is actual study duration audited or only completion state?
+- Must offline downloads expire when course access is revoked?
 
-### Cần mô hình hóa dữ liệu và thứ tự
+### Modeling data and ordering
 
-Ví dụ schema logic:
+Example logical schema:
 
 ```json
 {
@@ -1749,858 +1749,858 @@ Ví dụ schema logic:
 }
 ```
 
-Trường `last_observed_at` tự nó **không phải** một cơ chế giải quyết xung đột hoàn chỉnh khi đồng hồ hai thiết bị lệch. Cần xác định version, cách merge, source of truth và trạng thái nào được phép thay đổi.
+`last_observed_at` alone **is not** a complete conflict-resolution mechanism when device clocks skew. Define versions, merge semantics, authoritative sources, and legal state transitions.
 
-### Kiểm thử theo bối cảnh
+### Context-driven tests
 
-1. Người học dùng smartphone màn hình nhỏ, đọc bài và nộp quiz.
-2. Mất mạng khi hoàn thành bài; UI có trạng thái `LOCAL_PENDING_SYNC` rõ.
-3. Chuyển sang laptop sau khi đồng bộ; tiến độ được phản ánh theo quy tắc.
-4. Hai thiết bị offline tạo thay đổi xung đột; hệ thống áp chính sách đã định, không âm thầm mất dữ liệu.
-5. Khóa học bị thu hồi quyền; app không tự để nội dung hạn chế sẵn có được dùng trái policy.
-6. Người dùng điều hướng không dùng chuột; các trường/điều khiển có nhãn và focus phù hợp.
+1. Learner completes reading and quiz on small smartphone.
+2. Loses connection mid-completion; UI shows clear `LOCAL_PENDING_SYNC` state.
+3. Switches to laptop post-sync; progress reflects rules cleanly.
+4. Two offline devices produce conflicting edits; policy resolves without silent data loss.
+5. Course access revoked; app prevents unauthorized offline access per policy.
+6. Keyboard-only navigation; proper labels and focus order throughout.
 
-### Mục tiêu thực sự
+### The true goal
 
-Không chỉ “có progress bar”. Mục tiêu là **người học tiếp tục được hành trình học một cách đáng tin**, ngay khi môi trường và thiết bị thay đổi. Yêu cầu chức năng, chất lượng và bối cảnh cùng tạo ra giải pháp.
+Not just "a progress bar." The goal is **letting learners resume reliably** across changing devices and networks. Functional, quality, and context requirements jointly shape the design.
 
-## 41. Case study 4: hệ thống ghi nhận cảm biến ở nơi mạng không ổn định
+## 41. Case study 4: sensor telemetry in unstable networks
 
-### Bài toán
+### Problem
 
-Một đơn vị vận hành đặt cảm biến trong kho, gửi nhiệt độ về server định kỳ. Người quản lý cần xem biểu đồ và nhận cảnh báo khi vượt ngưỡng.
+An operations team places temperature sensors in warehouses reporting periodically to a server. Managers want charts and threshold alerts.
 
-### Nguồn yêu cầu
+### Sources of requirements
 
-- Quản lý vận hành muốn nhận cảnh báo đúng lúc.
-- Kỹ thuật viên cần biết sensor đang offline hay chỉ mạng chậm.
-- Nhóm dữ liệu cần lịch sử đo để phân tích.
-- Bảo mật cần xác thực nguồn message và quyền xem theo cơ sở.
-- Hạ tầng thực tế có băng thông thấp và thiết bị có RAM nhỏ.
+- Operations managers want timely alerts.
+- Technicians must distinguish offline sensors from slow networks.
+- Data teams need measurement history for analysis.
+- Security requires source authentication and facility-scoped viewing.
+- Hardware faces low bandwidth and tiny RAM.
 
-### Bộ yêu cầu chức năng
-
-```text
-FR-IOT-01: Mỗi mẫu đo phải có sensor_id, sequence/epoch,
-           measured_at, unit, value và quality flags.
-
-FR-IOT-02: Gateway nhận bản ghi hợp lệ, xác thực nguồn
-           và lưu theo giao thức dữ liệu được định nghĩa.
-
-FR-IOT-03: Dashboard hiển thị nhiệt độ và độ mới dữ liệu,
-           phân biệt giá trị stale với giá trị hiện hành.
-
-FR-IOT-04: Hệ thống phát cảnh báo khi một phép đo hợp lệ
-           thỏa điều kiện ngưỡng và chính sách thời gian.
-
-FR-IOT-05: Khi sensor gửi lại bản ghi do mất ACK,
-           pipeline không nhân đôi kết quả theo dedup policy.
-```
-
-### Bộ yêu cầu chất lượng
+### Functional requirements
 
 ```text
-QR-IOT-01: Một message không vượt mức bytes được quy định
-           cho link/protocol trong cấu hình đã chọn.
+FR-IOT-01: Every reading must include sensor_id, sequence/epoch,
+           measured_at, unit, value, and quality flags.
 
-QR-IOT-02: Khi mất mạng tối đa X giờ trong failure model F,
-           sensor/gateway phải giữ được ít nhất Y mẫu hợp lệ
-           và xử lý khi nối lại theo retention policy.
+FR-IOT-02: Gateway accepts valid records, authenticates source,
+           and stores per defined data protocol.
 
-QR-IOT-03: Cảnh báo cho event hợp lệ được gửi trong hạn T
-           với giả định nguồn có clock và mạng trong bounds B.
+FR-IOT-03: Dashboard shows temperature and data freshness,
+           distinguishing stale readings from current ones.
 
-QR-IOT-04: Giao diện đánh dấu cảm biến STALE nếu không nhận
-           dữ liệu mới theo chính sách W, không giả định giá trị cũ là mới.
+FR-IOT-04: System triggers alerts when valid readings satisfy
+           threshold and duration policies.
+
+FR-IOT-05: When sensors resend readings after lost ACKs,
+           pipeline deduplicates per dedup policy.
 ```
 
-Các biến `X, Y, T, B, W` là **câu hỏi mở phải có người sở hữu xác nhận** trước nghiệm thu; không nên tự điền bằng những con số không có căn cứ.
+### Quality requirements
 
-### Thứ tự thời gian
+```text
+QR-IOT-01: Message size stays within byte limit defined for
+           the chosen link/protocol configuration.
 
-Một sensor có thể phát bản ghi measured_at sớm hơn nhưng gửi sau do mạng gián đoạn. Nếu dashboard chỉ sort theo thời điểm nhận, lịch sử nhiệt độ có thể sai về thời gian đo. Ngược lại, nếu tin tuyệt đối đồng hồ sensor bị lệch, biểu đồ cũng sai.
+QR-IOT-02: Under connectivity outages up to X hours in failure model F,
+           sensor/gateway buffers at least Y valid samples
+           and drains on reconnect per retention policy.
 
-Vì vậy hệ thống cần định nghĩa:
+QR-IOT-03: Alerts for valid events dispatch within T
+           assuming source clocks and network stay within bounds B.
 
-- **Event time và ingestion time**.
-- Chính sách clock skew và late events.
-- Dedup key theo sensor/epoch/sequence.
-- Watermark/retention hoặc phép cập nhật cửa sổ.
-- Độ mới hiển thị và mức trễ cảnh báo.
+QR-IOT-04: UI marks a sensor STALE if no fresh readings arrive
+           within window W, never presenting old values as live.
+```
 
-### Câu hỏi bất biến
+Variables `X, Y, T, B, W` are **open questions requiring accountable owners** prior to acceptance—never fill them with ungrounded numbers.
 
-Một yêu cầu quan trọng có thể là “cảnh báo vượt ngưỡng không bị bỏ sót trong phạm vi failure model”, nhưng muốn kiểm thử phải định nghĩa **độ trễ tối đa, xử lý khi thiết bị offline, trường hợp sensor hỏng và cảnh báo trùng**. “Không bao giờ mất dữ liệu trong mọi tình huống” là phát biểu quá tuyệt đối nếu không có giới hạn tài nguyên và failure model.
+### Time ordering
 
-### Điểm học được
+A sensor may record an earlier `measured_at` that arrives late due to outages. Sorting charts purely by arrival time distorts temperature history; trusting skewed sensor clocks blindly also distorts charts.
 
-Chỉ nói “thu thập dữ liệu nhiệt độ” chưa đủ. Cần hiểu **bối cảnh phần cứng/mạng**, đúng schema và đơn vị, mức tin cậy của đồng hồ, quy tắc phát cảnh báo và khả năng phục hồi. Những yếu tố này trực tiếp thay đổi thiết kế, bộ nhớ, giao thức và cách nghiệm thu.
+Therefore, specify:
 
-## 42. Những ngộ nhận thường gặp
+- **Event time vs. ingestion time**.
+- Clock-skew and late-event policies.
+- Deduplication keys by sensor/epoch/sequence.
+- Watermarks/retention or windowed updates.
+- Display freshness and alert latency bounds.
 
-### “Yêu cầu là danh sách màn hình”
+### Invariant questions
 
-Không. Hành vi hệ thống còn có API, job nền, quy tắc nghiệp vụ, dữ liệu, ngoại lệ và tương tác với bên ngoài. Màn hình chỉ thể hiện một phần.
+"Never miss a threshold breach within the failure model" is testable only after defining **max latency, offline behavior, broken sensors, and duplicate alerts**. "Never lose data under any circumstances" is unrealistic without resource bounds and a failure model.
 
-### “Người dùng yêu cầu công nghệ X thì mặc định phải dùng X”
+### Lessons learned
 
-Không nếu X chỉ là đề xuất giải pháp. Phải hiểu vấn đề, mục tiêu và ràng buộc thật. Nếu X là công nghệ bắt buộc theo hợp đồng, ghi rõ đó là **ràng buộc**.
+"Collect temperature data" is insufficient. Understand **hardware/network constraints**, schemas and units, clock trustworthiness, alert rules, and recovery. These directly drive architecture, memory budgets, protocols, and acceptance testing.
 
-### “Bản mô tả càng dài càng đúng”
+## 42. Common misconceptions
 
-Không. Độ dài không thay sự rõ ràng, tính cần thiết, nhất quán và khả năng kiểm chứng.
+### "Requirements are a list of screens"
 
-### “Functional và non-functional luôn chia rời tuyệt đối”
+No. System behavior spans APIs, background jobs, business rules, data, exceptions, and external integrations. Screens show only part of it.
 
-Không. Một chức năng ghi audit vừa là hành vi cụ thể vừa phục vụ an toàn/khả năng kiểm toán; việc phân loại không thay chất lượng kiểm chứng.
+### "If users ask for technology X, we must use X"
 
-### “Yêu cầu chức năng chỉ cần mô tả happy path”
+Not if X is merely a proposed solution. Understand the underlying problem, goals, and true constraints. Record X as a **constraint** only when contractually or organizationally mandated.
 
-Không. Lỗi input, mất mạng, cạnh tranh, thiếu quyền, trạng thái sai và retry thường là những phần quyết định tính đúng.
+### "Longer specifications are more accurate"
 
-### “Nếu unit test xanh thì chắc chắn xây đúng sản phẩm”
+No. Length never substitutes for clarity, necessity, consistency, and verifiability.
 
-Không. Unit test có thể chứng minh code đáp ứng cách hiểu đã triển khai, nhưng chưa chứng minh nhu cầu của người dùng đã được khám phá đúng.
+### "Functional and non-functional are strictly mutually exclusive"
 
-### “Một user story đủ thay use case, rule và API contract”
+No. Audit logging is both concrete behavior and serves security/auditability; categorization matters less than verification quality.
 
-Không. User story tốt tạo cuộc hội thoại và nêu giá trị; các quy tắc chi tiết và điều kiện nghiệm thu vẫn có thể cần tài liệu bổ sung.
+### "Functional specs only need the happy path"
 
-### “Người mua sản phẩm là người dùng duy nhất”
+No. Bad inputs, dropped networks, races, missing permissions, invalid states, and retries usually determine real correctness.
 
-Không. Nhân viên, khách hàng cuối, vận hành, kiểm toán và những người bị ảnh hưởng có nhu cầu khác nhau.
+### "Green unit tests mean we built the right product"
 
-### “Cùng chức năng thì mọi người dùng có cùng bối cảnh”
+No. Unit tests verify code matches the implemented understanding—not that user needs were discovered accurately.
 
-Không. Mạng, thiết bị, môi trường, khả năng tiếp cận, mục tiêu, tần suất và hậu quả lỗi khác nhau.
+### "User stories replace use cases, rules, and API contracts"
 
-### “Dễ dùng là một cảm nhận, không thể kiểm thử”
+No. Stories prompt conversation and state value; detailed rules and acceptance conditions still need backing specs.
 
-Có thể kiểm bằng nhiệm vụ xác định, tỷ lệ hoàn thành, thời gian, lỗi và nghiên cứu người dùng; cần nêu nhóm người và điều kiện.
+### "The buyer is the only user"
 
-### “Giao diện đẹp đồng nghĩa có usability tốt”
+No. Staff, end customers, operations, auditors, and indirect stakeholders hold distinct needs.
 
-Không. Người dùng có thể thấy đẹp nhưng vẫn mắc lỗi hoặc không hoàn thành tác vụ.
+### "Every user of a feature shares the same context"
 
-### “Accessibility chỉ dành cho một nhóm rất nhỏ”
+No. Networks, devices, environments, accessibility, goals, frequency, and error impact vary widely.
 
-Không. Nhiều tiêu chí còn giúp người dùng trong môi trường khó, dùng bàn phím hoặc thiết bị khác; cần kiểm chứng theo nhóm mục tiêu và công nghệ hỗ trợ.
+### "Usability is subjective and untestable"
 
-### “NFR chỉ cần ghi ‘hệ thống nhanh, an toàn, ổn định’”
+False. Test it with defined tasks, completion rates, timings, errors, and user studies stating participants and conditions.
 
-Không. Cần điểm đo, workload, failure model, threshold và điều kiện chấp nhận.
+### "Pretty UI equals high usability"
 
-### “500 users đồng thời = 500 requests mỗi giây”
+No. Users can admire aesthetics while still making errors or failing tasks.
 
-Không. Concurrency và throughput là đại lượng khác nhau; còn phụ thuộc thời gian xử lý và hành vi gửi yêu cầu.
+### "Accessibility serves only a tiny minority"
 
-### “p95 = 1 s nghĩa là mọi request đều dưới 1 s”
+No. Accessible design aids users in harsh lighting, keyboard workflows, or temporary impairments; verify against target groups and assistive tools.
 
-Không. Các request ở phần đuôi có thể chậm hơn nhiều; phải xem thêm timeout, p99 hoặc giới hạn khác khi cần.
+### "NFRs just need 'fast, secure, stable'"
 
-### “Lấy p99 của từng service cộng lại là p99 của toàn request”
+No. Specify measurement points, workloads, failure models, thresholds, and acceptance conditions.
 
-Không nói chung. Percentile của tổng phụ thuộc phân phối và tương quan; đo end-to-end trên request thật mới xác định được theo mô hình.
+### "500 concurrent users = 500 requests per second"
 
-### “99,9% uptime nghĩa là đúng 43,2 phút downtime cho mọi sản phẩm”
+No. Concurrency and throughput are distinct quantities shaped by processing latency and user request patterns.
 
-Không. Con số 43,2 phút chỉ đúng cho **30 ngày liên tục và SLI theo thời gian**, không thay các SLO theo request, giờ phục vụ hoặc điều khoản loại trừ.
+### "p95 = 1 s means every request finishes under 1 s"
 
-### “SLO và SLA giống nhau”
+No. Upper-tail requests can be far slower; add timeouts, p99, or max bounds when needed.
 
-Không. SLO là mục tiêu chất lượng định lượng; SLA là thỏa thuận cam kết có điều khoản/hậu quả theo hợp đồng.
+### "Summing service p99s gives end-to-end p99"
 
-### “Có backup thì đã đáp ứng RTO”
+Not in general. Tail latencies of sums depend on distributions and correlations; measure end-to-end under realistic models.
 
-Không. Phải kiểm tra thời gian restore, khóa, quyền, dữ liệu, thiết bị và các phụ thuộc cần cho dịch vụ hoạt động.
+### "99.9% uptime always equals 43.2 minutes downtime"
 
-### “Bảo mật chỉ là bật HTTPS”
+No. `43.2` minutes holds only for **continuous 30-day time-based SLIs**, not request-based SLOs, business-hour windows, or exclusions.
 
-Không. Còn authentication, authorization theo resource, quản lý credential, audit, data minimization, retention và nhiều ranh giới khác.
+### "SLO and SLA are identical"
 
-### “Dữ liệu đã mã hóa thì chắc chắn tuân thủ privacy”
+No. SLOs are internal quantitative quality targets; SLAs carry formal contractual commitments and consequences.
 
-Không. Hệ vẫn có thể thu/giữ dữ liệu quá mức, dùng sai mục đích hoặc cho sai người có quyền giải mã.
+### "Having backups means RTO is met"
 
-### “Một app đã có bản dịch thì đã localization hoàn chỉnh”
+No. Verify restore duration, keys, permissions, data integrity, hardware, and service dependencies.
 
-Không. Cần ngày giờ, số, tiền tệ, quy trình, độ dài chuỗi, địa chỉ và ngữ cảnh văn hóa/hệ thống.
+### "Security is just turning on HTTPS"
 
-### “Chạy được trên laptop của developer thì portable”
+No. It requires authentication, resource-level authorization, credential management, audits, data minimization, retention, and boundary checks.
 
-Không. Cần ma trận môi trường mục tiêu và test phù hợp, nhất là OS/browser/device và thiết bị phụ trợ.
+### "Encrypted data automatically complies with privacy"
 
-### “Có log đủ nhiều là observability tốt”
+No. Systems can still over-collect, misuse data, or grant decryption access to wrong parties.
 
-Không. Log không có correlation, có nhiều secret hoặc không đủ để điều tra có thể làm tăng rủi ro mà không giải quyết được vấn đề.
+### "Translated UI strings mean complete localization"
 
-### “Người dùng nói gì cũng là fact”
+No. Account for dates/times, numbers, currencies, workflows, string expansion, addresses, and cultural/system context.
 
-Không. Lời kể có thể chứa giả định hoặc cách nhớ lại; cần quan sát, số liệu và đối chiếu.
+### "Runs on the developer's laptop means portable"
 
-### “Requirement mơ hồ thì cứ tự điền số để kịp code”
+No. Test across the target OS/browser/device matrix and peripherals.
 
-Không. Việc tự điền “99,99%” hoặc “7 năm retention” không có người duyệt tạo ra một cam kết giả. Ghi câu hỏi mở và xác minh.
+### "Lots of logs equals good observability"
 
-### “Role trong persona là role bảo mật”
+No. Logs lacking correlation IDs, leaking secrets, or missing diagnostic fields raise risk without helping troubleshoot.
 
-Không. Persona mô tả nhóm nhu cầu/hành vi; permission nghiệp vụ phải được đặc tả trong policy riêng.
+### "Everything users say is fact"
 
-### “Chỉ cần test response 200 là API đúng”
+No. Self-reports mix assumptions and memory gaps; triangulate with observation and metrics.
 
-Không. Phải kiểm tra postcondition, transaction, side effect, dữ liệu, quyền và trường hợp không thành công.
+### "Fill vague numbers yourself to keep coding"
 
-### “Client timeout tức là server không tạo dữ liệu”
+No. Inventing "99.99%" or "7-year retention" unapproved creates false commitments. Log open questions and get sign-off.
 
-Không. Server có thể đã commit trước khi response mất. Cần idempotency và truy vấn trạng thái theo hợp đồng.
+### "Persona roles equal security roles"
 
-### “Đọc thấy slot còn trống thì luôn có thể đặt”
+No. Personas model user needs/behaviors; security permissions belong in explicit authorization policies.
 
-Không. Trạng thái có thể đổi vì nhiều người đặt; điều kiện capacity phải được giữ đúng tại điểm commit.
+### "Testing for HTTP 200 proves the API works"
 
-### “Đủ quorum/tên công nghệ thì tự đáp ứng bất biến”
+No. Verify postconditions, transactions, side effects, data integrity, permissions, and failure paths.
 
-Không. Cần protocol đúng, dữ liệu/điều kiện cập nhật và test concurrency/failure model.
+### "Client timeout means the server changed nothing"
 
-### “Yêu cầu nào được ghi thành ticket cũng có cùng độ ưu tiên”
+No. The server may have committed before the response dropped. Use idempotency and status lookup contracts.
 
-Không. Phải đánh giá giá trị, rủi ro, nghĩa vụ, phụ thuộc, chi phí và mục tiêu phiên bản.
+### "Seeing an open slot guarantees booking succeeds"
 
-### “Mọi thứ đều Must sẽ an toàn nhất”
+No. Concurrent bookings shift state; enforce capacity at the commit boundary.
 
-Không. Không phân biệt ưu tiên sẽ khiến đội không chọn được phạm vi khả thi, làm tăng rủi ro trễ hoặc bỏ sót test quan trọng.
+### "Quorums or tech buzzwords guarantee invariants"
 
-### “Một thay đổi requirement chỉ tác động một hàm”
+No. Correct protocols, conditional updates, and concurrency/failure testing are still needed.
 
-Không. Chính sách hủy lịch có thể ảnh hưởng UI, API, DB, scheduler, data migration, support, docs và tests.
+### "Every ticketed requirement shares the same priority"
 
-### “Acceptance test ở staging thay thế hoàn toàn đo production”
+No. Weigh value, risk, obligations, dependencies, cost, and release goals.
 
-Không. Môi trường staging có thể khác về tải, dữ liệu, sự cố và hành vi người dùng. Cần quan sát kết quả thực tế và cơ chế phát hiện sai lệch sau triển khai.
+### "Marking everything Must is safest"
 
-### “Có traceability nghĩa là phải gắn ID vào từng dòng code”
+No. Without prioritization, teams cannot scope feasibly, increasing delays and risking skipped critical tests.
 
-Không. Cần đủ đường liên kết ở mức hữu ích cho quản lý thay đổi/rủi ro, không tạo chi phí hành chính vô nghĩa.
+### "A requirement change touches only one function"
 
-### “Prototype chạy được tức là hệ thống có thể scale”
+No. Policy shifts like cancellation windows ripple through UI, API, DB, schedulers, migrations, support, docs, and tests.
 
-Không. Prototype có thể giả lập DB, bỏ authentication, không có concurrency hoặc dữ liệu nhỏ; technical feasibility cần kiểm chứng riêng.
+### "Staging acceptance tests replace production monitoring"
 
-### “Requirement được duyệt là không được thay đổi nữa”
+No. Staging differs in load, data, faults, and user behavior. Monitor real outcomes and drift post-release.
 
-Không. Baseline giúp kiểm soát thay đổi; thay đổi có thể cần thiết nếu có bằng chứng mới hoặc bối cảnh khác, với tác động được phê duyệt.
+### "Traceability means tagging every line of code"
 
-## 43. Bài tập thực hành
+No. Link at useful levels for impact and risk analysis without pointless administrative bloat.
 
-Các bài tập sau củng cố ba lớp **chức năng – chất lượng – bối cảnh sử dụng** và sự liên kết với logic, dữ liệu, hiệu năng, mạng, cơ sở dữ liệu. Với bài tập mở, có thể có nhiều cách trả lời hợp lý nếu nêu đúng giả định và điều kiện kiểm chứng. Hãy làm trước khi đọc lời giải.
+### "Working prototype means the system scales"
 
-**Bài 1 — Phân loại.** Cho ba câu: (A) “Cho phép tìm sản phẩm theo từ khóa”; (B) “p95 API tìm kiếm dưới 1 s tại workload W”; (C) “Người mua chủ yếu dùng điện thoại có mạng di động yếu”. Mỗi câu là lớp yêu cầu/bối cảnh nào?
+No. Prototypes mock DBs, skip auth, omit concurrency, and use tiny datasets; prove technical feasibility separately.
 
-**Bài 2 — Mục tiêu vs tính năng.** “Giảm số cuộc gọi đến lễ tân” và “Có nút hủy lịch” khác nhau ở tầng mô tả nào? Vì sao không thể kết luận mục tiêu đạt chỉ vì có nút?
+### "Approved requirements can never change"
 
-**Bài 3 — Stakeholder.** Nêu năm nhóm stakeholder của phần mềm kho vận và một nhu cầu có thể khác nhau giữa họ.
+No. Baselines govern change; updates may be vital when new evidence or context emerges, with approved impact assessment.
 
-**Bài 4 — Context.** Một công cụ quét mã vạch dùng ngoài trời dưới ánh nắng và bằng tay đeo găng. Nêu ba yêu cầu có thể thay đổi so với dùng tại bàn làm việc.
+## 43. Practice exercises
 
-**Bài 5 — User story.** Viết một user story cho nhân viên hỗ trợ muốn tra trạng thái yêu cầu của khách; chỉ ra điều story chưa làm rõ.
+These exercises reinforce **functional – quality – context of use** alongside logic, data, performance, networking, and databases. Open-ended exercises allow multiple valid solutions when assumptions and verification conditions are clear. Attempt them before checking solutions.
 
-**Bài 6 — Use case.** Một bệnh nhân đặt slot khám. Hãy nêu trigger, precondition, postcondition và hai nhánh lỗi.
+**Exercise 1 — Classification.** Given three statements: (A) "Allow searching products by keyword"; (B) "Search API p95 under 1 s under workload W"; (C) "Buyers mostly use phones over weak mobile data." Which layer is each?
 
-**Bài 7 — Business rule.** Hệ đặt vé có mỗi slot một chỗ. Viết bất biến toán học phải giữ kể cả khi hai request đến đồng thời.
+**Exercise 2 — Goal vs. feature.** How do "Cut front-desk phone calls" and "Add a cancel button" differ in level? Why does having the button not prove the goal was met?
 
-**Bài 8 — State machine.** Một order đã `COMPLETED` nhận lệnh `CANCEL`. Vì sao không nên tự cho phép transition nếu chưa có policy? Viết một acceptance criterion.
+**Exercise 3 — Stakeholders.** Name five stakeholder groups for warehouse inventory software and one differing need among them.
 
-**Bài 9 — API contract.** Endpoint tạo lịch hẹn nhận `slot_id` và idempotency key. Ngoài phản hồi 201, hãy nêu ít nhất bốn trường hợp cần định nghĩa.
+**Exercise 4 — Context.** A barcode scanner app is used outdoors in bright sunlight while wearing gloves. Name three requirements that shift compared to desk use.
 
-**Bài 10 — Negative requirement.** Viết một yêu cầu phủ định về việc user tenant A đọc tài liệu tenant B.
+**Exercise 5 — User story.** Write a user story for support staff looking up a customer's request status; note what the story leaves ambiguous.
 
-**Bài 11 — Câu mơ hồ.** Sửa “Hệ thống phải chạy nhanh” thành một quality requirement có thể đo, với các giả định cần xác nhận.
+**Exercise 6 — Use case.** A patient books an appointment slot. State trigger, precondition, postcondition, and two failure branches.
 
-**Bài 12 — Concurrency và throughput.** Vì sao 300 client đồng thời không tự đồng nghĩa 300 request/s? Nêu một yếu tố liên hệ hai đại lượng.
+**Exercise 7 — Business rule.** A ticketing system has one seat per slot. Write the mathematical invariant that must hold even under concurrent requests.
 
-**Bài 13 — Little's Law.** Trong mô hình ổn định, throughput trung bình 200 request/s và thời gian trung bình trong hệ 0,15 s. Tính số request trung bình đang ở trong hệ.
+**Exercise 8 — State machine.** A `COMPLETED` order receives a `CANCEL` command. Why not allow the transition blindly without policy? Write one acceptance criterion.
 
-**Bài 14 — p95.** SLO p95 dưới 500 ms có nghĩa không request nào quá 500 ms không? Để đảm bảo trải nghiệm ở phần đuôi cần thêm loại đo gì?
+**Exercise 9 — API contract.** A booking endpoint takes `slot_id` and an idempotency key. Beyond `201`, name at least four cases the contract must define.
 
-**Bài 15 — Error budget.** Nếu có 500.000 request thuộc SLI và SLO success rate 99,9%, số request không đạt tương ứng ngân sách 0,1% là bao nhiêu?
+**Exercise 10 — Negative requirement.** Write a negative requirement barring tenant A users from reading tenant B documents.
 
-**Bài 16 — Uptime.** Với một kỳ 30 ngày liên tục, availability 99,95% tương ứng khoảng bao nhiêu phút downtime theo mô hình thời gian? Giải thích khi nào phép tính không áp dụng.
+**Exercise 11 — Vague phrasing.** Rewrite "The system must run fast" as a measurable quality requirement, noting assumptions to confirm.
 
-**Bài 17 — RTO/RPO.** Sự cố mất toàn bộ một node và phải phục hồi từ bản sao. Phân biệt RTO 20 phút và RPO 5 phút theo cách hiểu mục tiêu.
+**Exercise 12 — Concurrency vs. throughput.** Why do 300 concurrent clients not automatically equal 300 req/s? Name one factor linking them.
 
-**Bài 18 — Bảo mật.** Một API có xác thực đúng nhưng trả đơn hàng theo ID không kiểm owner/tenant. Đây là lỗi loại gì? Viết một acceptance test deny.
+**Exercise 13 — Little's Law.** In a steady-state model, average throughput is 200 req/s and average time in system is 0.15 s. Calculate average in-flight requests.
 
-**Bài 19 — Privacy.** “Mọi dữ liệu được mã hóa” có đủ để nói sản phẩm tuân thủ quyền riêng tư không? Nêu ba câu hỏi bổ sung.
+**Exercise 14 — p95.** Does a p95 SLO under 500 ms mean zero requests exceed 500 ms? What extra measurements guard tail UX?
 
-**Bài 20 — Usability.** “Giao diện dễ dùng” chưa thể kiểm thử. Viết một tình huống nghiên cứu người dùng có task, nhóm người, mức đo và điều kiện.
+**Exercise 15 — Error budget.** With 500,000 SLI-counted requests and a 99.9% success SLO, how many failed requests correspond to the 0.1% budget?
 
-**Bài 21 — Accessibility.** Nêu bốn điểm cần kiểm tra khi form đặt lịch được điều khiển chỉ bằng bàn phím và screen reader.
+**Exercise 16 — Uptime.** Over a continuous 30-day window, how many downtime minutes correspond to 99.95% time availability? When does this calculation not apply?
 
-**Bài 22 — Localization.** Một ứng dụng đã dịch chuỗi sang tiếng Việt. Nêu bốn thứ khác vẫn cần xem xét để phù hợp bối cảnh sử dụng.
+**Exercise 17 — RTO/RPO.** A node fails completely and must restore from backups. Distinguish a 20-minute RTO from a 5-minute RPO.
 
-**Bài 23 — Maintainability.** Vì sao “code phải sạch” là câu mơ hồ? Đề xuất một tiêu chí cụ thể hơn gắn với thay đổi quy tắc hủy lịch.
+**Exercise 18 — Security.** An authenticated API returns orders by ID without checking owner/tenant. What bug class is this? Write a negative acceptance test.
 
-**Bài 24 — Observability.** Khi API tìm slot có lỗi ở production, nêu ba loại telemetry cần có và một dữ liệu không nên log.
+**Exercise 19 — Privacy.** Does "All data is encrypted" suffice to claim privacy compliance? Ask three follow-up questions.
 
-**Bài 25 — Data meaning.** Một field `timestamp=1700000000` thiếu những quy ước gì để hai hệ thống hiểu thống nhất?
+**Exercise 20 — Usability.** "Easy-to-use UI" is untestable. Write a user-study scenario with task, participant group, metric, and conditions.
 
-**Bài 26 — Offline.** Người học hoàn thành bài khi offline rồi đồng bộ trên thiết bị khác. Nêu ít nhất ba quyết định yêu cầu bắt buộc, không chỉ “có offline”.
+**Exercise 21 — Accessibility.** List four checks when a booking form is operated solely via keyboard and screen reader.
 
-**Bài 27 — Elicitation.** Stakeholder nói “Tất cả người dùng muốn tự động gợi ý bác sĩ”. Nêu hai cách kiểm chứng trước khi đưa vào phạm vi.
+**Exercise 22 — Localization.** An app's UI strings are translated to Vietnamese. Name four remaining considerations for the usage context.
 
-**Bài 28 — Assumption.** Đội sản phẩm giả định tất cả bệnh nhân có email. Viết một dòng assumption log gồm rủi ro nếu sai và cách xác minh.
+**Exercise 23 — Maintainability.** Why is "code must be clean" vague? Propose a concrete criterion tied to changing cancellation window rules.
 
-**Bài 29 — Requirement quality.** Câu “Ứng dụng vừa phải chạy cực nhanh trên mọi thiết bị, vừa dùng rất ít tài nguyên, vừa an toàn tuyệt đối” vi phạm những tiêu chí gì?
+**Exercise 24 — Observability.** When the slot search API fails in production, name three telemetry types needed and one item never to log.
 
-**Bài 30 — Acceptance criteria.** Viết hai trường hợp Given–When–Then cho hủy lịch: một thành công và một bị từ chối vì quá hạn.
+**Exercise 25 — Data semantics.** What conventions is `timestamp=1700000000` missing for two systems to interpret it consistently?
 
-**Bài 31 — Quality scenario.** Viết sáu thành phần của scenario về service tìm kiếm bị mất một node ứng dụng.
+**Exercise 26 — Offline.** Learners complete lessons offline and sync on another device. Name at least three mandatory requirement decisions beyond "supports offline."
 
-**Bài 32 — Traceability.** Vì sao cần liên kết `UR-01→FR-02→T-07`? Nếu thay quy tắc FR-02, phải kiểm tra gì?
+**Exercise 27 — Elicitation.** A stakeholder claims "All users want automated doctor recommendations." Name two ways to verify before scoping it in.
 
-**Bài 33 — MoSCoW.** Phân loại ba yêu cầu cho hệ đặt vé: không overbooking, đề xuất ghế yêu thích, gửi email nhắc. Giải thích vì sao ưu tiên phụ thuộc mục tiêu.
+**Exercise 28 — Assumptions.** Product assumes all patients have email. Write one assumption log row with risk if wrong and verification method.
 
-**Bài 34 — Tradeoff.** Cache làm p95 từ 1 s xuống 100 ms nhưng có thể hiển thị dữ liệu cũ 20 s. Có thể dùng cache cho màn hình liệt kê và quyết định bán vé cuối như nhau không?
+**Exercise 29 — Requirement quality.** Which quality criteria does "The app must run ultra-fast on all devices, use tiny resources, and be 100% secure" violate?
 
-**Bài 35 — Technical spike.** API đối tác chưa chứng minh khả năng giữ slot nguyên tử. Định nghĩa câu hỏi spike, kết quả mong muốn và rủi ro cần báo.
+**Exercise 30 — Acceptance criteria.** Write two Given–When–Then scenarios for cancellation: one valid and one rejected for being past cutoff.
 
-**Bài 36 — Change impact.** Chính sách hủy lịch đổi 24 giờ thành 12 giờ. Nêu ít nhất năm phần hệ thống/tài liệu cần rà soát.
+**Exercise 31 — Quality scenario.** Write the six parts of a scenario where the search service loses one application node.
 
-**Bài 37 — Test scope.** Unit test quy tắc đủ thời hạn hủy lịch pass, nhưng production vẫn có lịch bị hủy sau hạn vì race. Cần loại kiểm thử/bảo đảm nào thêm?
+**Exercise 32 — Traceability.** Why link `UR-01→FR-02→T-07`? If `FR-02` rules change, what must be checked?
 
-**Bài 38 — Case study e-commerce.** Client timeout sau khi payment gateway đã charge. Viết một yêu cầu chức năng giúp retry không trừ tiền hai lần và một requirement về trạng thái kết quả.
+**Exercise 33 — MoSCoW.** Classify three ticketing requirements: no overbooking, favorite-seat suggestions, reminder emails. Explain why priority depends on goals.
 
-**Bài 39 — Case study learning platform.** Hai thiết bị offline cùng thay progress; đồng hồ mỗi thiết bị lệch. Vì sao last-write-wins theo wall-clock không phải giải pháp mặc định đúng?
+**Exercise 34 — Trade-offs.** Caching cuts p95 from 1 s to 100 ms while showing up to 20 s stale data. Can listing views and final-seat purchase decisions share the same caching rule?
 
-**Bài 40 — Tổng hợp.** Một tổ chức yêu cầu “Xây ứng dụng xem kết quả xét nghiệm trên điện thoại cho bệnh nhân”. Phác thảo ba stakeholder, bốn chức năng, bốn chất lượng có điều kiện đo/bối cảnh, ba câu hỏi mở và hai acceptance tests quan trọng.
+**Exercise 35 — Technical spike.** A partner API has not proven atomic slot holds. Define the spike question, expected output, and risks to report.
 
-## 44. Đáp án và lời giải
+**Exercise 36 — Change impact.** Cancellation cutoff changes from 24 hours to 12 hours. List at least five system or doc areas to review.
 
-### Bài 1 — Ba lớp
+**Exercise 37 — Test scope.** Unit tests for cancellation cutoff pass, yet production sees late cancellations due to races. What extra testing/guarantees are needed?
 
-- **A:** yêu cầu chức năng — hệ thống cung cấp tìm kiếm theo từ khóa.
-- **B:** yêu cầu chất lượng hiệu năng — giới hạn p95 trong workload W.
-- **C:** bối cảnh sử dụng — người dùng, loại thiết bị và mạng thực tế.
+**Exercise 38 — E-commerce case study.** A client times out after the payment gateway already charged. Write one functional requirement preventing double-charging on retry and one requirement on result status.
 
-Ba mệnh đề cần liên kết: chức năng tìm kiếm phải đạt mức chất lượng **trong bối cảnh phù hợp**, không phải một chất lượng vô điều kiện.
+**Exercise 39 — Learning platform case study.** Two offline devices edit progress concurrently with skewed device clocks. Why is wall-clock last-write-wins not automatically right?
 
-### Bài 2 — Goal vs feature
+**Exercise 40 — Synthesis.** An organization asks: "Build a mobile lab-results viewer app for patients." Outline three stakeholders, four functions, four contextual/measurable qualities, three open questions, and two key acceptance tests.
 
-“Giảm cuộc gọi” là **mục tiêu/tác động nghiệp vụ**; “nút hủy lịch” là một tính năng/biểu hiện giao diện. Người dùng có thể không tìm thấy nút, không dùng, hoặc vẫn gọi để xác nhận. Cần đo **lượt gọi thực tế, tỷ lệ tự phục vụ thành công và lý do người dùng liên hệ hỗ trợ**.
+## 44. Answers and solutions
 
-### Bài 3 — Stakeholder kho vận
+### Exercise 1 — Three layers
 
-Ví dụ:
+- **A:** functional requirement — keyword search capability.
+- **B:** performance quality requirement — p95 bound under workload W.
+- **C:** context of use — users, device class, and real network conditions.
 
-1. Nhân viên kho: quét nhanh, không nhập thủ công.
-2. Quản lý kho: tồn kho chính xác và báo cáo.
-3. Bộ phận mua hàng: biết thiếu hàng sớm.
-4. Đội giao hàng: trạng thái đóng gói/hàng đã xuất.
-5. IT/bảo mật: phân quyền, backup, thiết bị và tích hợp.
+All three link together: search functionality must achieve quality targets **within the relevant context**, not unconditionally.
 
-Người dùng trực tiếp và người ra quyết định có thể có ưu tiên khác nhau; cần phỏng vấn **nhiều nhóm**.
+### Exercise 2 — Goal vs. feature
 
-### Bài 4 — Găng tay và ánh nắng
+"Cut phone calls" is a **business goal/outcome**; "Cancel button" is a UI feature. Users may miss the button, ignore it, or still call for confirmation. Measure **actual call volume, self-service completion rate, and reasons users contact support**.
 
-Có thể cần **mục tiêu chạm lớn**, **tương phản/độ sáng đủ đọc trong ánh sáng mạnh**, **quét được khi thiết bị rung/gián đoạn**, và **phản hồi âm thanh/haptic** nếu điều kiện môi trường cho phép. Các điểm này cần được kiểm tra trên **thiết bị thật** theo scenario, không chỉ trên desktop.
+### Exercise 3 — Warehouse stakeholders
 
-### Bài 5 — User story
+Examples:
 
-> Là một nhân viên hỗ trợ, tôi muốn tra trạng thái xử lý yêu cầu theo mã tham chiếu, để có thể giải thích tiến độ cho khách.
+1. Warehouse clerks: fast scanning without manual typing.
+2. Warehouse managers: accurate inventory counts and reports.
+3. Procurement: early low-stock alerts.
+4. Shipping team: packing and dispatch status.
+5. IT/security: permissions, backups, hardware, and integrations.
 
-Cần làm rõ: ai được tra, phân quyền/tenant, có thể thấy dữ liệu riêng không, trạng thái nào, độ mới tối đa, có được xem lịch sử hoặc sửa nội dung không.
+Direct users and decision-makers often hold differing priorities; interview **multiple groups**.
 
-### Bài 6 — Use case
+### Exercise 4 — Gloves and sunlight
 
-- **Trigger:** bệnh nhân nhấn xác nhận slot đã chọn.
-- **Precondition:** đã xác thực, có slot hợp lệ và đủ thông tin.
-- **Postcondition:** tạo lịch với ID duy nhất/trạng thái xác nhận, không vượt capacity.
-- **Ngoại lệ:** (1) slot hết chỗ; (2) session hết hạn hoặc mạng timeout sau commit.
+Expect **larger touch targets**, **high contrast/brightness readable in direct sun**, **resilient scanning under vibration/drops**, and **audio/haptic feedback** if the environment permits. Verify on **real devices** under scenario conditions, not just desktops.
 
-Trường hợp timeout cần giao thức tra kết quả/idempotency vì không chứng minh request thất bại.
+### Exercise 5 — User story
 
-### Bài 7 — Bất biến slot
+> As a support agent, I want to look up a customer's request status by reference code so I can explain progress clearly.
 
-Với mỗi slot `s`:
+Needs clarification: who may query, role/tenant scoping, whether private details appear, which statuses exist, max staleness, and whether viewing history or editing is permitted.
+
+### Exercise 6 — Use case
+
+- **Trigger:** patient clicks confirm on selected slot.
+- **Precondition:** authenticated, valid slot, required info present.
+- **Postcondition:** creates appointment with unique ID/confirmed status within capacity.
+- **Exceptions:** (1) slot filled; (2) session expired or network timeout post-commit.
+
+Timeouts require status-lookup/idempotency protocols rather than assuming the request failed.
+
+### Exercise 7 — Slot invariant
+
+For each slot `s`:
 
 \[
 0\le \operatorname{confirmedCount}(s)\le \operatorname{capacity}(s).
 \]
 
-Nếu capacity=1, confirmedCount không bao giờ vượt 1 tại các trạng thái commit hợp lệ. Việc **check trước write** trên snapshot cũ không đủ bảo vệ race; cần transaction/điều kiện đồng bộ.
+When capacity=1, `confirmedCount` never exceeds 1 across committed states. **Check-before-write** on stale snapshots fails against races; enforce with transactions/concurrency controls.
 
-### Bài 8 — State machine
+### Exercise 8 — State machine
 
-Không được tự chuyển `COMPLETED→CANCELLED` vì có thể phá logic thanh toán, hồ sơ và audit. Acceptance criterion:
+Never allow `COMPLETED→CANCELLED` arbitrarily, as it corrupts billing, records, and audits. Acceptance criterion:
 
-> Given order ở trạng thái COMPLETED; When người dùng yêu cầu hủy; Then hệ thống từ chối theo mã lỗi quy định, không đổi trạng thái và không tạo refund.
+> Given an order in `COMPLETED` status; When the user requests cancellation; Then the system rejects with the defined error code, preserves state, and creates no refund.
 
-Nếu chính sách thực tế cho phép hoàn trả sau hoàn tất, đó thường là **workflow refund riêng**, cần đặc tả.
+If policy permits post-completion returns, specify a separate **refund workflow**.
 
-### Bài 9 — API contract
+### Exercise 9 — API contract
 
-Ít nhất:
+At least:
 
-1. Slot không tồn tại.
-2. Slot hết capacity hoặc request cạnh tranh.
-3. User thiếu authentication/authorization.
-4. Body thiếu/sai kiểu `slot_id`.
-5. Retry cùng idempotency key và payload.
-6. Cùng key nhưng payload khác.
-7. Phụ thuộc DB lỗi hoặc kết quả commit chưa rõ.
+1. Non-existent slot.
+2. Slot out of capacity or concurrent race.
+3. Missing authentication/authorization.
+4. Missing/invalid `slot_id` type.
+5. Retry with same idempotency key and payload.
+6. Same key with differing payload.
+7. DB dependency error or uncertain commit outcome.
 
-Mỗi trường hợp cần **response/status và postcondition**, không chỉ một mã HTTP.
+Each case needs **responses/statuses and postconditions**, not just an HTTP code.
 
-### Bài 10 — Negative requirement
+### Exercise 10 — Negative requirement
 
-> FR-SEC-01: Với mọi user đã xác thực thuộc tenant A nhưng không có quyền được ủy quyền tới tenant B, API không được trả nội dung tài liệu thuộc tenant B qua endpoint detail, list, search hoặc export, theo bộ chính sách và test matrix đã xác định.
+> `FR-SEC-01`: For any authenticated user in tenant A lacking explicit authorization to tenant B, the API must never return tenant B document contents across detail, list, search, or export endpoints, per defined policy and test matrix.
 
-Nêu **action, resource scope và ranh giới** rõ hơn “Không lộ dữ liệu”.
+Explicit **actions, resource scopes, and boundaries** beat "Never leak data."
 
-### Bài 11 — Performance measurable
+### Exercise 11 — Measurable performance
 
-> Tại workload 70% search, 30% detail với 300 client đồng thời, dataset D và môi trường E, p95 latency search đo từ API gateway phải dưới 1,2 giây trong bài test 20 phút, error rate dưới 1%.
+> Under a 70% search / 30% detail mix with 300 concurrent clients, dataset D, and environment E, search API p95 latency measured at the API gateway must be under 1.2 seconds over a 20-minute run with error rate below 1%.
 
-Cần xác minh số liệu giả định, tải/arrival pattern, môi trường, cache state và điểm đo. **Không tự lấy 1,2 giây làm chuẩn** nếu chưa nghiên cứu mục tiêu thực.
+Verify assumed figures, arrival patterns, environment, cache state, and measurement points. **Never treat 1.2 s as a universal standard** without real goal research.
 
-### Bài 12 — Concurrency khác throughput
+### Exercise 12 — Concurrency differs from throughput
 
-300 client có thể mỗi người gửi một request sau 10 giây hoặc liên tục 10 request/s; số request/s khác nhau. Throughput còn phụ thuộc **thời gian trong hệ, request pattern, think time và bottleneck**. Dưới giả định ổn định, quan hệ trung bình có thể xem bằng Little's Law.
+300 clients might send one request every 10 seconds or 10 req/s continuously—yielding vastly different req/s. Throughput depends on **time in system, request patterns, think time, and bottlenecks**. Under steady state, averages relate via Little's Law.
 
-### Bài 13 — Little's Law
+### Exercise 13 — Little's Law
 
 \[
-L=\lambda W=200\times0.15=\boxed{30\ \text{request trung bình}}.
+L=\lambda W=200\times0.15=\boxed{30\ \text{average requests}}.
 \]
 
-Điều kiện quan trọng: hệ ở trạng thái ổn định/thống kê phù hợp và đại lượng được đo trên cùng boundary.
+Key condition: steady-state/valid statistical window with both quantities measured across the exact same boundary.
 
-### Bài 14 — p95
+### Exercise 14 — p95
 
-**Không.** p95 dưới 500 ms không bảo đảm mọi request dưới 500 ms; phần đuôi có thể cao hơn. Có thể cần p99, tỷ lệ vượt ngưỡng, deadline/timeout hoặc giá trị maximum được định nghĩa và đo thích hợp.
+**No.** p95 under 500 ms allows the slowest 5% to exceed 500 ms. Pair with p99, exceedance rates, deadlines/timeouts, or defined maximums.
 
-### Bài 15 — Error budget
+### Exercise 15 — Error budget
 
 \[
 500000\times(1-0.999)
 =500000\times0.001
-=\boxed{500\ \text{request không đạt}}.
+=\boxed{500\ \text{failed requests}}.
 \]
 
-Đó là ngân sách theo **tỷ lệ request của SLI**, không phải quota lỗi nghiệp vụ được phép tùy ý.
+This is a **ratio-based SLI budget**, not an allowance to arbitrarily fail 500 business transactions.
 
-### Bài 16 — Availability kiểu thời gian
+### Exercise 16 — Time-based availability
 
 \[
 30\times24\times60\times(1-0.9995)
 =43200\times0.0005
-=\boxed{21.6\ \text{phút}}.
+=\boxed{21.6\ \text{minutes}}.
 \]
 
-Chỉ đúng với **30 ngày liên tục, SLI đo theo thời gian** và định nghĩa mẫu đo như giả định. Không áp dụng trực tiếp cho SLI theo giao dịch hoặc kỳ chỉ tính giờ làm việc.
+Holds strictly for **continuous 30-day time-based SLIs** under the assumed sample. Does not apply directly to request-based SLIs or business-hours schedules.
 
-### Bài 17 — RTO/RPO
+### Exercise 17 — RTO/RPO
 
-**RTO 20 phút:** mục tiêu khôi phục dịch vụ tới trạng thái đã xác định không quá khoảng thời gian đó sau sự cố thuộc phạm vi. **RPO 5 phút:** mức dữ liệu có thể mất theo thang thời gian phục hồi không vượt mục tiêu tương ứng trong mô hình đã định. Không thay kiểm thử backup/restore thật và định nghĩa điểm sự cố.
+**20-minute RTO:** target to restore service to agreed operational state within 20 minutes of an in-scope incident. **5-minute RPO:** maximum data loss measured backward in time from the incident under the defined failure model. Neither replaces real backup/restore tests or incident boundary definitions.
 
-### Bài 18 — Object authorization
+### Exercise 18 — Object authorization
 
-Đây là lỗi **Broken Object Level Authorization/IDOR**. Acceptance test:
+This is **Broken Object Level Authorization / IDOR**. Acceptance test:
 
-> Given user A đã xác thực và record R thuộc user B/tenant B; When user A gửi GET /records/R; Then API không trả dữ liệu R, không có side effect trái phép và audit kết quả theo policy.
+> Given authenticated user A and record R belonging to user B / tenant B; When user A sends `GET /records/R`; Then the API returns none of R's data, causes no unauthorized side effects, and logs an audit event per policy.
 
-### Bài 19 — Privacy
+### Exercise 19 — Privacy
 
-**Không.** Cần hỏi: dữ liệu được thu cho mục đích nào, ai được quyền đọc/chia sẻ, lưu bao lâu và xóa bằng cách nào? Có sao chép sang log/export/backup hoặc đối tác ngoài không? Encryption không tự giải quyết data minimization, authorization và retention.
+**No.** Ask: for what purpose is data collected; who may read or share it; how long is it retained and how is it deleted? Are copies sent to logs, exports, backups, or third parties? Encryption alone does not solve data minimization, authorization, and retention.
 
-### Bài 20 — Usability scenario
+### Exercise 20 — Usability scenario
 
-Ví dụ:
+Example:
 
-> Nhóm bệnh nhân dùng smartphone lần đầu, được yêu cầu tìm và xác nhận một lịch hẹn trong test plan U trên thiết bị/mạng được định nghĩa; tỷ lệ hoàn thành đúng không cần hướng dẫn đạt ít nhất 85% trong tối đa 5 phút.
+> First-time smartphone patients are asked to find and confirm an appointment under test plan U on defined devices/networks; unaided task completion reaches at least 85% within 5 minutes.
 
-Các ngưỡng là **minh họa**; trước triển khai phải xác nhận cỡ mẫu, cách chọn người, điều kiện test, tiêu chí “thành công” và mức độ tin cậy.
+Numbers are **illustrative**; verify sample size, recruitment, test conditions, completion criteria, and statistical confidence beforehand.
 
-### Bài 21 — Accessibility
+### Exercise 21 — Accessibility
 
-Bốn ví dụ:
+Four examples:
 
-1. Mọi điều khiển có thể thao tác bằng bàn phím, không kẹt focus.
-2. Thứ tự focus theo luồng hợp lý.
-3. Trường input có nhãn và liên kết với lỗi để screen reader đọc được.
-4. Trạng thái cập nhật, lỗi và xác nhận được thông báo mà không chỉ dùng màu sắc.
+1. All controls reachable and operable via keyboard with zero focus traps.
+2. Focus moves in logical flow order.
+3. Inputs carry programmatic labels linked to errors for screen readers.
+4. Status updates, errors, and confirmations are announced without relying solely on color.
 
-Cần kiểm trên matrix browser/screen reader và những tiêu chí khả năng tiếp cận được áp dụng, không dựa hoàn toàn vào kiểm thử tự động.
+Verify across browser/screen-reader matrices and applicable accessibility criteria rather than automated tools alone.
 
-### Bài 22 — Localization
+### Exercise 22 — Localization
 
-Ngoài dịch nội dung, cần xét **định dạng ngày giờ/múi giờ**, định dạng số và tiền tệ, độ dài chuỗi/giao diện, quy ước địa chỉ/số điện thoại, lịch nghỉ, đơn vị đo và phương thức thanh toán phù hợp địa phương.
+Beyond translated strings, examine **date/time and timezone formats**, number and currency formats, string length/layout expansion, address/phone conventions, holidays, measurement units, and local payment methods.
 
-### Bài 23 — Maintainability
+### Exercise 23 — Maintainability
 
-“Code sạch” là nhận xét chủ quan thiếu điều kiện đo. Một yêu cầu cụ thể hơn:
+"Clean code" is subjective and unmeasurable. A more concrete requirement:
 
-> Quy tắc thời hạn hủy lịch phải có một nguồn policy được kiểm soát phiên bản; thay từ 24 giờ sang 12 giờ không cần chỉnh logic rải rác qua nhiều service; bộ test ranh giới và hồi quy phải đạt trong pipeline trước release.
+> Cancellation window policy must live in a single version-controlled source; changing from 24 hours to 12 hours requires no scattered logic edits across services, and boundary/regression tests must pass in the pre-release pipeline.
 
-Đây vẫn là một điều kiện thiết kế/chất lượng cần thảo luận với team, không phải mọi phần mềm đều bắt buộc có cách cấu hình giống nhau.
+This remains a design/quality condition to align with the engineering team—not every system needs identical configuration machinery.
 
-### Bài 24 — Observability
+### Exercise 24 — Observability
 
-Cần **metrics** như error rate/latency/queue depth, **structured logs** với error code và request ID, **distributed traces** qua các dependency. Không log mật khẩu, session token, nội dung hồ sơ nhạy cảm hoặc dữ liệu riêng tư không cần thiết.
+Include **metrics** (error rate, latency, queue depth), **structured logs** (error codes, request IDs), and **distributed traces** across dependencies. Never log passwords, session tokens, sensitive record bodies, or unnecessary personal data.
 
-### Bài 25 — Timestamp
+### Exercise 25 — Timestamps
 
-Cần quy định **epoch** (ví dụ Unix epoch), **đơn vị** (second/millisecond), kiểu signed/unsigned và khoảng giá trị, **timezone/UTC convention**, nguồn clock và ý nghĩa (`created_at`, `measured_at` hay `ingested_at`). Một con số đơn lẻ có thể được giải mã đúng kiểu nhưng sai ý nghĩa.
+Specify **epoch** (e.g., Unix epoch), **units** (seconds vs. milliseconds), signed/unsigned bounds, **timezone/UTC convention**, clock source, and semantic meaning (`created_at`, `measured_at`, or `ingested_at`). A bare number can parse cleanly yet carry the wrong meaning.
 
-### Bài 26 — Offline tiến độ học
+### Exercise 26 — Offline study progress
 
-Cần xác nhận:
+Clarify:
 
-1. Nội dung/tác vụ nào được phép dùng offline.
-2. Dữ liệu lưu ở thiết bị có bảo vệ và retention thế nào.
-3. Khi nào xem kết quả là saved local hay committed trên server.
-4. Cách xử lý thay đổi concurrent/duplicate/out-of-order.
-5. Quyền xem nội dung khi enrollment bị thu hồi.
-6. Cách thông báo pending sync và lỗi cho user.
+1. Which content/actions work offline.
+2. How device-stored data is protected and retained.
+3. When progress counts as saved locally vs. server-committed.
+4. How concurrent, duplicate, or out-of-order updates resolve.
+5. Content access when enrollment is revoked.
+6. How pending sync and errors surface to users.
 
-“Có offline” không định nghĩa các chính sách này.
+"Supports offline" leaves all of these policies undefined.
 
-### Bài 27 — Kiểm chứng mong muốn người dùng
+### Exercise 27 — Validating user wishes
 
-Có thể phỏng vấn/quan sát các tác vụ đặt lịch thật và kiểm tra **tần suất nhu cầu gợi ý**, sau đó dùng prototype usability test hoặc thí nghiệm có đo **task success, thời gian và tỷ lệ chọn gợi ý**. Cần xem mẫu có đại diện không; không xem câu nói “tất cả” là dữ liệu thống kê.
+Interview/observe actual booking tasks to measure **how often recommendation needs arise**, then run prototype usability tests or controlled trials measuring **task success, duration, and suggestion adoption**. Check sample representativeness; never treat "everyone wants it" as statistical data.
 
-### Bài 28 — Assumption log
+### Exercise 28 — Assumption log
 
-| ID | Giả định | Rủi ro khi sai | Cách kiểm chứng |
+| ID | Assumption | Risk if wrong | Verification |
 | --- | --- | --- | --- |
-| A-EMAIL-01 | Tất cả bệnh nhân có email dùng được | Không nhận xác nhận, bỏ dở đăng ký, không đáp ứng nhóm không có email | Khảo sát dữ liệu đăng ký thực, phỏng vấn người dùng và lễ tân |
+| `A-EMAIL-01` | All patients have usable email | Miss confirmations, drop out of signup, exclude non-email users | Audit real signup data; interview patients and receptionists |
 
-Có owner và deadline xử lý; nếu sai, cần lựa chọn xác nhận bằng SMS, giấy hoặc phương thức khác với policy thích hợp.
+Include an owner and deadline; if false, prepare SMS, paper, or alternative confirmation policies.
 
-### Bài 29 — Các tiêu chí bị vi phạm
+### Exercise 29 — Violated criteria
 
-Câu quá mơ hồ về “cực nhanh”, “mọi thiết bị”, “rất ít” và “an toàn tuyệt đối”; không có **điểm đo, ngưỡng, workload, bối cảnh hay threat model**. Các điều kiện có thể mâu thuẫn về tài nguyên/chi phí, và khả thi chưa được chứng minh. Cần tách nhiều yêu cầu có scope và người duyệt.
+Too vague on "ultra-fast," "all devices," "tiny," and "100% secure"; lacks **measurement points, thresholds, workloads, contexts, and threat models**. Goals may conflict on resources/cost, and feasibility is unproven. Split into scoped, owned requirements.
 
-### Bài 30 — Given–When–Then
+### Exercise 30 — Given–When–Then
 
 ```gherkin
-Scenario: Hủy lịch trong thời hạn
-  Given cuộc hẹn A thuộc người dùng đã xác thực
-    And cuộc hẹn CONFIRMED
-    And còn hơn 12 giờ theo clock/policy đã định
-  When người dùng yêu cầu hủy A
-  Then A chuyển thành CANCELLED
-    And không có thao tác hoàn tiền trùng
+Scenario: Cancel appointment within window
+  Given appointment A belongs to the authenticated user
+    And A is CONFIRMED
+    And more than 12 hours remain per defined clock/policy
+  When the user requests cancellation of A
+  Then A transitions to CANCELLED
+    And no duplicate refund triggers
 
-Scenario: Từ chối hủy lịch quá hạn
-  Given cuộc hẹn B thuộc người dùng đã xác thực
-    And cuộc hẹn CONFIRMED
-    And còn 2 giờ trước khi khám
-  When người dùng yêu cầu hủy B
-  Then API từ chối với APPOINTMENT_CANCELLATION_WINDOW_CLOSED
-    And B vẫn CONFIRMED
+Scenario: Reject cancellation past cutoff
+  Given appointment B belongs to the authenticated user
+    And B is CONFIRMED
+    And 2 hours remain before the appointment
+  When the user requests cancellation of B
+  Then the API rejects with APPOINTMENT_CANCELLATION_WINDOW_CLOSED
+    And B stays CONFIRMED
 ```
 
-Ngưỡng 12 giờ được giả định cho bài. Để triển khai phải xử lý đúng **thời điểm bằng ngưỡng**, timezone và hai request cạnh tranh.
+The 12-hour cutoff is assumed for the exercise. Implementation must pin **exact boundary equality**, timezones, and concurrent requests.
 
-### Bài 31 — Quality scenario khi mất node
+### Exercise 31 — Quality scenario for node loss
 
-Một lời giải:
+Sample solution:
 
-- **Source:** failure injection do nhóm thử nghiệm.
-- **Stimulus:** một application node bị kill.
-- **Environment:** cụm 3 node, DB khỏe, 200 req/s theo workload W.
-- **Artifact:** API tìm kiếm slot.
-- **Response:** traffic được chuyển sang node còn lại, không trả dữ liệu sai.
-- **Measure:** trong ≤30 giây error rate/latency quay về ngưỡng đã định theo test plan.
+- **Source:** fault injection by test team.
+- **Stimulus:** one application node killed.
+- **Environment:** 3-node cluster, healthy DB, 200 req/s workload W.
+- **Artifact:** slot search API.
+- **Response:** traffic fails over to healthy nodes without returning wrong data.
+- **Measure:** within ≤30 seconds error rate and latency return inside test-plan thresholds.
 
-Mọi ngưỡng phải được thỏa thuận, và bài thử cần cho phép đo **thời gian từ lúc lỗi tới lúc phục hồi**.
+Agree on all thresholds beforehand and measure **time from fault injection to recovery**.
 
-### Bài 32 — Traceability
+### Exercise 32 — Traceability
 
-`UR-01→FR-02→T-07` nối **nhu cầu người dùng → yêu cầu hệ thống → bằng chứng test**. Khi FR-02 đổi, phải xem lại UX/domain rule, thiết kế/APIs, test T-07 và các test liên quan, requirement chất lượng phụ thuộc, compatibility và phê duyệt.
+`UR-01→FR-02→T-07` connects **user need → system requirement → test evidence**. When `FR-02` changes, review UX/domain rules, designs/APIs, `T-07` and sibling tests, dependent quality requirements, compatibility, and sign-offs.
 
-### Bài 33 — MoSCoW
+### Exercise 33 — MoSCoW
 
-Một phân loại minh họa:
+Illustrative split:
 
-- Không overbooking: **Must** nếu đó là invariant bắt buộc.
-- Đề xuất ghế yêu thích: **Could** nếu phiên bản đầu cần đặt chỗ đúng là chủ yếu.
-- Email nhắc: **Should** nếu giúp giảm no-show nhưng không phải điều kiện chấp nhận chính.
+- No overbooking: **Must** if mandatory invariant.
+- Favorite-seat suggestions: **Could** when v1 prioritizes accurate booking.
+- Reminder emails: **Should** if reducing no-shows without blocking core booking.
 
-Trong sản phẩm khác, nhắc lịch có thể là Must nếu hợp đồng dịch vụ yêu cầu. Phân loại phụ thuộc **mục tiêu phiên bản/rủi ro/điều kiện pháp lý**, không phải tính năng tự có ưu tiên cố định.
+In another product, reminders might be `Must` if contractually required. Priority depends on **release goals, risks, and legal terms**, not intrinsic feature traits.
 
-### Bài 34 — Cache vs tính đúng tồn kho
+### Exercise 34 — Cache vs. inventory correctness
 
-Có thể dùng cache 20 s để **hiển thị danh sách dự kiến** nếu UX ghi rõ độ mới và sai lệch được chấp nhận. Nhưng quyết định **bán một chỗ cuối** phải giữ invariant ở điểm commit trong nguồn trạng thái được phối hợp. Không được dựa chỉ vào dữ liệu cache stale để xác nhận bán.
+A 20 s cache works for **showing tentative listings** if UX communicates freshness and staleness is acceptable. Yet confirming the **final seat sale** must protect the invariant at commit against coordinated authoritative state—never rely solely on stale cache data.
 
-### Bài 35 — Technical spike
+### Exercise 35 — Technical spike
 
-Câu hỏi: “API đối tác có cung cấp cách giữ một slot với khả năng không vượt capacity dưới hai request cạnh tranh và retry không?” Kết quả cần: hợp đồng API, thử race/failure, tốc độ, error semantics, điều kiện rollback và các hạn chế. Nếu không đạt, báo rủi ro và phương án đổi protocol/đối tác hoặc thay phạm vi chức năng.
+Question: "Does the partner API provide a way to reserve a slot without exceeding capacity under concurrent requests and retries?" Output: API contract, race/failure trials, latency, error semantics, rollback rules, and limits. If lacking, report risks and propose protocol/partner changes or scope adjustments.
 
-### Bài 36 — Change impact
+### Exercise 36 — Change impact
 
-Ít nhất cần rà:
+Check at least:
 
-1. UI thông báo thời hạn.
-2. Logic API validation/hủy lịch.
-3. DB transaction/rule tại điểm commit.
-4. Jobs/reminders và timezone.
-5. Refund/fee policy.
-6. Test ranh giới và hồi quy.
-7. Tài liệu hỗ trợ khách hàng.
-8. Lịch đã tạo trước ngày áp dụng, chính sách migration.
+1. UI cutoff notices.
+2. API validation/cancellation logic.
+3. DB transactions/rules at commit.
+4. Scheduled jobs/reminders and timezones.
+5. Refund/fee policies.
+6. Boundary and regression tests.
+7. Customer support documentation.
+8. Bookings created before the effective date and migration policies.
 
-Người sở hữu cần quyết định khi nào **quy tắc mới có hiệu lực** và có áp cho lịch cũ không.
+Owners must decide when the **new rule takes effect** and whether it applies retroactively.
 
-### Bài 37 — Unit test chưa đủ
+### Exercise 37 — Unit tests are insufficient
 
-Cần **integration/concurrency tests** chạy nhiều yêu cầu hủy/đổi trạng thái cạnh tranh và kiểm postcondition DB trong transaction; có thể cần **conditional update, optimistic locking/version hoặc cơ chế locking** phù hợp tại điểm commit. Một hàm `may_cancel` đúng ở đơn luồng vẫn có thể chạy trên trạng thái cũ.
+Add **integration/concurrency tests** racing cancellations and state changes against DB postconditions inside transactions; apply **conditional updates, optimistic locking/versions, or appropriate locking** at commit. A single-threaded `may_cancel` check still reads stale state.
 
-### Bài 38 — Checkout timeout
+### Exercise 38 — Checkout timeout
 
-Ví dụ:
+Examples:
 
-> FR-PAY-01: Mỗi ý định thanh toán có idempotency key ổn định theo customer/order và hợp đồng; khi client retry cùng key, hệ phải trả trạng thái/kết quả đã được ghi bền hoặc đang xử lý, không tạo thêm lần charge độc lập.
+> `FR-PAY-01`: Each payment intent carries a stable idempotency key scoped by customer/order and contract; when a client retries the same key, the system returns the durably recorded outcome/status or in-progress state without triggering an independent second charge.
 
-> FR-PAY-02: Khi gateway response không xác định vì timeout, order phải có trạng thái `PAYMENT_RECONCILING` hoặc tương đương, có cơ chế đối soát với provider; không tự tuyên bố PAID hay FAILED khi thiếu bằng chứng.
+> `FR-PAY-02`: When the gateway response is indeterminate due to timeout, the order enters `PAYMENT_RECONCILING` or equivalent with provider reconciliation; never declare `PAID` or `FAILED` without evidence.
 
-Thiết kế còn phải giải quyết **provider idempotency, scope key, unique constraints và callbacks đến trễ**.
+Design must also address **provider idempotency, key scoping, unique constraints, and late callbacks**.
 
-### Bài 39 — Xung đột tiến độ đa thiết bị
+### Exercise 39 — Cross-device progress conflicts
 
-Hai đồng hồ có thể lệch, và timestamp phản ánh **giờ tại thiết bị**, không đảm bảo thao tác nào là mới nhất theo quan hệ nghiệp vụ. Dùng last-write-wins có thể xóa thay đổi hợp lệ. Cần quy tắc version/merge theo **loại progress**, chẳng hạn trạng thái completed có thể chỉ tăng trong một số workflow, nhưng câu trả lời quiz có thể cần giữ các phiên bản hoặc giải quyết xung đột riêng.
+Two device clocks can skew, and timestamps reflect **local device time**, not business causal ordering. Wall-clock last-write-wins can erase valid progress. Define per-**progress-type** version/merge rules—for example, completion may be monotonic in some flows while quiz answers may retain versions or resolve conflicts explicitly.
 
-### Bài 40 — Ứng dụng kết quả xét nghiệm
+### Exercise 40 — Lab results app
 
-Một phác thảo có thể gồm:
+An outline could include:
 
-**Stakeholder:** bệnh nhân, nhân viên y tế/laboratory, bộ phận bảo mật/vận hành. Có thể thêm người đại diện hợp pháp, quản lý và nhóm hỗ trợ tiếp cận.
+**Stakeholders:** patients, clinicians/lab staff, security/operations. Optionally legal representatives, managers, and accessibility specialists.
 
-**Yêu cầu chức năng:**
+**Functional requirements:**
 
-1. Bệnh nhân đã xác thực xem danh sách kết quả thuộc quyền.
-2. Mở chi tiết kết quả với đơn vị, khoảng tham chiếu và ngày đo.
-3. Tải bản kết quả được phép theo chính sách.
-4. Nhận thông báo khi kết quả được phát hành, không đưa dữ liệu y tế nhạy cảm vào notification ngoài quy định.
+1. Authenticated patients view their own authorized result list.
+2. Open result details showing values, units, reference ranges, and test date.
+3. Download permitted result reports per policy.
+4. Receive notifications when results release without leaking sensitive clinical text in push payloads beyond policy.
 
-**Yêu cầu chất lượng/bối cảnh minh họa:**
+**Illustrative quality/context requirements:**
 
-1. Trên matrix smartphone M và mạng thử N, p95 tải danh sách dưới 1,5 s tại workload W.
-2. Người dùng thuộc tài khoản A không thể truy cập kết quả của B qua đổi object ID; test cross-account/tenant trong phạm vi policy đạt.
-3. Luồng xem kết quả có thể dùng bằng bàn phím/screen reader theo tiêu chí truy cập được chọn.
-4. Trong failure model F, hệ có quy trình backup/restore đáp ứng RPO/RTO đã xác nhận; không ghi kết quả xét nghiệm nguyên văn vào logs.
+1. On smartphone matrix M and test network N, list p95 loads under 1.5 s at workload W.
+2. Account A cannot access B's results by swapping object IDs; cross-account/tenant tests within policy scope pass.
+3. Result viewing works via keyboard/screen reader per selected accessibility criteria.
+4. Under failure model F, backup/restore meets confirmed RPO/RTO; raw lab results never appear in logs.
 
-Các ngưỡng/matrix là **đề xuất hình thức**, không tự là tiêu chuẩn cho phần mềm y tế.
+Thresholds/matrices are **formal templates**, not automatic clinical software standards.
 
-**Câu hỏi mở:**
+**Open questions:**
 
-- Khi nào kết quả được phép công bố: ngay khi phòng lab có số đo hay sau khi bác sĩ duyệt?
-- Người đại diện/phụ huynh được xem kết quả của người khác trong trường hợp nào?
-- Kết quả đã phát hành có thể bị sửa/thu hồi không, và lịch sử thể hiện thế nào?
+- When may results publish: immediately from the lab or after clinician sign-off?
+- When may legal proxies/parents view another person's results?
+- Can released results be amended or retracted, and how is history displayed?
 
 **Acceptance tests:**
 
-1. Bệnh nhân A đã đăng nhập, tìm ID kết quả của B và yêu cầu đọc → API từ chối/không lộ dữ liệu B, ghi audit theo chính sách.
-2. Một kết quả đã được phê duyệt và phát hành → bệnh nhân đúng quyền xem được giá trị/đơn vị/trạng thái có nguồn rõ; một kết quả chưa được công bố không bị lộ qua list, detail hay export.
+1. Logged-in patient A queries patient B's result ID → API denies/hides B's data and audits per policy.
+2. Approved, released result → authorized patient views exact value, unit, status, and source; unreleased results never leak via list, detail, or export.
 
-Để làm hệ thống thật, cần nghiên cứu người dùng y tế, đánh giá quy định/quy trình công bố, kiểm thử bảo mật và những kiểm soát thích hợp với mức rủi ro. **“Có app xem kết quả” không đủ để định nghĩa một sản phẩm đúng và an toàn.**
+Real medical systems require clinical user research, release-regulation review, security testing, and risk-matched controls. **"Has a results app" never suffices to define a right, safe product.**
 
-**Tổng kết bài tập:** Khi phát biểu một yêu cầu, hãy chỉ ra **bài toán nào nó phục vụ, điều kiện áp dụng, hành vi hoặc thuộc tính cần đạt, mức đo và bằng chứng kiểm tra**. Nhờ vậy quyết định kỹ thuật được đánh giá theo kết quả thật thay vì trực giác.
+**Exercise summary:** Whenever stating a requirement, identify **the problem it serves, applicable conditions, target behavior or quality, measurement levels, and verification evidence**. Technical choices can then be judged by real outcomes rather than gut feeling.
 
-## 45. Checklist xây dựng bộ yêu cầu đáng tin và có thể nghiệm thu
+## 45. Checklist for reliable, verifiable requirements
 
-Một tài liệu yêu cầu chỉ có ích khi nó giúp **đưa ra quyết định và kiểm chứng**. Sử dụng checklist theo từng vòng khám phá, thiết kế, triển khai, nghiệm thu và vận hành.
+A requirements document helps only when it drives **decisions and verification**. Apply this checklist across discovery, design, implementation, acceptance, and operations.
 
-### A. Vấn đề, mục tiêu và nguồn yêu cầu
+### A. Problems, goals, and requirement sources
 
-1. **Vấn đề hiện tại là gì?** Có ví dụ hoặc bằng chứng về ảnh hưởng thực?
-2. **Mục tiêu mong muốn là gì?** Phân biệt kết quả nghiệp vụ với một nút/API/giải pháp.
-3. **Ai quyết định và ai chịu tác động?** Có đủ direct/indirect users, domain experts, QA, vận hành và bảo mật?
-4. **Nguồn từng requirement là gì?** Phỏng vấn, số liệu, tài liệu hợp đồng hay assumption?
-5. **Câu nào là fact, câu nào là giả định?** Assumption rủi ro cao có owner/deadline?
-6. **Có phỏng vấn/quan sát người dùng thật không?** Không chỉ nghe cấp quản lý hoặc người mua.
-7. **Có xác định tiêu chí thành công của sản phẩm không?** Không chỉ hoàn thành backlog.
+1. **What is the current problem?** Are there concrete examples or evidence of real impact?
+2. **What is the desired outcome?** Separated business outcomes from buttons, APIs, or tech solutions?
+3. **Who decides and who is impacted?** Included direct/indirect users, domain experts, QA, ops, and security?
+4. **What is each requirement's source?** Interviews, metrics, contracts, or assumptions?
+5. **Which statements are facts vs. assumptions?** Do high-risk assumptions have owners and deadlines?
+6. **Were real users interviewed/observed?** Not just managers or buyers?
+7. **Are product success criteria defined?** Beyond merely clearing a backlog?
 
-### B. Bối cảnh sử dụng
+### B. Context of use
 
-8. **Ai sử dụng?** Kỹ năng, khả năng tiếp cận, vai trò, mục tiêu và nguy cơ nếu làm sai?
-9. **Tác vụ thường diễn ra thế nào?** Có workflow thật, thao tác ngoài hệ thống và ngoại lệ?
-10. **Người dùng ở đâu, khi nào?** Ánh sáng, tiếng ồn, áp lực thời gian, gián đoạn?
-11. **Thiết bị/mạng nào nằm trong phạm vi?** Có matrix hỗ trợ và đo thực tế?
-12. **Có trường hợp offline/slow network không?** Chức năng nào vẫn chạy, dữ liệu nào được sync?
-13. **Có nhiều ngôn ngữ, timezone, locale không?** Đã xác định format và cách hiển thị?
-14. **Một người có thể dùng nhiều thiết bị hoặc nhiều phiên không?** Có conflict/state policy?
-15. **Có stakeholder không dùng UI nhưng phụ thuộc kết quả không?** API consumer, báo cáo, vận hành, đối tác?
+8. **Who uses it?** Skills, accessibility needs, roles, goals, and consequences of error?
+9. **How do tasks unfold?** Real workflows, offline/manual steps, and exceptions?
+10. **Where and when?** Lighting, noise, time pressure, interruptions?
+11. **Which devices/networks are in scope?** Support matrix and real-world measurements?
+12. **Are there offline/weak-network cases?** Which functions stay available, what syncs?
+13. **Multiple languages, timezones, locales?** Formats and display rules specified?
+14. **Can one user use multiple devices/sessions?** Conflict and state policies defined?
+15. **Non-UI stakeholders depending on outputs?** API consumers, reports, ops, partners?
 
-### C. Yêu cầu chức năng
+### C. Functional requirements
 
-16. **Mỗi chức năng có actor/trigger/input/output không?**
-17. **Precondition và postcondition rõ chưa?**
-18. **Quy tắc nghiệp vụ có thể diễn đạt bằng logic/invariant không?**
-19. **Các transition trạng thái có hợp lệ và đầy đủ không?**
-20. **Có tách tài nguyên, thao tác và quyền cụ thể không?** Read không tự cho delete/export.
-21. **Dữ liệu có schema/đơn vị/định danh/version không?**
-22. **Tích hợp ngoài có contract và failure semantics không?**
-23. **Đã mô tả trường hợp input sai, không đủ quyền, timeout, retry và đua tranh chưa?**
-24. **Có cơ chế xác minh kết quả “unknown” không?** Không kết luận timeout là thất bại.
-25. **Có negative requirements để giữ invariants không?**
-26. **Một requirement có một ý chính, ID và người sở hữu không?**
+16. **Does each function state actor, trigger, input, and output?**
+17. **Are preconditions and postconditions clear?**
+18. **Can business rules be expressed as logic/invariants?**
+19. **Are state transitions valid and complete?**
+20. **Are resources, actions, and permissions separated?** Read does not grant delete/export.
+21. **Does data specify schemas, units, identifiers, and versions?**
+22. **Do external integrations specify contracts and failure semantics?**
+23. **Are bad inputs, unauthorized access, timeouts, retries, and races covered?**
+24. **Is there a way to resolve "unknown" states?** Never treat timeout as failure.
+25. **Are negative requirements present to guard invariants?**
+26. **Does each requirement have one main intent, an ID, and an owner?**
 
-### D. Yêu cầu chất lượng
+### D. Quality requirements
 
-27. **Performance đo tại đâu?** API, browser, end-to-end, DB hay hệ thống ngoài?
-28. **Có workload/dataset/environment/cửa sổ đo không?** Tránh p95 không có ngữ cảnh.
-29. **Có đủ latency, throughput, error và tài nguyên khi cần không?**
-30. **Availability đo theo phút hay tỷ lệ giao dịch?** Có SLI/SLO và scope?
-31. **Reliability/recoverability có failure model, RTO, RPO được thử không?**
-32. **Security có assets, threat model và object-level policy không?**
-33. **Privacy có data minimization, retention và quyền truy cập không?**
-34. **Usability đo trên người dùng/task/bối cảnh nào?**
-35. **Accessibility có tiêu chí/phiên bản, assistive technology và test matrix không?**
-36. **Compatibility, portability có phạm vi OS/browser/API version không?**
-37. **Maintainability/testability có tiêu chí phục vụ thay đổi và kiểm thử không?**
-38. **Observability có metrics/logs/traces phù hợp nhưng không lộ dữ liệu không?**
-39. **Mỗi quality scenario có stimulus, environment, response và measure không?**
+27. **Where is performance measured?** API, browser, E2E, DB, or external system?
+28. **Are workload, dataset, environment, and measurement window stated?** No contextless p95s.
+29. **Are latency, throughput, error rate, and resources covered as needed?**
+30. **Is availability measured in minutes or transaction ratios?** With SLI/SLO and scope?
+31. **Do reliability/recoverability have tested failure models, RTOs, and RPOs?**
+32. **Does security define assets, threat models, and object-level policies?**
+33. **Does privacy define data minimization, retention, and access rights?**
+34. **What users/tasks/contexts measure usability?**
+35. **Does accessibility specify criteria/versions, assistive tech, and test matrices?**
+36. **Do compatibility/portability list OS/browser/API version scopes?**
+37. **Do maintainability/testability specify change and verification criteria?**
+38. **Does observability capture metrics/logs/traces without leaking sensitive data?**
+39. **Does every quality scenario have stimulus, environment, response, and measure?**
 
-### E. Kiểm tra mâu thuẫn và đánh đổi
+### E. Checking conflicts and trade-offs
 
-40. **Hai yêu cầu có xung đột về độ trễ/nhất quán/bảo mật/chi phí không?**
-41. **Những invariant bắt buộc đã được phân biệt với mục tiêu tối ưu chưa?**
-42. **Tradeoff có bằng chứng đo và người chấp thuận không?**
-43. **Có constraint không thể thay (hợp đồng, pháp lý, thiết bị, tích hợp) không?**
-44. **Có giải pháp công nghệ được đưa vào yêu cầu quá sớm không?** Nếu có, nó thật sự là constraint hay chỉ đề xuất?
-45. **Các giả định khả thi kỹ thuật đã được thử qua spike/prototype chưa?**
-46. **Có khả năng rút phạm vi phiên bản mà không phá mục tiêu tối thiểu/an toàn không?**
+40. **Do any two requirements conflict on latency, consistency, security, or cost?**
+41. **Are mandatory invariants separated from optimization goals?**
+42. **Are trade-offs backed by measurements and explicit approvers?**
+43. **Are hard constraints (contractual, legal, hardware, integration) identified?**
+44. **Did tech solutions sneak into requirements prematurely?** Constraint or mere proposal?
+45. **Were technical feasibility assumptions tested via spikes/prototypes?**
+46. **Can release scope shrink without breaking core safety or minimal goals?**
 
-### F. Nghiệm thu, truy vết và thay đổi
+### F. Acceptance, traceability, and change
 
-47. **Mỗi chức năng có acceptance criteria positive/negative/boundary không?**
-48. **Test oracle là gì?** UI message hay DB transaction/outbox/business state thật?
-49. **Các yêu cầu chất lượng có phép đo, data và môi trường test được tái tạo không?**
-50. **Có test tải, security, usability, accessibility, resilience theo rủi ro không?**
-51. **Có traceability từ nhu cầu đến test và thành phần hệ thống không?**
-52. **Có người chịu trách nhiệm giải quyết câu hỏi mở không?**
-53. **Version/baseline yêu cầu và change log có được quản lý không?**
-54. **Khi requirement đổi, đã phân tích tác động lên UX, API, DB, tests, docs, vận hành chưa?**
-55. **Có phân biệt test passed với product outcome validated không?**
-56. **Có kế hoạch quan sát phản hồi sau release và điều chỉnh yêu cầu không?**
+47. **Does each function have positive, negative, and boundary acceptance criteria?**
+48. **What is the test oracle?** UI toast vs. DB transaction/outbox/real business state?
+49. **Do quality requirements have repeatable measurements, data, and test environments?**
+50. **Are load, security, usability, accessibility, and resilience tested per risk?**
+51. **Does traceability connect needs to tests and system components?**
+52. **Are accountable owners assigned to open questions?**
+53. **Are requirement versions/baselines and change logs managed?**
+54. **When requirements shift, is impact analyzed across UX, API, DB, tests, docs, and ops?**
+55. **Are passed tests distinguished from validated product outcomes?**
+56. **Is there a post-release feedback loop to adjust requirements?**
 
-### Bảng tự đánh giá nhanh
+### Quick self-check table
 
-| Nếu đề bài chỉ nói… | Hỏi thêm ngay |
+| If the prompt only says... | Ask immediately |
 | --- | --- |
-| “Có chức năng tìm kiếm” | Tìm theo field nào, lọc/phân trang, input sai, kết quả không tìm thấy? |
-| “Ứng dụng phải nhanh” | Latency của tác vụ nào, đo ở đâu, p95/p99, workload/môi trường nào? |
-| “Không được mất dữ liệu” | Sau lỗi nào, commit khi nào, RPO/RTO là gì? |
-| “Phải bảo mật” | Tài sản, principal, action, resource, tenant và threat model nào? |
-| “Dễ dùng trên mobile” | Người dùng, thiết bị, mạng, tác vụ và tỷ lệ thành công nào? |
-| “Hỗ trợ mọi trình duyệt” | Browser/version/matrix cụ thể được hỗ trợ? |
-| “Chạy offline” | Chức năng offline nào, lưu gì, sync/conflict/retention/quyền ra sao? |
-| “Đồng bộ theo thời gian thật” | Độ trễ tối đa, nguồn sự thật, clock/consistency model nào? |
-| “Có báo cáo” | Người nhận, công thức số liệu, lọc tenant, freshness và export nào? |
-| “Mọi yêu cầu đều quan trọng” | Mục tiêu phát hành, điều kiện Must, rủi ro và thứ tự phụ thuộc nào? |
-| “Khi làm xong sẽ nghiệm thu” | Kịch bản Given–When–Then, test oracle và người chấp thuận ở đâu? |
+| "Has search" | Search which fields, filters/pagination, bad inputs, empty results? |
+| "App must be fast" | Which task's latency, measured where, p95/p99, under what workload/env? |
+| "Never lose data" | Under which failures, when committed, what RPO/RTO? |
+| "Must be secure" | Which assets, principals, actions, resources, tenants, and threat model? |
+| "Easy to use on mobile" | Which users, devices, networks, tasks, and success rates? |
+| "Supports all browsers" | Exact browser/version support matrix? |
+| "Works offline" | Which offline functions, local storage, sync/conflict/retention/permissions? |
+| "Real-time sync" | Max latency, source of truth, clock/consistency model? |
+| "Has reports" | Recipients, formulas, tenant filtering, freshness, export formats? |
+| "Every requirement is top priority" | Release goals, Must criteria, risks, and dependency order? |
+| "We'll accept it when it's done" | Where are Given–When–Then scenarios, test oracles, and sign-off owners? |
 
-### Một khung requirement dễ dùng
+### A practical requirement template
 
 ```text
 ID:
-Tên:
-Nguồn / stakeholder:
-Mục tiêu liên quan:
+Title:
+Source / stakeholder:
+Related goal:
 Actor / resource / context:
-Điều kiện trước:
-Trigger / hành động:
-Kết quả và điều kiện sau:
-Lỗi / ngoại lệ / bất biến:
-Chất lượng / ngưỡng / môi trường áp dụng:
-Phụ thuộc và ràng buộc:
+Preconditions:
+Trigger / action:
+Outcome and postconditions:
+Errors / exceptions / invariants:
+Quality / thresholds / applicable environment:
+Dependencies and constraints:
 Acceptance criteria / test oracle:
-Ưu tiên / owner / trạng thái:
-Giả định / câu hỏi mở:
-Phiên bản / lịch sử thay đổi:
+Priority / owner / status:
+Assumptions / open questions:
+Version / change history:
 ```
 
-Không bắt buộc mọi dòng ở trên phải có trong mọi ticket. Hãy dùng mức chi tiết **tương xứng với rủi ro và quyết định cần đưa ra**.
+Not every ticket needs every field filled. Scale detail **proportionally to risk and decisions required**.
 
-## 46. Bảng thuật ngữ và bức tranh tổng kết
+## 46. Glossary and summary big picture
 
-### Những thuật ngữ quan trọng
+### Key terminology
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Requirement** | Cam kết/hành vi/điều kiện mà hệ thống hoặc quá trình phải đáp ứng theo phạm vi |
-| **Business goal** | Kết quả tổ chức muốn đạt, không phải một tính năng cụ thể |
-| **User need** | Điều người dùng cần đạt trong hoàn cảnh nhất định |
-| **Stakeholder** | Cá nhân/nhóm bị ảnh hưởng, có lợi ích hoặc quyền quyết định |
-| **Context of use** | Người dùng, nhiệm vụ, môi trường, thiết bị và hoàn cảnh sử dụng |
-| **Functional requirement** | Hành vi, dịch vụ, phản hồi và quy tắc mà hệ thống phải cung cấp |
-| **Quality requirement** | Thuộc tính/mức chất lượng cần đạt trong điều kiện được xác định |
-| **Non-functional requirement (NFR)** | Thuật ngữ thường dùng cho chất lượng/ràng buộc ngoài hành vi chức năng; ranh giới không luôn tuyệt đối |
-| **Constraint** | Giới hạn bắt buộc về kỹ thuật, tổ chức, pháp lý hoặc môi trường |
-| **Design decision** | Lựa chọn giải pháp/kiến trúc nhằm thỏa các yêu cầu |
-| **User story** | Cách diễn đạt nhu cầu qua vai trò, khả năng và lợi ích |
-| **Use case** | Tương tác actor–hệ thống để đạt một mục tiêu, với luồng/ngoại lệ |
-| **Precondition / postcondition** | Điều kiện trước / trạng thái phải đúng sau thao tác |
-| **Business rule** | Quy tắc logic/quy trình nghiệp vụ xác định hành vi hợp lệ |
-| **Invariant** | Điều kiện phải luôn đúng ở những trạng thái/điểm kiểm tra được định nghĩa |
-| **State machine** | Mô hình trạng thái và chuyển đổi hợp lệ của một đối tượng/quy trình |
-| **API contract** | Hợp đồng giao tiếp, dữ liệu, lỗi, auth và semantics giữa thành phần |
-| **Latency / throughput** | Thời gian hoàn tất một tác vụ / số tác vụ hoàn tất mỗi đơn vị thời gian |
-| **p95 / p99** | Percentile biểu diễn phần đuôi phân phối latency theo cách tính đã chọn |
-| **SLI / SLO / SLA** | Chỉ số dịch vụ / mục tiêu chỉ số / thỏa thuận cam kết dịch vụ |
-| **Error budget** | Phần không đạt mục tiêu cho phép theo phạm vi/kỳ đo của SLO |
-| **Reliability / availability** | Độ tin cậy hoạt động đúng / mức sẵn sàng cung cấp dịch vụ |
-| **RTO / RPO** | Mục tiêu thời gian khôi phục / mục tiêu điểm dữ liệu phục hồi |
-| **Usability** | Khả năng hoàn thành tác vụ hiệu quả, hiệu suất và hài lòng theo bối cảnh |
-| **Accessibility** | Khả năng sử dụng sản phẩm với những nhu cầu/khả năng khác nhau |
-| **Localization / internationalization** | Thích ứng sản phẩm cho địa phương / thiết kế hỗ trợ đa địa phương |
-| **Maintainability / testability** | Khả năng sửa đổi/bảo trì / khả năng kiểm chứng hành vi |
-| **Elicitation** | Thu thập và khai thác nhu cầu/yêu cầu từ stakeholder và bằng chứng |
-| **Persona / JTBD** | Mô hình nhóm người dùng / công việc-kết quả cần đạt trong tình huống |
-| **Acceptance criteria** | Điều kiện cụ thể để chấp nhận một yêu cầu/hạng mục |
-| **Test oracle** | Cơ sở xác định kết quả kiểm thử đúng hay sai |
-| **Quality attribute scenario** | Kịch bản stimulus–environment–response–measure để định lượng chất lượng |
-| **Traceability** | Liên kết nguồn nhu cầu, yêu cầu, thiết kế và kiểm thử |
-| **Technical spike / prototype** | Điều tra rủi ro kỹ thuật / mẫu thử để xác minh một số giả định |
-| **MoSCoW** | Một cách nhóm mức ưu tiên Must/Should/Could/Won't |
-| **Tradeoff** | Sự đánh đổi giữa mục tiêu/yêu cầu khi không thể tối ưu tất cả đồng thời |
-| **Baseline / change request** | Phiên bản yêu cầu làm mốc / đề nghị thay đổi có quản lý |
+| **Requirement** | A commitment, behavior, or condition a system or process must satisfy within scope |
+| **Business goal** | An outcome the organization seeks, rather than one concrete feature |
+| **User need** | What users must accomplish in a given situation |
+| **Stakeholder** | Person/group impacted by, interested in, or holding authority over the system |
+| **Context of use** | Users, tasks, environments, devices, and real-world usage circumstances |
+| **Functional requirement** | Behaviors, services, responses, and rules the system must provide |
+| **Quality requirement** | Attributes/quality levels required under stated conditions |
+| **Non-functional requirement (NFR)** | Common label for qualities/constraints beyond functional behavior; boundaries blur |
+| **Constraint** | Mandatory technical, organizational, legal, or environmental bound |
+| **Design decision** | Solution/architecture choice made to satisfy requirements |
+| **User story** | Need expression via role, capability, and benefit |
+| **Use case** | Actor–system interaction achieving a goal, including main/exception flows |
+| **Precondition / postcondition** | Required prior state / guaranteed resulting state after an operation |
+| **Business rule** | Logic or business-process rule governing valid behavior |
+| **Invariant** | Condition that must always hold at defined states/checkpoints |
+| **State machine** | Model of valid states and transitions for an entity or workflow |
+| **API contract** | Communication, data, error, auth, and semantic agreement between components |
+| **Latency / throughput** | Duration of one task / tasks completed per unit time |
+| **p95 / p99** | Percentiles characterizing distribution tails under a chosen calculation |
+| **SLI / SLO / SLA** | Service indicator / quantitative target / contractual service commitment |
+| **Error budget** | Allowable SLO shortfall over a defined scope and window |
+| **Reliability / availability** | Sustaining accurate operation / readiness to serve requests |
+| **RTO / RPO** | Recovery time objective / recovery point data-loss objective |
+| **Usability** | Effective, efficient, satisfactory task completion in context |
+| **Accessibility** | Usable by people with diverse abilities and assistive needs |
+| **Localization / internationalization** | Adapting for a locale / engineering for multi-locale support |
+| **Maintainability / testability** | Ease of modifying safely / ease of verifying behavior |
+| **Elicitation** | Gathering and uncovering needs/requirements from stakeholders and evidence |
+| **Persona / JTBD** | User-group archetype / job-and-outcome sought in context |
+| **Acceptance criteria** | Concrete conditions for accepting a requirement or work item |
+| **Test oracle** | Reference determining whether test outputs are right or wrong |
+| **Quality attribute scenario** | Stimulus–environment–response–measure template quantifying quality |
+| **Traceability** | Linking origins, requirements, designs, and verification tests |
+| **Technical spike / prototype** | Time-boxed technical investigation / trial model testing assumptions |
+| **MoSCoW** | Prioritization grouping Must/Should/Could/Won't |
+| **Tradeoff** | Balancing competing goals/requirements when not all can maximize together |
+| **Baseline / change request** | Approved reference spec version / controlled modification proposal |
 
-### Một sơ đồ tổng thể
+### Big-picture diagram
 
 ```mermaid
 flowchart TD
-    A["Vấn đề thực tế và mục tiêu"] --> B["Stakeholder + bối cảnh sử dụng"]
-    B --> C["Nhu cầu người dùng / business rules"]
-    C --> D["Yêu cầu chức năng"]
-    C --> E["Yêu cầu chất lượng"]
-    B --> F["Ràng buộc và giả định"]
+    A["Real problem and goals"] --> B["Stakeholders + context of use"]
+    B --> C["User needs / business rules"]
+    C --> D["Functional requirements"]
+    C --> E["Quality requirements"]
+    B --> F["Constraints and assumptions"]
     D --> G["Acceptance criteria / tests"]
     E --> G
-    F --> H["Phương án thiết kế / prototype"]
+    F --> H["Design options / prototypes"]
     D --> H
     E --> H
-    H --> I["Triển khai và quan sát"]
+    H --> I["Implementation and observability"]
     G --> I
-    I --> J["Kiểm chứng + xác nhận trong bối cảnh"]
-    J --> K["Phản hồi, ưu tiên, thay đổi"]
+    I --> J["Verification + validation in context"]
+    J --> K["Feedback, prioritization, change"]
     K --> C
 ```
 
-### Năm nguyên tắc nên ghi nhớ
+### Five principles to remember
 
-1. **Bắt đầu từ vấn đề, không bắt đầu từ công nghệ.** Cần hiểu ai bị ảnh hưởng, mục tiêu gì và tác vụ diễn ra như thế nào.
-2. **Chức năng là hành vi có điều kiện đúng/sai.** Không chỉ mô tả màn hình, mà còn input, output, trạng thái, bất biến, quyền, lỗi và tình huống cạnh tranh.
-3. **Chất lượng cần có điều kiện đo.** “Nhanh, an toàn, dễ dùng” chỉ có ích khi chỉ rõ workload, môi trường, người dùng, ngưỡng và phương pháp đánh giá.
-4. **Bối cảnh quyết định ý nghĩa của “tốt”.** Một tác vụ trên mạng yếu, thiết bị nhỏ, khi gấp hoặc qua nhiều dịch vụ đòi những yêu cầu khác nhau.
-5. **Yêu cầu là giả thuyết/hợp đồng có thể kiểm chứng và thay đổi có quản lý.** Acceptance tests, traceability, nghiên cứu người dùng và số liệu vận hành giúp đội liên tục kiểm tra mình có xây đúng sản phẩm không.
+1. **Start from the problem, not the technology.** Know who is impacted, what goals matter, and how tasks actually occur.
+2. **Functions are behaviors with true/false conditions.** Cover not just screens, but inputs, outputs, states, invariants, permissions, errors, and concurrency.
+3. **Quality requires measurement conditions.** "Fast, secure, usable" means nothing without workloads, environments, users, thresholds, and evaluation methods.
+4. **Context defines what "good" means.** Weak networks, tiny screens, urgent situations, or multi-service flows alter requirements drastically.
+5. **Requirements are verifiable hypotheses/contracts managed through change.** Acceptance tests, traceability, user research, and live metrics continuously check whether you built the right product.
 
-### Kết luận cuối bài
+### Final conclusion
 
-Một sản phẩm phần mềm có giá trị không chỉ vì nó **thực hiện một danh sách chức năng**. Nó còn phải đạt mức **chất lượng cần thiết**, ở **điều kiện sử dụng mà người dùng và hệ thống thực sự gặp**, với các quy tắc đúng đắn về dữ liệu, quyền, thời gian và lỗi.
+A software product delivers value not merely because it **implements a list of features**. It must achieve **necessary quality** under **conditions users and systems actually face**, honoring rules of data, permissions, timing, and errors.
 
-Để đi từ lời đề nghị “hãy xây tính năng X” đến một sản phẩm có thể kiểm chứng, hãy bắt đầu bằng stakeholder và bối cảnh, mô hình hóa hành vi và bất biến, đặt tiêu chí chất lượng có phép đo, kiểm tra điều kiện bất lợi, rồi liên kết từng yêu cầu với thiết kế và bằng chứng nghiệm thu. Khi gặp điều chưa biết, ghi thành giả định/câu hỏi mở và **thu thập bằng chứng**, thay vì tự điền một con số có vẻ chính xác.
+To move from "build feature X" to a verifiable product, start with stakeholders and context, model behaviors and invariants, set measurable quality criteria, account for adverse conditions, and link every requirement to design and acceptance evidence. When facing unknowns, record them as assumptions or open questions and **gather evidence** rather than inventing confident-looking numbers.
 
-Đó là nền tảng để phát triển phần mềm **đúng chức năng, đủ chất lượng và phù hợp với người dùng trong thế giới thực**.
+That is the foundation for developing software that is **functionally accurate, high quality, and fit for real-world users**.

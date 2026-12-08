@@ -1,22 +1,22 @@
-# Đọc `mvn --version` để xác định Maven, Java và môi trường thực tế
+# Reading `mvn --version` to Identify Maven, Java, and the Actual Environment
 
-## 1. Lệnh này cho biết điều gì?
+## 1. What Does This Command Tell You?
 
-Sau khi cài Maven hoặc mở một dự án mới, chạy:
+After installing Maven or opening a new project, run:
 
 ~~~bash
 mvn --version
 ~~~
 
-Có thể viết ngắn là `mvn -v`. Lệnh in thông tin về **Maven thực sự được gọi trong terminal hiện tại**, **máy ảo Java đang chạy Maven** và **môi trường hệ điều hành**. Đây là bước chẩn đoán đầu tiên khi lệnh build trên máy cá nhân, IDE, CI hoặc máy đồng đội cho kết quả khác nhau.
+It can be shortened to `mvn -v`. The command prints information about **the Maven binary actually invoked in the current terminal**, **the Java Virtual Machine running Maven**, and **the operating system environment**. This is the first diagnostic step when a build command produces different results across a personal machine, IDE, CI, or a teammate's machine.
 
-`mvn --version` không cần `pom.xml` và không biên dịch, chạy test hay đóng gói dự án. Nó cũng không chứng minh dự án sẽ build thành công: yêu cầu JDK của dự án, plugin, dependency và cấu hình toolchain cần được kiểm tra riêng.
+`mvn --version` does not require a `pom.xml` and does not compile, test, or package the project. Nor does it prove the project will build successfully: project JDK requirements, plugins, dependencies, and toolchain configuration must be checked separately.
 
-> Quan trọng: hãy chạy lệnh trong **đúng terminal hoặc môi trường xảy ra vấn đề**. Kết quả trong Windows PowerShell, WSL, container, terminal của IDE và job CI có thể khác nhau dù chúng cùng nằm trên một máy vật lý.
+> Important: run the command in **the exact terminal or environment where the issue occurs**. Output in Windows PowerShell, WSL, a container, an IDE terminal, and a CI job can differ even when they reside on the same physical machine.
 
-## 2. Ví dụ kết quả và cách đọc từng dòng
+## 2. Sample Output and How to Read Each Line
 
-Ví dụ minh họa sau đã lược bỏ mã commit của bản phân phối Maven; các phiên bản và đường dẫn chỉ là giả định:
+The following illustrative example omits the Maven distribution commit hash; versions and paths are hypothetical:
 
 ~~~text
 Apache Maven 3.9.9
@@ -26,34 +26,34 @@ Default locale: vi_VN, platform encoding: UTF-8
 OS name: "linux", version: "6.8.0", arch: "amd64", family: "unix"
 ~~~
 
-| Thành phần | Ý nghĩa thực tế | Cần kiểm tra khi nào? |
+| Component | Practical meaning | When to check? |
 | --- | --- | --- |
-| `Apache Maven 3.9.9` | Phiên bản chương trình Maven đang thực thi; bản phát hành thực thường có thêm thông tin build/commit. | Máy báo lỗi plugin không hỗ trợ phiên bản Maven hoặc CI dùng Maven khác máy cá nhân. |
-| `Maven home` | Thư mục cài đặt/bản phân phối Maven đang chạy. | Có nhiều bản Maven, `PATH` trỏ nhầm hoặc wrapper sử dụng bản riêng. |
-| `Java version` | Phiên bản JVM dùng để **khởi chạy Maven**. | Plugin cần JDK mới hơn, hoặc Maven đang chạy bằng Java khác dự kiến. |
-| `vendor` | Nhà phân phối JVM, ví dụ Eclipse Adoptium, Oracle, Amazon. | Cần đối chiếu chính xác runtime giữa các môi trường. |
-| `runtime` | Đường dẫn Java runtime mà tiến trình Maven đang dùng. | Cần biết JVM thực tế có đến từ `JAVA_HOME`/JDK mong muốn không. |
-| `Default locale` | Thiết lập locale mặc định của JVM, ảnh hưởng đến một số cách biểu diễn thông báo/số/ngày theo môi trường. | Log khác ngôn ngữ hoặc kết quả công cụ phụ thuộc locale. |
-| `platform encoding` | Bảng mã mặc định mà JVM báo trên nền tảng đó. | Gặp lỗi ký tự tiếng Việt, nguồn/đầu ra sai encoding. |
-| `OS name`, `version`, `arch`, `family` | Hệ điều hành và kiến trúc mà JVM đang nhìn thấy. | Lỗi script theo OS, thư viện native, hoặc khác biệt Windows/WSL/Linux/container. |
+| `Apache Maven 3.9.9` | Version of the Maven executable running; actual releases usually include additional build/commit details. | When a plugin reports an unsupported Maven version or CI uses a different Maven than your local machine. |
+| `Maven home` | Installation/distribution directory of the Maven instance currently running. | When multiple Maven versions exist, `PATH` points to the wrong one, or the wrapper uses its own distribution. |
+| `Java version` | Version of the JVM used to **launch Maven**. | When a plugin requires a newer JDK, or Maven is running on a different Java version than expected. |
+| `vendor` | JVM vendor, such as Eclipse Adoptium, Oracle, Amazon. | When you need to compare exact runtimes across environments. |
+| `runtime` | Path to the Java runtime used by the Maven process. | When checking whether the actual JVM comes from the intended `JAVA_HOME`/JDK. |
+| `Default locale` | Default JVM locale setting, affecting certain message/number/date formatting depending on the environment. | When logs differ in language or tool behavior depends on locale. |
+| `platform encoding` | Default character encoding reported by the JVM on that platform. | When encountering Vietnamese character corruption or mismatched source/output encoding. |
+| `OS name`, `version`, `arch`, `family` | Operating system and architecture as seen by the JVM. | When debugging OS-specific scripts, native libraries, or differences across Windows/WSL/Linux/containers. |
 
-Không nhầm các đường dẫn:
+Do not confuse these paths:
 
-- **`Maven home`** là nơi đặt bản Maven đang chạy, không phải thư mục cache dependency.
-- Kho lưu Maven cục bộ thường ở `~/.m2/repository` theo cấu hình mặc định, có thể được đổi trong `settings.xml`; `mvn --version` không cho biết chính xác vị trí kho này.
-- **`runtime`** thuộc Java runtime đang chạy Maven; đây cũng không phải thư mục Maven hoặc đường dẫn đến `pom.xml`.
+- **`Maven home`** is where the running Maven installation lives, not the dependency cache directory.
+- The local Maven repository is usually at `~/.m2/repository` by default and can be changed in `settings.xml`; `mvn --version` does not report the exact location of this repository.
+- **`runtime`** belongs to the Java runtime running Maven; it is likewise neither the Maven directory nor the path to `pom.xml`.
 
-Thông tin ở hai dòng đầu giúp trả lời: *Maven nào đang chạy và nằm ở đâu?* Thông tin Java trả lời: *Maven ấy đang dùng JVM nào?* Dòng OS giúp xác định: *Lệnh được chạy trong môi trường nào?*
+The first two lines answer: *Which Maven is running and where is it located?* The Java line answers: *Which JVM is that Maven using?* The OS line determines: *In what environment is the command running?*
 
-## 3. Phân biệt Java chạy Maven, Java biên dịch và phiên bản đích
+## 3. Distinguishing Java Running Maven, Compilation Java, and Target Version
 
-Đây là khác biệt dễ gây nhầm nhất:
+This is the easiest distinction to confuse:
 
-1. **JVM chạy Maven:** chính là `Java version` trong `mvn --version`.
-2. **JDK dùng để biên dịch:** thường là JDK của tiến trình Maven, nhưng có thể khác khi dự án cấu hình Maven Toolchains hoặc plugin gọi trình biên dịch khác.
-3. **Phiên bản Java của bytecode/API đích:** do cấu hình dự án quyết định, chẳng hạn thuộc tính `maven.compiler.release`.
+1. **JVM running Maven:** this is `Java version` in `mvn --version`.
+2. **JDK used for compilation:** normally the Maven process's JDK, though it can differ when the project configures Maven Toolchains or a plugin invokes another compiler.
+3. **Target Java bytecode/API version:** determined by project configuration, such as the `maven.compiler.release` property.
 
-Ví dụ, kết quả `mvn --version` có thể báo Java 21, trong khi `pom.xml` chứa:
+For example, `mvn --version` might report Java 21 while `pom.xml` contains:
 
 ~~~xml
 <properties>
@@ -61,22 +61,22 @@ Ví dụ, kết quả `mvn --version` có thể báo Java 21, trong khi `pom.xml
 </properties>
 ~~~
 
-Trong trường hợp này, Maven **chạy trên Java 21** còn trình biên dịch được yêu cầu tạo mã tương thích với **Java 17** khi Maven Compiler Plugin thực thi phù hợp. Việc Java 21 xuất hiện trong `mvn --version` không có nghĩa bytecode của dự án sẽ là Java 21.
+In this case, Maven **runs on Java 21** while the compiler is instructed to generate code compatible with **Java 17** when the Maven Compiler Plugin executes accordingly. Seeing Java 21 in `mvn --version` does not mean the project's bytecode will target Java 21.
 
-Nếu dự án dùng Maven Toolchains, Maven có thể chạy bằng một JDK và tác vụ biên dịch dùng JDK khác. Chỉ đọc `mvn --version` **không đủ để kết luận** JDK compiler, `source`, `target` hoặc `release` cuối cùng. Cần đối chiếu cấu hình `pom.xml`, toolchains và log tác vụ build.
+If the project uses Maven Toolchains, Maven may run on one JDK while compilation tasks use another JDK. Reading `mvn --version` alone is **not sufficient to conclude** the final compiler JDK, `source`, `target`, or `release`. You must inspect `pom.xml`, toolchains configuration, and build task logs.
 
-Cũng không nên kết luận có đầy đủ bộ công cụ biên dịch chỉ vì Maven khởi chạy được. Hãy chạy thêm:
+Nor should you assume a full compilation toolkit is present just because Maven launches. Also run:
 
 ~~~bash
 java -version
 javac -version
 ~~~
 
-`java -version` báo Java được giải quyết theo lệnh `java` của shell, `javac -version` báo compiler mà shell tìm thấy. Các kết quả này có thể khác JVM thực sự chạy Maven nếu `JAVA_HOME`, `PATH` hoặc script khởi chạy được cấu hình khác nhau.
+`java -version` reports the Java resolved by the shell's `java` command, and `javac -version` reports the compiler found by the shell. These outputs may differ from the JVM actually running Maven if `JAVA_HOME`, `PATH`, or launcher scripts are configured differently.
 
-## 4. Kiểm tra đúng Maven và Java đang được chọn
+## 4. Checking the Exact Maven and Java Selected
 
-### Linux/macOS (shell Bash hoặc tương đương)
+### Linux/macOS (Bash or equivalent shell)
 
 ~~~bash
 mvn --version
@@ -87,7 +87,7 @@ java -version
 javac -version
 ~~~
 
-`command -v` cho biết shell đang tìm thấy lệnh ở đâu; `JAVA_HOME` cho biết đường dẫn được thiết lập, nếu có. So sánh các đường dẫn ấy với `Maven home` và `runtime` trong kết quả Maven. Trên một số hệ thống, đường dẫn lệnh có thể là symlink, vì vậy nó chưa chắc trùng hoàn toàn với đường dẫn cài đặt thực.
+`command -v` shows where the shell finds the command; `JAVA_HOME` shows the configured path, if set. Compare those paths against `Maven home` and `runtime` in the Maven output. On some systems, a command path may be a symlink, so it may not match the real installation directory verbatim.
 
 ### Windows PowerShell
 
@@ -100,73 +100,73 @@ java -version
 javac -version
 ~~~
 
-Nếu cần xem tất cả bản thực thi Maven/Java xuất hiện trên `PATH` của Windows, có thể dùng:
+To view all Maven/Java executables appearing in Windows `PATH`, you can use:
 
 ~~~powershell
 where.exe mvn
 where.exe java
 ~~~
 
-Trong PowerShell, dùng `where.exe` để gọi tiện ích của Windows; `where` không kèm `.exe` là bí danh khác của PowerShell. Các công cụ trên là **chẩn đoán**, chưa tự thay đổi biến môi trường.
+In PowerShell, use `where.exe` to invoke the Windows utility; `where` without `.exe` is a different PowerShell alias. The tools above are **diagnostic** and do not modify environment variables on their own.
 
-Khi nhiều JDK được cài song song, kiểm tra xem `JAVA_HOME` có trỏ tới thư mục gốc JDK thích hợp và `PATH` có ưu tiên đúng thư mục `bin` hay không. Sau khi sửa biến môi trường ở cấp hệ thống, hãy mở terminal mới rồi đọc lại `mvn --version`; cửa sổ đang mở có thể vẫn giữ biến môi trường cũ.
+When multiple JDKs are installed side by side, check that `JAVA_HOME` points to the appropriate JDK root directory and `PATH` prioritizes the right `bin` directory. After changing system-level environment variables, open a new terminal and re-read `mvn --version`; an already open window may still retain old environment variables.
 
-## 5. Maven toàn cục và Maven Wrapper không nhất thiết cùng phiên bản
+## 5. Global Maven and Maven Wrapper Do Not Necessarily Share the Same Version
 
-Dự án có thể cung cấp **Maven Wrapper** qua các tệp `mvnw`/`mvnw.cmd` và `.mvn/wrapper/maven-wrapper.properties`. Nếu có wrapper, kiểm tra nó ngay trong thư mục dự án:
+A project can provide **Maven Wrapper** via `mvnw`/`mvnw.cmd` and `.mvn/wrapper/maven-wrapper.properties`. If a wrapper is present, check it directly inside the project directory:
 
 ~~~bash
 ./mvnw --version
 ~~~
 
-Lệnh trên dùng cho Linux/macOS khi script có quyền thực thi. Trên Windows PowerShell:
+The command above is for Linux/macOS when the script has execute permission. In Windows PowerShell:
 
 ~~~powershell
 .\mvnw.cmd --version
 ~~~
 
-So sánh kết quả với `mvn --version`:
+Compare the output against `mvn --version`:
 
-| Lệnh | Maven được kiểm tra |
+| Command | Maven being inspected |
 | --- | --- |
-| `mvn --version` | Bản Maven shell tìm thấy qua `PATH` hoặc cơ chế phân giải lệnh của môi trường. |
-| `./mvnw --version` / `.\mvnw.cmd --version` | Bản Maven mà cấu hình wrapper của dự án lựa chọn. |
+| `mvn --version` | The Maven installation found by the shell via `PATH` or the environment's command resolution mechanism. |
+| `./mvnw --version` / `.\mvnw.cmd --version` | The Maven distribution selected by the project's wrapper configuration. |
 
-Nếu hai lệnh hiển thị phiên bản hoặc `Maven home` khác nhau, đó có thể là hành vi **đúng theo thiết kế**. Khi điều tra lỗi build của dự án có wrapper, nên dùng lệnh wrapper mà dự án quy định để kết quả nhất quán hơn giữa các máy. Lần đầu chạy, wrapper có thể cần mạng để tải bản phân phối Maven nếu chưa có trong cache.
+If the two commands display different versions or `Maven home` paths, that can be **intended behavior**. When investigating build errors in a project that uses a wrapper, run the wrapper command specified by the project for more consistent results across machines. On the first run, the wrapper may need network access to download the Maven distribution if it is not yet cached.
 
-Wrapper quản lý **phiên bản Maven**, không tự bảo đảm Maven đang dùng đúng JDK dự án yêu cầu. Vì thế vẫn phải đọc cả dòng `Java version` và `runtime` ở kết quả của wrapper.
+The wrapper manages the **Maven version**; it does not automatically ensure Maven uses the exact JDK required by the project. Therefore, still read both the `Java version` and `runtime` lines in the wrapper's output.
 
-## 6. Các tình huống lỗi thường gặp
+## 6. Common Error Scenarios
 
-| Triệu chứng | Cách hiểu | Hướng kiểm tra |
+| Symptom | How to interpret | Where to check |
 | --- | --- | --- |
-| `mvn: command not found` trên Unix hoặc `'mvn' is not recognized` trên Windows | Shell không tìm được lệnh Maven toàn cục. | Kiểm tra Maven đã cài, `PATH`, hoặc dùng wrapper của dự án nếu có. |
-| `JAVA_HOME is not defined correctly` hoặc thông báo Java home không hợp lệ | Script Maven không tìm được Java theo cấu hình mong đợi. | Kiểm tra `JAVA_HOME` trỏ tới thư mục JDK/JRE hợp lệ theo yêu cầu Maven, không trỏ thẳng vào tệp `java` hay thư mục `bin`; kiểm tra lại runtime. |
-| `mvn --version` báo Java 17 nhưng dự án/plugin yêu cầu Java 21 | JVM chạy Maven thấp hơn yêu cầu của plugin/build. | Điều chỉnh môi trường chạy Maven rồi đọc lại `Java version`; kiểm tra cấu hình toolchains nếu có. |
-| `java -version` và `mvn --version` báo hai phiên bản Java khác nhau | Lệnh `java` của shell và launcher Maven đang chọn runtime khác nhau. | Đối chiếu `JAVA_HOME`, `PATH`, `Get-Command`/`command -v` và `runtime`. |
-| Terminal ngoài chạy được, terminal IDE hoặc CI lỗi | Các tiến trình có thể dùng biến môi trường, script, image hoặc JDK khác. | Thu thập `mvn --version` từ chính terminal IDE/job CI bị lỗi và so sánh từng dòng. |
-| `mvn --version` báo Linux dù đang dùng PC Windows | Lệnh có thể được chạy trong WSL, container hoặc máy Linux từ xa. | Kiểm tra shell, đường dẫn và nơi chạy lệnh; không mặc định đó là lỗi. |
-| Lỗi chữ tiếng Việt hoặc file source mã hóa sai | Encoding/locale có thể khác, nhưng dòng `platform encoding` chỉ là một phần bằng chứng. | Kiểm tra encoding của source, compiler/plugin và JVM; đừng giả định chỉ đổi locale là sửa được mọi lỗi. |
+| `mvn: command not found` on Unix or `'mvn' is not recognized` on Windows | The shell cannot find a global Maven command. | Check whether Maven is installed and in `PATH`, or use the project's wrapper if available. |
+| `JAVA_HOME is not defined correctly` or invalid Java home message | The Maven script cannot locate Java as expected. | Check that `JAVA_HOME` points to a valid JDK/JRE directory as required by Maven, not directly to the `java` binary or `bin` directory; re-verify runtime. |
+| `mvn --version` reports Java 17, but project/plugin requires Java 21 | The JVM running Maven is older than the plugin/build requirement. | Adjust the runtime environment for Maven and re-read `Java version`; check toolchains configuration if present. |
+| `java -version` and `mvn --version` report two different Java versions | The shell's `java` command and the Maven launcher are selecting different runtimes. | Compare `JAVA_HOME`, `PATH`, `Get-Command`/`command -v`, and `runtime`. |
+| External terminal works, IDE terminal or CI fails | Processes may use different environment variables, scripts, images, or JDKs. | Collect `mvn --version` from the exact failing IDE terminal/CI job and compare line by line. |
+| `mvn --version` reports Linux even though you are on a Windows PC | The command may be running inside WSL, a container, or a remote Linux machine. | Check the shell, paths, and execution host; do not assume this is an error by default. |
+| Vietnamese characters corrupted or source files wrongly encoded | Encoding/locale may differ, though `platform encoding` is only part of the evidence. | Check source encoding, compiler/plugin settings, and JVM; do not assume changing locale alone fixes everything. |
 
-Một số lỗi còn xuất hiện **trước khi in được thông tin phiên bản**, ví dụ Java quá cũ để khởi động bản Maven đang dùng. Trường hợp đó, hãy đọc thông báo lỗi khởi động trước và kiểm tra Java độc lập bằng `java -version`; không thể suy ra một bản Maven đã chạy thành công.
+Some errors appear **before version information can even be printed**, for instance when Java is too old to start the Maven version in use. In that case, read the startup error message first and check Java independently with `java -version`; you cannot assume a Maven binary has started successfully.
 
-## 7. Quy trình đối chiếu khi build lỗi giữa hai môi trường
+## 7. Comparison Workflow When a Build Fails Between Two Environments
 
-Giả sử một người build thành công trên máy cá nhân nhưng job CI thất bại. Thu thập trong **mỗi môi trường**:
+Suppose a build succeeds on a personal machine but fails in a CI job. Collect in **each environment**:
 
-1. Kết quả `mvn --version` (hoặc lệnh wrapper mà dự án dùng).
-2. `java -version` và `javac -version` nếu có compiler.
-3. Đường dẫn lệnh Maven/Java và `JAVA_HOME` (tránh chụp toàn bộ biến môi trường nếu chứa dữ liệu nhạy cảm).
-4. Cấu hình Java đích và Maven Compiler Plugin/Toolchains liên quan trong dự án.
+1. Output of `mvn --version` (or the wrapper command used by the project).
+2. `java -version` and `javac -version` if a compiler is present.
+3. Paths to the Maven/Java executables and `JAVA_HOME` (avoid dumping all environment variables if they contain sensitive data).
+4. Relevant target Java configuration and Maven Compiler Plugin/Toolchains settings in the project.
 
-Đối chiếu theo thứ tự: **Maven version → Maven home → Java version/vendor/runtime → OS/arch/encoding → cấu hình build**. Không cần yêu cầu mọi dòng giống hệt: một số khác biệt ở đường dẫn, OS hay vendor có thể chấp nhận được. Mục tiêu là xác định khác biệt nào giải thích lỗi cụ thể.
+Compare in order: **Maven version → Maven home → Java version/vendor/runtime → OS/arch/encoding → build configuration**. Not every line needs to be identical: certain differences in paths, OS, or vendor are acceptable. The goal is to pinpoint which difference explains the specific failure.
 
-Ví dụ kết luận có bằng chứng: “Máy cá nhân chạy Maven 3.9.9 trên JDK 21, còn CI chạy Maven 3.9.9 trên JDK 17; plugin hiện dùng yêu cầu Java 21”. Với bằng chứng đó, hướng sửa là cấu hình JDK cho job CI, sau đó chạy lại `mvn --version` trong chính job để xác nhận; chỉ đổi thuộc tính `maven.compiler.release` không nâng JVM đang chạy Maven.
+Example of an evidence-backed conclusion: "Personal machine runs Maven 3.9.9 on JDK 21, while CI runs Maven 3.9.9 on JDK 17; the plugin in use requires Java 21." With that evidence, the fix is to configure the JDK for the CI job and re-run `mvn --version` in that job to confirm; changing `maven.compiler.release` alone does not upgrade the JVM running Maven.
 
-## 8. Checklist ghi nhớ
+## 8. Retention Checklist
 
-- `mvn --version` trả lời **Maven nào, Java chạy Maven nào, trên môi trường nào**.
-- `Maven home` không phải kho dependency `~/.m2/repository`.
-- `Java version` không tự xác định phiên bản bytecode hoặc JDK mà Maven Toolchains dùng để compile.
-- Kiểm tra `mvn` và `mvnw` riêng nếu dự án có wrapper.
-- Khi môi trường khác nhau, so sánh kết quả ngay trong shell/IDE/CI đang build lỗi; sau mỗi thay đổi JDK hay `PATH`, xác nhận lại bằng cùng một lệnh.
+- `mvn --version` answers **which Maven, which Java running Maven, on which environment**.
+- `Maven home` is not the dependency cache `~/.m2/repository`.
+- `Java version` does not by itself determine the bytecode version or the JDK Maven Toolchains uses to compile.
+- Check `mvn` and `mvnw` separately if the project has a wrapper.
+- When environments differ, compare outputs directly inside the failing shell/IDE/CI; after any JDK or `PATH` change, verify again with the same command.

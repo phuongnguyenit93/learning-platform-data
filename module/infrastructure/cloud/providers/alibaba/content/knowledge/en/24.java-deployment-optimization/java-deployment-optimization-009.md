@@ -1,31 +1,31 @@
-# Phân tích latency và phân biệt nghẽn JVM với nghẽn hạ tầng
+# Latency Analysis and Distinguishing JVM Bottlenecks from Infrastructure Bottlenecks
 
-## 1. Bối cảnh và kết quả học tập
+## 1. Context and Learning Outcomes
 
-Trong mô-đun **CLOUD_PROVIDERS_ALIBABA**, người học triển khai ứng dụng trên Alibaba Cloud, kết hợp VPC, ECS, ACK, cơ sở dữ liệu RDS/PolarDB, OSS, container, giám sát và kiểm soát chi phí. Ở chương **Triển khai và tối ưu ứng dụng Java**, một vấn đề vận hành thường gặp là: *API Spring Boot trả lời chậm, nhưng không rõ nguyên nhân nằm ở JVM, ứng dụng, hệ thống mạng hay dịch vụ cloud phía sau.*
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners deploy applications on Alibaba Cloud combining VPC, ECS, ACK, RDS/PolarDB databases, OSS, containers, monitoring, and cost control. In the **Java Deployment and Optimization** chapter, a recurring operational question is: *a Spring Boot API is responding slowly, but is the bottleneck inside the JVM, application code, networking, or downstream cloud services?*
 
-Giả sử dịch vụ `orders-api` chạy trên **Container Service for Kubernetes (ACK)**, nhận HTTP request qua **Application Load Balancer (ALB)**, đọc dữ liệu từ **ApsaraDB RDS/PolarDB** và gọi một dịch vụ ngoài qua VPC/NAT Gateway. Sau đợt tăng lưu lượng, `p99 latency` tăng từ 400 ms lên 2,5 giây. Tăng `-Xmx`, tăng số Pod hoặc nâng cấu hình ECS có thể không giúp gì nếu thời gian thực bị tiêu tốn ở hàng đợi HikariCP, SQL lock, DNS, kết nối TCP hoặc phía client.
+Suppose the `orders-api` service runs on **Container Service for Kubernetes (ACK)**, receives HTTP requests via an **Application Load Balancer (ALB)**, reads from **ApsaraDB RDS/PolarDB**, and calls an external service over VPC/NAT Gateway. Following a traffic surge, `p99 latency` jumps from 400 ms to 2.5 seconds. Increasing `-Xmx`, adding Pods, or upsizing ECS nodes may achieve nothing if time is actually spent waiting on a HikariCP queue, SQL locks, DNS, TCP connections, or the client side.
 
-Mục tiêu bài học là giúp người học:
+This lesson enables learners to:
 
-- Định nghĩa đúng latency đầu cuối, từng chặng, hàng đợi và các phân vị `p50/p95/p99`.
-- Kết hợp **metrics, traces, logs và profiling** để khoanh vùng một request chậm thay vì suy đoán từ CPU hoặc heap.
-- Nhận diện dấu hiệu của **GC pause, CPU saturation/throttling, lock contention, thread pool exhaustion** và allocation pressure trong Java.
-- Phân biệt các triệu chứng đó với **ALB/Ingress, mạng VPC, DNS/TLS, RDS/PolarDB, OSS, Redis và các external API**.
-- Dùng khả năng quan sát trên **Alibaba Cloud ARMS, Managed Service for Prometheus, CloudMonitor và SLS** cùng công cụ JVM/ACK.
-- Thiết kế một runbook có bằng chứng, thí nghiệm đối chứng và tiêu chí nghiệm thu khi tối ưu latency.
+- Accurately define end-to-end latency, per-hop latency, queueing time, and `p50/p95/p99` percentiles.
+- Combine **metrics, traces, logs, and profiling** to isolate a slow request rather than guessing from CPU or heap alone.
+- Recognize signs of **GC pauses, CPU saturation/throttling, lock contention, thread pool exhaustion**, and allocation pressure in Java.
+- Distinguish those symptoms from **ALB/Ingress, VPC networking, DNS/TLS, RDS/PolarDB, OSS, Redis, and external APIs**.
+- Use observability on **Alibaba Cloud ARMS, Managed Service for Prometheus, CloudMonitor, and SLS** alongside JVM/ACK tools.
+- Design an evidence-backed runbook with controlled experiments and acceptance criteria for latency tuning.
 
-Ví dụ tập trung vào **Java 17/21, Spring Boot 3.x, ACK và ALB**. Tên metric có thể thay đổi theo Micrometer/OpenTelemetry exporter, phiên bản Java agent và edition dịch vụ; luôn kiểm tra metric thực tế trên hệ thống trước khi áp dụng trực tiếp truy vấn mẫu.
+Examples focus on **Java 17/21, Spring Boot 3.x, ACK, and ALB**. Metric names can vary by Micrometer/OpenTelemetry exporter, Java agent version, and service edition; always verify actual metrics on your system before running sample queries verbatim.
 
-## 2. Bản đồ đường đi của một request
+## 2. Mapping the Request Path
 
-Trước khi phân tích, xác định **request bắt đầu và kết thúc ở đâu**. Một request HTTP có thể đi qua nhiều thành phần, mỗi thành phần chỉ nhìn thấy một phần thời gian:
+Before analyzing, define **where the request starts and ends**. An HTTP request passes through multiple components, each seeing only part of the timeline:
 
 ```mermaid
 flowchart LR
-    C["Người dùng / client"] -->|"DNS, TCP/TLS, upload"| A["ALB / WAF"]
-    A --> I["Ingress / Service trên ACK"]
-    I --> P["Pod Spring Boot"]
+    C["User / client"] -->|"DNS, TCP/TLS, upload"| A["ALB / WAF"]
+    A --> I["Ingress / Service on ACK"]
+    I --> P["Spring Boot Pod"]
     P --> J["Thread pool, JVM, business code"]
     J --> H["HikariCP / DB client pool"]
     H --> DB["RDS / PolarDB"]
@@ -38,106 +38,106 @@ flowchart LR
     A -->|"download"| C
 ```
 
-Có ít nhất bốn phép đo khác nhau:
+There are at least five distinct measurements:
 
-| Phép đo | Điểm bắt đầu → kết thúc | Những thời gian có thể bao gồm |
+| Measurement | Start → End | What Time It May Include |
 | --- | --- | --- |
-| **Client end-to-end latency** | Client chuẩn bị/gửi yêu cầu → nhận đủ phản hồi | DNS, thiết lập kết nối, TLS, upload, ALB, backend, tải xuống, xử lý ở client nếu công cụ đo gồm cả bước đó. |
-| **ALB `request_time`** | ALB nhận yêu cầu → trả phản hồi theo định nghĩa trường log | Đọc request, định tuyến, backend, ghi response; không bao gồm tất cả chi phí DNS/TLS xảy ra trước khi ALB nhận HTTP request. |
-| **ALB `upstream_response_time`** | Theo thời gian ALB tương tác với backend | Thường bao gồm phần chờ/nhận response từ backend; không phải chỉ riêng thời gian thực thi Java. |
-| **Server HTTP duration** | Instrumentation của HTTP server trong ứng dụng nhận → hoàn tất response | Phần xử lý trong runtime/app, có thể gồm servlet/filter/serialization; không đo được DNS/TLS phía client và toàn bộ thời gian đợi trước khi tới app. |
-| **Child span / dependency duration** | Java bắt đầu gọi DB/Redis/HTTP client → lời gọi trả kết quả | Có thể gồm chờ connection pool, mạng, retry, đọc response và xử lý của thư viện; không nhất thiết bằng thời gian thực thi trên server đích. |
+| **Client end-to-end latency** | Client prepares/sends request → receives complete response | DNS, connection setup, TLS, upload, ALB, backend, download, and client processing if included by the tool. |
+| **ALB `request_time`** | ALB receives request → finishes sending response per log field definition | Request reading, routing, backend, response writing; excludes pre-ALB DNS/TLS setup costs. |
+| **ALB `upstream_response_time`** | Time ALB spends interacting with the backend | Typically includes waiting for/receiving backend responses; not purely Java execution time. |
+| **Server HTTP duration** | App HTTP server instrumentation receives → completes response | Runtime/app processing, potentially including servlets/filters/serialization; misses client DNS/TLS and pre-app queueing. |
+| **Child span / dependency duration** | Java starts calling DB/Redis/HTTP client → call returns | May include connection pool wait, network, retries, reading response, and library overhead; not necessarily server execution time on the target. |
 
-**Không lấy thời gian ALB trừ thời gian trace rồi kết luận chính xác đó là "network latency".** Mốc thời gian, đường đi, streaming, buffering, retries, sampling và cách kết thúc span của từng công cụ có thể khác nhau. Phép trừ là **tín hiệu để tạo giả thuyết**, cần thêm đo ở ranh giới liên quan.
+**Do not subtract trace time from ALB time and declare the difference exact "network latency."** Clocks, paths, streaming, buffering, retries, sampling, and span boundaries differ across tools. Subtraction provides a **signal to form hypotheses**, requiring further boundary measurement.
 
-### 2.1. Thời gian nằm ở đâu trong một giao dịch?
+### 2.1. Where Does Time Go Inside a Transaction?
 
-Với request tuần tự đơn giản, tổng thời gian gần bằng các giai đoạn không chồng lấp: chờ vào app, xử lý Java, chờ DB, query và trả response. Nhưng nếu chương trình gọi hai dịch vụ **song song**, thời gian của hai child span có thể **chồng nhau**; tổng duration của các span có thể lớn hơn thời gian parent span. Khi đó cần tìm **critical path** (chuỗi bước quyết định thời điểm hoàn thành), không cộng duration của mọi span.
+For a simple sequential request, total duration roughly equals non-overlapping phases: entering the app, Java execution, DB waiting, SQL query, and writing the response. However, if code calls two services **in parallel**, child spans **overlap**; the sum of child span durations can exceed the parent span. Identify the **critical path** (the chain dictating completion time) rather than summing every span.
 
-Ví dụ minh họa:
+Illustrative breakdown:
 
 ```text
-Client toàn bộ:                     920 ms
-  - giai đoạn trước ALB / upload:    50 ms
-  - thời gian quan sát ở ALB:       820 ms
-       - đường tới backend:         30 ms
-       - HTTP server Spring Boot:  710 ms
-            - đợi pool kết nối DB:  340 ms
-            - thực thi SQL:        220 ms
-            - Java/serialize:      150 ms
-       - phần còn lại:              80 ms
-  - nhận response sau ALB:          50 ms
+Total client time:                 920 ms
+  - pre-ALB / upload phase:         50 ms
+  - time observed at ALB:          820 ms
+       - hop to backend:            30 ms
+       - Spring Boot HTTP server:  710 ms
+            - DB pool wait:        340 ms
+            - SQL execution:       220 ms
+            - Java/serialization:  150 ms
+       - remainder:                 80 ms
+  - response download post-ALB:     50 ms
 
-Các con số chỉ mô tả một cách phân rã giả định;
-trong thực tế phải định nghĩa ranh giới từng đồng hồ đo.
+Numbers illustrate a hypothetical decomposition only;
+in practice, define the exact clock boundaries for each tool.
 ```
 
-Nếu dữ liệu chứng minh **340 ms** nằm ở HikariCP acquisition, việc tối ưu câu SQL chưa chắc giải quyết trực tiếp thời gian chờ pool; cần tìm vì sao kết nối bị giữ lâu, số request đồng thời và giới hạn downstream.
+If evidence proves **340 ms** went to HikariCP acquisition, optimizing the SQL query will not directly remove pool wait time; investigate why connections are held too long, request concurrency, and downstream limits.
 
-## 3. Đọc percentile, tải và hàng đợi đúng cách
+## 3. Reading Percentiles, Load, and Queues Properly
 
-### 3.1. `p50`, `p95` và `p99`
+### 3.1. `p50`, `p95`, and `p99`
 
-Với tập request đo trong một khoảng thời gian:
+For requests measured over a window:
 
-- **p50 (median):** khoảng 50% request có latency không lớn hơn giá trị này.
-- **p95:** khoảng 95% request có latency không lớn hơn giá trị này; 5% còn lại là phần đuôi chậm.
-- **p99:** khoảng 99% request không lớn hơn giá trị này; nhạy với các sự cố hiếm nhưng tác động người dùng lớn.
-- **Average (mean):** hữu ích theo dõi tổng thể nhưng dễ che khuất đuôi phân phối. Ví dụ 99 request mất 100 ms và 1 request mất 10 giây có trung bình khoảng 199 ms dù người dùng chậm nhất chịu 10 giây.
+- **`p50` (median):** roughly 50% of requests have latency no greater than this value.
+- **`p95`:** roughly 95% of requests have latency no greater than this value; the remaining 5% form the slow tail.
+- **`p99`:** roughly 99% of requests do not exceed this value; sensitive to rare glitches with major user impact.
+- **Average (mean):** useful for broad tracking, yet masks tail latency. For instance, 99 requests at 100 ms plus 1 request at 10 seconds average ~199 ms even though the unluckiest user waited 10 seconds.
 
-| Chỉ số minh họa | Trước giờ cao điểm | Trong giờ cao điểm |
+| Illustrative Metric | Off-Peak | Peak |
 | --- | ---: | ---: |
-| Request/giây | 120 | 400 |
+| Requests/second | 120 | 400 |
 | p50 | 75 ms | 95 ms |
 | p95 | 180 ms | 900 ms |
-| p99 | 350 ms | 2.500 ms |
-| Error rate | 0,2% | 1,6% |
+| p99 | 350 ms | 2,500 ms |
+| Error rate | 0.2% | 1.6% |
 
-Ở tình huống này, **p50 chỉ tăng nhẹ nhưng p99 tăng mạnh**: cần điều tra burst, hàng đợi, retry, pool saturation, CPU quota hay truy vấn dài bất thường. Cũng phải xem **tỷ lệ lỗi**: một hệ thống trả lỗi `503` rất nhanh có thể có latency đẹp giả tạo nếu chỉ nhìn response time.
+Here, **`p50` barely moves while `p99` surges**: investigate bursts, queues, retries, pool saturation, CPU quotas, or abnormally long queries. Also inspect **error rate**: a system failing fast with `503`s can display deceptively fast latency if looking only at response times.
 
-Các phân vị không có tính cộng tuyến: `p95(A) + p95(B)` không nhất thiết bằng `p95(A+B)`. **Không tính “p95 toàn cluster” bằng trung bình p95 từng Pod**, vì mỗi Pod có traffic và phân phối khác nhau. Dùng histogram có bucket cộng gộp phù hợp hoặc hệ thống xử lý phân phối có trọng số/số mẫu.
+Percentiles are not additive: `p95(A) + p95(B)` does not equal `p95(A+B)`. **Never compute "cluster-wide p95" by averaging per-Pod p95s**, since each Pod sees different traffic and distributions. Aggregate properly via mergeable histogram buckets or sample-weighted distribution math.
 
-### 3.2. Little's Law và nguyên nhân hàng đợi
+### 3.2. Little's Law and Queue Growth
 
-Theo Little's Law ở trạng thái gần ổn định: `L = λ × W`, với `L` là số request đang trong hệ thống, `λ` là throughput thực tế (request/giây) và `W` là thời gian trung bình một request ở trong hệ thống (giây). Đây là quan hệ giữa **giá trị trung bình**, không phải công thức tính p99.
+By Little's Law in near-steady state: `L = λ × W`, where `L` is average concurrent requests in the system, `λ` is effective throughput (requests/second), and `W` is average residence time in the system (seconds). This relates **averages**, not `p99`.
 
-Ví dụ: dịch vụ xử lý 200 request/giây với latency trung bình 0,1 giây thì có khoảng 20 request đồng thời trong hệ thống. Nếu thời gian trung bình tăng lên 0,5 giây ở cùng throughput thì mức đồng thời tăng lên khoảng 100; pool/thread queue có thể bắt đầu bão hòa.
+Example: a service processing 200 req/s at 0.1 s average latency holds ~20 concurrent requests. If average latency climbs to 0.5 s at the same throughput, concurrency climbs to ~100; pools and thread queues can begin saturating.
 
-**Dấu hiệu khi gần công suất tối đa:** thêm request không làm throughput tăng tương ứng, nhưng queue depth và latency tăng nhanh. Từ đó cần phân biệt **CPU saturation của JVM** với **I/O wait hoặc downstream saturation**.
+**Sign of nearing max capacity:** sending more requests stops increasing throughput proportionally while queue depth and latency climb rapidly. Separate **JVM CPU saturation** from **I/O wait or downstream saturation**.
 
-### 3.3. Đặt SLO và latency budget
+### 3.3. Defining SLOs and Latency Budgets
 
-Một ví dụ SLO: `99% GET /api/orders/{id} hoàn tất dưới 800 ms trong 30 ngày, với điều kiện kết quả thành công hợp lệ`. Ngân sách chặng chỉ là mục tiêu thiết kế, ví dụ:
+Sample SLO: `99% of GET /api/orders/{id} complete under 800 ms over 30 days, conditioned on valid successful outcomes`. Stage budgets serve as design targets, e.g.:
 
-| Chặng không chồng lấp (giả định) | Mục tiêu |
+| Non-Overlapping Stage (Hypothetical) | Target |
 | --- | ---: |
-| Client ↔ edge, đọc/ghi request | 120 ms |
-| ALB/Ingress và xếp hàng vào app | 60 ms |
-| Java business code và serialization | 150 ms |
+| Client ↔ edge, request read/write | 120 ms |
+| ALB/Ingress and app queue wait | 60 ms |
+| Java business code and serialization | 150 ms |
 | DB pool wait + SQL + DB network | 350 ms |
-| Dự phòng biến động và retry | 120 ms |
-| **Tổng ngân sách thiết kế** | **800 ms** |
+| Variance and retry headroom | 120 ms |
+| **Total design budget** | **800 ms** |
 
-Ngân sách này là công cụ ưu tiên, **không** phải phép khẳng định mọi request sẽ có thời gian bằng tổng các cột. Với luồng song song, cần tính theo critical path. SLO nên kết hợp latency, availability, error rate và tỷ lệ request thực sự hoàn thành.
+This budget guides prioritization, **not** a guarantee that every request equals the sum of columns. For parallel calls, budget along the critical path. Combine latency, availability, error rates, and true completion rates in SLOs.
 
-## 4. Ghép bốn nguồn bằng chứng
+## 4. Combining Four Evidence Sources
 
-Trên Alibaba Cloud, có thể kết hợp các dịch vụ sau (tùy gói/edition, agent và quyền truy cập đã cấu hình):
+On Alibaba Cloud, combine the following services (depending on edition, agents, and configured permissions):
 
-| Nguồn | Công cụ phù hợp | Điều biết được | Giới hạn |
+| Source | Appropriate Tool | What It Reveals | Limitations |
 | --- | --- | --- | --- |
-| **Application traces** | ARMS Application Monitoring/Trace Explorer hoặc Managed Service for OpenTelemetry | Đường đi giữa service, span chậm, lỗi và dependency | Sampling, instrument chưa đầy đủ, một số khoảng chờ không có span riêng. |
-| **Application/JVM metrics** | Spring Boot Actuator + Micrometer; ARMS JVM Monitoring | HTTP latency histogram, GC pause, heap, threads, CPU và executor | Metric có thể bị trễ/mất mẫu; tên/nhãn phụ thuộc registry. |
-| **ACK/Node metrics** | Managed Service for Prometheus, CloudMonitor | CPU quota/throttle, memory, restart, Pod/Node, mạng | Không suy ra được nguyên nhân code chỉ từ CPU% cao. |
-| **Edge/network logs** | ALB access logs vào SLS, Ingress access log, VPC/network telemetry | `request_time`, `upstream_response_time`, HTTP code, backend | Log HTTP không đại diện handshake trước HTTP; thời gian có thể không đồng bộ với span. |
-| **Database diagnostics** | RDS/PolarDB slow SQL, Performance Insight/DAS, database metrics | SQL duration, locks, active sessions, DB CPU/I/O | Client span dài có thể do pool wait hoặc mạng ngay cả khi SQL server nhanh. |
-| **JVM profiling** | JFR, thread dumps, `jcmd`, async-profiler nếu được tổ chức cho phép | CPU hot methods, allocation pressure, locks, GC và trạng thái thread | Profiling tiêu tốn tài nguyên; phải kiểm soát thời gian và dữ liệu nhạy cảm. |
+| **Application traces** | ARMS Application Monitoring / Trace Explorer or Managed Service for OpenTelemetry | Service-to-service paths, slow spans, errors, dependencies | Sampling, incomplete instrumentation, uninstrumented wait gaps. |
+| **Application/JVM metrics** | Spring Boot Actuator + Micrometer; ARMS JVM Monitoring | HTTP latency histograms, GC pauses, heap, threads, CPU, executors | Metrics may lag or drop samples; names/labels depend on registry. |
+| **ACK/Node metrics** | Managed Service for Prometheus, CloudMonitor | CPU quota/throttling, memory, restarts, Pod/Node health, network | High CPU% alone does not pinpoint the offending code. |
+| **Edge/network logs** | ALB access logs in SLS, Ingress access logs, VPC/network telemetry | `request_time`, `upstream_response_time`, HTTP codes, backends | HTTP logs miss pre-HTTP handshakes; clocks may differ from spans. |
+| **Database diagnostics** | RDS/PolarDB slow SQL, Performance Insight/DAS, DB metrics | SQL duration, locks, active sessions, DB CPU/I/O | Long client spans may stem from pool waits or network despite fast SQL. |
+| **JVM profiling** | JFR, thread dumps, `jcmd`, async-profiler if organization-approved | Hot CPU methods, allocation pressure, locks, GC, thread states | Profiling adds overhead; control duration and sensitive data. |
 
-**Bốn tín hiệu chính:** metrics cho biết *hệ thống biến đổi thế nào theo thời gian*; traces cho biết *request nào qua những chặng nào*; logs cung cấp *sự kiện/chi tiết theo ngữ cảnh*; profiling giúp biết *luồng hay phương thức nào đang dùng CPU hoặc chờ*. Một tín hiệu riêng lẻ hiếm khi đủ để kết luận nguyên nhân.
+**Four key signals:** metrics show *how the system changes over time*; traces show *which stages a specific request traversed*; logs give *contextual events/details*; profiling shows *which threads or methods burn CPU or block*. Any single signal rarely suffices to prove root cause.
 
-### 4.1. Tương quan một request xuyên các lớp
+### 4.1. Correlating a Request Across Layers
 
-Chuẩn hóa trường từ ứng dụng và hạ tầng:
+Standardize fields from app and infrastructure:
 
 ```json
 {
@@ -153,17 +153,17 @@ Chuẩn hóa trường từ ứng dụng và hạ tầng:
 }
 ```
 
-Giá trị chỉ là minh họa. Cần truyền trace context theo chuẩn `traceparent` qua các dịch vụ có hỗ trợ, thống nhất timezone (UTC) và kiểm soát sai lệch đồng hồ bằng NTP. Nhãn `route` là **mẫu định tuyến** (`/api/orders/{id}`), không dùng `/api/orders/12345` làm metric label vì gây cardinality rất cao. `traceId` được dùng trong logs/tracing; **không đưa vào nhãn Prometheus**.
+Values are illustrative. Propagate standard `traceparent` context across supporting services, standardize on UTC, and limit clock skew with NTP. Use the **route template** (`/api/orders/{id}`) for `route`, never `/api/orders/12345` as a metric label (extreme cardinality). Use `traceId` in logs/traces—**never put it in Prometheus labels**.
 
-**Tránh ghi nguyên request/response, Authorization header, cookie phiên, URL chứa token hoặc dữ liệu khách hàng** vào log/trace attributes. Agent APM có thể tự thu thập SQL, URL hoặc exception; kiểm tra chính sách lọc dữ liệu trước khi bật ở production.
+**Avoid logging full requests/responses, `Authorization` headers, session cookies, URLs containing tokens, or customer data** in log/trace attributes. APM agents may auto-capture SQL, URLs, or exceptions; verify data scrubbing rules before enabling in production.
 
-Nếu sử dụng ARMS Java agent **và** OpenTelemetry Java agent cùng lúc, cần kiểm tra trùng instrumentation/span/metric; thông thường chọn một luồng theo hệ quan sát của tổ chức, hoặc cấu hình bridge có chủ đích.
+If running both the ARMS Java agent **and** OpenTelemetry Java agent simultaneously, check for duplicate instrumentation/spans/metrics; normally pick one pipeline per organizational standard or configure an intentional bridge.
 
-## 5. Bật đo latency ở Spring Boot
+## 5. Enabling Latency Measurement in Spring Boot
 
-### 5.1. Dùng Micrometer và Actuator
+### 5.1. Using Micrometer and Actuator
 
-Với Spring Boot có dependency management:
+In Spring Boot with dependency management:
 
 ```xml
 <dependency>
@@ -177,7 +177,7 @@ Với Spring Boot có dependency management:
 </dependency>
 ```
 
-Một cấu hình ví dụ:
+Sample configuration:
 
 ```yaml
 management:
@@ -199,13 +199,13 @@ management:
         http.server.requests: [100ms, 300ms, 800ms, 2s]
 ```
 
-Với Spring MVC/WebFlux và cấu hình Micrometer mặc định, ứng dụng có thể xuất metric tên `http.server.requests` (được Prometheus biểu diễn thành chuỗi tương ứng như `http_server_requests_seconds_bucket`). Với OpenTelemetry semantic conventions mới, phép đo duration thường mang tên `http.server.request.duration`; **hai nguồn có tên metric/bucket khác nhau**, không áp cùng một PromQL cho mọi backend.
+With Spring MVC/WebFlux and default Micrometer settings, the app exposes `http.server.requests` (rendered in Prometheus as `http_server_requests_seconds_bucket`). Under newer OpenTelemetry semantic conventions, duration is often named `http.server.request.duration`; **the two backends use distinct metric/bucket names**—do not copy PromQL across them blindly.
 
-Không mở `/actuator/prometheus` công khai qua Internet; giới hạn qua Kubernetes Service/NetworkPolicy, IAM/proxy, mTLS hoặc biện pháp kiểm soát của nền tảng. Histogram giúp tính percentile cộng gộp, đổi lại tăng số chuỗi dữ liệu và chi phí lưu trữ; cấu hình bucket theo latency SLO thực tế, tránh nhãn có vô hạn giá trị.
+Never expose `/actuator/prometheus` publicly to the Internet; restrict access via Kubernetes Service/NetworkPolicy, IAM/proxies, mTLS, or platform controls. Histograms allow cross-Pod quantile aggregation at the cost of higher time-series cardinality and storage; tune SLO buckets realistically and avoid unbounded labels.
 
-### 5.2. PromQL mẫu cho HTTP p95
+### 5.2. Sample PromQL for HTTP p95
 
-Nếu Prometheus lưu **Micrometer classic histogram** cho HTTP server:
+When Prometheus scrapes **Micrometer classic histograms** for the HTTP server:
 
 ```promql
 histogram_quantile(
@@ -219,17 +219,17 @@ histogram_quantile(
 )
 ```
 
-Kết quả duration có đơn vị **giây** trong metric mẫu. `histogram_quantile` ước tính phân vị từ bucket; độ chính xác phụ thuộc bucket boundary và mật độ mẫu. Chỉ thêm label `application` nếu exporter thực tế có label đó. Với native histograms, OTLP, delta temporality hoặc tên metric khác, phải dùng cách truy vấn tương ứng; trước tiên tìm tên/nhãn hiện có trong Prometheus.
+Durations in this sample metric are in **seconds**. `histogram_quantile` estimates percentiles from buckets; accuracy depends on bucket boundaries and sample density. Filter on `application` only if your exporter attaches that label. For native histograms, OTLP, delta temporality, or differing metric names, adapt queries accordingly after checking exact series/labels in Prometheus.
 
-Tính request rate và error rate riêng:
+Compute request rate and error rate separately:
 
 ```promql
-# Request/giây (ví dụ metric Micrometer):
+# Requests/second (Micrometer metric example):
 sum(rate(http_server_requests_seconds_count{
   application="orders-api"
 }[5m]))
 
-# Tỷ lệ 5xx trên tổng request, nhóm theo cùng thời điểm.
+# Ratio of 5xx responses over total requests, aligned in time.
 sum(rate(http_server_requests_seconds_count{
   application="orders-api",status=~"5.."
 }[5m]))
@@ -241,11 +241,11 @@ clamp_min(
 )
 ```
 
-Khi tổng request rất ít, `p99` trong cửa sổ 1–5 phút có thể dao động mạnh do số mẫu nhỏ. Nên xem cả số mẫu/throughput, thời gian dài hơn và traces của request chậm.
+When request volume is tiny, `p99` over 1–5 minute windows fluctuates wildly due to low sample counts. Inspect sample count/throughput, longer windows, and individual slow traces alongside it.
 
-### 5.3. Đo một thao tác nghiệp vụ bằng `Timer`
+### 5.3. Timing a Business Operation with `Timer`
 
-Ví dụ dưới đo tổng thời gian từ lúc gọi JDBC tới lúc đọc kết quả; metric gồm cả **thời gian mượn HikariCP connection**, thời gian driver truyền dữ liệu và SQL chạy trên RDS/PolarDB. Nó **không** chỉ đo database execution:
+This example measures total time from calling JDBC until reading results; the metric includes **HikariCP connection borrow time**, driver network transfer, and SQL execution on RDS/PolarDB. It does **not** measure database execution alone:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -286,125 +286,125 @@ public class OrderStatusService {
 }
 ```
 
-Giá trị `orderId` không trở thành metric tag; chỉ dùng nhãn `operation` có số lượng giá trị hữu hạn. Nếu muốn phân rã `pool wait` và `SQL server time`, dùng **HikariCP pool metrics/observations**, JDBC client instrumentation và slow SQL/Performance Insight phía database. Không tự kết luận “DB chậm” chỉ vì `orders.db.lookup` chậm.
+`orderId` must never become a metric tag; use bounded tags like `operation`. To separate `pool wait` from `SQL server time`, pair **HikariCP pool metrics/observations**, JDBC client instrumentation, and DB-side slow SQL / Performance Insight. Never conclude "the DB is slow" solely because `orders.db.lookup` rose.
 
-Khi hệ thống đã dùng ARMS agent hoặc OpenTelemetry Java agent tự instrument JDBC/HTTP, tránh tạo thêm hàng loạt custom spans trùng lặp; chỉ bổ sung span nghiệp vụ nơi chưa có ranh giới rõ ràng.
+When ARMS or OpenTelemetry Java agents already auto-instrument JDBC/HTTP, avoid creating duplicate custom spans; add custom spans only at uninstrumented business boundaries.
 
-## 6. Quy trình điều tra latency từ ngoài vào trong
+## 6. Outside-In Latency Investigation Workflow
 
-Đi từ thứ người dùng thấy tới lớp có bằng chứng. Tránh thay đổi cấu hình trước khi biết chặng nào gây chậm:
+Start from what users observe and follow the evidence inward. Never change configurations before identifying which hop is slow:
 
 ```mermaid
 flowchart TD
-    A["p95/p99 tăng hoặc SLO vi phạm"] --> B["Xác nhận time window, route, version, zone, QPS và error rate"]
-    B --> C{"Client chậm,<br/>ALB cũng chậm?"}
-    C -->|ALB thấp| D["DNS/TLS/client/edge/upload/download<br/>hoặc đo khác ranh giới"]
-    C -->|ALB cao| E{"ALB upstream<br/>response time cao?"}
-    E -->|Không| F["ALB edge, request/response I/O,<br/>proxy/Ingress/network"]
-    E -->|Có| G{"Java server/span<br/>cũng cao?"}
-    G -->|Không rõ / thấp| H["Ingress, backend queue, streaming,<br/>thiếu instrumentation"]
-    G -->|Có| I{"Child DB/API span<br/>chiếm critical path?"}
-    I -->|Có| J["Pool wait, SQL/lock,<br/>network, external service"]
-    I -->|Không| K["GC, CPU throttle, hot code,<br/>thread contention, serialization"]
-    J --> L["So sánh metric phía dependency"]
+    A["p95/p99 spike or SLO breach"] --> B["Confirm time window, route, version, zone, QPS, and error rate"]
+    B --> C{"Client slow,<br/>ALB slow too?"}
+    C -->|ALB low| D["DNS/TLS/client/edge/upload/download<br/>or mismatched boundary"]
+    C -->|ALB high| E{"ALB upstream<br/>response time high?"}
+    E -->|No| F["ALB edge, request/response I/O,<br/>proxy/Ingress/network"]
+    E -->|Yes| G{"Java server/span<br/>also high?"}
+    G -->|Unclear / low| H["Ingress, backend queue, streaming,<br/>missing instrumentation"]
+    G -->|Yes| I{"Child DB/API span<br/>on critical path?"}
+    I -->|Yes| J["Pool wait, SQL/locks,<br/>network, external service"]
+    I -->|No| K["GC, CPU throttling, hot code,<br/>thread contention, serialization"]
+    J --> L["Compare dependency-side metrics"]
     K --> M["JFR, GC logs, threads, CPU"]
-    D --> N["Đo lại và xác nhận giả thuyết"]
+    D --> N["Re-measure and confirm hypothesis"]
     F --> N
     H --> N
     L --> N
     M --> N
 ```
 
-### Bước 1 — Khoanh vùng đúng thời điểm và nhóm bị ảnh hưởng
+### Step 1 — Isolate the Exact Window and Scope
 
-Ghi lại **thời điểm UTC**, API route, version rollout, region/zone, Pod/node, user segment (nếu được phép), trạng thái HTTP, QPS, payload size, có/hết cache và thời điểm bắt đầu tăng latency. So sánh *trước – trong – sau sự cố*.
+Record **UTC timestamps**, API route, rollout version, region/zone, Pod/node, user segment (if permitted), HTTP status, QPS, payload sizes, cache state, and latency inflection time. Compare *before – during – after*.
 
-- Chậm **mọi route và mọi Pod**: xem ALB, hạ tầng chung, database, DNS, saturation hoặc lưu lượng.
-- Chậm **một route**: xem logic code, SQL/external call riêng route đó, cấu trúc payload.
-- Chậm **một Pod/node**: xem cgroup throttling, node network/disk, restarts, GC hoặc version/config khác biệt.
-- Chậm **sau deploy**: so sánh image/JDK, thread-pool, DB pool, flags, endpoint, schema và thay đổi traffic; tương quan thời gian không chứng minh nguyên nhân.
-- Chậm **theo burst**: xem queue depth, retry amplification, connection creation, cache cold start và saturation.
+- Slow across **all routes and all Pods**: suspect ALB, shared infra, database, DNS, saturation, or traffic surges.
+- Slow on **one route**: inspect route code, route-specific SQL/external calls, or payload structure.
+- Slow on **one Pod/node**: inspect cgroup throttling, node network/disk, restarts, GC, or version/config drift.
+- Slow **after a deploy**: diff image/JDK, thread/DB pools, flags, endpoints, schemas, and traffic shifts; time correlation alone does not prove causation.
+- Slow **during bursts**: inspect queue depth, retry amplification, connection creation, cold caches, and saturation.
 
-### Bước 2 — Phân tích ALB/Ingress
+### Step 2 — Inspect ALB/Ingress
 
-ALB access log có các trường thường gặp:
+Common ALB access log fields:
 
-| Trường | Đơn vị | Cách đọc |
+| Field | Unit | How to Read |
 | --- | --- | --- |
-| `request_time` | **giây** | Thời gian ALB phục vụ HTTP request từ nhận tới trả phản hồi theo định nghĩa log. |
-| `upstream_response_time` | **giây** | Thời gian tương tác backend; lớn gợi ý cần xem ứng dụng/backend. |
-| `read_request_time` | **mili giây** | Thời gian ALB đọc request; lớn có thể do client gửi chậm hoặc body lớn. |
-| `write_response_time` | **mili giây** | Thời gian ghi response; lớn có thể do client tải chậm/response lớn. |
-| `upstream_status`, `status` | HTTP status | So sánh mã lỗi backend và mã trả ra ngoài. |
-| `upstream_addr` | IP:port | Khoanh vùng backend cụ thể. |
+| `request_time` | **seconds** | Time ALB served the HTTP request from receipt to response completion per log definition. |
+| `upstream_response_time` | **seconds** | Time interacting with backend; high values point toward app/backend. |
+| `read_request_time` | **milliseconds** | Time ALB spent reading the request; high implies slow client upload or huge body. |
+| `write_response_time` | **milliseconds** | Time writing the response; high implies slow client download or huge response. |
+| `upstream_status`, `status` | HTTP status | Compare backend error codes against edge-returned codes. |
+| `upstream_addr` | IP:port | Isolate the specific backend instance. |
 
-Các định nghĩa chi tiết phụ thuộc phiên bản/mẫu log; ví dụ ALB hiện có trường `request_time` và `upstream_response_time` cùng đơn vị giây, còn `read_request_time` và `write_response_time` là mili giây. **Không so sánh trực tiếp 0,4 giây với 400 mà quên đổi đơn vị.**
+Exact definitions vary by log version/template; for example, ALB logs report `request_time` and `upstream_response_time` in seconds while `read_request_time` and `write_response_time` are in milliseconds. **Never compare 0.4 seconds directly against 400 while forgetting unit conversion.**
 
-Nếu `request_time=1.8s` và `upstream_response_time=1.5s`, kiểm tra ứng dụng/backend trước. Nếu `request_time=1.8s` nhưng `upstream_response_time=0.1s`, kiểm tra phần tải request/response, client, edge, ALB hoặc mạng trước khi đổ lỗi JVM. Chênh lệch **không thể tự chia chính xác** thành các thành phần do quy tắc timekeeping, streaming, retry và keep-alive.
+If `request_time=1.8s` and `upstream_response_time=1.5s`, investigate app/backend first. If `request_time=1.8s` while `upstream_response_time=0.1s`, check request/response transfer, clients, edge, ALB, or network before blaming the JVM. Differences **cannot be cleanly subtracted** into exact components due to timekeeping rules, streaming, retries, and keep-alive.
 
-Một số lỗi TCP/TLS trước khi request HTTP được thiết lập **không tạo access log**; cần đối chiếu log phía client, chỉ số ALB, DNS/network và TLS handshake khi phát hiện request biến mất.
+TCP/TLS failures before an HTTP request forms **generate no HTTP access log**; check client logs, ALB connection metrics, DNS/network, and TLS handshakes when requests vanish.
 
-### Bước 3 — Xem slow traces với ARMS
+### Step 3 — Inspect Slow Traces in ARMS
 
-Trong ARMS Application Monitoring, chọn đúng ứng dụng/region và khoảng thời gian rồi sử dụng **Trace Explorer** để lọc route, service, status, duration hoặc instance. Chọn vài trace chậm **và** vài trace bình thường cùng endpoint để so:
+In ARMS Application Monitoring, select the app/region and window, then filter **Trace Explorer** by route, service, status, duration, or instance. Compare several slow traces **alongside** normal traces on the same endpoint:
 
-1. Parent span HTTP server có duration bao nhiêu? Có nằm trong thời gian ALB chậm không?
-2. Child span nào nằm trên **critical path**? Có span DB client, HTTP client, cache, message publish, serialize, waiting không?
-3. Có retry/truy vấn lặp lại nhiều lần trong một request không?
-4. Có khoảng trống thời gian lớn giữa các span? Đây có thể là xử lý không được instrument, thread queue, GC pause hoặc async context bị đứt; **không tự gán nguyên nhân**.
-5. Traces chậm tập trung vào Pod/version/zone nào, có liên hệ metric của Pod đó không?
+1. How long is the HTTP server parent span? Does it align with ALB slowness?
+2. Which child span sits on the **critical path**? Is there a DB client, HTTP client, cache, message publish, serialization, or wait span?
+3. Are there retries or N+1 repeated calls inside a single request?
+4. Are there large uninstrumented gaps between spans? Gaps may be uninstrumented code, thread queueing, GC pauses, or broken async context—**do not guess a cause blindly**.
+5. Which Pod/version/zone hosts the slow traces, and do that Pod's metrics correlate?
 
-Traces thường được **sampling**: sự cố p99 có thể không được ghi nhận nếu sampling thưa hoặc sampling policy bỏ request chậm. Cân nhắc tail sampling hoặc rule lấy mẫu có kiểm soát, nhưng tính đến chi phí lưu trữ và bảo mật payload; không dùng vài trace làm đại diện cho toàn bộ request khi mẫu thiên lệch.
+Traces are typically **sampled**: rare p99 spikes may vanish if sampling is sparse or drops slow paths. Consider controlled tail sampling or targeted rules while weighing storage costs and payload security; never generalize from a few biased traces.
 
-### Bước 4 — So sánh JVM với tài nguyên ACK và downstream
+### Step 4 — Correlate JVM with ACK Resources and Downstreams
 
-Điểm quyết định:
+Decision checkpoints:
 
-- JVM có **GC pause, CPU hot method, lock contention, thread starvation** khớp mốc chậm không?
-- ACK có **CPU throttling, memory pressure, Pod restart, node network/disk saturation** không?
-- HikariCP có **pending connection** hoặc DB service có **slow SQL, locks, nhiều active sessions** không?
-- External HTTP/OSS/Redis có **client call duration và server-side latency** đều tăng, hay chỉ client tăng vì DNS/connect/pool/retry?
+- Does the JVM exhibit **GC pauses, CPU hot methods, lock contention, or thread starvation** matching the slow window?
+- Does ACK show **CPU throttling, memory pressure, Pod restarts, or node network/disk saturation**?
+- Does HikariCP show **pending connections**, or does the DB show **slow SQL, locks, or high active sessions**?
+- Do external HTTP/OSS/Redis calls show **both client call duration and server-side latency** rising, or only client duration due to DNS/connect/pool/retries?
 
-Sau khi lập giả thuyết mới chọn JFR/SQL plan/packet diagnostics để xác minh.
+Only after forming a concrete hypothesis should you pull JFR, SQL plans, or packet captures.
 
-## 7. Dấu hiệu nghẽn JVM và công cụ kiểm chứng
+## 7. JVM Bottleneck Signals and Verification Tools
 
-### 7.1. Garbage collection và allocation pressure
+### 7.1. Garbage Collection and Allocation Pressure
 
-**Dấu hiệu gợi ý:** p99 tăng cùng lúc GC pause hoặc Full GC tăng; heap occupancy cao sau GC, allocation rate cao, nhiều lần promotion hoặc GC overhead. Một GC stop-the-world có thể tạo ra khoảng trống trong traces nếu thread tạm dừng.
+**Suggestive signs:** p99 spikes align with GC pauses or Full GCs; high post-GC heap occupancy, high allocation rates, heavy promotion, or GC CPU overhead. Stop-the-world pauses appear as gaps across spans when threads freeze.
 
-**Kiểm tra:**
+**Checks:**
 
 ```bash
-# Khi khởi động HotSpot/JDK 17 hoặc 21:
+# At startup on HotSpot/JDK 17 or 21:
 java -Xlog:gc*,safepoint:file=/var/log/app/gc.log:time,uptime,level,tags \
      -jar /app/app.jar
 
-# Nếu JDK tools có trong image và JVM cho phép attach:
+# If JDK tools exist in the image and JVM attach is permitted:
 jcmd <java-pid> GC.heap_info
 jcmd <java-pid> VM.flags
 ```
 
-Cần đảm bảo thư mục log tồn tại, có quyền ghi, rotation/retention và không làm đầy disk. Trong container, có thể xuất GC log ra stdout rồi thu thập qua agent thay vì ghi file. Khi phân tích, dùng **pause duration và timestamp** đối chiếu request chậm; chỉ nhìn “heap dùng 80%” không chứng minh GC là nguyên nhân.
+Ensure the log directory exists, is writable, rotates with retention, and cannot fill the disk. In containers, send GC logs to stdout for agent collection instead of local files. Correlate **pause durations and timestamps** with slow requests; seeing "heap at 80%" alone does not prove GC caused the latency.
 
-Hướng xử lý sau khi có bằng chứng: giảm allocations, giảm object retention, xem cache/batch, profiling heap/JFR, tinh chỉnh heap/collector dựa trên headroom; tránh tăng `-Xmx` ngay khi container gần memory limit vì có thể dẫn đến `OOMKilled`.
+Evidence-backed fixes: cut allocations, eliminate retention, review caches/batches, profile heap/JFR, and tune heap/collector within headroom; avoid raising `-Xmx` near container memory limits, which risks `OOMKilled`.
 
-### 7.2. CPU saturation và CPU throttling
+### 7.2. CPU Saturation and CPU Throttling
 
-**Dấu hiệu gợi ý:** process CPU cao, runnable threads đông, p99 tăng khi throughput bão hòa; với container ACK có `limits.cpu`, chỉ số CFS throttling tăng cùng giai đoạn. Một JVM có `availableProcessors()=2` không có nghĩa nó luôn được cấp đủ 2 core trong mọi thời điểm.
+**Suggestive signs:** high process CPU, many runnable threads, rising p99 as throughput saturates; in ACK containers with `limits.cpu`, CFS throttling rises simultaneously. A JVM reporting `availableProcessors()=2` is not guaranteed 2 uninterrupted cores at every instant.
 
 ```bash
 kubectl -n prod top pods -l app=orders-api --containers
 kubectl -n prod describe pod <orders-api-pod>
 
-# Cgroup v2, tùy image/runtime có thể ở đường dẫn khác:
+# Cgroup v2; paths may vary by image/runtime:
 kubectl -n prod exec <orders-api-pod> -c orders-api -- \
   cat /sys/fs/cgroup/cpu.stat
 kubectl -n prod exec <orders-api-pod> -c orders-api -- \
   cat /sys/fs/cgroup/cpu.max
 ```
 
-Ví dụ PromQL nếu exporter có các metric CFS:
+Sample PromQL if your exporter provides CFS metrics:
 
 ```promql
 100 *
@@ -419,167 +419,167 @@ clamp_min(
 )
 ```
 
-Giá trị là **tỷ lệ chu kỳ bị throttle**, không phải % CPU time bị mất. Phải xem thêm CPU usage, `container_cpu_cfs_throttled_seconds_total` (nếu có), latency và throughput. Một số node/metric pipeline không xuất các chuỗi này hoặc dùng cơ chế quota khác; đối chiếu cgroup thực.
+This yields the **percentage of throttled periods**, not % of lost CPU time. Also examine CPU usage, `container_cpu_cfs_throttled_seconds_total` (if exported), latency, and throughput. Some nodes/pipelines omit these series or use different quota mechanisms; verify against actual cgroups.
 
-**Phân biệt:** CPU cao do code/JIT/GC là một giả thuyết về JVM; CPU throttling là một giới hạn ở tầng container/hạ tầng có thể khuếch đại thời gian xử lý JVM. Hai hiện tượng có thể cùng xảy ra. Chỉ nâng CPU limit sau khi xác nhận nguồn CPU consumption, headroom và tác động downstream.
+**Distinction:** high CPU from code/JIT/GC is a JVM hypothesis; CPU throttling is a container/infra quota limit that amplifies JVM execution times. Both can happen together. Raise CPU limits only after confirming the CPU consumer, headroom, and downstream impact.
 
-### 7.3. Thread contention, executor queues và blocked I/O
+### 7.3. Thread Contention, Executor Queues, and Blocked I/O
 
-**Dấu hiệu gợi ý:** request chậm nhưng CPU không cao; nhiều thread ở trạng thái `BLOCKED` hoặc chờ `java.util.concurrent`, HikariCP, HTTP client connection pool, socket I/O. Thread dump `WAITING` một mình là bình thường ở thread idle; phải xem stack trace, số thread bị ảnh hưởng, thời gian và tương quan với queue.
+**Suggestive signs:** slow requests with low CPU; many threads `BLOCKED` or waiting on `java.util.concurrent`, HikariCP, HTTP client pools, or socket I/O. `WAITING` alone is normal for idle pool threads; inspect stacks, affected thread counts, duration, and queue depth.
 
 ```bash
-# Chụp nhiều lần ở thời điểm sự cố để xem thread có tiến triển không:
+# Capture multiple snapshots during the incident to see if threads progress:
 jcmd <java-pid> Thread.print -l
 ```
 
-Nên chụp **vài mẫu cách nhau ngắn** theo chính sách vận hành, tránh chụp tràn lan; thread dumps có thể chứa URL, tên thread hoặc dữ liệu nhạy cảm. Kiểm tra:
+Take **a few tightly spaced samples** per operational policy rather than flooding; thread dumps can reveal URLs, thread names, or sensitive details. Look for:
 
-- `BLOCKED` trên cùng monitor: lock contention hoặc synchronized section quá rộng.
-- Thread bận lâu ở `SocketInputStream`/HTTP client: external I/O hoặc timeout quá dài.
-- Thread đợi `HikariPool.getConnection`: pool saturation, connection leak hoặc transaction giữ connection lâu.
-- Task queue/executor pending tăng: số worker/quota không theo kịp workload.
-- **Tomcat worker max** hoặc reactive event loop bị block: request xếp hàng trước khi thực thi handler.
+- `BLOCKED` on the same monitor: lock contention or overly broad `synchronized` blocks.
+- Threads stuck in `SocketInputStream` / HTTP clients: slow external I/O or excessive timeouts.
+- Threads waiting in `HikariPool.getConnection`: pool saturation, connection leaks, or long transactions.
+- Growing task/executor queues: worker count/quota lagging workload.
+- **Tomcat max workers** or blocked reactive event loops: requests queueing before handlers even start.
 
-Không đặt mọi `WAITING/TIMED_WAITING` thành “deadlock”. Deadlock thật phải có chuỗi khóa/owner tương ứng; JFR và thread dumps giúp xác nhận.
+Do not label every `WAITING`/`TIMED_WAITING` a "deadlock." True deadlocks exhibit circular lock ownership cycles confirmed via thread dumps and JFR.
 
-### 7.4. JFR để tìm hot methods và thời gian chờ
+### 7.4. JFR for Hot Methods and Wait Times
 
-Với image có JDK và attach được vào JVM:
+In images with JDK tools and attach access:
 
 ```bash
-# Thu JFR 60 giây trên môi trường được phép; đường dẫn trong container.
+# Capture 60s JFR in an authorized environment; path inside container.
 jcmd <java-pid> JFR.start name=latency \
   settings=profile duration=60s \
   filename=/tmp/orders-latency.jfr
 ```
 
-Dùng JDK Mission Control/JFR analysis để xem **CPU samples, allocations, GC pauses, monitor contention, socket I/O** tùy event đã bật. `settings=profile` có overhead cao hơn `default`; đánh giá tác động và kiểm soát thời lượng, đặc biệt trên production tải cao. File JFR có thể chứa tên method, exception, đường dẫn, URL hoặc thông tin nội bộ, cần quyền đọc hạn chế và chính sách xóa sau phân tích.
+Open in JDK Mission Control / JFR tools to inspect **CPU samples, allocations, GC pauses, monitor contention, and socket I/O** per enabled events. `settings=profile` adds more overhead than `default`; evaluate impact and cap duration, especially in high-load production. JFR files can expose method names, exceptions, paths, URLs, and internal metadata—restrict read permissions and delete after analysis.
 
-JFR là công cụ quan sát nguyên nhân bên trong JVM; nếu JVM chỉ đang đợi response từ RDS/OSS, JFR có thể chỉ ra thread bị chờ nhưng **không tự kết luận** RDS/OSS là bên gây chậm. Cần đo phía dependency.
+JFR observes inside the JVM; if the JVM is simply waiting on RDS/OSS responses, JFR shows waiting threads **without proving** RDS/OSS itself caused the delay. Measure the dependency directly.
 
-## 8. Dấu hiệu nghẽn hạ tầng và dịch vụ phụ thuộc
+## 8. Infrastructure and Dependency Bottleneck Signals
 
-### 8.1. ALB, Ingress, Service và mạng VPC
+### 8.1. ALB, Ingress, Service, and VPC Networking
 
-| Dấu hiệu | Lớp cần điều tra | Bằng chứng bổ sung |
+| Signal | Layer to Investigate | Additional Evidence |
 | --- | --- | --- |
-| Client chậm, ALB `request_time` bình thường | Client/DNS/TLS/internet hoặc phép đo khác biên | Client timing: DNS lookup, connect, TLS, first byte, download; network HAR được che dữ liệu nhạy cảm. |
-| ALB `request_time` cao, `upstream_response_time` thấp | Edge read/write, client upload/download, ALB/WAF hoặc cấu hình routing | `read_request_time`/`write_response_time`, payload size, mã lỗi ALB, network retransmission. |
-| ALB upstream cao, app trace thấp hoặc không thấy span | Ingress/proxy buffering, connection queue, thiếu instrumentation, sampling | Ingress access logs, Pod target, request ID, time alignment, queue metrics. |
-| Chậm tập trung vào một node/zone | Node network, ENI/CNI, CPU/disk/network contention | Node events/metrics, Pod placement, packet drops, retransmission và tài nguyên node. |
-| Lâu bất thường ở lần request đầu | DNS/cache cold, TCP/TLS handshake, pool tạo kết nối mới | Client connection timing, DNS resolver/CoreDNS, connection reuse và TLS handshake. |
-| Chậm tăng khi gọi public endpoint từ private network | NAT Gateway/egress path, route hoặc quota | Egress metrics, NAT connection/port utilization, retry/timed-out requests và endpoint vùng. |
+| Client slow, ALB `request_time` normal | Client/DNS/TLS/Internet or mismatched boundary | Client timings (DNS, connect, TLS, TTFB, download); redacted network HAR. |
+| High ALB `request_time`, low `upstream_response_time` | Edge read/write, client upload/download, ALB/WAF, or routing | `read_request_time`/`write_response_time`, payload sizes, ALB status codes, retransmissions. |
+| High ALB upstream, low/missing app trace spans | Ingress/proxy buffering, connection queues, missing instrumentation, sampling | Ingress access logs, Pod targets, request IDs, clock alignment, queue metrics. |
+| Slowness isolated to one node/zone | Node network, ENI/CNI, CPU/disk/network contention | Node events/metrics, Pod placement, packet drops, retransmissions, node load. |
+| First request unusually slow | Cold DNS/cache, TCP/TLS handshake, new pool connections | Client connect timing, DNS/CoreDNS, connection reuse, TLS handshakes. |
+| Latency rises calling public endpoints from private net | NAT Gateway/egress path, routing, or quotas | Egress metrics, NAT port/conntrack usage, retries/timeouts, regional endpoints. |
 
-**Tối ưu đường mạng:** ưu tiên private endpoints trong VPC cùng region cho RDS/PolarDB, OSS hay dịch vụ hỗ trợ khi kiến trúc cho phép; tránh suy rằng mọi sự cố đều do “cross-region” nếu chưa có RTT/tracing bằng chứng. Khi có sidecar/service mesh, đo thêm hàng đợi proxy và retry chính sách mesh.
+**Optimize network paths:** prefer same-region VPC private endpoints for RDS/PolarDB, OSS, and supporting services where architecture permits; avoid blaming "cross-region latency" without RTT/trace proof. When using sidecars/service meshes, also measure proxy queues and mesh retries.
 
-### 8.2. RDS/PolarDB và connection pool
+### 8.2. RDS/PolarDB and Connection Pools
 
-Một `db.client` span dài chưa đủ chứng minh SQL chạy lâu. Phân biệt:
+A long `db.client` span alone does not prove SQL was slow. Distinguish:
 
-| Trường hợp | Biểu hiện phía Java | Dữ liệu phía DB | Kết luận sơ bộ |
+| Case | Java-Side Signal | DB-Side Signal | Preliminary Conclusion |
 | --- | --- | --- | --- |
-| **Pool wait cao** | Hikari `pending`/acquire duration tăng, `active` gần `max` | SQL execution time có thể bình thường | Chờ connection ở phía ứng dụng. |
-| **Slow SQL/lock** | JDBC duration cao, thread chờ query | Slow logs, active sessions, lock wait, query plan, I/O/CPU tăng | Tập trung SQL, indexes, transaction và DB workload. |
-| **Mạng/driver** | JDBC duration cao, timeout/reset/connect duration tăng | DB SQL time thấp, throughput bình thường | Kiểm tra TLS, DNS, VPC/route, driver và connection creation. |
-| **Transaction giữ connection quá lâu** | Hikari active cao, pending tăng | Có thể thấy session idle-in-transaction hoặc lock kéo dài | Kiểm tra code giữ connection qua HTTP/remote I/O hoặc transaction scope lớn. |
+| **High pool wait** | Hikari `pending`/acquire time climbs; `active` near `max` | SQL execution times look normal | App-side connection contention. |
+| **Slow SQL / locks** | High JDBC duration; threads waiting in query execution | Slow logs, active sessions, lock waits, plans, high I/O/CPU | Focus on SQL, indexes, transactions, and DB load. |
+| **Network / driver** | High JDBC duration; timeouts/resets/connect time climb | Low DB SQL time, normal DB throughput | Check TLS, DNS, VPC/routes, drivers, connection churn. |
+| **Long-held transaction connections** | High active Hikari, rising pending | Sessions `idle-in-transaction` or prolonged locks | Audit code holding DB connections across HTTP/remote I/O or oversized transactions. |
 
-Ví dụ **HikariCP** có các metric dạng `hikaricp.connections.active`, `hikaricp.connections.pending`, `hikaricp.connections.timeout` qua Micrometer, xuất sang Prometheus theo quy tắc đổi tên tương ứng. Khi pending tăng, kiểm tra thời gian giữ connection, số Pod × `maximumPoolSize`, giới hạn session của RDS/PolarDB trước khi tăng pool. Nhiều Pod với pool quá lớn có thể làm quá tải database.
+**HikariCP** exposes `hikaricp.connections.active`, `hikaricp.connections.pending`, and `hikaricp.connections.timeout` via Micrometer (converted to Prometheus naming conventions). When pending rises, inspect hold times, Pod count × `maximumPoolSize`, and RDS/PolarDB session limits before enlarging pools—many Pods with oversized pools overwhelm the database.
 
-Với RDS for MySQL, xem slow query logs/SQL analysis phù hợp mức thu thập; với PolarDB for MySQL, xem **Diagnostics and Optimization → Slow SQL/Performance Insight** nếu tính năng được bật và có quyền. *Slow log trống* không khẳng định DB không có vấn đề: threshold có thể bỏ qua query ngắn nhưng tần suất cao, lock contention không vượt threshold, hoặc client đang chờ pool/mạng.
+For RDS for MySQL, inspect slow query logs/SQL analysis at your configured collection level; for PolarDB for MySQL, use **Diagnostics and Optimization → Slow SQL/Performance Insight** if enabled and authorized. *An empty slow log* does not prove the DB is innocent: thresholds skip fast high-frequency queries, lock contention may fall short, or clients may be stuck in pools/network.
 
-### 8.3. Redis, OSS, Kafka/RabbitMQ và external HTTP
+### 8.3. Redis, OSS, Kafka/RabbitMQ, and External HTTP
 
-- **Tair/Redis:** đo client command latency, pool wait, server CPU/evictions, hot keys, network RTT; cache miss tăng có thể khiến request dồn xuống RDS và làm latency DB tăng gián tiếp.
-- **OSS:** phân rã DNS/connect/TLS, time-to-first-byte, tốc độ tải object, retry và kích thước payload; dùng private endpoint thích hợp khi ở VPC và tuân thủ endpoint/region của bucket.
-- **Kafka/RabbitMQ:** với API đồng bộ chờ publish confirm, đo thời gian broker xác nhận; với consumer xử lý bất đồng bộ, **end-to-end event latency** từ `occurredAt` tới xử lý hoàn tất phải đo riêng với HTTP latency. Theo dõi Kafka consumer lag hoặc RabbitMQ ready/unacked depth.
-- **External HTTP:** theo dõi connection pool, timeouts, retry count và server response; một trace có 3 HTTP calls × 300 ms tuần tự có thể làm request chậm dù mỗi call riêng không vượt threshold.
-- **DNS/TLS:** cache DNS sai, resolver chậm hoặc tạo kết nối mới liên tục làm p99 tăng mà CPU JVM vẫn thấp; kiểm tra số kết nối mới và reuse, không chỉ “ping server”.
+- **Tair/Redis:** check client command latency, pool waits, server CPU/evictions, hot keys, and network RTT; surging cache misses can push load onto RDS and raise DB latency indirectly.
+- **OSS:** separate DNS/connect/TLS, time-to-first-byte, transfer speed, retries, and payload sizes; use VPC private endpoints where suitable and match bucket regions.
+- **Kafka/RabbitMQ:** for synchronous publish confirms, measure broker ack time; for async consumers, track **end-to-end event latency** from `occurredAt` to completion separately from HTTP latency. Watch Kafka consumer lag or RabbitMQ ready/unacked depth.
+- **External HTTP:** monitor connection pools, timeouts, retry counts, and upstream latency; 3 sequential 300 ms HTTP calls add 900 ms even if no single call breaches its threshold.
+- **DNS/TLS:** misconfigured DNS caches, slow resolvers, or constant connection churn elevate p99 at low JVM CPU; measure new-connection rates and reuse rather than just running `ping`.
 
-Đối với tất cả dependency, phải hỏi: **thời gian client gọi có lớn hơn thời gian service thực thi không?** Nếu có, khoảng chênh là cơ sở để kiểm tra pool, network, serialization, retries và instrumentation, không tự động gán lỗi cho service kia.
+For every dependency, ask: **is client call duration larger than server execution time?** If yes, that gap points to pools, network, serialization, retries, or instrumentation—never automatically blame the remote service.
 
-## 9. Ma trận chẩn đoán: JVM hay hạ tầng?
+## 9. Diagnostic Matrix: JVM vs. Infrastructure?
 
-| Tình huống quan sát | Giả thuyết ưu tiên | Bằng chứng cần xác nhận | Hướng cải thiện sau khi xác nhận |
+| Observed Pattern | Priority Hypothesis | Confirming Evidence Needed | Action Once Confirmed |
 | --- | --- | --- | --- |
-| p99 cao + GC pause trùng thời điểm | GC/allocation hoặc heap pressure | GC log/JFR, allocation, heap after GC, cgroup memory | Giảm allocation/retention, điều chỉnh heap và GC có load test. |
-| p99 cao + CPU usage sát quota + throttling | CPU quota/CPU-bound code | `cpu.stat`, CPU profiles, process CPU, p99 và throughput | Tối ưu hot path, điều chỉnh concurrency, thử CPU limit/replicas. |
-| p99 cao + CPU thấp + nhiều `BLOCKED` | Lock contention/deadlock | Thread dumps/JFR monitor enter và lock owners | Giảm critical section, sửa lock ordering, điều chỉnh concurrency. |
-| p99 cao + Hikari pending và active≈max | DB pool saturation | Acquire wait, transaction duration, slow SQL, số connection DB | Rút ngắn transaction, tối ưu SQL, điều chỉnh pool khi có đủ DB capacity. |
-| Java DB span dài nhưng SQL server nhanh | Network/pool/driver | DB slow log, pool acquisition, DNS/TLS/RTT | Tìm chặng client-side, tránh tăng cấu hình DB vô căn cứ. |
-| ALB `request_time` cao, upstream thấp | Client/ALB/edge/read-write | ALB read/write time, payload, mạng client | Tối ưu transfer, request size, network/timeout. |
-| Chỉ một node/Pod chậm | Node/JVM instance riêng | Pod/node placement, cgroup, GC, restarts, version | Di chuyển/điều tra node, sửa bản cấu hình khác biệt. |
-| Sau release chậm, CPU/GC không đổi | Code path, dependency, config | Diff rollout, traces trước–sau, SQL plan, config | Rollback có kiểm soát và tối ưu thay đổi gây hồi quy. |
-| p99 tăng nhưng QPS không tăng | Dependency/GC/network sự cố gián đoạn | Error spikes, traces, DB locks, node events | Xử lý sự cố theo chặng có dấu hiệu. |
-| QPS tăng và throughput đứng, queue tăng | Saturation/backpressure | Arrival vs completion rate, pending queue, retry amplification | Giới hạn concurrency, giảm tải, scale khi downstream đủ năng lực. |
+| High p99 + matching GC pauses | GC/allocation or heap pressure | GC logs/JFR, allocations, post-GC heap, cgroup memory | Cut allocations/retention; tune heap/GC with load tests. |
+| High p99 + CPU near quota + throttling | CPU quota / CPU-bound code | `cpu.stat`, CPU profiles, process CPU, p99, throughput | Optimize hot paths, adjust concurrency, test CPU limit/replicas. |
+| High p99 + low CPU + many `BLOCKED` | Lock contention / deadlock | Thread dumps / JFR monitor enter and lock owners | Shrink critical sections, fix lock ordering, tune concurrency. |
+| High p99 + Hikari `pending` & `active≈max` | DB pool saturation | Acquire waits, TX duration, slow SQL, DB connections | Shorten transactions, tune SQL, resize pool within DB capacity. |
+| Long Java DB span while SQL server is fast | Network / pool / driver | DB slow log, pool acquire waits, DNS/TLS/RTT | Fix client-side hop; avoid pointless DB upsizing. |
+| High ALB `request_time`, low upstream | Client / ALB / edge / read-write | ALB read/write times, payload size, client network | Paginate/stream, shrink payloads, tune client timeouts. |
+| Only one node/Pod slow | Isolated node or JVM instance | Pod/node placement, cgroups, GC, restarts, versions | Reschedule/inspect node; fix configuration drift. |
+| Slow after release, CPU/GC unchanged | Code path, dependency, config | Rollout diff, before/after traces, SQL plans, configs | Controlled rollback and optimize regressing change. |
+| p99 rises with flat QPS | Intermittent dependency/GC/network fault | Error spikes, traces, DB locks, node events | Isolate and remediate the affected hop. |
+| QPS rises, throughput stalls, queues grow | Saturation / backpressure | Arrival vs. completion rate, queues, retry storms | Cap concurrency, shed load, scale only if downstream supports it. |
 
-**Kết luận nguyên nhân cần có ít nhất hai nguồn bằng chứng độc lập** khi khả thi, ví dụ JFR xác định GC pause trùng với ứng dụng mất tiến triển **và** metrics GC/p99 cùng tăng; hoặc Hikari acquisition wait tăng **và** SQL execution ở RDS không tăng tương ứng.
+**Require at least two independent evidence sources for root cause** whenever possible—for example, JFR showing GC pauses aligning with app stalls **plus** GC/p99 metrics spiking together; or Hikari acquire waits rising **while** RDS SQL execution stays flat.
 
-## 10. Case study: ba sự cố có triệu chứng giống nhau
+## 10. Case Study: Three Incidents with Identical Symptoms
 
-### Trường hợp A — API chậm vì JVM/CPU throttling
+### Case A — API Slow Due to JVM / CPU Throttling
 
-**Bối cảnh:** p99 `GET /api/orders/{id}` tăng từ 300 ms lên 1,6 giây khi có burst traffic. ALB `upstream_response_time` và server span đều cao; DB spans ổn định ~25 ms. Pod có `limits.cpu: 500m`, chỉ số throttled periods tăng mạnh.
+**Context:** `GET /api/orders/{id}` p99 jumps from 300 ms to 1.6 s during traffic bursts. Both ALB `upstream_response_time` and server spans are high; DB spans stay ~25 ms. Pod has `limits.cpu: 500m`, and throttled periods spike.
 
-**Bằng chứng:** JFR cho thấy code JSON serialization/validation chiếm nhiều CPU; GC pause không đáng kể; `cpu.stat` ghi nhiều lần throttled. Đường truy cập DB không phải chặng kéo dài.
+**Evidence:** JFR shows JSON serialization/validation burning CPU; GC pauses are negligible; `cpu.stat` records heavy throttling. DB access is not on the slow path.
 
-**Hành động:** giảm chi phí serialization, giới hạn concurrency phù hợp quota, thử tăng CPU limit từ 500m lên 1000m trong môi trường test rồi so sánh p95/p99, throughput và chi phí. Nếu tăng CPU giảm p99 nhưng code vẫn lãng phí, tiếp tục tối ưu hot path.
+**Action:** optimize serialization, cap concurrency to match quota, and test raising the CPU limit from 500m to 1000m in staging while comparing p95/p99, throughput, and cost. Even if more CPU lowers p99, continue optimizing wasteful hot paths.
 
-### Trường hợp B — API chậm vì pool HikariCP
+### Case B — API Slow Due to HikariCP Pool Contention
 
-**Bối cảnh:** p99 ~2 giây; trace JDBC client ~1,5 giây, nhưng RDS slow SQL không có truy vấn lớn. Hikari active thường chạm 10/10, pending nhiều; có transaction gọi external API rồi mới trả connection.
+**Context:** p99 ~2 s; JDBC client traces ~1.5 s, yet RDS slow SQL shows no heavy queries. Hikari active stays pinned at 10/10 with heavy pending; a transaction calls an external API before releasing the connection.
 
-**Bằng chứng:** acquisition wait cao; RDS CPU chưa bão hòa, SQL trung bình ngắn; thread dump cho thấy nhiều request chờ mượn connection.
+**Evidence:** high acquire waits; RDS CPU has headroom and SQL execution is brief; thread dumps show requests blocked waiting to borrow connections.
 
-**Hành động:** thu hẹp transaction chỉ bao quanh thao tác DB, không giữ connection trong HTTP call, xác minh connection được trả; sau đó cân nhắc pool size theo tổng replicas và DB connection limit. Việc chỉ tăng Hikari `connectionTimeout` làm triệu chứng bị che lâu hơn.
+**Action:** narrow transactions strictly to DB operations, never hold connections across HTTP calls, verify connections return cleanly, then size pools against total replicas and DB connection limits. Merely raising Hikari `connectionTimeout` only hides the symptom longer.
 
-### Trường hợp C — Client chậm vì ALB/client, JVM bình thường
+### Case C — Client Slow at ALB/Edge While JVM Is Healthy
 
-**Bối cảnh:** trình duyệt thấy 2,2 giây nhưng Spring Boot server metrics p95 ~120 ms. ALB `request_time` cao, `upstream_response_time` ~100 ms; `read_request_time` hoặc `write_response_time` tăng với payload lớn và client mạng chậm.
+**Context:** browsers report 2.2 s while Spring Boot server p95 stays ~120 ms. ALB `request_time` is high while `upstream_response_time` is ~100 ms; `read_request_time` or `write_response_time` spikes on large payloads and slow client links.
 
-**Bằng chứng:** log ALB, phân tích client timing và payload size cùng chỉ ra bottleneck ở upload/download/edge. JVM GC và CPU bình thường.
+**Evidence:** ALB logs, client timings, and payload sizes all point to upload/download/edge bottlenecks. JVM GC and CPU remain normal.
 
-**Hành động:** phân trang/streaming có chủ đích, nén đúng loại nội dung, tối ưu kích thước payload và timeout client; cân nhắc CDN cho tài nguyên tĩnh. Không tăng heap hoặc DB instance để xử lý hiện tượng này.
+**Action:** add pagination/streaming, appropriate compression, smaller payloads, and client timeouts; consider CDN for static assets. Never upsize heap or DB instances for this issue.
 
-## 11. Runbook xử lý sự cố thực tế
+## 11. Practical Incident Runbook
 
-Mẫu quy trình dưới đây phù hợp khi p95/p99 hoặc error rate vượt SLO:
+Follow this sequence when p95/p99 or error rates breach SLOs:
 
-1. **Ghi nhận sự cố:** thời điểm bắt đầu/kết thúc theo UTC, region/zone, API route, mã lỗi, độ trễ p50/p95/p99, request rate, version và khả năng ảnh hưởng người dùng.
-2. **Kiểm tra tính đúng của đo lường:** time window, timezone/NTP, đơn vị giây–mili giây, exporter, missing metrics, sampling, route labels, warm-up và số mẫu. Nếu ARMS không có dữ liệu, kiểm tra agent/traffic trước khi suy luận hệ thống không chậm.
-3. **So client ↔ ALB ↔ application:** đối chiếu ALB `request_time`/`upstream_response_time`, traces HTTP server, app metrics và access logs theo cùng nhóm request. Chọn một vài trace thật sự chậm cùng mẫu bình thường làm đối chứng.
-4. **Tìm critical path:** phân rã thời gian Java (CPU/GC/locks/queue) và dependency (pool/network/SQL/API); đánh dấu thời gian overlap/retry.
-5. **Đối chiếu hạ tầng:** Pod/Node CPU–memory–restarts/throttling, Hikari pool, RDS/PolarDB slow SQL, ALB, network path, external dependencies trong cùng time window.
-6. **Đưa ra giả thuyết có thể bác bỏ:** ví dụ “p99 tăng do Hikari pool wait, trong khi DB SQL execution ổn định”; chỉ rõ số liệu nào sẽ phủ định giả thuyết.
-7. **Thử thay đổi nhỏ trên môi trường kiểm soát:** code optimization, connection pool scope, CPU limit, query index hoặc timeout, từng biến một; không làm load test gây gián đoạn production.
-8. **Xác nhận hiệu quả:** so sánh SLO/p95/p99/error rate/throughput và chi phí trước–sau trong cùng tải, có rollout/canary/rollback; kiểm tra không chuyển nghẽn sang RDS/Redis/OSS.
-9. **Hoàn thiện hậu kiểm:** lưu biểu đồ, trace IDs được phép, thay đổi đã áp dụng, nguyên nhân gốc và action item phòng ngừa. Không chép secret, payload cá nhân hoặc heap/JFR dumps vào ticket chia sẻ rộng.
+1. **Capture incident scope:** UTC start/end times, region/zone, API route, error codes, p50/p95/p99, QPS, release version, and user impact.
+2. **Validate measurements:** time windows, UTC/NTP alignment, seconds vs. milliseconds, exporters, missing metrics, sampling, route labels, warm-up, and sample counts. If ARMS shows no data, check the agent/traffic before assuming the system is fast.
+3. **Compare client ↔ ALB ↔ application:** align ALB `request_time`/`upstream_response_time`, HTTP server traces, app metrics, and access logs for matching requests. Compare genuine slow traces against normal baseline traces.
+4. **Trace the critical path:** break down Java time (CPU/GC/locks/queues) vs. dependencies (pools/network/SQL/APIs); note overlaps and retries.
+5. **Correlate infrastructure:** Pod/node CPU, memory, restarts, throttling, Hikari pools, RDS/PolarDB slow SQL, ALB, network paths, and external dependencies over the exact same window.
+6. **Form a falsifiable hypothesis:** e.g., "p99 rose due to Hikari pool waits while DB SQL execution stayed flat"; state which metric would disprove it.
+7. **Test one small change in a controlled environment:** code fix, transaction scope, CPU limit, SQL index, or timeout—one variable at a time; never run disruptive load tests in production.
+8. **Verify effectiveness:** compare before/after SLOs, p95/p99, error rates, throughput, and cost under matching load with rollout/canary/rollback; ensure bottlenecks did not merely shift to RDS/Redis/OSS.
+9. **Complete the postmortem:** preserve charts, authorized trace IDs, applied changes, root cause, and preventive action items. Never paste secrets, personal payloads, or heap/JFR dumps into broad tickets.
 
-### Bộ lệnh kiểm tra nhanh trong ACK
+### Quick ACK Inspection Commands
 
 ```bash
-# Xem mức sử dụng và vị trí chạy của Pod.
+# Check Pod resource consumption and node placement.
 kubectl -n prod get pods -l app=orders-api -o wide
 kubectl -n prod top pods -l app=orders-api --containers
 
-# Pod events, restart/last termination reason, limits và probes.
+# Pod events, restarts/last termination reason, limits, and probes.
 kubectl -n prod describe pod <orders-api-pod>
 
-# Log trước restart, nếu còn được runtime lưu.
+# Pre-restart logs if still retained by the runtime.
 kubectl -n prod logs <orders-api-pod> -c orders-api --previous
 
-# Cgroup v2: đọc quota CPU/throttling và memory hiện tại.
+# Cgroup v2: inspect CPU quota/throttling and current memory.
 kubectl -n prod exec <orders-api-pod> -c orders-api -- \
   cat /sys/fs/cgroup/cpu.stat
 kubectl -n prod exec <orders-api-pod> -c orders-api -- \
   cat /sys/fs/cgroup/memory.current
 ```
 
-Các ví dụ `/sys/fs/cgroup` giả định cgroup v2; trên cgroup v1, đường dẫn khác. `kubectl top` yêu cầu Metrics Server/metrics pipeline hoạt động; thiếu metric không đồng nghĩa CPU và memory bằng 0. Chỉ chạy `jcmd`/JFR khi Java binary và quyền attach có sẵn; không yêu cầu bật quyền đặc biệt ở production chỉ để chạy một lệnh chẩn đoán.
+`/sys/fs/cgroup` examples assume cgroup v2; paths differ on cgroup v1. `kubectl top` requires an active Metrics Server/pipeline; missing metrics do not mean zero CPU or memory. Run `jcmd`/JFR only when Java binaries and attach permissions exist; never relax production security privileges solely for one ad-hoc command.
 
-### Mẫu ghi nhận kết quả điều tra
+### Investigation Record Template
 
 ```text
-Incident: orders-api p99 cao
+Incident: orders-api high p99
 UTC window: 2026-11-29 06:00–06:15
 Route + version: GET /api/orders/{id}, build 1.8.3
 Traffic: 420 req/s, error rate 1.4%
@@ -587,81 +587,81 @@ Client p99 / ALB p99 / App p99: ... / ... / ...
 Trace samples (slow + normal): ...
 ALB upstream vs request time: ...
 JVM GC pause / CPU / threads: ...
-ACK CPU throttle / memory / restart: ...
+ACK CPU throttle / memory / restarts: ...
 DB pool acquisition / SQL server time: ...
-Giả thuyết chính + dữ liệu phản chứng: ...
-Thay đổi thử nghiệm + rollout + rollback: ...
-Kết quả sau thay đổi (same load/SLO): ...
+Primary hypothesis + falsifying evidence: ...
+Trial change + rollout + rollback: ...
+Post-change results (same load/SLO): ...
 ```
 
-## 12. Bài thực hành có kết quả kiểm chứng
+## 12. Hands-On Verification Lab
 
-Thực hành trong **namespace/test cluster** trên ACK với ứng dụng Java và dữ liệu giả. Cần có công cụ tạo tải được tổ chức cho phép (ví dụ k6, JMeter hoặc Gatling), Prometheus/ARMS hoặc công cụ quan sát tương đương. Không tạo lỗi/bão hòa trên production.
+Practice inside an **ACK test namespace/cluster** using a Java app and synthetic data. Use an approved load generator (k6, JMeter, or Gatling) plus Prometheus/ARMS or equivalent observability. Never induce faults or saturate production.
 
-### Bài A — Đo p95/p99 và gắn trace
+### Lab A — Measure p95/p99 and Attach Traces
 
-1. Tạo endpoint đọc dữ liệu giả `GET /api/orders/{id}`; bật Actuator histogram và traces, gắn `service.name`/route template.
-2. Chạy tải ổn định 2–5 phút sau warm-up, ghi p50/p95/p99, throughput, error rate và số mẫu.
-3. Thu một trace chậm và một trace bình thường cùng route/version. Vẽ critical path, đánh dấu các span lồng nhau.
-4. Tính p95 từ histogram `http_server_requests_seconds_bucket` nếu dùng Micrometer Prometheus; giải thích vì sao không thể lấy trung bình p95 các Pod.
+1. Create a mock read endpoint `GET /api/orders/{id}`; enable Actuator histograms and traces tagged with `service.name` and route templates.
+2. Run steady load for 2–5 minutes post-warm-up; record p50/p95/p99, throughput, error rate, and sample count.
+3. Capture one slow trace and one normal trace on the same route/version. Diagram the critical path and mark overlapping spans.
+4. Compute p95 from `http_server_requests_seconds_bucket` if using Micrometer Prometheus; explain why averaging per-Pod p95s is invalid.
 
-### Bài B — Tạo nghẽn JVM có kiểm soát
+### Lab B — Create a Controlled JVM Bottleneck
 
-1. Dùng workload Java CPU-bound được giới hạn trong môi trường test, lần lượt đặt `limits.cpu=500m` và `1500m` trong cùng điều kiện khác.
-2. Đo CPU usage, `cpu.stat`/throttling, p99 và throughput. Sử dụng JFR ở thời lượng ngắn để xem hot methods.
-3. Thêm tải allocation có giới hạn trong bài test riêng, bật GC logging; quan sát correlation GC pause và latency, không suy luận từ heap usage đơn lẻ.
-4. Ghi rõ thay đổi CPU quota có làm giảm throttle nhưng tăng chi phí vCPU hay không.
+1. Run a bounded CPU-bound Java workload in test under `limits.cpu=500m` and then `1500m`, holding everything else constant.
+2. Measure CPU usage, `cpu.stat`/throttling, p99, and throughput. Use a short JFR to inspect hot methods.
+3. In a separate test, add bounded allocation pressure with GC logging; correlate GC pauses and latency rather than guessing from heap usage alone.
+4. Document whether raising the CPU quota cut throttling at the expense of higher vCPU cost.
 
-### Bài C — Tạo nghẽn dependency và hàng đợi
+### Lab C — Create a Dependency and Queue Bottleneck
 
-1. Thêm một dependency **giả lập** có độ trễ cố định 400 ms hoặc dùng test database riêng có query chậm chủ đích; không làm chậm RDS production.
-2. Tăng concurrency tới mức pool/worker queue bắt đầu có pending; theo dõi p99, throughput và Hikari acquisition wait.
-3. So sánh client span với thời gian server giả lập biết trước; nhận diện thời gian chờ pool và network/serialization.
-4. Thử giới hạn concurrency, sửa transaction scope và giảm thời gian thực thi dependency trước khi quyết định tăng pool.
+1. Add a **mock** dependency with a fixed 400 ms delay or use an isolated test DB with an intentionally slow query; never slow down production RDS.
+2. Raise concurrency until pools/worker queues build pending waits; monitor p99, throughput, and Hikari acquisition wait.
+3. Compare client span duration against known mock server execution time; isolate pool wait and network/serialization overhead.
+4. Test capping concurrency, shrinking transaction scopes, and speeding up the dependency before enlarging pools.
 
-### Bài D — Phân biệt ALB/client và JVM
+### Lab D — Separate ALB/Client from the JVM
 
-1. Triển khai route qua ALB test, bảo đảm có access logs và app metrics.
-2. Gửi request nhỏ và request có body/response lớn qua client có tốc độ giới hạn trong môi trường test; ghi thời gian client, ALB `request_time`/`upstream_response_time` và ứng dụng.
-3. So sánh cùng kích thước response nhưng khác tốc độ truyền tải; nếu ALB/client latency tăng còn server span ổn định, giải thích được chặng tăng.
-4. Thiết kế thay đổi giảm payload hoặc cải thiện cache/compression và đo lại.
+1. Route traffic through a test ALB with access logs and app metrics enabled.
+2. Send small requests vs. large-body/large-response requests over a bandwidth-throttled test client; record client time, ALB `request_time`/`upstream_response_time`, and app duration.
+3. Compare identical response sizes across different client link speeds; if ALB/client latency climbs while server spans stay flat, explain which stage grew.
+4. Design payload reduction, caching, or compression improvements and re-measure.
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-- [ ] Phân biệt đúng ranh giới đo client, ALB, app và dependency; đọc đúng đơn vị các trường log.
-- [ ] Có histogram latency, QPS và error rate theo route template; không trộn p99 với trung bình.
-- [ ] Có trace chậm và trace đối chứng; xác định critical path và nhận diện span chồng lấp.
-- [ ] Phân biệt GC/CPU/threads với CPU throttling ở cgroup và queue trong ứng dụng.
-- [ ] Xác định được pool wait khác với SQL execution time và network/dependency latency.
-- [ ] Có bằng chứng ít nhất hai nguồn cho giả thuyết chính, ghi rõ các khả năng chưa loại trừ.
-- [ ] Có số liệu trước–sau theo tải tương đương, rollback plan, không phát tán credentials/payload nhạy cảm.
+- [ ] Clearly distinguish client, ALB, app, and dependency boundaries, reading log units accurately.
+- [ ] Capture latency histograms, QPS, and error rates by route template without mixing p99 and averages.
+- [ ] Provide slow and control traces, mapping the critical path and overlapping spans.
+- [ ] Distinguish GC/CPU/threads from cgroup CPU throttling and app-level queues.
+- [ ] Separate pool wait from SQL execution time and network/dependency latency.
+- [ ] Support the primary hypothesis with at least two independent sources while noting unruled alternatives.
+- [ ] Present before/after measurements under matching load plus a rollback plan, with zero leaked credentials or sensitive payloads.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Vì sao p50 tăng nhẹ nhưng p99 tăng mạnh là tín hiệu quan trọng? Vì sao không lấy trung bình p99 của hai Pod để ra p99 toàn hệ thống?
-2. Nếu client đo 2 giây, ALB `request_time` 1,8 giây và `upstream_response_time` chỉ 0,1 giây, bạn kiểm tra những lớp nào trước?
-3. Một JDBC span dài 1,5 giây nhưng SQL phía RDS chỉ chạy 30 ms. Hãy nêu ba khả năng khác ngoài "DB server chậm".
-4. Có thể kết luận GC gây p99 cao chỉ vì heap sử dụng 90% không? Cần bằng chứng nào?
-5. Khi CPU của node còn rảnh nhưng Pod bị CFS throttling, vì sao latency vẫn có thể cao?
-6. `Thread.State.WAITING` có tự chứng minh deadlock hoặc thread leak không? Bạn cần kiểm tra thêm gì?
-7. Vì sao tổng duration các child spans có thể lớn hơn parent duration mà trace vẫn hợp lệ?
-8. Khi Hikari `pending` tăng, vì sao tăng `maximumPoolSize` trên mọi Pod có thể làm RDS chậm hơn?
-9. Nếu ARMS không có trace tại thời điểm request chậm, có thể kết luận request đó chưa xảy ra không? Nêu ba nguyên nhân khiến dữ liệu thiếu.
-10. Tại sao số lần retry tăng có thể làm p99 xấu đi và khuếch đại quá tải downstream?
+1. Why is a tiny p50 increase paired with a sharp p99 spike an important warning? Why cannot you average p99 across two Pods for system-wide p99?
+2. If the client measures 2 s, ALB `request_time` is 1.8 s, and `upstream_response_time` is only 0.1 s, which layers do you inspect first?
+3. A JDBC span takes 1.5 s while RDS executes the SQL in 30 ms. Name three causes other than "the DB server is slow."
+4. Can you conclude GC causes high p99 merely because heap usage is 90%? What evidence is needed?
+5. When the node still has idle CPU yet a Pod hits CFS throttling, why can latency still spike?
+6. Does `Thread.State.WAITING` alone prove a deadlock or thread leak? What else must you check?
+7. Why can the sum of child span durations exceed parent duration in a completely valid trace?
+8. When Hikari `pending` rises, why can raising `maximumPoolSize` on all Pods slow RDS down further?
+9. If ARMS shows no trace during a slow request window, can you conclude the request never happened? Give three reasons data might be missing.
+10. Why can increasing retry counts worsen p99 and amplify downstream overload?
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-Ưu tiên đối chiếu theo **phiên bản ACK/ARMS/Java agent, Spring Boot và edition dịch vụ**:
+Always verify against your active **ACK/ARMS/Java agent, Spring Boot, and service editions**:
 
-1. [Alibaba Cloud ARMS — Application Monitoring overview](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/application/) — topology, JVM, slow transactions, SQL analysis và profiling.
-2. [Alibaba Cloud ARMS — Trace Explorer](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/call-chain-analysis) — truy vấn và phân tích slow/failed traces.
-3. [Alibaba Cloud ARMS — Troubleshoot Java application reporting gaps on ACK](https://www.alibabacloud.com/help/en/arms/application-monitoring/use-cases/guide-for-troubleshooting-java-applications-accessing-arms-without-data-in-ack-environment) — agent, instrumentation và điều tra thiếu dữ liệu.
-4. [Alibaba Cloud ALB — Access logs](https://www.alibabacloud.com/help/en/slb/application-load-balancer/access-logs) — `request_time`, `upstream_response_time`, `read_request_time` và các trường network.
-5. [Alibaba Cloud ACK — Monitoring overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/monitoring-management/) — CloudMonitor/Managed Service for Prometheus và hạ tầng container.
-6. [Alibaba Cloud ACK — Best practices for container observability](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/observability-best-practices) — metrics, logs, traces từ node tới ứng dụng.
-7. [Alibaba Cloud PolarDB for MySQL — Slow SQL query](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/slow-sql-query) — slow logs, query insights và tìm SQL bottlenecks.
-8. [Alibaba Cloud RDS for MySQL — Slow log collection policy](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/rds-collection-policy-for-slow-logs-in-rds) — giới hạn và cơ chế thu thập slow queries.
-9. [Spring Boot — Actuator metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) — HTTP server metrics và histogram/percentile configuration.
-10. [OpenTelemetry — Semantic conventions for HTTP metrics](https://opentelemetry.io/docs/specs/semconv/http/http-metrics/) — `http.server.request.duration` và `http.client.request.duration`.
-11. [Oracle JDK 21 — Troubleshooting Tools](https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html) — `jcmd`, thread dumps, JFR và chẩn đoán JVM.
-12. [Prometheus — Histograms and summaries](https://prometheus.io/docs/practices/histograms/) — `histogram_quantile`, phân vị và cộng gộp.
+1. [Alibaba Cloud ARMS — Application Monitoring overview](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/application/) — topology, JVM, slow transactions, SQL analysis, and profiling.
+2. [Alibaba Cloud ARMS — Trace Explorer](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/call-chain-analysis) — querying and analyzing slow/failed traces.
+3. [Alibaba Cloud ARMS — Troubleshoot Java application reporting gaps on ACK](https://www.alibabacloud.com/help/en/arms/application-monitoring/use-cases/guide-for-troubleshooting-java-applications-accessing-arms-without-data-in-ack-environment) — agents, instrumentation, and missing-data diagnostics.
+4. [Alibaba Cloud ALB — Access logs](https://www.alibabacloud.com/help/en/slb/application-load-balancer/access-logs) — `request_time`, `upstream_response_time`, `read_request_time`, and network fields.
+5. [Alibaba Cloud ACK — Monitoring overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/monitoring-management/) — CloudMonitor / Managed Service for Prometheus and container infrastructure.
+6. [Alibaba Cloud ACK — Best practices for container observability](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/observability-best-practices) — metrics, logs, and traces from nodes to apps.
+7. [Alibaba Cloud PolarDB for MySQL — Slow SQL query](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/slow-sql-query) — slow logs, query insights, and SQL bottlenecks.
+8. [Alibaba Cloud RDS for MySQL — Slow log collection policy](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/rds-collection-policy-for-slow-logs-in-rds) — slow query collection limits and behavior.
+9. [Spring Boot — Actuator metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) — HTTP server metrics and histogram/percentile configuration.
+10. [OpenTelemetry — Semantic conventions for HTTP metrics](https://opentelemetry.io/docs/specs/semconv/http/http-metrics/) — `http.server.request.duration` and `http.client.request.duration`.
+11. [Oracle JDK 21 — Troubleshooting Tools](https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html) — `jcmd`, thread dumps, JFR, and JVM diagnostics.
+12. [Prometheus — Histograms and summaries](https://prometheus.io/docs/practices/histograms/) — `histogram_quantile`, quantiles, and aggregation.

@@ -1,39 +1,39 @@
-# Bộ thành phần giao diện cùng theme hoặc cùng nền tảng
+# UI Component Kits Sharing a Theme or Platform
 
-Trong module `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` (*Học về abstract factory trong design pattern*), một tình huống ứng dụng rất điển hình của **Abstract Factory** là xây dựng **bộ thành phần giao diện (UI component kit)** nhất quán theo **theme** (ví dụ Light/Dark) hoặc **nền tảng** (ví dụ Windows/macOS, Android/iOS). Bài học này tập trung vào cách thiết kế, tích hợp và đánh giá mẫu khi một màn hình cần đồng thời nhiều thành phần giao diện cùng phong cách.
+In the `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` module (*Learning about the Abstract Factory design pattern*), a very typical application scenario of **Abstract Factory** is building a consistent **UI component kit** per **theme** (for example, Light/Dark) or **platform** (for example, Windows/macOS, Android/iOS). This lesson focuses on how to design, integrate, and evaluate the pattern when a screen simultaneously requires multiple UI components sharing the same style.
 
-## 1. Bài toán thực tế: nhất quán cả một bộ giao diện
+## 1. Real-World Problem: Consistency Across an Entire UI Kit
 
-Hãy tưởng tượng ứng dụng quản lý tài khoản có màn hình Cài đặt gồm:
+Imagine an account management application with a Settings screen containing:
 
-- `Button`: nút “Lưu thay đổi”;
-- `TextField`: ô nhập tên hiển thị;
-- `Dialog`: hộp thoại xác nhận trước khi lưu.
+- `Button`: a "Save changes" button;
+- `TextField`: a display name input field;
+- `Dialog`: a confirmation dialog before saving.
 
-Ứng dụng hỗ trợ theme **Light** và **Dark**. Với mỗi theme, ba thành phần cần thống nhất màu nền, độ tương phản, kiểu viền và quy tắc hiển thị trạng thái tương tác. Nếu nút có phong cách Dark nhưng ô nhập và hộp thoại lại theo Light, màn hình sẽ thiếu nhất quán, khó bảo trì và có thể gây vấn đề về khả năng đọc.
+The application supports **Light** and **Dark** themes. For each theme, all three components must share consistent background colors, contrast, border styles, and interaction state rendering rules. If the button has a Dark style while the input field and dialog follow Light, the screen becomes inconsistent, hard to maintain, and may cause readability issues.
 
-| Loại thành phần (product type) | Họ Light (product family) | Họ Dark (product family) |
+| Component Type (product type) | Light Family (product family) | Dark Family (product family) |
 | --- | --- | --- |
-| Nút bấm | `LightButton` | `DarkButton` |
-| Ô nhập | `LightTextField` | `DarkTextField` |
-| Hộp thoại | `LightDialog` | `DarkDialog` |
+| Button | `LightButton` | `DarkButton` |
+| Text field | `LightTextField` | `DarkTextField` |
+| Dialog | `LightDialog` | `DarkDialog` |
 
-Theo ma trận này, **mỗi cột là một bộ sản phẩm tương thích**. Màn hình phải nhận *một nguồn tạo thành phần* rồi lấy cả ba loại sản phẩm từ đó; không nên tự lựa chọn lớp concrete ở nhiều nơi.
+According to this matrix, **each column is a compatible set of products**. The screen should receive *a single component creation source* and obtain all three product types from it; it should not choose concrete classes independently in multiple places.
 
-**Abstract Factory** giải quyết phần **khởi tạo các họ đối tượng liên quan**. Nó cung cấp một interface tạo thành phần; các concrete factory quyết định sản phẩm của họ nào sẽ được tạo.
+**Abstract Factory** solves the part of **instantiating families of related objects**. It provides an interface for creating components; concrete factories decide which family's products are created.
 
-## 2. Ánh xạ bài toán vào các vai trò của Abstract Factory
+## 2. Mapping the Problem to Abstract Factory Roles
 
-| Vai trò trong mẫu | Trong ví dụ theme | Trách nhiệm |
+| Role in the Pattern | In the Theme Example | Responsibility |
 | --- | --- | --- |
-| Abstract product | `Button`, `TextField`, `Dialog` | Định nghĩa hành vi chung cho từng loại thành phần |
-| Concrete product | `LightButton`, `DarkButton`, … | Cài đặt thành phần ứng với một theme cụ thể |
-| Abstract factory | `UiFactory` | Công bố `createButton()`, `createTextField()`, `createDialog()` |
-| Concrete factory | `LightUiFactory`, `DarkUiFactory` | Tạo bộ sản phẩm đúng theme |
-| Client | `SettingsScreen` | Kết hợp các thành phần để dựng màn hình, chỉ dùng các interface |
-| Composition root | `main()` hoặc cấu hình khởi động | Chọn factory thích hợp rồi truyền vào client |
+| Abstract product | `Button`, `TextField`, `Dialog` | Defines common behavior for each component type |
+| Concrete product | `LightButton`, `DarkButton`, … | Implements the component for a specific theme |
+| Abstract factory | `UiFactory` | Declares `createButton()`, `createTextField()`, `createDialog()` |
+| Concrete factory | `LightUiFactory`, `DarkUiFactory` | Creates the product set matching the theme |
+| Client | `SettingsScreen` | Combines components to build the screen, using only interfaces |
+| Composition root | `main()` or startup configuration | Selects the appropriate factory and passes it to the client |
 
-Sơ đồ cho thấy client **phụ thuộc vào interface** và chỉ lựa chọn theme ở ranh giới khởi tạo ứng dụng:
+The diagram shows that the client **depends on interfaces** and theme selection happens only at the application startup boundary:
 
 ```mermaid
 classDiagram
@@ -82,17 +82,17 @@ classDiagram
     Dialog <|.. DarkDialog
 ```
 
-Điểm đáng chú ý: `SettingsScreen` không chứa câu lệnh kiểm tra `isDark` để chọn từng button, text field, dialog. Khi factory thay đổi, **toàn bộ bộ sản phẩm** tạo ra từ factory cũng thay đổi theo.
+Notable point: `SettingsScreen` contains no `isDark` checks to pick each button, text field, or dialog. When the factory changes, **the entire set of products** created from the factory changes with it.
 
-## 3. Ví dụ Java: tạo ba thành phần cùng theme
+## 3. Java Example: Creating Three Components of the Same Theme
 
-Ví dụ dưới đây dùng `render()` trả về chuỗi mô phỏng để người học nhìn thấy theme của từng sản phẩm. Đây là minh họa **cấu trúc Abstract Factory**, không phải mã vẽ giao diện thật. Khi áp dụng với Swing, JavaFX, Android hoặc framework khác, phần concrete product có thể bọc widget và style tương ứng của nền tảng/framework đó.
+The example below uses `render()` returning simulated strings so learners can see the theme of each product. This illustrates the **Abstract Factory structure**, not real UI rendering code. When applied with Swing, JavaFX, Android, or another framework, the concrete products can wrap the widgets and styles of that platform/framework.
 
-Lưu thành `UiThemeFactoryDemo.java`:
+Save as `UiThemeFactoryDemo.java`:
 
 ```java
 public class UiThemeFactoryDemo {
-    // 1. Abstract products: client sử dụng các hợp đồng này.
+    // 1. Abstract products: the client uses these contracts.
     interface Button {
         String render(String label);
     }
@@ -105,14 +105,14 @@ public class UiThemeFactoryDemo {
         String render(String title);
     }
 
-    // 2. Abstract factory: một nơi tạo cả bộ thành phần.
+    // 2. Abstract factory: a single place to create the whole component kit.
     interface UiFactory {
         Button createButton();
         TextField createTextField();
         Dialog createDialog();
     }
 
-    // 3. Các concrete product của họ Light.
+    // 3. Concrete products of the Light family.
     static class LightButton implements Button {
         public String render(String label) {
             return "Button[light]: " + label;
@@ -131,7 +131,7 @@ public class UiThemeFactoryDemo {
         }
     }
 
-    // 4. Các concrete product của họ Dark.
+    // 4. Concrete products of the Dark family.
     static class DarkButton implements Button {
         public String render(String label) {
             return "Button[dark]: " + label;
@@ -150,7 +150,7 @@ public class UiThemeFactoryDemo {
         }
     }
 
-    // 5. Concrete factories chịu trách nhiệm chọn đúng họ.
+    // 5. Concrete factories responsible for selecting the right family.
     static class LightUiFactory implements UiFactory {
         public Button createButton() {
             return new LightButton();
@@ -179,7 +179,7 @@ public class UiThemeFactoryDemo {
         }
     }
 
-    // 6. Client không cần biết tên lớp Light*/Dark*.
+    // 6. Client does not need to know Light*/Dark* class names.
     static class SettingsScreen {
         private final UiFactory factory;
 
@@ -192,13 +192,13 @@ public class UiThemeFactoryDemo {
             TextField nameField = factory.createTextField();
             Dialog confirmDialog = factory.createDialog();
 
-            System.out.println(saveButton.render("Lưu thay đổi"));
-            System.out.println(nameField.render("Nhập tên hiển thị"));
-            System.out.println(confirmDialog.render("Xác nhận lưu?"));
+            System.out.println(saveButton.render("Save changes"));
+            System.out.println(nameField.render("Enter display name"));
+            System.out.println(confirmDialog.render("Confirm save?"));
         }
     }
 
-    // 7. Điểm cấu hình duy nhất chọn theme cho màn hình.
+    // 7. Single configuration point selecting the theme for the screen.
     public static void main(String[] args) {
         boolean darkMode = args.length > 0
                 && args[0].equalsIgnoreCase("dark");
@@ -211,7 +211,7 @@ public class UiThemeFactoryDemo {
 }
 ```
 
-Biên dịch và chạy trong thư mục chứa file:
+Compile and run in the directory containing the file:
 
 ```bash
 javac UiThemeFactoryDemo.java
@@ -219,27 +219,27 @@ java UiThemeFactoryDemo
 java UiThemeFactoryDemo dark
 ```
 
-Kết quả khi chạy không có đối số:
+Output when run without arguments:
 
 ```text
-Button[light]: Lưu thay đổi
-TextField[light]: Nhập tên hiển thị
-Dialog[light]: Xác nhận lưu?
+Button[light]: Save changes
+TextField[light]: Enter display name
+Dialog[light]: Confirm save?
 ```
 
-Khi chạy với đối số `dark`:
+When run with the `dark` argument:
 
 ```text
-Button[dark]: Lưu thay đổi
-TextField[dark]: Nhập tên hiển thị
-Dialog[dark]: Xác nhận lưu?
+Button[dark]: Save changes
+TextField[dark]: Enter display name
+Dialog[dark]: Confirm save?
 ```
 
-Hai lần chạy đều gọi chính xác ba phương thức `createButton()`, `createTextField()` và `createDialog()` từ client. Điểm khác biệt duy nhất là **factory được truyền vào**. Điều này cho thấy lợi ích của *dependency inversion*: màn hình phụ thuộc vào các hợp đồng, còn việc quyết định biến thể cụ thể nằm ở tầng cấu hình.
+Both runs invoke the exact three methods `createButton()`, `createTextField()`, and `createDialog()` from the client. The only difference is **the factory passed in**. This demonstrates the benefit of *dependency inversion*: the screen depends on contracts, while deciding the concrete variant stays in the configuration layer.
 
-## 4. Tình huống tương tự: một bộ thành phần theo nền tảng
+## 4. Similar Scenario: A Component Kit by Platform
 
-Giả sử phần mềm desktop có cùng luồng “Lưu hồ sơ” trên Windows và macOS. Mỗi nền tảng có quy ước riêng về nút, hộp thoại và ô nhập. Ta có thể thay hai họ Light/Dark bằng **Windows/macOS**:
+Suppose desktop software has the same "Save profile" flow on Windows and macOS. Each platform has its own conventions for buttons, dialogs, and text fields. We can replace the Light/Dark families with **Windows/macOS**:
 
 | Abstract product | Windows | macOS |
 | --- | --- | --- |
@@ -248,10 +248,10 @@ Giả sử phần mềm desktop có cùng luồng “Lưu hồ sơ” trên Wind
 | `Dialog` | `WindowsDialog` | `MacDialog` |
 | Abstract factory | `WindowsUiFactory` | `MacUiFactory` |
 
-Ví dụ cách chọn ở điểm khởi tạo:
+Example of selection at startup:
 
 ```java
-// Phác thảo khi đã có các concrete factory tương ứng.
+// Sketch assuming the corresponding concrete factories exist.
 UiFactory factory = isMacOs
         ? new MacUiFactory()
         : new WindowsUiFactory();
@@ -259,98 +259,98 @@ SettingsScreen screen = new SettingsScreen(factory);
 screen.show();
 ```
 
-Đoạn trên là **phác thảo**, không thuộc file Java hoàn chỉnh ở mục 3: `MacUiFactory` và `WindowsUiFactory` sẽ cần được cài đặt nếu xây dựng ví dụ nền tảng. Một ứng dụng Android/iOS cũng có thể tổ chức factory tương tự khi cần chọn **cả bộ widget native** theo hệ điều hành.
+The snippet above is a **sketch**, not part of the complete Java file in Section 3: `MacUiFactory` and `WindowsUiFactory` would need to be implemented when building a platform example. An Android/iOS application can organize factories similarly when it needs to select **an entire set of native widgets** by operating system.
 
-Điều quan trọng là mỗi concrete factory trả về các sản phẩm **phù hợp với cùng một nền tảng**. Mẫu Abstract Factory không tự động tạo widget native, áp dụng accessibility hay bảo đảm giao diện đúng quy chuẩn: các concrete product và thư viện GUI vẫn phải làm những việc đó.
+What matters is that each concrete factory returns products **suited to the same platform**. The Abstract Factory pattern does not automatically create native widgets, apply accessibility, or guarantee platform guideline compliance: concrete products and GUI libraries still have to do that work.
 
-### Nếu cần hỗ trợ đồng thời theme *và* nền tảng?
+### What if both theme *and* platform must be supported simultaneously?
 
-Hai thuộc tính này là **hai chiều độc lập**. Ví dụ mỗi nền tảng đều có Light và Dark:
+These two properties are **two independent dimensions**. For example, each platform has both Light and Dark:
 
 | | Light | Dark |
 | --- | --- | --- |
 | Windows | Windows Light | Windows Dark |
 | macOS | macOS Light | macOS Dark |
 
-Có thể định nghĩa các họ kết hợp như `WindowsLightUiFactory`, `WindowsDarkUiFactory`, `MacLightUiFactory`, `MacDarkUiFactory` khi **cả hành vi và kiểu hiện thực thành phần thực sự khác nhau**. Tuy nhiên, nếu chỉ đổi màu sắc, việc tạo một bộ lớp mới cho mỗi tổ hợp có thể gây **bùng nổ số lượng lớp**. Khi các chiều thay đổi độc lập, hãy cân nhắc tách:
+Combined families such as `WindowsLightUiFactory`, `WindowsDarkUiFactory`, `MacLightUiFactory`, and `MacDarkUiFactory` can be defined when **both component behavior and implementation style truly differ**. However, if only colors change, creating a new set of classes for every combination can cause **class explosion**. When dimensions vary independently, consider separating:
 
-- **Factory hoặc adapter theo nền tảng** để chọn widget/điều khiển phù hợp;
-- **Theme tokens, cấu hình style, hoặc strategy** để quyết định màu, khoảng cách, typography.
+- **Platform-specific factory or adapter** to choose the right widgets/controls;
+- **Theme tokens, style configuration, or strategy** to determine colors, spacing, and typography.
 
-Việc chọn một hay nhiều factory phải phản ánh **ranh giới biến thể thật sự** của ứng dụng. Không có yêu cầu rằng mọi tổ hợp theme và nền tảng đều phải trở thành một concrete factory riêng.
+Choosing one or multiple factories should reflect the **actual variation boundaries** of the application. There is no requirement that every combination of theme and platform must become a separate concrete factory.
 
-## 5. Lợi ích đối với sản phẩm và đội phát triển
+## 5. Benefits for the Product and Development Team
 
-**Nhất quán tại điểm tạo.** Một `DarkUiFactory` được viết đúng sẽ cung cấp đủ các thành phần thuộc Dark; các màn hình không phải tự chọn từng lớp theo theme. Đây là cách tập trung quy tắc *thành phần nào đi với thành phần nào*.
+**Consistency at the point of creation.** A properly written `DarkUiFactory` supplies all components belonging to Dark; screens do not have to pick each class by theme themselves. This centralizes the rule of *which component goes with which*.
 
-**Giảm phụ thuộc ở phía màn hình.** Client làm việc với `Button`, `TextField`, `Dialog`. Khi thay đổi họ hiện thực, mã dựng màn hình không bắt buộc phải đổi. Từ đó việc tạo các màn hình và kiểm thử chúng bằng factory giả trở nên đơn giản hơn.
+**Reduced dependencies on the screen side.** The client works with `Button`, `TextField`, `Dialog`. When switching implementation families, screen-building code does not necessarily have to change. As a result, creating screens and testing them with fake factories becomes simpler.
 
-**Dễ bổ sung họ mới khi bộ loại sản phẩm ổn định.** Nếu sau này cần thêm `HighContrastUiFactory` cho một bộ giao diện có độ tương phản cao, ta tạo concrete product cần thiết và factory mới mà không sửa `UiFactory`. Tuy nhiên, yêu cầu accessibility vẫn cần được kiểm tra thực tế: tên gọi “HighContrast” tự nó không bảo đảm giao diện đáp ứng tiêu chuẩn nào.
+**Easy to add a new family when the set of product types is stable.** If later you need to add `HighContrastUiFactory` for a high-contrast UI kit, you create the required concrete products and new factory without modifying `UiFactory`. However, accessibility requirements still need to be verified in practice: the name "HighContrast" by itself does not guarantee the UI meets any standard.
 
-**Điểm đánh đổi là thêm *loại* thành phần mới.** Nếu `UiFactory` có thêm `createSlider()`, mọi concrete factory triển khai interface này sẽ phải cung cấp phương thức mới. Abstract Factory vì vậy phù hợp hơn khi **bộ loại thành phần tương đối ổn định**, còn các **họ** có thể mở rộng.
+**The trade-off is adding a new *type* of component.** If `UiFactory` gains `createSlider()`, every concrete factory implementing this interface will have to provide the new method. Abstract Factory is therefore a better fit when **the set of component types is relatively stable**, while **families** may expand.
 
-## 6. Khi nào nên dùng và khi nào nên chọn cách đơn giản hơn?
+## 6. When to Use It and When to Choose a Simpler Approach?
 
-| Bối cảnh | Hướng xử lý | Lý do |
+| Context | Approach | Reason |
 | --- | --- | --- |
-| Ứng dụng có nhiều loại widget, cùng chuyển theo Light/Dark hoặc Windows/macOS | Cân nhắc Abstract Factory | Cần tạo một *họ đối tượng có liên hệ* và giữ client độc lập với biến thể |
-| Thường xuyên thêm một bộ style/brand mới, loại widget đã ổn định | Abstract Factory có thể phù hợp | Thêm concrete factory và các concrete product cho họ mới |
-| Chỉ đổi bảng màu và kích thước, không đổi cách tạo widget | Ưu tiên theme provider/design tokens sẵn có | Có thể dùng một bộ widget chung; factory riêng cho từng style gây dư thừa |
-| Chỉ có một nút cần thay đổi hành vi | Cân nhắc Strategy hoặc cấu hình trực tiếp | Chưa có một *họ nhiều sản phẩm* cần được tạo cùng nhau |
-| Hệ thống liên tục thêm loại widget mới và rất ít khi thêm theme | Đánh giá lại chi phí Abstract Factory | Mỗi loại mới kéo theo thay đổi ở tất cả factory |
-| UI framework đã hỗ trợ theme động và widget đa nền tảng đầy đủ | Tận dụng cơ chế framework trước | Tự tạo tầng factory có thể lặp lại chức năng sẵn có |
+| App has multiple widget types that switch together for Light/Dark or Windows/macOS | Consider Abstract Factory | Needs to create a *family of related objects* and keep the client independent of variants |
+| Frequently adding a new style/brand kit while widget types are stable | Abstract Factory can fit well | Add a concrete factory and concrete products for the new family |
+| Only changing color palettes and sizes without changing how widgets are created | Prefer existing theme providers/design tokens | A shared set of widgets can be used; separate factories per style are redundant |
+| Only a single button needs behavioral variation | Consider Strategy or direct configuration | There is no *multi-product family* that must be created together |
+| System constantly adds new widget types and rarely adds themes | Re-evaluate the cost of Abstract Factory | Every new type forces changes across all factories |
+| UI framework already supports dynamic theming and cross-platform widgets out of the box | Leverage framework mechanisms first | Building a custom factory layer may duplicate built-in capabilities |
 
-Abstract Factory **không đồng nghĩa** với yêu cầu bắt buộc phải có một lớp Java cho mỗi nút bấm nhìn thấy trên màn hình. Trong ứng dụng thực tế, một concrete factory có thể khởi tạo widget của thư viện GUI và áp dụng cấu hình chung, hoặc trả về các adapter; yếu tố xác định mẫu là **giao diện tạo nhiều sản phẩm liên quan** và **khả năng hoán đổi toàn bộ họ**.
+Abstract Factory **does not mean** you are forced to have one Java class per visible button on screen. In real applications, a concrete factory can instantiate GUI library widgets and apply shared configuration, or return adapters; what defines the pattern is **an interface creating multiple related products** and **the ability to swap an entire family**.
 
-## 7. Những rủi ro thực tế khi tích hợp
+## 7. Practical Risks During Integration
 
-### 7.1. Trộn sản phẩm từ nhiều họ
+### 7.1. Mixing products from multiple families
 
-Đoạn mã sau đi ngược mục tiêu nhất quán:
+The following snippet works against the consistency goal:
 
 ```java
 UiFactory factory = new DarkUiFactory();
 Button button = factory.createButton();
-TextField field = new LightTextField(); // Lẫn Light vào màn hình Dark
+TextField field = new LightTextField(); // Mixing Light into a Dark screen
 ```
 
-Nó vẫn có thể **biên dịch** vì cả hai đều thỏa mãn interface, nhưng làm sai quy ước thiết kế. Nên tập trung việc tạo các thành phần cùng họ qua một factory, và kiểm thử quy tắc này.
+It may still **compile** because both satisfy the interface, yet it violates the design convention. Creation of same-family components should be centralized through one factory, and this rule should be tested.
 
-### 7.2. Chuyển theme khi ứng dụng đang chạy
+### 7.2. Switching themes at runtime
 
-Đổi biến `factory` từ Light sang Dark **không làm các đối tượng Light đã được tạo tự biến đổi**. Với cách tổ chức ở mục 3, ứng dụng cần **tạo lại những thành phần cần thay đổi**, đồng thời khôi phục trạng thái người dùng (văn bản đang nhập, ô đang focus, vị trí cuộn, ...), hoặc xây dựng cơ chế theme động trong widget.
+Changing the `factory` variable from Light to Dark **does not automatically transform already-created Light objects**. With the organization in Section 3, the application needs to **recreate the components that need to change**, while restoring user state (text being typed, focused field, scroll position, ...), or build a dynamic theming mechanism inside the widgets.
 
-Nếu người dùng chuyển theme liên tục, cơ chế design tokens hoặc theme provider có thể phù hợp hơn việc dựng lại toàn bộ cây giao diện. Khi theme chỉ được chọn khi khởi động, factory thường đơn giản hơn.
+If users switch themes continuously, design tokens or a theme provider mechanism may fit better than rebuilding the entire UI tree. When the theme is chosen only at startup, a factory is usually simpler.
 
-### 7.3. Dồn toàn bộ nghiệp vụ vào factory
+### 7.3. Pushing all business logic into the factory
 
-Factory nên trả lời **tạo loại thành phần nào của họ nào**. Nó không nên tự chịu trách nhiệm xác thực email, gọi API lưu dữ liệu hay quyết định quyền truy cập. Các phần đó thuộc logic ứng dụng. Concrete product phụ trách hành vi widget; client hoặc controller phối hợp luồng màn hình.
+A factory should answer **which component type of which family to create**. It should not take responsibility for validating emails, calling data-saving APIs, or deciding access permissions. Those belong to application logic. Concrete products handle widget behavior; the client or controller coordinates screen flow.
 
-### 7.4. Coi tên theme là bằng chứng về chất lượng
+### 7.4. Treating theme names as proof of quality
 
-Hai sản phẩm đều mang hậu tố `Dark` vẫn có thể có màu sắc và tương phản không tương thích. Nên định nghĩa một **design contract** rõ ràng: màu nền/chữ, kích thước tối thiểu, trạng thái hover/focus/disabled, cách hiển thị lỗi, hỗ trợ bàn phím và khả năng truy cập. Factory giúp **tập hợp** các sản phẩm đã được thiết kế, nhưng việc chúng phù hợp với nhau cần được bảo đảm bằng hiện thực và kiểm thử.
+Two products both carrying the `Dark` suffix can still have incompatible colors and contrast. A clear **design contract** should be defined: background/text colors, minimum sizes, hover/focus/disabled states, error display, keyboard support, and accessibility. The factory helps **assemble** already-designed products, while their actual compatibility must be ensured through implementation and testing.
 
-## 8. Quy trình áp dụng vào một dự án
+## 8. Process for Applying to a Project
 
-1. **Liệt kê những loại thành phần phải luôn đi cùng nhau**, chẳng hạn `Button`, `TextField`, `Dialog`; xác định hành vi chung thật sự cần từ client.
-2. **Xác định trục biến thể chính:** Light/Dark, Windows/macOS hoặc một bộ brand cụ thể. Tách các thuộc tính độc lập như màu sắc nếu có thể.
-3. **Thiết kế các abstract product và abstract factory**. Tránh đưa phương thức chỉ dành riêng cho một theme vào hợp đồng chung.
-4. **Hiện thực mỗi họ đầy đủ** và kiểm tra factory trả đúng thành phần thuộc họ đó.
-5. **Tiêm factory vào client** tại điểm khởi tạo ứng dụng hoặc qua cơ chế dependency injection; giới hạn việc tạo concrete product trực tiếp ở nơi phù hợp.
-6. **Kiểm thử các tổ hợp quan trọng**: mọi component trong mỗi họ, hành vi thống nhất, trạng thái focus/disabled/error và chuyển theme nếu được hỗ trợ.
+1. **List component types that must always go together**, such as `Button`, `TextField`, `Dialog`; identify the shared behavior truly needed by the client.
+2. **Identify the primary variation axis:** Light/Dark, Windows/macOS, or a specific brand kit. Separate independent attributes like colors if possible.
+3. **Design the abstract products and abstract factory**. Avoid putting methods specific to only one theme into the shared contract.
+4. **Implement each family completely** and verify that the factory returns the right components belonging to that family.
+5. **Inject the factory into the client** at application startup or via dependency injection; restrict direct concrete product instantiation to appropriate places.
+6. **Test key combinations**: every component in each family, consistent behavior, focus/disabled/error states, and theme switching if supported.
 
-Một phép thử đơn giản cho ví dụ Java là truyền lần lượt `LightUiFactory` và `DarkUiFactory` vào `SettingsScreen`, rồi kiểm tra **cả ba** dòng kết quả có cùng nhãn theme. Thử phát triển thêm theme thứ ba để quan sát liệu `SettingsScreen` và `UiFactory` có cần sửa hay không.
+A simple check for the Java example is passing `LightUiFactory` and `DarkUiFactory` in turn to `SettingsScreen`, then verifying **all three** output lines share the same theme label. Try adding a third theme to observe whether `SettingsScreen` and `UiFactory` need any modification.
 
-## 9. Bài tập củng cố
+## 9. Reinforcement Exercises
 
-**Bài tập A — Thêm High Contrast.** Viết `HighContrastButton`, `HighContrastTextField`, `HighContrastDialog` và `HighContrastUiFactory`. Thêm lựa chọn dòng lệnh `contrast`. Ghi lại những chỗ thay đổi và giải thích vì sao `SettingsScreen` có thể giữ nguyên.
+**Exercise A — Add High Contrast.** Write `HighContrastButton`, `HighContrastTextField`, `HighContrastDialog`, and `HighContrastUiFactory`. Add a `contrast` command-line option. Record where changes occur and explain why `SettingsScreen` can stay unchanged.
 
-**Bài tập B — Xử lý trạng thái.** Thêm thuộc tính tên đang nhập vào `SettingsScreen`. Mô phỏng thao tác người dùng chuyển Light sang Dark sau khi nhập tên. Đề xuất cách đổi theme mà không mất dữ liệu đang nhập; chỉ ra phần Abstract Factory **không** tự giải quyết.
+**Exercise B — Handle state.** Add a field holding the name currently being entered to `SettingsScreen`. Simulate a user switching from Light to Dark after typing a name. Propose how to switch themes without losing entered data; point out what Abstract Factory does **not** solve on its own.
 
-**Bài tập C — Quyết định kiến trúc.** Một ứng dụng gồm Windows/macOS, mỗi nền tảng có Light/Dark và 20 loại widget. Nếu yêu cầu chỉ khác màu sắc, hãy so sánh hai phương án: (1) bốn concrete factory cho các tổ hợp; (2) factory theo nền tảng kết hợp theme tokens. Nêu chi phí mở rộng và kiểm thử của từng phương án.
+**Exercise C — Architectural decision.** An application supports Windows/macOS, each platform has Light/Dark, and there are 20 widget types. If requirements differ only in colors, compare two options: (1) four concrete factories for the combinations; (2) platform-based factories combined with theme tokens. State the extension and testing costs of each option.
 
-**Tự đánh giá:** Trong một ứng dụng nhiều màn hình, làm thế nào để bảo đảm toàn bộ button, text field và dialog được tạo theo cùng một theme? Vì sao thêm một theme mới thường ít tác động tới interface factory hơn việc thêm một **loại** widget mới?
+**Self-check:** In a multi-screen application, how do you ensure all buttons, text fields, and dialogs are created under the same theme? Why does adding a new theme usually impact the factory interface less than adding a new widget **type**?
 
-## Kết luận
+## Conclusion
 
-Abstract Factory phù hợp với bài toán **bộ thành phần giao diện cùng theme hoặc cùng nền tảng** khi một màn hình phải tạo **nhiều loại sản phẩm tương thích** và cần hoán đổi giữa các **họ** mà không sửa logic client. Mấu chốt là chọn đúng trục biến thể, tập trung quy tắc tạo sản phẩm trong concrete factory và cân nhắc các cơ chế theme/native UI sẵn có để tránh tăng số lượng lớp không cần thiết.
+Abstract Factory fits the problem of **UI component kits sharing a theme or platform** when a screen must create **multiple compatible product types** and swap between **families** without modifying client logic. The key is choosing the right variation axis, centralizing product creation rules in concrete factories, and considering existing theme/native UI mechanisms to avoid unnecessary class proliferation.

@@ -1,38 +1,38 @@
-# Mã hóa UTF-8, locale, múi giờ và tác động đến kết quả build
+# UTF-8 Encoding, Locale, Time Zone, and Their Impact on Build Outputs
 
-Một dự án Java có thể biên dịch thành công trên máy của bạn nhưng tạo ra kết quả khác khi chạy trên máy đồng nghiệp hoặc trên CI. Nguyên nhân đôi khi không nằm ở mã nguồn hay phiên bản thư viện, mà ở môi trường thực thi: cách đọc byte thành ký tự, locale mặc định, múi giờ, bảng mã của Terminal hoặc cách công cụ build ghi metadata vào artifact.
+A Java project may compile successfully on your machine yet produce different results when run on a colleague's machine or in CI. Sometimes the cause lies not in the source code or library versions, but in the execution environment: how bytes are decoded into characters, the default locale, the time zone, the terminal's code page, or how the build tool writes metadata into artifacts.
 
-Các thiết lập này có thể ảnh hưởng đến nhiều bước:
+These settings can affect multiple steps:
 
-- Trình biên dịch đọc tệp `.java` và các tài nguyên văn bản.
-- Build script xử lý tên, ngày tháng, số thập phân và dữ liệu theo locale.
-- Kiểm thử chạy với charset, locale và múi giờ mặc định của JVM.
-- Tác vụ sinh báo cáo, tài liệu hoặc tệp cấu hình ghi nội dung phụ thuộc môi trường.
-- Tác vụ đóng gói tạo JAR/WAR có metadata hoặc thứ tự tệp khác nhau.
+- The compiler reading `.java` files and text resources.
+- Build scripts formatting names, dates, decimal numbers, and locale-sensitive data.
+- Tests running under the JVM's default charset, locale, and time zone.
+- Tasks generating reports, documentation, or config files containing environment-dependent content.
+- Packaging tasks creating JARs/WARs with differing metadata or file ordering.
 
-Để kết quả build có thể tái hiện trên nhiều máy, cần hiểu từng thiết lập, khai báo rõ những giá trị quan trọng và kiểm tra môi trường của cả máy phát triển lẫn CI.
+To make build results reproducible across machines, understand each setting, declare important values explicitly, and inspect the environment on both developer machines and CI.
 
-## 1. Phân biệt mã hóa ký tự với locale và múi giờ
+## 1. Distinguishing Character Encoding from Locale and Time Zone
 
-Ba khái niệm này liên quan đến văn bản và thời gian nhưng giải quyết những vấn đề khác nhau.
+These three concepts relate to text and time, but solve different problems.
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question Answered | Examples |
 |---|---|---|
-| Character encoding (mã hóa ký tự) | Các byte trong tệp được chuyển thành ký tự như thế nào? | UTF-8, UTF-16, ISO-8859-1 |
-| Locale (thiết lập vùng/ngôn ngữ) | Ngôn ngữ, cách định dạng và quy tắc theo vùng nào được sử dụng? | `vi-VN`, `en-US`, `tr-TR` |
-| Time zone (múi giờ) | Một thời điểm được hiển thị theo vùng giờ nào? | `UTC`, `Asia/Ho_Chi_Minh`, `America/New_York` |
+| Character encoding | How are bytes in a file converted into characters? | UTF-8, UTF-16, ISO-8859-1 |
+| Locale | Which language, formatting style, and regional rules are used? | `vi-VN`, `en-US`, `tr-TR` |
+| Time zone | Which time zone is an instant displayed in? | `UTC`, `Asia/Ho_Chi_Minh`, `America/New_York` |
 
-Ví dụ, chuỗi `Xin chào` được lưu thành các byte UTF-8. Locale `vi-VN` có thể quyết định cách định dạng số hoặc ngày tháng theo tiếng Việt. Múi giờ `Asia/Ho_Chi_Minh` quyết định cách hiển thị một thời điểm theo giờ Việt Nam. Thay đổi một thiết lập không tự động thay đổi hai thiết lập còn lại.
+For example, the string `Xin chào` is stored as UTF-8 bytes. Locale `vi-VN` may govern how numbers or dates are formatted in Vietnamese. Time zone `Asia/Ho_Chi_Minh` governs how a point in time is displayed in Vietnam time. Changing one setting does not automatically change the other two.
 
-## 2. UTF-8 và dữ liệu văn bản trong dự án Java
+## 2. UTF-8 and Text Data in Java Projects
 
-Máy tính lưu tệp dưới dạng byte. Khi một công cụ đọc tệp văn bản, nó cần biết bảng mã để giải mã các byte thành ký tự. Nếu lúc lưu và lúc đọc dùng hai bảng mã khác nhau, ký tự có thể bị lỗi hoặc nội dung có thể không được hiểu đúng.
+Computers store files as bytes. When a tool reads a text file, it needs to know the character encoding to decode bytes into characters. If saving and reading use two different encodings, characters can become corrupted or content can be misinterpreted.
 
-UTF-8 là lựa chọn phù hợp cho phần lớn dự án Java hiện đại vì hỗ trợ Unicode, tương thích với ASCII và được sử dụng rộng rãi trong hệ sinh thái công cụ phát triển. Nên thống nhất UTF-8 cho mã nguồn, tài nguyên văn bản, cấu hình và các tệp được sinh ra.
+UTF-8 is the right choice for most modern Java projects because it supports Unicode, is ASCII-compatible, and is widely supported across the development tooling ecosystem. Standardize on UTF-8 for source code, text resources, configuration, and generated files.
 
-### Mã hóa tệp nguồn và `javac`
+### Source File Encoding and `javac`
 
-Xét một tệp `Hello.java` có nội dung tiếng Việt:
+Consider a `Hello.java` file containing Vietnamese text:
 
 ```java
 public class Hello {
@@ -42,19 +42,19 @@ public class Hello {
 }
 ```
 
-Hãy lưu tệp bằng UTF-8 và biên dịch với:
+Save the file as UTF-8 and compile with:
 
 ```shell
 javac -encoding UTF-8 Hello.java
 ```
 
-Tùy chọn `-encoding UTF-8` yêu cầu trình biên dịch đọc tệp nguồn bằng UTF-8. Nếu tệp thực tế được lưu bằng một bảng mã khác, cần chuyển tệp về UTF-8 hoặc dùng đúng bảng mã đầu vào. Chỉ thêm tùy chọn UTF-8 không thể sửa nội dung đã bị mã hóa sai từ trước.
+The `-encoding UTF-8` option instructs the compiler to read source files using UTF-8. If the file was actually saved in another encoding, convert the file to UTF-8 or pass the actual input encoding. Merely adding the UTF-8 option cannot fix content that was already saved with corrupted encoding earlier.
 
-Nếu bỏ `-encoding`, `javac` sử dụng charset mặc định của môi trường Java đang chạy. Hành vi này từng dễ khác nhau giữa các hệ điều hành và cấu hình. Từ JDK 18, UTF-8 là charset mặc định của Java theo JEP 400, nhưng khai báo rõ encoding trong cấu hình build vẫn giúp thể hiện ý định của dự án và giữ tính nhất quán với các công cụ xử lý văn bản khác.
+If `-encoding` is omitted, `javac` uses the default charset of the running Java environment. That behavior used to vary easily across operating systems and configurations. Since JDK 18, UTF-8 is Java's default charset per JEP 400, yet explicitly declaring encoding in build configuration still communicates the project's intent and maintains consistency with other text-processing tools.
 
-### Cấu hình encoding trong Gradle
+### Configuring Encoding in Gradle
 
-Với Gradle Java plugin, cấu hình encoding cho tất cả tác vụ biên dịch Java bằng `options.encoding`:
+With the Gradle Java plugin, configure encoding for all Java compilation tasks using `options.encoding`:
 
 ```groovy
 tasks.withType(JavaCompile).configureEach {
@@ -62,11 +62,11 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Khi đó, các tác vụ `compileJava`, `compileTestJava` và các tác vụ `JavaCompile` tương ứng sẽ đọc mã nguồn theo UTF-8. Nếu dự án có tác vụ tự viết để đọc tệp văn bản, tác vụ đó cũng cần khai báo encoding riêng; cấu hình `JavaCompile` không tự áp dụng cho mọi plugin hay mọi thao tác đọc file.
+Then `compileJava`, `compileTestJava`, and corresponding `JavaCompile` tasks read source code as UTF-8. If the project has custom tasks that read text files, those tasks must also declare encoding explicitly; `JavaCompile` configuration does not automatically apply to every plugin or file-reading operation.
 
-### Cấu hình encoding trong Maven
+### Configuring Encoding in Maven
 
-Khai báo encoding chung trong `pom.xml`:
+Declare shared encoding in `pom.xml`:
 
 ```xml
 <properties>
@@ -75,7 +75,7 @@ Khai báo encoding chung trong `pom.xml`:
 </properties>
 ```
 
-Với Maven Compiler Plugin, có thể truyền rõ encoding:
+With the Maven Compiler Plugin, you can pass encoding explicitly:
 
 ```xml
 <plugin>
@@ -87,15 +87,15 @@ Với Maven Compiler Plugin, có thể truyền rõ encoding:
 </plugin>
 ```
 
-`project.build.sourceEncoding` thường được các plugin Maven dùng làm encoding mặc định cho tài nguyên nguồn, nhưng cần xem cấu hình của plugin cụ thể. Compiler, resource filtering, reporting và plugin sinh code là những thành phần khác nhau; cấu hình encoding ở một plugin không nhất thiết điều khiển tất cả thành phần còn lại.
+`project.build.sourceEncoding` is commonly used by Maven plugins as the default encoding for source resources, though you should verify the specific plugin's configuration. Compiler, resource filtering, reporting, and code-generation plugins are separate components; setting encoding in one plugin does not necessarily control all the others.
 
-### Encoding của tài nguyên
+### Resource Encoding
 
-Mã nguồn Java không phải loại văn bản duy nhất trong dự án. Tệp `.properties`, `.yml`, `.xml`, `.json`, `.html`, SQL hoặc template cũng có thể chứa tiếng Việt và ký tự Unicode.
+Java source code is not the only text in a project. `.properties`, `.yml`, `.xml`, `.json`, `.html`, SQL, or template files can also contain Vietnamese and Unicode characters.
 
-Ví dụ, khi một tác vụ resource filtering thay thế placeholder trong tệp cấu hình, cả encoding lúc đọc lẫn encoding lúc ghi đều cần được xác định. Nếu mã nguồn được đọc bằng UTF-8 nhưng resource filtering đọc tệp bằng bảng mã khác, artifact có thể chứa văn bản sai dù bước biên dịch Java thành công.
+For example, when a resource filtering task replaces placeholders in a configuration file, both the read encoding and the write encoding must be defined. If source code is read as UTF-8 while resource filtering reads files using a different encoding, the artifact can contain garbled text even though Java compilation succeeded.
 
-Một điểm cần chú ý với Java Properties: `Properties.load(InputStream)` diễn giải byte theo ISO-8859-1 theo hợp đồng API, trong khi `Properties.load(Reader)` dùng ký tự mà `Reader` cung cấp. Nếu muốn đọc tệp `.properties` bằng UTF-8 một cách tường minh, có thể dùng:
+One detail to note with Java Properties: `Properties.load(InputStream)` interprets bytes as ISO-8859-1 per its API contract, whereas `Properties.load(Reader)` uses characters provided by the `Reader`. To read a `.properties` file explicitly as UTF-8, you can use:
 
 ```java
 import java.io.Reader;
@@ -111,13 +111,13 @@ try (Reader reader = Files.newBufferedReader(
 }
 ```
 
-`ResourceBundle` có quy tắc riêng: từ Java 9, tệp properties của resource bundle mặc định được đọc theo UTF-8, với cơ chế fallback tương thích ISO-8859-1 khi giải mã UTF-8 thất bại. Không nên suy rộng quy tắc của `ResourceBundle` cho mọi API đọc `.properties`.
+`ResourceBundle` has its own rules: since Java 9, resource bundle properties files are read as UTF-8 by default, with a compatibility fallback to ISO-8859-1 when UTF-8 decoding fails. Do not generalize `ResourceBundle`'s rule to all `.properties`-reading APIs.
 
-## 3. Charset mặc định của JVM và cách đọc/ghi file an toàn
+## 3. JVM Default Charset and Safe File Reading/Writing
 
-JVM có charset mặc định, có thể xem bằng `Charset.defaultCharset()`. Trên JDK 18 trở lên, giá trị mặc định là UTF-8 theo JEP 400, trừ khi môi trường sử dụng chế độ tương thích hoặc cấu hình đặc biệt. Tuy vậy, mã ứng dụng nên chỉ rõ charset ở những nơi giao tiếp với dữ liệu văn bản có định dạng xác định.
+The JVM has a default charset, inspectable via `Charset.defaultCharset()`. On JDK 18 and later, the default is UTF-8 per JEP 400, unless the environment uses compatibility mode or special settings. Still, application code should specify the charset explicitly wherever interfacing with text data of a defined format.
 
-Không nên dựa vào charset mặc định khi đọc hoặc ghi tệp mà định dạng của tệp đã quy định UTF-8. Hãy dùng các API nhận `Charset`:
+Do not rely on the default charset when reading or writing files whose format specifies UTF-8. Use APIs that take a `Charset`:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -130,9 +130,9 @@ Files.writeString(path, "Xin chào", StandardCharsets.UTF_8);
 String content = Files.readString(path, StandardCharsets.UTF_8);
 ```
 
-Với dữ liệu byte nhận từ HTTP, message queue hoặc một hệ thống khác, hãy tuân theo encoding của giao thức hoặc header tương ứng. Không phải mọi chuỗi byte đều là UTF-8.
+For byte payloads received over HTTP, message queues, or another system, follow the encoding of the protocol or corresponding header. Not every byte sequence is UTF-8.
 
-Có thể kiểm tra một số thông tin của JVM bằng chương trình nhỏ:
+You can check several JVM settings with a small program:
 
 ```java
 import java.nio.charset.Charset;
@@ -150,13 +150,13 @@ public class EnvironmentInfo {
 }
 ```
 
-Kết quả cho biết mặc định mà ứng dụng nhìn thấy tại thời điểm chạy. Nó không chứng minh rằng tất cả tệp trong repository đều dùng cùng encoding; muốn biết encoding thực tế của một tệp, cần xem cấu hình editor, công cụ tạo tệp hoặc kiểm tra byte của chính tệp đó.
+The output shows the defaults the application sees at runtime. It does not prove every file in the repository uses the same encoding; to know a file's actual encoding, check editor settings, the tool that created the file, or inspect the bytes of the file itself.
 
-## 4. Locale ảnh hưởng đến kết quả như thế nào?
+## 4. How Does Locale Affect Results?
 
-Locale biểu diễn các quy tắc theo ngôn ngữ và vùng. Java dùng locale mặc định trong một số API định dạng, phân tích, so sánh và hiển thị dữ liệu.
+A locale represents language and regional rules. Java uses the default locale in several formatting, parsing, comparison, and display APIs.
 
-Ví dụ, cùng một giá trị số có thể được hiển thị khác nhau:
+For example, the same numeric value can be displayed differently:
 
 ```java
 import java.text.NumberFormat;
@@ -168,20 +168,20 @@ System.out.println(NumberFormat.getNumberInstance(Locale.US).format(amount));
 System.out.println(NumberFormat.getNumberInstance(Locale.GERMANY).format(amount));
 ```
 
-Kết quả thường có dạng:
+The output typically looks like:
 
 ```text
 12,345.67
 12.345,67
 ```
 
-Nếu chương trình gọi `NumberFormat.getNumberInstance()` mà không truyền locale, kết quả phụ thuộc locale mặc định của JVM. Điều đó có thể làm thay đổi chuỗi được ghi vào tệp, kết quả kiểm thử hoặc dữ liệu sinh trong quá trình build.
+If a program calls `NumberFormat.getNumberInstance()` without passing a locale, the output depends on the JVM's default locale. That can alter strings written to files, test assertions, or data generated during a build.
 
-### Định dạng số và ngày tháng
+### Formatting Numbers and Dates
 
-Đối với nội dung hướng đến người dùng, hãy chọn locale theo ngôn ngữ hoặc cấu hình của người dùng. Đối với nội dung máy đọc, định dạng giao tiếp hoặc tệp cần giống nhau trên mọi máy, hãy dùng định dạng chuẩn và locale tường minh.
+For user-facing content, pick the locale based on the user's language or settings. For machine-readable content, wire formats, or files that must look identical on every machine, use standard formats and explicit locales.
 
-Ví dụ định dạng ngày theo locale cụ thể:
+Example formatting a date with a specific locale:
 
 ```java
 import java.time.LocalDate;
@@ -198,37 +198,37 @@ DateTimeFormatter formatter = DateTimeFormatter
 System.out.println(formatter.format(date));
 ```
 
-Locale `US` được truyền trực tiếp nên kết quả không phụ thuộc locale mặc định của máy chạy. Nếu mục tiêu là định dạng trao đổi dữ liệu, nên dùng định dạng ISO như `LocalDate.toString()` hoặc formatter ISO thay vì định dạng ngày phụ thuộc ngôn ngữ.
+The `US` locale is passed directly, so the output does not depend on the running machine's default locale. If the goal is a data-exchange format, use ISO formats such as `LocalDate.toString()` or an ISO formatter instead of language-dependent date formatting.
 
-### Chuyển chữ hoa/chữ thường và sắp xếp
+### Case Conversion and Sorting
 
-Locale có thể ảnh hưởng đến việc chuyển chữ hoa/chữ thường. Một ví dụ nổi tiếng là chữ `i` trong locale tiếng Thổ Nhĩ Kỳ. Nếu dùng `toLowerCase()` không truyền locale để chuẩn hóa mã định danh, kết quả có thể khác trên máy có locale mặc định khác nhau.
+Locale can affect upper/lowercase conversion. A famous example is the letter `i` in the Turkish locale. Calling `toLowerCase()` without a locale to normalize technical identifiers can produce different results on machines with different default locales.
 
-Với các chuỗi mang tính kỹ thuật như key, tên thuộc tính, token hoặc mã định danh không phụ thuộc ngôn ngữ, hãy dùng `Locale.ROOT`:
+For technical strings such as keys, property names, tokens, or language-independent identifiers, use `Locale.ROOT`:
 
 ```java
 String normalized = input.toLowerCase(Locale.ROOT);
 ```
 
-Đối với văn bản hiển thị cho người dùng, hãy dùng quy tắc locale thích hợp. Tương tự, nếu build tạo danh sách tệp hoặc metadata cần có thứ tự ổn định, hãy dùng comparator có quy tắc rõ ràng thay vì dựa vào thứ tự sắp xếp phụ thuộc locale hoặc hệ thống tệp.
+For user-visible text, use appropriate locale rules. Similarly, if a build generates file lists or metadata requiring stable ordering, use a comparator with deterministic rules rather than relying on locale-dependent or filesystem-dependent sort order.
 
-### Đặt locale cho JVM
+### Setting the JVM Locale
 
-Locale mặc định có thể được điều khiển bằng các system property khi khởi chạy JVM:
+The default locale can be controlled via system properties when launching the JVM:
 
 ```shell
 java -Duser.language=en -Duser.country=US -cp build/classes/java/main com.example.Main
 ```
 
-Trong ví dụ này, JVM bắt đầu với locale mặc định tương ứng `en-US`. Các property phải được đặt trước tên lớp hoặc tùy chọn chạy ứng dụng. Nếu đặt sau tên lớp, chúng sẽ được truyền như đối số cho `main` chứ không còn là JVM system property.
+In this example, the JVM starts with a default locale corresponding to `en-US`. Properties must be placed before the class name or application launch options. If placed after the class name, they are passed as arguments to `main` rather than acting as JVM system properties.
 
-Trong ứng dụng, có thể đọc locale mặc định bằng `Locale.getDefault()`. Không nên tùy tiện thay đổi locale mặc định toàn cục giữa lúc chương trình đang chạy, vì các thành phần khác có thể đang dựa vào giá trị đó. Thường an toàn và rõ ràng hơn khi truyền `Locale` vào API định dạng cần dùng.
+Inside an application, the default locale can be read via `Locale.getDefault()`. Avoid arbitrarily mutating the global default locale while the program is running, because other components may rely on that value. Passing `Locale` explicitly to formatting APIs is usually safer and clearer.
 
-## 5. Múi giờ và tác động đến thời gian
+## 5. Time Zones and Their Impact on Time
 
-Một thời điểm tuyệt đối và cách hiển thị thời điểm đó là hai việc khác nhau. `Instant` biểu diễn một thời điểm trên dòng thời gian, không gắn với múi giờ hiển thị. `ZonedDateTime` biểu diễn ngày giờ trong một `ZoneId` cụ thể. `LocalDateTime` chỉ chứa ngày và giờ trên đồng hồ, không tự xác định được thời điểm tuyệt đối nếu thiếu múi giờ hoặc offset.
+An absolute instant and how that instant is displayed are two different things. `Instant` represents a point on the timeline, independent of display time zone. `ZonedDateTime` represents date and time in a specific `ZoneId`. `LocalDateTime` holds only a date and wall-clock time, and cannot identify an absolute instant without a time zone or offset.
 
-Ví dụ, cùng một `Instant` có thể được hiển thị ở UTC hoặc giờ Việt Nam:
+For example, the same `Instant` can be displayed in UTC or Vietnam time:
 
 ```java
 import java.time.Instant;
@@ -244,31 +244,31 @@ System.out.println(utc);
 System.out.println(vietnam);
 ```
 
-Hai giá trị mô tả cùng một thời điểm nhưng có giờ hiển thị khác nhau. Nếu build tạo tên tệp, báo cáo hoặc nội dung có ngày giờ theo múi giờ mặc định, kết quả có thể khác khi chạy ở hai khu vực.
+Both values represent the same point in time, yet display different hours. If a build generates filenames, reports, or content containing dates/times using the default time zone, results can differ when run in two regions.
 
-### Chọn múi giờ tường minh
+### Choosing an Explicit Time Zone
 
-Đối với timestamp dùng trong log, metadata hoặc dữ liệu trao đổi giữa hệ thống, UTC thường là lựa chọn thuận tiện vì không phụ thuộc vị trí máy chạy. Đối với lịch làm việc hoặc thời điểm có ý nghĩa theo địa phương, hãy dùng `ZoneId` của địa điểm nghiệp vụ, ví dụ `Asia/Ho_Chi_Minh`.
+For timestamps in logs, metadata, or inter-system data exchange, UTC is usually convenient because it does not depend on where the machine runs. For schedules or moments with local business meaning, use the `ZoneId` of the business location, such as `Asia/Ho_Chi_Minh`.
 
-Không nên lưu một `LocalDateTime` rồi giả định có thể khôi phục chính xác thời điểm ban đầu mà không biết múi giờ. Khi cần biểu diễn một thời điểm tuyệt đối, lưu `Instant` hoặc timestamp có offset; khi cần quy tắc lịch địa phương, lưu thêm `ZoneId` phù hợp.
+Do not store a `LocalDateTime` and assume you can accurately recover the original instant without knowing the time zone. When representing an absolute instant, store an `Instant` or a timestamp with an offset; when local calendar rules are needed, store the appropriate `ZoneId` as well.
 
-### Đặt múi giờ mặc định cho JVM
+### Setting the Default Time Zone for the JVM
 
-Có thể đặt múi giờ mặc định bằng system property:
+The default time zone can be set via a system property:
 
 ```shell
 java -Duser.timezone=UTC -cp build/classes/java/main com.example.Main
 ```
 
-Property này được đọc khi JVM khởi chạy. Đặt rõ trong môi trường kiểm thử giúp tránh kết quả khác nhau do máy phát triển đặt múi giờ địa phương còn CI đặt UTC.
+This property is read when the JVM starts. Setting it explicitly in test environments helps prevent mismatched results caused by a developer machine using a local time zone while CI uses UTC.
 
-Nếu ứng dụng cần xử lý lịch địa phương, không nên ép toàn bộ nghiệp vụ về UTC rồi bỏ mất vùng giờ ban đầu. Hãy truyền `ZoneId` theo yêu cầu nghiệp vụ; chỉ dùng UTC cho những dữ liệu cần một quy ước thời gian chung.
+If an application needs to process local schedules, do not force all business logic to UTC and discard the original time zone. Pass the `ZoneId` per business requirements; use UTC only for data needing a shared time convention.
 
-## 6. Cấu hình locale và múi giờ cho tác vụ kiểm thử
+## 6. Configuring Locale and Time Zone for Test Tasks
 
-Kiểm thử có thể thất bại trên CI nếu giả định locale hoặc múi giờ của máy phát triển. Ví dụ, test so sánh chuỗi ngày tháng được định dạng theo locale mặc định hoặc test kỳ vọng giờ địa phương có thể cho kết quả khác nhau trên máy khác.
+Tests can fail on CI if they assume the developer machine's locale or time zone. For instance, tests comparing date strings formatted with the default locale or expecting local hours can produce different results on another machine.
 
-Với Gradle, có thể truyền system property cho JVM chạy test:
+With Gradle, you can pass system properties to the JVM running tests:
 
 ```groovy
 tasks.withType(Test).configureEach {
@@ -278,9 +278,9 @@ tasks.withType(Test).configureEach {
 }
 ```
 
-Các thuộc tính này áp dụng cho process JVM do tác vụ test khởi chạy. Chúng không tự thay đổi locale và múi giờ của Gradle daemon hoặc các process bên ngoài khác.
+These properties apply to the JVM processes launched by test tasks. They do not change the locale and time zone of the Gradle daemon or other external processes.
 
-Với Maven Surefire, cấu hình trong `pom.xml`:
+With Maven Surefire, configure in `pom.xml`:
 
 ```xml
 <plugin>
@@ -296,45 +296,45 @@ Với Maven Surefire, cấu hình trong `pom.xml`:
 </plugin>
 ```
 
-Điều này đặt system property trong JVM chạy test. Nếu một tác vụ khác cũng phụ thuộc locale hoặc múi giờ, hãy cấu hình riêng cho process đó.
+This sets system properties inside the JVM running tests. If another task also depends on locale or time zone, configure it separately for that process.
 
-### Khi nào nên kiểm thử nhiều locale?
+### When Should You Test Multiple Locales?
 
-Nếu ứng dụng có người dùng ở nhiều quốc gia, nên có kiểm thử riêng cho các locale quan trọng thay vì chỉ cố định một locale duy nhất. Ví dụ, kiểm thử định dạng số cho `vi-VN`, `en-US` và `de-DE`, hoặc kiểm thử chuyển chữ hoa/chữ thường với `tr-TR`.
+If an application serves users across multiple countries, include dedicated tests for key locales instead of pinning only a single locale. For example, test number formatting for `vi-VN`, `en-US`, and `de-DE`, or test case conversion with `tr-TR`.
 
-Đối với build cần tạo cùng một artifact ở mọi môi trường, nên dùng các quy tắc định dạng độc lập locale và cố định môi trường của tác vụ build. Hai mục tiêu này có thể cùng tồn tại: kiểm thử chức năng nhiều locale để xác nhận hỗ trợ quốc tế hóa, đồng thời dùng một cấu hình build ổn định cho artifact phát hành.
+For builds that must produce identical artifacts in every environment, use locale-independent formatting rules and pin the build task environment. Both goals can coexist: test internationalization features across multiple locales while using a stable build configuration for release artifacts.
 
-## 7. Đặt cấu hình cho Gradle daemon và Maven
+## 7. Configuring the Gradle Daemon and Maven
 
-Không phải mọi đoạn code chạy trong quá trình build đều chạy trong JVM của ứng dụng. Gradle có daemon riêng; các tác vụ `Test` hoặc tác vụ fork có thể khởi chạy JVM khác. Maven cũng chạy trong JVM của Maven process và plugin có thể tạo process con.
+Not all code running during a build runs in the application's JVM. Gradle has its own daemon; `Test` or forked tasks can launch separate JVMs. Maven also runs in the Maven process's JVM, and plugins can spawn child processes.
 
-### Gradle JVM arguments
+### Gradle JVM Arguments
 
-Có thể cấu hình system property cho Gradle daemon trong `gradle.properties`:
+You can configure system properties for the Gradle daemon in `gradle.properties`:
 
 ```properties
 org.gradle.jvmargs=-Dfile.encoding=UTF-8 -Duser.language=en -Duser.country=US -Duser.timezone=UTC
 ```
 
-Nếu tệp đã có `org.gradle.jvmargs`, hãy bổ sung các tùy chọn cần thiết vào giá trị hiện tại thay vì tạo một dòng trùng khóa. Các tùy chọn này điều khiển JVM chạy Gradle daemon; chúng không thay thế cấu hình riêng cho test JVM hoặc process do plugin tạo.
+If the file already has `org.gradle.jvmargs`, append the needed options to the existing value rather than adding a duplicate key line. These options control the JVM running the Gradle daemon; they do not replace separate settings for the test JVM or plugin-spawned processes.
 
-Gradle daemon là process chạy lâu. Nếu bạn thay đổi biến môi trường hoặc cấu hình JVM mà daemon đang sử dụng, hãy dừng daemon cũ rồi chạy lại build để đảm bảo process mới nhận cấu hình:
+The Gradle daemon is a long-lived process. If you change environment variables or JVM settings used by the daemon, stop the old daemon and re-run the build so the new process picks up the configuration:
 
 ```shell
 ./gradlew --stop
 ./gradlew clean build
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\gradlew.bat --stop
 .\gradlew.bat clean build
 ```
 
-### Maven JVM options
+### Maven JVM Options
 
-Maven chạy trong JVM được khởi tạo bởi lệnh `mvn`. Có thể truyền JVM option qua `MAVEN_OPTS`:
+Maven runs in the JVM started by the `mvn` command. JVM options can be passed via `MAVEN_OPTS`:
 
 PowerShell:
 
@@ -343,40 +343,40 @@ $env:MAVEN_OPTS = '-Dfile.encoding=UTF-8 -Duser.language=en -Duser.country=US -D
 mvn clean verify
 ```
 
-Linux hoặc macOS:
+Linux or macOS:
 
 ```shell
 MAVEN_OPTS='-Dfile.encoding=UTF-8 -Duser.language=en -Duser.country=US -Duser.timezone=UTC' mvn clean verify
 ```
 
-`MAVEN_OPTS` áp dụng cho JVM khởi chạy Maven. Nếu Surefire hoặc plugin khác fork JVM riêng, cấu hình `systemPropertyVariables`, `argLine` hoặc tùy chọn tương ứng của plugin có thể vẫn cần thiết.
+`MAVEN_OPTS` applies to the JVM launching Maven. If Surefire or another plugin forks a separate JVM, plugin options like `systemPropertyVariables`, `argLine`, or equivalent settings may still be needed.
 
-Không phải dự án nào cũng cần đặt tất cả property trên toàn bộ build. Hãy xác định phần nào thực sự phụ thuộc vào charset, locale hoặc múi giờ rồi cấu hình đúng process.
+Not every project needs to set all these properties across the entire build. Identify which part actually depends on charset, locale, or time zone and configure the right process.
 
-## 8. Kiểm tra môi trường trên máy phát triển và CI
+## 8. Inspecting the Environment on Developer Machines and CI
 
-Khi hai môi trường tạo kết quả khác nhau, hãy thu thập thông tin thay vì đoán.
+When two environments produce different results, gather facts instead of guessing.
 
-### Kiểm tra Java system properties
+### Inspecting Java System Properties
 
-Lệnh sau hiển thị các system property liên quan đến môi trường JVM:
+The following command prints JVM environment-related system properties:
 
 ```shell
 java -XshowSettings:properties -version
 ```
 
-Tìm các thuộc tính như:
+Look for properties such as:
 
-- `file.encoding`: charset mặc định mà Java sử dụng.
-- `native.encoding`: encoding gốc của môi trường, nếu runtime cung cấp thuộc tính này.
-- `user.language` và `user.country`: thành phần locale mặc định.
-- `user.timezone`: múi giờ mặc định được cấu hình hoặc phát hiện.
+- `file.encoding`: default charset used by Java.
+- `native.encoding`: native encoding of the environment, if provided by the runtime.
+- `user.language` and `user.country`: default locale components.
+- `user.timezone`: configured or detected default time zone.
 
-Tên và giá trị property có thể khác theo phiên bản JDK và cách khởi chạy. Chương trình kiểm tra ở phần trước cũng có thể in trực tiếp `Charset.defaultCharset()`, `Locale.getDefault()` và `ZoneId.systemDefault()`.
+Property names and values may vary by JDK version and launch method. The inspection program from earlier can also directly print `Charset.defaultCharset()`, `Locale.getDefault()`, and `ZoneId.systemDefault()`.
 
-### Kiểm tra môi trường shell
+### Inspecting the Shell Environment
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ```shell
 locale
@@ -384,9 +384,9 @@ date +%Z
 date +%z
 ```
 
-`locale` cho biết các thiết lập locale của shell; `date` hiển thị thông tin múi giờ mà hệ điều hành đang sử dụng. Các biến như `LANG`, `LC_ALL`, `LC_CTYPE` và `TZ` có thể ảnh hưởng đến process được khởi chạy.
+`locale` reports the shell's locale settings; `date` prints time zone information used by the operating system. Variables such as `LANG`, `LC_ALL`, `LC_CTYPE`, and `TZ` can affect launched processes.
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 [System.Globalization.CultureInfo]::CurrentCulture.Name
@@ -394,53 +394,53 @@ Trên Windows PowerShell:
 chcp
 ```
 
-`CurrentCulture` và `TimeZoneInfo.Local` cho biết thiết lập của process/hệ điều hành .NET; `chcp` hiển thị code page của console hiện tại. Code page của Terminal có thể ảnh hưởng cách hiển thị output, nhưng không nhất thiết giống charset mặc định của JVM.
+`CurrentCulture` and `TimeZoneInfo.Local` report .NET process/OS settings; `chcp` displays the current console code page. The terminal code page can affect how output is rendered, though it does not necessarily match the JVM's default charset.
 
-### Phân biệt lỗi hiển thị với lỗi dữ liệu
+### Distinguishing Display Errors from Data Errors
 
-Nếu chữ tiếng Việt hiển thị sai trong Terminal, dữ liệu trong tệp hoặc artifact chưa chắc đã sai. Có thể Terminal đang giải mã output bằng code page khác. Hãy kiểm tra theo từng chặng:
+If Vietnamese characters render incorrectly in the terminal, data inside the file or artifact is not necessarily wrong. The terminal may be decoding output with a different code page. Check stage by stage:
 
-1. Tệp nguồn có được lưu bằng UTF-8 không?
-2. Compiler hoặc resource processor có đọc tệp bằng UTF-8 không?
-3. Tệp trong artifact có chứa byte đúng không?
-4. JVM có giải mã dữ liệu theo đúng charset không?
-5. Terminal có hiển thị output theo encoding phù hợp không?
+1. Is the source file saved in UTF-8?
+2. Does the compiler or resource processor read the file in UTF-8?
+3. Does the file inside the artifact contain the right bytes?
+4. Does the JVM decode the data with the right charset?
+5. Does the terminal display output using an appropriate encoding?
 
-Việc kiểm tra riêng từng chặng giúp xác định lỗi xảy ra khi đọc, xử lý, ghi hay chỉ khi hiển thị.
+Checking each stage separately reveals whether the issue happens when reading, processing, writing, or merely displaying.
 
-## 9. Tác động đến tính tái lập của build
+## 9. Impact on Build Reproducibility
 
-Một build có tính tái lập (reproducible build) khi cùng đầu vào và cấu hình được kiểm soát tạo ra kết quả giống nhau theo tiêu chí đã đặt ra, thường là cùng nội dung artifact hoặc cùng checksum. Để đạt điều đó, không chỉ cần khóa dependency; môi trường và metadata do build sinh ra cũng cần ổn định.
+A build is reproducible when identical controlled inputs and configuration produce identical results according to defined criteria—often identical artifact contents or identical checksums. To achieve this, locking dependencies alone is not enough; the environment and build-generated metadata must also be stable.
 
-### Nội dung văn bản được sinh tự động
+### Automatically Generated Text Content
 
-Giả sử một tác vụ tạo tệp `build-info.txt` bằng cách ghi ngày hiện tại theo locale mặc định. Máy phát triển có thể ghi:
+Suppose a task generates `build-info.txt` by writing the current date using the default locale. A developer machine might write:
 
 ```text
 13/11/2026
 ```
 
-Trong khi CI có thể ghi:
+While CI might write:
 
 ```text
 11/13/2026
 ```
 
-Hai build có thể dùng cùng mã nguồn nhưng nội dung đầu ra khác nhau vì locale khác nhau. Tương tự, nếu tệp chứa giờ địa phương, múi giờ có thể làm thay đổi nội dung.
+Two builds can use the same source code yet produce different output contents because their locales differ. Similarly, if the file contains local time, time zone differences can change the contents.
 
-Để ổn định, hãy:
+For stability:
 
-- Dùng UTF-8 rõ ràng khi đọc và ghi tệp văn bản.
-- Dùng `Locale.ROOT` hoặc locale đã chọn khi định dạng dữ liệu máy đọc.
-- Dùng định dạng ISO cho ngày tháng trao đổi và `Instant`/UTC cho timestamp cần chuẩn hóa.
-- Sắp xếp danh sách đầu vào bằng comparator xác định trước khi sinh nội dung.
-- Tránh đưa thời điểm hiện tại hoặc đường dẫn tuyệt đối của máy build vào artifact nếu không cần thiết.
+- Explicitly use UTF-8 when reading and writing text files.
+- Use `Locale.ROOT` or an explicitly chosen locale when formatting machine-readable data.
+- Use ISO format for exchanged dates and `Instant`/UTC for standardized timestamps.
+- Sort input lists with a deterministic comparator before generating content.
+- Avoid embedding the current timestamp or absolute build-machine paths in artifacts unless necessary.
 
-### Timestamp và thứ tự tệp trong archive
+### Timestamps and File Ordering in Archives
 
-JAR và ZIP có metadata như thời gian của mục lưu trữ. Nếu thời gian lấy trực tiếp từ thời điểm file được tạo hoặc sửa trên từng máy, hai archive có thể khác checksum dù bytecode giống nhau. Thứ tự các mục trong archive cũng có thể ảnh hưởng đến byte của tệp gói.
+JARs and ZIPs store metadata such as entry modification times. If timestamps are taken directly from file creation or modification times on each machine, two archives can have different checksums even when their bytecode is identical. Entry ordering inside an archive can also change the bytes of the packaged file.
 
-Với Gradle, các tác vụ archive có thể được cấu hình để không giữ timestamp gốc của từng tệp và dùng thứ tự nội dung có thể tái lập:
+With Gradle, archive tasks can be configured not to preserve original file timestamps and to use reproducible content ordering:
 
 ```groovy
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
@@ -451,9 +451,9 @@ tasks.withType(AbstractArchiveTask).configureEach {
 }
 ```
 
-Hãy kiểm tra phiên bản Gradle và plugin đang dùng, vì cấu hình archive và mặc định có thể thay đổi theo phiên bản. Tác vụ đóng gói do plugin bên ngoài quản lý cũng cần được kiểm tra riêng.
+Check the Gradle and plugin versions in use, as archive settings and defaults can change between versions. Packaging tasks managed by external plugins should also be checked separately.
 
-Với Maven, các phiên bản plugin hỗ trợ reproducible archive có thể dùng thuộc tính `project.build.outputTimestamp`. Ví dụ:
+With Maven, plugin versions supporting reproducible archives can use the `project.build.outputTimestamp` property. Example:
 
 ```xml
 <properties>
@@ -461,70 +461,70 @@ Với Maven, các phiên bản plugin hỗ trợ reproducible archive có thể 
 </properties>
 ```
 
-Giá trị cố định ở đây chỉ minh họa cách khai báo. Trong pipeline thực tế, hãy chọn timestamp ổn định theo chính sách phát hành của dự án và xác nhận plugin đóng gói đang dùng có hỗ trợ thuộc tính này. Chỉ đặt property không bảo đảm mọi plugin trong build đều tuân theo nó.
+The fixed value here only illustrates how to declare it. In a real pipeline, pick a stable timestamp according to the project's release policy and verify that the packaging plugins in use support this property. Setting the property alone does not guarantee every plugin in the build honors it.
 
-### Môi trường CI nhất quán
+### Consistent CI Environment
 
-Một pipeline có thể kiểm soát các yếu tố sau:
+A pipeline can control the following factors:
 
-| Yếu tố | Cách kiểm soát |
+| Factor | How to Control |
 |---|---|
-| JDK | Chọn phiên bản JDK cụ thể hoặc Java toolchain phù hợp. |
-| Gradle/Maven | Dùng Gradle Wrapper hoặc phiên bản Maven được pin trong môi trường CI. |
-| Dependency | Khai báo phiên bản rõ ràng và dùng dependency locking/verification khi phù hợp. |
-| Encoding | Lưu tệp văn bản bằng UTF-8 và cấu hình compiler/resource plugin rõ ràng. |
-| Locale | Đặt locale cho process build và test nếu kết quả phụ thuộc locale. |
-| Time zone | Dùng UTC cho tác vụ cần timestamp ổn định; truyền `ZoneId` cụ thể cho logic địa phương. |
-| Archive metadata | Cấu hình timestamp và thứ tự tệp có thể tái lập. |
-| Generated files | Tránh dữ liệu phụ thuộc máy, đường dẫn tuyệt đối hoặc thời điểm chạy không được kiểm soát. |
+| JDK | Select a specific JDK version or compatible Java toolchain. |
+| Gradle/Maven | Use Gradle Wrapper or a Maven version pinned in CI. |
+| Dependencies | Declare explicit versions and use dependency locking/verification when appropriate. |
+| Encoding | Save text files as UTF-8 and configure compiler/resource plugins explicitly. |
+| Locale | Set locale for build and test processes if outputs depend on locale. |
+| Time zone | Use UTC for tasks needing stable timestamps; pass explicit `ZoneId` for local logic. |
+| Archive metadata | Configure reproducible timestamps and file ordering. |
+| Generated files | Avoid machine-dependent data, absolute paths, or uncontrolled run timestamps. |
 
-Build reproducible không có nghĩa mọi ứng dụng phải dùng locale `en-US` hoặc múi giờ UTC trong mọi logic. Ý nghĩa là các đầu vào môi trường có ảnh hưởng đến kết quả phải được xác định rõ, và logic nghiệp vụ cần vùng giờ/ngôn ngữ cụ thể phải nhận chúng như dữ liệu đầu vào.
+Reproducible builds do not mean every application must use `en-US` locale or UTC time zone in all business logic. It means environmental inputs that affect outputs must be explicitly defined, and business logic requiring a specific time zone/language must receive them as explicit inputs.
 
-## 10. Các lỗi thường gặp và cách xử lý
+## 10. Common Errors and How to Handle Them
 
-| Biểu hiện | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible Cause | How to Check and Fix |
 |---|---|---|
-| Tiếng Việt thành ký tự lỗi sau khi biên dịch | Tệp nguồn không phải UTF-8 hoặc compiler đọc sai encoding. | Kiểm tra encoding trong editor và cấu hình `javac -encoding UTF-8`/`JavaCompile.options.encoding`. |
-| Source compile thành công nhưng resource trong JAR bị lỗi | Resource filtering hoặc plugin đọc/ghi bằng encoding khác. | Kiểm tra encoding của resource plugin và nội dung resource bên trong JAR. |
-| Test định dạng số thất bại trên CI | Locale mặc định khác máy phát triển. | Truyền `Locale` tường minh hoặc cấu hình locale cho test JVM. |
-| Test ngày giờ lệch vài tiếng | Múi giờ mặc định khác nhau. | Kiểm tra `user.timezone`, dùng `Instant` và `ZoneId` rõ ràng. |
-| Tên hoặc thứ tự file sinh ra khác nhau | Sắp xếp phụ thuộc locale hoặc thứ tự liệt kê đầu vào không ổn định. | Dùng comparator xác định và sắp xếp đầu vào trước khi sinh output. |
-| JAR có checksum khác giữa hai lần build | Timestamp, thứ tự archive, nội dung sinh từ thời điểm hiện tại hoặc metadata môi trường khác nhau. | So sánh nội dung archive và cấu hình reproducible archive. |
-| Log tiếng Việt bị lỗi nhưng file đúng | Code page hoặc cấu hình hiển thị Terminal không phù hợp. | Kiểm tra riêng encoding output và code page của Terminal. |
-| Thay đổi biến môi trường nhưng Gradle vẫn dùng giá trị cũ | Gradle daemon cũ còn chạy với môi trường trước đó. | Chạy `gradlew --stop`, sau đó khởi động build mới. |
+| Vietnamese text becomes garbled after compilation | Source file is not UTF-8 or compiler reads with wrong encoding. | Check editor encoding and configure `javac -encoding UTF-8`/`JavaCompile.options.encoding`. |
+| Source compiles fine, but resources in JAR are corrupted | Resource filtering or plugin reads/writes with different encoding. | Check resource plugin encoding and inspect resource contents inside the JAR. |
+| Number formatting tests fail on CI | Default locale differs from developer machine. | Pass `Locale` explicitly or configure locale for the test JVM. |
+| Date/time tests are off by a few hours | Default time zones differ. | Check `user.timezone`, use `Instant` and `ZoneId` explicitly. |
+| Generated file names or ordering differ | Locale-dependent sorting or unstable input listing order. | Use a deterministic comparator and sort inputs before generating output. |
+| JAR has different checksums between two builds | Timestamps, archive ordering, content generated from current time, or differing env metadata. | Compare archive contents and configure reproducible archives. |
+| Vietnamese logs look garbled, but file is fine | Terminal code page or display settings do not match. | Inspect output encoding separately from the Terminal code page. |
+| Changed env var, yet Gradle still uses old value | Old Gradle daemon is still running with the previous environment. | Run `gradlew --stop`, then start a fresh build. |
 
-Khi xử lý lỗi, hãy tìm điểm đầu tiên mà dữ liệu thay đổi. Ví dụ, nếu resource đã sai ngay trong thư mục output sau `processResources`, vấn đề nằm ở bước xử lý resource. Nếu resource đúng trong JAR nhưng hiển thị sai khi ứng dụng chạy, hãy kiểm tra API giải mã và môi trường runtime.
+When troubleshooting, find the very first point where data changes. For example, if a resource is already corrupted in the output directory right after `processResources`, the issue lies in the resource processing step. If the resource is intact inside the JAR yet displays wrongly when the application runs, inspect the decoding API and runtime environment.
 
-## 11. Quy ước thực tế cho một dự án Java
+## 11. Practical Conventions for a Java Project
 
-Một bộ quy ước đơn giản có thể giúp các thành viên tạo kết quả build nhất quán:
+A simple set of conventions helps team members produce consistent build outputs:
 
-1. Lưu mã nguồn, build script và tài nguyên văn bản bằng UTF-8.
-2. Khai báo UTF-8 rõ ràng cho Java compiler và các plugin xử lý văn bản.
-3. Khi đọc/ghi tệp trong code, truyền `StandardCharsets.UTF_8` nếu định dạng yêu cầu UTF-8.
-4. Dùng `Locale.ROOT` cho chuẩn hóa định danh kỹ thuật; truyền locale cụ thể cho nội dung hướng người dùng.
-5. Dùng `Instant` hoặc timestamp có offset cho thời điểm tuyệt đối; dùng `ZoneId` cụ thể cho lịch địa phương.
-6. Cố định locale và múi giờ của test JVM khi test cần một môi trường ổn định.
-7. Kiểm tra locale, timezone, JDK và build tool trong CI.
-8. Cấu hình archive reproducible nếu dự án cần so sánh checksum giữa các lần build.
-9. Không đưa thời gian hiện tại, đường dẫn máy cá nhân hoặc dữ liệu phụ thuộc môi trường vào artifact nếu không cần thiết.
-10. Ghi lại các giả định môi trường quan trọng trong tài liệu build để người khác có thể tái hiện.
+1. Save source code, build scripts, and text resources as UTF-8.
+2. Declare UTF-8 explicitly for the Java compiler and text-processing plugins.
+3. When reading/writing files in code, pass `StandardCharsets.UTF_8` if the format requires UTF-8.
+4. Use `Locale.ROOT` for normalizing technical identifiers; pass a specific locale for user-facing content.
+5. Use `Instant` or offset timestamps for absolute instants; use an explicit `ZoneId` for local calendars.
+6. Pin the test JVM's locale and time zone when tests need a stable environment.
+7. Verify locale, timezone, JDK, and build tool in CI.
+8. Configure reproducible archives if the project needs checksum comparisons between builds.
+9. Avoid putting current timestamps, personal machine paths, or environment-dependent data into artifacts unless necessary.
+10. Document important environment assumptions in build docs so others can reproduce them.
 
-Không cần áp đặt một locale duy nhất lên toàn bộ ứng dụng nếu sản phẩm hỗ trợ nhiều ngôn ngữ. Hãy tách quy ước build ổn định khỏi lựa chọn locale và múi giờ của từng người dùng.
+You do not need to force one locale across the entire application if the product supports multiple languages. Separate stable build conventions from per-user locale and time zone choices.
 
-## 12. Bài thực hành
+## 12. Practice Exercises
 
-Thực hiện các bài tập sau trong một dự án Java nhỏ có Gradle hoặc Maven:
+Perform these exercises in a small Java project using Gradle or Maven:
 
-1. Tạo một lớp Java in ra câu tiếng Việt, lưu tệp bằng UTF-8 và biên dịch bằng `javac -encoding UTF-8`.
-2. Cấu hình Java compiler trong Gradle hoặc Maven để sử dụng UTF-8, sau đó build mã nguồn có ký tự tiếng Việt.
-3. Tạo một tệp resource chứa tiếng Việt, đưa nó vào JAR và kiểm tra nội dung resource trong artifact.
-4. Viết chương trình in `Charset.defaultCharset()`, `Locale.getDefault()` và `ZoneId.systemDefault()`. Chạy chương trình với các JVM property khác nhau để quan sát kết quả.
-5. Định dạng cùng một số bằng `Locale.US` và `Locale.GERMANY`, sau đó so sánh với API sử dụng locale mặc định.
-6. Chuyển một chuỗi kỹ thuật sang chữ thường bằng `toLowerCase()` và `toLowerCase(Locale.ROOT)`. Thử chạy với locale `tr-TR` để thấy khác biệt.
-7. Tạo một `Instant`, hiển thị nó ở `UTC` và `Asia/Ho_Chi_Minh`. Giải thích vì sao hai chuỗi có giờ khác nhau nhưng cùng một thời điểm.
-8. Cấu hình test JVM dùng locale và timezone cố định, rồi chạy test trên máy phát triển.
-9. Build JAR hai lần sau khi clean. So sánh checksum và kiểm tra metadata nếu dự án đặt mục tiêu reproducible build.
-10. Ghi lại các thiết lập môi trường mà CI cần có để tạo cùng kết quả với máy phát triển.
+1. Create a Java class printing a Vietnamese sentence, save the file as UTF-8, and compile with `javac -encoding UTF-8`.
+2. Configure the Java compiler in Gradle or Maven to use UTF-8, then build source code containing Vietnamese characters.
+3. Create a resource file containing Vietnamese text, package it into the JAR, and inspect the resource contents inside the artifact.
+4. Write a program printing `Charset.defaultCharset()`, `Locale.getDefault()`, and `ZoneId.systemDefault()`. Run the program with different JVM properties to observe the outputs.
+5. Format the same number with `Locale.US` and `Locale.GERMANY`, then compare with an API using the default locale.
+6. Convert a technical string to lowercase using `toLowerCase()` and `toLowerCase(Locale.ROOT)`. Try running with locale `tr-TR` to observe the difference.
+7. Create an `Instant`, display it in `UTC` and `Asia/Ho_Chi_Minh`. Explain why the two strings show different hours yet represent the same instant.
+8. Configure the test JVM to use a fixed locale and timezone, then run tests on your development machine.
+9. Build the JAR twice after clean. Compare checksums and inspect metadata if the project targets reproducible builds.
+10. Document the environment settings CI needs to match the developer machine's results.
 
-Sau bài thực hành, bạn cần phân biệt được encoding, locale và timezone; biết cấu hình UTF-8 cho compiler và resource; hiểu cách locale ảnh hưởng đến định dạng và chuẩn hóa chuỗi; biết dùng `ZoneId` và `Instant` đúng mục đích; đồng thời giải thích được vì sao metadata hoặc dữ liệu sinh theo môi trường có thể làm artifact khác nhau giữa hai lần build.
+After the practice exercises, you should be able to distinguish encoding, locale, and timezone; configure UTF-8 for compiler and resources; understand how locale affects formatting and string normalization; use `ZoneId` and `Instant` properly; and explain why metadata or environment-generated data can make artifacts differ between two builds.

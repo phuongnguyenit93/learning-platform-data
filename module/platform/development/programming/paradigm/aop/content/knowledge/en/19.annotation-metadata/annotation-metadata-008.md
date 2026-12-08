@@ -1,28 +1,28 @@
-# Kiểm tra annotation thiếu, mâu thuẫn hoặc đặt sai chỗ trong AOP
+# Checking for Missing, Conflicting, or Misplaced Annotations in AOP
 
-Trong **lập trình hướng khía cạnh (Aspect-Oriented Programming – AOP)**, annotation cho phép method, type hoặc tham số **khai báo ý định** liên quan đến một concern cắt ngang: quan sát, ghi audit, kiểm soát quyền, retry, timeout, cache hoặc validation. Nhưng việc có annotation trong source **không có nghĩa hành vi đã được thực thi**. Một hệ thống dùng annotation-driven AOP có thể gặp ba loại lỗi đặc biệt nguy hiểm:
+In **Aspect-Oriented Programming (AOP)**, annotations allow a method, type, or parameter to **declare intent** regarding a cross-cutting concern: observation, auditing, access control, retry, timeout, caching, or validation. However, having an annotation in source **does not mean the behavior is enforced**. A system using annotation-driven AOP can suffer three especially dangerous kinds of bugs:
 
-1. **Thiếu:** nơi cần annotation bắt buộc lại không có, hoặc annotation có retention khiến bộ đọc metadata không tìm thấy.
-2. **Mâu thuẫn:** hai annotation chỉ thị hành vi đối nghịch, giá trị thuộc tính không hợp lệ, hoặc nhiều policy không thể cùng thỏa.
-3. **Đặt sai chỗ:** annotation hợp lệ theo cú pháp Java nhưng nằm trên member hoặc loại join point **không được hệ thống interception hiện tại quan sát**, hoặc được đặt ở implementation trong khi resolver chỉ tra cứu interface.
+1. **Missing:** a place requiring a mandatory annotation lacks it, or the annotation has a retention preventing the metadata reader from finding it.
+2. **Conflicting:** two annotations dictate opposing behaviors, attribute values are invalid, or multiple policies cannot hold simultaneously.
+3. **Misplaced:** the annotation is syntactically valid in Java, yet placed on a member or join-point kind **not observed by the current interception system**, or placed on the implementation when the resolver only queries the interface.
 
-Ví dụ một method **@Observe** bị thiếu có thể dẫn tới không có metric; một method vừa có **@Observe** vừa **@IgnoreObserve** có thể được chạy tùy cách xử lý mơ hồ; một **@RequiresPermission** chỉ gắn trên method mà runtime không intercept có thể khiến developer tin sai rằng quyền truy cập đã được bảo vệ.
+For example, a missing **`@Observe`** on a method can lead to missing metrics; a method with both **`@Observe`** and **`@IgnoreObserve`** may behave ambiguously depending on evaluation; a **`@RequiresPermission`** placed solely on a method that runtime does not intercept can mislead developers into believing access is protected.
 
-**Mục tiêu bài:** biết định nghĩa policy metadata trước khi kiểm tra; nhận biết lỗi cú pháp, lỗi semantic placement và lỗi interception coverage; dùng cơ chế build/startup validation; phân biệt interface annotation với implementation annotation; xác minh kết quả bằng Java 17 và một bộ test có oracle độc lập.
+**Lesson goal:** learn to define a metadata policy before checking it; recognize syntax errors, semantic placement errors, and interception coverage gaps; use build/startup validation mechanisms; distinguish interface annotations from implementation annotations; and verify results with Java 17 and a test suite with independent oracles.
 
-Bài nằm trong chủ đề **Annotation và siêu dữ liệu** và chỉ trình bày kiến thức **AOP cơ bản/nâng cao nói chung**, không dựa trên một bộ framework cụ thể. Ví dụ Java 17 là một **policy validator đọc metadata bằng reflection**; nó không phải bytecode weaver và không thay thế các test chạy advice thật.
+This lesson belongs to the **Annotations and Metadata** topic and covers **general basic/advanced AOP knowledge** without relying on a specific framework. The Java 17 example is a **policy validator reading metadata via reflection**; it is not a bytecode weaver and does not replace tests running real advice.
 
-## 1. Phân biệt annotation, pointcut và enforcement
+## 1. Distinguishing Annotations, Pointcuts, and Enforcement
 
-Các khái niệm:
-- **Join point** là điểm chương trình có thể can thiệp, ví dụ method call hoặc method execution nếu mô hình hỗ trợ.
-- **Pointcut** là điều kiện chọn join point, có thể dựa vào method/type annotation.
-- **Advice** là hành vi before, after, around hay dạng khác được thực thi tại join point đã chọn.
-- **Aspect** nhóm pointcut/advice và chính sách áp dụng.
-- **Weaving/interception** đưa advice vào đường chạy bằng compile-time, post-compile, load-time hoặc proxy/wrapper.
-- **Annotation metadata** chỉ thể hiện declaration và attributes; không tự gọi advice.
-- **Metadata resolver** quyết định annotation nào **có hiệu lực** khi các khai báo nằm trên interface, implementation, superclass, type hoặc meta-annotation.
-- **Validator** kiểm tra completeness, conflicts, placement, retention và cấu hình trước hoặc trong khi ứng dụng chạy.
+Concepts:
+- **Join point** is a point in the program where interception can occur, such as a method call or method execution if supported by the model.
+- **Pointcut** is a condition selecting join points, potentially based on method/type annotations.
+- **Advice** is before, after, around, or other behavior executed at selected join points.
+- **Aspect** groups pointcuts/advice and application policies.
+- **Weaving/interception** inserts advice into the execution path via compile-time, post-compile, load-time, or proxy/wrapper mechanisms.
+- **Annotation metadata** expresses declarations and attributes only; it does not call advice by itself.
+- **Metadata resolver** determines which annotation is **effective** when declarations sit on interfaces, implementations, superclasses, types, or meta-annotations.
+- **Validator** checks completeness, conflicts, placement, retention, and configuration before or while the application runs.
 
 ~~~text
 Source annotation declares intention
@@ -45,64 +45,64 @@ Source annotation declares intention
           No advice event    Advice + target
 ~~~
 
-Điều quan trọng là **không đánh đồng ba câu hỏi**: metadata có đúng không, join point có được intercept không, và business/security contract có được giữ đúng khi chạy không.
+Crucially, **do not equate three separate questions**: is metadata valid, is the join point intercepted, and is the business/security contract preserved at runtime?
 
-Một annotation hoàn hảo vẫn có thể vô hiệu nếu lời gọi bypass proxy. Ngược lại, một advice có thể chạy trên một method không annotate nếu pointcut lựa chọn bằng signature hoặc package. Hai điều này đều phụ thuộc vào hợp đồng AOP.
+A flawless annotation can still do nothing if calls bypass the proxy. Conversely, advice can run on an unannotated method if a pointcut selects by signature or package. Both depend on the AOP contract.
 
-## 2. Phân loại lỗi bằng một bảng kiểm chứng
+## 2. Classifying Errors with a Verification Table
 
-| Loại | Ví dụ | Cần kiểm gì? |
+| Type | Example | What to Check? |
 | --- | --- | --- |
-| Thiếu bắt buộc | Public API operation chưa có @Observe | Interface/type nào thuộc rule, opt-out có được phép? |
-| Mâu thuẫn trực tiếp | Cả @Observe và @IgnoreObserve | Mutually exclusive hay có precedence? |
-| Giá trị sai | @Observe("") | Operation label có nonblank, hợp lệ? |
-| Đặt sai ElementType | Annotation METHOD đặt trên field | Compiler kiểm @Target |
-| Đặt sai AOP boundary | Annotation ở private helper, proxy chỉ thấy interface | Method có thực sự instrument được không? |
-| Sai nguồn metadata | Interface không có marker, implementation có | Resolver đọc nơi nào? |
-| Sai retention | SOURCE annotation được runtime reflection tìm | @Retention và pha đọc |
-| Conflict type/method | Type yêu cầu audit, method muốn bỏ | Override có được phép? |
-| Conflict giữa aspect | Hai advice có precedence cycle | Kiểm graph ưu tiên |
-| Repeatable/composed | Hai role annotations hoặc meta-annotation | Resolver hiểu nhiều marker ra sao? |
-| Nguy cơ động | Marker security nhưng direct call bypass | Integration test actual enforcement |
+| Missing mandatory | Public API operation lacks `@Observe` | Which interfaces/types are covered; is opt-out allowed? |
+| Direct conflict | Both `@Observe` and `@IgnoreObserve` | Mutually exclusive or precedence-ordered? |
+| Invalid value | `@Observe("")` | Is operation label nonblank and valid? |
+| Wrong ElementType | `METHOD` annotation placed on a field | Compiler checks `@Target` |
+| Wrong AOP boundary | Annotation on private helper; proxy only sees interface | Can the method actually be instrumented? |
+| Wrong metadata source | Interface lacks marker, implementation has it | Where does the resolver read? |
+| Wrong retention | `SOURCE` annotation queried by runtime reflection | `@Retention` and reading phase |
+| Type/method conflict | Type requires audit; method wants to skip | Is overriding allowed? |
+| Inter-aspect conflict | Two advices form a precedence cycle | Check precedence graph |
+| Repeatable/composed | Two role annotations or meta-annotations | How does resolver interpret multiple markers? |
+| Dynamic risk | Security marker present yet direct call bypasses | Integration test actual enforcement |
 
-**Java compiler không tự hiểu mọi ràng buộc AOP.** Compiler bắt được annotation đặt lên loại phần tử mà @Target cấm; nhưng nó không biết một team có cấm @Observe trên private method hay không. Đây là chính sách kiến trúc phải được mô tả thêm.
+**The Java compiler does not automatically understand all AOP constraints.** The compiler catches annotations placed on element kinds forbidden by `@Target`; it does not know whether a team forbids `@Observe` on private methods. That is an architectural policy that must be specified separately.
 
-## 3. Muốn tìm annotation thiếu phải xác định “bắt buộc ở đâu”
+## 3. Finding Missing Annotations Requires Defining "Required Where"
 
-Một lỗi phổ biến là quét mọi method rồi báo thiếu annotation ở mọi getter, helper, generated method và function nội bộ. Khi đó validator tạo false positives, khiến người phát triển tắt luôn rule.
+A common mistake is scanning every method and reporting missing annotations on every getter, helper, generated method, and internal function. Then the validator produces false positives, prompting developers to turn off the rule entirely.
 
-Thay vào đó, viết một **contract có thể kiểm chứng**. Ví dụ:
-- Những interface đánh dấu **@CheckedService** chứa những public operations cần quyết định policy observation.
-- Mỗi method được **khai báo trong interface đó** phải có **chính xác một** trong hai lựa chọn: @Observe hoặc @IgnoreObserve.
-- @IgnoreObserve chỉ dành cho một concern quan sát **không bắt buộc**, và phải có reason.
-- Nếu có @Observe, operation name không được rỗng.
-- Cả hai annotation trên cùng method là lỗi; không chọn annotation “đứng trước” trong source.
-- Implementation-only annotations không tự được đọc bởi interface-only resolver.
-- Method có annotation không nằm trong interface được kiểm như một trường hợp **có thể đặt ngoài phạm vi**.
+Instead, write a **verifiable contract**. For example:
+- Interfaces marked **`@CheckedService`** contain public operations requiring an observation policy decision.
+- Every method **declared in that interface** must have **exactly one** of two choices: `@Observe` or `@IgnoreObserve`.
+- `@IgnoreObserve` is only for an **optional** observation concern, and must carry a reason.
+- If `@Observe` is present, the operation name must not be blank.
+- Having both annotations on the same method is an error; do not pick whichever annotation "appears first" in source.
+- Implementation-only annotations are not automatically read by an interface-only resolver.
+- Annotated methods absent from the interface are checked as **potentially misplaced outside scope**.
 
-Phạm vi trên được chọn vì mục tiêu là xây validator **minh họa**. Một hệ thống thực tế có thể chọn mọi exported operation theo class, package, module, annotation khác hoặc tập static join points mà weaver nhận diện được.
+This scope was chosen to build an **illustrative validator**. A real system might select all exported operations by class, package, module, another annotation, or the set of static join points recognized by the weaver.
 
-### 3.1 Có phải mọi annotation đều bắt buộc?
+### 3.1 Are All Annotations Mandatory?
 
-Không. Với logging và metrics, policy có thể opt-in, chỉ annotate những method cần thiết. Nhưng nếu module tuyên bố “mọi public operation phải audit”, thì missing annotation là vi phạm của một **invariant bắt buộc**.
+No. For logging and metrics, policy can be opt-in, annotating only needed methods. Yet if a module declares "all public operations must be audited," a missing annotation violates a **mandatory invariant**.
 
-Với authorization, cần thận trọng: **đừng cho một opt-out dễ dàng** làm mất kiểm tra quyền. Có thể dùng fail-closed khi cấu hình thiếu/mâu thuẫn và bảo vệ tại ranh giới đáng tin thay vì phụ thuộc duy nhất vào annotation.
+For authorization, be cautious: **do not offer an easy opt-out** that drops permission checks. Fail closed on missing/conflicting configurations and enforce protection at a trusted boundary instead of relying solely on annotations.
 
-### 3.2 Không dùng việc thiếu log để kết luận annotation thiếu
+### 3.2 Do Not Conclude an Annotation Is Missing Just Because Logs Are Missing
 
-Không có log cũng có thể do:
-- Method không hề chạy.
-- Method có chạy nhưng không qua proxy.
-- Around advice ngoài short-circuit trước khi đến advice bên trong.
-- Advice đang chạy nhưng sink/log exporter bị filter hoặc lỗi.
-- Annotation ở interface, trong khi resolver lại đọc implementation.
-- Exception path không đi qua after-returning advice.
+Missing logs can also happen because:
+- The method never ran.
+- The method ran without passing through the proxy.
+- An outer around advice short-circuited before reaching inner advice.
+- Advice ran, yet the log sink/exporter filtered or failed.
+- The annotation is on the interface while the resolver reads the implementation.
+- An exception path skipped after-returning advice.
 
-Muốn chẩn đoán, tách **declaration test**, **metadata lookup test**, **interception coverage test** và **runtime behavior test**.
+To diagnose, separate **declaration tests**, **metadata lookup tests**, **interception coverage tests**, and **runtime behavior tests**.
 
-## 4. @Target: cú pháp đúng chưa đủ chứng minh vị trí đúng
+## 4. `@Target`: Valid Syntax Does Not Prove Valid Placement
 
-Java định nghĩa annotation bằng **@interface**. Ví dụ:
+Java defines annotations with **`@interface`**. Example:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -117,54 +117,54 @@ import java.lang.annotation.Target;
 }
 ~~~
 
-Đây là mảnh khai báo, không có hàm main. @Target(METHOD) quy định annotation được dùng trên **method declaration**. Nó không nói method phải public hay thuộc interface.
+This is a declaration snippet without `main`. `@Target(METHOD)` specifies the annotation is used on **method declarations**. It does not state the method must be public or belong to an interface.
 
-Một số ElementType khác: **TYPE**, **FIELD**, **PARAMETER**, **CONSTRUCTOR**, **ANNOTATION_TYPE**, **TYPE_USE**. Chọn đúng loại tùy dữ liệu pointcut/resolver có thể quan sát.
+Other `ElementType` values: **`TYPE`**, **`FIELD`**, **`PARAMETER`**, **`CONSTRUCTOR`**, **`ANNOTATION_TYPE`**, **`TYPE_USE`**. Choose the right kind matching what the pointcut/resolver can observe.
 
-Nếu đặt annotation chỉ cho METHOD lên một field, compiler sẽ từ chối. Nhưng ví dụ sau **có thể hợp cú pháp**:
+Placing a `METHOD`-only annotation on a field is rejected by the compiler. Yet the following example **can be syntactically valid**:
 
 ~~~java
 @Observe("internal")
 private void helper() {
-    // helper không được expose qua interface proxy
+    // helper is not exposed via the interface proxy
 }
 ~~~
 
-Nếu project dùng **JDK interface proxy**, lời gọi tới private helper **không xuất hiện như một lời gọi method trên proxy interface**. Vì vậy annotation ở đây **đặt sai chỗ theo cơ chế AOP đã chọn**, dù không phải lỗi @Target.
+If the project uses a **JDK interface proxy**, calls to the private helper **do not appear as method calls on the proxy interface**. Therefore, the annotation here is **misplaced for the chosen AOP mechanism**, even though it is not a `@Target` error.
 
-Ngược lại, một bộ weaver trực tiếp lên method executions có thể có tập join point khác. Không khẳng định mọi cơ chế AOP đều không thể can thiệp private method. Validator phải được viết **theo execution model thực tế**, không theo giả định mơ hồ.
+Conversely, a weaver targeting method executions directly may cover a different set of join points. Do not claim no AOP mechanism can ever intercept private methods. Validators must be written **for the actual execution model**, not vague assumptions.
 
-### 4.1 Type-level và method-level khác nhau
+### 4.1 Type-Level and Method-Level Differ
 
-Một annotation đặt trên class không tự trở thành annotation của mọi method. Muốn type-level marker tạo default policy cho tất cả method, resolver phải có **quy tắc tường minh**:
-- Bao gồm public declared methods hay cả inherited methods?
-- Có loại static/bridge/synthetic methods không?
-- Method-level opt-out có được phép không?
-- Nếu superclass/interface và concrete type xung đột, bên nào thắng?
+An annotation placed on a class does not automatically become an annotation on every method. For a type-level marker to supply a default policy across all methods, the resolver must have **explicit rules**:
+- Include public declared methods only or inherited methods too?
+- Exclude static/bridge/synthetic methods?
+- Is method-level opt-out allowed?
+- If superclass/interface and concrete type conflict, which wins?
 
-Tương tự, annotation trên parameter hoặc type-use không tự hiện diện trên Method.getAnnotation.
+Likewise, annotations on parameters or type-uses do not automatically show up in `Method.getAnnotation`.
 
-## 5. @Retention: annotation có thể biến mất khỏi nơi runtime đọc
+## 5. `@Retention`: Annotations Can Vanish Before Runtime Reads Them
 
-Java hỗ trợ:
-- **RetentionPolicy.SOURCE:** chỉ cần ở source; không lưu trong classfile theo chính sách retention.
-- **RetentionPolicy.CLASS:** được lưu trong classfile, nhưng không có hợp đồng runtime reflection như RUNTIME.
-- **RetentionPolicy.RUNTIME:** có thể đọc bằng reflection trên phần tử tương ứng khi chạy.
+Java supports:
+- **`RetentionPolicy.SOURCE`:** only needed in source; not stored in the classfile per retention policy.
+- **`RetentionPolicy.CLASS`:** stored in the classfile, but lacks a runtime reflection contract like `RUNTIME`.
+- **`RetentionPolicy.RUNTIME`:** readable via reflection on the corresponding element at runtime.
 
-Nếu một runtime interceptor tra **Method.getAnnotation(Observe.class)**, annotation phải có **RUNTIME retention**. Nếu kiến trúc chỉ kiểm bằng source processor, SOURCE có thể là lựa chọn phù hợp.
+If a runtime interceptor queries **`Method.getAnnotation(Observe.class)`**, the annotation must have **`RUNTIME` retention**. If the architecture only checks via a source processor, `SOURCE` may be the right choice.
 
-Tuy nhiên, chọn RUNTIME **không tự sửa** sai khác giữa interface/implementation, không làm proxy intercept target raw calls và không bảo đảm policy không bị bypass.
+However, choosing `RUNTIME` **does not fix** interface/implementation mismatches by itself, does not make proxies intercept raw target calls, and does not guarantee policies cannot be bypassed.
 
-Bộ kiểm tra nên xác định:
-1. Annotation type có retention mong đợi không?
-2. Công cụ đọc source, classfile hay runtime element?
-3. Nếu runtime, đang đọc đúng Method/Type/Parameter chưa?
-4. Nếu có bytecode transformation/introduction, metadata thực tế đã được giữ/biến đổi thế nào?
-5. Reflection test có kiểm đúng element sau compile không?
+The checker should verify:
+1. Does the annotation type have the expected retention?
+2. Does the tool read source, classfile, or runtime elements?
+3. If runtime, is it reading the right `Method`/`Type`/`Parameter`?
+4. If bytecode transformations/introductions occur, how is metadata preserved/transformed?
+5. Do reflection tests check the right element after compilation?
 
-## 6. Interface method khác implementation method
+## 6. Interface Methods Differ from Implementation Methods
 
-Một ví dụ kinh điển:
+A classic example:
 
 ~~~java
 interface BillingApi {
@@ -179,31 +179,31 @@ class BillingImpl implements BillingApi {
 }
 ~~~
 
-Đây là mảnh minh họa cần @Observe đã khai báo. Annotation nằm trên **interface method**. Khi gọi **BillingApi.class.getMethod(...).getAnnotation(Observe.class)**, ta có thể thấy annotation; nhưng **BillingImpl.class.getMethod(...).getAnnotation(Observe.class)** không tự chứa annotation method từ interface.
+This is an illustrative snippet requiring `@Observe` declared. The annotation sits on the **interface method**. Calling **`BillingApi.class.getMethod(...).getAnnotation(Observe.class)`** sees it; **`BillingImpl.class.getMethod(...).getAnnotation(Observe.class)`** does not automatically contain method annotations from the interface.
 
-Java **@Inherited** không giải quyết điều này. @Inherited liên quan class-level annotation được kế thừa qua superclass theo API phù hợp; nó **không tự sao chép method annotations**, và không thực hiện interface-to-implementation annotation inheritance.
+Java **`@Inherited`** does not solve this. `@Inherited` concerns class-level annotations inherited via superclasses under matching APIs; it **does not copy method annotations automatically**, and does not perform interface-to-implementation annotation inheritance.
 
-Nếu AOP proxy cung cấp interface Method cho interceptor, một resolver đọc interface là hợp lý. Nếu bộ weaver chọn implementation method execution, resolver lại cần tìm metadata từ implementation hoặc theo chính sách fallback sang interface. **Không có resolution order dùng chung cho mọi bộ AOP.**
+If an AOP proxy supplies the interface `Method` to the interceptor, a resolver reading the interface makes sense. If a weaver selects implementation method execution, the resolver needs to read metadata from the implementation or fall back to the interface per policy. **There is no universal resolution order shared by all AOP engines.**
 
-### 6.1 Xung đột giữa các nguồn metadata
+### 6.1 Conflicts Across Metadata Sources
 
-Giả sử:
-- Interface method có @Observe("transfer").
-- Implementation method có @IgnoreObserve.
-- Class có một annotation mặc định quan sát.
+Suppose:
+- Interface method has `@Observe("transfer")`.
+- Implementation method has `@IgnoreObserve`.
+- Class has a default observation annotation.
 
-Những nguồn đó **không tự hòa giải**. Cần quyết định:
-- Một marker explicit trên implementation có được override interface contract?
-- Nếu có, opt-out có được phép với concern bảo mật?
-- Nếu nhiều interfaces khai cùng signature nhưng policy khác, có reject không?
-- Một method override từ superclass có được “kế thừa” policy theo resolver tự viết không?
-- Với overloaded methods, resolver có so đúng parameter types không?
+Those sources **do not reconcile automatically**. Decide:
+- Can an explicit marker on the implementation override the interface contract?
+- If yes, is opt-out allowed for security concerns?
+- If multiple interfaces declare the same signature with different policies, reject it?
+- Does a method overriding a superclass "inherit" policy via a custom resolver?
+- With overloaded methods, does the resolver match exact parameter types?
 
-Một phương án an toàn với invariant bắt buộc là **fail fast** khi khai báo trái nhau, thay vì dựa vào thứ tự reflection để chọn ngẫu nhiên.
+A safe option for mandatory invariants is **fail fast** when declarations conflict, rather than picking arbitrarily based on reflection order.
 
-## 7. Annotation conflict là một quan hệ chính sách
+## 7. Annotation Conflicts Are Policy Relationships
 
-Hai annotation khác loại cùng đặt lên một method có thể hợp lệ cú pháp:
+Two different annotation types on the same method can be syntactically valid:
 
 ~~~java
 @Observe("refund")
@@ -211,41 +211,41 @@ Hai annotation khác loại cùng đặt lên một method có thể hợp lệ 
 String refund();
 ~~~
 
-Đây là mảnh minh họa. Nếu policy quy định một cái phải observe và cái kia phải skip, ta có một **semantic conflict**.
+This is an illustrative snippet. If policy states one must observe and the other must skip, we have a **semantic conflict**.
 
-Nhưng **không phải mọi cặp annotation đều xung đột**. @Observed và @Measured có thể là hai concern bổ sung. Validator cần có **compatibility matrix**:
+However, **not every pair of annotations conflicts**. `@Observed` and `@Measured` can be two complementary concerns. A validator needs a **compatibility matrix**:
 
-| Cặp/quan hệ | Có thể hợp lệ? | Câu hỏi cần trả lời |
+| Pair / Relationship | Potentially Valid? | Question to Answer |
 | --- | --- | --- |
-| Observe + IgnoreObserve | Không nếu mutually exclusive | Từ chối hay có override hợp lệ? |
-| Observe + Measured | Có | Thứ tự advice/đơn vị đếm là gì? |
-| Retry + Transaction | Có điều kiện | Mỗi attempt có transaction riêng không? |
-| Retry + non-idempotent mutation | Rủi ro | Dedup/idempotency và budget? |
-| Cache + Authorization | Có điều kiện | Authorization có trước private cache hit? |
-| Type policy + method policy | Có điều kiện | Rule override có được phép? |
-| Interface policy + impl policy | Có điều kiện | Nguồn metadata nào ưu tiên? |
-| Hai precedence edges ngược nhau | Không nếu cả hai bắt buộc | Có cycle không? |
+| `Observe` + `IgnoreObserve` | No if mutually exclusive | Reject or allow valid override? |
+| `Observe` + `Measured` | Yes | What is advice order / unit of count? |
+| `Retry` + `Transaction` | Conditionally | Does each attempt get its own transaction? |
+| `Retry` + non-idempotent mutation | Risky | Dedup/idempotency and budget? |
+| `Cache` + `Authorization` | Conditionally | Does authorization run before private cache hit? |
+| Type policy + method policy | Conditionally | Is override rule allowed? |
+| Interface policy + impl policy | Conditionally | Which metadata source takes precedence? |
+| Two opposing precedence edges | No if both mandatory | Is there a cycle? |
 
-Một conflict checker có thể cần kết hợp:
-- Kiểm cặp mutually exclusive.
-- Kiểm attribute values/uniqueness.
-- Kiểm graph precedence của nhiều aspects.
-- Kiểm security restrictions và những combination bị cấm.
+A conflict checker may need to combine:
+- Checking mutually exclusive pairs.
+- Checking attribute values/uniqueness.
+- Checking the precedence graph across multiple aspects.
+- Checking security restrictions and forbidden combinations.
 
-**Không dùng thứ tự annotation trong source làm thứ tự advice.** Thứ tự advice do precedence/weaving model quyết định, và cần test success, error, short-circuit, retry.
+**Never use annotation order in source as advice order.** Advice order is determined by the precedence/weaving model, and must be tested across success, errors, short-circuits, and retries.
 
-## 8. Ví dụ Java 17 hoàn chỉnh: validator thiếu, xung đột, sai chỗ
+## 8. Complete Java 17 Example: Missing, Conflicting, and Misplaced Validator
 
-Chương trình **AnnotationRuleDemo.java** dùng Java reflection và policy riêng. Nó có một interface hợp lệ và một interface có lỗi:
-- **ARC001:** method trong contract thiếu cả Observe lẫn IgnoreObserve.
-- **ARC002:** hai annotation mutually exclusive cùng tồn tại.
-- **ARC003:** Observe có operation rỗng.
-- **ARC004:** annotation trên implementation method **không thuộc interface** đang được validate.
-- **ARC005:** annotation chỉ trên implementation không thấy được với **interface-only metadata resolver**.
+The **`AnnotationRuleDemo.java`** program uses Java reflection and a custom policy. It defines one valid interface and one interface with errors:
+- **ARC001:** a method in the contract lacks both `Observe` and `IgnoreObserve`.
+- **ARC002:** two mutually exclusive annotations coexist.
+- **ARC003:** `Observe` has a blank operation.
+- **ARC004:** an annotation on an implementation method **is absent from the validated interface**.
+- **ARC005:** an implementation-only annotation is invisible to an **interface-only metadata resolver**.
 
-ARC001–ARC004 là **ERROR** theo policy ví dụ; ARC005 là **WARNING** để yêu cầu sửa/kiểm tra. Với security hoặc audit bắt buộc, một implementation-only annotation không có hiệu lực cũng có thể cần được nâng thành ERROR.
+ARC001–ARC004 are **ERROR** under the example policy; ARC005 is **WARNING** prompting inspection/fixes. For mandatory security or auditing, an ineffective implementation-only annotation may also need elevation to `ERROR`.
 
-Mã được **biên dịch và thực thi bằng JDK với --release 17**, không phụ thuộc thư viện ngoài. Lưu thành **AnnotationRuleDemo.java**:
+The code **compiles and runs with JDK `--release 17`**, with no external library dependencies. Save as **`AnnotationRuleDemo.java`**:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -364,14 +364,14 @@ public class AnnotationRuleDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng **JDK 17+**:
+Compile/run with **JDK 17+**:
 
 ~~~bash
 javac --release 17 AnnotationRuleDemo.java
 java AnnotationRuleDemo
 ~~~
 
-Stdout đã được kiểm chứng:
+Verified stdout:
 
 ~~~text
 CASE valid
@@ -385,74 +385,74 @@ WARNING ARC005 status: implementation-only @Observe invisible to interface-only 
 RESULT FAIL errors=4 warnings=1
 ~~~
 
-### 8.1 Vì sao HealthyApi PASS?
+### 8.1 Why Does `HealthyApi` PASS?
 
-**ping()** có @Observe, **health()** có @IgnoreObserve với reason. Cả hai phù hợp rule phải chọn một trong hai. Implementation không có annotation không hiệu lực bị kiểm tra. Kết quả là **0 errors, 0 warnings**.
+**`ping()`** has `@Observe`, and **`health()`** has `@IgnoreObserve` with a reason. Both satisfy the rule requiring exactly one of the two. The implementation has no ineffective annotations checked. The result is **0 errors, 0 warnings**.
 
-Nếu một concern **bắt buộc**, không nên lấy opt-out ví dụ làm chính sách cho phép bỏ kiểm tra quyền. Đây chỉ là mô hình cho observability có quy định bỏ qua rõ.
+For a **mandatory** concern, do not copy the example opt-out as a policy allowing security checks to be skipped. This is only a model for observability with explicit exclusions.
 
-### 8.2 ARC001: status thiếu trên interface
+### 8.2 ARC001: `status` Missing on Interface
 
-**BillingApi.status()** không khai báo lựa chọn nào, nên vi phạm contract được @CheckedService đánh dấu. Có @Observe trên **BillingImpl.status()** cũng **không sửa** sự thiếu ở interface nếu resolver chỉ đọc interface method.
+**`BillingApi.status()`** declares neither option, violating the contract marked by `@CheckedService`. Having `@Observe` on **`BillingImpl.status()`** **does not fix** the omission on the interface if the resolver reads only interface methods.
 
-Điều này giải thích vì sao cùng status có cả ARC001 và ARC005: đó là hai bằng chứng khác nhau của **thiếu contract annotation** và **implementation-only intent không hiển thị**.
+This explains why `status` produces both `ARC001` and `ARC005`: they are two distinct pieces of evidence for **missing contract annotation** and **invisible implementation-only intent**.
 
-### 8.3 ARC002: refund mâu thuẫn
+### 8.3 ARC002: `refund` Conflicting
 
-**BillingApi.refund()** vừa @Observe vừa @IgnoreObserve. Hai marker đều hợp lệ với Java METHOD target, nhưng mâu thuẫn theo policy ứng dụng. Không được chọn một cách tình cờ annotation nằm trước trong source.
+**`BillingApi.refund()`** carries both `@Observe` and `@IgnoreObserve`. Both markers are valid for Java's `METHOD` target, yet conflict under application policy. Never pick accidentally whichever annotation comes first in source.
 
-### 8.4 ARC003: report có annotation nhưng cấu hình sai
+### 8.4 ARC003: `report` Annotated Yet Misconfigured
 
-**BillingApi.report()** có @Observe("") nên không bị thiếu marker, song operation label không hợp lệ. Kiểm giá trị khác kiểm sự hiện diện. Trong thực tế, còn cần giới hạn độ dài label, định dạng, cardinality và trường chứa dữ liệu nhạy cảm.
+**`BillingApi.report()`** has `@Observe("")`, so it is not missing a marker, yet the operation label is invalid. Value checking differs from presence checking. In practice, also constrain label length, format, cardinality, and sensitive data fields.
 
-### 8.5 ARC004: helper được đánh dấu ngoài phạm vi
+### 8.5 ARC004: `helper` Annotated Out of Scope
 
-**BillingImpl.helper()** là private và không có method tương ứng trên interface. Trong ví dụ **interface-only** đó là sai vị trí. Với execution weaving có khả năng nhìn các method khác, rule có thể cần thay đổi; ARC004 là luật của **mô hình kiểm cụ thể**, không phải điều cấm của Java.
+**`BillingImpl.helper()`** is private and has no corresponding method on the interface. In the **interface-only** example, that is a misplacement. With execution weaving capable of seeing other methods, the rule may need adjustment; `ARC004` is a rule of this **specific checking model**, not a Java restriction.
 
-### 8.6 ARC005: implementation-only marker
+### 8.6 ARC005: Implementation-Only Marker
 
-Implementation method status có @Observe, nhưng interface method không có. Một interceptor chỉ đọc **Method từ interface proxy** sẽ không thấy marker implementation. Warning cần dẫn người phát triển tới annotation placement policy hoặc metadata resolver hỗ trợ hợp đồng khác.
+Implementation method `status` has `@Observe`, while the interface method lacks it. An interceptor reading only **the `Method` from an interface proxy** will miss the implementation marker. The warning directs developers toward the annotation placement policy or a metadata resolver supporting another contract.
 
-### 8.7 Phạm vi mà ví dụ chưa chứng minh
+### 8.7 Scope This Example Does Not Prove
 
-Đây là **validator metadata bằng reflection**, không tạo proxy và không weave method execution:
-- Nó chỉ kiểm **các method được khai báo trong interface cụ thể**, không quét toàn ứng dụng.
-- Nó chưa kiểm inherited interface methods hoặc generic bridge methods.
-- Nó chưa kiểm reason rỗng của @IgnoreObserve; có thể bổ sung khi policy yêu cầu.
-- Nó chưa chứng minh aspect được đăng ký/pointcut được áp dụng runtime.
-- Nó không kiểm security principal, token hoặc tenant identity.
+This is a **reflection-based metadata validator**; it creates no proxies and weaves no method executions:
+- It only inspects **methods declared on the specified interface**, not scanning the whole application.
+- It does not yet check inherited interface methods or generic bridge methods.
+- It does not check blank reasons on `@IgnoreObserve`; that can be added if policy requires.
+- It does not prove aspects are registered or pointcuts are applied at runtime.
+- It does not validate security principals, tokens, or tenant identities.
 
-**PASS từ validator không phải bằng chứng đã thực thi advice.** Muốn chứng minh behavior, tạo integration test gọi method qua boundary được instrument và assert hit count, return value, exception, short-circuit và đường bypass.
+**A `PASS` from the validator is not proof advice executed.** To prove behavior, write integration tests calling methods across the instrumented boundary and assert hit counts, return values, exceptions, short-circuits, and bypass paths.
 
-## 9. Kiểm tra ở compile-time, startup và runtime
+## 9. Checking at Compile Time, Startup, and Runtime
 
-Có ba nhóm kiểm tra bổ sung:
+There are three complementary checking groups (plus bytecode checks):
 
-| Pha | Kiểm gì tốt? | Không tự chứng minh |
+| Phase | Good at Checking? | Does Not Prove by Itself |
 | --- | --- | --- |
-| **Compile-time/source** | @Target, @Retention policy, types, attributes, contract completeness qua processor/analyzer | Target runtime được chọn chính xác |
-| **Post-compile/bytecode** | Classfile annotations, generated methods, introductions, cấu trúc sau weaving | Mọi request được phân quyền |
-| **Startup/reflection** | Effective runtime metadata, conflict interface/implementation, configuration | Mọi lời gọi qua proxy |
-| **Runtime integration** | Advice có chạy đúng khi join point xảy ra, result/error/cancellation | Cấu trúc toàn bộ artifact nếu coverage test chưa đủ |
+| **Compile-time/source** | `@Target`, `@Retention` policy, types, attributes, contract completeness via processor/analyzer | Correct target selected at runtime |
+| **Post-compile/bytecode** | Classfile annotations, generated methods, introductions, post-weave structure | Every request is authorized |
+| **Startup/reflection** | Effective runtime metadata, interface/implementation conflicts, configuration | Every call crosses the proxy |
+| **Runtime integration** | Advice runs properly when join point occurs; result/error/cancellation | Entire artifact structure if coverage tests are insufficient |
 
-Một annotation processor có thể kiểm một số annotation declarations ở compile-time và phát warning/error. Nhưng processor **không tự chuyển mọi method body thành around advice**. Runtime weaving hoặc proxy là một trách nhiệm riêng.
+An annotation processor can inspect certain annotation declarations at compile time and emit warnings/errors. However, a processor **does not automatically turn every method body into an around advice**. Runtime weaving or proxies remain a separate responsibility.
 
-### 9.1 Fail fast theo mức nghiêm trọng
+### 9.1 Fail Fast by Severity
 
-Với required metadata và vi phạm chắc chắn, nên phát **ERROR** ở build hoặc khởi động. Với một dấu hiệu có thể vẫn hợp lệ theo model, phát **WARNING** kèm scope rõ ràng.
+For required metadata and definite violations, emit **ERROR** at build or startup. For signals that might still be valid under the model, emit **WARNING** with a clear scope.
 
-Không âm thầm bỏ qua lỗi vì hệ thống “vẫn chạy” trong môi trường thử nghiệm. Nếu validator bắt buộc bị tắt, trạng thái đúng là **chưa được kiểm tra**, không phải PASS.
+Do not silently ignore errors because the system "still runs" in a test environment. If a mandatory validator is disabled, the honest status is **unchecked**, not `PASS`.
 
-### 9.2 Diagnostic có thể hành động
+### 9.2 Actionable Diagnostics
 
-Một thông báo tốt có:
-- ID ổn định và severity.
+A good diagnostic message contains:
+- Stable ID and severity.
 - Interface/type/method signature.
-- Annotation thấy được và annotation được yêu cầu.
-- Ranh giới instrumentation/resolution.
-- Hướng sửa hoặc quy trình xin ngoại lệ.
+- Observed annotations and required annotations.
+- Instrumentation/resolution boundary.
+- Suggested fix or exception-request process.
 
-Ví dụ:
+Example:
 
 ~~~text
 ERROR ARC001 BillingApi.status(): no observation choice
@@ -461,60 +461,60 @@ Policy: @CheckedService requires exactly one choice per method
 Suggestion: annotate interface method or change policy explicitly
 ~~~
 
-Đây là **mẫu diagnostic giải thích**, không phải stdout thực tế của demo.
+This is an **explanatory diagnostic template**, not actual stdout of the demo.
 
-## 10. @Inherited, @Repeatable, meta-annotation và override
+## 10. `@Inherited`, `@Repeatable`, Meta-Annotations, and Overrides
 
-### 10.1 @Inherited không áp lên method overrides như nhiều người tưởng
+### 10.1 `@Inherited` Does Not Apply to Method Overrides as Many Assume
 
-Java @Inherited chủ yếu liên quan class-level annotations được truy vấn qua superclass hierarchy. Nó không khiến annotation method ở interface tự xuất hiện trên implementation method.
+Java `@Inherited` mainly relates to class-level annotations queried across a superclass hierarchy. It does not make interface method annotations automatically appear on implementation methods.
 
-Nếu muốn một annotation được coi là kế thừa ở method, cần **metadata resolver riêng**, test superclass, interface, override và xung đột.
+If you want annotations treated as inherited on methods, you need a **custom metadata resolver**, tested for superclasses, interfaces, overrides, and conflicts.
 
-### 10.2 @Repeatable
+### 10.2 `@Repeatable`
 
-Khi annotation type có @Repeatable và container phù hợp, một element có thể chứa nhiều declarations cùng loại. Một resolver muốn lấy tất cả thường dùng **getAnnotationsByType**.
+When an annotation type has `@Repeatable` and an appropriate container, an element can hold multiple declarations of the same type. A resolver needing all of them typically uses **`getAnnotationsByType`**.
 
-Không được mặc định repeatable annotation nghĩa advice tự chạy nhiều lần. Hợp đồng có thể là một tập policy/labels, còn advice chỉ chạy một lần.
+Do not assume a repeatable annotation means advice automatically runs multiple times. The contract may be a set of policies/labels while advice runs once.
 
-Các điều cần kiểm:
-- Duplicate labels có hợp lệ không?
-- Hai permissions kết hợp AND hay OR?
-- Nếu repeatable xung đột với type-level default, precedence ra sao?
-- Code có đang đọc getAnnotation rồi bỏ sót phần tử trong container không?
+Things to check:
+- Are duplicate labels valid?
+- Do two permissions combine with AND or OR?
+- If a repeatable conflicts with a type-level default, what is precedence?
+- Is code reading `getAnnotation` and silently missing elements inside the container?
 
-### 10.3 Meta-annotation
+### 10.3 Meta-Annotations
 
-Một annotation type có thể được trang trí bằng annotation khác; Java reflection **không tự** chuyển mọi meta-annotation thành direct annotation trên method sử dụng nó.
+An annotation type can be decorated by another annotation; Java reflection **does not automatically** turn every meta-annotation into a direct annotation on the method using it.
 
-Nếu hỗ trợ composed annotations, resolver phải duyệt đồ thị meta-annotation, chống recursion/cycle, xử lý attribute aliases, trùng metadata và precedence. Không xây resolver theo giả định “có annotation ở đâu đó trong graph thì như đặt trực tiếp”.
+If supporting composed annotations, the resolver must traverse the meta-annotation graph, guard against recursion/cycles, and handle attribute aliases, duplicate metadata, and precedence. Do not build a resolver assuming "an annotation somewhere in the graph acts as if placed directly."
 
-## 11. Nhiều aspect và policy xung đột
+## 11. Multiple Aspects and Conflicting Policies
 
-Method có thể đồng thời được quan sát, ghi audit và đo thời gian mà **không hề mâu thuẫn**. Vấn đề là **ngữ nghĩa kết hợp**:
-- Advice nào bao ngoài advice nào?
-- Nếu cache short-circuit, metric/audit bên trong có được gọi không?
-- Nếu Retry gọi continuation nhiều lần, ta đếm request hay attempts?
-- Nếu security advice được đặt bên trong một cache trả private data, có bỏ qua authorization bắt buộc không?
-- Nếu một advice dịch ngoại lệ, audit có thấy kết quả cuối hay exception gốc?
-- Nếu một method trả CompletionStage, success event được ghi khi trả stage hay khi stage hoàn tất?
+A method can simultaneously be observed, audited, and timed with **no conflict whatsoever**. The issue is **composition semantics**:
+- Which advice wraps which?
+- If cache short-circuits, are inner metrics/audits invoked?
+- If `Retry` calls continuation multiple times, do we count requests or attempts?
+- If security advice sits inside a cache returning private data, is mandatory authorization bypassed?
+- If an advice translates exceptions, does audit see the final outcome or original exception?
+- If a method returns `CompletionStage`, is the success event recorded on stage return or completion?
 
-Một graph precedence có cạnh A→B, B→C, C→A là **bất khả thi** nếu tất cả cạnh đều có nghĩa bắt buộc A bao ngoài B. Validator architecture có thể phát hiện cycle trước khi chạy.
+A precedence graph with edges `A→B`, `B→C`, `C→A` is **impossible** if every edge means `A` must wrap `B`. Architecture validators can detect cycles prior to running.
 
-Nhưng **thứ tự annotation xuất hiện ở source không đồng nghĩa thứ tự advice**; chỉ dùng policy công bố và kiểm thử execution order.
+Crucially, **the order annotations appear in source is not advice order**; rely only on published policies and test execution order.
 
-## 12. Annotation đúng nhưng không được intercept
+## 12. Valid Annotations Yet Unintercepted
 
-Với proxy-based AOP:
-- Gọi qua proxy có thể kích hoạt handler/advice.
-- Gọi raw target có thể **bypass proxy**.
-- Trong delegation model, self-invocation trên target có thể không đi qua proxy.
-- Method không xuất hiện trên proxy interface không thể được dispatch như interface method tương ứng.
-- Các cơ chế weaving trực tiếp có tập join point khác.
+With proxy-based AOP:
+- Calling through the proxy can trigger handlers/advice.
+- Calling the raw target can **bypass the proxy**.
+- In delegation models, self-invocation on the target may not pass through the proxy.
+- Methods absent from the proxy interface cannot be dispatched as interface methods.
+- Direct weaving mechanisms have a different join-point set.
 
-Vì vậy **wrong placement** không chỉ là @Target sai mà còn là **annotation đặt trên một điểm không thể được cơ chế áp dụng thấy**.
+Therefore **wrong placement** is not only wrong `@Target`, but also **placing an annotation on a point invisible to the mechanism in use**.
 
-### 12.1 Cách phân tích khi advice không chạy
+### 12.1 How to Analyze When Advice Does Not Run
 
 ~~~text
 Did the method actually execute?
@@ -537,176 +537,176 @@ Did the method actually execute?
                                                                   error/log filtering
 ~~~
 
-Không sửa annotation một cách mù quáng khi thiếu log. Có thể lỗi nằm ở call path, pointcut hoặc telemetry, không phải annotation source.
+Do not blindly edit annotations when logs are missing. The bug may sit in the call path, pointcut, or telemetry rather than annotation source.
 
-## 13. Các ca kiểm thử cần có
+## 13. Required Test Cases
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| Required interface method được annotate đúng | PASS |
-| Required method không có marker | Missing ERROR |
-| Observe và IgnoreObserve cùng method | Conflict ERROR |
-| Operation value rỗng hoặc invalid | Attribute ERROR |
-| Marker trên private method ngoài proxy interface | Placement violation theo policy |
-| Implementation-only annotation, resolver interface-only | Missing + warning/error về mismatch |
-| @Target METHOD đặt trên FIELD | Compiler error |
-| SOURCE retention nhưng runtime reflection cần marker | Không visible ở runtime |
-| @Inherited trên class vs method override | Không suy inheritance sai |
-| Two repeatable annotations | Resolver lấy đủ values |
-| Meta-annotation | Chỉ effective nếu resolver hỗ trợ |
-| Interface và implementation annotations khác nhau | Apply documented conflict policy |
-| Method overloaded | Phân biệt signature, không chỉ tên |
-| Bridge/synthetic methods | Đúng contract scope, không báo thiếu giả |
-| Bytecode introduction thêm member | Kiểm đúng pre/post-weave representation |
-| Direct call bypass proxy | Không nhận nhầm metadata false |
-| Self-invocation trên target | Test actual coverage |
-| Exception path | Advice giữ nguyên lỗi nghiệp vụ |
-| Cache hit và short-circuit | Concern bắt buộc không bị bypass |
-| Async completion | Không nhầm method return với completion |
-| Concurrent invocations | Không dùng shared mutable currentAnnotation/currentUser |
-| Validator bị skip | Không báo PASS giả |
+| Required interface method properly annotated | PASS |
+| Required method missing marker | Missing ERROR |
+| `Observe` and `IgnoreObserve` on same method | Conflict ERROR |
+| Blank or invalid operation value | Attribute ERROR |
+| Marker on private method outside proxy interface | Placement violation per policy |
+| Implementation-only annotation, interface-only resolver | Missing + warning/error on mismatch |
+| `@Target` `METHOD` placed on `FIELD` | Compiler error |
+| `SOURCE` retention when runtime reflection needs marker | Not visible at runtime |
+| `@Inherited` on class vs method override | No mistaken inheritance inference |
+| Two repeatable annotations | Resolver retrieves all values |
+| Meta-annotation | Effective only if resolver supports it |
+| Different interface and implementation annotations | Apply documented conflict policy |
+| Overloaded methods | Distinguish signatures, not just names |
+| Bridge/synthetic methods | Proper contract scope, no false missing errors |
+| Bytecode introduction adding members | Verify pre/post-weave representation properly |
+| Direct call bypassing proxy | Do not misreport false metadata |
+| Self-invocation on target | Test actual coverage |
+| Exception path | Advice preserves business error |
+| Cache hit and short-circuit | Mandatory concerns not bypassed |
+| Async completion | Do not confuse method return with completion |
+| Concurrent invocations | No shared mutable `currentAnnotation`/`currentUser` |
+| Validator skipped | Do not report false PASS |
 
-Từng fixture nên có **oracle tường minh**: ID lỗi, severity, vị trí, số lần advice hoặc behavior cần có. Tránh lấy expected bằng cách gọi lại chính validator đang được test.
+Each fixture should have an **explicit oracle**: error ID, severity, location, advice count, or expected behavior. Avoid computing expected results by calling the very validator under test.
 
-### 13.1 Test cả trường hợp hợp lệ
+### 13.1 Test Valid Cases Too
 
-Một validator quá rộng có thể báo thiếu trên mọi helper và chặn cả những trường hợp được policy cho phép. Vì vậy luôn có:
-- **Positive fixtures:** đủ metadata, không conflict, placement đúng.
-- **Negative fixtures:** thiếu/mâu thuẫn/sai vị trí.
-- **Boundary fixtures:** inheritance, repeatable, overloaded, generated methods, interface/implementation mismatch.
-- **Behavior tests:** gọi qua proxy/weaving thực, quan sát advice và kiểm return/error.
-- **Security tests:** mọi đường cần bảo vệ được enforcement, không chỉ có annotation.
+An overly broad validator can flag missing annotations on every helper and block policy-permitted cases. Therefore always include:
+- **Positive fixtures:** complete metadata, no conflicts, valid placement.
+- **Negative fixtures:** missing/conflicting/misplaced.
+- **Boundary fixtures:** inheritance, repeatables, overloads, generated methods, interface/implementation mismatches.
+- **Behavior tests:** invoke via real proxy/weaving, observe advice, and verify returns/errors.
+- **Security tests:** every protected path is enforced, not merely annotated.
 
-## 14. Cảnh báo, lỗi và quản lý policy trong CI
+## 14. Warnings, Errors, and Governing Policies in CI
 
-| Phát hiện | Mức phù hợp |
+| Finding | Appropriate Level |
 | --- | --- |
-| Thiếu annotation required cho bảo mật | ERROR, fail closed |
-| Conflict trực tiếp giữa các lựa chọn bắt buộc | ERROR |
-| Operation label không hợp lệ | ERROR |
-| Annotation implementation-only khi resolver interface-only | WARNING hoặc ERROR nếu bắt buộc |
-| Annotation legacy cần thay dần | WARNING |
-| Annotation ở vị trí ngoài capability đã biết | ERROR nếu intent chắc chắn không thể áp dụng |
-| Có khả năng false positive | Xem lại rule, không tự fail toàn bộ |
+| Missing annotation required for security | ERROR, fail closed |
+| Direct conflict between mandatory options | ERROR |
+| Invalid operation label | ERROR |
+| Implementation-only annotation when resolver is interface-only | WARNING or ERROR if mandatory |
+| Legacy annotation to phase out | WARNING |
+| Annotation in location outside known capability | ERROR if intent certainly cannot apply |
+| Potential false positive | Review the rule; do not fail blindly |
 
-Trong CI:
-1. Compiler kiểm syntax/@Target.
-2. Source/type analyzer kiểm completeness và các ràng buộc tĩnh.
-3. Weaving/instrumentation tạo cấu trúc thực nếu được dùng.
-4. Validator đọc **effective metadata** sau biến đổi khi contract cần.
-5. Integration tests xác minh **thực thi advice**.
-6. Không đóng gói artifact khi mandatory checks fail.
+In CI:
+1. Compiler checks syntax/`@Target`.
+2. Source/type analyzer checks completeness and static constraints.
+3. Weaving/instrumentation builds real structures if used.
+4. Validator reads **effective metadata** after transformation when required by contract.
+5. Integration tests verify **advice execution**.
+6. Do not package artifacts when mandatory checks fail.
 
-Kiểm **clean** và **incremental build**, đặc biệt khi metadata đến từ generated sources, bridge methods hoặc structural introductions. Kết quả PASS khi checker bị skip **không hợp lệ** như bằng chứng kiến trúc.
+Test both **clean** and **incremental builds**, especially when metadata comes from generated sources, bridge methods, or structural introductions. A `PASS` when checkers were skipped is **invalid** as architectural evidence.
 
-## 15. Bảo mật và dữ liệu nhạy cảm
+## 15. Security and Sensitive Data
 
-Một annotation tên @RequiresPermission không tự thực thi authorization. Nếu system cho phép bỏ qua một required marker hoặc một outer cache có thể short-circuit trước kiểm quyền, có thể tạo đường bypass.
+An annotation named `@RequiresPermission` does not enforce authorization on its own. If the system allows skipping a required marker or an outer cache can short-circuit before permission checks, a bypass path is created.
 
-Biện pháp:
-- Giữ ranh giới kiểm quyền **đáng tin**, không phụ thuộc duy nhất vào metadata tự nguyện.
-- Required annotation thiếu hoặc conflict phải fail theo policy.
-- Không dùng logging guard để skip security/audit bắt buộc.
-- Kiểm identity từ nguồn đã xác thực, không dùng trace ID hoặc tenant string tự khai làm authority.
-- Không log raw args, tokens, password, PII hoặc payload chỉ để chẩn đoán validator.
-- Với async, phân biệt return stage với successful completion và quyền còn hiệu lực lúc execute.
-- Test cả direct/proxy calls, cache-hit, denied requests, exception và retry.
+Measures:
+- Keep permission-checking boundaries **trustworthy**, not relying solely on voluntary metadata.
+- Missing or conflicting required annotations must fail per policy.
+- Do not use logging guards to skip mandatory security/audits.
+- Verify identity from authenticated sources; do not treat self-declared trace IDs or tenant strings as authority.
+- Never log raw args, tokens, passwords, PII, or payloads just to diagnose the validator.
+- With async, distinguish returning a stage from successful completion and whether privileges remain valid at execution time.
+- Test direct/proxy calls, cache hits, denied requests, exceptions, and retries.
 
-Validator bảo vệ **chất lượng cấu hình**; runtime checks bảo vệ **hành vi thực tế**.
+Validators protect **configuration quality**; runtime checks protect **actual behavior**.
 
-## 16. Checklist kiểm tra annotation AOP
+## 16. AOP Annotation Validation Checklist
 
-- [ ] Xác định chính xác API/type/method thuộc phạm vi bắt buộc.
-- [ ] Định nghĩa missing policy và opt-out có được phép không.
-- [ ] Định nghĩa các cặp mutually exclusive và precedence có thể chấp nhận.
-- [ ] Kiểm attributes bắt buộc như operation nonblank và giới hạn dữ liệu.
-- [ ] Đặt @Target đúng loại element; bổ sung semantic placement rules.
-- [ ] Chọn @Retention theo nơi metadata sẽ được đọc.
-- [ ] Quy định interface/implementation/superclass/type metadata resolution.
-- [ ] Không dựa vào @Inherited cho method/interface annotations.
-- [ ] Kiểm repeatable/composed annotations khi resolver hỗ trợ.
-- [ ] Biết interception model: call, execution, proxy, weaving.
-- [ ] Kiểm annotated private/static/helper/constructor có thật được instrument không.
-- [ ] Báo diagnostic có ID, severity, method/signature và gợi ý.
-- [ ] Test đầy đủ valid, missing, conflicting, misplaced và blank value.
-- [ ] Test overload, override, inherited interface, bridge/generated methods.
-- [ ] Test direct call, self-invocation, short-circuit, exception và async.
-- [ ] Phân biệt metadata validation với runtime enforcement.
-- [ ] Không cho annotation opt-out bỏ security/audit bắt buộc.
-- [ ] Kiểm validator không bị skip trong CI; clean/incremental nhất quán.
-- [ ] Đo overhead/caching của metadata resolver khi áp dụng rộng.
-- [ ] Không giữ request-specific state trong shared aspect hoặc metadata cache.
+- [ ] Accurately identify APIs/types/methods in mandatory scope.
+- [ ] Define missing policy and whether opt-out is allowed.
+- [ ] Define mutually exclusive pairs and acceptable precedence.
+- [ ] Validate required attributes such as nonblank operations and data bounds.
+- [ ] Set `@Target` to the right element kind; add semantic placement rules.
+- [ ] Choose `@Retention` matching where metadata is read.
+- [ ] Define interface/implementation/superclass/type metadata resolution.
+- [ ] Do not rely on `@Inherited` for method/interface annotations.
+- [ ] Verify repeatable/composed annotations when supported by the resolver.
+- [ ] Know the interception model: call, execution, proxy, weaving.
+- [ ] Check whether annotated private/static/helper/constructor elements are actually instrumented.
+- [ ] Report diagnostics with ID, severity, method/signature, and suggestions.
+- [ ] Thoroughly test valid, missing, conflicting, misplaced, and blank-value cases.
+- [ ] Test overloads, overrides, inherited interfaces, bridge/generated methods.
+- [ ] Test direct calls, self-invocation, short-circuits, exceptions, and async.
+- [ ] Distinguish metadata validation from runtime enforcement.
+- [ ] Disallow annotation opt-outs from dropping mandatory security/audits.
+- [ ] Ensure validators are not skipped in CI; clean/incremental builds stay consistent.
+- [ ] Measure metadata resolver overhead/caching when applied broadly.
+- [ ] Never store request-specific state in shared aspects or metadata caches.
 
-## 17. Những nhầm lẫn thường gặp
+## 17. Common Misconceptions
 
-1. **Có @Target(METHOD) nghĩa method phải public.** Sai, private method cũng là method.
-2. **Có annotation là advice tự chạy.** Sai, cần pointcut và weaving/interception.
-3. **RUNTIME retention nghĩa mọi method invocation được chọn.** Không, chỉ giúp reflection thấy marker ở element tương ứng.
-4. **@Inherited tự áp dụng cho method override trong interface.** Không.
-5. **Annotation ở interface tự xuất hiện trên implementation method.** Không.
-6. **Một marker implementation-only luôn được JDK interface proxy đọc.** Không.
-7. **Hai annotation trên method luôn mâu thuẫn.** Chỉ mâu thuẫn theo policy tương ứng.
-8. **Java compiler tự bắt mọi semantic conflict.** Không, compiler chủ yếu kiểm quy tắc ngôn ngữ.
-9. **Có Ignore marker là hợp lệ cho mọi concern.** Không với security/audit bắt buộc.
-10. **Không có log đồng nghĩa method không có annotation.** Có thể coverage/pointcut/log sink sai.
-11. **Bộ kiểm tra reflection là bytecode weaver.** Không.
-12. **Một lần PASS chứng minh mọi đường gọi đã được bảo vệ.** Không.
-13. **Một type-level marker tự được kế thừa xuống từng method.** Cần resolver policy.
-14. **Repeatable annotation bắt buộc advice chạy nhiều lần.** Không.
-15. **Static analyzer luôn biết mọi dynamic target/reflection call.** Không.
-16. **Chỉ cần test vi phạm, không cần fixture hợp lệ.** Dễ false positives.
-17. **Nhiều aspects có thể xếp theo thứ tự annotation xuất hiện.** Không.
-18. **Shared aspect nên lưu currentUser trong field.** Có thể data race/cross-request contamination.
+1. **`@Target(METHOD)` means the method must be public.** False; private methods are methods too.
+2. **Having an annotation makes advice run automatically.** False; pointcuts and weaving/interception are needed.
+3. **`RUNTIME` retention means every method invocation is selected.** No, it only lets reflection see the marker on the matching element.
+4. **`@Inherited` applies automatically to method overrides in interfaces.** No.
+5. **Annotations on interfaces appear automatically on implementation methods.** No.
+6. **Implementation-only markers are always read by JDK interface proxies.** No.
+7. **Two annotations on a method always conflict.** Only when they conflict under the relevant policy.
+8. **The Java compiler catches all semantic conflicts automatically.** No, the compiler mainly checks language rules.
+9. **Having an Ignore marker is valid for every concern.** Not for mandatory security/audits.
+10. **No logs means the method has no annotation.** Coverage/pointcuts/log sinks could be misconfigured.
+11. **A reflection checker is a bytecode weaver.** No.
+12. **One `PASS` proves all call paths are protected.** No.
+13. **A type-level marker is automatically inherited down to every method.** Needs a resolver policy.
+14. **Repeatable annotations force advice to run multiple times.** No.
+15. **Static analyzers always know all dynamic targets/reflection calls.** No.
+16. **Only test violations; no need for valid fixtures.** Prone to false positives.
+17. **Multiple aspects can be ordered by annotation appearance order.** No.
+18. **Shared aspects should hold `currentUser` in a field.** Risks data races/cross-request contamination.
 
-## 18. Câu hỏi ôn tập
+## 18. Review Questions
 
-**Câu 1.** Một interface đánh dấu @CheckedService nhưng có method không mang Observe hoặc IgnoreObserve. Theo policy ví dụ, lỗi nào?
+**Question 1.** An interface is marked `@CheckedService`, yet a method carries neither `Observe` nor `IgnoreObserve`. Under the example policy, which error?
 
-**Đáp:** ARC001, missing annotation trên một operation thuộc required contract.
+**Answer:** `ARC001`, missing annotation on an operation belonging to a required contract.
 
-**Câu 2.** Một method có cả @Observe và @IgnoreObserve. Java có thể compile không?
+**Question 2.** A method has both `@Observe` and `@IgnoreObserve`. Can Java compile it?
 
-**Đáp:** có thể compile vì hai annotation types đều cho METHOD; rule nghiệp vụ phát ARC002 conflict.
+**Answer:** Yes, it can compile because both annotation types allow `METHOD`; the business rule emits `ARC002` conflict.
 
-**Câu 3.** Annotation nằm trên private helper trong hệ thống chỉ dùng interface proxy. Đó là lỗi cú pháp Java?
+**Question 3.** An annotation sits on a private helper in a system using only interface proxies. Is that a Java syntax error?
 
-**Đáp:** không. @Target(METHOD) cho phép, nhưng wrong placement theo interception boundary nên có thể phát ARC004.
+**Answer:** No. `@Target(METHOD)` permits it, yet it is wrong placement for the interception boundary so it can emit `ARC004`.
 
-**Câu 4.** Implementation method có @Observe, interface method tương ứng không có. Interface-only resolver có tự nhìn thấy implementation annotation không?
+**Question 4.** An implementation method has `@Observe`, while the corresponding interface method lacks it. Does an interface-only resolver see the implementation annotation automatically?
 
-**Đáp:** không. Cần di chuyển annotation hoặc chọn resolver policy khác. Demo phát missing ARC001 và warning ARC005.
+**Answer:** No. Move the annotation or choose another resolver policy. The demo emits missing `ARC001` and warning `ARC005`.
 
-**Câu 5.** @Retention(RUNTIME) đảm bảo annotation trên implementation tự xuất hiện ở interface Method?
+**Question 5.** Does `@Retention(RUNTIME)` ensure an annotation on the implementation appears automatically on the interface `Method`?
 
-**Đáp:** không. Retention chỉ quyết định metadata có thể đọc ở đúng element; không sao chép giữa các method declarations.
+**Answer:** No. Retention only determines whether metadata can be read on the exact element; it does not copy across method declarations.
 
-**Câu 6.** @Inherited có truyền annotation trên interface method vào implementation override không?
+**Question 6.** Does `@Inherited` propagate an annotation on an interface method into an implementation override?
 
-**Đáp:** không, vì @Inherited không cung cấp semantics đó.
+**Answer:** No, because `@Inherited` does not provide those semantics.
 
-**Câu 7.** Một method có @Observe("") khác gì không annotate?
+**Question 7.** How does a method with `@Observe("")` differ from an unannotated one?
 
-**Đáp:** có marker nhưng giá trị cấu hình sai, ARC003; không annotate mới là missing ARC001.
+**Answer:** It has the marker with an invalid config value, `ARC003`; unannotated is missing `ARC001`.
 
-**Câu 8.** Nếu một required authorization annotation tồn tại nhưng lời gọi bypass proxy, có chắc quyền đã được kiểm không?
+**Question 8.** If a required authorization annotation exists yet a call bypasses the proxy, is access guaranteed to have been checked?
 
-**Đáp:** không. Cần enforcement ở ranh giới đáng tin và integration tests cho đường bypass.
+**Answer:** No. Enforcement at a trusted boundary and integration tests for bypass paths are required.
 
-**Câu 9.** Validator startup PASS đủ để khẳng định advice được gọi cho method annotated chưa?
+**Question 9.** Is a startup validator `PASS` enough to confirm advice is invoked for annotated methods?
 
-**Đáp:** chưa. Nó kiểm metadata; phải có behavior test trên interception boundary thật.
+**Answer:** Not yet. It checks metadata; behavior tests on the real interception boundary are required.
 
-**Câu 10.** Khi một checker không phát error, nên hỏi gì trước?
+**Question 10.** When a checker emits no errors, what should you ask first?
 
-**Đáp:** rule có chạy không, đã kiểm đúng source/effective metadata và đúng các method/join points trong contract chưa?
+**Answer:** Did the rule actually run, did it inspect the right source/effective metadata, and did it check all methods/join points in the contract?
 
-## 19. Kết luận
+## 19. Conclusion
 
-**Kiểm tra annotation thiếu, mâu thuẫn hoặc đặt sai chỗ** là bài toán thiết kế một **hợp đồng metadata** cùng khả năng can thiệp AOP thực sự:
-- **Thiếu:** xác định element nào bắt buộc annotate.
-- **Mâu thuẫn:** phát hiện policy và giá trị không tương thích.
-- **Sai vị trí:** phân biệt Java @Target hợp lệ với method/type mà interceptor thật có thể quan sát.
-- **Đúng nguồn:** giải rõ annotation ở interface, implementation, hierarchy và retention.
-- **Đúng hành vi:** kiểm chứng join point, advice, result, exception, security và coverage.
+**Checking for missing, conflicting, or misplaced annotations** is a problem of designing a **metadata contract** alongside real AOP interception capability:
+- **Missing:** identify which elements must be annotated.
+- **Conflicting:** detect incompatible policies and values.
+- **Misplaced:** distinguish valid Java `@Target` from methods/types that real interceptors can observe.
+- **Right source:** resolve annotations clearly across interfaces, implementations, hierarchies, and retentions.
+- **Right behavior:** verify join points, advice, results, exceptions, security, and coverage.
 
-**Ghi nhớ:** annotation là **ý định**, không tự là enforcement. Một metadata validator tốt ngăn cấu hình sai từ sớm, còn test interception/runtime mới chứng minh concern đã được áp dụng ở những đường thực thi cần thiết.
+**Remember:** annotations are **intent**, not enforcement by themselves. A good metadata validator catches invalid configuration early, while interception/runtime tests prove the concern was enforced on the required execution paths.

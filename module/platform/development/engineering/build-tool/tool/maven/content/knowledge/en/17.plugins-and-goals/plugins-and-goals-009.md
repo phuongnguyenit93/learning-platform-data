@@ -1,49 +1,49 @@
-# Maven Plugin và Goal: Goal chạy từng mô-đun và goal tổng hợp toàn dự án
+# Maven Plugins and Goals: Per-Module Goals vs. Project-Wide Aggregator Goals
 
-> **Chủ đề:** Build Tool Maven · **Nhóm:** Plugin và goal  
-> **Trọng tâm:** phân biệt goal xử lý từng Maven module, goal có thuộc tính `aggregator`, và quy tắc thực thi trong một reactor nhiều module.
+> **Topic:** Build Tool Maven · **Group:** Plugins and Goals  
+> **Focus:** distinguishing goals that process each Maven module individually, goals marked `aggregator`, and execution rules inside a multi-module reactor.
 
-## 1. Câu trả lời cốt lõi
+## 1. Core Answer
 
-Trong một dự án Maven nhiều mô-đun (*multi-module*), **reactor** thu thập các module, sắp xếp chúng theo quan hệ phụ thuộc và chạy phần build được yêu cầu. Mỗi thao tác cụ thể của Maven plugin được gọi là một **goal**; lớp/đơn vị triển khai goal trong plugin được gọi là **Mojo**.
+In a multi-module Maven project, the **reactor** collects modules, orders them by dependency relationships, and runs the requested build. Each concrete action of a Maven plugin is called a **goal**; the class/unit implementing a goal in a plugin is called a **Mojo**.
 
-Không phải goal nào cũng có cùng phạm vi:
+Not every goal shares the same scope:
 
-- **Goal thông thường (không phải aggregator):** khi gọi trực tiếp trong reactor, Maven có thể thực thi goal cho **từng project/module được chọn**. Ví dụ `dependency:tree` hiển thị dependency tree theo từng project, không mặc nhiên gộp thành một cây toàn hệ thống.
-- **Aggregator goal (`aggregator=true` trong descriptor):** khi gọi **trực tiếp từ Maven CLI** trong Maven 3, goal được thực thi **một lần theo reactor được chọn**, thay vì mỗi module một lần. Ví dụ chính thức: `help:effective-pom` và `javadoc:aggregate` đều có metadata `Executes as an aggregator goal`.
-- **Lưu ý quan trọng nhất:** trong Maven 3, nếu một **aggregator goal được bind vào lifecycle phase trong POM**, thì thuộc tính `aggregator=true` **không tự bảo đảm chỉ một execution cho toàn reactor**. Maven có thể thực thi binding ở **từng module nơi binding tồn tại**; nếu cấu hình plugin được kế thừa, có nguy cơ chạy lặp. Đây là điểm khác biệt giữa **gọi goal từ CLI** và **gắn goal vào phase** mà rất nhiều bài giới thiệu bỏ sót.
+- **Regular (non-aggregator) goal:** when invoked directly in a reactor, Maven can execute the goal for **each selected project/module**. For example, `dependency:tree` displays the dependency tree per project rather than merging everything into a single system-wide tree by default.
+- **Aggregator goal (`aggregator=true` in descriptor):** when invoked **directly from the Maven CLI** in Maven 3, the goal executes **once for the selected reactor**, instead of once per module. Official examples: `help:effective-pom` and `javadoc:aggregate` both carry the metadata `Executes as an aggregator goal`.
+- **Crucial caveat:** in Maven 3, if an **aggregator goal is bound to a lifecycle phase in a POM**, the `aggregator=true` attribute **does not automatically guarantee a single execution across the entire reactor**. Maven can execute the binding in **every module where that binding exists**; if the plugin configuration is inherited, it risks running repeatedly. This is a distinction between **CLI goal invocation** and **phase binding** that many introductory articles omit.
 
-Cũng cần phân biệt hai khái niệm cùng mang chữ *aggregate*:
+You must also distinguish two concepts both containing the word *aggregate*:
 
-1. **Aggregator POM/project**: một POM liệt kê `<modules>` để Maven biết module nào thuộc reactor, thường có `<packaging>pom</packaging>`.
-2. **Aggregator goal/Mojo**: thuộc tính của **một goal cụ thể** trong plugin descriptor; quyết định cách Maven gọi goal đó trong nhiều project theo ngữ cảnh.
+1. **Aggregator POM/project**: a POM listing `<modules>` so Maven knows which modules belong to the reactor, usually with `<packaging>pom</packaging>`.
+2. **Aggregator goal/Mojo**: an attribute of **one specific goal** in the plugin descriptor; governs how Maven invokes that goal across multiple projects in context.
 
-Có root POM tổng hợp module **không có nghĩa mọi goal chạy một lần**. Ngược lại, một plugin có aggregator goal **không tự tạo reactor** nếu chỉ chạy trong một project độc lập.
+Having a root POM aggregating modules **does not mean every goal runs once**. Conversely, a plugin having an aggregator goal **does not create a reactor by itself** if run inside a standalone project.
 
-Sau bài này bạn sẽ biết đọc metadata của plugin, dự đoán số lần chạy goal, xây một project Maven/Java 17 ba POM, dùng `-pl`, `-am`, `-N`, `-rf`, phân biệt direct CLI và lifecycle, và thiết kế bước CI để tạo báo cáo tổng hợp đúng thời điểm.
+After this lesson, you will know how to read plugin metadata, predict goal execution counts, build a three-POM Maven/Java 17 project, use `-pl`, `-am`, `-N`, and `-rf`, distinguish direct CLI from lifecycle bindings, and design a CI step to generate aggregated reports at the right time.
 
-## 2. Thuật ngữ cần nắm
+## 2. Terminology to Know
 
-| Thuật ngữ | Nghĩa chính xác | Ví dụ |
+| Term | Exact meaning | Example |
 | --- | --- | --- |
-| Maven plugin | Tập các goals triển khai những chức năng build | `maven-compiler-plugin`, `maven-dependency-plugin` |
-| Goal | Một tác vụ cụ thể trong plugin | `compiler:compile`, `dependency:tree` |
-| Mojo | Thành phần code thực hiện một goal | Java class được đăng ký tên goal |
-| Build phase | Mốc trong lifecycle, có thể kích hoạt nhiều goals | `compile`, `test`, `package`, `verify` |
-| Lifecycle | Chuỗi phases Maven thực thi tới mốc được yêu cầu | `default`, `clean`, `site` |
-| Reactor | Cơ chế Maven tập hợp, sắp xếp, build nhiều project được chọn | root POM có `core` và `app` |
-| Module/subproject | Project với POM riêng, có GAV và phần build riêng | `core/pom.xml`, `app/pom.xml` |
-| Aggregator project | Project khai báo `<modules>` để tập hợp reactor | `reactor-goals-demo/pom.xml` |
-| Aggregator goal | Goal có metadata aggregator để xử lý đa project trong reactor | `help:effective-pom` |
-| Plugin execution | Một binding goal vào phase và cấu hình trong POM | `<execution><phase>verify</phase>...` |
-| Plugin inheritance | Plugin/configuration/executions từ parent có thể được child kế thừa | `<inherited>false</inherited>` để hạn chế |
-| Thread-safe goal | Goal được plugin đánh dấu hỗ trợ concurrent execution | Thuộc tính **khác** `aggregator` |
+| Maven plugin | Collection of goals implementing build functionality | `maven-compiler-plugin`, `maven-dependency-plugin` |
+| Goal | Specific task within a plugin | `compiler:compile`, `dependency:tree` |
+| Mojo | Code unit implementing a goal | Java class registered under a goal name |
+| Build phase | Milestone in a lifecycle, able to trigger multiple goals | `compile`, `test`, `package`, `verify` |
+| Lifecycle | Ordered sequence of phases Maven runs up to the requested milestone | `default`, `clean`, `site` |
+| Reactor | Maven mechanism that collects, orders, and builds multiple selected projects | Root POM with `core` and `app` |
+| Module/subproject | Project with its own POM, GAV, and build section | `core/pom.xml`, `app/pom.xml` |
+| Aggregator project | Project declaring `<modules>` to assemble a reactor | `reactor-goals-demo/pom.xml` |
+| Aggregator goal | Goal with aggregator metadata to operate across multiple reactor projects | `help:effective-pom` |
+| Plugin execution | A goal-to-phase binding and configuration in a POM | `<execution><phase>verify</phase>...` |
+| Plugin inheritance | Plugins/configurations/executions from parent can be inherited by children | `<inherited>false</inherited>` to restrict |
+| Thread-safe goal | Goal marked by the plugin as supporting concurrent execution | Attribute **distinct from** `aggregator` |
 
-**Đừng nhầm phase với goal:** `mvn package` chạy các phase mặc định đến `package`; `mvn dependency:tree` gọi một plugin goal. Chạy `mvn package dependency:tree` là yêu cầu cả một lifecycle segment và một goal, không phải định nghĩa phase mới.
+**Do not confuse phase with goal:** `mvn package` runs default phases up to `package`; `mvn dependency:tree` invokes a plugin goal. Running `mvn package dependency:tree` requests both a lifecycle segment and a goal, not a new phase definition.
 
-## 3. Reactor thực sự hoạt động ra sao?
+## 3. How Does the Reactor Actually Work?
 
-Giả sử:
+Suppose we have:
 
 ```text
 reactor-goals-demo/
@@ -56,15 +56,15 @@ reactor-goals-demo/
     └── src/main/java/...
 ```
 
-`app` khai báo dependency trực tiếp vào `core`.
+`app` declares a direct dependency on `core`.
 
-Khi chạy từ root:
+When running from root:
 
 ```bash
 mvn clean package
 ```
 
-Reactor có nhiệm vụ chọn projects, xác định **thứ tự hợp lệ** rồi build từng project. Trong dự án mẫu, thứ tự hợp lý là:
+The reactor is responsible for selecting projects, determining a **valid build order**, and then building each project. In the sample project, the logical order is:
 
 ```text
 reactor-goals-demo (packaging pom)
@@ -73,130 +73,130 @@ reactor-goals-demo (packaging pom)
          core (jar)
           |
           v
-          app (jar, phụ thuộc core)
+          app (jar, depends on core)
 ```
 
-Với reactor Maven 3, những quan hệ ảnh hưởng sorting bao gồm dependencies giữa các module, plugin/plugin dependencies trong reactor, build extensions và parent POM; thứ tự `<modules>` được dùng khi không có quan hệ mạnh hơn. **`dependencyManagement` và `pluginManagement` thuần túy không tạo quan hệ thứ tự build** vì chúng không tự hiện thực dependency/plugin instance.
+In the Maven 3 reactor, relationships affecting sorting include inter-module dependencies, plugin/plugin dependencies inside the reactor, build extensions, and parent POMs; `<modules>` ordering is used when no stronger edge exists. **Pure `dependencyManagement` and `pluginManagement` entries do not create build-ordering edges** because they do not materialize concrete dependency/plugin instances on their own.
 
-**Reactor không đồng nghĩa “thực hiện mọi phase một lần rồi chuyển sang phase tiếp theo cho tất cả module”**. Theo cách xây dựng thông thường, Maven sẽ xử lý lifecycle của các project theo reactor order; vì vậy root project được xử lý sớm. Nếu một báo cáo toàn reactor chỉ nên chạy khi mọi JAR đã tạo xong, việc bind báo cáo ấy ở root phase `verify` chưa chắc an toàn: root `verify` có thể xảy ra **trước** child `package`.
+**Reactor does not mean "run every phase once across all modules before moving to the next phase."** Under standard execution, Maven processes each project's lifecycle in reactor order; therefore the root project runs early. If a reactor-wide report should run only after every JAR is built, binding that report to the root's `verify` phase is unsafe: root `verify` can execute **before** child `package`.
 
-### 3.1. `<modules>` và `<parent>` là hai quan hệ độc lập
+### 3.1. `<modules>` and `<parent>` Are Two Independent Relationships
 
-Root có thể là **aggregator** vì khai báo `<modules>`. Các module có thể có root là **parent** vì khai báo `<parent>` trong child POM. Hai cơ chế thường được dùng chung nhưng không phải một:
+The root can be an **aggregator** because it declares `<modules>`. Modules can have the root as their **parent** because child POMs declare `<parent>`. These two mechanisms are often used together, yet they are not the same:
 
-- `<modules>` giúp Maven **chọn project để build** trong reactor.
-- `<parent>` giúp child **kế thừa model** như properties, dependencyManagement, pluginManagement.
-- Một module được liệt kê trong `<modules>` không nhất thiết kế thừa root POM nếu không khai báo quan hệ parent phù hợp.
-- Một project có parent POM không nhất thiết là module được aggregator hiện tại liệt kê.
+- `<modules>` tells Maven **which projects to build** in the reactor.
+- `<parent>` lets children **inherit model settings** such as properties, `dependencyManagement`, and `pluginManagement`.
+- A module listed in `<modules>` does not necessarily inherit from the root POM unless it declares a matching `<parent>` relationship.
+- A project with a parent POM is not automatically a module listed by the current aggregator.
 
-Khi muốn plugin execution chỉ ở root, cần xét **cả aggregation lẫn inheritance**, không chỉ dựa vào `packaging=pom`.
+When wanting a plugin execution only at the root, evaluate **both aggregation and inheritance**, not merely `packaging=pom`.
 
-## 4. Goal xử lý từng module
+## 4. Per-Module Goals
 
-Một goal thông thường, không có cờ `aggregator`, được Maven gọi trong ngữ cảnh **project hiện tại**. Với reactor nhiều module và CLI goal phù hợp, Maven thực hiện goal lần lượt cho các project trong tập reactor đã chọn.
+An ordinary goal without the `aggregator` flag is invoked by Maven in the context of **the current project**. With a multi-module reactor and an appropriate CLI goal, Maven runs the goal sequentially for each project in the selected reactor set.
 
-Ví dụ:
+Example:
 
 ```bash
 mvn org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ```
 
-Trang tài liệu chính thức gọi goal này là `dependency:tree`, mô tả “Displays the dependency tree for this project”; nó **không** khai báo `Executes as an aggregator goal`. Vì vậy khi gọi từ root reactor, bạn thường thấy cây dependency **theo từng project**.
+Official documentation describes `dependency:tree` as "Displays the dependency tree for this project"; it **does not** declare `Executes as an aggregator goal`. Therefore, when invoked from a reactor root, you typically see a dependency tree **for each project**.
 
-Với dự án mẫu:
+In the sample project:
 
-- Root `packaging=pom` không có Jackson hay `core` làm dependency ứng dụng; phần tree của root sẽ ít hoặc không có dependency.
-- `core` không khai báo dependency bên ngoài; phần tree của core cũng đơn giản.
-- `app` có **direct dependency** vào `core`, nên cây của app thể hiện `org.example:core:jar:1.0.0:compile` theo mẫu.
+- Root `packaging=pom` has neither Jackson nor `core` as an application dependency; root's tree will have few or no dependencies.
+- `core` declares no external dependencies; `core`'s tree is likewise minimal.
+- `app` has a **direct dependency** on `core`, so `app`'s tree displays `org.example:core:jar:1.0.0:compile` as expected.
 
-Đây **không phải một tree chung** chứa mọi dependency của toàn hệ thống theo nghĩa hợp nhất/khử trùng lặp. Cùng một external dependency có thể được nhắc ở cây của nhiều modules nếu mỗi module thật sự phụ thuộc vào nó.
+This is **not a unified tree** merging and deduplicating all dependencies system-wide. The same external dependency can appear in multiple modules' trees if each module depends on it.
 
-### 4.1. Compiler goals cũng có ngữ cảnh project
+### 4.1. Compiler Goals Also Have Project Scope
 
-`compiler:compile` biên dịch các source của **module hiện tại** và ghi class vào `target/classes` của module đó (theo cấu hình hiệu lực). Nếu có hai JAR modules:
+`compiler:compile` compiles the sources of **the current module** and writes classes to that module's `target/classes` (per effective configuration). With two JAR modules:
 
 ```text
 core/target/classes/org/example/core/Greeter.class
 app/target/classes/org/example/app/Main.class
 ```
 
-Khi chạy `mvn compile` từ root, Maven đi qua phase compile của từng project có binding tương ứng theo packaging/lifecycle. **Root `packaging=pom` thường không biên dịch Java classes**; `core` và `app` mới có mã Java để compile.
+When running `mvn compile` from root, Maven traverses the compile phase for each project with a matching binding by packaging/lifecycle. **Root `packaging=pom` normally compiles no Java classes**; `core` and `app` have Java sources to compile.
 
-Việc Maven gọi cùng goal cho nhiều project **không** có nghĩa sẽ trộn hai thư mục `target/classes` lại thành một. Mỗi module có POM, build directory, dependencies, outputs và test results riêng, trừ khi bạn chủ động cấu hình khác.
+Maven running the same goal for multiple projects **does not** merge their `target/classes` directories into one. Each module retains its own POM, build directory, dependencies, outputs, and test results unless explicitly configured otherwise.
 
-### 4.2. Per-module không phải lúc nào cũng “đúng số thư mục nhìn thấy”
+### 4.2. Per-Module Is Not Always "Exact Number of Directories You See"
 
-Phần reactor **được chọn** có thể khác toàn bộ module trong root:
+The **selected** reactor can differ from the full set of modules under root:
 
-- `mvn -pl :app ...` chọn dự án có artifactId `app`.
-- `mvn -pl :app -am ...` chọn `app` cộng các **reactor dependencies** cần build trước nó; thường có `core` và phần parent/aggregator liên quan nếu thuộc reactor.
-- `mvn -N ...` chỉ xử lý project ở working directory, không đi đệ quy vào `<modules>`.
-- IDE hoặc `-f` có thể chọn một POM khác làm đầu vào.
-- Một plugin goal có cấu hình `skip` hoặc điều kiện riêng thì được gọi nhưng có thể không tạo output.
+- `mvn -pl :app ...` selects the project with artifactId `app`.
+- `mvn -pl :app -am ...` selects `app` plus **reactor dependencies** needed to build before it; typically includes `core` and relevant parent/aggregator if in the reactor.
+- `mvn -N ...` processes only the project in the working directory without recursing into `<modules>`.
+- IDEs or `-f` may select a different entry POM.
+- A plugin goal configured with `skip` or a condition may be invoked yet produce no output.
 
-Vì vậy đừng phát biểu rằng “goal per-module phải chạy đúng ba lần” nếu không xác định tập selected reactor projects và cấu hình của goal.
+Thus, never state "a per-module goal must run exactly three times" without knowing the selected reactor projects and goal configuration.
 
-## 5. Aggregator goal: thuộc tính của Mojo, không phải phép cộng tự động
+## 5. Aggregator Goals: A Mojo Attribute, Not Automatic Aggregation
 
-Một goal được plugin đánh dấu `aggregator=true` có khả năng xử lý context của nhiều projects trong reactor. Ví dụ các trang plugin chính thức:
+A goal marked `aggregator=true` by a plugin can operate across the context of multiple projects in the reactor. Examples from official plugin pages:
 
-| Goal | Metadata chính thức | Công dụng |
+| Goal | Official metadata | Purpose |
 | --- | --- | --- |
-| `help:effective-pom` | **Executes as an aggregator goal** | Hiển thị effective POM/model với profiles |
-| `help:describe` | **Executes as an aggregator goal** | Mô tả plugin, goal và tham số |
-| `javadoc:aggregate` | **Executes as an aggregator goal** | Sinh API documentation tổng hợp theo khả năng của plugin |
-| `dependency:tree` | **Không ghi aggregator**; goal cho project | Liệt kê dependency tree theo project |
+| `help:effective-pom` | **Executes as an aggregator goal** | Displays effective POM/model with profiles |
+| `help:describe` | **Executes as an aggregator goal** | Describes plugins, goals, and parameters |
+| `javadoc:aggregate` | **Executes as an aggregator goal** | Generates aggregated API documentation per plugin capabilities |
+| `dependency:tree` | **Not marked aggregator**; per-project goal | Lists dependency tree per project |
 
-Đọc chính metadata của **goal cụ thể**, không đoán từ tên plugin. Một plugin có thể có cả goal thường và aggregator goals; thuộc tính được áp dụng ở mức **Mojo/goal** chứ không phải mọi goal trong plugin có chung phạm vi.
+Read the metadata of **the specific goal**, rather than guessing from the plugin name. One plugin can contain both regular goals and aggregator goals; the attribute applies at the **Mojo/goal** level, not uniformly across every goal in a plugin.
 
-### 5.1. Direct CLI trong Maven 3: aggregator goal thường chạy một lần
+### 5.1. Direct CLI in Maven 3: Aggregator Goals Typically Run Once
 
-Từ root reactor, ví dụ:
+From a reactor root, for example:
 
 ```bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom
 ```
 
-Goal `help:effective-pom` có descriptor `aggregator`, nên **khi gọi trực tiếp qua CLI**, Maven 3 xử lý goal như một aggregator execution trong reactor đã chọn. Output của plugin có thể chứa thông tin effective POM từ nhiều projects, tùy cấu hình/phiên bản; đừng dùng số khối XML để suy ra **số lần goal được gọi**.
+The `help:effective-pom` goal has an `aggregator` descriptor, so **when invoked directly via CLI**, Maven 3 treats the goal as a single aggregator execution over the selected reactor. The plugin's output can contain effective POM data for multiple projects depending on flags/version; do not count XML blocks to infer **how many times the goal was invoked**.
 
-Ngược lại:
+Conversely:
 
 ```bash
 mvn org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ```
 
-là một goal theo project và sẽ chạy trong ngữ cảnh từng project được chọn. Đây là cặp lệnh thuận tiện để **quan sát sự khác biệt**.
+is a per-project goal and runs in the context of each selected project. This pair of commands makes it convenient to **observe the difference**.
 
-### 5.2. Aggregator flag không tự gom dữ liệu
+### 5.2. The Aggregator Flag Does Not Automatically Aggregate Data
 
-Đánh dấu `aggregator=true` chỉ ảnh hưởng execution semantics và một số cách Maven cấp reactor context/giải quyết dependencies/fork goal. Tự nó không sinh summary HTML, không tự đọc mọi `target` và không bảo đảm artifact được đóng gói xong.
+Setting `aggregator=true` only affects execution semantics and certain ways Maven supplies reactor context, dependency resolution, or goal forking. By itself, it does not generate summary HTML, read every `target`, or ensure artifacts are packaged.
 
-Chính **code của plugin** quyết định có thật sự đọc `reactorProjects`, `MavenSession` hoặc outputs từng module và tổng hợp thành một report hay không. Một goal có aggregator metadata nhưng chỉ in thông tin cấu hình vẫn là aggregator goal, không phải một thuật toán “merge dependencies” mặc định.
+It is the **plugin's own code** that decides whether to read `reactorProjects`, `MavenSession`, or module outputs and combine them into one report. A goal with aggregator metadata that only prints config info is still an aggregator goal, not a built-in "merge dependencies" algorithm.
 
-### 5.3. Aggregator goal không phải `pluginManagement`
+### 5.3. An Aggregator Goal Is Not `pluginManagement`
 
-Đặt version của Maven Javadoc Plugin vào `<pluginManagement>` **không làm goal `javadoc:aggregate` tự chạy**. Plugin phải được gọi bằng CLI, được khai báo trong lifecycle/reporting phù hợp, hoặc được kích hoạt bằng cấu hình khác.
+Putting Maven Javadoc Plugin's version in `<pluginManagement>` **does not make `javadoc:aggregate` run automatically**. The plugin must be invoked via CLI, declared in appropriate lifecycle/reporting sections, or triggered by another configuration.
 
-Tương tự, `dependencyManagement` không tạo Maven reactor edges: quản lý versions là một hành vi khác so với thực thi plugin goal.
+Similarly, `dependencyManagement` does not create Maven reactor ordering edges: managing versions is distinct from executing plugin goals.
 
-## 6. Điểm dễ sai: gọi trực tiếp và bind vào lifecycle khác nhau
+## 6. Common Pitfall: Direct Invocation Differs from Lifecycle Binding
 
-Đây là **ngoại lệ thiết yếu của Maven 3**.
+This is an **essential Maven 3 exception**.
 
-| Tình huống | Hành vi cần nhớ |
+| Scenario | Behavior to remember |
 | --- | --- |
-| Gọi `mvn plugin:aggregator-goal` trực tiếp trên reactor | Aggregator Mojo được **gọi một lần** trong execution đó |
-| Bind cùng goal vào phase `verify` trong root POM | Maven thực thi goal khi phase `verify` của một project có binding chạy; **không tự hoãn đến cuối toàn reactor** |
-| Binding trong root POM được child **kế thừa** | Có thể có execution ở **nhiều modules**; cờ `aggregator=true` không tự loại bỏ sự lặp |
-| Binding root `<inherited>false</inherited>` | Có thể ngăn child kế thừa plugin/execution; **root vẫn chạy ở phase của root**, thường sớm |
-| Chạy goal không aggregator trong reactor | Có thể gọi trên **mỗi project được chọn**, tùy context và cấu hình |
-| `-T` parallel reactor | Cần xét `threadSafe`, lock/đồng bộ và plugin compatibility; aggregator không có nghĩa chạy song song an toàn |
+| Invoke `mvn plugin:aggregator-goal` directly on reactor | Aggregator Mojo is **invoked once** in that execution |
+| Bind the same goal to `verify` in root POM | Maven executes the goal when `verify` runs for a project having the binding; **does not defer until the end of the whole reactor** |
+| Binding in root POM is **inherited** by children | Executions can occur in **multiple modules**; `aggregator=true` does not prevent repetition |
+| Root binding uses `<inherited>false</inherited>` | Stops children from inheriting the plugin/execution; **root still runs at root's phase**, usually early |
+| Run non-aggregator goal in reactor | Can run on **each selected project**, depending on context and config |
+| `-T` parallel reactor | Must check `threadSafe`, locking/synchronization, and plugin compatibility; aggregator does not mean thread-safe |
 
-Tài liệu thiết kế/historical issue của Apache Maven ghi nhận cụ thể nhược điểm: **aggregator Mojo được gọi một lần qua direct CLI, nhưng khi gắn vào lifecycle vẫn chạy cho mỗi project có binding**. Đây là lý do tài liệu plugin thường khuyên chọn một trong hai cách: gọi aggregator goal riêng sau build, hoặc cấu hình lifecycle thật cẩn thận về inheritance và thời điểm.
+Apache Maven's historical design docs explicitly note this drawback: **an aggregator Mojo runs once via direct CLI, yet when bound to a lifecycle it still runs for every project carrying the binding**. That is why plugin docs commonly recommend choosing one of two approaches: invoke the aggregator goal separately after the build, or configure lifecycle inheritance and timing very carefully.
 
-### 6.1. Cấu hình dễ gây chạy lặp
+### 6.1. Configuration Prone to Repeated Runs
 
-**Phản ví dụ minh họa**, đặt trong parent/root `<build><plugins>`:
+**Illustrative anti-pattern**, placed in parent/root `<build><plugins>`:
 
 ```xml
 <plugin>
@@ -215,11 +215,11 @@ Tài liệu thiết kế/historical issue của Apache Maven ghi nhận cụ th�
 </plugin>
 ```
 
-Nếu parent POM này được child kế thừa, **execution có thể được bind ở nhiều modules**; cờ aggregator của `javadoc:aggregate` không bảo đảm đúng một lần từ lifecycle. Ngoài ra root `verify` thường chạy trước `core`/`app` build xong, nên báo cáo có thể thiếu classes/source outputs được kỳ vọng. Không copy fragment này vào production như một best practice.
+If children inherit from this parent POM, **the execution can bind across multiple modules**; `javadoc:aggregate`'s aggregator flag does not ensure single-execution behavior from the lifecycle. Furthermore, root `verify` normally runs before `core`/`app` finish building, so the report may lack expected classes/source outputs. Do not copy this fragment into production as a best practice.
 
-### 6.2. `inherited=false` giải quyết lặp, không giải quyết thời điểm
+### 6.2. `inherited=false` Solves Repetition, Not Timing
 
-Một cách ngăn plugin/execution được kế thừa:
+One way to prevent plugin/execution inheritance:
 
 ```xml
 <plugin>
@@ -239,31 +239,31 @@ Một cách ngăn plugin/execution được kế thừa:
 </plugin>
 ```
 
-**Fragment** này dành cho POM nơi bạn muốn cấu hình root-only. Nó ngăn plugin config được child kế thừa theo quy tắc Maven thông thường. Tuy nhiên, khi root là một project ở đầu reactor, execution ở `verify` của root vẫn **không đồng nghĩa “sau tất cả child verify”**.
+This **fragment** belongs in a POM where you want a root-only configuration. It stops children from inheriting the plugin config per standard Maven rules. However, when root is a project at the start of the reactor, an execution at root's `verify` still **does not mean "after all children finish verify."**
 
-Muốn aggregate output **sau khi modules đã package**, cách dễ hiểu trong Maven 3 là **hai invocation rõ ràng**:
+To aggregate outputs **after modules are packaged**, a straightforward pattern in Maven 3 is **two explicit invocations**:
 
 ```bash
 mvn -B clean verify
 mvn -B org.apache.maven.plugins:maven-javadoc-plugin:3.12.0:aggregate
 ```
 
-Lệnh thứ nhất hoàn tất reactor build. Lệnh thứ hai gọi aggregator goal trực tiếp từ root, sau khi các modules đã build. `javadoc:aggregate` còn có thể fork phase `compile` theo chính tài liệu plugin; vì vậy tổng chi phí có thể gồm việc xét/biên dịch lại những phần Maven cần và JDK Javadoc Tool phải khả dụng.
+The first command completes the reactor build. The second invokes the aggregator goal directly from root after modules have built. `javadoc:aggregate` may also fork the `compile` phase per plugin docs; thus total cost can include checking/recompiling parts Maven needs, and the JDK Javadoc tool must be available.
 
-**Đừng hứa luôn chỉ tạo một file HTML**: Maven Javadoc Plugin có các lựa chọn report, output directories và hành vi nhiều module riêng theo version; từ các bản 3.x có thể tạo aggregated report ở những vị trí theo module. Điều cốt lõi cần kiểm tra là **execution scope, timing và nội dung báo cáo**, không phải đếm HTML bằng cảm giác.
+**Never promise it always generates just one HTML file**: Maven Javadoc Plugin has distinct report options, output directories, and multi-module behaviors across versions; in 3.x releases it can generate aggregated reports across module locations. What matters is checking **execution scope, timing, and report content**, not counting HTML files by intuition.
 
-## 7. Bài thực hành Java 17: root POM + core + app
+## 7. Java 17 Hands-On Lab: Root POM + core + app
 
-Bây giờ xây một reactor thật với mã chạy được. Dự án gồm hai JAR modules và một POM aggregator/parent:
+Now let's build a real reactor with runnable code. The project contains two JAR modules and an aggregator/parent POM:
 
-1. Root `reactor-goals-demo` có `<packaging>pom</packaging>`, `<modules>core, app</modules>`.
-2. `core` cung cấp class `org.example.core.Greeter`.
-3. `app` khai báo dependency vào `core` và in lời chào.
-4. Các modules kế thừa Java release 17 và compiler plugin version từ parent.
+1. Root `reactor-goals-demo` has `<packaging>pom</packaging>`, `<modules>core, app</modules>`.
+2. `core` provides class `org.example.core.Greeter`.
+3. `app` declares a dependency on `core` and prints a greeting.
+4. Modules inherit Java release 17 and the compiler plugin version from the parent.
 
-Mục tiêu không phải viết plugin riêng; chúng ta dùng **các goals có sẵn** để quan sát reactor và metadata aggregator/per-module.
+The goal is not writing a custom plugin; we use **built-in/existing goals** to observe the reactor and aggregator/per-module metadata.
 
-### 7.1. Cấu trúc thư mục đầy đủ
+### 7.1. Full Directory Structure
 
 ```text
 reactor-goals-demo/
@@ -276,9 +276,9 @@ reactor-goals-demo/
     └── src/main/java/org/example/app/Main.java
 ```
 
-Cần JDK 17+ và Maven 3.9.x. Máy có thể cần Internet/repository mirror hợp lệ để tải build plugins. Không cần library runtime ngoài Java để chạy ứng dụng, chỉ có dependency reactor `app -> core`.
+Requires JDK 17+ and Maven 3.9.x. Internet/valid repository mirror access may be needed to download build plugins. No external runtime libraries beyond Java are needed to run the app, only the reactor dependency `app -> core`.
 
-### 7.2. Root pom.xml — đầy đủ
+### 7.2. Root `pom.xml` — Complete
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -315,15 +315,15 @@ Cần JDK 17+ và Maven 3.9.x. Máy có thể cần Internet/repository mirror h
 </project>
 ```
 
-Giải thích:
+Explanation:
 
-- `packaging=pom` phù hợp với POM không sinh JAR chính.
-- `<modules>` chọn hai module để reactor xử lý.
-- `<maven.compiler.release>17</maven.compiler.release>` đặt Java target nhất quán cho children.
-- `maven-compiler-plugin` có version xác định và được kế thừa theo quy tắc POM inheritance; nó không khiến root phải có `src/main/java`.
-- `<modules>` chưa khẳng định app cần core; chính khai báo `<dependency>` trong `app` tạo quan hệ để reactor sắp xếp.
+- `packaging=pom` fits a POM that produces no main JAR.
+- `<modules>` selects the two modules for the reactor to process.
+- `<maven.compiler.release>17</maven.compiler.release>` sets a consistent Java target for children.
+- `maven-compiler-plugin` has an explicit version and is inherited per POM inheritance rules; it does not force root to have `src/main/java`.
+- `<modules>` does not establish that `app` needs `core`; the `<dependency>` declaration in `app` creates the edge for reactor sorting.
 
-### 7.3. core/pom.xml — đầy đủ
+### 7.3. `core/pom.xml` — Complete
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -344,9 +344,9 @@ Giải thích:
 </project>
 ```
 
-`groupId`, `version` và compiler settings đến từ parent. Java sources của `core` được compile như một project JAR độc lập trong reactor. POM không cần tự nhắc `<modules>`; nó là child module, không phải aggregator chứa thêm module.
+`groupId`, `version`, and compiler settings come from the parent. Java sources in `core` compile as an independent JAR project in the reactor. The POM does not repeat `<modules>`; it is a child module, not an aggregator containing sub-modules.
 
-### 7.4. core/src/main/java/org/example/core/Greeter.java
+### 7.4. `core/src/main/java/org/example/core/Greeter.java`
 
 ```java
 package org.example.core;
@@ -361,9 +361,9 @@ public final class Greeter {
 }
 ```
 
-Class không có external imports. Hàm `message()` trả chuỗi cố định và không dùng network, file hay thời gian hiện tại, nên kết quả nhất quán.
+The class has no external imports. `message()` returns a fixed string without using network, files, or current time, so output is deterministic.
 
-### 7.5. app/pom.xml — đầy đủ
+### 7.5. `app/pom.xml` — Complete
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -392,11 +392,11 @@ Class không có external imports. Hàm `message()` trả chuỗi cố định v
 </project>
 ```
 
-`${project.version}` là biểu thức Maven hợp lệ trong `<version>` của **dependency** ở đây, được thay bằng project version hiệu lực (`1.0.0`). `app` giờ có direct dependency vào `core`, nên reactor biết phải build `core` trước `app`.
+`${project.version}` is a valid Maven expression inside the **dependency** `<version>` here, resolving to the effective project version (`1.0.0`). `app` now has a direct dependency on `core`, so the reactor knows to build `core` before `app`.
 
-**Không nhầm với `<modules>`:** dù root liệt kê `core` trước `app`, chúng ta vẫn cần một dependency ở `app` nếu App.java dùng class `Greeter`. `<modules>` không tự đặt mọi module JAR lên compile classpath của mọi module khác.
+**Do not confuse with `<modules>`:** even though root lists `core` before `app`, we still need a dependency in `app` if `App`/`Main.java` uses `Greeter`. `<modules>` does not automatically put every module JAR onto every other module's compile classpath.
 
-### 7.6. app/src/main/java/org/example/app/Main.java
+### 7.6. `app/src/main/java/org/example/app/Main.java`
 
 ```java
 package org.example.app;
@@ -413,11 +413,11 @@ public final class Main {
 }
 ```
 
-Các đường dẫn/tên package khớp POM và source files. Đây là chương trình Java biên dịch được với JDK 17, với điều kiện `core` artifact có mặt qua reactor hoặc local Maven repository.
+Paths and package names match the POM and source files. This Java program compiles on JDK 17, provided the `core` artifact is available via the reactor or local Maven repository.
 
-### 7.7. Build toàn reactor và chạy ứng dụng
+### 7.7. Build the Entire Reactor and Run the Application
 
-Tại thư mục root `reactor-goals-demo/`:
+From root `reactor-goals-demo/`:
 
 ```bash
 java -version
@@ -426,25 +426,25 @@ mvn -version
 mvn -B clean install
 ```
 
-Build `install` sẽ đi qua các phases tương ứng cho root POM và hai JAR modules, đưa các artifacts build thành công vào **local Maven repository** của bạn. Làm bước này trước để khi **chạy riêng app** ở lệnh sau, Maven có thể resolve artifact `org.example:core:1.0.0` đã install.
+Running `install` executes the corresponding phases for the root POM and two JAR modules, installing built artifacts into your **local Maven repository**. Do this first so that when **running `app` standalone** in the next command, Maven can resolve the installed `org.example:core:1.0.0` artifact.
 
-Chạy App bằng Exec Maven Plugin, version cố định:
+Run `App` using Exec Maven Plugin with a pinned version:
 
 ```bash
 mvn -q -f app/pom.xml org.codehaus.mojo:exec-maven-plugin:3.5.1:java -Dexec.mainClass=org.example.app.Main
 ```
 
-**Stdout chính xác của ứng dụng** (không tính Maven/plugin log):
+**Exact stdout of the application** (excluding Maven/plugin logs):
 
 ```text
 app -> Hello from core
 ```
 
-Maven Exec Plugin dựng classpath của `app`, gồm `core` JAR đã cài trong local repository. Trong ví dụ này không có external runtime library nào ngoài `core`.
+Maven Exec Plugin constructs `app`'s classpath, including the `core` JAR installed in the local repository. In this example, there are no external runtime libraries beyond `core`.
 
-Không chạy `java -cp app/target/classes org.example.app.Main` rồi kỳ vọng tìm thấy `Greeter` — `core` nằm trong một JAR/module khác. Nếu muốn dùng Java CLI, phải tự cung cấp cả `app/target/classes` và `core/target/classes` hoặc JAR trên classpath, với dấu phân cách path đúng OS. Maven Exec Plugin tránh khác biệt đó.
+Do not run `java -cp app/target/classes org.example.app.Main` expecting it to find `Greeter` — `core` lives in another JAR/module. To use the Java CLI directly, you must supply both `app/target/classes` and `core/target/classes` (or JARs) on the classpath with OS-appropriate path separators. Maven Exec Plugin avoids that difference.
 
-**Kết quả build mong đợi:**
+**Expected build outputs:**
 
 ```text
 core/target/classes/org/example/core/Greeter.class
@@ -454,101 +454,101 @@ app/target/classes/org/example/app/Main.class
 app/target/app-1.0.0.jar
 ```
 
-Root project `packaging=pom` không tạo `reactor-goals-demo-1.0.0.jar` như một JAR ứng dụng. Nó tham gia reactor và được install như một POM artifact. Các plugin logs có thể thay đổi theo version và OS; chỉ coi dòng `app -> Hello from core` là stdout cần đối chiếu.
+The `packaging=pom` root project does not produce an application JAR like `reactor-goals-demo-1.0.0.jar`. It participates in the reactor and is installed as a POM artifact. Plugin logs may vary by version and OS; compare only `app -> Hello from core` as the application stdout.
 
-## 8. Thực nghiệm 1: per-module goal dependency:tree
+## 8. Experiment 1: Per-Module Goal `dependency:tree`
 
-Sau `mvn -B clean install`:
+After `mvn -B clean install`:
 
 ```bash
 mvn org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ```
 
-Từ root reactor, goal không aggregator này chạy theo từng project được chọn, và log có thể gồm phần riêng cho:
+From the reactor root, this non-aggregator goal runs for each selected project, and logs can show separate sections for:
 
 - `reactor-goals-demo`
 - `core`
 - `app`
 
-Ở phần của `app`, bạn cần nhận ra quan hệ:
+In `app`'s section, recognize the relationship:
 
 ```text
 org.example:app:jar:1.0.0
 \- org.example:core:jar:1.0.0:compile
 ```
 
-Đây là **phần logic của tree**, không phải bản sao toàn bộ Maven output. Root và `core` không có dependencies ứng dụng nên cây có thể ít dòng. Các bản plugin có thể khác indentation/ký tự vẽ cây.
+This is the **logical portion of the tree**, not a verbatim copy of full Maven output. Root and `core` have no application dependencies, so their trees have few lines. Plugin versions may differ in indentation or tree-drawing characters.
 
-### 8.1. Chỉ phân tích module app
+### 8.1. Analyzing Only the `app` Module
 
 ```bash
 mvn -pl :app org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ```
 
-`-pl :app` dùng artifactId để chọn project `app` trong reactor; chỉ còn phần dependency tree của app là nội dung quan tâm. Bạn có thể dùng path tương đối `-pl app` nếu đang đứng tại root và module nằm trong thư mục `app/`.
+`-pl :app` uses the artifactId to select project `app` in the reactor; only `app`'s dependency tree remains of interest. You can use relative path `-pl app` when standing at root and the module sits in `app/`.
 
-### 8.2. Build cả những module mà app cần
+### 8.2. Building Also the Modules Needed by `app`
 
 ```bash
 mvn -B -pl :app -am clean package
 ```
 
-`-am` (*also-make*) đưa các **reactor project dependencies cần thiết** vào tập build, giúp không phải cài `core` trước cho một lần **package** app qua reactor. Tùy cấu trúc project, parent/aggregator có thể cũng thuộc tập chọn, nên hãy đọc phần `Reactor Build Order`/`Reactor Summary` thay vì tự đếm số lần goal.
+`-am` (*also-make*) adds the **required reactor project dependencies** to the build set, avoiding needing to install `core` beforehand for a reactor **`package`** of `app`. Depending on project structure, parent/aggregator may also be included in the selection, so read `Reactor Build Order`/`Reactor Summary` instead of guessing goal counts.
 
-Một điểm đáng nhớ: `-am` không có nghĩa mọi module trong repo đều được build. Nó chọn **những module cần để build mục tiêu**, không phải một flag “build everything”.
+A point worth remembering: `-am` does not mean every module in the repo is built. It selects **the modules needed to build the target**, not a "build everything" flag.
 
-## 9. Thực nghiệm 2: aggregator goal help:effective-pom
+## 9. Experiment 2: Aggregator Goal `help:effective-pom`
 
-Dùng một plugin goal được tài liệu chính thức đánh dấu aggregator:
+Use a plugin goal officially marked as an aggregator:
 
 ```bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom
 ```
 
-Đặc điểm:
+Characteristics:
 
-- `help:effective-pom` có thuộc tính **Executes as an aggregator goal**.
-- Khi gọi trực tiếp từ root của reactor trong Maven 3, đây là **một aggregator goal invocation**, khác với `dependency:tree` per-project.
-- Nội dung do plugin xuất ra có thể cung cấp effective POM/model với parent inheritance và active profiles; định dạng/vị trí output phụ thuộc option/phiên bản.
-- Không kết luận “chỉ có một project được xử lý” chỉ vì goal được gọi một lần: aggregator có thể **đọc nhiều projects** trong reactor.
+- `help:effective-pom` has the attribute **Executes as an aggregator goal**.
+- When invoked directly from the reactor root in Maven 3, this is **one aggregator goal invocation**, unlike per-project `dependency:tree`.
+- Plugin output can show effective POMs/models with parent inheritance and active profiles; formatting and location depend on options/versions.
+- Do not conclude "only one project was processed" just because the goal ran once: an aggregator can **read multiple projects** in the reactor.
 
-Bạn có thể chạy:
+You can run:
 
 ```bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:describe -Dplugin=org.apache.maven.plugins:maven-help-plugin:3.5.2 -Dgoal=effective-pom -Ddetail
 ```
 
-Goal `help:describe` cũng là aggregator goal. Nó giúp tìm metadata và parameters của goal đích. Tuy nhiên output mô tả có thể không in đúng một dòng `aggregator=true` ở tất cả phiên bản; trang documentation HTML của từng goal (xem tài liệu tham khảo) là nguồn rõ ràng hơn.
+Goal `help:describe` is also an aggregator goal. It helps inspect metadata and parameters of the target goal. However, describe output may not print an exact `aggregator=true` line in all versions; the HTML documentation page for each goal (see references) is a clearer source.
 
-### 9.1. Số lần gọi goal khác số module hiện diện trong report
+### 9.1. Number of Goal Invocations Differs from Number of Modules in Report
 
-Ví dụ `help:effective-pom` có thể ghi thông tin của nhiều modules trong một lần gọi, còn `dependency:tree` có thể tạo nhiều mục nhỏ trong terminal. Đừng dùng số dòng log hoặc số file đầu ra như thước đo duy nhất.
+For instance, `help:effective-pom` can write information for many modules in a single invocation, whereas `dependency:tree` can print multiple small sections in the terminal. Never use log line counts or output file counts as the sole metric.
 
-**Cần tách ba câu hỏi** khi điều tra:
+**Separate three questions** when investigating:
 
-1. **Execution count:** Maven gọi goal bao nhiêu lần?
-2. **Input scope:** goal nhận ngữ cảnh module hiện tại hay tập reactor projects?
-3. **Output layout:** goal tạo một file, nhiều file, một bảng hay console output?
+1. **Execution count:** How many times does Maven invoke the goal?
+2. **Input scope:** Does the goal receive the current module context or the reactor projects set?
+3. **Output layout:** Does the goal create one file, multiple files, one table, or console output?
 
-Flag aggregator chủ yếu ảnh hưởng execution semantics; plugin implementation và cấu hình quyết định phần lớn input/output thực tế.
+The `aggregator` flag primarily affects execution semantics; plugin implementation and configuration govern most actual input/output behavior.
 
-## 10. Thực nghiệm 3: thay đổi tập reactor bằng CLI flags
+## 10. Experiment 3: Changing the Reactor Set with CLI Flags
 
-Các flags quan trọng:
+Important flags:
 
-| Flag | Tên dài | Công dụng |
+| Flag | Long name | Purpose |
 | --- | --- | --- |
-| `-pl` | `--projects` | Chọn project/module cần build |
-| `-am` | `--also-make` | Thêm reactor dependencies của projects đã chọn |
-| `-amd` | `--also-make-dependents` | Thêm các projects phụ thuộc vào project đã chọn |
-| `-N` | `--non-recursive` | Chỉ xử lý project hiện tại, không recurse `<modules>` |
-| `-rf` | `--resume-from` | Tiếp tục reactor từ một project chỉ định |
-| `-T` | `--threads` | Build multi-module với parallel threads (khi phù hợp) |
-| `-ff` | `--fail-fast` | Dừng sớm ở lỗi đầu tiên (thường là mặc định) |
-| `-fae` | `--fail-at-end` | Tiếp tục các module có thể build rồi báo lỗi cuối |
-| `-f` | `--file` | Chọn POM file đầu vào |
+| `-pl` | `--projects` | Selects projects/modules to build |
+| `-am` | `--also-make` | Adds reactor dependencies of selected projects |
+| `-amd` | `--also-make-dependents` | Adds projects depending on selected projects |
+| `-N` | `--non-recursive` | Processes only the current project without recursing into `<modules>` |
+| `-rf` | `--resume-from` | Resumes reactor from a specified project |
+| `-T` | `--threads` | Builds multi-module projects with parallel threads (when appropriate) |
+| `-ff` | `--fail-fast` | Stops early on first failure (usually default) |
+| `-fae` | `--fail-at-end` | Continues building remaining independent modules and reports failure at the end |
+| `-f` | `--file` | Selects the input POM file |
 
-Thử từ root:
+Try from root:
 
 ```bash
 mvn -B -pl :core clean package
@@ -557,40 +557,40 @@ mvn -B -pl :core -amd clean package
 mvn -N validate
 ```
 
-**Phân tích:**
+**Analysis:**
 
-- `-pl :core`: chọn module `core`, không bắt buộc chạy `app`.
-- `-pl :app -am`: chọn `app` và upstream reactor dependencies cần thiết, đặc biệt `core`.
-- `-pl :core -amd`: chọn `core` và **dependents** của nó, trong ví dụ có `app`. Quan hệ build có thể cần thêm những project khác theo cấu trúc reactor.
-- `-N`: chỉ root `pom` project, không xây `core`/`app`.
+- `-pl :core`: selects module `core`, without requiring `app` to run.
+- `-pl :app -am`: selects `app` and required upstream reactor dependencies, notably `core`.
+- `-pl :core -amd`: selects `core` and its **dependents**, which in this example includes `app`. Build relationships may pull in additional projects depending on reactor structure.
+- `-N`: only the root `pom` project, without building `core`/`app`.
 
-### 10.1. `-N` với aggregator goal không phải tổng hợp toàn dự án
+### 10.1. `-N` with an Aggregator Goal Does Not Aggregate the Whole Project
 
 ```bash
 mvn -N org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom
 ```
 
-Đây vẫn là **aggregator goal**, nhưng Maven đang ở **non-recursive build**. Tập reactor projects mà nó nhận bị giới hạn. Không thể chỉ nhìn tên goal `aggregate` rồi suy ra nó đã thấy mọi module trong repository.
+This is still an **aggregator goal**, yet Maven is in a **non-recursive build**. The set of reactor projects it receives is restricted. You cannot look at a goal name containing `aggregate` and infer it saw every module in the repository.
 
-Nếu muốn tổng hợp toàn reactor, hãy gọi từ root với tập modules đúng và không dùng `-N` hoặc `-pl` hạn chế ngoài chủ đích. Nếu chỉ cần báo cáo một nhóm modules, chọn nhóm phù hợp và kiểm tra cách plugin xử lý selection.
+If you want to aggregate the entire reactor, invoke from root with the right modules set and without unintended `-N` or `-pl` restrictions. If you only want a report for a subset of modules, select the right subset and check how the plugin handles selection.
 
-### 10.2. `-rf` không phải công tắc tự phục hồi đầy đủ
+### 10.2. `-rf` Is Not a Full Auto-Recovery Switch
 
-Ví dụ sau khi lỗi ở `app`:
+For example, after a failure in `app`:
 
 ```bash
 mvn -rf :app package
 ```
 
-`-rf` chọn nơi bắt đầu lại trong reactor; nó **không tự đảm bảo** những module cần thiết đã được build/install đúng và không tự phục hồi mọi artifact còn thiếu. Với module phụ thuộc vào `core`, nếu local repository chưa có `core` đúng version, có thể cần `-am` hoặc build/install prerequisites theo quy tắc Maven của version bạn đang dùng.
+`-rf` chooses where to resume in the reactor; it **does not automatically guarantee** prerequisite modules were built/installed properly and does not restore missing artifacts. For a module depending on `core`, if the local repository lacks the right version of `core`, you may need `-am` or to build/install prerequisites per the rules of your Maven version.
 
-Maven 3 và Maven 4 có khác biệt về reactor/resume behaviors; đừng giả định mọi kết hợp `-rf`, `-pl`, `-am` đều cho kết quả giống nhau ở mọi bản Maven.
+Maven 3 and Maven 4 differ in reactor/resume behaviors; do not assume every combination of `-rf`, `-pl`, and `-am` yields identical results across all Maven releases.
 
-## 11. Nếu đang phát triển Maven plugin riêng
+## 11. If You Are Developing Your Own Maven Plugin
 
-Đối với tác giả plugin, mỗi Maven goal thường là một Java class **Mojo**, với annotation `org.apache.maven.plugins.annotations.Mojo`.
+For plugin authors, each Maven goal is normally a **Mojo** Java class annotated with `org.apache.maven.plugins.annotations.Mojo`.
 
-**Fragment minh họa ý tưởng**, không phải một plugin hoàn chỉnh có POM/plugin descriptor/packaging:
+**Conceptual illustrative fragment**, not a complete plugin with POM/plugin descriptor/packaging:
 
 ```java
 @Mojo(name = "summary", aggregator = true, threadSafe = false)
@@ -608,7 +608,7 @@ public final class SummaryMojo extends AbstractMojo {
 }
 ```
 
-Các imports tương ứng (chỉ minh họa, không phải code tự chạy):
+Matching imports (illustrative only, not standalone runnable code):
 
 ```java
 import org.apache.maven.execution.MavenSession;
@@ -618,66 +618,66 @@ import org.apache.maven.plugins.annotations.Mojo;
 import org.apache.maven.plugins.annotations.Parameter;
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `name = "summary"` đăng ký goal `myplugin:summary` nếu class nằm trong một Maven plugin được đóng gói và phát hành đúng cách.
-- `aggregator = true` là thông tin để Maven xử lý Mojo như aggregator trong **ngữ cảnh được hỗ trợ**.
-- `session.getProjects()` lấy các MavenProjects được MavenSession ghi nhận; danh sách có thể khác nếu người dùng chọn subset reactor bằng `-pl` hoặc dùng `-N`.
-- `threadSafe = false` **không** nói Mojo có thể chạy parallel an toàn; cờ này tách biệt với aggregator.
-- Plugin cần dependency/plugin API, Maven plugin annotations, packaging và plugin descriptor generation đúng để chạy. Đoạn code chỉ giúp hình dung metadata, **không phải project Java 17 runnable độc lập**.
+- `name = "summary"` registers goal `myplugin:summary` if the class resides in a properly packaged and published Maven plugin.
+- `aggregator = true` tells Maven to treat the Mojo as an aggregator in **supported contexts**.
+- `session.getProjects()` retrieves the `MavenProject`s recorded by `MavenSession`; the list can change if the user selects a reactor subset with `-pl` or passes `-N`.
+- `threadSafe = false` **does not** claim the Mojo can run safely in parallel; this flag is separate from `aggregator`.
+- A plugin requires proper dependencies/plugin API, Maven plugin annotations, packaging, and plugin descriptor generation to run. This snippet only illustrates metadata; it is **not a standalone runnable Java 17 project**.
 
-Muốn viết goal **per-module**, thường để `aggregator=false` (mặc định) và lấy `MavenProject` hiện tại bằng injection. Muốn goal tổng hợp thật, bạn phải **tự code logic đọc projects, kiểm tra/thu thập kết quả và tạo report**. Chỉ thêm annotation không sinh report.
+To write a **per-module** goal, leave `aggregator=false` (the default) and inject the current `MavenProject`. To make a goal truly aggregate data, you must **write the logic yourself to read projects, inspect/collect results, and generate reports**. Adding the annotation alone generates no reports.
 
-### 11.1. Aggregator không đồng nghĩa thread-safe
+### 11.1. Aggregator Does Not Mean Thread-Safe
 
-Maven có thể chạy reactor với:
+Maven can run a reactor with:
 
 ```bash
 mvn -T 2 clean verify
 ```
 
-Đây là ví dụ build parallel, không khuyến khích bật mặc định trước khi kiểm tra plugin compatibility. Các Mojos có metadata `threadSafe` mới tuyên bố hỗ trợ concurrent execution. Aggregator goal có thể cần quyền đọc/ghi reactor-wide và có thể làm các tác vụ khác chờ khóa để tránh race conditions; Maven 3 đã có các cảnh báo loại **aggregator mojo requires exclusive access** trong một số parallel builds.
+This is a parallel build example, not recommended as a default before checking plugin compatibility. Only Mojos with `threadSafe` metadata declare concurrent execution support. An aggregator goal may need reactor-wide read/write access and force other tasks to wait on locks to prevent race conditions; Maven 3 can emit warnings like **aggregator mojo requires exclusive access** in certain parallel builds.
 
-**Không xem thông báo chờ lock như bằng chứng goal bị thực thi hai lần hoặc deadlock ngay lập tức.** Xem build logs, timeline, plugin metadata và thử tuần tự khi cần. Khi ghi chung một output directory từ nhiều modules, phải có chiến lược đồng bộ riêng.
+**Do not treat a lock-waiting notice as proof a goal ran twice or deadlocked immediately.** Inspect build logs, timelines, plugin metadata, and test sequentially when needed. When writing to a shared output directory across modules, implement an explicit synchronization strategy.
 
-## 12. Khi nào nên chạy report tổng hợp ở CI?
+## 12. When Should Aggregated Reports Run in CI?
 
-Một workflow an toàn và dễ hiểu cho Maven 3:
+A safe and clear workflow for Maven 3:
 
 ```bash
 mvn -B clean verify
 mvn -B org.apache.maven.plugins:maven-javadoc-plugin:3.12.0:aggregate
 ```
 
-Lệnh đầu build/verify **các module đã chọn** theo reactor. Lệnh thứ hai mới gọi goal tổng hợp docs từ root. Cách tách này có ưu điểm:
+The first command builds/verifies **selected modules** in the reactor. The second invokes the doc-aggregation goal from root. This separation has clear advantages:
 
-1. Reports không chạy khi nhiều child modules còn chưa compile.
-2. Dễ xác định **tập reactor** cho cả hai lệnh, tránh gọi ở một module con ngẫu nhiên.
-3. Debug đơn giản: build lỗi ở bước 1 khác với Javadoc/report lỗi ở bước 2.
-4. Không vô tình bind aggregator goal vào `verify` của mọi module chỉ vì parent POM inheritance.
-5. Có thể lưu artifacts/caches/logs trước khi chạy docs.
+1. Reports do not run while child modules are not yet compiled.
+2. It is easy to control the **reactor set** for both commands, avoiding invoking from a random submodule.
+3. Simpler debugging: build failures in step 1 stay separate from Javadoc/report errors in step 2.
+4. Avoids accidentally binding an aggregator goal into every module's `verify` via parent POM inheritance.
+5. Artifacts/caches/logs can be preserved before running docs.
 
-**Giới hạn:** `javadoc:aggregate` có thể fork phase `compile`; nó cần JDK có Javadoc Tool, source Java hợp lệ và dependencies. Với site reports, cấu hình `reporting`/Site Plugin có đường chạy khác; đừng coi hai lệnh trên là cách duy nhất cho mọi tổ chức. Nếu pipeline có nhiều modules và muốn một report thật sự toàn reactor, cần xem **tài liệu đúng version của goal** và xác định nơi xuất output.
+**Limitations:** `javadoc:aggregate` can fork the `compile` phase; it requires a JDK with the Javadoc tool, valid Java sources, and dependencies. For site reports, `reporting`/Site Plugin configuration takes a different execution path; do not treat those two commands as the sole pattern for every organization. In multi-module pipelines wanting a true reactor-wide report, check **documentation for the exact goal version** and verify output locations.
 
-### 12.1. Nếu chỉ cần thông tin một module
+### 12.1. When You Only Need Info for One Module
 
-Đừng dùng aggregator goal cho mọi tác vụ. Ví dụ muốn xem dependency của `app`:
+Do not use an aggregator goal for every task. For example, to inspect `app`'s dependencies:
 
 ```bash
 mvn -pl :app org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ```
 
-Muốn compile `core` và các module cần nó:
+To compile `core` and modules needing it—or `app` and its prerequisites:
 
 ```bash
 mvn -B -pl :app -am compile
 ```
 
-Chọn đúng scope thường nhanh hơn và không tạo report dư. Nếu goal per-module có tham số output file, hãy bảo đảm đường dẫn **module-relative** như `${project.build.directory}` thay vì hardcode một đường dẫn chung cho mọi module.
+Choosing the right scope is usually faster and avoids redundant reports. If a per-module goal has an output file parameter, make sure paths are **module-relative** such as `${project.build.directory}` instead of hardcoding a single shared path across modules.
 
-### 12.2. Root-only lifecycle binding khi cần thiết
+### 12.2. Root-Only Lifecycle Binding When Necessary
 
-Một số build cần tác vụ **chỉ ở root**, nhưng không nhất thiết là aggregator goal. Có thể hạn chế inheritance:
+Some builds need a task **only at root**, without necessarily being an aggregator goal. You can restrict inheritance:
 
 ```xml
 <plugin>
@@ -688,162 +688,162 @@ Một số build cần tác vụ **chỉ ở root**, nhưng không nhất thiế
 </plugin>
 ```
 
-Đây là fragment POM, **không tự bind goal và không tự chạy**. Nếu thật sự bind một goal vào phase, cần thêm `<executions>` phù hợp và kiểm tra tác dụng ở root. `<inherited>false</inherited>` làm hạn chế kế thừa plugin config, **không** chuyển một goal thông thường thành aggregator hay tự dời execution đến cuối reactor.
+This is a POM fragment; **it neither binds a goal nor runs automatically**. If you truly bind a goal to a phase, add appropriate `<executions>` and verify its effect at root. `<inherited>false</inherited>` restricts inheritance of the plugin config; it **does not** turn a regular goal into an aggregator or defer execution to the end of the reactor.
 
-### 12.3. Vì sao không dùng `mvn -N verify` rồi mong có report toàn reactor?
+### 12.3. Why Not Run `mvn -N verify` and Expect a Reactor-Wide Report?
 
-`-N` ngăn Maven đi vào modules. Nó thích hợp kiểm tra riêng root POM hoặc chạy một số thao tác root-only không cần artifacts khác, nhưng **không build children**. Nếu một report cần classes/JARs của `core` và `app`, cần đảm bảo chúng đã build ở bước trước và plugin có cơ chế truy cập chúng.
+`-N` stops Maven from descending into modules. It suits checking only the root POM or running root-only tasks that need no other artifacts, yet it **does not build children**. If a report needs classes/JARs from `core` and `app`, ensure they were built in an earlier step and the plugin has a mechanism to access them.
 
-## 13. Những hiểu nhầm phổ biến
+## 13. Common Misconceptions
 
-| Nhận định dễ sai | Thực tế |
+| Common misconception | Reality |
 | --- | --- |
-| Root POM có `<modules>` thì mọi plugin goal chỉ chạy một lần | Không. Reactor và Mojo aggregator là hai khái niệm khác nhau |
-| Goal aggregator luôn chạy đúng một lần trong mọi cách kích hoạt | Trong Maven 3, **direct CLI** và **lifecycle binding** có khác biệt |
-| Bind aggregator goal vào root `verify` là chạy sau khi mọi child verify xong | Không. Root thường nằm đầu reactor order |
-| `<inherited>false</inherited>` tự hoãn execution đến cuối reactor | Không. Nó ảnh hưởng inheritance, không phải timing |
-| `dependency:tree` gộp tất cả module thành một dependency tree | Không. Goal cho dependency tree **của project** |
-| `help:effective-pom` chỉ biết root POM vì gọi một lần | Không. Aggregator có thể nhìn/hiển thị nhiều project models |
-| `-pl :app` và `-pl :app -am` là như nhau | Không. `-am` thêm reactor prerequisites |
-| `-N` vẫn build toàn bộ `<modules>` | Không. Non-recursive chỉ xử lý project hiện tại |
-| `pluginManagement` quyết định số lần goal được thực thi | Không. Nó quản lý cấu hình/version; invocation còn phụ thuộc binding/CLI |
-| `aggregator=true` tự ghép các JAR modules thành fat JAR | Không. Đó là việc của plugin packaging/assembly/shade riêng |
-| `threadSafe=true` nghĩa goal chạy một lần toàn reactor | Không. Thread safety độc lập với aggregation |
-| `-T` luôn tăng tốc goals aggregator | Không. Locks, dependency order và goal compatibility có thể giới hạn |
-| `pom` packaging không bao giờ chạy bất kỳ plugin nào | Sai. Root POM có default bindings/config/explicit goals phù hợp |
-| Một goal có chữ “aggregate” trong tên thì metadata chắc aggregator | Cần kiểm tra docs của **goal version cụ thể** |
-| Tất cả modules cùng khai báo parent thì automatically là reactor của root | Không. `<modules>` mới chọn reactor từ aggregator |
-| Parent `<modules>` đảm bảo `app` tìm thấy class của `core` khi compile | Không. `app` phải khai báo dependency vào `core` |
-| Goal aggregator bắt buộc sinh đúng một file report | Không. Output layout do plugin quyết định |
-| `-rf` tự giải quyết mọi prerequisite bị thiếu | Không. Cần xem selection, versions, local repo và reactor |
-| Report chạy vào `package` đảm bảo đã đọc artifacts mọi child | Không nếu project chứa execution chưa đợi các child package xong |
-| Chỉ cần nhìn `[INFO]` rồi đếm dòng là biết goal chạy mấy lần | Log format khác nhau; cần hiểu reactor selection, Mojo descriptor và execution binding |
+| Root POM has `<modules>`, so every plugin goal runs only once | No. Reactor and Mojo `aggregator` are two separate concepts |
+| An aggregator goal always runs exactly once regardless of how it is triggered | In Maven 3, **direct CLI** and **lifecycle binding** behave differently |
+| Binding an aggregator goal to root `verify` runs after all children finish `verify` | No. Root usually sits at the start of the reactor order |
+| `<inherited>false</inherited>` defers execution to the end of the reactor | No. It affects inheritance, not timing |
+| `dependency:tree` merges all modules into one dependency tree | No. The goal outputs the dependency tree **of each project** |
+| `help:effective-pom` only knows the root POM because it runs once | No. Aggregators can inspect/display multiple project models |
+| `-pl :app` and `-pl :app -am` are identical | No. `-am` adds reactor prerequisites |
+| `-N` still builds all `<modules>` | No. Non-recursive processes only the current project |
+| `pluginManagement` controls how many times a goal runs | No. It manages config/versions; invocation still depends on bindings/CLI |
+| `aggregator=true` merges module JARs into a fat JAR | No. That is the job of dedicated packaging/assembly/shade plugins |
+| `threadSafe=true` means a goal runs once for the entire reactor | No. Thread safety is independent of aggregation |
+| `-T` always speeds up aggregator goals | No. Locks, dependency order, and goal compatibility can constrain concurrency |
+| `pom` packaging never runs any plugins | False. A root POM can have matching default bindings/configs/explicit goals |
+| Any goal with "aggregate" in its name is guaranteed to have aggregator metadata | Check the docs for that **exact goal version** |
+| All modules declaring the same parent automatically belong to root's reactor | No. `<modules>` defines the reactor from the aggregator |
+| Parent `<modules>` ensures `app` sees `core`'s classes during compilation | No. `app` must declare a dependency on `core` |
+| An aggregator goal must produce a single report file | No. Output layout is decided by the plugin |
+| `-rf` automatically restores all missing prerequisites | No. Check selection, versions, local repo, and reactor state |
+| Reports bound to `package` are guaranteed to read all child artifacts | No if the project contains an execution that runs before children finish packaging |
+| Counting `[INFO]` lines tells you how many times a goal ran | Log formats vary; understand reactor selection, Mojo descriptors, and execution bindings |
 
-## 14. Quy trình chẩn đoán khi goal chạy thừa, thiếu hoặc sai thời điểm
+## 14. Diagnostic Workflow When a Goal Runs Too Many Times, Too Few Times, or at the Wrong Time
 
-### Bước 1 — Xác định phạm vi reactor
+### Step 1 — Identify the Reactor Scope
 
 ```bash
 mvn -version
 mvn -B validate
 ```
 
-Quan sát `Reactor Build Order`/`Reactor Summary` nếu Maven in ra. Xem lệnh có `-N`, `-pl`, `-am`, `-amd`, `-rf`, `-f` hay profile thay đổi module set không.
+Inspect `Reactor Build Order`/`Reactor Summary` if Maven prints them. Check whether `-N`, `-pl`, `-am`, `-amd`, `-rf`, `-f`, or profiles changed the module set.
 
-### Bước 2 — Xem goal metadata
+### Step 2 — Check Goal Metadata
 
-Mở tài liệu goal phiên bản đang dùng, đặc biệt:
+Open the documentation for the exact goal version in use, especially:
 
 - `Executes as an aggregator goal`
 - `Binds by default to the lifecycle phase`
 - `Requires a Maven project`
 - `Requires dependency resolution`
-- `The goal is thread-safe` hoặc không
+- Whether `The goal is thread-safe` or not
 
-Không đoán dựa vào tên plugin; ngay trong một plugin, các goals có thể khác nhau.
+Do not guess from the plugin name; even within one plugin, goals differ.
 
-### Bước 3 — Xem invocation path
+### Step 3 — Check the Invocation Path
 
-Goal được gọi **trực tiếp** bằng `mvn plugin:goal` hay được bind vào lifecycle trong POM? Nếu bị gọi lặp ở nhiều modules, tìm `<executions>` và plugin inheritance. Có khi user vừa bind goal vào `verify` **vừa gọi lại trực tiếp**, khiến hai đường thực thi cùng hoạt động.
+Is the goal invoked **directly** via `mvn plugin:goal` or bound to a lifecycle in the POM? If it runs repeatedly across modules, inspect `<executions>` and plugin inheritance. Sometimes a user both binds a goal to `verify` **and invokes it directly**, causing both execution paths to run.
 
-### Bước 4 — Kiểm tra effective POM của module
+### Step 4 — Inspect the Module's Effective POM
 
 ```bash
 mvn -pl :app org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom
 ```
 
-Đọc phần `<build><plugins>` và `<executions>` của module. Khi mục tiêu là điều tra inheritance, xem POM hiệu lực riêng của root, `core`, `app` và so sánh execution IDs/phases. Không chỉ nhìn POM root rồi suy ra tất cả children giống nhau.
+Read the module's `<build><plugins>` and `<executions>`. When investigating inheritance, inspect the separate effective POMs of root, `core`, and `app`, comparing execution IDs and phases. Do not read only the root POM and assume all children match.
 
-### Bước 5 — Kiểm tra timing và artifacts
+### Step 5 — Check Timing and Artifacts
 
-Nếu goal tổng hợp báo không tìm thấy outputs, xác minh:
+If an aggregating goal reports missing outputs, verify:
 
 ```text
 core/target/core-1.0.0.jar
 app/target/app-1.0.0.jar
 ```
 
-Nếu các file này chưa được tạo khi aggregator root `verify` chạy, vấn đề có thể là **thời điểm gọi**, không phải Java compiler error. Cân nhắc tách `clean verify` và aggregator CLI thành hai bước.
+If those files do not exist yet when root `verify` runs the aggregator, the issue may be **invocation timing**, not a Java compiler error. Consider splitting `clean verify` and the aggregator CLI command into two steps.
 
-### Bước 6 — Xác định scope của report/output
+### Step 6 — Determine Report/Output Scope
 
-Nếu report bị ghi đè hoặc kết quả của nhiều modules vào cùng một đường dẫn:
+If reports overwrite one another or multiple modules write to the same path:
 
-- Tác vụ per-module nên dùng output dưới module `${project.build.directory}`.
-- Tác vụ tổng hợp cần thư mục báo cáo riêng và quy tắc ghi file để tránh race/overwrite.
-- Với parallel `-T`, xem thread-safety và giới hạn khóa của plugin.
-- Đừng tắt kiểm tra lỗi hoặc bỏ qua modules để làm report “đủ xanh”.
+- Per-module tasks should output under module `${project.build.directory}`.
+- Aggregated tasks need a dedicated report directory and file-writing rules to avoid races/overwrites.
+- For parallel `-T`, check plugin thread-safety and locking limits.
+- Never disable error checks or skip modules just to turn a report "green."
 
-## 15. Bài tự kiểm tra
+## 15. Self-Check Quiz
 
-**Câu 1.** Root POM có `<modules>core,app</modules>`. Nếu gọi `mvn dependency:tree`, có nghĩa một dependency tree chung của cả project?  
-**Đáp án:** Không. `dependency:tree` là goal theo project; nó tạo kết quả trong ngữ cảnh từng reactor project được chọn.
+**Question 1.** Root POM has `<modules>core,app</modules>`. If you run `mvn dependency:tree`, does it produce one shared dependency tree for the entire project?  
+**Answer:** No. `dependency:tree` is a per-project goal; it produces output in the context of each selected reactor project.
 
-**Câu 2.** `help:effective-pom` được docs đánh dấu aggregator. Gọi trực tiếp từ root reactor Maven 3 có điểm gì khác?  
-**Đáp án:** Đây là một aggregator goal invocation thay vì một execution trên mỗi module.
+**Question 2.** `help:effective-pom` is marked as an aggregator in docs. What is different when invoking it directly from a Maven 3 reactor root?  
+**Answer:** It runs as a single aggregator goal invocation rather than one execution per module.
 
-**Câu 3.** Nếu goal `aggregator=true` được bind vào `verify` trong parent POM, có luôn chỉ chạy đúng một lần?  
-**Đáp án:** Không. Lifecycle binding có thể chạy ở từng module nhận execution. `aggregator=true` không tự ngăn kế thừa/lặp.
+**Question 3.** If a goal with `aggregator=true` is bound to `verify` in a parent POM, will it always run only once?  
+**Answer:** No. Lifecycle bindings can run in each module receiving the execution. `aggregator=true` does not automatically prevent inheritance/repetition.
 
-**Câu 4.** Đặt `<inherited>false</inherited>` vào plugin config có đảm bảo aggregator chạy sau các child build không?  
-**Đáp án:** Không. Nó hạn chế inheritance; timing vẫn theo phase của project chứa execution.
+**Question 4.** Does adding `<inherited>false</inherited>` to plugin config guarantee the aggregator runs after child builds?  
+**Answer:** No. It restricts inheritance; timing still follows the phase of the project holding the execution.
 
-**Câu 5.** Nếu CI cần aggregated Javadoc từ classes mọi modules, chọn workflow nào dễ hiểu ở Maven 3?  
-**Đáp án:** Build/verify toàn reactor trước; sau đó gọi `javadoc:aggregate` trực tiếp ở một invocation riêng từ root.
+**Question 5.** If CI needs aggregated Javadoc across all modules' classes, which workflow is clearest in Maven 3?  
+**Answer:** Build/verify the full reactor first; then invoke `javadoc:aggregate` directly in a separate invocation from root.
 
-**Câu 6.** `-pl :app -am` khác `-pl :app` như thế nào?  
-**Đáp án:** `-am` thêm reactor prerequisites của `app`, gồm `core` trong bài ví dụ.
+**Question 6.** How does `-pl :app -am` differ from `-pl :app`?  
+**Answer:** `-am` adds reactor prerequisites of `app`, including `core` in the sample project.
 
-**Câu 7.** Dùng `-N` ở root rồi gọi aggregator goal, có chắc đọc tất cả child projects không?  
-**Đáp án:** Không. `-N` chọn non-recursive reactor, giới hạn tập projects mà goal nhìn thấy.
+**Question 7.** If you pass `-N` at root and run an aggregator goal, is it guaranteed to read all child projects?  
+**Answer:** No. `-N` selects a non-recursive reactor, restricting the project set visible to the goal.
 
-**Câu 8.** Root `packaging=pom` có tự tạo một JAR chứa `core` và `app` không?  
-**Đáp án:** Không. Mỗi JAR module đóng gói riêng; cần assembly/shade hoặc công cụ phù hợp nếu muốn artifact kết hợp.
+**Question 8.** Does a root `packaging=pom` automatically produce a JAR containing `core` and `app`?  
+**Answer:** No. Each JAR module packages separately; assembly/shade or a dedicated tool is needed for a combined artifact.
 
-**Câu 9.** `threadSafe` và `aggregator` có cùng nghĩa không?  
-**Đáp án:** Không. Thread-safe nói về concurrent execution; aggregator nói về reactor/multi-project execution semantics.
+**Question 9.** Do `threadSafe` and `aggregator` mean the same thing?  
+**Answer:** No. Thread-safe refers to concurrent execution; aggregator refers to reactor/multi-project execution semantics.
 
-**Câu 10.** App import `Greeter` nhưng chỉ có root `<modules><module>core</module>...`. Vì sao compile có thể lỗi?  
-**Đáp án:** Vì `<modules>` không tự thêm `core` vào app classpath; `app/pom.xml` cần `<dependency>` tới `core`.
+**Question 10.** `app` imports `Greeter`, yet only root `<modules><module>core</module>...` exists. Why can compilation fail?  
+**Answer:** Because `<modules>` does not automatically add `core` to `app`'s classpath; `app/pom.xml` needs a `<dependency>` on `core`.
 
-**Câu 11.** `-pl :core -amd` có nghĩa gì?  
-**Đáp án:** Chọn `core` và các reactor modules phụ thuộc vào `core`, trong ví dụ có `app`.
+**Question 11.** What does `-pl :core -amd` mean?  
+**Answer:** Selects `core` and reactor modules depending on `core`, which in the example includes `app`.
 
-**Câu 12.** Một aggregator goal sinh nhiều file HTML. Có phải chắc chắn Maven đã gọi goal nhiều lần?  
-**Đáp án:** Không. Output layout là quyết định của plugin; phải xác minh invocation count riêng.
+**Question 12.** An aggregator goal generates multiple HTML files. Does that prove Maven invoked the goal multiple times?  
+**Answer:** No. Output layout is determined by the plugin; invocation count must be verified separately.
 
-## 16. Checklist khi thiết kế plugin execution trong multi-module
+## 16. Checklist When Designing Plugin Executions in Multi-Module Builds
 
-- [ ] Đã xác định **goal name + plugin version** trước khi đưa vào POM/CI.
-- [ ] Đã đọc metadata **aggregator** của goal; không đoán từ tên.
-- [ ] Đã phân biệt **gọi goal trực tiếp** và **gắn goal vào phase**.
-- [ ] Đã biết root aggregator POM và parent POM có thể là cùng file nhưng là hai quan hệ độc lập.
-- [ ] Đã xác định reactor selection từ `-pl`, `-am`, `-N`, `-rf`, `-f` và profiles.
-- [ ] Đã xác minh `app` khai báo dependency vào `core` thật sự.
-- [ ] Goals per-module ghi output riêng mỗi module, không đè vào cùng một file vô ý.
-- [ ] Aggregated report chỉ chạy khi dữ liệu mọi module cần đọc đã sẵn sàng.
-- [ ] Không dùng `aggregator=true` làm thay thế cho việc tự code logic tổng hợp report.
-- [ ] Nếu binding ở parent, đã kiểm tra inheritance và execution count ở children.
-- [ ] Với CI Maven 3, ưu tiên **hai invocation** cho build rồi report khi timing quan trọng.
-- [ ] Không bật `-T` trước khi kiểm tra goal thread safety và locking.
-- [ ] `help:effective-pom`, `dependency:tree` và logs được kiểm tra trên cùng bộ flags.
-- [ ] Kiểm tra Maven 3/4 version để tránh suy diễn các tính năng lifecycle/reactor khác thế hệ.
-- [ ] Chạy build Java 17 đầy đủ và xác nhận stdout `app -> Hello from core`.
+- [ ] Identified **goal name + plugin version** before adding to POM/CI.
+- [ ] Read the goal's **aggregator** metadata; did not guess from its name.
+- [ ] Distinguished **direct goal invocation** from **phase binding**.
+- [ ] Recognized that root aggregator POM and parent POM may share a file yet are two independent relationships.
+- [ ] Checked reactor selection from `-pl`, `-am`, `-N`, `-rf`, `-f`, and profiles.
+- [ ] Verified `app` declares an actual dependency on `core`.
+- [ ] Per-module goals write outputs per module rather than accidentally overwriting one shared path.
+- [ ] Aggregated reports run only once all module data they read is ready.
+- [ ] Did not treat `aggregator=true` as a substitute for implementing report aggregation logic.
+- [ ] If bound in a parent, verified inheritance and execution count in children.
+- [ ] In Maven 3 CI, preferred **two invocations** (build then report) when timing matters.
+- [ ] Did not enable `-T` before checking goal thread safety and locking.
+- [ ] Verified `help:effective-pom`, `dependency:tree`, and logs with the exact same flags.
+- [ ] Checked Maven 3/4 versions to avoid extrapolating lifecycle/reactor features across generations.
+- [ ] Ran the full Java 17 build and confirmed stdout `app -> Hello from core`.
 
-## 17. Tài liệu chính thức để đào sâu
+## 17. Official Resources for Deeper Study
 
 1. [Apache Maven — Guide to Working with Multiple Modules (Maven 3)](https://maven.apache.org/guides/mini/guide-multiple-modules.html)
 2. [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
-3. [Apache Maven — Introduction to the POM: Aggregation và Inheritance](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html)
+3. [Apache Maven — Introduction to the POM: Aggregation and Inheritance](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html)
 4. [Apache Maven — Guide to Configuring Plugins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html)
-5. [Apache Maven Help Plugin — help:effective-pom, goal aggregator](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html)
-6. [Apache Maven Help Plugin — help:describe, goal aggregator](https://maven.apache.org/plugins/maven-help-plugin/describe-mojo.html)
-7. [Apache Maven Dependency Plugin — dependency:tree, goal theo project](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html)
-8. [Apache Maven Javadoc Plugin — javadoc:aggregate, goal aggregator](https://maven.apache.org/plugins/maven-javadoc-plugin/aggregate-mojo.html)
+5. [Apache Maven Help Plugin — help:effective-pom, aggregator goal](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html)
+6. [Apache Maven Help Plugin — help:describe, aggregator goal](https://maven.apache.org/plugins/maven-help-plugin/describe-mojo.html)
+7. [Apache Maven Dependency Plugin — dependency:tree, per-project goal](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html)
+8. [Apache Maven Javadoc Plugin — javadoc:aggregate, aggregator goal](https://maven.apache.org/plugins/maven-javadoc-plugin/aggregate-mojo.html)
 9. [Apache Maven — Maven Plugin Descriptor / aggregator Metadata](https://maven.apache.org/ref/4-LATEST/compat/maven-plugin-api/plugin.html)
 10. [Apache Maven — Aggregator Plugins historical design](https://cwiki.apache.org/confluence/spaces/MAVENOLD/pages/9798429/Aggregator%2BPlugins)
 11. [Apache Maven JIRA — MNG-6336: Aggregator Mojo in lifecycle](https://issues.apache.org/jira/browse/MNG-6336)
 12. [Apache Maven — Maven 4 Multiple Subprojects Guide](https://maven.apache.org/guides/mini/guide-multiple-subprojects-4.html)
 13. [MojoHaus Exec Maven Plugin — exec:java](https://www.mojohaus.org/exec-maven-plugin/java-mojo.html)
 
-**Ghi nhớ cuối bài:** Trong Maven 3, `aggregator=true` của một Mojo giúp goal được gọi **một lần khi direct CLI trên reactor**. Nhưng lifecycle binding, inheritance, reactor selection và thời điểm build của từng project vẫn quyết định điều gì thật sự xảy ra. Muốn báo cáo tổng hợp sau khi mọi module build xong, hãy thiết kế **đúng cả phạm vi lẫn thời điểm**, không chỉ trông vào tên `aggregate`.
+**Final takeaway:** In Maven 3, `aggregator=true` on a Mojo allows a goal to run **once during direct CLI invocation on a reactor**. However, lifecycle bindings, inheritance, reactor selection, and per-project build timing still govern what actually happens. To produce an aggregated report after all modules finish building, design **both scope and timing properly**, rather than relying solely on the word `aggregate`.

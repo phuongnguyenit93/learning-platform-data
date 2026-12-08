@@ -1,33 +1,33 @@
-# Danh sách kề có thứ tự, tập kề và kiểm tra cạnh tồn tại
+# Ordered Adjacency Lists, Adjacency Sets, and Edge Existence Checks
 
-> **Chương:** Biểu diễn đồ thị  
-> **Học phần:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
+> **Chapter:** Graph Representations  
+> **Module:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
 
-Khi lưu một đồ thị, ta thường cần làm ba việc: duyệt các đỉnh kề của một đỉnh, kiểm tra hai đỉnh có nối với nhau hay không, và cập nhật cạnh khi đồ thị thay đổi. Một **danh sách kề** (*adjacency list*) lưu các láng giềng theo một thứ tự xác định; một **tập kề** (*adjacency set*) lưu các láng giềng dưới dạng tập hợp để kiểm tra thành viên nhanh. Hai cách biểu diễn có cùng ý nghĩa đồ thị nhưng có đặc tính thao tác khác nhau.
+When storing a graph, we frequently need to do three things: iterate a vertex's adjacent vertices, check whether two vertices are connected, and update edges as the graph changes. An **adjacency list** stores neighbors in a defined order; an **adjacency set** stores neighbors as a set for fast membership checks. Both representations convey the same graph meaning yet have different operational characteristics.
 
-Nếu chỉ dùng danh sách, việc kiểm tra một cạnh thường phải quét danh sách láng giềng. Nếu chỉ dùng tập, việc duyệt thường không có thứ tự mà ứng dụng có thể dựa vào. Một thiết kế kết hợp **danh sách có thứ tự và tập thành viên** giữ được thứ tự duyệt đồng thời hỗ trợ kiểm tra cạnh trung bình trong thời gian hằng số.
+Using only a list means checking an edge typically requires scanning the neighbor list. Using only a set means iteration lacks an order an application might rely on. A hybrid design combining an **ordered list and a membership set** preserves iteration order while supporting average constant-time edge checks.
 
-Bài học phân biệt rõ thứ tự chèn và thứ tự sắp xếp, đồ thị có hướng/vô hướng, quy tắc xử lý cạnh trùng và self-loop, cách duy trì bất biến khi thêm/xóa cạnh, cài đặt Python/C++, và chi phí theo bậc đỉnh. Mục tiêu là chọn cách biểu diễn phù hợp với truy vấn thực tế trong phạm vi `COMPUTER_SCIENCE_DATA_STRUCTURES`.
+This lesson clearly distinguishes insertion order from sorted order, directed/undirected graphs, rules for handling duplicate edges and self-loops, maintaining invariants on edge additions/removals, Python/C++ implementations, and costs in terms of vertex degree. The goal is to choose the right representation for real-world queries within `COMPUTER_SCIENCE_DATA_STRUCTURES`.
 
-## 1. Đồ thị và quan hệ kề
+## 1. Graphs and Adjacency Relations
 
-Đồ thị được ký hiệu:
+A graph is denoted:
 
 \[
 G=(V,E),
 \]
 
-trong đó `V` là tập đỉnh (*vertices*) và `E` là tập cạnh (*edges*). Với đồ thị có hướng, một cạnh là cung có thứ tự `(u,v)`; với đồ thị vô hướng, cạnh `{u,v}` không phân biệt đầu mút.
+where `V` is the vertex set and `E` is the edge set. In a directed graph, an edge is an ordered arc `(u,v)`; in an undirected graph, edge `{u,v}` makes no distinction between endpoints.
 
-Các đỉnh `u` và `v` được gọi là kề nhau nếu có cạnh nối chúng. Tập láng giềng của `u` là:
+Vertices `u` and `v` are adjacent if an edge connects them. The neighbor set of `u` is:
 
 \[
 Adj(u)=\{v\in V\mid (u,v)\in E\}
 \]
 
-với đồ thị có hướng theo quy ước cạnh đi ra từ `u`. Với đồ thị vô hướng, `v\in Adj(u)` tương đương `u\in Adj(v)`.
+for directed graphs under the outgoing-edge convention from `u`. For undirected graphs, `v\in Adj(u)` is equivalent to `u\in Adj(v)`.
 
-Ví dụ đồ thị vô hướng:
+Undirected graph example:
 
 ```text
        A ----- B
@@ -42,17 +42,17 @@ Adj(D) = {B, C, E}
 Adj(E) = {D}
 ```
 
-Bậc của đỉnh `u` trong đồ thị vô hướng đơn không có self-loop là số láng giềng:
+The degree of vertex `u` in a simple loopless undirected graph is its neighbor count:
 
 \[
 deg(u)=|Adj(u)|.
 \]
 
-Trong đồ thị có hướng, ta phân biệt bậc ra `outdeg(u)` và bậc vào `indeg(u)`. Danh sách kề thường lưu các đỉnh đi tới từ `u`; muốn truy vấn nhanh bậc vào hoặc các cạnh đi vào, có thể cần thêm biểu diễn ngược.
+In a directed graph, we distinguish out-degree `outdeg(u)` and in-degree `indeg(u)`. An adjacency list typically stores vertices reachable from `u`; fast in-degree or incoming-edge queries may require an additional reverse representation.
 
-## 2. Danh sách kề có thứ tự
+## 2. Ordered Adjacency Lists
 
-Một danh sách kề lưu các láng giềng trong một list/vector. Ví dụ:
+An adjacency list stores neighbors in a list/vector. Example:
 
 ```python
 adj = {
@@ -64,58 +64,58 @@ adj = {
 }
 ```
 
-Danh sách có thể mang một trong hai ý nghĩa thứ tự thường gặp:
+Lists commonly carry one of two ordering meanings:
 
-- **Thứ tự chèn:** láng giềng xuất hiện theo thứ tự cạnh được thêm vào đồ thị.
-- **Thứ tự sắp xếp:** láng giềng luôn được giữ theo một comparator, chẳng hạn tăng dần theo mã đỉnh.
+- **Insertion order:** neighbors appear in the order edges were added to the graph.
+- **Sorted order:** neighbors are always maintained according to a comparator, such as ascending vertex ID.
 
-Hai quy ước này không giống nhau. Thứ tự chèn thuận tiện khi cần tái tạo lịch sử nhập dữ liệu hoặc muốn duyệt theo thứ tự thêm cạnh. Thứ tự sắp xếp hữu ích khi kết quả duyệt cần ổn định, dễ so sánh hoặc cần quy tắc phá hòa rõ ràng.
+These two conventions are not the same. Insertion order is convenient when reconstructing input history or traversing in edge-insertion order. Sorted order is useful when traversal results must be deterministic, easily comparable, or require clear tie-breaking rules.
 
-### 2.1. Kiểm tra cạnh trong danh sách
+### 2.1. Checking an Edge in a List
 
-Với `adj[u]` là list có `deg(u)` phần tử, kiểm tra cạnh `u→v` bằng cách quét:
+With `adj[u]` as a list of `deg(u)` elements, checking edge `u→v` scans the list:
 
 ```python
 def has_edge_list(adj, u, v):
     return v in adj[u]
 ```
 
-Phép membership trên list so sánh lần lượt các phần tử. Trong trường hợp xấu nhất phải xem hết danh sách:
+List membership compares elements sequentially. In the worst case, the whole list is examined:
 
 \[
 T_{\mathrm{hasEdge}}(u)=O(deg(u)).
 \]
 
-Với đồ thị vô hướng, nếu bất biến đối xứng được giữ, chỉ cần kiểm tra `v in adj[u]`; không cần quét cả hai phía.
+For undirected graphs, if the symmetry invariant holds, checking `v in adj[u]` suffices; there is no need to scan both sides.
 
-### 2.2. Thêm và xóa cạnh
+### 2.2. Adding and Removing Edges
 
-Nếu chấp nhận cạnh trùng, append một láng giềng vào list mất thời gian khấu hao `O(1)`. Nhưng với **đồ thị đơn** không cho cạnh trùng, phải kiểm tra cạnh đã tồn tại trước khi append; tổng chi phí thêm cạnh lúc này là `O(deg(u))`.
+If duplicate edges are permitted, appending a neighbor to a list takes `O(1)` amortized time. However, for a **simple graph** disallowing duplicate edges, we must check whether the edge already exists before appending; total edge-addition cost then becomes `O(deg(u))`.
 
-Xóa một láng giềng khỏi list thường cần tìm vị trí rồi dịch các phần tử phía sau, nên tốn `O(deg(u))`.
+Removing a neighbor from a list typically locates its position and shifts trailing elements, costing `O(deg(u))`.
 
-Với đồ thị vô hướng, mỗi cạnh `{u,v}` được biểu diễn ở cả hai danh sách:
+For undirected graphs, each edge `{u,v}` is represented in both lists:
 
-- `v` nằm trong `adj[u]`.
-- `u` nằm trong `adj[v]`.
+- `v` is in `adj[u]`.
+- `u` is in `adj[v]`.
 
-Do đó thêm/xóa cạnh vô hướng phải cập nhật cả hai phía. Nếu chỉ cập nhật một phía, đồ thị được lưu sẽ không còn đối xứng.
+Adding or removing an undirected edge must update both sides. Updating only one side leaves the stored graph asymmetric.
 
-### 2.3. Danh sách sắp xếp và tìm kiếm nhị phân
+### 2.3. Sorted Lists and Binary Search
 
-Nếu mỗi danh sách luôn được sắp xếp theo thứ tự khóa, có thể dùng binary search để kiểm tra thành viên:
+If each list is always kept sorted by key order, binary search can check membership:
 
 \[
 T_{\mathrm{hasEdge}}(u)=O(\log deg(u)).
 \]
 
-Tuy nhiên, chèn một phần tử vào giữa list/vector vẫn cần dịch phần tử, nên mất `O(deg(u))`. Duy trì danh sách sắp xếp phù hợp khi truy vấn thành viên nhiều hơn cập nhật, hoặc khi thứ tự duyệt tăng dần là yêu cầu quan trọng.
+However, inserting an element into the middle of a list/vector still requires shifting elements, costing `O(deg(u))`. Maintaining a sorted list fits when membership queries outnumber updates, or when ascending iteration order is a key requirement.
 
-Không được dùng binary search trên danh sách đã bị thêm phần tử tùy ý mà chưa sắp xếp lại; khi đó kết quả tìm kiếm không còn đáng tin cậy.
+Never run binary search on a list that had elements appended arbitrarily without re-sorting; search results become unreliable.
 
-## 3. Tập kề (adjacency set)
+## 3. Adjacency Sets
 
-Tập kề lưu láng giềng bằng một cấu trúc set:
+An adjacency set stores neighbors in a set structure:
 
 ```python
 adj_set = {
@@ -127,102 +127,102 @@ adj_set = {
 }
 ```
 
-Tập hợp không chứa phần tử trùng. Với hash set như `set` trong Python hoặc `std::unordered_set` trong C++, kiểm tra thành viên có thời gian **trung bình/kỳ vọng** `O(1)`:
+Sets hold no duplicate elements. With a hash set such as Python's `set` or C++'s `std::unordered_set`, membership testing takes **average/expected** `O(1)` time:
 
 ```python
 def has_edge_set(adj_set, u, v):
     return v in adj_set[u]
 ```
 
-Đây không phải bảo đảm `O(1)` trong mọi trường hợp. Khi va chạm hash nhiều hoặc hash của khóa có chi phí cao, thao tác có thể chậm hơn; cận xấu nhất của một hash set có thể tăng tới tuyến tính theo số phần tử trong tập.
+This is not a guaranteed `O(1)` bound in every case. Heavy hash collisions or expensive key hashing can slow down operations; worst-case complexity of a hash set can degrade to linear in the set size.
 
-### 3.1. Tập có thứ tự và tập băm
+### 3.1. Ordered Sets and Hash Sets
 
-Cần phân biệt:
+Distinguish between:
 
-- **Hash set:** thường có membership trung bình `O(1)`; thứ tự duyệt không phải hợp đồng mà chương trình nên dựa vào.
-- **Ordered set/tree set:** giữ thứ tự theo comparator; tìm, thêm, xóa thường `O(log deg(u))`.
-- **Sorted list:** cũng duyệt theo thứ tự; binary search `O(log deg(u))` nhưng chèn/xóa vẫn cần dịch `O(deg(u))`.
+- **Hash set:** usually expected `O(1)` membership; iteration order is not a contract programs should rely on.
+- **Ordered set / tree set:** keeps comparator order; search, insert, and delete are typically `O(log deg(u))`.
+- **Sorted list:** also iterates in order; `O(log deg(u))` binary search, though insert/delete still shift in `O(deg(u))`.
 
-Tên gọi “set” không tự nói lên độ phức tạp. Cần biết container cụ thể là hash-based hay tree-based.
+The name "set" alone does not specify complexity. Know whether the concrete container is hash-based or tree-based.
 
-### 3.2. Ưu và nhược điểm của tập kề
+### 3.2. Advantages and Limitations of Adjacency Sets
 
-**Ưu điểm:**
+**Advantages:**
 
-- Kiểm tra cạnh nhanh theo kỳ vọng với hash set.
-- Không cần tự kiểm tra trùng trước khi thêm; thao tác add không tạo phần tử thứ hai giống nhau.
-- Xóa một láng giềng nhanh theo kỳ vọng.
-- Biểu đạt trực tiếp ý nghĩa “tập láng giềng”.
+- Expected fast edge checks with hash sets.
+- No manual duplicate check needed before adding; `add` does not create a second identical element.
+- Expected fast removal of a neighbor.
+- Directly expresses the notion of a "neighbor set".
 
-**Hạn chế:**
+**Limitations:**
 
-- Không có thứ tự chèn/sắp xếp ổn định theo hợp đồng chung.
-- Tốn bộ nhớ metadata/hash table hơn list đơn giản.
-- Duyệt toàn bộ láng giềng vẫn cần `O(deg(u))`.
-- Nếu ứng dụng cần thứ tự kết quả, phải sắp xếp khi truy vấn hoặc dùng cấu trúc khác.
+- No stable insertion or sorted order by general contract.
+- Higher metadata/hash table memory overhead than simple lists.
+- Iterating all neighbors still takes `O(deg(u))`.
+- If the application needs ordered output, you must sort on query or use another structure.
 
-## 4. Kết hợp danh sách có thứ tự và tập thành viên
+## 4. Combining an Ordered List and a Membership Set
 
-Một ứng dụng có thể vừa cần duyệt láng giềng theo thứ tự chèn, vừa gọi `has_edge(u,v)` nhiều lần. Khi ấy có thể giữ hai chỉ mục cho cùng một tập láng giềng:
+An application may need both insertion-order neighbor iteration and frequent `has_edge(u,v)` calls. In that case, maintain two indices for the same neighbor set:
 
-- `ordered[u]`: list lưu thứ tự duyệt.
-- `members[u]`: set dùng kiểm tra thành viên.
+- `ordered[u]`: list preserving traversal order.
+- `members[u]`: set used for membership checks.
 
-Bất biến trung tâm:
+Core invariant:
 
 \[
 set(ordered[u])=members[u]
 \]
 
-và list không có phần tử trùng:
+and the list contains no duplicates:
 
 \[
 |ordered[u]|=|members[u]|.
 \]
 
-Với đồ thị vô hướng, còn cần bất biến đối xứng:
+For undirected graphs, the symmetry invariant also applies:
 
 \[
 v\in members[u]\iff u\in members[v].
 \]
 
 ```text
-                 Đỉnh u
-                   |
-          +--------+--------+
-          |                 |
-       ordered[u]        members[u]
-       [B, C, E]          {B, C, E}
-          |                 |
-     Duyệt theo thứ tự   Kiểm tra v thuộc tập?
-          +--------+--------+
-                   |
-             Cùng một Adj(u)
+                 Vertex u
+                    |
+           +--------+--------+
+           |                 |
+        ordered[u]        members[u]
+        [B, C, E]          {B, C, E}
+           |                 |
+      Ordered traversal   Check if v is in set?
+           +--------+--------+
+                    |
+               Same Adj(u)
 ```
 
-### 4.1. Khi nào cấu trúc kết hợp hữu ích?
+### 4.1. When Is the Hybrid Structure Useful?
 
-Cấu trúc kết hợp hợp lý khi:
+The hybrid structure makes sense when:
 
-- Duyệt láng giềng thường xuyên và cần thứ tự xác định.
-- Kiểm tra cạnh cũng thường xuyên, đặc biệt trong BFS/DFS có nhiều lần kiểm tra.
-- Đồ thị được cập nhật vừa phải và bộ nhớ bổ sung chấp nhận được.
-- Thứ tự chèn là một phần của kết quả hoặc quy tắc xử lý.
+- Neighbor iteration is frequent and requires deterministic order.
+- Edge checks are also frequent, especially in BFS/DFS with many membership tests.
+- Graph updates are moderate and the extra memory is acceptable.
+- Insertion order is part of the output or processing rules.
 
-Nếu đồ thị chỉ được đọc một lần và mỗi đỉnh được duyệt đúng một lần, list đơn giản có thể đủ. Nếu ứng dụng chỉ hỏi cạnh tồn tại và không quan tâm thứ tự, set có thể đủ. Không nên lưu hai cấu trúc chỉ vì “nhanh hơn” nếu workload không cần cả hai.
+If a graph is read once and each vertex is iterated once, a simple list suffices. If an application only checks edge existence and ignores order, a set suffices. Do not maintain two structures just because it sounds "faster" if the workload does not need both.
 
-## 5. Bất biến của đồ thị có hướng và vô hướng
+## 5. Invariants of Directed and Undirected Graphs
 
-### 5.1. Đồ thị có hướng
+### 5.1. Directed Graphs
 
-Cạnh `u→v` chỉ yêu cầu `v` nằm trong danh sách/tập kề đi ra của `u`:
+Edge `u→v` only requires `v` to appear in `u`'s outgoing list/set:
 
 \[
 v\in Adj(u).
 \]
 
-Không suy ra `u\in Adj(v)`. Ví dụ:
+It does not imply `u\in Adj(v)`. Example:
 
 ```text
 A ---> B
@@ -236,14 +236,14 @@ Adj(C) = {D}
 Adj(D) = {A}
 ```
 
-Khi thêm cung `u→v`, chỉ cập nhật cấu trúc của `u`. Nếu cần truy vấn nhanh các cạnh đi vào một đỉnh, duy trì thêm danh sách kề ngược `incoming[v]`.
+When adding arc `u→v`, update only `u`'s structure. If fast queries for edges entering a vertex are needed, also maintain a reverse adjacency list `incoming[v]`.
 
-### 5.2. Đồ thị vô hướng
+### 5.2. Undirected Graphs
 
-Cạnh `{u,v}` phải được lưu ở cả hai đầu:
+Edge `{u,v}` must be stored at both ends:
 
 \[
-v\in Adj(u)\quad\text{và}\quad u\in Adj(v).
+v\in Adj(u)\quad\text{and}\quad u\in Adj(v).
 \]
 
 ```python
@@ -254,63 +254,63 @@ def add_undirected_edge(adj, u, v):
         adj[v].append(u)
 ```
 
-Đoạn code minh họa dùng list; hai phép kiểm tra membership đều tuyến tính theo bậc đỉnh. Với list và set kết hợp, cập nhật thành viên có thể nhanh hơn nhưng vẫn phải cập nhật cả hai phía.
+The snippet illustrates lists; both membership checks are linear in vertex degree. With combined list and set, membership updates are faster, though both sides must still be updated.
 
-### 5.3. Không tạo đỉnh chưa tồn tại một cách vô ý
+### 5.3. Avoid Implicitly Creating Missing Vertices Unintentionally
 
-Một API cần định nghĩa rõ việc thêm cạnh với đỉnh chưa có trong `V`:
+An API must clearly define adding an edge with a vertex not yet in `V`:
 
-- Tự động thêm hai đầu mút vào đồ thị; hoặc
-- Từ chối và yêu cầu caller thêm đỉnh trước.
+- Automatically add both endpoints to the graph; or
+- Reject and require callers to add vertices first.
 
-Cả hai chính sách đều hợp lệ nếu được ghi rõ. Ví dụ Python ở phần 7 chọn **tự động thêm đỉnh** khi gọi `add_edge`.
+Both policies are valid if documented clearly. The Python example in Section 7 chooses **auto-adding vertices** on `add_edge`.
 
-## 6. Cạnh trùng, self-loop và đồ thị đa cạnh
+## 6. Duplicate Edges, Self-Loops, and Multigraphs
 
-Cách biểu diễn phải khớp loại đồ thị mà ứng dụng cần.
+The representation must match the graph type the application needs.
 
-### 6.1. Đồ thị đơn
+### 6.1. Simple Graphs
 
-Đồ thị đơn có tối đa một cạnh giữa một cặp đỉnh và không có self-loop. Đây là mô hình được dùng trong các ví dụ cài đặt chính của bài học:
+A simple graph has at most one edge between a pair of vertices and no self-loops. This is the model used in the main implementation examples of this lesson:
 
-- Một cặp `u,v` chỉ xuất hiện một lần.
-- Thêm lại cạnh đã tồn tại không làm thay đổi đồ thị.
-- Tập kề tự nhiên loại bỏ phần tử trùng.
-- List cần kiểm tra membership trước khi append.
+- Any pair `u,v` appears at most once.
+- Re-adding an existing edge does not alter the graph.
+- Adjacency sets naturally deduplicate elements.
+- Lists must check membership before appending.
 
-Chính sách này làm cho list và set có cùng nội dung logic.
+This policy gives lists and sets the exact same logical contents.
 
-### 6.2. Self-loop
+### 6.2. Self-Loops
 
-Self-loop là cạnh nối một đỉnh với chính nó. Bài học chính từ chối self-loop để giữ ví dụ đơn giản và tránh nhập nhằng trong cách đếm bậc.
+A self-loop connects a vertex to itself. The main lesson code rejects self-loops to keep examples simple and avoid ambiguity in degree counting.
 
-Nếu ứng dụng cho phép self-loop, cần thống nhất cách lưu. Với đồ thị vô hướng, tập kề của `u` có thể chứa `u` đúng một lần, nhưng theo quy ước toán học, self-loop đóng góp **2** vào bậc của đỉnh. Nếu dùng độ dài list/set trực tiếp làm bậc, phải điều chỉnh quy tắc đếm hoặc lưu loop riêng.
+If an application allows self-loops, agree on storage rules. For an undirected graph, `u`'s neighbor set can hold `u` once, whereas mathematically a self-loop contributes **2** to degree. If list/set length is used directly as degree, adjust the counting rule or store loops separately.
 
-### 6.3. Đồ thị đa cạnh
+### 6.3. Multigraphs
 
-Đồ thị đa cạnh cho phép nhiều cạnh giữa cùng hai đỉnh. Một set láng giềng không thể biểu diễn số lượng cạnh song song, vì nó chỉ giữ một phần tử `v`.
+A multigraph allows multiple edges between the same two vertices. A single neighbor set cannot represent parallel edge multiplicity because it keeps only one element `v`.
 
-Có thể dùng:
+Alternatives include:
 
-- Danh sách các bản ghi cạnh, mỗi bản ghi có `edge_id`.
-- Map từ cặp đỉnh sang danh sách trọng số/ID cạnh.
-- Map đếm số cạnh song song nếu chỉ cần multiplicity.
+- A list of edge records, each with an `edge_id`.
+- A map from vertex pair to a list of weights/edge IDs.
+- A map counting parallel edges if only multiplicity is needed.
 
-Ví dụ:
+Example:
 
 ```python
 parallel_edges = {
     "A": {
-        "B": [5, 8],  # hai cạnh A-B có trọng số khác nhau
+        "B": [5, 8],  # two A-B edges with different weights
     }
 }
 ```
 
-Nếu cạnh song song có cùng trọng số nhưng là hai thực thể riêng, vẫn cần lưu ID hoặc số lượng; chỉ lưu một trọng số sẽ làm mất thông tin.
+If parallel edges share the same weight yet are two distinct entities, you still need IDs or counts; storing a single weight loses information.
 
-## 7. Ví dụ Python: giữ thứ tự và kiểm tra cạnh nhanh
+## 7. Python Example: Preserving Order and Fast Edge Checks
 
-Cài đặt sau biểu diễn **đồ thị đơn, không self-loop**. Mỗi đỉnh có một list giữ thứ tự chèn và một set làm chỉ mục membership. Đồ thị có hướng chỉ cập nhật đầu đi ra; đồ thị vô hướng cập nhật hai phía.
+The following implementation models a **simple, loopless graph**. Each vertex has a list preserving insertion order and a set serving as a membership index. Directed graphs update only the outgoing side; undirected graphs update both sides.
 
 ```python
 from collections.abc import Hashable
@@ -331,7 +331,7 @@ class OrderedAdjacencyGraph(Generic[V]):
             self.members[vertex] = set()
 
     def add_edge(self, u: V, v: V) -> bool:
-        """Thêm cạnh; trả False nếu cạnh đã tồn tại."""
+        """Add an edge; return False if it already exists."""
         if u == v:
             raise ValueError("self-loops are not supported")
 
@@ -354,7 +354,7 @@ class OrderedAdjacencyGraph(Generic[V]):
         return u in self.members and v in self.members[u]
 
     def neighbors(self, u: V) -> tuple[V, ...]:
-        """Trả snapshot theo thứ tự chèn, không lộ list nội bộ."""
+        """Return a snapshot in insertion order without exposing internal list."""
         if u not in self.ordered:
             raise KeyError(u)
         return tuple(self.ordered[u])
@@ -373,7 +373,7 @@ class OrderedAdjacencyGraph(Generic[V]):
         return True
 
     def validate(self) -> bool:
-        """Kiểm tra list/set đồng nhất và tính đối xứng nếu vô hướng."""
+        """Verify list/set consistency and symmetry if undirected."""
         if self.ordered.keys() != self.members.keys():
             raise AssertionError("vertex indexes differ")
 
@@ -406,38 +406,38 @@ graph.add_edge("B", "D")
 assert graph.neighbors("A") == ("B", "C")
 assert graph.has_edge("A", "B")
 assert not graph.has_edge("A", "D")
-assert not graph.add_edge("A", "B")  # cạnh trùng
+assert not graph.add_edge("A", "B")  # duplicate edge
 assert graph.remove_edge("A", "B")
 assert not graph.has_edge("A", "B")
 assert graph.has_edge("B", "A") is False
 assert graph.validate()
 ```
 
-### 7.1. Bất biến được giữ ở đâu?
+### 7.1. Where Are Invariants Maintained?
 
-- `add_vertex` tạo đồng thời list rỗng và set rỗng cho cùng một đỉnh.
-- `add_edge` kiểm tra set trước, rồi thêm vào cả list và set.
-- Với đồ thị vô hướng, thao tác thêm cũng cập nhật phía ngược.
-- `remove_edge` xóa khỏi cả list và set; đồ thị vô hướng xóa cả hai chiều.
-- `neighbors` trả tuple snapshot để caller không thể sửa list nội bộ mà làm lệch set.
-- `validate` phát hiện list có phần tử trùng, list/set không đồng nhất hoặc cạnh vô hướng thiếu phía đối xứng.
+- `add_vertex` creates both an empty list and an empty set for the same vertex.
+- `add_edge` checks the set first, then adds to both the list and the set.
+- For undirected graphs, insertion also updates the reverse direction.
+- `remove_edge` removes from both the list and the set; undirected graphs remove both directions.
+- `neighbors` returns a tuple snapshot so callers cannot mutate internal lists out of sync with sets.
+- `validate` catches duplicate elements in the list, list/set mismatches, or undirected edges missing their symmetric side.
 
-Trong code thực tế, các bước cập nhật hai phía cần được xem như một thao tác logic. Nếu có nhiều thread cùng sửa đồ thị, cần khóa hoặc cơ chế đồng bộ để không có lúc một phía đã cập nhật nhưng phía kia chưa cập nhật.
+In real-world code, two-sided updates must be treated as one logical operation. If multiple threads concurrently modify the graph, locks or synchronization are needed so no observer sees one side updated before the other.
 
-### 7.2. Lưu ý về khóa đỉnh
+### 7.2. Notes on Vertex Keys
 
-Ví dụ dùng đỉnh có thể hash được và so sánh bằng nhau nhất quán. Python yêu cầu đối tượng làm key trong dict/set có hash ổn định trong thời gian nó nằm trong container. Không sửa trường tham gia `__hash__`/`__eq__` của một đỉnh sau khi đưa nó vào đồ thị; nếu hash thay đổi, membership và tra cứu có thể hỏng.
+The example uses vertices that are hashable with consistent equality. Python requires dict/set keys to have stable hashes while stored in containers. Never mutate fields involved in `__hash__`/`__eq__` of a vertex after placing it in the graph; if the hash changes, membership and lookups break.
 
-Nếu đỉnh là đối tượng phức tạp, có thể dùng ID bất biến làm khóa và lưu payload ở một bảng riêng.
+If vertices are complex objects, use immutable IDs as keys and store payloads in a separate table.
 
-## 8. Ví dụ C++: vector có thứ tự kèm unordered_set
+## 8. C++ Example: Ordered Vector with `unordered_set`
 
-Với đỉnh được đánh số từ `0` đến `n-1`, có thể lưu hai container cho mỗi đỉnh:
+With vertices numbered `0` to `n-1`, two containers can be kept per vertex:
 
-- `ordered[u]`: `std::vector<int>` giữ thứ tự thêm cạnh.
-- `members[u]`: `std::unordered_set<int>` kiểm tra cạnh theo kỳ vọng.
+- `ordered[u]`: `std::vector<int>` keeping edge-addition order.
+- `members[u]`: `std::unordered_set<int>` checking edges in expected constant time.
 
-Ví dụ dùng C++17:
+C++17 example:
 
 ```cpp
 #include <cstddef>
@@ -505,66 +505,66 @@ private:
 };
 ```
 
-Trong C++17, `unordered_set::find` là cách kiểm tra membership trung bình `O(1)`. Ví dụ chỉ minh họa thêm cạnh và truy vấn; nếu cần xóa cạnh, phải xóa khỏi cả vector và set, đồng thời xóa phía đối diện khi đồ thị vô hướng.
+In C++17, `unordered_set::find` provides average `O(1)` membership checking. This example illustrates only adding and querying edges; if edge removal is needed, remove from both the vector and the set, as well as the opposite side in undirected graphs.
 
-`neighbors` trả tham chiếu const để caller đọc thứ tự mà không sửa vector. Nếu caller giữ tham chiếu này trong khi đồ thị thay đổi, thao tác vector có thể làm iterator/tham chiếu bị vô hiệu; API lớn hơn nên quy định rõ vòng đời snapshot hoặc khóa đọc.
+`neighbors` returns a const reference so callers can read the order without modifying the vector. If callers hold onto this reference while the graph changes, vector operations can invalidate iterators/references; larger APIs should specify snapshot lifetimes or read locks.
 
-Ví dụ tập trung vào bất biến của biểu diễn và giả định cấp phát bộ nhớ thành công, không có cập nhật đồng thời. Trong thư viện production, nếu cần bảo đảm mạnh khi cấp phát thất bại, thao tác thêm cạnh vô hướng nên có rollback để tránh cập nhật thành công một phía nhưng thất bại ở phía còn lại.
+This example focuses on representation invariants and assumes allocations succeed without concurrent updates. In a production library needing strong exception safety on allocation failure, adding an undirected edge should roll back if updating one side succeeds and the other fails.
 
-## 9. Độ phức tạp theo bậc đỉnh
+## 9. Complexity in Terms of Vertex Degree
 
-Gọi `d=deg(u)` là số láng giềng của đỉnh `u`. So sánh các lựa chọn:
+Let `d=deg(u)` be the neighbor count of vertex `u`. Comparing options:
 
-| Thao tác trên `Adj(u)` | List theo thứ tự chèn | Sorted list | Hash set | List + hash set |
+| Operation on `Adj(u)` | Insertion-order list | Sorted list | Hash set | List + hash set |
 |---|---:|---:|---:|---:|
-| Kiểm tra `v∈Adj(u)` | `O(d)` | `O(log d)` | `O(1)` kỳ vọng | `O(1)` kỳ vọng |
-| Thêm láng giềng mới, không xét trùng | `O(1)` khấu hao | `O(d)` | `O(1)` kỳ vọng | `O(1)` khấu hao/kỳ vọng |
-| Thêm và từ chối trùng | `O(d)` | `O(d)` do dịch | `O(1)` kỳ vọng | `O(1)` kỳ vọng |
-| Xóa láng giềng | `O(d)` | `O(d)` | `O(1)` kỳ vọng | `O(d)` do xóa khỏi list |
-| Duyệt mọi láng giềng | `O(d)` | `O(d)` | `O(d)` | `O(d)` theo thứ tự |
-| Thứ tự duyệt | Thứ tự chèn | Thứ tự comparator | Không cam kết | Thứ tự chèn |
+| Check `v∈Adj(u)` | `O(d)` | `O(log d)` | Expected `O(1)` | Expected `O(1)` |
+| Add new neighbor, no duplicate check | `O(1)` amortized | `O(d)` | Expected `O(1)` | `O(1)` amortized/expected |
+| Add and reject duplicates | `O(d)` | `O(d)` due to shifting | Expected `O(1)` | Expected `O(1)` |
+| Remove neighbor | `O(d)` | `O(d)` | Expected `O(1)` | `O(d)` due to list removal |
+| Iterate all neighbors | `O(d)` | `O(d)` | `O(d)` | `O(d)` in order |
+| Iteration order | Insertion order | Comparator order | Unspecified | Insertion order |
 
-Bảng giả định list/vector dùng mảng động, sorted list cần dịch phần tử khi chèn, và hash set có hash phân bố đủ tốt. Chi phí hash là kỳ vọng/trung bình, không phải cận xấu nhất tuyệt đối.
+The table assumes list/vector uses dynamic arrays, sorted lists shift elements on insertion, and hash sets have well-distributed hashes. Hash costs are expected/average, not strict worst-case bounds.
 
-### 9.1. Chi phí trên toàn đồ thị
+### 9.1. Whole-Graph Cost
 
-Với đồ thị có `|V|` đỉnh và `|E|` cạnh:
+For a graph with `|V|` vertices and `|E|` edges:
 
-- Tổng số phần tử láng giềng của đồ thị có hướng là `|E|`.
-- Tổng số phần tử láng giềng của đồ thị vô hướng đơn không self-loop là `2|E|` vì mỗi cạnh xuất hiện ở hai đầu.
-- Danh sách kề có tổng dung lượng `O(|V|+|E|)`, bao gồm cả các đỉnh cô lập.
-- Tập kề cũng có `O(|V|+|E|)` phần tử logic nhưng thường có overhead bộ nhớ cao hơn do hash table.
-- Biểu diễn kết hợp list + set lưu mỗi quan hệ kề hai lần trong hai container, nên tăng bộ nhớ đáng kể.
+- Total neighbor entries in a directed graph is `|E|`.
+- Total neighbor entries in a simple loopless undirected graph is `2|E|` because each edge appears at both ends.
+- An adjacency list has total space `O(|V|+|E|)`, including isolated vertices.
+- An adjacency set also has `O(|V|+|E|)` logical entries, though typically higher memory overhead from hash tables.
+- The hybrid list + set stores each adjacency relation twice across two containers, increasing memory noticeably.
 
-### 9.2. Kiểm tra cạnh so với ma trận kề
+### 9.2. Edge Checks Compared to Adjacency Matrix
 
-Ma trận kề `A` dùng `A[u][v]` để biểu diễn có cạnh hay không:
+An adjacency matrix `A` uses `A[u][v]` to indicate edge existence:
 
-- Kiểm tra cạnh: `O(1)`.
-- Duyệt láng giềng của một đỉnh: `O(|V|)` vì phải quét cả hàng.
-- Bộ nhớ: `O(|V|^2)`.
+- Edge check: `O(1)`.
+- Iterate neighbors of a vertex: `O(|V|)` since the whole row is scanned.
+- Memory: `O(|V|^2)`.
 
-Danh sách/tập kề phù hợp hơn khi đồ thị thưa (*sparse*), tức `|E|` nhỏ hơn nhiều so với `|V|^2`. Ma trận kề có thể phù hợp với đồ thị dày (*dense*) hoặc khi kiểm tra cạnh là thao tác áp đảo và số đỉnh vừa phải.
+Adjacency lists/sets fit better when the graph is *sparse*, meaning `|E|` is much smaller than `|V|^2`. Adjacency matrices suit *dense* graphs or workloads dominated by edge checks with moderate vertex counts.
 
-## 10. Chính sách thứ tự: chèn hay sắp xếp?
+## 10. Ordering Policy: Insertion or Sorted?
 
-Một API cần nói rõ thứ tự mà `neighbors(u)` trả về. Có ba lựa chọn:
+An API must state what order `neighbors(u)` returns. Three options:
 
-1. **Thứ tự chèn:** mỗi lần thêm cạnh mới, append vào cuối list. Dễ cài đặt và giữ lịch sử thêm cạnh.
-2. **Thứ tự comparator:** chèn vào đúng vị trí để list luôn sắp xếp. Kết quả duyệt ổn định theo khóa, nhưng cập nhật tốn thời gian dịch.
-3. **Sắp xếp khi truy vấn:** lưu list theo thứ tự chèn, nhưng tạo bản sao đã sắp xếp khi cần kết quả chuẩn hóa. Chi phí mỗi truy vấn là `O(d log d)`.
+1. **Insertion order:** append each newly added edge to the end of the list. Easy to implement and preserves insertion history.
+2. **Comparator order:** insert at the sorted position so the list stays sorted. Deterministic traversal by key, though updates pay element-shifting cost.
+3. **Sort on query:** store insertion order in the list, and produce a sorted copy when canonical results are needed. Each query costs `O(d log d)`.
 
-Không nên dựa vào thứ tự duyệt của hash set để tạo output có tính tái lập. Nếu thuật toán BFS/DFS cần thứ tự phá hòa ổn định, hãy dùng list có thứ tự hoặc sắp xếp láng giềng trước khi duyệt.
+Never rely on hash set iteration order for reproducible outputs. If BFS/DFS needs stable tie-breaking, use an ordered list or sort neighbors before traversing.
 
-### 10.1. Thứ tự có thể làm thay đổi kết quả thuật toán
+### 10.1. Ordering Can Change Algorithm Outputs
 
-BFS luôn tìm được khoảng cách ngắn nhất theo số cạnh trong đồ thị không trọng số, bất kể thứ tự xét láng giềng. Nhưng nếu có nhiều đường đi ngắn nhất, thứ tự duyệt có thể quyết định đường đi nào được ghi nhận đầu tiên.
+BFS always finds shortest distances in edge count on unweighted graphs regardless of neighbor inspection order. However, when multiple shortest paths exist, traversal order determines which path gets recorded first.
 
-Tương tự, DFS có thể tạo cây DFS khác nhau khi thứ tự láng giềng thay đổi. Vì vậy thứ tự không làm thay đổi tập cạnh của đồ thị, nhưng có thể làm thay đổi **kết quả cụ thể** mà thuật toán chọn khi có nhiều đáp án hợp lệ.
+Similarly, DFS can produce different DFS trees when neighbor order changes. Ordering therefore does not alter the graph's edge set, yet can change the **specific result** an algorithm picks when multiple valid answers exist.
 
-## 11. Trọng số và dữ liệu gắn với cạnh
+## 11. Weights and Edge-Attached Data
 
-Với đồ thị có trọng số, danh sách láng giềng có thể lưu cặp `(neighbor, weight)`:
+For weighted graphs, neighbor lists can store `(neighbor, weight)` pairs:
 
 ```python
 weighted_adj = {
@@ -574,7 +574,7 @@ weighted_adj = {
 }
 ```
 
-Nếu cần kiểm tra cạnh tồn tại thường xuyên, có thể dùng:
+If edge existence checks are frequent, you can use:
 
 ```python
 weighted_members = {
@@ -591,9 +591,9 @@ weights = {
 }
 ```
 
-Với đồ thị vô hướng, nếu lưu trọng số theo cặp có thứ tự, phải chuẩn hóa khóa cạnh (ví dụ sắp xếp hai ID) hoặc cập nhật cả hai chiều. Cách khác là `dict[u][v] = weight`, trong đó mỗi đỉnh ánh xạ tới một dict láng giềng và trọng số.
+For undirected graphs, storing weights by ordered pairs requires canonicalizing edge keys (e.g., sorting two IDs) or updating both directions. Another option is `dict[u][v] = weight`, mapping each vertex to a dictionary of neighbors and weights.
 
-Một dict láng giềng vừa lưu membership vừa lưu trọng số:
+One neighbor dictionary handles both membership and weights:
 
 ```python
 weighted_adj = {
@@ -606,129 +606,129 @@ has_edge = "B" in weighted_adj["A"]
 weight = weighted_adj["A"].get("B")
 ```
 
-Cấu trúc này tiện cho đồ thị đơn có trọng số: membership trung bình `O(1)` và lấy trọng số cũng trung bình `O(1)`. Nó không tự biểu diễn được nhiều cạnh song song giữa cùng một cặp đỉnh; muốn hỗ trợ multigraph cần lưu danh sách edge record hoặc danh sách trọng số.
+This structure is convenient for simple weighted graphs: expected `O(1)` membership and expected `O(1)` weight lookup. It cannot directly represent parallel edges between the same vertex pair; supporting multigraphs requires storing a list of edge records or a list of weights.
 
-## 12. Duy trì tính nhất quán khi cập nhật
+## 12. Maintaining Consistency During Updates
 
-Khi lưu nhiều chỉ mục cho cùng một đồ thị, mỗi thao tác cập nhật phải giữ chúng đồng bộ.
+When storing multiple indices for the same graph, every update operation must keep them synchronized.
 
-Với cấu trúc list + set:
+With list + set:
 
-- Thêm cạnh mới: kiểm tra membership, thêm vào set và list.
-- Xóa cạnh: xóa khỏi set và list.
-- Thêm đỉnh: tạo cả list và set rỗng.
-- Xóa đỉnh: phải xóa mọi cạnh đi ra và mọi cạnh đi vào; trong đồ thị vô hướng, mỗi láng giềng cũng phải bỏ liên kết ngược.
-- Đồ thị có hướng: nếu lưu thêm `incoming`, mọi thao tác thêm/xóa phải cập nhật cả `outgoing` và `incoming`.
+- Add edge: check membership, add to set and list.
+- Remove edge: remove from set and list.
+- Add vertex: create both empty list and empty set.
+- Remove vertex: remove all outgoing and incoming edges; in undirected graphs, every neighbor must also remove the reverse link.
+- Directed graphs: if also storing `incoming`, every add/remove must update both `outgoing` and `incoming`.
 
-Không cho caller sửa trực tiếp list nội bộ. Nếu họ tự append vào list mà không thêm vào set, `has_edge` có thể trả sai; nếu tự xóa trong set mà không xóa list, traversal có thể vẫn thấy cạnh đã bị xóa.
+Do not let callers directly mutate internal lists. If they append to the list without adding to the set, `has_edge` can return wrong answers; if they delete from the set without deleting from the list, traversal can still see deleted edges.
 
-### 12.1. Xóa đỉnh có thể tốn nhiều hơn xóa cạnh
+### 12.1. Deleting a Vertex Can Cost More Than Deleting an Edge
 
-Với đồ thị vô hướng, nếu biết `u` có `d` láng giềng, xóa đỉnh `u` cần xóa liên kết ở mỗi láng giềng. Với list + set, xóa từng liên kết khỏi list của láng giềng có thể tốn tổng:
+In an undirected graph, if `u` has `d` neighbors, deleting vertex `u` requires removing links in each neighbor. With list + set, removing each link from its neighbor's list can cost:
 
 \[
 O\left(\sum_{v\in Adj(u)} deg(v)\right)
 \]
 
-trong cài đặt list thông thường. Nếu đồ thị có hướng và không lưu danh sách cạnh vào, tìm mọi cạnh đi vào `u` có thể phải quét toàn bộ đồ thị. Một chỉ mục `incoming` giúp thao tác đó hiệu quả hơn.
+in a standard list implementation. In a directed graph without an incoming edge list, finding all edges entering `u` may require scanning the entire graph. An `incoming` index makes that operation much more efficient.
 
-Đây là ví dụ cho thấy chọn cấu trúc dữ liệu phải dựa trên toàn bộ workload, không chỉ một truy vấn `has_edge`.
+This illustrates why choosing a data structure must consider the full workload, not just `has_edge` queries.
 
-## 13. Những trường hợp biên cần xác định
+## 13. Edge Cases to Specify
 
-- **Đỉnh cô lập:** phải có entry rỗng trong cả list và set; không có cạnh vẫn là một đỉnh hợp lệ.
-- **Cạnh trùng:** đồ thị đơn bỏ qua lần thêm thứ hai hoặc trả trạng thái duplicate.
-- **Self-loop:** cho phép hay từ chối; nếu cho phép, quy tắc lưu và tính bậc phải rõ.
-- **Đồ thị vô hướng:** thêm/xóa phải cập nhật hai đầu mút.
-- **Đồ thị có hướng:** không tự thêm cạnh ngược.
-- **Đỉnh chưa tồn tại:** tự tạo hoặc từ chối theo hợp đồng API.
-- **Đỉnh không hash được:** không dùng trực tiếp làm key của dict/set; ánh xạ sang ID bất biến.
-- **Khóa hash thay đổi:** không sửa dữ liệu ảnh hưởng `__hash__`/`__eq__` khi đỉnh đang nằm trong set/dict.
-- **Đồ thị đa cạnh:** set láng giềng không đủ để giữ multiplicity hoặc ID cạnh.
-- **Thứ tự đầu ra:** không dựa vào hash set; quy định thứ tự chèn hoặc comparator.
-- **Cập nhật đồng thời:** cần đồng bộ để list/set và hai phía của cạnh không ở trạng thái lệch nhau.
-- **Iterator đang hoạt động:** không sửa container trong khi duyệt nếu API chưa quy định hành vi; dùng snapshot khi cần.
+- **Isolated vertices:** must have empty entries in both list and set; having no edges is still a valid vertex.
+- **Duplicate edges:** simple graphs ignore the second addition or return a duplicate status.
+- **Self-loops:** allowed or rejected; if allowed, storage and degree rules must be clear.
+- **Undirected graphs:** add/remove must update both endpoints.
+- **Directed graphs:** never add reverse edges automatically.
+- **Missing vertices:** auto-create or reject per API contract.
+- **Unhashable vertices:** do not use directly as dict/set keys; map to immutable IDs.
+- **Mutable hash keys:** never alter data affecting `__hash__`/`__eq__` while the vertex is in a set/dict.
+- **Multigraphs:** neighbor sets alone cannot preserve multiplicity or edge IDs.
+- **Output order:** do not rely on hash sets; define insertion order or comparator order.
+- **Concurrent updates:** require synchronization so list/set and both sides of an edge never drift apart.
+- **Active iterators:** do not mutate containers during iteration unless the API defines behavior; use snapshots when needed.
 
-## 14. Chọn biểu diễn theo workload
+## 14. Choosing a Representation by Workload
 
-| Nhu cầu chính | Biểu diễn gợi ý | Lý do |
+| Primary need | Suggested representation | Reason |
 |---|---|---|
-| Đồ thị thưa, chủ yếu duyệt láng giềng | List kề | Gọn và duyệt `O(deg(u))` |
-| Thêm cạnh nhanh, kiểm tra trùng nhanh | Set kề | Membership/add trung bình `O(1)` |
-| Duyệt theo thứ tự chèn và kiểm tra cạnh thường xuyên | List + hash set | Giữ thứ tự và membership nhanh |
-| Duyệt láng giềng theo khóa | Sorted list hoặc ordered set | Thứ tự xác định |
-| Đồ thị dày, kiểm tra cạnh liên tục | Ma trận kề | Membership `O(1)`, đổi lại bộ nhớ `O(V^2)` |
-| Đồ thị có trọng số đơn | Dict láng giềng → weight | Kiểm tra cạnh và lấy trọng số cùng lúc |
-| Đồ thị đa cạnh | Edge list / neighbor → edge records | Giữ nhiều cạnh giữa cùng cặp đỉnh |
+| Sparse graph, mainly neighbor iteration | Adjacency list | Compact and `O(deg(u))` iteration |
+| Fast edge insertion, fast duplicate check | Adjacency set | Average `O(1)` membership/add |
+| Insertion-order iteration and frequent edge checks | List + hash set | Keeps order and fast membership |
+| Neighbor iteration sorted by key | Sorted list or ordered set | Deterministic ordering |
+| Dense graph, constant edge checks | Adjacency matrix | `O(1)` membership, trading `O(V^2)` space |
+| Simple weighted graph | Neighbor → weight dict | Simultaneous edge check and weight lookup |
+| Multigraph | Edge list / neighbor → edge records | Preserves multiple edges between the same pair |
 
-Không có biểu diễn tốt nhất cho mọi đồ thị. Nếu kiểm tra cạnh rất ít, thêm set có thể chỉ làm tăng bộ nhớ và chi phí đồng bộ. Nếu cần thứ tự kết quả và membership cùng lúc, cấu trúc kết hợp có thể xứng đáng với phần bộ nhớ thêm.
+No representation is best for every graph. If edge checks are rare, adding a set merely increases memory and synchronization overhead. If both deterministic order and fast membership are needed, the hybrid structure can justify the extra memory.
 
-## 15. Bài tập tự luyện và gợi ý
+## 15. Practice Exercises and Hints
 
-**Bài 1 — Lập danh sách kề.** Với đồ thị vô hướng có cạnh `{A,B}`, `{A,C}` và `{B,D}`, hãy viết `Adj` của bốn đỉnh.
+**Exercise 1 — Building an adjacency list.** For an undirected graph with edges `{A,B}`, `{A,C}`, and `{B,D}`, write `Adj` for all four vertices.
 
-*Gợi ý:* `Adj(A)={B,C}`, `Adj(B)={A,D}`, `Adj(C)={A}`, `Adj(D)={B}`.
+*Hint:* `Adj(A)={B,C}`, `Adj(B)={A,D}`, `Adj(C)={A}`, `Adj(D)={B}`.
 
-**Bài 2 — Có hướng hay vô hướng?** Nếu có cung `A→B`, có bắt buộc `A` xuất hiện trong `Adj(B)` không?
+**Exercise 2 — Directed or undirected?** If arc `A→B` exists, must `A` appear in `Adj(B)`?
 
-*Gợi ý:* Không. Chỉ đồ thị vô hướng mới có tính đối xứng này.
+*Hint:* No. Only undirected graphs have this symmetry.
 
-**Bài 3 — Độ phức tạp list.** Đỉnh `u` có 120 láng giềng. Kiểm tra một cạnh bằng list có cận xấu nhất theo bậc là bao nhiêu?
+**Exercise 3 — List complexity.** Vertex `u` has 120 neighbors. What is the worst-case edge check complexity using a list, in terms of degree?
 
-*Gợi ý:* `O(deg(u))=O(120)` phép so sánh, tức tuyến tính theo số láng giềng.
+*Hint:* `O(deg(u))=O(120)` comparisons, linear in neighbor count.
 
-**Bài 4 — Hash set.** Vì sao nói membership của hash set là trung bình `O(1)` thay vì luôn luôn `O(1)`?
+**Exercise 4 — Hash set.** Why is hash set membership said to be average `O(1)` rather than always `O(1)`?
 
-*Gợi ý:* Va chạm hash hoặc hash tốn kém có thể làm thao tác chậm hơn; cận xấu nhất có thể tuyến tính.
+*Hint:* Hash collisions or expensive hashing can slow operations; worst case can be linear.
 
-**Bài 5 — Thứ tự duyệt.** Hai tập kề có cùng phần tử nhưng khác thứ tự khi chuyển thành list. Đồ thị có thay đổi không? Kết quả DFS có thể thay đổi không?
+**Exercise 5 — Traversal order.** Two adjacency sets have the same elements but yield different orders when converted to lists. Does the graph change? Can DFS results change?
 
-*Gợi ý:* Tập cạnh không đổi; cây DFS và thứ tự thăm có thể khác.
+*Hint:* The edge set is unchanged; the DFS tree and visit order can differ.
 
-**Bài 6 — Bất biến list/set.** Nếu `ordered[u]=[A,B]` nhưng `members[u]={A,C}`, lỗi gì xảy ra?
+**Exercise 6 — List/set invariant.** If `ordered[u]=[A,B]` while `members[u]={A,C}`, what error occurs?
 
-*Gợi ý:* Hai chỉ mục không cùng biểu diễn `Adj(u)`; membership cho B sai và C sai so với traversal.
+*Hint:* The two indices no longer represent the same `Adj(u)`; membership for B and C disagrees with traversal.
 
-**Bài 7 — Cạnh vô hướng.** Khi thêm cạnh `{u,v}`, vì sao phải cập nhật cả `Adj(u)` và `Adj(v)`?
+**Exercise 7 — Undirected edge.** When adding edge `{u,v}`, why must both `Adj(u)` and `Adj(v)` be updated?
 
-*Gợi ý:* Quan hệ kề vô hướng đối xứng; thiếu một phía làm biểu diễn không hợp lệ.
+*Hint:* Undirected adjacency is symmetric; omitting one side leaves an invalid representation.
 
-**Bài 8 — Sorted list.** Binary search kiểm tra membership `O(log d)`, nhưng vì sao chèn vẫn có thể `O(d)`?
+**Exercise 8 — Sorted list.** Binary search checks membership in `O(log d)`, yet why can insertion still be `O(d)`?
 
-*Gợi ý:* Phải dịch các phần tử phía sau để giữ thứ tự trong mảng liên tục.
+*Hint:* Trailing elements must be shifted to preserve sorted order in a contiguous array.
 
-**Bài 9 — Cạnh trùng.** Một đồ thị đơn nhận lệnh thêm cạnh `(A,B)` hai lần. Tập kề xử lý tự nhiên thế nào?
+**Exercise 9 — Duplicate edge.** A simple graph receives `(A,B)` twice. How does an adjacency set handle it naturally?
 
-*Gợi ý:* Lần đầu thêm; lần hai không tạo phần tử mới và có thể trả `False`/duplicate.
+*Hint:* First call adds it; second call adds no duplicate element and can return `False`/duplicate.
 
-**Bài 10 — Self-loop.** Nếu cho phép cạnh `{u,u}`, vì sao độ dài tập kề của `u` không nhất thiết bằng bậc toán học của `u`?
+**Exercise 10 — Self-loop.** If edge `{u,u}` is allowed, why isn't the length of `u`'s adjacency set necessarily equal to `u`'s mathematical degree?
 
-*Gợi ý:* Tập chứa u một lần, trong khi self-loop đóng góp hai vào bậc của đồ thị vô hướng.
+*Hint:* The set stores `u` once, whereas a self-loop contributes two to undirected degree.
 
-**Bài 11 — Đồ thị đa cạnh.** Vì sao một set láng giềng không thể biểu diễn hai cạnh song song giữa A và B?
+**Exercise 11 — Multigraph.** Why can't a neighbor set represent two parallel edges between A and B?
 
-*Gợi ý:* Hai lần xuất hiện của B bị gộp thành một phần tử; cần edge ID, list cạnh hoặc multiplicity.
+*Hint:* Two occurrences of B collapse into one element; edge IDs, edge lists, or multiplicity are needed.
 
-**Bài 12 — Trọng số.** Thiết kế một cấu trúc cho phép kiểm tra A-B và lấy trọng số của cạnh trong thời gian kỳ vọng hằng số.
+**Exercise 12 — Weights.** Design a structure allowing edge check A-B and weight lookup in expected constant time.
 
-*Gợi ý:* `dict[A][B]=weight`; key B vừa xác nhận cạnh vừa lấy giá trị.
+*Hint:* `dict[A][B]=weight`; key B both confirms the edge and retrieves its value.
 
-**Bài 13 — Bộ nhớ.** Với đồ thị vô hướng có E cạnh, tổng số phần tử trong tất cả danh sách kề là bao nhiêu?
+**Exercise 13 — Memory.** For an undirected graph with E edges, how many total elements are across all adjacency lists?
 
-*Gợi ý:* `2E` vì mỗi cạnh được lưu ở hai đầu mút.
+*Hint:* `2E` because each edge is stored at both endpoints.
 
-**Bài 14 — Ma trận kề.** Khi nào ma trận kề có thể phù hợp hơn list kề?
+**Exercise 14 — Adjacency matrix.** When can an adjacency matrix fit better than an adjacency list?
 
-*Gợi ý:* Đồ thị dày, số đỉnh vừa phải hoặc membership truy vấn liên tục; đánh đổi bộ nhớ `O(V^2)`.
+*Hint:* Dense graphs, moderate vertex counts, or continuous membership queries; trades `O(V^2)` memory.
 
-**Bài 15 — Xóa đỉnh.** Vì sao xóa một đỉnh trong đồ thị có hướng khó nếu chỉ lưu cạnh đi ra?
+**Exercise 15 — Deleting a vertex.** Why is deleting a vertex in a directed graph hard if only outgoing edges are stored?
 
-*Gợi ý:* Cần tìm tất cả cạnh đi vào; nếu không có incoming index, có thể phải quét mọi danh sách kề.
+*Hint:* You must find all incoming edges; without an incoming index, every adjacency list may need to be scanned.
 
-**Bài 16 — Chọn cấu trúc.** Một ứng dụng cần duyệt láng giềng theo thứ tự thêm vào, đồng thời kiểm tra cạnh hàng triệu lần. Nên chọn gì và bất biến nào phải giữ?
+**Exercise 16 — Choosing a structure.** An application needs insertion-order neighbor iteration while checking edges millions of times. What should be chosen and what invariant must hold?
 
-*Gợi ý:* List + hash set; `set(ordered[u]) == members[u]`, list không trùng, và nếu vô hướng thì quan hệ phải đối xứng.
+*Hint:* List + hash set; `set(ordered[u]) == members[u]`, no duplicates in the list, and symmetric if undirected.
 
 ---
 
-**Điểm cần nắm:** Danh sách kề có thứ tự giữ thứ tự chèn hoặc thứ tự comparator và duyệt `O(deg(u))`, nhưng kiểm tra cạnh mất `O(deg(u))` nếu quét list. Hash set kiểm tra thành viên trung bình `O(1)` nhưng không cung cấp thứ tự duyệt ổn định theo hợp đồng. Kết hợp list + set giữ được cả hai, với bất biến `set(ordered[u]) == members[u]`; đồ thị vô hướng còn phải cập nhật đối xứng ở hai đầu mút. Xác định rõ chính sách cạnh trùng, self-loop, trọng số và đa cạnh trước khi chọn cấu trúc, rồi phân tích chi phí theo bậc đỉnh và workload thực tế.
+**Key Points to Grasp:** Ordered adjacency lists preserve insertion or comparator order and iterate in `O(deg(u))`, though edge checks cost `O(deg(u))` via list scans. Hash sets check membership in average `O(1)` without offering a guaranteed iteration order. Combining list + set achieves both, governed by the invariant `set(ordered[u]) == members[u]`; undirected graphs must also maintain symmetry at both endpoints. Define duplicate-edge, self-loop, weight, and multigraph policies before picking a structure, then analyze costs by vertex degree and real workload.

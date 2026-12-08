@@ -1,156 +1,156 @@
-# Theo dõi cảnh báo bảo mật và cập nhật đúng nhánh hỗ trợ
+# Tracking Security Advisories and Updating on Supported Branches
 
-Một Apache Tomcat đã được cấu hình an toàn hôm nay chưa chắc còn an toàn sau vài tháng. Lỗ hổng mới có thể được phát hiện trong HTTP Connector, xử lý request, session, JSP, WebSocket, DefaultServlet, quản lý ứng dụng hoặc các thành phần triển khai. Đồng thời, phiên bản Tomcat mà tổ chức đang vận hành có thể đi tới **cuối vòng đời hỗ trợ (End of Life — EOL)**: bản cài vẫn chạy bình thường nhưng không còn nhận bản vá bảo mật mới trong nhánh đó.
+An Apache Tomcat server configured securely today may not remain secure a few months from now. New vulnerabilities can be discovered in the HTTP Connector, request processing, sessions, JSP, WebSockets, `DefaultServlet`, management apps, or deployment components. Meanwhile, the Tomcat version an organization operates may reach **End of Life (EOL)**: the installation keeps running normally yet no longer receives new security patches on that branch.
 
-Bảo vệ máy chủ vì vậy không chỉ là tắt tài khoản mặc định hay đóng cổng quản trị. Cần có quy trình lặp lại để **nhận cảnh báo → xác định ảnh hưởng thật → chọn bản sửa thuộc nhánh còn hỗ trợ → kiểm thử → triển khai có kiểm soát → xác nhận bản vá đã chạy → tiếp tục giám sát**. Với Tomcat làm servlet container cho ứng dụng web Java, quyết định cập nhật còn phải xét API Servlet/Jakarta, JDK, thư viện, cấu hình `server.xml`, các WAR và hệ thống cân bằng tải.
+Server hardening is therefore not merely disabling default accounts or closing management ports. You need a repeatable process to **receive advisories → assess real impact → select a fix on a supported branch → test → deploy in a controlled manner → verify the patch is running → continue monitoring**. With Tomcat serving as the servlet container for Java web applications, upgrade decisions must also account for Servlet/Jakarta APIs, JDK, libraries, `server.xml` configurations, WARs, and load balancers.
 
-Mục tiêu của bài này là xây dựng một quy trình có thể vận hành trong production, không phụ thuộc việc một kỹ sư nhớ tự mở trang phát hành mỗi vài tháng. Không có danh sách phiên bản hỗ trợ hoặc CVE cố định nào đúng mãi; phải đối chiếu trạng thái nhánh và bản vá với nguồn chính thức **tại thời điểm xử lý**.
+The goal of this lesson is to build an operational production workflow rather than relying on an engineer remembering to check release pages every few months. No static list of supported versions or CVEs remains accurate forever; always verify branch support status and patches against official sources **at the time of handling**.
 
-## 1. Ba câu hỏi phải trả lời trước khi vá
+## 1. Three questions to answer before patching
 
-Khi thấy tin “Tomcat có CVE”, không nên lập tức tải JAR mới hay restart toàn bộ cụm. Trước tiên cần phân biệt:
+Upon hearing "Tomcat has a CVE," do not immediately download a new JAR or restart the entire cluster. First distinguish:
 
-1. **Hệ thống đang chạy bản nào, lấy từ đâu, ở node nào?** Ví dụ upstream Apache Tomcat, gói của Linux vendor hoặc image/container do tổ chức tự build. Cùng một chuỗi `9.0.x` không chứng minh hai artifact chứa cùng các bản vá.
-2. **CVE có ảnh hưởng tới cách hệ thống sử dụng Tomcat không?** Advisory có thể giới hạn theo nhánh, khoảng phiên bản, module, tùy chọn cấu hình, quyền truy cập hoặc điều kiện khai thác. Cần đọc *affected versions*, *fixed versions* và điều kiện tiên quyết, không chỉ nhìn CVSS.
-3. **Nhánh đang chạy còn nhận bản vá không?** Nếu còn, chọn patch release đã sửa lỗi trong chính nhánh tương thích. Nếu nhánh EOL, cần lập kế hoạch chuyển nhánh có hỗ trợ; không coi “bản cuối cùng của nhánh cũ” là giải pháp bảo mật lâu dài.
+1. **Which version is the system running, from what source, and on which nodes?** For example, upstream Apache Tomcat, a Linux vendor package, or an organization-built container image. The same `9.0.x` string does not prove two artifacts contain identical patches.
+2. **Does the CVE affect how the system uses Tomcat?** An advisory may apply only to a specific branch, version range, module, config option, access privilege, or exploitation condition. Read *affected versions*, *fixed versions*, and prerequisites rather than looking only at CVSS.
+3. **Does the active branch still receive patches?** If so, choose the patched release that fixes the issue within that compatible branch. If the branch is EOL, plan migration to a supported branch; never treat "the final release of an old branch" as a long-term security solution.
 
-Sơ đồ quyết định:
+Decision diagram:
 
 ```mermaid
 flowchart TD
-    A[Phát hiện advisory hoặc CVE] --> B[Đối chiếu inventory Tomcat / JDK / artifact]
-    B --> C{Phiên bản và điều kiện sử dụng có bị ảnh hưởng?}
-    C -->|Không, có bằng chứng| D[Ghi nhận NOT AFFECTED và bằng chứng]
-    C -->|Có hoặc chưa rõ| E{Nhánh hiện tại còn được hỗ trợ?}
-    E -->|Có| F[Chọn fixed patch release trong nhánh]
-    E -->|Không| G[Lập kế hoạch migration sang nhánh được hỗ trợ]
-    F --> H[Thử staging, bảo mật và tương thích]
+    A[Advisory or CVE detected] --> B[Cross-check Tomcat / JDK / artifact inventory]
+    B --> C{Version and usage conditions affected?}
+    C -->|No, with evidence| D[Record NOT AFFECTED and evidence]
+    C -->|Yes or unclear| E{Current branch still supported?}
+    E -->|Yes| F[Select fixed patch release on branch]
+    E -->|No| G[Plan migration to a supported branch]
+    F --> H[Test staging, security, and compatibility]
     G --> H
-    H --> I{Release gate đạt?}
-    I -->|Không| J[Giữ/quarantine candidate, xử lý giảm thiểu tạm thời]
-    I -->|Có| K[Rolling / canary rollout có rollback]
-    K --> L[Xác minh từng node, cập nhật inventory, tiếp tục theo dõi]
+    H --> I{Release gates pass?}
+    I -->|No| J[Hold/quarantine candidate, apply temporary mitigation]
+    I -->|Yes| K[Rolling / canary rollout with rollback]
+    K --> L[Verify every node, update inventory, keep monitoring]
 ```
 
-Nếu đang có dấu hiệu khai thác thực tế, quy trình có thể chuyển sang ứng cứu sự cố: hạn chế đường khai thác, cô lập thành phần dễ bị tấn công, tăng giám sát và triển khai bản vá nhanh hơn bình thường. Không để yêu cầu kiểm thử hoàn hảo trở thành lý do giữ lỗ hổng nghiêm trọng đang bị khai thác ngoài Internet.
+If signs indicate active exploitation in the wild, switch to incident response: restrict attack paths, isolate vulnerable components, heighten monitoring, and expedite patching. Never let demands for exhaustive testing become an excuse to leave a critical, actively exploited Internet-facing vulnerability unpatched.
 
-## 2. Nguồn theo dõi bảo mật và thứ tự ưu tiên
+## 2. Security tracking sources and order of priority
 
-### 2.1. Nguồn gốc phải là Apache Tomcat project
+### 2.1. The primary source must be the Apache Tomcat project
 
-Những nguồn cần duy trì trong runbook:
+Sources to maintain in runbooks:
 
-| Nguồn | Mục đích | Cách sử dụng |
+| Source | Purpose | How to use |
 |---|---|---|
-| [Apache Tomcat Security](https://tomcat.apache.org/security.html) | Advisory chính thức và liên kết security theo nhánh | Đọc phạm vi affected/fixed, điều kiện khai thác và biện pháp khắc phục |
-| [Apache Tomcat Which Version](https://tomcat.apache.org/whichversion.html) | Đối chiếu nhánh, Servlet API/Jakarta và yêu cầu Java | Dùng khi chọn nhánh đích hoặc lên kế hoạch nâng cấp lớn |
-| [Apache Tomcat Downloads](https://tomcat.apache.org/download-11.cgi) và trang download của đúng nhánh | Nhận release/artifact từ dự án | Chọn link của nhánh **thực sự phù hợp**, kiểm tra chữ ký và checksum |
-| Apache Tomcat announce/security mailing lists | Nhận thông báo phát hành và vấn đề bảo mật | Đăng ký hộp thư/nhóm trực và có người chịu trách nhiệm xử lý |
-| Changelog/release notes của đúng nhánh | Các sửa lỗi, thay đổi behavior và tương thích | Đọc các release từ bản đang chạy đến bản muốn nâng |
+| [Apache Tomcat Security](https://tomcat.apache.org/security.html) | Official advisories and per-branch security links | Read affected/fixed ranges, exploitation conditions, and mitigations |
+| [Apache Tomcat Which Version](https://tomcat.apache.org/whichversion.html) | Branch, Servlet/Jakarta API, and Java requirement mapping | Use when selecting target branches or planning major upgrades |
+| [Apache Tomcat Downloads](https://tomcat.apache.org/download-11.cgi) and exact branch download page | Obtain official project releases/artifacts | Choose the **truly matching** branch link; verify signatures and checksums |
+| Apache Tomcat announce/security mailing lists | Receive release and security announcements | Subscribe monitored mailboxes/on-call groups with assigned owners |
+| Changelog/release notes for exact branch | Fixes, behavior changes, and compatibility notes | Review every release between running and target versions |
 
-Đường dẫn download ở bảng chỉ là một ví dụ của nhánh 11; không phải khuyến nghị nâng tất cả hệ thống lên 11. Trang nhánh và trạng thái hỗ trợ cần được kiểm tra trực tiếp mỗi lần lập kế hoạch. Trang advisory chính thức là nguồn quyết định đối với các phạm vi ảnh hưởng được dự án công bố.
+The download link in the table is only an example for branch 11, not a recommendation to upgrade every system to 11. Branch pages and support status must be checked directly during every planning cycle. Official advisory pages are the authoritative source for project-disclosed impact ranges.
 
-### 2.2. Nguồn bổ trợ
+### 2.2. Supplementary sources
 
-- **NVD và bản ghi CVE:** dùng để liên kết định danh, tham khảo mô tả/các đường dẫn kỹ thuật; dữ liệu có thể được cập nhật chậm hơn thông báo của vendor.
-- **CISA Known Exploited Vulnerabilities (KEV)** hoặc nguồn tình báo khai thác đáng tin cậy: đánh giá liệu lỗ hổng đã bị khai thác thực tế và mức khẩn cấp. Không giả định mọi CVE có điểm CVSS cao đều đang được khai thác.
-- **OS/distribution vendor advisories:** quan trọng nếu Tomcat đến từ gói đã được vendor backport patch. Chuỗi phiên bản có thể không tăng theo cách upstream, vì thế cần đối chiếu advisory và package build ID của vendor.
-- **SCA/SBOM và container image scanner:** giúp phát hiện artifact có thành phần bị cảnh báo, nhưng kết quả cần xác minh; scanner có thể không hiểu backport hoặc packaging tùy biến.
-- **Internal SOC/SIEM, WAF, IDS, access log và application metrics:** cung cấp dấu hiệu khai thác, request bất thường và tình trạng hiệu quả của biện pháp giảm thiểu.
+- **NVD and CVE records:** useful for linking identifiers, descriptions, and technical references; updates may lag behind vendor announcements.
+- **CISA Known Exploited Vulnerabilities (KEV)** or trusted threat-intelligence feeds: assesses active exploitation and urgency. Do not assume every high-CVSS CVE is actively exploited.
+- **OS/distribution vendor advisories:** critical if Tomcat comes from vendor packages with backported patches. Version strings may not increment like upstream, so cross-check vendor advisories and package build IDs.
+- **SCA/SBOM and container image scanners:** help flag artifacts with alerted components, though findings require verification; scanners may misread backports or custom packaging.
+- **Internal SOC/SIEM, WAF, IDS, access logs, and app metrics:** surface exploitation attempts, abnormal requests, and mitigation effectiveness.
 
-Quy tắc thực dụng: một nguồn thứ ba phát hiện CVE là tín hiệu **bắt đầu điều tra**, không thay thế bước đọc advisory gốc và xác nhận artifact runtime. Nếu không tìm được thông tin rõ ràng, đánh dấu là *đang điều tra* thay vì khẳng định vô can.
+Practical rule: a third-party scanner finding is a signal to **begin investigation**, never a replacement for reading the upstream advisory and verifying the runtime artifact. When certainty is lacking, mark status as *under investigation* rather than asserting unaffectedness.
 
-### 2.3. Theo dõi có người phụ trách, không phải chỉ đăng ký email
+### 2.3. Owner-assigned tracking, not just email subscriptions
 
-Luồng vận hành tối thiểu:
+Minimal operational workflow:
 
-1. Nhận thông báo phát hành/advisory vào kênh được giám sát.
-2. Phân loại theo thành phần/nhánh; tự động nối tới inventory Tomcat của tổ chức.
-3. Tạo ticket có owner, mức ưu tiên, hạn xử lý và liên kết đến nguồn chính thức.
-4. Nhóm chịu trách nhiệm xác minh affected/fixed versions, exposure và cách giảm thiểu.
-5. Khi thay đổi code/runtime, liên kết ticket với deployment ID, artifact checksum và kết quả kiểm thử.
-6. Đóng ticket chỉ sau khi **mọi instance liên quan** đã được cập nhật hoặc có bằng chứng rõ ràng không bị ảnh hưởng.
+1. Ingest release/advisory notifications into a monitored channel.
+2. Triage by component/branch; automatically match against the organization's Tomcat inventory.
+3. Open a ticket with an owner, priority, SLA deadline, and links to official sources.
+4. Responsible team verifies affected/fixed versions, exposure, and mitigations.
+5. When updating code/runtime, link the ticket to deployment IDs, artifact checksums, and test results.
+6. Close the ticket only after **every relevant instance** is updated or documented with clear non-affected evidence.
 
-Một dashboard “không có cảnh báo” có thể chỉ phản ánh feed đã ngừng đồng bộ. Hãy giám sát cả **thời điểm cập nhật gần nhất của feed và inventory**. Nếu dữ liệu đầu vào quá cũ, hệ thống phải báo lỗi quan sát chứ không tự chuyển sang trạng thái an toàn.
+A dashboard showing "zero alerts" might simply mean a feed stopped syncing. Monitor **last sync timestamps for both feeds and inventories**. When input data goes stale, alert on broken observability rather than showing a green safe state.
 
-## 3. Lập inventory đúng phiên bản đang chạy
+## 3. Maintaining an accurate running-version inventory
 
-Inventory là điều kiện tiên quyết cho patch management. Một bản ghi nên có:
+Inventory is a prerequisite for patch management. Each record should include:
 
-| Trường | Ví dụ minh họa | Vì sao cần |
+| Field | Illustrative example | Why needed |
 |---|---|---|
-| Service / môi trường | `orders-prod` | Xác định chủ sở hữu, độ quan trọng và SLO |
-| Host / instance / pod | `tomcat-03` | Tránh bỏ sót node trong rolling update |
-| Tomcat product/version | `Apache Tomcat 10.1.x` | Đối chiếu affected/fixed branch (không thay bằng `x` trong inventory thật) |
-| Nguồn artifact | Official binary / OS vendor / container image | Biết ai chịu trách nhiệm backport và cập nhật |
-| SHA-512 hoặc digest image | Digest của artifact thực tế | Đảm bảo node chạy đúng build đã được phê duyệt |
-| Java runtime | Vendor, major version, patch version | Kiểm tra tương thích và JDK CVE riêng |
-| `CATALINA_HOME`, `CATALINA_BASE` | Hai đường dẫn cụ thể của process | Phân biệt binary engine và cấu hình/data theo instance |
-| Connector exposure | HTTP 8080 nội bộ, HTTPS 8443, AJP nếu có | Đối chiếu điều kiện CVE và đường tấn công |
-| Ứng dụng/WAR | `orders.war`, build ID | Ràng buộc runtime với Servlet/Jakarta/framework |
-| LB/Ingress/Proxy | Tên listener và backend pool | Xác định nơi thực hiện TLS/HTTP parsing/route |
-| Owner, change window và rollback | Nhóm trực / runbook | Có người quyết định và có cách khôi phục |
+| Service / environment | `orders-prod` | Identifies owner, criticality, and SLO |
+| Host / instance / pod | `tomcat-03` | Prevents missed nodes during rolling updates |
+| Tomcat product/version | `Apache Tomcat 10.1.x` | Matches affected/fixed branch (use exact version, never `x`, in real inventories) |
+| Artifact source | Official binary / OS vendor / container image | Clarifies who backports and ships updates |
+| SHA-512 or image digest | Digest of actual artifact | Ensures nodes run the approved build |
+| Java runtime | Vendor, major version, patch version | Checks compatibility and separate JDK CVEs |
+| `CATALINA_HOME`, `CATALINA_BASE` | Exact process paths | Separates engine binaries from per-instance config/data |
+| Connector exposure | Internal HTTP 8080, HTTPS 8443, AJP if present | Evaluates CVE conditions and attack paths |
+| Applications/WARs | `orders.war`, build ID | Ties runtime to Servlet/Jakarta/framework versions |
+| LB/Ingress/Proxy | Listener name and backend pool | Identifies TLS/HTTP parsing/routing layers |
+| Owner, change window, rollback | On-call team / runbook | Establishes decision authority and recovery plan |
 
-### 3.1. Xác nhận bản Tomcat bằng công cụ của chính instance
+### 3.1. Confirming Tomcat version from the instance itself
 
-Trên Windows hoặc Linux, script `version` của Tomcat có thể hiển thị version, build và JVM:
+On Windows or Linux, Tomcat's `version` script prints version, build, and JVM info:
 
 ```bash
-# Chạy trong môi trường của đúng Tomcat installation/instance.
+# Run in the environment of the target Tomcat installation/instance.
 "$CATALINA_HOME/bin/version.sh"
 
-# Nếu Tomcat cài dưới Windows, dùng script tương ứng:
+# If Tomcat is installed on Windows, use the matching script:
 # %CATALINA_HOME%\bin\version.bat
 ```
 
-Kết quả của script chỉ xác nhận **bản cài được gọi**. Nó không chứng minh Windows Service, systemd unit hay container đang chạy cũng dùng binary đó. Cần đối chiếu process arguments, service definition, image digest hoặc deployment metadata của tiến trình thực tế.
+Script output verifies only **the installation invoked**. It does not prove a running Windows Service, systemd unit, or container uses that same binary. Cross-check process arguments, service definitions, image digests, or deployment metadata of the live process.
 
-Ví dụ trên Linux, sau khi xác định PID được phép kiểm tra:
+For example on Linux, once an authorized PID is identified:
 
 ```bash
-# Thay PID thật; lệnh jcmd có thể yêu cầu quyền của user chạy Tomcat.
+# Replace with real PID; jcmd may require the Tomcat user's privileges.
 jcmd 24680 VM.version
 jcmd 24680 VM.command_line
 ```
 
-`jcmd VM.version` cho biết thông tin **JVM**, không trực tiếp cho biết Tomcat version. Dùng nó để đối chiếu Java runtime và command line, sau đó kiểm tra bản Tomcat đang được process sử dụng. Tránh dump toàn bộ environment/system properties lên ticket vì có thể chứa credential.
+`jcmd VM.version` reports **JVM** information, not the Tomcat version directly. Use it to verify the Java runtime and command line, then confirm the Tomcat build loaded by that process. Avoid pasting full environment/system property dumps into tickets, as they may contain credentials.
 
-Với container, lưu image digest đã deploy và cách image được build. Một tag như `stable` hoặc `latest` có thể trỏ đến nội dung khác vào thời điểm sau; tag **không đủ** làm bằng chứng bản vá.
+For containers, record the deployed image digest and build provenance. Tags like `stable` or `latest` can point to different contents later; a tag **is never sufficient** proof of patching.
 
-### 3.2. Kiểm tra `CATALINA_HOME` khác `CATALINA_BASE`
+### 3.2. Checking when `CATALINA_HOME` differs from `CATALINA_BASE`
 
-Tomcat cho phép một bộ binary tại `CATALINA_HOME` dùng chung cho nhiều base instance chứa cấu hình và ứng dụng. Một lần nâng cấp binary ở `CATALINA_HOME` có thể tác động nhiều instance; ngược lại, sửa `server.xml` ở một `CATALINA_BASE` không cập nhật hết các instance khác.
+Tomcat allows one binary installation at `CATALINA_HOME` to serve multiple base instances holding configurations and apps. Upgrading binaries in `CATALINA_HOME` can affect several instances at once; conversely, editing `server.xml` in one `CATALINA_BASE` does not update other instances.
 
-Đừng cố suy đoán topology từ tên thư mục. Phải xác định binary, JVM process, `conf`, `lib`, `webapps`, `logs` và external resource sets của đúng instance. Điều này đặc biệt quan trọng khi ứng dụng có JAR riêng ở `$CATALINA_BASE/lib` hoặc dùng Docker image layering.
+Never guess topology from folder names. Verify the exact binaries, JVM process, `conf`, `lib`, `webapps`, `logs`, and external resource sets for each instance—especially when apps place JARs in `$CATALINA_BASE/lib` or use layered Docker images.
 
-## 4. Nhánh phát hành, patch version và EOL
+## 4. Release branches, patch versions, and EOL
 
-Tomcat có nhiều **nhánh phát hành**. Một nhánh thường giữ nguyên mức Servlet/Jakarta API và dòng tính năng chủ đạo, còn các bản vá sửa lỗi và bảo mật được phát hành theo nhịp riêng. Ví dụ để hiểu sự khác nhau giữa các thế hệ:
+Tomcat maintains multiple **release branches**. A branch normally keeps the same Servlet/Jakarta API level and baseline feature set, receiving bugfix and security patches at its own cadence. Examples illustrating generational differences:
 
-| Dòng tham chiếu | API chính | Điều cần kiểm tra khi chọn |
+| Reference line | Core API | What to verify when choosing |
 |---|---|---|
-| Tomcat 9.0.x | Servlet 4.0, namespace `javax.servlet.*` | Trạng thái hỗ trợ tại thời điểm triển khai, Java runtime và dependency `javax` |
-| Tomcat 10.1.x | Jakarta Servlet 6.0, namespace `jakarta.servlet.*` | Java runtime tối thiểu, migration Java EE → Jakarta và JSP/EL/WebSocket libraries |
-| Tomcat 11.0.x | Jakarta Servlet 6.1, namespace `jakarta.servlet.*` | Yêu cầu Java mới hơn, khác biệt Servlet API và framework tương thích |
+| Tomcat 9.0.x | Servlet 4.0, `javax.servlet.*` namespace | Support status at deployment time, Java runtime, and `javax` dependencies |
+| Tomcat 10.1.x | Jakarta Servlet 6.0, `jakarta.servlet.*` namespace | Minimum Java runtime, Java EE → Jakarta migration, and JSP/EL/WebSocket libs |
+| Tomcat 11.0.x | Jakarta Servlet 6.1, `jakarta.servlet.*` namespace | Newer Java requirement, Servlet API differences, and framework compatibility |
 
-Các dòng trên là **ví dụ nhận diện nhánh**, không khẳng định nhánh nào còn được hỗ trợ vào ngày đọc tài liệu. **Tình trạng hỗ trợ/EOL phải đối chiếu bảng chính thức của Apache Tomcat** và quy định hỗ trợ của vendor nếu sử dụng distro. Những nhánh đã hết vòng đời không nên được duy trì chỉ vì ứng dụng vẫn hoạt động.
+These rows are **branch-identification examples**, not assertions of which branches remain supported on the day you read this. **Support/EOL status must be checked against Apache Tomcat's official table** and vendor support policies if using OS packages. End-of-life branches must not be kept running simply because applications still work.
 
-### 4.1. Patch release trong nhánh so với chuyển major branch
+### 4.1. In-branch patch release vs. major branch upgrade
 
-Hai thay đổi không tương đương:
+Two non-equivalent changes:
 
-- **Cập nhật patch release trong cùng nhánh:** thường là hướng ưu tiên cho CVE khi có bản sửa được dự án cung cấp; vẫn phải kiểm tra changelog và regression, không giả định hoàn toàn không có thay đổi hành vi.
-- **Chuyển major/minor branch có khác biệt API:** có thể yêu cầu thay `javax.*` thành `jakarta.*`, cập nhật Servlet/JSP dependencies, nâng JDK, sửa Filter, listener, security và configuration. Đây là dự án migration riêng, không chỉ thay `catalina.jar`.
+- **Updating to a patch release within the same branch:** usually preferred for CVEs when a project fix is available; still review changelogs and test for regressions rather than assuming zero behavioral changes.
+- **Migrating to a major/minor branch with API changes:** may require switching `javax.*` to `jakarta.*`, updating Servlet/JSP dependencies, upgrading JDK, and adjusting Filters, listeners, security, and configs. This is a distinct migration project, not a drop-in `catalina.jar` swap.
 
-Nếu advisory ghi một CVE được sửa ở một số release thuộc **nhiều nhánh**, hãy chọn bản vá tương ứng với nhánh đang dùng mà **vẫn còn hỗ trợ**. Nếu nhánh của hệ thống không có fixed release vì đã EOL, cần lập kế hoạch migration hoặc lựa chọn bản vá vendor có chứng cứ và cam kết hỗ trợ rõ ràng.
+When an advisory lists fixes across **multiple branches**, pick the fix for your active branch if it **remains supported**. If your branch has no fixed release because it is EOL, schedule migration or adopt a vendor-supported backport with explicit evidence and commitments.
 
-### 4.2. `10.1.x` không phải phiên bản đủ để đóng ticket
+### 4.2. `10.1.x` is not enough to close a ticket
 
-Trong một ticket bảo mật, ghi đầy đủ version, build ID, artifact hash và nguồn gói. Chuỗi `10.1.x` chỉ giúp thảo luận về họ phiên bản; muốn xác nhận đã sửa CVE phải biết **release cụ thể** thỏa điều kiện fixed version của advisory.
+In security tickets, record exact version, build ID, artifact hash, and package source. `10.1.x` suffices only to discuss a version family; confirming a CVE is remediated requires verifying the **exact release** meeting the advisory's fixed version.
 
-## 5. Đọc advisory đúng cách
+## 5. Reading advisories accurately
 
-Giả sử một advisory **giả định** ghi:
+Suppose a **hypothetical** advisory states:
 
 ```text
 Example only (NOT a real CVE):
@@ -160,123 +160,123 @@ Conditions: feature F enabled + access to endpoint E
 Impact: security consequence described by upstream
 ```
 
-Không thay các placeholder bằng số đoán từ trí nhớ. Cần điền dữ liệu thật từ advisory chính thức khi điều tra một lỗ hổng cụ thể. Tạo bảng đánh giá theo từng ứng dụng:
+Never replace placeholders with numbers recalled from memory. Fill in real data from the official advisory when assessing a real vulnerability. Build a per-application assessment table:
 
-| Câu hỏi | Bằng chứng cần thu thập |
+| Question | Evidence to collect |
 |---|---|
-| Component nào bị lỗi? | Tên phần mềm, module và đường dẫn xử lý liên quan trong advisory |
-| Bản nào bị ảnh hưởng? | Khoảng affected/fixed của **đúng nhánh**, vendor backport nếu có |
-| Hệ thống có bật tính năng liên quan? | Cấu hình Connector/Valve/Servlet, network route, feature flags |
-| Tác nhân cần quyền gì? | Anonymous/authenticated, network reachability, role, cấu hình đặc biệt |
-| Điều kiện khai thác có xảy ra thật không? | Topology, application workflow, payload class, proxy normalization |
-| Độ nghiêm trọng đối với hệ thống? | CIA impact, Internet exposure, sensitive data, exploit status và business criticality |
-| Có fixed release nào? | Link advisory và verified artifact version/hash |
-| Có mitigation tạm thời không? | Biện pháp được xác minh trong môi trường, phạm vi và giới hạn bảo vệ |
+| Which component is flawed? | Software name, module, and code path named in advisory |
+| Which versions are affected? | Affected/fixed range on **the exact branch**, plus vendor backports if any |
+| Is the related feature enabled? | Connector/Valve/Servlet config, network routes, feature flags |
+| What privileges does an actor need? | Anonymous/authenticated, network reachability, roles, special config |
+| Do exploitation conditions hold here? | Topology, app workflow, payload class, proxy normalization |
+| How severe is it for this system? | CIA impact, Internet exposure, sensitive data, exploit status, business criticality |
+| What fixed release exists? | Advisory URL and verified artifact version/hash |
+| Is a temporary mitigation available? | Verified environment measure, scope, and protection limits |
 
-**Đừng coi `not affected` chỉ vì “không thấy lỗi trong log”.** Một CVE có thể ảnh hưởng nhưng chưa bị khai thác, hoặc logging chưa đủ. Ngược lại, scanner báo package name giống upstream không đủ để khẳng định có lỗ hổng nếu vendor đã backport patch vào một build có version string cũ. Khi đánh giá không bị ảnh hưởng, ghi nhận bằng chứng cấu hình, phiên bản/build và lý do cụ thể.
+**Never mark `not affected` solely because "logs show no errors."** A CVE may still be exploitable without yet being attacked, or logging may miss it. Conversely, a scanner matching upstream package names does not prove vulnerability if a vendor backported the fix into an older version string. When marking non-affected, document configuration, version/build, and concrete rationale.
 
-### 5.1. Phân biệt CVSS với mức ưu tiên xử lý thực tế
+### 5.1. Distinguishing CVSS from real-world remediation priority
 
-CVSS mô tả đặc điểm kỹ thuật của lỗ hổng; thứ tự xử lý phụ thuộc thêm vào **exposure và khả năng bị khai thác trong môi trường**. Ví dụ một lỗi cần kích hoạt chức năng không sử dụng có phạm vi khác với lỗi trong public HTTP endpoint thường xuyên tiếp nhận request ngoài Internet.
+CVSS describes technical characteristics of a vulnerability; remediation urgency also depends on **exposure and exploitability in your environment**. A flaw requiring an unused feature differs in urgency from one in a public Internet-facing HTTP endpoint.
 
-Vẫn cần theo dõi những lỗ hổng chưa có exploit công khai, vì trạng thái có thể thay đổi. Với lỗ hổng đã bị khai thác ngoài thực tế hoặc có khả năng dẫn tới chiếm quyền, hãy kích hoạt incident response, không chờ lịch patch định kỳ.
+Still track vulnerabilities lacking public exploits, as threat status evolves. For vulnerabilities actively exploited in the wild or enabling takeover, trigger incident response rather than waiting for regular patch cycles.
 
-### 5.2. Phân biệt cấu hình giảm thiểu và bản vá
+### 5.2. Distinguishing configuration mitigations from patches
 
-Advisory đôi khi mô tả cách vô hiệu một tính năng hoặc thay cấu hình để giảm khả năng khai thác. Đây là **mitigation**, không nhất thiết sửa tận gốc. Ví dụ đóng một Connector không dùng hoặc chặn một endpoint quản trị có thể giảm exposure, nhưng binary vẫn chứa mã dễ bị lỗi ở những đường dùng khác.
+Advisories sometimes describe disabling a feature or changing configuration to curb exploitation. That is a **mitigation**, not necessarily a root fix. Closing an unused Connector or blocking an admin endpoint cuts exposure, yet vulnerable code remains in the binary for other paths.
 
-Với mỗi mitigation phải ghi: ai phê duyệt, phạm vi, điều kiện hiệu lực, cách kiểm tra, hạn thay bằng patch, và nguy cơ ảnh hưởng nghiệp vụ. Không cho rằng WAF rule luôn chặn đúng mọi biến thể payload, nhất là khi proxy và Tomcat có quy tắc decode/normalize URL khác nhau.
+For every mitigation, record: approver, scope, conditions for effectiveness, verification method, deadline to replace with a patch, and business impact risk. Never assume a WAF rule blocks all payload variants, especially when proxy and Tomcat decode/normalize URLs differently.
 
-## 6. Các bề mặt tấn công cần đối chiếu với CVE
+## 6. Attack surfaces to cross-check against CVEs
 
-Tomcat chạy nhiều thành phần với cấu hình khác nhau giữa các hệ thống. Khi đọc advisory, kiểm tra các bề mặt liên quan:
+Tomcat runs varied components with differing configs across environments. When reviewing advisories, inspect relevant surfaces:
 
-| Bề mặt | Ví dụ điều kiện cần kiểm tra | Tác động vận hành |
+| Surface | Example conditions to check | Operational impact |
 |---|---|---|
-| HTTP/HTTPS Connector | HTTP parsing, HTTP/2, TLS, request limits, proxy headers | Internet-facing ingress, DoS hoặc request ambiguity |
-| AJP Connector | Có bật không, có reachable từ mạng không, secret/auth config | Không để AJP mở tùy ý ra Internet |
-| DefaultServlet | `readonly`, listings, static resource mapping, partial PUT nếu bật | Các request tới tài nguyên tĩnh và file upload |
-| JSP/Jasper | JSP compilation, TLD/resource parsing | WAR/JSP không tin cậy hoặc configuration liên quan |
-| Session & authentication | Session ID, FORM, SSO Valve, Realm, cookies | Truy cập trái phép, session confusion, auth bypass |
-| Manager/Host Manager | Endpoint có được cài không, role và IP/network restrictions | Nguy cơ deploy WAR hoặc thao tác host từ xa |
-| WebSocket | Upgrade, framing, request handling và resource limits | Lưu lượng kết nối dài hoặc dữ liệu khó dự đoán |
-| Deployment & classloading | WAR upload, symlink/resource sets, classpath/JAR | Xử lý nội dung triển khai, file system boundary |
-| Logging/monitoring | Request log, JMX/RMI, admin interfaces | Lộ cấu hình, credential, debug data |
+| HTTP/HTTPS Connector | HTTP parsing, HTTP/2, TLS, request limits, proxy headers | Internet-facing ingress, DoS, or request ambiguity |
+| AJP Connector | Whether enabled, network reachability, secret/auth config | Never leave AJP open to the Internet |
+| `DefaultServlet` | `readonly`, listings, static resource mappings, partial PUT if enabled | Static resource requests and file uploads |
+| JSP/Jasper | JSP compilation, TLD/resource parsing | Untrusted WARs/JSPs or related configs |
+| Session & authentication | Session IDs, FORM, SSO Valve, Realms, cookies | Unauthorized access, session confusion, auth bypass |
+| Manager/Host Manager | Whether installed, roles, and IP/network restrictions | Risk of remote WAR deployment or Host manipulation |
+| WebSocket | Upgrade, framing, request handling, and resource limits | Long-lived connections or unpredictable payloads |
+| Deployment & classloading | WAR upload, symlinks/resource sets, classpath/JARs | Processing deployment content, filesystem boundaries |
+| Logging/monitoring | Request logs, JMX/RMI, admin interfaces | Exposure of configs, credentials, debug data |
 
-Không bật AJP, Manager hoặc Host Manager chỉ để “dễ vận hành” khi không cần. Nếu dùng, giới hạn network và quyền bằng nhiều lớp. Cảnh báo bảo mật có điều kiện cấu hình cụ thể phải được kiểm tra đối với **cấu hình đang chạy**, chứ không phải chỉ đối với `conf/server.xml` trong source repository.
+Do not enable AJP, Manager, or Host Manager merely for "operational convenience" when unneeded. Where used, enforce layered network and permission restrictions. Advisories mentioning specific config conditions must be checked against **the live running configuration**, not just `conf/server.xml` in a source repo.
 
-## 7. Cập nhật đúng artifact: kiểm tra nguồn và tính toàn vẹn
+## 7. Updating with the right artifact: verifying source and integrity
 
-Tải binary từ nguồn không được xác minh có thể nguy hiểm hơn lỗ hổng định vá. Runbook nên ưu tiên artifact do dự án Apache Tomcat hoặc vendor được tổ chức tin cậy phát hành, với quy trình xác thực nguồn và tính toàn vẹn.
+Downloading binaries from unverified sources can be more dangerous than the vulnerability being patched. Runbooks must prefer artifacts published by the Apache Tomcat project or a trusted OS/container vendor, paired with source and integrity verification.
 
-### 7.1. Không chỉ tin một đường link download
+### 7.1. Never trust a download link blindly
 
-Khi tải bản phân phối Apache Tomcat:
+When downloading Apache Tomcat distributions:
 
-1. Chọn **nhánh** và **release cụ thể** đã được xác định từ advisory.
-2. Lấy artifact và file chữ ký/checksum từ kênh chính thức thích hợp.
-3. Xác minh SHA-512 (nếu được dự án cung cấp) để phát hiện file bị lỗi/thay đổi.
-4. Xác minh chữ ký PGP nếu có, với public key/fingerprint được xác nhận qua kênh đáng tin cậy độc lập; tải `KEYS` từ cùng nơi tải artifact không tự tạo được trust.
-5. Ghi artifact hash vào release record/SBOM và đảm bảo cùng hash xuất hiện trên mọi node theo kế hoạch.
+1. Select the exact **branch** and **release** identified from the advisory.
+2. Fetch artifacts and signature/checksum files from appropriate official channels.
+3. Verify SHA-512 (when provided by the project) to catch corruption or tampering.
+4. Verify PGP signatures where available, using public keys/fingerprints verified through an independent trusted channel; downloading `KEYS` from the same mirror as the artifact does not establish trust on its own.
+5. Record the artifact hash in the release record/SBOM and ensure the exact same hash is deployed across all target nodes.
 
-Ví dụ kiểm tra file được tải trên Linux và Windows:
+Example checking downloaded files on Linux and Windows:
 
 ```bash
-# Đối chiếu digest này với SHA-512 chính thức được lấy độc lập.
+# Compare this digest against the independently obtained official SHA-512.
 sha512sum apache-tomcat-VERSION.tar.gz
 ```
 
 ```powershell
-# PowerShell: in SHA-512 để đối chiếu với checksum đã xác minh.
+# PowerShell: print SHA-512 to compare against the verified checksum.
 Get-FileHash -LiteralPath .\apache-tomcat-VERSION.zip -Algorithm SHA512
 ```
 
-Nếu checksum không khớp, **không cài artifact**. Nếu không xác minh được chữ ký/nguồn hoặc vendor build, ghi rõ blocker; đừng bỏ bước xác thực chỉ vì lịch deploy gấp.
+If checksums do not match, **do not install the artifact**. If signatures/sources or vendor builds cannot be verified, document a blocker; never skip verification due to deployment deadlines.
 
-### 7.2. Upstream binary và gói của hệ điều hành
+### 7.2. Upstream binaries vs. OS vendor packages
 
-Một số distro/vendor áp dụng security patch bằng **backport** vào package version riêng. Khi đó scanner có thể thấy upstream version thấp nhưng vendor package đã sửa; hoặc ngược lại, một image tự build dùng phiên bản cũ chưa được vá dù OS host đã cập nhật.
+Some distros/vendors apply security fixes by **backporting** patches into their own package versions. Scanners may report a low upstream version string even though the vendor package is patched; conversely, a custom-built image may carry an unpatched old Tomcat even after OS host updates.
 
-Nếu dùng distro package, hãy xác minh bằng **vendor advisory, package release/build ID và trạng thái repository**; nếu dùng upstream Tomcat, đối chiếu số release và chữ ký của ASF. Không trộn các thành phần binary từ hai nguồn cập nhật khác nhau nếu không có quy trình được kiểm chứng.
+With distro packages, verify using **vendor advisories, package release/build IDs, and repository state**; with upstream Tomcat, verify ASF release numbers and signatures. Never mix binaries from two update channels without a validated process.
 
-### 7.3. Tránh “vá bằng cách copy một JAR”
+### 7.3. Avoid "patching by copying a single JAR"
 
-Tomcat gồm các JAR, scripts, native integration và cấu hình có thể thay đổi theo version. Chỉ copy `catalina.jar` hoặc một JAR bị scanner nêu tên vào bản cài cũ có nguy cơ tạo **runtime hỗn hợp** chưa được kiểm thử. Đường nâng cấp thông thường nên dựa vào một bản phân phối/package/image toàn vẹn, cộng với cấu hình của instance được quản lý và kiểm thử riêng.
+Tomcat bundles JARs, scripts, native integrations, and configs that evolve together across releases. Copying only `catalina.jar` or a single scanner-flagged JAR into an older install risks an untested **mixed runtime**. Standard upgrades should replace the entire distribution/package/image alongside separately managed and tested instance configs.
 
-Ngoại lệ chỉ nên thực hiện nếu có hướng dẫn chính thức hoặc cam kết vendor cụ thể, cùng bằng chứng kiểm tra tương thích và rollback; không tự đặt ra hotfix không kiểm soát trong production.
+Exceptions require official instructions or explicit vendor backing, plus compatibility tests and rollback plans; never improvise ad-hoc hotfixes in production.
 
-## 8. Kế hoạch nâng cấp giữa các nhánh có hỗ trợ
+## 8. Planning upgrades across supported branches
 
-Nếu đang ở nhánh hỗ trợ và bản vá cùng nhánh đã có, quy trình có thể ít thay đổi ứng dụng hơn. Nếu cần chuyển nhánh, kiểm tra đủ các lớp sau:
+If you are on a supported branch and an in-branch patch exists, upgrades usually require fewer application changes. When changing branches, verify every layer:
 
 ### 8.1. Compatibility matrix
 
-| Lớp | Câu hỏi khi chuyển nhánh |
+| Layer | Questions when switching branches |
 |---|---|
-| Java runtime | JDK major/minor có đáp ứng yêu cầu của Tomcat đích và chính sách Java security patches không? |
-| Servlet API | WAR dùng `javax.servlet` hay `jakarta.servlet`? Framework/Filter/Listener/JSP tương thích chưa? |
-| JSP, EL, WebSocket | Dependency compile/runtime và TLD/taglibs có phù hợp với specification mới không? |
-| Connector & TLS | `server.xml`, ciphers, HTTP/2, AJP, proxy attributes còn hợp lệ không? |
-| Auth & Realm | FORM/SSO/JNDI Realm, role mappings và user store hoạt động như cũ không? |
-| Session | Session serialization/replication, session affinity và failover có an toàn giữa hai version không? |
-| JDBC/JNDI | Driver có trong đúng Common/webapp classloader và phiên bản JDK tương thích không? |
-| Logging/JMX | JULI config, log patterns, JMX names và monitoring exporters có bị đổi không? |
-| Native/OS | APR/OpenSSL integration (nếu có), OS libraries, architecture và service scripts còn phù hợp không? |
-| WAR & libraries | Framework, Jakarta dependencies, native libraries và security filters đã được nâng theo không? |
+| Java runtime | Does the JDK major/minor meet target Tomcat requirements and Java security patch policies? |
+| Servlet API | Does the WAR use `javax.servlet` or `jakarta.servlet`? Are frameworks/Filters/Listeners/JSPs compatible? |
+| JSP, EL, WebSocket | Do compile/runtime dependencies and TLDs/taglibs match the new specification? |
+| Connector & TLS | Are `server.xml`, ciphers, HTTP/2, AJP, and proxy attributes still valid? |
+| Auth & Realms | Do FORM/SSO/JNDI Realms, role mappings, and user stores behave identically? |
+| Sessions | Are session serialization/replication, affinity, and failover safe across the two versions? |
+| JDBC/JNDI | Are drivers in the right Common/webapp classloader and compatible with the JDK version? |
+| Logging/JMX | Did JULI configs, log patterns, JMX names, or monitoring exporters change? |
+| Native/OS | Are APR/OpenSSL integrations (if any), OS libs, architectures, and service scripts still suitable? |
+| WAR & libraries | Have frameworks, Jakarta dependencies, native libs, and security filters been upgraded too? |
 
-Đặc biệt khi đi từ Tomcat 9 tới Tomcat 10+, việc đổi namespace `javax.servlet.*` sang `jakarta.servlet.*` có thể cần chỉnh mã nguồn và thư viện. Không giải quyết bằng cách thêm cả hai Servlet API JAR vào WAR rồi coi như đã hỗ trợ; container cung cấp API của nó và framework phải tương thích đúng namespace.
+Particularly when moving from Tomcat 9 to Tomcat 10+, migrating namespaces from `javax.servlet.*` to `jakarta.servlet.*` can require updating source code and libraries. Never solve this by bundling both Servlet API JARs in a WAR; the container supplies its own API and frameworks must target the matching namespace.
 
-### 8.2. Đọc migration guide và changelog
+### 8.2. Reading migration guides and changelogs
 
-Trước mỗi upgrade, đọc migration guide phù hợp với **cặp phiên bản nguồn → đích**, và các changelog trong phạm vi thay đổi. Ghi lại thay đổi mặc định ở Connector, request parsing, cookies, TLS, logging, security constraints và config parameters nếu có. Các điểm thay đổi hành vi bảo mật đôi khi khiến URL hoặc client cũ không còn hoạt động; cần sửa client hoặc cấu hình hợp lệ, không tắt kiểm soát một cách tùy tiện.
+Before every upgrade, read the migration guide for your **source → target version pair** plus intervening changelogs. Note default changes in Connectors, request parsing, cookies, TLS, logging, security constraints, and config parameters. Security behavior changes occasionally reject legacy non-standard URLs or clients; fix the client or valid config rather than disabling controls blindly.
 
-### 8.3. Hệ thống nhiều ứng dụng dùng chung Tomcat
+### 8.3. Shared Tomcat instances hosting multiple applications
 
-Một `CATALINA_HOME` hoặc một JVM có thể chứa nhiều WAR. Một bản nâng cấp phục vụ CVE của một ứng dụng có thể ảnh hưởng **toàn bộ WAR** trong instance. Khi chọn nhánh đích, phải kiểm thử mọi ứng dụng trong cùng container hoặc tách chúng ra các instance khác nhau để tránh chặn lịch nâng cấp bảo mật của nhau.
+One `CATALINA_HOME` or JVM may host multiple WARs. Upgrading to fix a CVE affecting one app impacts **all WARs** on the instance. When picking target branches, test every application in the container or split them onto separate instances so they do not block each other's security updates.
 
-## 9. Chuẩn bị môi trường staging và rollback
+## 9. Preparing staging environments and rollback
 
-Phân tách các thành phần cần versioning:
+Track versioned components separately:
 
 ```text
 release-record/
@@ -290,185 +290,185 @@ release-record/
   feature-flags: recorded state
 ```
 
-Trên một máy dùng `CATALINA_HOME`/`CATALINA_BASE` tách biệt, không nên ghi đè trực tiếp bản binary đang chạy mà không có đường quay lại. Có thể triển khai một Tomcat distribution mới trong thư mục/image versioned và dùng cấu hình `CATALINA_BASE` được kiểm soát; nhưng **không copy đè toàn bộ `conf` mặc định từ nhánh mới lên cấu hình cũ** hoặc dùng lại cấu hình cũ mà bỏ qua thay đổi schema. Hãy so sánh, migration và review trước khi kích hoạt.
+On hosts separating `CATALINA_HOME`/`CATALINA_BASE`, never overwrite live binaries in place without a rollback path. Deploy the new Tomcat distribution into a versioned directory/image paired with controlled `CATALINA_BASE` configs; however, **never blindly overwrite custom configs with stock `conf` from the new branch** nor reuse old configs ignoring schema changes. Diff, migrate, and review before activating.
 
-Trong staging cần có:
+Staging should mirror:
 
-- Cùng nhánh JDK, Connector, TLS termination và network topology tương ứng production.
-- Các WAR và external libs cùng version theo release candidate.
-- Data/test fixtures phù hợp, tránh dùng credential production không cần thiết.
-- Kịch bản request bình thường, request biên, xác thực/phân quyền, upload, JSP, session và WebSocket nếu có.
-- Kiểm thử rollback từ binary mới về binary cũ **khi database schema và session state còn tương thích**.
-- Kiểm tra resource usage, startup duration, readiness, access log, errors và JVM GC/threads.
+- Production-matching JDK branch, Connectors, TLS termination, and network topology.
+- Candidate WAR and external library versions.
+- Appropriate test data/fixtures without unnecessary production credentials.
+- Normal requests, edge cases, auth/authz, uploads, JSPs, sessions, and WebSockets if used.
+- Rollback tests from the new binary to the old binary **while DB schema and session state remain compatible**.
+- Resource consumption, startup duration, readiness, access logs, errors, and JVM GC/threads.
 
-Đối với sự cố nghiêm trọng, staging không cần mô phỏng mọi traffic trước khi triển khai mitigation; nhưng các kiểm thử tối thiểu để tránh mất toàn bộ dịch vụ vẫn cần thực hiện theo mức rủi ro.
+During critical incidents, staging does not need to replay all production traffic before deploying a mitigation; nevertheless, execute minimum checks per risk level to prevent a total outage.
 
-## 10. Rolling update và release gates
+## 10. Rolling updates and release gates
 
-Khi có nhiều Tomcat node sau load balancer, tránh thay tất cả cùng lúc. Quy trình tiêu biểu:
+With multiple Tomcat nodes behind a load balancer, avoid upgrading all nodes simultaneously. Typical workflow:
 
 ```mermaid
 flowchart TD
-    A[Advisory xác nhận và fixed artifact đã verify] --> B[Build staging image / distribution]
+    A[Confirmed advisory and verified fixed artifact] --> B[Build staging image / distribution]
     B --> C[Security + compatibility tests]
-    C --> D{Gates đạt?}
-    D -->|Không| E[Giữ bản ổn định, sửa candidate hoặc mitigation]
-    D -->|Có| F[Drain một backend khỏi LB]
-    F --> G[Deploy runtime mới + config + WAR đúng revision]
+    C --> D{Gates pass?}
+    D -->|No| E[Keep stable build, fix candidate or mitigation]
+    D -->|Yes| F[Drain one backend from LB]
+    F --> G[Deploy new runtime + config + WAR revision]
     G --> H[Startup / readiness / smoke tests]
-    H --> I{Node healthy và đã có fixed version?}
-    I -->|Không| J[Rollback node hoặc giữ cách ly]
-    I -->|Có| K[Đưa node vào pool / canary traffic]
-    K --> L[Theo dõi error rate, latency và security signals]
-    L --> M{Release gate đạt?}
-    M -->|Không| J
-    M -->|Có| N[Tiếp tục node khác; xác minh toàn cụm]
+    H --> I{Node healthy and running fixed version?}
+    I -->|No| J[Roll back node or keep quarantined]
+    I -->|Yes| K[Add node to pool / canary traffic]
+    K --> L[Monitor error rate, latency, and security signals]
+    L --> M{Release gates pass?}
+    M -->|No| J
+    M -->|Yes| N[Proceed to remaining nodes; verify entire cluster]
 ```
 
-Một release gate hợp lý thường gồm:
+A sound release gate usually checks:
 
-1. **Runtime correctness:** process dùng đúng Tomcat build và JDK đã được phê duyệt; không có binary lẫn version.
-2. **Availability:** readiness, health check và smoke test quan trọng đạt; không có restart loop.
-3. **Security:** cấu hình liên quan CVE không quay lại trạng thái nguy hiểm; fixed version/patch bằng chứng rõ ràng.
-4. **Performance:** p95/p99, 5xx, timeout, busy threads và DB pool không vượt baseline ngoài ngưỡng đã định.
-5. **Routing:** node mới nhận traffic theo tỷ lệ mong muốn; các node cũ được drain và kiểm tra.
-6. **Observability:** log, JMX, traces và security alerting tiếp tục hoạt động sau upgrade.
+1. **Runtime correctness:** process runs the exact approved Tomcat build and JDK; no mixed-version binaries.
+2. **Availability:** readiness, health checks, and critical smoke tests pass; no restart loops.
+3. **Security:** CVE-related configs do not regress to unsafe states; fixed version/patch evidence is verified.
+4. **Performance:** p95/p99, 5xx, timeouts, busy threads, and DB pools stay within baseline thresholds.
+5. **Routing:** the updated node serves expected traffic share; older nodes drain cleanly.
+6. **Observability:** logs, JMX, traces, and security alerts continue reporting post-upgrade.
 
-### 10.1. Draining không chỉ là ngừng TCP accept
+### 10.1. Draining means more than stopping TCP accepts
 
-Ứng dụng có thể có HTTP keep-alive, HTTP/2 streams, async Servlet, SSE, WebSocket và session trong RAM. Load balancer cần ngừng gửi request mới rồi chờ request hiện tại kết thúc trong drain window được phê duyệt. Nếu phải force stop, cần có cơ chế reconnect, retry và idempotency cho các thao tác có side effect.
+Applications may have HTTP keep-alive, HTTP/2 streams, async Servlets, SSE, WebSockets, and in-memory sessions. Load balancers should stop sending new requests and wait for in-flight requests to finish within an approved drain window. Where force-stops are unavoidable, ensure reconnect, retry, and idempotency protections for side-effecting operations.
 
-### 10.2. Phân biệt rollback code với rollback dữ liệu
+### 10.2. Distinguishing code rollback from data rollback
 
-Binary Tomcat cũ có thể được triển khai lại nếu còn an toàn và tương thích với dữ liệu hiện tại; nhưng schema DB đã migration phá hủy, session object đã đổi format hoặc message đã phát sinh ở version mới có thể không tương thích. Đối với branch migration, dùng expand-and-contract hoặc backward-compatible data changes để cửa sổ rollback còn khả thi.
+Old Tomcat binaries can be redeployed if safe and compatible with live data; however, destructive DB schema migrations, changed session formats, or messages produced by the new version may be incompatible. For branch migrations, use expand-and-contract or backward-compatible data changes so rollback windows remain viable.
 
-**Đừng rollback về một bản Tomcat đã biết có lỗ hổng đang bị khai thác ngoài Internet như chiến lược dài hạn.** Nếu patch gây sự cố, ưu tiên cách ly, giảm thiểu có xác minh, bản sửa/hotfix được vendor hỗ trợ hoặc chuyển traffic sang môi trường còn an toàn; mọi phục hồi về bản cũ phải có quyết định rủi ro rõ ràng và thời hạn xử lý.
+**Never roll back to a Tomcat release known to have an actively exploited Internet vulnerability as a long-term strategy.** If a patch causes regressions, prefer isolation, verified mitigations, vendor-supported hotfixes, or shifting traffic to a safe environment; any temporary rollback must carry explicit risk sign-off and a remediation deadline.
 
-## 11. Kiểm chứng hậu triển khai: đúng bản vá và đúng phạm vi
+## 11. Post-deployment verification: right patch and full scope
 
-Một triển khai có thể báo thành công trong CI/CD nhưng vẫn thiếu một node hoặc chạy nhầm binary. Chỉ đóng ticket sau khi xác minh thực tế:
+CI/CD may report success while missing a node or running the wrong binary. Close the ticket only after verifying in reality:
 
-| Cần chứng minh | Cách kiểm chứng |
+| Must prove | Verification method |
 |---|---|
-| Artifact release là bản được phê duyệt | So sánh version/build ID/hash image hoặc distribution |
-| **Process đang chạy** dùng runtime mới | Đối chiếu process, service definition, container digest và Tomcat version thực tế |
-| Mọi backend đã được nâng | Inventory theo node/zone, không chỉ theo LB hostname chung |
-| Connector và bảo mật hoạt động | HTTP/HTTPS, TLS/SNI, AJP (nếu dùng), headers, authentication/authorization |
-| Ứng dụng vẫn hoạt động | Smoke tests, session/login/logout, JSP, static assets, upload/long-running requests |
-| Không có regression đáng kể | Error rate, latency, memory/GC, threads, DB pool, access log |
-| CVE được xử lý | Fixed release theo advisory hoặc vendor backport có bằng chứng, mitigation còn hiệu lực nếu được dùng |
-| Giám sát vẫn hoạt động | Security alerts, CVE feed, logs, SIEM/SCA và người chịu trách nhiệm |
+| Released artifact is the approved build | Compare version/build ID/hash of image or distribution |
+| **Running process** uses new runtime | Check process, service definition, container digest, and live Tomcat version |
+| Every backend was upgraded | Inventory per node/zone, not just shared LB hostname |
+| Connectors and security work | HTTP/HTTPS, TLS/SNI, AJP (if used), headers, auth/authz |
+| Application remains functional | Smoke tests, login/session/logout, JSPs, static assets, uploads/long requests |
+| No major regressions | Error rates, latency, memory/GC, threads, DB pools, access logs |
+| CVE is remediated | Advisory fixed release or verified vendor backport; active mitigation if used |
+| Monitoring remains active | Security alerts, CVE feeds, logs, SIEM/SCA, and assigned owners |
 
-Trong môi trường container orchestrator, số replicas `Ready` không chứng minh image digest của từng pod giống bản release được phê duyệt. Cần truy xuất running image ID/digest hoặc deployment metadata tương ứng. Nếu có node offline trong đợt deploy, phải cập nhật inventory để nó không được đưa lại vào pool trước khi vá.
+In container orchestrators, `Ready` replica counts do not prove every pod's running image digest matches the approved release. Inspect running image IDs/digests or deployment metadata. If any node was offline during rollout, flag it in inventory so it never rejoins the pool unpatched.
 
-### 11.1. Đối chiếu theo yêu cầu bảo mật
+### 11.1. Cross-checking against security findings
 
-Nếu scanner tiếp tục báo CVE sau upgrade:
+If scanners still flag the CVE post-upgrade:
 
-- Xem scanner đã scan **image/artifact đang chạy** hay bản cache cũ.
-- Xem CVE thuộc Tomcat runtime, JDK, WAR dependency hay OS package.
-- Đối chiếu fixed version và vendor backport; đừng tự whitelist CVE không có bằng chứng.
-- Kiểm tra có thư viện Tomcat/JAR cũ còn bị copy vào classpath hay package layer không.
-- Nếu scanner báo đúng, mở ticket bổ sung và không đánh dấu đã hoàn tất.
+- Check whether the scanner scanned the **running image/artifact** or a stale cache.
+- Check whether the CVE belongs to Tomcat runtime, JDK, WAR dependencies, or OS packages.
+- Cross-check fixed versions and vendor backports; never whitelist CVEs without evidence.
+- Check if old Tomcat JARs remain copied into the classpath or package layers.
+- If the finding is valid, open a follow-up ticket rather than marking remediation complete.
 
-## 12. Xử lý khẩn cấp khi CVE có dấu hiệu bị khai thác
+## 12. Emergency handling when a CVE shows signs of exploitation
 
-Khi một advisory cho biết khả năng khai thác từ xa và môi trường có exposure phù hợp, nhóm vận hành cần cân nhắc quy trình ứng cứu sự cố, thay vì chỉ chờ change window định kỳ.
+When an advisory describes remote exploitation and your environment matches the exposure conditions, consider invoking incident response rather than waiting for routine change windows.
 
-1. **Xác nhận và bảo toàn bằng chứng:** ghi lại advisory, thời điểm phát hiện, inventory, LB/proxy access logs, JMX/host telemetry và những tín hiệu bất thường; hạn chế việc xóa log bằng thao tác restart không cần thiết.
-2. **Khoanh vùng ảnh hưởng:** liệt kê internet-facing endpoint, Connector/feature liên quan, tài khoản/role và dữ liệu nhạy cảm.
-3. **Giảm thiểu trong khi chờ patch:** vô hiệu đường khai thác nếu advisory xác nhận có thể, chặn truy cập mạng không cần thiết, giảm exposure và giám sát; đánh giá tác động nghiệp vụ.
-4. **Kiểm tra xâm nhập:** không chỉ hỏi “đã vá chưa”; cần điều tra dấu hiệu truy cập bất thường hoặc thay đổi trái phép nếu tình huống gợi ý đã bị khai thác.
-5. **Thay artifact từ nguồn tin cậy:** nếu có nguy cơ compromise host/process, chỉ in-place upgrade có thể không đủ; cần có kế hoạch khôi phục từ image sạch và luân chuyển credential phù hợp.
-6. **Xác minh toàn diện:** security smoke tests, fixed version, routing, logs, SIEM, credentials và chính sách giám sát.
-7. **Hậu kiểm:** ghi lại thời gian phơi lộ, nguyên nhân chậm cập nhật, biện pháp phòng ngừa và owner hành động.
+1. **Confirm and preserve evidence:** record the advisory, detection timestamp, inventory, LB/proxy access logs, JMX/host telemetry, and anomalous signals; avoid wiping logs via unnecessary restarts.
+2. **Scope impact:** list Internet-facing endpoints, relevant Connectors/features, accounts/roles, and sensitive data.
+3. **Mitigate while awaiting the patch:** disable the exploited path if confirmed safe by the advisory, block unneeded network access, shrink exposure, and heighten monitoring; assess business impact.
+4. **Check for compromise:** do not ask only "did we patch?"; hunt for anomalous access or unauthorized changes if indicators suggest prior exploitation.
+5. **Replace artifacts from trusted sources:** if host/process compromise is possible, in-place upgrades may be insufficient; rebuild from clean images and rotate relevant credentials.
+6. **Verify thoroughly:** security smoke tests, fixed versions, routing, logs, SIEM, credentials, and monitoring policies.
+7. **Post-mortem:** document exposure window, root causes of update lag, preventive actions, and action owners.
 
-**Không công khai PoC hoặc thông tin khai thác nhạy cảm của một lỗ hổng chưa có bản vá** trong ticket rộng quyền. Dùng kênh disclosure và incident response có kiểm soát. Khi cần thông báo cho khách hàng/cơ quan có thẩm quyền, làm theo quy định hợp đồng và pháp luật áp dụng.
+**Never share PoCs or sensitive exploit details for unpatched flaws** inside broad-access tickets. Use controlled disclosure and incident response channels. When customer or regulatory notifications are required, follow applicable contractual and legal rules.
 
-## 13. Automation và chính sách cập nhật định kỳ
+## 13. Automation and recurring update policy
 
-Một quy trình thực dụng có thể chạy theo nhịp:
+A practical cadence might follow:
 
-| Nhịp | Công việc | Kết quả phải có |
+| Cadence | Activity | Required output |
 |---|---|---|
-| Liên tục hoặc mỗi ngày | Nhận upstream/vendor security advisories và exploit alerts | Ticket cho alert liên quan, không bỏ sót feed failure |
-| Hàng tuần | Đối chiếu CVE với inventory runtime, dependencies và image | Danh sách hệ thống bị ảnh hưởng, owner và ETA |
-| Mỗi kỳ phát hành/maintenance | Kiểm tra patch release của nhánh đang dùng, đánh giá changelog | Release candidate đã ký/verify và kế hoạch kiểm thử |
-| Hàng tháng hoặc theo chính sách | Kiểm tra drift version/config, nâng các patch đã được duyệt | Không để node/instance chạy bản cũ bị bỏ sót |
-| Hàng quý hoặc theo chu kỳ phù hợp | Rà lại trạng thái support/EOL, branch migration, quy trình rollback | Kế hoạch chuyển nhánh trước EOL và kiểm thử lại runbook |
+| Continuous or daily | Ingest upstream/vendor security advisories and exploit alerts | Tickets for relevant alerts; catch feed failures |
+| Weekly | Reconcile CVEs against runtime, dependency, and image inventories | List of affected systems, owners, and ETAs |
+| Every release/maintenance cycle | Check patch releases on active branches; review changelogs | Signed/verified release candidates and test plans |
+| Monthly or per policy | Check version/config drift; roll out approved patches | No forgotten nodes/instances running stale versions |
+| Quarterly or per cycle | Review support/EOL status, branch migrations, and rollback drills | Pre-EOL migration plans and tested runbooks |
 
-Đây là **nhịp gợi ý**, không phải SLA cố định. Với lỗ hổng đang bị khai thác, cần hành động theo mức khẩn cấp phù hợp. Bảng KPI có thể theo dõi thời gian từ khi advisory công bố đến khi triage, thời gian deploy fixed artifact và tỷ lệ fleet còn unsupported.
+This is a **suggested cadence**, not a fixed SLA. Actively exploited flaws require urgency matching their risk. Track KPIs such as time from advisory publication to triage, time to deploy fixed artifacts, and percentage of fleet on unsupported branches.
 
-### 13.1. Không tự động triển khai chỉ vì có release mới
+### 13.1. Never auto-deploy production solely because a release appeared
 
-Automation có thể tải alert, tạo ticket, kiểm tra signature/checksum, build image và chạy test. Nhưng việc tự động nâng Tomcat trên production không có release gate, monitoring, canary hoặc rollback có thể làm gián đoạn dịch vụ. Với tổ chức đã có progressive delivery và kiểm soát tốt, mức tự động hóa có thể cao hơn; quyết định vẫn phải dựa trên risk policy.
+Automation can ingest alerts, open tickets, verify signatures/checksums, build images, and run tests. However, auto-upgrading Tomcat in production without release gates, monitoring, canaries, or rollback can cause outages. Organizations with mature progressive delivery and safeguards can automate further; decisions must always align with risk policy.
 
-### 13.2. Không để legacy trở thành trạng thái mặc định
+### 13.2. Never let legacy become the default state
 
-Khi một nhánh gần EOL, phải mở migration roadmap trước hạn: inventory ứng dụng còn phụ thuộc `javax`/`jakarta`, nâng framework, JDK, kiểm thử classloading/JNDI, session replication và thay cấu hình. Nếu chờ đến khi có CVE khẩn cấp mới bắt đầu migration, tổ chức sẽ bị buộc phải lựa chọn giữa gián đoạn hệ thống và giữ phiên bản thiếu bản vá.
+When a branch approaches EOL, open a migration roadmap ahead of deadline: inventory apps tied to `javax`/`jakarta`, plan framework/JDK upgrades, test classloading/JNDI, session replication, and config updates. Waiting until an urgent CVE strikes forces a painful choice between system outages and running unpatched software.
 
-## 14. Tình huống minh họa: một cụm Tomcat ba node
+## 14. Illustrative scenario: a three-node Tomcat cluster
 
-Giả sử dịch vụ `orders-prod` có ba backend Tomcat `node-a`, `node-b`, `node-c` sau reverse proxy. Một advisory chính thức cho biết nhánh/version cụ thể của hệ thống nằm trong affected range và có fixed patch release cùng nhánh còn hỗ trợ. Không cần gán một CVE hoặc version cụ thể để hiểu quy trình:
+Suppose `orders-prod` runs three Tomcat backends `node-a`, `node-b`, and `node-c` behind a reverse proxy. An official advisory shows the deployed branch/version lies in the affected range with a fixed patch release on the same supported branch. No specific CVE ID or version number is needed to follow the workflow:
 
-1. Inventory xác nhận **cả ba node** dùng đúng bản Tomcat bị ảnh hưởng; `node-b` có thêm custom Connector config cần đánh giá.
-2. Đọc advisory, xác nhận điều kiện khai thác phù hợp với network exposure hiện tại; phân loại ưu tiên xử lý.
-3. Tải fixed release theo đúng nhánh, xác minh chữ ký/checksum và lưu image digest/binary hash.
-4. Build image mới kèm WAR/config đã biết hoạt động; chạy thử Servlet routes, TLS, authentication, HTTP/2 nếu bật và data source.
-5. Drain `node-a`, triển khai runtime mới, kiểm tra process version, readiness, smoke test và request error rate.
-6. Đưa `node-a` vào pool với tỷ lệ traffic nhỏ, quan sát đủ request/latency và log.
-7. Nếu release gate đạt, lặp với `node-b` rồi `node-c`, đồng thời xác nhận các cấu hình đặc thù vẫn an toàn.
-8. Sau rollout, truy xuất phiên bản/digest của **từng node** và lưu bằng chứng fixed release vào ticket.
-9. Ghi nhận mọi exception, ví dụ node đang offline không được đưa lại vào LB cho đến khi đã cập nhật.
+1. Inventory confirms **all three nodes** run the affected Tomcat version; `node-b` has custom Connector configs requiring review.
+2. Reading the advisory confirms exploitation conditions match current network exposure; priority is set accordingly.
+3. Download the fixed release on the matching branch, verify signature/checksum, and record the image digest/binary hash.
+4. Build the new image with known-good WARs/configs; test Servlet routes, TLS, authentication, HTTP/2 if enabled, and data sources.
+5. Drain `node-a`, deploy the new runtime, verify process version, readiness, smoke tests, and error rates.
+6. Return `node-a` to the pool at low canary traffic; watch request metrics, latency, and logs.
+7. Once release gates pass, repeat for `node-b` then `node-c`, confirming custom configs remain intact.
+8. Post-rollout, query live versions/digests across **every node** and attach fixed-release evidence to the ticket.
+9. Track any exceptions—e.g., an offline node must not rejoin the load balancer until patched.
 
-Nếu nhánh hiện tại đã EOL và không còn fixed release chính thức, kế hoạch phải chuyển sang nhánh có hỗ trợ hoặc lựa chọn vendor support/backport có chứng cứ. Không thể đóng ticket bằng cách ghi “đã cập nhật lên bản mới nhất của nhánh EOL” khi lỗ hổng vẫn chưa được sửa.
+If the active branch is already EOL with no official fixed release, the plan must migrate to a supported branch or adopt backed vendor support/backports. Never close a ticket by writing "updated to the latest EOL release" when the flaw remains unpatched.
 
-## 15. Những sai lầm thường gặp
+## 15. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ xem trang CVE aggregator, không đọc advisory gốc | Hiểu sai affected/fixed range hoặc điều kiện khai thác | Đọc nguồn upstream/vendor có trách nhiệm với artifact |
-| Dùng string `latest` làm bằng chứng | Không biết binary thực tế có fixed patch chưa | Pin version/digest, xác minh từng runtime |
-| Update một node rồi cho rằng toàn cụm đã an toàn | Node cũ vẫn nhận request hoặc trở lại sau restart | Inventory/release gate theo từng node/zone |
-| Tăng version Tomcat nhưng bỏ qua JDK và WAR dependencies | Vẫn còn lỗ hổng ngoài Tomcat hoặc runtime không tương thích | Duy trì SBOM và lifecycle cho toàn bộ stack |
-| Copy lẻ JAR vào bản cài cũ | Classpath trộn version, lỗi khó tái hiện | Upgrade bằng distribution/package/image toàn vẹn |
-| Giữ nhánh EOL vì ứng dụng vẫn chạy | Không còn fixed release cho CVE mới | Lập migration plan trước EOL |
-| Rollback vô thời hạn về bản có CVE đang khai thác | Khôi phục tính sẵn sàng nhưng tiếp tục phơi lộ | Mitigation/cô lập, fix tương thích hoặc vendor-supported patch |
-| Tắt security control để qua regression test | Mở lại đường tấn công | Sửa ứng dụng hoặc config tương thích trong phạm vi được phê duyệt |
-| Chỉ đánh giá CVSS, không xem exposure | Ưu tiên xử lý không phù hợp | Kết hợp threat model, KEV và business impact |
-| Dựa vào scanner rồi auto-whitelist cảnh báo | Bỏ sót CVE thật | Cần evidence từ official/vendor advisory và build ID |
-| Không lưu kết quả regression/rollback | Khó chứng minh đã vá hoặc phục hồi | Ghi release record, artifact hash, test và monitoring |
+| Reading only CVE aggregators, skipping upstream advisory | Misreading affected/fixed ranges or prerequisites | Read the upstream/vendor advisory authoritative for your artifact |
+| Using `latest` tag as proof | Cannot verify whether running binary has the fix | Pin versions/digests and verify live runtimes |
+| Patching one node and assuming cluster safety | Unpatched nodes still serve traffic or reappear on restart | Enforce per-node/per-zone inventories and release gates |
+| Upgrading Tomcat while ignoring JDK and WAR dependencies | Unpatched CVEs remain outside Tomcat or break compatibility | Maintain SBOMs and lifecycles across the full stack |
+| Copying single JARs into old installs | Mixed-version classpaths, hard-to-reproduce bugs | Upgrade via complete distributions/packages/images |
+| Keeping EOL branches because apps still run | No fixed releases for new CVEs | Build pre-EOL migration plans |
+| Rolling back indefinitely to an exploited version | Restores uptime while remaining exposed | Isolate/mitigate, deploy compatible fixes, or use vendor-supported patches |
+| Disabling security controls to pass regression tests | Reopens attack paths | Fix app or compatible config within approved policy |
+| Prioritizing solely by CVSS, ignoring exposure | Misaligned remediation priorities | Combine threat model, KEV, and business impact |
+| Auto-whitelisting scanner alerts | Misses real vulnerabilities | Require evidence from official/vendor advisories and build IDs |
+| Failing to record regression/rollback results | Hard to prove remediation or recover cleanly | Store release records, artifact hashes, tests, and monitoring |
 
-## 16. Checklist cho người vận hành
+## 16. Operator checklist
 
-### Trước khi quyết định cập nhật
+### Before deciding to update
 
-- [ ] Đã nhận alert từ upstream/vendor, biết CVE/advisory nào cần đánh giá.
-- [ ] Đã xác nhận Tomcat version và artifact **đang chạy** tại từng instance.
-- [ ] Đã kiểm tra affected/fixed version của **đúng nhánh**, kể cả vendor backport.
-- [ ] Đã đọc điều kiện khai thác, bề mặt expose, mức ưu tiên và bằng chứng.
-- [ ] Đã xác nhận nhánh còn hỗ trợ; nếu EOL, có migration/alternate supported plan.
-- [ ] Đã ghi owner, hạn xử lý và phương án giảm thiểu tạm thời khi cần.
+- [ ] Received upstream/vendor alert and identified the CVE/advisory to assess.
+- [ ] Confirmed Tomcat version and artifact **actually running** on every instance.
+- [ ] Checked affected/fixed versions on **the exact branch**, including vendor backports.
+- [ ] Reviewed exploitation conditions, exposure surface, priority, and evidence.
+- [ ] Confirmed branch remains supported; if EOL, established a migration or supported alternative plan.
+- [ ] Assigned owner, SLA deadline, and temporary mitigation where needed.
 
-### Trước và trong rollout
+### Before and during rollout
 
-- [ ] Artifact download từ nguồn tin cậy, signature/checksum được xác minh.
-- [ ] Đã đọc migration guide/changelog và kiểm tra Servlet/Jakarta/JDK compatibility.
-- [ ] Config, WAR, JNDI, Connector, Realm, TLS và logging được kiểm tra ở staging.
-- [ ] Có deployment version/digest và rollback plan được thử trong điều kiện phù hợp.
-- [ ] Không deploy đồng thời toàn cụm khi cần đảm bảo availability.
-- [ ] Node mới có readiness, smoke test, security checks và latency/error gates.
-- [ ] Có theo dõi request dài, WebSocket, session và dependency pooling khi drain.
+- [ ] Artifact downloaded from trusted source with signatures/checksums verified.
+- [ ] Read migration guides/changelogs and checked Servlet/Jakarta/JDK compatibility.
+- [ ] Tested configs, WARs, JNDI, Connectors, Realms, TLS, and logging in staging.
+- [ ] Recorded deployment versions/digests and tested a compatible rollback plan.
+- [ ] Avoided simultaneous cluster-wide deploys where availability is required.
+- [ ] Verified new nodes pass readiness, smoke tests, security checks, and latency/error gates.
+- [ ] Monitored long requests, WebSockets, sessions, and dependency pools while draining.
 
-### Sau rollout
+### After rollout
 
-- [ ] Tất cả nodes/images thực sự dùng fixed version hoặc vendor patch đã xác minh.
-- [ ] Không còn instance offline có nguy cơ quay lại pool với binary cũ.
-- [ ] Error rate, latency, auth, session, HTTP/HTTPS và business metrics đạt yêu cầu.
-- [ ] Scanner/SIEM được đối chiếu lại; false positive có bằng chứng, true positive vẫn mở ticket.
-- [ ] Đã lưu build ID, checksum, changelog, kết quả kiểm thử, người phê duyệt và thời điểm.
-- [ ] Lịch theo dõi advisory và kiểm tra EOL tiếp tục hoạt động.
+- [ ] All nodes/images actually run the fixed version or verified vendor patch.
+- [ ] No offline instances risk rejoining the pool with old binaries.
+- [ ] Error rates, latency, auth, sessions, HTTP/HTTPS, and business metrics meet baselines.
+- [ ] Scanners/SIEM reconciled; false positives backed by evidence, true positives remain tracked.
+- [ ] Recorded build IDs, checksums, changelogs, test results, approvers, and timestamps.
+- [ ] Advisory tracking and EOL review schedules remain active.
 
-## Kết luận
+## Conclusion
 
-Hardening Apache Tomcat là một quá trình liên tục, không phải một lần sửa `server.xml`. Khi có cảnh báo bảo mật, phải xác định **phiên bản runtime và nhánh hỗ trợ thực tế**, đọc advisory của đúng nguồn, đánh giá điều kiện khai thác, rồi chọn fixed release hoặc migration được hỗ trợ. Cập nhật an toàn cần artifact được xác minh tính toàn vẹn, kiểm tra tương thích Tomcat–JDK–WAR, canary/rolling rollout và xác nhận từng node đã sử dụng bản vá. Quan trọng hơn, tổ chức phải duy trì feed, inventory, owner, alerting và kế hoạch rời nhánh EOL trước khi xuất hiện tình huống khẩn cấp. **Chỉ đóng cảnh báo khi có bằng chứng đã sửa, không chỉ vì pipeline báo deploy thành công.**
+Hardening Apache Tomcat is an ongoing process, not a one-time edit to `server.xml`. When a security advisory arrives, determine **the actual runtime version and support branch**, read the authoritative advisory, evaluate exploitation conditions, and choose a fixed release or supported migration path. Safe updates require integrity-verified artifacts, Tomcat–JDK–WAR compatibility testing, canary/rolling rollouts, and per-node verification that the patch is live. Above all, organizations must maintain feeds, inventories, owners, alerting, and pre-EOL migration plans before emergencies strike. **Close alerts only with verified remediation evidence, never merely because a CI pipeline reported deploy success.**

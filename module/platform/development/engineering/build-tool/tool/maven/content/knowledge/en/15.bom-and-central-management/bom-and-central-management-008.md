@@ -1,63 +1,63 @@
-# Thiết kế BOM nội bộ cho các thư viện cần đồng bộ phiên bản trong Maven
+# Designing an internal BOM for libraries needing version synchronization in Maven
 
-Khi một tổ chức phát triển nhiều thư viện Java dùng chung — ví dụ thư viện logging, metrics, HTTP client, security hoặc model — các ứng dụng có thể vô tình sử dụng những tập phiên bản không tương thích. Một dự án dùng `text-utils:1.4.0`, dự án khác dùng `text-utils:1.2.0`; cùng lúc đó cả hai có thể phụ thuộc những phiên bản khác nhau của `metrics-api` và thư viện bắc cầu.
+When an organization develops multiple shared Java libraries—such as logging, metrics, HTTP client, security, or model libraries—applications can accidentally end up using incompatible version sets. One project uses `text-utils:1.4.0`, another uses `text-utils:1.2.0`; meanwhile both may depend on different versions of `metrics-api` and transitive libraries.
 
-**BOM (Bill of Materials) của Maven** là một **POM artifact chuyên dùng để quản lý tập phiên bản dependency**. Tổ chức phát hành một BOM nội bộ, ví dụ `vn.example.platform:company-libraries-bom:1.0.0`. Các ứng dụng chỉ cần **import BOM trong `dependencyManagement`** rồi khai báo những thư viện chúng thực sự dùng mà không lặp lại version. Nhờ đó, nhiều thư viện được nâng cấp **theo một bộ version đã được kiểm chứng**.
+A **Maven BOM (Bill of Materials)** is a **POM artifact dedicated to managing a set of dependency versions**. The organization publishes an internal BOM, such as `vn.example.platform:company-libraries-bom:1.0.0`. Applications simply **import the BOM inside `dependencyManagement`** and declare the libraries they actually use without repeating versions. As a result, multiple libraries are upgraded **as a verified version set**.
 
-Bài học này hướng dẫn thiết kế BOM nội bộ từ đầu: phạm vi quản lý, cấu trúc XML, cách consumer import, thứ tự ưu tiên, ví dụ Java 17 chạy được, phát hành và nâng cấp BOM, những giới hạn cần tránh và cách kiểm tra trên Maven.
+This lesson walks through designing an internal BOM from scratch: management scope, XML structure, how consumers import it, precedence order, a runnable Java 17 example, publishing and upgrading BOMs, pitfalls to avoid, and how to verify in Maven.
 
-## 1. BOM là gì, và nó giải quyết vấn đề nào?
+## 1. What is a BOM, and what problem does it solve?
 
-Trong Maven 3.9.x, BOM thông dụng là một project có:
+In Maven 3.9.x, a typical BOM is a project with:
 
-- `<packaging>pom</packaging>` và `<modelVersion>4.0.0</modelVersion>`;
-- các khai báo phiên bản được quản lý trong `<dependencyManagement><dependencies>`;
-- tọa độ Maven độc lập `groupId:artifactId:version` để có thể publish như một POM artifact;
-- các consumer nhập danh sách managed dependencies bằng dependency `type=pom` và `scope=import`.
+- `<packaging>pom</packaging>` and `<modelVersion>4.0.0</modelVersion>`;
+- managed version declarations inside `<dependencyManagement><dependencies>`;
+- standalone Maven coordinates `groupId:artifactId:version` so it can be published as a POM artifact;
+- consumers importing the managed dependencies list via a dependency with `type=pom` and `scope=import`.
 
-Ví dụ một bộ phiên bản được BOM quản lý:
+Example version set managed by a BOM:
 
-| Thư viện | Tọa độ artifact | Version trong BOM 1.0.0 |
+| Library | Artifact coordinates | Version in BOM 1.0.0 |
 | --- | --- | --- |
 | Text utilities | `vn.example.libs:text-utils` | `1.4.0` |
 | Metrics API | `vn.example.libs:metrics-api` | `2.2.0` |
 | HTTP adapter | `vn.example.libs:http-adapter` | `3.1.2` |
 | Authentication client | `vn.example.libs:auth-client` | `1.7.0` |
 
-Đây là **bộ ví dụ nội bộ**, không phải các artifact được cam kết tồn tại trên Maven Central. BOM version `1.0.0` định danh **một tập version được tổ chức duyệt**; các thư viện bên trong **không bắt buộc** cùng version với BOM hoặc cùng version với nhau.
+This is an **internal example set**, not artifacts guaranteed to exist on Maven Central. BOM version `1.0.0` identifies **an organization-approved version set**; libraries inside **do not have to share** the same version as the BOM or with one another.
 
-BOM giúp:
+A BOM helps by:
 
-1. **Tạo một nguồn quản lý version:** version của thư viện dùng chung được ghi ở một nơi có review và release.
-2. **Giảm lệch giữa các dự án:** nhiều application import cùng một BOM release thường nhận cùng tập version managed cho những artifact tương ứng.
-3. **Nâng cấp theo bộ đã kiểm thử:** thay `company-libraries-bom:1.0.0` bằng `1.1.0` có thể nâng đồng thời các dependency thuộc BOM.
-4. **Tách chính sách version khỏi quan hệ parent:** mỗi ứng dụng có thể giữ parent POM riêng (chẳng hạn Spring Boot parent) nhưng import BOM chung.
-5. **Hỗ trợ audit và rollback:** BOM version được pin giúp truy vết khi một thư viện thay đổi và cho phép quay lại tập version cũ.
+1. **Creating a single source of version management:** shared library versions are recorded in one reviewed, released location.
+2. **Reducing drift across projects:** multiple applications importing the same BOM release normally receive the same set of managed versions for corresponding artifacts.
+3. **Upgrading as a tested suite:** changing `company-libraries-bom:1.0.0` to `1.1.0` can upgrade BOM-covered dependencies together.
+4. **Decoupling version policy from parent relationships:** each application can keep its own parent POM (such as Spring Boot parent) while importing the shared BOM.
+5. **Supporting audits and rollbacks:** pinned BOM versions help trace when a library changed and allow reverting to a prior version set.
 
-**BOM không phải cơ chế tải hoặc thêm tất cả thư viện vào ứng dụng.** Nó chỉ quản lý version/metadata cho dependency khi dependency được khai báo hoặc được đưa vào dependency graph.
+**A BOM is not a mechanism to download or add every library to an application.** It only manages versions/metadata for dependencies when they are declared or brought into the dependency graph.
 
-## 2. Phân biệt BOM với parent POM, aggregator và SBOM
+## 2. Distinguishing a BOM from a parent POM, aggregator, and SBOM
 
-| Khái niệm | Mục đích | Quan hệ với consumer |
+| Concept | Purpose | Relationship with consumer |
 | --- | --- | --- |
-| **Maven BOM** | Quản lý versions của một bộ dependencies | Consumer `import` từ `dependencyManagement` |
-| **Parent POM** | Chia sẻ mô hình build: properties, dependency/plugin management, cấu hình và execution theo inheritance | Consumer dùng một thẻ `<parent>` trực tiếp |
-| **Aggregator POM** | Xây dựng nhiều module trong một reactor | Aggregator khai báo `<modules>`, không tự tạo inheritance |
-| **SBOM — Software Bill of Materials** | Thống kê thành phần thực sự có trong sản phẩm phục vụ kiểm kê/bảo mật | Thường xuất ra JSON/XML theo CycloneDX hoặc SPDX, không phải Maven BOM import |
+| **Maven BOM** | Manages versions of a set of dependencies | Consumer `import`s inside `dependencyManagement` |
+| **Parent POM** | Shares build model: properties, dependency/plugin management, config, and executions via inheritance | Consumer uses one direct `<parent>` tag |
+| **Aggregator POM** | Builds multiple modules in a single reactor | Aggregator declares `<modules>`; does not create inheritance on its own |
+| **SBOM — Software Bill of Materials** | Inventories components actually present in a product for auditing/security | Often exported as CycloneDX or SPDX JSON/XML; not a Maven BOM import |
 
-Một Maven project có thể là parent và aggregator cùng lúc, hoặc có `dependencyManagement` vừa được kế thừa vừa được consumer import. Nhưng trong tổ chức, tốt nhất phân biệt rõ vai trò từng artifact.
+A Maven project can be both a parent and an aggregator, or contain `dependencyManagement` that is both inherited and imported by consumers. However, inside an organization, it is best to keep each artifact's role clear.
 
-**Maven chỉ cho một `<parent>` trực tiếp**, trong khi consumer có thể import BOM trong `dependencyManagement`. Vì vậy BOM hữu ích cho đội có nhiều kiểu ứng dụng hoặc nhiều parent khác nhau.
+**Maven allows only one direct `<parent>`**, whereas a consumer can import BOMs inside `dependencyManagement`. Hence a BOM is valuable for teams with varied application types or different parents.
 
-Maven BOM cũng **khác SBOM**: BOM quản lý một bộ version có thể được dùng; SBOM ghi lại những thành phần cụ thể của một bản phần mềm thực tế. Nếu cần báo cáo lỗ hổng hoặc giấy phép, vẫn phải phân tích dependency graph/artifact đã build và phát hành SBOM phù hợp.
+A Maven BOM also **differs from an SBOM**: a BOM manages a set of versions available to be used; an SBOM records the concrete components of a built software release. If vulnerability or license reporting is needed, you still must analyze the dependency graph/built artifacts and emit an appropriate SBOM.
 
-## 3. DependencyManagement không phải Dependencies
+## 3. DependencyManagement is not Dependencies
 
-Đây là nguyên tắc quan trọng nhất khi thiết kế BOM.
+This is the most important principle when designing a BOM.
 
-### 3.1. Quản lý version trong BOM
+### 3.1. Managing versions inside a BOM
 
-Đoạn XML trong POM BOM:
+XML snippet inside a BOM POM:
 
 ```xml
 <dependencyManagement>
@@ -76,11 +76,11 @@ Maven BOM cũng **khác SBOM**: BOM quản lý một bộ version có thể đư
 </dependencyManagement>
 ```
 
-Các mục này xác định **version được ưu tiên khi artifact tương ứng có mặt trong dependency graph**. Bản thân chúng **không tự thêm `text-utils` hay `metrics-api`** vào ứng dụng.
+These entries define **the preferred versions when the corresponding artifacts appear in the dependency graph**. By themselves, they **do not add `text-utils` or `metrics-api`** to an application.
 
-### 3.2. Consumer tự chọn thư viện cần dùng
+### 3.2. Consumer chooses which libraries to use
 
-Một consumer đã import BOM có thể chỉ khai báo:
+A consumer that imported the BOM can declare only:
 
 ```xml
 <dependencies>
@@ -91,61 +91,61 @@ Một consumer đã import BOM có thể chỉ khai báo:
 </dependencies>
 ```
 
-Consumer này nhận `text-utils:1.4.0` từ BOM. Nó **không tự nhận `metrics-api`** chỉ vì BOM quản lý phiên bản của thư viện đó.
+This consumer gets `text-utils:1.4.0` from the BOM. It **does not automatically receive `metrics-api`** just because the BOM manages that library's version.
 
-Nếu consumer muốn dùng cả hai, thêm cả hai mục vào `<dependencies>`; Maven xác định version từ BOM.
+If the consumer wants to use both, add both entries to `<dependencies>`; Maven determines the versions from the BOM.
 
-### 3.3. BOM có thể quản lý dependency bắc cầu
+### 3.3. A BOM can manage transitive dependencies
 
-Giả sử consumer phụ thuộc `http-adapter` và dependency POM của `http-adapter` yêu cầu `metrics-api`. BOM có thể điều khiển version của `metrics-api` khi nó xuất hiện trong dependency graph của consumer. Đó là điểm hữu ích của dependency management so với việc dựa hoàn toàn vào quy tắc nearest definition.
+Suppose a consumer depends on `http-adapter` and `http-adapter`'s POM dependency requires `metrics-api`. The BOM can control `metrics-api`'s version when it appears in the consumer's dependency graph. That is a major advantage of dependency management over relying purely on nearest-definition rules.
 
-Tuy nhiên, việc ép version không bảo đảm binary compatibility. Nếu `http-adapter` chỉ tương thích `metrics-api:1.x` mà BOM chọn `2.2.0`, ứng dụng vẫn có thể gặp `NoSuchMethodError` hoặc sai hành vi. Do đó BOM là **một tập version đã được kiểm chứng**, không phải quy tắc “chọn phiên bản cao nhất”.
+However, forcing a version does not guarantee binary compatibility. If `http-adapter` is only compatible with `metrics-api:1.x` while the BOM picks `2.2.0`, the application can still hit `NoSuchMethodError` or behavioral bugs. Therefore, a BOM must be **a tested set of versions**, not a rule to "pick the highest version."
 
-**Giới hạn:** `dependencyManagement` cho dependencies của project **không tự quản lý dependency nội bộ của các Maven plugins**. Muốn chuẩn hóa plugin versions, dùng `<build><pluginManagement>` trong POM/parent hoặc chính sách build riêng.
+**Limitation:** `dependencyManagement` for project dependencies **does not automatically manage internal dependencies of Maven plugins**. To standardize plugin versions, use `<build><pluginManagement>` in a POM/parent or separate build policy.
 
-## 4. Thiết kế phạm vi và nguyên tắc quản trị một BOM nội bộ
+## 4. Designing the scope and governance principles of an internal BOM
 
-Trước khi viết XML, tổ chức nên xác định **BOM này có trách nhiệm với bộ nào**.
+Before writing XML, the organization should decide **what this BOM is responsible for**.
 
-### 4.1. Chọn một ranh giới hợp lý
+### 4.1. Choosing a sensible boundary
 
-Một BOM tốt thường quản lý những thư viện có vòng đời tương thích hoặc thuộc cùng một platform:
+A well-scoped BOM usually manages libraries with compatible lifecycles or belonging to the same platform:
 
-- `company-core-bom`: thư viện dùng chung như logging bridge, metrics contracts, tracing facade.
-- `company-service-bom`: tập dependency đã được test cùng cho các service.
-- `company-data-bom`: clients/serializers và connectors của nền tảng dữ liệu.
-- `company-java17-bom`: bộ phiên bản dành cho runtime/JDK 17 khi tổ chức vẫn duy trì phiên bản khác cho Java 21.
+- `company-core-bom`: shared libraries like logging bridges, metrics contracts, tracing facades.
+- `company-service-bom`: dependency set tested together for services.
+- `company-data-bom`: clients/serializers and connectors of the data platform.
+- `company-java17-bom`: version set targeting runtime/JDK 17 while the organization maintains a separate set for Java 21.
 
-Đây là **ví dụ tên**, không nhất thiết tổ chức phải chia thành bốn BOM. Tránh “BOM duy nhất cho mọi thứ” nếu thư viện dùng cho Android, desktop, Spring Boot, Micronaut và backend có nhu cầu tương thích hoàn toàn khác nhau.
+These are **example names**, not a requirement to split into four BOMs. Avoid a "single BOM for everything" if libraries used for Android, desktop, Spring Boot, Micronaut, and backend services have completely different compatibility needs.
 
-Một BOM quá rộng khiến các thay đổi nhỏ gây đợt kiểm thử lớn; BOM quá vụn tạo nhiều imports và tranh chấp thứ tự ưu tiên. Chọn phạm vi dựa trên **ma trận tương thích và chủ sở hữu**, không chỉ dựa vào cấu trúc team.
+An overly broad BOM makes small changes trigger massive test sweeps; an overly fragmented BOM creates many imports and precedence conflicts. Pick boundaries based on **compatibility matrices and ownership**, not org charts alone.
 
-### 4.2. Chỉ quản lý artifact thực sự cần thiết
+### 4.2. Manage only artifacts actually needed
 
-Với các thư viện cùng nền tảng, quản lý rõ groupId, artifactId, version và **type/classifier** khi cần. Chẳng hạn test fixture có classifier có thể là artifact identity khác với JAR chính; việc quản lý version phải xét type/classifier thực tế.
+For libraries on the same platform, explicitly manage groupId, artifactId, version, and **type/classifier** when needed. For instance, a test fixture with a classifier can have a different artifact identity from the main JAR; version management must account for actual types/classifiers.
 
-Các quyết định cần đưa ra:
+Decisions to make:
 
-- **Internal-only hay cả third-party?** BOM có thể quản lý cả dependency bên ngoài nếu đó là một phần của platform được kiểm chứng. Không nên copy toàn bộ ecosystem chỉ vì thấy trong `dependency:tree`.
-- **Version release hay snapshot?** Đối với BOM được dùng ở production, ưu tiên các release version bất biến; snapshot phù hợp hơn với giai đoạn thử nghiệm có kiểm soát.
-- **Tương thích JDK?** Ghi rõ JDK tối thiểu, phiên bản framework và môi trường đã chạy test.
-- **Quản lý scope?** Ưu tiên để consumer tự chọn `test`, `runtime`, `provided` nếu có thể; đừng áp scope tùy ý cho tất cả.
-- **Nguồn artifacts?** Các thư viện nội bộ và BOM cần được publish vào repository manager Maven được cấp quyền.
+- **Internal-only or also third-party?** A BOM can manage external dependencies too if they are part of a verified platform. Do not copy an entire ecosystem just because it showed up in `dependency:tree`.
+- **Release or snapshot versions?** For production BOMs, prefer immutable release versions; snapshots fit controlled testing phases better.
+- **JDK compatibility?** Document minimum JDK, framework versions, and tested environments.
+- **Scope management?** Prefer letting consumers choose `test`, `runtime`, `provided` when possible; do not force arbitrary scopes onto everyone.
+- **Artifact sources?** Internal libraries and the BOM must be published to an authorized Maven repository manager.
 
-### 4.3. Đừng dùng BOM để ép mọi ứng dụng kéo mọi dependency
+### 4.3. Do not use a BOM to force every app to pull every dependency
 
-Một BOM thuần thường chỉ có `dependencyManagement`. Đưa hàng chục thư viện vào `<dependencies>` của một parent chung có thể làm tất cả child nhận các dependencies không cần thiết, tăng kích thước classpath, rủi ro license/CVE và xung đột.
+A pure BOM usually contains only `dependencyManagement`. Putting dozens of libraries in `<dependencies>` of a shared parent can force every child to receive unneeded dependencies, increasing classpath size, license/CVE exposure, and conflicts.
 
-Kết hợp đúng là **BOM cung cấp version; consumer chọn dependency**, không phải BOM đóng vai “starter” kéo mọi thư viện.
+The right combination is **BOM provides versions; consumer picks dependencies**, rather than the BOM acting as a "starter" pulling everything in.
 
-## 5. POM BOM nội bộ đầy đủ trên Maven 3.9.x
+## 5. Complete internal BOM POM on Maven 3.9.x
 
-Giả sử doanh nghiệp sở hữu hai Java library:
+Suppose the enterprise owns two Java libraries:
 
 - `vn.example.libs:text-utils:1.4.0`;
 - `vn.example.libs:metrics-api:2.2.0`.
 
-BOM sẽ được publish dưới tọa độ:
+The BOM will be published under coordinates:
 
 ```text
 vn.example.platform:company-libraries-bom:pom:1.0.0
@@ -190,19 +190,19 @@ File `company-libraries-bom/pom.xml`:
 </project>
 ```
 
-**Phân tích cấu trúc:**
+**Structural analysis:**
 
-- `packaging=pom` giúp Maven 3.x coi đây là một POM artifact, không phải thư viện JAR.
-- `groupId/artifactId/version` định danh BOM. **BOM version 1.0.0 không buộc các library cùng version 1.0.0.**
-- `properties` nội bộ giúp người quản trị BOM đọc và nâng version rõ ràng.
-- `dependencyManagement` chỉ ghi các phiên bản quản lý. Nó không có `<modules>` và không cần chứa mã Java.
-- Khi consumer **import** BOM, Maven nhập tập managed dependencies từ BOM. Consumer không nên mặc định rằng có thể sửa `text-utils.version` trong POM của mình để thay thế mọi chỗ tham chiếu đã được nội suy trong BOM import; để override an toàn, khai báo managed dependency rõ tại consumer hoặc phát hành BOM phù hợp.
+- `packaging=pom` tells Maven 3.x this is a POM artifact, not a JAR library.
+- `groupId/artifactId/version` identify the BOM. **BOM version 1.0.0 does not require libraries to also be version 1.0.0.**
+- Internal `properties` help BOM maintainers read and bump versions cleanly.
+- `dependencyManagement` lists only managed versions. It has no `<modules>` and needs no Java code.
+- When a consumer **imports** the BOM, Maven imports the set of managed dependencies from the BOM. Consumers should not assume they can redefine `text-utils.version` in their own POM to replace every already-interpolated reference from an imported BOM; to override safely, declare an explicit managed dependency in the consumer or release an updated BOM.
 
-Đối với Maven 4, Apache Maven đã giới thiệu thêm **packaging `bom`** khi dùng model POM mới; bài này cố ý dùng **`packaging=pom` và model 4.0.0** vì đó là mẫu tương thích rộng với Maven 3.x. Không đổi sang `<packaging>bom</packaging>` trong ví dụ chạy bằng Maven 3.9.x.
+For Maven 4, Apache Maven introduced **`bom` packaging** when using the new POM model; this lesson intentionally uses **`packaging=pom` and model 4.0.0** because that pattern is broadly compatible with Maven 3.x. Do not switch to `<packaging>bom</packaging>` in examples run with Maven 3.9.x.
 
-## 6. Consumer import BOM và khai báo dependencies không có version
+## 6. Consumer imports BOM and declares dependencies without versions
 
-Trong POM của một application riêng, thêm BOM **đúng chỗ**:
+In a separate application's POM, add the BOM **in the right place**:
 
 ```xml
 <dependencyManagement>
@@ -218,9 +218,9 @@ Trong POM của một application riêng, thêm BOM **đúng chỗ**:
 </dependencyManagement>
 ```
 
-BOM import **chỉ hợp lệ theo cơ chế này trong `dependencyManagement`**, với `type=pom` và `scope=import`. Không đặt BOM vào `<dependencies>` thường rồi kỳ vọng Maven dùng nó để quản lý phiên bản.
+BOM import **is only valid via this mechanism inside `dependencyManagement`**, with `type=pom` and `scope=import`. Do not put a BOM inside regular `<dependencies>` expecting Maven to use it for version management.
 
-Sau import, application chọn dependencies:
+After importing, the application selects dependencies:
 
 ```xml
 <dependencies>
@@ -235,15 +235,15 @@ Sau import, application chọn dependencies:
 </dependencies>
 ```
 
-Không có `<version>` tại hai dependencies ở đây là **có chủ ý** vì BOM đã quản lý chúng. Nếu quên import BOM và không có parent/management khác cung cấp version, Maven có thể báo lỗi thiếu version cho dependency.
+Omitting `<version>` on these two dependencies is **intentional** because the BOM already manages them. If you forget to import the BOM and no other parent/management provides the versions, Maven may report missing dependency version errors.
 
-**Cơ chế không đổi source Java**: mã Java vẫn import API của thư viện theo package/class. BOM không tạo class mới, không sinh JAR runtime và không thay thế repository manager có đủ artifacts.
+**The mechanism does not change Java sources**: Java code still imports library APIs by package/class. A BOM creates no new classes, produces no runtime JAR, and does not replace a repository manager holding the artifacts.
 
-## 7. Thực hành hoàn chỉnh Java 17: hai thư viện và một application
+## 7. Complete Java 17 hands-on: two libraries and one application
 
-Ví dụ này dùng toàn bộ **thư viện tự viết**, tránh dependency vào hệ sinh thái giả định. Ta cài hai JAR vào local Maven repository, cài BOM rồi build application theo versions do BOM quản lý.
+This example uses entirely **self-written libraries**, avoiding reliance on hypothetical ecosystems. We install two JARs into the local Maven repository, install the BOM, and build the application using versions managed by the BOM.
 
-### 7.1. Cây thư mục
+### 7.1. Directory tree
 
 ```text
 bom-lab/
@@ -260,11 +260,11 @@ bom-lab/
     └── src/main/java/vn/example/app/Main.java
 ```
 
-Cả bốn thư mục là **các Maven project độc lập** trong ví dụ. Không tạo root aggregator bắt buộc, nhờ vậy tránh vòng phụ thuộc/repository timing khi một reactor cố import BOM nằm trong module khác chưa được cài/publish.
+All four directories are **independent Maven projects** in the example. No mandatory root aggregator is created, avoiding dependency cycles or repository-timing issues where a reactor tries to import a BOM residing in another unbuilt/unpublished module.
 
-File BOM chính là `company-libraries-bom/pom.xml` ở mục 5.
+The BOM file is `company-libraries-bom/pom.xml` from section 5.
 
-### 7.2. Thư viện text-utils:1.4.0
+### 7.2. Library text-utils:1.4.0
 
 File `text-utils/pom.xml`:
 
@@ -312,9 +312,9 @@ public final class TextUtil {
 }
 ```
 
-`Locale.ROOT` giúp chuyển chữ hoa ổn định cho chuỗi tiếng Anh minh họa, không phụ thuộc locale máy chạy.
+`Locale.ROOT` keeps uppercasing deterministic for illustrative English strings regardless of the machine's locale.
 
-### 7.3. Thư viện metrics-api:2.2.0
+### 7.3. Library metrics-api:2.2.0
 
 File `metrics-api/pom.xml`:
 
@@ -360,9 +360,9 @@ public final class MetricCode {
 }
 ```
 
-Version `2.2.0` trong POM là tọa độ JAR. Chuỗi `"MTR-2.2"` chỉ là dữ liệu do mã Java trả về cho bài tập, không phải cơ chế Maven tự chèn số phiên bản.
+Version `2.2.0` in the POM is the JAR coordinate. The string `"MTR-2.2"` is simply data returned by Java code for the exercise, not Maven automatically injecting a version number.
 
-### 7.4. Consumer application dùng BOM
+### 7.4. Consuming application using the BOM
 
 File `order-service/pom.xml`:
 
@@ -418,12 +418,12 @@ File `order-service/pom.xml`:
 </project>
 ```
 
-Lưu ý quan trọng:
+Important notes:
 
-- `order-service` **không có parent là BOM** và không có version của `text-utils`/`metrics-api` trong `<dependencies>`.
-- Version application `1.0.0` khác khái niệm với version BOM `1.0.0`, dù ví dụ này trùng số. Thay BOM không tự thay version ứng dụng.
-- Plugin Compiler vẫn được cấu hình độc lập. BOM không tự quản lý plugin versions.
-- Hai thư viện đã build/được resolve là dependency của ứng dụng; BOM không được add như một runtime JAR.
+- `order-service` **does not have the BOM as a parent** and has no versions on `text-utils`/`metrics-api` in `<dependencies>`.
+- Application version `1.0.0` is conceptually distinct from BOM version `1.0.0`, even though the numbers happen to match here. Changing the BOM does not change the application's version.
+- The Compiler Plugin is still configured independently. A BOM does not automatically manage plugin versions.
+- The two built/resolved libraries are application dependencies; the BOM is not added as a runtime JAR.
 
 File `order-service/src/main/java/vn/example/app/Main.java`:
 
@@ -444,79 +444,79 @@ public final class Main {
 }
 ```
 
-### 7.5. Build theo đúng thứ tự
+### 7.5. Building in the right order
 
-Đứng trong thư mục `bom-lab`. Cần **JDK 17+**, Maven 3.9.x tương thích và quyền tải Maven build plugins cho lần chạy đầu.
+Standing in `bom-lab`. Requires **JDK 17+**, compatible Maven 3.9.x, and permission to download Maven build plugins on the first run.
 
 ```bash
 java -version
 mvn --version
 
-# Cài hai library artifacts vào ~/.m2/repository
+# Install the two library artifacts into ~/.m2/repository
 mvn -B -f text-utils/pom.xml clean install
 mvn -B -f metrics-api/pom.xml clean install
 
-# Cài BOM POM artifact; không tạo JAR cho BOM
+# Install the BOM POM artifact; no JAR is built for the BOM
 mvn -B -f company-libraries-bom/pom.xml install
 
-# Consumer import BOM và resolve hai library versions
+# Consumer imports BOM and resolves both library versions
 mvn -B -f order-service/pom.xml clean package
 ```
 
-Thứ tự cài libraries và BOM trên đây chỉ là **một trình tự dễ hiểu**. Về mặt model, BOM POM thuần có thể cài trước libraries; điều quan trọng là trước khi consumer build, BOM và những artifacts nó cần phải resolve được. Nếu chạy từ máy sạch không mạng, chưa có plugin trong local repository thì `clean install` vẫn có thể thất bại.
+The order of installing libraries and the BOM above is just **an easy-to-follow sequence**. At the model level, a pure BOM POM can be installed before the libraries; what matters is that before the consumer builds, the BOM and the artifacts it needs can be resolved. When running on a clean offline machine without plugins in the local repository, `clean install` can still fail.
 
-Khi chạy CI nhiều repositories, cần publish đúng artifact trước khi consumer lấy từ remote repository. `mvn install` ở trên **chỉ cài vào local repository của máy**, chưa đưa gì lên máy của developer khác hoặc Maven repository manager công ty.
+When running multi-repository CI, artifacts must be published before consumers fetch them from a remote repository. `mvn install` above **only installs into the machine's local repository**, without pushing anything to other developers' machines or a corporate Maven repository manager.
 
-### 7.6. Chạy Java và kiểm tra stdout chính xác
+### 7.6. Running Java and checking exact stdout
 
-Bản JAR `order-service` mặc định là **JAR thường**, không nhúng hai thư viện nội bộ và không khai báo `Main-Class` trong manifest. Để chạy, đặt **cả ba JAR** vào classpath.
+The default `order-service` JAR is a **plain JAR**, neither embedding the two internal libraries nor declaring `Main-Class` in its manifest. To run, place **all three JARs** on the classpath.
 
-Trên Linux/macOS, từ `bom-lab`:
+On Linux/macOS, from `bom-lab`:
 
 ```bash
 java -cp "order-service/target/order-service-1.0.0.jar:text-utils/target/text-utils-1.4.0.jar:metrics-api/target/metrics-api-2.2.0.jar" vn.example.app.Main
 ```
 
-Trên Windows PowerShell, classpath ngăn cách bằng dấu chấm phẩy:
+On Windows PowerShell, classpath entries are separated by semicolons:
 
 ```powershell
 java.exe -cp "order-service/target/order-service-1.0.0.jar;text-utils/target/text-utils-1.4.0.jar;metrics-api/target/metrics-api-2.2.0.jar" vn.example.app.Main
 ```
 
-**Stdout chính xác của Java program** (không phải Maven build log):
+**Exact stdout of the Java program** (not the Maven build log):
 
 ```text
 SERVICE=READY
 METRIC=MTR-2.2
 ```
 
-Đây là đầu ra của hai class do ta tự viết và xây dựng theo BOM. Nếu bỏ các library JAR khỏi classpath, chương trình có thể thiếu class khi chạy. Điều này không có nghĩa BOM bị import sai: **BOM không biến JAR thông thường thành fat JAR**.
+This is output from the two classes we wrote and built using the BOM. Omitting the library JARs from the classpath causes missing classes at runtime. That does not mean the BOM was imported wrong: **a BOM does not turn an ordinary JAR into a fat JAR**.
 
-### 7.7. Xác minh version thật Maven đã resolve
+### 7.7. Verifying the actual version Maven resolved
 
 ```bash
 mvn -f order-service/pom.xml dependency:tree -Dincludes=vn.example.libs
 mvn -f order-service/pom.xml help:effective-pom -Doutput=target/effective-pom.xml
 ```
 
-Các goal ở đây dùng **Maven Dependency Plugin** và **Maven Help Plugin**. Chúng có thể cần tải plugin lần đầu và in log khác nhau theo phiên bản; không dùng log cố định làm bằng chứng.
+These goals use **Maven Dependency Plugin** and **Maven Help Plugin**. They may need to download plugins on first run and print varying logs by version; do not treat fixed logs as proof.
 
-Điểm cần tìm trong tree:
+What to look for in the tree:
 
 ```text
 vn.example.libs:text-utils:jar:1.4.0:compile
 vn.example.libs:metrics-api:jar:2.2.0:compile
 ```
 
-Đây là **hai node mong đợi**, không phải toàn bộ output Maven. Trong effective POM, mục management nhập từ BOM phải cung cấp versions như trên, còn khai báo dependency hiệu lực dùng chúng. Đừng kết luận chỉ từ các JAR đã có trong `~/.m2/repository`: local repository có thể lưu nhiều versions từng tải trước đây mà không phải versions đã được chọn cho build hiện tại.
+These are **two expected nodes**, not the full Maven output. In the effective POM, the management entries imported from the BOM should supply those versions, and the effective dependency declarations should use them. Do not draw conclusions solely from JARs residing in `~/.m2/repository`: the local repository may hold many previously downloaded versions that were not selected for the current build.
 
-## 8. Nhiều BOM hoặc parent cùng quản lý một artifact: ưu tiên thế nào?
+## 8. Multiple BOMs or parent managing the same artifact: what takes precedence?
 
-Đây là điểm dễ gây xung đột trong tổ chức lớn. Giả sử ứng dụng dùng **BOM framework** và **BOM nội bộ**; cả hai cùng quản lý `commons-logging` hoặc một thư viện khác.
+This is a common source of conflict in large organizations. Suppose an application uses a **framework BOM** and an **internal BOM**; both manage `commons-logging` or another library.
 
-### 8.1. Hai imported BOM cùng khai báo version
+### 8.1. Two imported BOMs both declare versions
 
-Ví dụ trong `dependencyManagement` của consumer:
+Example inside consumer's `dependencyManagement`:
 
 ```xml
 <dependencies>
@@ -537,13 +537,13 @@ Ví dụ trong `dependencyManagement` của consumer:
 </dependencies>
 ```
 
-Đây là **đoạn XML** nằm trong `<dependencyManagement>`. `framework-bom` và version nêu trên là tọa độ ví dụ; không cam kết có artifact tại repository công khai.
+This is an **XML snippet** inside `<dependencyManagement>`. `framework-bom` and the version above are example coordinates; no existence in public repositories is assumed.
 
-Nếu **cả hai BOM quản lý cùng một artifact key**, Maven theo tài liệu về *Importing Dependencies* thường dùng **khai báo từ BOM được import trước**, khi consumer chưa tự khai báo managed entry đó. Thứ tự ở đây có nghĩa. Không nên để việc reorder imports tình cờ làm đổi versions quan trọng.
+If **both BOMs manage the same artifact key**, Maven per its *Importing Dependencies* guide typically uses **the declaration from the earlier-imported BOM**, when the consumer has not declared that managed entry itself. Order matters here. Do not let accidental import reordering change critical versions.
 
-### 8.2. Consumer khai báo managed entry tường minh
+### 8.2. Consumer declares an explicit managed entry
 
-Một cách override có chủ đích là khai báo artifact được quản lý **tại POM consumer**:
+One way to intentionally override is declaring the managed artifact **in the consumer POM**:
 
 ```xml
 <dependencyManagement>
@@ -564,82 +564,82 @@ Một cách override có chủ đích là khai báo artifact được quản lý
 </dependencyManagement>
 ```
 
-Với artifact key tương ứng, **managed entry trực tiếp trong POM hiện tại** được ưu tiên hơn entry import từ BOM. Tuy nhiên, phiên bản `1.5.0` phải thật sự tồn tại và được kiểm thử với phần còn lại. Override nhiều thư viện như vậy có thể làm mất ý nghĩa “một bộ đã được thử nghiệm” của BOM.
+For the matching artifact key, **a direct managed entry in the current POM** takes precedence over an entry imported from a BOM. However, version `1.5.0` must actually exist and be tested with the rest. Overriding many libraries defeats the "pre-tested suite" benefit of a BOM.
 
-Một dependency **trực tiếp khai báo version** tại `<dependencies>` cũng có thể làm version trực tiếp đó được dùng thay vì version mặc định do dependency management cung cấp cho khai báo ấy. Vì thế nếu đội muốn kiểm soát bằng BOM, nên lint/review những direct versions ngoài danh sách ngoại lệ.
+A dependency **directly declaring a version** in `<dependencies>` can also cause that direct version to be used instead of the default version provided by dependency management for that declaration. Therefore, if a team wants BOM control, lint/review direct versions outside approved exception lists.
 
-### 8.3. Parent POM, BOM và sự ưu tiên
+### 8.3. Parent POM, BOM, and precedence
 
-Nếu consumer có parent quản lý cùng một artifact, hoặc nhiều BOM được import theo chuỗi, cần xét **effective model** và Maven precedence/merge; không tự suy ra rằng “BOM nội bộ luôn thắng parent” hay “framework BOM luôn thắng” trên mọi sơ đồ inheritance.
+If a consumer has a parent managing the same artifact, or multiple BOMs are imported in chains, inspect the **effective model** and Maven precedence/merging rules; do not assume "internal BOM always beats parent" or "framework BOM always wins" across every inheritance layout.
 
-Quy trình chắc chắn:
+Reliable workflow:
 
-1. Ghi lại tọa độ parent, imported BOMs và thứ tự declarations.
-2. Tìm managed entries trùng `groupId/artifactId/type/classifier`.
-3. Kiểm tra `help:effective-pom` để xác định management cuối cùng.
-4. Kiểm tra `dependency:tree` trong đúng module/scope để biết version thật được resolve.
-5. Có test tích hợp với artifacts chịu ảnh hưởng, không chỉ sửa XML.
+1. Record parent coordinates, imported BOMs, and declaration order.
+2. Find managed entries with matching `groupId/artifactId/type/classifier`.
+3. Inspect `help:effective-pom` to determine final management.
+4. Inspect `dependency:tree` for the exact module/scope to confirm the resolved version.
+5. Run integration tests with affected artifacts rather than only editing XML.
 
-**Không nên kỳ vọng override property bên trong imported BOM bằng cách đặt property cùng tên ở consumer** sẽ luôn chỉnh được version đã được BOM nội suy. Nên dùng local managed entry có chủ đích, hoặc nâng version BOM chính thức.
+**Do not expect overriding a property inside an imported BOM by placing a same-named property in the consumer** to always alter already-interpolated versions in the imported BOM. Use an intentional local managed entry, or release/upgrade the official BOM version.
 
-## 9. Thiết kế quy trình phát hành BOM nội bộ
+## 9. Designing a release workflow for an internal BOM
 
-Một BOM có ích khi nó đại diện cho **bộ versions có kiểm chứng**, không phải danh sách version mới nhất được viết thủ công.
+A BOM is valuable when it represents a **verified version set**, not a hand-typed list of latest versions.
 
-### 9.1. Phân vai giữa các nhóm
+### 9.1. Division of responsibilities across teams
 
-- **Chủ thư viện** phát hành version JAR theo API/semver hoặc quy ước nội bộ đã công bố, kèm changelog, compatibility notes và tests.
-- **Chủ BOM/platform** chọn tổ hợp library versions, quản lý compatibility matrix, đánh giá changelog và phê duyệt release BOM.
-- **Chủ ứng dụng** quyết định thời điểm nâng BOM, chạy test/triển khai và ghi nhận ngoại lệ nếu phải override.
-- **CI/repository administrators** bảo đảm artifacts được publish, phân quyền, signatures/checksums, secret management và retention.
+- **Library owners** release JAR versions following API/semver or published internal conventions, along with changelogs, compatibility notes, and tests.
+- **BOM/platform owners** select library version combinations, maintain compatibility matrices, review changelogs, and approve BOM releases.
+- **Application owners** decide when to upgrade the BOM, run tests/deployments, and document exceptions if overrides are needed.
+- **CI/repository administrators** ensure artifacts are published with proper permissions, signatures/checksums, secret management, and retention.
 
-Không nhất thiết mỗi BOM có một “release train” cùng version. Có thể chọn version thư viện độc lập, còn BOM version là **mốc công bố tập versions**.
+A BOM does not need a lockstep "release train" sharing one identical version number. Library versions can vary independently, while the BOM version marks **a published release of the version set**.
 
-### 9.2. Pipeline phát hành gợi ý
+### 9.2. Suggested release pipeline
 
-1. **Chốt phạm vi:** xác định group/artifact nào được BOM quản lý, bao gồm third-party libraries nào là một phần platform.
-2. **Kiểm thử các thư viện:** build/test riêng từng thư viện với Maven/JDK mục tiêu; publish **artifact release bất biến** vào kho nội bộ.
-3. **Tạo release candidate của BOM:** ghim phiên bản cụ thể vào `dependencyManagement`, ghi changelog và lý do nâng version.
-4. **Build/test các consumer đại diện:** chạy unit, integration và compatibility tests trên service mẫu, batch job, thư viện và các nền tảng liên quan.
-5. **Đối chiếu dependency graph:** kiểm tra convergence, exclusions, version overrides, dependency tree và sản phẩm đóng gói.
-6. **Rà soát bảo mật, license và reproducibility:** scan CVE/license, kiểm tra artifact integrity và JDK/framework compatibility.
-7. **Publish BOM POM release mới** vào repository manager, cùng changelog và ma trận hỗ trợ.
-8. **Nâng theo đợt:** consumer đổi đúng BOM version, review PR, chạy CI rồi rollout có giám sát.
-9. **Giữ bản BOM trước để rollback:** không publish đè cùng một release version.
+1. **Lock scope:** determine which groups/artifacts the BOM manages, including which third-party libraries are part of the platform.
+2. **Test libraries:** build/test each library individually with the target Maven/JDK; publish **immutable release artifacts** to the internal repository.
+3. **Create a BOM release candidate:** pin concrete versions in `dependencyManagement`, writing a changelog and upgrade rationale.
+4. **Build/test representative consumers:** run unit, integration, and compatibility tests on sample services, batch jobs, libraries, and related platforms.
+5. **Audit dependency graphs:** check convergence, exclusions, version overrides, dependency trees, and packaged outputs.
+6. **Check security, licenses, and reproducibility:** scan CVEs/licenses, verify artifact integrity and JDK/framework compatibility.
+7. **Publish the new BOM POM release** to the repository manager with changelog and support matrix.
+8. **Roll out in waves:** consumers update only the BOM version, review PRs, run CI, and roll out with monitoring.
+9. **Keep prior BOM releases for rollback:** never overwrite the same release version.
 
-Với local lab, `mvn -f company-libraries-bom/pom.xml install` là đủ để kiểm chứng việc import trên máy. Trong thực tế, `mvn deploy` với `distributionManagement` và settings credentials mới là đường phát hành ra remote Maven repository. Không đưa token/password vào POM hoặc source control.
+For local labs, `mvn -f company-libraries-bom/pom.xml install` is enough to verify local imports. In production, `mvn deploy` with `distributionManagement` and settings credentials is the proper path to publish to a remote Maven repository. Never put tokens/passwords inside POMs or source control.
 
-### 9.3. Quản lý phiên bản BOM
+### 9.3. BOM versioning
 
-Ví dụ:
+Example:
 
-| BOM release | text-utils | metrics-api | Ý nghĩa |
+| BOM release | text-utils | metrics-api | Meaning |
 | --- | --- | --- | --- |
-| `1.0.0` | `1.4.0` | `2.2.0` | Baseline đã thử nghiệm |
-| `1.1.0` | `1.5.0` | `2.2.1` | Bổ sung API text + sửa lỗi metrics |
-| `2.0.0` | `2.0.0` | `3.0.0` | Có thể có breaking changes cần migration |
+| `1.0.0` | `1.4.0` | `2.2.0` | Tested baseline |
+| `1.1.0` | `1.5.0` | `2.2.1` | Text API additions + metrics bugfix |
+| `2.0.0` | `2.0.0` | `3.0.0` | Potential breaking changes needing migration |
 
-Bảng này chỉ minh họa **quy ước release**; Maven không yêu cầu BOM version theo SemVer hoặc tự tăng major/minor/patch. Tổ chức nên công bố quy ước: khi nào phát hành BOM major, minor, patch; khi nào version increment của thư viện được coi là incompatible.
+This table only illustrates a **release convention**; Maven does not require BOM versions to follow SemVer or auto-increment major/minor/patch. Organizations should publish guidelines: when to release major, minor, or patch BOMs, and when a library increment counts as incompatible.
 
-**Quan trọng:** một consumer pin `company-libraries-bom:1.0.0` **không tự nhận** phiên bản do BOM 1.1.0 quản lý. Nó phải thay version BOM import (hoặc cơ chế version selection khác được tổ chức cho phép) và test lại. Tránh dùng version ranges/`-SNAPSHOT` ở production nếu mục tiêu là khả năng tái lập.
+**Important:** a consumer pinning `company-libraries-bom:1.0.0` **does not automatically receive** versions managed by BOM 1.1.0. It must update the imported BOM version (or another organizationally approved selection mechanism) and re-test. Avoid version ranges/`-SNAPSHOT` in production when reproducibility is required.
 
-## 10. Kiểm thử và quality gates cho BOM
+## 10. Testing and quality gates for a BOM
 
-BOM không tự chứng minh rằng mọi thư viện trong tập có thể chạy cùng nhau. Nên kết hợp kiểm thử nhiều tầng:
+A BOM does not prove on its own that every library in the set works together. Combine multi-layer checks:
 
-| Tầng kiểm tra | Câu hỏi | Công cụ/phương án |
+| Verification layer | Question | Tool/approach |
 | --- | --- | --- |
-| POM schema/model | BOM là POM artifact hợp lệ, import được không? | `mvn validate`, consumer import build |
-| Version completeness | Có thiếu version của library do BOM quản lý không? | Effective POM, dependency management review |
-| Resolvability | Artifact/POM của từng version có ở repository không? | CI với local repo sạch, Maven dependency resolution |
-| Dependency convergence | Nhiều đường đang yêu cầu version khác nhau không? | Maven Enforcer `dependencyConvergence` |
-| Upper-bound policy | Resolver có chọn bản thấp hơn bản dependency nào yêu cầu không? | Maven Enforcer `requireUpperBoundDeps` |
-| Binary/API compatibility | Bộ library đã chọn có chạy cùng nhau không? | Integration tests, test ứng dụng đại diện |
-| Security/license | Có CVE, license hoặc policy vi phạm không? | Scanner phù hợp và SBOM của artifacts |
-| Java/platform | Bộ thư viện có dùng bytecode/framework quá mới không? | Test bằng JDK mục tiêu, enforcer/bytecode checks |
-| Release reproducibility | Consumer có build giống nhau với cùng BOM pin không? | CI matrix, clean resolution, checksum |
+| POM schema/model | Is the BOM a valid, importable POM artifact? | `mvn validate`, consumer import build |
+| Version completeness | Are any BOM-managed libraries missing versions? | Effective POM, dependency management review |
+| Resolvability | Are artifacts/POMs of every version present in the repository? | CI with clean local repo, Maven dependency resolution |
+| Dependency convergence | Are multiple paths requesting different versions? | Maven Enforcer `dependencyConvergence` |
+| Upper-bound policy | Did the resolver pick a version lower than requested by any dependency? | Maven Enforcer `requireUpperBoundDeps` |
+| Binary/API compatibility | Does the selected library set run together? | Integration tests, representative application tests |
+| Security/license | Are there CVEs, license violations, or policy breaches? | Appropriate scanners and artifact SBOMs |
+| Java/platform | Do libraries use bytecode/framework versions that are too new? | Test with target JDK, enforcer/bytecode checks |
+| Release reproducibility | Can consumers build identically with the same pinned BOM? | CI matrix, clean resolution, checksums |
 
-Ví dụ cấu hình Maven Enforcer Plugin trên một **consumer project**, chỉ áp dụng khi thực sự muốn bắt lỗi dependency convergence:
+Example Maven Enforcer Plugin configuration on a **consuming project**, applied only when you want to fail builds on dependency convergence issues:
 
 ```xml
 <plugin>
@@ -663,71 +663,71 @@ Ví dụ cấu hình Maven Enforcer Plugin trên một **consumer project**, ch�
 </plugin>
 ```
 
-Đây là **đoạn XML đặt trong `<build><plugins>` của consumer**, không phải mục `dependencyManagement` trong BOM. Rule `dependencyConvergence` sẽ kiểm tra đường dependency graph có những version không nhất quán; không nên mặc định nó phát hiện mọi duplicate class, lỗi API hay security issue.
+This is an **XML snippet placed under `<build><plugins>` of the consumer**, not inside the BOM's `dependencyManagement`. The `dependencyConvergence` rule checks whether dependency graph paths have inconsistent versions; do not assume it catches every duplicate class, API bug, or security issue.
 
-`requireUpperBoundDeps` có chính sách khác `dependencyConvergence`: nó tập trung vào việc không chọn version thấp hơn yêu cầu của các đường dependency; không nên dùng tên hai rule thay thế nhau mà không hiểu mục đích.
+`requireUpperBoundDeps` enforces a different policy from `dependencyConvergence`: it focuses on not choosing a version lower than required by any dependency path; do not use the two rule names interchangeably without understanding their purpose.
 
-Trong hệ thống thực tế, có thể phải cấu hình exclusions/scopes ngoại lệ theo policy; mỗi ngoại lệ cần ghi lý do và test thay vì tắt rule toàn cục.
+In real systems, exclusions/scope exceptions may need policy configuration; document reasons and tests for each exception instead of disabling the rule globally.
 
-## 11. Những lỗi thiết kế BOM thường gặp
+## 11. Common BOM design mistakes
 
-| Hiện tượng | Nguyên nhân | Hướng sửa |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Consumer báo thiếu version dependency | Quên `type=pom`/`scope=import` hoặc BOM không quản lý artifact đó | Kiểm tra import trong `dependencyManagement` và tọa độ |
-| Maven không tìm được BOM | BOM chưa install/deploy, repository/mirror/credentials sai | Publish BOM POM artifact, kiểm tra settings và version |
-| Build báo cyclic POM/import | BOM import consumer hoặc dùng module import vòng | Tách BOM độc lập, phát hành trước, bỏ circular relationships |
-| Consumer có BOM nhưng không tự tải thư viện | `dependencyManagement` không tự add dependency | Thêm artifact cần dùng vào `<dependencies>` |
-| Cùng dependency bị quản lý bởi hai BOM khác version | Imported BOM declarations chồng lấn | Kiểm tra thứ tự và effective POM, thống nhất policy |
-| Consumer thêm `<version>` trực tiếp và lệch BOM | Version khai báo tường minh hoặc local managed override | Xóa override không cần, hoặc quản lý ngoại lệ có test |
-| Đổi property version trong consumer nhưng BOM import không đổi | Property của imported BOM được xử lý trong model BOM | Override bằng local dependencyManagement hoặc BOM release mới |
-| Nâng BOM khiến runtime `NoSuchMethodError` | Bộ versions không tương thích nhị phân/hành vi | Rollback BOM; test API/integration và cải thiện compatibility matrix |
-| BOM 1.0.0 trỏ tới thư viện chưa publish | BOM chứa tọa độ không resolve được khi consumer dùng | Publish libraries trước/đúng lúc, test trên repository sạch |
-| BOM chứa `<dependencies>` thật và bị dùng như parent | Trộn vai trò manager với starter/parent | Thiết kế BOM thuần `dependencyManagement`; tách starter |
-| Plugin build thay version ngoài dự kiến | BOM không quản lý plugin dependencies/versions | Quản lý plugin qua parent `pluginManagement` |
-| Nhìn thấy nhiều JAR trong cache rồi kết luận version lệch | Cache lưu nhiều version quá khứ | Kiểm tra `dependency:tree` và runtime classpath |
-| Xóa bản BOM cũ để ép nâng cấp | Consumer đã pin BOM cũ không resolve được | Giữ release immutable và retention policy phù hợp |
-| BOM version trùng số với library, nhầm release | Nhầm version của tập với version của artifact thành viên | Dùng changelog và ma trận BOM→libraries |
+| Consumer reports missing dependency version | Forgot `type=pom`/`scope=import` or BOM does not manage that artifact | Check import inside `dependencyManagement` and coordinates |
+| Maven cannot find the BOM | BOM not installed/deployed, wrong repository/mirror/credentials | Publish BOM POM artifact; verify settings and version |
+| Build reports cyclic POM/import | BOM imports consumer or uses circular module import | Separate standalone BOM, release first, break circular relationships |
+| Consumer has BOM yet does not download libraries | `dependencyManagement` does not add dependencies automatically | Add needed artifacts to `<dependencies>` |
+| Same dependency managed by two BOMs with different versions | Overlapping imported BOM declarations | Check order and effective POM; unify policy |
+| Consumer adds `<version>` directly and diverges from BOM | Explicit declared version or local managed override | Remove unnecessary override, or manage tested exception |
+| Changed version property in consumer yet imported BOM did not change | Imported BOM properties are evaluated inside the BOM model | Override via local `dependencyManagement` or new BOM release |
+| Upgrading BOM causes runtime `NoSuchMethodError` | Version set is binary/behaviorally incompatible | Roll back BOM; run API/integration tests and improve compatibility matrix |
+| BOM 1.0.0 points to unpublished library | BOM contains coordinates unresolvable by consumers | Publish libraries beforehand/in sync; test on clean repository |
+| BOM contains real `<dependencies>` and gets used like a parent | Mixed manager role with starter/parent | Design pure `dependencyManagement` BOM; separate starter |
+| Build plugin version changed unexpectedly | BOM does not manage plugin dependencies/versions | Manage plugins via parent `pluginManagement` |
+| Saw multiple JARs in cache and concluded version drift | Cache stores many historical versions | Inspect `dependency:tree` and runtime classpath |
+| Deleted old BOM release to force upgrades | Consumers pinned to old BOM break resolution | Keep releases immutable with proper retention policy |
+| BOM version matches a library version, causing release confusion | Confusing set version with member artifact version | Maintain changelog and BOM→libraries matrix |
 
-### Cảnh báo về imported BOM là một submodule chưa cài đặt
+### Warning about imported BOMs being an uninstalled submodule
 
-Tài liệu Maven cảnh báo không nên **import một POM được định nghĩa ở submodule của POM hiện tại** khi BOM chưa thể resolve từ repository, và tránh quan hệ parent/import vòng. Cùng một reactor không bảo đảm mọi tổ hợp import có thể được giải quyết theo thứ tự mong muốn, bởi Maven cần đọc model/dependency management **trước khi** có các artifact mới.
+Maven documentation warns against **importing a POM defined in a submodule of the current POM** when the BOM cannot yet be resolved from a repository, and against parent/import cycles. Sharing the same reactor does not guarantee every import combination can be resolved in the desired order, because Maven needs to read the model/dependency management **before** new artifacts exist.
 
-Vì vậy ví dụ ở mục 7 dùng các project độc lập và cài BOM trước khi consumer build. Trong sản phẩm thật, ưu tiên publish BOM như một artifact độc lập trước khi giao consumer mới dùng; nếu cần tích hợp trong multi-module, hãy thiết kế build order và kiểm thử trên máy sạch có chủ đích.
+That is why the example in section 7 uses independent projects and installs the BOM before the consumer builds. In production, prefer publishing the BOM as a standalone artifact before new consumers adopt it; if integrating inside a multi-module build, design build order carefully and test intentionally on a clean machine.
 
-## 12. BOM cho tổ chức nhiều framework hoặc nhiều parent
+## 12. BOMs for organizations with multiple frameworks or parents
 
-Một tổ chức có thể có:
+An organization may have:
 
-- các microservice kế thừa Spring Boot parent;
-- thư viện Java thuần dùng một parent tối giản;
-- project có parent nội bộ chuyên chất lượng build;
-- ứng dụng Quarkus hoặc Micronaut có BOM riêng.
+- microservices inheriting Spring Boot parent;
+- pure Java libraries using a minimal parent;
+- projects with an internal parent focused on build quality;
+- Quarkus or Micronaut apps with their own BOMs.
 
-Áp thêm **BOM nội bộ** giúp chia sẻ version của một số artifact `vn.example.libs:*` mà không bắt toàn bộ dự án đổi parent. Tuy nhiên, có thể gặp giao nhau giữa platform BOM và framework BOM:
+Layering an **internal BOM** shares versions of `vn.example.libs:*` artifacts without forcing every project to switch parents. However, overlaps between platform BOMs and framework BOMs can happen:
 
-- **Không import BOM tràn lan** nếu framework đã bảo đảm version của phần lớn ecosystem.
-- **Ưu tiên một BOM chịu trách nhiệm một nhóm artifact rõ ràng**; với phần chồng lấn, quy định ai thắng và xác minh bằng effective POM.
-- **Đừng thay framework BOM bằng BOM nội bộ “tự chế”** mà không kiểm tra test compatibility.
-- **Đánh dấu nhóm version do đội platform quản lý** và nhóm version ứng dụng có thể override có kiểm soát.
-- Nếu phải dùng hai BOM, thứ tự import và local dependencyManagement phải được review như code, không phải chi tiết trình bày.
+- **Do not import BOMs indiscriminately** when a framework already guarantees versions across most of its ecosystem.
+- **Prefer one BOM owning a clear group of artifacts**; for overlaps, define who wins and verify via effective POM.
+- **Do not replace a framework BOM with a "homegrown" internal BOM** without running compatibility tests.
+- **Distinguish version groups managed by the platform team** from version groups applications may override under control.
+- If two BOMs must be used, import order and local `dependencyManagement` must be code-reviewed like code, not treated as formatting details.
 
-Một thói quen tốt là viết tài liệu ngắn kèm mỗi BOM release:
+A good habit is writing a short release note with each BOM release:
 
 ```text
 company-libraries-bom 1.1.0
 - Supported Java: 17, 21
 - text-utils: 1.5.0
 - metrics-api: 2.2.1
-- Required framework range: theo compatibility matrix đã kiểm thử
-- Consumer migration: đổi import BOM 1.0.0 → 1.1.0
-- Breaks or exceptions: xem changelog và release test report
+- Required framework range: per tested compatibility matrix
+- Consumer migration: update BOM import 1.0.0 -> 1.1.0
+- Breaks or exceptions: see changelog and release test report
 ```
 
-Thông tin trên là mẫu minh họa; phải thay bằng kết quả kiểm chứng thực tế của tổ chức, không tự suy compatibility từ số version.
+The information above is an illustrative template; replace it with actual verified organizational test results rather than guessing compatibility from version numbers.
 
-## 13. Quy trình nâng cấp và rollback ở consumer
+## 13. Upgrade and rollback workflow in the consumer
 
-Giả sử consumer dùng:
+Suppose the consumer uses:
 
 ```xml
 <dependency>
@@ -739,52 +739,52 @@ Giả sử consumer dùng:
 </dependency>
 ```
 
-Khi có BOM 1.1.0, chỉ thay:
+When BOM 1.1.0 arrives, change only:
 
 ```xml
 <version>1.1.0</version>
 ```
 
-trong **đúng mục BOM import**, không thay tất cả phiên bản trong POM bằng tìm kiếm văn bản. Trước khi merge:
+in **that exact BOM import entry**, rather than text-replacing every version across the POM. Before merging:
 
-1. Chạy `dependency:tree` và lưu tập version cũ.
-2. Thay BOM import sang bản mới.
-3. Chạy `help:effective-pom`/`dependency:tree` để xem chính xác artifact nào đổi version.
-4. Chạy compile, unit test, integration tests và test đóng gói với JDK/CI chuẩn.
-5. Kiểm tra runtime, backward compatibility, bảo mật và metrics production sau rollout.
-6. Nếu gặp lỗi, revert version BOM và **các sửa đổi liên quan**; build lại với repository giữ bản release cũ.
+1. Run `dependency:tree` and save the old version set.
+2. Update the BOM import to the new version.
+3. Run `help:effective-pom`/`dependency:tree` to see exactly which artifacts changed versions.
+4. Run compile, unit tests, integration tests, and packaging tests on the standard JDK/CI.
+5. Monitor runtime, backward compatibility, security, and production metrics after rollout.
+6. If issues arise, revert the BOM version and **associated changes**; rebuild using the repository keeping the old release.
 
-**Rollback BOM không tự rollback sản phẩm đã deploy**: nếu ứng dụng đã được release, cần quy trình rollback deployment/artefact khác. Duy trì nhiều BOM releases có kiểm soát giúp các ứng dụng nâng cấp theo tốc độ riêng mà vẫn tái lập được build cũ.
+**Rolling back a BOM does not automatically roll back deployed products**: if an application was already released, a deployment/artifact rollback process is needed. Maintaining multiple controlled BOM releases lets applications upgrade at their own pace while keeping old builds reproducible.
 
-## 14. Câu hỏi tự luyện và đáp án
+## 14. Self-practice questions and answers
 
-**Câu 1.** BOM `company-libraries-bom:1.0.0` quản lý `text-utils:1.4.0` và `metrics-api:2.2.0`. Consumer chỉ khai báo dependency `text-utils`. Có tự tải `metrics-api` không?
+**Q1.** BOM `company-libraries-bom:1.0.0` manages `text-utils:1.4.0` and `metrics-api:2.2.0`. The consumer declares only dependency `text-utils`. Is `metrics-api` downloaded automatically?
 
-**Đáp án:** Không chỉ vì BOM quản lý nó. `metrics-api` chỉ xuất hiện nếu consumer khai báo nó hoặc một dependency thực tế khác đưa nó vào như dependency bắc cầu. BOM không tự thêm cả bộ thư viện.
+**A:** Not solely because the BOM manages it. `metrics-api` only appears if the consumer declares it or another real dependency pulls it in transitively. A BOM does not add the whole library suite on its own.
 
-**Câu 2.** Consumer import hai BOM X và Y. Cả hai quản lý cùng artifact A, consumer không khai báo managed entry A. Theo Maven dependency management import, version nào có thể được ưu tiên?
+**Q2.** A consumer imports two BOMs X and Y. Both manage the same artifact A, and the consumer declares no managed entry for A. Under Maven dependency management import, which version may take precedence?
 
-**Đáp án:** Thông thường khai báo từ BOM import **đứng trước** được dùng đối với key trùng, theo Maven Dependency Mechanism. Phải xác minh bằng effective POM và tree vì parent, local entries và các type/classifier khác có thể ảnh hưởng.
+**A:** Normally the declaration from the **earlier-imported** BOM is used for overlapping keys, per Maven Dependency Mechanism. Always verify with effective POM and tree because parents, local entries, and different types/classifiers can affect it.
 
-**Câu 3.** Một ứng dụng đã có Spring Boot parent nhưng cần đồng bộ `vn.example.libs:*` với các service khác. Có cần đổi sang organization parent không?
+**Q3.** An application already uses the Spring Boot parent yet needs to synchronize `vn.example.libs:*` with other services. Must it switch to the organization parent?
 
-**Đáp án:** Không bắt buộc. Import BOM nội bộ ở `dependencyManagement` của ứng dụng; giữ parent hiện có nếu tương thích. Review sự chồng lấn management và dùng effective POM để xác định versions.
+**A:** Not required. Import the internal BOM in the application's `dependencyManagement`; keep the existing parent if compatible. Review management overlaps and use effective POM to confirm versions.
 
-**Câu 4.** Tổ chức phát hành BOM 1.2.0 nhưng consumer vẫn pin 1.1.0. Consumer có tự nâng lên 1.2.0 không?
+**Q4.** The organization releases BOM 1.2.0 while the consumer still pins 1.1.0. Does the consumer automatically upgrade to 1.2.0?
 
-**Đáp án:** Không, khi dùng release cố định. Consumer cần thay version import theo quy trình nâng cấp đã kiểm chứng.
+**A:** No, when using fixed releases. The consumer must update the import version through a verified upgrade process.
 
-**Câu 5.** Maven Compiler Plugin của ứng dụng dùng version sai. Tăng version compiler trong BOM có sửa được không?
+**Q5.** The application's Maven Compiler Plugin uses the wrong version. Will bumping the compiler version in the BOM fix it?
 
-**Đáp án:** Không theo cơ chế BOM dependency management thông thường. Plugin version/config thuộc `pluginManagement`/`build/plugins` của project hoặc parent POM, không phải managed project dependencies của BOM.
+**A:** Not through standard BOM dependency management. Plugin versions/configs belong to `pluginManagement`/`build/plugins` of the project or parent POM, not managed project dependencies of a BOM.
 
-**Câu 6.** Sau khi đổi BOM, unit tests thành công nhưng production gặp `NoSuchMethodError`. Có thể kết luận “BOM Maven bị lỗi” không?
+**Q6.** After changing the BOM, unit tests pass yet production throws `NoSuchMethodError`. Can you conclude "Maven's BOM is broken"?
 
-**Đáp án:** Chưa đủ dữ liệu. Cần xem dependency tree và runtime class loading: BOM có thể đã chọn version hợp lệ nhưng không tương thích API với thư viện tiêu thụ, hoặc runtime có JAR khác, duplicate class hay classloader khác. Kiểm tra binary compatibility và test toàn bộ đường chạy.
+**A:** Insufficient evidence. Inspect the dependency tree and runtime class loading: the BOM may have picked a valid version that is API-incompatible with a consuming library, or runtime may have different JARs, duplicate classes, or different classloaders. Check binary compatibility and test the full execution path.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [Apache Maven — Introduction to the Dependency Mechanism: Dependency Management, Importing Dependencies và BOM](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
+- [Apache Maven — Introduction to the Dependency Mechanism: Dependency Management, Importing Dependencies and BOM](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
 - [Apache Maven — Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html)
 - [Apache Maven — POM Reference](https://maven.apache.org/pom.html)
 - [Maven Dependency Plugin — dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html)

@@ -1,132 +1,132 @@
-# Đan xen hai chuỗi để tạo chuỗi đích
+# Interleaving Two Strings to Form a Target String
 
-**Đan xen hai chuỗi (interleaving strings)** là bài toán quyết định liệu có thể tạo ra chuỗi đích bằng cách lấy lần lượt các ký tự từ hai chuỗi nguồn, sao cho **thứ tự tương đối của các ký tự trong từng chuỗi nguồn được giữ nguyên**. Ở mỗi bước, ta chọn **một ký tự kế tiếp** từ nguồn thứ nhất hoặc nguồn thứ hai; không được đảo thứ tự trong một nguồn, bỏ ký tự, hoặc dùng lại ký tự đã lấy.
+**Interleaving strings** is the problem of deciding whether a target string can be formed by taking characters sequentially from two source strings while **preserving the relative order of characters within each source string**. At each step, we pick the **next character** from either the first source or the second source; we may not reverse order within a source, skip a character, or reuse an already-taken character.
 
-Đây là ví dụ điển hình của **quy hoạch động trên dãy (sequence DP)**: lựa chọn tại một vị trí có thể mơ hồ khi hai chuỗi chứa ký tự giống nhau. Thử tham lam lấy ký tự khớp đầu tiên từ một nguồn có thể đưa tới ngõ cụt dù một cách lựa chọn khác thành công. Quy hoạch động ghi nhớ trạng thái đã tiêu thụ bao nhiêu ký tự của mỗi nguồn, nhờ đó tránh tính lại các nhánh trùng lặp.
+This is a classic example of **sequence dynamic programming**: the choice at a position can be ambiguous when both strings contain matching characters. Greedily taking the first matching character from one source can lead to a dead end even when another sequence of choices succeeds. Dynamic programming remembers how many characters of each source have been consumed, avoiding recomputing duplicate branches.
 
-**Mục tiêu học tập:** phát biểu đúng điều kiện đan xen; định nghĩa trạng thái `dp[i][j]`, cơ sở và chuyển trạng thái; giải thích thứ tự điền bảng và chứng minh tính đúng; cài đặt bản hai chiều để truy vết một cách đan xen và bản một chiều để giảm bộ nhớ; phân biệt kiểm tra tồn tại với đếm số cách; xử lý trường hợp rỗng, trùng ký tự, dữ liệu Unicode và giới hạn bộ nhớ; chạy ví dụ Java 17+ có đầu ra được kiểm chứng.
+**Learning objectives:** state the interleaving condition precisely; define state `dp[i][j]`, base cases, and transitions; explain table-filling order and prove correctness; implement a 2D version to trace one interleaving and a 1D version to save memory; distinguish existence checking from counting ways; handle empty cases, repeated characters, Unicode data, and memory limits; run a Java 17+ example with verified output.
 
-## 1. Định nghĩa chính xác bài toán
+## 1. Exact Problem Definition
 
-Cho ba chuỗi `s1`, `s2` và `target`. Đặt `m=s1.length()` và `n=s2.length()`. Hỏi có cách nào tạo ra `target` bằng một chuỗi gồm đúng m ký tự lấy theo thứ tự từ s1 và đúng n ký tự lấy theo thứ tự từ s2 không?
+Given three strings `s1`, `s2`, and `target`. Let `m=s1.length()` and `n=s2.length()`. Can we form `target` as a sequence consisting of all `m` characters in order from `s1` and all `n` characters in order from `s2`?
 
-Một cách mô tả tương đương là dùng hai con trỏ:
+An equivalent formulation uses two pointers:
 
-- Ban đầu `i=0` trên s1, `j=0` trên s2; chưa tạo ký tự nào.
-- Để tạo ký tự tiếp theo, có thể lấy `s1[i]` rồi tăng i, hoặc `s2[j]` rồi tăng j, nếu nguồn tương ứng còn ký tự.
-- Lựa chọn phải khớp ký tự tiếp theo của target.
-- Thành công khi đã tạo **toàn bộ target** và đồng thời `i=m`, `j=n`.
+- Initially `i=0` on `s1`, `j=0` on `s2`; no characters formed yet.
+- To form the next character, take `s1[i]` and increment `i`, or take `s2[j]` and increment `j`, provided the chosen source still has remaining characters.
+- The chosen character must match the next character of `target`.
+- Succeed when **all of `target`** is formed and simultaneously `i=m`, `j=n`.
 
-Điều kiện độ dài là:
+The length condition is:
 
 **`target.length() = m + n`.**
 
-Đây là **điều kiện cần nhưng không đủ**. Đúng độ dài không có nghĩa là thứ tự hoặc các ký tự cũng đúng. Với Java, nên kiểm tra bằng phép cộng kiểu rộng như `(long)m+n` khi cần tránh tràn số nguyên trong biểu thức tính tổng độ dài.
+This is a **necessary but insufficient condition**. Having the right length does not mean the order or characters match. In Java, check using wide addition such as `(long)m+n` when needed to avoid integer overflow in the length-sum expression.
 
-### Ví dụ hợp lệ
+### Valid example
 
 `s1="ab"`, `s2="cd"`, `target="acbd"`.
 
-Có thể tạo target theo thứ tự:
+We can build `target` in order:
 
-| Bước | Ký tự lấy | Nguồn | Đã dùng s1 | Đã dùng s2 |
+| Step | Character taken | Source | Used from `s1` | Used from `s2` |
 |---:|---|---|---:|---:|
 | 1 | a | s1 | 1 | 0 |
 | 2 | c | s2 | 1 | 1 |
 | 3 | b | s1 | 2 | 1 |
 | 4 | d | s2 | 2 | 2 |
 
-Chuỗi lựa chọn nguồn là **`ABAB`** (A đại diện s1, B đại diện s2). Các ký tự của s1 vẫn có thứ tự a rồi b; của s2 vẫn c rồi d. Vì vậy kết quả là **true**.
+The source-choice string is **`ABAB`** (`A` denotes `s1`, `B` denotes `s2`). Characters of `s1` remain `a` then `b`; those of `s2` remain `c` then `d`. Thus the answer is **true**.
 
-### Ví dụ không hợp lệ
+### Invalid example
 
 `s1="ab"`, `s2="cd"`, `target="adbc"`.
 
-Ba chuỗi có tổng độ dài đúng và **cùng số lượng mỗi ký tự** như nhau, nhưng target yêu cầu d xuất hiện trước c. Trong s2, c phải đứng trước d, nên **không có cách đan xen hợp lệ**. Kết quả là **false**.
+The three strings have the right total length and **the same counts of each character**, yet `target` requires `d` before `c`. In `s2`, `c` must precede `d`, so **no valid interleaving exists**. The answer is **false**.
 
-Điều này cho thấy kiểm tra bảng tần suất ký tự hay sắp xếp ký tự của ba chuỗi chỉ có thể loại một số trường hợp sai, **không chứng minh được thứ tự**.
+This shows that checking character frequency tables or sorting the characters of the three strings can only rule out some invalid cases, **never prove ordering**.
 
-### Phân biệt với các bài toán gần tên
+### Distinguishing from similarly named problems
 
-- **Interleaving:** dùng tất cả ký tự của mỗi nguồn đúng một lần và giữ nguyên thứ tự trong từng nguồn.
-- **Subsequence:** được phép bỏ ký tự trong một dãy nhưng vẫn giữ thứ tự của các ký tự còn lại.
-- **Substring:** đoạn ký tự liên tiếp, không được bỏ ký tự ở giữa.
-- **Anagram:** có cùng multiset ký tự nhưng không bảo toàn thứ tự từng nguồn.
-- **Shuffle/interleave với đảo thứ tự tự do:** nếu cho phép hoán vị trong mỗi nguồn, đó là một bài toán khác.
+- **Interleaving:** uses every character of each source exactly once while preserving order within each source.
+- **Subsequence:** allows skipping characters in a sequence while keeping the order of the remaining characters.
+- **Substring:** contiguous character slice, no skipping in between.
+- **Anagram:** same multiset of characters without preserving order within each source.
+- **Shuffle/interleave allowing internal reordering:** if permuting within each source is allowed, that is a different problem.
 
-Thậm chí điều kiện “s1 và s2 đều là subsequence của target” cũng chưa đủ, vì hai subsequence có thể cùng dùng một vị trí của target. Ví dụ `s1="a"`, `s2="a"`, `target="ab"`: riêng từng nguồn đều là subsequence của target, nhưng chỉ có một ký tự a trong target nên không thể dùng cho **cả hai** nguồn.
+Even the condition "both `s1` and `s2` are subsequences of `target`" is insufficient, because the two subsequences might share a single position in `target`. For example, `s1="a"`, `s2="a"`, `target="ab"`: individually each source is a subsequence of `target`, yet `target` only has one `'a'` and cannot supply **both** sources.
 
-## 2. Vì sao chọn tham lam có thể sai?
+## 2. Why Can Greedy Fail?
 
-Khi ký tự kế tiếp của **cả hai nguồn** cùng khớp ký tự kế tiếp của target, có hai lựa chọn. Một lựa chọn có thể thành công còn lựa chọn kia thất bại sau vài bước. Nếu thử một lựa chọn rồi **không quay lại**, thuật toán có thể báo false quá sớm.
+When the next character of **both sources** matches the next character of `target`, there are two options. One option may succeed while the other fails a few steps later. Picking one option and **never backtracking** can falsely report `false`.
 
-Ví dụ:
+Example:
 
 `s1="ab"`, `s2="ac"`, `target="acab"`.
 
-- Ban đầu cả `s1[0]` và `s2[0]` đều bằng 'a'.
-- Nếu ưu tiên lấy 'a' từ **s1**, trạng thái sau đó còn s1="b", s2="ac", target còn "cab". Ký tự cần tiếp là c, nhưng cả đầu của s1='b' và s2='a' đều không khớp ⇒ ngõ cụt.
-- Nếu lấy 'a' từ **s2**, rồi 'c' từ s2, tiếp theo 'a','b' từ s1 thì tạo được `acab`.
+- Initially both `s1[0]` and `s2[0]` equal `'a'`.
+- If we greedily take `'a'` from **`s1`**, the remaining state has `s1="b"`, `s2="ac"`, and remaining target `"cab"`. The next required character is `'c'`, yet neither head `s1='b'` nor `s2='a'` matches ⇒ dead end.
+- If we take `'a'` from **`s2`**, then `'c'` from `s2`, then `'a'`, `'b'` from `s1`, we form `acab`.
 
-Vậy một cách hợp lệ là **`BBAA`**. Suy luận “cứ lấy s1 nếu s1 khớp” là sai, dù mỗi bước đơn lẻ đều chọn một ký tự đang khớp.
+Thus one valid choice sequence is **`BBAA`**. The heuristic "always take `s1` when `s1` matches" is wrong, even though each individual step picked a matching character.
 
-**Kết luận:** phải xét cả hai nhánh khi cả hai khả thi, hoặc lưu đủ thông tin để biết một nhánh có thể dẫn tới lời giải. Dùng DP giúp xử lý các trạng thái lặp mà không tạo cây đệ quy bùng nổ.
+**Conclusion:** both branches must be explored when both are feasible, or enough state must be stored to know whether a branch can lead to a solution. Using DP handles overlapping states without an exponential recursion tree.
 
-## 3. Chọn trạng thái DP theo hai tiền tố
+## 3. Two-Prefix DP State Design
 
-Đặt:
+Define:
 
-**`dp[i][j] = true` nếu có thể tạo chính xác `target[0..i+j)` bằng cách đan xen `s1[0..i)` và `s2[0..j)`.**
+**`dp[i][j] = true` if `target[0..i+j)` can be formed by interleaving `s1[0..i)` and `s2[0..j)`.**
 
-Ở đây `[l,r)` là đoạn chỉ số nửa mở: bao gồm l, không bao gồm r. Hai chỉ số i và j cho biết **số ký tự đã lấy** từ từng nguồn, không phải vị trí ký tự cuối cùng.
+Here `[l,r)` is a half-open index interval: inclusive of `l`, exclusive of `r`. Indices `i` and `j` track the **number of characters taken** from each source, not the last character's index.
 
 - `0≤i≤m`.
 - `0≤j≤n`.
-- Số ký tự đã tạo từ hai nguồn là i+j.
-- Ký tự tiếp theo có chỉ số i+j trong target.
-- Ký tự **cuối** của tiền tố target dài i+j (khi i+j>0) có chỉ số **i+j−1**.
+- Total characters formed from both sources is `i+j`.
+- Next character to match has index `i+j` in `target`.
+- The **last** character of the `target` prefix of length `i+j` (when `i+j>0`) has index **`i+j−1`**.
 
-### Trạng thái cơ sở
+### Base states
 
-**`dp[0][0]=true`**, bởi hai chuỗi rỗng tạo được tiền tố đích rỗng. Đây là cơ sở quan trọng: nếu đặt false, nhiều trạng thái đầu tiên sẽ không thể trở thành true.
+**`dp[0][0]=true`**, because two empty strings form the empty target prefix. This base case is critical: setting it to `false` prevents subsequent states from ever becoming `true`.
 
-Hàng đầu `dp[0][j]` chỉ được lấy từ s2, vì chưa dùng ký tự nào của s1:
+The first row `dp[0][j]` can only take from `s2`, since no characters of `s1` are used:
 
 `dp[0][j] = dp[0][j−1] && (s2[j−1] == target[j−1])`.
 
-Cột đầu `dp[i][0]` chỉ được lấy từ s1:
+The first column `dp[i][0]` can only take from `s1`:
 
 `dp[i][0] = dp[i−1][0] && (s1[i−1] == target[i−1])`.
 
-Có thể dùng cùng một công thức tổng quát kèm điều kiện `i>0`, `j>0` để tự điền hàng và cột biên; không nhất thiết phải viết hai vòng riêng.
+You can use a single general recurrence guarded by `i>0`, `j>0` to fill boundary rows and columns automatically; separate loops are not strictly required.
 
-### Công thức chuyển trạng thái
+### State transition formula
 
-Giả sử `i+j>0`, ký tự cuối của tiền tố đích đang xét là:
+For `i+j>0`, the last character of the target prefix under consideration is:
 
 `wanted = target[i+j−1]`.
 
-Có hai cách để ký tự cuối được tạo ra:
+There are two ways this last character could have been produced:
 
-1. **Lấy từ s1:** cần `i>0`, `s1[i−1]==wanted` và phần tiền tố còn lại có thể tạo từ `(i−1,j)`, tức `dp[i−1][j]=true`.
-2. **Lấy từ s2:** cần `j>0`, `s2[j−1]==wanted` và phần còn lại có thể tạo từ `(i,j−1)`, tức `dp[i][j−1]=true`.
+1. **Taken from `s1`:** requires `i>0`, `s1[i−1]==wanted`, and the remaining prefix achievable from `(i−1,j)`, i.e., `dp[i−1][j]=true`.
+2. **Taken from `s2`:** requires `j>0`, `s2[j−1]==wanted`, and the remainder achievable from `(i,j−1)`, i.e., `dp[i][j−1]=true`.
 
-Công thức:
+Formula:
 
 **`dp[i][j] = (i>0 && dp[i−1][j] && s1[i−1]==wanted) || (j>0 && dp[i][j−1] && s2[j−1]==wanted)`.**
 
-Hai nhánh nối bằng **OR** vì bài toán chỉ hỏi **có tồn tại ít nhất một cách**. Nếu cùng đúng, kết quả vẫn true; không cần phân biệt hai cách trong bảng boolean.
+Both branches are joined by **OR** because the problem only asks whether **at least one way exists**. If both are true, the result is still `true`; the boolean table does not need to distinguish them.
 
-**Đáp án cuối:** `dp[m][n]`. Trả `dp[m][n]` chỉ sau khi bảo đảm target có đúng m+n ký tự. Nếu độ dài khác thì trả false trước khi tạo bảng.
+**Final answer:** `dp[m][n]`. Return `dp[m][n]` only after verifying `target` has length `m+n`. If the lengths differ, return `false` before allocating the table.
 
-## 4. Thứ tự điền bảng từ dưới lên
+## 4. Bottom-Up Table-Filling Order
 
-`dp[i][j]` chỉ phụ thuộc vào:
+`dp[i][j]` depends only on:
 
-- `dp[i−1][j]` ở **hàng trên**, khi i>0.
-- `dp[i][j−1]` ở **cột bên trái**, khi j>0.
+- `dp[i−1][j]` in the **row above**, when `i>0`.
+- `dp[i][j−1]` in the **column to the left**, when `j>0`.
 
-Vì vậy duyệt **i tăng từ 0 tới m**, bên trong duyệt **j tăng từ 0 tới n** là một thứ tự tô-pô hợp lệ của đồ thị phụ thuộc. Khi cần tính (i,j), cả ô ở hàng trên và ô bên trái đã được tính. Bỏ qua `(0,0)` do nó là cơ sở.
+Therefore iterating **`i` ascending from `0` to `m`**, and inside it **`j` ascending from `0` to `n`**, is a valid topological order of the dependency graph. When computing `(i,j)`, both the cell above and the cell to the left are already computed. Skip `(0,0)` since it is the base case.
 
 Pseudocode:
 
@@ -149,100 +149,100 @@ for i from 0 to m:
 return dp[m][n]
 ~~~
 
-Lưu ý **short-circuit**: khi i=0 không được truy cập `s1[i−1]` hoặc `dp[i−1][j]`; khi j=0 không được truy cập `s2[j−1]`. Trong Java, toán tử `&&` đánh giá từ trái sang phải và dừng khi một toán hạng false, nên biểu thức có kiểm tra `i>0` hoặc `j>0` trước sẽ tránh truy cập chỉ số âm.
+Note **short-circuiting**: when `i=0`, do not access `s1[i−1]` or `dp[i−1][j]`; when `j=0`, do not access `s2[j−1]`. In Java, `&&` evaluates left-to-right and stops upon a false operand, so checking `i>0` or `j>0` first prevents negative-index access.
 
-## 5. Điền bảng trên một ví dụ nhỏ
+## 5. Filling the Table on a Small Example
 
-Xét lại:
+Revisit:
 
-- `s1="ab"`, m=2.
-- `s2="cd"`, n=2.
-- `target="acbd"`, dài 4.
+- `s1="ab"`, `m=2`.
+- `s2="cd"`, `n=2`.
+- `target="acbd"`, length 4.
 
-Bảng `dp[i][j]` có 3 hàng và 3 cột:
+The `dp[i][j]` table has 3 rows and 3 columns:
 
-| Đã lấy từ s1 / s2 | j=0 | j=1 | j=2 |
+| Taken from `s1` / `s2` | j=0 | j=1 | j=2 |
 |---|---|---|---|
 | i=0 | T | F | F |
 | i=1 | T | T | F |
 | i=2 | F | T | T |
 
-Trong đó T=true, F=false.
+where `T=true`, `F=false`.
 
-Giải thích lần lượt:
+Step-by-step explanation:
 
-- `dp[0][0]=T`: hai tiền tố rỗng tạo được tiền tố rỗng.
-- `dp[0][1]=F`: nếu chỉ dùng s2, ký tự đầu là 'c', nhưng target bắt đầu bằng 'a'.
-- `dp[1][0]=T`: lấy 'a' từ s1 tạo được target tiền tố "a".
-- `dp[1][1]=T`: từ `dp[1][0]=T` lấy 'c' của s2 tạo tiền tố "ac".
-- `dp[2][0]=F`: nếu chỉ dùng s1, tiền tố "ab" không bằng tiền tố "ac" của target.
-- `dp[2][1]=T`: từ `dp[1][1]=T` lấy 'b' của s1 tạo "acb".
-- `dp[2][2]=T`: từ `dp[2][1]=T` lấy 'd' của s2 tạo "acbd".
+- `dp[0][0]=T`: two empty prefixes form the empty prefix.
+- `dp[0][1]=F`: using only `s2`, the first character is `'c'`, yet `target` begins with `'a'`.
+- `dp[1][0]=T`: taking `'a'` from `s1` forms target prefix `"a"`.
+- `dp[1][1]=T`: from `dp[1][0]=T`, taking `'c'` from `s2` forms prefix `"ac"`.
+- `dp[2][0]=F`: using only `s1`, prefix `"ab"` does not equal target prefix `"ac"`.
+- `dp[2][1]=T`: from `dp[1][1]=T`, taking `'b'` from `s1` forms `"acb"`.
+- `dp[2][2]=T`: from `dp[2][1]=T`, taking `'d'` from `s2` forms `"acbd"`.
 
-Các ô còn lại là F. Đường đi tới đích:
+All remaining cells are `F`. Path to destination:
 
 `(0,0) → (1,0) → (1,1) → (2,1) → (2,2)`.
 
-Mỗi bước tăng i ứng với lấy từ **A=s1**, mỗi bước tăng j ứng với lấy từ **B=s2**, nên chuỗi nguồn là `ABAB`.
+Each step incrementing `i` corresponds to taking from **`A=s1`**, and each incrementing `j` corresponds to taking from **`B=s2`**, giving the source sequence `ABAB`.
 
-Điều quan trọng là **không xét tất cả 2⁴ chuỗi lựa chọn một cách riêng rẽ**. Những đường đi dẫn tới cùng một trạng thái (i,j) đều có cùng câu hỏi “tiền tố target dài i+j có tạo được không?”, nên chỉ cần ghi một giá trị boolean cho trạng thái đó.
+Crucially, **we do not evaluate all `2⁴` choice strings separately**. Different paths reaching the same state `(i,j)` ask the exact same question ("can the target prefix of length `i+j` be formed?"), so storing a single boolean for that state suffices.
 
-## 6. Chứng minh tính đúng đắn của quy hoạch động
+## 6. Proof of DP Correctness
 
-Chứng minh theo thứ tự tăng của `i+j`, hoặc quy nạp theo thứ tự điền bảng. Giả sử target có m+n ký tự.
+Prove by increasing `i+j`, or by induction along the table-filling order. Assume `target` has `m+n` characters.
 
-**Bất biến:** sau khi tính `dp[i][j]`, ô này bằng true **khi và chỉ khi** tiền tố target dài i+j là một phép đan xen hợp lệ của hai tiền tố nguồn dài i và j.
+**Invariant:** after computing `dp[i][j]`, that cell is `true` **if and only if** the target prefix of length `i+j` is a valid interleaving of the two source prefixes of lengths `i` and `j`.
 
-**Cơ sở:** `dp[0][0]=true` chính xác vì hai tiền tố nguồn đều rỗng và tiền tố đích rỗng. Không có cách nào khác cần xét.
+**Base case:** `dp[0][0]=true` is exact because both source prefixes are empty and the target prefix is empty. No other way exists.
 
-**Bước quy nạp:** với i+j>0, bất kỳ phép đan xen hợp lệ nào của hai tiền tố phải có ký tự cuối được lấy từ **s1 hoặc s2**. Nếu từ s1 thì i>0, ký tự ấy phải bằng target[i+j−1], và phần trước phải là phép đan xen hợp lệ của (i−1,j); theo giả thiết quy nạp điều này tương đương `dp[i−1][j]` đúng. Tương tự cho nhánh lấy từ s2 và trạng thái (i,j−1). Hai loại bao phủ mọi khả năng, nên nối bằng OR là **cần và đủ**.
+**Inductive step:** for `i+j>0`, any valid interleaving of the two prefixes must take its last character from **`s1` or `s2`**. If from `s1`, then `i>0`, that character must equal `target[i+j−1]`, and the prior part must be a valid interleaving for `(i−1,j)`; by the inductive hypothesis, that holds iff `dp[i−1][j]` is true. Likewise for taking from `s2` and state `(i,j−1)`. The two cases exhaust all possibilities, so joining with OR is **necessary and sufficient**.
 
-**Duy trì thứ tự:** trạng thái (i−1,j) và (i,j−1) có tổng chỉ số nhỏ hơn i+j, nên được tính trước trong thứ tự đã chọn. Không có phụ thuộc tương lai hoặc chu trình.
+**Order preservation:** states `(i−1,j)` and `(i,j−1)` have smaller index sum than `i+j`, so they are already computed under the chosen traversal order. There are no future dependencies or cycles.
 
-**Kết thúc:** `dp[m][n]` đúng khi và chỉ khi có thể dùng trọn vẹn m ký tự của s1 và n ký tự của s2 để tạo target, đúng yêu cầu bài toán. Nếu tổng độ dài khác nhau, không thể dùng hết hai chuỗi mà tạo ra target, nên trả false là đúng.
+**Termination:** `dp[m][n]` is true if and only if all `m` characters of `s1` and `n` characters of `s2` can be used in full to build `target`, matching the problem requirement. If the sum of lengths differs, both strings cannot be exhausted to produce `target`, so returning `false` is exact.
 
-Chứng minh này cũng giải thích vì sao **không được thử một nhánh rồi kết luận false ngay** khi nhánh đó đi vào ngõ cụt: giá trị của trạng thái là OR của **tất cả nhánh cuối hợp lệ**, không phải chỉ một nhánh được chọn theo trực giác.
+This proof also explains why **you cannot try one branch and immediately return `false`** when it hits a dead end: a state's value is the OR over **all valid final branches**, not just one intuitive guess.
 
-## 7. Phân tích thời gian và bộ nhớ
+## 7. Time and Memory Analysis
 
-Bảng có `(m+1)(n+1)` ô. Mỗi ô kiểm tra tối đa hai chuyển trạng thái, mỗi chuyển chỉ làm một số hữu hạn phép so sánh ký tự và đọc ô boolean.
+The table has `(m+1)(n+1)` cells. Each cell checks at most two transitions, each performing a constant number of character comparisons and boolean reads.
 
-- **Thời gian xấu nhất:** `O((m+1)(n+1))`, thường viết **O(mn)** khi m,n đều dương và đủ lớn.
-- **Bộ nhớ:** `Θ((m+1)(n+1))` cho bảng `boolean[][]`, ngoài bộ nhớ của ba chuỗi đầu vào.
-- **Trường hợp m=0 hoặc n=0:** bảng có một hàng/cột, công việc tỷ lệ với độ dài chuỗi còn lại. Đây là lý do biểu thức `(m+1)(n+1)` chính xác hơn ký hiệu mn nếu có chuỗi rỗng.
-- **Kiểm tra độ dài:** chỉ cần O(1) thao tác để biết độ dài String trong Java (không cần quét lại nội dung), nên có thể trả false ngay nếu độ dài không khớp.
-- **Trường hợp có nhiều ký tự giống nhau:** vẫn có tối đa một giá trị boolean cho mỗi cặp (i,j), vì vậy số trạng thái không bùng nổ theo số cách đan xen.
+- **Worst-case time:** `O((m+1)(n+1))`, commonly written **`O(mn)`** when `m,n` are positive and large.
+- **Memory:** `Θ((m+1)(n+1))` for the `boolean[][]` table, besides the three input strings.
+- **Case `m=0` or `n=0`:** the table has a single row or column, so work is proportional to the other string's length. That is why `(m+1)(n+1)` is more accurate than `mn` when empty strings may occur.
+- **Length check:** checking `String` lengths in Java is `O(1)` (without scanning content), so mismatches return `false` immediately.
+- **Many repeated characters:** still at most one boolean per pair `(i,j)`, so state count never blows up with the number of interleaving ways.
 
-**Không nhầm công thức bộ nhớ lý thuyết với số byte Java:** `boolean[][]` chứa nhiều mảng con và overhead đối tượng; lượng RAM thực có thể lớn hơn `(m+1)(n+1)` byte. Với chuỗi nguồn rất dài, bảng 2D có thể vượt heap; bản nén ở phần sau giúp giảm bộ nhớ.
+**Do not confuse theoretical memory formulas with Java byte counts:** `boolean[][]` involves many sub-arrays and object header overhead; actual RAM can exceed `(m+1)(n+1)` bytes. For very long source strings, a 2D table may exceed heap; the compressed version below reduces memory.
 
-### Vì sao không chọn đệ quy thuần khi m,n lớn?
+### Why avoid pure recursion when `m,n` are large?
 
-Một cách thử trực tiếp cả hai nguồn tại mỗi bước có thể sinh rất nhiều nhánh, nhất là khi các ký tự trùng nhau và nhiều tiền tố cùng khớp. Các đường khác nhau có thể dẫn về cùng trạng thái (i,j), khiến bài toán con bị giải lặp.
+Directly trying both sources at every step generates many branches, especially with repeated characters where multiple prefixes match. Distinct paths converge onto the exact same `(i,j)` state, re-solving subproblems repeatedly.
 
-Ghi nhớ kết quả của cặp (i,j) trong **top-down memoization** cũng giảm số trạng thái phải giải xuống O((m+1)(n+1)), nhưng còn dùng stack đệ quy có thể sâu tới m+n. Bottom-up dùng vòng lặp rõ thứ tự; nó có thể tính cả những ô không cần tới đáp án, song không có nguy cơ tràn stack do đệ quy.
+Caching results per `(i,j)` in **top-down memoization** also bounds solved states to `O((m+1)(n+1))`, yet uses a recursion stack up to depth `m+n`. Bottom-up uses explicit loops; while it may fill cells unneeded for the final answer, it carries no risk of stack overflow from recursion.
 
-## 8. Nén bảng 2D còn một chiều
+## 8. Compressing the 2D Table to 1D
 
-Để chỉ kiểm tra tồn tại, không cần giữ toàn bộ bảng. Công thức `dp[i][j]` chỉ đọc:
+For existence checking alone, the full table is unnecessary. `dp[i][j]` only reads:
 
-- `dp[i−1][j]`: ô ở hàng trước **cùng cột**.
-- `dp[i][j−1]`: ô đã tính ở hàng hiện tại **cột trái**.
+- `dp[i−1][j]`: the cell in the previous row, **same column**.
+- `dp[i][j−1]`: the already-computed cell in the current row, **left column**.
 
-Dùng mảng một chiều `reachable[j]`. Duyệt i tăng và với mỗi i duyệt j **tăng từ trái sang phải**.
+Use a 1D array `reachable[j]`. Iterate `i` ascending and within each `i` iterate `j` **ascending from left to right**.
 
-Tại thời điểm xử lý cột j trong hàng i:
+When updating column `j` in row `i`:
 
-- `reachable[j]` **trước khi ghi đè** chứa `dp[i−1][j]`.
-- `reachable[j−1]` **đã cập nhật** chứa `dp[i][j−1]`.
+- `reachable[j]` **before overwriting** holds `dp[i−1][j]`.
+- `reachable[j−1]` **already updated** holds `dp[i][j−1]`.
 
-Vì vậy công thức một chiều đúng là:
+Thus the 1D formula is:
 
 `newReachable[j] = (oldReachable[j] && s1[i−1]==wanted) || (newReachable[j−1] && s2[j−1]==wanted)`.
 
-Cần xử lý hàng i=0, cột j=0 tách khỏi các ô nội bộ.
+Handle row `i=0` and column `j=0` separately from interior cells.
 
 ~~~java
-// Phương thức minh họa, cần đặt bên trong một lớp Java.
+// Illustrative method; place inside a Java class.
 static boolean canInterleave1D(String s1, String s2, String target) {
     if ((long) s1.length() + s2.length() != target.length()) {
         return false;
@@ -252,14 +252,14 @@ static boolean canInterleave1D(String s1, String s2, String target) {
     boolean[] reachable = new boolean[n + 1];
     reachable[0] = true;
 
-    // Hàng 0: chỉ lấy từ s2.
+    // Row 0: take only from s2.
     for (int j = 1; j <= n; j++) {
         reachable[j] = reachable[j - 1]
                 && s2.charAt(j - 1) == target.charAt(j - 1);
     }
 
     for (int i = 1; i <= m; i++) {
-        // Cột 0: chỉ lấy từ s1.
+        // Column 0: take only from s1.
         reachable[0] = reachable[0]
                 && s1.charAt(i - 1) == target.charAt(i - 1);
 
@@ -276,73 +276,73 @@ static boolean canInterleave1D(String s1, String s2, String target) {
 }
 ~~~
 
-Kết quả chính xác như bản 2D nếu dùng cùng định nghĩa trạng thái. **Thời gian O((m+1)(n+1))**, **bộ nhớ O(n+1)**. Vì bài toán kiểm tra tồn tại là đối xứng theo hai nguồn, có thể **hoán đổi vai trò s1 và s2** sao cho chiều làm cột là chuỗi ngắn hơn; khi đó bộ nhớ **O(min(m,n)+1)**. Mã độc lập ở phần 11 thực hiện phép hoán đổi này.
+It produces the exact same result as the 2D version under the same state definition. **Time `O((m+1)(n+1))`**, **memory `O(n+1)`**. Because existence checking is symmetric in the two sources, you can **swap `s1` and `s2`** so the column dimension is the shorter string, reducing memory to **`O(min(m,n)+1)`**. The standalone code in Section 11 performs this swap.
 
-### Vì sao cột phải đi từ trái sang phải?
+### Why must columns iterate left to right?
 
-Nếu đi từ phải sang trái, `reachable[j−1]` có thể còn là **giá trị hàng cũ**, không phải `dp[i][j−1]` của hàng hiện tại. Công thức khi ấy dùng sai phiên bản trạng thái.
+If iterating right to left, `reachable[j−1]` would still hold the **old row's value**, not `dp[i][j−1]` of the current row. The formula would then mix up state layers.
 
-Phản ví dụ cho một cách cập nhật một chiều đi **j giảm** nhưng vẫn dùng công thức trên:
+Counterexample for a 1D update iterating **`j` descending** with the formula above:
 
 `s1="x"`, `s2="b"`, `target="ab"`.
 
-Không có cách nào tạo 'a' đầu tiên, nên đáp án đúng là false. Sau khi khởi tạo hàng 0, `reachable[0]=true` và `reachable[1]=false`. Nếu cập nhật j=1 trước j=0, phép đọc **`reachable[0]=true` của hàng 0** có thể làm nhánh “lấy b từ s2” thành true cho ô (1,1), dù ở hàng i=1, cột 0 thực ra phải là false. Duyệt đúng **j tăng** sẽ tính cột 0 trước và không mắc lỗi ấy.
+There is no way to form the initial `'a'`, so the right answer is `false`. After initializing row 0, `reachable[0]=true` and `reachable[1]=false`. Updating `j=1` before `j=0` reads **row 0's `reachable[0]=true`**, turning the "take `'b'` from `s2`" branch `true` for `(1,1)`, even though at row `i=1`, column 0 should actually be `false`. Iterating **`j` ascending** computes column 0 first and avoids that bug.
 
-**Quy tắc tổng quát:** khi nén một bảng DP, phải biết mỗi ô đọc giá trị của **lớp cũ hay lớp mới**. Hướng duyệt không phải chi tiết trang trí; nó là một phần của chứng minh tính đúng.
+**General rule:** when compressing a DP table, verify whether each read accesses the **old layer or new layer**. Loop direction is not cosmetic; it is part of the correctness proof.
 
-## 9. Truy vết một cách đan xen hợp lệ
+## 9. Reconstructing a Valid Interleaving
 
-Nếu đề yêu cầu không chỉ true/false mà còn **nguồn của từng ký tự**, bảng 2D rất thuận tiện. Từ `(m,n)` khi `dp[m][n]=true`, ta đi ngược về `(0,0)`:
+If the problem asks not just for `true`/`false`, but also for **which source supplied each character**, the 2D table is very handy. Starting from `(m,n)` when `dp[m][n]=true`, trace back to `(0,0)`:
 
-1. Với ký tự `wanted=target[i+j−1]`, nếu `i>0`, `s1[i−1]==wanted` và `dp[i−1][j]=true`, ta có thể nói ký tự cuối được lấy từ s1. Ghi 'A' rồi giảm i.
-2. Nếu nhánh A không hợp lệ mà `j>0`, `s2[j−1]==wanted` và `dp[i][j−1]=true`, ghi 'B' rồi giảm j.
-3. Tiếp tục đến `(0,0)`; sau đó **đảo ngược** chuỗi A/B đã ghi.
+1. For `wanted=target[i+j−1]`, if `i>0`, `s1[i−1]==wanted`, and `dp[i−1][j]=true`, we can attribute the last character to `s1`. Record `'A'` and decrement `i`.
+2. If branch A is not valid and `j>0`, `s2[j−1]==wanted`, and `dp[i][j−1]=true`, record `'B'` and decrement `j`.
+3. Continue until `(0,0)`, then **reverse** the recorded A/B string.
 
-Mỗi bước đi ngược giảm i+j đúng một đơn vị. Vì chỉ chọn một **tiền nhiệm có dp=true**, đường đi luôn duy trì tính khả thi. Sau đúng m+n bước, ta tới cơ sở.
+Each backward step reduces `i+j` by 1. Because we always step to a **predecessor with `dp=true`**, the path preserves feasibility. After `m+n` steps, we reach the base state.
 
-**Khi cả hai nhánh đúng:** có thể chọn bất kỳ nhánh nào để lấy **một** cách hợp lệ. Mã ví dụ ưu tiên A khi truy vết **từ cuối về đầu**. Kết quả là xác định với đầu vào cho trước, nhưng **không được khẳng định nó là chuỗi A/B nhỏ nhất theo thứ tự từ điển theo chiều thuận**. Muốn có đường đi ưu tiên A từ đầu tới cuối mà vẫn bảo đảm hoàn thành, nên tính thêm thông tin khả thi từ trạng thái hiện tại tới đích, rồi tham lam theo thứ tự đó.
+**When both branches are true:** either branch may be taken to recover **one** valid way. The sample code prefers A when tracing **backwards from the end**. The result is deterministic for a given input, yet **must not be claimed to be the lexicographically smallest A/B string in forward order**. To prefer A forward from the start while guaranteeing completion, compute reachability from each state to the end, then greedily follow that order.
 
-Ví dụ `s1="ab"`, `s2="cd"`, `target="acbd"`, truy vết cho `ABAB`. Với `s1="aa"`, `s2="aa"`, `target="aaaa"`, các ký tự nguồn giống nhau nên nhiều cách hợp lệ. Quy tắc ưu tiên A khi **truy vết ngược** trong chương trình sẽ chọn `BBAA`, không phải vì các ký tự A/B của target có thứ tự duy nhất.
+For `s1="ab"`, `s2="cd"`, `target="acbd"`, traceback gives `ABAB`. For `s1="aa"`, `s2="aa"`, `target="aaaa"`, identical characters admit multiple valid ways. Preferring A during **backward traceback** in the program picks `BBAA`, not because `target` forces that unique A/B sequence.
 
-**Đánh đổi bộ nhớ:** để truy vết đơn giản, bảng 2D dùng O(mn) ô và chuỗi lựa chọn dài m+n. Nếu dùng bản 1D chỉ lưu boolean của hàng hiện tại, những tiền nhiệm thuộc hàng cũ đã bị ghi đè; không thể tùy tiện đi ngược bằng mảng một chiều. Có thể lưu thêm hướng đi, tính lại một phần bảng hoặc dùng kỹ thuật truy vết tiết kiệm bộ nhớ có thiết kế riêng.
+**Memory trade-off:** for simple reconstruction, the 2D table uses `O(mn)` cells and a choice string of length `m+n`. In the 1D version storing only current-row booleans, prior-row predecessors are overwritten; you cannot casually walk backwards from a 1D array. You would need to store direction history, recompute parts of the table, or use a dedicated space-saving reconstruction technique.
 
-## 10. Phân biệt kiểm tra tồn tại và đếm số cách
+## 10. Distinguishing Existence Checking from Counting Ways
 
-Bài toán boolean hỏi **có ít nhất một cách** tạo target hay không. Một mở rộng khác hỏi **bao nhiêu chuỗi lựa chọn A/B** tạo được target.
+The boolean problem asks whether **at least one way** forms `target`. An extension asks **how many A/B choice sequences** form `target`.
 
-Định nghĩa `ways[i][j]` là số cách phân bổ i+j vị trí đầu của target cho i ký tự đầu của s1 và j ký tự đầu của s2. Cơ sở:
+Define `ways[i][j]` as the number of ways to assign the first `i+j` positions of `target` to the first `i` characters of `s1` and the first `j` characters of `s2`. Base case:
 
-`ways[0][0]=1` — có đúng một cách dùng hai tiền tố rỗng để tạo chuỗi rỗng.
+`ways[0][0]=1` — there is one way for two empty prefixes to form the empty string.
 
-Với i+j>0:
+For `i+j>0`:
 
 **`ways[i][j] = (s1[i−1]==wanted ? ways[i−1][j] : 0) + (s2[j−1]==wanted ? ways[i][j−1] : 0)`**,
 
-trong đó mỗi nhánh chỉ xét khi chỉ số nguồn hợp lệ. Đây là **phép cộng**, không phải OR. Nếu cả hai nhánh cho kết quả hợp lệ, cả hai đóng góp số cách.
+where each branch applies only when its source index is valid. This uses **addition**, not OR. If both branches are valid, both contribute counts.
 
-### Trùng ký tự và khác biệt giữa cách gán nguồn và chuỗi đích
+### Duplicate characters and source-assignment vs. target-string distinction
 
-Ví dụ `s1="aa"`, `s2="aa"`, `target="aaaa"`:
+Example `s1="aa"`, `s2="aa"`, `target="aaaa"`:
 
-- Kết quả boolean: **true**.
-- Số cách chọn 2 trong 4 vị trí đích cho s1 là `C(4,2)=6`, nên số **chuỗi nguồn A/B** hợp lệ là **6**.
-- Nhưng chỉ có **một chuỗi đích cụ thể** là "aaaa". Đếm cách gán nguồn **không đồng nghĩa** đếm số chuỗi đích khác nhau.
+- Boolean result: **true**.
+- The number of ways to choose 2 of the 4 target positions for `s1` is `C(4,2)=6`, so there are **6** valid **A/B source sequences**.
+- Yet there is only **one specific target string** `"aaaa"`. Counting source assignments **is not the same** as counting distinct target strings.
 
-Nếu cần số cách chính xác cho chuỗi dài, kết quả có thể rất lớn; dùng `BigInteger` hoặc một modulo theo hợp đồng bài. Đếm bằng long có thể tràn. Khi dùng `BigInteger`, số trạng thái vẫn O((m+1)(n+1)) nhưng **chi phí phép cộng** phụ thuộc số bit của số cách, không được mặc định là thời gian O(1) theo mô hình bit.
+If exact counts are needed for long strings, counts can grow huge; use `BigInteger` or a modulo per problem contract. Counting with `long` can overflow. With `BigInteger`, state count stays `O((m+1)(n+1))`, yet **addition cost** scales with bit length of the counts, so do not assume `O(1)` bit-time per operation.
 
-**Không đổi boolean thành đếm bằng cách cộng true/false rồi kết luận cùng bài toán.** Đếm số cách thường cần giữ cả hai nhánh, kể cả khi đã tìm thấy một cách thành công; còn để kiểm tra tồn tại, chỉ một nhánh true đã đủ cho trạng thái.
+**Do not turn boolean into counting by summing true/false and calling it the same problem.** Counting usually requires evaluating both branches even after one valid way is found, whereas for existence checking one true branch already suffices for the state.
 
-## 11. Java 17+ hoàn chỉnh: bảng 2D, truy vết, nén 1D và đếm
+## 11. Complete Java 17+: 2D Table, Traceback, 1D Compression, and Counting
 
-Chương trình dưới đây có ba hàm chính:
+The program below provides three main methods:
 
-- `interleaveWithPath`: dùng bảng 2D, trả `possible` và chuỗi lựa chọn A/B khi có lời giải. Ưu tiên nhánh A khi truy vết ngược.
-- `canInterleaveCompact`: chỉ kiểm tra tồn tại, dùng mảng boolean 1D; hoán đổi hai nguồn về mặt nội bộ để chiều cột ngắn hơn. Vì chỉ trả boolean nên việc hoán đổi không làm thay đổi kết quả.
-- `countAssignments`: đếm số cách gán nguồn bằng `BigInteger`, không làm mất các cách khác nhau khi hai ký tự bằng nhau.
+- `interleaveWithPath`: uses the 2D table, returning `possible` and an A/B choice string when solvable. Prefers branch A when tracing backwards.
+- `canInterleaveCompact`: existence-only check using a 1D boolean array; swaps the two sources internally so the column dimension is shorter. Because it returns only a boolean, swapping does not affect the answer.
+- `countAssignments`: counts source-assignment ways using `BigInteger`, preserving distinct ways when characters repeat.
 
-**Hợp đồng:** ba chuỗi không được null; nếu null, hàm ném `IllegalArgumentException`. Mọi kiểm tra ký tự dùng `String.charAt` và `String.length`, tức **đơn vị mã UTF-16**. Chuỗi rỗng hợp lệ. Khi độ dài target không bằng tổng độ dài nguồn, kết quả tồn tại false hoặc số cách 0 được trả ngay.
+**Contract:** none of the three strings may be null; if null, methods throw `IllegalArgumentException`. All character checks use `String.charAt` and `String.length`, i.e., **UTF-16 code units**. Empty strings are valid. When `target` length differs from the sum of source lengths, `false` or `0` is returned immediately.
 
-Lưu tệp **`InterleavingStringsDemo.java`**:
+Save file **`InterleavingStringsDemo.java`**:
 
 ~~~java
 import java.math.BigInteger;
@@ -357,7 +357,7 @@ public final class InterleavingStringsDemo {
         }
     }
 
-    // Bản 2D: kiểm tra tồn tại và trả một chuỗi nguồn A/B.
+    // 2D version: checks existence and returns an A/B source sequence.
     static Answer interleaveWithPath(
             String a, String b, String target) {
         requireStrings(a, b, target);
@@ -410,7 +410,7 @@ public final class InterleavingStringsDemo {
         return new Answer(true, reverseChoices.reverse().toString());
     }
 
-    // Bản 1D: chỉ kiểm tra tồn tại, bộ nhớ O(min(m,n)+1).
+    // 1D version: existence check only, O(min(m,n)+1) memory.
     static boolean canInterleaveCompact(
             String a, String b, String target) {
         requireStrings(a, b, target);
@@ -418,7 +418,7 @@ public final class InterleavingStringsDemo {
             return false;
         }
 
-        // Chỉ trả boolean nên đổi vai hai nguồn không đổi đáp án.
+        // Only returning boolean, so swapping sources preserves the answer.
         if (b.length() > a.length()) {
             String temporary = a;
             a = b;
@@ -430,7 +430,7 @@ public final class InterleavingStringsDemo {
         boolean[] reachable = new boolean[n + 1];
         reachable[0] = true;
 
-        // i=0: chỉ dùng b.
+        // i=0: use only b.
         for (int j = 1; j <= n; j++) {
             reachable[j] = reachable[j - 1]
                     && b.charAt(j - 1) == target.charAt(j - 1);
@@ -452,7 +452,7 @@ public final class InterleavingStringsDemo {
         return reachable[n];
     }
 
-    // Đếm những cách gán vị trí đích cho nguồn A/B.
+    // Counts ways of assigning target positions to source A/B.
     static BigInteger countAssignments(
             String a, String b, String target) {
         requireStrings(a, b, target);
@@ -518,14 +518,14 @@ public final class InterleavingStringsDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac InterleavingStringsDemo.java
 java InterleavingStringsDemo
 ~~~
 
-**Đầu ra chuẩn (chính xác các dòng và thứ tự):**
+**Standard output (exact lines and order):**
 
 ~~~text
 Classic valid: true | choices="AABBBBAABA" | compact=true
@@ -539,122 +539,122 @@ Length mismatch: false | choices="-" | compact=false
 Repeated chars assignments: 6
 ~~~
 
-### Đọc kết quả và kiểm chứng
+### Reading and verifying the output
 
-- **Classic valid:** `s1="aabcc"`, `s2="dbbca"`, `target="aadbbcbcac"`. Có cách hợp lệ với chuỗi chọn nguồn `AABBBBAABA`: dùng mọi ký tự của mỗi nguồn đúng thứ tự, tạo đúng target.
-- **Classic invalid:** `"aadbbbaccc"` không thể tạo bởi cùng hai nguồn mà giữ thứ tự của từng nguồn; cả hai cách kiểm tra trả false.
-- **Alternating:** `"ab"` và `"cd"` tạo `"acbd"` bằng `ABAB`.
-- **Order violated:** `"adbc"` buộc 'd' của nguồn s2 đứng trước 'c', trái thứ tự nguồn; kết quả false.
-- **Repeated chars:** cả hai nguồn `"aa"` có các ký tự như nhau. Bản 2D trả một đường đi `BBAA` do ưu tiên A trong quá trình **truy vết ngược**. Bản 1D chỉ cần trả true. Hàm đếm cho 6 cách gán nguồn, không phải 6 target khác nhau.
-- **Both empty:** hai nguồn rỗng tạo target rỗng, có một cách gán nguồn rỗng; chuỗi choices cũng rỗng.
-- **Second only:** với s1 rỗng và s2="abc", phải chọn cả ba ký tự từ nguồn B, nên choices là `BBB`.
-- **Length mismatch:** 2+2 khác 3, nên cả hai cách trả false trước khi cấp phát bảng.
+- **Classic valid:** `s1="aabcc"`, `s2="dbbca"`, `target="aadbbcbcac"`. A valid interleaving exists with source choice string `AABBBBAABA`: uses all characters of each source in order to form `target` exactly.
+- **Classic invalid:** `"aadbbbaccc"` cannot be formed from the same two sources while preserving each source's order; both checks return `false`.
+- **Alternating:** `"ab"` and `"cd"` form `"acbd"` via `ABAB`.
+- **Order violated:** `"adbc"` forces `'d'` of `s2` before `'c'`, breaking source order; result `false`.
+- **Repeated chars:** both sources `"aa"` share identical characters. The 2D version returns a path `BBAA` due to preferring A during **backward traceback**. The 1D version simply returns `true`. The counting function gives 6 source assignments, not 6 distinct targets.
+- **Both empty:** two empty sources form an empty target, with one empty source assignment; the `choices` string is also empty.
+- **Second only:** with `s1` empty and `s2="abc"`, all three characters must come from source B, so `choices` is `BBB`.
+- **Length mismatch:** 2+2 differs from 3, so both checks return `false` before allocating tables.
 
-**Độ phức tạp của mã:** bản 2D dùng `O((m+1)(n+1))` thời gian và bộ nhớ, cộng O(m+n) cho truy vết/chuỗi choices. Bản compact dùng thời gian cùng bậc và **O(min(m,n)+1)** bộ nhớ. Bản countAssignments cũng có `(m+1)(n+1)` trạng thái và bộ nhớ chứa những số nguyên lớn; tổng chi phí số học phụ thuộc độ dài bit của số cách.
+**Code complexity:** the 2D version uses `O((m+1)(n+1))` time and memory, plus `O(m+n)` for traceback and `choices`. The compact version uses the same time order and **`O(min(m,n)+1)`** memory. `countAssignments` also has `(m+1)(n+1)` states and memory holding big integers; total arithmetic cost depends on bit lengths of counts.
 
-## 12. Trường hợp biên quan trọng
+## 12. Important Edge Cases
 
-| Trường hợp | s1, s2, target | Kết quả | Giải thích |
+| Case | `s1, s2, target` | Result | Explanation |
 |---|---|---|---|
-| Cả hai nguồn rỗng, đích rỗng | `"","", ""` | true | Cơ sở `dp[0][0]` |
-| Một nguồn rỗng | `"","abc","abc"` | true | Đích phải trùng hẳn nguồn còn lại |
-| Một nguồn rỗng nhưng đích khác | `"","abc","acb"` | false | Không được đảo thứ tự |
-| Độ dài không bằng tổng | `"ab","cd","abc"` | false | Không dùng hết hai nguồn |
-| Đan xen luân phiên | `"ab","cd","acbd"` | true | Lựa chọn `ABAB` |
-| Tập ký tự đúng nhưng thứ tự sai | `"ab","cd","adbc"` | false | 'd' đứng trước 'c' của nguồn s2 |
-| Nhiều nguồn cùng khớp một ký tự | `"aa","aa","aaaa"` | true | Có 6 chuỗi gán nguồn |
-| Cần chọn đúng nhánh khi hòa | `"ab","ac","acab"` | true | BBAA hợp lệ; tham lam A trước thất bại |
-| Hai nguồn mỗi nguồn một ký tự giống | `"a","a","aa"` | true | Có 2 chuỗi nguồn AB hoặc BA |
-| Có một ký tự dùng không đủ lần | `"a","a","ab"` | false | Đích thiếu một chữ 'a' |
-| Một nguồn có ký tự lặp | `"aaa","b","abaa"` | true | Chọn A, B, A, A |
-| Đích chỉ là đảo thứ tự của một nguồn | `"abc","","cba"` | false | Không được đảo nguồn |
-| Tất cả chỉ là chữ số/Unicode code unit | `"12","34","1324"` | true | Thuật toán không giới hạn bảng chữ cái |
-| Chuỗi rất dài | Độ dài lớn bất kỳ | Phụ thuộc RAM | Bảng 2D có tích kích thước rất lớn |
+| Both sources empty, target empty | `"","", ""` | true | Base case `dp[0][0]` |
+| One empty source | `"","abc","abc"` | true | Target must match the other source exactly |
+| One empty source, differing target | `"","abc","acb"` | false | Order cannot be reversed |
+| Length not equal to sum | `"ab","cd","abc"` | false | Does not exhaust both sources |
+| Alternating interleaving | `"ab","cd","acbd"` | true | Choice `ABAB` |
+| Right characters, wrong order | `"ab","cd","adbc"` | false | `'d'` precedes `'c'` in `s2` |
+| Both sources match same char | `"aa","aa","aaaa"` | true | 6 source-assignment strings |
+| Must pick right branch on tie | `"ab","ac","acab"` | true | `BBAA` valid; greedy A-first fails |
+| Two single-char identical sources | `"a","a","aa"` | true | 2 source strings `AB` or `BA` |
+| Insufficient copies of a char | `"a","a","ab"` | false | Missing a `'b'` or extra `'a'` mismatch |
+| Source with repeated char | `"aaa","b","abaa"` | true | Pick `A, B, A, A` |
+| Target is reverse of a source | `"abc","","cba"` | false | Cannot reverse a source |
+| Digits or UTF-16 code units | `"12","34","1324"` | true | Algorithm is not limited to letters |
+| Very long strings | Arbitrary large length | RAM-dependent | 2D table product size can be huge |
 
-**Phân biệt điều kiện cần và đủ:** đúng tổng độ dài, cùng tần suất ký tự toàn cục và mỗi nguồn là subsequence của target đều là những dấu hiệu có thể dùng để loại trừ một số đầu vào. Nhưng để xác nhận có một cách phân bổ **không chồng lấn** bảo toàn thứ tự cả hai nguồn, cần lời giải đúng như DP hoặc một phương pháp tương đương.
+**Distinguishing necessary from sufficient conditions:** matching total length, matching global character frequencies, and each source being a subsequence of `target` can all rule out invalid inputs. Yet confirming a **non-overlapping** assignment preserving order in both sources requires an exact solver like DP or an equivalent method.
 
-## 13. Kiểm thử độc lập và kiểm thử ngẫu nhiên
+## 13. Independent Testing and Randomized Testing
 
-Một chiến lược kiểm thử có giá trị là so sánh ba cách tiếp cận cho các chuỗi ngắn:
+A valuable testing strategy compares three approaches on short strings:
 
-1. **Vét cạn:** từ trạng thái (i,j), thử lấy ký tự kế tiếp từ s1 hoặc s2 nếu khớp, đến khi dùng hết cả hai. Không memo hóa để thuật toán tham chiếu có cấu trúc khác bản tabulation, nhưng chỉ áp dụng cho chuỗi rất ngắn vì số nhánh tăng nhanh.
-2. **DP hai chiều:** dùng công thức chuẩn và kiểm tra giá trị `dp[m][n]`.
-3. **DP một chiều:** kiểm tra kết quả boolean bằng bảng nén, đặc biệt với m=0, n=0 hoặc một nguồn dài hơn nguồn kia.
+1. **Brute force:** from state `(i,j)`, try taking the next character from `s1` or `s2` if it matches, until both are exhausted. Do not memoize so the reference oracle has a different structure from tabulation; apply only to tiny strings because branches grow rapidly.
+2. **2D DP:** run the standard recurrence and check `dp[m][n]`.
+3. **1D DP:** verify boolean results with the compressed table, especially when `m=0`, `n=0`, or one source is longer than the other.
 
-Sau khi bản 2D trả choices, **tái tạo target** từ choices và hai con trỏ nguồn để xác nhận:
+When the 2D version returns `choices`, **reconstruct `target`** from `choices` and two source pointers to verify:
 
-- Choices có đúng m chữ A và n chữ B.
-- Các chữ A đọc từ s1 theo thứ tự; chữ B đọc từ s2 theo thứ tự.
-- Chuỗi vừa tạo đúng target, không thiếu hay thừa ký tự.
+- `choices` has exactly `m` `'A'`s and `n` `'B'`s.
+- `'A'` characters read from `s1` in order; `'B'` characters read from `s2` in order.
+- The resulting string matches `target` identically, with no missing or extra characters.
 
-Với n,m nhỏ (ví dụ mỗi nguồn có độ dài 0..5), có thể sinh nhiều chuỗi trên bảng chữ cái `{a,b}` để tạo những tình huống trùng ký tự và hòa lựa chọn. Nên cố tình sinh cả target có độ dài sai, target có multiset đúng nhưng thứ tự sai, và target thực sự tạo bằng một đường đi A/B ngẫu nhiên.
+For small `n,m` (e.g., lengths 0..5), generate many strings over alphabet `{a,b}` to produce repeated characters and tied choices. Intentionally generate mismatched-length targets, targets with matching multisets but wrong order, and valid targets constructed by random A/B walks.
 
-Để kiểm chứng hàm **đếm**, với chuỗi ngắn có thể liệt kê mọi chuỗi nguồn A/B gồm m ký tự A, n ký tự B, dựng chuỗi đích tương ứng, đếm bao nhiêu chuỗi nguồn khớp target, rồi so với `ways[m][n]`. Với `"aa","aa","aaaa"` phải đếm đúng 6.
+To verify **counting**, for short strings enumerate all A/B source strings with `m` `'A'`s and `n` `'B'`s, build their resulting target strings, count how many match `target`, and compare against `ways[m][n]`. For `"aa","aa","aaaa"` it must count 6.
 
-**Không dùng sự đồng ý của hai phiên bản DP làm chứng minh duy nhất.** Nếu cả hai cùng dùng công thức sai, chúng có thể cùng trả một đáp án sai. Một bộ kiểm thử tham chiếu độc lập hoặc chứng minh quy nạp sẽ tạo bằng chứng mạnh hơn.
+**Never treat agreement between two DP versions as sole proof.** If both share the same formula bug, both can agree on the wrong answer. An independent reference test or inductive proof provides far stronger assurance.
 
-## 14. Những lỗi phổ biến và cách tránh
+## 14. Common Mistakes and How to Avoid Them
 
-1. **Chỉ kiểm tra độ dài hoặc tần suất:** đúng tập ký tự không có nghĩa thứ tự trong mỗi nguồn được bảo toàn.
-2. **Chọn tham lam khi hai nguồn cùng khớp:** thử nguồn thứ nhất trước rồi bỏ luôn nguồn thứ hai có thể thất bại sai.
-3. **Định nghĩa dp mơ hồ:** i và j là số ký tự đã dùng; tiền tố target có độ dài i+j, không phải i hoặc j riêng lẻ.
-4. **Sai chỉ số ký tự đích:** ký tự cuối của tiền tố dài i+j ở chỉ số `i+j−1`, không phải i+j.
-5. **Đọc chỉ số âm ở hàng/cột biên:** kiểm tra `i>0` trước khi đọc s1[i−1], `j>0` trước khi đọc s2[j−1].
-6. **Đặt `dp[0][0]=false`:** làm mất cơ sở của mọi đường đi.
-7. **Dùng AND thay vì OR:** chỉ cần **một** nhánh hợp lệ để chứng minh sự tồn tại.
-8. **Quên trường hợp hai nhánh cùng khớp:** chỉ thử một nhánh gây báo sai nếu nhánh đó dẫn tới ngõ cụt.
-9. **Nén 1D rồi duyệt j giảm:** `reachable[j−1]` có thể là hàng cũ, phá bất biến.
-10. **Ghi đè 1D không kiểm soát:** đọc nguồn “phía trên” và “phía trái” phải dùng đúng phiên bản hàng.
-11. **Truy vết khi `dp[m][n]=false`:** không có đường đi tới cơ sở; không cố dựng choices.
-12. **Không đảo choices khi truy vết ngược:** chuỗi A/B đã ghi từ ký tự cuối tới ký tự đầu phải đảo lại.
-13. **Tưởng ưu tiên A lúc truy vết ngược là tối ưu từ điển:** không suy ra được tính nhỏ nhất theo chiều thuận.
-14. **Đếm số cách bằng OR:** OR chỉ cho tồn tại; muốn đếm phải cộng hai số cách (và chú ý số rất lớn).
-15. **Nhầm số cách gán nguồn với số target khác nhau:** nhiều đường đi A/B có thể sinh cùng một target nếu ký tự trùng.
-16. **Không tính RAM của bảng 2D:** với m,n lớn, số ô và overhead của Java có thể vượt giới hạn.
-17. **Không định nghĩa đơn vị ký tự:** `charAt` xử lý UTF-16 code unit; nếu đề yêu cầu code point hoặc grapheme, cần thuật toán trên biểu diễn tương ứng.
-18. **Đổi chỗ nguồn khi vẫn cần nhãn gốc:** hoán đổi A/B trong bản compact chỉ an toàn vì bản đó trả boolean; nếu trả đường đi gắn nhãn hai nguồn, phải giữ hoặc khôi phục ánh xạ nguồn.
+1. **Checking only length or character frequency:** matching character multisets does not ensure order within each source is preserved.
+2. **Choosing greedily when both sources match:** trying the first source and discarding the second can fail falsely.
+3. **Ambiguous DP state definition:** `i` and `j` are counts of consumed characters; the target prefix has length `i+j`, not `i` or `j` alone.
+4. **Off-by-one target character index:** the last character of a prefix of length `i+j` is at `i+j−1`, not `i+j`.
+5. **Negative-index reads on boundary row/column:** check `i>0` before reading `s1[i−1]`, `j>0` before reading `s2[j−1]`.
+6. **Setting `dp[0][0]=false`:** breaks the foundation of all paths.
+7. **Using AND instead of OR:** **one** valid branch suffices to prove existence.
+8. **Ignoring when both branches match:** trying only one branch returns false wrongly if that branch hits a dead end.
+9. **Compressing to 1D then iterating `j` descending:** `reachable[j−1]` holds the old row, breaking the invariant.
+10. **Uncontrolled 1D overwrites:** reads from "above" and "left" must observe the proper row versions.
+11. **Tracing back when `dp[m][n]=false`:** no path to the base exists; do not attempt to construct `choices`.
+12. **Forgetting to reverse `choices` after backward traceback:** A/B strings recorded from last character to first must be reversed.
+13. **Thinking preferring A during backward traceback is lexicographically optimal:** it does not guarantee lexicographically smallest forward order.
+14. **Counting ways with OR:** OR gives existence only; counting requires summing both counts (and watching for big numbers).
+15. **Confusing source-assignment counts with distinct target strings:** multiple A/B paths can produce the same target when characters repeat.
+16. **Ignoring 2D table RAM:** for large `m,n`, cell count and Java array overhead can exceed limits.
+17. **Not defining character units:** `charAt` operates on UTF-16 code units; if code points or graphemes are specified, operate on that representation.
+18. **Swapping sources when original labels are still needed:** swapping A/B in the compact version is safe only because it returns a boolean; if returning labeled source paths, preserve or restore the source mapping.
 
-## 15. Những mở rộng cần hiểu đúng
+## 15. Extensions Worth Understanding Properly
 
-### 15.1. Tìm đường đi ưu tiên A theo chiều thuận
+### 15.1. Finding a forward A-preferring path
 
-Bảng `dp[i][j]` của bài học mô tả khả thi **từ đầu tới (i,j)**. Khi đi ngược từ (m,n), chọn A trước ở mỗi lần hòa không đồng nghĩa với chọn A sớm nhất ở vị trí đầu của target.
+The `dp[i][j]` table in this lesson represents feasibility **from the start to `(i,j)`**. Walking backwards from `(m,n)`, preferring A on ties does not mean picking A as early as possible from the front of `target`.
 
-Nếu muốn lựa chọn nguồn theo thứ tự từ điển với A<B, có thể xây `good[i][j]` biểu diễn khả năng tạo **phần còn lại** của target từ hai hậu tố `s1[i..m)` và `s2[j..n)`:
+To select sources in lexicographic order with `A<B`, build `good[i][j]` representing whether the **remaining** target can be formed from suffixes `s1[i..m)` and `s2[j..n)`:
 
 - `good[m][n]=true`.
-- Duyệt i từ m về 0, j từ n về 0.
-- Ở trạng thái (i,j), thử lấy `s1[i]` nếu i<m và khớp ký tự `target[i+j]`, chuyển tới `good[i+1][j]`; hoặc lấy `s2[j]` nếu j<n, chuyển tới `good[i][j+1]`.
-- Chỉ chọn một bước nếu trạng thái sau bước ấy còn có thể đi tới đích.
+- Iterate `i` from `m` down to `0`, `j` from `n` down to `0`.
+- At `(i,j)`, try taking `s1[i]` if `i<m` and matching `target[i+j]`, transitioning to `good[i+1][j]`; or taking `s2[j]` if `j<n`, transitioning to `good[i][j+1]`.
+- Pick a step only if the resulting state can still reach the end.
 
-Sau khi tính bảng hậu tố này, đi **từ (0,0)** và ưu tiên nhánh A nếu nó vẫn dẫn tới đích; như vậy có thể dựng một chuỗi A/B nhỏ nhất theo thứ tự từ điển theo chiều thuận. Bộ nhớ cho bảng hậu tố là O(mn) nếu lưu đầy đủ.
+After computing this suffix table, start **from `(0,0)`** and prefer branch A whenever it still leads to the end; this builds the lexicographically smallest A/B string in forward order. Memory for the suffix table is `O(mn)` if stored in full.
 
-### 15.2. Đếm modulo và số lớn
+### 15.2. Modulo counting and large numbers
 
-Nếu chỉ yêu cầu số cách modulo M>0, thay `BigInteger` bằng phép cộng modulo sau mỗi bước, cẩn thận tràn số trước phép modulo. Nếu cần số cách **chính xác**, dùng BigInteger hoặc chứng minh cận đủ cho long. Số cách tối đa khi mọi ký tự khớp là `C(m+n,m)`, có thể tăng rất nhanh.
+If only counts modulo `M>0` are required, replace `BigInteger` with modular addition at each step, avoiding overflow prior to the modulo. If **exact** counts are required, use `BigInteger` or prove bounds fit in `long`. The maximum count when all characters match is `C(m+n,m)`, which grows rapidly.
 
-### 15.3. Thêm chuỗi nguồn thứ ba
+### 15.3. Adding a third source string
 
-Nếu có ba nguồn và phải bảo toàn thứ tự trong từng nguồn, trạng thái tự nhiên là `dp[i][j][k]`. Một trạng thái có thể đến từ ba tiền nhiệm (giảm một chỉ số và so ký tự tương ứng), với độ dài đích bằng `m+n+p`. Số trạng thái có thể là `(m+1)(n+1)(p+1)`, làm chi phí tăng mạnh. Đây là sự mở rộng tự nhiên của ý tưởng DP nhưng không nhất thiết thực tế khi số nguồn lớn.
+With three sources each preserving internal order, the natural state is `dp[i][j][k]`. A state can be reached from three predecessors (decrementing one index and comparing the corresponding character), with target length `m+n+p`. State count reaches `(m+1)(n+1)(p+1)`, increasing cost sharply. This is a natural extension of the DP idea, though not always practical for many sources.
 
-### 15.4. Thêm trọng số hoặc tối ưu hóa
+### 15.4. Adding weights or optimization
 
-Nếu mỗi lựa chọn nguồn có chi phí và muốn chi phí nhỏ nhất trong các cách đan xen hợp lệ, có thể thay boolean bằng một giá trị tối ưu, dùng INF cho trạng thái không đạt tới và phép min ở hai nhánh. Nhưng phải định nghĩa rõ **chi phí của mỗi bước**, trạng thái và điều kiện cơ sở. Không tự dùng công thức boolean cho một bài toán tối ưu hóa mà chưa sửa phép gộp.
+If each source selection has a cost and we want the minimum total cost among valid interleavings, replace booleans with an optimal cost value, using `INF` for unreachable states and `min` across both branches. Define **per-step cost**, state, and base condition carefully. Do not reuse the boolean recurrence for an optimization problem without updating the combine operator.
 
-## 16. Checklist giải bài
+## 16. Problem-Solving Checklist
 
-- Ba chuỗi có null không? Độ dài target có bằng tổng độ dài nguồn không?
-- Mỗi nguồn phải giữ nguyên thứ tự và dùng **toàn bộ** ký tự đúng một lần chứ?
-- `dp[i][j]` đã được định nghĩa là tính khả thi của **hai tiền tố** với tiền tố đích dài i+j chưa?
-- `dp[0][0]` và hàng/cột biên đã khởi tạo đúng chưa?
-- Mỗi chuyển có kiểm tra ký tự cuối target tại **i+j−1** và trạng thái tiền nhiệm không?
-- Nếu cả hai nguồn đều khớp, đã giữ **cả hai khả năng** qua phép OR chưa?
-- Thứ tự vòng lặp có tính được ô trên và ô trái trước ô hiện tại không?
-- Khi nén 1D, đã duyệt **j tăng** và hiểu bản cũ/bản mới của reachable chưa?
-- Nếu cần một chuỗi A/B, đã giữ bảng để truy vết, kiểm tra tiền nhiệm đúng và đảo chuỗi sau khi truy vết chưa?
-- Nếu cần đếm số cách, đã dùng phép cộng và kiểu số/modulo phù hợp chưa?
-- Đã thử hai nguồn rỗng, một nguồn rỗng, sai độ dài, trùng ký tự, trường hợp hòa và sai thứ tự chưa?
-- Độ phức tạp thời gian/bộ nhớ có tính đúng `(m+1)(n+1)`, kể cả trường hợp một nguồn rỗng chưa?
-- “Ký tự” trong bài được hiểu là UTF-16 code unit, Unicode code point hay ký tự hiển thị? Mã đang dùng cùng cách hiểu không?
+- Are any of the three strings null? Does `target` length equal the sum of source lengths?
+- Must each source preserve its internal order and use **all** its characters exactly once?
+- Is `dp[i][j]` defined as feasibility of **two prefixes** matching a target prefix of length `i+j`?
+- Are `dp[0][0]` and boundary row/column initialized properly?
+- Does each transition check `target` character at **`i+j−1`** and predecessor feasibility?
+- When both sources match, are **both possibilities** kept via OR?
+- Does the loop order compute the cell above and cell to the left before the current cell?
+- In 1D compression, are you iterating **`j` ascending** and tracking old vs. new `reachable` values?
+- If an A/B string is needed, are you keeping the table for traceback, verifying predecessors, and reversing the traced string?
+- If counting ways, are you using addition and an appropriate numeric/modulo type?
+- Have you tested both empty, one empty, length mismatch, repeated chars, tie cases, and wrong order?
+- Does time/memory complexity state `(m+1)(n+1)` accurately, including when one source is empty?
+- Are "characters" understood as UTF-16 code units, Unicode code points, or visible characters? Does the code match that definition?
 
-**Kết luận:** bài toán đan xen hai chuỗi là một DP trên **hai số lượng ký tự đã dùng**. Mỗi trạng thái `(i,j)` chỉ cần xét hai cách tạo **ký tự cuối** từ s1 hoặc s2; kiểm tra một trạng thái khả thi là **OR** của các tiền nhiệm hợp lệ. Bảng 2D cho phép chứng minh và truy vết dễ dàng; bản 1D giữ đúng sự phụ thuộc **hàng cũ/hàng mới** để giảm bộ nhớ; bản đếm thay OR bằng phép cộng. Cốt lõi của lời giải là **bảo toàn thứ tự từng nguồn và không bỏ sót nhánh khi lựa chọn mơ hồ**.
+**Conclusion:** the interleaving two strings problem is a DP over **two consumed-character counts**. Each state `(i,j)` considers only two ways of forming the **last character** from `s1` or `s2`; feasibility is the **OR** of valid predecessors. The 2D table makes proofs and traceback easy; the 1D version respects **old-row/new-row** dependencies to save memory; the counting version replaces OR with addition. The core of the solution is **preserving order in each source and never dropping a viable branch on ambiguous choices**.

@@ -1,39 +1,39 @@
-# So sánh phân tầng kỹ thuật với mô hình hóa nghiệp vụ theo DDD
+# Comparing technical layering with domain modeling in DDD
 
-Khi tổ chức mã nguồn, một nhóm có thể chia ứng dụng thành `controller`, `service`, `repository` và `entity`. Cách này làm rõ trách nhiệm kỹ thuật, nhưng chưa chắc cho biết những khái niệm nghiệp vụ nào quan trọng, quy tắc nào thuộc về đơn hàng hay thanh toán, và hai nhóm nghiệp vụ nên giao tiếp với nhau ra sao. Domain-Driven Design (DDD) tiếp cận bài toán từ mô hình và ngôn ngữ nghiệp vụ. Hai cách tiếp cận thường được đặt cạnh nhau, nhưng chúng giải quyết những chiều khác nhau của thiết kế và có thể kết hợp.
+When organizing source code, a team might split an application into `controller`, `service`, `repository`, and `entity`. This clarifies technical responsibilities, yet does not necessarily reveal which business concepts matter, which rules belong to ordering or payment, or how two business groups should communicate with each other. Domain-Driven Design (DDD) approaches the problem from the domain model and business language. Both approaches are often placed side by side, yet they address different dimensions of design and can be combined.
 
-Bài học này thuộc module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, với mục tiêu học tổ chức phần mềm theo kiến trúc phân tầng. Trong chương **Lựa chọn và tiến hóa kiến trúc**, ta so sánh phân tầng kỹ thuật với mô hình hóa nghiệp vụ theo DDD, xem khi nào mỗi cách hữu ích và cách kết hợp chúng trong ứng dụng Java/Spring mà không áp dụng DDD như một khuôn mẫu bắt buộc.
+This lesson belongs to the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module, aimed at learning how to organize software using layered architecture. In the **Architecture Selection and Evolution** chapter, we compare technical layering with domain modeling in DDD, examine when each is useful, and see how to combine them in a Java/Spring application without treating DDD as a mandatory template.
 
-## Hai cách tiếp cận giải quyết hai câu hỏi khác nhau
+## Two approaches answer two different questions
 
-**Phân tầng kỹ thuật (technical layering)** trả lời câu hỏi: mã nguồn được chia theo trách nhiệm thực thi như thế nào? Ví dụ:
+**Technical layering** answers the question: how is source code divided according to execution responsibilities? For example:
 
-- Presentation nhận yêu cầu và trả kết quả qua HTTP hoặc giao diện khác.
-- Application điều phối ca sử dụng và ranh giới giao dịch.
-- Domain chứa mô hình và quy tắc nghiệp vụ nếu ứng dụng có mô hình miền riêng.
-- Data access/infrastructure thực hiện truy vấn, lưu trữ và tích hợp kỹ thuật.
+- Presentation receives requests and returns results over HTTP or another interface.
+- Application orchestrates use cases and transaction boundaries.
+- Domain holds the model and business rules if the application has a dedicated domain model.
+- Data access/infrastructure performs queries, persistence, and technical integrations.
 
-**Domain-Driven Design (DDD)** trả lời câu hỏi: làm sao mô hình hóa một miền nghiệp vụ phức tạp, thống nhất ngôn ngữ giữa chuyên gia nghiệp vụ và nhóm phát triển, và xác định ranh giới giữa các mô hình? DDD chú trọng hiểu sâu miền, chia miền thành các bounded context, xác định ubiquitous language và chọn mô hình phù hợp cho từng ngữ cảnh.
+**Domain-Driven Design (DDD)** answers the question: how do we model a complex business domain, align terminology between domain experts and the development team, and define boundaries between models? DDD emphasizes deep domain understanding, splitting the domain into bounded contexts, establishing a ubiquitous language, and choosing a suitable model for each context.
 
-Vì vậy, phân tầng chủ yếu tổ chức mã theo loại trách nhiệm; DDD tổ chức tư duy và mô hình theo ý nghĩa nghiệp vụ. Một hệ thống có thể có các layer kỹ thuật mà không sử dụng DDD đầy đủ. Ngược lại, một bounded context được mô hình hóa theo DDD vẫn cần quyết định cách tổ chức presentation, application, domain và infrastructure.
+Thus, layering primarily organizes code by kind of responsibility; DDD organizes thinking and models by business meaning. A system can have technical layers without using full DDD. Conversely, a bounded context modeled with DDD still needs to decide how to organize presentation, application, domain, and infrastructure.
 
-## So sánh theo các tiêu chí chính
+## Comparing along key criteria
 
-| Tiêu chí | Phân tầng kỹ thuật | DDD |
+| Criterion | Technical layering | DDD |
 |---|---|---|
-| Điểm xuất phát | Trách nhiệm kỹ thuật của phần mềm | Hiểu biết và quy tắc của miền nghiệp vụ |
-| Câu hỏi trọng tâm | Thành phần này nhận request, điều phối, xử lý nghiệp vụ hay truy cập dữ liệu? | Khái niệm này có ý nghĩa gì trong miền, thuộc ngữ cảnh nào và bất biến nào phải giữ? |
-| Cách nhóm mã thường gặp | `controller`, `application`, `domain`, `repository`, `infrastructure` | Theo bounded context hoặc capability, bên trong có thể tiếp tục chia layer |
-| Đơn vị mô hình quan trọng | Layer, component, interface và dependency | Entity, value object, aggregate, domain service, repository, bounded context |
-| Ranh giới | Ranh giới trách nhiệm và hướng phụ thuộc | Ranh giới ngôn ngữ, mô hình và quyền sở hữu nghiệp vụ |
-| Lợi ích nổi bật | Dễ định vị mã theo vai trò kỹ thuật, dễ chuẩn hóa luồng xử lý | Giảm hiểu lầm về nghiệp vụ, bảo vệ bất biến và giới hạn mô hình theo ngữ cảnh |
-| Chi phí | Có thể tạo nhiều lớp kỹ thuật hoặc package rộng | Cần thời gian khám phá miền, trao đổi với chuyên gia và duy trì mô hình |
+| Starting point | Technical responsibilities of the software | Understanding and rules of the business domain |
+| Central question | Does this component receive requests, orchestrate, process business logic, or access data? | What does this concept mean in the domain, which context does it belong to, and which invariants must hold? |
+| Common code grouping | `controller`, `application`, `domain`, `repository`, `infrastructure` | By bounded context or capability, which may be further layered internally |
+| Key modeling units | Layer, component, interface, and dependency | Entity, value object, aggregate, domain service, repository, bounded context |
+| Boundaries | Responsibility boundaries and dependency direction | Language, model, and business ownership boundaries |
+| Notable benefits | Easy to locate code by technical role, easy to standardize processing flows | Reduces domain misunderstandings, protects invariants, and scopes models by context |
+| Cost | May introduce many technical classes or broad packages | Requires time for domain discovery, collaboration with experts, and maintaining the model |
 
-Không nên kết luận rằng một cách tiếp cận luôn tốt hơn cách còn lại. Nếu bài toán chủ yếu là CRUD đơn giản với ít quy tắc, tổ chức theo layer có thể đủ. Nếu nghiệp vụ có nhiều chính sách, trạng thái, ngoại lệ và thuật ngữ khác nhau giữa các bộ phận, tư duy DDD có thể giúp xác định mô hình và ranh giới phù hợp. Một hệ thống lớn thường cần cả hai góc nhìn.
+One should not conclude that one approach is always superior to the other. If the problem is mostly simple CRUD with few rules, organizing by layers may suffice. If the business involves many policies, states, exceptions, and differing terminology across departments, DDD thinking can help identify appropriate models and boundaries. A large system often needs both perspectives.
 
-## Hạn chế của cách chỉ nhóm theo tầng kỹ thuật
+## Limitations of grouping solely by technical layer
 
-Giả sử một ứng dụng thương mại điện tử được tổ chức như sau:
+Suppose an e-commerce application is organized as follows:
 
 ```text
 com.example.shop
@@ -55,34 +55,34 @@ com.example.shop
     └── ProductEntity.java
 ```
 
-Cấu trúc này giúp người đọc tìm mọi controller hoặc repository. Nhưng khi cần hiểu quy trình xác nhận đơn, họ phải đi qua nhiều package. Khi hệ thống lớn hơn, `service` có thể chứa cả logic định giá, chính sách tín dụng, điều phối thanh toán, đồng bộ tồn kho và gửi thông báo. Tên package chỉ cho biết lớp thuộc loại kỹ thuật nào, không thể hiện ranh giới nghiệp vụ hoặc chủ sở hữu của từng quy tắc.
+This structure helps readers find any controller or repository. However, to understand the order confirmation workflow, they have to navigate across multiple packages. As the system grows, `service` may end up containing pricing logic, credit policies, payment orchestration, inventory synchronization, and notification delivery. Package names only tell you which technical category a class belongs to; they do not express business boundaries or who owns each rule.
 
-Một `OrderService` có thể trở thành nơi điều phối mọi thứ, còn `OrderEntity` chỉ là cấu trúc dữ liệu phản chiếu bảng. Nếu quy tắc bị đặt trong nhiều service hoặc controller, ứng dụng vẫn có thể có đủ tầng nhưng mô hình nghiệp vụ không rõ. Đây là giới hạn của việc chỉ dùng package theo layer: cách nhóm mã không tự tạo ra mô hình miền tốt.
+An `OrderService` can become the place that orchestrates everything, while `OrderEntity` is merely a data structure mirroring a table. If rules are scattered across services or controllers, the application may still have all its layers yet lack a clear domain model. This is the limitation of grouping packages purely by layer: code grouping alone does not produce a good domain model.
 
-## DDD bổ sung góc nhìn về miền nghiệp vụ
+## DDD adds the business domain perspective
 
-DDD thường được trình bày qua hai nhóm hoạt động liên quan:
+DDD is commonly presented through two related groups of activities:
 
-**Strategic design (thiết kế chiến lược)** tập trung vào toàn bộ miền và ranh giới mô hình. Nhóm tìm hiểu:
+**Strategic design** focuses on the overall domain and model boundaries. The team explores:
 
-- **Domain:** lĩnh vực nghiệp vụ mà hệ thống phục vụ, ví dụ thương mại điện tử hoặc quản lý vận tải.
-- **Subdomain:** phần nhỏ hơn của domain, có thể là core, supporting hoặc generic tùy mức độ tạo lợi thế và tính đặc thù.
-- **Bounded context:** ranh giới trong đó một mô hình và ngôn ngữ có ý nghĩa nhất quán.
-- **Ubiquitous language:** ngôn ngữ chung được nhóm phát triển và chuyên gia nghiệp vụ dùng trong trao đổi, thiết kế, mã nguồn và kiểm thử.
-- **Context map:** cách các bounded context liên hệ, tích hợp hoặc phụ thuộc vào nhau.
+- **Domain:** the business area the system serves, such as e-commerce or logistics management.
+- **Subdomain:** a smaller part of the domain, which may be core, supporting, or generic depending on competitive advantage and specificity.
+- **Bounded context:** a boundary within which a particular model and language have consistent meaning.
+- **Ubiquitous language:** a shared language used by developers and domain experts in discussions, design, source code, and tests.
+- **Context map:** how bounded contexts relate to, integrate with, or depend on one another.
 
-**Tactical design (thiết kế chiến thuật)** tập trung vào mô hình bên trong một bounded context. Các khái niệm thường gặp gồm entity, value object, aggregate, aggregate root, domain service, domain event và repository. Không phải dự án nào cũng cần dùng tất cả các mẫu này.
+**Tactical design** focuses on the model inside a bounded context. Common concepts include entity, value object, aggregate, aggregate root, domain service, domain event, and repository. Not every project needs all of these patterns.
 
-### Bounded context tránh một mô hình dùng chung cho mọi nơi
+### Bounded contexts avoid a single model shared everywhere
 
-Trong cửa hàng trực tuyến, từ “sản phẩm” có thể mang ý nghĩa khác nhau:
+In an online store, the word "product" can carry different meanings:
 
-- Trong Catalog, sản phẩm có tên, mô tả, hình ảnh và danh mục hiển thị.
-- Trong Inventory, sản phẩm gắn với SKU, vị trí kho và số lượng có thể xuất.
-- Trong Ordering, dòng đơn hàng cần mô tả mặt hàng đã mua và giá tại thời điểm đặt.
-- Trong Shipping, mặt hàng có kích thước, cân nặng và yêu cầu đóng gói.
+- In Catalog, a product has a name, description, images, and display categories.
+- In Inventory, a product is tied to a SKU, warehouse location, and available stock quantity.
+- In Ordering, an order line needs a description of the purchased item and the price at the time of ordering.
+- In Shipping, an item has dimensions, weight, and packaging requirements.
 
-Nếu ép tất cả ngữ cảnh dùng chung một `Product` class lớn, các trường và quy tắc của một ngữ cảnh có thể ảnh hưởng không cần thiết tới ngữ cảnh khác. Bounded context cho phép mỗi mô hình biểu đạt đúng ngôn ngữ và nhu cầu của nó. Các context trao đổi qua API, event hoặc hợp đồng tích hợp rõ ràng, thay vì truy cập trực tiếp entity nội bộ của nhau.
+Forcing all contexts to share one large `Product` class allows fields and rules of one context to unnecessarily affect others. Bounded contexts let each model express its own language and needs. Contexts communicate via APIs, events, or explicit integration contracts rather than directly accessing each other's internal entities.
 
 ```mermaid
 flowchart TD
@@ -92,11 +92,11 @@ flowchart TD
     O -->|Fulfillment request| S[Shipping context\nPackage and delivery]
 ```
 
-Các context không nhất thiết là microservice. Chúng có thể là module/package trong cùng một ứng dụng. Bounded context là ranh giới mô hình và ngôn ngữ; deployment boundary là quyết định triển khai riêng. Tách context thành service cần thêm lý do về scale, ownership, bảo mật hoặc vận hành.
+Contexts do not have to be microservices. They can be modules/packages within the same application. A bounded context is a model and language boundary; a deployment boundary is a separate deployment decision. Splitting a context into a service requires additional reasons related to scaling, ownership, security, or operations.
 
-## Kết hợp DDD với kiến trúc phân tầng
+## Combining DDD with layered architecture
 
-Một bounded context có thể được tổ chức theo layer. Ví dụ context `ordering`:
+A bounded context can be organized into layers. For example, the `ordering` context:
 
 ```text
 com.example.shop.ordering
@@ -119,13 +119,13 @@ com.example.shop.ordering
     └── SpringDataOrderRepository.java
 ```
 
-Ở cấu trúc này, `ordering` là bounded context; `api`, `application`, `domain` và `infrastructure` là các trách nhiệm kỹ thuật bên trong context. Cách tổ chức này giúp người đọc vừa nhận biết khu vực nghiệp vụ, vừa hiểu vai trò của từng thành phần.
+In this structure, `ordering` is the bounded context; `api`, `application`, `domain`, and `infrastructure` are the technical responsibilities inside the context. This organization helps readers both identify the business area and understand the role of each component.
 
-Hướng phụ thuộc cũng cần được giữ rõ. Domain không nên phụ thuộc vào controller, HTTP hoặc API của JPA. Application điều phối domain và các abstraction cần thiết. Infrastructure triển khai các abstraction bằng công nghệ cụ thể. Dependency injection có thể nối implementation vào lúc chạy.
+Dependency direction also needs to be kept clear. Domain should not depend on controllers, HTTP, or JPA APIs. Application orchestrates the domain and necessary abstractions. Infrastructure implements those abstractions using concrete technologies. Dependency injection can wire the implementations at runtime.
 
-### Ví dụ aggregate bảo vệ bất biến
+### Example of an aggregate protecting invariants
 
-Trong Ordering context, một đơn hàng có thể được mô hình hóa thành aggregate root `Order`. Các thay đổi trạng thái phải đi qua hành vi của aggregate để bảo vệ bất biến:
+In the Ordering context, an order can be modeled as an aggregate root `Order`. State changes must go through the aggregate's behavior to protect invariants:
 
 ```java
 public class Order {
@@ -145,7 +145,7 @@ public class Order {
 }
 ```
 
-`Order` kiểm soát trạng thái của chính aggregate. `OrderId`, `OrderLine` và `OrderStatus` là các kiểu thuộc mô hình Ordering; ví dụ đã lược bỏ constructor, getter và phần triển khai chi tiết. Application service điều phối ca sử dụng:
+`Order` controls the state of the aggregate itself. `OrderId`, `OrderLine`, and `OrderStatus` are types belonging to the Ordering model; constructors, getters, and implementation details are omitted in this example. An application service orchestrates the use case:
 
 ```java
 @Service
@@ -165,62 +165,62 @@ class ConfirmOrderService {
 }
 ```
 
-`OrderRepository` là hợp đồng mà application/domain sử dụng; implementation JPA nằm trong infrastructure. Với JPA, entity đang được quản lý có thể được cập nhật nhờ dirty checking mà không nhất thiết phải gọi `save()` để kích hoạt SQL; lời gọi `save()` ở đây thể hiện hợp đồng repository của ví dụ và cách triển khai cụ thể có thể khác. Ranh giới `@Transactional` bao quanh ca sử dụng để thao tác tải, thay đổi và lưu thuộc cùng một transaction.
+`OrderRepository` is the contract used by application/domain; its JPA implementation lives in infrastructure. With JPA, a managed entity may be updated through dirty checking without necessarily calling `save()` to trigger SQL; the `save()` call here illustrates the repository contract in the example, and concrete implementations may vary. The `@Transactional` boundary wraps the use case so loading, modifying, and saving belong to the same transaction.
 
-Không nên tạo aggregate quá lớn. Aggregate xác định ranh giới nhất quán và nơi bảo vệ bất biến; nếu gom nhiều đối tượng ít liên quan vào một aggregate, thao tác cập nhật có thể khóa quá nhiều dữ liệu và gây cạnh tranh. Những quy tắc liên quan nhiều aggregate có thể cần domain service, application orchestration hoặc quy trình eventual consistency tùy yêu cầu.
+Do not create aggregates that are too large. An aggregate defines a consistency boundary and the place where invariants are enforced; grouping weakly related objects into a single aggregate can cause updates to lock too much data and create contention. Rules spanning multiple aggregates may need a domain service, application orchestration, or eventual consistency workflows depending on requirements.
 
-## Khác biệt giữa DDD và việc chỉ đổi tên package
+## Difference between DDD and simply renaming packages
 
-Đổi `service` thành `domain`, `repository` thành `port` hoặc tạo thư mục `bounded-contexts` không tự biến ứng dụng thành DDD. Cần có mô hình phản ánh ngôn ngữ và quy tắc thật của miền. Một lớp `Order` chỉ chứa getter/setter trong khi toàn bộ quyết định nằm trong `OrderService` có thể vẫn là mô hình nghèo (anemic domain model). Mô hình nghèo không luôn sai, nhưng nếu nghiệp vụ có nhiều bất biến và chuyển trạng thái, việc chỉ giữ dữ liệu trong entity sẽ khiến quy tắc bị phân tán.
+Renaming `service` to `domain`, `repository` to `port`, or creating a `bounded-contexts` directory does not automatically turn an application into DDD. You need a model that reflects the true language and rules of the domain. An `Order` class containing only getters/setters while all decisions live in `OrderService` may still be an anemic domain model. An anemic model is not always wrong, but when the business has many invariants and state transitions, keeping only data in entities scatters the rules.
 
-DDD cũng không bắt buộc mọi logic phải nằm trong entity. Một số quyết định thuộc domain service vì chúng không tự nhiên thuộc về một entity hoặc value object cụ thể. Application service vẫn cần điều phối use case, kiểm soát giao dịch và phối hợp các cổng bên ngoài. Mục tiêu là đặt quyết định ở nơi có ý nghĩa nghiệp vụ, không phải dồn tất cả vào một lớp `DomainService` tổng quát.
+DDD also does not require all logic to live inside entities. Some decisions belong in a domain service because they do not naturally belong to a specific entity or value object. Application services are still needed to orchestrate use cases, control transactions, and coordinate external ports. The goal is to place decisions where they carry business meaning, not to dump everything into a generic `DomainService` class.
 
-## Khi nào nên dùng mỗi cách tiếp cận?
+## When should each approach be used?
 
-| Bối cảnh | Cách tiếp cận thường phù hợp | Lý do |
+| Context | Often suitable approach | Reason |
 |---|---|---|
-| CRUD đơn giản, quy tắc ít và ổn định | Phân tầng kỹ thuật gọn | Chi phí khám phá và mô hình hóa DDD có thể lớn hơn lợi ích |
-| Ứng dụng có nhiều use case nhưng miền tương đối rõ | Layered kết hợp tổ chức theo feature | Giữ trách nhiệm kỹ thuật và tìm mã theo tính năng |
-| Nghiệp vụ phức tạp, nhiều bất biến và thuật ngữ chuyên ngành | DDD trong các bounded context phù hợp | Mô hình hóa giúp giảm hiểu lầm và bảo vệ quy tắc |
-| Nhiều bộ phận dùng cùng từ nhưng ý nghĩa khác nhau | Strategic DDD và context mapping | Xác định ranh giới mô hình và hợp đồng tích hợp |
-| Một phần cần triển khai hoặc scale độc lập | Cân nhắc tách module/service sau khi có ranh giới rõ | Deployment tách riêng có chi phí vận hành và giao tiếp |
+| Simple CRUD, few and stable rules | Lean technical layering | Discovery and modeling overhead of DDD may outweigh benefits |
+| Application with many use cases but fairly clear domain | Layered combined with feature-based organization | Keeps technical responsibilities while locating code by feature |
+| Complex business, many invariants and specialized terminology | DDD within appropriate bounded contexts | Modeling reduces misunderstandings and protects rules |
+| Multiple departments using the same words with different meanings | Strategic DDD and context mapping | Defines model boundaries and integration contracts |
+| A part needing independent deployment or scaling | Consider extracting a module/service once boundaries are clear | Separate deployment carries operational and communication costs |
 
-DDD đòi hỏi trao đổi liên tục với chuyên gia nghiệp vụ, thời gian khám phá và nỗ lực duy trì ngôn ngữ chung. Nếu nhóm không có điều kiện đó hoặc bài toán chưa có độ phức tạp tương ứng, áp dụng đầy đủ tactical patterns có thể tạo thêm ceremony mà không cải thiện kết quả. Có thể dùng một số ý tưởng có giá trị như ubiquitous language, tách module theo capability và bảo vệ bất biến mà không triển khai toàn bộ DDD.
+DDD requires ongoing collaboration with domain experts, discovery time, and effort to maintain a shared language. If a team lacks those conditions or the problem does not have matching complexity, applying all tactical patterns can create extra ceremony without improving outcomes. Valuable ideas such as ubiquitous language, splitting modules by capability, and protecting invariants can still be used without adopting all of DDD.
 
-## Những sai lầm khi lựa chọn và kết hợp
+## Common mistakes when selecting and combining
 
-- **Xem DDD là một kiến trúc triển khai:** DDD không bắt buộc microservices, event sourcing hay CQRS. Đó là các lựa chọn khác có thể kết hợp khi có nhu cầu.
-- **Xem mỗi layer là một bounded context:** Layer mô tả trách nhiệm kỹ thuật; bounded context mô tả ranh giới mô hình và ngôn ngữ. Một context có nhiều layer; một ứng dụng có thể chứa nhiều context.
-- **Dùng chung một entity cho mọi context:** Mô hình chung có thể kéo theo phụ thuộc và thay đổi dây chuyền. Chỉ chia sẻ hợp đồng hoặc dữ liệu khi ngữ nghĩa thực sự ổn định và có chủ sở hữu.
-- **Tách service quá sớm:** Bounded context có thể ở cùng tiến trình. Tách mạng khi chưa cần làm tăng độ trễ, lỗi từng phần và chi phí vận hành.
-- **Tạo quá nhiều aggregate hoặc domain service:** Mỗi abstraction cần bảo vệ một bất biến hoặc diễn đạt một khái niệm có ý nghĩa.
-- **Bỏ qua ngôn ngữ của chuyên gia:** Tên class do nhóm kỹ thuật tự nghĩ ra mà không được kiểm chứng có thể củng cố hiểu lầm thay vì giải quyết chúng.
+- **Treating DDD as a deployment architecture:** DDD does not mandate microservices, event sourcing, or CQRS. Those are separate choices that can be combined when needed.
+- **Treating each layer as a bounded context:** A layer describes technical responsibility; a bounded context describes a model and language boundary. One context has multiple layers; one application can contain multiple contexts.
+- **Sharing one entity across all contexts:** A shared model can introduce coupling and cascading changes. Share contracts or data only when semantics are genuinely stable and have a clear owner.
+- **Splitting services too early:** Bounded contexts can live in the same process. Introducing network boundaries unnecessarily increases latency, partial failures, and operational cost.
+- **Creating too many aggregates or domain services:** Each abstraction should protect an invariant or express a meaningful concept.
+- **Ignoring the domain expert's language:** Class names invented purely by the technical team without validation can reinforce misunderstandings instead of resolving them.
 
-## Tiến hóa từ phân tầng kỹ thuật sang mô hình miền rõ hơn
+## Evolving from technical layering to a clearer domain model
 
-Không nhất thiết phải viết lại hệ thống để bắt đầu áp dụng tư duy DDD. Có thể tiến hóa theo từng bước:
+You do not need to rewrite the system to start applying DDD thinking. You can evolve incrementally:
 
-1. **Khám phá một khu vực nghiệp vụ.** Trao đổi với người hiểu quy trình, ghi lại thuật ngữ, quy tắc, ngoại lệ và các trạng thái quan trọng.
-2. **Tìm ranh giới ngôn ngữ.** Xác định từ nào có nghĩa khác nhau giữa Catalog, Ordering, Inventory hoặc Payment; tránh ép một mô hình chung cho tất cả.
-3. **Chọn một bounded context có giá trị.** Bắt đầu từ khu vực có quy tắc phức tạp hoặc thay đổi thường xuyên, không cần mô hình hóa toàn bộ doanh nghiệp cùng lúc.
-4. **Đặt quy tắc gần mô hình sở hữu.** Chuyển bất biến và hành vi vào entity, value object hoặc policy phù hợp; để application service điều phối.
-5. **Giữ hợp đồng giữa các context.** Dùng API, event hoặc adapter để chuyển dữ liệu; không truy cập trực tiếp bảng hoặc entity nội bộ của context khác.
-6. **Bảo vệ ranh giới bằng test.** Unit test cho domain, integration test cho repository/adapter và architecture test cho dependency giữa package hoặc module.
-7. **Đánh giá lại deployment riêng.** Chỉ tách module thành tiến trình/service khi có yêu cầu độc lập về scale, ownership, bảo mật hoặc vận hành.
+1. **Explore one business area.** Talk with people who understand the workflow, and document terminology, rules, exceptions, and key states.
+2. **Find language boundaries.** Identify which terms mean different things across Catalog, Ordering, Inventory, or Payment; avoid forcing one model for all.
+3. **Pick one high-value bounded context.** Start with an area that has complex rules or frequent changes; no need to model the entire enterprise at once.
+4. **Place rules close to the owning model.** Move invariants and behaviors into the appropriate entity, value object, or policy; let the application service orchestrate.
+5. **Maintain contracts between contexts.** Use APIs, events, or adapters to exchange data; do not directly access tables or internal entities of another context.
+6. **Protect boundaries with tests.** Unit tests for the domain, integration tests for repositories/adapters, and architecture tests for dependencies between packages or modules.
+7. **Re-evaluate separate deployment.** Only split a module into a separate process/service when there is an independent requirement for scaling, ownership, security, or operations.
 
-Một modular monolith có thể là nơi tốt để phát triển DDD: các bounded context được tổ chức thành module trong cùng ứng dụng, giao tiếp qua interface hoặc application contract rõ ràng. Khi một context thật sự cần triển khai riêng, nhóm đã có mô hình và hợp đồng để đánh giá việc tách. Dù giữ một tiến trình hay nhiều service, ranh giới mô hình vẫn cần được bảo vệ.
+A modular monolith can be a good place to grow DDD: bounded contexts are organized as modules within the same application, communicating through clear interfaces or application contracts. When a context truly needs separate deployment, the team already has the model and contracts to evaluate the split. Whether keeping one process or multiple services, model boundaries still need protection.
 
-## Checklist lựa chọn kiến trúc
+## Architecture selection checklist
 
-Trước khi chọn phân tầng kỹ thuật đơn thuần, áp dụng DDD hoặc kết hợp cả hai, hãy tự hỏi:
+Before choosing pure technical layering, applying DDD, or combining both, ask yourself:
 
-- Quy tắc nghiệp vụ có ít và ổn định, hay có nhiều bất biến, ngoại lệ và trạng thái phức tạp?
-- Các nhóm nghiệp vụ có dùng cùng thuật ngữ với cùng ý nghĩa không?
-- Có thể chỉ ra bounded context và chủ sở hữu mô hình không?
-- Layer hiện tại có đang gom nhiều nghiệp vụ khác nhau vào cùng một service hoặc package không?
-- Có quy tắc nào cần được bảo vệ bởi aggregate hoặc policy không?
-- Các context trao đổi qua hợp đồng rõ hay đang phụ thuộc trực tiếp vào entity/database của nhau?
-- Nhóm có thể duy trì trao đổi với chuyên gia nghiệp vụ và kiểm thử mô hình không?
-- Việc tách deployment có lợi ích cụ thể vượt chi phí mạng và vận hành không?
+- Are business rules few and stable, or are there many invariants, exceptions, and complex states?
+- Do business groups use the same terms with the same meanings?
+- Can bounded contexts and model owners be identified?
+- Are current layers grouping unrelated business areas into the same service or package?
+- Are there rules that should be protected by aggregates or policies?
+- Do contexts communicate through clear contracts, or do they depend directly on each other's entities/databases?
+- Can the team sustain regular collaboration with domain experts and test the model?
+- Does splitting deployments yield concrete benefits that outweigh network and operational costs?
 
-Phân tầng kỹ thuật giúp tổ chức trách nhiệm trong mã nguồn; DDD giúp tổ chức mô hình và ranh giới theo nghiệp vụ. Khi bài toán đơn giản, một kiến trúc phân tầng gọn có thể là lựa chọn hợp lý. Khi miền phức tạp, có thể đưa DDD vào bên trong các layer và tổ chức theo bounded context. Hãy chọn mức mô hình hóa phù hợp với độ phức tạp thật, bảo vệ những ranh giới quan trọng và để kiến trúc tiến hóa theo hiểu biết cùng nhu cầu của hệ thống.
+Technical layering helps organize responsibilities in source code; DDD helps organize models and boundaries around the business. When the problem is simple, a lean layered architecture can be a sensible choice. When the domain is complex, DDD can be brought inside the layers and organized by bounded context. Choose a modeling level that matches actual complexity, protect key boundaries, and let the architecture evolve with your understanding and system needs.

@@ -1,24 +1,24 @@
-# Quy hoạch động trên cây với trạng thái ở gốc cây con
+# Dynamic Programming on Trees with Subtree-Root States
 
-**Quy hoạch động trên cây (tree dynamic programming, tree DP)** là cách giải bài toán trên cấu trúc cây bằng cách xác định **trạng thái tại mỗi đỉnh gốc của một cây con**, sau đó tổng hợp kết quả từ các cây con của các đỉnh kề bên. Thay vì duyệt mọi tập hợp đỉnh hoặc mọi phương án độc lập, thuật toán tận dụng việc **bỏ một cạnh nối đỉnh với cha sẽ tách cây thành những nhánh không giao nhau**.
+**Tree dynamic programming (tree DP)** solves problems on tree structures by defining **states at each root vertex of a subtree**, then combining results from the subtrees of adjacent vertices. Instead of enumerating all vertex subsets or independent choices, the algorithm exploits the property that **removing an edge between a vertex and its parent splits the tree into disjoint branches**.
 
-Bài toán trung tâm của bài học là **tập đỉnh độc lập có tổng trọng số lớn nhất trên cây (maximum-weight independent set on a tree)**: chọn một tập đỉnh sao cho **không có hai đỉnh được chọn nối trực tiếp bằng cạnh**, và tổng trọng số lớn nhất. Tại mỗi đỉnh `u`, ta lưu hai trạng thái: **chọn u** và **không chọn u**. Từ hai giá trị này, ta suy ra đáp án của cả cây trong **O(n)** thời gian.
+The central problem of this lesson is the **maximum-weight independent set on a tree**: choosing a subset of vertices such that **no two chosen vertices are directly connected by an edge**, maximizing the total weight. At each vertex `u`, we store two states: **taking u** and **skipping u**. From these two values, we derive the answer for the entire tree in **O(n)** time.
 
-Bài học cũng trình bày **phủ đỉnh tối thiểu (minimum vertex cover)** để thấy cách thay đổi điều kiện chọn, hướng dẫn dựng cây có gốc, duyệt hậu thứ tự, chứng minh đúng, phục dựng tập đỉnh, xử lý trọng số âm, rừng cây, sai lầm thường gặp và chương trình Java 17+ tự chạy. Các phần mở rộng giúp nhận biết khi nào hai trạng thái là đủ và khi nào phải tăng số chiều trạng thái.
+This lesson also presents **minimum vertex cover** to illustrate how selection constraints change, explains how to root a tree, perform postorder traversal, prove correctness, reconstruct the chosen vertex set, handle negative weights and forests, avoid common pitfalls, and provides a self-contained Java 17+ program. Extensions show when two states are sufficient and when extra state dimensions are needed.
 
-## 1. Từ cây vô hướng đến cây có gốc
+## 1. From Undirected Trees to Rooted Trees
 
-**Cây vô hướng** có `n` đỉnh là một đồ thị **liên thông và không có chu trình**. Với `n>0`, cây có đúng `n-1` cạnh. Giữa hai đỉnh bất kỳ tồn tại đúng **một đường đi đơn**. Những tính chất này là lý do tree DP hoạt động hiệu quả: sau khi chọn một đỉnh làm gốc, mỗi đỉnh khác gốc có đúng một cha.
+An **undirected tree** with `n` vertices is a **connected, acyclic** graph. For `n>0`, a tree has exactly `n-1` edges. Between any two vertices, there is a **unique simple path**. These properties make tree DP effective: after choosing a root vertex, every non-root vertex has exactly one parent.
 
-Chọn một đỉnh `root`, thường là `0`, để **định hướng quan hệ cha–con**:
+Choose a vertex `root`, typically `0`, to **orient parent–child relationships**:
 
-- `parent[u]`: cha của `u`; riêng gốc không có cha.
-- `children(u)`: các đỉnh kề `u` trừ cha của nó.
-- `subtree(u)`: tập các đỉnh gồm `u` và toàn bộ hậu duệ của nó.
-- **Lá (leaf):** đỉnh không có con trong cây đã chọn gốc.
-- **Hậu thứ tự (postorder):** xử lý con trước cha, bảo đảm trạng thái con đã được tính khi tính cha.
+- `parent[u]`: the parent of `u`; the root itself has no parent.
+- `children(u)`: neighbors of `u` excluding its parent.
+- `subtree(u)`: the set of vertices consisting of `u` and all of its descendants.
+- **Leaf:** a vertex with no children in the chosen rooted tree.
+- **Postorder:** processing children before their parent, ensuring child states are already computed when computing the parent.
 
-Ví dụ cây có 7 đỉnh:
+Example tree with 7 vertices:
 
 ```text
                 0(4)
@@ -28,84 +28,84 @@ Ví dụ cây có 7 đỉnh:
        3(5)  4(1)  5(6) 6(2)
 ```
 
-Số trong ngoặc là **trọng số**. Các cạnh là `(0,1),(0,2),(1,3),(1,4),(2,5),(2,6)`.
+Numbers in parentheses are **weights**. The edges are `(0,1),(0,2),(1,3),(1,4),(2,5),(2,6)`.
 
-Khi đặt gốc ở 0, `subtree(1)={1,3,4}`, `subtree(2)={2,5,6}`. Hai cây con này **không giao nhau**, và **không có cạnh** nối một đỉnh bất kỳ của cây con 1 với một đỉnh bất kỳ của cây con 2. Nếu có cạnh như thế, kết hợp với các đường đi qua 0 sẽ tạo chu trình, trái với định nghĩa cây.
+When rooted at 0, `subtree(1)={1,3,4}` and `subtree(2)={2,5,6}`. These two subtrees are **disjoint**, and there is **no edge** connecting any vertex in subtree 1 to any vertex in subtree 2. If such an edge existed, combining it with the paths through 0 would create a cycle, violating the definition of a tree.
 
-**Chọn gốc không làm thay đổi bài toán vô hướng.** Ta chỉ dùng gốc để thuận tiện định nghĩa và tính DP. Giá trị tối ưu của toàn cây là như nhau dù đặt gốc ở đỉnh nào; tuy nhiên, mảng trạng thái ở từng cây con và tập nghiệm được phục dựng khi có nhiều đáp án tối ưu có thể phụ thuộc cách đặt gốc/phá hòa.
+**Choosing a root does not change the undirected problem.** We only use a root to conveniently define and compute the DP. The optimal value for the whole tree is the same regardless of which vertex is chosen as the root; however, the subtree state arrays and the reconstructed solution when multiple optimal answers exist can depend on the root choice and tie-breaking policy.
 
-### Vì sao không duyệt mọi hàng xóm như con?
+### Why Not Traverse Every Neighbor as a Child?
 
-Danh sách kề của đồ thị vô hướng chứa cạnh theo **hai chiều**. Khi đang ở đỉnh `u`, hàng xóm `parent[u]` **không thuộc** `children(u)`. Nếu bỏ qua điều này rồi đệ quy mọi đỉnh kề, thuật toán có thể quay lại cha và lặp vô hạn (`0→1→0→...`).
+The adjacency list of an undirected graph stores edges in **both directions**. When at vertex `u`, the neighbor `parent[u]` is **not in** `children(u)`. If you ignore this and recurse on every neighbor, the algorithm can bounce back to the parent and loop infinitely (`0→1→0→...`).
 
-Trong triển khai, phải phân biệt `v == parent[u]` với `v` là con thật sự của `u`. Đồng thời, dữ liệu đầu vào phải là **cây hợp lệ**; áp dụng cùng công thức cho đồ thị có chu trình có thể tính sai vì các nhánh không còn độc lập.
+In an implementation, you must distinguish `v == parent[u]` from true children `v` of `u`. Also, the input must be a **valid tree**; applying the same recurrence to a cyclic graph can yield wrong results because branches are no longer independent.
 
-## 2. Mô hình bài toán tập đỉnh độc lập lớn nhất
+## 2. Modeling the Maximum-Weight Independent Set Problem
 
-Cho mỗi đỉnh `u` một trọng số `w[u]`, có thể là số nguyên âm, 0 hoặc dương. Cần tìm tập `S` sao cho:
+Each vertex `u` is given a weight `w[u]`, which may be negative, zero, or positive. We want a set `S` such that:
 
-1. Nếu `(u,v)` là một cạnh, **không được** có cả `u∈S` và `v∈S`.
-2. Tối đa hóa `sum(w[u])` với `u∈S`.
+1. If `(u,v)` is an edge, **not both** `u∈S` and `v∈S` are allowed.
+2. Maximize `sum(w[u])` over `u∈S`.
 
-Trong bài này, **được phép chọn tập rỗng** với tổng bằng **0**. Điều này rất quan trọng nếu mọi trọng số đều âm: chọn không đỉnh nào sẽ tốt hơn lấy một đỉnh có trọng số âm. Nếu đề bài yêu cầu **phải chọn ít nhất một đỉnh**, cần bổ sung trạng thái/ràng buộc riêng; không dùng nguyên xi công thức rồi mặc nhiên trả 0.
+In this problem, **the empty set is allowed** with total weight **0**. This matters greatly if all weights are negative: picking no vertices beats picking a vertex with a negative weight. If a problem requires **selecting at least one vertex**, you must add a dedicated state or constraint; do not reuse this formula unmodified and silently return 0.
 
-**Tập độc lập** không có nghĩa các đỉnh được chọn không được nằm chung một cây con. Điều kiện cấm là **hai đỉnh kề trực tiếp**, không phải mọi cặp đỉnh có đường đi nối nhau. Trong ví dụ cây trên, ta có thể chọn đồng thời gốc 0 và các cháu 3,4,5,6, bởi không có cạnh trực tiếp giữa 0 và một cháu.
+**Independent set** does not mean chosen vertices cannot belong to the same subtree. The forbidden condition is **two directly adjacent vertices**, not any pair connected by a path. In the example tree above, we can simultaneously select root 0 and grandchildren 3, 4, 5, 6, because there are no direct edges between 0 and its grandchildren.
 
-### Vì sao thử mọi tập con không tốt?
+### Why Testing Every Subset Is Poor
 
-Có `2^n` tập con của `n` đỉnh. Duyệt tất cả tập rồi kiểm tra cạnh có thể giải cây nhỏ nhưng trở nên không thực tế khi `n` lớn. Tree DP rút gọn thông tin về phần cây con thành **hai giá trị** đại diện cho hai trạng thái có ảnh hưởng đến cha: đỉnh gốc cây con **được chọn** hay **không được chọn**.
+There are `2^n` subsets of `n` vertices. Checking all subsets for edge conflicts works for tiny trees but becomes infeasible as `n` grows. Tree DP summarizes a subtree into **two values** representing the two states that affect the parent: whether the subtree root is **taken** or **skipped**.
 
-Không cần ghi lại cách chọn toàn bộ từng cây con trong các trạng thái DP; khi cần **phục dựng**, có thể dựa trên mảng trạng thái đã tính và điều kiện ở cha để đi từ gốc xuống.
+We do not need to store full vertex selections inside every DP state; when **reconstruction** is needed, we can walk top-down from the root using the computed state arrays and the parent's selection decision.
 
-## 3. Hai trạng thái tại gốc mỗi cây con
+## 3. Two States at Each Subtree Root
 
-Với đỉnh `u`, định nghĩa:
+For vertex `u`, define:
 
-- **`take[u]`**: tổng trọng số lớn nhất của một tập độc lập **nằm hoàn toàn trong subtree(u)**, với điều kiện **bắt buộc chọn u**.
-- **`skip[u]`**: tổng trọng số lớn nhất của một tập độc lập **nằm trong subtree(u)**, với điều kiện **không chọn u**.
+- **`take[u]`**: maximum total weight of an independent set **contained entirely in subtree(u)**, given that **u must be taken**.
+- **`skip[u]`**: maximum total weight of an independent set **contained in subtree(u)**, given that **u must not be taken**.
 
-Cả hai là các kết quả **có điều kiện**. Chúng không phải là hai đáp án độc lập cho toàn cây. Sau khi xử lý mọi đỉnh, đáp án là:
+Both are **conditional** results. They are not two separate answers for the whole tree. After processing all vertices, the answer is:
 
 `answer = max(take[root], skip[root])`.
 
-### Trường hợp chọn u
+### Case: Taking u
 
-Nếu đã chọn u, **không được chọn bất kỳ con trực tiếp v nào**, vì `(u,v)` là cạnh. Tuy nhiên, trong cây con của v vẫn có thể chọn **cháu** hoặc các hậu duệ không kề trực tiếp u. Kết quả tối ưu trong nhánh của v khi v bị loại là `skip[v]`. Vì các cây con của những đứa con khác nhau không có cạnh nối chéo, ta cộng độc lập:
+If u is taken, **none of its direct children v may be taken**, because `(u,v)` is an edge. However, inside v's subtree we can still select **grandchildren** or other descendants not directly adjacent to u. The optimal result in v's branch when v is excluded is `skip[v]`. Since subtrees of different children have no cross-edges, we sum them independently:
 
 ```text
 take[u] = w[u] + SUM(skip[v])
                  for all v in children(u)
 ```
 
-Không được thay `skip[v]` bằng 0 một cách máy móc. Việc không chọn v **không đồng nghĩa** bỏ toàn bộ cây con của v: có thể vẫn chọn các hậu duệ đem lại trọng số dương.
+Do not mechanically replace `skip[v]` with 0. Skipping v **does not mean** discarding v's entire subtree: descendants of v can still yield positive weight.
 
-### Trường hợp không chọn u
+### Case: Skipping u
 
-Nếu không chọn u thì từng đứa con v **được quyền chọn hoặc không chọn**, miễn phương án trong chính cây con v là độc lập. Vì không có cạnh giữa các cây con của những đứa con khác nhau, có thể tối ưu từng nhánh độc lập:
+If u is skipped, each child v **may either be taken or skipped**, as long as the choice within v's own subtree is independent. Since there are no edges between different child subtrees, each branch can be optimized independently:
 
 ```text
 skip[u] = SUM(MAX(take[v], skip[v]))
                  for all v in children(u)
 ```
 
-**Điểm then chốt:** `take[u]` cần **`skip[v]`**, trong khi `skip[u]` cần **`max(take[v],skip[v])`**.
+**Key insight:** `take[u]` requires **`skip[v]`**, whereas `skip[u]` requires **`max(take[v],skip[v])`**.
 
-### Lá và điều kiện gốc
+### Leaves and Base Conditions
 
-Nếu u là lá, `children(u)` rỗng, tổng trên tập rỗng bằng 0. Vì vậy:
+If u is a leaf, `children(u)` is empty, and an empty sum is 0. Hence:
 
 ```text
 take[u] = w[u]
 skip[u] = 0
 ```
 
-Với một cây chỉ có một đỉnh trọng số 7, đáp án là `max(7,0)=7`. Nếu trọng số -5, đáp án là `max(-5,0)=0` và tập rỗng được chọn.
+For a single-vertex tree with weight 7, the answer is `max(7,0)=7`. If the weight is -5, the answer is `max(-5,0)=0` and the empty set is chosen.
 
-**Đây không phải DP chọn một nhánh duy nhất.** Công thức sử dụng **SUM trên tất cả con**, bởi tập độc lập có thể chọn các đỉnh thuộc **nhiều nhánh khác nhau**. Bài toán đường đi tối đa hoặc đường kính cây lại có công thức tổng hợp khác, không được dùng nhầm.
+**This is not a single-branch DP.** The formula uses **SUM over all children**, because an independent set can choose vertices across **multiple branches**. Maximum path or tree diameter problems use different combination rules and must not be confused with this.
 
-## 4. Tính tay trên cây 7 đỉnh
+## 4. Hand Trace on the 7-Vertex Tree
 
-Dùng cây ở mục 1 với trọng số:
+Using the tree from Section 1 with weights:
 
 ```text
 w[0]=4
@@ -113,19 +113,19 @@ w[1]=2, w[2]=3
 w[3]=5, w[4]=1, w[5]=6, w[6]=2
 ```
 
-Tính trạng thái từ **lá lên gốc**:
+Compute states from **leaves up to the root**:
 
-| Đỉnh | Con | take[u] | skip[u] | Giải thích |
+| Vertex | Children | take[u] | skip[u] | Explanation |
 | ---: | --- | ---: | ---: | --- |
-| 3 | Không có | 5 | 0 | Lá. |
-| 4 | Không có | 1 | 0 | Lá. |
-| 5 | Không có | 6 | 0 | Lá. |
-| 6 | Không có | 2 | 0 | Lá. |
-| 1 | 3,4 | `2+0+0=2` | `max(5,0)+max(1,0)=6` | Bỏ 1 để có thể chọn cả 3 và 4. |
-| 2 | 5,6 | `3+0+0=3` | `max(6,0)+max(2,0)=8` | Bỏ 2 để chọn 5 và 6. |
-| 0 | 1,2 | `4+6+8=18` | `max(2,6)+max(3,8)=14` | Chọn 0 cho 18. |
+| 3 | None | 5 | 0 | Leaf. |
+| 4 | None | 1 | 0 | Leaf. |
+| 5 | None | 6 | 0 | Leaf. |
+| 6 | None | 2 | 0 | Leaf. |
+| 1 | 3,4 | `2+0+0=2` | `max(5,0)+max(1,0)=6` | Skip 1 to take both 3 and 4. |
+| 2 | 5,6 | `3+0+0=3` | `max(6,0)+max(2,0)=8` | Skip 2 to take 5 and 6. |
+| 0 | 1,2 | `4+6+8=18` | `max(2,6)+max(3,8)=14` | Take 0 to get 18. |
 
-Đáp án:
+Answer:
 
 ```text
 answer = max(take[0], skip[0])
@@ -133,19 +133,19 @@ answer = max(take[0], skip[0])
        = 18
 ```
 
-Một tập đỉnh tối ưu là **`{0,3,4,5,6}`**, tổng trọng số `4+5+1+6+2=18`. Các đỉnh được chọn không kề nhau: đỉnh 0 chỉ kề 1 và 2, còn các cháu 3,4,5,6 chỉ kề cha của chúng.
+An optimal vertex set is **`{0,3,4,5,6}`**, with total weight `4+5+1+6+2=18`. No two chosen vertices are adjacent: vertex 0 is only adjacent to 1 and 2, and grandchildren 3, 4, 5, 6 are only adjacent to their parents.
 
-**Một tình huống gốc không được chọn:** vẫn cùng cấu trúc cây, đổi trọng số thành `[1,10,9,1,1,1,1]`. Khi đó:
+**A case where the root is not taken:** keep the same tree structure and change weights to `[1,10,9,1,1,1,1]`. Then:
 
 - `take[1]=10`, `skip[1]=1+1=2`.
 - `take[2]=9`, `skip[2]=1+1=2`.
 - `take[0]=1+2+2=5`, `skip[0]=10+9=19`.
 
-Đáp án 19, chọn **`{1,2}`** và bỏ gốc 0. Tree DP không mặc định gốc phải được chọn; cả hai trạng thái ở gốc đều phải được xét.
+The answer is 19, choosing **`{1,2}`** and skipping root 0. Tree DP does not assume the root must be taken; both root states must be evaluated.
 
-## 5. Giả mã hậu duyệt và chứng minh tính đúng đắn
+## 5. Postorder Pseudocode and Proof of Correctness
 
-Bước đầu là **dựng cây có gốc** để xác định cha–con. Sau đó duyệt **postorder** (mọi con trước cha) và tính hai trạng thái.
+The first step is to **root the tree** to establish parent–child relationships. Then traverse in **postorder** (every child before its parent) and compute the two states.
 
 ```text
 ALGORITHM MAX_WEIGHT_INDEPENDENT_SET_TREE(tree, weights, root)
@@ -168,38 +168,38 @@ ALGORITHM MAX_WEIGHT_INDEPENDENT_SET_TREE(tree, weights, root)
 END ALGORITHM
 ```
 
-**Bất biến xử lý:** trước khi tính một đỉnh u, với **mọi con v của u**, hai trạng thái `take[v]` và `skip[v]` đã chính xác cho toàn bộ `subtree(v)`. Hậu duyệt bảo đảm các con được tính trước cha.
+**Processing invariant:** before computing a vertex u, for **every child v of u**, both `take[v]` and `skip[v]` are already exact for the entire `subtree(v)`. Postorder ensures children are evaluated before their parent.
 
-### Chứng minh bằng quy nạp theo kích thước cây con
+### Proof by Induction on Subtree Size
 
-**Cơ sở:** với lá u, chỉ có hai lựa chọn: chọn u để lấy `w[u]`, hoặc bỏ u để lấy tổng 0. Do đó `take[u]=w[u]` và `skip[u]=0` đúng.
+**Base case:** for a leaf u, there are only two choices: take u to get `w[u]`, or skip u to get 0. Thus `take[u]=w[u]` and `skip[u]=0` are exact.
 
-**Giả thuyết quy nạp:** các trạng thái của mọi cây con nhỏ hơn `subtree(u)`, đặc biệt các cây con của con v, đã được tính tối ưu theo định nghĩa.
+**Inductive hypothesis:** the states of all smaller subtrees than `subtree(u)`, in particular the subtrees of children v, have been computed optimally by definition.
 
-**Bước quy nạp:**
+**Inductive step:**
 
-- **Nếu bắt buộc chọn u:** mọi con v phải bị loại do cạnh `(u,v)`. Các nhánh con không giao nhau và không có cạnh nối chéo, nên chọn phương án tối ưu `skip[v]` trong mỗi nhánh rồi cộng với `w[u]` vừa hợp lệ vừa không thể bị một phương án khác vượt qua. Đúng công thức `take[u]`.
-- **Nếu bắt buộc bỏ u:** mỗi con v có thể được chọn hoặc bỏ. Với từng nhánh, giá trị tối ưu là `max(take[v],skip[v])`; cộng các giá trị này không tạo xung đột giữa nhánh khác nhau. Đúng công thức `skip[u]`.
+- **If u must be taken:** every child v must be excluded due to edge `(u,v)`. Child branches are disjoint with no cross-edges, so choosing the optimal `skip[v]` in each branch and adding `w[u]` is valid and cannot be beaten by any other valid choice. This matches `take[u]`.
+- **If u must be skipped:** each child v may independently be taken or skipped. For each branch, the optimal value is `max(take[v],skip[v])`; summing these values causes no conflicts across branches. This matches `skip[u]`.
 
-Hai trường hợp bao phủ mọi tập độc lập của `subtree(u)), nên hai trạng thái đều tối ưu. Đến gốc, mọi tập độc lập hoặc chọn gốc hoặc không chọn gốc; lấy max là đáp án toàn cây.
+The two cases cover all independent sets of `subtree(u)`, so both states are optimal. At the root, every independent set either takes the root or skips it; taking the maximum gives the optimal answer for the whole tree.
 
-**Tính kết thúc:** cây hữu hạn và không có chu trình, mỗi đỉnh được đưa vào quá trình duyệt đúng một lần, từng cạnh được xét hữu hạn lần. Khi xử lý theo postorder, trạng thái cha không cần quay lại tính trạng thái con.
+**Termination:** the tree is finite and acyclic, each vertex enters the traversal once, and each edge is inspected a finite number of times. When processing in postorder, a parent's state never triggers recomputation of a child's state.
 
-### Độ phức tạp
+### Complexity
 
-Với n đỉnh và n-1 cạnh:
+With n vertices and n-1 edges:
 
-- Xây danh sách kề: **O(n)** thời gian/bộ nhớ.
-- Dựng parent và thứ tự cha-trước-con: **O(n)**.
-- Duyệt theo thứ tự **đảo ngược cha-trước-con** để tính DP: mỗi đỉnh và cạnh được xét O(1) lần, nên **O(n)**.
-- Hai mảng `take`, `skip` cùng parent/order: **O(n)** bộ nhớ.
-- Phục dựng lựa chọn từ gốc xuống các con: **O(n)** thời gian và O(n) bộ nhớ cho trạng thái lựa chọn/danh sách kết quả.
+- Building adjacency list: **O(n)** time/space.
+- Building parent and parent-before-child order: **O(n)**.
+- Iterating in **reverse parent-before-child order** to compute DP: each vertex and edge is processed O(1) times, so **O(n)**.
+- The `take` and `skip` arrays plus parent/order: **O(n)** space.
+- Reconstructing the selection from root down to children: **O(n)** time and O(n) space for the selection flags/result list.
 
-Tổng thời gian **O(n)** và bộ nhớ **O(n)** cho phiên bản lưu đầy đủ mảng và adjacency. Độ sâu cây có thể là n; phiên bản **đệ quy DFS** có nguy cơ tràn stack trên một đường thẳng rất dài. Vì thế chương trình Java bên dưới xây thứ tự bằng một vòng duyệt lặp và xử lý DP bằng **đảo ngược thứ tự**, tránh phụ thuộc vào ngăn xếp đệ quy của JVM.
+Total time **O(n)** and space **O(n)** for the version storing full arrays and adjacency lists. Tree depth can be up to n; a **recursive DFS** version risks stack overflow on a very long path. Therefore, the Java program below builds the order iteratively and computes DP in **reverse order**, avoiding reliance on the JVM call stack.
 
-## 6. Dựng postorder an toàn bằng duyệt lặp
+## 6. Building Postorder Safely with Iterative Traversal
 
-Trong cây, ta có thể lấy một thứ tự mà **cha xuất hiện trước con**, chẳng hạn từ BFS bắt đầu ở gốc:
+In a tree, we can obtain an order where **every parent appears before its children**, such as from BFS starting at the root:
 
 ```text
 parent[root] <- NONE
@@ -219,27 +219,27 @@ WHILE queue not empty DO
 END WHILE
 ```
 
-Do `parent[v]` được đặt khi v được phát hiện từ u, mọi đỉnh đều được thêm **sau cha** của nó. Vì thế, khi duyệt `order` **từ cuối về đầu**, mọi con v xuất hiện **trước cha u** trong quá trình tính DP — đủ để áp dụng công thức; không bắt buộc phải là DFS postorder truyền thống.
+Because `parent[v]` is set when v is discovered from u, every vertex is appended **after its parent**. Thus, iterating `order` **from back to front** places every child v **before its parent u** during DP evaluation—which is sufficient for the recurrence without needing a traditional recursive DFS postorder.
 
-**Lưu ý:** nếu dùng BFS trên đồ thị có chu trình, việc lấy một cây khung rồi bỏ cạnh còn lại **không** giải đúng bài tập độc lập của đồ thị gốc. Trong các bài tree DP, phải **xác minh giả thiết đầu vào là cây** hoặc được đề bài bảo đảm rõ ràng. Chương trình Java thực hiện kiểm tra cơ bản: `n-1` cạnh, chỉ số hợp lệ, không self-loop, không phát hiện cùng một đỉnh hai lần qua nhiều cạnh và mọi đỉnh đều được thăm.
+**Note:** if you run BFS on a graph with cycles, extracting a spanning tree and dropping remaining edges does **not** solve the independent set problem on the original graph. In tree DP problems, you must **verify the tree assumption** or ensure the problem guarantees it. The Java program performs basic validation: `n-1` edges, valid indices, no self-loops, no vertex discovered twice through different edges, and all vertices visited.
 
-### Trạng thái rỗng, một đỉnh, rừng cây
+### Empty Tree, Single Vertex, and Forests
 
-- **n=0:** không có đỉnh nào, theo quy ước tập rỗng hợp lệ nên tổng trọng số tối đa bằng **0**.
-- **n=1:** chọn đỉnh nếu trọng số **dương**, bỏ nếu trọng số bằng 0 hoặc âm, bởi tie-break của mã Java ưu tiên **không chọn khi hai giá trị bằng nhau**.
-- **Rừng cây (forest):** có nhiều thành phần cây rời nhau, không có cạnh nối giữa chúng. Có thể áp dụng tree DP **riêng từng thành phần**, rồi cộng các đáp án tối ưu. Không thể dùng hàm chỉ chấp nhận cây liên thông mà bỏ qua những thành phần khác.
-- **Đồ thị có chu trình:** không còn là tree DP đơn giản; bài tập đỉnh độc lập trọng số lớn nhất trên đồ thị tổng quát khó hơn nhiều. Không tự áp dụng công thức hai trạng thái nếu hai nhánh có cạnh liên kết.
+- **n=0:** no vertices; by convention the empty set is valid so the maximum total weight is **0**.
+- **n=1:** take the vertex if its weight is **positive**, skip if zero or negative, since the Java code's tie-break prefers **skipping on ties**.
+- **Forest:** multiple disconnected tree components with no edges between them. Tree DP can be run **independently on each component**, then the optimal values summed. Never run a function requiring a single connected tree and silently ignore other components.
+- **Cyclic graph:** no longer simple tree DP; maximum-weight independent set on general graphs is much harder. Never apply the two-state recurrence if two branches are linked by an edge.
 
-## 7. Phục dựng tập đỉnh thay vì chỉ lấy tổng
+## 7. Reconstructing the Selected Vertex Set Instead of Only the Total
 
-Nếu chỉ cần **tổng trọng số tối đa**, `max(take[root],skip[root])` đủ. Nếu đề yêu cầu **danh sách các đỉnh đã chọn**, ta có thể đi **từ gốc xuống** sau khi tính xong hai mảng:
+If only the **maximum total weight** is needed, `max(take[root],skip[root])` suffices. If the problem asks for the **list of chosen vertices**, we can traverse **top-down from the root** after computing both arrays:
 
-1. Nếu **cha của u đã được chọn**, bắt buộc **không chọn u**.
-2. Nếu **cha không được chọn**, chọn u khi `take[u] > skip[u]`; ngược lại bỏ u.
-3. Với trường hợp `take[u] == skip[u]`, cả hai phương án đều tối ưu; để kết quả xác định, ví dụ này **ưu tiên bỏ u**.
-4. Tiếp tục quy tắc trên đối với tất cả con v, truyền trạng thái “u đã chọn hay chưa”.
+1. If **the parent of u was chosen**, u **must be skipped**.
+2. If **the parent was not chosen**, take u when `take[u] > skip[u]`; otherwise skip u.
+3. When `take[u] == skip[u]`, both choices are optimal; for deterministic output, this example **prefers skipping u**.
+4. Continue applying the rule to all children v, passing down whether "u was selected".
 
-Giả mã:
+Pseudocode:
 
 ```text
 ALGORITHM RECONSTRUCT(root, parent, take, skip)
@@ -266,58 +266,58 @@ ALGORITHM RECONSTRUCT(root, parent, take, skip)
 END ALGORITHM
 ```
 
-**Vì sao phục dựng đúng?** Nếu u đã được chọn, mọi con bị buộc vào trạng thái `skip[v]`; thuật toán truyền `selectU=true` để thực hiện điều này. Nếu u không được chọn, các con được phép tự chọn nhánh có giá trị lớn hơn. Ở trường hợp bằng nhau, chọn trạng thái bỏ vẫn đạt cùng giá trị tối ưu. Như vậy, mọi quyết định đi xuống khớp chính xác trạng thái tối ưu đã tính.
+**Why is reconstruction valid?** If u was selected, every child is forced into `skip[v]`; the algorithm passes `selectU=true` to enforce this. If u was not selected, each child is free to pick its better branch. On ties, choosing to skip still achieves the same optimal value. Hence every downward decision matches the computed optimal states.
 
-**Không bắt buộc phải lưu cả một bảng lựa chọn hai chiều** cho bài hai trạng thái này: từ `take/skip` và trạng thái chọn của cha đã đủ phục dựng. Nhưng với những bài tree DP phức tạp có phân phối ngân sách giữa nhiều con, có thể phải giữ thêm **lựa chọn tối ưu khi gộp** hoặc tính lại để phục dựng.
+**Storing a 2D choice table is unnecessary** for this two-state problem: `take/skip` plus the parent's selection boolean suffice for reconstruction. However, in more complex tree DP problems that distribute a budget across multiple children, you may need to store **optimal merge choices** or recompute them during reconstruction.
 
-Lưu ý: số **chỉ số đỉnh** trong lời giải không đồng nghĩa tổng **trọng số**. Một tập ít đỉnh nhưng có trọng số lớn có thể tốt hơn tập nhiều đỉnh có trọng số thấp.
+Note: the **number of vertices** in a solution does not correspond to total **weight**. A smaller set of heavy vertices can beat a larger set of light vertices.
 
-## 8. Bài toán đối chiếu: phủ đỉnh tối thiểu trên cây
+## 8. Comparison Problem: Minimum Vertex Cover on a Tree
 
-**Phủ đỉnh (vertex cover)** là tập đỉnh `S` sao cho **mỗi cạnh** có **ít nhất một đầu mút** thuộc S. Cần **ít đỉnh nhất**, không phải tổng trọng số lớn nhất. Đây là bài toán khác nhưng cũng chỉ cần hai trạng thái tại gốc cây con.
+A **vertex cover** is a set of vertices `S` such that **every edge** has **at least one endpoint** in S. The goal is the **fewest vertices**, not the largest weight sum. This is a different problem, yet it also requires only two states at each subtree root.
 
-Đặt:
+Define:
 
-- `cover1[u]`: số đỉnh ít nhất cần chọn để phủ mọi cạnh **nằm trong subtree(u)**, khi **bắt buộc chọn u**.
-- `cover0[u]`: số đỉnh ít nhất cần chọn để phủ mọi cạnh nằm trong subtree(u), khi **bắt buộc bỏ u**.
+- `cover1[u]`: minimum number of vertices needed to cover all edges **inside subtree(u)**, when **u must be taken**.
+- `cover0[u]`: minimum number of vertices needed to cover all edges inside subtree(u), when **u must be skipped**.
 
-Với mỗi con v, cạnh `(u,v)` phải có ít nhất một đầu mút được chọn:
+For each child v, edge `(u,v)` must have at least one endpoint chosen:
 
-**Nếu chọn u**, cạnh `(u,v)` đã được phủ, nên v có thể chọn hoặc bỏ:
+**If u is taken**, edge `(u,v)` is already covered, so v may be either taken or skipped:
 
 ```text
 cover1[u] = 1 + SUM(MIN(cover0[v], cover1[v]))
                          for v in children(u)
 ```
 
-**Nếu bỏ u**, phải chọn **mọi con v trực tiếp** để phủ cạnh `(u,v)`:
+**If u is skipped**, **every direct child v must be taken** to cover edge `(u,v)`:
 
 ```text
 cover0[u] = SUM(cover1[v])
                  for v in children(u)
 ```
 
-Với lá u, `cover0[u]=0` và `cover1[u]=1`. Đáp án `min(cover0[root],cover1[root])`.
+For a leaf u, `cover0[u]=0` and `cover1[u]=1`. The answer is `min(cover0[root],cover1[root])`.
 
-**Chú ý đổi vai trò max/min:** tập đỉnh độc lập **cấm** chọn hai đầu cạnh và tối đa hóa trọng số; phủ đỉnh **bắt buộc** chọn ít nhất một đầu cạnh và tối thiểu hóa số đỉnh. Cấu trúc hai trạng thái tương tự nhưng **công thức khác nhau**.
+**Notice the swapped min/max and constraint roles:** independent set **forbids** taking both endpoints of an edge and maximizes weight; vertex cover **requires** taking at least one endpoint and minimizes count. The two-state skeleton is similar, but **the transitions differ**.
 
-Với cây 7 đỉnh ở mục 1, chọn `{1,2}` là một phủ đỉnh đủ 2 đỉnh: các cạnh từ 0 tới 1,2 được phủ; các cạnh từ 1 tới 3,4 được phủ; từ 2 tới 5,6 cũng được phủ. Không thể phủ tất cả các cạnh bằng chỉ một đỉnh vì không có đỉnh nào kề mọi cạnh. Vậy phủ đỉnh tối thiểu có kích thước **2**.
+For the 7-vertex tree in Section 1, choosing `{1,2}` is a 2-vertex cover: edges from 0 to 1,2 are covered; edges from 1 to 3,4 are covered; and edges from 2 to 5,6 are covered. All edges cannot be covered by a single vertex because no vertex touches every edge. Thus the minimum vertex cover has size **2**.
 
-**Quan hệ lý thuyết:** trên mọi đồ thị vô hướng, phần bù của một **tập đỉnh độc lập** là một **phủ đỉnh** và ngược lại. Vì thế `maximum independent set cardinality + minimum vertex cover cardinality = n`, khi cả hai mục tiêu tính theo **số đỉnh**. Đừng thay trực tiếp tổng trọng số độc lập bởi `n - minCover`: điều đó chỉ đúng với **độc lập không trọng số** (mỗi đỉnh trọng số 1) và phủ đỉnh đếm số lượng.
+**Theoretical relationship:** on any undirected graph, the complement of an **independent set** is a **vertex cover** and vice versa. Hence `maximum independent set cardinality + minimum vertex cover cardinality = n` when both measure **vertex count**. Never directly compute maximum weighted independent set as `n - minCover`: that relation holds only for **unweighted** independent set (every vertex has weight 1) and unweighted vertex cover.
 
-## 9. Java 17+: tree DP lặp, có phục dựng và phủ đỉnh
+## 9. Java 17+: Iterative Tree DP with Reconstruction and Vertex Cover
 
-Chương trình dưới đây:
+The program below:
 
-- Dùng **danh sách kề** cho cây vô hướng được đánh số `0..n-1`.
-- Chọn gốc 0 cho cây không rỗng, dựng `parent[]` và `order[]` bằng một lần quét dạng BFS.
-- Xử lý `order[]` theo chiều ngược để tính `take[u]`, `skip[u]` trên tất cả cây con.
-- Phục dựng nghiệm bằng **ngăn xếp tự quản** thay vì đệ quy, trả danh sách đỉnh theo chỉ số tăng dần.
-- Tính **phủ đỉnh tối thiểu không trọng số** bằng hai trạng thái độc lập để đối chiếu.
-- Từ chối đồ thị không phải cây, cạnh sai chỉ số, self-loop, cạnh trùng dẫn đến phát hiện chu trình.
-- Dùng `Math.addExact` để phát hiện tràn `long` khi cộng trọng số; nếu đề có trọng số/tổng có thể vượt `long`, phải chọn kiểu lớn hơn hoặc `BigInteger`.
+- Uses an **adjacency list** for an undirected tree numbered `0..n-1`.
+- Roots nonempty trees at 0, building `parent[]` and `order[]` via a single BFS-style scan.
+- Processes `order[]` in reverse to compute `take[u]` and `skip[u]` across all subtrees.
+- Reconstructs the solution using an **explicit stack** instead of recursion, returning chosen vertices in increasing index order.
+- Computes **unweighted minimum vertex cover** with its own two states for comparison.
+- Rejects non-trees, out-of-range endpoints, self-loops, and duplicate edges that reveal cycles.
+- Uses `Math.addExact` to detect `long` overflow when summing weights; if weights or sums can exceed `long`, a wider type or `BigInteger` is required.
 
-Tạo tệp **`SubtreeRootDpDemo.java`**:
+Create **`SubtreeRootDpDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -358,14 +358,14 @@ public class SubtreeRootDpDemo {
         }
 
         int[] parent = new int[n];
-        Arrays.fill(parent, -2); // -2 = chưa phát hiện.
-        parent[0] = -1;          // Gốc không có cha.
+        Arrays.fill(parent, -2); // -2 = undiscovered.
+        parent[0] = -1;          // Root has no parent.
         int[] order = new int[n];
         int head = 0;
         int count = 1;
         order[0] = 0;
 
-        // order vừa là danh sách duyệt vừa là hàng đợi BFS.
+        // order acts as both traversal list and BFS queue.
         while (head < count) {
             int u = order[head++];
             for (int v : adj.get(u)) {
@@ -407,7 +407,7 @@ public class SubtreeRootDpDemo {
         long[] take = new long[n];
         long[] skip = new long[n];
 
-        // Mọi con nằm SAU cha trong order.
+        // Every child appears AFTER its parent in order.
         for (int i = n - 1; i >= 0; i--) {
             int u = order[i];
             long includeU = weights[u];
@@ -424,7 +424,7 @@ public class SubtreeRootDpDemo {
             skip[u] = excludeU;
         }
 
-        // Phục dựng nghiệm; nếu bằng nhau, ưu tiên bỏ u.
+        // Reconstruct solution; on ties, prefer skipping u.
         boolean[] chosen = new boolean[n];
         int[] stack = new int[n];
         boolean[] parentChosen = new boolean[n];
@@ -537,14 +537,14 @@ public class SubtreeRootDpDemo {
 }
 ```
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ```bash
 javac SubtreeRootDpDemo.java
 java SubtreeRootDpDemo
 ```
 
-**Đầu ra xác định:**
+**Exact output:**
 
 ```text
 main=18 nodes=[0, 3, 4, 5, 6]
@@ -560,35 +560,35 @@ tie=0 nodes=[]
 tieCover=1
 ```
 
-### Cách đọc kết quả
+### Reading the Results
 
-- `main`: chọn gốc 0 và các cháu 3,4,5,6, tổng 18. Hai con 1,2 bị bỏ vì kề trực tiếp gốc.
-- `cover=2`: chọn hai đỉnh 1,2 đủ phủ tất cả các cạnh; đây là bài toán **khác** với tổng trọng số độc lập.
-- `rootSkipped`: hai đỉnh 1,2 có trọng số 10 và 9; bỏ gốc 0 để đạt tổng 19.
-- `path`: trên đường `0—1—2—3`, chọn các đỉnh 0 và 2 có tổng 5+4=9 và không kề nhau.
-- `negative`: mọi trọng số âm; tập rỗng có tổng 0 lớn hơn bất kỳ tập không rỗng nào.
-- `single`: cây một đỉnh trọng số 7, chọn chính đỉnh đó. Không có cạnh nào cần phủ nên `singleCover=0`.
-- `empty`: cây rỗng theo quy ước không có cạnh và tập đỉnh độc lập tối ưu có tổng 0.
-- `tie`: hai đỉnh trọng số 0 có nhiều lựa chọn cùng tổng 0; do mã chọn **skip khi hòa**, trả tập rỗng. Cây một cạnh vẫn cần ít nhất một đỉnh để phủ cạnh nên `tieCover=1`.
+- `main`: chooses root 0 and grandchildren 3, 4, 5, 6, total 18. Children 1 and 2 are skipped because they touch the root.
+- `cover=2`: choosing vertices 1 and 2 covers all edges; this is a **different** problem from maximum-weight independent set.
+- `rootSkipped`: vertices 1 and 2 have weights 10 and 9; skip root 0 to reach 19.
+- `path`: on path `0—1—2—3`, choosing vertices 0 and 2 yields `5+4=9` with no adjacent pair.
+- `negative`: all weights are negative; the empty set has weight 0, beating any nonempty set.
+- `single`: single-vertex tree with weight 7 picks that vertex. No edges exist to cover, so `singleCover=0`.
+- `empty`: an empty tree by convention has no edges and optimal independent set total 0.
+- `tie`: two vertices of weight 0 have multiple optimal choices summing to 0; because the code **skips on ties**, it returns the empty set. A one-edge tree still needs at least one vertex to cover the edge, so `tieCover=1`.
 
-**Giới hạn:** mã dành cho **một cây liên thông**, không phải đồ thị bất kỳ. Đối với `n=0`, hàm trả kết quả rỗng theo quy ước. Trọng số `long` có thể âm; vì thế không dùng sentinel `-1` làm dấu trạng thái chưa tính. `Math.addExact` phát hiện tràn thay vì âm thầm cho tổng sai; không nên bắt lỗi này rồi coi như đã có đáp án.
+**Limitations:** the code assumes **a single connected tree**, not an arbitrary graph. For `n=0`, it returns an empty result by convention. `long` weights may be negative; therefore `-1` must not be used as an uncomputed sentinel. `Math.addExact` detects overflow instead of silently producing a wrong sum; do not catch it and pretend an answer was found.
 
-**Về bộ nhớ:** danh sách kề, `parent`, `order`, các mảng trạng thái và ngăn xếp phục dựng đều tốn O(n). Không có đệ quy theo chiều cao cây nên tránh lỗi tràn call stack cho cây dạng dây rất dài, dù với dữ liệu n lớn vẫn cần bộ nhớ tuyến tính.
+**Memory:** adjacency list, `parent`, `order`, state arrays, and the reconstruction stack all take O(n). There is no recursion over tree height, avoiding call-stack overflow on very long path trees, though linear heap memory is still required for large n.
 
-## 10. Những công thức tree DP cùng mẫu tổng hợp
+## 10. Tree DP Problems Sharing the Same Combination Pattern
 
-Hai trạng thái chọn/bỏ là một **mẫu**. Tùy ràng buộc, phần trạng thái ở gốc cây con cần lưu có thể khác:
+The two take/skip states form a **pattern**. Depending on the constraints, the state needed at each subtree root can differ:
 
-| Bài toán | Trạng thái ở u | Cách tổng hợp con |
+| Problem | State at u | How children combine |
 | --- | --- | --- |
-| Tập đỉnh độc lập trọng số lớn nhất | `take[u]`, `skip[u]` | Chọn u ⇒ mọi con bị bỏ; bỏ u ⇒ con tự chọn tối ưu. |
-| Phủ đỉnh nhỏ nhất | `cover1[u]`, `cover0[u]` | Chọn u ⇒ con tùy ý; bỏ u ⇒ phải chọn tất cả con. |
-| Đếm số cách tô hai màu hợp lệ | Số phương án khi u có màu 0/1 | Nhân số cách của các con tương ứng với màu được phép. |
-| Đếm số tập độc lập | `ways1[u]`, `ways0[u]` | `ways1[u]=∏ways0[v]`; `ways0[u]=∏(ways0[v]+ways1[v])`. |
-| Đường đi dài nhất/đường kính | Độ dài nhánh tốt nhất đi xuống từ u | Chọn một hoặc hai nhánh con phù hợp, không cộng mọi nhánh một cách mù quáng. |
-| Ba lô trên cây | `dp[u][k]` với ngân sách/số đỉnh k | Gộp các con bằng tích chập kiểu knapsack, thường tốn nhiều hơn O(n). |
+| Max-weight independent set | `take[u]`, `skip[u]` | Take u ⇒ all children skipped; skip u ⇒ children optimize freely. |
+| Minimum vertex cover | `cover1[u]`, `cover0[u]` | Take u ⇒ children free; skip u ⇒ must take all children. |
+| Count valid 2-colorings | Count when u has color 0/1 | Multiply child counts for allowed colors. |
+| Count independent sets | `ways1[u]`, `ways0[u]` | `ways1[u]=∏ways0[v]`; `ways0[u]=∏(ways0[v]+ways1[v])`. |
+| Longest downward path / diameter | Best downward branch length from u | Pick one or two best branches, do not blindly sum all branches. |
+| Tree knapsack | `dp[u][k]` with budget/node count k | Merge children via knapsack convolution, often exceeding O(n). |
 
-**Ví dụ đếm tập độc lập:** nếu không quan tâm trọng số mà muốn **đếm** mọi tập độc lập trên cây, kể cả tập rỗng, có thể đặt:
+**Example: counting independent sets:** if weights do not matter and we want to **count** all independent sets in a tree, including the empty set, we can define:
 
 ```text
 waysTake[u] = PRODUCT(waysSkip[v])
@@ -600,134 +600,134 @@ waysSkip[u] = PRODUCT(waysTake[v] + waysSkip[v])
 answer = waysTake[root] + waysSkip[root]
 ```
 
-Lá có `waysTake=1`, `waysSkip=1`, vì mỗi trạng thái có đúng một cách chọn trong cây một đỉnh (chọn hoặc bỏ). Với cây một cạnh, số tập độc lập là 3: `{}`, `{u}`, `{v}`. Nếu cần kết quả modulo một số `M`, phải thực hiện **mọi phép cộng/nhân** theo modulo đúng chỗ. Nếu cần đếm chính xác số cách cho cây lớn, kiểu số nguyên có thể tràn và cần xử lý riêng.
+A leaf has `waysTake=1` and `waysSkip=1`, since each state has one choice in a single-vertex tree (take or skip). For a single-edge tree, the count is 3: `{}`, `{u}`, `{v}`. If an answer modulo `M` is required, perform **every addition and multiplication** modulo `M` properly. For exact counts on large trees, standard integer types can overflow and require special handling.
 
-Điều này cho thấy **cấu trúc gốc cây con** giữ nguyên, nhưng phép kết hợp có thể là **max/sum**, **min/sum** hoặc **sum/product**. Không được sao chép công thức từ bài tối ưu sang bài đếm mà quên đổi ý nghĩa trạng thái.
+This shows that the **subtree-root structure** stays the same, while the combining algebra can be **max/sum**, **min/sum**, or **sum/product**. Never copy formulas from an optimization problem to a counting problem without updating the state semantics.
 
-## 11. Rerooting và khi nào trạng thái cây con chưa đủ
+## 11. Rerooting and When Subtree States Are Not Enough
 
-Các công thức đã học tính đáp án **toàn cây với một gốc đã chọn**. Nếu bài toán yêu cầu **đáp án khi coi từng đỉnh là gốc** hoặc **tổng khoảng cách từ mỗi đỉnh tới mọi đỉnh**, trạng thái chỉ chứa đóng góp từ **cây con phía dưới** có thể chưa đủ. Ta cần đưa thông tin từ **phía cha và các anh em** vào mỗi đỉnh.
+The formulas above compute an answer for **the whole tree with one fixed root**. If a problem asks for the **answer when each vertex is treated as the root** or **the sum of distances from every vertex to all other vertices**, states holding only contributions from the **subtree below** are insufficient. We must pass information from the **parent and sibling branches** into each vertex.
 
-Kỹ thuật **đổi gốc (rerooting DP)** thường gồm:
+**Rerooting DP** typically involves:
 
-1. Một lượt **postorder** tính đóng góp từ các cây con.
-2. Một lượt **preorder** chuyển đóng góp “từ ngoài cây con” xuống từng đứa con.
-3. Tổng hợp đóng góp từ mọi hướng để có kết quả ứng với từng gốc.
+1. A **postorder** pass computing contributions from subtrees.
+2. A **preorder** pass pushing contributions "from outside the subtree" down to each child.
+3. Combining contributions from all directions to get the result for each root.
 
-Ví dụ, muốn tính `sumDistance[u]` là tổng khoảng cách từ u đến mọi đỉnh trên một cây n đỉnh, có thể dùng `size[u]` là số đỉnh trong cây con u và một công thức đổi gốc:
+For example, to compute `sumDistance[u]`, the sum of distances from u to all vertices in an n-vertex tree, we can track `size[u]` (subtree size) and use the rerooting relation:
 
 ```text
 sumDistance[child] =
     sumDistance[parent] + n - 2 * size[child]
 ```
 
-Mỗi bước chuyển gốc đi qua một cạnh làm khoảng cách tới `size[child]` đỉnh trong cây con giảm 1, còn khoảng cách tới `n-size[child]` đỉnh ngoài cây con tăng 1. Vì vậy tổng thay đổi bằng `(n-size[child])-size[child]=n-2*size[child]`.
+Moving the root across one edge decreases distances to the `size[child]` vertices inside the child's subtree by 1, while increasing distances to the `n-size[child]` vertices outside it by 1. Thus the net change is `(n-size[child])-size[child]=n-2*size[child]`.
 
-Đây là **ví dụ mở rộng** về DP cấu trúc cây, không phải công thức của tập độc lập trọng số lớn nhất. Với bài độc lập trọng số lớn nhất khi chỉ cần **một đáp án toàn cây**, một gốc và hai trạng thái tại mỗi đỉnh đã đủ; không cần rerooting.
+This is an **extended example** of tree-structure DP, not the formula for maximum-weight independent set. For maximum-weight independent set when only **one tree-wide answer** is needed, one root and two states per vertex suffice; rerooting is unnecessary.
 
-### Khi số trạng thái cần tăng
+### When More States Are Required
 
-Hai trạng thái chọn/bỏ chỉ đủ vì **ảnh hưởng của cây con tới phần ngoài** được quyết định hoàn toàn bởi việc chọn hay bỏ đỉnh u. Nếu một ràng buộc cần biết thêm:
+Two take/skip states suffice only because **the subtree's interaction with the outside** is completely determined by whether vertex u is taken or skipped. If a constraint also depends on:
 
-- Tổng số đỉnh đã chọn trong cây con.
-- Ngân sách hoặc tổng trọng lượng tối đa.
-- Màu của cha và u trong một bảng màu lớn hơn.
-- Số cạnh đã dùng trong một ghép cặp.
-- Có hay chưa có một đỉnh đặc biệt được chọn.
+- Total number of selected vertices in the subtree.
+- A budget or maximum total weight.
+- Colors of both the parent and u from a larger palette.
+- Number of edges used in a matching.
+- Whether a special vertex has been chosen.
 
-thì trạng thái phải có **các tham số bổ sung**. Cần xác định “thông tin nào của cây con đủ để kết hợp với phần còn lại” thay vì cố nhồi mọi bài vào đúng hai biến.
+then the state must include **additional parameters**. Identify "what subtree summary suffices to combine with the rest of the tree" rather than forcing every problem into exactly two variables.
 
-## 12. Phân tích khi đầu vào không phải một cây chuẩn
+## 12. Analysis When Input Is Not a Standard Tree
 
-### Cây dạng dây và cây hình sao
+### Path Trees and Star Trees
 
-Cây dạng dây có chiều cao có thể đến n-1 nếu đặt gốc ở một đầu. DFS đệ quy dễ có nguy cơ `StackOverflowError` trên JVM ở n rất lớn. Thuật toán lặp ở mục 9 không đệ quy, nên **độ sâu không ảnh hưởng call stack**, vẫn O(n) bộ nhớ cho cấu trúc dữ liệu.
+A path tree can have height up to n-1 if rooted at one end. Recursive DFS risks `StackOverflowError` on the JVM for very large n. The iterative algorithm in Section 9 uses no recursion, so **tree depth does not affect the call stack**, while still needing O(n) memory for data structures.
 
-Cây hình sao có một gốc kề rất nhiều lá. Công thức `take[root]` cộng `skip` của tất cả lá, trong khi `skip[root]` cộng `max(take,skip)` của từng lá. Phải xử lý được số con lớn, không được giả sử mỗi đỉnh có tối đa hai con.
+A star tree has one root adjacent to many leaves. `take[root]` sums `skip` across all leaves, while `skip[root]` sums `max(take,skip)` across each leaf. The implementation must handle arbitrary child counts, never assuming a binary tree.
 
-### Rừng cây
+### Forests
 
-Nếu đồ thị gồm `k` thành phần, mỗi thành phần là một cây, tối ưu toàn rừng là **tổng** đáp án tối ưu của từng thành phần, vì các thành phần không có cạnh nối. Có thể khởi tạo một lượt duyệt cho mỗi đỉnh chưa được phát hiện, lưu root của từng thành phần, rồi cộng `max(take[root],skip[root])` cho các root đó.
+If a graph has `k` components, each a tree, the optimal total for the forest is the **sum** of the optimal answers of each component, because no edges link different components. You can start a traversal for each undiscovered vertex, record each component's root, and sum `max(take[root],skip[root])` across those roots.
 
-**Không được lấy kết quả của riêng root=0 cho cả rừng.** Hàm Java ở đây cố tình từ chối trường hợp không liên thông thay vì trả một kết quả thiếu. Nếu đề bài cho rừng, cần sửa rõ đầu vào/duyệt và tổng hợp để hỗ trợ nhiều gốc.
+**Never take the result of only root=0 for an entire forest.** The Java function here intentionally rejects disconnected inputs instead of returning a partial answer. If a problem specifies a forest, update input validation, traversal, and aggregation explicitly to support multiple roots.
 
-### Trọng số âm và buộc chọn ít nhất một đỉnh
+### Negative Weights and Mandatory Nonempty Selection
 
-Vì tập rỗng được phép, `skip[u]≥0` trên mọi cây con: ta có thể bỏ mọi đỉnh. Khi toàn bộ trọng số âm, đáp án là 0. Nếu đề bài đòi chọn **ít nhất một đỉnh**, kết quả này không hợp lệ. Phải định nghĩa trạng thái có/không chọn ít nhất một đỉnh, hoặc tính riêng một trường hợp đảm bảo đã có đỉnh được chọn. Không được sửa bằng cách lấy max(0,...) rồi cho rằng đã đáp ứng điều kiện không rỗng.
+Because the empty set is allowed, `skip[u]≥0` holds on every subtree: we can always skip all vertices. When all weights are negative, the answer is 0. If the problem requires selecting **at least one vertex**, that answer is invalid. You must define states tracking whether at least one vertex has been chosen, or separately handle a guaranteed-nonempty case. Never patch it by wrapping with `max(0,...)` and assuming nonemptiness is satisfied.
 
-### Trọng số lớn
+### Large Weights
 
-Tổng tối ưu có thể vượt `int`, nên thường cần `long`. Với `long`, vẫn có thể tràn nếu trọng số cực lớn hoặc số đỉnh nhiều; mã dùng `Math.addExact` để báo lỗi. Nếu đặc tả cho số nguyên tùy ý, cần `BigInteger` và các phép cộng/so sánh tương ứng. Độ phức tạp O(n) khi coi cộng/so sánh là hằng thời gian; với số nguyên rất lớn, chi phí bit còn phụ thuộc kích thước các giá trị.
+The optimal sum can exceed `int`, so `long` is usually required. Even with `long`, overflow is possible if weights are huge or n is large; the code uses `Math.addExact` to fail fast. If the specification allows arbitrary-precision integers, use `BigInteger` and its corresponding arithmetic/comparison operations. Complexity is O(n) under unit-cost arithmetic; with huge integers, bit complexity depends on value sizes.
 
-## 13. Lỗi phổ biến khi làm DP gốc cây con
+## 13. Common Mistakes in Subtree-Root Tree DP
 
-1. **Không phân biệt cha và con.** Trên danh sách kề vô hướng, duyệt lại cha dễ dẫn tới vòng lặp vô hạn hoặc cộng trùng.
-2. **Tính cha trước khi có trạng thái con.** Công thức dùng giá trị chưa khởi tạo; phải dùng hậu duyệt hoặc đảo thứ tự cha-trước-con.
-3. **Chọn u nhưng vẫn dùng `max(take[v],skip[v])` ở con.** Có thể chọn đồng thời u và v, vi phạm điều kiện độc lập.
-4. **Bỏ u rồi chỉ lấy `skip[v]` của mọi con.** Vô tình cấm chọn các con mặc dù u đã bị bỏ, làm mất phương án tối ưu.
-5. **Chọn u và bỏ luôn toàn bộ cây con.** Cháu của u không kề u; chúng vẫn có thể được chọn, nên phải dùng `skip[v]` chứ không phải 0.
-6. **Dùng max của các nhánh thay vì tổng.** Tập độc lập được chọn trong **nhiều nhánh**, cần cộng các đóng góp độc lập.
-7. **Không định nghĩa đúng điều kiện tại gốc cây con.** `take[u]` buộc chọn u và `skip[u]` buộc bỏ u; đó là lý do công thức có thể kết hợp.
-8. **Lấy `take[root]` làm đáp án mặc định.** Gốc có thể không thuộc phương án tối ưu.
-9. **Tưởng một cây có nhiều gốc thật.** Chọn root chỉ phục vụ thuật toán; bài toán vô hướng không đổi.
-10. **Áp dụng công thức trên đồ thị có chu trình.** Các cây con không còn độc lập; bỏ cạnh tạo cây khung không giữ nguyên ràng buộc gốc.
-11. **Lẫn bài independent set với vertex cover.** Hai bài có công thức ngược điều kiện và mục tiêu max/min khác nhau.
-12. **Bỏ qua các trường hợp bằng nhau khi phục dựng.** Cần quy tắc phá hòa nếu muốn danh sách kết quả xác định.
-13. **Giải bài trọng số âm nhưng buộc chọn một đỉnh mà vẫn cho tập rỗng.** Phải đổi trạng thái theo đặc tả.
-14. **Không tính ngăn xếp đệ quy.** Với cây dây dài, phiên bản đệ quy có thể tràn stack dù lý thuyết O(n).
-15. **Dùng `-1` để đánh dấu DP chưa tính khi giá trị có thể âm.** Có thể lẫn một giá trị tối ưu thực với sentinel.
-16. **Không xử lý n=0 hoặc n=1.** Đáp án phụ thuộc quy ước tập rỗng và trạng thái lá.
-17. **Chỉ tính giá trị nhưng đề bài yêu cầu đỉnh đã chọn.** Cần phục dựng từ trạng thái đã lưu.
-18. **Báo O(n) cho mọi dạng tree DP.** Nếu trạng thái thêm ngân sách k và gộp nhiều con bằng tích chập, thời gian có thể lớn hơn O(n).
-19. **Cộng trọng số trong `int` không kiểm soát tràn.** Kết quả có thể sai dù công thức đúng.
-20. **Cho rằng đổi gốc luôn cần thiết.** Khi chỉ hỏi đáp án toàn cây của tập độc lập, một lần root + postorder đã đủ.
+1. **Failing to distinguish parent from children.** In an undirected adjacency list, revisiting the parent causes infinite loops or double counting.
+2. **Computing a parent before its children's states are ready.** The transition reads uninitialized values; use postorder or reverse parent-before-child order.
+3. **Taking u while still using `max(take[v],skip[v])` for children.** This can select u and v together, violating independence.
+4. **Skipping u and taking only `skip[v]` for all children.** Accidentally forbids taking children even though u was skipped, losing optimal solutions.
+5. **Taking u and discarding the entire child subtree.** Grandchildren of u are not adjacent to u; they may still be chosen, so use `skip[v]`, not 0.
+6. **Using max over branches instead of sum.** An independent set selects vertices across **multiple branches**, so independent branch contributions add.
+7. **Misdefining the condition at the subtree root.** `take[u]` forces taking u and `skip[u]` forces skipping u; that condition makes transitions composable.
+8. **Returning `take[root]` as the default answer.** The root might not belong to an optimal solution.
+9. **Thinking a tree has multiple true roots.** Choosing a root is merely an algorithmic aid; the undirected problem is unchanged.
+10. **Applying the formula to a cyclic graph.** Subtrees are no longer independent; dropping edges to form a spanning tree fails to preserve original constraints.
+11. **Confusing independent set with vertex cover.** They have opposite edge constraints and opposite max/min objectives.
+12. **Ignoring ties during reconstruction.** A deterministic tie-break rule is needed for reproducible vertex lists.
+13. **Allowing the empty set when weights are all negative and at least one vertex is required.** State definitions must match the specification.
+14. **Ignoring recursion stack limits.** On long path trees, recursion can overflow the stack despite O(n) theory.
+15. **Using `-1` to mark uncomputed DP states when weights can be negative.** A real optimal value may collide with the sentinel.
+16. **Not handling n=0 or n=1.** Answers depend on empty-set conventions and leaf base cases.
+17. **Returning only the value when the problem asks for the chosen vertices.** Reconstruct from saved states.
+18. **Claiming O(n) for every tree DP.** When states track a budget k and merge children via convolution, runtime can exceed O(n).
+19. **Summing weights in `int` without overflow checks.** Results can silently corrupt even when transitions are right.
+20. **Assuming rerooting is always needed.** For a single tree-wide independent set answer, one rooting and postorder pass suffice.
 
-## 14. Bài tập tự luyện có lời giải
+## 14. Practice Exercises with Solutions
 
-**Câu 1.** Cây chỉ có một đỉnh u trọng số 9. Tính `take[u]`, `skip[u]` và đáp án. **Lời giải:** `take=9`, `skip=0`, tối ưu 9, chọn u.
+**Question 1.** A tree has a single vertex u of weight 9. Compute `take[u]`, `skip[u]`, and the answer. **Solution:** `take=9`, `skip=0`, optimal 9, choose u.
 
-**Câu 2.** Cây một đỉnh trọng số -7, được phép chọn tập rỗng. Đáp án là bao nhiêu? **Lời giải:** `max(-7,0)=0`; không chọn đỉnh nào.
+**Question 2.** A single-vertex tree has weight -7, and the empty set is permitted. What is the answer? **Solution:** `max(-7,0)=0`; choose no vertices.
 
-**Câu 3.** Với cây gồm một cạnh `(0,1)`, trọng số `[8,5]`, có thể chọn hai đỉnh cùng lúc không? Đáp án? **Lời giải:** không, vì chúng kề nhau. Chọn 0 có tổng 8, chọn 1 có tổng 5, bỏ cả hai được 0. Đáp án 8.
+**Question 3.** Given a one-edge tree `(0,1)` with weights `[8,5]`, can both vertices be chosen together? What is the answer? **Solution:** no, because they are adjacent. Taking 0 gives 8, taking 1 gives 5, skipping both gives 0. Answer: 8.
 
-**Câu 4.** Với cây gốc u có hai con lá v và t trọng số `w[u]=3`, `w[v]=4`, `w[t]=5`, tính hai trạng thái ở u. **Lời giải:** `take[u]=3+0+0=3`; `skip[u]=max(4,0)+max(5,0)=9`; đáp án 9, chọn v và t.
+**Question 4.** A tree rooted at u has two leaf children v and t with weights `w[u]=3`, `w[v]=4`, `w[t]=5`. Compute both states at u. **Solution:** `take[u]=3+0+0=3`; `skip[u]=max(4,0)+max(5,0)=9`; answer 9, choose v and t.
 
-**Câu 5.** Với cây 7 đỉnh và trọng số `[4,2,3,5,1,6,2]`, một tập tối ưu là gì? **Lời giải:** `{0,3,4,5,6}` có tổng 18; công thức ở gốc cho `take[0]=18`, `skip[0]=14`, nên tối ưu 18.
+**Question 5.** For the 7-vertex tree with weights `[4,2,3,5,1,6,2]`, what is an optimal set? **Solution:** `{0,3,4,5,6}` with total 18; at the root `take[0]=18`, `skip[0]=14`, so optimal is 18.
 
-**Câu 6.** Vì sao trong `take[u]` dùng `skip[v]` thay vì `max(take[v],skip[v])`? **Lời giải:** vì chọn u cấm chọn mọi con v trực tiếp, do có cạnh `(u,v)`. `max` có thể chọn v và tạo nghiệm không hợp lệ.
+**Question 6.** Why does `take[u]` use `skip[v]` instead of `max(take[v],skip[v])`? **Solution:** taking u forbids taking any direct child v because of edge `(u,v)`. Using `max` could select v and produce an invalid set.
 
-**Câu 7.** Nếu u không được chọn, tại sao các con khác nhau có thể được tối ưu riêng rồi **cộng**? **Lời giải:** trong cây, các cây con của các con khác nhau không giao nhau và không có cạnh nối giữa chúng; các lựa chọn trong nhánh này không gây xung đột với nhánh kia.
+**Question 7.** If u is skipped, why can different children be optimized separately and **summed**? **Solution:** in a tree, subtrees of different children are disjoint with no cross-edges; choices in one branch cannot conflict with another branch.
 
-**Câu 8.** Trong phủ đỉnh tối thiểu, nếu bỏ u thì các con v phải ở trạng thái nào? **Lời giải:** bắt buộc `cover1[v]` vì cạnh `(u,v)` phải được phủ và u không được chọn.
+**Question 8.** In minimum vertex cover, if u is skipped, what state must each child v be in? **Solution:** forced to `cover1[v]`, because edge `(u,v)` must be covered and u is not taken.
 
-**Câu 9.** Cây dạng dây có 100.000 đỉnh. Vì sao phiên bản Java đệ quy đơn giản có rủi ro? **Lời giải:** nếu đặt gốc ở một đầu, độ sâu đệ quy có thể 100.000, gây `StackOverflowError`. Có thể dựng `order` bằng vòng lặp rồi xử lý đảo ngược.
+**Question 9.** A path tree has 100,000 vertices. Why is a simple recursive Java version risky? **Solution:** if rooted at one end, recursion depth can reach 100,000, causing `StackOverflowError`. Build `order` iteratively and process in reverse instead.
 
-**Câu 10.** Nếu cần vừa tối ưu tổng trọng số vừa phục dựng danh sách các đỉnh được chọn, chỉ trả `answer` có đủ không? **Lời giải:** không. Có thể lưu `take/skip` rồi đi từ gốc xuống theo trạng thái cha để chọn một nghiệm tối ưu.
+**Question 10.** If both the maximum weight sum and the list of chosen vertices are needed, is returning `answer` alone enough? **Solution:** no. Keep `take/skip` and walk top-down from the root using the parent's selection state to reconstruct an optimal set.
 
-**Câu 11.** Một đồ thị có hai thành phần, mỗi thành phần là cây. Có thể chỉ gọi DP từ đỉnh 0 rồi coi đó là kết quả cho toàn bộ không? **Lời giải:** không. Phải tính và cộng kết quả cho **từng thành phần**, hoặc biến đổi đầu vào phù hợp mà không thay đổi điều kiện bài toán.
+**Question 11.** A graph has two components, each a tree. Can you run DP starting only from vertex 0 and return that as the whole-graph answer? **Solution:** no. You must compute and sum results for **every component**, or adapt the input appropriately without changing problem constraints.
 
-**Câu 12.** Với cây một cạnh, có bao nhiêu tập đỉnh độc lập kể cả tập rỗng? **Lời giải:** 3: rỗng, chỉ đỉnh thứ nhất, chỉ đỉnh thứ hai. Không được chọn cả hai.
+**Question 12.** On a single-edge tree, how many independent sets exist, including the empty set? **Solution:** 3: empty, only the first vertex, only the second vertex. Both cannot be selected together.
 
-**Câu 13.** Tree DP phải luôn dùng hai trạng thái không? **Lời giải:** không. Hai trạng thái đủ ở bài chọn/bỏ u vì ràng buộc tới cha chỉ phụ thuộc việc u có được chọn. Bài có ngân sách, màu hoặc số lượng đỉnh có thể cần thêm tham số.
+**Question 13.** Must tree DP always use exactly two states? **Solution:** no. Two states suffice for take/skip u because the constraint with the parent depends only on whether u is taken. Problems with budgets, colors, or vertex counts may need more parameters.
 
-**Câu 14.** Tại sao `sumDistance[child]=sumDistance[parent]+n-2*size[child]` trong rerooting khoảng cách? **Lời giải:** khi chuyển gốc từ parent sang child, khoảng cách tới `size[child]` đỉnh giảm 1, còn tới `n-size[child]` đỉnh tăng 1; tổng biến đổi bằng `n-2*size[child]`.
+**Question 14.** Why is `sumDistance[child]=sumDistance[parent]+n-2*size[child]` in distance rerooting? **Solution:** moving the root from parent to child reduces distances to `size[child]` vertices by 1 and increases distances to `n-size[child]` vertices by 1; the net change is `n-2*size[child]`.
 
-**Câu 15.** Với cây 7 đỉnh ở mục 1, phủ đỉnh tối thiểu cần bao nhiêu đỉnh? **Lời giải:** 2; chọn `{1,2}` phủ đủ cả sáu cạnh, và không thể phủ tất cả bằng một đỉnh.
+**Question 15.** For the 7-vertex tree in Section 1, how many vertices are in a minimum vertex cover? **Solution:** 2; picking `{1,2}` covers all six edges, and no single vertex can cover all edges.
 
-## 15. Checklist triển khai tree DP với trạng thái ở gốc cây con
+## 15. Implementation Checklist for Subtree-Root Tree DP
 
-1. **Đầu vào đúng là cây?** Nếu là rừng hoặc đồ thị tổng quát, có cần xử lý từng thành phần hay thuật toán khác?
-2. **Đã chọn root và xây parent/children đúng chưa?** Không duyệt cha như một con.
-3. **Trạng thái `dp[u][state]` mang ý nghĩa chính xác gì?** Điều kiện liên quan tới việc u được chọn/bỏ/nhận một nhãn là gì?
-4. **Có bao nhiêu thông tin phải truyền qua cạnh cha–con?** Chỉ một bit chọn/bỏ hay còn ngân sách, màu, số lượng?
-5. **Lá được khởi tạo đúng chưa?** Tổng rỗng bằng 0, tích rỗng bằng 1 nếu đang đếm cách; các ràng buộc đặc biệt phải nhất quán.
-6. **Công thức tổng hợp con có đúng ngữ nghĩa không?** Chọn u ⇒ con bị bỏ trong tập độc lập, nhưng lại cho phép con tùy ý trong phủ đỉnh.
-7. **Thứ tự xử lý bảo đảm con trước cha chưa?** Dùng postorder hoặc đảo thứ tự cha-trước-con.
-8. **Đáp án ở gốc là max/min/tổng của các trạng thái nào?** Không mặc định chọn gốc.
-9. **Có cần phục dựng lựa chọn không?** Lưu đủ `take/skip` và trạng thái cha hoặc thông tin gộp bổ sung.
-10. **Có trọng số âm, đáp án bằng 0 hoặc trường hợp n=0 không?** Xác định tập rỗng có hợp lệ.
-11. **Có giới hạn chiều cao cây hoặc độ lớn trọng số không?** Cân nhắc duyệt lặp, `long`/`BigInteger` và tràn số.
-12. **Độ phức tạp tính theo số cạnh, số trạng thái và chi phí gộp chưa?** Với hai trạng thái và phép cộng mỗi cạnh, là O(n).
-13. **Đã thử cây dây, cây sao, một đỉnh, nhiều đỉnh đồng trọng số, toàn số âm và dữ liệu sai cấu trúc chưa?** Các ca này dễ phát hiện thiếu trạng thái hoặc lỗi duyệt.
+1. **Is the input truly a tree?** If it is a forest or general graph, must you handle each component or use another algorithm?
+2. **Are the root and parent/children relationships built properly?** Never traverse a parent as a child.
+3. **What exact condition does `dp[u][state]` represent?** How does the state constrain u being taken, skipped, or labeled?
+4. **How much information must cross a parent–child edge?** Just one take/skip bit, or also budgets, colors, counts?
+5. **Are leaves initialized properly?** Empty sum is 0, empty product is 1 when counting; special constraints must be consistent.
+6. **Do child combination formulas match the semantics?** Taking u ⇒ children skipped in independent set, but children free in vertex cover.
+7. **Does evaluation order guarantee children before parent?** Use postorder or reverse parent-before-child order.
+8. **Which states at the root determine the final answer (max/min/sum)?** Do not assume the root is always taken.
+9. **Is solution reconstruction required?** Keep `take/skip` and parent state or extra merge metadata.
+10. **Are negative weights, zero answers, or n=0 possible?** Clarify whether the empty set is valid.
+11. **Are there tree-height or weight-magnitude limits?** Consider iterative traversal, `long`/`BigInteger`, and overflow checks.
+12. **Have you analyzed complexity in terms of edges, states, and merge cost?** With two states and O(1) additions per edge, it is O(n).
+13. **Have you tested path trees, star trees, single-vertex trees, tied weights, all-negative weights, and invalid graphs?** These cases quickly expose missing states or traversal bugs.
 
-**Ghi nhớ:** tree DP không bắt đầu từ việc “ghi nhớ đáp án toàn cây” mà từ việc **tóm tắt bài toán của mỗi cây con bằng những trạng thái đủ thông tin để kết hợp với cha**. Với tập đỉnh độc lập, đó là hai trạng thái `take[u]` và `skip[u]`; xử lý con trước cha và dùng đúng điều kiện cạnh giúp biến bài toán có `2^n` khả năng chọn thành lời giải **O(n)** trên cây.
+**Takeaway:** tree DP does not start from "memorizing the whole-tree answer," but from **summarizing each subtree with states sufficient to combine with its parent**. For maximum-weight independent set, those are `take[u]` and `skip[u]`; processing children before parents and enforcing the edge constraint turns a `2^n` subset search into an **O(n)** tree solution.

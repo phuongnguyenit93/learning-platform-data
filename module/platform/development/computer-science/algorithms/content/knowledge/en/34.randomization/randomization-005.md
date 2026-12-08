@@ -1,82 +1,82 @@
-# Lấy mẫu có hoàn lại và không hoàn lại
+# Sampling With Replacement and Without Replacement
 
-**Lấy mẫu ngẫu nhiên** (*random sampling*) là việc chọn một số phần tử từ một **quần thể** (*population*) theo một quy luật xác suất xác định. Trong thuật toán ngẫu nhiên hóa, hai mô hình cơ bản là **lấy mẫu có hoàn lại** (*sampling with replacement*) và **lấy mẫu không hoàn lại** (*sampling without replacement*). Chỉ thay đổi một quy tắc nhỏ — một phần tử có được đưa trở lại tập có thể chọn hay không — nhưng phân phối kết quả, tính độc lập, số lượng phần tử có thể lấy và thuật toán triển khai đều thay đổi đáng kể.
+**Random sampling** is the process of selecting a number of elements from a **population** according to a well-defined probability rule. In randomized algorithms, the two fundamental models are **sampling with replacement** and **sampling without replacement**. Changing just one small rule — whether an element is returned to the eligible pool or not — substantially alters the output distribution, independence, the maximum number of elements that can be drawn, and the implementation algorithms.
 
-Bài học tập trung vào **lấy mẫu đồng đều** (*uniform sampling*): mỗi vị trí hợp lệ của nguồn có cùng cơ hội được chọn. Để phân biệt thật rõ các đối tượng, ta dùng hai khái niệm:
+This lesson focuses on **uniform sampling**: each valid position in the source has the same chance of being chosen. To distinguish objects cleanly, we use two concepts:
 
-- **Quần thể** là n vị trí/chỉ số phân biệt \(0,1,\ldots,n-1\). Hai vị trí có thể chứa **cùng giá trị** nhưng vẫn là hai phần tử nguồn khác nhau.
-- **Cỡ mẫu** k là số lần chọn hoặc số vị trí cần lấy. Trong mô hình **có hoàn lại**, k có thể lớn hơn n. Trong mô hình **không hoàn lại**, phải có \(0\le k\le n\).
+- **Population**: n distinct positions/indices \(0,1,\ldots,n-1\). Two positions may hold the **same value** yet remain two different source elements.
+- **Sample size** k: the number of draws or positions to pick. In the **with-replacement** model, k may exceed n. In the **without-replacement** model, we must have \(0\le k\le n\).
 
-Sau khi hiểu phân phối xác suất, ta sẽ cài đặt **lấy mẫu có hoàn lại**, **partial Fisher–Yates shuffle**, **reservoir sampling cho dữ liệu luồng** và **thuật toán Floyd chọn k chỉ số phân biệt**, phân tích tính đồng đều của từng phương pháp, tính toán xác suất và phương sai, lưu ý các trường hợp không đồng đều (*weighted sampling*), mã **Java 17+ độc lập** có hạt giống ngẫu nhiên cố định, kết quả chạy xác định và các kiểm thử liệt kê toàn bộ trường hợp nhỏ.
+After understanding the probability distributions, we will implement **sampling with replacement**, **partial Fisher–Yates shuffle**, **reservoir sampling for streaming data**, and **Floyd’s algorithm for picking k distinct indices**, analyze each method’s uniformity, compute probabilities and variances, note non-uniform cases (*weighted sampling*), provide **standalone Java 17+ code** with fixed random seeds, deterministic run outputs, and exhaustive verification tests for small cases.
 
-## 1. Mô hình bài toán và thuật ngữ
+## 1. Problem model and terminology
 
-Giả sử ta có một danh sách nguồn:
+Suppose we have a source list:
 
 ~~~text
 index:    0  1  2  3  4
 value:    A  B  C  D  E
 ~~~
 
-Quần thể có **n=5 vị trí phân biệt**. Ta muốn lấy k phần tử.
+The population has **n=5 distinct positions**. We want to take k elements.
 
-**Có hoàn lại:** sau khi chọn một vị trí, vị trí đó tiếp tục được phép xuất hiện ở lần chọn sau. Ví dụ lấy k=4:
+**With replacement:** after picking a position, that position remains eligible to appear in subsequent draws. For example, taking k=4:
 
 ~~~text
 [A, C, A, E]
 ~~~
 
-Giá trị A được chọn hai lần, hoàn toàn hợp lệ.
+The value A was selected twice, completely valid.
 
-**Không hoàn lại:** sau khi chọn một vị trí, vị trí đó bị loại khỏi những vị trí còn có thể chọn trong cùng lượt lấy mẫu. Ví dụ:
+**Without replacement:** after picking a position, that position is excluded from the remaining eligible positions within the same sampling run. For example:
 
 ~~~text
 [D, A, C]
 ~~~
 
-Ba vị trí khác nhau. Nếu nguồn chỉ có 5 vị trí, không thể lấy 6 vị trí khác nhau.
+Three distinct positions. If the source only has 5 positions, 6 distinct positions cannot be drawn.
 
-### “Hoàn lại” không có nghĩa phải sửa danh sách gốc
+### “Replacement” does not mean mutating the original list
 
-Hai mô hình là **quy luật chọn**, không phải yêu cầu thực sự xóa/chèn phần tử của danh sách.
+The two models are **selection rules**, not a requirement to physically delete or insert list elements.
 
-- Lấy mẫu có hoàn lại có thể chỉ gọi `rng.nextInt(n)` nhiều lần.
-- Lấy mẫu không hoàn lại có thể hoán vị một **bản sao** của danh sách hoặc giữ một `Set<Integer>` chứa chỉ số đã chọn.
-- Cả hai đều có thể **không làm thay đổi nguồn**, như mã Java trong bài.
+- Sampling with replacement can simply call `rng.nextInt(n)` multiple times.
+- Sampling without replacement can permute a **copy** of the list or maintain a `Set<Integer>` of chosen indices.
+- Both can **leave the source unmodified**, as in the Java code of this lesson.
 
-### Mẫu có thứ tự và mẫu không có thứ tự
+### Ordered samples vs. unordered samples
 
-Nếu kết quả là dãy theo thứ tự rút, `[A,B]` và `[B,A]` là **hai kết quả khác nhau**.
+If the result is a sequence in draw order, `[A,B]` and `[B,A]` are **two distinct outcomes**.
 
-Nếu chỉ quan tâm đến **tập vị trí được chọn**, `{A,B}` và `{B,A}` là **một kết quả**. Cần thống nhất điều này trước khi đếm số kết quả hoặc kiểm phân phối.
+If only the **set of chosen positions** matters, `{A,B}` and `{B,A}` are **one outcome**. This must be agreed upon before counting outcomes or checking distributions.
 
-Trong bài, `withReplacement` và `withoutReplacement` trả **dãy theo thứ tự chọn**; `floydIndices` trả **tập chỉ số được sắp tăng** (không cam kết thứ tự rút). `reservoirSample` trả một danh sách chứa tập mẫu đồng đều, nhưng **thứ tự trong reservoir không phải thứ tự xuất hiện ban đầu và không được coi là một hoán vị ngẫu nhiên đồng đều**.
+In this lesson, `withReplacement` and `withoutReplacement` return **sequences in selection order**; `floydIndices` returns **an ascending-sorted set of indices** (not guaranteeing draw order). `reservoirSample` returns a list holding a uniform sample set, yet **the order inside the reservoir is not the original arrival order and must not be treated as a uniform random permutation**.
 
-## 2. Lấy mẫu có hoàn lại: độc lập giữa các lượt
+## 2. Sampling with replacement: independence across draws
 
-Với quần thể n vị trí, mỗi lượt lấy một chỉ số:
+With a population of n positions, each round draws an index:
 
 \[
 I_t\sim\mathrm{Uniform}\{0,\ldots,n-1\}.
 \]
 
-Vì sau khi chọn tập có thể chọn **không đổi**, nên khi sử dụng các phép rút ngẫu nhiên độc lập:
+Because the eligible set **does not change** after picking, when using independent random draws:
 
 \[
-\boxed{P(I_t=i)=1/n\quad\text{ở mọi lượt }t.}
+\boxed{P(I_t=i)=1/n\quad\text{at every draw }t.}
 \]
 
-Và:
+And:
 
 \[
 \boxed{P(I_1=i_1,\ldots,I_k=i_k)=\left(\frac1n\right)^k.}
 \]
 
-Một dãy độ dài k có **n^k khả năng có thứ tự**, mỗi dãy xác suất bằng \(1/n^k\).
+A sequence of length k has **n^k ordered possibilities**, each sequence having probability \(1/n^k\).
 
-### Ví dụ n=3, k=2
+### Example n=3, k=2
 
-Với quần thể [A,B,C], có đúng **9 dãy kết quả**:
+With population [A,B,C], there are exactly **9 outcome sequences**:
 
 ~~~text
 (A,A) (A,B) (A,C)
@@ -84,37 +84,37 @@ Với quần thể [A,B,C], có đúng **9 dãy kết quả**:
 (C,A) (C,B) (C,C)
 ~~~
 
-Mỗi dãy xác suất **1/9**.
+Each sequence has probability **1/9**.
 
-Ba kết quả (A,A), (B,B), (C,C) có lặp; vì vậy xác suất hai lượt lấy trùng nhau là:
+Three outcomes (A,A), (B,B), (C,C) have repeats; thus the probability that two draws match is:
 
 \[
 \boxed{P(I_1=I_2)=3/9=1/3.}
 \]
 
-Đó là tính chất đúng của mẫu có hoàn lại, **không phải lỗi của bộ sinh ngẫu nhiên**.
+That is a proper property of sampling with replacement, **not a bug in the RNG**.
 
-### Khi k lớn hơn n
+### When k is greater than n
 
-Với n=5 và k=9, mô hình có hoàn lại vẫn hợp lệ. Theo nguyên lý Dirichlet, trong 9 lượt phải có ít nhất một vị trí được chọn nhiều lần.
+With n=5 and k=9, the with-replacement model remains valid. By the pigeonhole principle, among 9 draws at least one position must be picked more than once.
 
-Lấy mẫu có hoàn lại thường phù hợp khi:
+Sampling with replacement is commonly suited for:
 
-- Mô phỏng các phép thử độc lập từ cùng một phân phối.
-- Thực hiện **bootstrap** trên một tập dữ liệu.
-- Chọn phần tử thử nghiệm nhiều lần mà không muốn loại trừ lựa chọn đã dùng.
-- Ước lượng Monte Carlo dựa trên các quan sát độc lập có cùng phân phối.
+- Simulating independent trials from the same distribution.
+- Performing **bootstrap** resampling on a dataset.
+- Selecting test items repeatedly without excluding already used choices.
+- Monte Carlo estimation based on independent identically distributed observations.
 
-## 3. Lấy mẫu không hoàn lại: phụ thuộc giữa các lượt
+## 3. Sampling without replacement: dependence across draws
 
-Với mẫu **không hoàn lại đồng đều**, ta chọn đều trong những vị trí **còn lại**:
+With **uniform sampling without replacement**, we draw uniformly from the **remaining** positions:
 
-- Lượt đầu: n lựa chọn, mỗi lựa chọn xác suất 1/n.
-- Lượt hai: n−1 lựa chọn còn lại, xác suất có điều kiện 1/(n−1).
-- Lượt ba: n−2 lựa chọn còn lại.
-- Cứ thế tới lượt k, với k≤n.
+- First draw: n choices, each with probability 1/n.
+- Second draw: n−1 remaining choices, conditional probability 1/(n−1).
+- Third draw: n−2 remaining choices.
+- Continuing up to draw k, with k≤n.
 
-Đối với một dãy **k chỉ số phân biệt** có thứ tự, xác suất:
+For an ordered sequence of **k distinct indices**, the probability is:
 
 \[
 \boxed{
@@ -123,31 +123,31 @@ P(I_1=i_1,\ldots,I_k=i_k)
 }
 \]
 
-Số dãy có thứ tự là:
+The number of ordered sequences is:
 
 \[
 \boxed{P(n,k)=\frac{n!}{(n-k)!}.}
 \]
 
-Mỗi dãy hợp lệ có xác suất \(1/P(n,k)\).
+Each valid sequence has probability \(1/P(n,k)\).
 
-Nếu không quan tâm thứ tự chọn, số tập con k phần tử là:
+If selection order does not matter, the number of k-element subsets is:
 
 \[
 \boxed{\binom nk=\frac{n!}{k!(n-k)!}.}
 \]
 
-Mỗi tập con được chọn với xác suất:
+Each subset is chosen with probability:
 
 \[
 \boxed{1/\binom nk}.
 \]
 
-Vì một tập con k phần tử có đúng k! thứ tự rút và mọi thứ tự hợp lệ có xác suất như nhau, nên phương pháp rút đều liên tiếp **tạo tập con đồng đều**.
+Because a k-element subset has exactly k! draw orders and every valid order is equally likely, sequential uniform drawing **produces uniform subsets**.
 
-### Ví dụ n=3, k=2
+### Example n=3, k=2
 
-Các dãy có thứ tự:
+Ordered sequences:
 
 ~~~text
 (A,B) (A,C)
@@ -155,88 +155,88 @@ Các dãy có thứ tự:
 (C,A) (C,B)
 ~~~
 
-Có **3×2=6** dãy, mỗi dãy xác suất 1/6.
+There are **3×2=6** sequences, each with probability 1/6.
 
-Các tập không thứ tự:
+Unordered sets:
 
 ~~~text
 {A,B} {A,C} {B,C}
 ~~~
 
-Có 3 tập, mỗi tập xác suất **1/3**.
+There are 3 sets, each with probability **1/3**.
 
-**Điểm quan trọng:** hai lần rút không còn **độc lập**. Nếu lượt đầu là A, xác suất lượt hai cũng là A bằng 0, không còn là 1/3.
+**Key point:** two draws are no longer **independent**. If the first draw is A, the probability the second draw is also A is 0, no longer 1/3.
 
-## 4. Bảng so sánh hai quy luật
+## 4. Comparison table of the two rules
 
-| Tiêu chí | Có hoàn lại | Không hoàn lại |
+| Criterion | With replacement | Without replacement |
 |---|---|---|
-| Một vị trí có thể xuất hiện nhiều lần? | Có | Không |
-| Giới hạn cỡ mẫu | k≥0, nguồn phải không rỗng nếu k>0 | 0≤k≤n |
-| Phân phối ở mỗi lần rút | 1/n trên toàn bộ n vị trí | 1/(số vị trí chưa chọn) |
-| Các lượt độc lập? | Có trong mô hình rút độc lập | Không |
-| Số dãy có thứ tự | \(n^k\) | \(n!/(n-k)!\) |
-| Số tập con k phần tử | Không phải cách đếm đúng cho dãy cho phép lặp | \(\binom nk\) |
-| Có thể chọn mọi vị trí đúng một lần nếu k=n? | Không bảo đảm | Có, chắc chắn |
-| Thuật toán thường dùng | k lần chọn chỉ số ngẫu nhiên | Partial Fisher–Yates, reservoir, Floyd |
-| Dữ liệu luồng không biết trước n | Có thể cần bộ lưu/định nghĩa truy cập khác | Reservoir dùng O(k) nhớ |
-| Ví dụ ứng dụng | Bootstrap, rút độc lập, mô phỏng | Chia tập dữ liệu, chọn người không lặp, mẫu khảo sát |
+| Can one position appear multiple times? | Yes | No |
+| Sample size bounds | k≥0, source must be nonempty if k>0 | 0≤k≤n |
+| Distribution per draw | 1/n over all n positions | 1/(number of unchosen positions) |
+| Are draws independent? | Yes under independent draw model | No |
+| Number of ordered sequences | \(n^k\) | \(n!/(n-k)!\) |
+| Number of k-element subsets | Not the right count for sequences allowing repeats | \(\binom nk\) |
+| Guaranteed to pick all positions once if k=n? | Not guaranteed | Yes, guaranteed |
+| Common algorithms | k random index draws | Partial Fisher–Yates, reservoir, Floyd |
+| Streaming data with unknown n | May need buffer/different access definition | Reservoir uses O(k) memory |
+| Example applications | Bootstrap, independent draws, simulation | Dataset splitting, non-repeating participant selection, survey sampling |
 
-### Với hoàn lại, “không quan tâm thứ tự” là **đa tập**
+### With replacement, “ignoring order” yields a **multiset**
 
-Nếu chỉ quan tâm những giá trị đã lấy, mẫu có hoàn lại là **multiset** (đa tập), không phải một tập con thông thường. Các đa tập không có xác suất bằng nhau.
+If only the chosen values/counts matter, a with-replacement sample is a **multiset**, not an ordinary subset. Multisets do not have equal probabilities.
 
-Với k=2, n=3:
+For k=2, n=3:
 
-- Đa tập {A,A} chỉ ứng với **một** dãy (A,A), xác suất 1/9.
-- Đa tập {A,B} ứng với **hai** dãy (A,B) và (B,A), xác suất 2/9.
+- Multiset {A,A} corresponds to only **one** sequence (A,A), probability 1/9.
+- Multiset {A,B} corresponds to **two** sequences (A,B) and (B,A), probability 2/9.
 
-Với số lần xuất hiện \(c_1,\ldots,c_n\), tổng \(c_i=k\), xác suất của đa tập tương ứng là:
+With occurrence counts \(c_1,\ldots,c_n\), summing to \(c_i=k\), the probability of the corresponding multiset is:
 
 \[
 \boxed{\frac{k!}{c_1!\cdots c_n!}\frac1{n^k}.}
 \]
 
-Không được tuyên bố “mọi đa tập k phần tử đều đồng xác suất” chỉ vì mỗi lượt có hoàn lại chọn đều.
+Do not claim “every k-element multiset is equiprobable” just because each with-replacement draw is uniform.
 
-## 5. Xác suất một phần tử xuất hiện trong mẫu
+## 5. Probability that an element appears in the sample
 
-Xét một **vị trí nguồn cụ thể** i.
+Consider a **specific source position** i.
 
-### Có hoàn lại
+### With replacement
 
-Xác suất **không** chọn i trong một lượt là \(1-1/n\). Do các lượt độc lập:
+The probability of **not** picking i in one draw is \(1-1/n\). By independence across draws:
 
 \[
-P(\text{i không bao giờ xuất hiện})
+P(\text{i never appears})
 =\left(1-\frac1n\right)^k.
 \]
 
-Vì vậy:
+Therefore:
 
 \[
 \boxed{
-P(\text{i xuất hiện ít nhất một lần})
+P(\text{i appears at least once})
 =1-\left(1-\frac1n\right)^k.
 }
 \]
 
-Số lần i xuất hiện trong k lượt có phân phối nhị thức:
+The number of times i appears in k draws follows a binomial distribution:
 
 \[
 C_i\sim\operatorname{Binomial}(k,1/n),
 \]
 
-với:
+with:
 
 \[
 E[C_i]=\frac kn,\quad
 \operatorname{Var}(C_i)=k\frac1n\left(1-\frac1n\right).
 \]
 
-### Không hoàn lại
+### Without replacement
 
-Vì mọi tập con k vị trí đều đồng xác suất, xác suất i được chọn là:
+Since all k-position subsets are equiprobable, the probability i is chosen is:
 
 \[
 P(i\in S)
@@ -244,41 +244,41 @@ P(i\in S)
 =\boxed{\frac kn}.
 \]
 
-Biến chỉ báo \(Z_i=1\) nếu i được chọn, bằng 0 nếu không, có:
+The indicator variable \(Z_i=1\) if i is selected, and 0 otherwise, has:
 
 \[
 E[Z_i]=k/n.
 \]
 
-Vì vị trí không thể chọn hai lần, **không có biến “số lần xuất hiện” lớn hơn 1** cho một vị trí cụ thể.
+Because a position cannot be chosen twice, there is **no “occurrence count” > 1** for a specific position.
 
-### Ví dụ n=5, k=2
+### Example n=5, k=2
 
-Có hoàn lại:
-
-\[
-P(i\text{ xuất hiện})=1-(4/5)^2=9/25=0.36.
-\]
-
-Không hoàn lại:
+With replacement:
 
 \[
-P(i\text{ xuất hiện})=2/5=0.4.
+P(i\text{ appears})=1-(4/5)^2=9/25=0.36.
 \]
 
-Sự khác biệt có nghĩa: với cùng hai lần rút, mô hình có hoàn lại đôi khi “phí” một lượt để chọn lại chính phần tử cũ.
+Without replacement:
 
-## 6. Số phần tử phân biệt và bài toán trùng mẫu
+\[
+P(i\text{ appears})=2/5=0.4.
+\]
 
-Với mẫu có hoàn lại từ n vị trí, đặt \(D\) là **số vị trí nguồn khác nhau** đã xuất hiện sau k lượt.
+The difference makes sense: with the same two draws, the with-replacement model sometimes “spends” a draw re-picking the exact same element.
 
-Đặt \(Z_i=1\) nếu vị trí i từng được chọn. Khi đó:
+## 6. Number of distinct elements and the duplicate-sample problem
+
+With replacement from n positions, let \(D\) be the **number of distinct source positions** that appeared after k draws.
+
+Let \(Z_i=1\) if position i was ever picked. Then:
 
 \[
 D=\sum_{i=0}^{n-1}Z_i.
 \]
 
-Theo tính tuyến tính của kỳ vọng:
+By linearity of expectation:
 
 \[
 \boxed{
@@ -286,46 +286,46 @@ E[D]=n\left[1-\left(1-\frac1n\right)^k\right].
 }
 \]
 
-Công thức này **không đòi hỏi các Z_i độc lập**, vì kỳ vọng của tổng luôn bằng tổng kỳ vọng khi các kỳ vọng tồn tại.
+This formula **does not require the Z_i to be independent**, since the expectation of a sum always equals the sum of expectations when expectations exist.
 
-Với mẫu không hoàn lại và k≤n:
+Without replacement and k≤n:
 
 \[
 \boxed{D=k}
 \]
 
-nếu đếm **vị trí nguồn** phân biệt.
+when counting distinct **source positions**.
 
-### Xác suất hoàn toàn không có lặp khi có hoàn lại
+### Probability of zero repeats under replacement
 
-Nếu k≤n:
+If k≤n:
 
 \[
 \boxed{
-P(\text{k lượt đều khác nhau})
+P(\text{all k draws are distinct})
 =\frac{n(n-1)\cdots(n-k+1)}{n^k}
 =\prod_{j=0}^{k-1}\left(1-\frac jn\right).
 }
 \]
 
-Nếu k>n thì xác suất này bằng 0. Xác suất có ít nhất một lần lặp là 1 trừ xác suất không lặp.
+If k>n then this probability is 0. The probability of at least one repeat is 1 minus the no-repeat probability.
 
-### Liên hệ với nghịch lý ngày sinh
+### Connection to the birthday paradox
 
-Ngay cả khi k nhỏ hơn n khá nhiều, xác suất trùng có thể không nhỏ. Cùng một cấu trúc xác suất xuất hiện trong **nghịch lý ngày sinh**: chọn k “ngày sinh” độc lập trong n khả năng và hỏi có cặp trùng hay không.
+Even when k is much smaller than n, the collision probability can be substantial. The exact same probability structure appears in the **birthday paradox**: picking k independent “birthdays” out of n possibilities and asking whether any pair collides.
 
-Trong thực hành, muốn chắc chắn **không chọn trùng vị trí**, không nên dựa vào việc “k còn nhỏ so với n” nếu đề yêu cầu tính không lặp tuyệt đối. Hãy dùng đúng thuật toán **không hoàn lại**.
+In practice, if you must guarantee **no duplicate positions**, do not rely on “k is small relative to n” when the specification demands strict uniqueness. Use a proper **without-replacement** algorithm.
 
-## 7. Lấy mẫu có hoàn lại: thuật toán O(k)
+## 7. Sampling with replacement: O(k) algorithm
 
-Với mảng/list truy cập ngẫu nhiên `population` dài n, mỗi lượt:
+For a random-access array/list `population` of length n, each step:
 
-1. Rút chỉ số j đồng đều trong \([0,n)\).
-2. Thêm `population[j]` vào kết quả.
-3. **Không xóa, không đánh dấu** vị trí vừa chọn.
-4. Lặp k lần.
+1. Draw index j uniformly in \([0,n)\).
+2. Append `population[j]` to the result.
+3. **Do not remove or mark** the chosen position.
+4. Repeat k times.
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 sampleWithReplacement(population, k, rng):
@@ -340,37 +340,37 @@ sampleWithReplacement(population, k, rng):
     return result
 ~~~
 
-**Tính đúng:** ở mỗi lượt, j lấy đều từ n chỉ số, nguồn không bị thay đổi, nên mỗi chỉ số có xác suất 1/n. Nếu bộ sinh tạo các lượt ngẫu nhiên độc lập lý tưởng, dãy kết quả có đúng phân phối tích \(1/n^k\).
+**Correctness:** at each step, j is drawn uniformly from n indices and the source is untouched, so each index has probability 1/n. If the generator provides ideal independent draws, the output sequence has the exact product distribution \(1/n^k\).
 
-**Độ phức tạp:** O(k) thời gian và O(k) bộ nhớ cho kết quả; không cần sao chép toàn bộ quần thể.
+**Complexity:** O(k) time and O(k) memory for the result; no need to copy the entire population.
 
-### Rút chỉ số không thiên lệch
+### Drawing indices without bias
 
-Trong Java:
+In Java:
 
 ~~~java
 int j = random.nextInt(population.size());
 ~~~
 
-trả j trong `0..n-1` với phân phối đồng đều theo API. Không nên viết:
+returns j in `0..n-1` uniformly per API contract. Avoid writing:
 
 ~~~java
 int j = Math.abs(random.nextInt()) % n;
 ~~~
 
-vì:
+because:
 
-- `Math.abs(Integer.MIN_VALUE)` vẫn là số âm do tràn int.
-- Phép chia lấy dư trực tiếp có thể gây **modulo bias** khi phạm vi nguồn không chia hết cho n.
-- Bạn đang tự tạo lỗi khó thấy thay vì dùng `nextInt(bound)`.
+- `Math.abs(Integer.MIN_VALUE)` stays negative due to int overflow.
+- Direct modulo division can cause **modulo bias** when the source range is not divisible by n.
+- You are introducing subtle bugs instead of using `nextInt(bound)`.
 
-Để có thể tái lập bài kiểm, hãy truyền một `Random` có **seed cố định** vào hàm. Trong tình huống cần chống dự đoán hoặc có tác động bảo mật, dùng **SecureRandom** thay cho Random; xem phần sau.
+To make tests reproducible, pass a `Random` with a **fixed seed** into the function. In cases requiring unpredictability or security impact, use **SecureRandom** instead of Random; see later sections.
 
-## 8. Không hoàn lại bằng partial Fisher–Yates
+## 8. Without replacement via partial Fisher–Yates
 
-Nếu dữ liệu nằm sẵn trong một `List<T>` dài n và muốn k≤n phần tử **không trùng chỉ số**, một giải pháp dễ kiểm là **partial Fisher–Yates shuffle**.
+If data is already in a `List<T>` of length n and you want k≤n elements with **distinct indices**, an easy-to-verify solution is **partial Fisher–Yates shuffle**.
 
-Thuật toán trên **bản sao** của danh sách:
+Algorithm on a **copy** of the list:
 
 ~~~text
 sampleWithoutReplacement(population, k, rng):
@@ -384,106 +384,106 @@ sampleWithoutReplacement(population, k, rng):
     return copy(a[0 .. k-1])
 ~~~
 
-Sau bước i, phần tử ở vị trí i đã được chọn và không bị động vào trong các bước tiếp theo. Vị trí j được lấy từ các vị trí **chưa chốt** \([i,n-1]\).
+After step i, the element at position i is locked and never touched in subsequent steps. Position j is drawn from the **unfixed** positions \([i,n-1]\).
 
-### Chứng minh tính đồng đều
+### Proof of uniformity
 
-- Bước 0: phần tử bất kỳ có xác suất 1/n được đặt vào a[0].
-- Bước 1: sau khi a[0] đã cố định, phần tử bất kỳ còn lại có xác suất 1/(n−1) vào a[1].
+- Step 0: any element has probability 1/n of being placed at a[0].
+- Step 1: after a[0] is fixed, any remaining element has probability 1/(n−1) of entering a[1].
 - ...
-- Bước k−1: mỗi phần tử còn lại có xác suất 1/(n−k+1).
+- Step k−1: each remaining element has probability 1/(n−k+1).
 
-Do đó mọi **dãy k chỉ số nguồn phân biệt** đều có xác suất:
+Thus every **sequence of k distinct source indices** has probability:
 
 \[
 \boxed{\frac1{n(n-1)\cdots(n-k+1)}}.
 \]
 
-Vì vậy mọi **tập con k vị trí** cũng đồng xác suất sau khi bỏ thứ tự.
+Hence every **k-position subset** is also equiprobable once order is ignored.
 
-### Chạy tay với [A,B,C,D,E]
+### Hand trace on [A,B,C,D,E]
 
-Giả sử k=3:
+Suppose k=3:
 
 ~~~text
-Ban đầu: [A,B,C,D,E]
-i=0, j=4: [E,B,C,D,A]  -> chốt E
-i=1, j=3: [E,D,C,B,A]  -> chốt D
-i=2, j=2: [E,D,C,B,A]  -> chốt C
+Initial:   [A,B,C,D,E]
+i=0, j=4:  [E,B,C,D,A]  -> lock E
+i=1, j=3:  [E,D,C,B,A]  -> lock D
+i=2, j=2:  [E,D,C,B,A]  -> lock C
 
-Kết quả theo thứ tự rút: [E,D,C]
+Result in draw order: [E,D,C]
 ~~~
 
-Đây chỉ là **một đường đi minh họa**. Với seed được dùng trong chương trình Java, kết quả cụ thể có thể khác vì trình tự chỉ số j phụ thuộc PRNG.
+This is just **one illustrative path**. With the seed used in the Java program, the concrete output may differ because the sequence of j indices depends on the PRNG.
 
-### Chi phí
+### Cost
 
-- Sao chép nguồn dài n: **O(n)** thời gian và bộ nhớ.
-- Hoán vị k vị trí đầu: O(k) thời gian.
-- Sao chép k kết quả: O(k) bộ nhớ đầu ra.
+- Copying source of length n: **O(n)** time and space.
+- Permuting first k positions: O(k) time.
+- Copying k results: O(k) output space.
 
-Tổng cho bản không sửa nguồn:
+Total for the non-mutating version:
 
 \[
-\boxed{\text{O(n+k) thời gian, O(n+k) bộ nhớ kể cả đầu ra}.}
+\boxed{\text{O(n+k) time, O(n+k) space including output}.}
 \]
 
-Vì k≤n, thường viết gọn thành O(n) thời gian/bộ nhớ; nhưng nêu O(n+k) giúp thấy rõ phần sao chép. Nếu **được phép thay đổi nguồn**, có thể chạy partial Fisher–Yates tại chỗ với O(k) lần swap và O(k) bộ nhớ cho kết quả. Bài dùng bản sao để **không gây tác dụng phụ** cho caller.
+Since k≤n, this is often shortened to O(n) time/space; writing O(n+k) highlights the copying cost. If **mutating the source is allowed**, partial Fisher–Yates can run in place with O(k) swaps and O(k) output space. This lesson uses a copy to **avoid side effects** for the caller.
 
-## 9. Không hoàn lại không đồng nghĩa với giá trị khác nhau
+## 9. Without replacement does not mean distinct values
 
-Đây là lỗi ngữ nghĩa rất hay gặp.
+This is a very common semantic mistake.
 
-Nguồn:
+Source:
 
 ~~~text
 index:  0  1  2  3
 value:  A  A  B  C
 ~~~
 
-Hai vị trí **0 và 1** chứa cùng giá trị A nhưng là **hai đối tượng nguồn khác nhau**.
+Positions **0 and 1** contain the same value A yet are **two different source items**.
 
-Nếu mẫu không hoàn lại chọn các **chỉ số [0,1]**, kết quả theo giá trị là:
+If sampling without replacement picks **indices [0,1]**, the value result is:
 
 ~~~text
 [A, A]
 ~~~
 
-Kết quả này **hoàn toàn hợp lệ** đối với lấy mẫu không hoàn lại theo **vị trí**: không có vị trí nào được chọn hai lần.
+This result is **completely valid** for without-replacement sampling by **position**: no position was picked twice.
 
-Nếu yêu cầu nghiệp vụ là **các giá trị khác nhau theo `equals`**, cần định nghĩa một bài toán khác, chẳng hạn:
+If the business requirement is **distinct values by `equals`**, a different problem must be defined, such as:
 
-1. Loại trùng các giá trị trước, tạo quần thể **giá trị phân biệt** rồi lấy mẫu.
-2. Hoặc gom theo mã định danh (*id*) nếu các phần tử có thuộc tính trùng nhưng đại diện cho các đối tượng thật khác nhau.
-3. Xác định lại phân phối mong muốn: lấy đều trên **vị trí** không giống lấy đều trên **giá trị phân biệt** khi có tần suất lặp.
+1. Deduplicate values first to build a population of **distinct values**, then sample.
+2. Or group by identifier (*id*) if elements share attributes yet represent different real-world entities.
+3. Redefine the target distribution: uniform over **positions** is not uniform over **distinct values** when multiplicities exist.
 
-Không được kiểm “thuật toán lấy mẫu không hoàn lại sai” chỉ vì `new HashSet<>(selectedValues).size()<k` nếu nguồn có các giá trị trùng. Khi kiểm tính không hoàn lại, cần kiểm **chỉ số nguồn** hoặc định danh duy nhất, không chỉ `equals` của giá trị.
+Do not fail a test claiming “without-replacement sampling is buggy” just because `new HashSet<>(selectedValues).size()<k` when the source has duplicate values. When testing the without-replacement invariant, check **source indices** or unique IDs, not just value `equals`.
 
-## 10. Fisher–Yates và những cách làm sai
+## 10. Fisher–Yates and flawed approaches
 
-### A. Sắp xếp bằng comparator ngẫu nhiên
+### A. Sorting with a random comparator
 
-Một cách viết hấp dẫn nhưng **sai**:
+A tempting yet **wrong** snippet:
 
 ~~~java
 list.sort((a, b) -> random.nextBoolean() ? -1 : 1);
 ~~~
 
-Comparator của sort phải có những tính chất thứ tự nhất quán như **phản đối xứng** và **bắc cầu**. Một comparator trả ngẫu nhiên có thể vi phạm chúng, khiến thuật toán sắp xếp không bảo đảm kết quả hoặc thậm chí báo lỗi.
+A sort comparator must obey consistent ordering properties such as **antisymmetry** and **transitivity**. A random comparator can violate them, causing the sorting algorithm to give unreliable results or even throw exceptions.
 
-Muốn hoán vị đồng đều, dùng **Fisher–Yates**, không “sort theo random”.
+For uniform permutations, use **Fisher–Yates**, not “random sort”.
 
-### B. Mỗi lần swap với một vị trí bất kỳ của cả mảng
+### B. Swapping with any arbitrary position in the whole array each time
 
-Nếu ở mỗi i đều rút j từ \([0,n)\) thay vì \([i,n)\), phương pháp “đổi n lần với chỉ số bất kỳ” **không** tạo mọi hoán vị với xác suất bằng nhau nói chung.
+If at every i you draw j from \([0,n)\) instead of \([i,n)\), the “swap n times with arbitrary index” method **does not** generate all permutations with equal probability in general.
 
-Partial Fisher–Yates phải chọn **trong phần chưa chốt** và loại những vị trí đã chọn khỏi các bước tương lai.
+Partial Fisher–Yates must pick **from the unfixed part** and exclude already chosen positions from future steps.
 
-### C. Rút không hoàn lại bằng rejection
+### C. Drawing without replacement via rejection
 
-Có thể lặp rút ngẫu nhiên từ [0,n) rồi chỉ chấp nhận j chưa xuất hiện. Khi k còn nhỏ so với n, cách này thường chạy nhanh và cho mẫu đồng đều nếu rút hoàn toàn đồng đều, nhưng khi k gần n số lần **rút trùng bị bỏ** tăng mạnh.
+One can repeatedly draw randomly from [0,n) and accept j only if not yet seen. When k is small relative to n, this is usually fast and uniform if draws are truly uniform, yet as k approaches n the number of **rejected duplicate draws** grows rapidly.
 
-Số lần thử kỳ vọng để thu đủ k chỉ số là:
+The expected number of trials to collect k distinct indices is:
 
 \[
 \boxed{
@@ -492,24 +492,24 @@ E[\text{draws}]=
 }
 \]
 
-Với k=n, đó là \(n H_n=\Theta(n\log n)\), không phải O(n) như Fisher–Yates. Bởi vậy không nên chọn rejection sampling làm giải pháp mặc định khi k lớn.
+For k=n, that is \(n H_n=\Theta(n\log n)\), not O(n) like Fisher–Yates. Hence rejection sampling should not be the default when k is large.
 
-## 11. Reservoir sampling: lấy mẫu không hoàn lại từ luồng
+## 11. Reservoir sampling: sampling without replacement from a stream
 
-Khi dữ liệu là một **luồng** hoặc `Iterable<T>` không biết trước tổng số phần tử n, ta không thể dễ dàng chọn một chỉ số ngẫu nhiên trong [0,n) trước khi đọc hết luồng.
+When data arrives as a **stream** or `Iterable<T>` whose total element count n is unknown beforehand, we cannot easily draw a random index in [0,n) before reading the entire stream.
 
-**Reservoir sampling** cho phép chọn **k vị trí đồng đều không hoàn lại** chỉ bằng **O(k) bộ nhớ** và duyệt nguồn **một lần**.
+**Reservoir sampling** selects **k uniform positions without replacement** using only **O(k) memory** and **a single pass** over the source.
 
-Quy tắc chuẩn:
+Standard rule:
 
-1. Đưa **k phần tử đầu tiên** vào reservoir.
-2. Khi gặp phần tử thứ t, đếm từ t=1, với t>k:
-   - Rút `j` đồng đều trong \([0,t-1]\).
-   - Nếu `j<k`, **thay** phần tử ở `reservoir[j]` bằng phần tử thứ t.
-   - Nếu `j>=k`, bỏ qua phần tử mới.
-3. Sau khi duyệt hết n phần tử, reservoir chứa một **tập con k vị trí đồng đều**.
+1. Put the **first k elements** into the reservoir.
+2. Upon encountering the t-th element, counting from t=1, with t>k:
+   - Draw `j` uniformly in \([0,t-1]\).
+   - If `j<k`, **replace** the element at `reservoir[j]` with the t-th element.
+   - If `j>=k`, discard the new element.
+3. After reading all n elements, the reservoir contains a **uniform k-position subset**.
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 reservoirSample(stream, k):
@@ -533,75 +533,75 @@ reservoirSample(stream, k):
     return reservoir
 ~~~
 
-### Ví dụ k=2
+### Example k=2
 
-Luồng [A,B,C,D,E]:
+Stream [A,B,C,D,E]:
 
-- Sau A,B: reservoir=[A,B].
-- Gặp C là phần tử thứ 3: chọn j∈[0,2]; với xác suất 2/3, C thay một phần tử trong reservoir.
-- Gặp D là phần tử thứ 4: chọn j∈[0,3]; với xác suất 2/4, D được đưa vào reservoir.
-- Gặp E là phần tử thứ 5: chọn j∈[0,4]; với xác suất 2/5, E được đưa vào reservoir.
+- After A,B: reservoir=[A,B].
+- Seeing C (3rd element): pick j∈[0,2]; with probability 2/3, C replaces an element in the reservoir.
+- Seeing D (4th element): pick j∈[0,3]; with probability 2/4, D enters the reservoir.
+- Seeing E (5th element): pick j∈[0,4]; with probability 2/5, E enters the reservoir.
 
-Không phần tử nào được lựa chọn **hai lần**, vì luồng chỉ đi qua mỗi vị trí nguồn một lần và reservoir chỉ chứa phần tử ở vị trí nguồn đang xét hoặc đã xét.
+No element is picked **twice**, because the stream visits each source position once and the reservoir holds only elements at current or past source positions.
 
-### Chứng minh xác suất bao hàm k/n
+### Proof of k/n inclusion probability
 
-Xét phần tử ở vị trí thứ t.
+Consider the element at position t.
 
-Nếu t≤k, ban đầu nó có mặt chắc chắn trong reservoir; khi xử lý phần tử thứ r>k, xác suất nó **không bị thay** là \(1-1/r=(r-1)/r\). Xác suất nó sống tới cuối n:
+If t≤k, it starts in the reservoir with certainty; when processing the r-th element for r>k, the probability it is **not replaced** is \(1-1/r=(r-1)/r\). Its probability of surviving until the end n:
 
 \[
 \prod_{r=k+1}^{n}\frac{r-1}{r}=\frac kn.
 \]
 
-Nếu t>k, khi xuất hiện, nó được giữ với xác suất k/t. Sau đó sống tới n với xác suất:
+If t>k, when it arrives, it is kept with probability k/t. It then survives to n with probability:
 
 \[
 \prod_{r=t+1}^{n}\frac{r-1}{r}=\frac tn.
 \]
 
-Xác suất cuối:
+Final probability:
 
 \[
 \frac kt\cdot\frac tn=\boxed{\frac kn}.
 \]
 
-Vậy mọi vị trí có xác suất xuất hiện bằng k/n.
+Thus every position has inclusion probability k/n.
 
-### Chứng minh mạnh hơn: mọi tập con đều đồng xác suất
+### Stronger proof: every subset is equiprobable
 
-Chỉ có **xác suất bao hàm bằng nhau** chưa đủ chứng minh các tập con cùng xác suất. Reservoir còn có một chứng minh quy nạp mạnh hơn:
+Equal **inclusion probabilities** alone do not prove all subsets are equally likely. Reservoir sampling has a stronger inductive proof:
 
-Giả sử sau t phần tử, mỗi tập con k vị trí có xác suất \(1/\binom tk\).
+Assume after t elements, every k-position subset has probability \(1/\binom tk\).
 
-- Với một tập S **không chứa phần tử mới**, S tồn tại khi trước đó reservoir chính là S và phần tử mới không thay ai. Xác suất:
+- For a subset S **not containing the new element**, S occurs when the prior reservoir was S and the new element replaced nobody. Probability:
   \[
   \frac1{\binom tk}\frac{t+1-k}{t+1}
   =\frac1{\binom{t+1}k}.
   \]
-- Với một tập S **có chứa phần tử mới**, viết S=T∪{new}, \(|T|=k-1\). Có t−k+1 lựa chọn phần tử cũ x không thuộc T để reservoir trước đó là T∪{x}. Mỗi trạng thái trước có xác suất \(1/\binom tk\), và xác suất x bị thay bởi new là \(1/(t+1)\). Tổng:
+- For a subset S **containing the new element**, write S=T∪{new}, \(|T|=k-1\). There are t−k+1 choices of old element x not in T so that the prior reservoir was T∪{x}. Each prior state had probability \(1/\binom tk\), and the chance x gets replaced by new is \(1/(t+1)\). Total:
   \[
   \frac{t-k+1}{\binom tk(t+1)}
   =\frac1{\binom{t+1}k}.
   \]
 
-Do đó ở mọi thời điểm t≥k, reservoir là **tập con k vị trí đồng đều** của t phần tử đầu.
+Hence at every step t≥k, the reservoir is a **uniform k-position subset** of the first t elements.
 
-### Giới hạn cần nêu rõ
+### Limitations to state clearly
 
-- Cần đọc **hết luồng** để có mẫu đồng đều của toàn bộ luồng.
-- Thời gian **O(n)**, bộ nhớ **O(k)**; phù hợp khi n lớn và k nhỏ.
-- Nếu luồng ngắn hơn k, không thể trả đúng k vị trí phân biệt; phải báo lỗi hoặc có chính sách trả thiếu được ghi rõ.
-- Danh sách reservoir **không nhất thiết theo thứ tự nguồn**.
-- Bản Java minh họa dùng biến đếm `int`; nếu luồng vượt `Integer.MAX_VALUE` phần tử, phải đổi bộ đếm sang long và dùng phép rút chỉ số long có giới hạn đúng, không được để tràn số.
+- Must read the **entire stream** to obtain a uniform sample of the full stream.
+- Time **O(n)**, space **O(k)**; suitable when n is large and k is small.
+- If the stream is shorter than k, k distinct positions cannot be returned; must error or follow a documented short-return policy.
+- The reservoir list is **not necessarily in source order**.
+- The illustrative Java implementation uses an `int` counter; if the stream exceeds `Integer.MAX_VALUE` elements, change the counter to long and use proper bounded long index generation without overflow.
 
-## 12. Thuật toán Floyd: chọn k chỉ số trong miền lớn
+## 12. Floyd’s algorithm: picking k indices in a large range
 
-Nếu mục tiêu là chọn k chỉ số phân biệt trong \([0,n)\), n đã biết nhưng n có thể rất lớn so với k, việc sao chép cả quần thể rồi partial Fisher–Yates tốn O(n) bộ nhớ.
+If the goal is to pick k distinct indices in \([0,n)\), where n is known yet n can be huge compared to k, copying the whole population for partial Fisher–Yates takes O(n) space.
 
-**Thuật toán Floyd** (*Floyd’s algorithm for random sampling*) có thể tạo **một tập con k chỉ số đồng đều** với **O(k)** bộ nhớ kỳ vọng bằng một `HashSet`.
+**Floyd’s algorithm** (*Floyd’s algorithm for random sampling*) can generate **a uniform k-index subset** in **O(k)** expected space using a `HashSet`.
 
-Cách làm, với n và k nguyên, 0≤k≤n:
+Procedure, for integer n and k, 0≤k≤n:
 
 ~~~text
 selected = empty set
@@ -617,90 +617,90 @@ for j = n-k .. n-1:
 return selected
 ~~~
 
-Sau vòng cuối, có đúng k chỉ số phân biệt.
+After the final iteration, there are exactly k distinct indices.
 
-### Ví dụ n=5, k=2
+### Example n=5, k=2
 
-Vòng chạy j=3 rồi j=4:
+Loop runs j=3 then j=4:
 
-- Ở j=3, chọn t∈[0,3], thêm t.
-- Ở j=4, chọn t∈[0,4]. Nếu t chưa được chọn, thêm t; nếu t đã chọn, thêm j=4.
+- At j=3, pick t∈[0,3], add t.
+- At j=4, pick t∈[0,4]. If t is not yet selected, add t; if t is already selected, add j=4.
 
-Tổng số cặp lựa chọn cơ bản của t là **4×5=20**, đều có xác suất 1/20. Có \(\binom52=10\) tập con hai phần tử, và thuật toán ánh xạ đúng **2 đường đi** vào mỗi tập con, nên mỗi tập xuất hiện xác suất 2/20=1/10.
+The total number of primitive choice pairs for t is **4×5=20**, each with probability 1/20. There are \(\binom52=10\) two-element subsets, and the algorithm maps exactly **2 paths** to each subset, so each subset occurs with probability 2/20=1/10.
 
-### Thứ tự kết quả không phải thứ tự rút
+### Output order is not selection order
 
-Bản Java trả các chỉ số **đã sort tăng** cho dễ đọc:
+The Java version returns indices **sorted ascending** for readability:
 
 ~~~text
 [0, 1, 8, 9]
 ~~~
 
-Đây là một **tập chỉ số** được biểu diễn có thứ tự tăng. Không được suy ra “phần tử 0 được rút trước phần tử 1”. Nếu ứng dụng cần **thứ tự rút đồng đều**, hãy trộn ngẫu nhiên k chỉ số đã chọn bằng Fisher–Yates sau đó.
+This is an **index set** displayed in ascending order. Do not infer “element 0 was drawn before element 1”. If the application needs a **uniform selection order**, shuffle the k chosen indices using Fisher–Yates afterwards.
 
-### Độ phức tạp
+### Complexity
 
-Nếu thao tác `HashSet` có thời gian kỳ vọng O(1):
+Assuming `HashSet` operations take O(1) expected time:
 
-- Chọn k chỉ số: O(k) kỳ vọng.
-- Bộ nhớ: O(k).
-- Nếu cần trả danh sách **sắp tăng**: thêm O(k log k) để sort.
+- Selecting k indices: O(k) expected time.
+- Space: O(k).
+- If returning an **ascending-sorted** list: add O(k log k) for sorting.
 
-Vì thế mã demo dùng Floyd cho trường hợp k nhỏ, n lớn, **không cần giữ cả n phần tử**. Nhưng nếu nguồn là những đối tượng không có truy cập theo chỉ số, Floyd chỉ tạo các **chỉ số**; muốn lấy giá trị tại các chỉ số ấy từ một stream vẫn cần duyệt dữ liệu/thiết kế lưu trữ thích hợp.
+Thus the demo uses Floyd when k is small and n is large, **without holding all n elements**. However, if the source consists of non-random-access items, Floyd only produces **indices**; fetching values at those indices from a stream still requires traversing data/proper storage design.
 
-## 13. Chọn thuật toán theo đầu vào
+## 13. Choosing an algorithm based on input
 
-| Yêu cầu | Phương pháp gợi ý | Thời gian | Bộ nhớ phụ, không tính đầu ra |
+| Requirement | Suggested method | Time | Auxiliary space, excluding output |
 |---|---|---|---|
-| k lượt độc lập, có hoàn lại, truy cập List | `nextInt(n)` k lần | O(k) | O(1) |
-| k≤n, không hoàn lại, List có thể copy | Partial Fisher–Yates | O(n+k) | O(n) |
-| k≤n, không hoàn lại, được sửa nguồn | Partial Fisher–Yates tại chỗ | O(k) thao tác swap | O(1) |
-| n chưa biết, dữ liệu một chiều dạng stream | Reservoir sampling | O(n) | O(k) |
-| Chỉ cần k chỉ số từ [0,n), k≪n | Floyd + HashSet | O(k) kỳ vọng; sort O(k log k) | O(k) |
-| Chọn tất cả n vị trí một lần theo thứ tự ngẫu nhiên | Fisher–Yates đầy đủ | O(n) | O(1) nếu tại chỗ |
-| Chỉ cần mẫu **theo xác suất trọng số** | Thuật toán weighted phù hợp | Phụ thuộc phương pháp | Phụ thuộc phương pháp |
-| Đầu vào vô hạn không thể đọc hết | Cần định nghĩa lại “mẫu của toàn bộ luồng” | Không có mẫu đều trên toàn bộ vô hạn dạng đếm được | Tùy định nghĩa |
+| k independent draws, with replacement, List access | `nextInt(n)` k times | O(k) | O(1) |
+| k≤n, without replacement, List copyable | Partial Fisher–Yates | O(n+k) | O(n) |
+| k≤n, without replacement, source mutable | In-place partial Fisher–Yates | O(k) swaps | O(1) |
+| n unknown, one-way stream data | Reservoir sampling | O(n) | O(k) |
+| Need only k indices from [0,n), k≪n | Floyd + HashSet | O(k) expected; sort O(k log k) | O(k) |
+| Select all n positions once in random order | Full Fisher–Yates | O(n) | O(1) if in-place |
+| Need **weighted probability** sampling | Appropriate weighted algorithm | Depends on method | Depends on method |
+| Infinite input that cannot be read completely | Redefine “sample of whole stream” | No uniform sample over countably infinite whole | Depends on definition |
 
-**Không có một phương pháp duy nhất luôn tối ưu**: cách chọn phụ thuộc dữ liệu có truy cập ngẫu nhiên không, n đã biết chưa, k/n nhỏ hay lớn, có được sửa nguồn không, cần thứ tự hay chỉ tập, và yêu cầu tính bảo mật của ngẫu nhiên.
+**No single method is always optimal**: choice depends on whether data supports random access, whether n is known, whether k/n is small or large, whether source mutation is permitted, whether order or only set matters, and randomness security requirements.
 
-## 14. Độc lập, phụ thuộc và phương sai ước lượng
+## 14. Independence, dependence, and estimator variance
 
-Một lý do quan trọng để phân biệt hai mô hình không chỉ là “có lặp hay không”, mà còn là **sai số thống kê của ước lượng**.
+An important reason to distinguish the two models is not merely “repeats vs. no repeats”, but also the **statistical error of estimators**.
 
-Giả sử quần thể hữu hạn có n giá trị thực:
+Suppose a finite population has n real values:
 
 \[
 z_1,z_2,\ldots,z_n.
 \]
 
-Trung bình quần thể:
+Population mean:
 
 \[
 \mu=\frac1n\sum_{i=1}^n z_i.
 \]
 
-Định nghĩa phương sai quần thể theo **mẫu số n**:
+Define population variance with **denominator n**:
 
 \[
 \sigma^2=\frac1n\sum_{i=1}^n(z_i-\mu)^2.
 \]
 
-Lấy k giá trị rồi tính trung bình mẫu \(\bar z\).
+Draw k values and compute the sample mean \(\bar z\).
 
-### Có hoàn lại
+### With replacement
 
-Các lượt rút độc lập cùng phân phối đều, nên:
+Draws are i.i.d. uniform, so:
 
 \[
 E[\bar z]=\mu,\qquad
 \boxed{\operatorname{Var}(\bar z)=\frac{\sigma^2}{k}}
 \]
 
-cho k≥1.
+for k≥1.
 
-### Không hoàn lại
+### Without replacement
 
-Các lượt **không độc lập**: chọn một giá trị làm giảm số lần giá trị ấy có thể xuất hiện trong mẫu. Với lấy mẫu đồng đều không hoàn lại và n>1:
+Draws are **not independent**: picking one value reduces how many times it can appear in the sample. With uniform sampling without replacement and n>1:
 
 \[
 E[\bar z]=\mu,
@@ -713,112 +713,112 @@ E[\bar z]=\mu,
 }
 \]
 
-Hệ số:
+The factor:
 
 \[
 \boxed{\frac{n-k}{n-1}}
 \]
 
-được gọi là một dạng của **hiệu chỉnh quần thể hữu hạn** (*finite population correction*) khi \(\sigma^2\) được định nghĩa với mẫu số n. Với quy ước phương sai \(S^2=\sum(z_i-\mu)^2/(n-1)\), công thức tương đương là:
+is a form of the **finite population correction** when \(\sigma^2\) is defined with denominator n. Under the variance convention \(S^2=\sum(z_i-\mu)^2/(n-1)\), the equivalent formula is:
 
 \[
 \boxed{\operatorname{Var}(\bar z)=\frac{S^2}{k}\left(1-\frac kn\right)}.
 \]
 
-Đừng trộn hai quy ước mẫu số n và n−1 rồi áp sai hệ số điều chỉnh.
+Do not mix the n and n−1 denominator conventions and misapply the correction factor.
 
-### Ví dụ số n=4, k=2
+### Numerical example n=4, k=2
 
-Quần thể [2,4,6,8]:
+Population [2,4,6,8]:
 
 \[
 \mu=5,\qquad
 \sigma^2=((2-5)^2+(4-5)^2+(6-5)^2+(8-5)^2)/4=5.
 \]
 
-Có hoàn lại:
+With replacement:
 
 \[
 \operatorname{Var}(\bar z)=5/2=2.5.
 \]
 
-Không hoàn lại:
+Without replacement:
 
 \[
 \operatorname{Var}(\bar z)=\frac52\frac{4-2}{4-1}
 =\frac53\approx1.6667.
 \]
 
-Khi k=n trong mô hình không hoàn lại, mỗi phần tử nguồn được lấy đúng một lần, nên \(\bar z=\mu\) chắc chắn, **phương sai bằng 0**. Trong mô hình có hoàn lại, k=n không bảo đảm thấy đủ mọi vị trí, nên vẫn có sai số mẫu (trừ khi các giá trị quần thể đều giống nhau).
+When k=n without replacement, every source element is taken once, so \(\bar z=\mu\) with certainty, **variance equals 0**. With replacement, k=n does not guarantee seeing every position, so sampling error remains (unless all population values are equal).
 
-**Trường hợp n=1:** phương sai quần thể bằng 0; công thức có mẫu số n−1 không áp dụng trực tiếp. Với không hoàn lại, k chỉ có thể bằng 0 hoặc 1; khi k=1, trung bình mẫu bằng chính phần tử duy nhất.
+**Case n=1:** population variance is 0; the formula with denominator n−1 does not directly apply. Without replacement, k can only be 0 or 1; when k=1, the sample mean equals the single element.
 
-## 15. Mẫu đồng đều và mẫu có trọng số khác nhau
+## 15. Uniform sampling vs. weighted sampling
 
-Các thuật toán vừa nêu mặc định **mỗi vị trí nguồn có trọng số như nhau**.
+The algorithms above default to **each source position having equal weight**.
 
-Nếu vị trí i có trọng số \(w_i>0\), bài toán **weighted sampling** phải định nghĩa rõ:
+If position i has weight \(w_i>0\), **weighted sampling** must clearly define:
 
-- Có hoàn lại: mỗi lượt chọn i với xác suất \(w_i/\sum_jw_j\), các lượt độc lập khi trọng số cố định.
-- Không hoàn lại: sau khi chọn một vị trí, vị trí ấy bị loại; nếu rút liên tiếp theo trọng số còn lại, xác suất chọn i ở bước tiếp theo là \(w_i/\sum_{\text{còn lại}}w_j\).
-- Có nhiều định nghĩa “mẫu có trọng số không hoàn lại” khác nhau; **xác suất được đưa vào mẫu cuối** nói chung không đơn giản bằng \(k w_i/\sum_jw_j\).
+- With replacement: each draw selects i with probability \(w_i/\sum_jw_j\), draws independent when weights are fixed.
+- Without replacement: after picking a position, it is removed; if drawing sequentially proportional to remaining weights, the probability of picking i next is \(w_i/\sum_{\text{remaining}}w_j\).
+- There are multiple definitions of “weighted sampling without replacement”; the **inclusion probability in the final sample** is generally not simply \(k w_i/\sum_jw_j\).
 
-### Ví dụ trọng số 1,2,3
+### Example with weights 1,2,3
 
-Nếu ba vị trí A,B,C có trọng số [1,2,3], lượt đầu khi có hoàn lại chọn A,B,C với xác suất tương ứng 1/6,2/6,3/6.
+If three positions A,B,C have weights [1,2,3], the first with-replacement draw picks A,B,C with probabilities 1/6,2/6,3/6 respectively.
 
-Nếu rút **không hoàn lại có trọng số** và lượt đầu chọn C, lượt hai chỉ còn A,B với xác suất 1/3 và 2/3. **Không** tiếp tục chọn C ở lượt hai.
+If drawing **weighted without replacement** and the first draw picks C, the second draw has only A,B left with probabilities 1/3 and 2/3. C is **not** eligible in the second draw.
 
-### Thuật toán thích hợp
+### Appropriate algorithms
 
-- Có hoàn lại: dùng phân phối tích lũy + tìm nhị phân, hoặc **alias method** nếu rút rất nhiều lần từ cùng phân phối.
-- Không hoàn lại theo mô hình rút từng bước tỉ lệ trọng số: có thể dùng các **khóa ưu tiên ngẫu nhiên** phù hợp (ví dụ exponential race với khóa \(-\ln(U_i)/w_i\), \(U_i\in(0,1]\), chọn k khóa nhỏ nhất) hoặc cấu trúc duy trì tổng trọng số.
-- Không được áp dụng Fisher–Yates **đồng đều** rồi kỳ vọng nó tự phản ánh trọng số.
+- With replacement: use cumulative distribution + binary search, or the **alias method** when drawing very many times from the same distribution.
+- Without replacement under sequential weight-proportional drawing: use appropriate **random priority keys** (e.g., exponential race with keys \(-\ln(U_i)/w_i\), \(U_i\in(0,1]\), taking the k smallest keys) or a structure maintaining total weight.
+- Do not apply **uniform** Fisher–Yates and expect it to reflect weights automatically.
 
-**Phải xử lý trọng số âm, NaN, vô cực và tổng trọng số bằng 0** trước khi gọi thuật toán weighted. Chọn nhầm mô hình trọng số có thể dẫn đến thiên lệch nghiêm trọng dù mã random hoàn toàn đúng.
+**Negative weights, NaN, infinity, and zero total weight must be handled** before calling a weighted algorithm. Picking the wrong weighted model can introduce severe bias even when the random code is completely bug-free.
 
-## 16. Tính tái lập, nguồn ngẫu nhiên và bảo mật
+## 16. Reproducibility, randomness sources, and security
 
-### Seed cố định để kiểm thử
+### Fixed seeds for testing
 
-Trong Java:
+In Java:
 
 ~~~java
 Random random = new Random(2026L);
 ~~~
 
-Tạo một chuỗi số giả ngẫu nhiên **có thể tái lập** theo thuật toán `java.util.Random`. Điều này hữu ích cho:
+Produces a **reproducible** pseudorandom sequence per the `java.util.Random` algorithm. This is useful for:
 
-- Ví dụ trong tài liệu có đầu ra xác định.
-- Kiểm thử tự động và tái hiện lỗi.
-- So sánh hai cách cài dưới cùng một giả định kiểm thử.
+- Examples in documentation with deterministic outputs.
+- Automated testing and bug reproduction.
+- Comparing two implementations under the same test assumptions.
 
-Tuy nhiên **không sử dụng cùng một đối tượng Random rồi mong các thuật toán trả cùng mẫu**: mỗi thuật toán tiêu thụ số lời gọi PRNG khác nhau. Ví dụ dùng **Random mới với cùng seed** cho mỗi chiến lược để có kết quả riêng ổn định.
+However, **do not pass the same Random object and expect different algorithms to return the same sample**: each algorithm consumes a different number of PRNG calls. For instance, use a **fresh Random with the same seed** for each strategy to keep results independent and stable.
 
-### Seed cố định không bảo đảm chất lượng thống kê hay an toàn
+### A fixed seed does not guarantee statistical quality or security
 
-`java.util.Random` là bộ sinh **giả ngẫu nhiên**; phù hợp để học, mô phỏng và nhiều công việc thông thường nhưng không được thiết kế cho trường hợp đối thủ cố dự đoán kết quả.
+`java.util.Random` is a **pseudorandom** generator; suitable for learning, simulation, and many routine tasks, yet not designed for scenarios where an adversary attempts to predict outputs.
 
-Nếu chọn mã xác thực, rút phần thưởng có giá trị, sinh token, hoặc các tình huống cần tính khó dự đoán, nên dùng **`java.security.SecureRandom`** và thiết kế toàn bộ quy trình an toàn tương ứng.
+When selecting authentication codes, drawing high-value rewards, generating tokens, or scenarios needing unpredictability, use **`java.security.SecureRandom`** and design the entire security workflow accordingly.
 
-**Độc lập toán học** trong mô hình có hoàn lại là một giả định về phân phối lý tưởng. PRNG máy tính với seed hữu hạn là **xác định**; nói “các lượt độc lập” trong chứng minh là nói về mô hình xác suất mà bộ sinh được dùng để mô phỏng, không phải tuyên bố các bit thực sự độc lập theo nghĩa toán học vô hạn.
+**Mathematical independence** in the with-replacement model is an assumption about an ideal distribution. A computer PRNG with a finite seed is **deterministic**; saying “independent draws” in proofs refers to the probability model the generator approximates, not a claim that bits are genuinely independent in an infinite mathematical sense.
 
-### Tránh modulo bias
+### Avoiding modulo bias
 
-Nếu cần chỉ số đều trong \([0,n)\), ưu tiên API `rng.nextInt(n)` thay vì tự lấy `randomNumber % n`. Một API lấy số có giới hạn đúng phải xử lý trường hợp miền PRNG không chia hết cho n, thường bằng một kỹ thuật rejection phù hợp.
+When needing a uniform index in \([0,n)\), prefer the API `rng.nextInt(n)` rather than `randomNumber % n`. A proper bounded generator API handles the case where the PRNG range is not divisible by n, typically via an appropriate rejection technique.
 
-## 17. Java 17+: bốn cách lấy mẫu và kiểm thử độc lập
+## 17. Java 17+: four sampling methods and independent tests
 
-Chương trình **SamplingReplacementDemo.java** dưới đây triển khai:
+The program **SamplingReplacementDemo.java** below implements:
 
-1. **`withReplacement`**: rút k lần độc lập từ n vị trí, cho phép trùng và k>n.
-2. **`withoutReplacement`**: partial Fisher–Yates trên bản sao danh sách, trả k vị trí không lặp theo thứ tự chọn.
-3. **`reservoirSample`**: lấy mẫu không hoàn lại của một `Iterable` theo một lượt duyệt, chỉ giữ O(k) phần tử.
-4. **`floydIndices`**: chọn k chỉ số phân biệt từ [0,n) mà không cần tạo cả n phần tử, trả kết quả được sắp tăng.
-5. Các kiểm thử **liệt kê đúng toàn bộ khả năng** của một số bài toán nhỏ: n=4,k=2 với partial Fisher–Yates, n=5,k=2 với reservoir và Floyd.
-6. **600 bộ test ngẫu nhiên** về độ dài, thành viên hợp lệ, tính duy nhất của chỉ số, và việc không sửa nguồn đầu vào.
+1. **`withReplacement`**: draws k times independently from n positions, allowing repeats and k>n.
+2. **`withoutReplacement`**: partial Fisher–Yates on a copy of the list, returning k distinct positions in draw order.
+3. **`reservoirSample`**: sampling without replacement from an `Iterable` in a single pass, holding only O(k) elements.
+4. **`floydIndices`**: picking k distinct indices from [0,n) without allocating n elements, returning sorted ascending results.
+5. **Exhaustive enumeration tests** for small cases: n=4,k=2 for partial Fisher–Yates, n=5,k=2 for reservoir and Floyd.
+6. **600 randomized test cases** checking length, valid membership, index uniqueness, and non-mutation of the input source.
 
-Mã được thiết kế để học **lấy mẫu đồng đều trên vị trí nguồn**; nó không xử lý weighted sampling hay yêu cầu an toàn mật mã.
+The code is designed for learning **uniform sampling over source positions**; it does not handle weighted sampling or cryptographic security requirements.
 
 ~~~java
 import java.util.ArrayList;
@@ -1190,14 +1190,14 @@ public class SamplingReplacementDemo {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac -encoding UTF-8 SamplingReplacementDemo.java
 java SamplingReplacementDemo
 ~~~
 
-**Stdout xác định với các seed trong chương trình:**
+**Deterministic stdout with the seeds in the program:**
 
 ~~~text
 Population: [A, B, C, D, E]
@@ -1217,260 +1217,260 @@ Oversized no-replacement sample rejected: sample size must be between 0 and popu
 Short stream rejected: stream shorter than requested sample size
 ~~~
 
-**Lưu ý về ví dụ:** hai thuật toán `withoutReplacement` và `reservoirSample` tình cờ trả cùng `[E,B,D]` với cùng seed 2026 trong ví dụ. Điều đó **không** có nghĩa thuật toán cho kết quả giống nhau với mọi seed, cũng không có nghĩa thứ tự reservoir là một hoán vị ngẫu nhiên đồng đều. Điều phải khớp là **phân phối trên tập chỉ số được chọn**, không phải từng kết quả của cùng hạt giống.
+**Note on the example:** `withoutReplacement` and `reservoirSample` happened to return the same `[E,B,D]` with the same seed 2026 in the example. That **does not** mean the two algorithms return the same result for every seed, nor that the reservoir order is a uniform random permutation. What must match is the **distribution over the chosen index set**, not individual outcomes from the same seed.
 
-## 18. Giải thích từng phần quan trọng của mã Java
+## 18. Explaining key parts of the Java code
 
 ### A. With replacement
 
-Hàm rút k chỉ số trong `[0,n)`, không thay đổi nguồn và không ghi nhận những vị trí đã chọn. Đây là lý do phần tử có thể xuất hiện nhiều lần.
+The function draws k indices in `[0,n)`, never mutating the source or recording chosen positions. This is why elements can appear multiple times.
 
-Với k=0, hàm trả danh sách rỗng **kể cả khi quần thể rỗng**. Với k>0 và n=0, hàm báo lỗi thay vì gọi `rng.nextInt(0)`.
+With k=0, the function returns an empty list **even when the population is empty**. With k>0 and n=0, it throws an error instead of calling `rng.nextInt(0)`.
 
 ### B. Partial Fisher–Yates
 
-Hàm tạo `new ArrayList<>(population)` để tránh sửa input. Khi đã chốt a[i] ở vòng i, các vòng sau chỉ rút vị trí từ i+1 trở đi, nên vị trí đã được chọn không thể quay lại.
+The function creates `new ArrayList<>(population)` to avoid mutating the input. Once a[i] is locked in iteration i, later iterations only draw positions from i+1 onward, so a selected position can never return.
 
-Mã trả một **bản sao của subList**, không trả một view phụ thuộc vào danh sách nội bộ sẽ bị thay đổi về sau. Không có `HashSet` trong thuật toán partial shuffle; tính không trùng chỉ số đến từ **cấu trúc hoán vị**.
+The code returns a **copy of the subList**, not a view backed by the internal list that might later mutate. There is no `HashSet` in partial shuffle; index uniqueness comes from the **permutation structure**.
 
 ### C. Reservoir
 
-Hàm chỉ giữ k phần tử, không biết n trước khi duyệt. Khi đã gặp `seen` phần tử, phần tử mới được giữ với xác suất k/seen nếu seen>k.
+The function holds only k elements without knowing n beforehand. After seeing `seen` elements, a new element is kept with probability k/seen when seen>k.
 
-Nếu k=0, mã trả rỗng ngay mà không đọc luồng; đây là một **chính sách API** hợp lệ vì mẫu kích thước 0 không yêu cầu biết n. Nếu k>độ dài luồng, mã ném lỗi **sau khi đọc hết luồng**. Với một nguồn không thể lặp lại, caller cần biết rằng phép thử thất bại đã tiêu thụ luồng.
+If k=0, the code returns empty immediately without reading the stream; this is a valid **API policy** because a size-0 sample does not require knowing n. If k>stream length, the code throws **after exhausting the stream**. For non-repeatable sources, callers should know a failing call consumes the stream.
 
 ### D. Floyd
 
-Hàm chỉ trả chỉ số, không chứa giá trị nguồn. Vì dùng `HashSet`, tính đồng đều là trên **các tập** chỉ số, không phải thứ tự duyệt HashSet. Kết quả được `Collections.sort` để có cách biểu diễn xác định.
+The function returns only indices, not source values. Because it uses a `HashSet`, uniformity is over **sets** of indices, not HashSet iteration order. Results are sorted with `Collections.sort` for deterministic presentation.
 
-Với n là `int` không âm và 0≤k≤n, vòng j chạy từ n−k đến n−1; `j+1` luôn nằm trong `[1,n]` và là một bound hợp lệ cho `Random.nextInt`. Không xây một mảng dài n; đó là lý do phù hợp khi n lớn và k nhỏ.
+With nonnegative `int` n and 0≤k≤n, the loop j runs from n−k to n−1; `j+1` always lies in `[1,n]` and is a valid bound for `Random.nextInt`. It never allocates an array of size n; that is why it fits large n and small k.
 
-### E. Các kiểm thử có cấu trúc
+### E. Structural tests
 
-`verifyPartialShuffleExhaustively` không dựa vào việc “chạy Random rất nhiều lần”. Nó **liệt kê 12 đường đi chỉ số** của partial shuffle với n=4,k=2 và chứng minh mỗi dãy chỉ số khác nhau xuất hiện đúng một lần.
+`verifyPartialShuffleExhaustively` does not rely on “running Random many times”. It **enumerates 12 index paths** of partial shuffle for n=4,k=2 and verifies each distinct index tuple appears exactly once.
 
-`verifyReservoirExhaustively` liệt kê **3×4×5=60** chuỗi quyết định ngẫu nhiên khi n=5,k=2; kiểm mỗi trong \(\binom52=10\) tập con có **đúng 6 đường đi**.
+`verifyReservoirExhaustively` enumerates **3×4×5=60** random decision sequences for n=5,k=2; verifying each of the \(\binom52=10\) subsets has **exactly 6 paths**.
 
-`verifyFloydExhaustively` liệt kê **4×5=20** chuỗi quyết định khi n=5,k=2; kiểm mỗi tập con có đúng **2 đường đi**.
+`verifyFloydExhaustively` enumerates **4×5=20** decision sequences for n=5,k=2; verifying each subset has **exactly 2 paths**.
 
-`verifyRandomizedInvariants` còn thử 600 bộ n,k và các seed khác nhau, kiểm kích thước, thành viên nguồn, không lặp **chỉ số** trong ba phương pháp không hoàn lại, Floyd sorted và nguồn không bị thay đổi.
+`verifyRandomizedInvariants` also tests 600 combinations of n,k and different seeds, checking size, source membership, no repeated **indices** in the three without-replacement methods, sorted Floyd output, and unchanged source.
 
-**Các phép thử liệt kê đầy đủ chỉ chứng minh đúng cho trường hợp n,k nhỏ được liệt kê.** Tính đúng với n,k tổng quát dựa trên **chứng minh xác suất và bất biến** ở các phần trước.
+**Exhaustive tests only prove correctness for the enumerated small n,k cases.** Correctness for general n,k rests on the **probabilistic proofs and invariants** in earlier sections.
 
-## 19. Kiểm nghiệm tính đồng đều và tránh “test may rủi”
+## 19. Verifying uniformity and avoiding “lucky testing”
 
-Kết quả từ PRNG có thể trông ngẫu nhiên nhưng thuật toán vẫn thiên lệch. Ví dụ sort với comparator random có thể cho một số thứ tự nhiều hơn những thứ tự khác.
+Outputs from a PRNG can look random while the algorithm remains biased. For example, sorting with a random comparator can favor some orderings over others.
 
-Một chiến lược QA mạnh nên kết hợp:
+A strong QA strategy combines:
 
-1. **Chứng minh phân phối:** như xác suất \(1/P(n,k)\) của partial Fisher–Yates và \(\binom nk^{-1}\) của reservoir/Floyd.
-2. **Liệt kê toàn bộ các lựa chọn ngẫu nhiên nhỏ:** đếm tần suất chính xác của từng kết quả.
-3. **Kiểm bất biến:** đúng kích thước, các chỉ số hợp lệ, không trùng chỉ số nếu không hoàn lại, nguồn không bị thay đổi nếu API hứa điều đó.
-4. **Kiểm thống kê với nhiều seed:** tần suất thực nghiệm phải gần phân phối lý thuyết trong sai số lấy mẫu hợp lý; kiểm kiểu này là **bằng chứng thực nghiệm**, không phải chứng minh.
-5. **Kiểm biên:** n=0, n=1, k=0, k=1, k=n, k>n, nguồn có giá trị trùng, nguồn rất lớn, luồng ngắn và dữ liệu đầu vào bất hợp lệ.
+1. **Distribution proof:** such as probability \(1/P(n,k)\) for partial Fisher–Yates and \(\binom nk^{-1}\) for reservoir/Floyd.
+2. **Exhaustive enumeration of small random choices:** counting exact frequencies of each outcome.
+3. **Invariant checks:** exact size, valid indices, no duplicate indices if without replacement, source unmodified if promised by the API.
+4. **Statistical tests across multiple seeds:** empirical frequencies should stay near the theoretical distribution within reasonable sampling error; such tests are **empirical evidence**, not a proof.
+5. **Boundary tests:** n=0, n=1, k=0, k=1, k=n, k>n, source with duplicate values, very large source, short stream, and invalid inputs.
 
-### Ví dụ kiểm tần suất bao hàm
+### Example of checking inclusion frequencies
 
-Với n=5, k=2, mô hình không hoàn lại đồng đều cho mỗi chỉ số xác suất được chọn bằng **2/5=0.4**. Nếu thực hiện nhiều lần lấy mẫu độc lập và đếm số lần một chỉ số xuất hiện, tỉ lệ thực nghiệm sẽ **dao động quanh 0.4**.
+For n=5, k=2, uniform sampling without replacement gives each index selection probability **2/5=0.4**. If you perform many independent sampling runs and count how often an index appears, the empirical rate will **fluctuate around 0.4**.
 
-Không nên yêu cầu tất cả các chỉ số được chọn đúng bằng nhau trong một số thử nghiệm hữu hạn. Một kết quả thống kê là ngẫu nhiên, nên **sai khác tần suất không tự động chứng minh thuật toán sai**. Ngược lại, tỷ lệ gần 0.4 trong một vài lần chạy cũng không chứng minh phương pháp đồng đều nếu thiếu lập luận đúng đắn.
+Do not assert that all indices are picked strictly equally in finite trials. Statistical outputs are random, so **frequency discrepancies do not automatically prove an algorithm is buggy**. Conversely, rates near 0.4 in a few runs do not prove a method uniform without a sound argument.
 
-### Exhaustive test khác randomized test thế nào?
+### How do exhaustive tests differ from randomized tests?
 
-Exhaustive test của n=5,k=2 kiểm **mọi đường đi quyết định ngẫu nhiên** trong bài toán nhỏ, nên có thể xác nhận chính xác 10 tập con với cùng số đường đi; randomized test chỉ thăm một tập hữu hạn đường đi. Kết hợp cả hai thường hiệu quả hơn chỉ chạy hàng triệu lần Monte Carlo.
+An exhaustive test for n=5,k=2 inspects **every random decision path** in the small problem, confirming all 10 subsets have the exact same path count; a randomized test visits only a finite sample of paths. Combining both is usually more effective than merely running millions of Monte Carlo trials.
 
-## 20. Sử dụng trong bootstrap, chia dữ liệu và random algorithms
+## 20. Use in bootstrapping, data splitting, and randomized algorithms
 
 ### Bootstrap
 
-**Bootstrap** thường lấy mẫu **có hoàn lại**, kích thước bằng số quan sát gốc n, để mô phỏng nhiều tập dữ liệu tái lấy mẫu. Vì có hoàn lại, một quan sát có thể xuất hiện nhiều lần và một quan sát khác có thể không xuất hiện trong một bootstrap sample.
+**Bootstrap** usually samples **with replacement**, with size equal to the original observation count n, to simulate multiple resampled datasets. Because replacement is used, an observation can appear multiple times and another may not appear at all in a bootstrap sample.
 
-Kỳ vọng số **vị trí quan sát phân biệt** trong một bootstrap sample k=n là:
+The expected number of **distinct observation positions** in a bootstrap sample with k=n is:
 
 \[
 n\left[1-\left(1-\frac1n\right)^n\right]
 \approx n(1-e^{-1})\approx0.632n
 \]
 
-khi n lớn. Đây là lý do xuất hiện quy tắc trực giác **63,2% quan sát khác nhau** trong bootstrap truyền thống.
+for large n. This is the source of the rule-of-thumb **63.2% distinct observations** in traditional bootstrapping.
 
-### Chia train/test
+### Train/test splitting
 
-Khi cần chia các hàng dữ liệu thành train/test sao cho **mỗi vị trí chỉ ở một bên**, thường dùng **shuffle không hoàn lại** hoặc chọn tập chỉ số test không hoàn lại rồi lấy phần bù cho train. Rút có hoàn lại không tạo ngay một phép phân hoạch toàn bộ dữ liệu vì có thể lặp hàng và bỏ sót hàng.
+When splitting data rows into train/test so that **each position goes to only one side**, one typically uses **without-replacement shuffling** or picks test indices without replacement and takes the complement for train. Drawing with replacement does not directly partition all data since rows can repeat and be omitted.
 
-Còn phải xét thêm ràng buộc nhóm và thời gian để tránh data leakage: chọn đều từng hàng có thể không đủ nếu nhiều hàng cùng một người hoặc nhiều mốc của một chuỗi thời gian.
+Group and time constraints must also be considered to avoid data leakage: uniform row-level selection may be insufficient if multiple rows share a user or represent timestamps of a time series.
 
 ### Randomized algorithms
 
-Trong các thuật toán ngẫu nhiên hóa như chọn pivot cho Quickselect/Quicksort, ta chọn **một pivot** từ miền hiện hành; nếu thuật toán đệ quy trên miền mới, vấn đề không đơn giản là “lấy mẫu k không hoàn lại trên toàn dãy”. Cần xác định tập ứng viên ở từng bước.
+In randomized algorithms like pivot selection in Quickselect/Quicksort, we pick **one pivot** from the active range; when the algorithm recurses on a subrange, it is not simply “sampling k without replacement over the whole array”. The candidate pool at each step must be specified.
 
-Nếu một bài dùng k phần tử ngẫu nhiên khác nhau để thử nghiệm, phân phối theo **tập** hay **thứ tự** có thể ảnh hưởng tính đúng/độ phức tạp kỳ vọng. Không tự thay mẫu không hoàn lại bằng có hoàn lại nếu lời giải dựa vào tính duy nhất.
+If a problem uses k distinct random elements for testing, whether the distribution is over **sets** or **sequences** can affect correctness/expected complexity. Do not swap without-replacement sampling with with-replacement if the solution relies on uniqueness.
 
-### A/B testing và chọn người dùng
+### A/B testing and user selection
 
-Nếu muốn chọn k người **khác nhau** cho một đợt khảo sát, nên lấy mẫu theo **ID người dùng** không hoàn lại, không phải theo một bảng chứa nhiều hàng giao dịch của cùng người. Nếu chọn đều theo hàng giao dịch, người có nhiều hàng sẽ có xác suất xuất hiện cao hơn.
+If you want to select k **distinct** users for a survey, sample by **user ID** without replacement, not over a table containing many transaction rows per user. Drawing uniformly over transaction rows gives users with more rows a higher probability of being selected.
 
-Đây là ví dụ cho thấy việc chọn **đơn vị lấy mẫu** còn quan trọng hơn cả kỹ thuật random được cài đúng.
+This shows choosing the right **sampling unit** matters even more than implementing the random technique properly.
 
-## 21. Biên và lỗi thường gặp
+## 21. Boundaries and common mistakes
 
-| Trường hợp | Có hoàn lại | Không hoàn lại |
+| Case | With replacement | Without replacement |
 |---|---|---|
-| n=0, k=0 | Trả [] | Trả [] |
-| n=0, k>0 | Không có vị trí để rút → lỗi | Không thể chọn → lỗi |
-| n=1, k=1 | Chọn vị trí duy nhất | Chọn vị trí duy nhất |
-| n=1, k=10 | Hợp lệ, lặp một vị trí 10 lần | Không hợp lệ |
-| k=0, n>0 | Mẫu rỗng | Mẫu rỗng |
-| k=n | Có thể lặp và bỏ sót vị trí | Phải có đủ mọi vị trí đúng một lần |
-| k>n | Hợp lệ với n>0 | Lỗi |
-| Dữ liệu có hai vị trí cùng giá trị | Có thể rút lại cả vị trí | Có thể hiển thị cùng giá trị dù vị trí khác |
-| Nguồn là luồng n chưa biết | Cần định nghĩa truy cập/rút phù hợp | Reservoir một lượt |
-| n rất lớn, k nhỏ | Rút k chỉ số | Floyd để không tạo mảng n |
-| Yêu cầu thứ tự chọn đều | Các lượt với hoàn lại theo thứ tự | Partial Fisher–Yates |
-| Chỉ cần tập con không thứ tự | Có hoàn lại tạo đa tập | Reservoir/Floyd/partial shuffle rồi bỏ thứ tự |
+| n=0, k=0 | Return [] | Return [] |
+| n=0, k>0 | No position to draw → error | Cannot select → error |
+| n=1, k=1 | Select the sole position | Select the sole position |
+| n=1, k=10 | Valid, repeat one position 10 times | Invalid |
+| k=0, n>0 | Empty sample | Empty sample |
+| k=n | May repeat and omit positions | Must include every position once |
+| k>n | Valid for n>0 | Error |
+| Data with two positions having same value | Can re-draw same position | Can display same value from distinct positions |
+| Source is a stream of unknown n | Needs suitable access/draw definition | Single-pass reservoir |
+| Very large n, small k | Draw k indices | Floyd to avoid n-element array |
+| Uniform selection order required | With-replacement draws in order | Partial Fisher–Yates |
+| Only unordered subset needed | With replacement yields multiset | Reservoir/Floyd/partial shuffle ignoring order |
 
-### Danh sách lỗi cần tránh
+### List of mistakes to avoid
 
-1. **Nhầm không hoàn lại với “các giá trị phải khác nhau”** khi hai vị trí nguồn chứa cùng giá trị.
-2. **Dùng mẫu có hoàn lại khi đề đòi k phần tử phân biệt**, rồi loại trùng sau khi rút mà không điều chỉnh phân phối.
-3. **Cho rằng hai lượt không hoàn lại độc lập**, sai xác suất có điều kiện.
-4. **Cho rằng mọi đa tập có hoàn lại đồng xác suất**, bỏ qua số hoán vị của mỗi đa tập.
-5. **Áp \(1/\binom nk\) cho mẫu có thứ tự**, sai không gian kết quả.
-6. **Áp \(1/n^k\) cho mẫu không hoàn lại**, sai mẫu số sau mỗi lượt.
-7. **Cho phép k>n trong không hoàn lại**, trả mẫu không đủ k hoặc vòng lặp vô hạn.
-8. **Gọi `nextInt(0)`** khi nguồn rỗng và k>0.
-9. **Dùng `random.nextInt() % n` và bỏ qua modulo bias** hoặc giá trị âm.
-10. **Dùng `Math.abs(Integer.MIN_VALUE)`**, vẫn cho kết quả âm.
-11. **Sort bằng comparator ngẫu nhiên**, vi phạm hợp đồng comparator.
-12. **Swap mỗi vị trí i với toàn bộ [0,n) thay vì phần chưa chốt**, làm hoán vị bị thiên lệch.
-13. **Dùng HashSet để loại trùng nhưng quên xác suất hoặc độ phức tạp rejection khi k gần n**.
-14. **Sửa list nguồn mà không có quyền hoặc không thông báo**, làm các bước khác gặp lỗi.
-15. **Dùng `subList` view làm kết quả lâu dài trong khi list gốc còn thay đổi**, gây tác dụng phụ bất ngờ.
-16. **Reservoir thay thế bằng chỉ số sai phạm vi**: phải rút j trong [0,seen−1].
-17. **Reservoir bắt đầu với ít hơn k phần tử dù luồng đủ dài**, làm sai phân phối.
-18. **Reservoir luôn giữ phần tử mới**, khiến các phần tử cuối có xác suất quá cao.
-19. **Reservoir ghi phần tử mới vào tất cả các slot cùng lúc**, phá tính không hoàn lại.
-20. **Hiểu sai thứ tự trong reservoir như thứ tự xuất hiện hoặc một permutation đồng đều**, không được thuật toán bảo đảm.
-21. **Không kiểm luồng ngắn hơn k**, trả mẫu thiếu trong khi API hứa đúng k.
-22. **Để bộ đếm `seen` overflow**, gọi `nextInt` với bound sai hoặc âm.
-23. **Floyd dùng `nextInt(n)` ở mọi vòng thay vì `nextInt(j+1)`**, đổi phân phối.
-24. **Floyd không xử lý va chạm trong HashSet bằng cách thêm j**, dẫn tới ít hơn k chỉ số.
-25. **Tưởng sorted Floyd output là thứ tự rút**, sai ý nghĩa thứ tự mẫu.
-26. **Dùng Fisher–Yates đồng đều cho bài weighted**, không đáp ứng phân phối mong muốn.
-27. **Cho rằng weighted without replacement có inclusion probability \(k w_i/\sum w\)** trong mọi mô hình, không đúng nói chung.
-28. **Chỉ test không trùng mà không kiểm xác suất**, một thuật toán luôn chọn [0,1,...,k−1] cũng không trùng nhưng không ngẫu nhiên đồng đều.
-29. **Dùng Random(seed) cho token bảo mật**, đối thủ có thể dự đoán các giá trị nếu đủ thông tin.
-30. **So tần suất mô phỏng bằng giá trị lý thuyết tuyệt đối không có sai số thống kê**, báo lỗi giả.
-31. **Bỏ qua ngữ nghĩa đơn vị lấy mẫu**, rút theo bản ghi thay vì theo người/đối tượng cần chọn.
-32. **Trộn công thức phương sai quần thể với mẫu số n và mẫu số n−1**, áp sai finite population correction.
-33. **Giữ mọi phần tử trong bộ nhớ dù nguồn là stream lớn**, bỏ phí ưu điểm reservoir.
-34. **Dùng Floyd chọn chỉ số nhưng nguồn không có random access**, phải đọc stream để lấy giá trị và phân tích lại chi phí.
-35. **Không xác định chính sách khi k=0**, dễ làm API xử lý bất nhất.
+1. **Confusing without replacement with “values must be distinct”** when two source positions hold the same value.
+2. **Using with-replacement when k distinct elements are required**, then deduplicating afterwards without adjusting the distribution.
+3. **Assuming two without-replacement draws are independent**, getting conditional probabilities wrong.
+4. **Assuming all with-replacement multisets are equiprobable**, ignoring permutation counts per multiset.
+5. **Applying \(1/\binom nk\) to ordered samples**, using the wrong sample space.
+6. **Applying \(1/n^k\) to without-replacement samples**, using the wrong denominator after each draw.
+7. **Allowing k>n without replacement**, returning an undersized sample or infinite loop.
+8. **Calling `nextInt(0)`** when source is empty and k>0.
+9. **Using `random.nextInt() % n` and ignoring modulo bias** or negative values.
+10. **Using `Math.abs(Integer.MIN_VALUE)`**, which stays negative.
+11. **Sorting with a random comparator**, violating comparator contracts.
+12. **Swapping each position i with all of [0,n) instead of the unfixed part**, biasing permutations.
+13. **Using a HashSet to deduplicate while forgetting rejection probability/complexity when k approaches n**.
+14. **Mutating the source list without permission or notice**, breaking downstream steps.
+15. **Returning a `subList` view as a long-lived result while the underlying list changes**, causing unexpected side effects.
+16. **Reservoir replacing with an out-of-range index**: must draw j in [0,seen−1].
+17. **Reservoir starting with fewer than k elements even when the stream is long enough**, skewing distribution.
+18. **Reservoir always keeping the new element**, over-weighting later elements.
+19. **Reservoir writing the new element into all slots simultaneously**, breaking without-replacement.
+20. **Misinterpreting reservoir order as arrival order or a uniform permutation**, neither guaranteed by the algorithm.
+21. **Failing to check stream shorter than k**, returning a short sample when the API promises exact k.
+22. **Letting the `seen` counter overflow**, calling `nextInt` with an invalid or negative bound.
+23. **Floyd using `nextInt(n)` every iteration instead of `nextInt(j+1)`**, altering the distribution.
+24. **Floyd failing to handle HashSet collisions by adding j**, yielding fewer than k indices.
+25. **Thinking sorted Floyd output is the draw order**, misunderstanding sample order.
+26. **Using uniform Fisher–Yates for weighted problems**, failing the desired distribution.
+27. **Assuming weighted without replacement has inclusion probability \(k w_i/\sum w\)** in every model, false in general.
+28. **Testing only uniqueness without checking probabilities**: always returning [0,1,...,k−1] is unique yet not uniformly random.
+29. **Using Random(seed) for security tokens**, allowing adversaries to predict values given enough info.
+30. **Comparing simulated frequencies to exact theoretical values without statistical margin**, causing false failures.
+31. **Ignoring sampling unit semantics**, drawing by record instead of by target user/entity.
+32. **Mixing population variance formulas with denominator n and n−1**, misapplying finite population correction.
+33. **Holding all elements in memory when the source is a large stream**, wasting reservoir’s advantage.
+34. **Using Floyd to pick indices when the source lacks random access**, requiring stream scan to retrieve values and re-analysis of cost.
+35. **Leaving k=0 policy unspecified**, causing inconsistent API behavior.
 
-## 22. Bài tập và câu hỏi tự luyện
+## 22. Practice exercises and self-check questions
 
-**Bài 1.** Quần thể có n=3 vị trí, rút k=2 có hoàn lại. Có bao nhiêu dãy kết quả?
+**Exercise 1.** Population has n=3 positions, draw k=2 with replacement. How many outcome sequences are there?
 
-*Đáp án:* \(3^2=9\).
+*Answer:* \(3^2=9\).
 
-**Bài 2.** Cùng n=3,k=2 nhưng không hoàn lại. Có bao nhiêu dãy có thứ tự?
+**Exercise 2.** Same n=3,k=2 without replacement. How many ordered sequences are there?
 
-*Đáp án:* \(3\cdot2=6\).
+*Answer:* \(3\cdot2=6\).
 
-**Bài 3.** Cùng bài 2, có bao nhiêu tập con không xét thứ tự?
+**Exercise 3.** Same as Exercise 2, how many unordered subsets?
 
-*Đáp án:* \(\binom32=3\).
+*Answer:* \(\binom32=3\).
 
-**Bài 4.** Mẫu có hoàn lại [A,A] có hợp lệ không?
+**Exercise 4.** Is with-replacement sample [A,A] valid?
 
-*Đáp án:* Có, vì vị trí đã chọn được phép xuất hiện lại.
+*Answer:* Yes, because a chosen position is allowed to appear again.
 
-**Bài 5.** Mẫu không hoàn lại từ nguồn [A,A,B] có thể có giá trị [A,A] không?
+**Exercise 5.** Can a without-replacement sample from [A,A,B] have values [A,A]?
 
-*Đáp án:* Có, nếu hai chữ A ở **hai vị trí nguồn khác nhau**.
+*Answer:* Yes, if the two A’s are at **two different source positions**.
 
-**Bài 6.** Với n=5,k=2, xác suất một vị trí cố định xuất hiện ít nhất một lần khi có hoàn lại là bao nhiêu?
+**Exercise 6.** For n=5,k=2, what is the probability a fixed position appears at least once with replacement?
 
-*Đáp án:* \(1-(4/5)^2=9/25\).
+*Answer:* \(1-(4/5)^2=9/25\).
 
-**Bài 7.** Với n=5,k=2 không hoàn lại, inclusion probability của một vị trí cố định là bao nhiêu?
+**Exercise 7.** For n=5,k=2 without replacement, what is the inclusion probability of a fixed position?
 
-*Đáp án:* **2/5**.
+*Answer:* **2/5**.
 
-**Bài 8.** Nếu k>n, cách nào còn hợp lệ?
+**Exercise 8.** If k>n, which method remains valid?
 
-*Đáp án:* **Có hoàn lại** nếu n>0; không hoàn lại phải từ chối.
+*Answer:* **With replacement** if n>0; without replacement must reject.
 
-**Bài 9.** Rút k lần có hoàn lại, xác suất mọi vị trí đều khác nhau với k≤n?
+**Exercise 9.** Drawing k times with replacement, what is the probability all positions are distinct for k≤n?
 
-*Đáp án:* \(n(n-1)\cdots(n-k+1)/n^k\).
+*Answer:* \(n(n-1)\cdots(n-k+1)/n^k\).
 
-**Bài 10.** Kỳ vọng số vị trí khác nhau trong k lượt có hoàn lại?
+**Exercise 10.** Expected number of distinct positions in k with-replacement draws?
 
-*Đáp án:* \(n[1-(1-1/n)^k]\).
+*Answer:* \(n[1-(1-1/n)^k]\).
 
-**Bài 11.** Vì sao partial Fisher–Yates chọn j từ [i,n) thay vì [0,n)?
+**Exercise 11.** Why does partial Fisher–Yates pick j from [i,n) instead of [0,n)?
 
-*Đáp án:* Phần tử ở những vị trí trước i đã được chốt; rút từ phần chưa chốt bảo đảm không lặp và đồng đều.
+*Answer:* Elements before i are already fixed; drawing from the unfixed part guarantees no repeats and uniformity.
 
-**Bài 12.** Vì sao sort với comparator ngẫu nhiên không phải shuffle đúng?
+**Exercise 12.** Why is sorting with a random comparator not a valid shuffle?
 
-*Đáp án:* Comparator có thể vi phạm tính nhất quán/bắc cầu của quan hệ thứ tự, không bảo đảm mọi hoán vị đồng xác suất.
+*Answer:* The comparator can violate consistency/transitivity of order relations and does not guarantee equiprobable permutations.
 
-**Bài 13.** Một luồng chưa biết n, muốn lấy k phần tử không hoàn lại trong O(k) nhớ, dùng gì?
+**Exercise 13.** Given a stream of unknown n, needing k elements without replacement in O(k) space, what do you use?
 
-*Đáp án:* **Reservoir sampling**.
+*Answer:* **Reservoir sampling**.
 
-**Bài 14.** Tại phần tử thứ t>k của reservoir, xác suất phần tử mới được giữ là bao nhiêu?
+**Exercise 14.** At the t-th element (t>k) in reservoir sampling, what is the probability the new element is kept?
 
-*Đáp án:* **k/t**.
+*Answer:* **k/t**.
 
-**Bài 15.** Mỗi vị trí của luồng n phần tử có xác suất nằm trong reservoir cuối là bao nhiêu?
+**Exercise 15.** What is the probability each position of an n-element stream ends up in the final reservoir?
 
-*Đáp án:* **k/n**.
+*Answer:* **k/n**.
 
-**Bài 16.** Thuật toán Floyd có cần tạo mảng n phần tử không?
+**Exercise 16.** Does Floyd’s algorithm need to allocate an n-element array?
 
-*Đáp án:* Không; chỉ cần HashSet cỡ O(k) để lấy k chỉ số trong [0,n).
+*Answer:* No; only an O(k) HashSet is needed to pick k indices in [0,n).
 
-**Bài 17.** Floyd trả danh sách đã sort có biểu thị thứ tự chọn không?
+**Exercise 17.** Does Floyd’s sorted returned list indicate selection order?
 
-*Đáp án:* Không, chỉ là thứ tự **hiển thị của tập chỉ số**.
+*Answer:* No, it is only **display order of the index set**.
 
-**Bài 18.** Với quần thể [2,4,6,8] và k=2, phương sai trung bình mẫu có hoàn lại là bao nhiêu?
+**Exercise 18.** For population [2,4,6,8] and k=2, what is the variance of the sample mean with replacement?
 
-*Đáp án:* **2.5** với \(\sigma^2=5\).
+*Answer:* **2.5** with \(\sigma^2=5\).
 
-**Bài 19.** Cùng quần thể và k nhưng không hoàn lại, phương sai trung bình mẫu?
+**Exercise 19.** Same population and k without replacement, what is the sample mean variance?
 
-*Đáp án:* **5/3**, theo finite population correction.
+*Answer:* **5/3**, by finite population correction.
 
-**Bài 20.** Khi k=n không hoàn lại, trung bình mẫu có sai số do chọn mẫu không?
+**Exercise 20.** When k=n without replacement, does the sample mean have sampling error?
 
-*Đáp án:* Không; mẫu chứa tất cả vị trí đúng một lần nên trung bình đúng bằng trung bình quần thể.
+*Answer:* No; the sample contains every position once, so its mean equals the population mean.
 
-**Bài 21.** Nếu cần 100 người dùng khác nhau mà một người có nhiều bản ghi giao dịch, đơn vị lấy mẫu nên là gì?
+**Exercise 21.** If 100 distinct users are needed and one user has many transaction records, what should the sampling unit be?
 
-*Đáp án:* **ID người dùng duy nhất**, không phải từng hàng giao dịch.
+*Answer:* **Unique user ID**, not individual transaction rows.
 
-**Bài 22.** Nếu mỗi người có trọng số lựa chọn khác nhau, partial Fisher–Yates đồng đều có đúng không?
+**Exercise 22.** If each user has a different selection weight, is uniform partial Fisher–Yates valid?
 
-*Đáp án:* Không; cần thuật toán **weighted sampling** với quy luật xác suất đã định nghĩa.
+*Answer:* No; a **weighted sampling** algorithm with the defined probability rule is needed.
 
-**Bài 23.** Để có kết quả có thể tái lập khi học/test Java, dùng gì?
+**Exercise 23.** For reproducible results in learning/Java tests, what do you use?
 
-*Đáp án:* `new Random(seed)` và truyền rng qua các hàm.
+*Answer:* `new Random(seed)` and pass rng through methods.
 
-**Bài 24.** Để sinh giá trị không dễ dự đoán cho tình huống bảo mật, có nên dùng Random với seed cố định không?
+**Exercise 24.** To generate hard-to-predict values for security scenarios, should you use Random with a fixed seed?
 
-*Đáp án:* Không; cân nhắc **SecureRandom** cùng quy trình bảo mật phù hợp.
+*Answer:* No; consider **SecureRandom** with proper security procedures.
 
-**Bài 25.** Hai thuật toán reservoir và Floyd cùng trả mỗi subset xác suất đều, có nhất thiết trả cùng kết quả với một seed giống nhau không?
+**Exercise 25.** Reservoir and Floyd both return each subset uniformly; must they return the same result for an identical seed?
 
-*Đáp án:* Không. Chúng dùng các lời gọi PRNG và quy luật chuyển trạng thái khác nhau; sự tương đương là về **phân phối**, không phải kết quả từng lần.
+*Answer:* No. They make different PRNG calls and state transitions; equivalence is in **distribution**, not single-seed outcomes.
 
-**Bài 26.** Chỉ kiểm `sample.size()==k` và `new HashSet(sample).size()==k` có đủ chứng minh không hoàn lại đồng đều không?
+**Exercise 26.** Are checking `sample.size()==k` and `new HashSet(sample).size()==k` enough to prove uniform without-replacement sampling?
 
-*Đáp án:* Không. Điều đó chỉ kiểm tính hợp lệ/tính duy nhất; cần **chứng minh hoặc kiểm phân phối** để đánh giá tính đồng đều.
+*Answer:* No. That only verifies size/uniqueness; a **proof or distribution test** is required to assess uniformity.
 
-**Tổng kết:** Lấy mẫu **có hoàn lại** rút k lần độc lập từ n vị trí, mỗi dãy có xác suất \(1/n^k\); k có thể lớn hơn n và vị trí có thể lặp. Lấy mẫu **không hoàn lại** tạo k vị trí phân biệt, k≤n, mọi dãy k vị trí khác nhau có xác suất \(1/P(n,k)\) và mọi tập con k vị trí có xác suất \(1/\binom nk\). Khi nguồn có thể truy cập ngẫu nhiên, dùng **partial Fisher–Yates**; khi nguồn là stream không biết n, dùng **reservoir sampling**; khi chỉ cần k chỉ số từ miền n rất lớn, dùng **Floyd**. Phải phân biệt **vị trí nguồn với giá trị**, **thứ tự rút với tập con**, **mô hình đồng đều với weighted**, xử lý biên n=0/k=0/k>n và rút chỉ số bằng API tránh modulo bias. Chứng minh đồng đều cùng các oracle liệt kê toàn bộ trường hợp nhỏ là nền tảng để tin tưởng thuật toán ngẫu nhiên hóa, hơn là chỉ quan sát vài mẫu trông có vẻ ngẫu nhiên.
+**Summary:** Sampling **with replacement** draws k times independently from n positions, each sequence having probability \(1/n^k\); k can exceed n and positions can repeat. Sampling **without replacement** yields k distinct positions, k≤n, with every distinct k-tuple having probability \(1/P(n,k)\) and every k-subset having probability \(1/\binom nk\). When random access is available, use **partial Fisher–Yates**; when the source is a stream of unknown n, use **reservoir sampling**; when only k indices from a huge range n are needed, use **Floyd**. Always separate **source positions from values**, **draw order from subsets**, **uniform models from weighted models**, handle n=0/k=0/k>n boundaries, and draw indices via APIs avoiding modulo bias. Uniformity proofs together with exhaustive small-case oracles form the foundation for trusting randomized algorithms, rather than eyeballing a few random-looking samples.

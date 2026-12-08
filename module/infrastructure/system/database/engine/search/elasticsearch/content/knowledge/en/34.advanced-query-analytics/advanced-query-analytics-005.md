@@ -1,48 +1,48 @@
-# EQL cho chuỗi sự kiện và điều kiện sử dụng phù hợp
+# EQL for Event Sequences and Suitable Use Conditions
 
-Elasticsearch Query DSL phù hợp với việc tìm document theo điều kiện, lọc dữ liệu, xếp hạng và tổng hợp. Tuy nhiên, nhiều bài toán bảo mật và vận hành không chỉ hỏi “event nào khớp điều kiện?” mà cần hỏi “những event nào xảy ra theo một trình tự nhất định trong cùng một tiến trình, người dùng hoặc máy chủ?”. **Event Query Language (EQL)** được thiết kế cho kiểu truy vấn theo sự kiện và chuỗi sự kiện có thứ tự.
+Elasticsearch Query DSL excels at finding documents matching conditions, filtering data, ranking, and aggregating. However, many security and operations problems do not merely ask "which events match this condition?"—they ask "which events occurred in a specific order within the same process, user, or host?". **Event Query Language (EQL)** is designed for event-based queries and ordered event sequences.
 
-Ví dụ, hệ thống giám sát có thể cần phát hiện một tài khoản đăng nhập thất bại nhiều lần rồi đăng nhập thành công, hoặc một tiến trình chạy PowerShell rồi mở kết nối mạng ra ngoài. EQL biểu diễn các mẫu này trực tiếp bằng event category, điều kiện và sequence. Để dùng EQL hiệu quả, cần chuẩn hóa timestamp, event category và các khóa liên kết; giới hạn khoảng thời gian; đồng thời hiểu khi nào EQL phù hợp hơn Query DSL, ES|QL hoặc aggregation.
+For example, a monitoring system may need to detect an account failing to log in multiple times and then succeeding, or a process launching PowerShell and then opening an outbound network connection. EQL expresses these patterns directly via event categories, conditions, and sequences. To use EQL effectively, you must standardize timestamps, event categories, and join keys; constrain time windows; and understand when EQL is a better fit than Query DSL, ES|QL, or aggregations.
 
-## 1. EQL giải quyết bài toán gì?
+## 1. What Problems Does EQL Solve?
 
-EQL là ngôn ngữ truy vấn hướng sự kiện. Nó hỗ trợ hai dạng chính:
+EQL is an event-oriented query language. It supports two primary forms:
 
-- **Event query:** tìm các event thuộc một category và thỏa điều kiện.
-- **Sequence query:** tìm một chuỗi event xảy ra theo thứ tự, thường trong cùng một thực thể được liên kết bằng các trường khóa và trong một khoảng thời gian tối đa.
+- **Event query:** finds events belonging to a category and satisfying conditions.
+- **Sequence query:** finds a chain of events occurring in order, typically within the same entity correlated by key fields and within a maximum time span.
 
-Query DSL vẫn có thể lọc event theo field, nhưng việc biểu diễn nhiều bước có thứ tự, cùng khóa tương quan và giới hạn thời gian thường trở nên phức tạp. EQL đưa các bước đó thành từng biểu thức event trong một sequence.
+Query DSL can filter events by fields, but expressing multi-step ordered conditions with shared correlation keys and time bounds quickly becomes complex. EQL represents those steps directly as individual event expressions inside a sequence.
 
-| Nhu cầu | Công cụ phù hợp thường gặp | Lý do |
+| Need | Commonly Suitable Tool | Reason |
 |---|---|---|
-| Lọc document theo field, range, bool hoặc nested condition | Query DSL | Diễn đạt điều kiện document linh hoạt |
-| Tìm event đơn lẻ theo category và điều kiện | EQL event query hoặc Query DSL | EQL tiện khi dữ liệu là event có category rõ ràng |
-| Tìm nhiều event xảy ra theo thứ tự và cùng khóa liên kết | EQL sequence | Có cú pháp trực tiếp cho chuỗi, join key và `maxspan` |
-| Đếm, nhóm, tính tổng, percentile hoặc phân tích phân phối | Aggregations hoặc ES&#124;QL | Tập trung vào phép tổng hợp và phân tích dữ liệu |
-| Biến đổi dữ liệu theo pipeline, tính toán cột và trình bày bảng | ES|QL | Phù hợp luồng xử lý và phân tích dạng bảng |
-| Tìm kiếm văn bản liên quan và xếp hạng kết quả | Query DSL / full-text search | Có scoring, analyzer và các query chuyên dụng |
+| Filter documents by field, range, bool, or nested conditions | Query DSL | Expresses flexible document conditions |
+| Find single events by category and condition | EQL event query or Query DSL | EQL is convenient when data consists of events with clear categories |
+| Find multiple events occurring in order with shared join keys | EQL sequence | Has direct syntax for sequences, join keys, and `maxspan` |
+| Count, group, sum, compute percentiles, or analyze distributions | Aggregations or ES&#124;QL | Focused on aggregations and data analytics |
+| Transform data via pipelines, compute columns, and present tables | ES|QL | Suited for processing flows and tabular analytics |
+| Search relevant text and rank results | Query DSL / full-text search | Provides scoring, analyzers, and specialized queries |
 
-EQL đặc biệt hữu ích với dữ liệu telemetry, endpoint, authentication, network, process, file và audit event. Nó không phải ngôn ngữ thay thế mọi truy vấn Elasticsearch.
+EQL is especially useful for telemetry, endpoint, authentication, network, process, file, and audit events. It is not a replacement for all Elasticsearch queries.
 
-## 2. Mô hình dữ liệu cần chuẩn bị
+## 2. Data Model to Prepare
 
-EQL hoạt động tốt khi event được lập chỉ mục theo một schema nhất quán. Các field quan trọng gồm:
+EQL works best when events are indexed under a consistent schema. Key fields include:
 
-| Field | Mapping gợi ý | Vai trò |
+| Field | Suggested Mapping | Role |
 |---|---|---|
-| `@timestamp` | `date` hoặc `date_nanos` | Xác định thứ tự thời gian của event |
-| `event.category` | `keyword` | Xác định loại event như `process`, `network`, `authentication` |
-| `event.type` | `keyword` | Phân biệt hành động như `start`, `end`, `connection`, `creation` |
-| `host.id` | `keyword` | Liên kết event thuộc cùng một máy chủ |
-| `user.id` | `keyword` | Liên kết event thuộc cùng một danh tính |
-| `process.entity_id` | `keyword` | Liên kết hoạt động của cùng một tiến trình |
-| `process.name` | `keyword` | Tên tiến trình dùng trong điều kiện |
-| `network.direction` | `keyword` | Hướng kết nối mạng |
-| `destination.port` | `integer` hoặc `long` | Cổng đích dùng trong điều kiện số |
+| `@timestamp` | `date` or `date_nanos` | Determines chronological order of events |
+| `event.category` | `keyword` | Identifies event category such as `process`, `network`, `authentication` |
+| `event.type` | `keyword` | Distinguishes actions such as `start`, `end`, `connection`, `creation` |
+| `host.id` | `keyword` | Correlates events belonging to the same host |
+| `user.id` | `keyword` | Correlates events belonging to the same identity |
+| `process.entity_id` | `keyword` | Correlates activity of the same process |
+| `process.name` | `keyword` | Process name used in conditions |
+| `network.direction` | `keyword` | Network connection direction |
+| `destination.port` | `integer` or `long` | Destination port used in numeric conditions |
 
-EQL mặc định dùng `@timestamp` làm timestamp field và `event.category` làm event category field. Có thể chỉ định field khác trong request nếu dữ liệu không theo các tên mặc định. Timestamp field cần có kiểu thời gian phù hợp; event category và các field so sánh/liên kết cần mapping có thể truy vấn hiệu quả, thường là `keyword` hoặc kiểu số phù hợp.
+EQL defaults to `@timestamp` as the timestamp field and `event.category` as the event category field. You can specify other fields in the request if your data does not follow default names. The timestamp field must have a suitable date type; event category and comparison/join fields need efficiently queryable mappings, usually `keyword` or appropriate numeric types.
 
-Ví dụ mapping tối giản cho event process và network:
+Minimal example mapping for process and network events:
 
 ```http
 PUT endpoint-events
@@ -90,11 +90,11 @@ PUT endpoint-events
 }
 ```
 
-Mapping trên chỉ là ví dụ minh họa. Cần chọn field theo event schema thực tế và xác định mapping trước khi ingest dữ liệu lớn. Không nên để các field dùng làm join key hoặc category bị ánh xạ thành `text` thuần nếu cần so sánh chính xác.
+The mapping above is illustrative only. Select fields according to your actual event schema and define mappings before ingesting large data volumes. Do not leave fields used as join keys or categories mapped as plain `text` if exact comparison is required.
 
-### Ví dụ event document
+### Example Event Documents
 
-Một process start event có thể có dạng:
+A process start event might look like:
 
 ```json
 {
@@ -113,7 +113,7 @@ Một process start event có thể có dạng:
 }
 ```
 
-Network event liên quan đến cùng process cần mang cùng `host.id` và `process.entity_id`:
+A network event related to the same process must carry the same `host.id` and `process.entity_id`:
 
 ```json
 {
@@ -133,25 +133,25 @@ Network event liên quan đến cùng process cần mang cùng `host.id` và `pr
 }
 ```
 
-Giá trị `process.entity_id` là khóa liên kết của process trong ví dụ. Nếu producer không gửi cùng khóa ở cả hai loại event, sequence không thể tương quan chính xác chỉ bằng field đó. Hãy thiết kế event enrichment để bổ sung join key ngay khi ingest.
+The `process.entity_id` value serves as the process join key in this example. If producers do not emit the same key on both event types, a sequence cannot correlate accurately using that field alone. Design event enrichment to populate join keys at ingest time.
 
-## 3. Cấu trúc cú pháp EQL
+## 3. EQL Syntax Structure
 
-Một event query có dạng:
+An event query has the form:
 
 ```text
 <event_category> where <condition>
 ```
 
-Ví dụ:
+Example:
 
 ```text
 process where process.name == "powershell.exe"
 ```
 
-`process` là event category; `where` mở đầu điều kiện. Điều kiện có thể kết hợp so sánh, logic, tập giá trị và pattern phù hợp với EQL.
+`process` is the event category; `where` introduces the condition. Conditions can combine comparisons, boolean logic, value sets, and patterns supported by EQL.
 
-Một sequence query có dạng khái quát:
+A sequence query has the general form:
 
 ```text
 sequence by <join_field_1>, <join_field_2> with maxspan=<duration>
@@ -159,19 +159,19 @@ sequence by <join_field_1>, <join_field_2> with maxspan=<duration>
   [<event_category_2> where <condition_2>]
 ```
 
-Mỗi biểu thức trong dấu ngoặc vuông mô tả một bước của chuỗi. Thứ tự các biểu thức là thứ tự event cần tìm. `by` khai báo khóa liên kết giữa các event; `with maxspan` giới hạn khoảng thời gian từ bước đầu đến bước cuối.
+Each bracketed expression describes one step in the sequence. The order of expressions is the order of events sought. `by` declares the join keys linking events; `with maxspan` caps the elapsed time from the first step to the last step.
 
-### Toán tử thường dùng
+### Common Operators
 
-| Nhóm | Ví dụ | Ý nghĩa |
+| Group | Examples | Meaning |
 |---|---|---|
-| So sánh | `==`, `!=`, `>`, `>=`, `<`, `<=` | So sánh giá trị field |
-| Logic | `and`, `or`, `not` | Kết hợp hoặc phủ định điều kiện |
-| Tập giá trị | `in (...)`, `not in (...)` | Kiểm tra giá trị thuộc tập |
-| Wildcard | `:` | So khớp pattern có wildcard |
-| Nhóm điều kiện | `(condition_a or condition_b)` | Điều khiển thứ tự ưu tiên logic |
+| Comparison | `==`, `!=`, `>`, `>=`, `<`, `<=` | Compare field values |
+| Logic | `and`, `or`, `not` | Combine or negate conditions |
+| Value sets | `in (...)`, `not in (...)` | Check whether a value belongs to a set |
+| Wildcard | `:` | Match patterns with wildcards |
+| Condition grouping | `(condition_a or condition_b)` | Control logical precedence |
 
-Ví dụ:
+Examples:
 
 ```text
 process where process.name in ("powershell.exe", "cmd.exe")
@@ -181,11 +181,11 @@ process where process.name in ("powershell.exe", "cmd.exe")
 process where process.name : "power*" and process.command_line : "*EncodedCommand*"
 ```
 
-Wildcard cần được dùng có chọn lọc vì pattern rộng có thể làm tăng lượng dữ liệu cần kiểm tra. Kiểu dữ liệu của field cũng phải phù hợp với toán tử; không so sánh chuỗi như số hoặc dùng field không có mapping tương thích.
+Use wildcards selectively because broad patterns can increase the amount of data inspected. Field data types must also match the operator; do not compare strings like numbers or use fields without compatible mappings.
 
-## 4. Gọi EQL Search API
+## 4. Calling the EQL Search API
 
-EQL được thực thi qua EQL Search API, thường có endpoint:
+EQL is executed through the EQL Search API, typically at an endpoint like:
 
 ```http
 POST endpoint-events/_eql/search
@@ -194,7 +194,7 @@ POST endpoint-events/_eql/search
 }
 ```
 
-Request có thể giới hạn thời gian và dữ liệu bằng `filter` dạng Query DSL:
+Requests can limit time and data scope using a Query DSL `filter`:
 
 ```http
 POST endpoint-events/_eql/search
@@ -212,25 +212,25 @@ POST endpoint-events/_eql/search
 }
 ```
 
-`filter` giới hạn phạm vi event trước khi đánh giá điều kiện EQL. Đây là cách hữu ích để giảm lượng dữ liệu cần xem xét, nhất là khi index chứa event trong thời gian dài.
+`filter` narrows the candidate event set before EQL conditions are evaluated. This is useful for reducing scanned data, especially when indices span long retention periods.
 
-Một số tham số quan trọng:
+Key parameters:
 
-| Tham số | Vai trò | Lưu ý |
+| Parameter | Role | Notes |
 |---|---|---|
-| `query` | Biểu thức EQL bắt buộc | Chứa event query hoặc sequence query |
-| `filter` | Query DSL filter áp dụng thêm | Dùng range, term hoặc điều kiện giới hạn index/time |
-| `timestamp_field` | Field thời gian dùng để sắp xếp event | Mặc định thường là `@timestamp` |
-| `event_category_field` | Field xác định event category | Mặc định thường là `event.category` |
-| `tiebreaker_field` | Field phụ để xác định thứ tự khi timestamp trùng | Chọn field có thứ tự ổn định, phù hợp dữ liệu |
-| `size` | Số event/sequence tối đa trả về | Chọn theo mục đích điều tra và kích thước response |
-| `fetch_size` | Số event được lấy theo từng batch nội bộ | Có thể ảnh hưởng chi phí xử lý sequence dài |
+| `query` | Required EQL expression | Contains an event query or sequence query |
+| `filter` | Additional Query DSL filter applied | Use range, term, or conditions to bound index/time |
+| `timestamp_field` | Time field used to order events | Typically defaults to `@timestamp` |
+| `event_category_field` | Field identifying event category | Typically defaults to `event.category` |
+| `tiebreaker_field` | Secondary field to break ties on equal timestamps | Choose a field with stable ordering suited to your data |
+| `size` | Maximum number of events/sequences returned | Choose based on investigation needs and response size |
+| `fetch_size` | Number of events fetched per internal batch | Can affect processing cost of long sequences |
 
-Tên tham số và hành vi chi tiết cần đối chiếu với phiên bản Elasticsearch đang chạy. Với event có timestamp trùng nhau, nên cung cấp tiebreaker field ổn định nếu thứ tự giữa các event cùng thời điểm có ý nghĩa nghiệp vụ.
+Verify exact parameter names and behavior against your running Elasticsearch version. When events share identical timestamps, provide a stable tiebreaker field if ordering among simultaneous events carries business meaning.
 
-## 5. Event query: tìm một loại sự kiện
+## 5. Event Query: Finding a Single Event Type
 
-Event query phù hợp khi cần phát hiện event đơn lẻ, ví dụ tiến trình đáng ngờ hoặc đăng nhập thất bại:
+Event queries suit detecting individual events, such as suspicious processes or failed logins:
 
 ```http
 POST endpoint-events/_eql/search
@@ -247,9 +247,9 @@ POST endpoint-events/_eql/search
 }
 ```
 
-Truy vấn trên tìm process event có tên PowerShell và command line chứa pattern `EncodedCommand` trong 24 giờ gần nhất. Khi chỉ cần lọc document đơn giản, Query DSL có thể diễn đạt tương đương; EQL có lợi thế khi event category và quy tắc phát hiện sẽ mở rộng thành sequence.
+The query above finds PowerShell process events whose command line contains `EncodedCommand` over the past 24 hours. When only simple document filtering is needed, Query DSL can express the same thing; EQL provides an advantage when event categories and detection rules will evolve into sequences.
 
-Một ví dụ event query khác:
+Another event query example:
 
 ```http
 POST auth-events/_eql/search
@@ -265,11 +265,11 @@ POST auth-events/_eql/search
 }
 ```
 
-Truy vấn này tìm các event authentication thất bại của user `admin`. Nó chưa phát hiện chuỗi nhiều lần thất bại rồi thành công; bài toán đó phù hợp với sequence query.
+This query finds failed authentication events for user `admin`. It does not yet detect a chain of failures followed by a success; that problem belongs to a sequence query.
 
-## 6. Sequence query: tìm event theo trình tự
+## 6. Sequence Query: Finding Ordered Events
 
-Sequence query mô tả nhiều event phải xuất hiện theo thứ tự. Ví dụ, một tiến trình PowerShell khởi chạy rồi mở kết nối mạng outbound đến cổng 443 trong vòng năm phút:
+A sequence query describes multiple events that must appear in order. For example, a PowerShell process starts and then opens an outbound network connection to port 443 within five minutes:
 
 ```http
 POST endpoint-events/_eql/search
@@ -286,19 +286,19 @@ POST endpoint-events/_eql/search
 }
 ```
 
-Đọc truy vấn theo từng phần:
+Reading the query part by part:
 
-1. `sequence` yêu cầu tìm một chuỗi event thay vì event đơn lẻ.
-2. `by host.id, process.entity_id` liên kết các event cùng máy chủ và cùng process.
-3. `with maxspan=5m` giới hạn thời gian giữa event đầu và cuối tối đa năm phút.
-4. Bước đầu tìm process start có tên `powershell.exe`.
-5. Bước tiếp theo tìm network connection outbound của cùng process đến cổng 443.
+1. `sequence` requests finding an event chain rather than a single event.
+2. `by host.id, process.entity_id` correlates events sharing the same host and process.
+3. `with maxspan=5m` caps elapsed time between the first and last events at five minutes.
+4. The first step finds a process start named `powershell.exe`.
+5. The next step finds an outbound network connection from the same process to port 443.
 
-Thứ tự các bước trong query là thứ tự cần tìm. Nếu network event xảy ra trước process start, nó không tạo thành sequence này. Nếu event thứ hai xảy ra sau hơn năm phút, nó không thuộc sequence có `maxspan=5m`.
+The order of steps in the query is the required event order. If the network event occurred before the process start, it does not form this sequence. If the second event occurs more than five minutes later, it falls outside the sequence with `maxspan=5m`.
 
-### Ví dụ: đăng nhập thất bại rồi thành công
+### Example: Failed Login Followed by Success
 
-Một hệ thống xác thực có thể cần phát hiện cùng user thất bại trước, sau đó đăng nhập thành công trong vòng mười phút:
+An authentication system may need to detect the same user failing first and then succeeding within ten minutes:
 
 ```http
 POST auth-events/_eql/search
@@ -315,24 +315,24 @@ POST auth-events/_eql/search
 }
 ```
 
-Sequence này chỉ liên kết event có cùng `user.id`. Nếu dữ liệu có nhiều realm hoặc nhiều hệ thống identity, có thể cần thêm khóa như tenant hoặc authentication provider để tránh ghép event của hai danh tính khác nhau.
+This sequence correlates only events sharing `user.id`. If data spans multiple realms or identity providers, you may need extra keys such as tenant or authentication provider to avoid joining events from two distinct identities.
 
-### Join key quyết định chất lượng tương quan
+### Join Keys Determine Correlation Quality
 
-Chọn khóa quá rộng như chỉ `host.name` có thể ghép nhiều tiến trình khác nhau trên cùng máy. Chọn khóa quá hẹp hoặc không ổn định có thể làm mất các sequence hợp lệ. Một số gợi ý:
+Choosing too broad a key like only `host.name` can mix different processes on the same machine. Choosing too narrow or unstable a key can drop valid sequences. Recommendations:
 
-- Process sequence: ưu tiên `process.entity_id` kết hợp `host.id`.
-- User activity: dùng `user.id`, có thể kết hợp `host.id`, `tenant.id` hoặc `source.ip` tùy bài toán.
-- Network event: dùng process identity hoặc session/connection ID nếu producer cung cấp.
-- Distributed trace: dùng `trace.id` hoặc correlation ID nhất quán giữa các event.
+- Process sequences: prefer `process.entity_id` combined with `host.id`.
+- User activity: use `user.id`, optionally combined with `host.id`, `tenant.id`, or `source.ip` depending on the problem.
+- Network events: use process identity or session/connection IDs if emitted by the producer.
+- Distributed traces: use `trace.id` or a consistent correlation ID across events.
 
-Mỗi field dùng trong `by` phải có mặt và mang cùng ngữ nghĩa ở các event category tham gia sequence. Nếu một loại event không có khóa đó, sequence có thể không được liên kết như mong muốn.
+Every field listed in `by` must be present and share identical semantics across the event categories participating in the sequence. If one event type lacks that key, the sequence cannot correlate as intended.
 
-## 7. Đọc kết quả EQL
+## 7. Reading EQL Results
 
-Kết quả EQL khác cấu trúc kết quả `_search` thông thường. Với event query, response chứa các event khớp; với sequence query, response nhóm các event theo từng sequence và có thể cung cấp join key.
+EQL results differ from standard `_search` response structures. For event queries, the response contains matching events; for sequence queries, the response groups events into sequences and can include join keys.
 
-Ví dụ response rút gọn của sequence:
+Abbreviated sequence response example:
 
 ```json
 {
@@ -368,39 +368,39 @@ Ví dụ response rút gọn của sequence:
 }
 ```
 
-Đây là response minh họa để giải thích cấu trúc; trường và metadata cụ thể có thể thay đổi theo phiên bản. Khi xử lý response trong ứng dụng, cần kiểm tra `timed_out`, tổng số kết quả và dữ liệu event thực tế. Không chỉ dựa vào số sequence để suy ra mức độ nghiêm trọng; cần xem đầy đủ các event và context liên quan.
+This is an illustrative response showing structure; exact fields and metadata may vary by version. When handling responses in an application, check `timed_out`, total hits, and actual event payloads. Do not infer severity solely from sequence counts; inspect the full events and surrounding context.
 
-## 8. Phạm vi thời gian và thứ tự event
+## 8. Time Windows and Event Ordering
 
-EQL dựa vào timestamp để xác định thứ tự. Nếu producer gửi event trễ hoặc timestamp không đồng bộ, chuỗi có thể không được phát hiện như mong đợi.
+EQL relies on timestamps to determine ordering. If producers emit events late or clocks drift out of sync, sequences may not be detected as expected.
 
-Các vấn đề cần xử lý:
+Issues to address:
 
-- Đồng bộ clock giữa host/agent/service bằng NTP hoặc cơ chế tương đương.
-- Chuẩn hóa timezone và lưu timestamp theo định dạng thống nhất.
-- Phân biệt thời điểm event xảy ra với thời điểm event được ingest vào Elasticsearch.
-- Cân nhắc late-arriving events khi đặt lịch chạy detection.
-- Dùng `tiebreaker_field` nếu nhiều event có cùng timestamp và thứ tự của chúng cần xác định ổn định.
-- Chọn `maxspan` đủ bao phủ hành vi thực tế nhưng không quá rộng.
+- Synchronize clocks across hosts/agents/services using NTP or an equivalent mechanism.
+- Standardize time zones and store timestamps in a uniform format.
+- Distinguish event occurrence time from Elasticsearch ingestion time.
+- Account for late-arriving events when scheduling detections.
+- Use `tiebreaker_field` if multiple events share identical timestamps and their relative order matters.
+- Choose `maxspan` wide enough to cover real behavior without being overly broad.
 
-`maxspan` kiểm soát khoảng thời gian của một sequence; `filter` kiểm soát phạm vi dữ liệu được xét. Hai điều kiện này phục vụ mục đích khác nhau và nên được dùng cùng nhau trong truy vấn production.
+`maxspan` governs the duration of a single sequence; `filter` governs the overall data range examined. These two controls serve different purposes and should be used together in production queries.
 
-Nếu hệ thống cần xử lý event đến muộn, cần xác định detection window và lịch chạy lặp có overlap phù hợp. Nếu chỉ truy vấn `now-5m` mỗi năm phút mà event có thể đến muộn mười phút, có thể bỏ lỡ chuỗi nếu không có cơ chế đọc bù.
+If a system must handle late-arriving events, configure detection windows and recurring schedules with appropriate overlap. Querying only `now-5m` every five minutes when events can arrive ten minutes late will miss sequences unless there is a lookback/catch-up mechanism.
 
-## 9. Tối ưu hiệu năng EQL
+## 9. Optimizing EQL Performance
 
-Sequence query thường tốn kém hơn event query vì Elasticsearch phải tìm và liên kết nhiều event theo thời gian. Có thể giảm chi phí bằng cách:
+Sequence queries are typically more expensive than event queries because Elasticsearch must locate and correlate multiple events over time. You can reduce cost by:
 
-1. **Giới hạn index pattern:** chỉ truy vấn data stream/index chứa loại event cần thiết.
-2. **Đặt time filter:** giới hạn cửa sổ thời gian bằng `filter` range.
-3. **Chọn join key hợp lý:** khóa phải có ngữ nghĩa rõ, ổn định và có mapping hiệu quả.
-4. **Giảm điều kiện rộng:** tránh wildcard quá tổng quát hoặc pattern không cần thiết.
-5. **Giới hạn `maxspan`:** không mở rộng cửa sổ thời gian vượt yêu cầu phát hiện.
-6. **Chọn `size` phù hợp:** không lấy hàng nghìn sequence nếu dashboard chỉ cần một lượng nhỏ kết quả.
-7. **Theo dõi query latency:** kiểm tra CPU, search thread pool, shard fan-out và thời gian xử lý remote/local nếu truy vấn nhiều index.
-8. **Chuẩn hóa mapping:** tránh field conflict giữa các backing index hoặc index pattern.
+1. **Narrowing index patterns:** query only data streams/indices containing the required event types.
+2. **Applying time filters:** bound the time window with a `filter` range.
+3. **Choosing sound join keys:** keys must have clear semantics, stability, and efficient mappings.
+4. **Reducing broad conditions:** avoid overly general wildcards or unnecessary patterns.
+5. **Bounding `maxspan`:** do not widen the time span beyond detection requirements.
+6. **Choosing an appropriate `size`:** do not fetch thousands of sequences if a dashboard only needs a handful.
+7. **Monitoring query latency:** check CPU, search thread pools, shard fan-out, and local/remote processing times across multi-index queries.
+8. **Standardizing mappings:** prevent field conflicts across backing indices or index patterns.
 
-Ví dụ truy vấn giới hạn theo thời gian, category và host:
+Example query bounded by time, category, and host:
 
 ```http
 POST endpoint-events-*/_eql/search
@@ -418,73 +418,73 @@ POST endpoint-events-*/_eql/search
 }
 ```
 
-Trong thực tế, filter theo host chỉ phù hợp khi điều tra một host cụ thể; detection toàn fleet nên dùng phạm vi index/time phù hợp thay vì hard-code một host.
+In practice, filtering to one host suits investigating a specific host; fleet-wide detections should use appropriate index/time scopes rather than hardcoding a single host.
 
-## 10. EQL và các công cụ phân tích khác
+## 10. EQL and Other Analytics Tools
 
-| Tiêu chí | EQL | Query DSL | ES&#124;QL | Aggregations |
+| Criterion | EQL | Query DSL | ES&#124;QL | Aggregations |
 |---|---|---|---|---|
-| Đơn vị tư duy | Event và sequence | Document và điều kiện | Luồng dữ liệu dạng bảng | Nhóm document và metric |
-| Trình tự thời gian | Có sequence theo thứ tự và `maxspan` | Không có cú pháp sequence chuyên biệt | Có các phép xử lý bảng; cách biểu đạt khác | Không chuyên cho chuỗi event |
-| Lọc document | Có | Rất linh hoạt | Có qua pipeline | Thường kết hợp query/filter |
-| Tổng hợp số liệu | Không phải mục tiêu chính | Dùng aggregation API kèm query | Có phép tổng hợp trong pipeline | Mục tiêu chính |
-| Tìm mẫu hành vi nhiều bước | Phù hợp | Có thể phức tạp khi tự kết hợp nhiều điều kiện | Có thể xử lý một số luồng nhưng khác mô hình | Không phù hợp bằng EQL |
+| Unit of thought | Events and sequences | Documents and conditions | Tabular data flow | Document groups and metrics |
+| Chronological order | Has ordered sequences and `maxspan` | No dedicated sequence syntax | Has tabular operations; different expressiveness | Not specialized for event chains |
+| Document filtering | Yes | Very flexible | Yes via pipeline | Usually combined with query/filter |
+| Numeric aggregation | Not primary focus | Uses aggregation API with query | Has aggregations in pipeline | Primary focus |
+| Multi-step behavior patterns | Well-suited | Can become complex when manually combining conditions | Can handle some flows with a different model | Less suitable than EQL |
 
-Chọn EQL khi câu hỏi nghiệp vụ mô tả một chuỗi event có thứ tự và có khóa tương quan. Chọn Query DSL khi cần điều kiện tìm document hoặc scoring phức tạp. Chọn ES|QL/aggregations khi cần biến đổi, nhóm và tính toán trên tập dữ liệu.
+Choose EQL when the business question describes an ordered sequence of events tied by correlation keys. Choose Query DSL when complex document conditions or scoring are needed. Choose ES|QL or aggregations when transforming, grouping, and computing statistics across a dataset.
 
-## 11. Giới hạn và điều kiện sử dụng phù hợp
+## 11. Limitations and Suitable Use Conditions
 
-EQL phù hợp khi dữ liệu có cấu trúc event, timestamp tin cậy, event category rõ ràng và khóa tương quan nhất quán. Nó đặc biệt có giá trị trong detection rule, threat hunting, audit trail và phân tích hành vi nhiều bước.
+EQL fits well when data is structured as events with reliable timestamps, clear event categories, and consistent correlation keys. It is especially valuable in detection rules, threat hunting, audit trails, and multi-step behavioral analysis.
 
-EQL có thể không phải lựa chọn tốt nhất trong các trường hợp sau:
+EQL may not be the best choice in the following scenarios:
 
-- Dữ liệu không có timestamp đáng tin cậy hoặc event category không được chuẩn hóa.
-- Cần tính tổng, trung bình, percentile, cardinality hoặc phân nhóm lớn; dùng aggregation hoặc ES|QL.
-- Cần xếp hạng văn bản theo relevance; dùng full-text Query DSL.
-- Chỉ cần lọc một document đơn giản; Query DSL có thể ngắn gọn và quen thuộc hơn.
-- Sequence cần liên kết qua field không ổn định hoặc không có ở mọi event; cần cải thiện schema/enrichment trước.
-- Cửa sổ thời gian rất rộng, pattern quá tổng quát hoặc index pattern bao phủ quá nhiều dữ liệu; cần thiết kế lại detection để tránh tải lớn.
+- Data lacks reliable timestamps or standardized event categories.
+- You need sums, averages, percentiles, cardinality, or large groupings; use aggregations or ES|QL.
+- You need text ranked by relevance; use full-text Query DSL.
+- You only need simple single-document filtering; Query DSL may be more concise and familiar.
+- Sequences must correlate through unstable fields or fields missing on some events; improve schema/enrichment first.
+- Very wide time windows, overly broad patterns, or index patterns spanning excessive data; redesign detections to avoid heavy load.
 
-EQL cũng không tự xác định event nào “độc hại”. Nó tìm các mẫu theo điều kiện đã khai báo. Detection rule cần được kiểm chứng với dữ liệu thật, đánh giá false positive/false negative và bổ sung context trước khi tạo cảnh báo tự động.
+EQL also does not automatically determine which events are "malicious." It finds patterns matching declared conditions. Detection rules must be validated against real data, evaluated for false positives/false negatives, and enriched with context before triggering automated alerts.
 
-## 12. Quy trình xây dựng một EQL detection
+## 12. Workflow for Building an EQL Detection
 
-Một quy trình thực tế có thể gồm:
+A practical workflow may include:
 
-1. **Mô tả hành vi:** viết quy tắc bằng ngôn ngữ nghiệp vụ, ví dụ “cùng user thất bại đăng nhập rồi thành công trong 10 phút”.
-2. **Xác định event category:** chọn event cần dùng và kiểm tra producer có gửi đủ category/type không.
-3. **Chọn join key:** xác định `user.id`, `host.id`, `process.entity_id` hoặc correlation ID có mặt trong các event liên quan.
-4. **Xác định thứ tự và thời gian:** quyết định event nào phải xảy ra trước, `maxspan` bao lâu.
-5. **Viết event condition:** kiểm tra từng bước riêng bằng event query trước khi ghép thành sequence.
-6. **Giới hạn phạm vi:** đặt index pattern và time filter.
-7. **Chạy thử và xem event:** kiểm tra join key, timestamp, thứ tự và kết quả thực tế.
-8. **Đánh giá chất lượng:** đo false positive/false negative, kiểm tra dữ liệu đến muộn và các trường hợp thiếu field.
-9. **Tích hợp cảnh báo:** chỉ tạo alert sau khi detection được kiểm chứng và có hướng xử lý rõ ràng.
-10. **Theo dõi hiệu năng:** giám sát latency, search thread pool, CPU và số event được quét.
+1. **Describe the behavior:** write the rule in business terms, e.g., "same user fails login then succeeds within 10 minutes."
+2. **Identify event categories:** choose required events and verify producers emit complete categories/types.
+3. **Select join keys:** identify `user.id`, `host.id`, `process.entity_id`, or correlation IDs present across related events.
+4. **Determine order and timing:** decide which event must happen first and how long `maxspan` should be.
+5. **Write event conditions:** test each step individually with event queries before assembling a sequence.
+6. **Constrain scope:** set index patterns and time filters.
+7. **Test and inspect events:** verify join keys, timestamps, ordering, and actual results.
+8. **Assess quality:** measure false positives/false negatives, check late-arriving data, and test missing-field cases.
+9. **Integrate alerting:** create alerts only after detections are verified with clear remediation steps.
+10. **Monitor performance:** track latency, search thread pools, CPU, and scanned event counts.
 
-## 13. Lỗi thường gặp khi viết EQL
+## 13. Common Errors When Writing EQL
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Không có sequence dù từng event tồn tại | Join key không giống nhau giữa event categories | Lấy từng event, so sánh `host.id`, `user.id`, `process.entity_id` |
-| Event đơn lẻ không được trả về | `event.category` không khớp category trong query | Kiểm tra mapping và giá trị category thực tế |
-| Sequence bị bỏ lỡ | Timestamp sai, event đến muộn hoặc `maxspan` quá ngắn | So sánh timestamp event và thời điểm ingest |
-| Ghép nhầm event của nhiều thực thể | Join key quá rộng, ví dụ chỉ dùng `host.id` | Thêm khóa cụ thể như process/session/trace ID |
-| Truy vấn chậm | Index pattern/time range rộng, wildcard nặng hoặc sequence phức tạp | Giới hạn phạm vi và đo query latency |
-| Lỗi mapping hoặc field type | Field là `text`, kiểu số không thống nhất hoặc field thiếu | Kiểm tra mapping trên toàn bộ index pattern |
-| Kết quả không ổn định khi timestamp trùng | Không có thứ tự phụ ổn định | Cân nhắc `tiebreaker_field` phù hợp |
+| No sequence found even though individual events exist | Join keys differ across event categories | Fetch each event and compare `host.id`, `user.id`, `process.entity_id` |
+| Single event not returned | `event.category` does not match the category in query | Check mapping and actual category values |
+| Sequence missed | Wrong timestamp, late event, or `maxspan` too short | Compare event timestamp against ingestion time |
+| Events from multiple entities mixed together | Join key too broad, e.g., only `host.id` | Add specific keys such as process/session/trace ID |
+| Slow query | Broad index pattern/time range, heavy wildcards, or complex sequence | Narrow scope and measure query latency |
+| Mapping or field type error | Field is `text`, inconsistent numeric types, or missing field | Check mappings across the entire index pattern |
+| Non-deterministic results on equal timestamps | No stable secondary order | Consider an appropriate `tiebreaker_field` |
 
-## 14. Checklist trước khi đưa EQL vào production
+## 14. Pre-Production Checklist for EQL
 
-- [ ] Event schema có `@timestamp` hoặc timestamp field tương đương với mapping thời gian đúng.
-- [ ] Event category field có mapping keyword và giá trị nhất quán.
-- [ ] Join key có mặt trong các event category cần liên kết và mang cùng ngữ nghĩa.
-- [ ] Từng event condition đã được kiểm tra riêng trước khi ghép sequence.
-- [ ] `maxspan` và time filter phù hợp với hành vi cần phát hiện.
-- [ ] Index pattern chỉ bao phủ dữ liệu cần thiết.
-- [ ] Mapping giữa các index/backing index không xung đột.
-- [ ] Kết quả đã được kiểm tra với event thật, bao gồm event đến muộn và field thiếu.
-- [ ] Đã đánh giá false positive, false negative và cách xử lý alert.
-- [ ] Đã đo latency, CPU và search thread pool dưới tải thực tế.
+- [ ] Event schema includes `@timestamp` or equivalent timestamp field with proper date mapping.
+- [ ] Event category field has `keyword` mapping and consistent values.
+- [ ] Join keys exist across participating event categories with identical semantics.
+- [ ] Individual event conditions were tested separately before combining into a sequence.
+- [ ] `maxspan` and time filters match the target behavior.
+- [ ] Index pattern covers only necessary data.
+- [ ] No mapping conflicts across indices/backing indices.
+- [ ] Results verified against real events, including late arrivals and missing fields.
+- [ ] Evaluated false positives, false negatives, and alert handling procedures.
+- [ ] Measured latency, CPU, and search thread pool under realistic load.
 
-EQL giúp biểu diễn trực tiếp các mẫu hành vi gồm nhiều event có thứ tự, liên kết bằng khóa và giới hạn trong một khoảng thời gian. Chất lượng kết quả phụ thuộc chủ yếu vào event schema, timestamp và join key. Khi các yếu tố đó được chuẩn hóa, EQL là công cụ phù hợp cho phát hiện chuỗi hành vi và điều tra sự kiện; còn truy vấn document tổng quát, phân tích bảng và thống kê vẫn nên dùng Query DSL, ES|QL hoặc aggregations theo đúng mục tiêu.
+EQL directly expresses behavioral patterns made of multiple ordered events, linked by keys and bounded within a time window. Result quality depends primarily on the event schema, timestamps, and join keys. When those elements are standardized, EQL is well suited for behavioral sequence detection and event investigation; meanwhile, general document queries, tabular analytics, and statistical aggregations should continue using Query DSL, ES|QL, or aggregations according to the goal.

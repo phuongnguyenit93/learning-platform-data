@@ -1,30 +1,30 @@
-# Phân biệt 401, 403, 404 và 429 đúng ngữ nghĩa
+# Semantically Distinguishing 401, 403, 404, and 429
 
-HTTP status code là một phần của API contract. Client dùng nó để quyết định có cần đăng nhập lại, yêu cầu quyền, dừng truy cập tài nguyên hay chờ trước khi gửi request tiếp theo. Monitoring, gateway, SDK và hệ thống hỗ trợ cũng dựa vào status để phân loại sự cố. Nếu API dùng sai 401, 403, 404 hoặc 429, client có thể retry sai cách, thông tin tài nguyên bị lộ hoặc lỗi bảo mật bị che khuất trong log.
+HTTP status codes are part of the API contract. Clients use them to decide whether to re-authenticate, request permissions, stop accessing a resource, or wait before sending the next request. Monitoring, gateways, SDKs, and support systems also rely on statuses to classify incidents. If an API misuses 401, 403, 404, or 429, clients may retry incorrectly, resource information may leak, or security errors may be obscured in logs.
 
-Trong thiết kế bảo mật API theo endpoint, object và workflow, bốn status này đại diện cho bốn câu hỏi khác nhau:
+In API security design across endpoints, objects, and workflows, these four statuses represent four distinct questions:
 
-- **401 Unauthorized:** request chưa có credential hợp lệ để xác thực caller.
-- **403 Forbidden:** server hiểu request nhưng từ chối thực hiện theo chính sách truy cập.
-- **404 Not Found:** không tìm thấy route/tài nguyên, hoặc server chủ động không tiết lộ tài nguyên có tồn tại hay không.
-- **429 Too Many Requests:** client đã gửi quá nhiều request trong một khoảng thời gian hoặc vượt giới hạn tần suất được áp dụng.
+- **401 Unauthorized:** the request lacks valid credentials to authenticate the caller.
+- **403 Forbidden:** the server understood the request but refuses to fulfill it under access policy.
+- **404 Not Found:** the route/resource was not found, or the server intentionally does not disclose whether the resource exists.
+- **429 Too Many Requests:** the client has sent too many requests in a given time window or exceeded an applied rate limit.
 
-Status code phải phản ánh nguyên nhân thực tế ở tầng HTTP/API. Không dùng một mã chung cho mọi lỗi và không đưa chi tiết nội bộ vào response chỉ để giải thích chính xác hơn.
+Status codes must reflect the actual cause at the HTTP/API layer. Do not use a single code for all errors, and do not include internal details in the response just to explain more accurately.
 
-## 1. Nhìn nhanh sự khác nhau
+## 1. Quick Comparison
 
-| Status | Câu hỏi cần trả lời | Tình huống điển hình | Client thường nên làm gì |
+| Status | Question to answer | Typical scenario | What the client should normally do |
 |---|---|---|---|
-| 401 | Credential có xác thực được caller không? | Thiếu token, token hết hạn, chữ ký credential sai | Đăng nhập/xác thực lại hoặc lấy credential mới |
-| 403 | Caller có được phép thực hiện action này không? | Đã xác thực nhưng thiếu function permission hoặc scope | Dừng action; yêu cầu cấp quyền qua quy trình hợp lệ |
-| 404 | Route hoặc tài nguyên có được cung cấp trong ngữ cảnh này không? | Sai route, object không tồn tại, object được che giấu vì caller không có quyền | Kiểm tra URL/reference; không dò ID để tìm object |
-| 429 | Caller có vượt giới hạn tần suất/quota không? | Vượt rate limit theo user, token, tenant, API client hoặc IP | Chờ theo Retry-After nếu có rồi retry có kiểm soát |
+| 401 | Can credentials authenticate the caller? | Missing token, expired token, invalid credential signature | Log in/re-authenticate or obtain new credentials |
+| 403 | Is the caller permitted to perform this action? | Authenticated but missing function permission or scope | Stop the action; request access via a valid workflow |
+| 404 | Is the route or resource provided in this context? | Wrong route, non-existent object, object concealed because caller lacks permission | Check URL/reference; do not probe IDs to find objects |
+| 429 | Has the caller exceeded rate/quota limits? | Rate limit exceeded by user, token, tenant, API client, or IP | Wait per Retry-After if present, then retry in a controlled manner |
 
-Tên tiếng Anh của 401 là “Unauthorized”, nhưng trong ngữ nghĩa HTTP, nó thường biểu thị vấn đề xác thực (authentication). 403 mới thường biểu thị caller đã được nhận diện nhưng bị từ chối theo quyền hoặc policy. Đây là điểm dễ nhầm nhất khi thiết kế API.
+Although 401 is named "Unauthorized" in English, in HTTP semantics it generally denotes an authentication issue. 403 is what denotes that the caller was identified but denied by permissions or policy. This is the most common point of confusion when designing APIs.
 
-## 2. Cây quyết định chọn status
+## 2. Status Selection Decision Tree
 
-Trước khi trả lỗi, xác định request đã đi đến đâu trong pipeline:
+Before returning an error, determine how far the request progressed in the pipeline:
 
 ~~~mermaid
 flowchart TD
@@ -42,26 +42,26 @@ flowchart TD
     G -->|Allowed| H[Validate workflow and execute]
 ~~~
 
-Đây là thứ tự tham khảo, không phải thứ tự bắt buộc cho mọi gateway. Ví dụ, rate limit chống credential stuffing có thể chạy trước authentication; rate limit theo tenant thường cần xác định principal/tenant trước. Việc tra cứu object cũng có thể được thực hiện bằng query đã giới hạn tenant để không tiết lộ object ngoài phạm vi. Điều quan trọng là mọi nhánh đều có quy tắc nhất quán và không tạo side channel tiết lộ dữ liệu.
+This is a reference order, not a mandatory sequence for every gateway. For example, rate limiting against credential stuffing may run before authentication; tenant-based rate limiting typically requires identifying the principal/tenant first. Object lookups can also be performed via tenant-scoped queries so out-of-scope objects are never exposed. What matters is that every branch has consistent rules and creates no data-leaking side channels.
 
-## 3. 401 Unauthorized: chưa xác thực được caller
+## 3. 401 Unauthorized: Caller Not Authenticated
 
-Trả 401 khi request cần authentication nhưng credential không có, không hợp lệ hoặc không còn hiệu lực. Server chưa có cơ sở tin cậy để xác định principal theo yêu cầu của endpoint.
+Return 401 when a request requires authentication, yet credentials are missing, invalid, or no longer valid. The server lacks a trustworthy basis to identify the principal as required by the endpoint.
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- Request không gửi access token hoặc credential bắt buộc.
-- Bearer token sai chữ ký, issuer hoặc audience.
-- Token đã hết hạn hoặc chưa đến thời điểm hiệu lực.
-- API key không tồn tại, bị thu hồi hoặc không hợp lệ.
-- Session đã hết hạn hoặc credential không còn được chấp nhận.
-- Chữ ký request hoặc identity ở tầng HTTP không được chấp nhận. Nếu mTLS bị từ chối ngay trong TLS handshake, kết nối có thể bị đóng trước khi server gửi được HTTP status.
+- The request omits an access token or required credential.
+- A Bearer token has an invalid signature, issuer, or audience.
+- The token is expired or not yet valid.
+- The API key does not exist, is revoked, or is invalid.
+- The session has expired or credentials are no longer accepted.
+- A request signature or HTTP-layer identity is rejected. If mTLS is rejected during the TLS handshake, the connection may close before the server can send an HTTP status.
 
-Không trả 401 chỉ vì caller thiếu quyền trên một action. Nếu credential đã xác thực thành công nhưng permission không đủ, hãy xem xét 403 hoặc 404 theo chính sách che giấu object.
+Do not return 401 merely because the caller lacks permission for an action. If credentials authenticate successfully but permissions are insufficient, consider 403 or 404 according to the object concealment policy.
 
-### 3.1. 401 phải có WWW-Authenticate
+### 3.1. 401 Must Include WWW-Authenticate
 
-Theo HTTP semantics, response 401 phải có ít nhất một header WWW-Authenticate chứa challenge áp dụng cho tài nguyên. Với API dùng Bearer token, ví dụ:
+Per HTTP semantics, a 401 response must contain at least one WWW-Authenticate header with a challenge applicable to the resource. For an API using Bearer tokens, for example:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -70,7 +70,7 @@ Cache-Control: no-store
 Content-Type: application/problem+json
 ~~~
 
-Khi token không hợp lệ, API dùng OAuth 2.0 Bearer Token Usage có thể trả error phù hợp:
+When a token is invalid, an API following OAuth 2.0 Bearer Token Usage can return an appropriate error:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -79,26 +79,26 @@ Cache-Control: no-store
 Content-Type: application/problem+json
 ~~~
 
-Không đưa token, chữ ký, secret hoặc chi tiết xác minh nội bộ vào header. Client cần biết credential không được chấp nhận và cơ chế authentication liên quan, không cần biết khóa nào hoặc bước kiểm tra nào thất bại.
+Do not include tokens, signatures, secrets, or internal verification details in the header. Clients need to know that the credentials were rejected and which authentication scheme applies, not which key or check failed.
 
-### 3.2. Phân biệt credential thiếu, hết hạn và sai
+### 3.2. Distinguishing Missing, Expired, and Invalid Credentials
 
-API có thể dùng cùng status 401 cho các trường hợp này, nhưng error code trong Problem Details cần ổn định và không làm lộ thông tin nhạy cảm. Ví dụ:
+An API can use the same 401 status for these cases, while error codes in Problem Details must remain stable and avoid leaking sensitive information. Example:
 
-| Tình huống | Status | Error code công khai gợi ý |
+| Scenario | Status | Suggested public error code |
 |---|---:|---|
-| Thiếu credential | 401 | authentication_required |
-| Credential hết hạn | 401 | invalid_token hoặc credential_expired nếu contract cho phép |
-| Chữ ký token sai | 401 | invalid_token |
-| API key bị thu hồi | 401 | invalid_credential |
+| Missing credential | 401 | authentication_required |
+| Expired credential | 401 | invalid_token or credential_expired if permitted by contract |
+| Invalid token signature | 401 | invalid_token |
+| Revoked API key | 401 | invalid_credential |
 
-Không trả thông báo phân biệt quá chi tiết nếu điều đó giúp attacker dò credential. Với đăng nhập, có thể dùng thông báo chung như “Thông tin xác thực không hợp lệ” cho username không tồn tại và mật khẩu sai. Việc giới hạn tốc độ đăng nhập là một kiểm soát riêng và có thể trả 429 khi caller vượt ngưỡng.
+Do not return overly detailed distinguishing messages if that helps attackers probe credentials. For login, a generic message such as "Invalid credentials" can be used for both non-existent usernames and wrong passwords. Login rate limiting is a separate control and can return 429 when the caller exceeds thresholds.
 
-### 3.3. 401 không phải cách yêu cầu nâng quyền
+### 3.3. 401 Is Not a Way to Request Elevated Permissions
 
-Nếu access token hợp lệ nhưng thiếu scope, RFC 6750 định nghĩa tình huống insufficient_scope thường dùng 403. Không yêu cầu client đăng nhập liên tục nếu tài khoản vốn không được cấp quyền. Client cần biết action bị từ chối theo policy để dừng hoặc đi qua quy trình xin quyền.
+If an access token is valid but lacks scope, RFC 6750 defines the insufficient_scope case, which typically uses 403. Do not force the client to re-login repeatedly if the account was never granted the permission. The client needs to know the action was denied by policy so it can stop or go through a permission-request workflow.
 
-### 3.4. Ví dụ response 401
+### 3.4. 401 Response Example
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -116,48 +116,48 @@ Content-Type: application/problem+json
 }
 ~~~
 
-traceId là extension do API định nghĩa, dùng để tra cứu log nội bộ. Không đưa token nhận được, raw JWT claims hoặc lý do cryptographic chi tiết vào response.
+traceId is an API-defined extension used to look up internal logs. Do not include the received token, raw JWT claims, or detailed cryptographic reasons in the response.
 
-## 4. 403 Forbidden: caller đã xác thực nhưng action bị từ chối
+## 4. 403 Forbidden: Caller Authenticated, Action Denied
 
-403 biểu thị server hiểu request nhưng từ chối thực hiện. Trong API, tình huống phổ biến là principal đã xác thực nhưng không đáp ứng permission hoặc policy cần thiết.
+403 indicates that the server understood the request but refuses to perform it. In APIs, the typical case is an authenticated principal who does not meet the required permissions or policy.
 
-Ví dụ:
+Examples:
 
-- User không có function permission USER_ROLE_MANAGE.
-- API client có scope đọc nhưng gọi endpoint ghi.
-- Nhân viên đã đăng nhập nhưng không được phê duyệt refund.
-- Principal bị policy chặn vì trạng thái tài khoản hoặc workflow.
-- Caller được phép truy cập hệ thống nhưng không được dùng chức năng quản trị.
+- A user lacks the USER_ROLE_MANAGE function permission.
+- An API client has a read scope but calls a write endpoint.
+- A logged-in employee is not permitted to approve refunds.
+- A principal is blocked by policy due to account status or workflow state.
+- A caller is allowed to access the system but cannot use administrative functions.
 
-### 4.1. Phân biệt function authorization và object authorization
+### 4.1. Distinguishing Function Authorization and Object Authorization
 
-Function authorization trả lời: “Principal có được gọi loại action này không?”
+Function authorization answers: "Is the principal allowed to invoke this type of action?"
 
-Object authorization trả lời: “Principal có được thực hiện action này trên object cụ thể không?”
+Object authorization answers: "Is the principal allowed to perform this action on this specific object?"
 
-Ví dụ:
+Example:
 
-| Kiểm tra | Kết quả | Status thường dùng |
+| Check | Result | Typical status |
 |---|---|---:|
-| User không có quyền INVOICE_EXPORT | Không được gọi chức năng export | 403 |
-| User có quyền export nhưng invoice thuộc tenant khác | Không được truy cập object; có thể che giấu tồn tại | 404 hoặc 403 theo policy |
-| User có quyền đọc invoice nhưng không có quyền sửa | Được đọc, không được cập nhật | 403 |
-| User có quyền gọi refund nhưng giao dịch không ở trạng thái cho phép | Điều kiện workflow không đạt | Thường 409 hoặc mã phù hợp contract, không mặc định 403 |
+| User lacks INVOICE_EXPORT permission | Not allowed to call export function | 403 |
+| User has export permission, but invoice belongs to another tenant | Not allowed to access object; existence may be concealed | 404 or 403 per policy |
+| User has read permission for invoice, but not edit permission | Can read, cannot update | 403 |
+| User has refund permission, but transaction is not in an allowed state | Workflow precondition not met | Typically 409 or contract-appropriate code, not 403 by default |
 
-Không biến mọi lỗi nghiệp vụ thành 403. Ví dụ, invoice đã khóa hoặc payment đã capture có thể là xung đột trạng thái (409 Conflict), dù caller có đủ quyền. Authorization và business state là hai câu hỏi khác nhau.
+Do not turn every business error into 403. For instance, a locked invoice or an already captured payment may be a state conflict (409 Conflict), even when the caller has full permissions. Authorization and business state are two different questions.
 
-### 4.2. 403 nên giải thích đến mức nào?
+### 4.2. How Much Should 403 Explain?
 
-Response nên cho biết action bị từ chối ở mức đủ để client xử lý, nhưng không tiết lộ:
+The response should indicate the action was denied at a level sufficient for the client to handle, without exposing:
 
-- Danh sách role hoặc permission nội bộ.
-- Tên người có quyền phê duyệt.
-- Cấu trúc tenant hoặc object khác.
-- Rule chống gian lận và ngưỡng risk.
-- Chính sách bảo vệ hệ thống chưa công khai.
+- Internal role or permission lists.
+- Names of users who have approval rights.
+- Structure of other tenants or objects.
+- Anti-fraud rules and risk thresholds.
+- Unpublished system protection policies.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -174,39 +174,39 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Nếu dùng OAuth Bearer và token hợp lệ nhưng scope không đủ, API có thể dùng challenge/error phù hợp như insufficient_scope theo contract và RFC 6750. Không trả danh sách scope quản trị hoặc quyền của user khác.
+If using OAuth Bearer and a token is valid with insufficient scope, the API can use an appropriate challenge/error such as insufficient_scope per the contract and RFC 6750. Do not return administrative scope lists or permissions of other users.
 
-### 4.3. Không dùng 401 để che lỗi phân quyền
+### 4.3. Do Not Use 401 to Mask Authorization Errors
 
-Nếu mọi request thiếu quyền đều trả 401, client có thể xóa session, yêu cầu đăng nhập lại hoặc refresh token vô ích. Điều này tạo trải nghiệm sai và che khuất lỗi authorization trong monitoring. Hãy dùng 401 cho authentication failure; dùng 403 cho permission/policy denial khi không áp dụng chính sách 404 concealment.
+If every request lacking permissions returns 401, clients may clear sessions, prompt for re-login, or refresh tokens pointlessly. This creates poor user experience and obscures authorization errors in monitoring. Use 401 for authentication failures; use 403 for permission/policy denials when a 404 concealment policy does not apply.
 
-## 5. 404 Not Found: không tìm thấy hoặc chủ động che giấu tài nguyên
+## 5. 404 Not Found: Resource Not Found or Intentionally Concealed
 
-404 thường được dùng khi route hoặc tài nguyên không tồn tại. HTTP cũng cho phép server dùng 404 khi không muốn tiết lộ rằng một tài nguyên bị từ chối truy cập có tồn tại hay không.
+404 is commonly used when a route or resource does not exist. HTTP also permits the server to use 404 when it does not wish to disclose whether an access-denied resource exists.
 
-Các tình huống:
+Scenarios:
 
-- Path hoặc endpoint không tồn tại.
-- Object ID không ánh xạ đến tài nguyên.
-- Tài nguyên đã bị xóa hoặc không còn được cung cấp.
-- Object tồn tại nhưng policy yêu cầu che giấu với caller không có quyền.
-- Object nằm ngoài tenant scope và API không muốn tiết lộ sự tồn tại.
+- The path or endpoint does not exist.
+- The object ID does not map to a resource.
+- The resource was deleted or is no longer available.
+- The object exists, but policy requires concealing it from unauthorized callers.
+- The object lies outside tenant scope and the API does not want to disclose existence.
 
-### 5.1. 403 hay 404 cho object không được phép truy cập?
+### 5.1. 403 or 404 for Unauthorized Objects?
 
-Đây là quyết định security policy, không phải quy tắc chỉ dựa vào database.
+This is a security policy decision, not a rule based solely on the database.
 
-**Trả 403** khi API có thể công khai sự tồn tại của object và cần nói rõ caller bị từ chối quyền. Ví dụ, một quản trị viên biết invoice tồn tại nhưng không có quyền approve invoice đó.
+**Return 403** when the API may publicly acknowledge the object's existence and needs to clarify that the caller was denied permission. For example, an administrator knows an invoice exists but lacks permission to approve it.
 
-**Trả 404** khi tiết lộ object có tồn tại hay không tạo rủi ro enumeration hoặc lộ dữ liệu. Ví dụ, user của tenant A gửi ID invoice thuộc tenant B. API có thể trả cùng một 404 như trường hợp ID không tồn tại.
+**Return 404** when revealing whether an object exists creates an enumeration or data leakage risk. For example, a user of tenant A sends an invoice ID belonging to tenant B. The API can return the same 404 as when the ID does not exist.
 
-Chọn chính sách nhất quán cho từng loại tài nguyên và action. Không để endpoint GET che giấu bằng 404 nhưng endpoint DELETE trả 403 cho cùng một object nếu khác biệt đó tiết lộ sự tồn tại ngoài chủ đích.
+Choose a consistent policy for each resource type and action. Do not let a GET endpoint conceal with 404 while a DELETE endpoint returns 403 for the exact same object if that discrepancy unintentionally discloses existence.
 
-### 5.2. Tránh IDOR/BOLA khi dùng 404
+### 5.2. Preventing IDOR/BOLA When Using 404
 
-Trả 404 không tự động sửa lỗi Broken Object Level Authorization. Server vẫn phải kiểm tra object theo principal và tenant đã xác thực.
+Returning 404 does not automatically fix Broken Object Level Authorization. The server must still check the object against the authenticated principal and tenant.
 
-Một cách an toàn là giới hạn truy vấn ngay từ đầu:
+A safer approach is scoping the query from the start:
 
 ~~~java
 Invoice invoice = invoiceRepository
@@ -214,66 +214,66 @@ Invoice invoice = invoiceRepository
     .orElseThrow(ResourceNotFoundException::new);
 
 if (!invoicePolicy.canRead(principal, invoice)) {
-    // Nếu policy yêu cầu concealment, trả cùng loại 404.
+    // If policy requires concealment, return the same type of 404.
     throw new ResourceNotFoundException();
 }
 ~~~
 
-Đây là ví dụ rút gọn. Trong hệ thống thực tế, tenantId phải đến từ security context/membership đã xác minh; không lấy trực tiếp từ query hoặc body. Nếu policy chọn 403 cho object tồn tại và được phép tiết lộ, có thể ném exception tương ứng. Query có tenant scope giúp tránh vô tình lấy object ngoài tenant trước khi kiểm tra.
+This is an abridged example. In a real system, tenantId must come from a verified security context/membership; never take it directly from query parameters or request bodies. If policy chooses 403 for existing, disclosable objects, the corresponding exception can be thrown. Tenant-scoped queries help avoid accidentally fetching cross-tenant objects prior to checks.
 
-### 5.3. Giảm khả năng dò tìm qua response
+### 5.3. Reducing Probing Through Responses
 
-Khi dùng 404 để che giấu object:
+When using 404 to conceal objects:
 
-- Dùng cùng status và error code cho object không tồn tại và object bị conceal.
-- Không ghi object_exists_but_forbidden trong response công khai.
-- Không đưa owner, tenant hoặc metadata của object vào body.
-- Tránh khác biệt rõ rệt về header, content length hoặc cache behavior.
-- Xem xét timing side channel nếu truy vấn object tồn tại và không tồn tại có đường xử lý rất khác nhau.
-- Không cho phép bulk lookup trả kết quả từng ID theo cách tiết lộ object ngoài phạm vi.
+- Use the same status and error code for non-existent and concealed objects.
+- Do not write object_exists_but_forbidden in public responses.
+- Do not include the object's owner, tenant, or metadata in the body.
+- Avoid noticeable differences in headers, content length, or cache behavior.
+- Consider timing side channels if queries for existing and non-existent objects follow vastly different execution paths.
+- Do not allow bulk lookups to return per-ID results in a way that reveals out-of-scope objects.
 
-Không thể đảm bảo mọi request có thời gian xử lý giống hệt nhau trong hệ thống thực tế. Mục tiêu là tránh khác biệt dễ khai thác và không tiết lộ thông tin không cần thiết.
+It is impossible to guarantee identical processing times for every request in real systems. The goal is to avoid easily exploitable differences and refrain from exposing unnecessary information.
 
-### 5.4. Cẩn thận với caching của 404
+### 5.4. Be Careful with Caching of 404
 
-404 có thể được cache theo HTTP caching rules. Với response phụ thuộc vào principal, tenant hoặc quyền hiện tại, cache dùng chung có thể khiến kết quả của một người dùng bị trả cho người khác hoặc giữ lại kết quả cũ sau khi quyền thay đổi.
+404 responses can be cached under HTTP caching rules. For responses depending on principal, tenant, or current permissions, shared caches can cause one user's result to be served to another user or retain stale results after permissions change.
 
-Với lỗi xác thực/phân quyền hoặc 404 concealment cho tài nguyên nhạy cảm, cân nhắc Cache-Control: no-store. Nếu có nhu cầu cache, phải xác định cache key, private/shared behavior, Vary và thời hạn theo đúng authorization context. Không để CDN cache 404 động theo URL mà bỏ qua identity.
+For authentication/authorization errors or 404 concealment of sensitive resources, consider Cache-Control: no-store. If caching is needed, define cache keys, private/shared behavior, Vary, and TTL accurately according to the authorization context. Do not let CDNs cache dynamic 404s by URL while ignoring identity.
 
-### 5.5. Không dùng 404 cho mọi lỗi backend
+### 5.5. Do Not Use 404 for All Backend Errors
 
-Database timeout, service unavailable hoặc lỗi truy vấn không có nghĩa object không tồn tại. Ánh xạ lỗi hạ tầng thành 404 sẽ làm client hiểu sai và khiến monitoring che mất outage. Dùng 500, 502, 503 hoặc 504 tùy nguyên nhân và contract.
+Database timeouts, unavailable services, or query errors do not mean an object does not exist. Mapping infrastructure errors to 404 misleads clients and hides outages in monitoring. Use 500, 502, 503, or 504 depending on the cause and contract.
 
-## 6. 429 Too Many Requests: vượt giới hạn tần suất
+## 6. 429 Too Many Requests: Rate Limit Exceeded
 
-429 được dùng khi client gửi quá nhiều request trong một khoảng thời gian hoặc vượt giới hạn tần suất áp dụng. Giới hạn có thể dựa trên IP, API key, user, tenant, subscription, endpoint, action hoặc tài nguyên dùng chung.
+429 is used when a client sends too many requests within a time window or exceeds applied rate limits. Limits can be based on IP, API key, user, tenant, subscription, endpoint, action, or shared resources.
 
-Ví dụ:
+Examples:
 
-- Gửi OTP vượt số lần cho phép.
-- Gọi API tìm kiếm quá nhanh.
-- Tạo export job vượt quota đồng thời.
-- Gọi endpoint đăng nhập với tần suất bất thường.
-- Một API client vượt quota theo plan.
-- Gửi quá nhiều request đến endpoint có chi phí CPU cao.
+- Sending OTPs beyond the allowed count.
+- Calling a search API too fast.
+- Creating export jobs exceeding concurrent quotas.
+- Calling a login endpoint at an abnormal frequency.
+- An API client exceeding its plan quota.
+- Sending too many requests to a CPU-intensive endpoint.
 
-### 6.1. 429 khác 403 và 503
+### 6.1. 429 vs. 403 and 503
 
-| Tình huống | Status phù hợp | Giải thích |
-|---|---:|---|
-| Caller không có permission gọi endpoint | 403 | Vấn đề quyền, không phải tần suất |
-| Caller vượt rate limit theo user/token/tenant | 429 | Caller vượt giới hạn request |
-| Toàn bộ service quá tải hoặc maintenance | 503 | Khả năng phục vụ của service không sẵn sàng |
-| Upstream không phản hồi đúng hạn | 504 | Gateway/proxy timeout khi chờ upstream |
-| Upstream trả response không hợp lệ | 502 | Gateway nhận response lỗi từ upstream |
+| Scenario | Appropriate status | Explanation |
+|---|---|---|
+| Caller lacks permission to call endpoint | 403 | Permission issue, not request rate |
+| Caller exceeds user/token/tenant rate limit | 429 | Caller exceeded request limits |
+| Entire service overloaded or under maintenance | 503 | Service capacity is unavailable |
+| Upstream does not respond in time | 504 | Gateway/proxy timed out waiting for upstream |
+| Upstream returns invalid response | 502 | Gateway received an error response from upstream |
 
-Không trả 429 cho mọi lỗi overload. Nếu hệ thống đang thiếu capacity toàn cục và không thể phục vụ request của nhiều caller, 503 thường mô tả đúng hơn. Ngược lại, nếu một tenant vượt quota trong khi service vẫn hoạt động bình thường, 429 phù hợp hơn.
+Do not return 429 for every overload error. If the system lacks global capacity and cannot serve requests across many callers, 503 usually describes it better. Conversely, if a single tenant exceeds its quota while the service operates normally, 429 is more appropriate.
 
 ### 6.2. Retry-After
 
-Response 429 có thể chứa Retry-After để chỉ thời điểm client nên thử lại. Giá trị có thể là số giây chờ hoặc HTTP-date theo HTTP semantics.
+A 429 response can contain Retry-After to indicate when the client should try again. The value can be a number of seconds to wait or an HTTP-date per HTTP semantics.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -291,82 +291,82 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Retry-After không bắt buộc trong mọi response 429. Nếu hệ thống không thể dự đoán thời điểm reset, có thể không gửi header này hoặc cung cấp một thời gian chờ bảo thủ. Không đưa ngưỡng nội bộ, key phân loại hoặc thông tin về caller khác vào response.
+Retry-After is not mandatory in every 429 response. If the system cannot predict the reset time, it can omit this header or provide a conservative wait time. Do not include internal thresholds, classification keys, or information about other callers in the response.
 
-### 6.3. Thiết kế rate limit theo nhiều chiều
+### 6.3. Designing Multi-Dimensional Rate Limits
 
-Một rate limiter chỉ dựa vào IP thường không đủ:
+A rate limiter relying solely on IP is usually insufficient:
 
-- Nhiều user hợp lệ có thể dùng chung NAT hoặc proxy doanh nghiệp.
-- Attacker có thể phân tán request qua nhiều IP.
-- API key bị lộ có thể được sử dụng từ nhiều nguồn.
-- Một tenant có thể tạo tải lớn dù mỗi user riêng lẻ chưa vượt ngưỡng.
-- Endpoint có chi phí khác nhau cần quota khác nhau.
+- Many legitimate users may share NAT or corporate proxies.
+- Attackers can distribute requests across many IPs.
+- A leaked API key can be used from multiple sources.
+- One tenant can generate heavy load even if each individual user stays below thresholds.
+- Endpoints with different costs require different quotas.
 
-Kết hợp giới hạn theo principal, tenant, API client, endpoint/action, IP/network và global capacity. Với anonymous endpoint, có thể dùng IP/network signal cùng các kiểm soát bổ sung. Không để IP đơn lẻ có thể khóa vĩnh viễn tài khoản nạn nhân bằng cách gửi request thay họ.
+Combine limits by principal, tenant, API client, endpoint/action, IP/network, and global capacity. For anonymous endpoints, IP/network signals can be used alongside additional controls. Do not allow a single IP to permanently lock out a victim's account by sending requests on their behalf.
 
-### 6.4. Burst, sustained rate và concurrency
+### 6.4. Burst, Sustained Rate, and Concurrency
 
-Rate limit có thể kiểm soát nhiều đặc tính:
+Rate limits can control multiple characteristics:
 
-- **Burst:** số request được phép trong khoảng thời gian rất ngắn.
-- **Sustained rate:** tốc độ trung bình theo cửa sổ dài hơn.
-- **Concurrency:** số operation đang chạy cùng lúc.
-- **Quota:** tổng lượng sử dụng trong chu kỳ billing hoặc thời hạn.
-- **Cost budget:** chi phí tương đối của endpoint hoặc query.
+- **Burst:** number of requests allowed in a very short period.
+- **Sustained rate:** average rate over a longer window.
+- **Concurrency:** number of operations running simultaneously.
+- **Quota:** total usage within a billing cycle or term.
+- **Cost budget:** relative cost of an endpoint or query.
 
-429 thường phù hợp với giới hạn tần suất hoặc quota request. Nếu một workflow bị xung đột trạng thái vì operation trước chưa hoàn tất, 409 có thể phù hợp hơn. Nếu một request quá đắt do payload/query vượt giới hạn, 413 hoặc 400/422 có thể phù hợp theo nguyên nhân; đừng dùng 429 thay cho validation.
+429 generally suits request rate or quota limits. If a workflow hits a state conflict because a prior operation has not finished, 409 may fit better. If a request is too expensive due to an oversized payload/query, 413 or 400/422 may fit depending on the cause; do not use 429 in place of validation.
 
-### 6.5. Retry phía client phải có kiểm soát
+### 6.5. Client-Side Retries Must Be Controlled
 
-Client nên:
+Clients should:
 
-- Tôn trọng Retry-After nếu có.
-- Dùng exponential backoff và jitter khi retry.
-- Đặt số lần retry tối đa và tổng deadline.
-- Không retry liên tục trong vòng lặp không giới hạn.
-- Không retry 401 bằng cùng credential sai.
-- Không retry 403/404 như lỗi tạm thời.
-- Với request ghi, dùng idempotency key nếu API hỗ trợ trước khi tự động retry sau timeout/429.
+- Respect Retry-After if present.
+- Use exponential backoff and jitter when retrying.
+- Set a maximum retry count and overall deadline.
+- Avoid retrying continuously in an unbounded loop.
+- Avoid retrying 401 with the same invalid credentials.
+- Avoid retrying 403/404 as transient errors.
+- For write requests, use an idempotency key if supported by the API before automatically retrying after a timeout/429.
 
-Nếu server trả 429 trước khi thực hiện operation, client vẫn cần dựa vào contract để biết request có được nhận hay không. Với thao tác ghi, response cần làm rõ trạng thái và idempotency để tránh tạo side effect trùng.
+If the server returns 429 before executing the operation, the client still needs to rely on the contract to know whether the request was accepted. For write operations, responses need to clarify status and idempotency to avoid duplicate side effects.
 
-## 7. Các status liên quan để không dùng nhầm bốn mã
+## 7. Related Statuses to Avoid Misusing These Four Codes
 
-401, 403, 404 và 429 không bao phủ mọi lỗi API. Một số status khác thường cần phân biệt:
+401, 403, 404, and 429 do not cover every API error. Several other statuses often need to be distinguished:
 
-| Status | Ý nghĩa | Ví dụ |
+| Status | Meaning | Example |
 |---|---|---|
-| 400 Bad Request | Request không hợp lệ về cú pháp/cấu trúc | JSON hỏng, query parameter sai định dạng |
-| 405 Method Not Allowed | Method không được hỗ trợ cho resource | Gọi DELETE trên endpoint chỉ hỗ trợ GET |
-| 409 Conflict | Xung đột với trạng thái hiện tại | Payment đã capture nhưng client gửi capture lần nữa |
-| 413 Content Too Large | Request body vượt giới hạn | Upload body lớn hơn cấu hình |
-| 415 Unsupported Media Type | Content-Type không được hỗ trợ | Gửi XML đến endpoint chỉ nhận JSON |
-| 422 Unprocessable Content | Nội dung đúng cú pháp nhưng không xử lý được theo ngữ nghĩa | Trường ngày tháng hoặc quy tắc domain không hợp lệ |
-| 500 Internal Server Error | Lỗi không dự kiến trong server | Exception chưa được xử lý |
-| 502 Bad Gateway | Gateway nhận response không hợp lệ từ upstream | Upstream trả payload/protocol sai |
-| 503 Service Unavailable | Service tạm thời không thể phục vụ | Maintenance hoặc quá tải toàn cục |
-| 504 Gateway Timeout | Gateway không nhận response kịp thời từ upstream | Provider không phản hồi trước deadline |
+| 400 Bad Request | Request is syntactically or structurally invalid | Malformed JSON, invalid query parameter format |
+| 405 Method Not Allowed | Method is not supported for the resource | Calling DELETE on a GET-only endpoint |
+| 409 Conflict | Conflicts with current state | Payment already captured yet client sends capture again |
+| 413 Content Too Large | Request body exceeds limit | Upload body larger than configured limit |
+| 415 Unsupported Media Type | Content-Type is not supported | Sending XML to a JSON-only endpoint |
+| 422 Unprocessable Content | Syntactically valid content that cannot be processed semantically | Invalid date range or domain rule violation |
+| 500 Internal Server Error | Unexpected error inside the server | Unhandled exception |
+| 502 Bad Gateway | Gateway received an invalid response from upstream | Upstream returned malformed payload/protocol |
+| 503 Service Unavailable | Service is temporarily unable to serve | Maintenance or global overload |
+| 504 Gateway Timeout | Gateway did not receive a timely response from upstream | Provider failed to respond before deadline |
 
-Status phải được chọn theo nguyên nhân và HTTP semantics, không theo cách dễ nhất để viết exception handler.
+Statuses must be chosen according to cause and HTTP semantics, not by whatever is easiest to write in an exception handler.
 
-## 8. Chuẩn hóa error response
+## 8. Standardizing Error Responses
 
-Status code cho biết loại kết quả ở tầng HTTP. Response body cung cấp mã lỗi ổn định và thông tin vừa đủ cho client. Có thể dùng Problem Details theo RFC 9457 với media type application/problem+json.
+Status codes indicate the result category at the HTTP layer. The response body provides a stable error code and just enough information for the client. RFC 9457 Problem Details with media type application/problem+json can be used.
 
-Các field chuẩn thường dùng:
+Common standard fields:
 
-- type: URI định danh loại problem.
-- title: mô tả ngắn loại lỗi.
-- status: HTTP status tương ứng.
-- detail: giải thích cụ thể cho lần xảy ra này ở mức an toàn.
-- instance: URI/reference nhận diện lần xảy ra nếu cần.
+- type: URI identifying the problem type.
+- title: short description of the error type.
+- status: corresponding HTTP status.
+- detail: safe explanation specific to this occurrence.
+- instance: URI/reference identifying the occurrence if needed.
 
-Có thể thêm extension như code, traceId hoặc retryable nếu contract quy định. Không đưa stack trace, SQL, secret, access token, tên class, hostname nội bộ hoặc rule chống abuse vào body.
+Extensions such as code, traceId, or retryable can be added if specified by the contract. Do not put stack traces, SQL, secrets, access tokens, class names, internal hostnames, or anti-abuse rules into the body.
 
-### 8.1. Một envelope thống nhất, nội dung theo status
+### 8.1. One Unified Envelope, Content per Status
 
-Ví dụ 403:
+403 example:
 
 ~~~json
 {
@@ -379,7 +379,7 @@ Ví dụ 403:
 }
 ~~~
 
-Ví dụ 404 concealment:
+404 concealment example:
 
 ~~~json
 {
@@ -392,7 +392,7 @@ Ví dụ 404 concealment:
 }
 ~~~
 
-Ví dụ 429:
+429 example:
 
 ~~~json
 {
@@ -405,61 +405,61 @@ Ví dụ 429:
 }
 ~~~
 
-code nên ổn định qua các phiên bản; không dùng message tự do làm logic điều khiển của client. detail có thể được bản địa hóa, nhưng client nên dựa vào status và code.
+code should remain stable across versions; do not use free-form messages for client control logic. detail can be localized, yet clients should rely on status and code.
 
-### 8.2. Không để body và status mâu thuẫn
+### 8.2. Do Not Let Body and Status Contradict
 
-Không trả HTTP 200 với body status 401, hoặc trả HTTP 403 nhưng body nói status 404. Proxy, cache, SDK và monitoring dựa vào status thật. Body cần phản ánh cùng status; nếu dùng Problem Details, field status phải khớp với HTTP response.
+Do not return HTTP 200 with body status 401, or HTTP 403 while the body states status 404. Proxies, caches, SDKs, and monitoring rely on the real status. The body must reflect the same status; if using Problem Details, the status field must match the HTTP response.
 
-### 8.3. Không trả lỗi quá chi tiết
+### 8.3. Do Not Return Overly Detailed Errors
 
-Không trả:
+Do not return:
 
-- “User tồn tại nhưng không thuộc tenant này.”
-- “Invoice ID này thuộc merchant ABC.”
-- “Token signature sai vì key version K3 đã bị revoke.”
-- “Rate limit bị kích hoạt do 17 request trong 4 giây từ IP X.”
-- “Role admin đang có permission Y.”
+- "User exists but does not belong to this tenant."
+- "This invoice ID belongs to merchant ABC."
+- "Invalid token signature because key version K3 was revoked."
+- "Rate limit triggered due to 17 requests in 4 seconds from IP X."
+- "Role admin currently has permission Y."
 
-Các chi tiết này có thể giúp attacker enumeration, dò policy hoặc điều chỉnh automation. Dùng reason code nội bộ trong log/audit với quyền truy cập phù hợp.
+These details can help attackers perform enumeration, probe policies, or tune automation. Use internal reason codes in logs/audits with appropriate access controls.
 
-## 9. Cache, header và rò rỉ thông tin qua lỗi
+## 9. Caching, Headers, and Information Leakage via Errors
 
-Error response cũng là dữ liệu có thể bị cache, log, đo đạc hoặc hiển thị cho người khác.
+Error responses are also data that can be cached, logged, measured, or displayed to others.
 
 ### 9.1. Cache-Control
 
-Với 401, 403 và 404 phụ thuộc authentication/authorization, cân nhắc Cache-Control: no-store để tránh lưu response nhạy cảm ở browser/proxy/CDN. Đặc biệt, 404 concealment có thể phụ thuộc principal hoặc tenant; shared cache không được dùng kết quả của caller trước cho caller sau.
+For 401, 403, and 404 dependent on authentication/authorization, consider Cache-Control: no-store to prevent browsers/proxies/CDNs from storing sensitive responses. Specifically, 404 concealment may depend on principal or tenant; shared caches must not serve a prior caller's result to a subsequent caller.
 
-Với 429, quyết định cache phải xét rate-limit key. Một response 429 cho token A không nên bị cache và trả cho token B chỉ vì URL giống nhau. Thông thường, no-store là lựa chọn đơn giản cho lỗi rate limit cá nhân hóa.
+For 429, caching decisions must consider the rate-limit key. A 429 response for token A should not be cached and returned to token B solely because the URL is identical. Usually, no-store is the simplest choice for personalized rate-limit errors.
 
-### 9.2. Header bảo mật
+### 9.2. Security Headers
 
-Giữ các header cần thiết như WWW-Authenticate cho 401 và Retry-After cho 429 khi có thể xác định thời điểm retry. Không để reverse proxy xóa challenge hoặc ghi đè status. Với response chứa thông tin nhạy cảm, dùng cache policy phù hợp và tránh đưa credential vào URL.
+Retain required headers such as WWW-Authenticate for 401 and Retry-After for 429 when retry timing can be determined. Do not allow reverse proxies to strip challenges or overwrite statuses. For responses containing sensitive data, use appropriate cache policies and avoid placing credentials in URLs.
 
-### 9.3. CORS và error response
+### 9.3. CORS and Error Responses
 
-Nếu browser client cần đọc error body, CORS policy phải cho phép origin hợp lệ và expose header cần thiết như Retry-After nếu client cần đọc. CORS không thay thế authorization; không phản chiếu Origin tùy ý chỉ để client nhìn thấy lỗi.
+If browser clients need to read the error body, the CORS policy must allow valid origins and expose necessary headers like Retry-After if the client needs to read them. CORS does not replace authorization; do not reflect arbitrary Origins just so clients can see errors.
 
-### 9.4. Log và trace
+### 9.4. Logs and Traces
 
-Log nên ghi:
+Logs should record:
 
-- HTTP status và error code nội bộ.
-- Route template, method và request/trace ID.
-- Principal/tenant reference đã giả danh hóa khi cần.
-- Quyết định authentication/authorization/rate limit.
-- Policy version và node/region nếu có ý nghĩa.
+- HTTP status and internal error code.
+- Route template, method, and request/trace ID.
+- Pseudonymized principal/tenant reference when needed.
+- Authentication/authorization/rate limit decision.
+- Policy version and node/region if meaningful.
 
-Không log raw token, cookie, API key, password, body nhạy cảm hoặc thông tin tài nguyên bị conceal. Kiểm soát quyền đọc log và thời hạn lưu như dữ liệu bảo mật.
+Do not log raw tokens, cookies, API keys, passwords, sensitive bodies, or concealed resource details. Restrict log read access and retention as security data.
 
-## 10. Ánh xạ status trong Spring Security
+## 10. Status Mapping in Spring Security
 
-Trong ứng dụng Spring, nên tách xử lý authentication failure, authorization denial, object concealment và rate limit thay vì gom tất cả vào một exception handler.
+In Spring applications, separate handling of authentication failures, authorization denials, object concealment, and rate limits instead of lumping everything into one exception handler.
 
-### 10.1. AuthenticationEntryPoint cho 401
+### 10.1. AuthenticationEntryPoint for 401
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 http.exceptionHandling(config -> config
@@ -477,9 +477,9 @@ http.exceptionHandling(config -> config
 );
 ~~~
 
-Đoạn code chỉ minh họa cách ánh xạ. Cần dùng challenge đúng với authentication scheme đang triển khai, xử lý error response không làm lộ exception và kiểm tra filter chain thực tế. Nếu dùng OAuth Bearer resource server, tận dụng cơ chế entry point/handler phù hợp của Spring Security để giữ đúng semantics của Bearer token.
+This snippet only illustrates mapping. Use challenges matching the implemented authentication scheme, ensure error response handling does not leak exceptions, and verify the actual filter chain. If using an OAuth Bearer resource server, leverage Spring Security's appropriate entry point/handler mechanisms to preserve proper Bearer token semantics.
 
-### 10.2. AccessDeniedHandler cho 403
+### 10.2. AccessDeniedHandler for 403
 
 ~~~java
 http.exceptionHandling(config -> config
@@ -494,11 +494,11 @@ http.exceptionHandling(config -> config
 );
 ~~~
 
-Handler này xử lý function/policy denial ở security layer. Object-level policy có thể nằm trong service/domain layer và cần ánh xạ riêng sang 403 hoặc 404 theo concealment policy.
+This handler processes function/policy denials at the security layer. Object-level policies may reside in the service/domain layer and require separate mapping to 403 or 404 per the concealment policy.
 
-### 10.3. ResourceNotFound cho 404
+### 10.3. ResourceNotFound for 404
 
-Không bắt mọi AccessDeniedException rồi đổi thành 404. Chỉ dùng 404 concealment ở nơi policy yêu cầu che giấu sự tồn tại và áp dụng nhất quán cho tài nguyên đó.
+Do not catch every AccessDeniedException and convert it to 404. Use 404 concealment only where policy requires hiding existence, and apply it consistently to that resource.
 
 ~~~java
 @GetMapping("/invoices/{id}")
@@ -518,9 +518,9 @@ InvoiceResponse getInvoice(
 }
 ~~~
 
-Ví dụ này minh họa chính sách concealment. Nếu API được phép công khai rằng object tồn tại, có thể trả 403 khi policy từ chối. Tenant trong principal phải được xác minh từ authentication/membership, không lấy từ request.
+This example illustrates a concealment policy. If the API is allowed to disclose that the object exists, 403 can be returned when policy denies access. The tenant in principal must be verified from authentication/membership, not taken from the request.
 
-### 10.4. RateLimitExceeded cho 429
+### 10.4. RateLimitExceeded for 429
 
 ~~~java
 @ExceptionHandler(RateLimitExceededException.class)
@@ -542,105 +542,105 @@ ResponseEntity<ProblemDetail> handleRateLimit(
 }
 ~~~
 
-Chỉ gửi Retry-After nếu có thời gian chờ hợp lý. Không trả counter hoặc bucket key nội bộ. Rate limiter phải quyết định atomically và có chiến lược phù hợp khi chạy nhiều instance.
+Only send Retry-After if a reasonable wait time is known. Do not return internal counters or bucket keys. The rate limiter must decide atomically and have an appropriate strategy when running across multiple instances.
 
-## 11. Kiểm thử status code và security behavior
+## 11. Testing Status Codes and Security Behavior
 
-Kiểm thử không chỉ xác nhận status đúng mà còn cần kiểm tra header, body, cache và việc không có side effect khi request bị từ chối.
+Testing should verify not only the correct status, but also headers, body, caching, and absence of side effects when requests are rejected.
 
-| Nhóm test | Request/tình huống | Kết quả mong đợi |
+| Test group | Request/scenario | Expected outcome |
 |---|---|---|
-| Missing credential | Gọi endpoint cần auth không có token | 401 và WWW-Authenticate |
-| Invalid token | Token sai chữ ký/audience hoặc hết hạn | 401; không lộ chi tiết xác minh |
-| Insufficient scope | Token hợp lệ nhưng thiếu scope | 403 theo contract; không yêu cầu login lại |
-| Function denial | User thiếu permission cho action | 403 và không có side effect |
-| Object hidden | ID không tồn tại và ID ngoài tenant | Cùng 404/body policy nếu concealment được bật |
-| Object visible denial | Object tồn tại và policy cho phép tiết lộ nhưng action bị cấm | 403 |
-| BOLA | Thay ID object sang tenant khác | Không đọc/sửa/xóa object ngoài phạm vi |
-| Rate limit | Gửi vượt ngưỡng | 429; Retry-After đúng nếu có |
-| Service overload | Toàn service không đủ capacity | 503 thay vì giả thành quota riêng của caller |
-| Business conflict | Payment đã ở trạng thái không thể capture | 409 hoặc contract tương ứng, không gán nhầm 403 |
-| Cache | Gọi cùng URL với hai principal khác nhau | Không dùng cache chéo quyền |
-| Error body | So sánh body status và HTTP status | Luôn nhất quán |
-| Side effect | Request bị 401/403/404/429 | Không thực hiện thao tác nghiệp vụ bị từ chối |
-| Client retry | Client nhận 429 và Retry-After | Chờ đúng, có backoff và không retry vô hạn |
-| Logging | Request chứa token/PII | Log không chứa credential hoặc payload nhạy cảm |
+| Missing credential | Call auth-required endpoint without token | 401 and WWW-Authenticate |
+| Invalid token | Token with wrong signature/audience or expired | 401; no verification details leaked |
+| Insufficient scope | Valid token lacking required scope | 403 per contract; no re-login forced |
+| Function denial | User lacks permission for action | 403 and no side effects |
+| Object hidden | Non-existent ID and cross-tenant ID | Same 404/body policy if concealment is enabled |
+| Object visible denial | Existing object allowed to be disclosed, action forbidden | 403 |
+| BOLA | Swap object ID to another tenant | Cannot read/modify/delete out-of-scope object |
+| Rate limit | Send requests above threshold | 429; accurate Retry-After if present |
+| Service overload | Entire service lacks capacity | 503 instead of pretending it is caller's quota |
+| Business conflict | Payment in non-capturable state | 409 or contract equivalent, not misclassified as 403 |
+| Cache | Call same URL with two different principals | No cross-privilege cache reuse |
+| Error body | Compare body status and HTTP status | Always consistent |
+| Side effect | Request rejected with 401/403/404/429 | Denied business operation is not executed |
+| Client retry | Client receives 429 and Retry-After | Waits properly, uses backoff, no infinite retry |
+| Logging | Request contains token/PII | Logs contain no credentials or sensitive payloads |
 
-### 11.1. Test 404 concealment
+### 11.1. Testing 404 Concealment
 
-Tạo hai trường hợp:
+Create two cases:
 
-1. Object ID không tồn tại.
-2. Object tồn tại nhưng caller không có quyền biết hoặc truy cập.
+1. Object ID does not exist.
+2. Object exists, yet caller lacks permission to know or access it.
 
-So sánh status, error code, response schema, header và cache behavior. Nếu chính sách yêu cầu concealment, hai trường hợp cần tương đương ở những thuộc tính quan sát được của API. Kiểm tra thêm list/search/bulk endpoint vì attacker có thể dùng các endpoint khác để suy ra object tồn tại.
+Compare status, error code, response schema, headers, and cache behavior. If policy requires concealment, the two cases must be equivalent across observable API properties. Also test list/search/bulk endpoints because attackers may use other endpoints to infer object existence.
 
-### 11.2. Test 429 và concurrency
+### 11.2. Testing 429 and Concurrency
 
-Gửi request đồng thời từ nhiều instance hoặc nhiều client dùng chung tenant để xác minh limiter không cấp vượt quota ngoài dung sai. Kiểm tra reset window, clock skew, failover của rate-limit store và behavior khi store timeout. Một limiter local có thể vượt ngưỡng khi traffic phân tán; cần test theo topology triển khai thực tế.
+Send concurrent requests across multiple instances or multiple clients sharing a tenant to verify the limiter does not grant quota beyond tolerance. Check reset windows, clock skew, rate-limit store failover, and behavior on store timeout. A local limiter may exceed thresholds under distributed traffic; test against the actual deployment topology.
 
-### 11.3. Test 401 challenge và SDK behavior
+### 11.3. Testing 401 Challenges and SDK Behavior
 
-Xác minh gateway không xóa WWW-Authenticate, client SDK phân biệt 401 với 403 và chỉ refresh token khi phù hợp. Một SDK không nên lặp refresh vô hạn nếu refresh token đã bị thu hồi.
+Verify the gateway does not strip WWW-Authenticate, the client SDK distinguishes 401 from 403, and it refreshes tokens only when appropriate. An SDK should not loop refresh attempts indefinitely if the refresh token has been revoked.
 
-## 12. Monitoring và phân tích lỗi
+## 12. Monitoring and Error Analysis
 
-Theo dõi tỷ lệ status theo endpoint template, tenant/client tier và thời gian:
+Track status rates by endpoint template, tenant/client tier, and time:
 
-- 401 tăng đột biến có thể chỉ ra credential hết hạn, cấu hình issuer sai hoặc credential stuffing.
-- 403 tăng có thể phản ánh policy thay đổi, permission drift hoặc client gọi sai chức năng.
-- 404 tăng trên endpoint object có thể chỉ ra enumeration, ID sai hoặc lỗi routing.
-- 429 tăng có thể phản ánh abuse, quota cấu hình quá thấp hoặc client retry không đúng.
+- Spikes in 401 may indicate expired credentials, misconfigured issuer, or credential stuffing.
+- Increases in 403 may reflect policy changes, permission drift, or clients calling wrong functions.
+- Increases in 404 on object endpoints may indicate enumeration, bad IDs, or routing errors.
+- Increases in 429 may reflect abuse, overly low quota configuration, or improper client retries.
 
-Không gộp tất cả 4xx thành một metric duy nhất. Cũng không coi mọi 401/403 là tấn công; cần kết hợp route, reason code nội bộ, deployment version và thay đổi cấu hình.
+Do not lump all 4xx into a single metric. Likewise, do not treat every 401/403 as an attack; combine route, internal reason code, deployment version, and configuration changes.
 
-Metric nên dùng endpoint template thay vì path chứa ID thực để tránh cardinality cao và rò rỉ dữ liệu. Log có thể chứa request ID, principal reference giả danh hóa, tenant reference, status và policy reason. Không đưa token, password, API key hoặc object data nhạy cảm vào label/metric.
+Metrics should use endpoint templates rather than paths containing real IDs to avoid high cardinality and data leakage. Logs can contain request ID, pseudonymized principal reference, tenant reference, status, and policy reason. Do not put tokens, passwords, API keys, or sensitive object data into labels/metrics.
 
-Alert hữu ích:
+Useful alerts:
 
-- 401 tăng mạnh sau khi rotate signing key.
-- 403 tăng sau thay đổi permission policy.
-- 404 tăng trên endpoint có object ID tuần tự.
-- 429 tăng ở một tenant hoặc API client vượt baseline.
-- Response 401 thiếu WWW-Authenticate.
-- 429 không có Retry-After trong endpoint có thể dự đoán thời gian chờ.
-- Error body status không khớp HTTP status.
+- Sharp rise in 401 after signing key rotation.
+- Spike in 403 after permission policy changes.
+- Increase in 404 on endpoints with sequential object IDs.
+- Surge in 429 for a tenant or API client above baseline.
+- 401 response missing WWW-Authenticate.
+- 429 missing Retry-After on endpoints where wait time is predictable.
+- Error body status mismatching HTTP status.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-- **Dùng 401 cho mọi lỗi:** client không phân biệt được authentication và authorization.
-- **Dùng 403 khi token hết hạn:** che giấu lỗi credential và khiến client không refresh đúng cách.
-- **Dùng 401 khi thiếu scope:** tạo vòng đăng nhập lại không cần thiết.
-- **Dùng 404 như cách thay authorization:** object vẫn có thể bị truy cập qua endpoint khác nếu thiếu object policy.
-- **Trả 403 cho object ngoài tenant trong khi muốn conceal:** tiết lộ tài nguyên tồn tại.
-- **Trả 404 cho lỗi database:** che giấu outage và khiến client hiểu sai.
-- **Dùng 429 cho service overload toàn cục:** nhầm lỗi capacity của service với rate limit của caller.
-- **Không có Retry-After hoặc client retry vô hạn:** làm tăng tải trong lúc limiter đang bảo vệ hệ thống.
-- **Trả lỗi chi tiết:** tiết lộ role, tenant, object, token hoặc rule chống abuse.
-- **Cache lỗi theo URL mà bỏ qua principal:** gây rò rỉ hoặc giữ lại quyết định cũ.
-- **HTTP status và body status khác nhau:** proxy/SDK/monitoring diễn giải không thống nhất.
-- **Không test side effect:** request bị từ chối nhưng nghiệp vụ đã cập nhật trước đó.
-- **Dùng một error handler cho tất cả exception:** business conflict, validation và infrastructure failure bị ánh xạ sai.
+- **Using 401 for every error:** clients cannot distinguish authentication from authorization.
+- **Using 403 when a token expires:** masks credential errors and prevents clients from refreshing properly.
+- **Using 401 when scope is missing:** creates unnecessary re-login loops.
+- **Using 404 as a substitute for authorization:** objects remain accessible via other endpoints if object policies are missing.
+- **Returning 403 for cross-tenant objects when intending to conceal:** exposes that the resource exists.
+- **Returning 404 for database errors:** masks outages and misleads clients.
+- **Using 429 for global service overload:** confuses service capacity failures with caller rate limits.
+- **Omitting Retry-After or unbounded client retries:** increases load while the limiter is protecting the system.
+- **Returning detailed errors:** leaks roles, tenants, objects, tokens, or anti-abuse rules.
+- **Caching errors by URL while ignoring principal:** causes leakage or retains stale decisions.
+- **Mismatched HTTP status and body status:** proxies/SDKs/monitoring interpret inconsistently.
+- **Not testing side effects:** a rejected request still executes business updates beforehand.
+- **Using a single error handler for all exceptions:** business conflicts, validation, and infrastructure failures get mis-mapped.
 
-## 14. Checklist trước khi phát hành
+## 14. Pre-Release Checklist
 
-- [ ] 401 chỉ dùng khi credential thiếu hoặc không xác thực được theo contract.
-- [ ] Mọi response 401 có WWW-Authenticate challenge phù hợp.
-- [ ] 403 dùng cho function/policy denial khi API có thể công khai việc từ chối.
-- [ ] Insufficient scope không bị xử lý như yêu cầu đăng nhập lại.
-- [ ] Chính sách 403/404 cho object được xác định theo loại tài nguyên và threat model.
-- [ ] 404 concealment áp dụng nhất quán cho read, update, delete, search và bulk endpoint.
-- [ ] Object query được giới hạn theo tenant/principal context đã xác minh.
-- [ ] Response 404 không tiết lộ object, owner hoặc tenant khi cần conceal.
-- [ ] Cache policy không chia sẻ error response cá nhân hóa giữa các principal.
-- [ ] 429 chỉ dùng cho rate limit/quota phù hợp; service overload toàn cục được phân biệt với 503.
-- [ ] Retry-After được gửi khi có thể xác định thời gian chờ.
-- [ ] Rate limit xét tenant, principal, client, endpoint/action và global capacity phù hợp.
-- [ ] Client retry có backoff, jitter, deadline và idempotency cho thao tác ghi.
-- [ ] Error body dùng schema ổn định, HTTP status và body status khớp nhau.
-- [ ] Response không chứa stack trace, secret, token hoặc policy nội bộ.
-- [ ] Log/metric phân biệt 401, 403, 404 và 429 mà không lưu dữ liệu nhạy cảm.
-- [ ] Có test authentication, scope, BOLA, concealment, cache, rate limit và side effect.
-- [ ] SDK/gateway giữ nguyên challenge header và Retry-After.
+- [ ] 401 is used only when credentials are missing or unverified per the contract.
+- [ ] Every 401 response includes an appropriate WWW-Authenticate challenge.
+- [ ] 403 is used for function/policy denials when the API can publicly acknowledge the denial.
+- [ ] Insufficient scope is not treated as a prompt to re-authenticate.
+- [ ] 403/404 policies for objects are defined by resource type and threat model.
+- [ ] 404 concealment is applied consistently across read, update, delete, search, and bulk endpoints.
+- [ ] Object queries are scoped by verified tenant/principal context.
+- [ ] 404 responses do not expose objects, owners, or tenants when concealment is needed.
+- [ ] Cache policies do not share personalized error responses across principals.
+- [ ] 429 is used only for applicable rate limits/quotas; global service overload is distinguished with 503.
+- [ ] Retry-After is sent when wait time can be determined.
+- [ ] Rate limits account for tenant, principal, client, endpoint/action, and global capacity appropriately.
+- [ ] Client retries implement backoff, jitter, deadlines, and idempotency for writes.
+- [ ] Error bodies use a stable schema, with matching HTTP status and body status.
+- [ ] Responses contain no stack traces, secrets, tokens, or internal policies.
+- [ ] Logs/metrics distinguish 401, 403, 404, and 429 without storing sensitive data.
+- [ ] Tests cover authentication, scopes, BOLA, concealment, caching, rate limiting, and side effects.
+- [ ] SDKs/gateways preserve challenge headers and Retry-After.
 
-401, 403, 404 và 429 có ý nghĩa khác nhau và dẫn đến hành vi client khác nhau. Khi API phân biệt rõ authentication, authorization, object visibility và rate limiting, đồng thời kiểm soát cache, response body và side effect, status code trở thành một phần đáng tin cậy của security contract thay vì chỉ là con số trả về khi có lỗi.
+401, 403, 404, and 429 carry different meanings and lead to different client behaviors. When an API clearly distinguishes authentication, authorization, object visibility, and rate limiting—while controlling caching, response bodies, and side effects—status codes become a reliable part of the security contract rather than just numbers returned on failure.

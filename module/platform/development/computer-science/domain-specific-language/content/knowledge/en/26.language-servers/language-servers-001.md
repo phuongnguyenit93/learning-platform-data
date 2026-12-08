@@ -1,27 +1,27 @@
-# Vai trò của Language Server Protocol (LSP)
+# Role of the Language Server Protocol (LSP)
 
-Ngôn ngữ đặc tả miền (Domain-Specific Language, DSL) thường có cú pháp và quy tắc riêng. Người viết DSL cần được hỗ trợ khi nhập mã, tìm lỗi, tra cứu định nghĩa, đổi tên thành phần hoặc hiểu ý nghĩa của một biểu thức. Nếu mỗi trình soạn thảo phải tự triển khai toàn bộ những chức năng này cho từng DSL, chi phí phát triển và bảo trì sẽ rất lớn.
+Domain-Specific Languages (DSLs) typically have their own syntax and rules. DSL authors need assistance when typing code, finding errors, looking up definitions, renaming components, or understanding the meaning of an expression. If every editor had to implement all of these features independently for each DSL, the development and maintenance cost would be enormous.
 
-**Language Server Protocol (LSP)** là giao thức chuẩn hóa cách một công cụ soạn thảo giao tiếp với một tiến trình hiểu ngôn ngữ. Tiến trình đó thường được gọi là language server. Editor gửi thông tin về tài liệu, vị trí con trỏ và yêu cầu hỗ trợ; language server phân tích tài liệu rồi trả về chẩn đoán, gợi ý hoàn thành, thông tin kiểu, định nghĩa, tham chiếu và nhiều kết quả khác.
+The **Language Server Protocol (LSP)** is a protocol that standardizes how an editing tool communicates with a language-aware process. That process is commonly called a language server. The editor sends document information, cursor positions, and assistance requests; the language server analyzes the document and returns diagnostics, completion suggestions, type information, definitions, references, and many other results.
 
-Với DSL, LSP tạo một ranh giới rõ giữa phần hiểu ngôn ngữ và phần giao diện người dùng. Compiler hoặc parser của DSL có thể được dùng bên trong language server, trong khi nhiều editor khác nhau cùng sử dụng một giao thức để cung cấp trải nghiệm nhất quán. LSP không thay thế compiler, parser hay hệ kiểu; nó quy định cách những năng lực đó được cung cấp cho công cụ phát triển.
+For DSLs, LSP creates a clear boundary between language understanding and the user interface. A DSL compiler or parser can be used inside the language server, while multiple different editors share a single protocol to provide a consistent experience. LSP does not replace the compiler, parser, or type system; it specifies how those capabilities are delivered to development tools.
 
-## 1. Language Server Protocol là gì?
+## 1. What is the Language Server Protocol?
 
-### 1.1. Khái niệm
+### 1.1. Concept
 
-LSP là giao thức trao đổi thông điệp giữa:
+LSP is a message-exchange protocol between:
 
-- **Language client:** phần tích hợp trong editor hoặc IDE. Client quản lý giao diện, tài liệu đang mở, vị trí con trỏ và hiển thị kết quả.
-- **Language server:** tiến trình hiểu một ngôn ngữ. Server phân tích tài liệu, xây dựng mô hình ngữ nghĩa và trả kết quả theo các yêu cầu của client.
+- **Language client:** the component integrated into an editor or IDE. The client manages the UI, open documents, cursor position, and displaying results.
+- **Language server:** a process that understands a language. The server analyzes documents, builds a semantic model, and returns results in response to client requests.
 
-Ví dụ, khi người dùng đặt con trỏ lên một tên trong file DSL và yêu cầu xem thông tin, client gửi yêu cầu hover. Server phân giải tên, xác định kiểu hoặc khai báo tương ứng rồi trả về nội dung để editor hiển thị.
+For example, when a user places the cursor on a name in a DSL file and requests information, the client sends a hover request. The server resolves the name, determines the corresponding type or declaration, and returns content for the editor to display.
 
-### 1.2. LSP giải quyết vấn đề gì?
+### 1.2. What problem does LSP solve?
 
-Trước LSP, một công cụ ngôn ngữ thường phải tích hợp riêng với từng editor. Mỗi editor có API, mô hình sự kiện và định dạng kết quả khác nhau. Khi có nhiều DSL và nhiều editor, số lượng tích hợp cần duy trì tăng nhanh.
+Before LSP, a language tool typically had to integrate separately with each editor. Each editor had its own API, event model, and result format. With many DSLs and many editors, the number of integrations to maintain grew rapidly.
 
-LSP chuẩn hóa phần giao tiếp:
+LSP standardizes the communication layer:
 
 ~~~text
                  +----------------------+
@@ -38,62 +38,62 @@ LSP chuẩn hóa phần giao tiếp:
        +----------+   +----------+   +----------+
 ~~~
 
-Một language server có thể phục vụ nhiều client hỗ trợ LSP. Một editor cũng có thể kết nối với nhiều server cho các ngôn ngữ khác nhau.
+A single language server can serve multiple LSP-capable clients. An editor can also connect to multiple servers for different languages.
 
-### 1.3. LSP không phải compiler
+### 1.3. LSP is not a compiler
 
-LSP không định nghĩa grammar, kiểu dữ liệu, quy tắc phân giải tên hoặc cách thực thi DSL. Nó định nghĩa thông điệp để client yêu cầu những dịch vụ ngôn ngữ đó.
+LSP does not define a grammar, data types, name resolution rules, or how a DSL executes. It defines the messages that allow a client to request those language services.
 
-Ví dụ:
+For example:
 
-- Parser xác định tài liệu có cấu trúc cú pháp nào.
-- Name resolver tìm khai báo mà một tên tham chiếu đến.
-- Type checker xác định kiểu của biểu thức.
-- LSP quy định cách client yêu cầu definition, hover hoặc diagnostics và cách server trả kết quả.
+- The parser determines the syntactic structure of a document.
+- The name resolver finds the declaration that a name refers to.
+- The type checker determines the type of an expression.
+- LSP specifies how the client requests definition, hover, or diagnostics, and how the server returns results.
 
-Một server có thể dùng compiler hiện có, một thư viện parser hoặc một bộ phân tích riêng. Điều quan trọng là kết quả được chuyển thành cấu trúc LSP hợp lệ.
+A server can use an existing compiler, a parser library, or a custom analyzer. What matters is that results are translated into valid LSP structures.
 
-### 1.4. LSP và language server
+### 1.4. LSP and language server
 
-LSP là giao thức; language server là implementation sử dụng giao thức. Một server có thể hỗ trợ đầy đủ hoặc chỉ một tập tính năng. Client và server thương lượng khả năng để tránh gọi những tính năng mà phía kia không hỗ trợ.
+LSP is the protocol; a language server is an implementation that uses the protocol. A server may support the full feature set or only a subset of features. The client and server negotiate capabilities to avoid calling features that the other side does not support.
 
-## 2. Kiến trúc client-server
+## 2. Client-server architecture
 
-### 2.1. Trách nhiệm của language client
+### 2.1. Responsibilities of the language client
 
-Client thường đảm nhiệm:
+The client typically handles:
 
-- Mở, chỉnh sửa, lưu và đóng tài liệu.
-- Gửi nội dung hoặc thay đổi tài liệu đến server.
-- Gửi yêu cầu theo vị trí con trỏ hoặc vùng chọn.
-- Hiển thị lỗi, warning và thông tin.
-- Hiển thị completion list, hover và signature help.
-- Áp dụng text edit hoặc workspace edit sau khi người dùng chấp nhận.
-- Quản lý tiến trình server và vòng đời kết nối.
-- Chuyển thông điệp giao thức thành tương tác giao diện.
+- Opening, editing, saving, and closing documents.
+- Sending document contents or changes to the server.
+- Sending requests based on cursor position or selection.
+- Displaying errors, warnings, and informational messages.
+- Displaying completion lists, hover popups, and signature help.
+- Applying text edits or workspace edits once accepted by the user.
+- Managing the server process and connection lifecycle.
+- Translating protocol messages into UI interactions.
 
-Client không nhất thiết phải hiểu semantics chi tiết của DSL. Nó cần biết cách diễn giải kết quả LSP.
+The client does not necessarily need to understand the detailed semantics of the DSL. It needs to know how to interpret LSP results.
 
-### 2.2. Trách nhiệm của language server
+### 2.2. Responsibilities of the language server
 
-Server thường đảm nhiệm:
+The server typically handles:
 
-- Quản lý workspace và tài liệu.
-- Phân tích cú pháp DSL.
-- Xây dựng AST hoặc mô hình tài liệu.
-- Phân giải tên và import.
-- Kiểm tra kiểu và ràng buộc miền.
-- Tạo diagnostics.
-- Tìm completion, definition, references và symbols.
-- Tạo code actions và edits.
-- Theo dõi thay đổi file hoặc cấu hình nếu được hỗ trợ.
-- Quản lý cache và công việc nền.
+- Managing workspaces and documents.
+- Parsing the DSL syntax.
+- Building an AST or document model.
+- Resolving names and imports.
+- Checking types and domain constraints.
+- Producing diagnostics.
+- Finding completions, definitions, references, and symbols.
+- Generating code actions and edits.
+- Watching file or configuration changes if supported.
+- Managing caches and background work.
 
-Server có thể chia thành các thành phần nội bộ như document manager, parser, semantic model, indexer và feature providers.
+The server can be divided into internal components such as a document manager, parser, semantic model, indexer, and feature providers.
 
-### 2.3. Compiler và language server có thể dùng chung lõi
+### 2.3. Compiler and language server can share a core
 
-Một kiến trúc tốt thường dùng chung frontend:
+A good architecture typically shares a common frontend:
 
 ~~~text
                     +------------------+
@@ -111,25 +111,25 @@ Một kiến trúc tốt thường dùng chung frontend:
         Build artifact                 Editor features
 ~~~
 
-Nhờ dùng chung parser và semantic model, compiler và language server có thể đưa ra kết quả nhất quán. Nếu hai thành phần triển khai logic phân tích riêng, chúng có thể bất đồng về lỗi, kiểu hoặc cách phân giải tên.
+By sharing the parser and semantic model, the compiler and language server can produce consistent results. If the two components implement separate analysis logic, they may disagree on errors, types, or how names are resolved.
 
-### 2.4. Một server cho nhiều workspace
+### 2.4. One server for multiple workspaces
 
-Một tiến trình server có thể phục vụ một hoặc nhiều workspace folder tùy khả năng client và server. Server cần quản lý phạm vi index, cấu hình, dependency và quyền truy cập cho từng workspace.
+A single server process may serve one or multiple workspace folders depending on client and server capabilities. The server must manage index scope, configuration, dependencies, and access permissions per workspace.
 
-Không nên giả định mọi tài liệu mở đều thuộc cùng một dự án hoặc dùng cùng một schema.
+It should not assume all open documents belong to the same project or use the same schema.
 
-## 3. Giao thức nền tảng: JSON-RPC
+## 3. Underlying protocol: JSON-RPC
 
 ### 3.1. JSON-RPC 2.0
 
-LSP sử dụng mô hình thông điệp dựa trên JSON-RPC 2.0. Có ba dạng chính:
+LSP uses a message model based on JSON-RPC 2.0. There are three primary message types:
 
-- Request: có method, params và id; bên nhận phải trả response.
-- Response: chứa id tương ứng cùng result hoặc error.
-- Notification: có method và params nhưng không yêu cầu response.
+- Request: has `method`, `params`, and `id`; the receiver must return a response.
+- Response: contains the matching `id` along with `result` or `error`.
+- Notification: has `method` and `params` but does not require a response.
 
-Ví dụ request khái niệm:
+Conceptual request example:
 
 ~~~json
 {
@@ -148,32 +148,32 @@ Ví dụ request khái niệm:
 }
 ~~~
 
-Thông điệp thực tế trong LSP thường được đóng khung bằng header Content-Length theo transport. Ví dụ trên chỉ minh họa phần JSON payload.
+Actual messages in LSP are typically framed with a `Content-Length` header according to the transport. The example above only illustrates the JSON payload.
 
-### 3.2. Request và notification
+### 3.2. Requests and notifications
 
-Request phù hợp khi client cần kết quả như hover, completion hoặc definition. Notification phù hợp khi client thông báo tài liệu đã thay đổi hoặc server báo diagnostics bằng cơ chế push.
+Requests are appropriate when the client needs a result such as hover, completion, or definition. Notifications are appropriate when the client announces that a document has changed or the server pushes diagnostics.
 
-Server không được trả response cho notification vì notification không có request id.
+The server must not return a response for a notification because notifications do not have a request id.
 
-### 3.3. Response và lỗi giao thức
+### 3.3. Responses and protocol errors
 
-Response có thể chứa result hoặc error. LSP quy định một số mã lỗi JSON-RPC và mã riêng cho các tình huống như request bị hủy hoặc method không được hỗ trợ.
+A response can contain `result` or `error`. LSP defines a number of JSON-RPC error codes as well as specific codes for situations such as a cancelled request or an unsupported method.
 
-Không nên biểu diễn một lỗi phân tích DSL như lỗi transport. Một tài liệu sai cú pháp vẫn là đầu vào hợp lệ cho giao thức; server nên trả diagnostics thay vì đóng kết nối.
+A DSL analysis error should not be represented as a transport error. A syntactically invalid document is still valid input for the protocol; the server should return diagnostics instead of closing the connection.
 
 ### 3.4. Transport
 
-Các transport thường gặp:
+Common transports include:
 
-- Standard input/output (stdio): editor khởi chạy server như một tiến trình con và trao đổi qua stdin/stdout.
-- Socket hoặc kết nối mạng: client và server trao đổi qua một kênh được cấu hình.
+- Standard input/output (stdio): the editor launches the server as a child process and communicates over stdin/stdout.
+- Socket or network connection: the client and server communicate over a configured channel.
 
-Stdio phổ biến trong môi trường desktop vì đơn giản và không cần mở cổng mạng. Nếu dùng socket, cần kiểm soát xác thực, địa chỉ bind và quyền truy cập.
+Stdio is common in desktop environments because it is simple and does not require opening a network port. If sockets are used, authentication, bind addresses, and access permissions must be controlled.
 
-### 3.5. Framing thông điệp
+### 3.5. Message framing
 
-Transport stdio của LSP dùng header như Content-Length để xác định số byte của JSON payload:
+LSP's stdio transport uses headers such as `Content-Length` to specify the byte length of the JSON payload:
 
 ~~~text
 Content-Length: 72
@@ -181,44 +181,44 @@ Content-Length: 72
 {"jsonrpc":"2.0","method":"initialized","params":{}}
 ~~~
 
-Độ dài được tính theo byte của payload theo quy định transport, không phải số ký tự hiển thị. Server cần đọc đủ header, xác định độ dài, đọc đúng số byte rồi mới parse JSON.
+The length is measured in bytes of the payload according to the transport specification, not the number of visible characters. The server must read the full headers, determine the length, read the exact number of bytes, and only then parse the JSON.
 
-### 3.6. Stdout và stderr
+### 3.6. Stdout and stderr
 
-Khi dùng stdio, stdout dành cho thông điệp LSP. Log thông thường nên ghi ra stderr hoặc hệ thống logging riêng. Nếu in log tùy tiện vào stdout, client có thể hiểu nhầm log là một thông điệp giao thức và mất kết nối.
+When using stdio, stdout is reserved for LSP messages. Regular logs should be written to stderr or a dedicated logging system. Printing logs arbitrarily to stdout can cause the client to misinterpret logs as protocol messages and lose the connection.
 
-## 4. Vòng đời của language server
+## 4. Lifecycle of a language server
 
-### 4.1. Khởi tạo
+### 4.1. Initialization
 
-Client gửi initialize request với thông tin về:
+The client sends an `initialize` request containing information about:
 
-- Process hoặc client identity.
-- Root URI hoặc workspace folders.
+- Process or client identity.
+- Root URI or workspace folders.
 - Client capabilities.
 - Initialization options.
-- Phiên bản hoặc thông tin môi trường liên quan.
+- Version or relevant environment information.
 
-Server trả về server capabilities và thông tin phiên bản của server nếu có.
+The server returns server capabilities and server version information if available.
 
 ### 4.2. initialized
 
-Sau khi nhận initialize response, client gửi notification initialized. Đây là dấu mốc cho biết quá trình khởi tạo giao thức đã hoàn tất và server có thể bắt đầu những hoạt động phù hợp với capabilities đã thương lượng.
+After receiving the `initialize` response, the client sends the `initialized` notification. This marks that protocol initialization is complete and the server may begin activities consistent with the negotiated capabilities.
 
-### 4.3. Hoạt động bình thường
+### 4.3. Normal operation
 
-Trong giai đoạn hoạt động, client và server trao đổi:
+During the active phase, the client and server exchange:
 
-- Notification về thay đổi tài liệu.
-- Request về completion, hover, definition và những tính năng khác.
-- Diagnostics, progress và notification từ server.
-- Configuration hoặc workspace change.
+- Notifications about document changes.
+- Requests for completion, hover, definition, and other features.
+- Diagnostics, progress, and notifications from the server.
+- Configuration or workspace changes.
 
 ### 4.4. Shutdown
 
-Khi client muốn kết thúc phiên, nó gửi shutdown request. Server hoàn tất hoặc hủy công việc cần thiết và trả response. Sau đó client gửi exit notification để kết thúc tiến trình theo vòng đời giao thức.
+When the client wants to end the session, it sends a `shutdown` request. The server finishes or cancels necessary work and returns a response. Afterward, the client sends an `exit` notification to terminate the process according to the protocol lifecycle.
 
-### 4.5. Sơ đồ vòng đời
+### 4.5. Lifecycle diagram
 
 ~~~mermaid
 sequenceDiagram
@@ -236,33 +236,33 @@ sequenceDiagram
     C->>S: exit
 ~~~
 
-Server cần xử lý shutdown và exit đúng cách để editor không để lại tiến trình mồ côi.
+The server must handle `shutdown` and `exit` properly so the editor does not leave orphaned processes behind.
 
 ## 5. Capability negotiation
 
-### 5.1. Vì sao cần capabilities?
+### 5.1. Why are capabilities needed?
 
-Không phải mọi client hoặc server đều hỗ trợ mọi tính năng. Client có thể hỗ trợ semantic tokens nhưng không hỗ trợ một số dạng completion item; server có thể hỗ trợ definition nhưng chưa triển khai rename.
+Not every client or server supports every feature. A client might support semantic tokens but not certain completion item kinds; a server might support definition but not yet implement rename.
 
-Capabilities cho phép hai phía công bố những gì mình hỗ trợ trước khi dùng tính năng.
+Capabilities allow both sides to announce what they support before using a feature.
 
 ### 5.2. Client capabilities
 
-Client gửi capabilities trong initialize request. Chúng có thể mô tả:
+The client sends its capabilities in the `initialize` request. They can describe:
 
-- Khả năng hiển thị diagnostics.
-- Completion item kinds và snippets.
-- Hỗ trợ markdown trong hover.
-- Hỗ trợ semantic token modifiers.
-- Hỗ trợ workspace edits.
-- Khả năng xử lý progress và partial results.
-- Encoding vị trí được hỗ trợ.
+- Support for displaying diagnostics.
+- Completion item kinds and snippets.
+- Support for Markdown in hover.
+- Support for semantic token modifiers.
+- Support for workspace edits.
+- Ability to handle progress and partial results.
+- Supported position encodings.
 
-Server cần đọc capabilities thay vì giả định client luôn hỗ trợ mọi dạng kết quả.
+The server must inspect capabilities instead of assuming the client always supports every result format.
 
 ### 5.3. Server capabilities
 
-Server trả về các khả năng như:
+The server returns capabilities such as:
 
 - Text document synchronization.
 - Completion provider.
@@ -276,92 +276,92 @@ Server trả về các khả năng như:
 - Formatting provider.
 - Workspace symbol provider.
 
-Một số capability có thể được đăng ký động sau khi khởi tạo nếu giao thức và client hỗ trợ.
+Some capabilities can be dynamically registered after initialization if supported by the protocol and client.
 
-### 5.4. Static và dynamic registration
+### 5.4. Static and dynamic registration
 
-Static registration công bố khả năng trong initialize result. Dynamic registration cho phép server đăng ký hoặc hủy đăng ký một số tính năng trong thời gian chạy, ví dụ chỉ bật file watcher khi workspace có cấu hình tương ứng.
+Static registration advertises capabilities in the initialize result. Dynamic registration allows the server to register or unregister certain features at runtime, for example enabling a file watcher only when the workspace has a corresponding configuration.
 
-Nếu client không hỗ trợ dynamic registration cho một tính năng, server cần dùng cách khai báo tĩnh hoặc không cung cấp tính năng đó.
+If the client does not support dynamic registration for a feature, the server must declare it statically or omit the feature.
 
-### 5.5. Không quảng cáo tính năng chưa hoàn chỉnh
+### 5.5. Do not advertise incomplete features
 
-Nếu server công bố rename provider nhưng không thể tạo edit an toàn cho mọi symbol hợp lệ, người dùng có thể gặp thay đổi dở dang. Capability nên phản ánh đúng mức hỗ trợ thực tế.
+If a server advertises a rename provider but cannot produce safe edits for all valid symbols, users may encounter partial or broken changes. Capabilities should accurately reflect the actual level of support.
 
-## 6. Đồng bộ tài liệu
+## 6. Document synchronization
 
-### 6.1. Tài liệu đang mở là bản nguồn hiện thời
+### 6.1. Open documents are the current source of truth
 
-Khi người dùng mở file DSL, client thông báo cho server bằng textDocument/didOpen, kèm URI, languageId, version và nội dung văn bản.
+When a user opens a DSL file, the client notifies the server with `textDocument/didOpen`, including the URI, `languageId`, `version`, and text content.
 
-Server thường giữ bản nội dung này trong bộ nhớ. Khi tài liệu đang mở có thay đổi chưa lưu, nội dung trong editor có thể khác file trên đĩa. Các tính năng LSP cần làm việc với phiên bản đang mở mà client gửi.
+The server usually keeps this content in memory. When an open document has unsaved changes, the content in the editor may differ from the file on disk. LSP features need to operate on the open version sent by the client.
 
 ### 6.2. didChange
 
-Khi người dùng nhập hoặc xóa văn bản, client gửi textDocument/didChange. Tùy chế độ đồng bộ, notification có thể chứa:
+When the user types or deletes text, the client sends `textDocument/didChange`. Depending on the synchronization mode, the notification may contain:
 
-- Toàn bộ nội dung mới.
-- Một hoặc nhiều text edit mô tả phần thay đổi.
+- The entire new content.
+- One or more text edits describing the changed regions.
 
-Với incremental synchronization, server phải áp dụng các edit theo đúng thứ tự và đúng version.
+With incremental synchronization, the server must apply edits in the exact order and for the exact version.
 
-### 6.3. Version tài liệu
+### 6.3. Document version
 
-Mỗi bản tài liệu đồng bộ thường có version do client quản lý. Server nên lưu version hiện tại để tránh áp dụng kết quả phân tích cũ lên tài liệu mới.
+Each synchronized document typically has a version managed by the client. The server should store the current version to avoid applying stale analysis results to a newer document.
 
-Ví dụ, server bắt đầu phân tích version 10, nhưng trong lúc xử lý client đã gửi version 11. Kết quả diagnostics của version 10 có thể đã lỗi thời và không nên ghi đè trạng thái mới.
+For example, the server starts analyzing version 10, but while processing, the client sends version 11. Diagnostic results from version 10 may already be outdated and should not overwrite the new state.
 
-### 6.4. didSave và didClose
+### 6.4. didSave and didClose
 
-didSave thông báo tài liệu đã được lưu. Server có thể dùng sự kiện này để chạy kiểm tra phụ thuộc file trên đĩa hoặc đồng bộ với công cụ build.
+`didSave` notifies that the document has been saved. The server can use this event to run checks that depend on the file on disk or synchronize with build tools.
 
-didClose thông báo tài liệu không còn mở. Server có thể giải phóng bản nội dung tạm và quay lại đọc file trên đĩa, tùy mô hình quản lý tài liệu.
+`didClose` notifies that the document is no longer open. The server can release the temporary in-memory content and fall back to reading the file from disk, depending on its document management model.
 
-### 6.5. Full và incremental sync
+### 6.5. Full and incremental sync
 
-| Chế độ | Nội dung gửi | Ưu điểm | Chi phí |
+| Mode | Content sent | Advantages | Cost |
 |---|---|---|---|
-| Full | Toàn bộ văn bản mới | Dễ triển khai, ít trạng thái edit | Tốn băng thông và xử lý với file lớn |
-| Incremental | Các đoạn thay đổi | Hiệu quả với tài liệu lớn | Phải áp dụng range và version chính xác |
+| Full | Entire new text | Easy to implement, little edit state | High bandwidth and processing cost for large files |
+| Incremental | Changed ranges | Efficient for large documents | Must apply ranges and versions accurately |
 
-Server công bố chế độ đồng bộ trong capability. Client cần tuân theo chế độ đó.
+The server advertises the synchronization mode in its capabilities. The client must follow that mode.
 
-### 6.6. Range và position
+### 6.6. Range and position
 
-LSP biểu diễn vị trí bằng line và character. Việc diễn giải character phụ thuộc position encoding đã thương lượng. UTF-16 là cách tương thích mặc định trong nhiều phiên bản và implementation; các phiên bản LSP mới hơn cho phép thương lượng encoding khác nếu cả hai phía hỗ trợ.
+LSP represents positions using `line` and `character`. The interpretation of `character` depends on the negotiated position encoding. UTF-16 is the default compatibility mode in many versions and implementations; newer LSP versions allow negotiating other encodings if both sides support them.
 
-Một ký tự Unicode có thể chiếm nhiều code unit hoặc byte. Server cần chuyển đổi đúng giữa offset nội bộ của parser và position mà LSP sử dụng.
+A Unicode character may occupy multiple code units or bytes. The server needs to convert accurately between the parser's internal offsets and the positions used by LSP.
 
-### 6.7. Tài liệu chưa lưu và file ngoài workspace
+### 6.7. Unsaved documents and files outside the workspace
 
-Client có thể mở tài liệu chưa lưu hoặc tài liệu nằm ngoài workspace. Server cần xác định chính sách hỗ trợ và không giả định mọi URI là file tồn tại trên đĩa.
+The client may open an unsaved document or a document located outside the workspace. The server must define a support policy and not assume every URI corresponds to an existing file on disk.
 
 ## 7. Diagnostics
 
-### 7.1. Diagnostics là gì?
+### 7.1. What are diagnostics?
 
-Diagnostics là thông tin về lỗi, warning hoặc vấn đề tiềm ẩn trong tài liệu. Với DSL, chúng có thể đến từ:
+Diagnostics are information about errors, warnings, or potential issues in a document. For a DSL, they can originate from:
 
-- Lexer và parser.
-- Phân giải tên.
-- Kiểm tra kiểu.
-- Validation ràng buộc miền.
-- Kiểm tra import và dependency.
-- Linter hoặc quy tắc phong cách.
+- Lexer and parser.
+- Name resolution.
+- Type checking.
+- Domain constraint validation.
+- Import and dependency checks.
+- Linters or style rules.
 
 ### 7.2. publishDiagnostics
 
-Trong mô hình push, server gửi notification textDocument/publishDiagnostics cho client. Một diagnostic thường chứa:
+In the push model, the server sends the `textDocument/publishDiagnostics` notification to the client. A diagnostic typically contains:
 
-- Range trong tài liệu.
+- Range in the document.
 - Severity.
-- Code lỗi.
-- Source hoặc tên công cụ phát hiện.
+- Error code.
+- Source or name of the reporting tool.
 - Message.
-- Related information nếu có.
-- Tags hoặc data bổ sung nếu được hỗ trợ.
+- Related information, if available.
+- Tags or additional data, if supported.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -372,47 +372,47 @@ Ví dụ:
   "severity": 1,
   "code": "DSL_UNKNOWN_FIELD",
   "source": "dsl-language-server",
-  "message": "Không tìm thấy thuộc tính discountRate trên kiểu Customer"
+  "message": "Property discountRate not found on type Customer"
 }
 ~~~
 
-Range dùng chỉ số bắt đầu từ 0 theo mô hình LSP. Ví dụ chỉ minh họa cấu trúc diagnostic.
+Ranges use 0-based indexing according to the LSP model. The example only illustrates the diagnostic structure.
 
 ### 7.3. Push diagnostics
 
-Server tự gửi diagnostics khi tài liệu thay đổi hoặc khi một dependency làm kết quả phân tích thay đổi. Đây là mô hình quen thuộc và đơn giản với tài liệu nhỏ hoặc server đã có cơ chế cập nhật phù hợp.
+The server pushes diagnostics automatically when a document changes or when a dependency causes analysis results to change. This model is familiar and straightforward for small documents or servers with suitable update mechanisms.
 
 ### 7.4. Pull diagnostics
 
-Các phiên bản LSP mới hỗ trợ mô hình pull diagnostics, trong đó client yêu cầu diagnostics khi cần. Cách này có thể phù hợp với workspace lớn, kết quả cần cache hoặc server muốn kiểm soát tải tính toán.
+Newer LSP versions support the pull diagnostics model, in which the client requests diagnostics when needed. This approach can be suitable for large workspaces, cacheable results, or servers that want to control computation load.
 
-Server có thể trả kết quả đầy đủ hoặc báo rằng kết quả không thay đổi dựa trên resultId. Với workspace diagnostics, client có thể yêu cầu kết quả trên nhiều tài liệu.
+The server can return full results or report that results are unchanged based on a `resultId`. With workspace diagnostics, the client can request results across multiple documents.
 
-### 7.5. Chọn push hay pull
+### 7.5. Choosing push or pull
 
-Lựa chọn phụ thuộc phiên bản giao thức, client capabilities, kích thước workspace và cách server quản lý trạng thái. Server cần công bố đúng capability và không trộn hai mô hình một cách thiếu nhất quán.
+The choice depends on the protocol version, client capabilities, workspace size, and how the server manages state. The server must advertise the appropriate capability and avoid mixing the two models inconsistently.
 
-### 7.6. Xóa diagnostics cũ
+### 7.6. Clearing old diagnostics
 
-Khi tài liệu không còn lỗi, server cần gửi trạng thái diagnostics mới hoặc danh sách rỗng theo cơ chế phù hợp. Nếu không, editor có thể tiếp tục hiển thị lỗi cũ.
+When a document no longer has errors, the server must send a new diagnostics state or an empty list according to the active mechanism. Otherwise, the editor may continue displaying old errors.
 
-### 7.7. Tránh diagnostics lỗi thời
+### 7.7. Avoiding stale diagnostics
 
-Kết quả phân tích bất đồng bộ cần gắn với version tài liệu hoặc revision nội bộ. Trước khi publish, server kiểm tra kết quả có còn tương ứng với bản mới nhất hay không.
+Asynchronous analysis results must be associated with a document version or internal revision. Before publishing, the server checks whether the results still correspond to the latest version.
 
 ### 7.8. Related information
 
-Một lỗi có thể liên quan đến nhiều vị trí. Ví dụ, tham chiếu đến field sai có thể liên kết đến khai báo schema gần nhất hoặc vị trí import. Related information giúp editor điều hướng đến nguồn liên quan.
+An error can relate to multiple locations. For example, a reference to an invalid field can link to the nearest schema declaration or import location. Related information helps the editor navigate to the relevant source.
 
 ## 8. Code completion
 
-### 8.1. Mục đích
+### 8.1. Purpose
 
-Completion gợi ý những tên, từ khóa, hàm, kiểu hoặc giá trị hợp lệ tại vị trí con trỏ. Đây là một trong những tính năng quan trọng nhất của language server.
+Completion suggests valid names, keywords, functions, types, or values at the cursor position. This is one of the most important features of a language server.
 
-### 8.2. Completion theo ngữ cảnh
+### 8.2. Context-aware completion
 
-Với DSL:
+In a DSL:
 
 ~~~text
 rule GoldCustomer {
@@ -420,26 +420,26 @@ rule GoldCustomer {
 }
 ~~~
 
-Sau dấu chấm, server có thể gợi ý các thuộc tính của kiểu Customer như tier, name hoặc email. Nếu người dùng đang ở vị trí cần toán tử, server có thể gợi ý toán tử so sánh phù hợp.
+After the dot, the server can suggest properties of the `Customer` type such as `tier`, `name`, or `email`. If the user is at a position requiring an operator, the server can suggest appropriate comparison operators.
 
-Completion cần dựa vào AST chưa hoàn chỉnh, scope, kiểu suy luận được và schema miền.
+Completion should rely on the incomplete AST, scope, inferred types, and domain schema.
 
 ### 8.3. Completion item
 
-Một completion item có thể chứa:
+A completion item can contain:
 
-- Label hiển thị.
-- Kind như function, field, class, keyword hoặc variable.
-- Detail hoặc documentation.
+- Display label.
+- Kind such as function, field, class, keyword, or variable.
+- Detail or documentation.
 - Insert text.
 - Text edit.
-- Sort text và filter text.
+- Sort text and filter text.
 - Commit characters.
-- Data riêng để resolve chi tiết sau.
+- Custom data for resolving details later.
 
-### 8.4. Snippet
+### 8.4. Snippets
 
-Server có thể cung cấp snippet cho cấu trúc DSL:
+The server can provide snippets for DSL constructs:
 
 ~~~text
 rule RuleName {
@@ -448,99 +448,99 @@ rule RuleName {
 }
 ~~~
 
-Client cần hỗ trợ snippet syntax để đặt placeholder và điều hướng giữa các vị trí.
+The client needs to support snippet syntax to place placeholders and navigate between tab stops.
 
 ### 8.5. Completion resolve
 
-Ban đầu server có thể trả danh sách gọn. Khi người dùng chọn hoặc focus một item, client gửi completionItem/resolve để lấy documentation hoặc chi tiết bổ sung.
+Initially, the server can return a compact list. When the user selects or focuses an item, the client sends `completionItem/resolve` to fetch documentation or additional details.
 
-Điều này giúp giảm payload khi có nhiều gợi ý.
+This helps reduce payload size when there are many suggestions.
 
 ### 8.6. Incomplete completion
 
-Với tập gợi ý lớn, server có thể đánh dấu danh sách chưa đầy đủ để client gửi yêu cầu tiếp theo theo cách giao thức hỗ trợ. Server cần dùng context và dữ liệu đã trả để xử lý nhất quán.
+For large suggestion sets, the server can mark the list as incomplete so the client sends follow-up requests as supported by the protocol. The server must use the context and previously returned data to handle this consistently.
 
-### 8.7. Gợi ý không hợp lệ
+### 8.7. Invalid suggestions
 
-Không nên gợi ý mọi symbol trong workspace ở mọi vị trí. Một vị trí yêu cầu kiểu dữ liệu cần ưu tiên type; vị trí biểu thức cần giá trị hoặc hàm phù hợp; vị trí module cần namespace có thể import.
+Not every symbol in the workspace should be suggested at every position. A position expecting a data type should prioritize types; an expression position needs values or appropriate functions; a module position needs importable namespaces.
 
-## 9. Hover và signature help
+## 9. Hover and signature help
 
 ### 9.1. Hover
 
-Hover trả thông tin về symbol hoặc biểu thức tại vị trí con trỏ:
+Hover returns information about the symbol or expression at the cursor position:
 
-- Tên và loại symbol.
-- Kiểu dữ liệu.
-- Chữ ký hàm.
+- Symbol name and kind.
+- Data type.
+- Function signature.
 - Documentation.
-- Giá trị hoặc metadata có thể xác định.
-- Vị trí khai báo hoặc module nguồn.
+- Determinable values or metadata.
+- Declaration location or source module.
 
-Ví dụ, khi hover lên order.total, server có thể trả:
+For example, when hovering over `order.total`, the server might return:
 
 ~~~text
 total: Money
 
-Tổng tiền của đơn hàng trước khi áp dụng phí vận chuyển.
+Total amount of the order before shipping fees are applied.
 ~~~
 
-### 9.2. Markdown và nội dung hover
+### 9.2. Markdown and hover content
 
-LSP cho phép trả nội dung markup, thường là plaintext hoặc Markdown tùy capability. Server cần công bố định dạng được hỗ trợ và tránh gửi HTML hoặc nội dung không an toàn ngoài quy tắc client.
+LSP allows returning markup content, typically plaintext or Markdown depending on capabilities. The server must advertise supported formats and avoid sending HTML or unsafe content outside client rules.
 
 ### 9.3. Signature help
 
-Khi người dùng nhập:
+When the user types:
 
 ~~~text
 calculateTax(order.total, )
 ~~~
 
-Signature help có thể hiển thị:
+Signature help can display:
 
 ~~~text
 calculateTax(amount: Money, region: Region): Money
                          ^ region
 ~~~
 
-Server xác định overload phù hợp và tham số đang được nhập. Client có thể hiển thị danh sách overload, active signature và active parameter.
+The server determines matching overloads and the parameter currently being entered. The client can display the overload list, active signature, and active parameter.
 
-### 9.4. Phân biệt hover và signature help
+### 9.4. Distinguishing hover and signature help
 
-Hover giải thích symbol tại một vị trí. Signature help tập trung vào chữ ký hàm trong ngữ cảnh đang nhập đối số. Cùng một semantic model có thể phục vụ cả hai nhưng dữ liệu trả về khác nhau.
+Hover explains a symbol at a position. Signature help focuses on a function signature in the context of entering arguments. The same semantic model can serve both, but the returned data differs.
 
-## 10. Điều hướng mã nguồn
+## 10. Source code navigation
 
 ### 10.1. Go to Definition
 
-Definition giúp đi từ tham chiếu đến nơi khai báo. Với:
+Definition lets users jump from a reference to where it is declared. With:
 
 ~~~text
 applyDiscount(order, 0.15)
 ~~~
 
-người dùng có thể yêu cầu mở định nghĩa applyDiscount.
+the user can request to open the definition of `applyDiscount`.
 
-Server cần phân giải tên trong scope hiện tại và trả location hoặc link phù hợp.
+The server needs to resolve the name in the current scope and return the appropriate location or link.
 
-### 10.2. Declaration và Type Definition
+### 10.2. Declaration and Type Definition
 
-Tùy client và capability, server có thể cung cấp:
+Depending on the client and capabilities, the server can provide:
 
-- Declaration: nơi khai báo symbol.
-- Type Definition: nơi định nghĩa kiểu của biểu thức hoặc biến.
-- Implementation: nơi triển khai interface hoặc abstraction.
+- Declaration: where a symbol is declared.
+- Type Definition: where the type of an expression or variable is defined.
+- Implementation: where an interface or abstraction is implemented.
 
-Các tính năng này hữu ích khi DSL cho phép module, interface hoặc hàm external.
+These features are useful when a DSL allows modules, interfaces, or external functions.
 
 ### 10.3. Find References
 
-References tìm mọi vị trí tham chiếu đến một symbol. Server có thể tìm trong tài liệu hiện tại hoặc toàn workspace tùy request và index.
+References finds all locations referencing a symbol. The server can search within the current document or across the entire workspace depending on the request and index.
 
 ### 10.4. Document Symbols
 
-Document symbols cung cấp cây cấu trúc của một tài liệu:
+Document symbols provide the structural tree of a document:
 
 ~~~text
 discounts.dsl
@@ -552,122 +552,122 @@ discounts.dsl
     Action
 ~~~
 
-Editor dùng thông tin này cho outline, breadcrumb và điều hướng trong file.
+The editor uses this information for outlines, breadcrumbs, and in-file navigation.
 
 ### 10.5. Workspace Symbols
 
-Workspace symbols tìm symbol trên nhiều file hoặc module. Server thường cần index để truy vấn nhanh, đồng thời hỗ trợ filter theo tên.
+Workspace symbols search for symbols across multiple files or modules. The server typically needs an index for fast querying while supporting filtering by name.
 
-### 10.6. Call hierarchy và type hierarchy
+### 10.6. Call hierarchy and type hierarchy
 
-Nếu server có đủ semantic model, nó có thể cung cấp call hierarchy hoặc type hierarchy để người dùng khám phá quan hệ gọi hàm và kế thừa. Những tính năng này cần index và xử lý dependency chính xác.
+If the server has a sufficiently rich semantic model, it can provide call hierarchy or type hierarchy so users can explore function call relationships and inheritance. These features require accurate indexing and dependency handling.
 
-## 11. Rename và refactoring
+## 11. Rename and refactoring
 
 ### 11.1. Rename symbol
 
-Rename cho phép đổi tên một symbol và cập nhật những tham chiếu liên quan. Server cần:
+Rename allows renaming a symbol and updating all related references. The server needs to:
 
-1. Xác định symbol tại vị trí được chọn.
-2. Kiểm tra tên mới hợp lệ.
-3. Tìm tất cả tham chiếu cần cập nhật.
-4. Kiểm tra xung đột trong scope và namespace.
-5. Tạo WorkspaceEdit chứa những thay đổi cần thiết.
+1. Identify the symbol at the selected position.
+2. Validate that the new name is valid.
+3. Find all references that need updating.
+4. Check for conflicts within scopes and namespaces.
+5. Build a `WorkspaceEdit` containing the necessary changes.
 
-### 11.2. Vì sao không thể chỉ thay chuỗi?
+### 11.2. Why can't we just do string replacement?
 
-Nếu đổi tên customer, không được thay mọi chuỗi chứa từ customer. Có thể có comment, string literal hoặc symbol khác cùng tên ở scope riêng.
+When renaming `customer`, we must not replace every string containing the word `customer`. There could be comments, string literals, or other symbols with the same name in separate scopes.
 
-Rename cần dựa vào identity và phân giải tên, không chỉ dựa vào text search.
+Rename must rely on symbol identity and name resolution, not just text search.
 
 ### 11.3. Prepare rename
 
-Server có thể cung cấp prepare rename để kiểm tra vị trí có thể rename và trả range hoặc placeholder trước khi client yêu cầu thay đổi.
+The server can provide `prepareRename` to verify that a position can be renamed and return a range or placeholder before the client requests the change.
 
 ### 11.4. WorkspaceEdit
 
-WorkspaceEdit có thể chứa text edits cho một hoặc nhiều tài liệu. Client áp dụng thay đổi theo cơ chế của mình và có thể hiển thị xác nhận cho người dùng.
+A `WorkspaceEdit` can contain text edits for one or multiple documents. The client applies the changes according to its own mechanism and may show a confirmation prompt to the user.
 
 ### 11.5. Code actions
 
-Code action cung cấp thao tác sửa theo ngữ cảnh:
+Code actions provide context-sensitive fixes and operations:
 
-- Thêm import còn thiếu.
-- Đổi tên field sai chính tả.
-- Thêm giá trị bắt buộc.
-- Chuyển kiểu tường minh.
-- Tạo skeleton cho hàm.
-- Sửa cú pháp theo diagnostic.
+- Adding a missing import.
+- Renaming a misspelled field.
+- Adding a required value.
+- Converting types explicitly.
+- Generating a function skeleton.
+- Fixing syntax based on a diagnostic.
 
-Code action có thể gắn với diagnostic hoặc xuất hiện theo vùng con trỏ.
+Code actions can be attached to diagnostics or appear based on the cursor range.
 
-### 11.6. Refactoring an toàn
+### 11.6. Safe refactoring
 
-Refactoring có thể thay đổi nhiều file. Server cần kiểm tra quyền ghi, xung đột tên, version tài liệu và khả năng cập nhật toàn bộ workspace. Nếu không thể bảo đảm edit nhất quán, nên từ chối hoặc cung cấp preview thay vì trả kết quả một phần.
+Refactoring can modify multiple files. The server must check write permissions, name conflicts, document versions, and the ability to update the entire workspace. If consistent edits cannot be guaranteed, it should reject the operation or offer a preview instead of returning partial results.
 
-## 12. Formatting và các tính năng hỗ trợ tài liệu
+## 12. Formatting and document support features
 
 ### 12.1. Document formatting
 
-Formatting chuẩn hóa toàn bộ tài liệu theo style của DSL:
+Formatting standardizes the entire document according to the DSL's style:
 
 - Indentation.
-- Khoảng trắng.
-- Xuống dòng.
-- Vị trí dấu ngoặc.
-- Căn chỉnh hoặc bố cục tùy formatter.
+- Whitespace.
+- Line breaks.
+- Brace placement.
+- Alignment or layout depending on the formatter.
 
-Server trả danh sách TextEdit; client áp dụng vào tài liệu.
+The server returns a list of `TextEdit`s; the client applies them to the document.
 
 ### 12.2. Range formatting
 
-Range formatting chỉ định dạng một vùng. Nó hữu ích khi người dùng muốn sửa một block mà không thay đổi phần khác.
+Range formatting formats only a specific region. It is useful when a user wants to clean up a block without altering other parts of the file.
 
 ### 12.3. On-type formatting
 
-Một số client có thể yêu cầu formatting khi người dùng nhập ký tự như dấu đóng ngoặc hoặc newline. Server cần phản hồi nhanh để không làm chậm thao tác gõ.
+Some clients can request formatting when the user types characters such as a closing brace or newline. The server needs to respond quickly so typing is not slowed down.
 
 ### 12.4. Folding ranges
 
-Folding cho phép thu gọn block rule, function, schema hoặc workflow. Server trả range có thể gập.
+Folding allows collapsing rule, function, schema, or workflow blocks. The server returns collapsible ranges.
 
 ### 12.5. Selection ranges
 
-Selection ranges mô tả vùng chọn lồng nhau từ token đến biểu thức, câu lệnh và block. Editor có thể mở rộng vùng chọn theo cấu trúc ngôn ngữ.
+Selection ranges describe nested selections from a token to an expression, statement, and block. The editor can expand the selection according to the language structure.
 
 ### 12.6. Document links
 
-Nếu DSL có import hoặc tham chiếu tài liệu, server có thể cung cấp document links để client mở file hoặc tài nguyên tương ứng.
+If the DSL supports imports or document references, the server can provide document links so the client can open the corresponding file or resource.
 
 ### 12.7. Code lens
 
-Code lens hiển thị hành động hoặc thông tin gắn trên một đoạn mã, chẳng hạn số tham chiếu, trạng thái kiểm tra hoặc lệnh chạy rule. Nội dung cần được tính từ dữ liệu đáng tin cậy và có thể resolve khi người dùng cần.
+Code lens displays actions or information anchored above a piece of code, such as reference counts, test status, or a command to run a rule. Content must be computed from reliable data and can be resolved when needed by the user.
 
 ### 12.8. Inlay hints
 
-Inlay hints chèn thông tin nhỏ trong editor mà không thay đổi source, ví dụ kiểu được suy luận hoặc tên tham số:
+Inlay hints insert small annotations inside the editor without changing the source, such as inferred types or parameter names:
 
 ~~~text
 let total = calculateTax(order)  // inferred: Money
 ~~~
 
-Hint nên ngắn, hữu ích và không làm rối giao diện.
+Hints should be concise, helpful, and not clutter the UI.
 
 ### 12.9. Semantic tokens
 
-Semantic tokens cung cấp phân loại ngữ nghĩa cho token như class, function, property, enum member hoặc variable. Chúng giúp editor tô màu dựa trên symbol resolution thay vì chỉ dựa vào grammar.
+Semantic tokens provide semantic classification for tokens such as class, function, property, enum member, or variable. They allow the editor to highlight code based on symbol resolution rather than grammar alone.
 
-Server có thể hỗ trợ full, range hoặc delta semantic tokens tùy capability. Delta giúp gửi ít dữ liệu hơn khi chỉ một phần tài liệu thay đổi.
+The server can support full, range, or delta semantic tokens depending on capabilities. Deltas help send less data when only part of a document changes.
 
-## 13. Workspace và project model
+## 13. Workspace and project model
 
 ### 13.1. Workspace folders
 
-Một workspace có thể gồm một hoặc nhiều thư mục. Server cần biết phạm vi từng thư mục, cấu hình DSL và dependency.
+A workspace may contain one or more folders. The server needs to know the scope of each folder, DSL configuration, and dependencies.
 
 ### 13.2. Configuration
 
-Client có thể gửi cấu hình cho server hoặc server có thể đọc file cấu hình dự án. Ví dụ:
+The client can send configuration to the server, or the server can read project configuration files. Example:
 
 ~~~json
 {
@@ -679,83 +679,83 @@ Client có thể gửi cấu hình cho server hoặc server có thể đọc fil
 }
 ~~~
 
-Server cần xác định nguồn cấu hình có thẩm quyền và cập nhật phân tích khi cấu hình thay đổi.
+The server must determine the authoritative configuration source and update analysis when configuration changes.
 
 ### 13.3. Workspace configuration
 
-LSP có các cơ chế để server yêu cầu client cung cấp configuration. Server không nên giả định client hỗ trợ mọi dạng configuration request; cần xét capability và có fallback phù hợp.
+LSP has mechanisms for the server to request configuration from the client. The server should not assume the client supports every form of configuration request; it must check capabilities and have an appropriate fallback.
 
 ### 13.4. File watching
 
-Server có thể cần biết khi file schema, module hoặc dependency thay đổi dù file đó không đang mở. Có thể dùng workspace file operations hoặc file watcher theo khả năng client.
+The server may need to know when schema files, modules, or dependencies change even if those files are not open. Workspace file operations or file watchers can be used depending on client capabilities.
 
 ### 13.5. Indexing
 
-Để hỗ trợ references và workspace symbols, server có thể index tài liệu trong workspace. Index cần cập nhật khi file thay đổi, được thêm, xóa hoặc đổi tên.
+To support references and workspace symbols, the server can index documents in the workspace. The index needs to be updated when files are changed, added, deleted, or renamed.
 
-### 13.6. Multi-root và dependency graph
+### 13.6. Multi-root and dependency graph
 
-Nếu nhiều workspace folder cùng mở, server phải tránh trộn symbol có cùng tên nhưng thuộc project khác. Dependency graph cần xác định module nào được nhìn thấy từ tài liệu nào.
+If multiple workspace folders are open simultaneously, the server must avoid mixing symbols that share a name but belong to different projects. A dependency graph must determine which modules are visible from which documents.
 
-### 13.7. File chưa được mở
+### 13.7. Unopened files
 
-Server có thể cần đọc file chưa mở để phân giải import hoặc tìm references. Việc đọc cần tuân theo root và quyền được cấu hình, tránh quét toàn bộ ổ đĩa ngoài workspace.
+The server may need to read unopened files to resolve imports or find references. Reading must respect configured roots and permissions, avoiding scanning the entire disk outside the workspace.
 
-## 14. Tính năng nâng cao và xử lý tác vụ dài
+## 14. Advanced features and handling long-running tasks
 
 ### 14.1. Cancellation
 
-Người dùng có thể gõ tiếp hoặc di chuyển con trỏ trong khi một request đang chạy. Client có thể gửi cancellation notification cho request có id.
+A user may continue typing or move the cursor while a request is running. The client can send a cancellation notification for a request with a specific id.
 
-Server nên kiểm tra cancellation token trong công việc dài như workspace search, indexing hoặc semantic analysis. Không cần tiếp tục tính toán kết quả mà client không còn cần.
+The server should check the cancellation token during long-running work such as workspace search, indexing, or semantic analysis. There is no need to continue computing results the client no longer needs.
 
 ### 14.2. Progress
 
-Server có thể báo tiến độ cho tác vụ dài như indexing workspace hoặc tải schema. Client có thể hiển thị progress indicator nếu hỗ trợ.
+The server can report progress for long tasks such as workspace indexing or schema loading. The client can display a progress indicator if supported.
 
 ### 14.3. Partial results
 
-Với kết quả lớn, một số request hỗ trợ trả dữ liệu theo từng phần. Server có thể gửi partial result để client hiển thị sớm thay vì chờ toàn bộ workspace được xử lý.
+For large result sets, some requests support returning data incrementally in chunks. The server can send partial results so the client can display them early instead of waiting for the entire workspace to be processed.
 
-### 14.4. Debounce và coalesce
+### 14.4. Debounce and coalesce
 
-Khi người dùng gõ nhanh, server có thể gom nhiều thay đổi hoặc trì hoãn phân tích trong một khoảng ngắn để tránh chạy parser liên tục. Tuy nhiên, phải giữ đồng bộ tài liệu và không làm mất edit.
+When the user types rapidly, the server can coalesce multiple changes or delay analysis briefly to avoid running the parser continuously. However, document synchronization must be preserved without losing edits.
 
-### 14.5. Cache
+### 14.5. Caching
 
-Server có thể cache AST, symbol index, type information và kết quả completion. Cache key cần bao gồm document version và dependency/configuration revision có ảnh hưởng.
+The server can cache ASTs, symbol indexes, type information, and completion results. Cache keys need to include document version and relevant dependency/configuration revisions.
 
 ### 14.6. Background indexing
 
-Server có thể index workspace ở nền sau initialize. Những tính năng cần index nên trả kết quả một phần hoặc trạng thái đang xử lý, không nên treo editor trong khi chờ toàn bộ dự án.
+The server can index the workspace in the background after `initialize`. Features that depend on the index should return partial results or an in-progress status rather than hanging the editor while waiting for the entire project.
 
-## 15. Thiết kế language server cho DSL
+## 15. Designing a language server for a DSL
 
-### 15.1. Tái sử dụng parser và compiler core
+### 15.1. Reusing the parser and compiler core
 
-Nếu DSL đã có compiler, nên tái sử dụng lexer, parser, resolver, type checker và semantic model. Language server chuyển kết quả từ core thành LSP structures.
+If the DSL already has a compiler, its lexer, parser, resolver, type checker, and semantic model should be reused. The language server translates results from the core into LSP structures.
 
-### 15.2. Hỗ trợ tài liệu chưa hoàn chỉnh
+### 15.2. Supporting incomplete documents
 
-Trong lúc nhập, file thường thiếu dấu ngoặc hoặc chỉ có một phần biểu thức. Parser phục vụ LSP cần có khả năng phục hồi và tạo AST một phần để completion, hover và diagnostics vẫn hoạt động.
+While typing, files often lack closing braces or have only partial expressions. A parser serving LSP needs error recovery and the ability to produce a partial AST so completion, hover, and diagnostics continue to work.
 
-### 15.3. Phân tích theo version
+### 15.3. Versioned analysis
 
-Mỗi tài liệu đang mở nên có trạng thái version. Kết quả async cần được kiểm tra trước khi publish để không hiển thị kết quả từ nội dung cũ.
+Every open document should have a version state. Async results must be checked before publishing so results from stale content are not displayed.
 
-### 15.4. Tách document model và workspace model
+### 15.4. Separating the document model and workspace model
 
-Document model chứa nội dung, AST và diagnostics của một file. Workspace model chứa module, schema, index và dependency giữa nhiều file.
+The document model holds the content, AST, and diagnostics of a single file. The workspace model holds modules, schemas, indexes, and cross-file dependencies.
 
-Tách hai lớp giúp thay đổi một tài liệu không buộc server xây lại toàn bộ workspace nếu không cần.
+Separating these two layers ensures that editing one document does not force the server to rebuild the entire workspace unnecessarily.
 
-### 15.5. Phân tích tăng dần
+### 15.5. Incremental analysis
 
-Với DSL lớn, server có thể parse lại vùng thay đổi hoặc chỉ cập nhật subtree bị ảnh hưởng. Semantic dependency graph giúp xác định file hoặc symbol nào cần phân tích lại.
+For large DSLs, the server can re-parse only the changed region or update only affected subtrees. A semantic dependency graph helps determine which files or symbols need re-analysis.
 
-### 15.6. Feature provider
+### 15.6. Feature providers
 
-Mỗi tính năng LSP có thể được triển khai thành provider:
+Each LSP feature can be implemented as a provider:
 
 ~~~text
 CompletionProvider
@@ -768,17 +768,17 @@ FormattingProvider
 SemanticTokensProvider
 ~~~
 
-Các provider dùng chung document model và semantic index để tránh lặp logic.
+Providers share the document model and semantic index to avoid duplicating logic.
 
-### 15.7. Định vị source span
+### 15.7. Locating source spans
 
-Parser thường dùng byte offset hoặc code point. LSP dùng line/character theo position encoding đã thương lượng. Server cần một lớp chuyển đổi đáng tin cậy giữa các hệ tọa độ, đặc biệt với Unicode và newline khác nhau.
+Parsers often use byte offsets or code points. LSP uses line/character according to the negotiated position encoding. The server needs a reliable conversion layer between coordinate systems, especially with Unicode and varying newlines.
 
-## 16. Tích hợp LSP với compiler DSL
+## 16. Integrating LSP with a DSL compiler
 
-### 16.1. Một lõi phân tích chung
+### 16.1. A shared analysis core
 
-Compiler CLI và LSP nên gọi cùng một API phân tích:
+The compiler CLI and LSP should call the same analysis API:
 
 ~~~text
 AnalysisResult analyze(
@@ -788,143 +788,143 @@ AnalysisResult analyze(
 )
 ~~~
 
-Kết quả có thể chứa AST, symbols, diagnostics, type information và index references. CLI có thể dùng nó để biên dịch; LSP dùng nó để phục vụ editor.
+The result can contain the AST, symbols, diagnostics, type information, and index references. The CLI can use it for compilation; LSP uses it to serve the editor.
 
 ### 16.2. Diagnostic mapping
 
-Compiler có thể có Diagnostic nội bộ với code, severity, source span và related locations. LSP adapter chuyển nó thành Diagnostic của giao thức.
+The compiler can have an internal `Diagnostic` with a code, severity, source span, and related locations. An LSP adapter converts it into a protocol `Diagnostic`.
 
-Không nên để compiler core phụ thuộc trực tiếp vào kiểu dữ liệu LSP nếu cùng core còn được dùng trong CLI, build hoặc công cụ khác.
+The compiler core should not depend directly on LSP data types if the same core is also used in CLI tools, builds, or other utilities.
 
 ### 16.3. Completion mapping
 
-Semantic model có thể cung cấp danh sách symbol hợp lệ tại vị trí. Completion provider xếp hạng và chuyển thành CompletionItem.
+The semantic model can provide a list of valid symbols at a position. The completion provider ranks them and converts them into `CompletionItem`s.
 
-### 16.4. Definition và references
+### 16.4. Definition and references
 
-Name resolver lưu liên kết giữa reference và declaration. LSP provider dùng các liên kết này để trả Location hoặc LocationLink.
+The name resolver stores links between references and declarations. LSP providers use these links to return `Location` or `LocationLink`.
 
 ### 16.5. Rename
 
-Rename dùng symbol identity và reference index để tạo edits. Đây là lý do cần lưu identity ổn định trong compiler core.
+Rename uses symbol identity and the reference index to generate edits. This is why stable identities should be stored in the compiler core.
 
-### 16.6. Không chạy toàn bộ compiler cho mọi request
+### 16.6. Avoid running the entire compiler for every request
 
-Một hover nhỏ không nên luôn kích hoạt full build, sinh mã hoặc gọi hệ thống bên ngoài. Nên có API phân tích phù hợp với editor, cache và phân tích tăng dần.
+A small hover request should not always trigger a full build, code generation, or external system calls. There should be an editor-friendly analysis API, caching, and incremental analysis.
 
-## 17. Bảo mật và độ tin cậy
+## 17. Security and reliability
 
-### 17.1. Workspace là đầu vào không đáng tin mặc định
+### 17.1. The workspace is untrusted input by default
 
-File DSL, schema, template và cấu hình có thể đến từ repository bên ngoài. Server cần xử lý như dữ liệu không đáng tin cậy.
+DSL files, schemas, templates, and configurations may come from external repositories. The server must treat them as untrusted data.
 
-### 17.2. Không thực thi DSL chỉ để phân tích
+### 17.2. Do not execute the DSL just to analyze it
 
-Completion, hover và diagnostics nên dựa trên parse và semantic analysis. Không nên thực thi hành động nghiệp vụ hoặc gọi API có tác dụng phụ chỉ để cung cấp gợi ý trong editor.
+Completion, hover, and diagnostics should rely on parsing and semantic analysis. Business actions or APIs with side effects must not be executed simply to provide suggestions in the editor.
 
-### 17.3. Giới hạn truy cập file
+### 17.3. Restricting file access
 
-Server nên giới hạn việc đọc file theo workspace và dependency được cấu hình. Không nên cho một file DSL tùy ý yêu cầu đọc đường dẫn hệ thống.
+The server should restrict file reading to the workspace and configured dependencies. An arbitrary DSL file must not be allowed to read arbitrary system paths.
 
-### 17.4. Không chạy command tùy ý
+### 17.4. Do not run arbitrary commands
 
-LSP có thể hỗ trợ command hoặc code action theo khả năng client. Server chỉ nên cung cấp command đã được định nghĩa và kiểm soát. Không biến tên command hoặc tham số từ file DSL thành shell command tùy ý.
+LSP can support commands or code actions depending on client capabilities. The server should only expose well-defined, controlled commands. Never turn command names or parameters from a DSL file into arbitrary shell commands.
 
-### 17.5. Quản lý plugin
+### 17.5. Plugin management
 
-Nếu DSL có plugin, server cần xác minh nguồn và quyền của plugin. Một plugin chạy trong quá trình phân tích có thể truy cập tài nguyên hoặc gây treo editor.
+If the DSL supports plugins, the server must verify plugin origin and permissions. A plugin running during analysis can access resources or hang the editor.
 
-### 17.6. Bảo vệ dữ liệu nhạy cảm
+### 17.6. Protecting sensitive data
 
-Diagnostics, hover và logs không nên đưa secret, token hoặc dữ liệu cá nhân vào nội dung hiển thị hoặc telemetry nếu người dùng không có quyền xem.
+Diagnostics, hover, and logs should not expose secrets, tokens, or personal data in displayed content or telemetry if the user is not authorized to view them.
 
 ### 17.7. Resource limits
 
-Server cần giới hạn:
+The server needs limits on:
 
-- Kích thước tài liệu.
-- Độ sâu AST.
-- Thời gian parse và type checking.
-- Số lượng completion item.
-- Số lượng workspace symbol.
-- Kích thước diagnostics.
-- Thời gian và bộ nhớ indexing.
+- Document size.
+- AST depth.
+- Parse and type checking time.
+- Number of completion items.
+- Number of workspace symbols.
+- Size of diagnostics.
+- Indexing time and memory.
 
-### 17.8. Cập nhật dependency
+### 17.8. Dependency updates
 
-Server cần quản lý phiên bản parser, schema và plugin. Một workspace độc hại không nên buộc server tự tải và chạy dependency tùy ý khi mở file.
+The server must manage parser, schema, and plugin versions. A malicious workspace must not force the server to automatically download and run arbitrary dependencies when a file is opened.
 
-## 18. Hiệu năng và trải nghiệm người dùng
+## 18. Performance and user experience
 
-### 18.1. Request tương tác cần nhanh
+### 18.1. Interactive requests must be fast
 
-Completion, hover và signature help ảnh hưởng trực tiếp đến cảm giác gõ. Chúng nên dùng cache và chỉ phân tích vùng cần thiết khi có thể.
+Completion, hover, and signature help directly affect the typing feel. They should use caches and analyze only the necessary region whenever possible.
 
-### 18.2. Diagnostics có thể chạy nền
+### 18.2. Diagnostics can run in the background
 
-Phân tích sâu toàn workspace có thể chạy nền, còn kiểm tra cú pháp cục bộ có thể chạy nhanh sau mỗi thay đổi. Server nên tránh làm editor giật hoặc mất phản hồi.
+Deep workspace-wide analysis can run in the background, while local syntax checks can run quickly after each change. The server should avoid causing editor stutter or unresponsiveness.
 
-### 18.3. Ưu tiên kết quả hữu ích
+### 18.3. Prioritizing useful results
 
-Completion list quá dài làm người dùng khó chọn. Server nên xếp hạng theo scope, kiểu, tần suất hoặc ngữ cảnh và giới hạn kết quả phù hợp.
+An overly long completion list makes it hard for users to choose. The server should rank by scope, type, frequency, or context and cap results appropriately.
 
-### 18.4. Debounce diagnostics
+### 18.4. Debouncing diagnostics
 
-Server có thể đợi một khoảng ngắn sau lần gõ cuối để chạy phân tích đầy đủ. Tuy nhiên, lỗi cú pháp cơ bản có thể được phát hiện nhanh hơn để phản hồi kịp thời.
+The server can wait a short interval after the last keystroke before running full analysis. However, basic syntax errors can be detected faster for timely feedback.
 
 ### 18.5. Telemetry
 
-Có thể đo thời gian request, số tài liệu index và số diagnostics để tìm nút thắt. Không nên thu thập nội dung DSL hoặc thông tin nhạy cảm nếu không có chính sách rõ ràng.
+Request durations, indexed document counts, and diagnostic counts can be measured to identify bottlenecks. DSL content or sensitive information should not be collected without a clear policy.
 
-### 18.6. Khả năng phục hồi
+### 18.6. Resilience
 
-Nếu một file lỗi parse, server vẫn cần tiếp tục phục vụ các file khác. Một tài liệu hỏng không nên làm sập toàn bộ language server.
+If one file fails to parse, the server must continue serving other files. A single malformed document should not crash the entire language server.
 
-## 19. Kiểm thử language server
+## 19. Testing a language server
 
-### 19.1. Kiểm thử giao thức
+### 19.1. Protocol tests
 
-Kiểm tra initialize, initialized, request-response, notification, shutdown và exit. Đảm bảo framing và JSON-RPC đúng.
+Test `initialize`, `initialized`, request-response, notification, `shutdown`, and `exit`. Ensure framing and JSON-RPC are correct.
 
-### 19.2. Kiểm thử đồng bộ tài liệu
+### 19.2. Document synchronization tests
 
-Kiểm tra didOpen, full change, incremental change, version tăng, save và close. Đặc biệt xác nhận range được áp dụng chính xác.
+Test `didOpen`, full change, incremental change, incrementing versions, save, and close. In particular, verify that ranges are applied accurately.
 
-### 19.3. Kiểm thử diagnostics
+### 19.3. Diagnostics tests
 
-Tạo fixture có lỗi từ lexer, parser, resolver, type checker và semantic validation. Xác nhận range, severity, code và message.
+Create fixtures containing errors from the lexer, parser, resolver, type checker, and semantic validation. Verify range, severity, code, and message.
 
-### 19.4. Kiểm thử completion
+### 19.4. Completion tests
 
-Kiểm tra gợi ý ở các ngữ cảnh khác nhau: đầu rule, sau dấu chấm, vị trí kiểu, đối số hàm, biểu thức điều kiện và import.
+Test suggestions across different contexts: rule start, after a dot, type positions, function arguments, conditional expressions, and imports.
 
-### 19.5. Kiểm thử navigation
+### 19.5. Navigation tests
 
-Kiểm tra definition, references, document symbols và workspace symbols trên nhiều file và module.
+Test definition, references, document symbols, and workspace symbols across multiple files and modules.
 
-### 19.6. Kiểm thử rename và code action
+### 19.6. Rename and code action tests
 
-Xác nhận edit đúng mọi reference, không sửa string/comment không liên quan và phát hiện xung đột tên.
+Verify edits update all references, do not modify unrelated strings/comments, and detect name conflicts.
 
-### 19.7. Kiểm thử Unicode và position encoding
+### 19.7. Unicode and position encoding tests
 
-Dùng tên và chuỗi có ký tự ngoài ASCII, ký tự kết hợp và emoji để kiểm tra line/character mapping.
+Use identifiers and strings containing non-ASCII characters, combining characters, and emojis to test line/character mapping.
 
-### 19.8. Kiểm thử concurrency và cancellation
+### 19.8. Concurrency and cancellation tests
 
-Gửi nhiều didChange và request liên tiếp. Xác nhận kết quả cũ không ghi đè kết quả mới và request bị hủy không tiếp tục tiêu tốn tài nguyên lâu.
+Send multiple `didChange` notifications and requests in rapid succession. Verify that stale results do not overwrite newer ones and cancelled requests do not continue consuming resources for long.
 
-### 19.9. Kiểm thử nhiều workspace
+### 19.9. Multi-workspace tests
 
-Mở nhiều root có symbol trùng tên nhưng dependency khác nhau. Server cần phân giải đúng theo workspace.
+Open multiple roots with identically named symbols but different dependencies. The server must resolve each according to its workspace.
 
-### 19.10. Kiểm thử client thực tế
+### 19.10. Testing with real clients
 
-Ngoài test giao thức, nên thử với các editor mục tiêu vì cách hiển thị, hỗ trợ capability và hành vi đồng bộ có thể khác nhau.
+In addition to protocol tests, test against target editors because rendering, capability support, and synchronization behavior can vary.
 
-## 20. Ví dụ luồng tính năng trong DSL
+## 20. Example feature flow in a DSL
 
-Giả sử người dùng đang sửa:
+Suppose the user is editing:
 
 ~~~text
 rule GoldDiscount {
@@ -933,122 +933,122 @@ rule GoldDiscount {
 }
 ~~~
 
-### 20.1. Mở tài liệu
+### 20.1. Opening the document
 
-Client gửi didOpen với URI, languageId, version và text. Server tạo document snapshot, parse và phân tích.
+The client sends `didOpen` with the URI, `languageId`, `version`, and text. The server creates a document snapshot, parses, and analyzes it.
 
 ### 20.2. Diagnostics
 
-Nếu customer chưa được khai báo, server publish diagnostic tại tên customer. Nếu mọi tham chiếu hợp lệ, server gửi danh sách rỗng hoặc kết quả không có diagnostics theo mô hình đã chọn.
+If `customer` has not been declared, the server publishes a diagnostic at the name `customer`. If all references are valid, the server sends an empty list or no-diagnostics result according to the chosen model.
 
 ### 20.3. Completion
 
-Người dùng nhập customer. Server xác định kiểu Customer và gợi ý tier, name, email hoặc các thuộc tính hợp lệ khác.
+The user types `customer.`. The server determines the `Customer` type and suggests `tier`, `name`, `email`, or other valid properties.
 
 ### 20.4. Hover
 
-Người dùng hover lên GOLD. Server trả kiểu CustomerTier và documentation về giá trị enum.
+The user hovers over `GOLD`. The server returns the `CustomerTier` type and documentation for the enum value.
 
 ### 20.5. Definition
 
-Người dùng yêu cầu definition trên applyDiscount. Server tìm symbol trong module hoặc registry và trả vị trí khai báo.
+The user requests definition on `applyDiscount`. The server finds the symbol in the module or registry and returns the declaration location.
 
 ### 20.6. References
 
-Người dùng yêu cầu references trên applyDiscount. Server dùng index để liệt kê những rule đang gọi hàm.
+The user requests references on `applyDiscount`. The server uses the index to list the rules calling the function.
 
 ### 20.7. Rename
 
-Người dùng đổi tên applyDiscount thành applyMemberDiscount. Server xác định symbol identity, tìm references và tạo WorkspaceEdit trên các file liên quan.
+The user renames `applyDiscount` to `applyMemberDiscount`. The server determines the symbol identity, finds references, and generates a `WorkspaceEdit` across the relevant files.
 
-### 20.8. Thay đổi schema
+### 20.8. Schema changes
 
-Nếu schema Customer thay đổi, server cập nhật workspace model, phân tích lại những tài liệu phụ thuộc và publish diagnostics mới.
+If the `Customer` schema changes, the server updates the workspace model, re-analyzes dependent documents, and publishes new diagnostics.
 
-Luồng này cho thấy LSP không tự hiểu DSL. Nó chuyển yêu cầu của editor đến các dịch vụ phân tích và đưa kết quả trở lại theo giao thức.
+This flow shows that LSP does not understand the DSL on its own. It routes editor requests to analysis services and delivers the results back over the protocol.
 
-## 21. Những sai lầm thường gặp khi triển khai LSP
+## 21. Common pitfalls when implementing LSP
 
-### 21.1. Xem LSP như một parser wrapper
+### 21.1. Treating LSP as just a parser wrapper
 
-Một server chỉ parse file và trả lỗi cú pháp sẽ thiếu nhiều giá trị như completion, navigation và refactoring. Tuy nhiên, không cần triển khai mọi tính năng ngay từ đầu; nên ưu tiên theo nhu cầu người dùng.
+A server that only parses files and returns syntax errors misses major value such as completion, navigation, and refactoring. However, not every feature needs to be implemented from day one; prioritize based on user needs.
 
-### 21.2. Không đồng bộ bản tài liệu đang mở
+### 21.2. Failing to synchronize open documents
 
-Đọc file từ đĩa thay vì dùng nội dung didOpen/didChange có thể khiến server phân tích phiên bản cũ chưa lưu.
+Reading files from disk instead of using `didOpen`/`didChange` content can cause the server to analyze stale unsaved versions.
 
-### 21.3. Bỏ qua version
+### 21.3. Ignoring versions
 
-Kết quả bất đồng bộ cũ có thể đến sau kết quả mới và ghi đè diagnostics hiện tại. Mọi tác vụ phân tích nên gắn với snapshot version.
+Stale asynchronous results can arrive after newer ones and overwrite current diagnostics. Every analysis task should be tied to a snapshot version.
 
-### 21.4. Tự đoán capabilities
+### 21.4. Guessing capabilities
 
-Client có thể không hỗ trợ một loại markup, dynamic registration hoặc workspace edit. Server cần thương lượng capabilities và có fallback.
+A client may not support a markup kind, dynamic registration, or workspace edits. The server must negotiate capabilities and provide fallbacks.
 
-### 21.5. Ghi log vào stdout
+### 21.5. Logging to stdout
 
-Với stdio transport, log chen vào stream sẽ làm hỏng framing JSON-RPC. Dùng stderr hoặc logger riêng.
+With stdio transport, logs interleaved into the stream will corrupt JSON-RPC framing. Use stderr or a separate logger.
 
-### 21.6. Dùng regex cho mọi tính năng
+### 21.6. Using regex for every feature
 
-Regex có thể hỗ trợ highlight đơn giản nhưng không đủ cho definition, rename hoặc completion theo kiểu. Những tính năng này cần parser và semantic model.
+Regex may support simple highlighting but is insufficient for definition, rename, or type-aware completion. Those features require a parser and semantic model.
 
-### 21.7. Rename bằng thay thế chuỗi
+### 21.7. Renaming via string replacement
 
-Thay mọi lần xuất hiện của tên có thể sửa nhầm comment, string literal hoặc symbol khác. Rename cần dùng symbol identity và references.
+Replacing every occurrence of a name can erroneously alter comments, string literals, or other symbols. Rename requires symbol identity and references.
 
-### 21.8. Không xử lý file chưa hoàn chỉnh
+### 21.8. Not handling incomplete files
 
-Người dùng thường nhập cú pháp dang dở. Parser cứng nhắc làm completion và hover ngừng hoạt động đúng lúc người dùng cần nhất.
+Users frequently trigger features while typing incomplete syntax. A rigid parser causes completion and hover to stop working right when users need them most.
 
-### 21.9. Phân tích toàn workspace cho mọi request
+### 21.9. Analyzing the entire workspace on every request
 
-Một hover đơn giản không nên kích hoạt full build hoặc indexing lại tất cả file. Cần cache và phân tích tăng dần.
+A simple hover should not trigger a full build or re-indexing of every file. Caching and incremental analysis are needed.
 
-### 21.10. Cho phép thực thi hành động khi phân tích
+### 21.10. Allowing side-effect execution during analysis
 
-Mở file hoặc yêu cầu completion không nên gửi email, cập nhật database hay gọi dịch vụ nghiệp vụ. Phân tích editor cần an toàn và không có tác dụng phụ.
+Opening a file or requesting completion should not send emails, update databases, or call business services. Editor analysis must be safe and side-effect-free.
 
-## 22. Quy trình xây dựng language server cho DSL
+## 22. Workflow for building a language server for a DSL
 
-Một lộ trình triển khai có thể gồm:
+An implementation roadmap can include:
 
-1. **Xác định nhu cầu editor:** chọn các tính năng người viết DSL cần nhất.
-2. **Tái sử dụng compiler core:** dùng chung lexer, parser, resolver và type checker.
-3. **Xây document manager:** lưu snapshot, version, URI và trạng thái tài liệu.
-4. **Thiết lập JSON-RPC transport:** xử lý framing, request, response và notification.
-5. **Triển khai lifecycle:** initialize, initialized, shutdown và exit.
-6. **Thương lượng capabilities:** chỉ công bố những tính năng thực sự hỗ trợ.
-7. **Đồng bộ tài liệu:** full hoặc incremental sync theo capability.
-8. **Triển khai diagnostics:** ánh xạ lỗi nội bộ sang LSP và tránh kết quả cũ.
-9. **Thêm completion và hover:** dựa trên ngữ cảnh và semantic model.
-10. **Thêm navigation:** definition, references và symbols.
-11. **Thêm refactoring:** rename, code actions và WorkspaceEdit.
-12. **Thêm tính năng hỗ trợ:** formatting, semantic tokens, folding và hints.
-13. **Index workspace:** quản lý dependency và file changes.
-14. **Tối ưu:** cancellation, progress, cache và incremental analysis.
-15. **Bảo mật:** giới hạn file, command, plugin và tài nguyên.
-16. **Kiểm thử:** protocol, document sync, Unicode, multi-workspace và client thực tế.
+1. **Identify editor needs:** choose the features DSL authors need most.
+2. **Reuse the compiler core:** share the lexer, parser, resolver, and type checker.
+3. **Build a document manager:** store snapshots, versions, URIs, and document states.
+4. **Set up JSON-RPC transport:** handle framing, requests, responses, and notifications.
+5. **Implement lifecycle:** `initialize`, `initialized`, `shutdown`, and `exit`.
+6. **Negotiate capabilities:** advertise only genuinely supported features.
+7. **Synchronize documents:** full or incremental sync according to capabilities.
+8. **Implement diagnostics:** map internal errors to LSP and avoid stale results.
+9. **Add completion and hover:** based on context and semantic model.
+10. **Add navigation:** definition, references, and symbols.
+11. **Add refactoring:** rename, code actions, and `WorkspaceEdit`.
+12. **Add assisting features:** formatting, semantic tokens, folding, and hints.
+13. **Index the workspace:** manage dependencies and file changes.
+14. **Optimize:** cancellation, progress, caching, and incremental analysis.
+15. **Secure:** restrict files, commands, plugins, and resources.
+16. **Test:** protocol, document sync, Unicode, multi-workspace, and real clients.
 
-## 23. Câu hỏi tự đánh giá
+## 23. Self-assessment questions
 
-1. LSP giải quyết vấn đề tích hợp editor như thế nào?
-2. Phân biệt language client, language server và compiler.
-3. Vì sao LSP dùng JSON-RPC và cần framing transport?
-4. initialize, initialized, shutdown và exit có vai trò gì?
-5. Client và server capabilities được thương lượng như thế nào?
-6. didOpen, didChange, didSave và didClose dùng để làm gì?
-7. Full synchronization khác incremental synchronization ra sao?
-8. Vì sao server phải quản lý version tài liệu?
-9. Diagnostics push khác pull diagnostics như thế nào?
-10. Completion cần những thông tin ngữ nghĩa nào?
-11. Vì sao rename cần symbol identity thay vì thay chuỗi?
-12. Source span nội bộ cần được chuyển sang LSP position ra sao?
-13. Cancellation, progress và partial results giúp gì cho workspace lớn?
-14. Những giới hạn bảo mật nào cần áp dụng cho language server?
+1. How does LSP solve the editor integration problem?
+2. Distinguish between a language client, a language server, and a compiler.
+3. Why does LSP use JSON-RPC and require transport framing?
+4. What roles do `initialize`, `initialized`, `shutdown`, and `exit` play?
+5. How are client and server capabilities negotiated?
+6. What are `didOpen`, `didChange`, `didSave`, and `didClose` used for?
+7. How does full synchronization differ from incremental synchronization?
+8. Why must the server manage document versions?
+9. How do push diagnostics differ from pull diagnostics?
+10. What semantic information does completion require?
+11. Why does rename require symbol identity instead of string replacement?
+12. How should internal source spans be converted to LSP positions?
+13. How do cancellation, progress, and partial results help large workspaces?
+14. What security boundaries should be applied to a language server?
 
-## Kết luận
+## Conclusion
 
-Language Server Protocol chuẩn hóa cách editor giao tiếp với một tiến trình hiểu ngôn ngữ. Với DSL, language server dùng parser, resolver, type checker và mô hình miền để cung cấp diagnostics, completion, hover, navigation, rename, formatting và những tính năng hỗ trợ khác. LSP là lớp giao tiếp giữa công cụ phát triển và lõi phân tích ngôn ngữ; nó không thay thế compiler hoặc định nghĩa semantics của DSL.
+The Language Server Protocol standardizes how an editor communicates with a language-aware process. For DSLs, a language server uses a parser, resolver, type checker, and domain model to provide diagnostics, completion, hover, navigation, rename, formatting, and other assisting features. LSP is the communication layer between development tools and the language analysis core; it does not replace the compiler or define DSL semantics.
 
-Một implementation đáng tin cậy cần quản lý vòng đời JSON-RPC, thương lượng capabilities, đồng bộ đúng nội dung và version tài liệu, chuyển đổi chính xác vị trí Unicode, tránh kết quả cũ và xử lý tác vụ dài có cancellation. Tái sử dụng compiler core giúp editor và build thống nhất về ngữ nghĩa. Khi kết hợp document model, workspace index, diagnostics có cấu trúc, refactoring dựa trên symbol identity và giới hạn bảo mật, LSP biến DSL thành ngôn ngữ có trải nghiệm phát triển chuyên nghiệp trên nhiều editor.
+A reliable implementation must manage the JSON-RPC lifecycle, negotiate capabilities, accurately synchronize document content and versions, convert Unicode positions properly, avoid stale results, and handle long-running tasks with cancellation. Reusing the compiler core keeps the editor and build semantically aligned. By combining a document model, workspace index, structured diagnostics, symbol-identity-based refactoring, and security boundaries, LSP turns a DSL into a language with a professional development experience across multiple editors.

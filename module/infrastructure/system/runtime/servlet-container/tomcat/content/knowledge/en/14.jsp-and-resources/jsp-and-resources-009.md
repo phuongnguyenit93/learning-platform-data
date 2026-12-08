@@ -1,14 +1,14 @@
-# WebResourceRoot và nguồn tài nguyên của ứng dụng
+# WebResourceRoot and Application Resource Sources
 
-Một ứng dụng Java web trên Apache Tomcat không nhất thiết chỉ đọc tài nguyên từ thư mục WAR đã giải nén. Trang HTML, JSP, ảnh, CSS, JavaScript, file cấu hình trong `WEB-INF`, class Java, JAR và tài nguyên được đóng gói trong thư viện đều có thể đóng góp vào không gian tài nguyên của ứng dụng. Tomcat còn cho phép gắn thêm thư mục hoặc archive ngoài WAR, hoặc ưu tiên tài nguyên ngoài để thay thế tài nguyên trong gói triển khai.
+A Java web application running on Apache Tomcat does not necessarily read resources solely from an unpacked WAR directory. HTML pages, JSPs, images, CSS, JavaScript, configuration files in `WEB-INF`, Java classes, JARs, and library-packaged resources can all contribute to the application's resource namespace. Tomcat also lets you mount external directories or archives outside the WAR, or prioritize external resources to override files inside the deployment package.
 
-Để thống nhất cách tìm và quản lý các nguồn đó, Tomcat dùng giao diện nội bộ **`org.apache.catalina.WebResourceRoot`**. Implementation thường gặp là **`org.apache.catalina.webresources.StandardRoot`**, quản lý nhiều `WebResourceSet` và trình bày chúng như một cây đường dẫn của một web application. Khi ứng dụng gọi `ServletContext.getResource()`, JSP engine nạp JSP, DefaultServlet tìm file tĩnh hoặc webapp classloader cần tìm class/resource, các đường tra cứu có thể sử dụng hạ tầng WebResourceRoot tương ứng.
+To unify how these sources are located and managed, Tomcat uses the internal interface **`org.apache.catalina.WebResourceRoot`**. Its standard implementation is **`org.apache.catalina.webresources.StandardRoot`**, which manages multiple `WebResourceSet` instances and presents them as a single virtual path tree for a web application. When an app calls `ServletContext.getResource()`, the JSP engine loads a JSP, `DefaultServlet` fetches a static file, or the webapp classloader loads classes/resources, those lookups can leverage the corresponding `WebResourceRoot` infrastructure.
 
-Chủ đề này thuộc chương **JSP và tài nguyên** của module `RUNTIME_SERVLET_CONTAINER_TOMCAT`: học kiến trúc và vận hành Tomcat như servlet container cho ứng dụng web Java, từ triển khai WAR và classloader đến cấu hình, giám sát, hiệu năng và xử lý sự cố production. Sau bài học, người đọc cần phân biệt chính xác nguồn tài nguyên và thứ tự ưu tiên, cấu hình mount an toàn, hiểu tài nguyên classpath khác tài nguyên web, và chẩn đoán trường hợp file “có trong JAR nhưng trả 404” hoặc “file vừa đổi nhưng Tomcat vẫn phục vụ bản cũ”.
+This topic belongs to the **JSP and Resources** chapter of the `RUNTIME_SERVLET_CONTAINER_TOMCAT` module: studying Tomcat architecture and operations as a servlet container for Java web applications, from WAR deployment and classloaders to configuration, monitoring, performance, and production troubleshooting. After completing this lesson, you should be able to distinguish resource sources and precedence order, configure safe mounts, understand how classpath resources differ from web resources, and diagnose issues where a file "is in the JAR yet returns 404" or "changed on disk yet Tomcat still serves the old version."
 
-## 1. Tài nguyên của web application nằm ở đâu?
+## 1. Where Do Web Application Resources Live?
 
-Giả sử ứng dụng `orders.war` được triển khai với context path `/orders`:
+Suppose `orders.war` is deployed with context path `/orders`:
 
 ~~~text
 orders.war
@@ -39,32 +39,32 @@ orders.war
                         └── widgets.css
 ~~~
 
-Mỗi vị trí phục vụ một mục đích khác nhau:
+Each location serves a distinct purpose:
 
-| Nơi chứa | Loại dữ liệu | Có thể truy cập trực tiếp qua URL HTTP? |
+| Storage Location | Data Type | Directly Accessible via HTTP URL? |
 |---|---|---|
-| Gốc WAR, ví dụ `/index.html` | Nội dung web công khai | Có, nếu mapping và security configuration cho phép |
-| `/assets/app.css` | Tài nguyên tĩnh của ứng dụng | Thông thường có |
-| `/views/catalog.jsp` | Nguồn JSP để JSP engine biên dịch/thi hành | Thường được dispatch qua JSP servlet |
-| `/WEB-INF/views/order-detail.jsp` | JSP dành cho server-side dispatch | Không được truy cập trực tiếp qua URL; có thể forward từ Servlet |
-| `/WEB-INF/classes/` | Class và resource trên webapp classpath | Không được truy cập trực tiếp qua URL |
-| `/WEB-INF/lib/*.jar` | Thư viện và metadata Java | Không được tải trực tiếp như file JAR qua URL |
-| `META-INF/resources/widgets/widgets.css` bên trong `ui-kit.jar` | Web resources công bố bởi thư viện | Có thể xuất hiện tại `/widgets/widgets.css` |
-| `META-INF/context.xml` ở gốc WAR | Context descriptor của Tomcat | Không nên và không được công bố như tài nguyên HTTP thông thường |
+| WAR root, e.g., `/index.html` | Public web content | Yes, if mappings and security config allow |
+| `/assets/app.css` | Application static resource | Normally yes |
+| `/views/catalog.jsp` | JSP source compiled/executed by JSP engine | Normally dispatched via JSP servlet |
+| `/WEB-INF/views/order-detail.jsp` | JSP for server-side dispatch | No direct URL access; Servlets can forward to it |
+| `/WEB-INF/classes/` | Classes and webapp classpath resources | No direct URL access |
+| `/WEB-INF/lib/*.jar` | Java libraries and metadata | Not directly downloadable as JAR files via URL |
+| `META-INF/resources/widgets/widgets.css` inside `ui-kit.jar` | Web resources published by a library | Can appear at `/widgets/widgets.css` |
+| `META-INF/context.xml` at WAR root | Tomcat Context descriptor | Must not and cannot be served as an ordinary HTTP resource |
 
-Phải phân biệt **đường dẫn bên trong archive**, **đường dẫn web application** và **URL mà client gửi**. Với ứng dụng `/orders`, đường dẫn web `/assets/app.css` thường tương ứng URL `/orders/assets/app.css`. Context path không nằm trong tham số path tương đối ứng dụng mà `ServletContext.getResource()` mong đợi.
+Always distinguish **paths inside an archive**, **web application paths**, and **client-requested URLs**. For `/orders`, the web path `/assets/app.css` normally corresponds to the URL `/orders/assets/app.css`. The context path is excluded from the application-relative path expected by `ServletContext.getResource()`.
 
-Để xem cấu trúc archive trước khi triển khai:
+To inspect archive layout before deployment:
 
 ~~~bash
 jar tf orders.war
 ~~~
 
-Với JAR lồng bên trong WAR, cần giải nén riêng hoặc dùng công cụ đọc archive lồng để kiểm tra nội dung. Lệnh liệt kê WAR chỉ cho biết tên `WEB-INF/lib/ui-kit.jar`, chưa liệt kê các entry bên trong JAR đó.
+For JARs nested inside a WAR, extract them separately or use a nested archive viewer to inspect their contents. Listing the WAR only prints `WEB-INF/lib/ui-kit.jar`, not entries inside that JAR.
 
-## 2. WebResourceRoot giải quyết bài toán gì?
+## 2. What Problem Does WebResourceRoot Solve?
 
-Thay vì buộc từng thành phần của Tomcat tự biết cách mở file từ một thư mục, WAR hoặc JAR, `WebResourceRoot` cung cấp một lớp trừu tượng thống nhất cho tài nguyên của **một Context**.
+Instead of forcing every Tomcat subsystem to know how to open files from a directory, WAR, or JAR individually, `WebResourceRoot` provides a unified abstraction for **one Context's** resources.
 
 ~~~mermaid
 flowchart TD
@@ -79,53 +79,53 @@ flowchart TD
     ROOT --> POST[PostResources - external fallbacks]
 ~~~
 
-Sơ đồ đơn giản hóa luồng gọi của Tomcat, bởi các component không nhất thiết dùng cùng một phương thức lookup và classloader còn có quy tắc ủy quyền riêng. Điểm chung là một Context có thể sử dụng nhiều nguồn tài nguyên như một không gian web resources.
+The diagram simplifies Tomcat's call flow, since components do not all use the exact same lookup method and the classloader follows additional delegation rules. The key point is that one Context can aggregate multiple resource sources into a single web resource namespace.
 
-Các trách nhiệm chính:
+Core responsibilities:
 
-1. **Tìm kiếm:** xác định resource tương ứng với một web application path, theo thứ tự nguồn.
-2. **Hợp nhất:** cho phép một đường dẫn logic nhận tài nguyên từ WAR, thư mục ngoài hoặc archive.
-3. **Liệt kê:** tạo danh sách file/thư mục ở một vị trí logic.
-4. **Thông tin metadata:** trả kích thước, thời điểm sửa, URL, ETag, trạng thái file/directory và input stream.
-5. **Caching:** tăng tốc tra cứu static resources theo cấu hình.
-6. **Lifecycle:** khởi tạo, mở và giải phóng những resource set thuộc Context.
-7. **An toàn đường dẫn:** kiểm tra resource path, symlink và các ranh giới của web application.
+1. **Lookup:** resolve a resource matching a web application path according to source order.
+2. **Aggregation:** allow a single logical path to draw resources from the WAR, external folders, or archives.
+3. **Listing:** enumerate files and directories at a logical location.
+4. **Metadata:** supply size, last-modified timestamp, URL, ETag, file/directory flags, and input streams.
+5. **Caching:** accelerate static resource lookups per configuration.
+6. **Lifecycle:** initialize, open, and release Context resource sets.
+7. **Path safety:** validate resource paths, symlinks, and web application boundaries.
 
-`WebResourceRoot` là API **nội bộ Tomcat**, khác với Servlet API chuẩn như `ServletContext`. Với code nghiệp vụ cần portable sang server khác, ưu tiên `ServletContext.getResourceAsStream()` hoặc classloader resource API. Chỉ dùng trực tiếp `org.apache.catalina.*` khi viết extension hoặc tích hợp phụ thuộc Tomcat và đã chủ động chấp nhận ràng buộc phiên bản.
+`WebResourceRoot` is a **Tomcat-internal API**, distinct from standard Servlet APIs like `ServletContext`. For business code that must stay portable across containers, prefer `ServletContext.getResourceAsStream()` or classloader resource APIs. Use `org.apache.catalina.*` directly only when building Tomcat-specific extensions or integrations and explicitly accepting version coupling.
 
-### 2.1. WebResource khác java.io.File
+### 2.1. WebResource vs. java.io.File
 
-Tomcat đại diện từng tài nguyên thông qua `org.apache.catalina.WebResource`. Đối tượng này có thể mô tả file nằm trong directory, entry bên trong WAR/JAR hoặc một resource ảo do các set tạo ra để trình bày đúng cấu trúc đường dẫn.
+Tomcat represents individual resources via `org.apache.catalina.WebResource`. This object can describe a file in a directory, an entry inside a WAR/JAR, or a virtual resource synthesized by resource sets to preserve tree structure.
 
-Một số thao tác nội bộ:
+Selected internal operations:
 
-| WebResource API | Ý nghĩa |
+| WebResource API | Meaning |
 |---|---|
-| `exists()` | Resource có tồn tại không |
-| `isFile()` / `isDirectory()` | Phân biệt file và directory |
-| `getInputStream()` | Đọc nội dung, cần đóng stream |
-| `getContentLength()` | Độ dài nội dung |
-| `getLastModified()` | Thời điểm cập nhật |
-| `getETag()` | Metadata hỗ trợ kiểm tra thay đổi |
-| `getURL()` | URL nguồn nếu implementation cung cấp |
-| `getWebappPath()` | Đường dẫn logic trong web application |
-| `isVirtual()` | Resource ảo được dựng để bảo toàn cấu trúc cây |
+| `exists()` | Whether the resource exists |
+| `isFile()` / `isDirectory()` | Distinguishes file from directory |
+| `getInputStream()` | Reads contents; stream must be closed |
+| `getContentLength()` | Content byte length |
+| `getLastModified()` | Modification timestamp |
+| `getETag()` | Metadata assisting change detection |
+| `getURL()` | Source URL if supplied by implementation |
+| `getWebappPath()` | Logical path within the web application |
+| `isVirtual()` | Virtual resource synthesized to preserve directory structure |
 
-Không giả định một `WebResource` luôn tương ứng với một file vật lý có thể truy cập bằng `File`. Một WAR chưa giải nén hoặc custom resource set không phải filesystem thông thường; `getRealPath()` ở Servlet API cũng có thể trả `null`.
+Never assume a `WebResource` always corresponds to a physical file accessible via `java.io.File`. An unpacked-disabled WAR or custom resource set has no ordinary filesystem path; `ServletContext.getRealPath()` can also return `null`.
 
-## 3. StandardRoot và các nhóm WebResourceSet
+## 3. StandardRoot and WebResourceSet Groups
 
-Implementation mặc định `StandardRoot` quản lý các tập nguồn `WebResourceSet`. Với cấu hình thông dụng, MainResources đến từ `docBase` của Context; các nguồn khác có thể do cấu hình hoặc quá trình phát hiện JAR tạo ra.
+The default implementation `StandardRoot` manages sets of `WebResourceSet`. In typical setups, `MainResources` comes from the Context's `docBase`; additional sources come from configuration or JAR discovery.
 
-| Nhóm | Nguồn điển hình | Mục đích |
+| Group | Typical Source | Purpose |
 |---|---|---|
-| **PreResources** | `DirResourceSet` hoặc `FileResourceSet` ngoài WAR | Gắn và ưu tiên tài nguyên so với MainResources |
-| **MainResources** | WAR hoặc thư mục giải nén được chỉ bởi `docBase` | Nguồn chính của ứng dụng |
-| **ClassResources** | Dạng nhìn phục vụ classloader từ những JAR mapping vào classpath | Giúp tra cứu classpath resource thống nhất |
-| **JarResources** | Nội dung `META-INF/resources` của JAR được phát hiện | Công bố static/web resources từ thư viện |
-| **PostResources** | Directory, file hoặc JAR ngoài WAR | Bổ sung fallback khi các nguồn ưu tiên hơn không có resource |
+| **PreResources** | `DirResourceSet` or `FileResourceSet` outside WAR | Mount and prioritize external resources ahead of `MainResources` |
+| **MainResources** | WAR or exploded directory pointed to by `docBase` | Primary application source |
+| **ClassResources** | Classloader-oriented views over JARs mapped into classpath | Provides unified classpath resource lookups |
+| **JarResources** | `META-INF/resources` contents of discovered JARs | Exposes static/web resources from libraries |
+| **PostResources** | External directory, file, or JAR outside WAR | Supplies fallbacks when higher-priority sets lack a resource |
 
-Với Tomcat StandardRoot hiện đại, tài liệu cấu hình diễn tả thứ tự đầy đủ là:
+For modern Tomcat `StandardRoot`, configuration documentation states the full search order as:
 
 ~~~text
 PreResources
@@ -139,96 +139,96 @@ JarResources
 PostResources
 ~~~
 
-**Cần đọc đúng ngữ cảnh của ClassResources.** Đây là nhóm đặc biệt gắn với tìm kiếm classloader. Với đường dẫn web công khai, cách dễ hiểu là **Pre → Main → tài nguyên JAR → Post**; không nên suy ra rằng một `.class` trong `WEB-INF/lib` sẽ được tự động công khai ra URL chỉ vì ClassResources tồn tại.
+**Interpret `ClassResources` in its proper context.** It is a specialized group tied to classloader lookups. For public web URL paths, the practical mental model is **Pre → Main → JAR resources → Post**; do not infer that `.class` files in `WEB-INF/lib` become publicly downloadable at URLs simply because `ClassResources` exists.
 
-Theo tài liệu API `WebResourceRoot`, `getResource(path)` trả resource đầu tiên theo quy tắc tìm kiếm phù hợp, còn `getResources(path)` có thể trả cả những bản bị nguồn ưu tiên cao hơn che khuất. Vì vậy, một file “có trong WAR” vẫn có thể không phải file được thực sự đọc khi cùng web path được mount từ PreResources.
+Per `WebResourceRoot` API docs, `getResource(path)` returns the first matching resource per search rules, while `getResources(path)` can return shadowed copies from lower-priority sets as well. Thus, a file "present in the WAR" may still not be the one actually served if a `PreResources` mount provides the same web path.
 
-### 3.1. PreResources: ghi đè có chủ đích
+### 3.1. PreResources: Intentional Overrides
 
-PreResources được tra cứu trước MainResources. Nếu có `/assets/theme.css` ở PreResources và cũng có trong WAR, bản ở PreResources có thể thắng khi Tomcat tìm đường dẫn đó.
+`PreResources` is searched before `MainResources`. If `/assets/theme.css` exists in `PreResources` and also in the WAR, `PreResources` wins when Tomcat resolves that path.
 
-Đây là cơ chế mạnh để override asset theo môi trường hoặc kết nối nguồn đã quản trị. Nó cũng dễ tạo khác biệt âm thầm giữa staging và production nếu không ghi lại cấu hình nguồn.
+This is a powerful mechanism for environment-specific asset overrides or connecting externally managed sources. It can also create silent drift between staging and production if mount configs are not tracked.
 
-### 3.2. MainResources: nguồn chuẩn của release
+### 3.2. MainResources: The Canonical Release Source
 
-MainResources được tạo từ `docBase` của Context; đó có thể là WAR nén hoặc directory sau giải nén. Đối với deployment thông thường, MainResources là nguồn có thể truy vết nhất vì nó gắn với artifact build và checksum của release.
+`MainResources` comes from the Context's `docBase`, whether a packed WAR or exploded directory. For standard deployments, `MainResources` is the most traceable source because it ties directly to build artifacts and release checksums.
 
-Thay đổi trực tiếp file trong thư mục WAR đã giải nén không nên được dùng làm cơ chế phát hành lâu dài. Tomcat có thể tạo lại nội dung trong lần redeploy; việc thay file ngoài pipeline còn làm mất khả năng đối chiếu artifact.
+Directly editing files inside an exploded WAR directory should not be used as a long-term release practice. Tomcat can overwrite changes on redeploy, and out-of-band edits break artifact traceability.
 
-### 3.3. JarResources: tài nguyên trong META-INF/resources
+### 3.3. JarResources: Resources in META-INF/resources
 
-Trong quá trình khởi động ứng dụng, Tomcat quét các JAR phù hợp và phát hiện tài nguyên nằm dưới `META-INF/resources`. Các tài nguyên này được thêm vào JarResources để tìm kiếm theo web path.
+During application startup, Tomcat scans eligible JARs and detects resources placed under `META-INF/resources`. Those resources are added to `JarResources` for lookup by web path.
 
-Ví dụ `ui-kit.jar` chứa:
+For example, if `ui-kit.jar` contains:
 
 ~~~text
 META-INF/resources/ui/reset.css
 ~~~
 
-thì path logic được công bố là:
+the published logical path is:
 
 ~~~text
 /ui/reset.css
 ~~~
 
-Không phải `/META-INF/resources/ui/reset.css` và cũng không phải `/WEB-INF/lib/ui-kit.jar/META-INF/resources/ui/reset.css`. Các path vật lý/đóng gói đó không phải URL công khai tương ứng.
+It is not `/META-INF/resources/ui/reset.css` and not `/WEB-INF/lib/ui-kit.jar/META-INF/resources/ui/reset.css`. Those internal packaging paths are not the public URLs.
 
-### 3.4. PostResources: bổ sung sau cùng
+### 3.4. PostResources: Fallback Additions
 
-PostResources được tìm sau Main và JarResources. Đây là lựa chọn phù hợp khi muốn cung cấp file ngoài nếu ứng dụng chưa có file cùng path, ví dụ một bộ hình ảnh dùng chung được mount ở `/shared-media`.
+`PostResources` is searched after `Main` and `JarResources`. It fits cases where external files should be served only if the app itself does not ship a file at that path—such as a shared media folder mounted at `/shared-media`.
 
-Nếu tồn tại file cùng path trong MainResources, nó thường che khuất file ở PostResources. Chọn Post khi không muốn nguồn ngoài ghi đè file do release cung cấp.
+If `MainResources` contains a file at the same path, it shadows `PostResources`. Choose `Post` when external sources must never override release-packaged files.
 
-### 3.5. Quy tắc che khuất
+### 3.5. Shadowing Rules
 
-Thứ tự ưu tiên không chỉ áp dụng file trùng tên. Một **file** từ resource set ưu tiên cao có thể che một **directory cùng tên** và toàn bộ nội dung phía dưới ở resource set được tìm sau.
+Precedence applies beyond exact filename collisions. A **file** in a higher-priority resource set can shadow an entire **directory of the same name** and everything beneath it in lower-priority sets.
 
-Ví dụ, nếu PreResources chứa file `/docs` còn MainResources có directory `/docs/guide.html`, web path `/docs/guide.html` có thể không còn truy cập được theo cách mong đợi. Đừng chỉ so sánh basename; phải kiểm tra cả path ancestor và kiểu file/directory.
+For example, if `PreResources` has a file `/docs` while `MainResources` has a directory `/docs/guide.html`, web path `/docs/guide.html` may become unreachable as expected. Do not compare only basenames; check ancestor paths and file-vs-directory types.
 
-### 3.6. Resource-set ordering không phải classloader delegation
+### 3.6. Resource-Set Ordering Is Not Classloader Delegation
 
-Thứ tự **tìm web resource** và thứ tự **nạp Java class** là hai vấn đề khác nhau. Webapp classloader còn chịu các quy tắc parent delegation, Servlet/Jakarta API do container cung cấp và lựa chọn `WEB-INF/classes` trước `WEB-INF/lib`. Không dùng thứ tự Pre/Main/Jar/Post như một lời giải thích đầy đủ cho `ClassCastException` hoặc `NoSuchMethodError`.
+The order of **resolving web resources** and the order of **loading Java classes** are separate mechanisms. The webapp classloader is also governed by parent delegation rules, container-provided Servlet/Jakarta APIs, and checking `WEB-INF/classes` before `WEB-INF/lib`. Never use Pre/Main/Jar/Post ordering as a complete explanation for `ClassCastException` or `NoSuchMethodError`.
 
-## 4. Các implementation của WebResourceSet
+## 4. WebResourceSet Implementations
 
-Tomcat cung cấp những loại resource set phổ biến:
+Tomcat provides these common resource set implementations:
 
-| Implementation | Đường dẫn `base` trỏ tới | Tình huống sử dụng |
+| Implementation | `base` Points To | Use Case |
 |---|---|---|
-| `org.apache.catalina.webresources.DirResourceSet` | Directory trên filesystem | Mount cả cây file/directory vào webapp |
-| `org.apache.catalina.webresources.FileResourceSet` | Một file cụ thể | Mount một file vào một web path |
-| `org.apache.catalina.webresources.JarResourceSet` | JAR | Mount nội dung từ JAR với `internalPath` phù hợp |
-| Resource set main do Tomcat tạo | WAR hoặc exploded directory | Nguồn chính của ứng dụng |
+| `org.apache.catalina.webresources.DirResourceSet` | Filesystem directory | Mount an entire file/folder tree into the webapp |
+| `org.apache.catalina.webresources.FileResourceSet` | A single specific file | Mount one file at a specific web path |
+| `org.apache.catalina.webresources.JarResourceSet` | JAR file | Mount contents from a JAR with matching `internalPath` |
+| Main resource set created by Tomcat | WAR or exploded directory | Primary application source |
 
-Các implementation khác phục vụ WAR, JAR lồng hoặc cơ chế đặc biệt; không phải mọi loại đều cần khai báo bằng XML. Phần lớn ứng dụng dùng StandardRoot mặc định mà không cần custom ResourceSet.
+Other implementations support packed WARs, nested JARs, or specialized setups; not all need explicit XML declarations. Most applications use default `StandardRoot` without custom `ResourceSet` entries.
 
-Ba thuộc tính cần hiểu khi khai báo nguồn bổ sung:
+Three key attributes when declaring additional sources:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `base` | Đường dẫn tuyệt đối tới directory, file hoặc JAR thực tế |
-| `webAppMount` | Đường dẫn trong không gian tài nguyên web app; bắt đầu bằng `/` |
-| `internalPath` | Đường dẫn bên trong `base` được lấy làm gốc; bắt đầu bằng `/`; thường là `/` với directory |
+| `base` | Absolute path to actual directory, file, or JAR |
+| `webAppMount` | Mount point inside the web application's resource space; starts with `/` |
+| `internalPath` | Root path inside `base` to expose; starts with `/`; typically `/` for directories |
 
-Ví dụ ánh xạ:
+Mapping example:
 
 ~~~text
 Filesystem base:   /srv/orders/shared-assets
 webAppMount:       /media
 internalPath:      /
 
-File vật lý:       /srv/orders/shared-assets/logo.svg
+Physical file:     /srv/orders/shared-assets/logo.svg
 Webapp path:       /media/logo.svg
 Client URL:        /orders/media/logo.svg
 ~~~
 
-Context path `/orders` nằm ngoài giá trị `webAppMount`. Không thêm Context path vào `webAppMount`, nếu không path thực tế sẽ bị lặp.
+Context path `/orders` is excluded from `webAppMount`. Never prepend the Context path inside `webAppMount`, or paths will be doubled.
 
-## 5. Khai báo Resources trong Context descriptor
+## 5. Declaring Resources in the Context Descriptor
 
-`<Resources>` là thành phần con của `<Context>`. Nếu không khai báo, Tomcat tự tạo implementation tài nguyên mặc định, thường đủ cho đa số ứng dụng.
+`<Resources>` is a child element of `<Context>`. If omitted, Tomcat creates a default implementation sufficient for most apps.
 
-Ví dụ Context descriptor gắn thêm thư mục public media từ filesystem:
+Example Context descriptor mounting an external public media directory:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -251,13 +251,13 @@ Ví dụ Context descriptor gắn thêm thư mục public media từ filesystem:
 </Context>
 ~~~
 
-Với Context path `/orders`, file `/srv/orders/shared-assets/logo.svg` có thể được phục vụ tại `/orders/media/logo.svg`, miễn file thực sự tồn tại và servlet mapping/security cho phép.
+With Context path `/orders`, `/srv/orders/shared-assets/logo.svg` becomes servable at `/orders/media/logo.svg`, provided the file exists and servlet mappings/security permit access.
 
-Các giá trị chỉ minh họa; kiểm tra đường dẫn và tài khoản vận hành có quyền đọc. Directory mount ở đây phải chứa **chỉ nội dung được phép công khai**. Đặc biệt không map nguyên `/srv/orders` nếu thư mục ấy có credential, backup, dữ liệu người dùng hoặc file cấu hình nhạy cảm.
+Values above are illustrative; verify paths and ensure the service account has read permissions. Mounted directories must contain **only content safe for public exposure**. Never mount `/srv/orders` wholesale if it contains credentials, backups, user data, or sensitive config files.
 
-### 5.1. Đổi PostResources thành PreResources
+### 5.1. Switching PostResources to PreResources
 
-Nếu muốn override tài nguyên trong WAR theo chính sách rõ ràng:
+To override WAR resources under a clear policy:
 
 ~~~xml
 <Context>
@@ -272,25 +272,25 @@ Nếu muốn override tài nguyên trong WAR theo chính sách rõ ràng:
 </Context>
 ~~~
 
-Khi file `/srv/orders/approved-overrides/theme.css` tồn tại, path `/assets/theme.css` sẽ ưu tiên nó trước file cùng path trong WAR. Nếu không tồn tại, Tomcat tiếp tục tra nguồn sau theo quy tắc. Override làm tăng tính linh hoạt nhưng cần kiểm soát quyền ghi và audit: người có quyền sửa thư mục override có thể thay nội dung trình duyệt nhận được mà không phải build lại WAR.
+When `/srv/orders/approved-overrides/theme.css` exists, `/assets/theme.css` serves it ahead of the file in the WAR. If missing, Tomcat continues down the search order. Overrides add flexibility yet demand strict write-access control and auditing: anyone able to write to the override directory can change browser-delivered content without rebuilding the WAR.
 
-### 5.2. Không đưa XML Resources vào web.xml
+### 5.2. Do Not Put Resources XML in web.xml
 
-`<Resources>` thuộc **Tomcat Context configuration**, chẳng hạn external descriptor:
+`<Resources>` belongs in **Tomcat Context configuration**, such as an external descriptor:
 
 ~~~text
 $CATALINA_BASE/conf/Catalina/localhost/orders.xml
 ~~~
 
-hoặc `META-INF/context.xml` của WAR khi Host cho phép. Nó không phải element chuẩn của `WEB-INF/web.xml`.
+or `META-INF/context.xml` inside the WAR when permitted by the Host. It is not a standard element of `WEB-INF/web.xml`.
 
-Nếu môi trường có external Context descriptor, descriptor đó có thể được ưu tiên theo quy tắc deploy. Các cờ Host như `deployXML` và `copyXML` ảnh hưởng cách Tomcat xử lý descriptor được đóng gói. Nên dùng một nguồn cấu hình được quản trị rõ ràng và kiểm tra Context runtime thực tế.
+If an external Context descriptor exists, it may take precedence per deployment rules. Host flags such as `deployXML` and `copyXML` govern how Tomcat handles packaged descriptors. Maintain one clearly governed configuration source and verify effective runtime Context settings.
 
-### 5.3. Khi nào cần FileResourceSet hoặc JarResourceSet?
+### 5.3. When Are FileResourceSet or JarResourceSet Needed?
 
-Nếu chỉ cần một file, có thể dùng `FileResourceSet` với base là file và mount tới path đích. Nếu muốn lấy tài nguyên từ một JAR ngoài WAR, dùng `JarResourceSet` và chỉ ra đúng vùng `internalPath`. Cách cấu hình phải tuân theo thuộc tính của implementation và phiên bản Tomcat.
+To mount a single file, use `FileResourceSet` pointing `base` to that file at a target mount path. To expose resources from a JAR outside the WAR, use `JarResourceSet` specifying the exact `internalPath`. Attribute usage must match your Tomcat branch and implementation.
 
-Ví dụ mount nội dung đã được phép công bố từ JAR:
+Example exposing approved static content from an external JAR:
 
 ~~~xml
 <Context>
@@ -304,27 +304,27 @@ Ví dụ mount nội dung đã được phép công bố từ JAR:
 </Context>
 ~~~
 
-Nếu JAR có entry `META-INF/resources/ui/main.css`, webapp path tương ứng là `/ui/main.css`. Không nên gắn toàn bộ nội dung JAR (bao gồm class hoặc META-INF không công khai) vào web root một cách tùy tiện.
+If the JAR holds `META-INF/resources/ui/main.css`, the webapp path becomes `/ui/main.css`. Never mount the entire JAR root (exposing classes or non-public `META-INF` files) arbitrarily into the web root.
 
-Đối với `JarResourceSet`, read-only là đặc tính cố hữu của nguồn JAR. Khi cấu hình resource set dùng để cung cấp thư viện vào classpath, semantics và thứ tự tìm kiếm có thể khác static resources; cần kiểm tra Tomcat API/configuration của đúng nhánh.
+For `JarResourceSet`, read-only is inherent to JAR files. When mounting resource sets to supply libraries onto the classpath, semantics and lookup precedence can differ from static assets; consult docs for your exact Tomcat branch.
 
-## 6. Truy cập tài nguyên bằng ServletContext
+## 6. Accessing Resources via ServletContext
 
-Ứng dụng Java nên ưu tiên Servlet API tiêu chuẩn khi muốn đọc file thuộc web application. `ServletContext` hiểu path logic của một Context, bất kể resource có nằm trong expanded WAR, packaged WAR hay resource set bổ sung.
+Java applications should prefer standard Servlet APIs when reading files belonging to the web application. `ServletContext` understands logical Context paths regardless of whether resources reside in an expanded WAR, packed WAR, or mounted resource set.
 
-| API | Giá trị nhận/trả | Sử dụng khi |
+| API | Return Value | Use When |
 |---|---|---|
-| `getResource("/path")` | URL hoặc `null` nếu không thấy resource | Cần URL của resource |
-| `getResourceAsStream("/path")` | InputStream hoặc `null` nếu không thấy | Đọc byte nội dung, kể cả resource không có real filesystem path |
-| `getResourcePaths("/dir/")` | Set các path con hoặc `null` nếu không có | Duyệt danh sách resource ở một directory |
-| `getRealPath("/path")` | Đường dẫn filesystem hoặc `null` | Chỉ khi triển khai có filesystem path thực và API hỗ trợ |
-| `getMimeType("name")` | MIME type được container xác định nếu biết | Trả Content-Type phù hợp cho resource |
+| `getResource("/path")` | `URL`, or `null` if not found | Need a resource `URL` |
+| `getResourceAsStream("/path")` | `InputStream`, or `null` if not found | Reading content bytes, even without a real filesystem path |
+| `getResourcePaths("/dir/")` | Set of child paths, or `null` if none | Listing resources inside a directory |
+| `getRealPath("/path")` | Filesystem path or `null` | Only when deployment provides real filesystem paths and API supports it |
+| `getMimeType("name")` | Container-determined MIME type if known | Returning appropriate `Content-Type` for a resource |
 
-Path của `getResource` và `getResourceAsStream` cần bắt đầu bằng `/` và được hiểu tương đối với root của **web application**, không phải root của máy chủ hay URL chứa context path.
+Paths passed to `getResource` and `getResourceAsStream` must begin with `/` and are relative to the **web application root**, not the OS root or a URL containing the context path.
 
-### 6.1. Đọc template nằm trong WEB-INF
+### 6.1. Reading Templates Inside WEB-INF
 
-Ví dụ file `WEB-INF/templates/receipt.txt` không được phép tải trực tiếp qua URL, nhưng ứng dụng vẫn có thể đọc:
+For example, `WEB-INF/templates/receipt.txt` cannot be fetched directly via URL, yet server code can read it:
 
 ~~~java
 import jakarta.servlet.ServletContext;
@@ -349,11 +349,11 @@ public final class ReceiptTemplateReader {
 }
 ~~~
 
-`readAllBytes()` phù hợp với template nhỏ, có giới hạn kích thước và được kiểm soát tại build time. Với file lớn, đọc theo stream từng khối và giới hạn số byte. Không sử dụng cách này để đưa file người dùng upload nhiều gigabyte vào heap.
+`readAllBytes()` fits small templates whose size is bounded and build-controlled. For large files, stream in chunks with byte limits. Never use this pattern to buffer multi-gigabyte user uploads into the JVM heap.
 
-Đoạn code dùng namespace `jakarta.servlet` (thích hợp cho Tomcat thuộc thế hệ Jakarta); với Tomcat 9 hoặc Servlet API cũ, import tương ứng là `javax.servlet.ServletContext`. Java API cũng phải khớp phiên bản JDK đang chạy.
+This snippet uses the `jakarta.servlet` namespace (for Jakarta-generation Tomcat); on Tomcat 9 or legacy Servlet APIs, import `javax.servlet.ServletContext`. Java APIs must also match your JDK version.
 
-### 6.2. Liệt kê một directory logic
+### 6.2. Listing a Logical Directory
 
 ~~~java
 Set<String> paths =
@@ -366,20 +366,20 @@ if (paths != null) {
 }
 ~~~
 
-Danh sách này phản ánh những resource mà Context có thể nhìn thấy theo cấu hình, có thể bao gồm nguồn ngoài WAR. Đừng coi đó là cơ chế quản lý file hoàn chỉnh hoặc trả tất cả đường dẫn này cho người dùng chưa được cấp quyền.
+This list reflects resources visible to the Context per configuration, potentially including external mounts. Do not treat it as a general file manager or expose raw paths to unauthorized users.
 
-### 6.3. Vì sao getRealPath có thể trả null?
+### 6.3. Why Can getRealPath Return null?
 
-Một lỗi phổ biến:
+A common mistake:
 
 ~~~java
 String filename = servletContext.getRealPath("/WEB-INF/data/schema.json");
-Files.readString(Path.of(filename)); // Có thể lỗi vì filename == null
+Files.readString(Path.of(filename)); // Fails if filename == null
 ~~~
 
-Với packed WAR, custom ResourceSet hoặc cách triển khai không ánh xạ resource thành file riêng, `getRealPath` có thể trả `null`. Code này còn phụ thuộc vào cấu trúc filesystem của container.
+With packed WARs, custom `ResourceSet` implementations, or deployments not mapping resources to standalone files, `getRealPath` can return `null`. This code also couples directly to container filesystem layout.
 
-Cách portable hơn:
+More portable approach:
 
 ~~~java
 try (InputStream input =
@@ -387,32 +387,32 @@ try (InputStream input =
     if (input == null) {
         throw new FileNotFoundException("schema.json");
     }
-    // Đọc/parse dữ liệu từ input.
+    // Read/parse data from input.
 }
 ~~~
 
-Chỉ dùng `getRealPath` nếu thực sự cần native filesystem path, chấp nhận nó có thể không tồn tại và có phương án thay thế. Khi framework cần path thật cho thư viện native, nên externalize file vào directory riêng có lifecycle rõ ràng.
+Use `getRealPath` only when a native filesystem path is strictly required, handling `null` gracefully with a fallback. When frameworks require real paths for native libraries, externalize files to a dedicated directory with an explicit lifecycle.
 
-### 6.4. Không lạm dụng resource API để ghi file
+### 6.4. Do Not Abuse Resource APIs for File Writes
 
-`ServletContext` chủ yếu cung cấp API đọc resource. Dù WebResourceRoot có các method nội bộ như `write`, `mkdir` hoặc `delete`, chúng chỉ tác động lên **MainResources** theo các điều kiện nhất định; source từ JAR hoặc Pre/Post có thể read-only hoặc che resource ở Main.
+`ServletContext` primarily offers read-only resource APIs. While `WebResourceRoot` has internal methods like `write`, `mkdir`, or `delete`, they operate only on `MainResources` under specific conditions; JAR or Pre/Post sets can be read-only or shadow `Main`.
 
-Để lưu upload hoặc dữ liệu nghiệp vụ, dùng directory hoặc object storage được cấp quyền, ngoài web root, với giới hạn và cơ chế cleanup. Không ghi trực tiếp vào WAR/exploded webapp như một kho lưu trữ lâu dài.
+To store uploads or business data, use a dedicated directory or object storage outside the web root with proper limits and cleanup. Never treat the WAR or exploded webapp directory as persistent writable storage.
 
-## 7. Web resources và classloader resources là hai không gian khác nhau
+## 7. Web Resources and Classloader Resources Are Distinct Spaces
 
-Một tài nguyên có thể là static web file, classpath resource hoặc cả hai trong những cơ chế đặc biệt. Cần biết API nào tìm trong không gian nào:
+A resource may be a static web file, a classpath resource, or both under special setups. Know which API searches which namespace:
 
-| Nhu cầu | API/đường dẫn | Ghi chú |
+| Need | API / Path | Notes |
 |---|---|---|
-| Lấy file web `/assets/app.css` | `ServletContext.getResourceAsStream("/assets/app.css")` | Path bắt đầu bằng `/`, tương đối web root |
-| Đọc file bảo vệ trong `/WEB-INF/templates` | `ServletContext.getResourceAsStream("/WEB-INF/templates/a.txt")` | Server có thể đọc, client không truy cập trực tiếp |
-| Tìm resource trong `WEB-INF/classes/com/example` | `ClassLoader.getResourceAsStream("com/example/messages.properties")` | Classpath name thường không bắt đầu `/` |
-| Tìm resource đi kèm một package Java | `SomeClass.getResourceAsStream("messages.properties")` | Relative với package nếu không có dấu `/` đầu |
-| Tìm resource absolute bằng Class API | `SomeClass.getResourceAsStream("/com/example/messages.properties")` | Dấu `/` là absolute trong classpath |
-| Tìm trực tiếp qua API Tomcat | `WebResourceRoot.getClassLoaderResource("/...")` | Dành cho code nội bộ/phụ thuộc Tomcat |
+| Fetch web file `/assets/app.css` | `ServletContext.getResourceAsStream("/assets/app.css")` | Path starts with `/`, relative to web root |
+| Read protected file in `/WEB-INF/templates` | `ServletContext.getResourceAsStream("/WEB-INF/templates/a.txt")` | Server-readable; blocked from direct client HTTP access |
+| Find resource in `WEB-INF/classes/com/example` | `ClassLoader.getResourceAsStream("com/example/messages.properties")` | Classpath names usually omit leading `/` |
+| Find resource alongside a Java package | `SomeClass.getResourceAsStream("messages.properties")` | Package-relative without leading `/` |
+| Find absolute classpath resource via `Class` API | `SomeClass.getResourceAsStream("/com/example/messages.properties")` | Leading `/` means classpath root |
+| Direct Tomcat API lookup | `WebResourceRoot.getClassLoaderResource("/...")` | For Tomcat-internal/coupled extensions |
 
-Ví dụ, file `WEB-INF/classes/com/example/orders/messages.properties` có thể được đọc bằng:
+For example, `WEB-INF/classes/com/example/orders/messages.properties` can be read via:
 
 ~~~java
 try (InputStream input = OrderServlet.class.getResourceAsStream(
@@ -420,33 +420,33 @@ try (InputStream input = OrderServlet.class.getResourceAsStream(
     if (input == null) {
         throw new FileNotFoundException("messages.properties");
     }
-    // Load Properties hoặc parse nội dung.
+    // Load Properties or parse contents.
 }
 ~~~
 
-Trong khi đó, `ServletContext.getResourceAsStream("/WEB-INF/classes/com/example/orders/messages.properties")` dùng web application path. Cả hai có thể dẫn tới cùng byte vật lý, nhưng đường tra cứu và cơ chế classloader khác nhau.
+Meanwhile, `ServletContext.getResourceAsStream("/WEB-INF/classes/com/example/orders/messages.properties")` uses the web application path. Both may resolve the same underlying bytes, yet lookup paths and classloader mechanics differ.
 
-### 7.1. WEB-INF/classes và WEB-INF/lib
+### 7.1. WEB-INF/classes and WEB-INF/lib
 
-Webapp classloader của Tomcat có nhiệm vụ tải class và Java classpath resources. Theo hợp đồng API WebResourceRoot, `getClassLoaderResource` ưu tiên `WEB-INF/classes` trước các JAR trong `WEB-INF/lib`. Thứ tự duyệt giữa các JAR cần ổn định trong vòng đời web application nhưng không được giả định thứ tự cố định từ tên file nếu specification không bảo đảm.
+Tomcat's webapp classloader loads classes and Java classpath resources. Per `WebResourceRoot` API contract, `getClassLoaderResource` searches `WEB-INF/classes` ahead of JARs in `WEB-INF/lib`. Ordering among JARs should remain consistent within a webapp lifecycle, yet must not be assumed to follow disk or alphabetical JAR names unless guaranteed by spec.
 
-Nếu hai JAR cùng có `application.properties` hoặc một service provider file, hành vi đọc resource phụ thuộc loader, thứ tự JAR và API sử dụng. Khi cần chọn chính xác một resource, sử dụng đường dẫn/namespacing rõ ràng, tránh xung đột tên.
+If two JARs both ship `application.properties` or a service provider file, which resource wins depends on the loader, JAR ordering, and API called. To select resources reliably, use distinct paths/namespacing and avoid naming collisions.
 
-### 7.2. ClassResources trong StandardRoot
+### 7.2. ClassResources in StandardRoot
 
-Ở các phiên bản Tomcat hiện đại, khi JAR được mount ở `/WEB-INF/lib`, Tomcat có thể tạo ClassResources để tra classpath content từ JAR. Vì vậy, **thứ tự resource set khai báo trong XML không phải luôn là thứ tự load class**.
+In modern Tomcat versions, when JARs are mounted at `/WEB-INF/lib`, Tomcat can create `ClassResources` to look up classpath content from those JARs. Consequently, **the order of resource sets declared in XML is not always the classloading order**.
 
-Ví dụ, một PostResources gắn thêm directory class ở `/WEB-INF/classes` nhưng một JAR khác được mount vào `/WEB-INF/lib` có thể đi qua ClassResources trước, làm kết quả trái với suy đoán từ thứ tự các PostResources. Tài liệu Tomcat phân biệt cách mount JAR bằng `FileResourceSet` vào `/WEB-INF/lib` và cách mount `JarResourceSet` trực tiếp ở `/WEB-INF/classes` cho nhu cầu classpath chuyên biệt.
+For instance, mounting an extra classes folder into `/WEB-INF/classes` via `PostResources` while mounting a JAR at `/WEB-INF/lib` may let `ClassResources` resolve ahead of `PostResources`, contradicting naive expectations from XML order. Tomcat docs distinguish mounting JARs via `FileResourceSet` into `/WEB-INF/lib` versus mounting `JarResourceSet` directly at `/WEB-INF/classes` for specialized classpath needs.
 
-Đây là lý do nên ưu tiên cấu trúc WAR chuẩn và khai báo dependency qua build tool. Chỉ mở rộng classpath bằng ResourceSet khi có nhu cầu thật và có bài kiểm thử classloader/resource order.
+Prefer standard WAR structure and build-tool dependency management. Extend classpaths via `ResourceSet` only when genuinely required and backed by classloader/resource ordering tests.
 
-### 7.3. Không để classloader boundary che giấu lỗi packaging
+### 7.3. Do Not Let Classloader Boundaries Hide Packaging Bugs
 
-Nếu thư viện ở `$CATALINA_BASE/lib` có resource giống thư viện ở `WEB-INF/lib`, classloader delegation cũng ảnh hưởng bản được nạp. WebResourceRoot của webapp **không thay thế toàn bộ** classloader của Tomcat. Khi gặp `ClassCastException` cùng tên, `NoSuchMethodError` hoặc SPI provider không được nhận diện, phải đối chiếu cả defining loader, dependency scope và nguồn resource.
+If a library in `$CATALINA_BASE/lib` carries a resource matching one in `WEB-INF/lib`, classloader delegation also affects which version loads. A webapp's `WebResourceRoot` **does not replace all** of Tomcat's classloader hierarchy. When hitting same-name `ClassCastException`, `NoSuchMethodError`, or missing SPI providers, inspect defining loaders, dependency scopes, and resource origins together.
 
-## 8. Vai trò của WebResourceRoot trong JSP
+## 8. Role of WebResourceRoot in JSP
 
-JSP nằm trong web application resources và được Tomcat xử lý qua JSP engine (Jasper) cùng mapping của JSP Servlet. Khi client yêu cầu một trang JSP được phép truy cập, container tìm resource, Jasper có thể biên dịch JSP thành Servlet Java, sau đó thực thi Servlet sinh ra để trả HTML hoặc nội dung khác.
+JSPs belong to web application resources and are processed by Tomcat via the JSP engine (Jasper) and the JSP Servlet mapping. When a client requests an allowed JSP, the container locates the resource, Jasper compiles the JSP into a Java Servlet if needed, and executes the generated Servlet to return HTML or other content.
 
 ~~~mermaid
 sequenceDiagram
@@ -463,17 +463,17 @@ sequenceDiagram
     T-->>B: HTML response
 ~~~
 
-Sơ đồ khái quát quá trình. Jasper có thể cache kết quả biên dịch, kiểm tra thay đổi của JSP và tải class JSP đã compile. Nguồn chính thức có thể là WAR, directory giải nén hoặc resource set được mount; vì vậy, JSP không nhất thiết phải xuất phát từ một đường dẫn vật lý đơn giản.
+This diagram outlines the flow. Jasper can cache compilation results, check JSP modifications, and load compiled JSP classes. The underlying source can be a WAR, exploded directory, or mounted resource set; thus, a JSP need not map to a simple local file path.
 
-### 8.1. JSP trong WEB-INF và server-side forward
+### 8.1. JSPs Inside WEB-INF and Server-Side Forward
 
-Một cách tổ chức phổ biến là đặt JSP template ở:
+A common convention stores JSP templates at:
 
 ~~~text
 WEB-INF/views/order-detail.jsp
 ~~~
 
-Servlet Controller forward request:
+A Servlet Controller forwards the request:
 
 ~~~java
 import jakarta.servlet.ServletException;
@@ -494,32 +494,32 @@ public final class OrderController extends HttpServlet {
 }
 ~~~
 
-Client không được trực tiếp tải URL `/orders/WEB-INF/views/order-detail.jsp`. Tuy nhiên, Dispatcher của ứng dụng có thể xử lý JSP này vì container nhìn thấy resource bên trong Context. Đây là cơ chế bảo vệ server-rendered view khỏi truy cập trực tiếp ngoài ý muốn.
+Clients cannot directly fetch `/orders/WEB-INF/views/order-detail.jsp`. However, the application's dispatcher can process it because the container accesses resources inside the Context. This protects server-rendered views from unintended direct access.
 
-Không forward sau khi response đã commit. Dữ liệu đưa vào JSP phải được HTML-escape theo ngữ cảnh khi render để tránh XSS.
+Never forward after the response is committed. Data passed into JSPs must be contextually HTML-escaped during rendering to prevent XSS.
 
-### 8.2. JSP include và lookup resource
+### 8.2. JSP Includes and Resource Lookup
 
-JSP có thể include file để tái sử dụng view:
+JSPs can include files to reuse view fragments:
 
 ~~~jsp
 <%@ include file="/WEB-INF/views/fragments/header.jspf" %>
 <main>
-    <h1>Đơn hàng</h1>
+    <h1>Orders</h1>
 </main>
 ~~~
 
-Include directive diễn ra trong giai đoạn dịch JSP thành Servlet, khác với include động bằng `<jsp:include>` ở lúc xử lý request. Khi file được include thay đổi, Jasper cần biết dependency và biên dịch lại theo chính sách kiểm tra JSP. Nếu gắn override cho các JSP fragment, phải xác minh hệ thống phát hiện thay đổi hoạt động đúng trong môi trường đó.
+The `include` directive executes during JSP translation into a Servlet, unlike runtime `<jsp:include>` during request handling. When an included file changes, Jasper must recognize the dependency and recompile per JSP check policies. If applying external overrides to JSP fragments, verify change detection works properly in that setup.
 
-### 8.3. JSP tag libraries trong JAR
+### 8.3. JSP Tag Libraries Inside JARs
 
-Một JAR ở `WEB-INF/lib` có thể đóng gói TLD trong `META-INF` và tag files trong `META-INF/tags`. Đây là metadata phục vụ JSP engine, khác với `META-INF/resources` dùng để công bố nội dung web tĩnh. Không map toàn bộ `META-INF` thành public resource để “giải quyết” lỗi không tìm thấy taglib.
+A JAR in `WEB-INF/lib` can package TLDs under `META-INF` and tag files under `META-INF/tags`. This is metadata for the JSP engine, distinct from `META-INF/resources` used for publishing static web assets. Do not expose all of `META-INF` as public resources to "fix" missing taglibs.
 
-Khi JSP báo không tìm thấy tag library, cần kiểm tra JAR, TLD, URI, namespace Jakarta/JSP tương thích và cấu hình scanning. Một file CSS có thể 200 OK không chứng minh taglib trong cùng JAR đã được phát hiện đúng.
+When JSP reports a missing tag library, inspect the JAR, TLD, URI, compatible Jakarta/JSP namespace, and scanning config. Receiving `200 OK` for a CSS file does not prove taglibs in the same JAR were discovered properly.
 
-## 9. META-INF/resources và static asset trong thư viện
+## 9. META-INF/resources and Static Assets in Libraries
 
-Servlet specification cho phép các thư viện JAR trong `WEB-INF/lib` mang tài nguyên web theo cấu trúc:
+The Servlet specification allows JAR libraries in `WEB-INF/lib` to carry web resources under:
 
 ~~~text
 ui-kit.jar
@@ -532,7 +532,7 @@ ui-kit.jar
             └── icon.svg
 ~~~
 
-Các URL ở Context `/orders` có thể là:
+URLs under Context `/orders` become:
 
 ~~~text
 /orders/ui/theme.css
@@ -540,83 +540,83 @@ Các URL ở Context `/orders` có thể là:
 /orders/images/icon.svg
 ~~~
 
-Tomcat phát hiện `META-INF/resources` khi khởi động Context và đưa những resource này vào nhóm JarResources phù hợp. Nếu cùng path có file ở MainResources, file ở Main thường được ưu tiên hơn JarResources.
+Tomcat discovers `META-INF/resources` at Context startup and adds them to `JarResources`. If `MainResources` contains a file at the same path, `MainResources` takes precedence over `JarResources`.
 
-### 9.1. Ưu tiên khi nhiều JAR có cùng path
+### 9.1. Precedence When Multiple JARs Share a Path
 
-Giả sử cả `ui-kit-a.jar` và `ui-kit-b.jar` đều chứa `META-INF/resources/ui/theme.css`. Thứ tự giữa các JAR resources chịu quy tắc thêm vào WebResourceRoot; không nên dựa vào thứ tự file trên đĩa hoặc tên JAR để chọn phiên bản.
+Suppose both `ui-kit-a.jar` and `ui-kit-b.jar` contain `META-INF/resources/ui/theme.css`. Ordering among JAR resources follows `WebResourceRoot` registration rules; do not rely on disk layout or JAR filenames to select a winner.
 
-Giải pháp là đặt path riêng theo thư viện hoặc version, ví dụ:
+The clean solution is scoping paths by library or version, e.g.:
 
 ~~~text
 /ui-kit-a/v1/theme.css
 /ui-kit-b/v2/theme.css
 ~~~
 
-Điều này giảm rủi ro override âm thầm khi nâng dependency. Nếu cần một file ứng dụng override thư viện, đặt override vào MainResources hoặc PreResources có quản trị rõ ràng thay vì hy vọng một JAR “được duyệt sau” sẽ thắng.
+This prevents silent overrides when upgrading dependencies. If an app needs to override a library asset, put the override explicitly in `MainResources` or `PreResources` rather than hoping one JAR loads after another.
 
-### 9.2. WEB-INF/classes/META-INF/resources không mặc định tương đương JAR
+### 9.2. WEB-INF/classes/META-INF/resources Does Not Behave Like JARs by Default
 
-Các resource đặt ở `WEB-INF/classes/META-INF/resources` không mặc định được xử lý giống resource JAR theo chuẩn. Tomcat có extension `addWebinfClassesResources` ở Context để cho phép một số trường hợp ánh xạ bổ sung; tính năng này không bật mặc định ở những phiên bản có hỗ trợ.
+Resources placed in `WEB-INF/classes/META-INF/resources` are not treated like JAR resources by default per standard rules. Tomcat offers a Context extension `addWebinfClassesResources` for certain extra mappings; this feature is off by default on supporting versions.
 
-Nếu muốn cung cấp public assets từ mã nguồn của ứng dụng, cách dễ hiểu nhất là đặt đúng ở root WAR, ví dụ `src/main/webapp/assets` trong dự án Maven WAR, hoặc dùng cơ chế bundling frontend được thiết kế cho framework. Không dựa vào extension đặc thù Tomcat khi ứng dụng cần portable.
+To serve public assets from your own app source, place them cleanly at the WAR root (e.g., `src/main/webapp/assets` in Maven WAR projects) or use your framework's frontend bundling mechanism. Avoid relying on Tomcat-specific extensions when portability matters.
 
-### 9.3. Không nhầm root META-INF của WAR với META-INF của JAR
+### 9.3. Do Not Confuse WAR Root META-INF with JAR META-INF
 
-`META-INF/resources` trong **JAR nằm ở WEB-INF/lib** có semantics đặc biệt cho web resources. Đặt JAR từ thư viện vào `META-INF` của **WAR** hoặc tự thêm folder `META-INF/resources` ở root WAR không tự tạo ra cùng quy tắc phát hiện như JAR trong WEB-INF/lib.
+`META-INF/resources` inside **a JAR in `WEB-INF/lib`** has special Servlet semantics for web resources. Putting library JARs in the **WAR's** `META-INF` or creating `META-INF/resources` at the WAR root does not trigger the same discovery as JARs in `WEB-INF/lib`.
 
-Luôn kiểm tra **cấp archive** trước khi chẩn đoán lỗi 404: WAR, JAR trong WAR và exploded directory là các cấp khác nhau.
+Always verify **archive level** before diagnosing 404s: WAR, JAR inside WAR, and exploded directory are distinct layers.
 
-## 10. DefaultServlet và việc phục vụ file tĩnh
+## 10. DefaultServlet and Serving Static Files
 
-Tomcat có `org.apache.catalina.servlets.DefaultServlet` để phục vụ static resources và, nếu được bật, directory listing. Mapping thường có trong `$CATALINA_BASE/conf/web.xml` và có thể bị ứng dụng thay đổi qua deployment descriptor.
+Tomcat uses `org.apache.catalina.servlets.DefaultServlet` to serve static resources and, when enabled, directory listings. Its mapping is normally in `$CATALINA_BASE/conf/web.xml` and can be overridden in the application's deployment descriptor.
 
-DefaultServlet sử dụng hạ tầng web resources để tìm file, đọc metadata, gửi response với Content-Type, Content-Length/ETag/Last-Modified hoặc xử lý điều kiện request phù hợp. Khi một file tĩnh ở web root không được phục vụ, hãy kiểm tra cả mapping và cấu hình resource root.
+`DefaultServlet` uses the web resources subsystem to locate files, read metadata, send responses with `Content-Type`, `Content-Length`/`ETag`/`Last-Modified`, and handle conditional requests. When a static file at the web root fails to serve, inspect both mappings and resource root settings.
 
-### 10.1. Directory listing
+### 10.1. Directory Listings
 
-Directory listing thường được tắt mặc định. Không nên bật chỉ để debug nguồn tài nguyên trong môi trường public: một directory có thể chứa nhiều entry, tiêu tốn tài nguyên và vô tình lộ tên file. Nếu cần duyệt file nội bộ, dùng công cụ quản trị và kiểm soát quyền.
+Directory listing is normally disabled by default. Do not enable it in public environments just to debug resource roots: directories can hold many entries, consume resources, and leak filenames. Use administrative tools with access control if internal browsing is needed.
 
-### 10.2. Trạng thái read-only của DefaultServlet
+### 10.2. DefaultServlet read-only State
 
-DefaultServlet có init-param `readonly` liên quan đến việc chấp nhận các HTTP method có thể ghi như PUT hoặc DELETE. Thông số đó **khác** với thuộc tính `readOnly` của WebResourceRoot hoặc từng ResourceSet:
+`DefaultServlet`'s `readonly` `init-param` controls whether write HTTP methods like `PUT` or `DELETE` are accepted. That setting **differs** from `readOnly` on `WebResourceRoot` or individual `ResourceSet` entries:
 
-| Cấu hình | Phạm vi |
+| Setting | Scope |
 |---|---|
-| `DefaultServlet readonly` | Chính sách HTTP method của Servlet phục vụ static resources |
-| `Resources readOnly` | Khả năng ghi vào MainResources thông qua API quản lý resources |
-| `ResourceSet readOnly` | Khả năng thay đổi chính resource set đó |
+| `DefaultServlet readonly` | HTTP method policy for the static-resource-serving Servlet |
+| `Resources readOnly` | Writability of `MainResources` through resource management APIs |
+| `ResourceSet readOnly` | Mutability of that specific resource set |
 
-Không bật PUT/DELETE trên DefaultServlet chỉ vì ứng dụng có tính năng upload. Endpoint upload nên được triển khai riêng với authentication, validation, quota và storage ngoài web root.
+Never set `DefaultServlet` `readonly=false` merely because your app supports file uploads. Implement dedicated upload endpoints with authentication, validation, quotas, and storage outside the web root.
 
-### 10.3. Sendfile và file lớn
+### 10.3. Sendfile and Large Files
 
-Với Connector và file nguồn hỗ trợ, Tomcat có thể dùng `sendfile` để chuyển dữ liệu file hiệu quả hơn. Tính năng này khác với JSP hay API đọc vào một `byte[]`. Nếu resource đến từ JAR archive, custom ResourceSet hoặc nguồn không có filesystem path trực tiếp, khả năng tối ưu qua sendfile có thể khác.
+With supporting Connectors and file sources, Tomcat can use `sendfile` for more efficient file transfers. This differs from JSPs or APIs reading files into a `byte[]`. If a resource comes from a JAR archive, custom `ResourceSet`, or source without a direct filesystem path, `sendfile` applicability may differ.
 
-Không mặc định rằng mọi file đi qua WebResourceRoot đều dùng zero-copy sendfile. Theo dõi throughput, CPU, I/O và tài liệu Connector khi tối ưu phục vụ nội dung lớn; với CDN hoặc object storage, cân nhắc để hệ thống chuyên dụng phục vụ download.
+Do not assume every file served via `WebResourceRoot` uses zero-copy `sendfile`. Monitor throughput, CPU, I/O, and Connector docs when tuning large-file delivery; for high-volume downloads, consider CDNs or object storage.
 
-## 11. Resource cache của StandardRoot
+## 11. StandardRoot Resource Cache
 
-Tomcat có cache cho **static web resources** để giảm chi phí mở/tra cứu file hoặc archive liên tục. Các thuộc tính quen thuộc ở `<Resources>`:
+Tomcat maintains a cache for **static web resources** to avoid repeated file or archive lookups. Common `<Resources>` attributes:
 
-| Thuộc tính | Đơn vị | Ý nghĩa |
+| Attribute | Unit | Meaning |
 |---|---|---|
-| `cachingAllowed` | Boolean | Cho phép dùng cache resource |
-| `cacheMaxSize` | KiB | Tổng dung lượng cache tối đa |
-| `cacheObjectMaxSize` | KiB | Ngưỡng một resource được phép đưa vào cache |
-| `cacheTtl` | Millisecond | Chu kỳ cần revalidate cache entry |
-| `archiveIndexStrategy` | Enum/string | Cách lập chỉ mục khi tra cứu JAR archive |
-| `trackLockedFiles` | Boolean | Thu thông tin stream/handle còn mở để hỗ trợ chẩn đoán |
+| `cachingAllowed` | Boolean | Enables/disables resource caching |
+| `cacheMaxSize` | KiB | Maximum total cache capacity |
+| `cacheObjectMaxSize` | KiB | Maximum size of a single cacheable resource |
+| `cacheTtl` | Milliseconds | Revalidation interval for cached entries |
+| `archiveIndexStrategy` | Enum/string | Indexing strategy for JAR archive lookups |
+| `trackLockedFiles` | Boolean | Tracks unclosed streams/handles for leak diagnostics |
 
-Theo tài liệu Tomcat 11 (những giá trị này cần kiểm tra lại với nhánh đang dùng):
+Per Tomcat 11 docs (verify against your exact branch):
 
-- `cachingAllowed` mặc định `true`.
-- `cacheMaxSize` mặc định 10240 KiB (10 MiB).
-- `cacheObjectMaxSize` mặc định 512 KiB và có thể bị giảm để không vượt `cacheMaxSize / 20`.
-- `cacheTtl` mặc định 5000 ms (5 giây).
-- `trackLockedFiles` mặc định `false`.
+- `cachingAllowed` defaults to `true`.
+- `cacheMaxSize` defaults to 10240 KiB (10 MiB).
+- `cacheObjectMaxSize` defaults to 512 KiB and may be capped so it does not exceed `cacheMaxSize / 20`.
+- `cacheTtl` defaults to 5000 ms (5 seconds).
+- `trackLockedFiles` defaults to `false`.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <Context>
@@ -629,13 +629,13 @@ Ví dụ:
 </Context>
 ~~~
 
-Giá trị này minh họa cấu hình cache 20 MiB; không phải khuyến nghị mặc định cho mọi ứng dụng. Khi nhiều Context chạy trong cùng JVM, mỗi bộ resource cache đều góp phần tiêu thụ bộ nhớ.
+This illustrates a 20 MiB resource cache, not a universal recommendation for every application. When many Contexts share one JVM, every resource cache consumes heap memory.
 
-### 11.1. cacheTtl không phải Cache-Control của trình duyệt
+### 11.1. cacheTtl Is Not Browser Cache-Control
 
-`cacheTtl` liên quan việc Tomcat revalidate entry trong **resource cache phía server**. Nó không có nghĩa browser tự cache tài nguyên 5 giây, và không thay thế header HTTP `Cache-Control`, `Expires` hay CDN policy.
+`cacheTtl` governs when Tomcat revalidates entries in its **server-side resource cache**. It does not instruct browsers to cache resources for 5 seconds, nor does it replace HTTP `Cache-Control`, `Expires`, or CDN policies.
 
-Nếu người dùng vẫn thấy CSS cũ, có thể có nhiều lớp cache:
+If users still see stale CSS, multiple cache layers may be involved:
 
 ~~~mermaid
 flowchart LR
@@ -645,23 +645,23 @@ flowchart LR
     T --> F[WAR / JAR / external directory]
 ~~~
 
-Kiểm tra từng lớp bằng response header, cache key, version file và log tương ứng trước khi thay đổi `cacheTtl`.
+Inspect each layer via response headers, cache keys, file versions, and logs before adjusting `cacheTtl`.
 
-### 11.2. Khi nào tăng cache?
+### 11.2. When Should You Increase the Cache?
 
-Cache phù hợp với ứng dụng có nhiều lookup tài nguyên lặp lại hoặc JAR chứa nhiều asset. Nhưng tăng quá lớn có thể làm heap tăng và ảnh hưởng GC. Nếu cache quá nhỏ, Tomcat có thể ghi cảnh báo không đủ dung lượng cache cho resource; cần đo hit/miss, số entry và memory trước khi đổi.
+Caching helps apps with frequent repeated resource lookups or JARs packed with assets. However, sizing it too large expands heap footprint and GC pressure. If the cache is undersized, Tomcat may log warnings about insufficient cache space; measure hit/miss rates, entry counts, and heap before tuning.
 
-Với nhiều asset lớn, ưu tiên tên file có fingerprint và cấu hình cache HTTP/CDN hợp lý hơn việc cố chứa mọi file trong cache nội bộ Tomcat.
+For numerous large assets, prefer fingerprinted filenames and proper HTTP/CDN caching over trying to fit every file inside Tomcat's internal memory cache.
 
-### 11.3. archiveIndexStrategy và ứng dụng nhiều JAR
+### 11.3. archiveIndexStrategy and JAR-Heavy Applications
 
-Trong các bản Tomcat hỗ trợ, `archiveIndexStrategy` có thể chọn các cách như `simple`, `bloom` hoặc `purged` để tối ưu tra cứu archive. Các chiến lược này chủ yếu liên quan đến thời gian tra cứu hoặc khởi động khi có lượng JAR lớn; hiệu quả phụ thuộc workload.
+On supporting Tomcat versions, `archiveIndexStrategy` offers modes such as `simple`, `bloom`, or `purged` to optimize archive lookups. These primarily affect lookup or startup time when many JARs are present; gains depend on workload.
 
-Không thay đổi chiến lược chỉ vì xuất hiện 404. Trước hết cần chứng minh file nằm ở đúng nơi và mapping resource đã được tạo; chỉ benchmark/index tuning khi biết vấn đề là hiệu năng tra cứu.
+Never tweak index strategies just because a `404` appeared. First prove the file is in the right place and mapped; benchmark index tuning only when profiling confirms lookup overhead.
 
-## 12. Lifecycle của resource root khi deploy và redeploy
+## 12. Resource Root Lifecycle During Deploy and Redeploy
 
-WebResourceRoot gắn với Context và tham gia vòng đời của web application. Khi ứng dụng được deploy, Tomcat phải chuẩn bị MainResources, các nguồn khai báo thêm, xử lý JAR liên quan rồi cho những thành phần khác tra cứu tài nguyên. Khi ứng dụng dừng, các resource set, cache và handle do container quản lý cần được giải phóng.
+`WebResourceRoot` is bound to a Context and follows the web application lifecycle. On deploy, Tomcat initializes `MainResources`, additional configured sets, and JAR resources before lookups occur. When stopping the app, container-managed resource sets, caches, and handles must be released.
 
 ~~~mermaid
 flowchart TD
@@ -675,28 +675,28 @@ flowchart TD
     H --> I[Next deployment gets new resource state]
 ~~~
 
-Thứ tự callback nội bộ chính xác còn phụ thuộc phiên bản và cấu hình Tomcat; sơ đồ dùng để diễn giải trách nhiệm và thời điểm thay đổi nguồn. Một thay đổi file trên đĩa **không luôn đồng nghĩa** resource root đã được tạo lại hay cache đã invalidated ngay lập tức.
+Exact internal callback order depends on Tomcat version and configuration; the diagram illustrates responsibilities and lifecycle transitions. Editing a file on disk **does not always mean** the resource root rebuilt or caches invalidated immediately.
 
-### 12.1. Packed WAR và exploded WAR
+### 12.1. Packed WAR vs. Exploded WAR
 
-| Kiểu deploy | Đặc điểm | Hệ quả khi tra resource |
+| Deployment Mode | Characteristics | Consequence for Resource Lookup |
 |---|---|---|
-| Packed WAR | Dùng archive nén làm nguồn | Không giả định mọi resource có filesystem path riêng |
-| Exploded WAR | Nội dung được giải nén thành directory | File nằm trên disk nhưng vẫn đi qua resource/cache layer |
-| External directory/JAR set | Được khai báo trong `<Resources>` | Có thể nằm ngoài artifact, quyền và lifecycle phụ thuộc cấu hình |
-| Custom non-filesystem implementation | Nguồn từ database hoặc repository khác | Code dựa vào `getRealPath()` dễ gặp lỗi; cần dùng ServletContext resource API |
+| Packed WAR | Uses compressed archive as source | Never assume every resource has a local filesystem path |
+| Exploded WAR | Contents unpacked into directory | Files exist on disk yet still pass through resource/cache layers |
+| External directory/JAR set | Declared inside `<Resources>` | Can reside outside artifact; permissions and lifecycle depend on config |
+| Custom non-filesystem implementation | Backed by database or remote store | Code relying on `getRealPath()` breaks; use `ServletContext` resource API |
 
-Tomcat còn có implementation `ExtractingRoot` cho một số nhu cầu: khi dùng packed WAR, nó có thể giải nén các JAR trong `WEB-INF/lib` vào directory làm việc của ứng dụng để giảm chi phí quét/truy cập archive trong những tình huống nhất định. Đây là tối ưu container, không thay đổi quy tắc đóng gói WAR của Servlet specification.
+Tomcat also includes `ExtractingRoot` for specific needs: when using packed WARs, it can extract `WEB-INF/lib` JARs into the application's work directory to cut archive-scanning/access overhead in certain scenarios. This is a container optimization and does not alter Servlet WAR packaging rules.
 
-### 12.2. Đừng sửa artifact đang chạy như một cơ chế cập nhật
+### 12.2. Do Not Edit Running Artifacts as an Update Strategy
 
-Khi Tomcat auto-deploy, thay một WAR hoặc một descriptor có thể dẫn tới reload/redeploy theo chính sách Host. Nhưng việc copy file dở dang, chỉnh exploded directory thủ công hoặc thay JAR đang được mở có thể gây trạng thái khó dự đoán, nhất là trên Windows khi file lock còn tồn tại.
+With Tomcat `autoDeploy`, replacing a WAR or descriptor can trigger reload/redeploy per Host policy. However, partial file copies, manual edits inside exploded folders, or swapping open JARs can produce unpredictable states, especially on Windows due to file locks.
 
-Quy trình production nên dùng artifact bất biến, kiểm tra checksum và triển khai có kiểm soát. Với asset cần cập nhật độc lập, dùng nguồn ngoài có version và cơ chế cache invalidation rõ ràng thay vì ghi chồng file dưới ứng dụng đang phục vụ request.
+Production pipelines should deploy immutable artifacts, verify checksums, and execute controlled rollouts. For independently updated assets, use versioned external sources and explicit cache invalidation instead of overwriting files underneath a live webapp.
 
-### 12.3. trackLockedFiles để chẩn đoán leak
+### 12.3. trackLockedFiles for Diagnosing Leaks
 
-Khi bật `trackLockedFiles="true"`, Tomcat có thể ghi nhận những resource stream/handle chưa được đóng và thông báo khi Context shutdown. Ví dụ:
+Enabling `trackLockedFiles="true"` lets Tomcat track unclosed resource streams/handles and report them on Context shutdown. Example:
 
 ~~~xml
 <Context>
@@ -706,19 +706,19 @@ Khi bật `trackLockedFiles="true"`, Tomcat có thể ghi nhận những resourc
 </Context>
 ~~~
 
-Tính năng này tạo thêm overhead vì phải theo dõi nguồn mở và stack trace. Nên dùng như công cụ chẩn đoán có mục tiêu, không thay thế `try-with-resources` hoặc việc đóng stream, reader và JAR handle do ứng dụng sở hữu.
+This adds overhead because it records open handles and stack traces. Use it as a targeted diagnostic tool, not as a substitute for `try-with-resources` or closing application-owned streams, readers, and JAR handles.
 
-Nếu nhiều lần redeploy dẫn tới file không xóa được hoặc memory tăng, kiểm tra cả classloader leak, scheduler/ThreadLocal và resource stream còn mở. `trackLockedFiles` hỗ trợ phát hiện một số handle, nhưng không bảo đảm phát hiện mọi loại memory/resource leak.
+If repeated redeploys leave files undeletable or grow memory, also check for classloader leaks, schedulers/`ThreadLocal` leaks, and unclosed resource streams. `trackLockedFiles` catches certain handles yet does not guarantee catching every memory or resource leak.
 
-## 13. Bảo mật khi ánh xạ nguồn tài nguyên
+## 13. Security When Mapping Resource Sources
 
-WebResourceRoot quyết định resource nào có thể nhìn thấy trong không gian ứng dụng; lớp HTTP còn có Servlet mappings và security constraints. Đưa một directory bên ngoài vào `PreResources` hoặc `PostResources` có thể khiến dữ liệu trong directory ấy trở nên truy cập được qua URL.
+`WebResourceRoot` determines which resources are visible inside the application namespace; the HTTP layer adds Servlet mappings and security constraints. Adding an external directory via `PreResources` or `PostResources` can expose files inside that directory over URLs.
 
-### 13.1. allowLinking và symbolic link
+### 13.1. allowLinking and Symbolic Links
 
-`allowLinking` xác định việc resource set có được đi theo symbolic link hay không. Mặc định thường là `false`. Trên hệ điều hành có filesystem không phân biệt chữ hoa/chữ thường, đặc biệt Windows, tài liệu Tomcat cảnh báo **không được bật `allowLinking=true`** vì có thể làm mất kiểm tra phân biệt chữ hoa/chữ thường và dẫn tới lộ source JSP hoặc file được bảo vệ.
+`allowLinking` determines whether resource sets follow symbolic links. Default is typically `false`. On **case-insensitive filesystems**, especially Windows, Tomcat documentation warns **never to set `allowLinking=true`** because it can bypass case-sensitivity checks and expose JSP source or protected files.
 
-Ví dụ cấu hình an toàn:
+Safe configuration example:
 
 ~~~xml
 <Context>
@@ -726,86 +726,86 @@ Ví dụ cấu hình an toàn:
 </Context>
 ~~~
 
-Đừng bật symbolic link chỉ để sửa lỗi file 404. Hãy xác định real path, quyền đọc, case sensitivity, mount root và yêu cầu vận hành. Nếu phải dùng symlink trên môi trường được phép, áp dụng review bảo mật và chỉ map những directory chứa tài nguyên công khai.
+Never enable symlinks merely to work around a `404`. Verify real paths, read permissions, case sensitivity, mount roots, and operational requirements. If symlinks must be used in an approved environment, conduct a security review and map only directories containing public assets.
 
-### 13.2. WEB-INF và META-INF là vùng được bảo vệ
+### 13.2. WEB-INF and META-INF Are Protected Areas
 
-Servlet container ngăn truy cập HTTP trực tiếp tới đường dẫn thuộc `WEB-INF` và `META-INF` của ứng dụng theo quy tắc chuẩn. Nhưng điều đó **không biến mọi nguồn filesystem gắn thêm thành an toàn**.
+The Servlet container blocks direct HTTP requests to paths under the application's `WEB-INF` and `META-INF` per standard rules. However, that **does not make arbitrary mounted filesystem directories safe**.
 
-Ví dụ:
+Example:
 
 ~~~text
 /srv/orders/config/secret.properties
 ~~~
 
-Nếu directory `/srv/orders/config` được mount vào `/public-config`, file `secret.properties` có thể xuất hiện thành resource tại `/public-config/secret.properties`. Nó không được bảo vệ chỉ vì vốn là một file “cấu hình server”. Không được mount secrets, private keys, backup, logs hoặc dữ liệu cá nhân vào web root.
+If `/srv/orders/config` is mounted at `/public-config`, `secret.properties` becomes visible as a resource at `/public-config/secret.properties`. It is not protected simply because it happens to be a "server config file." Never mount secrets, private keys, backups, logs, or personal data into the web root.
 
-Việc ứng dụng đọc file trong `WEB-INF` từ server code là trường hợp hợp lệ. Điều bị ngăn là truy cập trực tiếp từ client qua HTTP; không nên nhầm hai phạm vi này.
+Server code reading files inside `WEB-INF` is normal and valid. What is blocked is direct HTTP access from clients; do not conflate the two scopes.
 
-### 13.3. Không để PreResources ghi đè mã hoặc security-critical asset tùy ý
+### 13.3. Prevent PreResources from Overriding Code or Security-Critical Assets Arbitrarily
 
-PreResources có quyền ưu tiên cao. Nếu người có quyền sửa thư mục override chèn `index.html`, JavaScript hoặc JSP, họ có thể thay đổi nội dung được ứng dụng phục vụ theo mapping. Vì vậy:
+`PreResources` carries high precedence. Anyone with write permissions to an override directory could inject modified `index.html`, JavaScript, or JSPs and alter what the application serves. Therefore:
 
-- Chỉ mount đường dẫn cụ thể, có tên rõ ràng.
-- Hạn chế quyền ghi filesystem và dùng mount read-only nếu thích hợp.
-- Kiểm tra path overlap với tài nguyên có liên quan authentication/session.
-- Review source ngoài như một phần của release/configuration management.
-- Ghi lại file nào được override, version/checksum và người sở hữu.
+- Mount only explicit, clearly named paths.
+- Restrict filesystem write permissions and mount read-only where appropriate.
+- Check for path overlaps with authentication/session-sensitive resources.
+- Review external sources as part of release/configuration management.
+- Audit which files are overridden, along with version/checksum and ownership.
 
-Không mount một thư mục writable bởi client vào cùng path có thể thực thi JSP hoặc chứa file được load như classpath resource.
+Never mount a client-writable directory at a path that can execute JSPs or load classpath resources.
 
-### 13.4. Cấu hình readOnly ở đúng cấp
+### 13.4. Configure readOnly at the Appropriate Level
 
-`readOnly=true` trên Resources có thể cấm ghi vào MainResources qua API của Tomcat; một ResourceSet riêng cũng có readOnly. Đây là biện pháp giảm rủi ro sửa nội dung ứng dụng lúc chạy, nhưng không thay thế quyền NTFS/POSIX, quyền file của process, security constraints và cấu hình DefaultServlet.
+`readOnly=true` on `<Resources>` blocks writes to `MainResources` through Tomcat resource APIs; individual `ResourceSet` elements also accept `readOnly`. This mitigates runtime tampering with application resources, yet does not replace NTFS/POSIX permissions, OS process privileges, security constraints, and `DefaultServlet` settings.
 
-Để giảm blast radius, tài khoản chạy Tomcat chỉ nên có quyền cần thiết đối với thư mục đã được phép đọc/ghi. Các file cấu hình vận hành chứa secret nên được quản lý ở một nơi không có URL mount.
+To limit blast radius, grant the Tomcat service account permissions only to directories it legitimately needs to read/write. Store operational configuration containing secrets where no URL mount exposes it.
 
-## 14. Chẩn đoán tài nguyên không tìm thấy hoặc bị sai nội dung
+## 14. Troubleshooting Missing or Wrong Resource Content
 
-Khi một URL trả 404, nguồn gốc có thể là path sai, Context không deploy, resource set không mount được, JAR thiếu `META-INF/resources`, DefaultServlet mapping bị thay đổi, hoặc tài nguyên bị một file/directory ở set có độ ưu tiên cao che khuất.
+When a URL returns `404`, causes include wrong paths, Context failing to deploy, unmounted resource sets, JARs lacking `META-INF/resources`, altered `DefaultServlet` mappings, or resources shadowed by higher-priority files/directories.
 
-| Triệu chứng | Khả năng thường gặp | Bằng chứng cần kiểm tra |
+| Symptom | Common Possibility | Evidence to Inspect |
 |---|---|---|
-| `/orders/media/logo.svg` trả 404 | PostResources base sai, thiếu file, quyền đọc hoặc Context path sai | External descriptor, real filesystem, log startup |
-| File có trong JAR nhưng URL 404 | Đặt sai `META-INF/resources` hoặc JAR không ở `WEB-INF/lib` | Liệt kê JAR, kiểm tra JarResources và scanning |
-| CSS trả 200 nhưng là bản cũ | MainResources/PreResources che phiên bản khác hoặc cache ở một tầng | Nguồn path, checksum, HTTP headers, CDN và resource cache |
-| JSP trong WEB-INF truy cập trực tiếp bị 404 | Hành vi bảo vệ URL đúng thiết kế | Dùng server-side forward |
-| JSP forward vẫn lỗi | Sai request dispatcher path, JSP compile error, thiếu class/taglib | Log Jasper, file JSP trong artifact |
-| `getRealPath()` trả null | Packed WAR hoặc resource không có real filesystem path | Đổi sang `getResourceAsStream()` |
-| File upload biến mất sau redeploy | Ứng dụng ghi vào exploded WAR | Chuyển dữ liệu sang storage độc lập |
-| Một asset khác nhau giữa các node | External resource set/config không đồng bộ | So sánh checksum và Context descriptor trên từng node |
-| Khi deploy trên Windows bị lỗi symlink/case | Path normalization và allowLinking không phù hợp | Kiểm tra real path, symlink, filesystem case |
-| JAR lookup/startup chậm | Nhiều JAR/resource entries, scanning/index hoặc cấu hình cache | Startup profile, JAR inventory, archive index |
-| Không xóa được WAR cũ | Stream/archive handle chưa đóng, ứng dụng còn dùng resource | Log lock, `trackLockedFiles`, undeploy lifecycle |
+| `/orders/media/logo.svg` returns 404 | Wrong `PostResources` base, missing file, read permissions, or wrong Context path | External descriptor, real filesystem, startup logs |
+| File exists inside JAR yet URL 404s | Wrong path instead of `META-INF/resources`, or JAR not in `WEB-INF/lib` | List JAR contents, inspect `JarResources` and scanning |
+| CSS returns 200 yet serves old version | `MainResources`/`PreResources` shadowing or caching at some tier | Source path, checksums, HTTP headers, CDN, resource cache |
+| Direct access to JSP in `WEB-INF` returns 404 | Intentional URL protection behavior | Use server-side `forward` |
+| JSP `forward` still fails | Wrong `RequestDispatcher` path, JSP compile error, missing class/taglib | Jasper logs, JSP presence in artifact |
+| `getRealPath()` returns `null` | Packed WAR or resource lacking real filesystem path | Switch to `getResourceAsStream()` |
+| Uploaded files vanish after redeploy | App writes inside exploded WAR | Move data to independent persistent storage |
+| Asset differs across nodes | Out-of-sync external resource sets/configs | Compare checksums and Context descriptors per node |
+| Windows deploy hits symlink/case bugs | Inappropriate path normalization or `allowLinking` | Inspect real paths, symlinks, filesystem case |
+| Slow JAR lookups/startup | Numerous JAR/resource entries, scanning/index, or cache settings | Startup profile, JAR inventory, archive index |
+| Cannot delete old WAR | Unclosed streams/archive handles holding resources | Lock logs, `trackLockedFiles`, undeploy lifecycle |
 
-### 14.1. Quy trình kiểm tra theo thứ tự
+### 14.1. Ordered Investigation Procedure
 
-1. Xác nhận Context path, Host, status deploy và version artifact đang chạy.
-2. Kiểm tra URL và servlet mapping: request có được DefaultServlet/JSP Servlet hoặc endpoint mong đợi xử lý không.
-3. Liệt kê tài nguyên đúng cấp: WAR root, `WEB-INF/classes`, JAR `META-INF/resources` hoặc external `base`.
-4. Xác định `Resources` nào đang thực sự được dùng và có Pre/Post mount không.
-5. So sánh các path trùng nhau theo thứ tự ưu tiên.
-6. Kiểm tra quyền đọc, symbolic link, case sensitivity và path normalization.
-7. Nếu file tồn tại mà nội dung sai, kiểm tra cache server, reverse proxy, CDN và browser.
-8. Kiểm tra log Tomcat (Context/JAR scanning/Jasper) và chỉ bật diagnostic chuyên sâu khi cần.
-9. Sửa cấu hình hoặc artifact rồi deploy lại qua quy trình có kiểm soát.
-10. Kiểm tra URL, checksum và response header sau thay đổi.
+1. Confirm Context path, Host, deploy status, and running artifact version.
+2. Check URL and servlet mappings: confirm whether `DefaultServlet`, JSP Servlet, or the expected endpoint handles the request.
+3. Inspect resources at the right layer: WAR root, `WEB-INF/classes`, JAR `META-INF/resources`, or external `base`.
+4. Identify which `<Resources>` config is actually active and whether Pre/Post mounts exist.
+5. Compare colliding paths across precedence order.
+6. Check read permissions, symlinks, case sensitivity, and path normalization.
+7. If the file exists yet wrong content is served, check server cache, reverse proxy, CDN, and browser caches.
+8. Inspect Tomcat logs (Context/JAR scanning/Jasper) and enable deeper diagnostics only when needed.
+9. Fix config or artifact and redeploy via controlled workflow.
+10. Verify URL, checksum, and response headers afterward.
 
-### 14.2. So sánh server response bằng curl
+### 14.2. Comparing Server Responses with curl
 
-Kiểm tra resource qua HTTP:
+Check the resource over HTTP:
 
 ~~~bash
 curl -i http://127.0.0.1:8080/orders/media/logo.svg
 ~~~
 
-Xem riêng header:
+Inspect headers alone:
 
 ~~~bash
 curl -I http://127.0.0.1:8080/orders/assets/app.css
 ~~~
 
-Tải bản phản hồi để so checksum với file kỳ vọng:
+Download the response to compare checksums against the expected file:
 
 ~~~bash
 curl -fsS -o observed.css \
@@ -813,27 +813,27 @@ curl -fsS -o observed.css \
 sha256sum observed.css
 ~~~
 
-Nếu đặt sau reverse proxy/CDN, kiểm tra cả URL public và endpoint backend trong môi trường test được phép. Nếu hai hop khác nhau, tìm header Cache-Control, ETag, Last-Modified, Age và dấu hiệu proxy cache. Lưu ý các header đó phụ thuộc chính sách HTTP của từng lớp, không chỉ WebResourceRoot.
+When behind a reverse proxy/CDN, test both the public URL and the backend endpoint in permitted test environments. If the two hops differ, inspect `Cache-Control`, `ETag`, `Last-Modified`, `Age`, and proxy cache indicators. Note that those headers depend on each tier's HTTP policies, not `WebResourceRoot` alone.
 
-### 14.3. Liệt kê nội dung archive đúng cấp
+### 14.3. Inspecting Archive Contents at the Right Level
 
-Liệt kê WAR:
+List WAR contents:
 
 ~~~bash
 jar tf orders.war | grep -E '^(assets/|WEB-INF/lib/|META-INF/)'
 ~~~
 
-Kiểm tra một thư viện đã tách ra thư mục kiểm tra riêng:
+Inspect a library extracted into a separate staging/test folder:
 
 ~~~bash
 jar tf ui-kit.jar | grep '^META-INF/resources/'
 ~~~
 
-Đường dẫn trong JAR phải chính xác. Ví dụ `META-INF/resource/ui.css` thiếu chữ “s” sẽ không được phát hiện như `META-INF/resources/ui.css`. Tương tự, JAR chứa asset nhưng bị đặt dưới `WEB-INF/classes` thay vì `WEB-INF/lib` có thể không dùng cùng cơ chế phát hiện JarResources.
+Paths inside the JAR must match exactly. For example, `META-INF/resource/ui.css` missing the "s" will not be discovered like `META-INF/resources/ui.css`. Likewise, a JAR holding assets placed under `WEB-INF/classes` instead of `WEB-INF/lib` may not undergo `JarResources` discovery.
 
-### 14.4. Chẩn đoán bằng ServletContext
+### 14.4. Diagnostics via ServletContext
 
-Có thể tạo một endpoint **chỉ dùng trong môi trường test**, để xem container có tìm thấy resource logic hay không:
+In a **test environment only**, you can expose an endpoint checking whether the container resolves a logical resource:
 
 ~~~java
 import jakarta.servlet.ServletException;
@@ -850,7 +850,7 @@ public class ResourceCheckServlet extends HttpServlet {
     protected void doGet(HttpServletRequest request,
                          HttpServletResponse response)
             throws ServletException, IOException {
-        String path = "/media/logo.svg"; // Path cố định, không lấy từ input.
+        String path = "/media/logo.svg"; // Fixed path, never taken from user input.
         URL url = getServletContext().getResource(path);
 
         response.setContentType("text/plain; charset=UTF-8");
@@ -860,15 +860,15 @@ public class ResourceCheckServlet extends HttpServlet {
 }
 ~~~
 
-Ví dụ cố ý không trả URL vật lý ra client. Trong production, đừng mở endpoint tự do nhận path do người dùng nhập rồi tiết lộ nguồn file, nhất là resource nằm trong `WEB-INF` hoặc external mounts.
+This intentionally avoids printing physical URLs to clients. In production, never open endpoints accepting arbitrary user paths or revealing file locations, especially for resources under `WEB-INF` or external mounts.
 
-Nếu ServletContext tìm thấy file nhưng URL HTTP 404, tập trung vào route, security mapping hoặc cơ chế phục vụ file. Nếu cả ServletContext không thấy, tập trung vào resource root và nguồn file.
+If `ServletContext` finds the file yet HTTP returns `404`, focus on routing, security mappings, or serving handlers. If `ServletContext` itself returns `null`, inspect the resource root and file sources.
 
-### 14.5. Phân biệt file bị che với file thực sự không tồn tại
+### 14.5. Distinguishing Shadowed Files from Missing Files
 
-`WebResourceRoot.getResource(path)` thường trả nguồn ưu tiên đã chọn; `getResources(path)` có thể liệt kê các bản trùng được tìm thấy kể cả khi bản ở set sau bị che. API này hữu ích cho extension hoặc công cụ chẩn đoán trong Tomcat; ứng dụng portable nên ưu tiên log cấu hình mount và đối chiếu artifact, thay vì phụ thuộc API Tomcat nội bộ.
+`WebResourceRoot.getResource(path)` returns the winning prioritized source; `getResources(path)` can list all matching copies including shadowed ones from lower-priority sets. This API aids Tomcat extensions or diagnostic tools; portable apps should rely on mount logs and artifact inspection rather than coupling to Tomcat-internal APIs.
 
-Ví dụ mô phỏng:
+Simulated example:
 
 ~~~text
 PreResources:   /assets/app.css => v2 (override)
@@ -879,123 +879,123 @@ PostResources:  /assets/app.css => fallback
 Visible at /assets/app.css: PreResources v2
 ~~~
 
-Nếu xóa bản v2 trong PreResources, Main v1 có thể trở thành bản được chọn. Tuy nhiên, resource cache có thời gian revalidation và việc đổi file/cấu hình khi Context đang chạy có thể cần reload tùy loại thay đổi. Trong production, kiểm tra lại lifecycle/configuration sau cập nhật.
+Removing v2 from `PreResources` makes `Main` v1 visible. Keep in mind resource caches have revalidation windows and live Context edits may require reloads depending on the change. In production, verify lifecycle/configuration after updates.
 
-## 15. Thiết kế nguồn tài nguyên trong production
+## 15. Designing Resource Sources for Production
 
-### 15.1. Giữ artifact ứng dụng bất biến
+### 15.1. Keep Application Artifacts Immutable
 
-Đặt phần lớn HTML, JSP, CSS và JavaScript trong WAR đã build; gắn build version hoặc content hash vào asset nếu cần cache dài hạn. Cấu hình có yếu tố môi trường như host name, secret, chứng chỉ, đường dẫn storage và endpoint backend nên đặt bên ngoài artifact theo quy trình bảo mật.
+Package most HTML, JSP, CSS, and JavaScript inside the built WAR; attach build versions or content hashes to assets requiring long-term caching. Environment-specific settings such as hostnames, secrets, certificates, storage paths, and backend endpoints belong outside the artifact via secure configuration mechanisms.
 
-Không coi PreResources là cơ chế tùy tiện để hotfix mã JSP trên máy production. Nếu cần thay đổi giao diện gấp, nên build và phát hành có version; external override chỉ nên dùng khi có chính sách cụ thể và cơ chế rollback/audit.
+Never treat `PreResources` as a casual way to hotfix JSPs on production servers. Urgent UI changes should go through versioned builds and releases; external overrides should be reserved for governed policies with rollback and auditing.
 
-### 15.2. Chỉ mount nguồn ngoài cho use case rõ ràng
+### 15.2. Mount External Sources Only for Clear Use Cases
 
-Những tình huống có thể phù hợp:
+Appropriate scenarios include:
 
-- Tập ảnh công khai được đội nội dung quản lý và mount read-only.
-- Bộ tài nguyên fallback do nhiều ứng dụng dùng chung.
-- Tài nguyên tĩnh phát sinh từ pipeline riêng có kiểm soát version.
-- Lớp filesystem mô phỏng hoặc custom resource provider đã được kiểm thử.
+- Public image sets managed by a content team and mounted read-only.
+- Fallback resource bundles shared across multiple apps.
+- Static assets produced by a separate versioned pipeline.
+- Tested virtual filesystems or custom resource providers.
 
-Nếu nội dung thay đổi liên tục, nhiều node cần đồng bộ và truy cập public quy mô lớn, object storage hoặc CDN thường dễ quản lý hơn một directory mount riêng lẻ trên từng Tomcat node.
+When content changes frequently, spans multiple nodes needing synchronization, and handles heavy public traffic, object storage or a CDN is far easier to manage than per-node directory mounts on Tomcat.
 
-### 15.3. Chọn lớp cache đúng
+### 15.3. Pick the Right Cache Layer
 
-| Loại nội dung | Cache phù hợp |
+| Content Type | Appropriate Cache |
 |---|---|
-| CSS/JS có content hash trong tên | Browser/CDN cache dài hạn theo version |
-| HTML/JSP động chứa dữ liệu người dùng | Cache có phân quyền hoặc không cache tùy chính sách |
-| Static file nhỏ được đọc nhiều lần từ WAR/JAR | WebResourceRoot cache có thể giúp giảm lookup |
-| File upload hoặc nội dung người dùng thay đổi | Storage riêng, cache invalidation và access control tường minh |
-| Template/config file server-side | Đọc/parse một lần có kiểm soát nếu phù hợp, quản lý invalidation/lifecycle |
+| CSS/JS with content-hashed names | Long-term browser/CDN cache per version |
+| Dynamic HTML/JSP containing user data | Authenticated/authorized caching or no caching per policy |
+| Small static files read frequently from WAR/JAR | `WebResourceRoot` cache can reduce lookup cost |
+| Uploads or mutable user content | Separate storage, explicit invalidation, and access control |
+| Server-side templates/config files | Read/parse once in a controlled manner with lifecycle/invalidation management |
 
-Không tăng tài nguyên cache server để “sửa” một response HTTP bị browser cache sai chính sách. Cần xác định cache nào đang giữ bản cũ.
+Never enlarge server resource caches to "fix" an HTTP response mis-cached by browsers. Identify which cache actually retains the stale copy.
 
-## 16. Thực hành có kiểm chứng
+## 16. Verified Hands-On Exercises
 
-### Bài tập 1: Dự đoán thứ tự ưu tiên
+### Exercise 1: Predict Precedence Order
 
-Cho bốn nguồn cùng cung cấp `/assets/logo.svg`: Pre có A, Main có B, Jar có C, Post có D. Hãy dự đoán file nào được chọn. Sau đó lần lượt xóa A và B trong môi trường test, giải thích vì sao nguồn được chọn thay đổi và trường hợp một file ở Pre che directory ở Main.
+Given four sources all providing `/assets/logo.svg`: Pre has A, Main has B, Jar has C, Post has D. Predict which file gets selected. Then delete A and B sequentially in a test environment, explaining why the chosen source shifts and what happens if a file in Pre shares the name of a directory in Main.
 
-### Bài tập 2: Mount directory bằng PostResources
+### Exercise 2: Mount a Directory with PostResources
 
-Tạo directory kiểm thử:
+Create a test directory:
 
 ~~~text
 /srv/orders/shared-assets/
 └── logo.svg
 ~~~
 
-Khai báo `DirResourceSet` với `base` trỏ tới directory trên, `webAppMount="/media"` và `internalPath="/"`. Deploy WAR vào context `/orders` và kiểm tra:
+Declare a `DirResourceSet` with `base` pointing to that directory, `webAppMount="/media"`, and `internalPath="/"`. Deploy the WAR at `/orders` and check:
 
 ~~~bash
 curl -I http://127.0.0.1:8080/orders/media/logo.svg
 ~~~
 
-Thêm file `media/logo.svg` vào MainResources trong một bản WAR thử nghiệm để xác nhận thứ tự ưu tiên Main trước Post. Ghi kết quả HTTP status, nội dung và resource source dự kiến.
+Add `media/logo.svg` into `MainResources` in a test WAR to verify `Main` takes precedence over `Post`. Record HTTP status, contents, and expected resource source.
 
-### Bài tập 3: Đóng gói static asset vào JAR
+### Exercise 3: Package Static Assets into a JAR
 
-Tạo một JAR có `META-INF/resources/widgets/widget.css` và đặt trong `WEB-INF/lib`. Khi ứng dụng khởi động, yêu cầu:
+Build a JAR containing `META-INF/resources/widgets/widget.css` and place it in `WEB-INF/lib`. Once started, request:
 
 ~~~text
 /orders/widgets/widget.css
 ~~~
 
-Sau đó cố tình chuyển file sang `META-INF/widget.css` trong JAR và quan sát lỗi. Giải thích vì sao tên và cấp thư mục ảnh hưởng việc Tomcat đưa resource vào JarResources.
+Then intentionally move the file to `META-INF/widget.css` inside the JAR and observe the failure. Explain why directory name and depth govern whether Tomcat registers the resource in `JarResources`.
 
-### Bài tập 4: So sánh resource API
+### Exercise 4: Compare Resource APIs
 
-Đặt:
+Place:
 
 ~~~text
 /WEB-INF/templates/receipt.txt
 /WEB-INF/classes/com/example/orders/messages.properties
 ~~~
 
-Đọc file thứ nhất bằng `ServletContext.getResourceAsStream()`, file thứ hai bằng `Class.getResourceAsStream()`. Sau đó thử `getRealPath()` khi deploy bằng packed WAR và exploded WAR, ghi lại trường hợp path có thể bằng null.
+Read the first via `ServletContext.getResourceAsStream()` and the second via `Class.getResourceAsStream()`. Then test `getRealPath()` under both packed WAR and exploded WAR deployments, noting when paths can be `null`.
 
-### Bài tập 5: Phân biệt server cache và browser cache
+### Exercise 5: Distinguish Server Cache from Browser Cache
 
-Deploy một file `app.123.css` có fingerprint, đo HTTP response headers qua curl và cấu hình browser/CDN cache. Sau đó đổi content và tên file sang `app.124.css`. So sánh kết quả với trường hợp giữ nguyên URL nhưng đổi nội dung trên disk; xác định tầng cache nào có thể giữ bản cũ.
+Deploy a fingerprinted file `app.123.css`, measure HTTP response headers via `curl`, and configure browser/CDN caching. Next, change content and filename to `app.124.css`. Compare this against keeping the URL unchanged while editing contents on disk; identify which cache tier retains stale data.
 
-### Bài tập 6: Khảo sát JSP và WEB-INF
+### Exercise 6: Inspect JSP and WEB-INF
 
-Đặt `order-detail.jsp` dưới `WEB-INF/views`; xác minh GET trực tiếp đến URL tương ứng không trả nội dung JSP. Viết một Servlet forward tới JSP rồi kiểm tra response. So sánh hành vi khi JSP bị đặt sai path hoặc khi có lỗi compile của Jasper.
+Place `order-detail.jsp` under `WEB-INF/views`; confirm direct `GET` requests to that URL do not return JSP content. Write a Servlet forwarding to the JSP and inspect the response. Compare behavior when the JSP is placed at a wrong path or contains a Jasper compile error.
 
-## 17. Checklist trước khi phát hành
+## 17. Pre-Release Checklist
 
-- Xác định Context path và `docBase` của ứng dụng.
-- Xác minh cấu trúc WAR và vị trí `WEB-INF`, `META-INF`, `WEB-INF/lib`.
-- Phân biệt web root, classpath resource và resource đóng gói trong JAR.
-- Dùng `ServletContext` cho resource thuộc webapp khi cần portable và hỗ trợ packed WAR.
-- Không phụ thuộc mặc định `getRealPath()` có giá trị filesystem.
-- Nếu cấu hình Pre/Post, ghi rõ `base`, `webAppMount`, `internalPath` và lý do mount.
-- Kiểm tra collision giữa các source; tránh duplicate public path giữa các JAR.
-- Giữ `allowLinking=false`, đặc biệt trên Windows và filesystem không phân biệt case.
-- Không mount secret, config nội bộ hoặc directory upload vào public web root.
-- Dùng `readOnly`, quyền filesystem và chính sách DefaultServlet đúng cấp.
-- Đóng mọi stream và resource handle; theo dõi leak khi reload/redeploy.
-- Phân biệt `cacheTtl` của Tomcat với HTTP Cache-Control, CDN và browser cache.
-- Đo cache memory và JAR scanning trước khi điều chỉnh hiệu năng.
-- Smoke test static asset, JSP, classpath resource và resource ngoài trên từng môi trường.
-- Lưu checksum artifact cùng external config version để biết bản tài nguyên nào đang được phục vụ.
+- Identified the application's Context path and `docBase`.
+- Verified WAR layout and locations of `WEB-INF`, `META-INF`, and `WEB-INF/lib`.
+- Distinguished web root, classpath resources, and JAR-packaged resources.
+- Used `ServletContext` for webapp resources to stay portable and support packed WARs.
+- Avoided assuming `getRealPath()` always returns a filesystem path.
+- If using Pre/Post mounts, documented `base`, `webAppMount`, `internalPath`, and rationale.
+- Checked for collisions across sources; prevented duplicate public paths across JARs.
+- Kept `allowLinking=false`, especially on Windows and case-insensitive filesystems.
+- Avoided mounting secrets, internal configs, or upload directories into the public web root.
+- Applied `readOnly`, filesystem permissions, and `DefaultServlet` settings at proper levels.
+- Closed all streams and resource handles; monitored leaks across reloads/redeploys.
+- Distinguished Tomcat's `cacheTtl` from HTTP `Cache-Control`, CDN, and browser caches.
+- Measured cache memory and JAR scanning before tuning performance.
+- Smoke-tested static assets, JSPs, classpath resources, and external mounts across environments.
+- Recorded artifact checksums alongside external config versions to track served resources.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-`WebResourceRoot` là lớp trừu tượng nội bộ Tomcat quản lý **tập hợp tài nguyên của một web application**. `StandardRoot` có thể kết hợp MainResources từ WAR hoặc thư mục triển khai với PreResources, JarResources, PostResources và ClassResources phục vụ classloader. Thứ tự ưu tiên giải thích vì sao hai file cùng web path có thể cùng tồn tại nhưng chỉ một bản được trả về.
+`WebResourceRoot` is Tomcat's internal abstraction managing **a web application's resource collection**. `StandardRoot` combines `MainResources` from the WAR or deployment directory with `PreResources`, `JarResources`, `PostResources`, and classloader-facing `ClassResources`. Precedence explains why two files sharing a web path can coexist while only one is returned.
 
-**Đừng đồng nhất ba khái niệm:** file vật lý trong WAR/JAR, đường dẫn resource tương đối Context, và URL HTTP có thêm context path. `ServletContext.getResourceAsStream` tìm tài nguyên webapp; Java classloader resource API tìm classpath resources; Jasper/JSP Servlet và DefaultServlet sử dụng những cơ chế phù hợp để dịch JSP hoặc phục vụ static file.
+**Do not conflate three distinct concepts:** physical files inside a WAR/JAR, Context-relative resource paths, and HTTP URLs including the context path. `ServletContext.getResourceAsStream` searches webapp resources; Java classloader resource APIs search classpath resources; Jasper/JSP Servlet and `DefaultServlet` use appropriate mechanisms to compile JSPs or serve static files.
 
-Khi xử lý sự cố, hãy đi từ Context path và request mapping, tới cấu trúc archive, cấu hình Pre/Main/Jar/Post, quyền truy cập và cache từng lớp. Khi mở rộng nguồn bằng resource set, chỉ mount directory đã được phép công khai, kiểm soát override và giữ lifecycle của artifact/redeploy có thể truy vết.
+When troubleshooting, trace from Context path and request mappings through archive structure, Pre/Main/Jar/Post settings, access permissions, and each cache layer. When extending sources via resource sets, mount only approved public directories, govern overrides strictly, and keep artifact/redeploy lifecycles traceable.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Tomcat – The Resources Component](https://tomcat.apache.org/tomcat-11.0-doc/config/resources.html): các thuộc tính StandardRoot, resource sets, thứ tự tìm kiếm, cache và `allowLinking`.
-- [Apache Tomcat – WebResourceRoot API](https://tomcat.apache.org/tomcat-11.0-doc/api/org/apache/catalina/WebResourceRoot.html): hợp đồng tra cứu web resource và classloader resource.
-- [Apache Tomcat – WebResourceSet API](https://tomcat.apache.org/tomcat-11.0-doc/api/org/apache/catalina/WebResourceSet.html): thao tác trên nguồn resource, phạm vi static/classloader và read-only.
-- [Apache Tomcat – Default Servlet Reference](https://tomcat.apache.org/tomcat-11.0-doc/default-servlet.html): phục vụ static file, listings, readonly và sendfile.
-- [Apache Tomcat – Application Developer's Guide: Deployment](https://tomcat.apache.org/tomcat-11.0-doc/appdev/deployment.html): layout WAR, WEB-INF/classes và WEB-INF/lib.
+- [Apache Tomcat – The Resources Component](https://tomcat.apache.org/tomcat-11.0-doc/config/resources.html): `StandardRoot` attributes, resource sets, lookup order, caching, and `allowLinking`.
+- [Apache Tomcat – WebResourceRoot API](https://tomcat.apache.org/tomcat-11.0-doc/api/org/apache/catalina/WebResourceRoot.html): contract for web resource and classloader resource lookups.
+- [Apache Tomcat – WebResourceSet API](https://tomcat.apache.org/tomcat-11.0-doc/api/org/apache/catalina/WebResourceSet.html): operations over resource sources, static/classloader scopes, and read-only mode.
+- [Apache Tomcat – Default Servlet Reference](https://tomcat.apache.org/tomcat-11.0-doc/default-servlet.html): serving static files, `listings`, `readonly`, and `sendfile`.
+- [Apache Tomcat – Application Developer's Guide: Deployment](https://tomcat.apache.org/tomcat-11.0-doc/appdev/deployment.html): WAR layout, `WEB-INF/classes`, and `WEB-INF/lib`.
 
-Các đường dẫn tài liệu trên tham chiếu nhánh Tomcat 11 tại thời điểm biên soạn; ví dụ API, default value và XML configuration cần được đối chiếu với phiên bản Tomcat và Servlet/Jakarta Servlet thực tế mà ứng dụng đang chạy.
+These links reference the Tomcat 11 branch at the time of writing; verify API details, defaults, and XML configuration against the exact Tomcat and Servlet/Jakarta Servlet version your application runs on.

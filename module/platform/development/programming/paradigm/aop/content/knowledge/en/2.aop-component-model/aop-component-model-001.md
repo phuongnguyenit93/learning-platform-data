@@ -1,24 +1,24 @@
-# Aspect là đơn vị đóng gói mối quan tâm cắt ngang
+# An Aspect Is the Unit That Encapsulates a Cross-Cutting Concern
 
-Trong lập trình hướng khía cạnh (*Aspect-Oriented Programming*, AOP), **aspect** là đơn vị mô-đun hóa một **mối quan tâm cắt ngang** (*cross-cutting concern*): một chính sách hoặc hành vi cần tác động nhất quán tại nhiều vị trí của chương trình. Thay vì rải cùng một đoạn mã vào các lớp nghiệp vụ, aspect gom **hành vi cần thực hiện** và **quy tắc xác định nơi áp dụng** thành một đơn vị có tên, có trách nhiệm, có thể xem xét và kiểm thử.
+In aspect-oriented programming (*Aspect-Oriented Programming*, AOP), an **aspect** is the unit that modularizes a **cross-cutting concern**: a policy or behavior that needs to take effect consistently across multiple places in a program. Instead of scattering the same piece of code across business classes, an aspect groups **the behavior to execute** and **the rules determining where to apply it** into a single unit with a name and a responsibility that can be reviewed and tested.
 
-Ví dụ: `CheckoutService`, `ReportService` và `MessageService` thực hiện những nghiệp vụ khác nhau, nhưng đều cần ghi lại thời gian thực thi. Nếu từng phương thức tự ghi thời gian, logic kỹ thuật sẽ bị phân tán. Ta có thể tạo một aspect `ExecutionTiming` để nêu quy tắc đo thời gian tại những ranh giới được chọn. Ba lớp nghiệp vụ vẫn tập trung vào mục đích riêng.
+For example, `CheckoutService`, `ReportService`, and `MessageService` perform different business operations, yet all of them need to record execution time. If each method records timing itself, technical logic becomes scattered. We can create an `ExecutionTiming` aspect to state the timing rule at selected boundaries. The three business classes remain focused on their own purposes.
 
-**Điểm cốt lõi:** Một aspect không chỉ là “một hàm chạy trước/sau”. Aspect thể hiện một *chính sách xuyên suốt* cùng cách gắn chính sách ấy vào chương trình. AOP nói chung là mô hình thiết kế và kết hợp các đơn vị này; cú pháp định nghĩa aspect, tập join point và kỹ thuật thực thi phụ thuộc hệ thống AOP cụ thể.
+**Core point:** An aspect is not merely "a function that runs before/after." An aspect expresses a *cross-cutting policy* together with how that policy attaches to the program. AOP in general is a model for designing and composing these units; the syntax for defining an aspect, the set of join points, and the execution technique depend on the specific AOP system.
 
-## 1. Vì sao cần một đơn vị đóng gói riêng?
+## 1. Why Do We Need a Separate Encapsulation Unit?
 
-Mô-đun thông thường thường được tổ chức theo các trách nhiệm dọc, chẳng hạn “xử lý đơn hàng”, “quản lý người dùng”, “tạo báo cáo”. Một số yêu cầu lại cắt qua nhiều trách nhiệm dọc: logging, tracing, kiểm toán (*audit*), đo hiệu năng, kiểm soát truy cập hoặc quản lý ngữ cảnh tài nguyên.
+Regular modules are usually organized around vertical responsibilities, such as "order processing," "user management," or "report generation." Some requirements cut across many vertical responsibilities: logging, tracing, auditing (*audit*), performance measurement, access control, or resource context management.
 
-Hai hiện tượng thường gặp khi xử lý trực tiếp tại từng điểm:
+Two common phenomena occur when handling these directly at each location:
 
-- **Scattering – phân tán:** Một quy tắc chung xuất hiện trong nhiều phương thức hoặc lớp. Khi quy tắc thay đổi, phải sửa nhiều vị trí.
-- **Tangling – đan xen:** Một phương thức vừa thực hiện nghiệp vụ vừa chứa nhiều đoạn xử lý kỹ thuật không trực tiếp mô tả nghiệp vụ.
+- **Scattering:** A common rule appears across many methods or classes. When the rule changes, multiple places must be edited.
+- **Tangling:** A single method both carries out business logic and contains many technical handling snippets that do not directly describe the business domain.
 
-Ví dụ minh họa ý tưởng, **không phải chương trình Java độc lập**:
+An illustrative example of the idea, **not a standalone Java program**:
 
 ```java
-// BEFORE: ba nơi có cùng mẫu xử lý kỹ thuật.
+// BEFORE: three places have the same technical handling pattern.
 void createOrder() {
     audit("createOrder: begin");
     createOrderCore();
@@ -38,97 +38,97 @@ void submitReport() {
 }
 ```
 
-Đoạn này còn thiếu xử lý ngoại lệ, nghĩa là bản ghi “done” không xuất hiện khi thao tác thất bại. Nếu bổ sung nhánh lỗi và thông tin ngữ cảnh ở từng phương thức, mã lặp sẽ phình to và dễ khác nhau giữa các nơi.
+This snippet also lacks exception handling, meaning the "done" record does not appear when the operation fails. If error branches and context information are added in every method, duplicated code balloons and easily diverges across places.
 
-Với AOP, ta hướng đến:
+With AOP, we aim for:
 
 ```text
-Mô-đun nghiệp vụ             Mô-đun aspect
+Business modules             Aspect module
 ------------------          ----------------------------
 Order operations             Audit aspect
-Report operations    <----   - Chọn thao tác cần audit
-Message operations           - Trước: ghi nhận bắt đầu
-                             - Thành công: ghi nhận kết quả
-                             - Lỗi: ghi nhận thất bại
+Report operations    <----   - Select operations to audit
+Message operations           - Before: record start
+                             - Success: record result
+                             - Error: record failure
 
-        Cơ chế AOP kết hợp hai phía tại điểm thực thi được chọn.
+        The AOP mechanism combines both sides at selected execution points.
 ```
 
-Đây là sự tách **trách nhiệm sở hữu**: nghiệp vụ quyết định *làm việc gì*; aspect quản lý một chính sách *áp dụng tại các ranh giới nào và theo cách nào*. Việc tách này có ý nghĩa khi nó làm trách nhiệm rõ ràng hơn, không phải chỉ để giảm vài dòng code.
+This is a separation of **ownership of responsibility**: business logic decides *what work to do*; the aspect manages a policy for *at which boundaries and in what way it applies*. This separation is meaningful when it clarifies responsibilities, not merely to save a few lines of code.
 
-## 2. Những thành phần được đóng gói trong một aspect
+## 2. Components Encapsulated in an Aspect
 
-Một mô hình aspect thường liên hệ các khái niệm sau:
+An aspect model typically connects the following concepts:
 
-| Thành phần | Vai trò trong aspect | Câu hỏi cần trả lời |
+| Component | Role in the aspect | Question to answer |
 | --- | --- | --- |
-| **Concern** | Mục đích duy nhất của mô-đun | Aspect đang giải quyết vấn đề xuyên suốt nào? |
-| **Join point** | Điểm thực thi *có thể* chịu tác động, theo mô hình AOP đang dùng | Có những điểm thực thi nào được hệ thống hỗ trợ? |
-| **Pointcut** | Quy tắc chọn một tập join point | Chính xác thao tác nào thuộc phạm vi áp dụng? |
-| **Advice** | Hành vi bổ sung tại join point được chọn | Trước, sau, khi lỗi hay bao quanh cần làm gì? |
-| **Context** | Thông tin được phép quan sát/đưa vào advice | Có thể đọc phương thức, đối số, kết quả hay ngữ cảnh nào? |
-| **Ordering/precedence** | Quy tắc kết hợp khi nhiều aspect cùng khớp | Aspect nào bao ngoài, aspect nào ở trong? |
-| **Lifecycle/state** | Cách tồn tại và quản lý trạng thái, nếu có | State dùng chung hay theo đối tượng/lần gọi? |
+| **Concern** | The single purpose of the module | Which cross-cutting problem is the aspect solving? |
+| **Join point** | An execution point that *can* be affected, according to the AOP model in use | Which execution points are supported by the system? |
+| **Pointcut** | A rule that selects a set of join points | Which exact operations fall within the scope of application? |
+| **Advice** | Additional behavior at selected join points | What needs to be done before, after, on error, or around? |
+| **Context** | Information permitted to be observed/passed into advice | Which method, arguments, result, or context can be read? |
+| **Ordering/precedence** | Combination rules when multiple aspects match the same point | Which aspect wraps outside, and which sits inside? |
+| **Lifecycle/state** | How it exists and manages state, if any | Is state shared or per object/per invocation? |
 
-**Không phải mọi công cụ đều yêu cầu khai báo các mục trên cùng một file hoặc class.** Có công cụ diễn đạt pointcut và advice bằng khai báo chuyên biệt, có công cụ biểu diễn aspect qua cấu hình và interceptor, có công cụ ghép vào bytecode. Khái niệm “aspect là đơn vị đóng gói” mô tả **ranh giới trách nhiệm**, không ép một hình thức cú pháp duy nhất.
+**Not every tool requires declaring all of the above in the same file or class.** Some tools express pointcuts and advice with specialized declarations, some represent aspects via configuration and interceptors, and some weave into bytecode. The concept "an aspect is a unit of encapsulation" describes a **boundary of responsibility**, not a mandate for a single syntactic form.
 
-### 2.1. Aspect khác join point, pointcut và advice
+### 2.1. How an Aspect Differs from Join Point, Pointcut, and Advice
 
-Xét yêu cầu “ghi audit cho mọi lần thực thi thao tác phát hành dữ liệu”:
+Consider the requirement "record an audit for every execution of a data publication operation":
 
-- **Join point:** một lần thực thi cụ thể của phương thức `publish(...)`.
-- **Pointcut:** tiêu chí chọn những lần thực thi `publish(...)` thuộc phạm vi phát hành.
-- **Advice:** mã ghi audit trước thao tác, ghi thành công hoặc thất bại sau thao tác.
-- **Aspect:** đơn vị `PublicationAudit` gói quy tắc chọn và hành vi audit.
+- **Join point:** a specific execution of the `publish(...)` method.
+- **Pointcut:** the criterion selecting `publish(...)` executions within the publication scope.
+- **Advice:** the code recording the audit before the operation, and recording success or failure after the operation.
+- **Aspect:** the `PublicationAudit` unit packaging the selection rule and the audit behavior.
 
-Nếu chỉ viết một advice nhưng rải tiêu chí chọn ở nhiều nơi không liên quan, trách nhiệm chưa thật sự được mô-đun hóa tốt. Ngược lại, một aspect có thể chứa **nhiều advice/pointcut liên quan cùng một concern**, ví dụ audit bắt đầu, audit thành công và audit thất bại.
+If you only write an advice while scattering selection criteria across unrelated places, responsibility has not truly been modularized well. Conversely, one aspect can contain **multiple related advice/pointcut definitions for the same concern**, such as audit on start, audit on success, and audit on failure.
 
-### 2.2. Cohesion: một aspect nên có một lý do thay đổi
+### 2.2. Cohesion: An Aspect Should Have One Reason to Change
 
-Một aspect `AuditTrail` có thể chứa các quy tắc ghi sự kiện audit cho nhiều loại thao tác nếu cùng chung chính sách. Nhưng ghép cả audit, cache, phân quyền, retry và chuyển đổi ngoại lệ vào `CommonAspect` khiến đơn vị này có nhiều lý do thay đổi, rất khó kiểm thử và bảo trì.
+An `AuditTrail` aspect may contain rules for recording audit events across several operation types if they share the same policy. However, lumping audit, cache, authorization, retry, and exception translation together into `CommonAspect` gives that unit many reasons to change, making it very difficult to test and maintain.
 
-Quy tắc thiết kế hữu ích: **gom theo một mục tiêu xuyên suốt nhất quán**. Không phải “mỗi phương thức một aspect”, cũng không phải “mọi việc kỹ thuật vào một aspect lớn”. Nếu hai concern có quy tắc áp dụng, độ tin cậy hoặc vòng đời thay đổi khác nhau, chúng thường nên có mô-đun riêng.
+A useful design rule: **group by a single coherent cross-cutting goal**. Neither "one aspect per method" nor "all technical tasks into one giant aspect." If two concerns have different applicability rules, reliability requirements, or change lifecycles, they should usually have separate modules.
 
-## 3. Aspect và hợp đồng hành vi
+## 3. Aspects and Behavioral Contracts
 
-Một aspect dù nằm ngoài mã nghiệp vụ vẫn có thể ảnh hưởng đến kết quả quan sát được của chương trình. Bởi vậy aspect cần có **hợp đồng hành vi** (*behavioral contract*) rõ ràng.
+Even though an aspect lives outside business code, it can still affect the observable outcome of a program. Therefore, an aspect needs a clear **behavioral contract**.
 
-### 3.1. Phạm vi can thiệp
+### 3.1. Scope of Intervention
 
-Viết được một pointcut “chọn mọi phương thức” không có nghĩa đó là lựa chọn đúng. Một phạm vi dễ kiểm soát thường trả lời được:
+Being able to write a pointcut that "selects every method" does not mean that is the right choice. A controllable scope usually answers:
 
-1. Những thao tác nào **phải** khớp?
-2. Những thao tác nào **không được** khớp?
-3. Lời gọi qua interface, lời gọi trực tiếp target và lời gọi nội bộ có đi qua cơ chế can thiệp hay không?
-4. Khi đổi tên, overload, di chuyển lớp hoặc bổ sung phương thức, quy tắc khớp có đổi ngoài ý muốn không?
+1. Which operations **must** match?
+2. Which operations **must not** match?
+3. Do calls through an interface, direct calls on a target, and internal calls go through the interception mechanism?
+4. When renaming, overloading, moving classes, or adding methods, does the matched set change unintentionally?
 
-Đây là một phần của hợp đồng aspect, vì **khớp thiếu** làm bỏ lọt chính sách, còn **khớp thừa** làm chính sách tác động nhầm chỗ.
+This is part of the aspect contract, because **undermatching** leaves gaps in the policy, while **overmatching** applies the policy in the wrong places.
 
-### 3.2. Mức độ tác động
+### 3.2. Level of Impact
 
-Không phải mọi advice đều “chỉ quan sát”:
+Not every advice "merely observes":
 
-- **Observation:** ghi log/metric/tracing, cố gắng không đổi giá trị trả về hoặc ngoại lệ.
-- **Guard:** kiểm tra trước khi cho phép thao tác tiếp tục; có thể chặn thao tác.
-- **Transformation:** biến đổi đối số, kết quả hoặc ngoại lệ nếu cơ chế cho phép.
-- **Execution control:** around advice có thể quyết định lúc nào gọi tiếp, có gọi tiếp hay không, thậm chí gọi lại.
+- **Observation:** recording logs/metrics/tracing, striving not to change return values or exceptions.
+- **Guard:** checking before allowing an operation to proceed; may block the operation.
+- **Transformation:** modifying arguments, results, or exceptions if the mechanism allows.
+- **Execution control:** around advice can decide when to proceed, whether to proceed at all, or even invoke again.
 
-Mức độ can thiệp càng lớn, yêu cầu tài liệu, kiểm thử và xác định thứ tự càng cao. “Dùng AOP” tự nó không bảo đảm advice giữ nguyên semantics của phương thức đích.
+The greater the degree of intervention, the higher the requirements for documentation, testing, and ordering. "Using AOP" by itself does not guarantee that advice preserves the semantics of the target method.
 
-### 3.3. Đối số, kết quả và ngoại lệ
+### 3.3. Arguments, Results, and Exceptions
 
-Một aspect được phép quan sát/biến đổi dữ liệu gì phụ thuộc API và cơ chế weaving. Thiết kế cần trả lời: có cần đọc đối số không; kết quả có được thay thế không; ngoại lệ có cần truyền nguyên vẹn không; liệu việc ghi audit thất bại có phải khiến nghiệp vụ thất bại?
+What data an aspect is allowed to observe or transform depends on the API and weaving mechanism. The design must answer: does it need to read arguments; may the result be replaced; must exceptions be propagated intact; and should a failure to write an audit cause the business operation to fail?
 
-Ví dụ, một aspect đo thời gian đúng nghĩa thường dùng cấu trúc `try/finally` quanh điểm chuyển tiếp để vẫn ghi nhận khi target ném lỗi. Một aspect chỉ dùng “after returning” sẽ không quan sát được các lần kết thúc bằng ngoại lệ. Một aspect audit có thể cần phân biệt rõ hai trường hợp ấy.
+For example, a proper timing aspect usually uses a `try/finally` structure around the forwarding point so it still records when the target throws an error. An aspect that only uses "after returning" will not observe invocations that terminate with an exception. An audit aspect may need to distinguish those two cases clearly.
 
-## 4. Đi từ định nghĩa aspect đến hành vi đang chạy
+## 4. Going from Aspect Definition to Running Behavior
 
-Ở mức khái niệm, quá trình áp dụng gồm bốn bước:
+Conceptually, the application process consists of four steps:
 
-1. **Khai báo một concern** và những advice đại diện cho hành vi chung.
-2. **Định nghĩa pointcut** để chỉ ra tập join point mà aspect được phép tác động.
-3. **Kết hợp (weave)** aspect với mã đích bằng cơ chế mà công cụ hỗ trợ.
-4. **Thực thi**: khi chương trình đi qua một join point khớp, advice của aspect được chạy theo ngữ nghĩa và thứ tự tương ứng.
+1. **Declare a concern** and the advice representing the shared behavior.
+2. **Define a pointcut** to indicate the set of join points the aspect is allowed to affect.
+3. **Weave** the aspect with target code using a mechanism supported by the tool.
+4. **Execute**: when the program passes through a matching join point, the aspect's advice runs according to the corresponding semantics and ordering.
 
 ```text
                 +-----------------------+
@@ -138,22 +138,22 @@ Ví dụ, một aspect đo thời gian đúng nghĩa thường dùng cấu trúc
                 | advice = around       |
                 +-----------+-----------+
                             |
-                     kết hợp/weaving
+                     combine / weaving
                             |
-Caller -----> [điểm publish được chọn] -----> Target.publish()
+Caller -----> [selected publish point] -----> Target.publish()
                             |
                audit attempt / result / error
 ```
 
-Sơ đồ chỉ mô tả *ý tưởng*, không xác định cú pháp pointcut chuẩn. Điểm kết hợp có thể được cài bằng proxy, interceptor, biến đổi bytecode lúc biên dịch hoặc lúc nạp class. **Không mặc định có proxy trong mọi kỹ thuật AOP.**
+The diagram only illustrates the *idea*; it does not define a standard pointcut syntax. The combination point can be implemented via proxy, interceptor, or bytecode transformation at compile time or class-load time. **Do not assume a proxy exists in every AOP technique.**
 
-Một khác biệt quan trọng là **lời gọi phương thức** (*method call*) và **thực thi phương thức** (*method execution*) có thể là hai loại join point khác nhau. Công cụ chỉ hỗ trợ interception tại proxy thường quan sát được những lời gọi thực sự đi qua proxy; một công cụ weaving ở cấp bytecode có thể nhận diện thêm loại điểm thực thi, tùy khả năng của nó.
+An important distinction is that **method call** and **method execution** can be two different kinds of join points. A tool that only supports interception at a proxy typically observes calls that actually pass through the proxy; a bytecode-level weaving tool may recognize additional execution points, depending on its capabilities.
 
-## 5. Ví dụ Java 17+: hai aspect là hai mô-đun độc lập
+## 5. Java 17+ Example: Two Aspects as Two Independent Modules
 
-Ví dụ dưới đây dùng Java SE để tạo một cơ chế AOP nhỏ trên `java.lang.reflect.Proxy`. Mỗi aspect **tự chứa pointcut `matches` và advice `around`**. Cơ chế ghép advice chung nằm trong một hàm trung gian, không nằm trong nghiệp vụ. Đây là ví dụ học tập chạy được, **không phải một triển khai AOP đầy đủ**.
+The example below uses Java SE to build a small AOP mechanism on `java.lang.reflect.Proxy`. Each aspect **self-contains a `matches` pointcut and an `around` advice**. The shared advice-chaining mechanism resides in a mediating function, not in business logic. This is a runnable learning example, **not a full AOP implementation**.
 
-Lưu toàn bộ vào tệp **`AspectModuleDemo.java`**:
+Save the entire code to **`AspectModuleDemo.java`**:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -162,13 +162,13 @@ import java.lang.reflect.Proxy;
 import java.util.List;
 
 public class AspectModuleDemo {
-    // Mô tả thao tác bên trong chuỗi advice.
+    // Represents the next operation inside the advice chain.
     @FunctionalInterface
     interface Proceed {
         Object call() throws Throwable;
     }
 
-    // Mỗi mô-đun aspect tự quyết định nơi áp dụng và hành vi.
+    // Each aspect module owns both where it applies and its behavior.
     interface AspectRule {
         boolean matches(Method method);
 
@@ -259,7 +259,7 @@ public class AspectModuleDemo {
                 (proxy, method, args) -> {
                     Proceed chain = () -> invokeTarget(method, target, args);
 
-                    // Aspect đầu danh sách là lớp ngoài cùng.
+                    // The first aspect in the list is the outermost layer.
                     for (int i = aspects.size() - 1; i >= 0; i--) {
                         AspectRule aspect = aspects.get(i);
                         if (aspect.matches(method)) {
@@ -290,14 +290,14 @@ public class AspectModuleDemo {
 }
 ```
 
-Biên dịch và chạy trong thư mục chứa file, với nội dung tệp lưu bằng UTF-8:
+Compile and run in the directory containing the file, saved with UTF-8 encoding:
 
 ```bash
 javac -encoding UTF-8 AspectModuleDemo.java
 java AspectModuleDemo
 ```
 
-Kết quả chuẩn:
+Expected output:
 
 ```text
 [trace:begin] publish
@@ -318,27 +318,27 @@ READY
 caller:id bị từ chối
 ```
 
-### 5.1. Aspect đóng gói những gì trong ví dụ?
+### 5.1. What Do the Aspects Encapsulate in the Example?
 
-**`TraceAspect`** là một mô-đun theo concern “theo dõi luồng thực thi”:
+**`TraceAspect`** is a module for the "execution flow tracing" concern:
 
-- `matches` chọn phương thức do interface nghiệp vụ khai báo, ngoại trừ các phương thức khai báo trực tiếp trên `Object`.
-- `around` in mốc bắt đầu, thành công/thất bại và kết thúc.
-- `try/catch/finally` bảo đảm dòng kết thúc được in dù thao tác ném ngoại lệ.
+- `matches` selects methods declared by the business interface, excluding methods declared directly on `Object`.
+- `around` prints start, success/failure, and end markers.
+- `try/catch/finally` ensures the end line is printed even if the operation throws an exception.
 
-**`PublicationAuditAspect`** là một mô-đun khác theo concern “audit thao tác phát hành”:
+**`PublicationAuditAspect`** is another module for the "publication operation audit" concern:
 
-- `matches` chọn các phương thức tên `publish` có đúng một tham số trong phạm vi proxy demo.
-- `around` ghi nhận việc thử phát hành và kết cục của lời gọi.
-- `status()` không khớp pointcut nên không ghi audit, nhưng vẫn được trace.
+- `matches` selects methods named `publish` with exactly one parameter within the demo proxy scope.
+- `around` records the publication attempt and the outcome of the call.
+- `status()` does not match the pointcut so it is not audited, yet it is still traced.
 
-**`PublicationServiceImpl`** là target: chỉ chứa thao tác thật. Nó không cần gọi `TraceAspect` hay `PublicationAuditAspect`. Tính độc lập của target khỏi các lớp aspect là ví dụ của việc *giảm đan xen*, nhưng caller bắt buộc gọi qua `service` (proxy) để advice chạy.
+**`PublicationServiceImpl`** is the target: it contains only the real operation. It does not need to call `TraceAspect` or `PublicationAuditAspect`. The independence of the target from aspect classes is an example of *reducing tangling*, but the caller must invoke through `service` (the proxy) for advice to run.
 
-**`weave(...)`** là cơ chế ghép chuỗi cho ví dụ. Nó tách khỏi hai concern nên việc thêm một aspect mới không phải sửa `PublicationServiceImpl`. Tên hàm “weave” ở đây chỉ tính năng ghép advice bằng proxy tại runtime; nó không thực hiện compile-time hoặc bytecode weaving.
+**`weave(...)`** is the chaining mechanism for the example. It is separated from the two concerns so adding a new aspect does not require modifying `PublicationServiceImpl`. The function name "weave" here only refers to runtime advice chaining via a proxy; it does not perform compile-time or bytecode weaving.
 
-### 5.2. Vì sao thứ tự log như vậy?
+### 5.2. Why Is the Log Order Like That?
 
-Danh sách aspect là `TraceAspect` trước `PublicationAuditAspect`. Vòng lặp xây từ cuối lên nên trace trở thành **lớp ngoài**, audit là lớp trong:
+The aspect list places `TraceAspect` before `PublicationAuditAspect`. The loop builds from the end backward, so trace becomes the **outer layer** and audit is the inner layer:
 
 ```text
 Trace.before
@@ -349,72 +349,72 @@ Trace.after-success-or-error
 Trace.finally
 ```
 
-Khi `publish("bad")` ném `IllegalArgumentException`, `Method.invoke` tạm bọc ngoại lệ vào `InvocationTargetException`. Hàm `invokeTarget` mở lớp bọc, để cả hai aspect nhìn thấy và chuyển tiếp lỗi gốc. Nhánh “ok” không chạy khi có lỗi.
+When `publish("bad")` throws `IllegalArgumentException`, `Method.invoke` temporarily wraps the exception in `InvocationTargetException`. `invokeTarget` unwraps it so both aspects see and rethrow the original error. The "ok" branch does not run when an error occurs.
 
-### 5.3. Các giới hạn có chủ đích
+### 5.3. Intentional Limitations
 
-Đây là cơ chế interception qua interface proxy, vì vậy:
+This is an interception mechanism via an interface proxy, therefore:
 
-- `target.publish(...)` gọi trực tiếp sẽ **không** kích hoạt hai aspect.
-- Lời gọi nội bộ từ target qua `this` không đi ngược qua proxy.
-- Pointcut kiểm tra tên và số tham số để dễ học; trong hệ thống lớn, hai điều kiện này có thể khớp nhầm overload hoặc không ổn định khi refactor.
-- Không có hỗ trợ riêng cho truy cập trường, constructor, compile-time weaving hoặc ngôn ngữ pointcut tổng quát.
-- Thông tin audit được in ra stdout chỉ nhằm minh họa; audit thực tế cần chính sách bảo mật, lưu trữ và độ tin cậy riêng.
+- Calling `target.publish(...)` directly will **not** trigger the two aspects.
+- Internal calls from the target via `this` do not route back through the proxy.
+- The pointcut checks method name and parameter count for ease of learning; in large systems, those two conditions can accidentally match overloads or become brittle during refactoring.
+- There is no dedicated support for field access, constructors, compile-time weaving, or a general pointcut language.
+- Printing audit info to stdout is for illustration only; real auditing needs its own security, storage, and reliability policies.
 
-Vì thế, **giá trị mô hình** của ví dụ nằm ở `AspectRule`: một đơn vị sở hữu đồng thời tiêu chí áp dụng và hành vi xuyên suốt. Kỹ thuật proxy chỉ là một cách thực hiện mô hình đó.
+Therefore, the **modeling value** of the example lies in `AspectRule`: a single unit owning both the applicability criteria and the cross-cutting behavior. The proxy technique is just one way to realize that model.
 
-## 6. Aspect khác utility class, decorator và interceptor ở đâu?
+## 6. How Does an Aspect Differ from Utility Classes, Decorators, and Interceptors?
 
-Các kỹ thuật cùng có thể xử lý mã dùng chung, nhưng cách biểu đạt trách nhiệm khác nhau.
+Different techniques can handle shared code, yet they express responsibility differently.
 
-| Cách tổ chức | Điều gì được đóng gói? | Cách áp dụng |
+| Organization style | What is encapsulated? | How is it applied? |
 | --- | --- | --- |
-| **Utility/function** | Thao tác có thể tái sử dụng | Call site chủ động gọi hàm. |
-| **Decorator** | Hành vi bao quanh một đối tượng/interface được bọc | Đối tượng được xây dựng hoặc cấu hình qua wrapper. |
-| **Interceptor/middleware** | Hành vi xử lý tại một pipeline hay ranh giới lời gọi | Áp dụng ở pipeline/hook đã định. |
-| **Aspect** | Một concern cùng quy tắc chọn điểm áp dụng và advice | Kết hợp tại những join point mà mô hình AOP cho phép. |
+| **Utility/function** | A reusable operation | Call sites explicitly call the function. |
+| **Decorator** | Behavior wrapping a wrapped object/interface | Objects are constructed or configured via wrappers. |
+| **Interceptor/middleware** | Processing behavior at a pipeline or call boundary | Applied at a defined pipeline/hook. |
+| **Aspect** | A concern along with point-selection rules and advice | Combined at join points permitted by the AOP model. |
 
-Một interceptor có thể làm *cơ chế thực thi* cho một aspect, nhưng không phải interceptor nào cũng là aspect đầy đủ. Decorator có thể rất phù hợp khi chỉ cần bao quanh một đối tượng hoặc giao diện cụ thể và muốn giữ tất cả cấu hình tường minh.
+An interceptor can serve as the *execution mechanism* for an aspect, but not every interceptor is a full aspect. A decorator can be a great fit when you only need to wrap a specific object or interface and want to keep all wiring explicit.
 
-**Khi nào aspect đem lại lợi ích hơn?** Khi quy tắc phủ nhiều thành phần rời nhau và cần biểu đạt tập vị trí áp dụng như một phần của chính sách. Nếu chỉ có một điểm gọi duy nhất, một hàm hoặc decorator rõ ràng có thể dễ bảo trì hơn.
+**When does an aspect provide greater benefit?** When a rule spans many separate components and the set of application sites needs to be expressed as part of the policy. If there is only a single call site, an explicit function or decorator can be easier to maintain.
 
-Aspect cũng **không thay thế encapsulation của OOP**. Lớp nghiệp vụ vẫn giữ bất biến và hành vi miền nghiệp vụ; aspect đóng gói chính sách cắt ngang ở ranh giới thích hợp.
+Nor does an aspect **replace OOP encapsulation**. Business classes still maintain domain invariants and domain behavior; aspects encapsulate cross-cutting policies at appropriate boundaries.
 
-## 7. Thiết kế ranh giới của aspect: chọn đúng tập điểm thực thi
+## 7. Designing Aspect Boundaries: Selecting the Right Set of Execution Points
 
-Một aspect chỉ được đóng gói tốt khi **pointcut chọn đúng các thao tác thuộc cùng mối quan tâm cắt ngang**. Ví dụ, `PublicationAuditAspect` phải ghi audit cho hành vi phát hành thật, không phải mọi helper có tên giống `publish`.
+An aspect is well encapsulated only when **the pointcut selects the exact operations belonging to the same cross-cutting concern**. For instance, `PublicationAuditAspect` must audit real publication actions, not every helper that happens to be named `publish`.
 
-| Cách chọn | Lợi thế với trách nhiệm của aspect | Rủi ro cần kiểm chứng |
+| Selection approach | Advantage for aspect responsibility | Risks to verify |
 | --- | --- | --- |
-| Tên/chữ ký | Dễ xác định trên giao diện mã | Đổi tên, overload hoặc sửa chữ ký có thể chọn thiếu/thừa |
-| Annotation/metadata | Diễn đạt rõ “thao tác cần audit” | Phải đọc đúng interface/implementation, retention và lookup; marker không tự kích hoạt advice |
-| Package/kiểu | Gắn concern với ranh giới kiến trúc | Thêm/chuyển helper, callback hoặc class làm đổi tập match |
-| Điều kiện động | Chọn theo đối số, receiver hoặc ngữ cảnh | Tốn chi phí, khác kết quả theo luồng/dữ liệu; không tự bảo vệ mọi đường vào |
+| Name/signature | Easy to identify on the code interface | Renaming, overloading, or changing signatures can undermatch/overmatch |
+| Annotation/metadata | Clearly expresses "operation requiring audit" | Must read the right interface/implementation, retention, and lookup; markers do not trigger advice by themselves |
+| Package/type | Ties the concern to architectural boundaries | Adding/moving helpers, callbacks, or classes changes the matched set |
+| Dynamic conditions | Selects by arguments, receiver, or context | Incurs overhead, varies by flow/data; does not automatically guard every entry path |
 
-Nếu matcher Java dùng reflection tại runtime, annotation phải có retention phù hợp (chẳng hạn `RetentionPolicy.RUNTIME`) và được tra cứu tại đúng method. Một bộ weaving bytecode có thể dùng cơ chế metadata khác.
+If a Java matcher uses reflection at runtime, the annotation must have appropriate retention (such as `RetentionPolicy.RUNTIME`) and be looked up on the right method. A bytecode weaver may use a different metadata mechanism.
 
-Kiểm thử cả **positive** (phải chọn) và **negative** (không được chọn). Khi giới hạn pointcut, ưu tiên hợp đồng của concern hơn wildcard khiến ca hiện tại đi qua. Cách đọc bốn trường hợp:
+Test both **positive** (must select) and **negative** (must not select) cases. When bounding a pointcut, favor the concern's contract over a wildcard that merely makes current cases pass. How to read the four cases:
 
 ```text
-                         Pointcut chọn?
-Cần áp dụng + Có chọn      → ĐÚNG
-Cần áp dụng + Không chọn   → LỌT CHÍNH SÁCH
-Không cần + Có chọn        → ÁP DỤNG NHẦM
-Không cần + Không chọn     → ĐÚNG
+                         Selected by pointcut?
+Needs policy + Selected      → CORRECT
+Needs policy + Not selected  → POLICY GAP
+Not needed + Selected        → MISAPPLIED
+Not needed + Not selected    → CORRECT
 ```
 
-## 8. Aspect phối hợp với nhau: composition và precedence
+## 8. Aspects Working Together: Composition and Precedence
 
-Khi nhiều aspect chọn cùng một join point, chương trình có một **chuỗi hành vi tổng hợp**. Chuỗi này không nhất thiết giao hoán: đổi thứ tự có thể đổi kết quả quan sát được.
+When multiple aspects select the same join point, the program has a **composite behavior chain**. This chain is not necessarily commutative: changing the order can change the observable outcome.
 
-Ví dụ có hai aspect: `Authorization` (kiểm tra quyền) và `Audit` (ghi nhật ký thao tác). Nếu audit nằm ngoài authorization, nó có thể quan sát cả yêu cầu bị từ chối. Nếu audit nằm trong authorization, một yêu cầu bị chặn bên ngoài có thể không được audit. Không có một thứ tự luôn đúng cho mọi ứng dụng; hợp đồng của hệ thống phải quyết định.
+For example, suppose there are two aspects: `Authorization` (permission check) and `Audit` (operation logging). If audit sits outside authorization, it can observe denied requests as well. If audit sits inside authorization, a request blocked on the outside may not be audited. There is no single always-correct order for every application; the system contract must decide.
 
-Hai hệ quả quan trọng:
+Two important consequences:
 
-1. **Advice không chỉ nối đuôi nhau:** với around advice, hành vi lồng nhau như các wrapper; nhánh hoàn tất chạy ngược thứ tự bắt đầu.
-2. **Precedence là một quyết định kiến trúc:** khi aspect giao nhau, cần ghi rõ thứ tự bằng cơ chế mà công cụ hỗ trợ, không dựa trên giả định thứ tự ngẫu nhiên.
+1. **Advice does not just run sequentially end-to-end:** with around advice, behaviors nest like wrappers; the completion phase runs in reverse order of entry.
+2. **Precedence is an architectural decision:** when aspects intersect, ordering must be specified using the tool's supported mechanism rather than relying on arbitrary ordering assumptions.
 
-Một sơ đồ kết hợp:
+A composition diagram:
 
 ```text
              Caller
@@ -425,193 +425,193 @@ Một sơ đồ kết hợp:
                |
            Target work
                |
-       quay ra qua Audit
+        exits through Audit
                |
-      quay ra qua Security
+       exits through Security
                |
              Caller
 ```
 
-Thay `Security` và `Audit` theo thứ tự ngược có thể làm thay đổi chính sách ghi nhận các yêu cầu bị chặn. Nếu một advice cố ý **không gọi tiếp** (*proceed*), các advice bên trong và target có thể không chạy. Nếu gọi tiếp hai lần, target có thể chạy hai lần. Điều này đặc biệt rủi ro với thanh toán, phát hành sự kiện, ghi dữ liệu và các thao tác không idempotent.
+Swapping `Security` and `Audit` into reverse order can change the logging policy for blocked requests. If an advice intentionally **does not proceed**, inner advice and the target may not run. If it proceeds twice, the target may run twice. This is especially risky for payments, event publishing, data writes, and non-idempotent operations.
 
-### 8.1. Phụ thuộc giữa các aspect
+### 8.1. Dependencies Between Aspects
 
-Hai aspect cần phối hợp không đồng nghĩa nên gộp chúng thành một aspect. Có thể giữ mỗi concern riêng nhưng mô tả một contract: ví dụ “ngữ cảnh truy vết được tạo trước khi audit ghi sự kiện” hoặc “kiểm tra quyền phải diễn ra trước khi cập nhật dữ liệu”.
+Two aspects needing to coordinate does not mean they should be merged into one aspect. You can keep each concern separate while describing a contract: for instance, "trace context is created before audit writes an event" or "authorization check must occur before updating data."
 
-Khi các aspect có thứ tự bắt buộc, nên có **một nơi quản lý precedence** và test bảo vệ thứ tự ấy. Phụ thuộc vòng tròn kiểu “A phải trước B, B phải trước C, C phải trước A” cho thấy thiết kế không thể sắp thành một chuỗi nhất quán.
+When aspects have a required ordering, there should be **a single place managing precedence** and tests protecting that order. Circular dependencies like "A must precede B, B must precede C, C must precede A" indicate the design cannot be ordered into a consistent chain.
 
-### 8.2. Không nuốt lỗi ngoài ý muốn
+### 8.2. Do Not Swallow Errors Unintentionally
 
-Một aspect quan sát thông thường nên truyền tiếp ngoại lệ sau khi ghi nhận. Nếu một aspect thay đổi hoặc nuốt lỗi, người gọi có thể nhận kết quả “thành công” dù thao tác đích thất bại. Chỉ thực hiện thay đổi như vậy nếu đó là chính sách công khai, có phạm vi rõ và được kiểm thử.
+A typical observation aspect should rethrow exceptions after recording them. If an aspect alters or swallows an error, the caller may receive a "success" result even though the target operation failed. Only perform such modifications if it is an explicit, well-scoped, and tested policy.
 
-## 9. Trạng thái và vòng đời của aspect
+## 9. Aspect State and Lifecycle
 
-Aspect có thể **không có trạng thái riêng cho từng lần gọi**, hoặc có state dùng cho một target, một ngữ cảnh hoặc một đối tượng aspect. Mô hình vòng đời cụ thể thay đổi theo kỹ thuật AOP. Không nên giả định mỗi lời gọi có một aspect instance mới.
+An aspect may be **stateless per invocation**, or hold state per target, per context, or per aspect object. The specific lifecycle model varies by AOP technique. Do not assume each call creates a fresh aspect instance.
 
-### 9.1. Stateless thường dễ kiểm soát
+### 9.1. Stateless Is Usually Easier to Control
 
-Aspect ghi log chỉ dùng dữ liệu từ lời gọi và một logger an toàn để chia sẻ thường đơn giản hơn aspect giữ “tên người dùng hiện tại” trong trường instance. Nếu một instance dùng chung cho nhiều luồng, trường mutable có thể bị ghi đè chéo.
+A logging aspect that only uses data from the call and a thread-safe shared logger is generally simpler than an aspect holding "current username" in an instance field. If one instance is shared across multiple threads, mutable fields can overwrite each other.
 
-Ví dụ thiết kế nguy hiểm:
+Dangerous design example:
 
 ```java
-// Pseudocode minh họa anti-pattern: trường này có thể bị nhiều luồng ghi đè.
+// Pseudocode illustrating an anti-pattern: this field can be overwritten by multiple threads.
 class UnsafeAuditState {
     String currentRequestId;
 }
 ```
 
-Nếu cùng một instance được chia sẻ, request A ghi ID rồi request B ghi ID trước khi A hoàn tất thì bản ghi của A có thể mang nhầm ID của B.
+If the same instance is shared, and request A writes its ID and then request B writes its ID before A finishes, A's log record may carry B's ID by mistake.
 
-### 9.2. State theo invocation và context propagation
+### 9.2. Per-Invocation State and Context Propagation
 
-Dữ liệu tạm như thời điểm bắt đầu nên ưu tiên biến cục bộ của advice, vì mỗi lần gọi có một ngữ cảnh riêng. Khi cần ngữ cảnh xuyên qua nhiều lời gọi hoặc chạy bất đồng bộ, phải thiết kế cách truyền ngữ cảnh tường minh hoặc sử dụng cơ chế ngữ cảnh đã được kiểm chứng. Không mặc định dữ liệu gắn với một thread sẽ tự đi theo công việc khi thay đổi thread, executor hay callback.
+Temporary data such as start timestamps should prefer local variables in the advice, because each invocation has its own context. When context needs to span multiple calls or asynchronous execution, explicit context propagation or a proven context mechanism must be designed. Do not assume data bound to one thread automatically follows the work across thread, executor, or callback boundaries.
 
-### 9.3. Reentrancy và recursion
+### 9.3. Reentrancy and Recursion
 
-Một aspect ghi log có thể gọi vào thành phần logging; nếu thành phần ấy cũng khớp pointcut của chính aspect, hệ thống có nguy cơ tự gọi lặp vô hạn. Cách phòng ngừa gồm thu hẹp pointcut, loại trừ hạ tầng của advice, hoặc đặt guard có phạm vi chính xác. Guard toàn cục dùng chung dễ làm bỏ lọt các lời gọi độc lập khi chạy đồng thời.
+A logging aspect may call into a logging component; if that component also matches the aspect's own pointcut, the system risks infinite self-recursion. Prevention methods include narrowing the pointcut, excluding advice infrastructure, or placing accurately scoped guards. A shared global guard easily drops independent concurrent invocations.
 
-## 10. Cross-cutting tĩnh và động
+## 10. Static and Dynamic Cross-Cutting
 
-Aspect giúp mô-đun hóa các tác động **động** như chạy advice quanh phương thức. Một số mô hình AOP còn hỗ trợ kiểu tác động **tĩnh**, ví dụ khai báo bổ sung thành viên, interface hoặc quan hệ cấu trúc cho một loại (*inter-type declaration/introduction*).
+Aspects modularize **dynamic** effects such as running advice around methods. Some AOP models also support **static** effects, such as declaring additional members, interfaces, or structural relationships on a type (*inter-type declaration/introduction*).
 
-Đây là năng lực nâng cao và **không phổ quát**. Công cụ chỉ dùng proxy ở ranh giới interface thường không thể tùy ý thêm trường hay phương thức vào một class đã biên dịch. Vì vậy khi đánh giá một mô-đun aspect, cần phân biệt:
+This is an advanced capability and **not universal**. Tools that only use proxies at interface boundaries typically cannot arbitrarily add fields or methods to a compiled class. Therefore, when evaluating an aspect module, distinguish:
 
-- **Behavioral cross-cutting:** thêm logic vào những thời điểm thực thi được chọn.
-- **Structural cross-cutting:** bổ sung hoặc thay đổi cấu trúc loại chương trình, khi mô hình và cơ chế hỗ trợ.
+- **Behavioral cross-cutting:** adding logic at selected execution moments.
+- **Structural cross-cutting:** adding to or altering program type structure, when supported by the model and mechanism.
 
-Cả hai đều hướng tới đóng gói một concern, nhưng phạm vi tác động và nguy cơ tương thích khác nhau. Các thay đổi cấu trúc đòi hỏi đặc biệt chú ý đến API công khai, biên dịch, reflection và người dùng type đó.
+Both aim to encapsulate a concern, yet their impact scope and compatibility risks differ. Structural changes demand special attention to public APIs, compilation, reflection, and consumers of that type.
 
-## 11. Weaving ảnh hưởng đến khả năng đóng gói như thế nào?
+## 11. How Does Weaving Affect Encapsulation?
 
-Mô-đun aspect mô tả ý định; **cơ chế weaving/interception** quyết định ý định ấy tác động tới chương trình thực tế ở đâu.
+An aspect module describes intent; **the weaving/interception mechanism** determines where that intent actually affects the running program.
 
-| Cơ chế | Đặc trưng chính | Điều cần kiểm chứng |
+| Mechanism | Main characteristic | What to verify |
 | --- | --- | --- |
-| **Compile-time weaving** | Advice được kết hợp trong giai đoạn biên dịch | Artifact đã được weave theo đúng cấu hình chưa? |
-| **Post-compile weaving** | Bytecode đã biên dịch được biến đổi ở bước riêng | Có tác động đến build, debug và tương thích bytecode không? |
-| **Load-time weaving** | Kết hợp lúc class được nạp | Class loader và thứ tự nạp có bảo đảm cơ chế áp dụng không? |
-| **Runtime proxy** | Lời gọi được chuyển qua đối tượng trung gian | Có đường gọi trực tiếp hoặc nội bộ bỏ qua proxy không? |
+| **Compile-time weaving** | Advice is combined during compilation | Has the artifact been woven with the right configuration? |
+| **Post-compile weaving** | Compiled bytecode is transformed in a separate step | Does it affect builds, debugging, and bytecode compatibility? |
+| **Load-time weaving** | Combined when classes are loaded | Do the class loader and load order ensure the mechanism applies? |
+| **Runtime proxy** | Calls route through an intermediary object | Are there direct or internal call paths that bypass the proxy? |
 
-Định nghĩa `AuditAspect` có thể trông rất sạch, nhưng nếu một số đường gọi bỏ qua cơ chế AOP thì audit không thật sự được thực thi ở mọi nơi mong đợi. Mô-đun hóa trên giấy chỉ đạt giá trị khi **ranh giới tác động được kiểm chứng bằng hành vi thực tế**.
+An `AuditAspect` definition can look very clean, yet if some call paths bypass the AOP mechanism, auditing is not actually enforced everywhere expected. Modularization on paper only delivers value when **the boundary of impact is verified by actual runtime behavior**.
 
-Một nguyên tắc an toàn: không chọn AOP như lớp kiểm soát an ninh duy nhất nếu vẫn tồn tại đường truy cập bỏ qua advice; các bất biến nghiệp vụ và ranh giới bảo mật cốt lõi phải được bảo vệ tại nơi bảo đảm bao phủ.
+A safe principle: do not choose AOP as the sole security control layer if access paths that bypass advice still exist; core business invariants and security boundaries must be protected where coverage is guaranteed.
 
-## 12. Định lượng lợi ích và cái giá
+## 12. Quantifying Benefits and Costs
 
-Lợi ích của một aspect thiết kế tốt:
+Benefits of a well-designed aspect:
 
-- **Tập trung chính sách:** thay đổi format audit/metric hoặc quy tắc áp dụng ở ít vị trí hơn.
-- **Tăng cohesion:** mã nghiệp vụ tập trung vào nghiệp vụ; aspect tập trung vào concern chung.
-- **Tái sử dụng:** cùng một aspect có thể áp dụng cho một tập join point có quy tắc rõ ràng.
-- **Đồng nhất:** bớt nguy cơ mỗi lớp tự xử lý ngoại lệ, thời gian hay ngữ cảnh khác nhau.
-- **Kiểm thử ở mức mô-đun:** có thể kiểm riêng logic advice, pointcut và sự phối hợp với target.
+- **Centralized policy:** changing audit/metric format or applicability rules in fewer places.
+- **Increased cohesion:** business code focuses on business logic; the aspect focuses on the shared concern.
+- **Reusability:** the same aspect can apply to a well-defined set of join points.
+- **Consistency:** reduces the risk of each class handling exceptions, timing, or context differently.
+- **Module-level testing:** advice logic, pointcuts, and composition with targets can be tested separately.
 
-Chi phí cần tính đúng:
+Costs to account for accurately:
 
-- **Hành vi không hiển thị tại call site:** đọc một phương thức chưa chắc thấy đầy đủ kiểm soát diễn ra quanh nó.
-- **Pointcut giòn:** đổi code có thể làm tập khớp thay đổi không mong muốn.
-- **Precedence phức tạp:** nhiều aspect giao nhau làm tăng số tổ hợp và khả năng tương tác.
-- **Overhead:** thêm lời gọi trung gian, reflection, kiểm tra pointcut, tạo metric/log hoặc bytecode được chèn.
-- **Debug khó hơn:** stack trace và breakpoint có thể đi qua lớp code mà nghiệp vụ không gọi trực tiếp.
+- **Behavior invisible at the call site:** reading a method alone may not reveal all controls executing around it.
+- **Fragile pointcuts:** code edits can unintentionally alter the matched set.
+- **Precedence complexity:** multiple intersecting aspects increase combinations and interaction possibilities.
+- **Overhead:** extra intermediary calls, reflection, pointcut checks, metric/log creation, or injected bytecode.
+- **Harder debugging:** stack traces and breakpoints may pass through code layers not directly called by business logic.
 
-Hiệu năng phải đo trên đường chạy thật, đặc biệt những join point tần suất cao. Không khẳng định một tỷ lệ overhead cố định cho mọi công cụ; mức chi phí phụ thuộc cơ chế triển khai, pointcut, lời khuyên và khối lượng công việc.
+Performance must be measured on real execution paths, especially at high-frequency join points. Do not claim a fixed overhead percentage for all tools; cost depends on implementation mechanism, pointcut, advice, and workload.
 
-## 13. Tách trách nhiệm theo ranh giới kiến trúc
+## 13. Separating Responsibilities Along Architectural Boundaries
 
-Một cấu trúc khái niệm dễ hiểu:
+An understandable conceptual layout:
 
 ```text
 business/
-  PublicationService       (contract nghiệp vụ)
-  PublicationServiceImpl   (quy trình thực hiện)
+  PublicationService       (business contract)
+  PublicationServiceImpl   (execution logic)
 
 crosscutting/
-  TraceAspect              (điểm áp dụng + hành vi trace)
-  PublicationAuditAspect   (điểm áp dụng + hành vi audit)
+  TraceAspect              (application points + trace behavior)
+  PublicationAuditAspect   (application points + audit behavior)
 
 composition/
-  AspectConfiguration      (kích hoạt, thứ tự và cơ chế áp dụng)
+  AspectConfiguration      (activation, ordering, and application mechanism)
 ```
 
-Đây là **sơ đồ tổ chức gợi ý**, không phải cấu trúc folder bắt buộc. Ý nghĩa của nó:
+This is a **suggested organizational layout**, not a mandatory folder structure. Its meaning:
 
-- Mã nghiệp vụ không phụ thuộc trực tiếp vào class aspect.
-- Mỗi aspect có tên diễn đạt mục đích và một lý do thay đổi.
-- Phần lắp ghép xác định aspect nào có hiệu lực, theo thứ tự nào.
-- Các cấu hình quan trọng nằm ở nơi có thể tìm thấy và kiểm toán được.
+- Business code does not directly depend on aspect classes.
+- Each aspect has a purpose-expressing name and a single reason to change.
+- The composition layer determines which aspects are active and in what order.
+- Important configurations live where they can be found and audited.
 
-Không nên biến module aspect thành một “hộp đen” chứa các quyết định miền nghiệp vụ quan trọng. Ví dụ, “chỉ được hoàn tiền khi trạng thái đơn cho phép” là bất biến nghiệp vụ; nó cần hiện diện ở mô hình nghiệp vụ và được bảo vệ trực tiếp. Aspect có thể bổ sung log/audit quanh thao tác hoàn tiền, nhưng không nên là nơi duy nhất ẩn quy tắc trạng thái cốt lõi.
+Do not turn an aspect module into a "black box" containing critical domain decisions. For example, "refunds are only allowed when the order status permits" is a business invariant; it must live in the domain model and be protected directly. An aspect may add logging/auditing around the refund operation, but should not be the only place hiding core state rules.
 
-## 14. Kiểm thử aspect như một mô-đun độc lập và khi kết hợp
+## 14. Testing an Aspect as an Independent Module and When Composed
 
-Kiểm thử AOP cần chứng minh **cả chính sách chọn điểm** và **hành vi advice**.
+AOP testing must prove **both the point-selection policy** and **advice behavior**.
 
-| Trường hợp | Xác nhận cần có |
+| Case | Required verification |
 | --- | --- |
-| Join point khớp pointcut | Advice chạy đúng số lần và đúng vị trí tương đối. |
-| Join point không khớp | Advice không chạy, nghiệp vụ vẫn hoạt động như dự kiến. |
-| Target trả về bình thường | Giá trị trả về và nhánh sau thành công chính xác. |
-| Target ném ngoại lệ | Nhánh lỗi/finally chính xác; ngoại lệ được bảo toàn nếu contract yêu cầu. |
-| Hai aspect cùng khớp | Thứ tự vào/ra đúng precedence đã định. |
-| Lời gọi trực tiếp và nội bộ | Kiểm chứng đúng giới hạn của cơ chế interception. |
-| Tác vụ đồng thời | Không rò hoặc ghi đè context/state giữa các invocation. |
-| Pointcut sau refactor | Không xuất hiện khớp thiếu/khớp thừa. |
+| Join point matches pointcut | Advice runs the right number of times and in the right relative position. |
+| Join point does not match | Advice does not run; business logic still works as expected. |
+| Target returns normally | Return value and success-after branch are accurate. |
+| Target throws an exception | Error/finally branch is accurate; original exception is preserved if required by contract. |
+| Two aspects match together | Entry/exit order matches defined precedence. |
+| Direct and internal calls | Verify exact limits of the interception mechanism. |
+| Concurrent tasks | No context/state leaks or overwrites across invocations. |
+| Pointcut after refactoring | No undermatching or overmatching introduced. |
 
-Đối với ví dụ Java ở mục 5, có thể bắt đầu bằng bốn khẳng định:
+For the Java example in section 5, we can start with four assertions:
 
-1. `service.publish("P-7")` ghi trace và audit, trả `published:P-7`.
-2. `service.status()` chỉ ghi trace, trả `READY`.
-3. `service.publish("bad")` ghi nhánh thất bại của cả hai aspect, và người gọi nhận `IllegalArgumentException`.
-4. `target.publish("P-7")` không sinh log của hai aspect vì không đi qua proxy.
+1. `service.publish("P-7")` writes trace and audit, returning `published:P-7`.
+2. `service.status()` writes only trace, returning `READY`.
+3. `service.publish("bad")` runs the failure branch of both aspects, and the caller receives `IllegalArgumentException`.
+4. `target.publish("P-7")` produces no logs from either aspect because it does not pass through the proxy.
 
-Kiểm thử thứ tư có giá trị lớn: nó ngăn nhầm lẫn “aspect đã được định nghĩa” với “mọi đường gọi đến target đều được bao phủ”.
+The fourth test carries great value: it prevents confusing "the aspect has been defined" with "every call path to the target is covered."
 
-Ngoài unit test cho từng aspect, nên có **integration test** cho cấu hình weaving thực tế và **regression test** trên tập join point đặc trưng. Một unit test của `matches` không đủ để chứng minh class thực tế đã được biến đổi hoặc proxy đang được sử dụng bởi caller.
+In addition to unit tests for each aspect, there should be **integration tests** for the actual weaving configuration and **regression tests** on representative join points. A unit test of `matches` is not enough to prove that real classes have been transformed or that callers are using the proxy.
 
-## 15. Các sai lầm thiết kế thường gặp
+## 15. Common Design Mistakes
 
-### “Aspect chỉ là nơi gom các hàm tiện ích”
+### "An aspect is just a place to gather utility functions"
 
-Nếu concern không có quy tắc áp dụng tại join point và mọi nơi vẫn phải gọi utility một cách tường minh, đó có thể chỉ là utility module. Điều này không xấu; cần gọi đúng khái niệm để thiết kế cơ chế phù hợp.
+If a concern has no join-point application rule and every site still must call a utility explicitly, it may just be a utility module. There is nothing wrong with that; name the concept accurately to design the right mechanism.
 
-### “Một aspect xử lý toàn bộ vấn đề kỹ thuật”
+### "One aspect handles all technical concerns"
 
-Gom audit, cache, authorization, exception mapping, retry và metric vào một aspect tạo coupling mạnh và làm khó kiểm thử precedence. Hãy xác định cohesion theo concern, tách khi trách nhiệm thay đổi độc lập.
+Lumping audit, cache, authorization, exception mapping, retry, and metrics into one aspect creates tight coupling and makes precedence testing hard. Define cohesion by concern, splitting when responsibilities change independently.
 
-### “Có pointcut thì bao phủ hoàn toàn”
+### "Having a pointcut means complete coverage"
 
-Phạm vi thực tế còn phụ thuộc khả năng join point và đường gọi qua cơ chế AOP. Với proxy, gọi trực tiếp target hoặc gọi nội bộ có thể bỏ qua advice; với weaving bytecode, phải xác minh bước build/load thực sự áp dụng.
+Actual scope also depends on join-point capabilities and call paths through the AOP mechanism. With proxies, direct target calls or internal calls can bypass advice; with bytecode weaving, you must verify that the build/load step actually applied.
 
-### “Advice chỉ bổ sung log nên không ảnh hưởng nghiệp vụ”
+### "Advice only adds logs so it cannot affect business logic"
 
-Log đồng bộ có thể tạo độ trễ; lỗi ghi log có thể làm lời gọi thất bại nếu không được xử lý; in toàn bộ đối số có thể lộ dữ liệu nhạy cảm. Ngay cả aspect quan sát cũng cần hợp đồng thất bại và chính sách dữ liệu.
+Synchronous logging can add latency; logging failures can fail the call if unhandled; printing full arguments can leak sensitive data. Even observation aspects need a failure contract and a data policy.
 
-### “Around advice có thể retry bất kỳ thao tác nào”
+### "Around advice can retry any operation"
 
-Gọi `proceed` nhiều lần có thể tạo side effect trùng lặp. Chỉ retry khi có chính sách rõ về idempotency, timeout, thứ tự và điều kiện ngoại lệ.
+Calling `proceed` multiple times can create duplicate side effects. Retry only when there is a clear policy on idempotency, timeouts, ordering, and exception conditions.
 
-### “Aspect luôn không có state”
+### "Aspects are always stateless"
 
-Một số mô hình có trạng thái theo aspect instance, target hoặc ngữ cảnh. Khi chia sẻ state mutable giữa nhiều luồng, phải kiểm soát race condition, vòng đời, leak và reentrancy.
+Some models carry state per aspect instance, per target, or per context. When sharing mutable state across multiple threads, race conditions, lifecycle, leaks, and reentrancy must be controlled.
 
-### “Càng nhiều aspect càng sạch”
+### "More aspects always means cleaner code"
 
-Chia quá nhỏ có thể làm mất khả năng thấy được chuỗi hành vi cuối cùng, tăng precedence và khó debug. Mục tiêu là mô-đun có trách nhiệm rõ, không phải tối đa số lượng aspect.
+Splitting too finely can obscure the final behavior chain, increase precedence rules, and complicate debugging. The goal is modules with clear responsibilities, not maximizing aspect count.
 
-## 16. Bài tập củng cố
+## 16. Reinforcement Exercises
 
-Từ `AspectModuleDemo.java`:
+Starting from `AspectModuleDemo.java`:
 
-1. Thêm một phương thức `health()` vào interface và implementation, chạy qua proxy và giải thích tại sao `TraceAspect` khớp còn `PublicationAuditAspect` không khớp.
-2. Đổi thứ tự hai phần tử trong `List.of(...)`, chạy lại `publish("P-7")` và quan sát thứ tự bản ghi ngoài/trong thay đổi.
-3. Thêm một phương thức overload `publish(int version)` rồi phân tích vì sao pointcut hiện tại có thể chọn nhầm. Sửa `matches` để kiểm tra kiểu tham số cần thiết.
-4. Thử gọi `target.publish("P-7")` trực tiếp sau lời gọi qua `service`. Vì sao lần gọi trực tiếp không có bản ghi trace/audit?
-5. Chuyển phần logic cố ý không gọi `next.call()` vào một aspect riêng. Mô tả những nguy cơ nếu dùng aspect này cho phương thức có side effect.
-6. Phác thảo hai aspect độc lập `ExecutionTiming` và `PublicationAudit`. Chỉ ra điều kiện áp dụng, dữ liệu được ghi, cách xử lý lỗi và thứ tự nên có trong một tình huống cụ thể.
+1. Add a `health()` method to the interface and implementation, run it through the proxy, and explain why `TraceAspect` matches while `PublicationAuditAspect` does not.
+2. Swap the order of the two elements in `List.of(...)`, re-run `publish("P-7")`, and observe how the outer/inner log order changes.
+3. Add an overloaded method `publish(int version)` and analyze why the current pointcut might match it by mistake. Fix `matches` to check the required parameter type.
+4. Try calling `target.publish("P-7")` directly after calling through `service`. Why does the direct call produce no trace/audit records?
+5. Move the logic that intentionally omits calling `next.call()` into a separate aspect. Describe the risks if this aspect is used on methods with side effects.
+6. Sketch two independent aspects `ExecutionTiming` and `PublicationAudit`. Specify the applicability conditions, recorded data, error handling, and desired order in a concrete scenario.
 
-**Tự kiểm tra nhanh:** Aspect khác advice như thế nào? Vì sao pointcut là một phần quan trọng của ranh giới mô-đun? Một aspect có thể chứa nhiều advice không? Thứ tự hai around advice ảnh hưởng điều gì? Với proxy, tại sao lời gọi trực tiếp target không bị chặn? Khi nào một wrapper đơn giản phù hợp hơn aspect?
+**Quick self-check:** How does an aspect differ from advice? Why is a pointcut an important part of module boundaries? Can one aspect contain multiple advice definitions? What does the order of two around advice affect? With a proxy, why are direct calls to the target not intercepted? When is a simple wrapper more appropriate than an aspect?
 
-## Kết luận
+## Conclusion
 
-**Aspect là đơn vị đóng gói một mối quan tâm cắt ngang**, có mục tiêu nhất quán, tiêu chí chọn điểm áp dụng và hành vi tương ứng. Giá trị thiết kế nằm ở việc làm rõ *ai sở hữu chính sách dùng chung*, *chính sách có hiệu lực ở đâu* và *nó thay đổi điều gì trong luồng chạy*. Để aspect thực sự hữu ích, cần giữ cohesion, giới hạn pointcut chính xác, công bố tác động lên kết quả/ngoại lệ, xác định precedence và kiểm thử cơ chế weaving trên những đường gọi thật.
+**An aspect is the unit encapsulating a cross-cutting concern**, with a coherent goal, selection criteria for application points, and corresponding behavior. Its design value lies in clarifying *who owns a shared policy*, *where the policy takes effect*, and *what it changes in the execution flow*. For an aspect to be genuinely useful, preserve cohesion, bound pointcuts precisely, declare impact on results/exceptions, define precedence, and test the weaving mechanism on real call paths.

@@ -1,45 +1,45 @@
-# Khoảng đóng, nửa mở và cách cập nhật hai biên
+# Closed vs. Half-Open Intervals and Updating Both Boundaries
 
-Trong các thuật toán **tìm kiếm nhị phân (binary search)**, ý tưởng “mỗi lần bỏ khoảng một nửa dữ liệu” chưa đủ để viết chương trình đúng. Ta còn phải quyết định **hai biên trái/phải đang biểu diễn tập ứng viên nào**, điều kiện vòng lặp là gì, phần tử giữa có được giữ lại hay loại bỏ, và kết quả được trả về sau khi hai biên gặp nhau.
+In **binary search** algorithms, the idea "discard about half the data each step" is not enough to write a correct program. We also have to decide **which candidate set the two left/right boundaries represent**, what the loop condition is, whether the middle element is kept or discarded, and what result is returned after the two boundaries meet.
 
-Hai quy ước thường gặp là **khoảng đóng [left, right]** và **khoảng nửa mở [left, right)**. Cả hai đều đúng nếu được dùng nhất quán. Lỗi thường đến từ việc lấy cách khởi tạo của một quy ước nhưng dùng điều kiện dừng hoặc công thức cập nhật của quy ước còn lại.
+Two common conventions are the **closed interval [left, right]** and the **half-open interval [left, right)**. Both are correct when used consistently. Bugs usually come from taking the initialization of one convention and combining it with the stopping condition or update formula of the other.
 
-Bài học tập trung vào việc viết, chứng minh và kiểm tra các phép cập nhật **left** và **right** trong bài toán tìm kiếm, đặc biệt là tìm một vị trí thỏa điều kiện đầu tiên hoặc cuối cùng.
+This lesson focuses on writing, proving, and verifying updates to **left** and **right** in search problems, especially finding the first or last position satisfying a condition.
 
-## 1. Hai cách mô tả khoảng ứng viên
+## 1. Two ways to describe the candidate interval
 
-Giả sử a là mảng có n phần tử, được đánh chỉ số từ 0 đến n − 1.
+Suppose a is an array of n elements, indexed from 0 to n − 1.
 
-| Quy ước | Tập chỉ số ứng viên | Độ dài | Rỗng khi | Toàn bộ mảng |
+| Convention | Candidate index set | Length | Empty when | Entire array |
 | --- | --- | --- | --- | --- |
-| Đóng [l, r] | l, l+1, ..., r | r − l + 1 nếu l ≤ r | l > r | l = 0, r = n − 1 |
-| Nửa mở [l, r) | l, l+1, ..., r−1 | r − l | l = r | l = 0, r = n |
+| Closed [l, r] | l, l+1, ..., r | r − l + 1 if l ≤ r | l > r | l = 0, r = n − 1 |
+| Half-open [l, r) | l, l+1, ..., r−1 | r − l | l = r | l = 0, r = n |
 
-**Khoảng đóng [l, r]** chứa cả hai đầu mút. Nếu chỉ còn một ứng viên thì l = r và vòng lặp vẫn phải có cơ hội xét phần tử đó. Muốn loại bỏ cả vị trí giữa ở phía phải, đặt r = mid − 1; muốn loại bỏ cả vị trí giữa ở phía trái, đặt l = mid + 1.
+**Closed interval [l, r]** contains both endpoints. When only one candidate remains, l = r, and the loop must still get a chance to inspect that element. To discard the middle position on the right side, set r = mid − 1; to discard it on the left side, set l = mid + 1.
 
-**Khoảng nửa mở [l, r)** chứa l nhưng **không chứa r**. Nếu chỉ còn một ứng viên thì r = l + 1. Khi muốn **giữ mid làm ứng viên** ở phần bên phải, đặt r = mid; khi chắc chắn mid không thể là đáp án và muốn bỏ cả phần bên trái tới mid, đặt l = mid + 1.
+**Half-open interval [l, r)** contains l but **excludes r**. When only one candidate remains, r = l + 1. When you want to **keep mid as a candidate** on the right side, set r = mid; when you are certain mid cannot be the answer and want to discard everything on the left up through mid, set l = mid + 1.
 
-Ví dụ với n = 5:
+Example with n = 5:
 
 ~~~text
-Chỉ số mảng:       0   1   2   3   4
-Khoảng đóng:      [1, 3]  -> 1, 2, 3
-Khoảng nửa mở:    [1, 4)  -> 1, 2, 3
-Khoảng đóng rỗng: [2, 1]
-Khoảng nửa mở rỗng: [2, 2)
+Array indices:      0   1   2   3   4
+Closed interval:   [1, 3]  -> 1, 2, 3
+Half-open:         [1, 4)  -> 1, 2, 3
+Empty closed:      [2, 1]
+Empty half-open:   [2, 2)
 ~~~
 
-Hai khoảng [1, 3] và [1, 4) mô tả **cùng một tập chỉ số**. Nhưng giá trị biên phải khác nhau. Khi thay đổi quy ước, mọi nơi dùng biên phải cũng phải được điều chỉnh: khởi tạo, điều kiện dừng, tính mid, cập nhật, ý nghĩa kết quả và kiểm thử.
+The two intervals [1, 3] and [1, 4) describe **the exact same set of indices**. Yet their right boundary values differ. When changing conventions, every place that touches the right boundary must be adjusted: initialization, termination condition, mid calculation, updates, meaning of the result, and tests.
 
-**Quy tắc ưu tiên:** hãy ghi rõ tập ứng viên bằng ký hiệu khoảng ngay trước vòng lặp; từ đó mới suy ra câu lệnh cập nhật. Không nên thuộc lòng một mẫu if/else mà bỏ qua ý nghĩa của khoảng.
+**Rule of thumb:** explicitly state the candidate set in interval notation right before the loop; derive the update statements from it. Never memorize an if/else template without understanding what the interval means.
 
-## 2. Trường hợp đơn giản: tìm một giá trị bằng x
+## 2. Simple case: finding a value equal to x
 
-Giả sử mảng a **đã sắp xếp không giảm**: a[i] ≤ a[i+1]. Mục tiêu là tìm **một vị trí bất kỳ** chứa x; nếu không có trả −1. Đây là **exact match**, khác bài toán tìm vị trí đầu tiên có giá trị ≥ x khi xuất hiện các phần tử trùng nhau.
+Suppose array a **is sorted nondecreasingly**: a[i] ≤ a[i+1]. The goal is to find **any position** containing x; if absent, return −1. This is **exact match**, different from finding the first position with value ≥ x when duplicates appear.
 
-### 2.1. Khoảng đóng [left, right]
+### 2.1. Closed interval [left, right]
 
-Khởi tạo left = 0, right = n − 1. Khi left ≤ right thì khoảng vẫn có ít nhất một ứng viên.
+Initialize left = 0, right = n − 1. While left ≤ right, the interval has at least one candidate.
 
 ~~~text
 left = 0
@@ -57,15 +57,15 @@ while left <= right:
 return -1
 ~~~
 
-Khi a[mid] < x, vì mảng đã sắp xếp, mọi chỉ số ≤ mid đều chứa giá trị < x; có thể bỏ hẳn phần ấy. Khi a[mid] > x, mọi chỉ số ≥ mid đều chứa giá trị > x; có thể bỏ hẳn phần ấy. Vì mid **đã được kiểm tra không bằng x**, cả hai nhánh đều loại bỏ mid.
+When a[mid] < x, because the array is sorted, all indices ≤ mid hold values < x; that whole part can be discarded. When a[mid] > x, all indices ≥ mid hold values > x; that whole part can be discarded. Since mid **has already been checked not equal to x**, both branches discard mid.
 
-Với n = 0, right = −1, vòng lặp không chạy và kết quả là −1. Với một phần tử, left = right = 0 nên điều kiện **left ≤ right** vẫn cho phép kiểm tra phần tử duy nhất.
+With n = 0, right = −1, the loop does not run and the result is −1. With one element, left = right = 0, so the condition **left ≤ right** still allows checking the sole element.
 
-**Lưu ý:** nếu có nhiều phần tử bằng x, đoạn mã có thể trả bất kỳ chỉ số khớp nào được gặp trước. Nó không cam kết vị trí khớp đầu tiên.
+**Note:** if multiple elements equal x, this snippet may return whichever matching index is hit first. It does not guarantee the first matching index.
 
-### 2.2. Khoảng nửa mở [left, right)
+### 2.2. Half-open interval [left, right)
 
-Khởi tạo left = 0, right = n và lặp khi left < right.
+Initialize left = 0, right = n and loop while left < right.
 
 ~~~text
 left = 0
@@ -83,48 +83,48 @@ while left < right:
 return -1
 ~~~
 
-Ở nhánh a[mid] > x, đặt right = mid, nên khoảng mới là [left, mid); **mid không còn thuộc tập ứng viên** dù không viết mid − 1. Đây là hệ quả của định nghĩa đầu phải không bao gồm. Vì mid < right trong mọi lần lặp, kích thước khoảng giảm. Khi a[mid] < x, bỏ mid và mọi vị trí bên trái bằng left = mid + 1.
+In the a[mid] > x branch, setting right = mid makes the new interval [left, mid); **mid is no longer in the candidate set** even without writing mid − 1. This follows from the exclusive right endpoint. Since mid < right in every iteration, the interval size shrinks. When a[mid] < x, discard mid and everything to its left with left = mid + 1.
 
-Hai phiên bản tìm đúng cùng loại kết quả, nhưng phép cập nhật biên phải khác nhau. Với mảng chưa sắp xếp, kết luận “có thể loại cả nửa khoảng” không hợp lệ.
+Both versions find the exact same kind of result, though their right-boundary update differs. On an unsorted array, concluding "we can discard half the interval" is invalid.
 
-## 3. Tìm ranh giới quan trọng hơn tìm một phần tử
+## 3. Finding boundaries matters more than finding one element
 
-Trong nhiều bài, câu hỏi thực tế không phải “có x hay không?” mà là:
+In many problems, the real question is not "does x exist?" but rather:
 
-- **lower_bound(x):** vị trí đầu tiên có a[i] ≥ x.
-- **upper_bound(x):** vị trí đầu tiên có a[i] > x.
-- **last_less(x):** vị trí cuối cùng có a[i] < x.
-- **last_less_or_equal(x):** vị trí cuối cùng có a[i] ≤ x.
+- **lower_bound(x):** first position with a[i] ≥ x.
+- **upper_bound(x):** first position with a[i] > x.
+- **last_less(x):** last position with a[i] < x.
+- **last_less_or_equal(x):** last position with a[i] ≤ x.
 
-Với mảng sắp xếp, các vị trí thỏa bất đẳng thức tạo thành **một đoạn liên tiếp**. Có thể tìm ranh giới giữa hai nhóm mà không cần duyệt toàn bộ.
+In a sorted array, the positions satisfying an inequality form **a contiguous segment**. We can locate the boundary between two groups without scanning the whole array.
 
-Quy ước trả về:
-- Nếu không có vị trí thỏa điều kiện **đầu tiên**, trả **n**, là vị trí chèn ngay sau phần tử cuối.
-- Nếu không có vị trí thỏa điều kiện **cuối cùng**, trả **−1**, là vị trí giả ngay trước phần tử đầu.
-- Cả −1 và n là **giá trị chỉ số biên logic**, không được dùng trực tiếp để truy cập a[−1] hoặc a[n].
+Return conventions:
+- If no position satisfies a **first** condition, return **n**, the insertion position right after the last element.
+- If no position satisfies a **last** condition, return **−1**, the virtual position right before the first element.
+- Both −1 and n are **logical boundary index values**; never use them directly to access a[−1] or a[n].
 
-Lấy a = [1, 2, 2, 2, 5] và x = 2:
+Take a = [1, 2, 2, 2, 5] and x = 2:
 
 ~~~text
-Chỉ số:           0   1   2   3   4
-Giá trị:          1   2   2   2   5
-a[i] < 2:        Đ   S   S   S   S
-a[i] >= 2:       S   Đ   Đ   Đ   Đ
-a[i] <= 2:       Đ   Đ   Đ   Đ   S
-a[i] > 2:        S   S   S   S   Đ
+Index:            0   1   2   3   4
+Value:            1   2   2   2   5
+a[i] < 2:         T   F   F   F   F
+a[i] >= 2:        F   T   T   T   T
+a[i] <= 2:        T   T   T   T   F
+a[i] > 2:         F   F   F   F   T
 
 lower_bound(2) = 1
 upper_bound(2) = 4
-Số lần xuất hiện của 2 = 4 - 1 = 3
-Vị trí cuối có a[i] < 2 = 1 - 1 = 0
-Vị trí cuối có a[i] <= 2 = 4 - 1 = 3
+Occurrences of 2 = 4 - 1 = 3
+Last position with a[i] < 2 = 1 - 1 = 0
+Last position with a[i] <= 2 = 4 - 1 = 3
 ~~~
 
-Điểm cốt lõi: các mệnh đề a[i] ≥ x và a[i] > x biến từ **sai sang đúng** một lần khi i tăng. Đó là điều kiện **đơn điệu** cho bài toán tìm vị trí đầu tiên thỏa predicate.
+Core point: the predicates a[i] ≥ x and a[i] > x switch from **false to true** once as i increases. That is the **monotonicity** condition for finding the first position satisfying a predicate.
 
-## 4. Lower bound bằng khoảng nửa mở
+## 4. Lower bound with a half-open interval
 
-Đặc tả: với a đã sắp xếp không giảm, tìm chỉ số nhỏ nhất i sao cho a[i] ≥ x; không tồn tại thì trả n.
+Specification: given a sorted nondecreasingly, find the smallest index i such that a[i] ≥ x; if none exists, return n.
 
 ~~~text
 left = 0
@@ -140,41 +140,41 @@ while left < right:
 return left
 ~~~
 
-### Vì sao nhánh cập nhật không giống exact match?
+### Why are the update branches different from exact match?
 
-- Nếu a[mid] < x, **mid chắc chắn không phải lời giải**. Mọi vị trí ≤ mid cũng không thể là lời giải, nên đặt left = mid + 1.
-- Nếu a[mid] ≥ x, **mid có thể chính là lời giải đầu tiên**. Ta không được loại bỏ mid. Với khoảng [left, right), đặt right = mid giữ mid như biên phải chưa vượt qua: khoảng mới là [left, mid), thoạt nhìn không chứa mid, vậy tại sao lại đúng?
+- If a[mid] < x, **mid is definitely not the solution**. All indices ≤ mid cannot be the solution either, so set left = mid + 1.
+- If a[mid] ≥ x, **mid could be the very first solution**. We must not discard mid. With [left, right), setting right = mid keeps mid as an uncrossed right boundary: the new interval is [left, mid), which at first glance excludes mid, so why is it right?
 
-Điểm cần làm rõ: phiên bản lower bound ở trên dùng [left, right) như **khoảng chứa những vị trí còn cần kiểm tra**, còn right có thể đồng thời là **ứng viên trả lời nhỏ nhất đã biết**. Nếu a[mid] ≥ x, right = mid ghi nhận mid là một cận trả lời hợp lệ. Dù mid không còn nằm trong [left, right) để kiểm tra tiếp, nó vẫn còn được giữ trong **biến right**; thuật toán chỉ tìm xem có vị trí đúng nào nhỏ hơn mid hay không. Khi left = right, trả chỉ số cận này.
+Clarification: the lower bound above uses [left, right) as **the interval of positions still needing inspection**, while `right` simultaneously serves as **the smallest known valid answer bound**. If a[mid] ≥ x, `right = mid` records mid as a valid answer bound. Although mid is no longer inside [left, right) for further checking, it is still held in the **variable `right`**; the algorithm simply checks whether there is any valid position smaller than mid. When left = right, it returns this boundary index.
 
-Một cách diễn đạt bất biến **chính xác và thuận tiện hơn**:
-1. Mọi chỉ số i < left đều có a[i] < x.
-2. Mọi chỉ số i thỏa right ≤ i < n đều có a[i] ≥ x.
+An even **cleaner and more convenient invariant formulation**:
+1. Every index i < left has a[i] < x.
+2. Every index i satisfying right ≤ i < n has a[i] ≥ x.
 3. 0 ≤ left ≤ right ≤ n.
 
-Như vậy đoạn [left, right) chính là **vùng chưa phân loại** giữa hai miền đã biết. Khi kiểm tra mid:
-- Nếu a[mid] < x, cả [left, mid] thuộc miền sai, dịch left tới mid + 1.
-- Nếu a[mid] ≥ x, cả [mid, right) thuộc miền đúng, kéo right về mid.
+Thus [left, right) is the **unclassified region** between two known regions. When checking mid:
+- If a[mid] < x, all of [left, mid] belongs to the false region, so advance left to mid + 1.
+- If a[mid] ≥ x, all of [mid, right) belongs to the true region, so pull right back to mid.
 
-Mỗi vòng lặp thu nhỏ khoảng chưa phân loại; bất biến vẫn đúng. Khi left = right, mọi vị trí trước left đều sai và mọi vị trí từ left tới cuối đều đúng, nên left chính là chỉ số đầu tiên thỏa điều kiện (hoặc n khi tất cả sai).
+Each iteration shrinks the unclassified interval; the invariant stays true. When left = right, every position before left is false and every position from left to the end is true, so left is the first index satisfying the condition (or n when all are false).
 
-### Theo dõi từng bước
+### Step-by-step trace
 
-Với a = [1, 2, 2, 2, 5], x = 2:
+With a = [1, 2, 2, 2, 5], x = 2:
 
-| Bước | left | right | mid | a[mid] | Cập nhật |
+| Step | left | right | mid | a[mid] | Update |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Ban đầu | 0 | 5 | – | – | Miền chưa phân loại [0, 5) |
+| Init | 0 | 5 | – | – | Unclassified region [0, 5) |
 | 1 | 0 | 5 | 2 | 2 | a[mid] ≥ 2 → right = 2 |
 | 2 | 0 | 2 | 1 | 2 | a[mid] ≥ 2 → right = 1 |
 | 3 | 0 | 1 | 0 | 1 | a[mid] < 2 → left = 1 |
-| Kết thúc | 1 | 1 | – | – | Trả 1 |
+| End | 1 | 1 | – | – | Return 1 |
 
-Dãy có nhiều phần tử bằng 2, nhưng kết quả là **vị trí đầu tiên**, không phải chỉ số bất kỳ của giá trị 2.
+The sequence has several elements equal to 2, yet the result is the **first position**, not an arbitrary index of value 2.
 
-## 5. Cùng bài toán bằng khoảng đóng
+## 5. Same problem with a closed interval
 
-Vẫn tìm lower_bound, nhưng lần này dùng khoảng chưa phân loại **[left, right]** với right = n − 1.
+Still finding `lower_bound`, but this time using the unclassified closed interval **[left, right]** with right = n − 1.
 
 ~~~text
 left = 0
@@ -190,33 +190,33 @@ while left <= right:
 return left
 ~~~
 
-Vì tất cả vị trí ≥ mid đã được xác định là có giá trị ≥ x, nhánh thứ hai có thể bỏ qua việc kiểm tra lại mid và đặt right = mid − 1. Thông tin “các vị trí từ mid trở đi đều đúng” được giữ bằng bất biến:
+Because every position ≥ mid has already been determined to have value ≥ x, the second branch can skip re-checking mid and set right = mid − 1. The fact that "positions from mid onward are true" is captured by the invariant:
 
-1. Mọi chỉ số i < left đều có a[i] < x.
-2. Mọi chỉ số i > right và i < n đều có a[i] ≥ x.
-3. 0 ≤ left ≤ right + 1 ≤ n, ngoại trừ khi right = −1 thì right + 1 = 0 vẫn hợp lệ.
+1. Every index i < left has a[i] < x.
+2. Every index i > right and i < n has a[i] ≥ x.
+3. 0 ≤ left ≤ right + 1 ≤ n, noting that when right = −1, right + 1 = 0 is still valid.
 
-Khi vòng lặp kết thúc, left = right + 1; các vị trí trước left đều sai, còn các vị trí từ left trở đi đều đúng. Do đó **return left** chính xác. Không cần lưu biến answer riêng.
+When the loop finishes, left = right + 1; positions before left are false, while positions from left onward are true. Therefore **`return left`** is exact. No separate `answer` variable is needed.
 
-Theo cùng ví dụ:
+Following the same example:
 
-| Bước | left | right | mid | a[mid] | Cập nhật |
+| Step | left | right | mid | a[mid] | Update |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Ban đầu | 0 | 4 | – | – | [0, 4] |
+| Init | 0 | 4 | – | – | [0, 4] |
 | 1 | 0 | 4 | 2 | 2 | right = 1 |
 | 2 | 0 | 1 | 0 | 1 | left = 1 |
 | 3 | 1 | 1 | 1 | 2 | right = 0 |
-| Kết thúc | 1 | 0 | – | – | Trả left = 1 |
+| End | 1 | 0 | – | – | Return left = 1 |
 
-**So sánh ngay tại nhánh đúng:**
-- Nửa mở [left, right): **right = mid**.
-- Đóng [left, right]: **right = mid − 1**.
+**Direct comparison on the true branch:**
+- Half-open [left, right): **right = mid**.
+- Closed [left, right]: **right = mid − 1**.
 
-Cả hai đều giữ đủ thông tin về đáp án. Nhưng nếu dùng **right = mid − 1** trong thuật toán nửa mở, có thể bỏ nhầm ứng viên đầu tiên; nếu dùng **right = mid** với điều kiện **left ≤ right** của khoảng đóng, có thể lặp vô hạn khi left = right = mid và điều kiện a[mid] ≥ x vẫn đúng.
+Both retain enough information about the answer. However, using **right = mid − 1** in the half-open algorithm can accidentally drop the first candidate; using **right = mid** with the closed-interval condition **left ≤ right** can loop infinitely when left = right = mid and a[mid] ≥ x remains true.
 
-## 6. Upper bound và các ranh giới khác
+## 6. Upper bound and other boundaries
 
-Để tìm vị trí đầu tiên có a[i] > x, chỉ cần thay điều kiện phân nhánh:
+To find the first position with a[i] > x, simply change the branching condition:
 
 ~~~text
 left = 0
@@ -232,43 +232,43 @@ while left < right:
 return left
 ~~~
 
-Đó là **upper_bound**. So sánh hai hàm:
+That is **`upper_bound`**. Comparing the two functions:
 
-| Hàm | Điều kiện làm tăng left | Kết quả |
+| Function | Condition advancing left | Result |
 | --- | --- | --- |
-| lower_bound(x) | a[mid] < x | Vị trí đầu tiên có a[i] ≥ x |
-| upper_bound(x) | a[mid] ≤ x | Vị trí đầu tiên có a[i] > x |
+| lower_bound(x) | a[mid] < x | First position with a[i] ≥ x |
+| upper_bound(x) | a[mid] ≤ x | First position with a[i] > x |
 
-Nếu mảng đã sắp xếp không giảm:
-- Số phần tử **nhỏ hơn x** = lower_bound(x).
-- Số phần tử **nhỏ hơn hoặc bằng x** = upper_bound(x).
-- Số phần tử **bằng x** = upper_bound(x) − lower_bound(x).
-- Vị trí cuối cùng có giá trị **nhỏ hơn x** = lower_bound(x) − 1.
-- Vị trí cuối cùng có giá trị **≤ x** = upper_bound(x) − 1.
-- x có xuất hiện hay không: lower_bound(x) < n **và** a[lower_bound(x)] == x, cần kiểm tra chỉ số hợp lệ trước khi truy cập.
+If the array is sorted nondecreasingly:
+- Number of elements **less than x** = lower_bound(x).
+- Number of elements **less than or equal to x** = upper_bound(x).
+- Number of elements **equal to x** = upper_bound(x) − lower_bound(x).
+- Last position with value **less than x** = lower_bound(x) − 1.
+- Last position with value **≤ x** = upper_bound(x) − 1.
+- Whether x appears: lower_bound(x) < n **and** a[lower_bound(x)] == x; check index validity before accessing.
 
-Không cần tự tạo thêm vòng tìm kiếm phức tạp cho từng biến thể nếu có thể suy ra chúng từ hai ranh giới chuẩn.
+There is no need to invent complex custom search loops for each variant if they can be derived from the two standard boundaries.
 
-### Khi nào dùng mid lệch phải?
+### When do we use a right-biased mid?
 
-Một biến thể khác duy trì đoạn đóng gồm những **ứng viên cuối cùng còn có thể đúng** và cập nhật left = mid khi mid vẫn là ứng viên. Nếu dùng mid = floor((left + right)/2) với left + 1 = right, ta có mid = left; câu lệnh left = mid **không làm biên di chuyển**, dẫn tới lặp vô hạn.
+Another variant maintains a closed segment of **final candidates that may still be true** and updates `left = mid` when mid remains a candidate. If you use `mid = floor((left + right)/2)` when `left + 1 = right`, you get `mid = left`; the statement `left = mid` **does not move the boundary**, causing an infinite loop.
 
-Để tìm **vị trí đúng cuối cùng** trong một dãy predicate dạng đúng → sai, một cách an toàn thường là tìm vị trí **sai đầu tiên**, rồi trừ 1. Nếu bắt buộc dùng khuôn **left = mid** để giữ mid, hãy chọn **mid nghiêng phải**:
+To find the **last true position** in a true → false predicate sequence, a safe approach is usually to find the **first false** position and subtract 1. If you must use the **`left = mid`** template to retain mid, choose the **right-biased mid**:
 
 ~~~text
 mid = left + (right - left + 1) / 2
 ~~~
 
-và phải xác định bất biến lẫn điều kiện kết thúc tương ứng. Công thức này không thay thế được việc chứng minh: nó chỉ bảo đảm mid > left khi left < right, nhờ đó nhánh left = mid tiến lên. Với bài học cơ bản, suy ra ranh giới cuối từ lower_bound/upper_bound thường dễ hiểu và ít sai hơn.
+and you must define the corresponding invariant and termination condition. This formula is no substitute for a proof: it merely ensures `mid > left` when `left < right`, so the `left = mid` branch makes progress. For foundational lessons, deriving the last boundary from `lower_bound`/`upper_bound` is usually easier to understand and less error-prone.
 
-## 7. Java 17: hai quy ước, hai ranh giới và kiểm thử đối chiếu
+## 7. Java 17: two conventions, two boundaries, and differential testing
 
-Chương trình dưới đây có:
-- Lower bound bằng **khoảng nửa mở**.
-- Lower bound bằng **khoảng đóng**.
-- Upper bound bằng **khoảng nửa mở**.
-- Tìm một vị trí bằng x bằng **khoảng đóng**.
-- Lời giải tuyến tính làm **chuẩn đối chiếu** trên nhiều mảng nhỏ đã sắp xếp.
+The program below includes:
+- Lower bound using a **half-open interval**.
+- Lower bound using a **closed interval**.
+- Upper bound using a **half-open interval**.
+- Finding any position equal to x using a **closed interval**.
+- Linear solutions as a **reference oracle** across many small sorted arrays.
 
 ~~~java
 import java.util.Arrays;
@@ -368,7 +368,7 @@ public class BinarySearchIntervalsDemo {
         }
     }
 
-    // Sinh mọi mảng không giảm độ dài 0..4 trên {-1, 0, 1}.
+    // Generate all nondecreasing arrays of length 0..4 over {-1, 0, 1}.
     static void enumerateSorted(int[] a, int index, int minDigit) {
         if (index == a.length) {
             verifyArray(a);
@@ -411,14 +411,14 @@ public class BinarySearchIntervalsDemo {
 }
 ~~~
 
-Lưu vào **BinarySearchIntervalsDemo.java**, sau đó chạy:
+Save to **BinarySearchIntervalsDemo.java**, then run:
 
 ~~~bash
 javac BinarySearchIntervalsDemo.java
 java BinarySearchIntervalsDemo
 ~~~
 
-Kết quả chính xác:
+Exact output:
 
 ~~~text
 a=[1, 2, 2, 2, 5]
@@ -432,95 +432,95 @@ emptyLower=0
 checked=175
 ~~~
 
-**Vì sao có 175 lần đối chiếu?** Với mỗi độ dài n từ 0 đến 4, số mảng không giảm trên ba giá trị −1, 0, 1 là C(n + 2, 2), lần lượt bằng 1, 3, 6, 10, 15. Tổng có 35 mảng. Mỗi mảng được thử với 5 truy vấn x từ −2 đến 2, nên **35 × 5 = 175** phép đối chiếu. Cả hai cách cài lower bound và cách cài upper bound được so với kết quả quét tuyến tính độc lập.
+**Why 175 checks?** For each length n from 0 to 4, the number of nondecreasing arrays over three values −1, 0, 1 is C(n + 2, 2), equal to 1, 3, 6, 10, 15 respectively. That totals 35 arrays. Each array is tested with 5 queries x from −2 to 2, giving **35 × 5 = 175** checks. Both lower-bound implementations and the upper-bound implementation are compared against independent linear scans.
 
-Kiểm thử vét cạn nhỏ này phát hiện nhiều lỗi biên nhưng chỉ bao phủ miền hữu hạn đã sinh. Bằng chứng cho mọi mảng hợp lệ vẫn phải dựa vào **bất biến**, việc thu hẹp khoảng sau mỗi vòng lặp và tính chất sắp xếp của đầu vào.
+This small exhaustive test catches many boundary errors, yet covers only the finite generated domain. The proof for all valid arrays must still rely on the **invariant**, interval shrinkage on every iteration, and the sortedness of the input.
 
-Trong ví dụ, phép thử exact(5) chỉ có một vị trí khớp nên trả 4; exact(4) không tồn tại nên trả −1. Đối với x = 2, đừng kỳ vọng exactClosed luôn trả 1: đó là bài toán **tìm một vị trí khớp**, khác với lower bound.
+In the example, `exact(5)` has only one matching position so it returns 4; `exact(4)` is absent so it returns −1. For x = 2, do not expect `exactClosed` to always return 1: that is the **find one matching position** problem, different from lower bound.
 
-## 8. Trường hợp biên quyết định tính đúng đắn
+## 8. Boundary cases that determine correctness
 
-Với mảng a đã sắp xếp không giảm:
+Given array a sorted nondecreasingly:
 
-| Đầu vào | lower_bound | upper_bound | Điều cần kiểm tra |
+| Input | lower_bound | upper_bound | What to verify |
 | --- | ---: | ---: | --- |
-| a = [], x = 7 | 0 | 0 | Không truy cập a[0] khi rỗng |
-| a = [5], x = 4 | 0 | 0 | Đầu vào có một phần tử lớn hơn x |
-| a = [5], x = 5 | 0 | 1 | Phân biệt ≥ và > |
-| a = [5], x = 6 | 1 | 1 | Trả n khi không có giá trị thỏa |
-| a = [2, 2, 2], x = 2 | 0 | 3 | Toàn bộ phần tử trùng |
-| a = [1, 3], x = 2 | 1 | 1 | Vị trí chèn dù không có x |
-| a = [-4, -1, 3], x = -2 | 1 | 1 | Có số âm, vẫn sắp xếp đúng |
-| a = [1, 2, 2, 2, 5], x = 2 | 1 | 4 | Nhiều giá trị bằng x |
-| a = [1, 2, 2, 2, 5], x = 9 | 5 | 5 | Biên trả về bằng n |
+| a = [], x = 7 | 0 | 0 | Do not access a[0] when empty |
+| a = [5], x = 4 | 0 | 0 | Single-element input greater than x |
+| a = [5], x = 5 | 0 | 1 | Distinguish ≥ and > |
+| a = [5], x = 6 | 1 | 1 | Return n when no element qualifies |
+| a = [2, 2, 2], x = 2 | 0 | 3 | All elements duplicate |
+| a = [1, 3], x = 2 | 1 | 1 | Insertion point even when x is absent |
+| a = [-4, -1, 3], x = -2 | 1 | 1 | Negative numbers, still sorted properly |
+| a = [1, 2, 2, 2, 5], x = 2 | 1 | 4 | Multiple values equal to x |
+| a = [1, 2, 2, 2, 5], x = 9 | 5 | 5 | Boundary return equal to n |
 
-Một số kiểm thử đặc biệt quan trọng:
-- **Chỉ còn một ứng viên:** khoảng đóng có left = right; khoảng nửa mở có right = left + 1. Cần chắc chắn vòng lặp vẫn xử lý đúng trường hợp này.
-- **Mảng rỗng:** khoảng đóng ban đầu [0, −1] rỗng; nửa mở [0, 0) rỗng.
-- **Không có giá trị thỏa predicate:** lower_bound và upper_bound đều có thể trả n. Không được lấy a[n].
-- **Tất cả giá trị thỏa predicate:** cận đầu là 0. Không được lấy a[−1] khi tính vị trí trước đó.
-- **Giá trị trùng:** là bài thử tốt nhất để phân biệt điều kiện < và ≤.
-- **Dữ liệu có cực trị int:** so sánh trực tiếp a[mid] với x không cần trừ hai giá trị, tránh tràn số do cách viết comparator bằng hiệu.
+Several particularly important tests:
+- **Only one candidate left:** closed interval has left = right; half-open has right = left + 1. Make sure the loop still handles this case properly.
+- **Empty array:** initial closed interval [0, −1] is empty; half-open [0, 0) is empty.
+- **No value satisfies predicate:** `lower_bound` and `upper_bound` can both return n. Do not read a[n].
+- **All values satisfy predicate:** the first boundary is 0. Do not read a[−1] when computing the preceding position.
+- **Duplicate values:** the best test to distinguish `<` and `≤`.
+- **Data with extreme `int` values:** compare a[mid] with x directly without subtracting two values, avoiding overflow from difference-based comparators.
 
-Nếu đề bài đảm bảo n ≥ 1, mảng rỗng không phải đầu vào hợp lệ trong **đặc tả ấy**, nhưng vẫn có thể dùng để kiểm tra tính phòng vệ của thư viện khi mong muốn hỗ trợ n = 0.
+If a problem guarantees n ≥ 1, an empty array is not a valid input under **that specification**, though it can still be used to check library defensiveness when supporting n = 0 is desired.
 
-## 9. Lỗi cập nhật hai biên phổ biến
+## 9. Common boundary-update mistakes
 
-### 9.1. Dùng điều kiện của khoảng đóng cho khoảng nửa mở
+### 9.1. Using the closed-interval condition for a half-open interval
 
-Đoạn nửa mở khởi tạo right = n; nếu vẫn lặp với left ≤ right, lúc left = right = n có thể tính mid = n rồi truy cập a[n], vượt chỉ số. Với khoảng nửa mở hãy sử dụng **left < right** trong hai thuật toán ở trên.
+A half-open segment initializes right = n; if you still loop with left ≤ right, when left = right = n you can compute mid = n and access a[n], going out of bounds. For a half-open interval, use **left < right** in the two algorithms above.
 
-### 9.2. Giữ mid ở nhánh không tiến triển
+### 9.2. Keeping mid in a non-progressing branch
 
-Giả sử đang tìm giá trị đúng đầu tiên trên [left, right) và viết right = mid − 1 khi điều kiện đúng. Khi phần tử ở mid chính là giá trị đúng đầu tiên, việc giảm thêm 1 có thể loại nhầm kết quả. Đúng phải là **right = mid**.
+Suppose you are finding the first true value on [left, right) and write right = mid − 1 when the condition is true. When the element at mid is itself the first true value, subtracting 1 can discard the answer. It must be **right = mid**.
 
-Ngược lại, với đoạn đóng [left, right] và while left ≤ right, nếu nhánh đúng đặt right = mid mà không có tình huống trả về, khi left = right = mid, right không đổi; vòng lặp không kết thúc.
+Conversely, with closed [left, right] and `while left <= right`, if the true branch sets right = mid without returning, when left = right = mid, right does not change; the loop never terminates.
 
-### 9.3. Bỏ nhầm phần tử cuối do điều kiện dừng
+### 9.3. Accidentally skipping the last element due to stopping condition
 
-Nếu dùng đoạn đóng nhưng lặp **while left < right**, lúc chỉ còn một ứng viên (left = right) vòng lặp dừng trước khi xử lý nó. Khi tìm exact match, điều này có thể trả “không tìm thấy” dù phần tử cuối đang xét bằng x.
+If using a closed segment but looping **`while left < right`**, when only one candidate remains (left = right) the loop exits before processing it. In exact match search, this can return "not found" even when that last element equals x.
 
-### 9.4. Nhầm < và ≤
+### 9.4. Confusing `<` and `≤`
 
-Với tìm lower bound, điều kiện chuyển left là **a[mid] < x**. Nếu đổi thành **a[mid] ≤ x**, thuật toán trở thành upper bound.
+For lower bound, the condition advancing left is **a[mid] < x**. Changing it to **a[mid] ≤ x** turns the algorithm into upper bound.
 
-Phản ví dụ nhỏ nhất có thể là a = [2], x = 2:
-- lower_bound đúng = 0;
-- phiên bản dùng ≤ trả 1.
+The smallest possible counterexample is a = [2], x = 2:
+- correct `lower_bound` = 0;
+- version using `≤` returns 1.
 
-### 9.5. Tính mid gây tràn số
+### 9.5. Computing mid causing overflow
 
-Viết:
+Writing:
 
 ~~~text
 mid = (left + right) / 2
 ~~~
 
-có thể tràn kiểu int khi left + right vượt Integer.MAX_VALUE. Khi 0 ≤ left ≤ right và hai biên là chỉ số hợp lệ theo miền đang xét, hãy ưu tiên:
+can overflow `int` when `left + right` exceeds `Integer.MAX_VALUE`. When `0 ≤ left ≤ right` and both boundaries are valid indices within the considered range, prefer:
 
 ~~~text
 mid = left + (right - left) / 2
 ~~~
 
-Trong binary search theo **miền giá trị** có thể bao gồm cả số âm, số dương cực lớn hoặc các đầu mút long, cần thiết kế phép tính mid không tràn ở mọi trung gian, hoặc dùng kiểu lớn hơn để tính. Công thức trên an toàn cho các biên chỉ số không âm theo ràng buộc đã nêu, không phải lời bảo đảm cho mọi cặp số nguyên bất kỳ.
+In binary search over a **value domain** that can include negative numbers, huge positive numbers, or `long` endpoints, design a midpoint calculation that does not overflow at any intermediate step, or use a wider type. The formula above is safe for nonnegative index boundaries under the stated constraints, not a blanket guarantee for any arbitrary pair of integers.
 
-### 9.6. Không chứng minh tính đơn điệu
+### 9.6. Not proving monotonicity
 
-Binary search tìm ranh giới đòi hỏi predicate có dạng sai → đúng hoặc đúng → sai theo thứ tự khảo sát. Ví dụ với mảng **chưa sắp xếp** [3, 1, 2] và điều kiện a[i] ≥ 2, dãy predicate đúng → sai → đúng, nên không có một ranh giới duy nhất để các quy tắc loại nửa khoảng hoạt động. Đây là dữ liệu vi phạm **tiền điều kiện mảng đã sắp xếp**, không phải phản ví dụ bác bỏ thuật toán trên miền đầu vào hợp lệ.
+Boundary binary search requires the predicate to follow false → true or true → false in traversal order. For example, on the **unsorted** array [3, 1, 2] and condition a[i] ≥ 2, the predicate sequence is true → false → true, so there is no single boundary for the interval-halving rules to work. This input violates the **sorted array precondition**, not a counterexample disproving the algorithm on valid inputs.
 
-## 10. Quy trình suy ra nhánh cập nhật thay vì học thuộc
+## 10. A workflow to derive update branches instead of memorizing
 
-Có thể tự thiết kế một vòng binary search bằng các câu hỏi sau:
+You can design a binary search loop from scratch using these questions:
 
-1. **Đáp án là gì?** Một phần tử bằng x, vị trí đúng đầu tiên, vị trí đúng cuối cùng, hay giá trị tối ưu?
-2. **Tập ứng viên hiện tại là gì?** Viết rõ [left, right] hay [left, right), r có được bằng n không?
-3. **Bất biến nào giữ được?** Các vị trí đã loại trái/phải phải được phân loại rõ và không thể chứa lời giải cần tìm.
-4. **Sau khi kiểm tra mid, điều gì đã chắc chắn sai?** Nếu mid không thể là đáp án, mới được bỏ mid. Nếu mid có thể là đáp án, phải giữ thông tin về nó ở biên hoặc biến answer.
-5. **Mỗi nhánh có làm khoảng hẹp lại không?** Đảm bảo điều kiện dừng được tiến gần hơn sau mỗi vòng.
-6. **Kết thúc thì left và right có quan hệ gì?** Khoảng đóng rỗng khi left = right + 1; nửa mở rỗng khi left = right. Giá trị trả về phải có ý nghĩa theo hậu điều kiện, kể cả 0, −1 hoặc n.
-7. **Thử các ca ranh giới nhỏ:** n = 0, n = 1, có trùng, không thỏa, tất cả thỏa, x ngoài hai đầu, và giá trị vừa bằng ngưỡng.
+1. **What is the answer?** An element equal to x, the first true position, the last true position, or an optimal value?
+2. **What is the current candidate set?** Write out [left, right] or [left, right); can r equal n?
+3. **What invariant holds?** Positions discarded on the left/right must be clearly classified and unable to contain the target solution.
+4. **After checking mid, what is definitely false?** Discard mid only if mid cannot be the answer. If mid can be the answer, preserve it at a boundary or in an `answer` variable.
+5. **Does every branch shrink the interval?** Ensure the stopping condition is brought closer after every iteration.
+6. **At termination, how do left and right relate?** Closed interval is empty when left = right + 1; half-open is empty when left = right. The return value must match the postcondition, including 0, −1, or n.
+7. **Trace small edge cases:** n = 0, n = 1, duplicates, none matching, all matching, x outside both ends, and value right on the threshold.
 
-Một cách đặt giả thiết phổ quát cho tìm ranh giới:
+A universal setup for boundary searching:
 
 ~~~text
 P(0), P(1), ..., P(n-1)
@@ -529,7 +529,7 @@ F, F, ..., F, T, T, ..., T
              first true
 ~~~
 
-Ta có thể dùng khuôn nửa mở:
+We can use the half-open template:
 
 ~~~text
 left = 0
@@ -545,55 +545,55 @@ while left < right:
 return left
 ~~~
 
-Nếu **không có true**, trả n; nếu **toàn true**, trả 0. Đây là một khuôn áp dụng được cho nhiều bài “tìm chỉ số đầu tiên thỏa điều kiện”, không giới hạn tìm trong mảng. Tuy nhiên **P phải đơn điệu** và việc tính P(mid) phải đúng theo đặc tả.
+If **no true exists**, return n; if **all true**, return 0. This template applies to many "find the first index satisfying a condition" problems, not limited to searching an array. However, **P must be monotonic** and computing P(mid) must conform to the specification.
 
-### Tìm kiếm nhị phân trên đáp án
+### Binary search on the answer
 
-Đôi khi mid không phải chỉ số mảng mà là một **giá trị ứng viên** cho mục tiêu tối ưu. Ví dụ cần tìm dung lượng nhỏ nhất đủ để hoàn thành công việc; P(capacity) là “có thể hoàn thành với dung lượng này”, thường có dạng false → true. Ta cũng cần xác định miền ứng viên, quy ước khoảng, tính đơn điệu và cách cập nhật mid tương tự.
+Sometimes mid is not an array index but a **candidate value** for an optimization goal. For instance, finding the minimum capacity sufficient to finish a job; P(capacity) is "can complete with this capacity", typically false → true. You similarly need to determine the candidate range, interval convention, monotonicity, and mid updates.
 
-Nhưng cận số học có thể lớn và có overflow; với bài này cần kiểm soát kiểu số và các phép tính của hàm P, nhất là phép cộng/tích của nhiều đại lượng. Không được tùy tiện thay cận phải thành max + 1 nếu max là giá trị lớn nhất của kiểu dữ liệu.
+However, numeric bounds can be huge and suffer overflow; in such problems you must control numeric types and arithmetic inside P, especially sums/products of multiple quantities. Do not blindly replace the right bound with max + 1 if max is the maximum value of the numeric type.
 
-## 11. Khi nào chọn khoảng đóng, khi nào chọn nửa mở?
+## 11. When to choose closed vs. half-open?
 
-Không có quy ước nào luôn nhanh hơn về độ phức tạp. Cả hai thu hẹp khoảng ứng viên khoảng một nửa trong mỗi bước, tốn **O(log(n + 1))** phép so sánh và O(1) bộ nhớ bổ sung cho phiên bản lặp.
+Neither convention is asymptotically faster. Both shrink the candidate interval by about half at each step, taking **O(log(n + 1))** comparisons and O(1) auxiliary space in iterative form.
 
-Khoảng đóng [l, r] dễ nhìn đối với bài **tìm một phần tử bằng x**: left = 0, right = n − 1, while left ≤ right, loại mid bằng ±1 sau khi biết không trùng. Nó cũng phù hợp khi muốn mô tả một đoạn mà cả hai đầu đều là chỉ số hợp lệ (nếu đoạn chưa rỗng).
+Closed interval [l, r] is straightforward for **finding an element equal to x**: left = 0, right = n − 1, `while left <= right`, discarding mid via ±1 after checking inequality. It also fits when describing a segment where both endpoints are valid indices (if nonempty).
 
-Khoảng nửa mở [l, r) thường tiện cho **tìm vị trí chèn/ranh giới**: left = 0, right = n, while left < right; trả left có thể bằng n. Cách này nhất quán với độ dài r − l và với nhiều API dùng phạm vi nửa mở.
+Half-open interval [l, r) is often convenient for **finding insertion points/boundaries**: left = 0, right = n, `while left < right`; returning left can equal n. This matches segment length r − l and many APIs that use half-open ranges.
 
-Nhưng quyết định quan trọng hơn là **giữ nguyên quy ước trong toàn bộ vòng lặp**. Không chuyển từ lặp với left < right sang left ≤ right hoặc từ right = mid sang right = mid − 1 chỉ vì thấy một mẫu code trên mạng.
+More importantly, **stick to one convention throughout the entire loop**. Never switch from looping with `left < right` to `left <= right`, or from `right = mid` to `right = mid − 1`, just because you saw a code snippet online.
 
-## 12. Bài tập và lời giải kiểm tra
+## 12. Exercises and verification answers
 
-**Bài 1.** Cho a = [1, 2, 2, 2, 5] và x = 2. Hãy xác định lower_bound, upper_bound, số lần xuất hiện của x và vị trí cuối cùng có giá trị < x.
+**Exercise 1.** Given a = [1, 2, 2, 2, 5] and x = 2. Determine `lower_bound`, `upper_bound`, the number of occurrences of x, and the last position with value < x.
 
-*Đáp án:* lower_bound = 1, upper_bound = 4, số lần xuất hiện = 4 − 1 = 3, vị trí cuối có giá trị < 2 là 0.
+*Answer:* `lower_bound` = 1, `upper_bound` = 4, occurrence count = 4 − 1 = 3, last position with value < 2 is 0.
 
-**Bài 2.** Trong thuật toán lower bound nửa mở, vì sao khi a[mid] ≥ x phải đặt right = mid chứ không phải right = mid − 1?
+**Exercise 2.** In the half-open lower bound algorithm, why must we set `right = mid` instead of `right = mid − 1` when `a[mid] ≥ x`?
 
-*Đáp án:* mid có thể là ranh giới đầu tiên cần tìm. Biến right đại diện cận đã biết mọi phần tử từ đó trở đi thỏa điều kiện. Đặt right = mid ghi nhận đúng cận, đồng thời tiếp tục tìm ứng viên sớm hơn; trừ 1 có thể làm mất cận đúng.
+*Answer:* mid itself may be the first boundary sought. The variable `right` represents the bound from which all elements are known to satisfy the condition. Setting `right = mid` properly records that bound while continuing to search for an earlier candidate; subtracting 1 could lose the true bound.
 
-**Bài 3.** Cho a = [4], x = 4. So sánh trạng thái kết thúc của hai biến thể lower bound.
+**Exercise 3.** Given a = [4], x = 4. Compare the termination states of the two lower-bound variants.
 
-*Đáp án:* Nửa mở khởi tạo [0, 1); kiểm tra mid = 0, đặt right = 0, kết thúc left = right = 0. Đóng khởi tạo [0, 0]; kiểm tra mid = 0, đặt right = −1, kết thúc left = 0, right = −1. Cả hai trả 0.
+*Answer:* Half-open starts at [0, 1); checks mid = 0, sets right = 0, ends with left = right = 0. Closed starts at [0, 0]; checks mid = 0, sets right = −1, ends with left = 0, right = −1. Both return 0.
 
-**Bài 4.** Cho a = [1, 3, 5], x = 4. Tại sao lower_bound là 2 dù a[2] không bằng 4?
+**Exercise 4.** Given a = [1, 3, 5], x = 4. Why is `lower_bound` equal to 2 even though `a[2]` is not 4?
 
-*Đáp án:* Đây là vị trí đầu tiên chứa giá trị ≥ 4 (a[2] = 5), đồng thời là vị trí chèn 4 mà không phá thứ tự. Lower bound không đòi hỏi phần tử phải bằng x.
+*Answer:* That is the first position holding a value ≥ 4 (`a[2] = 5`), and also the insertion position for 4 without breaking order. Lower bound does not require the element to equal x.
 
-**Bài 5.** Một vòng lặp dùng left = 0, right = n − 1, while left ≤ right; khi điều kiện tại mid đúng thì right = mid. Hãy tìm dữ liệu nhỏ khiến vòng lặp không tiến triển.
+**Exercise 5.** A loop uses left = 0, right = n − 1, `while left <= right`; when the condition at mid is true, it sets `right = mid`. Find a small input where the loop makes no progress.
 
-*Đáp án:* Với a = [5] và x = 5 trong bài lower bound, left = right = mid = 0, a[mid] ≥ x, right vẫn 0; vòng lặp không thay đổi. Với khoảng đóng phải đặt right = mid − 1.
+*Answer:* With a = [5] and x = 5 in lower bound, left = right = mid = 0, a[mid] ≥ x, right stays 0; the loop never changes. With a closed interval, we must set `right = mid − 1`.
 
-**Bài 6.** Hãy tự viết upper bound trên khoảng đóng và xác minh với a = [], [2], [2, 2] và a = [1, 2, 2, 3].
+**Exercise 6.** Write upper bound on a closed interval yourself and verify with a = [], [2], [2, 2], and a = [1, 2, 2, 3].
 
-*Định hướng:* Khởi tạo left = 0, right = n − 1; khi a[mid] ≤ x thì left = mid + 1; ngược lại right = mid − 1; trả left. Điều kiện này tìm vị trí đầu tiên có a[i] > x.
+*Hint:* Initialize left = 0, right = n − 1; when `a[mid] <= x`, set `left = mid + 1`; otherwise `right = mid − 1`; return `left`. This condition finds the first position with `a[i] > x`.
 
-## Ghi nhớ
+## Key takeaways
 
-- **Khoảng đóng [left, right]:** thường khởi tạo [0, n − 1], lặp với **left ≤ right**, loại mid ở phải bằng **right = mid − 1**.
-- **Khoảng nửa mở [left, right):** thường khởi tạo [0, n), lặp với **left < right**, khi mid nằm phía đúng của ranh giới thì dùng **right = mid**.
-- Khi điều kiện tại mid chắc chắn sai đối với ranh giới đầu tiên, đặt **left = mid + 1**.
-- **Lower bound** dùng điều kiện **a[mid] < x** để dịch trái; **upper bound** dùng **a[mid] ≤ x**.
-- Kiểm tra tính đơn điệu, bất biến, tiến triển và ca rỗng/một phần tử/trùng/không tìm thấy trước khi tin vào một công thức cập nhật hai biên.
-- Giá trị trả về 0, −1 hoặc n có thể là **biên logic hợp lệ**; phải kiểm tra phạm vi trước khi truy cập mảng.
+- **Closed interval [left, right]:** usually initialized as [0, n − 1], loops with **left ≤ right**, discards mid on the right via **right = mid − 1**.
+- **Half-open interval [left, right):** usually initialized as [0, n), loops with **left < right**, and when mid is on the true side of the boundary uses **right = mid**.
+- When the condition at mid definitely fails for the first boundary, set **left = mid + 1**.
+- **Lower bound** uses **a[mid] < x** to move left; **upper bound** uses **a[mid] ≤ x**.
+- Verify monotonicity, invariant, progress, and empty/single-element/duplicate/not-found cases before trusting a boundary-update formula.
+- Return values 0, −1, or n can be **valid logical boundaries**; always check bounds before accessing the array.

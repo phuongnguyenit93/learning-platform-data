@@ -1,109 +1,109 @@
-# Thanh ghi, cache và tháp phân cấp bộ nhớ
+# Registers, Caches, and the Memory Hierarchy
 
-## 1. Vì sao một phép đọc dữ liệu có thể nhanh hoặc chậm rất khác nhau?
+## 1. Why can two data reads be dramatically faster or slower?
 
-Xét hai chương trình cùng tính tổng một triệu số nguyên. Cả hai đều có thể thực hiện số phép cộng gần như nhau, nhưng thời gian thực tế lại khác nhau rõ rệt nếu một chương trình đọc dữ liệu **liên tiếp** còn chương trình kia truy cập **rải rác** trong vùng nhớ lớn.
+Consider two programs summing one million integers. Both may perform roughly the same number of additions, yet actual runtime differs markedly if one program reads data **sequentially** while the other accesses elements **scattered** across a large memory region.
 
-Lý do là CPU không làm việc với một “bộ nhớ” duy nhất có tốc độ đồng đều. Máy tính sử dụng **tháp phân cấp bộ nhớ** (*memory hierarchy*) gồm các tầng có quy mô, chi phí, tốc độ và chức năng khác nhau:
+The reason is that the CPU does not work with a single uniform-speed "memory". Computers use a **memory hierarchy** consisting of tiers with different sizes, costs, speeds, and functions:
 
 ~~~text
-           Gần đơn vị thực thi, dung lượng thường nhỏ
+           Closer to execution units, typically smaller
                          +-----------------+
-                         | Thanh ghi CPU   |
-                         +-----------------+
-                                 |
-                         +-----------------+
-                         | Cache L1        |
+                         | CPU Registers   |
                          +-----------------+
                                  |
                          +-----------------+
-                         | Cache L2        |
+                         | L1 Cache        |
                          +-----------------+
                                  |
                          +-----------------+
-                         | Cache L3 / LLC  |
+                         | L2 Cache        |
                          +-----------------+
                                  |
                          +-----------------+
-                         | RAM chính       |
+                         | L3 / LLC Cache  |
+                         +-----------------+
+                                 |
+                         +-----------------+
+                         | Main RAM        |
                          +-----------------+
                                  |
                          +-----------------+
                          | SSD / HDD       |
                          +-----------------+
-           Xa CPU hơn, dung lượng thường lớn hơn
+           Farther from CPU, typically larger capacity
 ~~~
 
-Đây là **sơ đồ khái niệm**, không phải cam kết mọi CPU có đúng ba cấp cache, mọi cấp luôn được tra cứu theo cùng thứ tự, hoặc SSD/HDD được CPU đọc trực tiếp như RAM. Trên nhiều hệ thống, CPU còn có cache chỉ lệnh và cache dữ liệu riêng, các cache dùng chung, bộ đệm ghi, TLB, bộ nhớ đồ họa và cơ chế phân trang/phục hồi dữ liệu từ lưu trữ.
+This is a **conceptual diagram**, not a guarantee that every CPU has exactly three cache levels, that every level is always queried in the same strict order, or that SSD/HDD is read directly by the CPU like RAM. On many systems, CPUs also have separate instruction and data caches, shared caches, write buffers, TLBs, graphics memory, and paging/restoration mechanisms from storage.
 
-Bài thuộc chương **Máy tính và thực thi** của module **COMPUTER_SCIENCE_FUNDAMENTALS**. Chủ đề kết nối tư duy thuật toán, cấu trúc dữ liệu và phân tích chi phí với cách chương trình thật vận hành trên CPU, hệ điều hành, mạng, cơ sở dữ liệu và những bài toán xử lý dữ liệu.
+This lesson belongs to the **Computers and Execution** chapter of the **COMPUTER_SCIENCE_FUNDAMENTALS** module. The topic connects algorithmic thinking, data structures, and cost analysis with how real programs run on CPUs, operating systems, networks, databases, and data-processing workloads.
 
-### 1.1. Những câu hỏi bài học giải đáp
+### 1.1. Questions this lesson answers
 
-- Thanh ghi có khác biến trong ngôn ngữ lập trình như thế nào?
-- Vì sao CPU cần L1, L2, L3 trong khi đã có RAM?
-- *Cache hit*, *cache miss*, *cache line* và *locality* nghĩa là gì?
-- Hai thuật toán có cùng độ phức tạp O(n) có thể khác nhau về tốc độ ra sao?
-- *Latency* khác *bandwidth* như thế nào?
-- Tại sao nhiều lõi có thể tranh chấp cùng một cache line dù cập nhật hai biến khác nhau?
-- TLB, địa chỉ ảo, page fault và page cache của hệ điều hành nằm ở đâu trong bức tranh?
-- Khi nào nên chọn mảng, danh sách liên kết, chia khối dữ liệu hoặc thay layout cấu trúc?
-- Làm thế nào kiểm tra một giả thuyết tối ưu cache mà không tự đánh lừa bằng benchmark?
+- How do registers differ from variables in programming languages?
+- Why does a CPU need L1, L2, and L3 caches when it already has RAM?
+- What do *cache hit*, *cache miss*, *cache line*, and *locality* mean?
+- How can two algorithms with the same O(n) complexity differ in speed?
+- How does *latency* differ from *bandwidth*?
+- Why can multiple cores contend on the same cache line even when updating two different variables?
+- Where do TLBs, virtual addresses, page faults, and the OS page cache fit in the picture?
+- When should we choose arrays, linked lists, data blocking, or changed struct layouts?
+- How do we test a cache optimization hypothesis without misleading ourselves with flawed benchmarks?
 
-### 1.2. Mục tiêu sau bài học
+### 1.2. Goals after this lesson
 
-Người học có thể:
+Learners will be able to:
 
-1. Phân biệt **thanh ghi, cache CPU, RAM và lưu trữ bền vững**.
-2. Giải thích vai trò của **dung lượng, độ trễ, băng thông và tính cục bộ truy cập**.
-3. Mô phỏng tra cứu một cache đơn giản bằng **tag, index, offset**, nhận biết hit/miss.
-4. Tính **thời gian truy cập trung bình giả định** bằng một mô hình đơn giản.
-5. Đọc ví dụ **truy cập mảng theo hàng/cột**, **pointer chasing** và **blocking/tiling**.
-6. Phân biệt **cache coherence** với **đồng bộ hóa chương trình**.
-7. Mô tả **TLB, page fault, page cache, NUMA** ở mức khái niệm.
-8. Thiết kế phép đo hiệu năng đáng tin cậy trước khi kết luận thuật toán nào nhanh hơn.
+1. Distinguish **registers, CPU caches, RAM, and persistent storage**.
+2. Explain the roles of **capacity, latency, bandwidth, and access locality**.
+3. Simulate lookups in a simple cache using **tag, index, and offset**, identifying hits/misses.
+4. Compute **hypothetical average memory access time** using a simple model.
+5. Read examples of **row-wise vs. column-wise array traversal**, **pointer chasing**, and **blocking/tiling**.
+6. Distinguish **cache coherence** from **program synchronization**.
+7. Describe **TLB, page faults, page cache, and NUMA** conceptually.
+8. Design trustworthy performance measurements before concluding which algorithm is faster.
 
-## 2. Một tháp phân cấp: nhanh, nhỏ, đắt và chậm, lớn, rẻ
+## 2. A hierarchy: fast, small, expensive vs. slow, large, cheap
 
-Không có một loại bộ nhớ nào đồng thời tối ưu được mọi yếu tố: **tốc độ, dung lượng, giá thành mỗi bit, điện năng, khả năng lưu bền và khoảng cách vật lý**.
+No single memory technology simultaneously optimizes every factor: **speed, capacity, cost per bit, power consumption, persistence, and physical distance**.
 
-Thông thường các tầng gần CPU có dung lượng nhỏ hơn nhưng thời gian truy cập nhanh hơn; các tầng thấp hơn có dung lượng lớn và chi phí mỗi byte thấp hơn, đổi lại phải chấp nhận độ trễ cao hơn.
+Typically, tiers closer to the CPU have smaller capacity yet faster access times; lower tiers have larger capacity and lower cost per byte, in exchange for higher latency.
 
-| Tầng | Vai trò phổ biến | Tính chất chủ đạo |
+| Tier | Common role | Dominant properties |
 | --- | --- | --- |
-| **Thanh ghi (register)** | Giữ toán hạng, kết quả trung gian, địa chỉ, trạng thái CPU | Rất gần đơn vị thực thi; số lượng/khả năng truy cập hữu hạn |
-| **L1 cache** | Lưu một phần dữ liệu và/hoặc lệnh đang dùng gần đây | Nhỏ, ưu tiên độ trễ thấp; thường gần mỗi lõi |
-| **L2 cache** | Lưu tập dữ liệu lớn hơn L1 | Dung lượng thường lớn hơn, độ trễ thường cao hơn L1 |
-| **L3 / LLC** | Tầng cache lớn hơn, có thể dùng chung nhiều lõi | Giúp giảm truy cập RAM; kiến trúc chia sẻ tùy CPU |
-| **RAM / DRAM** | Chứa dữ liệu và mã của tiến trình đang hoạt động | Lớn hơn cache nhưng truy cập thường chậm hơn nhiều |
-| **SSD / HDD** | Lưu file, chương trình, dữ liệu bền vững | Dung lượng lớn, truy cập qua tầng lưu trữ/I/O |
-| **Lưu trữ xa** | Dữ liệu mạng, đối tượng, cơ sở dữ liệu từ xa | Thêm giao thức mạng, hàng đợi, dịch vụ và độ trễ biến thiên |
+| **Registers** | Hold operands, intermediate results, addresses, CPU state | Closest to execution units; finite count/ports |
+| **L1 cache** | Stores recently used data and/or instructions | Small, prioritizes low latency; usually close to each core |
+| **L2 cache** | Stores a larger working dataset than L1 | Typically larger capacity and higher latency than L1 |
+| **L3 / LLC** | Larger cache level, often shared across cores | Reduces RAM accesses; sharing architecture varies by CPU |
+| **RAM / DRAM** | Holds active process data and code | Larger than caches, yet accesses are much slower |
+| **SSD / HDD** | Stores files, programs, persistent data | Large capacity, accessed through storage/I/O layers |
+| **Remote storage** | Networked data, objects, remote databases | Adds network protocols, queues, services, and variable latency |
 
-**Không có một số nanô-giây hay kích thước cố định đúng cho mọi loại máy.** Một số CPU di động, máy chủ, GPU, CPU nhúng hoặc kiến trúc mới có tổ chức rất khác. Khi tối ưu cho một máy cụ thể, cần dựa trên tài liệu phần cứng và số đo phù hợp.
+**No single nanosecond figure or fixed size applies to every machine.** Mobile CPUs, servers, GPUs, embedded CPUs, or newer architectures vary widely. When optimizing for a specific machine, consult hardware documentation and appropriate measurements.
 
-### 2.1. Một phép đọc có thể được phục vụ ở nhiều tầng
+### 2.1. A read may be served from multiple tiers
 
-Giả sử CPU cần giá trị `a[i]`:
+Suppose the CPU needs the value `a[i]`:
 
-1. CPU xác định địa chỉ hiệu dụng từ biểu thức truy cập.
-2. Phần cứng tra cứu nơi chứa dữ liệu, có thể bao gồm L1 và các tầng cache thấp hơn.
-3. Nếu đã có bản sao hợp lệ gần CPU, dữ liệu được cung cấp mà không cần truy cập RAM.
-4. Nếu thiếu ở những tầng cache phù hợp, yêu cầu có thể đi tới DRAM.
-5. Nếu trang địa chỉ ảo chưa ở trạng thái có thể truy cập, hệ điều hành có thể phải xử lý page fault; trong một số trường hợp dữ liệu còn phải được nạp từ lưu trữ.
+1. The CPU computes the effective address from the access expression.
+2. Hardware looks up where the data lives, potentially checking L1 and lower cache levels.
+3. If a valid copy is already close to the CPU, data is supplied without accessing RAM.
+4. If absent in appropriate cache levels, the request may go to DRAM.
+5. If the virtual address page is not yet accessible, the OS may have to handle a page fault; in some cases data must be loaded from storage.
 
-Không phải mọi bước trên xảy ra **tuần tự một cách đơn giản** trong CPU hiện đại. Bộ xử lý có thể thực thi ngoài thứ tự, gửi nhiều yêu cầu bộ nhớ đồng thời, dự đoán, tiền nạp và sử dụng buffer. Tuy vậy, mô hình tầng giúp hiểu tại sao **cùng một lệnh tải dữ liệu** có chi phí phụ thuộc vị trí và trạng thái dữ liệu.
+Not all steps happen **strictly sequentially in a simple way** inside modern CPUs. Processors can execute out of order, issue multiple concurrent memory requests, speculate, prefetch, and use buffers. Nevertheless, the tiered model explains why **the exact same load instruction** has a cost depending on data location and state.
 
-### 2.2. Tháp phân cấp che giấu khác biệt tốc độ
+### 2.2. The hierarchy hides speed disparities
 
-Một mục tiêu quan trọng là tạo cảm giác cho chương trình rằng có thể truy cập **một không gian địa chỉ lớn**, trong khi phần cứng tự giữ những phần dữ liệu được dùng nhiều ở tầng nhanh. Khi tập dữ liệu có tính cục bộ tốt, một cache nhỏ có thể phục vụ phần lớn truy cập.
+A major goal is creating the illusion for programs that they can access **a large address space**, while hardware keeps hot subsets of data in fast tiers. When a dataset has good locality, a small cache can serve most accesses.
 
-Nếu mọi lần đọc đều phải đi thẳng tới RAM hoặc SSD, CPU có thể phải chờ rất nhiều, làm giảm mức độ sử dụng các đơn vị tính toán.
+If every read went straight to RAM or SSD, the CPU would spend huge amounts of time waiting, reducing utilization of compute units.
 
-## 3. Thanh ghi CPU: nơi toán hạng và trạng thái thực thi được sử dụng
+## 3. CPU registers: where operands and execution state are used
 
-**Thanh ghi (register)** là những ô lưu trữ nằm trong kiến trúc thực thi của CPU. Chúng được dùng để giữ số, địa chỉ, bit trạng thái, dữ liệu vector và kết quả trung gian phục vụ các lệnh.
+**Registers** are storage cells inside the CPU's execution architecture. They hold numbers, addresses, status bits, vector data, and intermediate results for instructions.
 
-Ví dụ giả lập:
+Simulated example:
 
 ~~~text
 R1 = 7
@@ -112,20 +112,20 @@ R3 = R1 + R2
 => R3 = 12
 ~~~
 
-Đây là **mã minh họa**, không phải tập lệnh chính thức của một CPU nào. Ý tưởng là một phép cộng có thể lấy các toán hạng từ thanh ghi và ghi kết quả về một thanh ghi.
+This is **illustrative code**, not the official instruction set of any specific CPU. The idea is that an addition can take operands from registers and write the result back to a register.
 
-### 3.1. Thanh ghi kiến trúc và thanh ghi vật lý
+### 3.1. Architectural registers vs. physical registers
 
-Một bộ xử lý thường phân biệt:
+Processors typically distinguish:
 
-- **Thanh ghi kiến trúc (architectural registers):** những thanh ghi mà tập lệnh ISA định nghĩa và chương trình mã máy có thể nhắc đến theo quy tắc kiến trúc.
-- **Thanh ghi vật lý (physical registers):** tài nguyên nội bộ mà vi kiến trúc có thể dùng để triển khai thực thi, đặc biệt với *register renaming*.
-- **Thanh ghi chuyên biệt:** ví dụ con trỏ lệnh/program counter, con trỏ ngăn xếp hoặc thanh ghi trạng thái theo kiến trúc.
-- **Thanh ghi vector/SIMD:** giữ một nhóm phần tử để thực hiện các thao tác song song trên dữ liệu trong một lệnh, tùy ISA.
+- **Architectural registers:** registers defined by the ISA that machine-code programs can name per architectural rules.
+- **Physical registers:** internal resources the microarchitecture uses to carry out execution, especially with *register renaming*.
+- **Special-purpose registers:** e.g., instruction pointer / program counter, stack pointer, or status register per architecture.
+- **Vector/SIMD registers:** hold a group of elements to execute data-parallel operations in a single instruction, depending on ISA.
 
-Đừng lấy số lượng thanh ghi nhìn thấy trong assembly để khẳng định đó là **toàn bộ** ô lưu vật lý mà CPU có.
+Do not take the number of registers visible in assembly as **all** physical storage cells inside the CPU.
 
-### 3.2. Biến ở ngôn ngữ cấp cao không đồng nghĩa một thanh ghi
+### 3.2. High-level language variables are not synonymous with registers
 
 ~~~c
 int a = 7;
@@ -133,18 +133,18 @@ int b = 5;
 int result = a + b;
 ~~~
 
-Tùy trình biên dịch, mức tối ưu và ngữ cảnh, `a`, `b`, `result` có thể:
+Depending on the compiler, optimization level, and context, `a`, `b`, `result` might:
 
-- Được giữ trong thanh ghi.
-- Có vùng lưu trữ ở stack hoặc nơi khác.
-- Bị thay bằng hằng số hoặc kết quả tính trực tiếp.
-- Không có ô lưu vật lý riêng trong phiên bản mã máy đã tối ưu.
+- Be kept in registers.
+- Have storage on the stack or elsewhere.
+- Be replaced by constants or computed directly.
+- Have no separate physical storage in the optimized machine code.
 
-Một biến trong mã nguồn là khái niệm **ngôn ngữ**, còn thanh ghi là tài nguyên **máy thực thi**.
+A variable in source code is a **language** concept, whereas a register is an **execution machine** resource.
 
-### 3.3. Kiến trúc load/store và lệnh truy cập bộ nhớ
+### 3.3. Load/store architectures and memory-access instructions
 
-Một số ISA theo kiểu **load/store** yêu cầu dữ liệu từ bộ nhớ được nạp vào thanh ghi trước khi nhiều phép toán số học có thể sử dụng nó:
+Some **load/store** ISAs require data from memory to be loaded into registers before most arithmetic instructions can use it:
 
 ~~~text
 LOAD  R1, [address_of_a]
@@ -153,39 +153,39 @@ ADD   R3, R1, R2
 STORE [address_of_result], R3
 ~~~
 
-Các ISA khác có thể hỗ trợ những lệnh kết hợp toán hạng bộ nhớ; vi kiến trúc còn có thể phân rã lệnh thành các thao tác nội bộ. Vì vậy mô hình này giải thích **vai trò thanh ghi**, không phải mô tả chính xác mọi CPU x86/ARM/RISC-V.
+Other ISAs support instructions combining memory operands; microarchitectures can also break instructions into internal operations. Thus this model explains **the role of registers**, not an exact description of every x86/ARM/RISC-V CPU.
 
-### 3.4. Thanh ghi có nhanh vô hạn không?
+### 3.4. Are registers infinitely fast?
 
-Không. Đọc/ghi thanh ghi vẫn có chi phí phụ thuộc đường dữ liệu, cổng đọc/ghi, phụ thuộc lệnh, pipeline và kiểu toán hạng. Một số thao tác vector hoặc lệnh phụ thuộc tuần tự vẫn bị giới hạn thông lượng và độ trễ.
+No. Reading/writing registers still incurs costs depending on data paths, read/write ports, instruction dependencies, pipelines, and operand types. Vector operations or sequential dependent instructions remain bounded by throughput and latency.
 
-Mệnh đề hợp lý là: **thanh ghi là nơi làm việc rất gần đơn vị thực thi**, không phải “truy cập bằng 0 chu kỳ”.
+A sound statement is: **registers are working storage very close to execution units**, not "zero-cycle access".
 
-## 4. Vì sao thanh ghi không đủ: register pressure và spilling
+## 4. Why registers are not enough: register pressure and spilling
 
-Giả sử một vòng lặp cần giữ nhiều biến trung gian đồng thời. CPU chỉ có một lượng hữu hạn thanh ghi phù hợp, nên trình biên dịch phải phân bổ chúng.
+Suppose a loop needs to keep many intermediate variables alive simultaneously. The CPU only has a finite number of suitable registers, so the compiler must allocate them.
 
-**Register pressure** là áp lực khi số giá trị cần giữ sống đồng thời lớn so với tài nguyên thanh ghi sẵn có.
+**Register pressure** is the pressure when the number of simultaneously live values is large relative to available register resources.
 
 ### 4.1. Spilling
 
-Nếu không thể giữ tất cả giá trị trong thanh ghi, trình biên dịch có thể phải **spill** một số giá trị ra bộ nhớ tạm, thường ở vùng stack theo ABI/triển khai:
+If all values cannot fit in registers, the compiler may have to **spill** some values to temporary memory, typically on the stack per the ABI/implementation:
 
 ~~~text
-Giá trị trung gian V
+Intermediate value V
        |
-       | thiếu thanh ghi phù hợp
+       | lack of suitable registers
        v
-Lưu V xuống một vị trí stack (spill)
+Save V to a stack slot (spill)
        |
-       | cần dùng V sau đó
+       | V needed later
        v
-Nạp lại V vào thanh ghi (reload)
+Reload V into a register (reload)
 ~~~
 
-Spilling thêm thao tác bộ nhớ. Nhưng không được kết luận mỗi spill luôn buộc truy cập DRAM: vùng stack được dùng thường có thể nằm trong cache.
+Spilling adds memory operations. Yet one must not conclude every spill forces a DRAM access: the stack area used often resides in cache.
 
-### 4.2. Ví dụ trực giác
+### 4.2. Intuitive example
 
 ~~~c
 double f(double a, double b, double c, double d) {
@@ -195,35 +195,35 @@ double f(double a, double b, double c, double d) {
 }
 ~~~
 
-Đoạn mã nhỏ này thường dễ giữ giá trị trong thanh ghi, nhưng không có **bảo đảm** mọi bản dịch mã máy sẽ làm vậy.
+This small snippet easily keeps values in registers, though there is no **guarantee** every compiled output will do so.
 
-Trong một hàm có hàng trăm giá trị còn sống và nhiều biểu thức vector, khả năng spill thường đáng quan tâm hơn. Compiler có thể dùng các tối ưu như **phân tích lifetime, tái sử dụng thanh ghi, vector hóa hoặc tính lại biểu thức**.
+In a function with hundreds of live values and many vector expressions, spilling becomes much more relevant. Compilers can apply optimizations such as **lifetime analysis, register reuse, vectorization, or recomputation**.
 
-### 4.3. Ngăn xếp lời gọi và calling convention
+### 4.3. Call stack and calling conventions
 
-Khi gọi hàm, **calling convention/ABI** quy định những đối số và giá trị trả về có thể đi qua thanh ghi nào, thanh ghi nào cần giữ qua lời gọi, và khi nào cần dùng stack.
+On a function call, the **calling convention/ABI** specifies which arguments and return values pass via which registers, which registers must be preserved across calls, and when to use the stack.
 
-Không phải “mỗi tham số chắc chắn được đẩy xuống stack”. Nhiều ABI hiện đại truyền một số đối số qua thanh ghi để giảm thao tác bộ nhớ.
+It is not true that "every parameter is definitely pushed onto the stack". Many modern ABIs pass several arguments in registers to reduce memory operations.
 
-### 4.4. Liên hệ tới thiết kế thuật toán
+### 4.4. Connection to algorithm design
 
-Tách một thuật toán thành nhiều hàm nhỏ có thể giúp rõ ràng, nhưng đôi khi làm tăng chi phí gọi hàm nếu không inline. Ngược lại, cố gộp một khối quá lớn có thể tăng register pressure và làm compiler khó tối ưu.
+Splitting an algorithm into many small functions improves clarity, yet can add call overhead if not inlined. Conversely, merging a massive block into one function can raise register pressure and hinder compiler optimization.
 
-**Chưa đo thì chưa thể khẳng định** biến thể nào nhanh hơn. Hiểu thanh ghi giúp đặt giả thuyết, còn compiler output và benchmark mới giúp kiểm tra trên workload thực tế.
+**Before measuring, one cannot claim** which variant is faster. Understanding registers helps form hypotheses, while compiler output and benchmarks test them on real workloads.
 
-## 5. L1, L2, L3: những cache gần CPU
+## 5. L1, L2, L3: caches close to the CPU
 
-**Cache** là tầng lưu giữ **bản sao dữ liệu hoặc lệnh** từ một tầng khác nhằm phục vụ truy cập nhanh hơn trong tương lai.
+A **cache** is a tier holding **copies of data or instructions** from another tier to serve future accesses faster.
 
-Một cách phân chia thường gặp:
+A common breakdown:
 
-- **L1:** nhỏ, gần lõi, thường có L1D (*data cache*) và L1I (*instruction cache*) riêng.
-- **L2:** lớn hơn L1, có thể là cache thống nhất dữ liệu/lệnh tùy kiến trúc.
-- **L3 hoặc last-level cache (LLC):** thường lớn và có thể phục vụ nhiều lõi, nhưng cách chia sẻ vật lý khác nhau giữa các bộ xử lý.
+- **L1:** small, close to the core, typically split into separate L1D (*data cache*) and L1I (*instruction cache*).
+- **L2:** larger than L1, may be a unified data/instruction cache depending on architecture.
+- **L3 or last-level cache (LLC):** usually large and may serve multiple cores, though physical sharing varies by processor.
 
-Không phải CPU nào cũng có L3. Một số có thêm L4, cache trên chip nhiều tầng khác hoặc cấu trúc riêng cho GPU/accelerator.
+Not every CPU has L3. Some have L4, multi-level on-chip caches, or specialized structures for GPUs/accelerators.
 
-### 5.1. Một sơ đồ CPU đa lõi khái niệm
+### 5.1. A conceptual multi-core CPU diagram
 
 ~~~text
            CPU / SoC
@@ -235,7 +235,7 @@ Không phải CPU nào cũng có L3. Một số có thêm L4, cache trên chip n
 | | L2         |  | L2         |    |
 | +------------+  +------------+    |
 |           \        /              |
-|        LLC (có thể chia sẻ)        |
+|        LLC (possibly shared)      |
 +-------------------+---------------+
                     |
             Memory controller
@@ -243,87 +243,87 @@ Không phải CPU nào cũng có L3. Một số có thêm L4, cache trên chip n
                    DRAM
 ~~~
 
-Đây là **một thiết kế minh họa**. Trên máy thực, L2 có thể được chia sẻ giữa các lõi, LLC có thể chia lát (*sliced*), và cache không nhất thiết inclusive hoặc exclusive theo cùng một quy tắc.
+This is **one illustrative design**. On real machines, L2 may be shared across cores, LLC may be *sliced*, and caches are not necessarily inclusive or exclusive under a single universal rule.
 
-### 5.2. Cache instruction và cache data
+### 5.2. Instruction cache and data cache
 
-**L1I** giữ các khối lệnh được thực thi gần đây; **L1D** giữ dữ liệu được đọc/ghi. Việc tách hai loại này có thể giảm tranh chấp tài nguyên truy cập giữa hoạt động lấy lệnh và tải/lưu dữ liệu.
+**L1I** holds recently executed instruction blocks; **L1D** holds read/written data. Separating the two can reduce access-port contention between instruction fetching and data loads/stores.
 
-Vòng lặp nhỏ có thể tận dụng **locality của lệnh**. Một chương trình có số nhánh/đường mã rất lớn có thể chịu áp lực instruction cache, ngay cả khi phần dữ liệu rất nhỏ.
+Small loops exploit **instruction locality**. A program with a huge code footprint or scattered branches can suffer instruction-cache pressure even when its data is tiny.
 
-### 5.3. Bao hàm giữa các tầng không phải luật chung
+### 5.3. Inclusion between levels is not a universal law
 
-Một số thiết kế dùng quan hệ **inclusive** (dữ liệu trong tầng gần có thể có bản sao ở tầng xa hơn), **exclusive** (giảm trùng lặp) hoặc **non-inclusive/non-exclusive**. Điều này ảnh hưởng dung lượng hữu dụng, coherence và eviction.
+Some designs use **inclusive** (data in a closer tier also has a copy in a farther tier), **exclusive** (reduces duplication), or **non-inclusive/non-exclusive** policies. This affects usable capacity, coherence, and eviction.
 
-Với người mới, điều quan trọng là biết cache nhiều tầng **hợp tác để giảm truy cập chậm**, không giả định tất cả L1/L2/L3 đều chứa những bản sao giống nhau theo một sơ đồ duy nhất.
+For beginners, the important point is that multi-level caches **cooperate to cut slow accesses**, rather than assuming L1/L2/L3 all hold identical copies under one fixed scheme.
 
-## 6. Cache line: CPU thường mang về một khối, không chỉ một byte
+## 6. Cache lines: the CPU fetches a block, not just one byte
 
-Khi chương trình đọc một byte hoặc một `int`, nhiều cache CPU hoạt động với đơn vị quản lý gọi là **cache line**: một khối byte liên tiếp có kích thước cố định đối với tầng/kiến trúc đó.
+When a program reads one byte or one `int`, many CPU caches operate in management units called **cache lines**: a contiguous block of bytes of fixed size for that tier/architecture.
 
-**64 byte** là kích thước cache line rất phổ biến trên nhiều CPU hiện đại, nhưng **không phải hằng số cho mọi thiết bị**.
+**64 bytes** is a very common cache line size on modern CPUs, yet **it is not a constant across all devices**.
 
-Ví dụ giả định cache line dài 64 byte:
+Hypothetical 64-byte cache line example:
 
 ~~~text
-Line bắt đầu tại địa chỉ byte 0x1000
+Line starting at byte address 0x1000
 +---------------------------------------------------------------+
 | byte 0 ... byte 63                                            |
 +---------------------------------------------------------------+
   ^                 ^                     ^
   |                 |                     |
-  địa chỉ 0x1000    0x1010                0x103F
+  address 0x1000    0x1010                0x103F
 ~~~
 
-Nếu CPU đọc một phần tử trong line, nó có thể nạp **cả line** vào cache. Các phần tử lân cận sau đó có cơ hội được phục vụ nhanh, tạo lợi ích của **tính cục bộ theo không gian**.
+If the CPU reads one element in the line, it can load the **entire line** into cache. Neighboring elements then have a chance to be served quickly, creating the benefit of **spatial locality**.
 
-### 6.1. Địa chỉ nằm ở line nào?
+### 6.1. Which line does an address belong to?
 
-Với kích thước line `L` byte, địa chỉ byte `A` thuộc line có số:
+With line size `L` bytes, byte address `A` belongs to line number:
 
 \[
 line(A)=\left\lfloor\frac{A}{L}\right\rfloor.
 \]
 
-Độ lệch trong line là:
+The offset within the line is:
 
 \[
 offset(A)=A\bmod L.
 \]
 
-Ví dụ `L=64`, `A=136`:
+Example `L=64`, `A=136`:
 
 \[
 line(136)=\lfloor136/64\rfloor=2,
 \qquad offset(136)=8.
 \]
 
-Line số 2 trong mô hình đánh địa chỉ từ 0 bao phủ byte 128 đến 191; địa chỉ 136 ở độ lệch byte 8.
+Line 2 in 0-based addressing covers bytes 128 through 191; address 136 is at byte offset 8.
 
-### 6.2. Một line có thể chứa nhiều phần tử
+### 6.2. One line can hold multiple elements
 
-Nếu `sizeof(int)=4` byte và phần tử được đặt đúng alignment trong line, một line 64 byte có thể chứa tối đa:
+If `sizeof(int)=4` bytes and elements are aligned inside the line, a 64-byte line can hold at most:
 
 \[
 64/4=16
 \]
 
-phần tử `int` liên tiếp, khi không bị phân tách qua biên line và không có padding chen giữa.
+consecutive `int` elements, assuming no line boundary split and no padding in between.
 
-Một lần tải line có thể hữu ích cho nhiều phép đọc phần tử khi ta duyệt mảng liên tiếp. Nhưng nếu chỉ dùng một `int` trong mỗi line rồi bỏ qua 60 byte còn lại, phần lớn băng thông chuyển dữ liệu cho line có thể không phục vụ tính toán.
+A single line fetch can serve many element reads when scanning an array sequentially. Conversely, using only one `int` per line and skipping the other 60 bytes wastes most of the line's transferred bandwidth on unused data.
 
-### 6.3. Line là đơn vị chia sẻ và coherence
+### 6.3. Lines are the unit of sharing and coherence
 
-Trong nhiều hệ thống CPU, giao thức coherence theo dõi trạng thái ở **mức cache line**, không phải từng biến riêng lẻ. Đó là lý do hai biến nằm cạnh nhau có thể tranh chấp cache line ngay cả khi hai luồng không ghi cùng một biến (*false sharing*).
+In many CPU systems, coherence protocols track state at the **cache line level**, not per individual variable. That is why two adjacent variables can contend over a cache line even when two threads never write the same variable (*false sharing*).
 
-## 7. Locality: điều gì khiến cache thực sự hữu dụng?
+## 7. Locality: what makes caches truly useful?
 
-**Locality** mô tả xu hướng chương trình truy cập lại dữ liệu/lệnh vừa dùng hoặc truy cập những địa chỉ gần nhau.
+**Locality** describes the tendency of programs to reuse recently accessed data/instructions or access nearby addresses.
 
-Hai loại nền tảng:
+Two fundamental types:
 
-- **Temporal locality (cục bộ theo thời gian):** sử dụng lại cùng dữ liệu trong khoảng thời gian gần.
-- **Spatial locality (cục bộ theo không gian):** sử dụng những dữ liệu nằm gần nhau trong không gian địa chỉ.
+- **Temporal locality:** reusing the same data within a short time window.
+- **Spatial locality:** accessing data located near recently accessed addresses in the address space.
 
 ### 7.1. Temporal locality
 
@@ -333,9 +333,9 @@ for _ in range(1000):
     total = weights[0] + weights[1]
 ~~~
 
-Về mặt logic, chương trình đọc đi đọc lại hai phần tử đầu. Nếu môi trường phù hợp và dữ liệu chưa bị đẩy khỏi cache, những lần truy cập sau có khả năng gặp **cache hit**.
+Logically, the program reads the first two elements repeatedly. Under suitable conditions and without eviction, subsequent accesses are likely to hit **cache hits**.
 
-Lưu ý mã Python có chi phí interpreter/đối tượng và có thể được tối ưu/điều phối khác; ví dụ chỉ minh họa **mẫu truy cập**, không phải đo trực tiếp số L1 hit.
+Note that Python code has interpreter/object overhead and may be optimized or scheduled differently; this example illustrates only the **access pattern**, not a direct measurement of L1 hits.
 
 ### 7.2. Spatial locality
 
@@ -349,37 +349,37 @@ long long sum(const int *a, size_t n) {
 }
 ~~~
 
-Mẫu đọc `a[0],a[1],a[2],...` có tính liên tiếp. Khi cache nạp một line, nhiều phần tử tiếp theo có thể đã ở trong line đó.
+The read pattern `a[0],a[1],a[2],...` is contiguous. When the cache loads one line, many subsequent elements may already be inside that line.
 
-Hàm giả định `a` trỏ tới ít nhất `n` phần tử `int` hợp lệ. Trên một số nền tảng, `long long` có thể tràn nếu dữ liệu/tổng đủ lớn; bài học này giả định tổng nằm trong miền biểu diễn để tập trung vào truy cập.
+The function assumes `a` points to at least `n` valid `int` elements. On some platforms `long long` can overflow if data/sums are large enough; this lesson assumes the sum stays within representable range to focus on access patterns.
 
-### 7.3. Một mẫu có locality kém
+### 7.3. A pattern with poor locality
 
 ~~~text
-Đọc a[0]
-Đọc a[500000]
-Đọc a[17]
-Đọc a[900000]
-Đọc a[3]
+Read a[0]
+Read a[500000]
+Read a[17]
+Read a[900000]
+Read a[3]
 ...
 ~~~
 
-Nếu các phần tử phân tán trong nhiều line khác nhau và ít được dùng lại, mỗi lần truy cập có thể gây tải một line mới. **Địa chỉ gần nhau về mặt logic** (như node kế tiếp trong linked list) không nhất thiết gần nhau **về địa chỉ vật lý/ảo**.
+If elements are scattered across different cache lines and rarely reused, each access can force loading a new line. **Logically adjacent items** (such as consecutive nodes in a linked list) are not necessarily adjacent **in physical/virtual addresses**.
 
-### 7.4. Locality của lệnh
+### 7.4. Instruction locality
 
-Một vòng lặp sử dụng vài lệnh lặp đi lặp lại có thể có **instruction locality** tốt. Một chương trình nhảy qua nhiều đoạn mã hoặc gọi hàm đa hình phân tán có thể gây nhiều instruction cache miss hơn.
+A loop using a few instructions repeatedly enjoys good **instruction locality**. A program jumping across distant code segments or calling scattered polymorphic functions can cause more instruction cache misses.
 
-Độ phức tạp tính toán truyền thống không tự diễn đạt tất cả chi phí **nạp lệnh** và **di chuyển dữ liệu**.
+Traditional algorithmic complexity does not automatically capture all **instruction fetch** and **data movement** costs.
 
-## 8. Cache hit, cache miss và mô hình thời gian trung bình
+## 8. Cache hit, cache miss, and average access time models
 
-Một truy cập cache có thể:
+A cache access can be:
 
-- **Hit:** dữ liệu/lệnh cần thiết đã có trong tầng cache phù hợp và hợp lệ.
-- **Miss:** tầng cache đó chưa thể cung cấp yêu cầu, nên cần tìm/nhận dữ liệu từ tầng khác hoặc xử lý thêm.
+- **Hit:** the needed data/instruction is already in the relevant cache level and valid.
+- **Miss:** that cache level cannot satisfy the request, requiring lookup in another level or extra handling.
 
-Các chỉ số quan trọng:
+Key metrics:
 
 \[
 hitRate=\frac{hits}{accesses},
@@ -387,104 +387,104 @@ hitRate=\frac{hits}{accesses},
 missRate=\frac{misses}{accesses}.
 \]
 
-Trong một phép phân loại đơn giản không có tình huống phụ:
+In a simple classification without secondary categories:
 
 \[
 hitRate+missRate=1.
 \]
 
-Cần chỉ rõ **tầng nào**: miss rate của L1D không giống miss rate của LLC; một miss của L1 vẫn có thể được L2 phục vụ rất nhanh so với RAM.
+Always specify **which tier**: L1D miss rate differs from LLC miss rate; an L1 miss can still be served by L2 much faster than DRAM.
 
 ### 8.1. AMAT: Average Memory Access Time
 
-Một mô hình nhập môn:
+An introductory model:
 
 \[
 AMAT=HitTime+MissRate\times MissPenalty.
 \]
 
-Trong đó:
+where:
 
-- `HitTime` là thời gian tra cứu/hit của tầng đang xét.
-- `MissRate` là tỷ lệ miss tại tầng ấy.
-- `MissPenalty` là **thời gian bổ sung** để xử lý miss theo mô hình.
+- `HitTime` is the lookup/hit time of the tier under consideration.
+- `MissRate` is the miss ratio at that tier.
+- `MissPenalty` is the **additional time** to handle a miss in the model.
 
-**Ví dụ giả định**, không phải thông số của một CPU cụ thể:
+**Hypothetical example**, not specifications of any real CPU:
 
 - L1 hit time = 1 ns.
 - L1 miss rate = 5%.
-- Miss penalty trung bình = 20 ns.
+- Average miss penalty = 20 ns.
 
-Khi đó:
+Then:
 
 \[
 AMAT=1+0.05\times20=2\text{ ns}.
 \]
 
-Mặc dù 95% truy cập hit ở L1, số ít miss vẫn đóng góp đáng kể vào thời gian trung bình.
+Even though 95% of accesses hit in L1, the small fraction of misses contributes substantially to average time.
 
-### 8.2. AMAT nhiều tầng
+### 8.2. Multi-level AMAT
 
-Một mô hình thứ bậc đơn giản có thể viết:
+A simple hierarchical model can be written:
 
 \[
 AMAT=t_{L1}+m_{L1}\bigl(t_{L2}+m_{L2}P_{L2}\bigr).
 \]
 
-Trong đó `m_{L2}` được hiểu là **tỷ lệ miss có điều kiện khi đã tới L2** (local miss rate). Nếu `m_{L2}` là tỷ lệ miss trên **toàn bộ** yêu cầu từ CPU thì không thể thế trực tiếp vào biểu thức ấy mà không đổi định nghĩa.
+Here `m_{L2}` is understood as the **conditional miss rate upon reaching L2** (local miss rate). If `m_{L2}` were the miss rate over **all** CPU requests, it could not be plugged into that expression directly without changing the definition.
 
-Ví dụ giả định:
+Hypothetical example:
 
 - `t_{L1}=1` ns.
 - `m_{L1}=0.10`.
 - `t_{L2}=4` ns.
-- `m_{L2}=0.20` trên những yêu cầu tới L2.
+- `m_{L2}=0.20` on requests reaching L2.
 - `P_{L2}=50` ns.
 
-Khi đó:
+Then:
 
 \[
 AMAT=1+0.10(4+0.20\times50)=2.4\text{ ns}.
 \]
 
-Đây là mô hình **truy cập nối tiếp, trung bình, không xét chồng lấp**, dùng để luyện suy luận. CPU thật có thể có memory-level parallelism, prefetch, pipeline, write buffers và nhiều truy cập đồng thời; AMAT một mình không dự đoán chính xác thời gian chạy của chương trình.
+This is a **sequential, averaged, non-overlapping access** model used for reasoning practice. Real CPUs have memory-level parallelism, prefetchers, pipelines, write buffers, and concurrent requests; AMAT alone does not accurately predict program runtime.
 
-### 8.3. Miss rate thấp chưa bảo đảm chương trình nhanh
+### 8.3. Low miss rate does not guarantee a fast program
 
-Một chương trình có miss rate 1% nhưng mỗi miss chặn một chuỗi phụ thuộc dài có thể chậm hơn chương trình miss rate cao hơn nhưng tải dữ liệu **song song** và chồng lấp công việc hữu ích.
+A program with a 1% miss rate where each miss stalls a long dependency chain can be slower than a program with a higher miss rate that loads data **in parallel** and overlaps useful work.
 
-Vì vậy, cần phân biệt **mức độ cache miss**, **chi phí mỗi miss**, **số yêu cầu đồng thời** và **mức độ phụ thuộc dữ liệu**.
+Therefore, distinguish **miss count**, **per-miss cost**, **concurrent requests**, and **data dependency chains**.
 
-## 9. Bên trong cache: tag, set, way và offset
+## 9. Inside a cache: tag, set, way, and offset
 
-Một cache cần trả lời: **khối bộ nhớ chứa địa chỉ A hiện có trong cache không, và nếu có thì nằm ở đâu?**
+A cache must answer: **is the memory block containing address A currently in the cache, and if so, where?**
 
-Một mô hình thông dụng là **set-associative cache**:
+A common model is a **set-associative cache**:
 
-- Cache chia thành nhiều **set** (tập).
-- Mỗi set chứa một số vị trí **way**.
-- Mỗi way có thể chứa một **cache line** kèm thông tin như tag, valid bit và trạng thái điều khiển.
-- Một địa chỉ được ánh xạ tới một set; trong set ấy, tag giúp nhận diện line tương ứng.
+- The cache is divided into multiple **sets**.
+- Each set contains a number of **ways** (slots).
+- Each way can hold one **cache line** along with metadata such as tag, valid bit, and control state.
+- An address maps to one set; within that set, tags identify the matching line.
 
-### 9.1. Phân rã địa chỉ
+### 9.1. Address decomposition
 
-Trong một ví dụ đơn giản dùng địa chỉ byte và số set là lũy thừa của 2:
+In a simple example using byte addresses and a power-of-two number of sets:
 
 ~~~text
-Địa chỉ byte
+Byte address
 +--------------------+-------------+------------+
 |        TAG         | SET INDEX   | BYTE OFFSET|
 +--------------------+-------------+------------+
-              tìm set        vị trí trong line
+                     select set     pos in line
 ~~~
 
-Nếu:
+If:
 
-- Kích thước line `L=64=2^6` byte ⇒ offset cần 6 bit.
-- Cache có `S=64=2^6` set ⇒ index cần 6 bit.
-- Các bit còn lại trong mô hình địa chỉ của cache ⇒ tag.
+- Line size `L=64=2^6` bytes ⇒ offset needs 6 bits.
+- Cache has `S=64=2^6` sets ⇒ index needs 6 bits.
+- Remaining bits in the cache's address model ⇒ tag.
 
-Với một **địa chỉ khối** là `block=floor(A/L)`:
+With **block address** `block=floor(A/L)`:
 
 \[
 set(A)=block\bmod S,
@@ -494,305 +494,305 @@ set(A)=block\bmod S,
 tag(A)=\left\lfloor\frac{block}{S}\right\rfloor.
 \]
 
-Trong ví dụ này, bộ giải mã xác định set từ chỉ số khối, rồi so tag của những way hợp lệ trong set đó. **Thực tế một số CPU dùng chỉ số/ánh xạ phức tạp hơn**, nhất là ở LLC và với địa chỉ ảo/vật lý.
+In this example, the decoder determines the set from the block index, then compares tags of valid ways in that set. **In practice, some CPUs use more complex indexing/hashing**, especially in LLC and with virtual/physical addresses.
 
-### 9.2. Ví dụ tính dung lượng và số set
+### 9.2. Example calculating capacity and set count
 
-Giả sử cache có:
+Suppose a cache has:
 
-- Dung lượng **dữ liệu**: 32 KiB.
-- Kích thước line: 64 B.
-- Độ kết hợp (*associativity*): 8-way.
+- **Data** capacity: 32 KiB.
+- Line size: 64 B.
+- *Associativity*: 8-way.
 
-Số line dữ liệu:
+Number of data lines:
 
 \[
 N_{lines}=\frac{32\times1024}{64}=512.
 \]
 
-Số set:
+Number of sets:
 
 \[
 S=\frac{512}{8}=64.
 \]
 
-Lưu ý phép tính chỉ xét **dung lượng chứa dữ liệu**, chưa cộng metadata (tag, trạng thái), mạch so sánh và overhead phần cứng.
+Note this counts only **data storage capacity**, excluding metadata (tags, status bits), comparators, and hardware overhead.
 
-### 9.3. Tính set và tag cho hai địa chỉ
+### 9.3. Computing set and tag for two addresses
 
-Theo ánh xạ đơn giản trên:
+Under the simple mapping above:
 
 - `A=0`: block 0, set 0, tag 0.
 - `B=32768`: block 512, set `512 mod 64=0`, tag 8.
 
-Hai line ở hai địa chỉ cách nhau 32 KiB **cùng ánh xạ tới set 0**. Nếu cache là 8-way, tối đa tám line khác nhau cùng set có thể hiện diện đồng thời trong mô hình; line thứ chín cùng set có thể buộc một line khác rời cache theo chính sách thay thế.
+Two lines at addresses 32 KiB apart **map to the same set 0**. In an 8-way cache, at most eight distinct lines in that set can coexist simultaneously in the model; a ninth line mapping to that set forces an existing line to be evicted per the replacement policy.
 
-### 9.4. Direct-mapped và fully associative
+### 9.4. Direct-mapped and fully associative
 
-| Cấu hình | Một block có thể đặt ở đâu? | Điểm đánh đổi |
+| Configuration | Where can a block be placed? | Trade-off |
 | --- | --- | --- |
-| **Direct-mapped (1-way)** | Một vị trí thuộc đúng một set | Tra cứu đơn giản, dễ bị conflict |
-| **N-way set associative** | Một trong N way của set tương ứng | Cân bằng độ linh hoạt, năng lượng và chi phí |
-| **Fully associative** | Bất kỳ line nào trong cache | Giảm một số conflict, nhưng tra cứu/chọn vị trí phức tạp hơn |
+| **Direct-mapped (1-way)** | One slot in exactly one set | Simple lookup, prone to conflicts |
+| **N-way set associative** | One of N ways in the corresponding set | Balances flexibility, power, and cost |
+| **Fully associative** | Any line in the cache | Reduces certain conflicts, yet lookup/replacement is more complex |
 
-Tăng associativity không có nghĩa cache luôn nhanh hơn trong mọi bài toán: tra cứu, tiêu thụ năng lượng, pipeline và khả năng mở rộng cũng cần xét.
+Increasing associativity does not mean a cache is always faster for every problem: lookup latency, energy consumption, pipelining, and scalability also matter.
 
-## 10. Ba nguyên nhân cache miss kinh điển và những nguyên nhân khác
+## 10. The classic three C's of cache misses and other causes
 
-Một cách phân loại giáo khoa thường gọi là **3C**:
+A textbook classification often called the **3Cs**:
 
-1. **Compulsory miss (cold miss):** lần đầu truy cập một khối dữ liệu khi chưa được mang vào cache đang xét.
-2. **Capacity miss:** cache không đủ chỗ cho toàn bộ tập dữ liệu cần lưu để tái sử dụng.
-3. **Conflict miss:** dù tổng dung lượng có thể đủ, nhiều khối cùng ánh xạ vào những vị trí/set giới hạn và đẩy nhau ra.
+1. **Compulsory miss (cold miss):** the first access to a data block not yet brought into the cache under consideration.
+2. **Capacity miss:** the cache lacks enough space to hold the entire working dataset needed for reuse.
+3. **Conflict miss:** even if total capacity might suffice, multiple blocks map to limited slots/sets and evict each other.
 
-Trong máy đa lõi còn có miss do **coherence invalidation**, và thực tế những chỉ số từ bộ đếm phần cứng có thể phân loại khác với mô hình 3C lý tưởng.
+In multi-core machines there are also **coherence invalidation** misses, and hardware performance counters may categorize misses differently from the idealized 3C model.
 
 ### 10.1. Compulsory miss
 
-Duyệt một mảng lớn lần đầu có thể phải nạp các line chưa có trong cache. Nếu chỉ đọc một lần rồi không bao giờ quay lại, việc tăng cache chưa chắc giúp giảm đáng kể lượng dữ liệu phải chuyển, dù cơ chế prefetch có thể che giấu một phần độ trễ.
+Scanning a large array for the first time must load lines not yet in cache. If read once and never revisited, enlarging the cache may not greatly reduce transferred data volume, though prefetchers can hide part of the latency.
 
 ### 10.2. Capacity miss
 
-Giả sử tập dữ liệu cần tái sử dụng gồm 64 MiB nhưng cache được xét chỉ có vài MiB dữ liệu hữu dụng. Khi chạy nhiều vòng trên toàn bộ tập ấy, không thể kỳ vọng **mọi line của cả tập** cùng tồn tại trong cache.
+Suppose the reusable dataset is 64 MiB while the cache being analyzed has only a few MiB of usable data space. Looping repeatedly over the entire dataset, one cannot expect **every line of the dataset** to remain in that cache simultaneously.
 
-Lưu ý tổng dung lượng cache không tự bằng *working set* hữu dụng: metadata, set mapping, chia sẻ với tác vụ khác và chính sách thay thế đều có thể tác động.
+Note that nominal cache size does not equal usable *working set*: metadata, set mapping, sharing with other tasks, and replacement policy all matter.
 
 ### 10.3. Conflict miss
 
-Giả sử cache direct-mapped có hai vùng dữ liệu liên tục được truy cập, nhưng các địa chỉ tương ứng luôn ánh xạ tới cùng một set. Hai line có thể **đuổi nhau khỏi cache**:
+Suppose a direct-mapped cache has two continuously accessed regions whose addresses always map to the same set. The two lines can **chase each other out of cache**:
 
 ~~~text
-A (set 0) -> cache chứa A
-B (set 0) -> B thay A
-A (set 0) -> A thay B
-B (set 0) -> B thay A
+A (set 0) -> cache holds A
+B (set 0) -> B replaces A
+A (set 0) -> A replaces B
+B (set 0) -> B replaces A
 ...
 ~~~
 
-Đó là **thrashing do conflict** trong mô hình đơn giản. Đổi layout/stride, thêm padding hợp lý hoặc tăng associativity có thể giảm một số dạng conflict.
+This is **conflict thrashing** in the simple model. Changing layout/stride, adding appropriate padding, or increasing associativity can mitigate certain conflicts.
 
 ### 10.4. Coherence miss
 
-Một lõi khác có thể ghi vào line khiến bản sao của lõi đang xét bị đánh dấu không hợp lệ. Truy cập tiếp theo có thể cần nhận bản sao hợp lệ theo giao thức coherence, kể cả khi chương trình từng đọc line đó gần đây.
+Another core may write to a line, invalidating the local core's copy. The next access must obtain a valid copy under the coherence protocol, even if the program read that line recently.
 
-Không nên xếp mọi miss do giao tiếp đa lõi vào đúng một trong ba nhóm 3C mà không nói rõ mô hình phân loại.
+Do not force every multi-core communication miss into one of the 3C buckets without stating the classification model.
 
-## 11. Chính sách thay thế: line nào bị đẩy ra?
+## 11. Replacement policies: which line gets evicted?
 
-Khi một set đã đầy mà cần nhận line mới, cache chọn một line hiện có để thay thế (*eviction*).
+When a set is full and needs to accept a new line, the cache selects an existing line for *eviction*.
 
-Một số chính sách khái niệm:
+Conceptual policies include:
 
-- **LRU (least recently used):** ưu tiên đẩy line ít được dùng gần đây nhất.
-- **Pseudo-LRU:** gần đúng LRU với phần cứng điều khiển ít phức tạp hơn.
-- **FIFO:** thay theo thứ tự line đi vào, không nhất thiết theo lần sử dụng gần nhất.
-- **Random / adaptive policies:** chọn ngẫu nhiên hoặc dựa trên tín hiệu/tập mẫu để tối ưu tình huống nhất định.
+- **LRU (least recently used):** prioritizes evicting the line used longest ago.
+- **Pseudo-LRU:** approximates LRU with less complex control hardware.
+- **FIFO:** replaces in arrival order, regardless of recent reuse.
+- **Random / adaptive policies:** chooses randomly or uses sampling/signals to optimize specific workloads.
 
-### 11.1. Ví dụ LRU giả định
+### 11.1. Hypothetical LRU example
 
-Cache chỉ chứa hai line. Chuỗi truy cập:
+A cache holds only two lines. Access sequence:
 
 ~~~text
 A, B, A, C, B
 ~~~
 
-Nếu cache ban đầu rỗng và thay thế theo LRU:
+If the cache starts empty and uses LRU replacement:
 
-| Truy cập | Hit/miss | Nội dung cache sau truy cập | Giải thích |
+| Access | Hit/miss | Cache contents after access | Explanation |
 | --- | --- | --- | --- |
-| A | Miss | A | Nạp A |
-| B | Miss | A, B | Nạp B |
-| A | Hit | B, A | A trở thành line mới dùng nhất |
-| C | Miss | A, C | Đẩy B (ít dùng gần đây) |
-| B | Miss | C, B | Đẩy A |
+| A | Miss | A | Load A |
+| B | Miss | A, B | Load B |
+| A | Hit | B, A | A becomes most recently used |
+| C | Miss | A, C | Evict B (least recently used) |
+| B | Miss | C, B | Evict A |
 
-Tổng: **1 hit, 4 miss**. Đây là mô hình hoàn toàn kết hợp có đúng hai line để luyện bài; không phải dự đoán mọi cache CPU thực sử dụng LRU chính xác.
+Total: **1 hit, 4 misses**. This is a fully associative 2-line exercise model; do not assume every real CPU cache implements exact LRU.
 
-### 11.2. Tại sao chính sách thay thế phức tạp?
+### 11.2. Why are replacement policies complex?
 
-Bộ đệm nhỏ có thể theo dõi thứ tự gần đúng khá dễ. Với cache lớn và nhiều way, phần cứng phải cân bằng **độ trễ, silicon, năng lượng và hit rate**. Một số workload quét tuần tự có thể khiến LRU thuần thay thế những dữ liệu đáng giữ; chính sách thích nghi có thể cho kết quả tốt hơn.
+Small buffers can track approximate recency fairly easily. For large caches with many ways, hardware must balance **latency, silicon area, power, and hit rate**. Sequential scans can cause pure LRU to evict reusable hot data; adaptive policies can perform better.
 
-Bởi vậy benchmark cache phải xét **mẫu truy cập và vi kiến trúc**, không chỉ lý luận “LRU là tối ưu”.
+Therefore, cache benchmarks must consider **access patterns and microarchitecture**, not just assume "LRU is optimal".
 
-## 12. Prefetch: mang dữ liệu tới trước khi chương trình yêu cầu
+## 12. Prefetching: bringing data in before the program asks
 
-**Prefetching** là quá trình cố đưa dữ liệu/lệnh tới một tầng lưu trữ nhanh hơn **trước thời điểm cần dùng thực sự**.
+**Prefetching** is the process of attempting to bring data/instructions into a faster storage tier **before they are actually needed**.
 
-### 12.1. Hardware prefetcher
+### 12.1. Hardware prefetchers
 
-Nếu CPU nhận ra mẫu đọc:
+If the CPU recognizes a read pattern:
 
 ~~~text
 A[0], A[1], A[2], A[3], A[4], ...
 ~~~
 
-nó có thể dự đoán line tiếp theo sẽ cần và yêu cầu nạp trước. Khi chương trình đến line ấy, dữ liệu có thể đã sẵn trong cache, giảm thời gian chờ lộ ra.
+it can predict the next line needed and issue an advance fetch. When the program reaches that line, data may already be in cache, hiding wait time.
 
-Các prefetcher thực có nhiều thuật toán: tuần tự, stride, stream hoặc phương pháp riêng của bộ xử lý. Không phải mọi CPU hỗ trợ cùng một loại.
+Real prefetchers use various algorithms: sequential, stride, stream, or processor-specific methods. Not every CPU supports the same kinds.
 
-### 12.2. Prefetch không đồng nghĩa miễn phí
+### 12.2. Prefetching is not free
 
-Prefetch sai có thể:
+Inaccurate prefetching can:
 
-- Chiếm băng thông bộ nhớ.
-- Đẩy line hữu ích ra khỏi cache.
-- Tăng hoạt động phần cứng và năng lượng.
-- Tạo thêm yêu cầu không dùng đến.
+- Consume memory bandwidth.
+- Evict useful lines from cache.
+- Increase hardware activity and energy draw.
+- Issue unused memory requests.
 
-Mẫu truy cập ngẫu nhiên có phụ thuộc kiểu pointer chasing thường khó dự đoán hơn duyệt mảng tuyến tính.
+Random access patterns with dependencies like pointer chasing are usually harder to predict than linear array scans.
 
 ### 12.3. Software prefetch
 
-Một số compiler/ISA cung cấp chỉ dẫn hoặc hàm nội tại cho phần mềm yêu cầu prefetch địa chỉ có thể cần sau. Những chỉ dẫn này thường là **hint** với chi tiết phụ thuộc kiến trúc; không được coi là cách chữa mọi cache miss.
+Some compilers/ISAs provide instructions or intrinsics letting software hint that an address may be needed soon. These instructions are typically **hints** with architecture-dependent details; they are not a cure-all for cache misses.
 
-Trước khi thêm prefetch thủ công, nên xem trình biên dịch và hardware prefetcher đã làm gì và liệu thao tác thêm có cải thiện **thời gian thực tế** không.
+Before adding manual prefetches, check what the compiler and hardware prefetcher already do and whether manual hints actually improve **real wall-clock time**.
 
-## 13. Chính sách ghi: write-through, write-back và write allocate
+## 13. Write policies: write-through, write-back, and write-allocate
 
-Cache không chỉ phục vụ lệnh đọc. Khi CPU **ghi** vào địa chỉ, dữ liệu có thể tồn tại ở nhiều tầng dưới dạng bản sao, nên cần chính sách cập nhật.
+Caches do not serve reads alone. When the CPU **writes** to an address, copies may exist across multiple tiers, requiring update policies.
 
 ### 13.1. Write-through
 
-Trong mô hình **write-through**, một thao tác ghi làm thay đổi bản sao cache và còn được chuyển tới tầng tiếp theo theo chính sách thiết kế.
+In a **write-through** model, a write updates the cache copy and is also propagated to the next tier per design policy.
 
-Ưu điểm thường xét: dễ duy trì nhất quán giữa những tầng liên quan; đổi lại có thể làm tăng lưu lượng ghi xuống tầng thấp, dù bộ đệm ghi có thể giúp che giấu độ trễ.
+Commonly noted advantage: easier consistency across involved tiers; trade-off: higher write traffic to lower tiers, though write buffers can help hide latency.
 
 ### 13.2. Write-back
 
-Trong mô hình **write-back**, cache có thể giữ một line đã sửa dưới trạng thái *dirty* và chỉ chuyển phần thay đổi xuống tầng thấp khi cần, ví dụ lúc eviction hoặc theo cơ chế coherence.
+In a **write-back** model, the cache can hold a modified line in a *dirty* state and push modifications to lower tiers only when needed, such as upon eviction or coherence requests.
 
 ~~~text
 CPU STORE
     |
     v
-Line ở cache: dirty
+Line in cache: dirty
     |
-    | về sau, theo chính sách write-back
+    | later, per write-back policy
     v
-Tầng dưới nhận dữ liệu đã cập nhật
+Lower tier receives updated data
 ~~~
 
-Điều này có thể giảm số lượt ghi xuống RAM khi một line được sửa nhiều lần. Nhưng nó cũng cho thấy **một lệnh store hoàn tất ở góc nhìn CPU không có nghĩa byte ấy đã được ghi bền vững ra SSD**.
+This reduces RAM writes when a line is modified repeatedly. It also shows why **a store instruction completing from the CPU's perspective does not mean that byte is durably written to the SSD**.
 
-### 13.3. Write-allocate và no-write-allocate
+### 13.3. Write-allocate and no-write-allocate
 
-Với một **write miss**, cache có thể:
+On a **write miss**, a cache may:
 
-- **Write-allocate:** mang line vào cache rồi thực hiện ghi.
-- **No-write-allocate:** chuyển ghi qua tầng thích hợp mà không nhất thiết cấp line mới trong tầng đó.
+- **Write-allocate:** bring the line into cache and perform the write.
+- **No-write-allocate:** forward the write to the appropriate tier without necessarily allocating a new line in that cache.
 
-Một số CPU còn có **non-temporal stores** để giảm ô nhiễm cache ở những workload streaming. Chi tiết bảo đảm và tác động phụ thuộc ISA.
+Some CPUs also offer **non-temporal stores** to reduce cache pollution during streaming workloads. Exact guarantees and impacts depend on the ISA.
 
-### 13.4. Cache policy khác tính bền vững dữ liệu
+### 13.4. Cache policies differ from data durability
 
-Các chính sách này xử lý chuyển dữ liệu giữa những tầng phần cứng. Chúng **không thay thế** giao thức ghi tệp hoặc giao dịch cơ sở dữ liệu.
+These policies manage data transfers across hardware tiers. They **do not replace** file write protocols or database transactions.
 
-Một giá trị trong cache CPU, cache của hệ điều hành hay bộ đệm điều khiển SSD có thể chưa bền vững trước mất điện. Để nói dữ liệu đã được lưu an toàn cần hợp đồng **fsync/flush/barrier/transaction** phù hợp với hệ thống, không chỉ biết “cache đã hit”.
+A value in CPU cache, OS page cache, or SSD controller buffer may not survive power loss. Saying data is safely saved requires **fsync/flush/barrier/transaction** contracts appropriate to the system, not just knowing "the cache hit".
 
-## 14. RAM / DRAM: bộ nhớ chính có cấu trúc riêng
+## 14. RAM / DRAM: main memory has its own structure
 
-**RAM** trong nhiều máy tính hiện đại là DRAM dùng để giữ dữ liệu của các tiến trình đang hoạt động. CPU thường truy cập qua **memory controller**, kênh bộ nhớ, chip, bank và row theo tổ chức phần cứng.
+**RAM** in most modern computers is DRAM holding active process data. The CPU typically accesses it through a **memory controller**, memory channels, chips, banks, and rows per hardware organization.
 
-### 14.1. Không phải RAM là một bảng ô đồng đều về thời gian
+### 14.1. RAM is not a uniform-latency array of cells
 
-Một truy cập DRAM có thể phụ thuộc:
+A DRAM access can depend on:
 
-- Trang/row DRAM thích hợp đang mở hay phải chuyển row.
-- Yêu cầu bộ nhớ khác đang chờ.
-- Phân bổ giữa các kênh/bank.
-- Tốc độ và timing bộ nhớ.
-- Chính sách memory controller.
-- Tranh chấp giữa các lõi và thiết bị.
+- Whether the target DRAM row/page is already open or requires a row switch.
+- Other queued memory requests.
+- Distribution across channels/banks.
+- Memory speed and timings.
+- Memory controller scheduling policies.
+- Contention across cores and devices.
 
-Một số mô hình phân biệt **row buffer hit** với truy cập cần kích hoạt row mới. Vì vậy ngay cả khi **đều miss cache và tới RAM**, độ trễ của hai truy cập có thể khác.
+Some models distinguish a **row buffer hit** from an access needing a new row activation. Thus, even when **both accesses miss all caches and go to RAM**, their latencies can differ.
 
-### 14.2. Dung lượng RAM khác băng thông RAM
+### 14.2. RAM capacity differs from RAM bandwidth
 
-Có thêm RAM giúp giữ tập dữ liệu lớn hơn trong bộ nhớ chính thay vì phải thay trang hoặc đọc lại lưu trữ. Nó **không tự động** tăng băng thông RAM hay giảm latency từng truy cập nếu CPU/memory controller và cấu hình không đổi.
+More RAM lets a larger dataset stay in main memory instead of paging or re-reading storage. It **does not automatically** increase RAM bandwidth or cut single-access latency if the CPU, memory controller, and configuration remain unchanged.
 
-Ngược lại, thêm kênh bộ nhớ hoặc dùng RAM có đặc tính khác có thể tăng băng thông, nhưng **không giải quyết** mọi điểm nghẽn do chuỗi phụ thuộc truy cập ngẫu nhiên.
+Conversely, adding memory channels or faster RAM can increase bandwidth, yet **cannot solve** every bottleneck caused by sequential chains of random accesses.
 
-### 14.3. RAM volatile và lưu trữ persistent
+### 14.3. Volatile RAM vs. persistent storage
 
-DRAM thông thường là bộ nhớ **volatile**: mất nội dung khi không còn nguồn điện duy trì. SSD/HDD hướng tới lưu bền dữ liệu. Một chương trình thường thao tác file qua API hệ điều hành; nội dung file được đưa qua các buffer và trang nhớ trong RAM, chứ không được đưa trực tiếp vào thanh ghi như một ô DRAM bình thường.
+Ordinary DRAM is **volatile** memory: it loses contents without sustained power. SSD/HDD aim at persistent storage. Programs normally manipulate files through OS APIs; file contents move through RAM buffers and memory pages rather than being loaded straight into registers like an ordinary DRAM cell.
 
-## 15. Latency và bandwidth: hai trục đo không thể thay cho nhau
+## 15. Latency and bandwidth: two axes that cannot replace each other
 
-**Latency (độ trễ)** là thời gian từ khi yêu cầu một dữ liệu đến khi dữ liệu cần thiết sẵn sàng cho người dùng yêu cầu, trong một mô hình đo xác định.
+**Latency** is the time from requesting a piece of data until that needed data is ready for the requester, under a defined measurement model.
 
-**Bandwidth (băng thông)** là lượng dữ liệu có thể chuyển trong một đơn vị thời gian, thường biểu diễn byte/s hoặc GB/s.
+**Bandwidth** is the volume of data transferable per unit of time, typically expressed in bytes/s or GB/s.
 
-### 15.1. Ví dụ trực giác: xe chở hàng
+### 15.1. Intuitive analogy: cargo trucks
 
-- **Latency:** thời gian chiếc xe đầu tiên tới nơi.
-- **Bandwidth:** số hàng mà đoàn xe có thể giao mỗi giây khi hoạt động ổn định.
+- **Latency:** how long until the first truck arrives.
+- **Bandwidth:** how much cargo the convoy delivers per second once flowing steadily.
 
-Một hệ thống có thể có latency đầu tiên cao nhưng throughput/bandwidth lớn nếu chuyển dữ liệu theo lô liên tục. Ngược lại, một đường rất gần có latency nhỏ nhưng chỉ chuyển được ít dữ liệu mỗi giây.
+A system can have high initial latency yet huge throughput/bandwidth if transferring data in continuous batches. Conversely, a short local path can have tiny latency yet transfer few bytes per second.
 
-### 15.2. Workload giới hạn bởi latency
+### 15.2. Latency-bound workloads
 
 ~~~text
-Đọc node A
+Read node A
    |
-   +-- từ A mới biết địa chỉ node B
+   +-- from A learn address of node B
           |
-          +-- từ B mới biết địa chỉ node C
+          +-- from B learn address of node C
                  |
                  +-- ...
 ~~~
 
-Đây là **pointer chasing**: địa chỉ của lần đọc tiếp theo phụ thuộc kết quả lần đọc trước. Nếu mỗi node nằm trên một line khác và nhiều lần miss, CPU khó đưa ra nhiều yêu cầu độc lập cùng lúc.
+This is **pointer chasing**: the next read's address depends on the previous read's result. If each node sits in a different line and misses frequently, the CPU struggles to issue multiple independent requests in parallel.
 
-Chương trình có thể tốn thời gian **chờ từng kết quả**, dù băng thông RAM tổng thể chưa bị dùng hết.
+The program can spend its time **waiting on each individual result**, even while total RAM bandwidth remains mostly unused.
 
-### 15.3. Workload giới hạn bởi bandwidth
+### 15.3. Bandwidth-bound workloads
 
 ~~~text
-Duyệt 1 GiB dữ liệu liên tục,
-mỗi byte xử lý rất ít phép tính.
+Scan 1 GiB of contiguous data,
+performing very little computation per byte.
 ~~~
 
-Khi CPU có thể phát sinh nhiều yêu cầu tải độc lập và prefetch hiệu quả, thời gian có thể bị chi phối bởi **lượng byte phải chuyển** trên mỗi giây.
+When the CPU can issue many independent loads and prefetch effectively, runtime can be dominated by **bytes transferred per second**.
 
-Ví dụ lý tưởng:
+Idealized example:
 
 \[
 time\ge\frac{bytesTransferred}{effectiveBandwidth}.
 \]
 
-Nếu một workload bắt buộc chuyển 1 GiB (theo quy ước `1\ GiB=2^{30}` byte) và băng thông **hữu dụng** là 20 GiB/s, cận chuyển dữ liệu thuần:
+If a workload must transfer 1 GiB (with convention `1\ GiB=2^{30}` bytes) and **effective** bandwidth is 20 GiB/s, the pure transfer bound is:
 
 \[
 time\ge\frac{1}{20}\text{ s}=0.05\text{ s}.
 \]
 
-Kết quả thực tế còn gồm tính toán, khởi động, ghi, giới hạn CPU, tranh chấp và việc băng thông hữu dụng có thực sự duy trì được hay không.
+Actual runtime also includes computation, startup, writes, CPU limits, contention, and whether effective bandwidth is actually sustained.
 
 ### 15.4. Memory-level parallelism (MLP)
 
-CPU có thể quản lý **nhiều yêu cầu bộ nhớ độc lập** đồng thời để che giấu một phần latency. Vòng lặp đọc những địa chỉ đã biết có thể tạo MLP; chuỗi pointer chasing phụ thuộc thường có ít cơ hội hơn.
+CPUs can manage **multiple independent memory requests** simultaneously to hide part of latency. Loops reading known addresses can generate MLP; dependent pointer-chasing chains usually have far fewer opportunities.
 
-Không nên lấy `latencyRAM × sốLầnĐọc` để tính thời gian chương trình nếu các lần đọc có thể chồng lấp. Đây cũng là lý do AMAT một truy cập không đủ dự đoán runtime toàn bài.
+Do not compute program runtime as `RAM latency × read count` when reads can overlap. This is also why single-access AMAT is insufficient to predict whole-program runtime.
 
-## 16. Locality và cách duyệt mảng hai chiều trong C
+## 16. Locality and traversing two-dimensional arrays in C
 
-Một mảng C:
+A C array:
 
 ~~~c
 int matrix[ROWS][COLS];
 ~~~
 
-được lưu theo **row-major order**: các phần tử cùng hàng nằm liền nhau theo chỉ số cột, rồi chuyển sang hàng tiếp theo.
+is stored in **row-major order**: elements of the same row lie contiguously by column index, followed by the next row.
 
-Mô hình địa chỉ phần tử:
+Element address model:
 
 \[
 addr(matrix[i][j])=B+(i\cdot COLS+j)\cdot sizeof(int)
 \]
 
-với `i,j` hợp lệ và các điều kiện layout cần thiết.
+for valid `i,j` and appropriate layout conditions.
 
-### 16.1. Duyệt theo hàng
+### 16.1. Row-wise traversal
 
 ~~~c
 long long total = 0;
@@ -804,9 +804,9 @@ for (size_t i = 0; i < ROWS; ++i) {
 }
 ~~~
 
-Vòng trong tăng `j`, nên các lần truy cập có xu hướng đi qua địa chỉ **liên tiếp**. Đây là mẫu thuận lợi cho spatial locality và hardware prefetch.
+The inner loop increments `j`, so accesses walk **contiguous** addresses. This pattern favors spatial locality and hardware prefetching.
 
-### 16.2. Duyệt theo cột
+### 16.2. Column-wise traversal
 
 ~~~c
 long long total = 0;
@@ -818,42 +818,42 @@ for (size_t j = 0; j < COLS; ++j) {
 }
 ~~~
 
-Vòng trong tăng `i`, khiến mỗi bước dịch khoảng `COLS*sizeof(int)` byte. Nếu hàng đủ rộng và tập dữ liệu lớn, mỗi bước có thể chạm một cache line khác, làm locality kém hơn.
+The inner loop increments `i`, jumping roughly `COLS*sizeof(int)` bytes per step. If rows are wide enough and the dataset is large, each step can touch a different cache line, degrading locality.
 
-### 16.3. Cùng Big-O, khác hành vi bộ nhớ
+### 16.3. Same Big-O, different memory behavior
 
-Cả hai vòng lặp thăm `ROWS×COLS` phần tử, nên **độ phức tạp thời gian đếm phần tử** đều:
+Both loops visit `ROWS×COLS` elements, so **element-count time complexity** is:
 
 \[
 O(ROWS\cdot COLS).
 \]
 
-Nhưng chi phí cache có thể khác do **thứ tự truy cập**, kích thước ma trận, cache line, prefetch và mức tối ưu hóa.
+Yet cache cost can differ depending on **access order**, matrix size, cache lines, prefetching, and optimization level.
 
-**Không kết luận cứng rằng vòng theo hàng luôn nhanh hơn mọi trường hợp.** Với ma trận nhỏ vừa cache, compiler vector hóa/interchange, hoặc loại phần lớn phép tính nếu thấy kết quả không được dùng, khác biệt có thể nhỏ hoặc biến mất. Cần benchmark code thật có kết quả quan sát được.
+**Do not assert rigidly that row-wise loops are always faster in every case.** For tiny matrices fitting in cache, or when the compiler vectorizes/interchanges loops or removes unused computations, differences may shrink or vanish. Benchmark real code with observable outputs.
 
-### 16.4. Ngôn ngữ/thư viện có layout khác
+### 16.4. Languages/libraries with different layouts
 
-Một số thư viện hỗ trợ **column-major**, tiled layout hoặc view với stride tùy ý. Trước khi tối ưu, cần biết **layout dữ liệu vật lý và stride**, không chỉ hình thức hai chỉ số trong mã.
+Some libraries support **column-major**, tiled layouts, or views with arbitrary strides. Before optimizing, verify the **physical data layout and strides**, not just the visual syntax of two indices in code.
 
-## 17. Mảng và danh sách liên kết: cùng O(n), khác chi phí truy cập
+## 17. Arrays vs. linked lists: same O(n), different access costs
 
-Xét hai cách lưu `n` số:
+Consider two ways to store `n` numbers:
 
-- **Mảng liên tiếp:** các phần tử nằm cạnh nhau theo layout của kiểu mảng.
-- **Danh sách liên kết:** các node chứa giá trị và con trỏ tới node tiếp theo; vị trí node có thể phân tán.
+- **Contiguous array:** elements sit side by side per array layout.
+- **Linked list:** nodes contain a value and a pointer to the next node; node locations can be scattered.
 
-### 17.1. Mảng
+### 17.1. Array
 
 ~~~text
 A: [10][20][30][40][50]...
      ↑   ↑   ↑   ↑
-   Các phần tử liền kề trong vùng mảng
+   Adjacent elements in array memory
 ~~~
 
-Duyệt từ đầu đến cuối có spatial locality tốt, dễ prefetch và có ít overhead pointer cho mỗi phần tử.
+Traversing start to end has good spatial locality, is prefetch-friendly, and has minimal per-element pointer overhead.
 
-### 17.2. Danh sách liên kết
+### 17.2. Linked list
 
 ~~~text
 Node A(value=10, next) --+
@@ -863,73 +863,73 @@ Node A(value=10, next) --+
                                           Node C(value=30)
 ~~~
 
-Địa chỉ node tiếp theo chỉ được biết sau khi đọc con trỏ `next` của node hiện tại, và các node không cần nằm liền nhau.
+The next node's address is known only after reading the current node's `next` pointer, and nodes need not lie adjacent.
 
-### 17.3. Phân tích hai tầng
+### 17.3. Two-level analysis
 
-Ở mô hình thuật toán:
+In the algorithmic model:
 
-- Duyệt cả mảng: O(n).
-- Duyệt cả linked list: O(n).
+- Traversing the array: O(n).
+- Traversing the linked list: O(n).
 
-Ở mô hình phần cứng:
+In the hardware model:
 
-- Mảng thường có **line utilization** tốt và nhiều yêu cầu prefetch/đọc độc lập.
-- Linked list có thể chịu **pointer chasing**, nhiều cache miss và overhead con trỏ/allocator.
-- Một linked list cấp phát node thành các vùng gần nhau hoặc được gom khối có thể cải thiện locality.
-- Nếu thao tác cần chèn/xóa sau một node đã biết, linked list có thể có ưu thế về số bước cập nhật cấu trúc, dù chi phí bộ nhớ khác.
+- Arrays usually achieve good **line utilization** and independent prefetch/read requests.
+- Linked lists can suffer **pointer chasing**, many cache misses, and pointer/allocator overhead.
+- A linked list allocating nodes in nearby arenas or unrolled blocks can improve locality.
+- If operations require splicing/deleting after a known node, linked lists can have advantages in structural update steps, despite different memory costs.
 
-**Lựa chọn cấu trúc dữ liệu** cần xét cả độ phức tạp thuật toán và chi phí bộ nhớ thực tế.
+**Choosing a data structure** requires weighing both algorithmic complexity and real memory costs.
 
-## 18. Working set: bộ dữ liệu nào thực sự cần được giữ gần CPU?
+## 18. Working set: what dataset actually needs to stay near the CPU?
 
-**Working set** là tập những khối dữ liệu/lệnh mà chương trình thường truy cập trong một **cửa sổ thời gian** hoặc giai đoạn xử lý. Khái niệm này giúp giải thích vì sao hiệu năng có thể thay đổi đột ngột khi kích thước dữ liệu vượt một tầng cache.
+The **working set** is the set of data/instruction blocks a program accesses frequently within a **time window** or processing phase. This concept explains why performance can drop sharply once dataset size exceeds a cache tier.
 
-### 18.1. Một ví dụ tái sử dụng
+### 18.1. A reuse example
 
-Giả sử một vòng lặp đọc đi đọc lại toàn bộ một mảng:
+Suppose a loop repeatedly reads an entire array:
 
 ~~~text
-Mảng A: 16 KiB
-L1D hữu dụng cho workload: giả định 32 KiB
-=> A có cơ hội nằm gọn trong cache nếu các điều kiện mapping phù hợp.
+Array A: 16 KiB
+Usable L1D for workload: hypothetically 32 KiB
+=> A can fit inside the cache if mapping conditions allow.
 
-Mảng B: 64 MiB
-LLC hữu dụng: giả định 8 MiB
-=> Không thể giữ toàn bộ B trong LLC cùng lúc.
+Array B: 64 MiB
+Usable LLC: hypothetically 8 MiB
+=> Cannot keep all of B in LLC simultaneously.
 ~~~
 
-Đây là các con số **giả định** để luyện suy luận. Trong thực tế, cache còn phục vụ stack, biến khác, mã lệnh (ở những tầng thống nhất), những lõi khác và có thể không đạt đúng dung lượng dữ liệu danh nghĩa cho một ứng dụng.
+These are **hypothetical numbers** for reasoning practice. In reality, caches also serve the stack, other variables, instructions (in unified tiers), and other cores, and may not deliver full nominal capacity to one app.
 
-### 18.2. Working set không phải tổng dữ liệu cấp phát
+### 18.2. Working set is not total allocated memory
 
-Một ứng dụng cấp phát 1 GiB nhưng ở mỗi thời điểm chỉ truy cập lại một cửa sổ 16 KiB có thể khai thác cache rất tốt. Ngược lại, một ứng dụng chỉ cấp phát vài MiB nhưng nhảy qua nhiều địa chỉ xung đột set có thể gặp miss cao.
+An app allocating 1 GiB that repeatedly accesses only a 16 KiB window at a time can utilize caches very well. Conversely, an app allocating just a few MiB that jumps across set-conflicting addresses can suffer high miss rates.
 
-**Tập dữ liệu được chạm và tái sử dụng** quan trọng hơn một con số tổng RAM đã cấp phát.
+**The dataset actually touched and reused** matters more than total allocated RAM.
 
-### 18.3. Locality theo pha
+### 18.3. Phase-dependent locality
 
-Một thuật toán có thể đi qua nhiều giai đoạn:
+An algorithm may pass through several phases:
 
-1. Đọc dữ liệu nguồn tuần tự.
-2. Xây một bảng ánh xạ.
-3. Truy vấn ngẫu nhiên vào bảng.
-4. Ghi kết quả tuần tự.
+1. Read input data sequentially.
+2. Build a lookup table.
+3. Query the table randomly.
+4. Write results sequentially.
 
-Mỗi giai đoạn có working set và mẫu truy cập khác nhau. Khi benchmark, nên nhận biết giai đoạn nào chi phối thời gian; tối ưu duyệt tuần tự có thể không giúp nếu phần truy vấn ngẫu nhiên mới là nút thắt.
+Each phase has a different working set and access pattern. When benchmarking, identify which phase dominates runtime; optimizing sequential reads may barely help if random lookups are the bottleneck.
 
-## 19. Blocking / tiling: chia bài toán để tái sử dụng dữ liệu trong cache
+## 19. Blocking / tiling: dividing the problem to reuse data in cache
 
-**Blocking** hoặc **tiling** là kỹ thuật chia dữ liệu/vòng lặp thành những khối vừa phải để **tăng số lần sử dụng lại dữ liệu trước khi nó rời cache**.
+**Blocking** or **tiling** splits data/loops into moderately sized chunks to **increase data reuse before lines leave cache**.
 
-### 19.1. Trực giác với ma trận
+### 19.1. Matrix intuition
 
-Một phép tính ma trận lớn có thể cần dùng cùng hàng hoặc cột rất nhiều lần. Nếu duyệt không thuận lợi, chương trình có thể nạp lại cùng các line qua nhiều vòng.
+A large matrix computation may revisit the same rows or columns many times. Unfavorable traversal orders can repeatedly reload the same cache lines across passes.
 
-Chia thành các **ô vuông nhỏ (tiles)**:
+Splitting into small **tiles**:
 
 ~~~text
-Ma trận lớn
+Large matrix
 +---------+---------+---------+
 | Tile 0  | Tile 1  | Tile 2  |
 +---------+---------+---------+
@@ -939,11 +939,11 @@ Ma trận lớn
 +---------+---------+---------+
 ~~~
 
-Đối với nhiều thuật toán, xử lý hết một tile trước khi chuyển tile tiếp giúp những line đang dùng được truy cập lại nhiều lần trong khoảng thời gian ngắn.
+For many algorithms, finishing one tile before moving to the next lets active lines be reused repeatedly within a short interval.
 
-### 19.2. Ví dụ hoán vị ma trận (transpose) theo khối
+### 19.2. Blocked matrix transpose example
 
-Giả sử ma trận vuông `N×N` được lưu row-major trong mảng `float` liên tiếp và kết quả được ghi sang một vùng **riêng, không alias**:
+Suppose an `N×N` square matrix is stored row-major in a contiguous `float` array and the output writes to a **separate, non-aliased** buffer:
 
 ~~~c
 #include <stddef.h>
@@ -974,35 +974,35 @@ void transpose_blocked(
 }
 ~~~
 
-Đây là **mã minh họa cho kích thước có kiểm soát**: giả định `n*n*sizeof(float)` không tràn `size_t`, các vùng `src` và `dst` hợp lệ, không chồng lấp, `block>0` và việc tăng `i0 += block`, `j0 += block` không tràn. Khi nhận kích thước từ dữ liệu ngoài, API thật cần kiểm tra tràn và điều kiện vùng đệm đầy đủ. Có thể chọn cách viết bước tăng an toàn hơn hoặc quy định `block≤n` theo hợp đồng.
+This is **illustrative code for controlled sizes**: assuming `n*n*sizeof(float)` does not overflow `size_t`, `src` and `dst` are valid non-overlapping buffers, `block>0`, and incrementing `i0 += block`, `j0 += block` does not overflow. When accepting untrusted external sizes, real APIs must validate overflow and buffer bounds completely. One can write safer step increments or specify `block≤n` by contract.
 
-**Ý tưởng locality:** xử lý các nhóm chỉ số gần nhau giúp giới hạn khu vực dữ liệu được truy cập ở mỗi giai đoạn. Với transpose, bản gốc đọc liên tục theo hàng nhưng ghi sang cột; tiling có thể giảm lượng line bị thay thế trước khi được dùng tiếp.
+**Locality idea:** processing nearby index groups restricts the active data footprint in each phase. In naive transpose, reads walk rows contiguously while writes stride down columns; tiling can reduce lines evicted before their neighbors are used.
 
-### 19.3. Block size không có một giá trị tối ưu chung
+### 19.3. Block size has no single universal optimum
 
-Nếu tile quá nhỏ, chương trình tốn nhiều overhead vòng lặp và có thể không sử dụng hết vector/đơn vị truy cập. Nếu tile quá lớn, working set không còn vừa cache, làm mất lợi ích.
+If tiles are too small, loop overhead rises and vector/access units may be underutilized. If tiles are too large, the working set spills out of cache, losing the benefit.
 
-Kích thước tile tốt phụ thuộc:
+A good tile size depends on:
 
-- Kích thước và associativity của cache.
-- Kích thước phần tử, stride và alignment.
-- Số luồng, cách phân bố dữ liệu giữa lõi.
-- Bộ tối ưu hóa, vectorization và prefetch.
-- Kích thước ma trận và kiểu phép toán.
+- Cache size and associativity.
+- Element size, stride, and alignment.
+- Thread count and data distribution across cores.
+- Compiler optimizations, vectorization, and prefetching.
+- Matrix dimensions and operation type.
 
-Cần **đo nhiều lựa chọn tile** trên dữ liệu đại diện thay vì ghi cứng “32 luôn nhanh nhất” hoặc “bằng đúng dung lượng L1”.
+**Measure multiple tile sizes** on representative data instead of hardcoding "32 is always fastest" or "set equal to full L1 size".
 
-### 19.4. Độ phức tạp tính toán có thể giữ nguyên
+### 19.4. Computational complexity may stay unchanged
 
-Transpose vẫn chạm tới khoảng `N²` phần tử, nên số phép xử lý chính vẫn O(N²). Tiling chủ yếu thay đổi **mẫu di chuyển dữ liệu giữa các tầng**, không làm biến phép toán N² thành O(N).
+Transpose still touches roughly `N²` elements, so primary work remains O(N²). Tiling primarily alters **data movement patterns across tiers**, without turning an N² operation into O(N).
 
-Đây là minh họa quan trọng: tối ưu dữ liệu có thể cải thiện đáng kể hiệu năng ngay cả khi không thay đổi Big-O.
+This is an important illustration: data layout optimization can substantially boost performance even without changing Big-O.
 
-## 20. Array of Structures và Structure of Arrays
+## 20. Array of Structures vs. Structure of Arrays
 
-Cách **bố trí thuộc tính** trong bộ nhớ có thể ảnh hưởng số cache line phải tải.
+How **fields are laid out** in memory affects how many cache lines must be fetched.
 
-Giả sử mỗi học viên có mã định danh, điểm và cờ hoàn thành.
+Suppose each student has an ID, a score, and a completion flag.
 
 ### 20.1. Array of Structures (AoS)
 
@@ -1016,13 +1016,13 @@ struct Student {
 struct Student students[1000];
 ~~~
 
-Layout khái niệm:
+Conceptual layout:
 
 ~~~text
 [id0 score0 completed0][id1 score1 completed1][id2 score2 completed2]...
 ~~~
 
-AoS thuận tiện khi ta thường xử lý **toàn bộ các trường của từng bản ghi**. Trường của một học viên nằm tương đối gần nhau, dù cấu trúc có thể có padding theo ABI.
+AoS is convenient when typically processing **all fields of each record together**. A student's fields sit relatively close together, though structs may contain ABI padding.
 
 ### 20.2. Structure of Arrays (SoA)
 
@@ -1042,25 +1042,25 @@ score:     [s0 ][s1 ][s2 ]...
 completed: [c0 ][c1 ][c2 ]...
 ~~~
 
-Nếu một thuật toán chỉ tính **trung bình `score`** của nhiều học viên, SoA cho phép đọc một vùng điểm liên tiếp mà không phải mang theo những trường khác trong cùng các line của AoS.
+If an algorithm only computes the **average `score`** across many students, SoA allows scanning a contiguous score region without dragging unneeded fields into cache lines as AoS would.
 
-### 20.3. Đánh đổi thiết kế
+### 20.3. Design trade-offs
 
-| Mẫu truy cập | AoS thường thuận lợi khi | SoA thường thuận lợi khi |
+| Access pattern | AoS often helps when | SoA often helps when |
 | --- | --- | --- |
-| Xử lý một bản ghi đầy đủ | Các trường cần dùng gần nhau | Có thể cần tải từ nhiều mảng |
-| Quét riêng một thuộc tính | Có thể nạp cả trường không dùng | Thuộc tính liên tiếp |
-| SIMD/vectorization | Phụ thuộc layout và gather/scatter | Thường dễ vector hóa mỗi trường |
-| Thêm/xóa bản ghi | Một struct có thể dễ quản lý theo đối tượng | Phải giữ các mảng đồng bộ theo chỉ số |
-| Thao tác có điều kiện phức tạp | Có thể dễ biểu diễn logic | Có thể thuận cho xử lý theo cột/batch |
+| Processing a full record | Needed fields sit near each other | May need fetches from multiple arrays |
+| Scanning a single attribute | Can load unused fields too | Attribute values are contiguous |
+| SIMD/vectorization | Depends on layout and gather/scatter | Usually easier to vectorize per field |
+| Inserting/deleting records | One struct is easy to manage as an object | Must keep parallel arrays index-synchronized |
+| Complex conditional logic | Can be easier to express logically | Can favor columnar/batch processing |
 
-Không có lựa chọn luôn tối ưu. Cơ sở dữ liệu cũng có phép so sánh gần với tư duy **row store vs column store**, nhưng cấu trúc chỉ mục, nén dữ liệu, I/O và truy vấn còn làm bài toán phức tạp hơn.
+Neither choice is universally optimal. Databases face an analogous trade-off with **row stores vs. column stores**, compounded by indexes, compression, I/O, and query patterns.
 
-## 21. SIMD, vectorization và locality
+## 21. SIMD, vectorization, and locality
 
-**SIMD (Single Instruction, Multiple Data)** cho phép một số lệnh xử lý nhiều phần tử dữ liệu bằng đơn vị vector theo ISA phù hợp.
+**SIMD (Single Instruction, Multiple Data)** allows certain instructions to process multiple data elements in vector units per appropriate ISA.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 A:      [1, 2, 3, 4]
@@ -1069,274 +1069,274 @@ B:      [5, 6, 7, 8]
 Result: [6, 8, 10, 12]
 ~~~
 
-Một vòng lặp trên mảng liên tiếp thường thuận lợi cho việc tạo thao tác vector hơn một vòng phải theo con trỏ node rải rác.
+A loop over a contiguous array is generally much easier to vectorize than one chasing pointers across scattered nodes.
 
-### 21.1. Vectorization không chỉ phụ thuộc cache
+### 21.1. Vectorization does not depend on caches alone
 
-Để compiler vector hóa an toàn và hiệu quả, còn cần xem:
+For a compiler to vectorize safely and efficiently, it must also check:
 
-- Phụ thuộc dữ liệu giữa các lượt lặp.
-- Aliasing giữa các vùng đọc/ghi.
-- Kiểu dữ liệu và độ chính xác số học.
-- Alignment, stride, độ dài mảng và xử lý phần dư.
-- ISA, compiler và cờ tối ưu.
+- Loop-carried data dependencies.
+- Aliasing between read and write regions.
+- Data types and arithmetic precision rules.
+- Alignment, stride, array length, and remainder handling.
+- ISA, compiler, and optimization flags.
 
-Tính cục bộ tốt **không tự đảm bảo** vòng lặp được vector hóa. Ngược lại, vectorization hiệu quả có thể tăng nhu cầu băng thông, khiến phần xử lý chuyển từ giới hạn tính toán sang giới hạn bộ nhớ.
+Good locality **does not guarantee** a loop gets vectorized. Conversely, effective vectorization can raise bandwidth demand, shifting a workload from compute-bound to memory-bound.
 
 ### 21.2. Arithmetic intensity
 
-Một đại lượng hữu ích trong mô hình *roofline*:
+A useful metric in the *roofline* model:
 
 \[
-AI=\frac{\text{số phép toán số học}}
-          {\text{số byte dữ liệu chuyển ở tầng được xét}}.
+AI=\frac{\text{number of arithmetic operations}}
+          {\text{bytes of data transferred at the analyzed tier}}.
 \]
 
-Nếu một kernel làm rất ít phép toán cho mỗi byte phải đọc/ghi, nó có thể bị giới hạn bởi băng thông; nếu tái sử dụng dữ liệu tốt và làm nhiều phép toán trên mỗi byte, nó có cơ hội bị giới hạn bởi thông lượng tính toán.
+If a kernel performs very few operations per byte read/written, it may be bandwidth-bound; if it reuses data well and performs many operations per byte, it has a chance to be compute-throughput-bound.
 
-**AI phụ thuộc tầng và cách đếm byte**: byte giữa DRAM và LLC không nhất thiết bằng byte giữa L1 và thanh ghi. Việc định nghĩa phép toán cũng phải nhất quán, chẳng hạn tính floating-point operations trong một kernel số học.
+**AI depends on the tier and byte-counting definition:** bytes between DRAM and LLC need not equal bytes between L1 and registers. Operation counts must also be consistent, such as floating-point operations in a numeric kernel.
 
-## 22. Bộ nhớ ảo và TLB: địa chỉ CPU dùng còn phải được dịch
+## 22. Virtual memory and the TLB: CPU addresses must still be translated
 
-Chương trình người dùng thường sử dụng **địa chỉ ảo (virtual address)**. Hệ điều hành/phần cứng quản lý ánh xạ tới các trang và frame bộ nhớ vật lý, cùng quyền truy cập.
+User programs typically use **virtual addresses**. The OS and hardware manage mappings to physical memory pages/frames along with access permissions.
 
 ~~~text
-Địa chỉ ảo do chương trình dùng
+Virtual address used by program
             |
             v
-   TLB / cơ chế dịch địa chỉ
+   TLB / translation mechanism
             |
             v
-   Bảng trang (page table)
+       Page tables
             |
             v
- Địa chỉ vật lý / quyền truy cập
+ Physical address / permissions
             |
             v
-      Cache / DRAM
+       Cache / DRAM
 ~~~
 
-Sơ đồ đơn giản này không nhằm khẳng định TLB lookup luôn phải hoàn tất trước mọi hoạt động cache trên mọi CPU; một số thiết kế thực hiện các bước song song và có cache dùng **virtual index / physical tag**.
+This simplified diagram does not assert that TLB lookup must always complete before every cache operation on all CPUs; some designs overlap steps and use **virtually indexed, physically tagged** caches.
 
-### 22.1. TLB là cache của thông tin ánh xạ địa chỉ
+### 22.1. TLB is a cache of address translations
 
-**TLB (Translation Lookaside Buffer)** lưu những mục dịch địa chỉ ảo–vật lý đã dùng gần đây để tránh phải duyệt cấu trúc bảng trang lặp đi lặp lại.
+The **TLB (Translation Lookaside Buffer)** caches recently used virtual-to-physical translations to avoid repeatedly walking page-table structures.
 
-- **TLB hit:** thông tin dịch thích hợp có sẵn.
-- **TLB miss:** cần thực hiện thêm công việc dịch địa chỉ, ví dụ page-table walk bằng phần cứng hoặc xử lý theo kiến trúc/hệ điều hành.
+- **TLB hit:** the required translation is already present.
+- **TLB miss:** extra translation work is needed, such as a hardware page-table walk or architecture/OS-specific handling.
 
-**TLB miss khác data-cache miss.** TLB phục vụ việc **dịch địa chỉ**; L1D/L2/LLC phục vụ **nội dung dữ liệu**.
+**A TLB miss differs from a data-cache miss.** The TLB serves **address translation**; L1D/L2/LLC serve **data contents**.
 
-### 22.2. Trang và độ lệch trong trang
+### 22.2. Pages and page offsets
 
-Với kích thước trang giả định `P=4096` byte, địa chỉ `A` có:
+With a hypothetical page size `P=4096` bytes, address `A` has:
 
 \[
 pageNumber=\left\lfloor\frac{A}{4096}\right\rfloor,\quad
 pageOffset=A\bmod4096.
 \]
 
-Ví dụ `A=5000`:
+Example `A=5000`:
 
 \[
 pageNumber=1,\qquad pageOffset=904.
 \]
 
-**4 KiB** là kích thước trang thông dụng nhưng không phải hằng số của mọi môi trường. Hệ thống có thể hỗ trợ trang lớn hơn (*huge pages*) theo điều kiện kiến trúc và OS.
+**4 KiB** is a common page size, though not a constant across all environments. Systems may support larger pages (*huge pages*) depending on architecture and OS conditions.
 
-### 22.3. TLB reach và tập dữ liệu
+### 22.3. TLB reach and datasets
 
-Nếu TLB có thể giữ `N` ánh xạ trang kích thước `P`, một đại lượng trực giác gọi là **TLB reach**:
+If a TLB holds `N` translations of pages of size `P`, an intuitive metric called **TLB reach** is:
 
 \[
 reach\approx N\cdot P.
 \]
 
-Ví dụ giả định TLB chứa 64 mục ánh xạ trang 4 KiB:
+Hypothetical example with a 64-entry TLB for 4 KiB pages:
 
 \[
 reach=64\times4\text{ KiB}=256\text{ KiB}.
 \]
 
-Đây chỉ là phép tính dung lượng ánh xạ lý tưởng; hoạt động thật còn tùy associativity, những TLB cấp khác, quyền truy cập, kiểu trang và mẫu sử dụng.
+This is merely an ideal mapping-capacity calculation; real behavior depends on associativity, additional TLB levels, permissions, page types, and access patterns.
 
-### 22.4. Truy cập rải rác qua nhiều trang
+### 22.4. Scattered access across many pages
 
-Một chương trình đọc một phần tử ở **mỗi trang khác nhau** trong một tập rất lớn có thể chịu áp lực TLB hơn so với duyệt một vùng liên tiếp, ngay cả khi mỗi phần tử cần rất ít phép tính.
+A program reading one element on **each different page** across a huge dataset can suffer TLB pressure compared to scanning a contiguous region, even when each element requires minimal computation.
 
-Vì vậy locality có nhiều cấp: **locality trong line**, **locality trong trang**, và **locality giữa các tầng lưu trữ**.
+Locality thus operates at multiple levels: **locality within a cache line**, **locality within a page**, and **locality across storage tiers**.
 
-## 23. Page fault: từ việc cấp trang tới nạp dữ liệu từ lưu trữ
+## 23. Page faults: from allocating pages to loading from storage
 
-Một **page fault** là sự kiện phát sinh khi một truy cập địa chỉ ảo cần xử lý bổ sung ở cơ chế phân trang: ví dụ trang chưa có ánh xạ hợp lệ tại thời điểm đó hoặc truy cập vi phạm quyền.
+A **page fault** is an event raised when a virtual address access requires additional handling by the paging system: for example, the page lacks a valid mapping at that moment or the access violates permissions.
 
-Không phải mọi page fault đều là lỗi chương trình.
+Not every page fault is a program bug.
 
-### 23.1. Minor và major fault theo mô hình OS phổ biến
+### 23.1. Minor and major faults in common OS models
 
-- Một **minor page fault** có thể được xử lý mà không cần đọc dữ liệu từ thiết bị lưu trữ, chẳng hạn thiết lập ánh xạ tới một trang đã có sẵn hoặc cấp trang mới theo chính sách OS.
-- Một **major page fault** thường đòi hoạt động I/O để có dữ liệu trang, ví dụ từ tệp hoặc swap.
+- A **minor page fault** can be resolved without reading data from a storage device, such as establishing a mapping to an already-resident page or allocating a fresh zeroed page per OS policy.
+- A **major page fault** typically requires I/O to obtain page data, such as from a file or swap.
 
-Tên và số liệu cụ thể phụ thuộc OS. Không phải mọi major fault đều nhất thiết từ SSD, và không thể suy một con số latency cố định.
+Exact names and accounting depend on the OS. Not every major fault necessarily comes from an SSD, and no single fixed latency number applies.
 
-### 23.2. Mô hình truy cập tệp được memory-map
+### 23.2. Memory-mapped file access model
 
-Một chương trình có thể map tệp thành vùng địa chỉ ảo. Khi truy cập trang chưa resident:
+A program can map a file into its virtual address space. When accessing a non-resident page:
 
 ~~~text
-CPU đọc địa chỉ ảo của mapped file
+CPU reads virtual address of mapped file
                 |
                 v
-       Không có trang sẵn thích hợp
+       No suitable page ready
                 |
                 v
-          Page fault
+           Page fault
                 |
                 v
-    Hệ điều hành nạp/truy cập dữ liệu
+      OS loads/accesses data
                 |
                 v
-       Trang được ánh xạ hợp lệ
+       Page mapped validly
                 |
                 v
-       Lệnh có thể tiếp tục
+    Instruction can continue
 ~~~
 
-Dữ liệu có thể đã có trong page cache hoặc cần I/O. Thời gian đọc có thể cao hơn nhiều so với L1 miss thông thường nếu phải đi tới lưu trữ.
+Data may already sit in the page cache or require I/O. Read time can be vastly higher than an ordinary L1 miss if storage must be accessed.
 
-### 23.3. Page fault hợp lệ khác segmentation fault
+### 23.3. Valid page fault vs. segmentation fault
 
-Một **page fault** có thể được OS xử lý bình thường. **Segmentation fault** là biểu hiện lỗi mà OS gửi tới tiến trình trên một số hệ Unix-like khi truy cập bộ nhớ không được phép và không được phục hồi theo cơ chế phù hợp.
+A **page fault** can be handled normally by the OS. A **segmentation fault** is an error notification delivered by the OS on many Unix-like systems when an unauthorized memory access cannot be recovered validly.
 
-Dùng cùng một chữ “fault” không có nghĩa hai hiện tượng tương đương. Hơn nữa một truy cập sai theo ngữ nghĩa C/C++ không phải lúc nào cũng gây segmentation fault; undefined behavior có thể không crash.
+Sharing the word "fault" does not make the two phenomena identical. Moreover, an invalid access under C/C++ semantics does not always trigger a segmentation fault; undefined behavior might not crash immediately.
 
-## 24. Cache CPU khác page cache của hệ điều hành
+## 24. CPU caches differ from the OS page cache
 
-Hai khái niệm cùng có chữ **cache** nhưng phục vụ tầng rất khác nhau:
+Two concepts share the word **cache** yet serve very different layers:
 
-| Khái niệm | Đối tượng cache | Quản lý chính | Đơn vị điển hình |
+| Concept | What is cached | Primary manager | Typical unit |
 | --- | --- | --- | --- |
-| **CPU cache (L1/L2/L3)** | Cache line chứa lệnh/dữ liệu bộ nhớ | Phần cứng CPU, giao thức coherence | Các line, thường hàng chục byte |
-| **TLB** | Bản dịch địa chỉ ảo–vật lý | Phần cứng/OS phối hợp | Mục ánh xạ trang |
-| **OS page cache** | Nội dung trang của tệp và dữ liệu I/O liên quan | Kernel / cơ chế hệ điều hành | Trang, thường KiB |
-| **Application cache** | Kết quả tính toán/truy vấn do app chọn giữ | Ứng dụng/thư viện | Object, key-value, record... |
-| **Database buffer pool** | Trang dữ liệu/chỉ mục của DB | Hệ quản trị cơ sở dữ liệu | Trang DB theo thiết kế |
-| **SSD controller cache** | Dữ liệu/metadata trong thiết bị | Firmware/thiết bị | Đơn vị tùy thiết bị |
+| **CPU cache (L1/L2/L3)** | Cache lines holding memory instructions/data | CPU hardware, coherence protocol | Lines, typically tens of bytes |
+| **TLB** | Virtual-to-physical address translations | Hardware/OS cooperation | Page mapping entries |
+| **OS page cache** | File page contents and related I/O data | Kernel / OS mechanisms | Pages, typically KiB |
+| **Application cache** | Computed/queried results retained by app | Application/libraries | Objects, key-values, records... |
+| **Database buffer pool** | DB data/index pages | Database management system | DB pages per design |
+| **SSD controller cache** | Data/metadata inside device | Firmware/device | Device-specific units |
 
-### 24.1. Ví dụ đọc cùng một tệp hai lần
+### 24.1. Example: reading the same file twice
 
-Lần đầu đọc file lớn, OS có thể phải đọc từ SSD/HDD và giữ một phần nội dung trong page cache. Lần đọc sau có thể được phục vụ từ **RAM qua page cache**, không nhất thiết phải truy cập thiết bị lưu trữ.
+On the first read of a large file, the OS may read from SSD/HDD and keep part of the contents in the page cache. On the second read, it can be served from **RAM via the page cache**, avoiding storage device access.
 
-Nhưng CPU vẫn cần mang các line từ những trang RAM ấy vào cache CPU khi chương trình thực hiện load. **Page-cache hit không đồng nghĩa toàn bộ dữ liệu đã ở L1**.
+However, the CPU still must bring lines from those RAM pages into CPU caches when the program executes loads. **A page-cache hit does not mean all data is already in L1.**
 
-### 24.2. fsync không phải “xóa cache CPU”
+### 24.2. `fsync` is not "flushing CPU cache"
 
-Một ứng dụng ghi file có thể được OS đệm trong RAM. Những API như `fsync` trên hệ thống thích hợp được dùng để yêu cầu đồng bộ dữ liệu/metadata theo hợp đồng hệ điều hành, filesystem và thiết bị.
+File writes from an app may be buffered by the OS in RAM. APIs like `fsync` on supporting systems request synchronizing file data/metadata under OS, filesystem, and device contracts.
 
-Khái niệm này khác với **cache hit/miss của CPU**. Khi cần bảo đảm dữ liệu bền vững, phải xét cả OS, filesystem, thiết bị, power-loss protection và giao thức transaction; không được đồng nhất việc lệnh store đã trả về với việc dữ liệu chắc chắn sống qua mất điện.
+This concept differs from **CPU cache hits/misses**. Ensuring durable persistence requires considering OS, filesystem, device, power-loss protection, and transaction protocols; do not equate a store instruction returning with data surviving power failure.
 
-### 24.3. Database cache là một tầng nữa
+### 24.3. Database cache is yet another layer
 
-DBMS có thể lưu các trang dữ liệu trong buffer pool của riêng nó. Một truy vấn có thể:
+A DBMS can hold data pages in its own buffer pool. A query might:
 
-1. Hit cache kết quả của ứng dụng.
-2. Nếu không, truy vấn DB.
-3. DB hit buffer pool hoặc phải đọc trang từ OS/storage.
-4. CPU vẫn dùng cache L1/L2/L3 khi xử lý kết quả.
+1. Hit an application result cache.
+2. Otherwise query the DB.
+3. DB hits its buffer pool or reads pages from OS/storage.
+4. CPU still uses L1/L2/L3 caches when processing results.
 
-Các tầng này có chính sách, phạm vi và mục tiêu riêng. Khi quan sát hiệu năng, phải xác định **cache nào đang hit/miss** để tránh tối ưu nhầm.
+These layers have distinct policies, scopes, and goals. When observing performance, determine **which cache is hitting/missing** to avoid optimizing the wrong layer.
 
-## 25. SSD/HDD, swap và khoảng cách giữa RAM và lưu trữ
+## 25. SSD/HDD, swap, and the gap between RAM and storage
 
-**SSD** và **HDD** lưu dữ liệu bền vững trong điều kiện vận hành bình thường, nhưng phương thức truy cập khác RAM:
+**SSD** and **HDD** store data persistently under normal operating conditions, yet their access methods differ from RAM:
 
-- Thiết bị có command queue, controller và giao thức I/O.
-- SSD thường có truy cập ngẫu nhiên tốt hơn HDD cơ học, nhưng latency/throughput còn tùy công nghệ và tải.
-- HDD có chi phí di chuyển đầu đọc và độ trễ quay đối với truy cập vật lý.
-- OS có thể dùng **swap** hoặc cơ chế tương tự để chuyển dữ liệu bộ nhớ không hoạt động ra lưu trữ khi áp lực RAM cao.
+- Devices have command queues, controllers, and I/O protocols.
+- SSDs generally have better random access than mechanical HDDs, though latency/throughput depend on technology and load.
+- HDDs incur seek times and rotational latency for physical accesses.
+- The OS may use **swap** or equivalent mechanisms to move inactive memory data to storage under high RAM pressure.
 
-### 25.1. Swap không phải L4 cache thông thường
+### 25.1. Swap is not just an ordinary L4 cache
 
-Trong một số sơ đồ phổ thông, SSD/HDD được vẽ dưới RAM như tầng thấp nhất. Điều đó **không có nghĩa CPU tự động đọc SSD theo một lệnh load bình thường** giống cách tìm L1→L2→L3→RAM.
+In some popularized diagrams, SSD/HDD is drawn beneath RAM as the bottom tier. That **does not mean the CPU automatically reads the SSD on an ordinary load instruction** the way it checks L1→L2→L3→RAM.
 
-Để lấy dữ liệu từ thiết bị, hệ điều hành, driver, controller, DMA và cơ chế I/O đóng vai trò riêng. Swap/page fault có thể tạo cảm giác trang bộ nhớ được “nạp lại”, nhưng chi phí và ngữ nghĩa rất khác cache line.
+To retrieve data from a device, the OS, drivers, controllers, DMA, and I/O subsystem play dedicated roles. Swap/page faults can give the illusion of memory pages being "reloaded", yet the cost and semantics differ vastly from cache lines.
 
-### 25.2. Thrashing ở mức phân trang
+### 25.2. Paging thrashing
 
-Nếu working set trang của các tiến trình lớn hơn lượng RAM hữu dụng và OS phải liên tục chuyển trang ra/vào lưu trữ, hệ thống có thể rơi vào **page thrashing**.
+If the page working set of active processes exceeds usable RAM and the OS constantly swaps pages in and out of storage, the system can enter **page thrashing**.
 
-Đây **khác** cache conflict thrashing ở L1/L2: cả hai là hiện tượng thay thế dữ liệu liên tục, nhưng tầng, đơn vị dữ liệu và quy mô độ trễ khác nhau rất nhiều.
+This **differs** from L1/L2 cache conflict thrashing: both involve continuous eviction/reloading, yet the layers, data units, and latency scales differ enormously.
 
-### 25.3. Dung lượng lưu trữ nhiều không làm thuật toán RAM nhanh hơn
+### 25.3. More storage capacity does not make RAM algorithms faster
 
-Một ổ SSD lớn hơn có thể chứa thêm dữ liệu, nhưng không tự tăng cache L1 hay giảm miss DRAM của thuật toán. Cần xác định nơi nút thắt diễn ra: CPU, cache, RAM, page cache, SSD, mạng hay DB.
+A larger SSD holds more data, yet does not enlarge L1 cache or reduce DRAM misses of an algorithm. Identify where the bottleneck occurs: CPU, cache, RAM, page cache, SSD, network, or DB.
 
-## 26. Cache coherence: nhiều lõi cùng giữ bản sao dữ liệu
+## 26. Cache coherence: multiple cores holding copies of data
 
-Trong CPU đa lõi, mỗi lõi có thể giữ **bản sao của cùng một cache line** ở cache riêng. Khi lõi A ghi một giá trị, những bản sao ở lõi B có thể phải được cập nhật trạng thái hoặc đánh dấu không hợp lệ theo **giao thức coherence**.
+In a multi-core CPU, each core can hold **a copy of the same cache line** in its private cache. When core A writes a value, copies in core B may have their status updated or invalidated per the **coherence protocol**.
 
 ~~~text
-Ban đầu RAM: x = 10
+Initial RAM: x = 10
 
 Core A                         Core B
-Đọc x=10                       Đọc x=10
-L1A có bản sao                 L1B có bản sao
+Read x=10                      Read x=10
+L1A holds copy                 L1B holds copy
 
-Core A ghi x=20
+Core A writes x=20
           |
           v
    Coherence protocol
           |
-    Bản sao của B có thể bị invalidated
+    B's copy may be invalidated
           |
-    Core B đọc lại theo giao thức
+    Core B reads again per protocol
           v
-    Nhận bản sao hợp lệ
+    Receives valid copy
 ~~~
 
-Sơ đồ đơn giản hóa: dữ liệu có thể đi giữa cache các lõi hoặc thông qua những tầng khác, không nhất thiết phải ghi xuống DRAM sau mỗi store.
+Simplified diagram: data can move between core caches or via intermediate tiers without necessarily writing down to DRAM after every store.
 
-### 26.1. Mô hình MESI
+### 26.1. The MESI model
 
-Một mô hình nổi tiếng có bốn trạng thái đối với **cache line**:
+A well-known model has four states for a **cache line**:
 
-| Trạng thái | Ý nghĩa khái quát |
+| State | High-level meaning |
 | --- | --- |
-| **M — Modified** | Bản sao đã sửa, chưa nhất thiết ghi về tầng dưới |
-| **E — Exclusive** | Bản sao sạch với trạng thái độc quyền |
-| **S — Shared** | Bản sao sạch có thể xuất hiện ở nhiều cache |
-| **I — Invalid** | Bản sao không được dùng như dữ liệu hợp lệ |
+| **M — Modified** | Copy modified, not necessarily written back to lower tier yet |
+| **E — Exclusive** | Clean copy held exclusively |
+| **S — Shared** | Clean copy potentially present in multiple caches |
+| **I — Invalid** | Copy must not be used as valid data |
 
-Các CPU có thể dùng giao thức **MESI, MOESI, MESIF** hoặc thiết kế khác. Bảng trên chỉ là mô hình nhập môn, không dự đoán từng thông điệp bus ở mọi kiến trúc.
+CPUs may use **MESI, MOESI, MESIF**, or other protocols. The table above is an introductory model, not a predictor of every bus message in every architecture.
 
-### 26.2. Coherence khác memory consistency
+### 26.2. Coherence differs from memory consistency
 
-- **Coherence** điều phối những bản sao của **cùng một vị trí/line**.
-- **Memory consistency / ordering** xác định những **thứ tự đọc–ghi** ở nhiều địa chỉ mà các luồng được phép quan sát.
+- **Coherence** coordinates copies of **the same location/line**.
+- **Memory consistency / ordering** defines which **read–write orderings** across multiple addresses threads may observe.
 
-Coherence không tự biến `x += 1` thành thao tác nguyên tử hoặc chứng minh chương trình đa luồng đúng. Những yêu cầu đồng bộ vẫn cần **atomic, mutex và happens-before** theo mô hình ngôn ngữ.
+Coherence does not automatically make `x += 1` atomic or prove a multi-threaded program correct. Synchronization still requires **atomics, mutexes, and happens-before** under the language model.
 
-### 26.3. Coherence miss
+### 26.3. Coherence misses
 
-Nếu lõi khác ghi line, một lõi từng đọc line đó có thể phải nhận dữ liệu hợp lệ lại ở truy cập tiếp theo. Đây là một nguồn miss/trao đổi line **liên quan coherence**, không hoàn toàn giống compulsory/capacity/conflict miss trong mô hình cache một lõi đơn giản.
+If another core writes a line, a core that previously read it may need to fetch valid data again on its next access. This is a **coherence-related** miss/transfer source, distinct from compulsory/capacity/conflict misses in a simple single-core cache model.
 
-## 27. False sharing: hai biến khác nhau vẫn tranh chấp một cache line
+## 27. False sharing: two different variables contending on one cache line
 
-**False sharing** xảy ra khi hai lõi ghi **các biến logic khác nhau** nhưng hai biến thuộc cùng một line mà giao thức coherence quản lý.
+**False sharing** occurs when two cores write **logically distinct variables** that happen to lie in the same cache line managed by the coherence protocol.
 
 ~~~text
-Một line 64 B giả định:
+A hypothetical 64 B line:
 +-------------------------+-------------------------+
 | counter_A               | counter_B               |
 +-------------------------+-------------------------+
           ^                           ^
           |                           |
-     Core 0 ghi                   Core 1 ghi
+     Core 0 writes               Core 1 writes
 ~~~
 
-Dù `counter_A` và `counter_B` không phải một biến, mỗi lần ghi có thể khiến quyền sử dụng line chuyển giữa các lõi, làm tăng lưu lượng coherence và giảm throughput.
+Even though `counter_A` and `counter_B` are separate variables, each write can bounce line ownership between cores, increasing coherence traffic and hurting throughput.
 
-### 27.1. Ví dụ C++ với hai atomic riêng
+### 27.1. C++ example with two separate atomics
 
 ~~~cpp
 #include <atomic>
@@ -1347,16 +1347,16 @@ struct Counters {
     std::atomic<std::int64_t> b{0};
 };
 
-// Giả sử:
-// Thread A chỉ thực hiện a.fetch_add(1, std::memory_order_relaxed);
-// Thread B chỉ thực hiện b.fetch_add(1, std::memory_order_relaxed).
+// Suppose:
+// Thread A only runs a.fetch_add(1, std::memory_order_relaxed);
+// Thread B only runs b.fetch_add(1, std::memory_order_relaxed).
 ~~~
 
-Hai atomic riêng có thể giúp tránh data race trên hai bộ đếm, **nhưng không loại trừ false sharing** nếu chúng nằm chung cache line.
+Two separate atomics avoid a data race on the two counters, **yet do not eliminate false sharing** if they sit on the same cache line.
 
-### 27.2. Padding và alignment
+### 27.2. Padding and alignment
 
-Một cách thiết kế khi cần tách line:
+A design approach when lines need separation:
 
 ~~~cpp
 struct alignas(64) PaddedCounter {
@@ -1369,34 +1369,34 @@ struct SeparateCounters {
 };
 ~~~
 
-`alignas(64)` minh họa ý tưởng **đặt dữ liệu xa nhau hơn**. Nó không tự bảo đảm tách line trên mọi máy nếu line thực tế khác, hoặc layout có ràng buộc khác. C++ có `std::hardware_destructive_interference_size` khi môi trường hỗ trợ; vẫn cần đo và kiểm tra.
+`alignas(64)` illustrates the idea of **spacing data farther apart**. It does not guarantee line separation on every machine if actual line size differs or layout constraints apply. C++ offers `std::hardware_destructive_interference_size` where supported; always measure and verify.
 
-### 27.3. False sharing và true sharing
+### 27.3. False sharing vs. true sharing
 
-- **True sharing:** nhiều luồng thực sự cần sửa/đọc cùng dữ liệu logic.
-- **False sharing:** các biến logic khác nhau nhưng chia sẻ đơn vị coherence.
+- **True sharing:** multiple threads genuinely need to read/modify the same logical data.
+- **False sharing:** logically distinct variables share a coherence unit.
 
-Padding có chi phí bộ nhớ và có thể giảm spatial locality khi đọc tuần tự. Chỉ thêm padding khi có **bằng chứng false sharing đáng kể**, không áp dụng đại trà.
+Padding costs memory and can hurt spatial locality during sequential scans. Add padding only when **measured evidence of significant false sharing** exists, not indiscriminately.
 
-### 27.4. Tích lũy cục bộ thay cho bộ đếm chung
+### 27.4. Thread-local accumulation instead of a shared counter
 
-Một chiến lược song song thường hiệu quả hơn là mỗi luồng giữ bộ đếm riêng rồi **hợp nhất ở cuối**. Cách này có thể giảm cả contention và false sharing nếu các bộ đếm được bố trí hợp lý, nhưng phải xét overhead hợp nhất và tính đúng của phép gộp.
+A typically more effective parallel strategy gives each thread a private counter and **merges at the end**. This reduces both contention and false sharing when counters are placed sensibly, though merge overhead and correctness must still be evaluated.
 
-## 28. Atomic, lock và tính đúng chương trình đa luồng
+## 28. Atomics, locks, and multi-threaded correctness
 
-Một cache tối ưu chỉ hữu ích khi kết quả chương trình vẫn **đúng**.
+A cache optimization is useful only if the program remains **correct**.
 
-### 28.1. Read–modify–write có thể bị xen kẽ
+### 28.1. Read–modify–write can interleave
 
 ~~~text
 counter = 0
-Luồng A đọc 0
-Luồng B đọc 0
-Luồng A ghi 1
-Luồng B ghi 1
+Thread A reads 0
+Thread B reads 0
+Thread A writes 1
+Thread B writes 1
 ~~~
 
-Mô hình thao tác ghép này minh họa **lost update**. Trong C/C++, nếu những luồng thực sự truy cập cạnh tranh cùng một biến không-atomic mà thiếu đồng bộ, chương trình có thể có **undefined behavior**, không chỉ nhận giá trị 1 hoặc 2.
+This composite operation illustrates a **lost update**. In C/C++, if threads race on a non-atomic variable without synchronization, the program has **undefined behavior**, not merely ending with 1 or 2.
 
 ### 28.2. Mutex
 
@@ -1412,7 +1412,7 @@ void increment() {
 }
 ~~~
 
-Nếu mọi đường truy cập tranh chấp đến `counter` tuân cùng mutex, các lần cập nhật được đồng bộ theo hợp đồng. Không được bảo vệ riêng một hàm mà bỏ các đường đọc/ghi khác không đồng bộ.
+If every racing access path to `counter` acquires the same mutex, updates are synchronized per contract. Do not protect one function while leaving other unsynchronized read/write paths open.
 
 ### 28.3. Atomic
 
@@ -1426,21 +1426,21 @@ void increment() {
 }
 ~~~
 
-Với một bộ đếm độc lập không dùng để **công bố dữ liệu khác**, `memory_order_relaxed` có thể phù hợp vì cung cấp cập nhật nguyên tử. Nếu bộ đếm tham gia giao thức với nhiều trường dữ liệu, cần xét **memory ordering** phù hợp, không dùng relaxed theo thói quen.
+For an independent counter not used to **publish other data**, `memory_order_relaxed` can fit because it guarantees atomic updates. If the counter participates in a protocol coordinating other fields, choose appropriate **memory ordering**, rather than using relaxed blindly.
 
-### 28.4. volatile không thay atomic/mutex
+### 28.4. `volatile` does not replace atomics/mutexes
 
-Trong C/C++, `volatile` có công dụng riêng nhưng **không phải phương pháp đồng bộ đa luồng tổng quát**. Cache coherence của phần cứng cũng không chữa một chương trình đã vi phạm memory model của ngôn ngữ.
+In C/C++, `volatile` serves specialized purposes and **is not a general multi-threaded synchronization mechanism**. Hardware cache coherence also cannot rescue a program that violates the language's memory model.
 
-## 29. NUMA: khoảng cách tới RAM không phải lúc nào cũng đều nhau
+## 29. NUMA: distance to RAM is not always uniform
 
-**NUMA (Non-Uniform Memory Access)** là mô hình máy mà truy cập RAM có thể có độ trễ/băng thông khác nhau tùy lõi CPU chạy ở đâu và vùng RAM được cấp phát tại node nào.
+**NUMA (Non-Uniform Memory Access)** is a machine architecture where RAM latency/bandwidth depends on which CPU core runs and which node holds the allocated RAM.
 
 ~~~text
 NUMA node 0                        NUMA node 1
 +--------------------+             +--------------------+
 | CPU cores          |             | CPU cores          |
-| RAM local          |             | RAM local          |
+| Local RAM          |             | Local RAM          |
 +---------+----------+             +---------+----------+
           |                                  |
           +--------- Interconnect -----------+
@@ -1448,45 +1448,45 @@ NUMA node 0                        NUMA node 1
                   remote access
 ~~~
 
-### 29.1. Local và remote memory
+### 29.1. Local vs. remote memory
 
-Một luồng trên node 0 có thể đọc RAM local thuận lợi hơn RAM thuộc node 1. Đặc điểm thực tế phụ thuộc topology và tải. Một số máy không có NUMA rõ rệt; không nên áp hướng dẫn NUMA của máy chủ đa socket cho mọi laptop.
+A thread on node 0 can read local RAM more favorably than RAM belonging to node 1. Actual behavior depends on topology and load. Some machines lack pronounced NUMA effects; do not apply multi-socket server NUMA tuning blindly to every laptop.
 
-### 29.2. Data placement và first touch
+### 29.2. Data placement and first touch
 
-Một số hệ điều hành có chính sách cấp trang dựa vào **first touch**. Nếu một luồng ở node 0 khởi tạo toàn bộ mảng nhưng các luồng node 1 chủ yếu xử lý mảng đó, có thể phát sinh nhiều truy cập remote.
+Some operating systems allocate physical pages based on **first touch**. If a thread on node 0 initializes an entire array while threads on node 1 primarily process it, many remote accesses can occur.
 
-Các hướng tối ưu có điều kiện:
+Conditional optimization directions:
 
-- Chia dữ liệu theo luồng/node cần dùng.
-- Khởi tạo dữ liệu tại những luồng phù hợp.
-- Giảm di chuyển luồng giữa các node nếu đo thấy ảnh hưởng.
-- Cân nhắc CPU affinity/memory policy trên nền tảng hỗ trợ.
+- Partition data across threads/nodes that use it.
+- Initialize data on the worker threads that will process it.
+- Reduce cross-node thread migration if measured to matter.
+- Consider CPU affinity / memory policies on supporting platforms.
 
-### 29.3. Big-O không tự phản ánh NUMA
+### 29.3. Big-O does not reflect NUMA automatically
 
-Một thuật toán quét `n` phần tử vẫn O(n), dù nhiều trang nằm trên node từ xa. Nhưng **hằng số thời gian, bandwidth và khả năng mở rộng số luồng** có thể thay đổi.
+Scanning `n` elements remains O(n) even if many pages sit on a remote node. However, **constant factors, bandwidth, and multi-thread scaling** can change.
 
-## 30. Đo hiệu năng: không chỉ xem đồng hồ
+## 30. Measuring performance: don't watch only the wall clock
 
-Những chỉ số thường dùng để tìm nút thắt:
+Common metrics for finding bottlenecks:
 
-| Chỉ số | Nó giúp hỏi điều gì? |
+| Metric | What question does it help ask? |
 | --- | --- |
-| Wall-clock time | Người dùng chờ bao lâu? |
-| CPU cycles | Có bao nhiêu chu kỳ theo bộ đếm được chọn? |
-| Instructions retired | Có bao nhiêu lệnh kiến trúc hoàn tất? |
-| IPC / CPI | CPU hoàn tất bao nhiêu lệnh trên mỗi chu kỳ? |
-| L1D cache misses | Tải dữ liệu nào không được L1D phục vụ? |
-| LLC misses | Tải nào đi qua tầng cache cuối? |
-| Memory bandwidth | Có bao nhiêu byte/s qua tầng bộ nhớ được đo? |
-| TLB misses | Có thiếu thông tin dịch địa chỉ không? |
-| Page faults / swap I/O | OS có phải xử lý nhiều trang/đọc lưu trữ không? |
-| Branch misses | Có phải nhiều lần dự đoán nhánh sai không? |
-| Context switches | OS có chuyển tác vụ thường xuyên không? |
-| Allocation count | Có quá nhiều cấp phát đối tượng nhỏ không? |
+| Wall-clock time | How long did the user wait? |
+| CPU cycles | How many cycles per the chosen counter? |
+| Instructions retired | How many architectural instructions completed? |
+| IPC / CPI | How many instructions did the CPU complete per cycle? |
+| L1D cache misses | Which data loads were not served by L1D? |
+| LLC misses | Which loads bypassed/missed the last-level cache? |
+| Memory bandwidth | How many bytes/s crossed the measured memory tier? |
+| TLB misses | Were address translations missing? |
+| Page faults / swap I/O | Did the OS handle many page events / storage reads? |
+| Branch misses | Were many branch predictions wrong? |
+| Context switches | Did the OS switch tasks frequently? |
+| Allocation count | Are too many small objects being allocated? |
 
-### 30.1. CPI và IPC
+### 30.1. CPI and IPC
 
 \[
 CPI=\frac{cycles}{instructions},
@@ -1494,103 +1494,103 @@ CPI=\frac{cycles}{instructions},
 IPC=\frac{instructions}{cycles}.
 \]
 
-Nếu hai phép đếm dùng **cùng phạm vi và định nghĩa**, `CPI×IPC≈1`. Nhưng số chu kỳ có thể là core cycles hay reference cycles, và việc so trực tiếp giữa CPU khác kiến trúc cần thận trọng.
+If both counters share the **same scope and definition**, `CPI×IPC≈1`. Yet cycles might be core cycles or reference cycles, and comparing directly across different CPU architectures requires care.
 
-### 30.2. Số cache miss nhiều không nhất thiết chậm
+### 30.2. High cache misses do not automatically mean slow
 
-Một workload streaming có thể có nhiều LLC misses nhưng sử dụng RAM bandwidth hiệu quả nhờ prefetch và MLP. Ngược lại linked list có thể có số miss ít hơn nhưng bị chặn bởi chuỗi phụ thuộc đọc tuần tự.
+A streaming workload can have many LLC misses yet saturate RAM bandwidth efficiently thanks to prefetching and MLP. Conversely, a linked list may have fewer misses yet stall on dependent serial loads.
 
-Cần xem cả **stall cycles, bandwidth, độ song song và loại công việc**. Không thể chỉ dựa một bộ đếm “cache misses” chung để kết luận.
+Examine **stall cycles, bandwidth, parallelism, and workload type** together. A single generic "cache misses" counter is not enough to draw conclusions.
 
-### 30.3. Hardware counters phụ thuộc CPU
+### 30.3. Hardware counters depend on the CPU
 
-Các sự kiện PMU có định nghĩa, phạm vi và cách đếm khác nhau theo vi kiến trúc. Công cụ cũng có thể multiplex các bộ đếm khi không đủ tài nguyên quan sát đồng thời. Luôn ghi **CPU, hệ điều hành, định nghĩa event và phương pháp đo**.
+PMU events differ in definitions, scopes, and counting rules across microarchitectures. Tools may also multiplex counters when monitoring more events than hardware registers allow simultaneously. Always record **CPU, OS, event definitions, and measurement method**.
 
-## 31. Benchmark có kiểm soát: từ giả thuyết đến kết luận
+## 31. Controlled benchmarks: from hypothesis to conclusion
 
-Trước khi tối ưu cache, cần một **giả thuyết có thể kiểm chứng**, ví dụ:
+Before optimizing caches, state a **testable hypothesis**, e.g.:
 
-> “Với ma trận lớn hơn LLC và cùng kiểu dữ liệu, duyệt row-major theo hàng có thể nhanh hơn duyệt theo cột trên CPU đang xét.”
+> "For a matrix larger than LLC with the same data type, row-major row-wise traversal may run faster than column-wise traversal on the tested CPU."
 
-### 31.1. Đảm bảo hai phiên bản tính cùng kết quả
+### 31.1. Verify both versions compute the same result
 
-- So checksum/kết quả cuối.
-- Kiểm tra tràn số nguyên hoặc sai số float do đổi thứ tự tính.
-- Kiểm tra các vòng có xử lý đúng cùng phần tử không.
-- Tránh compiler tối ưu bỏ toàn bộ công việc vì kết quả không được dùng.
-- Giữ cùng phiên bản compiler, flags và nền tảng.
+- Compare checksums/final results.
+- Check for integer overflow or floating-point differences from reordered arithmetic.
+- Verify loops process the exact same elements.
+- Prevent the compiler from optimizing away dead work whose result goes unused.
+- Hold compiler version, flags, and platform constant.
 
-### 31.2. Warm cache và cold cache trả lời hai câu hỏi khác nhau
+### 31.2. Warm cache and cold cache answer different questions
 
-- **Warm:** dữ liệu có thể đã được mang vào các tầng cache từ lần chạy trước.
-- **Cold:** muốn khảo sát hành vi khi dữ liệu chưa sẵn tại tầng đang xét.
+- **Warm:** data may already sit in cache tiers from a prior run.
+- **Cold:** examines behavior when data is not yet resident in the studied tier.
 
-Một lời so sánh tốc độ không nên vô tình đo một phiên bản warm và phiên bản kia cold. Việc cưỡng bức “làm lạnh” cache cũng có chi phí và có thể làm thay đổi môi trường, cần quy trình rõ.
+A speed comparison should never accidentally measure one variant warm and the other cold. Artificially "cooling" caches also has side effects and alters the environment, requiring explicit methodology.
 
-### 31.3. Đo lặp và ghi phân bố
+### 31.3. Repeat runs and report distributions
 
-Nguồn nhiễu thường gặp: task nền, CPU frequency scaling, thermal throttling, JIT warm-up, GC, allocator, NUMA, page fault, cache của hệ điều hành, DB và I/O.
+Common noise sources: background tasks, CPU frequency scaling, thermal throttling, JIT warm-up, GC, allocators, NUMA, page faults, OS caches, DBs, and I/O.
 
-Nên đo **nhiều lần**, báo trung vị/phân bố, input size và độ biến thiên, không chỉ chọn lần chạy nhanh nhất.
+Run **multiple iterations**, report medians/spreads, input sizes, and variance rather than cherry-picking the fastest run.
 
-### 31.4. Benchmark là một thí nghiệm
+### 31.4. Benchmarking is an experiment
 
 ~~~text
-Giả thuyết: access pattern A nhanh hơn B.
+Hypothesis: access pattern A is faster than B.
 
-Thiết kế:
-  1. Đặt input và output tương đương.
-  2. Lặp kích thước nhỏ, vừa, lớn.
-  3. Biên dịch hai biến thể với cùng điều kiện.
-  4. Đo warm/cold tách biệt khi cần.
-  5. Kiểm tra kết quả để tránh DCE.
-  6. Đo wall time và counter liên quan.
-  7. Lặp để xem phân bố.
-  8. Báo cáo cấu hình và điều kiện.
-  9. Chỉ kết luận cho workload đã thử.
+Design:
+  1. Ensure equivalent inputs and outputs.
+  2. Test small, medium, and large sizes.
+  3. Compile both variants identically.
+  4. Measure warm/cold separately as needed.
+  5. Observe results to prevent dead-code elimination.
+  6. Record wall time and relevant counters.
+  7. Repeat to inspect distribution.
+  8. Report configuration and conditions.
+  9. Conclude only for the tested workload.
 ~~~
 
-**Không được khẳng định** một thứ tự vòng lặp hoặc tile size luôn nhanh hơn chỉ vì nghe hợp lý. Cách bố trí dữ liệu, compiler và CPU cụ thể quyết định kết quả.
+**Do not claim** a loop order or tile size is always faster simply because it sounds reasonable. Actual data layout, compiler, and CPU determine the outcome.
 
-## 32. Công cụ kiểm tra và những giới hạn của chúng
+## 32. Inspection tools and their limits
 
-Một số nhóm công cụ giúp quan sát:
+Common categories of observation tools:
 
-- **Hardware profiler / PMU:** `perf` (Linux khi được hỗ trợ), profiler CPU của hệ điều hành hoặc nhà cung cấp.
-- **Disassembler / compiler reports:** xem vectorization, loads/stores, register allocation và spills.
-- **Memory profiler:** phân bổ heap, object lifetime, fragmentation.
+- **Hardware profilers / PMUs:** `perf` (on supported Linux), OS or vendor CPU profilers.
+- **Disassemblers / compiler reports:** inspect vectorization, loads/stores, register allocation, and spills.
+- **Memory profilers:** heap allocations, object lifetimes, fragmentation.
 - **OS monitoring:** page faults, RSS, swap, scheduler, I/O.
-- **DB diagnostics:** buffer pool, index usage, số trang đọc, kế hoạch truy vấn.
-- **Network diagnostics:** độ trễ, retransmission, băng thông và queue.
-- **Benchmark framework:** warm-up, đo nhiều lần và thống kê.
+- **DB diagnostics:** buffer pool, index usage, pages read, query plans.
+- **Network diagnostics:** latency, retransmissions, bandwidth, queues.
+- **Benchmark harnesses:** warm-up, repeated runs, statistics.
 
-### 32.1. Mẫu quan sát và cách đặt giả thuyết
+### 32.1. Observation patterns and follow-up hypotheses
 
-| Triệu chứng | Giả thuyết cần kiểm tra tiếp |
+| Symptom | Hypothesis to test next |
 | --- | --- |
-| L1 misses cao, LLC misses thấp | Working set có thể nằm ở L2/LLC nhưng không vừa L1 |
-| LLC misses cao, DRAM bandwidth cao | Có thể bị giới hạn bởi lượng dữ liệu chuyển từ RAM |
-| Bandwidth thấp, pointer chasing chậm | Có thể bị giới hạn bởi latency và phụ thuộc địa chỉ |
-| Page faults/swap tăng mạnh | Có thể gặp áp lực RAM hoặc vấn đề phân trang |
-| Nhiều luồng chậm hơn một luồng | Có thể contention, false sharing, NUMA hoặc overhead |
-| CPU rảnh, request chậm | Có thể đang chờ DB/mạng/I/O thay vì cache CPU |
+| High L1 misses, low LLC misses | Working set may fit in L2/LLC but exceeds L1 |
+| High LLC misses, high DRAM bandwidth | May be bounded by data volume transferred from RAM |
+| Low bandwidth, slow pointer chasing | May be latency-bound due to address dependencies |
+| Spike in page faults / swap | Possible RAM pressure or paging issues |
+| Multi-threaded slower than single-threaded | Contention, false sharing, NUMA, or overhead |
+| CPU idle, requests slow | Likely waiting on DB/network/I/O instead of CPU cache |
 
-Các dòng trên là **hướng chẩn đoán**, không phải kết luận chắc chắn từ một số đo đơn lẻ.
+These rows are **diagnostic leads**, not certainties from a single counter reading.
 
-### 32.2. Cache và side channel
+### 32.2. Caches and side channels
 
-Thời gian truy cập có thể tiết lộ **dấu vết hành vi** qua những kênh phụ (*side channels*) trong một số ngữ cảnh. Một chương trình mật mã hoặc hệ thống nhạy cảm có thể cần cách thiết kế không làm lộ thông tin bí mật qua mẫu truy cập/timing.
+Access timing can leak **behavioral traces** via *side channels* in certain contexts. Cryptographic or sensitive systems may require designs that avoid leaking secrets through access patterns or timing.
 
-Ở mức nền tảng, điều cần nhớ là **tối ưu hit rate không tự bảo đảm an toàn thông tin**. Cần dùng thư viện chuyên biệt và đánh giá bảo mật phù hợp khi xử lý dữ liệu bí mật.
+At a foundational level, remember **optimizing hit rates does not guarantee information security**. Use specialized libraries and proper security reviews when handling secrets.
 
-## 33. Ca tổng hợp: vì sao xử lý điểm học viên chậm?
+## 33. Synthesis case: why is processing learner scores slow?
 
-Giả sử một nền tảng học tập cần tính điểm trung bình của hàng triệu bản ghi mỗi ngày. Dịch vụ nhận yêu cầu qua mạng, truy vấn các bản ghi từ DB, rồi tính toán và trả kết quả.
+Suppose a learning platform computes the average score across millions of records daily. The service receives a network request, queries records from the DB, computes, and returns the result.
 
-Đường đi đơn giản:
+Simplified path:
 
 ~~~text
-Client yêu cầu thống kê
+Client requests statistics
           |
           v
  Network stack + API handler
@@ -1599,30 +1599,30 @@ Client yêu cầu thống kê
   Database query / buffer pool
           |
           v
-  Kết quả trong RAM của dịch vụ
+  Results in service RAM
           |
           v
-  CPU duyệt dữ liệu, dùng cache
+  CPU scans data, uses cache
           |
           v
-  Serialize + gửi response
+  Serialize + send response
 ~~~
 
-Một request chậm có thể do **bất kỳ tầng nào**: mạng, truy vấn DB, đọc SSD, cấp phát nhiều object, page fault, TLB, CPU cache, phép toán nặng hoặc khóa đồng thời.
+A slow request can stem from **any layer**: network, DB query, SSD read, excessive object allocations, page faults, TLB, CPU cache, heavy arithmetic, or concurrency locks.
 
-### 33.1. Phiên bản A: danh sách đối tượng có nhiều trường
+### 33.1. Version A: list of multi-field objects
 
-Giả sử dữ liệu được lưu ở phía ứng dụng dưới dạng:
+Suppose application data is stored as:
 
 ~~~python
 records = [
     {"id": "S1", "name": "An", "score": 7.5, "completed": True},
     {"id": "S2", "name": "Binh", "score": 8.0, "completed": False},
-    # ... rất nhiều bản ghi
+    # ... very many records
 ]
 ~~~
 
-Để tính trung bình điểm, mã:
+To average scores:
 
 ~~~python
 def average_score(records):
@@ -1632,31 +1632,31 @@ def average_score(records):
     return total / len(records) if records else None
 ~~~
 
-Dễ hiểu và phù hợp với nhiều bài toán. Nhưng mỗi phần tử Python là một dictionary, có tham chiếu tới các đối tượng con và metadata runtime. Khi số bản ghi rất lớn, cách biểu diễn này có thể có **nhiều truy cập gián tiếp và overhead bộ nhớ** so với một mảng số thực liên tiếp.
+Readable and suitable for many problems. Yet each Python item is a dictionary with pointers to child objects and runtime metadata. At very large record counts, this representation incurs **many indirect accesses and memory overhead** compared to a contiguous float array.
 
-**Không suy rằng Python list of dict luôn chậm hơn mọi lựa chọn khác.** Nó có lợi về tính linh hoạt và có thể đủ nhanh cho workload thực tế. Muốn tối ưu cần biết biểu diễn dữ liệu, tỷ lệ thời gian DB/network và các thư viện đang dùng.
+**Do not assume a Python list of dicts is always slower than every alternative.** It offers flexibility and may be plenty fast for actual workloads. Optimizing requires knowing the data representation, DB/network time share, and libraries in use.
 
-### 33.2. Phiên bản B: làm việc trên cột điểm liên tiếp
+### 33.2. Version B: operating on a contiguous score column
 
-Một hệ thống có thể dùng một **mảng số thực liên tiếp** hoặc định dạng columnar để tính điểm mà không liên tục truy cập các trường không cần thiết.
+A system might use a **contiguous floating-point array** or columnar format to compute scores without touching unneeded fields:
 
 ~~~text
 AoS: [id,name,score,completed][id,name,score,completed]...
 SoA: scores = [7.5][8.0][...]
 ~~~
 
-Các lợi ích tiềm năng:
+Potential benefits:
 
-- Tăng **spatial locality** cho cột điểm.
-- Giảm byte của các trường không liên quan được mang vào cache.
-- Thuận hơn cho SIMD/vectorization trên CPU hỗ trợ.
-- Có thể giảm overhead object nếu thư viện dùng dạng số học native.
+- Higher **spatial locality** for the score column.
+- Fewer bytes from irrelevant fields pulled into cache.
+- Friendlier to SIMD/vectorization on supporting CPUs.
+- Lower object overhead if using native numeric arrays.
 
-Nhưng chuyển đổi từ bản ghi DB sang một mảng mới có **chi phí**. Nếu mỗi request chỉ tính tổng một lần trên tập nhỏ, chi phí chuyển đổi có thể lớn hơn lợi ích.
+However, converting DB records into a new array has **conversion cost**. If each request sums a small dataset once, conversion overhead may outweigh gains.
 
-### 33.3. Phiên bản C: giảm dữ liệu phải chuyển
+### 33.3. Version C: reducing data transferred
 
-Nếu DB hỗ trợ phép tính tổng hợp phù hợp, thay vì tải hàng triệu bản ghi về ứng dụng để tính:
+If the DB supports suitable aggregations, instead of pulling millions of records to the app:
 
 ~~~sql
 SELECT AVG(score)
@@ -1664,407 +1664,402 @@ FROM lesson_result
 WHERE course_id = ?;
 ~~~
 
-DB có thể xử lý aggregation theo kế hoạch và kiểu dữ liệu của nó, trả **một kết quả nhỏ** qua mạng thay vì toàn bộ các bản ghi.
+the DB can aggregate using its query plan and data types, returning **one small result** over the network rather than all rows.
 
-Tối ưu này làm thay đổi **vị trí tính toán và lượng dữ liệu chuyển**, không chỉ cache CPU. Tùy chỉ mục, phân vùng, thống kê và buffer pool, DB vẫn phải đọc một lượng dữ liệu lớn; kế hoạch thực tế cần được kiểm tra.
+This changes **where computation runs and how much data moves**, not just CPU caches. Depending on indexes, partitioning, statistics, and buffer pool, the DB still reads substantial data; actual plans must be checked.
 
-### 33.4. Bảng xác định nút thắt
+### 33.4. Bottleneck identification table
 
-| Quan sát | Có thể thử kiểm tra |
+| Observation | What to inspect |
 | --- | --- |
-| Thời gian chủ yếu chờ truy vấn | Query plan, chỉ mục, DB buffer pool, lock, I/O |
-| Network chuyển rất nhiều bản ghi | Có thể aggregate/filter tại DB trước |
-| CPU ứng dụng cao, RAM bandwidth cao | Layout dữ liệu, streaming, SIMD, giảm byte phải đọc |
-| CPU ứng dụng chờ loads với bandwidth thấp | Pointer chasing, object layout, cache/TLB miss |
-| Nhiều request đồng thời suy giảm | Lock contention, false sharing, NUMA, DB connection pool |
-| Thời gian lần đầu lớn, lần sau nhỏ | Page cache/DB buffer pool/JIT/warm-up có thể ảnh hưởng |
-| RAM tăng dù request đã xong | Cache hoặc object còn được giữ, memory leak logic |
+| Time mostly spent waiting on query | Query plan, indexes, DB buffer pool, locks, I/O |
+| Network transfers huge record sets | Aggregate/filter in DB beforehand |
+| High app CPU, high RAM bandwidth | Data layout, streaming, SIMD, fewer bytes read |
+| App CPU stalled on loads with low bandwidth | Pointer chasing, object layout, cache/TLB misses |
+| Degradation under concurrent requests | Lock contention, false sharing, NUMA, DB pool |
+| First run slow, subsequent runs fast | Page cache / DB buffer pool / JIT / warm-up |
+| RAM grows after requests finish | Retained caches/objects, logical memory leaks |
 
-### 33.5. Phương án thực nghiệm
+### 33.5. Experimental workflow
 
-1. Đo latency end-to-end của request.
-2. Phân tách thời gian mạng, DB và xử lý ứng dụng.
-3. Kiểm tra hai biến thể có **cùng quy tắc nghiệp vụ**, cùng dữ liệu và cùng precision.
-4. Nếu xử lý CPU chiếm phần lớn thời gian, thử layout dữ liệu mới.
-5. Nếu DB/network chiếm phần lớn, thử giảm dữ liệu di chuyển.
-6. Đo nhiều lần trong cả tình huống warm/cold liên quan.
-7. Dùng performance counters để kiểm tra giả thuyết cache, không chỉ suy từ mã.
+1. Measure end-to-end request latency.
+2. Break down network, DB, and app processing times.
+3. Verify two variants preserve the **same business rules**, data, and precision.
+4. If CPU processing dominates, test a new data layout.
+5. If DB/network dominates, reduce transferred data.
+6. Repeat measurements across relevant warm/cold states.
+7. Use performance counters to test cache hypotheses rather than guessing from code.
 
-**Bài học:** tháp phân cấp bộ nhớ là một phần của đường thực thi hệ thống. Tối ưu đúng tầng có thể hiệu quả hơn nhiều so với thay một vòng lặp nhỏ trong phần không đáng kể của thời gian xử lý.
+**Lesson:** the memory hierarchy is part of the system's execution path. Optimizing at the right tier can outperform micro-optimizing a small loop inside a negligible fraction of runtime.
 
-## 34. Bài tập có lời giải
+## 34. Exercises with solutions
 
-Các bài tập dưới đây dùng **giả định được nêu cụ thể**, không viện dẫn thông số cố định của một CPU thật.
+Exercises below use **explicitly stated assumptions**, without citing fixed specifications of any real CPU.
 
-### Bài 1. Sắp xếp các tầng
+### Exercise 1. Ordering the tiers
 
-**Đề:** Xếp thanh ghi, L1, L2, RAM, SSD theo một tháp khái niệm từ gần đơn vị thực thi tới tầng lưu trữ.
+**Prompt:** Order registers, L1, L2, RAM, and SSD in a conceptual hierarchy from closest to execution units to persistent storage.
 
-**Lời giải:** Thanh ghi → L1 → L2 → RAM → SSD. Đây là mô hình **đơn giản hóa**; CPU có thể có L3/LLC và các tầng khác. SSD không được CPU tra cứu trực tiếp như một L1 miss thông thường.
+**Solution:** Registers → L1 → L2 → RAM → SSD. This is a **simplified** model; CPUs can have L3/LLC and other tiers. SSD is not queried directly by the CPU on an ordinary L1 miss.
 
-### Bài 2. Register hay biến?
+### Exercise 2. Register or variable?
 
-**Đề:** Với `int x=7;` trong C, có thể kết luận `x` chắc chắn nằm ở một thanh ghi không?
+**Prompt:** Given `int x=7;` in C, can we conclude `x` definitely lives in a register?
 
-**Lời giải:** Không. Compiler có thể dùng register, stack, thay bằng hằng hoặc tối ưu loại bỏ, tùy ngữ nghĩa và ngữ cảnh.
+**Solution:** No. The compiler may use a register, stack slot, constant folding, or optimize it away depending on semantics and context.
 
-### Bài 3. Kích thước cache line
+### Exercise 3. Cache line size
 
-**Đề:** Một line có 64 B, mỗi phần tử `int` giả định 4 B. Có tối đa bao nhiêu phần tử `int` liền nhau chứa trọn trong một line nếu bắt đầu đúng biên?
+**Prompt:** A line is 64 B, and each `int` is assumed to be 4 B. At most how many contiguous `int` elements fit completely inside one line if aligned at the boundary?
 
-**Lời giải:**
+**Solution:**
 
 \[
 64/4=16.
 \]
 
-Các phần tử phải cùng nằm trọn line, không có padding và layout phù hợp.
+Elements must fit entirely in the line without padding and with matching layout.
 
-### Bài 4. Line và offset
+### Exercise 4. Line and offset
 
-**Đề:** Với line size 64 B, địa chỉ byte 150 thuộc line số nào tính từ địa chỉ 0, offset bao nhiêu?
+**Prompt:** With 64 B line size, which line number (0-indexed from address 0) and offset does byte address 150 belong to?
 
-**Lời giải:**
+**Solution:**
 
 \[
 line=\lfloor150/64\rfloor=2,\quad offset=150\bmod64=22.
 \]
 
-Line số 2 bao phủ byte 128–191.
+Line 2 covers bytes 128–191.
 
-### Bài 5. Số line
+### Exercise 5. Number of lines
 
-**Đề:** Cache có dung lượng dữ liệu 32 KiB và line 64 B. Có bao nhiêu line dữ liệu?
+**Prompt:** A cache has 32 KiB data capacity and 64 B lines. How many data lines does it have?
 
-**Lời giải:**
+**Solution:**
 
 \[
 32\times1024/64=512.
 \]
 
-Chưa tính tag và metadata.
+Excludes tags and metadata.
 
-### Bài 6. Số set
+### Exercise 6. Number of sets
 
-**Đề:** Cũng cache 32 KiB, line 64 B nhưng 8-way. Có bao nhiêu set?
+**Prompt:** Same 32 KiB cache, 64 B lines, 8-way associative. How many sets does it have?
 
-**Lời giải:**
+**Solution:**
 
 \[
 512/8=64.
 \]
 
-Mỗi set có tối đa 8 way để chứa các line được ánh xạ tới nó trong mô hình.
+Each set has up to 8 ways to hold lines mapped to it in the model.
 
-### Bài 7. Set index
+### Exercise 7. Set index
 
-**Đề:** Cache 64 set, line 64 B. Địa chỉ 32768 có set index bao nhiêu trong mô hình modulo đơn giản?
+**Prompt:** 64-set cache, 64 B lines. What is the set index of address 32768 in the simple modulo model?
 
-**Lời giải:** `block=32768/64=512` và `set=512 mod 64=0`. Nó có thể conflict với line ở địa chỉ 0 vì hai block cùng set, nếu dùng ánh xạ mô hình đã nêu.
+**Solution:** `block=32768/64=512` and `set=512 mod 64=0`. It can conflict with the line at address 0 because both blocks map to the same set under the stated model.
 
-### Bài 8. Compulsory miss
+### Exercise 8. Compulsory miss
 
-**Đề:** Lần đầu đọc một mảng chưa có line trong cache đang xét có thể xảy ra miss loại nào?
+**Prompt:** The first read of an array not yet in the analyzed cache experiences what type of miss?
 
-**Lời giải:** **Compulsory/cold miss**. Prefetch có thể mang line vào trước lệnh load, nên ở cấp counter thật lệnh ấy có thể hit; mô hình 3C đơn giản phân loại nguyên nhân cần đưa dữ liệu vào cache lần đầu.
+**Solution:** **Compulsory/cold miss**. Hardware prefetching may bring lines in before the load instruction, so real counters might record a hit; the simple 3C model classifies the cause of needing to load data into cache for the first time.
 
-### Bài 9. Conflict miss
+### Exercise 9. Conflict miss
 
-**Đề:** Cache direct-mapped 2 vị trí, A và B luôn ánh xạ cùng vị trí. Duyệt `A,B,A,B` khi cache ban đầu rỗng có bao nhiêu hit nếu không prefetch?
+**Prompt:** A 2-slot direct-mapped cache where A and B always map to the same slot. Scanning `A,B,A,B` starting empty with no prefetch gives how many hits?
 
-**Lời giải:** **0 hit, 4 miss** trong mô hình. Hai line liên tục đẩy nhau ra.
+**Solution:** **0 hits, 4 misses** in the model. The two lines continuously evict each other.
 
-### Bài 10. LRU
+### Exercise 10. LRU
 
-**Đề:** Cache fully associative dung lượng hai line, chính sách LRU, ban đầu rỗng. Chuỗi `A,B,A,C,B` có bao nhiêu hit?
+**Prompt:** Fully associative 2-line cache, LRU policy, initially empty. How many hits does `A,B,A,C,B` produce?
 
-**Lời giải:** `A` miss, `B` miss, `A` hit, `C` miss đẩy B, `B` miss đẩy A. Tổng **1 hit, 4 miss**.
+**Solution:** `A` miss, `B` miss, `A` hit, `C` miss evicts B, `B` miss evicts A. Total **1 hit, 4 misses**.
 
-### Bài 11. Hit rate
+### Exercise 11. Hit rate
 
-**Đề:** Một tầng cache có 950 hits trong 1000 accesses. Hit rate và miss rate là bao nhiêu?
+**Prompt:** A cache level sees 950 hits out of 1000 accesses. What are the hit rate and miss rate?
 
-**Lời giải:** Hit rate = `950/1000=95%`, miss rate = `5%` trong mô hình mỗi access được phân loại hit hoặc miss.
+**Solution:** Hit rate = `950/1000=95%`, miss rate = `5%` in a model classifying each access as hit or miss.
 
-### Bài 12. AMAT một tầng
+### Exercise 12. Single-level AMAT
 
-**Đề:** `HitTime=1 ns`, `MissRate=0.05`, `MissPenalty=20 ns`. AMAT bằng bao nhiêu?
+**Prompt:** `HitTime=1 ns`, `MissRate=0.05`, `MissPenalty=20 ns`. What is AMAT?
 
-**Lời giải:**
+**Solution:**
 
 \[
 AMAT=1+0.05\cdot20=2\text{ ns}.
 \]
 
-Số liệu mang tính giả định.
+Numbers are hypothetical.
 
-### Bài 13. AMAT hai tầng
+### Exercise 13. Two-level AMAT
 
-**Đề:** `tL1=1 ns`, `mL1=0.1`, `tL2=4 ns`, `mL2=0.2` là miss rate có điều kiện ở L2, `P_L2=50 ns`. Tính AMAT trong mô hình truy cập nối tiếp.
+**Prompt:** `tL1=1 ns`, `mL1=0.1`, `tL2=4 ns`, `mL2=0.2` conditional miss rate at L2, `P_L2=50 ns`. Compute AMAT in the sequential access model.
 
-**Lời giải:**
+**Solution:**
 
 \[
 1+0.1(4+0.2\cdot50)=2.4\text{ ns}.
 \]
 
-Nếu `mL2` được định nghĩa khác, công thức phải điều chỉnh.
+If `mL2` is defined differently, the formula must be adjusted.
 
-### Bài 14. Temporal locality
+### Exercise 14. Temporal locality
 
-**Đề:** Vòng lặp dùng lại cùng mảng 1 KiB nhiều lần; đó là loại locality nào?
+**Prompt:** A loop reuses the same 1 KiB array many times; what kind of locality is that?
 
-**Lời giải:** **Temporal locality**, vì cùng các địa chỉ được sử dụng lại gần nhau theo thời gian. Duyệt mảng liên tiếp còn có **spatial locality**.
+**Solution:** **Temporal locality**, because the same addresses are reused closely in time. Sequential array scans also exhibit **spatial locality**.
 
-### Bài 15. Spatial locality
+### Exercise 15. Spatial locality
 
-**Đề:** Duyệt `a[0],a[1],a[2],...` ở mảng C liên tiếp thường khai thác loại locality gì?
+**Prompt:** Scanning `a[0],a[1],a[2],...` in a contiguous C array typically exploits what kind of locality?
 
-**Lời giải:** **Spatial locality**, vì các phần tử gần nhau về địa chỉ nên một line có thể phục vụ nhiều lần đọc liên tiếp.
+**Solution:** **Spatial locality**, because nearby addresses let one cache line serve multiple consecutive reads.
 
-### Bài 16. Row-major và column-major
+### Exercise 16. Row-major and column-major
 
-**Đề:** Trong C, với ma trận `matrix[R][C]` row-major, vòng trong tăng `j` hay `i` thuận lợi hơn cho duyệt địa chỉ liên tiếp?
+**Prompt:** In C, for a row-major matrix `matrix[R][C]`, does an inner loop incrementing `j` or `i` better favor contiguous address traversal?
 
-**Lời giải:** Thường là tăng **`j`** khi biểu thức truy cập `matrix[i][j]`, vì các phần tử trong cùng hàng liền nhau. Nhưng hiệu năng cuối còn phụ thuộc compiler/cache/độ lớn dữ liệu.
+**Solution:** Usually incrementing **`j`** when accessing `matrix[i][j]`, because elements in the same row are adjacent. Yet final performance still depends on compiler, caches, and dataset size.
 
-### Bài 17. Cùng Big-O
+### Exercise 17. Same Big-O
 
-**Đề:** Hai cách duyệt ma trận đều thăm `R×C` phần tử. Nếu một cách có locality kém hơn, chúng có thể vẫn cùng O(RC) không?
+**Prompt:** Two matrix traversals both visit `R×C` elements. If one has worse locality, can they still both be O(RC)?
 
-**Lời giải:** **Có.** Big-O đếm xu hướng lượng công việc; cache miss làm thay đổi thời gian thực tế, hệ số và chi phí di chuyển dữ liệu.
+**Solution:** **Yes.** Big-O counts asymptotic work growth; cache misses change real elapsed time, constant factors, and data movement costs.
 
-### Bài 18. Linked list
+### Exercise 18. Linked lists
 
-**Đề:** Vì sao duyệt linked list có thể chậm hơn mảng dù cùng O(n)?
+**Prompt:** Why can traversing a linked list be slower than an array despite both being O(n)?
 
-**Lời giải:** Node có thể rải rác và cần đọc con trỏ `next` trước khi biết node kế tiếp. Điều này làm giảm spatial locality, tăng overhead con trỏ và có thể giới hạn memory-level parallelism.
+**Solution:** Nodes may be scattered and require reading the `next` pointer before knowing the next node's address. This lowers spatial locality, adds pointer overhead, and limits memory-level parallelism.
 
-### Bài 19. Tiling
+### Exercise 19. Tiling
 
-**Đề:** Blocking thường giảm số phép nhân/cộng theo bậc Big-O hay chủ yếu giảm chi phí di chuyển dữ liệu?
+**Prompt:** Does blocking reduce the Big-O order of multiplications/additions or primarily reduce data movement costs?
 
-**Lời giải:** Thường chủ yếu cải thiện **locality và tái sử dụng dữ liệu**, không đổi bậc phép tính chính. Ví dụ transpose vẫn cần khoảng N² lần xử lý phần tử.
+**Solution:** It primarily improves **locality and data reuse**, without changing the asymptotic count of core operations. For example, transpose still processes roughly N² elements.
 
-### Bài 20. AoS và SoA
+### Exercise 20. AoS and SoA
 
-**Đề:** Nếu cần tính tổng riêng cột điểm từ hàng triệu bản ghi có nhiều trường, SoA có lợi thế gì?
+**Prompt:** When summing only the score column across millions of multi-field records, what advantage does SoA have?
 
-**Lời giải:** Các điểm có thể nằm **liên tiếp**, giảm byte từ trường không dùng được tải cùng line và thuận cho vector hóa; nhưng có chi phí chuyển layout và không phải luôn nhanh hơn cho mọi truy vấn.
+**Solution:** Scores can lie **contiguously**, reducing bytes of unused fields pulled into cache lines and aiding vectorization; however, layout conversion has a cost and is not always faster for every query.
 
-### Bài 21. Latency và bandwidth
+### Exercise 21. Latency and bandwidth
 
-**Đề:** Vì sao một chương trình pointer chasing có thể chậm dù đo RAM bandwidth thấp?
+**Prompt:** Why can a pointer-chasing program be slow even when measured RAM bandwidth is low?
 
-**Lời giải:** Mỗi địa chỉ phụ thuộc dữ liệu đọc trước, khiến CPU khó phát sinh nhiều yêu cầu độc lập. Workload có thể **latency-bound** thay vì bandwidth-bound.
+**Solution:** Each address depends on previously read data, preventing the CPU from issuing many independent requests. The workload can be **latency-bound** rather than bandwidth-bound.
 
-### Bài 22. Cận băng thông lý tưởng
+### Exercise 22. Ideal bandwidth bound
 
-**Đề:** Cần chuyển 1 GiB dữ liệu với băng thông hữu dụng 20 GiB/s. Thời gian chuyển thuần tối thiểu là bao nhiêu trong mô hình?
+**Prompt:** Transferring 1 GiB of data at 20 GiB/s effective bandwidth. What is the minimum pure transfer time in the model?
 
-**Lời giải:**
+**Solution:**
 
 \[
 1/20=0.05\text{ s}.
 \]
 
-Không có nghĩa chương trình tổng thể chắc chắn chạy trong 0,05 giây.
+This does not mean the overall program definitely finishes in 0.05 seconds.
 
-### Bài 23. TLB
+### Exercise 23. TLB
 
-**Đề:** Một TLB chứa bản dịch trang. TLB miss có giống data cache miss không?
+**Prompt:** A TLB caches page translations. Is a TLB miss the same as a data cache miss?
 
-**Lời giải:** Không. **TLB miss** cần dịch địa chỉ thêm; **data cache miss** cần tìm/nạp nội dung dữ liệu từ tầng khác. Hai hiện tượng có thể xảy ra độc lập hoặc phối hợp.
+**Solution:** No. A **TLB miss** needs further address translation; a **data cache miss** needs to locate/load data contents from another tier. The two can occur independently or together.
 
-### Bài 24. TLB reach
+### Exercise 24. TLB reach
 
-**Đề:** TLB 64 mục ánh xạ trang 4 KiB. Reach lý tưởng là bao nhiêu?
+**Prompt:** A 64-entry TLB mapping 4 KiB pages. What is the ideal reach?
 
-**Lời giải:** `64×4 KiB=256 KiB`, trong mô hình đơn giản. Dung lượng thực dùng còn phụ thuộc mapping, associativity, page size và tầng TLB khác.
+**Solution:** `64×4 KiB=256 KiB` in the simple model. Actual usable reach depends on mapping, associativity, page sizes, and additional TLB levels.
 
-### Bài 25. Page fault
+### Exercise 25. Page faults
 
-**Đề:** Mọi page fault có nghĩa chương trình bị segmentation fault không?
+**Prompt:** Does every page fault mean the program suffered a segmentation fault?
 
-**Lời giải:** **Không.** OS có thể xử lý page fault hợp lệ để cấp/nạp một trang; fault do vi phạm quyền có thể dẫn đến lỗi tiến trình.
+**Solution:** **No.** The OS regularly handles valid page faults to allocate/load pages; permission violations can lead to process errors.
 
-### Bài 26. Page cache
+### Exercise 26. Page cache
 
-**Đề:** File được đọc lần hai từ OS page cache. Có thể kết luận tất cả byte của file đã ở L1D không?
+**Prompt:** A file is read a second time from the OS page cache. Can we conclude all bytes of the file are already in L1D?
 
-**Lời giải:** Không. OS page cache thường giữ trang file trong **RAM**; CPU cache L1D có dung lượng nhỏ và cơ chế riêng.
+**Solution:** No. The OS page cache usually keeps file pages in **RAM**; the L1D CPU cache has small capacity and separate hardware management.
 
-### Bài 27. Write-back
+### Exercise 27. Write-back
 
-**Đề:** Lệnh ghi thành công vào cache CPU write-back có chứng minh dữ liệu đã bền vững trên SSD không?
+**Prompt:** A store completing into a write-back CPU cache proves the data is durable on the SSD?
 
-**Lời giải:** Không. Write-back CPU chỉ là một tầng. Độ bền cần hợp đồng OS/filesystem/device và thao tác đồng bộ hoặc transaction phù hợp.
+**Solution:** No. Write-back CPU cache is just one hardware tier. Durability requires OS/filesystem/device contracts and appropriate sync or transaction operations.
 
-### Bài 28. False sharing
+### Exercise 28. False sharing
 
-**Đề:** Hai luồng ghi hai biến atomic khác nhau nhưng nằm cùng cache line. Có thể chậm do coherence không?
+**Prompt:** Two threads write two distinct atomic variables sitting in the same cache line. Can coherence slow them down?
 
-**Lời giải:** Có, do **false sharing**. Tránh data race trên từng biến không tự loại bỏ chi phí line chuyển quyền.
+**Solution:** Yes, due to **false sharing**. Avoiding data races on each variable does not eliminate line-ownership bouncing costs.
 
-### Bài 29. NUMA
+### Exercise 29. NUMA
 
-**Đề:** Một luồng chạy trên node 1, nhưng toàn bộ dữ liệu được đặt ở RAM node 0. Điều gì có thể xảy ra?
+**Prompt:** A thread runs on node 1 while all data is allocated in node 0's RAM. What can happen?
 
-**Lời giải:** Có thể tăng **truy cập remote**, độ trễ hoặc tranh chấp interconnect so với dữ liệu local. Mức ảnh hưởng phụ thuộc topology và workload, cần đo.
+**Solution:** Increased **remote accesses**, higher latency, or interconnect contention compared to local memory. Impact depends on topology and workload; measure to verify.
 
-### Bài 30. Benchmark
+### Exercise 30. Benchmarking
 
-**Đề:** Một phiên bản nhanh hơn trong một lần chạy, nhưng kết quả không được dùng ở đâu. Có thể kết luận nó tốt hơn không?
+**Prompt:** One version runs faster in a single run, yet its output is never used anywhere. Can we conclude it is better?
 
-**Lời giải:** Chưa. Compiler có thể loại bỏ phép tính; phải giữ output quan sát được, đối chiếu tính đúng, đo nhiều lần và kiểm soát warm/cold, compiler, CPU, kích thước dữ liệu.
+**Solution:** Not yet. The compiler may have eliminated the computation; keep outputs observable, verify correctness, repeat runs, and control warm/cold state, compiler, CPU, and input sizes.
 
-## 35. Những ngộ nhận phổ biến cần tránh
+## 35. Common misconceptions to avoid
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Máy tính chỉ có RAM và ổ đĩa.” | CPU còn có thanh ghi, nhiều tầng cache, TLB và bộ đệm khác. |
-| “Thanh ghi là tên biến của C/Python.” | Thanh ghi là tài nguyên CPU; compiler quyết định cách ánh xạ giá trị từ mã nguồn. |
-| “Mọi biến cục bộ luôn được đẩy vào stack.” | Compiler có thể giữ trong thanh ghi, tối ưu bỏ hoặc tổ chức khác. |
-| “L1, L2 và L3 luôn nằm theo cùng một sơ đồ ở mọi CPU.” | Số tầng, dung lượng, chính sách bao hàm và cách chia sẻ phụ thuộc kiến trúc. |
-| “Dữ liệu được đọc một byte thì cache chỉ mang đúng một byte.” | Nhiều cache quản lý theo **line**, thường mang cả khối. |
-| “Cache line luôn dài đúng 64 B.” | 64 B phổ biến nhưng không phải hằng số của mọi bộ xử lý. |
-| “Có 32 KiB L1 nghĩa là chương trình luôn dùng đủ 32 KiB tùy ý.” | Set mapping, associativity, dữ liệu khác và replacement làm dung lượng hữu dụng thay đổi. |
-| “Cache miss luôn phải đọc từ RAM.” | L1 miss có thể hit L2/LLC; trên một số kiến trúc dữ liệu còn chuyển từ cache lõi khác. |
-| “Cache hit rate cao chứng minh chương trình luôn nhanh.” | Còn latency của miss, MLP, instruction throughput, branch và các tầng I/O. |
-| “AMAT một số trung bình cho biết chính xác runtime.” | AMAT là mô hình; CPU có thể chồng lấp truy cập và chạy ngoài thứ tự. |
-| “LRU chính xác được dùng trong mọi cache CPU.” | Có nhiều chính sách, gồm pseudo-LRU và những cơ chế thích nghi. |
-| “Prefetch luôn giúp nhanh hơn.” | Prefetch sai gây tốn bandwidth và đẩy dữ liệu hữu ích khỏi cache. |
-| “Write-back nghĩa là đã ghi xuống ổ SSD.” | Write-back cache CPU khác bảo đảm lưu bền của file/DB. |
-| “Độ trễ thấp và băng thông cao là cùng một chỉ số.” | Latency đo thời gian một yêu cầu; bandwidth đo lượng dữ liệu/giây. |
-| “Hai thuật toán O(n) phải nhanh như nhau.” | Hằng số, locality, vectorization và cache miss có thể khác. |
-| “Có hai vòng lặp lồng nhau thì luôn O(n²).” | Cần đếm tổng bước; hai con trỏ chỉ tăng có thể tổng O(n). |
-| “Ma trận C luôn nên duyệt theo cột.” | Mảng C row-major thường thuận lợi khi duyệt theo hàng để đọc liên tiếp. |
-| “Linked list tìm node thứ i O(1) vì mỗi node có con trỏ.” | Thường phải theo liên kết tới vị trí i, tốn O(i). |
-| “Blocking làm mất bậc O(n²) của phép xử lý n² phần tử.” | Tiling thường cải thiện di chuyển dữ liệu, không đổi số phần tử phải xử lý. |
-| “AoS luôn chậm hơn SoA.” | Phụ thuộc trường được dùng và mẫu truy cập; AoS tốt khi cần nhiều trường của mỗi record. |
-| “Có TLB nghĩa là mọi dữ liệu đã ở cache CPU.” | TLB cache **bản dịch địa chỉ**, không phải nội dung dữ liệu. |
-| “TLB miss chắc chắn gây đọc SSD.” | TLB miss có thể chỉ cần page-table walk trong RAM. |
-| “Page fault luôn là lỗi chương trình.” | OS thường xử lý page fault hợp lệ, như cấp/nạp trang. |
-| “OS page cache và L1D là một.” | OS giữ trang file trong RAM; L1D quản lý cache line gần CPU. |
-| “Có thêm dung lượng SSD thì mọi ứng dụng nhanh hơn.” | Không tự thay cache, DRAM bandwidth hoặc thuật toán. |
-| “Cache coherence bảo đảm `counter++` an toàn đa luồng.” | Cần atomic, lock và memory ordering phù hợp. |
-| “Hai biến atomic khác nhau không thể tranh chấp.” | Có thể false sharing ở mức cache line. |
-| “Padding 64 B luôn tốt.” | Có chi phí RAM, có thể giảm locality và không phù hợp mọi line size. |
-| “RAM local và remote luôn có cùng thời gian truy cập.” | NUMA có thể tạo độ trễ/băng thông khác nhau. |
-| “Số cache misses cao đủ kết luận nút thắt.” | Cần xem latency, bandwidth, parallelism và loại miss/counter. |
-| “Thử một lần nhanh hơn là tối ưu chắc chắn.” | Cần kiểm thử tính đúng và benchmark lặp có điều kiện kiểm soát. |
-| “Tối ưu cache CPU sẽ chữa request chậm do DB/mạng.” | Phải xác định tầng chi phối thời gian end-to-end trước. |
+| "Computers only have RAM and disk." | CPUs also have registers, multiple cache tiers, TLBs, and other buffers. |
+| "Registers are C/Python variable names." | Registers are CPU resources; compilers decide how source values map to them. |
+| "All local variables are always pushed onto the stack." | Compilers can keep them in registers, optimize them away, or lay them out differently. |
+| "L1, L2, and L3 always follow one identical diagram on every CPU." | Tier counts, sizes, inclusion policies, and sharing vary by architecture. |
+| "Reading one byte brings only one byte into cache." | Many caches manage data in **lines**, loading whole blocks. |
+| "Cache lines are always 64 B." | 64 B is common yet not universal across every processor. |
+| "Having 32 KiB L1 means a program can freely use all 32 KiB." | Set mapping, associativity, other data, and replacement reduce usable space. |
+| "A cache miss always reads from RAM." | L1 misses can hit L2/LLC; on some architectures data transfers from another core's cache. |
+| "High cache hit rate proves a program is always fast." | Miss latency, MLP, instruction throughput, branches, and I/O tiers also matter. |
+| "A single AMAT number gives exact runtime." | AMAT is a model; CPUs overlap accesses and execute out of order. |
+| "Exact LRU is used in every CPU cache." | Many policies exist, including pseudo-LRU and adaptive schemes. |
+| "Prefetching always speeds things up." | Bad prefetches waste bandwidth and evict useful data from cache. |
+| "Write-back means written to the SSD." | CPU write-back differs from file/DB persistence guarantees. |
+| "Low latency and high bandwidth are the same metric." | Latency measures single-request wait; bandwidth measures bytes/second. |
+| "Two O(n) algorithms must be equally fast." | Constants, locality, vectorization, and cache misses differ. |
+| "Two nested loops are always O(n²)." | Count total steps; two monotonic pointers can sum to O(n). |
+| "C matrices should always be traversed column-wise." | Row-major C arrays typically favor row-wise scans for contiguous reads. |
+| "Linked lists find the i-th node in O(1) because every node has a pointer." | One must usually follow links to position i, taking O(i). |
+| "Blocking removes the O(n²) complexity of processing n² elements." | Tiling improves data movement, not the number of elements processed. |
+| "AoS is always slower than SoA." | Depends on fields used and access patterns; AoS works well when most fields per record are needed. |
+| "Having a TLB means all data is in CPU cache." | TLB caches **address translations**, not data contents. |
+| "A TLB miss always reads the SSD." | A TLB miss may simply walk page tables in RAM. |
+| "Page faults are always program bugs." | OS regularly resolves valid page faults, such as allocating/loading pages. |
+| "OS page cache and L1D are the same." | OS caches file pages in RAM; L1D manages cache lines near the CPU. |
+| "More SSD space speeds up every application." | Does not replace caches, DRAM bandwidth, or algorithms. |
+| "Cache coherence makes `counter++` thread-safe." | Atomics, locks, and appropriate memory ordering are required. |
+| "Two distinct atomic variables cannot contend." | False sharing can still occur at the cache-line level. |
+| "64 B padding is always good." | Costs RAM, can hurt locality, and may not match every line size. |
+| "Local and remote RAM always have equal access time." | NUMA can create differing latencies and bandwidths. |
+| "High cache misses alone identify the bottleneck." | Examine latency, bandwidth, parallelism, and counter/miss definitions. |
+| "One faster trial proves an optimization." | Verify correctness and run repeated controlled benchmarks. |
+| "Optimizing CPU caches fixes slow requests caused by DB/network." | Identify the tier dominating end-to-end time first. |
 
-## 36. Checklist phân tích hiệu năng theo tháp bộ nhớ
+## 36. Performance analysis checklist across the memory hierarchy
 
-Khi một đoạn chương trình chậm, hãy dùng checklist sau:
+When part of a program is slow, walk through this checklist:
 
-1. **Mục tiêu là gì?** Giảm latency một request, tăng throughput, tiết kiệm RAM hay giảm năng lượng?
-2. **Đã xác nhận tính đúng chưa?** Hai bản tối ưu có cho cùng kết quả và điều kiện biên không?
-3. **Đang đo tầng nào?** CPU, cache, DRAM, page fault, SSD, DB hay mạng?
-4. **Đã xác định input/workload đại diện chưa?** Kích thước nhỏ, vừa, lớn và phân bố dữ liệu ra sao?
-5. **CPU có đang bận thực sự không?** Hay nhiều thời gian đang chờ I/O?
-6. **Bài toán latency-bound hay bandwidth-bound?** Có chuỗi phụ thuộc tải hay stream lớn?
-7. **Working set là bao nhiêu?** Nó vừa L1, L2/LLC hay vượt RAM?
-8. **Cache line đã được dùng hiệu quả chưa?** Có đọc phần tử liên tiếp hay bỏ phí phần lớn line?
-9. **Có temporal locality không?** Dữ liệu được dùng lại trong lúc còn khả năng resident?
-10. **Có spatial locality không?** Địa chỉ được truy cập gần nhau?
-11. **Có conflict hoặc capacity miss đáng kể không?** Có layout/stride gây xung đột set?
-12. **Có false sharing không?** Các luồng ghi biến khác nhau nhưng cùng line?
-13. **Có true contention không?** Nhiều luồng thực sự tranh chấp một counter hoặc lock?
-14. **Kiểu dữ liệu/layout có phù hợp không?** AoS, SoA, array, linked list, pointer chasing?
-15. **Có thể blocking/tiling không?** Một khối vừa cache có giúp tái sử dụng dữ liệu?
-16. **Compiler có vector hóa không?** Có phụ thuộc dữ liệu/aliasing cản trở không?
-17. **Có register pressure/spills không?** Có thể đọc compiler report hoặc disassembly?
-18. **Có áp lực TLB/page fault không?** Truy cập rải rác qua nhiều trang?
-19. **Có ảnh hưởng NUMA không?** Luồng và trang RAM có được đặt gần nhau không?
-20. **Prefetch đã hoạt động tốt chưa?** Thêm thủ công có thật sự giúp, hay làm ô nhiễm cache?
-21. **Đã phân biệt OS page cache với CPU cache chưa?**
-22. **Có tác động của DB buffer pool, file cache, application cache không?**
-23. **Có đo bandwidth và counters cùng thời gian chạy không?** Event có đáng tin trên CPU này?
-24. **Warm/cold đã được tách đúng chưa?** Có vô tình đo cache đã được làm nóng?
-25. **Có nhiễu OS, nhiệt, JIT, GC, allocator không?** Đã lặp nhiều lần?
-26. **Kết quả có quan sát được không?** Compiler có loại bỏ phép tính?
-27. **Tính bền vững dữ liệu có bị ảnh hưởng không?** Không bỏ flush/transaction chỉ để chạy nhanh.
-28. **Đồng bộ có còn đúng không?** Không thay atomic/lock bằng đọc/ghi thường.
-29. **Giới hạn áp dụng của kết luận là gì?** CPU, dữ liệu, compiler và tải nào?
-30. **Đã chọn đúng tối ưu ở tầng chi phối chưa?** Giảm truyền mạng/DB có thể quan trọng hơn vài cache miss ở ứng dụng.
+1. **What is the goal?** Cut single-request latency, raise throughput, save RAM, or save energy?
+2. **Is correctness verified?** Do both variants give identical outputs and edge-case behavior?
+3. **Which tier is being measured?** CPU, cache, DRAM, page faults, SSD, DB, or network?
+4. **Are inputs/workloads representative?** What are small, medium, large sizes and data distributions?
+5. **Is the CPU genuinely busy?** Or is most time spent waiting on I/O?
+6. **Is the workload latency-bound or bandwidth-bound?** Dependent load chains or large streams?
+7. **How big is the working set?** Does it fit in L1, L2/LLC, or exceed RAM?
+8. **Are cache lines used efficiently?** Contiguous reads or wasting most of each line?
+9. **Is there temporal locality?** Is data reused while likely still resident?
+10. **Is there spatial locality?** Are accessed addresses close together?
+11. **Are there significant conflict or capacity misses?** Does layout/stride cause set conflicts?
+12. **Is there false sharing?** Threads writing different variables on the same line?
+13. **Is there true contention?** Multiple threads actually contending on one counter or lock?
+14. **Do data structures/layouts fit?** AoS, SoA, array, linked list, pointer chasing?
+15. **Can blocking/tiling apply?** Would cache-sized blocks increase reuse?
+16. **Did the compiler vectorize?** Any data dependencies or aliasing blocking it?
+17. **Is there register pressure/spilling?** Check compiler reports or disassembly?
+18. **Is there TLB/page-fault pressure?** Scattered accesses across many pages?
+19. **Are there NUMA effects?** Are threads and RAM pages colocated?
+20. **Is prefetching helping?** Do manual hints actually help or pollute cache?
+21. **Did we separate OS page cache from CPU cache?**
+22. **Are DB buffer pools, file caches, or app caches involved?**
+23. **Are bandwidth and counters measured alongside runtime?** Are events reliable on this CPU?
+24. **Are warm/cold states cleanly separated?** Did we accidentally measure a warmed cache?
+25. **Is there OS, thermal, JIT, GC, or allocator noise?** Repeated enough runs?
+26. **Are results kept observable?** Did the compiler eliminate dead computations?
+27. **Is data durability preserved?** Never drop flushes/transactions just for speed.
+28. **Is synchronization still sound?** Never replace atomics/locks with plain reads/writes.
+29. **What are the scope limits of the conclusion?** Which CPUs, inputs, compilers, and loads?
+30. **Are we optimizing the dominant tier?** Cutting network/DB trips often beats saving a few app cache misses.
 
-## 37. Thuật ngữ cốt lõi
+## 37. Core glossary
 
-| Thuật ngữ | Định nghĩa ngắn |
+| Term | Short definition |
 | --- | --- |
-| **Memory hierarchy** | Tổ chức nhiều tầng lưu trữ với chi phí, dung lượng và tốc độ khác nhau |
-| **Register** | Tài nguyên lưu trữ rất gần đơn vị thực thi của CPU |
-| **ISA** | Tập lệnh kiến trúc mà phần mềm máy nhìn thấy |
-| **Register allocation** | Phân bổ giá trị chương trình vào các thanh ghi phù hợp |
-| **Register pressure** | Áp lực do nhiều giá trị cần giữ sống hơn tài nguyên thanh ghi |
-| **Spilling** | Đưa giá trị tạm khỏi thanh ghi, thường tới bộ nhớ, rồi nạp lại khi cần |
-| **Cache** | Tầng lưu bản sao dữ liệu/lệnh để phục vụ truy cập nhanh hơn |
-| **L1I/L1D** | Cache lệnh/cache dữ liệu tầng 1 |
-| **L2 / L3 / LLC** | Các tầng cache sau L1, với tổ chức phụ thuộc vi kiến trúc |
-| **Cache line** | Đơn vị khối dữ liệu được cache quản lý/trao đổi |
-| **Tag** | Thông tin nhận diện block trong vị trí/set cache |
-| **Set** | Nhóm các way mà một block được ánh xạ tới |
-| **Way** | Một vị trí line trong một set của set-associative cache |
-| **Associativity** | Số way có thể chứa các block ánh xạ vào cùng set |
-| **Cache hit** | Tầng cache đang xét phục vụ được yêu cầu |
-| **Cache miss** | Tầng cache đang xét không thể phục vụ trực tiếp yêu cầu |
-| **Miss rate** | Tỷ lệ yêu cầu miss trên tập yêu cầu được định nghĩa |
-| **AMAT** | Thời gian truy cập bộ nhớ trung bình trong mô hình cụ thể |
-| **Compulsory miss** | Miss do chưa đưa khối vào cache trong tình huống cold |
-| **Capacity miss** | Miss liên quan giới hạn dung lượng của cache |
-| **Conflict miss** | Miss do các block tranh vị trí/set ánh xạ |
-| **Coherence miss** | Miss/liên quan invalidation do phối hợp cache nhiều lõi |
-| **Eviction** | Đẩy một line khỏi cache theo chính sách |
-| **LRU** | Thay line ít dùng gần đây nhất theo mô hình |
-| **Prefetch** | Nạp trước dữ liệu/lệnh dự đoán sẽ được dùng |
-| **Write-through** | Ghi được chuyển qua tầng cache tới tầng thấp theo chính sách |
-| **Write-back** | Giữ bản sao sửa đổi và chuyển xuống tầng thấp về sau |
-| **Dirty line** | Line chứa thay đổi chưa đồng bộ xuống tầng thấp theo chính sách |
-| **Temporal locality** | Tái sử dụng dữ liệu gần nhau về thời gian |
-| **Spatial locality** | Truy cập dữ liệu gần nhau về địa chỉ |
-| **Working set** | Tập dữ liệu/lệnh thường được dùng trong một giai đoạn |
-| **Latency** | Thời gian một yêu cầu chờ tới khi dữ liệu cần sẵn sàng |
-| **Bandwidth** | Lượng dữ liệu chuyển được mỗi đơn vị thời gian |
-| **MLP** | Memory-level parallelism: số yêu cầu bộ nhớ độc lập có thể chồng lấp |
-| **DRAM** | Bộ nhớ chính động trong nhiều hệ thống hiện đại |
-| **Row-major** | Layout mảng đa chiều với phần tử cùng hàng liền nhau |
-| **Stride** | Khoảng cách chỉ số/địa chỉ giữa những lần truy cập liên tiếp |
-| **Blocking / tiling** | Chia bài toán thành khối để tăng tái sử dụng dữ liệu gần CPU |
+| **Memory hierarchy** | Multi-tier storage organization with differing costs, capacities, and speeds |
+| **Register** | Storage resource very close to CPU execution units |
+| **ISA** | Architectural instruction set visible to machine-level software |
+| **Register allocation** | Assigning program values to suitable registers |
+| **Register pressure** | Pressure when more values must remain live than available register slots |
+| **Spilling** | Moving temporary values out of registers, usually to memory, and reloading when needed |
+| **Cache** | Tier storing copies of data/instructions to serve accesses faster |
+| **L1I/L1D** | Level-1 instruction cache / data cache |
+| **L2 / L3 / LLC** | Cache levels beyond L1, organized per microarchitecture |
+| **Cache line** | Block unit managed/transferred by a cache |
+| **Tag** | Identifier metadata matching a block inside a cache slot/set |
+| **Set** | Group of ways to which a block maps |
+| **Way** | One line slot within a set of a set-associative cache |
+| **Associativity** | Number of ways that can hold blocks mapping to the same set |
+| **Cache hit** | The queried cache tier can serve the request |
+| **Cache miss** | The queried cache tier cannot serve the request directly |
+| **Miss rate** | Fraction of requests that miss over a defined set of accesses |
+| **AMAT** | Average memory access time in a specific model |
+| **Compulsory miss** | Miss because a block has not yet been brought into cache (cold state) |
+| **Capacity miss** | Miss due to cache size limits |
+| **Conflict miss** | Miss because blocks contend for mapped slots/sets |
+| **Coherence miss** | Miss/invalidation related to multi-core cache coordination |
+| **Eviction** | Removing a line from cache per replacement policy |
+| **LRU** | Replacing the least recently used line in the model |
+| **Prefetch** | Loading predicted future data/instructions in advance |
+| **Write-through** | Writes propagate through cache to lower tier per policy |
+| **Write-back** | Cache retains modified copies and writes to lower tier later |
+| **Dirty line** | Cache line holding changes not yet synced to lower tier per policy |
+| **Temporal locality** | Reusing the same data closely in time |
+| **Spatial locality** | Accessing nearby addresses closely in space |
+| **Working set** | Set of data/instructions actively used during a phase |
+| **Latency** | Time a request waits until needed data is ready |
+| **Bandwidth** | Amount of data transferable per unit time |
+| **MLP** | Memory-level parallelism: number of independent memory requests overlapped |
+| **DRAM** | Dynamic main memory in most modern systems |
+| **Row-major** | Multi-dimensional array layout storing elements of the same row contiguously |
+| **Stride** | Index/address distance between consecutive accesses |
+| **Blocking / tiling** | Splitting computation into blocks to raise data reuse near CPU |
 | **AoS / SoA** | Array of Structures / Structure of Arrays |
-| **SIMD** | Một lệnh thực hiện thao tác trên nhiều phần tử dữ liệu |
-| **Arithmetic intensity** | Số phép toán trên một lượng byte dữ liệu chuyển ở tầng đo |
-| **TLB** | Cache của thông tin dịch địa chỉ ảo–vật lý |
-| **Page table** | Cấu trúc hỗ trợ ánh xạ trang ảo–vật lý và quyền truy cập |
-| **Page fault** | Sự kiện cần xử lý bổ sung tại cơ chế phân trang |
-| **Page cache** | Cache nội dung tệp/trang do hệ điều hành quản lý |
-| **Swap** | Cơ chế sử dụng lưu trữ cho một phần dữ liệu bộ nhớ theo chính sách OS |
-| **Cache coherence** | Phối hợp tính hợp lệ của bản sao dữ liệu giữa các cache |
-| **Memory consistency** | Quy tắc thứ tự đọc/ghi có thể quan sát giữa các tác vụ |
-| **MESI** | Mô hình coherence Modified, Exclusive, Shared, Invalid |
-| **False sharing** | Tranh chấp coherence khi nhiều luồng sửa biến khác nhau cùng line |
-| **Atomic operation** | Thao tác có bảo đảm tính nguyên tử trong mô hình được nêu |
-| **NUMA** | Kiến trúc truy cập RAM có chi phí phụ thuộc vị trí CPU/vùng nhớ |
-| **PMU** | Bộ phận phần cứng cung cấp các counter về sự kiện hiệu năng |
+| **SIMD** | Single instruction operating on multiple data elements |
+| **Arithmetic intensity** | Operations performed per byte of data transferred at the measured tier |
+| **TLB** | Cache of virtual-to-physical address translations |
+| **Page table** | Structure supporting virtual-to-physical page mapping and permissions |
+| **Page fault** | Event requiring additional paging-system handling |
+| **Page cache** | Cache of file/page contents managed by the OS |
+| **Swap** | Mechanism using storage for part of memory data per OS policy |
+| **Cache coherence** | Coordinating validity of data copies across caches |
+| **Memory consistency** | Rules governing observable read/write orderings across tasks |
+| **MESI** | Modified, Exclusive, Shared, Invalid coherence model |
+| **False sharing** | Coherence contention when threads modify distinct variables on the same line |
+| **Atomic operation** | Operation guaranteed indivisible within the stated model |
+| **NUMA** | Memory architecture where RAM access cost depends on CPU/memory node locality |
+| **PMU** | Hardware unit providing performance event counters |
 | **CPI / IPC** | Cycles per instruction / instructions per cycle |
-| **Benchmark** | Phép đo hiệu năng theo workload và quy trình kiểm soát |
+| **Benchmark** | Performance measurement following a controlled workload and procedure |
 
-## 38. Tổng kết: thuật toán chạy trên máy thật, không chỉ trong mô hình RAM
+## 38. Summary: algorithms run on real machines, not just the RAM model
 
-**Thanh ghi** là nơi CPU giữ toán hạng và trạng thái xử lý gần đơn vị thực thi. **Cache L1/L2/L3** cố giữ những khối dữ liệu/lệnh được dùng gần đây hoặc có khả năng sắp dùng. **RAM** cung cấp vùng làm việc lớn hơn nhưng thường có chi phí truy cập cao hơn, còn **SSD/HDD** phục vụ lưu trữ thông qua hệ thống I/O và cơ chế quản lý trang.
+**Registers** hold operands and active state right next to execution units. **L1/L2/L3 caches** keep recently used or soon-to-be-used blocks of data/instructions close. **RAM** provides a larger working space at higher access cost, while **SSD/HDD** handles persistent storage through the I/O subsystem and page management.
 
-Ba ý chính cần ghi nhớ:
+Three main ideas to remember:
 
-- **Locality quan trọng:** truy cập liên tiếp và tái sử dụng dữ liệu có thể tận dụng cache line tốt hơn những truy cập rải rác phụ thuộc con trỏ.
-- **Latency khác bandwidth:** chuỗi đọc phụ thuộc có thể chậm vì phải chờ từng kết quả; một vòng streaming có thể bị giới hạn bởi số byte chuyển mỗi giây.
-- **Đúng tầng mới tối ưu đúng:** cache CPU, TLB, RAM, OS page cache, SSD, DB buffer pool và mạng là những phần khác nhau của hành trình dữ liệu. Sửa layout mảng sẽ ít giúp nếu phần lớn request đang chờ DB.
+- **Locality matters:** sequential accesses and reuse exploit cache lines far better than scattered pointer chasing.
+- **Latency differs from bandwidth:** dependent load chains stall waiting on each result; streaming loops can be bounded by bytes transferred per second.
+- **Optimize at the right tier:** CPU caches, TLBs, RAM, OS page cache, SSDs, DB buffer pools, and networks are distinct stages of a data's journey. Reorganizing an array layout helps little if requests spend most of their time waiting on the database.
 
-Phân tích **Big-O** vẫn là công cụ nền tảng để hiểu quy mô thuật toán, nhưng để dự đoán hiệu năng trên máy thật còn cần **cache line, working set, locality, data layout, độ song song, coherence, NUMA và phép đo thực nghiệm có kiểm soát**.
+**Big-O** analysis remains the foundational tool for understanding algorithm scaling, yet predicting performance on real hardware also requires **cache lines, working sets, locality, data layout, parallelism, coherence, NUMA, and controlled empirical measurement**.
 
-Một nguyên tắc kết thúc bài học: **hãy tối ưu lượng dữ liệu phải di chuyển, vị trí dữ liệu được tái sử dụng và công việc thật sự nằm trên đường chờ, nhưng luôn giữ tính đúng, an toàn đồng thời và hợp đồng lưu bền của hệ thống**.
-
-
-
-
-
+A closing principle for this lesson: **optimize the volume of data moved, where data is reused, and the work actually on the critical wait path — while always preserving correctness, concurrency safety, and system durability contracts**.

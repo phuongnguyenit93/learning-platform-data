@@ -1,49 +1,49 @@
-# Cạnh tranh tài nguyên trong đặt hàng, tồn kho và thanh toán
+# Resource Contention in Ordering, Inventory, and Payments
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong hệ thống thương mại điện tử và Microservices, nhiều yêu cầu thường cùng thao tác lên một tập dữ liệu hữu hạn: hai khách mua sản phẩm cuối cùng, người dùng nhấn thanh toán hai lần, hai worker cùng xử lý một sự kiện, hoặc yêu cầu hủy đơn chạy đồng thời với xác nhận thanh toán. Những request riêng lẻ có thể đều hợp lệ, nhưng **thứ tự xen kẽ giữa chúng** lại làm phát sinh lỗi nghiệp vụ.
+In e-commerce and microservices systems, multiple requests frequently operate on the same finite dataset concurrently: two customers buying the last item, a user clicking Pay twice, two workers processing the same event, or a cancellation request running simultaneously with payment confirmation. Individual requests may each be valid, yet **the interleaving order between them** causes business errors.
 
-Đây là nhóm vấn đề về **concurrency, race condition, atomicity và idempotency**. Để hệ thống đáng tin cậy, không đủ chỉ kiểm tra các endpoint khi chạy tuần tự. Cần bảo vệ những bất biến nghiệp vụ quan trọng ngay tại nơi sở hữu dữ liệu, đồng thời chuẩn bị cho retry, timeout, trùng thông điệp và phản hồi đến muộn giữa các dịch vụ.
+This problem area encompasses **concurrency, race conditions, atomicity, and idempotency**. For a system to be reliable, testing endpoints sequentially is not enough. Critical business invariants must be protected right at the data owner, while also preparing for retries, timeouts, duplicate messages, and late responses across services.
 
-Bài này tập trung vào ba tài nguyên liên quan chặt chẽ:
+This lesson focuses on three tightly coupled resources:
 
-- **Đơn hàng (Order):** một ý định đặt hàng không tạo hai đơn; trạng thái không bị chuyển ngược ngoài quy tắc.
-- **Tồn kho (Inventory):** không oversell do hai người cùng giữ số lượng cuối; không trừ hoặc hoàn tồn hai lần.
-- **Thanh toán (Payment):** một payment intent không authorize/capture/refund nhiều lần ngoài quy tắc; kết quả UNKNOWN phải được xác minh.
+- **Order:** one checkout intent does not create two Orders; statuses never regress illegally.
+- **Inventory:** no overselling when two users reserve the last units; never deduct or release stock twice.
+- **Payment:** one payment intent does not authorize/capture/refund multiple times illegally; `UNKNOWN` outcomes must be verified.
 
-Sau bài học, bạn có thể:
-1. Nhận diện race condition bằng timeline và business invariant.
-2. Phân biệt read-modify-write không an toàn với conditional atomic update.
-3. Chọn optimistic locking, pessimistic locking, unique constraint và serialization phù hợp.
-4. Thiết kế reservation, expiration, release và payment state machine idempotent.
-5. Kết hợp local transaction với Saga, outbox, inbox và reconciliation trong Microservices.
-6. Xây test concurrency có kiểm soát, fault injection và observability cho các luồng quan trọng.
+After this lesson, you can:
+1. Identify race conditions using timelines and business invariants.
+2. Distinguish unsafe read-modify-write from conditional atomic updates.
+3. Choose appropriately among optimistic locking, pessimistic locking, unique constraints, and serialization.
+4. Design idempotent reservations, expirations, releases, and payment state machines.
+5. Combine local transactions with Sagas, outboxes, inboxes, and reconciliation in Microservices.
+6. Build controlled concurrency tests, fault injection, and observability for critical flows.
 
-## 1. Race condition là gì?
+## 1. What Is a Race Condition?
 
-Race condition xảy ra khi kết quả phụ thuộc vào thứ tự/timing của các thao tác đồng thời, trong khi hệ thống không kiểm soát được thứ tự đó theo các invariant cần bảo vệ.
+A race condition occurs when the outcome depends on the ordering/timing of concurrent operations, while the system fails to control that ordering according to protected invariants.
 
-Ví dụ stock còn 1:
+Example when stock has 1 left:
 
 ~~~text
-Thời điểm        Khách A                     Khách B
+Time             Customer A                  Customer B
 -------------------------------------------------------------
-t0               Đọc stock = 1
-t1                                           Đọc stock = 1
-t2               Kiểm tra 1 >= 1: OK
-t3                                           Kiểm tra 1 >= 1: OK
-t4               Tạo reservation A
-t5                                           Tạo reservation B
-t6               Ghi stock = 0
-t7                                           Ghi stock = 0
+t0               Read stock = 1
+t1                                           Read stock = 1
+t2               Check 1 >= 1: OK
+t3                                           Check 1 >= 1: OK
+t4               Create reservation A
+t5                                           Create reservation B
+t6               Write stock = 0
+t7                                           Write stock = 0
 -------------------------------------------------------------
-Kết quả: hai người được hứa cùng một đơn vị hàng cuối.
+Result: two people were promised the same last unit.
 ~~~
 
-Vấn đề không nằm ở việc đọc giá trị 1 là sai; mỗi request có thể đọc đúng tại thời điểm đó. Vấn đề là phép **kiểm tra điều kiện rồi thay đổi trạng thái** không được thực hiện thành một hành động nguyên tử.
+The bug is not that reading `1` was wrong; each request read accurately at that moment. The bug is that **checking the condition and modifying state** were not executed as one atomic action.
 
-Mã giả có lỗi:
+Buggy pseudocode:
 
 ~~~java
 Stock stock = repository.findBySku(sku);
@@ -55,62 +55,62 @@ if (stock.available() >= quantity) {
 return OUT_OF_STOCK;
 ~~~
 
-Nếu hai request cùng đọc một phiên bản, cả hai có thể vượt qua điều kiện. Tùy ORM/isolation, lỗi có thể là mất cập nhật (lost update), cấp phát quá số lượng thực hoặc reservation trùng.
+If two requests read the same version, both can pass the check. Depending on ORM/isolation, bugs manifest as lost updates, over-allocation, or duplicate reservations.
 
-### 1.1. Những kiểu lỗi thường gặp
+### 1.1. Common Failure Modes
 
-| Lỗi | Mô tả | Ví dụ |
+| Failure | Description | Example |
 | --- | --- | --- |
-| Lost update | Ghi của request sau đè lên ghi của request trước | Hai lệnh cập nhật số lượng từ cùng stock cũ |
-| Check-then-act race | Kiểm tra và hành động bị chen ngang | Hai checkout cùng thấy còn hàng |
-| Duplicate side effect | Cùng ý định bị thực hiện nhiều lần | Hai payment captures |
-| Write skew | Hai giao dịch cập nhật các hàng khác nhau dựa trên cùng điều kiện tổng thể | Mỗi worker giữ một phần capacity làm vượt constraint chung |
-| TOCTOU | Điều kiện đúng lúc kiểm tra, không còn đúng lúc sử dụng | Giá, quota hoặc trạng thái đơn đã đổi |
-| Stale event | Thông điệp cũ tác động lên trạng thái mới | Cancel event đến sau Confirm |
-| Double release | Compensation/release được áp dụng hai lần | Cộng lại stock hai lần |
-| Concurrent transition | Hai state changes cạnh tranh | CancelOrder và ConfirmOrder |
-| Deadlock | Nhiều transaction khóa tài nguyên theo thứ tự trái nhau | Checkout giỏ nhiều SKU |
-| Hot row contention | Nhiều request cùng tranh một dòng | SKU bán chạy, bộ đếm tồn kho |
+| Lost update | Later write overwrites earlier write | Two updates computing from same stale stock |
+| Check-then-act race | Check and action are interleaved | Two checkouts both see stock available |
+| Duplicate side effect | Same intent executed multiple times | Two payment captures |
+| Write skew | Two transactions update different rows based on the same aggregate condition | Workers each claim quota exceeding shared constraint |
+| TOCTOU | Condition true when checked, false when used | Price, quota, or order status changed |
+| Stale event | Old message acts upon newer state | Cancel event arrives after Confirm |
+| Double release | Compensation/release applied twice | Restoring stock twice |
+| Concurrent transition | Two state changes compete | `CancelOrder` and `ConfirmOrder` |
+| Deadlock | Multiple transactions lock resources in opposite orders | Multi-SKU cart checkout |
+| Hot row contention | Many requests contend for one row | Flash-sale SKU, inventory counter |
 
-Các lỗi trên có thể xảy ra ngay trong một service với một DB, và cũng có thể xuất hiện xuyên nhiều services khi message/network không bảo đảm chỉ gửi một lần.
+These failures can happen inside a single service with one DB, and across multiple services when messaging/networks do not guarantee single delivery.
 
-## 2. Bắt đầu bằng business invariant
+## 2. Start with Business Invariants
 
-Không nên chọn công nghệ lock trước khi xác định điều gì **không được phép sai**.
+Do not pick locking technologies before identifying what **must never go wrong**.
 
-Ví dụ:
+Examples:
 
-**Đặt hàng**
-- Một checkout intent chỉ tạo tối đa một Order.
-- Order CONFIRMED phải có bằng chứng đủ điều kiện nghiệp vụ.
-- Order CANCELLED không được tự động chuyển thành CONFIRMED bởi callback cũ.
+**Ordering**
+- One checkout intent creates at most one Order.
+- A `CONFIRMED` Order must have valid business evidence.
+- A `CANCELLED` Order must not automatically revert to `CONFIRMED` via an old callback.
 
-**Tồn kho**
-- Available quantity không âm đối với hàng có kiểm soát stock.
-- Tổng reservations hiệu lực không vượt nguồn inventory có thể cấp phát theo mô hình đã định.
-- Một reservation business key không được giữ cùng stock hai lần.
-- Release một reservation chỉ tăng lại available tối đa một lần.
+**Inventory**
+- `available` quantity is non-negative for stock-tracked items.
+- Total active reservations do not exceed allocatable inventory under the defined model.
+- One reservation business key must not hold the same stock twice.
+- Releasing a reservation increments `available` at most once.
 
-**Thanh toán**
-- Một business payment intent không capture tiền hai lần do retry.
-- Amount/currency/merchant reference của cùng idempotency key phải giữ nguyên.
-- Refund không được vượt phần tiền đã capture trừ khi có quy tắc tài chính xác định.
-- Chỉ có trạng thái final khi có bằng chứng từ nguồn có thẩm quyền.
+**Payments**
+- One business payment intent does not capture money twice due to retries.
+- Amount/currency/merchant reference of the same idempotency key must remain unchanged.
+- Refunds must not exceed captured amount unless defined by explicit financial rules.
+- Final states occur only with evidence from an authoritative source.
 
-Từ invariant, xác định nơi thực thi:
-- Có thể kiểm tra/ghi atomically trong một local DB transaction không?
-- Có cần unique constraint, row lock hoặc state transition guard?
-- Invariant có trải nhiều service không và có thể tạm thời chưa đồng bộ không?
-- Có thể dùng reservation, compensation và reconciliation để hội tụ không?
-- Nếu không cho phép trạng thái trung gian, có cần giữ khả năng nghiệp vụ trong cùng bounded context không?
+From the invariants, determine where to enforce them:
+- Can checking/writing be atomic inside one local DB transaction?
+- Are unique constraints, row locks, or state-transition guards needed?
+- Does the invariant span services and allow temporary asynchrony?
+- Can reservations, compensation, and reconciliation converge?
+- If intermediate states are unacceptable, should tightly coupled decisions stay in one bounded context?
 
-### 2.1. Không tin phép kiểm tra tại client
+### 2.1. Never Trust Client-Side Checks
 
-Mobile/Web có thể hiển thị “còn 1 sản phẩm” lúc 10:00:00, nhưng đến lúc nhấn Đặt hàng ở 10:00:05 stock đã thay đổi. Client UI chỉ là thông tin tham khảo; xác nhận stock phải thực hiện ở Inventory owner bằng thao tác concurrency-safe.
+Mobile/Web may show "1 item left" at 10:00:00, yet by 10:00:05 when Place Order is clicked, stock has changed. Client UI is purely informational; stock confirmation must happen at the Inventory owner via concurrency-safe operations.
 
-Tương tự, việc ẩn nút Thanh toán sau một lần click giúp UX nhưng **không phải** biện pháp chống double charge ở backend. Người dùng có thể refresh, mở hai tab, mạng tự retry, proxy phát lại hoặc callback tới nhiều lần.
+Similarly, disabling the Pay button after one click helps UX, but is **not** backend double-charge protection. Users can refresh, open two tabs, networks can auto-retry, proxies can replay, or callbacks can arrive multiple times.
 
-## 3. Các lớp cần bảo vệ đồng thời
+## 3. Layers Requiring Concurrency Protection
 
 ~~~text
 Client / UI
@@ -132,39 +132,39 @@ External Payment Provider
        Merchant reference, status inquiry, webhook
 ~~~
 
-Từng lớp giải quyết phần khác nhau:
+Each layer handles a different part:
 
-- UI giảm các hành động trùng do người dùng.
-- Gateway hạn chế tải, nhưng không thể biết mọi side effect đã commit hay chưa.
-- Order chịu trách nhiệm identity và lifecycle của đơn.
-- Inventory là nguồn có thẩm quyền về số lượng có thể cấp.
-- Payment chịu trách nhiệm tiền, reference và đối soát PSP.
-- Database bảo vệ transaction/unique constraints cục bộ.
-- Workflow coordinator/Saga kết nối trạng thái giữa các owner.
+- UI reduces duplicate user actions.
+- Gateway throttles load, but cannot tell whether every side effect committed.
+- Order owns order identity and lifecycle.
+- Inventory is the authoritative source for allocatable quantities.
+- Payment owns money, references, and PSP reconciliation.
+- Databases enforce local transactions/unique constraints.
+- Workflow coordinators/Sagas bridge states across owners.
 
-Không đẩy toàn bộ concurrency protection lên gateway hoặc client. **Nguồn sở hữu invariant** phải có cách bảo vệ nó ngay cả khi request đi tới bằng đường khác.
+Never offload all concurrency protection onto the gateway or client. **The invariant owner** must enforce protection even when requests arrive by another path.
 
-## 4. Overselling: hai người cùng mua đơn vị hàng cuối
+## 4. Overselling: Two People Buying the Last Unit
 
-Xét SKU-100 có available=1. Hai request A/B đồng thời đặt quantity=1. Code sau không an toàn:
+Consider `SKU-100` with `available=1`. Two concurrent requests A and B order `quantity=1`. The following code is unsafe:
 
 ~~~sql
 SELECT available
 FROM inventory
 WHERE sku = 'SKU-100';
 
--- Cả A và B đều đọc available = 1.
+-- Both A and B read available = 1.
 
 UPDATE inventory
 SET available = 0
 WHERE sku = 'SKU-100';
 ~~~
 
-Điều kiện stock không được gắn vào UPDATE, nên hai request có thể cùng được ứng dụng ghi nhận thành công.
+The stock predicate is not attached to the `UPDATE`, so both requests can be recorded as successful by the application.
 
-### 4.1. Atomic conditional update
+### 4.1. Atomic Conditional Update
 
-Một cách đơn giản là để database kiểm tra điều kiện và thay đổi trong **một câu UPDATE nguyên tử**:
+A straightforward approach is letting the database check the condition and mutate in **one atomic UPDATE statement**:
 
 ~~~sql
 UPDATE inventory
@@ -175,16 +175,16 @@ WHERE sku = :sku
   AND available >= :quantity;
 ~~~
 
-Sau đó kiểm tra affected rows:
-- 1 row: update đã thỏa điều kiện, có thể tiếp tục ghi reservation trong cùng transaction.
-- 0 rows: không còn đủ hàng hoặc SKU không tồn tại; phân loại bằng truy vấn/contract phù hợp.
-- Không coi request đã reserve thành công nếu transaction chứa UPDATE sau đó rollback.
+Then inspect affected rows:
+- 1 row: the update satisfied the condition; proceed to write the reservation in the same transaction.
+- 0 rows: insufficient stock or SKU does not exist; classify via an appropriate query/contract.
+- Never consider the request reserved if the transaction containing the `UPDATE` later rolls back.
 
-Phương pháp này dùng atomic write và ràng buộc điều kiện tại database, nên hai request tranh stock=1 không thể **đều** giảm available xuống -1 bằng câu UPDATE này khi database thực thi row updates theo semantics thông thường.
+This uses atomic writes and conditional predicates at the database, so two requests fighting over `stock=1` cannot **both** decrement `available` to `-1` under standard database row-update semantics.
 
-### 4.2. Không tách stock update và reservation insert thành hai transaction
+### 4.2. Never Split Stock Update and Reservation Insert Into Two Transactions
 
-Sai:
+Wrong:
 
 ~~~text
 Transaction 1:
@@ -193,27 +193,27 @@ Transaction 1:
 
 Transaction 2:
   INSERT reservation
-  (lỗi unique constraint)
+  (unique constraint error)
   ROLLBACK
 ~~~
 
-Khi reservation insert thất bại, stock đã bị trừ và không có record theo dõi để release.
+When the reservation insert fails, stock was already deducted with no tracking record left to release.
 
-Đúng về nguyên tắc:
+Right in principle:
 
 ~~~text
 BEGIN local transaction
   Atomic conditional stock decrement
   INSERT unique Reservation(orderId, sku, purpose)
-  INSERT Outbox(InventoryReserved), nếu cần
+  INSERT Outbox(InventoryReserved), if needed
 COMMIT
 ~~~
 
-Nếu insert reservation lỗi và transaction rollback, stock decrement cũng rollback. Đây là ví dụ local ACID xử lý đúng một invariant thuộc Inventory service.
+If the reservation insert fails and the transaction rolls back, the stock decrement rolls back too. This is an example of local ACID correctly enforcing an invariant inside the Inventory service.
 
-### 4.3. SQL constraint làm tuyến phòng thủ cuối
+### 4.3. SQL Constraints as the Last Line of Defense
 
-Có thể bổ sung:
+You can add:
 
 ~~~sql
 ALTER TABLE inventory
@@ -221,21 +221,21 @@ ADD CONSTRAINT chk_inventory_available_nonnegative
 CHECK (available >= 0);
 ~~~
 
-CHECK constraint giúp ngăn available âm ngay cả nếu một code path có lỗi. Nhưng nó không ngăn **hai reservation trùng** nếu stock vẫn không âm do lost update. Cần cả unique business key và atomic transition.
+A `CHECK` constraint prevents negative `available` even if a code path has a bug. However, it does not prevent **two duplicate reservations** if stock stays non-negative due to a lost update. Both unique business keys and atomic transitions are needed.
 
-Cũng cần xác định đơn vị của số lượng: item, gram, package hay serial number; không dùng kiểu số thực thiếu kiểm soát cho quantity đòi độ chính xác.
+Also define quantity units: item, gram, package, or serial number; avoid uncontrolled floating-point types for exact quantities.
 
-## 5. Reservation model thay vì trừ stock không dấu vết
+## 5. Reservation Model Instead of Untracked Stock Deduction
 
-Một mô hình tồn kho thường có:
-- on_hand: số lượng vật lý theo nguồn có thẩm quyền.
-- reserved: số lượng đã giữ cho các intent còn hiệu lực.
-- available: số lượng có thể hứa cho yêu cầu mới.
-- allocated/shipped: số lượng đã cấp phát/giao theo workflow.
+An inventory model often tracks:
+- `on_hand`: physical quantity per authoritative source.
+- `reserved`: quantity held for active intents.
+- `available`: quantity free to promise to new requests.
+- `allocated`/`shipped`: quantity allocated/shipped per workflow.
 
-Quan hệ cụ thể tùy domain. Ví dụ nếu dùng available = on_hand - reserved - other_holds, mọi thay đổi phải giữ invariant theo schema đã chọn. Không vừa ghi available thủ công vừa tái tính sai từ reserved.
+Exact formulas depend on the domain. For example, if `available = on_hand - reserved - other_holds`, every change must preserve the invariant per the chosen schema. Never both manually edit `available` and inconsistently recompute it from `reserved`.
 
-Bảng minh họa:
+Illustrative tables:
 
 ~~~sql
 CREATE TABLE inventory (
@@ -259,9 +259,9 @@ CREATE TABLE reservations (
 );
 ~~~
 
-Unique constraint minh họa: nếu một order được phép có nhiều line items cùng SKU hoặc nhiều fulfillment attempts, phải chọn business key phù hợp thay vì máy móc dùng orderId+sku.
+Illustrative unique constraint: if an order allows multiple line items of the same SKU or multiple fulfillment attempts, choose an appropriate business key rather than mechanically using `orderId+sku`.
 
-### 5.1. Trạng thái reservation
+### 5.1. Reservation States
 
 ~~~text
 REQUESTED
@@ -275,11 +275,11 @@ REQUESTED
     +--> REJECTED
 ~~~
 
-Không phải mọi business đều cần REQUESTED; nhiều trường hợp có thể quyết định RESERVED/REJECTED trong cùng local transaction. Quan trọng là transition có guard và chỉ một đường được phép đổi reserved quantity.
+Not every business needs `REQUESTED`; many cases can decide `RESERVED`/`REJECTED` inside the same local transaction. What matters is guarded transitions where only one path may alter reserved quantity.
 
-### 5.2. Release phải idempotent
+### 5.2. Releases Must Be Idempotent
 
-Một release unsafe:
+Unsafe release:
 
 ~~~java
 inventory.setAvailable(
@@ -287,9 +287,9 @@ inventory.setAvailable(
 reservation.setStatus(RELEASED);
 ~~~
 
-Nếu hai release requests cùng đọc status=RESERVED và đều thực hiện phép cộng, available có thể tăng hai lần.
+If two release requests both read `status=RESERVED` and execute the addition, `available` can increment twice.
 
-Cần một transaction với **chuyển trạng thái điều kiện**:
+Use a transaction with a **conditional state transition**:
 
 ~~~sql
 UPDATE reservations
@@ -299,7 +299,7 @@ WHERE reservation_id = :id
   AND status = 'RESERVED';
 ~~~
 
-Chỉ khi affected rows=1 mới cập nhật available/reserved tương ứng trong **cùng local transaction**:
+Only when `affected rows = 1` do you update `available`/`reserved` in **the same local transaction**:
 
 ~~~sql
 UPDATE inventory
@@ -310,20 +310,20 @@ WHERE sku = :sku
   AND reserved >= :quantity;
 ~~~
 
-Nếu status đã RELEASED, trả kết quả idempotent/no-op. Nếu status là CONFIRMED, EXPIRED hay không tồn tại, không được tự cộng stock; xử lý đúng state machine.
+If already `RELEASED`, return an idempotent/no-op outcome. If `CONFIRMED`, `EXPIRED`, or absent, never blindly add stock; handle per the state machine.
 
-### 5.3. Release và confirm cạnh tranh
+### 5.3. Competing Release vs. Confirm
 
-Một worker hết hạn reservation gọi EXPIRE, trong khi Order vừa nhận PaymentAuthorized và muốn CONFIRM.
+An expiration worker calls `EXPIRE` just as Order receives `PaymentAuthorized` and wants to `CONFIRM`:
 
 ~~~text
 Worker A: EXPIRE Reservation R
 Worker B: CONFIRM Reservation R
 ~~~
 
-Nếu cả hai chỉ đọc status=RESERVED rồi ghi không có guard, có thể vừa hoàn stock vừa ghi Order CONFIRMED.
+If both merely read `status=RESERVED` and write unguarded, you could both restore stock and mark the Order `CONFIRMED`.
 
-Cần mô hình chuyển trạng thái quyết định duy nhất, ví dụ:
+Use a single decisive state-transition model, for example:
 
 ~~~sql
 UPDATE reservations
@@ -334,13 +334,13 @@ WHERE reservation_id = :id
   AND expires_at > CURRENT_TIMESTAMP;
 ~~~
 
-hoặc EXPIRE từ RESERVED theo điều kiện thời gian. Thao tác thắng là thao tác thực hiện state transition hợp lệ trước theo transaction isolation đã chọn. Thao tác thua phải đọc trạng thái thật và thực hiện nhánh bù trừ/reconciliation nếu cần.
+or `EXPIRE` from `RESERVED` with a time predicate. The winner is whichever performs the valid transition first under the chosen transaction isolation. The loser must read the true state and run compensation/reconciliation if needed.
 
-Không dùng clock của hai application nodes làm nguồn quyết định duy nhất cho một timeout cạnh tranh; xác định time authority và semantics expiration rõ.
+Never rely on two application nodes' clocks as the sole authority for a competing timeout; establish clear time authority and expiration semantics.
 
-## 6. Giỏ nhiều SKU và deadlock
+## 6. Multi-SKU Carts and Deadlocks
 
-Một order có SKU-A và SKU-B; hai transaction có thứ tự khóa trái nhau:
+An order has `SKU-A` and `SKU-B`; two transactions lock in opposite orders:
 
 ~~~text
 Transaction A:
@@ -354,28 +354,28 @@ Transaction B:
 => Deadlock
 ~~~
 
-Các hướng giảm rủi ro:
-- Sắp xếp SKUs theo thứ tự xác định trước khi cập nhật.
-- Giữ transaction ngắn, không gọi PSP khi đang giữ row locks.
-- Có giới hạn thời gian chờ khóa.
-- Bắt và retry **toàn bộ local transaction** khi DB trả deadlock/serialization failure, với budget phù hợp.
-- Tránh khóa nhiều records không cần thiết.
-- Nếu reservation trải nhiều warehouses/owners, đánh giá transaction boundary và compensation.
+Ways to reduce risk:
+- Sort SKUs in a deterministic order before updating.
+- Keep transactions short; never call PSPs while holding row locks.
+- Set lock wait timeouts.
+- Catch and retry **the entire local transaction** when the DB reports deadlock/serialization failure, with a retry budget.
+- Avoid locking unnecessary records.
+- If reservations span multiple warehouses/owners, evaluate transaction boundaries and compensation.
 
-### 6.1. Đơn nhiều SKU phải all-or-nothing hay partial?
+### 6.1. Must Multi-SKU Orders Be All-or-Nothing or Partial?
 
-Đây là business decision:
-- Nếu Order yêu cầu đủ tất cả items mới được accept, có thể reserve nhiều dòng trong cùng Inventory DB transaction nếu chúng ở cùng ownership boundary.
-- Nếu chia nhiều kho độc lập, toàn bộ reservation có thể cần Saga/compensation.
-- Nếu cho partial fulfillment, từng line cần state riêng và API phải phản ánh partial outcome.
+This is a business decision:
+- If an Order requires all items to be accepted, multiple lines can be reserved in one Inventory DB transaction if they share an ownership boundary.
+- If split across independent warehouses, the overall reservation may need a Saga/compensation.
+- If partial fulfillment is allowed, each line needs its own state and the API must reflect partial outcomes.
 
-Không “cố rollback bằng HTTP” một reservation ở service khác và coi đó là local ACID. Compensation có thể thất bại và phải theo dõi.
+Never "try to roll back via HTTP" a reservation in another service and treat it as local ACID. Compensation itself can fail and must be tracked.
 
-## 7. Optimistic locking: phiên bản dữ liệu chống lost update
+## 7. Optimistic Locking: Record Versioning Against Lost Updates
 
-Optimistic locking phù hợp khi xung đột tương đối hiếm và chi phí retry chấp nhận được.
+Optimistic locking fits when conflicts are relatively rare and retry cost is acceptable.
 
-Ví dụ một bảng orders có version. Hai request cùng đọc version=5:
+Example: an `orders` table with `version`. Two requests both read `version=5`:
 
 ~~~text
 Request A reads status=PENDING, version=5
@@ -399,9 +399,9 @@ WHERE id = :order_id
   AND status = :expected_status;
 ~~~
 
-Affected rows=0 nghĩa là precondition không còn đúng hoặc row không tồn tại; service phải đọc lại state và quyết định, không tự retry mù mọi transition.
+`affected rows = 0` means the precondition no longer holds or the row does not exist; the service must re-read state and decide, not blindly auto-retry every transition.
 
-Trong JPA:
+In JPA:
 
 ~~~java
 @Entity
@@ -418,17 +418,17 @@ public class OrderEntity {
 }
 ~~~
 
-Nếu entity được load/updated trong một transaction theo cách JPA hỗ trợ optimistic locking, @Version giúp phát hiện conflict khi flush/commit. Nhưng cần phân biệt exception này với business rejection và retry đúng cả transaction nếu phù hợp.
+If an entity is loaded/updated inside a transaction under JPA optimistic locking, `@Version` detects conflicts at flush/commit. Distinguish this exception from business rejections and retry the whole transaction properly if appropriate.
 
-### 7.1. Optimistic locking không tự chống double charge
+### 7.1. Optimistic Locking Alone Does Not Prevent Double Charges
 
-Nếu hai threads có cùng Payment, mỗi thread gọi PSP trước rồi mới lưu version, cả hai có thể đã tạo side effect. Một version conflict ở database sau PSP call không rollback được PSP.
+If two threads handle the same Payment, each calling the PSP first and only saving the version afterward, both can already trigger side effects. A database version conflict after a PSP call cannot roll back the PSP.
 
-**Thứ tự đúng:** claim/payment intent có identity ổn định và bảo vệ bằng local transaction trước khi gửi PSP, sau đó query/reconcile provider nếu kết quả mơ hồ.
+**Proper order:** claim/persist the payment intent with a stable identity protected by a local transaction before sending to the PSP, then query/reconcile the provider if the outcome is ambiguous.
 
-## 8. Pessimistic locking: khóa trước khi thay đổi
+## 8. Pessimistic Locking: Locking Before Modifying
 
-Pessimistic locking phù hợp khi cần bảo vệ nhiều thao tác cục bộ dưới contention hoặc conflict rất đắt.
+Pessimistic locking fits when multiple local operations must be protected under contention or conflicts are very costly.
 
 ~~~sql
 BEGIN;
@@ -438,59 +438,59 @@ FROM inventory
 WHERE sku = :sku
 FOR UPDATE;
 
--- Kiểm tra điều kiện và ghi reservation/stock trong cùng transaction.
+-- Check conditions and write reservation/stock in the same transaction.
 
 COMMIT;
 ~~~
 
-FOR UPDATE thường khóa row cho đến commit/rollback trong nhiều relational DB, nhưng syntax, lock scope, isolation và timeout phụ thuộc engine.
+`FOR UPDATE` typically locks the row until commit/rollback in many relational DBs, though syntax, lock scope, isolation, and timeouts depend on the engine.
 
-Ưu điểm:
-- Serialize các thao tác cạnh tranh trên cùng row theo cơ chế DB.
-- Dễ bảo vệ một chuỗi local checks/updates nếu thiết kế đúng.
+Pros:
+- Serializes competing operations on the same row via DB mechanisms.
+- Easy to protect a sequence of local checks/updates when designed properly.
 
-Nhược điểm:
-- Wait/lock contention tăng khi một SKU hot.
-- Deadlock khi khóa nhiều rows sai thứ tự.
-- Giữ transaction dài ảnh hưởng throughput.
-- Không thể kéo khóa database qua PSP/network để tạo distributed ACID.
+Cons:
+- Wait/lock contention rises on hot SKUs.
+- Deadlocks if multiple rows are locked out of order.
+- Long-held transactions degrade throughput.
+- Database locks cannot span across PSPs/networks to create distributed ACID.
 
-### 8.1. Chọn optimistic, pessimistic hay atomic SQL?
+### 8.1. Choosing Optimistic, Pessimistic, or Atomic SQL?
 
-| Tình huống | Lựa chọn thường hợp lý |
+| Scenario | Usually Appropriate Choice |
 | --- | --- |
-| Một bộ đếm available giảm có điều kiện | Atomic conditional UPDATE |
-| Entity có nhiều thay đổi, xung đột ít | Optimistic locking/version |
-| Nhiều local rows cần kiểm tra cùng transaction | Row locks theo thứ tự hoặc isolation phù hợp |
-| SKU rất hot | Cân nhắc contention, partition/bucket, queue/serialization |
-| Command có side effect ngoài DB | Durable intent + idempotency + reconciliation |
+| Decrementing one `available` counter conditionally | Atomic conditional `UPDATE` |
+| Entity with rich edits, low contention | Optimistic locking/version |
+| Multiple local rows checked in one transaction | Ordered row locks or suitable isolation |
+| Very hot SKU | Consider contention, partitioning/buckets, queues/serialization |
+| Command with external side effects | Durable intent + idempotency + reconciliation |
 | Unique business intent | Unique constraint/atomic claim |
-| State transition | Conditional UPDATE + version/status guard |
+| State transition | Conditional `UPDATE` + version/status guard |
 
-Không có một kiểu lock tối ưu cho mọi endpoint. Ưu tiên invariant đơn giản được diễn đạt trực tiếp trong database; đo contention và deadlock trước khi thêm cơ chế phức tạp.
+No single lock type is optimal for every endpoint. Prefer simple invariants expressed directly in the database; measure contention and deadlocks before adding complex mechanisms.
 
-## 9. Transaction isolation không phải “cứ SERIALIZABLE là xong”
+## 9. Transaction Isolation Is Not "Just Use SERIALIZABLE"
 
-Các isolation levels có thể cho phép những anomaly khác nhau, tùy database engine. READ COMMITTED có thể phù hợp với conditional atomic update; REPEATABLE READ không nhất thiết loại bỏ mọi write skew; SERIALIZABLE thường cung cấp mức isolation mạnh nhất trong phạm vi DB nhưng có thể abort/retry transactions.
+Isolation levels allow different anomalies depending on the database engine. `READ COMMITTED` can fit conditional atomic updates; `REPEATABLE READ` does not necessarily eliminate all write skew; `SERIALIZABLE` usually offers the strongest within-DB isolation yet can abort/retry transactions.
 
-Một ví dụ write skew: hai nhân viên trực tổng đài; quy tắc luôn phải có ít nhất một người trực. Hai transaction cùng thấy có hai người trực rồi mỗi người tự tắt trạng thái của mình ở hai rows khác nhau. Nếu không bảo vệ predicate invariant bằng isolation/constraint/locking phù hợp, kết quả có thể không còn ai trực.
+A write-skew example: two on-call staff; rule requires at least one person always on duty. Two transactions both see two people on duty and each turns off their own status on two different rows. Without protecting the predicate invariant using appropriate isolation/constraints/locking, zero staff may remain on duty.
 
-Trong thương mại điện tử, những invariant tổng thể như “tổng reserved across buckets không vượt toàn bộ capacity” cũng cần thiết kế concurrency đúng; chỉ atomic UPDATE một bucket chưa chắc bảo vệ tổng nếu có nhiều buckets.
+In e-commerce, aggregate invariants like "total reserved across buckets does not exceed total capacity" also need proper concurrency design; atomic `UPDATE` on a single bucket does not protect the sum across multiple buckets.
 
-Dù dùng SERIALIZABLE trong Inventory DB, nó **không bao phủ Payments DB, broker hoặc PSP**. Isolation của local transaction không thay Saga/reconciliation cho giao dịch phân tán.
+Even with `SERIALIZABLE` in Inventory DB, it **does not cover Payments DB, brokers, or PSPs**. Local transaction isolation does not replace Sagas/reconciliation for distributed workflows.
 
-## 10. Đặt hàng: một checkout intent không tạo hai Order
+## 10. Ordering: One Checkout Intent Does Not Create Two Orders
 
-Trường hợp thường gặp:
-1. User nhấn nút Đặt hàng.
-2. Request gửi tới Order Service.
-3. Order đã commit nhưng response mất.
-4. User nhấn lần nữa.
-5. Client tạo request mới.
+Common scenario:
+1. User clicks Place Order.
+2. Request hits Order Service.
+3. Order commits, yet response is lost.
+4. User clicks again.
+5. Client sends a new request.
 
-Nếu Order Service tạo ID ngẫu nhiên ở mọi POST mà không nhận diện checkout intent, có thể tạo hai Order cho cùng một giỏ.
+If Order Service generates a random ID on every `POST` without recognizing checkout intent, two Orders can be created for the same cart.
 
-Giải pháp là **stable checkout/idempotency key**:
+The fix is a **stable checkout/idempotency key**:
 
 ~~~http
 POST /orders
@@ -503,9 +503,9 @@ Content-Type: application/json
 }
 ~~~
 
-Server scope key theo tenant/user hoặc account ownership và operation type, so fingerprint của payload, rồi atomically claim.
+The server scopes the key by tenant/user or account ownership and operation type, compares payload fingerprint, and atomically claims it.
 
-### 10.1. Bảng operation idempotency
+### 10.1. Operation Idempotency Table
 
 ~~~sql
 CREATE TABLE api_operations (
@@ -522,17 +522,17 @@ CREATE TABLE api_operations (
 );
 ~~~
 
-Luồng local:
-- Claim key bằng INSERT có unique constraint.
-- Kiểm tra fingerprint khi key tồn tại.
-- Nếu operation đã SUCCEEDED, trả lại Order ID cũ.
-- Nếu PENDING, trả operation status; không tạo Order mới.
-- Nếu cùng key nhưng payload khác, trả conflict.
-- Khi tạo Order, record operation và Order có thể được ghi cùng transaction nếu cùng DB.
+Local flow:
+- Claim key via `INSERT` with unique constraint.
+- Verify fingerprint when key already exists.
+- If operation already `SUCCEEDED`, return the old Order ID.
+- If `PENDING`, return operation status; do not create a new Order.
+- If same key with different payload, return conflict.
+- When creating the Order, record the operation and Order in the same transaction if in the same DB.
 
-### 10.2. Không chỉ check existence
+### 10.2. Do Not Rely Only on Existence Checks
 
-Sai:
+Wrong:
 
 ~~~java
 if (!operationRepository.existsByKey(key)) {
@@ -541,17 +541,17 @@ if (!operationRepository.existsByKey(key)) {
 }
 ~~~
 
-Hai threads có thể cùng kiểm tra và đều thấy chưa có key. Phải có constraint/atomic insert ở DB và xử lý conflict đúng.
+Two threads can both check and see the key missing. You must enforce DB constraints/atomic inserts and handle conflicts properly.
 
-### 10.3. Một key dùng cho một ý định, không phải mọi lần gửi
+### 10.3. One Key for One Intent, Not Every Submission
 
-Nếu checkout intent giống nhau và cần retry, dùng cùng key. Nếu người dùng chủ động tạo một đơn hàng mới khác, dùng operation identity khác. Đừng tái sử dụng cùng key với payload khác hoặc scope không rõ.
+If the checkout intent is identical and needs retry, use the same key. If the user intentionally creates a second order, use a different operation identity. Never reuse the same key with a different payload or unclear scope.
 
-Idempotency key không phải mật khẩu và không thay authorization. Biết một key của người khác không được cho phép truy vấn/nhận Order của tenant khác.
+An idempotency key is not a password and does not replace authorization. Knowing someone else's key must never allow reading/receiving another tenant's Order.
 
-## 11. Đơn hàng có state machine, không chỉ cột status tùy ý
+## 11. Orders Need a State Machine, Not Arbitrary Status Columns
 
-Một state machine minh họa:
+Illustrative state machine:
 
 ~~~text
 CREATED
@@ -575,23 +575,23 @@ FULFILLING ---> SHIPPED
 PENDING_PAYMENT --timeout--> NEEDS_RECONCILIATION
 ~~~
 
-Các điều kiện:
-- CONFIRMED chỉ sau khi có bằng chứng inventory và payment theo business contract.
-- CANCELLED không tự trở về PENDING_PAYMENT chỉ do một event cũ.
-- Nếu PaymentAuthorized đến sau Cancel, cần policy void/refund/reconcile.
-- SHIPPED không được hủy như một đơn chưa đóng gói; có thể tạo return workflow.
-- Trạng thái UNKNOWN/RECONCILING phải được theo dõi và có owner.
+Conditions:
+- `CONFIRMED` only with inventory and payment evidence per business contract.
+- `CANCELLED` must never revert to `PENDING_PAYMENT` from a stale event.
+- If `PaymentAuthorized` arrives after Cancel, a void/refund/reconcile policy is required.
+- `SHIPPED` cannot be canceled like an unpacked order; a return workflow may be created instead.
+- `UNKNOWN`/`RECONCILING` states must be tracked with owners.
 
-### 11.1. Cancel vs confirm race
+### 11.1. Cancel vs. Confirm Race
 
 ~~~text
 Thread A: PaymentAuthorized → ConfirmOrder
 Thread B: User cancels      → CancelOrder
 ~~~
 
-Cả hai đọc Order=PENDING_PAYMENT. Nếu code chỉ set status rồi save, transition cuối cùng có thể thắng một cách không kiểm soát.
+Both read `Order=PENDING_PAYMENT`. If code merely sets status and saves, the last transition can win uncontrollably.
 
-SQL guarded transitions:
+Guarded SQL transitions:
 
 ~~~sql
 UPDATE orders
@@ -609,19 +609,19 @@ WHERE id = :id
   AND version = :expected_version;
 ~~~
 
-Chỉ transition có affected rows=1 được xem là đã xảy ra. Thao tác còn lại đọc state mới và quyết định bù trừ phù hợp. Đây là business ordering ở Order owner, không phải suy đoán bằng timestamp của hai HTTP requests.
+Only the transition with `affected rows = 1` is considered to have occurred. The other must read the new state and decide appropriate compensation. This is business ordering at the Order owner, not guessing from timestamps of two HTTP requests.
 
-## 12. Thanh toán: phân biệt intent, authorization, capture và refund
+## 12. Payments: Distinguish Intent, Authorization, Capture, and Refund
 
-Không nên coi “thanh toán” là một boolean paid=true. Một PSP thường có các bước/khái niệm:
+Never treat "payment" as a single `paid=true` boolean. A PSP typically involves steps/concepts:
 - Payment intent/request.
-- Authorization: giữ/cho phép một khoản tiền theo provider contract.
-- Capture: thực hiện ghi nhận thu tiền theo policy.
+- Authorization: holding/approving funds per provider contract.
+- Capture: executing collection of funds per policy.
 - Void/cancel authorization.
-- Refund một phần/toàn bộ khoản đã capture.
-- Settlement/reconciliation ngoài phạm vi một HTTP request.
+- Partial/full refund of captured funds.
+- Settlement/reconciliation outside a single HTTP request.
 
-Các service cần có state model phù hợp provider và domain:
+Services need a state model matching the provider and domain:
 
 ~~~text
 NEW
@@ -642,22 +642,22 @@ CAPTURED      UNKNOWN
 REFUNDING -> PARTIALLY_REFUNDED / REFUNDED
 ~~~
 
-Đây là ví dụ; nhiều PSP có semantics và trạng thái khác. Không áp một mô hình cố định nếu provider chỉ hỗ trợ sale, split capture hoặc các nghiệp vụ khác.
+This is illustrative; many PSPs have different semantics and states. Do not force a rigid model if the provider supports direct sales, split captures, or other workflows.
 
-### 12.1. Double authorize/capture do hai request đồng thời
+### 12.1. Double Authorize/Capture from Concurrent Requests
 
-Hai requests với cùng orderId cùng gọi PSP authorize. Nếu không có payment intent identity, PSP có thể hiểu đó là hai yêu cầu độc lập.
+Two requests with the same `orderId` both call PSP authorize. Without a payment intent identity, the PSP treats them as independent requests.
 
-Cần:
+Required:
 1. Stable payment operation ID.
-2. Unique constraint theo tenant/merchant/order/operation role phù hợp.
-3. Atomic claim trong Payments DB.
-4. Gửi cùng provider idempotency key/merchant reference nếu PSP hỗ trợ.
-5. Nếu request duplicate, trả PENDING hoặc kết quả cũ.
-6. Tra cứu PSP bằng reference cũ khi timeout.
-7. Không tạo operation ID mới để “thử lại cho chắc”.
+2. Unique constraint per tenant/merchant/order/operation role.
+3. Atomic claim in Payments DB.
+4. Send the same provider idempotency key/merchant reference if supported by the PSP.
+5. For duplicate requests, return `PENDING` or the prior result.
+6. Query the PSP by old reference on timeouts.
+7. Never generate a new operation ID to "retry to be safe".
 
-### 12.2. Local DB transaction không rollback PSP
+### 12.2. Local DB Transaction Does Not Roll Back PSP
 
 ~~~text
 Payment Service                    PSP
@@ -668,16 +668,16 @@ Payment Service                    PSP
    |                               | AUTHORIZED
    | <------ response lost -- X    |
    |
-   ? Local Payment vẫn UNKNOWN.
+   ? Local Payment remains UNKNOWN.
 ~~~
 
-Không thể rollback database local để làm PSP quên authorization đã xảy ra. Nếu call timeout, outcome là UNKNOWN cho đến khi có nguồn sự thật xác nhận.
+You cannot roll back a local database to make a PSP forget an authorization that occurred. When a call times out, the outcome is `UNKNOWN` until an authoritative source confirms.
 
-Đừng dùng “bắt exception rồi retry với UUID mới” cho tiền. Phải dùng stable reference và reconciliation.
+Never "catch exception and retry with a new UUID" for money. Always use stable references and reconciliation.
 
-## 13. Thiết kế payment operation storage
+## 13. Designing Payment Operation Storage
 
-Một schema minh họa:
+Illustrative schema:
 
 ~~~sql
 CREATE TABLE payment_operations (
@@ -697,46 +697,46 @@ CREATE TABLE payment_operations (
 );
 ~~~
 
-Unique constraint cần phản ánh business semantics: ví dụ nếu cho partial captures, có thể có nhiều capture operations khác nhau với amount và reference riêng; không đặt UNIQUE(orderId, CAPTURE) một cách máy móc nếu nghiệp vụ cho phép nhiều captures.
+Unique constraints must reflect business semantics: for example, if partial captures are permitted, multiple capture operations with distinct amounts and references can exist; do not mechanically put `UNIQUE(orderId, CAPTURE)` if the domain allows multiple captures.
 
-### 13.1. Claim trước side effect
+### 13.1. Claim Before Side Effect
 
-Một use case nên:
-- Nhận stable operationId do coordinator tạo hoặc được xác định bền vững.
-- Validate amount/currency và quyền.
-- Claim operation atomically trong local DB transaction.
-- Commit intent trước lời gọi PSP.
-- Gọi PSP bằng provider reference ổn định.
-- Lưu kết quả có thẩm quyền trong transaction mới.
-- Nếu response mất, giữ UNKNOWN và tra cứu lại bằng reference cũ.
+A use case should:
+- Receive a stable `operationId` generated by the coordinator or deterministically derived.
+- Validate amount/currency and permissions.
+- Atomically claim the operation in a local DB transaction.
+- Commit the intent before the PSP call.
+- Call the PSP using a stable provider reference.
+- Persist the authoritative result in a new transaction.
+- On lost response, keep `UNKNOWN` and query back using the old reference.
 
-### 13.2. Concurrent webhook và synchronous response
+### 13.2. Concurrent Webhook and Synchronous Response
 
-PSP có thể gửi webhook AUTHORIZED trước khi synchronous HTTP response đến Payment Service. Hai handler có thể cùng cập nhật Payment.
+The PSP may deliver an `AUTHORIZED` webhook before the synchronous HTTP response reaches the Payment Service. Two handlers can update the Payment simultaneously.
 
-Cần:
-- Verify signature/provenance và chống replay cho webhook.
-- Dùng provider eventId và state version/final-state guards.
-- Có unique constraint trên provider reference ở scope phù hợp.
-- Chấp nhận cùng kết quả từ hai nguồn như một transition idempotent.
-- Không cho event PENDING đến muộn ghi đè AUTHORIZED/CAPTURED.
-- Nếu hai nguồn xung đột, đưa vào reconciliation thay vì chọn last write wins tùy tiện.
+Required:
+- Verify signature/provenance and prevent replay on webhooks.
+- Use provider `eventId` and state version/final-state guards.
+- Enforce unique constraints on provider references in the proper scope.
+- Accept matching outcomes from both sources as an idempotent transition.
+- Never allow a late `PENDING` event to overwrite `AUTHORIZED`/`CAPTURED`.
+- If the two sources conflict, route to reconciliation rather than arbitrary last-write-wins.
 
-## 14. Refund: cạnh tranh giữa nhiều yêu cầu hoàn tiền
+## 14. Refunds: Contention Between Multiple Refund Requests
 
-Giả sử đã capture 100.000 đơn vị tiền nhỏ nhất; hai support agents cùng gửi refund 70.000, hoặc client retry refund do timeout.
+Suppose 100,000 minor units were captured; two support agents simultaneously submit refunds of 70,000, or a client retries a refund after timeout.
 
-Nếu mỗi request chỉ đọc refundable=100.000 rồi tạo refund 70.000, có thể yêu cầu tổng 140.000 trước khi một trong các trạng thái được đồng bộ.
+If each request merely reads `refundable=100,000` and creates a 70,000 refund, 140,000 total can be requested before either state syncs.
 
-Cần mô hình hạn mức hoàn tiền có thẩm quyền:
-- Tổng captured, refunded và outstanding refund intents.
-- Atomic claim/decrement remaining refundable hoặc lock ledger row.
-- Refund operation IDs duy nhất.
-- PSP idempotency/reference và reconciliation.
-- Chỉ giải phóng quota reservation khi refund thật sự thất bại có thẩm quyền.
-- Không báo refund succeeded khi provider còn PENDING/UNKNOWN.
+An authoritative refund-limit model is needed:
+- Total captured, refunded, and outstanding refund intents.
+- Atomic claim/decrement of remaining refundable or locking the ledger row.
+- Unique refund operation IDs.
+- PSP idempotency/reference and reconciliation.
+- Release quota reservations only when a refund authoritatively failed.
+- Never report refund succeeded while the provider is still `PENDING`/`UNKNOWN`.
 
-Ví dụ guard tổng mức refund, trong cùng local DB:
+Example refund-limit guard inside the same local DB:
 
 ~~~sql
 UPDATE payment_balances
@@ -748,11 +748,11 @@ WHERE payment_id = :payment_id
       - refundable_reserved >= :refund_amount;
 ~~~
 
-Kiểm tra affected rows=1 trước khi tạo RefundOperation trong **cùng transaction**. Sau khi PSP xác nhận, cập nhật refunded_minor và giảm refundable_reserved theo state machine. Nếu PSP timeout, quota có thể phải tiếp tục được giữ tới khi reconciliation; không lập tức trả lại rồi phát refund mới.
+Verify `affected rows = 1` before creating `RefundOperation` in **the same transaction**. Once the PSP confirms, update `refunded_minor` and decrement `refundable_reserved` per the state machine. If the PSP times out, the quota may need to remain held until reconciliation; never immediately release it and fire a new refund.
 
-## 15. Order, Inventory, Payment là ba transaction boundaries
+## 15. Order, Inventory, and Payment Are Three Transaction Boundaries
 
-Một checkout có thể có các local commits:
+A checkout may have these local commits:
 
 ~~~text
 Order DB:
@@ -775,24 +775,24 @@ Order DB:
   COMMIT
 ~~~
 
-Không có một @Transactional chung bao phủ tất cả. Mỗi service bảo vệ invariant riêng bằng local transaction. Liên kết toàn cục thông qua Saga/workflow và events/commands có identity.
+There is no single `@Transactional` spanning all of them. Each service protects its own invariants via local transactions. Global coordination happens through a Saga/workflow and events/commands with identities.
 
-### 15.1. Vì sao không giữ SQL transaction mở xuyên PSP?
+### 15.1. Why Not Hold SQL Transactions Open Across the PSP?
 
-Nếu Inventory transaction giữ khóa stock trong lúc chờ PSP 10 giây, các checkout khác cùng SKU có thể bị block. PSP timeout cũng không có nghĩa side effect đã rollback. Giữ transaction dài tăng lock wait, connection pressure và deadlock.
+If Inventory holds stock locks while waiting 10 seconds on a PSP, other checkouts for the same SKU get blocked. A PSP timeout also does not mean side effects rolled back. Long transactions increase lock waits, connection pressure, and deadlocks.
 
-Nên giữ local transaction ngắn:
-- Reserve inventory rồi commit.
-- Payment authorization có intent bền và reference riêng.
-- Workflow quyết định CONFIRMED, RELEASE hoặc NEEDS_RECONCILIATION sau đó.
+Keep local transactions short:
+- Reserve inventory and commit.
+- Payment authorization uses durable intent and dedicated references.
+- Workflow decides `CONFIRMED`, `RELEASE`, or `NEEDS_RECONCILIATION` afterward.
 
-### 15.2. Nếu cần atomicity mạnh tức thời?
+### 15.2. What If Immediate Strong Atomicity Is Required?
 
-Có những invariants không thể chấp nhận bất cứ trạng thái trung gian nào và không có compensation hợp lệ. Khi đó cần xem lại bounded context: có thể gộp các quyết định gắn chặt vào một service/database transaction thay vì buộc qua ba services. Microservices không phải mục tiêu tự thân; mô hình consistency phải xuất phát từ nghiệp vụ.
+Some invariants cannot tolerate any intermediate state and have no valid compensation. In that case, re-evaluate bounded contexts: tightly coupled decisions may belong in one service/database transaction rather than being forced across three services. Microservices are not an end in themselves; consistency models must stem from business needs.
 
-## 16. Saga và compensation khi cạnh tranh
+## 16. Sagas and Compensation Under Contention
 
-Saga tổ chức các local transactions thành workflow dài:
+A Saga orchestrates local transactions into a long-running workflow:
 
 ~~~text
 Create Order
@@ -813,26 +813,26 @@ Authorize Payment
     +---- UNKNOWN -------> Reconcile Payment
 ~~~
 
-Compensation **không phải rollback ACID**. Release reservation hoặc void payment là một nghiệp vụ mới, có thể thất bại và có operation identity riêng.
+Compensation **is not ACID rollback**. Releasing a reservation or voiding a payment is a new business operation, which can fail and has its own operation identity.
 
-### 16.1. Race giữa hủy đơn và thanh toán đến muộn
+### 16.1. Race Between Order Cancellation and Late Payment
 
-Order đã chuyển sang CANCELLING, nhưng PaymentAuthorized event tới sau đó.
+The Order has moved to `CANCELLING`, yet a `PaymentAuthorized` event arrives afterward.
 
-Một cách xử lý:
-- Order không chuyển thẳng thành CONFIRMED nếu state guard không cho phép.
-- Coordinator phát yêu cầu void authorization nếu provider cho phép và nghiệp vụ yêu cầu.
-- Theo dõi kết quả void; nếu void timeout thì giữ UNKNOWN/RECONCILING.
-- Chỉ chuyển CANCELLED hoàn tất khi điều kiện bù trừ đã thỏa theo contract.
-- Nếu đã capture thì có thể cần refund, không dùng void sai loại nghiệp vụ.
+One handling approach:
+- Order does not jump straight to `CONFIRMED` if the state guard forbids it.
+- Coordinator issues a void authorization request if the provider allows and business rules require it.
+- Track void outcome; if void times out, hold `UNKNOWN`/`RECONCILING`.
+- Transition to final `CANCELLED` only when compensation conditions are met per contract.
+- If already captured, a refund may be needed rather than an invalid void.
 
-### 16.2. Compensation có thể được yêu cầu hai lần
+### 16.2. Compensation Can Be Requested Twice
 
-Một command ReleaseReservation có thể được gửi hai lần do broker redelivery. Inventory phải xử lý bằng state guard; status RELEASED không được làm available tăng lần nữa. Payment refund cũng vậy: một refund ID không được tạo hai provider refunds do retry.
+A `ReleaseReservation` command can be delivered twice via broker redelivery. Inventory must handle it via state guards; `RELEASED` status must never increment `available` again. The same goes for payment refunds: one refund ID must never create two provider refunds on retries.
 
-## 17. Transactional Outbox và consumer inbox
+## 17. Transactional Outbox and Consumer Inbox
 
-Nếu Order DB commit nhưng event chưa publish, Inventory không biết cần giữ hàng. Transactional outbox giải quyết khoảng lỗi giữa **business DB commit** và **message intent**:
+If Order DB commits yet the event is never published, Inventory does not know to hold stock. Transactional outbox closes the failure window between **business DB commit** and **message intent**:
 
 ~~~text
 BEGIN
@@ -843,11 +843,11 @@ COMMIT
 Outbox relay -> Broker -> Inventory consumer
 ~~~
 
-Broker/relay có thể phát event trùng. Inventory consumer cần idempotency ở hai mức:
-1. Message dedup theo eventId/inbox record.
-2. Business dedup theo reservation key của Order/SKU/purpose.
+Brokers/relays can emit duplicate events. Inventory consumers need two levels of idempotency:
+1. Message dedup by `eventId`/inbox record.
+2. Business dedup by reservation key for Order/SKU/purpose.
 
-### 17.1. Inbox xử lý trùng trong cùng local transaction
+### 17.1. Inbox Handling Duplicates in the Same Local Transaction
 
 ~~~sql
 CREATE TABLE consumer_inbox (
@@ -858,17 +858,17 @@ CREATE TABLE consumer_inbox (
 );
 ~~~
 
-Một local transaction có thể claim inbox, reserve stock và ghi event output cùng nhau. Nếu crash trước commit, broker redelivery sẽ làm lại; nếu crash sau commit trước ACK, consumer sẽ thấy inbox record và không reserve lại.
+One local transaction can claim the inbox, reserve stock, and write output events together. If a crash happens before commit, broker redelivery re-runs it; if a crash happens after commit before ACK, the consumer sees the inbox record and avoids reserving again.
 
-Không ghi inbox trong transaction A rồi reserve stock trong transaction B mà không có recovery protocol: crash giữa chúng có thể khiến lần retry tưởng đã xử lý dù chưa reserve.
+Never record the inbox in transaction A and reserve stock in transaction B without a recovery protocol: crashing in between makes retries think it was processed when stock was never reserved.
 
-### 17.2. Event ordering
+### 17.2. Event Ordering
 
-OrderCreated v1 và OrderCancelled v2 có thể đến sai thứ tự. State transitions nên mang aggregate version/sequence và guard cục bộ. Kafka ordering theo partition key có thể giúp trong phạm vi partition, nhưng không loại bỏ duplicate, retry hoặc side effect ngoài broker.
+`OrderCreated` v1 and `OrderCancelled` v2 can arrive out of order. State transitions should carry aggregate versions/sequences and local guards. Kafka partition-key ordering helps within a partition, yet does not eliminate duplicates, retries, or side effects outside the broker.
 
-## 18. Unknown outcome khi mạng lỗi
+## 18. Unknown Outcomes on Network Failures
 
-Một timeout không tự chứng minh thất bại:
+A timeout never proves failure:
 
 ~~~text
 Client/Order                      Inventory/Payment
@@ -878,21 +878,21 @@ Client/Order                      Inventory/Payment
     | <----- response lost ------ X     |
     |                                   |
     | Timeout                           |
-    ? K đã thực hiện hay chưa?           |
+    ? Did K execute or not?             |
 ~~~
 
-Một API đáng tin nên hỗ trợ:
-- Stable idempotency key hoặc client operation ID.
-- Response PENDING/UNKNOWN khi chưa có kết luận final.
-- Status lookup theo operation ID/key.
-- Retention key đủ dài cho retry/recovery.
-- Reconciliation từ authoritative owner/provider.
+A reliable API should support:
+- Stable idempotency key or client operation ID.
+- `PENDING`/`UNKNOWN` responses while no final conclusion exists.
+- Status lookup by operation ID/key.
+- Key retention long enough for retries/recovery.
+- Reconciliation from the authoritative owner/provider.
 
-Nếu GET status trả 404 từ read replica đang lag, không thể tự kết luận operation không tồn tại. Cần hiểu consistency semantics của status endpoint.
+If `GET` status returns 404 from a lagging read replica, never assume the operation does not exist. Understand the consistency semantics of status endpoints.
 
-### 18.1. Retry không có idempotency là nguy hiểm
+### 18.1. Retrying Without Idempotency Is Dangerous
 
-Sai:
+Wrong:
 
 ~~~java
 for (int i = 0; i < 3; i++) {
@@ -900,20 +900,20 @@ for (int i = 0; i < 3; i++) {
 }
 ~~~
 
-Mỗi lần gửi có một identity khác, nên PSP có thể xử lý chúng như các captures độc lập.
+Each attempt carries a different identity, so the PSP can treat them as independent captures.
 
-Đúng về nguyên tắc:
+Right in principle:
 
 ~~~java
 String stableOperationId = checkout.captureOperationId();
 paymentClient.capture(stableOperationId, cmd);
 ~~~
 
-Nhưng chỉ giữ key thôi chưa đủ: provider/service phải **thực sự bảo vệ idempotency**, có retry budget và cách xác minh kết quả mơ hồ.
+Keeping the key alone is still not enough: the provider/service must **actually enforce idempotency**, along with retry budgets and verification of ambiguous outcomes.
 
-## 19. Spring Boot: reserve tồn kho bằng atomic SQL
+## 19. Spring Boot: Reserving Stock via Atomic SQL
 
-Repository với Spring Data JDBC/JPA có thể thực hiện conditional update. Ví dụ:
+A Spring Data JDBC/JPA repository can run a conditional update. Example:
 
 ~~~java
 public interface InventoryRepository
@@ -977,31 +977,31 @@ public class ReserveStockUseCase {
 }
 ~~~
 
-**Đây là đoạn minh họa, không phải ứng dụng compile-ready**: Command, repositories, entities, outbox factory và error handling cần được hiện thực. Trong production phải:
-- Kiểm tra quantity > 0, tenant/SKU và quyền.
-- Dùng unique constraint business key trên reservations; read-then-insert chưa đủ chặn race.
-- Nếu insert fail vì duplicate, rollback cả transaction rồi đọc lại kết quả đã commit ở một transaction thích hợp.
-- Phân biệt SKU không tồn tại với out of stock nếu API contract yêu cầu.
-- Giữ stock update, reservation insert và outbox insert trong **cùng local DB transaction**.
-- Không catch exception rồi trả success khi transaction có thể bị đánh dấu rollback-only.
-- Kiểm tra ảnh hưởng của native update đến persistence context/cache; tránh đọc lại entity stale trong cùng session.
-- Không gọi PSP hoặc network lâu trong transaction này.
+**This is an illustration, not a compile-ready application**: Command, repositories, entities, outbox factory, and error handling must be implemented. In production you must:
+- Validate `quantity > 0`, tenant/SKU, and permissions.
+- Enforce a unique business-key constraint on `reservations`; read-then-insert alone does not prevent races.
+- If insert fails due to duplicate, roll back the entire transaction and re-read the committed outcome in an appropriate transaction.
+- Distinguish non-existent SKU from out-of-stock if the API contract requires it.
+- Keep stock update, reservation insert, and outbox insert in **the same local DB transaction**.
+- Never catch an exception and return success when the transaction may be marked rollback-only.
+- Account for native update effects on the persistence context/cache; avoid reading stale entities in the same session.
+- Never call PSPs or slow networks inside this transaction.
 
-### 19.1. Concurrent duplicate requests
+### 19.1. Concurrent Duplicate Requests
 
-Hai threads có cùng operationId:
-- Cả hai có thể đọc existing=null.
-- Một thread reserve và insert thành công.
-- Thread kia có thể chờ row lock, sau đó update stock nếu còn.
-- Khi insert cùng unique business key, một thread sẽ bị constraint conflict.
+Two threads with the same `operationId`:
+- Both can read `existing=null`.
+- One thread reserves and inserts successfully.
+- The other waits on the row lock, then updates stock if remaining.
+- When inserting the same unique business key, one thread hits a constraint conflict.
 
-Nếu mọi bước trong **cùng transaction**, transaction bị conflict phải rollback stock update của nó. Sau rollback, service trả kết quả operation đã tồn tại, chứ không coi constraint violation là lỗi hệ thống vĩnh viễn.
+If all steps share **the same transaction**, the conflicting transaction must roll back its stock update. After rollback, the service returns the existing operation's outcome rather than treating the constraint violation as a permanent system error.
 
-Tối ưu hơn có thể atomic claim operation/reservation key trước khi động đến stock, tránh cập nhật không cần thiết. Nhưng phải đảm bảo claim và stock effect có semantics transaction/recovery rõ.
+Even better is atomically claiming the operation/reservation key before touching stock, avoiding unnecessary updates. Ensure claim and stock effects have clear transaction/recovery semantics.
 
-## 20. Spring Boot: guarded Order transition
+## 20. Spring Boot: Guarded Order Transitions
 
-Order service chỉ chuyển state khi điều kiện thỏa:
+Order service transitions state only when preconditions hold:
 
 ~~~java
 public interface OrderRepository
@@ -1046,17 +1046,17 @@ public ConfirmResult confirm(
 }
 ~~~
 
-Code này chỉ mô tả một phần workflow. PaymentEvidence và ReservationEvidence phải đến từ nguồn có thẩm quyền hoặc state mà Order service đã xử lý tin cậy; không lấy thông tin người dùng tự khai. Nếu count=0, phải đọc trạng thái thật để phân biệt:
-- Đã CONFIRMED theo cùng intent → trả idempotent success.
-- Đã CANCELLED → từ chối transition và xử lý late effects.
-- Version stale nhưng status vẫn PENDING → quyết định retry/refresh.
-- Order không tồn tại → 404/business error.
+This snippet illustrates only part of the workflow. `PaymentEvidence` and `ReservationEvidence` must come from authoritative sources or state reliably processed by Order service; never from user-supplied claims. When `count=0`, read the actual state to distinguish:
+- Already `CONFIRMED` for the same intent → return idempotent success.
+- Already `CANCELLED` → reject transition and handle late effects.
+- Stale version yet status still `PENDING` → decide retry/refresh.
+- Order does not exist → 404/business error.
 
-Không phát OrderConfirmed khi SQL update không thực sự chuyển state.
+Never emit `OrderConfirmed` when the SQL update did not actually transition the state.
 
-## 21. Payment adapter và durable intent
+## 21. Payment Adapter and Durable Intent
 
-Mẫu các ranh giới:
+Boundary patterns:
 
 ~~~java
 public record CaptureCommand(
@@ -1076,84 +1076,84 @@ public interface PaymentProviderPort {
 }
 ~~~
 
-Một use case có thể:
-1. Claim CaptureOperation trong DB với unique key, amount và currency.
-2. Commit durable intent.
-3. Gọi PSP với captureOperationId làm stable provider idempotency key nếu hợp đồng hỗ trợ.
-4. Khi có kết quả cuối, ghi state và outbox event trong local transaction.
-5. Khi timeout, lưu UNKNOWN và đặt lịch status inquiry.
-6. Nếu có webhook đến đồng thời, update state với version/status guard.
-7. Chỉ retry command khi contract idempotent và retry budget cho phép.
+A use case can:
+1. Claim `CaptureOperation` in the DB with unique key, amount, and currency.
+2. Commit the durable intent.
+3. Call the PSP with `captureOperationId` as the stable provider idempotency key if supported by contract.
+4. On final outcome, record state and outbox event in a local transaction.
+5. On timeout, save `UNKNOWN` and schedule a status inquiry.
+6. If a webhook arrives concurrently, update state with version/status guards.
+7. Retry the command only if idempotent by contract and within retry budget.
 
-Không giữ một transaction SQL mở trong thời gian chờ PSP chỉ để “kéo ACID qua mạng”. Nó không làm PSP tham gia local transaction và còn tăng lock/connection contention.
+Never keep an SQL transaction open while waiting on the PSP just to "stretch ACID over the network". It does not enlist the PSP in the local transaction and increases lock/connection contention.
 
-## 22. Business uniqueness khác message uniqueness
+## 22. Business Uniqueness vs. Message Uniqueness
 
-Một eventId có thể được phát lại, nhưng một business intent cũng có thể bị phát hai lần với hai eventIds nếu upstream bug hoặc người dùng retry sai.
+An `eventId` can be re-emitted, yet a business intent can also be emitted twice under two different `eventId`s if upstream bugs or user retries misbehave.
 
-Ví dụ:
-- evt-101: ReserveInventory(order-471, SKU-A).
-- evt-102: ReserveInventory(order-471, SKU-A).
+Example:
+- `evt-101`: `ReserveInventory(order-471, SKU-A)`.
+- `evt-102`: `ReserveInventory(order-471, SKU-A)`.
 
-Inbox theo eventId coi đây là hai messages mới. Nếu không có unique reservation business key, stock có thể bị giữ hai lần.
+An `eventId` inbox treats these as two new messages. Without a unique reservation business key, stock can be held twice.
 
-Nên bảo vệ cả:
-- eventId unique cho một message được relay/replay.
-- operationId unique cho một nghiệp vụ được yêu cầu.
-- resource/transaction constraints giữ invariant cuối.
-- request fingerprint để cùng key không đại diện hai payload khác nhau.
+Protect all of:
+- `eventId` unique per relayed/replayed message.
+- `operationId` unique per requested business operation.
+- Resource/transaction constraints upholding final invariants.
+- Request fingerprints so the same key cannot represent two different payloads.
 
-Đây là lý do **exactly-once business effect** nên được chứng minh bằng business identity và database constraints, không chỉ bằng nhãn “exactly-once” của broker.
+This is why **exactly-once business effect** should be proved using business identity and database constraints, not merely a broker's "exactly-once" label.
 
-## 23. Hot SKU và lựa chọn mô hình tải cao
+## 23. Hot SKUs and High-Load Modeling Choices
 
-Một sản phẩm flash sale có hàng nghìn request/giây cho cùng một row inventory. Atomic UPDATE đúng về tính nhất quán nhưng có thể gây contention ở row hot.
+A flash-sale item gets thousands of requests/sec for the exact same inventory row. Atomic `UPDATE` preserves consistency yet can cause contention on the hot row.
 
-Các chiến lược:
-- Queue/serialize reservations theo SKU để điều tiết tải, với durable queue.
-- Phân vùng stock theo warehouse/location khi nghiệp vụ cho phép.
-- Bounded reservation tokens hoặc escrow-like allocation với reconciliation.
-- Pre-allocate capacity theo buckets/partitions có invariant tổng rõ.
-- Admission control/rate limiting để giảm burst vượt khả năng xử lý.
-- Cache thông tin hiển thị, nhưng xác nhận stock tại owner có thẩm quyền.
-- Đo lock wait/deadlocks và kết hợp retry có giới hạn.
+Strategies:
+- Queue/serialize reservations by SKU to pace load, using a durable queue.
+- Partition stock by warehouse/location when business allows.
+- Bounded reservation tokens or escrow-like allocation with reconciliation.
+- Pre-allocate capacity across buckets/partitions with a clear sum invariant.
+- Admission control/rate limiting to curb bursts beyond processing capacity.
+- Cache display availability, yet confirm stock at the authoritative owner.
+- Measure lock waits/deadlocks and combine with bounded retries.
 
-### 23.1. Sharding stock không tự an toàn
+### 23.1. Stock Sharding Is Not Automatically Safe
 
-Nếu chia 100 đơn vị stock thành 10 buckets, cần bảo đảm tổng available trên buckets không tự vượt on_hand hoặc bị cấp phát hai lần khi rebalance. Chuyển stock giữa buckets cũng là một operation cần atomicity/lock/idempotency phù hợp.
+If splitting 100 units into 10 buckets, ensure total `available` across buckets never exceeds `on_hand` or gets double-allocated during rebalancing. Moving stock between buckets is also an operation needing proper atomicity/locking/idempotency.
 
-Không nên tăng throughput bằng cách sao chép stock=100 vào mọi bucket rồi coi mỗi bucket có quyền bán 100. Đó chỉ là nhân overselling lên quy mô lớn hơn.
+Never boost throughput by copying `stock=100` into every bucket and letting each bucket sell 100. That just scales overselling massively.
 
-### 23.2. Queue không tự loại bỏ duplicate
+### 23.2. Queues Do Not Eliminate Duplicates on Their Own
 
-Queue có thể tuần tự hóa requests theo key trong một số cấu hình, nhưng broker có thể redeliver; consumer crash sau commit trước ACK; partition key thay đổi; nhiều workers được scale. Dù có queue, Inventory vẫn cần atomic business constraints.
+Queues can serialize requests by key in some configurations, yet brokers can redeliver; consumers crash after commit before ACK; partition keys change; multiple workers scale out. Even with queues, Inventory still needs atomic business constraints.
 
-## 24. Race trong voucher, quota và giới hạn thanh toán
+## 24. Races in Vouchers, Quotas, and Payment Limits
 
-Cùng kiểu lỗi check-then-act xuất hiện ngoài stock:
+The same check-then-act bugs appear beyond stock:
 
-**Voucher giới hạn 100 lượt:** hai transactions cùng thấy used=99 rồi đều phát voucher. Dùng atomic conditional update trên remaining hoặc một unique entitlement/claim table phù hợp.
+**100-use voucher:** two transactions both read `used=99` and both issue vouchers. Use atomic conditional updates on `remaining` or an appropriate unique entitlement/claim table.
 
-**Giới hạn mua mỗi khách:** hai requests cùng thấy customerBought=0 rồi mỗi request đặt quantity=1; nếu business rule tối đa 1, cần unique/conditional claim theo (customerId, promotionId).
+**Per-customer purchase limit:** two requests both read `customerBought=0` and each orders `quantity=1`; if the business rule caps at 1, use a unique/conditional claim on `(customerId, promotionId)`.
 
-**Ngân sách khuyến mại:** nhiều orders cùng tiêu spend budget. Không chỉ cache giá trị ngân sách trên client; dùng owner có authoritative atomic allocation.
+**Promotion budget:** multiple orders spend from the budget concurrently. Never cache budget values only on clients; use an owner with authoritative atomic allocation.
 
-**Refund quota:** hai agents cùng thấy còn hoàn 100 nhưng mỗi người yêu cầu 70. Phải reserve/validate remaining refundable trong cùng local transaction.
+**Refund quota:** two agents both see 100 refundable and each requests 70. Reserve/validate remaining refundable inside the same local transaction.
 
-Bài học chung: **quy tắc dựa trên dữ liệu chia sẻ phải được bảo vệ ở điểm phân bổ có thẩm quyền**, không chỉ bằng một truy vấn đọc trước khi ghi.
+General lesson: **rules over shared data must be enforced at the authoritative allocation point**, not via a read query prior to writing.
 
-## 25. HTTP semantics và phản hồi cho client
+## 25. HTTP Semantics and Client Responses
 
-Các kết quả cần phân biệt:
-- 201 Created: resource đã được tạo theo contract, có ID.
-- 200 OK: một thao tác idempotent đã được xử lý và có kết quả tương ứng.
-- 202 Accepted: hệ thống nhận intent, việc cuối cùng có thể còn PENDING.
-- 409 Conflict: state conflict, key reuse conflict hoặc một business precondition không phù hợp tùy API design.
-- 422 Unprocessable Content: một số hệ thống dùng cho từ chối business validation.
-- 429 Too Many Requests: hạn chế tải, thường kèm Retry-After khi phù hợp.
-- 500/502/503/504 hoặc timeout: kết quả side effect có thể UNKNOWN, không tự chứng minh rollback.
+Distinguish outcomes:
+- `201 Created`: resource created per contract, with ID.
+- `200 OK`: idempotent operation processed with corresponding result.
+- `202 Accepted`: system accepted intent; final work may still be `PENDING`.
+- `409 Conflict`: state conflict, key reuse conflict, or unsuitable business precondition depending on API design.
+- `422 Unprocessable Content`: used by some systems for business validation rejections.
+- `429 Too Many Requests`: load shedding, often with `Retry-After` when appropriate.
+- `500`/`502`/`503`/`504` or timeout: side-effect outcome may be `UNKNOWN`, does not prove rollback.
 
-Ví dụ trả operation status:
+Example returning operation status:
 
 ~~~http
 POST /checkout
@@ -1169,158 +1169,158 @@ Location: /checkout-operations/op-471
 {"operationId":"op-471","status":"PENDING_PAYMENT"}
 ~~~
 
-Khi client không nhận được cả response 202, phải có cách query operation theo idempotency key hoặc một client-generated operationId. Nếu chỉ biết một ID được sinh trong response bị mất, client có thể không tìm lại được.
+When the client misses even the `202` response, there must be a way to query the operation via idempotency key or a client-generated `operationId`. If the only known ID was generated inside a lost response, the client cannot recover it.
 
-### 25.1. UI phải phản ánh trạng thái mơ hồ
+### 25.1. UI Must Reflect Ambiguous States
 
-Nếu thanh toán timeout, UI không nên hiển thị “Thất bại, hãy thanh toán lại ngay” một cách chắc chắn. Có thể hiển thị “Đang xác minh” và cung cấp đường kiểm tra trạng thái có thẩm quyền. Thao tác retry phải sử dụng cùng identity, không tạo payment mới.
+If payment times out, UI should not definitively display "Failed, pay again right now". Display "Verifying" and provide an authoritative status-check path. Retries must reuse the same identity, never creating a new payment.
 
-## 26. Những hiểu lầm phổ biến
+## 26. Common Misconceptions
 
-**“Chỉ một server nên không có race.”** Sai; nhiều threads/requests trên cùng instance vẫn có thể chạy đồng thời.
+**"Only one server, so no races."** False; multiple threads/requests on the same instance still run concurrently.
 
-**“Có @Transactional thì check-then-update luôn an toàn.”** Không đủ; isolation, locking và query shape quyết định có race hay không.
+**"With `@Transactional`, check-then-update is always safe."** Insufficient; isolation, locking, and query structure determine whether races occur.
 
-**“Đặt synchronized trong Java là xong.”** Chỉ khóa trong một JVM/process; nhiều pods/instances vẫn có thể chạy song song. Restart và distributed events cũng vượt phạm vi lock này.
+**"Putting `synchronized` in Java solves it."** Locks only inside one JVM/process; multiple pods/instances still run in parallel. Restarts and distributed events also bypass it.
 
-**“Redis lock bảo đảm tuyệt đối không oversell.”** Không tự bảo đảm nếu lock lease hết hạn, worker cũ vẫn chạy, hệ thống có failover hoặc chưa có fencing. DB invariant/atomic update vẫn quan trọng.
+**"Redis locks absolutely prevent overselling."** Not guaranteed if lock leases expire, stale workers keep running, failovers occur, or fencing is absent. DB invariants/atomic updates remain crucial.
 
-**“Dùng SELECT trước UPDATE để chắc còn hàng.”** SELECT không giữ giá trị ổn định khi transaction khác cập nhật; dùng atomic guard hoặc locking phù hợp.
+**"Use `SELECT` before `UPDATE` to confirm stock."** `SELECT` does not freeze values against concurrent updates; use atomic guards or proper locking.
 
-**“SERIALIZABLE làm HTTP Payment cũng rollback.”** Isolation level chỉ thuộc local database; PSP không tham gia transaction đó.
+**"`SERIALIZABLE` makes HTTP Payments roll back too."** Isolation levels apply only to the local database; PSPs do not join that transaction.
 
-**“Idempotency key mới cho mỗi retry sẽ an toàn hơn.”** Sai với cùng một business intent: key mới có thể tạo duplicate side effect.
+**"A new idempotency key on each retry is safer."** Wrong for the same business intent: new keys can trigger duplicate side effects.
 
-**“Một eventId unique đủ chống mọi duplicate.”** Chưa đủ nếu cùng intent bị phát thành nhiều eventIds khác nhau.
+**"One unique `eventId` stops all duplicates."** Insufficient if the same intent is emitted across multiple distinct `eventId`s.
 
-**“Message broker exactly-once nghĩa là PSP capture đúng một lần.”** Không phải cùng phạm vi bảo đảm. Phải bảo vệ provider operation identity và reconciliation.
+**"Message broker exactly-once means PSP captures exactly once."** Not the same guarantee scope. Protect provider operation identity and reconciliation.
 
-**“Timeout là business failure.”** Không đúng; server/PSP có thể đã commit mà response bị mất.
+**"Timeouts mean business failure."** Incorrect; the server/PSP may have committed while the response was lost.
 
-**“Release tồn kho thì chỉ cần cộng lại quantity.”** Không đủ; release phải dựa vào reservation state và thực hiện tối đa một lần.
+**"Releasing inventory just means adding quantity back."** Insufficient; releases must depend on reservation state and occur at most once.
 
-**“Thêm replica database/gateway tự giải quyết race.”** Replica chỉ thay đổi topology; nếu thiếu correctness constraints thì race có thể xảy ra nhiều hơn.
+**"Adding database/gateway replicas automatically fixes races."** Replicas change topology; without correctness constraints, races can worsen.
 
-**“Optimistic locking conflict thì retry vô hạn.”** Có thể gây starvation/retry storm; phải có budget, backoff và phân loại business state.
+**"On optimistic locking conflict, retry infinitely."** Can cause starvation/retry storms; use budgets, backoff, and business-state classification.
 
-**“Đơn đã CANCELLED thì PaymentAuthorized đến muộn có thể bỏ qua luôn.”** Có thể PSP đã giữ tiền; cần void/refund/reconciliation theo policy.
+**"If an Order is `CANCELLED`, late `PaymentAuthorized` can just be ignored."** The PSP may already hold funds; void/refund/reconciliation per policy is required.
 
-## 27. Quan sát và dấu hiệu cạnh tranh
+## 27. Observability and Signs of Contention
 
-Những metrics nên theo dõi:
+Metrics to track:
 
-| Nhóm | Ví dụ |
+| Group | Examples |
 | --- | --- |
-| Stock correctness | Oversell incidents, negative available, inventory discrepancies |
-| DB contention | Lock wait, deadlocks, serialization failures, hot row updates |
-| Conditional update | Affected-row=0 rate, insufficient stock vs stale version |
+| Stock correctness | Oversell incidents, negative `available`, inventory discrepancies |
+| DB contention | Lock waits, deadlocks, serialization failures, hot row updates |
+| Conditional updates | `affected-row=0` rate, insufficient stock vs. stale version |
 | Idempotency | Duplicate requests blocked, key fingerprint conflicts |
-| Reservation lifecycle | RESERVED age, EXPIRED/RELEASED transitions, stuck holds |
-| Payment | UNKNOWN captures, duplicated provider references, reconciliation age |
-| Retry | Attempts per intent, retry amplification, conflict retry rate |
-| Saga | PENDING/CANCELLING/RECONCILING age, compensation failures |
-| Broker | Redelivery rate, consumer inbox dedup count, DLQ, lag |
+| Reservation lifecycle | `RESERVED` age, `EXPIRED`/`RELEASED` transitions, stuck holds |
+| Payment | `UNKNOWN` captures, duplicated provider references, reconciliation age |
+| Retries | Attempts per intent, retry amplification, conflict retry rate |
+| Saga | `PENDING`/`CANCELLING`/`RECONCILING` age, compensation failures |
+| Broker | Redelivery rate, consumer inbox dedup counts, DLQ, lag |
 | Performance | p95/p99 checkout latency, stock lock time, DB connection wait |
-| Business invariants | Confirmed order without reserved stock/payment evidence |
+| Business invariants | Confirmed orders lacking reserved stock/payment evidence |
 
-Logs/traces cần liên kết:
-- checkoutOperationId.
-- orderId và tenantId.
-- reservationId, SKU, quantity.
-- paymentOperationId, provider reference.
-- eventId/correlationId.
-- status/version trước và sau transition.
-- lỗi, retry count và nextReconcileAt.
+Logs/traces should correlate:
+- `checkoutOperationId`.
+- `orderId` and `tenantId`.
+- `reservationId`, `SKU`, `quantity`.
+- `paymentOperationId`, provider reference.
+- `eventId`/`correlationId`.
+- Status/version before and after transitions.
+- Errors, retry count, and `nextReconcileAt`.
 
-Không dùng orderId hoặc userId làm metric label có cardinality vô hạn. Không log thông tin thẻ, token hoặc PII không cần thiết. Logs nên hỗ trợ điều tra một intent, không trở thành nguồn dữ liệu nhạy cảm mở rộng.
+Do not use `orderId` or `userId` as unbounded-cardinality metric labels. Do not log card details, tokens, or unnecessary PII. Logs should aid investigating an intent, not become an expanded store of sensitive data.
 
-## 28. Kiểm thử race condition có kiểm soát
+## 28. Controlled Race-Condition Testing
 
-Một test chạy tuần tự không đủ. Cần phát nhiều requests có chủ đích cùng thời điểm và kiểm tra invariant trong database thật.
+Sequential tests are insufficient. Deliberately fire concurrent requests simultaneously and assert invariants in a real database.
 
-### Case 1 — Hai người mua item cuối
+### Case 1 — Two Buyers for the Last Item
 
-Stock available=1. Hai threads cùng reserve quantity=1 với operationIds khác nhau.
+Stock `available=1`. Two threads reserve `quantity=1` simultaneously with different `operationId`s.
 
-Kỳ vọng:
-- Tối đa một reservation RESERVED.
-- available=0, reserved tăng đúng 1.
-- Một request nhận kết quả OUT_OF_STOCK/conflict theo contract.
-- Không có stock âm.
+Expected:
+- At most one `RESERVED` reservation.
+- `available=0`, `reserved` increments by 1.
+- One request receives `OUT_OF_STOCK`/conflict per contract.
+- No negative stock.
 
-### Case 2 — Hai requests cùng business key
+### Case 2 — Two Requests with the Same Business Key
 
-Hai threads dùng cùng reservationKey cho cùng Order/SKU.
+Two threads use the same `reservationKey` for the same Order/SKU.
 
-Kỳ vọng:
-- Chỉ một reservation.
-- Một lần trừ stock.
-- Request còn lại trả kết quả idempotent hoặc chờ result cũ.
-- Không để constraint exception làm stock đã trừ bị commit.
+Expected:
+- Only one reservation.
+- One stock deduction.
+- The other request returns an idempotent result or waits for the old result.
+- Never allow a constraint exception to leave deducted stock committed.
 
-### Case 3 — Request trùng với payload khác
+### Case 3 — Duplicate Request with Different Payload
 
-Hai requests chung idempotency key nhưng quantity 1 và quantity 2.
+Two requests share an idempotency key with `quantity` 1 and `quantity` 2.
 
-Kỳ vọng: fingerprint conflict, không silently đổi quantity của operation đã claim.
+Expected: fingerprint conflict; never silently alter the claimed operation's quantity.
 
-### Case 4 — Confirm và release đồng thời
+### Case 4 — Concurrent Confirm and Release
 
-Reservation đang RESERVED; một thread CONFIRM, một thread RELEASE.
+Reservation is `RESERVED`; one thread `CONFIRM`s, one thread `RELEASE`s.
 
-Kỳ vọng: chỉ một transition thành công; nếu RELEASE thắng thì Order không được CONFIRMED với reservation đó.
+Expected: only one transition succeeds; if `RELEASE` wins, the Order must not be `CONFIRMED` with that reservation.
 
-### Case 5 — Cancel và payment authorized đồng thời
+### Case 5 — Concurrent Cancel and Payment Authorized
 
-Order PENDING_PAYMENT, CancelOrder và PaymentAuthorized event tới cùng lúc.
+Order is `PENDING_PAYMENT`; `CancelOrder` and `PaymentAuthorized` arrive simultaneously.
 
-Kỳ vọng: state machine chọn transition hợp lệ; không có Order CANCELLED nhưng PSP authorization bị bỏ quên.
+Expected: state machine picks a valid transition; never leave an Order `CANCELLED` with an orphaned PSP authorization.
 
-### Case 6 — Double capture
+### Case 6 — Double Capture
 
-Hai capture commands cùng operationId tới Payments trên hai pods.
+Two capture commands with the same `operationId` hit Payments on two pods.
 
-Kỳ vọng: chỉ một provider capture effect, còn lại trả PENDING/result cũ; cần môi trường giả lập PSP có idempotency semantics.
+Expected: only one provider capture effect; the other returns `PENDING`/old result; test with a PSP simulator enforcing idempotency semantics.
 
-### Case 7 — PSP response mất
+### Case 7 — Lost PSP Response
 
-Provider đã capture, response bị mất.
+Provider captures, response is dropped.
 
-Kỳ vọng: Payment UNKNOWN rồi reconcile theo stable reference, không tạo capture mới.
+Expected: Payment stays `UNKNOWN` then reconciles via stable reference; no new capture created.
 
-### Case 8 — Refund đồng thời
+### Case 8 — Concurrent Refunds
 
-Captured=100, hai refund requests với hai operations hợp lệ, mỗi request 70.
+`Captured=100`, two valid refund operations concurrently request 70 each.
 
-Kỳ vọng: tổng reserved+refunded không vượt 100; ít nhất một request bị từ chối/đợi theo policy.
+Expected: `reserved + refunded` never exceeds 100; at least one request is rejected/queued per policy.
 
-### Case 9 — Broker redelivery
+### Case 9 — Broker Redelivery
 
-Inventory xử lý OrderCreated, commit rồi crash trước ACK; broker gửi lại.
+Inventory processes `OrderCreated`, commits, and crashes before ACK; broker redelivers.
 
-Kỳ vọng: inbox/business constraints chặn trừ stock hai lần.
+Expected: inbox/business constraints prevent deducting stock twice.
 
-### Case 10 — Reservation expiry race
+### Case 10 — Reservation Expiry Race
 
-Expiry worker và Order confirmation cùng cập nhật reservation gần deadline.
+Expiry worker and Order confirmation update the same reservation right around the deadline.
 
-Kỳ vọng: transition có guard, available không sai; Order xử lý trường hợp reservation không còn hiệu lực.
+Expected: guarded transitions, accurate `available`; Order handles the case where the reservation is no longer valid.
 
-### Case 11 — Deadlock nhiều SKU
+### Case 11 — Multi-SKU Deadlock
 
-Hai orders reserve các SKUs A và B theo thứ tự ngược.
+Two orders reserve SKUs A and B in reverse order.
 
-Kỳ vọng: hệ thống phát hiện deadlock và retry local transaction có giới hạn, không giữ stock nửa chừng.
+Expected: system detects deadlocks and retries local transactions within bounds without leaving stock half-held.
 
-### Case 12 — Rollout nhiều phiên bản
+### Case 12 — Multi-Version Rollout
 
-App v1 và v2 cùng chạy, event v1 đến muộn.
+App v1 and v2 run concurrently; a v1 event arrives late.
 
-Kỳ vọng: mọi instance xử lý state guards, operation identity và schema compatibility đồng nhất trong compatibility window.
+Expected: all instances enforce state guards, operation identities, and schema compatibility consistently across the compatibility window.
 
-### 28.1. Dùng barrier để tạo contention thực
+### 28.1. Using Barriers to Create Real Contention
 
-Trong Java, có thể dùng CountDownLatch hoặc CyclicBarrier để nhiều threads bắt đầu cùng lúc; test nên dùng database thật (ví dụ Testcontainers) thay vì chỉ mock repository.
+In Java, use `CountDownLatch` or `CyclicBarrier` so threads start together; test against a real database (e.g., Testcontainers) rather than only mocking repositories.
 
 ~~~java
 int workers = 2;
@@ -1346,23 +1346,23 @@ ReservationResult r1 = first.get();
 ReservationResult r2 = second.get();
 ~~~
 
-Đoạn test chỉ minh họa orchestration concurrent calls; cần setup/teardown, timeout, exception handling, database reset và assertions sau khi cả hai hoàn tất.
+This snippet illustrates only concurrent call orchestration; real tests need setup/teardown, timeouts, exception handling, DB resets, and assertions after both complete.
 
-**Assert cuối nên nằm trên database invariants**, không chỉ kiểm tra hai HTTP responses. Một request timeout có thể đã commit, nên test cần tra cứu đúng resource/operation sau đó.
+**Final assertions should check database invariants**, not just the two HTTP responses. A timed-out request may have committed, so tests must query the actual resource/operation afterward.
 
-### 28.2. Property-based và stress testing
+### 28.2. Property-Based and Stress Testing
 
-Có thể tạo chuỗi ngẫu nhiên có kiểm soát:
+Generate controlled random sequences:
 - Reserve, confirm, release, expire.
 - Create order, cancel, confirm.
-- Authorize, capture, refund và webhook duplicate.
-- Network reset, delayed events, service restart.
+- Authorize, capture, refund, and duplicate webhooks.
+- Network resets, delayed events, service restarts.
 
-Sau mỗi chuỗi, kiểm tra invariants như available>=0, không double capture, state transitions hợp lệ, không có reservation bị release hai lần. Stress tests tìm race hiếm, còn deterministic fault-injection giúp tái hiện lỗi cụ thể.
+After each sequence, assert invariants such as `available >= 0`, no double captures, valid state transitions, and no reservation released twice. Stress tests uncover rare races, while deterministic fault-injection reproduces specific bugs.
 
-## 29. Tình huống điển hình từ đầu đến cuối
+## 29. End-to-End Typical Scenario
 
-Giả sử stock SKU-X còn 1, khách A và B cùng checkout; trong khi đó mạng tới PSP chập chờn.
+Suppose stock `SKU-X` has 1 left; customers A and B check out simultaneously while the network to the PSP is flaky.
 
 ~~~text
 A: CreateOrder(op-A) -> Order A PENDING
@@ -1379,130 +1379,130 @@ A: PSP status returns AUTHORIZED
 A: Order confirms after authoritative inventory/payment evidence
 ~~~
 
-Ở đây hệ thống đạt tính đúng nhờ **nhiều lớp bảo vệ có trách nhiệm rõ**:
-- A và B có checkout identity khác nhau.
-- Inventory atomic update chỉ cho một request giữ hàng.
-- Payment giữ provider identity, không authorize lần hai khi timeout.
-- Order transition chỉ CONFIRMED khi bằng chứng đủ.
-- Events và retries có idempotency/ordering.
-- UI thể hiện PENDING/UNKNOWN thay vì báo sai.
+Here correctness holds across **multiple clearly scoped layers of protection**:
+- A and B have distinct checkout identities.
+- Inventory atomic update lets only one request hold stock.
+- Payment preserves provider identity, never authorizing twice on timeout.
+- Order transitions to `CONFIRMED` only with sufficient evidence.
+- Events and retries have idempotency/ordering.
+- UI shows `PENDING`/`UNKNOWN` rather than lying.
 
-Nếu A payment bị REJECTED thay vì AUTHORIZED, Saga cần release reservation của A. Release có identity và guarded transition để available tăng đúng một lần, sau đó một checkout khác có thể mua hàng nếu điều kiện vẫn hợp lệ.
+If A's payment is `REJECTED` instead of `AUTHORIZED`, the Saga releases A's reservation. The release has its own identity and guarded transition so `available` increments once, letting another checkout buy the item if conditions remain valid.
 
-## 30. Checklist triển khai production
+## 30. Production Implementation Checklist
 
-- [ ] Đã định nghĩa invariants cho order, stock và money?
-- [ ] Mỗi invariant có service/database owner rõ?
-- [ ] Không dựa vào client/UI để chặn duplicate hoặc oversell?
-- [ ] Stock decrement dùng atomic conditional UPDATE hoặc locking đúng?
-- [ ] Affected row count được kiểm tra và transaction rollback đúng khi insert lỗi?
-- [ ] Reservation có business unique key phù hợp domain?
-- [ ] Reserve/confirm/release/expire có guarded state transitions?
-- [ ] Có bảo vệ double release và expiration race?
-- [ ] Multi-SKU transaction khóa theo thứ tự xác định khi cần?
-- [ ] Có giới hạn contention và retry khi deadlock/serialization failure?
-- [ ] Order create dùng stable checkout/idempotency key?
-- [ ] Same key + different payload trả conflict?
-- [ ] Order cancel/confirm có version/status guards?
-- [ ] Payment authorize/capture/refund có operation identity riêng?
-- [ ] PSP idempotency và status inquiry đã được kiểm chứng theo provider contract?
-- [ ] Timeout không bị coi ngay là business failure?
-- [ ] Payment UNKNOWN có reconciliation timer/owner?
-- [ ] Refund quota và partial refund được bảo vệ atomically?
-- [ ] Local DB transaction không giữ qua external PSP call dài?
-- [ ] Saga có compensation và state machine cho late events?
-- [ ] Domain state + outbox cùng commit cục bộ?
-- [ ] Inbox và business idempotency bảo vệ event redelivery?
-- [ ] Có metrics lock wait, duplicate, UNKNOWN, oversell và compensation failures?
-- [ ] Đã test concurrent requests, retries, rollback, network reset và crash?
-- [ ] Authorization/tenant scope được áp dụng cho mọi operation ID?
+- [ ] Defined invariants for orders, stock, and money?
+- [ ] Every invariant has a clear service/database owner?
+- [ ] Do not rely on client/UI to block duplicates or overselling?
+- [ ] Stock decrements use atomic conditional `UPDATE` or proper locking?
+- [ ] Affected row counts checked and transactions roll back cleanly on insert failure?
+- [ ] Reservations have domain-appropriate business unique keys?
+- [ ] Reserve/confirm/release/expire have guarded state transitions?
+- [ ] Protected against double releases and expiration races?
+- [ ] Multi-SKU transactions lock in deterministic order when needed?
+- [ ] Contention limits and bounded retries on deadlock/serialization failures?
+- [ ] Order creation uses stable checkout/idempotency keys?
+- [ ] Same key + different payload returns conflict?
+- [ ] Order cancel/confirm have version/status guards?
+- [ ] Payment authorize/capture/refund each have separate operation identities?
+- [ ] PSP idempotency and status inquiry verified per provider contract?
+- [ ] Timeouts not treated immediately as business failures?
+- [ ] `UNKNOWN` payments have a reconciliation timer/owner?
+- [ ] Refund quotas and partial refunds protected atomically?
+- [ ] Local DB transactions not held open across long external PSP calls?
+- [ ] Sagas have compensation and state machines for late events?
+- [ ] Domain state + outbox commit locally together?
+- [ ] Inbox and business idempotency protect against event redeliveries?
+- [ ] Metrics track lock waits, duplicates, `UNKNOWN`, oversells, and compensation failures?
+- [ ] Tested concurrent requests, retries, rollbacks, network resets, and crashes?
+- [ ] Authorization/tenant scope enforced on all operation IDs?
 
-## 31. Bài tập tình huống
+## 31. Case Study Exercises
 
-### Bài 1 — Lost update khi còn một sản phẩm
+### Exercise 1 — Lost Update on the Last Unit
 
-Hai requests cùng đọc available=1 rồi cùng ghi available=0 và tạo hai reservations.
+Two requests both read `available=1`, both write `available=0`, and create two reservations.
 
-**Câu hỏi:** Tại sao transaction đơn giản chưa đủ? Cách sửa?
+**Question:** Why is a basic transaction insufficient? How do you fix it?
 
-*Gợi ý:* Check-then-act race; dùng atomic UPDATE với WHERE available>=quantity và ghi reservation cùng transaction, kiểm tra affected rows.
+*Hint:* Check-then-act race; use atomic `UPDATE` with `WHERE available >= quantity` and insert the reservation in the same transaction, checking affected rows.
 
-### Bài 2 — Hai request cùng idempotency key
+### Exercise 2 — Two Requests with the Same Idempotency Key
 
-Hai pods đồng thời xử lý POST /orders key=K, cả hai thấy key chưa có.
+Two pods concurrently process `POST /orders` with `key=K`, and both see the key absent.
 
-**Câu hỏi:** Vì sao if (!exists) không đủ? Cần cấu trúc DB nào?
+**Question:** Why is `if (!exists)` insufficient? What DB structure is needed?
 
-*Gợi ý:* Unique constraint/atomic claim trong local transaction và xử lý conflict để trả cùng order ID.
+*Hint:* Unique constraint/atomic claim inside a local transaction with conflict handling to return the same order ID.
 
-### Bài 3 — Release hai lần
+### Exercise 3 — Double Release
 
-Hai compensation workers cùng nhận ReleaseReservation(R) sau khi payment bị từ chối.
+Two compensation workers both receive `ReleaseReservation(R)` after payment rejection.
 
-**Câu hỏi:** Làm sao không cộng stock hai lần?
+**Question:** How do you avoid adding stock twice?
 
-*Gợi ý:* Conditional transition RESERVED → RELEASED, chỉ cộng lại khi transition thắng và trong cùng transaction.
+*Hint:* Conditional transition `RESERVED -> RELEASED`; add stock back only when the transition wins and within the same transaction.
 
-### Bài 4 — Cancel và confirm cạnh tranh
+### Exercise 4 — Competing Cancel and Confirm
 
-Người dùng bấm Cancel khi PaymentAuthorized webhook được xử lý.
+User clicks Cancel right as the `PaymentAuthorized` webhook is processed.
 
-**Câu hỏi:** Trạng thái nào đúng? Ai quyết định?
+**Question:** Which state is right? Who decides?
 
-*Gợi ý:* Order owner và state machine có version guard quyết định transition; nếu Cancel thắng nhưng PSP đã authorize, cần void/reconcile.
+*Hint:* The Order owner and its version-guarded state machine decide the transition; if Cancel wins while PSP authorized, void/reconcile is required.
 
-### Bài 5 — Double charge do timeout
+### Exercise 5 — Double Charge Due to Timeout
 
-PSP authorize thành công, response mất; backend tạo UUID mới rồi authorize lần nữa.
+PSP authorization succeeds, response is lost; backend generates a new UUID and authorizes again.
 
-**Câu hỏi:** Nguyên nhân gốc và phương án sửa?
+**Question:** Root cause and fix?
 
-*Gợi ý:* Mất stable provider reference; lưu durable intent, retry/query cùng operation ID theo contract, giữ UNKNOWN tới khi xác minh.
+*Hint:* Lost stable provider reference; persist durable intent, retry/query with the same operation ID per contract, keep `UNKNOWN` until verified.
 
-### Bài 6 — Một SKU quá nóng
+### Exercise 6 — An Extremely Hot SKU
 
-Atomic UPDATE đúng nhưng 20.000 requests/s cùng khóa một stock row làm p99 tăng.
+Atomic `UPDATE` is correct, yet 20,000 requests/s locking one stock row spikes p99.
 
-**Câu hỏi:** Làm sao tăng throughput mà vẫn không oversell?
+**Question:** How do you raise throughput without overselling?
 
-*Gợi ý:* Admission control, queue/serialize theo SKU, phân allocation buckets có invariant tổng, đo lock wait và recovery.
+*Hint:* Admission control, per-SKU queuing/serialization, allocation buckets with a sum invariant, measuring lock waits and recovery.
 
-### Bài 7 — Refund đồng thời
+### Exercise 7 — Concurrent Refunds
 
-Payment capture 100. Hai refund operations hợp lệ đồng thời yêu cầu 70.
+Payment captured 100. Two valid refund operations concurrently request 70 each.
 
-**Câu hỏi:** Vì sao kiểm tra refundable bằng SELECT không an toàn?
+**Question:** Why is checking refundable balance via `SELECT` unsafe?
 
-*Gợi ý:* Cần atomic reservation/guard trên số tiền còn hoàn, các payment operations có identity riêng.
+*Hint:* Need atomic reservation/guard on remaining refundable amount, with separate identities per payment operation.
 
-### Bài 8 — @Version nhưng PSP gọi trước
+### Exercise 8 — @Version When PSP Is Called First
 
-Hai payment threads cùng gọi PSP capture, sau đó một thread bị OptimisticLockException khi lưu DB.
+Two payment threads both call PSP capture, then one hits `OptimisticLockException` saving to the DB.
 
-**Câu hỏi:** @Version có ngăn double capture không?
+**Question:** Did `@Version` prevent double capture?
 
-*Gợi ý:* Không, PSP side effect đã xảy ra. Claim operation trước PSP và dùng provider idempotency/status lookup.
+*Hint:* No, the PSP side effect already happened. Claim the operation before calling the PSP and use provider idempotency/status lookups.
 
-### Bài 9 — Kafka gửi OrderCreated trùng
+### Exercise 9 — Kafka Delivers Duplicate OrderCreated
 
-Inventory consumer commit reservation rồi crash trước broker ACK, message được phát lại.
+Inventory consumer commits reservation and crashes before broker ACK; message is redelivered.
 
-**Câu hỏi:** Những lớp nào phải chống trùng?
+**Question:** Which layers must deduplicate?
 
-*Gợi ý:* Consumer inbox theo eventId + reservation unique business key, cùng local transaction.
+*Hint:* Consumer inbox by `eventId` + reservation unique business key, in the same local transaction.
 
-### Bài 10 — Hết hạn reservation và thanh toán tới sau
+### Exercise 10 — Reservation Expires and Late Payment Arrives
 
-Reservation vừa EXPIRED; PSP trả AUTHORIZED sau timeout.
+Reservation just `EXPIRED`; PSP returns `AUTHORIZED` after a timeout.
 
-**Câu hỏi:** Order có thể CONFIRMED không?
+**Question:** Can the Order be `CONFIRMED`?
 
-*Gợi ý:* Chỉ nếu có stock evidence hợp lệ theo domain. Nếu không, cần void/refund/reconcile, không tự xác nhận đơn thiếu hàng.
+*Hint:* Only if valid stock evidence exists per domain rules. Otherwise, void/refund/reconcile—never confirm an order lacking stock.
 
-## 32. Kết luận
+## 32. Conclusion
 
-Cạnh tranh tài nguyên trong đặt hàng, tồn kho và thanh toán không phải lỗi hiếm chỉ xảy ra khi traffic cực lớn. Một nút được bấm hai lần, một callback đến muộn, một broker redelivery hoặc hai worker chạy gần như đồng thời đã đủ làm lộ race condition.
+Resource contention in ordering, inventory, and payments is not a rare bug appearing only under massive traffic. A double-clicked button, a late callback, a broker redelivery, or two workers running nearly simultaneously is enough to expose race conditions.
 
-Giải pháp bắt đầu bằng **business invariants** và **data ownership**. Tồn kho cần atomic conditional update và reservation có unique key; đơn hàng cần stable checkout identity và guarded state machine; thanh toán cần durable operation intent, idempotency tại provider và reconciliation cho kết quả chưa xác định. Optimistic/pessimistic locking, unique constraints, local ACID transactions, outbox/inbox, Saga và retry budgets giải quyết các lớp vấn đề khác nhau, không thể thay thế tùy tiện.
+The solution starts with **business invariants** and **data ownership**. Inventory needs atomic conditional updates and uniquely keyed reservations; ordering needs stable checkout identities and guarded state machines; payments need durable operation intents, provider-level idempotency, and reconciliation for unknown outcomes. Optimistic/pessimistic locking, unique constraints, local ACID transactions, outbox/inbox, Sagas, and retry budgets address different layers of the problem and cannot be arbitrarily swapped.
 
-Nguyên tắc quan trọng nhất: **đừng tách bước “kiểm tra điều kiện” khỏi bước “thay đổi tài nguyên” nếu giữa chúng một request khác có thể can thiệp; đừng coi timeout là thất bại; và đừng tạo side effect mới khi ý định nghiệp vụ cũ còn chưa có kết luận có thẩm quyền.**
+The most important rule: **never separate "checking the condition" from "mutating the resource" if another request can intervene between them; never treat a timeout as failure; and never initiate a new side effect while an old business intent lacks an authoritative conclusion.**

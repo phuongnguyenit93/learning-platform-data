@@ -1,33 +1,33 @@
-# Tính ổn định trong cách xây dựng kết quả counting sort
+# Stability in Building Counting Sort Output
 
-**Counting sort** (sắp xếp đếm) là thuật toán sắp xếp dựa trên phân phối: đếm số lần xuất hiện của từng khóa trong một miền giá trị rời rạc, rồi xác định vị trí đích của mỗi phần tử. Với khóa nguyên trong miền không quá lớn, thuật toán có thể đạt thời gian **\(O(n+R)\)**, trong đó \(n\) là số phần tử và \(R\) là số giá trị khóa có thể có. Nhưng **đếm đúng tần suất chưa đủ để đảm bảo sắp xếp ổn định**. Tính ổn định phụ thuộc vào cách cấp vị trí trong mảng kết quả và **hướng duyệt đầu vào**.
+**Counting sort** is a distribution-based sorting algorithm: it counts the occurrences of each key within a discrete range of values, then determines the target position of each element. With integer keys in a not-too-large domain, the algorithm can achieve **\(O(n+R)\)** time, where \(n\) is the number of elements and \(R\) is the number of possible key values. However, **counting frequencies accurately is not enough to guarantee a stable sort**. Stability depends on how slots in the result array are assigned and the **direction of input traversal**.
 
-Bài học tập trung vào yêu cầu “**Tính ổn định trong cách xây dựng kết quả counting sort**”: thế nào là ổn định, cách biến tần suất thành biên của từng nhóm khóa, vì sao công thức đặt phần tử đi từ **phải sang trái** thường được sử dụng, một biến thể đi từ **trái sang phải** cũng ổn định, cách chứng minh và kiểm thử với những bản ghi có khóa trùng nhau.
+This lesson focuses on “**Stability in building counting sort output**”: what stability is, how to turn frequencies into boundaries of each key group, why placing elements from **right to left** is commonly used, a **left-to-right** variant that is also stable, and how to prove and test with duplicate-key records.
 
-## 1. Counting sort sắp xếp điều gì?
+## 1. What Does Counting Sort Sort?
 
-Giả sử có \(n\) bản ghi, mỗi bản ghi gồm:
+Suppose there are \(n\) records, each consisting of:
 
-- **Khóa** (key): trường dùng để so sánh thứ tự, ví dụ điểm số hoặc mức ưu tiên.
-- **Dữ liệu đi kèm** (payload, satellite data): tên, mã, thời điểm nhận, đối tượng gốc.
+- **Key**: the field used for ordering, such as a score or priority level.
+- **Payload (satellite data)**: name, ID, timestamp, original object.
 
-Ví dụ đầu vào theo thứ tự xuất hiện:
+Example input in order of appearance:
 
 \[
 [(2,A),(1,B),(2,C),(0,D),(1,E),(2,F)].
 \]
 
-Số 2, 1, 0 là khóa; các chữ A, B, ... là mã riêng của từng bản ghi. Mục tiêu là sắp xếp tăng theo khóa. Một đầu ra **ổn định** là:
+The numbers 2, 1, 0 are keys; the letters A, B, ... are each record's unique identifier. The goal is to sort in ascending order by key. A **stable** output is:
 
 \[
 [(0,D),(1,B),(1,E),(2,A),(2,C),(2,F)].
 \]
 
-Ba bản ghi có khóa 2 phải vẫn đứng theo thứ tự **A, C, F**, vì đó là thứ tự ban đầu giữa các bản ghi có **cùng khóa**. Hai bản ghi khóa 1 vẫn đứng theo thứ tự **B, E**.
+The three records with key 2 must remain in the order **A, C, F**, because that is the original order among records with the **same key**. The two records with key 1 must remain in the order **B, E**.
 
-### Định nghĩa hình thức
+### Formal Definition
 
-Thuật toán sắp xếp theo khóa \(key(x)\) được gọi là **ổn định** (*stable*) nếu với mọi cặp vị trí đầu vào \(i<j\):
+A sorting algorithm by key \(key(x)\) is called **stable** if for every pair of input positions \(i<j\):
 
 \[
 key(a[i])=key(a[j])
@@ -37,86 +37,86 @@ position_{\text{output}}(a[i])
 position_{\text{output}}(a[j]).
 \]
 
-Tức là các phần tử **bằng khóa nhưng không nhất thiết bằng toàn bộ dữ liệu** vẫn giữ được thứ tự tương đối. Nếu chỉ sắp xếp các số nguyên không có dữ liệu đi kèm, ta khó quan sát sự khác biệt giữa thuật toán ổn định và không ổn định, vì hai số 2 giống hệt nhau về giá trị. Do đó, để kiểm tra tính ổn định hãy gắn **nhãn định danh** hoặc thứ tự nguồn vào từng phần tử.
+That is, elements with **equal keys—even if not identical in full data—** preserve their relative order. If we only sort plain integers without payloads, it is hard to observe the difference between stable and unstable algorithms because two `2`s look identical in value. Therefore, to verify stability, attach an **identifying label** or source index to each element.
 
-Tính ổn định đặc biệt hữu ích khi sắp xếp theo **nhiều khóa**, ví dụ trước tiên sắp xếp theo tên rồi sắp xếp **ổn định** theo lớp: các phần tử cùng lớp sẽ vẫn giữ thứ tự tên từ bước trước. Nó cũng là điều kiện cơ bản của **radix sort theo chữ số từ phải sang trái (LSD)**: mỗi lượt phân phối theo chữ số phải ổn định để không phá thứ tự đã tạo bởi các chữ số ít quan trọng hơn.
+Stability is especially useful when sorting by **multiple keys**, for instance sorting first by name and then **stably** by class: records in the same class retain the name order from the previous step. It is also the foundational requirement of **right-to-left (LSD) radix sort**: each digit distribution pass must be stable so it does not destroy the order created by less significant digits.
 
-## 2. Phần đếm tần suất chỉ xác định số lượng
+## 2. Counting Frequencies Determines Only Quantities
 
-Giả sử khóa thuộc miền nguyên liên tiếp \(\{min,min+1,\ldots,max\}\). Đặt
+Assume keys lie in a contiguous integer domain \(\{min,min+1,\ldots,max\}\). Set
 
 \[
 R=max-min+1,\qquad idx(key)=key-min.
 \]
 
-Mảng \`count[0..R-1]\` ban đầu bằng 0. Với mỗi bản ghi có khóa \`key\`, tăng \`count[idx(key)]\` một đơn vị.
+The array `count[0..R-1]` starts at 0. For each record with `key`, increment `count[idx(key)]` by one.
 
-Ví dụ khóa đầu vào \([2,1,2,0,1,2]\), miền \([0,2]\):
+Example input keys \([2,1,2,0,1,2]\), domain \([0,2]\):
 
-| Khóa | 0 | 1 | 2 |
+| Key | 0 | 1 | 2 |
 |---|---:|---:|---:|
-| Tần suất | 1 | 2 | 3 |
+| Frequency | 1 | 2 | 3 |
 
-Từ tần suất, ta biết đầu ra sẽ có **một** phần tử khóa 0, **hai** phần tử khóa 1 và **ba** phần tử khóa 2. Nhưng nếu chỉ lặp in ra \`0,1,1,2,2,2\`, ta đã **làm mất thông tin A–F**; không thể xác định hai bản ghi khóa 1 hay ba bản ghi khóa 2 có còn đúng thứ tự hay không.
+From the frequencies, we know the output will have **one** element with key 0, **two** elements with key 1, and **three** elements with key 2. But if we merely loop and print `0,1,1,2,2,2`, we **lose the A–F information**; there is no way to tell whether the two key-1 records or three key-2 records remain in the right order.
 
-Để sắp xếp bản ghi một cách ổn định, ta cần đưa **từng bản ghi gốc** vào đúng vị trí trong mảng kết quả. Việc này sử dụng **tổng tiền tố của tần suất**.
+To sort records stably, we must move **each original record** into its proper position in the result array. This uses **prefix sums of frequencies**.
 
-## 3. Từ tần suất đến biên kết thúc từng nhóm khóa
+## 3. From Frequencies to Group End Boundaries
 
-Gọi \`freq[v]\` là tần suất của khóa tương ứng vị trí v trong mảng đếm. Tính tổng tiền tố:
+Let `freq[v]` be the frequency of the key corresponding to slot `v` in the counting array. Compute prefix sums:
 
 \[
 C[v]=\sum_{u=0}^{v}freq[u].
 \]
 
-Đây là **số bản ghi có khóa không lớn hơn khóa v**. Do đó, trong mảng đầu ra dùng chỉ số 0-based:
+This is the **number of records with key no greater than key `v`**. Thus, in a 0-based output array:
 
-- \`C[v]\` là **biên phải loại trừ** (*exclusive end*) của nhóm khóa v.
-- Vị trí cuối cùng của nhóm này là \`C[v]-1\`.
-- Vị trí đầu tiên của nhóm này là \`C[v-1]\` khi v>0; với v=0, vị trí đầu là 0.
+- `C[v]` is the **exclusive right boundary** (*exclusive end*) of key group `v`.
+- The last position of this group is `C[v]-1`.
+- The first position of this group is `C[v-1]` when `v>0`; when `v=0`, the first position is `0`.
 
-Ví dụ với tần suất [1,2,3]:
+Example with frequencies `[1,2,3]`:
 
-| Khóa | \`freq\` | \`C\` (tổng tiền tố) | Vị trí dành riêng trong đầu ra |
+| Key | `freq` | `C` (prefix sum) | Reserved indices in output |
 |---|---:|---:|---|
-| 0 | 1 | 1 | Chỉ số 0 |
-| 1 | 2 | 3 | Chỉ số 1, 2 |
-| 2 | 3 | 6 | Chỉ số 3, 4, 5 |
+| 0 | 1 | 1 | Index 0 |
+| 1 | 2 | 3 | Indices 1, 2 |
+| 2 | 3 | 6 | Indices 3, 4, 5 |
 
-Mảng tổng tiền tố ở đây là **[1,3,6]**. Chúng ta có thể coi \`C[v]\` là một con trỏ chỉ vị trí **ngay sau ô trống cuối cùng** còn lại của nhóm khóa v. Khi đặt một bản ghi vào nhóm này, giảm \`C[v]\` trước rồi đặt bản ghi tại \`output[C[v]]\`:
+The prefix sum array here is **[1,3,6]**. We can view `C[v]` as a pointer indicating the position **immediately after the last remaining empty slot** of key group `v`. When placing a record into this group, decrement `C[v]` first and then place the record at `output[C[v]]`:
 
 ~~~text
 C[v] = C[v] - 1
-output[C[v]] = bản_ghi
+output[C[v]] = record
 ~~~
 
-Đây là nguyên lý xây dựng kết quả counting sort ổn định trong phiên bản **duyệt đầu vào từ phải sang trái**.
+This is the principle for building stable counting sort output in the **right-to-left input traversal** version.
 
-## 4. Quy trình chuẩn: duyệt đầu vào từ phải sang trái
+## 4. Standard Procedure: Right-to-Left Input Traversal
 
-Bốn pha chính của counting sort ổn định (sắp tăng theo khóa):
+Four main phases of stable counting sort (ascending by key):
 
-1. **Đếm tần suất:** số phần tử có từng khóa.
-2. **Tính tổng tiền tố:** biến mỗi tần suất thành biên phải loại trừ của vùng dành cho khóa đó.
-3. **Đặt phần tử:** đi qua đầu vào **từ cuối về đầu**. Với bản ghi \`x\`, chọn v tương ứng khóa, giảm \`C[v]\` rồi ghi \`output[C[v]] = x\`.
-4. **Trả mảng kết quả:** các vùng khóa đã được lấp đầy theo thứ tự tăng; trong mỗi vùng, thứ tự bằng khóa giữ nguyên như đầu vào.
+1. **Count frequencies:** how many elements have each key.
+2. **Compute prefix sums:** turn each frequency into the exclusive right boundary of the region reserved for that key.
+3. **Place elements:** traverse the input **from back to front**. For record `x`, choose `v` corresponding to its key, decrement `C[v]`, and write `output[C[v]] = x`.
+4. **Return the output array:** the key regions are now filled in ascending order; within each region, equal-key order matches the input.
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 stableCountingSort(input):
-    nếu input rỗng: trả mảng rỗng
+    if input is empty: return empty array
 
-    tìm min, max và xác định miền R = max - min + 1
-    tạo count[0..R-1] bằng 0
+    find min, max and determine range R = max - min + 1
+    allocate count[0..R-1] initialized to 0
 
-    for mỗi bản ghi x trong input:
+    for each record x in input:
         count[x.key - min]++
 
     for v = 1 .. R - 1:
         count[v] += count[v - 1]
 
-    tạo output[0..n-1]
+    allocate output[0..n-1]
 
     for i = n - 1 .. 0:
         x = input[i]
@@ -127,49 +127,49 @@ stableCountingSort(input):
     return output
 ~~~
 
-**Điểm thiết yếu:** sau pha tổng tiền tố, \`count[v]\` không còn đại diện cho tần suất chưa thay đổi; nó là **con trỏ vị trí ghi** của nhóm khóa v và sẽ giảm dần khi xây dựng kết quả. Nếu cần dùng lại tần suất ban đầu, hãy giữ bản sao hoặc tính một mảng biên riêng.
+**Essential point:** after the prefix-sum phase, `count[v]` no longer represents the unchanged frequency; it is the **write-position pointer** for key group `v` and decreases as the output is built. If you need the original frequencies later, keep a copy or compute a separate boundary array.
 
-### Mô phỏng sáu bản ghi
+### Simulation with Six Records
 
-Đầu vào: \`[2:A, 1:B, 2:C, 0:D, 1:E, 2:F]\`. Tần suất \`[1,2,3]\`; tổng tiền tố ban đầu \`C=[1,3,6]\`. Bắt đầu từ bản ghi cuối F.
+Input: `[2:A, 1:B, 2:C, 0:D, 1:E, 2:F]`. Frequencies `[1,2,3]`; initial prefix sums `C=[1,3,6]`. Start from the last record `F`.
 
-| Lượt duyệt ngược | Khóa | Con trỏ nhóm sau khi giảm | Ô đầu ra được ghi |
+| Reverse Step | Key | Group Pointer After Decrement | Output Slot Written |
 |---|---:|---:|---|
-| F | 2 | \`C[2]=5\` | \`output[5]=2:F\` |
-| E | 1 | \`C[1]=2\` | \`output[2]=1:E\` |
-| D | 0 | \`C[0]=0\` | \`output[0]=0:D\` |
-| C | 2 | \`C[2]=4\` | \`output[4]=2:C\` |
-| B | 1 | \`C[1]=1\` | \`output[1]=1:B\` |
-| A | 2 | \`C[2]=3\` | \`output[3]=2:A\` |
+| F | 2 | `C[2]=5` | `output[5]=2:F` |
+| E | 1 | `C[1]=2` | `output[2]=1:E` |
+| D | 0 | `C[0]=0` | `output[0]=0:D` |
+| C | 2 | `C[2]=4` | `output[4]=2:C` |
+| B | 1 | `C[1]=1` | `output[1]=1:B` |
+| A | 2 | `C[2]=3` | `output[3]=2:A` |
 
-Mảng kết quả cuối cùng:
+Final result array:
 
 ~~~text
-Chỉ số:  0    1    2    3    4    5
-Bản ghi: 0:D  1:B  1:E  2:A  2:C  2:F
+Index:   0    1    2    3    4    5
+Record:  0:D  1:B  1:E  2:A  2:C  2:F
 ~~~
 
-Trong nhóm khóa 2, F được xét trước và được xếp ở vị trí **cuối** nhóm; C được xếp trước F, rồi A được xếp trước C. Nhờ đó thứ tự A–C–F được bảo toàn.
+In key group 2, `F` is visited first and placed at the **end** of the group; `C` is placed before `F`, and then `A` before `C`. Thus the order A–C–F is preserved.
 
-## 5. Chứng minh tính ổn định
+## 5. Proof of Stability
 
-Cần chứng minh cả **thứ tự tăng theo khóa** lẫn **thứ tự tương đối của các bản ghi bằng khóa**.
+We must prove both **ascending order by key** and **relative order of equal-key records**.
 
-### 5.1. Các khóa khác nhau không xen lẫn
+### 5.1. Different Keys Do Not Intermingle
 
-Sau khi đếm và tính tổng tiền tố, mỗi khóa v được cấp một đoạn vị trí liên tục riêng:
+After counting and prefix summing, each key `v` is assigned its own contiguous range of positions:
 
 \[
 start(v)\le position < end(v).
 \]
 
-Trong đó \`end(v)=C[v]\` trước pha đặt phần tử, còn \`start(v)=0\` nếu v=0 và bằng \`C[v-1]\` nếu v>0. Các đoạn này có độ dài đúng bằng tần suất của khóa và xếp nối tiếp theo thứ tự tăng khóa. Khi đặt đúng \`freq[v]\` bản ghi của khóa v vào vùng của v, những bản ghi khóa nhỏ hơn luôn đứng trước những bản ghi khóa lớn hơn.
+Where `end(v)=C[v]` before the placement phase, while `start(v)=0` if `v=0` and `C[v-1]` if `v>0`. These segments have lengths exactly equal to each key's frequency and are laid out contiguously in ascending key order. Placing the `freq[v]` records of key `v` into `v`'s region ensures smaller-key records always precede larger-key records.
 
-### 5.2. Hai bản ghi cùng khóa giữ thứ tự
+### 5.2. Two Records with the Same Key Keep Their Order
 
-Xét hai bản ghi \`input[i]\` và \`input[j]\` có cùng khóa v với \`i<j\`. Khi duyệt từ phải sang trái, thuật toán xử lý \`input[j]\` **trước** \`input[i]\`. Cả hai dùng chung con trỏ \`C[v]\`. Mỗi lần đặt một bản ghi v, con trỏ giảm đúng một đơn vị.
+Consider two records `input[i]` and `input[j]` with the same key `v` and `i<j`. When traversing from right to left, the algorithm processes `input[j]` **before** `input[i]`. Both share the pointer `C[v]`. Every time a record with key `v` is placed, the pointer decreases by one.
 
-Vì \`input[j]\` được đặt trước, nó nhận một **chỉ số đầu ra lớn hơn**; khi tới \`input[i]\`, con trỏ đã giảm nên bản ghi trước đó được đặt vào **chỉ số nhỏ hơn**. Do đó:
+Because `input[j]` is placed first, it receives a **larger output index**; when `input[i]` is reached, the pointer has decreased, so the earlier record is placed at a **smaller index**. Hence:
 
 \[
 position_{\text{output}}(input[i])
@@ -177,81 +177,81 @@ position_{\text{output}}(input[i])
 position_{\text{output}}(input[j]).
 \]
 
-Đây chính là định nghĩa tính ổn định.
+This is precisely the definition of stability.
 
-### 5.3. Mỗi phần tử được ghi đúng một lần
+### 5.3. Every Element Is Written Exactly Once
 
-Tần suất quyết định chính xác số ô trong từng nhóm. Mỗi bản ghi đầu vào được duyệt đúng một lần và làm giảm một con trỏ đúng một lần; mỗi lần ghi sử dụng một ô chưa dùng ở trong nhóm được cấp. Hai nhóm khác khóa có đoạn riêng, hai bản ghi cùng khóa nhận hai chỉ số khác nhau vì con trỏ giảm. Sau n lần ghi, mỗi ô đầu ra đều được lấp đầy.
+Frequencies determine the exact number of slots in each group. Each input record is visited once and decrements one pointer once; each write uses an unoccupied slot inside its assigned group. Different keys have disjoint segments, and equal-key records get distinct indices because the pointer decrements. After `n` writes, every output slot is filled.
 
-**Kết luận chứng minh:** mảng đầu ra được sắp xếp tăng theo khóa, không mất/nhân đôi bản ghi, và giữ thứ tự ban đầu giữa mọi cặp bản ghi có cùng khóa.
+**Proof conclusion:** the output array is sorted in ascending key order, neither loses nor duplicates records, and preserves the original order between every pair of equal-key records.
 
-## 6. Lỗi phổ biến: duyệt xuôi nhưng vẫn dùng biên cuối
+## 6. Common Bug: Forward Traversal While Using End Boundaries
 
-Giả sử giữ nguyên tổng tiền tố \`C=[1,3,6]\` và công thức:
+Suppose we keep the prefix sums `C=[1,3,6]` and the formula:
 
 ~~~text
 C[v]--
 output[C[v]] = x
 ~~~
 
-nhưng đổi vòng đặt phần tử từ **phải sang trái** thành **trái sang phải**. Khi đó phần tử cùng khóa xuất hiện **trước** lại được xếp ở ô **cuối** trong nhóm, nên thứ tự của nhóm bị đảo.
+but change the placement loop from **right to left** to **left to right**. Then an equal-key element appearing **earlier** gets placed in the **last** slot of the group, reversing the group's order.
 
-Đối với ba bản ghi khóa 2 xuất hiện theo thứ tự A, C, F:
+For the three key-2 records appearing in order A, C, F:
 
-| Duyệt xuôi | Vị trí nhận được trong nhóm 2 |
+| Forward Traversal | Slot Received in Group 2 |
 |---|---:|
-| A được đặt trước | 5 |
-| C được đặt tiếp | 4 |
-| F được đặt cuối | 3 |
+| A placed first | 5 |
+| C placed next | 4 |
+| F placed last | 3 |
 
-Nhóm khóa 2 trong đầu ra lúc này trở thành **F, C, A**. Các khóa vẫn có thể được sắp tăng, số lượng từng khóa vẫn đúng, nhưng thuật toán **không ổn định**.
+Group 2 in the output now becomes **F, C, A**. Keys may still be in ascending order and counts remain right, yet the algorithm is **unstable**.
 
-Trên ví dụ sáu bản ghi, kết quả duyệt xuôi với con trỏ cuối là:
+On the six-record example, forward traversal with end pointers yields:
 
 ~~~text
 [0:D, 1:E, 1:B, 2:F, 2:C, 2:A]
 ~~~
 
-Nếu chỉ nhìn dãy khóa \`[0,1,1,2,2,2]\`, người học dễ nhầm rằng kết quả đã hoàn toàn đúng. Dùng nhãn A–F cho thấy thứ tự bản ghi khóa 1 và khóa 2 đã bị đảo. **Tính ổn định phải được kiểm tra trên dữ liệu có bản ghi phân biệt, không chỉ so sánh dãy giá trị khóa.**
+Looking only at the key sequence `[0,1,1,2,2,2]`, a learner can easily mistake the output as completely correct. Using labels A–F reveals that the order of records for key 1 and key 2 has been reversed. **Stability must be tested on data with distinguishable records, not merely by comparing key arrays.**
 
-Cũng không được tùy tiện chuyển duyệt ngược sang một biến thể khác mà không điều chỉnh con trỏ vị trí. **Hướng duyệt và kiểu con trỏ phải là một cặp nhất quán.**
+Nor should you arbitrarily switch a backward scan to another variant without adjusting the position pointers. **Traversal direction and pointer convention must form a consistent pair.**
 
-## 7. Biến thể ổn định khác: duyệt xuôi với biên bắt đầu
+## 7. Another Stable Variant: Forward Traversal with Start Boundaries
 
-Duyệt ngược không phải là cách **duy nhất** để bảo toàn thứ tự. Ta có thể dùng **con trỏ ô trống đầu tiên** của mỗi nhóm khóa, rồi đi qua đầu vào **từ trái sang phải**.
+Backward traversal is not the **only** way to preserve order. We can use a **pointer to the first empty slot** of each key group and scan the input **from left to right**.
 
-Từ mảng tần suất \`freq[0..R-1]\`, tính:
+From the frequency array `freq[0..R-1]`, compute:
 
 \[
 start[0]=0,\qquad
 start[v]=\sum_{u=0}^{v-1}freq[u]\quad(v>0).
 \]
 
-Khi đọc bản ghi x có khóa v từ trái sang phải:
+When reading record `x` with key `v` from left to right:
 
 ~~~text
 output[start[v]] = x
 start[v]++
 ~~~
 
-Mỗi bản ghi có khóa v được ghi vào ô trống đầu tiên của nhóm; bản ghi tới trước luôn nhận chỉ số nhỏ hơn. Vì vậy biến thể này cũng **ổn định**, với cùng độ phức tạp \(O(n+R)\).
+Each record with key `v` is written to the first empty slot of its group; an earlier record always receives a smaller index. Therefore this variant is also **stable**, with the same \(O(n+R)\) complexity.
 
-| Hướng duyệt đầu vào | Con trỏ trong nhóm khóa | Cập nhật vị trí | Có ổn định không? |
+| Input Traversal Direction | Key-Group Pointer | Position Update | Is It Stable? |
 |---|---|---|---|
-| **Phải → trái** | Biên cuối loại trừ \`end[v]\` | \`output[--end[v]]=x\` | **Có** |
-| **Trái → phải** | Biên đầu \`start[v]\` | \`output[start[v]++]=x\` | **Có** |
-| Trái → phải | Biên cuối loại trừ \`end[v]\` | \`output[--end[v]]=x\` | Không, đảo thứ tự bằng khóa |
-| Phải → trái | Biên đầu \`start[v]\` | \`output[start[v]++]=x\` | Không, đảo thứ tự bằng khóa |
+| **Right → Left** | Exclusive end boundary `end[v]` | `output[--end[v]]=x` | **Yes** |
+| **Left → Right** | Start boundary `start[v]` | `output[start[v]++]=x` | **Yes** |
+| Left → Right | Exclusive end boundary `end[v]` | `output[--end[v]]=x` | No, reverses equal keys |
+| Right → Left | Start boundary `start[v]` | `output[start[v]++]=x` | No, reverses equal keys |
 
-Điều cần nhớ là **tính ổn định xuất phát từ thứ tự cấp ô đích trong từng nhóm**, không phải từ tên “counting sort” hay bản thân thao tác đếm.
+The key takeaway is that **stability comes from the order in which target slots are allocated within each group**, not from the name “counting sort” or the counting operation itself.
 
-## 8. Java 17+: counting sort ổn định cho bản ghi
+## 8. Java 17+: Stable Counting Sort for Records
 
-Chương trình sau sắp xếp mảng **Entry** gồm \`key\` (khóa nguyên có thể âm) và \`id\` (nhãn để quan sát thứ tự). Sử dụng tổng tiền tố và duyệt từ phải sang trái. Dữ liệu đầu vào được giữ nguyên, kết quả là một mảng mới.
+The following program sorts an `Entry` array containing `key` (an integer key that may be negative) and `id` (a label to observe order). It uses prefix sums and right-to-left traversal. The input data is preserved, and the result is a new array.
 
-Để hỗ trợ khóa âm và tránh tràn trong phép \`max-min+1\`, chương trình tính chiều dài miền khóa bằng **long** rồi mới chuyển về int. Tuy nhiên counting sort vẫn yêu cầu miền khóa có kích thước đủ nhỏ để cấp phát mảng đếm; kiểm tra phù hợp với khả năng RAM là điều kiện sử dụng của thuật toán.
+To support negative keys and avoid overflow in `max-min+1`, the program computes the key domain size in **long** before converting to `int`. Nevertheless, counting sort still requires a key domain small enough to allocate a counting array; checking compatibility with available RAM is a precondition for using the algorithm.
 
-Lưu thành tệp **StableCountingSortDemo.java**:
+Save as **StableCountingSortDemo.java**:
 
 ~~~java
 import java.util.Objects;
@@ -356,14 +356,14 @@ public class StableCountingSortDemo {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac StableCountingSortDemo.java
 java StableCountingSortDemo
 ~~~
 
-**Kết quả stdout:**
+**Stdout output:**
 
 ~~~text
 Input: [2:A, 1:B, 2:C, 0:D, 1:E, 2:F]
@@ -373,102 +373,102 @@ Equal keys: [5:P, 5:Q]
 Empty: []
 ~~~
 
-**Giải thích tính ổn định trong mã:** \`destination = --count[v]\` lấy ô cuối chưa sử dụng của nhóm khóa v. Vòng đặt phần tử chạy với \`i--\` từ cuối về đầu, cho nên hai bản ghi bằng khóa như \`2:A\` và \`2:C\` nhận ô theo thứ tự ngược lúc xử lý nhưng đúng thứ tự trong mảng kết quả: A đứng trước C. Tương tự, X đứng trước Z dù cả hai có khóa -2. Chương trình giữ nguyên chính các **tham chiếu bản ghi Entry** thay vì dựng bản ghi mới; mọi nhãn gắn với khóa vẫn đi cùng đúng phần tử.
+**Explanation of stability in code:** `destination = --count[v]` retrieves the last unused slot of key group `v`. The placement loop runs with `i--` from end to start, so two equal-key records such as `2:A` and `2:C` receive slots in reverse order of processing but in the right order in the result array: `A` precedes `C`. Likewise, `X` precedes `Z` even though both have key `-2`. The program preserves the exact **`Entry` record references** rather than constructing new records; every label attached to a key stays with the exact element.
 
-**Kiểu int và long:** nếu viết \`int range = max - min + 1\` trực tiếp, hiệu có thể tràn int khi khóa có giá trị rất âm và rất dương. Ở đây \`(long)max - (long)min + 1L\` thực hiện phép tính trong long trước, nên phát hiện miền lớn hơn Integer.MAX_VALUE. Ngay cả một miền hợp lệ về số học vẫn có thể không đủ RAM để cấp phát; giới hạn bộ nhớ cần được áp dụng ở tầng gọi phù hợp với hệ thống.
+**`int` and `long` types:** writing `int range = max - min + 1` directly can overflow `int` when keys include very negative and very positive values. Here `(long)max - (long)min + 1L` performs arithmetic in `long` first, catching domains larger than `Integer.MAX_VALUE`. Even an arithmetically valid domain may not fit in available RAM for allocation; memory limits should be enforced at the calling layer appropriate for the system.
 
-**Xử lý null:** \`input == null\` và phần tử \`input[i] == null\` bị từ chối bằng \`NullPointerException\` có thông báo. Đối với mảng rỗng, hàm trả một mảng rỗng ngay mà không yêu cầu phải có khóa min/max.
+**Null handling:** `input == null` and element `input[i] == null` are rejected with a descriptive `NullPointerException`. For an empty array, the method immediately returns an empty array without requiring `min`/`max` keys.
 
-## 9. Độ phức tạp và chi phí thực tế
+## 9. Complexity and Practical Costs
 
-Đặt \(n\) là số bản ghi và \(R=max-min+1\) là kích thước miền khóa (nếu đầu vào không rỗng). Bốn pha có chi phí:
+Let \(n\) be the number of records and \(R=max-min+1\) be the key domain size (when input is non-empty). The four phases cost:
 
-| Pha | Thời gian |
+| Phase | Time |
 |---|---:|
-| Duyệt tìm min/max | \(O(n)\) |
-| Khởi tạo và đếm tần suất | \(O(R+n)\) |
-| Tính tổng tiền tố | \(O(R)\) |
-| Duyệt ngược đặt n bản ghi vào output | \(O(n)\) |
-| **Tổng cộng** | **\(O(n+R)\)** |
+| Scan to find `min`/`max` | \(O(n)\) |
+| Initialize and count frequencies | \(O(R+n)\) |
+| Compute prefix sums | \(O(R)\) |
+| Backward scan placing `n` records into output | \(O(n)\) |
+| **Total** | **\(O(n+R)\)** |
 
-- Mảng count có **\(R\)** ô số nguyên: \(O(R)\) bộ nhớ phụ.
-- Mảng output có **\(n\)** vị trí tham chiếu bản ghi: \(O(n)\) bộ nhớ kết quả.
-- Tổng bộ nhớ ngoài đầu vào: **\(O(n+R)\)** nếu tính cả output.
-- Thuật toán không sắp xếp tại chỗ (*not in-place*) theo nghĩa thông thường vì cần mảng kết quả riêng.
+- The `count` array has **\(R\)** integer slots: \(O(R)\) auxiliary space.
+- The `output` array has **\(n\)** record reference slots: \(O(n)\) output space.
+- Total extra memory beyond input: **\(O(n+R)\)** including `output`.
+- The algorithm is *not in-place* in the standard sense because it requires a separate output array.
 
-Nếu \(R=O(n)\), tổng thời gian có thể xem là \(O(n)\). Nếu \(R\) rất lớn so với \(n\), việc tạo mảng count sẽ tốn kém dù số phần tử ít: counting sort có thể thua các thuật toán so sánh \(O(n\log n)\) về cả thời gian lẫn RAM.
+If \(R=O(n)\), total time can be regarded as \(O(n)\). If \(R\) is very large compared to \(n\), allocating and scanning `count` becomes expensive even with few elements: counting sort can lose to \(O(n\log n)\) comparison sorts in both time and RAM.
 
-Không được phát biểu rằng counting sort luôn chạy \(O(n)\) chỉ dựa vào việc có n bản ghi. Phải ghi **\(O(n+R)\)** và nêu rõ miền khóa. Nếu biết \(R\) là hằng số nhỏ cố định, \(O(n+R)\) mới rút gọn thành \(O(n)\).
+Do not state that counting sort always runs in \(O(n)\) based solely on having `n` records. State **\(O(n+R)\)** and specify the key domain. Only when \(R\) is known to be a small fixed constant does \(O(n+R)\) simplify to \(O(n)\).
 
-### Đếm có thể tràn không?
+### Can the Counts Overflow?
 
-Với một mảng Java thông thường, \`input.length\` là số nguyên int không âm; tổng tần suất không vượt số phần tử. Do đó các giá trị prefix count của ví dụ không vượt n. Tuy nhiên nếu xử lý một dòng dữ liệu lớn hơn miền chỉ số int, tích lũy số đếm từ nhiều lô, hoặc dùng kiểu dữ liệu khác, cần xác định kiểu số đủ lớn và cả khả năng đánh địa chỉ của cấu trúc kết quả. Đây là vấn đề khác với tràn hiệu max-min khi xác định miền.
+For a standard Java array, `input.length` is a non-negative `int`; the total frequency does not exceed the number of elements. Thus prefix count values in the example do not exceed `n`. However, when processing a data stream larger than the `int` index range, accumulating counts across batches, or using different data types, you must choose a sufficiently large numeric type and consider the addressability of the output structure. This is separate from `max-min` overflow when computing the domain width.
 
-## 10. Các trường hợp biên cần thử
+## 10. Edge Cases to Test
 
-| Đầu vào | Điều cần xác nhận |
+| Input | What to Verify |
 |---|---|
-| Mảng rỗng | Trả mảng rỗng; không truy cập min/max không tồn tại |
-| Một bản ghi | Trả một phần tử đúng bản ghi, không dịch vị trí |
-| Tất cả cùng khóa | Giữ **nguyên thứ tự các nhãn**; kiểm tra ổn định rõ nhất |
-| Khóa lặp xen kẽ | Các nhóm khóa ổn định dù đầu vào bị trộn |
-| Khóa âm | Dùng offset \`key-min\` khi truy cập count; kết quả vẫn tăng theo số nguyên |
-| Khóa rất xa nhau | Miền R có thể không khả thi về RAM; kiểm tra trước cấp phát |
-| Khóa min/max của int | Dùng long để tính độ rộng miền, không để \`max-min+1\` tràn |
-| Payload có nhiều thuộc tính | Chuyển **cả bản ghi hoặc đúng tham chiếu**, không chỉ khóa |
-| Các bản ghi cùng khóa nhưng khác nhãn | Thứ tự nhãn đầu ra phải bằng thứ tự nhãn ban đầu trong từng nhóm |
-| Kết quả cần thứ tự giảm | Phải tính lại biên nhóm theo chiều giảm và chứng minh quy tắc ghi ổn định tương ứng |
+| Empty array | Returns empty array; does not access nonexistent `min`/`max` |
+| Single record | Returns one element with the exact record, no shifted positions |
+| All keys equal | Preserves **exact label order**; clearest stability check |
+| Interleaved duplicate keys | Key groups stay stable despite mixed input |
+| Negative keys | Uses offset `key-min` when indexing `count`; output increases numerically |
+| Widely separated keys | Range `R` may be infeasible for RAM; validate before allocating |
+| `int` min/max keys | Uses `long` to compute domain width so `max-min+1` does not overflow |
+| Multi-attribute payloads | Moves the **entire record or exact reference**, not only the key |
+| Equal-key records with distinct labels | Output label order must equal initial label order within every group |
+| Descending order required | Must recompute group boundaries in descending order and prove the corresponding placement rule is stable |
 
-Một số phiên bản counting sort chỉ biết miền khóa \([0,K]\) trước, không cần quét tìm min/max. Điều đó không thay đổi bản chất: phải cấp phát mảng đếm độ dài \(K+1\), biến tần suất thành vị trí và đặt bản ghi có chú ý tới thứ tự bằng khóa.
+Some counting sort versions take a known `[0,K]` key domain upfront without scanning for `min`/`max`. That does not change the core mechanism: you still allocate a `K+1` counting array, turn frequencies into positions, and place records while respecting equal-key order.
 
-## 11. Ổn định và nhiều lượt sắp xếp theo khóa
+## 11. Stability and Multi-Pass Sorting by Keys
 
-Giả sử muốn sắp các bản ghi theo **(lớp tăng, tên tăng)**, có thể:
+Suppose we want to sort records by **(ascending class, ascending name)**. We can:
 
-1. Sắp xếp ổn định theo **tên** (khóa phụ).
-2. Sắp xếp ổn định theo **lớp** (khóa chính).
+1. Stably sort by **name** (secondary key).
+2. Stably sort by **class** (primary key).
 
-Sau lượt thứ hai, các bản ghi cùng lớp vẫn giữ thứ tự theo tên đã có từ lượt thứ nhất. Nếu lượt sắp theo lớp không ổn định, nó có thể xáo trộn các bản ghi cùng lớp và phá thứ tự theo tên.
+After the second pass, records in the same class retain the name order established in the first pass. If the pass by class were unstable, it could scramble records in the same class and break the name order.
 
-Với **radix sort LSD** trên chữ số: sắp xếp ổn định theo chữ số hàng đơn vị, sau đó hàng chục, hàng trăm... Tính ổn định giữ nguyên thứ tự theo các chữ số ít quan trọng hơn trong mỗi nhóm cùng chữ số mới. Nếu một lượt counting sort phân phối chữ số mà duyệt xuôi với con trỏ cuối, các bản ghi có chữ số hiện tại giống nhau có thể bị đảo, khiến kết quả cuối cùng sai mặc dù từng lượt vẫn nhóm đúng chữ số.
+With **LSD radix sort** on digits: stably sort by the ones digit, then the tens digit, then hundreds... Stability preserves the order by less significant digits inside each group sharing the new digit. If one digit-distribution counting sort pass scans forward using end pointers, records sharing the current digit can be reversed, making the final result wrong even though each pass properly groups by the current digit.
 
-**Tính ổn định là thuộc tính của toàn bộ quy trình đặt phần tử**, vì vậy khi dùng counting sort làm bước con trong radix sort, không được thay đổi tùy tiện hướng duyệt hoặc kiểu biên nhóm.
+**Stability is a property of the entire placement procedure**, so when using counting sort as a subroutine in LSD radix sort, never arbitrarily alter traversal direction or group boundary conventions.
 
-## 12. Sai lầm thường gặp
+## 12. Common Mistakes
 
-1. **Cho rằng counting sort tự nhiên ổn định:** đếm tần suất không quyết định thứ tự của bản ghi cùng khóa; pha xây dựng output mới quyết định.
-2. **Duyệt trái sang phải nhưng giảm con trỏ cuối:** đảo thứ tự các bản ghi cùng khóa, như A–C–F biến thành F–C–A.
-3. **Tính prefix count rồi dùng nó như vị trí 0-based chưa giảm:** \`C[v]\` là biên phải loại trừ; vị trí ghi cuối hợp lệ là \`C[v]-1\`.
-4. **Quên cập nhật con trỏ sau mỗi phần tử:** các phần tử cùng khóa sẽ ghi đè cùng một ô.
-5. **Không giữ nguyên payload:** sắp xếp bản ghi phải di chuyển **toàn bộ bản ghi**, không chỉ sao chép khóa.
-6. **Chỉ kiểm thử dãy số nguyên:** không thấy được sự đảo thứ tự giữa những số bằng nhau; cần dùng nhãn hoặc ID.
-7. **Không tính miền khóa R:** thuật toán có thể tiêu thụ RAM khổng lồ hoặc tràn khi tính max-min+1.
-8. **Dùng khóa âm trực tiếp làm chỉ số mảng:** sẽ truy cập âm; cần bù offset từ min và kiểm tra miền.
-9. **Đánh đồng số đếm gốc với con trỏ sau khi tính prefix:** mảng count đã đổi ý nghĩa và tiếp tục bị giảm trong pha ghi.
-10. **Sử dụng một lượt phân phối không ổn định trong radix sort LSD:** phá thứ tự thiết lập từ lượt chữ số trước.
-11. **Khẳng định “in-place, O(1) memory” cho phiên bản trả mảng mới:** cần \(O(R)\) mảng count và \(O(n)\) mảng output.
-12. **Coi sắp xếp theo khóa tăng là đủ:** nếu hợp đồng còn yêu cầu ổn định thì thứ tự các bản ghi bằng khóa cũng phải được bảo toàn.
+1. **Assuming counting sort is naturally stable:** counting frequencies does not determine the order of equal-key records; the output construction phase does.
+2. **Scanning left to right while decrementing end pointers:** reverses equal-key records, turning A–C–F into F–C–A.
+3. **Computing prefix counts and using them as un-decremented 0-based indices:** `C[v]` is the exclusive right boundary; the last valid write slot is `C[v]-1`.
+4. **Forgetting to update the pointer after each element:** equal-key elements overwrite the same slot.
+5. **Dropping payloads:** sorting records must move **the entire record**, not just copy keys.
+6. **Testing only with integer arrays:** cannot detect order inversions between equal numbers; use labels or IDs.
+7. **Ignoring key domain `R`:** the algorithm can consume massive RAM or overflow when computing `max-min+1`.
+8. **Using negative keys directly as array indices:** causes negative indexing; offset from `min` and validate the domain.
+9. **Confusing raw counts with pointers after prefix summing:** `count` has changed meaning and continues to decrement during the write phase.
+10. **Using an unstable distribution pass in LSD radix sort:** destroys the ordering established by earlier digit passes.
+11. **Claiming “in-place, O(1) memory” for the version returning a new array:** requires an \(O(R)\) `count` array and an \(O(n)\) `output` array.
+12. **Treating ascending key order as sufficient:** if the contract also requires stability, equal-key record order must also be preserved.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-**Bài 1.** Đầu vào \`[1:A,2:B,1:C,2:D,1:E]\`. Hãy viết kết quả sắp tăng theo khóa và **ổn định**.
+**Exercise 1.** Input `[1:A,2:B,1:C,2:D,1:E]`. Write the **stable** ascending-key sorted output.
 
-*Đáp án:* \`[1:A,1:C,1:E,2:B,2:D]\`. Những nhãn có khóa 1 giữ A–C–E và khóa 2 giữ B–D.
+*Answer:* `[1:A,1:C,1:E,2:B,2:D]`. Labels with key 1 keep A–C–E and key 2 keeps B–D.
 
-**Bài 2.** Với tần suất theo khóa 0,1,2 là \`[1,2,3]\`, tổng tiền tố là gì và nhóm khóa 2 nằm ở những chỉ số nào trong mảng 0-based?
+**Exercise 2.** With frequencies for keys 0, 1, 2 equal to `[1,2,3]`, what are the prefix sums and which 0-based indices belong to key group 2?
 
-*Đáp án:* Tổng tiền tố \`[1,3,6]\`; nhóm khóa 2 nằm ở chỉ số **3,4,5**. Biên phải loại trừ của nhóm là 6.
+*Answer:* Prefix sums `[1,3,6]`; key group 2 occupies indices **3, 4, 5**. The exclusive right boundary of the group is 6.
 
-**Bài 3.** Vì sao đi từ phải sang trái với \`output[--count[v]] = x\` giữ ổn định?
+**Exercise 3.** Why does going from right to left with `output[--count[v]] = x` preserve stability?
 
-*Đáp án:* Bản ghi cùng khóa xuất hiện muộn hơn được xét trước và nhận **vị trí cuối hơn** trong nhóm. Bản ghi xuất hiện sớm hơn được xét sau, khi con trỏ đã giảm, nên nhận chỉ số đầu ra nhỏ hơn.
+*Answer:* An equal-key record appearing later is visited first and receives a **later slot** in the group. An earlier record is visited later, after the pointer has decreased, so it receives a smaller output index.
 
-**Bài 4.** Có thể duyệt từ trái sang phải mà vẫn ổn định không?
+**Exercise 4.** Can we traverse from left to right and still be stable?
 
-*Đáp án:* Có. Dùng con trỏ **đầu nhóm** \`start[v]\` và đặt tại \`output[start[v]++]\`. Bản ghi đến trước nhận vị trí trước.
+*Answer:* Yes. Use **group-start pointers** `start[v]` and place at `output[start[v]++]`. Earlier records receive earlier indices.
 
-**Bài 5.** Một mảng chỉ có hai bản ghi \`[-1:X, 1:Y]\`. Vì sao không nên chỉ lấy \`int range = max-min+1\` trong trường hợp tổng quát với khóa int?
+**Exercise 5.** An array has only two records `[-1:X, 1:Y]`. Why shouldn't you simply write `int range = max-min+1` in general for `int` keys?
 
-*Đáp án:* Ví dụ nhỏ này không tràn, nhưng với khóa từ **Integer.MIN_VALUE** đến **Integer.MAX_VALUE**, hiệu max-min và kích thước miền vượt giới hạn int. Phải dùng long khi tính và kiểm tra phạm vi có thể cấp phát trước khi ép kiểu.
+*Answer:* This small example does not overflow, but for keys from **Integer.MIN_VALUE** to **Integer.MAX_VALUE**, the difference `max-min` and domain size exceed `int` limits. Use `long` during computation and check allocatability before casting.
 
-**Ghi nhớ:** Counting sort ổn định không chỉ “đếm đúng”. Thuật toán phải dành đúng đoạn vị trí cho mỗi khóa và cấp vị trí đúng hướng. **Duyệt ngược + con trỏ cuối giảm** hoặc **duyệt xuôi + con trỏ đầu tăng** đều giữ được thứ tự ban đầu của các bản ghi bằng khóa. Đó là điều kiện quan trọng để dùng counting sort cho bản ghi và làm bước phân phối ổn định trong radix sort LSD.
+**Key takeaway:** Stable counting sort is not just “counting accurately”. The algorithm must reserve exact position segments for each key and assign slots in the right direction. **Reverse scan + decrementing end pointers** or **forward scan + incrementing start pointers** both preserve the original order of equal-key records. That is essential for using counting sort on records and as the stable distribution step in LSD radix sort.

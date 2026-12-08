@@ -1,30 +1,30 @@
 # TOCTOU regression test
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Trong chương **TOCTOU Defense** của module bảo mật logic nghiệp vụ, một bản sửa lỗi chỉ có giá trị lâu dài khi có kiểm thử bắt được việc lỗi quay trở lại. Bài học này hướng dẫn biến tình huống “hai yêu cầu cùng vượt qua kiểm tra” thành một regression test có lịch thực thi kiểm soát được và tiêu chí đúng sai dựa trên dữ liệu đã commit.
+In the **TOCTOU Defense** chapter of the business logic security module, a fix has lasting value only when tests catch regressions of the bug. This lesson shows how to turn a “two requests both pass the check” scenario into a regression test with a controllable execution schedule and pass/fail criteria grounded in committed data.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Viết rõ bất biến nghiệp vụ mà một race condition có thể phá vỡ.
-- Đặt điểm đồng bộ đúng giữa bước kiểm tra và bước sử dụng dữ liệu.
-- Kiểm tra kết quả của từng yêu cầu, dữ liệu cuối cùng và tác dụng phụ.
-- Phân biệt kiểm thử tranh chấp tài nguyên với kiểm thử idempotency.
-- Mở rộng kịch bản sang thu hồi quyền, thay đổi giá và vô hiệu hóa phê duyệt.
-- Đưa kiểm thử vào CI với timeout, dữ liệu độc lập và thông tin chẩn đoán hữu ích.
+- Clearly state the business invariant that a race condition can break.
+- Place synchronization points accurately between the check step and data-use step.
+- Verify per-request outcomes, final data state, and side effects.
+- Distinguish resource contention tests from idempotency tests.
+- Extend scenarios to permission revocation, price changes, and approval invalidation.
+- Integrate tests into CI with timeouts, isolated data, and useful diagnostics.
 
-Ví dụ xuyên suốt dùng Java, JDBC, JUnit 5 và PostgreSQL. Cơ chế kiểm thử có thể áp dụng cho những stack khác, nhưng hành vi khóa và isolation phải được xác nhận trên hệ quản trị dữ liệu thực tế.
+The walkthrough uses Java, JDBC, JUnit 5, and PostgreSQL. The testing approach applies to other stacks, though locking and isolation behavior must be verified against the actual database engine.
 
-## 2. Regression test cần bắt điều gì?
+## 2. What must a regression test catch?
 
-TOCTOU là tình huống chương trình kiểm tra trạng thái một tài nguyên, rồi sử dụng tài nguyên sau khi trạng thái đó đã thay đổi khiến kết quả kiểm tra không còn hợp lệ. Đây là dạng điểm yếu được mô tả trong [CWE-367 của MITRE](https://cwe.mitre.org/data/definitions/367.html).
+TOCTOU is a situation where a program checks a resource's state, then uses the resource after that state has changed, rendering the check result invalid. This weakness pattern is described in [MITRE CWE-367](https://cwe.mitre.org/data/definitions/367.html).
 
-Trong nghiệp vụ, “tài nguyên” có thể là lượt dùng mã giảm giá, số dư, hạn mức hoàn tiền, trạng thái đơn hàng, quyền trên một đối tượng hoặc phiên bản nội dung đã được phê duyệt.
+In business logic, the “resource” may be promo code uses, account balance, refund quota, order status, object permissions, or an approved content version.
 
-Xét một mã giảm giá còn đúng một lượt sử dụng:
+Consider a promo code with exactly one remaining use:
 
 ~~~java
-// Minh họa cách làm có lỗi; không dùng làm bản sửa.
+// Illustrates the buggy implementation; do not use as a fix.
 int remaining = repository.readRemaining(couponId);
 
 if (remaining <= 0) {
@@ -36,42 +36,42 @@ repository.insertRedemption(couponId, actorId);
 return GRANTED;
 ~~~
 
-Nếu hai transaction cùng đọc được giá trị 1, cả hai có thể ghi giá trị 0 và cùng tạo bản ghi sử dụng mã. Số lượt còn lại không âm, nhưng hệ thống đã cấp hai lợi ích từ một lượt.
+If two transactions both read 1, both can write 0 and both insert redemption records. The remaining count stays non-negative, yet the system granted two benefits from one use.
 
-Lịch gây lỗi:
+Bug-triggering schedule:
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Yêu cầu A
-    participant DB as Cơ sở dữ liệu
-    participant B as Yêu cầu B
-    A->>DB: Đọc remaining
+    participant A as Request A
+    participant DB as Database
+    participant B as Request B
+    A->>DB: Read remaining
     DB-->>A: 1
-    B->>DB: Đọc remaining
+    B->>DB: Read remaining
     DB-->>B: 1
-    Note over A,B: Cả hai đã vượt qua kiểm tra
-    A->>DB: Ghi remaining = 0, tạo redemption A
+    Note over A,B: Both passed the check
+    A->>DB: Write remaining = 0, insert redemption A
     A->>DB: COMMIT
-    B->>DB: Ghi remaining = 0, tạo redemption B
+    B->>DB: Write remaining = 0, insert redemption B
     B->>DB: COMMIT
-    Note over DB: remaining = 0 nhưng có 2 redemption
+    Note over DB: remaining = 0 yet 2 redemptions exist
 ~~~
 
-Một regression test tốt phải tạo được lịch này ở phiên bản có lỗi và phát hiện rằng số lợi ích được cấp vượt quá số lượt ban đầu. Chỉ kiểm tra “không có exception” hoặc “remaining không âm” sẽ bỏ sót lỗi.
+A good regression test must reproduce this schedule on the buggy version and detect that granted benefits exceed initial uses. Checking only “no exception thrown” or “remaining is non-negative” will miss the bug.
 
-## 3. Viết hợp đồng trước khi viết luồng song song
+## 3. Write the contract before writing concurrent threads
 
-### 3.1. Bất biến và kết quả được phép
+### 3.1. Invariants and allowed outcomes
 
-Giả sử dữ liệu được cô lập cho một mã giảm giá mới:
+Suppose data is isolated for a fresh promo code:
 
-- Ban đầu có một lượt.
-- Mỗi yêu cầu hợp lệ tiêu thụ đúng một lượt và tạo đúng một redemption.
-- Không có thao tác nạp thêm lượt, hoàn lượt hay xóa redemption trong lúc kiểm thử.
-- Hai người dùng hợp lệ gửi hai yêu cầu nghiệp vụ độc lập.
-- Không có lỗi hạ tầng được chủ động đưa vào kịch bản này.
+- Initially has one use.
+- Each valid request consumes exactly one use and creates exactly one redemption.
+- No top-ups, refunds, or redemption deletions happen during the test.
+- Two valid users send two independent business requests.
+- No infrastructure faults are intentionally injected in this scenario.
 
-Gọi R là số lượt còn lại và N là số redemption đã commit cho mã giảm giá đó. Bất biến là:
+Let R be remaining uses and N be committed redemptions for that promo code. The invariants are:
 
 ~~~text
 R >= 0
@@ -79,86 +79,86 @@ N <= 1
 R + N = 1
 ~~~
 
-Sau khi cả hai yêu cầu kết thúc bình thường, kỳ vọng cụ thể là:
+After both requests terminate normally, the exact expectation is:
 
 ~~~text
-Số kết quả GRANTED  = 1
-Số kết quả SOLD_OUT = 1
-R                  = 0
-N                  = 1
+GRANTED count  = 1
+SOLD_OUT count = 1
+R              = 0
+N              = 1
 ~~~
 
-Hai phía của hợp đồng đều cần kiểm tra. Nếu tất cả yêu cầu bị từ chối, dữ liệu có thể vẫn an toàn nhưng chức năng hợp lệ đã bị phá vỡ. Nếu một yêu cầu trả lỗi sau khi vẫn tạo redemption, chỉ đếm kết quả trả về cũng không phát hiện được sai lệch.
+Both sides of the contract must be checked. If all requests are rejected, data may look safe while valid functionality is broken. If a request returns an error after still creating a redemption, counting return values alone will also miss the discrepancy.
 
-### 3.2. Phân biệt yêu cầu độc lập và yêu cầu gửi lại
+### 3.2. Distinguish independent requests from retries
 
-| Kịch bản | Quan hệ giữa các yêu cầu | Kỳ vọng chính |
+| Scenario | Relationship between requests | Key expectation |
 |---|---|---|
-| Tranh chấp lượt cuối | Hai thao tác độc lập, có thể dùng hai idempotency key khác nhau | Chỉ một thao tác được cấp lượt |
-| Gửi lại cùng thao tác | Cùng principal, cùng phạm vi key, cùng payload chuẩn hóa | Không tạo thêm tác dụng nghiệp vụ |
-| Dùng lại key với payload khác | Cùng phạm vi key nhưng nội dung khác | Phát hiện xung đột theo hợp đồng API |
-| Hai người dùng khác nhau dùng cùng chuỗi key | Phụ thuộc phạm vi key do hệ thống định nghĩa | Không trả nhầm dữ liệu hoặc kết quả giữa các principal |
+| Contending for last use | Two independent operations, possibly using different idempotency keys | Only one operation is granted the use |
+| Resending same operation | Same principal, same key scope, same canonical payload | Creates no extra business effect |
+| Reusing key with different payload | Same key scope but different content | Conflict detected per API contract |
+| Two different users using same key string | Depends on system-defined key scoping | Never leaks data or results across principals |
 
-Với một API hỗ trợ phát lại kết quả idempotent, hai phản hồi thành công cho cùng một thao tác có thể hoàn toàn hợp lệ. Điều phải giữ là cùng một kết quả nghiệp vụ và một tác dụng đã commit.
+For an API supporting idempotent replay, two success responses for the same operation may be completely valid. What must hold is the same business outcome and a single committed effect.
 
-Ngược lại, cơ chế chống trùng theo key không tự bảo vệ được lượt cuối khi hai yêu cầu dùng hai key khác nhau.
+Conversely, key-based deduplication alone does not protect the last use when two requests use two different keys.
 
-## 4. Điều khiển lịch thực thi thay vì hy vọng xảy ra race
+## 4. Control execution schedule instead of hoping for a race
 
-### 4.1. Vì sao sleep và gửi đồng thời chưa đủ?
+### 4.1. Why sleep and concurrent firing are insufficient
 
-Hai thread bắt đầu gần nhau không có nghĩa chúng cùng đi qua cửa sổ TOCTOU. Một thread có thể đọc, cập nhật và commit xong trước khi thread còn lại được cấp connection.
+Two threads starting close together does not mean they cross the TOCTOU window together. One thread can read, update, and commit before the other even gets a connection.
 
-Những cách sau tạo cảm giác có kiểm thử đồng thời nhưng bằng chứng còn yếu:
+The following practices give a false sense of concurrency testing with weak proof:
 
-- Gọi hai lần liên tiếp trên cùng thread.
-- Thêm một khoảng sleep rồi hy vọng request kia đã đến đúng chỗ.
-- Gửi nhiều request nhưng dùng connection pool chỉ có một connection khả dụng.
-- Chạy hai task bên trong một transaction do fixture quản lý.
-- Chỉ dùng mock repository, không thực thi hành vi tranh chấp của database.
+- Calling twice sequentially on the same thread.
+- Adding a sleep hoping the other request reaches the right spot.
+- Sending many requests through a connection pool with only one available connection.
+- Running two tasks inside a single fixture-managed transaction.
+- Using only a mock repository without executing database contention behavior.
 
-Cần một **điểm đồng bộ sau lần đọc dễ bị lỗi**, không chỉ một điểm xuất phát chung.
+You need a **synchronization point after the vulnerable read**, not just a shared starting line.
 
-### 4.2. Lịch kiểm thử có kiểm soát
+### 4.2. Controlled test schedule
 
-Với cách bảo vệ bằng cập nhật có điều kiện, lịch mong muốn là:
+When protecting via conditional update, the desired schedule is:
 
-1. A đọc thấy remaining = 1 và dừng tại test hook.
-2. B đọc thấy remaining = 1 và cũng dừng tại hook.
-3. Thread điều phối xác nhận cả hai đã đến đúng điểm.
-4. Điều phối mở cổng để cả hai tiếp tục.
-5. Database phân xử hai thao tác cập nhật.
-6. Chờ cả hai transaction hoàn tất rồi đọc trạng thái bằng connection mới.
+1. A reads `remaining = 1` and pauses at the test hook.
+2. B reads `remaining = 1` and also pauses at the hook.
+3. The coordinator thread confirms both reached the exact point.
+4. The coordinator opens the gate so both proceed.
+5. The database arbitrates the two update operations.
+6. Wait for both transactions to finish, then read state via a fresh connection.
 
-Trong Java, CountDownLatch có thể làm bộ đếm “hai worker đã sẵn sàng” và cổng “cho phép tiếp tục”. Đây là cơ chế dùng một lần; mỗi lượt kiểm thử phải tạo bộ latch mới. Xem [tài liệu CountDownLatch của Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CountDownLatch.html).
+In Java, `CountDownLatch` can act as the “two workers ready” counter and the “allow proceeding” gate. It is single-use; each test run must create fresh latches. See [Java SE 21 CountDownLatch documentation](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CountDownLatch.html).
 
-Test hook chỉ phục vụ điều phối lịch thực thi. Nó không được thay thế câu SQL bảo vệ, nuốt lỗi hoặc tự biến mọi kết quả thành thành công.
+Test hooks only coordinate execution schedules. They must never replace protective SQL, swallow errors, or force all outcomes to succeed.
 
-Trong ứng dụng có hook kiểm thử, bản chạy thông thường dùng triển khai không làm gì. Không mở một endpoint công khai cho phép người gọi tùy ý giữ transaction ở trạng thái chờ.
+In applications containing test hooks, normal runtime uses a no-op implementation. Never expose a public endpoint allowing callers to hold transactions waiting arbitrarily.
 
-### 4.3. Hook phải phù hợp với cách sửa
+### 4.3. Hooks must match the fix mechanism
 
-Nếu bản sửa dùng SELECT FOR UPDATE trước khi đọc, worker A có thể giữ khóa khiến B chưa thể đọc xong. Một barrier đòi cả A và B cùng vượt qua lần đọc sẽ tự tạo bế tắc trong test.
+If the fix uses `SELECT FOR UPDATE` before reading, worker A may hold the lock so B cannot finish reading yet. A barrier requiring both A and B to pass the read will deadlock the test itself.
 
-Với khóa bi quan, hãy điều phối theo lịch khác:
+With pessimistic locking, coordinate a different schedule:
 
 ~~~text
-A lấy khóa và đọc trạng thái.
-Điều phối cho B bắt đầu thao tác tranh chấp.
-A được phép tiếp tục và commit.
-B tiếp tục sau khi có thể lấy khóa, rồi đánh giá lại điều kiện.
-Kiểm tra kết quả và bất biến.
+A acquires lock and reads state.
+Coordinator lets B start the contending operation.
+A is allowed to proceed and commit.
+B proceeds once able to acquire the lock, then re-evaluates conditions.
+Verify outcomes and invariants.
 ~~~
 
-Nếu cần khẳng định B thực sự đã chờ khóa, dùng quan sát trạng thái chờ của database hoặc instrumentation phù hợp. Việc B chưa trả kết quả sau một khoảng thời gian ngắn chưa đủ để chứng minh nó đang chờ đúng loại khóa.
+If you need to confirm B truly waited on a lock, observe database wait states or use appropriate instrumentation. B not returning after a short interval is insufficient to prove it waited on the exact lock type.
 
-Mục tiêu của test là tái hiện nguy cơ và xác minh hợp đồng. Test không nên bắt buộc mọi cách sửa phải có cùng vị trí khóa.
+The test aims to reproduce risk and verify the contract. Tests should not force every valid fix to place locks in the exact same location.
 
-## 5. Chuẩn bị dữ liệu và ranh giới transaction
+## 5. Data preparation and transaction boundaries
 
-Dùng một database PostgreSQL dành riêng cho kiểm thử, cùng loại isolation và các constraint liên quan với môi trường triển khai.
+Use a dedicated PostgreSQL test database with the same isolation level and relevant constraints as production.
 
-Schema tối thiểu của ví dụ:
+Minimal schema for the example:
 
 ~~~sql
 CREATE TABLE coupon (
@@ -173,25 +173,25 @@ CREATE TABLE coupon_redemption (
 );
 ~~~
 
-Không thêm unique constraint trên riêng coupon_id: một mã có nhiều lượt hoàn toàn có thể được nhiều người dùng sử dụng. Hai người dùng trong test cũng có actor_id khác nhau, để không vô tình kiểm thử một quy tắc “mỗi người dùng chỉ được dùng một lần”.
+Do not add a unique constraint on `coupon_id` alone: a multi-use promo code can certainly be used by multiple users. The two users in the test also have distinct `actor_id` values so we do not accidentally test a “once per user” rule.
 
-Các điều kiện chạy cần rõ ràng:
+Execution conditions must be explicit:
 
-- Fixture được commit trước khi tạo hai tác vụ.
-- Mỗi tác vụ mở connection và transaction riêng.
-- Pool phải cho phép ít nhất hai connection làm việc đồng thời.
-- Thread điều phối không giữ khóa trên dữ liệu fixture.
-- Dữ liệu được đọc lại từ database sau khi hai tác vụ hoàn tất.
-- Timeout có giới hạn ở cả tầng điều phối, câu lệnh và kết nối mạng.
-- Mỗi test có coupon_id riêng và chỉ dọn dữ liệu thuộc coupon_id đó.
+- Fixture is committed before spawning the two tasks.
+- Each task opens its own connection and transaction.
+- Pool allows at least two concurrent connections.
+- Coordinator thread holds no locks on fixture data.
+- Data is re-read from the database after both tasks complete.
+- Bounded timeouts exist at coordination, statement, and network layers.
+- Each test uses a unique `coupon_id` and cleans up only data belonging to that `coupon_id`.
 
-Nếu dùng Spring, transaction gắn với thread điều phối không tự trở thành transaction của worker. Cần cấu hình đường gọi service sao cho mỗi worker thực sự đi qua transaction boundary dự kiến. Tránh self-invocation làm bỏ qua proxy transaction.
+With Spring, a transaction bound to the coordinator thread does not become the workers' transactions. Configure service call paths so each worker genuinely crosses the expected transaction boundary. Avoid self-invocation that bypasses transaction proxies.
 
-Không dùng dữ liệu fixture chưa commit rồi chờ worker “nhìn thấy” nó. Worker có thể không đọc được dữ liệu hoặc bị chặn bởi transaction của chính test.
+Never use uncommitted fixture data expecting workers to “see” it. Workers may fail to read it or block on the test's own transaction.
 
-## 6. Cơ chế bảo vệ được kiểm thử trong ví dụ
+## 6. Protection mechanism tested in the example
 
-Bước quyết định cấp lượt dùng câu lệnh sau:
+The use-granting decision step uses this statement:
 
 ~~~sql
 UPDATE coupon
@@ -200,21 +200,21 @@ WHERE id = ?
   AND remaining > 0;
 ~~~
 
-Chỉ khi số dòng cập nhật bằng 1, transaction mới được tạo redemption. Nếu bằng 0, yêu cầu không được cấp lượt. Cập nhật lượt và tạo redemption phải nằm trong cùng transaction.
+Only when updated row count equals 1 may the transaction insert the redemption. If 0, the request is not granted a use. Updating the count and inserting the redemption must share the same transaction.
 
-Ở PostgreSQL với Read Committed, khi một UPDATE gặp dòng đang được cập nhật, nó có thể phải chờ transaction kia; sau khi transaction kia commit, điều kiện WHERE được đánh giá lại trên phiên bản dòng mới. Xem [tài liệu transaction isolation của PostgreSQL](https://www.postgresql.org/docs/current/transaction-iso.html).
+In PostgreSQL under Read Committed, when an `UPDATE` encounters a row being updated, it waits for the other transaction; once that transaction commits, the `WHERE` condition is re-evaluated against the new row version. See [PostgreSQL transaction isolation documentation](https://www.postgresql.org/docs/current/transaction-iso.html).
 
-Lần SELECT trước UPDATE trong ví dụ được giữ lại để tạo điểm điều phối và minh họa kết quả kiểm tra cũ. Quyết định có thẩm quyền vẫn là số dòng của UPDATE có điều kiện. Trong một triển khai đơn giản hơn, có thể bỏ SELECT này nếu không cần dữ liệu cho mục đích khác.
+The `SELECT` before `UPDATE` in the example is kept to create the coordination point and illustrate stale check results. Authoritative arbitration remains the row count of the conditional `UPDATE`. In a simpler implementation, that `SELECT` can be omitted if the data is not needed elsewhere.
 
-Giới hạn của cơ chế cũng phải rõ: điều kiện remaining > 0 trên dòng coupon chỉ bảo vệ lượng lượt của dòng đó. Nó không tự bảo vệ quyền đang nằm ở bảng khác, giá vừa thay đổi, hoặc bất biến tổng hợp qua nhiều dòng.
+Mechanism limits must also be clear: `remaining > 0` on the coupon row protects only that row's count. It does not automatically protect permissions in another table, newly changed prices, or cross-row aggregate invariants.
 
-## 7. Ví dụ integration test bằng Java và JDBC
+## 7. Integration test example in Java and JDBC
 
-### 7.1. Phạm vi của mã mẫu
+### 7.1. Scope of the sample code
 
-Đoạn mã sau là một lớp kiểm thử JUnit 5 dùng JDBC thật. Cần có PostgreSQL JDBC driver, JUnit 5 và schema ở phần trước.
+The following code is a JUnit 5 test class using real JDBC. It requires the PostgreSQL JDBC driver, JUnit 5, and the schema above.
 
-Cấu hình ba biến môi trường cho database kiểm thử:
+Configure three environment variables for the test database:
 
 ~~~text
 TOCTOU_TEST_JDBC_URL
@@ -222,9 +222,9 @@ TOCTOU_TEST_DB_USER
 TOCTOU_TEST_DB_PASSWORD
 ~~~
 
-Cấu hình giới hạn thời gian thiết lập kết nối và thời gian chờ socket theo driver đang dùng. Timeout của Future không tự dừng một truy vấn đang mắc kẹt do mạng.
+Configure connection establishment timeouts and socket timeouts appropriate for your driver. A `Future` timeout does not automatically abort a query stuck on the network.
 
-Ví dụ kiểm tra bất biến cấp lượt tại ranh giới database; nó không thay thế kiểm thử HTTP, xác thực principal hoặc quyền truy cập coupon. actorId ở đây là hai danh tính đã hợp lệ trong phạm vi fixture.
+The example tests the use-granting invariant at the database boundary; it does not replace HTTP, principal authentication, or coupon access authorization tests. `actorId` values here represent two identities already valid within the fixture scope.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -263,13 +263,13 @@ final class CouponToctouTest {
             try {
                 if (!release.await(10, TimeUnit.SECONDS)) {
                     throw new IllegalStateException(
-                        "Không được mở cổng sau bước đọc"
+                        "Gate was not opened after read step"
                     );
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new IllegalStateException(
-                    "Worker bị ngắt tại điểm đồng bộ", e
+                    "Worker interrupted at synchronization point", e
                 );
             }
         }
@@ -298,7 +298,7 @@ final class CouponToctouTest {
 
             assertTrue(
                 gate.checked.await(5, TimeUnit.SECONDS),
-                "Hai worker chưa cùng đọc được trạng thái hợp lệ: "
+                "Both workers did not reach valid state read: "
                     + couponId
             );
 
@@ -314,21 +314,21 @@ final class CouponToctouTest {
             assertAll(
                 () -> assertEquals(
                     1, Collections.frequency(outcomes, Outcome.GRANTED),
-                    "Phải có đúng một yêu cầu được cấp lượt"
+                    "Exactly one request must be granted"
                 ),
                 () -> assertEquals(
                     1, Collections.frequency(outcomes, Outcome.SOLD_OUT),
-                    "Yêu cầu còn lại phải nhận kết quả hết lượt"
+                    "The other request must receive sold-out outcome"
                 ),
                 () -> assertEquals(0, state.remaining()),
                 () -> assertEquals(1L, state.redemptions()),
                 () -> assertEquals(
                     1L, state.remaining() + state.redemptions(),
-                    "Phải bảo toàn số lượt ban đầu"
+                    "Initial use count must be conserved"
                 )
             );
         } finally {
-            // Mở cổng cả khi assertion hoặc Future thất bại.
+            // Open the gate even if assertions or Futures fail.
             gate.release.countDown();
 
             if (first != null) {
@@ -342,7 +342,7 @@ final class CouponToctouTest {
 
             if (!workers.awaitTermination(10, TimeUnit.SECONDS)) {
                 throw new IllegalStateException(
-                    "Worker chưa dừng; giữ fixture để chẩn đoán: "
+                    "Workers did not stop; keeping fixture for diagnostics: "
                         + couponId
                 );
             }
@@ -371,7 +371,7 @@ final class CouponToctouTest {
                     try (ResultSet rows = s.executeQuery()) {
                         if (!rows.next()) {
                             throw new IllegalStateException(
-                                "Thiếu coupon fixture"
+                                "Missing coupon fixture"
                             );
                         }
                         seen = rows.getInt(1);
@@ -467,7 +467,7 @@ final class CouponToctouTest {
             s.setObject(1, couponId);
             s.setInt(2, remaining);
             s.executeUpdate();
-            // Connection mới ở chế độ auto-commit.
+            // New connection is in auto-commit mode.
         }
     }
 
@@ -488,7 +488,7 @@ final class CouponToctouTest {
             try (ResultSet rows = s.executeQuery()) {
                 if (!rows.next()) {
                     throw new IllegalStateException(
-                        "Coupon biến mất trước khi xác minh"
+                        "Coupon disappeared before verification"
                     );
                 }
                 return new DbState(rows.getInt(1), rows.getLong(2));
@@ -531,7 +531,7 @@ final class CouponToctouTest {
         String value = System.getenv(name);
         if (value == null || value.isBlank()) {
             throw new IllegalStateException(
-                "Thiếu cấu hình kiểm thử: " + name
+                "Missing test configuration: " + name
             );
         }
         return value;
@@ -539,34 +539,34 @@ final class CouponToctouTest {
 }
 ~~~
 
-### 7.2. Vì sao các chi tiết này quan trọng?
+### 7.2. Why these details matter
 
-**Hai transaction độc lập.** Mỗi lần redeem mở connection riêng. Hai worker không chia sẻ một đối tượng Connection và không dựa vào transaction của thread chạy test.
+**Two independent transactions.** Each `redeem` opens its own connection. The two workers do not share a `Connection` object and do not rely on the test thread's transaction.
 
-**Điểm hẹn sau lần đọc.** checked chỉ giảm sau khi worker đọc được trạng thái hợp lệ. Khi bộ đếm về 0, lịch đã xác nhận cả hai đều thấy còn lượt.
+**Rendezvous point after the read.** `checked` counts down only after the worker reads a valid state. When the counter hits 0, the schedule confirms both saw an available use.
 
-**Không quyết định theo giá trị cũ.** Biến seen giúp tạo kịch bản. Số dòng UPDATE mới quyết định ai được cấp lượt.
+**Do not decide based on stale values.** The `seen` variable helps construct the scenario. The `UPDATE` row count determines who gets the use.
 
-**Chỉ trả GRANTED sau commit.** Một lỗi khi INSERT hoặc commit không được chuyển thành kết quả thành công.
+**Return GRANTED only after commit.** An error during `INSERT` or commit must not turn into a success outcome.
 
-**Đọc bằng connection mới.** Kết quả xác minh không đến từ entity cache hoặc một đối tượng đã đọc trước khi tranh chấp.
+**Read via a fresh connection.** Verification data does not come from an entity cache or an object read before contention.
 
-**Không nuốt lỗi worker.** Future.get đưa lỗi SQL và lỗi runtime về thread test. Lock timeout hoặc mất kết nối làm test thất bại; chúng không được coi như một kết quả SOLD_OUT hợp lệ.
+**Never swallow worker errors.** `Future.get` propagates SQL and runtime exceptions to the test thread. Lock timeouts or dropped connections fail the test; they must not be treated as valid `SOLD_OUT` results.
 
-**Dọn dẹp sau khi worker dừng.** Nếu một assertion thất bại, cổng vẫn được mở và worker được yêu cầu dừng. Nếu worker không dừng trong giới hạn, test báo lỗi thay vì xóa fixture trong khi thao tác còn đang chạy.
+**Clean up after workers stop.** If an assertion fails, the gate is still opened and workers are told to stop. If workers fail to stop within bounds, the test throws rather than deleting fixtures while operations are still running.
 
-Timeout 3, 5 và 10 giây là cấu hình minh họa. Điều chỉnh theo môi trường CI để đủ thời gian cho công việc hợp lệ; không tăng chúng nhằm che một lịch bị bế tắc.
+The 3-, 5-, and 10-second timeouts are illustrative settings. Adjust them for CI environments so valid work has enough time; never raise them to mask a deadlocked schedule.
 
-Trong dự án thực, nên gọi service hoặc repository đang được ứng dụng sử dụng thay vì duy trì một bản sao thuật toán trong lớp test. Tách phần điều phối và fixture khỏi phần triển khai nghiệp vụ, rồi đưa hook vào đúng vị trí cần quan sát.
+In a real project, call the application's actual service or repository rather than maintaining a duplicate algorithm inside the test class. Separate coordination and fixtures from business implementation, then insert hooks at the exact points needing observation.
 
-## 8. Chứng minh test thực sự bắt được lỗi cũ
+## 8. Proving the test actually catches the old bug
 
-Một test luôn xanh có thể chưa từng tái hiện được nguy cơ. Trong bước xác nhận hiệu lực của bộ kiểm thử, có thể dùng một phiên bản lỗi có kiểm soát để chứng minh assertion thất bại.
+A test that is always green may never have reproduced the risk. During test suite validation, use a controlled buggy variant to prove assertions fail.
 
-Với ví dụ trên, thay riêng khối UPDATE có điều kiện bằng:
+For the example above, replace only the conditional `UPDATE` block with:
 
 ~~~java
-// Biến thể cố ý có lỗi, chỉ dùng để xác nhận năng lực phát hiện.
+// Intentionally buggy variant, used solely to verify detection capability.
 try (PreparedStatement s = statement(
     c, "UPDATE coupon SET remaining = ? WHERE id = ?"
 )) {
@@ -576,260 +576,259 @@ try (PreparedStatement s = statement(
 }
 ~~~
 
-Do hai worker đều đã đọc seen = 1, cả hai ghi remaining = 0. Với schema và isolation đã nêu, cả hai có thể commit redemption, và các assertion về số kết quả GRANTED, số redemption và bảo toàn lượt phải thất bại.
+Because both workers read `seen = 1`, both write `remaining = 0`. Under the schema and isolation above, both can commit redemptions, and assertions on `GRANTED` count, redemption count, and use conservation must fail.
 
-Điều đáng chú ý là constraint remaining >= 0 vẫn không bị vi phạm. Test cần kiểm tra cả lịch sử cấp lợi ích, thay vì chỉ kiểm tra giá trị của một cột.
+Notably, the `remaining >= 0` constraint is still not violated. Tests must check benefit-granting history rather than checking only a single column's value.
 
-Sau khi xác nhận test bắt lỗi, khôi phục triển khai an toàn và giữ test trong bộ regression. Không nới assertion để chấp nhận hai lần cấp lượt, không thêm sleep để làm lỗi khó xuất hiện và không retry test đến khi có một lần xanh.
+After confirming the test catches the bug, restore the safe implementation and keep the test in the regression suite. Never relax assertions to accept two grants, never add sleep to make the bug rarer, and never retry tests until a green run happens.
 
-Nếu test thất bại ngay vì không đến được điểm hẹn, đó là lỗi điều phối hoặc thiết lập môi trường; chưa phải bằng chứng rằng nó đã phát hiện vi phạm nghiệp vụ.
+If the test fails immediately because it cannot reach the rendezvous point, that is a coordination or environment setup error—not proof it caught a business violation.
 
-## 9. Các lịch cần bổ sung cho bảo mật logic nghiệp vụ
+## 9. Additional schedules for business logic security
 
-Test lượt cuối chỉ là một mẫu. Mỗi thay đổi giữa check và use cần được chuyển thành lịch cụ thể, có thứ tự commit và hợp đồng riêng.
+The last-use test is only one template. Every change between check and use must become a concrete schedule with explicit commit ordering and contract.
 
-### 9.1. Thu hồi quyền giữa bước kiểm tra và thao tác
+### 9.1. Permission revocation between check and action
 
-Ví dụ người dùng A có quyền phê duyệt hồ sơ D. Hợp đồng được chọn là: **quyền phải còn hợp lệ tại điểm chuyển trạng thái phê duyệt được bảo vệ**.
+For example, user A has permission to approve dossier D. The chosen contract is: **permission must remain valid at the protected approval transition point**.
 
-Lịch cần kiểm tra:
-
-~~~text
-A đọc được quyền phê duyệt D.
-A dừng trước bước chuyển trạng thái có thẩm quyền.
-B thu hồi quyền của A trên D và commit.
-A tiếp tục thao tác phê duyệt.
-~~~
-
-Nếu việc thu hồi đã commit trước điểm chuyển trạng thái theo hợp đồng, A phải bị từ chối và không tạo bản ghi phê duyệt thành công.
-
-Nếu thiết kế khóa khiến B không thể commit trước khi A hoàn tất, đó là một thứ tự khác: A có thể được phép hoàn tất trước B. Test phải ghi nhận được thứ tự đó, thay vì giả định mọi thao tác đã bắt đầu đều đã có hiệu lực.
-
-Cần xác minh:
-
-- Trạng thái và phiên bản của đúng hồ sơ D.
-- Principal, tenant và quyền trên đối tượng D.
-- Không có audit record loại “phê duyệt thành công” hoặc outbox event tương ứng khi bị từ chối.
-- Có thể có audit record “bị từ chối” nếu đó là chính sách của hệ thống.
-
-Một điều kiện kiểm tra quyền ở bảng khác không mặc nhiên được bảo vệ bởi khóa trên dòng hồ sơ. Cần cơ chế phối hợp dữ liệu quyền và chuyển trạng thái phù hợp; regression test phải tác động vào đúng nguồn quyền đó.
-
-### 9.2. Thay giá hoặc nội dung sau khi đã phê duyệt
-
-Giả sử đơn hàng được duyệt ở phiên bản 7, với tổng tiền do server tính. Sau đó nội dung hoặc giá của đơn bị thay đổi thành phiên bản 8.
-
-Lịch thử:
+Schedule to test:
 
 ~~~text
-A đọc đơn phiên bản 7 và bằng chứng phê duyệt phiên bản 7.
-A dừng trước bước chốt đơn.
-B sửa thông tin ảnh hưởng số tiền, tăng phiên bản lên 8 và commit.
-A tiếp tục với dữ liệu phiên bản 7.
+A reads permission to approve D.
+A pauses before the authoritative state transition step.
+B revokes A's permission on D and commits.
+A resumes the approval operation.
 ~~~
 
-Nếu hợp đồng yêu cầu phê duyệt đúng phiên bản hiện tại, A phải nhận xung đột hoặc yêu cầu duyệt lại. Không được dùng phê duyệt phiên bản 7 để chốt tùy ý nội dung phiên bản 8.
+If revocation committed before the state transition point per contract, A must be rejected and create no successful approval record.
 
-Ngoài trạng thái cuối, kiểm tra số tiền thực sự ghi vào giao dịch, phiên bản được duyệt và việc không phát sinh thanh toán cho một phiên bản chưa được chấp thuận.
+If the locking design prevents B from committing before A finishes, that is another valid order: A may be allowed to finish before B. The test must observe that order rather than assuming every started operation is already effective.
 
-Nếu nghiệp vụ chủ động khóa một báo giá bất biến đến thời hạn nhất định, kỳ vọng có thể khác. Khi đó test phải xác minh giao dịch gắn với đúng báo giá còn hiệu lực, thay vì mặc định mọi thay đổi giá hiện tại đều làm thao tác cũ bất hợp lệ.
+Verify:
 
-### 9.3. Hai nhánh của state machine tranh chấp
+- Status and version of the exact dossier D.
+- Principal, tenant, and permission on object D.
+- No “approval succeeded” audit record or corresponding outbox event when rejected.
+- An “access denied” audit record may exist if system policy requires it.
 
-Một đơn đang ở trạng thái APPROVED có thể nhận đồng thời thao tác CAPTURE và CANCEL.
+A permission condition in another table is not implicitly protected by locking the dossier row. Coordination between permission data and state transitions is needed; the regression test must mutate that exact permission source.
 
-Không chỉ assert rằng trạng thái cuối thuộc tập CAPTURED hoặc CANCELLED. Cần kiểm tra lịch sử:
+### 9.2. Price or content mutation after approval
 
-- Chỉ một chuyển trạng thái thắng theo hợp đồng.
-- Nhánh bị từ chối không tạo tác dụng phụ của nhánh đó.
-- Không tồn tại cả tác vụ thu tiền thành công và hủy trước thu tiền nếu mô hình không cho phép.
-- Nếu có hoàn tiền bù trừ sau thu tiền, đó phải là một chuỗi trạng thái hợp lệ riêng.
+Suppose an order is approved at version 7 with a server-computed total. Afterward, order content or pricing changes to version 8.
 
-Một giá trị trạng thái cuối có vẻ đúng vẫn có thể che giấu hai tác dụng phụ mâu thuẫn.
-
-### 9.4. Gửi lại sau khi mất phản hồi
-
-Lịch này kiểm tra sự kết hợp giữa transaction và idempotency:
+Test schedule:
 
 ~~~text
-A được cấp lượt, tạo redemption và commit.
-Phản hồi tới client bị mất hoặc bị ngắt có chủ đích.
-Client gửi lại cùng thao tác với cùng idempotency key.
+A reads order version 7 and version 7 approval evidence.
+A pauses before order finalization.
+B modifies data affecting the amount, bumps version to 8, and commits.
+A resumes with version 7 data.
 ~~~
 
-Kỳ vọng không phải “chỉ có một HTTP 2xx”. Kỳ vọng là cùng một kết quả nghiệp vụ được phát lại hoặc trạng thái xử lý phù hợp với hợp đồng, không có redemption hay thanh toán mới.
+If the contract requires approving the exact current version, A must receive a conflict or request re-approval. Version 7 approval must not be used to arbitrarily finalize version 8 content.
 
-Thêm một test dùng hai key khác nhau để bảo đảm cơ chế chống trùng không che mất race của bất biến tài nguyên.
+Beyond final status, check the amount actually recorded on the transaction, the approved version, and that no payment is initiated for an unapproved version.
 
-### 9.5. Rollback sau khi đã chiếm tài nguyên
+If the business intentionally locks an immutable quote until a deadline, expectations differ. The test must then verify the transaction binds to the exact unexpired quote, rather than assuming all current price changes invalidate prior operations.
 
-Đặt fault injection ngay sau UPDATE thành công nhưng trước INSERT redemption, rồi chủ động ném lỗi.
+### 9.3. Two competing state machine branches
 
-Sau khi transaction thất bại:
+An order in `APPROVED` may concurrently receive `CAPTURE` and `CANCEL` operations.
+
+Do not merely assert that the final state belongs to `{CAPTURED, CANCELLED}`. Check history:
+
+- Only one transition wins per contract.
+- The rejected branch creates no side effects of that branch.
+- Both a successful capture and a pre-capture cancellation do not coexist if the model forbids it.
+- If a compensating refund follows capture, that must be a separate valid state sequence.
+
+An apparently valid final status value can still hide two conflicting side effects.
+
+### 9.4. Resending after lost response
+
+This schedule checks the combination of transactions and idempotency:
+
+~~~text
+A is granted a use, creates a redemption, and commits.
+Response to client is lost or intentionally dropped.
+Client resends the same operation with the same idempotency key.
+~~~
+
+The expectation is not “only one HTTP 2xx”. The expectation is replaying the same business outcome or processing state per contract, with no new redemption or payment.
+
+Add another test using two different keys to ensure deduplication does not mask races on resource invariants.
+
+### 9.5. Rollback after claiming a resource
+
+Place fault injection right after the successful `UPDATE` and before `INSERT` redemption, then intentionally throw an error.
+
+After transaction failure:
 
 ~~~text
 remaining = 1
 redemption_count = 0
-outbox_success_count = 0, nếu có outbox
+outbox_success_count = 0, if outbox exists
 ~~~
 
-Một yêu cầu hợp lệ tiếp theo phải vẫn dùng được lượt đó. Kịch bản này bắt lỗi chia transaction sai hoặc trừ lượt thành công nhưng mất bản ghi nghiệp vụ.
+A subsequent valid request must still be able to claim that use. This scenario catches split-transaction bugs or deducting uses while losing the business record.
 
-Nếu có retry tự động cho lỗi transaction, fault injection phải kiểm soát được phạm vi lần thử. Không để retry tự động biến kịch bản “rollback phải được quan sát” thành một lần thực thi thành công mà test không biết.
+If automatic transaction retries exist, fault injection must scope across attempts. Do not let automatic retries turn a “rollback must be observed” scenario into a successful execution unnoticed by the test.
 
-## 10. Kiểm tra tác dụng phụ và tiến trình bất đồng bộ
+## 10. Verifying side effects and asynchronous processing
 
-Với luồng thực tế, một thao tác thành công có thể tạo bản ghi nghiệp vụ, audit, outbox event và yêu cầu tới hệ thống thanh toán.
+In real flows, a successful operation may produce a business record, audit log, outbox event, and payment system request.
 
-Tách các mốc xác minh:
+Separate verification milestones:
 
-| Mốc | Cách quan sát | Điều cần giữ |
+| Milestone | How to observe | What to uphold |
 |---|---|---|
-| Transaction nghiệp vụ kết thúc | Đọc dữ liệu đã commit | Không cấp vượt tài nguyên; dữ liệu liên quan nhất quán |
-| Outbox được tạo | Đếm theo business operation ID và loại event | Một ý định nghiệp vụ thành công theo hợp đồng |
-| Consumer hoàn tất | Chờ có giới hạn theo trạng thái xử lý hoặc correlation ID | Không áp dụng trùng tác dụng nghiệp vụ |
-| Đối soát bên ngoài | Tra cứu bằng operation ID hoặc key của provider | Không tạo thêm khoản thu hay lợi ích độc lập |
+| Business transaction completes | Read committed data | Never over-allocate resources; related data consistent |
+| Outbox created | Count by business operation ID and event type | One successful business intent per contract |
+| Consumer completes | Wait with bounded timeout by processing state or correlation ID | Business effect not applied twice |
+| External reconciliation | Query by operation ID or provider key | No extra charges or independent benefits created |
 
-Một outbox event có thể được giao nhiều lần. Không dùng số lần consumer nhận message làm đại diện cho số lần nghiệp vụ được áp dụng.
+An outbox event may be delivered multiple times. Never use consumer message-receipt count as a proxy for how many times business logic was applied.
 
-Với tác vụ bất đồng bộ, dùng polling có deadline và điều kiện hoàn tất rõ ràng. Sau một khoảng sleep tùy ý, việc chưa thấy event thứ hai không chứng minh rằng event ấy sẽ không xuất hiện.
+For asynchronous tasks, use bounded polling with explicit completion conditions. After an arbitrary sleep, not seeing a second event yet does not prove it will not appear.
 
-Muốn kiểm tra “không có thêm tác dụng”, cần biết các worker và consumer liên quan đã xử lý xong cửa sổ kiểm thử, hoặc có cơ chế xác định tất cả message thuộc kịch bản đã được đối soát.
+To verify “no extra effects”, ensure relevant workers and consumers have finished processing the test window, or have a mechanism confirming all scenario messages were reconciled.
 
-Không suy ra database rollback sẽ hủy được lời gọi đã thành công tới hệ thống bên ngoài. Các lịch lỗi giữa gọi dịch vụ bên ngoài, ghi dữ liệu và retry phải được kiểm tra theo giao thức tích hợp cụ thể.
+Never infer that a database rollback cancels an already-successful call to an external system. Failure schedules between external service calls, data writes, and retries must be tested under the specific integration protocol.
 
-## 11. Ma trận regression tối thiểu
+## 11. Minimal regression matrix
 
-| Ca kiểm thử | Lịch được ép | Assertion chính |
+| Test case | Forced schedule | Primary assertion |
 |---|---|---|
-| Một yêu cầu hợp lệ | Không có tranh chấp | Chức năng vẫn thành công, tiêu thụ đúng một lượt |
-| Hai yêu cầu cho lượt cuối | Cả hai đọc hợp lệ trước UPDATE | Một GRANTED, một SOLD_OUT, một redemption |
-| Hai lượt còn lại, hai yêu cầu | Cả hai cùng đọc trước UPDATE | Hai thao tác thành công nếu các điều kiện khác hợp lệ |
-| Hai yêu cầu cùng key | Tranh chấp bản ghi idempotency | Một tác dụng nghiệp vụ, kết quả phản hồi đúng hợp đồng |
-| Cùng key, payload khác | Gửi xen kẽ hai nội dung | Phát hiện xung đột, không ghi sai nội dung |
-| Thu hồi quyền | Revoke commit trước điểm thao tác theo hợp đồng | Không chuyển trạng thái hoặc tạo tác dụng trái quyền |
-| Sửa giá sau phê duyệt | Phiên bản mới commit trước bước chốt | Không dùng phê duyệt cũ sai phạm vi |
-| Lỗi giữa hai lần ghi | UPDATE xong rồi lỗi trước INSERT | Rollback đầy đủ, lượt dùng được trở lại |
-| Mất phản hồi sau commit | Commit trước khi retry cùng key | Không tạo thêm tác dụng nghiệp vụ |
-| Hai instance ứng dụng | Mỗi instance xử lý một yêu cầu tranh chấp | Bất biến vẫn giữ qua ranh giới tiến trình |
-| Hai đối tượng độc lập | Hai thao tác trên hai ID khác nhau | Không bị từ chối chỉ vì chia sẻ bộ điều phối test hoặc khóa sai phạm vi |
+| Single valid request | No contention | Functionality succeeds, consumes exactly one use |
+| Two requests for last use | Both read valid state before UPDATE | One GRANTED, one SOLD_OUT, one redemption |
+| Two remaining uses, two requests | Both read before UPDATE | Both succeed if other conditions hold |
+| Two requests with same key | Contend on idempotency record | One business effect, responses match contract |
+| Same key, different payload | Interleave two contents | Conflict detected, wrong content not written |
+| Permission revocation | Revoke commits before action point per contract | No state transition or unauthorized effects |
+| Price edit after approval | New version commits before finalization | Old approval not used out of scope |
+| Error between two writes | UPDATE succeeds then error before INSERT | Full rollback, use becomes available again |
+| Lost response after commit | Commit before retry with same key | No extra business effect created |
+| Two application instances | Each instance handles one contending request | Invariants hold across process boundaries |
+| Two independent objects | Two operations on different IDs | Not rejected due to shared test coordinator or overly broad lock |
 
-Với hệ thống nhiều instance, một kiểm thử hai thread trong cùng JVM chưa chứng minh cơ chế hoạt động qua nhiều tiến trình. Đặc biệt, một khóa synchronized trong JVM có thể làm test cục bộ xanh nhưng không điều phối được hai instance.
+In multi-instance systems, a two-thread test inside one JVM does not prove cross-process operation. In particular, a `synchronized` lock in the JVM can pass local tests yet fail to coordinate two instances.
 
-Nếu dùng nhiều request hơn số lượt, chỉ khẳng định “có đúng K thao tác thành công” khi tất cả đều hợp lệ, được xử lý đến kết quả cuối và hợp đồng không cho phép bỏ cuộc do timeout. Nếu chưa có những điều kiện đó, tách assertion an toàn “không vượt K” khỏi assertion về khả năng phục vụ.
+When sending more requests than available uses, assert “exactly K succeeded” only if all were valid, processed to completion, and the contract forbids giving up on timeouts. Without those guarantees, separate the safety assertion “never exceeds K” from liveness assertions.
 
-## 12. Những lỗi khiến regression test đánh giá sai
+## 12. Mistakes that cause regression tests to mislead
 
-### 12.1. Test xanh nhưng không tạo tranh chấp
+### 12.1. Test passes green without creating contention
 
-Dấu hiệu: hai worker cùng bắt đầu nhưng không có bằng chứng chúng đã cùng đọc dữ liệu cũ.
+Symptom: both workers start together with no proof they both read stale data.
 
-Cách khắc phục: đặt hook tại vị trí cần quan sát, ghi nhận số worker đến điểm đó và tách timeout điều phối khỏi thất bại nghiệp vụ.
+Fix: place hooks at observable locations, track how many workers reached that point, and separate coordination timeouts from business failures.
 
-### 12.2. Chỉ kiểm tra phản hồi HTTP
+### 12.2. Checking only HTTP responses
 
-Hai phản hồi có thể là một thành công và một lỗi, trong khi cả hai transaction đã tạo lợi ích.
+Two responses can be one success and one error while both transactions granted benefits.
 
-Cách khắc phục: assert thêm dữ liệu đã commit và tác dụng phụ có thể truy xuất theo business operation ID.
+Fix: additionally assert committed data and side effects traceable by business operation ID.
 
-### 12.3. Biến mọi exception thành từ chối hợp lệ
+### 12.3. Turning every exception into a valid business rejection
 
-Cách làm có lỗi:
+Buggy approach:
 
 ~~~java
 try {
     return service.redeem(request);
 } catch (Exception e) {
-    return SOLD_OUT; // Che lỗi SQL, timeout và lỗi lập trình.
+    return SOLD_OUT; // Hides SQL errors, timeouts, and programming bugs.
 }
 ~~~
 
-Chỉ những nhánh lỗi đã được hợp đồng định nghĩa mới được ánh xạ thành kết quả nghiệp vụ tương ứng. Mất kết nối, timeout và lỗi fixture phải hiện lên là lỗi của test.
+Only contract-defined error branches may map to corresponding business outcomes. Dropped connections, timeouts, and fixture failures must surface as test failures.
 
-Nếu hệ thống dùng Serializable với retry, kiểm thử cần đi qua chính sách retry thực tế. Không coi mọi serialization failure là một lần từ chối nghiệp vụ hợp lệ, cũng không khẳng định một cặp mã lỗi áp dụng được cho mọi isolation level.
+If the system uses `Serializable` with retries, tests must exercise the actual retry policy. Never treat every serialization failure as a valid business rejection, nor claim one pair of error codes applies across all isolation levels.
 
-### 12.4. Fixture vô tình tuần tự hóa tất cả yêu cầu
+### 12.4. Fixture accidentally serializes all requests
 
-Connection pool một connection, executor một thread, transaction fixture chưa kết thúc hoặc mock có khóa toàn cục đều có thể làm biến mất lịch gây lỗi.
+A single-connection pool, single-thread executor, open fixture transaction, or globally locked mock can make the bug-triggering schedule vanish.
 
-Cách khắc phục: kiểm tra tính độc lập của session và khả năng cả hai worker thực sự đi đến điểm hẹn.
+Fix: verify session independence and that both workers truly reach the rendezvous point.
 
-### 12.5. Khóa bi quan nhưng vẫn dùng barrier sau khóa cho cả hai worker
+### 12.5. Pessimistic locking paired with a post-lock barrier for both workers
 
-Đây có thể là lỗi thiết kế lịch kiểm thử, không phải bằng chứng hệ thống có deadlock nghiệp vụ.
+This can be a test schedule design bug, not proof the system has a business deadlock.
 
-Cách khắc phục: xác định worker nào phải giữ khóa, worker nào phải chờ và thời điểm nào được mở cổng.
+Fix: identify which worker must hold the lock, which must wait, and when the gate should open.
 
-### 12.6. Dùng lại dữ liệu hoặc latch giữa các test
+### 12.6. Reusing data or latches across tests
 
-Một redemption cũ, fixture bị thay đổi hoặc latch đã mở có thể làm kết quả phụ thuộc thứ tự chạy.
+An old redemption, mutated fixture, or already-opened latch can make outcomes depend on execution order.
 
-Cách khắc phục: tạo ID và bộ điều phối mới cho mỗi ca; chỉ cleanup theo dữ liệu của ca đó.
+Fix: create fresh IDs and coordinators per test case; clean up only that case's data.
 
-### 12.7. Chỉ chạy stress test nhiều lần
+### 12.7. Relying only on high-volume stress tests
 
-Chạy 10.000 request không đảm bảo một lịch quan trọng đã xảy ra. Stress test vẫn hữu ích để mở rộng độ phủ tải, tài nguyên và lịch thực thi, nhưng nên bổ sung cho ca có điều phối rõ ràng.
+Sending 10,000 requests does not guarantee a critical schedule occurred. Stress tests remain useful for load, resource, and schedule coverage, but should complement explicitly coordinated cases.
 
-## 13. Đưa kiểm thử vào CI và điều tra thất bại
+## 13. Integrating tests into CI and investigating failures
 
-Các ca có lịch kiểm soát nên chạy trong bộ integration test thường xuyên. Kịch bản nhiều instance hoặc fault injection phức tạp có thể nằm trong nhóm kiểm thử riêng với môi trường được chuẩn bị phù hợp.
+Controlled-schedule cases should run in the regular integration test suite. Multi-instance or complex fault-injection scenarios can live in a dedicated suite with properly provisioned environments.
 
-Khi thất bại, thu thập đủ thông tin để phân biệt ba nhóm:
+On failure, gather enough information to distinguish three categories:
 
-1. **Không tạo được lịch:** worker không đến hook, thiếu connection, fixture chưa commit.
-2. **Lịch đã tạo nhưng vi phạm hợp đồng:** cấp hai lượt, ghi sai phiên bản hoặc tác dụng phụ bị trùng.
-3. **Không hoàn tất được thao tác:** SQL timeout, deadlock, serialization failure vượt chính sách retry hoặc sự cố kết nối.
+1. **Schedule failed to form:** workers never reached hook, insufficient connections, uncommitted fixture.
+2. **Schedule formed but contract violated:** two uses granted, wrong version written, or duplicate side effects.
+3. **Operation failed to complete:** SQL timeout, deadlock, serialization failures exceeding retry policy, or connection drop.
 
-Thông tin chẩn đoán nên gồm:
+Diagnostic data should include:
 
-- Test name, coupon/order ID và correlation ID của từng yêu cầu.
-- Principal hoặc tenant định danh theo chính sách log của hệ thống.
-- Các mốc vào hook, mở cổng, bắt đầu cập nhật, commit hoặc rollback.
-- Isolation level, số lần retry, SQLState và loại timeout nếu có.
-- Kết quả từng Future, dữ liệu cuối và operation ID của tác dụng phụ.
+- Test name, coupon/order ID, and correlation ID of each request.
+- Principal or tenant identifiers per system logging policy.
+- Timestamps for entering hooks, opening gates, starting updates, committing, or rolling back.
+- Isolation level, retry counts, SQLState, and timeout types if any.
+- Each `Future` outcome, final data state, and side-effect operation IDs.
 
-Không log mật khẩu, token hoặc payload nhạy cảm chỉ để chẩn đoán race.
+Never log passwords, tokens, or sensitive payloads merely to diagnose races.
 
-Nếu cần thử nhiều lịch ngẫu nhiên, ghi seed và đầu vào đủ để tái hiện. Không tự động chạy lại đến khi xanh rồi bỏ qua một lần đã vi phạm bất biến.
+If running randomized schedules, record seeds and inputs sufficient for reproduction. Never auto-rerun until green and ignore an observed invariant violation.
 
-Một ca thất bại do deadlock cần được đọc cùng đồ thị khóa và thứ tự thực thi. Cần xác định lỗi nằm trong nghiệp vụ, chính sách retry hay chính hook kiểm thử trước khi thay đổi timeout.
+A deadlock failure must be inspected alongside lock graphs and execution order. Determine whether the bug lies in business logic, retry policy, or the test hook itself before changing timeouts.
 
-## 14. Thực hành mở rộng
+## 14. Extended practice
 
-### Bài tập 1: Bắt lỗi ghi đè giá trị cũ
+### Exercise 1: Catching stale-value overwrites
 
-Dùng lịch hai worker cùng đọc remaining = 1. So sánh hai cách cập nhật:
+Use the schedule where two workers both read `remaining = 1`. Compare two update approaches:
 
 ~~~sql
--- Cách A: ghi giá trị được tính từ lần đọc trước.
+-- Approach A: writes value computed from prior read.
 UPDATE coupon SET remaining = ? WHERE id = ?;
 
--- Cách B: quyết định trên điều kiện tại bước cập nhật.
+-- Approach B: decides via condition at the update step.
 UPDATE coupon
 SET remaining = remaining - 1
 WHERE id = ? AND remaining > 0;
 ~~~
 
-Giải thích vì sao constraint không âm có thể không bắt được lỗi của cách A, trong khi assertion đếm redemption có thể bắt được.
+Explain why a non-negative constraint may miss the bug in Approach A, whereas an assertion counting redemptions catches it.
 
-### Bài tập 2: Kiểm tra phê duyệt gắn với phiên bản
+### Exercise 2: Testing version-bound approval
 
-Thiết kế một test có A phê duyệt hoặc chốt hồ sơ phiên bản 7, B sửa thành phiên bản 8. Viết rõ điểm nào làm thao tác có hiệu lực, rồi chọn vị trí hook để thứ tự commit đúng với điều kiện cần kiểm tra.
+Design a test where A approves or finalizes dossier version 7 while B edits it to version 8. Specify clearly which point makes the operation effective, then choose hook placement so commit order matches the condition under test.
 
-Kết quả phải xác minh cả trạng thái, phiên bản được phê duyệt và số tác vụ thanh toán được tạo.
+Results must verify state, approved version, and number of payment tasks created.
 
-### Bài tập 3: Thay cơ chế bảo vệ
+### Exercise 3: Swapping the protection mechanism
 
-Giả sử bản sửa chuyển từ conditional UPDATE sang khóa dòng trước khi đọc.
+Suppose the fix switches from conditional `UPDATE` to locking the row before reading.
 
-Thiết kế lại lịch để A giữ khóa, B tranh chấp và A được mở cổng đúng lúc. Giữ nguyên bất biến đầu ra; thay phần điều phối phù hợp với vị trí khóa mới.
+Redesign the schedule so A holds the lock, B contends, and A is gated at the right moment. Keep output invariants identical; adjust coordination to match the new lock placement.
 
-### Bài tập 4: Mở rộng sang hai instance
+### Exercise 4: Scaling to two instances
 
-Gửi hai yêu cầu qua hai instance khác nhau nhưng dùng chung database kiểm thử. Chọn cơ chế điều phối kiểm thử có thể phối hợp qua tiến trình, rồi xác nhận test không dựa vào một khóa chỉ tồn tại trong JVM.
+Send two requests through two separate application instances sharing the test database. Choose a test coordination mechanism capable of coordinating across processes, and verify the test does not rely on an in-JVM lock.
 
-## 15. Điểm cần nhớ
+## 15. Key takeaways
 
-Một TOCTOU regression test có sức phát hiện cần bốn thành phần gắn với nhau: **bất biến rõ ràng, lịch thực thi có bằng chứng, kết quả sau commit và xác minh tác dụng phụ**.
+A TOCTOU regression test with strong detection power requires four linked elements: **explicit invariants, an evidenced execution schedule, post-commit outcomes, and side-effect verification**.
 
-Với ví dụ lượt dùng cuối, việc remaining vẫn bằng 0 không đủ. Phải kiểm tra chỉ một yêu cầu thực sự được cấp lợi ích và chỉ một redemption được lưu. Khi chuyển sang quyền, phê duyệt, giá hoặc state machine, hãy giữ cách làm đó: chỉ rõ dữ liệu nào có thể đổi giữa check và use, ép đúng thứ tự thay đổi, rồi xác minh hợp đồng nghiệp vụ tại điểm thao tác có hiệu lực.
-
+In the last-use example, `remaining` equaling 0 is insufficient. You must verify that only one request actually received the benefit and only one redemption was stored. When moving to permissions, approvals, pricing, or state machines, keep the same method: identify which facts can change between check and use, enforce the exact change ordering, and verify the business contract at the point where the operation takes effect.

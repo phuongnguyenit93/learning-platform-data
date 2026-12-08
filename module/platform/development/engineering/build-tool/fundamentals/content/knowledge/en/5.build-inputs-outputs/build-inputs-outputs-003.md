@@ -1,101 +1,101 @@
-# Đầu vào tường minh và đầu vào ẩn từ môi trường máy
+# Explicit Inputs and Hidden Inputs from the Machine Environment
 
-Một build task có thể được xem như một hàm biến đầu vào thành đầu ra. Nếu cùng một tập đầu vào được cung cấp, task nên tạo ra cùng một kết quả. Build tool dựa trên nguyên tắc này để biết khi nào có thể bỏ qua một task đã hoàn thành hoặc tái sử dụng kết quả từ build cache.
+A build task can be thought of as a function that transforms inputs into outputs. Given the same set of inputs, the task should produce the same result. Build tools rely on this principle to know when a completed task can be skipped or when results can be reused from the build cache.
 
-Vấn đề xuất hiện khi task đọc thêm dữ liệu từ môi trường máy mà cấu hình build không khai báo. Gradle có thể thấy các đầu vào đã khai báo vẫn giữ nguyên và kết luận task còn hợp lệ, trong khi kết quả thực tế đã phải thay đổi. Đây là lỗi do **đầu vào ẩn (hidden input)**. Hiểu và khai báo đúng đầu vào giúp build có thể dự đoán, chạy nhanh và cho kết quả nhất quán giữa máy cá nhân với CI.
+Problems arise when a task reads additional data from the machine environment that is not declared in the build configuration. Gradle may see that all declared inputs remain unchanged and conclude the task is still valid, while the actual output ought to have changed. This is a bug caused by a **hidden input**. Understanding and properly declaring inputs makes builds predictable, fast, and consistent between local machines and CI.
 
-## 1. Đầu vào và đầu ra quyết định trạng thái của task
+## 1. Inputs and Outputs Determine Task State
 
-### 1.1. Mô hình đầu vào và đầu ra
+### 1.1. The Input-Output Model
 
-Hãy hình dung một task tạo file cấu hình từ template:
+Imagine a task that generates a configuration file from a template:
 
 ```text
-Template + tên môi trường
+Template + environment name
              |
              v
       GenerateConfig
              |
              v
-       config.txt
+        config.txt
 ```
 
-Task có hai đầu vào: nội dung template và tên môi trường. Đầu ra là file `config.txt`. Có thể biểu diễn mối quan hệ này bằng công thức:
+The task has two inputs: the template content and the environment name. The output is `config.txt`. This relationship can be expressed as:
 
 \[
 \text{output} = f(\text{template}, \text{environment})
 \]
 
-Nếu template hoặc tên môi trường thay đổi, đầu ra có thể thay đổi. Nếu cả hai giữ nguyên và task có tính xác định, kết quả cũ vẫn có thể được sử dụng.
+If either the template or the environment name changes, the output can change. If both stay the same and the task is deterministic, the previous result can still be used.
 
-Trong Gradle, task cần mô tả các dữ liệu mà nó đọc và các file mà nó tạo ra. Những dữ liệu được mô tả trong task được gọi là **đầu vào tường minh (declared inputs)**. File hoặc thư mục được tạo và quản lý bởi task được khai báo là **đầu ra (outputs)**.
+In Gradle, a task must describe the data it reads and the files it creates. Data described on the task is called **declared inputs** (explicit inputs). Files or directories created and managed by the task are declared as **outputs**.
 
-### 1.2. Gradle dùng đầu vào và đầu ra để làm gì?
+### 1.2. What Does Gradle Use Inputs and Outputs For?
 
-Gradle chụp trạng thái đầu vào và đầu ra của task để quyết định có cần thực thi lại hay không. Khi một task có đầu vào và đầu ra đã khai báo, Gradle có thể so sánh trạng thái hiện tại với trạng thái của lần chạy trước:
+Gradle snapshots the state of a task's inputs and outputs to decide whether it needs to execute again. When a task has declared inputs and outputs, Gradle can compare the current state against the state from the previous run:
 
-- Nếu đầu vào không thay đổi và đầu ra vẫn tồn tại, task có thể được đánh dấu `UP-TO-DATE`.
-- Nếu đầu vào thay đổi hoặc đầu ra không còn hợp lệ, task cần được thực thi lại.
-- Nếu task được cấu hình để dùng build cache và các điều kiện cache được đáp ứng, Gradle có thể lấy lại đầu ra đã lưu thay vì thực thi task.
+- If inputs have not changed and outputs still exist, the task can be marked `UP-TO-DATE`.
+- If inputs have changed or outputs are no longer valid, the task needs to re-run.
+- If the task is configured to use the build cache and caching conditions are met, Gradle can fetch saved outputs instead of executing the task.
 
-Build cache dựa trên khóa được tính từ những yếu tố như implementation của task và trạng thái đầu vào đã chuẩn hóa. Khi tìm thấy kết quả tương ứng, Gradle có thể khôi phục các đầu ra đã lưu. Điều này đặc biệt hữu ích khi nhiều máy hoặc nhiều lần chạy build cần cùng một kết quả.
+The build cache relies on keys computed from factors such as the task implementation and normalized input state. When a matching entry is found, Gradle can restore the cached outputs. This is especially useful when multiple machines or multiple build runs require the same result.
 
-Điểm quan trọng là Gradle chỉ có thể theo dõi những dữ liệu mà task hoặc plugin khai báo, cùng các thông tin mà Gradle tự quản lý. Nó không tự động hiểu mọi thứ mà một đoạn mã tùy ý đọc từ hệ điều hành, thư mục cá nhân hay mạng Internet.
+Crucially, Gradle can only track data declared by tasks or plugins, along with information Gradle manages itself. It does not automatically know about everything arbitrary code reads from the operating system, user home directory, or the internet.
 
-## 2. Đầu vào tường minh trong Gradle
+## 2. Explicit Inputs in Gradle
 
-### 2.1. Khai báo các loại đầu vào
+### 2.1. Declaring Input Types
 
-Gradle cung cấp annotation để mô tả loại dữ liệu mà task sử dụng. Một số annotation thường gặp:
+Gradle provides annotations to describe the types of data a task uses. Common annotations include:
 
-| Annotation | Dữ liệu được mô tả | Ví dụ |
+| Annotation | Data described | Examples |
 |---|---|---|
-| `@Input` | Giá trị đơn hoặc giá trị cấu hình ảnh hưởng đến kết quả | Tên môi trường, chế độ xử lý, phiên bản định dạng |
-| `@InputFile` | Một file đầu vào | Template, schema, file cấu hình nguồn |
-| `@InputFiles` | Tập hợp file đầu vào | Nhiều file dữ liệu cần xử lý |
-| `@InputDirectory` | Một thư mục đầu vào | Thư mục chứa template hoặc tài nguyên nguồn |
-| `@Classpath` | Classpath dùng để chạy hoặc xử lý | Các thư viện cần cho một công cụ xử lý |
-| `@CompileClasspath` | Classpath phục vụ biên dịch | Các kiểu và API cần thiết khi biên dịch |
-| `@Nested` | Một đối tượng cấu hình lồng nhau có các thuộc tính đầu vào riêng | Nhóm tùy chọn xử lý |
-| `@Optional` | Đánh dấu một thuộc tính đầu vào có thể không được cung cấp | File cấu hình bổ sung tùy chọn |
+| `@Input` | Scalar value or configuration value affecting output | Environment name, processing mode, format version |
+| `@InputFile` | A single input file | Template, schema, source config file |
+| `@InputFiles` | A collection of input files | Multiple data files to process |
+| `@InputDirectory` | An input directory | Directory containing templates or source resources |
+| `@Classpath` | Classpath used for execution or processing | Libraries needed by a processing tool |
+| `@CompileClasspath` | Classpath used for compilation | Types and APIs needed at compile time |
+| `@Nested` | A nested configuration object with its own input properties | Group of processing options |
+| `@Optional` | Marks an input property that may not be provided | Optional supplemental config file |
 
-Các kiểu property như `Property<T>`, `RegularFileProperty`, `DirectoryProperty` và `ConfigurableFileCollection` giúp Gradle quản lý giá trị một cách lười (lazy), có thể kết hợp với provider và kiểm tra trạng thái phù hợp.
+Property types such as `Property<T>`, `RegularFileProperty`, `DirectoryProperty`, and `ConfigurableFileCollection` allow Gradle to manage values lazily, integrate with providers, and validate state appropriately.
 
-Với file đầu vào, cần cân nhắc cách Gradle nhận diện đường dẫn. `@PathSensitive` kết hợp với `PathSensitivity` xác định mức độ đường dẫn ảnh hưởng đến fingerprint:
+For file inputs, consider how Gradle identifies paths. `@PathSensitive` paired with `PathSensitivity` specifies how much of the path affects fingerprinting:
 
-- `ABSOLUTE`: cả đường dẫn tuyệt đối được tính đến.
-- `RELATIVE`: đường dẫn tương đối trong phạm vi được khai báo được tính đến, không phụ thuộc vào vị trí tuyệt đối của project.
-- `NAME_ONLY`: chỉ tên file được tính đến.
-- `NONE`: chỉ nội dung file được tính đến, đường dẫn không ảnh hưởng.
+- `ABSOLUTE`: the entire absolute path is taken into account.
+- `RELATIVE`: relative paths within the declared scope are taken into account, independent of the project's absolute location.
+- `NAME_ONLY`: only the file name is considered.
+- `NONE`: only file contents are considered; the path has no effect.
 
-Chọn mức phù hợp với cách task sử dụng file. Nếu task cần biết cấu trúc đường dẫn tương đối, không nên bỏ qua thông tin đường dẫn. Nếu chỉ xử lý nội dung file và vị trí file không có ý nghĩa, có thể dùng mức chuẩn hóa phù hợp để tăng khả năng tái sử dụng cache.
+Choose the level matching how the task uses the files. If the task depends on relative directory structure, do not ignore path information. If only file contents matter and file location has no significance, use an appropriate normalization level to increase cache reusability.
 
-Với classpath, nên dùng `@Classpath` hoặc `@CompileClasspath` khi đúng mục đích thay vì mô tả cả thư mục JAR như một tập file thông thường. Các annotation này cho phép Gradle chuẩn hóa classpath theo ngữ nghĩa của dependency và tránh làm mất tính tái sử dụng vì những khác biệt không ảnh hưởng đến kết quả.
+For classpaths, use `@Classpath` or `@CompileClasspath` where appropriate instead of modeling an entire directory of JARs as a plain file collection. These annotations allow Gradle to normalize classpaths according to dependency semantics and avoid invalidating cache reuse due to differences that do not affect the result.
 
-### 2.2. Khai báo đầu ra
+### 2.2. Declaring Outputs
 
-Đầu ra cũng phải được mô tả đầy đủ. Các annotation phổ biến gồm:
+Outputs must also be thoroughly described. Common annotations include:
 
-| Annotation | Ý nghĩa |
+| Annotation | Meaning |
 |---|---|
-| `@OutputFile` | Task tạo hoặc cập nhật một file |
-| `@OutputFiles` | Task tạo một tập hợp file |
-| `@OutputDirectory` | Task tạo hoặc quản lý một thư mục đầu ra |
+| `@OutputFile` | Task creates or updates a single file |
+| `@OutputFiles` | Task creates a collection of files |
+| `@OutputDirectory` | Task creates or manages an output directory |
 
-Đầu ra nên nằm trong thư mục `build/` của project nếu đó là artifact được tạo trong quá trình build. Khi chạy `clean`, Gradle có thể xóa các sản phẩm build trong thư mục này theo quy ước của plugin.
+Outputs should reside in the project's `build/` directory if they are artifacts generated during the build. When `clean` runs, Gradle can remove build products in this directory according to plugin conventions.
 
-Không khai báo nhầm file nguồn là output. Nếu một task vừa đọc vừa ghi đè lên cùng một file, cần xem xét lại thiết kế để tách dữ liệu đầu vào và đầu ra. Việc mô tả sai có thể làm Gradle tính trạng thái task không chính xác.
+Do not mistakenly declare a source file as an output. If a task both reads and overwrites the same file, reconsider the design to separate input data from output data. Misdescribing outputs can cause Gradle to compute task state incorrectly.
 
-### 2.3. Ví dụ: task tạo file từ template và tên môi trường
+### 2.3. Example: A Task Generating a File from a Template and Environment Name
 
-Giả sử dự án có file `src/descriptor.template`:
+Suppose a project has `src/descriptor.template`:
 
 ```text
 application.environment=${environment}
 application.name=sample-service
 ```
 
-Ta muốn tạo `build/generated/descriptor.txt`. Nội dung file phụ thuộc vào template và tên môi trường. Có thể khai báo một task như sau trong `build.gradle` (Groovy DSL):
+We want to generate `build/generated/descriptor.txt`. The file contents depend on the template and the environment name. You can declare a task in `build.gradle` (Groovy DSL) as follows:
 
 ```groovy
 import org.gradle.api.DefaultTask
@@ -148,111 +148,111 @@ tasks.register('generateDescriptor', GenerateDescriptor) {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `targetEnvironment` là đầu vào dạng giá trị, được đánh dấu `@Input`.
-- `templateFile` là file đầu vào, được đánh dấu `@InputFile`.
-- `outputFile` là file đầu ra, được đánh dấu `@OutputFile`.
-- `@PathSensitive(PathSensitivity.RELATIVE)` cho biết đường dẫn template được xét theo vị trí tương đối, giúp kết quả không phụ thuộc vào đường dẫn tuyệt đối của thư mục checkout.
-- `@CacheableTask` cho phép task tham gia build cache. Điều này chỉ đúng vì task được thiết kế để tạo kết quả xác định từ những đầu vào đã khai báo.
+- `targetEnvironment` is a scalar input annotated with `@Input`.
+- `templateFile` is an input file annotated with `@InputFile`.
+- `outputFile` is an output file annotated with `@OutputFile`.
+- `@PathSensitive(PathSensitivity.RELATIVE)` specifies that the template path is evaluated by relative location, ensuring the result does not depend on the absolute checkout directory.
+- `@CacheableTask` allows the task to participate in the build cache. This is valid only because the task is designed to produce deterministic output from its declared inputs.
 
-Có thể chạy task với môi trường mặc định:
+You can run the task with the default environment:
 
 ```bash
 ./gradlew generateDescriptor
 ```
 
-Hoặc truyền một giá trị khác bằng Gradle project property:
+Or pass a different value via a Gradle project property:
 
 ```bash
 ./gradlew generateDescriptor -PtargetEnv=staging
 ```
 
-Khi `targetEnv` thay đổi từ `dev` sang `staging`, giá trị `@Input` thay đổi. Gradle nhận ra task có đầu vào mới và tạo lại file đầu ra tương ứng.
+When `targetEnv` changes from `dev` to `staging`, the `@Input` value changes. Gradle detects that the task has a new input and regenerates the output file accordingly.
 
-## 3. Đầu vào ẩn từ môi trường máy
+## 3. Hidden Inputs from the Machine Environment
 
-### 3.1. Đầu vào ẩn là gì?
+### 3.1. What Is a Hidden Input?
 
-Đầu vào ẩn là dữ liệu mà task thực sự sử dụng nhưng không được khai báo trong mô hình đầu vào của task. Dữ liệu đó có thể nằm ngoài project hoặc đến từ trạng thái hiện tại của máy.
+A hidden input is data that a task actually uses but does not declare in the task's input model. That data may reside outside the project or come from the current state of the machine.
 
-Ví dụ, task đọc biến môi trường trực tiếp:
+For example, a task reads an environment variable directly:
 
 ```groovy
 @TaskAction
 void generate() {
     String environment = System.getenv('APP_ENV') ?: 'dev'
-    // Dùng environment để tạo file đầu ra
+    // Use environment to generate the output file
 }
 ```
 
-Gradle nhìn thấy mã nguồn task, nhưng nếu `APP_ENV` không được biểu diễn thành một thuộc tính `@Input`, trạng thái biến môi trường không trở thành đầu vào được khai báo của task. Khi giá trị biến môi trường thay đổi, Gradle có thể vẫn thấy các đầu vào đã khai báo không đổi và đánh dấu task `UP-TO-DATE`, hoặc tìm thấy một cache entry được tạo từ giá trị môi trường trước đó.
+Gradle sees the task code, yet if `APP_ENV` is not represented as an `@Input` property, the state of the environment variable does not become a declared task input. When the environment variable changes, Gradle may still see unchanged declared inputs and mark the task `UP-TO-DATE`, or find a cache entry produced under a previous environment value.
 
-Đây là lý do một task có thể cho kết quả đúng trên máy lập trình viên nhưng sai trên CI, hoặc đúng ở lần chạy đầu rồi giữ kết quả cũ sau khi môi trường thay đổi.
+This is why a task can work locally on a developer's machine yet fail on CI, or succeed on the first run and keep stale output after the environment changes.
 
-### 3.2. Những nguồn đầu vào ẩn thường gặp
+### 3.2. Common Sources of Hidden Inputs
 
-| Nguồn dữ liệu | Ví dụ | Rủi ro nếu không được khai báo |
+| Data source | Examples | Risk if undeclared |
 |---|---|---|
-| Biến môi trường | `APP_ENV`, `LANG`, `PATH`, `JAVA_HOME` | Kết quả phụ thuộc vào cấu hình shell hoặc máy chạy |
-| System property | `user.timezone`, `file.encoding`, thuộc tính truyền bằng `-D` | Cùng mã nguồn nhưng kết quả khác giữa các lần chạy |
-| Thời gian hệ thống | `new Date()`, `Instant.now()` | Nội dung file thay đổi theo thời điểm thực thi |
-| Locale và timezone | `Locale.getDefault()`, `TimeZone.getDefault()` | Định dạng số, ngày tháng hoặc văn bản khác nhau |
-| Hệ điều hành và kiến trúc | Windows/Linux, x86_64/ARM64 | Đường dẫn, lệnh và kết quả phụ thuộc nền tảng |
-| Công cụ cài trên máy | JDK, Node.js, compiler hoặc CLI lấy từ `PATH` | Phiên bản công cụ khác nhau làm thay đổi đầu ra |
-| Thư mục người dùng | `user.home`, file trong thư mục home | Build phụ thuộc vào cấu hình riêng của tài khoản |
-| Thư mục làm việc | `user.dir`, đường dẫn checkout | Kết quả hoặc cache phụ thuộc vị trí project |
-| Dữ liệu bên ngoài | HTTP API, database, file nằm ngoài project | Nội dung có thể thay đổi mà fingerprint không đổi |
-| Trạng thái Git | Branch, commit id, tag | Artifact thay đổi theo trạng thái repository |
-| Số ngẫu nhiên | `Random`, UUID ngẫu nhiên | Cùng đầu vào nhưng tạo ra đầu ra khác nhau |
+| Environment variables | `APP_ENV`, `LANG`, `PATH`, `JAVA_HOME` | Output depends on shell or runner machine configuration |
+| System properties | `user.timezone`, `file.encoding`, properties passed via `-D` | Same source produces different results across runs |
+| System time | `new Date()`, `Instant.now()` | File content changes depending on execution timestamp |
+| Locale and timezone | `Locale.getDefault()`, `TimeZone.getDefault()` | Number, date, or text formatting differs |
+| OS and architecture | Windows/Linux, x86_64/ARM64 | Paths, commands, and results depend on platform |
+| Machine-installed tools | JDK, Node.js, compilers, or CLIs resolved via `PATH` | Different tool versions alter the output |
+| User home directory | `user.home`, files in home directory | Build depends on user-specific account settings |
+| Working directory | `user.dir`, checkout path | Results or cache depend on project directory location |
+| External data | HTTP APIs, databases, files outside project | Content can change while fingerprint stays unchanged |
+| Git state | Branch, commit id, tag | Artifacts vary with repository state |
+| Random numbers | `Random`, random UUIDs | Same inputs yield different outputs |
 
-Danh sách này không có nghĩa mọi task đều phải khai báo lại tất cả các giá trị trên. Plugin hoặc task tích hợp có thể đã mô hình hóa một số đầu vào, ví dụ Java compile task quản lý compiler và classpath theo cấu hình toolchain. Chỉ cần bổ sung những dữ liệu mà logic riêng của task thực sự sử dụng và chưa được Gradle theo dõi.
+This list does not mean every task must redeclare all of the values above. Built-in plugins or tasks may already model certain inputs—for instance, Java compile tasks manage the compiler and classpath according to toolchain configuration. You only need to declare data that your task's own logic actually uses and that Gradle does not already track.
 
-### 3.3. Vì sao đầu vào ẩn gây lỗi `UP-TO-DATE`?
+### 3.3. Why Do Hidden Inputs Cause `UP-TO-DATE` Bugs?
 
-Giả sử task tạo file chứa tên môi trường bằng cách đọc `APP_ENV` trực tiếp trong action:
+Suppose a task generates a file containing the environment name by reading `APP_ENV` directly in the action:
 
 ```text
-Lần chạy thứ nhất:
+First run:
 APP_ENV=dev
-Đầu vào được khai báo: template-v1
-Đầu ra: environment=dev
+Declared input: template-v1
+Output: environment=dev
 
-Lần chạy thứ hai:
+Second run:
 APP_ENV=prod
-Đầu vào được khai báo: template-v1
-Đầu ra đúng cần có: environment=prod
+Declared input: template-v1
+Expected output: environment=prod
 ```
 
-Vì `APP_ENV` bị bỏ sót, Gradle chỉ nhìn thấy `template-v1` vẫn giữ nguyên và file đầu ra trước đó vẫn tồn tại. Task có thể bị bỏ qua, để lại nội dung `environment=dev` dù lần chạy hiện tại yêu cầu `prod`.
+Because `APP_ENV` was omitted, Gradle sees only that `template-v1` is unchanged and the previous output file still exists. The task may be skipped, leaving `environment=dev` even though the current run requires `prod`.
 
-Vấn đề nghiêm trọng hơn khi dùng build cache. Nếu cache key không chứa dữ liệu ảnh hưởng đến kết quả, hai môi trường khác nhau có thể dùng chung một cache entry. Gradle có thể khôi phục đầu ra đã tạo trong môi trường trước, dù đầu ra đó không phù hợp với môi trường hiện tại.
+The problem becomes worse with the build cache. If the cache key omits data affecting the result, two different environments can share the same cache entry. Gradle may restore output produced in a previous environment even though that output is wrong for the current environment.
 
-Một task có đầu vào khai báo đầy đủ cần bảo đảm quan hệ sau:
+A task with fully declared inputs should maintain the following relationship:
 
 ```text
-Mọi dữ liệu ảnh hưởng đến kết quả
+All data affecting the result
               |
               v
-      Được mô hình hóa thành input
+      Modeled as inputs
               |
               v
-       Task input fingerprint
+     Task input fingerprint
               |
               v
-       UP-TO-DATE / cache
+      UP-TO-DATE / cache
               |
               v
-      Đầu ra đúng với đầu vào hiện tại
+Output matches current inputs
 ```
 
-## 4. Đưa dữ liệu môi trường vào mô hình đầu vào
+## 4. Bringing Environment Data into the Input Model
 
-### 4.1. Dùng Provider thay vì đọc trực tiếp trong task action
+### 4.1. Use Providers Instead of Reading Directly in the Task Action
 
-Gradle cung cấp `ProviderFactory` để lấy giá trị từ project property, system property và biến môi trường. Ta có thể gắn provider vào một property được đánh dấu `@Input`.
+Gradle provides `ProviderFactory` to read values from project properties, system properties, and environment variables. You can wire a provider to a property annotated with `@Input`.
 
-Ví dụ, nếu CI cung cấp `APP_ENV`, có thể cấu hình:
+For example, if CI supplies `APP_ENV`, you can configure:
 
 ```groovy
 tasks.register('generateDescriptor', GenerateDescriptor) {
@@ -268,47 +268,47 @@ tasks.register('generateDescriptor', GenerateDescriptor) {
 }
 ```
 
-Ở đây, biến môi trường được chuyển thành giá trị của `targetEnvironment`. Vì property có `@Input`, giá trị được Gradle theo dõi như một phần của trạng thái task. Nếu `APP_ENV` thay đổi, Gradle có thể phát hiện thay đổi đó.
+Here, the environment variable is wired to the value of `targetEnvironment`. Because the property has `@Input`, its value is tracked by Gradle as part of the task's state. If `APP_ENV` changes, Gradle can detect the change.
 
-Một số nguồn giá trị thường dùng:
+Common value sources:
 
 ```groovy
 // Gradle project property: -PtargetEnv=staging
 providers.gradleProperty('targetEnv')
 
-// Biến môi trường của tiến trình
+// Process environment variable
 providers.environmentVariable('APP_ENV')
 
 // JVM system property: -Duser.timezone=UTC
 providers.systemProperty('user.timezone')
 ```
 
-Có thể dùng `orElse(...)` để đặt giá trị mặc định. Hãy chọn mặc định có ý nghĩa và thống nhất giữa local với CI; không nên âm thầm dùng một giá trị mặc định khiến build tạo nhầm cấu hình triển khai.
+You can use `orElse(...)` to provide a default value. Choose meaningful defaults that are consistent between local and CI builds; avoid silently falling back to a default that causes the build to generate the wrong deployment configuration.
 
-### 4.2. Dùng Gradle property cho cấu hình build
+### 4.2. Use Gradle Properties for Build Configuration
 
-Với giá trị cấu hình không bí mật, Gradle project property thường là một lựa chọn dễ kiểm soát. Giá trị có thể đến từ `gradle.properties`, tham số `-P` hoặc cơ chế cấu hình của CI.
+For non-secret configuration values, Gradle project properties are often an easy-to-control choice. Values can come from `gradle.properties`, `-P` flags, or CI configuration mechanisms.
 
-Ví dụ:
+Example:
 
 ```properties
 # gradle.properties
 targetEnv=dev
 ```
 
-Trong CI, có thể ghi đè bằng lệnh:
+In CI, you can override it on the command line:
 
 ```bash
 ./gradlew generateDescriptor -PtargetEnv=staging
 ```
 
-Lợi ích là lệnh build cho thấy rõ cấu hình nào được sử dụng. Khi cần điều tra một artifact, nhóm có thể kiểm tra tham số build thay vì suy đoán giá trị ẩn từ shell của máy.
+The advantage is that the build command clearly shows which configuration was used. When investigating an artifact, the team can inspect the build parameters instead of guessing hidden values from a machine's shell.
 
-### 4.3. Cố định toolchain và phiên bản công cụ
+### 4.3. Pin Toolchains and Tool Versions
 
-Nếu task phụ thuộc vào JDK, compiler hoặc một công cụ ngoài, hãy dùng cơ chế toolchain hoặc plugin phù hợp để chọn công cụ một cách có chủ đích.
+If a task depends on a JDK, compiler, or external tool, use appropriate toolchain or plugin mechanisms to select the tool deliberately.
 
-Ví dụ cấu hình Java toolchain:
+Example Java toolchain configuration:
 
 ```groovy
 java {
@@ -318,108 +318,108 @@ java {
 }
 ```
 
-Toolchain giúp Gradle lựa chọn JDK theo phiên bản yêu cầu thay vì phụ thuộc hoàn toàn vào `JAVA_HOME` hoặc JDK mặc định của shell. Các task Java tích hợp có thể sử dụng thông tin toolchain để quản lý đầu vào compiler. Với task tự viết gọi một chương trình bên ngoài, cần xem xét cách khai báo executable, phiên bản và các tham số có ảnh hưởng đến kết quả.
+Toolchains allow Gradle to choose a JDK by requested version instead of relying completely on `JAVA_HOME` or the shell's default JDK. Built-in Java tasks can use toolchain information to manage compiler inputs. For custom tasks invoking an external program, carefully consider how to declare the executable, version, and arguments that affect the result.
 
-Không nên chỉ ghi nhận đường dẫn `PATH` rồi cho rằng đã khóa được phiên bản công cụ. Hai máy có thể có cùng tên lệnh nhưng thực thi hai phiên bản binary khác nhau. Nếu phiên bản công cụ ảnh hưởng đến artifact, hãy quản lý phiên bản công cụ bằng toolchain, plugin hoặc một dependency có thể xác định và kiểm tra được.
+Do not merely record a `PATH` entry and assume the tool version is pinned. Two machines can share the same command name while executing different binary versions. If a tool version affects the artifact, manage the tool version using a toolchain, plugin, or identifiable, verifiable dependency.
 
-### 4.4. Xử lý thời gian, locale và số ngẫu nhiên
+### 4.4. Handling Time, Locale, and Random Numbers
 
-Một task tạo tài liệu có timestamp hiện tại sẽ cho kết quả khác nhau ở mỗi lần chạy. Có ba cách tiếp cận tùy mục đích:
+A task that embeds the current timestamp into a generated document will produce a different output on every run. There are three approaches depending on the goal:
 
-- Nếu timestamp không cần thiết, bỏ nó khỏi artifact để kết quả có thể tái lập.
-- Nếu timestamp phải được giữ lại, truyền nó thành một `@Input` rõ ràng, chẳng hạn một mốc thời gian do CI cung cấp. Khi giá trị thay đổi, task sẽ được xem là có đầu vào mới.
-- Nếu cần một build tái lập từ cùng một mã nguồn, dùng một nguồn thời gian cố định được quản lý trong quy trình phát hành, thay vì đọc đồng hồ máy ở bên trong task.
+- If the timestamp is unnecessary, omit it from the artifact so the output can be reproducible.
+- If the timestamp must be preserved, pass it as an explicit `@Input`, such as a release timestamp supplied by CI. When the value changes, the task is treated as having a new input.
+- If a reproducible build from the same source code is required, use a fixed time source managed in the release process instead of reading the machine clock inside the task.
 
-Locale và timezone cũng nên được cố định nếu định dạng đầu ra phải nhất quán. Với số ngẫu nhiên, truyền seed thành `@Input` để cùng seed tạo cùng chuỗi kết quả. Nếu mỗi lần chạy cần kết quả mới, task phải thể hiện rõ tính chất đó và không giả vờ rằng đầu ra có thể tái sử dụng từ cache cũ.
+Locale and timezone should also be pinned if output formatting must remain consistent. For random numbers, pass the seed as an `@Input` so the same seed yields the same sequence. If every run requires fresh results, the task must reflect that nature explicitly and not pretend its output can be reused from a prior cache entry.
 
-### 4.5. File bên ngoài project và dữ liệu từ mạng
+### 4.5. Files Outside the Project and Network Data
 
-Nếu task đọc file ở ngoài thư mục project, file đó vẫn là đầu vào dù không nằm trong `src/`. Hãy khai báo file bằng `@InputFile` hoặc `@InputFiles` và cung cấp đúng đường dẫn. Cần cân nhắc path sensitivity để fingerprint phản ánh chính xác ý nghĩa của đường dẫn.
+If a task reads files outside the project directory, those files are still inputs even though they are not inside `src/`. Declare them using `@InputFile` or `@InputFiles` and provide the appropriate path. Consider path sensitivity so the fingerprint accurately reflects the path's significance.
 
-Với dữ liệu lấy từ HTTP API hoặc database, nội dung phản hồi có thể thay đổi dù URL và mã nguồn không đổi. Có thể tách quy trình thành hai phần:
+For data fetched from an HTTP API or database, response contents can change even when the URL and source code do not change. You can split the workflow into two parts:
 
-1. Một bước lấy dữ liệu có phiên bản hoặc checksum xác định, lưu thành file đầu vào.
-2. Một task xử lý file đã lấy, khai báo file đó là input và tạo đầu ra xác định.
+1. A step that fetches data with an explicit version or checksum and saves it as an input file.
+2. A task that processes the fetched file, declares that file as an input, and produces deterministic output.
 
-Cách này giúp phần xử lý dữ liệu có thể dùng incremental build và build cache. Nếu task trực tiếp truy vấn một dịch vụ luôn thay đổi, hãy coi đó là một thao tác bên ngoài có trạng thái riêng, không mặc định rằng nó là task thuần có thể cache an toàn.
+This approach allows the data-processing step to leverage incremental builds and the build cache. If a task directly queries a continuously changing service, treat it as an external stateful operation rather than assuming it is a pure task safe to cache.
 
-## 5. Những trường hợp không nên cache hoặc đánh dấu `UP-TO-DATE`
+## 5. Cases That Should Not Be Cached or Marked `UP-TO-DATE`
 
-Không phải mọi task đều tạo ra kết quả thuần từ các file và property. Một số task gửi thông báo, triển khai ứng dụng, cập nhật database, phát hành artifact hoặc thay đổi trạng thái của hệ thống bên ngoài. Những thao tác này có tác dụng phụ mà Gradle không thể khôi phục chỉ bằng cách sao chép một thư mục output.
+Not every task produces pure results solely from files and properties. Some tasks send notifications, deploy applications, update databases, publish artifacts, or mutate external system state. These operations have side effects that Gradle cannot replay simply by copying an output directory.
 
-Với task có tác dụng phụ:
+For tasks with side effects:
 
-- Không đánh dấu task là cacheable nếu việc khôi phục file đầu ra không tái tạo được tác dụng phụ.
-- Nếu thao tác cần được thực hiện mỗi lần được gọi, có thể tắt kiểm tra up-to-date bằng `outputs.upToDateWhen { false }`.
-- Tách việc tạo artifact xác định khỏi việc triển khai hoặc gửi dữ liệu ra ngoài.
-- Chỉ thực hiện thao tác bên ngoài khi người dùng hoặc pipeline yêu cầu rõ ràng.
+- Do not mark the task as cacheable if restoring output files does not reproduce the side effect.
+- If the operation must execute whenever invoked, disable up-to-date checks with `outputs.upToDateWhen { false }`.
+- Separate deterministic artifact creation from deployment or external transmission.
+- Execute external operations only when explicitly requested by the user or pipeline.
 
-Ví dụ, task tạo JAR là một ứng viên phù hợp cho incremental build và build cache khi đầu vào được khai báo đầy đủ. Task triển khai JAR lên máy chủ cần được xem là thao tác có tác dụng phụ; chỉ khôi phục một file log từ cache không thể thay thế việc triển khai thật.
+For example, a task that packages a JAR is a suitable candidate for incremental builds and the build cache when all inputs are declared. A task that deploys the JAR to a server must be treated as an operation with side effects; restoring a log file from cache is no substitute for actually deploying.
 
-### 5.1. Không dùng `@Internal` để che một đầu vào ảnh hưởng đến kết quả
+### 5.1. Do Not Use `@Internal` to Hide an Input That Affects Results
 
-`@Internal` dùng cho thuộc tính không tham gia vào fingerprint đầu vào/đầu ra của task. Nếu một giá trị thực sự ảnh hưởng đến nội dung được tạo ra, đánh dấu nó là `@Internal` sẽ làm mất thông tin mà Gradle cần để kiểm tra tính hợp lệ của đầu ra.
+`@Internal` is for properties that do not participate in a task's input/output fingerprint. If a value genuinely affects the generated content, marking it `@Internal` strips Gradle of the information needed to verify output validity.
 
-Ví dụ, nếu `targetEnvironment` quyết định nội dung file, nó phải được mô hình hóa như `@Input`. Không nên đánh dấu `@Internal` chỉ để tránh task chạy lại.
+For example, if `targetEnvironment` determines file content, it must be modeled as `@Input`. Do not mark it `@Internal` merely to avoid re-running the task.
 
-Thông tin bí mật như token hoặc mật khẩu cần được xử lý riêng. Không ghi bí mật vào file đầu ra, log hay artifact có thể chia sẻ. Nếu bí mật chỉ dùng để xác thực một thao tác bên ngoài và không làm thay đổi nội dung artifact, có thể thiết kế bước xác thực/triển khai riêng, không cache và không đánh dấu up-to-date. Nếu giá trị bí mật thực sự quyết định nội dung đầu ra, cần xem lại thiết kế dữ liệu và bảo mật trước khi biến nó thành một input được fingerprint hoặc lưu trong cache.
+Sensitive information such as tokens or passwords requires special handling. Never write secrets into output files, logs, or shareable artifacts. If a secret is only used to authenticate an external operation and does not alter artifact contents, design a separate authentication/deployment step that is uncached and not marked up-to-date. If a secret value genuinely determines output contents, revisit the data and security design before turning it into a fingerprinted or cached input.
 
-## 6. Phân biệt đầu vào do task tự khai báo và đầu vào plugin đã quản lý
+## 6. Distinguishing Task-Declared Inputs from Plugin-Managed Inputs
 
-Không cần tự viết lại mọi chi tiết môi trường vào từng task. Các plugin Gradle chuẩn đã mô hình hóa nhiều thông tin cần thiết. Chẳng hạn:
+You do not need to manually rewrite every environmental detail into every task. Standard Gradle plugins already model much of the necessary information. For example:
 
-- Java compile task quản lý source files, compile classpath, compiler options và thông tin compiler/toolchain theo cấu hình tương ứng.
-- Task xử lý resource quản lý tập resource và các quy tắc lọc được cấu hình.
-- Dependency configurations quản lý các artifact được phân giải từ repository.
-- Các task do plugin cung cấp có thể đã khai báo output directory hoặc output file.
+- The Java compile task manages source files, compile classpath, compiler options, and compiler/toolchain information according to its configuration.
+- Resource processing tasks manage resource collections and configured filtering rules.
+- Dependency configurations manage artifacts resolved from repositories.
+- Plugin-provided tasks may already declare output directories or output files.
 
-Khi dùng task có sẵn, hãy đọc tài liệu của task và plugin trước khi bổ sung input hoặc output. Khi viết task riêng, hãy liệt kê mọi dữ liệu mà action thực sự đọc. Tránh khai báo dư thừa những giá trị không ảnh hưởng đến kết quả vì chúng làm task chạy lại không cần thiết và giảm khả năng dùng chung cache.
+When using built-in tasks, read the task and plugin documentation before adding extra inputs or outputs. When writing custom tasks, list all data that the action actually reads. Avoid declaring extraneous values that do not affect the output, as they cause unnecessary task re-runs and reduce cache sharing.
 
-## 7. Điều tra một task có đầu vào ẩn
+## 7. Investigating a Task with Hidden Inputs
 
-Khi thấy task không chạy lại dù kết quả đáng lẽ phải thay đổi, hoặc máy CI nhận được output khác máy cá nhân, hãy điều tra theo thứ tự:
+When you observe a task failing to re-run even though results should have changed, or CI receiving different outputs than a local machine, investigate in order:
 
-1. Xác định task tạo ra file hoặc tác dụng phụ đang gặp vấn đề.
-2. Kiểm tra task khai báo những input và output nào.
-3. Tìm trong task action và các hàm được gọi xem có đọc `System.getenv`, `System.getProperty`, thời gian hệ thống, locale, file ngoài project, trạng thái Git hoặc dữ liệu mạng không.
-4. Xác định plugin có tự quản lý dữ liệu đó hay chưa.
-5. Nếu dữ liệu ảnh hưởng đến output và chưa được quản lý, chuyển nó thành property có annotation phù hợp hoặc thiết kế lại task để loại bỏ sự phụ thuộc.
-6. Chạy lại task và kiểm tra output khi giá trị input thay đổi.
+1. Identify the task producing the problematic file or side effect.
+2. Check which inputs and outputs the task declares.
+3. Search inside the task action and called functions for reads of `System.getenv`, `System.getProperty`, system time, locale, external files, Git state, or network data.
+4. Determine whether a plugin already manages that data.
+5. If the data affects output and is unmanaged, turn it into an appropriately annotated property or redesign the task to remove the dependency.
+6. Re-run the task and verify the output when the input value changes.
 
-Một số lệnh hỗ trợ điều tra:
+Commands that assist investigation:
 
 ```bash
-# Hiển thị thông tin chi tiết về các task
+# Show detailed information about tasks
 ./gradlew generateDescriptor --info
 
-# Bắt buộc chạy lại task để so sánh hành vi
+# Force tasks to re-run to compare behavior
 ./gradlew generateDescriptor --rerun-tasks
 
-# Tắt build cache trong một lần chạy để khoanh vùng vấn đề cache
+# Disable the build cache for one run to isolate cache issues
 ./gradlew generateDescriptor --no-build-cache
 
-# Xóa đầu ra build rồi tạo lại
+# Delete build outputs and regenerate
 ./gradlew clean generateDescriptor
 ```
 
-`--rerun-tasks` và `--no-build-cache` là công cụ chẩn đoán. Chúng có thể giúp xác nhận rằng kết quả cũ đến từ trạng thái up-to-date hoặc cache, nhưng không sửa được mô hình input bị thiếu. Sau khi điều tra, cần sửa khai báo đầu vào hoặc cách task lấy dữ liệu.
+`--rerun-tasks` and `--no-build-cache` are diagnostic tools. They help confirm that stale results came from up-to-date state or cache, but they do not fix a missing input model. After diagnosing, fix the input declarations or how the task obtains its data.
 
-## 8. Nguyên tắc xây dựng task có thể tái lập
+## 8. Principles for Writing Reproducible Tasks
 
-Một task tốt nên tuân theo các nguyên tắc sau:
+A well-designed task should follow these principles:
 
-- **Khai báo mọi dữ liệu ảnh hưởng đến kết quả.** Giá trị, file, classpath và cấu hình môi trường phải được mô hình hóa rõ ràng nếu task sử dụng chúng.
-- **Khai báo đầy đủ đầu ra.** Gradle cần biết task tạo file hoặc thư mục nào để quản lý trạng thái và dọn dẹp.
-- **Giữ action xác định.** Cùng một tập input nên tạo cùng một output. Tránh đọc đồng hồ, số ngẫu nhiên hoặc dịch vụ thay đổi liên tục nếu không có chủ đích.
-- **Quản lý công cụ.** Cố định JDK/toolchain và phiên bản công cụ ngoài khi chúng ảnh hưởng đến artifact.
-- **Chọn quy tắc chuẩn hóa file phù hợp.** Đường dẫn tuyệt đối, tương đối hay chỉ nội dung file chỉ nên được tính đến theo đúng ý nghĩa của input.
-- **Tách tác vụ có tác dụng phụ.** Tạo artifact và triển khai artifact là hai công việc có đặc tính khác nhau.
-- **Không cache dữ liệu nhạy cảm.** Bí mật không nên trở thành nội dung của artifact hoặc được phát tán qua build cache.
-- **Kiểm tra trên CI.** Dùng cùng phiên bản công cụ và cùng quy tắc cấu hình để phát hiện sự phụ thuộc vào máy cá nhân.
+- **Declare everything affecting the output.** Values, files, classpaths, and environment settings must be modeled explicitly if the task uses them.
+- **Declare all outputs.** Gradle needs to know which files or directories the task creates to manage state and cleanup.
+- **Keep actions deterministic.** The same set of inputs should yield the same outputs. Avoid reading the clock, random numbers, or mutable services unless intentional.
+- **Manage tooling.** Pin JDK/toolchains and external tool versions when they affect artifacts.
+- **Choose appropriate file normalization rules.** Absolute paths, relative paths, or file contents alone should be considered according to the input's actual semantics.
+- **Separate side-effecting operations.** Creating an artifact and deploying an artifact are two tasks with different characteristics.
+- **Do not cache sensitive data.** Secrets should never become artifact contents or be distributed via the build cache.
+- **Verify on CI.** Use the same tool versions and configuration rules to catch dependencies on local developer machines.
 
-## 9. Bài tập tình huống
+## 9. Case Study Exercise
 
-Một task `generateVersionInfo` tạo file `build/generated/version.txt`. Trong action, task đọc:
+A `generateVersionInfo` task creates `build/generated/version.txt`. Inside its action, the task reads:
 
 ```groovy
 String branch = 'git branch --show-current'.execute().text.trim()
@@ -427,15 +427,15 @@ String user = System.getProperty('user.name')
 String timestamp = new Date().toString()
 ```
 
-Sau đó ghi ba giá trị này vào file. Hãy phân tích:
+It then writes these three values to the file. Analyze:
 
-1. Những dữ liệu nào là đầu vào thực sự của task?
-2. Dữ liệu nào có thể thay đổi giữa hai máy dù mã nguồn giống nhau?
-3. Nếu branch thay đổi nhưng task vẫn được đánh dấu `UP-TO-DATE`, nguyên nhân có thể là gì?
-4. Nếu timestamp thay đổi ở mọi lần chạy, task có thể tận dụng up-to-date check và build cache hiệu quả không?
-5. Có thể thay `user.name` bằng một thuộc tính cấu hình tường minh không?
-6. Nếu file này chỉ phục vụ hiển thị thông tin build, có nên đưa tên người dùng cá nhân vào artifact phân phối không?
+1. Which data items are actual inputs to the task?
+2. Which data items can vary between two machines even with identical source code?
+3. If the branch changes yet the task is still marked `UP-TO-DATE`, what could be the cause?
+4. If the timestamp changes on every run, can the task use up-to-date checks and the build cache effectively?
+5. Can `user.name` be replaced with an explicit configuration property?
+6. If this file is only for displaying build metadata, should a personal username be included in a distributed artifact?
 
-Một hướng thiết kế tốt là xác định rõ giá trị nào thực sự cần xuất hiện trong artifact. Branch hoặc commit id có thể được cung cấp từ CI dưới dạng project property hoặc biến môi trường rồi đưa vào `@Input`. Timestamp có thể lấy từ một mốc phát hành cố định nếu cần build tái lập. Tên người dùng cá nhân thường không cần thiết trong artifact và nên được loại bỏ.
+A good design direction is to identify clearly which values actually belong in the artifact. Branch or commit ID can be supplied by CI as a project property or environment variable and wired into an `@Input`. Timestamps can come from a fixed release timestamp if reproducible builds are needed. Personal usernames are usually unnecessary in artifacts and should be removed.
 
-Khi đọc hoặc viết một Gradle task, hãy thử diễn đạt nó thành câu: “Task này đọc những dữ liệu nào, tạo ra những file nào, và có phụ thuộc vào trạng thái bên ngoài nào?”. Nếu có dữ liệu ảnh hưởng đến kết quả nhưng không thể chỉ ra nơi nó được khai báo, đó là dấu hiệu cần xem lại mô hình input/output trước khi bật incremental build hoặc build cache.
+When reading or writing a Gradle task, try stating it as a sentence: "Which data does this task read, which files does it produce, and what external state does it depend on?" If something affects the result yet you cannot point to where it is declared, that is a sign to revisit the input/output model before enabling incremental builds or the build cache.

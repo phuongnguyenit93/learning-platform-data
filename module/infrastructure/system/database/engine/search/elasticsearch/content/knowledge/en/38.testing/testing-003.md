@@ -1,54 +1,54 @@
-# Kiểm thử CRUD, mapping, pipeline và optimistic concurrency
+# Testing CRUD, Mapping, Pipelines, and Optimistic Concurrency
 
-Một luồng ghi Elasticsearch có thể trả HTTP thành công nhưng vẫn tạo document sai mapping, chạy ingest pipeline không đúng thứ tự, làm mất cập nhật đồng thời hoặc chưa hiển thị kết quả trong search. Vì vậy, kiểm thử cần xác nhận cả request, trạng thái document, mapping, kết quả pipeline và hành vi khi có xung đột.
+An Elasticsearch write flow can return a successful HTTP status yet still create a document with the wrong mapping, execute an ingest pipeline in the wrong order, lose concurrent updates, or fail to make results visible in search. Therefore, testing must verify the request, document state, mapping, pipeline output, and conflict-handling behavior.
 
-Bài này xây dựng chiến lược kiểm thử cho bốn phần cốt lõi:
+This lesson builds a testing strategy for four core areas:
 
-1. **CRUD:** tạo, đọc, ghi đè, cập nhật một phần, xóa và xử lý bulk.
-2. **Mapping:** field type, dynamic mapping, strict mapping, analyzer và lỗi dữ liệu không hợp lệ.
-3. **Ingest pipeline:** processor, thứ tự xử lý, nhánh lỗi, mô phỏng và kết quả khi index thật.
-4. **Optimistic concurrency control (OCC):** kiểm tra `if_seq_no`/`if_primary_term`, xung đột stale-write và race giữa hai writer.
+1. **CRUD:** create, read, overwrite, partial update, delete, and bulk handling.
+2. **Mapping:** field types, dynamic mapping, strict mapping, analyzers, and invalid data errors.
+3. **Ingest pipelines:** processors, processing order, error branches, simulation, and real indexing results.
+4. **Optimistic concurrency control (OCC):** checking `if_seq_no`/`if_primary_term`, stale-write conflicts, and races between two writers.
 
-Các ví dụ dùng REST API của Elasticsearch để làm rõ hành vi phía server. Phần cuối trình bày cách chạy integration test bằng Testcontainers, JUnit và Spring Data Elasticsearch. Chọn đúng phiên bản Elasticsearch server tương thích với Java client/Spring Data đang dùng.
+The examples use the Elasticsearch REST API to illustrate server-side behavior. The final sections cover running integration tests with Testcontainers, JUnit, and Spring Data Elasticsearch. Choose an Elasticsearch server version compatible with the Java client/Spring Data version you are using.
 
-## 1. Mục tiêu và phạm vi kiểm thử
+## 1. Testing objectives and scope
 
-Một test có giá trị cần xác nhận kết quả quan sát được từ Elasticsearch, không chỉ xác nhận method của ứng dụng đã được gọi. Ví dụ, test `saveProduct()` nên kiểm tra document thực sự được lưu với `_id` và field đúng; test mapping nên kiểm tra một document sai kiểu bị từ chối; test OCC nên chứng minh writer dùng token cũ nhận `409`.
+A valuable test must verify the observable outcome from Elasticsearch, not merely confirm that an application method was invoked. For example, a `saveProduct()` test should confirm the document is actually stored with the right `_id` and fields; a mapping test should verify a document with an invalid type is rejected; an OCC test should prove a writer using an old token receives `409`.
 
-| Nhóm | Điều cần chứng minh | Bằng chứng kiểm thử |
+| Group | What to prove | Test evidence |
 | --- | --- | --- |
-| CRUD | Semantics của create/index/update/delete đúng | HTTP status, `result`, `_source`, `found`, document count |
-| Mapping | Elasticsearch hiểu field theo schema dự kiến | `GET _mapping`, valid write, invalid write |
-| Pipeline | Processor chạy đúng thứ tự và tạo document mong đợi | `_simulate`, response index, document sau khi đọc |
-| OCC | Writer cũ không ghi đè thay đổi mới | `_seq_no`, `_primary_term`, response `409` |
-| Bulk | Lỗi từng item được nhận diện dù request thành công | `errors`, `items[]`, status/error của từng item |
-| Search visibility | Test không nhầm real-time GET với near-real-time search | `refresh=wait_for` hoặc Refresh API có chủ đích |
-| Isolation | Test không phụ thuộc dữ liệu hoặc index của test khác | Index/pipeline riêng, cleanup và fixture xác định |
+| CRUD | Semantics of create/index/update/delete are correct | HTTP status, `result`, `_source`, `found`, document count |
+| Mapping | Elasticsearch interprets fields according to the expected schema | `GET _mapping`, valid write, invalid write |
+| Pipeline | Processors run in the right order and produce the expected document | `_simulate`, index response, document read back afterward |
+| OCC | Stale writer does not overwrite newer changes | `_seq_no`, `_primary_term`, `409` response |
+| Bulk | Per-item failures are detected even when the request succeeds | `errors`, `items[]`, per-item status/error |
+| Search visibility | Tests do not confuse real-time GET with near-real-time search | `refresh=wait_for` or explicit Refresh API |
+| Isolation | Tests do not depend on another test's data or index | Dedicated index/pipeline, cleanup, deterministic fixtures |
 
-Kiểm thử CRUD, mapping và pipeline nên chạy trên Elasticsearch thật. Mock `ElasticsearchClient` hữu ích để kiểm tra cách service tạo request hoặc xử lý exception, nhưng không mô phỏng mapping engine, ingest processor, refresh, shard routing hay OCC của server.
+CRUD, mapping, and pipeline tests should run against real Elasticsearch. Mocking `ElasticsearchClient` is useful for verifying how a service constructs requests or handles exceptions, but it does not simulate the server's mapping engine, ingest processors, refresh, shard routing, or OCC.
 
-## 2. Chọn các tầng kiểm thử
+## 2. Choosing the right test layers
 
-Không cần khởi động Elasticsearch cho mọi test. Chia test theo mục tiêu giúp phản hồi nhanh và vẫn giữ được bằng chứng tích hợp.
+You do not need to start Elasticsearch for every test. Splitting tests by purpose keeps feedback fast while preserving integration evidence.
 
-| Tầng | Phạm vi | Công cụ phù hợp | Có cần Elasticsearch thật? |
+| Layer | Scope | Suitable tools | Requires real Elasticsearch? |
 | --- | --- | --- | --- |
-| Unit test | DTO, mapping code, query builder, retry policy, xử lý response | JUnit, Mockito, AssertJ | Không |
-| API contract test | JSON request/response, status code, lỗi dự kiến | HTTP fixture hoặc test client | Không nhất thiết |
-| Integration test | CRUD, mapping, pipeline, refresh, OCC, bulk | Testcontainers + Elasticsearch | Có |
-| Application integration | Repository, converter, custom repository, service wiring | `@DataElasticsearchTest` hoặc `@SpringBootTest` + Testcontainers | Có |
-| System/acceptance test | Luồng API qua nhiều service, security, alias, index lifecycle | Môi trường tích hợp gần production | Có |
-| Performance/resilience test | Throughput, latency, bulk pressure, shard/replica, recovery | Benchmark và cluster chuyên dụng | Có, thường nhiều node |
+| Unit test | DTOs, mapping code, query builders, retry policies, response handling | JUnit, Mockito, AssertJ | No |
+| API contract test | JSON request/response, status codes, expected errors | HTTP fixtures or test client | Not necessarily |
+| Integration test | CRUD, mapping, pipeline, refresh, OCC, bulk | Testcontainers + Elasticsearch | Yes |
+| Application integration | Repositories, converters, custom repositories, service wiring | `@DataElasticsearchTest` or `@SpringBootTest` + Testcontainers | Yes |
+| System/acceptance test | Multi-service API flows, security, aliases, index lifecycle | Production-like integration environment | Yes |
+| Performance/resilience test | Throughput, latency, bulk pressure, shards/replicas, recovery | Benchmarks and dedicated clusters | Yes, typically multi-node |
 
-Một Elasticsearch container đơn node rất phù hợp để kiểm tra semantics document và mapping. Nó không chứng minh hành vi replica, shard relocation, failover, rolling upgrade hoặc cluster coordination; các kịch bản đó cần môi trường nhiều node riêng.
+A single-node Elasticsearch container is well suited for testing document and mapping semantics. It does not prove replica behavior, shard relocation, failover, rolling upgrades, or cluster coordination; those scenarios require a separate multi-node environment.
 
-## 3. Dựng môi trường kiểm thử cô lập
+## 3. Setting up an isolated test environment
 
-### 3.1. Dùng Testcontainers
+### 3.1. Using Testcontainers
 
-Testcontainers chạy Elasticsearch từ Docker image chính thức trong vòng đời test. Pin image theo phiên bản server mà ứng dụng hỗ trợ; không dùng tag `latest` vì một lần cập nhật image có thể làm test thay đổi ngoài ý muốn.
+Testcontainers runs Elasticsearch from the official Docker image within the test lifecycle. Pin the image to the server version supported by the application; never use the `latest` tag because an image update can unexpectedly change test behavior.
 
-Dependency Maven với Testcontainers Elasticsearch 2.x:
+Maven dependency for Testcontainers Elasticsearch 2.x:
 
 ```xml
 <dependency>
@@ -59,9 +59,9 @@ Dependency Maven với Testcontainers Elasticsearch 2.x:
 </dependency>
 ```
 
-JUnit Jupiter cần module tích hợp JUnit của Testcontainers cùng release train được dự án quản lý. Nếu dự án dùng Testcontainers BOM, import BOM rồi bỏ version riêng trên các module để tránh lệch phiên bản.
+JUnit Jupiter requires the Testcontainers JUnit integration module from the same release train managed by the project. If the project uses the Testcontainers BOM, import the BOM and omit individual module versions to avoid version mismatches.
 
-Ví dụ khai báo container cho Elasticsearch 9.x:
+Example container declaration for Elasticsearch 9.x:
 
 ```java
 @Testcontainers
@@ -77,17 +77,17 @@ static final ElasticsearchContainer elasticsearch =
 }
 ```
 
-`9.5.2` chỉ là tag minh họa theo ví dụ hiện hành của Testcontainers. Thay bằng patch version đã được dự án phê duyệt và tương thích với client/server trong dependency management. Testcontainers module 2.x dùng package khác với một số ví dụ Testcontainers 1.x; kiểm tra import theo phiên bản đang dùng.
+`9.5.2` is only an illustrative tag following current Testcontainers examples. Replace it with a patch version approved by your project and compatible with the client/server in dependency management. Testcontainers module 2.x uses a different package than some Testcontainers 1.x examples; verify imports for the version in use.
 
-Từ Elasticsearch 8, security và HTTPS được bật mặc định trong image chính thức. Test phải cấu hình authentication và trust CA từ container, hoặc chủ động tắt security chỉ trong container dùng cho test cô lập. Không tắt xác minh TLS trong môi trường production để làm test chạy qua.
+Starting with Elasticsearch 8, security and HTTPS are enabled by default in the official image. Tests must configure authentication and trust the container's CA, or explicitly disable security only inside an isolated test container. Never disable TLS verification in production environments to make tests pass.
 
-### 3.2. Cấu hình kết nối cho ứng dụng
+### 3.2. Configuring the application connection
 
-Nếu dùng Spring Boot, cung cấp endpoint động từ container cho test context. Với HTTPS, cấu hình client tin cậy CA mà Testcontainers cung cấp và dùng credential do container phát sinh. Không hardcode password, port cố định hoặc endpoint của cluster dùng chung.
+If using Spring Boot, provide the container's dynamic endpoint to the test context. With HTTPS, configure the client to trust the CA supplied by Testcontainers and use the credentials generated by the container. Do not hardcode passwords, fixed ports, or endpoints of a shared cluster.
 
-Với Spring Boot, `@DataElasticsearchTest` tạo test slice cho `ElasticsearchTemplate`, document classes và repositories. Boot 4.x dùng package `org.springframework.boot.data.elasticsearch.test.autoconfigure`; Boot 3.x dùng package `org.springframework.boot.test.autoconfigure.data.elasticsearch`. Hãy dùng annotation/import thuộc đúng major version.
+With Spring Boot, `@DataElasticsearchTest` creates a test slice for `ElasticsearchTemplate`, document classes, and repositories. Boot 4.x uses the package `org.springframework.boot.data.elasticsearch.test.autoconfigure`; Boot 3.x uses `org.springframework.boot.test.autoconfigure.data.elasticsearch`. Use the annotation/imports matching your major version.
 
-Ví dụ test slice:
+Example test slice:
 
 ```java
 @DataElasticsearchTest
@@ -110,24 +110,24 @@ class ProductRepositoryIntegrationTest {
 }
 ```
 
-Đoạn test trên giả định endpoint test đã được cấu hình và repository dùng đúng test index. `findById` đọc document theo ID; nếu test cần chứng minh document đã searchable qua query, hãy kiểm tra sau refresh như phần 5. Elasticsearch không tự rollback dữ liệu sau mỗi test như một số test slice database quan hệ; cần xóa index/document hoặc dùng index riêng.
+This test assumes the test endpoint is configured and the repository targets the right test index. `findById` reads the document by ID; if a test needs to prove the document is searchable via a query, verify it after a refresh as shown in section 5. Elasticsearch does not automatically roll back data after each test like some relational database test slices; you must delete indices/documents or use a dedicated index.
 
-### 3.3. Cô lập index và pipeline
+### 3.3. Isolating indices and pipelines
 
-Mỗi test suite nên dùng prefix riêng, ví dụ `it-products-<run-id>`. Tạo index trong setup và xóa trong teardown. Nếu chạy song song, dùng index name riêng theo class/test hoặc UUID để tránh hai test cùng xóa dữ liệu của nhau.
+Each test suite should use a unique prefix, such as `it-products-<run-id>`. Create the index during setup and delete it during teardown. When running tests in parallel, use a distinct index name per class/test or a UUID so two tests do not delete each other's data.
 
-Áp dụng các nguyên tắc:
+Apply these principles:
 
-- Một primary shard và không replica thường đủ cho test đơn node; đặt `number_of_replicas: 0` để tránh trạng thái yellow không liên quan đến test.
-- Dùng mapping và settings tường minh, tránh dựa vào mapping còn sót từ lần chạy trước.
-- Đặt pipeline ID riêng cho test; xóa pipeline nếu test đã tạo.
-- Không dùng wildcard xóa index trên cluster chia sẻ.
-- Nếu test thất bại, lưu response/log và tên index trước khi cleanup để dễ điều tra.
-- Dùng dữ liệu fixture cố định và `_id` xác định để test có thể lặp lại.
+- One primary shard and zero replicas are usually sufficient for single-node tests; set `number_of_replicas: 0` to avoid unrelated yellow status.
+- Use explicit mappings and settings to avoid relying on leftover mappings from previous runs.
+- Assign test-specific pipeline IDs; delete pipelines if created by the test.
+- Do not use wildcard index deletions on a shared cluster.
+- When a test fails, capture responses/logs and the index name before cleanup to aid investigation.
+- Use fixed fixture data and deterministic `_id` values so tests are repeatable.
 
-## 4. Thiết kế fixture index và mapping
+## 4. Designing fixture indices and mappings
 
-Tạo index với mapping rõ ràng giúp test có hợp đồng dữ liệu ổn định:
+Creating an index with an explicit mapping gives tests a stable data contract:
 
 ```http
 PUT it-products
@@ -149,30 +149,30 @@ PUT it-products
 }
 ```
 
-Trong test, dùng index riêng thay vì index production. `dynamic: strict` giúp test phát hiện field ngoài hợp đồng; nếu ứng dụng chủ ý dùng dynamic mapping, hãy viết test riêng để xác nhận field được suy luận đúng.
+In tests, use a dedicated index instead of production indices. `dynamic: strict` helps tests detect out-of-contract fields; if the application intentionally uses dynamic mapping, write a separate test confirming fields are inferred properly.
 
-Kiểm tra mapping được tạo:
+Verify the created mapping:
 
 ```http
 GET it-products/_mapping
 ```
 
-Assertion nên xác nhận các field quan trọng có đúng type. Không chỉ kiểm tra index đã tồn tại, vì index có thể được tạo với mapping sai mà request CRUD đơn giản vẫn thành công.
+Assertions should confirm important fields have the right types. Do not check only whether the index exists, because an index can be created with the wrong mapping while simple CRUD requests still succeed.
 
-## 5. Hiểu refresh trước khi viết assertion
+## 5. Understanding refresh before writing assertions
 
-GET theo ID mặc định là real-time và có thể thấy document vừa được ghi. Search API là near-real-time: document chỉ xuất hiện trong search sau khi shard refresh.
+GET by ID is real-time by default and can immediately see a newly written document. The Search API is near-real-time: documents appear in search only after a shard refresh.
 
-Các cách làm cho search test xác định:
+Ways to make search tests deterministic:
 
-| Cách | Hành vi | Khi dùng |
+| Approach | Behavior | When to use |
 | --- | --- | --- |
-| `refresh=wait_for` | Chờ refresh tự nhiên làm thay đổi của request nhìn thấy được | Integration test cần ghi xong rồi search ngay |
-| `POST /index/_refresh` | Chủ động refresh shard của index | Test cần refresh một batch hoặc nhiều thao tác trước assertion |
-| `refresh=true` | Buộc refresh shard liên quan ngay | Chỉ dùng khi cần kiểm tra hành vi force refresh cụ thể |
-| Không truyền `refresh` | Dùng mặc định; search có thể chưa thấy ngay | Kiểm tra hành vi production gần thực tế hoặc test bất đồng bộ |
+| `refresh=wait_for` | Waits for a natural refresh to make the request's changes visible | Integration tests that write and immediately search |
+| `POST /index/_refresh` | Explicitly refreshes the index's shards | Tests that need to refresh a batch or multiple operations before assertions |
+| `refresh=true` | Forces an immediate refresh on the affected shards | Use only when testing specific force-refresh behavior |
+| Omit `refresh` | Uses default; search may not see changes immediately | Testing production-like behavior or asynchronous tests |
 
-Ví dụ:
+Example:
 
 ```http
 PUT it-products/_doc/p-100?refresh=wait_for
@@ -194,16 +194,16 @@ POST it-products/_search
 }
 ```
 
-`refresh=wait_for` đợi refresh tiếp theo thay vì luôn buộc refresh tức thời. Tránh thêm `refresh=true` cho mọi request trong test suite lớn vì nó tạo nhiều segment nhỏ và làm tăng chi phí index/search. Nếu test dùng Bulk, một request bulk với `refresh=wait_for` có thể chờ các shard mà batch đã chạm tới.
+`refresh=wait_for` waits for the next refresh instead of always forcing an immediate refresh. Avoid adding `refresh=true` to every request in a large test suite because it creates many small segments and increases indexing/search overhead. If a test uses Bulk, a single bulk request with `refresh=wait_for` waits on the shards touched by that batch.
 
-## 6. Kiểm thử Create và Index
+## 6. Testing Create and Index
 
-Hai API có semantics khác nhau:
+The two APIs have different semantics:
 
-- `_create/{id}` chỉ tạo document nếu ID chưa tồn tại. Ghi trùng ID trả `409`.
-- `_doc/{id}` với thao tác index sẽ tạo mới hoặc thay thế toàn bộ document đã tồn tại.
+- `_create/{id}` creates a document only if the ID does not already exist. Writing a duplicate ID returns `409`.
+- `_doc/{id}` with an index operation creates a new document or replaces the entire existing document.
 
-### 6.1. Create chỉ tạo một lần
+### 6.1. Create inserts only once
 
 ```http
 PUT it-products/_create/p-100?refresh=wait_for
@@ -215,9 +215,9 @@ PUT it-products/_create/p-100?refresh=wait_for
 }
 ```
 
-Test nên xác nhận lần đầu trả `201` với `result: created`; lần thứ hai cùng ID trả `409` và document gốc vẫn nguyên vẹn.
+The test should assert that the first call returns `201` with `result: created`, and the second call with the same ID returns `409` while leaving the original document intact.
 
-### 6.2. Index thay thế toàn bộ document
+### 6.2. Index replaces the entire document
 
 ```http
 PUT it-products/_doc/p-100?refresh=wait_for
@@ -229,17 +229,17 @@ PUT it-products/_doc/p-100?refresh=wait_for
 }
 ```
 
-Sau thao tác này, kiểm tra `name` và `price` đã đổi. Nếu field trước đó không có trong source mới, nó sẽ không còn trong `_source`. Đây là khác biệt quan trọng với partial update.
+After this operation, verify that `name` and `price` changed. If a previously present field is omitted from the new source, it will no longer exist in `_source`. This is an important distinction from partial updates.
 
-## 7. Kiểm thử Read, Update và Delete
+## 7. Testing Read, Update, and Delete
 
-### 7.1. Get theo ID
+### 7.1. Get by ID
 
 ```http
 GET it-products/_doc/p-100
 ```
 
-Kiểm tra `found: true`, `_id` đúng và `_source` chứa dữ liệu mong đợi. Sau khi xóa, GET trả `found: false`. Dùng GET để xác nhận trạng thái document không cần chờ refresh.
+Verify `found: true`, the expected `_id`, and that `_source` contains the expected data. After deletion, GET returns `found: false`. Use GET to check document state without waiting for a refresh.
 
 ### 7.2. Partial update
 
@@ -252,7 +252,7 @@ POST it-products/_update/p-100?refresh=wait_for
 }
 ```
 
-Test phải xác nhận `price` đổi trong khi các field không được gửi như `name`, `category` vẫn giữ nguyên. Có thể kiểm tra `result: updated`; nếu update không thay đổi giá trị, `_update` có thể trả `noop` khi `detect_noop` được bật.
+The test must verify that `price` changed while unsent fields like `name` and `category` remain intact. You can assert `result: updated`; if the update does not change any values, `_update` may return `noop` when `detect_noop` is enabled.
 
 ### 7.3. Upsert
 
@@ -268,7 +268,7 @@ POST it-products/_update/p-200?refresh=wait_for
 }
 ```
 
-Test cần bao phủ cả hai nhánh: document chưa tồn tại thì được tạo từ `doc`; document đã tồn tại thì chỉ field trong `doc` được cập nhật.
+Tests must cover both branches: if the document does not exist, it is created from `doc`; if it already exists, only the fields in `doc` are updated.
 
 ### 7.4. Delete
 
@@ -276,13 +276,13 @@ Test cần bao phủ cả hai nhánh: document chưa tồn tại thì được t
 DELETE it-products/_doc/p-100?refresh=wait_for
 ```
 
-Kiểm tra lần đầu có `result: deleted`; GET tiếp theo cho `found: false`. Gọi delete lại cần kiểm tra semantics `not_found` theo contract của ứng dụng. Nếu thao tác delete có điều kiện OCC, kiểm tra stale token trả `409` thay vì xóa document đã được người khác cập nhật.
+Verify the first call returns `result: deleted`, and a subsequent GET returns `found: false`. Calling delete again should verify `not_found` semantics according to the application contract. If the delete uses OCC conditions, verify that a stale token returns `409` instead of deleting a document updated by someone else.
 
-## 8. Kiểm thử Bulk và lỗi từng item
+## 8. Testing Bulk and per-item failures
 
-Bulk API giảm overhead khi ghi nhiều document, nhưng HTTP `200` không có nghĩa tất cả item thành công. Response có trường `errors` và mảng `items` theo thứ tự thao tác.
+The Bulk API reduces overhead when writing multiple documents, but HTTP `200` does not mean every item succeeded. The response contains an `errors` flag and an `items` array matching the order of operations.
 
-Ví dụ một batch có một item hợp lệ và một item sai kiểu `price`:
+Example batch with one valid item and one item with an invalid `price` type:
 
 ```http
 POST it-products/_bulk?refresh=wait_for
@@ -294,37 +294,37 @@ Content-Type: application/x-ndjson
 { "name": "Desk Lamp", "category": "lighting", "price": "unknown", "active": true }
 ```
 
-Test nên xác nhận:
+Tests should verify:
 
-1. Response request có thể là `200`.
-2. `errors` là `true` khi một item thất bại.
-3. Item `p-201` thành công và có thể đọc lại.
-4. Item `p-202` có lỗi mapping/parsing và không được xem là đã ghi thành công.
-5. Consumer/service báo lỗi theo từng item, không đánh dấu toàn batch thành công chỉ từ HTTP status.
+1. The request response status may be `200`.
+2. `errors` is `true` when an item fails.
+3. Item `p-201` succeeded and can be read back.
+4. Item `p-202` has a mapping/parsing error and is not treated as written.
+5. The consumer/service reports errors per item rather than marking the whole batch successful solely from the HTTP status.
 
-NDJSON phải có newline sau từng dòng, bao gồm dòng cuối. Không pretty-print JSON source thành nhiều dòng trong Bulk body. Test parser/build request nên kiểm tra cả cặp action/source và action `delete` không có source line đi kèm.
+NDJSON must have a newline after every line, including the final line. Do not pretty-print JSON source across multiple lines inside a Bulk body. Request-builder/parser tests should verify both action/source pairs and `delete` actions that have no accompanying source line.
 
-## 9. Kiểm thử Mapping và Dynamic Mapping
+## 9. Testing Mapping and Dynamic Mapping
 
-Mapping quyết định cách Elasticsearch index, tìm kiếm, sort và aggregate field. Test mapping cần kiểm tra cả schema được tạo và hành vi khi document được ghi.
+Mappings govern how Elasticsearch indexes, searches, sorts, and aggregates fields. Mapping tests must verify both the created schema and behavior when documents are written.
 
-### 9.1. Kiểm tra type và field behavior
+### 9.1. Verifying types and field behavior
 
-Với mapping ở phần 4:
+With the mapping in section 4:
 
-- `name` là `text`, phù hợp full-text query.
-- `category` là `keyword`, phù hợp exact match và aggregation.
-- `price` là `long`, không nhận chuỗi tùy ý như `"unknown"`.
-- `active` là `boolean`.
-- `created_at` là `date`.
+- `name` is `text`, suitable for full-text queries.
+- `category` is `keyword`, suitable for exact matches and aggregations.
+- `price` is `long`, rejecting arbitrary strings like `"unknown"`.
+- `active` is `boolean`.
+- `created_at` is `date`.
 
-Gọi `GET it-products/_mapping` rồi assert từng type quan trọng. Nếu cần xác nhận analyzer, dùng `_analyze` hoặc kiểm tra query result với dữ liệu fixture có dấu câu, chữ hoa/thường và từ cần tách.
+Call `GET it-products/_mapping` and assert each key field type. To verify analyzers, use `_analyze` or test query results with fixture data containing punctuation, mixed casing, and words requiring tokenization.
 
-### 9.2. Test dynamic mapping
+### 9.2. Testing dynamic mapping
 
-`dynamic: true` (mặc định) cho phép Elasticsearch thêm field mới khi index document. `dynamic: false` giữ field mới trong `_source` nhưng không thêm mapping/index cho field đó; `dynamic: strict` từ chối document có field không khai báo.
+`dynamic: true` (default) allows Elasticsearch to add new fields when indexing documents. `dynamic: false` retains new fields in `_source` without adding mappings or indexing them; `dynamic: strict` rejects documents containing undeclared fields.
 
-Ví dụ test strict mapping:
+Example strict mapping test:
 
 ```http
 PUT it-products/_doc/p-300
@@ -336,9 +336,9 @@ PUT it-products/_doc/p-300
 }
 ```
 
-Kỳ vọng request thất bại với lỗi `strict_dynamic_mapping_exception`. Sau đó GET `p-300` phải cho `found: false`. Test này chứng minh document bị từ chối toàn bộ khi mapping strict gặp field lạ.
+Expect the request to fail with `strict_dynamic_mapping_exception`. Afterward, GET `p-300` must return `found: false`. This test proves the entire document is rejected when strict mapping encounters an unknown field.
 
-### 9.3. Test sai kiểu dữ liệu
+### 9.3. Testing invalid data types
 
 ```http
 PUT it-products/_doc/p-301
@@ -350,17 +350,17 @@ PUT it-products/_doc/p-301
 }
 ```
 
-Kỳ vọng lỗi `mapper_parsing_exception` hoặc lỗi parse tương ứng của field `price`. Không nên chỉ assert request có lỗi; hãy kiểm tra loại lỗi và field liên quan để tránh test qua chỉ vì lỗi không đúng nguyên nhân.
+Expect `mapper_parsing_exception` or the corresponding parse error for the `price` field. Do not simply assert that the request failed; check the error type and affected field so the test does not pass for the wrong reason.
 
-### 9.4. Mapping không thể tùy ý đổi type
+### 9.4. Mappings cannot arbitrarily change types
 
-Elasticsearch cho phép thêm field hoặc một số thay đổi mapping, nhưng phần lớn field type đã được tạo không thể đổi trực tiếp sau khi có dữ liệu. Nếu `price` đã là `long`, không thể đổi tại chỗ thành `keyword` bằng Update Mapping API. Test migration schema cần tạo index mới với mapping mới, reindex dữ liệu và kiểm tra alias cutover.
+Elasticsearch allows adding fields or certain mapping updates, but most existing field types cannot be changed in place once data exists. If `price` is already `long`, it cannot be changed directly to `keyword` via the Update Mapping API. Schema migration tests must create a new index with the updated mapping, reindex data, and verify alias cutover.
 
-## 10. Kiểm thử Ingest Pipeline bằng Simulate API
+## 10. Testing Ingest Pipelines with the Simulate API
 
-`_simulate` chạy pipeline với document mẫu và trả kết quả sau processor mà không index dữ liệu. Đây là cách nhanh để kiểm tra logic biến đổi, nhánh lỗi và thứ tự processor.
+`_simulate` executes a pipeline against sample documents and returns the post-processor output without indexing data. This is a fast way to verify transformation logic, error branches, and processor ordering.
 
-Tạo pipeline chuẩn hóa sản phẩm:
+Create a product normalization pipeline:
 
 ```http
 PUT _ingest/pipeline/it-product-normalize
@@ -387,7 +387,7 @@ PUT _ingest/pipeline/it-product-normalize
 }
 ```
 
-Mô phỏng pipeline:
+Simulate the pipeline:
 
 ```http
 POST _ingest/pipeline/it-product-normalize/_simulate?verbose=true
@@ -406,15 +406,15 @@ POST _ingest/pipeline/it-product-normalize/_simulate?verbose=true
 }
 ```
 
-Assertion trên response cần xác nhận `name` đã trim thành `Wireless Mouse`, `category` thành `accessories`, `pipeline_tested` là `true`, và pipeline xuất hiện trong danh sách pipeline đã thực thi. Với `verbose=true`, response có thêm kết quả từng processor giúp xác định bước làm sai dữ liệu.
+Assertions on the response should verify that `name` was trimmed to `Wireless Mouse`, `category` became `accessories`, `pipeline_tested` is `true`, and the pipeline appears in the list of executed pipelines. With `verbose=true`, the response includes per-processor results to pinpoint which step altered data incorrectly.
 
-Simulate API yêu cầu `read_pipeline` khi dùng pipeline đã lưu. API này không tạo document và không thay đổi index; vì thế vẫn cần một integration test ghi document thật để kiểm tra pipeline kết hợp với mapping.
+The Simulate API requires `read_pipeline` when referencing a stored pipeline. It does not create documents or modify indices, so an integration test that actually indexes documents is still needed to test the pipeline together with the mapping.
 
-## 11. Kiểm thử Pipeline Failure và on_failure
+## 11. Testing Pipeline Failure and `on_failure`
 
-Pipeline cần có test cho dữ liệu hợp lệ, dữ liệu không hợp lệ và hành vi khi processor thất bại.
+Pipelines need tests for valid data, invalid data, and behavior when a processor fails.
 
-Ví dụ convert `quantity` sang integer và ghi lại lỗi:
+Example converting `quantity` to integer and recording errors:
 
 ```http
 PUT _ingest/pipeline/it-product-quantity
@@ -438,21 +438,21 @@ PUT _ingest/pipeline/it-product-quantity
 }
 ```
 
-Mô phỏng một document có `quantity: "not-a-number"`; xác nhận pipeline đi vào `on_failure` và tạo `ingest_error` theo cấu hình. Nếu pipeline không có `on_failure`, test cần xác nhận lỗi processor làm ingest thất bại và document không được ghi.
+Simulate a document with `quantity: "not-a-number"`; verify the pipeline enters `on_failure` and populates `ingest_error` as configured. If a pipeline has no `on_failure`, tests should confirm the processor error causes ingestion to fail and the document is not written.
 
-Nếu kiểm tra nhánh `on_failure` bằng cách index thật vào mapping strict, khai báo `ingest_error` trong mapping. Nếu không, request có thể thất bại vì mapping từ chối field lỗi được thêm vào, khiến test không còn phân biệt được processor failure với mapping failure.
+When testing the `on_failure` branch via real indexing into a strict mapping, declare `ingest_error` in the mapping. Otherwise, the request may fail because the mapping rejects the added error field, preventing the test from distinguishing a processor failure from a mapping failure.
 
-Đừng chỉ test một pipeline bằng `_simulate` rồi kết luận index flow đúng. Cần kiểm tra:
+Do not test a pipeline with `_simulate` alone and assume the index flow works. Verify:
 
-- Request chỉ định `?pipeline=<id>` chạy đúng pipeline.
-- Index có `index.default_pipeline` chạy pipeline mặc định khi request không chỉ định pipeline khác.
-- `index.final_pipeline` vẫn chạy ở cuối theo cấu hình index; request không thể bỏ qua final pipeline bằng cách chọn `_none`.
-- Mapping có chấp nhận field được pipeline sinh ra hay không.
-- Processor `reroute` có thể đổi index đích; test phải xác nhận document đến đúng đích dự kiến.
+- Requests specifying `?pipeline=<id>` run the intended pipeline.
+- Indices with `index.default_pipeline` run the default pipeline when requests specify no other pipeline.
+- `index.final_pipeline` still runs at the end per index configuration; requests cannot bypass the final pipeline by specifying `_none`.
+- The mapping accepts fields produced by the pipeline.
+- A `reroute` processor can change the target index; tests must verify documents arrive at the expected destination.
 
-## 12. Kiểm thử pipeline cùng thao tác index thật
+## 12. Testing pipelines alongside real indexing
 
-Sau khi simulate thành công, index một document qua pipeline và đọc lại:
+After simulation passes, index a document through the pipeline and read it back:
 
 ```http
 PUT it-products/_doc/p-401?pipeline=it-product-normalize&refresh=wait_for
@@ -465,23 +465,23 @@ PUT it-products/_doc/p-401?pipeline=it-product-normalize&refresh=wait_for
 GET it-products/_doc/p-401
 ```
 
-Test cần xác nhận document lưu trong `_source` đã được chuẩn hóa và các field còn lại không bị mất. Nếu pipeline tạo field `pipeline_tested` nhưng mapping strict chưa khai báo field này, request sẽ thất bại; đây là test hữu ích để chứng minh mapping và pipeline khớp nhau.
+Tests should verify that the document stored in `_source` is normalized and remaining fields are preserved. If the pipeline adds `pipeline_tested` but a strict mapping has not declared that field, the request will fail; this is a useful test to prove mappings and pipelines align.
 
-Trong happy-path test, khai báo `pipeline_tested` trong mapping trước khi index. Tạo thêm một test negative giữ nguyên pipeline nhưng dùng index strict không có field đó; test này phải xác nhận lỗi mapping. Như vậy hai test phân biệt được lỗi pipeline với lỗi schema.
+In the happy-path test, declare `pipeline_tested` in the mapping before indexing. Create an additional negative test keeping the same pipeline against a strict index lacking that field; this test must assert a mapping error. Together, the two tests separate pipeline bugs from schema bugs.
 
-Có thể test default/final pipeline bằng cách tạo index riêng với settings `index.default_pipeline` hoặc `index.final_pipeline`, rồi index document mà không truyền `pipeline` ở request. Test riêng trường hợp `pipeline: _none` để xác nhận default pipeline bị bỏ qua, còn final pipeline vẫn được thực thi.
+You can test default/final pipelines by creating a dedicated index with `index.default_pipeline` or `index.final_pipeline` settings, then indexing documents without passing `pipeline` in the request. Write a dedicated test for `pipeline: _none` to confirm the default pipeline is bypassed while the final pipeline still executes.
 
-## 13. Optimistic concurrency control hoạt động thế nào?
+## 13. How optimistic concurrency control works
 
-Mỗi lần thay đổi document, Elasticsearch gán sequence number do primary shard điều phối. `_primary_term` nhận diện term của primary shard. Cặp `_seq_no` và `_primary_term` xác định lần sửa gần nhất của document.
+Every time a document changes, Elasticsearch assigns a sequence number coordinated by the primary shard. `_primary_term` identifies the primary shard's term. The pair `_seq_no` and `_primary_term` uniquely identifies the latest modification of a document.
 
-Khi client đọc document, nó giữ lại hai giá trị này. Lúc ghi lại, client gửi `if_seq_no` và `if_primary_term`. Elasticsearch chỉ chấp nhận thao tác nếu document chưa bị thay đổi kể từ lần đọc. Nếu token đã cũ, server trả `409 version_conflict_engine_exception`.
+When a client reads a document, it retains these two values. When writing back, the client sends `if_seq_no` and `if_primary_term`. Elasticsearch accepts the operation only if the document has not changed since that read. If the token is stale, the server returns `409 version_conflict_engine_exception`.
 
-OCC ngăn lost update khi nhiều writer cùng sửa một document. Nó không tự giải quyết nghiệp vụ khi có conflict; ứng dụng phải quyết định đọc lại, merge, retry có kiểm tra hoặc trả lỗi cho caller.
+OCC prevents lost updates when multiple writers modify the same document concurrently. It does not automatically resolve business conflicts; the application must decide whether to re-read, merge, retry with checks, or return an error to the caller.
 
-## 14. Kiểm thử OCC với một writer stale
+## 14. Testing OCC with a stale writer
 
-Tạo document ban đầu:
+Create the initial document:
 
 ```http
 PUT it-products/_doc/p-500?refresh=wait_for
@@ -493,15 +493,15 @@ PUT it-products/_doc/p-500?refresh=wait_for
 }
 ```
 
-Đọc document và lưu token:
+Read the document and capture the token:
 
 ```http
 GET it-products/_doc/p-500
 ```
 
-Giả sử response trả `_seq_no: 12` và `_primary_term: 3`. Đây chỉ là giá trị minh họa; test phải đọc giá trị thực từ response, không hardcode token.
+Suppose the response returns `_seq_no: 12` and `_primary_term: 3`. These are illustrative values; tests must read the actual values from the response rather than hardcoding tokens.
 
-Writer A cập nhật bằng token vừa đọc:
+Writer A updates using the captured token:
 
 ```http
 POST it-products/_update/p-500?if_seq_no=12&if_primary_term=3&refresh=wait_for
@@ -512,7 +512,7 @@ POST it-products/_update/p-500?if_seq_no=12&if_primary_term=3&refresh=wait_for
 }
 ```
 
-Writer A thành công và sequence number của document thay đổi. Writer B vẫn giữ token cũ và thử cập nhật:
+Writer A succeeds and the document's sequence number advances. Writer B still holds the old token and attempts an update:
 
 ```http
 POST it-products/_update/p-500?if_seq_no=12&if_primary_term=3
@@ -523,20 +523,20 @@ POST it-products/_update/p-500?if_seq_no=12&if_primary_term=3
 }
 ```
 
-Kỳ vọng Writer B nhận `409`. Đọc lại document để xác nhận `stock` của Writer A còn nguyên và `price` không bị Writer B ghi đè. Bài test chứng minh stale write bị từ chối thay vì âm thầm ghi đè trạng thái mới.
+Expect Writer B to receive `409`. Read the document back to confirm Writer A's `stock` remains intact and `price` was not overwritten by Writer B. This test proves stale writes are rejected rather than silently overwriting newer state.
 
-## 15. Kiểm thử hai writer chạy đồng thời
+## 15. Testing two concurrent writers
 
-Một test race nên tạo tình huống có thể lặp lại:
+A race test should set up a repeatable scenario:
 
-1. Index một document ban đầu.
-2. Hai worker cùng GET document và nhận cùng `_seq_no`/`_primary_term`.
-3. Dùng barrier/latch để hai worker gửi conditional update gần như đồng thời.
-4. Thu thập kết quả của cả hai request.
-5. Xác nhận đúng một request thành công và một request nhận `409`.
-6. Đọc document cuối cùng và xác nhận nó tương ứng với writer thắng; không giả định trước writer nào sẽ thắng.
+1. Index an initial document.
+2. Have two workers GET the document and obtain the same `_seq_no`/`_primary_term`.
+3. Use a barrier/latch so both workers send conditional updates nearly simultaneously.
+4. Collect the outcomes of both requests.
+5. Assert that exactly one request succeeds and one receives `409`.
+6. Read the final document and confirm it reflects the winning writer; do not assume in advance which writer will win.
 
-Pseudo-code JUnit:
+JUnit pseudo-code:
 
 ```java
 var snapshotA = getProduct("p-500");
@@ -562,31 +562,31 @@ assertThat(outcomes).filteredOn(Result::isSuccess).hasSize(1);
 assertThat(outcomes).filteredOn(Result::isConflict).hasSize(1);
 ```
 
-Đây là khung logic, `getProduct`, `conditionalUpdate` và `Result` là helper của test suite. Helper phải truyền chính xác `if_seq_no` và `if_primary_term`, nhận diện HTTP `409` và không tự retry conflict trong bài test này. Nếu helper tự retry, test sẽ không còn chứng minh được stale-write bị từ chối.
+This is a structural outline where `getProduct`, `conditionalUpdate`, and `Result` are test-suite helpers. The helper must pass the exact `if_seq_no` and `if_primary_term`, recognize HTTP `409`, and not auto-retry conflicts in this test. If the helper auto-retries, the test will no longer prove that stale writes are rejected.
 
-### 15.1. Phân biệt OCC với retry_on_conflict
+### 15.1. Distinguishing OCC from `retry_on_conflict`
 
-`retry_on_conflict` của Update API cho phép Elasticsearch thử lại một update script/partial update khi có conflict trong lúc thực thi. OCC với `if_seq_no`/`if_primary_term` là điều kiện do client đưa ra dựa trên snapshot mà client đã đọc.
+`retry_on_conflict` in the Update API lets Elasticsearch retry a scripted/partial update internally when a conflict occurs during execution. OCC with `if_seq_no`/`if_primary_term` is a client-enforced precondition based on the snapshot the client previously read.
 
-Hai cơ chế giải quyết các mục tiêu khác nhau. Test stale-write cần giữ token cũ và xác nhận `409`; không thêm retry tự động làm thay đổi kết quả. Test logic retry nghiệp vụ cần đọc lại trạng thái mới và tính lại thay đổi theo invariant, không chỉ gửi lại payload cũ.
+These two mechanisms solve different problems. Stale-write tests must keep the old token and assert `409`; do not add automatic retries that alter the outcome. Business-retry logic tests must re-read the new state and recompute changes against invariants rather than blindly re-sending the old payload.
 
-## 16. OCC với Delete và Bulk
+## 16. OCC with Delete and Bulk
 
-OCC không chỉ áp dụng cho index/update; Delete API cũng hỗ trợ `if_seq_no` và `if_primary_term`.
+OCC does not apply only to index/update; the Delete API also supports `if_seq_no` and `if_primary_term`.
 
-Ví dụ xóa có điều kiện:
+Example conditional delete:
 
 ```http
-DELETE it-products/_doc/p-500?if_seq_no=<seq_no_moi_nhat>&if_primary_term=<primary_term_hien_tai>
+DELETE it-products/_doc/p-500?if_seq_no=<latest_seq_no>&if_primary_term=<current_primary_term>
 ```
 
-Hai placeholder trên phải được thay bằng token thực đọc từ GET hoặc response của lần update gần nhất. Test nên xác nhận token đúng thì xóa thành công; token cũ thì nhận `409` và document vẫn tồn tại. OCC không khả dụng nếu index được tạo với `index.disable_sequence_numbers: true`; test fixture cần giữ sequence numbers được bật.
+Replace the two placeholders with actual tokens read from GET or the most recent update response. Tests should confirm the right token deletes successfully, while an old token returns `409` and leaves the document intact. OCC is unavailable if an index is created with `index.disable_sequence_numbers: true`; test fixtures must keep sequence numbers enabled.
 
-Bulk item `index`, `create` và `update` có thể mang điều kiện concurrency tương ứng trong metadata. Bulk response phải được kiểm tra ở cấp item. Một bulk request có thể chứa item thành công cùng item conflict; không được xem request là transaction nguyên tử.
+Bulk `index`, `create`, and `update` items can carry corresponding concurrency conditions in their metadata. Bulk responses must be inspected at the item level. A single bulk request can contain both successful items and conflicted items; never treat the request as an atomic transaction.
 
-## 17. Kiểm thử qua Java API Client
+## 17. Testing via the Java API Client
 
-Nếu ứng dụng dùng Elasticsearch Java API Client, test nên gọi đúng client/transport được cấu hình cho production. Ví dụ dưới đây minh họa luồng conditional update; tên kiểu response có thể thay đổi theo major version của client, nên giữ dependency theo BOM và đối chiếu API reference của phiên bản dự án.
+If the application uses the Elasticsearch Java API Client, tests should invoke the same client/transport configured for production. The example below illustrates a conditional update flow; response type names may vary across client major versions, so manage dependencies via the BOM and cross-check your project version's API reference.
 
 ```java
 IndexResponse created = client.index(request -> request
@@ -610,39 +610,39 @@ UpdateResponse<Product> updated = client.update(request -> request
 assertThat(updated.result()).isEqualTo(Result.Updated);
 ```
 
-Test tiếp theo có thể dùng lại `seqNo`/`primaryTerm` cũ để xác nhận client nhận exception cho status `409`. Không so sánh sequence number với một hằng số; chỉ kiểm tra token được trả về và sự thay đổi tương đối sau mỗi lần ghi.
+A subsequent test can reuse the old `seqNo`/`primaryTerm` to verify the client receives an exception for status `409`. Do not compare sequence numbers against a constant; check only the returned tokens and their relative progression after each write.
 
-Với Spring Data Elasticsearch, kiểm tra cả `ElasticsearchRepository` và `ElasticsearchOperations` nếu ứng dụng sử dụng cả hai. Repository test xác nhận entity mapping và query method; Operations test xác nhận custom query, bulk hoặc index operations. Nếu OCC được triển khai bằng Java API Client trực tiếp, cần test cả lớp adapter đang truyền token, không chỉ test REST API thủ công.
+With Spring Data Elasticsearch, test both `ElasticsearchRepository` and `ElasticsearchOperations` if the application uses both. Repository tests verify entity mapping and query methods; Operations tests verify custom queries, bulk operations, or index operations. If OCC is implemented directly with the Java API Client, test the adapter layer passing the tokens as well, not just manual REST API calls.
 
-## 18. Bộ test case mẫu cho CRUD, mapping, pipeline và OCC
+## 18. Sample test case suite for CRUD, mapping, pipeline, and OCC
 
-| ID | Thiết lập | Thao tác | Kỳ vọng |
+| ID | Setup | Action | Expected outcome |
 | --- | --- | --- | --- |
-| CRUD-01 | Index rỗng | `_create` ID mới | `201`, `created` |
-| CRUD-02 | ID đã tồn tại | `_create` cùng ID | `409`, document cũ giữ nguyên |
-| CRUD-03 | ID đã tồn tại | `_doc/{id}` với source mới | `updated`, source được thay thế toàn bộ |
-| CRUD-04 | Document tồn tại | `_update` một field | Field mục tiêu đổi, field khác giữ nguyên |
-| CRUD-05 | Document không tồn tại | `_update` với `doc_as_upsert` | Document được tạo |
-| CRUD-06 | Document tồn tại | Delete | `deleted`, GET trả `found: false` |
-| CRUD-07 | Một Bulk item sai mapping | Bulk hai item | `errors: true`, item thành công vẫn tồn tại |
-| MAP-01 | Mapping explicit | GET mapping | Field type khớp schema |
-| MAP-02 | `dynamic: strict` | Index field không khai báo | `400`, strict mapping error, không có document |
-| MAP-03 | `price: long` | Ghi chuỗi không parse được | Mapping parse error đúng field |
-| MAP-04 | Dynamic mapping bật | Ghi field mới | Mapping có field theo quy tắc suy luận |
-| PIPE-01 | Pipeline lowercase/trim | `_simulate` | Source sau xử lý đúng |
-| PIPE-02 | Processor convert thất bại | `_simulate` | `on_failure` chạy hoặc lỗi được trả đúng contract |
-| PIPE-03 | Pipeline tồn tại | Index thật qua pipeline | Document lưu có field đã chuẩn hóa |
-| PIPE-04 | Default/final pipeline | Index không truyền pipeline | Đúng pipeline được chạy theo settings |
-| OCC-01 | Có token hiện tại | Conditional update | Thành công, token mới được cấp |
-| OCC-02 | Có token cũ | Conditional update | `409`, dữ liệu mới không bị ghi đè |
-| OCC-03 | Hai writer cùng token | Gửi đồng thời | Một thành công, một conflict |
-| OCC-04 | Delete với token cũ | Conditional delete | `409`, document còn tồn tại |
+| CRUD-01 | Empty index | `_create` new ID | `201`, `created` |
+| CRUD-02 | ID already exists | `_create` same ID | `409`, existing document preserved |
+| CRUD-03 | ID already exists | `_doc/{id}` with new source | `updated`, source completely replaced |
+| CRUD-04 | Document exists | `_update` single field | Target field changes, other fields preserved |
+| CRUD-05 | Document does not exist | `_update` with `doc_as_upsert` | Document created |
+| CRUD-06 | Document exists | Delete | `deleted`, GET returns `found: false` |
+| CRUD-07 | One Bulk item has invalid mapping | Bulk two items | `errors: true`, valid item still persisted |
+| MAP-01 | Explicit mapping | GET mapping | Field types match schema |
+| MAP-02 | `dynamic: strict` | Index undeclared field | `400`, strict mapping error, no document created |
+| MAP-03 | `price: long` | Write unparseable string | Mapping parse error on the right field |
+| MAP-04 | Dynamic mapping enabled | Write new field | Mapping contains field per inference rules |
+| PIPE-01 | Lowercase/trim pipeline | `_simulate` | Processed source matches expectation |
+| PIPE-02 | Convert processor fails | `_simulate` | `on_failure` runs or error returned per contract |
+| PIPE-03 | Pipeline exists | Real index via pipeline | Stored document has normalized fields |
+| PIPE-04 | Default/final pipeline | Index without specifying pipeline | Intended pipelines execute per settings |
+| OCC-01 | Current token held | Conditional update | Succeeds, new token issued |
+| OCC-02 | Stale token held | Conditional update | `409`, newer data not overwritten |
+| OCC-03 | Two writers share token | Send concurrently | One succeeds, one conflicts |
+| OCC-04 | Delete with stale token | Conditional delete | `409`, document still exists |
 
-Mỗi test nên có assertion về trạng thái cuối. Chỉ assert exception/status code là chưa đủ nếu mục tiêu là chứng minh dữ liệu không bị thay đổi sai.
+Every test should assert the final state. Asserting only the exception or status code is insufficient if the goal is to prove data was not corrupted.
 
-## 19. Tổ chức test suite và cleanup
+## 19. Organizing the test suite and cleanup
 
-Một cấu trúc suite có thể tách theo trách nhiệm:
+A suite structure can be separated by responsibility:
 
 ```text
 src/test/java/
@@ -663,108 +663,108 @@ src/test/java/
     ProductRepositoryIT.java
 ```
 
-`TestIndexManager` nên tạo index/pipeline và cleanup bằng tên cụ thể. Dùng `try/finally` hoặc JUnit lifecycle để xóa tài nguyên ngay cả khi assertion thất bại. Không cleanup bằng wildcard rộng như `DELETE test-*` trên cluster dùng chung.
+`TestIndexManager` should create indices/pipelines and clean up by exact name. Use `try/finally` or JUnit lifecycle hooks to delete resources even when assertions fail. Never clean up using broad wildcards like `DELETE test-*` on a shared cluster.
 
-Với test chạy song song:
+For tests running in parallel:
 
-- Sinh suffix ngẫu nhiên cho index/pipeline ID.
-- Không chia sẻ document ID giữa test class nếu cùng index.
-- Không để test này refresh hoặc xóa index của test khác.
-- Chỉ dùng container static dùng chung khi tài nguyên bên trong đã được cô lập theo test.
-- Nếu kiểm thử template hoặc alias toàn cluster, tạo tên riêng và cleanup sau test.
+- Generate random suffixes for index/pipeline IDs.
+- Do not share document IDs across test classes if they share an index.
+- Do not let one test refresh or delete another test's index.
+- Use a shared static container only when resources inside are isolated per test.
+- When testing cluster-wide templates or aliases, use unique names and clean up afterward.
 
-## 20. Kiểm thử Index Template và Mapping Template
+## 20. Testing Index Templates and Mapping Templates
 
-Nếu ứng dụng tạo index theo index template, test cần xác nhận template thực sự được áp dụng cho tên index dự kiến. Có thể dùng Simulate Index Template API trước khi tạo index:
+If the application creates indices via an index template, tests must confirm the template actually applies to the expected index name. You can use the Simulate Index Template API before creating the index:
 
 ```http
 POST _index_template/_simulate_index/it-products-000001
 ```
 
-Response cho biết settings, mappings và aliases được áp dụng. Sau đó tạo index có tên tương ứng và gọi `GET it-products-000001/_mapping` để xác nhận cấu hình thực tế.
+The response shows the resolved settings, mappings, and aliases. Afterward, create an index with that name and call `GET it-products-000001/_mapping` to verify the live configuration.
 
-Kiểm thử hai lớp này giúp phát hiện lỗi pattern, priority hoặc component template. Chỉ test JSON template trong source control không chứng minh template có hiệu lực như dự kiến khi ghép với các template khác trong cluster.
+This two-layer test catches pattern, priority, or component template bugs. Testing template JSON in source control alone does not prove the template takes effect as expected when composed with other templates in the cluster.
 
-## 21. Kiểm thử độ ổn định và lỗi biên
+## 21. Testing stability and boundary errors
 
-Ngoài happy path, nên có test cho:
+Beyond happy paths, include tests for:
 
-- Document thiếu field bắt buộc theo validation của ứng dụng.
-- Field `null`, mảng rỗng, chuỗi rỗng và kiểu dữ liệu không đúng.
-- Ngày không hợp lệ hoặc timestamp lệch format.
-- `_id` trùng, routing thiếu hoặc routing khác khi đọc/xóa.
-- Pipeline processor lỗi, field không tồn tại và `on_failure`.
-- Index đóng, không tồn tại hoặc user thiếu privilege.
-- Bulk partial failure, timeout và retry.
-- Stale OCC token, hai writer đồng thời và delete cạnh tranh update.
-- Search trước và sau refresh.
+- Documents missing required fields per application validation.
+- `null` fields, empty arrays, empty strings, and incorrect data types.
+- Invalid dates or mismatched timestamp formats.
+- Duplicate `_id`, missing routing, or mismatched routing on read/delete.
+- Pipeline processor failures, missing fields, and `on_failure`.
+- Closed indices, nonexistent indices, or users lacking privileges.
+- Bulk partial failures, timeouts, and retries.
+- Stale OCC tokens, two concurrent writers, and deletes racing with updates.
+- Search before and after refresh.
 
-Test lỗi authorization nên dùng user/API key riêng có privilege tối thiểu. Đừng dùng superuser trong toàn bộ integration suite nếu production chạy bằng service account giới hạn quyền; nếu không, test sẽ bỏ qua lỗi cấu hình privilege.
+Authorization error tests should use a dedicated user/API key with minimal privileges. Avoid using a superuser across the entire integration suite if production runs under a restricted service account; otherwise, tests will miss privilege configuration bugs.
 
-## 22. Chạy trong CI và quản lý phiên bản
+## 22. Running in CI and version management
 
-Testcontainers cần một Docker-compatible runtime trong môi trường CI. CI phải cấp quyền truy cập Docker socket hoặc runtime được hỗ trợ, đủ memory cho Elasticsearch và quyền tải image.
+Testcontainers requires a Docker-compatible runtime in the CI environment. CI must provide access to the Docker socket or supported runtime, sufficient memory for Elasticsearch, and permission to pull images.
 
-Các nguyên tắc:
+Guidelines:
 
-- Pin Elasticsearch image theo phiên bản production hỗ trợ.
-- Đồng bộ major/minor của Java API Client với ma trận tương thích dự án.
-- Chạy test CRUD/mapping/pipeline/OCC ở pull request nếu thời gian cho phép.
-- Cache Docker layers/image nếu CI hỗ trợ để giảm thời gian tải.
-- Thu thập container logs khi test fail; giữ lại test report và response lỗi.
-- Không kết nối test CI vào cluster production hoặc cluster staging dùng chung dữ liệu.
-- Chạy thêm compatibility matrix với các phiên bản server được hỗ trợ trước đợt nâng cấp.
+- Pin the Elasticsearch image to the production-supported version.
+- Align Java API Client major/minor versions with the project compatibility matrix.
+- Run CRUD/mapping/pipeline/OCC tests on pull requests if time permits.
+- Cache Docker layers/images if CI supports it to reduce pull time.
+- Collect container logs on test failure; retain test reports and error responses.
+- Never point CI tests at production clusters or staging clusters with shared data.
+- Run compatibility matrices against supported server versions ahead of upgrades.
 
-Một container đơn node đủ cho phần lớn test semantics. Test về replica, shard allocation, node failure, security realm, snapshot/restore và cross-cluster cần job riêng với topology gần production.
+A single-node container suffices for most semantic tests. Tests for replicas, shard allocation, node failures, security realms, snapshot/restore, and cross-cluster operations need separate jobs with a production-like topology.
 
-## 23. Troubleshooting khi test thất bại
+## 23. Troubleshooting failed tests
 
-### Test ghi thành công nhưng Search không thấy document
+### Write succeeds in test but Search does not see the document
 
-Kiểm tra refresh. GET theo ID có thể thấy document ngay vì Get API realtime, trong khi Search API chưa thấy trước lần refresh. Dùng `refresh=wait_for` cho test cần đồng bộ hoặc chủ động gọi Refresh API sau batch.
+Check refresh behavior. GET by ID can see the document immediately because the Get API is real-time, whereas the Search API cannot see it until after a refresh. Use `refresh=wait_for` for synchronous tests or explicitly call the Refresh API after a batch.
 
-### Mapping test fail với lỗi không mong đợi
+### Mapping test fails with an unexpected error
 
-Đọc `error.type`, `reason` và `caused_by`. Xác nhận index đang dùng đúng mapping, không bị tạo từ lần test trước hoặc index template có priority khác. Đọc `GET _mapping` trước khi điều tra sâu.
+Inspect `error.type`, `reason`, and `caused_by`. Confirm the index is using the intended mapping rather than being leftover from a prior test run or affected by an index template with a different priority. Read `GET _mapping` before digging deeper.
 
-### Pipeline simulate đúng nhưng index thật thất bại
+### Pipeline simulates cleanly but real indexing fails
 
-Simulate không thực hiện ghi vào shard. Kiểm tra mapping đích, default/final pipeline, alias/reroute, ingest permission và các processor phụ thuộc field do mapping/source cung cấp. Chạy thêm một request index thật trên test index cô lập.
+Simulate does not write to a shard. Check the target mapping, default/final pipelines, aliases/reroute, ingest permissions, and processors that depend on fields supplied by the mapping or source. Run an actual index request against an isolated test index.
 
-### Bulk trả HTTP 200 nhưng test báo lỗi
+### Bulk returns HTTP 200 but test reports failure
 
-Đọc `errors` và `items[]`. Bulk là nhiều thao tác độc lập; một item mapping failure không rollback item đã thành công. Assertion phải kiểm tra từng item thay vì chỉ nhìn status của request.
+Read `errors` and `items[]`. Bulk consists of independent operations; a mapping failure on one item does not roll back successful items. Assertions must inspect individual items rather than looking only at the request status.
 
-### OCC test lúc pass lúc fail
+### OCC test passes intermittently
 
-Kiểm tra hai worker có thật sự đọc cùng token trước barrier hay không. Không đọc lại document bên trong helper ngay trước update vì như vậy mỗi writer có token mới khác nhau. Không retry tự động trong test stale-write. Xác nhận exception thực sự là `409` và kiểm tra trạng thái cuối.
+Verify whether both workers actually read the same token before the barrier. Do not re-read the document inside the helper right before updating, as that gives each writer a different fresh token. Disable automatic retries in stale-write tests. Confirm the exception is genuinely `409` and verify the final state.
 
-### Testcontainer khởi động chậm hoặc không sẵn sàng
+### Testcontainer starts slowly or fails readiness
 
-Kiểm tra Docker runtime, memory, image pull, startup logs và health/wait strategy. Không thay bằng `Thread.sleep` cố định dài; dùng readiness check và timeout có giới hạn.
+Check the Docker runtime, memory, image pulls, startup logs, and health/wait strategy. Do not replace readiness checks with long fixed `Thread.sleep` calls; use bounded readiness checks and timeouts.
 
-### Test để lại index/pipeline sau khi chạy
+### Tests leave indices or pipelines behind after running
 
-Kiểm tra teardown có chạy khi assertion ném exception không. Dùng tên resource riêng, ghi resource ID vào test log và cleanup theo ID cụ thể.
+Verify that teardown executes even when assertions throw exceptions. Use unique resource names, log resource IDs in test output, and clean up by exact ID.
 
-## 24. Checklist hoàn thành
+## 24. Completion checklist
 
-- [ ] Elasticsearch test image được pin theo phiên bản đã chọn.
-- [ ] Test dùng index và pipeline cô lập, có cleanup an toàn.
-- [ ] CRUD bao phủ create, duplicate create, replace, partial update, upsert và delete.
-- [ ] Test phân biệt real-time GET với near-real-time Search.
-- [ ] Mapping test kiểm tra field types, dynamic mode và lỗi dữ liệu không hợp lệ.
-- [ ] Pipeline test dùng `_simulate` cho processor và nhánh lỗi.
-- [ ] Pipeline test có ít nhất một lần index thật để xác nhận mapping/processor phối hợp.
-- [ ] Bulk test đọc `errors` và từng item response.
-- [ ] OCC test lấy token thực từ response, không hardcode `_seq_no`/`_primary_term`.
-- [ ] Stale write trả `409` và không ghi đè document mới.
-- [ ] Race test có hai writer dùng cùng snapshot/token và chỉ một writer thành công.
-- [ ] Spring Data repository/Operations được kiểm thử trên Elasticsearch thật nếu ứng dụng sử dụng chúng.
-- [ ] CI lưu logs khi container/test thất bại và không dùng cluster production.
-- [ ] Kịch bản multi-node được chạy riêng nếu cần kiểm tra replica/failover.
+- [ ] Elasticsearch test image is pinned to the chosen version.
+- [ ] Tests use isolated indices and pipelines with safe cleanup.
+- [ ] CRUD covers create, duplicate create, replace, partial update, upsert, and delete.
+- [ ] Tests distinguish real-time GET from near-real-time Search.
+- [ ] Mapping tests verify field types, dynamic modes, and invalid data errors.
+- [ ] Pipeline tests use `_simulate` for processors and failure branches.
+- [ ] Pipeline tests include at least one real index write to verify mapping/processor integration.
+- [ ] Bulk tests inspect `errors` and each item response.
+- [ ] OCC tests read actual tokens from responses rather than hardcoding `_seq_no`/`_primary_term`.
+- [ ] Stale writes return `409` and do not overwrite newer documents.
+- [ ] Race tests use two writers with the same snapshot/token and verify exactly one succeeds.
+- [ ] Spring Data repositories/Operations are tested against real Elasticsearch if used by the app.
+- [ ] CI captures logs on container/test failures and never touches production clusters.
+- [ ] Multi-node scenarios are run separately when testing replicas or failover.
 
-## Tài liệu tham khảo
+## References
 
 - [Elastic Docs: Create a new document](https://www.elastic.co/docs/api/elasticsearch/operation/operation-create)
 - [Elastic Docs: Index a document](https://www.elastic.co/docs/api/elasticsearch/operation/operation-index)
@@ -780,4 +780,4 @@ Kiểm tra teardown có chạy khi assertion ném exception không. Dùng tên r
 - [Testcontainers for Java: Elasticsearch module](https://java.testcontainers.org/modules/elasticsearch/)
 - [Spring Boot: Auto-configured Data Elasticsearch tests](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html)
 
-Kiểm thử CRUD, mapping, pipeline và OCC cần chạy trên một Elasticsearch thật với dữ liệu cô lập. Khi test xác nhận cả response, trạng thái document, search visibility và kết quả xung đột, nó sẽ bảo vệ được những hành vi quan trọng nhất của luồng ghi và cập nhật dữ liệu.
+Testing CRUD, mappings, pipelines, and OCC must run against real Elasticsearch with isolated data. When tests assert the response, document state, search visibility, and conflict outcomes, they safeguard the most critical behaviors of your write and update flows.

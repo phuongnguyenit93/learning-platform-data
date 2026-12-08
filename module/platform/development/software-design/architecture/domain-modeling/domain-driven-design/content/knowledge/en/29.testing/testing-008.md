@@ -1,69 +1,69 @@
-# Kiểm thử giao dịch, xung đột đồng thời và yêu cầu lặp
+# Testing Transactions, Concurrency Conflicts, and Repeated Requests
 
-Trong Domain-Driven Design (DDD), một use case thường tải aggregate, kiểm tra quyền, thực hiện hành vi miền, lưu trạng thái và ghi nhận sự kiện. Khi chỉ có một request chạy tuần tự, luồng này có vẻ đơn giản. Nhưng trong môi trường thật, hai request có thể cùng đọc một trạng thái, nhiều transaction có thể cùng cập nhật một aggregate, client có thể gửi lại command sau timeout, và message broker có thể giao một event nhiều lần.
+In Domain-Driven Design (DDD), a use case typically loads an aggregate, checks permissions, executes domain behavior, persists state, and records events. When only one request runs sequentially, this flow looks simple. In a real environment, however, two requests can read the same state concurrently, multiple transactions can update the same aggregate together, clients can resend commands after timeouts, and message brokers can deliver an event multiple times.
 
-Các tình huống đó có thể làm phát sinh lỗi mà unit test thông thường không phát hiện: mất cập nhật, giữ hàng vượt tồn kho, thu tiền hai lần, tạo reservation trùng hoặc ghi aggregate mà không có outbox event. Vì vậy, cần kiểm thử ở nhiều cấp: domain behavior, application orchestration, transaction thật, concurrency control và khả năng xử lý yêu cầu lặp.
+Those situations can introduce bugs ordinary unit tests miss: lost updates, overselling stock, double charging, duplicate reservations, or saving an aggregate without its outbox event. Thus, testing is needed across multiple layers: domain behavior, application orchestration, real transactions, concurrency control, and handling of repeated requests.
 
-Bài học này tập trung vào **kiểm thử giao dịch, xung đột đồng thời và yêu cầu lặp**. Mục tiêu là thiết kế test có thể chứng minh trạng thái cuối cùng đúng khi transaction commit/rollback, khi nhiều request tranh chấp và khi cùng một ý định được gửi nhiều lần. Test phải kiểm tra kết quả có ý nghĩa nghiệp vụ, không chỉ xác nhận một method đã được gọi.
+This lesson focuses on **testing transactions, concurrency conflicts, and repeated requests**. The goal is designing tests that prove final state remains accurate when transactions commit or roll back, when concurrent requests contend, and when the same intent arrives multiple times. Tests must verify business-meaningful outcomes, not merely that a method was invoked.
 
-## Sau bài học này
+## After This Lesson
 
-Bạn có thể:
+You will be able to:
 
-- Phân biệt unit test domain, application test và persistence integration test.
-- Kiểm tra transaction commit, rollback, flush và rollback rules.
-- Nhận biết ảnh hưởng của transaction do Spring Test quản lý.
-- Kiểm thử optimistic locking và pessimistic locking bằng transaction độc lập.
-- Viết concurrency test có đồng bộ xác định thay vì dựa vào sleep.
-- Kiểm tra invariant khi nhiều request cùng cập nhật aggregate.
-- Thiết kế và kiểm thử idempotency key cho command được gửi lặp.
-- Kiểm thử unique constraint, outbox, inbox và consumer nhận message trùng.
-- Phân biệt retry an toàn với retry có thể lặp tác động.
-- Chọn database/test environment đủ gần production để kiểm tra hành vi transaction.
+- Distinguish domain unit tests, application tests, and persistence integration tests.
+- Verify transaction commits, rollbacks, flushes, and rollback rules.
+- Recognize the effects of Spring Test-managed transactions.
+- Test optimistic locking and pessimistic locking using independent transactions.
+- Write concurrency tests with deterministic synchronization instead of sleeps.
+- Verify invariants when multiple requests concurrently update an aggregate.
+- Design and test idempotency keys for repeated commands.
+- Test unique constraints, outbox, inbox, and consumers receiving duplicate messages.
+- Distinguish safe retries from retries that can repeat side effects.
+- Select database/test environments close enough to production to verify transactional behavior.
 
-## 1. Vì sao cần kiểm thử transaction và concurrency?
+## 1. Why Test Transactions and Concurrency?
 
-Một unit test có thể chứng minh aggregate từ chối xác nhận đơn đã hủy. Nhưng điều đó chưa chứng minh hai request đồng thời không thể cùng xác nhận đơn, hoặc transaction sẽ rollback khi bước ghi outbox thất bại.
+A unit test can prove an aggregate refuses to confirm a cancelled order. Yet that does not prove two concurrent requests cannot confirm the order together, or that a transaction rolls back when writing to the outbox fails.
 
-Ví dụ tồn kho còn một sản phẩm. Hai khách hàng cùng gửi yêu cầu giữ một sản phẩm:
+Suppose stock has 1 item available. Two customers simultaneously submit requests to reserve 1 item:
 
-1. Request A đọc available = 1.
-2. Request B cũng đọc available = 1.
-3. A kiểm tra đủ hàng.
-4. B cũng kiểm tra đủ hàng.
-5. Cả hai cùng ghi reservation.
+1. Request A reads `available = 1`.
+2. Request B also reads `available = 1`.
+3. A checks sufficient stock.
+4. B also checks sufficient stock.
+5. Both write reservations.
 
-Nếu hệ thống chỉ kiểm tra bằng code trên object đã đọc mà không có concurrency control, cả hai có thể cùng thành công. Kết quả nghiệp vụ là giữ hai sản phẩm trong khi chỉ có một.
+If the system only checks in code on loaded objects without concurrency control, both can succeed. The business outcome is reserving two units when only one exists.
 
-Một tình huống khác là client gửi command xác nhận đơn, server commit thành công nhưng response bị mất. Client timeout và gửi lại. Nếu server thực hiện lại tác động mà không có idempotency, hệ thống có thể tạo hai lần thu tiền hoặc hai reservation.
+Another situation occurs when a client sends an order confirmation command, the server commits successfully, yet the response is lost. The client times out and retries. If the server re-executes side effects without idempotency, the system might capture payment twice or create two reservations.
 
-### Những thuộc tính cần chứng minh
+### Properties to Prove
 
-| Thuộc tính | Câu hỏi kiểm thử |
-| --- | --- |
-| Atomicity | Nếu một bước thất bại, các thay đổi thuộc cùng transaction có rollback hết không? |
-| Isolation/concurrency control | Hai transaction cạnh tranh có thể vi phạm invariant không? |
-| Optimistic locking | Ghi dựa trên version cũ có bị phát hiện không? |
-| Idempotency | Cùng một command/request ID gửi lại có tạo thêm tác động không? |
-| Delivery reliability | Outbox/inbox có xử lý được publish lỗi và message trùng không? |
-| Retry safety | Sau timeout hoặc conflict, retry có dùng trạng thái mới và không lặp side effect không? |
+| Property | Testing Question |
+|---|---|
+| Atomicity | If one step fails, do all changes in the same transaction roll back together? |
+| Isolation/concurrency control | Can two competing transactions violate an invariant? |
+| Optimistic locking | Are writes based on a stale version detected? |
+| Idempotency | Does resending the same command/request ID produce extra side effects? |
+| Delivery reliability | Do outbox/inbox handle publish failures and duplicate messages? |
+| Retry safety | After a timeout or conflict, does a retry use fresh state without repeating side effects? |
 
-## 2. Chọn đúng cấp độ kiểm thử
+## 2. Choosing the Right Testing Level
 
-Không phải mọi test đều cần Spring context hoặc database. Hãy đặt mỗi kiểm tra ở cấp phù hợp.
+Not every test needs a Spring context or database. Place each check at the appropriate level.
 
-| Cấp kiểm thử | Thành phần | Điều cần chứng minh |
-| --- | --- | --- |
-| Domain unit test | Aggregate, entity, value object | Invariant, chuyển trạng thái và Domain Event đúng. |
-| Application unit test | Command/query handler với fake port | Điều phối, quyền, kết quả và hành vi khi dependency lỗi. |
-| Persistence integration test | Repository, ORM, database | Mapping, flush, constraint, version và transaction thực tế. |
-| Concurrency integration test | Nhiều transaction/connection | Xung đột được phát hiện và invariant vẫn đúng. |
-| Messaging integration test | Outbox, publisher, inbox, consumer | Giao nhận lặp, retry, checkpoint và atomicity. |
-| API/contract test | HTTP endpoint và DTO | Request lặp, status code, idempotency contract và quyền truy cập. |
+| Test Level | Components | What to Prove |
+|---|---|---|
+| Domain unit test | Aggregate, entity, value object | Invariants, state transitions, and Domain Events are right. |
+| Application unit test | Command/query handler with fake ports | Orchestration, authorization, outcomes, and behavior on dependency errors. |
+| Persistence integration test | Repository, ORM, database | Mapping, flush, constraints, version, and real transactions. |
+| Concurrency integration test | Multiple transactions/connections | Conflicts are detected and invariants still hold. |
+| Messaging integration test | Outbox, publisher, inbox, consumer | Duplicate delivery, retries, checkpoints, and atomicity. |
+| API/contract test | HTTP endpoint and DTOs | Repeated requests, status codes, idempotency contract, and permissions. |
 
-### Unit test domain không cần Spring
+### Domain Unit Tests Do Not Need Spring
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -79,30 +79,30 @@ void cannotReserveMoreThanAvailableStock() {
 }
 ~~~
 
-Test này kiểm tra invariant trong một instance tuần tự. Nó rất hữu ích, nhưng không mô phỏng hai transaction đọc cùng một phiên bản database.
+This test verifies invariants in a sequential instance. It is very useful, yet does not simulate two transactions reading the same database version.
 
-### Application unit test kiểm tra điều phối
+### Application Unit Tests Verify Orchestration
 
-Có thể dùng fake repository và fake outbox để xác nhận handler gọi đúng hành vi, lưu aggregate và ghi event. Test này không chứng minh database transaction rollback thật; nó chỉ xác minh logic application trong điều kiện dependency được thay thế.
+Fake repositories and fake outboxes can verify a handler invokes the right behavior, saves the aggregate, and records events. This test does not prove real database transaction rollbacks; it only verifies application logic with replaced dependencies.
 
-### Integration test kiểm tra hành vi persistence thật
+### Integration Tests Verify Real Persistence Behavior
 
-Khi cần kiểm tra transaction, lock hoặc constraint, hãy chạy qua Spring proxy và database thực tế (hoặc test database có semantics tương đương). Mock transaction manager không thể chứng minh database đã rollback dữ liệu.
+When testing transactions, locks, or constraints, run through real Spring proxies and a real database (or a test database with equivalent semantics). Mocking a transaction manager cannot prove the database rolled back data.
 
-## 3. Kiểm thử commit, rollback và flush
+## 3. Testing Commit, Rollback, and Flush
 
-Một transaction có thể thất bại ở nhiều thời điểm:
+A transaction can fail at several points:
 
-- Trước khi lưu, do domain từ chối hành vi.
-- Khi gọi repository, do lỗi mapping hoặc constraint.
-- Khi flush, do SQL được gửi xuống database.
-- Khi commit, do optimistic lock, deadlock hoặc constraint deferred.
+- Before saving, when the domain rejects the behavior.
+- When calling the repository, due to mapping or constraint errors.
+- On flush, when SQL is sent to the database.
+- On commit, due to optimistic locks, deadlocks, or deferred constraints.
 
-Không nên chỉ kiểm tra exception được ném ra; hãy đọc lại trạng thái đã lưu để xác nhận transaction có hiệu lực như mong muốn.
+Do not merely check that an exception was thrown; read back persisted state to verify the transaction took effect as intended.
 
-### Ví dụ: aggregate và outbox phải cùng commit
+### Example: Aggregate and Outbox Must Commit Together
 
-Giả sử use case xác nhận đơn lưu aggregate và append Integration Event vào outbox trong cùng transaction:
+Suppose the confirm-order use case saves the aggregate and appends an Integration Event to the outbox in the same transaction:
 
 ~~~java
 @Service
@@ -122,9 +122,9 @@ public class ConfirmOrderHandler {
 }
 ~~~
 
-Nếu append outbox thất bại, trạng thái đơn cũng phải rollback. Ngược lại, nếu transaction rollback do một bước sau đó thất bại, không được có outbox record để publisher gửi một event không tương ứng với thay đổi đã commit.
+If appending to the outbox fails, the order status must also roll back. Conversely, if the transaction rolls back because a later step fails, no outbox record may exist for the publisher to emit an event for an uncommitted change.
 
-### Test rollback với Spring
+### Testing Rollback with Spring
 
 ~~~java
 @SpringBootTest
@@ -151,24 +151,24 @@ class ConfirmOrderTransactionTest {
 }
 ~~~
 
-Đây là khung minh họa; fixture và failure switch cần được triển khai trong test. Test phải gọi handler qua bean Spring được inject để transaction interceptor hoạt động.
+This is an illustrative skeleton; the fixture and failure switch must be implemented in tests. The test must invoke the handler through the injected Spring bean so the transaction interceptor activates.
 
-### Vì sao cần flush?
+### Why Is Flush Needed?
 
-ORM có thể trì hoãn SQL cho đến flush hoặc commit. Một test chỉ gọi repository save rồi kết thúc có thể chưa kích hoạt constraint hoặc optimistic lock.
+ORMs can defer SQL execution until flush or commit. A test that merely calls `repository.save` and ends may not trigger constraints or optimistic locks.
 
-Với JPA:
+With JPA:
 
 ~~~java
 entityManager.persist(entity);
 entityManager.flush();
 ~~~
 
-Flush buộc persistence context đồng bộ thay đổi xuống database trong transaction hiện tại. Nó giúp phát hiện lỗi SQL sớm trong test, nhưng flush không đồng nghĩa commit. Một số lỗi chỉ xuất hiện tại commit, nhất là constraint deferred hoặc transaction manager/provider cụ thể.
+Flushing forces the persistence context to synchronize changes to the database within the current transaction. It surfaces SQL errors early in tests, yet flush does not equal commit. Some errors appear only at commit, particularly deferred constraints or specific transaction manager/provider behaviors.
 
-### Clear trước khi đọc lại
+### Clear Before Reloading
 
-Nếu đọc lại từ cùng persistence context, ORM có thể trả instance đang được quản lý thay vì dữ liệu mới từ database. Dùng:
+If reading back from the same persistence context, the ORM may return the managed instance rather than fresh data from the database. Use:
 
 ~~~java
 entityManager.flush();
@@ -176,37 +176,37 @@ entityManager.clear();
 OrderEntity reloaded = entityManager.find(OrderEntity.class, id);
 ~~~
 
-Trong test cần xác minh rollback/commit thực sự, hãy bảo đảm lần đọc không chỉ lấy object còn trong first-level cache. Có thể dùng transaction mới hoặc query qua một connection khác khi phù hợp.
+In tests verifying actual rollback/commit, ensure reads do not just pull objects from the first-level cache. Open a fresh transaction or query via a separate connection when appropriate.
 
-## 4. Cẩn thận với transaction do Spring Test quản lý
+## 4. Watch Out for Spring Test-Managed Transactions
 
-Các test dùng @DataJpaTest hoặc @Transactional ở test class thường chạy trong một transaction do Spring Test mở và rollback khi test kết thúc.
+Tests using `@DataJpaTest` or `@Transactional` on the test class usually run inside a transaction opened by Spring Test and rolled back when the test finishes.
 
-Điều này tiện cho việc cô lập dữ liệu, nhưng có thể che giấu hành vi:
+This isolates data nicely, yet can mask behaviors:
 
-- Service method dùng REQUIRED sẽ tham gia transaction test đang mở.
-- Test kết thúc bằng rollback, nên không quan sát commit của service.
-- Constraint/SQL có thể chưa chạy nếu test không flush.
-- Test có thể đọc lại object từ persistence context nên không thấy vấn đề cache.
-- Một concurrency test dùng chung transaction test không mô phỏng hai transaction độc lập.
+- Service methods with `REQUIRED` join the already-open test transaction.
+- The test ends with a rollback, so the service's real commit is never observed.
+- Constraints/SQL may not run if the test does not flush.
+- The test may read objects back from the persistence context, hiding cache issues.
+- A concurrency test sharing the test transaction does not simulate two independent transactions.
 
-### Khi nào dùng test-managed transaction?
+### When to Use Test-Managed Transactions?
 
-Phù hợp cho repository test đơn giản hoặc test mapping cần dữ liệu tạm. Có thể dùng @DataJpaTest và flush/clear để kiểm tra round-trip.
+Suitable for simple repository tests or mapping tests needing temporary data. `@DataJpaTest` with flush/clear works well for round-trip checks.
 
-### Khi nào cần transaction do service sở hữu?
+### When Are Service-Owned Transactions Needed?
 
-Với test cần chứng minh commit/rollback của use case, hãy cân nhắc không đánh dấu test method @Transactional. Service được gọi qua proxy sẽ mở transaction riêng; sau khi method trả về, test đọc lại dữ liệu bằng transaction mới.
+For tests proving a use case's commit/rollback, consider omitting `@Transactional` on the test method. The service invoked via proxy opens its own transaction; after the method returns, the test reads back data in a new transaction.
 
-Một lựa chọn khác là dùng TestTransaction để kết thúc transaction test có chủ đích, nhưng cần quản lý rõ thời điểm commit và transaction tiếp theo.
+Another option is using `TestTransaction` to explicitly end the test transaction, though commit timing and subsequent transactions must be managed carefully.
 
-### Tránh preemptive timeout đổi thread khi test transaction
+### Avoid Preemptive Timeouts Switching Threads in Transaction Tests
 
-Một số cơ chế timeout chạy test body trên thread khác. Transaction của Spring Test thường gắn với thread hiện tại; nếu test chuyển thread, transaction test có thể không còn áp dụng như dự kiến. Khi kiểm thử concurrency, hãy chủ động tạo transaction riêng cho từng worker thay vì dựa vào transaction bao ngoài của test.
+Some timeout mechanisms execute the test body on another thread. Spring Test transactions are typically bound to the current thread; if a test switches threads, the test transaction may no longer apply as expected. When testing concurrency, explicitly create separate transactions per worker rather than relying on an outer test transaction.
 
-## 5. Kiểm thử rollback rules và propagation
+## 5. Testing Rollback Rules and Propagation
 
-Spring có rollback mặc định cho RuntimeException và Error; checked exception cần rollbackFor nếu chính sách yêu cầu. Test cần xác minh hành vi thực tế chứ không chỉ kiểm tra annotation.
+Spring rolls back by default for `RuntimeException` and `Error`; checked exceptions require `rollbackFor` when policy demands. Tests must verify actual behavior rather than just inspecting annotations.
 
 ~~~java
 @Transactional(rollbackFor = InventoryUnavailableException.class)
@@ -216,25 +216,25 @@ public void placeOrder(PlaceOrder command)
 }
 ~~~
 
-Các trường hợp cần test:
+Cases to test:
 
-- RuntimeException sau khi thay đổi aggregate làm transaction rollback.
-- Checked exception có rollbackFor làm rollback.
-- Checked exception không nằm trong rollback rule có hành vi đúng theo thiết kế.
-- noRollbackFor chỉ commit khi đó là chủ ý nghiệp vụ.
-- Exception bị catch không làm use case báo thành công giả.
-- Inner REQUIRED đánh dấu rollback-only có thể khiến outer commit ném UnexpectedRollbackException.
-- REQUIRES_NEW có thể commit độc lập ngay cả khi transaction ngoài rollback.
+- `RuntimeException` after modifying the aggregate rolls back the transaction.
+- Checked exception listed in `rollbackFor` triggers rollback.
+- Checked exception outside rollback rules behaves as designed.
+- `noRollbackFor` commits only when that is business intent.
+- Caught exceptions do not cause the use case to report false success.
+- Inner `REQUIRED` marking rollback-only can cause outer commit to throw `UnexpectedRollbackException`.
+- `REQUIRES_NEW` commits independently even if the outer transaction rolls back.
 
-### Test propagation phải gọi qua proxy
+### Testing Propagation Must Call Through Proxy
 
-Nếu test gọi method trong cùng object qua self-invocation, proxy không intercept method bên trong. Hãy inject bean và gọi từ bên ngoài, hoặc tổ chức hai bean riêng cho hai transaction boundary.
+If a test invokes a method within the same object via self-invocation, the proxy does not intercept the inner method. Inject the bean and invoke from outside, or place the two transaction boundaries on separate beans.
 
-Không nên test propagation bằng cách tạo class trực tiếp với new; annotation transaction khi đó không được Spring áp dụng.
+Do not test propagation by instantiating classes directly with `new`; transaction annotations are not applied by Spring in that case.
 
-## 6. Xung đột đồng thời và Optimistic Locking
+## 6. Concurrency Conflicts and Optimistic Locking
 
-Optimistic locking phù hợp khi xung đột không xảy ra thường xuyên. Mỗi aggregate/entity có version; khi update, ORM/database chỉ cập nhật nếu version vẫn bằng giá trị đã đọc.
+Optimistic locking suits scenarios where conflicts are infrequent. Each aggregate/entity carries a version; on update, the ORM/database updates only if the version still equals the read value.
 
 ~~~java
 @Entity
@@ -252,12 +252,12 @@ public class InventoryItemEntity {
 }
 ~~~
 
-Nếu hai transaction cùng đọc version 7:
+If two transactions both read version 7:
 
-1. A cập nhật thành công và version thành 8.
-2. B cố cập nhật với điều kiện version vẫn là 7.
-3. Database cập nhật 0 dòng hoặc provider phát hiện conflict.
-4. Transaction B rollback và application nhận lỗi optimistic locking.
+1. A updates successfully and version becomes 8.
+2. B attempts to update assuming version is still 7.
+3. Database updates 0 rows or provider detects a conflict.
+4. Transaction B rolls back and the application receives an optimistic locking error.
 
 ~~~mermaid
 sequenceDiagram
@@ -273,11 +273,11 @@ sequenceDiagram
     B-->>B: Rollback
 ~~~
 
-### Test optimistic locking với hai transaction độc lập
+### Testing Optimistic Locking with Two Independent Transactions
 
-Test cần bảo đảm hai transaction cùng đọc một version trước khi cho phép ghi. Không nên dùng Thread.sleep để hy vọng hai thread đụng nhau đúng thời điểm.
+Tests must ensure both transactions read the same version before either is allowed to write. Do not use `Thread.sleep` hoping two threads collide at the exact right moment.
 
-Một cách tiếp cận là dùng TransactionTemplate trong mỗi thread và CountDownLatch làm barrier:
+One approach uses `TransactionTemplate` per thread and `CountDownLatch` as a barrier:
 
 ~~~java
 @SpringBootTest
@@ -332,29 +332,29 @@ class InventoryConcurrencyTest {
 }
 ~~~
 
-Đây là khung minh họa. Helper await phải xử lý InterruptedException và khôi phục interrupt flag; test thực tế cũng cần đóng executor trong finally/try-with-resources và đặt timeout phù hợp. Tùy JPA provider, exception có thể được bọc thành Spring DataAccessException hoặc chỉ xuất hiện lúc commit; hãy kiểm tra cause chain và exception thực tế của stack đang dùng.
+This is an illustrative skeleton. The `await` helper must handle `InterruptedException` and restore the interrupt flag; real tests also need to shut down the executor in `finally`/try-with-resources and set appropriate timeouts. Depending on the JPA provider, exceptions may be wrapped in Spring `DataAccessException` or surface only at commit; check the cause chain and actual exceptions of your stack.
 
-EntityManager được inject trong ứng dụng Spring thường là proxy theo transaction context, cho phép mỗi thread lấy persistence context riêng. Không chia sẻ một EntityManager instance thực giữa hai thread.
+The `EntityManager` injected in Spring applications is typically a transaction-context proxy, giving each thread its own persistence context. Never share a single raw `EntityManager` instance across two threads.
 
-### Vì sao barrier quan trọng?
+### Why Do Barriers Matter?
 
-Nếu không có barrier, transaction A có thể commit trước khi B đọc. Khi đó B đọc version mới và cả hai có thể thành công tuần tự. Test vẫn pass nhưng không hề tạo ra xung đột mà nó muốn kiểm tra.
+Without a barrier, transaction A might commit before B reads. Then B reads the new version and both succeed sequentially. The test still passes yet never reproduces the conflict it aimed to test.
 
-Barrier bảo đảm cả hai đã đọc cùng version trước khi cùng tiếp tục. Điều này làm test có tính xác định hơn và ít phụ thuộc tốc độ máy.
+Barriers guarantee both have read the same version before proceeding together. This makes tests deterministic and far less sensitive to machine speed.
 
-### Kiểm tra trạng thái cuối, không chỉ số exception
+### Verify Final State, Not Only Exception Counts
 
-Test cần xác nhận:
+Tests should verify:
 
-- Có đúng một thao tác thành công.
-- Transaction thua không để lại thay đổi một phần.
-- Tổng reservation không vượt tồn kho.
-- Event/outbox chỉ tồn tại cho thao tác đã commit.
-- Version tăng đúng số lần commit thành công.
+- Exactly one operation succeeded.
+- The losing transaction left no partial mutations.
+- Total reservations do not exceed stock.
+- Events/outbox entries exist only for the committed operation.
+- Version incremented by the exact number of successful commits.
 
-## 7. Pessimistic locking và kiểm thử lock
+## 7. Pessimistic Locking and Testing Locks
 
-Pessimistic locking khóa row hoặc resource trong lúc transaction xử lý, ví dụ JPA:
+Pessimistic locking locks rows or resources while a transaction processes, for example in JPA:
 
 ~~~java
 @Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -362,72 +362,72 @@ Pessimistic locking khóa row hoặc resource trong lúc transaction xử lý, v
 Optional<InventoryItemEntity> findForUpdate(UUID id);
 ~~~
 
-Transaction thứ hai có thể phải chờ transaction đầu nhả lock, hoặc thất bại khi lock timeout. Cách hành xử phụ thuộc database và cấu hình lock timeout.
+The second transaction must either wait for the first transaction to release the lock or fail upon lock timeout. Behavior depends on the database and lock timeout configuration.
 
-### Kiểm thử điều gì?
+### What to Test?
 
-- Transaction A lấy lock ghi.
-- Transaction B yêu cầu cùng lock và phải chờ hoặc timeout theo cấu hình.
-- Sau khi A commit, B đọc trạng thái mới và đánh giá lại điều kiện.
-- Không có hai reservation vượt invariant.
-- Lock được giải phóng khi transaction commit/rollback.
+- Transaction A acquires the write lock.
+- Transaction B requests the same lock and waits or times out per configuration.
+- After A commits, B reads the updated state and re-evaluates preconditions.
+- No two reservations exceed invariants.
+- Locks release when transactions commit or roll back.
 
-### Không dùng sleep để kiểm tra lock
+### Do Not Use Sleep to Verify Locks
 
-Dùng latch hoặc tín hiệu đồng bộ để biết A đã lấy lock trước khi B bắt đầu. Nếu cần kiểm tra B đang bị chặn, có thể dùng timeout có giới hạn cho Future, nhưng đừng xem một khoảng sleep cố định là bằng chứng lock hoạt động.
+Use latches or synchronization signals to know A acquired the lock before B begins. To verify B is blocked, a bounded timeout on a `Future` can be used, but never treat an arbitrary sleep duration as proof that locking works.
 
-### Chọn optimistic hay pessimistic?
+### Choosing Optimistic vs. Pessimistic?
 
-| Tiêu chí | Optimistic | Pessimistic |
-| --- | --- | --- |
-| Giả định | Xung đột ít | Xung đột có thể thường xuyên |
-| Cơ chế | Version/check khi ghi | Khóa trong lúc xử lý |
-| Khi conflict | Một transaction thất bại, có thể retry | Request khác chờ hoặc timeout |
-| Rủi ro | Retry nhiều khi contention cao | Lock wait, deadlock, giữ tài nguyên |
-| Phù hợp | Aggregate ít tranh chấp, thời gian xử lý ngắn | Tài nguyên khan hiếm, quyết định cần tuần tự hóa |
+| Criterion | Optimistic | Pessimistic |
+|---|---|---|
+| Assumption | Conflicts are rare | Conflicts may be frequent |
+| Mechanism | Version check on write | Lock during processing |
+| On conflict | One transaction fails, may retry | Other requests wait or time out |
+| Risk | Excessive retries under high contention | Lock waits, deadlocks, held resources |
+| Best suited for | Low-contention aggregates, short processing | Scarce resources, decisions needing serialization |
 
-Đừng chọn locking chỉ theo cảm giác. Đo contention và kiểm thử với workload gần thực tế.
+Do not choose locking solely by intuition. Measure contention and test with realistic workloads.
 
-## 8. Kiểm thử invariant dưới tải đồng thời
+## 8. Testing Invariants Under Concurrent Load
 
-Một invariant quan trọng phải được kiểm tra sau khi nhiều transaction chạy cạnh tranh. Ví dụ tồn kho:
+Critical invariants must be checked after multiple transactions run concurrently. For example, inventory:
 
 ~~~java
 assertTrue(item.reserved() <= item.onHand());
 assertTrue(item.available() >= 0);
 ~~~
 
-Hoặc với tài khoản:
+Or accounts:
 
 ~~~java
 assertTrue(account.balance().isGreaterThanOrEqualTo(Money.zero(account.currency())));
 ~~~
 
-Test có thể chạy nhiều request đồng thời, mỗi request yêu cầu một đơn vị. Tổng số thao tác thành công không được vượt lượng hàng ban đầu.
+Tests can launch multiple concurrent requests, each requesting one unit. Total successful operations must not exceed initial inventory.
 
-### Kiểm thử property/invariant sau nhiều lệnh
+### Testing Properties/Invariants After Multiple Commands
 
-Ngoài một kịch bản cố định, có thể sinh nhiều chuỗi command và kiểm tra invariant sau mỗi lần commit. Cách này hữu ích để tìm lỗi ở ranh giới trạng thái, nhưng phải đảm bảo mỗi command chạy qua transaction thật khi mục tiêu là kiểm tra concurrency.
+Beyond a fixed scenario, multiple command sequences can be generated and invariants verified after each commit. This helps uncover edge-state bugs, provided each command executes in a real transaction when concurrency is the goal.
 
-### Kiểm tra không có cập nhật bị mất
+### Verify Zero Lost Updates
 
-Nếu nhiều request tăng counter, kết quả cuối phải bằng số thao tác commit thành công. Một phép đọc rồi ghi lại giá trị có thể gây lost update nếu không có lock hoặc atomic update. Test phải tạo cạnh tranh đủ rõ để phát hiện lỗi này.
+If multiple requests increment a counter, the final result must equal the number of committed operations. Read-modify-write without locks or atomic updates causes lost updates. Tests must generate clear contention to expose this bug.
 
-## 9. Yêu cầu lặp và Idempotency
+## 9. Repeated Requests and Idempotency
 
-Client có thể gửi lại cùng request vì:
+Clients can resend the same request because:
 
-- Response bị mất sau khi server đã commit.
-- Gateway timeout hoặc retry tự động.
-- Người dùng bấm nút nhiều lần.
-- Mobile client chuyển mạng và gửi lại.
-- Message broker giao lại message sau khi consumer chưa ack.
+- The response was lost after the server committed.
+- Gateway timeouts or automatic retries.
+- Users clicking buttons multiple times.
+- Mobile clients switching networks and retrying.
+- Message brokers redelivering messages when consumers fail to ack.
 
-Idempotency bảo đảm cùng một ý định được xử lý lặp không tạo thêm tác động ngoài ý muốn.
+Idempotency ensures processing the same intent repeatedly produces no extra unintended side effects.
 
-### Idempotency key
+### Idempotency Key
 
-Command có thể chứa key định danh request:
+Commands can carry a key identifying the request:
 
 ~~~java
 public record CapturePayment(
@@ -437,44 +437,44 @@ public record CapturePayment(
 ) {}
 ~~~
 
-Key cần có scope rõ ràng, ví dụ tenant + actor/client + operation type. Không nên dùng key toàn cục không có phạm vi nếu các client có thể tự chọn giá trị trùng.
+Keys need clear scoping, such as tenant + actor/client + operation type. Do not use unscoped global keys if clients can pick colliding values.
 
-### Lưu request hash
+### Store a Request Hash
 
-Ngoài key, nên lưu hash của payload chuẩn hóa. Nếu cùng key nhưng payload khác, server cần từ chối conflict thay vì trả kết quả cũ cho một yêu cầu có ý nghĩa khác.
+Besides the key, store a hash of the normalized payload. If the same key arrives with a different payload, the server must reject the conflict rather than returning an old result for a semantically different request.
 
-Ví dụ:
+Example:
 
-| Key | Request hash | Hành vi |
-| --- | --- | --- |
-| K1 | H1 | Xử lý lần đầu và lưu kết quả. |
-| K1 | H1 | Trả lại kết quả đã lưu, không lặp tác động. |
-| K1 | H2 | Từ chối vì key đã được dùng cho nội dung khác. |
+| Key | Request Hash | Behavior |
+|---|---|---|
+| K1 | H1 | Process first time and store result. |
+| K1 | H1 | Return stored result, do not repeat side effects. |
+| K1 | H2 | Reject because key was already used for different content. |
 
-### Ghi idempotency record cùng thay đổi nghiệp vụ
+### Write Idempotency Records with Business Changes
 
-Với command đồng bộ trong một database, transaction nên bao gồm:
+For synchronous commands within one database, the transaction should include:
 
-1. Claim/ghi idempotency key.
-2. Thực hiện hành vi aggregate.
-3. Lưu aggregate.
-4. Ghi outbox.
-5. Lưu kết quả command.
+1. Claim/insert the idempotency key.
+2. Execute aggregate behavior.
+3. Save the aggregate.
+4. Write outbox.
+5. Save command result.
 6. Commit.
 
-Nếu transaction rollback, key chưa được đánh dấu hoàn tất cùng một kết quả thành công giả. Nếu transaction commit, request lặp có thể đọc kết quả đã lưu.
+If the transaction rolls back, the key is not marked completed with a fake success result. If the transaction commits, retries can read the stored result.
 
-### Unique constraint bảo vệ request cạnh tranh
+### Unique Constraints Protect Competing Requests
 
-Hai request đầu tiên có cùng key có thể đến gần như đồng thời. Cả hai cùng kiểm tra “chưa tồn tại” rồi cùng cố tạo record. Chỉ kiểm tra bằng SELECT trước khi INSERT là không đủ.
+Two initial requests with the same key can arrive nearly simultaneously. Both check "does not exist yet" and attempt to insert the record. A `SELECT` check before `INSERT` is not enough.
 
-Đặt unique constraint trên scope + idempotency key để database phân xử cạnh tranh. Khi một request thắng, request còn lại cần đọc lại record đã commit và so sánh request hash.
+Place a unique constraint on scope + idempotency key so the database arbitrates races. When one request wins, the other reads the committed record and compares the request hash.
 
-Nếu INSERT bị unique violation, transaction hiện tại có thể đã bị đánh dấu rollback-only. Không nên bắt lỗi đó bên trong transaction rồi tiếp tục dùng cùng transaction như thể vẫn khỏe. Hãy xử lý ở boundary phù hợp: rollback transaction thất bại, sau đó đọc kết quả trong transaction mới; hoặc dùng upsert/claim primitive được database hỗ trợ.
+If `INSERT` hits a unique violation, the current transaction may already be marked rollback-only. Do not catch that exception inside the transaction and keep reusing the same transaction as if healthy. Handle it at the appropriate boundary: roll back the failed transaction and read the result in a new transaction, or use database-supported upsert/claim primitives.
 
-## 10. Kiểm thử Idempotency cho HTTP command
+## 10. Testing Idempotency for HTTP Commands
 
-Một API command có thể nhận Idempotency-Key header:
+An API command can accept an `Idempotency-Key` header:
 
 ~~~http
 POST /payments/pay-1042/capture
@@ -487,17 +487,17 @@ Content-Type: application/json
 }
 ~~~
 
-Các test quan trọng:
+Key tests:
 
-- Gửi lần đầu, command được thực hiện và trả kết quả.
-- Gửi lại cùng key và payload, nhận kết quả tương đương, không tạo capture thứ hai.
-- Gửi cùng key với payload khác, nhận conflict theo API contract.
-- Gửi hai request cùng key đồng thời, chỉ một tác động được commit.
-- Request đầu rollback giữa chừng, request retry có thể thực hiện theo chính sách.
-- Response timeout sau commit, retry vẫn trả kết quả đã lưu.
-- Key hết hạn theo policy, hành vi sau thời hạn được định nghĩa rõ.
+- First send: command executes and returns result.
+- Retry with same key and payload: receives equivalent result, does not create a second capture.
+- Same key with different payload: receives conflict per API contract.
+- Two concurrent requests with same key: only one side effect commits.
+- First request rolls back mid-way: retry can execute per policy.
+- Response times out after commit: retry still returns stored result.
+- Expired key per policy: post-expiry behavior is clearly defined.
 
-### Ví dụ test ở cấp API
+### API-Level Test Example
 
 ~~~java
 @SpringBootTest
@@ -531,13 +531,13 @@ class CapturePaymentApiTest {
 }
 ~~~
 
-Ví dụ dùng text block Java và lược giản authentication/setup. Assertion quan trọng là số tác động nghiệp vụ được commit, không chỉ hai response có status 200.
+This example uses Java text blocks and omits authentication/setup. The vital assertion is the count of committed business effects, not merely that both responses returned status 200.
 
-## 11. Idempotency cho message consumer và Inbox
+## 11. Idempotency for Message Consumers and Inbox
 
-Message broker thường cung cấp delivery ít nhất một lần trong nhiều cấu hình phổ biến. Consumer có thể xử lý xong nhưng chết trước khi ack, khiến message được giao lại.
+Message brokers typically provide at-least-once delivery in common configurations. A consumer may finish processing yet crash before acking, causing redelivery.
 
-Một Inbox lưu event ID đã xử lý. Việc cập nhật aggregate/projection và đánh dấu Inbox nên cùng transaction nếu cùng database:
+An Inbox records processed event IDs. Updating the aggregate/projection and marking the Inbox should share the same transaction if residing in the same database:
 
 ~~~java
 @Transactional
@@ -553,216 +553,216 @@ public void handle(StockReserved event) {
 }
 ~~~
 
-Nếu transaction commit, cả thay đổi và Inbox marker cùng tồn tại. Nếu rollback, cả hai rollback và broker có thể giao lại để xử lý.
+If the transaction commits, both the state change and the Inbox marker persist together. If it rolls back, both roll back and the broker can redeliver for processing.
 
-### Test message trùng
+### Testing Duplicate Messages
 
-1. Gửi event E lần đầu.
-2. Xác nhận process state/projection đã thay đổi đúng.
-3. Gửi lại đúng event ID E.
-4. Xác nhận state không thay đổi thêm.
-5. Xác nhận không tạo thêm event/outbox hoặc side effect.
+1. Deliver event E the first time.
+2. Verify process state/projection updated properly.
+3. Redeliver the exact event ID E.
+4. Verify state did not change further.
+5. Verify no extra events/outbox records or side effects occurred.
 
-### Event ID và business key khác nhau
+### Event ID and Business Key Differ
 
-Event ID định danh một message cụ thể. Business key định danh một ý định hoặc tài nguyên nghiệp vụ, ví dụ payment capture operation. Hai event khác ID có thể vẫn đại diện cho cùng một business operation. Trong một số use case, cần deduplicate theo cả event ID và business key.
+Event ID identifies a specific message. Business key identifies a business intent or resource, such as a payment capture operation. Two events with different IDs may still represent the same business operation. In some use cases, deduplication is needed on both event ID and business key.
 
-## 12. Retry sau conflict và lỗi tạm thời
+## 12. Retries After Conflicts and Transient Failures
 
-Retry không phải cách chữa mọi lỗi. Cần phân loại:
+Retrying is not a cure-all for every error. Classify failures:
 
-| Loại lỗi | Có nên retry? | Điều kiện |
-| --- | --- | --- |
-| Optimistic lock conflict | Có thể | Tải lại trạng thái mới và chạy lại logic; không dùng aggregate cũ. |
-| Deadlock/serialization failure | Có thể | Retry toàn transaction với giới hạn và backoff. |
-| Timeout không rõ kết quả | Có thể sau khi tra cứu hoặc dùng cùng idempotency key | Không tạo operation mới ngoài ý muốn. |
-| Domain rule rejection | Thường không | Trạng thái hiện tại không cho phép hành động; cần caller thay đổi yêu cầu hoặc chờ điều kiện. |
-| Validation error | Không | Payload cần được sửa. |
-| Schema/contract error | Không retry vô hạn | Cần sửa consumer hoặc cách ly message. |
-| Service unavailable | Có thể | Retry có giới hạn, backoff và circuit breaker phù hợp. |
+| Error Type | Should Retry? | Condition |
+|---|---|---|
+| Optimistic lock conflict | Possibly | Reload fresh state and rerun logic; do not reuse stale aggregate. |
+| Deadlock/serialization failure | Possibly | Retry full transaction with limits and backoff. |
+| Timeout with unknown outcome | Possibly after lookup or with same idempotency key | Do not create unintended new operations. |
+| Domain rule rejection | Usually no | Current state forbids action; caller must change request or wait for conditions. |
+| Validation error | No | Payload needs fixing. |
+| Schema/contract error | Never infinitely | Fix consumer or quarantine message. |
+| Service unavailable | Possibly | Bounded retries, backoff, and appropriate circuit breaker. |
 
-### Retry phải chạy lại toàn bộ quyết định dựa trên trạng thái mới
+### Retries Must Re-Evaluate the Full Decision on Fresh State
 
-Sau optimistic lock conflict, không nên chỉ gửi lại câu lệnh UPDATE đã tính từ aggregate cũ. Hãy tải lại aggregate, kiểm tra lại quyền và invariant, sau đó quyết định command còn hợp lệ không.
+After an optimistic lock conflict, never merely replay the `UPDATE` computed from the stale aggregate. Reload the aggregate, re-verify permissions and invariants, and decide whether the command is still valid.
 
-### Retry cần giới hạn
+### Retries Need Bounds
 
-Một chính sách thường có:
+A policy typically defines:
 
-- Số lần retry tối đa.
+- Maximum retry count.
 - Exponential backoff.
-- Jitter để tránh nhiều worker retry cùng lúc.
-- Phân loại lỗi retryable/non-retryable.
-- Deadline tổng thể.
-- Logging/metrics và dead-letter khi vượt giới hạn.
+- Jitter to prevent synchronized worker retries.
+- Retryable/non-retryable error classification.
+- Overall deadline.
+- Logging/metrics and dead-letter handling when limits are exceeded.
 
-Không retry trong vòng lặp vô hạn bên trong transaction đang rollback-only. Mỗi lần retry transaction nên có boundary mới nếu database yêu cầu.
+Never retry in a tight loop inside a transaction marked rollback-only. Each transaction retry requires a fresh transaction boundary if required by the database.
 
-## 13. Kiểm thử Transactional Outbox cùng aggregate
+## 13. Testing Transactional Outbox with Aggregates
 
-Outbox giải quyết dual write giữa database và broker bằng cách ghi message cần gửi trong cùng transaction với aggregate. Test phải xác nhận hai phía cùng commit hoặc cùng rollback.
+The outbox solves dual writes between database and broker by writing outbound messages in the same transaction as the aggregate. Tests must prove both sides commit or roll back together.
 
-### Các kịch bản
+### Scenarios
 
-- Aggregate save thành công và outbox append thành công: cả hai tồn tại.
-- Aggregate thay đổi nhưng outbox append lỗi: cả hai rollback.
-- Transaction rollback sau khi append outbox: outbox không được publish.
-- Publisher gửi message thành công nhưng chết trước khi đánh dấu sent: message có thể được gửi lại; consumer phải idempotent.
-- Publisher lỗi broker: record vẫn pending và có thể retry.
-- Event được publish hai lần: consumer không lặp tác động.
+- Aggregate save succeeds and outbox append succeeds: both exist.
+- Aggregate changes yet outbox append fails: both roll back.
+- Transaction rolls back after outbox append: outbox entry is never published.
+- Publisher sends message successfully yet crashes before marking sent: message may be redelivered; consumer must be idempotent.
+- Publisher encounters broker error: record stays pending and retryable.
+- Event published twice: consumer does not repeat side effects.
 
-### Kiểm thử publisher và consumer tách biệt
+### Test Publisher and Consumer Separately
 
-Không nên dùng một test mock broker để tuyên bố end-to-end exactly-once. Kiểm thử producer/outbox, broker delivery và consumer idempotency theo từng boundary. Hệ thống thường đạt hiệu quả exactly-once ở mức nghiệp vụ bằng durable message + deduplication/idempotent handling, chứ không dựa vào một bảo đảm đơn giản rằng message chỉ được giao một lần.
+Do not use a mocked broker test to claim end-to-end exactly-once delivery. Test producer/outbox, broker delivery, and consumer idempotency at their respective boundaries. Systems achieve effective business-level exactly-once through durable messages plus deduplication/idempotent handling, not through a naive assumption that messages are delivered only once.
 
-### Không gọi broker trực tiếp trong transaction test
+### Do Not Call the Real Broker Inside Database Transaction Tests
 
-Test transaction database không thể rollback một message đã được broker nhận. Hãy kiểm tra outbox record trong transaction, sau đó test publisher riêng. Với integration test end-to-end, cần có cách cô lập topic/queue và dọn dữ liệu kiểm thử.
+A database transaction test cannot roll back a message already accepted by a broker. Verify outbox records inside the transaction, then test the publisher separately. For end-to-end integration tests, isolate topics/queues and clean up test data.
 
-## 14. Test isolation, lost update và phantom behavior
+## 14. Testing Isolation, Lost Updates, and Phantom Behavior
 
-Isolation level có ảnh hưởng đến dữ liệu mà transaction nhìn thấy. Các test có thể tập trung vào anomaly cụ thể:
+Isolation levels determine what data a transaction sees. Tests can target specific anomalies:
 
-- Dirty read: đọc dữ liệu chưa commit.
-- Non-repeatable read: cùng một row có giá trị khác ở lần đọc sau.
-- Phantom read: truy vấn điều kiện trả về tập row khác do transaction khác thêm/xóa.
-- Lost update: cập nhật của một transaction ghi đè thay đổi của transaction khác.
-- Write skew: hai transaction cập nhật các row khác nhau nhưng cùng vi phạm một invariant liên hàng.
+- Dirty read: reading uncommitted data.
+- Non-repeatable read: the same row shows a different value on a second read.
+- Phantom read: a range query returns a different row set because another transaction inserted/deleted rows.
+- Lost update: one transaction's update overwrites another's changes.
+- Write skew: two transactions update different rows yet jointly violate a multi-row invariant.
 
-Không phải database nào cũng biểu hiện anomaly giống nhau ở cùng tên isolation level. Cần viết test trên database engine thực tế và dựa vào invariant của ứng dụng.
+Not every database exhibits identical anomalies under the same isolation level name. Write tests against the real database engine grounded in application invariants.
 
-### Ví dụ write skew
+### Write Skew Example
 
-Giả sử quy tắc yêu cầu luôn có ít nhất một bác sĩ trực. Hai transaction cùng đọc thấy hai bác sĩ đang trực. A chuyển bác sĩ 1 sang nghỉ; B chuyển bác sĩ 2 sang nghỉ. Mỗi transaction sửa row khác nhau nên có thể cùng commit ở isolation không đủ mạnh, làm không còn ai trực.
+Suppose a rule requires at least one doctor on call at all times. Two transactions both read that two doctors are currently on call. A takes doctor 1 off call; B takes doctor 2 off call. Because each updates a different row, both can commit under insufficient isolation, leaving zero doctors on call.
 
-Giải pháp có thể là:
+Solutions can include:
 
-- Mô hình hóa lịch trực thành một aggregate có invariant chung.
-- Dùng lock trên một resource đại diện.
-- Dùng constraint/atomic update phù hợp.
-- Nâng isolation nếu database và workload hỗ trợ.
+- Modeling the schedule as a single aggregate owning the shared invariant.
+- Locking a representative resource.
+- Using appropriate constraints/atomic updates.
+- Raising isolation levels if supported by the database and workload.
 
-Test cần chạy hai transaction cùng đọc trạng thái ban đầu rồi cùng cập nhật để xác nhận hệ thống không cho vi phạm invariant.
+Tests need to run two transactions reading initial state concurrently and then updating, confirming the system prevents violating the invariant.
 
-## 15. Test trên database nào?
+## 15. Which Database to Test Against?
 
-In-memory database tiện và nhanh, nhưng không phải lúc nào cũng mô phỏng đúng production:
+In-memory databases are convenient and fast, yet do not always behave like production:
 
-- Isolation và locking có thể khác.
-- Cách phát sinh deadlock/serialization failure khác.
-- Kiểu dữ liệu, constraint và SQL dialect khác.
-- Behavior của sequence, timestamp và index khác.
-- JPA provider có thể tạo SQL khác theo dialect.
+- Isolation and locking can differ.
+- Deadlock/serialization failure generation differs.
+- Data types, constraints, and SQL dialects differ.
+- Sequence, timestamp, and index behavior differ.
+- JPA providers generate different SQL per dialect.
 
-### Khi nào H2 hoặc database nhẹ là đủ?
+### When Is H2 or a Lightweight DB Enough?
 
-Phù hợp cho mapping đơn giản, repository query cơ bản hoặc test nhanh khi behavior cần kiểm tra không phụ thuộc đặc tính riêng của production database.
+Suitable for simple mappings, basic repository queries, or fast tests when behavior under test does not depend on production database specifics.
 
-### Khi nào nên dùng Testcontainers?
+### When Should Testcontainers Be Used?
 
-Với PostgreSQL, MySQL, SQL Server hoặc database cụ thể đang chạy production, Testcontainers giúp khởi chạy cùng engine trong integration test. Điều này hữu ích cho optimistic/pessimistic lock, unique constraint, isolation, JSON/array type và SQL đặc thù.
+For PostgreSQL, MySQL, SQL Server, or the specific production database, Testcontainers spins up the matching engine in integration tests. This is essential for optimistic/pessimistic locks, unique constraints, isolation, JSON/array types, and dialect-specific SQL.
 
-Không cần chạy container cho mọi unit test. Hãy dành database integration test cho những behavior thực sự phụ thuộc database.
+Do not spin up containers for every unit test. Reserve database integration tests for behaviors genuinely depending on the database.
 
-## 16. Thiết kế test concurrency ổn định
+## 16. Designing Stable Concurrency Tests
 
-Concurrency test dễ flaky nếu phụ thuộc thời gian hoặc tải máy. Một số nguyên tắc:
+Concurrency tests easily become flaky if tied to timing or machine load. Guidelines:
 
-- Dùng CountDownLatch, CyclicBarrier hoặc Phaser để đồng bộ điểm đọc/ghi.
-- Mỗi worker có transaction và persistence context riêng.
-- Không chia sẻ EntityManager hoặc Hibernate Session giữa thread.
-- Đặt timeout cho latch và Future để test không treo vô hạn.
-- Dùng dữ liệu riêng cho mỗi test và cleanup rõ.
-- Không dựa vào thứ tự scheduler hoặc Thread.sleep.
-- Thu thập tất cả Future và kiểm tra exception từ worker.
-- Xác nhận trạng thái cuối từ transaction mới.
-- Chạy lặp có kiểm soát trong CI để phát hiện flaky behavior, nhưng không dùng số lần chạy thay cho thiết kế đồng bộ đúng.
+- Use `CountDownLatch`, `CyclicBarrier`, or `Phaser` to synchronize read/write points.
+- Give each worker its own transaction and persistence context.
+- Never share an `EntityManager` or Hibernate `Session` across threads.
+- Set timeouts on latches and `Future`s so tests never hang indefinitely.
+- Use isolated test data per test and clean up explicitly.
+- Do not rely on thread scheduler order or `Thread.sleep`.
+- Collect all `Future`s and inspect exceptions from workers.
+- Verify final state from a fresh transaction.
+- Run controlled repetitions in CI to detect flakiness, without substituting repetition counts for proper synchronization design.
 
-### Tránh test chỉ kiểm tra một thread thắng
+### Avoid Tests Checking Only That One Thread Wins
 
-Một test concurrency tốt cần chứng minh cả kết quả thành công lẫn kết quả bị từ chối/conflict, đồng thời xác nhận invariant cuối. Nếu chỉ assert một Future thành công, test có thể bỏ qua việc cả hai cùng thành công.
+A good concurrency test proves both the success outcome and the conflict/rejection outcome, while verifying the final invariant. Asserting only that one `Future` succeeded can miss both succeeding.
 
-### Không che exception trong worker
+### Do Not Swallow Exceptions in Workers
 
-Nếu Callable bắt mọi Exception rồi trả false, test có thể coi lỗi cấu hình, timeout hoặc NullPointerException là một conflict hợp lệ. Chỉ phân loại exception được mong đợi; các lỗi khác phải làm test fail với cause rõ ràng.
+If a `Callable` catches every `Exception` and returns `false`, tests might mistake configuration errors, timeouts, or `NullPointerException` for a valid conflict. Classify only expected conflict exceptions; any other error must fail the test with a clear cause.
 
-## 17. Kiểm thử API retry và double submit
+## 17. Testing API Retries and Double Submits
 
-Ngoài test service, cần kiểm tra behavior qua HTTP:
+Beyond service tests, verify behavior over HTTP:
 
-- Hai POST cùng idempotency key và body.
-- Cùng key nhưng body khác.
-- Hai key khác nhau cho cùng business operation.
-- Response mất sau khi commit rồi client retry.
-- Người dùng double-click.
-- Gateway retry request.
-- Caller không có quyền gửi lại command.
+- Two POSTs with identical idempotency key and body.
+- Same key with different body.
+- Two different keys for the same business operation.
+- Response lost after commit followed by client retry.
+- User double-click.
+- Gateway retrying a request.
+- Unauthorized caller resending a command.
 
-Một test có thể kiểm tra response đầu và response lặp có cùng operation/result ID, trong khi số capture/reservation chỉ tăng một lần.
+Tests can verify the first and repeated responses return the same operation/result ID while the capture/reservation count increases only once.
 
-### HTTP status code là một phần hợp đồng
+### HTTP Status Codes Are Part of the Contract
 
-Tùy API design, request trùng đã hoàn tất có thể trả lại response thành công trước đó; key conflict có thể trả 409; request đang xử lý có thể trả 202 hoặc response trạng thái phù hợp. Điều quan trọng là hợp đồng được tài liệu hóa và client biết có nên retry, poll hay sửa request.
+Depending on API design, a duplicate completed request may return the earlier success response; a key conflict may return 409; an in-flight request may return 202 or an appropriate status response. Crucially, the contract must be documented so clients know whether to retry, poll, or fix the request.
 
-Không nên chỉ dựa vào status code để xác nhận idempotency. Phải kiểm tra side effect thực tế trong database hoặc hệ thống đích giả lập.
+Do not rely solely on status codes to verify idempotency. Inspect real side effects in the database or simulated target systems.
 
-## 18. Các lỗi thường gặp trong test
+## 18. Common Testing Mistakes
 
-- **Chỉ unit test aggregate:** bỏ sót transaction, database constraint và concurrency.
-- **Mock transaction manager:** không chứng minh commit/rollback thật.
-- **Không flush:** lỗi constraint hoặc optimistic lock chưa xuất hiện.
-- **Không clear persistence context:** đọc lại object cũ từ first-level cache.
-- **Dùng @Transactional trên test cho concurrency:** các worker có thể không chạy trong transaction độc lập như kỳ vọng.
-- **Dùng Thread.sleep:** test phụ thuộc timing và dễ flaky.
-- **Chia sẻ EntityManager giữa thread:** vi phạm thread-safety và không mô phỏng persistence context riêng.
-- **Chỉ assert exception:** không kiểm tra dữ liệu một phần có bị commit hay không.
-- **Không kiểm tra outbox cùng aggregate:** có thể phát event cho transaction rollback hoặc mất event sau commit.
-- **Kiểm tra idempotency bằng số lần method gọi:** không chứng minh tác động bên ngoài chỉ xảy ra một lần.
-- **Không kiểm tra cùng key khác payload:** key có thể bị tái sử dụng sai.
-- **Retry aggregate cũ:** logic được tính trên version đã lỗi thời.
-- **Bắt mọi exception trong worker:** che giấu lỗi test thật.
-- **Dùng in-memory DB để kết luận về production locking:** semantics có thể khác.
-- **Khẳng định exactly-once chỉ từ broker ack:** consumer vẫn có thể xử lý lại sau crash.
-- **Không cleanup executor/thread:** test suite có thể treo hoặc rò tài nguyên.
+- **Aggregate unit tests only:** misses transactions, database constraints, and concurrency.
+- **Mocking the transaction manager:** fails to prove real commits/rollbacks.
+- **Forgetting to flush:** constraint or optimistic lock errors never trigger.
+- **Forgetting to clear the persistence context:** reads stale objects back from first-level cache.
+- **Using `@Transactional` on concurrency tests:** workers may not run in independent transactions as intended.
+- **Using `Thread.sleep`:** tests depend on timing and turn flaky.
+- **Sharing `EntityManager` across threads:** violates thread safety and fails to simulate separate persistence contexts.
+- **Asserting exceptions only:** skips checking whether partial data committed.
+- **Testing aggregates without outbox:** risks publishing events for rolled-back transactions or losing events after commit.
+- **Testing idempotency by method call counts:** fails to prove external side effects occurred only once.
+- **Not testing same key with different payload:** keys can be misused across operations.
+- **Retrying with stale aggregates:** logic executes against outdated versions.
+- **Catching all exceptions in workers:** hides real test bugs.
+- **Using in-memory DBs to conclude production locking behavior:** semantics can differ.
+- **Claiming exactly-once solely from broker acks:** consumers can still reprocess after crashes.
+- **Not cleaning up executors/threads:** test suites can hang or leak resources.
 
-## 19. Quy trình thiết kế bộ test cho một use case
+## 19. Process for Designing a Use Case Test Suite
 
-Với mỗi command quan trọng như PlaceOrder, ReserveStock hoặc CapturePayment, hãy thực hiện:
+For critical commands like `PlaceOrder`, `ReserveStock`, or `CapturePayment`, follow these steps:
 
-1. **Liệt kê invariant:** số dư không âm, tồn kho không âm, một capture cho mỗi operation.
-2. **Xác định transaction boundary:** dữ liệu và outbox nào phải cùng commit?
-3. **Viết domain test:** hành vi hợp lệ và không hợp lệ.
-4. **Viết application test:** quyền, thứ tự điều phối, kết quả và lỗi dependency.
-5. **Viết persistence test:** flush, constraint, version, rollback và round-trip.
-6. **Viết concurrency test:** hai transaction cùng đọc và cùng ghi theo barrier.
-7. **Viết idempotency test:** request lặp cùng key, key khác payload và request đồng thời.
-8. **Viết messaging test:** outbox, retry, duplicate delivery và inbox.
-9. **Viết API test:** double submit, timeout/retry contract và authorization.
-10. **Chạy trên database phù hợp:** Testcontainers hoặc môi trường tương đương production khi cần.
-11. **Kiểm tra trạng thái cuối:** aggregate, reservation, payment, outbox và audit.
-12. **Đặt timeout/cleanup:** không để worker hoặc transaction bị treo sau test.
+1. **List invariants:** non-negative balance, non-negative stock, one capture per operation.
+2. **Identify transaction boundaries:** which data and outbox entries must commit together?
+3. **Write domain tests:** valid and invalid behaviors.
+4. **Write application tests:** permissions, orchestration order, results, and dependency failures.
+5. **Write persistence tests:** flush, constraints, versions, rollbacks, and round-trips.
+6. **Write concurrency tests:** two transactions reading and writing behind barriers.
+7. **Write idempotency tests:** repeated requests with same key, same key different payload, and concurrent requests.
+8. **Write messaging tests:** outbox, retries, duplicate deliveries, and inbox.
+9. **Write API tests:** double submits, timeout/retry contracts, and authorization.
+10. **Run against an appropriate database:** Testcontainers or production-equivalent environments when needed.
+11. **Verify final state:** aggregate, reservations, payments, outbox, and audit logs.
+12. **Set timeouts/cleanup:** prevent dangling workers or transactions after tests.
 
-## Checklist rà soát
+## Review Checklist
 
-- [ ] Domain unit test kiểm tra invariant và event.
-- [ ] Application test kiểm tra orchestration và quyền.
-- [ ] Integration test gọi qua Spring proxy thật.
-- [ ] Rollback test đọc lại dữ liệu sau transaction thất bại.
-- [ ] Flush/clear được dùng khi cần kiểm tra SQL và trạng thái lưu.
-- [ ] Test-managed transaction không che giấu commit của service.
-- [ ] Optimistic locking test có hai transaction độc lập cùng đọc một version.
-- [ ] Pessimistic locking test xác nhận wait/timeout và trạng thái cuối.
-- [ ] Concurrency test dùng barrier/latch thay vì sleep.
-- [ ] Test xác nhận invariant sau tất cả transaction.
-- [ ] Idempotency key có scope và request hash.
-- [ ] Cùng key/cùng payload không lặp tác động; cùng key/khác payload bị từ chối.
-- [ ] Request đồng thời cùng key chỉ tạo một operation.
-- [ ] Outbox và aggregate cùng commit/rollback.
-- [ ] Inbox/consumer xử lý message trùng an toàn.
-- [ ] Retry tải lại trạng thái và chạy lại logic, có giới hạn.
-- [ ] Test dùng database engine phù hợp cho locking/isolation quan trọng.
-- [ ] Executor, latch, test data và transaction được cleanup đúng.
+- [ ] Domain unit tests verify invariants and events.
+- [ ] Application tests verify orchestration and authorization.
+- [ ] Integration tests invoke through real Spring proxies.
+- [ ] Rollback tests reload data after failed transactions.
+- [ ] Flush/clear are used when verifying SQL and persisted state.
+- [ ] Test-managed transactions do not mask service commits.
+- [ ] Optimistic locking tests have two independent transactions reading the same version.
+- [ ] Pessimistic locking tests verify wait/timeout and final state.
+- [ ] Concurrency tests use barriers/latches instead of sleep.
+- [ ] Tests verify invariants after all transactions complete.
+- [ ] Idempotency keys have scopes and request hashes.
+- [ ] Same key/same payload does not repeat side effects; same key/different payload is rejected.
+- [ ] Concurrent requests with the same key produce only one operation.
+- [ ] Outbox and aggregate commit/roll back together.
+- [ ] Inbox/consumers handle duplicate messages safely.
+- [ ] Retries reload fresh state and re-run logic, with bounds.
+- [ ] Tests use an appropriate database engine for critical locking/isolation behavior.
+- [ ] Executors, latches, test data, and transactions are cleaned up properly.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử transaction, concurrency và yêu cầu lặp phải chứng minh trạng thái nghiệp vụ cuối cùng vẫn đúng khi có lỗi hoặc tranh chấp. Unit test xác nhận aggregate bảo vệ invariant; integration test xác nhận transaction và database thực hiện commit/rollback; concurrency test xác nhận lock/version ngăn cập nhật xung đột; idempotency test xác nhận request hoặc message lặp không tạo thêm tác động. Hãy đồng bộ concurrency test bằng barrier, chạy mỗi worker trong transaction riêng, kiểm tra dữ liệu sau commit và dùng database gần production cho các hành vi phụ thuộc engine. Khi kết hợp outbox/inbox, unique constraint, request hash và retry có giới hạn, hệ thống có thể phục hồi an toàn trước timeout, conflict và delivery lặp.
+Testing transactions, concurrency, and repeated requests must prove that final business state remains accurate under failures and contention. Unit tests verify aggregates protect invariants; integration tests verify transactions and databases execute commits/rollbacks; concurrency tests verify locks/versions prevent conflicting updates; idempotency tests verify repeated requests or messages create no extra side effects. Synchronize concurrency tests with barriers, run each worker in its own transaction, inspect data post-commit, and use a database close to production for engine-dependent behavior. By combining outbox/inbox, unique constraints, request hashes, and bounded retries, systems can recover safely from timeouts, conflicts, and duplicate deliveries.

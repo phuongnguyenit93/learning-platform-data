@@ -1,40 +1,40 @@
-# Native build C++ hoặc Swift và yêu cầu môi trường tương ứng trong Gradle
+# Native C++ or Swift Builds and Host Environment Requirements in Gradle
 
-## 1. Gradle không chỉ xây dựng ứng dụng JVM
+## 1. Gradle Does Not Build Only JVM Applications
 
-Gradle thường được biết đến qua Java, Kotlin, Android và những task như `compileJava`, `test` hoặc `jar`. Nhưng Gradle còn có **native software plugins** để quản lý việc biên dịch, liên kết, kiểm thử và phân phối chương trình C++ hoặc Swift. Những plugin này tích hợp công việc của **compiler/linker thật trên máy** vào Gradle task graph.
+Gradle is widely known through Java, Kotlin, Android, and tasks such as `compileJava`, `test`, or `jar`. However, Gradle also includes **native software plugins** to manage compiling, linking, testing, and distributing C++ or Swift programs. These plugins integrate **real compilers and linkers installed on the host machine** into the Gradle task graph.
 
-Điểm khác biệt nền tảng:
+Fundamental differences:
 
-- Java source thường được biên dịch thành **bytecode**; Gradle có thể cấu hình JDK toolchain cho Java compiler và chương trình chạy trên JVM phù hợp.
-- C++ source được biên dịch thành **object files** rồi link thành **native executable** hoặc thư viện máy (`.so`, `.dylib`, `.dll`, `.a`, `.lib` tùy hệ điều hành/linkage).
-- Swift source được biên dịch bằng **Swift compiler/toolchain** thành mã máy và artifacts phụ thuộc nền tảng, Swift runtime, system frameworks và ABI.
-- Native binaries chịu ràng buộc **OS, CPU architecture, toolchain, system SDK, C/C++/Swift runtime và ABI**; không tự mang tính “chạy ở mọi nơi” như một Java JAR được xây cho JVM tương thích.
+- Java sources are compiled into **bytecode**; Gradle can configure a JDK toolchain for the Java compiler, and the program runs on a compatible JVM.
+- C++ sources are compiled into **object files** and then linked into a **native executable** or machine library (`.so`, `.dylib`, `.dll`, `.a`, `.lib` depending on OS/linkage).
+- Swift sources are compiled by the **Swift compiler/toolchain** into machine code and artifacts tied to the platform, Swift runtime, system frameworks, and ABI.
+- Native binaries are bound to **OS, CPU architecture, toolchain, system SDK, C/C++/Swift runtime, and ABI**; they are not inherently "write once, run anywhere" like a Java JAR built for a compatible JVM.
 
-Ví dụ một lệnh:
+For example, the command:
 
 ```bash
 ./gradlew assemble
 ```
 
-có thể dẫn tới `compileDebugCpp → linkDebug` ở một C++ application, hoặc `compileDebugSwift → linkDebug` ở một Swift application. Nó không tự dùng `javac` để compile `.cpp`/`.swift`. Gradle **điều phối**; GCC/Clang/MSVC hoặc Swift compiler mới là công cụ sinh binary.
+can trigger `compileDebugCpp → linkDebug` in a C++ application, or `compileDebugSwift → linkDebug` in a Swift application. It never invokes `javac` to compile `.cpp`/`.swift`. Gradle **orchestrates**; GCC/Clang/MSVC or the Swift compiler actually generates the binary.
 
-**Mục tiêu bài học:** phân biệt plugins, chọn hệ điều hành/toolchain hợp lệ, cấu hình build variants, viết hai dự án chạy được, kiểm tra outputs/tests, xử lý các lỗi môi trường phổ biến và thiết kế CI theo đúng target machines.
+**Lesson objectives:** distinguish the plugins, choose a valid OS/toolchain, configure build variants, write two runnable projects, inspect outputs/tests, troubleshoot common environment failures, and design CI around target machines.
 
-## 2. Các native plugins trong Gradle hiện đại
+## 2. Native Plugins in Modern Gradle
 
-| Plugin ID | Loại sản phẩm | Phạm vi / nhiệm vụ |
+| Plugin ID | Product Type | Scope / Responsibility |
 | --- | --- | --- |
-| `cpp-application` | Chương trình C++ | Compile và link executable; debug/release; install |
-| `cpp-library` | Thư viện C++ | Shared/static libraries, public/private headers |
-| `cpp-unit-test` | Bộ test C++ executable | Tích hợp framework/harness test và lifecycle `check` |
-| `swift-application` | Chương trình Swift | Compile và link Swift executable trên macOS/Linux |
-| `swift-library` | Thư viện Swift | Shared/static libraries và Swift module/dependencies |
-| `xctest` | Swift/XCTest tests | Compile/run XCTest, báo cáo test |
-| `visual-studio` | Tích hợp IDE cho C++ | Sinh Visual Studio project/solution phù hợp |
-| `xcode` | Tích hợp Xcode | Sinh Xcode project/workspace phù hợp |
+| `cpp-application` | C++ program | Compiles and links executable; debug/release; install |
+| `cpp-library` | C++ library | Shared/static libraries, public/private headers |
+| `cpp-unit-test` | C++ test executable suite | Integrates test framework/harness and `check` lifecycle |
+| `swift-application` | Swift program | Compiles and links Swift executable on macOS/Linux |
+| `swift-library` | Swift library | Shared/static libraries and Swift module/dependencies |
+| `xctest` | Swift/XCTest tests | Compiles/runs XCTest, reports test results |
+| `visual-studio` | C++ IDE integration | Generates matching Visual Studio project/solution |
+| `xcode` | Xcode integration | Generates matching Xcode project/workspace |
 
-**Cú pháp Kotlin DSL** cho core native plugin có dấu gạch nối cần đặt trong backticks:
+**Kotlin DSL syntax** for core native plugins containing hyphens requires backticks:
 
 ```kotlin
 plugins {
@@ -42,7 +42,7 @@ plugins {
 }
 ```
 
-**Cú pháp Groovy DSL** tương đương:
+**Equivalent Groovy DSL syntax**:
 
 ```groovy
 plugins {
@@ -50,38 +50,38 @@ plugins {
 }
 ```
 
-Không áp dụng đồng thời `cpp-application` và `swift-application` cho một lab chỉ muốn một entrypoint; bài học dùng **hai builds độc lập** để việc debug/toolchain rõ ràng.
+Do not apply `cpp-application` and `swift-application` together in a lab intended to have a single entry point; this lesson uses **two independent builds** to keep debugging and toolchains clear.
 
-### 2.1. Plugins mới và hệ thống native legacy
+### 2.1. Modern Plugins vs the Legacy Native System
 
-Gradle còn có hệ thống native plugins/model rất cũ như `c`, `cpp`, `native-component` và các software-model APIs. Tài liệu Gradle 9.x khuyến nghị dùng `cpp-application`/`cpp-library` và hệ plugin hiện đại; legacy native model đang bị deprecate và được dự kiến loại bỏ ở Gradle 10.
+Gradle also has very old native plugins/models such as `c`, `cpp`, `native-component`, and the software-model APIs. Gradle 9.x documentation recommends `cpp-application`/`cpp-library` and the modern plugin suite; the legacy native model is deprecated and scheduled for removal in Gradle 10.
 
-Nếu đang bảo trì repo cũ, không thay các plugins theo tên một cách cơ học. Trước hết phải kiểm dependency model, source sets, variants, toolchains và consumer binaries; sau đó lên kế hoạch di chuyển có tests. Các plugins mới và cũ không phải hai aliases tương đương hoàn toàn.
+If maintaining an older repo, do not rename plugins mechanically. First inspect the dependency model, source sets, variants, toolchains, and consumer binaries; then plan a migration backed by tests. The modern and legacy plugins are not drop-in aliases.
 
-### 2.2. Các lựa chọn ngoài Gradle
+### 2.2. Alternatives Outside Gradle
 
-- **CMake**: hệ sinh thái C/C++ lớn, tương thích IDE và nhiều package managers.
-- **Ninja/Make**: build executors ở cấp lệnh biên dịch.
-- **Swift Package Manager**: workflow native phổ biến của Swift.
-- **Xcode build**: hệ sinh thái Apple targets và signing/package workflows.
-- **Gradle native plugins**: hữu ích khi dự án cần phối hợp nhiều modules/tasks, metadata/variants, CI/Gradle conventions hoặc quản lý sản phẩm cùng hệ Gradle.
+- **CMake**: vast C/C++ ecosystem, IDE support, and many package managers.
+- **Ninja/Make**: command-level build executors.
+- **Swift Package Manager**: common native Swift workflow.
+- **Xcode build**: Apple target ecosystem and signing/packaging workflows.
+- **Gradle native plugins**: useful when a project needs to coordinate multiple modules/tasks, variant metadata, CI/Gradle conventions, or product management within the Gradle ecosystem.
 
-Chọn Gradle không có nghĩa mọi package manager/SDK feature của SwiftPM/Xcode/CMake đều tự được Gradle hỗ trợ. Có thể tích hợp external build tool bằng task thích hợp, nhưng phải khai báo inputs/outputs và tránh build trùng/lặp không kiểm soát.
+Choosing Gradle does not mean every package-manager/SDK feature of SwiftPM/Xcode/CMake is supported out of the box. External build tools can be integrated via proper tasks, provided you declare inputs/outputs and avoid uncontrolled duplicate builds.
 
-## 3. Ma trận môi trường: C++ và Swift khác nhau
+## 3. Environment Matrix: C++ and Swift Differ
 
-Đây là phân biệt quan trọng nhất khi một developer chạy cùng Gradle Wrapper trên các máy khác nhau.
+This is the most critical distinction when a developer runs the same Gradle Wrapper across different machines.
 
-| Host OS | C++ compiler/toolchain được Gradle hỗ trợ | Swift compiler được Gradle hỗ trợ | Cần kiểm |
+| Host OS | C++ Compiler/Toolchain Supported by Gradle | Swift Compiler Supported by Gradle | What to Verify |
 | --- | --- | --- | --- |
-| **Linux** | GCC hoặc Clang trong `PATH` | Official Swift toolchain trong `PATH` | Compiler + linker + libc/system headers, SDK |
-| **macOS** | Xcode/Apple Clang; một số GCC/Clang từ Homebrew/MacPorts | Official Swift toolchain qua Xcode hoặc cài đặt được hỗ trợ | Xcode/Command Line Tools, SDK, `xcode-select` |
-| **Windows** | Visual C++ từ Visual Studio Build Tools; GCC qua MinGW/Cygwin trong các trường hợp hỗ trợ | **Không** là Gradle Swift native host được tài liệu hỗ trợ ở đây | MSVC toolset, Windows SDK, environment |
-| **CI container** | Theo OS/container image và compiler đã cài | Theo OS/container image và official Swift tools | Compiler binaries, shared libraries, runner architecture |
+| **Linux** | GCC or Clang in `PATH` | Official Swift toolchain in `PATH` | Compiler + linker + libc/system headers, SDK |
+| **macOS** | Xcode/Apple Clang; some GCC/Clang from Homebrew/MacPorts | Official Swift toolchain via Xcode or supported installation | Xcode/Command Line Tools, SDK, `xcode-select` |
+| **Windows** | Visual C++ from Visual Studio Build Tools; GCC via MinGW/Cygwin where supported | **Not** a documented Gradle Swift native host here | MSVC toolset, Windows SDK, environment |
+| **CI container** | Per OS/container image and installed compiler | Per OS/container image and official Swift tools | Compiler binaries, shared libraries, runner architecture |
 
-Điều kiện trên dựa vào Gradle native documentation; **Swift language nói chung có thể có toolchain trên hệ nền tảng khác**, nhưng không nên suy từ đó rằng Gradle `swift-application` hỗ trợ Windows tương đương macOS/Linux.
+These conditions are based on Gradle native documentation; the **Swift language in general may have toolchains on other platforms**, but do not assume Gradle `swift-application` supports Windows equivalently to macOS/Linux.
 
-### 3.1. Linux — kiểm tra compiler thực tế
+### 3.1. Linux — Checking the Actual Compiler
 
 ```bash
 uname -s
@@ -95,9 +95,9 @@ g++ --version
 clang++ --version
 ```
 
-Máy có thể chỉ cài một trong hai GCC/Clang, khi đó những lệnh kiểm tra compiler **không cài** sẽ fail; không cần cài cả hai chỉ để Gradle dùng một toolchain.
+A machine may have only one of GCC or Clang installed, in which case checks for the **absent** compiler will fail; you do not need both installed just for Gradle to use one toolchain.
 
-Với Swift:
+For Swift:
 
 ```bash
 which swift
@@ -106,13 +106,13 @@ swift --version
 swiftc --version
 ```
 
-Nếu `swiftc` không có trong PATH, Gradle không thể tự sinh Swift compiler từ một Java toolchain. Cài đúng official Swift toolchain cho OS/architecture, rồi cấu hình PATH/required runtime/system dependencies theo Swift install guide.
+If `swiftc` is absent from `PATH`, Gradle cannot conjure a Swift compiler out of a Java toolchain. Install the official Swift toolchain matching your OS/architecture, then configure `PATH` and required runtime/system dependencies per the Swift install guide.
 
-**Một compiler hiện trong PATH không tự chứng minh linker và SDK đủ dùng.** Hãy compile chương trình tối thiểu rồi mới cấu hình Gradle project lớn.
+**A compiler present on `PATH` alone does not prove the linker and SDK are complete.** Compile a minimal program first before configuring a large Gradle project.
 
-### 3.2. macOS — Xcode toolchain và SDK
+### 3.2. macOS — Xcode Toolchain and SDK
 
-Kiểm:
+Check:
 
 ```bash
 xcode-select -p
@@ -122,13 +122,13 @@ xcrun clang++ --version
 xcrun swiftc --version
 ```
 
-Nếu chỉ cài Command Line Tools, chức năng build C++ có thể dùng được, nhưng các tác vụ Swift/XCTest/Xcode integration có thể cần các thành phần Xcode phù hợp. Khi nhiều Xcode versions tồn tại, kiểm **Xcode đang active**; thay `xcode-select` trong CI phải có quyền quản trị phù hợp và không nên sửa máy dùng chung tùy tiện.
+If only Command Line Tools are installed, C++ builds may work, while Swift/XCTest/Xcode integration tasks may require full Xcode components. When multiple Xcode versions exist, check **which Xcode is active**; changing `xcode-select` in CI requires appropriate privileges and should not be done arbitrarily on shared machines.
 
-Một executable macOS x86_64 khác arm64; nếu CI là Apple Silicon, không được tự mặc định hai architectures có cùng ABI và toolchain output. Cần khai báo target và kiểm runner/SDK.
+A macOS `x86_64` executable differs from `arm64`; if CI runs Apple Silicon, never assume the two architectures share ABI or toolchain outputs. Declare targets explicitly and verify runner/SDK.
 
 ### 3.3. Windows — Visual C++/MSVC
 
-Cài Visual Studio hoặc Visual Studio Build Tools có **Desktop development with C++** cùng MSVC toolset và Windows SDK. Kiểm trong Developer PowerShell/Developer Command Prompt:
+Install Visual Studio or Visual Studio Build Tools with **Desktop development with C++** including the MSVC toolset and Windows SDK. Verify inside Developer PowerShell / Developer Command Prompt:
 
 ```powershell
 where.exe cl
@@ -136,30 +136,30 @@ where.exe link
 cl
 ```
 
-`cl` có thể trả nonzero nếu gọi không tham số nhưng vẫn in version banner; đây là kiểm tra discovery, không phải chương trình compile đầy đủ.
+`cl` may return a nonzero exit code when invoked without arguments while still printing its version banner; this is a discovery check, not a full compile test.
 
-Nếu không tìm thấy `cl.exe`/`link.exe`, mở Developer Command Prompt hoặc cấu hình môi trường toolset đúng. Gradle C++ plugin có cơ chế phát hiện Visual Studio installations; cấu hình `toolChains` tường minh chỉ khi discovery thất bại và bạn biết install location thật.
+If `cl.exe`/`link.exe` are not found, open Developer Command Prompt or initialize the toolset environment properly. The Gradle C++ plugin discovers Visual Studio installations automatically; configure `toolChains` explicitly only if discovery fails and you know the real installation path.
 
-Ví dụ tài liệu Gradle cho một installation path Visual Studio là dạng:
+Gradle docs give an example Visual Studio installation path such as:
 
 ```text
 C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools
 ```
 
-Path này là **minh họa**, không được coi là tồn tại trên mọi máy. Tìm location thật từ installer/`vswhere` trước khi đặt nó vào build script.
+This path is **illustrative**, not guaranteed to exist on every machine. Locate the real path via the installer/`vswhere` before placing it in a build script.
 
-### 3.4. JDK cần để chạy Gradle không phải native compiler
+### 3.4. The JDK Needed to Run Gradle Is Not the Native Compiler
 
-Gradle vẫn chạy trên JVM. Với Gradle 9.x, Gradle Daemon cần Java 17+ phù hợp. Lệnh:
+Gradle still runs on the JVM. With Gradle 9.x, the Gradle Daemon requires a compatible Java 17+. Commands:
 
 ```bash
 ./gradlew --version
 java -version
 ```
 
-giúp kiểm runtime Gradle/JDK, nhưng **không xác minh GCC/Clang/MSVC/Swift compiler**.
+verify the Gradle/JDK runtime, yet **do not verify GCC/Clang/MSVC/Swift compilers**.
 
-Đoạn cấu hình JVM:
+The JVM configuration block:
 
 ```kotlin
 java {
@@ -167,11 +167,11 @@ java {
 }
 ```
 
-chỉ có ý nghĩa khi Java/JVM plugins tạo extension `java`. Nó **không phải cách chọn C++ compiler hoặc Swift compiler** trong project chỉ áp dụng `cpp-application` hay `swift-application`. Không thêm `java` block vào native-only build rồi mong Gradle cài C++ toolchain tự động.
+only has meaning when Java/JVM plugins create the `java` extension. It **is not a way to select a C++ compiler or Swift compiler** in a project applying only `cpp-application` or `swift-application`. Do not add a `java` block to a native-only build expecting Gradle to install a C++ toolchain automatically.
 
-## 4. Pipeline native: source → object → linker → executable
+## 4. Native Pipeline: Source → Object → Linker → Executable
 
-Quy trình C++:
+C++ workflow:
 
 ```text
 src/main/cpp/main.cpp  +  src/main/headers/*.h
@@ -192,7 +192,7 @@ src/main/cpp/main.cpp  +  src/main/headers/*.h
           installDebug
 ```
 
-Quy trình Swift tương ứng:
+Corresponding Swift workflow:
 
 ```text
 src/main/swift/main.swift
@@ -213,25 +213,25 @@ src/main/swift/main.swift
           installDebug
 ```
 
-### 4.1. Compile và link là hai lỗi khác nhau
+### 4.1. Compile and Link Failures Are Distinct Errors
 
-- Compile failure: syntax, missing header/module, incompatible source, unsupported compiler flag.
+- Compile failure: syntax errors, missing headers/modules, incompatible source, unsupported compiler flags.
 - Link failure: undefined symbols, missing libraries, wrong ABI/architecture, incompatible runtime, library search paths.
-- Launch failure: executable không tương thích OS/CPU, thiếu shared libraries, permissions, runtime loader mismatch.
+- Launch failure: executable incompatible with OS/CPU, missing shared libraries, permissions, runtime loader mismatch.
 
-Gradle bọc những lỗi này thành task failure, nhưng **stderr của compiler/linker/process** thường mang nguyên nhân thực tế. Dùng `--info --stacktrace` để biết Gradle đã gọi tool nào và với arguments nào, không chỉ nhìn `BUILD FAILED`.
+Gradle wraps these errors into task failures, but **stderr from the compiler/linker/process** usually reveals the real root cause. Use `--info --stacktrace` to see which tool and arguments Gradle invoked rather than reading only `BUILD FAILED`.
 
-### 4.2. Build variants
+### 4.2. Build Variants
 
-Các native plugins hiện đại xây nhiều variants dựa trên dimensions:
+Modern native plugins build multiple variants along dimensions:
 
-- Build type: `debug` hoặc `release`.
+- Build type: `debug` or `release`.
 - Target machine: operating system + architecture.
-- Linkage (đối với library): `shared` hoặc `static`.
+- Linkage (for libraries): `shared` or `static`.
 
-**Debug variant** thường dễ debug, giữ debug symbols và không ưu tiên optimize. **Release variant** tối ưu, nhưng Gradle có thể tách symbols để phục vụ debug. Không coi `release` nghĩa là chương trình đã được ký/notarized và đủ điều kiện distribute.
+**Debug variants** favor debuggability, retaining debug symbols without prioritizing optimization. **Release variants** optimize code, while Gradle may strip/separate debug symbols. Do not assume `release` means the program is signed/notarized and ready for distribution.
 
-Ví dụ task names trên một application host:
+Example task names on a host application:
 
 ```text
 compileDebugCpp
@@ -245,19 +245,19 @@ assembleRelease
 installRelease
 ```
 
-Với Swift, thay `Cpp` bằng `Swift` cho compile tasks. Khi có nhiều target machines, task names/variants có thể có suffix khác; hãy xem `./gradlew tasks --all` thay vì hardcode theo một bản ví dụ.
+For Swift, replace `Cpp` with `Swift` in the compile tasks. When targeting multiple machines, task/variant names carry extra suffixes; run `./gradlew tasks --all` instead of hardcoding from one example.
 
-### 4.3. Lifecycle tasks
+### 4.3. Lifecycle Tasks
 
-`assemble` chọn **development binary**, mặc định thường là debug host variant. `build` gắn `assemble` với `check`. `clean` xóa Gradle build output directory. `check` **không tự chạy unit tests** trừ khi có test plugin/task được nối vào graph.
+`assemble` selects a **development binary**, usually the debug host variant by default. `build` ties `assemble` to `check`. `clean` deletes the Gradle build output directory. `check` **does not run unit tests automatically** unless a test plugin/task is wired into the graph.
 
-Vì vậy một project chỉ áp dụng `cpp-application` mà không cấu hình tests vẫn có thể `build` thành công. CI phải có quality gates riêng nếu cần native unit tests.
+Therefore, a project applying only `cpp-application` without configured tests will still pass `build`. CI must enforce separate quality gates if native unit tests are required.
 
-## 5. Lab A: C++ application với Gradle Kotlin DSL
+## 5. Lab A: C++ Application with Gradle Kotlin DSL
 
-Đây là **dự án độc lập**. Có thể chạy trên Linux/macOS với GCC/Clang, hoặc Windows với Visual C++ được Gradle hỗ trợ. Chúng ta sẽ cố định tên executable để biết file cần smoke-test.
+This is a **standalone project**. It runs on Linux/macOS with GCC/Clang, or Windows with Visual C++ supported by Gradle. We fix the executable name so we know which file to smoke-test.
 
-### 5.1. Cây thư mục
+### 5.1. Directory Tree
 
 ```text
 native-gradle-labs/
@@ -277,7 +277,7 @@ native-gradle-labs/
         └── sum_test.cpp
 ```
 
-Gradle Wrapper files phải được tạo bằng Gradle được tin cậy và commit; không tạo `gradle-wrapper.jar` giả hoặc bỏ nó rồi vẫn dùng `./gradlew`.
+Gradle Wrapper files must be generated with a trusted Gradle installation and committed; never fake `gradle-wrapper.jar` or omit it while still invoking `./gradlew`.
 
 ### 5.2. `settings.gradle.kts`
 
@@ -296,14 +296,14 @@ group = "dev.learning"
 version = "1.0.0"
 
 application {
-    // Đặt tên binary độc lập với rootProject.name.
+    // Set the binary name independently of rootProject.name.
     baseName.set("nativeCppLab")
 }
 ```
 
-Không cần `repositories { mavenCentral() }` khi lab chỉ compile local C++ code bằng standard library và không dùng external dependencies. `cpp-application` cung cấp project extension `application` riêng của C++; **không phải** Java Application plugin `mainClass`.
+`repositories { mavenCentral() }` is unnecessary when the lab compiles only local C++ code against the standard library with no external dependencies. `cpp-application` supplies C++'s own `application` project extension; **it is not** the Java Application plugin's `mainClass`.
 
-Ta **không chỉ định `targetMachines`**, để Gradle dùng host OS/architecture. Đây là lựa chọn hợp lý nhất cho lab đầu tiên: build trên OS đang dùng, không giả định cross-compiler.
+We **omit `targetMachines`** so Gradle defaults to the host OS/architecture. That is the best choice for a first lab: build on the current OS without assuming a cross-compiler.
 
 ### 5.4. Header `src/main/headers/sum.hpp`
 
@@ -316,7 +316,7 @@ long long sumUpTo(int n);
 #endif
 ```
 
-Đây là **private header của C++ application** được Gradle lấy từ conventional directory `src/main/headers`. Khi chuyển thành C++ library có API công khai, thư mục headers được cấu trúc khác (mục 10).
+This is a **private header for the C++ application** resolved by Gradle from the conventional `src/main/headers` directory. When converting to a C++ library with a public API, header directories are structured differently (Section 10).
 
 ### 5.5. Implementation `src/main/cpp/sum.cpp`
 
@@ -338,9 +338,9 @@ long long sumUpTo(int n) {
 }
 ```
 
-Hàm tính tổng 1..n. Với `n=10`, kết quả bằng 55. API cố tình giới hạn lab input nhỏ; với `n` lớn hơn có thể cần kiểm toán arithmetic overflow và performance trong sản phẩm thực.
+Function summing `1..n`. For `n=10`, the result is `55`. The API intentionally targets small lab inputs; larger `n` values in production code require arithmetic overflow checks and performance considerations.
 
-### 5.6. Entry point `src/main/cpp/main.cpp`
+### 5.6. Entry Point `src/main/cpp/main.cpp`
 
 ```cpp
 #include "sum.hpp"
@@ -356,15 +356,15 @@ int main() {
 }
 ```
 
-**Stdout chính xác của executable C++ khi build/chạy đúng:**
+**Exact stdout of the C++ executable when built and run properly:**
 
 ```text
 native-cpp=OK; total=55
 ```
 
-Nó không phụ thuộc network, clock, locale hay environment secrets.
+It depends on no network, clock, locale, or environment secrets.
 
-### 5.7. Build bằng Gradle
+### 5.7. Building with Gradle
 
 Linux/macOS:
 
@@ -382,18 +382,18 @@ Windows PowerShell:
 .\gradlew.bat clean assembleDebug installDebug --console=plain
 ```
 
-Các task `compileDebugCpp`, `linkDebug`, `assembleDebug`, `installDebug` là loại nhiệm vụ do C++ Application plugin tạo. `installDebug` còn xử lý runtime dependencies theo native component model.
+Tasks `compileDebugCpp`, `linkDebug`, `assembleDebug`, and `installDebug` are created by the C++ Application plugin. `installDebug` also prepares runtime dependencies per the native component model.
 
-Với **một host variant mặc định**, output executable theo convention thường ở:
+With a **single default host variant**, the conventional output executable is typically at:
 
 ```text
 build/exe/main/debug/nativeCppLab          (Linux/macOS)
 build/exe/main/debug/nativeCppLab.exe      (Windows)
 ```
 
-Có thể xem thực tế qua `find build/exe -type f` trên Unix hoặc `Get-ChildItem build\exe -Recurse -File` trên Windows. Đường dẫn có thể khác nếu project thay variant/`buildDirectory`/baseName; luôn **xác định path từ output thật**.
+Verify the actual path via `find build/exe -type f` on Unix or `Get-ChildItem build\exe -Recurse -File` on Windows. Paths can vary if the project customizes variants/`buildDirectory`/`baseName`; always **verify paths from actual output**.
 
-Chạy file đã link (khi layout đúng):
+Run the linked file (when the layout matches):
 
 Linux/macOS:
 
@@ -407,15 +407,15 @@ Windows PowerShell:
 .\build\exe\main\debug\nativeCppLab.exe
 ```
 
-Kết quả của chính chương trình:
+Output of the program itself:
 
 ```text
 native-cpp=OK; total=55
 ```
 
-Nếu binary có shared-library runtime dependencies, ưu tiên chạy **bản installed** do `installDebug` tạo thay vì chép riêng executable, vì Gradle có thể đã sắp xếp libraries tương ứng trong installation directory.
+If the binary has shared-library runtime dependencies, prefer running the **installed version** created by `installDebug` rather than copying the raw executable alone, because Gradle arranges required libraries in the installation directory.
 
-### 5.8. Biên dịch C++ trực tiếp để phân biệt lỗi Gradle và compiler
+### 5.8. Compiling C++ Directly to Separate Gradle vs Compiler Errors
 
 Linux (GCC):
 
@@ -427,7 +427,7 @@ g++ -std=c++17 -Wall -Wextra -Isrc/main/headers \
 ./build/manual/native-cpp-direct
 ```
 
-macOS với Clang:
+macOS with Clang:
 
 ```bash
 mkdir -p build/manual
@@ -437,15 +437,15 @@ clang++ -std=c++17 -Wall -Wextra -Isrc/main/headers \
 ./build/manual/native-cpp-direct
 ```
 
-Stdout vẫn là:
+Stdout remains:
 
 ```text
 native-cpp=OK; total=55
 ```
 
-Các lệnh trực tiếp này giúp kiểm compiler và source C++ trên host mà không đi qua Gradle. Chúng **không thay thế** Gradle tasks/variant packaging/dependency metadata/CI verification.
+These direct commands verify the compiler and C++ sources on the host without Gradle. They **do not replace** Gradle tasks, variant packaging, dependency metadata, or CI verification.
 
-Windows với MSVC (Developer PowerShell sau khi MSVC environment được cấu hình):
+Windows with MSVC (Developer PowerShell after MSVC environment setup):
 
 ```powershell
 New-Item -ItemType Directory -Force build\manual | Out-Null
@@ -453,11 +453,11 @@ cl /EHsc /std:c++17 /Isrc\main\headers src\main\cpp\sum.cpp src\main\cpp\main.cp
 .\build\manual\native-cpp-direct.exe
 ```
 
-Nếu MSVC báo thiếu linker/SDK hoặc `cl` không tìm được, đó là **vấn đề Windows C++ toolchain**, không phải lý do phải nâng JDK.
+If MSVC reports missing linker/SDK or `cl` is not found, that is a **Windows C++ toolchain issue**, not a reason to upgrade the JDK.
 
-## 6. Bài kiểm tra C++ không phụ thuộc framework
+## 6. Framework-Free C++ Verification Test
 
-Trước khi tích hợp Google Test/Catch2, có thể dùng một executable test tối giản với `assert` và exit code. Nó giúp kiểm source logic và compiler riêng.
+Before integrating Google Test/Catch2, a minimal test executable using `assert` and exit codes can verify source logic and the compiler independently.
 
 **File `src/test/manual/sum_test.cpp`:**
 
@@ -495,17 +495,17 @@ g++ -std=c++17 -O0 -Isrc/main/headers \
 ./build/manual/sum_test
 ```
 
-**Stdout chính xác khi ba điều kiện đạt:**
+**Exact stdout when all three conditions pass:**
 
 ```text
 cpp-unit-smoke=PASS
 ```
 
-Đây là **manual native smoke test**, không được Gradle `check` tự chạy. Trong test code sử dụng `assert`, cần bảo đảm build không định nghĩa `NDEBUG` vì có thể vô hiệu hóa assertions. Production test framework thường cho reports tốt hơn, được CI gọi và quản lý qua build tool.
+This is a **manual native smoke test**, not executed automatically by Gradle `check`. In test code relying on `assert`, ensure the build does not define `NDEBUG`, which disables assertions. Production test frameworks provide better reporting and are managed and invoked by CI via the build tool.
 
-### 6.1. Dùng `cpp-unit-test` trong dự án thực
+### 6.1. Using `cpp-unit-test` in a Real Project
 
-Có thể áp dụng plugin:
+You can apply the plugin:
 
 ```kotlin
 plugins {
@@ -514,23 +514,23 @@ plugins {
 }
 ```
 
-Nhưng đừng chỉ dán dòng plugin rồi kết luận `check` đã chạy những assertions ở `src/test/manual`. Plugin có conventional `src/test/cpp` và cần **test harness hợp lệ** với entry point/test runner như framework phù hợp và dependencies/linkage đúng. Khi tích hợp xong, task kiểm thử native được nối vào lifecycle `check`.
+However, do not just paste that line and assume `check` executes the assertions in `src/test/manual`. The plugin uses conventional `src/test/cpp` and expects a **valid test harness** with an entry point/test runner from a suitable framework and proper dependencies/linkage. Once integrated, the native test task is wired into the `check` lifecycle.
 
-Nếu chọn Google Test hoặc framework khác, phải cung cấp dependency/native library, build/link configuration và runner output theo đúng framework. Không tự gọi `cpp-unit-test` là “JUnit cho C++”; nó là mô hình native testing khác.
+If selecting Google Test or another framework, supply the dependency/native library, build/link configuration, and runner output matching that framework. Do not call `cpp-unit-test` "JUnit for C++"; it is a different native testing model.
 
-### 6.2. Khi nào cần `assert` hay framework?
+### 6.2. When to Use `assert` vs a Framework?
 
-- Lab nhỏ: assert/exit code hữu ích để phân biệt lỗi compiler và logic.
-- CI lớn: dùng Google Test/Catch2/CTest hoặc framework được tổ chức chuẩn hóa, reports và test filtering, kiểm test count.
-- Với thư viện public: kiểm ABI/API compatibility, consumer compile/link, release/debug variants trên nhiều toolchains.
+- Small labs: `assert`/exit codes help isolate compiler vs logic bugs.
+- Large CI pipelines: use Google Test/Catch2/CTest or a standardized framework with reports, test filtering, and test-count checks.
+- Public libraries: verify ABI/API compatibility, consumer compile/link, and release/debug variants across toolchains.
 
-Native test pass trên Linux GCC không chứng minh Windows MSVC cũng pass; phải chạy matrix.
+Native tests passing on Linux GCC do not prove Windows MSVC passes; run the full matrix.
 
-## 7. Lab B: Swift application với Gradle Kotlin DSL
+## 7. Lab B: Swift Application with Gradle Kotlin DSL
 
-Đây là build **độc lập** với lab C++. Chỉ thực hiện trên **macOS hoặc Linux** có official Swift toolchain được Gradle hỗ trợ. Không dùng Windows PowerShell làm môi trường Gradle Swift plugin trong bài này.
+This is an **independent** build from the C++ lab. Run it only on **macOS or Linux** with an official Swift toolchain supported by Gradle. Do not use Windows PowerShell as the Gradle Swift plugin environment in this lesson.
 
-### 7.1. Cây thư mục
+### 7.1. Directory Tree
 
 ```text
 native-gradle-labs/
@@ -560,31 +560,31 @@ group = "dev.learning"
 version = "1.0.0"
 
 application {
-    // Ổn định Swift module/executable name thay vì dựa vào root name.
+    // Stabilize the Swift module/executable name instead of relying on root name.
     module.set("NativeSwiftLab")
 }
 ```
 
-`SwiftApplication.module` là một Gradle `Property<String>`. Nó khác `CppApplication.baseName` và khác `application.mainClass` của Java plugin. Không dùng `java { toolchain { ... } }` để chọn Swift compiler.
+`SwiftApplication.module` is a Gradle `Property<String>`. It differs from `CppApplication.baseName` and from the Java plugin's `application.mainClass`. Never use `java { toolchain { ... } }` to select a Swift compiler.
 
-Không khai báo `targetMachines` ở lab cơ bản, để Gradle build cho host. Swift compiler vẫn phải **được cài và discover** trên macOS/Linux.
+Omit `targetMachines` in the baseline lab so Gradle builds for the host. The Swift compiler must still **be installed and discoverable** on macOS/Linux.
 
-### 7.4. Swift source `src/main/swift/main.swift`
+### 7.4. Swift Source `src/main/swift/main.swift`
 
 ```swift
 let total = (1...10).reduce(0, +)
 print("native-swift=OK; total=\(total)")
 ```
 
-**Stdout chính xác của chương trình Swift:**
+**Exact stdout of the Swift program:**
 
 ```text
 native-swift=OK; total=55
 ```
 
-Đây là Swift top-level code hợp lệ trong executable module. Không có `static void main(String[] args)` như Java; cũng không dùng C++ `int main()`.
+This is valid top-level Swift code in an executable module. There is no `static void main(String[] args)` like Java, nor C++ `int main()`.
 
-### 7.5. Build Swift bằng Gradle
+### 7.5. Building Swift with Gradle
 
 Linux/macOS:
 
@@ -595,30 +595,30 @@ swiftc --version
 ./gradlew clean assembleDebug installDebug --console=plain
 ```
 
-Những task quan trọng là `compileDebugSwift`, `linkDebug`, `assembleDebug`, `installDebug`. Khi host/toolchain không phù hợp, Gradle có thể fail ở bước chọn toolchain hoặc compilation/link. Không khắc phục bằng cách tạo JAR hoặc sửa `sourceCompatibility` của Java.
+Key tasks are `compileDebugSwift`, `linkDebug`, `assembleDebug`, and `installDebug`. When the host or toolchain is incompatible, Gradle may fail during toolchain discovery, compilation, or linking. Do not try fixing that by creating a JAR or editing Java `sourceCompatibility`.
 
-Với một host debug variant và module name trong lab, executable convention có dạng:
+With a single host debug variant and the lab module name, the conventional executable path looks like:
 
 ```text
 build/exe/main/debug/NativeSwiftLab
 ```
 
-Trước khi chạy nên xác minh file thực sự có tại location tương ứng, vì layout có thể chịu ảnh hưởng của Gradle version/target variant và customization:
+Before running, verify the file actually exists at that path, since layout can be affected by Gradle version, target variant, and customization:
 
 ```bash
 find build/exe -type f
 ./build/exe/main/debug/NativeSwiftLab
 ```
 
-Dòng output của executable:
+Output line from the executable:
 
 ```text
 native-swift=OK; total=55
 ```
 
-`installDebug` tạo một installation layout, có thể quan trọng nếu Swift native program phụ thuộc shared libraries. Khi executable trực tiếp không resolve dependencies, chạy bản installed theo đường dẫn Gradle đã tạo hoặc cấu hình runtime library search path hợp lệ, **không copy ngẫu nhiên system libraries vào source repo**.
+`installDebug` creates an installation layout, which matters if the Swift native program depends on shared libraries. When a raw executable fails to resolve dependencies, run the installed version along Gradle's generated path or configure valid runtime library search paths; **never copy random system libraries into the source repo**.
 
-### 7.6. Kiểm compiler Swift độc lập
+### 7.6. Checking the Swift Compiler Directly
 
 Linux/macOS:
 
@@ -634,13 +634,13 @@ Stdout:
 native-swift=OK; total=55
 ```
 
-Nếu `swiftc` tự compile/execute được nhưng Gradle không tìm được toolchain, kiểm PATH, Gradle daemon environment và cách Gradle phát hiện official Swift installation. Nếu cả `swiftc` cũng không chạy, tập trung vào OS SDK/toolchain chứ đừng sửa Kotlin DSL đầu tiên.
+If `swiftc` compiles and executes fine directly while Gradle fails to find the toolchain, check `PATH`, the Gradle daemon environment, and how Gradle discovers official Swift installations. If `swiftc` itself fails, focus on the OS SDK/toolchain before editing Kotlin DSL.
 
-### 7.7. Tại sao không lấy SwiftPM layout làm Gradle convention mặc định?
+### 7.7. Why Not Use the SwiftPM Layout as Gradle's Default Convention?
 
-Swift Package Manager thường bố trí `Sources/ModuleName/...`, còn Gradle Swift Application plugin theo convention `src/main/swift`. Nếu muốn dùng layout khác, cấu hình extension source tường minh; **đừng đưa source vào `Sources/...` rồi chờ Gradle tự nhận diện**.
+Swift Package Manager typically uses `Sources/ModuleName/...`, whereas Gradle's Swift Application plugin defaults to `src/main/swift`. To use another layout, configure extension sources explicitly; **do not drop sources into `Sources/...` expecting Gradle to auto-discover them**.
 
-Mảnh Kotlin DSL minh họa:
+Illustrative Kotlin DSL fragment:
 
 ```kotlin
 application {
@@ -648,11 +648,11 @@ application {
 }
 ```
 
-Đây là **cấu hình thay thế** cho directory mặc định. Muốn lab ở mục 7 chạy theo đúng file paths đã tạo, **không** thêm fragment này.
+This is an **alternative configuration** to the default directory. If you want the lab in Section 7 to run with the exact file paths created above, **do not** add this fragment.
 
-## 8. Groovy DSL tương đương
+## 8. Groovy DSL Equivalents
 
-Một project dùng **Kotlin DSL hoặc Groovy DSL**, không cần viết cả hai build files trong cùng project.
+A project uses **either Kotlin DSL or Groovy DSL**, never both build files in the same project.
 
 ### 8.1. C++: `cpp-native-lab/build.gradle`
 
@@ -675,7 +675,7 @@ application {
 rootProject.name = 'cpp-native-lab'
 ```
 
-C++ source/headers và native tasks không đổi. Trên host hợp lệ, output dự kiến vẫn là `native-cpp=OK; total=55`.
+C++ sources/headers and native tasks stay identical. On a valid host, the expected output remains `native-cpp=OK; total=55`.
 
 ### 8.2. Swift: `swift-native-lab/build.gradle`
 
@@ -698,15 +698,15 @@ application {
 rootProject.name = 'swift-native-lab'
 ```
 
-Lưu ý: `application` extension mang loại đối tượng khác nhau tùy plugin; Groovy DSL có dynamic syntax nhưng **không biến thuộc tính từ Swift thành thuộc tính C++**. Đọc đúng Gradle DSL API của plugin được áp dụng.
+Note: the `application` extension has a different backing object type depending on the plugin; Groovy DSL's dynamic syntax **does not turn Swift properties into C++ properties**. Always check the Gradle DSL API of the applied plugin.
 
-## 9. Chọn target machines và hiểu cross-compilation
+## 9. Selecting Target Machines and Understanding Cross-Compilation
 
-Theo mặc định, native component phát sinh variant cho **host operating system và architecture**. Có thể đặt target machines rõ ràng:
+By default, a native component produces variants for the **host operating system and architecture**. Target machines can be set explicitly:
 
-### 9.1. C++ nhiều targets
+### 9.1. Multiple C++ Targets
 
-Mảnh Kotlin DSL cho project C++:
+Kotlin DSL fragment for a C++ project:
 
 ```kotlin
 application {
@@ -730,9 +730,9 @@ application {
 }
 ```
 
-### 9.2. Swift targets
+### 9.2. Swift Targets
 
-Mảnh Kotlin DSL:
+Kotlin DSL fragment:
 
 ```kotlin
 application {
@@ -743,42 +743,42 @@ application {
 }
 ```
 
-Chúng là **mảnh cấu hình minh họa**, không dán vào lab nếu compiler chỉ hỗ trợ một target.
+These are **illustrative configuration fragments**; do not paste them into the lab if your compiler supports only one target.
 
-### 9.3. Bẫy lớn: targetMachines không tự cung cấp cross-compiler
+### 9.3. Major Pitfall: `targetMachines` Does Not Supply a Cross-Compiler
 
-`targetMachines` mô tả **những binary variants cần có**; nó không:
+`targetMachines` describes **which binary variants are desired**; it does not:
 
-- Cài Visual Studio/Windows SDK trên Linux.
-- Tạo Apple macOS SDK hợp pháp trên Windows/Linux.
-- Bổ sung Swift runtime/SDK cho target khác.
-- Chuyển ELF Linux thành Windows PE chỉ bằng đổi tên file thành `.exe`.
-- Bảo đảm GCC/Clang cài trên host có cross sysroot và correct linker cho target OS khác.
+- Install Visual Studio/Windows SDK on Linux.
+- Create a legal Apple macOS SDK on Windows/Linux.
+- Supply Swift runtime/SDKs for another target.
+- Turn a Linux ELF into a Windows PE merely by renaming the file to `.exe`.
+- Guarantee host GCC/Clang has a cross-sysroot and linker for another target OS.
 
-Với các toolchains Gradle native mặc định, **hỗ trợ thường nhắm build trên cùng hệ điều hành host**. Cross compilation nâng cao cần compiler, target triple, sysroot, linker, runtime libs và plugin support thực sự. Cho bài lab, dùng CI **matrix host** thay vì kỳ vọng một Linux runner xuất được tất cả macOS/Windows binaries.
+With Gradle's default native toolchains, **support typically targets building on the same host OS**. Advanced cross-compilation requires real compilers, target triples, sysroots, linkers, runtime libs, and plugin support. For labs, use a CI **host matrix** rather than expecting a single Linux runner to emit all macOS and Windows binaries.
 
-### 9.4. OS, arch và ABI có những trục riêng
+### 9.4. OS, Arch, and ABI Are Separate Axes
 
-Ví dụ:
+For example:
 
-| Binary được build | Có thể chạy trực tiếp ở | Không nên tự suy |
+| Built Binary | Can Run Directly On | Should Not Assume |
 | --- | --- | --- |
-| Linux x86_64 ELF | Linux x86_64 có runtime/libc compatible | Windows/macOS |
-| Windows x86_64 PE/COFF | Windows x86_64 với MSVC runtime phù hợp | Linux chỉ vì CPU x86_64 |
-| macOS arm64 Mach-O | macOS arm64 với SDK deployment target phù hợp | Linux ARM64 |
-| macOS x86_64 Mach-O | macOS x86_64 hoặc environment tương thích | Linux x86_64 |
-| Swift Linux x86_64 | Linux x86_64 có Swift runtime/stdlib tương thích | macOS/Windows |
-| C++ shared library | Consumer process dùng ABI + runtime đúng | Consumer bất kỳ chỉ vì cùng tên file |
+| Linux `x86_64` ELF | Linux `x86_64` with compatible runtime/libc | Windows/macOS |
+| Windows `x86_64` PE/COFF | Windows `x86_64` with matching MSVC runtime | Linux just because CPU is `x86_64` |
+| macOS `arm64` Mach-O | macOS `arm64` with compatible SDK deployment target | Linux ARM64 |
+| macOS `x86_64` Mach-O | macOS `x86_64` or compatible environment | Linux `x86_64` |
+| Swift Linux `x86_64` | Linux `x86_64` with compatible Swift runtime/stdlib | macOS/Windows |
+| C++ shared library | Consumer process with matching ABI + runtime | Arbitrary consumer just because filenames match |
 
-**ABI** gồm calling convention, name mangling, object layout, compiler standard library, exception handling và binary format. Ngay cả cùng OS/arch, các phiên bản libstdc++/libc++/MSVC runtime hoặc Swift runtime khác nhau cũng có thể làm binary không chạy được.
+**ABI** covers calling conventions, name mangling, object layout, compiler standard libraries, exception handling, and binary formats. Even on the same OS/arch, differing versions of `libstdc++`/`libc++`/MSVC runtime or Swift runtimes can prevent binaries from running.
 
-## 10. Native libraries: shared/static và header/API
+## 10. Native Libraries: Shared/Static and Header/API
 
-Application tạo executable; library tạo binary để **consumer** liên kết.
+Applications produce executables; libraries produce binaries for **consumers** to link against.
 
-### 10.1. C++ library Kotlin DSL
+### 10.1. C++ Library Kotlin DSL
 
-**Mảnh độc lập cho một `cpp-library` project:**
+**Standalone fragment for a `cpp-library` project:**
 
 ```kotlin
 import org.gradle.nativeplatform.Linkage
@@ -795,16 +795,16 @@ library {
 }
 ```
 
-Cấu trúc thư mục convention:
+Conventional directory structure:
 
 ```text
 src/main/
 ├── cpp/                 # .cpp/.cc/.c++
 ├── headers/             # private headers
-└── public/              # public headers cho consumer
+└── public/              # public headers for consumers
 ```
 
-Ví dụ public header:
+Example public header:
 
 **`src/main/public/arith.hpp`:**
 
@@ -835,20 +835,20 @@ namespace arith {
 }
 ```
 
-Gradle C++ Library plugin dùng `src/main/public` cho headers consumer phải thấy, `src/main/headers` cho private headers. Đừng đưa internal header có secrets/implementation details ra public API chỉ để compiler tìm được file.
+The Gradle C++ Library plugin uses `src/main/public` for headers consumers must see, and `src/main/headers` for private headers. Never move an internal header containing secrets or implementation details into the public API just to help the compiler find a file.
 
-### 10.2. Shared/static khác nhau
+### 10.2. Shared vs Static Linkage
 
-| Linkage | C++ output phổ biến | Ý nghĩa |
+| Linkage | Common C++ Outputs | Meaning |
 | --- | --- | --- |
-| Static | `.a` (Linux/macOS), `.lib` (Windows) | Library code liên kết vào binary consumer khi link |
-| Shared | `.so` (Linux), `.dylib` (macOS), `.dll` kèm import `.lib` (Windows) | Binary cần runtime loader tìm library tương thích |
+| Static | `.a` (Linux/macOS), `.lib` (Windows) | Library code is linked into the consumer binary at link time |
+| Shared | `.so` (Linux), `.dylib` (macOS), `.dll` + import `.lib` (Windows) | Binary needs a runtime loader to locate a compatible library |
 
-Shared library cần deployment/runtime path hợp lệ (`rpath`, loader search path, application bundle/install layout), không chỉ compile thành công. Static linking có thể tăng binary size và chịu license/ABI constraints; không tự loại bỏ mọi runtime dependency.
+Shared libraries require valid deployment/runtime paths (`rpath`, loader search paths, app bundle/install layout), not merely successful compilation. Static linking can increase binary size and introduce license/ABI constraints; it does not eliminate every runtime dependency.
 
-### 10.3. Swift library
+### 10.3. Swift Library
 
-**Mảnh cho một Swift library project:**
+**Fragment for a Swift library project:**
 
 ```kotlin
 import org.gradle.nativeplatform.Linkage
@@ -862,11 +862,11 @@ library {
 }
 ```
 
-Swift library có module/interface và dependencies theo variant. Khi consumer dùng Swift library qua Gradle, version/Swift compiler compatibility và module stability cần được kiểm tra. Không giả định mọi Swift compiled module byte-for-byte portable giữa toolchain versions.
+A Swift library has a module/interface and variant dependencies. When consumers use a Swift library through Gradle, Swift compiler version compatibility and module stability must be verified. Never assume every Swift compiled module is byte-for-byte portable across toolchain versions.
 
-### 10.4. Native dependencies không giống Java JAR dependencies
+### 10.4. Native Dependencies Differ from Java JAR Dependencies
 
-C++/Swift application extension có model:
+C++/Swift application extensions have a model like:
 
 ```kotlin
 application {
@@ -876,35 +876,35 @@ application {
 }
 ```
 
-Đây là **mảnh minh họa một multi-project Gradle build có `:common`**, không hoạt động trong hai single-project labs ở trên khi chưa có project đó. Native variant-aware resolution còn tính build type, architecture, OS và linkage.
+This is an **illustrative fragment for a multi-project Gradle build with `:common`**; it will not work inside the two single-project labs above without that project. Native variant-aware resolution also factors in build type, architecture, OS, and linkage.
 
-Với C++/Swift library:
+For C++/Swift libraries:
 
-- `api` dùng cho dependencies lộ ra contract/public headers/module API.
-- `implementation` dùng cho chi tiết bên trong không cần consumer compile against trực tiếp.
-- Các configurations internal như `cppCompileDebug`, `nativeLinkDebug`, `nativeRuntimeDebug` hoặc `swiftCompileDebug` phục vụ những bước riêng.
+- `api` is for dependencies exposed in the public contract/headers/module API.
+- `implementation` is for internal details consumers do not compile against directly.
+- Internal configurations such as `cppCompileDebug`, `nativeLinkDebug`, `nativeRuntimeDebug`, or `swiftCompileDebug` serve individual steps.
 
-Dependency `implementation("group:module:version")` ở native component không đồng nghĩa tự đóng mọi dylib/DLL vào executable. Kiểm Gradle Module Metadata và test consumer ở đúng target machine.
+Declaring `implementation("group:module:version")` on a native component does not automatically bundle every dylib/DLL into the executable. Check Gradle Module Metadata and test consumers on the target machine.
 
-## 11. Kiểm thử native: C++ Unit Test và Swift XCTest
+## 11. Native Testing: C++ Unit Test and Swift XCTest
 
-### 11.1. C++ test integration
+### 11.1. C++ Test Integration
 
-Gradle `cpp-unit-test` tạo một native executable test suite có task compile/link/install/run thích hợp. Nó **không tự biết business assertions nếu chưa có test sources và framework harness**. Với một project nghiêm túc cần:
+Gradle `cpp-unit-test` creates a native test executable suite with appropriate compile/link/install/run tasks. It **does not understand business assertions without test sources and a framework harness**. A serious project needs:
 
-1. Tạo test sources trong `src/test/cpp` và headers tương ứng.
-2. Chọn framework (Google Test hoặc framework tương thích) và khai báo/native link dependencies.
-3. Cung cấp test entrypoint/runner phù hợp.
-4. Xác minh Gradle `check` thực sự chạy tests và trả nonzero khi thất bại.
-5. Bảo toàn reports/exit codes trong CI.
+1. Test sources in `src/test/cpp` and matching headers.
+2. A chosen framework (Google Test or compatible) with declared/native link dependencies.
+3. An appropriate test entry point/runner.
+4. Verification that Gradle `check` actually executes tests and returns nonzero on failure.
+5. Preserved reports and exit codes in CI.
 
-Đừng nhầm test built-in của Java/JUnit với C++ test task. `tasks.test { useJUnitPlatform() }` trong native-only build không tự xuất hiện.
+Do not confuse Java/JUnit built-in testing with C++ test tasks. `tasks.test { useJUnitPlatform() }` does not magically exist in a native-only build.
 
 ### 11.2. Swift XCTest
 
-Gradle cung cấp plugin `xctest`, với conventions `src/test/swift` và nhiệm vụ `xcTest`/`test`. Nó chạy XCTest trong process riêng, trên macOS dùng Xcode XCTest, còn Linux dùng core-libraries XCTest tương ứng.
+Gradle provides the `xctest` plugin, with `src/test/swift` conventions and `xcTest`/`test` tasks. It runs XCTest in a separate process—using Xcode XCTest on macOS, or `core-libraries` XCTest on Linux.
 
-Một **mảnh test source** độc lập minh họa:
+An independent **illustrative test source fragment**:
 
 **`src/test/swift/ArithmeticTests.swift`:**
 
@@ -922,7 +922,7 @@ final class ArithmeticTests: XCTestCase {
 }
 ```
 
-Cấu hình plugin cho project Swift khi muốn thử XCTest:
+Plugin configuration for a Swift project trying XCTest:
 
 ```kotlin
 plugins {
@@ -931,58 +931,58 @@ plugins {
 }
 ```
 
-Sau khi đã bảo đảm Swift/XCTest toolchain và test discovery đúng cho host:
+After verifying Swift/XCTest toolchain and host test discovery:
 
 ```bash
 ./gradlew tasks --all
 ./gradlew check --console=plain
 ```
 
-Test source trên kiểm phép tính mẫu để làm quen test runner; nó **chưa kiểm tra trực tiếp logic của ứng dụng trong `main.swift`**. Trong project thực hãy extract business logic thành module/library có thể import `@testable` và viết tests nhắm đúng public behavior. Các version Swift/XCTest khác nhau có thể yêu cầu cấu hình test discovery hoặc test bundle khác nhau, nên cần xem test reports thay vì giả định plugin có mặt đồng nghĩa tests đã chạy.
+The test source above checks sample arithmetic to demonstrate the runner; it **does not directly test the application logic in `main.swift`**. In real projects, extract business logic into a module/library importable via `@testable` and test public behavior directly. Different Swift/XCTest versions may require different test discovery or test bundle settings, so inspect test reports rather than assuming the plugin's presence means tests executed.
 
-### 11.3. Filter và reports
+### 11.3. Filtering and Reports
 
-Gradle XCTest hỗ trợ test filtering `--tests` theo các mẫu phù hợp; tên bundle/class trên macOS có thể yêu cầu prefix khác Linux. Xem task `xcTest` và test XML/HTML output thực thay vì đoán pattern.
+Gradle XCTest supports `--tests` filtering with matching patterns; bundle/class names on macOS may require a different prefix than on Linux. Inspect the `xcTest` task and real XML/HTML test outputs rather than guessing patterns.
 
-`ignoreFailures = true` làm CI tiếp tục khi test fail, nên không phù hợp cho mandatory release verification. Với C++ tests cũng phải kiểm exit code/report của test executable; không coi executable chạy nhưng có zero assertions là đạt.
+`ignoreFailures = true` lets CI continue when tests fail, making it unsuitable for mandatory release verification. For C++ tests as well, check the test executable's exit code/report; never treat an executable running with zero assertions as passing.
 
-### 11.4. Phân biệt compile smoke và runtime smoke
+### 11.4. Distinguishing Compile Smoke vs Runtime Smoke
 
-- `compileDebugCpp`/`compileDebugSwift` pass: compiler chấp nhận source.
-- `linkDebug` pass: linker tạo executable.
-- Chạy executable trên host tương ứng: kiểm runtime loader và entrypoint.
-- Native tests pass: kiểm business assertions.
-- Consumer integration tests: kiểm public library API/ABI và deployed runtime dependencies.
+- `compileDebugCpp`/`compileDebugSwift` passes: the compiler accepts the source.
+- `linkDebug` passes: the linker produces an executable.
+- Running the executable on the target host: verifies runtime loader and entry point.
+- Native tests pass: verifies business assertions.
+- Consumer integration tests: verify public library API/ABI and deployed runtime dependencies.
 
-Một bước không thay thế các bước còn lại.
+No single step substitutes for the others.
 
-## 12. Toolchain selection: để Gradle chọn gì và phải cài gì?
+## 12. Toolchain Selection: What Gradle Picks vs What Must Be Installed
 
-Native plugins dùng host discovery để tìm compiler có thể build target variant.
+Native plugins use host discovery to locate a compiler capable of building the target variant.
 
-| Thông tin Gradle có thể quyết định | Nguồn cần tồn tại ngoài Gradle |
+| What Gradle Can Decide | What Must Exist Outside Gradle |
 | --- | --- |
-| Chọn compiler toolchain khả dụng | GCC/Clang/MSVC/Swift installation thật |
-| Chọn variant debug/release/architecture | Target toolchain và target runtime/SDK |
-| Tạo task compile/link/install | Headers, system libs, linkers và SDK |
-| Theo dõi incremental/cacheable compile tasks | Inputs/flags/toolchain phù hợp, filesystem |
-| Resolve native project dependencies | Binary artifacts và compatible variants |
-| Tạo build outputs | OS permissions, disk space, executable format |
+| Pick an available compiler toolchain | Real GCC/Clang/MSVC/Swift installation |
+| Select debug/release/architecture variant | Target toolchain and target runtime/SDK |
+| Create compile/link/install tasks | Headers, system libs, linkers, and SDKs |
+| Track incremental/cacheable compile tasks | Valid inputs/flags/toolchain, filesystem |
+| Resolve native project dependencies | Binary artifacts and compatible variants |
+| Produce build outputs | OS permissions, disk space, executable format |
 
-### 12.1. Compiler flags phải phụ thuộc toolchain
+### 12.1. Compiler Flags Must Be Toolchain-Aware
 
-Ví dụ, `-Wall` hoặc `-O2` là flags quen thuộc của GCC/Clang, còn MSVC có `/W4`, `/O2`. Không truyền tùy tiện:
+For instance, `-Wall` or `-O2` are familiar GCC/Clang flags, while MSVC uses `/W4`, `/O2`. Do not pass flags blindly:
 
 ```kotlin
-// Sai nếu build cả MSVC trên Windows và GCC trên Linux:
+// Wrong if building with both MSVC on Windows and GCC on Linux:
 tasks.withType<org.gradle.language.cpp.tasks.CppCompile>().configureEach {
     compilerArgs.add("-Wall")
 }
 ```
 
-Đây là **mảnh cố tình thiếu tính portable**. Hãy cấu hình theo toolchain bằng Gradle provider/model hoặc tách CI conventions theo toolchain sau khi đọc task reference. Đừng đánh đồng compiler flags với Java `options.release`.
+This is an **intentionally non-portable fragment**. Configure flags per toolchain via Gradle providers/models or split CI conventions by toolchain after reading the task reference. Never equate native compiler flags with Java `options.release`.
 
-Ví dụ mảnh an toàn hơn cho **chỉ Linux/macOS với GCC/Clang**:
+Safer example for **Linux/macOS with GCC/Clang only**:
 
 ```kotlin
 import org.gradle.language.cpp.tasks.CppCompile
@@ -993,11 +993,11 @@ tasks.withType<CppCompile>().configureEach {
 }
 ```
 
-Khi muốn hỗ trợ MSVC, cần loại bỏ hoặc thay thế flags theo toolchain type. Không thêm fragment này cho Windows build mà kỳ vọng `cl.exe` hiểu mọi GNU flags.
+To support MSVC, remove or swap flags based on the toolchain type. Do not add this fragment to a Windows build expecting `cl.exe` to accept every GNU flag.
 
-### 12.2. Swift flags cũng thuộc Swift compiler
+### 12.2. Swift Flags Also Belong to the Swift Compiler
 
-Swift compile options qua `SwiftCompile`:
+Swift compile options via `SwiftCompile`:
 
 ```kotlin
 import org.gradle.language.swift.tasks.SwiftCompile
@@ -1007,109 +1007,109 @@ tasks.withType<SwiftCompile>().configureEach {
 }
 ```
 
-Đây là **mảnh cấu hình bổ sung** để nâng warnings thành errors trong Swift compiler có hỗ trợ flag; kiểm compiler version trước khi đưa vào CI. Không dùng `javac -Xlint` cho Swift source.
+This is a **supplemental configuration fragment** to promote warnings to errors on Swift compilers supporting the flag; check the compiler version before putting it in CI. Never use `javac -Xlint` for Swift sources.
 
-### 12.3. C++ Standard version và compiler support
+### 12.3. C++ Standard Version and Compiler Support
 
-C++17 cần compiler hỗ trợ `-std=c++17` (GCC/Clang) hoặc `/std:c++17` (MSVC). Nếu không định nghĩa compiler args trong Gradle script, compiler sẽ dùng default standard của toolchain, có thể khác nhau giữa máy.
+C++17 requires a compiler supporting `-std=c++17` (GCC/Clang) or `/std:c++17` (MSVC). Without compiler args in the Gradle script, the compiler uses the toolchain's default standard, which can vary across machines.
 
-Lab cố tình dùng C++ code tương thích những phiên bản cũ hơn để `cpp-application` sample đơn giản; **manual compile** đặt `-std=c++17` để test explicit standard.
+The lab intentionally uses C++ code compatible with older standards to keep the `cpp-application` sample simple; **manual compilation** sets `-std=c++17` to test an explicit standard.
 
-Nếu project thực cần C++20/C++23, pin compiler/SDK support và cấu hình flags theo toolchain; không cố chọn Java 20/23 trong `java.toolchain` để kiểm soát C++ language mode.
+If a real project needs C++20/C++23, pin compiler/SDK support and configure flags per toolchain; never try picking Java 20/23 in `java.toolchain` to control the C++ language mode.
 
-## 13. Vì sao một binary đúng trên Linux có thể sai trên Windows/macOS?
+## 13. Why Can a Binary Valid on Linux Fail on Windows/macOS?
 
-### 13.1. Format khác nhau
+### 13.1. Different Formats
 
-- ELF là executable/object format phổ biến của Linux.
-- Mach-O là executable format của macOS.
-- PE/COFF là executable/object format của Windows.
+- ELF is the standard executable/object format on Linux.
+- Mach-O is the executable format on macOS.
+- PE/COFF is the executable/object format on Windows.
 
-Một file Linux ELF đổi tên thành `app.exe` không trở thành Windows executable.
+Renaming a Linux ELF file to `app.exe` does not turn it into a Windows executable.
 
-### 13.2. Libraries và ABI
+### 13.2. Libraries and ABI
 
-Dù compiled source giống nhau, C++ tiêu chuẩn không bảo đảm **binary ABI** giữa MSVC và GCC/Clang. Cần kiểm name mangling, standard libraries, compiler flags, exception ABI, struct layout, runtime dependencies và deployment target.
+Even with identical compiled source, standard C++ does not guarantee **binary ABI** compatibility between MSVC and GCC/Clang. Check name mangling, standard libraries, compiler flags, exception ABIs, struct layout, runtime dependencies, and deployment targets.
 
-Swift trên Linux và macOS có toolchain/runtime khác nhau. App Swift macOS có thể phụ thuộc Apple SDK; app Swift Linux có thể phụ thuộc Swift runtime/stdlib và system libraries. Không copy executable từ một OS khác sang máy đích chỉ vì `swift --version` in cùng version major.
+Swift on Linux and macOS also has different toolchains and runtimes. A macOS Swift app can depend on Apple SDKs; a Linux Swift app depends on the Linux Swift runtime/stdlib and system libraries. Never copy an executable from another OS expecting it to run just because `swift --version` prints the same major version.
 
-### 13.3. ARM64 và x86_64
+### 13.3. ARM64 and x86_64
 
-Apple Silicon host có thể xây arm64; Linux CI nhiều khi là x86_64. Target machines nên được ghi rõ trong release artifacts: ví dụ `linux-x86_64-debug` và `macos-arm64-release`. Không upload nhiều binaries khác architecture dưới cùng mutable filename `app` rồi mặc định chọn file đầu tiên trong deploy job.
+Apple Silicon hosts may build `arm64`; Linux CI is often `x86_64`. Target machines should be explicit in release artifact names: e.g. `linux-x86_64-debug` and `macos-arm64-release`. Never upload multiple binaries for different architectures under the same mutable filename `app` and let the deploy job grab the first file.
 
-### 13.4. Link-time và run-time checks
+### 13.4. Link-Time and Run-Time Checks
 
-- `ldd ./app` trên Linux giúp xem shared libs trong nhiều trường hợp, nhưng không nên chạy tool untrusted mà không cách ly.
-- `otool -L ./app` trên macOS xem dylib dependencies.
-- `dumpbin /DEPENDENTS app.exe` hoặc công cụ Visual Studio tương ứng trên Windows xem DLL dependencies.
-- Chạy executable trong **runtime environment đại diện** để xác nhận loader, symbols, permissions và output.
+- `ldd ./app` on Linux inspects shared library dependencies in many cases, though you should not run it on untrusted binaries without isolation.
+- `otool -L ./app` on macOS inspects dylib dependencies.
+- `dumpbin /DEPENDENTS app.exe` or equivalent Visual Studio tools on Windows inspect DLL dependencies.
+- Execute the binary in a **representative runtime environment** to verify the loader, symbols, permissions, and output.
 
-Output từ các công cụ trên là **environment-dependent**, không có một stdout cố định.
+Outputs of these tools are **environment-dependent** and have no single fixed stdout.
 
-## 14. Caching, incremental compilation và tính đúng
+## 14. Caching, Incremental Compilation, and Correctness
 
-Tài liệu Gradle cho biết `CppCompile` và `SwiftCompile` tasks có hỗ trợ incremental build và Build Cache. Nhưng điều này không có nghĩa:
+Gradle documentation notes that `CppCompile` and `SwiftCompile` tasks support incremental builds and the Build Cache. That does not mean:
 
-- Mọi task link/install/test đều cacheable.
-- Binary giữa Linux và Windows có thể dùng chung một cache entry hợp lệ.
-- Thay đổi compiler/flags/headers/SDK không làm ảnh hưởng outputs.
-- Remote cache an toàn khi untrusted runners có write access.
-- Task bị `FROM-CACHE` chứng minh runtime correctness.
+- Every link/install/test task is cacheable.
+- Linux and Windows binaries can share the same valid cache entry.
+- Changes to compilers/flags/headers/SDKs have no impact on outputs.
+- A remote cache is safe when untrusted runners have write access.
+- A task returning `FROM-CACHE` proves runtime correctness.
 
-### 14.1. Task inputs trong native build
+### 14.1. Task Inputs in Native Builds
 
-Tùy task/compiler, những inputs có thể ảnh hưởng output:
+Depending on the task/compiler, inputs that can affect outputs include:
 
-- Source files và include headers.
-- Compiler toolchain và version.
-- Compiler args/preprocessor macros.
+- Source files and included headers.
+- Compiler toolchain and version.
+- Compiler args and preprocessor macros.
 - Target OS/arch/ABI.
-- Linker args và link-time dependencies.
+- Linker args and link-time dependencies.
 - Swift module/interface dependencies.
-- Generated source/headers và tool-generated metadata.
-- Environment-sensitive compiler paths/SDK.
+- Generated sources/headers and tool-generated metadata.
+- Environment-sensitive compiler paths/SDKs.
 
-Khi viết custom Gradle task để gọi external native tools, cần khai báo inputs/outputs chuẩn; nếu không, Gradle có thể đánh dấu `UP-TO-DATE` sai hoặc cache stale outputs.
+When writing custom Gradle tasks that invoke external native tools, declare inputs/outputs carefully; otherwise Gradle may wrongly mark tasks `UP-TO-DATE` or cache stale outputs.
 
-### 14.2. Thử correctness với cache tắt
+### 14.2. Testing Correctness with Cache Disabled
 
-Trong một CI diagnostic job:
+In a CI diagnostic job:
 
 ```bash
 ./gradlew clean assembleDebug --no-build-cache --console=plain
 ```
 
-Lệnh này giúp giảm phụ thuộc vào cached **task outputs**. Nó không tự tạo môi trường sạch hoàn toàn: dependency cache, compiler installations và Gradle daemon vẫn có thể tồn tại. Với release quan trọng, dùng clean runner/Gradle User Home phù hợp và ghi versions.
+This reduces reliance on cached **task outputs**. It does not create a completely clean environment: the dependency cache, compiler installations, and Gradle daemon may still persist. For critical releases, use a clean runner/Gradle User Home and record versions.
 
-### 14.3. Remote cache poisoning và sensitive artifacts
+### 14.3. Remote Cache Poisoning and Sensitive Artifacts
 
-Remote cache là nơi chia sẻ outputs; kẻ có quyền push có thể ảnh hưởng consumer builds. Với native binary đặc biệt nguy hiểm vì output có thể được thi hành trực tiếp. Quy định:
+A remote cache shares outputs; anyone with push permission can affect consumer builds. With native binaries this is especially dangerous because outputs execute directly. Rules:
 
-- Chỉ trusted CI được quyền PUSH, enforced bởi server ACL.
-- Untrusted fork PR không dùng writer token.
-- Không cache task outputs chứa signing keys, tokens hoặc dữ liệu nhạy cảm.
-- Dùng TLS, artifact provenance và kiểm release digest.
-- Không coi `isPush=false` ở client là server-side authorization.
+- Only trusted CI may PUSH, enforced via server ACLs.
+- Untrusted fork PRs must not receive writer tokens.
+- Never cache task outputs containing signing keys, tokens, or sensitive data.
+- Use TLS, artifact provenance, and verify release digests.
+- Do not treat client-side `isPush=false` as server-side authorization.
 
-## 15. Native build trong CI/CD
+## 15. Native Builds in CI/CD
 
-### 15.1. Matrix theo ngôn ngữ và host
+### 15.1. Matrix by Language and Host
 
-Một matrix có kiểm soát:
+A controlled matrix:
 
-| CI job | Runner | Toolchain yêu cầu | Build/test |
+| CI Job | Runner | Required Toolchain | Build/Test |
 | --- | --- | --- | --- |
-| `cpp-linux` | Linux x86_64 | GCC/Clang + libc/headers | C++ debug/release + test |
-| `cpp-windows` | Windows x86_64 | MSVC Build Tools + Windows SDK | C++ debug/release + test |
-| `cpp-macos` | macOS x86_64/arm64 | Xcode/Apple Clang + SDK | C++ debug/release + test |
-| `swift-linux` | Linux x86_64 | Official Swift + dependencies | Swift debug/release + XCTest |
-| `swift-macos` | macOS x86_64/arm64 | Official Swift/Xcode + SDK | Swift debug/release + XCTest |
+| `cpp-linux` | Linux `x86_64` | GCC/Clang + libc/headers | C++ debug/release + test |
+| `cpp-windows` | Windows `x86_64` | MSVC Build Tools + Windows SDK | C++ debug/release + test |
+| `cpp-macos` | macOS `x86_64`/`arm64` | Xcode/Apple Clang + SDK | C++ debug/release + test |
+| `swift-linux` | Linux `x86_64` | Official Swift + dependencies | Swift debug/release + XCTest |
+| `swift-macos` | macOS `x86_64`/`arm64` | Official Swift/Xcode + SDK | Swift debug/release + XCTest |
 
-Không cần ép Swift Gradle build chạy trên Windows chỉ để matrix “đủ ba OS”. Windows Swift work nếu có yêu cầu phải kiểm support của compiler **và** Gradle plugin riêng trước khi tuyên bố.
+Do not force a Swift Gradle build onto Windows just to make a matrix "cover all three OSes". Any Windows Swift requirement must first verify support in both the compiler **and** Gradle plugin before claiming it works.
 
-### 15.2. Các bước runner cần xác minh
+### 15.2. Checks Runners Must Verify
 
-Trước Gradle:
+Before Gradle:
 
 ```bash
 java -version
@@ -1119,14 +1119,14 @@ uname -m
 c++ --version
 ```
 
-Với Swift runner:
+For Swift runners:
 
 ```bash
 swiftc --version
 ./gradlew --version
 ```
 
-Với MSVC:
+For MSVC:
 
 ```powershell
 java -version
@@ -1135,11 +1135,11 @@ where.exe cl
 where.exe link
 ```
 
-Nếu một lệnh kiểm compiler không có sẵn, phải cài đúng toolchain hoặc dùng runner image đã chuẩn hóa. Không chỉ cài Java 17 rồi coi C++/Swift build sẵn sàng.
+If any compiler check fails, install the right toolchain or use a standardized runner image. Never install only Java 17 and assume C++/Swift builds are ready.
 
-### 15.3. CI script cho C++ lab trên Linux
+### 15.3. CI Script for the C++ Lab on Linux
 
-Runner đã cài JDK/Gradle Wrapper/GCC:
+Runner with JDK / Gradle Wrapper / GCC installed:
 
 ```bash
 set -eu
@@ -1156,18 +1156,18 @@ g++ -std=c++17 -O0 -Isrc/main/headers \
 ./build/manual/sum_test
 ```
 
-Yêu cầu hai dòng output từ hai chương trình tương ứng:
+Required two output lines from the two programs respectively:
 
 ```text
 native-cpp=OK; total=55
 cpp-unit-smoke=PASS
 ```
 
-Đây là **một CI script kiểm nội dung lab**, không thay cho C++ unit-test framework/ABI checks trong ứng dụng thật.
+This is a **CI script validating the lab contents**, not a replacement for a C++ unit-test framework and ABI checks in real applications.
 
-### 15.4. CI script cho Swift lab trên Linux/macOS
+### 15.4. CI Script for the Swift Lab on Linux/macOS
 
-Runner đã cài JDK/Gradle Wrapper/official Swift:
+Runner with JDK / Gradle Wrapper / official Swift installed:
 
 ```bash
 set -eu
@@ -1178,34 +1178,34 @@ swiftc --version
 ./build/exe/main/debug/NativeSwiftLab
 ```
 
-Dòng output của executable:
+Output line from the executable:
 
 ```text
 native-swift=OK; total=55
 ```
 
-Nếu áp dụng thêm `xctest` và có tests được discover, phải chạy `check` và lưu reports; không chỉ build executable rồi ghi “unit test PASS”.
+If `xctest` is applied and tests are discovered, run `check` and archive reports; never build only the executable and report "unit tests PASS".
 
-### 15.5. Pin versions và nguồn công cụ
+### 15.5. Pinning Versions and Tool Sources
 
-Một runner image thay đổi compiler version có thể tạo binary khác. Lưu:
+A runner image update changing compiler versions can alter binaries. Record:
 
-- Gradle Wrapper version và checksum.
-- Java runtime của Gradle.
+- Gradle Wrapper version and checksum.
+- Gradle's Java runtime.
 - Compiler versions (GCC/Clang/MSVC/Swift).
-- Xcode/SDK version hoặc Linux distro/glibc.
-- CPU architecture/target machines.
+- Xcode/SDK version or Linux distro/glibc.
+- CPU architecture / target machines.
 - Compiler/linker flags.
-- Test results và executable smoke-test outputs.
-- Artifact checksums, provenance và CI run ID.
+- Test results and executable smoke-test outputs.
+- Artifact checksums, provenance, and CI run ID.
 
-**Build once, verify, promote:** sau khi xác minh binary trên đúng runner/target, đưa binary cùng digest qua staging/production, không âm thầm rebuild trong deploy job có toolchain khác.
+**Build once, verify, promote:** once a binary is verified on the target runner, promote that exact binary by digest through staging/production rather than silently rebuilding in a deploy job with a different toolchain.
 
-## 16. Java 17 dùng kiểm thử native executable như một consumer
+## 16. Using Java 17 to Verify a Native Executable as a Consumer
 
-Trong một hệ sinh thái Java + native, Gradle có thể xây ứng dụng Java và native binaries riêng. Để quan sát ranh giới, ta tạo **Java 17 helper tùy chọn** chỉ nhận đường dẫn executable và expected stdout, chạy process rồi kiểm exit code/output.
+In a Java + native ecosystem, Gradle can build Java applications and native binaries separately. To inspect the boundary, create an **optional Java 17 helper** that takes an executable path and expected stdout, runs the process, and checks exit code and output.
 
-**File độc lập `tools/NativeSmoke.java`** (đặt trong bất kỳ lab nào):
+**Standalone file `tools/NativeSmoke.java`** (place in either lab):
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -1244,7 +1244,7 @@ public final class NativeSmoke {
 }
 ```
 
-Biên dịch/chạy trên Linux/macOS **sau C++ Gradle build**:
+Compile/run on Linux/macOS **after the C++ Gradle build**:
 
 ```bash
 mkdir -p build/native-smoke-java
@@ -1254,13 +1254,13 @@ java -cp build/native-smoke-java NativeSmoke \
   'native-cpp=OK; total=55'
 ```
 
-**Stdout chính xác của Java verifier khi child executable đúng:**
+**Exact stdout of the Java verifier when the child executable matches:**
 
 ```text
 native-smoke=PASS
 ```
 
-Dùng cho Swift tương tự, đổi executable path và expected string:
+Use similarly for Swift by swapping the executable path and expected string:
 
 ```bash
 java -cp build/native-smoke-java NativeSmoke \
@@ -1268,42 +1268,42 @@ java -cp build/native-smoke-java NativeSmoke \
   'native-swift=OK; total=55'
 ```
 
-Trước đó phải compile `tools/NativeSmoke.java` trong chính Swift lab hoặc copy **source helper đã review** vào test tooling phù hợp. Code này **không được Gradle native plugin tự gọi**, mà là external verification tool có thể được CI điều phối. Nó không sử dụng JNI và không tự load native library vào JVM.
+First compile `tools/NativeSmoke.java` inside the Swift lab itself or copy the **reviewed helper source** to the right test tooling location. This code **is not invoked automatically by Gradle native plugins**; it is an external verification tool CI can orchestrate. It does not use JNI and does not load native libraries into the JVM.
 
-### 16.1. Vì sao Java helper hữu ích nhưng chưa đủ?
+### 16.1. Why Is the Java Helper Useful Yet Not Enough?
 
-Nó chứng minh native process khởi động, exit code 0 và output đúng trong một happy path. Nhưng:
+It proves the native process launches, exits with 0, and emits expected output on a happy path. However, it:
 
-- Không xác minh các edge cases nếu chương trình không nhận input.
-- Không kiểm APIs/ABI của shared library.
-- Không chứng minh binary chạy trên OS/architecture khác.
-- Không thay security scan, signing, dependency verification hoặc native test framework.
-- Không cung cấp cách build C++/Swift; nó chỉ là một consumer smoke test.
+- Does not test edge cases when the program takes no input.
+- Does not verify shared library APIs/ABI.
+- Does not prove the binary runs on other OSes/architectures.
+- Does not replace security scanning, signing, dependency verification, or native test frameworks.
+- Does not build C++/Swift; it is purely a consumer smoke test.
 
-## 17. Tích hợp Java với C++/Swift: JNI, JNA và boundaries
+## 17. Integrating Java with C++/Swift: JNI, JNA, and Boundaries
 
-Trong dự án Java có chức năng native, có thể dùng JNI/JNA/Panama FFM (tùy Java version) để kết nối JVM và native libraries. Đây là **một bài toán khác** với việc Gradle `cpp-application` sinh executable độc lập.
+In Java projects with native functionality, JNI/JNA/Panama FFM (depending on Java version) can connect the JVM to native libraries. That is **a different problem** from Gradle `cpp-application` building a standalone executable.
 
-### 17.1. JNI không chỉ là thêm `cpp-library`
+### 17.1. JNI Is More Than Adding `cpp-library`
 
-Một tích hợp JNI thực sự cần:
+Real JNI integration requires:
 
-1. Java method `native` và generated JNI headers theo đúng JDK.
-2. C/C++ code sử dụng JNI headers/ABI phù hợp.
-3. Biên dịch shared library cho từng target OS/arch.
-4. Runtime `System.loadLibrary`/library search path hoặc extraction policy đúng.
-5. Kiểm Java↔native contract, memory/resource lifetime và exception boundaries.
-6. Package native binaries theo classifier/OS/arch phù hợp.
+1. Java `native` methods and generated JNI headers matching the JDK.
+2. C/C++ code using the matching JNI headers/ABI.
+3. Compiling shared libraries for every target OS/arch.
+4. Runtime `System.loadLibrary`/library search paths or extraction policy.
+5. Testing the Java↔native contract, memory/resource lifetimes, and exception boundaries.
+6. Packaging native binaries with appropriate OS/arch classifiers.
 
-Gradle Java toolchain chọn `javac`, nhưng C++ plugin cần native compiler và JDK JNI headers. Không mặc định `java-library` tự thêm C++ tasks hay load library.
+Gradle's Java toolchain selects `javac`, while the C++ plugin needs the native compiler and JDK JNI headers. Do not assume `java-library` automatically adds C++ tasks or loads native libraries.
 
-### 17.2. Swift và Java interop
+### 17.2. Swift and Java Interop
 
-Swift native binaries và Java JVM không dùng chung ABI tự động. Nếu phải gọi Swift từ Java, thường cần C ABI bridge, shared library, JNI/JNA/FFM hoặc IPC theo kiến trúc. Không đặt `.swift` trong `src/main/java` rồi kỳ vọng Gradle Java plugin compile nó.
+Swift native binaries and the Java JVM do not automatically share an ABI. Calling Swift from Java typically requires a C ABI bridge, shared library, JNI/JNA/FFM, or IPC depending on architecture. Never drop `.swift` into `src/main/java` expecting Gradle's Java plugin to compile it.
 
-### 17.3. Tách build theo modules
+### 17.3. Splitting Builds by Module
 
-Một multi-project build có thể có:
+A multi-project build might look like:
 
 ```text
 root/
@@ -1313,75 +1313,75 @@ root/
 └── integration/     (JNI wiring + runtime smoke tests)
 ```
 
-Mỗi subproject có plugin/toolchain riêng. Việc nối artifacts giữa chúng phải được khai báo bằng variant-aware dependency/task dependencies phù hợp; không copy file binary theo path ngẫu nhiên rồi cho rằng Gradle biết task dependency.
+Each subproject has its own plugins and toolchain. Artifact wiring between them must be declared via appropriate variant-aware dependencies/task dependencies; never copy binaries from arbitrary paths expecting Gradle to infer task dependencies.
 
-## 18. IDE integration
+## 18. IDE Integration
 
 ### 18.1. Visual Studio
 
-Gradle có Visual Studio plugin hỗ trợ tạo project/solution cho C++ builds. Nó **không thay** Visual C++ compiler/Windows SDK và không bảo đảm toolchains trên Linux/macos được cài qua Visual Studio.
+Gradle has a Visual Studio plugin that generates projects/solutions for C++ builds. It **does not replace** the Visual C++ compiler/Windows SDK, nor does it make Visual Studio toolchains available on Linux/macOS.
 
-Khi IDE và CLI có khác biệt:
+When IDE and CLI disagree:
 
-- Xem MSVC environment và Windows SDK.
-- Kiểm Gradle Wrapper/Java runtime.
-- Kiểm selected variant/architecture và preprocessor definitions.
-- Đọc compiler/linker diagnostics từ Gradle Build output.
-- Đồng bộ generated project files nếu cấu hình source/variant đổi.
+- Check the MSVC environment and Windows SDK.
+- Check the Gradle Wrapper and Java runtime.
+- Check the selected variant/architecture and preprocessor definitions.
+- Read compiler/linker diagnostics from Gradle Build output.
+- Regenerate/sync project files if sources or variant configuration changed.
 
 ### 18.2. Xcode
 
-Gradle Xcode plugin có thể sinh Xcode workspace/project tương ứng C++ hoặc Swift native components và để IDE ủy thác build cho Gradle. Nhưng Xcode vẫn cần Apple SDK và active developer directory phù hợp.
+Gradle's Xcode plugin can generate Xcode workspaces/projects for C++ or Swift native components and delegate builds to Gradle. However, Xcode still requires Apple SDKs and a valid active developer directory.
 
-Không coi việc Xcode có thể mở workspace là bằng chứng `./gradlew clean build` pass trên CI. CLI + native tests + runtime smoke mới là gate độc lập.
+Never treat Xcode opening the workspace as proof that `./gradlew clean build` passes in CI. CLI + native tests + runtime smoke tests are the independent gate.
 
-### 18.3. CLion và những IDE khác
+### 18.3. CLion and Other IDEs
 
-CLion/CMake/Gradle import support phụ thuộc IDE/plugin. Nếu IDE tự chọn compiler khác Gradle, có thể xảy ra “IDE chạy, CLI fail”. Lưu cả hai toolchain versions, task command và build arguments; ưu tiên Wrapper và CI matrix làm chuẩn khi điều tra.
+CLion/CMake/Gradle import support depends on the IDE/plugin. If an IDE picks a different compiler than Gradle, "works in IDE, fails in CLI" can happen. Record both toolchain versions, task commands, and build arguments; use the Wrapper and CI matrix as the ground truth when investigating.
 
-## 19. Chẩn đoán theo thông báo lỗi
+## 19. Diagnosing by Error Message
 
-| Triệu chứng | Nguyên nhân thường gặp | Cần kiểm |
+| Symptom | Common Cause | What to Check |
 | --- | --- | --- |
-| `No tool chain is available` | Compiler không cài/không được discover/không hỗ trợ target | GCC/Clang/MSVC/Swift path + OS/arch |
-| `Compiler executable not found` | PATH, Visual Studio environment hoặc Xcode active path sai | `which`/`where.exe`/`xcrun` |
-| `cpp-application` build fail trước tasks | Kotlin/Groovy DSL/plugin/version sai | `plugins` block, Wrapper, `--stacktrace` |
-| `No C++ source` | File ở thư mục không đúng | `src/main/cpp` |
-| `No Swift source` | File ở `Sources/...` thay vì Gradle convention | `src/main/swift` hoặc `source.from` |
-| `fatal error: header not found` | Missing header/include dirs hoặc SDK | `src/main/headers`, public/private headers |
-| `cannot find -l...` | Native link library chưa có hoặc `-L` sai | Link dependencies, sysroot |
-| `undefined reference` | Thiếu object/library hoặc ABI/link order | `linkDebug` stderr + symbols |
-| `LNK2019 unresolved external symbol` | MSVC linker thiếu implementation/import lib | Build/link options, target ABI |
-| `unsupported option -Wall` | Gửi GCC flag tới MSVC | Toolchain-aware flags |
-| `unsupported source version` | C++/Swift compiler không hỗ trợ language features | Compiler version/flags |
-| `wrong architecture` / `bad CPU type` | Host/target architecture mismatch | `uname -m`, targetMachines, binary inspection |
-| `Exec format error` | Linux cố chạy binary khác format/arch | `file`, OS/arch |
-| `dyld: Library not loaded` | macOS shared library path/rpath sai | `otool -L` và install layout |
-| `error while loading shared libraries` | Linux loader thiếu `.so` tương ứng | `ldd`, install layout, library paths |
-| `DLL not found` | Windows thiếu runtime DLL/SDK | `dumpbin`, MSVC redistributable |
-| `swiftc not found` | Swift chưa cài hoặc PATH sai | Official Swift toolchain |
-| Swift Gradle build trên Windows không hoạt động | Native Swift plugin không hỗ trợ host Windows | Chạy macOS/Linux runner |
-| `XCTest tests not discovered` | Test source/runner/toolchain configuration | `src/test/swift`, plugin `xctest`, reports |
-| C++ `check` xanh nhưng 0 native tests | Chưa tích hợp `cpp-unit-test`/framework | Task graph/test report |
-| `FROM-CACHE` nhưng binary sai | Thiếu declared inputs hoặc untrusted cache | Rebuild no-cache, ACL, hashes |
-| `gradlew --version` pass nhưng native build fail | JVM Gradle đúng, native SDK/compiler thiếu | Compiler/linker/toolchain availability |
-| Native `assemble` pass nhưng runtime fail | ABI/shared libs/permissions | Installed binary smoke test |
-| CI khác máy developer | Compiler/SDK/PATH/arch khác | Toolchain matrix và logs |
+| `No tool chain is available` | Compiler not installed, not discovered, or target unsupported | GCC/Clang/MSVC/Swift path + OS/arch |
+| `Compiler executable not found` | Wrong `PATH`, Visual Studio env, or active Xcode path | `which`/`where.exe`/`xcrun` |
+| `cpp-application` build fails before tasks | Invalid Kotlin/Groovy DSL, plugin, or version | `plugins` block, Wrapper, `--stacktrace` |
+| `No C++ source` | Files in wrong directory | `src/main/cpp` |
+| `No Swift source` | Files in `Sources/...` instead of Gradle convention | `src/main/swift` or `source.from` |
+| `fatal error: header not found` | Missing header/include dirs or SDK | `src/main/headers`, public/private headers |
+| `cannot find -l...` | Native link library missing or wrong `-L` | Link dependencies, sysroot |
+| `undefined reference` | Missing object/library or ABI/link order | `linkDebug` stderr + symbols |
+| `LNK2019 unresolved external symbol` | MSVC linker missing implementation/import lib | Build/link options, target ABI |
+| `unsupported option -Wall` | GCC flag sent to MSVC | Toolchain-aware flags |
+| `unsupported source version` | C++/Swift compiler lacks language feature support | Compiler version/flags |
+| `wrong architecture` / `bad CPU type` | Host/target architecture mismatch | `uname -m`, `targetMachines`, binary inspection |
+| `Exec format error` | Linux attempting to run wrong format/arch binary | `file`, OS/arch |
+| `dyld: Library not loaded` | macOS shared library path/rpath mismatch | `otool -L` and install layout |
+| `error while loading shared libraries` | Linux loader missing `.so` | `ldd`, install layout, library paths |
+| `DLL not found` | Windows missing runtime DLL/SDK | `dumpbin`, MSVC redistributable |
+| `swiftc not found` | Swift missing or not in `PATH` | Official Swift toolchain |
+| Swift Gradle build fails on Windows | Native Swift plugin does not support Windows host | Run on macOS/Linux runner |
+| `XCTest tests not discovered` | Test source/runner/toolchain configuration | `src/test/swift`, `xctest` plugin, reports |
+| C++ `check` green yet 0 native tests | `cpp-unit-test`/framework not integrated | Task graph/test report |
+| `FROM-CACHE` yet wrong binary | Missing declared inputs or untrusted cache | Rebuild no-cache, ACLs, hashes |
+| `gradlew --version` passes yet native build fails | Gradle JVM is fine, native SDK/compiler missing | Compiler/linker/toolchain availability |
+| Native `assemble` passes yet runtime fails | ABI/shared libs/permissions | Installed binary smoke test |
+| CI differs from developer machine | Different compiler/SDK/PATH/arch | Toolchain matrix and logs |
 
-### 19.1. Cách đọc lỗi đúng thứ tự
+### 19.1. Reading Errors in the Right Order
 
-1. Dùng `./gradlew --version` kiểm Gradle/JDK runtime.
-2. Dùng `./gradlew tasks --all` biết task variant được tạo.
-3. Kiểm host OS/arch và compiler binaries/installations.
-4. Chạy **compiler trực tiếp** với chương trình tối thiểu để xác minh toolchain.
-5. Chạy `./gradlew assembleDebug --info --stacktrace --console=plain`.
-6. Nếu `compileDebugCpp/Swift` fail, đọc compiler stderr đầu tiên có nghĩa.
-7. Nếu `linkDebug` fail, kiểm symbols, target ABI và libs paths.
-8. Nếu `installDebug`/run fail, kiểm native runtime dependencies.
-9. Nếu tests fail, xem native test runner/report chứ không chỉ wrapper Gradle.
-10. Khi đã sửa, chạy full CI matrix; không chỉ một OS.
+1. Run `./gradlew --version` to verify the Gradle/JDK runtime.
+2. Run `./gradlew tasks --all` to see which variant tasks were created.
+3. Check host OS/arch and compiler binaries/installations.
+4. Run the **compiler directly** on a minimal program to verify the toolchain.
+5. Run `./gradlew assembleDebug --info --stacktrace --console=plain`.
+6. If `compileDebugCpp`/`Swift` fails, read the first meaningful compiler stderr error.
+7. If `linkDebug` fails, check symbols, target ABI, and library paths.
+8. If `installDebug`/run fails, check native runtime dependencies.
+9. If tests fail, inspect the native test runner/report rather than only the Gradle wrapper output.
+10. After fixing, run the full CI matrix, not just one OS.
 
-### 19.2. Kiểm compiler/language version
+### 19.2. Checking Compiler/Language Versions
 
 GCC/Clang:
 
@@ -1396,168 +1396,168 @@ Swift:
 swiftc --version
 ```
 
-MSVC trong Developer Shell:
+MSVC in Developer Shell:
 
 ```powershell
 cl
 ```
 
-Output có thể khác nhau theo vendor, toolchain và release; không nên hardcode một version trong tài liệu nếu không pin image và không có bằng chứng nó tồn tại.
+Outputs vary by vendor, toolchain, and release; never hardcode a version in docs unless the image is pinned and verified to exist.
 
-## 20. Yêu cầu bảo mật và reproducibility
+## 20. Security and Reproducibility Requirements
 
-Native compilation là chạy code ngoài JVM. Build scripts, compiler plugins, linkers và test runners có thể truy cập filesystem, CI secrets và network tùy quyền process.
+Native compilation executes code outside the JVM. Build scripts, compiler plugins, linkers, and test runners can access the filesystem, CI secrets, and network according to process privileges.
 
-Quy tắc tối thiểu:
+Minimum rules:
 
-- Dùng Gradle Wrapper đã được xác minh; không lấy wrapper JAR từ nguồn không tin.
-- Pin OS/arch/compiler/SDK versions cho release CI khi có thể.
-- Review native dependencies, thư viện prebuilt, hashes và licenses.
-- Không cấp signing/deployment keys cho untrusted PR build logic.
-- Chỉ publish từ protected CI, không từ máy developer bất kỳ.
-- Không đưa private keys/API tokens vào generated source hoặc native binaries.
-- Bảo vệ remote cache bằng server-side write ACL.
-- Tạo artifact digest/provenance, smoke-test native executable rồi promote **cùng bytes**.
-- Tách debug symbols nếu có dữ liệu nhạy cảm; đừng upload symbol bundles ra public không kiểm soát.
-- Kiểm reproducible build inputs: timestamps, absolute paths, locale, random seeds, compiler versions.
-- Chạy static analysis/sanitizers (ASan/UBSan/TSan, khi compiler/target hỗ trợ) cho project C++ quan trọng.
-- Kiểm bản build trên target runtime thật, không chỉ compile trên host.
+- Use a verified Gradle Wrapper; never pull the wrapper JAR from untrusted sources.
+- Pin OS/arch/compiler/SDK versions in release CI whenever possible.
+- Review native dependencies, prebuilt libraries, hashes, and licenses.
+- Never grant signing/deployment keys to untrusted PR build logic.
+- Publish only from protected CI, never from arbitrary developer laptops.
+- Never embed private keys/API tokens into generated sources or native binaries.
+- Protect remote caches with server-side write ACLs.
+- Generate artifact digests/provenance, smoke-test the native executable, then promote **the exact same bytes**.
+- Strip/separate debug symbols if they expose sensitive data; do not upload symbol bundles publicly without control.
+- Control reproducible build inputs: timestamps, absolute paths, locale, random seeds, compiler versions.
+- Run static analysis/sanitizers (ASan/UBSan/TSan, where supported by compiler/target) on critical C++ projects.
+- Test the build on the real target runtime, not just host compilation.
 
-### 20.1. Vì sao checksum thay đổi giữa compilers?
+### 20.1. Why Do Checksums Differ Across Compilers?
 
-Cùng C++ source nhưng GCC và Clang có thể tạo assembly/object khác. Swift compiler versions cũng có thể khác metadata/optimizations. Byte-for-byte hash khác **không tự nói build sai**, nhưng binary được đưa vào production phải là binary đã được kiểm thử/được phép qua đúng artifact identity.
+The same C++ source compiled with GCC vs Clang can emit different assembly/objects. Different Swift compiler versions also alter metadata/optimizations. A different byte-for-byte hash **does not automatically indicate a broken build**, yet any binary promoted to production must be the exact tested/approved artifact identity.
 
-### 20.2. Phân phối native binary
+### 20.2. Distributing Native Binaries
 
-Native apps thường cần thêm:
+Native apps often also require:
 
-- Target-specific binary.
+- Target-specific binaries.
 - Shared runtime libraries.
-- Platform installer/launcher.
-- Debug symbols tùy policy.
+- Platform installers/launchers.
+- Debug symbols per policy.
 - License notices.
-- Code signing/notarization cho Apple hoặc Windows khi yêu cầu.
-- Runtime health/smoke tests và rollback artifact.
+- Code signing/notarization for Apple or Windows where required.
+- Runtime health/smoke tests and rollback artifacts.
 
-`assembleRelease` không tự ký hoặc notarize ứng dụng. Swift/C++ Gradle core plugins cũng không thay một release pipeline dành riêng cho App Store/Apple platforms.
+`assembleRelease` does not automatically sign or notarize an app. Gradle's core Swift/C++ plugins also do not replace dedicated release pipelines for App Store/Apple platforms.
 
-## 21. Một checklist trước khi mở PR native Gradle build
+## 21. Checklist Before Opening a Native Gradle Build PR
 
-1. Đã chọn đúng plugin `cpp-application`/`cpp-library`/`swift-application`/`swift-library` chưa?
-2. Có tránh legacy native plugins khi bắt đầu project mới không?
-3. Máy chạy Gradle có JVM hợp lệ không?
-4. C++ compiler hoặc Swift toolchain **thực sự** được cài không?
-5. Windows MSVC workloads/SDK hoặc macOS Xcode/CLI tools đã đủ chưa?
-6. Linux PATH/sysroot/system headers đã đúng chưa?
-7. Source files nằm đúng `src/main/cpp` hoặc `src/main/swift` chưa?
-8. Header public/private được phân loại đúng chưa?
-9. Có explicit targetMachines nếu sản phẩm yêu cầu nhiều architectures không?
-10. Có hiểu `targetMachines` không tự tạo cross compiler không?
-11. Có phân biệt debug/release cùng binary path/linkage không?
-12. Có kiểm compile rồi link rồi runtime smoke riêng không?
-13. Có native tests thật sự chạy không, hay chỉ `check` với zero tests?
-14. Có kiểm unit test runner exit codes và reports không?
-15. Có dùng ABI phù hợp giữa native dependencies/toolchains không?
-16. Có phân biệt compiler args GCC/Clang/MSVC không?
-17. Có Swift module/runtime compatibility test khi upgrade Swift compiler không?
-18. Có khai báo native dependencies theo variant/`api`/`implementation` không?
-19. Có kiểm deployed shared-library dependencies không?
-20. Có CI matrix cho Linux/macOS/Windows theo ngôn ngữ thực được hỗ trợ không?
-21. Có ghi Gradle/Java/compiler/SDK versions trong CI logs không?
-22. Có kiểm output binary digest/source commit và promotion không rebuild không?
-23. Có tránh secrets trong native artifacts và remote cache không?
-24. Có test clean build khi nghi stale caches không?
-25. Có scripts/paths dùng được trên Windows lẫn Unix khi cần không?
-26. Có xác minh IDE build và CLI Wrapper build nhất quán không?
-27. Có rollback/release strategy riêng từng OS/arch không?
-28. Có artifact naming phân biệt target + build type không?
-29. Có đánh giá xem Gradle native plugin hay CMake/SwiftPM phù hợp yêu cầu thực tế hơn không?
-30. Có documentation cho người mới setup từng host OS không?
+1. Did you pick the right plugin (`cpp-application`/`cpp-library`/`swift-application`/`swift-library`)?
+2. Did you avoid legacy native plugins for new projects?
+3. Does the machine running Gradle have a valid JVM?
+4. Is the C++ compiler or Swift toolchain **actually** installed?
+5. Are Windows MSVC workloads/SDK or macOS Xcode/CLI tools complete?
+6. Are Linux `PATH`/sysroot/system headers correct?
+7. Are source files in `src/main/cpp` or `src/main/swift`?
+8. Are public/private headers separated properly?
+9. Is `targetMachines` explicitly set if multiple architectures are required?
+10. Is it clear that `targetMachines` does not conjure cross-compilers?
+11. Are debug/release variants, binary paths, and linkages clearly distinguished?
+12. Are compile, link, and runtime smoke checks verified separately?
+13. Are real native tests running, rather than `check` passing with zero tests?
+14. Are unit test runner exit codes and reports checked?
+15. Is ABI compatibility aligned across native dependencies/toolchains?
+16. Are compiler args separated cleanly across GCC/Clang/MSVC?
+17. Are Swift module/runtime compatibility tests run when upgrading Swift?
+18. Are native dependencies declared per variant/`api`/`implementation`?
+19. Are deployed shared-library dependencies verified?
+20. Does the CI matrix cover Linux/macOS/Windows according to actual language support?
+21. Are Gradle/Java/compiler/SDK versions logged in CI?
+22. Are output binary digests/source commits recorded and promoted without rebuilding?
+23. Are secrets kept out of native artifacts and remote caches?
+24. Are clean builds tested when suspecting stale caches?
+25. Do scripts/paths work on both Windows and Unix where needed?
+26. Are IDE builds and CLI Wrapper builds verified consistent?
+27. Do rollback/release strategies exist per OS/arch?
+28. Does artifact naming distinguish target + build type?
+29. Has the team evaluated whether Gradle native plugins vs CMake/SwiftPM better fit real requirements?
+30. Is onboarding documentation provided for setting up each host OS?
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-**Bài tập A — phân biệt toolchains.** Giải thích vì sao Java 17 và Gradle Wrapper đủ để chạy `./gradlew --version` nhưng không đủ để compile C++/Swift.
+**Exercise A — Distinguishing toolchains.** Explain why Java 17 and Gradle Wrapper are sufficient to run `./gradlew --version` yet insufficient to compile C++/Swift.
 
-**Bài tập B — C++ host.** Kiểm `uname`/`where.exe`, GCC/Clang/MSVC, SDK và runtime libraries. Viết checklist cho một Linux/Windows/macOS host thực tế.
+**Exercise B — C++ host.** Check `uname`/`where.exe`, GCC/Clang/MSVC, SDK, and runtime libraries. Write a setup checklist for a real Linux/Windows/macOS host.
 
-**Bài tập C — dựng C++ lab.** Tạo `cpp-native-lab` theo mục 5, chạy `assembleDebug installDebug`, xác nhận executable in `native-cpp=OK; total=55`.
+**Exercise C — Building the C++ lab.** Create `cpp-native-lab` per Section 5, run `assembleDebug installDebug`, and confirm the executable prints `native-cpp=OK; total=55`.
 
-**Bài tập D — compile trực tiếp.** Biên dịch cùng C++ source bằng `g++`/`clang++`/`cl` theo host. So kết quả với Gradle output và nêu vai trò của Gradle.
+**Exercise D — Direct compilation.** Compile the same C++ sources with `g++`/`clang++`/`cl` per host. Compare results with Gradle output and describe Gradle's role.
 
-**Bài tập E — C++ unit smoke.** Viết/biên dịch `sum_test.cpp` theo mục 6, quan sát `cpp-unit-smoke=PASS`, giải thích vì sao `check` chưa tự biết test này.
+**Exercise E — C++ unit smoke.** Write and compile `sum_test.cpp` per Section 6, observe `cpp-unit-smoke=PASS`, and explain why `check` does not run this test automatically.
 
-**Bài tập F — CPP unit-test plugin.** Tích hợp `cpp-unit-test` và framework thật vào một bản sao. Chứng minh `check` chạy tests và fail khi assertion sai.
+**Exercise F — `cpp-unit-test` plugin.** Integrate `cpp-unit-test` and a real framework in a copy. Prove `check` runs tests and fails when an assertion fails.
 
-**Bài tập G — Swift host.** Kiểm `swiftc --version`, PATH, Xcode/Swift installation và SDK. Vì sao Swift Gradle app không tương đương Windows `cpp-application`?
+**Exercise G — Swift host.** Check `swiftc --version`, `PATH`, Xcode/Swift installation, and SDK. Why is a Swift Gradle app not equivalent to Windows `cpp-application`?
 
-**Bài tập H — dựng Swift lab.** Tạo `swift-native-lab`, chạy `assembleDebug`, tìm binary và xác nhận `native-swift=OK; total=55`.
+**Exercise H — Building the Swift lab.** Create `swift-native-lab`, run `assembleDebug`, find the binary, and confirm `native-swift=OK; total=55`.
 
-**Bài tập I — Swift compiler trực tiếp.** Dùng `swiftc` build same `main.swift`, so output và nêu trường hợp Gradle failure chỉ do toolchain discovery.
+**Exercise I — Direct Swift compiler.** Use `swiftc` to build the same `main.swift`, compare outputs, and describe cases where Gradle fails solely due to toolchain discovery.
 
-**Bài tập J — Swift XCTest.** Áp dụng `xctest` trong bản sao, tạo tests phù hợp, xác nhận test reports và lỗi khi assertion sai.
+**Exercise J — Swift XCTest.** Apply `xctest` in a copy, add appropriate tests, verify test reports and failures when assertions fail.
 
-**Bài tập K — variants.** So `assembleDebug` với `assembleRelease`; tìm object/executable outputs và giải thích debug symbols/optimization.
+**Exercise K — Variants.** Compare `assembleDebug` with `assembleRelease`; inspect object/executable outputs and explain debug symbols/optimization.
 
-**Bài tập L — targetMachines.** Thử khai báo Linux x86_64 và macOS x86_64 trong project Linux. Giải thích tại sao Gradle không tự cài macOS SDK/cross linker.
+**Exercise L — `targetMachines`.** Try declaring Linux `x86_64` and macOS `x86_64` in a Linux project. Explain why Gradle does not automatically install a macOS SDK or cross-linker.
 
-**Bài tập M — Linux/Windows ABI.** Giải thích vì sao một ELF x86_64 không chạy được trên Windows x86_64 chỉ bằng đổi đuôi `.exe`.
+**Exercise M — Linux/Windows ABI.** Explain why a Linux `x86_64` ELF cannot run on Windows `x86_64` merely by renaming its extension to `.exe`.
 
-**Bài tập N — library.** Chuyển sum code thành `cpp-library`, phân loại `src/main/public` và `headers`; build shared/static variants.
+**Exercise N — Library.** Convert the sum code into a `cpp-library`, separating `src/main/public` and `headers`; build shared/static variants.
 
-**Bài tập O — API dependency.** Một native library public header phụ thuộc thư viện khác. Nêu khi nào dùng `api` thay `implementation`.
+**Exercise O — API dependency.** A native library's public header depends on another library. Explain when to use `api` instead of `implementation`.
 
-**Bài tập P — compiler flags.** Thiết kế task configuration dùng `-Wall` với GCC/Clang và `/W4` với MSVC, tránh truyền nhầm flag.
+**Exercise P — Compiler flags.** Design task configuration using `-Wall` on GCC/Clang and `/W4` on MSVC without passing the wrong flag.
 
-**Bài tập Q — shared library runtime.** Build app dùng một `.so`/`.dylib`/`.dll`, kiểm loader paths và installed layout khi deploy.
+**Exercise Q — Shared library runtime.** Build an app consuming a `.so`/`.dylib`/`.dll`, and inspect loader paths and installed layout for deployment.
 
-**Bài tập R — Gradle cache.** So no-cache với cache-hit. Vì sao không coi `FROM-CACHE` là chứng minh native binary an toàn?
+**Exercise R — Gradle cache.** Compare no-cache vs cache-hit runs. Why does `FROM-CACHE` not prove a native binary is safe?
 
-**Bài tập S — Java 17 verification.** Dùng `tools/NativeSmoke.java` gọi native C++/Swift binary, xác nhận `native-smoke=PASS` và kiểm behavior khi expected stdout sai.
+**Exercise S — Java 17 verification.** Use `tools/NativeSmoke.java` to invoke the native C++/Swift binary, confirm `native-smoke=PASS`, and test behavior when expected stdout mismatches.
 
-**Bài tập T — CI matrix.** Thiết kế các jobs cho C++ Linux/Windows/macOS và Swift Linux/macOS; nêu compiler/SDK/setup/test/digest gates cho từng job.
+**Exercise T — CI matrix.** Design jobs for C++ Linux/Windows/macOS and Swift Linux/macOS; list compiler/SDK/setup/test/digest gates per job.
 
-**Bài tập U — diagnose linker.** Cố tình không compile/link `sum.cpp` trong bản sao C++ lab. Vì sao lỗi link khác lỗi `#include` thiếu?
+**Exercise U — Diagnosing linker errors.** Intentionally omit compiling/linking `sum.cpp` in a copy of the C++ lab. Why does a linker error differ from a missing `#include`?
 
-**Bài tập V — security.** Thiết kế remote cache policy chỉ trusted CI được PUSH và không lưu signing keys trong artifact.
+**Exercise V — Security.** Design a remote cache policy where only trusted CI can PUSH and signing keys are never stored in artifacts.
 
-**Bài tập W — migration.** Nếu chuyển từ CMake/SwiftPM sang Gradle, lập bảng những behaviors phải giữ: source layout, dependency graph, variants, tests, packaging và IDE integration.
+**Exercise W — Migration.** If migrating from CMake/SwiftPM to Gradle, list the behaviors that must be preserved: source layout, dependency graph, variants, tests, packaging, and IDE integration.
 
-**Bài tập X — release.** Với một ứng dụng native multi-target, đặt immutable artifact names/digests cho Linux x86_64, macOS arm64 và Windows x86_64 rồi mô tả cách promote không rebuild.
+**Exercise X — Release.** For a multi-target native app, define immutable artifact names/digests for Linux `x86_64`, macOS `arm64`, and Windows `x86_64`, and describe how to promote without rebuilding.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Gradle native plugin khác Java Application plugin ở bước compile ra sao?
-2. Plugin ID để tạo C++ executable là gì?
-3. Plugin ID để tạo Swift library là gì?
-4. Gradle Swift plugin hỗ trợ host OS nào theo tài liệu chính thức?
-5. Trên Windows, công cụ nào thường cần để Gradle build C++?
-6. Trên macOS, vì sao Xcode/SDK/`xcode-select` ảnh hưởng compiler selection?
-7. Trên Linux, Gradle phát hiện GCC/Clang/Swift compiler bằng cách nào?
-8. `java.toolchain` có tự cài `g++` hoặc `swiftc` không?
-9. C++ conventional source directory là gì?
-10. Swift conventional source directory là gì?
-11. Private C++ headers và public headers khác nhau ở đâu?
-12. `compileDebugCpp` khác `linkDebug` ở giai đoạn nào?
-13. `installDebug` hữu ích khi executable có shared runtime libraries ra sao?
-14. `assemble` mặc định thường chọn build type nào?
-15. Vì sao `check` chưa tự chạy tests nếu không có native test plugin?
-16. `cpp-unit-test` cần thêm thành phần test nào để thực sự có assertions?
-17. `xctest` chạy loại tests nào trên macOS/Linux?
-18. `targetMachines` có tự cung cấp Windows SDK trên Linux không?
-19. OS và architecture có bao gồm mọi ABI/runtimes constraints không?
-20. Shared và static C++ library khác nhau thế nào?
-21. `api` dependencies nên dùng khi public header lộ loại dependency nào?
-22. Vì sao compiler arguments cho GCC và MSVC không hoàn toàn giống nhau?
-23. Binary compiled bằng Clang có chắc byte-identical với GCC không?
-24. SwiftPM layout khác Gradle Swift layout mặc định ở đâu?
-25. Khi `swiftc` chạy tốt nhưng Gradle fail, nên kiểm những gì?
-26. Khi Gradle compile pass nhưng executable fail, nên điều tra layer nào?
-27. Vì sao native CI cần OS/arch matrix?
-28. Có nên dùng remote cache untrusted PR writer cho release binaries không?
-29. Java `ProcessBuilder` trong lab là test gì, và không phải JNI ra sao?
-30. Khi nào nên ưu tiên CMake/SwiftPM/Xcode thay vì native Gradle plugins?
+1. How do Gradle native plugins differ from the Java Application plugin at the compile step?
+2. What is the plugin ID for creating a C++ executable?
+3. What is the plugin ID for creating a Swift library?
+4. Which host OSes does the Gradle Swift plugin support according to official docs?
+5. On Windows, which tools are typically required for Gradle to build C++?
+6. On macOS, why do Xcode/SDK/`xcode-select` affect compiler selection?
+7. On Linux, how does Gradle discover GCC/Clang/Swift compilers?
+8. Does `java.toolchain` automatically install `g++` or `swiftc`?
+9. What is the conventional C++ source directory?
+10. What is the conventional Swift source directory?
+11. How do private C++ headers differ from public headers?
+12. At which stage does `compileDebugCpp` differ from `linkDebug`?
+13. How is `installDebug` helpful when an executable uses shared runtime libraries?
+14. Which build type does `assemble` typically select by default?
+15. Why doesn't `check` run tests automatically without a native test plugin?
+16. What test components does `cpp-unit-test` still need to actually run assertions?
+17. Which kind of tests does `xctest` run on macOS/Linux?
+18. Does `targetMachines` automatically provide a Windows SDK on Linux?
+19. Do OS and architecture cover all ABI/runtime constraints?
+20. How do shared and static C++ libraries differ?
+21. When should `api` dependencies be used if a public header exposes another library?
+22. Why are compiler arguments for GCC and MSVC not identical?
+23. Is a binary compiled with Clang guaranteed byte-identical to GCC?
+24. How does the SwiftPM layout differ from the default Gradle Swift layout?
+25. When `swiftc` works fine yet Gradle fails, what should you inspect?
+26. When Gradle compilation passes yet the executable fails, which layer should you investigate?
+27. Why does native CI need an OS/arch matrix?
+28. Should an untrusted PR remote cache writer be allowed for release binaries?
+29. What kind of test is Java `ProcessBuilder` in the lab, and how is it not JNI?
+30. When should CMake/SwiftPM/Xcode be preferred over native Gradle plugins?
 
-## 23. Tài liệu chính thức
+## 23. Official Documentation
 
 - [Gradle — Building C++ Projects](https://docs.gradle.org/current/userguide/building_cpp_projects.html)
 - [Gradle — C++ Application Plugin](https://docs.gradle.org/current/userguide/cpp_application_plugin.html)
@@ -1574,4 +1574,4 @@ Native apps thường cần thêm:
 - [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html)
 - [Swift — Official Installation](https://www.swift.org/install/)
 
-**Ghi nhớ:** Gradle có plugins hiện đại để build C++/Swift, nhưng Gradle **không thay compiler/linker/SDK của host**. C++ dùng GCC/Clang/Visual C++ theo OS; Swift Gradle plugin hiện nhắm official Swift toolchain trên macOS/Linux. `targetMachines` mô tả variants chứ không tự tạo cross compiler. Hãy phân biệt Gradle JVM với native toolchain, chạy compile → link → native tests → runtime smoke trên đúng target, kiểm dependencies/ABI và CI matrix. Chỉ coi một native release sẵn sàng khi binary đã được xác minh trên môi trường tương ứng và **chính artifact đó** được triển khai.
+**Key takeaway:** Gradle provides modern plugins to build C++/Swift, yet Gradle **never replaces the host's compiler, linker, or SDK**. C++ uses GCC/Clang/Visual C++ depending on OS; the Gradle Swift plugin targets official Swift toolchains on macOS/Linux. `targetMachines` describes variants rather than inventing cross-compilers. Distinguish Gradle's JVM from native toolchains, run compile → link → native tests → runtime smoke tests on the right target, verify dependencies/ABI and the CI matrix. Treat a native release as ready only once the binary has been verified on its target environment and **that exact artifact** is deployed.

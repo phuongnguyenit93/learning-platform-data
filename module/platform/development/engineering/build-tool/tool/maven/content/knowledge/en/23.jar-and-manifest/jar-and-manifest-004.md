@@ -1,39 +1,39 @@
-# Main-Class, Class-Path và điều kiện chạy java -jar
+# Main-Class, Class-Path, and Requirements for Running java -jar
 
-## 1. Vì sao Maven tạo JAR thành công nhưng `java -jar` vẫn thất bại?
+## 1. Why Does Maven Build the JAR Successfully Yet `java -jar` Still Fails?
 
-Sau khi chạy `mvn package`, Maven có thể tạo một file như:
+After running `mvn package`, Maven may create a file such as:
 
 ```text
 target/manifest-classpath-demo-1.0.0.jar
 ```
 
-Tuy nhiên, **tạo JAR thành công không đồng nghĩa JAR đó tự chạy được bằng `java -jar`**. Một JAR thông thường chỉ là ZIP có cấu trúc chuẩn, chứa class files, resources và metadata. Để Java launcher biết **điểm vào ứng dụng**, và để ứng dụng tìm được **các thư viện bên ngoài**, cần phân biệt:
+However, **building a JAR successfully does not automatically mean the JAR is runnable via `java -jar`**. An ordinary JAR is simply a structured ZIP containing class files, resources, and metadata. For the Java launcher to know the **application entry point** and for the application to find **external libraries**, you must distinguish:
 
-1. **`Main-Class`** trong `META-INF/MANIFEST.MF`: chỉ định fully qualified name của lớp có phương thức `public static void main(String[] args)`.
-2. **`Class-Path`** trong manifest: liệt kê **đường dẫn/URL tương đối** đến các JAR hoặc thư mục phụ thuộc mà application class loader cần.
-3. **Runtime JDK, nội dung JAR, thư viện thực tế trên đĩa và cấu trúc phân phối**: phải phù hợp với các thông tin trên.
+1. **`Main-Class`** in `META-INF/MANIFEST.MF`: specifies the fully qualified name of the class having a `public static void main(String[] args)` method.
+2. **`Class-Path`** in the manifest: lists **relative paths/URLs** to dependency JARs or directories needed by the application class loader.
+3. **Runtime JDK, JAR contents, actual libraries on disk, and distribution structure**: must all align with the metadata above.
 
-Điều kiện tối thiểu để `java -jar application.jar` chạy thành công phụ thuộc vào mã của ứng dụng, nhưng thường bao gồm:
+The minimum requirements for `java -jar application.jar` to succeed depend on the application's code, though typically include:
 
-- File JAR đọc được, có manifest hợp lệ.
-- Manifest có `Main-Class` trỏ tới một lớp thực sự có thể load được.
-- Lớp có main method với chữ ký được Java launcher hỗ trợ.
-- Runtime Java hỗ trợ bytecode/API mà lớp và dependencies sử dụng.
-- Các class/resources/thư viện cần khi chạy đều được tìm thấy trên **classpath hiệu lực của invocation `-jar`**.
-- Cấu hình, files, environment và services mà ứng dụng cần tồn tại khi chạy.
+- The JAR file is readable and has a valid manifest.
+- The manifest has `Main-Class` pointing to a class that can actually be loaded.
+- The class has a `main` method with a signature supported by the Java launcher.
+- The Java runtime supports the bytecode/APIs used by the class and its dependencies.
+- All required classes, resources, and libraries at runtime are found on the **effective classpath of the `-jar` invocation**.
+- Configurations, files, environment settings, and services needed by the application exist at runtime.
 
-**Một file `.jar` không tự trở thành fat/uber JAR** chỉ vì bạn thêm `Main-Class`. Các `<dependencies>` trong Maven POM được Maven dùng để dựng dependency graph; chúng **không tự được nhét vào JAR thường** do Maven Jar Plugin tạo.
+**A `.jar` file does not automatically become a fat/uber JAR** just because you add `Main-Class`. `<dependencies>` in a Maven POM are used by Maven to construct the dependency graph; they **are not automatically packed into a plain JAR** created by the Maven Jar Plugin.
 
-## 2. Manifest là gì và nằm ở đâu?
+## 2. What Is the Manifest and Where Does It Live?
 
-JAR về bản chất là ZIP archive theo quy ước Java. File manifest nằm tại:
+A JAR is fundamentally a ZIP archive following Java conventions. The manifest file lives at:
 
 ```text
 META-INF/MANIFEST.MF
 ```
 
-Một manifest tối giản cho ứng dụng:
+A minimal manifest for an application:
 
 ```text
 Manifest-Version: 1.0
@@ -41,9 +41,9 @@ Main-Class: dev.lesson.launcher.App
 
 ```
 
-Dòng trống sau các main attributes kết thúc main section theo định dạng manifest. Các công cụ `jar`/Maven Archiver thường tạo đúng cú pháp và dấu xuống dòng, vì vậy nên **để chúng tạo manifest thay vì chỉnh tay file đóng gói**.
+The blank line after the main attributes terminates the main section per the manifest format. The `jar` tool and Maven Archiver normally emit the proper syntax and line endings, so **let them generate the manifest rather than hand-editing packaged files**.
 
-Với một thư viện phụ thuộc bên ngoài, có thể có thêm:
+With an external dependency library, it might also include:
 
 ```text
 Manifest-Version: 1.0
@@ -52,19 +52,19 @@ Class-Path: lib/commons-lang3-3.14.0.jar
 
 ```
 
-**Đây chỉ là ba thuộc tính quan trọng được rút gọn**. Manifest thật có thể có thêm `Created-By`, `Build-Jdk-Spec` hoặc entries khác; thứ tự dòng không cần trùng ví dụ. Các dòng dài trong manifest có thể được *fold* theo định dạng JAR manifest, nên phần hiển thị thực tế có thể xuống dòng kèm dấu cách mở đầu dòng tiếp theo.
+**These are just three condensed key attributes.** An actual manifest may contain `Created-By`, `Build-Jdk-Spec`, or other entries; line order does not have to match the example. Long lines in a manifest can be *folded* per the JAR manifest format, so actual output may wrap onto the next line starting with a single space.
 
-### Ba điều không nên làm khi khai `Main-Class`
+### Three Things Not to Do When Declaring `Main-Class`
 
-- Không viết `Main-Class: App.java` — manifest cần **tên lớp**, không phải file mã nguồn.
-- Không viết `Main-Class: dev/lesson/launcher/App.class` — phải dùng **fully qualified binary class name** với dấu chấm, ví dụ `dev.lesson.launcher.App`.
-- Không viết `Main-Class: target/classes/dev/lesson/launcher/App` — đường dẫn build không phải tên lớp.
+- Do not write `Main-Class: App.java` — the manifest needs a **class name**, not a source filename.
+- Do not write `Main-Class: dev/lesson/launcher/App.class` — use the **fully qualified binary class name** with dots, e.g., `dev.lesson.launcher.App`.
+- Do not write `Main-Class: target/classes/dev/lesson/launcher/App` — a build path is not a class name.
 
-Nếu một project có nhiều class chứa `main`, manifest chỉ chọn **một entry point chính** cho invocation `java -jar`. Các main class khác vẫn có thể được gọi qua `java -cp ... fully.qualified.OtherMain` khi classpath phù hợp.
+If a project has multiple classes containing `main`, the manifest selects only **one primary entry point** for `java -jar` invocations. Other main classes can still be invoked via `java -cp ... fully.qualified.OtherMain` when the classpath is set properly.
 
-## 3. `Main-Class` cho Java launcher biết điều gì?
+## 3. What Does `Main-Class` Tell the Java Launcher?
 
-Một Java 17 class có entry point hợp lệ:
+A Java 17 class with a valid entry point:
 
 ```java
 package dev.lesson.launcher;
@@ -79,93 +79,93 @@ public final class App {
 }
 ```
 
-Các chi tiết cần khớp:
+Details that must match:
 
-- Package là `dev.lesson.launcher`.
-- Class là `App`.
-- Tên đầy đủ là `dev.lesson.launcher.App`.
-- Trong JAR có entry `dev/lesson/launcher/App.class`.
-- Phương thức `main` là `public static void`, nhận `String[]`; JVM launcher có thể gọi đúng chữ ký.
-- `Main-Class` trong manifest là `dev.lesson.launcher.App`.
+- Package is `dev.lesson.launcher`.
+- Class is `App`.
+- Fully qualified name is `dev.lesson.launcher.App`.
+- The JAR contains entry `dev/lesson/launcher/App.class`.
+- The `main` method is `public static void`, taking `String[]`; the JVM launcher can invoke the exact signature.
+- `Main-Class` in the manifest is `dev.lesson.launcher.App`.
 
-Nếu JAR có class này nhưng thiếu `Main-Class`, người dùng vẫn có thể chạy bằng `-cp` và chỉ định main class tường minh. Nhưng lệnh `java -jar` **không biết phải chọn lớp nào**.
+If a JAR contains this class yet lacks `Main-Class`, users can still run it via `-cp` and pass the main class explicitly. However, `java -jar` **does not know which class to pick**.
 
-**Phân biệt:**
+**Distinction:**
 
 ```bash
 java -cp app.jar dev.lesson.launcher.App
 ```
 
-chỉ định tên main class **trên command line**, còn:
+specifies the main class name **on the command line**, whereas:
 
 ```bash
 java -jar app.jar
 ```
 
-lấy tên main class **từ manifest của `app.jar`**.
+reads the main class name **from `app.jar`'s manifest**.
 
-## 4. Khác biệt quan trọng giữa `-cp` và `-jar`
+## 4. Key Differences Between `-cp` and `-jar`
 
-| Lệnh | Main class lấy từ đâu? | Classpath của ứng dụng lấy từ đâu? |
+| Command | Where Is the Main Class Taken From? | Where Is the Application Classpath Taken From? |
 | --- | --- | --- |
-| `java -cp "app.jar:lib/*" dev.lesson.launcher.App` | Đối số lớp sau `-cp` | Từ `-cp`, cộng cơ chế manifest classpath của JAR được load khi áp dụng |
-| `java -jar app.jar` | `Main-Class` của `app.jar` | JAR được chỉ định và các manifest `Class-Path` entries hợp lệ |
-| `java -cp "app.jar" dev.lesson.launcher.App` | Đối số lớp | `app.jar`, có thể mở rộng qua manifest của các JAR trong classpath |
-| `java -jar app.jar first second` | Manifest | Tương tự `-jar`; `first second` chuyển vào `main(args)` |
+| `java -cp "app.jar:lib/*" dev.lesson.launcher.App` | Class argument after `-cp` | From `-cp`, plus manifest classpath mechanisms of loaded JARs where applicable |
+| `java -jar app.jar` | `Main-Class` of `app.jar` | The specified JAR and valid manifest `Class-Path` entries |
+| `java -cp "app.jar" dev.lesson.launcher.App` | Class argument | `app.jar`, extensible via manifests of JARs on the classpath |
+| `java -jar app.jar first second` | Manifest | Same as `-jar`; `first second` are passed into `main(args)` |
 
-**Mấu chốt:** với `java -jar`, **các thiết lập classpath khác từ `-cp`/`-classpath` hoặc biến môi trường `CLASSPATH` không được Java launcher sử dụng để bổ sung user classes**. Vì vậy lệnh sau **không phải cách đáng tin để thêm dependency vào một JAR đang chạy bằng `-jar`**:
+**Key point:** with `java -jar`, **other classpath settings from `-cp`/`-classpath` or the `CLASSPATH` environment variable are not used by the Java launcher to supply user classes**. Therefore, the following command **is not a reliable way to add dependencies to a JAR run with `-jar`**:
 
 ```bash
 java -cp "lib/*" -jar app.jar
 ```
 
-Theo Java launcher documentation, khi chọn chế độ `-jar`, những classpath settings khác bị bỏ qua; phải sửa cách đóng gói, manifest `Class-Path` hoặc dùng `-cp` với main class tường minh.
+According to Java launcher documentation, when `-jar` mode is selected, other classpath settings are ignored; fix the packaging, the manifest `Class-Path`, or use `-cp` with an explicit main class.
 
-### Classpath separator khác manifest `Class-Path` separator
+### Classpath Separators Differ from Manifest `Class-Path` Separators
 
-Ở **Linux/macOS**, separator của option `-cp` là dấu hai chấm:
+On **Linux/macOS**, the separator for the `-cp` option is a colon:
 
 ```bash
 java -cp "app.jar:lib/*" dev.lesson.launcher.App
 ```
 
-Ở **Windows**, separator của `-cp` là dấu chấm phẩy:
+On **Windows**, the separator for `-cp` is a semicolon:
 
 ```powershell
 java -cp "app.jar;lib/*" dev.lesson.launcher.App
 ```
 
-Nhưng trong **manifest**:
+In the **manifest**, however:
 
 ```text
 Class-Path: lib/a.jar lib/b.jar
 ```
 
-các URL entries được phân tách bằng **khoảng trắng**, không phải dấu `:` hay `;`. `Class-Path` trong manifest là một format riêng, không phải chuỗi trực tiếp từ `java -cp`.
+URL entries are separated by **spaces**, not `:` or `;`. `Class-Path` in a manifest has its own format, not a literal string copied from `java -cp`.
 
-### Wildcard `*` không phải cú pháp manifest thông thường
+### The `*` Wildcard Is Not Standard Manifest Syntax
 
-Java launcher hỗ trợ `lib/*` trong option `-cp` để mở rộng các JAR trong thư mục. **Không dựa vào `Class-Path: lib/*` trong manifest như cách thay thế**; các manifest classpath entries cần chỉ đến các JAR/thư mục theo URL hợp lệ, và không được xử lý như wildcard launcher.
+The Java launcher supports `lib/*` in the `-cp` option to expand JARs inside a directory. **Do not rely on `Class-Path: lib/*` in a manifest as an equivalent**; manifest classpath entries must point to JARs/directories as valid URLs and are not processed like launcher wildcards.
 
-Khi dùng Maven Jar Plugin với `<addClasspath>true</addClasspath>`, Maven Archiver có thể ghi các JAR dependencies theo tên cụ thể:
+When using Maven Jar Plugin with `<addClasspath>true</addClasspath>`, Maven Archiver writes specific dependency JAR names:
 
 ```text
 Class-Path: lib/commons-lang3-3.14.0.jar
 ```
 
-Nếu có nhiều dependencies:
+If there are multiple dependencies:
 
 ```text
 Class-Path: lib/api-1.0.0.jar lib/util-2.0.0.jar
 ```
 
-Đây là **hai ví dụ manifest độc lập**, không phải cùng một manifest có hai header `Class-Path`. Chỉ nên có **một header `Class-Path`** theo đặc tả JAR.
+These are **two separate manifest examples**, not a single manifest with two `Class-Path` headers. There should be only **one `Class-Path` header** per the JAR specification.
 
-## 5. `Class-Path` trỏ tới file ở đâu?
+## 5. Where Does `Class-Path` Point?
 
-Manifest `Class-Path` dùng các relative URLs **so với vị trí JAR chứa manifest**, không phải mặc định so với shell current working directory.
+Manifest `Class-Path` uses relative URLs **relative to the location of the JAR containing the manifest**, not relative to the shell's current working directory by default.
 
-Giả sử bạn có:
+Suppose you have:
 
 ```text
 /opt/my-app/
@@ -174,52 +174,52 @@ Giả sử bạn có:
     └── commons-lang3-3.14.0.jar
 ```
 
-và manifest trong file app JAR:
+and the manifest inside the app JAR has:
 
 ```text
 Main-Class: dev.lesson.launcher.App
 Class-Path: lib/commons-lang3-3.14.0.jar
 ```
 
-Java launcher có thể tìm thư viện ở:
+The Java launcher can locate the library at:
 
 ```text
 /opt/my-app/lib/commons-lang3-3.14.0.jar
 ```
 
-Kể cả khi chạy từ thư mục khác:
+Even when run from another directory:
 
 ```bash
 cd /tmp
 java -jar /opt/my-app/manifest-classpath-demo-1.0.0.jar
 ```
 
-**Classpath entry vẫn được resolve từ context JAR**, không phải `/tmp/lib`. Điều kiện là runtime và file thực tế đều hợp lệ.
+**Classpath entries still resolve from the JAR's context**, not `/tmp/lib`. Provided the runtime and actual files are valid.
 
-### Đổi vị trí hoặc chỉ copy JAR sẽ dẫn tới điều gì?
+### What Happens If You Move or Copy Only the JAR?
 
-Nếu bạn chỉ đưa:
+If you only copy:
 
 ```text
 /home/user/downloads/manifest-classpath-demo-1.0.0.jar
 ```
 
-mà **không đưa theo thư mục `lib/`**, manifest vẫn trỏ tới `lib/commons-lang3-3.14.0.jar` tương ứng ở vị trí mới — lúc này file chưa tồn tại. Java có thể load main class nhưng đến lúc gọi `org.apache.commons.lang3.StringUtils` sẽ xảy ra `NoClassDefFoundError`.
+**without bringing the `lib/` directory**, the manifest still points to `lib/commons-lang3-3.14.0.jar` relative to the new location—where the file no longer exists. Java may load the main class, yet upon calling `org.apache.commons.lang3.StringUtils` a `NoClassDefFoundError` occurs.
 
-Vì vậy hãy phân phối **JAR cùng các thư viện phụ thuộc theo đúng layout**, hoặc tạo artifact phân phối khác phù hợp như fat JAR. **Chỉ đổi `Class-Path` trong manifest không tạo ra thư viện và không tải chúng từ Maven repository vào runtime.**
+Therefore, distribute **the JAR together with its dependent libraries in the right layout**, or build another suitable distribution artifact such as a fat JAR. **Changing `Class-Path` in the manifest alone neither creates libraries nor downloads them from a Maven repository at runtime.**
 
-### Đường dẫn tương đối và các lưu ý của JAR specification
+### Relative Paths and JAR Specification Notes
 
-- Các entries là **relative URLs** tới JARs/thư mục; JAR không phải script shell.
-- Nên dùng dấu `/` trong URL path của manifest, kể cả trên Windows.
-- Tránh các file paths có spaces/ký tự cần URL escaping nếu không kiểm soát quy tắc encode.
-- Tránh dùng absolute/remote URL hoặc thao tác `../` vượt thư mục chứa JAR như một thiết kế phân phối mặc định; đặc tả có các ràng buộc và ngoại lệ theo code base.
-- JAR entry không tồn tại/không resolve được có thể bị bỏ qua khi dựng classpath; lỗi class loading có thể chỉ xuất hiện khi code thực sự dùng dependency đó.
-- Đặt đúng tên file, version và classifier. `commons-lang3-3.13.0.jar` **không thay thế** `commons-lang3-3.14.0.jar` nếu manifest đã ghi tên cụ thể của version 3.14.0.
+- Entries are **relative URLs** to JARs/directories; a JAR is not a shell script.
+- Use `/` in manifest URL paths, even on Windows.
+- Avoid file paths with spaces or characters needing URL escaping unless you control encoding rules.
+- Avoid absolute/remote URLs or `../` escaping past the JAR's directory as a default distribution design; the specification imposes constraints and exceptions depending on code base.
+- Unresolved/missing JAR entries may be ignored while building the classpath; class-loading errors may surface only when code actually uses that dependency.
+- Match exact filenames, versions, and classifiers. `commons-lang3-3.13.0.jar` **does not substitute** for `commons-lang3-3.14.0.jar` when the manifest explicitly names version 3.14.0.
 
-## 6. Maven làm gì khi `mvn package`?
+## 6. What Does Maven Do on `mvn package`?
 
-Với packaging `jar`, Maven lifecycle thường chạy các goals:
+With `jar` packaging, the Maven lifecycle typically runs these goals:
 
 ```text
 process-resources  -> resources:resources
@@ -229,9 +229,9 @@ test               -> surefire:test
 package            -> jar:jar
 ```
 
-Maven Jar Plugin đóng gói `target/classes` và resources thành primary JAR. Nhưng **mặc định nó không phải plugin “đóng toàn bộ dependencies vào một executable JAR”**.
+The Maven Jar Plugin packages `target/classes` and resources into the primary JAR. However, **by default it is not a “bundle all dependencies into one executable JAR” plugin**.
 
-Ví dụ POM chỉ có:
+A POM having only:
 
 ```xml
 <groupId>dev.lesson</groupId>
@@ -240,28 +240,28 @@ Ví dụ POM chỉ có:
 <packaging>jar</packaging>
 ```
 
-là **đoạn POM minh họa**, chưa phải POM đầy đủ. Nó có thể tạo `target/my-app-1.0.0.jar` nhưng không tự cung cấp `Main-Class`.
+is an **illustrative POM snippet**, not a complete POM. It can produce `target/my-app-1.0.0.jar`, yet does not automatically supply `Main-Class`.
 
-### Hai tầng cấu hình khác nhau
+### Two Different Configuration Layers
 
-1. `maven-jar-plugin` (qua Maven Archiver): tạo/điều chỉnh **manifest** và đóng gói chính JAR.
-2. `maven-dependency-plugin` hoặc công cụ phân phối tương đương: **sao chép/đặt các dependency JAR thực sự** vào vị trí mà manifest `Class-Path` tham chiếu.
+1. `maven-jar-plugin` (via Maven Archiver): creates/customizes the **manifest** and packages the JAR itself.
+2. `maven-dependency-plugin` or an equivalent distribution tool: **copies/places actual dependency JARs** at the paths referenced by the manifest's `Class-Path`.
 
-Khai `<addClasspath>true</addClasspath>` ở Jar Plugin chỉ tạo danh sách đường dẫn. Nó **không tự copy các dependency vào `lib/`**. Ngược lại, chỉ chạy Dependency Plugin để copy JAR mà không tạo manifest classpath cũng chưa tự làm `java -jar` biết nơi tìm dependencies.
+Setting `<addClasspath>true</addClasspath>` in the Jar Plugin only generates the list of paths. It **does not copy dependencies into `lib/`**. Conversely, running the Dependency Plugin to copy JARs without generating the manifest classpath does not tell `java -jar` where to find dependencies either.
 
-## 7. Thực hành Java 17 đầy đủ: executable JAR + thư mục `lib/`
+## 7. Full Java 17 Hands-On: Executable JAR + `lib/` Directory
 
-Ví dụ này có một ứng dụng dùng **Apache Commons Lang**. Chúng ta sẽ tạo:
+This example uses an application depending on **Apache Commons Lang**. We will create:
 
-- Một JAR thông thường của ứng dụng, có `Main-Class` và `Class-Path`.
-- Một thư mục `lib` chứa dependency JAR thực tế.
-- Một command `java -jar` chạy thành công khi **hai phần được đặt đúng chỗ**.
+- A plain application JAR with `Main-Class` and `Class-Path`.
+- A `lib` directory containing the actual dependency JAR.
+- A `java -jar` command that succeeds when **both parts are in place**.
 
-**Yêu cầu:** JDK 17+, Maven tương thích Compiler Plugin 3.13.0 và các plugin versions trong POM, có thể tải Maven plugins và `commons-lang3:3.14.0` từ Maven Central hoặc repository mirror hợp lệ.
+**Requirements:** JDK 17+, Maven compatible with Compiler Plugin 3.13.0 and the plugin versions in the POM, with access to download Maven plugins and `commons-lang3:3.14.0` from Maven Central or a valid repository mirror.
 
-### 7.1. Cấu trúc trước và sau build
+### 7.1. Pre- and Post-Build Structure
 
-Chỉ tạo các file source:
+Create only the source files:
 
 ```text
 manifest-classpath-demo/
@@ -269,7 +269,7 @@ manifest-classpath-demo/
 └── src/main/java/dev/lesson/launcher/App.java
 ```
 
-Sau `mvn clean package`, Maven tạo:
+After `mvn clean package`, Maven produces:
 
 ```text
 manifest-classpath-demo/
@@ -283,9 +283,9 @@ manifest-classpath-demo/
     └── manifest-classpath-demo-1.0.0.jar
 ```
 
-`target/lib` chứa JAR thực tế. `Class-Path` sẽ trỏ tới `lib/commons-lang3-3.14.0.jar` **tính từ vị trí file JAR trong `target`**.
+`target/lib` contains the actual JAR. `Class-Path` will point to `lib/commons-lang3-3.14.0.jar` **relative to the JAR file's location in `target`**.
 
-### 7.2. POM hoàn chỉnh — `manifest-classpath-demo/pom.xml`
+### 7.2. Complete POM — `manifest-classpath-demo/pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -357,19 +357,19 @@ manifest-classpath-demo/
 </project>
 ```
 
-Từng thành phần có nhiệm vụ cụ thể:
+Each piece has a specific job:
 
-- `commons-lang3:3.14.0` là dependency **runtime cần thiết**; scope mặc định là `compile`, nên nó được dùng ở compile và runtime classpath.
-- `maven.compiler.release=17` chọn ngôn ngữ/API/bytecode đích Java 17.
-- Dependency Plugin goal `copy-dependencies` chạy ở **`prepare-package`**, trước `package`, copy các runtime-relevant dependencies từ Maven repository sang `target/lib`. `includeScope=runtime` bao gồm các dependency có hiệu lực trên runtime classpath (thường cả compile và runtime), chứ không phải chỉ dependency khai chính xác `<scope>runtime</scope>`.
-- Jar Plugin cấu hình `Main-Class` qua `<mainClass>`.
-- `<addClasspath>true</addClasspath>` yêu cầu Maven Archiver sinh `Class-Path` từ dependency classpath được chọn.
-- `<classpathPrefix>lib/</classpathPrefix>` thêm tiền tố `lib/` vào tên dependency trong manifest.
-- Hai plugin phối hợp: **một plugin chuẩn bị file thư viện**, **một plugin ghi đường dẫn tham chiếu vào manifest**.
+- `commons-lang3:3.14.0` is a **required runtime** dependency; its default scope is `compile`, so it is present on both compile and runtime classpaths.
+- `maven.compiler.release=17` selects Java 17 language/API/bytecode target.
+- Dependency Plugin goal `copy-dependencies` runs in **`prepare-package`**, before `package`, copying runtime-relevant dependencies from the Maven repository to `target/lib`. `includeScope=runtime` includes dependencies effective on the runtime classpath (typically both compile and runtime), not solely dependencies literally declared with `<scope>runtime</scope>`.
+- Jar Plugin configures `Main-Class` via `<mainClass>`.
+- `<addClasspath>true</addClasspath>` instructs Maven Archiver to emit `Class-Path` from the selected dependency classpath.
+- `<classpathPrefix>lib/</classpathPrefix>` prepends `lib/` to dependency filenames in the manifest.
+- The two plugins cooperate: **one stages library files**, **the other writes reference paths into the manifest**.
 
-**Điểm thiết kế:** demo chỉ có một dependency compile/runtime và không có thư viện runtime bắc cầu cần copy; với nhiều dependencies, Dependency Plugin mặc định cũng xử lý transitives phù hợp. Khi dùng cấu hình flatten/rename/classifier khác, phải bảo đảm **tên file thư viện được copy khớp từng entry manifest**.
+**Design note:** this demo has only one compile/runtime dependency and no transitive runtime libraries to copy; with multiple dependencies, the Dependency Plugin also handles transitives appropriately by default. When using other flatten/rename/classifier settings, ensure **copied library filenames match every manifest entry**.
 
-### 7.3. Java source — `src/main/java/dev/lesson/launcher/App.java`
+### 7.3. Java Source — `src/main/java/dev/lesson/launcher/App.java`
 
 ```java
 package dev.lesson.launcher;
@@ -389,66 +389,66 @@ public final class App {
 }
 ```
 
-Kiểm tra ngữ nghĩa:
+Semantic check:
 
-1. Class được đóng gói thành `dev/lesson/launcher/App.class`.
-2. Main method có chữ ký Java launcher chấp nhận.
-3. `StringUtils.capitalize` thực sự đến từ **Commons Lang 3**; nếu Commons Lang JAR không có trên runtime classpath, chương trình lỗi khi cần nạp class phụ thuộc.
-4. `Arrays.toString(args)` giúp thấy các đối số **sau tên JAR** được đưa vào `main`.
+1. The class is packaged as `dev/lesson/launcher/App.class`.
+2. The `main` method has the signature accepted by the Java launcher.
+3. `StringUtils.capitalize` genuinely comes from **Commons Lang 3**; if the Commons Lang JAR is absent from the runtime classpath, the program fails when loading that dependent class.
+4. `Arrays.toString(args)` lets us see arguments passed **after the JAR name** into `main`.
 
-### 7.4. Build và kiểm tra các file tạo ra
+### 7.4. Building and Inspecting Generated Files
 
-Đứng tại thư mục `manifest-classpath-demo/`:
+From inside `manifest-classpath-demo/`:
 
 ```bash
 mvn -version
 mvn -B -ntp clean package
 ```
 
-Nếu quá trình resolve Maven plugin/dependency và compile/package thành công, tìm:
+If Maven plugin/dependency resolution and compile/package succeed, look for:
 
 ```text
 target/manifest-classpath-demo-1.0.0.jar
 target/lib/commons-lang3-3.14.0.jar
 ```
 
-Đây là **đường dẫn file dự kiến**, không phải stdout của Maven. Nếu chỉ thấy app JAR mà không có `target/lib`, kiểm tra execution `copy-runtime-libraries`, phase `prepare-package` và log Dependency Plugin.
+These are **expected file paths**, not Maven stdout. If only the app JAR appears without `target/lib`, check the `copy-runtime-libraries` execution, the `prepare-package` phase, and Dependency Plugin logs.
 
-Kiểm tra nội dung app JAR:
+Inspect app JAR contents:
 
 ```bash
 jar tf target/manifest-classpath-demo-1.0.0.jar
 ```
 
-Tìm các entry:
+Look for entries:
 
 ```text
 META-INF/MANIFEST.MF
 dev/lesson/launcher/App.class
 ```
 
-Đây là những entry **cần tìm trong output dài**, không phải toàn bộ danh sách của `jar tf`.
+These are the entries **to look for in a longer output**, not the complete `jar tf` list.
 
-**Không mong chờ entry `org/apache/commons/lang3/StringUtils.class` ở app JAR:** đó là class trong dependency JAR riêng `target/lib/commons-lang3-3.14.0.jar`. Nó không được Maven Jar Plugin nhét vào app JAR trong cách đóng gói skinny JAR này.
+**Do not expect `org/apache/commons/lang3/StringUtils.class` inside the app JAR:** that class resides in the separate dependency JAR `target/lib/commons-lang3-3.14.0.jar`. It is not embedded into the app JAR by the Maven Jar Plugin in this skinny JAR packaging approach.
 
-### 7.5. Đọc manifest thật
+### 7.5. Reading the Actual Manifest
 
-Trên Linux/macOS có cài `unzip`:
+On Linux/macOS with `unzip` installed:
 
 ```bash
 unzip -p target/manifest-classpath-demo-1.0.0.jar META-INF/MANIFEST.MF
 ```
 
-Trong output, tìm các thuộc tính quan trọng:
+In the output, look for the key attributes:
 
 ```text
 Main-Class: dev.lesson.launcher.App
 Class-Path: lib/commons-lang3-3.14.0.jar
 ```
 
-Manifest thật có thể thêm `Manifest-Version`, `Created-By` hoặc các thuộc tính khác; thứ tự dòng cũng có thể khác.
+The actual manifest may add `Manifest-Version`, `Created-By`, or other attributes; line ordering may also differ.
 
-Nếu không có `unzip`, bạn có thể dùng `jar xf` trong **thư mục thử nghiệm riêng** để tránh ghi đè files thuộc project:
+If `unzip` is unavailable, you can use `jar xf` inside a **separate inspection directory** to avoid overwriting project files:
 
 ```bash
 mkdir -p inspect-jar
@@ -458,45 +458,45 @@ cat META-INF/MANIFEST.MF
 cd ..
 ```
 
-Đoạn này là **Bash/Linux/macOS**. Trên Windows PowerShell, dùng một thư mục làm việc tạm và `jar xf` với đường dẫn phù hợp; không chạy `cat`/`mkdir -p` nguyên xi như giả định chúng là lệnh POSIX.
+This snippet is **Bash/Linux/macOS**. On Windows PowerShell, use a temporary working directory and `jar xf` with appropriate paths; do not run `cat`/`mkdir -p` verbatim assuming POSIX commands.
 
-Nếu manifest có dòng dài bị wrap, phải đọc **các dòng continuation** theo đặc tả, không tưởng tên JAR bị cắt thành hai entries.
+If a manifest has long wrapped lines, read **continuation lines** per the specification rather than assuming a JAR name was split into two entries.
 
-### 7.6. Chạy bằng `java -jar`: kết quả mong đợi
+### 7.6. Running with `java -jar`: Expected Output
 
-Tại project root, sau build:
+At the project root, after building:
 
 ```bash
 java -jar target/manifest-classpath-demo-1.0.0.jar
 ```
 
-**Stdout chính xác của chương trình Java:**
+**Exact stdout of the Java program:**
 
 ```text
 MESSAGE=Jar manifest works
 ARGS=[]
 ```
 
-Chạy với hai đối số:
+Run with two arguments:
 
 ```bash
 java -jar target/manifest-classpath-demo-1.0.0.jar alpha beta
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 MESSAGE=Jar manifest works
 ARGS=[alpha, beta]
 ```
 
-Vì mã chỉ in kết quả của `StringUtils.capitalize` và `Arrays.toString(args)`, không có output phụ thuộc thời gian, môi trường hoặc hệ điều hành trong điều kiện runtime chuẩn.
+Because the code prints only the results of `StringUtils.capitalize` and `Arrays.toString(args)`, the output has no time, environment, or OS dependency under standard runtime conditions.
 
-**Lưu ý:** JVM có thể in lỗi/cảnh báo riêng ra stderr nếu cấu hình môi trường có vấn đề; hai khối output ở trên là stdout **của chương trình khi chạy thành công**, không phải cam kết mọi invocation Maven/JVM đều chỉ có những dòng đó.
+**Note:** the JVM may print separate errors/warnings to stderr if the environment is misconfigured; the two output blocks above are **program stdout when running successfully**, not a promise that every Maven/JVM invocation emits only those lines.
 
-### 7.7. Chạy bằng `-cp` để so sánh
+### 7.7. Running with `-cp` for Comparison
 
-Linux/macOS, đứng tại project root:
+Linux/macOS, from the project root:
 
 ```bash
 java -cp "target/manifest-classpath-demo-1.0.0.jar:target/lib/*" dev.lesson.launcher.App
@@ -508,40 +508,40 @@ Windows PowerShell:
 java -cp "target/manifest-classpath-demo-1.0.0.jar;target/lib/*" dev.lesson.launcher.App
 ```
 
-Nếu thư viện tồn tại, stdout của `main` vẫn:
+When libraries are present, `main`'s stdout remains:
 
 ```text
 MESSAGE=Jar manifest works
 ARGS=[]
 ```
 
-Ở đây tên main class được chỉ định **trực tiếp**; option `-cp` cũng cấp JAR ứng dụng và toàn bộ các `*.jar` trong `target/lib` qua wildcard mà Java launcher hỗ trợ. Dù app JAR có manifest, cách chạy `-cp` này **không cần dùng `Main-Class` để chọn điểm vào**.
+Here the main class name is passed **explicitly**; the `-cp` option supplies the app JAR and all `*.jar` files in `target/lib` via a wildcard supported by the Java launcher. Even though the app JAR has a manifest, this `-cp` launch **does not use `Main-Class` to choose the entry point**.
 
-### 7.8. Bước kiểm chứng thiếu thư viện — thực hiện trên bản sao
+### 7.8. Verifying a Missing Library — Perform on a Copy
 
-Sao chép cặp phân phối `app.jar + lib/` sang một thư mục thử nghiệm khác, rồi đổi tên/move `lib/` ra ngoài vị trí dự kiến **trên bản sao**. Đừng phá cấu trúc `target/` gốc nếu đang dùng làm output của CI.
+Copy the distribution pair `app.jar + lib/` to another test directory, then rename/move `lib/` away from its expected location **on the copy**. Do not break the original `target/` layout if CI relies on it.
 
-Khi chạy:
+When running:
 
 ```bash
 java -jar manifest-classpath-demo-1.0.0.jar
 ```
 
-và thư viện `lib/commons-lang3-3.14.0.jar` bị thiếu, chương trình sẽ **không hoàn tất thành công**. Lỗi điển hình:
+and `lib/commons-lang3-3.14.0.jar` is missing, the program will **not complete successfully**. Typical error:
 
 ```text
 java.lang.NoClassDefFoundError: org/apache/commons/lang3/StringUtils
 ```
 
-Stacktrace/prefix có thể khác theo Java version. Điều này chứng minh **`Main-Class` đúng nhưng điều kiện runtime dependency vẫn chưa được thỏa mãn**.
+Stacktrace/prefixes may vary by Java version. This proves **`Main-Class` is correct yet runtime dependency conditions are still unmet**.
 
-Đặt lại đúng thư mục `lib` bên cạnh file JAR, rồi chạy lại `java -jar`. Trình tự này minh họa rõ ràng **manifest chỉ tham chiếu file**, không chứa hoặc tải file hộ bạn.
+Move the `lib` folder back next to the JAR and re-run `java -jar`. This sequence clearly demonstrates **the manifest only references files**; it does not contain or fetch them for you.
 
-## 8. Ví dụ thuần JDK: `Main-Class` không cần dependency ngoài
+## 8. Pure JDK Example: `Main-Class` Without External Dependencies
 
-Để cô lập vai trò của `Main-Class`, có thể dùng Java 17 `jar` tool mà không cần Maven hoặc thư viện bên ngoài.
+To isolate the role of `Main-Class`, you can use the Java 17 `jar` tool without Maven or external libraries.
 
-Tạo file `manual/src/demo/Hello.java`:
+Create `manual/src/demo/Hello.java`:
 
 ```java
 package demo;
@@ -556,7 +556,7 @@ public final class Hello {
 }
 ```
 
-Trên Linux/macOS (Bash), từ thư mục chứa `manual/`:
+On Linux/macOS (Bash), from the directory containing `manual/`:
 
 ```bash
 mkdir -p manual/classes
@@ -565,29 +565,29 @@ jar --create --file manual/hello.jar --main-class demo.Hello -C manual/classes .
 java -jar manual/hello.jar
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 HELLO=java -jar
 ```
 
-`jar --main-class demo.Hello` ghi điểm vào manifest. Vì chương trình không dùng thư viện ngoài nên không cần manifest `Class-Path`.
+`jar --main-class demo.Hello` writes the entry point into the manifest. Because the program uses no external libraries, no manifest `Class-Path` is needed.
 
-Kiểm tra manifest bằng `unzip -p manual/hello.jar META-INF/MANIFEST.MF` nếu có `unzip`. Thường sẽ có `Main-Class: demo.Hello`.
+Check the manifest with `unzip -p manual/hello.jar META-INF/MANIFEST.MF` if `unzip` is available. It will typically show `Main-Class: demo.Hello`.
 
-Nếu bỏ option `--main-class demo.Hello` khi đóng gói, file `hello.jar` vẫn là JAR hợp lệ nhưng không có entry point. Khi đó `java -jar manual/hello.jar` có thể báo `no main manifest attribute`, còn:
+If you omit `--main-class demo.Hello` during packaging, `hello.jar` is still a valid JAR but lacks an entry point. Then `java -jar manual/hello.jar` may report `no main manifest attribute`, while:
 
 ```bash
 java -cp manual/hello.jar demo.Hello
 ```
 
-vẫn chạy nếu class `demo.Hello` có trong JAR.
+still runs because class `demo.Hello` is inside the JAR.
 
-**Windows:** `javac`, `jar` và `java` dùng cú pháp tương tự; sửa lệnh tạo thư mục phù hợp PowerShell và dùng đường dẫn Windows nếu cần. Các công cụ JDK 17 nhận cả nhiều đường dẫn có dấu `/` trong thực hành nhưng không phụ thuộc shell giống Bash.
+**Windows:** `javac`, `jar`, and `java` use similar syntax; adjust directory creation commands for PowerShell and use Windows paths if needed. JDK 17 tools accept forward-slash `/` paths in practice as well, without relying on Bash-style shell expansion.
 
-## 9. Maven Jar Plugin: cách cấu hình `Main-Class` đúng nơi
+## 9. Maven Jar Plugin: Where to Configure `Main-Class` Properly
 
-Đoạn cốt lõi trong POM:
+Core POM snippet:
 
 ```xml
 <build>
@@ -608,9 +608,9 @@ vẫn chạy nếu class `demo.Hello` có trong JAR.
 </build>
 ```
 
-Đây là **đoạn POM**, cần đặt trong `<project>` hoàn chỉnh. Nó tạo `Main-Class` nhưng **chưa tự đảm bảo dependencies được tìm thấy**.
+This is a **POM snippet** that belongs inside a complete `<project>`. It creates `Main-Class` yet **does not ensure dependencies are found**.
 
-Muốn thêm đường dẫn dependency:
+To add dependency paths:
 
 ```xml
 <configuration>
@@ -624,16 +624,16 @@ Muốn thêm đường dẫn dependency:
 </configuration>
 ```
 
-Nhớ rằng:
+Remember:
 
-- `archive/manifest/mainClass` thuộc **Maven Jar Plugin / Maven Archiver**, không phải `maven-compiler-plugin`.
-- `<addClasspath>true</addClasspath>` yêu cầu Maven Archiver liệt kê dependencies theo classpath layout.
-- `<classpathPrefix>lib/</classpathPrefix>` điều chỉnh **tên đường dẫn trong manifest**, không đổi output directory của compiler và không tự tạo `lib/`.
-- Cần một bước chuẩn bị **thư viện vật lý đúng tên, đúng layout** để chạy `java -jar` trên máy khác.
+- `archive/manifest/mainClass` belongs to **Maven Jar Plugin / Maven Archiver**, not `maven-compiler-plugin`.
+- `<addClasspath>true</addClasspath>` instructs Maven Archiver to list dependencies per classpath layout.
+- `<classpathPrefix>lib/</classpathPrefix>` adjusts **path names in the manifest**; it does not change compiler output directories or create `lib/`.
+- You need a separate step to stage **physical libraries with matching names and layout** so `java -jar` works on another machine.
 
-### Khi nào dùng `<manifestEntries>`?
+### When to Use `<manifestEntries>`?
 
-Maven Archiver cũng cho phép thêm manifest attributes tùy ý:
+Maven Archiver also lets you add arbitrary manifest attributes:
 
 ```xml
 <archive>
@@ -644,22 +644,22 @@ Maven Archiver cũng cho phép thêm manifest attributes tùy ý:
 </archive>
 ```
 
-Đây chỉ là **đoạn minh họa metadata**, không tạo `Main-Class` nếu thiếu cấu hình tương ứng. Khi cần những thuộc tính launcher chuẩn như `Main-Class`/`Class-Path`, thường ưu tiên API `<manifest>` của Archiver thay vì tự thêm duplicate headers bằng `manifestEntries`.
+This is only an **illustrative metadata snippet**; it does not create `Main-Class` if the corresponding configuration is absent. For standard launcher attributes like `Main-Class`/`Class-Path`, prefer Archiver's `<manifest>` API rather than manually adding duplicate headers via `manifestEntries`.
 
-Tránh có nhiều header `Class-Path`, nhiều nguồn manifest xung đột hoặc sử dụng một manifest template cũ vô tình ghi đè Main-Class.
+Avoid multiple `Class-Path` headers, conflicting manifest sources, or an old manifest template accidentally overwriting `Main-Class`.
 
-## 10. Phân biệt thin/skinny JAR, fat/uber JAR và launcher tùy biến
+## 10. Distinguishing Thin/Skinny JAR, Fat/Uber JAR, and Custom Launchers
 
-| Kiểu đóng gói | JAR chính chứa gì? | Cách chạy | Ghi chú |
+| Packaging Type | What Does the Main JAR Contain? | How to Run | Notes |
 | --- | --- | --- | --- |
-| **Thường/skinny JAR** có manifest | App classes/resources, không gộp dependency classes | `java -jar app.jar` nếu `Class-Path` trỏ đúng JARs ngoài | Phải phân phối `app.jar + lib/` |
-| **Fat/uber JAR** | App classes cộng nhiều dependency classes đã merge/transform | `java -jar all.jar` nếu có entry point | Cần plugin đóng gói như Shade/Assembly và xử lý tài nguyên trùng |
-| **Executable framework JAR** | Có thể chứa nested JARs và launcher riêng | `java -jar app.jar` theo quy ước framework | `Main-Class` thường trỏ launcher, không nhất thiết class của người dùng |
-| **Non-executable library JAR** | API/classes để dự án khác dùng | Thông thường **không** gọi `java -jar` | Không cần `Main-Class` |
+| **Plain/skinny JAR** with manifest | App classes/resources, no merged dependency classes | `java -jar app.jar` if `Class-Path` points to external JARs | Must distribute `app.jar + lib/` |
+| **Fat/uber JAR** | App classes plus merged/transformed dependency classes | `java -jar all.jar` if it has an entry point | Requires a packaging plugin like Shade/Assembly and handling duplicate resources |
+| **Executable framework JAR** | May contain nested JARs and a custom launcher | `java -jar app.jar` per framework conventions | `Main-Class` typically points to a launcher, not necessarily a user class |
+| **Non-executable library JAR** | API/classes for other projects | Normally **not** launched with `java -jar` | No `Main-Class` needed |
 
-**Maven Jar Plugin thường không tạo fat JAR.** Nếu bạn cần chỉ **một file** mang theo dependencies, cân nhắc Maven Shade Plugin hoặc framework packaging plugin phù hợp.
+**The Maven Jar Plugin normally does not produce fat JARs.** If you need **a single file** carrying dependencies, consider the Maven Shade Plugin or an appropriate framework packaging plugin.
 
-### Ví dụ về Maven Shade Plugin (đoạn cấu hình minh họa)
+### Maven Shade Plugin Example (Illustrative Configuration Snippet)
 
 ```xml
 <plugin>
@@ -684,56 +684,56 @@ Tránh có nhiều header `Class-Path`, nhiều nguồn manifest xung đột ho�
 </plugin>
 ```
 
-Đây **không phải phần của POM demo skinny JAR ở mục 7**. Nếu chuyển sang Shade, phải chủ động thiết kế artifact phân phối mới, loại trừ duplicate metadata/signature files khi cần, merge service descriptors qua transformer thích hợp và chạy lại tests.
+This is **not part of the skinny JAR demo POM in Section 7**. If switching to Shade, proactively design the new distribution artifact, exclude duplicate metadata/signature files where needed, merge service descriptors with suitable transformers, and re-run tests.
 
-**Một JAR có các nested `lib/*.jar` entries không tự làm Java launcher tiêu chuẩn load những JAR lồng nhau.** Các framework như Spring Boot dùng launcher/class loader riêng để giải quyết vấn đề đó. Vì thế đừng tạo một ZIP chứa các JAR bên trong rồi mặc định `java -jar` sẽ tự load chúng.
+**A JAR containing nested `lib/*.jar` entries does not automatically cause the standard Java launcher to load those nested JARs.** Frameworks like Spring Boot use custom launchers/class loaders to solve that. Never create a ZIP with JARs inside and assume `java -jar` loads them automatically.
 
-### Fat JAR cũng có hạn chế
+### Fat JARs Also Have Limitations
 
-- Trùng file `META-INF/services`, license/notice, resources hoặc class có thể cần merge strategy.
-- Signed JAR metadata có thể không còn hợp lệ khi gộp/transform.
-- File lớn hơn, khó thay từng dependency độc lập.
-- Native libraries và module metadata có thể đòi hỏi cách xử lý riêng.
-- Không phải bất kỳ JAR “có Main-Class” nào cũng được coi là tự chứa toàn bộ dependencies.
+- Duplicate `META-INF/services`, license/notice files, resources, or classes may require merge strategies.
+- Signed JAR metadata can become invalid when merged/transformed.
+- Larger file sizes make replacing individual dependencies harder.
+- Native libraries and module metadata may require special handling.
+- Not every JAR “with `Main-Class`” can be assumed self-contained with all dependencies.
 
-Chọn kiểu đóng gói dựa trên cách vận hành/triển khai, không chỉ để sửa nhanh `NoClassDefFoundError`.
+Choose a packaging format based on operations and deployment needs, not merely as a quick fix for `NoClassDefFoundError`.
 
-## 11. Các scope của Maven ảnh hưởng runtime `Class-Path` ra sao?
+## 11. How Maven Scopes Affect Runtime `Class-Path`
 
-Khi Maven build dependency graph, mỗi dependency có scope. Trong ví dụ demo, `commons-lang3` mặc định là `compile`, vì vậy được dùng khi compile và khi chạy.
+When Maven builds the dependency graph, each dependency has a scope. In our demo, `commons-lang3` defaults to `compile`, so it is used both at compile time and runtime.
 
-| Scope | Vai trò điển hình trong app | Có nên kỳ vọng trên runtime? |
+| Scope | Typical Role in App | Expected at Runtime? |
 | --- | --- | --- |
-| `compile` | API thư viện mà code chính sử dụng | Có |
-| `runtime` | Driver/implementation cần lúc chạy | Có |
-| `provided` | API được container/JDK/môi trường cung cấp | Thông thường **không** được phân phối làm runtime dependency của app |
-| `test` | JUnit, test utilities | **Không** cho app runtime thông thường |
-| `system` | Đường file local đặc biệt, ít được khuyến nghị | Khó tái lập; tránh lạm dụng |
-| `import` | Chỉ dùng bên trong dependencyManagement với type POM | Không phải runtime JAR |
+| `compile` | Library API used by main code | Yes |
+| `runtime` | Driver/implementation needed at runtime | Yes |
+| `provided` | API supplied by container/JDK/environment | Normally **not** distributed as an app runtime dependency |
+| `test` | JUnit, test utilities | **No** for normal app runtime |
+| `system` | Special local file path, discouraged | Hard to reproduce; avoid misusing |
+| `import` | Used only inside `dependencyManagement` with POM type | Not a runtime JAR |
 
-Không phải mọi dependency trong `pom.xml` đều được liệt kê vào manifest `Class-Path`. Một bản `jar` độc lập muốn chạy đúng cần **toàn bộ runtime dependency closure phù hợp**, không có JAR dư hoặc thiếu do cấu hình copy/phân phối sai.
+Not every dependency in `pom.xml` is listed in manifest `Class-Path`. A standalone `jar` needs the **entire relevant runtime dependency closure** to run properly, with neither extra JARs nor missing JARs from faulty copy/distribution config.
 
-**Tình huống thường gặp:** ứng dụng dùng JDBC API nhưng driver thực tế cần ở runtime. Nếu dependency driver có scope `runtime`, Maven Jar Plugin/Maven Archiver và bước copy-dependencies phải bao gồm driver đó trong layout phân phối.
+**Common scenario:** an application uses the JDBC API while the actual driver is only needed at runtime. If the driver dependency has scope `runtime`, Maven Jar Plugin/Maven Archiver and the `copy-dependencies` step must include that driver in the distribution layout.
 
-### Transitive dependencies
+### Transitive Dependencies
 
-Nếu `client.jar` kéo theo `core.jar` qua dependency graph, chạy app có thể cần cả hai. Hãy dùng:
+If `client.jar` pulls in `core.jar` through the dependency graph, running the app may require both. Use:
 
 ```bash
 mvn org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ```
 
-để xem graph thực tế. Đừng nhìn chỉ những dependency khai trực tiếp trong POM rồi bỏ qua JAR bắc cầu. Với bố cục `lib/` chứa mọi resolved runtime JAR, có thể dùng một lệnh để kiểm tra danh sách nhưng **vẫn cần so manifest với file vật lý**.
+to inspect the actual graph. Do not look only at direct dependencies declared in the POM and overlook transitive JARs. With a `lib/` layout holding all resolved runtime JARs, you can inspect the list with a command, yet **still compare the manifest against physical files**.
 
-### Trường hợp tên JAR xung đột
+### Filename Collisions
 
-Hai artifacts khác nhau có thể có cùng tên file khi flatten vào `lib` (hiếm nhưng có thể nếu groupId khác, artifactId/version trùng). Khi đó copy-dependencies có thể ghi đè/tạo collision tùy config. Nên dùng layout có groupId hoặc một packaging/distribution plugin phù hợp, và **đồng bộ `classpathLayoutType` với tên file đã copy** thay vì ngầm tin flatten luôn an toàn.
+Two different artifacts can share the same filename when flattened into `lib` (rare, though possible with different `groupId`s and matching `artifactId`/`version`). In that case `copy-dependencies` may overwrite/collide depending on config. Use a layout including `groupId` or an appropriate packaging/distribution plugin, and **align `classpathLayoutType` with copied filenames** rather than assuming flattening is always safe.
 
-## 12. Kiểm chứng một bộ phân phối hoàn chỉnh
+## 12. Verifying a Complete Distribution
 
-Một build nội bộ chạy được chưa chắc artifact được copy sang máy khác vẫn hoạt động. Hãy kiểm tra một **distribution directory** riêng.
+A build that runs locally does not guarantee the artifact works when copied to another machine. Test an isolated **distribution directory**.
 
-Giả sử sau build bạn đưa các file vào:
+Suppose after building you put the files in:
 
 ```text
 release/
@@ -742,197 +742,197 @@ release/
     └── commons-lang3-3.14.0.jar
 ```
 
-Chạy từ vị trí bất kỳ bằng đường dẫn tới JAR:
+Run from anywhere using the path to the JAR:
 
 ```bash
 java -jar release/manifest-classpath-demo-1.0.0.jar
 ```
 
-Kỳ vọng nếu runtime Java đúng và library đủ:
+Expected if the Java runtime is right and libraries are complete:
 
 ```text
 MESSAGE=Jar manifest works
 ARGS=[]
 ```
 
-Sau khi đóng gói `release/` thành ZIP, hãy **giải nén vào một thư mục sạch trên máy/runner khác** rồi chạy lại. Không dùng Maven local repository trên máy developer như một dependency runtime “vô hình”: `java -jar` **không tự đọc `~/.m2/repository` chỉ vì Maven từng build ở đó**.
+After zipping `release/`, **extract it into a clean directory on another machine/runner** and run it again. Never rely on the Maven local repository on a developer machine as an “invisible” runtime dependency: `java -jar` **does not read `~/.m2/repository` just because Maven built there**.
 
-### Câu hỏi cần trả lời trước khi giao ứng dụng
+### Questions to Answer Before Delivering the Application
 
-1. Đã có `META-INF/MANIFEST.MF` chưa?
-2. Có đúng `Main-Class: dev.lesson.launcher.App` không?
-3. JAR có `App.class` đúng đường dẫn package chưa?
-4. `App.main(String[])` tồn tại và có đúng access modifier?
-5. `Class-Path` liệt kê đúng những JAR thư viện cần thiết chưa?
-6. Các JAR ngoài có thật và ở đúng đường dẫn tương đối so với app JAR chưa?
-7. Runtime JDK trên máy đích có hỗ trợ major version của class files không?
-8. Các biến môi trường, config files, native libs, certificates và service endpoints có đủ chưa?
-9. Việc chạy từ thư mục khác có làm app sai do đọc **relative application config paths** riêng không? (Phân biệt đường dẫn config của app với manifest classpath.)
-10. Build CI có smoke test với **artifact cuối và đúng layout phân phối**, không chỉ với `target/classes` không?
+1. Is `META-INF/MANIFEST.MF` present?
+2. Is `Main-Class: dev.lesson.launcher.App` exact?
+3. Does the JAR contain `App.class` at the right package path?
+4. Does `App.main(String[])` exist with the proper access modifiers?
+5. Does `Class-Path` list all required library JARs accurately?
+6. Are the external JARs real and located at the right relative paths from the app JAR?
+7. Does the runtime JDK on the target machine support the class files' major version?
+8. Are required environment variables, config files, native libs, certificates, and service endpoints in place?
+9. Does running from a different directory break the app due to its own **relative application config paths**? (Distinguish app config paths from manifest classpath.)
+10. Does the CI build run a smoke test against **the final artifact and actual distribution layout**, not just `target/classes`?
 
-## 13. Chẩn đoán lỗi: từ manifest đến classpath
+## 13. Troubleshooting: From Manifest to Classpath
 
-| Thông báo/triệu chứng | Nguyên nhân thường gặp | Kiểm tra và hướng xử lý |
+| Message / Symptom | Common Cause | Check and Resolution |
 | --- | --- | --- |
-| `no main manifest attribute` | Không có `Main-Class` phù hợp | Kiểm tra `META-INF/MANIFEST.MF`, cấu hình Maven Jar Plugin |
-| `Could not find or load main class ...` | `Main-Class` trỏ sai class, class không nằm trong JAR, lỗi load dependency | Kiểm tra FQCN, `jar tf`, `Class-Path`, stacktrace |
-| `Main method not found in class...` | Lớp không có `public static void main(String[] args)` hợp lệ | Sửa class/entry point; rebuild |
-| `NoClassDefFoundError` | Dependency hoặc class runtime thiếu, đôi khi do initialization thất bại | Tìm missing class trong JARs thực tế; xem full cause chain |
-| `ClassNotFoundException` | Code/class loader cố nạp class không tìm được | Kiểm tra tên class, dependency scope và runtime classpath |
-| `UnsupportedClassVersionError` | JVM runtime quá cũ so với bytecode của app/dependency | Kiểm tra `java -version`, `javap -verbose`, release đích |
-| `Invalid or corrupt jarfile` | JAR hỏng, định dạng không hợp lệ, file sai loại | Kiểm tra JAR thực tế, rebuild/checksum |
-| Build success nhưng chạy sai thư viện version | Manifest tên file/`lib` layout khác version đã copy, duplicate classes | So manifest với file trong `lib` và dependency tree |
-| `java -cp ... Main` chạy, `java -jar` lỗi | Thiếu Main-Class, manifest classpath sai, hoặc runtime layout khác | So sánh classpath tường minh với manifest |
-| `java -jar` chạy local, lỗi máy production | Thiếu lib/config, runtime JDK khác, đường dẫn/permission khác | Test distribution giải nén sạch trên target runtime |
-| `java -cp lib/* -jar ...` vẫn lỗi | `-jar` bỏ qua classpath settings khác | Sửa manifest/lib hoặc chạy `-cp` + main class |
-| JAR có `lib/*.jar` bên trong nhưng không load | Nested JARs không tự được standard class loader mở | Dùng launcher/framework packaging hoặc Shade |
-| Output đúng rồi bỗng lỗi khi đổi `cwd` | App đọc relative file config dựa vào working directory | Sửa config path resolution; đừng nhầm với manifest `Class-Path` |
+| `no main manifest attribute` | No suitable `Main-Class` | Check `META-INF/MANIFEST.MF`, Maven Jar Plugin config |
+| `Could not find or load main class ...` | `Main-Class` points to wrong class, class missing from JAR, dependency load failure | Check FQCN, `jar tf`, `Class-Path`, stacktrace |
+| `Main method not found in class...` | Class lacks valid `public static void main(String[] args)` | Fix class/entry point; rebuild |
+| `NoClassDefFoundError` | Missing runtime dependency or class, sometimes due to failed static init | Locate missing class in actual JARs; inspect full cause chain |
+| `ClassNotFoundException` | Code/class loader attempted to load a class that could not be found | Check class name, dependency scope, and runtime classpath |
+| `UnsupportedClassVersionError` | Runtime JVM too old for app/dependency bytecode | Check `java -version`, `javap -verbose`, target release |
+| `Invalid or corrupt jarfile` | Corrupted JAR, invalid format, wrong file type | Inspect actual JAR, rebuild/checksum |
+| Build succeeds yet wrong library version runs | Manifest filename/`lib` layout mismatches copied version, duplicate classes | Compare manifest against files in `lib` and dependency tree |
+| `java -cp ... Main` works, `java -jar` fails | Missing `Main-Class`, wrong manifest classpath, or different runtime layout | Compare explicit classpath with manifest |
+| `java -jar` runs locally, fails in production | Missing lib/config, different runtime JDK, different paths/permissions | Test clean extracted distribution on target runtime |
+| `java -cp lib/* -jar ...` still fails | `-jar` ignores other classpath settings | Fix manifest/lib or run `-cp` + main class |
+| JAR contains `lib/*.jar` internally yet fails to load | Nested JARs are not opened automatically by standard class loader | Use framework launcher/packaging or Shade |
+| Output works then breaks when changing `cwd` | App reads relative config files based on working directory | Fix config path resolution; do not confuse with manifest `Class-Path` |
 
-### Thứ tự kiểm tra thực tế
+### Practical Inspection Order
 
-**Bước 1 — file JAR và Java runtime:**
+**Step 1 — JAR file and Java runtime:**
 
 ```bash
 java -version
 jar tf target/manifest-classpath-demo-1.0.0.jar
 ```
 
-**Bước 2 — manifest:**
+**Step 2 — manifest:**
 
 ```bash
 unzip -p target/manifest-classpath-demo-1.0.0.jar META-INF/MANIFEST.MF
 ```
 
-**Bước 3 — thư viện runtime:**
+**Step 3 — runtime libraries:**
 
 ```bash
 jar tf target/lib/commons-lang3-3.14.0.jar
 ```
 
-Tìm `org/apache/commons/lang3/StringUtils.class`.
+Find `org/apache/commons/lang3/StringUtils.class`.
 
-**Bước 4 — thử invocation trực tiếp:**
+**Step 4 — direct invocation test:**
 
 ```bash
 java -cp "target/manifest-classpath-demo-1.0.0.jar:target/lib/*" dev.lesson.launcher.App
 java -jar target/manifest-classpath-demo-1.0.0.jar
 ```
 
-Hai lệnh trên dùng separator Bash; trên Windows dùng `;` với `-cp`. Nếu lệnh `-cp` chạy và `-jar` lỗi, so lại `Main-Class` và `Class-Path`. Nếu cả hai lỗi, tìm dependency thực tế/JDK/cause chain.
+The two commands above use the Bash separator; on Windows use `;` with `-cp`. If `-cp` works yet `-jar` fails, re-check `Main-Class` and `Class-Path`. If both fail, inspect actual dependencies/JDK/cause chain.
 
-**Bước 5 — biết Maven đã resolve gì:**
+**Step 5 — inspect what Maven resolved:**
 
 ```bash
 mvn help:effective-pom
 mvn org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ```
 
-Maven dependency tree giúp giải thích build-time graph; **không thay thế** việc xem file đã phát hành ra sao.
+The Maven dependency tree helps explain the build-time graph; it **does not replace** inspecting the released files.
 
-## 14. Các hiểu nhầm cần tránh
+## 14. Misconceptions to Avoid
 
-**“Có `Main-Class` nghĩa là tự chứa mọi thư viện.”** Sai. `Main-Class` chỉ chọn điểm vào. App demo cần `lib/commons-lang3-3.14.0.jar` ở bên ngoài.
+**“Having `Main-Class` means all libraries are bundled.”** False. `Main-Class` only selects the entry point. The demo app requires external `lib/commons-lang3-3.14.0.jar`.
 
-**“Maven tự mang dependencies theo khi tôi copy app.jar.”** Sai với skinny JAR. Copy cả bộ phân phối hoặc dùng packaging khác.
+**“Maven brings dependencies along when I copy `app.jar`.”** False for skinny JARs. Copy the entire distribution or use a different packaging type.
 
-**“`-DskipTests` làm JAR có Main-Class.”** Sai. Test skip không có vai trò cấu hình manifest. Maven Jar Plugin/Maven Archiver mới xử lý entry point của JAR ví dụ này.
+**“`-DskipTests` gives the JAR a `Main-Class`.”** False. Test skipping plays no role in configuring the manifest. Maven Jar Plugin/Maven Archiver handles the entry point for this example JAR.
 
-**“Đặt `CLASSPATH` là đủ để `java -jar` thấy thư viện.”** Sai với launcher semantics của `-jar`: classpath settings khác bị bỏ qua. Dùng `Class-Path` manifest hoặc cách launch khác.
+**“Setting `CLASSPATH` is enough for `java -jar` to find libraries.”** False under `-jar` launcher semantics: other classpath settings are ignored. Use manifest `Class-Path` or another launch mode.
 
-**“`Class-Path: lib/*` giống `java -cp lib/*`.”** Sai. Wildcard launcher `-cp` không phải cú pháp manifest `Class-Path` đáng tin.
+**“`Class-Path: lib/*` works like `java -cp lib/*`.”** False. The `-cp` launcher wildcard is not reliable manifest `Class-Path` syntax.
 
-**“Thư viện ở trong `~/.m2/repository` thì java -jar tự tìm ra.”** Sai. Maven local repository là cơ chế của Maven; standard Java launcher không tự suy ra runtime dependency graph từ POM.
+**“Libraries are in `~/.m2/repository`, so `java -jar` finds them automatically.”** False. The Maven local repository is a Maven mechanism; the standard Java launcher does not infer a runtime dependency graph from a POM.
 
-**“Tôi chỉ cần `mvn package` để có executable JAR.”** Sai. Packaging `jar` mặc định tạo JAR, nhưng entry point/dependencies cần cấu hình theo mục tiêu phân phối.
+**“I only need `mvn package` to get an executable JAR.”** False. `jar` packaging builds a JAR by default, yet entry point/dependencies must be configured per distribution goals.
 
-**“Spring Boot JAR có nested dependencies nên mọi JAR làm vậy được.”** Sai. Boot launcher/packaging riêng giải quyết nested JAR class loading; standard `java -jar` không tự mở arbitrary nested JARs.
+**“Spring Boot JARs have nested dependencies, so any JAR can do that.”** False. Boot's custom launcher/packaging handles nested JAR class loading; standard `java -jar` does not automatically open arbitrary nested JARs.
 
-**“`Class-Path` trỏ từ thư mục đang mở terminal.”** Sai. Nó resolve tương đối tới **JAR chứa manifest**. Đường dẫn config riêng của ứng dụng có thể lại tính theo working directory; đừng đánh đồng.
+**“`Class-Path` resolves from the directory where the terminal is open.”** False. It resolves relative to **the JAR containing the manifest**. The application's own config paths might resolve from the working directory; do not conflate the two.
 
-**“Chỉ cần app classes target Java 17 thì mọi dependency chạy được trên Java 17.”** Không chắc. Runtime phải load được bytecode của **tất cả dependencies** thực sự sử dụng.
+**“As long as app classes target Java 17, every dependency runs on Java 17.”** Not guaranteed. The runtime must be able to load the bytecode of **all dependencies** actually used.
 
-## 15. Khi nào nên dùng cách đóng gói nào?
+## 15. When to Use Which Packaging Approach?
 
-### A. Công cụ dòng lệnh đơn giản, không dependency ngoài
+### A. Simple CLI Tool, No External Dependencies
 
-Chỉ cần `Main-Class`. Dùng Maven Jar Plugin để tạo JAR hoặc `jar --create --main-class` của JDK. `Class-Path` không cần có nếu không có external libs và runtime JDK đã có APIs cần thiết.
+Only `Main-Class` is needed. Use Maven Jar Plugin or the JDK's `jar --create --main-class`. `Class-Path` is unnecessary if there are no external libs and the runtime JDK already includes required APIs.
 
-### B. Ứng dụng nhỏ có vài thư viện, muốn dễ nâng từng JAR
+### B. Small App with a Few Libraries, Wanting Easy Per-JAR Upgrades
 
-Cấu trúc `app.jar + lib/` và manifest `Class-Path` là hợp lý. Dùng Maven Jar Plugin `mainClass/addClasspath/classpathPrefix` phối hợp Dependency Plugin hoặc distribution packaging. Có thể thay từng JAR một cách có kiểm soát **nhưng phải giữ version/tên/path khớp**.
+The `app.jar + lib/` layout with manifest `Class-Path` makes sense. Use Maven Jar Plugin `mainClass/addClasspath/classpathPrefix` together with Dependency Plugin or distribution packaging. Individual JARs can be swapped in a controlled way, **provided versions/names/paths match**.
 
-### C. Chương trình phát hành “một file JAR duy nhất”
+### C. Program Distributed as “One Single JAR File”
 
-Cân nhắc Shade Plugin với manifest transformer. Kiểm thử kỹ resources/services/duplicated classes. Một file duy nhất tiện phân phối nhưng không tự bảo đảm mọi native/runtime dependency được gói hoàn toàn.
+Consider Shade Plugin with a manifest transformer. Thoroughly test resources/services/duplicate classes. A single file is convenient to distribute yet does not guarantee all native/runtime dependencies are fully bundled.
 
-### D. Ứng dụng framework có launcher đặc thù
+### D. Framework App with a Specialized Launcher
 
-Dùng packaging plugin chính thức của framework (ví dụ Spring Boot). Manifest `Main-Class` có thể trỏ class launcher, còn application main class nằm ở attribute khác theo quy ước framework. Không chỉnh manifest kiểu skinny JAR làm hỏng launcher.
+Use the framework's official packaging plugin (e.g., Spring Boot). Manifest `Main-Class` may point to a launcher class, while the application main class sits in another attribute per framework convention. Do not apply skinny JAR manifest edits that break the launcher.
 
-### E. Dịch vụ production trong container
+### E. Production Service in a Container
 
-Có thể dùng một app JAR cùng `lib`, fat JAR, module launch hoặc native image tùy quy trình vận hành. Điều quan trọng là **container image chứa JDK/JRE phù hợp, đúng artifact và đầy đủ dependencies**, đồng thời smoke test dùng **chính command** production sẽ chạy.
+You can use an app JAR with `lib`, a fat JAR, a modular launch, or a native image depending on operational workflows. What matters is that **the container image contains a matching JDK/JRE, the right artifact, and complete dependencies**, and that the smoke test runs **the exact command** production will execute.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Câu 1:** JAR có `dev/lesson/launcher/App.class` và `main` hợp lệ nhưng manifest không có `Main-Class`. `java -jar` chạy không?
+**Q1:** A JAR has `dev/lesson/launcher/App.class` and a valid `main`, yet the manifest lacks `Main-Class`. Will `java -jar` run?
 
-**Đáp án:** Không theo launcher thông thường: cần entry point trong manifest. Có thể chạy `java -cp app.jar dev.lesson.launcher.App` nếu classpath đủ.
+**Answer:** Not with the standard launcher: it needs an entry point in the manifest. You can run `java -cp app.jar dev.lesson.launcher.App` if the classpath is sufficient.
 
-**Câu 2:** Manifest có `Main-Class` đúng và `Class-Path: lib/a.jar`. Nếu file thực tế nằm ở `libs/a.jar` thì sao?
+**Q2:** The manifest has a valid `Main-Class` and `Class-Path: lib/a.jar`. What happens if the actual file is in `libs/a.jar`?
 
-**Đáp án:** Class-Path đang trỏ sai; nếu app dùng class từ `a.jar`, có thể gặp `NoClassDefFoundError`. Sửa layout hoặc manifest cho khớp.
+**Answer:** `Class-Path` points to the wrong path; if the app uses a class from `a.jar`, `NoClassDefFoundError` may occur. Fix the layout or the manifest so they match.
 
-**Câu 3:** Bạn chạy từ `/tmp` bằng `java -jar /opt/apps/app.jar`. `Class-Path: lib/a.jar` trỏ tới đâu?
+**Q3:** You run from `/tmp` with `java -jar /opt/apps/app.jar`. Where does `Class-Path: lib/a.jar` point?
 
-**Đáp án:** Theo JAR file location: `/opt/apps/lib/a.jar`, không phải `/tmp/lib/a.jar`.
+**Answer:** Relative to the JAR file location: `/opt/apps/lib/a.jar`, not `/tmp/lib/a.jar`.
 
-**Câu 4:** Bạn có `java -cp "app.jar:lib/*" demo.Main` chạy thành công nhưng `java -cp "lib/*" -jar app.jar` vẫn thiếu dependency. Vì sao?
+**Q4:** `java -cp "app.jar:lib/*" demo.Main` succeeds, yet `java -cp "lib/*" -jar app.jar` still misses dependencies. Why?
 
-**Đáp án:** Trong chế độ `-jar`, Java launcher bỏ qua các classpath settings khác. Cần manifest Class-Path đúng hoặc dùng `-cp` cùng main class tường minh.
+**Answer:** In `-jar` mode, the Java launcher ignores other classpath settings. You need a proper manifest `Class-Path` or `-cp` with an explicit main class.
 
-**Câu 5:** `<addClasspath>true</addClasspath>` trong Maven Jar Plugin có tự copy JAR thư viện đến `target/lib` không?
+**Q5:** Does `<addClasspath>true</addClasspath>` in Maven Jar Plugin copy library JARs to `target/lib`?
 
-**Đáp án:** Không. Nó ghi manifest Class-Path; việc copy do Dependency Plugin/distribution plugin hoặc bước packaging khác đảm nhiệm.
+**Answer:** No. It writes manifest `Class-Path`; copying is handled by the Dependency Plugin, a distribution plugin, or another packaging step.
 
-**Câu 6:** `java -jar` có cần manifest `Class-Path` cho ứng dụng không dùng thư viện ngoài không?
+**Q6:** Does `java -jar` need manifest `Class-Path` for an app with no external libraries?
 
-**Đáp án:** Không bắt buộc. Chỉ cần entry point hợp lệ cùng runtime phù hợp và đầy đủ nguồn lực của chương trình.
+**Answer:** Not required. It only needs a valid entry point along with a suitable runtime and the program's own resources.
 
-**Câu 7:** Cần “một file tự chạy” nhưng dependency đang nằm trong `lib` bên ngoài. Lựa chọn nào?
+**Q7:** Need “a single runnable file” while dependencies currently sit in external `lib`. What are the options?
 
-**Đáp án:** Dùng fat/uber JAR với công cụ như Maven Shade Plugin hoặc framework launcher, đồng thời kiểm tra merged resources và runtime compatibility; không giả định Jar Plugin thông thường tự làm việc này.
+**Answer:** Use a fat/uber JAR with a tool like Maven Shade Plugin or a framework launcher, while checking merged resources and runtime compatibility; do not assume the plain Jar Plugin handles this automatically.
 
-**Câu 8:** `jar tf` cho thấy `META-INF/MANIFEST.MF` nhưng `java -jar` báo no main manifest attribute. Vì sao?
+**Q8:** `jar tf` shows `META-INF/MANIFEST.MF`, yet `java -jar` reports no main manifest attribute. Why?
 
-**Đáp án:** Có manifest file không đồng nghĩa manifest có **Main-Class hợp lệ**. Phải đọc nội dung manifest, không chỉ kiểm tra sự tồn tại của file.
+**Answer:** Having a manifest file does not mean the manifest has a **valid `Main-Class`**. You must read the manifest contents, not just check file existence.
 
-## 17. Checklist trước khi giao JAR để chạy bằng `java -jar`
+## 17. Checklist Before Delivering a JAR to Run with `java -jar`
 
-- [ ] Có đầy đủ `META-INF/MANIFEST.MF` với `Main-Class` đúng tên class.
-- [ ] Main class thật sự nằm trong JAR và có `public static void main(String[] args)`.
-- [ ] Không nhầm tên file `.java`, `.class`, slash path với fully qualified class name.
-- [ ] Xác định app là skinny JAR, fat JAR hay launcher đặc thù.
-- [ ] Nếu skinny JAR có thư viện ngoài, manifest `Class-Path` có entries phù hợp.
-- [ ] Các `Class-Path` entries dùng relative URL paths, space-separated, không lạm dụng wildcard.
-- [ ] JARs thực tế được phân phối bên cạnh app JAR đúng layout, đúng tên/version.
-- [ ] Runtime libraries đã bao gồm các transitives cần thiết, không có dependency `test` không đáng có.
-- [ ] Maven build pin Compiler/Jar/Dependency plugin versions hợp lý.
-- [ ] Không kỳ vọng `<addClasspath>` tự copy thư viện.
-- [ ] Không kỳ vọng `-cp` hoặc `CLASSPATH` bổ sung classpath khi dùng `-jar`.
-- [ ] Build thật và test `java -jar` từ một thư mục khác, bằng artifact phân phối cuối cùng.
-- [ ] Đọc manifest thật bằng `unzip -p`/`jar xf` trong nơi an toàn.
-- [ ] Dùng `jar tf` để đối chiếu `App.class` và dependency JAR entries.
-- [ ] Kiểm tra JDK/JRE đích đủ mới cho bytecode của ứng dụng và dependencies.
-- [ ] Giữ file cấu hình/secrets ở nơi phù hợp, không vô tình embed credentials vào JAR/manifest.
-- [ ] CI có smoke test khi giải nén toàn bộ distribution và chạy command production dự kiến.
+- [ ] `META-INF/MANIFEST.MF` is present with `Main-Class` set to the exact class name.
+- [ ] The main class actually exists inside the JAR and has `public static void main(String[] args)`.
+- [ ] Did not confuse `.java`, `.class`, or slash paths with a fully qualified class name.
+- [ ] Identified whether the app is a skinny JAR, fat JAR, or specialized launcher.
+- [ ] If a skinny JAR has external libraries, manifest `Class-Path` has matching entries.
+- [ ] `Class-Path` entries use relative URL paths, space-separated, without abusing wildcards.
+- [ ] Actual JARs are distributed alongside the app JAR with matching layout, names, and versions.
+- [ ] Runtime libraries include required transitives, without unwanted `test` dependencies.
+- [ ] Maven build pins appropriate Compiler/Jar/Dependency plugin versions.
+- [ ] Did not expect `<addClasspath>` to copy libraries automatically.
+- [ ] Did not expect `-cp` or `CLASSPATH` to supplement the classpath under `-jar`.
+- [ ] Built cleanly and tested `java -jar` from a different directory using the final distribution artifact.
+- [ ] Inspected the actual manifest via `unzip -p`/`jar xf` in a safe location.
+- [ ] Used `jar tf` to verify `App.class` and dependency JAR entries.
+- [ ] Checked that the target JDK/JRE is new enough for application and dependency bytecode.
+- [ ] Kept config files/secrets in appropriate places without accidentally embedding credentials in the JAR/manifest.
+- [ ] CI has a smoke test extracting the entire distribution and running the expected production command.
 
-**Kết luận:** `Main-Class` xác định **lớp khởi chạy**, `Class-Path` trong manifest xác định **các thư viện/thư mục bên ngoài JAR cần tìm theo đường dẫn tương đối**, còn `java -jar` là **chế độ khởi chạy đọc manifest** và không dùng `-cp/CLASSPATH` như một classpath bổ sung. Với Maven, **Jar Plugin tạo manifest, Dependency Plugin (hoặc packaging khác) đặt thư viện thật vào đúng chỗ**. Chỉ khi manifest, class files, runtime libraries và JVM phù hợp, việc `java -jar` mới có thể chạy thành công.
+**Conclusion:** `Main-Class` specifies **the startup class**, `Class-Path` in the manifest specifies **external libraries/directories relative to the JAR**, and `java -jar` is **a launch mode that reads the manifest** and does not use `-cp/CLASSPATH` as an additional classpath. With Maven, **the Jar Plugin creates the manifest, and the Dependency Plugin (or another packaging step) puts the actual libraries in the right place**. Only when the manifest, class files, runtime libraries, and JVM all align will `java -jar` run successfully.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Java 17 — java launcher command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html)
-- [Java 17 — JAR File Specification: Main-Class và Class-Path](https://docs.oracle.com/en/java/javase/17/docs/specs/jar/jar.html)
+- [Java 17 — JAR File Specification: Main-Class and Class-Path](https://docs.oracle.com/en/java/javase/17/docs/specs/jar/jar.html)
 - [Apache Maven JAR Plugin — Manifest customization](https://maven.apache.org/plugins/maven-jar-plugin/examples/manifest-customization.html)
 - [Apache Maven Archiver — Set Up The Classpath](https://maven.apache.org/shared/maven-archiver/examples/classpath.html)
 - [Apache Maven Dependency Plugin — Copy project dependencies](https://maven.apache.org/plugins/maven-dependency-plugin/examples/copying-project-dependencies.html)

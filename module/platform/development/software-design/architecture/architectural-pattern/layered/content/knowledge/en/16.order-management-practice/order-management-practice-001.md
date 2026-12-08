@@ -1,193 +1,193 @@
-# Xác định yêu cầu, ca sử dụng và thuộc tính chất lượng của hệ thống đơn hàng
+# Defining Requirements, Use Cases, and Quality Attributes of an Order System
 
-> Chương: **Thực hành hệ thống đơn hàng**
+> Chapter: **Order Management Practice**
 
-Trong module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** — học tổ chức phần mềm theo kiến trúc phân tầng — việc thiết kế hệ thống nên bắt đầu từ nhu cầu cần giải quyết. Trước khi quyết định tạo controller, service, repository hay bảng dữ liệu, nhóm cần hiểu ai sử dụng hệ thống đơn hàng, họ muốn hoàn thành việc gì, những quy tắc nào phải được giữ và hệ thống cần đạt chất lượng ra sao.
+In the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module — learning to organize software using a layered architecture — system design should start from the problem to be solved. Before deciding to create controllers, services, repositories, or database tables, the team needs to understand who uses the order system, what they want to accomplish, which rules must be upheld, and what level of quality the system must achieve.
 
-Bài này hướng dẫn cách chuyển nhu cầu ban đầu thành yêu cầu chức năng, ca sử dụng và thuộc tính chất lượng có thể kiểm chứng. Ví dụ xuyên suốt là một cửa hàng trực tuyến cho phép khách hàng đặt hàng, thanh toán, theo dõi và hủy đơn theo điều kiện. Các con số chất lượng trong bài là mục tiêu minh họa để nhóm thảo luận và xác nhận với stakeholder, không phải chuẩn áp dụng cho mọi sản phẩm.
+This lesson guides you on turning initial needs into verifiable functional requirements, use cases, and quality attributes. The running example is an online store that allows customers to place orders, pay, track, and cancel orders subject to conditions. The quality numbers in this lesson are illustrative targets for the team to discuss and confirm with stakeholders, not universal standards applicable to every product.
 
-## 1. Bắt đầu từ vấn đề và các bên liên quan
+## 1. Start from the problem and stakeholders
 
-Một yêu cầu như “xây dựng hệ thống quản lý đơn hàng” còn quá rộng để thiết kế. Cần xác định hệ thống phục vụ ai và vấn đề hiện tại là gì. Với một cửa hàng trực tuyến, các bên liên quan có thể gồm:
+A requirement such as "build an order management system" is still too broad to design. You need to identify whom the system serves and what the current problem is. For an online store, stakeholders may include:
 
-| Bên liên quan | Mục tiêu hoặc mối quan tâm |
+| Stakeholder | Goal or concern |
 |---|---|
-| Khách hàng | Tìm sản phẩm, đặt hàng, thanh toán, xem trạng thái và hủy đơn khi được phép |
-| Nhân viên chăm sóc khách hàng | Tra cứu đơn, giải thích trạng thái và hỗ trợ xử lý ngoại lệ |
-| Nhân viên kho | Nhận yêu cầu lấy hàng, xác nhận đóng gói và cập nhật tình trạng giao hàng |
-| Bộ phận tài chính | Đối soát thanh toán, hoàn tiền và kiểm tra lịch sử giao dịch |
-| Quản trị viên | Quản lý quyền truy cập, cấu hình và theo dõi hoạt động hệ thống |
-| Hệ thống thanh toán/đơn vị vận chuyển | Trao đổi yêu cầu thanh toán, kết quả giao dịch và thông tin giao hàng |
+| Customer | Browse products, place orders, pay, view status, and cancel orders when permitted |
+| Customer support staff | Look up orders, explain status, and assist with handling exceptions |
+| Warehouse staff | Receive picking requests, confirm packing, and update delivery status |
+| Finance department | Reconcile payments, process refunds, and audit transaction history |
+| Administrator | Manage access permissions, configurations, and monitor system activity |
+| Payment system / shipping carrier | Exchange payment requests, transaction results, and shipping information |
 
-Không phải tất cả bên liên quan đều là người dùng trực tiếp. Một payment provider hoặc warehouse system là hệ thống bên ngoài có hợp đồng tích hợp, nhưng hành vi của nó vẫn ảnh hưởng đến yêu cầu và chất lượng của hệ thống đơn hàng.
+Not all stakeholders are direct users. A payment provider or warehouse system is an external system with an integration contract, yet its behavior still affects the requirements and quality of the order system.
 
-Trước khi ghi yêu cầu, nên hỏi:
+Before writing requirements, ask:
 
-- Đơn hàng được tạo từ đâu: website, ứng dụng di động, nhân viên hay kênh bán hàng khác?
-- Một đơn có thể chứa nhiều sản phẩm, nhiều kho hoặc nhiều địa chỉ giao không?
-- Khi nào đơn được xem là đã đặt: khi ghi nhận yêu cầu, khi giữ được hàng hay sau khi thanh toán thành công?
-- Hệ thống có cho phép thanh toán khi giao hàng, thanh toán trực tuyến hay cả hai?
-- Khi hết hàng, thanh toán bị từ chối hoặc khách hàng hủy, trạng thái và số lượng tồn kho phải thay đổi thế nào?
-- Ai được xem, sửa hoặc hủy một đơn?
-- Khối lượng giao dịch, thời gian cao điểm và yêu cầu vận hành dự kiến là bao nhiêu?
+- Where are orders created from: website, mobile app, staff portal, or other sales channels?
+- Can an order contain multiple products, multiple warehouses, or multiple shipping addresses?
+- When is an order considered placed: when the request is recorded, when inventory is reserved, or after payment succeeds?
+- Does the system allow cash on delivery, online payment, or both?
+- When out of stock, when payment is declined, or when the customer cancels, how must status and inventory quantities change?
+- Who is allowed to view, modify, or cancel an order?
+- What are the expected transaction volume, peak hours, and operational requirements?
 
-Các câu hỏi này làm rõ phạm vi và tránh việc nhóm tự giả định những quyết định có ảnh hưởng lớn đến nghiệp vụ.
+These questions clarify scope and prevent the team from silently assuming decisions that heavily impact the business.
 
-## 2. Xác định phạm vi và ranh giới hệ thống
+## 2. Define system scope and boundaries
 
-Trước tiên, mô tả hệ thống đơn hàng chịu trách nhiệm gì và phần nào thuộc hệ thống khác. Một phạm vi mẫu:
+First, describe what the order system is responsible for and which parts belong to other systems. An example scope:
 
-**Trong phạm vi hệ thống đơn hàng:**
+**In scope of the order system:**
 
-- Tiếp nhận yêu cầu đặt hàng và xác định khách hàng.
-- Kiểm tra sản phẩm, giá bán và điều kiện đặt hàng.
-- Ghi nhận các dòng hàng và giá tại thời điểm đặt.
-- Phối hợp giữ hàng, thanh toán và chuyển đơn sang xử lý.
-- Quản lý trạng thái đơn, tra cứu lịch sử và xử lý hủy theo chính sách.
-- Cung cấp thông tin cần thiết cho kho, chăm sóc khách hàng và đối soát.
+- Accept order placement requests and identify the customer.
+- Verify products, selling prices, and ordering conditions.
+- Record order lines and prices at the time of placement.
+- Coordinate inventory reservation, payment, and transition orders into fulfillment.
+- Manage order status, look up history, and handle cancellations according to policy.
+- Provide necessary information for warehouse, customer support, and reconciliation.
 
-**Có thể nằm ngoài phạm vi hoặc thuộc hệ thống tích hợp:**
+**May be out of scope or belong to integrated systems:**
 
-- Quản lý danh mục sản phẩm và nội dung sản phẩm đầy đủ.
-- Quản lý số lượng vật lý của kho ở mức chuyên sâu.
-- Xử lý giao dịch thẻ và lưu thông tin thanh toán nhạy cảm.
-- Tối ưu tuyến đường giao hàng.
-- Quản lý chiến dịch marketing và chương trình khách hàng thân thiết.
+- Manage the full product catalog and product content.
+- Manage physical warehouse quantities in depth.
+- Process card transactions and store sensitive payment information.
+- Optimize delivery routes.
+- Manage marketing campaigns and loyalty programs.
 
-Ranh giới này không có nghĩa các hệ thống hoàn toàn độc lập. Hệ thống đơn hàng cần lấy thông tin sản phẩm, phối hợp giữ hàng và yêu cầu thanh toán, nhưng cần xác định rõ dữ liệu nào nó sở hữu và dữ liệu nào chỉ tham chiếu. Ví dụ, đơn hàng nên lưu snapshot tên, mã và đơn giá tại thời điểm đặt để lịch sử không thay đổi khi catalog cập nhật giá sau đó.
+This boundary does not mean the systems are completely independent. The order system needs to retrieve product information, coordinate inventory reservation, and request payment, but it must clearly define which data it owns and which data it only references. For example, an order should store a snapshot of product name, code, and unit price at the time of placement so history does not change when the catalog updates prices later.
 
-Sơ đồ ngữ cảnh đơn giản:
+Simple context diagram:
 
 ```mermaid
 flowchart LR
-    Buyer[Khách hàng] -->|Đặt hàng, xem đơn, hủy| OMS[Hệ thống đơn hàng]
-    Staff[Nhân viên] -->|Tra cứu, xử lý đơn| OMS
-    OMS <-->|Sản phẩm và giá| Catalog[Hệ thống catalog]
-    OMS <-->|Giữ/giải phóng hàng| Inventory[Hệ thống tồn kho]
-    OMS <-->|Yêu cầu thanh toán, kết quả| Payment[Cổng thanh toán]
-    OMS <-->|Yêu cầu giao, cập nhật| Delivery[Đơn vị vận chuyển]
-    OMS -->|Sự kiện đơn hàng| Finance[Đối soát và báo cáo]
+    Buyer[Customer] -->|Place order, view order, cancel| OMS[Order System]
+    Staff[Staff] -->|Look up, process order| OMS
+    OMS <-->|Products and prices| Catalog[Catalog System]
+    OMS <-->|Reserve/release inventory| Inventory[Inventory System]
+    OMS <-->|Payment request, result| Payment[Payment Gateway]
+    OMS <-->|Delivery request, updates| Delivery[Shipping Carrier]
+    OMS -->|Order events| Finance[Reconciliation & Reporting]
 ```
 
-Sơ đồ chỉ thể hiện các tương tác chính. Giao thức, đồng bộ hay bất đồng bộ và quyền sở hữu dữ liệu cần được xác nhận khi phân tích sâu hơn.
+The diagram only shows the main interactions. Protocols, synchronous vs. asynchronous communication, and data ownership need to be confirmed during deeper analysis.
 
-## 3. Viết yêu cầu chức năng có thể kiểm chứng
+## 3. Write verifiable functional requirements
 
-Yêu cầu chức năng mô tả hệ thống phải cung cấp hành vi nào. Nên viết theo ngôn ngữ người dùng hoặc nghiệp vụ, tránh mô tả sớm class, bảng hay endpoint khi chưa cần.
+Functional requirements describe what behavior the system must provide. They should be written in user or business language, avoiding prematurely describing classes, tables, or endpoints before needed.
 
-Một tập yêu cầu chức năng ban đầu có thể là:
+An initial set of functional requirements might be:
 
-| ID | Yêu cầu chức năng | Tiêu chí kiểm chứng ban đầu |
+| ID | Functional requirement | Initial verification criteria |
 |---|---|---|
-| FR-01 | Khách hàng có thể tạo đơn từ một hoặc nhiều sản phẩm đang được phép bán | Đơn được ghi nhận với đúng khách hàng, dòng hàng, số lượng và giá snapshot |
-| FR-02 | Hệ thống kiểm tra điều kiện tồn kho trước khi xác nhận khả năng đáp ứng đơn | Không xác nhận giữ hàng vượt số lượng khả dụng theo chính sách tồn kho |
-| FR-03 | Hệ thống có thể khởi tạo thanh toán và ghi nhận kết quả | Mỗi yêu cầu thanh toán được liên kết với đúng đơn và có trạng thái theo dõi |
-| FR-04 | Khách hàng có thể xem đơn của mình và trạng thái hiện tại | Khách hàng không đọc được đơn thuộc người khác |
-| FR-05 | Khách hàng có thể yêu cầu hủy đơn khi đơn còn ở trạng thái cho phép | Hệ thống từ chối hủy khi đơn đã vượt qua mốc nghiệp vụ không thể hủy |
-| FR-06 | Nhân viên được phân quyền có thể cập nhật bước xử lý đơn | Chỉ chuyển trạng thái theo các chuyển tiếp được phép |
-| FR-07 | Hệ thống lưu lịch sử thay đổi trạng thái quan trọng | Có thể xác định trạng thái trước/sau, thời điểm và nguồn thay đổi |
-| FR-08 | Hệ thống xử lý request tạo đơn gửi lặp theo khóa idempotency | Cùng khóa và cùng nội dung không tạo đơn trùng |
+| FR-01 | Customers can create an order from one or more products permitted for sale | The order is recorded with the right customer, order lines, quantities, and snapshot prices |
+| FR-02 | The system checks inventory conditions before confirming ability to fulfill the order | Never confirms inventory reservation exceeding available quantity under inventory policy |
+| FR-03 | The system can initiate payment and record the result | Each payment request is linked to the right order and has a trackable status |
+| FR-04 | Customers can view their own orders and current status | A customer cannot read orders belonging to someone else |
+| FR-05 | Customers can request order cancellation while the order is in an allowed status | The system rejects cancellation once the order has passed a non-cancellable business milestone |
+| FR-06 | Authorized staff can update order processing steps | Only transitions status along allowed transitions |
+| FR-07 | The system stores history of significant status changes | Before/after status, timestamp, and source of change can be identified |
+| FR-08 | The system handles repeated order creation requests by idempotency key | Same key and same content do not create duplicate orders |
 
-Một yêu cầu tốt cần rõ điều kiện, kết quả và ngoại lệ. “Hệ thống xử lý đơn nhanh” không phải yêu cầu chức năng; đó là một mối quan tâm chất lượng cần có ngữ cảnh và thước đo riêng.
+A good requirement must be clear about conditions, outcomes, and exceptions. "The system processes orders quickly" is not a functional requirement; it is a quality concern that needs its own context and metric.
 
-## 4. Xác định quy tắc nghiệp vụ và vòng đời đơn hàng
+## 4. Define business rules and order lifecycle
 
-Yêu cầu chức năng cho biết người dùng có thể làm gì. Quy tắc nghiệp vụ xác định khi nào hành động đó hợp lệ và trạng thái thay đổi ra sao.
+Functional requirements state what users can do. Business rules determine when that action is valid and how state changes.
 
-Ví dụ, nhóm cần thống nhất:
+For example, the team needs to agree on:
 
-- Giá bán được chốt tại thời điểm nào và có bao gồm thuế/phí hay không?
-- Số lượng tối thiểu/tối đa trong một dòng hàng là bao nhiêu?
-- Đơn có được tạo khi chưa thanh toán không?
-- Giữ hàng có thời hạn bao lâu và điều gì xảy ra khi thanh toán hết hạn?
-- Đơn đã được đóng gói hoặc bàn giao cho đơn vị vận chuyển còn được hủy không?
-- Hoàn tiền là một trạng thái của đơn hay một quy trình thanh toán riêng được liên kết với đơn?
+- When is the selling price locked in, and does it include taxes/fees?
+- What is the minimum/maximum quantity in an order line?
+- Can an order be created before payment?
+- How long does an inventory reservation last, and what happens when payment expires?
+- Can an order already packed or handed over to the carrier still be cancelled?
+- Is a refund an order status or a separate payment workflow linked to the order?
 
-Không nên chỉ dùng một trường `status` với các giá trị tùy ý mà không định nghĩa chuyển tiếp. Một state machine mẫu:
+You should not simply use a `status` field with arbitrary values without defining transitions. An example state machine:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> CONFIRMED: Điều kiện đặt hàng được đáp ứng
-    PENDING --> REJECTED: Không thể đáp ứng đơn
-    PENDING --> CANCELLED: Khách hàng hủy hợp lệ
-    CONFIRMED --> PROCESSING: Kho bắt đầu xử lý
-    PROCESSING --> SHIPPED: Đã bàn giao vận chuyển
-    PROCESSING --> CANCELLED: Hủy theo chính sách ngoại lệ
-    SHIPPED --> DELIVERED: Giao thành công
-    SHIPPED --> DELIVERY_FAILED: Giao thất bại
-    DELIVERY_FAILED --> SHIPPED: Giao lại
-    DELIVERY_FAILED --> RETURNED: Hoàn hàng
+    PENDING --> CONFIRMED: Ordering conditions met
+    PENDING --> REJECTED: Cannot fulfill order
+    PENDING --> CANCELLED: Valid customer cancellation
+    CONFIRMED --> PROCESSING: Warehouse starts processing
+    PROCESSING --> SHIPPED: Handed over for shipping
+    PROCESSING --> CANCELLED: Cancelled under exception policy
+    SHIPPED --> DELIVERED: Delivered successfully
+    SHIPPED --> DELIVERY_FAILED: Delivery failed
+    DELIVERY_FAILED --> SHIPPED: Re-attempt delivery
+    DELIVERY_FAILED --> RETURNED: Returned
     DELIVERED --> [*]
     REJECTED --> [*]
     CANCELLED --> [*]
     RETURNED --> [*]
 ```
 
-Đây là mô hình minh họa. Hệ thống thực tế có thể có trạng thái `PAYMENT_PENDING`, `PARTIALLY_FULFILLED`, `REFUND_PENDING` hoặc tách trạng thái thanh toán và trạng thái giao hàng thành các quy trình riêng. Không nên ép mọi tiến trình vào một enum đơn nếu chúng có vòng đời độc lập.
+This is an illustrative model. A real system may have statuses like `PAYMENT_PENDING`, `PARTIALLY_FULFILLED`, `REFUND_PENDING`, or separate payment status and delivery status into distinct workflows. Do not force every progression into a single enum if they have independent lifecycles.
 
-Một số bất biến cần ghi rõ:
+Some invariants to state explicitly:
 
-- Đơn phải có ít nhất một dòng hàng hợp lệ.
-- Số lượng của mỗi dòng phải lớn hơn 0.
-- Giá snapshot không bị thay đổi chỉ vì giá catalog thay đổi sau khi đặt.
-- Một đơn không thể được xác nhận nếu các điều kiện bắt buộc để đáp ứng đơn chưa thỏa.
-- Một đơn đã giao thành công không thể quay về trạng thái đang xử lý theo luồng thông thường.
-- Việc hủy phải giải phóng giữ hàng và xử lý thanh toán/hoàn tiền theo chính sách, không chỉ đổi `status`.
+- An order must have at least one valid order line.
+- The quantity of each line must be greater than 0.
+- Snapshot prices must not change simply because catalog prices change after placement.
+- An order cannot be confirmed if mandatory conditions to fulfill the order are not satisfied.
+- A successfully delivered order cannot return to processing status through the normal flow.
+- Cancellation must release inventory reservations and handle payment/refunds according to policy, not merely change `status`.
 
-## 5. Mô tả ca sử dụng
+## 5. Describe use cases
 
-Use case kết nối yêu cầu chức năng với các bước mà actor thực hiện. Một mô tả hữu ích thường gồm: tên/mục tiêu, actor chính, trigger, tiền điều kiện, luồng thành công, luồng thay thế, hậu điều kiện và các quy tắc liên quan.
+Use cases connect functional requirements to the steps an actor performs. A useful description typically includes: name/goal, primary actor, trigger, preconditions, success flow, alternative flows, postconditions, and related rules.
 
-### Use case UC-01: Đặt hàng
+### Use case UC-01: Place Order
 
-| Thuộc tính | Mô tả |
+| Attribute | Description |
 |---|---|
-| Actor chính | Khách hàng đã đăng nhập |
-| Actor/hệ thống phụ | Catalog, Inventory, Payment |
-| Mục tiêu | Gửi một đơn mua sản phẩm và nhận mã đơn để theo dõi |
-| Trigger | Khách hàng xác nhận giỏ hàng |
-| Tiền điều kiện | Khách hàng được phép đặt hàng; giỏ hàng có ít nhất một dòng |
-| Hậu điều kiện thành công | Đơn được ghi nhận; kết quả giữ hàng/thanh toán được phản ánh bằng trạng thái có thể theo dõi |
-| Hậu điều kiện thất bại | Không tạo đơn đã xác nhận sai; các giữ hàng hoặc giao dịch tạm thời được xử lý theo chính sách phục hồi |
+| Primary actor | Authenticated customer |
+| Secondary actors/systems | Catalog, Inventory, Payment |
+| Goal | Submit a purchase order for products and receive an order ID for tracking |
+| Trigger | Customer confirms the shopping cart |
+| Preconditions | Customer is permitted to place orders; cart has at least one line |
+| Success postconditions | Order is recorded; inventory reservation/payment results are reflected with trackable status |
+| Failure postconditions | No falsely confirmed order is created; temporary reservations or transactions are handled per recovery policy |
 
-**Luồng thành công mẫu:**
+**Example success flow:**
 
-1. Khách hàng gửi yêu cầu đặt hàng với các dòng sản phẩm, số lượng, địa chỉ giao và idempotency key.
-2. Presentation xác thực request, lấy customer identity từ phiên đăng nhập và chuyển thành command.
-3. Application tải dữ liệu sản phẩm/giá cần thiết và kiểm tra khách hàng có thể đặt hàng.
-4. Domain kiểm tra bất biến đơn hàng và tạo dữ liệu đơn với snapshot giá.
-5. Application phối hợp yêu cầu giữ hàng và khởi tạo thanh toán theo quy trình đã chọn.
-6. Hệ thống ghi nhận đơn cùng các trạng thái liên quan, trả mã đơn và trạng thái hiện tại.
-7. Khách hàng dùng mã đơn để tra cứu tiến trình.
+1. Customer submits an order placement request with product lines, quantities, shipping address, and an idempotency key.
+2. Presentation validates the request, extracts customer identity from the authenticated session, and converts it into a command.
+3. Application loads necessary product/price data and verifies the customer can place an order.
+4. Domain checks order invariants and creates order data with price snapshots.
+5. Application coordinates inventory reservation and payment initiation according to the chosen workflow.
+6. The system persists the order along with related statuses, returning the order ID and current status.
+7. Customer uses the order ID to track progress.
 
-**Luồng thay thế và ngoại lệ:**
+**Alternative and exception flows:**
 
-- A1: Request sai định dạng hoặc số lượng không hợp lệ. Từ chối trước khi tạo đơn và trả lỗi đầu vào.
-- A2: Sản phẩm không tồn tại hoặc không còn được bán. Từ chối đơn với lỗi nghiệp vụ phù hợp.
-- A3: Không đủ tồn kho. Không xác nhận đơn; nếu đã có giữ hàng một phần thì phải giải phóng theo quy trình bù.
-- A4: Payment provider từ chối thanh toán. Đơn chuyển sang trạng thái thất bại/chờ xử lý theo chính sách; không được báo đã thanh toán.
-- A5: Payment provider timeout, không rõ giao dịch đã thành công hay chưa. Tra cứu hoặc xử lý callback theo transaction reference/idempotency; không gửi yêu cầu thu tiền mới một cách mù quáng.
-- A6: Client gửi lại cùng request do timeout. Idempotency key giúp trả lại kết quả của lần xử lý đã nhận diện thay vì tạo đơn khác.
-- A7: Dịch vụ tồn kho hoặc thanh toán tạm thời không khả dụng. Trả trạng thái có thể thử lại hoặc ghi nhận công việc chờ xử lý theo chính sách; không khẳng định đơn đã hoàn tất nếu chưa có xác nhận cần thiết.
+- A1: Malformed request or invalid quantity. Reject before creating the order and return an input error.
+- A2: Product does not exist or is no longer for sale. Reject the order with an appropriate business error.
+- A3: Insufficient inventory. Do not confirm the order; if partial reservation occurred, release it via compensation.
+- A4: Payment provider declines payment. Order transitions to failed/pending state per policy; must not report as paid.
+- A5: Payment provider times out, unclear whether the transaction succeeded. Query or handle callback by transaction reference/idempotency; do not blindly send a new charge request.
+- A6: Client resends the same request due to timeout. Idempotency key returns the result of the recognized execution instead of creating another order.
+- A7: Inventory or payment service is temporarily unavailable. Return a retryable status or record pending work per policy; do not claim the order is completed without required confirmation.
 
-Use case này cho thấy “đặt hàng” không đơn giản chỉ là insert một hàng vào bảng. Nó phối hợp nhiều quy tắc và hệ thống, vì vậy cần xác định rõ điểm nào là chấp nhận yêu cầu, điểm nào là xác nhận đơn và điểm nào là hoàn tất thanh toán.
+This use case shows that "placing an order" is not simply inserting a row into a table. It coordinates multiple rules and systems, so you must clearly define which point accepts the request, which point confirms the order, and which point completes payment.
 
-### Use case UC-02: Hủy đơn
+### Use case UC-02: Cancel Order
 
-| Thuộc tính | Mô tả |
+| Attribute | Description |
 |---|---|
-| Actor chính | Khách hàng sở hữu đơn hoặc nhân viên được phân quyền |
-| Trigger | Actor gửi yêu cầu hủy với lý do |
-| Tiền điều kiện | Đơn tồn tại; actor có quyền; trạng thái hiện tại cho phép hủy |
-| Luồng chính | Tải đơn, kiểm tra quyền và trạng thái, ghi nhận yêu cầu hủy, phối hợp giải phóng hàng và xử lý thanh toán |
-| Hậu điều kiện | Đơn chuyển trạng thái theo chính sách; lịch sử và các tác động liên quan được ghi nhận |
+| Primary actor | Customer owning the order or authorized staff |
+| Trigger | Actor submits a cancellation request with a reason |
+| Preconditions | Order exists; actor has permission; current status permits cancellation |
+| Main flow | Load order, verify permission and status, record cancellation request, coordinate inventory release and payment handling |
+| Postconditions | Order transitions status per policy; history and related effects are recorded |
 
-Nếu đơn đã giao, hủy đơn có thể không còn phù hợp; khách hàng cần quy trình trả hàng/hoàn tiền. Việc tách use case hủy và trả hàng giúp hợp đồng cùng quy tắc rõ hơn.
+If an order has already been delivered, cancelling it may no longer be appropriate; the customer needs a return/refund workflow. Separating cancel and return use cases keeps contracts and rules clearer.
 
-## 6. Từ use case đến hợp đồng Application và API
+## 6. From use cases to Application and API contracts
 
-Khi đã hiểu mục tiêu và luồng nghiệp vụ, có thể thiết kế hợp đồng Application độc lập với HTTP. Ví dụ command cho use case đặt hàng:
+Once you understand the goal and business flow, you can design an Application contract independent of HTTP. Example command for the place order use case:
 
 ```java
 public record OrderLineCommand(
@@ -213,7 +213,7 @@ public interface PlaceOrderUseCase {
 }
 ```
 
-Trong ứng dụng Spring, controller có thể nhận request DTO, lấy customer ID từ principal đã xác thực rồi gọi use case:
+In a Spring application, the controller can receive a request DTO, extract the customer ID from the authenticated principal, and call the use case:
 
 ```java
 @RestController
@@ -248,109 +248,109 @@ class OrderController {
 }
 ```
 
-Đoạn code minh họa cách chuyển hợp đồng, không phải toàn bộ triển khai production. Request DTO cần validation cho danh sách dòng hàng, số lượng, địa chỉ và giới hạn kích thước; use case phải kiểm tra các quy tắc nghiệp vụ kể cả khi được gọi từ message consumer hoặc job. `customerId` lấy từ principal để client không thể tùy ý đặt đơn dưới danh tính người khác.
+The code snippet illustrates how contracts are translated, not a full production implementation. Request DTOs need validation for the order line list, quantities, address, and size limits; the use case must enforce business rules even when invoked from a message consumer or job. `customerId` is taken from the principal so clients cannot arbitrarily place orders under someone else's identity.
 
-Hợp đồng HTTP và hợp đồng Application không nhất thiết giống nhau. HTTP có header, status code và định dạng JSON; Application nhận command/result diễn đạt mục tiêu nghiệp vụ. Sự tách biệt này giúp thay đổi API mà ít ảnh hưởng tới Domain và use case.
+The HTTP contract and Application contract do not have to be identical. HTTP has headers, status codes, and JSON formatting; Application receives commands/results expressing business intent. This separation allows API changes with minimal impact on Domain and use cases.
 
-## 7. Xác định thuộc tính chất lượng
+## 7. Identify quality attributes
 
-Yêu cầu chức năng cho biết hệ thống làm gì. **Thuộc tính chất lượng (quality attributes)** mô tả hệ thống cần vận hành tốt như thế nào trong một bối cảnh cụ thể. Những thuộc tính thường quan trọng với hệ thống đơn hàng gồm:
+Functional requirements state what the system does. **Quality attributes** describe how well the system must operate in a given context. Attributes typically important for an order system include:
 
-- **Performance:** thời gian phản hồi và throughput khi có tải.
-- **Availability:** khả năng phục vụ trong khoảng thời gian yêu cầu.
-- **Reliability:** khả năng hoàn thành đúng hành vi và phục hồi khi thành phần gặp lỗi.
-- **Consistency and integrity:** không tạo đơn trùng, không xác nhận giữ hàng vượt tồn kho, không báo thanh toán thành công khi chưa có xác nhận.
-- **Security and privacy:** bảo vệ dữ liệu khách hàng, đơn hàng và quyền thao tác.
-- **Scalability:** khả năng tăng tải theo số khách, đơn và sự kiện.
-- **Modifiability:** khả năng thay đổi chính sách giá, thanh toán hoặc vận chuyển với phạm vi ảnh hưởng kiểm soát được.
-- **Observability:** khả năng truy vết một đơn qua các bước và hệ thống tích hợp.
-- **Maintainability and testability:** khả năng hiểu, sửa và xác minh từng phần của hệ thống.
+- **Performance:** response time and throughput under load.
+- **Availability:** ability to serve during required operating hours.
+- **Reliability:** ability to complete behavior correctly and recover when components fail.
+- **Consistency and integrity:** no duplicate orders, no inventory reservations exceeding stock, no reporting payment success without confirmation.
+- **Security and privacy:** protect customer data, order data, and operational permissions.
+- **Scalability:** ability to scale load with customers, orders, and events.
+- **Modifiability:** ability to change pricing, payment, or shipping policies with a controlled blast radius.
+- **Observability:** ability to trace an order across steps and integrated systems.
+- **Maintainability and testability:** ability to understand, modify, and verify each part of the system.
 
-Không nên chỉ ghi “hệ thống phải nhanh, bảo mật, dễ mở rộng”. Các từ này chưa thể kiểm thử. Cần gắn mỗi thuộc tính với stimulus, bối cảnh, phản hồi mong đợi và thước đo.
+Do not simply write "the system must be fast, secure, and scalable." Those words are not testable. Each attribute should be tied to a stimulus, context, expected response, and measure.
 
-## 8. Viết quality attribute scenario có thể đo được
+## 8. Write measurable quality attribute scenarios
 
-Một quality attribute scenario thường có sáu phần:
+A quality attribute scenario typically has six parts:
 
-1. **Source:** ai hoặc thành phần nào tạo kích thích?
-2. **Stimulus:** sự kiện hoặc tải nào xảy ra?
-3. **Environment:** hệ thống đang ở điều kiện vận hành nào?
-4. **Artifact:** thành phần nào chịu tác động?
-5. **Response:** hệ thống cần phản ứng ra sao?
-6. **Response measure:** đo phản ứng bằng tiêu chí nào?
+1. **Source:** who or what component generates the stimulus?
+2. **Stimulus:** what event or load occurs?
+3. **Environment:** under what operating conditions is the system running?
+4. **Artifact:** which component is affected?
+5. **Response:** how should the system react?
+6. **Response measure:** by what criteria is the response measured?
 
-Ví dụ minh họa cho hệ thống đơn hàng:
+Illustrative examples for an order system:
 
-| Thuộc tính | Stimulus và môi trường | Phản hồi mong đợi / thước đo mẫu |
+| Attribute | Stimulus and environment | Expected response / sample measure |
 |---|---|---|
-| Performance | 500 request đọc trạng thái đơn mỗi giây trong giờ cao điểm, dữ liệu ở mức dự kiến | 95% request hoàn tất dưới 300 ms, 99% dưới 800 ms, đo tại API gateway |
-| Availability | Một instance ứng dụng bị dừng trong giờ hoạt động | Load balancer chuyển traffic sang instance khỏe; API đặt/tra cứu vẫn phục vụ theo SLO đã thống nhất |
-| Consistency | Hai khách hàng đồng thời đặt sản phẩm chỉ còn một đơn vị | Tối đa một yêu cầu giữ hàng được xác nhận thành công; số tồn không âm |
-| Reliability | Payment provider timeout sau khi nhận yêu cầu thu tiền | Hệ thống giữ trạng thái chưa xác định, tra cứu/reconcile theo transaction reference và không thu tiền lặp |
-| Security | Khách hàng A thử đọc đơn của khách hàng B | Request bị từ chối; không trả dữ liệu của đơn B; sự kiện truy cập bị ghi nhận theo chính sách |
-| Modifiability | Thêm nhà cung cấp thanh toán thứ hai | Có thể triển khai adapter mới mà không sửa quy tắc tính tổng tiền hoặc vòng đời đơn; kiểm thử hợp đồng gateway vẫn chạy |
-| Observability | Một đơn bị kẹt ở trạng thái chờ thanh toán | Có thể tìm toàn bộ log/trace liên quan bằng order ID/correlation ID và xác định bước cuối cùng |
+| Performance | 500 order-status read requests per second during peak hours, data at expected volume | 95% of requests complete under 300 ms, 99% under 800 ms, measured at API gateway |
+| Availability | One application instance stops during operating hours | Load balancer shifts traffic to healthy instances; order/lookup APIs continue serving per agreed SLO |
+| Consistency | Two customers concurrently order a product with only one unit left | At most one reservation request is confirmed successfully; stock count never goes negative |
+| Reliability | Payment provider times out after receiving a charge request | System retains an undetermined status, queries/reconciles by transaction reference, and does not double-charge |
+| Security | Customer A attempts to read Customer B's order | Request is rejected; none of Order B's data is returned; access event is logged per policy |
+| Modifiability | Add a second payment provider | New adapter can be implemented without modifying total-calculation rules or order lifecycle; gateway contract tests still pass |
+| Observability | An order gets stuck in awaiting-payment status | All related logs/traces can be found by order ID/correlation ID and the last step can be identified |
 
-Các con số như 500 request/giây hay 300 ms chỉ là ví dụ để minh họa cách viết measurable scenario. Nhóm cần lấy baseline, dự báo tải, ngân sách vận hành và kỳ vọng người dùng để thống nhất mục tiêu thật. Cần nói rõ đo ở đâu, loại request nào, kích thước dữ liệu và tỷ lệ lỗi cho phép.
+Numbers like 500 requests/second or 300 ms are only examples to illustrate writing measurable scenarios. The team needs baselines, load forecasts, operational budgets, and user expectations to agree on real targets. Always specify where measurements are taken, request types, data sizes, and acceptable error rates.
 
-## 9. Phân biệt tính nhất quán nghiệp vụ và giao dịch kỹ thuật
+## 9. Distinguish business consistency from technical transactions
 
-Hệ thống đơn hàng thường phối hợp database, inventory service và payment provider. Một giao dịch `@Transactional` của Spring/JPA chỉ quản lý transaction trong phạm vi transaction manager tương ứng, thường là một database. Nó không tự động làm cho lời gọi HTTP tới payment provider hoặc inventory service trở thành một phần của cùng transaction ACID.
+An order system typically coordinates a database, inventory service, and payment provider. A Spring/JPA `@Transactional` only manages a transaction within the scope of its corresponding transaction manager, usually a single database. It does not automatically make HTTP calls to a payment provider or inventory service part of the same ACID transaction.
 
-Ví dụ, không nên giả định đoạn sau có thể rollback cả database lẫn khoản tiền đã thu:
+For example, do not assume the following snippet can roll back both the database and a collected charge:
 
 ```java
 @Transactional
 public void placeOrder(PlaceOrderCommand command) {
     Order order = createAndSaveOrder(command);
-    paymentClient.charge(order); // Hệ thống bên ngoài
-    inventoryClient.reserve(order); // Hệ thống bên ngoài
+    paymentClient.charge(order); // External system
+    inventoryClient.reserve(order); // External system
 }
 ```
 
-Nếu payment provider đã thu tiền rồi database rollback, khoản tiền không tự hoàn lại. Nếu inventory đã giữ hàng rồi request thanh toán thất bại, hệ thống cần giải phóng giữ hàng theo quy trình bù. Timeout cũng không chứng minh thao tác bên ngoài đã thất bại; cần truy vấn trạng thái hoặc xử lý callback.
+If the payment provider already charged the customer and then the database rolls back, the money is not automatically refunded. If inventory already reserved stock and the payment request fails, the system must release the reservation via a compensating workflow. A timeout also does not prove the external operation failed; you need to query status or handle callbacks.
 
-Một thiết kế thường gặp là:
+A common design is:
 
-1. Trong transaction database cục bộ, ghi đơn ở trạng thái chờ và ghi một outbox event.
-2. Sau commit, worker gửi yêu cầu giữ hàng/thanh toán hoặc phát sự kiện.
-3. Ghi nhận kết quả thành công/thất bại bằng một transaction mới.
-4. Nếu một bước thất bại sau khi bước trước đã thành công, chạy hành động bù phù hợp, ví dụ giải phóng hàng hoặc yêu cầu hoàn tiền.
-5. Dùng idempotency key và transaction reference để retry an toàn, tránh tạo tác động trùng.
+1. Within a local database transaction, write the order in a pending status and write an outbox event.
+2. After commit, a worker sends inventory reservation/payment requests or publishes events.
+3. Record success/failure outcomes in a new transaction.
+4. If a step fails after an earlier step succeeded, run the appropriate compensating action, such as releasing inventory or requesting a refund.
+5. Use idempotency keys and transaction references to retry safely without creating duplicate effects.
 
-Đây là một workflow bất đồng bộ hoặc saga ở mức khái quát. Không phải hệ thống nào cũng cần saga; nếu phạm vi chỉ có một database và không có tích hợp phân tán, transaction cục bộ có thể đủ. Hãy chọn dựa trên ranh giới nhất quán thực tế.
+This is an asynchronous workflow or saga at a high level. Not every system needs a saga; if the scope is a single database with no distributed integrations, a local transaction may suffice. Choose based on actual consistency boundaries.
 
-## 10. Truy vết yêu cầu tới use case và quyết định kiến trúc
+## 10. Trace requirements to use cases and architectural decisions
 
-Một yêu cầu chỉ hữu ích khi có thể liên kết với cách triển khai và kiểm thử. Bảng truy vết mẫu:
+A requirement is only useful when it can be linked to implementation and testing. Sample traceability matrix:
 
-| Yêu cầu | Use case | Thuộc tính chất lượng liên quan | Hướng thiết kế/kiểm thử |
+| Requirement | Use case | Related quality attributes | Design/testing direction |
 |---|---|---|---|
-| FR-01 Tạo đơn | UC-01 Đặt hàng | Performance, integrity, reliability | API/Application use case; test tạo đơn và snapshot giá |
-| FR-02 Giữ hàng | UC-01 Đặt hàng, UC-02 Hủy đơn | Consistency, concurrency | Inventory contract; test cạnh tranh và không oversell |
-| FR-03 Thanh toán | UC-01 Đặt hàng | Reliability, security, observability | Payment port/adapter; idempotency, timeout và reconciliation test |
-| FR-04 Tra cứu đơn | UC-03 Xem đơn | Performance, privacy | Read API/projection; test phân quyền và p95 latency |
-| FR-05 Hủy đơn | UC-02 Hủy đơn | Consistency, modifiability | Domain state transition; test điều kiện hủy và hành động bù |
-| FR-07 Lịch sử trạng thái | UC-01/02 và xử lý kho | Auditability, observability | Order history/event; test lịch sử không mất dấu |
+| FR-01 Create order | UC-01 Place Order | Performance, integrity, reliability | API/Application use case; test order creation and price snapshots |
+| FR-02 Reserve inventory | UC-01 Place Order, UC-02 Cancel Order | Consistency, concurrency | Inventory contract; concurrency and no-oversell tests |
+| FR-03 Payment | UC-01 Place Order | Reliability, security, observability | Payment port/adapter; idempotency, timeout, and reconciliation tests |
+| FR-04 Look up order | UC-03 View Order | Performance, privacy | Read API/projection; authorization and p95 latency tests |
+| FR-05 Cancel order | UC-02 Cancel Order | Consistency, modifiability | Domain state transition; cancellation condition and compensation tests |
+| FR-07 Status history | UC-01/02 and warehouse processing | Auditability, observability | Order history/events; test no lost history |
 
-Truy vết giúp tránh tình trạng chọn công nghệ vì xu hướng mà không biết nó giải quyết yêu cầu nào. Ví dụ, event-driven architecture chỉ có lý do khi các thuộc tính như tách rời tích hợp, khả năng phục hồi hoặc xử lý bất đồng bộ thực sự cần thiết và nhóm chấp nhận chi phí vận hành tương ứng.
+Traceability helps avoid choosing technologies because of trends without knowing which requirement they solve. For example, event-driven architecture is only justified when attributes such as integration decoupling, resilience, or asynchronous processing are genuinely needed and the team accepts the corresponding operational cost.
 
-## 11. Ưu tiên và quản lý yêu cầu thay đổi
+## 11. Prioritize and manage changing requirements
 
-Không phải yêu cầu nào cũng cần triển khai ngay. Có thể dùng MoSCoW để trao đổi mức ưu tiên:
+Not every requirement needs to be implemented immediately. You can use MoSCoW to discuss priority levels:
 
-- **Must have:** tạo đơn, kiểm tra điều kiện cơ bản, ghi nhận trạng thái và bảo vệ quyền truy cập.
-- **Should have:** lịch sử trạng thái, idempotency cho thao tác tạo đơn, công cụ hỗ trợ nhân viên.
-- **Could have:** gợi ý thời gian giao, báo cáo nâng cao hoặc tích hợp thêm kênh bán hàng.
-- **Won't have now:** các chức năng đã xác định là ngoài phạm vi của phiên bản hiện tại.
+- **Must have:** order creation, basic condition checks, status recording, and access protection.
+- **Should have:** status history, idempotency for order creation, staff support tools.
+- **Could have:** delivery time estimates, advanced reporting, or additional sales channel integrations.
+- **Won't have now:** features identified as out of scope for the current release.
 
-Ưu tiên cần được xác nhận với stakeholder. Một yêu cầu bảo mật hoặc toàn vẹn dữ liệu có thể là Must have dù không phải chức năng người dùng nhìn thấy.
+Priorities must be confirmed with stakeholders. A security or data integrity requirement may be a Must have even though it is not a user-visible feature.
 
-Khi yêu cầu thay đổi, hãy cập nhật cả use case, quy tắc, quality scenario, hợp đồng API và kiểm thử liên quan. Ví dụ, cho phép hủy sau khi đóng gói có thể tác động đến workflow kho, giữ hàng, thanh toán và hoàn tiền; đây không chỉ là thêm một điều kiện `if` trong controller.
+When requirements change, update the related use cases, rules, quality scenarios, API contracts, and tests. For instance, allowing cancellation after packing can affect warehouse workflows, inventory reservations, payments, and refunds; it is not merely adding an `if` condition in a controller.
 
-## 12. Từ yêu cầu đến các tầng kiến trúc
+## 12. From requirements to architectural layers
 
-Yêu cầu và use case giúp xác định trách nhiệm của từng tầng:
+Requirements and use cases help define the responsibilities of each layer:
 
 ```mermaid
 flowchart TD
@@ -363,36 +363,36 @@ flowchart TD
     I --> EXT[External systems]
 ```
 
-- Presentation xử lý hợp đồng giao tiếp và danh tính người gọi.
-- Application tổ chức trình tự của use case, transaction cục bộ và phối hợp các port.
-- Domain bảo vệ bất biến, chính sách và chuyển trạng thái hợp lệ.
-- Infrastructure hiện thực lưu trữ và tích hợp kỹ thuật.
+- Presentation handles communication contracts and caller identity.
+- Application orchestrates use case sequences, local transactions, and ports.
+- Domain protects invariants, policies, and valid state transitions.
+- Infrastructure implements storage and technical integrations.
 
-Không phải mọi hệ thống đơn hàng đều cần một domain model lớn hoặc một số tầng cố định. Nếu nghiệp vụ đơn giản, có thể dùng cấu trúc gọn hơn. Nếu quy tắc và tích hợp phức tạp, ranh giới rõ giúp kiểm thử và thay đổi an toàn hơn. Số tầng nên phản ánh nhu cầu thực tế, không phải mục tiêu tự thân.
+Not every order system needs a large domain model or a fixed number of layers. If the business logic is simple, a leaner structure can be used. If rules and integrations are complex, clear boundaries make testing and change safer. The number of layers should reflect actual needs, not be a goal in itself.
 
-## 13. Checklist xác định yêu cầu cho hệ thống đơn hàng
+## 13. Requirements checklist for an order system
 
-Trước khi bắt đầu thiết kế chi tiết, hãy kiểm tra:
+Before starting detailed design, check:
 
-1. Đã xác định actor, stakeholder và mục tiêu của từng bên chưa?
-2. Phạm vi hệ thống và trách nhiệm của catalog, inventory, payment, delivery đã rõ chưa?
-3. Yêu cầu chức năng có ID, điều kiện và tiêu chí nghiệm thu kiểm chứng được chưa?
-4. Các trạng thái đơn, chuyển tiếp hợp lệ và điều kiện hủy đã được thống nhất chưa?
-5. Use case có actor, trigger, tiền điều kiện, luồng chính, ngoại lệ và hậu điều kiện chưa?
-6. Các quyết định về snapshot giá, giữ hàng, thanh toán, hoàn tiền và request lặp đã rõ chưa?
-7. Quality attributes có scenario đo được, có bối cảnh tải và điểm đo cụ thể chưa?
-8. Các mục tiêu hiệu năng/availability có được xác nhận dựa trên nhu cầu và khả năng vận hành không?
-9. Ranh giới transaction cục bộ và các bước tích hợp phân tán có được phân biệt rõ không?
-10. Yêu cầu đã được truy vết tới use case, quyết định kiến trúc và kiểm thử chưa?
+1. Are actors, stakeholders, and each party's goals identified?
+2. Are system scope and responsibilities of catalog, inventory, payment, and delivery clear?
+3. Do functional requirements have IDs, conditions, and verifiable acceptance criteria?
+4. Are order statuses, valid transitions, and cancellation conditions agreed upon?
+5. Do use cases have actors, triggers, preconditions, main flows, exceptions, and postconditions?
+6. Are decisions about price snapshots, inventory reservation, payment, refunds, and duplicate requests clear?
+7. Do quality attributes have measurable scenarios with load context and specific measurement points?
+8. Are performance/availability targets confirmed based on needs and operational capability?
+9. Are local transaction boundaries and distributed integration steps clearly distinguished?
+10. Are requirements traced to use cases, architectural decisions, and tests?
 
-Nếu còn câu hỏi quan trọng chưa được trả lời, hãy ghi lại thành giả định hoặc quyết định cần stakeholder xác nhận. Đừng biến giả định thành quy tắc hệ thống một cách âm thầm. Một bộ yêu cầu tốt giúp nhóm biết phải xây dựng gì, kiểm chứng thành công ra sao và kiến trúc cần bảo vệ những thuộc tính nào.
+If important questions remain unanswered, record them as assumptions or decisions requiring stakeholder confirmation. Do not silently turn assumptions into system rules. A solid set of requirements helps the team know what to build, how to verify success, and which attributes the architecture must protect.
 
-## Ghi nhớ
+## Key takeaways
 
-- Bắt đầu từ stakeholder, mục tiêu và phạm vi; xác định rõ hệ thống đơn hàng sở hữu dữ liệu/nghiệp vụ nào và tích hợp với hệ thống nào.
-- Yêu cầu chức năng mô tả hành vi; quy tắc nghiệp vụ xác định điều kiện và chuyển trạng thái; use case mô tả luồng chính, ngoại lệ và kết quả.
-- Thuộc tính chất lượng như performance, availability, consistency, security và modifiability cần được mô tả bằng scenario có bối cảnh và thước đo.
-- Các mục tiêu số trong ví dụ chỉ là giả định ban đầu; phải được xác nhận bằng nhu cầu, baseline và khả năng vận hành.
-- `@Transactional` thường bảo vệ transaction của database cục bộ; nó không tự tạo atomicity với payment provider hoặc inventory service.
-- Dùng idempotency, outbox, reconciliation và hành động bù khi workflow đi qua nhiều hệ thống và cần phục hồi an toàn.
-- Truy vết yêu cầu tới use case, quyết định kiến trúc và test giúp giữ thiết kế bám sát nhu cầu thực tế.
+- Start from stakeholders, goals, and scope; clearly identify which data/business logic the order system owns and which systems it integrates with.
+- Functional requirements describe behavior; business rules define conditions and state transitions; use cases describe main flows, exceptions, and outcomes.
+- Quality attributes such as performance, availability, consistency, security, and modifiability should be described using scenarios with context and metrics.
+- Numeric targets in examples are only initial assumptions; they must be confirmed against needs, baselines, and operational capacity.
+- `@Transactional` typically protects a local database transaction; it does not automatically provide atomicity with a payment provider or inventory service.
+- Use idempotency, outbox, reconciliation, and compensating actions when workflows span multiple systems and require safe recovery.
+- Tracing requirements to use cases, architectural decisions, and tests keeps design aligned with real needs.

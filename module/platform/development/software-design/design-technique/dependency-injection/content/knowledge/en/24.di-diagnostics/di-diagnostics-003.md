@@ -1,17 +1,17 @@
-# Đối tượng được tạo trực tiếp nên không có phụ thuộc do container cung cấp
+# Directly Instantiated Objects Lack Container-Provided Dependencies
 
-Một trong những lỗi khó hiểu khi mới dùng **Dependency Injection (DI)** là: một lớp đã khai báo dependency qua annotation hoặc callback của framework, nhưng lúc chạy dependency vẫn **`null`**, phương thức khởi tạo không được gọi, hoặc các hành vi như transaction, caching và authorization không có tác dụng. Nguyên nhân rất thường gặp là **đối tượng đang được sử dụng đã được tạo bằng `new` ở một nơi khác, không phải instance mà DI container đã tạo và cấu hình**.
+One of the most puzzling bugs when starting out with **Dependency Injection (DI)** is when a class declares a dependency via framework annotations or callbacks, yet at runtime the dependency remains **`null`**, initialization methods are never invoked, or behaviors like transactions, caching, and authorization have no effect. A very common cause is that **the object being used was created with `new` elsewhere, rather than being the instance created and configured by the DI container**.
 
-Lỗi này không có nghĩa **mọi lệnh `new` đều sai**. Với Java thuần, composition root vẫn có thể gọi constructor và truyền đầy đủ dependency một cách hợp lệ. Vấn đề là **trông chờ container tự inject, khởi tạo, áp dụng proxy hoặc dọn dẹp cho một object mà container không sở hữu và không tham gia tạo/cấu hình**.
+This error does not mean **every `new` statement is wrong**. In plain Java, a composition root can validly call constructors and pass complete dependencies. The problem is **expecting the container to automatically inject, initialize, apply proxies to, or clean up an object that the container does not own and never participated in creating/configuring**.
 
-Bài thuộc chương **Chẩn đoán DI** trong module **Dependency Injection**. Ta sẽ xác định đúng instance đang chạy, phân biệt container-managed với manually constructed, sửa lỗi bằng **constructor injection** và **composition root**, tìm nguyên nhân sâu hơn liên quan đến scope/proxy/lifecycle, rồi thực hành Java 17 thuần trước khi mở rộng sang DI container.
+This lesson belongs to the **DI Diagnostics** chapter in the **Dependency Injection** module. We will pinpoint the exact running instance, distinguish container-managed from manually constructed objects, fix the bug using **constructor injection** and a **composition root**, uncover deeper causes related to scope/proxy/lifecycle, and then practice in plain Java 17 before extending to a DI container.
 
-## 1. Triệu chứng: có khai báo injection nhưng dependency vẫn thiếu
+## 1. Symptom: Injection Is Declared, Yet the Dependency Is Still Missing
 
-Giả sử một ứng dụng dùng Spring có lớp:
+Suppose a Spring application has the class:
 
 ~~~java
-// Ví dụ cú pháp Spring, KHÔNG thuộc chương trình Java thuần ở mục 7.
+// Spring syntax example, NOT part of the plain Java program in section 7.
 @Component
 class ReminderService {
     @Autowired
@@ -23,62 +23,62 @@ class ReminderService {
 }
 ~~~
 
-Nếu một controller hoặc helper viết:
+If a controller or helper writes:
 
 ~~~java
 ReminderService reminder = new ReminderService();
 reminder.remind("C-100");
 ~~~
 
-thì đối tượng `reminder` được tạo trực tiếp theo quy tắc Java: constructor chạy, các trường nhận giá trị mặc định của JVM, sau đó method được gọi. Annotation `@Component` và `@Autowired` **không tự khiến JVM tìm bean và gán trường**. Với cơ chế tiêm trường thông thường của Spring, việc inject diễn ra khi Spring tham gia quản lý instance. `gateway` ở object tạo trực tiếp sẽ vẫn `null` nếu không có mã nào khác gán nó.
+then `reminder` is created directly by Java's rules: the constructor runs, fields get JVM default values, and then the method is called. The `@Component` and `@Autowired` annotations **do not make the JVM automatically look up beans and assign fields**. With Spring's standard field injection mechanism, injection occurs when Spring participates in managing the instance. `gateway` on the directly created object will remain `null` unless other code assigns it.
 
-Vì thế, lời gọi `gateway.deliver(...)` có thể ném `NullPointerException`, trong khi cùng một lớp đó được container cung cấp ở nơi khác lại hoạt động bình thường.
+Consequently, calling `gateway.deliver(...)` can throw a `NullPointerException`, even while the very same class supplied by the container elsewhere works normally.
 
-### Các triệu chứng có thể xuất hiện cùng nhau
+### Symptoms That May Appear Together
 
-| Triệu chứng | Giả thuyết cần kiểm tra | Điều chưa thể kết luận ngay |
+| Symptom | Hypothesis to Check | What Cannot Be Concluded Immediately |
 | --- | --- | --- |
-| Trường `@Autowired` bằng `null` | Object được `new` trực tiếp, bean không được quản lý, hoặc injection chưa thực hiện | Chỉ thấy `null` chưa đủ chứng minh nguyên nhân; cũng có thể sai registration/qualifier |
-| Giá trị `@Value` không được gán | Object không đi qua bước xử lý cấu hình của container | Không có nghĩa biến môi trường chắc chắn thiếu |
-| Callback `@PostConstruct` không chạy | Instance không trải qua lifecycle init của framework | Có thể callback bị cấu hình sai hoặc context chưa hoàn tất |
-| `@Transactional` không có hiệu lực | Lời gọi không đi qua proxy/advice thích hợp | Cũng có thể do self-invocation hoặc cấu hình transaction |
-| `@Async` chạy đồng bộ hoặc `@Cacheable` không cache | Invocation không được intercept theo cơ chế đang dùng | Cần kiểm tra cả cấu hình AOP, pointcut và loại proxy |
-| `@PreDestroy` không được gọi khi tắt context | Resource có thể nằm ngoài ownership của context | Không nên suy rằng mọi object bắt buộc được container tự đóng |
-| Hai nơi nhìn thấy hai trạng thái khác nhau | Một nơi nhận managed bean, nơi khác tự tạo instance mới | Cũng có thể là hai scope/context khác nhau được cấu hình có chủ đích |
+| `@Autowired` field is `null` | Object was created directly with `new`, bean is unmanaged, or injection has not run | Seeing `null` alone does not prove the cause; registration/qualifier could also be wrong |
+| `@Value` value is not populated | Object did not pass through the container's configuration processing step | Does not mean the environment variable is necessarily missing |
+| `@PostConstruct` callback does not run | Instance did not go through framework lifecycle init | Callback may be misconfigured or context has not completed |
+| `@Transactional` has no effect | Call does not go through an appropriate proxy/advice | Could also be self-invocation or transaction configuration |
+| `@Async` runs synchronously or `@Cacheable` does not cache | Invocation is not intercepted under the mechanism in use | Must also inspect AOP config, pointcut, and proxy type |
+| `@PreDestroy` is not called on context shutdown | Resource may lie outside context ownership | Should not assume every object must be closed automatically by the container |
+| Two places observe two different states | One place receives a managed bean, another creates a new instance itself | Could also be two distinct scopes/contexts configured intentionally |
 
-**Nguyên tắc chẩn đoán:** kiểm tra **đúng object mà consumer đang dùng**. Việc tìm thấy một bean đúng kiểu trong container không chứng minh caller đang giữ **cùng instance** hoặc đi qua đúng proxy.
+**Diagnostic rule:** inspect **the exact object the consumer is using**. Finding a bean of the right type in the container does not prove the caller holds **the same instance** or goes through the right proxy.
 
-## 2. Vì sao container không thể tự xử lý mọi object được tạo bằng new?
+## 2. Why Can't the Container Process Every Object Created with `new`?
 
-JVM không tự biết có một DI container đang hoạt động. Khi code gọi `new ReminderService()`, Java tạo object theo constructor và field initialization của lớp. Những cơ chế như field injection, setter injection do framework điều phối, lifecycle callback hoặc proxy weaving **đều cần một bước xử lý bổ sung** tùy framework.
+The JVM does not inherently know that a DI container is running. When code executes `new ReminderService()`, Java creates the object using the class's constructor and field initializers. Mechanisms such as framework-orchestrated field injection, setter injection, lifecycle callbacks, or proxy weaving **all require an additional processing step** depending on the framework.
 
-So sánh hai luồng:
+Compare the two flows:
 
 ~~~mermaid
 flowchart TD
-    subgraph Manual["Tạo trực tiếp ngoài container"]
-        CallerA["Consumer"] -->|"new ReminderService()"| Raw["Object được tạo trực tiếp"]
-        Raw --> Missing["Không tự có field injection / lifecycle / proxy của container"]
+    subgraph Manual["Created directly outside container"]
+        CallerA["Consumer"] -->|"new ReminderService()"| Raw["Directly created object"]
+        Raw --> Missing["No automatic container field injection / lifecycle / proxy"]
     end
-    subgraph Managed["Lấy instance do container quản lý"]
+    subgraph Managed["Obtaining a container-managed instance"]
         Root["Composition root / registration"] --> Container["DI container"]
-        Container --> Create["Tạo hoặc nhận bean theo hợp đồng"]
-        Create --> Inject["Resolve và inject dependency"]
-        Inject --> Init["Khởi tạo, áp dụng cơ chế lifecycle"]
-        Init --> MaybeProxy["Có thể tạo proxy/interceptor"]
-        MaybeProxy --> CallerB["Consumer nhận managed reference"]
+        Container --> Create["Create or retrieve bean per contract"]
+        Create --> Inject["Resolve and inject dependencies"]
+        Inject --> Init["Initialize, apply lifecycle mechanisms"]
+        Init --> MaybeProxy["May create proxy/interceptor"]
+        MaybeProxy --> CallerB["Consumer receives managed reference"]
     end
 ~~~
 
-Đối tượng do `new` tạo không có một “sợi dây thần kỳ” kết nối với container chỉ vì **class của nó có annotation**. Container cần được yêu cầu tạo bean, được cấu hình quản lý instance trả về từ factory, hoặc được chỉ thị xử lý một instance hiện có qua API chuyên biệt mà framework cung cấp.
+An object created by `new` has no "magic wire" connecting it to the container simply because **its class carries annotations**. The container must be asked to instantiate the bean, configured to manage an instance returned from a factory, or instructed to process an existing instance through a specialized API provided by the framework.
 
-**Phạm vi khẳng định:** mỗi framework định nghĩa chính xác giai đoạn nào và callback nào chạy. Ví dụ, Spring có thể quản lý object **được trả về từ phương thức `@Bean`**, dù bên trong phương thức đó code dùng `new`. Điều quan trọng là **object được đăng ký và xử lý qua container**, không phải việc file nguồn có chứa từ khóa `new` hay không.
+**Scope of claim:** each framework defines precisely which phases and callbacks execute. For example, Spring can manage an object **returned from a `@Bean` method**, even though the code inside that method uses `new`. What matters is that **the object is registered and processed through the container**, not whether the source file contains the `new` keyword.
 
-### Tại sao lỗi thường lộ ở request đầu chứ không ngay bootstrap?
+### Why Does the Error Often Surface on the First Request Rather Than at Bootstrap?
 
-Với field injection, constructor không đòi dependency ở tham số. Do đó, `new ReminderService()` vẫn biên dịch và tạo instance thành công. Lỗi có thể chỉ phát sinh khi request đầu tiên đi qua một method cần `gateway`.
+With field injection, the constructor does not demand dependencies in its parameters. Thus, `new ReminderService()` still compiles and creates an instance successfully. The error may only arise when the first request passes through a method needing `gateway`.
 
-Với constructor injection tường minh:
+With explicit constructor injection:
 
 ~~~java
 final class ReminderService {
@@ -90,47 +90,47 @@ final class ReminderService {
 }
 ~~~
 
-một lời gọi thiếu tham số **không thể biên dịch** nếu chỉ có constructor này. Lời gọi cố ý truyền `null` được chặn **ngay lúc khởi tạo**. Đây là một trong những lợi ích chẩn đoán quan trọng của constructor injection: **dependency bắt buộc được khai báo trong chữ ký**, thay vì chỉ được phát hiện muộn trong thân method.
+a call omitting the argument **cannot compile** if only this constructor exists. Deliberately passing `null` is blocked **right at instantiation**. This is one of the major diagnostic benefits of constructor injection: **mandatory dependencies are declared in the signature**, rather than being discovered late inside a method body.
 
-## 3. Phân biệt direct construction đúng và direct construction sai
+## 3. Distinguishing Valid Direct Construction from Invalid Direct Construction
 
-Không nên áp dụng quy tắc “trong dự án dùng Spring thì tuyệt đối không được `new`”.
+Do not apply a rule like "in a Spring project, `new` is strictly forbidden."
 
-| Trường hợp | Có vấn đề về DI không? | Lý do |
+| Case | Is There a DI Issue? | Reason |
 | --- | --- | --- |
-| Composition root viết `new ReminderService(gateway)` với dependency đầy đủ | **Không nhất thiết** | Đây là **manual DI** hợp lệ; root chịu trách nhiệm wiring và lifecycle |
-| Logic nghiệp vụ viết `new ReminderService()` rồi trông đợi `@Autowired` được xử lý | **Có khả năng cao** | Object chưa đi qua injection/lifecycle của container |
-| Tạo `new Order(id, quantity)` hoặc một `ArrayList` trong method | **Thông thường không** | Value object/collection không cần là managed dependency |
-| Một phương thức `@Bean` trả về `new Client(settings)` | **Có thể hợp lệ** | Container quản lý instance được factory trả về theo hợp đồng registration |
-| Một bean managed tự `new Helper()` nội bộ chỉ để tính toán thuần | **Thông thường không** | Helper không cần container nếu không có managed behavior |
-| Một bean managed tự `new TransactionalWorker()` rồi gọi method gắn transaction advice | **Đáng nghi** | Worker được tạo ngoài container, lời gọi có thể bỏ qua proxy |
-| Gọi `container.getBean(Service.class)` ở composition root | **Có thể hợp lệ** | Đây là trách nhiệm resolve ở điểm lắp ghép |
-| Gọi `container.getBean(...)` rải rác trong business method | **Nên tránh** | Dễ chuyển sang Service Locator và che giấu dependency |
+| Composition root writes `new ReminderService(gateway)` with full dependencies | **Not necessarily** | This is valid **manual DI**; the root is responsible for wiring and lifecycle |
+| Business logic writes `new ReminderService()` and expects `@Autowired` to work | **Highly likely** | Object has not gone through container injection/lifecycle |
+| Creating `new Order(id, quantity)` or an `ArrayList` inside a method | **Usually not** | Value objects/collections do not need to be managed dependencies |
+| A `@Bean` method returns `new Client(settings)` | **Can be valid** | The container manages the instance returned by the factory per registration contract |
+| A managed bean internally calls `new Helper()` solely for pure computation | **Usually not** | A helper needs no container if it has no managed behavior |
+| A managed bean calls `new TransactionalWorker()` and invokes a transaction-annotated method | **Suspicious** | The worker is created outside the container; the call may bypass the proxy |
+| Calling `container.getBean(Service.class)` at the composition root | **Can be valid** | Resolution is the assembly point's responsibility |
+| Calling `container.getBean(...)` scattered across business methods | **Should be avoided** | Easily degrades into Service Locator and hides dependencies |
 
-Điều cần bảo vệ là **ranh giới trách nhiệm**:
+What must be protected is the **boundary of responsibilities**:
 
-- **Composition root** được quyền chọn implementation, tạo object và quản lý ownership.
-- **Service nghiệp vụ** nên nhận dependency đã chọn qua constructor, sử dụng chúng theo hợp đồng và không tự đi tìm một container toàn cục.
-- **DI container** có thể hỗ trợ binding, scope, injection, init và teardown **cho những object mà nó quản lý**, không phải mọi object cùng class trong JVM.
+- **The composition root** has the right to choose implementations, instantiate objects, and manage ownership.
+- **Business services** should receive chosen dependencies via constructors, use them by contract, and avoid looking up a global container themselves.
+- **The DI container** can assist with binding, scope, injection, init, and teardown **for objects it manages**, not every object of the same class in the JVM.
 
-## 4. Quy trình chẩn đoán từng bước
+## 4. Step-by-Step Diagnostic Process
 
-Khi gặp lỗi “`@Autowired` vẫn null” hoặc “annotation AOP không chạy”, đừng vội thêm annotation mới. Hãy lần theo **đường tạo và đường sử dụng instance**.
+When seeing "`@Autowired` is still null" or "AOP annotation is not running", do not rush to add more annotations. Trace **the creation path and usage path of the instance**.
 
-### Bước 1 — Xác định caller đang dùng reference nào
+### Step 1 — Identify Which Reference the Caller Uses
 
-Bắt đầu ở dòng gây lỗi hoặc nơi policy không được áp dụng. Ghi nhận:
+Start at the failing line or where the policy is not applied. Record:
 
-- Kiểu của biến mà consumer nhận.
-- Instance đó đến từ tham số constructor, factory, container hay `new` trực tiếp?
-- Có một wrapper/decorator/proxy ở giữa không?
-- Một object mới có được tạo ngay trước lời gọi hay không?
+- The type of the variable received by the consumer.
+- Did that instance come from a constructor parameter, factory, container, or direct `new`?
+- Is there a wrapper/decorator/proxy in between?
+- Is a new object being created right before the call?
 
-Khi debug, có thể tạm log `System.identityHashCode(instance)` cùng loại/nguồn tạo để hỗ trợ theo dấu, nhưng **identity hash code không bảo đảm duy nhất**. Muốn biết hai reference có trỏ đúng cùng object không, dùng **`==`** trong mã chẩn đoán/test thích hợp.
+During debugging, you can temporarily log `System.identityHashCode(instance)` alongside its type/creation source to help trace it, though **identity hash codes are not guaranteed unique**. To know whether two references point to the exact same object, use **`==`** in appropriate diagnostic/test code.
 
-### Bước 2 — Truy dấu nơi object được tạo
+### Step 2 — Trace Where the Object Is Created
 
-Tìm những đường tạo trực tiếp như:
+Search for direct creation paths such as:
 
 ~~~java
 new ReminderService();
@@ -139,68 +139,68 @@ factory.createReminderService();
 ReflectionFactory.instantiate(ReminderService.class);
 ~~~
 
-Không chỉ tìm `new`. Một factory, serializer, test fixture, builder hoặc API reflection cũng có thể tạo instance bên ngoài container. Cần mở implementation của factory/đường tạo liên quan và xác minh **kết quả được container quản lý hay không**.
+Do not search only for `new`. A factory, serializer, test fixture, builder, or reflection API can also create instances outside the container. Open the relevant factory/creation implementation and verify **whether the result is managed by the container**.
 
-Trong bước này, hãy phân biệt **factory do container gọi và trả về managed bean** với **factory được business code gọi để tạo object ngoài quản lý**. Cùng một lệnh `new` bên trong factory có thể dẫn đến ownership khác nhau tùy cách instance được đăng ký.
+In this step, distinguish **a factory invoked by the container returning a managed bean** from **a factory invoked by business code creating an unmanaged object**. The same `new` statement inside a factory can result in different ownership depending on how the instance is registered.
 
-### Bước 3 — Xác minh bean có được đăng ký trong đúng context không
+### Step 3 — Verify the Bean Is Registered in the Right Context
 
-Nếu mong container cấp dependency, hãy kiểm tra:
+If you expect the container to supply the dependency, check:
 
-- Class hoặc factory có được khai báo trong phạm vi scan/registration không?
-- Profile, điều kiện cấu hình, qualifier hoặc tên bean có khớp không?
-- Có nhiều bean cùng abstraction khiến container không biết chọn cái nào không?
-- Có nhiều application context hoặc test context, mỗi context giữ instance riêng không?
-- Bean có bị loại khỏi context bởi điều kiện môi trường không?
+- Is the class or factory declared within the scan/registration scope?
+- Do profiles, configuration conditions, qualifiers, or bean names match?
+- Are there multiple beans for the same abstraction, making the container unable to pick one?
+- Are there multiple application contexts or test contexts, each holding its own instances?
+- Was the bean excluded from the context by an environment condition?
 
-**Lưu ý:** tìm được bean trong context là điều kiện cần nhưng **chưa đủ**. Consumer vẫn có thể sử dụng một object khác do chính nó tạo bằng `new`.
+**Note:** finding a bean in the context is necessary but **not sufficient**. The consumer could still be using a different object it created itself with `new`.
 
-### Bước 4 — Kiểm tra đường inject và lifecycle thực tế
+### Step 4 — Inspect the Actual Injection Path and Lifecycle
 
-Nếu container đúng là owner của instance, kiểm tra tiếp:
+If the container truly owns the instance, check further:
 
-- Dependency được truyền bằng constructor, field hay setter?
-- Có bean post-processor/lifecycle integration tương ứng không?
-- Object có bị sử dụng trước khi bước initialization cần thiết hoàn tất không?
-- Có code ghi đè field đã inject hoặc tự đổi reference không?
-- Bean có proxy không và caller có đi **qua proxy** không?
+- Is the dependency passed via constructor, field, or setter?
+- Is the corresponding bean post-processor/lifecycle integration present?
+- Is the object used before the required initialization step finishes?
+- Does any code overwrite the injected field or replace the reference?
+- Does the bean have a proxy, and does the caller go **through the proxy**?
 
-Với Spring proxy-based AOP, lời gọi nội bộ `this.someMethod()` trên target thường **bỏ qua interceptor**. Vì thế, một bean đã được Spring quản lý vẫn có thể gặp lỗi **self-invocation**, khác với lỗi object được `new` trực tiếp. Đừng nhầm hai nguyên nhân.
+With Spring proxy-based AOP, an internal `this.someMethod()` call on the target usually **bypasses interceptors**. Thus, an already Spring-managed bean can still suffer from **self-invocation**, which differs from an object created directly with `new`. Do not confuse the two causes.
 
-### Bước 5 — Kiểm tra scope và object identity
+### Step 5 — Check Scope and Object Identity
 
-Một service singleton-scoped nhận dependency request-scoped cần có cơ chế đúng scope (tham số phương thức, scoped provider/proxy được framework hỗ trợ...). Nếu consumer tự tạo object riêng, nó có thể giữ instance khác, không đồng bộ với bean trong container.
+A singleton-scoped service receiving a request-scoped dependency needs a scope-appropriate mechanism (method parameters, framework-supported scoped provider/proxy, etc.). If a consumer creates its own object, it may hold a different instance, out of sync with the container's bean.
 
-Những câu hỏi hữu ích:
+Useful questions:
 
-- Cùng một binding có được resolve qua đúng context không?
-- Có vô tình tạo một root container thứ hai trong test hoặc trong background worker không?
-- Một bean bị gọi qua proxy ở nơi A nhưng target/raw instance ở nơi B không?
-- Dependency được giữ quá vòng đời request hoặc transaction không?
+- Is the same binding resolved through the right context?
+- Was a second root container accidentally created in a test or background worker?
+- Is a bean invoked via proxy in place A but as target/raw instance in place B?
+- Is a dependency retained past the request or transaction lifetime?
 
-### Bước 6 — Khoanh vùng bằng test không cần hạ tầng thật
+### Step 6 — Isolate with Tests That Need No Real Infrastructure
 
-Để tái hiện một lỗi injection, không nhất thiết mở database. Có thể kiểm tra:
+To reproduce an injection bug, you do not necessarily need to open a database. You can verify:
 
-- Object do `new` không có bước injection thủ công thì không được kỳ vọng tự có dependency.
-- Object được truyền dependency qua constructor có thể chạy bằng fake.
-- Managed reference do container trả về nhận dependency đúng và callback cần thiết chạy.
-- Hai reference thực sự có cùng identity hay không, nếu hợp đồng scope yêu cầu.
+- An object created with `new` without manual injection should not be expected to obtain dependencies automatically.
+- An object passed dependencies via constructor can run with fakes.
+- A managed reference returned by the container receives proper dependencies and runs required callbacks.
+- Whether two references truly share the same identity, if the scope contract requires it.
 
-Mục 7 xây dựng một **mini-container bằng Java 17** để minh họa chính xác sự khác biệt.
+Section 7 builds a **mini-container in Java 17** to demonstrate this exact difference.
 
-### Bước 7 — Sửa đúng ranh giới, rồi kiểm tra lại kết quả nghiệp vụ
+### Step 7 — Fix at the Right Boundary, Then Re-verify Business Outcome
 
-Sửa code sao cho **consumer nhận dependency/managed service từ composition root hoặc framework**, thay vì tự tạo một đối tượng khác rồi hy vọng container tìm thấy nó. Sau đó kiểm tra **hành vi quan sát được**, scope, proxy policy và cleanup, không chỉ kiểm tra một field hết null.
+Change the code so **the consumer receives its dependency/managed service from the composition root or framework**, instead of creating another object and hoping the container finds it. Afterward, verify **observable behavior**, scope, proxy policy, and cleanup—not just that a field is no longer null.
 
-## 5. Ví dụ với Spring: cùng một class nhưng hai object khác nhau
+## 5. Spring Example: Same Class, Two Different Objects
 
-Những snippet dưới đây là **ví dụ riêng cho Spring**, không phải mã chạy độc lập bằng `javac Main.java` ở phần thực hành.
+The snippets below are **Spring-specific examples**, not standalone code compiled via `javac Main.java` in the practice section.
 
-### Cách gọi có nguy cơ bỏ qua container
+### Call Pattern That Risks Bypassing the Container
 
 ~~~java
-// Spring-specific: ví dụ chống mẫu.
+// Spring-specific: anti-pattern example.
 @Service
 class NotificationFacade {
     void notify(String id) {
@@ -210,12 +210,12 @@ class NotificationFacade {
 }
 ~~~
 
-Dù `NotificationFacade` là managed bean, lệnh `new ReminderService()` **vẫn tạo instance thủ công**. Tính managed **không tự lan theo cú pháp `new`** từ parent sang child.
+Even though `NotificationFacade` is a managed bean, `new ReminderService()` **still creates a manual instance**. Managed status **does not propagate automatically across `new`** from parent to child.
 
-### Cách dùng constructor injection qua container
+### Using Constructor Injection Through the Container
 
 ~~~java
-// Spring-specific: cả hai component do Spring tạo theo cấu hình phù hợp.
+// Spring-specific: both components are created by Spring under proper configuration.
 @Service
 class ReminderService {
     private final NoticeGateway gateway;
@@ -243,12 +243,12 @@ class NotificationFacade {
 }
 ~~~
 
-Khi Spring tạo `NotificationFacade`, container giải quyết `ReminderService` cùng `NoticeGateway` theo binding/scope tương ứng, thay vì facade tự `new` một service không được xử lý.
+When Spring creates `NotificationFacade`, the container resolves `ReminderService` along with `NoticeGateway` per their bindings/scopes, instead of the facade instantiating an unprocessed service itself.
 
-### Trường hợp method @Bean vẫn hợp lệ dù chứa new
+### When a `@Bean` Method Is Valid Despite Containing `new`
 
 ~~~java
-// Spring-specific: container quản lý object trả về theo @Bean.
+// Spring-specific: container manages the object returned by @Bean.
 @Configuration
 class ReminderConfiguration {
     @Bean
@@ -258,45 +258,45 @@ class ReminderConfiguration {
 }
 ~~~
 
-Đây **không** phải lỗi “dùng `new` nên không có DI”. Phương thức bean factory là một phần composition configuration: container gọi nó theo registration, cung cấp `NoticeGateway` và quản lý object được trả về theo lifecycle hợp lệ. Mặt khác, một helper được tạo bên trong phương thức nhưng **không trả về hoặc đăng ký** chưa chắc trở thành managed bean.
+This is **not** a "used `new` so there is no DI" bug. The bean factory method is part of the composition configuration: the container invokes it per registration, supplies `NoticeGateway`, and manages the returned object under a valid lifecycle. Conversely, a helper instantiated inside the method that is **not returned or registered** does not necessarily become a managed bean.
 
-**Lưu ý:** đây là minh họa cho các lựa chọn phổ biến. Cơ chế post-processing, lifecycle, proxy và ownership của object cụ thể phụ thuộc Spring version, bean scope và cấu hình. Không tự suy rằng container sẽ đóng mọi resource được tạo sâu bên trong factory.
+**Note:** this illustrates common options. Exact post-processing, lifecycle, proxy, and object ownership mechanics depend on the Spring version, bean scope, and configuration. Do not assume the container will close every resource instantiated deep inside a factory.
 
-## 6. Không chỉ field injection: proxy và callback cũng bị ảnh hưởng
+## 6. Not Just Field Injection: Proxies and Callbacks Are Affected Too
 
-Lỗi tạo instance ngoài container có thể tinh vi hơn `NullPointerException`.
+Creating instances outside the container can cause subtler failures than a `NullPointerException`.
 
-| Cơ chế | Nếu object được tạo trực tiếp ngoài container | Điều cần xác minh |
+| Mechanism | If Object Is Created Directly Outside Container | What to Verify |
 | --- | --- | --- |
-| **Constructor injection thuần Java** | **Vẫn hoạt động** nếu caller truyền đầy đủ đối số | Có constructor nào cho phép tạo object thiếu dependency không? |
-| **Field/setter injection do framework điều phối** | Thông thường **không chạy tự động** | Instance có đi qua đúng cơ chế injection không? |
-| **Post-initialize callback** như `@PostConstruct` | Không tự được framework gọi | Callback thuộc lifecycle nào và object có được framework quản lý không? |
-| **Destroy callback** như `@PreDestroy` | Không thể mong container gọi cho object nó không sở hữu | Ai có quyền và nghĩa vụ đóng resource? |
-| **Proxy-based AOP** như transaction/cache/async | Annotation trên raw object không tự tạo proxy | Caller có nhận đúng proxied bean? Self-invocation có xảy ra? |
-| **Scope application/request** | `new` trực tiếp tạo một instance ngoài chính sách cache/resolve của binding | Đúng scope, context và owner chưa? |
-| **Configuration/qualifier resolution** | Không tự chọn bean theo qualifier để gán vào field | Tên/qualifier và cấu hình có khớp? |
+| **Plain Java constructor injection** | **Still works** if caller passes complete arguments | Is there another constructor allowing creation without dependencies? |
+| **Framework-orchestrated field/setter injection** | Usually **does not run automatically** | Did the instance go through the right injection mechanism? |
+| **Post-initialize callbacks** like `@PostConstruct` | Not automatically invoked by framework | Which lifecycle owns the callback and does the framework manage the object? |
+| **Destroy callbacks** like `@PreDestroy` | Cannot expect container to call it for objects it does not own | Who has the authority and duty to close the resource? |
+| **Proxy-based AOP** like transaction/cache/async | Annotations on raw objects do not auto-create proxies | Does the caller receive the proxied bean? Is self-invocation occurring? |
+| **Application/request scope** | Direct `new` creates an instance outside binding cache/resolve policy | Are scope, context, and owner correct? |
+| **Configuration/qualifier resolution** | Does not automatically pick beans by qualifier to assign fields | Do names/qualifiers and configuration match? |
 
-Nếu object được tạo trực tiếp nhưng **constructor vẫn yêu cầu dependency** và caller cung cấp chúng, logic nghiệp vụ có thể chạy hoàn toàn đúng mà không cần container. Trong trường hợp này, chỉ các chức năng **cụ thể do framework cung cấp** mới là điều cần xem xét thêm.
+If an object is created directly yet **its constructor still requires dependencies** and the caller supplies them, business logic can run completely fine without a container. In this case, only **framework-specific features** require extra scrutiny.
 
-### Một lời gọi qua bean không bảo đảm mọi lời gọi bên trong qua proxy
+### One Call Through a Bean Does Not Guarantee Internal Calls Go Through the Proxy
 
-Giả sử Spring tạo `PaymentService` và bọc nó bằng proxy. `checkout()` gọi `this.charge()` trên target; `charge()` được cấu hình một advice. Với proxy-based AOP, lời gọi nội bộ đó có thể không đi qua proxy nên advice không chạy. Đây là **lỗi đường đi lời gọi**, không phải lỗi object không được đăng ký.
+Suppose Spring creates `PaymentService` and wraps it in a proxy. `checkout()` calls `this.charge()` on the target; `charge()` is configured with an advice. With proxy-based AOP, that internal call can bypass the proxy so the advice does not execute. This is a **call-path issue**, not an unregistered object issue.
 
-Không nên khắc phục mù bằng cách thêm `@Component` nhiều lần hoặc biến đối tượng thành Singleton pattern. Hãy vẽ caller → proxy → target và tìm chính xác lời gọi nào đi qua ranh giới interceptor.
+Do not patch blindly by adding `@Component` repeatedly or turning the object into a Singleton pattern. Trace caller → proxy → target and identify precisely which call crosses the interceptor boundary.
 
-## 7. Thực hành Java 17: một object "mồ côi" và một object được quản lý
+## 7. Java 17 Practice: An "Orphan" Object and a Managed Object
 
-Để hiểu cơ chế mà **không cần Spring**, ta viết một `MiniContainer` nhỏ. Container minh họa ba trách nhiệm:
+To understand the mechanism **without Spring**, we write a small `MiniContainer`. The container demonstrates three responsibilities:
 
-1. **Tạo một `LegacyReminderService`** từ constructor không tham số.
-2. **Tiêm `NoticeGateway` và gọi callback khởi tạo** trước khi trả service cho consumer.
-3. **Đóng service khi container kết thúc**, còn object bên ngoài container không tự nhận callback này.
+1. **Create a `LegacyReminderService`** from a no-arg constructor.
+2. **Inject `NoticeGateway` and invoke an init callback** before returning the service to the consumer.
+3. **Close the service when the container shuts down**, whereas objects outside the container do not receive this callback automatically.
 
-Ta cũng tạo `ExplicitReminderService` dùng **constructor injection tường minh**. Class này hoạt động đúng khi được `new` ở composition root và có thể kiểm thử với fake; nó không cần DI container. Đây là đối chứng quan trọng giúp tránh quan niệm “DI = cấm `new`”.
+We also create `ExplicitReminderService` using **explicit constructor injection**. This class works properly when instantiated with `new` in the composition root and can be tested with fakes; it needs no DI container. This is an important control case to avoid the misconception that "DI = ban `new`."
 
-### Mã hoàn chỉnh
+### Complete Code
 
-Lưu toàn bộ vào `Main.java`:
+Save everything in `Main.java`:
 
 ~~~java
 import java.time.Clock;
@@ -516,59 +516,59 @@ public class Main {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac -encoding UTF-8 Main.java
 java Main
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 PASS
 ~~~
 
-### Từng assertion bảo vệ điều gì?
+### What Does Each Assertion Protect?
 
-| Kiểm tra | Điều được chứng minh |
+| Check | What Is Proven |
 | --- | --- |
-| `new LegacyReminderService()` không sẵn sàng | Không có quá trình inject/init tự động từ JVM |
-| `orphan.remind(...)` báo lỗi | Dependency cần được gán trước khi service hoạt động |
-| `container.reminder() == container.reminder()` | MiniContainer mô phỏng một binding singleton được tái sử dụng |
-| `managed != orphan` | Managed object và object được tạo trực tiếp **khác identity** |
-| Gateway giả nhận thông báo | Instance do container cấu hình sử dụng dependency đã tiêm |
-| Đóng container làm `managed` ngừng hoạt động | Lifecycle cleanup áp dụng cho object mà container sở hữu |
-| `new ExplicitReminderService(gateway, clock)` chạy đúng | Manual DI qua constructor **không cần container** |
-| Constructor từ chối `null` | Dependency bắt buộc được kiểm tra lúc khởi tạo thay vì lỗi muộn |
+| `new LegacyReminderService()` is not ready | No automatic inject/init process from the JVM |
+| `orphan.remind(...)` throws error | Dependency must be assigned before the service operates |
+| `container.reminder() == container.reminder()` | MiniContainer simulates a reused singleton binding |
+| `managed != orphan` | Managed object and directly created object **have different identities** |
+| Fake gateway receives notice | Instance configured by the container uses the injected dependency |
+| Closing container stops `managed` | Lifecycle cleanup applies to objects the container owns |
+| `new ExplicitReminderService(gateway, clock)` works properly | Manual DI via constructor **needs no container** |
+| Constructor rejects `null` | Mandatory dependency is checked at construction rather than failing late |
 
-**Phạm vi mô phỏng:** `MiniContainer` không phải DI container thực sự. Nó không hỗ trợ package scanning, resolution đồ thị tự động, proxy/AOP, circular dependency, request scope, thread safety hoặc callback chuẩn của một framework. Mục đích duy nhất là cho thấy **instance được quản lý khác instance cùng class do caller tạo bên ngoài**. Không dùng mã này để thay framework trong production.
+**Simulation scope:** `MiniContainer` is not a real DI container. It does not support package scanning, automatic graph resolution, proxies/AOP, circular dependencies, request scope, thread safety, or standard framework callbacks. Its sole purpose is to show that **a managed instance differs from an external instance of the same class created by a caller**. Do not use this code to replace a framework in production.
 
-## 8. Sửa lỗi theo hướng kiến trúc: ba lựa chọn chính
+## 8. Architectural Fixes: Three Main Options
 
-### Lựa chọn A — Constructor injection tại composition root
+### Option A — Constructor Injection at the Composition Root
 
-Đây là lựa chọn mặc định dễ hiểu khi có thể sửa thiết kế:
+This is the clearest default option when you can adjust the design:
 
 ~~~java
-// Java thuần: root chọn adapter và cung cấp dependency.
-NoticeGateway gateway = new EmailNoticeGateway(/* cấu hình */);
+// Plain Java: the root selects the adapter and supplies dependencies.
+NoticeGateway gateway = new EmailNoticeGateway(/* config */);
 Clock clock = Clock.systemUTC();
 
 ExplicitReminderService reminders =
         new ExplicitReminderService(gateway, clock);
 ~~~
 
-Snippet này là minh họa, `EmailNoticeGateway` là adapter giả định chưa định nghĩa trong `Main.java`. Ý tưởng là **root tự chọn adapter**, còn service chỉ biết interface `NoticeGateway` và `Clock`.
+This snippet is illustrative; `EmailNoticeGateway` is a hypothetical adapter not defined in `Main.java`. The idea is that **the root chooses the adapter**, while the service only knows the `NoticeGateway` and `Clock` interfaces.
 
-Lợi ích: dependency hiển thị tại constructor, dễ dùng fake, kiểm tra thiếu dependency sớm, không phụ thuộc framework. Đánh đổi: composition root phải lắp object graph và quản lý resource; ứng dụng lớn có thể dùng container để tự động hóa.
+Benefits: dependencies are visible in the constructor, fakes are easy to use, missing dependencies are checked early, no framework coupling. Trade-offs: the composition root must assemble the object graph and manage resources; large applications may use a container to automate this.
 
-### Lựa chọn B — Consumer nhận managed bean từ container
+### Option B — Consumer Receives Managed Bean from Container
 
-Nếu project đã dùng container và cần lifecycle/proxy của nó, hãy để **container tạo/configure service** và inject service đó vào consumer, không để consumer tự `new`.
+If the project already uses a container and needs its lifecycle/proxy features, let **the container create/configure the service** and inject that service into the consumer, rather than letting the consumer call `new` itself.
 
 ~~~java
-// Spring-specific: đúng khi consumer cũng do Spring quản lý.
+// Spring-specific: valid when the consumer is also managed by Spring.
 @Service
 class CheckoutFacade {
     private final ReminderService reminders;
@@ -579,11 +579,11 @@ class CheckoutFacade {
 }
 ~~~
 
-Ngay cả trong ví dụ Spring này, cần bảo đảm `ReminderService` được đăng ký đúng, không có xung đột binding, các profile/qualifier phù hợp và consumer nhận **managed reference** chứ không phải raw target.
+Even in this Spring example, ensure `ReminderService` is properly registered, there are no binding conflicts, profiles/qualifiers match, and the consumer receives a **managed reference** rather than a raw target.
 
-### Lựa chọn C — Typed factory hoặc provider khi cần object mới mỗi lần
+### Option C — Typed Factory or Provider When a New Object Is Needed Each Time
 
-Một số object cần được tạo theo request/tác vụ, không thể dùng một singleton được inject sẵn. Khi đó hãy **inject một factory có kiểu cụ thể**, thay vì truyền container tổng quát vào domain:
+Some objects must be created per request/task and cannot use a pre-injected singleton. In that case, **inject a concretely typed factory** instead of passing a general container into the domain:
 
 ~~~java
 interface JobSessionFactory {
@@ -612,161 +612,161 @@ final class JobService {
 }
 ~~~
 
-Trong ví dụ, hợp đồng `open()` nên nêu rõ nó trả **session mới thuộc quyền sở hữu caller** và caller phải đóng. Nếu provider trả một bean được container quản lý theo scope, trách nhiệm cleanup có thể khác. Không suy lifecycle chỉ từ từ “factory” hoặc “provider”.
+In the example, `open()`'s contract should state clearly that it returns a **new caller-owned session** and the caller must close it. If a provider returns a container-managed scoped bean, cleanup responsibility may differ. Do not infer lifecycle solely from the word "factory" or "provider."
 
-### Trường hợp đặc biệt: inject vào object do bên ngoài tạo
+### Special Case: Injecting into Externally Created Objects
 
-Một số framework cung cấp API **tiêm phụ thuộc vào object có sẵn** hoặc hỗ trợ integration với thư viện tạo instance bên ngoài. Đây là giải pháp chuyên biệt cần đọc tài liệu và hiểu sự khác nhau giữa **inject property**, **gọi initialization**, **tạo proxy**, **đăng ký ownership** và **teardown**. Không được giả định một lệnh “autowire existing object” sẽ biến object đó thành managed bean đầy đủ.
+Some frameworks offer APIs to **inject dependencies into an existing object** or integrate with libraries that instantiate objects externally. This is a specialized workaround requiring documentation review to understand the difference between **injecting properties**, **invoking initialization**, **creating proxies**, **registering ownership**, and **teardown**. Never assume an "autowire existing object" call turns that object into a full-fledged managed bean.
 
-Nếu có thể thay đổi thiết kế, **constructor injection hoặc typed factory tại ranh giới tích hợp** thường minh bạch hơn việc vá một instance đã tồn tại.
+If the design can be changed, **constructor injection or a typed factory at the integration boundary** is usually clearer than patching an existing instance.
 
-## 9. Các cách sửa sai khiến lỗi khó hơn
+## 9. Wrong Fixes That Make Bugs Harder
 
-### 9.1. Thêm annotation vào class rồi vẫn giữ new
+### 9.1. Adding Annotations to the Class While Keeping `new`
 
 ~~~java
 @Component
 class ReminderService { /* ... */ }
 
-// Ở nơi khác:
+// Elsewhere:
 ReminderService x = new ReminderService();
 ~~~
 
-Annotation có thể đăng ký **một bean do container quản lý**, nhưng không biến mọi `new ReminderService()` thành lời gọi tới bean đó. Đây là nguồn tạo **hai object khác identity** dễ bị nhầm lẫn.
+Annotations may register **a container-managed bean**, but they do not transform every `new ReminderService()` into a call fetching that bean. This is a source of **two distinct-identity objects** that are easy to confuse.
 
-### 9.2. Chuyển dependency sang static field
+### 9.2. Moving Dependencies to Static Fields
 
 ~~~java
-// Chống mẫu: xóa lỗi null của instance bằng global state.
+// Anti-pattern: erasing instance null errors with global state.
 static NoticeGateway globalGateway;
 ~~~
 
-Trường static làm dependency trở thành trạng thái toàn cục, gây khó test, khó chạy nhiều cấu hình và có nguy cơ chia sẻ sai dữ liệu. Nó không giải quyết đúng nguyên nhân là **object được tạo ngoài vòng lắp ghép**.
+Static fields turn dependencies into global state, making testing difficult, hindering running multiple configurations, and risking unintended data sharing. They do not fix the root cause: **the object was created outside the wiring loop**.
 
-### 9.3. Tự lấy application context trong business method
+### 9.3. Fetching the Application Context Inside a Business Method
 
 ~~~java
-// Pseudocode: service tự tra cứu từ container toàn cục.
+// Pseudocode: service looks up from global container itself.
 NoticeGateway gateway =
         GlobalApplicationContext.getBean(NoticeGateway.class);
 ~~~
 
-Cách này gần **Service Locator**: dependency bị giấu trong implementation, tăng coupling với framework và làm unit test khó cô lập. Container có nơi sử dụng hợp lý tại **composition root**; không cần truyền quyền tra cứu toàn cục cho mọi service.
+This approaches **Service Locator**: dependencies are hidden inside the implementation, coupling to the framework increases, and unit tests become hard to isolate. The container has a rightful place at the **composition root**; there is no need to grant global lookup access to every service.
 
-### 9.4. Gọi thủ công callback nhưng quên inject và owner
+### 9.4. Calling Callbacks Manually While Forgetting Injection and Owner
 
 ~~~java
 LegacyReminderService service = new LegacyReminderService();
-service.initialize(); // Sẽ báo thiếu gateway trong ví dụ Java 17.
+service.initialize(); // Will report missing gateway in the Java 17 example.
 ~~~
 
-Một callback không phải cơ chế diệu kỳ tạo dependency. Nếu tự lắp ghép thì phải **truyền dependency đầy đủ**, xác định lifecycle và đóng resource theo owner. Gọi callback thủ công cũng không tự tạo proxy, scope hoặc managed registration.
+A callback is not a magical dependency generator. If assembling manually, you must **supply all dependencies**, define the lifecycle, and close resources by owner. Calling a callback manually also does not create proxies, scopes, or managed registrations.
 
-### 9.5. Thay null bằng No-Op để ứng dụng không lỗi
+### 9.5. Replacing `null` with No-Op So the App Does Not Fail
 
 ~~~java
-// Chống mẫu nếu gửi thông báo là yêu cầu bắt buộc.
+// Anti-pattern if sending notifications is a mandatory requirement.
 if (gateway == null) {
     gateway = notice -> { };
 }
 ~~~
 
-Điều này che lỗi wiring và có thể khiến hệ thống **mất thông báo quan trọng**. No-Op chỉ phù hợp khi nghiệp vụ cho phép một chế độ không gửi, được chọn rõ ràng tại configuration/composition root, không phải fallback bí mật cho một dependency thiếu.
+This hides wiring errors and can cause the system to **lose critical notifications**. A No-Op is only appropriate when business logic permits a silent mode explicitly selected in configuration/composition root, not as a secret fallback for a missing dependency.
 
-### 9.6. Tạo thêm container mới trong mỗi request
+### 9.6. Creating a New Container Per Request
 
-Để “lấy được bean”, một số mã vô tình khởi tạo lại application context cho mỗi tác vụ. Điều đó không chỉ tốn kém mà còn có thể tạo singleton khác, pool khác và lifecycle khác. Hãy dùng **context được quản lý ở điểm khởi động** hoặc scope con đúng quy tắc của framework.
+Just to "get the bean," some code accidentally re-initializes the application context for every task. That is not only expensive, it also creates separate singletons, separate pools, and separate lifecycles. Use the **context managed at startup** or a sub-scope following the framework's rules.
 
-## 10. Scope, proxy và lifecycle sau khi sửa injection
+## 10. Scope, Proxy, and Lifecycle After Fixing Injection
 
-Sửa lỗi `null` mới là phần đầu. Cần kiểm tra object graph sau khi đã thay đường tạo.
+Fixing the `null` error is only the first part. You must inspect the object graph after changing the creation path.
 
-### Scope đúng chưa?
+### Is the Scope Correct?
 
-Một bean singleton thường được tái sử dụng theo registration/context. Nếu service giữ state của request hoặc giao dịch, không nên biến nó thành singleton chỉ vì container có thể tạo singleton. Thay vì giữ `RequestContext` trong field của singleton, hãy truyền data theo method hoặc dùng provider theo request scope khi framework hỗ trợ.
+A singleton bean is usually reused per registration/context. If a service holds request or transaction state, do not turn it into a singleton just because the container can create singletons. Instead of storing `RequestContext` in a singleton field, pass data via method parameters or use a request-scoped provider when supported by the framework.
 
-### Lời gọi đã đi qua proxy chưa?
+### Does the Call Go Through the Proxy?
 
-Nếu có `@Transactional`, `@Async`, `@Cacheable` hoặc advice khác, test phải sử dụng **reference mà container cung cấp** và kiểm tra đường gọi qua proxy. Đừng giả định annotation tự hoạt động trên target được tạo thủ công. Đồng thời phân biệt self-invocation với unmanaged instance.
+If `@Transactional`, `@Async`, `@Cacheable`, or other advice is present, tests must use **the reference supplied by the container** and verify the call path through the proxy. Do not assume annotations automatically run on a manually created target. Also distinguish self-invocation from an unmanaged instance.
 
-### Ai đóng tài nguyên?
+### Who Closes Resources?
 
-Nếu container sở hữu một HTTP client/pool và cung cấp cho nhiều service, consumer **không được tự ý đóng client sau mỗi request**. Nếu một factory tạo session caller-owned mỗi lần, session cần được đóng theo thao tác bằng `try-with-resources` hoặc cơ chế tương ứng.
+If the container owns an HTTP client/pool and supplies it to multiple services, a consumer **must not arbitrarily close the client after each request**. If a factory creates a caller-owned session per call, the session must be closed per operation via `try-with-resources` or an equivalent mechanism.
 
-**Đối tượng mới không có lifecycle của container** không đồng nghĩa “mọi object được `new` đều bị rò rỉ”. Với manual DI hợp lệ, root hoặc caller có thể chủ động đóng resource. Câu hỏi đúng là: **owner đã được xác định và có cleanup bảo đảm cả khi xảy ra lỗi hay chưa?**
+**A new object lacking container lifecycle** does not mean "every object created with `new` leaks." With valid manual DI, the root or caller can proactively close resources. The right question is: **has the owner been identified and is cleanup guaranteed even when errors occur?**
 
-### Khởi tạo dở dang thì sao?
+### What About Partial Initialization Failures?
 
-Nếu factory đã mở tài nguyên A rồi không tạo được B, factory phải dọn những resource nó còn sở hữu trước khi ném lỗi. Consumer chưa nhận B thì không thể đóng phần tài nguyên ẩn nằm trong quá trình khởi tạo. Một DI container có thể hỗ trợ cleanup trong một số giai đoạn, nhưng không thể tự biết mọi resource phát sinh bên ngoài phạm vi quản lý của nó.
+If a factory opens resource A and then fails to create B, the factory must clean up the resources it still owns before throwing the error. A consumer that never received B cannot close hidden resources allocated during initialization. A DI container can assist cleanup during certain phases, but cannot automatically know about every resource spawned outside its management scope.
 
-## 11. Chiến lược kiểm thử sau khi sửa
+## 11. Testing Strategy After Fixing
 
-Không nên chỉ viết một assertion “`gateway != null`”. Mục tiêu thực là chứng minh **lắp ghép đúng, nghiệp vụ đúng và lifecycle đúng**.
+Do not write just an assertion like "`gateway != null`". The real goal is proving **wiring is right, business behavior is right, and lifecycle is right**.
 
-| Tầng test | Cách thực hiện | Điều kiểm chứng |
+| Test Layer | How to Execute | What It Verifies |
 | --- | --- | --- |
-| **Unit test Java thuần** | `new ExplicitReminderService(fakeGateway, fixedClock)` | Service dùng đúng dependency và trả side effect dự kiến |
-| **Wiring test** | Tạo composition root hoặc context thật | Consumer nhận đúng instance; dependency bắt buộc được resolve |
-| **Lifecycle test** | Đóng context/scope | Callback/cleanup đúng với owner và resource đã tạo |
-| **Proxy integration test** | Gọi qua bean từ container | Advice/transaction/cache/async được áp dụng ở ranh giới mong muốn |
-| **Negative test** | Cố tình thiếu binding hoặc cấu hình sai | Hệ thống phát hiện sớm, không âm thầm dùng No-Op |
-| **Scope test** | Tạo hai request/context | Trạng thái không rò rỉ và đúng shared/reference identity |
+| **Plain Java unit test** | `new ExplicitReminderService(fakeGateway, fixedClock)` | Service uses dependencies properly and produces expected side effects |
+| **Wiring test** | Create real composition root or context | Consumer receives right instance; mandatory dependencies resolve |
+| **Lifecycle test** | Close context/scope | Callbacks/cleanup match owner and created resources |
+| **Proxy integration test** | Invoke via bean from container | Advice/transaction/cache/async applies at intended boundaries |
+| **Negative test** | Intentionally omit binding or misconfigure | System fails early, does not silently fall back to No-Op |
+| **Scope test** | Create two requests/contexts | State does not leak and shared/reference identity is right |
 
-Ví dụ, một test khởi động Spring context rồi dùng `applicationContext.getBean(ReminderService.class)` có thể chứng minh **bean được tạo và injection thành công**. Nhưng nó **không chứng minh** controller đang sử dụng bean đó nếu controller viết `new ReminderService()`. Do đó cần test luồng **qua đúng consumer và entrypoint thực tế**.
+For example, a test booting a Spring context and calling `applicationContext.getBean(ReminderService.class)` can prove **the bean is created and injection succeeded**. However, it **does not prove** the controller is using that bean if the controller writes `new ReminderService()`. Therefore, you must test the flow **through the actual consumer and real entry point**.
 
-Khi service có nhiều dependency, một fake ít trạng thái và các assertion về behavior có ích hơn việc verify mọi lời gọi nội bộ. Với những side effect quan trọng như thanh toán, audit hoặc gửi notification, có thể kiểm tra số lần gọi và nội dung qua recorder vì đó là **hợp đồng nghiệp vụ**.
+When a service has many dependencies, a low-state fake and assertions on behavior are more useful than verifying every internal call. For critical side effects such as payments, auditing, or sending notifications, checking call counts and content via a recorder is worthwhile because those are **business contracts**.
 
-## 12. Checklist chẩn đoán trong review hoặc khi xử lý incident
+## 12. Diagnostic Checklist in Code Reviews or Incident Handling
 
-- **[ ] Đã xác định exact instance gây lỗi, không chỉ dựa vào việc bean cùng class tồn tại trong container?**
-- **[ ] Có đường `new`, factory, reflection, serializer hoặc test fixture tạo instance ngoài container không?**
-- **[ ] Consumer có nhận service qua constructor, root hoặc bean registration đúng không?**
-- **[ ] Có nhiều application context, scope, qualifier, profile hoặc bean definition ảnh hưởng tới lựa chọn instance không?**
-- **[ ] Nếu có annotation DI, instance thực sự trải qua bước inject và callback cần thiết chưa?**
-- **[ ] Nếu có AOP, caller có đi qua proxy và method có thuộc pointcut không?**
-- **[ ] Có self-invocation trên target làm advice bị bỏ qua không?**
-- **[ ] Constructor đã công khai dependency bắt buộc và chặn null thay vì cho lỗi muộn chưa?**
-- **[ ] Khi dùng factory/provider, scope và ownership của sản phẩm đã rõ chưa?**
-- **[ ] Đã có test qua đúng consumer để xác minh behavior, không chỉ test bean riêng lẻ?**
-- **[ ] Resource được đóng bởi đúng owner khi thành công, lỗi hoặc shutdown chưa?**
-- **[ ] Có loại bỏ workaround global static/Service Locator hoặc fallback No-Op thiếu chủ đích không?**
+- **[ ] Identified the exact failing instance, rather than relying only on a bean of the same class existing in the container?**
+- **[ ] Checked for any `new`, factory, reflection, serializer, or test fixture creating an instance outside the container?**
+- **[ ] Does the consumer receive the service via constructor, root, or proper bean registration?**
+- **[ ] Do multiple application contexts, scopes, qualifiers, profiles, or bean definitions affect instance selection?**
+- **[ ] If DI annotations are present, did the instance actually go through injection and required callbacks?**
+- **[ ] If AOP is used, does the caller go through the proxy and does the method match the pointcut?**
+- **[ ] Is there self-invocation on the target causing advice to be skipped?**
+- **[ ] Does the constructor expose mandatory dependencies and reject null rather than failing late?**
+- **[ ] When using a factory/provider, are the scope and ownership of its product clear?**
+- **[ ] Are there tests running through the actual consumer to verify behavior, rather than testing the bean in isolation?**
+- **[ ] Are resources closed by the right owner on success, error, or shutdown?**
+- **[ ] Have global static workarounds, Service Locator, or unintended No-Op fallbacks been removed?**
 
-Khi báo cáo một lỗi DI, nên ghi **đường đi reference** (*ai tạo → ai inject → ai gọi → ai đóng*) cùng bằng chứng test. Thông tin đó giúp người khác phân biệt lỗi injection, lỗi bean registration, lỗi proxy và lỗi scope — những nguyên nhân có triệu chứng gần giống nhau nhưng cách sửa khác nhau.
+When reporting a DI bug, record **the reference path** (*who creates → who injects → who calls → who closes*) along with test evidence. That information helps others distinguish injection bugs, bean registration bugs, proxy bugs, and scope bugs—causes with similar symptoms but very different fixes.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-**Bài 1 — Tìm instance mồ côi.** Một Spring controller có constructor nhận `ReminderService`, nhưng trong một method vẫn dùng `new ReminderService()`. Hãy vẽ hai đường tham chiếu, chỉ ra object nào là managed và sửa để dùng đúng instance đã inject.
+**Exercise 1 — Find the orphan instance.** A Spring controller takes `ReminderService` in its constructor, yet still uses `new ReminderService()` inside one method. Draw the two reference paths, indicate which object is managed, and fix it to use the injected instance.
 
-**Bài 2 — Constructor injection.** Từ `LegacyReminderService` ở ví dụ, hãy bỏ `injectGateway` và `initialize` nếu nghiệp vụ không cần init riêng; chuyển `NoticeGateway` thành tham số constructor bắt buộc và cập nhật `MiniContainer`. Kiểm thử missing dependency bị chặn khi tạo object.
+**Exercise 2 — Constructor injection.** Starting from `LegacyReminderService` in the example, remove `injectGateway` and `initialize` if business logic needs no separate init; convert `NoticeGateway` into a mandatory constructor parameter and update `MiniContainer`. Test that missing dependencies are rejected at construction.
 
-**Bài 3 — @Bean và new.** So sánh `return new ReminderService(gateway)` bên trong `@Bean` factory được container gọi với `new ReminderService(gateway)` trong business method. Trường hợp nào object được container quản lý? Trường hợp nào vẫn có thể dùng manual DI nhưng không có lifecycle/proxy của container?
+**Exercise 3 — `@Bean` and `new`.** Compare `return new ReminderService(gateway)` inside a container-invoked `@Bean` factory with `new ReminderService(gateway)` inside a business method. In which case is the object container-managed? In which case can manual DI still work without container lifecycle/proxy?
 
-**Bài 4 — Proxy hay unmanaged?** Một method `@Transactional` không tạo transaction. Lập sơ đồ chẩn đoán phân biệt: service bị `new` trực tiếp; service là bean managed nhưng có self-invocation; transaction manager/pointcut không được cấu hình phù hợp.
+**Exercise 4 — Proxy or unmanaged?** A `@Transactional` method does not start a transaction. Build a diagnostic flowchart distinguishing: service created directly with `new`; service is a managed bean with self-invocation; transaction manager/pointcut misconfigured.
 
-**Bài 5 — Scope và ownership.** Composition root tạo pool dùng chung; service mở session theo từng transaction. Hãy xác định bên sở hữu pool và bên đóng session. Vì sao không nên tiêm một session duy nhất vào singleton service?
+**Exercise 5 — Scope and ownership.** The composition root creates a shared pool; the service opens a session per transaction. Identify who owns the pool and who closes the session. Why shouldn't a single session be injected into a singleton service?
 
-**Bài 6 — Wiring test.** Viết một test nhỏ tạo managed instance qua `MiniContainer`, xác minh cùng binding trả cùng reference, service được init, callback close chạy sau khi context đóng. Sau đó tạo `new LegacyReminderService()` để xác minh nó không tự nhận được những bước ấy.
+**Exercise 6 — Wiring test.** Write a small test creating a managed instance via `MiniContainer`, verifying the same binding returns the same reference, the service is initialized, and the close callback runs after the context closes. Then create `new LegacyReminderService()` to verify it does not automatically receive those steps.
 
-## 14. Tự kiểm tra mức độ hiểu
+## 14. Self-Check Questions
 
-**Câu 1.** Một class được đánh dấu `@Component` có nghĩa mọi `new ClassName()` đều được Spring inject không? **Không.** Annotation/registration không biến mọi lần tạo object bằng JVM thành managed bean.
+**Question 1.** Does marking a class with `@Component` mean every `new ClassName()` gets injected by Spring? **No.** Annotations/registrations do not turn every JVM object instantiation into a managed bean.
 
-**Câu 2.** `new ExplicitReminderService(gateway, clock)` tại composition root có phải lỗi DI không? **Không.** Đây là manual constructor injection hợp lệ nếu caller truyền đủ dependency và quản lý lifecycle khi cần.
+**Question 2.** Is `new ExplicitReminderService(gateway, clock)` in the composition root a DI bug? **No.** That is valid manual constructor injection if the caller passes full dependencies and manages lifecycle when needed.
 
-**Câu 3.** Vì sao chỉ thấy `@Autowired` bằng `null` chưa thể kết luận object được tạo trực tiếp? **Vì** còn những nguyên nhân khác liên quan registration, cấu hình, thời điểm khởi tạo, qualifier hoặc đường sử dụng sai instance.
+**Question 3.** Why isn't seeing `@Autowired` equal to `null` enough to conclude the object was instantiated directly? **Because** other causes exist involving registration, configuration, initialization timing, qualifiers, or using the wrong instance path.
 
-**Câu 4.** Một phương thức `@Bean` trả về object tạo bằng `new` có mặc nhiên là unmanaged không? **Không.** Với container gọi factory và đăng ký instance trả về, object đó được quản lý theo cơ chế bean registration.
+**Question 4.** Is an object returned from a `@Bean` method using `new` inherently unmanaged? **No.** When the container invokes the factory and registers the returned instance, that object is managed under the bean registration mechanism.
 
-**Câu 5.** Vì sao một bean managed vẫn có thể không chạy `@Transactional`? **Có thể** do lời gọi không đi qua proxy, self-invocation hoặc cấu hình AOP/transaction không phù hợp.
+**Question 5.** Why can a managed bean still fail to run `@Transactional`? **Possibly** because the call does not go through the proxy, due to self-invocation, or due to misconfigured AOP/transaction settings.
 
-**Câu 6.** Nếu object tạo trực tiếp có đầy đủ constructor dependency, container có tự gọi `@PreDestroy` cho nó không? **Không thể mong đợi.** Lifecycle thuộc owner/cơ chế quản lý; manual DI cần cleanup do caller/root điều phối.
+**Question 6.** If a directly created object has complete constructor dependencies, will the container automatically call `@PreDestroy` on it? **Cannot expect it to.** Lifecycle belongs to the owner/management mechanism; manual DI requires cleanup orchestrated by the caller/root.
 
-**Câu 7.** Cách sửa mặc định phù hợp nhất khi business service tự tạo một cộng tác viên cần DI là gì? **Đưa dependency vào constructor**, để composition root hoặc container quyết định tạo/tiêm và cung cấp cho consumer.
+**Question 7.** What is the most suitable default fix when a business service directly instantiates a collaborator needing DI? **Move the dependency into the constructor**, letting the composition root or container decide instantiation/injection and supply it to the consumer.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Annotation của DI framework không tự được JVM thực thi** cho mọi object tạo bằng `new`. Đối tượng trực tiếp có thể bỏ qua field/setter injection, lifecycle callback và proxy/interceptor của container.
-- **Chẩn đoán bằng reference thật:** lần theo nơi tạo, nơi truyền và nơi gọi; một bean cùng class tồn tại trong container không bảo đảm consumer đang dùng nó.
-- **Đừng cấm mọi lệnh `new`.** Manual DI với constructor injection đầy đủ ở composition root là cách học và thiết kế hợp lệ bằng Java thuần.
-- **Sửa đúng ranh giới:** dùng managed bean khi cần framework, constructor injection cho dependency bắt buộc, typed factory/provider khi cần tạo theo scope; tránh global registry và Service Locator trong nghiệp vụ.
-- **Kiểm tra tiếp scope, proxy và ownership** sau khi hết lỗi `null`. Test behavior của consumer, wiring của container và cleanup tài nguyên để đảm bảo hệ thống thực sự đúng, không chỉ khởi động được.
+- **DI framework annotations are not automatically executed by the JVM** on every object created via `new`. Direct objects can bypass container field/setter injection, lifecycle callbacks, and proxies/interceptors.
+- **Diagnose by real references:** trace where created, where passed, and where called; a bean of the same class existing in the container does not guarantee the consumer uses it.
+- **Do not ban every `new`.** Manual DI with full constructor injection at the composition root is a valid learning and design practice in plain Java.
+- **Fix at the right boundary:** use managed beans when framework features are needed, constructor injection for mandatory dependencies, typed factories/providers when scoped creation is needed; avoid global registries and Service Locator in business logic.
+- **Inspect scope, proxy, and ownership next** once `null` errors are resolved. Test consumer behavior, container wiring, and resource cleanup to ensure the system is truly right, not merely able to boot.

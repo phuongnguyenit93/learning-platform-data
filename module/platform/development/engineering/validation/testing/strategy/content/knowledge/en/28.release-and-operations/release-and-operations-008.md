@@ -1,495 +1,495 @@
-# Phân biệt kiểm thử sau triển khai với giám sát liên tục
+# Distinguishing Post-Deployment Testing from Continuous Monitoring
 
-## 1. Vì sao cần phân biệt hai hoạt động?
+## 1. Why Distinguish These Two Activities?
 
-Sau khi một phiên bản được triển khai, nhóm cần xác nhận dịch vụ thực sự hoạt động trong môi trường đích và tiếp tục theo dõi chất lượng khi người dùng sử dụng. Hai hoạt động thường được nhắc đến là **kiểm thử sau triển khai (post-deployment testing)** và **giám sát liên tục (continuous monitoring)**. Chúng cùng góp phần bảo vệ chất lượng vận hành, nhưng có mục tiêu, cách tạo bằng chứng và kiểu hành động khác nhau.
+After a version is deployed, teams must confirm the service actually operates in the target environment and continue tracking quality as users interact with it. Two commonly cited activities are **post-deployment testing** and **continuous monitoring**. Both help safeguard operational quality, yet they differ in goals, evidence generation, and action types.
 
-Kiểm thử sau triển khai chủ động thực hiện một tập kiểm tra có mục đích và kết quả mong đợi trên phiên bản vừa triển khai. Ví dụ, sau khi cập nhật dịch vụ đặt hàng, pipeline gọi health endpoint, đăng nhập bằng tài khoản kiểm thử, tạo một đơn hàng tổng hợp và xác nhận trạng thái đơn được lưu đúng.
+Post-deployment testing actively executes a purposeful set of checks with expected results on the newly deployed version. For example, after updating an order service, the pipeline calls the health endpoint, logs in with a test account, creates a synthetic order, and confirms the order state persists properly.
 
-Giám sát liên tục quan sát trạng thái và hành vi của hệ thống theo thời gian bằng metric, log, trace, sự kiện, synthetic signal và dữ liệu trải nghiệm người dùng. Ví dụ, dashboard theo dõi tỷ lệ tạo đơn thành công, p95 latency, lỗi HTTP, queue lag, saturation và các cảnh báo khi chỉ số vượt ngưỡng.
+Continuous monitoring observes system state and behavior over time using metrics, logs, traces, events, synthetic signals, and real-user experience data. For example, dashboards track order creation success rate, p95 latency, HTTP errors, queue lag, saturation, and alerts when indicators breach thresholds.
 
-Một lần kiểm thử thành công chỉ cho biết các kịch bản đã chạy đạt trong điều kiện và thời điểm đó. Nó không chứng minh mọi hành trình người dùng sẽ luôn hoạt động. Ngược lại, dashboard không có cảnh báo không chứng minh mọi chức năng đều đúng; có thể chưa có tín hiệu cho một lỗi nghiệp vụ hoặc một luồng hiếm gặp.
+One passing test run only shows that the executed scenarios passed under those specific conditions at that point in time. It does not prove every user journey will keep working. Conversely, a quiet dashboard without alerts does not prove all functionality works; signals may simply be missing for a business bug or rare flow.
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, cần phối hợp hai hoạt động để:
+Within **VALIDATION_TESTING_STRATEGY**, both activities must work together to:
 
-- Xác nhận nhanh bản triển khai có thể phục vụ các hành vi trọng yếu.
-- Phát hiện suy giảm hoặc bất thường tiếp diễn trong vận hành.
-- Đưa ra quyết định tiếp tục rollout, tạm dừng, rollback hoặc kích hoạt incident.
-- Liên kết thay đổi triển khai với bằng chứng kỹ thuật và tác động người dùng.
-- Bảo đảm có người chịu trách nhiệm xử lý kết quả và cảnh báo.
+- Rapidly confirm a deployment can serve critical behaviors.
+- Detect ongoing degradation or anomalies in operations.
+- Support decisions to continue rollout, pause, roll back, or trigger an incident.
+- Link deployment changes to technical evidence and user impact.
+- Ensure clear ownership for acting on results and alerts.
 
-## 2. Định nghĩa và mục tiêu
+## 2. Definitions and Objectives
 
-### 2.1. Kiểm thử sau triển khai
+### 2.1. Post-Deployment Testing
 
-Post-deployment testing là hoạt động chạy các kiểm tra được xác định trước sau khi artifact hoặc cấu hình đã được triển khai vào môi trường mục tiêu. Nó trả lời câu hỏi: **phiên bản vừa triển khai có thực hiện đúng các hành vi và điều kiện đã chọn hay không?**
+Post-deployment testing executes predefined checks after an artifact or configuration deploys into a target environment. It answers the question: **does the newly deployed version perform the selected behaviors and conditions properly?**
 
-Mục tiêu thường gồm:
+Typical objectives include:
 
-- Xác nhận deployment hoàn tất và đúng phiên bản.
-- Kiểm tra dịch vụ khởi động, sẵn sàng và có thể truy cập.
-- Xác nhận các endpoint, luồng nghiệp vụ hoặc tích hợp trọng yếu.
-- Phát hiện lỗi cấu hình, migration, quyền, dependency hoặc kết nối.
-- Kiểm tra các hành vi có rủi ro cao bằng dữ liệu và tài khoản được kiểm soát.
-- Cung cấp bằng chứng cho quyết định tiếp tục rollout hoặc mở lưu lượng.
+- Confirming deployment completed with the exact expected version.
+- Verifying the service starts, reaches readiness, and is reachable.
+- Validating critical endpoints, business flows, or integrations.
+- Catching configuration, migration, permission, dependency, or connectivity errors.
+- Verifying high-risk behaviors using controlled data and accounts.
+- Supplying evidence for decisions to advance rollout or open traffic.
 
-Post-deployment testing có thể gồm smoke test, sanity test, health/readiness check, API test, contract verification, synthetic transaction, kiểm tra migration và một tập end-to-end có giới hạn. Không phải mọi test hồi quy đều cần chạy sau mỗi lần deploy; phạm vi phải dựa trên rủi ro, thời gian và khả năng tác động đến môi trường thật.
+Post-deployment testing can include smoke tests, sanity tests, health/readiness checks, API tests, contract verification, synthetic transactions, migration checks, and a bounded set of end-to-end tests. Not every regression test belongs after each deploy; scope must reflect risk, duration, and potential impact on live environments.
 
-### 2.2. Giám sát liên tục
+### 2.2. Continuous Monitoring
 
-Continuous monitoring là việc thu thập, tổng hợp, phân tích và phản ứng với tín hiệu từ hệ thống trong suốt thời gian vận hành. Nó trả lời câu hỏi: **dịch vụ đang hoạt động như thế nào theo thời gian và người dùng có đang nhận được chất lượng mong đợi hay không?**
+Continuous monitoring collects, aggregates, analyzes, and responds to system signals throughout operations. It answers the question: **how is the service performing over time and are users receiving expected quality?**
 
-Mục tiêu thường gồm:
+Typical objectives include:
 
-- Theo dõi availability, latency, traffic, error rate và saturation.
-- Quan sát hành trình và kết quả nghiệp vụ thực tế.
-- Phát hiện xu hướng suy giảm, bất thường và lỗi lặp lại.
-- Theo dõi SLI/SLO và mức tiêu thụ error budget.
-- Cung cấp tín hiệu để điều tra, cảnh báo và xử lý incident.
-- Đánh giá tác động của deployment, thay đổi cấu hình và rollout.
+- Tracking availability, latency, traffic, error rates, and saturation.
+- Observing real user journeys and business outcomes.
+- Detecting degradation trends, anomalies, and recurring errors.
+- Tracking SLIs/SLOs and error budget burn.
+- Providing signals for investigation, alerting, and incident response.
+- Evaluating impacts of deployments, configuration changes, and rollouts.
 
-Giám sát có thể dùng metric, log, distributed trace, event, real user monitoring (RUM), synthetic monitoring và dữ liệu từ hệ thống nghiệp vụ. Tín hiệu cần được gắn với service, phiên bản, vùng, tenant hoặc hành trình phù hợp để hỗ trợ chẩn đoán.
+Monitoring can leverage metrics, logs, distributed traces, events, real user monitoring (RUM), synthetic monitoring, and business system data. Signals should carry service, version, region, tenant, or journey attributes where appropriate to aid diagnosis.
 
-### 2.3. Bảng phân biệt nhanh
+### 2.3. Quick Comparison Table
 
-| Khía cạnh | Kiểm thử sau triển khai | Giám sát liên tục |
+| Dimension | Post-Deployment Testing | Continuous Monitoring |
 |---|---|---|
-| Câu hỏi chính | Kịch bản đã chọn có đạt sau khi deploy không? | Hệ thống và người dùng đang trải nghiệm điều gì theo thời gian? |
-| Mục tiêu | Xác nhận có chủ đích trên phiên bản vừa triển khai | Phát hiện và theo dõi trạng thái vận hành liên tục |
-| Cách hoạt động | Chạy test có bước, input và expected result | Thu thập và phân tích telemetry/sự kiện |
-| Thời điểm | Ngay sau deploy, theo từng giai đoạn rollout hoặc theo lịch | Liên tục trong cửa sổ vận hành |
-| Phạm vi | Tập kịch bản và điều kiện được chọn | Tín hiệu trên lưu lượng, tài nguyên và hành vi thực tế |
-| Kết quả | Passed, failed, blocked, inconclusive và artifact test | Metric, log, trace, alert, dashboard và incident signal |
-| Tác nhân | Test runner, pipeline hoặc người kiểm thử | Agent, collector, telemetry backend và hệ thống cảnh báo |
-| Hành động | Chặn rollout, chạy lại, sửa hoặc rollback theo gate | Điều tra, cảnh báo, giảm tải, rollback hoặc incident response |
-| Giới hạn | Không bao phủ mọi thời điểm và mọi hành vi | Không tự chứng minh mọi quy tắc nghiệp vụ nếu không có tín hiệu phù hợp |
+| Core question | Did selected scenarios pass after deploy? | What are the system and users experiencing over time? |
+| Objective | Purposeful verification on the newly deployed version | Continuous detection and tracking of operational state |
+| How it works | Runs tests with steps, inputs, and expected results | Collects and analyzes telemetry/events |
+| Timing | Immediately post-deploy, per rollout stage, or scheduled | Continuous across operational windows |
+| Scope | Selected scenarios and conditions | Signals across live traffic, resources, and behavior |
+| Outputs | Passed, failed, blocked, inconclusive, and test artifacts | Metrics, logs, traces, alerts, dashboards, and incident signals |
+| Actors | Test runners, pipelines, or testers | Agents, collectors, telemetry backends, and alerting systems |
+| Actions | Gate rollout, rerun, fix, or roll back per gate | Investigate, alert, shed load, roll back, or respond to incident |
+| Limitations | Cannot cover every moment and every behavior | Cannot prove all business rules without suitable signals |
 
-## 3. Các loại kiểm thử thường chạy sau triển khai
+## 3. Common Types of Post-Deployment Tests
 
-### 3.1. Deployment verification
+### 3.1. Deployment Verification
 
-Xác nhận bản triển khai đã áp dụng đúng artifact và cấu hình:
+Confirm the deployment applied the exact artifact and configuration:
 
-- Build ID, image digest hoặc release version đúng với kế hoạch.
-- Replica/pod hoặc process ở trạng thái mong đợi.
-- Migration và bước khởi tạo hoàn tất.
-- Cấu hình, feature flag và secret reference được nạp đúng.
-- Route, DNS, TLS và endpoint hoạt động.
+- Build ID, image digest, or release version matches plan.
+- Replicas/pods or processes are in expected state.
+- Migrations and initialization steps finished.
+- Configurations, feature flags, and secret references loaded properly.
+- Routes, DNS, TLS, and endpoints function.
 
-Kiểm tra deployment verification không chỉ nhìn trạng thái công cụ báo “success”. Cần xác nhận workload thực sự chạy phiên bản dự kiến và có thể phục vụ yêu cầu.
+Deployment verification looks beyond a tool reporting "success." Verify workloads actually run the intended version and can serve requests.
 
-### 3.2. Health và readiness check
+### 3.2. Health and Readiness Checks
 
-Health check có thể kiểm tra process còn sống, còn readiness check xác nhận instance sẵn sàng nhận traffic theo định nghĩa của dịch vụ. Các check nên có timeout, dependency scope và trạng thái rõ.
+Health checks verify whether a process is alive, while readiness checks confirm an instance can accept traffic as defined by the service. Checks need clear timeouts, dependency scopes, and statuses.
 
-Không nên đưa mọi dependency vào liveness check theo cách khiến một sự cố phụ thuộc làm process liên tục khởi động lại. Phân biệt:
+Do not place every external dependency into liveness checks such that a dependency hiccup triggers continuous process restarts. Distinguish:
 
-- **Liveness:** process có còn hoạt động và có thể tiếp tục không?
-- **Readiness:** instance có đủ điều kiện nhận traffic không?
-- **Startup check:** ứng dụng đã hoàn tất khởi động chưa?
-- **Dependency check:** các hệ thống phụ thuộc quan trọng có sẵn sàng không?
+- **Liveness:** is the process alive and able to continue?
+- **Readiness:** is the instance eligible to receive traffic?
+- **Startup check:** has the application finished booting?
+- **Dependency check:** are critical dependent systems available?
 
-Health endpoint xanh không đồng nghĩa luồng nghiệp vụ hoàn chỉnh đã hoạt động. Nó chỉ xác nhận những điều kiện endpoint đó thực sự kiểm tra.
+A green health endpoint does not mean complete business flows work. It confirms only the specific conditions that endpoint checks.
 
-### 3.3. Smoke test
+### 3.3. Smoke Tests
 
-Smoke test là tập kiểm tra nhỏ, chạy nhanh để xác nhận các chức năng cốt lõi sau thay đổi. Ví dụ:
+Smoke tests are a small, fast set of checks confirming core functionality after changes. Examples:
 
-- Dịch vụ trả phản hồi hợp lệ.
-- Người dùng kiểm thử có thể đăng nhập.
-- API đọc dữ liệu trọng yếu hoạt động.
-- Một luồng tạo hoặc tra cứu đối tượng có thể hoàn tất.
-- Kết nối đến dependency chính được xác nhận.
+- Service returns valid responses.
+- A test user can log in.
+- Critical read APIs work.
+- One object creation or lookup flow completes.
+- Connections to primary dependencies succeed.
 
-Smoke test nên ngắn và ổn định để hỗ trợ quyết định rollout. Không nên biến smoke suite thành một bộ hồi quy dài, khó chẩn đoán.
+Smoke tests must be short and stable to inform rollout decisions. Avoid turning the smoke suite into a long, hard-to-diagnose regression suite.
 
-### 3.4. Sanity test
+### 3.4. Sanity Tests
 
-Sanity test tập trung vào một vùng chức năng hoặc thay đổi cụ thể để xác nhận hành vi liên quan có vẻ đúng sau triển khai. Ví dụ, sau khi thay đổi cách tính thuế, sanity test xác nhận một số trường hợp đại diện có kết quả đúng.
+Sanity tests focus on a specific functional area or change to confirm related behavior looks right post-deployment. For example, after changing tax calculation logic, sanity tests check several representative cases for accurate results.
 
-Smoke test thường xác nhận các chức năng cốt lõi có hoạt động; sanity test thường kiểm tra nhanh vùng vừa thay đổi. Ranh giới có thể khác nhau giữa các tổ chức, vì vậy cần ghi rõ mục tiêu và phạm vi thay vì dựa vào tên gọi.
+Smoke tests typically verify core functions work; sanity tests quickly check the newly modified area. Boundaries vary across organizations, so define objective and scope explicitly rather than relying on labels.
 
-### 3.5. API và contract verification
+### 3.5. API and Contract Verification
 
-Kiểm tra API sau deploy có thể xác nhận status code, schema, authentication, authorization và quy tắc phản hồi. Contract verification xác nhận provider vẫn đáp ứng hợp đồng mà consumer sử dụng.
+Post-deploy API checks can validate status codes, schemas, authentication, authorization, and response rules. Contract verification confirms the provider still honors contracts expected by consumers.
 
-Test cần chạy trên đúng phiên bản provider và môi trường. Nếu dùng mock hoặc sandbox, phải ghi rõ phần nào đã xác nhận bằng dịch vụ thật và phần nào chỉ được mô phỏng.
+Tests must run against the exact provider version and environment. If mocks or sandboxes are used, clearly state what was verified against real services versus simulated.
 
-### 3.6. Synthetic transaction và end-to-end test có kiểm soát
+### 3.6. Controlled Synthetic Transactions and End-to-End Tests
 
-Synthetic transaction tạo một hành trình kiểm thử bằng tài khoản hoặc dữ liệu tổng hợp để xác nhận nhiều thành phần phối hợp. Ví dụ, tạo một đơn hàng kiểm thử, kiểm tra trạng thái thanh toán giả lập và xác nhận thông báo được ghi nhận.
+Synthetic transactions execute a test journey using synthetic accounts or data to confirm multi-component coordination. For example, creating a test order, checking simulated payment status, and verifying notification recording.
 
-Nếu chạy trong production, cần:
+If run in production:
 
-- Dùng tenant/tài khoản và dữ liệu được phê duyệt.
-- Tránh tạo thanh toán, email, SMS hoặc tác dụng phụ thật ngoài ý muốn.
-- Có định danh rõ để truy vết và dọn dữ liệu.
-- Giới hạn tần suất, quyền và phạm vi thao tác.
-- Bảo đảm test không ảnh hưởng khách hàng hoặc báo cáo nghiệp vụ.
+- Use approved tenants/accounts and data.
+- Avoid triggering real payments, emails, SMS, or unintended external side effects.
+- Attach clear identifiers for tracing and data cleanup.
+- Cap request frequency, permissions, and operation scope.
+- Ensure tests do not affect customers or business reports.
 
-### 3.7. Kiểm tra migration và dữ liệu
+### 3.7. Migration and Data Checks
 
-Sau migration, có thể kiểm tra schema, số lượng bản ghi, constraint, checksum hoặc một số invariant nghiệp vụ. Với thay đổi dữ liệu quan trọng, cần có phương án đối soát và phục hồi.
+Post-migration, verify schemas, row counts, constraints, checksums, or key business invariants. For critical data changes, prepare reconciliation and recovery plans.
 
-Một vài truy vấn kiểm tra không thay thế kiểm thử đầy đủ trên dữ liệu đại diện. Cần ghi rõ phạm vi dữ liệu đã xác nhận, cách xử lý dữ liệu lỗi và giới hạn của phép kiểm tra.
+A few verification queries do not replace thorough testing on representative data. Document verified data scope, handling of bad records, and check limitations.
 
-## 4. Các hình thức giám sát liên tục
+## 4. Forms of Continuous Monitoring
 
 ### 4.1. Metrics
 
-Metrics là số liệu theo thời gian hoặc theo sự kiện được tổng hợp để quan sát xu hướng. Những nhóm tín hiệu phổ biến:
+Metrics are numerical measurements aggregated over time or events to track trends. Common signal groups:
 
-- **Traffic:** số request, transaction, job hoặc message.
-- **Errors:** lỗi HTTP, exception, timeout, retry và thất bại nghiệp vụ.
-- **Latency:** thời gian phản hồi, thường theo p50/p90/p95/p99.
-- **Saturation:** CPU, memory, disk, connection pool, thread pool, queue và quota.
-- **Business metrics:** đơn hàng thành công, thanh toán hoàn tất, tỷ lệ đăng nhập, đối soát hoặc xử lý hồ sơ.
+- **Traffic:** counts of requests, transactions, jobs, or messages.
+- **Errors:** HTTP errors, exceptions, timeouts, retries, and business failures.
+- **Latency:** response durations, commonly tracked at p50/p90/p95/p99.
+- **Saturation:** CPU, memory, disk, connection pools, thread pools, queues, and quotas.
+- **Business metrics:** successful orders, completed payments, login rates, reconciliations, or case processing.
 
-Có thể sử dụng mô hình RED (Rate, Errors, Duration) cho dịch vụ request/response và USE (Utilization, Saturation, Errors) cho tài nguyên. Đây là các cách tổ chức quan sát, không phải danh sách bắt buộc cho mọi hệ thống.
+You can apply RED (Rate, Errors, Duration) for request/response services and USE (Utilization, Saturation, Errors) for resources. These are organizational frameworks, not mandatory checklists for every system.
 
 ### 4.2. Logs
 
-Log ghi lại sự kiện và ngữ cảnh tại một thời điểm. Log có cấu trúc giúp lọc theo service, version, severity, correlation ID và loại lỗi. Cần tránh ghi token, mật khẩu, dữ liệu cá nhân hoặc nội dung nhạy cảm không cần thiết.
+Logs record discrete events and context at a point in time. Structured logs enable filtering by service, version, severity, correlation ID, and error category. Avoid logging tokens, passwords, personal data, or unnecessary sensitive content.
 
-Log hữu ích cho điều tra chi tiết nhưng không nên là nguồn duy nhất để đánh giá availability. Một hệ thống có thể ghi log rất nhiều nhưng vẫn không có metric tổng hợp về tỷ lệ request thành công.
+Logs aid detailed investigation yet should not be the sole measure of availability. A system can emit heavy logs while still lacking aggregate metrics on request success rates.
 
-### 4.3. Distributed tracing
+### 4.3. Distributed Tracing
 
-Trace liên kết các span qua nhiều dịch vụ để cho thấy đường đi của một request hoặc transaction. Trace giúp xác định thành phần gây chậm, lỗi hoặc retry trong luồng phân tán.
+Traces link spans across multiple services to reveal the path of a request or transaction. Traces pinpoint components causing slowdowns, errors, or retries in distributed flows.
 
-Sampling cần cân bằng giữa chi phí và khả năng quan sát. Nếu chỉ giữ trace thành công hoặc sampling quá thấp, nhóm có thể bỏ lỡ lỗi hiếm. Với sự kiện quan trọng, có thể tăng sampling có chọn lọc theo lỗi hoặc rủi ro.
+Sampling must balance cost against diagnosability. Retaining only successful traces or sampling too aggressively risks missing rare errors. For critical events, apply selective sampling based on errors or risk.
 
 ### 4.4. Real User Monitoring (RUM)
 
-RUM thu thập tín hiệu từ trải nghiệm người dùng thực, ví dụ thời gian tải trang, lỗi JavaScript, thiết bị, trình duyệt và vùng địa lý. RUM cho biết trải nghiệm thực tế khác nhau theo người dùng và điều kiện mạng như thế nào.
+RUM captures signals from actual user experiences, such as page load times, JavaScript errors, devices, browsers, and regions. RUM reveals how live experience varies across users and network conditions.
 
-RUM cần tuân thủ chính sách quyền riêng tư, consent, data minimization và thời hạn lưu. Không thu thập nội dung nhạy cảm chỉ vì công cụ cho phép.
+RUM must comply with privacy policies, consent, data minimization, and retention limits. Never collect sensitive content simply because a tool makes it easy.
 
-### 4.5. Synthetic monitoring
+### 4.5. Synthetic Monitoring
 
-Synthetic monitoring chạy định kỳ các request hoặc hành trình mô phỏng từ những điểm quan sát đã chọn. Nó có thể phát hiện lỗi ngay cả khi lưu lượng người dùng thấp.
+Synthetic monitoring periodically executes simulated requests or journeys from chosen vantage points. It can catch outages even during low user traffic.
 
-Synthetic monitoring có đặc điểm giống kiểm thử vì chủ động thực hiện kịch bản có expected result. Khi chạy theo lịch liên tục để theo dõi availability, nó là một nguồn tín hiệu trong hệ thống monitoring. Vì vậy, tên công cụ không quyết định ranh giới; mục đích, tần suất, cách đánh giá và hành động mới là yếu tố quan trọng.
+Synthetic monitoring resembles testing because it actively executes scenarios with expected results. When run on a continuous schedule to track availability, it serves as a signal source within the monitoring system. Thus, tool names do not define the boundary; purpose, cadence, evaluation method, and resulting actions determine its role.
 
-### 4.6. Event và business telemetry
+### 4.6. Events and Business Telemetry
 
-Một số lỗi không thể phát hiện chỉ bằng CPU hoặc HTTP status. Ví dụ, request trả 200 nhưng giao dịch không được ghi nhận, đơn hàng bị tạo trùng hoặc trạng thái thanh toán không đồng bộ. Business telemetry theo dõi sự kiện và invariant nghiệp vụ để phát hiện những tình huống này.
+Some failures cannot be detected via CPU or HTTP status alone. For instance, a request returns 200 yet the transaction never records, orders duplicate, or payment states desync. Business telemetry tracks business events and invariants to catch such situations.
 
-Các sự kiện cần có định danh, schema, timestamp và quy tắc chống đếm trùng. Việc thu thập phải cân nhắc dữ liệu cá nhân và quyền truy cập.
+Events require identifiers, schemas, timestamps, and deduplication rules. Collection must respect personal data and access controls.
 
-## 5. Phối hợp kiểm thử sau triển khai với giám sát
+## 5. Coordinating Post-Deployment Testing and Monitoring
 
-Hai hoạt động nên được thiết kế như một vòng phản hồi:
+Design both activities as a feedback loop:
 
 ~~~text
-Triển khai phiên bản
+Deploy version
         |
         v
-Xác nhận deployment và readiness
+Verify deployment and readiness
         |
         v
-Chạy post-deployment smoke/sanity/synthetic tests
+Run post-deployment smoke/sanity/synthetic tests
         |
         v
-Gate quyết định: tiếp tục, tạm dừng hay rollback
+Decision gate: continue, pause, or roll back
         |
         v
-Mở rộng traffic theo giai đoạn
+Expand traffic in stages
         |
         v
 Continuous monitoring: metrics, logs, traces, RUM, events
         |
         v
-Phát hiện bất thường hoặc xác nhận ổn định
+Detect anomalies or confirm stability
         |
-        +------> Incident/rollback/mitigation nếu vượt ngưỡng
+        +------> Incident/rollback/mitigation if thresholds breached
         |
         v
-Review kết quả, cập nhật test và monitoring
+Review results, update tests and monitoring
 ~~~
 
-### 5.1. Kiểm thử xác nhận có chủ đích
+### 5.1. Purposeful Verification Testing
 
-Test sau deploy cần chọn các kịch bản có khả năng phát hiện lỗi triển khai nhanh: sai image, cấu hình thiếu, quyền không đúng, migration chưa hoàn tất hoặc luồng nghiệp vụ cốt lõi bị hỏng.
+Post-deploy tests must select scenarios that quickly surface deployment defects: wrong images, missing config, incorrect permissions, incomplete migrations, or broken core business flows.
 
-### 5.2. Monitoring theo dõi điều kiện thực tế
+### 5.2. Monitoring Under Real Conditions
 
-Sau khi test đạt, monitoring tiếp tục quan sát khi traffic tăng, dữ liệu tích lũy, job nền chạy hoặc dependency thay đổi. Nó có thể phát hiện suy giảm không xuất hiện trong vài phút đầu.
+Once tests pass, monitoring keeps watching as traffic grows, data accumulates, background jobs run, or dependencies shift. It detects degradations absent during the first few minutes.
 
-### 5.3. Dùng deployment marker để liên kết tín hiệu
+### 5.3. Using Deployment Markers to Correlate Signals
 
-Ghi lại thời điểm deploy, version, commit, region, canary cohort và feature flag. Khi metric thay đổi, nhóm có thể so sánh trước/sau và xác định tín hiệu có liên quan đến rollout không.
+Record deployment timestamps, versions, commits, regions, canary cohorts, and feature flags. When metrics shift, teams can compare before/after and link signals to rollouts.
 
-### 5.4. Dùng cùng định nghĩa nhưng không đánh đồng bằng chứng
+### 5.4. Sharing Definitions Without Equating Evidence
 
-Test và monitoring có thể cùng theo dõi tỷ lệ tạo đơn thành công, nhưng nguồn và cách diễn giải khác nhau. Test chạy một tập giao dịch được kiểm soát; monitoring quan sát traffic thật hoặc synthetic signal theo thời gian. Báo cáo nên giữ nguồn, sample và giới hạn riêng.
+Testing and monitoring may both track order creation success rates, yet sources and interpretations differ. Testing runs controlled transactions; monitoring observes live traffic or continuous synthetic signals. Reports must keep sources, sample sizes, and limitations distinct.
 
-## 6. Thiết kế phạm vi post-deployment testing
+## 6. Designing Post-Deployment Testing Scope
 
-### 6.1. Bắt đầu từ thay đổi và rủi ro
+### 6.1. Start from Changes and Risks
 
-Xem xét loại thay đổi:
+Examine change categories:
 
-- Code nghiệp vụ hoặc thuật toán.
-- API, event, schema hoặc contract.
-- Cấu hình, secret reference và feature flag.
-- Runtime, thư viện hoặc base image.
-- Hạ tầng, mạng, gateway và database.
-- Migration, batch job hoặc dữ liệu.
-- Cơ chế xác thực, phân quyền và bảo mật.
+- Business logic or algorithm code.
+- APIs, events, schemas, or contracts.
+- Configurations, secret references, and feature flags.
+- Runtimes, libraries, or base images.
+- Infrastructure, networking, gateways, and databases.
+- Migrations, batch jobs, or data.
+- Authentication, authorization, and security mechanisms.
 
-Với mỗi thay đổi, xác định hành vi có thể bị ảnh hưởng, mức độ nghiêm trọng nếu lỗi và test ngắn nhất có thể cung cấp bằng chứng đáng tin.
+For each change, identify potentially affected behaviors, failure severity, and the shortest test providing reliable evidence.
 
-### 6.2. Chọn tập kiểm tra theo lớp
+### 6.2. Selecting Layered Checks
 
-Một tập post-deployment có thể gồm:
+A post-deployment suite may include:
 
-1. Deployment identity và version check.
-2. Startup, liveness và readiness.
-3. Smoke test cho API/hành trình cốt lõi.
-4. Sanity test cho vùng vừa thay đổi.
-5. Contract hoặc integration check cho dependency trọng yếu.
-6. Migration/data invariant check.
-7. Synthetic transaction an toàn nếu cần xác nhận end-to-end.
+1. Deployment identity and version check.
+2. Startup, liveness, and readiness.
+3. Smoke tests for core APIs/journeys.
+4. Sanity tests for newly modified areas.
+5. Contract or integration checks for critical dependencies.
+6. Migration/data invariant checks.
+7. Safe synthetic transactions if end-to-end confirmation is required.
 
-Không phải release nào cũng cần tất cả lớp. Ghi rõ tiêu chí chọn hoặc bỏ, nhất là với test có tác dụng phụ hoặc thời gian dài.
+Not every release needs all layers. Document inclusion/exclusion criteria, especially for checks with side effects or longer durations.
 
-### 6.3. Chọn môi trường và dữ liệu
+### 6.3. Selecting Environments and Data
 
-Staging có thể hỗ trợ kiểm tra rộng với dữ liệu tổng hợp; production canary có thể xác nhận một số hành vi trên cấu hình thật với phạm vi rất nhỏ. Test trong production phải có phê duyệt, tài khoản và dữ liệu an toàn, cùng cơ chế dừng.
+Staging supports broad checks with synthetic data; production canary validates certain behaviors under live configuration in a tiny scope. Production tests require approval, safe accounts/data, and stop mechanisms.
 
-Không dùng dữ liệu production tùy tiện trong test. Nếu cần kiểm tra dữ liệu thực, tuân thủ quy trình truy cập và bảo vệ dữ liệu; cân nhắc snapshot đã xử lý hoặc synthetic data có phân bố phù hợp.
+Never use production data arbitrarily in tests. Where live data checks are needed, follow access and data-protection policies; consider sanitized snapshots or representative synthetic data.
 
-### 6.4. Xác định expected result
+### 6.4. Defining Expected Results
 
-Mỗi test cần nêu:
+Each test should specify:
 
-- Điều kiện đầu vào và trạng thái trước khi chạy.
-- Hành động được thực hiện.
-- Kết quả mong đợi và tiêu chí pass/fail.
-- Timeout và retry policy.
-- Tác dụng phụ được phép.
-- Cách cleanup hoặc bù trừ.
-- Artifact cần lưu và thông tin định danh.
+- Preconditions and initial state.
+- Actions executed.
+- Expected results and pass/fail criteria.
+- Timeouts and retry policies.
+- Permitted side effects.
+- Cleanup or compensation methods.
+- Artifacts to retain and identifying metadata.
 
-Một test chỉ kiểm tra endpoint trả HTTP 200 có thể bỏ sót lỗi nghiệp vụ. Chọn assertion phản ánh hành vi quan trọng, ví dụ trạng thái đơn, số tiền, quyền sở hữu và sự kiện được phát.
+A test checking only HTTP 200 can miss business failures. Pick assertions reflecting critical behavior, such as order status, monetary amounts, ownership, and emitted events.
 
-## 7. Thiết kế continuous monitoring
+## 7. Designing Continuous Monitoring
 
-### 7.1. Chọn tín hiệu gắn với trải nghiệm và rủi ro
+### 7.1. Choosing Signals Tied to Experience and Risk
 
-Bắt đầu từ câu hỏi người dùng hoặc nghiệp vụ cần trả lời. Ví dụ:
+Start from user or business questions that need answers. For example:
 
-- Người dùng có đăng nhập được không?
-- Giao dịch có hoàn tất trong thời gian mong đợi không?
-- Dữ liệu có được cập nhật đúng và đủ không?
-- Job nền có xử lý backlog kịp không?
-- Dịch vụ có đủ tài nguyên khi traffic tăng không?
-- Một vùng hoặc một nhóm tenant có đang gặp lỗi riêng không?
+- Can users log in?
+- Do transactions finish within expected timeframes?
+- Is data updated accurately and completely?
+- Are background jobs clearing backlogs in time?
+- Does the service have sufficient resources as traffic climbs?
+- Is one region or tenant group experiencing isolated errors?
 
-Sau đó chọn metric, log, trace, event hoặc RUM phù hợp. Tránh thu thập mọi thứ mà không có người dùng hoặc hành động cụ thể.
+Then select suitable metrics, logs, traces, events, or RUM. Avoid collecting everything without clear consumers or actions.
 
-### 7.2. Định nghĩa SLI và SLO
+### 7.2. Defining SLIs and SLOs
 
-SLI (Service Level Indicator) là chỉ số đo một khía cạnh dịch vụ; SLO (Service Level Objective) là mục tiêu đã thống nhất cho SLI trong một cửa sổ thời gian.
+An SLI (Service Level Indicator) measures one aspect of service performance; an SLO (Service Level Objective) is the agreed target for an SLI over a time window.
 
-Ví dụ:
+Examples:
 
-- SLI: tỷ lệ request tạo đơn hợp lệ hoàn tất thành công.
-- SLO: mục tiêu tỷ lệ thành công trong cửa sổ 30 ngày theo điều kiện đã định.
-- SLI: p95 latency của API tra cứu đơn.
-- SLO: p95 nằm trong ngưỡng mục tiêu với workload và phạm vi xác định.
+- SLI: proportion of valid order creation requests completing successfully.
+- SLO: target success rate over a 30-day window under defined conditions.
+- SLI: p95 latency of order lookup API.
+- SLO: p95 remains within target threshold under defined workload and scope.
 
-Định nghĩa cần làm rõ request hợp lệ, lỗi được tính, loại trừ, vùng, tenant, cửa sổ và nguồn dữ liệu. SLO không nên chỉ chọn vì dễ đo; nó cần phản ánh trải nghiệm và cam kết phù hợp.
+Definitions must clarify valid requests, counted errors, exclusions, regions, tenants, windows, and data sources. Do not choose SLOs simply because they are easy to measure; they must reflect user experience and commitments.
 
-### 7.3. Thiết kế alert có thể hành động
+### 7.3. Designing Actionable Alerts
 
-Một alert tốt cần:
+A good alert must:
 
-- Phản ánh tác động hoặc rủi ro cần hành động.
-- Có ngưỡng, cửa sổ và điều kiện rõ.
-- Có owner hoặc on-call nhận cảnh báo.
-- Có mức độ và hướng dẫn điều tra.
-- Có liên kết dashboard, runbook hoặc incident process.
-- Hạn chế cảnh báo trùng lặp và nhiễu.
+- Reflect impact or risk requiring action.
+- Have clear thresholds, windows, and conditions.
+- Route to an owner or on-call responder.
+- Include severity and investigation guidance.
+- Link to dashboards, runbooks, or incident processes.
+- Minimize duplicate alerts and noise.
 
-Không nên cảnh báo cho mọi metric thay đổi nhỏ. Cảnh báo quá nhiều làm người trực bỏ qua tín hiệu quan trọng. Metric có thể được hiển thị trên dashboard mà không cần tạo alert.
+Avoid alerting on every minor metric wobble. Excessive alerts cause responders to ignore critical signals. Metrics can display on dashboards without generating alerts.
 
-### 7.4. Theo dõi error budget
+### 7.4. Tracking Error Budgets
 
-Với dịch vụ dùng SLO, error budget thể hiện mức lỗi hoặc suy giảm được phép trong cửa sổ mục tiêu. Tốc độ tiêu thụ error budget có thể giúp phát hiện khi release mới làm chất lượng giảm nhanh.
+For services using SLOs, error budgets represent allowable failure or degradation over the target window. Error budget burn rate can reveal when a new release rapidly erodes quality.
 
-Burn-rate alert kết hợp mức tiêu thụ và cửa sổ thời gian để phát hiện vi phạm SLO có ý nghĩa. Cần chọn cửa sổ và ngưỡng theo mức tác động; không sao chép con số mẫu mà không hiểu lưu lượng và yêu cầu dịch vụ.
+Burn-rate alerts combine consumption speed and time windows to detect meaningful SLO threats. Choose windows and thresholds based on impact; never copy sample numbers without understanding traffic and service requirements.
 
-### 7.5. Phân đoạn và tránh cardinality không kiểm soát
+### 7.5. Segmentation Without Uncontrolled Cardinality
 
-Phân đoạn theo version, region, service, endpoint hoặc cohort có thể giúp tìm lỗi chỉ xuất hiện ở một nhóm. Tuy nhiên, tạo label có giá trị duy nhất cho mỗi user, request hoặc order có thể làm tăng cardinality, chi phí và rủi ro riêng tư. Dùng correlation ID trong trace/log theo cơ chế phù hợp thay vì biến mọi định danh thành metric label.
+Segmenting by version, region, service, endpoint, or cohort helps isolate group-specific failures. However, creating labels with unique values per user, request, or order explodes cardinality, raises costs, and creates privacy risks. Keep correlation IDs in traces/logs with suitable access controls rather than turning every identifier into a metric label.
 
-### 7.6. Quản lý dashboard và runbook
+### 7.6. Managing Dashboards and Runbooks
 
-Dashboard cần thể hiện tín hiệu quan trọng, đơn vị, phạm vi, thời điểm cập nhật và ngưỡng. Runbook cần hướng dẫn người trực xác nhận alert, tìm bằng chứng, giảm thiểu, escalation và xác nhận phục hồi.
+Dashboards must show key signals, units, scope, refresh timestamps, and thresholds. Runbooks must guide responders on confirming alerts, gathering evidence, mitigating, escalating, and verifying recovery.
 
-Dashboard không thay thế runbook; runbook không thay thế người chịu trách nhiệm. Mỗi alert quan trọng cần có owner và đường liên hệ rõ.
+Dashboards do not replace runbooks; runbooks do not replace accountable owners. Every critical alert needs an owner and clear contact path.
 
-## 8. Quyết định rollout dựa trên test và monitoring
+## 8. Rollout Decisions Based on Testing and Monitoring
 
-### 8.1. Progressive delivery
+### 8.1. Progressive Delivery
 
-Với canary hoặc progressive rollout, phiên bản mới được triển khai cho một phần nhỏ traffic hoặc một nhóm instance trước. Nhóm đánh giá post-deployment tests và monitoring trước khi mở rộng.
+With canary or progressive rollouts, the new version deploys first to a small fraction of traffic or instances. Teams evaluate post-deployment tests and monitoring before expanding.
 
-Các giai đoạn có thể gồm:
+Stages can include:
 
-1. Deploy vào một nhóm instance hoặc cohort nhỏ.
-2. Xác nhận version, readiness và smoke test.
-3. Theo dõi error rate, latency, saturation và business metric.
-4. So sánh canary với baseline hoặc cohort ổn định.
-5. Tiếp tục tăng traffic nếu điều kiện đạt.
-6. Tạm dừng hoặc rollback nếu tiêu chí dừng bị kích hoạt.
+1. Deploy to a small instance group or cohort.
+2. Confirm version, readiness, and smoke tests.
+3. Monitor error rates, latency, saturation, and business metrics.
+4. Compare canary against baseline or stable cohort.
+5. Continue increasing traffic if criteria hold.
+6. Pause or roll back if stop criteria trigger.
 
-### 8.2. Kết hợp hard checks và tín hiệu vận hành
+### 8.2. Combining Hard Checks and Operational Signals
 
-Một release gate có thể yêu cầu:
+A release gate may require:
 
-- Post-deployment smoke test bắt buộc đạt.
-- Không có lỗi nghiêm trọng trong synthetic transaction.
-- Error rate và latency không vượt ngưỡng đã xác định.
-- Business invariant không suy giảm.
-- Không có alert hoặc incident vượt mức dừng.
+- Mandatory post-deployment smoke tests pass.
+- Zero severe errors in synthetic transactions.
+- Error rates and latency within defined thresholds.
+- Business invariants showing no degradation.
+- No alerts or incidents breaching stop levels.
 
-Test pass nhưng monitoring xấu vẫn phải dừng để điều tra. Monitoring bình thường nhưng test bắt buộc fail cũng không được bỏ qua chỉ vì chưa có khách hàng báo lỗi.
+Passing tests with bad monitoring still requires stopping to investigate. Healthy monitoring with failing mandatory tests must not be ignored merely because customers have not complained yet.
 
-### 8.3. Điều kiện rollback và forward-fix
+### 8.3. Rollback and Forward-Fix Conditions
 
-Trước rollout, xác định:
+Before rollout, determine:
 
-- Tín hiệu nào kích hoạt pause hoặc rollback.
-- Ai có quyền quyết định và ai thực hiện.
-- Có thể rollback artifact/config an toàn không?
-- Migration có tương thích ngược không?
-- Khi không thể rollback, phương án forward-fix hoặc tắt feature flag là gì?
-- Dữ liệu đã tạo bởi phiên bản mới được xử lý thế nào?
-- Làm sao xác nhận hệ thống ổn định sau hành động?
+- Which signals trigger pause or rollback.
+- Who decides and who executes.
+- Whether artifacts/configs can roll back safely.
+- Whether migrations are backward-compatible.
+- When rollback is unsafe, what the forward-fix or feature-flag-off path is.
+- How data created by the new version will be handled.
+- How stability will be confirmed post-action.
 
-Rollback không phải lúc nào cũng là lựa chọn an toàn, đặc biệt khi schema hoặc dữ liệu đã thay đổi. Cần kiểm tra tương thích và có kế hoạch dữ liệu trước khi dựa vào rollback.
+Rollback is not always safe, especially after schema or data changes. Verify compatibility and prepare data plans before relying on rollback.
 
-## 9. Phân loại kết quả và phản ứng
+## 9. Classifying Results and Responses
 
-### 9.1. Kết quả post-deployment test
+### 9.1. Post-Deployment Test Results
 
-| Trạng thái | Ý nghĩa | Hành động |
+| Status | Meaning | Action |
 |---|---|---|
-| Passed | Kịch bản chạy hợp lệ và đạt expected result | Ghi bằng chứng; tiếp tục bước theo gate |
-| Failed | Kịch bản chạy và không đạt expected result | Dừng bước liên quan, điều tra và xử lý |
-| Blocked | Không thể chạy do môi trường, quyền, dữ liệu hoặc dependency | Khắc phục điều kiện; không coi là pass |
-| Inconclusive | Kết quả thiếu hoặc mâu thuẫn, không thể kết luận | Bổ sung bằng chứng hoặc chạy lại |
-| Skipped/Not run | Không được thực hiện theo phạm vi đã định | Ghi lý do và đánh giá khoảng trống |
-| Not applicable | Điều kiện test không áp dụng với căn cứ được review | Giữ lý do trong báo cáo |
+| Passed | Scenario ran validly and met expected result | Record evidence; proceed per gate |
+| Failed | Scenario ran and missed expected result | Halt related step, investigate, and resolve |
+| Blocked | Unable to run due to environment, permissions, data, or dependency | Fix prerequisite; never treat as pass |
+| Inconclusive | Results incomplete or conflicting; cannot conclude | Gather additional evidence or rerun |
+| Skipped/Not run | Excluded from execution per defined scope | Record reason and assess gap |
+| Not applicable | Test condition does not apply with reviewed rationale | Retain rationale in report |
 
-### 9.2. Trạng thái monitoring
+### 9.2. Monitoring States
 
-Monitoring thường không chỉ có pass/fail. Có thể dùng:
+Monitoring rarely reduces to pass/fail. Useful states include:
 
-- Normal: tín hiệu nằm trong vùng vận hành dự kiến.
-- Warning: có xu hướng hoặc ngưỡng cảnh báo cần theo dõi.
-- Alert/Degraded: điều kiện cần người trực điều tra hoặc giảm thiểu.
-- Critical: tác động nghiêm trọng cần incident response.
-- No data/Unknown: telemetry không đến hoặc không đủ để kết luận.
+- Normal: signals sit within expected operational ranges.
+- Warning: drift or warning threshold crossed requiring observation.
+- Alert/Degraded: condition needing on-call investigation or mitigation.
+- Critical: severe impact requiring incident response.
+- No data/Unknown: telemetry missing or insufficient to conclude.
 
-**No data không đồng nghĩa Normal.** Mất telemetry có thể là vấn đề của ứng dụng, collector hoặc nền tảng giám sát; cần có kiểm tra sức khỏe cho chính hệ thống monitoring.
+**No data does not equal Normal.** Lost telemetry can indicate issues in the application, collector, or monitoring platform; monitor the health of the monitoring system itself.
 
-### 9.3. Kết hợp kết quả
+### 9.3. Combining Results
 
-| Post-deployment test | Monitoring | Diễn giải và hành động |
+| Post-Deployment Test | Monitoring | Interpretation and Action |
 |---|---|---|
-| Passed | Normal | Có thể tiếp tục rollout theo kế hoạch và duy trì quan sát |
-| Passed | Warning/Degraded | Test đã chọn đạt nhưng vận hành có dấu hiệu xấu; tạm dừng mở rộng và điều tra |
-| Failed | Normal | Không bỏ qua test fail; xác minh lỗi và dừng gate liên quan |
-| Blocked | Normal | Thiếu bằng chứng test; xử lý nguyên nhân blocked và đánh giá rủi ro |
-| Passed | No data/Unknown | Không đủ tín hiệu vận hành; kiểm tra telemetry trước khi tiếp tục nếu monitoring là điều kiện bắt buộc |
-| Inconclusive | Critical | Ưu tiên incident response và giảm thiểu tác động |
+| Passed | Normal | Proceed with rollout per plan and maintain observation |
+| Passed | Warning/Degraded | Selected tests passed while operations degrade; pause expansion and investigate |
+| Failed | Normal | Do not ignore failed test; verify defect and halt related gate |
+| Blocked | Normal | Missing test evidence; resolve blocker and assess risk |
+| Passed | No data/Unknown | Insufficient operational signal; check telemetry before proceeding if monitoring is mandatory |
+| Inconclusive | Critical | Prioritize incident response and impact mitigation |
 
-Không dùng một bảng kết hợp cố định thay cho chính sách. Với hệ thống có rủi ro cao, một test bắt buộc fail có thể chặn rollout bất kể monitoring chưa ghi nhận tác động.
+Do not substitute a fixed combination table for policy. In high-risk systems, one mandatory test failing can block rollout regardless of whether monitoring shows impact yet.
 
-## 10. Trách nhiệm trong kiểm thử sau deploy và monitoring
+## 10. Responsibilities in Post-Deploy Testing and Monitoring
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Release/deployment owner | Xác định phiên bản, thời điểm, phạm vi rollout và deployment marker |
-| Test owner/QA | Thiết kế post-deployment test, expected result, dữ liệu và xác nhận kết quả |
-| Service owner | Chịu trách nhiệm hành vi dịch vụ, rủi ro và hành động khắc phục |
-| Platform/SRE | Duy trì hạ tầng, telemetry, alerting, dashboard và cơ chế rollout |
-| On-call/incident commander | Nhận cảnh báo, điều phối incident và giảm thiểu tác động |
-| Product/business owner | Xác định chỉ số nghiệp vụ và mức ảnh hưởng đến người dùng |
-| Security/privacy owner | Xác nhận yêu cầu chuyên môn và cách xử lý tín hiệu nhạy cảm |
-| Release authority | Quyết định tiếp tục, tạm dừng hoặc phát hành theo thẩm quyền |
+| Release/deployment owner | Identifies version, timing, rollout scope, and deployment markers |
+| Test owner/QA | Designs post-deployment tests, expected results, data, and verifies outcomes |
+| Service owner | Owns service behavior, risks, and remediation actions |
+| Platform/SRE | Maintains infrastructure, telemetry, alerting, dashboards, and rollout mechanisms |
+| On-call/incident commander | Receives alerts, coordinates incidents, and mitigates impact |
+| Product/business owner | Defines business metrics and user impact levels |
+| Security/privacy owner | Confirms specialist requirements and sensitive-signal handling |
+| Release authority | Decides to continue, pause, or release per governance |
 
-Một nhóm có thể kiêm nhiều vai trò, nhưng cần chỉ định rõ ai theo dõi trong cửa sổ rollout, ai nhận alert và ai được quyền dừng hoặc tiếp tục. Không để test runner tạo cảnh báo nhưng không có người nhận.
+One team may cover multiple roles, yet clearly assign who watches during the rollout window, who receives alerts, and who holds stop/continue authority. Never let test runners emit alerts with no recipient.
 
-## 11. Bảo đảm an toàn cho test trong môi trường production
+## 11. Ensuring Safety for Production Testing
 
-Post-deployment testing có thể chạy trong production để xác nhận cấu hình thật, nhưng cần kiểm soát tác động:
+Post-deployment testing can run in production to confirm live configurations, provided impact is controlled:
 
-- Ưu tiên endpoint read-only hoặc thao tác có thể đảo ngược.
-- Dùng tài khoản, tenant và dữ liệu synthetic được phê duyệt.
-- Đánh dấu giao dịch test để loại khỏi báo cáo kinh doanh.
-- Giới hạn tần suất, số lượng và phạm vi request.
-- Không kích hoạt thanh toán, email, SMS hoặc hành động bên ngoài thật nếu chưa có cơ chế an toàn.
-- Dùng idempotency key và định danh test run để tránh tạo dữ liệu trùng.
-- Có cleanup hoặc bù trừ được kiểm soát.
-- Bảo vệ credential và log.
-- Xác định người có quyền dừng test.
+- Prefer read-only endpoints or reversible operations.
+- Use approved synthetic accounts, tenants, and data.
+- Tag test transactions to exclude them from business reporting.
+- Limit request frequency, volume, and scope.
+- Never trigger real payments, emails, SMS, or external actions without safeguards.
+- Use idempotency keys and test run IDs to avoid duplicate data.
+- Maintain controlled cleanup or compensation.
+- Protect credentials and logs.
+- Designate who holds authority to halt tests.
 
-Nếu không thể bảo đảm an toàn, chạy kiểm thử trên staging hoặc sandbox có độ trung thực phù hợp và ghi rõ giới hạn so với production. Không vì muốn xác nhận nhanh mà tạo tác dụng phụ lên khách hàng.
+If safety cannot be guaranteed, run tests in staging or a suitably faithful sandbox and document gaps relative to production. Never inflict side effects on customers merely for quick confirmation.
 
-## 12. Xử lý alert và chuyển sang incident
+## 12. Handling Alerts and Escalating to Incidents
 
-Khi monitoring phát cảnh báo:
+When monitoring fires an alert:
 
-1. Xác nhận alert có dữ liệu hợp lệ và phạm vi ảnh hưởng.
-2. Kiểm tra deployment marker, version, feature flag và thay đổi gần nhất.
-3. Đối chiếu metric, log, trace, RUM và business event.
-4. Xác định mức độ, người dùng và dịch vụ bị ảnh hưởng.
-5. Thực hiện runbook: pause rollout, giảm traffic, tắt feature hoặc rollback nếu phù hợp.
-6. Kích hoạt incident process khi đạt ngưỡng.
-7. Thông báo các bên liên quan theo quy trình.
-8. Xác nhận phục hồi bằng cả test và tín hiệu vận hành.
-9. Ghi nhận defect, action và test/alert cần bổ sung.
+1. Confirm the alert has valid data and determine impact scope.
+2. Check deployment markers, versions, feature flags, and recent changes.
+3. Cross-check metrics, logs, traces, RUM, and business events.
+4. Assess severity, affected users, and impacted services.
+5. Execute runbook: pause rollout, shed traffic, toggle feature, or roll back if appropriate.
+6. Trigger incident process when thresholds are met.
+7. Notify stakeholders per procedure.
+8. Verify recovery using both tests and operational signals.
+9. Log defects, actions, and missing tests/alerts to add.
 
-Nếu monitoring không có dữ liệu, kiểm tra collector, pipeline telemetry, quyền, quota và backend. Không kết luận hệ thống bình thường chỉ vì không có alert.
+If monitoring lacks data, inspect collectors, telemetry pipelines, permissions, quotas, and backends. Never assume the system is healthy solely because no alert fired.
 
-## 13. Ví dụ thực tế
+## 13. Practical Examples
 
-### Ví dụ A: Triển khai phiên bản mới của API đặt hàng
+### Example A: Deploying a New Version of an Order API
 
-Sau khi deploy, pipeline xác nhận image digest đúng, readiness đạt, API tạo đơn trả kết quả mong đợi với tài khoản test và đơn hàng được lưu ở trạng thái hợp lệ. Smoke test pass.
+Post-deploy, the pipeline confirms matching image digest, passing readiness, order creation API returning expected output for a test account, and order persisting in valid state. Smoke tests pass.
 
-Khi mở canary lên một tỷ lệ traffic nhỏ, monitoring cho thấy p95 latency tăng và queue lag tăng dù smoke test vẫn pass. Nhóm tạm dừng rollout, dùng trace để xác định một truy vấn mới gây chậm, sau đó rollback hoặc áp dụng biện pháp đã được phê duyệt. Ví dụ cho thấy test sau deploy xác nhận kịch bản đã chọn, còn monitoring phát hiện suy giảm dưới tải thực tế.
+When opening canary to a small traffic slice, monitoring shows rising p95 latency and queue lag even while smoke tests keep passing. The team pauses rollout, uses traces to pinpoint a slow new query, then rolls back or applies an approved fix. This shows post-deploy tests verify chosen scenarios while monitoring detects degradation under live load.
 
-### Ví dụ B: Thay đổi schema database
+### Example B: Database Schema Change
 
-Deployment pipeline chạy migration và kiểm tra schema version. Post-deployment test đọc/ghi một bản ghi tổng hợp, xác nhận constraint và trạng thái dữ liệu cơ bản.
+The deployment pipeline runs migrations and verifies schema version. Post-deployment tests read/write a synthetic record, confirming basic constraints and data state.
 
-Monitoring tiếp tục theo dõi lock wait, query latency, connection pool, replication lag và lỗi truy cập dữ liệu. Khi traffic tăng, lock wait vượt ngưỡng. Nhóm tạm dừng rollout và đánh giá migration. Một test pass trên vài bản ghi không đủ để chứng minh migration hoạt động tốt ở quy mô dữ liệu lớn.
+Monitoring keeps tracking lock waits, query latency, connection pools, replication lag, and data access errors. As traffic climbs, lock waits cross thresholds. The team pauses rollout and reviews the migration. A passing test on a handful of records does not prove a migration performs well at large data scale.
 
-### Ví dụ C: Triển khai giao diện web
+### Example C: Web UI Deployment
 
-Sau deploy, smoke test xác nhận trang tải, đăng nhập test account và một hành trình tìm kiếm cơ bản. RUM tiếp tục theo dõi thời gian tải, lỗi JavaScript và tỷ lệ tương tác theo browser/device.
+Post-deploy, smoke tests confirm page load, test-account login, and a basic search journey. RUM keeps tracking load times, JavaScript errors, and interaction rates across browsers/devices.
 
-Một nhóm người dùng Safari gặp lỗi JavaScript không xuất hiện trong smoke test chạy trên Chromium. RUM giúp phát hiện phân đoạn bị ảnh hưởng; nhóm dùng log client và replay đã được xử lý theo chính sách để điều tra. Nhóm bổ sung test trình duyệt phù hợp và điều chỉnh canary.
+A cohort of Safari users hits a JavaScript error absent from Chromium smoke tests. RUM flags the affected segment; the team uses client logs and policy-compliant replays to investigate, adds matching browser tests, and adjusts the canary.
 
-### Ví dụ D: Dịch vụ thanh toán
+### Example D: Payment Service
 
-Post-deployment test xác nhận health, token test và một giao dịch sandbox hoặc giao dịch production an toàn theo quy trình được phê duyệt. Monitoring theo dõi tỷ lệ giao dịch thành công, timeout, giao dịch trùng, độ trễ provider và chênh lệch đối soát.
+Post-deployment tests verify health, test tokens, and a sandbox or approved safe production check. Monitoring tracks transaction success rates, timeouts, duplicate transactions, provider latency, and reconciliation mismatches.
 
-Nếu tỷ lệ HTTP 2xx vẫn cao nhưng business event cho thấy nhiều giao dịch ở trạng thái pending quá lâu, monitoring nghiệp vụ phát cảnh báo. Nhóm kiểm tra provider, callback và consumer; chỉ số HTTP đơn lẻ không đủ phản ánh hoàn tất thanh toán.
+If HTTP 2xx rates stay high while business events show transactions stuck pending too long, business monitoring alerts. The team inspects providers, callbacks, and consumers; HTTP status alone does not reflect payment completion.
 
-### Ví dụ E: Job xử lý dữ liệu nền
+### Example E: Background Data Processing Job
 
-Sau deploy, test xác nhận worker khởi động, đọc một message synthetic và ghi kết quả đúng. Monitoring liên tục theo dõi queue depth, oldest message age, retry count, dead-letter queue và processing latency.
+Post-deploy, tests confirm workers start, consume a synthetic message, and write correct output. Monitoring continuously tracks queue depth, oldest message age, retry counts, dead-letter queues, and processing latency.
 
-Khi backlog tăng nhưng worker vẫn health, nhóm biết vấn đề nằm ở throughput hoặc dependency thay vì tiến trình bị dừng. Test sau deploy không thay thế giám sát tải và tiến độ xử lý theo thời gian.
+When backlog grows while workers stay healthy, the team knows the bottleneck sits in throughput or dependencies rather than crashed processes. Post-deploy testing does not replace ongoing load and processing progress monitoring.
 
-## 14. Mẫu kế hoạch post-deployment verification và monitoring
+## 14. Post-Deployment Verification and Monitoring Plan Template
 
 ~~~yaml
 deployment_validation:
@@ -500,13 +500,13 @@ deployment_validation:
 
 post_deployment_tests:
   - id: DEPLOY-VERSION
-    purpose: "Xác nhận đúng artifact"
+    purpose: "Confirm exact artifact"
     expected: "running image digest matches release manifest"
     required: true
     owner: "release-engineering"
 
   - id: ORDER-SMOKE
-    purpose: "Xác nhận luồng tạo đơn tổng hợp"
+    purpose: "Confirm synthetic order creation flow"
     expected: "test order is created with expected state"
     data: "approved-synthetic-tenant"
     side_effects: "tagged-and-cleaned"
@@ -541,65 +541,65 @@ rollout_decision:
   approver: "release-authority"
 ~~~
 
-Đây là mẫu khái niệm. Ngưỡng, thời lượng quan sát, hành động và tên owner phải lấy từ SLO, chính sách release và năng lực vận hành thực tế. Không dùng nguyên văn các giá trị mẫu làm cấu hình production.
+This is a conceptual template. Thresholds, observation durations, actions, and owner names must come from actual SLOs, release policies, and operational capabilities. Do not copy sample values verbatim into production configuration.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-- **Coi smoke test pass là đủ:** test chỉ xác nhận một số kịch bản tại một thời điểm.
-- **Coi không có alert là hệ thống khỏe:** telemetry có thể mất hoặc alert chưa được cấu hình.
-- **Dùng health endpoint làm bằng chứng nghiệp vụ:** process sống không có nghĩa giao dịch hoàn tất.
-- **Chạy test production gây tác dụng phụ:** tạo giao dịch, gửi thông báo hoặc làm nhiễu số liệu thật.
-- **Không gắn deployment marker:** khó liên kết thay đổi với suy giảm.
-- **Không theo dõi theo phiên bản/canary:** lỗi chỉ xuất hiện trên cohort mới bị che bởi số tổng.
-- **Dùng ngưỡng alert thiếu ngữ cảnh:** tạo alert noise hoặc bỏ sót tác động.
-- **Không phân biệt blocked với passed:** thiếu bằng chứng bị hiểu nhầm là đạt.
-- **Chỉ theo dõi hạ tầng:** CPU và memory bình thường nhưng hành vi nghiệp vụ có thể sai.
-- **Chỉ theo dõi HTTP status:** request thành công ở tầng giao thức nhưng kết quả nghiệp vụ chưa hoàn tất.
-- **Không có owner/on-call:** alert không dẫn đến hành động.
-- **Rollback không xét dữ liệu:** phiên bản cũ có thể không tương thích schema mới.
-- **Không xác nhận sau rollback:** nhóm không biết hệ thống đã phục hồi hay chưa.
-- **Không cập nhật test và alert sau incident:** cùng lỗi có thể tái diễn mà không được phát hiện sớm.
+- **Treating passing smoke tests as sufficient:** tests verify only selected scenarios at one moment.
+- **Assuming no alerts means a healthy system:** telemetry may be lost or alerts unconfigured.
+- **Using health endpoints as business proof:** an alive process does not guarantee completed transactions.
+- **Running production tests with real side effects:** generates real transactions, notifications, or skewed metrics.
+- **Omitting deployment markers:** makes it hard to tie changes to degradations.
+- **Not segmenting by version/canary:** cohort-specific bugs hide inside aggregate numbers.
+- **Using contextless alert thresholds:** creates alert noise or misses real impact.
+- **Confusing blocked with passed:** missing evidence gets mistaken for success.
+- **Monitoring only infrastructure:** CPU and memory look fine while business logic fails.
+- **Monitoring only HTTP status:** protocol-level success masks incomplete business outcomes.
+- **Lacking owners/on-call:** alerts lead to no action.
+- **Rolling back without checking data:** old code may be incompatible with new schemas.
+- **Skipping post-rollback verification:** teams do not know whether recovery succeeded.
+- **Not updating tests and alerts after incidents:** identical bugs recur undetected.
 
-## 16. Checklist vận hành sau triển khai
+## 16. Post-Deployment Operational Checklist
 
-### Trước khi deploy
+### Before Deploy
 
-- [ ] Artifact, build ID và cấu hình được chốt.
-- [ ] Rủi ro và hành vi cần xác nhận sau deploy đã được xác định.
-- [ ] Post-deployment test có expected result, timeout và owner.
-- [ ] Tài khoản/dữ liệu synthetic và tác dụng phụ được kiểm soát.
-- [ ] Dashboard, alert, SLO và runbook đã sẵn sàng.
-- [ ] Deployment marker và version metadata được cấu hình.
-- [ ] Điều kiện pause, rollback hoặc forward-fix được thống nhất.
-- [ ] On-call, release owner và người có quyền quyết định đã được xác định.
+- [ ] Artifacts, build IDs, and configurations are locked.
+- [ ] Risks and behaviors needing post-deploy verification are identified.
+- [ ] Post-deployment tests have expected results, timeouts, and owners.
+- [ ] Synthetic accounts/data and side effects are controlled.
+- [ ] Dashboards, alerts, SLOs, and runbooks are ready.
+- [ ] Deployment markers and version metadata are configured.
+- [ ] Pause, rollback, or forward-fix conditions are agreed upon.
+- [ ] On-call, release owner, and decision authorities are assigned.
 
-### Ngay sau deploy
+### Immediately After Deploy
 
-- [ ] Xác nhận đúng artifact và phiên bản.
-- [ ] Kiểm tra startup/readiness và dependency trọng yếu.
-- [ ] Chạy smoke/sanity/API/contract test phù hợp.
-- [ ] Xác minh dữ liệu và migration nếu có.
-- [ ] Lưu report, log, trace và run ID.
-- [ ] Không mở rộng rollout khi hard test chưa có kết quả hợp lệ.
+- [ ] Confirm exact artifact and version.
+- [ ] Check startup/readiness and critical dependencies.
+- [ ] Run appropriate smoke/sanity/API/contract tests.
+- [ ] Verify data and migrations if any.
+- [ ] Archive reports, logs, traces, and run IDs.
+- [ ] Do not expand rollout until required checks yield valid results.
 
-### Trong cửa sổ monitoring
+### During the Monitoring Window
 
-- [ ] Theo dõi traffic, errors, latency và saturation.
-- [ ] Theo dõi business metric và hành trình quan trọng.
-- [ ] Phân đoạn tín hiệu theo version, region hoặc canary cohort.
-- [ ] Xác nhận telemetry vẫn đến và dashboard cập nhật.
-- [ ] Alert có owner, runbook và escalation path.
-- [ ] Dừng hoặc giảm rollout khi ngưỡng đã thống nhất bị vượt.
+- [ ] Monitor traffic, errors, latency, and saturation.
+- [ ] Monitor business metrics and critical journeys.
+- [ ] Segment signals by version, region, or canary cohort.
+- [ ] Confirm telemetry keeps arriving and dashboards update.
+- [ ] Alerts have owners, runbooks, and escalation paths.
+- [ ] Halt or reduce rollout when agreed thresholds breach.
 
-### Khi kết thúc rollout
+### Upon Concluding Rollout
 
-- [ ] Đã đủ thời gian và dữ liệu để đánh giá ổn định theo kế hoạch.
-- [ ] Không còn alert hoặc incident chưa được xử lý vượt ngưỡng.
-- [ ] Các test blocked/not run có quyết định và owner.
-- [ ] Kết quả test và monitoring được liên kết với release record.
-- [ ] Hành động sau phát hành có thời hạn và người chịu trách nhiệm.
-- [ ] Bài học từ sự cố được chuyển thành test, metric hoặc alert phù hợp.
+- [ ] Sufficient duration and data gathered to assess stability per plan.
+- [ ] No unresolved alerts or incidents exceeding thresholds remain.
+- [ ] Blocked/not-run tests have decisions and owners.
+- [ ] Test and monitoring results linked to the release record.
+- [ ] Post-release actions have deadlines and owners.
+- [ ] Incident lessons converted into suitable tests, metrics, or alerts.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử sau triển khai chủ động xác nhận các kịch bản đã chọn trên phiên bản vừa đưa vào môi trường; giám sát liên tục quan sát trạng thái, trải nghiệm và tín hiệu nghiệp vụ trong suốt thời gian vận hành. Test cung cấp bằng chứng có expected result nhưng chỉ bao phủ điều kiện đã chạy; monitoring phản ánh diễn biến thực tế nhưng phụ thuộc vào chất lượng telemetry và quy tắc cảnh báo. Kết hợp deployment verification, smoke/sanity test, synthetic transaction, SLI/SLO, alert, canary và quy trình incident giúp nhóm quyết định rollout có căn cứ. Mỗi hoạt động cần owner, ngưỡng, dữ liệu an toàn và hành động rõ ràng để bảo vệ người dùng sau phát hành.
+Post-deployment testing actively verifies chosen scenarios on a newly deployed version; continuous monitoring observes operational state, user experience, and business signals throughout runtime. Tests supply evidence with expected results yet cover only executed conditions; monitoring reflects real-world behavior yet depends on telemetry quality and alert rules. Combining deployment verification, smoke/sanity tests, synthetic transactions, SLIs/SLOs, alerts, canaries, and incident processes helps teams make evidence-backed rollout decisions. Each activity requires clear owners, thresholds, safe data, and explicit actions to protect users post-release.

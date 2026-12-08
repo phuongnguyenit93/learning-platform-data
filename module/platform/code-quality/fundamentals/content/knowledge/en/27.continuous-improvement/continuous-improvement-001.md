@@ -1,412 +1,412 @@
-# Xác định vấn đề chất lượng đang gây chi phí thực tế
+# Identifying Quality Problems Causing Real Costs
 
-Trong chương **Cải thiện liên tục** của module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tập trung vào bước đầu tiên của mọi hoạt động cải tiến: xác định vấn đề chất lượng nào đang làm nhóm, sản phẩm hoặc người dùng phải trả một khoản chi phí có thể quan sát được.
+In the **Continuous Improvement** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, we focus on the first step of every improvement effort: identifying which quality problem is causing the team, product, or users to pay an observable cost.
 
-Một code smell, một cảnh báo static analysis hay một chỉ số đang tăng có thể là tín hiệu đáng điều tra. Nhưng bản thân tín hiệu chưa chứng minh rằng nó đang gây tổn thất. Một phương thức dài có thể ổn định và hiếm khi thay đổi; một test chập chờn có thể làm cả nhóm mất thời gian mỗi tuần; một quy tắc nghiệp vụ bị sao chép có thể khiến mỗi lần thay đổi phải sửa nhiều nơi và đã từng tạo ra hành vi không nhất quán.
+A code smell, a static analysis warning, or a rising metric can be a signal worth investigating. However, a signal by itself does not prove that it is causing harm. A long method might be stable and rarely change; a flaky test might waste the entire team's time every week; a duplicated business rule might force every change to touch multiple places and may have already produced inconsistent behavior.
 
-Mục tiêu của **CODE_QUALITY_FUNDAMENTALS** là hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Để cải thiện các thuộc tính đó, nhóm cần nối một vấn đề kỹ thuật với công việc thực tế: thay đổi nào bị chậm, lỗi nào đến được người dùng, hoạt động vận hành nào phải lặp lại, hoặc rủi ro nào đang tăng vì một cơ chế cụ thể.
+The goal of **CODE_QUALITY_FUNDAMENTALS** is to understand the properties that determine whether source code is **reliable, understandable, and easy to change**. To improve those properties, a team needs to connect a technical issue to real work: which changes are slowed down, which defects reach users, which operational tasks have to be repeated, or which risks are increasing because of a specific mechanism.
 
-> **Bắt đầu từ một tình huống có thể kiểm chứng: ai đang gặp trở ngại, trong công việc nào, chi phí hoặc rủi ro phát sinh ra sao, và bằng chứng nào cho thấy vấn đề đáng được ưu tiên?**
+> **Start from a verifiable situation: who is encountering friction, in what work, what cost or risk arises, and what evidence shows the problem deserves priority?**
 
-Bài học này hướng dẫn cách nhận diện tín hiệu, phân biệt triệu chứng với nguyên nhân, thu thập bằng chứng, ước lượng chi phí có giới hạn, lập đường cơ sở, ưu tiên vấn đề và chuyển kết quả điều tra thành một thử nghiệm cải tiến có thể đánh giá.
+This lesson guides you through recognizing signals, distinguishing symptoms from causes, gathering evidence, estimating bounded costs, establishing a baseline, prioritizing problems, and turning investigation findings into an improvement experiment that can be evaluated.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt vấn đề chất lượng đã được quan sát với nhận xét cảm tính, mùi mã hoặc giải pháp được đề xuất sẵn.
-2. Nhận diện các loại chi phí phát sinh từ chất lượng mã: làm lại, chờ đợi, lỗi lọt ra ngoài, vận hành, tìm hiểu và rủi ro.
-3. Viết mô tả vấn đề gắn với tình huống thay đổi, sự cố hoặc công việc lặp lại.
-4. Thu thập bằng chứng từ pull request, CI, test, issue, incident, telemetry và phản hồi người dùng.
-5. Đo tần suất, thời gian, phạm vi và mức độ ảnh hưởng bằng đơn vị rõ ràng.
-6. Phân biệt chi phí đã xảy ra với tổn thất kỳ vọng hoặc rủi ro chưa hiện thực hóa.
-7. Tìm nguyên nhân có thể kiểm chứng thay vì dừng ở triệu chứng hoặc đổ lỗi cho cá nhân.
-8. Ưu tiên vấn đề theo tác động, tần suất, độ chắc chắn, chi phí xử lý và khả năng giảm rủi ro.
-9. Đề xuất một thay đổi nhỏ có giả thuyết, tiêu chí thành công và điều kiện dừng rõ ràng.
-10. Đánh giá cải tiến bằng dữ liệu trước–sau mà không tuyên bố quan hệ nhân quả vượt quá bằng chứng.
+1. Distinguish an observed quality problem from gut impressions, code smells, or pre-chosen solutions.
+2. Recognize the types of costs caused by code quality: rework, waiting, escaped defects, operations, understanding, and risk.
+3. Write a problem statement tied to a change scenario, incident, or recurring task.
+4. Gather evidence from pull requests, CI, tests, issues, incidents, telemetry, and user feedback.
+5. Measure frequency, time, scope, and impact using clear units.
+6. Distinguish already-incurred costs from expected losses or unrealized risks.
+7. Identify verifiable causes rather than stopping at symptoms or blaming individuals.
+8. Prioritize problems by impact, frequency, certainty, remediation cost, and risk reduction.
+9. Propose a small change with a clear hypothesis, success criteria, and stop conditions.
+10. Evaluate improvements using before-and-after data without claiming causality beyond the evidence.
 
-## 2. Vấn đề chất lượng là gì?
+## 2. What Is a Quality Problem?
 
-Một vấn đề chất lượng tồn tại khi **hành vi, cấu trúc hoặc quy trình hiện tại gây trở ngại hoặc rủi ro đáng kể so với điều sản phẩm và nhóm cần đạt được**.
+A quality problem exists when **current behavior, structure, or process causes significant friction or risk relative to what the product and team need to achieve**.
 
-Vấn đề có thể biểu hiện ở nhiều nơi:
+Problems can manifest in many places:
 
-- Mã khó hiểu khiến người mới không tìm được nơi sở hữu một quy tắc.
-- Test không ổn định khiến thay đổi phải chạy lại nhiều lần.
-- Thiếu kiểm thử tích hợp khiến lỗi schema chỉ xuất hiện sau khi triển khai.
-- Logic nghiệp vụ bị nhân bản khiến các luồng trả kết quả khác nhau.
-- Cấu hình và quy trình deploy phụ thuộc vào trí nhớ của một người.
-- Một truy vấn tạo tải lớn và làm tăng độ trễ trong kịch bản người dùng quan trọng.
+- Hard-to-understand code prevents newcomers from finding where a rule is owned.
+- Unstable tests force changes to be rerun multiple times.
+- Missing integration tests allow schema errors to appear only after deployment.
+- Duplicated business logic causes different flows to return different results.
+- Deployment configuration and procedures depend on one person's memory.
+- A query creates heavy load and increases latency in an important user scenario.
 
-Một vấn đề chất lượng không nhất thiết đã gây incident. Một cơ chế có thể tạo ra rủi ro nghiêm trọng và có thể chứng minh bằng lập luận kỹ thuật trước khi hậu quả xảy ra. Tuy nhiên, cần ghi rõ đó là **rủi ro có căn cứ**, không mô tả nó như một thiệt hại đã xảy ra.
+A quality problem does not necessarily have to have caused an incident already. A mechanism can create serious risk and can be demonstrated through technical reasoning before consequences occur. However, it must be clearly recorded as a **grounded risk**, not described as damage that has already happened.
 
-### 2.1. Phân biệt tín hiệu, vấn đề, nguyên nhân và giải pháp
+### 2.1. Distinguishing Signal, Problem, Cause, and Solution
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Tín hiệu** | Ta nhìn thấy điều gì? | CI có nhiều lần chạy lại; một class có complexity cao. |
-| **Vấn đề** | Công việc hoặc người dùng bị ảnh hưởng thế nào? | PR phải chờ kết quả đáng tin; thay đổi chính sách thường bỏ sót một luồng. |
-| **Nguyên nhân giả thuyết** | Cơ chế nào có thể tạo ra ảnh hưởng? | Test chia sẻ trạng thái; quy tắc được sao chép ở nhiều module. |
-| **Giải pháp giả thuyết** | Thay đổi nào có thể giảm nguyên nhân? | Cô lập fixture; tập trung quy tắc vào một nơi có trách nhiệm. |
-| **Kết quả cần xác minh** | Bằng chứng nào sẽ khác sau cải tiến? | Số lần rerun giảm; thay đổi chính sách không còn phải sửa nhiều bản sao. |
+| **Signal** | What do we observe? | CI has many reruns; a class has high complexity. |
+| **Problem** | How is work or are users affected? | PRs must wait for reliable results; policy changes often miss one flow. |
+| **Hypothesized cause** | What mechanism could produce the effect? | Tests share state; the rule is duplicated across multiple modules. |
+| **Hypothesized solution** | What change could reduce the cause? | Isolate fixtures; centralize the rule in one responsible owner. |
+| **Result to verify** | What evidence will differ after improvement? | Reruns decrease; policy changes no longer require editing multiple copies. |
 
-Nếu bắt đầu bằng câu “chúng ta cần viết lại service”, nhóm đã chọn giải pháp trước khi xác định vấn đề. Có thể việc viết lại giúp ích, nhưng cũng có thể một test không ổn định hoặc một ranh giới dữ liệu chưa rõ mới là nguyên nhân thật.
+If you start with "we need to rewrite the service," the team has picked a solution before defining the problem. A rewrite might help, or an unstable test or an unclear data boundary might be the real cause.
 
-### 2.2. Không phải mọi điều chưa hoàn hảo đều là vấn đề ưu tiên
+### 2.2. Not Every Imperfection Is a High-Priority Problem
 
-Một đoạn mã có thể chưa dùng cấu trúc tối ưu nhất nhưng vẫn dễ hiểu, ổn định và ít thay đổi. Một cảnh báo có thể đúng về mặt hình thức nhưng không liên quan đến rủi ro của sản phẩm.
+A piece of code may not use the most optimal structure yet still remain easy to understand, stable, and rarely changed. A warning may be formally accurate yet unrelated to product risk.
 
-Hãy hỏi:
+Ask:
 
-- Có ai đang phải làm thêm việc vì điều này không?
-- Hành vi nào bị chậm, sai hoặc khó xác minh?
-- Tình huống có lặp lại không?
-- Phạm vi ảnh hưởng và hậu quả là gì?
-- Có bằng chứng cho thấy cải thiện sẽ giúp công việc tốt hơn không?
+- Is anyone having to do extra work because of this?
+- What behavior is slow, wrong, or hard to verify?
+- Does the situation recur?
+- What are the scope of impact and consequences?
+- Is there evidence that improving it will make the work better?
 
-Nếu chưa có tác động quan sát được, vẫn có thể ghi nhận một giả thuyết để theo dõi. Nhưng không nên tự gán mức ưu tiên cao chỉ vì một metric hoặc công cụ báo đỏ.
+If there is no observable impact yet, you can still record a hypothesis to monitor. However, you should not automatically assign high priority just because a metric or tool turns red.
 
-## 3. Những loại chi phí chất lượng thường gặp
+## 3. Common Types of Quality Costs
 
-Chi phí chất lượng không chỉ là tiền sửa bug. Nó bao gồm thời gian làm lại, thời gian chờ, gián đoạn vận hành và rủi ro mà sản phẩm phải gánh.
+Quality cost is not just the money spent fixing bugs. It includes rework time, waiting time, operational disruption, and risks borne by the product.
 
-### 3.1. Chi phí làm lại (*rework*)
+### 3.1. Rework Cost
 
-Phát sinh khi một công việc phải sửa hoặc thực hiện lại do lỗi, thiếu thông tin hoặc thay đổi bị bỏ sót.
+Arises when work must be corrected or redone due to defects, missing information, or missed changes.
 
-Ví dụ:
+Examples:
 
-- PR phải sửa nhiều vòng vì yêu cầu và hợp đồng chưa rõ.
-- Một chính sách bị cập nhật ở hai module nhưng bỏ quên module thứ ba.
-- Test không kiểm tra giá trị biên nên lỗi quay lại và phải làm hotfix.
-- Dữ liệu phải sửa thủ công sau một migration chưa được kiểm tra đầy đủ.
+- A PR goes through multiple revision rounds because requirements and contracts are unclear.
+- A policy is updated in two modules, but the third module is forgotten.
+- Tests do not check boundary values, so the bug returns and requires a hotfix.
+- Data must be manually repaired after a migration that was not thoroughly tested.
 
-Có thể ghi số lần sửa bổ sung, thời gian xử lý và nguyên nhân. Không nên gộp toàn bộ thời gian PR thành “chi phí do chất lượng” nếu trong đó còn có thời gian chờ phê duyệt hoặc thay đổi yêu cầu.
+You can record the number of extra edits, handling time, and root reasons. Do not lump the entire PR open duration into "quality cost" if part of it was waiting for approval or requirement changes.
 
-### 3.2. Chi phí chờ đợi và gián đoạn luồng công việc
+### 3.2. Waiting and Workflow Disruption Cost
 
-Phát sinh khi người phát triển hoặc nhóm phải chờ:
+Arises when developers or the team have to wait for:
 
-- Pipeline CI chạy lâu hoặc runner đang bận.
-- Review bị chặn vì không có người hiểu module.
-- Môi trường tích hợp không sẵn sàng.
-- Một quyết định kiến trúc chưa có người chịu trách nhiệm.
-- Phụ thuộc bên ngoài chưa xác nhận hợp đồng.
+- Slow CI pipelines or busy runners.
+- Blocked reviews because no one understands the module.
+- Unavailable integration environments.
+- An unowned architectural decision.
+- External dependencies whose contracts have not been confirmed.
 
-Thời gian chờ làm kéo dài thời gian hoàn thành và có thể gây chuyển ngữ cảnh. Tuy nhiên, **thời gian PR mở không đồng nghĩa với số giờ lao động bị mất**. Cần tách thời gian lịch thực, thời gian chờ và thời gian con người thực sự phải xử lý.
+Waiting time lengthens completion time and can cause context switching. However, **PR open duration does not equal lost labor hours**. Separate wall-clock time, waiting time, and active human effort.
 
-### 3.3. Chi phí lỗi lọt ra ngoài (*escaped defects*)
+### 3.3. Escaped Defects Cost
 
-Lỗi không được phát hiện trước khi phát hành có thể tạo:
+Defects not caught before release can create:
 
-- Hỗ trợ khách hàng và điều tra.
-- Hotfix, rollback hoặc khôi phục dữ liệu.
-- Giao dịch sai, mất dữ liệu hoặc gián đoạn dịch vụ.
-- Bồi hoàn, phạt hoặc ảnh hưởng cam kết dịch vụ.
-- Mất niềm tin của người dùng.
+- Customer support and investigation overhead.
+- Hotfixes, rollbacks, or data recovery.
+- Incorrect transactions, data loss, or service outages.
+- Refunds, penalties, or SLA breaches.
+- Loss of user trust.
 
-Với sự cố nghiêm trọng, một lần xảy ra có thể đủ để ưu tiên xử lý. Không nên chỉ nhìn tần suất mà bỏ qua mức tác động.
+For severe incidents, a single occurrence can be enough to prioritize remediation. Do not look only at frequency while ignoring impact severity.
 
-### 3.4. Chi phí vận hành và bảo trì
+### 3.4. Operational and Maintenance Cost
 
-Ví dụ:
+Examples:
 
-- On-call phải kiểm tra thủ công nhiều bước cho một alert.
-- Job định kỳ cần người khởi động lại thường xuyên.
-- Một service khó deploy vì cấu hình không nhất quán.
-- Truy vấn dư thừa làm tăng tải database.
-- Không có runbook khiến thời gian khôi phục kéo dài.
+- On-call engineers must run multiple manual checks for one alert.
+- Scheduled jobs require frequent manual restarts.
+- A service is hard to deploy because configuration is inconsistent.
+- Redundant queries increase database load.
+- Missing runbooks prolong recovery time.
 
-Những chi phí này có thể lặp lại ngay cả khi code không thay đổi.
+These costs can recur even when code does not change.
 
-### 3.5. Chi phí hiểu và truyền đạt tri thức
+### 3.5. Comprehension and Knowledge-Transfer Cost
 
-Khi trách nhiệm, hợp đồng hoặc quyết định không rõ, nhóm có thể phải:
+When responsibilities, contracts, or decisions are unclear, the team may have to:
 
-- Hỏi lại người viết cũ.
-- Đọc nhiều file để tìm một quy tắc.
-- Dựng môi trường khó tái tạo.
-- Review nhiều vòng để xác minh giả định.
-- Bàn giao lâu vì chỉ một người hiểu quy trình.
+- Repeatedly ask the original author.
+- Read many files to locate a single rule.
+- Set up hard-to-reproduce environments.
+- Do multiple review rounds to verify assumptions.
+- Take a long time to hand over work because only one person understands the process.
 
-Không phải mọi câu hỏi đều là lãng phí; trao đổi là một phần của cộng tác. Vấn đề xuất hiện khi cùng một thông tin phải được khám phá lặp lại hoặc một người trở thành điểm nghẽn cho công việc quan trọng.
+Not every question is waste; discussion is part of collaboration. A problem emerges when the same information must be rediscovered repeatedly or one person becomes a bottleneck for critical work.
 
-### 3.6. Rủi ro chưa hiện thực hóa
+### 3.6. Unrealized Risk
 
-Một thiết kế có thể tạo nguy cơ mất dữ liệu, lộ thông tin hoặc không thể rollback dù chưa có incident. Có thể ghi nhận rủi ro nếu cơ chế và điều kiện xảy ra rõ ràng.
+A design may create risks of data loss, information exposure, or inability to roll back even without an incident yet. You can log the risk if the mechanism and triggering conditions are clear.
 
-Phải phân biệt:
+Distinguish between:
 
-- **Chi phí đã xảy ra:** có sự kiện và bằng chứng.
-- **Chi phí có khả năng lặp lại:** đã quan sát một cơ chế hoặc nhiều lần tương tự.
-- **Rủi ro dự kiến:** hậu quả có thể xảy ra theo một kịch bản có căn cứ.
-- **Giả thuyết chưa xác minh:** cần thêm dữ liệu trước khi đánh giá.
+- **Incurred cost:** has concrete events and evidence.
+- **Recurring likely cost:** a mechanism or multiple similar occurrences have been observed.
+- **Projected risk:** consequences that can occur under a grounded scenario.
+- **Unverified hypothesis:** needs more data before evaluation.
 
-## 4. Tìm tín hiệu từ công việc hằng ngày
+## 4. Finding Signals in Daily Work
 
-Những vấn đề chất lượng thường để lại dấu vết trong quy trình phát triển và vận hành.
+Quality problems usually leave traces in development and operations workflows.
 
-| Nguồn | Tín hiệu có thể quan sát | Câu hỏi cần đặt |
+| Source | Observable signals | Questions to ask |
 | --- | --- | --- |
-| Pull request | Nhiều vòng sửa cùng một lỗi; nhiều file phải đồng bộ. | Điều gì làm thay đổi khó review hoặc dễ bỏ sót? |
-| CI/CD | Pipeline lâu, rerun, job lỗi môi trường. | Check nào tạo giá trị và check nào gây nhiễu? |
-| Test | Flaky test, test bị quarantine, assertion thiếu rõ ràng. | Nguyên nhân nằm ở code, dữ liệu hay môi trường? |
-| Incident | Hotfix lặp lại, thời gian điều tra dài. | Cơ chế nào góp phần tạo hoặc kéo dài sự cố? |
-| Telemetry | Độ trễ, lỗi, retry hoặc tài nguyên tăng. | Kịch bản nào bị ảnh hưởng và từ phiên bản nào? |
-| Hỗ trợ người dùng | Cùng câu hỏi hoặc lỗi được báo nhiều lần. | Hợp đồng hoặc trải nghiệm nào đang gây nhầm lẫn? |
-| Onboarding | Người mới không chạy được test hoặc không biết nơi sửa. | Tri thức nào khó tìm hoặc thiếu xác minh? |
-| Bảo mật | Cảnh báo mới, quyền quá rộng, secret bị xử lý sai. | Ranh giới tin cậy nào cần kiểm tra? |
-| Vận hành | Thao tác thủ công lặp lại, rollback khó. | Có bước nào dễ tự động hóa hoặc cần làm rõ? |
+| Pull request | Multiple fix rounds for the same error; many files must stay in sync. | What makes changes hard to review or easy to miss? |
+| CI/CD | Long pipelines, reruns, environment-failing jobs. | Which checks add value and which create noise? |
+| Tests | Flaky tests, quarantined tests, unclear assertions. | Does the cause lie in code, data, or environment? |
+| Incidents | Repeated hotfixes, long investigation time. | What mechanism contributed to creating or prolonging the incident? |
+| Telemetry | Rising latency, errors, retries, or resource usage. | Which scenarios are affected and since which release? |
+| User support | Same question or bug reported repeatedly. | Which contract or experience is causing confusion? |
+| Onboarding | Newcomers cannot run tests or do not know where to edit. | What knowledge is hard to find or lacks verification? |
+| Security | New alerts, overly broad permissions, mishandled secrets. | Which trust boundaries need checking? |
+| Operations | Repeated manual steps, difficult rollbacks. | Which steps are easy to automate or need clarification? |
 
-### 4.1. Dùng nguồn dữ liệu phù hợp với vấn đề
+### 4.1. Use Data Sources Matched to the Problem
 
-Nếu vấn đề là CI chậm, xem thời gian queue, setup và execution của từng job. Nếu vấn đề là lỗi phân quyền, xem test theo role, log truy cập và phạm vi dữ liệu. Nếu vấn đề là khó thay đổi, xem lịch sử PR, số nơi phải sửa cùng một quy tắc và những lần bỏ sót.
+If the problem is slow CI, inspect queue, setup, and execution times of each job. If the problem is authorization defects, inspect role-based tests, access logs, and data scoping. If the problem is difficulty changing code, inspect PR history, the number of places where the same rule must be edited, and past omissions.
 
-Đừng dùng một metric chung để giải thích mọi vấn đề. **Bằng chứng phải khớp với cơ chế đang điều tra.**
+Do not use one generic metric to explain every problem. **Evidence must match the mechanism under investigation.**
 
-### 4.2. Lắng nghe người thực hiện công việc
+### 4.2. Listen to the People Doing the Work
 
-Người phát triển, reviewer, QA, support và on-call có thể nhìn thấy các phần khác nhau của cùng một vấn đề.
+Developers, reviewers, QA, support, and on-call engineers can see different parts of the same problem.
 
-Hãy hỏi theo tình huống:
+Ask situational questions:
 
-- “Lần gần nhất điều này làm bạn phải làm lại là khi nào?”
-- “Bạn đã phải tìm thông tin ở đâu?”
-- “Bước nào khiến bạn chờ lâu nhất?”
-- “Điều gì đã giúp bạn xác định nguyên nhân?”
-- “Nếu thay đổi này xảy ra lần nữa, bạn dự đoán cần làm gì?”
+- "When was the last time this forced you to redo work?"
+- "Where did you have to search for that information?"
+- "Which step made you wait the longest?"
+- "What helped you identify the cause?"
+- "If this change happens again, what do you expect you will need to do?"
 
-Câu hỏi cụ thể thường cho dữ liệu hữu ích hơn câu “bạn thấy code có tốt không?”.
+Concrete questions usually yield more useful data than "do you think the code is good?"
 
-## 5. Mô tả vấn đề bằng một tình huống có thể kiểm chứng
+## 5. Describing a Problem with a Verifiable Scenario
 
-Một bản ghi vấn đề nên giúp người chưa tham gia sự việc hiểu điều gì xảy ra và vì sao đáng xử lý.
+A problem record should help someone who was not involved understand what is happening and why it is worth addressing.
 
-Có thể dùng cấu trúc:
+You can use this structure:
 
-> **Khi** [điều kiện hoặc công việc], **nhóm/người dùng phải** [hành động hoặc gặp trở ngại] **vì** [cơ chế đang được quan sát]. Điều đó dẫn đến [tác động đã xảy ra hoặc rủi ro có căn cứ], được hỗ trợ bởi [nguồn bằng chứng]. Chúng ta chưa biết [điều còn chưa xác minh].
+> **When** [condition or task], **the team/user must** [action or friction] **because** [observed mechanism]. This leads to [incurred impact or grounded risk], supported by [evidence sources]. We do not yet know [what remains unverified].
 
-Ví dụ yếu:
+Weak example:
 
-> “CI quá chậm, cần tối ưu pipeline.”
+> "CI is too slow, we need to optimize the pipeline."
 
-Ví dụ có thể hành động:
+Actionable example:
 
-> “Khi gửi PR Java, nhóm phải chờ bộ integration test khởi tạo database và chạy tuần tự trước khi nhận kết quả unit test. Trong 30 ngày gần nhất, thời gian từ lúc job bắt đầu đến kết quả đầu tiên có trung vị 18 phút. Tám PR phải chạy lại do một nhóm test không ổn định. Cần phân tích thời gian từng job và xác minh nguyên nhân test chập chờn trước khi thay đổi thứ tự pipeline.”
+> "When submitting a Java PR, the team must wait for the integration test suite to initialize the database and run sequentially before receiving unit test results. Over the last 30 days, median time from job start to first result was 18 minutes. Eight PRs had to be rerun due to an unstable test group. We need to break down per-job timings and verify the cause of the flaky tests before changing pipeline order."
 
-Ví dụ thứ hai có phạm vi, thời gian, sự kiện và câu hỏi tiếp theo. Số liệu ở đây là **tình huống minh họa**, không phải số đo của repository hiện tại.
+The second example includes scope, time window, events, and next questions. The numbers here are an **illustrative scenario**, not measurements from the current repository.
 
-### 5.1. Ghi riêng điều đã biết và điều suy đoán
+### 5.1. Record Known Facts Separately from Speculation
 
-| Điều đã quan sát | Giả thuyết cần kiểm tra |
+| Observed fact | Hypothesis to test |
 | --- | --- |
-| Test PaymentRepositoryIT thất bại không ổn định ở CI. | Test có thể chia sẻ database hoặc port. |
-| Mỗi lần thêm hạng khách hàng đều sửa ba module. | Ba module có thể đang sở hữu cùng một chính sách. |
-| p95 tăng sau một phiên bản deploy. | Truy vấn mới có thể gây N+1. |
-| Người mới cần hỏi owner để biết cách rollback. | Runbook có thể thiếu hoặc lỗi thời. |
+| `PaymentRepositoryIT` fails intermittently in CI. | Tests may share a database or port. |
+| Every time a customer tier is added, three modules are edited. | Three modules may own copies of the same policy. |
+| p95 increased after a deploy. | A new query may introduce N+1 queries. |
+| Newcomers must ask the owner how to roll back. | The runbook may be missing or outdated. |
 
-Giả thuyết là điểm bắt đầu điều tra, không phải kết luận cuối cùng.
+A hypothesis is a starting point for investigation, not a final conclusion.
 
-## 6. Thu thập bằng chứng có chất lượng
+## 6. Collecting Quality Evidence
 
-Một vấn đề đáng ưu tiên cần bằng chứng đủ để xác nhận mức ảnh hưởng. Không phải mọi trường hợp cần dashboard hoặc thống kê lớn; một test tái hiện ổn định hay một incident có dữ liệu đầy đủ có thể đủ để bắt đầu.
+A problem worth prioritizing needs enough evidence to confirm its impact. Not every case requires a dashboard or large-scale statistics; a reliably reproducible test or a well-documented incident can be enough to start.
 
-### 6.1. Các trường nên ghi
+### 6.1. Fields to Record
 
-- **Thời gian:** khoảng ngày hoặc phiên bản có liên quan.
-- **Phạm vi:** module, endpoint, nhóm người dùng hoặc môi trường.
-- **Tần suất:** số lần xảy ra trên một khoảng thời gian hoặc số lần thử.
-- **Mẫu số:** tổng số PR, request, deploy hoặc giao dịch tương ứng.
-- **Tác động:** thời gian làm lại, độ trễ, lỗi, dữ liệu hoặc gián đoạn.
-- **Nguồn:** link issue, test, trace, report, PR hoặc incident.
-- **Mức tin cậy:** đã xác nhận, có bằng chứng một phần hay mới là giả thuyết.
-- **Giới hạn:** dữ liệu thiếu, môi trường khác biệt hoặc yếu tố gây nhiễu.
+- **Timeframe:** relevant date range or releases.
+- **Scope:** module, endpoint, user segment, or environment.
+- **Frequency:** number of occurrences per period or per attempt.
+- **Denominator:** total matching PRs, requests, deployments, or transactions.
+- **Impact:** rework time, latency, errors, data impact, or disruption.
+- **Source:** links to issues, tests, traces, reports, PRs, or incidents.
+- **Confidence level:** confirmed, partial evidence, or still a hypothesis.
+- **Limitations:** missing data, environment differences, or confounding factors.
 
-### 6.2. Bảo vệ dữ liệu và quyền riêng tư
+### 6.2. Protecting Data and Privacy
 
-Khi thu thập log hoặc ví dụ production:
+When collecting logs or production examples:
 
-- Loại bỏ token, mật khẩu, private key và credential.
-- Không đưa dữ liệu cá nhân hoặc payload khách hàng thật vào issue nếu không cần thiết.
-- Dùng ID giả lập hoặc dữ liệu đã ẩn danh.
-- Chỉ liên kết tới nguồn mà người nhận có quyền truy cập.
-- Không mở rộng quyền chỉ để thuận tiện điều tra.
+- Strip tokens, passwords, private keys, and credentials.
+- Do not paste personal data or real customer payloads into issues unnecessarily.
+- Use synthetic IDs or anonymized data.
+- Link only to sources that recipients are authorized to access.
+- Do not expand permissions merely for investigation convenience.
 
-Bằng chứng cần đủ để kiểm chứng, nhưng không cần sao chép dữ liệu nhạy cảm ra khỏi hệ thống có kiểm soát.
+Evidence must be sufficient to verify, without copying sensitive data out of controlled systems.
 
-### 6.3. Một nguồn dữ liệu chưa chắc đã đủ
+### 6.3. One Data Source Is Rarely Enough
 
-Một dashboard có thể cho thấy latency tăng, nhưng không chứng minh nguyên nhân là code. Một PR có nhiều vòng review có thể do yêu cầu thay đổi, không phải thiết kế khó hiểu. Kết hợp nhiều nguồn giúp kiểm tra giả thuyết:
+A dashboard can show rising latency without proving code is the cause. A PR with many review rounds might reflect changing requirements rather than confusing design. Combining sources helps test hypotheses:
 
-- Metric cho biết hiện tượng.
-- Trace hoặc log giúp xác định đường đi.
-- PR/commit cho biết thay đổi liên quan.
-- Test tái hiện điều kiện cụ thể.
-- Phỏng vấn người thực hiện giúp hiểu công việc thực tế.
+- Metrics reveal the phenomenon.
+- Traces or logs pinpoint the execution path.
+- PRs/commits show related changes.
+- Tests reproduce specific conditions.
+- Interviews with practitioners illuminate the actual work.
 
-## 7. Đo chi phí bằng đơn vị rõ ràng
+## 7. Measuring Cost in Clear Units
 
-Không cần biến mọi vấn đề thành tiền ngay. Có thể bắt đầu bằng đơn vị dễ xác minh:
+You do not need to convert every problem into currency immediately. You can start with easily verifiable units:
 
-- Số lần rerun mỗi tháng.
-- Số giờ điều tra incident.
-- Số phút từ commit đến kết quả CI đầu tiên.
-- Số PR phải sửa bổ sung.
-- Số nơi phải cập nhật cùng một quy tắc.
-- Số lần thao tác vận hành thủ công.
-- Tỷ lệ request lỗi trên tổng request.
-- Thời gian khôi phục dịch vụ.
+- Reruns per month.
+- Incident investigation hours.
+- Minutes from commit to first CI result.
+- PRs requiring follow-up fixes.
+- Number of places that must be updated for the same rule.
+- Manual operational interventions.
+- Error rate per total requests.
+- Service recovery time.
 
-### 7.1. Tính công sức làm lại
+### 7.1. Calculating Rework Effort
 
-Một ước lượng đơn giản:
+A simple estimate:
 
 \[
 \text{Effort}_{rework} =
-\sum_{i=1}^{n} \text{thời gian xử lý bổ sung của sự kiện } i
+\sum_{i=1}^{n} \text{additional handling time of event } i
 \]
 
-Ví dụ, nếu có 6 lần phải sửa bổ sung và mỗi lần ghi nhận 20 phút làm việc thực tế, tổng công sức làm lại là 120 phút. Không cộng toàn bộ thời gian PR mở nếu người phát triển không làm việc trong khoảng chờ đó.
+For example, if there were 6 follow-up fixes and each recorded 20 minutes of actual work, total rework effort is 120 minutes. Do not add the entire time the PR stayed open if developers were not actively working during that wait.
 
-### 7.2. Đo chi phí CI
+### 7.2. Measuring CI Cost
 
-Có thể tách:
+You can separate:
 
 \[
 \text{Runner time} =
-\text{thời gian chạy ban đầu}
+\text{initial run time}
 +
-\text{thời gian chạy lại}
+\text{rerun time}
 \]
 
-Đây là chi phí tài nguyên CI, không đồng nghĩa với giờ lao động của developer. Nếu muốn tính công sức con người, cần đo riêng thời gian điều tra, khởi động lại, đọc log hoặc xử lý kết quả.
+This is CI resource cost, not equal to developer labor hours. To count human effort, separately measure time spent investigating, restarting jobs, reading logs, or handling results.
 
-### 7.3. Ước lượng rủi ro kỳ vọng
+### 7.3. Estimating Expected Risk
 
-Trong trường hợp có dữ liệu xác suất và tác động đủ tin cậy, có thể tham khảo:
+Where sufficiently reliable probability and impact data exist, you can reference:
 
 \[
 \text{Expected loss} =
-P(\text{sự kiện}) \times \text{Impact}(\text{sự kiện})
+P(\text{event}) \times \text{Impact}(\text{event})
 \]
 
-Ví dụ này chỉ có ý nghĩa khi xác suất và tác động được ước lượng có căn cứ, trong cùng bối cảnh. Một sự cố hiếm nhưng có tác động rất lớn vẫn cần đánh giá riêng; không nên dùng một xác suất thiếu cơ sở để hạ ưu tiên.
+This expression is meaningful only when probability and impact are estimated on a sound basis within the same context. A rare incident with huge impact still warrants separate evaluation; do not use an ungrounded probability to deprioritize it.
 
-**Không cộng trực tiếp phút chờ, số lỗi và mức nghiêm trọng** thành một tổng điểm nếu chưa có quy đổi và lý do rõ. Giữ các đơn vị riêng thường trung thực hơn một con số tổng hợp giả chính xác.
+**Do not directly add wait minutes, bug counts, and severity levels** into a single score without clear conversion rules and rationale. Keeping units separate is usually more honest than a falsely precise composite number.
 
-## 8. Tránh đếm trùng và phóng đại chi phí
+## 8. Avoiding Double Counting and Cost Inflation
 
-Một incident có thể tạo nhiều dấu vết: ticket support, thời gian on-call, hotfix, rollback và PR sửa lỗi. Nếu cộng toàn bộ mà không xác định phần nào là cùng một công việc, nhóm có thể đếm trùng.
+One incident can leave multiple traces: support tickets, on-call hours, hotfixes, rollbacks, and fix PRs. Summing all of them without checking which represent the same work causes double counting.
 
-Ví dụ:
+Example:
 
-- 90 phút điều tra incident.
-- 30 phút viết hotfix.
-- 20 phút xác minh sau deploy.
-- Ticket support ghi nhận cùng 90 phút điều tra.
+- 90 minutes investigating the incident.
+- 30 minutes writing the hotfix.
+- 20 minutes verifying after deploy.
+- Support ticket logs the same 90 minutes of investigation.
 
-Nếu ticket support chỉ là bản ghi của 90 phút điều tra, không được cộng thêm lần nữa. Hãy xác định **hoạt động riêng biệt** trước khi tính tổng.
+If the support ticket merely records the same 90-minute investigation, do not add it again. Identify **distinct activities** before summing.
 
-Cũng cần tránh gán toàn bộ sự cố cho một thay đổi khi có nhiều yếu tố, nhân thời gian chờ với tất cả thành viên dù họ không cùng bị chặn, dùng chi phí dự kiến như chi phí đã phát sinh, so sánh hai giai đoạn có số PR hoặc lưu lượng rất khác nhau mà không chuẩn hóa, hoặc dùng một incident hiếm để khẳng định tần suất dài hạn.
+Also avoid attributing an entire outage to one change when multiple factors contributed, multiplying wait time across all team members when not everyone was blocked, treating projected costs as incurred costs, comparing periods with vastly different PR counts or traffic without normalization, or using a single rare incident to claim a long-term frequency.
 
-Khi chưa đủ dữ liệu, hãy báo khoảng ước lượng và giả định thay vì tạo ra độ chính xác giả.
+When data is insufficient, report estimate ranges and assumptions rather than inventing false precision.
 
-## 9. Lập đường cơ sở trước khi cải tiến
+## 9. Establishing a Baseline Before Improving
 
-*Baseline* là dữ liệu mô tả tình trạng trước khi thay đổi. Nếu không có baseline, nhóm khó biết vấn đề đã giảm hay chỉ thay đổi cách đo.
+A *baseline* is data describing the state before a change. Without a baseline, a team cannot easily tell whether the problem shrank or only the measurement changed.
 
-### 9.1. Chọn khoảng thời gian phù hợp
+### 9.1. Choose an Appropriate Time Window
 
-Khoảng đo cần đủ dài để phản ánh công việc bình thường. Với pipeline có nhiều PR mỗi ngày, vài tuần có thể cung cấp tín hiệu ban đầu. Với incident hiếm hoặc migration ít xảy ra, cần xem lịch sử dài hơn hoặc dùng diễn tập và phân tích rủi ro.
+The measurement window should be long enough to reflect normal work. For a pipeline with many PRs per day, a few weeks can provide an initial signal. For rare incidents or infrequent migrations, inspect a longer history or use drills and risk analysis.
 
-Không có một khoảng thời gian đúng cho mọi vấn đề. Ghi rõ ngày bắt đầu, ngày kết thúc, số lượng mẫu và những yếu tố bất thường.
+No single time window fits every problem. Explicitly note start date, end date, sample size, and anomalies.
 
-### 9.2. Dùng cả trung vị và phân vị cao
+### 9.2. Use Both Median and High Percentiles
 
-Thời gian trung bình có thể bị một số lần chạy rất lâu kéo lệch. Có thể xem:
+Means can be skewed by a few very slow runs. Look at:
 
-- Median (p50): trải nghiệm ở giữa.
-- p90 hoặc p95: các trường hợp chậm hơn thường lệ.
-- Min/max: phạm vi quan sát, dùng cẩn thận.
-- Tỷ lệ thất bại hoặc rerun: số sự kiện trên mẫu số.
+- Median (p50): the middle experience.
+- p90 or p95: slower-than-usual cases.
+- Min/max: observed range, interpreted carefully.
+- Failure or rerun rate: events over denominator.
 
-Ví dụ, p50 CI là 12 phút nhưng p90 là 38 phút có thể cho thấy một nhóm job hoặc môi trường gây chậm ở một số PR.
+For example, CI p50 of 12 minutes with p90 of 38 minutes can indicate a subset of jobs or environments slowing down certain PRs.
 
-### 9.3. So sánh các nhóm tương đồng
+### 9.3. Compare Like with Like
 
-So sánh pipeline trước và sau cải tiến cần xem cùng loại runner/cấu hình tài nguyên, số test và phạm vi test, PR có kích thước hoặc loại thay đổi tương đương, lưu lượng request, và các đợt release hay sự cố hạ tầng có thể làm dữ liệu lệch.
+Comparing a pipeline before and after improvement requires checking similar runner types/resource configurations, test counts and scope, comparable PR sizes or change types, request traffic, and releases or infrastructure incidents that could skew data.
 
-Nếu thay đổi cách đo, cần ghi rõ. Không nên tuyên bố cải thiện chỉ vì mẫu số đã thay đổi.
+If the measurement method changes, record it clearly. Do not claim improvement merely because the denominator changed.
 
-## 10. Tìm nguyên nhân thay vì dừng ở triệu chứng
+## 10. Finding Causes Instead of Stopping at Symptoms
 
-Một vấn đề có thể có nhiều nguyên nhân góp phần. Phương pháp điều tra cần giúp nhóm kiểm tra giả thuyết, không biến thành trò tìm người chịu lỗi.
+A problem can have multiple contributing causes. Investigation methods should help the team test hypotheses, not turn into a blame game.
 
-### 10.1. Hỏi “vì sao” theo chuỗi có thể kiểm chứng
+### 10.1. Ask "Why" in a Verifiable Chain
 
-Ví dụ:
+Example:
 
-1. Vì sao PR phải chạy lại integration test?
-2. Vì test thất bại ngẫu nhiên.
-3. Vì nhiều test dùng chung một database schema và dữ liệu.
-4. Vì mỗi test không tạo namespace hoặc dữ liệu riêng.
-5. Vì test suite được thiết kế trước khi chạy song song và chưa được cập nhật.
+1. Why do PRs have to rerun integration tests?
+2. Because tests fail intermittently.
+3. Because multiple tests share the same database schema and data.
+4. Because each test does not create its own namespace or isolated data.
+5. Because the test suite was designed before parallel execution and has not been updated.
 
-Mỗi câu trả lời cần có bằng chứng. Nếu câu thứ ba chưa được xác minh, hãy xem log, test setup hoặc thử chạy cô lập.
+Each answer needs evidence. If the third answer is unverified, inspect logs, test setup, or try running tests in isolation.
 
-### 10.2. Phân biệt nguyên nhân gần và nguyên nhân hệ thống
+### 10.2. Distinguish Proximate Causes from Systemic Causes
 
-- **Nguyên nhân gần:** một test đọc dữ liệu do test khác tạo.
-- **Nguyên nhân hệ thống:** test suite không có quy tắc cô lập dữ liệu khi chạy song song.
-- **Điều kiện góp phần:** runner tăng số worker khiến lỗi dễ xuất hiện hơn.
-- **Tác động:** rerun, chờ kết quả và giảm niềm tin vào CI.
+- **Proximate cause:** one test reads data created by another test.
+- **Systemic cause:** the test suite lacks data-isolation rules for parallel runs.
+- **Contributing condition:** runners increased worker count, making collisions appear more often.
+- **Impact:** reruns, waiting for results, and eroding trust in CI.
 
-Sửa dữ liệu của một test có thể khôi phục nhanh, nhưng nếu toàn bộ suite vẫn chia sẻ trạng thái, lỗi có thể quay lại ở test khác.
+Fixing one test's data can restore green builds quickly, but if the suite still shares state, the failure can return in another test.
 
-### 10.3. Không dùng “5 Whys” như công thức bắt buộc
+### 10.3. Do Not Treat "5 Whys" as a Mandatory Formula
 
-Có vấn đề cần hai hoặc nhiều nhánh nguyên nhân. Có vấn đề không thể trả lời đủ năm lần. Mục đích là tìm cơ chế có thể tác động, không phải đạt đúng số câu hỏi.
+Some problems have two or more causal branches. Some cannot meaningfully answer five levels. The goal is to find an actionable mechanism, not to hit a fixed number of questions.
 
-Có thể dùng sơ đồ nhân quả, phân tích luồng dữ liệu, review kiến trúc, trace hoặc thử nghiệm có kiểm soát. Hãy chọn phương pháp giúp kiểm chứng giả thuyết.
+You can use causal diagrams, data-flow analysis, architecture reviews, traces, or controlled experiments. Choose the method that helps verify hypotheses.
 
-## 11. Ưu tiên vấn đề theo tác động và khả năng xử lý
+## 11. Prioritizing Problems by Impact and Actionability
 
-Backlog có thể chứa hàng chục vấn đề. Không thể xử lý tất cả cùng lúc. Một cách đánh giá hữu ích xem xét:
+A backlog may hold dozens of issues. You cannot tackle all of them at once. A useful evaluation examines:
 
-| Yếu tố | Câu hỏi |
+| Factor | Question |
 | --- | --- |
-| **Tác động** | Nếu vấn đề xảy ra, người dùng, dữ liệu hoặc nhóm chịu ảnh hưởng thế nào? |
-| **Tần suất** | Vấn đề xuất hiện bao nhiêu lần trong một khoảng thời gian? |
-| **Phạm vi** | Bao nhiêu service, người dùng hoặc nhóm công việc liên quan? |
-| **Độ chắc chắn** | Bằng chứng đã xác nhận nguyên nhân hay mới là giả thuyết? |
-| **Chi phí xử lý** | Cần bao nhiêu công sức, thay đổi và phối hợp? |
-| **Rủi ro khi sửa** | Cải tiến có thể làm thay đổi hành vi hoặc gây gián đoạn gì? |
-| **Khả năng đảo ngược** | Có thể thử nhỏ, bật/tắt hoặc rollback không? |
-| **Thời điểm** | Có thay đổi hoặc release sắp tới tạo cơ hội xử lý không? |
+| **Impact** | If the problem occurs, how are users, data, or the team affected? |
+| **Frequency** | How often does the problem appear in a given period? |
+| **Scope** | How many services, users, or workflows are involved? |
+| **Certainty** | Has evidence confirmed the cause, or is it still a hypothesis? |
+| **Remediation cost** | How much effort, change, and coordination is needed? |
+| **Risk of fixing** | What behavior changes or disruptions could the improvement cause? |
+| **Reversibility** | Can we test small, toggle on/off, or roll back? |
+| **Timing** | Is there an upcoming change or release creating an opportunity to address it? |
 
-### 11.1. Không ưu tiên chỉ theo tần suất
+### 11.1. Do Not Prioritize by Frequency Alone
 
-Một lỗi phân quyền có thể chưa xuất hiện thường xuyên nhưng tác động rất lớn. Một warning format có thể xuất hiện hàng nghìn lần nhưng không tạo chi phí đáng kể.
+An authorization flaw may not occur frequently yet carry huge impact. A formatting warning may appear thousands of times without creating meaningful cost.
 
-### 11.2. Không ưu tiên chỉ theo mức dễ sửa
+### 11.2. Do Not Prioritize by Ease of Fix Alone
 
-Một việc dễ làm không tự động đáng ưu tiên hơn một rủi ro dữ liệu nghiêm trọng. Ngược lại, một vấn đề lớn nhưng chưa hiểu nguyên nhân có thể cần một nhiệm vụ điều tra nhỏ trước khi cam kết refactor dài.
+An easy task does not automatically outrank a serious data risk. Conversely, a large problem with an unknown cause may need a small investigation task before committing to a long refactor.
 
-### 11.3. Chia quyết định thành ba nhóm
+### 11.3. Group Decisions into Three Buckets
 
-- **Xử lý ngay:** rủi ro nghiêm trọng hoặc lỗi đang ảnh hưởng người dùng.
-- **Điều tra tiếp:** tác động có thể lớn nhưng bằng chứng/nguyên nhân chưa đủ.
-- **Theo dõi hoặc chấp nhận có điều kiện:** tác động thấp, ít lặp lại hoặc chi phí sửa cao hơn lợi ích hiện tại; cần trigger xem lại nếu bối cảnh thay đổi.
+- **Address now:** serious risk or defect actively affecting users.
+- **Investigate further:** potentially large impact, but evidence/cause is insufficient.
+- **Monitor or conditionally accept:** low impact, infrequent, or remediation cost exceeds current benefit; set a review trigger if context changes.
 
-Việc hoãn một vấn đề cũng là quyết định. Ghi rõ lý do, người chịu trách nhiệm và điều kiện xem lại.
+Deferring a problem is also a decision. Record the reason, owner, and review condition.
 
-## 12. So sánh lợi ích và chi phí của một cải tiến
+## 12. Comparing Benefits and Costs of an Improvement
 
-Một cải tiến có thể giảm chi phí lặp lại nhưng tạo chi phí mới. Ví dụ, tập trung logic vào một service có thể giảm bản sao nhưng tăng phụ thuộc runtime và yêu cầu vận hành.
+An improvement can reduce recurring cost while introducing new costs. For example, centralizing logic into a shared service can eliminate duplication but increase runtime dependencies and operational overhead.
 
-Hãy xem chi phí triển khai và review, rủi ro thay đổi hành vi, chi phí migration hoặc tương thích, chi phí vận hành thành phần mới, lợi ích lặp lại dự kiến, và khả năng quay lại nếu giả thuyết sai.
+Examine implementation and review cost, risk of behavior change, migration or compatibility cost, operating cost of new components, expected recurring benefit, and ability to revert if the hypothesis is wrong.
 
-Một ước lượng đơn giản có thể là:
+A simple comparison can be:
 
 \[
 \text{Net benefit over period} =
@@ -415,401 +415,400 @@ Một ước lượng đơn giản có thể là:
 \text{implementation and operating cost}
 \]
 
-Chỉ dùng phép so sánh này khi các thành phần có thể quy đổi về cùng đơn vị và khoảng thời gian. Nếu không, trình bày các yếu tố riêng và giải thích đánh đổi.
+Use this comparison only when components can be expressed in the same unit and timeframe. Otherwise, present factors separately and explain the trade-offs.
 
-**Không cần chứng minh mọi cải tiến sẽ hoàn vốn trong một con số chính xác.** Với rủi ro bảo mật, an toàn dữ liệu hoặc tuân thủ, nghĩa vụ giảm rủi ro có thể quan trọng hơn tiết kiệm thời gian trực tiếp.
+**You do not need to prove every improvement pays back in a single exact number.** For security, data safety, or compliance risks, the duty to reduce risk can outweigh direct time savings.
 
-## 13. Đề xuất một giả thuyết cải tiến có thể kiểm tra
+## 13. Proposing a Testable Improvement Hypothesis
 
-Một giả thuyết tốt liên kết nguyên nhân với thay đổi và kết quả dự kiến:
+A good hypothesis links the cause to the change and expected outcome:
 
-> “Nếu [thay đổi cụ thể] xử lý [cơ chế đã xác minh], thì [chỉ số hoặc hành vi] sẽ cải thiện trong [phạm vi/thời gian], trong khi [điều kiện an toàn] vẫn được giữ.”
+> "If [specific change] addresses [verified mechanism], then [metric or behavior] will improve within [scope/timeframe], while [safety conditions] remain preserved."
 
-Ví dụ:
+Example:
 
-> “Nếu các integration test tạo database/schema riêng thay vì dùng chung dữ liệu mutable, tỷ lệ test phải rerun do xung đột dữ liệu sẽ giảm trong tháng tiếp theo, trong khi toàn bộ integration test bắt buộc vẫn chạy trước merge và không tăng lỗi lọt ra môi trường sau.”
+> "If integration tests create isolated databases/schemas instead of sharing mutable data, the test rerun rate caused by data collisions will decrease over the next month, while all mandatory integration tests still run before merge and escaped defects in downstream environments do not increase."
 
-Giả thuyết phải nêu được can thiệp cụ thể, nguyên nhân mà can thiệp nhắm tới, chỉ số hoặc hành vi cần thay đổi, khoảng thời gian hoặc số mẫu đánh giá, guardrail để tránh đánh đổi chất lượng, và cách quay lại nếu kết quả xấu.
+A hypothesis must specify the concrete intervention, the targeted cause, the metric or behavior expected to change, the evaluation timeframe or sample size, guardrails to prevent quality trade-offs, and how to revert if results are poor.
 
-## 14. Chọn thay đổi nhỏ và giảm rủi ro thử nghiệm
+## 14. Choosing Small Changes and Reducing Experiment Risk
 
-Không nhất thiết phải viết lại toàn bộ pipeline hoặc kiến trúc để kiểm tra một giả thuyết.
+You do not need to rewrite the entire pipeline or architecture to test a hypothesis.
 
-Có thể sửa một nhóm test đang chia sẻ fixture, thêm một contract test cho endpoint có lỗi, tập trung một quy tắc bị sao chép trong phạm vi nhỏ, tự động hóa một thao tác runbook lặp lại, bổ sung metric để xác định nguyên nhân trước khi tối ưu, hoặc thử feature flag/canary cho thay đổi có thể bật tắt.
+You can fix one group of tests sharing fixtures, add a contract test for a failing endpoint, centralize one duplicated rule within a small scope, automate one repeated runbook step, add metrics to pinpoint the cause before optimizing, or use a feature flag/canary for toggleable changes.
 
-### 14.1. Phạm vi thử nghiệm
+### 14.1. Experiment Scope
 
-Một thử nghiệm nên giới hạn:
+An experiment should bound:
 
-- Module hoặc nhóm test cụ thể.
-- Số lượng người dùng/traffic nếu có rollout.
-- Thời gian theo dõi.
-- Điều kiện thành công.
-- Điều kiện dừng hoặc rollback.
-- Người chịu trách nhiệm quan sát.
+- Specific module or test group.
+- User/traffic volume if rolled out.
+- Observation duration.
+- Success criteria.
+- Stop or rollback conditions.
+- Owner responsible for monitoring.
 
-Nếu thử nghiệm không thể đảo ngược, cần kiểm tra backup, migration và phương án phục hồi trước khi bắt đầu.
+If an experiment is irreversible, verify backups, migrations, and recovery plans before starting.
 
-## 15. Vòng cải tiến liên tục: quan sát, thử, đo và học
+## 15. Continuous Improvement Loop: Observe, Try, Measure, and Learn
 
-Một vòng lặp đơn giản có thể biểu diễn như sau:
+A simple loop can be represented as:
 
 ~~~text
-Quan sát công việc và dữ liệu
+Observe work and data
           |
           v
-Mô tả vấn đề có bằng chứng
+Describe problem with evidence
           |
           v
-Xác định nguyên nhân cần kiểm tra
+Identify cause to test
           |
           v
-Ưu tiên và chọn can thiệp nhỏ
+Prioritize and choose small intervention
           |
           v
-Thực hiện trong phạm vi kiểm soát
+Execute within controlled scope
           |
           v
-Đo kết quả và guardrail
+Measure results and guardrails
           |
           v
-Giữ lại / điều chỉnh / hoàn tác
+Keep / adjust / revert
           |
           v
-Cập nhật tri thức và tiếp tục quan sát
+Update knowledge and keep observing
 ~~~
 
-Đây là cách vận dụng tư duy PDCA:
+This applies PDCA thinking:
 
-- **Plan:** xác định vấn đề, baseline, giả thuyết và tiêu chí.
-- **Do:** thử thay đổi trong phạm vi phù hợp.
-- **Check:** so sánh dữ liệu và kiểm tra guardrail.
-- **Act:** chuẩn hóa thay đổi, điều chỉnh hoặc hoàn tác.
+- **Plan:** define problem, baseline, hypothesis, and criteria.
+- **Do:** test the change within an appropriate scope.
+- **Check:** compare data and verify guardrails.
+- **Act:** standardize the change, adjust, or revert.
 
-Cải tiến liên tục không có nghĩa lúc nào cũng phải thay code. Đôi khi kết quả tốt nhất là bổ sung metric, làm rõ ownership, cập nhật runbook hoặc quyết định không đầu tư vào một vấn đề có tác động thấp.
+Continuous improvement does not mean always changing code. Sometimes the best outcome is adding metrics, clarifying ownership, updating a runbook, or deciding not to invest in a low-impact issue.
 
-## 16. Ví dụ thực hành: CI Java chậm và test phải chạy lại
+## 16. Worked Example: Slow Java CI and Test Reruns
 
-Giả sử nhóm phát triển một ứng dụng Java và ghi nhận PR thường phải chờ lâu để biết có thể merge hay không.
+Suppose a team develops a Java application and notices PRs often wait a long time to know whether they can merge.
 
-**Các số liệu dưới đây là giả định phục vụ bài học**, không phải dữ liệu đo từ repository thật.
+**The numbers below are hypothetical for instructional purposes**, not real measurements from an actual repository.
 
-### 16.1. Tình huống và baseline
+### 16.1. Scenario and Baseline
 
-Trong 30 ngày, nhóm quan sát:
+Over 30 days, the team observes:
 
-| Chỉ số | Giá trị minh họa |
+| Metric | Illustrative value |
 | --- | ---: |
-| Số PR hoàn tất trong kỳ | 40 |
-| Thời gian CI ban đầu trung vị | 18 phút |
-| Số PR có ít nhất một lần rerun do test chập chờn | 8 |
-| Thời gian một lần rerun trung bình | 18 phút |
-| Thời gian điều tra trung bình cho mỗi lần flaky failure | 6 phút |
-| Số integration test bắt buộc | Toàn bộ suite |
+| Completed PRs in period | 40 |
+| Median initial CI time | 18 minutes |
+| PRs with at least one rerun due to flaky tests | 8 |
+| Average rerun duration | 18 minutes |
+| Average investigation time per flaky failure | 6 minutes |
+| Required integration tests | Entire suite |
 
-Từ dữ liệu giả định:
+From the hypothetical data:
 
-- CI chạy ban đầu: 40 × 18 = 720 phút runner, tương đương 12 giờ runner.
-- Rerun: 8 × 18 = 144 phút runner, tương đương 2,4 giờ runner.
-- Điều tra thủ công: 8 × 6 = 48 phút công sức con người, nếu mỗi sự kiện thực sự cần đủ 6 phút.
+- Initial CI runs: 40 × 18 = 720 runner minutes, or 12 runner hours.
+- Reruns: 8 × 18 = 144 runner minutes, or 2.4 runner hours.
+- Manual investigation: 8 × 6 = 48 minutes of human effort, assuming each event actually takes the full 6 minutes.
 
-Ba con số này đo **ba loại chi phí khác nhau**. 14,4 giờ runner không phải 14,4 giờ lao động. 48 phút điều tra cũng chưa tính mọi tác động của chuyển ngữ cảnh hoặc chờ review.
+These three numbers measure **three different types of cost**. 14.4 runner hours is not 14.4 labor hours. Nor do the 48 investigation minutes capture all effects of context switching or review delays.
 
-### 16.2. Điều cần xác minh
+### 16.2. What Needs Verification
 
-Nhóm chưa nên kết luận “integration test chạy tuần tự là nguyên nhân duy nhất”. Cần phân tích:
+The team should not jump to "sequential integration tests are the sole cause." Analyze:
 
-- Thời gian queue, setup và execution của từng job.
-- Test nào thất bại khi chạy lại mà không đổi code.
-- Có test chia sẻ database, port, file hoặc dữ liệu mutable không?
-- Unit test có đang chờ môi trường tích hợp dù không cần không?
-- Các job độc lập có thể chạy song song an toàn không?
-- Test nào thật sự bắt buộc trước merge?
+- Queue, setup, and execution time of each job.
+- Which tests fail on rerun without code changes.
+- Whether tests share databases, ports, files, or mutable data.
+- Whether unit tests wait on an integration environment unnecessarily.
+- Which independent jobs can safely run in parallel.
+- Which tests are truly required before merge.
 
-### 16.3. Giả thuyết cải tiến
+### 16.3. Improvement Hypothesis
 
-> “Nếu tách compile, lint và unit test nhanh thành đường phản hồi đầu tiên, đồng thời cô lập dữ liệu cho các integration test đang chập chờn, người viết sẽ nhận tín hiệu ban đầu sớm hơn và nhóm sẽ giảm số lần rerun do xung đột test. Toàn bộ integration test bắt buộc vẫn phải hoàn tất trước merge.”
+> "If we separate compile, lint, and fast unit tests into a first feedback path, while isolating data for flaky integration tests, authors will receive early signals sooner and the team will reduce reruns caused by test collisions. All mandatory integration tests must still complete before merge."
 
-Can thiệp dự kiến:
+Planned interventions:
 
-1. Đưa compile, format check và unit test nhanh lên đầu pipeline.
-2. Chạy static analysis song song nếu không phụ thuộc artifact chưa có.
-3. Sửa fixture/database isolation cho test đã xác minh có xung đột.
-4. Giữ integration suite đầy đủ như gate bắt buộc trước merge.
-5. Ghi nhận thời gian từng giai đoạn và lý do rerun.
-6. Không quarantine hàng loạt test chỉ để làm pipeline xanh.
+1. Move compile, format checks, and fast unit tests to the front of the pipeline.
+2. Run static analysis in parallel if it does not depend on unbuilt artifacts.
+3. Fix fixture/database isolation for tests confirmed to collide.
+4. Keep the full integration suite as a mandatory pre-merge gate.
+5. Record per-stage durations and rerun reasons.
+6. Do not bulk-quarantine tests merely to turn the pipeline green.
 
-### 16.4. Tiêu chí đánh giá trước khi thử
+### 16.4. Pre-Experiment Evaluation Criteria
 
-Có thể đặt tiêu chí giả định:
+Hypothetical criteria can be set:
 
-| Nhóm | Tiêu chí |
+| Category | Criteria |
 | --- | --- |
-| Feedback | Thời gian tới kết quả đầu tiên có trung vị không quá 5 phút trên loại PR tương đương. |
-| Độ ổn định | Không còn rerun do nhóm nguyên nhân fixture đã xử lý trong mẫu đánh giá. |
-| Bằng chứng | Toàn bộ integration test bắt buộc vẫn hoàn tất trước merge. |
-| An toàn | Không tăng lỗi lọt qua liên quan tới các luồng được kiểm tra. |
-| Chi phí | Runner time và công sức điều tra được đo riêng. |
+| Feedback | Median time to first result ≤ 5 minutes on comparable PRs. |
+| Stability | Zero reruns from the addressed fixture collision causes in the evaluation sample. |
+| Evidence | All mandatory integration tests still complete before merge. |
+| Safety | No increase in escaped defects related to tested flows. |
+| Cost | Runner time and investigation effort are measured separately. |
 
-Đây là **mục tiêu thử nghiệm**, không phải kết quả đã đạt. Nhóm cần xác định cỡ mẫu đủ, theo dõi ít nhất một chu kỳ công việc đại diện và điều chỉnh nếu điều kiện môi trường thay đổi.
+These are **experiment targets**, not achieved results. The team must choose an adequate sample size, observe at least one representative work cycle, and adjust if environmental conditions change.
 
-### 16.5. Đánh giá sau thử nghiệm
+### 16.5. Post-Experiment Evaluation
 
-Giả sử kết quả cho thấy thời gian feedback đầu tiên giảm, nhưng tổng thời gian tới khi tất cả gate hoàn tất không đổi. Điều đó vẫn có thể có giá trị vì người phát triển nhận lỗi compile/unit sớm hơn. Tuy nhiên, không nên tuyên bố toàn bộ thời gian PR đã giảm nếu thời gian merge không thay đổi.
+Suppose results show time to first feedback decreased, while total time until all gates complete stayed unchanged. That can still be valuable because developers catch compile/unit errors earlier. However, do not claim overall PR cycle time dropped if merge time did not change.
 
-Nếu rerun vẫn cao, cần tiếp tục điều tra test flaky. Nếu test bắt đầu chạy song song làm tăng xung đột database, phải cô lập môi trường hoặc điều chỉnh mức song song. **Một thử nghiệm có kết quả không như mong đợi vẫn cung cấp tri thức nếu giả thuyết và dữ liệu được ghi rõ.**
+If reruns remain high, continue investigating flaky tests. If running tests in parallel increases database collisions, isolate environments or tune parallelism. **An experiment with unexpected results still yields knowledge if hypotheses and data are clearly recorded.**
 
-## 17. Ví dụ khác: quy tắc nghiệp vụ bị sao chép
+## 17. Another Example: Duplicated Business Rule
 
-Giả sử một chính sách phí vận chuyển được triển khai riêng trong checkout, báo giá và import đơn hàng.
+Suppose a shipping-fee policy is implemented separately in checkout, quoting, and order import.
 
-Một lần thay đổi ngưỡng miễn phí chỉ cập nhật checkout. Báo giá vẫn dùng ngưỡng cũ, khiến cùng một đơn có hai mức phí hiển thị.
+A free-shipping threshold update only modifies checkout. Quoting still uses the old threshold, causing the same order to display two different fees.
 
-### 17.1. Mô tả vấn đề
+### 17.1. Problem Statement
 
-> “Trong lần thay đổi ngưỡng miễn phí vận chuyển, nhóm cập nhật checkout nhưng bỏ sót báo giá. Hai luồng trả kết quả khác nhau cho cùng hạng khách hàng và tổng tiền. PR liên quan cho thấy quy tắc được định nghĩa ở ba nơi; cần xác nhận các luồng này có cùng hợp đồng trước khi tập trung chính sách.”
+> "During a free-shipping threshold update, the team updated checkout but missed quoting. Both flows return different results for the same customer tier and order total. Related PRs show the rule is defined in three places; we need to confirm these flows share the same contract before centralizing the policy."
 
-### 17.2. Bằng chứng cần thu thập
+### 17.2. Evidence to Collect
 
-- Test hoặc dữ liệu tái hiện cùng đầu vào qua hai luồng.
-- PR đã thay đổi một bản sao và bỏ sót bản còn lại.
-- Hợp đồng nghiệp vụ xác nhận các luồng phải thống nhất.
-- Lịch sử thay đổi cho biết tình trạng nhân bản lặp lại hay chỉ một lần.
-- Ước lượng phạm vi sửa và rủi ro khi thay đổi.
+- Tests or data reproducing the same input across both flows.
+- The PR that changed one copy and missed the other.
+- Business contract confirming the flows must stay consistent.
+- Change history showing whether duplication issues recurred or happened once.
+- Estimate of remediation scope and change risk.
 
-### 17.3. Không nhảy ngay đến giải pháp tổng quát
+### 17.3. Do Not Jump Straight to a Generic Solution
 
-Nếu ba luồng có cùng chính sách, một thành phần dùng chung có thể giảm nguy cơ lệch. Nhưng nếu import cần lưu giá trị gốc để audit còn checkout tính theo chính sách hiện tại, cần tách trách nhiệm trước khi gộp.
+If all three flows share the same policy, a shared component can reduce divergence risk. However, if order import must preserve historical values for auditing while checkout calculates against the current policy, separate responsibilities before merging.
 
-Chi phí thực tế ở đây là **sai lệch hành vi và công sức sửa bổ sung đã quan sát**. Việc tập trung quy tắc là một giả thuyết cải tiến cần được xác minh bằng test và một thay đổi tiếp theo.
+The real cost here is **observed behavioral divergence and extra remediation effort**. Centralizing the rule is an improvement hypothesis to verify with tests and a follow-up change.
 
-## 18. Chọn metric phù hợp và tránh chạy theo chỉ số
+## 18. Choosing Appropriate Metrics and Avoiding Metric Gaming
 
-Một chỉ số hữu ích phải gắn với câu hỏi cần trả lời.
+A useful metric must tie to the question you need to answer.
 
-| Mục tiêu | Metric có thể dùng | Điều cần tránh |
+| Goal | Usable metrics | What to avoid |
 | --- | --- | --- |
-| Giảm thời gian CI | p50/p90 feedback, runner time, queue time. | Chỉ đo thời gian execution. |
-| Giảm làm lại | Số PR sửa bổ sung theo nguyên nhân, thời gian rework. | Đếm mọi commit bổ sung như lỗi chất lượng. |
-| Giảm lỗi production | Tỷ lệ lỗi theo request hoặc giao dịch, incident theo mức ảnh hưởng. | Chỉ đếm số ticket không có mẫu số. |
-| Tăng khả năng thay đổi | Số nơi phải sửa cùng quy tắc, change lead time theo loại việc. | Dùng số file làm thước đo duy nhất. |
-| Cải thiện test | Flake rate, rerun rate, lỗi được test phát hiện. | Tăng coverage bằng assertion không có ý nghĩa. |
-| Cải thiện vận hành | Thời gian khôi phục, số thao tác thủ công, alert actionable. | Giảm số alert bằng cách tắt cảnh báo quan trọng. |
-| Giảm phụ thuộc cá nhân | Số người thực hiện được nhiệm vụ trọng yếu, kết quả diễn tập. | Đếm tên owner trong file mà không kiểm tra năng lực. |
+| Reduce CI time | p50/p90 feedback, runner time, queue time. | Measuring execution time only. |
+| Reduce rework | Follow-up fix PRs by cause, rework time. | Counting every extra commit as a quality defect. |
+| Reduce production defects | Error rate per request or transaction, incidents by severity. | Counting tickets without a denominator. |
+| Improve changeability | Places edited per rule change, change lead time by work type. | Using file count as the sole measure. |
+| Improve tests | Flake rate, rerun rate, defects caught by tests. | Inflating coverage with meaningless assertions. |
+| Improve operations | Recovery time, manual steps, actionable alerts. | Reducing alerts by disabling important warnings. |
+| Reduce key-person dependency | People capable of critical tasks, drill outcomes. | Counting file owners without verifying capability. |
 
-### 18.1. Dùng mẫu số và phân đoạn
+### 18.1. Use Denominators and Segmentation
 
-Ví dụ “có 8 PR phải rerun” cần đặt cạnh tổng số PR. Nếu tháng sau có 80 PR và 10 rerun, số tuyệt đối tăng nhưng tỷ lệ có thể giảm.
+For instance, "8 PRs had to rerun" must sit beside total PR count. If next month has 80 PRs and 10 reruns, the absolute count rises while the rate may drop.
 
-Tương tự, latency cần phân đoạn theo endpoint, kích thước payload hoặc loại người dùng nếu các nhóm có đặc điểm khác nhau. Một số trung bình toàn hệ thống có thể che khuất nhóm chịu ảnh hưởng nghiêm trọng.
+Similarly, segment latency by endpoint, payload size, or user type when groups behave differently. One system-wide average can hide a severely affected segment.
 
-### 18.2. Không biến metric thành mục tiêu gây hành vi sai
+### 18.2. Do Not Turn Metrics into Misaligned Targets
 
-Nếu nhóm chỉ bị đánh giá theo số PR đóng, họ có thể chia PR quá nhỏ hoặc bỏ qua test. Nếu chỉ theo coverage, họ có thể thêm assertion yếu. Nếu chỉ theo thời gian pipeline, họ có thể bỏ các gate quan trọng.
+If a team is evaluated solely on closed PR counts, they may split PRs artificially small or skip tests. If solely on coverage, they may write weak assertions. If solely on pipeline duration, they may drop critical gates.
 
-Metric nên là **tín hiệu hỗ trợ học hỏi**, đi cùng tiêu chí chất lượng và đánh giá định tính.
+Metrics should be **signals supporting learning**, paired with quality criteria and qualitative assessment.
 
-## 19. Cộng tác khi xác định vấn đề chất lượng
+## 19. Collaborating When Identifying Quality Problems
 
-Một vấn đề chất lượng thường đi qua nhiều vai trò:
+A quality problem often crosses multiple roles:
 
-- Developer hiểu cấu trúc và lịch sử thay đổi.
-- QA hiểu cách tái hiện và phạm vi hành vi.
-- Product/Business xác nhận quy tắc mong đợi và mức ảnh hưởng.
-- SRE/Operations hiểu độ ổn định và chi phí vận hành.
-- Security đánh giá ranh giới tin cậy và mức rủi ro.
-- Support cung cấp tình huống người dùng gặp phải.
+- Developers understand structure and change history.
+- QA understands reproduction and behavioral scope.
+- Product/Business confirms expected rules and impact.
+- SRE/Operations understands stability and operational cost.
+- Security assesses trust boundaries and risk levels.
+- Support surfaces issues users actually encounter.
 
-Không nhất thiết mọi vai trò tham gia mọi vấn đề. Hãy mời đúng người để xác nhận phần hợp đồng hoặc dữ liệu mà nhóm kỹ thuật chưa thể tự quyết định.
+Not every role needs to join every issue. Invite the right people to confirm parts of the contract or data that the engineering team cannot decide alone.
 
-### 19.1. Tập trung vào hệ thống, không quy lỗi cho cá nhân
+### 19.1. Focus on the System, Not Blaming Individuals
 
-Thay vì “developer A làm sai”, hãy mô tả quy tắc nằm ở đâu, review hoặc test nào không phát hiện, yêu cầu có rõ không, quy trình có tạo điều kiện bỏ sót không, và người thực hiện có đủ thông tin cùng quyền cần thiết không.
+Instead of "developer A made a mistake," describe where the rule lived, why reviews or tests missed it, whether requirements were clear, whether the workflow made omission easy, and whether the practitioner had the necessary information and permissions.
 
-Cách tiếp cận này không xóa trách nhiệm cá nhân. Nó giúp nhóm tìm điều kiện hệ thống có thể cải thiện để lỗi ít lặp lại hơn.
+This approach does not erase individual responsibility. It helps the team find systemic conditions that can be improved so mistakes recur less often.
 
-### 19.2. Chia sẻ bằng chứng và mức chắc chắn
+### 19.2. Share Evidence and Certainty Level
 
-Khi đưa vấn đề vào backlog, hãy nói rõ điều gì đã được xác nhận, điều gì mới là giả thuyết, ai có thể xác minh tiếp và khi nào cần quyết định. Tránh biến một biểu đồ hoặc nhận xét trong review thành kết luận mà chưa kiểm tra.
+When putting a problem into the backlog, clearly state what is confirmed, what is still a hypothesis, who can verify next, and when a decision is needed. Avoid turning a single chart or review remark into an unverified conclusion.
 
-## 20. Mẫu ghi nhận vấn đề chất lượng
+## 20. Quality Problem Record Template
 
-Có thể dùng mẫu ngắn sau trong issue hoặc buổi cải tiến:
+You can use the following short template in an issue or improvement session:
 
 ~~~markdown
-# [Quality problem] <Mô tả tác động>
+# [Quality problem] <Impact summary>
 
-## Tình huống
-Khi <công việc / điều kiện>, <người dùng hoặc nhóm> phải <trở ngại>.
+## Situation
+When <task / condition>, <user or team> must <friction>.
 
-## Hành vi hoặc hiện trạng
-- Kết quả thực tế:
-- Kết quả mong đợi:
-- Phạm vi / phiên bản / môi trường:
+## Behavior or Current State
+- Actual result:
+- Expected result:
+- Scope / version / environment:
 
-## Chi phí hoặc rủi ro
-- Đã xảy ra:
-- Tần suất và khoảng thời gian:
-- Đơn vị đo:
-- Rủi ro dự kiến (nếu có):
+## Cost or Risk
+- Already incurred:
+- Frequency and timeframe:
+- Measurement unit:
+- Projected risk (if any):
 
-## Bằng chứng
+## Evidence
 - PR / commit / test:
 - Incident / issue:
 - Metric / trace / dashboard:
-- Phản hồi người thực hiện:
+- Practitioner feedback:
 
-## Nguyên nhân
-- Điều đã xác minh:
-- Giả thuyết:
-- Điều chưa biết:
+## Causes
+- Verified:
+- Hypotheses:
+- Unknowns:
 
-## Ưu tiên
-- Tác động:
-- Phạm vi:
-- Độ chắc chắn:
-- Chi phí và rủi ro khi sửa:
+## Priority
+- Impact:
+- Scope:
+- Certainty:
+- Cost and risk of fixing:
 
-## Hướng thử nghiệm
-- Thay đổi nhỏ:
-- Chỉ số / hành vi cần cải thiện:
+## Experiment Direction
+- Small change:
+- Metric / behavior to improve:
 - Guardrail:
-- Thời gian / mẫu đánh giá:
-- Điều kiện dừng hoặc rollback:
+- Evaluation timeframe / sample:
+- Stop or rollback condition:
 
 ## Ownership
-- Người/nhóm xác minh:
-- Người/nhóm thực hiện:
-- Ngày xem lại:
+- Verifier / team:
+- Implementer / team:
+- Review date:
 ~~~
 
-### 20.1. Ví dụ điền ngắn
+### 20.1. Short Filled Example
 
-| Trường | Nội dung minh họa |
+| Field | Illustrative content |
 | --- | --- |
-| Tình huống | PR Java chờ lâu trước khi nhận kết quả kiểm tra đầu tiên. |
-| Hiện trạng | CI chạy unit và integration theo thứ tự. |
-| Chi phí | p50 18 phút trong mẫu 30 ngày giả định. |
-| Bằng chứng | CI job timing và 8 PR rerun trong cùng kỳ giả định. |
-| Nguyên nhân đã xác minh | Chưa đủ; cần phân tích test và job dependency. |
-| Giả thuyết | Có thể đưa fast checks lên trước và cô lập fixture flaky. |
-| Guardrail | Integration test bắt buộc vẫn chạy trước merge. |
-| Đánh giá | So sánh p50/p90, rerun rate và lỗi lọt qua. |
+| Situation | Java PRs wait a long time before receiving initial check results. |
+| Current state | CI runs unit and integration tests sequentially. |
+| Cost | p50 18 minutes in a hypothetical 30-day sample. |
+| Evidence | CI job timings and 8 rerun PRs in the same hypothetical period. |
+| Verified cause | Insufficient; need to analyze tests and job dependencies. |
+| Hypothesis | Move fast checks first and isolate flaky fixtures. |
+| Guardrail | Mandatory integration tests still run before merge. |
+| Evaluation | Compare p50/p90, rerun rate, and escaped defects. |
 
-Đây là ví dụ cách điền, không phải kết quả đo của dự án thực.
+This is an example of filling out the template, not measurements from a real project.
 
-## 21. Những lỗi thường gặp khi xác định vấn đề
+## 21. Common Mistakes When Identifying Problems
 
-### 21.1. Đưa giải pháp vào tên vấn đề
+### 21.1. Putting the Solution in the Problem Title
 
-“Cần chuyển sang microservices” là giải pháp đề xuất, chưa phải mô tả vấn đề. Hãy ghi công việc đang bị cản trở và cơ chế gây ra nó trước.
+"Need to migrate to microservices" is a proposed solution, not a problem statement. Record the hindered work and its causing mechanism first.
 
-### 21.2. Dùng metric không có bối cảnh
+### 21.2. Using Metrics Without Context
 
-“Pipeline mất 20 phút” cần biết đo từ đâu đến đâu, p50 hay p90, có queue time không và loại PR nào.
+"Pipeline takes 20 minutes" requires knowing start-to-end boundaries, p50 vs. p90, whether queue time is included, and which PR types are measured.
 
-### 21.3. Đếm thời gian chờ như giờ lao động
+### 21.3. Counting Wait Time as Labor Hours
 
-Thời gian lịch có thể kéo dài nhưng không phải toàn bộ là công sức con người. Tách queue, execution, active diagnosis và rework.
+Calendar time can stretch without being entirely human effort. Separate queue, execution, active diagnosis, and rework.
 
-### 21.4. Coi tương quan là nguyên nhân
+### 21.4. Treating Correlation as Causation
 
-Latency tăng sau deploy không tự chứng minh commit đó là nguyên nhân. So sánh trace, cấu hình, tải và các thay đổi đồng thời.
+Latency rising after a deploy does not automatically prove that commit caused it. Compare traces, configuration, load, and concurrent changes.
 
-### 21.5. Chỉ nhìn lỗi đã xảy ra
+### 21.5. Looking Only at Defects That Already Happened
 
-Một rủi ro bảo mật hoặc mất dữ liệu có thể cần xử lý trước incident. Ghi kịch bản, điều kiện và mức chắc chắn riêng.
+A security or data-loss risk may need action before an incident occurs. Record scenario, conditions, and certainty level separately.
 
-### 21.6. Ưu tiên theo độ dễ nhìn thấy
+### 21.6. Prioritizing by Visibility
 
-Một cảnh báo đỏ dễ thấy có thể ít ảnh hưởng hơn một lỗi khó tái hiện nhưng tác động tới dữ liệu quan trọng. Cần cân nhắc hậu quả và phạm vi.
+A prominent red warning may have less impact than a hard-to-reproduce bug affecting critical data. Weigh consequences and scope.
 
-### 21.7. Đo quá nhiều thứ rồi không ra quyết định
+### 21.7. Measuring Too Much Without Making Decisions
 
-Một dashboard có hàng trăm metric không tự tạo cải tiến. Chọn một câu hỏi chính, vài chỉ số liên quan và một người chịu trách nhiệm hành động.
+A dashboard with hundreds of metrics does not create improvement on its own. Pick one primary question, a few relevant indicators, and an owner accountable for action.
 
-### 21.8. Không xem lại giả thuyết
+### 21.8. Failing to Revisit Hypotheses
 
-Nếu dữ liệu mới bác bỏ nguyên nhân ban đầu, hãy cập nhật hoặc đóng vấn đề. Không giữ một issue sai chỉ vì đã dành thời gian điều tra.
+If new data disproves the initial cause, update or close the issue. Do not keep an invalid issue open just because time was spent investigating it.
 
-## 22. Bài tập tự đánh giá
+## 22. Self-Assessment Exercises
 
-### Tình huống A: class có complexity cao
+### Scenario A: High-Complexity Class
 
-Một class có cognitive complexity cao nhưng không thay đổi trong sáu tháng, không có lỗi và có test tốt.
+A class has high cognitive complexity, yet has not changed in six months, has zero bugs, and has good tests.
 
-**Câu hỏi:** đã đủ bằng chứng để ưu tiên refactor chưa?
+**Question:** Is there enough evidence to prioritize refactoring?
 
-**Gợi ý:** chưa. Complexity là tín hiệu. Cần tìm tình huống thay đổi thực tế, khó khăn review, thời gian tìm hiểu hoặc rủi ro cụ thể. Có thể ghi nhận để theo dõi thay vì tạo việc khẩn cấp.
+**Hint:** Not yet. Complexity is a signal. Look for actual change scenarios, review difficulty, comprehension time, or concrete risks. You can note it for monitoring rather than creating urgent work.
 
-### Tình huống B: pipeline chậm
+### Scenario B: Slow Pipeline
 
-CI mất 25 phút nhưng 18 phút là thời gian chờ runner. Thời gian test thực tế chỉ 7 phút.
+CI takes 25 minutes, of which 18 minutes is waiting for a runner. Actual test execution takes only 7 minutes.
 
-**Câu hỏi:** tối ưu test có xử lý đúng vấn đề không?
+**Question:** Will optimizing tests address the real problem?
 
-**Gợi ý:** chưa chắc. Cần xem năng lực runner, queue, lịch sử tải và phân bổ job. Thay đổi test có thể không cải thiện phần lớn thời gian phản hồi.
+**Hint:** Not necessarily. Inspect runner capacity, queueing, load history, and job distribution. Changing tests may not improve most of the feedback delay.
 
-### Tình huống C: bug xuất hiện một lần
+### Scenario C: One-Time Bug
 
-Một khách hàng báo phí sai nhưng nhóm chưa tái hiện được. Có một thay đổi policy gần đây và nhiều yếu tố cấu hình khác nhau.
+A customer reports an incorrect fee, but the team cannot reproduce it yet. There was a recent policy change and many varying configuration factors.
 
-**Câu hỏi:** có thể ghi nguyên nhân là commit mới không?
+**Question:** Can we record the new commit as the cause?
 
-**Gợi ý:** chưa. Ghi sự kiện, dữ liệu đã ẩn danh, phiên bản và giả thuyết; kiểm tra cấu hình, đường dữ liệu và test. Tách sự cố đã xác nhận khỏi nguyên nhân chưa chứng minh.
+**Hint:** Not yet. Record the event, anonymized data, version, and hypotheses; check configuration, data paths, and tests. Separate confirmed incident facts from unproven causes.
 
-### Tình huống D: nhiều lần bỏ sót cùng quy tắc
+### Scenario D: Repeated Omissions of the Same Rule
 
-Ba PR liên tiếp phải sửa bổ sung vì chỉ cập nhật một trong hai nơi chứa chính sách.
+Three consecutive PRs required follow-up fixes because only one of two places holding a policy was updated.
 
-**Câu hỏi:** nên thu thập dữ liệu gì và giả thuyết nào đáng kiểm tra?
+**Question:** What data should be collected and what hypothesis is worth testing?
 
-**Gợi ý:** link PR, số bản sao quy tắc, số lần sửa bổ sung, thời gian thực tế và hợp đồng giữa hai nơi. Giả thuyết có thể là cùng một quyết định đang bị nhân bản; xác nhận trước khi tập trung logic.
+**Hint:** PR links, number of rule copies, follow-up fix count, actual rework time, and the contract between both locations. The hypothesis may be that the same decision is duplicated; verify before centralizing logic.
 
-### Tình huống E: rủi ro chưa có incident
+### Scenario E: Risk Without an Incident Yet
 
-Một service singleton giữ dữ liệu request trong field mutable. Chưa có báo cáo lộ dữ liệu nhưng nhiều request có thể chạy đồng thời.
+A singleton service holds request data in a mutable field. No data leak has been reported, yet multiple requests can run concurrently.
 
-**Câu hỏi:** có thể coi đây là vấn đề chất lượng không?
+**Question:** Can this be considered a quality problem?
 
-**Gợi ý:** có thể ghi nhận rủi ro nếu xác định được cơ chế và điều kiện đồng thời. Không mô tả như một vụ rò rỉ đã xảy ra. Đánh giá phạm vi và ưu tiên theo rủi ro dữ liệu.
+**Hint:** Yes, you can record it as a risk if the mechanism and concurrency conditions are identified. Do not describe it as a leak that already occurred. Assess scope and prioritize by data risk.
 
-### Tình huống F: chỉ số cải thiện sau thay đổi
+### Scenario F: Metric Improves After Change
 
-Sau khi pipeline được chia tầng, p50 kết quả đầu tiên giảm từ 18 xuống 5 phút, nhưng số integration test giảm một nửa.
+After splitting the pipeline into stages, p50 time to first result drops from 18 to 5 minutes, but the number of integration tests is cut in half.
 
-**Câu hỏi:** có thể kết luận cải tiến thành công không?
+**Question:** Can we conclude the improvement succeeded?
 
-**Gợi ý:** chưa. Cần xem các test bị bỏ có được chuyển sang gate khác không, bằng chứng trước merge có còn đủ, và lỗi lọt qua có thay đổi không. Tốc độ tăng không bù cho việc mất kiểm tra bắt buộc.
+**Hint:** Not yet. Check whether dropped tests moved to another gate, whether pre-merge evidence remains sufficient, and whether escaped defects changed. Higher speed does not compensate for losing mandatory checks.
 
-## 23. Checklist xác định vấn đề chất lượng đang gây chi phí thực tế
+## 23. Checklist for Identifying Quality Problems Causing Real Costs
 
-- [ ] Vấn đề được mô tả bằng một tình huống công việc hoặc hành vi cụ thể.
-- [ ] Đã phân biệt tín hiệu, vấn đề, nguyên nhân giả thuyết và giải pháp.
-- [ ] Có người dùng, nhóm hoặc quy trình chịu ảnh hưởng được xác định.
-- [ ] Hành vi mong đợi có nguồn từ hợp đồng hoặc yêu cầu đáng tin.
-- [ ] Đã ghi thời gian, phạm vi, tần suất và mẫu số phù hợp.
-- [ ] Đơn vị đo rõ: phút chờ, giờ làm lại, runner time, tỷ lệ lỗi hoặc tác động khác.
-- [ ] Chi phí đã xảy ra được tách khỏi rủi ro dự kiến.
-- [ ] Không đếm trùng incident, support, hotfix và thời gian điều tra.
-- [ ] Dữ liệu nhạy cảm đã được loại bỏ hoặc bảo vệ đúng quyền.
-- [ ] Baseline có khoảng thời gian, cỡ mẫu và giới hạn rõ.
-- [ ] Metric được phân đoạn phù hợp, không chỉ dùng một số trung bình.
-- [ ] Nguyên nhân được kiểm chứng thay vì suy từ tương quan.
-- [ ] Ưu tiên xem cả tác động, tần suất, phạm vi, độ chắc chắn và chi phí sửa.
-- [ ] Giải pháp đề xuất có giả thuyết và chỉ số đánh giá.
-- [ ] Có guardrail để không giảm chất lượng khác nhằm làm đẹp metric.
-- [ ] Thử nghiệm có phạm vi, người chịu trách nhiệm và điều kiện dừng.
-- [ ] Kết quả được so sánh với baseline tương đồng.
-- [ ] Kết luận chỉ khẳng định điều mà bằng chứng hỗ trợ.
-- [ ] Issue được cập nhật hoặc đóng khi giả thuyết bị bác bỏ.
-- [ ] Tri thức thu được được chia sẻ trong nguồn phù hợp của dự án.
+- [ ] The problem is described using a concrete work scenario or behavior.
+- [ ] Signal, problem, hypothesized cause, and solution are distinguished.
+- [ ] Affected users, teams, or workflows are identified.
+- [ ] Expected behavior is grounded in a reliable contract or requirement.
+- [ ] Timeframe, scope, frequency, and appropriate denominator are recorded.
+- [ ] Measurement units are clear: wait minutes, rework hours, runner time, error rate, or other impact.
+- [ ] Incurred cost is separated from projected risk.
+- [ ] Incidents, support, hotfixes, and investigation time are not double-counted.
+- [ ] Sensitive data is stripped or protected under proper permissions.
+- [ ] Baseline includes clear timeframe, sample size, and limitations.
+- [ ] Metrics are segmented appropriately rather than relying on a single average.
+- [ ] Causes are verified rather than inferred from correlation.
+- [ ] Prioritization considers impact, frequency, scope, certainty, and remediation cost.
+- [ ] Proposed solution has a hypothesis and evaluation metrics.
+- [ ] Guardrails exist to prevent sacrificing other quality aspects to game metrics.
+- [ ] Experiment has scope, owner, and stop conditions.
+- [ ] Results are compared against a comparable baseline.
+- [ ] Conclusions claim only what the evidence supports.
+- [ ] Issues are updated or closed when hypotheses are disproved.
+- [ ] Gained knowledge is shared in the appropriate project repository/location.
 
-## 24. Kết luận
+## 24. Conclusion
 
-**Xác định vấn đề chất lượng đang gây chi phí thực tế** là bước giúp nhóm chọn đúng điều cần cải thiện. Một metric, warning hoặc nhận xét code review có thể chỉ ra nơi nên quan sát; quyết định ưu tiên cần dựa trên tình huống, tác động, tần suất, phạm vi và bằng chứng.
+**Identifying quality problems causing real costs** is the step that helps a team choose the right thing to improve. A metric, warning, or code review comment can point out where to look; prioritization decisions must rest on scenarios, impact, frequency, scope, and evidence.
 
-Hãy phân biệt **chi phí đã xảy ra** với **rủi ro dự kiến**, tách thời gian chờ khỏi công sức lao động, tránh đếm trùng và không coi tương quan là nguyên nhân. Khi đã hiểu cơ chế, nhóm có thể chọn một thay đổi nhỏ, đặt tiêu chí thành công cùng guardrail, rồi đo lại trước khi mở rộng.
+Distinguish **incurred cost** from **projected risk**, separate waiting time from labor effort, avoid double counting, and do not mistake correlation for causation. Once you understand the mechanism, the team can pick a small change, define success criteria and guardrails, and re-measure before scaling up.
 
-Trong **CODE_QUALITY_FUNDAMENTALS**, cải thiện liên tục có ý nghĩa khi giúp mã nguồn **đáng tin cậy hơn, dễ hiểu hơn và dễ thay đổi hơn** qua những thay đổi có căn cứ. Thay vì bắt đầu bằng “nên refactor phần nào?”, hãy bắt đầu bằng **“vấn đề nào đang khiến chúng ta hoặc người dùng phải trả chi phí, và bằng chứng nào chứng minh điều đó?”**
-
+In **CODE_QUALITY_FUNDAMENTALS**, continuous improvement is meaningful when it makes code **more reliable, easier to understand, and easier to change** through evidence-backed adjustments. Instead of starting with "what should we refactor?", start with **"what problem is costing us or our users, and what evidence proves it?"**

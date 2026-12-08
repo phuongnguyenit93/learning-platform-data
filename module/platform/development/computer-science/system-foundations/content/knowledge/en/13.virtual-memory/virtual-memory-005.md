@@ -1,275 +1,275 @@
-# Quyền đọc, ghi, thực thi và bảo vệ ở mức trang
+# Read, Write, Execute Permissions and Page-Level Protection
 
-## 1. Vì sao bộ nhớ cần quyền truy cập?
+## 1. Why does memory need access permissions?
 
-Một tiến trình có thể chứa mã máy, dữ liệu hằng, biến toàn cục, heap, stack và các vùng ánh xạ tệp. CPU cần biết vùng nào được phép đọc, ghi hoặc thực thi. Nếu một lỗi chương trình ghi đè mã lệnh, sửa dữ liệu chỉ đọc hoặc nhảy vào vùng dữ liệu không phải mã, hệ thống có thể bị hỏng hoặc bị khai thác.
+A process can contain machine code, constant data, global variables, heap, stack, and file-mapped regions. The CPU needs to know which regions are allowed to be read, written, or executed. If a program bug overwrites instructions, modifies read-only data, or jumps into a non-code data region, the system can crash or be exploited.
 
-Hệ điều hành và phần cứng phối hợp để đặt quyền truy cập cho các vùng bộ nhớ. Cơ chế phổ biến là **bảo vệ bộ nhớ theo trang (page-level memory protection)**: không gian địa chỉ ảo được chia thành các trang; mỗi ánh xạ trang mang thông tin về quyền và thuộc tính truy cập.
+The operating system and hardware work together to assign access permissions to memory regions. The common mechanism is **page-level memory protection**: the virtual address space is divided into pages; each page mapping carries permission and access attribute information.
 
-Ba quyền cơ bản thường được mô tả là:
+Three fundamental permissions are commonly described as:
 
-- **Read (R):** cho phép đọc dữ liệu từ trang.
-- **Write (W):** cho phép ghi hoặc sửa nội dung trang.
-- **Execute (X):** cho phép CPU lấy và thực thi lệnh từ trang.
+- **Read (R):** permits reading data from the page.
+- **Write (W):** permits writing or modifying the page contents.
+- **Execute (X):** permits the CPU to fetch and execute instructions from the page.
 
-Trong thực tế, cách biểu diễn và kiểm tra quyền phụ thuộc kiến trúc CPU. Một số ISA có bit R/W/X riêng; kiến trúc khác biểu diễn quyền thực thi bằng bit cấm thực thi như NX. Ngoài R/W/X, hệ thống còn xét quyền user/supervisor, trạng thái trang, chế độ đặc quyền và các thuộc tính bảo vệ khác.
+In practice, how permissions are represented and checked depends on the CPU architecture. Some ISAs have separate R/W/X bits; other architectures represent execution rights via a disallow-execute bit such as NX. Beyond R/W/X, systems also check user/supervisor rights, page state, privilege mode, and other protection attributes.
 
-Trong môn **Computer Science System Foundations**, chủ đề này kết nối bộ nhớ ảo, MMU, page table, tiến trình, hệ điều hành và bảo mật. Hiểu quyền trang giúp giải thích segmentation fault, page fault, ngăn thực thi dữ liệu và cách tiến trình được cô lập.
+In **Computer Science System Foundations**, this topic connects virtual memory, the MMU, page tables, processes, the operating system, and security. Understanding page permissions helps explain segmentation faults, page faults, preventing execution of data, and how processes are isolated.
 
-## 2. Địa chỉ ảo, trang và MMU
+## 2. Virtual addresses, pages, and the MMU
 
-Mỗi tiến trình thường có không gian địa chỉ ảo riêng. CPU phát sinh địa chỉ ảo khi thực hiện lệnh load, store hoặc instruction fetch. **Memory Management Unit (MMU)** dịch địa chỉ ảo sang địa chỉ vật lý và kiểm tra quyền truy cập.
+Each process usually has its own virtual address space. The CPU generates virtual addresses when executing load, store, or instruction fetch operations. The **Memory Management Unit (MMU)** translates virtual addresses to physical addresses and checks access permissions.
 
-Không gian địa chỉ được chia thành các vùng có kích thước trang. Kích thước trang cơ sở thường là 4 KiB trên nhiều hệ thống, nhưng kiến trúc có thể hỗ trợ các kích thước khác và huge page.
+The address space is divided into page-sized regions. Base page size is commonly 4 KiB on many systems, though architectures may support other sizes and huge pages.
 
 ~~~mermaid
 flowchart TD
-    CPU["CPU phát sinh địa chỉ ảo"]
-    TLB["TLB: tra cứu bản dịch và quyền đã cache"]
-    PT["Page table trong bộ nhớ"]
-    MMU["MMU kiểm tra quyền và dịch địa chỉ"]
-    RAM["Khung trang vật lý"]
+    CPU["CPU generates virtual address"]
+    TLB["TLB: look up cached translation and permissions"]
+    PT["Page table in memory"]
+    MMU["MMU checks permissions and translates address"]
+    RAM["Physical page frame"]
     FAULT["Page fault / protection fault"]
 
     CPU --> TLB
-    TLB -->|"Hit: có bản dịch"| MMU
-    TLB -->|"Miss: đi page table"| PT
+    TLB -->|"Hit: translation cached"| MMU
+    TLB -->|"Miss: walk page table"| PT
     PT --> MMU
-    MMU -->|"Được phép"| RAM
-    MMU -->|"Không hợp lệ hoặc bị cấm"| FAULT
+    MMU -->|"Permitted"| RAM
+    MMU -->|"Invalid or forbidden"| FAULT
 ~~~
 
-MMU dùng các bảng trang (page tables) do kernel quản lý. Mỗi mục bảng trang (Page Table Entry, PTE) thường chứa:
+The MMU uses page tables managed by the kernel. Each Page Table Entry (PTE) typically contains:
 
-- Số khung trang vật lý hoặc thông tin định vị trang.
-- Trạng thái present/valid.
-- Quyền đọc, ghi hoặc thực thi theo cách kiến trúc biểu diễn.
-- Quyền user/supervisor hoặc mức đặc quyền.
-- Các bit trạng thái như accessed và dirty.
-- Một số thuộc tính cache, global, protection key hoặc thuộc tính kiến trúc khác.
+- Physical page frame number or page locator information.
+- Present/valid status.
+- Read, write, or execute permissions as represented by the architecture.
+- User/supervisor permissions or privilege level.
+- Status bits such as accessed and dirty.
+- Cache, global, protection key, or other architectural attributes.
 
-TLB (Translation Lookaside Buffer) lưu cache các bản dịch địa chỉ và một phần quyền tương ứng. Khi quyền ánh xạ thay đổi, hệ thống phải bảo đảm bản dịch cũ trong TLB không tiếp tục được dùng sai; việc vô hiệu hóa TLB có thể cần phối hợp giữa nhiều lõi.
+The TLB (Translation Lookaside Buffer) caches address translations and part of their corresponding permissions. When mapping permissions change, the system must ensure stale translations in the TLB are not misused; TLB invalidation may require coordination across multiple cores.
 
-## 3. Quyền đọc, ghi và thực thi
+## 3. Read, write, and execute permissions
 
-Một vùng bộ nhớ thường được cấp một tập quyền. Bảng sau mô tả ý nghĩa ở mức khái niệm:
+A memory region is typically granted a set of permissions. The following table describes their conceptual meanings:
 
-| Quyền | Thao tác được cho phép | Ví dụ |
+| Permission | Permitted operation | Example |
 |---|---|---|
-| R | Đọc dữ liệu | Đọc hằng số, đọc biến |
-| W | Ghi dữ liệu | Cập nhật biến, ghi buffer |
-| X | Lấy và thực thi lệnh | CPU chạy mã máy tại vùng đó |
+| R | Read data | Reading constants, reading variables |
+| W | Write data | Updating variables, writing to a buffer |
+| X | Fetch and execute instructions | CPU running machine code in that region |
 
-Một số tổ hợp thường gặp:
+Some common combinations:
 
-| Quyền | Cách sử dụng thường thấy |
+| Permissions | Typical usage |
 |---|---|
-| R-- | Hằng số hoặc dữ liệu chỉ đọc |
-| RW- | Dữ liệu có thể thay đổi như heap và stack |
-| R-X | Mã chương trình và thư viện |
-| RWX | Vừa ghi vừa thực thi; thường cần tránh hoặc giới hạn rất chặt |
+| R-- | Constants or read-only data |
+| RW- | Mutable data such as heap and stack |
+| R-X | Program code and libraries |
+| RWX | Both writable and executable; generally avoided or tightly restricted |
 
-Dấu gạch ngang biểu thị quyền không được cấp trong cách viết minh họa. Đây là mô hình dễ hiểu, không phải cú pháp PTE thống nhất cho mọi CPU.
+Dashes indicate ungranted permissions in this illustrative notation. This is an easy-to-understand model, not a uniform PTE syntax across all CPUs.
 
-### 3.1. Đọc dữ liệu
+### 3.1. Reading data
 
-Lệnh load yêu cầu đọc từ địa chỉ ảo. MMU kiểm tra ánh xạ có hợp lệ và chế độ hiện tại có quyền đọc hay không. Nếu trang không được phép truy cập, CPU phát sinh exception để kernel xử lý.
+A load instruction requests a read from a virtual address. The MMU checks whether the mapping is valid and whether the current mode has read permission. If the page is not accessible, the CPU raises an exception for the kernel to handle.
 
-Trên một số kiến trúc, quyền đọc không được biểu diễn bằng một bit độc lập như bảng R/W/X khái niệm. Ví dụ, x86 thường dùng trạng thái present, user/supervisor và read/write; trang present về cơ bản có thể đọc được theo các quy tắc đặc quyền. Do đó, cần phân biệt mô hình quyền khái niệm với các bit thật trong PTE.
+On some architectures, read permission is not represented as an independent bit like in the conceptual R/W/X table. For example, x86 typically uses present, user/supervisor, and read/write states; a present page is fundamentally readable subject to privilege rules. Thus, you must distinguish the conceptual permission model from the actual bits in a PTE.
 
-### 3.2. Ghi dữ liệu
+### 3.2. Writing data
 
-Lệnh store yêu cầu ghi vào địa chỉ ảo. Nếu trang chỉ đọc, thao tác ghi có thể gây protection fault. Kernel có thể kết thúc tiến trình, gửi tín hiệu lỗi hoặc xử lý đặc biệt nếu trang được đánh dấu copy-on-write.
+A store instruction requests a write to a virtual address. If the page is read-only, the write can trigger a protection fault. The kernel can terminate the process, deliver an error signal, or perform special handling if the page is marked copy-on-write.
 
-Quyền ghi đặc biệt quan trọng với trang dùng chung. Một thư viện có thể được nhiều tiến trình ánh xạ cùng lúc ở chế độ chỉ đọc; mỗi tiến trình không thể tùy ý sửa nội dung dùng chung đó.
+Write permission is especially important for shared pages. A library can be mapped simultaneously by multiple processes in read-only mode; no individual process can arbitrarily modify that shared content.
 
-### 3.3. Thực thi lệnh
+### 3.3. Executing instructions
 
-Instruction fetch cũng là một truy cập bộ nhớ và phải tuân theo quyền thực thi. Nếu trang có dữ liệu nhưng bị cấm thực thi, CPU không được phép lấy lệnh từ đó.
+Instruction fetch is also a memory access and must obey execute permission. If a page contains data but execution is forbidden, the CPU is not allowed to fetch instructions from it.
 
-Quyền X giúp ngăn chương trình thực thi mã từ những vùng chỉ dành cho dữ liệu. Trên nhiều kiến trúc, cơ chế này được triển khai bằng bit NX/XD (No Execute / Execute Disable) hoặc các thuộc tính tương đương.
+The X permission prevents programs from executing code from data-only regions. On many architectures, this mechanism is implemented via an NX/XD (No Execute / Execute Disable) bit or equivalent attributes.
 
-## 4. Quyền user và supervisor
+## 4. User and supervisor permissions
 
-Quyền R/W/X chưa đủ để cô lập tiến trình. Hệ thống còn phải phân biệt truy cập từ chế độ người dùng (user mode) và chế độ đặc quyền (supervisor/kernel mode).
+R/W/X permissions are not enough to isolate processes. The system must also distinguish accesses from user mode and privileged mode (supervisor/kernel mode).
 
-- **User mode:** mã ứng dụng chạy với quyền hạn hạn chế, chỉ được truy cập các trang được ánh xạ và cho phép ở mức người dùng.
-- **Supervisor/kernel mode:** kernel chạy với quyền đặc quyền, có thể truy cập các vùng bộ nhớ phục vụ quản lý hệ thống theo quy tắc kiến trúc.
+- **User mode:** application code runs with restricted privileges and may only access mapped pages permitted at user level.
+- **Supervisor/kernel mode:** the kernel runs with elevated privileges and can access memory regions used for system management according to architectural rules.
 
-Một PTE thường có thuộc tính phân biệt trang chỉ dành cho kernel với trang user-accessible. Khi mã user truy cập trang kernel, MMU chặn truy cập và phát sinh exception.
+A PTE typically has an attribute distinguishing kernel-only pages from user-accessible pages. When user code accesses a kernel page, the MMU blocks the access and raises an exception.
 
 ~~~mermaid
 flowchart TD
-    U["Lệnh ở user mode"]
-    K["Lệnh ở kernel / supervisor mode"]
-    PTE["PTE: quyền và mức đặc quyền"]
-    ALLOW["Cho phép truy cập"]
+    U["Instruction in user mode"]
+    K["Instruction in kernel / supervisor mode"]
+    PTE["PTE: permissions and privilege level"]
+    ALLOW["Allow access"]
     DENY["Protection fault"]
 
     U --> PTE
     K --> PTE
-    PTE -->|"Trang user-accessible và quyền phù hợp"| ALLOW
-    PTE -->|"Trang kernel-only hoặc quyền không phù hợp"| DENY
+    PTE -->|"User-accessible page and matching permissions"| ALLOW
+    PTE -->|"Kernel-only page or insufficient permissions"| DENY
 ~~~
 
-Kernel thường có không gian địa chỉ riêng hoặc phần ánh xạ kernel được bảo vệ trong page table. Một số hệ thống ánh xạ một phần kernel trong không gian địa chỉ của tiến trình nhưng đặt quyền supervisor-only; một số cấu hình dùng kỹ thuật tách page table để giảm bề mặt tấn công. Chi tiết phụ thuộc hệ điều hành và kiến trúc.
+The kernel typically has its own address space or protected kernel mappings in page tables. Some systems map part of the kernel in the process's address space marked supervisor-only; some configurations use separate page table techniques to reduce attack surface. Details depend on the operating system and architecture.
 
-## 5. Page Table Entry và cách phần cứng biểu diễn quyền
+## 5. Page Table Entries and how hardware represents permissions
 
-PTE là mục trong cấu trúc bảng trang mô tả cách một trang ảo được ánh xạ. Các bit chính xác khác nhau giữa ISA và chế độ paging.
+A PTE is an entry in a page table structure describing how a virtual page is mapped. Exact bits differ across ISAs and paging modes.
 
-| Thuộc tính khái niệm | Vai trò |
+| Conceptual attribute | Role |
 |---|---|
-| Present / Valid | Ánh xạ hiện có và có thể được dùng theo trạng thái hiện tại |
-| Read / Write | Kiểm soát đọc hoặc ghi theo kiến trúc |
-| Execute / NX | Cho phép hoặc cấm instruction fetch |
-| User / Supervisor | Phân biệt truy cập user với truy cập đặc quyền |
-| Accessed | Ghi nhận trang đã được truy cập |
-| Dirty | Ghi nhận trang đã bị ghi |
-| Global | Cho phép một số bản dịch tồn tại qua thay đổi address space theo quy tắc kiến trúc |
-| Protection key | Bổ sung cơ chế kiểm soát quyền ở một số kiến trúc |
+| Present / Valid | Mapping exists and can be used in its current state |
+| Read / Write | Controls reading or writing according to the architecture |
+| Execute / NX | Permits or forbids instruction fetch |
+| User / Supervisor | Separates user accesses from privileged accesses |
+| Accessed | Records that the page has been accessed |
+| Dirty | Records that the page has been written |
+| Global | Allows certain translations to persist across address space switches per architectural rules |
+| Protection key | Adds an extra permission control mechanism on some architectures |
 
-Không phải mọi kiến trúc đều có tất cả các trường trên. Kernel thiết lập PTE thông qua các cơ chế đặc quyền; chương trình user không được tùy tiện sửa page table.
+Not every architecture includes all of the fields above. The kernel configures PTEs via privileged operations; user programs cannot arbitrarily modify page tables.
 
-### 5.1. Ví dụ trên x86-64
+### 5.1. Example on x86-64
 
-Trong paging x86-64, các bit phổ biến gồm:
+In x86-64 paging, common bits include:
 
-- P (Present): mục ánh xạ có hiệu lực.
-- R/W: phân biệt quyền ghi với chỉ đọc.
-- U/S: phân biệt user với supervisor.
-- NX: khi được bật và CPU hỗ trợ NX, cấm thực thi từ trang.
+- P (Present): the mapping entry is valid.
+- R/W: distinguishes writable from read-only.
+- U/S: distinguishes user from supervisor.
+- NX: when enabled and supported by the CPU, forbids execution from the page.
 
-x86 không dùng một bộ ba bit R/W/X đơn giản theo đúng cách viết trong bảng khái niệm. Khả năng ghi và truy cập ở user/supervisor còn phụ thuộc trạng thái điều khiển của CPU, chẳng hạn bit WP trong CR0 ảnh hưởng việc supervisor có phải tuân theo quyền read-only của trang hay không. Hệ điều hành hiện đại thường cấu hình cơ chế này để tăng bảo vệ kernel.
+x86 does not use a simple three-bit R/W/X tuple matching the conceptual table. Write capability and user/supervisor access also depend on CPU control state—for instance, the WP bit in CR0 affects whether supervisor mode must obey read-only page permissions. Modern operating systems typically configure this mechanism to harden kernel protection.
 
-### 5.2. Ví dụ trên ARM và RISC-V
+### 5.2. Examples on ARM and RISC-V
 
-Trên AArch64, quyền truy cập được kết hợp từ các thuộc tính như AP (Access Permission), PXN/UXN hoặc XN để kiểm soát thực thi ở các mức đặc quyền. Cách đặt tên và ý nghĩa chi tiết phụ thuộc chế độ dịch địa chỉ.
+On AArch64, access permissions are derived from attributes such as AP (Access Permission), PXN/UXN, or XN to control execution across privilege levels. Exact naming and detailed semantics depend on the translation regime.
 
-Trên RISC-V, PTE có các bit R, W, X và U. R/W/X biểu thị quyền đọc, ghi và thực thi; U xác định trang user-accessible. Một số tổ hợp bit không hợp lệ theo đặc tả và được xử lý như page fault. Kernel phải tuân thủ quy tắc ISA khi tạo PTE.
+On RISC-V, a PTE has R, W, X, and U bits. R/W/X represent read, write, and execute permissions; U identifies user-accessible pages. Certain bit combinations are invalid per the specification and are treated as page faults. The kernel must follow ISA rules when constructing PTEs.
 
-Các ví dụ này cho thấy cùng một mục tiêu bảo vệ có thể được biểu diễn bằng các trường khác nhau. Khi đọc tài liệu CPU, cần dùng đúng manual của ISA và chế độ paging đang chạy.
+These examples show that the same protection goal can be expressed with different fields. When reading CPU documentation, always consult the manual for the exact ISA and active paging mode.
 
-## 6. NX/XD và nguyên tắc W^X
+## 6. NX/XD and the W^X principle
 
-**NX (No Execute)** hoặc **XD (Execute Disable)** là cơ chế đánh dấu trang không được dùng để thực thi lệnh. Trên ARM có các thuộc tính XN tương tự.
+**NX (No Execute)** or **XD (Execute Disable)** is a mechanism for marking pages so they cannot be used for instruction execution. ARM has similar XN attributes.
 
-Nếu một trang chứa dữ liệu đầu vào, buffer hoặc heap, hệ điều hành thường đặt trang đó không thực thi. Khi CPU cố fetch lệnh từ trang này, phần cứng tạo exception thay vì chạy dữ liệu như mã.
+If a page contains input data, buffers, or heap, the operating system typically marks it non-executable. When the CPU attempts to fetch instructions from such a page, hardware raises an exception instead of executing data as code.
 
-**W^X (Write XOR Execute)** là nguyên tắc thiết kế yêu cầu một vùng nhớ không đồng thời có quyền ghi và quyền thực thi. Một trang thường ở một trong hai trạng thái:
+**W^X (Write XOR Execute)** is a design principle requiring that a memory region not have both write and execute permissions simultaneously. A page is usually in one of two states:
 
-- Writable, non-executable (RW-): có thể tạo hoặc sửa dữ liệu/mã.
-- Read-only, executable (R-X): có thể chạy mã nhưng không sửa nội dung.
+- Writable, non-executable (RW-): data/code can be generated or modified.
+- Read-only, executable (R-X): code can run, but contents cannot be altered.
 
-Nguyên tắc này giảm nguy cơ kẻ tấn công ghi mã tùy ý vào buffer rồi thực thi trực tiếp từ đó. W^X là chính sách bảo vệ; hệ thống cần phối hợp quyền trang, loader, runtime và các cơ chế khác để thực thi nhất quán.
+This principle reduces the risk of an attacker writing arbitrary code into a buffer and executing directly from it. W^X is a protection policy; the system must coordinate page permissions, the loader, runtimes, and other mechanisms to enforce it consistently.
 
 ### 6.1. Just-in-time compilation
 
-Một runtime JIT có thể cần tạo mã máy trong lúc chương trình chạy. Cách làm an toàn hơn là:
+A JIT runtime may need to generate machine code while the program runs. A safer approach is:
 
-1. Cấp phát vùng nhớ có quyền đọc/ghi nhưng không thực thi.
-2. Ghi mã máy đã sinh vào vùng đó.
-3. Chuyển quyền vùng nhớ sang đọc/thực thi, bỏ quyền ghi.
-4. Thực hiện các thao tác đồng bộ instruction cache cần thiết trên kiến trúc yêu cầu.
-5. Nhảy đến mã sau khi đã hoàn tất chuyển quyền.
+1. Allocate a memory region with read/write permissions but no execute permission.
+2. Write the generated machine code into that region.
+3. Switch the region's permissions to read/execute, removing write permission.
+4. Perform any instruction cache synchronization operations required by the architecture.
+5. Jump to the code after the permission transition completes.
 
-Không nên để vùng mã JIT ở trạng thái RWX lâu dài. Một số runtime dùng hai ánh xạ cho cùng backing memory hoặc cơ chế đặc biệt do hệ điều hành cung cấp; việc đó phải tuân thủ chính sách bảo mật của nền tảng.
+You should not leave JIT code regions in RWX state long-term. Some runtimes use dual mappings to the same backing memory or special OS-provided mechanisms; doing so must comply with the platform's security policies.
 
-## 7. Quyền trang trong các vùng của tiến trình
+## 7. Page permissions across process regions
 
-Một tiến trình thường có nhiều vùng với mục đích và quyền khác nhau:
+A process typically contains multiple regions with different purposes and permissions:
 
-| Vùng | Nội dung điển hình | Quyền thường gặp |
+| Region | Typical contents | Common permissions |
 |---|---|---|
-| Text segment | Lệnh máy | R-X |
-| Read-only data | Hằng số, chuỗi literal | R-- |
-| Data/BSS | Biến toàn cục có thể thay đổi | RW- |
-| Heap | Cấp phát động | RW-, NX |
-| Stack | Biến cục bộ và dữ liệu gọi hàm | RW-, NX |
-| Shared library code | Mã thư viện dùng chung | R-X |
-| Memory-mapped file | Phụ thuộc mục đích ánh xạ | R--, RW- hoặc quyền khác |
+| Text segment | Machine instructions | R-X |
+| Read-only data | Constants, string literals | R-- |
+| Data/BSS | Mutable global variables | RW- |
+| Heap | Dynamic allocations | RW-, NX |
+| Stack | Local variables and call frames | RW-, NX |
+| Shared library code | Shared library machine code | R-X |
+| Memory-mapped file | Depends on mapping purpose | R--, RW-, or other permissions |
 
-Các quyền trên là cấu hình thường gặp, không phải quy luật bất biến. Loader và hệ điều hành thiết lập mapping dựa trên ELF program headers, thuộc tính file, ABI và chính sách bảo mật.
+These permissions are common configurations, not immutable rules. The loader and operating system set up mappings based on ELF program headers, file attributes, the ABI, and security policies.
 
-### 7.1. ELF segments và section
+### 7.1. ELF segments and sections
 
-Trong file thực thi ELF, program header mô tả các segment được loader ánh xạ vào không gian địa chỉ. Thuộc tính PF_R, PF_W và PF_X chỉ ra quyền đọc, ghi và thực thi mong muốn của segment. Section header phục vụ tổ chức và liên kết; loader chủ yếu dựa trên program headers khi nạp chương trình.
+In an ELF executable, program headers describe the segments mapped by the loader into the address space. Flags `PF_R`, `PF_W`, and `PF_X` indicate the desired read, write, and execute permissions of a segment. Section headers serve organization and linking; the loader relies primarily on program headers when loading a program.
 
-Ví dụ:
+For example:
 
-- Segment chứa mã thường là R-X.
-- Segment chứa dữ liệu có thể thay đổi thường là RW-.
-- Segment dữ liệu chỉ đọc có thể là R--.
+- Code segments are typically R-X.
+- Mutable data segments are typically RW-.
+- Read-only data segments can be R--.
 
-Các segment được căn chỉnh theo yêu cầu trang. Nếu hai segment có quyền khác nhau nhưng nằm chung một trang do căn chỉnh, loader hoặc linker cần bố trí phù hợp để không vô tình cấp quyền rộng hơn mong muốn.
+Segments are aligned according to page requirements. If two segments with different permissions were to share a single page due to alignment, the loader or linker must arrange them properly so broader permissions are not accidentally granted.
 
-## 8. Page fault và protection fault
+## 8. Page faults and protection faults
 
-**Page fault** là exception xảy ra khi truy cập địa chỉ ảo không thể hoàn tất theo trạng thái ánh xạ hiện tại. Page fault không luôn đồng nghĩa chương trình có lỗi; kernel có thể xử lý hợp lệ rồi cho CPU thử lại lệnh.
+A **page fault** is an exception raised when a virtual address access cannot complete under the current mapping state. A page fault does not always mean a program bug; the kernel may handle it legitimately and let the CPU retry the instruction.
 
-Hai trường hợp quan trọng:
+Two important cases:
 
-1. **Trang chưa hiện diện (not present):** địa chỉ thuộc vùng hợp lệ nhưng trang chưa được nạp vào RAM. Kernel có thể nạp trang từ file hoặc swap, cấp trang zero-fill, rồi cập nhật PTE.
-2. **Vi phạm quyền (protection violation):** trang đã có ánh xạ nhưng thao tác hiện tại không được phép, ví dụ ghi vào trang chỉ đọc hoặc thực thi trang NX. Kernel thường từ chối, trừ khi đây là cơ chế có chủ đích như copy-on-write.
+1. **Page not present:** the address belongs to a valid region, but the page has not been loaded into RAM. The kernel can load the page from a file or swap, allocate a zero-filled page, and update the PTE.
+2. **Protection violation:** the page has a mapping, but the current operation is not allowed—for example, writing to a read-only page or executing an NX page. The kernel usually rejects it, unless it is an intentional mechanism such as copy-on-write.
 
 ~~~mermaid
 flowchart TD
-    A["CPU truy cập địa chỉ ảo"]
-    B{"Có ánh xạ hợp lệ?"}
-    C{"Quyền có cho phép thao tác?"}
+    A["CPU accesses virtual address"]
+    B{"Valid mapping exists?"}
+    C{"Permissions allow operation?"}
     D["Not-present fault"]
     E["Protection fault"]
-    F["Kernel kiểm tra VMA và nguyên nhân"]
-    G["Nạp trang / cấp trang / cập nhật PTE"]
-    H["Từ chối, báo lỗi cho tiến trình"]
-    I["Thử lại lệnh"]
+    F["Kernel checks VMA and cause"]
+    G["Load/allocate page / update PTE"]
+    H["Reject, report error to process"]
+    I["Retry instruction"]
 
     A --> B
-    B -->|"Không"| D --> F
-    B -->|"Có"| C
-    C -->|"Không"| E --> F
-    C -->|"Có"| I
-    F -->|"Trường hợp hợp lệ"| G --> I
-    F -->|"Truy cập trái phép"| H
+    B -->|"No"| D --> F
+    B -->|"Yes"| C
+    C -->|"No"| E --> F
+    C -->|"Yes"| I
+    F -->|"Valid case"| G --> I
+    F -->|"Illegal access"| H
 ~~~
 
-Trên Linux, truy cập bộ nhớ user không hợp lệ thường khiến tiến trình nhận SIGSEGV; trên Windows, ứng dụng có thể nhận access violation. Thông báo lỗi cụ thể phụ thuộc hệ điều hành và loại fault.
+On Linux, an invalid user memory access typically causes the process to receive `SIGSEGV`; on Windows, the application may receive an access violation. Specific error reporting depends on the operating system and fault type.
 
-## 9. Copy-on-write: trang chỉ đọc nhưng có thể ghi sau khi xử lý fault
+## 9. Copy-on-write: a read-only page that becomes writable after fault handling
 
-Copy-on-write (CoW) là kỹ thuật cho phép nhiều mapping tạm thời chia sẻ cùng một trang vật lý. Khi cần ghi, hệ thống tạo bản sao riêng cho bên ghi.
+Copy-on-write (CoW) is a technique allowing multiple mappings to temporarily share the same physical page. When a write occurs, the system creates a private copy for the writer.
 
-Ví dụ khi một tiến trình gọi fork:
+For example, when a process calls `fork`:
 
-1. Tiến trình cha và con ban đầu có thể cùng tham chiếu các trang vật lý.
-2. Các mapping private writable thường được đánh dấu read-only theo cơ chế CoW.
-3. Nếu một tiến trình ghi vào trang, MMU phát sinh protection fault.
-4. Kernel nhận ra đây là CoW fault hợp lệ, cấp một trang vật lý mới và sao chép nội dung.
-5. Kernel cập nhật PTE của tiến trình ghi thành writable, trỏ tới bản sao mới.
-6. Lệnh store được thử lại và ghi vào trang riêng.
+1. Parent and child processes can initially reference the same physical pages.
+2. Private writable mappings are typically marked read-only under the CoW mechanism.
+3. If one process writes to a page, the MMU raises a protection fault.
+4. The kernel recognizes this as a valid CoW fault, allocates a new physical page, and copies the contents.
+5. The kernel updates the writing process's PTE to writable, pointing to the new copy.
+6. The store instruction is retried and writes to the private page.
 
 ~~~mermaid
 flowchart TD
-    P["Cha và con cùng tham chiếu trang A"]
-    RO["PTE CoW: chỉ đọc tạm thời"]
-    WRITE["Một tiến trình thử ghi"]
+    P["Parent and child both reference page A"]
+    RO["CoW PTE: temporarily read-only"]
+    WRITE["One process attempts a write"]
     FAULT["Protection fault"]
-    COPY["Kernel cấp trang B và copy nội dung"]
-    UPDATE["Cập nhật PTE của tiến trình ghi sang B, cho phép W"]
-    DONE["Ghi vào trang B; tiến trình kia vẫn dùng A"]
+    COPY["Kernel allocates page B and copies contents"]
+    UPDATE["Update writing process's PTE to B, enable W"]
+    DONE["Write to page B; other process still uses A"]
 
     P --> RO --> WRITE --> FAULT --> COPY --> UPDATE --> DONE
 ~~~
 
-Trang chỉ đọc trong PTE ở giai đoạn CoW không có nghĩa chương trình bị cấm ghi vĩnh viễn. Kernel dùng fault để phân biệt thao tác ghi hợp lệ cần tách trang với thao tác ghi trái phép thật sự.
+A read-only PTE during the CoW phase does not mean the program is permanently barred from writing. The kernel uses the fault to distinguish legitimate writes needing page separation from truly illegal writes.
 
-CoW tiết kiệm bộ nhớ và thời gian khi fork vì các trang chỉ được sao chép nếu có ghi. Nếu tiến trình con chỉ đọc hoặc nhanh chóng exec chương trình khác, nhiều trang không cần sao chép.
+CoW saves memory and time on `fork` because pages are only copied if written. If the child process only reads or quickly `exec`s another program, many pages never need to be copied.
 
-## 10. Quyền bộ nhớ và lời gọi hệ thống mmap/mprotect
+## 10. Memory permissions and the mmap/mprotect system calls
 
-Trên hệ điều hành kiểu Unix, ứng dụng có thể yêu cầu ánh xạ bộ nhớ với quyền cụ thể qua mmap. Hàm mprotect thay đổi quyền của một vùng mapping đã tồn tại, trong phạm vi và điều kiện hệ điều hành cho phép.
+On Unix-like operating systems, an application can request memory mappings with specific permissions via `mmap`. The `mprotect` function changes the permissions of an existing mapping within the bounds and conditions permitted by the operating system.
 
-Ví dụ Linux/POSIX-like minh họa cấp một trang đọc/ghi, ghi dữ liệu rồi chuyển thành chỉ đọc:
+Linux/POSIX-like example demonstrating allocating a read/write page, writing data, and then switching it to read-only:
 
 ~~~c
 #define _GNU_SOURCE
@@ -309,90 +309,90 @@ int main(void) {
 }
 ~~~
 
-Sau khi mprotect thành công, thao tác đọc vẫn được phép; thao tác ghi vào trang sẽ gây fault theo cơ chế hệ điều hành. Ví dụ dùng MAP_ANONYMOUS phổ biến trên Linux và một số Unix-like, nhưng không phải cờ được chuẩn POSIX bắt buộc trên mọi hệ thống.
+After `mprotect` succeeds, reads remain allowed; writes to the page will raise a fault according to the operating system mechanism. The example uses `MAP_ANONYMOUS`, which is common on Linux and many Unix-like systems, though it is not a flag mandated by standard POSIX on all systems.
 
-Một số điểm cần lưu ý:
+Points to note:
 
-- Địa chỉ bắt đầu phải được căn chỉnh theo kích thước trang; độ dài xác định phạm vi và hệ điều hành áp dụng quyền cho các trang giao với phạm vi đó. Trên Linux, độ dài phải khác 0.
-- Nếu vùng trải qua nhiều trang, thay đổi quyền có thể ảnh hưởng tất cả trang trong phạm vi.
-- mprotect có thể thất bại nếu vùng mapping hoặc tổ hợp quyền không hợp lệ.
-- Quyền thực thi có thể bị giới hạn bởi chính sách hệ thống, SELinux, seccomp hoặc cấu hình runtime.
-- Thay đổi quyền có thể yêu cầu cập nhật page table và vô hiệu hóa TLB trên các lõi liên quan.
+- The starting address must be page-aligned; the length specifies the range and the operating system applies permissions to all pages intersecting that range. On Linux, length must be nonzero.
+- If a region spans multiple pages, changing permissions can affect all pages in the range.
+- `mprotect` can fail if the mapping range or permission combination is invalid.
+- Execute permissions may be restricted by system policies, SELinux, seccomp, or runtime configurations.
+- Permission changes may require updating page tables and invalidating TLB entries on involved cores.
 
-## 11. Quyền trang không phải quyền tệp
+## 11. Page permissions are not file permissions
 
-Quyền truy cập file và quyền trang bộ nhớ là hai lớp khác nhau.
+File access permissions and memory page permissions are two different layers.
 
-- Quyền tệp (ví dụ mode bits của Unix) kiểm soát việc mở file và các thao tác filesystem.
-- Quyền mapping kiểm soát cách tiến trình truy cập các trang sau khi file được ánh xạ vào không gian địa chỉ.
-- Quyền trang là lớp bảo vệ phần cứng ở thời điểm CPU load, store hoặc fetch lệnh.
+- File permissions (such as Unix mode bits) control opening files and filesystem operations.
+- Mapping permissions control how a process accesses pages after the file is mapped into the address space.
+- Page permissions are a hardware protection layer enforced when the CPU loads, stores, or fetches instructions.
 
-Một file có thể đọc được nhưng được ánh xạ chỉ đọc; một file có thể được mở đọc/ghi nhưng mapping cụ thể chỉ cho phép đọc. Ngược lại, file có thể đã được mở và ánh xạ, nhưng quyền mapping bị thay đổi bằng mprotect.
+A readable file can be mapped read-only; a file opened read/write can have a specific mapping that only allows reading. Conversely, a file may have been opened and mapped, yet the mapping permissions are altered via `mprotect`.
 
-Với memory-mapped file, cờ chia sẻ như MAP_SHARED hoặc MAP_PRIVATE ảnh hưởng cách ghi được phản ánh vào backing file và cách các tiến trình nhìn thấy thay đổi. Chúng không thay thế quyền R/W/X của mapping.
+With memory-mapped files, sharing flags like `MAP_SHARED` or `MAP_PRIVATE` govern how writes are reflected to the backing file and how processes observe changes. They do not replace the R/W/X permissions of the mapping.
 
-## 12. Guard page, stack và bảo vệ vùng nhớ
+## 12. Guard pages, stacks, and region protection
 
-Hệ điều hành có thể đặt một trang không được ánh xạ hoặc không có quyền truy cập ở cạnh vùng stack để phát hiện stack overflow. Trang đó gọi là **guard page**.
+An operating system can place an unmapped or no-access page adjacent to a stack region to detect stack overflow. That page is called a **guard page**.
 
-Khi stack tăng vượt giới hạn và chạm guard page, CPU phát sinh fault. Kernel có thể báo lỗi cho tiến trình hoặc mở rộng stack nếu đó là vùng stack động hợp lệ và đáp ứng điều kiện hệ điều hành.
+When the stack grows past its limit and touches the guard page, the CPU raises a fault. The kernel can report an error to the process or grow the stack if it is a valid dynamic stack region meeting OS conditions.
 
-Guard page cũng hữu ích quanh vùng heap hoặc buffer nhạy cảm để phát hiện truy cập vượt giới hạn. Nó không thay thế kiểm tra giới hạn trong chương trình, nhưng biến một số lỗi truy cập thành fault dễ phát hiện hơn.
+Guard pages are also useful around sensitive heap regions or buffers to detect out-of-bounds accesses. They do not replace bounds checking in programs, but turn some access bugs into easier-to-detect faults.
 
-Một số allocator đặt vùng không truy cập giữa các vùng cấp phát; sanitizer hoặc công cụ debug cũng có thể dùng vùng bảo vệ để phát hiện use-after-free và out-of-bounds.
+Some allocators place inaccessible regions between allocations; sanitizers or debugging tools may also use guard regions to catch use-after-free and out-of-bounds errors.
 
-## 13. ASLR và các lớp bảo vệ bổ sung
+## 13. ASLR and additional protection layers
 
-**Address Space Layout Randomization (ASLR)** làm thay đổi vị trí của một số vùng địa chỉ trong mỗi lần chạy hoặc lần tạo tiến trình, ví dụ vị trí stack, heap, thư viện dùng chung và vùng mapping. Mục tiêu là làm khó việc đoán địa chỉ chính xác để khai thác lỗi bộ nhớ.
+**Address Space Layout Randomization (ASLR)** varies the positions of certain address regions on each execution or process creation—such as the stack, heap, shared libraries, and mappings. The goal is to make it harder to guess exact addresses when exploiting memory bugs.
 
-ASLR bổ sung cho quyền trang:
+ASLR complements page permissions:
 
-- NX ngăn thực thi mã từ trang không được phép thực thi.
-- W^X tránh vùng vừa ghi vừa thực thi.
-- ASLR làm khó dự đoán vị trí vùng nhớ.
-- Stack canary giúp phát hiện một số dạng ghi tràn stack.
-- RELRO bảo vệ một số cấu trúc liên kết sau giai đoạn relocation.
-- CFI hoặc các cơ chế kiểm soát luồng điều khiển giới hạn một số đích nhảy hợp lệ.
+- NX prevents executing code from non-executable pages.
+- W^X avoids pages that are both writable and executable.
+- ASLR makes memory locations harder to predict.
+- Stack canaries help detect some forms of stack buffer overflows.
+- RELRO protects certain linker structures after relocation.
+- CFI or control-flow integrity mechanisms restrict valid jump targets.
 
-Không cơ chế đơn lẻ nào bảo đảm chương trình không thể bị khai thác. ASLR hiệu quả phụ thuộc entropy, chất lượng ngẫu nhiên và việc không để lộ địa chỉ. NX không ngăn mọi dạng khai thác; kẻ tấn công có thể tìm cách tái sử dụng mã đã có nếu chương trình còn lỗi.
+No single mechanism guarantees a program cannot be exploited. ASLR's effectiveness depends on entropy, randomness quality, and avoiding address leaks. NX does not stop every exploit; attackers may try to reuse existing code if the program still has vulnerabilities.
 
-## 14. Huge pages và độ hạt của bảo vệ
+## 14. Huge pages and protection granularity
 
-MMU thường hỗ trợ trang cơ sở và trang lớn (huge page). Trang lớn giảm số lượng mục page table và có thể cải thiện hiệu năng TLB cho vùng nhớ lớn, liên tục.
+The MMU typically supports base pages and large pages (huge pages). Large pages reduce the number of page table entries and can improve TLB performance for large, contiguous memory regions.
 
-Tuy nhiên, quyền bảo vệ thường áp dụng cho toàn bộ trang được ánh xạ. Nếu hai vùng dữ liệu cần quyền khác nhau nhưng nằm chung một huge page, hệ thống có thể phải chia mapping hoặc chấp nhận độ hạt bảo vệ lớn hơn.
+However, protection permissions usually apply to the entire mapped page. If two data regions need different permissions but fall within the same huge page, the system may have to split the mapping or accept coarser protection granularity.
 
-Ví dụ, trang 2 MiB chứa cả mã và dữ liệu sẽ khó áp dụng quyền R-X cho một phần và RW- cho phần còn lại nếu vẫn dùng cùng một mapping trang lớn. Kernel và loader phải bố trí hoặc tách mapping phù hợp để giữ chính sách bảo vệ.
+For example, a 2 MiB page containing both code and data would make it difficult to apply R-X to one part and RW- to the rest while keeping a single large-page mapping. The kernel and loader must lay out or split mappings appropriately to uphold protection policies.
 
-Vì vậy, huge page là đánh đổi giữa hiệu năng dịch địa chỉ, bộ nhớ và độ hạt quản lý quyền.
+Thus, huge pages represent a trade-off between address translation performance, memory footprint, and permission granularity.
 
-## 15. TLB và thay đổi quyền truy cập
+## 15. TLB and permission changes
 
-TLB cache kết quả dịch địa chỉ cùng các thuộc tính quyền. Nếu kernel thay đổi quyền PTE nhưng một lõi vẫn dùng entry TLB cũ, CPU có thể tiếp tục áp dụng quyền cũ trong một khoảng thời gian.
+The TLB caches address translations along with permission attributes. If the kernel modifies a PTE's permissions while a core still uses a stale TLB entry, the CPU could continue enforcing old permissions for a period of time.
 
-Do đó, khi thay đổi mapping hoặc quyền, kernel phải dùng các cơ chế đồng bộ thích hợp:
+Therefore, when changing mappings or permissions, the kernel must use proper synchronization mechanisms:
 
-1. Cập nhật page table.
-2. Vô hiệu hóa bản dịch TLB liên quan trên lõi hiện tại.
-3. Nếu mapping được dùng trên lõi khác, gửi yêu cầu TLB shootdown hoặc cơ chế tương đương.
-4. Bảo đảm các lõi không tiếp tục truy cập bằng quyền cũ trước khi thao tác được xem là hoàn tất.
+1. Update the page table.
+2. Invalidate the relevant TLB translation on the current core.
+3. If the mapping is used on other cores, send a TLB shootdown request or equivalent mechanism.
+4. Ensure cores do not continue accessing with old permissions before the operation is considered complete.
 
-TLB shootdown có chi phí, đặc biệt trên hệ thống nhiều lõi. Hệ điều hành cố gắng gom hoặc tối ưu các lần thay đổi mapping để giảm chi phí đồng bộ.
+TLB shootdowns have a cost, especially on multi-core systems. Operating systems try to batch or optimize mapping changes to reduce synchronization overhead.
 
-## 16. Chẩn đoán lỗi quyền truy cập bộ nhớ
+## 16. Diagnosing memory permission errors
 
-Khi chương trình gặp segmentation fault hoặc access violation, có thể điều tra theo các câu hỏi:
+When a program encounters a segmentation fault or access violation, investigate with these questions:
 
-1. Lệnh gây lỗi là load, store hay instruction fetch?
-2. Địa chỉ ảo nào được truy cập?
-3. Trang có mapping hợp lệ không?
-4. Quyền hiện tại là R, W, X nào?
-5. Truy cập xảy ra ở user hay supervisor mode?
-6. Fault là not-present hay protection violation?
-7. Vùng nhớ có liên quan đến CoW, stack growth, memory-mapped file hay JIT không?
-8. Có lỗi use-after-free, out-of-bounds, con trỏ sai hoặc dữ liệu bị hỏng không?
+1. Was the failing instruction a load, store, or instruction fetch?
+2. Which virtual address was accessed?
+3. Does the page have a valid mapping?
+4. What are the current R, W, X permissions?
+5. Did the access occur in user or supervisor mode?
+6. Was the fault not-present or a protection violation?
+7. Is the memory region related to CoW, stack growth, a memory-mapped file, or JIT?
+8. Is there a use-after-free, out-of-bounds access, bad pointer, or corrupted data?
 
-Trên Linux, một số công cụ hữu ích:
+On Linux, useful tools include:
 
 ~~~sh
 cat /proc/<pid>/maps
@@ -400,7 +400,7 @@ cat /proc/<pid>/smaps
 dmesg
 ~~~
 
-Trong GDB:
+In GDB:
 
 ~~~text
 run
@@ -410,33 +410,31 @@ x/i $pc
 info proc mappings
 ~~~
 
-**/proc/<pid>/maps** hiển thị các vùng mapping và ký hiệu quyền thường gặp như r, w, x, p hoặc s. **/proc/<pid>/smaps** cung cấp thêm thông tin chi tiết về từng vùng. Cần có quyền phù hợp để đọc thông tin của tiến trình khác.
+`/proc/<pid>/maps` shows mapping regions and common permission flags such as `r`, `w`, `x`, `p`, or `s`. `/proc/<pid>/smaps` provides additional detail on each region. Appropriate permissions are required to inspect another process's information.
 
-Khi điều tra, cần phân biệt lỗi do quyền trang với lỗi logic ứng dụng. Ví dụ, ghi vào vùng chỉ đọc có thể là lỗi thiết kế; nhưng một CoW fault trong quá trình fork là hành vi hợp lệ được kernel xử lý.
+When investigating, distinguish page permission errors from application logic bugs. For instance, writing to a read-only region may be a design bug; however, a CoW fault following `fork` is valid behavior handled by the kernel.
 
-## 17. Các lỗi thiết kế và hiểu lầm thường gặp
+## 17. Common design mistakes and misconceptions
 
-- **“Page fault luôn là lỗi nghiêm trọng.”** Demand paging và CoW có thể tạo page fault hợp lệ rồi được kernel xử lý.
-- **“Trang chỉ đọc thì không bao giờ có thể ghi.”** CoW có thể dùng protection fault để cấp bản sao writable rồi thử lại lệnh.
-- **“R/W/X được biểu diễn giống nhau trên mọi CPU.”** Cách mã hóa quyền phụ thuộc ISA; x86 dùng NX để cấm thực thi, còn RISC-V có bit R/W/X riêng.
-- **“Quyền tệp quyết định hoàn toàn quyền truy cập bộ nhớ.”** Quyền file và quyền mapping là hai lớp kiểm soát khác nhau.
-- **“NX đủ để bảo vệ chương trình.”** NX cần kết hợp W^X, ASLR, kiểm tra đầu vào, an toàn bộ nhớ và các cơ chế khác.
-- **“Mỗi biến có một bộ quyền riêng.”** MMU thường kiểm soát theo trang; nhiều biến có thể nằm chung một trang.
-- **“Thay đổi PTE là có hiệu lực ngay trên mọi lõi.”** TLB có thể giữ bản dịch cũ; kernel cần đồng bộ và vô hiệu hóa phù hợp.
-- **“Huge page luôn tốt hơn.”** Trang lớn giảm áp lực TLB nhưng làm độ hạt quản lý quyền và bộ nhớ thô hơn.
+- **"A page fault is always a fatal error."** Demand paging and CoW can generate valid page faults that the kernel handles.
+- **"A read-only page can never be written."** CoW can use protection faults to allocate a writable copy and retry the instruction.
+- **"R/W/X are represented identically on every CPU."** Permission encoding depends on the ISA; x86 uses NX to forbid execution, while RISC-V has dedicated R/W/X bits.
+- **"File permissions completely determine memory access permissions."** File permissions and mapping permissions are two separate control layers.
+- **"NX alone is enough to protect a program."** NX must be combined with W^X, ASLR, input validation, memory safety, and other mechanisms.
+- **"Each variable has its own set of permissions."** The MMU typically enforces permissions per page; multiple variables can share one page.
+- **"Changing a PTE takes effect immediately on all cores."** TLBs can hold stale translations; the kernel must coordinate and invalidate appropriately.
+- **"Huge pages are always better."** Large pages reduce TLB pressure but make permission and memory management granularity coarser.
 
-## 18. Ghi nhớ
+## 18. Key takeaways
 
-- MMU dịch địa chỉ ảo sang địa chỉ vật lý và kiểm tra quyền truy cập theo page table.
-- Quyền R/W/X kiểm soát đọc dữ liệu, ghi dữ liệu và lấy lệnh để thực thi.
-- PTE chứa địa chỉ khung trang cùng các bit trạng thái và quyền; cách biểu diễn khác nhau giữa x86, ARM và RISC-V.
-- Quyền user/supervisor tách trang ứng dụng khỏi vùng chỉ dành cho kernel.
-- NX/XD/XN cấm thực thi từ trang dữ liệu; W^X tránh trang đồng thời writable và executable.
-- Page fault có thể do trang chưa hiện diện hoặc vi phạm quyền; kernel phân loại và xử lý theo nguyên nhân.
-- Copy-on-write dùng protection fault có chủ đích để tạo bản sao trang khi có thao tác ghi.
-- mmap và mprotect cho phép chương trình yêu cầu hoặc thay đổi quyền mapping trong giới hạn hệ điều hành.
-- Guard page, ASLR, RELRO và các cơ chế khác bổ sung nhiều lớp bảo vệ.
-- Thay đổi page table phải phối hợp TLB, kể cả các lõi khác đang dùng cùng mapping.
-- Quyền được quản lý theo trang nên độ hạt bảo vệ phụ thuộc kích thước trang và cách bố trí mapping.
-
-
+- The MMU translates virtual addresses to physical addresses and checks access permissions via page tables.
+- R/W/X permissions control reading data, writing data, and fetching instructions for execution.
+- PTEs hold physical frame addresses alongside status and permission bits; representations differ across x86, ARM, and RISC-V.
+- User/supervisor permissions separate application pages from kernel-only regions.
+- NX/XD/XN prohibit execution from data pages; W^X avoids pages that are simultaneously writable and executable.
+- Page faults can result from non-present pages or permission violations; the kernel classifies and handles them by cause.
+- Copy-on-write intentionally uses protection faults to create private page copies upon write operations.
+- `mmap` and `mprotect` allow programs to request or change mapping permissions within OS limits.
+- Guard pages, ASLR, RELRO, and other mechanisms add defense-in-depth layers.
+- Page table modifications must coordinate with the TLB, including other cores sharing the same mapping.
+- Permissions are managed at page granularity, so protection granularity depends on page size and mapping layout.

@@ -1,349 +1,349 @@
-# Snapshot disk và tính nhất quán của ứng dụng trên Alibaba Cloud
+# Disk Snapshots and Application Consistency on Alibaba Cloud
 
-> **Chương:** Lưu trữ khối và tệp
+> **Chapter:** Block and File Storage
 >
 > **Module:** `CLOUD_PROVIDERS_ALIBABA`
 >
-> **Bối cảnh:** Tìm hiểu xây dựng và vận hành ứng dụng trên Alibaba Cloud từ tài khoản, RAM, VPC, ECS, OSS và cơ sở dữ liệu đến container, serverless và tích hợp sự kiện. Người học thực hành thiết kế hạ tầng an toàn, có khả năng mở rộng, giám sát và kiểm soát chi phí.
+> **Context:** Learn to build and operate applications on Alibaba Cloud from accounts, RAM, VPC, ECS, OSS, and databases to containers, serverless, and event integration. Learners practice designing secure, scalable, observable, and cost-controlled infrastructure.
 
-Một máy chủ ECS chạy ứng dụng Spring Boot ghi tệp vào một cloud disk. Đội vận hành tạo snapshot trước khi nâng cấp; tác vụ hoàn tất, snapshot hiển thị trong console. Nhưng khi phục hồi, ứng dụng không khởi động được vì một phần dữ liệu chỉ nằm trong bộ nhớ hoặc transaction log ở một disk khác. **Một snapshot tồn tại không đồng nghĩa với một bản khôi phục ứng dụng nhất quán.**
+An ECS server runs a Spring Boot application writing files to a cloud disk. Operations creates a snapshot before an upgrade; the task completes and the snapshot appears in the console. Yet during recovery, the application fails to start because part of the data stayed in memory or transaction logs sat on another disk. **The existence of a snapshot does not equate to a consistent application recovery point.**
 
-Alibaba Cloud ECS Snapshot giúp lưu trạng thái dữ liệu trên **cloud disk tại một thời điểm**, nhưng mức bảo vệ thực tế phụ thuộc vào **đối tượng được chụp**, **các disk có liên quan**, **cách ứng dụng ghi dữ liệu**, **bộ đệm I/O**, và **thứ tự phục hồi**. Bài học này giải thích snapshot đơn disk, snapshot consistency group, application-consistent snapshot và cách thiết kế kiểm thử restore có thể kiểm chứng được.
+Alibaba Cloud ECS Snapshot captures the data state on a **cloud disk at a point in time**, yet the actual level of protection depends on **what is captured**, **which disks are involved**, **how the application writes data**, **I/O buffering**, and **recovery order**. This lesson explains single-disk snapshots, snapshot-consistent groups, application-consistent snapshots, and how to design verifiable restore tests.
 
-**Phạm vi quan trọng:** Bài tập chủ yếu áp dụng cho **cloud disks gắn ECS**, gồm system disk và data disk. **NAS** là file storage và có quy trình snapshot/backup riêng; **RDS** là database managed service có cơ chế backup/PITR riêng; **OSS** là object storage có versioning/lifecycle/replication. Không sử dụng ECS disk snapshot để khẳng định đã bảo vệ tất cả dịch vụ dữ liệu khác.
+**Important scope:** This material primarily applies to **cloud disks attached to ECS**, including system disks and data disks. **NAS** is file storage with its own snapshot/backup workflows; **RDS** is a managed database service with its own backup/PITR mechanisms; **OSS** is object storage with versioning/lifecycle/replication. Never rely on ECS disk snapshots to claim all other data services are protected.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **snapshot**, backup, image, replica và bản sao DR; xác định dữ liệu thực sự nằm trong cloud disk nào.
-2. Giải thích snapshot **crash-consistent**, **file-system-consistent**, **application-consistent** và tính nhất quán **đồng thời nhiều disk**.
-3. Đọc đúng ý nghĩa của `RPO`, `RTO`, thời điểm snapshot, TTL retention và trạng thái upload/instant access.
-4. Chọn snapshot một disk hay **snapshot-consistent group** cho nhiều ESSD, hiểu giới hạn cùng AZ, disk type và multi-attach.
-5. Chuẩn bị ứng dụng cho snapshot nhất quán: tạm dừng ghi/quiesce, flush dữ liệu, phối hợp database, WAL, pre/post scripts hoặc Windows VSS.
-6. Tạo và theo dõi snapshot thủ công, tự động, group; phân biệt **snapshot created/available** với **application restore verified**.
-7. Phục hồi an toàn bằng cách tạo **disk mới từ snapshot** hoặc rollback **disk gốc** khi đáp ứng điều kiện, biết nguy cơ mất dữ liệu và xung đột UUID.
-8. Thiết kế lịch snapshot, retention, cross-region copy, kiểm soát IAM/KMS, giám sát, chi phí và diễn tập định kỳ.
+1. Distinguish **snapshots**, backups, images, replicas, and DR copies; identify which cloud disk actually holds which data.
+2. Explain **crash-consistent**, **file-system-consistent**, **application-consistent** snapshots, and **multi-disk simultaneous** consistency.
+3. Accurately interpret `RPO`, `RTO`, snapshot point-in-time, TTL retention, and upload/instant-access states.
+4. Choose between a single-disk snapshot and a **snapshot-consistent group** across multiple ESSDs, understanding same-AZ, disk type, and multi-attach limits.
+5. Prepare applications for consistent snapshots: pausing writes/quiescing, flushing data, coordinating databases, WAL, pre/post scripts, or Windows VSS.
+6. Create and track manual, automatic, and group snapshots; distinguish **snapshot created/available** from **application restore verified**.
+7. Recover safely by creating a **new disk from a snapshot** or rolling back the **source disk** when prerequisites hold, recognizing data-loss risks and UUID conflicts.
+8. Design snapshot schedules, retention, cross-region copies, IAM/KMS controls, monitoring, costs, and periodic drills.
 
-## 2. Snapshot đang bảo vệ dữ liệu nào?
+## 2. Which Data Is a Snapshot Actually Protecting?
 
-### 2.1. Các lớp dữ liệu trong một ứng dụng
+### 2.1. Data layers inside an application
 
-Xét API Spring Boot:
+Consider a Spring Boot API:
 
-- `/opt/app/application.jar` nằm trên **system disk** của ECS.
-- `/srv/uploads` chứa file người dùng trên **data disk**.
-- Một tác vụ chuyển đổi video dùng thư mục tạm `/tmp` hoặc local ephemeral storage.
-- Giao dịch nằm trên **ApsaraDB RDS MySQL**.
-- Ảnh đã hoàn tất upload nằm trên **OSS**.
-- Trạng thái session/cache nằm trong Tair/Redis hoặc bộ nhớ ứng dụng.
+- `/opt/app/application.jar` resides on the ECS **system disk**.
+- `/srv/uploads` stores user files on a **data disk**.
+- A video transcoding task uses `/tmp` or local ephemeral storage.
+- Transactions live in **ApsaraDB RDS MySQL**.
+- Completed uploaded images reside in **OSS**.
+- Session/cache state lives in Tair/Redis or application memory.
 
-Snapshot data disk `/srv/uploads` **không** lưu mọi thành phần ở trên. Nó chỉ ghi nhận các block thuộc disk đó. Nếu một giao dịch ứng dụng gồm vừa ghi MySQL, vừa ghi file và đẩy event, một disk snapshot duy nhất không thể đảm bảo toàn bộ các hệ thống đang cùng ở một mốc nghiệp vụ.
+Snapshotting the `/srv/uploads` data disk **does not** capture all components above. It only captures the blocks belonging to that disk. If an application transaction writes to MySQL, writes a file, and emits an event, a single disk snapshot cannot guarantee all systems align to the same business milestone.
 
-| Dữ liệu/tài nguyên | Cơ chế bảo vệ phù hợp | Tại sao không chỉ dùng ECS disk snapshot? |
+| Data / Resource | Appropriate Protection Mechanism | Why Not Rely Solely on ECS Disk Snapshots? |
 |---|---|---|
-| Linux OS, cấu hình, binary trên ECS system disk | Snapshot system disk; image/Infrastructure-as-Code; backup cấu hình | Chụp system disk không chụp data disk |
-| Dữ liệu file trên ECS data disk | Cloud disk snapshot, snapshot group nếu dùng nhiều disk | Cần bảo vệ buffer, metadata và các disk liên quan |
-| Dữ liệu trên nhiều disk/LVM/RAID | Snapshot-consistent group + quiesce theo ứng dụng | Snapshot từng disk ở thời điểm khác nhau có thể không nhất quán |
-| RDS MySQL/SQL Server | RDS native backup/PITR, HA, log theo engine | RDS không phải ECS disk do người dùng gắn vào instance |
-| OSS bucket | OSS versioning, replication, backup và lifecycle theo yêu cầu | Disk snapshot không ghi lại object ngoài ECS |
-| NAS file system | NAS snapshot/backup nếu loại file system và Region hỗ trợ | NAS là dịch vụ file storage riêng, không phải ECS block disk |
-| Ephemeral/local disk/temporary file | Tái tạo hoặc lưu dữ liệu bền vững ở dịch vụ khác | Không phải mọi loại local/ephemeral disk được ECS Snapshot hỗ trợ |
+| Linux OS, config, binaries on ECS system disk | System disk snapshot; image/Infrastructure-as-Code; config backup | Snapshotting the system disk does not capture data disks |
+| File data on ECS data disk | Cloud disk snapshot, snapshot group if multi-disk | Must account for buffers, metadata, and related disks |
+| Data across multiple disks/LVM/RAID | Snapshot-consistent group + application quiesce | Snapshotting disks at different times can be inconsistent |
+| RDS MySQL/SQL Server | RDS native backup/PITR, HA, engine logs | RDS is not an ECS disk attached by the user |
+| OSS bucket | OSS versioning, replication, backups, and lifecycle | Disk snapshots do not capture objects outside ECS |
+| NAS file system | NAS snapshots/backups if supported by filesystem type and Region | NAS is a separate file storage service, not an ECS block disk |
+| Ephemeral/local disk/temporary files | Regenerate or store durable data in another service | Not all local/ephemeral disk types are supported by ECS Snapshot |
 
-**Câu hỏi đầu tiên trước khi lập lịch:** “Nguồn chân lý của nghiệp vụ nằm ở đâu, và nếu khôi phục một disk về 02:00 thì các thành phần còn lại đang ở thời điểm nào?”
+**First question before scheduling:** "Where does business source-of-truth live, and if one disk is restored to 02:00, what point in time are all other components at?"
 
-### 2.2. Snapshot, backup, replica và image
+### 2.2. Snapshot, backup, replica, and image
 
-| Khái niệm | Chức năng | Giới hạn quan trọng |
+| Concept | Function | Key Limitations |
 |---|---|---|
-| **Disk snapshot** | Trạng thái block của một cloud disk tại một thời điểm | Mức nhất quán phụ thuộc cách chụp; không có dữ liệu ngoài disk |
-| **Snapshot-consistent group** | Tạo điểm chụp nhất quán theo thời gian cho nhiều ESSD | Mặc định chỉ có crash consistency, không tự hiểu transaction của DB |
-| **Application-consistent snapshot** | Phối hợp ứng dụng/OS để flush và tạm dừng ghi trước mốc chụp | Phụ thuộc scripts/VSS và sự phối hợp thực tế; phải kiểm thử restore |
-| **Backup ứng dụng/database** | Bản phục hồi theo logic nghiệp vụ, có thể gồm full + logs/PITR | Cần tổ chức job, catalog, retention và kiểm tra tính hợp lệ |
-| **Replication** | Sao chép gần thời gian thực sang nơi khác | Lỗi xóa hoặc ghi sai có thể được nhân bản; không thay bản lưu lịch sử |
-| **Custom image** | Mẫu tạo ECS mới từ system disk/configuration được hỗ trợ | Không tự đảm bảo sao lưu data disk và các hệ thống bên ngoài |
-| **Disaster recovery plan** | Quy trình phục hồi toàn hệ thống theo RPO/RTO | Cần network, tài khoản, keys, endpoint, DNS, dữ liệu và diễn tập |
+| **Disk snapshot** | Block state of one cloud disk at a point in time | Consistency depends on capture method; excludes data outside the disk |
+| **Snapshot-consistent group** | Captures a time-aligned snapshot across multiple ESSDs | Crash-consistent by default; does not understand DB transactions |
+| **Application-consistent snapshot** | Coordinates app/OS to flush and pause writes before capture | Relies on scripts/VSS and real coordination; must restore-test |
+| **Application/database backup** | Business-logic-aware recovery copy, e.g., full + logs/PITR | Requires job orchestration, catalogs, retention, and validation |
+| **Replication** | Near-real-time copy to another location | Accidental deletions or bad writes can replicate; does not replace point-in-time history |
+| **Custom image** | Template to launch new ECS instances from supported system disk/config | Does not automatically back up data disks or external systems |
+| **Disaster recovery plan** | Full-system recovery procedure matching RPO/RTO | Requires networking, accounts, keys, endpoints, DNS, data, and drills |
 
-Snapshot dùng dữ liệu block và thường **incremental** để tiết kiệm dung lượng: snapshot đầu là bản tham chiếu đầy đủ, những lần sau lưu thay đổi/new blocks. Mỗi snapshot vẫn có thể phục hồi được trạng thái đầy đủ mà nó đại diện; **không được tự xóa “snapshot đầu” theo cách thủ công ở lớp lưu trữ**. Việc quản lý chuỗi block do dịch vụ thực hiện.
+Snapshots operate on blocks and are typically **incremental** to save space: the initial snapshot is a full reference, and subsequent ones store changed/new blocks. Every snapshot can still restore the complete state it represents; **do not manually try to avoid deleting an "initial snapshot" at the storage layer**. Block-chain management is handled by the service.
 
-Alibaba Cloud lưu dữ liệu ECS snapshot trong hạ tầng OSS do dịch vụ quản lý, **không hiển thị bucket tương ứng cho người dùng**; không thể thay bằng một OSS bucket tùy chọn hay tải trực tiếp snapshot như file ZIP.
+Alibaba Cloud stores ECS snapshot data in service-managed OSS infrastructure **without exposing a bucket to the user**; you cannot swap in a custom OSS bucket or download a snapshot directly like a ZIP file.
 
-## 3. Ba cấp độ nhất quán: crash, file system và application
+## 3. Three Consistency Levels: Crash, File System, and Application
 
-### 3.1. Crash-consistent: tương đương cúp điện tại mốc snapshot
+### 3.1. Crash-consistent: equivalent to power loss at snapshot time
 
-**Crash-consistent snapshot** phản ánh những block đã thực sự được ghi xuống storage tại thời điểm chụp, không bao gồm dữ liệu chỉ còn trong bộ nhớ ứng dụng/OS. Alibaba Cloud ECS **manual single-disk snapshot mặc định là crash-consistent**.
+A **crash-consistent snapshot** captures blocks actually written down to storage at capture time, excluding data remaining only in application/OS memory. Alibaba Cloud ECS **manual single-disk snapshots are crash-consistent by default**.
 
-Giả sử chương trình thực hiện:
+Suppose a program does the following:
 
-1. Nhận request upload file.
-2. Ghi một phần file vào page cache của Linux.
-3. Ghi metadata “upload hoàn tất” vào database.
-4. Snapshot disk được kích hoạt trước khi bytes còn trong bộ nhớ xuống disk.
-5. ECS bị lỗi; restore và phát hiện metadata có nhưng file không đủ.
+1. Receives a file upload request.
+2. Writes part of the file into the Linux page cache.
+3. Writes metadata "upload complete" to the database.
+4. A disk snapshot is triggered before buffered bytes hit disk.
+5. ECS fails; restore reveals metadata exists while the file is incomplete.
 
-Crash consistency **không** tương đương một “bản backup logic đã cam kết thành công” đối với mọi ứng dụng. File system có journaling như ext4/XFS có thể replay journal để sửa metadata sau sự cố; nhưng journaling không đảm bảo dữ liệu transaction của ứng dụng trên nhiều file/disk cùng nhất quán.
+Crash consistency is **not** equivalent to a "cleanly committed logical backup" for every application. Journaling filesystems like ext4/XFS can replay journals to repair metadata after a crash, yet journaling does not make multi-file or multi-disk application transactions consistent.
 
-**Khi phù hợp:** máy stateless có thể tạo lại từ image, file ít cập nhật, hoặc khi hệ thống chấp nhận quá trình crash recovery và có test xác nhận.
+**When suitable:** stateless machines rebuildable from images, rarely updated files, or systems engineered for crash recovery and verified via testing.
 
-### 3.2. File-system-consistent: ổn định cấu trúc file system
+### 3.2. File-system-consistent: stabilizing file system structure
 
-File-system consistency hướng tới việc đảm bảo cấu trúc filesystem phản ánh mốc ghi hợp lệ, ví dụ bằng cơ chế flush/quiesce của OS khi snapshot point được chụp. Linux có các kỹ thuật `sync`/`fsfreeze`; Windows có VSS. Tuy nhiên:
+File-system consistency aims to ensure filesystem structures reflect a valid write point, e.g., using OS flush/quiesce mechanisms at snapshot capture time. Linux uses `sync`/`fsfreeze`; Windows uses VSS. However:
 
-- File system-consistent **không** đảm bảo database đã commit đồng bộ transaction, checkpoint hoặc flush WAL đúng thứ tự nghiệp vụ.
-- Một process giữ buffer riêng không bắt buộc đã đưa mọi trạng thái cần thiết ra filesystem chỉ vì đã gọi `sync`.
-- Khi có nhiều filesystem/disk, cần đảm bảo mốc giữa chúng đồng thời, không dùng hai lệnh snapshot rời rạc rồi gọi đó là một transaction toàn cục.
+- File-system consistency **does not** ensure a database committed transactions synchronously, checkpointed, or flushed WAL in business order.
+- A process holding private buffers has not necessarily flushed all required state to the filesystem just because `sync` was called.
+- Across multiple filesystems/disks, timestamps must align simultaneously—do not issue two separate snapshot commands and call it a global transaction.
 
-**Không trực tiếp chạy `fsfreeze -f` trên filesystem production và để nó đóng băng đến khi snapshot upload xong.** Việc đóng băng I/O có thể khiến ứng dụng và cả máy vận hành bị treo; chỉ dùng runbook đã thiết kế timeout/failsafe, hoặc dùng tính năng application-consistent snapshot được sản phẩm hỗ trợ.
+**Never run `fsfreeze -f` directly on a production filesystem and leave it frozen until snapshot upload finishes.** Freezing I/O can hang applications and even the instance itself; rely only on runbooks with strict timeouts/failsafes, or use product-supported application-consistent snapshot features.
 
-### 3.3. Application-consistent: tôn trọng ranh giới giao dịch
+### 3.3. Application-consistent: respecting transaction boundaries
 
-Application-consistent snapshot yêu cầu ứng dụng chuẩn bị trạng thái:
+An application-consistent snapshot requires the application to prepare its state:
 
-- Dừng nhận ghi mới hoặc chuyển sang read-only trong một khoảng ngắn.
-- Hoàn tất/rollback transaction đang mở.
-- Flush WAL, redo/binlog, metadata và buffers theo đúng engine.
-- Giữ thứ tự giữa các disk chứa data files và log.
-- Tạo mốc snapshot **sau khi quiesce**, rồi mở lại ghi ở **post-hook**.
-- Kiểm tra restore bằng ứng dụng/engine thật, không chỉ mount filesystem.
+- Pause incoming writes or switch briefly to read-only.
+- Finish or roll back open transactions.
+- Flush WAL, redo/binlogs, metadata, and buffers per engine requirements.
+- Preserve ordering across disks holding data files and logs.
+- Capture the snapshot point **after quiescing**, then resume writes in a **post-hook**.
+- Test restoration using the real application/engine, not just mounting the filesystem.
 
-Với **MySQL**, có thể cần cơ chế backup/lock/checkpoint và điều phối kết nối theo loại engine, GTID/binlog, môi trường replication. Một lệnh `sync` hoặc `FLUSH TABLES WITH READ LOCK` copy tùy tiện mà không quản lý phiên/transaction **không thể được xem là quy trình production an toàn**. Dùng hướng dẫn MySQL của Alibaba Cloud và tài liệu engine, thử trong staging trước.
+For **MySQL**, proper backup/lock/checkpoint mechanisms and connection management are needed according to engine type, GTID/binlog, and replication topology. Copying an arbitrary `sync` or `FLUSH TABLES WITH READ LOCK` command without managing sessions/transactions **cannot be considered a safe production workflow**. Follow Alibaba Cloud's MySQL guides and engine docs, and test in staging first.
 
-Với **Windows**, Alibaba Cloud dùng **Volume Shadow Copy Service (VSS)** và các VSS writers khi chế độ application-consistent được bật đúng; nếu writers không được dùng hoặc health không đạt, có thể chỉ nhận file-system-consistent snapshot.
+For **Windows**, Alibaba Cloud uses **Volume Shadow Copy Service (VSS)** and VSS writers when application-consistent mode is properly enabled; if writers are excluded or unhealthy, you may only obtain a file-system-consistent snapshot.
 
-### 3.4. Bảng so sánh nhanh
+### 3.4. Quick comparison table
 
-| Tiêu chí | Crash-consistent | File-system-consistent | Application-consistent |
+| Criterion | Crash-consistent | File-system-consistent | Application-consistent |
 |---|---|---|---|
-| Block đã xuống disk | Có | Có | Có, sau bước chuẩn bị ứng dụng |
-| Dữ liệu còn trong RAM app | Không đảm bảo | Không đảm bảo | Cần flush/quiesce theo ứng dụng |
-| Metadata filesystem | Có thể cần journal recovery | Hướng tới trạng thái ổn định | Hướng tới trạng thái ổn định |
-| Transaction DB/WAL | Phụ thuộc khả năng crash recovery DB | Không đảm bảo | Được chuẩn bị theo engine nếu scripts/writers đúng |
-| Multi-disk cùng mốc | Chỉ nếu dùng cơ chế group phù hợp | Cần cơ chế đồng thời | Cần group và quiesce toàn workload liên quan |
-| Chi phí/độ phức tạp vận hành | Thấp | Trung bình | Cao, cần quyền, hooks, timeout và kiểm thử |
-| Bằng chứng thành công | Snapshot status + restore test | Tags/trạng thái + mount/FS check | AppConsistent tag **và** restore test nghiệp vụ |
+| Blocks already on disk | Yes | Yes | Yes, after app preparation steps |
+| Data still in app RAM | Not guaranteed | Not guaranteed | Requires app-specific flush/quiesce |
+| Filesystem metadata | May need journal recovery | Targets a clean state | Targets a clean state |
+| DB/WAL transactions | Relies on DB crash recovery | Not guaranteed | Prepared per engine if scripts/writers work |
+| Multi-disk same timestamp | Only via suitable group mechanism | Needs simultaneous mechanism | Needs group + whole-workload quiesce |
+| Operational cost/complexity | Low | Medium | High; needs permissions, hooks, timeouts, testing |
+| Proof of success | Snapshot status + restore test | Tags/status + mount/FS check | `AppConsistent` tag **and** business restore test |
 
-**Không suy luận ngược:** một snapshot được gắn nhãn application-consistent **không thay cho bài kiểm chứng dữ liệu nghiệp vụ thực tế**, đặc biệt khi ứng dụng còn phụ thuộc RDS/OSS, event bus hoặc dịch vụ bên ngoài.
+**Never reason backwards:** a snapshot tagged application-consistent **does not replace real business-data validation**, especially when the app also depends on RDS/OSS, event buses, or external services.
 
-## 4. Điểm thời gian của snapshot và giao dịch trên nhiều disk
+## 4. Snapshot Point-in-Time and Multi-Disk Transactions
 
-Một máy chủ ECS có:
+An ECS instance has:
 
-- `/dev/vdb`: data files của một database tự quản lý.
-- `/dev/vdc`: WAL/redo log.
-- `/dev/vda`: system disk và script cấu hình.
+- `/dev/vdb`: data files for a self-managed database.
+- `/dev/vdc`: WAL/redo logs.
+- `/dev/vda`: system disk and config scripts.
 
-Nếu snapshot data disk lúc 10:00:00 và snapshot WAL disk lúc 10:00:12, hai bản sao có thể ghi nhận **hai trạng thái khác nhau**. Khởi động lại một database từ các disk này có thể yêu cầu recovery không thể thực hiện, dù từng snapshot riêng lẻ hợp lệ.
+If the data disk is snapshotted at 10:00:00 and the WAL disk at 10:00:12, the two snapshots capture **two different states**. Booting a database from these disks may fail recovery even though each snapshot individually succeeded.
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng / DB
+    participant App as Application / DB
     participant Data as ESSD Data
     participant Log as ESSD WAL / Log
     participant Snap as Snapshot Service
-    App->>Data: Ghi block transaction T
-    App->>Log: Ghi WAL / metadata
-    Note over Data,Log: Hai disk phải chụp cùng mốc
-    Snap->>Data: Snapshot riêng tại t1
-    App->>Data: Ghi thêm transaction T+1
-    Snap->>Log: Snapshot riêng tại t2
-    Note over Data,Log: t1 khác t2 → nguy cơ lệch trạng thái
-    App-->>Snap: Quiesce/flush qua hook ứng dụng
-    Snap->>Data: Snapshot group tại T0
-    Snap->>Log: Snapshot group tại T0
-    Snap-->>App: Trả quyền ghi sau khi chụp mốc
+    App->>Data: Write transaction T blocks
+    App->>Log: Write WAL / metadata
+    Note over Data,Log: Both disks must capture same timestamp
+    Snap->>Data: Separate snapshot at t1
+    App->>Data: Write additional transaction T+1
+    Snap->>Log: Separate snapshot at t2
+    Note over Data,Log: t1 != t2 → skew risk
+    App-->>Snap: Quiesce/flush via app hook
+    Snap->>Data: Group snapshot at T0
+    Snap->>Log: Group snapshot at T0
+    Snap-->>App: Resume writes after capture
 ```
 
-**Snapshot-consistent group** giải quyết sự lệch *mốc thời gian giữa disk* bằng cách chụp đồng thời một tập cloud disks; mặc định đảm bảo **crash consistency trên toàn group**, không tự chạy nghiệp vụ ứng dụng để khóa transaction. Khi cần app consistency, kết hợp group với **application-consistent snapshot** theo giới hạn ECS.
+**Snapshot-consistent groups** eliminate *cross-disk timestamp skew* by capturing a set of cloud disks simultaneously; by default they ensure **crash consistency across the group**, without automatically running application logic to lock transactions. When app consistency is needed, combine groups with **application-consistent snapshots** within ECS limits.
 
-### 4.1. Tính nhất quán logic xuyên nhiều hệ thống
+### 4.1. Logical consistency across multiple systems
 
-Nếu Spring Boot lưu file vào ECS disk, metadata vào RDS managed và phát sự kiện qua EventBridge, snapshot group ECS **không** chụp đồng thời RDS/OSS/EventBridge theo một transaction phân tán. Để phục hồi chính xác, cần thiết kế ứng dụng:
+If Spring Boot writes files to an ECS disk, metadata to managed RDS, and emits events via EventBridge, an ECS snapshot group **does not** capture RDS/OSS/EventBridge in a distributed transaction. To recover accurately, design the application properly:
 
-- Ưu tiên **externalize state**: file bền vững vào OSS, database vào RDS, queue có retry/idempotency.
-- Dùng transaction/outbox hoặc cơ chế reconciliation nếu metadata và file cần đồng bộ.
-- Có restore plan riêng cho RDS (backup/PITR), OSS (versioning/replication), và tệp ECS.
-- Lưu mốc bản phát hành (image/config/schema version) và thời gian snapshot theo cùng hệ thống log.
-- Định nghĩa điều kiện nhất quán nghiệp vụ khi restore, ví dụ “file tồn tại khi record upload_status=COMPLETED”.
+- Prefer **externalizing state**: durable files in OSS, databases in RDS, queues with retry/idempotency.
+- Use transactions/outbox or reconciliation mechanisms when metadata and files must stay synchronized.
+- Maintain separate restore plans for RDS (backup/PITR), OSS (versioning/replication), and ECS files.
+- Log release milestones (image/config/schema versions) and snapshot timestamps in the same logging system.
+- Define business consistency invariants upon restore, e.g., "file exists whenever record `upload_status=COMPLETED`."
 
-Một tập snapshot “tất cả disk ECS” không thể thay thế transaction coordinator cho dữ liệu nằm ngoài ECS.
+Snapshotting "all ECS disks" cannot act as a transaction coordinator for data stored outside ECS.
 
-## 5. Alibaba Cloud Snapshot: đối tượng, cách lưu và điều kiện
+## 5. Alibaba Cloud Snapshots: Scope, Storage, and Constraints
 
-### 5.1. Snapshot một cloud disk
+### 5.1. Single cloud disk snapshot
 
-Trong ECS console, có thể tạo snapshot thủ công cho **system disk** hoặc **data disk**. Các điều kiện cơ bản:
+In the ECS console, you can manually snapshot a **system disk** or **data disk**. Basic prerequisites:
 
-- ECS Snapshot service được kích hoạt cho account.
-- Disk loại cloud disk hỗ trợ snapshot, gắn với ECS hoặc từng được gắn theo điều kiện dịch vụ.
-- Nếu disk ở trạng thái `In Use`, instance liên quan ở trạng thái `Running` hoặc `Stopped`.
-- Chọn đúng Region, disk ID, tên, thời gian giữ snapshot và các tùy chọn có phí.
-- Không giả định snapshot chụp **RAM/cache của ứng dụng**. Trên ECS đang chạy, mặc định là crash-consistent.
+- ECS Snapshot service is activated for the account.
+- Disk is a snapshot-supported cloud disk, attached to ECS or previously attached per service conditions.
+- If the disk is `In Use`, the associated instance is `Running` or `Stopped`.
+- Select the exact Region, disk ID, name, retention period, and any billable options.
+- Never assume snapshots capture **application RAM/caches**. On a running ECS, snapshots are crash-consistent by default.
 
-Với **ESSD series**, Alibaba Cloud có **snapshot instant access**: có thể sử dụng snapshot sau vài giây khi trạng thái `Available`, trước khi upload đầy đủ về OSS. Nhưng nếu Zone nguồn bị lỗi khi dữ liệu còn phụ thuộc instant access, việc tạo disk/rollback có thể không khả dụng. Không đồng nhất “Available = hoàn tất truyền toàn bộ dữ liệu sang OSS” khi lập kế hoạch DR.
+For the **ESSD series**, Alibaba Cloud provides **snapshot instant access**: snapshots become usable within seconds once `Available`, before full upload to OSS completes. However, if the source Zone fails while data still relies on instant access, disk creation or rollback may be unavailable. Do not equate "`Available` = fully offloaded to OSS" when planning DR.
 
-### 5.2. Snapshot-consistent group
+### 5.2. Snapshot-consistent groups
 
-Tại ECS **Storage & Snapshots → Snapshot-consistent Groups**, có thể chọn một instance và nhiều disk, hoặc chọn các disk từ nhiều instance trong **cùng AZ** khi tạo crash-consistent group theo tính năng/API hỗ trợ.
+In ECS **Storage & Snapshots → Snapshot-consistent Groups**, you can select an instance and multiple disks, or select disks across multiple instances in the **same AZ** when creating a crash-consistent group per supported features/APIs.
 
-Giới hạn đáng chú ý từ tài liệu ECS cập nhật năm 2026:
+Key limits from 2026 ECS documentation:
 
-| Điều kiện | Quy tắc |
+| Constraint | Rule |
 |---|---|
-| Disk type | Chỉ **ESSD series** được hỗ trợ theo loại/Region: ESSD, ESSD AutoPL, ESSD Entry và Regional ESSD theo quy định |
-| Multi-attach | Disk bật **multi-attach** không được tham gia snapshot-consistent group |
-| Vùng sẵn sàng | **Tất cả disk trong group cùng AZ** |
-| Giới hạn một group | Tối đa **128 disk**, tổng dung lượng **256 TiB** |
-| Nhiều ECS trong một group | Có thể ở mức **crash consistency** khi cùng AZ và API/config hỗ trợ |
-| Application-consistent qua ECS console | Chỉ cho cloud disks thuộc **cùng một ECS instance**, không hỗ trợ xuyên nhiều instance |
-| Retention | Snapshot-consistent group được **giữ vĩnh viễn** theo mặc định, không có retention tùy chỉnh |
-| Đồng thời | Số snapshot tasks đang chạy trên một disk bị giới hạn; với ESSD series, ví dụ quota là **10 tác vụ đồng thời/disk** |
+| Disk type | Only **ESSD series** supported by type/Region: ESSD, ESSD AutoPL, ESSD Entry, and Regional ESSD per rules |
+| Multi-attach | Disks with **multi-attach** enabled cannot join a snapshot-consistent group |
+| Availability Zone | **All disks in the group must be in the same AZ** |
+| Single group limit | Maximum **128 disks**, total capacity **256 TiB** |
+| Multiple ECS in one group | Supported at **crash-consistency** level when in the same AZ and allowed by API/config |
+| Application-consistent via ECS console | Only for cloud disks belonging to **the same single ECS instance**; not supported across multiple instances |
+| Retention | Snapshot-consistent groups are **retained permanently** by default, with no custom retention setting |
+| Concurrency | Active snapshot tasks per disk are capped; for ESSD series, e.g., quota is **10 concurrent tasks/disk** |
 
-**Regional ESSD** được hỗ trợ theo phiên bản tài liệu tính năng mới, nhưng nhóm chứa Regional ESSD phải chỉ có Regional ESSD, không trộn với disk ESSD theo Zone thường. Hãy kiểm điều kiện theo disk category cụ thể, Region và hướng dẫn console/API hiện tại.
+**Regional ESSD** is supported per recent feature documentation, yet a group containing Regional ESSDs must contain only Regional ESSDs—never mix them with standard zonal ESSDs. Check conditions for specific disk categories, Regions, and current console/API docs.
 
-Snapshot group **không phải** cơ chế để chụp nhiều disk thuộc **hai AZ khác nhau** cùng mốc. Với distributed database multi-AZ, dùng công cụ backup/replication ứng dụng và tính năng native của dịch vụ tương ứng.
+Snapshot groups are **not** a mechanism to capture disks in **two different AZs** simultaneously. For multi-AZ distributed databases, use application backup/replication tools and native service features.
 
-### 5.3. Phân biệt loại nhất quán qua tags
+### 5.3. Identifying consistency level via tags
 
-Khi bật **application-consistent snapshot** trên group, Alibaba Cloud hiển thị nhãn:
+When **application-consistent snapshots** are enabled on a group, Alibaba Cloud applies tags:
 
-- `AppConsistent:True` — quy trình ứng dụng/VSS được đánh giá hoàn tất theo cơ chế plugin.
-- `FsConsistent:True` — đạt file-system consistency nhưng **chưa được xác nhận application consistency**.
+- `AppConsistent:True` — application/VSS workflow completed per plugin checks.
+- `FsConsistent:True` — file-system consistency achieved, yet **application consistency was not confirmed**.
 
-Đối với **Linux**, nếu pre/post script không tồn tại, đường dẫn/quyền sai hoặc script chạy lỗi, hệ thống có thể tạo **file-system-consistent** snapshot thay vì application-consistent. Do đó **không chỉ xem group status = Completed**; phải kiểm tag, kết quả Cloud Assistant command và **restore test**.
+On **Linux**, if pre/post scripts are missing, paths/permissions are wrong, or a script errors out, the system may fall back to a **file-system-consistent** snapshot instead of application-consistent. Thus **never stop at checking group status = `Completed`**; inspect tags, Cloud Assistant command results, and **restore tests**.
 
-Đối với **Windows**, muốn application-consistent phải bật chế độ VSS writers (**Contain Writers by Default** hoặc tùy chọn tương đương) và đảm bảo writers hoạt động; nếu bỏ chọn có thể chỉ tạo filesystem-consistent snapshot.
+On **Windows**, achieving application consistency requires enabling VSS writers (**Contain Writers by Default** or equivalent) and ensuring writers are healthy; unchecking it may produce only a filesystem-consistent snapshot.
 
-## 6. Thiết kế yêu cầu RPO, RTO và khoảng retention
+## 6. Designing RPO, RTO, and Retention Windows
 
-### 6.1. RPO khác RTO thế nào?
+### 6.1. How RPO differs from RTO
 
-- **Recovery Point Objective (RPO):** mức mất dữ liệu tối đa **tính theo thời gian** mà nghiệp vụ chấp nhận, chẳng hạn 60 phút.
-- **Recovery Time Objective (RTO):** thời gian tối đa cần để đưa dịch vụ trở lại hoạt động sau sự cố, chẳng hạn 30 phút.
-- **Recovery Point thực tế:** thời điểm cuối cùng **đã có bản snapshot/backup thành công và được kiểm chứng**, không phải thời điểm job được lên lịch.
-- **Recovery Time thực tế:** thời gian từ phát hiện sự cố đến khi ứng dụng đáp ứng đủ kiểm thử, gồm tạo disk/rollback, khởi động, mount, replay DB, sửa DNS/SG và smoke test.
+- **Recovery Point Objective (RPO):** maximum acceptable data loss **measured in time**, e.g., 60 minutes.
+- **Recovery Time Objective (RTO):** maximum allowed time to restore service after an outage, e.g., 30 minutes.
+- **Effective Recovery Point:** timestamp of the last **successful and verified snapshot/backup**, not the scheduled job time.
+- **Effective Recovery Time:** elapsed time from incident detection until the app passes verification, including disk creation/rollback, boot, mount, DB replay, DNS/SG fixes, and smoke tests.
 
-Ví dụ lên lịch snapshot mỗi 6 giờ (00:00, 06:00, 12:00, 18:00) và snapshot 06:00 thành công nhưng 12:00 thất bại. Nếu sự cố xảy ra 17:50 thì snapshot thành công gần nhất ở 06:00; mất dữ liệu tiềm năng gần **11 giờ 50 phút**, vượt RPO 6 giờ. Vì vậy không thể lấy “schedule interval” thay cho “effective RPO” khi job có thể lỗi.
+For example, scheduling snapshots every 6 hours (00:00, 06:00, 12:00, 18:00), where 06:00 succeeds and 12:00 fails: if an outage hits at 17:50, the latest good snapshot is from 06:00—nearly **11 hours 50 minutes** of potential loss, breaching the 6-hour RPO. Thus "schedule interval" cannot substitute for "effective RPO" when jobs can fail.
 
-### 6.2. Bảng nhu cầu theo loại workload
+### 6.2. Needs table by workload type
 
-| Workload | Ví dụ RPO/RTO | Chiến lược |
+| Workload | Example RPO/RTO | Strategy |
 |---|---|---|
-| ECS stateless chứa image và config | RPO gần 0 cho cấu hình được version; RTO bằng thời gian tạo mới | IaC + image version, snapshot trước thay đổi quan trọng |
-| File upload ít thay đổi trên ECS data disk | RPO vài giờ, RTO hàng giờ theo SLO | Snapshot định kỳ + checksum + restore drill |
-| MySQL tự quản lý trên nhiều ESSD | RPO phút/giờ tùy nghiệp vụ | Application-consistent group + DB backup/binlog/PITR riêng, test recovery |
-| RDS managed database | RPO theo dịch vụ/engine/SLA | Native RDS backup + PITR/HA, không ECS snapshot |
-| Video lớn lưu trên OSS | RPO/retention theo chính sách object | OSS versioning/replication, không ECS snapshot |
-| Dữ liệu ransomware-sensitive | RPO/RTO theo risk assessment | Snapshot lock/retention, copy vùng khác, IAM tách biệt, kiểm integrity |
+| Stateless ECS holding images and configs | Near-0 RPO for versioned configs; RTO equals rebuild time | IaC + versioned images, snapshot before major changes |
+| Rarely changed uploaded files on ECS data disk | Hours RPO, hours RTO per SLO | Periodic snapshots + checksums + restore drills |
+| Self-managed MySQL across multiple ESSDs | Minutes/hours RPO per business | Application-consistent group + separate DB backup/binlog/PITR, recovery tests |
+| Managed RDS database | RPO per service/engine/SLA | Native RDS backup + PITR/HA, not ECS snapshots |
+| Large videos stored in OSS | RPO/retention per object policy | OSS versioning/replication, not ECS snapshots |
+| Ransomware-sensitive data | RPO/RTO per risk assessment | Snapshot lock/retention, cross-region copy, isolated IAM, integrity checks |
 
-Các giá trị RPO/RTO ở bảng chỉ minh họa, không phải cam kết SLA của Alibaba Cloud. Tổ chức cần xác định mục tiêu từ business impact analysis và thử nghiệm thực tế.
+RPO/RTO values in this table are illustrative only, not Alibaba Cloud SLAs. Organizations must define targets from business impact analyses and live drills.
 
-## 7. Chuẩn bị trước khi snapshot có tính nhất quán
+## 7. Preparing Before Consistent Snapshots
 
-### 7.1. Inventory toàn bộ luồng ghi
+### 7.1. Inventory all write paths
 
-Trước khi thiết kế hook, lập bản đồ:
+Before designing hooks, map everything:
 
 ```text
-Ứng dụng Spring Boot
-  ├─ System disk /            : OS + binary + config
-  ├─ Data disk   /srv/uploads : file upload + temp metadata
-  ├─ Data disk   /srv/index   : index/manifest nếu có
-  ├─ RDS MySQL                : bản ghi giao dịch (backup riêng)
-  └─ OSS                      : object storage (versioning/backup riêng)
+Spring Boot Application
+  ├─ System disk /            : OS + binaries + config
+  ├─ Data disk   /srv/uploads : uploaded files + temp metadata
+  ├─ Data disk   /srv/index   : index/manifest if present
+  ├─ RDS MySQL                : transaction records (separate backup)
+  └─ OSS                      : object storage (separate versioning/backup)
 ```
 
-Câu hỏi thực hành:
+Practical questions:
 
-1. Service nào đang ghi vào mountpoint?
-2. Transaction được commit lúc nào? File `fsync`/`rename` có được dùng để đảm bảo atomic write?
-3. Mỗi disk chứa dữ liệu, log, binary, journal hay swap? Có filesystem/LVM/RAID spanning disks không?
-4. Khi stop/quiesce, ứng dụng có trả về lỗi/đưa request vào queue hay mất request?
-5. Nếu snapshot thất bại, **ai** và **cách nào** khôi phục luồng ghi?
-6. Khi restore, có cần đảm bảo version schema, cấu hình app, event offsets, OSS object version và DB timestamp đồng bộ không?
+1. Which services write to each mountpoint?
+2. When are transactions committed? Are `fsync`/`rename` used to ensure atomic writes?
+3. What does each disk hold—data, logs, binaries, journals, or swap? Do filesystems/LVM/RAID span disks?
+4. During stop/quiesce, does the app return errors, queue requests, or drop them?
+5. If a snapshot fails, **who** and **how** restores write traffic?
+6. Upon restore, must schema versions, app configs, event offsets, OSS object versions, and DB timestamps match?
 
-**Mốc dữ liệu:** nên có file marker/manifest trong lab ghi release ID, timestamp, checksum và transaction ID để kiểm tra có khôi phục đúng lúc hay không. Nhưng marker đặt trên một disk **không** chứng minh những dữ liệu ngoài disk cũng có cùng mốc.
+**Data markers:** in labs, maintain a marker/manifest file recording release ID, timestamp, checksum, and transaction ID to verify point-in-time recovery. However, a marker on one disk **does not** prove external data shares the same timestamp.
 
-### 7.2. Chuẩn bị OS và Cloud Assistant
+### 7.2. Preparing the OS and Cloud Assistant
 
-Với Linux ECS:
+For Linux ECS:
 
-- ECS đang `Running`, Cloud Assistant Agent `Normal`, OS phiên bản được dịch vụ hỗ trợ.
-- Snapshot service đã bật và RAM **instance role** có policy cho phép plugin tạo/đọc snapshot group theo API liên quan.
-- Disk là ESSD phù hợp, **multi-attach disabled** và tất cả disk cần chụp nằm trong **cùng một ECS** nếu dùng application-consistent mode trên console.
-- Tạo hai script `/tmp/prescript.sh` và `/tmp/postscript.sh` theo đúng đường dẫn/tên được tài liệu plugin yêu cầu; owner root, permission `700`.
-- Thiết kế quiesce timeout và recovery nếu hook bị lỗi; không để DB trong tình trạng khóa write vô thời hạn.
-- Không nhúng mật khẩu database trực tiếp trong script hoặc log Cloud Assistant; dùng secret manager/cơ chế cung cấp credential phù hợp.
+- ECS is `Running`, Cloud Assistant Agent is `Normal`, OS version is supported by the service.
+- Snapshot service is enabled and the RAM **instance role** has policies allowing the plugin to create/read snapshot groups via related APIs.
+- Disks are eligible ESSDs with **multi-attach disabled**, and all target disks belong to **the same ECS instance** when using console application-consistent mode.
+- Create `/tmp/prescript.sh` and `/tmp/postscript.sh` with exact paths/names required by plugin docs; owner `root`, permissions `700`.
+- Design quiesce timeouts and recovery if hooks fail; never leave a DB write-locked indefinitely.
+- Never embed database passwords directly in scripts or Cloud Assistant logs; use a secret manager or secure credential provider.
 
-Với Windows ECS:
+For Windows ECS:
 
-- Windows Server thuộc bản hỗ trợ (theo hướng dẫn hiện hành, từ **Windows Server 2012 R2**).
-- VSS writers của ứng dụng (ví dụ SQL Server writer) hoạt động.
-- Chọn **Enable Application-consistent Snapshot** và bật **Contain Writers by Default**.
-- Kiểm Cloud Assistant result và tags sau snapshot.
+- Supported Windows Server version (per current guides, **Windows Server 2012 R2** or later).
+- Application VSS writers (e.g., SQL Server writer) are operational.
+- Enable **Application-consistent Snapshot** and check **Contain Writers by Default**.
+- Inspect Cloud Assistant results and tags post-snapshot.
 
-Với Linux, tài liệu giới hạn những OS hỗ trợ như **CentOS 7.6 trở lên, Ubuntu 18.04 trở lên, Alibaba Cloud Linux 2**, nhưng hỗ trợ theo phiên bản/OS lifecycle cần xác minh; không dùng OS đã hết hỗ trợ bảo mật chỉ vì phù hợp ngưỡng tối thiểu.
+For Linux, docs list minimum supported OS versions such as **CentOS 7.6+, Ubuntu 18.04+, Alibaba Cloud Linux 2**, though current OS/lifecycle support must be verified; never run end-of-life OSes merely because they clear a minimum version floor.
 
-## 8. Pre/post scripts: quiesce đúng, phục hồi được
+## 8. Pre/Post Scripts: Proper Quiescing and Recovery
 
-### 8.1. Mô hình lifecycle của application-consistent snapshot
+### 8.1. Lifecycle model of an application-consistent snapshot
 
 ```mermaid
 flowchart TD
-    A["Kiểm instance, ESSD, Cloud Assistant, RAM"] --> B["Pre-script: dừng/khóa write theo ứng dụng"]
-    B --> C{"Pre-script thành công?\nKhông còn writer bất ngờ?"}
-    C -->|"Không"| X["Khôi phục write, cảnh báo, không coi là app-consistent"]
-    C -->|"Có"| D["Quiesce/flush, capture đồng bộ các disk"]
-    D --> E["Post-script: mở lại write, kiểm dịch vụ"]
-    E --> F{"Plugin và tags hợp lệ?"}
-    F -->|"AppConsistent:True"| G["Kiểm snapshot group + restore drill"]
-    F -->|"FsConsistent:True hoặc lỗi"| H["Chỉ nhận mức thấp hơn,\nđiều tra scripts/VSS/timeout"]
-    G --> I{"Ứng dụng phục hồi và dữ liệu hợp lệ?"}
-    I -->|"Có"| J["Đánh dấu backup VERIFIED"]
-    I -->|"Không"| K["Incident: sửa quy trình backup/restore"]
+    A["Check instance, ESSD, Cloud Assistant, RAM"] --> B["Pre-script: stop/lock app writes"]
+    B --> C{"Pre-script succeeded?\nNo unexpected writers?"}
+    C -->|"No"| X["Resume writes, alert, do not mark app-consistent"]
+    C -->|"Yes"| D["Quiesce/flush, capture disks together"]
+    D --> E["Post-script: resume writes, verify service"]
+    E --> F{"Plugin and tags valid?"}
+    F -->|"AppConsistent:True"| G["Inspect snapshot group + restore drill"]
+    F -->|"FsConsistent:True or error"| H["Accept lower level only,\ninvestigate scripts/VSS/timeout"]
+    G --> I{"App recovers and data valid?"}
+    I -->|"Yes"| J["Mark backup VERIFIED"]
+    I -->|"No"| K["Incident: fix backup/restore workflow"]
 ```
 
-Không xem `AppConsistent:True` là dữ liệu đã được khôi phục và chạy thử. **Validation phải là một bước khác**.
+Never treat `AppConsistent:True` as proof that data has been restored and tested. **Validation is a separate step.**
 
-### 8.2. Ví dụ scripts cho một service ghi file trong LAB
+### 8.2. Example scripts for a single file-writing service in a LAB
 
-Giả sử trong lab **chỉ có một service** tên `demo-writer.service` ghi file lên một ESSD duy nhất. Ta chủ động dừng toàn bộ service để tránh ghi mới trong khoảng snapshot point được tạo. Đây **không phải script cho MySQL/Redis/RDS hoặc production nhiều service**.
+Suppose in a lab **only a single service** named `demo-writer.service` writes files to one ESSD. We deliberately stop the entire service to prevent new writes while the snapshot point is captured. This **is not a script for MySQL/Redis/RDS or multi-service production**.
 
-Ví dụ nội dung `/tmp/prescript.sh`:
+Example `/tmp/prescript.sh`:
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
 
-# LAB ONLY: dừng service ghi file, cần biết downtime trước khi chạy
+# LAB ONLY: stops file-writing service; understand downtime before running
 systemctl stop demo-writer.service
 
-# Không trả về success nếu service còn hoạt động
+# Never return success if service is still active
 if systemctl is-active --quiet demo-writer.service; then
-  echo "demo-writer vẫn đang chạy; không được coi là quiesced" >&2
+  echo "demo-writer is still running; cannot consider quiesced" >&2
   exit 1
 fi
 
-# Đẩy dữ liệu filesystem đã được ghi xuống storage
+# Flush OS-buffered filesystem data to storage
 sync
 echo "demo-writer stopped; filesystem sync requested"
 ```
 
-Ví dụ nội dung `/tmp/postscript.sh`:
+Example `/tmp/postscript.sh`:
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
 
-# LAB ONLY: khôi phục writer sau khi capture snapshot
+# LAB ONLY: resume writer after snapshot capture
 systemctl start demo-writer.service
 
-# Post-script thất bại phải phát tín hiệu cho giám sát
+# Failed post-script must signal monitoring
 systemctl is-active --quiet demo-writer.service
 echo "demo-writer resumed"
 ```
 
-Cấp owner/mode theo hướng dẫn plugin:
+Set owner/mode per plugin instructions:
 
 ```bash
 sudo chown root:root /tmp/prescript.sh /tmp/postscript.sh
@@ -351,79 +351,79 @@ sudo chmod 700 /tmp/prescript.sh /tmp/postscript.sh
 sudo ls -l /tmp/prescript.sh /tmp/postscript.sh
 ```
 
-**Cảnh báo an toàn:** khi pre-script đã dừng service nhưng snapshot/plugin thất bại, post-script có thể không chạy thành công. Runbook phải có **watchdog/timeout/đường quản trị dự phòng** để start lại service, kiểm log và xử lý backlog. Đừng dùng script minh họa này cho DB production; hệ thống ghi trên nhiều filesystem, process hoặc transactions cần giao thức quiesce có đầy đủ precondition, rollback và kiểm soát thời gian.
+**Safety warning:** if the pre-script stopped the service and the snapshot/plugin fails, the post-script might not run successfully. Your runbook must include a **watchdog/timeout/fallback admin path** to restart the service, inspect logs, and drain backlogs. Never use this toy script on a production DB; multi-filesystem, multi-process, or transactional systems need quiesce protocols with preconditions, rollbacks, and time bounds.
 
-Với MySQL chạy trên ECS, dùng script được chỉnh theo best-practice MySQL và backup/recovery của phiên bản MySQL thực tế. Không khẳng định `systemctl stop mysqld` luôn là giải pháp production vì nó tạo downtime, có thể làm shutdown kéo dài hoặc ảnh hưởng replication/cluster.
+For MySQL on ECS, use scripts tailored to MySQL best practices and your exact MySQL version's backup/recovery design. Never assume `systemctl stop mysqld` is always production-safe, as it causes downtime, can prolong shutdowns, and can disrupt replication/clusters.
 
-### 8.3. Bật application consistency trong ECS console
+### 8.3. Enabling application consistency in the ECS console
 
-1. Mở ECS console → **Storage & Snapshots → Snapshot-consistent Groups**.
-2. Chọn Region và ECS Linux đang chạy, chọn các ESSD cần chụp (cùng instance).
-3. Trong **Advanced Settings**, bật **Application-consistent Snapshot**.
-4. Kiểm Cloud Assistant Agent và RAM role; với Linux đảm bảo scripts ở `/tmp/prescript.sh` và `/tmp/postscript.sh`, quyền `700`, nội dung phù hợp ứng dụng.
-5. Gửi yêu cầu, ghi task/command ID và theo dõi kết quả Cloud Assistant.
-6. Sau khi hoàn thành, vào group để xem snapshot statuses và **tags `AppConsistent:True` / `FsConsistent:True`**.
-7. Xác minh application service đã **resumed**, không còn bị block write, và health check đã trở lại bình thường.
-8. Đặt lịch restore drill và đánh giá dữ liệu từ snapshot trong môi trường cô lập.
+1. Open ECS console → **Storage & Snapshots → Snapshot-consistent Groups**.
+2. Select the Region and running Linux ECS, then choose the ESSDs to capture (same instance).
+3. Under **Advanced Settings**, enable **Application-consistent Snapshot**.
+4. Verify Cloud Assistant Agent and RAM role; on Linux confirm scripts at `/tmp/prescript.sh` and `/tmp/postscript.sh` with mode `700` and app-appropriate logic.
+5. Submit the request, note task/command IDs, and monitor Cloud Assistant output.
+6. Upon completion, open the group to verify snapshot statuses and **`AppConsistent:True` / `FsConsistent:True` tags**.
+7. Confirm the application service has **resumed**, writes are unblocked, and health checks are normal.
+8. Schedule a restore drill and validate snapshot data in an isolated environment.
 
-Nếu plugin rơi xuống file-system consistency, **không đánh dấu trạng thái ứng dụng là đã được bảo vệ nghiêm ngặt**. Nêu lý do: script thiếu/sai, quyền RAM, timeout, unsupported OS, VSS writer lỗi hoặc pre/post chạy không thành công.
+If the plugin falls back to file-system consistency, **do not mark the application as strictly protected**. Log the root cause: missing/broken script, RAM permissions, timeout, unsupported OS, VSS writer failure, or pre/post exit failure.
 
-## 9. Lab 1 — Snapshot thủ công một cloud disk an toàn
+## 9. Lab 1 — Safe Manual Snapshot of a Single Cloud Disk
 
-### 9.1. Chuẩn bị tài nguyên lab
+### 9.1. Preparing lab resources
 
-- Một ECS Linux lab, một **data disk** loại cloud disk được hỗ trợ; không đặt dữ liệu kinh doanh thật.
-- Cloud disk đã được partition/format/mount theo hướng dẫn ECS trước khi làm bài. **Không format lại disk đang có dữ liệu.**
-- Folder ví dụ `/srv/snapshot-lab` sẽ nằm trên đúng disk muốn chụp. Trước khi tạo nội dung, kiểm mountpoint của data disk bằng `findmnt` để tránh ghi nhầm lên system disk.
-- Quyền RAM tạo/list snapshot trong đúng Region và disk lab.
-- Dự toán chi phí snapshot storage, và phương án xóa tài nguyên cuối lab.
-- Một kênh quản trị hợp lệ (Workbench hoặc Session Manager); không mở SSH public chỉ để thao tác snapshot.
+- One lab Linux ECS instance and one supported cloud **data disk**; no real business data.
+- Cloud disk partitioned/formatted/mounted per ECS guidelines beforehand. **Never reformat a disk containing data.**
+- Example directory `/srv/snapshot-lab` resides on the exact disk to snapshot. Before creating content, check the data disk's mountpoint with `findmnt` to avoid writing to the system disk by mistake.
+- RAM permissions to create/list snapshots in the target Region and lab disk.
+- Budget estimate for snapshot storage and a cleanup plan at lab end.
+- Valid management channel (Workbench or Session Manager); do not expose public SSH solely for snapshot exercises.
 
-**Kiểm tra disk thực tế, không đoán tên /dev/vdb:**
+**Verify actual disks—never guess `/dev/vdb`:**
 
 ```bash
 lsblk -o NAME,SIZE,FSTYPE,UUID,MOUNTPOINTS
-# Kiểm filesystem đang chứa /srv; xác nhận đúng data disk từ kết quả lsblk
+# Check which filesystem backs /srv; confirm exact data disk from lsblk output
 findmnt -T /srv
 df -hT
 ```
 
-Đường mount có thể là `/dev/vdb1`, `/dev/nvme1n1p1` hoặc tên khác. Với filesystem XFS/LVM/RAID, đường logic cũng có thể khác disk ID Alibaba Cloud. Đối chiếu ECS console disk ID ↔ block device bằng serial/sysfs/`lsblk` theo hướng dẫn trước khi chọn.
+The mounted path could be `/dev/vdb1`, `/dev/nvme1n1p1`, or another name. With XFS/LVM/RAID, logical paths may also differ from Alibaba Cloud disk IDs. Correlate ECS console disk ID ↔ block device via serial/sysfs/`lsblk` per documentation before proceeding.
 
-### 9.2. Tạo dữ liệu có thể kiểm chứng
+### 9.2. Creating verifiable test data
 
-Trên **data disk lab** được phép ghi:
+On the authorized **lab data disk**:
 
 ```bash
 sudo mkdir -p /srv/snapshot-lab
 
-# Tạo nội dung nhỏ đủ đối chiếu sau restore
+# Create small content sufficient to compare after restore
 printf 'release=before-snapshot\nrecord=1001\n' \
   | sudo tee /srv/snapshot-lab/manifest.txt >/dev/null
 
-# Ghi checksum ra màn hình/biên bản lab
+# Print checksum for lab log outside the disk
 sha256sum /srv/snapshot-lab/manifest.txt
 
-# Yêu cầu flush ở mức OS; không đồng nghĩa application consistency
+# Request OS-level flush; does not mean application consistency
 sync
 ```
 
-Lưu checksum trong biên bản **ngoài disk sẽ được khôi phục**. Nếu dấu mốc/biên bản nằm chính trên disk này, rollback sẽ đưa luôn biên bản về quá khứ.
+Record the checksum in lab notes **outside the disk being restored**. If the milestone/notes live on that disk itself, rolling back will revert the notes as well.
 
-### 9.3. Tạo snapshot bằng console
+### 9.3. Creating the snapshot in the console
 
-1. Mở **ECS console → Storage & Snapshots → Disks**, chọn **Region** và disk ID lab đã xác minh.
-2. Chọn thao tác **Create Snapshot** (cũng có thể ở tab **Snapshots** theo giao diện).
-3. Đặt tên `lab-before-upgrade-20261129`, mô tả mốc backup, retention thử nghiệm.
-4. Gửi yêu cầu; ghi **Snapshot ID**, **Disk ID**, thời điểm yêu cầu và trạng thái `Creating`/`Available`/`Accomplished` theo giao diện/API.
-5. Theo dõi đến trạng thái dùng được và/hoặc upload hoàn tất như yêu cầu runbook. Với ESSD instant access, ghi thêm tình trạng upload nếu thấy.
-6. Nhận diện đây là **single-disk crash-consistent snapshot**; việc `sync` trước đó giúp giảm dữ liệu pending ở OS nhưng không biến nó thành application-consistent snapshot.
+1. Open **ECS console → Storage & Snapshots → Disks**, select the **Region** and verified lab disk ID.
+2. Select **Create Snapshot** (also accessible from the **Snapshots** tab depending on UI).
+3. Name it `lab-before-upgrade-20261129`, describe the milestone, and set test retention.
+4. Submit; record **Snapshot ID**, **Disk ID**, request time, and `Creating`/`Available`/`Accomplished` status per UI/API.
+5. Wait until usable and/or upload complete per runbook requirements. For ESSD instant access, note upload progress if shown.
+6. Recognize this as a **single-disk crash-consistent snapshot**; the prior `sync` helps reduce pending OS buffers without turning it into an application-consistent snapshot.
 
-**Phải kiểm tra snapshot thành công trước khi thử xóa file.** Nếu thất bại, dừng lab, không tiến hành thao tác gây mất dữ liệu.
+**Confirm snapshot success before testing file deletion.** If it fails, stop the lab and do not perform destructive actions.
 
-### 9.4. Thay đổi dữ liệu để có điểm phục hồi rõ ràng
+### 9.4. Modifying data for a clear recovery point
 
-Sau khi snapshot có hiệu lực:
+Once the snapshot is effective:
 
 ```bash
 printf 'release=after-snapshot\nrecord=2002\n' \
@@ -431,55 +431,55 @@ printf 'release=after-snapshot\nrecord=2002\n' \
 sha256sum /srv/snapshot-lab/manifest.txt
 ```
 
-Bây giờ disk hiện tại chứa `record=2002`; snapshot trước thay đổi dự kiến chứa `record=1001`. Đây là cách kiểm chứng **thời điểm point-in-time**, không kiểm thử transaction phức tạp.
+Now the live disk holds `record=2002`, while the earlier snapshot holds `record=1001`. This validates **point-in-time** behavior without testing complex transactions.
 
-### 9.5. Không rollback disk gốc chỉ để xem file
+### 9.5. Do not roll back the source disk just to inspect a file
 
-Đối với lab, ưu tiên **Create Disk from Snapshot** để khôi phục dữ liệu vào một disk **mới** và kiểm tra trên ECS recovery tách biệt. Việc rollback disk gốc yêu cầu dừng instance nếu đang gắn, ghi đè dữ liệu mới, và có thể ảnh hưởng mọi service dùng disk.
+For labs, prefer **Create Disk from Snapshot** to restore data onto a **new** disk and inspect it on an isolated recovery ECS. Rolling back the source disk requires stopping the instance if attached, overwrites newer data, and can disrupt all services using that disk.
 
-**Kết quả cần ghi:** ID snapshot, nguồn disk, mốc tạo, trạng thái, sha256 trước/sau, thời gian restore, file `record=1001` trên disk phục hồi và nguồn dữ liệu mới `record=2002` không bị phá hủy trên disk gốc.
+**Results to record:** snapshot ID, source disk, creation timestamp, status, before/after sha256, restore duration, `record=1001` on the restored disk, and confirmation that `record=2002` on the original disk remained undisturbed.
 
-## 10. Lab 2 — Snapshot-consistent group của hai ESSD
+## 10. Lab 2 — Snapshot-Consistent Group Across Two ESSDs
 
-### 10.1. Mục tiêu
+### 10.1. Objective
 
-Trên **một ECS Linux** có hai ESSD, giả định:
+On **one Linux ECS** with two ESSDs, assume:
 
-- `/srv/data` chứa file data của một ứng dụng lab.
-- `/srv/log` chứa journal/manifest của cùng ứng dụng lab.
-- Cả hai disk đều **cùng AZ**, thuộc loại ESSD hỗ trợ và **multi-attach tắt**.
+- `/srv/data` holds data files for a lab application.
+- `/srv/log` holds journals/manifests for the same lab application.
+- Both disks are in the **same AZ**, belong to supported ESSD categories, and have **multi-attach disabled**.
 
-Thực hiện **snapshot-consistent group** để capture cả hai disk tại cùng mốc thay vì gửi hai snapshot đơn disk nối tiếp.
+Create a **snapshot-consistent group** to capture both disks at the exact same instant rather than triggering two sequential single-disk snapshots.
 
-### 10.2. Các bước
+### 10.2. Steps
 
-1. Vào ECS console → **Snapshot-consistent Groups → Create Snapshot-consistent Group**.
-2. Chọn **Instance**, ECS lab và hai ESSD. Xác minh **disk IDs** khớp `/srv/data`, `/srv/log` đã kiểm tra bằng `lsblk/findmnt`.
-3. Đặt tên `lab-app-data-log-consistent-001`. Không tạo group chứa disk khác của người dùng.
-4. Với bài thử cơ sở, **không bật application-consistent mode** để quan sát mức **group crash consistency**. Đảm bảo ứng dụng lab không ghi dữ liệu quan trọng.
-5. Gửi yêu cầu, ghi `SnapshotGroupId`, thời gian, từng `SnapshotId` con.
-6. Kiểm group và tất cả snapshot con có trạng thái dùng được, không lỗi.
-7. Restore **cả hai disk** vào ECS lab phục hồi tách biệt; không ghép disk dữ liệu từ snapshot T0 với disk log đang chạy ở T1.
-8. Kiểm manifest/checksum/mốc ghi trên từng filesystem và chạy ứng dụng demo hoặc validator đúng version.
-9. Ghi kết quả: cùng mốc được capture, disk pairing phù hợp và tình trạng app (với crash consistency, phải chấp nhận khả năng recovery từ journal).
+1. Go to ECS console → **Snapshot-consistent Groups → Create Snapshot-consistent Group**.
+2. Choose **Instance**, select the lab ECS and both ESSDs. Confirm **disk IDs** match `/srv/data` and `/srv/log` from `lsblk`/`findmnt`.
+3. Name it `lab-app-data-log-consistent-001`. Do not include disks owned by others.
+4. For the baseline exercise, **leave application-consistent mode disabled** to observe **group crash consistency**. Ensure the lab app is not writing critical data.
+5. Submit and record `SnapshotGroupId`, timestamp, and each child `SnapshotId`.
+6. Confirm the group and all child snapshots reach usable status without errors.
+7. Restore **both disks** onto a separate recovery lab ECS; never pair a data disk from snapshot T0 with a live log disk at T1.
+8. Inspect manifests/checksums/write markers on each filesystem and run the demo app or matching validator.
+9. Record results: aligned capture timestamp, matched disk pairing, and app status (with crash consistency, plan for journal recovery).
 
-**Không chạy thử mất data trên database production** chỉ để chứng minh tính nhất quán. Phải thiết kế lab/workload mô phỏng và sử dụng test application-specific riêng khi muốn xác nhận transaction integrity.
+**Never simulate data loss on a production database** solely to prove consistency. Design simulated workloads and isolated app-specific tests to verify transaction integrity.
 
-### 10.3. Nâng cấp bài thử lên application consistency
+### 10.3. Upgrading the exercise to application consistency
 
-- Tạo pre/post scripts chuyên dụng cho workload lab và đúng quyền `700`.
-- Bật application-consistent trong Advanced Settings theo điều kiện Cloud Assistant + RAM role.
-- Xem Cloud Assistant result, tags và nhận diện trường hợp fallback `FsConsistent:True`.
-- So sánh bài kiểm chứng restore giữa group crash-consistent và group application-consistent.
-- Kiểm ứng dụng đã resume ghi sau post-hook, không có request bị treo vô hạn.
+- Author dedicated pre/post scripts for the lab workload with mode `700`.
+- Enable application-consistent mode in Advanced Settings subject to Cloud Assistant + RAM role requirements.
+- Inspect Cloud Assistant results, tags, and detect any `FsConsistent:True` fallback.
+- Compare restore verification between the crash-consistent group and application-consistent group.
+- Confirm the app resumed writes after the post-hook with no indefinitely stalled requests.
 
-**Điểm quan trọng:** Cloud Assistant trả ExitCode 0 và `AppConsistent:True` xác nhận các bước plugin được thực thi thành công; **không** tự thay kiểm thử khôi phục dữ liệu hay nghiệp vụ.
+**Key takeaway:** Cloud Assistant returning ExitCode 0 and `AppConsistent:True` confirms plugin execution succeeded; it **does not** replace restoring and validating business data.
 
-## 11. API và Alibaba Cloud CLI: theo dõi snapshot có chủ đích
+## 11. API and Alibaba Cloud CLI: Intentional Snapshot Tracking
 
-Trong hệ thống có nhiều ECS, có thể tự động bằng Alibaba Cloud CLI/SDK. Các lệnh sau là **minh họa cú pháp API ECS**, không thực thi trong bài; cần thay Region/disk IDs/profile phù hợp, kiểm tài liệu CLI/version trước khi dùng.
+In multi-ECS environments, Alibaba Cloud CLI/SDKs enable automation. Commands below **illustrate ECS API syntax** and are not executed here; replace Regions/disk IDs/profiles and check CLI/version docs before use.
 
-### 11.1. Tạo snapshot một disk
+### 11.1. Creating a single-disk snapshot
 
 ```bash
 aliyun ecs CreateSnapshot \
@@ -489,7 +489,7 @@ aliyun ecs CreateSnapshot \
   --profile lab-snapshot
 ```
 
-Kết quả thành công có cấu trúc chứa `SnapshotId` và `RequestId`:
+A successful response returns `SnapshotId` and `RequestId`:
 
 ```json
 {
@@ -498,9 +498,9 @@ Kết quả thành công có cấu trúc chứa `SnapshotId` và `RequestId`:
 }
 ```
 
-**Response thành công chỉ có nghĩa yêu cầu được nhận**, không nghĩa dữ liệu ứng dụng đã khôi phục được. Đọc trạng thái `DescribeSnapshots`, thực hiện restore drill và kiểm chứng.
+**A successful API response only means the request was accepted**, not that application data is recoverable. Poll status via `DescribeSnapshots`, run restore drills, and validate.
 
-### 11.2. Xem snapshots của một disk
+### 11.2. Viewing snapshots of a disk
 
 ```bash
 aliyun ecs DescribeSnapshots \
@@ -509,11 +509,11 @@ aliyun ecs DescribeSnapshots \
   --profile lab-snapshot
 ```
 
-Tùy kiểu snapshot/API, các giá trị như `Status=accomplished`, `Progress=100%` hoặc `Available=true` có ý nghĩa khác nhau. Với ESSD instant access, khả năng dùng snapshot có thể đến **trước khi upload hoàn chỉnh về OSS**, do đó runbook DR phải biết mình đang kiểm tra “usable now” hay “fully protected off disk”.
+Depending on snapshot/API type, fields such as `Status=accomplished`, `Progress=100%`, or `Available=true` carry different meanings. With ESSD instant access, usability can arrive **before full upload to OSS completes**, so DR runbooks must distinguish "usable now" from "fully protected off-disk."
 
-### 11.3. Tạo snapshot-consistent group
+### 11.3. Creating a snapshot-consistent group
 
-Ví dụ một **cấu hình request mang tính minh họa**, để đội vận hành đối chiếu với `CreateSnapshotGroup` khi cần gọi từ SDK:
+Example **illustrative request shape** for operators comparing against `CreateSnapshotGroup` in SDKs:
 
 ```json
 {
@@ -527,173 +527,173 @@ Ví dụ một **cấu hình request mang tính minh họa**, để đội vận
 }
 ```
 
-Không xem JSON trên là payload mà mọi CLI đều chấp nhận nguyên dạng: `DiskId.N` có dạng flatten/array tùy SDK và CLI parser. API `CreateSnapshotGroup` hỗ trợ chọn một instance hoặc danh sách disk IDs, nhưng nếu dùng `InstanceId` thì các `DiskId.N` phải thuộc **chính instance đó**; không kết hợp `DiskId.N` với `ExcludeDiskId.N`. Với group đa ECS ở cùng AZ, dùng kiểu chọn disk theo API được hỗ trợ và **không bật application-consistent qua console** nếu vượt phạm vi một ECS.
+Do not assume every CLI accepts that exact JSON payload verbatim: `DiskId.N` uses flattened/array forms depending on SDK and CLI parser. `CreateSnapshotGroup` supports specifying an instance or a list of disk IDs, yet if `InstanceId` is provided, every `DiskId.N` must belong to **that exact instance**; never combine `DiskId.N` with `ExcludeDiskId.N`. For multi-ECS same-AZ groups, use supported API disk selection and **do not enable console application-consistent mode** beyond single-ECS scope.
 
-Theo dõi bằng `DescribeSnapshotGroups`, `DescribeSnapshots` và log Cloud Assistant nếu bật ứng dụng nhất quán. Đừng coi snapshot group `Completed` là DB nhất quán nếu tag chỉ ghi `FsConsistent:True` hoặc ứng dụng chưa có quiesce protocol.
+Monitor via `DescribeSnapshotGroups`, `DescribeSnapshots`, and Cloud Assistant logs if app-consistent mode is enabled. Never treat a `Completed` snapshot group as DB-consistent if tags only say `FsConsistent:True` or the app lacks a quiesce protocol.
 
-### 11.4. Tự động hóa cần idempotency và kiểm tra post-condition
+### 11.4. Automation needs idempotency and post-condition checks
 
-- Ghi backup job ID, disk IDs, group ID, timestamp và phiên bản ứng dụng trước khi submit.
-- Chỉ tạo snapshot cho các disk nằm trong allowlist/project được phê duyệt.
-- Dùng `ClientToken` ở API có hỗ trợ để tránh tạo trùng khi retry lỗi mạng.
-- Có backoff/quota checks; một disk có giới hạn snapshot đồng thời.
-- Đợi trạng thái thích hợp, verify tag/kết quả plugin, gửi cảnh báo khi fallback nhất quán.
-- Test tạo disk và read data ngoài đường production.
-- Ghi kết quả vào inventory backup: **CREATED / SNAPSHOT_AVAILABLE / APP_CONSISTENCY_VERIFIED / RESTORE_VERIFIED** là các trạng thái khác nhau.
+- Log backup job ID, disk IDs, group ID, timestamp, and app version before submitting.
+- Restrict snapshot creation to an approved allowlist/project set of disks.
+- Use `ClientToken` on supported APIs to prevent duplicates on network retries.
+- Implement backoff and quota checks; single disks have concurrent snapshot limits.
+- Wait for final status, verify plugin tags/output, and alert on consistency fallback.
+- Test disk creation and data reads outside production paths.
+- Record status in backup inventory: **CREATED / SNAPSHOT_AVAILABLE / APP_CONSISTENCY_VERIFIED / RESTORE_VERIFIED** are distinct milestones.
 
-## 12. Khôi phục: disk mới an toàn hơn rollback phá hủy
+## 12. Recovery: A New Disk Is Safer Than Destructive Rollback
 
-### 12.1. Phương án A — Create Disk from Snapshot
+### 12.1. Option A — Create Disk from Snapshot
 
-**Khuyến nghị cho kiểm chứng, trích xuất file và điều tra:** tạo disk **mới** từ snapshot rồi gắn vào ECS recovery.
+**Recommended for validation, file extraction, and forensics:** create a **new** disk from the snapshot and attach it to a recovery ECS.
 
-1. Chọn snapshot đúng Region/mốc và tình trạng hợp lệ.
-2. Trong ECS console chọn **Create Disk from Snapshot**; chọn disk category/size phù hợp và AZ của ECS recovery theo giới hạn dịch vụ.
-3. Gắn disk mới vào **máy phục hồi cô lập** có RAM/SG tối thiểu, không kết nối ứng dụng production tới disk chưa xác minh.
-4. Trong Linux kiểm `lsblk -f`, `blkid`, `findmnt` và loại filesystem trước khi mount.
-5. Mount bằng phương pháp phù hợp, ưu tiên **read-only** để không thay đổi bằng chứng khi cần phân tích.
-6. Kiểm checksum, files, database recovery/read-only query, schema/app version và quyền truy cập.
-7. Khi dữ liệu đã xác nhận, lựa chọn restore/copy file cần thiết hoặc thay thế service theo plan.
-8. Gỡ disk/snapshot test sau khi có biên bản và chính sách retention cho phép, tránh phát sinh phí disk mới.
+1. Select a snapshot in the right Region/timestamp and valid state.
+2. In ECS console select **Create Disk from Snapshot**; pick an eligible disk category/size and the recovery ECS's AZ per service limits.
+3. Attach the new disk to an **isolated recovery machine** with minimal RAM/SG; never connect production apps to unverified disks.
+4. In Linux run `lsblk -f`, `blkid`, `findmnt` to check filesystem type before mounting.
+5. Mount appropriately, preferring **read-only** to avoid altering evidence during analysis.
+6. Verify checksums, files, database recovery/read-only queries, schema/app versions, and permissions.
+7. Once data is verified, copy needed files or swap services per plan.
+8. Detach/delete test disks/snapshots once reports are signed and retention policies permit, avoiding lingering new-disk fees.
 
-**Cảnh báo UUID:** disk mới tạo từ snapshot thường có **filesystem UUID giống disk nguồn**. Nếu gắn cả source và clone vào cùng Linux ECS, hệ thống có thể báo conflict, mount nhầm, đặc biệt với XFS. Tốt hơn dùng một ECS recovery tách biệt. Nếu buộc gắn cùng máy, đọc hướng dẫn Alibaba Cloud về **UUID conflict** trước khi thay UUID hoặc mount với tùy chọn thích hợp; không tự chạy `mkfs` hay `xfs_admin -U generate` trên disk không xác minh đúng.
+**UUID warning:** a new disk created from a snapshot typically shares the **exact same filesystem UUID as the source disk**. Attaching both source and clone to the same Linux ECS can trigger conflicts or mount the wrong volume, especially with XFS. Using a separate recovery ECS is cleaner. If attaching to the same host is unavoidable, consult Alibaba Cloud's **UUID conflict** guide before changing UUIDs or passing special mount options; never blindly run `mkfs` or `xfs_admin -U generate` on an unverified disk.
 
-### 12.2. Lệnh quan sát không phá dữ liệu
+### 12.2. Non-destructive observation commands
 
-Trên Linux ECS recovery:
+On the Linux recovery ECS:
 
 ```bash
-# CHỈ đọc thông tin, không format, không mount ghi
+# READ-ONLY information check; never format or mount read-write
 lsblk -o NAME,SIZE,FSTYPE,UUID,MOUNTPOINTS
 sudo blkid
 findmnt -a
 sudo fdisk -l
 ```
 
-Khi đã xác định chính xác disk/partition/RAID/LVM và loại filesystem, chọn mount read-only có tùy chọn tương ứng; ví dụ **XFS** có thể yêu cầu `ro,nouuid` khi gắn clone vào cùng hệ thống có UUID trùng, còn **ext4** có thể cần `ro,noload` trong kịch bản điều tra để tránh journal replay ghi lên volume. Các tùy chọn không hoán đổi chung cho mọi filesystem; kiểm tài liệu OS và kế hoạch forensics trước khi mount.
+After identifying the exact disk/partition/RAID/LVM and filesystem type, choose appropriate read-only mount options; for example, **XFS** may need `ro,nouuid` when mounting a clone alongside a colliding UUID, while **ext4** may need `ro,noload` in forensic scenarios to avoid replaying the journal onto the volume. Options are not interchangeable across filesystems; verify OS docs and forensics plans before mounting.
 
-### 12.3. Phương án B — Roll back disk gốc
+### 12.3. Option B — Roll back the original disk
 
-**Rollback là thao tác phá hủy dữ liệu mới.** ECS `Roll Back Disk` đưa cloud disk **gốc** về snapshot của chính disk đó:
+**Rollback destroys newer data.** ECS `Roll Back Disk` reverts the **original** cloud disk back to a snapshot of that exact disk:
 
-- Snapshot phải thuộc **disk gốc**, sẵn có để rollback và không có tác vụ snapshot đang chạy cản trở.
-- Nếu disk gắn ECS, instance phải ở trạng thái **Stopped** trước khi rollback.
-- Với dynamic volume, LVM/RAID hoặc ứng dụng trải nhiều disk, phải dừng mọi writer và dùng mốc đồng bộ phù hợp; không rollback một disk độc lập khi các disk khác đang ở trạng thái mới.
-- Dữ liệu thay đổi **sau thời điểm snapshot** bị mất vĩnh viễn trên disk khi rollback; nên tạo bản chụp hiện trạng trước khi quyết định.
-- Snapshot copy hoặc shared snapshot **không dùng để rollback trực tiếp source disk** theo giới hạn API; có thể tạo disk mới từ snapshot copy.
-- Sau khi **thay system disk/OS image**, snapshot của system disk cũ không rollback vào system disk mới; dùng tạo disk/image và phương án trích xuất dữ liệu phù hợp.
+- The snapshot must belong to the **original disk**, be eligible for rollback, and have no conflicting active snapshot tasks.
+- If the disk is attached to ECS, the instance must be **Stopped** before rollback.
+- For dynamic volumes, LVM/RAID, or multi-disk apps, stop all writers and use synchronized timestamps; never roll back one disk independently while sibling disks remain at newer states.
+- Changes made **after the snapshot timestamp** are permanently lost on the rolled-back disk; take a snapshot of the current state before deciding.
+- Copied or shared snapshots **cannot directly roll back the source disk** per API limits; you can create a new disk from a snapshot copy.
+- After **replacing a system disk/OS image**, snapshots of the old system disk cannot roll back the new system disk; use disk/image creation and data extraction workflows instead.
 
-**Ví dụ rủi ro:** snapshot lúc 02:00, rollback lúc 15:00 sẽ mất những thay đổi local từ 02:00 đến 15:00. Nếu RDS vẫn giữ records đến 15:00, trạng thái app-file và DB sẽ lệch; cần kế hoạch replay/reconciliation hoặc khôi phục các dịch vụ về một mốc logic có thể chấp nhận.
+**Risk example:** snapshotted at 02:00, rolled back at 15:00 loses all local changes from 02:00 to 15:00. If RDS still holds records up to 15:00, app files and DB diverge; plan replay/reconciliation or align services to an acceptable logical milestone.
 
-### 12.4. Runbook rollback cần có
+### 12.4. Required rollback runbook
 
-| Bước | Điều kiện trước | Bằng chứng bắt buộc |
+| Step | Prerequisite | Mandatory Evidence |
 |---|---|---|
-| Phê duyệt | RPO/RTO và dữ liệu mất sau snapshot đã được chấp nhận | Ticket/change/incident ID |
-| Quiesce | Không còn writer hoặc request đang ghi vào disk | Log dừng service, health/queue draining |
-| Bảo vệ hiện trạng | Snapshot hiện trạng hoặc backup khác nếu khả thi | Snapshot ID mới, trạng thái usable |
-| Chọn mốc | Snapshot thuộc đúng disk và đủ consistency | Disk ID, timestamp, tags, group mapping |
-| Dừng ECS | Instance có disk gắn đã `Stopped` | ECS status |
-| Rollback | Đúng disk, đúng snapshot; có approval | RequestId, snapshot ID, thao tác |
-| Khởi động | OS/filesystem mount thành công, app version phù hợp | Boot logs, `fsck`/DB logs nếu cần |
-| Kiểm ứng dụng | Query/file checksum/health và data reconciliation | Bộ test nghiệp vụ và số liệu |
-| Kết thúc | SLO ổn định, alert tắt, ghi bài học | Biên bản RTO/RPO thực tế |
+| Approval | RPO/RTO and loss of post-snapshot data accepted | Ticket/change/incident ID |
+| Quiesce | No writers or requests hitting the disk | Service stop logs, health/queue draining |
+| Preserve current state | Snapshot of current state or alternative backup if feasible | New snapshot ID, usable status |
+| Select milestone | Snapshot matches exact disk and required consistency | Disk ID, timestamp, tags, group mapping |
+| Stop ECS | Instance holding attached disk is `Stopped` | ECS status |
+| Rollback | Exact disk, exact snapshot; approved | `RequestId`, snapshot ID, operation log |
+| Startup | OS/filesystem mounts cleanly, matching app version | Boot logs, `fsck`/DB logs if needed |
+| Verify app | Queries/file checksums/health and data reconciliation | Business test suite and metrics |
+| Close | SLOs stable, alerts cleared, postmortem notes | Actual measured RTO/RPO record |
 
-**Không thực hành rollback trên production** chỉ vì thấy nút thao tác trong console. Lab an toàn nên dùng create-disk-from-snapshot và giữ nguyên disk gốc.
+**Never practice rollbacks on production** just because the console button is available. Safe labs should use create-disk-from-snapshot while preserving the original disk.
 
-## 13. Tự động snapshot theo lịch và retention
+## 13. Scheduled Automatic Snapshots and Retention
 
-ECS **không tự động có backup cloud disks chỉ vì instance đã tạo**. Cần cấu hình **Automatic Snapshot Policy** và gắn đúng disk hoặc instance/tags theo điều kiện dịch vụ.
+ECS **does not automatically back up cloud disks upon instance creation**. Configure an **Automatic Snapshot Policy** and bind it to the right disks or instances/tags per service rules.
 
-### 13.1. Lập chính sách
+### 13.1. Designing a policy
 
-Ví dụ với ứng dụng lab:
+Example for a lab application:
 
-| Thành phần | Ví dụ | Cần kiểm chứng |
+| Component | Example | What to Verify |
 |---|---|---|
-| Scope | Disk ID của data disk hoặc instance tag `backup=daily` | Gắn đúng resources, không bỏ sót disk mới |
-| Schedule | Mỗi ngày lúc 02:00 theo timezone của hệ thống policy | Job thực chạy, không đụng peak I/O |
-| Retention | 14 ngày | Có đủ lịch sử lỗi, phù hợp chi phí/quy định |
-| Snapshot category | Standard/Archive khi sản phẩm hỗ trợ | Thời gian sử dụng/restore đáp ứng RTO |
-| Cross-region copy | Bật nếu cần DR ở Region khác | Băng thông, storage, KMS, chính sách dữ liệu |
-| Report | Số snapshot success/fail, độ trễ, dung lượng | Có cảnh báo nếu bỏ lỡ |
+| Scope | Data disk ID or instance tag `backup=daily` | Bound to right resources; no new disks missed |
+| Schedule | Daily at 02:00 in policy timezone | Job actually runs; avoids peak I/O windows |
+| Retention | 14 days | Sufficient error history; fits budget/compliance |
+| Snapshot category | Standard/Archive where supported | Usability/restore time meets RTO |
+| Cross-region copy | Enabled if DR in another Region is required | Bandwidth, storage, KMS, data residency |
+| Reporting | Snapshot success/fail counts, latency, size | Alerting on missed runs |
 
-Tần suất/lịch/retention phải dựa trên RPO/RTO của nghiệp vụ. Snapshot theo lịch là **khôi phục theo block**, không tự đảm bảo transaction-level consistency với DB đang ghi mạnh. Với workload nghiêm ngặt, phối hợp pre/post ở chế độ app-consistent hoặc dùng backup engine-native, và **kiểm tag thực tế**.
+Frequency, schedule, and retention must derive from business RPO/RTO. Scheduled snapshots are **block-level recovery points** and do not guarantee transaction-level consistency on heavily written DBs. For strict workloads, pair with app-consistent pre/post hooks or engine-native backups, and **verify actual tags**.
 
-### 13.2. Instance-level snapshot và group trong 2026
+### 13.2. Instance-level snapshots and groups in 2026
 
-Theo cập nhật ECS Automatic Snapshot Policy năm 2026, khi gắn policy ở **instance level** và mọi disk của instance đều thuộc **ESSD family**, hệ thống có thể tạo **snapshot-consistent group** để đảm bảo crash consistency và thứ tự thời gian giữa nhiều disk. Tuy nhiên:
+Per 2026 ECS Automatic Snapshot Policy updates, when binding a policy at the **instance level** and all disks on the instance belong to the **ESSD family**, the system can create a **snapshot-consistent group** ensuring cross-disk crash consistency and time alignment. However:
 
-- Không được suy ra mọi lịch automatic snapshot đều **application-consistent**; mặc định chỉ có crash consistency/group.
-- Khi disk không đủ điều kiện group, cơ chế thực hiện có thể khác; cần kiểm danh sách snapshot và activity.
-- Policy gắn bằng tags có thể tự bao gồm disk mới theo cơ chế cập nhật của sản phẩm, nhưng phải xác minh thực tế sau khi gắn disk.
-- Các snapshot group có retention mặc định **permanent** và giới hạn riêng; xem chi phí/cleanup. Không giả định retention 14 ngày của policy đơn disk sẽ tự áp dụng cho group đã tạo theo cách không được hỗ trợ.
-- Khi thay retention của automatic snapshot policy, **các snapshot cũ thường không tự đổi retention**; thay đổi áp dụng cho snapshot được tạo sau đó.
+- Never infer all automatic snapshot schedules are **application-consistent**; default is crash consistency / group alignment only.
+- When disks do not qualify for groups, execution mechanics may differ; inspect snapshot listings and activity logs.
+- Tag-bound policies can automatically pick up new disks per product rules, yet verify after attaching disks.
+- Snapshot groups default to **permanent** retention with separate limits; monitor cost and cleanup. Do not assume a single-disk policy's 14-day retention automatically governs created groups unless supported.
+- Changing an automatic snapshot policy's retention **usually does not retroactively alter older snapshots**; changes apply to snapshots created afterward.
 
-### 13.3. Tạo copy cross-region cho DR
+### 13.3. Creating cross-region copies for DR
 
-Snapshot copy qua Region khác hỗ trợ kịch bản khôi phục khi Region nguồn lỗi. Cần chú ý:
+Copying snapshots to another Region supports recovery during source-Region outages. Watch for:
 
-1. Chọn **snapshot đã đạt trạng thái được phép copy**; không giả định copy một bản instant-access mới chưa upload đủ sẽ luôn an toàn.
-2. Sao chép cross-region có phí **data transfer** và **storage ở Region đích**, có thể thêm KMS cho encrypted copy.
-3. Bản copy nhận **snapshot ID khác** và không dùng trực tiếp rollback disk gốc ở Region nguồn.
-4. Bản copy thường không giữ nguyên retention/tags trừ khi quy trình cấu hình theo API/console; phải quản lý lifecycle riêng.
-5. Bảo đảm availability của **KMS key** và quyền tạo disk/instance ở Region đích khi thử restore.
-6. Một bản copy trong Region khác không tự phục hồi VPC, DNS, SG, RAM, ECS image, RDS hay OSS — cần DR runbook toàn hệ thống.
+1. Select a **snapshot in a copy-eligible state**; do not assume copying a brand-new instant-access snapshot still uploading is always safe.
+2. Cross-region copies incur **data transfer** and **target-Region storage** fees, plus potential KMS charges for encrypted copies.
+3. The copy receives a **different snapshot ID** and cannot directly roll back the source disk in the original Region.
+4. Copies generally do not inherit retention/tags unless configured via API/console workflows; manage lifecycles separately.
+5. Verify **KMS key** availability and permissions to create disks/instances in the target Region during restore drills.
+6. Having a copy in another Region does not automatically recreate VPC, DNS, SG, RAM, ECS images, RDS, or OSS—a full-system DR runbook is required.
 
-## 14. Phục hồi dữ liệu có transaction: cách kiểm thật
+## 14. Recovering Transactional Data: How to Verify Properly
 
-### 14.1. Không chỉ kiểm mount
+### 14.1. Do not check mounts alone
 
-Một đợt restore thành công cần nhiều lớp:
+A complete restore verification spans multiple layers:
 
-| Lớp | Câu hỏi | Kiểm chứng |
+| Layer | Question | Verification |
 |---|---|---|
-| Block/disk | Disk mới tạo được từ snapshot đúng ID? | Disk status, size, AZ, snapshot source |
-| Filesystem | Mount/FS check an toàn? | File tree, filesystem logs, journal recovery |
-| File | Nội dung đúng version? | Checksum/manifest, số file, metadata |
-| DB | WAL/redo/transaction khôi phục hợp lệ? | Engine startup/recovery logs, consistency check |
-| Ứng dụng | Spring Boot khởi động và đọc dữ liệu không lỗi? | Readiness, API smoke tests, integration tests |
-| Nghiệp vụ | Record/file/transaction tương ứng nhau? | Invariants, sums/counts, reconciliations |
-| Bảo mật | Secrets/keys/permissions còn hợp lệ? | RAM/OS permission, TLS, key access |
-| Khả năng vận hành | RPO/RTO có đạt không? | Timeline sự cố và thời gian đến service ready |
+| Block/disk | Was the new disk created from the exact snapshot ID? | Disk status, size, AZ, snapshot source |
+| Filesystem | Are mounts/FS checks safe? | File tree, filesystem logs, journal recovery |
+| Files | Does content match expected version? | Checksums/manifests, file counts, metadata |
+| DB | Did WAL/redo/transactions recover cleanly? | Engine startup/recovery logs, consistency checks |
+| Application | Does Spring Boot start and read data error-free? | Readiness, API smoke tests, integration tests |
+| Business logic | Do records/files/transactions reconcile? | Invariants, sums/counts, reconciliations |
+| Security | Are secrets/keys/permissions valid? | RAM/OS permissions, TLS, key access |
+| Operations | Were RPO/RTO met? | Incident timeline vs. time to service ready |
 
-Một MySQL tự quản lý chạy được sau crash recovery vẫn có thể cần kiểm **foreign key, application invariants, replication offsets và tính đầy đủ event/outbox**. Không dùng `mysqlcheck` đơn lẻ để khẳng định mọi nghiệp vụ đều đúng.
+A self-managed MySQL instance that boots after crash recovery may still require checking **foreign keys, application invariants, replication offsets, and event/outbox completeness**. Never rely on `mysqlcheck` alone to declare all business data sound.
 
-### 14.2. Ví dụ bài kiểm tra file lab
+### 14.2. Lab file verification example
 
-Trước snapshot, file `/srv/snapshot-lab/manifest.txt` chứa:
+Before the snapshot, `/srv/snapshot-lab/manifest.txt` contains:
 
 ```text
 release=before-snapshot
 record=1001
 ```
 
-Sau snapshot, file nguồn đổi thành:
+After the snapshot, the source file changes to:
 
 ```text
 release=after-snapshot
 record=2002
 ```
 
-Khi tạo **disk mới từ snapshot trước**, mount vào ECS recovery bằng phương pháp an toàn, file trong disk recovery phải có **`record=1001`**. Nếu vẫn là `record=2002`, cần xác nhận đã chọn đúng snapshot/disk, không đọc nhầm mountpoint nguồn, chưa ghi đè clone sau restore và chưa dùng bản snapshot sau thời điểm thay đổi.
+After creating a **new disk from the earlier snapshot** and mounting it safely on a recovery ECS, the file on the recovery disk must read **`record=1001`**. If it still shows `record=2002`, verify you picked the right snapshot/disk, aren't reading the source mountpoint by mistake, haven't overwritten the clone post-restore, and didn't select a post-change snapshot.
 
-Một phép thử chỉ có một file xác minh được **khả năng point-in-time restore của lab**, chứ chưa chứng minh database ACID trên nhiều disk hoặc hệ thống phân tán có thể phục hồi.
+A single-file test verifies **lab point-in-time restorability**, not ACID multi-disk database or distributed-system recovery.
 
-## 15. Bảo mật snapshot: RAM, encryption, lock và retention
+## 15. Snapshot Security: RAM, Encryption, Lock, and Retention
 
-### 15.1. Phân quyền RAM theo nhiệm vụ
+### 15.1. Separating RAM permissions by duty
 
-Snapshot có thể chứa **credentials, PII, khóa SSH, token, database files và thông tin cấu hình** từ disk. Người có quyền **Create Disk from Snapshot** hoặc copy/share snapshot có thể truy cập dữ liệu nhạy cảm nếu quyền và encryption không đủ chặt.
+Snapshots can hold **credentials, PII, SSH keys, tokens, database files, and configs** from the disk. Anyone permitted to **Create Disk from Snapshot** or copy/share snapshots can access sensitive data if permissions and encryption are lax.
 
-- Tách role **backup operator** (tạo/list snapshot) khỏi role **restore operator** (tạo disk/mount/rollback) và role **snapshot admin** (delete/share/copy).
-- Giới hạn RAM resource scope theo disk/instance/snapshot IDs hoặc tags khi API hỗ trợ; đối chiếu bảng authorization của từng API.
-- Hạn chế `ecs:DeleteSnapshot`, `ecs:DeleteSnapshotGroup`, `ecs:RollbackDisk`, `ecs:CopySnapshot` và quyền gắn disk cho những người thật sự cần.
-- Dùng MFA/approval cho rollback và xóa backup, logs qua ActionTrail.
-- Không đưa AccessKey lâu dài vào shell script snapshot; dùng RAM roles/STS temporary credentials.
-- Thường xuyên kiểm tra user nào có quyền **share snapshot** sang account khác.
+- Separate **backup operator** (create/list snapshots) from **restore operator** (create disk/mount/rollback) and **snapshot admin** (delete/share/copy).
+- Scope RAM resources by disk/instance/snapshot IDs or tags where supported by APIs; consult each API's authorization table.
+- Restrict `ecs:DeleteSnapshot`, `ecs:DeleteSnapshotGroup`, `ecs:RollbackDisk`, `ecs:CopySnapshot`, and disk attach rights strictly to those who need them.
+- Require MFA/approval for rollbacks and backup deletion, audited via ActionTrail.
+- Never embed long-lived AccessKeys in snapshot shell scripts; use RAM roles/STS temporary credentials.
+- Regularly audit who has permission to **share snapshots** to external accounts.
 
-Ví dụ danh sách quyền định hướng (không phải RAM policy dùng ngay):
+Illustrative role permission outline (not a ready-to-use RAM policy):
 
 ```text
 Backup role:
@@ -702,214 +702,214 @@ Backup role:
   ecs:DescribeSnapshots
   ecs:DescribeSnapshotGroups
 
-Restore role (cần duyệt riêng):
+Restore role (requires separate approval):
   ecs:CreateDisk
   ecs:AttachDisk
   ecs:RollbackDisk
 
-Admin/delete role (cực kỳ giới hạn):
+Admin/delete role (strictly restricted):
   ecs:DeleteSnapshot
   ecs:DeleteSnapshotGroup
   ecs:CopySnapshot
 ```
 
-Danh sách hành động phải được đối chiếu **Resource type và dependent actions** theo tài liệu ECS RAM Authorization. Với app-consistent snapshot plugin, ECS **instance RAM role** cần những quyền Cloud Assistant/snapshot API theo hướng dẫn riêng; không cấp administrator toàn account chỉ để tránh lỗi plugin.
+Action lists must be checked against **Resource types and dependent actions** in ECS RAM Authorization docs. For the app-consistent snapshot plugin, the ECS **instance RAM role** requires specific Cloud Assistant/snapshot API permissions per documentation; never grant account-wide admin just to silence plugin errors.
 
-### 15.2. Encryption và KMS
+### 15.2. Encryption and KMS
 
-Với encrypted cloud disks/snapshots:
+For encrypted cloud disks/snapshots:
 
-- Kiểm yêu cầu KMS khi copy, create-disk-from-snapshot hoặc restore sang Region khác.
-- Quyền truy cập khóa và lifecycle KMS ảnh hưởng trực tiếp khả năng phục hồi; mất key có thể khiến bản mã hóa **không đọc được**.
-- Thử phục hồi dùng đúng role/key ở môi trường cô lập để chắc chắn kế hoạch DR thực sự khả thi.
-- Xem chi phí KMS và quy định key rotation, cross-account grant, lưu trữ dữ liệu theo địa lý.
+- Check KMS requirements when copying, creating disks from snapshots, or restoring to another Region.
+- Key access and KMS lifecycle directly govern recoverability; losing the key can make encrypted copies **unreadable**.
+- Practice restoring using the real target roles/keys in an isolated environment to confirm DR viability.
+- Account for KMS fees, key rotation rules, cross-account grants, and data residency rules.
 
-Không nên đưa dữ liệu nhạy cảm vào snapshot không mã hóa rồi share rộng chỉ để tăng tốc test.
+Never dump sensitive data into unencrypted snapshots and share them widely just to speed up testing.
 
-### 15.3. Snapshot lock, xóa và nguy cơ ransomware
+### 15.3. Snapshot lock, deletion, and ransomware risks
 
-Alibaba Cloud hỗ trợ **Snapshot Lock** để giảm rủi ro xóa snapshot khi bị tấn công hoặc thao tác nhầm, theo chế độ/khả năng đang được sản phẩm cung cấp. Tuy nhiên:
+Alibaba Cloud supports **Snapshot Lock** to reduce deletion risk during attacks or human error, per available product modes/capabilities. Still:
 
-- Lock, backup account separation và cross-region copy phục vụ mục tiêu khác nhau; cần phối hợp.
-- Snapshot group bị xóa có thể kéo theo **xóa tất cả snapshots trong group** và không thể khôi phục sau khi xóa. Không dùng lệnh delete như một thao tác dọn đơn giản khi chưa kiểm inventory.
-- Khi bật tự động xóa snapshot cùng disk, phải hiểu hậu quả nếu ECS/instance release hoặc replace system disk.
-- Có ít nhất một bản backup/replica có quyền quản trị tách biệt nếu yêu cầu chống xóa ác ý ở mức cao.
-- Kiểm restore drill định kỳ để xác nhận khóa và dữ liệu vẫn khả dụng.
+- Locks, backup account isolation, and cross-region copies serve different goals and should work together.
+- Deleting a snapshot group can **delete all snapshots inside the group**, unrecoverably after deletion. Never treat delete as casual cleanup without checking inventory first.
+- When auto-deleting snapshots on disk release is enabled, understand the impact during ECS release or system disk replacement.
+- Maintain at least one backup/replica under separated administrative control when high tamper resistance is required.
+- Run periodic restore drills to confirm keys and data remain usable.
 
-## 16. Theo dõi snapshot và kiểm soát chi phí
+## 16. Snapshot Monitoring and Cost Control
 
-### 16.1. Metric tối thiểu
+### 16.1. Minimum metrics
 
-| Metric/sự kiện | Ý nghĩa | Cảnh báo |
+| Metric / Event | Meaning | Alert |
 |---|---|---|
-| Snapshot task failed | Không tạo được mốc khôi phục mới | Alert ngay nếu vượt RPO |
-| Snapshot quá cũ | Không có bản usable mới | Alert theo RPO và buffer |
-| App-consistent thất bại/fallback | Chỉ có filesystem-consistent | Tăng mức độ nghiêm trọng khi workload cần ACID |
-| Cloud Assistant pre/post exit không thành công | Ứng dụng có thể không resume | Alert + recovery runbook tức thời |
-| Snapshot group thiếu disk | Data và WAL không cùng mốc | Không chấp nhận backup group |
-| Snapshot upload kéo dài | Nguy cơ off-disk protection chưa hoàn tất | Theo dõi trạng thái đến đủ điều kiện DR |
-| Restore drill thất bại | Backup tồn tại nhưng không khôi phục được | Không đánh dấu VERIFIED, điều tra nguyên nhân |
-| Dung lượng snapshot tăng bất thường | Workload thay block nhiều, thay retention, snapshot không dọn | Kiểm chi phí và write amplification |
-| Thay đổi policy/delete/share | Rủi ro cấu hình, bảo mật | ActionTrail, review IAM |
-| Retention/lock gần hết hạn | Nguy cơ mất điểm phục hồi | Review theo chính sách |
+| Snapshot task failed | Failed to capture a new recovery point | Alert immediately if nearing RPO breach |
+| Snapshot too old | No recent usable recovery point | Alert by RPO minus buffer |
+| App-consistent failed/fallback | Fell back to filesystem-consistent | Raise severity for ACID workloads |
+| Cloud Assistant pre/post non-zero exit | App may still be paused/frozen | Immediate alert + recovery runbook |
+| Snapshot group missing disks | Data and WAL not aligned | Reject backup group |
+| Prolonged snapshot upload | Off-disk DR protection incomplete | Track until fully uploaded |
+| Restore drill failed | Backup exists yet cannot recover | Do not mark VERIFIED; investigate |
+| Abnormal snapshot size growth | Heavy block churn, changed retention, uncleaned snapshots | Audit cost and write amplification |
+| Policy/delete/share modifications | Config or security risk | ActionTrail, IAM review |
+| Retention/lock nearing expiry | Risk of losing recovery points | Review against policy |
 
-Một dashboard nên có các cột: disk ID, instance ID, AZ, snapshot type, consistency level, snapshot timestamp, available/upload state, last restore-tested, owner, retention, encryption, RPO và cảnh báo.
+A dashboard should display: disk ID, instance ID, AZ, snapshot type, consistency level, snapshot timestamp, available/upload state, last restore-tested date, owner, retention, encryption, RPO, and alerts.
 
-### 16.2. Snapshot tính phí như thế nào?
+### 16.2. How are snapshots billed?
 
-Snapshot storage thường tính theo **dung lượng snapshot lưu trữ thực tế** và **thời gian lưu**, theo Region và loại standard/archive. Incremental snapshots giúp tiết kiệm so với chụp toàn disk mỗi lần, nhưng:
+Snapshot storage is typically billed by **actual stored snapshot data size** and **retention duration**, varying by Region and standard/archive tier. Incremental snapshots save space over full captures every run, yet:
 
-- Nếu dữ liệu biến động nhiều block, dung lượng snapshot chain vẫn tăng.
-- Retention lâu giữ nhiều phiên bản block; phí tồn tại ngay cả khi ECS đang tắt hoặc disk được xử lý theo điều kiện khác.
-- **Snapshot-consistent group** miễn phí thao tác group, nhưng **các snapshot bên trong vẫn có phí storage**; group giữ vĩnh viễn cần cleanup có kiểm soát.
-- **Cross-region copy** phát sinh storage ở Region đích và data transfer, có thể thêm KMS.
-- **Restore test** tạo disk và đôi khi ECS recovery, làm phát sinh phí disk/compute cho tới khi được giải phóng.
-- Không tự suy ra “snapshot = 100 GiB disk” luôn được tính phí cho 100 GiB: chi phí phụ thuộc changed blocks/chuỗi snapshot và hành vi khấu trừ của dịch vụ.
+- High block churn still grows the snapshot chain.
+- Long retention holds many block versions; fees continue even if ECS is stopped or disks undergo other lifecycle changes.
+- **Snapshot-consistent groups** carry no extra group fee, yet **individual snapshots inside still incur storage charges**; permanent-retention groups need controlled cleanup.
+- **Cross-region copies** incur target-Region storage and data transfer fees, plus potential KMS fees.
+- **Restore tests** spin up new disks and sometimes recovery ECS instances, incurring disk/compute charges until released.
+- Never assume "snapshot of a 100 GiB disk" always bills for 100 GiB: cost depends on changed blocks/snapshot chains and service billing deductions.
 
-### 16.3. Ví dụ dự toán có giả định rõ
+### 16.3. Estimation example with clear assumptions
 
-Giả sử **để luyện tính**, dữ liệu snapshot thực tế phải lưu trong tháng trung bình là **150 GiB**, đơn giá giả định **0,08 USD/GiB-tháng**. Phí lưu trữ ước lượng đơn giản:
+Suppose **for calculation practice**, average actual snapshot data stored over a month is **150 GiB** at a hypothetical rate of **0.08 USD/GiB-month**. Simple estimated storage fee:
 
 ```text
-150 GiB × 0,08 USD/GiB-tháng = 12 USD/tháng
+150 GiB × 0.08 USD/GiB-month = 12 USD/month
 ```
 
-**Đây không phải đơn giá Alibaba Cloud tại bất kỳ Region nào**. Cần lấy giá snapshot standard/archive, loại billing, thời điểm và dung lượng thực tế từ billing console trước khi dự toán. Không cộng thêm “128 disks/256 TiB” như thể đó là dung lượng sử dụng; đó là **quota tối đa**, không phải giá hay cam kết lưu trữ.
+**This is not an Alibaba Cloud unit price for any Region.** Obtain real standard/archive snapshot pricing, billing methods, dates, and actual sizes from the billing console before budgeting. Do not add "128 disks/256 TiB" as usage—those are **maximum quotas**, not prices or guaranteed allocations.
 
-Nếu thay retention 30 ngày thành 7 ngày, cần đánh giá RPO/RTO và yêu cầu compliance trước; giảm phí không đáng nếu hệ thống mất mốc phục hồi cần thiết.
+Before shortening retention from 30 days to 7 days, review RPO/RTO and compliance rules; minor savings are pointless if the business loses required recovery points.
 
-## 17. Troubleshooting: snapshot tạo được nhưng restore không đúng
+## 17. Troubleshooting: Snapshot Created Yet Restore Fails
 
-| Hiện tượng | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible Cause | Investigation Path |
 |---|---|---|
-| Snapshot đơn disk hoàn tất nhưng app lỗi | Dữ liệu trong RAM chưa flush, transaction bị cắt, file log ở disk khác | Xác định consistency level và disk map; dùng app-consistent group/DB backup |
-| Dữ liệu/WAL không đồng bộ | Snapshot các disk ở thời điểm khác nhau | Snapshot-consistent group cùng AZ và quiesce theo workload |
-| Cloud Assistant plugin báo lỗi | Agent không Normal, RAM role thiếu quyền, OS/disk không hỗ trợ | Kiểm task ExitCode và ECS logs, không chỉ bấm retry |
-| Snapshot có `FsConsistent:True` | Scripts Linux sai/mất, Windows VSS writer không dùng hoặc lỗi | Xem plugin logs, quyền `700`, VSS writers và cấu hình |
-| Sau pre-hook ứng dụng vẫn bị stop | Post-hook lỗi, timeout hoặc service không lên | Recovery runbook, service logs, restart có kiểm soát |
-| Group không chứa được disk | Disk khác AZ, multi-attach bật, loại cloud disk không hỗ trợ | Kiểm ESSD category/AZ/attach/limits |
-| Snapshot group thành công nhưng DB restore lỗi | Crash consistency không tương đương application consistency | Kiểm engine backup/checkpoint/WAL, test lại với quiesce |
-| Clone disk mount lỗi trên ECS cũ | Filesystem UUID trùng | Dùng recovery ECS tách biệt hoặc theo hướng dẫn đổi/mount UUID |
-| Rollback bị từ chối | ECS chưa Stopped, snapshot khác disk, snapshot đang bận | Kiểm prerequisites và disk lineage |
-| Rollback xong mất file mới | Đúng tính chất rollback về quá khứ | Kích hoạt restore plan/khôi phục dữ liệu mới từ bản backup khác |
-| Tạo clone từ snapshot copy nhưng không rollback disk nguồn | Snapshot copy có ID khác/source lineage khác | Create Disk from Snapshot thay vì rollback source disk |
-| DR sang Region khác không đọc được | Snapshot chưa copy, thiếu KMS key/role hoặc data chưa hoàn tất upload | Kiểm copy status, IAM/KMS, Region/zone |
-| Automatic snapshots không chạy | Policy chưa gắn đúng disk/instance, quota, resource state | Audit policy association, task history, alerts |
-| Phí snapshot tăng bất thường | Retention vĩnh viễn, group không dọn, changed blocks nhiều | Theo dõi Snapshot Size/Cost Center, áp lifecycle hợp lệ |
-| Snapshot bị xóa hoặc shared sai account | RAM quyền delete/share rộng, thiếu lock/audit | Kiểm ActionTrail, privilege split, policy và snapshot lock |
+| Single-disk snapshot completes yet app fails | Unflushed RAM data, torn transaction, logs on another disk | Check consistency level and disk map; use app-consistent group/DB backup |
+| Data and WAL out of sync | Disks snapshotted at different timestamps | Same-AZ snapshot-consistent group + workload quiesce |
+| Cloud Assistant plugin errors | Agent not `Normal`, RAM role missing perms, unsupported OS/disk | Inspect task ExitCode and ECS logs; don't just click retry |
+| Snapshot tagged `FsConsistent:True` | Missing/broken Linux scripts, Windows VSS writers disabled/failing | Check plugin logs, `700` permissions, VSS writers, and config |
+| App remains stopped after pre-hook | Post-hook failed, timed out, or service failed to start | Recovery runbook, service logs, controlled restart |
+| Group cannot include a disk | Different AZ, multi-attach enabled, unsupported cloud disk type | Verify ESSD category/AZ/attach/limits |
+| Snapshot group succeeds yet DB restore fails | Crash consistency is not application consistency | Check engine backup/checkpoint/WAL; re-test with quiesce |
+| Cloned disk fails to mount on original ECS | Duplicate filesystem UUID | Use isolated recovery ECS or follow UUID change/mount docs |
+| Rollback rejected | ECS not `Stopped`, snapshot from different disk, busy snapshot | Check prerequisites and disk lineage |
+| New files lost after rollback | Expected behavior of rolling back to past state | Trigger restore plan / recover newer data from other backups |
+| Cloned from snapshot copy yet cannot roll back source disk | Copy has new ID/different source lineage | Create Disk from Snapshot instead of rolling back source |
+| Cross-Region DR unreadable | Snapshot not copied, missing KMS key/role, or upload incomplete | Check copy status, IAM/KMS, Region/zone |
+| Automatic snapshots not running | Policy not bound to right disk/instance, quota, resource state | Audit policy bindings, task history, alerts |
+| Snapshot cost spikes | Permanent retention, uncleaned groups, high block churn | Track Snapshot Size/Cost Center; apply lifecycle rules |
+| Snapshot deleted or shared to wrong account | Overly broad RAM delete/share rights, no lock/audit | Check ActionTrail, privilege separation, policies, snapshot lock |
 
-**Quy trình điều tra:** xác định đúng disk/instance/Region → trạng thái snapshot/group → **consistency level + tags + pre/post log** → restore test vào disk mới → filesystem/DB/app/transaction validation → giám sát chi phí/retention. Đừng sửa ứng dụng production bằng thao tác rollback trước khi biết mốc backup và lượng dữ liệu mới sẽ mất.
+**Investigation order:** verify disk/instance/Region → snapshot/group status → **consistency level + tags + pre/post logs** → restore test to a new disk → filesystem/DB/app/transaction validation → monitor cost/retention. Never attempt to fix production by rolling back before knowing the backup timestamp and how much recent data will be lost.
 
-## 18. Bài thực hành tổng hợp: khôi phục một ứng dụng từ disk snapshot
+## 18. Comprehensive Lab: Restoring an Application From Disk Snapshots
 
-**Tình huống:** nhóm triển khai một ứng dụng quản lý tài liệu nội bộ trên Spring Boot tại ECS Linux. Máy có hai ESSD: `/srv/uploads` (files) và `/srv/index` (metadata/index), còn tài khoản người dùng nằm trong RDS và tài liệu đã publish có bản sao OSS. Đội vận hành cần backup trước một đợt nâng cấp và chứng minh có thể phục hồi.
+**Scenario:** a team deploys an internal document management Spring Boot app on Linux ECS. The machine has two ESSDs: `/srv/uploads` (files) and `/srv/index` (metadata/index), while user accounts reside in RDS and published documents have OSS copies. Operations needs to back up before an upgrade and prove recoverability.
 
-### Nhiệm vụ
+### Tasks
 
-1. **Inventory:** lập bảng tất cả nguồn dữ liệu và xác định disk, RDS, OSS nào cần backup độc lập.
-2. **SLO:** đề xuất RPO và RTO phù hợp; minh họa nguy cơ khi một job automatic snapshot bỏ lỡ.
-3. **Consistency:** giải thích vì sao hai single-disk snapshots nối tiếp nhau không đủ cho tập dữ liệu trải hai ESSD.
-4. **Lab:** tạo snapshot-consistent group cho hai ESSD cùng AZ; kiểm điều kiện ESSD, không multi-attach, Cloud Assistant nếu có app-consistent.
-5. **Application hooks:** xây pre/post scripts riêng cho workload demo, ghi trạng thái quiesce, timeout và recovery khi post-hook fail.
-6. **Ghi lại:** group ID, từng snapshot ID, timestamp, tags AppConsistent/FsConsistent và exit status từ Cloud Assistant.
-7. **Thay đổi dữ liệu:** cập nhật manifest/checksum trên disk lab sau snapshot để có mốc trước/sau rõ.
-8. **Restore:** tạo **hai disk mới** từ snapshot cùng group và gắn vào ECS recovery; không rollback disk production.
-9. **Validate:** kiểm filesystem, file checksums, index mapping, Spring Boot readiness, và reconciling với RDS/OSS theo phiên bản.
-10. **Chống sai lệch:** cố ý mô phỏng khi app chỉ phục hồi uploads ở T0 nhưng index ở T1, rồi mô tả invariant bị vi phạm (không thử trên dữ liệu thật).
-11. **Bảo mật:** thiết kế RAM roles tách create snapshot, restore, delete/share; kiểm encryption/KMS và ActionTrail.
-12. **DR:** đề xuất cross-region copy nếu RPO/RTO/địa lý yêu cầu, nêu dữ liệu và cấu hình nào chưa được ECS snapshot bảo vệ.
-13. **Chi phí:** chọn retention, tính storage và chi phí recovery ECS/disk theo giả định có nguồn; dọn snapshot group/clone đúng approval.
-14. **Bàn giao:** viết runbook khôi phục, chỉ rõ thời điểm approval, stop instance, loại restore và tiêu chí hoàn tất.
+1. **Inventory:** tabulate all data sources and identify which disks, RDS, and OSS require independent backups.
+2. **SLO:** propose suitable RPO and RTO; illustrate the risk when a scheduled automatic snapshot job misses a run.
+3. **Consistency:** explain why two sequential single-disk snapshots are insufficient for data spanning two ESSDs.
+4. **Lab:** create a snapshot-consistent group for two same-AZ ESSDs; verify ESSD eligibility, multi-attach off, and Cloud Assistant if using app-consistent mode.
+5. **Application hooks:** build dedicated pre/post scripts for the demo workload, recording quiesce state, timeouts, and post-hook failure recovery.
+6. **Log evidence:** record group ID, each snapshot ID, timestamps, `AppConsistent`/`FsConsistent` tags, and Cloud Assistant exit status.
+7. **Mutate data:** update manifest/checksums on lab disks post-snapshot to establish clear before/after milestones.
+8. **Restore:** create **two new disks** from the same group's snapshots and attach them to a recovery ECS; never roll back production disks.
+9. **Validate:** verify filesystems, file checksums, index mapping, Spring Boot readiness, and version reconciliation with RDS/OSS.
+10. **Skew awareness:** simulate what happens conceptually if uploads restore to T0 while index stays at T1, describing the violated invariant (do not run on live data).
+11. **Security:** design RAM roles separating snapshot creation, restore, and delete/share; verify encryption/KMS and ActionTrail.
+12. **DR:** propose cross-region copy if RPO/RTO/geography demands it, listing which data and configs ECS snapshots still do not cover.
+13. **Cost:** choose retention, calculate storage and recovery ECS/disk cost with cited assumptions; clean up group/clones under approval.
+14. **Handover:** write a recovery runbook specifying approval gates, instance stops, restore type, and completion criteria.
 
-### 18.1. Ma trận kiểm thử
+### 18.1. Test matrix
 
-| Test | Điều kiện | Mong đợi |
+| Test | Condition | Expected |
 |---|---|---|
-| T1 | Single disk snapshot trên ECS đang chạy | Tạo được nếu disk hợp lệ; mặc định **crash-consistent** |
-| T2 | Hai snapshot đơn ở thời điểm khác nhau | Không được gọi là một group nhất quán |
-| T3 | Two ESSDs cùng AZ, multi-attach off | Có thể chọn snapshot-consistent group |
-| T4 | Hai disk khác AZ | **Không** thuộc cùng snapshot-consistent group |
-| T5 | Local/elastic ephemeral disk không hỗ trợ | Không tạo ECS snapshot theo cơ chế cloud disk |
-| T6 | Linux application-consistent, scripts đúng | Plugin có thể tạo **AppConsistent:True** theo điều kiện |
-| T7 | Linux thiếu script/quyền sai | Có thể chỉ nhận **FsConsistent:True**, cần cảnh báo |
-| T8 | Windows không bật VSS writers | Không tự kết luận application-consistent |
-| T9 | Snapshot disk T0, file sửa sau T0 | Clone từ snapshot phản ánh nội dung T0 |
-| T10 | Clone XFS và source có trùng UUID | Có thể mount conflict; phải xử lý đúng |
-| T11 | Rollback disk nguồn đang gắn ECS Running | Không đủ điều kiện; phải dừng ECS trước |
-| T12 | RDS/OSS thay đổi sau snapshot ECS | Không tự rollback cùng mốc với ECS disk |
-| T13 | Snapshot group tag app-consistent nhưng ứng dụng fail smoke test | Backup **chưa VERIFIED**, cần điều tra |
-| T14 | Có snapshot mới nhưng upload chưa hoàn tất | Xem instant access và giới hạn DR thực tế |
-| T15 | Automatic snapshot lịch 6h bị lỗi một lần | RPO thực có thể vượt 6h |
-| T16 | Snapshot copy cross-region thiếu KMS permission | Restore bị chặn dù snapshot copy tồn tại |
-| T17 | Xóa snapshot group chứa snapshots quan trọng | Nguy cơ mất toàn bộ snapshots trong group |
-| T18 | Test khôi phục thành công trên ECS recovery | Có bằng chứng checksum, app health và timeline RTO |
+| T1 | Single disk snapshot on running ECS | Created if disk valid; **crash-consistent** by default |
+| T2 | Two single snapshots at different times | Must not be called a consistent group |
+| T3 | Two same-AZ ESSDs, multi-attach off | Eligible for snapshot-consistent group |
+| T4 | Two disks in different AZs | **Cannot** join the same snapshot-consistent group |
+| T5 | Unsupported local/elastic ephemeral disk | Cannot create ECS cloud disk snapshot |
+| T6 | Linux application-consistent, valid scripts | Plugin can produce **`AppConsistent:True`** per prerequisites |
+| T7 | Linux missing script / wrong permissions | May fall back to **`FsConsistent:True`**; requires alert |
+| T8 | Windows with VSS writers disabled | Must not assume application-consistent |
+| T9 | Disk snapshotted at T0, file edited after T0 | Clone from snapshot reflects T0 content |
+| T10 | XFS clone and source share UUID | Mount conflict possible; must handle properly |
+| T11 | Roll back source disk while ECS is Running | Ineligible; must stop ECS first |
+| T12 | RDS/OSS change after ECS snapshot | Not automatically rolled back to ECS disk milestone |
+| T13 | Group tagged app-consistent yet app fails smoke test | Backup **not VERIFIED**; investigate |
+| T14 | New snapshot exists yet upload incomplete | Note instant access and real DR limits |
+| T15 | 6h automatic snapshot misses one run | Effective RPO can exceed 6h |
+| T16 | Cross-region snapshot copy missing KMS permissions | Restore blocked even though copy exists |
+| T17 | Deleting a snapshot group containing key snapshots | Risk of deleting all snapshots inside the group |
+| T18 | Successful restore test on recovery ECS | Documented checksums, app health, and RTO timeline |
 
-### 18.2. Biên bản mẫu
+### 18.2. Report template
 
 ```text
-Region/AZ: [Region/Z lab]
-Source ECS: [instance ID lab]
+Region/AZ: [Lab Region/AZ]
+Source ECS: [Lab instance ID]
 Disk mapping:
   data  -> [disk ID] /srv/uploads [filesystem]
   index -> [disk ID] /srv/index   [filesystem]
 
 Snapshot group: [group ID]
-Child snapshots: [snapshot ID data], [snapshot ID index]
+Child snapshots: [data snapshot ID], [index snapshot ID]
 Requested at / available at / upload finished at: [timestamps]
 Expected consistency: crash / file-system / application
-Observed tags: AppConsistent/FsConsistent (nếu dùng plugin)
+Observed tags: AppConsistent/FsConsistent (if plugin used)
 Cloud Assistant pre/post exit: [status]
 Application resumed after capture: PASS/FAIL
 Restore method: new disks on isolated recovery ECS
 Checksums and app readiness: PASS/FAIL
-RDS and OSS restore plan: [native mechanisms riêng]
+RDS and OSS restore plan: [separate native mechanisms]
 RPO measured: [time since latest verified backup]
 RTO measured: [incident start -> application ready]
 Retention/copy/KMS/access: [policy]
 Cost estimate/cleanup owner: [team or role]
 ```
 
-**Không lưu** mật khẩu, private keys, RAM AccessKeys, token, dữ liệu khách hàng hoặc bản sao file nhạy cảm trong biên bản. Với lab thực tế, dùng dữ liệu giả và Region đã được duyệt.
+**Never store** passwords, private keys, RAM AccessKeys, tokens, customer data, or sensitive file copies in reports. In real labs, use dummy data in an approved Region.
 
-### 18.3. Câu hỏi tự kiểm tra
+### 18.3. Self-check questions
 
-1. **Single-disk snapshot chạy lúc ECS đang Running có mặc định application-consistent không?** Không, mặc định là crash-consistent.
-2. **Snapshot group giải quyết điều gì?** Cùng mốc chụp cho nhiều disk đủ điều kiện; không tự hiểu transaction ứng dụng.
-3. **Tại sao `sync` chưa đủ bảo đảm MySQL transaction consistency?** Ứng dụng/DB còn buffer, WAL, transaction, locks và nhiều disk theo engine riêng.
-4. **Có thể tạo application-consistent group từ nhiều ECS khác nhau trên hai AZ không?** Không theo chế độ ECS console hiện hành; group cũng yêu cầu các disk cùng AZ.
-5. **Linux application-consistent dùng gì?** Cloud Assistant + instance RAM role + pre/post scripts đúng đường dẫn/quyền và quiesce phù hợp.
-6. **Windows application-consistent dùng gì?** VSS cùng writers, với các điều kiện OS/Cloud Assistant/disk được hỗ trợ.
-7. **`FsConsistent:True` có nghĩa app database đã nhất quán không?** Không.
-8. **Clone disk từ snapshot rồi gắn cùng host có thể lỗi gì?** Trùng filesystem UUID hoặc nhận diện/mount nhầm disk.
-9. **Rollback disk gốc có giữ thay đổi sau snapshot không?** Không. Dữ liệu mới sau mốc bị mất trên disk rollback.
-10. **Snapshot ECS có bảo vệ RDS và OSS không?** Không, phải dùng cơ chế của các dịch vụ đó.
-11. **Đặt lịch 6 giờ có bảo đảm RPO luôn là 6 giờ không?** Không, cần snapshot thành công/usable và báo lỗi job.
-12. **Snapshot-consistent group được giữ bao lâu mặc định?** Vĩnh viễn theo tài liệu hiện hành, cần quản lý chi phí và xóa có kiểm soát.
-13. **Snapshot copy sang Region khác có dùng rollback disk gốc không?** Không, nên tạo disk từ copy hoặc theo quy trình recovery phù hợp.
-14. **Vì sao snapshot “Available” chưa đồng nghĩa dữ liệu đã upload đầy đủ?** ESSD instant access có thể cho dùng sớm khi upload còn tiếp tục.
-15. **Khi nào một backup được xem là đáng tin cậy?** Khi đúng data scope, consistency level, snapshot state và **restore test thực tế** đạt.
+1. **Is a single-disk snapshot taken while ECS is Running application-consistent by default?** No, it is crash-consistent by default.
+2. **What does a snapshot group solve?** Capturing multiple eligible disks at the exact same timestamp; it does not understand application transactions.
+3. **Why is `sync` insufficient to guarantee MySQL transaction consistency?** Apps/DBs still have buffers, WAL, transactions, locks, and engine-specific multi-disk state.
+4. **Can you create an application-consistent group spanning multiple ECS instances across two AZs?** Not in current ECS console mode; groups also require all disks in the same AZ.
+5. **What does Linux application-consistent mode use?** Cloud Assistant + instance RAM role + pre/post scripts at proper paths/permissions and suitable quiescing.
+6. **What does Windows application-consistent mode use?** VSS and writers, subject to supported OS/Cloud Assistant/disk prerequisites.
+7. **Does `FsConsistent:True` mean an app database is consistent?** No.
+8. **What error can happen when cloning a disk from a snapshot and attaching it to the same host?** Duplicate filesystem UUID or misidentifying/mounting the wrong disk.
+9. **Does rolling back the original disk preserve changes made after the snapshot?** No. Newer data after the timestamp is lost on the rolled-back disk.
+10. **Do ECS snapshots protect RDS and OSS?** No; use each service's native mechanisms.
+11. **Does a 6-hour schedule guarantee RPO is always 6 hours?** No; requires snapshots to succeed/be usable and failed jobs to alert.
+12. **How long is a snapshot-consistent group retained by default?** Permanently per current docs, requiring cost tracking and controlled deletion.
+13. **Can a snapshot copied to another Region directly roll back the original disk?** No; create a disk from the copy or follow the appropriate recovery workflow.
+14. **Why does "Available" not always mean full data upload has finished?** ESSD instant access allows early use while background upload continues.
+15. **When is a backup considered trustworthy?** When data scope, consistency level, snapshot state, and an **actual restore test** all pass.
 
-## 19. Tài liệu chính thức Alibaba Cloud
+## 19. Official Alibaba Cloud Documentation
 
-Các nguồn dưới đây dùng để xác minh thao tác, điều kiện API và hành vi sản phẩm theo Region/phiên bản. Alibaba Cloud cập nhật giới hạn ECS Snapshot trong năm 2026; khi triển khai production cần kiểm tài liệu mới, chính sách IAM và giá hiện hành:
+The sources below verify operations, API conditions, and product behavior by Region/version. Alibaba Cloud updated ECS Snapshot limits in 2026; before production deployment, check latest documentation, IAM policies, and current pricing:
 
-1. [ECS — Snapshot overview](https://www.alibabacloud.com/help/en/ecs/user-guide/snapshot-overview): snapshot, backup, data scope, snapshot lifecycle.
-2. [ECS — How snapshots work](https://www.alibabacloud.com/help/en/ecs/user-guide/how-do-snapshots-work): incremental block snapshots, OSS managed storage và snapshot chain.
-3. [ECS — Manually create a single snapshot](https://www.alibabacloud.com/help/en/ecs/user-guide/create-a-snapshot): tạo snapshot cho system/data disk; mặc định crash-consistent.
-4. [ECS — Create a snapshot consistency group](https://www.alibabacloud.com/help/en/ecs/user-guide/create-a-snapshot-consistent-group): same-AZ, ESSD, 128 disks/256 TiB, multi-attach và retention.
-5. [ECS — Snapshot-consistent group overview](https://www.alibabacloud.com/help/en/ecs/user-guide/snapshot-consistency-group-overview/): các loại nhất quán, giới hạn và thao tác nhóm.
+1. [ECS — Snapshot overview](https://www.alibabacloud.com/help/en/ecs/user-guide/snapshot-overview): snapshots, backups, data scope, snapshot lifecycle.
+2. [ECS — How snapshots work](https://www.alibabacloud.com/help/en/ecs/user-guide/how-do-snapshots-work): incremental block snapshots, OSS-managed storage, and snapshot chains.
+3. [ECS — Manually create a single snapshot](https://www.alibabacloud.com/help/en/ecs/user-guide/create-a-snapshot): creating system/data disk snapshots; crash-consistent default.
+4. [ECS — Create a snapshot consistency group](https://www.alibabacloud.com/help/en/ecs/user-guide/create-a-snapshot-consistent-group): same-AZ, ESSD, 128 disks/256 TiB, multi-attach, and retention.
+5. [ECS — Snapshot-consistent group overview](https://www.alibabacloud.com/help/en/ecs/user-guide/snapshot-consistency-group-overview/): consistency levels, limits, and group operations.
 6. [ECS — Create application-consistent snapshots](https://www.alibabacloud.com/help/en/ecs/user-guide/create-application-consistent-snapshots-in-the-ecs-console): Linux pre/post scripts, Windows VSS writers, Cloud Assistant, RAM role, tags.
-7. [ECS — MySQL application-consistent snapshots best practices](https://www.alibabacloud.com/help/en/ecs/user-guide/best-practices-for-creating-application-consistent-snapshots-for-a-linux-instance-on-which-mysql-is-deployed): ví dụ quiesce dành cho MySQL tự quản lý trên ECS.
-8. [ECS — Automatic snapshot policy](https://www.alibabacloud.com/help/en/ecs/user-guide/automatically-create-snapshots/): schedule, retention, bảo vệ liên tục.
-9. [ECS — Set automatic snapshot policy for an instance](https://www.alibabacloud.com/help/en/ecs/user-guide/apply-an-automatic-snapshot-policy-to-the-instance): tag/instance binding và snapshot group tự động với ESSD.
-10. [ECS — Roll back a disk](https://www.alibabacloud.com/help/en/ecs/user-guide/roll-back-a-disk-by-using-a-snapshot): điều kiện stop ECS, lineage snapshot/disk và nguy cơ mất dữ liệu.
-11. [ECS — Change disk UUID](https://www.alibabacloud.com/help/en/ecs/user-guide/modify-the-uuid-of-a-disk): xung đột UUID khi mount cloned disks.
-12. [ECS — Snapshot instant access](https://www.alibabacloud.com/help/en/ecs/user-guide/enable-or-disable-the-instant-access-feature): dùng snapshot sớm và giới hạn khi Zone nguồn lỗi.
-13. [ECS — Copy a snapshot](https://www.alibabacloud.com/help/en/ecs/user-guide/copy-a-snapshot): cross-region copy, mã hóa, KMS và phí.
-14. [ECS — Optimize snapshot costs](https://www.alibabacloud.com/help/en/ecs/user-guide/reduce-snapshot-fees): lưu trữ incremental, retention, archive, snapshot costs.
-15. [ECS API — CreateSnapshot](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-createsnapshot): tham số `DiskId`, `SnapshotName` và kết quả `SnapshotId`.
-16. [ECS API — CreateSnapshotGroup](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-createsnapshotgroup): `InstanceId`, `DiskId.N`, cùng AZ và điều kiện loại disk.
-17. [ECS API — DescribeSnapshotGroups](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-describesnapshotgroups): theo dõi trạng thái snapshot group.
-18. [ECS API — DescribeSnapshots](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-describesnapshots): status, progress, snapshot size và retention.
+7. [ECS — MySQL application-consistent snapshots best practices](https://www.alibabacloud.com/help/en/ecs/user-guide/best-practices-for-creating-application-consistent-snapshots-for-a-linux-instance-on-which-mysql-is-deployed): quiesce examples for self-managed MySQL on ECS.
+8. [ECS — Automatic snapshot policy](https://www.alibabacloud.com/help/en/ecs/user-guide/automatically-create-snapshots/): schedules, retention, continuous protection.
+9. [ECS — Set automatic snapshot policy for an instance](https://www.alibabacloud.com/help/en/ecs/user-guide/apply-an-automatic-snapshot-policy-to-the-instance): tag/instance binding and automatic snapshot groups with ESSDs.
+10. [ECS — Roll back a disk](https://www.alibabacloud.com/help/en/ecs/user-guide/roll-back-a-disk-by-using-a-snapshot): ECS stop prerequisite, snapshot/disk lineage, and data-loss risks.
+11. [ECS — Change disk UUID](https://www.alibabacloud.com/help/en/ecs/user-guide/modify-the-uuid-of-a-disk): UUID conflicts when mounting cloned disks.
+12. [ECS — Snapshot instant access](https://www.alibabacloud.com/help/en/ecs/user-guide/enable-or-disable-the-instant-access-feature): early snapshot usage and limits during source Zone outages.
+13. [ECS — Copy a snapshot](https://www.alibabacloud.com/help/en/ecs/user-guide/copy-a-snapshot): cross-region copy, encryption, KMS, and fees.
+14. [ECS — Optimize snapshot costs](https://www.alibabacloud.com/help/en/ecs/user-guide/reduce-snapshot-fees): incremental storage, retention, archives, snapshot costs.
+15. [ECS API — CreateSnapshot](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-createsnapshot): `DiskId`, `SnapshotName` parameters and `SnapshotId` response.
+16. [ECS API — CreateSnapshotGroup](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-createsnapshotgroup): `InstanceId`, `DiskId.N`, same-AZ, and disk category rules.
+17. [ECS API — DescribeSnapshotGroups](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-describesnapshotgroups): monitoring snapshot group status.
+18. [ECS API — DescribeSnapshots](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-describesnapshots): status, progress, snapshot size, and retention.
 
-**Kết luận:** ECS snapshot là một công cụ phục hồi block storage mạnh khi được cấu hình đúng, nhưng **tính nhất quán ứng dụng là yêu cầu phải thiết kế và chứng minh**. Hãy chọn đúng disk/tập disk, quiesce theo application khi cần, lưu lại trạng thái/tags, thiết lập retention và bản copy dự phòng, rồi **tập phục hồi vào môi trường cô lập**. Mục tiêu cuối cùng không phải số snapshot đã tạo, mà là khả năng đưa **ứng dụng và dữ liệu nghiệp vụ** trở lại trạng thái đúng trong RPO/RTO đã cam kết.
+**Conclusion:** ECS snapshots are a powerful block storage recovery tool when properly configured, yet **application consistency must be explicitly designed and proven**. Select the exact disk/set of disks, quiesce per application when needed, record statuses/tags, set retention and standby copies, and **practice restores in an isolated environment**. The ultimate goal is not the number of snapshots created, but the ability to return the **application and business data** to a sound state within committed RPO/RTO.

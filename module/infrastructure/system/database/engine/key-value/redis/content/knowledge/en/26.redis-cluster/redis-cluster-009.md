@@ -1,25 +1,25 @@
-# Đọc replica, READONLY và đánh đổi nhất quán trong Redis Cluster
+# Replica Reads, READONLY, and Consistency Trade-Offs in Redis Cluster
 
-> **Chương:** Redis Cluster  
-> **Dịch vụ:** `DATABASE_ENGINE_KEY_VALUE_REDIS`  
-> **Trọng tâm:** Đọc dữ liệu từ replica bằng `READONLY`, trở lại định tuyến mặc định bằng `READWRITE`, quan hệ hash slot–primary–replica, xử lý `MOVED`/`ASK`, nhân bản bất đồng bộ, stale read, read-after-write, lag/failover, chiến lược Java Jedis và vận hành production.  
-> **Ngữ cảnh:** Redis là hệ thống khóa–giá trị trong bộ nhớ với các kiểu String, Hash, Set, Sorted Set, Streams, TTL và persistence; Redis Cluster phân vùng dữ liệu và nhân bản để tăng khả dụng. Bài này giải thích **đổi thông lượng đọc lấy độ mới dữ liệu**, không nhầm Replica Read với một giao thức nhất quán mạnh.
+> **Chapter:** Redis Cluster  
+> **Service:** `DATABASE_ENGINE_KEY_VALUE_REDIS`  
+> **Focus:** Reading data from replicas via `READONLY`, returning to default routing via `READWRITE`, hash slot–primary–replica relationships, `MOVED`/`ASK` handling, asynchronous replication, stale reads, read-after-write, lag/failover, Java Jedis strategies, and production operations.  
+> **Context:** Redis is an in-memory key–value system with String, Hash, Set, Sorted Set, Streams, TTL, and persistence; Redis Cluster partitions data and replicates to boost availability. This lesson explains **trading data freshness for read throughput**, without mistaking Replica Reads for a strong consistency protocol.
 
-Một hệ thống thương mại điện tử dùng Redis Cluster để lưu giá sản phẩm, cache catalog và số lượng hàng. Khi traffic tăng, thay vì gửi toàn bộ `GET` tới primary, ứng dụng cân nhắc đọc từ replica để chia tải. Redis Cluster hỗ trợ điều đó bằng lệnh **`READONLY` trên connection nối trực tiếp tới replica**. Nhưng ngay sau khi primary `SET price 250` trả thành công, replica có thể vẫn giữ giá `200` trong một khoảng ngắn do **replication bất đồng bộ**. Như vậy lựa chọn “đọc nhanh hơn” có thể khiến API trả dữ liệu cũ.
+An e-commerce system uses Redis Cluster to store product prices, catalog caches, and inventory counts. As traffic climbs, instead of sending every `GET` to primaries, the application considers reading from replicas to share load. Redis Cluster supports this via the **`READONLY` command on a connection connected directly to a replica**. Yet immediately after primary `SET price 250` returns OK, a replica may still hold price `200` briefly due to **asynchronous replication**. Thus choosing "faster reads" can cause APIs to serve stale data.
 
 ```mermaid
 sequenceDiagram
     participant A as Java client A
-    participant P as Primary cho slot
-    participant R as Replica của primary
+    participant P as Slot's Primary
+    participant R as Primary's Replica
     participant B as Java client B
-    A->>R: READONLY (trên chính connection này)
+    A->>R: READONLY (on this exact connection)
     R-->>A: OK
     A->>R: GET product:{101}:price
     R-->>A: "200"
     B->>P: SET product:{101}:price "250"
     P-->>B: OK
-    Note over P,R: Replication async chưa bắt kịp
+    Note over P,R: Async replication hasn't caught up yet
     A->>R: GET product:{101}:price
     R-->>A: "200" (stale)
     P-->>R: Replication update
@@ -27,80 +27,80 @@ sequenceDiagram
     R-->>A: "250"
 ```
 
-Redis replica read **không tự đồng bộ** chỉ vì client gửi `READONLY`. Lệnh đó báo cho Redis Cluster rằng client **chấp nhận dữ liệu có thể cũ** và muốn đọc trên replica phù hợp. Không có giao kèo rằng replica luôn mới ngang primary, và cũng không có giới hạn tuyệt đối “chậm tối đa N milliseconds” trong mọi sự cố.
+Redis replica reads **do not become synchronous** just because a client sends `READONLY`. That command tells Redis Cluster the client **accepts potentially stale data** and wants to read from an eligible replica. There is no promise a replica matches the primary at all times, nor an absolute upper bound of "lag at most N milliseconds" across all failures.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích kiến trúc hash slots, primary, replica và mục đích mở rộng đọc.
-2. Phân biệt `READONLY`/`READWRITE` với `replica-read-only`.
-3. Hiểu `READONLY` là trạng thái **theo connection**, không phải bật vĩnh viễn cho toàn cluster.
-4. Xác định replica nào phục vụ một key dựa trên slot và primary tương ứng.
-5. Biết khi nào replica trả dữ liệu và khi nào trả `MOVED`.
-6. Phân biệt `MOVED` (địa chỉ chủ sở hữu slot thay đổi) và `ASK` (di chuyển tạm trong resharding).
-7. Phân tích stale reads, read-your-writes và các dạng consistency không được bảo đảm.
-8. Hiểu `WAIT`/`WAITAOF` có thể giảm rủi ro nhưng không làm replica reads trở thành strong consistency.
-9. Thiết kế lựa chọn primary-only, replica-preferred hoặc replica-only theo yêu cầu nghiệp vụ.
-10. Đánh giá độ trễ, read scaling, CPU/network, replica lag và failover.
-11. Cấu hình Java Jedis kết nối Cluster, phân biệt hỗ trợ `READONLY` với routing thực sự.
-12. Theo dõi `CLUSTER SHARDS`, `CLUSTER SLOTS`, `INFO replication`, `ROLE` và event topology.
-13. Tổ chức thực hành an toàn bằng Redis Cluster riêng, không chủ động phá hạ tầng dùng chung.
-14. Xác định điểm không phù hợp: quyền truy cập, số dư, thanh toán, thay đổi tồn kho cần read-after-write mạnh.
+1. Explain the architecture of hash slots, primaries, replicas, and read scaling goals.
+2. Distinguish `READONLY`/`READWRITE` from `replica-read-only`.
+3. Understand `READONLY` is a **per-connection** state, not enabled cluster-wide permanently.
+4. Identify which replica serves a key based on slot and corresponding primary.
+5. Know when a replica returns data vs. when it returns `MOVED`.
+6. Distinguish `MOVED` (slot owner address changed) from `ASK` (temporary redirect during resharding).
+7. Analyze stale reads, read-your-writes, and unguaranteed consistency semantics.
+8. Understand `WAIT`/`WAITAOF` reduce risks without turning replica reads into strong consistency.
+9. Design primary-only, replica-preferred, or replica-only strategies per business needs.
+10. Evaluate latency, read scaling, CPU/network, replica lag, and failover.
+11. Configure Java Jedis for Cluster, distinguishing `READONLY` support from actual routing policies.
+12. Monitor `CLUSTER SHARDS`, `CLUSTER SLOTS`, `INFO replication`, `ROLE`, and topology events.
+13. Run safe practice labs on a dedicated Redis Cluster without disrupting shared infrastructure.
+14. Identify unsuitable cases: permissions, balances, payments, and inventory changes needing strong read-after-write.
 
-## 2. Redis Cluster phân vùng khóa bằng 16.384 hash slots
+## 2. Redis Cluster Partitions Keys Across 16,384 Hash Slots
 
-Redis Cluster không phân phát mỗi key tùy tiện cho mọi node. Key được ánh xạ thành một trong **16.384 hash slots**, số từ `0` tới `16383`, thông qua CRC16 và quy tắc hash tag.
+Redis Cluster does not distribute keys randomly across nodes. Every key maps to one of **16,384 hash slots**, numbered `0` to `16383`, via CRC16 and hash tag rules.
 
 ```text
 slot(key) = CRC16(hash-input) mod 16384
 ```
 
-Trong đó hash-input thông thường là toàn bộ key; nếu có hash tag hợp lệ trong dấu `{...}`, Redis dùng nội dung bên trong tag.
+Normally hash-input is the full key; with a valid `{...}` hash tag, Redis uses the tag substring.
 
 ```text
 product:{101}:price
 product:{101}:stock
 product:{101}:name
 
-Cùng hash tag {101} -> cùng slot.
+Same hash tag {101} -> same slot.
 ```
 
-Một Redis Cluster ví dụ:
+Example Redis Cluster:
 
 ```mermaid
 flowchart LR
     C["Cluster-aware client"] --> P1["Primary P1: slots 0–5460"]
     C --> P2["Primary P2: slots 5461–10922"]
     C --> P3["Primary P3: slots 10923–16383"]
-    P1 -->|"Replication async"| R1["Replica R1"]
-    P2 -->|"Replication async"| R2["Replica R2"]
-    P3 -->|"Replication async"| R3["Replica R3"]
+    P1 -->|"Async replication"| R1["Replica R1"]
+    P2 -->|"Async replication"| R2["Replica R2"]
+    P3 -->|"Async replication"| R3["Replica R3"]
 ```
 
-Mỗi replica đi theo một **primary** và giữ bản sao của các key thuộc những slot mà primary ấy chịu trách nhiệm. Việc có replica của P1 không có nghĩa replica đó có cả key nằm ở P2 hoặc P3.
+Each replica follows one **primary** and keeps copies of keys belonging to the slots that primary owns. Having a replica of P1 does not mean that replica holds keys sitting on P2 or P3.
 
-### 2.1. Vì sao muốn scale read?
+### 2.1. Why Scale Reads?
 
-Giả sử P1 chịu 50.000 GET/giây cùng các thao tác write cho một nhóm slots. Nếu workload chủ yếu là đọc và chấp nhận eventual consistency, một phần request có thể gửi tới R1.
+Suppose P1 handles 50,000 GETs/sec alongside writes for a slot group. If the workload is mostly reads and tolerates eventual consistency, some requests can go to R1.
 
-Lợi ích tiềm năng:
-- Giảm QPS đọc và CPU xử lý trên P1.
-- Phân tán network egress của các lệnh đọc.
-- Tăng tổng năng lực phục vụ read-heavy workload.
-- Cho phép dành primary cho hot writes và các đọc cần mới nhất.
+Potential benefits:
+- Reduce read QPS and CPU load on P1.
+- Spread network egress of read commands.
+- Increase total serving capacity for read-heavy workloads.
+- Reserve primaries for hot writes and reads needing the freshest values.
 
-Giới hạn:
-- Mỗi replica dùng thêm RAM tương đương phần dữ liệu được copy và tạo thêm replication traffic.
-- Replica vẫn phải áp dụng write stream, xử lý TTL/eviction và có thể thực hiện persistence.
-- Đọc replica có thể stale hoặc fail trong resharding/failover.
-- Không có bằng chứng rằng cứ thêm replica thì **linear scale vô hạn**; có bottleneck nguồn, network, client pools hoặc hot keys.
+Limitations:
+- Each replica consumes extra RAM matching copied data and adds replication traffic.
+- Replicas must still apply the write stream, handle TTL/evictions, and possibly persistence.
+- Replica reads can be stale or fail during resharding/failover.
+- Adding replicas does not **linearly scale infinitely**; primary bottlenecks, networking, client pools, or hot keys remain.
 
-## 3. Mặc định replica Redis Cluster xử lý GET như thế nào?
+## 3. How Does a Redis Cluster Replica Handle GET by Default?
 
-Khi một client gửi một lệnh key-based tới replica Redis Cluster, **mặc định replica thường trả về redirect tới primary nắm hash slot**, ngay cả với lệnh đọc.
+When a client sends a key-based command to a Redis Cluster replica, **by default the replica returns a redirect to the primary holding the hash slot**, even for read commands.
 
-Ví dụ mô hình:
+Conceptual flow:
 
 ```text
 Client -> Replica R1: GET product:{101}:price
@@ -109,25 +109,25 @@ Client -> Primary P1: GET product:{101}:price
 P1 -> Client: "250"
 ```
 
-Điều này giúp client theo đường định tuyến **có thẩm quyền** mà không âm thầm đọc replica cũ khi chưa lựa chọn rõ tính nhất quán.
+This keeps clients on the **authoritative** routing path instead of silently reading stale replicas without explicitly opting into that consistency trade-off.
 
-Redis Cluster **không làm proxy tự động mọi lệnh qua node khác**. Một node trả redirect để **client** kết nối node phù hợp. Cluster-aware client có thể tự xử lý việc này, còn client thô phải xử lý reply.
+Redis Cluster **does not automatically proxy every command across nodes**. A node returns a redirect so **the client** connects to the right node. Cluster-aware clients handle this automatically, whereas raw clients must handle the reply.
 
-### 3.1. redis-cli -c có thể che redirect
+### 3.1. redis-cli -c Can Hide Redirects
 
-`redis-cli -c` bật chế độ tự theo `MOVED`/`ASK`. Vì thế khi người học truy cập cổng replica qua CLI chế độ cluster, kết quả `GET` có thể đến từ **primary khác** mà người học không nhận ra.
+`redis-cli -c` automatically follows `MOVED`/`ASK`. Thus connecting to a replica port in cluster CLI mode may silently fetch `GET` results from **another primary** without you realizing it.
 
-Khi thí nghiệm `READONLY`, nên dùng một **connection trực tiếp không bật `-c`** tới đúng replica. Ghi lại cổng/node phục vụ request, để phân biệt “replica tự trả giá trị” với “CLI tự đi theo redirect đến primary”.
+When experimenting with `READONLY`, open a **direct connection without `-c`** to the target replica. Record the serving port/node to tell "replica answered locally" apart from "CLI followed a redirect to the primary."
 
-## 4. READONLY: bật đọc replica cho một connection
+## 4. READONLY: Enabling Replica Reads on One Connection
 
-Cú pháp:
+Syntax:
 
 ```redis
 READONLY
 ```
 
-`READONLY` có từ Redis Open Source 3.0, dùng cho **Redis Cluster replica**. Khi gửi lệnh này qua connection đang nối tới replica, client tuyên bố sẵn sàng đọc dữ liệu **có thể cũ** thay vì luôn được redirect về primary.
+`READONLY` has existed since Redis Open Source 3.0 for **Redis Cluster replicas**. Sending it on a connection to a replica tells Redis the client accepts **potentially stale** data and wishes to read from an eligible replica rather than always redirecting to the primary.
 
 ```redis
 READONLY
@@ -136,50 +136,50 @@ HGET product:{101}:metadata category
 TTL product:{101}:price
 ```
 
-Ví dụ trên **chỉ hoạt động tại replica đúng nhóm slot của các key**. Nếu replica không phục vụ slot được yêu cầu, Redis vẫn redirect. `READONLY` không cho replica khả năng đọc keys thuộc bất kỳ shard nào khác.
+The example above **works only on a replica following the primary for those keys' slot**. If the replica does not follow that slot, Redis still redirects. `READONLY` does not let a replica read keys belonging to any other shard.
 
-### 4.1. READONLY không tự sửa topology
+### 4.1. READONLY Does Not Fix Topology Automatically
 
-Một lần `READONLY`:
-- Không biến replica thành primary.
-- Không chuyển dữ liệu từ primary sang replica ngay lập tức.
-- Không tạo snapshot nhất quán của nhiều key.
-- Không tăng tốc đồng bộ replication stream.
-- Không tự chọn replica tốt nhất theo lag/QPS.
-- Không chuyển chế độ của **các connection khác** trong pool.
+Sending `READONLY`:
+- Does not turn the replica into a primary.
+- Does not flush data immediately from primary to replica.
+- Does not create a consistent multi-key snapshot.
+- Does not accelerate the replication stream.
+- Does not pick the best replica by lag/QPS.
+- Does not alter the mode of **other connections** in a pool.
 
-Nó chỉ thay **cách một connection được phép phục vụ lệnh đọc từ replica phù hợp**.
+It only changes **how that single connection is allowed to serve read commands from a matching replica**.
 
-### 4.2. READONLY là trạng thái trên connection
+### 4.2. READONLY Is Connection-Scoped State
 
 ```text
-Connection A -> replica R1: READONLY -> GET key có thể trả ngay tại R1
-Connection B -> replica R1: GET key    -> hành vi mặc định, có thể MOVED
+Connection A -> replica R1: READONLY -> GET key can serve locally on R1
+Connection B -> replica R1: GET key    -> default behavior, may return MOVED
 ```
 
-Một kết nối mới sau reconnect **không tự kế thừa** trạng thái READONLY từ connection cũ. Khi dùng pool, một connection có thể giữ mode READONLY sau khi trả về pool cho request khác; phần mềm phải quản lý trạng thái và loại lệnh định tuyến rõ ràng.
+A newly opened connection after reconnect **does not inherit** READONLY state from an old connection. With pooling, a connection returned to a pool might retain READONLY mode for the next borrower; software must manage connection state and command routing explicitly.
 
-### 4.3. Phản hồi
+### 4.3. Response
 
-Nếu lệnh được hỗ trợ và thực thi thành công:
+If supported and successful:
 
 ```text
 OK
 ```
 
-`OK` xác nhận connection chuyển sang chế độ read-only routing; **không xác nhận replica đã bắt kịp primary** và cũng không mang dữ liệu mới nhất.
+`OK` confirms the connection switched into read-only routing mode; **it does not confirm the replica caught up to its primary** or carries the latest data.
 
-## 5. READWRITE: trở về định tuyến mặc định
+## 5. READWRITE: Returning to Default Routing
 
-Cú pháp:
+Syntax:
 
 ```redis
 READWRITE
 ```
 
-`READWRITE` xóa trạng thái READONLY ở **connection đang gọi** để trả lại hành vi Redis Cluster mặc định: replica sẽ redirect các lệnh key-based về primary chịu trách nhiệm khi cần.
+`READWRITE` clears READONLY on the **calling connection** to restore default Redis Cluster behavior: the replica redirects key-based commands back to the owning primary when appropriate.
 
-Ví dụ:
+Example:
 
 ```redis
 READONLY
@@ -188,41 +188,41 @@ READWRITE
 GET product:{101}:price
 ```
 
-Sau `READWRITE`, lần `GET` tới replica có thể nhận `MOVED` về primary, theo hành vi mặc định.
+After `READWRITE`, the next `GET` to the replica can return `MOVED` to the primary, per default behavior.
 
-### 5.1. READWRITE không biến replica thành node cho phép ghi
+### 5.1. READWRITE Does Not Make a Replica Writable
 
-Một nhầm lẫn nguy hiểm: “`READWRITE` trên replica nghĩa là tôi có thể `SET` trực tiếp ở replica”. **Sai.**
+A dangerous misconception: "`READWRITE` on a replica means I can `SET` directly on the replica." **False.**
 
-- `READWRITE` chỉ đặt lại flag định tuyến connection.
-- Redis replica thông thường chạy với `replica-read-only yes` và không là authority cho hash slot.
-- Write phải đến đúng **primary hiện hành** qua cluster-aware routing.
-- Đừng tắt `replica-read-only` để cố biến một replica thành primary. Ghi local lên replica ngoài quy trình HA có thể mất khi resync.
+- `READWRITE` only resets the connection's routing flag.
+- Ordinary Redis replicas run with `replica-read-only yes` and hold no write authority for hash slots.
+- Writes must go to the **current primary** via cluster-aware routing.
+- Never disable `replica-read-only` to treat a replica as a primary. Local writes on a replica outside HA workflows get wiped during resyncs.
 
-### 5.2. READONLY không phải lệnh bảo mật thay ACL
+### 5.2. READONLY Is Not an ACL Security Control
 
-Mặc dù tên là READONLY, đây không phải “tài khoản chỉ được phép GET” áp cho mọi node. Nó là một **connection mode** của Redis Cluster. Quyền thật của tài khoản cần thiết lập Redis ACL, key patterns và bảo vệ mạng/TLS.
+Despite the name READONLY, it is not a "user allowed only GET" account rule across nodes. It is a Redis Cluster **connection mode**. True account permissions belong in Redis ACLs, key patterns, and network/TLS controls.
 
-Nếu client gửi write đến một primary phù hợp với ACL, không có lý do để cho rằng chỉ vì từng gửi `READONLY` trên một replica mà tài khoản đó đã bị cấm ghi toàn hệ thống.
+If a client sends a write to an ACL-permitted primary, having previously called `READONLY` on a replica never blocks that account from writing across the system.
 
-## 6. Ba loại “read-only” phải phân biệt
+## 6. Three Kinds of "Read-Only" to Distinguish
 
-| Khái niệm | Nằm ở đâu? | Mục đích | Có bảo đảm dữ liệu mới nhất? |
+| Concept | Where does it live? | Purpose | Guarantees freshest data? |
 | --- | --- | --- | --- |
-| `READONLY` | Flag **connection** ở Redis Cluster | Cho phép lệnh đọc dùng replica thích hợp | Không |
-| `READWRITE` | Flag **connection** ở Redis Cluster | Đặt lại redirect mặc định | Không tự bảo đảm |
-| `replica-read-only yes` | Cấu hình **server replica** | Ngăn client ghi lên replica trong replication | Không |
-| Redis ACL read permissions | Quyền **identity/user** | Cấm lệnh ghi/truy cập key ngoài phạm vi | Không |
-| `EVAL_RO`/`FCALL_RO` | Contract **lệnh/script** | Cấm script sửa dữ liệu | Không |
-| Ứng dụng read-only endpoint | Semantics tầng business API | Không thực hiện mutation nghiệp vụ | Tùy chính sách định tuyến |
+| `READONLY` | **Connection** flag in Redis Cluster | Permits reads on an eligible replica | No |
+| `READWRITE` | **Connection** flag in Redis Cluster | Restores default redirect behavior | No |
+| `replica-read-only yes` | **Replica server** setting | Blocks client writes on replica during replication | No |
+| Redis ACL read permissions | **Identity/user** permissions | Blocks write commands/out-of-scope keys | No |
+| `EVAL_RO`/`FCALL_RO` | **Command/script** contract | Forbids script from mutating data | No |
+| Read-only app endpoint | Business API semantics | Performs no business mutations | Depends on routing policy |
 
-**Chú ý:** một user ACL chỉ-đọc có thể gọi `READONLY` nhưng vẫn bị giới hạn key/command theo ACL. Một client được phép ghi mà dùng `READONLY` cũng không có nghĩa “hết quyền ghi”.
+**Note:** a read-only ACL user can call `READONLY` yet remains bound by ACL key/command restrictions. A write-capable client calling `READONLY` does not lose write rights globally.
 
-## 7. Chọn đúng replica theo hash slot
+## 7. Picking the Right Replica by Hash Slot
 
-Mỗi key ánh xạ sang một slot; slot có một primary có thẩm quyền, và các replica đi theo primary đó.
+Every key maps to a slot; each slot has an authoritative primary, and replicas follow that primary.
 
-Các lệnh hỗ trợ quan sát topology:
+Commands for inspecting topology:
 
 ```redis
 CLUSTER KEYSLOT product:{101}:price
@@ -231,12 +231,12 @@ CLUSTER SLOTS
 CLUSTER NODES
 ```
 
-- `CLUSTER KEYSLOT`: tính hash slot của key.
-- `CLUSTER SHARDS` (Redis 7.0+): mô tả phân nhóm slot, primary, replicas và trạng thái node, dành cho client discovery.
-- `CLUSTER SLOTS`: cung cấp ánh xạ slot–nodes, có cả primary/replica; phiên bản mới khuyến nghị `CLUSTER SHARDS` khi có thể.
-- `CLUSTER NODES`: thông tin cluster node IDs, role, liên kết, slots/migration.
+- `CLUSTER KEYSLOT`: computes the key's hash slot.
+- `CLUSTER SHARDS` (Redis 7.0+): describes slot groups, primaries, replicas, and node health for client discovery.
+- `CLUSTER SLOTS`: returns slot–node mappings including primary/replicas; newer versions prefer `CLUSTER SHARDS` when supported.
+- `CLUSTER NODES`: node IDs, roles, links, and slots/migration details.
 
-### 7.1. Ví dụ minh họa
+### 7.1. Illustrative Example
 
 ```text
 Slot 4123 -> Primary P1 (10.0.0.10:7000)
@@ -246,34 +246,34 @@ Slot 10023 -> Primary P2 (10.0.0.12:7002)
               Replica R2 (10.0.0.13:7003)
 ```
 
-Nếu `product:{101}:price` thuộc slot 4123, hãy kết nối R1 và gửi `READONLY`. Gửi cùng lệnh tới R2 **không có nghĩa** R2 sẽ tìm đến R1 để trả lời; R2 có thể trả `MOVED` về primary P1.
+If `product:{101}:price` hashes to slot 4123, connect to R1 and send `READONLY`. Sending the same command to R2 **does not make** R2 fetch from R1; R2 returns `MOVED` pointing to primary P1.
 
-### 7.2. Redis Cluster không có database 1, 2, 3 theo SELECT
+### 7.2. Redis Cluster Has No Database 1, 2, 3 via SELECT
 
-Redis Cluster sử dụng database index `0`, không cho phép `SELECT` để tách tenant như standalone Redis. Định tuyến đọc replica theo slot, namespace và quyền ACL; không có chuyện chuyển `SELECT 2` để tự đưa key sang shard thứ hai.
+Redis Cluster uses database index `0` and forbids `SELECT` to isolate tenants as in standalone Redis. Replica read routing relies on slots, key namespaces, and ACLs; there is no `SELECT 2` to switch shards.
 
-### 7.3. Hash tag và multi-key read
+### 7.3. Hash Tags and Multi-Key Reads
 
 ```redis
 MGET product:{101}:price product:{101}:currency
 ```
 
-Hai key chia sẻ hash tag nên cùng slot và có thể thực thi một lệnh multi-key theo quy tắc Cluster. Tuy nhiên:
+Both keys share a hash tag and slot, allowing a multi-key command per Cluster rules. However:
 
 ```redis
 MGET product:{101}:price product:{102}:price
 ```
 
-có thể trả `CROSSSLOT` nếu hai hash slots khác nhau. **READONLY không giải quyết CROSSSLOT**. Một client cấp cao có thể tự tách yêu cầu và gộp kết quả, nhưng đó là nhiều thao tác, **không phải snapshot nguyên tử xuyên shard**.
+may return `CROSSSLOT` if the two hash slots differ. **READONLY does not solve CROSSSLOT**. High-level clients might split calls and merge answers, yet those are separate operations, **not an atomic cross-shard snapshot**.
 
-## 8. Khi nào replica trả MOVED dù đã READONLY?
+## 8. When Does a Replica Return MOVED Even After READONLY?
 
-Đọc tài liệu Redis: connection trong mode READONLY sẽ chỉ không redirect nếu key nằm trong những slot thuộc **primary mà replica tin mình đang theo**.
+Per Redis documentation: a connection in READONLY mode skips redirects only when the key belongs to slots of the **primary the replica believes it is following**.
 
-Hai trường hợp phổ biến vẫn redirect:
+Two common cases still redirect:
 
-1. Client hỏi key thuộc shard khác mà replica **chưa từng** là replica của primary nắm slot đó.
-2. Cluster đã **reshard**/đổi topology; replica không còn phục vụ slot theo primary mà client nghĩ.
+1. Client asks for a key in another shard where this replica **does not** replicate that slot's primary.
+2. Cluster **resharded**/changed topology; the replica no longer tracks the primary serving that slot.
 
 ```text
 Client -> R1: READONLY
@@ -281,127 +281,127 @@ Client -> R1: GET key_in_P2_slot
 R1 -> Client: -MOVED <slot> <correct-primary-address>
 ```
 
-`READONLY` không “bỏ kiểm tra slot” và không biến R1 thành Redis key-value toàn cục.
+`READONLY` does not "disable slot checks" or turn R1 into a global Cluster key-value store.
 
-### 8.1. MOVED là yêu cầu cập nhật slot map
+### 8.1. MOVED Requires Updating the Slot Map
 
-Một cluster-aware client khi thấy `MOVED` nên:
-1. Xác minh reply, cập nhật route tới node có thẩm quyền.
-2. Tải lại slot map khi cần (`CLUSTER SHARDS`/`CLUSTER SLOTS`).
-3. Retry trong giới hạn deadline/retry budget.
-4. Nếu vẫn muốn read replica, chọn replica thuộc **primary mới** và thiết lập READONLY cho connection tới replica đó.
+On receiving `MOVED`, a cluster-aware client should:
+1. Verify the reply and update routing toward the authoritative node.
+2. Refresh the slot map when needed (`CLUSTER SHARDS`/`CLUSTER SLOTS`).
+3. Retry within deadline/retry budgets.
+4. If replica reads are still desired, pick a replica of the **new primary** and enable READONLY on the connection to that replica.
 
-Đừng hardcode “cứ MOVED là thử lại ở R1” vì có thể tạo vòng lặp, tăng latency và che lỗi topology.
+Never hardcode "on MOVED, just retry R1" as that causes loops, extra latency, and hides topology bugs.
 
-## 9. ASK khi resharding khác MOVED thế nào?
+## 9. How Does ASK During Resharding Differ from MOVED?
 
-Trong quá trình di chuyển hash slot, Redis Cluster có thể trả hai loại redirect:
+During slot migration, Redis Cluster can return two redirect types:
 
-| Redirect | Ý nghĩa thực tế | Client nên làm gì? |
+| Redirect | Practical meaning | What should the client do? |
 | --- | --- | --- |
-| `MOVED slot host:port` | Slot đã thuộc node khác theo bảng định tuyến | Chuyển route, cập nhật slot map |
-| `ASK slot host:port` | Điều hướng **tạm thời** trong giai đoạn migrating/importing | Gửi `ASKING` trên connection đích rồi **lệnh tương ứng**, không thay slot map vĩnh viễn chỉ do ASK |
-| `TRYAGAIN` | Điều kiện resharding/chia key khiến lệnh chưa thể thực thi an toàn | Retry có giới hạn/backoff, không giả định thành công |
-| `CROSSSLOT` | Multi-key command gồm nhiều slot không được phép | Sửa key design hoặc tách nghiệp vụ |
+| `MOVED slot host:port` | Slot belongs to another node in the routing table | Reroute, update slot map |
+| `ASK slot host:port` | **Temporary** redirect during migrating/importing | Send `ASKING` on target connection then the **command**; do not permanently update slot map from ASK |
+| `TRYAGAIN` | Resharding/split-key state prevents safe immediate execution | Bounded retry with backoff; never assume success |
+| `CROSSSLOT` | Disallowed multi-slot multi-key command | Fix key design or split workflow |
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
-Client -> node source: GET product:{101}:price
+Client -> source node: GET product:{101}:price
 Source -> Client: -ASK 4123 10.0.0.20:7004
 Client -> 10.0.0.20:7004: ASKING
 Client -> 10.0.0.20:7004: GET product:{101}:price
 ```
 
-`ASKING` mang tính **tạm thời theo command trên connection**, khác `READONLY` là mode phục vụ replica. Không dùng `READONLY` để thay `ASKING`. Trong resharding, read-routing tới replica có thể thêm phức tạp; cần cập nhật topology và đánh đổi độ mới/availability.
+`ASKING` is **temporary for the next command on that connection**, unlike `READONLY` which is a replica serving mode. Never use `READONLY` instead of `ASKING`. During resharding, replica read routing adds complexity; update topology and weigh freshness vs. availability.
 
-### 9.1. Không retry vô hạn
+### 9.1. Do Not Retry Infinitely
 
-Nếu client gặp dãy `MOVED`/`ASK`/`TRYAGAIN` kéo dài:
-- Rà lại slot map, số lần redirect và sự cố Cluster.
-- Dùng deadline và backoff thay vì vòng lặp vô hạn.
-- Kiểm tra request có side effect (nếu lệnh ghi đã được xử lý nhưng response mất).
-- Ghi log node/slot/attempts nhưng không làm lộ thông tin nhạy cảm.
+If a client sees sustained `MOVED`/`ASK`/`TRYAGAIN`:
+- Audit slot map, redirect counts, and Cluster incidents.
+- Enforce deadlines and backoff instead of infinite loops.
+- Check side-effecting commands (in case a write ran yet the reply dropped).
+- Log node/slot/attempts without exposing sensitive payloads.
 
-## 10. Vì sao replica đọc có thể stale?
+## 10. Why Can Replica Reads Be Stale?
 
-Redis Cluster dùng **asynchronous replication** giữa primary và replica. Primary có thể chấp nhận write, trả `OK`, sau đó replica mới nhận luồng thay đổi.
+Redis Cluster uses **asynchronous replication** between primary and replicas. A primary can accept a write, return `OK`, and only afterward ship the change stream to replicas.
 
 ```text
-t0  P chứa cart:{u1}:count=2, R cũng =2.
-t1  Client W: INCR cart:{u1}:count trên P.
-t2  P trả 3 cho W.
-t3  Client R: READONLY + GET trên R -> 2.
-t4  Replication stream tới R, áp dụng count=3.
-t5  Client R: GET trên R -> 3.
+t0  P holds cart:{u1}:count=2, R also =2.
+t1  Client W: INCR cart:{u1}:count on P.
+t2  P returns 3 to W.
+t3  Client R: READONLY + GET on R -> 2.
+t4  Replication stream reaches R, applies count=3.
+t5  Client R: GET on R -> 3.
 ```
 
-Hành vi này là **bình thường** theo contract eventual consistency, không nhất thiết là bug.
+This is **normal** under eventual consistency, not necessarily a bug.
 
-### 10.1. Các nguyên nhân khiến stale kéo dài
+### 10.1. Causes of Prolonged Staleness
 
-- Network latency hoặc packet loss giữa primary–replica.
-- Replica CPU cao vì nhiều read, Lua/Function hoặc I/O/persistence.
-- Full resynchronization đang diễn ra, backlog không đủ.
-- Redis replica vừa reconnect và chưa bắt kịp.
-- Replication stream lớn từ write-heavy workload.
-- Failover, resharding hoặc routing client đang dùng node cũ.
-- Replica bị cô lập khỏi primary nhưng vẫn được một số client truy cập.
+- Network latency or packet loss between primary and replica.
+- High replica CPU from heavy reads, Lua/Functions, or disk/persistence I/O.
+- Ongoing full resynchronization due to insufficient backlog.
+- Replica recently reconnected and still catching up.
+- Heavy write streams on the primary.
+- Failover, resharding, or clients still hitting an old node.
+- Replica isolated from primary yet still reachable by some clients.
 
-### 10.2. Không có SLA stale mặc định
+### 10.2. No Default Staleness SLA
 
-`READONLY` không nhận đối số `maxLag=50ms`, không đo độ mới từng key và không chặn tới khi replica bắt kịp. Nếu ứng dụng cần giới hạn stale, phải **tự triển khai và kiểm chứng chính sách** (routing fallback, version/offset fences, giám sát replica health).
+`READONLY` takes no `maxLag=50ms` parameter, does not measure per-key freshness, and never blocks until a replica catches up. If the app needs bounded staleness, you must **implement and verify your own policy** (routing fallback, version/offset fences, replica health checks).
 
-`INFO replication` có offset/lag hữu ích nhưng **không tự chứng minh** dữ liệu của một key vừa ghi đã hiện diện tại replica của request cụ thể.
+`INFO replication` reports offsets and lag, yet **never proves** a specific just-written key has already arrived on the replica serving a given request.
 
-## 11. Các mức độ nhất quán khi đọc Redis
+## 11. Consistency Levels for Redis Reads
 
-| Semantics | Diễn giải | Đọc replica READONLY mặc định? |
+| Semantics | Explanation | Default READONLY replica read? |
 | --- | --- | --- |
-| Eventual consistency | Sau khi hệ thống ổn định và replication bắt kịp, replica hội tụ về primary | Có, trong điều kiện bình thường |
-| Read-your-writes | Client vừa ghi X, đọc kế tiếp luôn thấy X | **Không bảo đảm** |
-| Monotonic reads | Đã thấy version 5, đọc sau không quay về version 4 | **Không bảo đảm** nếu đổi replica/failover |
-| Linearizability | Đọc sau khi write hoàn tất phản ánh thứ tự thời gian thực | **Không bảo đảm** |
-| Snapshot consistency đa key/shard | Nhiều key đại diện cùng một snapshot giao dịch | **Không bảo đảm** |
-| Durability sau failover | Write đã ACK chắc chắn còn trên primary mới | **Không bảo đảm** bởi replica read |
+| Eventual consistency | Once settled and caught up, replicas converge toward primary | Yes, under normal operation |
+| Read-your-writes | Client just wrote X, subsequent read always sees X | **Not guaranteed** |
+| Monotonic reads | After seeing version 5, subsequent reads never regress to version 4 | **Not guaranteed** across replica switches/failovers |
+| Linearizability | Reads after write completion reflect real-time order | **Not guaranteed** |
+| Multi-key/shard snapshot consistency | Multiple keys reflect one transactional snapshot | **Not guaranteed** |
+| Post-failover durability | ACKed writes definitely survive on the new primary | **Not guaranteed** by replica reads |
 
-### 11.1. Non-monotonic read do đổi replica
+### 11.1. Non-Monotonic Reads from Switching Replicas
 
 ```text
-T1: R1 đã nhận version 5.
-T2: Client đọc R1, nhận v5.
-T3: Load balancer chuyển cùng client sang R2, mới có v4.
-T4: Client đọc R2, nhận v4.
+T1: R1 already received version 5.
+T2: Client reads R1, gets v5.
+T3: Load balancer routes same client to R2, still at v4.
+T4: Client reads R2, gets v4.
 ```
 
-Ứng dụng từng thấy **v5 nhưng sau đó thấy v4**. Đây là rủi ro ngay cả khi cả hai node là replica khỏe theo quan sát cơ bản. Nếu giao diện/phân quyền không cho phép version giảm, cần stickiness + version guard/fallback phù hợp.
+The app saw **v5 and then regressed to v4**. This risk exists even when both nodes look like healthy replicas. If UIs or permissions cannot allow version regressions, use stickiness plus version guards/fallbacks.
 
-### 11.2. Đọc qua nhiều slot không là transaction
+### 11.2. Reading Across Multiple Slots Is Not a Transaction
 
-Lệnh đọc từ P1 và R2 ở hai shard khác nhau có thể phản ánh những thời điểm khác nhau. Redis Cluster không cho “READONLY toàn cụm tại timestamp T” chỉ bằng một command.
+Reading from P1 and R2 on two different shards reflects different points in time. Redis Cluster offers no "cluster-wide READONLY at timestamp T" command.
 
-## 12. Read-after-write: ví dụ quan trọng nhất
+## 12. Read-After-Write: The Most Important Example
 
-Một API thực hiện:
+An API performs:
 
 ```text
-PUT /products/101/price -> SET price=250 trên primary -> OK
+PUT /products/101/price -> SET price=250 on primary -> OK
 GET /products/101      -> READONLY replica -> 200
 ```
 
-Dưới góc nhìn người dùng, GET thứ hai trả **giá cũ** dù PUT trước đã trả thành công. Để bảo đảm read-your-writes ở một request/phiên người dùng, có thể áp dụng:
+To the user, the second GET returns the **old price** even though PUT succeeded. To preserve read-your-writes for a user request/session, consider:
 
-1. **Primary-only** cho lần đọc ngay sau ghi.
-2. **Sticky-to-primary** trong một thời gian/phiên được kiểm soát; không là bảo đảm tuyệt đối khi failover.
-3. **Minimum version/offset fence**: ghi version cùng value, kiểm tra replica có đạt ngưỡng; nếu chưa, fallback primary.
-4. Chỉ dùng replica cho dữ liệu mà stale được định nghĩa rõ và chấp nhận.
-5. Với quyết định nghiệp vụ critical, dùng source-of-truth/database có consistency đúng yêu cầu.
+1. **Primary-only** for reads immediately following a write.
+2. **Sticky-to-primary** for a bounded session/window; note this is not absolute across failovers.
+3. **Minimum version/offset fence**: store version alongside value, verify replica meets threshold; if not, fall back to primary.
+4. Use replicas only for data with explicitly acceptable staleness.
+5. For critical business decisions, use an authoritative database with required consistency.
 
-### 12.1. Primary-only không giải quyết mọi loại mất dữ liệu
+### 12.1. Primary-Only Does Not Prevent Every Kind of Data Loss
 
-Đọc primary hiện hành thường tránh replication lag giữa P và R trong tình huống bình thường. Nhưng nếu primary vừa failover sang replica cũ, acknowledged writes từ primary cũ **có thể đã mất**. Do đó “đọc primary” là một chiến lược mạnh hơn cho freshness thường ngày, **không phải cam kết ACID/durability tuyệt đối qua failover**.
+Reading the current primary avoids normal P-to-R replication lag. Yet if the primary just failed over to an older replica, ACKed writes from the old primary **may be gone**. Thus "read primary" improves everyday freshness, **not absolute ACID/durability across failovers**.
 
-### 12.2. Không dùng sleep(100ms) làm chứng minh
+### 12.2. Never Use sleep(100ms) as Proof
 
 ```java
 writer.set(key, "250");
@@ -409,175 +409,175 @@ Thread.sleep(100);
 String value = replica.get(key);
 ```
 
-Đây chỉ là một **delay theo kinh nghiệm**, có thể chạy đúng trong demo nhưng fail khi replica lag 500 ms hoặc network partition. Nếu business yêu cầu tính đúng, phải có điều kiện kiểm chứng, deadline và fallback.
+This is a **heuristic delay** that might pass in demos yet fail under 500 ms lag or network partitions. If business correctness demands freshness, use verifiable conditions, deadlines, and fallbacks.
 
-## 13. WAIT có biến replica READONLY thành đọc nhất quán không?
+## 13. Does WAIT Make READONLY Replicas Consistent?
 
-`WAIT numreplicas timeout` cho phép client đợi một số replica xác nhận đã xử lý replication stream tới vị trí của các write trước đó **trên cùng connection** tới primary.
+`WAIT numreplicas timeout` waits for a number of replicas to ACK processing of the replication stream up to prior writes **on the same connection** to the primary.
 
 ```redis
 SET product:{101}:price "250"
 WAIT 1 1000
 ```
 
-Nếu `WAIT 1 1000` trả `1`, ít nhất một replica đã ACK tới offset của write đó trong điều kiện theo dõi. Nhưng:
+If `WAIT 1 1000` returns `1`, at least one replica ACKed up to that write's offset. Still:
 
-- Cluster có thể có **nhiều replicas của cùng primary**.
-- Replica được client đọc **không nhất thiết** là replica đã ACK.
-- Replica có thể disconnect/failover sau ACK.
-- ACK replication không đồng nghĩa AOF đã fsync.
-- Client có thể route GET tới replica cũ hoặc shard đã đổi.
-- Kết quả `WAIT` < số yêu cầu không **rollback write** ở primary.
+- A primary may have **multiple replicas**.
+- The replica a client reads **might not** be the one that ACKed.
+- Replicas can disconnect or fail over after ACKing.
+- Replication ACK does not mean AOF fsync completed.
+- Clients might route GET to a lagging replica or changed shard.
+- `WAIT` returning fewer than requested **does not roll back the write** on the primary.
 
-Vì thế **`WAIT 1` không phải một read barrier chung cho mọi replica**.
+Therefore **`WAIT 1` is not a global read barrier for every replica**.
 
-### 13.1. WAIT phải cùng connection
+### 13.1. WAIT Must Share the Connection
 
 ```text
 Connection A: SET key v2
-Connection A: WAIT 1 1000        -> gắn với write của A.
+Connection A: WAIT 1 1000        -> bound to A's write.
 
-Connection B: WAIT 1 1000        -> KHÔNG tự gắn với write của A.
+Connection B: WAIT 1 1000        -> NOT automatically bound to A's write.
 ```
 
-Với pool, hãy đảm bảo cùng **physical connection đến đúng primary của slot** cho cả hai lệnh. Gọi một `WAIT` ngẫu nhiên qua Cluster client sau khi các writes đi tới nhiều primaries **không chứng minh tất cả shard đã ACK**.
+With pools, keep both commands on the **same physical connection to the slot's primary**. Calling a random `WAIT` through a Cluster client after writes went to multiple primaries **does not confirm all shards ACKed**.
 
-### 13.2. Để đọc một replica cụ thể theo version
+### 13.2. Version-Checked Reads on a Specific Replica
 
-Một chiến lược mạnh hơn cho một aggregate:
+A stronger per-aggregate strategy:
 
 ```text
-Primary SET value + version=42 trong cùng aggregate/slot.
-Client muốn GET trên R1.
-R1 trả version>=42? -> Có thể dùng theo contract phiên bản.
-R1 version<42? -> Fallback đọc primary hoặc trả "chưa đồng bộ".
+Primary SETs value + version=42 atomically in same aggregate/slot.
+Client wants to GET from R1.
+R1 returns version>=42? -> Safe to use per version contract.
+R1 version<42? -> Fall back to primary or return "not yet synced".
 ```
 
-Cần lưu version một cách **nguyên tử** với value nếu logic ứng dụng yêu cầu, kiểm soát key design/cùng slot, race và failover. Một timestamp do client tự phát sinh không bảo đảm thứ tự khi nhiều writer.
+Store the version **atomically** with the value when required by app logic, respecting key/slot design, races, and failovers. Client-generated timestamps do not guarantee ordering across concurrent writers.
 
-## 14. WAITAOF, persistence và hạn chế data-loss
+## 14. WAITAOF, Persistence, and Limiting Data Loss
 
-Redis 7.2+ có `WAITAOF numlocal numreplicas timeout` để chờ một số node fsync dữ liệu ghi vào AOF theo contract lệnh. Nó khác `WAIT` (ACK replication).
+Redis 7.2+ provides `WAITAOF numlocal numreplicas timeout` to wait for specified nodes to fsync writes to AOF per command contract. It differs from `WAIT` (replication ACK).
 
 ```redis
 WAITAOF 1 1 1000
 ```
 
-Điều kiện: AOF và version hỗ trợ trên những node cần đếm, cùng connection tới primary đã ghi, kiểm tra cả số local và replica fsync trả về.
+Requirements: AOF enabled and version support on counted nodes, same connection to the writing primary, checking both returned local and replica fsync counts.
 
-**WAITAOF không ép mỗi GET trên replica lập tức thấy bản mới.** Nó chủ yếu tăng mức xác nhận **durability** của những write trước đó. Đọc replica cần **freshness semantics** và routing riêng.
+**WAITAOF does not force every replica GET to immediately see the update.** It mainly raises write **durability** confirmation. Replica reads need separate **freshness semantics** and routing.
 
-### 14.1. Persistence không phải replication
+### 14.1. Persistence Is Not Replication
 
-- **RDB** lưu ảnh chụp theo thời điểm.
-- **AOF** ghi chuỗi thay đổi để phục hồi theo chính sách fsync.
-- **Replication** nhân bản trạng thái/luồng thay đổi giữa nodes.
-- **READONLY** chỉ thay quyền phục vụ lệnh đọc theo kết nối trên replica Cluster.
+- **RDB** saves point-in-time snapshots.
+- **AOF** logs write operations per fsync policy.
+- **Replication** streams state/changes across nodes.
+- **READONLY** only switches per-connection read permission on a Cluster replica.
 
-Bật cả AOF lẫn RDB không biến replica reads thành linearizable reads. Không nhầm durability, availability và consistency.
+Enabling both AOF and RDB never turns replica reads into linearizable reads. Never conflate durability, availability, and consistency.
 
-## 15. Trường hợp nào nên đọc primary, trường hợp nào đọc replica?
+## 15. When to Read Primary vs. When to Read Replica
 
-| Loại dữ liệu | Mức độ stale có thể chấp nhận | Đề xuất |
+| Data category | Acceptable staleness | Recommendation |
 | --- | --- | --- |
-| Catalog tĩnh, tên/miêu tả sản phẩm | Vài giây có thể được | Replica-preferred, có fallback/metric |
-| Danh mục khóa học ít cập nhật | Có thể chấp nhận stale có giới hạn | Replica nếu SLO cho phép |
-| Cấu hình feature flag an toàn | Tùy rủi ro khi bật/tắt | Primary hoặc replica có version fence |
-| Dashboard analytics tổng hợp | Có thể chấp nhận trễ | Replica, nêu thời điểm dữ liệu |
-| Search autocomplete cache | Thường stale chấp nhận được | Replica/read scaling |
-| Số lượng tồn kho tại thời điểm đặt hàng | Stale có thể oversell | Quyết định trừ tồn kho tại primary/DB transaction |
-| Session thu hồi, quyền truy cập | Stale có thể gây lỗ hổng bảo mật | Primary/source of truth, fail-closed |
-| Số dư, thanh toán, sổ cái | Stale không chấp nhận cho quyết định | Database transactional authoritative |
-| Lock ownership/lease | Stale gây ra hành vi sai | Không quyết định từ replica stale |
-| Counter hiển thị trên UI | Có thể chấp nhận lệch tạm thời | Replica theo yêu cầu sản phẩm |
-| Trạng thái job/queue quan trọng | Tùy yêu cầu at-least-once/ack | Dùng primary và idempotency |
+| Static catalog, product names/descriptions | A few seconds may be fine | Replica-preferred with fallback/metrics |
+| Infrequently updated course catalog | Bounded staleness tolerable | Replica if SLO allows |
+| Safe feature-flag configs | Depends on toggle risk | Primary or replica with version fence |
+| Aggregated analytics dashboards | Delay acceptable | Replica, display data timestamp |
+| Search autocomplete cache | Staleness usually fine | Replica/read scaling |
+| Stock counts at checkout | Staleness risks overselling | Decrement/verify on primary/DB transaction |
+| Revoked sessions, access permissions | Staleness causes security holes | Primary/source of truth, fail-closed |
+| Balances, payments, ledgers | No staleness tolerable for decisions | Authoritative transactional database |
+| Lock ownership/leases | Staleness breaks mutual exclusion | Never decide from stale replicas |
+| UI display counters | Temporary drift tolerable | Replica per product needs |
+| Critical job/queue state | Depends on at-least-once/ack rules | Prefer primary and idempotency |
 
-### 15.1. Phân tách endpoint
+### 15.1. Splitting Endpoints
 
-Một API có thể quy định:
+An API might specify:
 - `GET /catalog`: replica-preferred.
 - `PUT /catalog/item`: primary-only.
-- `GET /catalog/item?consistent=true`: primary-only hoặc có fence.
-- `POST /checkout`: dùng source-of-truth/transaction, không dựa vào số tồn kho stale ở replica.
+- `GET /catalog/item?consistent=true`: primary-only or fenced.
+- `POST /checkout`: authoritative store/transaction, never relying on stale replica inventory.
 
-Đây là **contract API**; client Redis không tự suy ra semantics từ HTTP method.
+This is an **API contract**; Redis clients cannot infer consistency semantics from HTTP verbs automatically.
 
-## 16. READONLY và replica-serve-stale-data khi mất liên kết
+## 16. READONLY and replica-serve-stale-data on Link Loss
 
-Một Redis replica có thể tạm mất liên kết tới primary. Tham số server `replica-serve-stale-data` ảnh hưởng hành vi có phục vụ dữ liệu cũ khi replication down hay không.
+A Redis replica can temporarily lose its link to its primary. Server parameter `replica-serve-stale-data` governs whether it serves stale data while replication is down.
 
 ```redis
 CONFIG GET replica-serve-stale-data
 CONFIG GET replica-read-only
 ```
 
-Nhưng khi hoạt động **trong Redis Cluster**, còn có các quy tắc cluster state/slot coverage/failover. Vì vậy không bảo đảm rằng chỉ cần `READONLY` thì replica **luôn trả GET** trong mọi trạng thái disconnected, `fail` hoặc `CLUSTERDOWN`.
+Yet inside **Redis Cluster**, cluster state/slot coverage/failover rules also apply. Therefore sending `READONLY` does **not guarantee a replica always answers GET** under every disconnected, `fail`, or `CLUSTERDOWN` state.
 
-### 16.1. Hai tầng kiểm tra độc lập
+### 16.1. Two Independent Check Layers
 
-1. **Replica readiness:** liên kết master còn tốt? đang full sync? data age?
-2. **Cluster routing/health:** node còn tin mình phục vụ slot đó? cluster state có cho phép xử lý lệnh? slot đã migrate chưa?
+1. **Replica readiness:** is master link up? full sync running? data age?
+2. **Cluster routing/health:** does the node still believe it serves that slot? does cluster state allow commands? did the slot migrate?
 
-Một node có RAM chứa giá trị cũ nhưng không còn phù hợp role/slot state có thể trả redirect hoặc lỗi. Đừng dùng `READONLY` như “cách vượt qua trạng thái Cluster down”.
+A node holding stale values in RAM may still return redirects or errors if its role/slot state disagrees. Never treat `READONLY` as a way to "bypass Cluster down."
 
-### 16.2. Khi nào chấp nhận stale dù link down?
+### 16.2. When Serving Stale Despite Link Loss Is Acceptable
 
-Một số hệ thống content read-only có thể chấp nhận dữ liệu cũ tạm thời trong tình huống lỗi. Nếu lựa chọn này, phải có:
-- Thời gian stale tối đa theo contract.
-- Telemetry về thời điểm đồng bộ gần nhất.
-- Phân biệt lỗi hệ thống với dữ liệu không còn tồn tại.
-- Chính sách tránh phục vụ stale auth/payment/permissions.
-- Cấu hình Cluster và Redis version đã test trước khi triển khai.
+Some read-only content systems tolerate brief stale data during outages. If chosen, enforce:
+- Maximum staleness window per contract.
+- Telemetry on last-sync age.
+- Clear distinction between system error and deleted data.
+- Safeguards preventing stale auth/payment/permission reads.
+- Tested Cluster config and Redis version behavior beforehand.
 
-## 17. Redis Cluster failover thay đổi cả role và slot routing
+## 17. Redis Cluster Failover Changes Both Roles and Slot Routing
 
-Khi primary lỗi, Redis Cluster có thể promote một replica (nếu điều kiện majority/failover đáp ứng), sau đó phần còn lại cập nhật slot map.
+When a primary fails, Redis Cluster promotes a replica (if majority/election rules pass) and peers update slot maps.
 
 ```text
-Trước:
-P1 sở hữu slot S; R1 theo P1; client đọc R1 bằng READONLY.
+Before:
+P1 owns slot S; R1 follows P1; client reads R1 via READONLY.
 
-Sau failover:
-R1 có thể thành primary mới sở hữu slot S.
-P1 cũ có thể quay lại làm replica.
-Replica khác có thể được tái cấu hình.
+After failover:
+R1 becomes the new primary owning slot S.
+Old P1 may rejoin as a replica.
+Other replicas may reconfigure.
 ```
 
-Lúc đó:
-- Một connection từng vào R1 với READONLY không còn đồng nghĩa “đang đọc replica”.
-- Một connection đang ở P1 cũ có thể nhận redirect/READONLY errors.
-- Node ID/role và slot map thay đổi; địa chỉ cũ không thể giữ vĩnh viễn.
-- Một write đã ACK trên P1 nhưng chưa tới R1 **có thể mất** khi R1 thành primary.
+Then:
+- An existing `READONLY` connection to R1 no longer means "reading from a replica."
+- Connections to old P1 may get redirects/READONLY errors.
+- Node IDs/roles and slot maps shift; old addresses cannot stay pinned.
+- Writes ACKed by P1 not yet shipped to R1 **can be lost** when R1 promotes.
 
-### 17.1. Đừng chỉ kiểm tra địa chỉ IP
+### 17.1. Never Inspect Only IP Addresses
 
-Topology cần theo dõi **node ID, role, master ID và slot ownership**. Một host/cổng thường không phải định nghĩa duy nhất của vai trò sau promotion. CLUSTER SHARDS/ROLE/INFO giúp xác nhận role đúng.
+Topology must track **node ID, role, master ID, and slot ownership**. One host/port does not define a permanent role after promotion. `CLUSTER SHARDS`/`ROLE`/`INFO` confirm real roles.
 
-### 17.2. Khi failover, chọn an toàn trước load balancing
+### 17.2. Choose Safety Over Load Balancing During Failover
 
-Trong khoảng failover/topology churn, ứng dụng có thể tạm **ưu tiên primary-only read** hoặc fail-closed trên các API nhạy cảm đến khi có cluster topology mới. Không buộc đọc tiếp replica stale chỉ để duy trì con số QPS.
+During failover/topology churn, applications can temporarily **prefer primary-only reads** or fail closed on sensitive endpoints until new topology settles. Never force stale replica reads just to keep QPS charts flat.
 
-## 18. Redis Cluster resharding và tình trạng “replica cũ”
+## 18. Redis Cluster Resharding and "Stale Replicas"
 
-Khi operator chuyển hash slot từ primary P1 sang P2, các key và quyền sở hữu slot biến động. Một replica của P1 có thể từng phục vụ key đó, nhưng sau khi slot chuyển sang P2, client đọc R1 bằng READONLY **không nên tiếp tục coi R1 là nguồn hợp lệ**.
+When an operator moves hash slots from primary P1 to P2, keys and slot ownership shift. A replica of P1 used to serve those keys, yet once the slot moves to P2, clients reading R1 via READONLY **must stop treating R1 as valid**.
 
-Quy trình client cluster-aware cần:
-1. Xử lý `MOVED` hoặc `ASK`.
-2. Cập nhật topology khi cần.
-3. Xác định primary P2 mới và danh sách replicas P2.
-4. Cấu hình READONLY trên connection đến replica được chọn.
-5. Kiểm tra điều kiện freshness phù hợp.
-6. Không retry vô hạn qua các node đã chuyển slot.
+Cluster-aware clients must:
+1. Handle `MOVED` or `ASK`.
+2. Refresh topology when needed.
+3. Identify new primary P2 and P2's replicas.
+4. Set READONLY on connections to the selected new replica.
+5. Check appropriate freshness conditions.
+6. Avoid infinite retries to nodes that lost the slot.
 
-### 18.1. Multi-key trong resharding
+### 18.1. Multi-Key During Resharding
 
-Một lệnh multi-key cùng slot trên lý thuyết vẫn có thể gặp `TRYAGAIN` khi các key của nó đang nằm xen giữa source/destination trong migration. `READONLY` không bảo đảm các lệnh multi-key sẽ thành công và không tạo snapshot consistency cross-shard.
+A same-slot multi-key command can still encounter `TRYAGAIN` while its keys sit split across source and destination mid-migration. `READONLY` neither guarantees multi-key success nor provides cross-shard snapshot consistency.
 
-## 19. Java Jedis: dùng RedisClusterClient cho định tuyến chính
+## 19. Java Jedis: Using RedisClusterClient for Core Routing
 
-Tài liệu Jedis hiện đại có `RedisClusterClient` dành cho Redis Cluster; đây là lựa chọn cơ bản tốt hơn việc tự hash slot và theo `MOVED` bằng một connection đứng yên.
+Modern Jedis includes `RedisClusterClient` for Redis Cluster; this is a far better baseline than computing slots manually and chasing `MOVED` on a static connection.
 
-Ví dụ Java với API Jedis mới:
+Java example using modern Jedis API:
 
 ```java
 import java.util.Set;
@@ -592,24 +592,24 @@ public final class ClusterPrimaryExample {
                 new HostAndPort("127.0.0.1", 7002)
         );
 
-        // Dùng Redis Cluster LAB; production cần TLS, ACL, timeout,
-        // host mapping và secret lấy từ cấu hình bảo mật.
+        // Use a LAB Redis Cluster; production needs TLS, ACLs, timeouts,
+        // host mapping, and secrets loaded from secure config.
         try (RedisClusterClient cluster = RedisClusterClient.create(seeds)) {
             String key = "lab:cluster:009:{sku17}:price";
-            cluster.set(key, "250");           // Route tới primary slot.
+            cluster.set(key, "250");           // Routes to slot's primary.
             System.out.println(cluster.get(key));
         }
     }
 }
 ```
 
-**Mục đích:** minh họa *cluster-aware routing*. Đoạn code này **không chứng minh đã đọc replica**; gọi `cluster.get` theo cấu hình mặc định thường đi qua primary routing. Phải cấu hình chính sách replica reads phù hợp client/version và xác minh thực tế node xử lý.
+**Purpose:** demonstrates *cluster-aware routing*. This code **does not prove replica reads happened**; calling `cluster.get` with default settings normally routes to primaries. You must configure replica read routing policies per client/version and verify which node actually serves reads.
 
-### 19.1. Builder READONLY không tự đồng nghĩa replica load balancing
+### 19.1. Builder READONLY Flag Does Not Automatically Equal Replica Load Balancing
 
-Jedis cung cấp cấu hình `DefaultJedisClientConfig.Builder.readOnlyForRedisClusterReplicas()` trong các phiên bản hiện hành. Flag đó điều khiển việc gửi lệnh `READONLY` khi tạo connection tới Redis Cluster replica.
+Jedis provides `DefaultJedisClientConfig.Builder.readOnlyForRedisClusterReplicas()` in current releases. That flag controls sending `READONLY` when opening connections to Redis Cluster replicas.
 
-**Điểm then chốt:** bật mode READONLY trên connection là **điều kiện kỹ thuật**, nhưng việc chọn replica, phân phối read và phân loại command vẫn thuộc **routing policy/client API**. Không suy ra cứ bật flag là mọi lần `get` từ `RedisClusterClient` tự chuyển tới một replica thay vì primary.
+**Crucial point:** enabling READONLY on connections is a **technical prerequisite**, while choosing replicas, load-balancing reads, and classifying commands belong to the **routing policy/client API**. Never assume setting that flag automatically sends every `RedisClusterClient.get` to a replica instead of a primary.
 
 ```java
 import redis.clients.jedis.DefaultJedisClientConfig;
@@ -618,46 +618,46 @@ var config = DefaultJedisClientConfig.builder()
         .readOnlyForRedisClusterReplicas()
         .build();
 
-// Truyền cấu hình vào RedisClusterClient builder theo đúng
-// phiên bản Jedis và chính sách replica routing được sử dụng.
-// Chỉ đoạn config không tự tạo routing readReplica cho mọi lệnh.
+// Pass config into the RedisClusterClient builder per your exact
+// Jedis version and chosen replica routing policy.
+// Config alone does not configure replica read routing for commands.
 ```
 
-Cần kiểm tra đúng dependency/client API (Jedis 7.2+ có `RedisClusterClient`; các API cũ dùng `JedisCluster`) và test với `MONITOR` trên Redis lab hoặc metrics theo node để xác định reads thật sự được xử lý ở replica.
+Check your exact dependency/client API (Jedis 7.2+ offers `RedisClusterClient`; older APIs use `JedisCluster`) and verify with `MONITOR` in a Redis lab or per-node metrics to prove reads actually hit replicas.
 
-### 19.2. Khi cần đọc một replica cụ thể
+### 19.2. When Needing to Read a Specific Replica
 
-Trong **lab** có thể dùng CLI direct connection và `READONLY` (mục 25), hoặc Jedis connection thấp hơn theo API chính xác của bản thư viện. Với production:
-- Ưu tiên thư viện có cơ chế chọn replica dựa trên topology.
-- Không tự gắn cố định `host:7003` khi resharding/failover có thể đổi role.
-- Tách **read policy** khỏi **write policy**.
-- Ghi nhận fallback primary và stale threshold.
-- Test reconnect/connection pooling vì READONLY flag thuộc từng physical connection.
+In a **lab** you can use direct CLI connections and `READONLY` (section 25), or lower-level Jedis connections per your library API. In production:
+- Prefer libraries with topology-driven replica selection.
+- Never pin `host:7003` statically when resharding/failover can flip roles.
+- Separate **read policies** from **write policies**.
+- Define primary fallbacks and staleness thresholds.
+- Test reconnects and pooling because the READONLY flag lives per physical connection.
 
-### 19.3. Connection pool và mode leakage
+### 19.3. Connection Pools and Mode Leakage
 
-Nếu ứng dụng dùng một pool chung:
-- Request A bật READONLY trên connection C.
-- Trả C về pool.
-- Request B mượn C để thực hiện thao tác ghi hoặc đọc mạnh.
+If an application shares one pool:
+- Request A turns READONLY on for connection C.
+- Returns C to the pool.
+- Request B borrows C for a write or strongly fresh read.
 
-B không nên giả định C đang ở default routing mode. Dù thư viện có thể kiểm soát mode, thiết kế tốt vẫn phân tách rõ pool/strategy theo loại request hoặc reset state qua `READWRITE` khi phù hợp. Quan trọng hơn, **không** dùng `READWRITE` như cách biến replica thành nơi ghi.
+B must never assume C sits in default routing mode. Even when libraries track state, good design cleanly separates pools/strategies by request type or resets state via `READWRITE` where appropriate. More importantly, **never** use `READWRITE` thinking it makes a replica writable.
 
-## 20. Các chiến lược chọn node đọc trong client
+## 20. Client Read-Node Selection Strategies
 
-| Strategy | Định tuyến đọc | Lợi ích | Rủi ro |
+| Strategy | Read routing | Benefit | Risk |
 | --- | --- | --- | --- |
-| Primary-only | Luôn tới primary slot | Freshness tốt hơn dưới replication bình thường | Tải read trên primary |
-| Replica-only | Chọn replica cùng shard | Scale reads | Stale, unavailable khi replica lỗi |
-| Replica-preferred | Ưu tiên replica khỏe, fallback primary | Phân tán tải + khả dụng | Fallback cần policy, có thể non-monotonic |
-| Primary-preferred | Dùng primary mặc định, replica khi cần | Kiểm soát stale tốt hơn | Khó đo khi nào dùng replica |
-| Latency-based | Chọn node RTT thấp | Tối ưu độ trễ mạng | RTT thấp không nói lên data freshness |
-| Lag-aware | Chỉ đọc replica có lag trong ngưỡng | Giảm stale so với random | Lag metric chưa phải per-key guarantee |
-| Session-affinity | Ghim read theo replica/primary cho một session | Giảm non-monotonic trong trường hợp ổn định | Failover/lag vẫn phá guarantee |
+| Primary-only | Always to slot's primary | Best freshness under normal replication | Primary bears all read load |
+| Replica-only | Picks same-shard replica | Scales reads | Stale reads, unavailable if replicas die |
+| Replica-preferred | Prefers healthy replica, falls back to primary | Spreads load + preserves availability | Fallback needs policy, may be non-monotonic |
+| Primary-preferred | Primary default, replica when needed | Better staleness control | Harder to measure replica usage |
+| Latency-based | Picks lowest-RTT node | Optimizes network latency | Low RTT says nothing about data freshness |
+| Lag-aware | Reads replicas within lag cap | Less staleness than random | Lag metric is not a per-key guarantee |
+| Session-affinity | Pins reads to a replica/primary per session | Cuts non-monotonic reads in steady state | Failover/lag still breaks guarantees |
 
-### 20.1. Replica-preferred cần fallback hợp lý
+### 20.1. Replica-Preferred Needs Sensible Fallback
 
-Một quyết định có thể là:
+Decision logic example:
 
 ```text
 if request.requireStrongFreshness:
@@ -679,122 +679,122 @@ catch network error:
     fallbackPrimaryWithinBudget()
 ```
 
-Đây là **pseudocode**, không phải SDK Jedis API. Chính sách này cung cấp **best effort freshness**; nếu cần chứng minh read-your-writes, bổ sung version/offset fence hoặc đọc primary/source of truth.
+This is **pseudocode**, not Jedis SDK API. It offers **best-effort freshness**; if read-your-writes must be proven, add version/offset fences or read the primary/source of truth.
 
-### 20.2. Fallback làm thay đổi phân bố traffic
+### 20.2. Fallback Can Shift Traffic Dramatically
 
-Khi nhiều replica chậm/đứt link, mọi request fallback primary có thể tạo **thundering herd** làm primary quá tải đúng lúc hệ thống đang sự cố. Áp circuit breaker, concurrency limits, backoff, caching và load shedding theo mục tiêu SLO.
+When replicas lag or lose links simultaneously, all requests falling back to primaries can unleash a **thundering herd**, overloading primaries right during an incident. Apply circuit breakers, concurrency limits, backoff, caching, and load shedding per SLOs.
 
-## 21. Phân biệt Cluster replica reads với CLIENT TRACKING
+## 21. Cluster Replica Reads vs. CLIENT TRACKING
 
-Hai cách tối ưu đọc:
+Two read-optimization approaches:
 
-| Thuộc tính | Redis Cluster replica read | Client-side caching / `CLIENT TRACKING` |
+| Property | Redis Cluster replica reads | Client-side caching / `CLIENT TRACKING` |
 | --- | --- | --- |
-| Giá trị được lấy từ | Replica Redis qua network | RAM process Java khi cache hit |
-| Mục tiêu | Phân phối QPS giữa primary–replica | Loại network RTT tới Redis |
-| Dữ liệu stale? | Có thể do async replication | Có thể do invalidation trễ/mất |
-| Cơ chế bật | `READONLY` và routing policy | `CLIENT TRACKING`/RESP3 push và cache library |
-| Cần thêm RAM ở đâu | Redis replica nodes | JVM/app instance |
-| Consistency của multi-key | Không tạo snapshot chung | Không tạo snapshot chung |
-| Failover xử lý | Refresh cluster topology, replica mapping | Flush/re-register cache tracking |
-| Thay thế primary authoritative reads? | Không cho yêu cầu strict | Không cho yêu cầu strict |
+| Value fetched from | Redis replica over network | Java process RAM on cache hit |
+| Goal | Spread QPS across primary–replicas | Eliminate network RTT to Redis |
+| Stale data? | Possible due to async replication | Possible due to delayed/lost invalidations |
+| Activation mechanism | `READONLY` and routing policy | `CLIENT TRACKING`/RESP3 push + cache library |
+| Extra RAM spent where | Redis replica nodes | JVM/app instances |
+| Multi-key consistency | No shared snapshot | No shared snapshot |
+| Failover handling | Refresh cluster topology, replica map | Flush/re-register cache tracking |
+| Replaces authoritative primary reads? | Not for strict consistency needs | Not for strict consistency needs |
 
-Không nhầm `READONLY` (một lệnh Cluster) với `CLIENT TRACKING ON` (thông báo invalidation). Cả hai cùng có thể tăng performance cho workload read-heavy nhưng có rủi ro khác nhau.
+Never confuse `READONLY` (a Cluster command) with `CLIENT TRACKING ON` (invalidation notifications). Both speed up read-heavy workloads with distinct risks.
 
-## 22. Observability: đo lag, route và stale thật sự
+## 22. Observability: Measuring Real Lag, Routing, and Staleness
 
-Chỉ số nên theo dõi:
+Metrics to track:
 
-| Metric | Đo ở đâu? | Cách dùng |
+| Metric | Measured where? | Purpose |
 | --- | --- | --- |
-| Primary/replica roles | `CLUSTER SHARDS`, `CLUSTER NODES`, `ROLE` | Biết ai sở hữu slot, ai là replica |
-| `master_link_status` | `INFO replication` trên replica | Link tới primary up/down |
-| `master_sync_in_progress` | `INFO replication` trên replica | Full sync có đang chạy? |
-| `master_repl_offset` | `INFO replication` trên primary | Mốc luồng thay đổi của primary |
-| `slaveN.offset` / `lag` | `INFO replication` trên primary | Ước lượng replication gap |
-| Replica `slave_repl_offset` | `INFO replication` trên replica | Offset replica đã xử lý |
-| Request route: primary vs replica | Client instrumentation | Có thực sự phân tải không? |
-| Replica stale samples / version gap | Application versioned reads | Đo data freshness theo nghiệp vụ |
-| `MOVED`/`ASK`/`TRYAGAIN` count | Client metrics | Topology churn/resharding |
-| p50/p95/p99 GET latency per target | Tracing/JVM metrics | Hiệu năng thực tế |
-| CPU/network/ops per node | Redis exporter | Read distribution và áp lực |
-| Pool used/wait/reconnect | Jedis metrics | Saturation/connection churn |
-| Failover/slot migration count | Cluster events/logs | Nguy cơ đọc từ node cũ |
-| `WAIT`/`WAITAOF` shortfalls | API metrics | Mức bảo vệ write chưa đạt |
+| Primary/replica roles | `CLUSTER SHARDS`, `CLUSTER NODES`, `ROLE` | Know who owns slots and who replicates |
+| `master_link_status` | `INFO replication` on replica | Primary link up/down |
+| `master_sync_in_progress` | `INFO replication` on replica | Is full sync running? |
+| `master_repl_offset` | `INFO replication` on primary | Primary change-stream position |
+| `slaveN.offset` / `lag` | `INFO replication` on primary | Estimate replication gap |
+| Replica `slave_repl_offset` | `INFO replication` on replica | Offset processed by replica |
+| Route split: primary vs. replica | Client instrumentation | Confirm load is actually offloaded |
+| Replica stale samples / version gap | App versioned reads | Measure business data freshness |
+| `MOVED`/`ASK`/`TRYAGAIN` counts | Client metrics | Topology churn/resharding |
+| Per-target GET p50/p95/p99 | Tracing/JVM metrics | Real latency |
+| Per-node CPU/network/ops | Redis exporter | Read spread and pressure |
+| Pool used/wait/reconnects | Jedis metrics | Saturation/connection churn |
+| Failover/slot migration counts | Cluster events/logs | Risk of reading stale nodes |
+| `WAIT`/`WAITAOF` shortfalls | API metrics | Unmet write-safety confirmations |
 
-### 22.1. Offset phải cùng replication history
+### 22.1. Offsets Must Share Replication History
 
-Chênh giữa primary offset và replica offset chỉ có ý nghĩa khi chúng cùng replication ID/history. Sau failover/PSYNC, phải xác minh `master_replid` và topology; không trừ hai số từ hai shard rồi kết luận replica chậm N commands.
+Subtracting primary and replica offsets only makes sense when they share replication ID/history. After failover/PSYNC, check `master_replid` and topology; never subtract numbers across two shards and claim a replica lags by N commands.
 
-### 22.2. Lag=0 chưa bảo đảm fresh
+### 22.2. lag=0 Does Not Guarantee Freshness
 
-Một field `lag=0` thường phản ánh tuổi ACK gần nhất tính bằng giây, không nói rằng **lệnh SET vừa diễn ra 3 milliseconds trước đã tới replica**. Nếu cần xác minh một write, dùng barrier/version/route theo chính sách thay vì tin “lag 0”.
+A `lag=0` field usually reflects the age of the last ACK in seconds, never proving **a SET issued 3 milliseconds ago has reached the replica**. To verify a write, use barriers/versions/primary routing per policy rather than trusting "lag 0."
 
-### 22.3. Benchmark với số liệu nguồn và đích
+### 22.3. Benchmark Both Source and Destination
 
-Khi bật replica reads, đo:
-- Tổng QPS GET trên primary trước/sau.
-- Tổng QPS GET trên từng replica trước/sau.
-- p95/p99 latency và error rate.
-- Cỡ dữ liệu, hot-key skew và GC.
-- Replication lag tăng hay giảm khi replica vừa phục vụ read vừa áp dụng writes.
-- Mức stale thực tế theo request/business version, không chỉ synthetic load.
+When enabling replica reads, measure:
+- Total GET QPS on primaries before/after.
+- Total GET QPS on each replica before/after.
+- p95/p99 latency and error rates.
+- Data sizes, hot-key skew, and GC.
+- Whether replication lag grows when replicas simultaneously serve reads and apply writes.
+- Observed staleness by request/business version, not just synthetic load.
 
-## 23. Security, ACL và dữ liệu nhạy cảm
+## 23. Security, ACLs, and Sensitive Data
 
-`READONLY` không thay thế authorization:
+`READONLY` never replaces authorization:
 
-- TLS cho connection Java→Redis trên mạng không tin cậy.
-- ACL giới hạn command và key patterns theo tenant/service.
-- Không expose replica trực tiếp ra Internet chỉ vì “read-only”.
-- Không dùng read replica stale cho quyết định revoke token/quyền truy cập trừ khi policy cho phép.
-- Không đặt dữ liệu nhạy cảm trong key names/log.
-- Không cho người dùng tùy ý chọn host/port Redis replica trong API.
-- Không dùng `CONFIG SET replica-read-only no` để “sửa” một lỗi routing.
-- Không mở quyền toàn hệ thống để ép `READONLY` trên dịch vụ managed.
+- TLS for Java→Redis connections on untrusted networks.
+- ACLs restricting commands and key patterns per tenant/service.
+- Never expose replicas directly to the Internet just because they are "read-only."
+- Never use stale replica reads for token revocation or access-grant checks unless policy permits.
+- Never place sensitive data inside key names or logs.
+- Never let end users supply arbitrary Redis replica host/port values in APIs.
+- Never set `CONFIG SET replica-read-only no` to "fix" routing errors.
+- Never open global admin permissions just to force `READONLY` on managed services.
 
-### 23.1. Giới hạn Redis Cloud / Redis Software
+### 23.1. Redis Cloud / Redis Software Limitations
 
-Theo bảng compatibility trong tài liệu Redis hiện hành, **lệnh Cluster `READONLY` và `READWRITE` không được hỗ trợ trực tiếp trong các deployment Redis Cloud/Redis Software tiêu chuẩn và Active-Active**. Đây là khác biệt sản phẩm quan trọng với Redis Open Source Cluster tự quản lý.
+Per current Redis compatibility documentation, **Cluster `READONLY` and `READWRITE` commands are not directly supported in standard Redis Cloud/Redis Software and Active-Active deployments**. This is a key product difference from self-managed Redis Open Source Cluster.
 
-Nếu dùng một dịch vụ managed:
-- Xem cơ chế read endpoint/replica reads do nhà cung cấp tài liệu hóa.
-- Không dựa vào `redis-cli READONLY` của Redis Open Source để đoán compatibility.
-- Kiểm tra API, routing, consistency và topology từ provider.
-- Không tự phá proxy/ACL để gửi lệnh bị chặn.
+If using a managed service:
+- Review the provider's documented read endpoint / replica-read mechanism.
+- Never rely on Redis Open Source `redis-cli READONLY` to assume compatibility.
+- Verify provider APIs, routing, consistency, and topology.
+- Never try bypassing proxies/ACLs to send blocked commands.
 
-**Tài liệu bài học về `READONLY` áp dụng trực tiếp cho Redis Open Source Cluster** (hoặc hệ tương thích đã được kiểm chứng), không mặc định cho mọi sản phẩm có chữ Redis.
+**This lesson's `READONLY` material applies directly to Redis Open Source Cluster** (or verified compatible systems), not automatically to every product bearing the Redis name.
 
-## 24. Các lỗi thực tế và hướng xử lý
+## 24. Real-World Errors and Remediation
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng giải quyết |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Replica trả `MOVED` cho `GET` | Chưa bật READONLY trên connection đó | Bật READONLY đúng connection nếu dùng replica reads |
-| Đã READONLY vẫn MOVED | Key thuộc slot/shard khác hoặc đã reshard | Update slot map và chọn replica của primary mới |
-| `ASK` trong resharding | Slot migrating/importing | ASKING trên connection đích + command, không thay slot map vĩnh viễn |
-| `TRYAGAIN` | Key đang di chuyển/chia trạng thái | Retry bounded/backoff, kiểm tra reshard |
-| `CROSSSLOT` | Multi-key khác hash slots | Hash tag đúng aggregate hoặc tách request |
-| `READONLY You can't write...` | Write nhầm replica hoặc role vừa đổi | Gửi write tới primary, refresh topology |
-| `CLUSTERDOWN` | Cluster state/coverage chưa sẵn sàng | Kiểm tra slot/node/quorum, không bypass mù |
-| Replica GET cũ ngay sau SET | Replication bất đồng bộ | Primary read/fence/version hoặc chấp nhận stale |
-| Kết quả GET giảm version | Chuyển R1 đã mới sang R2 cũ | Session fence, chọn primary hoặc lag-aware |
-| `GET` stale kéo dài | Link down, sync/backlog/CPU | `INFO replication`, ưu tiên primary nếu policy |
-| Failover mất acknowledged write | Primary cũ ACK trước replica promoted | RPO, persistence, idempotency/DB |
-| Java đọc vẫn toàn primary dù đã bật READONLY | Client chưa chọn replica, chỉ bật connection flag | Xác minh routing policy, metrics node |
-| Client giữ READONLY mode sai sau pool reuse | State per connection không quản lý | Chọn pool phù hợp/reset READWRITE/recreate |
-| Managed Redis báo unknown/unsupported | Product không hỗ trợ READONLY | Dùng chính sách provider |
-| CPU replica cao gây thêm lag | Read traffic vượt khả năng replica | Rate limit, thêm capacity, primary fallback có kiểm soát |
-| Fallback primary gây spike tải | Replica down đồng loạt | Circuit breaker và load shedding |
-| Dữ liệu quyền truy cập stale | Dùng replica cho auth critical | Primary/source-of-truth hoặc fail-closed |
+| Replica returns `MOVED` on `GET` | READONLY not enabled on that connection | Enable READONLY on that connection if using replica reads |
+| Still `MOVED` after READONLY | Key in another shard/slot or resharded | Update slot map and pick new primary's replica |
+| `ASK` during resharding | Slot migrating/importing | Send ASKING on target connection + command, keep slot map |
+| `TRYAGAIN` | Key mid-transfer/split state | Bounded retry/backoff, inspect reshard |
+| `CROSSSLOT` | Multi-key keys in different hash slots | Tag by aggregate or split requests |
+| `READONLY You can't write...` | Write hit replica or role changed | Send write to primary, refresh topology |
+| `CLUSTERDOWN` | Cluster state/coverage unready | Check slots/nodes/quorum; never bypass blindly |
+| Stale replica GET right after SET | Async replication | Primary read/version fence or accept staleness |
+| GET result version went backward | Routed from fresher R1 to staler R2 | Session fence, primary read, or lag-aware routing |
+| Prolonged stale `GET` | Link down, sync/backlog/CPU pressure | `INFO replication`, fail back to primary per policy |
+| Failover lost ACKed write | Old primary ACKed before promoted replica got it | RPO, persistence, idempotency/DB |
+| Java still hits primaries despite READONLY | Client flag set without replica routing policy | Verify routing policy and node metrics |
+| Client retains READONLY across pool reuse | Per-connection state unmanaged | Separate pools/reset READWRITE/recreate |
+| Managed Redis reports unknown/unsupported | Product lacks READONLY support | Use provider's mechanism |
+| High replica CPU worsens lag | Read traffic exceeds replica capacity | Rate limit, scale capacity, controlled primary fallback |
+| Primary fallback triggers load spike | Replicas dropped together | Circuit breakers and load shedding |
+| Stale permission/auth data | Using replicas for critical auth | Primary/source of truth or fail-closed |
 
-## 25. Thực hành an toàn: xác minh READONLY trên Cluster lab
+## 25. Safe Practice: Verifying READONLY on a Cluster Lab
 
-**Điều kiện:** Redis Open Source Cluster **riêng cho học tập**, có ít nhất một primary và replica phù hợp; người học được phép ghi key tiền tố `lab:cluster:009:`. Ví dụ thường dùng các cổng `7000–7005` cho sáu node; **đây chỉ là minh họa**. Không tắt node, không `CLUSTER FAILOVER`, không `CLUSTER ADDSLOTS`, không reshard trên production.
+**Prerequisites:** an **isolated learning** Redis Open Source Cluster with at least one primary and matching replica; learner may write keys prefixed `lab:cluster:009:`. Ports `7000–7005` for six nodes are common **illustrative examples**. Never kill nodes, run `CLUSTER FAILOVER`, `CLUSTER ADDSLOTS`, or reshard production.
 
-### 25.1. Quan sát topology
+### 25.1. Inspect Topology
 
-Trên một node Cluster lab:
+On a Cluster lab node:
 
 ```bash
 redis-cli -h 127.0.0.1 -p 7000 CLUSTER INFO
@@ -802,288 +802,288 @@ redis-cli -h 127.0.0.1 -p 7000 CLUSTER SHARDS
 redis-cli -h 127.0.0.1 -p 7000 CLUSTER NODES
 ```
 
-Nếu Redis version trước 7.0 chưa hỗ trợ `CLUSTER SHARDS`, dùng:
+If Redis is older than 7.0 without `CLUSTER SHARDS`, run:
 
 ```bash
 redis-cli -h 127.0.0.1 -p 7000 CLUSTER SLOTS
 ```
 
-Lấy node **primary P** sở hữu slot của key demo và node **replica R đi theo P**. Đừng giả định cổng `7003` luôn là replica của `7000`; topology sau failover có thể khác.
+Identify the **primary P** owning the demo key's slot and the **replica R following P**. Never assume port `7003` is always `7000`'s replica; post-failover topology can differ.
 
-### 25.2. Tạo key demo qua cluster-aware CLI
+### 25.2. Create a Demo Key via Cluster-Aware CLI
 
 ```bash
 redis-cli -c -h 127.0.0.1 -p 7000 SET 'lab:cluster:009:{sku17}:price' 200
 redis-cli -h 127.0.0.1 -p 7000 CLUSTER KEYSLOT 'lab:cluster:009:{sku17}:price'
 ```
 
-`-c` theo redirect giúp write đi tới primary tương ứng. Kết quả `CLUSTER KEYSLOT` là số nguyên 0..16383, dùng số này đối chiếu `CLUSTER SHARDS` để tìm R chính xác.
+`-c` follows redirects so writes reach the right primary. `CLUSTER KEYSLOT` returns an integer 0..16383; cross-reference it with `CLUSTER SHARDS` to locate exact replica R.
 
-### 25.3. Quan sát replica mặc định trả MOVED
+### 25.3. Observe Replica Returning MOVED by Default
 
-Mở terminal nối **trực tiếp** tới R (thay địa chỉ/cổng từ bước 25.1):
+Open a terminal connected **directly** to R (substitute host/port from step 25.1):
 
 ```bash
 redis-cli -h <REPLICA_HOST> -p <REPLICA_PORT>
 ```
 
-Trong terminal đó, **trước khi bật READONLY**:
+In that terminal, **before enabling READONLY**:
 
 ```redis
 ROLE
 GET lab:cluster:009:{sku17}:price
 ```
 
-Nếu R thật sự là replica của primary chứa key, lệnh GET thường trả `MOVED <slot> <primary>`. Nếu CLI tự theo redirect, hãy đảm bảo bạn **không** dùng flag `-c` cho thí nghiệm này.
+If R truly replicates the primary holding that key, GET returns `MOVED <slot> <primary>`. If CLI auto-follows redirects, confirm you **omitted `-c`** for this experiment.
 
-### 25.4. Bật READONLY trên chính terminal R
+### 25.4. Enable READONLY on That Exact R Terminal
 
 ```redis
 READONLY
 GET lab:cluster:009:{sku17}:price
 ```
 
-Kỳ vọng `READONLY` trả `OK`; `GET` có thể trả `200` từ replica nếu R đã áp dụng write. Nếu replica chưa sync, kết quả có thể khác; hãy kiểm tra `INFO replication` và node role.
+Expect `READONLY` to return `OK`; `GET` returns `200` from the replica once R applied the write. If R hasn't synced yet, output differs; check `INFO replication` and node role.
 
-**Không** coi đây là phép đo mạnh rằng R sẽ có mọi write ngay tức thì.
+**Do not** treat this as proof that R immediately holds every write.
 
-### 25.5. Thay đổi giá từ terminal primary khác
+### 25.5. Update Price from Another Primary Terminal
 
-Ở terminal ghi W:
+In write terminal W:
 
 ```bash
 redis-cli -c -h 127.0.0.1 -p 7000 SET 'lab:cluster:009:{sku17}:price' 250
 ```
 
-Ở terminal R đang READONLY:
+In R terminal with READONLY active:
 
 ```redis
 GET lab:cluster:009:{sku17}:price
 ```
 
-Thông thường bạn sẽ sớm nhận `250` sau khi replication bắt kịp. Nếu đọc quá sát write, vẫn **có thể** nhận `200`; nếu không tái hiện được stale trong lab ít tải, **không suy ra Cluster replication là đồng bộ**.
+Usually you soon see `250` once replication catches up. Reading immediately after the write can still return `200`; failing to reproduce staleness in an idle lab **never proves Cluster replication is synchronous**.
 
-### 25.6. Trở lại READWRITE
+### 25.6. Return to READWRITE
 
-Trên **cùng terminal R**:
+On **the same R terminal**:
 
 ```redis
 READWRITE
 GET lab:cluster:009:{sku17}:price
 ```
 
-Kỳ vọng `READWRITE` trả `OK`; `GET` trên replica quay về hành vi redirect mặc định. Lệnh không biến R thành primary và không cấp quyền ghi.
+Expect `READWRITE` to return `OK`; `GET` on the replica reverts to default redirect behavior. This neither turns R into a primary nor grants write permissions.
 
-### 25.7. Kiểm tra khác shard
+### 25.7. Test Another Shard
 
-Nếu có key thuộc primary P2 khác P, ở terminal R:
+If a key belongs to another primary P2 ≠ P, in R's terminal:
 
 ```redis
 READONLY
 GET lab:cluster:009:{other}:value
 ```
 
-Nếu `{other}` thuộc slot khác nhóm primary của R, kết quả sẽ là redirect, không phải “R trả giá trị toàn cluster”. Phải xác định slot trước khi so sánh; không dựa vào tên `other` để đoán nó thuộc P2.
+If `{other}` lands in a slot outside R's primary's group, you receive a redirect—not R serving the whole cluster. Check slots first rather than guessing from the name `other` that it hits P2.
 
-### 25.8. Đọc trạng thái replication
+### 25.8. Read Replication Status
 
-Trên primary P và replica R:
+On primary P and replica R:
 
 ```redis
 ROLE
 INFO replication
 ```
 
-Ghi:
-- `master_link_status` ở R.
-- `master_sync_in_progress` ở R.
-- `master_repl_offset` của P.
-- Replica offset/lag và replication ID tương ứng.
+Record:
+- `master_link_status` on R.
+- `master_sync_in_progress` on R.
+- `master_repl_offset` of P.
+- Replica offset/lag and matching replication ID.
 
-Không biến chênh offset thành số milliseconds bằng một công thức không có cơ sở.
+Never convert offset deltas into milliseconds using an unfounded formula.
 
-### 25.9. Dọn key trong Cluster lab
+### 25.9. Clean Up Keys in the Cluster Lab
 
-Dùng cluster-aware CLI kết nối primary bất kỳ:
+Using cluster-aware CLI on any primary:
 
 ```bash
 redis-cli -c -h 127.0.0.1 -p 7000 UNLINK 'lab:cluster:009:{sku17}:price'
 ```
 
-Nếu đã tạo thêm key demo thì chỉ xóa những key bạn thực sự sở hữu. **Không** dùng `FLUSHALL`, `FLUSHDB`, `CLUSTER RESET` hoặc bất kỳ lệnh điều khiển failover nào để dọn bài.
+If you created extra demo keys, delete only keys you own. **Never** run `FLUSHALL`, `FLUSHDB`, `CLUSTER RESET`, or any failover commands to clean up.
 
-## 26. Đo hiệu năng đọc primary và replica
+## 26. Benchmarking Primary vs. Replica Reads
 
-Một benchmark hợp lệ phải có workload tiêu biểu:
-- Tỷ lệ đọc/ghi và số hot keys thực tế.
-- Kích thước String/Hash/Set và TTL.
-- RTT giữa Java và từng Redis node.
-- Số replica mỗi primary và số connection.
-- Tốc độ thay đổi dữ liệu/replication throughput.
-- Cách fallback khi replica quá chậm hoặc unavailable.
-- Read freshness mà người dùng chấp nhận.
-- p50/p95/p99 latency **và** tỷ lệ stale read.
+A valid benchmark uses a representative workload:
+- Realistic read/write ratio and hot-key distribution.
+- Realistic String/Hash/Set sizes and TTLs.
+- RTT between Java and each Redis node.
+- Replicas per primary and connection counts.
+- Data mutation rate / replication throughput.
+- Fallback behavior when replicas lag or become unavailable.
+- Acceptable user-facing read freshness.
+- p50/p95/p99 latency **plus** stale read rate.
 
-### 26.1. Thử nghiệm A/B gợi ý
+### 26.1. Suggested A/B Experiment
 
-| Phase | Route | Thu thập |
+| Phase | Routing | What to capture |
 | --- | --- | --- |
-| A | 100% GET primary | Baseline QPS/node CPU/p99 |
-| B | 70% GET replica, 30% primary | QPS, p99 và stale ratio |
-| C | Replica-preferred với lag threshold | Fallback rate/lag/p99 |
-| D | Replica disconnect/resharding mô phỏng trên staging cô lập | Error rate, fallback và correctness |
+| A | 100% GET primary | Baseline node QPS/CPU/p99 |
+| B | 70% GET replica, 30% primary | QPS, p99, and stale ratio |
+| C | Replica-preferred with lag cap | Fallback rate/lag/p99 |
+| D | Simulated replica disconnect/reshard in isolated staging | Error rate, fallback, and correctness |
 
-Đừng kích hoạt failover/partition trên Cluster chung chỉ để đo Phase D; dùng staging/chaos lab riêng và approval vận hành.
+Never trigger failovers/partitions on shared Clusters just for Phase D; use isolated staging/chaos labs with operational approval.
 
-### 26.2. Khi nào replica reads không đáng đầu tư?
+### 26.2. When Are Replica Reads Not Worth the Complexity?
 
-Nếu phần lớn read chỉ tra một lần rồi bỏ hoặc dữ liệu thay đổi rất nhanh, overhead:
-- Giao tiếp replication,
-- Nhiều Redis nodes và TLS connections,
-- Bộ định tuyến/fallback,
-- Monitoring và xử lý stale,
+If most reads are read-once or data mutates rapidly, the overhead of:
+- Replication bandwidth,
+- Extra Redis nodes and TLS connections,
+- Routing/fallback logic,
+- Monitoring and staleness handling,
 
-có thể cao hơn lợi ích giảm read QPS trên primary. Cần đo ROI kỹ thuật, không chỉ lấy thêm replica làm “best practice”.
+can outweigh primary read QPS savings. Measure technical ROI rather than adding replicas blindly as a "best practice."
 
-## 27. Các tình huống thiết kế thực tế
+## 27. Practical Design Scenarios
 
-### 27.1. Catalog giá sản phẩm
+### 27.1. Product Price Catalog
 
-Catalog nhiều lượt xem, thay đổi giá ít. Chấp nhận stale vài giây cho trang danh sách, nhưng **checkout phải lấy giá có thẩm quyền** trước khi tạo đơn. Dùng replica-preferred cho UI read, primary/DB transaction cho nghiệp vụ tài chính.
+High catalog views, infrequent price edits. A few seconds of staleness is fine on listing pages, yet **checkout must read the authoritative price** before creating orders. Use replica-preferred for UI reads and primary/DB transactions for financial flows.
 
-### 27.2. Session và thu hồi token
+### 27.2. Sessions and Token Revocation
 
-Token bị thu hồi ở primary, replica còn bản cũ trong khoảng replication lag. Nếu auth gateway đọc replica, request không hợp lệ có thể được chấp nhận. Với kiểm tra nhạy cảm, chọn primary/source of truth hoặc cơ chế token validation/revocation phù hợp; không coi READONLY là biện pháp bảo mật.
+Token gets revoked on primary while replica holds the old state during replication lag. If the auth gateway reads replicas, invalid requests can slip through. For security-critical checks, use primary/source-of-truth reads or proper revocation validation; never treat READONLY as a security tool.
 
-### 27.3. Giữ tồn kho đồng thời
+### 27.3. Concurrent Inventory Reservation
 
-Hai khách hàng cùng thanh toán, mỗi người đọc `stock=1` từ hai replicas. Cả hai có thể tin còn hàng. Quyết định thành công phải dùng **một thao tác có điều kiện nguyên tử tại primary/DB**, ví dụ Lua script, transaction có ràng buộc hoặc database inventory authority. Read replica có thể dùng để **hiển thị sơ bộ**, không làm cơ chế khóa.
+Two shoppers check out simultaneously, each reading `stock=1` from two replicas. Both believe stock remains. Success decisions must execute via an **atomic conditional operation on primary/DB**, such as a Lua script, conditional transaction, or database inventory authority. Replica reads can display **preliminary availability**, never serve as locking primitives.
 
-### 27.4. Dashboard analytics
+### 27.4. Analytics Dashboards
 
-Truy vấn từ replica để giảm tải primary thường hợp lý nếu dashboard có chú thích “dữ liệu cập nhật đến thời điểm ...” hoặc chấp nhận trễ. Nếu dashboard hiển thị trạng thái khẩn cấp cần dữ liệu tức thời, phải xem xét freshness SLO cụ thể.
+Querying replicas to offload primaries makes sense when dashboards note "data updated as of ..." or tolerate delay. If dashboards drive urgent operational decisions needing real-time accuracy, evaluate explicit freshness SLOs.
 
-### 27.5. Job queue / Redis Streams
+### 27.5. Job Queues / Redis Streams
 
-Một consumer đọc từ replica có thể không nhìn thấy stream entry mới ngay, và việc `XREADGROUP`/`XACK` liên quan state/consumer group không nên được coi là chỉ-đọc tự do. Với queue cần phân phối và ack có tính đúng đắn, ưu tiên primary và tài liệu semantics Streams; không chuyển toàn bộ traffic Streams sang replica chỉ vì muốn thêm throughput.
+Consumers reading a replica may miss new stream entries briefly, and `XREADGROUP`/`XACK` mutate consumer-group state rather than being pure read-only operations. For reliable queue delivery and ACKs, stick to primaries per Streams semantics; never shift Streams traffic onto replicas just for extra throughput.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-**Câu 1.** Redis Cluster có bao nhiêu hash slots và key được ánh xạ slot như thế nào?
+**Q1.** How many hash slots does Redis Cluster have, and how are keys mapped to slots?
 
-**Câu 2.** Tại sao một replica mặc định có thể trả `MOVED` cho `GET`?
+**Q2.** Why does a replica return `MOVED` for `GET` by default?
 
-**Câu 3.** `READONLY` thay đổi server role hay chỉ connection mode? Nó có tính toàn cluster không?
+**Q3.** Does `READONLY` change server role or only connection mode? Is it cluster-wide?
 
-**Câu 4.** `READWRITE` trên replica có cho phép client `SET` trực tiếp vào replica không? Vì sao?
+**Q4.** Does `READWRITE` on a replica allow clients to `SET` directly onto the replica? Why?
 
-**Câu 5.** `READONLY` khác `replica-read-only yes` ra sao?
+**Q5.** How does `READONLY` differ from `replica-read-only yes`?
 
-**Câu 6.** Client đã gửi READONLY tới R1 nhưng key thuộc P2/R2. Chuyện gì xảy ra?
+**Q6.** A client sent READONLY to R1, yet the key belongs to P2/R2. What happens?
 
-**Câu 7.** Phân biệt `MOVED`, `ASK`, `ASKING` và `TRYAGAIN`.
+**Q7.** Distinguish `MOVED`, `ASK`, `ASKING`, and `TRYAGAIN`.
 
-**Câu 8.** `READONLY` có giúp hai key khác slot thực thi `MGET` nguyên tử không?
+**Q8.** Does `READONLY` let two cross-slot keys run `MGET` atomically?
 
-**Câu 9.** Vì sao `SET` trên primary trả OK, `GET` ngay sau ở replica lại có thể trả giá trị cũ?
+**Q9.** Why can `GET` on a replica return an old value right after `SET` on primary returned OK?
 
-**Câu 10.** Read-your-writes và monotonic reads có được bảo đảm khi ứng dụng chuyển qua lại giữa nhiều replicas không?
+**Q10.** Are read-your-writes and monotonic reads guaranteed when an app switches across multiple replicas?
 
-**Câu 11.** `WAIT 1 1000` trả 1 có bảo đảm mọi replica đều đã nhận write không?
+**Q11.** Does `WAIT 1 1000` returning 1 guarantee every replica received the write?
 
-**Câu 12.** `WAITAOF` cải thiện đặc tính gì? Có ép replica GET mới nhất không?
+**Q12.** What does `WAITAOF` improve? Does it force replica GETs to see the newest write?
 
-**Câu 13.** Tại sao `lag=0` trong `INFO replication` không là bằng chứng strict freshness cho một key vừa ghi?
+**Q13.** Why is `lag=0` in `INFO replication` not proof of strict freshness for a key just written?
 
-**Câu 14.** Một replica bị mất kết nối master có luôn phục vụ GET với READONLY không?
+**Q14.** Does a replica disconnected from its master always serve GETs under READONLY?
 
-**Câu 15.** Vì sao role và slot map phải được refresh sau failover/resharding?
+**Q15.** Why must roles and slot maps be refreshed after failover/resharding?
 
-**Câu 16.** Khác biệt giữa `READONLY` và `CLIENT TRACKING` là gì?
+**Q16.** What is the difference between `READONLY` and `CLIENT TRACKING`?
 
-**Câu 17.** Jedis bật `readOnlyForRedisClusterReplicas()` có chứng minh mỗi lệnh GET tự được route tới replica chưa?
+**Q17.** Does enabling Jedis `readOnlyForRedisClusterReplicas()` prove every GET routes to a replica?
 
-**Câu 18.** Khi replica-preferred fallback đồng loạt về primary, rủi ro vận hành là gì?
+**Q18.** When replica-preferred falls back en masse to primaries, what operational risk arises?
 
-**Câu 19.** Vì sao đọc replica để quyết định tồn kho/thanh toán có thể gây bug nghiệp vụ?
+**Q19.** Why can reading replicas for stock/payment decisions cause business bugs?
 
-**Câu 20.** Redis Cloud/Software có thể dùng trực tiếp `READONLY`/`READWRITE` như Redis Open Source Cluster không?
+**Q20.** Can Redis Cloud/Software use `READONLY`/`READWRITE` directly like Redis Open Source Cluster?
 
-**Câu 21.** Cần những metric nào để đánh giá replica reads thực sự có lợi và an toàn?
+**Q21.** Which metrics verify that replica reads are genuinely beneficial and safe?
 
-**Câu 22.** Tại sao `redis-cli -c` có thể làm thí nghiệm READONLY bị hiểu sai?
+**Q22.** Why can `redis-cli -c` cause READONLY experiments to be misunderstood?
 
-**Câu 23.** Hash tag `{sku17}` giúp điều gì và có làm dữ liệu luôn mới không?
+**Q23.** What does hash tag `{sku17}` do, and does it make data fresher?
 
-**Câu 24.** Vì sao một write đã ACK vẫn có thể mất sau failover dù một client đã đọc đúng trên primary cũ?
+**Q24.** Why can an ACKed write still be lost after failover even when a client read it from the old primary?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. 16.384 slots, CRC16/hash tag modulo 16.384.
-2. Replica mặc định redirect về authoritative primary của slot.
-3. Connection mode, không đổi role và không áp các connection khác.
-4. Không; replica vẫn không sở hữu write authority, server replica-read-only/cluster routing còn hiệu lực.
-5. Connection routing hint vs server-level write restriction.
-6. Redirect tới node phù hợp vì R1 không theo primary của slot đó.
-7. MOVED thay map chủ slot; ASK là redirect tạm; ASKING là marker cho lần chuyển; TRYAGAIN retry có giới hạn.
-8. Không, CROSSSLOT và multi-shard consistency không được giải quyết bằng READONLY.
-9. Replication bất đồng bộ.
-10. Không; R2 có thể cũ hơn R1 dù cùng shard.
-11. Không; chỉ một replica ACK, chưa chắc là replica được đọc.
-12. Xác nhận fsync AOF theo contract; không ép GET replica luôn fresh.
-13. Lag thường đo tuổi ACK theo giây, không phải barrier trên từng write.
-14. Không; còn replica-serve-stale-data, cluster state, role/slot và phiên bản.
-15. Slot/role có thể đổi, connection cũ trở thành route sai.
-16. Replica read qua network khác với JVM local cache và invalidation.
-17. Chưa; cần xác minh routing policy thực sự chọn replica.
-18. Thundering herd/overload primary, phải rate limit/circuit breaker.
-19. Dữ liệu cũ khiến oversell hoặc quyết định thanh toán dựa trên trạng thái sai.
-20. Theo compatibility hiện hành, các sản phẩm đó không hỗ trợ trực tiếp lệnh như OSS Cluster; cần provider-specific approach.
-21. Per-node QPS/CPU/p99, replica lag/stale-rate, fallback/error/MOVED counts, cost RAM/network.
-22. CLI tự theo MOVED nên GET thực chất có thể được primary trả.
-23. Gom các key liên quan vào cùng slot; không thay consistency của replication.
-24. Primary có thể ACK trước khi replica promoted nhận; failover có thể mất write.
+1. 16,384 slots, CRC16/hash tag modulo 16,384.
+2. Replicas default to redirecting toward the slot's authoritative primary.
+3. Connection mode only; does not change role or affect other connections.
+4. No; replicas still lack write authority, and `replica-read-only`/cluster routing remain in force.
+5. Connection routing hint vs. server-level write protection.
+6. Redirects toward the appropriate node because R1 does not follow that slot's primary.
+7. MOVED updates slot owner map; ASK is temporary redirect; ASKING flags the redirected call; TRYAGAIN requires bounded retry.
+8. No; CROSSSLOT and multi-shard consistency are not resolved by READONLY.
+9. Asynchronous replication.
+10. No; R2 can lag further behind R1 even in the same shard.
+11. No; only one replica ACKed, not necessarily the replica being read.
+12. Confirms AOF fsync per contract; does not force replica GETs to stay fresh.
+13. Lag usually measures last ACK age in seconds, not a per-write barrier.
+14. No; depends on `replica-serve-stale-data`, cluster state, role/slot state, and version.
+15. Slots/roles can change, making old connections stale routes.
+16. Network replica reads vs. JVM local cache with invalidations.
+17. Not yet; must verify the routing policy actually picks replicas.
+18. Thundering herd/primary overload; needs rate limiting/circuit breakers.
+19. Stale data causes overselling or payment decisions on outdated state.
+20. Per current compatibility docs, those products do not support the commands directly like OSS Cluster; use provider-specific features.
+21. Per-node QPS/CPU/p99, replica lag/stale-rate, fallback/error/MOVED counts, RAM/network cost.
+22. CLI auto-follows MOVED, so GET may actually be answered by the primary.
+23. Groups related keys into one slot; does not alter replication consistency.
+24. Primary may ACK before the promoted replica receives the write; failover can drop it.
 
-## 29. Checklist trước production
+## 29. Pre-Production Checklist
 
-| Nhóm | Điều kiện cần xác minh | Bằng chứng |
+| Area | Condition to verify | Evidence |
 | --- | --- | --- |
-| Cluster layout | Đúng primary/replica mỗi slot | `CLUSTER SHARDS`, `CLUSTER NODES` |
-| Workload | Read-heavy, có hot keys và p99 baseline | Load profile |
-| Consistency | Phân loại API được phép stale | Business requirements |
-| Routing | Client thật sự gửi read tới replica đúng shard | Per-node command metrics |
-| Connection state | READONLY được đặt đúng physical connection | Integration test và reconnection test |
-| Read policy | Primary-only, replica-preferred/fallback rõ ràng | Code review/feature flag |
-| Lag | Có ngưỡng cảnh báo và fallback | `INFO replication`, version checks |
-| Failover | Refresh topology, role và slot ownership | Chaos staging test |
-| Resharding | MOVED/ASK/TRYAGAIN được xử lý bounded | Migration integration test |
-| ACL | Key/command patterns và TLS an toàn | Security review |
-| Managed product | READONLY command có hỗ trợ không | Compatibility docs của provider |
+| Cluster layout | Right primary/replica per slot | `CLUSTER SHARDS`, `CLUSTER NODES` |
+| Workload | Read-heavy, known hot keys and p99 baseline | Load profile |
+| Consistency | APIs classified by allowed staleness | Business requirements |
+| Routing | Client actually sends reads to right-shard replicas | Per-node command metrics |
+| Connection state | READONLY set per physical connection properly | Integration & reconnect tests |
+| Read policy | Clear primary-only, replica-preferred/fallback rules | Code review / feature flags |
+| Lag | Alert thresholds and fallback configured | `INFO replication`, version checks |
+| Failover | Topology, role, and slot ownership refresh | Chaos staging tests |
+| Resharding | MOVED/ASK/TRYAGAIN handled with bounds | Migration integration tests |
+| ACLs | Secure key/command patterns and TLS | Security review |
+| Managed product | Verify READONLY command support | Provider compatibility docs |
 | Java Jedis | Version, RedisClusterClient, replica routing API | Dependency + tests |
-| Memory | Replica đủ RAM và network/CPU để sync | Host metrics |
-| Staleness | Có đo observed stale ratio và freshness | Business version metrics |
-| Durability | AOF/RDB/WAIT/WAITAOF không bị nhầm là replica freshness | Runbook/RPO review |
-| Recovery | Idempotency khi timeout và write result unknown | Failure tests |
-| Rollback | Có thể quay về primary-only nếu sai dữ liệu | Feature flag và playbook |
+| Memory | Replicas have RAM and network/CPU to sync | Host metrics |
+| Staleness | Measure observed stale ratio and freshness | Business version metrics |
+| Durability | AOF/RDB/WAIT/WAITAOF not confused with replica freshness | Runbook/RPO review |
+| Recovery | Idempotency for timeouts and unknown write results | Failure tests |
+| Rollback | Can revert to primary-only if data issues appear | Feature flag and playbook |
 
-## 30. Tài liệu tham khảo
+## 30. References
 
-- [Redis READONLY — cho phép read replica trong Redis Cluster](https://redis.io/docs/latest/commands/readonly/)
-- [Redis READWRITE — đặt lại READONLY flag theo connection](https://redis.io/docs/latest/commands/readwrite/)
+- [Redis READONLY — enabling replica reads in Redis Cluster](https://redis.io/docs/latest/commands/readonly/)
+- [Redis READWRITE — resetting connection READONLY flag](https://redis.io/docs/latest/commands/readwrite/)
 - [Redis Cluster specification — hash slots, redirects, scaling reads from replicas](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
-- [Redis CLUSTER SHARDS — topology shard/primary/replica](https://redis.io/docs/latest/commands/cluster-shards/)
+- [Redis CLUSTER SHARDS — shard/primary/replica topology](https://redis.io/docs/latest/commands/cluster-shards/)
 - [Redis CLUSTER SLOTS — slot mapping](https://redis.io/docs/latest/commands/cluster-slots/)
 - [Redis CLUSTER KEYSLOT — key-to-slot](https://redis.io/docs/latest/commands/cluster-keyslot/)
 - [Redis MOVED redirect and ASKING](https://redis.io/docs/latest/commands/asking/)
-- [Redis replication — async, replica lag và data safety](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/)
-- [Redis WAIT — chờ replica ACK](https://redis.io/docs/latest/commands/wait/)
-- [Redis WAITAOF — fsync AOF confirmation](https://redis.io/docs/latest/commands/waitaof/)
+- [Redis replication — async, replica lag, and data safety](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/)
+- [Redis WAIT — wait for replica ACKs](https://redis.io/docs/latest/commands/wait/)
+- [Redis WAITAOF — AOF fsync confirmation](https://redis.io/docs/latest/commands/waitaof/)
 - [Redis INFO — replication metrics](https://redis.io/docs/latest/commands/info/)
 - [Redis ROLE — primary/replica role](https://redis.io/docs/latest/commands/role/)
-- [Redis Jedis guide — Java client và RedisClusterClient](https://redis.io/docs/latest/develop/clients/jedis/)
+- [Redis Jedis guide — Java client and RedisClusterClient](https://redis.io/docs/latest/develop/clients/jedis/)
 - [Redis Jedis connect — cluster configuration](https://redis.io/docs/latest/develop/clients/jedis/connect/)
 - [Jedis 8.0.1 RedisClusterClient API](https://javadoc.io/static/redis.clients/jedis/8.0.1/redis/clients/jedis/RedisClusterClient.html)
 - [Jedis 8.0.1 Builder — readOnlyForRedisClusterReplicas](https://javadoc.io/static/redis.clients/jedis/8.0.1/redis/clients/jedis/DefaultJedisClientConfig.Builder.html)
 - [Redis client-side caching — CLIENT TRACKING](https://redis.io/docs/latest/develop/use/client-side-caching/)
 
-**Ghi nhớ:** Trong **Redis Open Source Cluster**, `READONLY` cho phép **một connection** đọc từ replica của primary đang giữ hash slot, chấp nhận dữ liệu **có thể stale**. `READWRITE` chỉ đưa connection về định tuyến mặc định, **không biến replica thành node ghi**. Một replica vẫn trả `MOVED` khi key thuộc shard khác hoặc topology đã đổi; `ASK`/`TRYAGAIN` cần xử lý riêng khi resharding. **Replication bất đồng bộ không bảo đảm read-your-writes, monotonic reads hay linearizability**; `WAIT`/`WAITAOF` giảm rủi ro theo phạm vi ACK/fsync nhưng không tự tạo strict freshness cho mọi replica. Để vận hành an toàn, phải có **read policy theo nghiệp vụ, Cluster-aware routing, kiểm chứng lag/failover, monitoring, ACL, fallback có giới hạn và idempotency**.
+**Remember:** in **Redis Open Source Cluster**, `READONLY` lets **one connection** read from a replica of the primary owning a hash slot, accepting **potentially stale** data. `READWRITE` merely returns the connection to default routing—**it never makes a replica writable**. A replica still returns `MOVED` when keys belong to another shard or topology changed; `ASK`/`TRYAGAIN` require dedicated handling during resharding. **Asynchronous replication does not guarantee read-your-writes, monotonic reads, or linearizability**; `WAIT`/`WAITAOF` mitigate risks within ACK/fsync scope without guaranteeing strict freshness across all replicas. Safe operations require **business-aligned read policies, Cluster-aware routing, lag/failover verification, monitoring, ACLs, bounded fallbacks, and idempotency**.

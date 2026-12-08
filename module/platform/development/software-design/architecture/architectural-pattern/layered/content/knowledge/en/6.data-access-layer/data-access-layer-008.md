@@ -1,54 +1,54 @@
-# Quản lý vòng đời kết nối, phiên làm việc và tài nguyên truy cập dữ liệu
+# Managing Connection, Session, and Data Access Resource Lifecycles
 
-Tầng truy cập dữ liệu làm việc với những tài nguyên có vòng đời và chi phí đáng kể: kết nối JDBC đến cơ sở dữ liệu, câu lệnh và tập kết quả, phiên làm việc ORM, persistence context và giao dịch. Những tài nguyên này cần được tạo hoặc mượn đúng lúc, sử dụng trong phạm vi phù hợp và giải phóng đúng cách. Một truy vấn có thể đúng về kết quả nhưng vẫn làm ứng dụng mất ổn định nếu connection không được trả về pool, session bị dùng đồng thời hoặc giao dịch giữ kết nối quá lâu.
+The data access layer works with resources that carry significant lifecycles and costs: JDBC database connections, statements and result sets, ORM sessions, persistence contexts, and transactions. These resources must be acquired or borrowed at the right time, used within an appropriate scope, and released properly. A query can return the right result and still destabilize the application if connections are not returned to the pool, sessions are used concurrently, or transactions hold connections too long.
 
-Trong module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` — học tổ chức phần mềm theo kiến trúc phân tầng — bài học này tập trung vào cách quản lý vòng đời các tài nguyên ở tầng truy cập dữ liệu. Mục tiêu là hiểu ai sở hữu tài nguyên, khi nào tài nguyên được cấp phát và giải phóng, cách Spring quản lý chúng trong giao dịch, và cách nhận biết các vấn đề như rò rỉ kết nối hoặc cạn connection pool.
+In the module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` — learning software organization with layered architecture — this lesson focuses on managing resource lifecycles in the data access layer. The goal is to understand who owns each resource, when resources are allocated and released, how Spring manages them across transactions, and how to diagnose issues such as connection leaks or connection pool exhaustion.
 
-## 1. Những tài nguyên nào cần quản lý vòng đời?
+## 1. Which Resources Require Lifecycle Management?
 
-Các API truy cập dữ liệu thường có nhiều loại tài nguyên khác nhau. Chúng liên quan với nhau nhưng không đồng nghĩa:
+Data access APIs involve several distinct resources. They are related, but not synonymous:
 
-| Tài nguyên | Vai trò | Vòng đời thường gặp |
+| Resource | Role | Typical lifecycle |
 |---|---|---|
-| `DataSource` | Cung cấp kết nối JDBC; thường đại diện cho connection pool | Được cấu hình và dùng trong suốt vòng đời ứng dụng |
-| `Connection` | Đại diện cho một kết nối logic đang được mượn để thực hiện thao tác JDBC | Mượn từ `DataSource`, dùng trong một phạm vi thao tác hoặc giao dịch, sau đó đóng/trả lại |
-| `Statement` / `PreparedStatement` | Thực thi câu lệnh SQL trên một kết nối | Tạo cho thao tác cần thiết, đóng sau khi dùng |
-| `ResultSet` | Đọc các dòng kết quả của câu truy vấn | Mở khi thực thi truy vấn, đóng sau khi đọc xong |
-| JPA `EntityManager` | Quản lý entity và persistence context | Thường gắn với một đơn vị công việc hoặc giao dịch theo cấu hình |
-| Hibernate `Session` | API đặc thù của Hibernate để làm việc với persistence context | Mở, dùng và đóng theo phạm vi được chọn; thường được Spring quản lý trong ứng dụng Spring |
-| Transaction | Xác định nhóm thao tác cần commit hoặc rollback cùng nhau | Bắt đầu trước các thao tác thuộc giao dịch và kết thúc bằng commit/rollback |
+| `DataSource` | Supplies JDBC connections; usually represents a connection pool | Configured and used throughout the application's lifetime |
+| `Connection` | Represents a logical connection borrowed to perform JDBC operations | Borrowed from `DataSource`, used for an operation scope or transaction, then closed/returned |
+| `Statement` / `PreparedStatement` | Executes SQL statements on a connection | Created for the needed operation, closed after use |
+| `ResultSet` | Reads result rows of a query | Opened when executing a query, closed after reading finishes |
+| JPA `EntityManager` | Manages entities and the persistence context | Usually bound to a unit of work or transaction according to configuration |
+| Hibernate `Session` | Hibernate-specific API for working with the persistence context | Opened, used, and closed per chosen scope; usually managed by Spring in Spring apps |
+| Transaction | Defines a group of operations that commit or roll back together | Begins before transactional operations and ends with commit/rollback |
 
-`DataSource` thường là đối tượng dùng chung, còn `Connection` là tài nguyên được mượn từ nó. `EntityManager` và Hibernate `Session` quản lý trạng thái đối tượng trong persistence context; chúng không phải connection pool. Transaction là ranh giới nguyên tử của công việc dữ liệu, không phải một loại connection khác.
+`DataSource` is typically a shared object, whereas `Connection` is a resource borrowed from it. `EntityManager` and Hibernate `Session` manage object state within a persistence context; they are not connection pools. A transaction is the atomic boundary of data work, not another kind of connection.
 
-Một cách nhìn tổng quát:
+An overall view:
 
 ```mermaid
 flowchart TD
-    APP[Ứng dụng / tầng ứng dụng] --> DS[DataSource]
+    APP[Application / application layer] --> DS[DataSource]
     DS --> POOL[Connection pool]
-    POOL --> C[Connection được mượn]
+    POOL --> C[Borrowed Connection]
     C --> ST[Statement / PreparedStatement]
     ST --> RS[ResultSet]
     APP --> EM[EntityManager / Hibernate Session]
     EM --> PC[Persistence context]
     EM --> C
-    TX[Transaction manager] -. điều phối ranh giới .-> EM
-    TX -. điều phối ranh giới .-> C
+    TX[Transaction manager] -. coordinates boundary .-> EM
+    TX -. coordinates boundary .-> C
 ```
 
-Sơ đồ mô tả mối quan hệ khái niệm. Với JPA, ứng dụng thường thao tác qua `EntityManager`; provider ORM có thể lấy và sử dụng JDBC connection bên dưới. Với JDBC trực tiếp, mã ứng dụng hoặc framework truy cập `Connection` qua `DataSource`.
+The diagram illustrates conceptual relationships. With JPA, the application usually works through `EntityManager`; the ORM provider acquires and uses a JDBC connection underneath. With direct JDBC, application or framework code accesses `Connection` via `DataSource`.
 
-## 2. Vòng đời kết nối JDBC
+## 2. JDBC Connection Lifecycle
 
-Một thao tác JDBC cơ bản thường có các bước:
+A basic JDBC operation typically follows these steps:
 
-1. Lấy một `Connection` từ `DataSource`.
-2. Tạo `PreparedStatement` hoặc `Statement`.
-3. Thực thi SQL và đọc `ResultSet` nếu có.
-4. Đóng `ResultSet` và statement sau khi hoàn tất.
-5. Đóng `Connection` để trả tài nguyên về nơi cấp phát.
+1. Obtain a `Connection` from the `DataSource`.
+2. Create a `PreparedStatement` or `Statement`.
+3. Execute SQL and read `ResultSet` if applicable.
+4. Close `ResultSet` and the statement when done.
+5. Close `Connection` to return the resource to its allocator.
 
-Ví dụ dùng JDBC thuần:
+Plain JDBC example:
 
 ```java
 public Optional<CustomerRow> findCustomer(
@@ -77,53 +77,53 @@ public Optional<CustomerRow> findCustomer(
 public record CustomerRow(UUID id, String displayName) {}
 ```
 
-`try-with-resources` bảo đảm các tài nguyên được đóng khi khối lệnh kết thúc bình thường hoặc phát sinh exception. Khi dùng connection pool, gọi `Connection.close()` trên connection được pool bọc thường trả connection logic về pool để tái sử dụng; nó không nhất thiết đóng socket vật lý ngay lập tức. Nếu lấy connection trực tiếp từ driver không qua pool, `close()` thường đóng kết nối vật lý.
+`try-with-resources` guarantees resources are closed whether the block completes normally or throws an exception. With a connection pool, calling `Connection.close()` on a pooled wrapper typically returns the logical connection to the pool for reuse; it does not necessarily close the physical socket immediately. When obtaining a connection directly from a driver without a pool, `close()` normally closes the physical connection.
 
-Không nên giữ `ResultSet` hoặc `Statement` để sử dụng sau khi connection đã được đóng/trả về pool. Các đối tượng này phụ thuộc vào connection và phạm vi thực thi của truy vấn.
+Do not hold onto a `ResultSet` or `Statement` for use after the connection has been closed or returned to the pool. These objects depend on the connection and query execution scope.
 
-### Tại sao phải đóng cả ba loại tài nguyên?
+### Why Must All Three Resource Types Be Closed?
 
-`ResultSet` có thể giữ cursor hoặc tài nguyên phía máy chủ. `Statement` có thể giữ trạng thái thực thi, tham số hoặc bộ đệm. `Connection` chiếm một slot của pool và có thể giữ transaction hoặc session phía database. Nếu bỏ quên bất kỳ tài nguyên nào, hệ thống có thể tăng dần số cursor, statement hoặc connection đang bị chiếm dụng.
+A `ResultSet` may hold server-side cursors or resources. A `Statement` may hold execution state, parameters, or buffers. A `Connection` occupies a pool slot and can hold a database transaction or session. Neglecting to close any of them can gradually accumulate open cursors, statements, or occupied connections.
 
-Đóng tài nguyên theo thứ tự ngược với lúc mở là quy tắc dễ nhớ: đóng result set, đóng statement, rồi trả connection. `try-with-resources` tự thực hiện thứ tự đó khi khai báo theo thứ tự trên.
+Closing resources in reverse order of opening is an easy rule to remember: close the result set, close the statement, then return the connection. `try-with-resources` enforces that order automatically when declared as shown above.
 
-## 3. Connection pool và connection được mượn
+## 3. Connection Pools and Borrowed Connections
 
-Việc tạo kết nối vật lý đến cơ sở dữ liệu tốn thời gian và tài nguyên. Một connection pool duy trì một tập kết nối để nhiều thao tác mượn và trả lại, thay vì mỗi request đều thiết lập rồi hủy socket mới.
+Establishing a physical database connection takes time and resources. A connection pool maintains a set of connections that multiple operations borrow and return, rather than opening and tearing down a new socket per request.
 
-Trong Spring Boot, `DataSource` thường được cấu hình để dùng HikariCP nếu dependency và cấu hình phù hợp. Khi gọi `dataSource.getConnection()`, ứng dụng nhận một connection logic do pool quản lý. Khi gọi `close()`, connection được trả lại pool sau khi pool hoặc transaction manager hoàn tất các bước dọn dẹp cần thiết.
+In Spring Boot, `DataSource` is typically configured to use HikariCP when dependencies and configuration match. Calling `dataSource.getConnection()` gives the application a pool-managed logical connection. Calling `close()` returns the connection to the pool once the pool or transaction manager finishes any required cleanup.
 
 ```mermaid
 flowchart TD
-    A[Request A] --> B[Mượn connection]
-    C[Request B] --> D[Mượn connection]
-    E[Request C] --> F[Chờ nếu pool đã hết slot]
+    A[Request A] --> B[Borrow connection]
+    C[Request B] --> D[Borrow connection]
+    E[Request C] --> F[Wait if pool slots exhausted]
     B --> P[(Connection pool)]
     D --> P
     P --> DB[(Database connections)]
-    B --> G[Trả connection]
-    D --> H[Trả connection]
+    B --> G[Return connection]
+    D --> H[Return connection]
     G --> P
     H --> P
     P --> F
 ```
 
-Connection pool giới hạn số kết nối đồng thời từ ứng dụng đến database. Nếu pool có 20 connection đang được mượn, request tiếp theo có thể phải chờ cho đến khi có connection được trả lại hoặc hết thời gian chờ. Vì vậy, pool không làm cho tài nguyên trở nên vô hạn; nó giúp kiểm soát mức sử dụng và tái sử dụng connection.
+A connection pool bounds concurrent connections from the application to the database. If a pool has 20 connections currently borrowed, the next request must wait until a connection is returned or times out. Thus, a pool does not make resources infinite; it controls resource usage and enables connection reuse.
 
-### Các thông số pool thường gặp
+### Common Pool Parameters
 
-Với HikariCP trong Spring Boot, một số thuộc tính thường dùng gồm:
+With HikariCP in Spring Boot, common properties include:
 
-| Thuộc tính | Ý nghĩa | Khi cân nhắc |
+| Property | Meaning | Considerations |
 |---|---|---|
-| `maximum-pool-size` | Số connection tối đa pool có thể quản lý | Phải phù hợp giới hạn connection của database và tổng số instance ứng dụng |
-| `minimum-idle` | Số connection nhàn rỗi mong muốn duy trì | Ảnh hưởng khả năng đáp ứng nhanh và lượng tài nguyên giữ sẵn |
-| `connection-timeout` | Thời gian chờ tối đa để mượn connection từ pool | Đặt theo mục tiêu độ trễ và chính sách timeout của ứng dụng |
-| `idle-timeout` | Thời gian connection nhàn rỗi có thể được thu hồi khi pool có nhiều hơn mức tối thiểu | Phù hợp với cách pool duy trì connection nhàn rỗi |
-| `max-lifetime` | Tuổi thọ tối đa của connection trong pool | Nên thấp hơn giới hạn tuổi thọ do database hoặc hạ tầng mạng áp đặt |
-| `leak-detection-threshold` | Ngưỡng để pool ghi log khi connection bị mượn quá lâu | Hữu ích khi điều tra nghi ngờ rò rỉ; không tự sửa được leak |
+| `maximum-pool-size` | Maximum connections the pool can manage | Must fit the database's connection limit and total application instances |
+| `minimum-idle` | Target number of idle connections to maintain | Affects responsiveness and baseline reserved resources |
+| `connection-timeout` | Maximum wait time to borrow a connection from the pool | Set according to latency targets and application timeout policy |
+| `idle-timeout` | Time before idle connections above minimum can be retired | Aligns with how the pool maintains idle connections |
+| `max-lifetime` | Maximum lifetime of a connection in the pool | Should be shorter than lifetime limits enforced by the database or network infrastructure |
+| `leak-detection-threshold` | Threshold for logging when a connection stays borrowed too long | Useful for investigating suspected leaks; does not fix leaks automatically |
 
-Ví dụ cấu hình trong `application.yml`:
+Example configuration in `application.yml`:
 
 ```yaml
 spring:
@@ -137,15 +137,15 @@ spring:
       leak-detection-threshold: 60000
 ```
 
-Các con số trên chỉ minh họa cú pháp, không phải cấu hình khuyến nghị cho mọi hệ thống. Cần đo tải thực tế, kiểm tra giới hạn của database, số instance đang chạy và thời gian giữ connection. Ví dụ, nếu mỗi instance có pool tối đa 16 và triển khai 8 instance, hệ thống có thể yêu cầu tối đa 128 connection từ database chỉ cho ứng dụng này, chưa tính worker hoặc ứng dụng khác.
+These numbers illustrate syntax only, not a universal recommendation for every system. Measure real workloads, check database limits, instance counts, and connection hold durations. For example, if each instance has a max pool size of 16 and 8 instances are deployed, the system can request up to 128 connections from the database for this application alone, excluding workers or other services.
 
-Tăng `maximum-pool-size` không phải lúc nào cũng tăng throughput. Database có thể bị quá tải bởi quá nhiều truy vấn đồng thời, dẫn đến thời gian truy vấn dài hơn và pool càng bị giữ lâu. Hãy theo dõi số connection active/idle, số request đang chờ, thời gian mượn connection và thời gian thực thi SQL trước khi điều chỉnh.
+Increasing `maximum-pool-size` does not always increase throughput. Too many concurrent queries can overload the database, lengthening query execution times and holding pool slots even longer. Monitor active/idle connections, waiting threads, acquisition time, and SQL execution time before tuning.
 
-## 4. Transaction quyết định phạm vi sử dụng connection
+## 4. Transactions Determine Connection Usage Scope
 
-Một giao dịch gom các thao tác dữ liệu cần thành công hoặc thất bại cùng nhau. Trong ứng dụng Spring, `@Transactional` thường khai báo ranh giới giao dịch ở tầng ứng dụng hoặc service phù hợp. Transaction manager phối hợp với JDBC hoặc JPA để lấy, gắn và giải phóng tài nguyên theo cấu hình.
+A transaction groups data operations that must succeed or fail together. In Spring applications, `@Transactional` typically declares transaction boundaries at the appropriate application or service layer. The transaction manager coordinates with JDBC or JPA to acquire, bind, and release resources as configured.
 
-Ví dụ, chuyển tiền cần ghi nợ tài khoản nguồn và ghi có tài khoản đích trong cùng giao dịch:
+For example, transferring funds must debit the source account and credit the destination account in the same transaction:
 
 ```java
 @Service
@@ -166,37 +166,37 @@ class TransferService {
 }
 ```
 
-Khi phương thức được gọi qua proxy transaction của Spring, transaction manager bắt đầu hoặc tham gia giao dịch theo propagation đã cấu hình. Các thao tác repository tham gia cùng transaction; khi phương thức kết thúc bình thường, transaction được commit. Nếu exception thuộc nhóm rollback theo quy tắc đã cấu hình xảy ra, transaction được rollback. Connection được trả về pool khi phạm vi quản lý giao dịch hoàn tất.
+When the method is invoked through Spring's transaction proxy, the transaction manager starts or joins a transaction according to configured propagation. Repository operations participate in that same transaction; when the method returns normally, the transaction commits. If an exception matching configured rollback rules is thrown, the transaction rolls back. The connection returns to the pool when the transaction management scope finishes.
 
-Trong ứng dụng Spring, không nên tự gọi `connection.close()` trên connection đang được transaction manager quản lý, hoặc tự commit/rollback một connection do framework cấp cho giao dịch. Việc đó có thể phá vỡ ranh giới giao dịch. Dùng `JdbcTemplate`, repository hoặc API quản lý transaction phù hợp để framework thực hiện cleanup.
+In a Spring application, do not manually call `connection.close()` on a connection managed by the transaction manager, or manually commit/roll back a connection provisioned by the framework for a transaction. Doing so can break transaction boundaries. Use `JdbcTemplate`, repositories, or appropriate transaction management APIs so the framework performs cleanup.
 
-### Transaction và thời điểm lấy connection
+### Transactions and When Connections Are Acquired
 
-Không phải mọi cấu hình đều lấy connection ngay đúng thời điểm vào phương thức có `@Transactional`. Với một số cấu hình JPA và connection handling, connection có thể được lấy khi thật sự cần truy cập database. Nhưng nguyên tắc cần nhớ là tài nguyên được giữ theo phạm vi transaction mà transaction manager quản lý; không giả định rằng mỗi câu SQL sẽ tự có một connection độc lập hoặc connection luôn được trả ngay sau câu truy vấn.
+Not every configuration acquires a connection immediately upon entering a `@Transactional` method. With certain JPA and connection-handling settings, the connection may be acquired lazily when database access is actually needed. However, the key principle is that resources are held for the transaction scope managed by the transaction manager; do not assume each SQL statement gets an independent connection or that a connection is always returned right after a single query.
 
-Một transaction kéo dài sẽ giữ các tài nguyên lâu hơn, có thể chiếm connection pool, giữ khóa và làm giảm khả năng xử lý yêu cầu khác. Vì vậy, phạm vi `@Transactional` nên bao quanh đơn vị công việc cần tính nguyên tử, không bao trùm các thao tác không liên quan hoặc thời gian chờ bên ngoài kéo dài.
+Long-running transactions hold resources longer, potentially occupying pool slots, holding database locks, and reducing throughput for other requests. Therefore, keep `@Transactional` scoped to the unit of work requiring atomicity, rather than wrapping unrelated operations or prolonged external waits.
 
-Ví dụ không nên giữ transaction trong lúc gọi dịch vụ từ xa:
+For example, avoid holding a transaction open during remote service calls:
 
 ```java
-// Tránh cách tổ chức có thể giữ connection/lock trong thời gian gọi mạng.
+// Avoid patterns that hold connections/locks across network calls.
 @Transactional
 public void placeOrder(PlaceOrderCommand command) {
     Order order = createOrder(command);
-    paymentGateway.authorize(order); // Có thể chờ mạng lâu.
+    paymentGateway.authorize(order); // May wait on the network for a long time.
     order.markPaid();
 }
 ```
 
-Gọi cổng thanh toán có thể mất vài giây hoặc timeout. Giữ transaction database trong suốt thời gian đó làm connection và khóa bị chiếm dụng. Một thiết kế khác có thể chia thành các bước ngắn: ghi trạng thái chờ thanh toán trong transaction, gọi cổng thanh toán ngoài transaction, rồi mở transaction mới để cập nhật kết quả. Nếu cần bảo đảm quy trình nhiều bước, hãy thiết kế trạng thái trung gian, idempotency, retry và cơ chế bù trừ phù hợp; không thể dựa vào một transaction JDBC để bao trùm một dịch vụ mạng độc lập.
+Calling a payment gateway can take seconds or time out. Keeping a database transaction open throughout holds connections and locks occupied. An alternative design splits this into short steps: persist a pending-payment state in a transaction, call the payment gateway outside the transaction, and open a new transaction to record the outcome. If multi-step guarantees are needed, design intermediate states, idempotency, retries, and compensation mechanisms; a single JDBC transaction cannot span an independent network service.
 
-## 5. Persistence context, EntityManager và Hibernate Session
+## 5. Persistence Context, EntityManager, and Hibernate Session
 
-Với JPA, `EntityManager` quản lý một persistence context. Persistence context theo dõi các entity đang được quản lý, identity map và thay đổi cần đồng bộ xuống database. Hibernate cung cấp `Session` như API riêng của provider. Trong ứng dụng Spring Data JPA, repository thường dùng `EntityManager` được quản lý bởi Spring và provider.
+With JPA, `EntityManager` manages a persistence context. The persistence context tracks managed entities, maintains an identity map, and tracks pending changes to synchronize with the database. Hibernate provides `Session` as its provider-specific API. In Spring Data JPA applications, repositories typically use an `EntityManager` managed by Spring and the provider.
 
-Khi một entity được tải trong persistence context, nó thường trở thành managed entity. Thay đổi thuộc tính của entity có thể được phát hiện bởi dirty checking và đồng bộ xuống database khi flush. `flush` gửi các thay đổi đang chờ xuống database; nó không đồng nghĩa với commit transaction. Commit mới hoàn tất giao dịch ở database.
+When an entity is loaded into a persistence context, it normally becomes a managed entity. Attribute mutations can be detected via dirty checking and synchronized to the database on flush. `flush` sends pending changes to the database; it is not the same as committing a transaction. Only a commit completes the database transaction.
 
-Ví dụ trong Spring:
+Example in Spring:
 
 ```java
 @Service
@@ -210,19 +210,19 @@ class CustomerService {
             .orElseThrow(CustomerNotFoundException::new);
 
         customer.rename(newName);
-        // Không cần gọi save() bắt buộc trong mọi trường hợp:
-        // entity đang managed sẽ được dirty checking đồng bộ khi flush.
+        // Calling save() is not always strictly required:
+        // a managed entity will be synchronized by dirty checking on flush.
     }
 }
 ```
 
-Khi transaction kết thúc, persistence context gắn với đơn vị công việc được hoàn tất. Entity có thể trở thành detached sau khi persistence context đóng hoặc kết thúc phạm vi quản lý. Một entity detached không còn được tự động dirty checking trong persistence context cũ; muốn cập nhật, cần đưa dữ liệu vào một persistence context phù hợp bằng cách tải lại hoặc dùng thao tác merge theo đúng ngữ nghĩa.
+When the transaction ends, the persistence context bound to the unit of work is closed/cleared. Entities can become detached once the persistence context closes or ends its management scope. A detached entity is no longer automatically dirty-checked by the old persistence context; to update it, bring the data into an active persistence context by reloading or using merge with proper semantics.
 
-### Ai mở và đóng EntityManager?
+### Who Opens and Closes the EntityManager?
 
-Trong ứng dụng Spring sử dụng `@PersistenceContext`, `EntityManager` thường được cung cấp dưới dạng proxy nhận diện EntityManager gắn với transaction hoặc phạm vi persistence context hiện hành. Không tự đóng proxy được Spring inject. Khi dùng Spring Data JPA, để transaction manager và framework quản lý vòng đời này.
+In Spring applications using `@PersistenceContext`, `EntityManager` is typically injected as a proxy referencing the EntityManager bound to the current transaction or persistence scope. Do not close a Spring-injected proxy yourself. When using Spring Data JPA, let the transaction manager and framework handle this lifecycle.
 
-Nếu tự tạo `EntityManager` từ `EntityManagerFactory` ngoài cơ chế quản lý của Spring, mã gọi phải đóng nó sau khi sử dụng và quản lý transaction rõ ràng. Ví dụ khái niệm:
+If you manually create an `EntityManager` from an `EntityManagerFactory` outside Spring management, calling code must close it after use and manage transactions explicitly. Conceptual example:
 
 ```java
 EntityManager entityManager = entityManagerFactory.createEntityManager();
@@ -230,7 +230,7 @@ try {
     EntityTransaction transaction = entityManager.getTransaction();
     transaction.begin();
     try {
-        // Thực hiện các thao tác JPA trong đơn vị công việc này.
+        // Perform JPA operations within this unit of work.
         transaction.commit();
     } catch (RuntimeException exception) {
         if (transaction.isActive()) {
@@ -243,26 +243,26 @@ try {
 }
 ```
 
-Đây là cách quản lý thủ công cho môi trường tự quản lý; không sao chép đoạn `close()` vào service Spring đang dùng EntityManager do container quản lý.
+This is manual management for self-managed environments; do not copy that `close()` pattern into a Spring service using a container-managed EntityManager.
 
-### Session không phải HTTP session
+### Session Is Not an HTTP Session
 
-Hibernate `Session` là đơn vị làm việc với persistence context của Hibernate. Nó khác với `HttpSession` dùng để lưu trạng thái người dùng web. Một HTTP request có thể tồn tại mà không có Hibernate Session, và một Hibernate Session có thể được dùng trong tác vụ nền không liên quan đến HTTP.
+A Hibernate `Session` is Hibernate's unit-of-work interface to the persistence context. It is completely different from an `HttpSession` used to store web user state. An HTTP request can exist without a Hibernate Session, and a Hibernate Session can be used in a background job unrelated to HTTP.
 
-Không giữ Hibernate Session hoặc EntityManager như một singleton dùng chung cho nhiều request. Các đối tượng này không được thiết kế để nhiều luồng cùng sửa trạng thái persistence context. Dùng phạm vi transaction/đơn vị công việc phù hợp và để framework quản lý trong ứng dụng Spring.
+Never hold a Hibernate Session or EntityManager as a singleton shared across requests. These objects are not designed for multiple threads mutating persistence context state concurrently. Use an appropriate transaction/unit-of-work scope and let the framework manage it in Spring applications.
 
-## 6. Phạm vi request, Open Session in View và tải dữ liệu trễ
+## 6. Request Scope, Open Session in View, and Lazy Loading
 
-Một số ứng dụng web dùng cơ chế Open EntityManager in View (hoặc Open Session in View) để giữ persistence context mở trong suốt request HTTP, kể cả sau khi transaction service đã kết thúc. Cách này có thể cho phép lazy loading trong lúc tầng trình bày đang dựng response.
+Some web applications enable Open EntityManager in View (or Open Session in View) to keep the persistence context open for the entire HTTP request, even after the service transaction has finished. This allows lazy loading while the presentation layer builds the response.
 
-Tuy nhiên, nó có đánh đổi:
+However, it comes with trade-offs:
 
-- Controller hoặc serializer có thể vô tình kích hoạt truy vấn bổ sung khi truy cập quan hệ lazy.
-- Số lượng truy vấn và thời gian truy cập database có thể khó nhận biết từ code service.
-- Tầng trình bày có thể phụ thuộc vào entity và cấu trúc persistence thay vì dùng DTO phù hợp.
-- Persistence context tồn tại lâu hơn transaction nghiệp vụ, khiến phạm vi tài nguyên khó quan sát.
+- Controllers or serializers can accidentally trigger extra queries when accessing lazy relationships.
+- Query counts and database access timing become harder to observe from service code.
+- The presentation layer may become coupled to entities and persistence structures instead of using proper DTOs.
+- The persistence context outlives the business transaction, making resource scope harder to reason about.
 
-Với API phân tầng rõ ràng, thường nên tải đủ dữ liệu cần thiết trong transaction của ca sử dụng rồi ánh xạ sang DTO trước khi trả response. Nếu muốn tắt Open EntityManager in View trong Spring Boot, có thể cấu hình:
+For cleanly layered APIs, it is generally better to load all needed data inside the use case's transaction and map to DTOs before returning the response. To disable Open EntityManager in View in Spring Boot, configure:
 
 ```yaml
 spring:
@@ -270,18 +270,18 @@ spring:
     open-in-view: false
 ```
 
-Đây là lựa chọn kiến trúc cần kiểm tra cùng các luồng đang dùng lazy loading. Khi tắt cơ chế này, mọi dữ liệu cần cho response phải được tải trong phạm vi persistence context còn mở, chẳng hạn bằng fetch join, entity graph hoặc projection. Không nên bật/tắt chỉ để che một lỗi lazy loading mà không xem lại ranh giới dữ liệu.
+This is an architectural choice that requires checking any flows relying on lazy loading. When disabled, all data needed for the response must be loaded while the persistence context is still open—for example via fetch joins, entity graphs, or projections. Do not toggle this setting merely to hide a lazy-loading error without reviewing data boundaries.
 
-## 7. Quản lý transaction và tài nguyên trong Spring
+## 7. Transaction and Resource Management in Spring
 
-Spring cung cấp các cơ chế khác nhau tùy loại truy cập dữ liệu:
+Spring provides different mechanisms depending on data access type:
 
-- `DataSourceTransactionManager` quản lý giao dịch JDBC trên một `DataSource`.
-- `JpaTransactionManager` quản lý giao dịch JPA cho một `EntityManagerFactory` và có thể phối hợp với JDBC trên cùng `DataSource` theo cấu hình phù hợp.
-- `JdbcTemplate` quản lý việc lấy/trả connection và đóng statement/result set trong thao tác JDBC, đồng thời tham gia transaction Spring đang hoạt động.
-- Spring Data repositories tham gia transaction theo cấu hình và cách gọi; tầng ứng dụng thường xác định ranh giới transaction của ca sử dụng.
+- `DataSourceTransactionManager` manages JDBC transactions over a `DataSource`.
+- `JpaTransactionManager` manages JPA transactions for an `EntityManagerFactory` and can coordinate with JDBC on the same `DataSource` under compatible configurations.
+- `JdbcTemplate` manages borrowing/returning connections and closing statements/result sets for JDBC operations, while participating in active Spring transactions.
+- Spring Data repositories participate in transactions according to configuration and invocation; the application layer typically defines the use case transaction boundary.
 
-Ví dụ dùng `JdbcTemplate`:
+Example using `JdbcTemplate`:
 
 ```java
 @Repository
@@ -300,94 +300,94 @@ class CustomerJdbcRepository {
 }
 ```
 
-`JdbcTemplate` tự quản lý việc mượn và trả connection cũng như đóng statement/result set. Nếu phương thức được gọi trong một transaction Spring phù hợp, nó sử dụng tài nguyên gắn với transaction đó. Không cần tự lấy connection và đóng lại bên trong callback trừ khi đang dùng API cấp thấp với yêu cầu cụ thể.
+`JdbcTemplate` handles borrowing and returning connections as well as closing statements and result sets. When called inside an active Spring transaction, it uses the resource bound to that transaction. You do not need to acquire and close connections inside callbacks unless using low-level APIs with special requirements.
 
-### Ranh giới proxy của `@Transactional`
+### `@Transactional` Proxy Boundaries
 
-Trong cấu hình Spring proxy mặc định, `@Transactional` được áp dụng khi lời gọi đi qua proxy. Một lời gọi nội bộ từ phương thức này sang phương thức khác trong cùng instance (self-invocation) thường không đi qua proxy, nên annotation ở phương thức được gọi có thể không tạo transaction mới như người viết mong đợi. Hãy đặt ranh giới transaction ở phương thức public được gọi từ bean khác hoặc dùng cơ chế phù hợp với kiến trúc đã chọn.
+In Spring's default proxy configuration, `@Transactional` applies when calls pass through the proxy. An internal call from one method to another on the same instance (self-invocation) normally bypasses the proxy, so annotations on the target method may not start a new transaction as expected. Place transaction boundaries on public methods called from other beans, or use a mechanism suited to your architecture.
 
-Transaction trong Spring truyền thống thường gắn với thread hiện tại. Nếu khởi chạy tác vụ bất đồng bộ hoặc chuyển xử lý sang thread khác, không giả định transaction và connection tự đi theo. Tác vụ ở thread mới cần ranh giới transaction riêng nếu nó truy cập dữ liệu. Không truyền `Connection`, `EntityManager` hoặc Hibernate `Session` sang thread khác để dùng chung.
+Traditional Spring transactions are bound to the current thread. If you launch asynchronous tasks or switch threads, do not assume the transaction and connection follow automatically. Work running on a new thread needs its own transaction boundary if it accesses data. Never pass a `Connection`, `EntityManager`, or Hibernate `Session` across threads to share.
 
-## 8. Rò rỉ kết nối và cạn connection pool
+## 8. Connection Leaks and Connection Pool Exhaustion
 
-**Rò rỉ kết nối (connection leak)** xảy ra khi ứng dụng mượn connection nhưng không trả lại đúng lúc. Sau nhiều request, số connection bị giữ có thể tăng cho đến khi pool không còn slot trống. Request mới phải chờ hoặc thất bại do timeout.
+A **connection leak** occurs when the application borrows a connection and fails to return it in a timely manner. Over repeated requests, held connections accumulate until the pool has no free slots left. New requests wait or fail with timeouts.
 
-Các nguyên nhân thường gặp:
+Common causes include:
 
-- Mở connection JDBC mà không dùng `try-with-resources` hoặc `finally`.
-- Có nhánh return hoặc exception khiến lệnh close không được thực thi.
-- Giữ transaction quá lâu, chẳng hạn gọi HTTP hoặc chờ người dùng trong khi transaction vẫn mở.
-- Đọc dữ liệu lớn hoặc stream result set quá lâu mà không đóng tài nguyên.
-- Giữ kết nối trong cache, field singleton hoặc truyền qua nhiều lớp mà không xác định rõ nơi sở hữu.
-- Tác vụ nền hoặc luồng bất đồng bộ không hoàn tất cleanup khi bị hủy.
+- Opening a JDBC connection without `try-with-resources` or `finally`.
+- Return branches or exceptions skipping the close statement.
+- Holding transactions open too long, such as making HTTP calls or waiting on user input inside an open transaction.
+- Streaming large result sets for too long without closing resources.
+- Storing connections in caches, singleton fields, or passing them across layers without clear ownership.
+- Background or async tasks failing to clean up when cancelled.
 
-Triệu chứng có thể gồm:
+Symptoms can include:
 
-- Pool báo tất cả connection đang active trong thời gian dài.
-- Request chờ lấy connection và tăng lỗi timeout.
-- Số connection ở database tăng hoặc duy trì cao bất thường.
-- Độ trễ tăng dù CPU ứng dụng chưa cao.
-- Log leak detection chỉ ra stack trace nơi connection được mượn nhưng chưa được trả.
+- The pool reporting all connections active for extended periods.
+- Requests waiting for connections and rising timeout errors.
+- Database connection counts climbing or staying abnormally high.
+- Increased latency even when application CPU is low.
+- Leak-detection logs showing stack traces where connections were borrowed but not returned.
 
-Leak detection của HikariCP giúp phát hiện connection bị giữ quá ngưỡng đã cấu hình. Nó là tín hiệu chẩn đoán, không có nghĩa pool tự thu hồi an toàn một connection vẫn đang được sử dụng. Hãy kiểm tra stack trace, thời gian transaction, nhánh exception và các thao tác I/O kéo dài.
+HikariCP leak detection warns when a connection stays checked out beyond a configured threshold. It is a diagnostic signal; it does not mean the pool safely reclaims a connection still in use. Inspect the stack trace, transaction duration, exception paths, and long I/O operations.
 
-### Phân biệt leak với truy vấn chậm
+### Distinguishing Leaks from Slow Queries
 
-Một connection được giữ lâu không nhất thiết đã bị rò rỉ. Truy vấn chậm, khóa database, transaction chờ hoặc xử lý result set lớn đều có thể giữ connection hợp lệ nhưng quá lâu. Leak là trường hợp tài nguyên không được trả theo vòng đời dự kiến; truy vấn chậm là thao tác vẫn đang chạy nhưng mất nhiều thời gian. Cả hai đều có thể làm pool cạn, nhưng cách khắc phục khác nhau.
+A connection held for a long time is not always leaked. Slow queries, database locks, waiting transactions, or processing large result sets can legitimately hold a connection open too long. A leak is when a resource is never returned per its expected lifecycle; a slow query is work still running that takes too long. Both can exhaust a pool, yet their fixes differ.
 
-Khi điều tra, hãy đối chiếu thời gian mượn connection với thời gian SQL, thời gian transaction, trạng thái thread và số connection active/idle. Không nên chỉ tăng pool size để che triệu chứng.
+When investigating, compare connection borrow duration against SQL execution time, transaction duration, thread states, and active/idle connection counts. Do not simply raise pool size to mask the symptom.
 
-## 9. Timeout, hủy thao tác và dọn dẹp an toàn
+## 9. Timeouts, Cancellation, and Safe Cleanup
 
-Các timeout nên được thiết kế ở nhiều lớp:
+Timeouts should be designed across multiple layers:
 
-- Timeout chờ mượn connection giới hạn thời gian request đợi pool.
-- Query timeout giới hạn thời gian thực thi câu lệnh nếu driver và database hỗ trợ.
-- Transaction timeout giới hạn thời gian đơn vị công việc theo cơ chế transaction manager hỗ trợ.
-- Timeout ở HTTP hoặc message consumer giới hạn thời gian xử lý ở lớp giao tiếp.
+- Connection acquisition timeout limits how long a request waits on the pool.
+- Query timeout limits statement execution time if supported by the driver and database.
+- Transaction timeout limits unit-of-work duration as supported by the transaction manager.
+- HTTP or message consumer timeouts limit processing time at the communication layer.
 
-Các timeout này có quan hệ nhưng không thay thế nhau. Timeout của HTTP client không đảm bảo truy vấn database đã bị hủy; timeout mượn connection không giới hạn thời gian câu SQL sau khi đã lấy được connection. Cần cấu hình theo mục tiêu dịch vụ và khả năng hỗ trợ của driver/database.
+These timeouts complement each other rather than replacing one another. An HTTP client timeout does not guarantee the database query was cancelled; a connection acquisition timeout does not bound SQL runtime once a connection is obtained. Configure them according to service objectives and driver/database capabilities.
 
-Khi thao tác bị hủy hoặc phát sinh lỗi, tài nguyên cần được giải phóng bằng cơ chế sở hữu rõ ràng. Với JDBC thủ công, dùng `try-with-resources`. Với Spring transaction, để transaction manager xử lý rollback và cleanup. Không nuốt exception sau khi rollback nếu caller cần biết thao tác thất bại; hãy chuyển lỗi thành kết quả hoặc exception nghiệp vụ theo hợp đồng.
+When an operation is cancelled or fails, resources must be released through clear ownership. With manual JDBC, use `try-with-resources`. With Spring transactions, let the transaction manager perform rollback and cleanup. Do not swallow exceptions after rollback if the caller needs to know the operation failed; translate errors into results or business exceptions per contract.
 
-## 10. Theo dõi sức khỏe tài nguyên truy cập dữ liệu
+## 10. Monitoring Data Access Resource Health
 
-Quản lý vòng đời cần được kiểm chứng khi chạy thật. Các chỉ số hữu ích gồm:
+Lifecycle management should be verified in live operation. Useful metrics include:
 
-| Chỉ số | Ý nghĩa | Dấu hiệu cần điều tra |
+| Metric | Meaning | Signs to investigate |
 |---|---|---|
-| Active connections | Số connection đang được mượn | Gần mức tối đa trong thời gian dài |
-| Idle connections | Số connection đang rảnh trong pool | Luôn bằng 0 khi tải không cao hoặc quá nhiều connection nhàn rỗi |
-| Pending threads | Số luồng đang chờ connection | Tăng kéo dài, request timeout |
-| Connection acquisition time | Thời gian lấy connection | Tăng dù SQL không chậm tương ứng |
-| Query duration | Thời gian thực thi truy vấn | Truy vấn dài giữ connection lâu |
-| Transaction duration | Thời gian giao dịch mở | Giao dịch kéo dài qua các thao tác không liên quan |
-| Leak detection logs | Cảnh báo connection bị giữ lâu | Lặp lại ở cùng đường gọi hoặc stack trace |
+| Active connections | Connections currently borrowed | Near maximum for prolonged periods |
+| Idle connections | Connections currently idle in the pool | Consistently 0 under low load, or excessive unused idle connections |
+| Pending threads | Threads waiting for a connection | Sustained growth, request timeouts |
+| Connection acquisition time | Time spent obtaining a connection | Rising even when SQL is not proportionally slower |
+| Query duration | Query execution time | Long queries holding connections |
+| Transaction duration | Time a transaction stays open | Transactions spanning unrelated operations |
+| Leak detection logs | Warnings for long-held connections | Repeated occurrences from the same call path or stack trace |
 
-Trong môi trường Spring Boot Actuator/Micrometer, pool có thể xuất các metric tùy phiên bản và cấu hình. Đặt dashboard và cảnh báo dựa trên xu hướng, không chỉ một lần vượt ngưỡng ngắn. Kết hợp metric với log truy vấn chậm, trace request và thông tin transaction để tìm đúng nơi giữ tài nguyên.
+In Spring Boot Actuator/Micrometer environments, pools expose metrics depending on versions and configuration. Configure dashboards and alerts around trends rather than brief spikes. Combine metrics with slow-query logs, request traces, and transaction telemetry to pinpoint where resources are held.
 
-## 11. Kiểm thử vòng đời và cleanup
+## 11. Testing Lifecycles and Cleanup
 
-Nên kiểm thử cả kết quả truy vấn lẫn việc giải phóng tài nguyên:
+Test both query outcomes and resource release:
 
-- **Unit test cho repository JDBC:** dùng fake/mock hoặc database test để kiểm tra câu lệnh và ánh xạ kết quả; với API JDBC thủ công, xác minh statement/result set/connection được đóng cả khi có exception.
-- **Integration test cho transaction:** xác minh nhiều thao tác cùng commit khi thành công và rollback khi một thao tác thất bại.
-- **Kiểm thử pool dưới tải:** quan sát active, idle, pending và timeout khi số request đồng thời tăng.
-- **Kiểm thử lỗi:** mô phỏng database ngắt kết nối, query timeout hoặc exception giữa transaction để xác minh tài nguyên được cleanup và lỗi được truyền đúng.
-- **Kiểm thử bất đồng bộ:** xác minh tác vụ chạy trên thread khác mở transaction riêng và không dùng chung session/connection của thread gọi.
+- **JDBC repository unit tests:** use fakes/mocks or a test database to verify statements and result mapping; with manual JDBC APIs, verify statements, result sets, and connections close even on exceptions.
+- **Transaction integration tests:** verify multiple operations commit together on success and roll back when one step fails.
+- **Pool load tests:** observe active, idle, pending counts, and timeouts under rising concurrent requests.
+- **Failure tests:** simulate database disconnects, query timeouts, or mid-transaction exceptions to verify resource cleanup and proper error propagation.
+- **Async tests:** verify work on another thread opens its own transaction and does not share the calling thread's session/connection.
 
-Với Spring, kiểm thử transaction cần chú ý test framework có thể tự mở transaction cho test và rollback sau test. Điều đó tiện cho cô lập dữ liệu, nhưng không nhất thiết chứng minh ranh giới transaction của service hoạt động như trong môi trường thật. Hãy có kiểm thử tích hợp gọi service qua Spring context và xác minh trạng thái database sau commit/rollback.
+With Spring, note that test frameworks often open a test-scoped transaction and roll it back after each test. While convenient for test data isolation, that does not necessarily prove the service's own transaction boundaries behave properly in production. Include integration tests invoking services through the Spring context and verifying database state after commit/rollback.
 
-## 12. Nguyên tắc thiết kế để tài nguyên có chủ sở hữu rõ ràng
+## 12. Design Principles for Clear Resource Ownership
 
-Khi thiết kế tầng truy cập dữ liệu, hãy thống nhất một số nguyên tắc:
+When designing the data access layer, agree on several core principles:
 
-1. **Ai mở thì phải có trách nhiệm đóng hoặc trả.** Với tài nguyên thủ công, dùng `try-with-resources`; với tài nguyên do Spring quản lý, không tự đóng ngoài hợp đồng framework.
-2. **Giữ phạm vi tài nguyên ngắn và có mục đích.** Không giữ connection trong lúc xử lý nghiệp vụ không cần database, chờ mạng hoặc chờ người dùng.
-3. **Transaction bao quanh đơn vị công việc nhất quán.** Chọn ranh giới theo ca sử dụng và điều kiện commit/rollback, không tùy tiện đặt transaction cho toàn bộ request dài.
-4. **Không chia sẻ tài nguyên không thread-safe.** Không dùng chung connection, EntityManager hoặc Hibernate Session giữa các thread.
-5. **Tách vòng đời pool khỏi vòng đời connection.** `DataSource`/pool là thành phần sống lâu; connection được mượn và trả lại theo thao tác hoặc transaction.
-6. **Theo dõi thay vì đoán.** Dùng metric và log để phân biệt leak, truy vấn chậm, khóa và pool quá nhỏ.
-7. **Dùng framework đúng phạm vi.** `JdbcTemplate`, Spring Data JPA và transaction manager giúp giảm lỗi cleanup; JDBC thủ công vẫn có chỗ dùng nhưng phải quản lý tài nguyên tường minh.
+1. **Whoever opens a resource is responsible for closing or returning it.** Use `try-with-resources` for manual resources; for Spring-managed resources, do not close them outside framework contracts.
+2. **Keep resource scopes short and purposeful.** Do not hold connections during non-database business processing, network waits, or user waits.
+3. **Wrap consistent units of work in transactions.** Choose boundaries by use case and commit/rollback conditions, not arbitrarily across long requests.
+4. **Never share non-thread-safe resources.** Do not share connections, EntityManagers, or Hibernate Sessions across threads.
+5. **Separate pool lifetime from connection lifetime.** `DataSource`/pools are long-lived; connections are borrowed and returned per operation or transaction.
+6. **Observe rather than guess.** Use metrics and logs to distinguish leaks, slow queries, lock contention, and undersized pools.
+7. **Use frameworks within their intended scope.** `JdbcTemplate`, Spring Data JPA, and transaction managers reduce cleanup bugs; manual JDBC still has its place, but resource management must be explicit.
 
-Một tầng truy cập dữ liệu được tổ chức tốt không chỉ biết cách gửi SQL hoặc ánh xạ entity. Nó còn bảo đảm mỗi connection, session và transaction tồn tại đúng phạm vi, được kết thúc đúng cách và có thể quan sát khi vận hành. Nhờ đó, tài nguyên database được chia sẻ có kiểm soát giữa các request, còn tầng ứng dụng và nghiệp vụ có thể tập trung vào điều phối và quy tắc của ca sử dụng.
+A well-organized data access layer knows more than just how to send SQL or map entities. It also ensures every connection, session, and transaction lives within the right scope, terminates cleanly, and stays observable in operation. As a result, database resources are shared predictably across requests while the application and business layers stay focused on orchestration and use-case rules.

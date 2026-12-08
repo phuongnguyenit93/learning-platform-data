@@ -1,63 +1,63 @@
-# Tìm kiếm theo chùm (beam search) và giới hạn bảo đảm
+# Beam Search and Guarantee Limits
 
-## 1. Khái niệm và mục đích
+## 1. Concept and purpose
 
-**Beam search (tìm kiếm theo chùm)** là một thuật toán tìm kiếm **theo tầng với giới hạn số ứng viên giữ lại**. Nếu một trạng thái có nhiều hành động, cây các đường tìm kiếm có thể tăng theo hàm mũ của độ sâu. Beam search dùng một **hàm đánh giá (score)** để giữ tối đa **W ứng viên tốt nhất** ở mỗi tầng, rồi loại vĩnh viễn các ứng viên khác.
+**Beam search** is a **level-by-level search algorithm that caps the number of retained candidates**. When a state has many actions, the search tree of paths can grow exponentially with depth. Beam search uses an **evaluation function (score)** to retain at most the **W best candidates** at each level, permanently discarding the rest.
 
 ~~~text
-Beam hien tai (toi da W node)
-    -> sinh ung vien con
-    -> tinh score
-    -> sap xep cac ung vien cua TOAN BO tang
-    -> giu top-W
-    -> cat phan con lai
-    -> chuyen sang tang tiep theo
+Current beam (at most W nodes)
+    -> generate child candidates
+    -> compute score
+    -> sort candidates across the ENTIRE level
+    -> keep top-W
+    -> prune the rest
+    -> advance to the next level
 ~~~
 
-**W** là beam width. W nhỏ tiết kiệm tài nguyên nhưng dễ loại nhánh tốt; W lớn giữ nhiều khả năng hơn nhưng cần thêm CPU và bộ nhớ. Beam search được sử dụng trong tìm kiếm trạng thái rộng, sinh chuỗi, dịch máy, nhận dạng tiếng nói và lập kế hoạch gần đúng.
+**W** is the beam width. Small W saves resources yet easily discards good branches; large W preserves more possibilities yet requires more CPU and memory. Beam search is used in large state-space search, sequence generation, machine translation, speech recognition, and approximate planning.
 
-**Sự đánh đổi chính:** beam search cố ý cắt nhánh. Nó nói chung **không complete** (có lời giải nhưng không chắc tìm được) và **không optimal** (tìm được nhưng không chắc tốt nhất). Dùng heuristic admissible/consistent cũng không tự xóa bỏ hai giới hạn này.
+**Core trade-off:** beam search intentionally prunes branches. In general it is **not complete** (a solution may exist without being found) and **not optimal** (a found solution need not be the best). Using an admissible/consistent heuristic does not automatically eliminate these two limitations.
 
-## 2. State, action, chi phí và node tìm kiếm
+## 2. State, action, cost, and search node
 
-Một bài toán xác định có thể mô hình:
+A deterministic problem can be modeled as:
 
 ~~~text
-S            tap state hop le
-start        state ban dau
-actions(s)   hanh dong cho phep
-next(s,a)    state sau action a
-cost(s,a)    chi phi cua buoc chuyen
-goal(s)      dieu kien dich
-score(n)     diem uu tien cua mot search node
+S            set of valid states
+start        initial state
+actions(s)   allowed actions
+next(s,a)    state after action a
+cost(s,a)    cost of transition
+goal(s)      goal condition
+score(n)     priority score of a search node
 W            beam width
-Dmax         gioi han do sau
+Dmax         depth limit
 ~~~
 
-Một lời giải có dạng:
+A solution has the form:
 
 ~~~text
 start --a1/c1--> s1 --a2/c2--> ... --ak/ck--> goal
 ~~~
 
-Tổng chi phí thực sự g=c1+...+ck. Cần phân biệt:
+True total cost is g=c1+...+ck. Distinguish:
 
-- **State:** cấu hình đủ thông tin để xác định những hành động tương lai.
-- **Search node/path hypothesis:** một cách tới state, có parent, depth, g và score.
-- **Heuristic h:** ước lượng hoặc cận dưới chi phí còn lại; không phải chi phí đã trả.
-- **Score:** thước đo dùng để chọn top-W, có thể là h, g+h, log probability hoặc điểm tùy biến.
+- **State:** configuration holding enough information to determine future actions.
+- **Search node / path hypothesis:** a way of reaching a state, carrying parent, depth, g, and score.
+- **Heuristic h:** estimate or lower bound on remaining cost; not already-paid cost.
+- **Score:** metric used to pick top-W, which could be h, g+h, negative log probability, or a custom score.
 
-Hai node đều ở G có thể mang g=22 và g=102 vì tới G bằng những đường khác nhau. **Path-based beam** có thể giữ cả hai. **State-based beam** có thể gộp khi chứng minh một đường bị chi phối bởi đường khác trong mô hình state hiện tại.
+Two nodes both at G can carry g=22 and g=102 because they reached G along different paths. **Path-based beam** may keep both. **State-based beam** may merge them when one path is proven dominated by another under the current state model.
 
-### Thiết kế state đủ thông tin
+### Designing a sufficiently informative state
 
-Nếu hai người ở cùng tọa độ nhưng chỉ một người có chìa khóa mở cửa, không thể dùng vị trí làm toàn bộ state. Cần lưu (row,col,hasKey) nếu quyền vào cửa phụ thuộc khóa. Ngược lại, nếu tương lai chỉ phụ thuộc một vài trường hiện tại, không nên đưa cả lịch sử đường đi vào khóa định danh state.
+If two agents are at the same coordinate yet only one has the key to open a door, position alone cannot be the full state. Store `(row,col,hasKey)` if door entry depends on the key. Conversely, if the future depends only on a few current fields, do not pack the entire path history into the state identity key.
 
-Trong Java 17, record bất biến phù hợp khi cần equals/hashCode theo các trường của state. Trong ví dụ dưới, trạng thái là một nhãn String vì graph đã được khai báo rõ.
+In Java 17, immutable records work well when equals/hashCode over state fields are needed. In the example below, states are String labels since the graph is explicitly declared.
 
-## 3. Quy trình beam search theo tầng
+## 3. Level-by-level beam search procedure
 
-Giả sử tầng d đang giữ tối đa W node; mỗi node có tối đa b transition hợp lệ. Tầng tiếp theo sinh tối đa Wb candidates rồi chỉ giữ W.
+Suppose level d holds at most W nodes, each with at most b valid transitions. The next level generates at most Wb candidates and keeps only W.
 
 ~~~text
 beamSearch(start,width,maxDepth):
@@ -90,56 +90,56 @@ beamSearch(start,width,maxDepth):
     return NO_SOLUTION
 ~~~
 
-**Phải chọn top-W từ tất cả ứng viên chung của tầng**, không giữ W con riêng của từng node cha; cách thứ hai có thể duy trì tới W² node và không còn là giới hạn W toàn cục.
+**Top-W must be selected across all candidates of the level combined**, not keeping W children per parent; the latter could retain up to W² nodes and is no longer a global width-W bound.
 
-### Chính sách kiểm goal
+### Goal-checking policy
 
-Có nhiều biến thể:
+Several variants exist:
 
-1. **Sau pruning:** chỉ kiểm goal trong beam đã giữ; một goal vừa sinh có thể bị cắt trước khi được kiểm.
-2. **Trước pruning:** kiểm mọi goal vừa sinh; cứu được một số lời giải nhưng vẫn không cứu được nhánh đã cắt ở tầng trước.
-3. **Completed pool:** hypothesis đã hoàn tất được giữ riêng, thường trong sinh chuỗi.
+1. **After pruning:** check goal only within the retained beam; a newly generated goal may be pruned before ever being checked.
+2. **Before pruning:** check all newly generated goals; rescues some solutions yet still cannot rescue branches pruned at earlier levels.
+3. **Completed pool:** finished hypotheses are stored separately, common in sequence generation.
 
-Mã Java dùng **cách 1**: kiểm goal ở đầu mỗi tầng sau khi beam của tầng ấy được chọn. Nếu beam chứa nhiều goal, chọn goal có g nhỏ nhất **trong số đang giữ**. Thuật toán không tiếp tục đến tầng sâu hơn chỉ để tìm lời giải có cost thấp hơn.
+The Java code uses **approach 1**: checking for goals at the start of each level after that level's beam has been selected. If the beam contains multiple goals, it picks the goal with the smallest g **among those retained**. The algorithm does not continue to deeper levels merely to hunt for a lower-cost solution.
 
 ### Depth limit
 
-Dmax tính từ tầng 0. Nếu Dmax=0, chỉ kiểm start; nếu start không phải goal, không có mở rộng. Kết quả NO_SOLUTION khi beam cạn hoặc vượt Dmax **không chứng minh** graph không có lời giải.
+Dmax counts from level 0. If Dmax=0, only start is checked; if start is not a goal, no expansion occurs. Returning NO_SOLUTION when the beam empties or exceeds Dmax **does not prove** the graph has no solution.
 
-## 4. Hàm score và heuristic
+## 4. Score functions and heuristics
 
-Với quy ước điểm **nhỏ hơn tốt hơn**, có thể đánh giá theo:
+Under the **smaller-is-better** score convention, nodes can be ranked by:
 
 ~~~text
-h(s)            uoc luong chi phi con lai
-g(n)            chi phi da di
-f(n)=g(n)+h(s)  uoc luong tong chi phi
-negLogP(n)      am log xac suat cua chuoi
+h(s)            estimated remaining cost
+g(n)            cost already spent
+f(n)=g(n)+h(s)  estimated total cost
+negLogP(n)      negative log probability of sequence
 ~~~
 
-Các mục tiêu khác nhau. Ưu tiên h thiên về trạng thái trông gần đích; ưu tiên g+h cân nhắc thêm cost đã đi; score chuỗi dùng mô hình xác suất.
+Objectives differ. Prioritizing h favors states looking close to the goal; prioritizing g+h also accounts for spent cost; sequence scores use probabilistic models.
 
-**Admissible heuristic** thỏa h(s)≤chi phí tối ưu thật từ s tới goal. **Consistent heuristic** thỏa:
+An **admissible heuristic** satisfies h(s)≤true optimal cost from s to goal. A **consistent heuristic** satisfies:
 
 ~~~text
 h(s) <= cost(s,t) + h(t)
 h(goal) = 0
 ~~~
 
-trên mọi cạnh s→t.
+on every edge s→t.
 
-Hai điều kiện này quan trọng trong chứng minh A* tối ưu khi quản lý frontier đúng. Nhưng beam width nhỏ vẫn có thể **cắt bỏ node thuộc đường tối ưu** mặc dù h admissible và consistent.
+These two conditions are central to proving A* optimal under proper frontier management. Yet a small beam width can still **prune nodes belonging to the optimal path** even when h is admissible and consistent.
 
-Ví dụ ngõ cụt có chi phí còn lại +∞; đặt h=0 vẫn là cận dưới hợp lệ vì 0≤+∞. Heuristic thấp **không cam kết** còn đường tới goal.
+For instance, a dead end has remaining cost +∞; setting h=0 is still a valid lower bound since 0≤+∞. A low heuristic **does not guarantee** a path to the goal still exists.
 
-Trong Java, score chính là h(state) thấp hơn tốt hơn; nếu hòa, chọn g thấp hơn, tên state tăng dần và serial sinh node. G là chi phí thật để báo cáo chứ không phải khóa ưu tiên chính.
+In the Java code, primary score is h(state) (lower is better); ties break by lower g, ascending state name, and node creation serial. g is the true cost reported, not the primary priority key.
 
-## 5. Ví dụ 1: width=1 bỏ lỡ goal
+## 5. Example 1: width=1 misses the goal
 
-Graph có hướng, mọi cạnh cost1:
+Directed graph, all edges cost 1:
 
 ~~~text
-       A --> X   ngo cut
+       A --> X   dead end
       /
 S ---+
       \
@@ -150,7 +150,7 @@ h(A)=0, h(X)=0
 h(B)=1, h(G)=0
 ~~~
 
-**Width1:** tầng 0 là S. Sinh A(h0), B(h1), chỉ giữ A và cắt B vĩnh viễn. Tầng 1 sinh X từ A; X là ngõ cụt. Beam trả **NO_SOLUTION**.
+**Width 1:** level 0 is S. Generates A(h=0), B(h=1), keeps only A and permanently prunes B. Level 1 generates X from A; X is a dead end. Beam returns **NO_SOLUTION**.
 
 ~~~text
 Layer 0: [S]
@@ -159,15 +159,15 @@ Layer 2: [X]
 Result : NO_SOLUTION
 ~~~
 
-Tuy vậy lời giải **S→B→G, cost2** tồn tại. Đây là phản ví dụ của **completeness** trên một DAG bé không có chu trình, dù Dmax6 đã dư.
+Yet solution **S→B→G, cost 2** exists. This is a counterexample to **completeness** on a tiny acyclic DAG, even though Dmax=6 was ample.
 
-**Width2:** giữ cả A,B ở tầng 1, rồi sinh X từ A và G từ B; tầng 2 chứa [G,X] theo comparator của mã. Kết quả **S→B→G, cost2**.
+**Width 2:** keeps both A and B at level 1, then generates X from A and G from B; level 2 holds [G,X] per the code's comparator. Result **S→B→G, cost 2**.
 
-Heuristic vẫn admissible/consistent: B còn cost1 nên h(B)=1 chính xác; A và X không tới được G nên cost còn lại +∞, h0 vẫn hợp lệ. Vì vậy **heuristic hợp lệ không khôi phục completeness sau pruning**.
+The heuristic remains admissible/consistent: B has remaining cost 1 so h(B)=1 is exact; A and X cannot reach G so remaining cost is +∞, making h=0 valid. Thus **a valid heuristic does not restore completeness after pruning**.
 
-## 6. Ví dụ 2: width=1,2,3 cho cost 102,22,3
+## 6. Example 2: width=1, 2, 3 yield costs 102, 22, 3
 
-Các cạnh và chi phí:
+Edges and costs:
 
 ~~~text
 S -> A : 1
@@ -181,7 +181,7 @@ E -> G : 20
 F -> G : 1
 ~~~
 
-Ba đường tới G:
+Three paths to G:
 
 ~~~text
 S -> A -> D -> G  cost 102
@@ -191,7 +191,7 @@ S -> C -> F -> G  cost 3
 
 Heuristic:
 
-| State | h | Chi phí còn lại tối ưu |
+| State | h | Optimal remaining cost |
 | --- | ---: | ---: |
 | S | 0 | 3 |
 | A | 0 | 101 |
@@ -202,25 +202,25 @@ Heuristic:
 | F | 1 | 1 |
 | G | 0 | 0 |
 
-Mọi h đều là cận dưới. Mọi cạnh u→v cũng thỏa h(u)≤cost(u,v)+h(v), nên **h admissible và consistent**.
+All h values are lower bounds. Every edge u→v also satisfies h(u)≤cost(u,v)+h(v), so **h is admissible and consistent**.
 
-**Width1:** tầng đầu chỉ giữ A (h0), cắt B,C; tiếp tục D→G, trả **cost102**.
+**Width 1:** first level keeps only A (h=0), pruning B, C; continues D→G, returning **cost 102**.
 
-**Width2:** tầng đầu giữ A,B và **cắt C dù C thuộc đường tối ưu**. Tiếp đó giữ D,E; tầng cuối sinh G(g102) và G(g22). Chọn goal rẻ hơn trong beam, trả **cost22**.
+**Width 2:** first level keeps A, B and **prunes C even though C lies on the optimal path**. Next keeps D, E; final level generates G(g=102) and G(g=22). Picks the cheaper goal in the beam, returning **cost 22**.
 
-**Width3:** giữ A,B,C rồi D,E,F; ba path tới G có cost102,22,3. Chọn nhánh C→F, trả **cost3**. Dijkstra trên graph này xác nhận optimum=3.
+**Width 3:** keeps A, B, C then D, E, F; three paths reach G with costs 102, 22, 3. Picks branch C→F, returning **cost 3**. Dijkstra on this graph confirms optimum=3.
 
-| Width | Đường trả về | Cost | Chênh với optimum3 |
+| Width | Returned path | Cost | Gap from optimum 3 |
 | ---: | --- | ---: | ---: |
 | 1 | S,A,D,G | 102 | 99 |
 | 2 | S,B,E,G | 22 | 19 |
 | 3 | S,C,F,G | 3 | 0 |
 
-Điểm then chốt: **width2 cắt C dù heuristic C hoàn toàn admissible/consistent**. Không thể áp dụng chứng minh tối ưu của A* chỉ vì beam dùng cùng loại heuristic.
+Key point: **width 2 prunes C even though C's heuristic is completely admissible and consistent**. One cannot apply A*'s optimality proof merely because beam search uses the same kind of heuristic.
 
-## 7. Ví dụ 3: tăng width nhưng kết quả đắt hơn
+## 7. Example 3: increasing width yields a more expensive result
 
-Đừng kết luận cost(W+1)≤cost(W) từ bảng trên. Chính sách **dừng ngay ở tầng đầu tiên chứa goal** có thể khiến beam rộng hơn gặp một goal nông nhưng đắt.
+Do not infer cost(W+1)≤cost(W) from the table above. A policy **stopping at the first level containing a goal** can cause a wider beam to hit a shallow yet expensive goal.
 
 ~~~text
 S -> A : 1
@@ -233,131 +233,131 @@ h(S)=0, h(A)=0, h(B)=1
 h(X)=0, h(G)=0
 ~~~
 
-**Width1:** B bị cắt ở tầng 1. Beam theo S→A→X→G, tổng **cost3** ở depth3.
+**Width 1:** B is pruned at level 1. Beam follows S→A→X→G, total **cost 3** at depth 3.
 
-**Width2:** A,B cùng được giữ. Tầng 2 có X(g2) và G(g101); solver thấy goal ở tầng đó và trả **S→B→G, cost101**, trước khi đi sâu từ X.
+**Width 2:** both A and B are retained. Level 2 contains X(g=2) and G(g=101); the solver sees a goal at that level and returns **S→B→G, cost 101**, before going deeper from X.
 
 ~~~text
-W=1: S -> A -> X -> G, cost3, depth3
-W=2: S -> B -> G,    cost101, depth2
+W=1: S -> A -> X -> G, cost 3, depth 3
+W=2: S -> B -> G,    cost 101, depth 2
 ~~~
 
-Dijkstra optimum=3. Kết quả không mâu thuẫn với beam policy: nó ưu tiên một goal **ở tầng gần hơn**, không phải chi phí tối thiểu toàn cục.
+Dijkstra optimum=3. The outcome does not contradict the beam policy: it prefers a goal **at a shallower level**, not minimum global cost.
 
-Một phương pháp thí nghiệm có thể chạy nhiều W rồi lưu **incumbent** là đáp án rẻ nhất từng thấy. Chi phí incumbent khi đó không tăng theo số lần chạy, nhưng đó là tính chất của **bộ chọn qua nhiều lần chạy**, không phải của từng lần beam search.
+An experimental harness can run multiple W values and store the **incumbent** as the cheapest answer seen. The incumbent's cost then never increases across runs, yet that is a property of the **selector across multiple runs**, not of a single beam search run.
 
-## 8. Completeness: khi nào có thể khôi phục?
+## 8. Completeness: when can it be restored?
 
-Beam search nói chung **incomplete** khi:
+Beam search is generally **incomplete** when:
 
-- Những nhánh tới goal bị cắt sớm.
-- Dmax ngắn hơn mọi đường tới goal.
-- Dedup hoặc cycle policy loại sai state/hypothesis.
-- Goal bị sinh nhưng bị cắt trước khi được kiểm theo goal policy.
+- Branches leading to the goal are pruned early.
+- Dmax is shorter than every path to the goal.
+- Dedup or cycle policy wrongly drops states/hypotheses.
+- A goal is generated yet pruned before the goal-checking step.
 
-**Điều kiện đủ:** trên graph hữu hạn, nếu Dmax đủ lớn để bao phủ một đường đơn tới goal, mọi transition được sinh đầy đủ, và W đủ lớn để **không prune những đường đơn cần thiết**, tìm kiếm theo tầng có thể đạt goal nếu reachable.
+**Sufficient condition:** on a finite graph, if Dmax is large enough to cover a simple path to the goal, all transitions are generated completely, and W is large enough **not to prune needed simple paths**, level-by-level search reaches the goal if reachable.
 
-Với N state hữu hạn, nếu reachable thì có đường đơn từ start tới goal dài tối đa N−1 cạnh. Dmax≥N−1 đủ về độ sâu cho reachability **nếu không prune sai**.
+With N finite states, if reachable, a simple path from start to goal has at most N−1 edges. Dmax≥N−1 is deep enough for reachability **provided no invalid pruning occurs**.
 
-Nhưng số đường đơn có thể rất lớn; width cần để không prune có thể vượt giới hạn tài nguyên. **Không có một W nhỏ cố định bảo đảm completeness cho mọi đồ thị tùy ý.**
+Yet the number of simple paths can be huge; the width needed to avoid pruning may exceed resource limits. **No fixed small W guarantees completeness across arbitrary graphs.**
 
-NO_SOLUTION của beam không tương đương PROVED_UNREACHABLE. Nếu cần chứng minh không có lời giải, phải có tìm kiếm đầy đủ hoặc chứng minh riêng.
+NO_SOLUTION from beam search does not equal PROVED_UNREACHABLE. Proving unsolvability requires an exhaustive search or a separate proof.
 
-## 9. Optimality và tỷ lệ xấp xỉ
+## 9. Optimality and approximation ratio
 
-Beam tìm được goal vẫn có thể trả cost lớn hơn optimum vì nhánh tối ưu đã bị cắt. Trong ví dụ phần 6, width1 trả 102 trong khi optimum3.
+Beam search finding a goal can still return a cost far above the optimum because the optimal branch was pruned. In Section 6, width 1 returned 102 while the optimum was 3.
 
-Thay cost D→G từ 100 thành số rất lớn M, còn nhánh S→C→F→G vẫn cost3. Width1 vẫn chọn A rồi D, trả M+2, nên:
+Replace D→G's cost of 100 with a huge number M, while branch S→C→F→G still costs 3. Width 1 still picks A then D, returning M+2, so:
 
 ~~~text
 beamCost / optimalCost = (M+2)/3
 ~~~
 
-Tỷ lệ tăng tùy ý theo M. Không có **hệ số xấp xỉ hữu hạn cố định chỉ dựa vào W** cho beam score h trong ví dụ.
+This ratio grows arbitrarily with M. There is **no fixed finite approximation factor based solely on W** for beam scoring by h in the example.
 
-### Width đủ lớn có làm tối ưu weighted cost không?
+### Does a sufficiently large width optimize weighted cost?
 
-**Không nhất thiết.** Nếu giữ mọi path nhưng vẫn **dừng ở goal đầu tiên theo tầng**, thuật toán ưu tiên số bước. Ví dụ phần 7 có goal depth2 cost101 và goal depth3 cost3. Dù không prune, chính sách dừng ở depth2 vẫn trả cost101.
+**Not necessarily.** If keeping all paths while still **stopping at the first goal by level**, the algorithm favors step count. Section 7 has a depth-2 goal of cost 101 and a depth-3 goal of cost 3. Even with no pruning, stopping at depth 2 returns cost 101.
 
-Nếu cần min weighted cost không âm có bảo đảm, dùng **Dijkstra** hoặc **A*** đúng điều kiện, thay vì chỉ tăng W. Nếu mọi cạnh có cùng chi phí dương, không pruning và chọn goal đầu theo tầng thì số bước nhỏ nhất tương ứng với chi phí nhỏ nhất.
+If guaranteed minimum non-negative weighted cost is needed, use **Dijkstra** or **A\*** under proper conditions rather than just increasing W. When all edges share the same positive cost, no pruning plus stopping at the first level-wise goal equates fewest steps with lowest cost.
 
-## 10. So sánh các thuật toán
+## 10. Comparing algorithms
 
-| Thuật toán | Frontier | Bảo đảm điển hình |
+| Algorithm | Frontier | Typical guarantees |
 | --- | --- | --- |
-| BFS | Queue, duyệt state theo depth | Complete graph hữu hạn; ít cạnh nhất |
-| DFS | Stack, đi sâu | Không bảo đảm ít bước hoặc chi phí |
-| Greedy best-first | Priority queue **toàn cục** theo h | Có thể quay lại node còn trong queue; không tối ưu cost |
-| Dijkstra | Priority queue toàn cục theo g | Tối ưu cost nếu mọi cạnh không âm |
-| A* | Priority queue toàn cục theo g+h | Tối ưu theo điều kiện heuristic, cập nhật và dừng |
-| Beam search | Giữ top-W **mỗi tầng**, cắt phần còn lại | Không complete/optimal nói chung |
+| BFS | Queue, explores states by depth | Complete on finite graphs; fewest edges |
+| DFS | Stack, goes deep | No guarantee on fewest steps or cost |
+| Greedy best-first | **Global** priority queue by h | Can return to queued nodes; not cost-optimal |
+| Dijkstra | Global priority queue by g | Cost-optimal if all edges are non-negative |
+| A* | Global priority queue by g+h | Optimal under heuristic, update, and stop conditions |
+| Beam search | Keeps top-W **per level**, prunes the rest | Not complete/optimal in general |
 
-**Beam width1 không đồng nghĩa greedy best-first chuẩn.** Greedy best-first giữ một queue toàn cục, nên sau khi mở rộng A đến ngõ cụt, nó có thể quay lại B đã sinh. Beam width1 cắt B ngay tại tầng đầu và không phục hồi.
+**Beam width 1 is not equivalent to standard greedy best-first search.** Greedy best-first keeps a global queue, so after expanding A into a dead end, it can return to B still sitting in the queue. Beam width 1 prunes B immediately at level 1 and never recovers it.
 
-**Beam score g+h không tự trở thành A*.** A* cần duy trì những node chưa mở rộng cần thiết cho chứng minh lower bound. Cắt tùy ý theo W mất điều kiện ấy.
+**Beam scoring by g+h does not automatically become A\*.** A* must retain unexpanded nodes needed for its lower-bound proof. Arbitrary truncation by W destroys that condition.
 
-## 11. Chu trình, trùng state và đa dạng chùm
+## 11. Cycles, duplicate states, and beam diversity
 
-Graph có thể chứa A→B→A. Nếu mỗi tầng cứ mở rộng path mà không xử lý, beam có thể quay quanh chu trình tới Dmax.
+Graphs can contain A→B→A. If each level keeps expanding paths unchecked, beam search can cycle around until Dmax.
 
-Một số chính sách:
+Policies include:
 
-- **Path-cycle check:** cấm sinh state đã xuất hiện trong parent chain của **chính path**.
-- **Global dominance:** với state đủ thông tin và cost không âm, bỏ những đường bị một đường khác tới cùng state chi phối.
-- **Per-layer dedup:** gộp node cùng state/depth khi có cơ sở.
-- **Không dedup:** giữ từng hypothesis riêng, dễ thấy hành vi nhưng tốn slot khi nhiều đường giống nhau.
+- **Path-cycle check:** forbid generating a state already appearing in the **same path's** parent chain.
+- **Global dominance:** with complete states and non-negative costs, drop paths dominated by another path reaching the same state.
+- **Per-layer dedup:** merge nodes with the same state/depth when justified.
+- **No dedup:** keep each hypothesis separate—easy to observe behavior, though consumes slots when many paths coincide.
 
-Mã Java dùng path-cycle check và **không dedup giữa các path**. Vì vậy G(g22) và G(g102) cùng có thể nằm trong width2 ở tầng cuối.
+The Java code uses a path-cycle check and **no cross-path dedup**. Thus G(g=22) and G(g=102) can coexist in width 2 at the final level.
 
-Không gộp hai state cùng vị trí khi chúng khác chìa khóa, tài nguyên hoặc yếu tố ảnh hưởng tương lai. Nếu bài yêu cầu không lặp đỉnh trên đường đi, tập đỉnh đã thăm có thể ảnh hưởng hợp lệ của hành động và phải được xử lý riêng khi cân nhắc dominance.
+Never merge two states at the same position when they differ in keys, resources, or future-affecting factors. If a problem forbids repeating vertices on a path, the visited set can affect action validity and must be handled separately before applying dominance.
 
 ### Diversity
 
-Những hypothesis top-W có thể gần giống nhau, chiếm hết slot beam. Có thể dùng diversity penalty, quota theo hành động đầu tiên, giới hạn số con mỗi parent hoặc stochastic selection. Các kỹ thuật này giúp khám phá nhánh khác trên một số dữ liệu nhưng **không tạo bảo đảm đầy đủ/tối ưu chung**.
+Top-W hypotheses can be nearly identical, filling all beam slots. Techniques like diversity penalties, quotas by initial action, capping children per parent, or stochastic selection can help explore different branches on some datasets, yet **create no general completeness/optimality guarantees**.
 
-## 12. Độ phức tạp và bộ nhớ
+## 12. Complexity and memory
 
-Gọi W là beam width, b là số con tối đa/node, D là depth limit.
+Let W be beam width, b be max children per node, and D be depth limit.
 
-Mỗi tầng sinh tối đa Wb ứng viên; sort toàn bộ:
+Each level generates at most Wb candidates; sorting all of them gives:
 
 ~~~text
 Time per layer = O(W*b*log(W*b))
 Time D layers  = O(D*W*b*log(W*b))
 ~~~
 
-Cận trên giả định tính score O(1) và không kiểm đường tổ tiên.
+This upper bound assumes O(1) score computation and no ancestor-path scanning.
 
-**Frontier** chỉ O(W) node nhưng **candidates** có thể dùng O(Wb) bộ nhớ tạm. Parent chains để reconstruct có thể giữ O(WD) node tổ tiên, và log tất cả tầng cũng dùng O(WD). Vì vậy tổng bộ nhớ của một triển khai không đơn thuần là O(W).
+The **frontier** holds only O(W) nodes, yet **candidates** can take O(Wb) temporary memory. Parent chains for reconstruction can retain O(WD) ancestor nodes, and logging all layers also takes O(WD). Hence total implementation memory is not simply O(W).
 
-Trong Java demo, containsOnPath quét parent chain O(D) cho mỗi candidate. Tổng thời gian có cận:
+In the Java demo, `onPath` scans the parent chain in O(D) per candidate. Total time is bounded by:
 
 ~~~text
 O(D * W * b * (D + log(W*b)))
 ~~~
 
-Bộ nhớ theo node/entry cho candidates, ancestor chains và trace:
+Memory per nodes/entries for candidates, ancestor chains, and trace is:
 
 ~~~text
 O(W*b + W*D)
 ~~~
 
-Nếu state rất lớn hoặc tính score bằng model ML tốn thời gian, phải cộng thêm chi phí tương ứng. Khi Wb quá lớn, có thể stream top-W bằng một heap size W để giảm phần bộ nhớ candidates tạm, nhưng cần bảo toàn comparator và goal policy.
+If states are large or scoring uses an expensive ML model, add that cost accordingly. When Wb is huge, streaming top-W via a size-W heap reduces temporary candidate memory, provided comparator and goal policy are preserved.
 
-## 13. Java 17 – beam search và Dijkstra đối chứng
+## 13. Java 17 – beam search and Dijkstra cross-check
 
-Chương trình Java 17 độc lập:
+Standalone Java 17 program:
 
-- Graph có hướng, cost cạnh không âm.
-- Beam score=h(state), nhỏ hơn tốt hơn; tie-break theo g, tên state, serial.
-- Parent chain để dựng đường và tránh lặp state trên cùng path.
-- Chọn top-W trên **tất cả candidates của tầng**.
-- Goal được kiểm trong beam đã chọn; nếu nhiều goal thì lấy g thấp nhất.
-- Ghi trace từng tầng, expanded/generated/pruned.
-- Dijkstra độc lập tính optimum để đối chứng.
-- Thử ba graph phản ví dụ, start==goal và input không hợp lệ.
+- Directed graph with non-negative edge costs.
+- Beam score=h(state), smaller is better; tie-breaks by g, state name, serial.
+- Parent chain to reconstruct paths and prevent state repetition along the same path.
+- Selects top-W across **all candidates of the level**.
+- Checks goal in the retained beam; if multiple goals exist, takes lowest g.
+- Records per-level trace, expanded/generated/pruned.
+- Independent Dijkstra computes the optimum for reference.
+- Tests the three counterexample graphs, start==goal, and invalid inputs.
 
-Lưu đúng tên **BeamSearchGuaranteesDemo.java**:
+Save with exact name **BeamSearchGuaranteesDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -678,14 +678,14 @@ public class BeamSearchGuaranteesDemo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 17:
+Compile and run on JDK 17:
 
 ~~~bash
 javac BeamSearchGuaranteesDemo.java
 java BeamSearchGuaranteesDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 dead-end optimum = 2
@@ -709,38 +709,38 @@ invalid depth: maxDepth must be nonnegative
 invalid cost: edge cost must be nonnegative
 ~~~
 
-### Giải thích trace
+### Explaining the trace
 
-Ở weighted width2: S sinh A,B,C, giữ A,B và prune1. Hai node này sinh D,E. Tiếp đó D,E sinh hai hypothesis cùng state G với g102 và g22. Tổng expanded=1+2+2=5, generated=3+2+2=7, pruned=1.
+In weighted width 2: S generates A, B, C, retains A, B and prunes 1. These two nodes generate D, E. Next D, E generate two hypotheses at state G with g=102 and g=22. Total expanded=1+2+2=5, generated=3+2+2=7, pruned=1.
 
-Code không gộp hai node G vì chúng có parent chain khác nhau. Có thể cải tiến bằng dedup/dominance nếu chứng minh hợp lệ. MaxDepth6 đủ cho các ví dụ; start đã là goal và maxDepth0 trả [S] cost0. Cost âm bị từ chối để Dijkstra oracle đúng, và Math.addExact phát hiện tràn long.
+The code does not merge the two G nodes because they have different parent chains. Dedup/dominance can be added if proven valid. MaxDepth 6 suffices for the examples; start already equal to goal with maxDepth 0 returns [S] cost 0. Negative costs are rejected for the Dijkstra oracle, and Math.addExact detects long overflow.
 
-## 14. Bất biến và điều có thể chứng minh
+## 14. Invariants and what can be proven
 
-**Độ rộng:** beam đầu có một node; sau mỗi tầng chỉ giữ min(W,candidates.size), nên kích thước không vượt W.
+**Width:** the initial beam has one node; after each level only min(W,candidates.size) are kept, so beam size never exceeds W.
 
-**Tính hợp lệ:** node đầu là start; mỗi node con nối một transition hợp lệ từ node cha; parent chain tạo một path hợp lệ. Khi found=true, state cuối là goal.
+**Validity:** the initial node is start; each child extends a valid transition from its parent; the parent chain forms a valid path. When found=true, the final state is goal.
 
-**Tổng cost:** g đầu bằng 0; mỗi con nhận g cha cộng cost cạnh bằng Math.addExact. Theo quy nạp, g khớp tổng chi phí của path.
+**Total cost:** initial g equals 0; each child adds edge cost to parent's g using Math.addExact. By induction, g matches the path's total cost.
 
-**Top-W:** solver sort mọi candidates của tầng bằng cùng comparator h,g,state,serial và giữ W đầu tiên. Đây là top-W **trong số node được sinh từ beam tầng trước**, không phải top-W của mọi path có thể tồn tại trong graph.
+**Top-W:** the solver sorts all candidates of the level using the same h, g, state, serial comparator and keeps the first W. This is top-W **among nodes generated from the previous level's beam**, not top-W among all possible paths in the graph.
 
-**Không có bảo đảm tối ưu/tìm được:** ba phản ví dụ lần lượt bác bỏ completeness, optimality và đơn điệu chi phí theo width. Một phản ví dụ chính xác đủ để bác bỏ mỗi khẳng định phổ quát.
+**No optimality/completeness guarantee:** the three counterexamples respectively refute completeness, optimality, and cost monotonicity with width. One valid counterexample suffices to refute each universal claim.
 
-## 15. Beam search cho sinh chuỗi token
+## 15. Beam search for token sequence generation
 
-Một hypothesis có thể là tiền tố token. Mỗi bước sinh token mới, cộng điểm xác suất và giữ W tiền tố có score tốt nhất. Với negative log probability:
+A hypothesis can be a token prefix. Each step generates new tokens, adds probability scores, and keeps the top-W highest-scoring prefixes. With negative log probability:
 
 ~~~text
 logP(sequence) = sum log P(token_i | prefix_i)
 negLogP(sequence) = -logP(sequence)
 ~~~
 
-Điểm negLogP càng nhỏ thì xác suất model càng cao. Nhưng tổng logprob phụ thuộc độ dài, nên so chuỗi đã hoàn tất khác độ dài có thể cần length normalization và quy tắc dừng rõ.
+Smaller `negLogP` means higher model probability. However, total logprob depends on length, so comparing completed sequences of different lengths may require length normalization and explicit stopping rules.
 
-Cần xác định cách xử lý **EOS (end-of-sequence)**: hypothesis kết thúc có thể chuyển vào completed pool thay vì cạnh tranh với hypothesis còn mở. Nếu bỏ quên các chuỗi đã hoàn tất, thuật toán có thể đánh mất kết quả tốt.
+Handle **EOS (end-of-sequence)** deliberately: finished hypotheses can move into a completed pool rather than competing against unfinished hypotheses. Forgetting completed sequences can lose strong outputs.
 
-Ví dụ xác suất toàn chuỗi giả định:
+Hypothetical full-sequence probabilities:
 
 ~~~text
 P("A EOS")   = 0.30
@@ -748,115 +748,115 @@ P("B C EOS") = 0.35
 P("B D EOS") = 0.10
 ~~~
 
-B C EOS có xác suất cao nhất trong ba chuỗi, nhưng beam width nhỏ có thể prune tiền tố B sớm khi các tiền tố khác được ưu tiên ở tầng đầu. Đây là một search error do pruning.
+"B C EOS" has the highest probability among the three, yet a small beam width may prune prefix B early when other prefixes score better at earlier levels. That is a search error caused by pruning.
 
-**Xác suất model cao không tương đương chất lượng ngôn ngữ cao.** Tăng W không bảo đảm chất lượng đầu ra theo con người, ngay cả khi nó thường cải thiện khả năng khám phá hypothesis score cao hơn.
+**High model probability does not equal high linguistic quality.** Increasing W does not guarantee better human-judged outputs, even though it usually improves the search for higher-scoring hypotheses.
 
-## 16. Đo chất lượng và chọn W
+## 16. Measuring quality and choosing W
 
-Một thí nghiệm beam cần ghi rõ W, Dmax, score, tie-break, goal policy, dedup, cycle policy và budget. Nếu thay nhiều tham số đồng thời, khó biết nguyên nhân kết quả đổi.
+A beam experiment must report W, Dmax, score, tie-break, goal policy, dedup, cycle policy, and budget. Changing multiple parameters at once makes it hard to tell what caused the output to change.
 
-Thước đo:
+Metrics:
 
-- **Success rate:** tỷ lệ tìm được goal.
-- **Absolute gap:** beamCost−optimalCost trên bài có đáp án exact.
-- **Relative gap:** (beamCost−optimalCost)/optimalCost nếu optimalCost>0.
-- **Expanded/generated/pruned:** số node xử lý, sinh và loại.
-- **Peak memory và runtime:** tính cả candidates trước pruning.
-- **Diversity:** độ khác nhau giữa các hypothesis đang giữ.
+- **Success rate:** fraction of cases finding a goal.
+- **Absolute gap:** beamCost−optimalCost on problems with exact solutions.
+- **Relative gap:** (beamCost−optimalCost)/optimalCost when optimalCost>0.
+- **Expanded/generated/pruned:** counts of processed, generated, and discarded nodes.
+- **Peak memory and runtime:** including pre-pruning candidates.
+- **Diversity:** dissimilarity among retained hypotheses.
 
-Nếu optimum=0, không tính relative gap bằng cách chia cho 0; dùng absolute gap hoặc metric khác. Nếu beam trả NO_SOLUTION nhưng Dijkstra tìm được goal, ghi đó là **false negative trong ngân sách beam**, không gọi graph vô nghiệm.
+If optimum=0, do not compute relative gap by dividing by 0; use absolute gap or another metric. If beam returns NO_SOLUTION while Dijkstra finds a goal, record it as a **false negative under the beam budget**, never calling the graph unsolvable.
 
-Thử W=1,2,4,8,... trên cùng bộ dữ liệu và giữ các policy khác cố định. Chọn W theo chi phí CPU/RAM và tỷ lệ thành công thực nghiệm. Không tuyên bố một W nhỏ phổ quát đủ tốt cho mọi graph.
+Try W=1, 2, 4, 8, ... on the same dataset while holding other policies fixed. Pick W based on CPU/RAM cost and empirical success rate. Never claim a universal small W works for all graphs.
 
-## 17. Lỗi triển khai phổ biến
+## 17. Common implementation mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Giữ W con cho từng parent | Beam có thể lên tới W² | Chọn global top-W theo tầng |
-| Nhầm h với g | Báo sai tối ưu cost | Lưu cost thật riêng |
-| Tưởng h admissible làm beam optimal | Cắt optimal path | Phân biệt với A* |
-| Dừng goal đầu tầng rồi gọi min weighted cost | Có thể trả đường đắt | Dijkstra/A* khi cần exact |
-| Beam width1 gọi greedy best-first chuẩn | Nhầm frontier | Greedy best-first dùng queue toàn cục |
-| Không nói rõ goal policy | Có thể bỏ goal vừa sinh | Chỉ rõ trước/sau pruning |
-| Không xử lý cycle | Lặp path vô ích | Path check/dedup |
-| Dedup state thiếu khóa/tài nguyên | Mất nhánh hợp lệ | State đủ Markov |
-| NO_SOLUTION bị hiểu là vô nghiệm | Sai về completeness | Báo rõ giới hạn |
-| Tăng W được coi luôn giảm cost | Có phản ví dụ ngược | Đo và giữ incumbent |
-| Chỉ tính bộ nhớ O(W) | Thiếu Wb candidates, WD parents | Phân tích đầy đủ |
-| Quên tie-break | Kết quả không tái lập | Comparator xác định |
-| Dùng cost âm với Dijkstra | Oracle sai | Ràng buộc nonnegative |
-| Không kiểm overflow | g bị tràn | Math.addExact/BigInteger |
-| Bỏ completed pool trong sinh chuỗi | Có thể mất output kết thúc | Xử lý EOS |
-| So logprob khác độ dài tùy tiện | Length bias | Quy tắc normalization |
-| Không test từng bước trong path | Đường có thể không hợp lệ | Recompute transition và cost |
+| Keeping W children per parent | Beam can grow to W² | Select global top-W per level |
+| Confusing h with g | Reports wrong optimal cost | Track true cost separately |
+| Thinking admissible h makes beam optimal | Prunes optimal paths | Distinguish from A* |
+| Stopping at first level-wise goal and calling it min weighted cost | May return expensive paths | Use Dijkstra/A* when exactness needed |
+| Calling beam width 1 standard greedy best-first | Confuses frontier | Greedy best-first uses a global queue |
+| Not specifying goal policy | Can drop newly generated goals | Specify before/after pruning |
+| Ignoring cycles | Wastes slots on cyclic paths | Path check / dedup |
+| Deduplicating states missing keys/resources | Drops valid branches | Full Markov state |
+| Treating NO_SOLUTION as unsolvable | Misstates completeness | Report budget limit clearly |
+| Assuming increasing W always lowers cost | Counterexamples show otherwise | Measure and keep incumbent |
+| Counting memory as only O(W) | Misses Wb candidates, WD parents | Account fully |
+| Omitting tie-breaking | Unreproducible results | Deterministic comparator |
+| Using negative costs with Dijkstra | Oracle fails | Enforce non-negativity |
+| Not checking overflow | g wraps around | Math.addExact / BigInteger |
+| Omitting completed pool in sequence generation | Can lose finished outputs | Handle EOS |
+| Comparing raw logprobs across different lengths arbitrarily | Length bias | Normalization rule |
+| Not testing individual steps in path | Path may be invalid | Recompute transitions and costs |
 
-## 18. Kiểm thử độc lập
+## 18. Independent verification
 
-Với found=true, path phải bắt đầu ở start, kết thúc tại goal; mọi cặp state kề nhau phải là transition hợp lệ; tổng cost đúng bằng Result.cost; path không dài quá Dmax và không lặp state nếu bật cycle check.
+When found=true, the path must start at start and end at goal; every consecutive pair of states must be a valid transition; total cost must equal Result.cost; path length cannot exceed Dmax, and states must not repeat if cycle checking is enabled.
 
-Với từng tầng, kiểm beam.size≤W, selected là top-W theo comparator, pruned=candidateCount−selectedCount. Với tie-break, dùng h rồi g rồi tên state rồi serial đúng như mã.
+At each level, verify `beam.size≤W`, selected nodes are top-W per the comparator, and `pruned=candidateCount−selectedCount`. For tie-breaking, use h, then g, then state name, then serial exactly as coded.
 
-| Test | Width | Kết quả |
+| Test | Width | Result |
 | --- | ---: | --- |
-| Graph ngõ cụt | 1 | NO_SOLUTION |
-| Graph ngõ cụt | 2 | S,B,G cost2 |
-| Ba nhánh | 1 | cost102 |
-| Ba nhánh | 2 | cost22 |
-| Ba nhánh | 3 | cost3 |
-| Graph non-monotonic | 1 | cost3 |
-| Graph non-monotonic | 2 | cost101 |
-| Start==goal, Dmax0 | 1 | [S] cost0 |
-| Width0 | Bất kỳ | IllegalArgumentException |
-| Dmax âm | Bất kỳ | IllegalArgumentException |
-| Cost âm | Bất kỳ | IllegalArgumentException |
+| Dead-end graph | 1 | NO_SOLUTION |
+| Dead-end graph | 2 | S,B,G cost 2 |
+| Three branches | 1 | cost 102 |
+| Three branches | 2 | cost 22 |
+| Three branches | 3 | cost 3 |
+| Non-monotonic graph | 1 | cost 3 |
+| Non-monotonic graph | 2 | cost 101 |
+| Start==goal, Dmax 0 | 1 | [S] cost 0 |
+| Width 0 | Any | IllegalArgumentException |
+| Negative Dmax | Any | IllegalArgumentException |
+| Negative cost | Any | IllegalArgumentException |
 
-### Dùng oracle exact
+### Using an exact oracle
 
-Dijkstra trên graph có cost không âm cho optimum 2,3,3 ở ba ví dụ. Với graph nhỏ, có thể liệt kê mọi đường đơn bằng DFS để kiểm reachability và chi phí. Nếu beam tìm được goal, cost không thể nhỏ hơn optimum; nếu beam không tìm được trong khi optimum hữu hạn, đó là thất bại do hạn mức/pruning.
+Dijkstra on non-negative graphs gives optima 2, 3, 3 on the three examples. On small graphs, DFS can enumerate all simple paths to verify reachability and costs. If beam finds a goal, its cost cannot be smaller than the optimum; if beam fails when the optimum is finite, that is a budget/pruning failure.
 
-### Sinh graph ngẫu nhiên
+### Generating random graphs
 
-Sinh DAG nhỏ V≤8, cạnh từ id nhỏ sang id lớn, cost không âm, h tùy ý. Kiểm:
+Generate small DAGs V≤8 with edges from smaller ID to larger ID, non-negative costs, arbitrary h. Check:
 
-1. Path của beam luôn hợp lệ và cost đúng.
-2. Các tầng không vượt W.
-3. Beam có thể thất bại dù Dijkstra tìm được goal.
-4. W đủ lớn để không prune bất kỳ path đơn nào, Dmax≥V−1 thì tìm được goal nếu reachable.
-5. Khi mọi cạnh cost1, không pruning và dừng theo tầng, goal đầu cho ít bước nhất.
-6. **Không** áp đặt cost(W+1)≤cost(W) trong mọi trường hợp.
+1. Beam's path is always valid with exact cost.
+2. Levels never exceed W.
+3. Beam can fail even when Dijkstra finds a goal.
+4. When W is large enough not to prune any simple path and Dmax≥V−1, a goal is found if reachable.
+5. When all edges cost 1, no pruning occurs, and stopping level-by-level, the first goal gives fewest steps.
+6. **Do not** assert cost(W+1)≤cost(W) in all cases.
 
-Đối với heuristic được yêu cầu admissible, so h với shortest remaining cost thật; đối với consistent, kiểm h(u)≤cost(u,v)+h(v). Bài Java dùng h để sắp thứ tự nhưng không tự chứng minh các tính chất ấy bằng API.
+For heuristics claimed to be admissible, compare h against true shortest remaining cost; for consistent, check h(u)≤cost(u,v)+h(v). The Java program uses h for sorting without proving those properties via the API.
 
-## 19. Bài tập
+## 19. Exercises
 
-1. Định nghĩa beam width, state, node hypothesis, heuristic và goal policy.
-2. Vẽ cây branching factor3 và minh họa top-W với W=2.
-3. Mô phỏng width1 trên graph ngõ cụt và chỉ ra nhánh bị cắt.
-4. Mô phỏng width2 cùng graph, giải thích vì sao tìm được G.
-5. Tính cost102,22,3 của ba đường trong graph thứ hai.
-6. Kiểm h của graph thứ hai admissible/consistent trên từng cạnh.
-7. Giải thích vì sao width2 cắt đường tối ưu qua C.
-8. Đổi comparator h thành g+h; thử tìm ví dụ beam vẫn suboptimal.
-9. Mô phỏng graph non-monotonic để thấy W tăng và cost cũng tăng.
-10. Đổi chính sách kiểm goal sang trước pruning; so với mã gốc.
-11. Viết completed-goal pool và lưu incumbent tốt nhất.
-12. Thêm path-cycle check cho graph chứa chu trình hai đỉnh.
-13. Thêm dedup theo state/depth và chứng minh khi nào hợp lệ.
-14. So width1 với greedy best-first có priority queue toàn cục.
-15. Cài heap top-W để giảm bộ nhớ tạm ứng viên.
-16. So beam và BFS khi tất cả cạnh cost1 và W đủ không prune.
-17. Sinh 100 graph nhỏ và dùng Dijkstra làm oracle.
-18. Đo success rate, cost gap và expanded khi W tăng.
-19. Thiết kế beam decoder với negative logprob và token EOS.
-20. Thử length normalization cho chuỗi có độ dài khác nhau.
-21. Xây graph với rất nhiều nhánh có h0 nhưng đều là ngõ cụt.
-22. Chứng minh bất biến path hợp lệ và g bằng tổng cost.
-23. Giải thích tại sao không có tỷ lệ xấp xỉ chung khi tăng M.
-24. Mô tả khi nào nên chuyển sang Dijkstra/A* thay beam.
+1. Define beam width, state, node hypothesis, heuristic, and goal policy.
+2. Draw a tree with branching factor 3 and illustrate top-W with W=2.
+3. Trace width 1 on the dead-end graph and identify the pruned branch.
+4. Trace width 2 on the same graph and explain why G is found.
+5. Compute costs 102, 22, 3 of the three paths in the second graph.
+6. Check h in the second graph for admissibility and consistency on every edge.
+7. Explain why width 2 prunes the optimal path through C.
+8. Change the comparator from h to g+h; try finding an example where beam search is still suboptimal.
+9. Trace the non-monotonic graph to see W increase while cost also increases.
+10. Switch goal checking to before pruning; compare with the original code.
+11. Implement a completed-goal pool and retain the best incumbent.
+12. Add path-cycle checking for a graph containing a 2-vertex cycle.
+13. Add per-state/depth deduplication and prove when it is valid.
+14. Compare width 1 with greedy best-first using a global priority queue.
+15. Implement a top-W heap to reduce temporary candidate memory.
+16. Compare beam and BFS when all edges cost 1 and W is large enough not to prune.
+17. Generate 100 small graphs and use Dijkstra as an oracle.
+18. Measure success rate, cost gap, and expanded count as W grows.
+19. Design a beam decoder with negative logprob and an EOS token.
+20. Test length normalization for sequences of varying lengths.
+21. Construct a graph with many h=0 branches that are all dead ends.
+22. Prove the valid-path and g-equals-total-cost invariants.
+23. Explain why no general approximation ratio holds when M increases.
+24. Describe when to switch to Dijkstra/A* instead of beam search.
 
-## 20. Tổng kết
+## 20. Summary
 
-Trước khi dùng beam search hãy kiểm: state đã đủ thông tin? W, Dmax và score là gì? Đã chọn top-W từ **toàn bộ candidates của tầng**? Có nêu goal policy, tie-break, cycle/dedup và giới hạn bộ nhớ Wb/WD? Có biết NO_SOLUTION không chứng minh vô nghiệm, found=true không chứng minh tối ưu? Có kiểm đường trả về và đối chiếu với exact oracle trên bài nhỏ?
+Before using beam search, check: does the state carry enough information? What are W, Dmax, and score? Was top-W selected from **all candidates of the level**? Are goal policy, tie-breaking, cycle/dedup, and Wb/WD memory bounds specified? Do you recognize that NO_SOLUTION does not prove unsolvability and found=true does not prove optimality? Did you validate returned paths and cross-check against an exact oracle on small cases?
 
-**Kết luận:** beam search giữ tối đa W ứng viên tốt nhất ở mỗi tầng để đánh đổi chất lượng lấy tài nguyên. Nó hữu ích trong không gian trạng thái lớn nhưng **không complete, không optimal và không có tỷ lệ xấp xỉ phổ quát** trong trường hợp chung. Heuristic admissible/consistent không khôi phục những nhánh đã prune. Ba ví dụ trọng tâm cho thấy beam có thể **bỏ lỡ goal**, **trả cost rất cao hơn optimum**, và **tăng W nhưng kết quả đắt hơn** do điều kiện dừng. Hãy công khai các chính sách và đo với oracle exact khi có thể.
+**Conclusion:** beam search keeps at most the top W candidates at each level to trade solution quality for resource bounds. It is useful in large state spaces yet **is not complete, not optimal, and has no universal approximation ratio** in general. Admissible/consistent heuristics do not recover pruned branches. Three core counterexamples show beam search can **miss the goal**, **return a cost far above the optimum**, and **return a worse cost as W increases** due to its stopping condition. State all policies explicitly and benchmark against exact oracles whenever possible.

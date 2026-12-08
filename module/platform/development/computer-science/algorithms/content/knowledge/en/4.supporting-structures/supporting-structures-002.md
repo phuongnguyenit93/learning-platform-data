@@ -1,166 +1,166 @@
-# Mảng, danh sách và đánh đổi khi truy cập, thêm, xóa
+# Arrays, Lists, and Trade-offs in Access, Insertion, and Deletion
 
-Mảng và danh sách là những cấu trúc hỗ trợ thường xuyên xuất hiện trong thuật toán: lưu tập dữ liệu có thứ tự, quản lý trạng thái, duyệt phần tử và thực hiện thao tác cập nhật. Tuy cùng cho phép chứa một dãy phần tử, **mảng có kích thước cố định, mảng động và danh sách liên kết** sử dụng các cách lưu trữ khác nhau, dẫn đến chi phí truy cập, thêm và xóa khác nhau.
+Arrays and lists are frequently used supporting structures in algorithms: storing ordered datasets, managing state, iterating over elements, and performing updates. Although they all hold a sequence of elements, **fixed-size arrays, dynamic arrays, and linked lists** use different storage layouts, leading to different access, insertion, and deletion costs.
 
-**Mục tiêu học tập:** phân biệt các cấu trúc theo cách lưu trữ và hợp đồng thao tác; tính được số phần tử phải dịch chuyển khi chèn/xóa; hiểu chi phí khấu hao của mảng động; tránh nhầm thao tác trên `LinkedList` là O(1) khi trước đó phải tìm vị trí; chọn cấu trúc phù hợp với tần suất thao tác, bộ nhớ và đặc tính dữ liệu trong Java 17+.
+**Learning objectives:** distinguish these structures by storage layout and operation contracts; calculate the number of elements shifted during insertion/deletion; understand amortized cost in dynamic arrays; avoid mistaking `LinkedList` operations for `O(1)` when a positional lookup precedes them; and choose the right structure for operation frequency, memory, and data characteristics in Java 17+.
 
-## 1. Mảng và danh sách: phân biệt ý nghĩa trừu tượng với cách triển khai
+## 1. Arrays and lists: separating abstract semantics from implementation
 
-**Danh sách (list)** là một tập hợp có thứ tự, có thể có các phần tử trùng nhau. Danh sách thường hỗ trợ các thao tác đọc phần tử ở vị trí `i`, thay đổi phần tử, thêm và xóa. Danh sách là **giao diện trừu tượng**; cách cài đặt quyết định chi phí thực tế của từng thao tác.
+A **list** is an ordered collection that may contain duplicate elements. Lists typically support reading the element at index `i`, modifying elements, inserting, and deleting. A list is an **abstract interface**; the underlying implementation determines the actual cost of each operation.
 
-**Mảng (array)** cung cấp các vị trí liên tiếp theo chỉ số từ `0` tới `length - 1`. Mảng Java có độ dài cố định sau khi được tạo. Ví dụ `new int[4]` tạo bốn vị trí kiểu `int`, ban đầu đều bằng 0. Thay đổi giá trị của phần tử được, nhưng không thể thay đổi `length` của chính đối tượng mảng đó.
+An **array** provides contiguous indexed slots from `0` to `length - 1`. A Java array has a fixed length once created. For example, `new int[4]` allocates four `int` slots, all initially `0`. Element values can be modified, but the `length` of that array object itself cannot change.
 
-Một thuật toán cũng có thể sử dụng mảng như **bộ đệm có sức chứa**: mảng vật lý có `capacity` vị trí, còn `size` là số phần tử hiện đang hợp lệ, thỏa `0 ≤ size ≤ capacity`. Khi thêm vượt sức chứa, phải cấp phát mảng mới và sao chép; thao tác đó không làm độ dài của mảng cũ tăng lên.
+An algorithm can also use an array as a **capacity-backed buffer**: the physical array has `capacity` slots, while `size` tracks the currently valid elements, satisfying `0 ≤ size ≤ capacity`. Adding beyond capacity requires allocating a new array and copying; that operation does not grow the old array's length.
 
-Có ba cách triển khai phổ biến:
+There are three common implementations:
 
-- **Mảng cố định (`int[]`, `String[]`):** số ô vật lý không đổi; truy cập theo chỉ số trực tiếp. Chèn hoặc xóa mà phải giữ thứ tự đòi hỏi dịch chuyển phần tử và cập nhật `size` nếu dùng bộ đệm.
-- **Mảng động (`ArrayList<E>`):** duy trì một vùng lưu kiểu mảng chứa các tham chiếu, tự quản lý dung lượng và số phần tử. Truy cập theo chỉ số nhanh; thêm cuối thường rẻ; chèn/xóa ở giữa hoặc đầu phải dịch chuyển.
-- **Danh sách liên kết đôi (`LinkedList<E>`):** mỗi phần tử nằm trong một nút có liên kết tới nút trước/sau. Thêm/xóa ở hai đầu nhanh; truy cập vị trí bất kỳ phải đi qua các nút.
+- **Fixed array (`int[]`, `String[]`):** constant number of physical slots; direct index access. Order-preserving insertion or deletion requires shifting elements and updating `size` when used as a buffer.
+- **Dynamic array (`ArrayList<E>`):** maintains an internal array storage of references and manages capacity and element count automatically. Fast index access; appending at the end is usually cheap; inserting/deleting at the middle or front requires shifting.
+- **Doubly linked list (`LinkedList<E>`):** each element resides in a node with links to its predecessor and successor. Fast insertion/deletion at both ends; accessing an arbitrary index requires traversing nodes.
 
-Trong Java, `List<E>` chỉ là **giao diện**. Khi nhìn thấy `List<Integer> data`, chưa thể kết luận `data.get(i)` là O(1): còn phải biết đối tượng thực tế là `ArrayList`, `LinkedList` hay một triển khai khác.
+In Java, `List<E>` is only an **interface**. Seeing `List<Integer> data` does not allow concluding that `data.get(i)` is `O(1)`: you must know whether the runtime instance is `ArrayList`, `LinkedList`, or another implementation.
 
-## 2. Bảng so sánh chi phí
+## 2. Cost comparison table
 
-Gọi `n` là số phần tử hiện tại. Bảng dùng mô hình RAM thông thường, phép so sánh và sao chép một phần tử được xem O(1). Các chi phí chèn/xóa đều giả sử phải **giữ nguyên thứ tự tương đối** của các phần tử còn lại, trừ khi ghi chú khác.
+Let `n` be the current number of elements. The table assumes the standard RAM model where comparing and copying a single element are `O(1)`. Insertion and deletion costs assume **preserving the relative order** of remaining elements unless noted otherwise.
 
-| Thao tác | Mảng cố định hoặc bộ đệm mảng | `ArrayList<E>` | `LinkedList<E>` |
+| Operation | Fixed array or array buffer | `ArrayList<E>` | `LinkedList<E>` |
 |---|---|---|---|
-| Đọc hoặc ghi ở chỉ số hợp lệ `i` | O(1) | O(1) cho `get/set` | O(n) trong trường hợp xấu cho `get/set(index)` |
-| Duyệt toàn bộ `n` phần tử | Θ(n) | Θ(n) | Θ(n) |
-| Thêm vào cuối | O(1) nếu còn chỗ; O(n) nếu phải tạo mảng lớn hơn | O(1) **khấu hao**; một lần mở rộng có thể O(n) | O(1) với `addLast` |
-| Thêm vào đầu | O(n) do dịch chuyển | O(n) do dịch chuyển | O(1) với `addFirst` |
-| Chèn tại vị trí `i` bất kỳ | O(n) trong trường hợp xấu | O(n) trong trường hợp xấu | O(n) để tìm vị trí; liên kết nút sau khi đã tìm được là O(1) |
-| Xóa phần tử cuối | O(1) nếu quản lý `size` logic | O(1) với `remove(size-1)` | O(1) với `removeLast` |
-| Xóa phần tử đầu | O(n) khi giữ thứ tự | O(n) | O(1) với `removeFirst` |
-| Xóa tại chỉ số `i` bất kỳ | O(n) trong trường hợp xấu | O(n) trong trường hợp xấu | O(n) để tìm nút; gỡ liên kết nút đã có là O(1) |
-| Tìm giá trị trong dãy chưa sắp xếp | O(n) | O(n) với `contains/indexOf` | O(n) |
-| Bộ nhớ lưu `n` phần tử | O(n) | O(n), có thể dư sức chứa | O(n), thêm các nút và liên kết |
+| Read or write at valid index `i` | `O(1)` | `O(1)` for `get`/`set` | `O(n)` worst-case for `get`/`set(index)` |
+| Traverse all `n` elements | `Θ(n)` | `Θ(n)` | `Θ(n)` |
+| Append at the end | `O(1)` if space remains; `O(n)` if a larger array must be allocated | `O(1)` **amortized**; a resizing step can be `O(n)` | `O(1)` with `addLast` |
+| Prepend at the beginning | `O(n)` due to shifting | `O(n)` due to shifting | `O(1)` with `addFirst` |
+| Insert at arbitrary index `i` | `O(n)` worst-case | `O(n)` worst-case | `O(n)` to locate position; relinking once found is `O(1)` |
+| Delete the last element | `O(1)` if managing logical `size` | `O(1)` with `remove(size-1)` | `O(1)` with `removeLast` |
+| Delete the first element | `O(n)` when preserving order | `O(n)` | `O(1)` with `removeFirst` |
+| Delete at arbitrary index `i` | `O(n)` worst-case | `O(n)` worst-case | `O(n)` to find node; unlinking an already located node is `O(1)` |
+| Search for a value in an unsorted sequence | `O(n)` | `O(n)` with `contains`/`indexOf` | `O(n)` |
+| Memory to store `n` elements | `O(n)` | `O(n)`, possibly with unused capacity | `O(n)`, plus nodes and links |
 
-**Các điểm cần đọc đúng trong bảng:**
+**Key points for reading the table accurately:**
 
-1. O(n) trong trường hợp xấu không có nghĩa thao tác nào cũng mất đúng `n` bước. Ví dụ xóa cuối `ArrayList` là O(1), nhưng xóa đầu phải dịch chuyển gần `n` phần tử.
-2. `LinkedList` chèn giữa bằng một **iterator đang ở đúng vị trí** có thể thay đổi liên kết O(1), nhưng nếu chỉ biết chỉ số hay giá trị thì quá trình tìm nút thường đã tốn O(n).
-3. “O(1) khấu hao” không có nghĩa **mọi lần** thêm cuối vào `ArrayList` đều O(1); khi cần tăng dung lượng, có lần phải sao chép cả mảng.
-4. Hai triển khai đều chiếm O(n) bộ nhớ nhưng hệ số có thể khác lớn. `LinkedList` thường dùng nhiều bộ nhớ/đối tượng hơn, còn `ArrayList` có thể dành các ô chứa tham chiếu chưa sử dụng.
+1. `O(n)` worst-case does not mean every operation takes exactly `n` steps. For instance, removing the last element of an `ArrayList` is `O(1)`, while removing the first shifts nearly `n` elements.
+2. `LinkedList` mid-list insertion via an **iterator already at the target position** can update links in `O(1)`, but if you only have an index or a value, locating the node already takes `O(n)`.
+3. "Amortized `O(1)`" does not mean **every** append to `ArrayList` is `O(1)`; when capacity is exhausted, one call must copy the entire backing array.
+4. Both implementations take `O(n)` space, yet constant factors differ greatly. `LinkedList` typically creates more objects and consumes more memory per element, while `ArrayList` may hold unused reference slots.
 
-## 3. Mảng: truy cập nhanh, chèn/xóa giữ thứ tự phải dịch chuyển
+## 3. Arrays: fast access, order-preserving insert/delete requires shifting
 
-Cho dãy logic có `n` phần tử ở chỉ số `0..n-1`. Chèn `x` vào vị trí `i` với `0 ≤ i ≤ n` và vẫn giữ thứ tự các phần tử cũ nghĩa là mọi phần tử từ `i` trở đi phải dời sang phải một ô:
+Given a logical sequence of `n` elements at indices `0..n-1`, inserting `x` at index `i` with `0 ≤ i ≤ n` while preserving existing element order means shifting every element from `i` onward one slot to the right:
 
 `a[n] = a[n-1], a[n-1] = a[n-2], ..., a[i+1] = a[i]`.
 
-Nếu bộ đệm còn chỗ, cần đúng **`n-i` phép dời phần tử**. Chèn đầu `i=0` cần dời `n` phần tử; chèn cuối `i=n` không cần dời phần tử nào. Nếu không còn chỗ, còn phải cấp phát và sao chép dữ liệu sang mảng mới.
+If the buffer has room, this requires exactly **`n - i` element shifts**. Inserting at the front (`i = 0`) shifts `n` elements; appending at the end (`i = n`) shifts `0` elements. If no space remains, a new array must be allocated and the data copied.
 
-Xóa phần tử tại `i`, với `0 ≤ i < n` và giữ thứ tự, cần dời các phần tử sau vị trí đó sang trái. Số phần tử phải dời là **`n-i-1`**; xóa cuối bằng 0 lần dời, xóa đầu bằng `n-1` lần dời.
+Deleting the element at `i` (`0 ≤ i < n`) while preserving order shifts all subsequent elements one slot to the left. The number of shifts is **`n - i - 1`**; deleting the last element shifts `0` times, while deleting the first shifts `n - 1` times.
 
-Ví dụ:
+Example:
 
 ~~~text
-Ban đầu:      [10, 20, 30, 40]     n = 4
-Chèn 15 tại i=1:
-Dời sang phải [20, 30, 40]         3 phần tử
-Kết quả:      [10, 15, 20, 30, 40] n = 5
+Initial:       [10, 20, 30, 40]     n = 4
+Insert 15 at i=1:
+Shift right    [20, 30, 40]         3 elements
+Result:        [10, 15, 20, 30, 40] n = 5
 
-Xóa tại i=2 (giá trị 20):
-Dời sang trái [30, 40]             2 phần tử
-Kết quả:      [10, 15, 30, 40]     n = 4
+Delete at i=2 (value 20):
+Shift left     [30, 40]             2 elements
+Result:        [10, 15, 30, 40]     n = 4
 ~~~
 
-Java có `System.arraycopy(src, srcPos, dest, destPos, length)` để sao chép các đoạn mảng. Hàm xử lý chính xác các vùng nguồn và đích **chồng lấn**. Nếu độ dài cần sao chép là `k` thì việc xử lý dữ liệu vẫn là O(k), dù mã chỉ có một lời gọi hàm. Lỗi thường gặp là cho rằng một dòng gọi `arraycopy` tương đương O(1).
+Java provides `System.arraycopy(src, srcPos, dest, destPos, length)` for copying array slices. It handles **overlapping** source and destination regions correctly. If `length` is `k`, the data work is still `O(k)` even though the code is a single method call. A common misconception is assuming one `arraycopy` call is `O(1)`.
 
-### Nếu không cần giữ thứ tự: xóa bằng hoán đổi với phần tử cuối
+### When order does not matter: delete by swapping with the last element
 
-Giả sử ta lưu một tập hợp mà thứ tự **không có ý nghĩa**; đã biết chỉ số `i` và dữ liệu nằm trong bộ đệm có `size > 0`. Có thể làm:
+Suppose we store a collection where order **is irrelevant**, the index `i` is known, and the buffer has `size > 0`. We can do:
 
 ~~~java
 values[i] = values[size - 1];
 size--;
 ~~~
 
-Đây là mã minh họa, chưa phải một chương trình Java đầy đủ; `values` là mảng, `size` là số phần tử logic. Thao tác xóa theo chỉ số đã biết mất O(1), **nhưng thứ tự bị thay đổi**. Ví dụ xóa phần tử `20` ở `[10,20,30,40]` tạo dãy `[10,40,30]`. Nếu phải **tìm** phần tử theo giá trị trước khi xóa, việc tìm vẫn có thể O(n).
+This is an illustrative snippet, not a complete Java program; `values` is the array and `size` is the logical count. Deletion at a known index takes `O(1)`, **but order is altered**. For example, deleting `20` from `[10, 20, 30, 40]` yields `[10, 40, 30]`. If you must **search** for the element by value before deleting, the search can still take `O(n)`.
 
-Không áp dụng kỹ thuật này khi thuật toán cần duy trì thứ tự xuất hiện, dữ liệu đã được sắp xếp, chỉ số của phần tử có ý nghĩa hoặc các cấu trúc khác còn tham chiếu tới vị trí cũ.
+Do not apply this technique when the algorithm relies on arrival order, sorted data, meaningful indices, or when other structures reference old positions.
 
-## 4. `ArrayList`: mảng động và phân tích khấu hao
+## 4. `ArrayList`: dynamic arrays and amortized analysis
 
-`ArrayList<E>` chứa một dãy có thứ tự với các vị trí `0..size()-1` và tự quản lý bộ nhớ lưu trữ. Lưu ý **`size` khác `capacity`**:
+`ArrayList<E>` holds an ordered sequence at indices `0..size()-1` and manages its backing storage automatically. Note that **`size` differs from `capacity`**:
 
-- `size` là số phần tử người dùng thấy.
-- `capacity` là số vị trí có thể chứa trước khi cần tăng dung lượng, được quản lý nội bộ; không nên dựa vào hệ số tăng dung lượng cụ thể của một phiên bản JDK.
-- Khi `size < capacity`, thêm cuối chỉ cần ghi giá trị vào vị trí trống và tăng `size`, thường O(1).
-- Khi hết dung lượng, phải tạo vùng lưu mới lớn hơn và sao chép các tham chiếu đang có, nên **lần thêm đó** mất O(n).
+- `size` is the number of elements visible to the caller.
+- `capacity` is the number of slots available before resizing is needed, managed internally; do not rely on the exact growth factor of a specific JDK version.
+- When `size < capacity`, appending writes into the next free slot and increments `size`, typically `O(1)`.
+- When capacity is full, a larger backing array must be allocated and existing references copied over, so **that specific append** takes `O(n)`.
 
-Tại sao vẫn gọi `add(E)` là **O(1) khấu hao**? Với chiến lược tăng sức chứa theo một hệ số lớn hơn 1 (mô hình mảng động hình học), số phần tử đã sao chép qua nhiều lần nới dung lượng tạo thành một cấp số nhân. Sau `m` lượt thêm cuối từ danh sách rỗng, tổng lượt sao chép là O(m); cộng với `m` lần ghi phần tử mới, tổng thời gian là O(m). Vì vậy trung bình theo **chuỗi thao tác** là O(1) cho mỗi lần thêm. Đây là phân tích khấu hao, **không phải khẳng định mỗi lần đều có giới hạn hằng số**.
+Why is `add(E)` still called **`O(1)` amortized**? Under a geometric growth policy (increasing capacity by a factor greater than 1), the number of elements copied across successive expansions forms a geometric series. Across `m` appends starting from an empty list, total copies sum to `O(m)`; combined with `m` writes of the new elements, total time is `O(m)`. Thus, averaged over a **sequence of operations**, each append costs `O(1)`. This is amortized analysis, **not a guarantee that every individual append has a constant-time bound**.
 
-Trong Java, `ArrayList` được tài liệu hóa là có thêm cuối với chi phí hằng số khấu hao; chính sách tăng dung lượng cụ thể là chi tiết triển khai, không nên viết thuật toán phụ thuộc vào tỷ lệ tăng chính xác đó.
+In Java, `ArrayList` is documented as providing amortized constant-time appending; the exact capacity growth policy is an implementation detail, so algorithms should not depend on a specific growth ratio.
 
-### Chèn/xóa ở vị trí xác định
+### Inserting/deleting at a specific index
 
-Với `ArrayList<Integer> list` có `n` phần tử:
+For an `ArrayList<Integer> list` with `n` elements:
 
-- `list.get(i)` và `list.set(i, x)`: O(1) nếu `i` hợp lệ.
-- `list.add(x)`: O(1) khấu hao.
-- `list.add(i, x)`: phải dời `n-i` tham chiếu trong danh sách, nên O(n) ở trường hợp xấu.
-- `list.remove(i)`: phải dời `n-i-1` tham chiếu, nên O(n) ở trường hợp xấu; riêng xóa cuối O(1).
-- `list.remove(Integer.valueOf(x))`: tìm lần xuất hiện đầu tiên có thể O(n), sau đó còn dịch chuyển phần tử; tổng O(n).
+- `list.get(i)` and `list.set(i, x)`: `O(1)` for valid `i`.
+- `list.add(x)`: `O(1)` amortized.
+- `list.add(i, x)`: shifts `n - i` references, so `O(n)` worst-case.
+- `list.remove(i)`: shifts `n - i - 1` references, so `O(n)` worst-case; removing the last element is `O(1)`.
+- `list.remove(Integer.valueOf(x))`: finding the first occurrence can take `O(n)`, followed by shifting elements; `O(n)` total.
 
-**Cảnh báo về overload:** Với `ArrayList<Integer>`, `remove(1)` chọn phiên bản nhận `int index` để xóa **vị trí 1**, còn `remove(Integer.valueOf(1))` chọn phiên bản nhận đối tượng để xóa **giá trị 1**. Nhầm hai lời gọi này làm chương trình chạy sai dù cú pháp hợp lệ.
+**Overload warning:** For `ArrayList<Integer>`, `remove(1)` invokes the `int index` overload to remove **index 1**, whereas `remove(Integer.valueOf(1))` invokes the `Object` overload to remove **value 1**. Confusing these two calls causes incorrect runtime behavior even though the syntax compiles.
 
-### Chi phí bộ nhớ và kiểu phần tử
+### Memory overhead and element types
 
-`ArrayList<Integer>` lưu các **tham chiếu tới đối tượng `Integer`**, không phải dãy `int` primitive thuần như `int[]`. Đối với dữ liệu số lớn, boxing, đối tượng và tham chiếu có thể làm tăng lượng bộ nhớ, cấp phát và áp lực GC. Độ phức tạp của cả hai vẫn O(n), nhưng thực tế lưu hàng triệu số có thể khác biệt đáng kể.
+`ArrayList<Integer>` stores **references to `Integer` objects**, not raw primitive `int` values like `int[]`. For large numeric datasets, boxing, object headers, and references increase memory usage, allocations, and GC pressure. Asymptotic space complexity remains `O(n)` for both, yet storing millions of integers differs substantially in practice.
 
-Nếu dự đoán được số phần tử, có thể dùng `new ArrayList<>(expectedSize)` hoặc `ensureCapacity(expectedSize)` để giảm số lần phải nới vùng lưu khi thêm. Điều này **không** thay đổi chi phí O(n) của chèn/xóa đầu hoặc giữa.
+If the element count can be estimated ahead of time, `new ArrayList<>(expectedSize)` or `ensureCapacity(expectedSize)` reduces reallocations while appending. This **does not** eliminate the `O(n)` cost of front or middle insertions/deletions.
 
-## 5. `LinkedList`: liên kết nhanh khi đã biết nút, truy cập theo chỉ số chậm
+## 5. `LinkedList`: fast relinking given a node, slow index access
 
-`LinkedList<E>` trong Java là **danh sách liên kết đôi**. Về mặt mô hình, mỗi nút lưu giá trị cùng liên kết tới nút trước/sau; danh sách lưu tham chiếu đầu/cuối. Vì thế:
+Java's `LinkedList<E>` is a **doubly linked list**. Conceptually, each node stores a value plus links to the previous and next nodes; the list holds head and tail references. Therefore:
 
-- `addFirst(x)`, `addLast(x)`, `removeFirst()` và `removeLast()` thay đổi một số hữu hạn liên kết: O(1) (với các điều kiện hợp lệ).
-- `get(i)` cần duyệt các nút để đến chỉ số `i`: O(n) trong trường hợp xấu. Triển khai có thể đi từ đầu hoặc cuối tùy vị trí; điều này cải thiện số bước cho một số chỉ số nhưng không biến truy cập bất kỳ thành O(1).
-- `add(i,x)`, `remove(i)` thường phải **tìm vị trí** trước, tổng O(n) trong trường hợp xấu.
-- Khi đã có `ListIterator<E>` ở một vị trí, `add`/`remove` thông qua iterator có thể gắn/gỡ nút với chi phí O(1) cho bước thay đổi liên kết; việc đưa iterator đến vị trí đó có thể vẫn cần O(n).
+- `addFirst(x)`, `addLast(x)`, `removeFirst()`, and `removeLast()` adjust a bounded number of links: `O(1)` (under valid preconditions).
+- `get(i)` must traverse nodes to reach index `i`: `O(n)` worst-case. The implementation may traverse from the head or tail depending on `i`; this reduces steps for some indices, but does not make arbitrary access `O(1)`.
+- `add(i, x)` and `remove(i)` generally must **locate the position** first, totaling `O(n)` worst-case.
+- Once a `ListIterator<E>` is positioned at a node, `add`/`remove` through the iterator links/unlinks the node in `O(1)` for the relinking step; advancing the iterator to that position may still take `O(n)`.
 
-Ví dụ cần xóa các phần tử thỏa một điều kiện khi **đang duyệt toàn bộ danh sách**. Việc duyệt bằng iterator qua `n` nút và gọi `iterator.remove()` trên các nút gặp được có tổng thời gian O(n) nếu việc kiểm tra mỗi phần tử O(1). Ngược lại, lặp `i` từ 0 đến `n-1` rồi gọi `linkedList.get(i)` mỗi lượt có thể tốn O(n²), vì nhiều lần phải đi lại dọc danh sách.
+For example, suppose you need to delete elements matching a condition while **traversing the entire list**. Iterating once across `n` nodes and calling `iterator.remove()` runs in `O(n)` total time if the predicate is `O(1)`. In contrast, looping `i` from `0` to `n - 1` and calling `linkedList.get(i)` on each iteration can take `O(n²)` due to repeated list traversals.
 
-### Vì sao `LinkedList` không phải lúc nào cũng nhanh hơn?
+### Why `LinkedList` is not always faster
 
-Một nút liên kết cần thêm tham chiếu và thường là một đối tượng riêng; nhiều nút nằm ở các vị trí bộ nhớ khác nhau. Duyệt `LinkedList` có thể gặp chi phí truy cập bộ nhớ, đối tượng và GC cao hơn so với duyệt phần tử trong mảng động. Mảng và `ArrayList` có tính cục bộ dữ liệu tốt hơn trong nhiều tình huống, dù cùng có chi phí duyệt Θ(n) theo mô hình RAM.
+Each linked node requires extra link fields and is usually a separate heap object; nodes may live at non-contiguous memory addresses. Traversing a `LinkedList` often incurs higher memory-access, allocation, and GC overhead than traversing a dynamic array. Arrays and `ArrayList` achieve better cache locality in many workloads, even though both have `Θ(n)` traversal complexity under the RAM model.
 
-Nếu cần **chèn/xóa thường xuyên ở hai đầu**, `LinkedList` là một lựa chọn. Nhưng khi bài toán chỉ cần **ngăn xếp hoặc hàng đợi**, `ArrayDeque<E>` thường là lựa chọn Java đáng cân nhắc hơn nhờ cấu trúc bộ đệm vòng, tránh tạo một nút liên kết riêng cho mỗi phần tử. `ArrayDeque` hỗ trợ thêm/xóa ở hai đầu với O(1) khấu hao, nhưng **không hỗ trợ `get(i)` theo chỉ số** như `List`.
+If you need **frequent insertions/deletions at both ends**, `LinkedList` is an option. However, when the problem only requires a **stack or queue**, `ArrayDeque<E>` is usually the preferred Java choice thanks to its circular-array backing buffer that avoids per-element node allocation. `ArrayDeque` supports both-end additions and removals in `O(1)` amortized time, though it **does not support indexed `get(i)`** like `List`.
 
-## 6. Tổng chi phí của một chuỗi thao tác quan trọng hơn từng thao tác lẻ
+## 6. Total cost across an operation sequence matters more than a single operation
 
-Một bài toán thuật toán thường yêu cầu **hàng nghìn hoặc hàng triệu thao tác**, nên cần tính tổng chi phí trên cả chuỗi.
+Algorithmic problems often involve **thousands or millions of operations**, so you must evaluate total cost over the whole sequence.
 
-### Ví dụ A: xóa lần lượt `n` phần tử đầu
+### Example A: repeatedly removing the first of `n` elements
 
-Nếu dùng `ArrayList` và thực hiện `remove(0)` cho đến khi rỗng, các lần xóa sẽ lần lượt dời khoảng:
+Using `ArrayList` and calling `remove(0)` until empty shifts roughly:
 
-`(n-1) + (n-2) + ... + 1 + 0 = n(n-1)/2`
+`(n - 1) + (n - 2) + ... + 1 + 0 = n(n - 1)/2`
 
-tham chiếu. Tổng thời gian là **Θ(n²)** dù bản thân mỗi câu lệnh có vẻ ngắn. Với `LinkedList.removeFirst()` hoặc `ArrayDeque.removeFirst()`, từng lượt có chi phí O(1) (khấu hao với `ArrayDeque`), nên toàn chuỗi thường O(n).
+references. Total time is **`Θ(n²)`** even though each statement looks short. With `LinkedList.removeFirst()` or `ArrayDeque.removeFirst()`, each step takes `O(1)` (amortized for `ArrayDeque`), keeping the full sequence `O(n)`.
 
-### Ví dụ B: đọc `n` phần tử nhiều lần theo chỉ số
+### Example B: repeatedly reading `n` elements by index
 
-Nếu lặp `for (int i = 0; i < n; i++)` và dùng `arrayList.get(i)`, tổng thời gian Θ(n). Với `linkedList.get(i)`, tổng chi phí có thể Θ(n²) vì mỗi lượt có thể duyệt nhiều nút. Nếu đã cần `LinkedList` vì lý do khác, hãy duyệt bằng `for (E x : linkedList)` hoặc iterator để xử lý tuần tự trong Θ(n).
+Looping `for (int i = 0; i < n; i++)` with `arrayList.get(i)` takes `Θ(n)` total time. With `linkedList.get(i)`, total cost can reach `Θ(n²)` because each call may traverse many nodes. If `LinkedList` is required for other reasons, iterate sequentially with `for (E x : linkedList)` or an iterator to keep traversal `Θ(n)`.
 
-### Ví dụ C: tìm và xóa một giá trị bất kỳ
+### Example C: finding and deleting an arbitrary value
 
-Dù một nút `LinkedList` có thể được gỡ nhanh, nếu chỉ biết giá trị `x` thì phải **tìm** nút chứa `x` trước. `LinkedList.remove(Object)` vẫn có thể O(n); `ArrayList.remove(Object)` cũng O(n). Lựa chọn cấu trúc cho nhiệm vụ **tìm theo khóa** cần xét thêm cơ chế đánh chỉ mục (chẳng hạn `HashMap` khi phù hợp) cùng chi phí duy trì nó sau các lần thêm/xóa.
+Even though unlinking a `LinkedList` node is fast, knowing only the value `x` means you must **find** the node first. `LinkedList.remove(Object)` can still be `O(n)`; `ArrayList.remove(Object)` is also `O(n)`. Choosing a structure for **lookup-by-key** workloads requires considering an indexing mechanism (such as `HashMap` when appropriate) along with the cost of keeping it updated across insertions and deletions.
 
-### Ví dụ D: dữ liệu luôn được sắp xếp
+### Example D: keeping data sorted at all times
 
-Mảng hoặc `ArrayList` đã sắp xếp có thể tìm vị trí bằng tìm kiếm nhị phân O(log n), nhưng chèn vào đúng vị trí có thể vẫn phải dời O(n) phần tử. `LinkedList` không có truy cập ngẫu nhiên O(1), nên không được mặc nhiên áp dụng tìm kiếm nhị phân theo chỉ số rồi kết luận O(log n).
+A sorted array or `ArrayList` can locate an insertion index via binary search in `O(log n)`, yet inserting there still shifts `O(n)` elements. `LinkedList` lacks `O(1)` random access, so you cannot blindly apply index-based binary search and claim `O(log n)`.
 
-**Bài học:** khi có một chuỗi thao tác, hãy lập bảng tần suất: bao nhiêu lần truy cập theo chỉ số, bao nhiêu lần duyệt, bao nhiêu lần thêm cuối/đầu, bao nhiêu lần chèn/xóa giữa và bao nhiêu lần tìm theo giá trị. Chọn cấu trúc để giảm **tổng chi phí**, không dựa vào một thao tác nổi bật.
+**Takeaway:** given a sequence of operations, build a frequency profile: how many indexed accesses, how many full scans, how many head/tail adds/removes, how many middle insertions/deletions, and how many searches by value. Choose the structure that minimizes **total cost**, not one isolated headline operation.
 
-## 7. Ví dụ Java 17+ hoàn chỉnh và kết quả chính xác
+## 7. Complete Java 17+ example and exact output
 
-Chương trình dưới đây minh họa cùng một kiểu thao tác cập nhật có thứ tự trên bộ đệm mảng và `ArrayList`, thay đổi liên kết qua `LinkedList` và sử dụng `ArrayDeque` làm hàng đợi. Mã dùng các API có sẵn trong Java 17.
+The program below demonstrates ordered updates on an array buffer and `ArrayList`, relinking via `LinkedList`, and using `ArrayDeque` as a queue. It uses standard Java 17 APIs.
 
-Lưu thành tệp `ListTradeoffsDemo.java`:
+Save as `ListTradeoffsDemo.java`:
 
 ~~~java
 import java.util.ArrayDeque;
@@ -176,14 +176,14 @@ public class ListTradeoffsDemo {
     }
 
     public static void main(String[] args) {
-        // Mảng có 6 ô vật lý, ban đầu 3 ô logic có giá trị.
+        // Array has 6 physical slots, initially 3 logical slots hold values.
         int[] buffer = new int[6];
         buffer[0] = 10;
         buffer[1] = 20;
         buffer[2] = 30;
         int size = 3;
 
-        // Chèn 15 ở vị trí 1: dời hai phần tử sang phải.
+        // Insert 15 at index 1: shift two elements right.
         int insertAt = 1;
         System.arraycopy(buffer, insertAt,
                 buffer, insertAt + 1, size - insertAt);
@@ -191,17 +191,17 @@ public class ListTradeoffsDemo {
         size++;
         System.out.println("Array insert: " + activeValues(buffer, size));
 
-        // Xóa vị trí 2 (giá trị 20): dời một phần tử sang trái.
+        // Delete index 2 (value 20): shift one element left.
         int deleteAt = 2;
         System.arraycopy(buffer, deleteAt + 1,
                 buffer, deleteAt, size - deleteAt - 1);
         size--;
-        buffer[size] = 0; // Xóa giá trị cũ ở ô không còn thuộc dãy logic.
+        buffer[size] = 0; // Clear old value in slot no longer in logical sequence.
         System.out.println("Array delete: " + activeValues(buffer, size));
 
         ArrayList<Integer> dynamic = new ArrayList<>(List.of(10, 20, 30));
         dynamic.add(1, 15);
-        dynamic.remove(2); // Xóa theo chỉ số, không phải theo giá trị.
+        dynamic.remove(2); // Remove by index, not by value.
         System.out.println(
                 "ArrayList: " + dynamic + ", get(1)=" + dynamic.get(1));
 
@@ -209,7 +209,7 @@ public class ListTradeoffsDemo {
         linked.addFirst(5);
         linked.addLast(40);
 
-        // Tìm bằng iterator và xóa đúng nút vừa duyệt tới.
+        // Search with iterator and remove the exact node reached.
         ListIterator<Integer> cursor = linked.listIterator();
         while (cursor.hasNext()) {
             if (cursor.next() == 20) {
@@ -229,14 +229,14 @@ public class ListTradeoffsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac ListTradeoffsDemo.java
 java ListTradeoffsDemo
 ~~~
 
-Kết quả chuẩn:
+Expected output:
 
 ~~~text
 Array insert: [10, 15, 20, 30]
@@ -246,79 +246,79 @@ LinkedList: [5, 10, 30, 40]
 Queue pop: 10, next=20
 ~~~
 
-**Giải thích và chi phí:**
+**Explanation and costs:**
 
-- Bộ đệm `int[6]` có sức chứa 6 nhưng chỉ có 3 phần tử logic ban đầu. Chèn tại `i=1` phải dời hai giá trị `20` và `30`; xóa tại `i=2` sau đó chỉ dời `30`. Việc dùng `Arrays.copyOf` trong hàm in để tạo mảng tạm là O(size), **không thuộc riêng chi phí chèn/xóa** đang minh họa.
-- `dynamic.add(1,15)` chèn vào giữa và `dynamic.remove(2)` xóa phần tử ở vị trí 2. `dynamic.get(1)` truy cập theo chỉ số O(1).
-- `linked.addFirst(5)` và `linked.addLast(40)` đều O(1). Vòng `while` của iterator tìm tới giá trị `20`; **bước tìm** cần duyệt các phần tử, còn `cursor.remove()` khi đã đứng ở nút cần xóa là O(1).
-- `queue.addLast` và `queue.removeFirst` mô phỏng hàng đợi FIFO. Cả `LinkedList` và `ArrayDeque` đều có thể dùng cho thao tác hai đầu, nhưng `ArrayDeque` là lựa chọn mặc định thực dụng khi không cần đặc tính riêng của `LinkedList`.
+- `buffer` (`int[6]`) has capacity 6 but initially 3 logical elements. Inserting at `i = 1` shifts `20` and `30`; subsequently deleting at `i = 2` shifts only `30`. Calling `Arrays.copyOf` inside `activeValues` allocates a temporary array in `O(size)` for printing, which is **not part of the insertion/deletion cost** being demonstrated.
+- `dynamic.add(1, 15)` inserts in the middle and `dynamic.remove(2)` deletes the element at index `2`. `dynamic.get(1)` accesses by index in `O(1)`.
+- `linked.addFirst(5)` and `linked.addLast(40)` are both `O(1)`. The iterator `while` loop searches for `20`; the **search step** traverses elements, while `cursor.remove()` once positioned at the target node is `O(1)`.
+- `queue.addLast` and `queue.removeFirst` model a FIFO queue. Both `LinkedList` and `ArrayDeque` support two-ended operations, but `ArrayDeque` is the pragmatic default when `LinkedList`-specific features are not required.
 
-Thời gian in ra màn hình và việc dựng chuỗi biểu diễn danh sách phụ thuộc số phần tử cần in. Khi đánh giá thuật toán cho dữ liệu rất lớn, hãy tách phần **xử lý dữ liệu** ra khỏi việc in toàn bộ kết quả.
+Time spent printing to stdout and building string representations scales with the number of printed elements. When benchmarking algorithms on very large datasets, separate **data processing** from printing the entire result.
 
-## 8. Lựa chọn cấu trúc theo mẫu thao tác
+## 8. Choosing structures by operation pattern
 
-| Nhu cầu chính | Cấu trúc thường hợp lý | Vì sao |
+| Primary need | Usually suitable structure | Why |
 |---|---|---|
-| Kích thước cố định, nhiều phép toán số học theo chỉ số | `int[]`, `long[]` hoặc mảng primitive tương ứng | Truy cập O(1), ít overhead đối tượng so với collection có boxing |
-| Kích thước thay đổi, đọc theo chỉ số và thêm cuối thường xuyên | `ArrayList<E>` | `get` O(1), thêm cuối O(1) khấu hao, duyệt thuận tiện |
-| Cần một danh sách có thứ tự, thường xuyên thêm/xóa ở hai đầu | `ArrayDeque<E>` nếu không cần API `List`; `LinkedList<E>` khi cần chức năng danh sách liên kết | Hai đầu nhanh, tránh dời toàn bộ phần tử |
-| Đang duyệt và cần xóa các phần tử thỏa điều kiện | `Iterator.remove()` đúng hợp đồng hoặc `removeIf` | Tránh sửa cấu trúc trực tiếp trong vòng `for-each` |
-| Có một vị trí liên kết được giữ qua iterator, thường xuyên chèn/xóa lân cận | `LinkedList<E>` có thể có lợi | Chỉnh liên kết nhanh **sau khi đã có vị trí** |
-| Truy cập ngẫu nhiên rất nhiều lần | Mảng hoặc `ArrayList` | Tránh phải duyệt tới vị trí như `LinkedList` |
-| Chèn/xóa giữa thường xuyên nhưng đồng thời phải tìm vị trí theo chỉ số | Không mặc định chọn `LinkedList` | Chi phí tìm vị trí O(n) thường xóa lợi thế cập nhật liên kết |
-| Hàng đợi cho BFS, ngăn xếp cho DFS dạng lặp | `ArrayDeque<E>` | `addLast/removeFirst` hoặc `addLast/removeLast` phù hợp |
-| Luôn cần giữ dữ liệu có thứ tự sắp xếp sau nhiều lần cập nhật | Cân nhắc cấu trúc cây, heap hay chỉ mục phù hợp với thao tác | Dãy đã sắp xếp tìm nhanh nhưng chèn/xóa vẫn có thể O(n) |
+| Fixed size, heavy arithmetic by index | `int[]`, `long[]`, or matching primitive array | `O(1)` access, low object overhead compared to boxed collections |
+| Variable size, frequent indexed reads and tail appends | `ArrayList<E>` | `O(1)` `get`, `O(1)` amortized append, cache-friendly traversal |
+| Ordered sequence with frequent adds/removes at both ends | `ArrayDeque<E>` if `List` API not needed; `LinkedList<E>` if linked-list semantics needed | Fast at both ends, avoids shifting all elements |
+| Deleting elements matching a condition during iteration | `Iterator.remove()` per contract or `removeIf` | Avoids mutating structure directly inside `for-each` |
+| Holding a linked cursor via iterator with frequent local inserts/deletes | `LinkedList<E>` can help | Fast relinking **once position is already held** |
+| Heavy random access | Array or `ArrayList` | Avoids node traversal like `LinkedList` |
+| Frequent middle inserts/deletes while also looking up by index | Do not default to `LinkedList` | `O(n)` index lookup usually negates relinking speed |
+| Queue for BFS, stack for iterative DFS | `ArrayDeque<E>` | `addLast`/`removeFirst` or `addLast`/`removeLast` fit well |
+| Keeping data sorted across many updates | Consider trees, heaps, or appropriate indices | Sorted sequences search fast, yet insert/delete can still be `O(n)` |
 
-**Ví dụ thuật toán BFS:** hàng đợi thực hiện thêm cuối và lấy đầu rất thường xuyên. Nếu dùng `ArrayList.remove(0)` để lấy đầu, số lần dời phần tử có thể tích lũy thành Θ(n²). Dùng `ArrayDeque` với `addLast`/`removeFirst` giữ tổng chi phí thao tác hàng đợi O(n) khấu hao cho O(n) lượt thêm/xóa, bỏ qua chi phí riêng của việc thăm láng giềng trong đồ thị.
+**BFS algorithm example:** a queue frequently appends at the tail and removes from the head. If you use `ArrayList.remove(0)` to dequeue, element shifts can accumulate to `Θ(n²)`. Using `ArrayDeque` with `addLast`/`removeFirst` keeps total queue operation cost at `O(n)` amortized for `O(n)` enqueues/dequeues, aside from the separate cost of inspecting graph neighbors.
 
-## 9. Phân biệt hành vi của các API Java trông giống danh sách
+## 9. Distinguishing Java APIs that look like lists
 
-**`List.of(...)`** tạo danh sách **không cho phép cập nhật**; gọi `add`, `remove` hoặc `set` sẽ ném `UnsupportedOperationException`. Không dùng nó khi bài toán yêu cầu thêm/xóa phần tử; có thể chuyển thành `new ArrayList<>(List.of(...))` hoặc `new LinkedList<>(List.of(...))`.
+**`List.of(...)`** creates an **unmodifiable** list; calling `add`, `remove`, or `set` throws `UnsupportedOperationException`. Do not use it directly when the algorithm requires mutating the list; wrap it with `new ArrayList<>(List.of(...))` or `new LinkedList<>(List.of(...))`.
 
-**`Arrays.asList(...)`** trả về một danh sách có kích thước cố định, thường được **backed bởi mảng ban đầu**: `set` có thể thay đổi giá trị phần tử tương ứng, nhưng `add`/`remove` làm thay đổi kích thước nên không được hỗ trợ. Cẩn thận với `Arrays.asList(intArray)`: nếu `intArray` là `int[]`, kết quả là một danh sách **chứa đúng một phần tử kiểu `int[]`**, không phải `List<Integer>` các số của mảng.
+**`Arrays.asList(...)`** returns a fixed-size list **backed by the original array**: `set` modifies the corresponding array element, whereas `add`/`remove` are unsupported because they alter size. Beware of `Arrays.asList(intArray)`: if `intArray` is an `int[]`, the result is a list **containing one single `int[]` element**, not a `List<Integer>` of its numbers.
 
-**`subList(from,to)`** là một **view** trên phần của danh sách cha, theo hợp đồng của `List`; thao tác hợp lệ trên view có thể ảnh hưởng danh sách gốc. Thay đổi cấu trúc danh sách cha ngoài view khi view còn được dùng có thể dẫn đến hành vi không được đặc tả cho view. Nếu muốn có danh sách độc lập, có thể dùng `new ArrayList<>(list.subList(from,to))`, chấp nhận chi phí sao chép theo kích thước đoạn.
+**`subList(from, to)`** is a **view** over a slice of the parent list per the `List` contract; valid operations on the view mutate the backing list. Structurally modifying the parent list outside the view while the view is still in use yields undefined behavior for the view. To get an independent list, use `new ArrayList<>(list.subList(from, to))`, accepting the slice-copy cost.
 
-**Sửa danh sách khi duyệt:** không gọi `list.remove(...)` trực tiếp trong vòng `for-each` rồi mặc nhiên mong vòng lặp tiếp tục đúng. Với các danh sách fail-fast phổ biến, sửa cấu trúc ngoài iterator có thể gây `ConcurrentModificationException`; đây là cơ chế phát hiện lỗi theo nỗ lực tốt nhất, không phải công cụ đảm bảo đồng bộ luồng. Dùng `Iterator.remove()`, `removeIf` hoặc thiết kế vòng lặp chỉ số phù hợp với việc dịch chuyển phần tử.
+**Mutating during traversal:** never call `list.remove(...)` directly inside a `for-each` loop expecting traversal to continue reliably. For standard fail-fast lists, modifying structure outside the iterator can throw `ConcurrentModificationException`; this is a best-effort bug-detection mechanism, not a thread-synchronization guarantee. Use `Iterator.remove()`, `removeIf`, or an index loop written carefully to account for shifted indices.
 
-**Giới hạn chỉ số và rỗng:** chỉ số đọc/xóa hợp lệ là `0 ≤ i < size`, còn vị trí chèn bằng `add(i,x)` hợp lệ là `0 ≤ i ≤ size`. `LinkedList.removeFirst()` và `ArrayDeque.removeFirst()` ném `NoSuchElementException` nếu rỗng; các phương thức `pollFirst()` trả `null` khi rỗng theo hợp đồng deque, nhưng `ArrayDeque` không cho phép chứa phần tử `null`. Chọn API phù hợp với cách báo trường hợp không có phần tử.
+**Index bounds and emptiness:** valid read/remove indices are `0 ≤ i < size`, while valid insertion indices for `add(i, x)` are `0 ≤ i ≤ size`. `LinkedList.removeFirst()` and `ArrayDeque.removeFirst()` throw `NoSuchElementException` when empty; `pollFirst()` returns `null` when empty per the `Deque` contract, though `ArrayDeque` prohibits storing `null` elements. Choose the API matching how emptiness should be signaled.
 
-## 10. Đánh đổi về bộ nhớ, độ cục bộ dữ liệu và hệ số thực tế
+## 10. Memory trade-offs, data locality, and practical factors
 
-Ký hiệu O(n) chỉ nói tốc độ tăng, chưa cho biết **lượng byte**, số đối tượng hay khả năng dùng cache:
+Big-O notation `O(n)` only describes growth rate, not **byte count**, object count, or cache behavior:
 
-- Mảng `int[n]` chứa khoảng `4n` byte dữ liệu số nguyên, ngoài header và căn chỉnh phụ thuộc JVM. Mảng `long[n]` chứa khoảng `8n` byte phần tử. Mảng `String[]` chứa các **tham chiếu**; bản thân nội dung chuỗi nằm trong các đối tượng khác.
-- `ArrayList<Integer>` chứa mảng tham chiếu `Integer`, không phải `int[]`. Nhiều giá trị có thể cần đối tượng `Integer` và bộ nhớ liên quan; `ArrayList` còn có thể dự trữ dung lượng lớn hơn `size`.
-- `LinkedList<Integer>` thường cần một nút riêng với liên kết trước, sau và giá trị tham chiếu cho mỗi phần tử. Duyệt nhiều nút có thể kém hiệu quả cache và tạo áp lực GC dù về lý thuyết vẫn là Θ(n).
-- Chèn/xóa giữa mảng phải sao chép nhiều phần tử, nhưng quá trình sao chép bộ nhớ liên tiếp có thể được tối ưu tốt. Vì thế không nên suy ra `LinkedList` chắc chắn nhanh hơn `ArrayList` chỉ từ một bảng Big-O.
-- `ArrayDeque` dùng bộ đệm vòng và có thể mở rộng. Nó tránh phải dời toàn bộ phần tử khi lấy đầu, thường tiết kiệm overhead liên kết nút, nhưng không đáp ứng các thao tác truy cập theo chỉ số của `List`.
+- An `int[n]` array holds roughly `4n` bytes of integer data, plus JVM-dependent object header and alignment. A `long[n]` array holds roughly `8n` bytes of elements. A `String[]` holds **references**; the string contents themselves reside in separate objects.
+- `ArrayList<Integer>` holds an array of `Integer` references rather than `int[]`. Many distinct values require `Integer` objects and associated memory; `ArrayList` may also reserve capacity beyond `size`.
+- `LinkedList<Integer>` typically allocates a dedicated node object with prev, next, and value references per element. Traversing many nodes can hurt cache efficiency and add GC pressure even though theoretically still `Θ(n)`.
+- Middle insertions/deletions in arrays copy many elements, yet contiguous memory copying is heavily optimized in hardware/runtime. Thus, never conclude `LinkedList` is guaranteed faster than `ArrayList` solely from a Big-O table.
+- `ArrayDeque` uses a resizable circular buffer. It avoids shifting all elements on head removal and avoids per-node link overhead, but does not offer `List` indexed access.
 
-Nếu bài toán có `n` rất lớn hoặc giới hạn bộ nhớ chặt, cần ước tính cả mảng backing, đối tượng phần tử, nút liên kết, GC, dữ liệu tạm và ngăn xếp gọi hàm. Khi lựa chọn cuối cùng phụ thuộc hiệu năng thực tế, hãy kiểm thử trên dữ liệu gần giới hạn trong môi trường chạy đại diện. Không coi số đo một lần trên JVM là bằng chứng đủ về bản chất thuật toán.
+When `n` is very large or memory limits are tight, estimate the backing array, element objects, linked nodes, GC overhead, temporary buffers, and call stack. When the final choice depends on real-world performance, benchmark on representative near-limit datasets. Do not treat a single ad-hoc JVM timing run as definitive algorithmic proof.
 
-## 11. Lỗi thường gặp, kiểm thử biên và cách tự rà soát
+## 11. Common pitfalls, boundary tests, and review checklist
 
-| Lỗi | Hậu quả | Cách tránh |
+| Pitfall | Consequence | How to avoid |
 |---|---|---|
-| Nhầm `size` logic với `array.length` | Duyệt cả ô chưa dùng hoặc ghi vượt sức chứa | Duy trì bất biến `0 ≤ size ≤ capacity` và dùng đúng `size` |
-| Chèn bằng cách dời từ trái sang phải | Ghi đè phần tử nguồn trước khi sao chép | Khi tự viết vòng lặp chèn, dời **từ phải sang trái** hoặc dùng `System.arraycopy` |
-| Xóa giữ thứ tự nhưng quên dời phần tử | Dữ liệu bị lệch hoặc xuất hiện bản sao không mong muốn | Dời `n-i-1` phần tử sang trái rồi giảm `size` |
-| Gọi `remove(1)` nhằm xóa giá trị 1 trong `List<Integer>` | Xóa phần tử tại chỉ số 1 | Dùng `remove(Integer.valueOf(1))` nếu cần xóa theo giá trị |
-| Cho rằng `LinkedList.add(i,x)` luôn O(1) | Bỏ qua chi phí tìm nút ở chỉ số `i` | Tách việc **tìm vị trí** và **sửa liên kết** |
-| Dùng `LinkedList.get(i)` trong vòng lặp chỉ số | Nhiều lần duyệt lại nút, có thể O(n²) | Dùng iterator/for-each để duyệt tuần tự |
-| Dùng `ArrayList.remove(0)` như hàng đợi | Có thể dời tổng Θ(n²) phần tử | Dùng `ArrayDeque` hoặc cấu trúc hàng đợi phù hợp |
-| Chọn `List.of`/`Arrays.asList` rồi gọi thêm/xóa | `UnsupportedOperationException` | Hiểu rõ mutable/fixed-size/unmodifiable trước khi chọn |
-| Chọn cấu trúc theo Big-O duy nhất | Tốn RAM, cấp phát, GC hoặc cache miss không dự đoán | Xét cả mẫu thao tác, kiểu phần tử và hạn mức |
+| Confusing logical `size` with `array.length` | Iterating unused slots or writing past capacity | Maintain invariant `0 ≤ size ≤ capacity` and use `size` |
+| Shifting left-to-right during insertion | Overwrites source elements before copying them | When writing manual insert loops, shift **right-to-left** or use `System.arraycopy` |
+| Order-preserving delete without shifting | Misaligned data or unwanted duplicate entries | Shift `n - i - 1` elements left and decrement `size` |
+| Calling `remove(1)` intending to remove value `1` from `List<Integer>` | Removes element at index `1` | Use `remove(Integer.valueOf(1))` to delete by value |
+| Assuming `LinkedList.add(i, x)` is always `O(1)` | Ignores cost of locating node at index `i` | Separate **locating the position** from **updating links** |
+| Calling `LinkedList.get(i)` inside an index loop | Repeated node traversal, potentially `O(n²)` | Use an iterator or `for-each` for sequential traversal |
+| Using `ArrayList.remove(0)` as a queue | Can shift `Θ(n²)` elements total | Use `ArrayDeque` or an appropriate queue structure |
+| Picking `List.of`/`Arrays.asList` then calling add/remove | `UnsupportedOperationException` | Know mutable vs. fixed-size vs. unmodifiable contracts upfront |
+| Choosing solely by Big-O | Unexpected RAM, allocation, GC, or cache-miss costs | Consider operation mix, element types, and resource budgets |
 
-**Các trường hợp biên nên tự kiểm thử:**
+**Boundary cases to test yourself:**
 
-1. Mảng/danh sách rỗng (`size=0`): thêm vị trí 0 được với danh sách có khả năng thay đổi; đọc/xóa ở 0 không hợp lệ.
-2. Danh sách một phần tử: xóa đầu và xóa cuối đều dẫn đến rỗng; tránh truy cập phần tử sau khi đã xóa.
-3. Thêm ở `i=0` và `i=n`; xóa ở `i=0` và `i=n-1`; xác minh đúng số phần tử bị dời.
-4. Chèn khi mảng vừa đủ sức chứa: phải tăng dung lượng hoặc báo đầy theo hợp đồng; không được ghi ngoài `length`.
-5. Xóa các giá trị trùng nhau: xóa theo giá trị thường xóa một lần xuất hiện; xóa theo chỉ số chỉ xóa vị trí được chỉ định.
-6. Duyệt và xóa nhiều phần tử liền nhau: tránh bỏ sót phần tử do các chỉ số đã dời.
-7. Bài có nhiều thao tác: kiểm thử tổng chi phí gần giới hạn, chẳng hạn nhiều lần thêm/xóa đầu, xen kẽ truy cập và cập nhật.
+1. Empty array/list (`size = 0`): inserting at index `0` works on mutable lists; reading/deleting at `0` is invalid.
+2. Single-element list: removing head and removing tail both yield empty; avoid accessing elements after removal.
+3. Inserting at `i = 0` and `i = n`; deleting at `i = 0` and `i = n - 1`; verify exact shift counts.
+4. Inserting when an array is at full capacity: must resize or report full per contract; never write past `length`.
+5. Deleting duplicate values: removing by value removes a single occurrence; removing by index removes only that slot.
+6. Iterating and deleting multiple adjacent elements: avoid skipping elements due to shifted indices.
+7. High-operation-count tests: benchmark total cost near limits, e.g., many head inserts/deletes interleaved with reads and updates.
 
-**Checklist khi chọn cấu trúc:** Dữ liệu có cần giữ thứ tự không? Số phần tử có biết trước không? Truy cập theo chỉ số hay duyệt tuần tự là chính? Thêm/xóa xảy ra ở đầu, cuối hay giữa? “Biết vị trí” là có sẵn chỉ số, iterator hay chỉ biết giá trị? Có cần giữ nhiều phần tử kiểu primitive và hạn chế bộ nhớ không? Chi phí của **cả chuỗi thao tác** có chịu được biên `n` tối đa không?
+**Structure selection checklist:** Does order need to be preserved? Is size known upfront? Is indexed access or sequential scan dominant? Do inserts/deletes occur at the head, tail, or middle? Does "known position" mean an index, an iterator, or only a value? Do you need many primitive values with tight memory bounds? Can the **entire sequence's** cost withstand the maximum `n` bound?
 
-Một cấu trúc được xem là phù hợp khi nó bảo đảm đúng yêu cầu về thứ tự và truy cập, đồng thời giảm chi phí **các thao tác thực sự xuất hiện trong thuật toán**.
+A structure is appropriate when it upholds the required ordering and access semantics while minimizing the cost of **the operations that actually occur in the algorithm**.

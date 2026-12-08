@@ -1,48 +1,48 @@
-# Phân tách cấu hình theo module mà vẫn có nơi điều phối rõ ràng
+# Separating Configuration by Module While Keeping a Clear Coordination Point
 
-Trong chương **Điểm lắp ghép** của module **Dependency Injection**, câu hỏi thường gặp khi ứng dụng phát triển là: *Mỗi module có hàng chục phụ thuộc riêng, liệu có nên đặt tất cả câu lệnh khởi tạo vào một phương thức `main` khổng lồ?* Câu trả lời là **có thể phân tách cách cấu hình và lắp ghép nội bộ theo module, nhưng vẫn phải có một điểm điều phối cấp ứng dụng chịu trách nhiệm chọn và nối các module**.
+In the **Composition Root** chapter of the **Dependency Injection** module, a common question as applications grow is: *Each module has dozens of its own dependencies—should we put every instantiation statement inside one gigantic `main` method?* The answer is **you can split configuration and internal wiring by module, while still keeping one application-level coordination point responsible for choosing and connecting the modules**.
 
-**Composition root** là vùng khởi động nơi ứng dụng quyết định dùng những implementation nào, tạo các đối tượng cần thiết, nối các phụ thuộc và tổ chức vòng đời của chúng. Composition root có thể gồm nhiều hàm hoặc file hỗ trợ; tính chất "một" ở đây là **một nơi có trách nhiệm điều phối rõ ràng**, không phải một class chứa toàn bộ mọi dòng `new`.
+The **composition root** is the startup region where the application decides which implementations to use, creates the needed objects, wires dependencies, and organizes their lifecycles. A composition root can consist of multiple helper functions or files; the "single" property here means **one place with clear coordination responsibility**, not one class holding every single `new` line.
 
-Điều này phù hợp với mục tiêu của **Dependency Injection (DI)** và **Inversion of Control (IoC)**: tách mã **sử dụng** cộng tác viên khỏi mã **tạo và lắp ghép** đối tượng. Bài học dùng **constructor injection**, Java thuần, các đối tượng cấu hình theo module và các hàm lắp ghép nhỏ trước khi mở rộng sang DI container.
+This aligns with the goals of **Dependency Injection (DI)** and **Inversion of Control (IoC)**: separating code that **uses** collaborators from code that **creates and wires** objects. This lesson uses **constructor injection**, plain Java, per-module configuration objects, and small assembly functions before scaling up to a DI container.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **cấu hình của module**, **lắp ghép nội bộ module** và **điều phối liên module**.
-- Thiết kế mỗi module nhận những đầu vào tối thiểu và công bố các port/service cần dùng.
-- Đặt việc chọn implementation và nối các module ở composition root cấp ứng dụng.
-- Xác thực cấu hình tại khởi động, quản lý scope và đóng tài nguyên theo đúng vòng đời.
-- Dùng Java thuần để thử thay adapter, kiểm tra luồng xử lý và phát hiện lỗi lắp ghép.
-- Nhận biết các lỗi như service locator ẩn, khởi tạo vòng tròn, đọc biến môi trường rải rác và nhiều composition root cạnh tranh.
+- Distinguish between **module configuration**, **internal module wiring**, and **cross-module coordination**.
+- Design each module to accept minimal inputs and expose the ports/services it needs to publish.
+- Place implementation selection and module wiring at the application-level composition root.
+- Validate configuration at startup, manage scopes, and close resources according to their lifecycles.
+- Use plain Java to test adapter swapping, verify execution flows, and detect wiring errors.
+- Recognize mistakes such as hidden service locators, circular initialization, scattered environment reads, and multiple competing composition roots.
 
-## 1. Vấn đề khi ứng dụng có nhiều module
+## 1. The Problem When an Application Has Multiple Modules
 
-Giả sử ứng dụng thuê xe gồm ba phần:
+Suppose a car-rental application has three parts:
 
-1. **Booking**: kiểm tra yêu cầu thuê, tính giá và điều phối đặt xe.
-2. **Storage**: cung cấp adapter lưu booking, có cấu hình về nơi lưu hoặc tài nguyên lưu trữ.
-3. **Notification**: gửi xác nhận, có cấu hình kênh gửi và định dạng thông báo.
+1. **Booking**: validates rental requests, calculates prices, and coordinates bookings.
+2. **Storage**: provides an adapter to persist bookings, configured with storage location or storage resources.
+3. **Notification**: sends confirmations, configured with delivery channel and message formatting.
 
-Một cách lắp ghép đơn giản lúc đầu:
+An initially simple assembly approach:
 
 ```java
 public static void main(String[] args) {
-    // Minh họa ý tưởng; các kiểu được định nghĩa trong ứng dụng.
+    // Illustrates the idea; types are defined in the application.
     BookingRepository repository = new JdbcBookingRepository(/* ... */);
     BookingNotifier notifier = new EmailBookingNotifier(/* ... */);
     PricingPolicy policy = new WeeklyPricing(/* ... */);
     BookingService booking = new BookingService(policy, repository, notifier);
-    // Khởi động ứng dụng...
+    // Start application...
 }
 ```
 
-Khi thêm database pool, API client, retry policy, metrics, cache và hàng chục service, nếu mọi khâu tạo adapter đều nằm trực tiếp trong `main` thì khó đọc, khó thay thế và khó xác định ai chịu trách nhiệm đóng tài nguyên.
+When adding a database pool, API clients, retry policies, metrics, caches, and dozens of services, placing all adapter creation directly inside `main` makes the code hard to read, hard to swap, and obscures who is responsible for closing resources.
 
-Một phản ứng khác cũng có vấn đề là cho từng module **tự tìm mọi thứ nó cần**:
+Another problematic reaction is letting each module **look up everything it needs itself**:
 
 ```java
 class BookingService {
-    // Ví dụ thiết kế nên tránh.
+    // Design example to avoid.
     // private final BookingRepository repository =
     //     GlobalContainer.get(BookingRepository.class);
     // private final BookingNotifier notifier =
@@ -50,32 +50,32 @@ class BookingService {
 }
 ```
 
-Lúc này phụ thuộc thật bị giấu. Module Booking ngầm biết cơ chế tạo Storage/Notification, khó chạy riêng với fake và khó kiểm soát thứ tự khởi động. Giải pháp nằm ở **phân quyền lắp ghép theo cấp**:
+Now real dependencies are hidden. The Booking module implicitly knows how Storage/Notification are created, becomes hard to run standalone with fakes, and startup order is hard to control. The solution lies in **tiered assembly delegation**:
 
-| Cấp | Chịu trách nhiệm | Không nên chịu trách nhiệm |
+| Level | Responsible for | Should not be responsible for |
 | --- | --- | --- |
-| **Lớp nghiệp vụ** | Dùng các hợp đồng qua constructor; thực hiện use case | Đọc `System.getenv`, `new` JDBC/email adapter, truy vấn container |
-| **Module assembler / factory** | Tạo và nối những thành phần *nội bộ* module; công bố đầu ra rõ ràng | Tự quyết định toàn bộ cấu hình ứng dụng, tự khởi động các module không thuộc mình |
-| **Application composition root** | Chọn cấu hình, nối các module, cấp port liên module, quyết định scope và vòng đời | Chứa thuật toán nghiệp vụ chi tiết hoặc tái triển khai logic của từng module |
+| **Business classes** | Using contracts via constructor; executing use cases | Reading `System.getenv`, calling `new` on JDBC/email adapters, querying containers |
+| **Module assembler / factory** | Creating and wiring *internal* module components; exposing explicit outputs | Deciding the entire app configuration, starting modules it does not own |
+| **Application composition root** | Choosing config, connecting modules, supplying cross-module ports, deciding scopes and lifecycles | Containing detailed business algorithms or re-implementing module logic |
 
-Vậy ta vừa tránh "`main` khổng lồ", vừa tránh biến mỗi module thành một "ứng dụng nhỏ" tự động định vị phụ thuộc.
+This way we avoid both a "giant `main`" and turning each module into a "mini application" that resolves dependencies on its own.
 
-## 2. Một composition root logic, nhiều hàm lắp ghép cục bộ
+## 2. One Logical Composition Root, Multiple Local Assembly Functions
 
-Ví dụ cách phân quyền:
+Example of delegating responsibilities:
 
 ```mermaid
 flowchart TB
-    Env["Biến môi trường / file cấu hình"]
-    Root["ApplicationRoot<br/>composition root cấp ứng dụng"]
+    Env["Environment variables / config files"]
+    Root["ApplicationRoot<br/>application-level composition root"]
     Config["AppSettings<br/>Booking / Storage / Notification settings"]
     Storage["StorageModule.open(storageSettings)"]
     Notification["NotificationModule.create(notificationSettings)"]
     Booking["BookingModule.create(bookingSettings, ports)"]
-    Repo["BookingRepository<br/>port được export"]
-    Notify["BookingNotifier<br/>port được export"]
+    Repo["BookingRepository<br/>exported port"]
+    Notify["BookingNotifier<br/>exported port"]
     Service["BookingService<br/>constructor injection"]
-    Policy["PricingPolicy<br/>triển khai trong module Booking"]
+    Policy["PricingPolicy<br/>internal implementation in Booking module"]
     Env --> Config
     Config --> Root
     Root --> Storage
@@ -89,20 +89,20 @@ flowchart TB
     Booking --> Policy
 ```
 
-Ở đây:
+Here:
 
-- `ApplicationRoot` biết **thứ tự kết nối**: khởi tạo Storage, tạo Notification rồi lắp ghép Booking bằng các port được cấp.
-- `StorageModule` biết **cách tạo adapter lưu trữ** từ `StorageSettings`, nhưng không phải biết lớp `BookingService`.
-- `NotificationModule` biết **cách tạo notifier** từ `NotificationSettings`, nhưng không tự tạo hoặc truy vấn Storage.
-- `BookingModule` biết **cách tạo chính sách giá và service nội bộ** từ `BookingSettings` và các port được đưa vào; nó không tự quyết định dùng JDBC hay email.
+- `ApplicationRoot` knows the **connection order**: initialize Storage, create Notification, and then assemble Booking using the provided ports.
+- `StorageModule` knows **how to create the storage adapter** from `StorageSettings`, without needing to know `BookingService`.
+- `NotificationModule` knows **how to create the notifier** from `NotificationSettings`, without creating or querying Storage.
+- `BookingModule` knows **how to create internal pricing policies and services** from `BookingSettings` and the passed-in ports; it does not decide whether JDBC or email is used.
 
-**Một module assembler không phải composition root độc lập của toàn ứng dụng.** Nó là phần trợ giúp được composition root chính gọi với đầu vào xác định. Vị trí đặt mã có thể là các package/file khác nhau, nhưng trách nhiệm điều phối liên module vẫn tập trung.
+**A module assembler is not an independent application-wide composition root.** It is a helper invoked by the main composition root with explicit inputs. The code can live in separate packages/files, while cross-module coordination remains centralized.
 
-## 3. Phân tách cấu hình: mỗi module nhận giá trị của chính nó
+## 3. Separating Configuration: Each Module Receives Only Its Own Values
 
-Cấu hình ứng dụng có thể đến từ biến môi trường, file, tham số dòng lệnh hoặc hệ thống quản lý bí mật. Nguồn dữ liệu ở lớp ngoài cùng có thể rất khác nhau, nhưng các module nên nhận **kiểu cấu hình đã được chuyển đổi và xác thực**, thay vì tự đọc nguồn cấu hình.
+Application configuration can come from environment variables, files, command-line arguments, or secret managers. Data sources at the outermost layer may vary widely, but modules should receive **parsed and validated configuration types** rather than reading configuration sources themselves.
 
-Ví dụ:
+For example:
 
 ```java
 final class BookingSettings {
@@ -130,15 +130,15 @@ final class StorageSettings {
 }
 ```
 
-Trong ví dụ này, `BookingSettings` không chứa thông tin kết nối database, còn `StorageSettings` không chứa giá thuê. Giá trị nhập sai được phát hiện khi khởi động. Tên cấu hình nên phản ánh phạm vi module, chẳng hạn `BOOKING_MAX_DAYS`, `STORAGE_MEMORY_LIMIT` và `NOTICE_PREFIX`.
+In this example, `BookingSettings` contains no database connection details, and `StorageSettings` contains no rental prices. Invalid inputs are caught at startup. Configuration names should reflect module scope, such as `BOOKING_MAX_DAYS`, `STORAGE_MEMORY_LIMIT`, and `NOTICE_PREFIX`.
 
-**Tránh truyền một cấu trúc `GlobalConfig` chứa mọi bí mật và mọi tùy chọn cho tất cả service.** Điều đó tạo phụ thuộc không cần thiết, khiến module phải biết chi tiết của module khác và mở rộng phạm vi tiếp xúc với dữ liệu nhạy cảm. Composition root có thể sở hữu cấu hình tổng để phân phối; từng module chỉ nhận phần của mình.
+**Avoid passing a `GlobalConfig` structure containing every secret and every option to all services.** Doing so creates unnecessary coupling, forces modules to know details of other modules, and widens exposure to sensitive data. The composition root can own the overall configuration for distribution; each module receives only its own slice.
 
-Nếu một giá trị nghiệp vụ thay đổi theo từng khách hàng hoặc từng lượt thuê, đó có thể là **dữ liệu nghiệp vụ cần truy vấn** chứ không phải cấu hình cố định tại khởi động. Phân loại theo nguồn gốc và vòng đời, không theo việc giá trị có kiểu `String` hay `int`.
+If a business value varies per customer or per rental, it may be **business data to query** rather than fixed startup configuration. Classify values by origin and lifecycle, not by whether their type is `String` or `int`.
 
-## 4. Ví dụ Java 11 thuần: module lắp ghép cục bộ, root điều phối tập trung
+## 4. Plain Java 11 Example: Local Module Wiring, Central Root Coordination
 
-Ví dụ dưới đây dùng một file `ModularCompositionRootDemo.java`, tương thích **Java 11 trở lên**. Trong hệ thống thực tế, các kiểu `BookingModule`, `StorageModule` và `NotificationModule` thường nằm ở package riêng; dùng nested class tại đây để bài học tự chứa và dễ chạy.
+The example below uses a single file `ModularCompositionRootDemo.java`, compatible with **Java 11 or later**. In real systems, `BookingModule`, `StorageModule`, and `NotificationModule` typically live in separate packages; nested classes are used here so the lesson is self-contained and easy to run.
 
 ```bash
 javac ModularCompositionRootDemo.java
@@ -152,7 +152,7 @@ import java.util.Map;
 import java.util.Objects;
 
 public final class ModularCompositionRootDemo {
-    // 1. Cấu hình: chia theo module, xác thực ngay lúc tạo.
+    // 1. Configuration: split by module, validated on creation.
     static final class BookingSettings {
         final long dailyRate;
         final int maxDays;
@@ -202,7 +202,7 @@ public final class ModularCompositionRootDemo {
             this.notification = Objects.requireNonNull(notification);
         }
 
-        // Chỉ lớp ngoài cùng chuyển đổi dữ liệu cấu hình thô.
+        // Only the outermost layer parses raw configuration data.
         static AppSettings from(Map<String, String> source) {
             Objects.requireNonNull(source);
             BookingSettings booking = new BookingSettings(
@@ -214,12 +214,12 @@ public final class ModularCompositionRootDemo {
                     Integer.parseInt(source.getOrDefault(
                             "STORAGE_MEMORY_LIMIT", "100")));
             NotificationSettings notification = new NotificationSettings(
-                    source.getOrDefault("NOTICE_PREFIX", "Xac nhan"));
+                    source.getOrDefault("NOTICE_PREFIX", "Confirmed"));
             return new AppSettings(booking, storage, notification);
         }
     }
 
-    // 2. Mô hình và các hợp đồng mà use case cần.
+    // 2. Domain model and contracts needed by the use case.
     static final class Booking {
         final String customerId;
         final int days;
@@ -244,7 +244,7 @@ public final class ModularCompositionRootDemo {
         void confirmed(Booking booking);
     }
 
-    // 3. Các thành phần nội bộ, không tự truy vấn cấu hình toàn cục.
+    // 3. Internal components, never querying global configuration.
     static final class WeeklyPricing implements PricingPolicy {
         private final long dailyRate;
 
@@ -324,7 +324,7 @@ public final class ModularCompositionRootDemo {
 
         @Override
         public void close() {
-            // Mô phỏng vòng đời một tài nguyên; không phải database thật.
+            // Simulates a resource lifecycle; not a real database.
             closed = true;
         }
     }
@@ -342,7 +342,7 @@ public final class ModularCompositionRootDemo {
         }
     }
 
-    // 4. Mỗi module chỉ lắp ghép phần do mình sở hữu.
+    // 4. Each module wires only what it owns.
     static final class StorageHandle implements AutoCloseable {
         private final MemoryBookingRepository repository;
 
@@ -388,7 +388,7 @@ public final class ModularCompositionRootDemo {
         }
     }
 
-    // 5. Runtime cấp ứng dụng sở hữu tài nguyên cần đóng.
+    // 5. Application-level runtime owns closeable resources.
     static final class AppRuntime implements AutoCloseable {
         private final BookingService booking;
         private final StorageHandle storage;
@@ -412,7 +412,7 @@ public final class ModularCompositionRootDemo {
         }
     }
 
-    // 6. Composition root chính: nối module, chọn scope và quản lý lỗi.
+    // 6. Main composition root: connects modules, picks scopes, manages failures.
     static final class ApplicationRoot {
         static AppRuntime start(AppSettings settings) {
             Objects.requireNonNull(settings);
@@ -424,27 +424,27 @@ public final class ModularCompositionRootDemo {
                         settings.booking, storage.bookings(), notifier);
                 return new AppRuntime(booking, storage);
             } catch (RuntimeException | Error failure) {
-                storage.close(); // Dọn tài nguyên nếu startup thất bại.
+                storage.close(); // Clean up resources if startup fails.
                 throw failure;
             }
         }
     }
 
     public static void main(String[] args) {
-        // Khi triển khai thực tế: AppSettings.from(System.getenv()).
-        // Ví dụ dùng Map cố định để kết quả chạy có thể lặp lại.
+        // In real deployment: AppSettings.from(System.getenv()).
+        // Example uses a fixed Map for reproducible output.
         AppSettings settings = AppSettings.from(Map.of(
                 "BOOKING_DAILY_RATE", "200000",
                 "BOOKING_MAX_DAYS", "30",
                 "STORAGE_MEMORY_LIMIT", "100",
-                "NOTICE_PREFIX", "Xac nhan"));
+                "NOTICE_PREFIX", "Confirmed"));
 
         try (AppRuntime app = ApplicationRoot.start(settings)) {
             Booking booking = app.book("KH-001", 7);
             if (booking.totalPrice != 1_260_000L || app.savedCount() != 1) {
                 throw new AssertionError("Incorrect booking result");
             }
-            System.out.println("Tong tien: " + booking.totalPrice + " VND");
+            System.out.println("Total price: " + booking.totalPrice + " VND");
         }
 
         checkWithoutContainer();
@@ -454,7 +454,7 @@ public final class ModularCompositionRootDemo {
         List<Booking> stored = new ArrayList<>();
         List<Booking> notified = new ArrayList<>();
 
-        // Lắp BookingModule độc lập bằng fake ở ranh giới module.
+        // Assemble BookingModule standalone with fakes at the module boundary.
         BookingRepository fakeRepository = stored::add;
         BookingNotifier fakeNotifier = notified::add;
         BookingService service = BookingModule.create(
@@ -472,49 +472,49 @@ public final class ModularCompositionRootDemo {
             service.book("INVALID", 11);
             throw new AssertionError("Expected invalid-day exception");
         } catch (IllegalArgumentException expected) {
-            // Yêu cầu sai không được lưu và không được thông báo.
+            // Invalid request must not be saved or notified.
         }
         if (stored.size() != 1 || notified.size() != 1) {
             throw new AssertionError("Invalid request caused side effect");
         }
-        System.out.println("Kiem thu Java thuan: PASS");
+        System.out.println("Plain Java test: PASS");
     }
 }
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
-Xac nhan: KH-001
-Tong tien: 1260000 VND
-Kiem thu Java thuan: PASS
+Confirmed: KH-001
+Total price: 1260000 VND
+Plain Java test: PASS
 ```
 
-Với 7 ngày, giá `200_000` VND/ngày và mức giảm 10%, tổng tiền là `1_400_000 − 140_000 = 1_260_000` VND. Trong kiểm tra, giá `100_000` VND/ngày cho 2 ngày là `200_000` VND. Ví dụ dùng bộ nhớ và console để dễ thấy nguyên tắc lắp ghép; nó **không mô phỏng tính bền vững của database, transaction hay gửi thông báo đáng tin cậy**.
+For 7 days at `200_000` VND/day with a 10% discount, the total price is `1_400_000 - 140_000 = 1_260_000` VND. In the test, `100_000` VND/day for 2 days is `200_000` VND. The example uses memory and console so the wiring principles stand out clearly; it **does not simulate database durability, transactions, or reliable notification delivery**.
 
-### Tại sao ví dụ vẫn có một nơi điều phối rõ ràng?
+### Why Does the Example Still Have a Clear Coordination Point?
 
-Hãy nhìn điểm vào của ứng dụng: chỉ có `ApplicationRoot.start(settings)` quyết định **thứ tự mở module** và **đầu ra module nào được đưa vào module nào**. Các hàm `StorageModule.open`, `NotificationModule.create` và `BookingModule.create` sở hữu việc tạo các class nội bộ. Chúng được gọi từ root với những tham số hiện ra rõ trong chữ ký.
+Look at the application's entry point: only `ApplicationRoot.start(settings)` decides the **order in which modules open** and **which module's outputs are passed into which module**. `StorageModule.open`, `NotificationModule.create`, and `BookingModule.create` own creating their internal classes. They are invoked from the root with parameters visible directly in their signatures.
 
-`BookingModule.create(...)` không có câu lệnh `new MemoryBookingRepository(...)`, không đọc `System.getenv` và không gọi một `GlobalRegistry.get(...)`. Do đó ta có thể kiểm tra riêng Booking bằng fake mà **không khởi động Storage hay Notification**. Đây là dấu hiệu ranh giới module đã được đặt có ích.
+`BookingModule.create(...)` has no `new MemoryBookingRepository(...)`, does not read `System.getenv`, and does not call a `GlobalRegistry.get(...)`. Therefore, we can test Booking independently with fakes **without starting Storage or Notification**. That is a sign the module boundary has been placed productively.
 
-## 5. Thiết kế API lắp ghép module
+## 5. Designing Module Assembly APIs
 
-Hàm lắp ghép module nên thể hiện **đầu vào** và **đầu ra** cụ thể. Một số lựa chọn:
+A module assembly function should express concrete **inputs** and **outputs**. Several options:
 
-| Hình thức | Phù hợp khi | Điểm cần chú ý |
+| Form | Suitable when | Points to watch |
 | --- | --- | --- |
-| `BookingModule.create(config, repository, notifier)` | Module tạo một service chính, các port đầu vào ít và rõ | Đừng âm thầm truy vấn service locator |
-| `NotificationModule.create(config)` | Module có một adapter đơn giản, không cần tài nguyên riêng | Nếu có tài nguyên mở lâu dài, cần khai báo cách đóng |
-| `StorageModule.open(config)` trả về `StorageHandle` | Module khởi tạo tài nguyên dài hạn, cung cấp port và cần đóng | Handle nên che class hạ tầng và có quyền sở hữu lifecycle rõ |
-| `ModuleExports` chứa một số port được module công bố | Module có nhiều service dùng chung | Chỉ công bố những thành phần module khác thật sự cần |
-| `RequestFactory.create(context)` | Đối tượng có scope theo request hoặc transaction | Không tạo request state thành singleton dùng chung |
+| `BookingModule.create(config, repository, notifier)` | Module creates one primary service, input ports are few and clear | Do not silently query a service locator |
+| `NotificationModule.create(config)` | Module has a simple adapter with no separate resources | If long-lived resources exist, declare how to close them |
+| `StorageModule.open(config)` returning `StorageHandle` | Module initializes long-lived resources, provides ports, and needs closing | Handle should encapsulate infrastructure classes and define clear lifecycle ownership |
+| `ModuleExports` containing several exported ports | Module provides multiple shared services | Export only the components other modules genuinely need |
+| `RequestFactory.create(context)` | Objects scoped per request or transaction | Do not turn request state into a shared singleton |
 
-Đừng trả một `Map<Class<?>, Object>` vô kiểu cho mọi module rồi để consumer tự tìm service. Cách đó có xu hướng biến composition root thành **service locator** ẩn và khiến hợp đồng phụ thuộc khó đọc. Với nhiều đầu vào, có thể định nghĩa một kiểu `BookingDependencies` có tên rõ ràng, nhưng chỉ làm khi nó tăng khả năng hiểu cấu trúc, không dùng để che một lớp đang ôm quá nhiều trách nhiệm.
+Do not return an untyped `Map<Class<?>, Object>` from every module and let consumers look up services themselves. That approach tends to turn the composition root into a hidden **service locator** and makes dependency contracts hard to read. When there are many inputs, you can define a clearly named `BookingDependencies` type, but only when it clarifies structure—not to hide a class taking on too many responsibilities.
 
-## 6. Hướng phụ thuộc và nguy cơ vòng lặp giữa module
+## 6. Dependency Direction and the Risk of Cycles Between Modules
 
-Khi Booking cần Notification và Storage, nghĩa là **Booking phụ thuộc vào các port mô tả những hành vi đó**. Điều này không đồng nghĩa Booking phải import class triển khai database hay email.
+When Booking needs Notification and Storage, it means **Booking depends on the ports describing those behaviors**. It does not mean Booking must import database or email implementation classes.
 
 ```text
                    ApplicationRoot
@@ -528,135 +528,135 @@ Khi Booking cần Notification và Storage, nghĩa là **Booking phụ thuộc v
                  BookingService
 ```
 
-Trong Java thuần, có thể đặt các port trong package ứng dụng hoặc một module hợp đồng phù hợp. Module hạ tầng triển khai port; application root nhìn thấy cả hai phía để nối chúng. Tránh chu trình kiểu `BookingModule.create(...)` tự gọi `PaymentModule.create(...)`, trong khi `PaymentModule.create(...)` lại tạo `BookingModule`. Chu trình này khiến thứ tự khởi tạo không rõ, dễ tạo đối tượng chưa sẵn sàng hoặc khuyến khích singleton toàn cục.
+In plain Java, ports can live in an application package or an appropriate contracts module. Infrastructure modules implement ports; the application root sees both sides to connect them. Avoid cycles where `BookingModule.create(...)` calls `PaymentModule.create(...)` while `PaymentModule.create(...)` creates `BookingModule`. Such cycles obscure initialization order, risk exposing unready objects, or encourage global singletons.
 
-Nếu hai module thật sự cần giao tiếp hai chiều, hãy xem lại trách nhiệm, tách phần điều phối thành use case cấp cao hơn hoặc dùng một port/event thích hợp với hợp đồng và vòng đời rõ ràng. Không dùng callback hoặc khởi tạo lười (*lazy init*) để chỉ che một vòng phụ thuộc chưa được hiểu.
+If two modules genuinely need two-way communication, revisit responsibilities, extract coordination into a higher-level use case, or introduce an appropriate port/event with clear contracts and lifecycles. Do not use callbacks or lazy initialization (*lazy init*) merely to mask an unexamined dependency cycle.
 
-**Lưu ý phạm vi:** "module" trong bài có thể là package, phân hệ nghiệp vụ hoặc module của một ứng dụng lớn; không mặc định là `module-info.java` của Java Platform Module System (JPMS). Nếu dự án sử dụng JPMS, vẫn cần cấu hình `exports` và `requires` phù hợp với hướng phụ thuộc; các nguyên tắc composition root không thay đổi.
+**Scope note:** "module" in this lesson can refer to a package, business subsystem, or module in a large application; it does not assume Java Platform Module System (JPMS) `module-info.java`. If a project uses JPMS, `exports` and `requires` must still align with the dependency direction; the composition root principles do not change.
 
-## 7. Ai đọc cấu hình và khi nào cần làm mới?
+## 7. Who Reads Configuration and When Should It Refresh?
 
-Mô hình dễ kiểm soát là:
+An easy-to-control model is:
 
-1. **Đọc dữ liệu thô tại boundary khởi động** (ví dụ `System.getenv()`).
-2. **Chuyển kiểu và xác thực** thành `BookingSettings`, `StorageSettings`, `NotificationSettings`.
-3. **Composition root chọn implementation**, lấy các port và xây dựng application runtime.
-4. **Module và service chỉ nhận giá trị/hợp đồng chúng cần**; không đọc lại biến môi trường trong mỗi request.
+1. **Read raw data at the startup boundary** (e.g., `System.getenv()`).
+2. **Parse and validate** into `BookingSettings`, `StorageSettings`, `NotificationSettings`.
+3. **The composition root chooses implementations**, obtains ports, and builds the application runtime.
+4. **Modules and services receive only the values/contracts they need**; they do not re-read environment variables on every request.
 
-Ưu điểm của mô hình này là lỗi cấu hình (`BOOKING_DAILY_RATE` không phải số, `BOOKING_MAX_DAYS <= 0`, prefix rỗng...) được phát hiện gần lúc khởi động. Những giá trị nhạy cảm như token hoặc thông tin truy cập database nên được chuyển đến đúng adapter có trách nhiệm sử dụng, không phân phối cho mọi module.
+The advantage of this model is that configuration mistakes (`BOOKING_DAILY_RATE` is not a number, `BOOKING_MAX_DAYS <= 0`, blank prefix, etc.) are caught near startup. Sensitive values such as tokens or database credentials should be passed strictly to the infrastructure adapter responsible for using them, rather than distributed to every module.
 
-Với **cấu hình động** (ví dụ bật chương trình giảm giá mới trong thời gian chạy), có thể dùng provider hoặc nguồn snapshot:
+For **dynamic configuration** (such as enabling a new discount campaign at runtime), you can use a provider or snapshot source:
 
 ```java
 interface PricingSettingsProvider {
-    // Cung cấp một snapshot giá trị nhất quán cho lần xử lý.
+    // Provides a consistent snapshot of values for a single execution.
     PricingSettings current();
 }
 
-// PricingSettings là một kiểu bất biến phù hợp với ứng dụng thực tế.
+// PricingSettings is an immutable type suitable for a real application.
 ```
 
-Đây là ví dụ giao diện mở rộng, không thuộc file Java tự chạy ở phần 4. Khi dùng provider, cần nói rõ cách cache, thời điểm làm mới, tính nhất quán giữa các bước của một giao dịch và hành vi khi nguồn cấu hình không sẵn sàng. **Không nên tự động biến mọi cấu hình cố định thành provider** vì điều đó tăng độ phức tạp và ẩn trạng thái biến đổi.
+This is an extension-interface example, not part of the runnable Java file in Section 4. When using a provider, clarify caching behavior, refresh timing, consistency across steps of a transaction, and behavior when the config source is unavailable. **Do not automatically turn every static setting into a provider**, as that increases complexity and hides mutable state.
 
-## 8. Scope và vòng đời vẫn do nơi điều phối quyết định
+## 8. Scope and Lifecycle Remain Decided by the Coordinator
 
-Tách assembler theo module không có nghĩa mỗi module tự chọn singleton tùy ý. Root cần biết những tài nguyên nào tồn tại lâu và ai có quyền đóng chúng.
+Splitting assemblers by module does not mean each module picks singletons arbitrarily. The root needs to know which resources live long and who has authority to close them.
 
-| Thành phần | Vòng đời gợi ý | Trách nhiệm quản lý |
+| Component | Suggested lifecycle | Management responsibility |
 | --- | --- | --- |
-| `BookingSettings` và các settings bất biến | Một snapshot lúc khởi động, dùng chung nếu không thay đổi | Lớp đọc cấu hình và application root |
-| `WeeklyPricing` không có trạng thái theo request | Có thể tái sử dụng | `BookingModule` tạo; root quyết định vòng đời module/service |
-| `BookingService` không giữ dữ liệu khách trong field | Có thể tái sử dụng nếu phụ thuộc đều an toàn | Application runtime |
-| Connection pool / HTTP client | Sống theo runtime ứng dụng, đóng khi shutdown | Module tạo và xuất handle; root gọi close |
-| Transaction / request context | Theo một request hoặc transaction | Factory/scoped manager; giải phóng khi thao tác kết thúc |
-| `Booking` của từng yêu cầu | Tạo riêng cho mỗi lần gọi `book` | Use case tạo dữ liệu, không dùng chung mutable state |
+| `BookingSettings` and immutable settings | One snapshot at startup, shared if unchanging | Configuration loader and application root |
+| `WeeklyPricing` with no per-request state | Reusable | Created by `BookingModule`; root decides module/service lifecycle |
+| `BookingService` holding no customer data in fields | Reusable if all dependencies are safe | Application runtime |
+| Connection pool / HTTP client | Lives with the app runtime, closed on shutdown | Module creates and exports handle; root calls close |
+| Transaction / request context | Per request or transaction | Factory/scoped manager; released when operation ends |
+| Per-request `Booking` | Created fresh for each `book` call | Use case creates data, no shared mutable state |
 
-Trong mã ví dụ, `StorageHandle` cho phép root sở hữu một tài nguyên đóng được; `AppRuntime implements AutoCloseable` bảo đảm có đường đóng tập trung qua `try-with-resources`. `MemoryBookingRepository.close()` chỉ **mô phỏng lifecycle** của một tài nguyên dài hạn. Hệ thống thực tế có thể có connection pool, message producer, file descriptor hoặc executor cần đóng theo thứ tự ngược lúc tạo và xử lý lỗi shutdown cẩn thận.
+In the example code, `StorageHandle` lets the root own a closeable resource; `AppRuntime implements AutoCloseable` guarantees a centralized closing path via `try-with-resources`. `MemoryBookingRepository.close()` merely **simulates the lifecycle** of a long-lived resource. Real systems may have connection pools, message producers, file descriptors, or executors that must close in reverse creation order with careful shutdown error handling.
 
-Một trường `private final BookingRepository repository` trong service **không bảo đảm adapter thread-safe**. `ArrayList` của ví dụ chỉ phù hợp cho tình huống học/kiểm tra đơn luồng. Nếu service dùng chung giữa nhiều thread, phải kiểm tra trạng thái chia sẻ của adapter và lựa chọn scope, đồng bộ hoặc cấu trúc dữ liệu phù hợp.
+A `private final BookingRepository repository` field inside a service **does not guarantee the adapter is thread-safe**. The example's `ArrayList` is only suitable for single-threaded learning/testing scenarios. If a service is shared across multiple threads, verify shared state in adapters and select appropriate scoping, synchronization, or data structures.
 
-### Khởi động lỗi giữa chừng và thu hồi tài nguyên
+### Partial Startup Failure and Resource Reclamation
 
-Giả sử Storage khởi động thành công nhưng Notification không tạo được. Nếu không có nơi điều phối, tài nguyên Storage dễ bị bỏ quên. Trong `ApplicationRoot.start`, nhánh `catch` đóng `storage` trước khi báo lại lỗi. Với nhiều tài nguyên, root nên đóng theo thứ tự ngược lại với thứ tự mở và không để lỗi đóng tài nguyên che lỗi khởi động gốc (ví dụ ghi nhận bằng `addSuppressed`).
+Suppose Storage starts successfully, but Notification fails to construct. Without a coordinator, Storage resources are easily leaked. In `ApplicationRoot.start`, the `catch` branch closes `storage` before rethrowing the failure. With multiple resources, the root should close them in reverse order of opening and avoid letting a closing failure mask the original startup error (e.g., recording via `addSuppressed`).
 
-Khi root đã trả `AppRuntime`, **quyền đóng** chuyển vào runtime đó. Consumer không tự đóng repository vì có thể còn request khác sử dụng. Với DI container, có thể khai báo hook quản lý lifecycle tương đương, nhưng trách nhiệm lựa chọn scope và ownership vẫn thuộc thiết kế hệ thống.
+Once the root returns `AppRuntime`, **closing responsibility** transfers to that runtime. Consumers do not close the repository themselves because other requests may still be using it. With a DI container, equivalent lifecycle hooks can be declared, but choosing scopes and ownership remains an application design responsibility.
 
-## 9. Kiểm thử từng module và kiểm thử quá trình lắp ghép
+## 9. Testing Individual Modules and Testing Assembly
 
-Phân tách lắp ghép theo module còn giúp phân chia các lớp kiểm thử:
+Separating assembly by module also clarifies testing layers:
 
-| Phạm vi | Khởi tạo những gì? | Điều cần kiểm tra |
+| Scope | What is instantiated? | What to verify |
 | --- | --- | --- |
-| **Logic nội bộ Booking** | `BookingModule.create` với fake repository và notifier | Kiểm tra giá, điều kiện ngày thuê, số lần lưu/thông báo, lỗi |
-| **Storage adapter** | `StorageModule.open` với settings kiểm thử | Adapter lưu đúng, xử lý giới hạn, từ chối thao tác khi đã đóng |
-| **Notification adapter** | `NotificationModule.create` | Thông báo đúng thông tin, lỗi và timeout nếu có tích hợp ngoài |
-| **Application wiring** | `ApplicationRoot.start` với cấu hình kiểm soát được | Các port nối đúng, thiếu cấu hình bị từ chối, tài nguyên được đóng |
-| **Integration test** | Adapter thật + hệ thống liên quan | Kết nối, transaction, retry, shutdown, khả năng hoạt động khi có lỗi I/O |
+| **Internal Booking logic** | `BookingModule.create` with fake repository and notifier | Pricing, rental-day rules, save/notify counts, errors |
+| **Storage adapter** | `StorageModule.open` with test settings | Adapter stores properly, enforces limits, rejects operations after close |
+| **Notification adapter** | `NotificationModule.create` | Notifications carry right info, error and timeout handling for external integrations |
+| **Application wiring** | `ApplicationRoot.start` with controlled settings | Ports connect properly, missing config rejected, resources closed |
+| **Integration test** | Real adapters + external systems | Connectivity, transactions, retries, shutdown, behavior under I/O errors |
 
-Kiểm tra `checkWithoutContainer` trong ví dụ **không cần chạy StorageModule hay NotificationModule**. Điều này chứng minh BookingModule nhận dependency từ ngoài và có thể hoạt động với fake được cấp qua constructor.
+The `checkWithoutContainer` check in the example **does not need to run `StorageModule` or `NotificationModule`**. This proves `BookingModule` receives dependencies from outside and works with constructor-injected fakes.
 
-Đối với root, có thể thêm kiểm tra khởi động bằng cấu hình độc lập; kiểm thử hiệu ứng thực tế quan trọng hơn việc mock từng lệnh `new`. Nếu hệ thống sử dụng một DI container về sau, hãy dành thêm integration test cho cấu hình container và các scope, bởi container vẫn có thể cấu hình sai dù từng service kiểm thử đúng.
+For the root, you can add startup checks with controlled configs; testing real effects matters more than mocking every `new` call. If the system later adopts a DI container, add integration tests for container configuration and scopes, because a container can still be misconfigured even when every individual service passes unit tests.
 
-## 10. Khi nào cần cấu hình module nhiều hơn một class?
+## 10. When Does Module Configuration Need More Than One Class?
 
-Không nhất thiết mọi module đều cần file `*Module` riêng. Nếu module chỉ gồm một class thuần với một constructor, composition root có thể gọi trực tiếp `new`. Hàm lắp ghép riêng bắt đầu có ích khi module có:
+Not every module needs a separate `*Module` file. If a module is just a plain class with one constructor, the composition root can call `new` directly. A dedicated assembly function becomes helpful when a module has:
 
-- **Nhiều đối tượng nội bộ** phải được tạo theo thứ tự hoặc có cấu hình riêng.
-- **Nhiều lựa chọn adapter/chiến lược** nhưng chỉ muốn công bố một số port ổn định.
-- **Tài nguyên dài hạn** cần khởi động và thu hồi có kiểm soát.
-- **Ranh giới sở hữu rõ ràng**: team/module khác không nên cần biết cấu trúc nội bộ.
+- **Multiple internal objects** that must be constructed in order or have dedicated configuration.
+- **Multiple adapter/strategy choices** while exposing only a few stable ports.
+- **Long-lived resources** requiring controlled startup and cleanup.
+- **Clear ownership boundaries**: other teams/modules should not need to know its internal structure.
 
-Một module assembler tốt không phải "mini-container" đa năng. Nó nên là một hàm hoặc đối tượng có chữ ký rõ, dễ dùng trong Java thuần, với đầu vào/đầu ra được kiểm tra và không chứa phép tra cứu dependency toàn cục. Khi thêm DI container như Spring/CDI, có thể chuyển các hàm này thành module configuration/provider tương ứng mà vẫn giữ nguyên các port và hướng phụ thuộc.
+A good module assembler is not an all-purpose "mini-container." It should be a function or object with a clear signature, easy to use in plain Java, with validated inputs/outputs and no global dependency lookups. When adding a DI container such as Spring or CDI, these functions can become corresponding module configurations/providers while preserving the same ports and dependency direction.
 
-## 11. Những lỗi thường gặp và cách sửa
+## 11. Common Mistakes and How to Fix Them
 
-| Lỗi thiết kế | Vì sao có vấn đề | Cách cải thiện |
+| Design mistake | Why it is a problem | How to improve |
 | --- | --- | --- |
-| Mọi adapter và policy đều tạo trong một `main` dài hàng trăm dòng | Khó đọc, khó quản lý tài nguyên và kiểm tra từng khu vực | Đưa lắp ghép nội bộ vào module assembler, để root điều phối |
-| Mỗi module tự gọi `System.getenv` hoặc đọc file riêng rải rác | Cấu hình khó xác thực nhất quán, lỗi xuất hiện muộn | Đọc ở boundary, chuyển thành settings có kiểu và phân phối theo module |
-| `BookingModule` tự `new JdbcRepository`, `new EmailClient` | Module nghiệp vụ bị trói vào hạ tầng | Nhận `BookingRepository` và `BookingNotifier` như port đầu vào |
-| Nhiều "root" tự tạo toàn bộ đồ thị ở các module | Không rõ quyền sở hữu và có thể tạo nhiều singleton không mong muốn | Một root cấp ứng dụng quyết định đồ thị cuối cùng |
-| Truyền toàn bộ `GlobalConfig` vào mọi service | Phụ thuộc thừa và lộ cấu hình không cần thiết | Config theo module hoặc theo trách nhiệm |
-| Đưa `Container.get(...)` vào logic nghiệp vụ | Phụ thuộc bị giấu, test phải dựng container | Constructor injection và assembler hiện rõ dependency |
-| Sử dụng `static` singleton để chia sẻ kết nối | Khó kiểm soát môi trường, tài nguyên và test độc lập | Root sở hữu instance và đóng theo lifecycle |
-| Bắt lỗi lắp ghép rồi trả về object thiếu dependency | Lỗi chạy muộn, tạo trạng thái không hợp lệ | Fail fast khi startup, thu hồi tài nguyên đã mở |
-| Cho rằng module assembler tạo instance là đủ an toàn khi dùng nhiều thread | Thiếu kiểm tra trạng thái và scope | Thiết kế scope, transaction và thread-safety riêng |
+| Creating every adapter and policy in a single hundred-line `main` | Hard to read, manage resources, and test each area | Move internal wiring into module assemblers, let the root coordinate |
+| Each module calling `System.getenv` or reading scattered files | Hard to validate config consistently; errors appear late | Read at the boundary, parse into typed settings, distribute by module |
+| `BookingModule` calling `new JdbcRepository`, `new EmailClient` | Business module gets tied to infrastructure | Receive `BookingRepository` and `BookingNotifier` as input ports |
+| Multiple "roots" building the entire graph across modules | Unclear ownership and risk of unintended multiple singletons | One application-level root decides the final graph |
+| Passing `GlobalConfig` into every service | Unnecessary coupling and exposed unrelated config | Scope configs per module or per responsibility |
+| Calling `Container.get(...)` inside business logic | Hidden dependencies, tests forced to boot container | Constructor injection and assemblers that expose dependencies explicitly |
+| Using `static` singletons to share connections | Hard to control environments, resources, and isolated tests | Root owns instances and closes them per lifecycle |
+| Catching wiring errors and returning partially wired objects | Late failures, invalid runtime state | Fail fast at startup, reclaim already-opened resources |
+| Assuming module assemblers create thread-safe instances by default | Lack of state and scope verification | Design scoping, transactions, and thread safety explicitly |
 
-## 12. Bài tập tự đánh giá
+## 12. Self-Assessment Exercises
 
-**Tình huống 1 — Phân tách cấu hình.** `BookingService` đang nhận `GlobalSettings` có cả `dbPassword`, `smtpToken`, `dailyRate` và `maxDays`. Dịch vụ chỉ dùng hai giá trị cuối. Hãy cải thiện.
+**Scenario 1 — Separating configuration.** `BookingService` currently receives `GlobalSettings` containing `dbPassword`, `smtpToken`, `dailyRate`, and `maxDays`. The service only uses the last two values. Improve this.
 
-*Gợi ý:* Tạo `BookingSettings` chứa `dailyRate` và `maxDays`; root đọc cấu hình tổng, tạo settings con và truyền qua constructor. Thông tin kết nối lưu trữ, thông báo chỉ đến đúng module hạ tầng có nhiệm vụ sử dụng.
+*Hint:* Create `BookingSettings` containing `dailyRate` and `maxDays`; the root reads overall config, builds sub-settings, and passes them via constructor. Storage and notification credentials go only to the infrastructure modules responsible for using them.
 
-**Tình huống 2 — Root hay module?** Ai nên quyết định rằng môi trường test dùng `InMemoryBookingRepository`, còn production dùng `JdbcBookingRepository`?
+**Scenario 2 — Root or module?** Who should decide that tests use `InMemoryBookingRepository` while production uses `JdbcBookingRepository`?
 
-*Gợi ý:* Composition root hoặc cơ chế cấu hình cấp ứng dụng quyết định lựa chọn implementation. StorageModule có thể chứa factory tạo adapter được chọn, nhưng module Booking chỉ biết `BookingRepository`.
+*Hint:* The composition root or application-level configuration mechanism decides the implementation choice. `StorageModule` may contain a factory that creates the chosen adapter, while the Booking module only knows `BookingRepository`.
 
-**Tình huống 3 — Nhiều helper nhưng một root.** Một ứng dụng có `StorageModule.open`, `NotificationModule.create`, `BookingModule.create`. Điều này có vi phạm nguyên tắc "một composition root" không?
+**Scenario 3 — Multiple helpers, one root.** An application has `StorageModule.open`, `NotificationModule.create`, and `BookingModule.create`. Does this violate the "single composition root" principle?
 
-*Gợi ý:* Không, nếu các helper chỉ lắp ghép cục bộ theo đầu vào công khai và một application root duy nhất điều phối thứ tự, port liên module và vòng đời toàn hệ thống.
+*Hint:* No, as long as helpers only perform local wiring based on explicit inputs and a single application root coordinates order, cross-module ports, and system-wide lifecycles.
 
-**Tình huống 4 — Scope của connection.** Một repository giữ một JDBC `Connection` trong trường `final` của service singleton và chia sẻ cho nhiều request. Điều gì cần xem xét?
+**Scenario 4 — Connection scope.** A repository keeps a JDBC `Connection` in a `final` field of a singleton service shared across many requests. What must be examined?
 
-*Gợi ý:* `final` chỉ ổn định tham chiếu, không đảm bảo connection thread-safe. Cần phân định pool, transaction, scope request và quyền đóng connection; có thể tiêm `DataSource` hoặc repository quản lý tài nguyên phù hợp.
+*Hint:* `final` only stabilizes the reference; it does not make a connection thread-safe. Distinguish pools, transactions, request scopes, and connection closing ownership; consider injecting a `DataSource` or a repository managing resources appropriately.
 
-**Tình huống 5 — Startup thất bại.** Storage đã mở pool nhưng khi tạo Notification thì thiếu token. Ai chịu trách nhiệm đóng pool và báo lỗi?
+**Scenario 5 — Startup failure.** Storage has already opened its pool, then Notification creation fails due to a missing token. Who is responsible for closing the pool and reporting the error?
 
-*Gợi ý:* Application root vì nó điều phối startup và sở hữu tài nguyên đã mở; nên fail fast và thu hồi theo thứ tự ngược, giữ nguyên lỗi gốc.
+*Hint:* The application root, because it coordinates startup and owns opened resources; it should fail fast and reclaim resources in reverse order while preserving the original error.
 
-**Tình huống 6 — Kiểm thử độc lập.** Làm sao kiểm thử `BookingModule` nếu database và dịch vụ gửi email chưa sẵn sàng?
+**Scenario 6 — Isolated testing.** How can `BookingModule` be tested if the database and email service are not ready yet?
 
-*Gợi ý:* Tạo `BookingModule.create(settings, fakeRepository, fakeNotifier)` trong Java thuần; kiểm tra kết quả, tương tác và trường hợp lỗi. Sau đó kiểm thử riêng adapter thật ở tầng tích hợp.
+*Hint:* Call `BookingModule.create(settings, fakeRepository, fakeNotifier)` in plain Java; verify outputs, interactions, and error paths. Later test real adapters separately at the integration layer.
 
-## 13. Checklist khi tổ chức composition root theo module
+## 13. Checklist for Organizing a Modular Composition Root
 
-- Có **một thành phần điều phối cấp ứng dụng** quyết định các kết nối giữa module và thứ tự khởi động chưa?
-- Từng module có hàm lắp ghép với **đầu vào/đầu ra rõ ràng** thay vì lookup toàn cục chưa?
-- Cấu hình thô được đọc, chuyển kiểu và xác thực ở boundary chưa?
-- Mỗi module chỉ nhận giá trị cấu hình và port nó thực sự cần chưa?
-- Các service nghiệp vụ chỉ nhận phụ thuộc qua constructor, không tự tạo adapter hạ tầng chưa?
-- Có chu trình phụ thuộc nào giữa các module hoặc chu trình khởi tạo cần giải quyết không?
-- Root đã xác định scope, quyền sở hữu tài nguyên và đường shutdown, kể cả khi startup lỗi chưa?
-- Có thể kiểm thử module quan trọng bằng Java thuần với fake/in-memory adapter mà không cần DI container chưa?
+- Is there **one application-level coordinator** deciding connections between modules and startup order?
+- Does each module provide an assembly function with **explicit inputs/outputs** instead of global lookups?
+- Is raw configuration read, parsed, and validated at the boundary?
+- Does each module receive only the configuration values and ports it actually needs?
+- Do business services receive dependencies exclusively via constructors without instantiating infrastructure adapters?
+- Are there any dependency cycles between modules or initialization cycles that need resolving?
+- Has the root defined scopes, resource ownership, and shutdown paths, including when startup fails?
+- Can critical modules be tested in plain Java with fake/in-memory adapters without needing a DI container?
 
-**Phân tách cấu hình theo module** là phân chia **trách nhiệm tạo các thành phần nội bộ** và **phạm vi giá trị cấu hình**, trong khi **composition root cấp ứng dụng** vẫn nắm quyền lựa chọn implementation, nối port liên module và quản lý vòng đời. Cách tổ chức này giữ nguyên lợi ích của constructor injection và IoC, giúp kiểm thử Java thuần dễ dàng, đồng thời tạo nền tảng rõ ràng khi chuyển sang DI container ở giai đoạn sau.
+**Separating configuration by module** means splitting **internal component creation responsibilities** and **configuration value scopes**, while the **application-level composition root** retains authority over selecting implementations, wiring cross-module ports, and managing lifecycles. This organization preserves the benefits of constructor injection and IoC, keeps plain Java testing straightforward, and builds a clean foundation for adopting a DI container later.

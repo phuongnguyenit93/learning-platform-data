@@ -1,32 +1,32 @@
-# Đối tượng trung gian và đối tượng đích có danh tính khác nhau thế nào trong AOP qua proxy
+# How Proxy and Target Objects Have Different Identities in Proxy-Based AOP
 
-## 1. Proxy và target là ai?
+## 1. Who Are the Proxy and the Target?
 
-Trong lập trình hướng khía cạnh (**Aspect-Oriented Programming – AOP**), một kỹ thuật triển khai mối quan tâm xuyên cắt là tạo một **proxy** làm trung gian giữa bên gọi (**caller**) và object thực hiện nghiệp vụ (**target**). Caller giữ reference đến proxy, gửi invocation qua nó; interceptor có thể chạy advice trước/sau/bao quanh hành vi gốc, rồi ủy quyền tới target nếu chính sách cho phép.
+In Aspect-Oriented Programming (**AOP**), one technique for implementing cross-cutting concerns is creating a **proxy** as an intermediary between the caller (**caller**) and the object performing business logic (**target**). The caller holds a reference to the proxy and sends invocations through it; an interceptor can run advice before/after/around the original behavior, then delegate to the target if policy allows.
 
 ~~~text
 Caller ---> Proxy P ---> Interceptor/advice ---> Target T
                |                                |
-         object trung gian               object nghiệp vụ
+       intermediary object               business object
 ~~~
 
-**Với proxy dạng wrapper có target instance riêng, P và T là hai object khác nhau trong Java.** Chúng có thể cùng implement một interface, cùng đại diện một service hoặc dùng cùng dữ liệu nghiệp vụ, nhưng **reference identity của chúng khác nhau**.
+**With a wrapper-style proxy having a separate target instance, P and T are two different objects in Java.** They may implement the same interface, represent the same service, or work with the same business data, yet their **reference identities differ**.
 
-Cần phân biệt:
+You must distinguish:
 
-1. **Reference identity:** hai reference có trỏ đúng cùng object Java không?
-2. **Logical identity:** hai object có đại diện cùng entity/service/tài nguyên không?
-3. **Equality:** P.equals(T) và T.equals(P) được định nghĩa thế nào?
-4. **Runtime type:** class thực tế của P có giống class T không?
-5. **Call path:** lời gọi có qua proxy để kích hoạt advice không?
-6. **State và lifecycle:** state, lock, cache key, handler và target tồn tại theo phạm vi nào?
-7. **AOP this/target:** vai trò ở join point có phải chính P/T không?
+1. **Reference identity:** do two references point to the exact same Java object?
+2. **Logical identity:** do two objects represent the same entity/service/resource?
+3. **Equality:** how are P.equals(T) and T.equals(P) defined?
+4. **Runtime type:** is P's actual class the same as T's class?
+5. **Call path:** does the call pass through the proxy to trigger advice?
+6. **State and lifecycle:** in what scope do state, locks, cache keys, handlers, and targets exist?
+7. **AOP this/target:** are the roles at a join point literally P and T?
 
-**Không được kết luận mọi cơ chế AOP đều có hai instance P và T.** Một subclass-based proxy có thể sử dụng chính generated subclass instance để xử lý logic; một binary weaver có thể chèn code trực tiếp vào method body mà không cần proxy tách biệt. Phải xác định chiến lược runtime cụ thể.
+**Do not conclude that every AOP mechanism has two instances P and T.** A subclass-based proxy may use the generated subclass instance itself to handle logic; a binary weaver may insert code directly into method bodies without needing a separate proxy. You must identify the specific runtime strategy.
 
-## 2. Cùng interface không đồng nghĩa cùng reference
+## 2. Same Interface Does Not Mean Same Reference
 
-Xét khai báo minh họa:
+Consider an illustrative declaration:
 
 ~~~java
 interface Service {
@@ -34,113 +34,113 @@ interface Service {
 }
 ~~~
 
-Một factory có thể tạo target Core và wrapper P đều implement Service:
+A factory can create target Core and wrapper P both implementing Service:
 
 ~~~text
 reference core: Service  --------> Core T
 reference observed: Service -----> Proxy P -----> Core T
 ~~~
 
-Khi caller thực hiện observed.compute(3), lời gọi đi qua handler. Nếu thực hiện core.compute(3), lời gọi đi trực tiếp tới target. Hai lần có thể trả cùng kết quả nhưng chỉ một lần kích hoạt interceptor của P.
+When the caller executes observed.compute(3), the call goes through the handler. If it executes core.compute(3), the call goes directly to the target. Both may return the same result, yet only one triggers P's interceptor.
 
-Type khai báo **Service** chỉ nói object tương thích API, không chứng minh object là Core, proxy hoặc bất cứ implementation cụ thể nào. Đây là nguyên nhân nên thiết kế API theo interface ổn định, còn test coverage AOP phải kiểm tra reference thực tế được cấp cho caller.
+The declared type **Service** only states that the object is API-compatible; it does not prove the object is Core, a proxy, or any specific implementation. That is why APIs should be designed around stable interfaces, while AOP coverage tests must verify the actual reference handed to the caller.
 
-## 3. Reference identity: toán tử ==
+## 3. Reference Identity: The `==` Operator
 
-Với object reference trong Java, **==** trả true khi hai reference chỉ cùng object (hoặc cả hai null), chứ không so dữ liệu nghiệp vụ.
+For object references in Java, **==** returns true when two references point to the same object (or both are null), rather than comparing business data.
 
-Trong wrapper model:
+In the wrapper model:
 
 ~~~text
 P == T    --> false
 P == P    --> true
 
-Tạo P1 và P2 là hai wrapper mới cùng delegate T:
+Create P1 and P2 as two new wrappers both delegating to T:
 P1 == P2  --> false
 P1 == T   --> false
 P2 == T   --> false
 ~~~
 
-Hai proxy cùng target có thể quan sát cùng business state và return value. Chúng vẫn là các object riêng nếu được tạo bằng hai lần cấp phát instance.
+Two proxies over the same target can observe the same business state and return values. They remain distinct objects if created by two separate instance allocations.
 
-**Logical identity** là câu hỏi khác. Một service có thể đại diện một chức năng; một entity có thể có ID cố định. Hai object biểu diễn cùng entity có thể cần được coi là tương đương theo domain contract, nhưng điều đó **không thay đổi kết quả ==**.
+**Logical identity** is a different question. A service may represent a capability; an entity may have a fixed ID. Two objects representing the same entity might need to be treated as equivalent under the domain contract, but that **does not change the result of `==`**.
 
-Một proxy được tạo lại sau đổi cấu hình sẽ có object identity mới dù target cũ vẫn tồn tại. Điều này ảnh hưởng cache keyed by reference, monitor synchronization, metrics gắn instance và lifecycle.
+A proxy recreated after a configuration change will have a new object identity even though the old target still exists. This affects reference-keyed caches, monitor synchronization, instance-attached metrics, and lifecycle.
 
-## 4. Equals không giống ==
+## 4. `equals` Is Not the Same as `==`
 
-**equals** của Object mặc định có identity semantics khi class không override, nhưng class nghiệp vụ có thể so sánh ID hoặc value fields. Proxy có thể chuyển equals vào InvocationHandler, rồi handler chủ động chọn policy.
+Object's default **equals** has identity semantics when a class does not override it, whereas a business class may compare IDs or value fields. A proxy can forward `equals` to its InvocationHandler, and the handler deliberately chooses a policy.
 
-| Câu hỏi | Cơ chế | Nhận xét |
+| Question | Mechanism | Note |
 |---|---|---|
-| P và T có cùng object? | P == T | False nếu wrapper/target riêng |
-| P coi T bằng nhau? | P.equals(T) | Tùy implementation |
-| T coi P bằng nhau? | T.equals(P) | Có thể khác nếu viết sai |
-| P và T có cùng class? | P.getClass() == T.getClass() | Thường false với JDK interface proxy |
-| P dùng interface Service? | P instanceof Service | Có thể true |
-| P là Core object? | P instanceof Core | False trong ví dụ JDK proxy |
+| Are P and T the same object? | P == T | False if wrapper/target are separate |
+| Does P consider T equal? | P.equals(T) | Depends on implementation |
+| Does T consider P equal? | T.equals(P) | May differ if written incorrectly |
+| Do P and T have the same class? | P.getClass() == T.getClass() | Usually false for JDK interface proxies |
+| Does P implement Service? | P instanceof Service | Can be true |
+| Is P a Core object? | P instanceof Core | False in the JDK proxy example |
 
-### 4.1. Hợp đồng equality
+### 4.1. The Equality Contract
 
-Java yêu cầu equals có các tính chất:
+Java requires `equals` to have these properties:
 
-- **Reflexive:** x.equals(x) là true.
-- **Symmetric:** x.equals(y) và y.equals(x) thống nhất.
-- **Transitive:** nếu x bằng y và y bằng z thì x bằng z.
-- **Consistent:** không đổi tùy tiện nếu dữ liệu so sánh không đổi.
-- **Non-null:** x.equals(null) false.
-- Nếu x.equals(y) thì x.hashCode() phải bằng y.hashCode().
+- **Reflexive:** x.equals(x) is true.
+- **Symmetric:** x.equals(y) and y.equals(x) agree.
+- **Transitive:** if x equals y and y equals z, then x equals z.
+- **Consistent:** does not change arbitrarily if compared data has not changed.
+- **Non-null:** x.equals(null) is false.
+- If x.equals(y), then x.hashCode() must equal y.hashCode().
 
-### 4.2. Nguy hiểm khi forward equals xuống target
+### 4.2. Danger of Forwarding `equals` Down to Target
 
-Một handler có thể viết theo ý tưởng:
+A handler might be written with the idea:
 
 ~~~text
 P.equals(X) := T.equals(X)
 ~~~
 
-Với T dùng identity equality mặc định:
+With T using default identity equality:
 
 ~~~text
 P.equals(T) = T.equals(T) = true
 T.equals(P) = false
 ~~~
 
-Điều này **phá tính đối xứng**. Vì vậy không được forward tất cả method, kể cả Object.equals, một cách máy móc.
+This **breaks symmetry**. Therefore, you must not mechanically forward all methods, including Object.equals.
 
-Các chiến lược hợp lý:
+Reasonable strategies:
 
-1. **Identity theo wrapper:** proxy chỉ bằng chính nó và hashCode identity-based.
-2. **Logical equality theo domain key:** cần bảo đảm mọi class tham gia cùng một contract đối xứng/bắc cầu.
-3. **Tách domain key:** dùng một ID/value object độc lập cho cache và nghiệp vụ, giữ identity của wrapper riêng.
+1. **Wrapper identity:** the proxy equals only itself, with identity-based hashCode.
+2. **Logical equality by domain key:** ensure all participating classes share a symmetric/transitive contract.
+3. **Separate domain key:** use an independent ID/value object for caching and business logic, keeping wrapper identity separate.
 
-Với nhiều service không có entity key, cách 1 thường dễ kiểm soát; khi cần logical identity, cách 3 thường rõ nghĩa hơn. Không có giải pháp phổ quát cho mọi domain.
+For many services lacking entity keys, option 1 is easiest to control; when logical identity is needed, option 3 is usually clearer. There is no universal solution for every domain.
 
-## 5. HashCode và IdentityHashMap
+## 5. `hashCode` and `IdentityHashMap`
 
-**P.hashCode()** có thể do InvocationHandler xử lý; nó không nhất thiết bằng **System.identityHashCode(P)**. Identity hash là một giá trị số từ quy tắc identity hashing, **không phải định danh duy nhất tuyệt đối** vì có thể trùng số.
+**P.hashCode()** may be handled by InvocationHandler; it does not necessarily equal **System.identityHashCode(P)**. Identity hash is a numeric value from identity hashing rules, **not an absolute unique identifier** because collisions can occur.
 
-**HashMap** và **HashSet** dựa trên equals/hashCode. **IdentityHashMap** phân biệt key bằng reference equality. Trong wrapper model, P và T là hai key khác nhau của IdentityHashMap, ngay cả khi một equality policy coi chúng bằng nhau.
+**HashMap** and **HashSet** rely on equals/hashCode. **IdentityHashMap** distinguishes keys by reference equality. In the wrapper model, P and T are two distinct keys in IdentityHashMap, even if an equality policy treats them as equal.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 map.put(P, "tracked")
 map.get(P) --> "tracked"
-map.get(T) --> có thể không thấy nếu equality khác nhau
+map.get(T) --> may miss if equality differs
 ~~~
 
-Nếu cache nên gộp nhiều proxy theo cùng entity/service logic, dùng một **key nghiệp vụ bất biến** và tài liệu hóa ý nghĩa, không dựa vào tên class hoặc identityHashCode của proxy.
+If a cache should group multiple proxies for the same logical entity/service, use an **immutable business key** and document its meaning, rather than relying on class names or proxy identityHashCode.
 
-### 5.1. ToString không đại diện identity
+### 5.1. `toString` Does Not Represent Identity
 
-Handler có thể trả **TrackedProxy** cho toString; hai proxy khác nhau có thể cùng trả tên này. Không dùng toString làm ID duy nhất, khóa cơ sở dữ liệu, correlation key hoặc bằng chứng P == T.
+A handler may return **TrackedProxy** for toString; two different proxies can return the same name. Do not use toString as a unique ID, database key, correlation key, or proof that P == T.
 
-## 6. Runtime class và type compatibility
+## 6. Runtime Class and Type Compatibility
 
-**JDK dynamic proxy** implement interface mà factory yêu cầu. Nó không trở thành instance của concrete target class chỉ vì nó delegate đến target.
+A **JDK dynamic proxy** implements the interfaces requested from the factory. It does not become an instance of the concrete target class merely because it delegates to the target.
 
-Một tình huống điển hình:
+A typical situation:
 
 ~~~text
                  Service interface
@@ -149,29 +149,29 @@ Một tình huống điển hình:
           implements           implements
 ~~~
 
-Hệ quả trong chương trình mẫu:
+Consequences in the sample program:
 
-- P instanceof Service là true.
-- T instanceof Service là true.
-- P instanceof Core là false.
-- P.getClass() == T.getClass() là false.
-- P == T là false.
+- P instanceof Service is true.
+- T instanceof Service is true.
+- P instanceof Core is false.
+- P.getClass() == T.getClass() is false.
+- P == T is false.
 
-Không nên cố cast JDK interface proxy thành Core để gọi method không nằm trong interface. Tương tự, không nên dùng tên generated proxy class làm nguồn sự thật về implementation; tên đó có thể thay đổi theo nền tảng và version.
+Do not attempt to cast a JDK interface proxy to Core to invoke methods not in the interface. Likewise, do not use the generated proxy class name as a source of truth about implementation; that name can vary across platforms and versions.
 
-### 6.1. Subclass proxy khác
+### 6.1. Subclass Proxies Differ
 
-Một class-based proxy có thể là subclass của concrete implementation, khiến **P instanceof Core** có thể true nếu engine/type cho phép. Nhưng instanceof vẫn không chứng minh **P == T**. Một số engine dùng proxy subclass làm receiver chính; một số giữ delegate target riêng.
+A class-based proxy can be a subclass of the concrete implementation, making **P instanceof Core** potentially true if the engine/type allows. Yet `instanceof` still does not prove **P == T**. Some engines use the subclass proxy as the main receiver; some keep a separate delegate target.
 
-### 6.2. Bytecode weaving khác proxy
+### 6.2. Bytecode Weaving Differs From Proxies
 
-Một bộ dệt bytecode có thể instrument trực tiếp **execution join point** của Core.method. Khi đó không cần P riêng để có advice. Nếu code tự gọi method nội bộ trong class đã weave, execution advice có thể vẫn chạy tùy engine/pointcut. Không áp giới hạn JDK proxy cho mọi AOP.
+A bytecode weaver can directly instrument the **execution join point** of Core.method. In that case, no separate P is needed for advice. If code calls an internal method inside the woven class, execution advice may still run depending on the engine/pointcut. Do not apply JDK proxy limitations to all AOP.
 
-## 7. Object methods và InvocationHandler
+## 7. Object Methods and `InvocationHandler`
 
-Một **InvocationHandler** của JDK dynamic proxy có thể nhận lời gọi của **equals, hashCode, toString**. Nó còn nhận method được gọi qua interface Service, bao gồm Object[] args runtime.
+A JDK dynamic proxy **InvocationHandler** can receive calls to **equals, hashCode, and toString**. It also receives methods invoked through the Service interface, including runtime Object[] args.
 
-Handler cần quyết định rõ:
+The handler must decide clearly:
 
 ~~~text
 if method == equals:
@@ -185,24 +185,24 @@ otherwise:
     invoke target method
 ~~~
 
-Đây là giả mã, không phải Java độc lập.
+This is pseudocode, not standalone Java.
 
-Một lời gọi proxy.toString() không nhất thiết đi qua code Object.toString mặc định; handler có thể trả một chuỗi tùy chỉnh. Một lời gọi proxy.equals(target) không được giả định delegate chính xác tới target.equals(target).
+A call to proxy.toString() does not necessarily go through default Object.toString code; the handler can return a custom string. A call to proxy.equals(target) must not be assumed to delegate directly to target.equals(target).
 
-Các method của Object như getClass, wait và notify có ngữ nghĩa nền tảng riêng; không đồng nhất toàn bộ Object methods với các method được JDK dynamic proxy chuyển tới handler.
+Object methods such as getClass, wait, and notify have their own platform semantics; do not equate all Object methods with the methods forwarded to the handler by a JDK dynamic proxy.
 
-## 8. Ví dụ Java 17 chạy được: P và T có identity khác nhau
+## 8. Runnable Java 17 Example: P and T Have Different Identities
 
-Chương trình sau sử dụng **JDK dynamic proxy** để quan sát trực tiếp:
+The following program uses **JDK dynamic proxy** to directly observe:
 
-- P và T khác reference/class.
-- P implement Service nhưng không phải Core.
-- P xử lý equals/hashCode/toString theo identity policy.
-- Target trả **this**, có thể lộ reference T.
-- Self-invocation của T không quay lại handler P.
-- Số lượt interception khác số lần body target chạy.
+- P and T have different references/classes.
+- P implements Service but is not Core.
+- P handles equals/hashCode/toString according to an identity policy.
+- Target returns **this**, which can leak reference T.
+- T's self-invocation does not return to handler P.
+- Interception count differs from target body execution count.
 
-Tạo file **ProxyIdentityDemo.java**:
+Create **`ProxyIdentityDemo.java`**:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -303,14 +303,14 @@ public class ProxyIdentityDemo {
 }
 ~~~
 
-Biên dịch và chạy trên Java 17:
+Compile and run on Java 17:
 
 ~~~bash
 javac --release 17 ProxyIdentityDemo.java
 java ProxyIdentityDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 proxy == target: false
@@ -349,59 +349,59 @@ core internals=4
 intercepted calls=5
 ~~~
 
-### 8.1. P == T false nhưng cùng Service
+### 8.1. P == T Is False Yet Both Share Service
 
-**observed** là một object dynamic proxy; **core** là instance Core. Chúng cùng implement Service nên caller có thể gọi run/internal/self qua interface. Nhưng JVM nhận diện chúng là hai object và hai runtime classes khác nhau.
+**observed** is a dynamic proxy object; **core** is a Core instance. Both implement Service, so callers can invoke run/internal/self through the interface. Yet the JVM recognizes them as two distinct objects and two distinct runtime classes.
 
-### 8.2. Equality của proxy được quy định trong handler
+### 8.2. Proxy Equality Is Defined in the Handler
 
-Handler chủ động định nghĩa P.equals(P) là true, P.equals(T) là false và P.hashCode() dùng identityHashCode(P). Core không override equals nên T.equals(P) là false. Đây là một policy **của demo**, không phải đáp án bất biến cho mọi proxy.
+The handler deliberately defines P.equals(P) as true, P.equals(T) as false, and P.hashCode() using identityHashCode(P). Core does not override equals, so T.equals(P) is false. This is a **demo policy**, not an invariant answer for all proxies.
 
-### 8.3. Return-this làm lộ target
+### 8.3. Returning `this` Exposes the Target
 
-Core.self trả reference **this của Core**, không phải P. Handler chuyển kết quả nguyên trạng. Vì vậy:
+Core.self returns **Core's `this`** reference, not P. The handler passes the result through untouched. Therefore:
 
 ~~~text
 observed.self() -> handler -> core.self() -> Core T
 ~~~
 
-Sau đó observed.self().run(4) gọi trực tiếp trên T nên có **advice: self**, nhưng không có **advice: run** ở lần gọi ấy.
+Subsequently, observed.self().run(4) calls directly on T, so **advice: self** appears, but **advice: run** does not appear for that call.
 
-Một số engine có thể chọn trả proxy khi target method trả this, tùy contract và khả năng của engine; điều đó **không được mặc định**.
+Some engines may choose to return the proxy when a target method returns `this`, depending on the engine's contract and capabilities; this **must not be assumed**.
 
-### 8.4. Self-invocation bỏ qua JDK proxy
+### 8.4. Self-Invocation Bypasses JDK Proxy
 
-Core.run tự gọi internal() trên chính Core. Handler không nhận được lời gọi internal từ nội bộ ấy. Nhưng observed.internal() do caller phát qua proxy được handler quan sát.
+Core.run calls internal() on Core itself. The handler does not receive that internal call. However, observed.internal() invoked by the caller through the proxy is observed by the handler.
 
-Do đó:
+Consequently:
 
-- **core runs=3**: body run chạy 3 lần.
-- **core internals=4**: ba self-calls từ run và một call qua proxy.
-- **intercepted calls=5**: ba lần self, một run, một internal đi qua proxy.
+- **core runs=3**: the `run` body ran 3 times.
+- **core internals=4**: three self-calls from `run` and one call through the proxy.
+- **intercepted calls=5**: three `self` calls, one `run`, one `internal` through the proxy.
 
-**Advice invocation count không bằng method execution count** trong mô hình này.
+**Advice invocation count does not equal method execution count** in this model.
 
-### 8.5. Exception propagation
+### 8.5. Exception Propagation
 
-Method.invoke có thể bao exception target ném vào InvocationTargetException. Handler unwrap cause để lan truyền lỗi nghiệp vụ phù hợp, tránh làm biến đổi exception contract chỉ vì có interceptor.
+Method.invoke can wrap target-thrown exceptions in InvocationTargetException. The handler unwraps the cause to propagate the business error properly, avoiding altering the exception contract merely due to an interceptor.
 
-## 9. Target reference có thể thoát ra khỏi proxy bằng đường nào?
+## 9. How Can a Target Reference Escape the Proxy?
 
-Không chỉ có self():
+Not only via `self()`:
 
-1. Factory cấp cả target T và proxy P cho hai thành phần khác nhau.
-2. Target method trả this, handler trả nguyên object T.
-3. Target đăng ký this vào registry, listener hoặc event bus.
-4. Callback/lambda/method reference giữ receiver T từ trước khi tạo P.
-5. Một component tự tạo Core bằng new, không qua factory cấp proxy.
-6. Một API công bố target object qua reflection/introspection khi code có quyền.
-7. Một caller giữ reference T từ lúc lắp ghép hệ thống, dù caller khác nhận P.
+1. A factory supplies both target T and proxy P to two different components.
+2. A target method returns `this`, and the handler returns the raw T object.
+3. The target registers `this` into a registry, listener, or event bus.
+4. A callback/lambda/method reference captures receiver T before P is created.
+5. A component instantiates Core directly with `new`, bypassing the proxy-providing factory.
+6. An API exposes the target object via reflection/introspection when code has permission.
+7. A caller kept reference T during system wiring, even though another caller received P.
 
-Mỗi trường hợp có thể làm bypass những concern chỉ được gắn vào P. Nếu AOP thực hiện chính sách bảo mật hay kiểm toán bắt buộc, cần kiểm soát tất cả đường có thể gọi T, hoặc sử dụng cơ chế có độ bao phủ phù hợp và đã được kiểm chứng.
+Each case can bypass concerns attached only to P. If AOP enforces mandatory security or auditing policies, you must control every path that can invoke T, or use a mechanism with appropriate, verified coverage.
 
-### 9.1. Fluent API
+### 9.1. Fluent APIs
 
-Một method builder thường trả this:
+A builder method often returns `this`:
 
 ~~~java
 Service configure(int level) {
@@ -410,30 +410,30 @@ Service configure(int level) {
 }
 ~~~
 
-Đây là đoạn minh họa chưa đầy đủ. Nếu P delegate configure đến T và trả nguyên reference T, chuỗi:
+This is an incomplete illustrative snippet. If P delegates `configure` to T and returns the raw reference T, the chain:
 
 ~~~text
 P.configure(3).execute()
 ~~~
 
-có thể chỉ intercept configure, còn execute chạy trực tiếp trên T. Một số proxy engine có chính sách xử lý return-this riêng; cần test rõ thay vì suy đoán.
+may intercept only `configure`, while `execute` runs directly on T. Some proxy engines have specific policies for `return this`; test explicitly rather than guessing.
 
-### 9.2. Callback và method reference
+### 9.2. Callbacks and Method References
 
-Nếu callback đóng trên T, invocation xảy ra trong tương lai vẫn có thể đi thẳng T, không qua P. Muốn advice chạy phải tổ chức callback giữ proxy thích hợp hoặc instrument execution tại điểm mà engine hỗ trợ.
+If a callback closes over T, future invocations may still go straight to T without passing through P. For advice to run, callbacks must be structured to hold the appropriate proxy, or execution must be instrumented at points the engine supports.
 
-## 10. This/target trong pointcut không mặc định là P/T
+## 10. `this`/`target` in Pointcuts Are Not Automatically P/T
 
-Một ngôn ngữ AOP có thể có pointcut designators **this** và **target**. Nhưng ý nghĩa của chúng gắn với **join point kind**, không phải tên biến trong InvocationHandler.
+An AOP language may have **this** and **target** pointcut designators. However, their meanings are tied to the **join point kind**, not variable names inside InvocationHandler.
 
-Trong một mô hình như AspectJ:
+In a model such as AspectJ:
 
-- Ở method-call join point, **this** thường là object đang thực thi mã phía caller; **target** là receiver được gọi nếu có.
-- Ở method-execution join point của instance method, **this** và **target** thường là object đang thực thi method.
-- Trong static context, một số điểm không có instance this/target.
+- At a method-call join point, **this** is usually the object executing caller-side code; **target** is the receiver being called, if any.
+- At a method-execution join point of an instance method, **this** and **target** are usually the object executing the method.
+- In a static context, some points have no instance `this`/`target`.
 
 ~~~text
-Caller C gọi object T.work()
+Caller C calls object T.work()
 
 Call join point:
     this ≈ C, target ≈ T
@@ -442,19 +442,19 @@ Execution join point:
     this ≈ T, target ≈ T
 ~~~
 
-Sơ đồ này là mô tả khái niệm trong mô hình có call/execution join points, không phải ngữ nghĩa chung của mọi công cụ AOP.
+This diagram is a conceptual description in a model with call/execution join points, not the universal semantics of every AOP tool.
 
-Với JDK dynamic proxy, biến **proxy** của InvocationHandler là object P mà JDK chuyển cho handler, còn biến **target** thường là reference T mà handler giữ. **Đừng ánh xạ hai biến ấy sang designators this/target của mọi pointcut language**.
+With a JDK dynamic proxy, InvocationHandler's **proxy** parameter is object P passed to the handler by the JDK, while the **target** variable is usually reference T held by the handler. **Do not map those two variables to the `this`/`target` designators of every pointcut language**.
 
-### 10.1. Per-this và per-target
+### 10.1. Per-This and Per-Target
 
-Một số mô hình AOP có cách tạo aspect instance theo this hoặc target tại join point. Ví dụ ở call join point, **per-this** có thể phân biệt các caller C1/C2, còn **per-target** có thể gắn state với T.
+Some AOP models support instantiating aspects per `this` or per `target` at join points. For instance, at a call join point, **per-this** might distinguish callers C1/C2, while **per-target** attaches state to T.
 
-Nếu có nhiều wrapper P1/P2 cùng delegate T, cần quyết định rõ state/metrics thuộc về wrapper, target, caller hay logical entity; không suy ra một mapping từ tên per-this/per-target.
+If multiple wrappers P1/P2 delegate to T, you must clearly decide whether state/metrics belong to the wrapper, target, caller, or logical entity; do not deduce a mapping solely from the names `per-this`/`per-target`.
 
-## 11. Proxy identity và synchronized
+## 11. Proxy Identity and `synchronized`
 
-Java sử dụng **monitor của object receiver** với synchronized:
+Java uses the **receiver object's monitor** with `synchronized`:
 
 ~~~java
 synchronized (proxy) {
@@ -466,220 +466,220 @@ synchronized (target) {
 }
 ~~~
 
-Đoạn minh họa cần biến proxy/target được định nghĩa. Nếu P và T là hai object, **hai monitor khác nhau**, kể cả khi P.equals(T) được tùy chỉnh để true.
+The illustrative snippet requires `proxy` and `target` variables to be defined. If P and T are two objects, **they are two different monitors**, even when P.equals(T) is customized to return true.
 
-Một caller giữ monitor P không tự bảo vệ biến mutable trong T khỏi code khác synchronized(T). Chọn một lock ổn định được mọi đường dùng chung, hoặc đặt synchronization tại nơi thực sự sở hữu invariant.
+A caller holding P's monitor does not automatically protect mutable fields in T from other code doing `synchronized(T)`. Choose a single stable lock shared across all paths, or place synchronization where the invariant is actually owned.
 
-Các thao tác Object.wait/notify cũng gắn với monitor của object, không theo equals. Không thể đợi trên P và thông báo trên T mà coi là cùng monitor.
+Object.wait/notify operations are also tied to an object's monitor, not `equals`. You cannot wait on P and notify on T while treating them as the same monitor.
 
-### 11.1. Concurrency và interceptor state
+### 11.1. Concurrency and Interceptor State
 
-P có thể giữ counters, cache hoặc một handler mutable. Nếu nhiều thread gọi qua P, handler phải được thiết kế thread-safe theo contract. Một target T được nhiều proxy P1/P2 delegate vẫn có thể có race trên business fields nếu T không thread-safe.
+P may hold counters, caches, or a mutable handler. If multiple threads call through P, the handler must be designed to be thread-safe per contract. A target T delegated to by multiple proxies P1/P2 can still have races on business fields if T is not thread-safe.
 
-Proxy không tự đồng bộ mọi method chỉ nhờ tồn tại.
+A proxy does not automatically synchronize every method merely by existing.
 
-## 12. State, lifetime và garbage collection
+## 12. State, Lifetime, and Garbage Collection
 
-Một wrapper thường tạo object graph:
+A wrapper usually creates an object graph:
 
 ~~~text
 Caller -> Proxy P -> Handler H -> Target T
 ~~~
 
-Nếu Caller giữ P và H giữ T bằng strong reference, T có thể còn reachable. Nhưng T cũng có thể sống nhờ một reference khác sau khi P không còn được sử dụng.
+If Caller holds P and H holds T via a strong reference, T remains reachable. Yet T can also stay alive via another reference after P is no longer used.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Proxy được tạo mỗi request hay tái sử dụng?
-- Target có state theo request, session hay application?
-- Nhiều proxy có cùng target không?
-- Handler có giữ target mạnh, hay lấy từ provider khác?
-- Một callback giữ reference P cũ hay T cũ?
-- Cache dùng P identity làm key hay dùng stable business key?
-- Có classloader/cache nào giữ generated proxy class lâu hơn dự kiến không?
+- Is the proxy created per request or reused?
+- Does the target hold per-request, session, or application state?
+- Do multiple proxies share the same target?
+- Does the handler hold a strong reference to the target, or retrieve it from another provider?
+- Does a callback keep an old P reference or old T reference?
+- Does a cache use P's identity as a key or a stable business key?
+- Does any classloader/cache retain generated proxy classes longer than expected?
 
-Một WeakHashMap keyed by P không tự có cùng lifecycle với T; value có thể gián tiếp giữ key hoặc handler có reference mạnh khác. Hãy phân tích reachability/object graph thay vì đoán qua tên proxy.
+A WeakHashMap keyed by P does not automatically share T's lifecycle; values can indirectly retain keys or handlers can hold other strong references. Analyze object-graph reachability rather than guessing from the proxy's name.
 
-## 13. Nhiều lớp proxy có thể làm identity và số lượt advice phức tạp hơn
+## 13. Multiple Proxy Layers Complicate Identity and Advice Counts
 
 ~~~text
 Caller -> P2 (tracing) -> P1 (authorization) -> T (business)
 ~~~
 
-Ở wrapper model, P2, P1 và T đều có thể là ba object reference riêng. Caller dùng P2 sẽ qua tracing và authorization; caller có P1 thì thiếu tracing của P2; caller giữ T sẽ bỏ qua cả hai interceptor.
+In the wrapper model, P2, P1, and T can all be three distinct object references. A caller using P2 goes through tracing and authorization; a caller holding P1 lacks P2's tracing; a caller holding T skips both interceptors.
 
-Nếu P2 short-circuit, P1/T có thể không chạy. Nếu P2 retry, P1/T có thể chạy nhiều lần cho một caller invocation. Vì vậy phải phân biệt:
+If P2 short-circuits, P1/T may not run. If P2 retries, P1/T may run multiple times for a single caller invocation. Thus you must distinguish:
 
-- Số lượt vào proxy ngoài.
-- Số lượt vào proxy trong.
-- Số lần target thực thi.
-- Số self-calls không đi qua proxy.
-- Số result/exception đã quan sát.
+- Entries into the outer proxy.
+- Entries into the inner proxy.
+- Target executions.
+- Self-calls not going through the proxy.
+- Observed results/exceptions.
 
-Không được cộng mọi counter rồi gọi là số request.
+Do not sum all counters together and call that the request count.
 
-### 13.1. Equality qua nhiều proxy
+### 13.1. Equality Across Multiple Proxies
 
-Nếu P2 forward equals về P1, còn P1 forward về T, có thể phát sinh sự khác biệt giữa P2.equals(T), T.equals(P2) và hashCode. Nên giữ một policy nhất quán và dùng domain key riêng cho các yêu cầu so sánh business identity.
+If P2 forwards `equals` to P1, and P1 forwards to T, discrepancies can arise between P2.equals(T), T.equals(P2), and hashCode. Maintain a consistent policy and use a separate domain key for business-identity comparisons.
 
-## 14. Cache, reflection và serialization
+## 14. Caching, Reflection, and Serialization
 
-### 14.1. Cache keyed by object
+### 14.1. Object-Keyed Caches
 
-Một HashMap keyed by proxy có thể miss khi tra bằng target; một IdentityHashMap chắc chắn phân biệt P/T ở mô hình wrapper riêng. Nếu ý nghĩa là cùng một entity, dùng immutable entity ID.
+A HashMap keyed by proxy may miss when queried with the target; an IdentityHashMap definitely separates P and T in the separate-wrapper model. If the intent is the same entity, use an immutable entity ID.
 
 ### 14.2. Reflection
 
-Một annotation resolver đọc P.getClass() có thể nhận generated proxy class thay vì Core. JDK proxy InvocationHandler có thể nhận Method từ interface, còn annotation lại đặt trên implementation method. Nguồn metadata cần được xác định đúng: interface contract, implementation hoặc join point description.
+An annotation resolver reading P.getClass() may receive the generated proxy class instead of Core. A JDK proxy InvocationHandler may receive the `Method` from the interface, while the annotation sits on the implementation method. The metadata source must be identified accurately: interface contract, implementation, or join point description.
 
 ### 14.3. Serialization
 
-Serialize/deserialize một proxy không có nghĩa giữ nguyên reference identity. Khả năng serialize còn phụ thuộc handler/target và contract công nghệ; kết quả thường là object mới nếu serialization được hỗ trợ. Test equality, state, cache và wiring sau deserialize thay vì mong P == P cũ.
+Serializing/deserializing a proxy does not mean preserving reference identity. Serializability also depends on the handler/target and technology contract; the result is typically a new object if serialization is supported. Test equality, state, caches, and wiring after deserialization rather than expecting P == old P.
 
-### 14.4. Classloader
+### 14.4. Classloaders
 
-Java class identity liên quan binary name và defining ClassLoader. Hai interface/class cùng tên nhưng từ loader khác có thể không tương thích kiểu. Proxy factory phải dùng loader có thể thấy những interface được yêu cầu, còn binding/matching phải chú ý classloader context.
+Java class identity involves binary name and defining ClassLoader. Two interfaces/classes with the same name from different loaders may be type-incompatible. A proxy factory must use a loader that can see the requested interfaces, while binding/matching must respect classloader context.
 
-## 15. Ứng dụng vào các concern AOP
+## 15. Applying This to AOP Concerns
 
-| Concern | Câu hỏi identity/coverage phải hỏi |
+| Concern | Identity/coverage question to ask |
 |---|---|
-| Tracing | Lời gọi nào không qua proxy làm mất event? |
-| Metrics | Counter đo proxy invocation hay target execution? |
-| Authorization | Target reference thoát ra làm bypass policy không? |
-| Cache | Cache theo wrapper identity hay theo business key? |
-| Retry | Một caller call làm target chạy mấy lần? |
-| Logging | toString/getClass của P có làm hiểu sai implementation không? |
-| Audit | Có đường gọi nội bộ/direct thiếu sự kiện bắt buộc không? |
-| Concurrency | Lock trên P hay T, hai đường có chung monitor không? |
-| Lifecycle | P được tạo mới có giữ T cũ hoặc handler cũ không? |
+| Tracing | Which calls skip the proxy and lose events? |
+| Metrics | Do counters measure proxy invocations or target executions? |
+| Authorization | Can an escaped target reference bypass the policy? |
+| Cache | Is caching keyed by wrapper identity or business key? |
+| Retry | How many times does one caller call execute the target? |
+| Logging | Does P's `toString`/`getClass` mislead about the implementation? |
+| Audit | Are there internal/direct paths missing mandatory events? |
+| Concurrency | Locked on P or T; do both paths share the same monitor? |
+| Lifecycle | Does a newly created P retain an old T or old handler? |
 
-Đối với một concern bắt buộc, xác nhận coverage trên những đường thực tế quan trọng hơn việc code advice chạy trong một test happy path.
+For a mandatory concern, verifying coverage across real call paths matters more than advice code running in a single happy-path test.
 
-## 16. Quy trình kiểm chứng một proxy AOP
+## 16. Verification Procedure for an AOP Proxy
 
-1. **Xác định strategy**: JDK interface proxy, decorator, subclass proxy hay bytecode weaving.
-2. **Vẽ object graph**: ai giữ P, ai giữ T, handler delegate đến đâu.
-3. **Kiểm tra reference identity**: P == T ở mô hình cụ thể.
-4. **Kiểm tra runtime type**: instanceof interface/class, getClass.
-5. **Kiểm tra equality/hashCode**: reflexive/symmetric/transitive, hash consistency.
-6. **Kiểm tra direct vs proxied calls**: đúng số lượt interceptor và target.
-7. **Kiểm tra self-invocation và return this**: reference nào được trả và chain có bypass không.
-8. **Kiểm tra callbacks và multiple proxies**: caller có được cấp đúng boundary không.
-9. **Kiểm tra concurrency**: lock nào bảo vệ state nào.
-10. **Kiểm tra exception**: reflection wrapper và advice failures.
-11. **Kiểm tra lifecycle/cache**: thay proxy, thay target, serializing nếu liên quan.
-12. **Tạo integration tests** cho positive và negative join point coverage.
+1. **Identify the strategy**: JDK interface proxy, decorator, subclass proxy, or bytecode weaving.
+2. **Draw the object graph**: who holds P, who holds T, where the handler delegates.
+3. **Check reference identity**: P == T in the specific model.
+4. **Check runtime type**: `instanceof` interface/class, `getClass`.
+5. **Check equality/hashCode**: reflexive/symmetric/transitive, hash consistency.
+6. **Check direct vs. proxied calls**: exact interceptor and target counts.
+7. **Check self-invocation and `return this`**: which reference is returned and whether chaining bypasses.
+8. **Check callbacks and multiple proxies**: whether callers receive the right boundary.
+9. **Check concurrency**: which lock protects which state.
+10. **Check exceptions**: reflection wrappers and advice failures.
+11. **Check lifecycle/cache**: replacing proxy, replacing target, serialization if applicable.
+12. **Write integration tests** for positive and negative join point coverage.
 
-Để tránh hỏng equality, có thể viết riêng test dùng HashMap, IdentityHashMap, hai proxy bao cùng target và trường hợp proxy/target ở cả hai vế của equals.
+To avoid breaking equality, write dedicated tests using HashMap, IdentityHashMap, two proxies wrapping the same target, and proxy/target on both sides of `equals`.
 
-## 17. Ma trận test gợi ý
+## 17. Suggested Test Matrix
 
-| Kịch bản | Kỳ vọng cần xác minh |
+| Scenario | Expectation to verify |
 |---|---|
-| P và T là wrapper riêng | P == T false |
-| Hai proxy cùng target | P1 == P2 false nếu tạo hai object |
-| JDK proxy | P instanceof interface true |
-| JDK interface proxy vs Core | P instanceof Core false |
-| Equals/hashCode | Tuân theo hợp đồng Java và policy đã chọn |
-| ToString | Không coi text là identity |
-| Return this | Có trả T thô hay được map về P? |
-| Fluent chain | Bước tiếp theo còn đi qua handler không? |
-| Target self-call | Handler có bị bypass không? |
-| Direct target call | Có làm thiếu policy bắt buộc không? |
-| Multiple proxy layers | Số và thứ tự advice đúng |
-| Exception target | Handler có unwrap/lan truyền phù hợp? |
-| synchronized(P)/synchronized(T) | Không nhầm hai monitor |
-| Cache/Map keyed by P | Có tìm bằng T được theo policy không? |
-| Recreate proxy | Reference identity và cache key thay đổi thế nào? |
-| Reflection annotation | Đang đọc interface hay implementation? |
-| Classloader khác | Generated proxy type có tương thích không? |
+| P and T as separate wrappers | P == T is false |
+| Two proxies over same target | P1 == P2 is false if two objects created |
+| JDK proxy | P instanceof interface is true |
+| JDK interface proxy vs Core | P instanceof Core is false |
+| Equals/hashCode | Follows Java contract and chosen policy |
+| ToString | Do not treat text as identity |
+| Return this | Returns raw T or mapped back to P? |
+| Fluent chain | Does the next step still go through the handler? |
+| Target self-call | Is the handler bypassed? |
+| Direct target call | Does it miss a mandatory policy? |
+| Multiple proxy layers | Correct advice counts and ordering |
+| Target exception | Does handler unwrap/propagate appropriately? |
+| synchronized(P)/synchronized(T) | Do not confuse the two monitors |
+| Cache/Map keyed by P | Can it be looked up by T according to policy? |
+| Recreate proxy | How do reference identity and cache keys change? |
+| Reflection annotation | Reading interface or implementation? |
+| Different classloader | Is the generated proxy type compatible? |
 
-## 18. Những lỗi phổ biến
+## 18. Common Mistakes
 
-**Lỗi 1:** Coi proxy và target là một object vì cùng interface.
+**Mistake 1:** Treating proxy and target as one object because they share an interface.
 
-**Lỗi 2:** Coi proxy là bản sao đầy đủ của target, trong khi nó có thể chỉ delegate.
+**Mistake 2:** Treating the proxy as a full clone of the target when it may only delegate.
 
-**Lỗi 3:** Coi equals luôn tương đương toán tử == hoặc ngược lại.
+**Mistake 3:** Treating `equals` as always equivalent to `==` or vice versa.
 
-**Lỗi 4:** Forward equals một chiều làm sai symmetry.
+**Mistake 4:** Forwarding `equals` one-way, breaking symmetry.
 
-**Lỗi 5:** Coi identityHashCode là ID duy nhất.
+**Mistake 5:** Treating `identityHashCode` as a unique ID.
 
-**Lỗi 6:** Cast JDK interface proxy thành implementation class.
+**Mistake 6:** Casting a JDK interface proxy to an implementation class.
 
-**Lỗi 7:** Dùng proxy.getClass để tra annotation chỉ có trên target class.
+**Mistake 7:** Using `proxy.getClass` to look up annotations present only on the target class.
 
-**Lỗi 8:** Target trả this gây target leak, làm các call sau bỏ qua advice.
+**Mistake 8:** Target returning `this` causing target leakage, making subsequent calls bypass advice.
 
-**Lỗi 9:** Coi target self-invocation là proxy invocation.
+**Mistake 9:** Treating target self-invocation as a proxy invocation.
 
-**Lỗi 10:** synchronized trên P rồi giả định bảo vệ T.
+**Mistake 10:** Synchronizing on P and assuming it protects T.
 
-**Lỗi 11:** Coi perthis/pertarget là tên khác của proxy/target bất kể join point.
+**Mistake 11:** Treating `perthis`/`pertarget` as other names for proxy/target regardless of join point.
 
-**Lỗi 12:** Dùng proxy reference làm domain ID cho cache.
+**Mistake 12:** Using proxy reference as a domain ID for caching.
 
-**Lỗi 13:** Nhiều proxy cùng delegate T nhưng counters được coi là một.
+**Mistake 13:** Multiple proxies delegating to T while counters are assumed unified.
 
-**Lỗi 14:** Tưởng mọi class-based proxy có hai object riêng.
+**Mistake 14:** Assuming every class-based proxy has two separate objects.
 
-**Lỗi 15:** Chỉ test return value mà không test số advice invocations.
+**Mistake 15:** Testing only return values without testing advice invocation counts.
 
-**Lỗi 16:** Cho target thô thoát ra ngoài khi cần interceptor bắt buộc.
+**Mistake 16:** Letting raw targets escape when mandatory interceptors are required.
 
-## 19. Câu hỏi ôn tập và đáp án
+## 19. Review Questions and Answers
 
-**Câu 1.** Hai biến đều có compile-time type Service. Chúng chắc chắn == nhau?
+**Q1.** Two variables both have compile-time type Service. Are they guaranteed to be `==`?
 
-**Đáp:** Không; chúng có thể giữ P và T khác nhau.
+**A:** No; they can hold different P and T.
 
-**Câu 2.** P != T nhưng cả hai trả cùng kết quả getBalance. Mâu thuẫn không?
+**Q2.** P != T yet both return the same `getBalance` result. Is that contradictory?
 
-**Đáp:** Không; P có thể delegate trực tiếp tới T.
+**A:** No; P may delegate directly to T.
 
-**Câu 3.** P.equals(T) true, T.equals(P) false có lỗi gì?
+**Q3.** P.equals(T) is true, T.equals(P) is false — what is wrong?
 
-**Đáp:** Vi phạm tính đối xứng của equals.
+**A:** Violates the symmetry of `equals`.
 
-**Câu 4.** IdentityHashMap có gộp P và T khi equals trả true không?
+**Q4.** Does IdentityHashMap merge P and T when `equals` returns true?
 
-**Đáp:** Không; nó dùng reference identity.
+**A:** No; it uses reference identity.
 
-**Câu 5.** Vì sao observed.self().run(4) trong demo không có advice: run?
+**Q5.** Why does `observed.self().run(4)` in the demo have no `advice: run`?
 
-**Đáp:** Self trả target T nên run được gọi trực tiếp trên T.
+**A:** `self` returns target T, so `run` is invoked directly on T.
 
-**Câu 6.** Vì sao Core.run tự gọi internal mà handler không nhận thêm event?
+**Q6.** Why doesn't the handler receive another event when Core.run calls `internal`?
 
-**Đáp:** Self-invocation trên T không đi qua reference proxy P.
+**A:** Self-invocation on T does not pass through proxy reference P.
 
-**Câu 7.** P instanceof Service true thì P instanceof Core chắc true không?
+**Q7.** If P instanceof Service is true, must P instanceof Core be true?
 
-**Đáp:** Không; JDK dynamic proxy không là Core instance.
+**A:** No; a JDK dynamic proxy is not a Core instance.
 
-**Câu 8.** synchronized(P) và synchronized(T) có cùng monitor nếu P.equals(T) true không?
+**Q8.** Do `synchronized(P)` and `synchronized(T)` share the same monitor if P.equals(T) is true?
 
-**Đáp:** Không; monitor dựa vào reference identity.
+**A:** No; monitors depend on reference identity.
 
-**Câu 9.** Pointcut this() ở method-call join point luôn chỉ P?
+**Q9.** Does pointcut `this()` at a method-call join point always denote P?
 
-**Đáp:** Không; có thể chỉ caller object theo semantics của ngôn ngữ AOP.
+**A:** No; it may denote the caller object per the AOP language's semantics.
 
-**Câu 10.** Một subclass proxy instanceof Core true chứng minh nó cùng reference với T không?
+**Q10.** Does a subclass proxy with `instanceof Core` true prove it has the same reference as T?
 
-**Đáp:** Không; quan hệ type khác object identity.
+**A:** No; type relationship differs from object identity.
 
-**Câu 11.** Nhiều proxy cùng T muốn cache chung theo entity ID nên dùng gì?
+**Q11.** What should multiple proxies over T use for a shared cache by entity ID?
 
-**Đáp:** Domain key ổn định, không mặc định dùng proxy reference.
+**A:** A stable domain key, not proxy references by default.
 
-**Câu 12.** Có thể dùng proxy kiểm tra quyền bắt buộc mà vẫn cho caller giữ T gốc không?
+**Q12.** Can a proxy enforce mandatory permission checks while still letting callers hold the raw T?
 
-**Đáp:** Rất rủi ro; đường gọi T có thể bypass kiểm tra. Cần thiết kế boundary và coverage phù hợp.
+**A:** Very risky; call paths to T can bypass checks. Appropriate boundaries and coverage design are needed.
 
-## 20. Sơ đồ ghi nhớ
+## 20. Summary Diagram
 
 ~~~text
                     Caller
@@ -688,37 +688,37 @@ Java class identity liên quan binary name và defining ClassLoader. Hai interfa
                        |
                        v
                    Proxy P
-               identity của P
-               class của P
-               equals/hashCode của P
+               P's identity
+               P's class
+               P's equals/hashCode
                        |
                        v
                  Interceptor
                        |
                        v
                    Target T
-               identity của T
-               class của T
-               business state của T
+               T's identity
+               T's class
+               T's business state
                        |
                        v
                   Method body
                        |
                        +-- return value
                        +-- throw exception
-                       +-- return this (có thể trả T thô)
+                       +-- return this (may return raw T)
                                    |
                                    v
-                           Caller có thể bypass P
+                           Caller may bypass P
 ~~~
 
-**Kết luận:** với proxy wrapper và target riêng, **P != T theo reference identity**, dù cả hai có thể cùng Service interface, logic nghiệp vụ và dữ liệu. Equality không tự được hợp nhất; runtime class/monitor/lifecycle có thể khác nhau; return-this, direct reference và self-invocation có thể bypass proxy. Khi dùng AOP, hãy xác nhận **đúng object đang nhận lời gọi, đúng loại join point, đúng equality contract và đúng giới hạn của cơ chế interception**.
+**Conclusion:** with a wrapper proxy and a separate target, **P != T by reference identity**, even though both can share the Service interface, business logic, and data. Equality is not automatically unified; runtime class, monitors, and lifecycle can differ; `return this`, direct references, and self-invocation can bypass the proxy. When using AOP, verify **the exact object receiving the call, the join point kind, the equality contract, and the limits of the interception mechanism**.
 
-## Tài liệu đối chiếu
+## References
 
-- [Java SE 17 — Proxy](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Proxy.html): JDK dynamic proxy và Object methods.
-- [Java SE 17 — InvocationHandler](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/InvocationHandler.html): tham số proxy/Method/args và exception contract.
-- [Java SE 17 — Object](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Object.html): equals, hashCode, getClass và monitor.
-- [Java SE 17 — IdentityHashMap](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/IdentityHashMap.html): equality theo reference.
-- [Java Language Specification, Java SE 17 — Expressions](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html): reference comparison và dynamic method dispatch.
-- [AspectJ Programming Guide](https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html): this/target join point semantics và mô hình aspect instantiation.
+- [Java SE 17 — Proxy](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Proxy.html): JDK dynamic proxies and Object methods.
+- [Java SE 17 — InvocationHandler](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/InvocationHandler.html): proxy/Method/args parameters and exception contract.
+- [Java SE 17 — Object](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Object.html): equals, hashCode, getClass, and monitors.
+- [Java SE 17 — IdentityHashMap](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/IdentityHashMap.html): reference-based equality.
+- [Java Language Specification, Java SE 17 — Expressions](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html): reference comparison and dynamic method dispatch.
+- [AspectJ Programming Guide](https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html): this/target join point semantics and aspect instantiation models.

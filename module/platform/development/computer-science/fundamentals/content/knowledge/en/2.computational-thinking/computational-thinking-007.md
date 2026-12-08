@@ -1,190 +1,190 @@
-# Thiết kế quy trình có thể mô tả, thực hiện và kiểm chứng
+# Designing Processes That Are Describable, Executable, and Verifiable
 
-Khi giải quyết một vấn đề, câu trả lời “làm lần lượt các bước cho đến khi xong” thường chưa đủ. Người khác có thể hiểu những bước ấy theo cách khác; máy tính càng không thể tự suy ra các trường hợp ngoại lệ mà người thiết kế chưa nói rõ. Trong **tư duy tính toán**, thiết kế quy trình là chuyển một mục tiêu thành chuỗi thao tác có đầu vào, quy tắc, trạng thái và đầu ra xác định để người hoặc máy đều có thể thực hiện và kiểm tra.
+When solving a problem, saying “do the steps one by one until finished” is rarely enough. Others may interpret those steps differently; even worse, a computer cannot infer exception cases that the designer left unstated. In **computational thinking**, process design means turning a goal into a sequence of operations with defined inputs, rules, states, and outputs so that either humans or machines can execute and verify it.
 
-Bài học này tập trung vào ba yêu cầu gắn chặt với nhau: **mô tả được** (các bước rõ nghĩa), **thực hiện được** (mọi thao tác có điều kiện và điểm dừng) và **kiểm chứng được** (có tiêu chí độc lập để đánh giá kết quả). Đây là nền tảng kết nối phân rã bài toán, trừu tượng hóa, logic, thuật toán, cấu trúc dữ liệu, độ phức tạp và cách phần mềm thực sự vận hành.
+This lesson focuses on three tightly linked requirements: **describable** (steps have unambiguous meaning), **executable** (every operation has conditions and a stopping point), and **verifiable** (independent criteria exist to judge results). This foundation connects problem decomposition, abstraction, logic, algorithms, data structures, complexity, and how software runs in practice.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Chuyển yêu cầu bằng ngôn ngữ tự nhiên thành đặc tả gồm đầu vào, đầu ra, quy tắc, điều kiện trước và điều kiện sau.
-2. Phân rã công việc thành các thao tác đủ cụ thể để mô tả bằng giả mã hoặc sơ đồ.
-3. Dùng nhánh rẽ, vòng lặp, trạng thái và bất biến để thiết kế một quy trình thực hiện được.
-4. Giải thích vì sao quy trình kết thúc, giữ được những điều kiện quan trọng và tạo kết quả đúng.
-5. Thiết kế bộ kiểm thử gồm tình huống bình thường, ranh giới và dữ liệu sai; nhận biết các giới hạn khi triển khai trong hệ thống thật.
+1. Turn a natural-language requirement into a specification containing inputs, outputs, rules, preconditions, and postconditions.
+2. Decompose work into operations concrete enough to express via pseudocode or diagrams.
+3. Use branches, loops, states, and invariants to design an executable process.
+4. Explain why a process terminates, preserves key conditions, and produces correct results.
+5. Design a test suite covering normal, boundary, and invalid-data cases; recognize limitations when deploying in real systems.
 
-## 1. Ba tiêu chí của một quy trình tốt
+## 1. Three Criteria of a Good Process
 
-| Tiêu chí | Câu hỏi cần trả lời | Dấu hiệu đạt yêu cầu |
+| Criterion | Question to Answer | Sign of Meeting the Criterion |
 | --- | --- | --- |
-| Mô tả được | Người khác có hiểu giống ta về dữ liệu, thao tác và quy tắc không? | Có tên bước, đầu vào, đầu ra, thứ tự, điều kiện và ngoại lệ rõ ràng |
-| Thực hiện được | Với đầu vào hợp lệ, có thể đi từ bước đầu đến bước cuối không? | Mỗi thao tác có ý nghĩa xác định; các nhánh quyết định được; vòng lặp có điểm dừng |
-| Kiểm chứng được | Làm sao phân biệt kết quả đúng với kết quả sai? | Có tiêu chí thành công, ví dụ đối chiếu, điều kiện bất biến và phép kiểm thử |
+| Describable | Do others understand data, operations, and rules the same way we do? | Clear step names, inputs, outputs, order, conditions, and exceptions |
+| Executable | Given valid input, can we move from the first step to the last? | Every operation has a definite meaning; branches are decidable; loops terminate |
+| Verifiable | How do we tell a right result from a wrong one? | Success criteria, reference examples, invariants, and tests |
 
-Ba tiêu chí bổ sung cho nhau. Một sơ đồ đẹp nhưng ghi “xử lý dữ liệu cho hợp lý” thì khó thực hiện. Một chương trình chạy được nhưng thiếu quy tắc nghiệp vụ thì khó chứng minh đúng. Một bộ kiểm thử chỉ so sánh với chính kết quả của chương trình thì cũng chưa tạo ra bằng chứng độc lập.
+The three criteria reinforce each other. A neat diagram saying “process data appropriately” is hard to execute. A program that runs without stated business rules is hard to prove right. A test suite that only compares against the program's own output does not provide independent evidence.
 
-**Quy trình** có thể bao gồm cả thao tác của người, thiết bị và phần mềm (ví dụ, xác minh giấy tờ rồi gửi thông báo). **Thuật toán** là phần các bước xử lý được xác định đủ chặt để tính toán và dừng theo quy tắc. Một quy trình nghiệp vụ có thể gọi nhiều thuật toán và làm việc với nhiều hệ thống bên ngoài.
+A **process** can include human, hardware, and software actions (for example, verifying documents then sending a notification). An **algorithm** is the part of processing steps defined tightly enough to compute and terminate according to rules. A business process may invoke multiple algorithms and interact with multiple external systems.
 
 ~~~mermaid
 flowchart TD
-    A["Nhu cầu thực tế"] --> B["Đặc tả: đầu vào, đầu ra, quy tắc"]
-    B --> C["Phân rã thành thao tác và quyết định"]
-    C --> D["Giả mã, sơ đồ, mô hình trạng thái"]
-    D --> E["Thực hiện hoặc viết chương trình"]
-    E --> F["Kiểm thử và đối chiếu tiêu chí"]
-    F --> G{"Đạt yêu cầu?"}
-    G -- "Chưa" --> B
-    G -- "Có" --> H["Vận hành và theo dõi"]
+    A["Real-world need"] --> B["Specification: inputs, outputs, rules"]
+    B --> C["Decompose into operations and decisions"]
+    C --> D["Pseudocode, diagrams, state models"]
+    D --> E["Execute or write program"]
+    E --> F["Test and verify against criteria"]
+    F --> G{"Meets requirements?"}
+    G -- "No" --> B
+    G -- "Yes" --> H["Operate and monitor"]
 ~~~
 
-Trong thực hành, các bước có thể lặp lại. Việc phát hiện một trường hợp chưa được xác định là lý do chính đáng để sửa **đặc tả**, thay vì tự ý “vá” chương trình theo phỏng đoán.
+In practice, these steps iterate. Discovering an unspecified case is a legitimate reason to update the **specification**, rather than arbitrarily “patching” the program by guesswork.
 
-## 2. Ví dụ xuyên suốt: xét đăng ký một workshop có số chỗ giới hạn
+## 2. Running Example: Reviewing Registrations for a Limited-Capacity Workshop
 
-Một trung tâm tổ chức workshop, có số chỗ giới hạn. Yêu cầu ban đầu: “Chọn những người đăng ký hợp lệ theo thứ tự, người còn lại vào danh sách chờ”.
+A center hosts a workshop with limited seats. Initial requirement: “Accept valid registrants in order; put the rest on a waiting list.”
 
-Phát biểu này còn nhiều điểm mơ hồ:
+This statement still has several ambiguities:
 
-- “Hợp lệ” có nghĩa đã xác minh thông tin hay đã thanh toán?
-- Hai lượt đăng ký cùng một mã người tham gia có được tính hai lần?
-- Nếu lượt đầu chưa hợp lệ nhưng lượt sau hợp lệ, xử lý ra sao?
-- Khi hết chỗ, có giữ thứ tự chờ theo thời điểm đăng ký không?
-- Nếu số chỗ bằng 0 hoặc dữ liệu mã người tham gia rỗng thì sao?
+- Does “valid” mean verified info or paid?
+- Are two registrations with the same participant ID counted twice?
+- If the first entry is invalid/unverified yet a later one is valid, how is it handled?
+- Once seats are full, does the waiting list preserve registration order?
+- What if capacity is 0 or a participant ID is empty?
 
-Để có một lời giải có thể kiểm chứng, ta phải **chốt quy ước cho phiên bản đang thiết kế**.
+To reach a verifiable solution, we must **lock down conventions for the version being designed**.
 
-### 2.1. Đặc tả nghiệp vụ của ví dụ
+### 2.1. Business specification of the example
 
-1. Đầu vào gồm một **danh sách có thứ tự** các lượt đăng ký và sức chứa nguyên không âm C. Thứ tự danh sách đã là thứ tự ưu tiên xử lý; nếu hệ thống nhận dữ liệu từ nhiều nguồn, phải xác lập thứ tự này trước.
-2. Mỗi lượt có mã người tham gia và cờ xác minh hợp lệ. Mã được loại bỏ khoảng trắng ở đầu/cuối; phân biệt chữ hoa và chữ thường.
-3. Mã rỗng sau khi chuẩn hóa bị từ chối. Lượt chưa xác minh bị từ chối và **không giữ chỗ**, cũng không khóa mã cho một lượt hợp lệ đến sau.
-4. Trong những lượt **có mã hợp lệ và đã xác minh**, chỉ **lượt xuất hiện đầu tiên của mỗi mã chuẩn hóa** được xét. Các lượt hợp lệ trùng mã đến sau bị đánh dấu trùng.
-5. Những lượt hợp lệ duy nhất được xét theo thứ tự: tối đa C người vào danh sách **được nhận**; các người hợp lệ còn lại vào **danh sách chờ**, cũng theo thứ tự.
-6. Với mỗi lượt đầu vào, hệ thống trả đúng một nhãn kết quả: ĐƯỢC_NHẬN, CHỜ, CHƯA_XÁC_MINH, TRÙNG_MÃ hoặc MÃ_KHÔNG_HỢP_LỆ.
-7. Phiên bản này chỉ **phân loại một danh sách đầu vào cố định**. Nó chưa gửi email, thu tiền, ghi đặt chỗ hay xử lý đăng ký mới xuất hiện trong lúc chạy.
+1. Input consists of an **ordered list** of registration entries and a non-negative integer capacity C. List order already represents processing priority; if the system ingests data from multiple sources, that order must be established beforehand.
+2. Each entry has a participant ID and a verified boolean flag. IDs have leading/trailing whitespace stripped; comparisons are case-sensitive.
+3. An empty ID after normalization is rejected. An unverified entry is rejected and **does not reserve a seat**, nor does it lock the ID against a later verified entry.
+4. Among entries with **valid IDs and verified status**, only **the first occurrence of each normalized ID** is considered. Subsequent verified entries with a duplicate ID are marked duplicate.
+5. Unique valid entries are considered in order: up to C people enter the **accepted** list; remaining valid entries enter the **waiting** list, also in order.
+6. For each input entry, the system returns exactly one decision label: ĐƯỢC_NHẬN, CHỜ, CHƯA_XÁC_MINH, TRÙNG_MÃ, or MÃ_KHÔNG_HỢP_LỆ.
+7. This version only **classifies a fixed input list**. It does not yet send emails, collect payments, persist reservations, or handle new registrations arriving mid-run.
 
-Đây là một **mô hình**: giữ những đặc điểm cần thiết cho bài toán (thứ tự, điều kiện hợp lệ, sức chứa), bỏ qua thông tin không liên quan (màu áo, nghề nghiệp...). Quy tắc chuẩn hóa mã và cách xử lý lượt chưa xác minh phải được công bố, vì những lựa chọn khác sẽ cho kết quả khác.
+This is a **model**: it keeps essential problem details (order, validity rules, capacity) and discards irrelevant information (shirt color, occupation...). ID normalization rules and how unverified entries are handled must be published, because other choices yield different results.
 
-### 2.2. Đầu vào và kết quả mẫu
+### 2.2. Sample input and output
 
-Giả sử C = 2, danh sách đầu vào đã được sắp theo thứ tự đăng ký:
+Suppose C = 2, and the input list is already sorted by registration order:
 
-| Vị trí | Mã cung cấp | Đã xác minh? | Kết quả dự kiến | Giải thích |
+| Position | Provided ID | Verified? | Expected Outcome | Explanation |
 | ---: | --- | :---: | --- | --- |
-| 1 | A01 | Có | ĐƯỢC_NHẬN | Lượt hợp lệ đầu tiên |
-| 2 | A02 | Chưa | CHƯA_XÁC_MINH | Không giữ chỗ, chưa khóa mã |
-| 3 | A01 | Có | TRÙNG_MÃ | A01 đã được xét ở vị trí 1 |
-| 4 | A03 | Có | ĐƯỢC_NHẬN | Suất thứ hai |
-| 5 | A04 | Có | CHỜ | Đã hết hai chỗ |
-| 6 | A02 | Có | CHỜ | Lần hợp lệ đầu tiên của A02 |
-| 7 | chỉ có khoảng trắng | Có | MÃ_KHÔNG_HỢP_LỆ | Mã rỗng sau chuẩn hóa |
+| 1 | A01 | Yes | ĐƯỢC_NHẬN | First valid entry |
+| 2 | A02 | No | CHƯA_XÁC_MINH | Does not hold a seat or lock ID |
+| 3 | A01 | Yes | TRÙNG_MÃ | A01 was already processed at position 1 |
+| 4 | A03 | Yes | ĐƯỢC_NHẬN | Second seat |
+| 5 | A04 | Yes | CHỜ | Both seats are taken |
+| 6 | A02 | Yes | CHỜ | First valid entry for A02 |
+| 7 | whitespace only | Yes | MÃ_KHÔNG_HỢP_LỆ | Empty ID after normalization |
 
-Kết quả tổng hợp: **được nhận = [A01, A03]**, **chờ = [A04, A02]**. Bảy lượt đều có nhãn; không ai được nhận quá một lần. Các giá trị này là một “đáp án chuẩn” xây dựng bằng lập luận thủ công trước khi viết mã.
+Summary results: **accepted = [A01, A03]**, **waiting = [A04, A02]**. All seven entries receive a label; nobody is accepted more than once. These values form a “golden answer” worked out by manual reasoning before writing code.
 
-## 3. Chia bài toán thành những phần có trách nhiệm rõ ràng
+## 3. Dividing the Problem into Parts with Clear Responsibilities
 
-Tư duy tính toán bắt đầu bằng **phân rã**: thay một nhiệm vụ lớn bằng các nhiệm vụ nhỏ có thể đặt tên, mô tả và kiểm tra riêng.
+Computational thinking begins with **decomposition**: replacing one big task with smaller tasks that can be named, described, and tested individually.
 
-| Thành phần | Trách nhiệm | Đầu vào → đầu ra |
+| Component | Responsibility | Input → Output |
 | --- | --- | --- |
-| Kiểm tra cấu hình | Bảo đảm C là số nguyên không âm | C → hợp lệ hoặc lỗi |
-| Chuẩn hóa mã | Loại bỏ khoảng trắng hai đầu | Mã gốc → mã chuẩn hóa |
-| Kiểm tra lượt | Loại mã rỗng, lượt chưa xác minh, mã đã xét | Lượt + tập mã đã xét → quyết định |
-| Phân bổ chỗ | Nhận tối đa C người; còn lại xếp chờ | Mã hợp lệ + số đã nhận → danh sách nhận hoặc chờ |
-| Ghi nhận kết quả | Tạo một nhãn cho từng lượt | Quyết định → danh sách nhãn theo thứ tự |
-| Tổng hợp | Trả các danh sách và nhãn | Trạng thái cuối → kết quả |
+| Config check | Ensure C is a non-negative integer | C → valid or error |
+| ID normalization | Trim leading/trailing whitespace | Raw ID → normalized ID |
+| Entry validation | Filter empty IDs, unverified entries, seen IDs | Entry + seen ID set → decision |
+| Seat allocation | Accept at most C people; place others on waitlist | Valid ID + accepted count → accepted or waiting list |
+| Result recording | Produce one label per entry | Decision → ordered label list |
+| Aggregation | Return lists and labels | Final state → output |
 
-Phân rã làm lộ ra hai loại thao tác:
+Decomposition reveals two kinds of operations:
 
-- **Thao tác thuần tính toán:** chuẩn hóa chuỗi, so sánh sức chứa, kiểm tra mã đã xuất hiện.
-- **Thao tác có thay đổi trạng thái:** thêm mã vào tập đã xét, thêm người vào danh sách nhận hoặc chờ, ghi nhãn kết quả.
+- **Pure computations:** trimming strings, comparing against capacity, checking whether an ID has appeared.
+- **State-changing operations:** adding an ID to the seen set, appending a person to accepted or waiting lists, recording a decision label.
 
-Khi thiết kế, cần xác định rõ **trạng thái của quy trình**. Trong ví dụ này, trạng thái sau mỗi lượt gồm tập mã hợp lệ đã xét, danh sách được nhận, danh sách chờ và danh sách nhãn đã tạo. Nếu không quản lý trạng thái minh bạch, các lỗi như nhận trùng người hoặc vượt sức chứa rất dễ xuất hiện.
+During design, clearly define **the state of the process**. In this example, state after each entry comprises the set of seen valid IDs, the accepted list, the waiting list, and the list of decision labels created so far. Without transparent state management, bugs like double-accepting a person or exceeding capacity easily creep in.
 
-## 4. Mô tả quy trình bằng những bước thực thi được
+## 4. Describing the Process in Executable Steps
 
-### 4.1. Giả mã
+### 4.1. Pseudocode
 
-Giả mã sử dụng từ ngữ có cấu trúc để diễn tả thuật toán nhưng không phụ thuộc ngôn ngữ lập trình:
+Pseudocode uses structured phrasing to express an algorithm independently of any programming language:
 
 ~~~text
-ĐẦU_VÀO: danh sách lượt đăng ký theo thứ tự; sức chứa C
-YÊU_CẦU: C là số nguyên không âm
+INPUT: ordered list of registration entries; capacity C
+REQUIRE: C is a non-negative integer
 
-ĐÃ_XÉT       ← tập rỗng
-ĐƯỢC_NHẬN    ← danh sách rỗng
-DANH_SÁCH_CHỜ ← danh sách rỗng
-NHÃN         ← danh sách rỗng
+SEEN     ← empty set
+ACCEPTED ← empty list
+WAITING  ← empty list
+LABELS   ← empty list
 
-VỚI MỖI lượt trong danh sách đăng ký:
-    MÃ ← bỏ khoảng trắng đầu/cuối của mã người tham gia
+FOR EACH entry IN registration list:
+    ID ← strip leading/trailing whitespace from participant ID
 
-    NẾU MÃ rỗng:
-        THÊM MÃ_KHÔNG_HỢP_LỆ vào NHÃN
-        CHUYỂN sang lượt tiếp theo
+    IF ID is empty:
+        APPEND MÃ_KHÔNG_HỢP_LỆ to LABELS
+        CONTINUE to next entry
 
-    NẾU lượt chưa xác minh:
-        THÊM CHƯA_XÁC_MINH vào NHÃN
-        CHUYỂN sang lượt tiếp theo
+    IF entry is not verified:
+        APPEND CHƯA_XÁC_MINH to LABELS
+        CONTINUE to next entry
 
-    NẾU MÃ thuộc ĐÃ_XÉT:
-        THÊM TRÙNG_MÃ vào NHÃN
-        CHUYỂN sang lượt tiếp theo
+    IF ID is in SEEN:
+        APPEND TRÙNG_MÃ to LABELS
+        CONTINUE to next entry
 
-    THÊM MÃ vào ĐÃ_XÉT
+    ADD ID to SEEN
 
-    NẾU số người trong ĐƯỢC_NHẬN < C:
-        THÊM MÃ vào ĐƯỢC_NHẬN
-        THÊM ĐƯỢC_NHẬN vào NHÃN
-    NGƯỢC_LẠI:
-        THÊM MÃ vào DANH_SÁCH_CHỜ
-        THÊM CHỜ vào NHÃN
+    IF length of ACCEPTED < C:
+        APPEND ID to ACCEPTED
+        APPEND ĐƯỢC_NHẬN to LABELS
+    ELSE:
+        APPEND ID to WAITING
+        APPEND CHỜ to LABELS
 
-TRẢ VỀ ĐƯỢC_NHẬN, DANH_SÁCH_CHỜ, NHÃN
+RETURN ACCEPTED, WAITING, LABELS
 ~~~
 
-Trong giả mã, “CHUYỂN sang lượt tiếp theo” bỏ qua phần xử lý còn lại của lượt hiện tại; nó không kết thúc toàn bộ quy trình. Vòng lặp duyệt một danh sách hữu hạn nên sau lượt cuối sẽ dừng.
+In the pseudocode, “CONTINUE to next entry” skips the rest of the current entry's processing; it does not end the entire process. Because the loop iterates over a finite list, it stops after the last entry.
 
-### 4.2. Sơ đồ quyết định của từng lượt
+### 4.2. Per-entry decision diagram
 
 ~~~mermaid
 flowchart TD
-    A["Đọc lượt tiếp theo"] --> B["Chuẩn hóa mã"]
-    B --> C{"Mã rỗng?"}
-    C -- "Có" --> X["Ghi MÃ_KHÔNG_HỢP_LỆ"]
-    C -- "Không" --> D{"Đã xác minh?"}
-    D -- "Không" --> Y["Ghi CHƯA_XÁC_MINH"]
-    D -- "Có" --> E{"Mã đã được xét?"}
-    E -- "Có" --> Z["Ghi TRÙNG_MÃ"]
-    E -- "Không" --> F["Thêm mã vào tập đã xét"]
-    F --> G{"Đã nhận đủ C người?"}
-    G -- "Chưa" --> H["Thêm vào danh sách nhận"]
-    G -- "Rồi" --> I["Thêm vào danh sách chờ"]
-    H --> J["Ghi nhãn ĐƯỢC_NHẬN"]
-    I --> K["Ghi nhãn CHỜ"]
-    X --> L["Kết thúc xử lý lượt"]
+    A["Read next entry"] --> B["Normalize ID"]
+    B --> C{"ID empty?"}
+    C -- "Yes" --> X["Record MÃ_KHÔNG_HỢP_LỆ"]
+    C -- "No" --> D{"Verified?"}
+    D -- "No" --> Y["Record CHƯA_XÁC_MINH"]
+    D -- "Yes" --> E{"ID already seen?"}
+    E -- "Yes" --> Z["Record TRÙNG_MÃ"]
+    E -- "No" --> F["Add ID to seen set"]
+    F --> G{"C people accepted?"}
+    G -- "No" --> H["Add to accepted list"]
+    G -- "Yes" --> I["Add to waiting list"]
+    H --> J["Record label ĐƯỢC_NHẬN"]
+    I --> K["Record label CHỜ"]
+    X --> L["Finish entry processing"]
     Y --> L
     Z --> L
     J --> L
     K --> L
 ~~~
 
-Sơ đồ này chỉ mô tả **một lượt**. Quy trình hoàn chỉnh lặp sơ đồ ấy cho từng lượt đăng ký. Tránh nhầm một sơ đồ luồng với sự bảo đảm tự động rằng thuật toán đã đúng: vẫn cần xem xét ràng buộc và trường hợp biên.
+This diagram describes only **one entry**. The full process repeats it for each registration entry. Avoid mistaking a flowchart for an automatic guarantee that an algorithm is right: constraints and edge cases still require examination.
 
-### 4.3. Chọn độ chi tiết vừa đủ
+### 4.3. Choosing the right level of detail
 
-“Kiểm tra trùng mã” có thể là một thao tác đủ rõ khi người thực hiện đã biết cơ chế kiểm tra. Khi lập trình, ta cần chỉ rõ **so sánh trên mã đã chuẩn hóa** và tra trong **tập các mã hợp lệ đã xét**, không phải tra trong toàn bộ danh sách gốc.
+“Check duplicate ID” can be clear enough when the reader already knows the checking mechanism. When programming, specify **comparing normalized IDs** and looking up in **the set of already-processed valid IDs**, not scanning the entire raw list.
 
-Nguyên tắc thực dụng là: mỗi bước nên có **đầu vào xác định**, **hành động quan sát được** và **điều kiện quyết định rõ**. Không nhất thiết diễn tả từng lệnh CPU hoặc từng thao tác cơ học khi ở mức thiết kế thuật toán.
+The pragmatic rule is: each step should have **defined inputs**, **observable actions**, and **clear decision conditions**. At the algorithm design level, you do not need to describe individual CPU instructions or mechanical operations.
 
-## 5. Chạy thử bằng tay để phát hiện sai sót sớm
+## 5. Hand-Tracing (Dry Run) to Catch Errors Early
 
-Kỹ thuật **dry run** (mô phỏng bằng tay) giúp theo dõi sự biến đổi của trạng thái trước khi viết chương trình.
+A **dry run** (manual simulation) helps track state changes before writing code.
 
-| Sau lượt | Mã hợp lệ đã xét | Được nhận | Chờ | Nhãn vừa tạo |
+| After Entry | Valid IDs Seen | Accepted | Waiting | Label Created |
 | ---: | --- | --- | --- | --- |
-| 0 | ∅ | [] | [] | Chưa có |
+| 0 | ∅ | [] | [] | None yet |
 | 1 | {A01} | [A01] | [] | ĐƯỢC_NHẬN |
 | 2 | {A01} | [A01] | [] | CHƯA_XÁC_MINH |
 | 3 | {A01} | [A01] | [] | TRÙNG_MÃ |
@@ -193,53 +193,53 @@ Kỹ thuật **dry run** (mô phỏng bằng tay) giúp theo dõi sự biến đ
 | 6 | {A01, A03, A04, A02} | [A01, A03] | [A04, A02] | CHỜ |
 | 7 | {A01, A03, A04, A02} | [A01, A03] | [A04, A02] | MÃ_KHÔNG_HỢP_LỆ |
 
-Một điểm cần quan sát: tại lượt 2, A02 chưa xác minh nên không được thêm vào tập đã xét. Vì thế ở lượt 6, A02 được xét như lượt hợp lệ đầu tiên của mã ấy. Nếu bỏ sót quy tắc này khi viết mã, đầu ra sẽ khác đặc tả.
+One point to observe: at entry 2, A02 is unverified so it is not added to the seen set. Thus at entry 6, A02 is processed as its first valid entry. Missing this rule when coding would produce output violating the specification.
 
-## 6. Đặt điều kiện trước, điều kiện sau và bất biến
+## 6. Establishing Preconditions, Postconditions, and Invariants
 
-Kiểm chứng thuật toán không chỉ là chạy thử nhiều ví dụ. Ta còn có thể chỉ ra những tính chất cần **luôn đúng**.
+Verifying an algorithm is not just running a few examples. We can also state properties that must **always hold**.
 
-### 6.1. Điều kiện trước và điều kiện sau
+### 6.1. Preconditions and postconditions
 
-**Điều kiện trước (precondition)** mô tả những gì lời giải được phép giả định:
+**Preconditions** describe what the solution may assume:
 
-- C là một số nguyên không âm; ở ví dụ Python bên dưới, giá trị kiểu bool không được xem là số lượng hợp lệ.
-- Danh sách đăng ký là hữu hạn, có thứ tự rõ ràng.
-- Mỗi bản ghi có mã dạng chuỗi và cờ xác minh dạng boolean.
+- C is a non-negative integer; in the Python example below, boolean values are not treated as valid counts.
+- The registration list is finite and clearly ordered.
+- Each record has a string ID and a boolean verified flag.
 
-**Điều kiện sau (postcondition)** mô tả kết quả bắt buộc nếu điều kiện trước đúng:
+**Postconditions** describe what the output must satisfy if preconditions hold:
 
-- Số người được nhận không vượt C.
-- Mọi mã trong danh sách nhận và chờ đều có lượt hợp lệ tương ứng.
-- Mỗi mã hợp lệ duy nhất xuất hiện tối đa một lần trong **hợp của hai danh sách**.
-- Danh sách nhận là phần đầu tối đa C người của dãy mã hợp lệ duy nhất theo thứ tự; danh sách chờ là phần còn lại.
-- Số nhãn kết quả bằng số lượt đầu vào và mỗi nhãn đúng với quy tắc xét lượt.
+- The number of accepted people does not exceed C.
+- Every ID in the accepted and waiting lists corresponds to a valid entry.
+- Each unique valid ID appears at most once across **the union of both lists**.
+- The accepted list is the prefix of up to C people from the ordered sequence of unique valid IDs; the waiting list is the remainder.
+- The number of decision labels equals the number of input entries, and each label matches the entry evaluation rules.
 
-### 6.2. Bất biến vòng lặp
+### 6.2. Loop invariants
 
-**Bất biến** là mệnh đề đúng ở đầu vòng lặp và vẫn đúng sau mỗi lượt xử lý. Với ví dụ này, sau khi xử lý i lượt đầu tiên:
+An **invariant** is a statement true at the start of a loop and still true after each iteration. In this example, after processing the first i entries:
 
-1. Số nhãn đã tạo đúng bằng i.
-2. Được nhận và chờ không chứa mã trùng nhau, kể cả trùng trong từng danh sách.
-3. Số phần tử được nhận không vượt C.
-4. Ghép danh sách nhận với danh sách chờ theo thứ tự thu được đúng dãy mã hợp lệ duy nhất trong i lượt đã xử lý.
-5. Tập đã xét chứa đúng những mã trong dãy hợp lệ duy nhất ấy.
+1. The number of labels created equals i.
+2. Accepted and waiting lists contain no duplicate IDs, including within either list.
+3. The number of accepted elements does not exceed C.
+4. Concatenating accepted and waiting in order yields the exact sequence of unique valid IDs from the first i entries.
+5. The seen set contains the exact IDs in that unique valid sequence.
 
-Có thể lập luận bằng **quy nạp theo số lượt**:
+We can reason by **induction on the entry index**:
 
-- **Khởi tạo:** khi i = 0, tất cả danh sách và tập đều rỗng; số nhãn là 0; mọi tính chất đều đúng.
-- **Duy trì:** nếu lượt mới không hợp lệ hoặc trùng, chỉ thêm một nhãn; các tập/danh sách lựa chọn giữ nguyên. Nếu là lượt hợp lệ mới, thêm đúng một mã vào tập đã xét và **một trong hai** danh sách nhận/chờ. Điều kiện sức chứa quyết định nơi thêm, bảo đảm không vượt C và giữ nguyên thứ tự.
-- **Kết thúc:** sau khi duyệt đủ n lượt, bất biến với i = n cho thấy các điều kiện sau về sức chứa, tính duy nhất, thứ tự và số nhãn đều được đáp ứng.
+- **Initialization:** at i = 0, all lists and sets are empty; label count is 0; all properties hold.
+- **Maintenance:** if the next entry is invalid or duplicate, only one label is appended; selection sets/lists stay unchanged. If it is a new valid entry, exactly one ID is added to the seen set and to **one of** accepted or waiting. The capacity check decides where it goes, keeping count at most C and preserving order.
+- **Termination:** after iterating through all n entries, the invariant at i = n shows that the postconditions on capacity, uniqueness, order, and label count are all satisfied.
 
-### 6.3. Vì sao quy trình dừng?
+### 6.3. Why does the process terminate?
 
-Vòng lặp tăng số lượt đã xử lý thêm đúng 1 sau mỗi bước. Đại lượng “số lượt còn chưa xử lý” ban đầu bằng n, không âm, giảm dần và đến 0. Không có nhánh nào thêm lượt mới vào danh sách đầu vào. Do đó quy trình kết thúc sau n lượt.
+The loop advances the processed entry count by 1 at each step. The quantity “remaining unprocessed entries” starts at n, is non-negative, strictly decreases, and reaches 0. No branch inserts new entries into the input list. Hence the process terminates after n iterations.
 
-Một thuật toán tốt cần cả **tính đúng một phần** (nếu kết thúc thì kết quả thỏa đặc tả) và **tính dừng** (trên đầu vào hợp lệ, nó thực sự kết thúc). Hai điều này hợp lại thành khả năng giải quyết bài toán theo mô hình đã chọn.
+A good algorithm needs both **partial correctness** (if it finishes, the output meets the specification) and **termination** (on valid input, it actually finishes). Together they establish problem-solving capability under the chosen model.
 
-## 7. Hiện thực quy trình bằng Python
+## 7. Implementing the Process in Python
 
-Ví dụ sau dùng **list** để giữ thứ tự và **set** để phát hiện mã lặp. Hàm không gửi thông báo hoặc ghi dữ liệu ra cơ sở dữ liệu: đầu ra là các giá trị có thể kiểm tra độc lập.
+The following example uses **list** to preserve order and **set** to detect duplicate IDs. The function does not send notifications or write to a database: outputs are values that can be inspected independently.
 
 ~~~python
 from dataclasses import dataclass
@@ -263,7 +263,7 @@ def allocate_workshop(
     capacity: int,
 ) -> Allocation:
     if type(capacity) is not int or capacity < 0:
-        raise ValueError("Sức chứa phải là số nguyên không âm")
+        raise ValueError("Capacity must be a non-negative integer")
 
     seen: set[str] = set()
     accepted: list[str] = []
@@ -312,34 +312,34 @@ print(allocation.decisions)
 #  'DUOC_NHAN', 'CHO', 'CHO', 'MA_KHONG_HOP_LE']
 ~~~
 
-Tên nhãn trong mã nguồn dùng chữ in hoa không dấu để thuận tiện trao đổi qua hệ thống; chúng tương ứng một-một với các nhãn tiếng Việt trong đặc tả. Việc đổi tên biểu diễn không được phép làm đổi **ý nghĩa** của quy tắc.
+Label names in source code use unaccented uppercase ASCII for convenience across systems; they correspond one-to-one with the Vietnamese labels in the specification. Renaming representations must never alter the **meaning** of rules.
 
-Chương trình giả định các bản ghi đã có đúng kiểu dữ liệu và thứ tự. Trong một dịch vụ thật, dữ liệu từ biểu mẫu hoặc API phải được xác thực trước khi tạo bản ghi; không nên lấy việc Python cho phép gọi phương thức trên chuỗi làm thay thế cho kiểm tra dữ liệu từ bên ngoài.
+The program assumes records already have valid types and order. In a real service, data from forms or APIs must be validated before constructing records; do not rely on Python allowing string methods to substitute for validating external data.
 
-### Độ phức tạp và lựa chọn cấu trúc dữ liệu
+### Complexity and data structure choice
 
-Gọi n là số lượt đăng ký. Mỗi lượt được xét một lần; thao tác kiểm tra/thêm mã trong tập hợp thường mất thời gian kỳ vọng O(1) với hàm băm phù hợp. Vì vậy thời gian xử lý **kỳ vọng O(n)**, cộng chi phí đọc và chuẩn hóa các chuỗi mã. Bộ nhớ bổ sung tối đa **O(n)** để lưu tập mã, nhãn và danh sách nhận/chờ.
+Let n be the number of registration entries. Each entry is inspected once; checking/inserting an ID in a set typically takes expected O(1) time with a suitable hash function. Thus processing time is **expected O(n)**, plus the cost of reading and trimming ID strings. Extra memory is at most **O(n)** to hold the seen set, decision labels, and accepted/waiting lists.
 
-Nếu dùng một danh sách để tra mã trùng bằng cách dò tuyến tính, mỗi lượt có thể phải so với O(n) mã trước đó và tổng thời gian dễ tăng lên **O(n²)**. Đây là ví dụ nhỏ cho thấy việc chọn **cấu trúc dữ liệu** ảnh hưởng trực tiếp đến hiệu năng. O(n) là phân tích theo số lượt với chi phí mã có độ dài được giới hạn; nếu độ dài mã không giới hạn, phải tính thêm chi phí xử lý ký tự.
+If a list were used to scan linearly for duplicate IDs, each entry could compare against O(n) prior IDs, pushing total time toward **O(n²)**. This is a small example of how **data structure** selection directly impacts performance. The O(n) bound counts entries assuming bounded ID lengths; if ID length is unbounded, character-processing costs must also be included.
 
-## 8. Kiểm chứng: từ ví dụ đơn lẻ đến thuộc tính tổng quát
+## 8. Verification: From Individual Examples to General Properties
 
-Một bộ kiểm thử nên được viết dựa trên **đặc tả**, không dựa vào cách thuật toán “tình cờ” đang cài đặt.
+A test suite should be written against the **specification**, not against whatever the algorithm “happened” to implement.
 
-| Trường hợp | Thiết lập | Điều cần xác minh |
+| Case | Setup | What to Verify |
 | --- | --- | --- |
-| Ví dụ chuẩn | Bảy lượt, C = 2 | Nhận [A01, A03], chờ [A04, A02], bảy nhãn đúng |
-| Danh sách rỗng | Không có lượt, C = 2 | Ba danh sách đầu ra đều rỗng |
-| Không có chỗ | Hai mã hợp lệ mới, C = 0 | Không ai được nhận; cả hai vào chờ theo thứ tự |
-| Vừa đủ chỗ | Hai mã hợp lệ mới, C = 2 | Cả hai được nhận; không ai phải chờ |
-| Nhiều mã trùng | Một mã hợp lệ lặp nhiều lần | Chỉ lượt hợp lệ đầu tiên được phân bổ |
-| Lượt đầu chưa xác minh | A01 chưa xác minh rồi A01 hợp lệ | Lượt sau vẫn được xét bình thường |
-| Mã có khoảng trắng | “ A01 ” rồi “A01” đều hợp lệ | Lượt sau là mã trùng sau chuẩn hóa |
-| Mã rỗng | Chuỗi chỉ chứa khoảng trắng | Bị từ chối, không chiếm chỗ |
-| C âm hoặc không nguyên | C = -1, C = 1.5 | Báo lỗi đầu vào |
-| Chữ hoa khác chữ thường | “a01” rồi “A01” hợp lệ | Là hai mã riêng theo quy ước đã công bố |
+| Reference example | Seven entries, C = 2 | Accept [A01, A03], wait [A04, A02], seven correct labels |
+| Empty list | Zero entries, C = 2 | All three output lists are empty |
+| Zero capacity | Two new valid IDs, C = 0 | Nobody accepted; both go to waiting in order |
+| Exact capacity | Two new valid IDs, C = 2 | Both accepted; nobody waiting |
+| Multiple duplicates | One valid ID repeated multiple times | Only the first valid entry is allocated |
+| Unverified first | Unverified A01 then verified A01 | Later entry is still evaluated normally |
+| ID with whitespace | “ A01 ” then “A01” both valid | Second is marked duplicate after normalization |
+| Empty ID | Whitespace-only string | Rejected, takes no seat |
+| Negative or non-integer C | C = -1, C = 1.5 | Raises input error |
+| Case sensitivity | “a01” then “A01” valid | Treated as two distinct IDs per published convention |
 
-Các phép kiểm tra có thể diễn tả ngay bằng Python:
+Checks can be expressed directly in Python:
 
 ~~~python
 assert allocation.accepted == ["A01", "A03"]
@@ -374,114 +374,114 @@ normalized = allocate_workshop(
 assert normalized.decisions == ["DUOC_NHAN", "TRUNG_MA"]
 ~~~
 
-Các đoạn kiểm tra này là **ví dụ học tập để người đọc chạy thử**; việc ghi bài trong tài liệu không đồng nghĩa chúng đã được thực thi trong một bộ kiểm thử dự án.
+These test snippets are **learning examples for the reader to run**; appearing in documentation does not imply they have already been executed as part of a project test suite.
 
-Ngoài đầu ra cụ thể, ta có thể kiểm tra **thuộc tính** trên nhiều đầu vào sinh tự động:
+Beyond specific outputs, we can verify **properties** over many automatically generated inputs:
 
-- Độ dài danh sách nhãn luôn bằng số bản ghi đầu vào.
-- Số người được nhận luôn nhỏ hơn hoặc bằng sức chứa.
-- Không có mã trùng trong danh sách nhận và chờ ghép lại.
-- Nếu tăng C nhưng giữ nguyên đầu vào, thứ tự các mã hợp lệ duy nhất không đổi; chỉ điểm chia giữa nhận và chờ có thể dịch chuyển.
-- Chạy lại hàm với cùng một bộ đầu vào và C sẽ cho cùng kết quả, vì hàm không dựa vào thời gian, giá trị ngẫu nhiên hay trạng thái bên ngoài.
+- The length of the decisions list always equals the number of input records.
+- The number of accepted people is always less than or equal to capacity.
+- No duplicate IDs appear across the combined accepted and waiting lists.
+- Increasing C while keeping the input fixed does not change the order of unique valid IDs; only the split point between accepted and waiting shifts.
+- Re-running the function with the same inputs and C produces identical results, because the function does not depend on clocks, randomness, or external state.
 
-Đây là cách kết hợp **kiểm thử theo ví dụ** và **kiểm thử theo tính chất**. Tuy nhiên, mọi kiểm thử đều phải xuất phát từ quy tắc đúng: nếu quy ước nghiệp vụ sai, phần mềm có thể vượt qua toàn bộ kiểm thử mà vẫn không giải quyết được nhu cầu.
+This combines **example-based testing** and **property-based testing**. Still, every test must derive from the right rules: if the business convention is wrong, software can pass all tests and still fail the actual need.
 
-## 9. Từ thuật toán trong bộ nhớ đến quy trình vận hành thật
+## 9. From an In-Memory Algorithm to a Real Operational Process
 
-Trong ví dụ, dữ liệu có sẵn trong một danh sách và phép phân bổ không có tác dụng phụ. Khi trở thành chức năng của nền tảng đăng ký, quy trình liên quan đến hệ điều hành, mạng, cơ sở dữ liệu và nhiều hành động có thể thất bại.
+In the example, data sits in a list and allocation has no side effects. When turning this into a registration platform feature, the process involves operating systems, networks, databases, and actions that can fail.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người đăng ký
-    participant W as Giao diện web
-    participant S as Dịch vụ đăng ký
-    participant D as Cơ sở dữ liệu
-    U->>W: Gửi mã và thông tin đăng ký
-    W->>S: Gửi yêu cầu qua mạng
-    S->>S: Xác thực dữ liệu
-    S->>D: Ghi nhận lượt đăng ký
-    D-->>S: Kết quả ghi
-    S-->>W: Thông báo đã tiếp nhận
-    Note over S,D: Khi chốt danh sách, đọc một tập dữ liệu nhất quán
-    S->>D: Đọc đăng ký theo thứ tự đã quy định
-    D-->>S: Các bản ghi đầu vào
-    S->>S: Chạy thuật toán phân bổ
-    S->>D: Lưu kết quả có kiểm soát đồng thời
-    D-->>S: Xác nhận lưu
+    participant U as Registrant
+    participant W as Web UI
+    participant S as Registration service
+    participant D as Database
+    U->>W: Submit ID and registration info
+    W->>S: Send request over network
+    S->>S: Validate data
+    S->>D: Record registration entry
+    D-->>S: Write result
+    S-->>W: Acknowledge receipt
+    Note over S,D: When finalizing roster, read a consistent dataset
+    S->>D: Read registrations in defined order
+    D-->>S: Input records
+    S->>S: Run allocation algorithm
+    S->>D: Save results with concurrency control
+    D-->>S: Save confirmation
 ~~~
 
-Khi thực hiện trên hệ thống thật, cần định nghĩa thêm:
+In a real system, additional definitions are required:
 
-**Tính nhất quán và thứ tự.** Hai yêu cầu gửi gần như đồng thời có thể không có thứ tự hiển nhiên. Hệ thống phải quy định thứ tự xét dựa vào một khóa có thể sắp xếp xác định, ví dụ thời gian nhận do máy chủ ghi cùng một mã thứ tự duy nhất. Không nên tin tuyệt đối vào thời gian do trình duyệt người dùng cung cấp.
+**Consistency and ordering.** Two nearly simultaneous requests may lack an obvious order. The system must define evaluation order using a deterministic sortable key, such as server-assigned receipt time paired with a unique sequence ID. Do not blindly trust timestamps supplied by user browsers.
 
-**Tính nguyên tử và xử lý đồng thời.** Nếu số chỗ hoặc danh sách đã nhận thay đổi trong khi đang phân bổ, hai tiến trình có thể cùng cấp một suất cuối. Cần dùng giao dịch, kiểm tra điều kiện khi ghi, khóa hoặc cơ chế tương đương để bảo vệ bất biến **không vượt sức chứa**.
+**Atomicity and concurrency.** If remaining seats or the accepted list change during allocation, two processes could both grant the final spot. Use transactions, conditional updates on write, locks, or equivalent mechanisms to protect the **do not exceed capacity** invariant.
 
-**Thử lại và tính lặp an toàn.** Khi mất mạng, người dùng có thể gửi lại cùng yêu cầu. Dịch vụ cần cách nhận diện yêu cầu trùng, ví dụ khóa idempotency hoặc ràng buộc duy nhất phù hợp, để lần gửi lại không tạo tác dụng phụ không mong muốn. Hàm tính toán cho kết quả lặp lại giống nhau **không tự động** làm cho thao tác gửi thông báo hay thanh toán an toàn khi gọi nhiều lần.
+**Retries and idempotency.** On network drops, users may resend the same request. Services need ways to recognize duplicate requests, such as idempotency keys or suitable unique constraints, so retries do not create unwanted side effects. A pure function producing repeatable outputs **does not automatically** make sending notifications or processing payments safe when called multiple times.
 
-**Khả năng quan sát và xử lý lỗi.** Quy trình cần mô tả làm gì khi xác minh thất bại, cơ sở dữ liệu không phản hồi, ghi thành công nhưng phản hồi bị mất, hoặc gửi thông báo lỗi. Nhật ký và mã trạng thái giúp phân biệt “chưa xử lý”, “đang xử lý”, “đã lưu” và “cần thử lại”.
+**Observability and error handling.** The process must specify what happens when verification fails, the database stops responding, a write succeeds yet the response is lost, or notification sending fails. Logs and status codes help distinguish “unprocessed,” “processing,” “saved,” and “needs retry.”
 
-**Vai trò của nền tảng.** Hệ điều hành cấp tài nguyên cho tiến trình; mạng chuyển yêu cầu và phản hồi; cơ sở dữ liệu lưu thông tin lâu dài và quản lý giao dịch; chương trình thực thi các quy tắc. Một thuật toán đúng là thành phần cần thiết, nhưng **quy trình vận hành đáng tin cậy** còn cần cơ chế phối hợp các thành phần ấy.
+**Role of the platform.** The operating system allocates resources to processes; the network carries requests and responses; the database stores durable state and manages transactions; the program executes rules. A correct algorithm is necessary, yet a **reliable operational process** also needs mechanisms coordinating those components.
 
-## 10. Những lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-| Lỗi | Vì sao nguy hiểm? | Hướng sửa |
+| Mistake | Why Is It Dangerous? | How to Fix |
 | --- | --- | --- |
-| Dùng động từ mơ hồ như “xử lý hợp lý” | Người thực hiện không biết nhánh nào cần chọn | Viết điều kiện, kết quả và trường hợp ngoại lệ |
-| Chưa xác định đầu vào hợp lệ | Dữ liệu rỗng hoặc sai kiểu làm quy trình dừng bất thường | Nêu điều kiện trước và cách báo lỗi |
-| Không nói rõ cách xử lý trùng mã | Người này nhận hai suất, người khác mất cơ hội | Quy định chuẩn hóa và thứ tự xét mã |
-| Không quản lý trạng thái | Dễ vượt sức chứa hoặc xếp chờ sai | Xác định biến trạng thái và bất biến |
-| Vòng lặp không có điều kiện dừng | Quy trình có thể chạy mãi | Xác định đại lượng giảm dần hoặc điểm dừng |
-| Kiểm thử chỉ trường hợp thuận lợi | Không phát hiện lỗi ở C = 0, dữ liệu rỗng, mã trùng | Kiểm thử giá trị biên và thuộc tính |
-| Lấy mã nguồn làm đặc tả duy nhất | Không có chuẩn độc lập để biết chương trình sai ở đâu | Viết quy tắc và kết quả mong đợi trước |
-| Coi một lần ghi thành công như mọi bước đều thành công | Hệ thống có thể mất mạng hoặc lỗi giữa chừng | Định nghĩa trạng thái, giao dịch, thử lại an toàn |
+| Using vague verbs like “handle appropriately” | Implementers do not know which branch to pick | Specify conditions, outputs, and exception cases |
+| Leaving valid inputs undefined | Empty or mistyped data crashes the process unexpectedly | State preconditions and error reporting |
+| Not specifying duplicate-ID handling | One person gets two seats, another loses a chance | Specify normalization and ID ordering rules |
+| Failing to manage state | Easy to exceed capacity or misorder waitlist | Define state variables and invariants |
+| Loops without termination conditions | Process may run forever | Identify a decreasing quantity or stopping condition |
+| Testing only happy paths | Misses bugs at C = 0, empty data, duplicate IDs | Test boundary values and properties |
+| Treating source code as the sole specification | No independent standard to tell where code is wrong | Write rules and expected outputs first |
+| Assuming one write success means everything succeeded | Network drops or mid-way failures can occur | Define states, transactions, and safe retries |
 
-## 11. Bài tập vận dụng
+## 11. Practice Exercises
 
-### Bài 1 — Viết đặc tả
+### Exercise 1 — Write a specification
 
-Một cửa hàng muốn xử lý danh sách đơn hàng theo thứ tự nhận, chỉ xuất kho nếu còn đủ số lượng. Hãy viết đầu vào, đầu ra, các trường hợp không hợp lệ, điều kiện trước và điều kiện sau. Chỉ ra ít nhất ba thông tin cần hỏi thêm trước khi có thuật toán rõ ràng.
+A store wants to process a list of orders in receipt order, shipping only if sufficient stock remains. Write inputs, outputs, invalid cases, preconditions, and postconditions. Identify at least three questions that must be clarified before a clear algorithm can be designed.
 
-### Bài 2 — Phát hiện sai trong giả mã
+### Exercise 2 — Spot the bug in pseudocode
 
-Một bạn đặt lệnh “thêm mã vào tập đã xét” **trước khi** kiểm tra cờ xác minh. Với dữ liệu “A02 chưa xác minh” rồi “A02 đã xác minh”, thuật toán sẽ cho kết quả gì? Kết quả ấy có đúng quy tắc ở phần 2 không?
+A student puts “add ID to seen set” **before** checking the verified flag. Given “A02 unverified” followed by “A02 verified,” what will the algorithm output? Does that match the rules in Section 2?
 
-*Gợi ý:* Lượt sau có thể bị gắn nhãn TRÙNG_MÃ và không được xét, vì lượt chưa xác minh đã khóa mã quá sớm.
+*Hint:* The second entry may get labeled TRÙNG_MÃ and skipped, because the unverified entry locked the ID too early.
 
-### Bài 3 — Tự chứng minh bất biến
+### Exercise 3 — Prove the invariant yourself
 
-Xét bất biến “số người được nhận không vượt C”. Hãy trình bày vì sao mệnh đề đúng lúc khởi tạo và vẫn đúng trong cả bốn trường hợp: mã rỗng, chưa xác minh, mã trùng, mã hợp lệ mới.
+Consider the invariant “the number of accepted people does not exceed C.” Explain why the statement holds at initialization and continues holding in all four cases: empty ID, unverified, duplicate ID, and new valid ID.
 
-### Bài 4 — Thử các ranh giới
+### Exercise 4 — Test the boundaries
 
-Thiết kế tối thiểu năm dữ liệu đầu vào để kiểm tra phiên bản C = 0; danh sách rỗng; hai mã chỉ khác chữ hoa/chữ thường; một mã có khoảng trắng; và toàn bộ lượt đều chưa xác minh. Dự đoán chính xác ba danh sách đầu ra.
+Design at least five input datasets to test C = 0; empty list; two IDs differing only by case; an ID with surrounding whitespace; and all entries unverified. Predict the exact three output lists.
 
-### Bài 5 — Nâng cấp quy trình
+### Exercise 5 — Upgrade the process
 
-Ban tổ chức quyết định ưu tiên người có nhu cầu hỗ trợ đặc biệt **trước** thứ tự đăng ký. Hãy chỉ ra bước nào của mô hình, giả mã, lập luận đúng và bộ kiểm thử phải thay đổi. Giải thích vì sao không thể chỉ đổi tên một nhãn trong chương trình.
+Organizers decide to prioritize people needing special accommodations **ahead of** registration order. Point out which parts of the model, pseudocode, correctness argument, and test suite must change. Explain why you cannot just rename a label in the program.
 
-### Bài 6 — Đặt trong môi trường thật
+### Exercise 6 — Place in a real environment
 
-Hai máy chủ cùng xử lý các lượt đăng ký khi chỉ còn một chỗ. Hãy mô tả tình huống cả hai đều nhìn thấy “còn chỗ” và cho biết cơ chế nào phải bảo vệ quy tắc số người được nhận không vượt C.
+Two servers concurrently process registrations when only one seat remains. Describe how both might see “seat available” and explain which mechanism must protect the rule that accepted count never exceeds C.
 
-## 12. Checklist trước khi bàn giao một quy trình
+## 12. Checklist Before Handing Off a Process
 
-Bạn có thể tự đối chiếu một quy trình mới với các câu hỏi sau:
+Check a new process against these questions:
 
-1. **Mục tiêu:** Có nêu rõ vấn đề thực tế và thế nào là thành công?
-2. **Dữ liệu:** Đầu vào, đầu ra, kiểu dữ liệu, thứ tự và đơn vị đo đã rõ?
-3. **Quy tắc:** Mọi điều kiện rẽ nhánh, trường hợp biên và giả định đã được ghi?
-4. **Thao tác:** Mỗi bước có thể thực hiện, quan sát và giải thích độc lập?
-5. **Trạng thái:** Dữ liệu nào thay đổi; quy tắc nào phải đúng trong toàn bộ quá trình?
-6. **Điểm dừng:** Mỗi vòng lặp có lý do chắc chắn sẽ kết thúc trên đầu vào hợp lệ?
-7. **Bằng chứng:** Có kết quả tính bằng tay, kiểm thử biên và các thuộc tính cần giữ?
-8. **Môi trường:** Nếu có mạng, cơ sở dữ liệu hoặc hành động bên ngoài, đã dự kiến lỗi, thử lại và đồng thời?
+1. **Goal:** Are the real-world problem and definition of success clearly stated?
+2. **Data:** Are inputs, outputs, types, ordering, and units clear?
+3. **Rules:** Are all branches, boundary cases, and assumptions documented?
+4. **Operations:** Can each step be executed, observed, and explained independently?
+5. **State:** Which data mutates; which rules must hold throughout the entire process?
+6. **Termination:** Does every loop have a guaranteed reason to finish on valid input?
+7. **Evidence:** Are there hand-traced examples, boundary tests, and properties to preserve?
+8. **Environment:** If networks, databases, or external actions are involved, are failures, retries, and concurrency addressed?
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Mô tả được** nghĩa là đầu vào, điều kiện, bước xử lý và kết quả không phụ thuộc cách đoán của người đọc.
-- **Thực hiện được** nghĩa là mọi nhánh có hành động cụ thể, trạng thái được quản lý và vòng lặp kết thúc trên đầu vào hợp lệ.
-- **Kiểm chứng được** nghĩa là có chuẩn đánh giá kết quả, các bất biến và ví dụ kiểm thử được xây dựng từ đặc tả.
-- Phân rã, trừu tượng hóa, logic và lựa chọn cấu trúc dữ liệu giúp biến một yêu cầu nghiệp vụ thành thuật toán rõ ràng; phân tích độ phức tạp giúp dự đoán khả năng mở rộng.
-- Trong phần mềm thực tế, sự đúng đắn còn phụ thuộc tính nhất quán của dữ liệu, đồng thời, giao dịch và lỗi từ hệ điều hành, mạng hoặc cơ sở dữ liệu.
+- **Describable** means inputs, conditions, steps, and outcomes do not rely on guesswork by the reader.
+- **Executable** means every branch has a concrete action, state is managed, and loops terminate on valid input.
+- **Verifiable** means evaluation criteria, invariants, and test cases are built from the specification.
+- Decomposition, abstraction, logic, and data structure selection turn a business requirement into a clear algorithm; complexity analysis predicts scalability.
+- In real software, correctness also depends on data consistency, concurrency, transactions, and failures across operating systems, networks, or databases.
 
-**Câu hỏi tự kiểm tra:** Nếu hai người cùng đọc một đặc tả mà xử lý một lượt đăng ký trùng theo hai cách khác nhau, bạn cần làm rõ quy tắc nào, sửa bước nào trong quy trình và bổ sung phép kiểm thử gì để ngăn lỗi tái diễn?
+**Self-check question:** If two people read the same specification yet handle a duplicate registration entry in two different ways, which rule needs clarifying, which step in the process needs updating, and what test should be added to prevent the discrepancy from recurring?

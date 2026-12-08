@@ -1,129 +1,129 @@
-# Cấu hình timeout, retry và xử lý kết quả chưa xác định
+# Configuring Timeouts, Retries, and Handling Unknown Outcomes
 
-## Mục tiêu và tình huống
+## Objectives and Scenario
 
-Trong chương **Java và máy khách**, bài này tập trung vào cách một ứng dụng Java giới hạn thời gian chờ Redis, thử lại có kiểm soát và xử lý trường hợp không biết chắc một thao tác ghi đã xảy ra hay chưa.
+In the **Java and Clients** chapter, this lesson focuses on how a Java application bounds the time spent waiting on Redis, retries safely under control, and handles cases where it is uncertain whether a write operation actually happened.
 
-Tình huống mở đầu:
+Opening scenario:
 
 ```text
-Java gửi INCR inventory:reserved
-Redis thực hiện tăng bộ đếm
-Phản hồi bị mất trên đường về
-Java nhận timeout
-Java thử lại INCR
-Bộ đếm tăng lần thứ hai
+Java sends INCR inventory:reserved
+Redis executes the counter increment
+The response is lost on the return path
+Java receives a timeout
+Java retries INCR
+The counter increments a second time
 ```
 
-Timeout bảo vệ thời gian chờ của ứng dụng, nhưng không phải bằng chứng Redis chưa thực hiện lệnh. Retry giúp phục hồi lỗi tạm thời, nhưng cũng có thể lặp tác động và làm hệ thống quá tải.
+Timeouts protect the application's wait budget, but they are not proof that Redis did not execute the command. Retries help recover from transient errors, yet they can also duplicate side effects and overload the system.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt timeout kết nối, timeout lệnh, timeout chờ kết quả và deadline đầu cuối.
-- Cấu hình một Java client với giới hạn rõ ràng và hiểu phạm vi của từng tham số.
-- Chọn thao tác được phép retry, giới hạn số lần, backoff và tổng ngân sách.
-- Biểu diễn kết quả `UNKNOWN` và thiết kế request ID để đối soát.
-- Thiết kế thử nghiệm lỗi và quan sát để điều chỉnh cấu hình dựa trên bằng chứng.
+- Distinguish connection timeout, command timeout, result-wait timeout, and end-to-end deadline.
+- Configure a Java client with clear bounds and understand the scope of each parameter.
+- Choose which operations are eligible for retry, cap attempt counts, and set backoff and total budgets.
+- Represent the `UNKNOWN` outcome and design request IDs for reconciliation.
+- Design fault tests and observability to tune configuration based on evidence.
 
-Ví dụ client dùng Java 17 trở lên và **Lettuce 7.9.0.RELEASE**. Đây là mốc API minh họa, không phải yêu cầu nâng mọi dự án lên phiên bản đó. Với client hoặc framework khác, cần đối chiếu đúng tham số và đơn vị; cùng tên “timeout” chưa chắc cùng phạm vi.
+Client examples use Java 17 or higher and **Lettuce 7.9.0.RELEASE**. This is an illustrative API baseline, not a requirement to upgrade every project to that version. For other clients or frameworks, check the exact parameters and units; the same name "timeout" does not guarantee the same scope.
 
-## 1. Bốn trạng thái cần phân biệt
+## 1. Four States to Distinguish
 
-Đừng chỉ dùng một biến boolean `success` cho mọi kết quả.
+Do not rely on a single boolean `success` for every outcome.
 
-| Trạng thái | Ý nghĩa | Ví dụ |
+| State | Meaning | Example |
 |---|---|---|
-| Thành công đã xác nhận | Có phản hồi theo hợp đồng lệnh | Nhận số mới từ INCR |
-| Không có dữ liệu hoặc không đạt điều kiện | Kết quả hợp lệ của lệnh | GET thiếu key; SET NX không tạo vì đã có key |
-| Thất bại đã xác định | Có bằng chứng thao tác mong muốn không được áp dụng | Bị từ chối trước khi dispatch; tham số lệnh đơn không hợp lệ |
-| Chưa xác định | Không đủ bằng chứng để kết luận có hay chưa có tác động | Mất phản hồi sau khi gửi một thao tác ghi |
+| Confirmed success | Response matches the command contract | Receiving the new number from INCR |
+| No data or condition not met | Valid command outcome | GET on missing key; SET NX did not create because key already exists |
+| Confirmed failure | Evidence that the intended operation was not applied | Rejected before dispatch; invalid single-command arguments |
+| Unknown | Insufficient evidence to conclude whether side effect occurred | Lost response after sending a write operation |
 
-Phân loại cần dựa trên giai đoạn và semantics. Một exception không tự đồng nghĩa “không có tác động”. Một lỗi trong script hoặc một nhóm thao tác còn có thể xảy ra sau khi các bước trước đã ghi dữ liệu.
+Classification must be based on stage and semantics. An exception does not automatically mean "no side effect." An error inside a script or a group of operations can even occur after earlier steps already wrote data.
 
 ```mermaid
 flowchart TD
-    A[Gửi thao tác Redis] --> B{Có kết quả xác nhận?}
-    B -->|Có| C{Kết quả theo hợp đồng?}
-    C --> D[Thành công hoặc kết quả điều kiện]
-    B -->|Không| E{Chứng minh chưa dispatch hoặc chưa áp dụng?}
-    E -->|Có| F[Thất bại xác định]
-    E -->|Không| G[UNKNOWN]
-    G --> H[Tra kết quả theo requestId hoặc thử lại an toàn]
+    A[Send Redis operation] --> B{Confirmed result?}
+    B -->|Yes| C{Result per contract?}
+    C --> D[Success or conditional outcome]
+    B -->|No| E{Proven not dispatched or not applied?}
+    E -->|Yes| F[Confirmed failure]
+    E -->|No| G[UNKNOWN]
+    G --> H[Look up result by requestId or retry safely]
 ```
 
-UNKNOWN là trạng thái của tri thức ở phía ứng dụng. Nó không nói rằng Redis đang “nửa chạy” một lệnh nguyên tử; có thể lệnh đã chạy hoàn toàn nhưng caller chưa nhận được bằng chứng.
+UNKNOWN is a state of knowledge on the application side. It does not say Redis is "half-running" an atomic command; the command may have completed fully while the caller never received confirmation.
 
-## 2. Một request có nhiều pha chờ
+## 2. A Request Has Multiple Waiting Phases
 
 ```text
-request vào ứng dụng
-    -> chờ executor hoặc giới hạn đồng thời
-    -> chờ mượn connection nếu dùng pool
-    -> DNS / TCP / TLS / xác thực / kích hoạt connection
-    -> xếp hàng command ở client
-    -> gửi và chờ Redis xử lý
-    -> nhận, decode và hoàn tất future
-    -> callback và xử lý nghiệp vụ
-    -> trả phản hồi
+request enters application
+    -> wait for executor or concurrency limit
+    -> wait to borrow connection if using a pool
+    -> DNS / TCP / TLS / auth / connection activation
+    -> command queuing in client
+    -> send and wait for Redis processing
+    -> receive, decode, and complete future
+    -> callbacks and business processing
+    -> return response
 ```
 
-Không phải request nào cũng mở connection mới. Với client lâu dài, nhiều request dùng connection đã có. Nhưng các pha thiết lập xuất hiện lại khi khởi động hoặc reconnect.
+Not every request opens a new connection. With a long-lived client, many requests reuse an existing connection. However, setup phases reappear on startup or during reconnects.
 
-| Thời hạn | Thường bảo vệ phần nào? | Không tự bảo vệ điều gì? |
+| Limit | What Does It Typically Protect? | What Does It Not Automatically Protect? |
 |---|---|---|
-| Chờ pool/executor | Thời gian đợi tài nguyên cục bộ | Thời gian lệnh chạy sau khi có tài nguyên |
-| TCP connect timeout | Thiết lập kết nối socket | Toàn bộ request và mọi pha DNS/TLS theo mọi thư viện |
-| Command timeout | Hoàn tất command theo cơ chế client | Tác động đã thực hiện tại server |
-| `Future.get(timeout)` | Thời gian caller chờ future tại lời gọi đó | Hủy hoặc rollback lệnh một cách chắc chắn |
-| Timeout reactive | Thời gian hoặc tín hiệu trong pipeline được bọc | Một transaction rollback ở Redis |
-| Deadline request | Ngân sách đầu cuối của một thao tác nghiệp vụ | Tự truyền xuống mọi thư viện nếu ứng dụng không làm |
-| Timeout của lệnh blocking | Thời gian Redis chờ điều kiện của lệnh | Giới hạn chung cho toàn request Java |
+| Pool/executor wait | Time waiting for local resources | Command execution time after acquiring the resource |
+| TCP connect timeout | Establishing the socket connection | The entire request and all DNS/TLS phases across all libraries |
+| Command timeout | Command completion per client mechanics | Side effects already executed on the server |
+| `Future.get(timeout)` | Time caller waits on the future at that call site | Guaranteed cancellation or rollback of the command |
+| Reactive timeout | Time or signals within the wrapped pipeline | A transaction rollback on Redis |
+| Request deadline | End-to-end budget of a business operation | Automatic propagation into every library unless the app does it |
+| Blocking command timeout | How long Redis waits for the command condition | Overall limit for the entire Java request |
 
-Các giai đoạn chi tiết phụ thuộc client, transport và cấu hình. Cần ghi rõ “500 ms tính từ đâu đến đâu” thay vì chỉ ghi “timeout 500”.
+Exact stages depend on the client, transport, and configuration. Specify "500 ms from where to where" rather than just writing "timeout 500."
 
-### Đơn vị cũng có thể khác nhau
+### Units Can Also Differ
 
-`BLPOP` có timeout theo giây; `XREAD ... BLOCK` dùng mili giây. Java có `Duration`, `TimeUnit` và các API nhận số nguyên với đơn vị riêng. Một giá trị đúng ở nơi này có thể lệch hàng nghìn lần khi chép sang nơi khác. Xem [BLPOP](https://redis.io/docs/latest/commands/blpop/).
+`BLPOP` takes a timeout in seconds; `XREAD ... BLOCK` uses milliseconds. Java has `Duration`, `TimeUnit`, and APIs accepting integers with their own units. A value that is right in one place can be off by a factor of a thousand when copied elsewhere. See [BLPOP](https://redis.io/docs/latest/commands/blpop/).
 
-## 3. Chia ngân sách thời gian từ ngoài vào trong
+## 3. Dividing the Time Budget from the Outside In
 
-### 3.1. Deadline đầu cuối
+### 3.1. End-to-End Deadline
 
-Giả sử một API có ngân sách 800 ms. Trong đó còn có xác thực, đọc database, Redis và tạo response. Không được cho mỗi phụ thuộc dùng toàn bộ 800 ms rồi cộng thêm retry.
+Suppose an API has an 800 ms budget. Within it are authentication, database reads, Redis, and response construction. Do not let each dependency consume the full 800 ms and then add retries on top.
 
-Một công thức điều phối ở mức ý tưởng:
-
-```text
-remaining = deadline - thời gian hiện tại
-attempt_timeout = min(giới hạn mỗi lần, remaining - biên trả kết quả)
-```
-
-Nếu ngân sách còn lại không đủ cho một lần thử có ích, không bắt đầu thêm. Backoff cũng tiêu tốn ngân sách. Deadline nên được tính bằng đồng hồ đơn điệu trong tiến trình, chẳng hạn `System.nanoTime()`, để đo khoảng thời gian thay vì phụ thuộc việc đồng hồ lịch được điều chỉnh.
-
-### 3.2. Retry không được tạo deadline mới
-
-Cách sai về ngân sách:
+A conceptual coordination formula:
 
 ```text
-request có hạn 800 ms
-lần 1 dùng 500 ms
-chờ 200 ms
-lần 2 lại được 500 ms
+remaining = deadline - current time
+attempt_timeout = min(per-attempt limit, remaining - response margin)
 ```
 
-Tổng đã có thể vượt hạn của request, chưa tính chi phí khác. Mỗi lần thử phải dùng phần ngân sách còn lại của cùng thao tác, không khởi động lại đồng hồ đầu cuối.
+If remaining budget is insufficient for a useful attempt, do not start another one. Backoff also consumes budget. Deadlines should be measured with an in-process monotonic clock, such as `System.nanoTime()`, to measure elapsed intervals rather than relying on wall-clock time that can be adjusted.
 
-### 3.3. Timeout ngắn hơn không luôn tốt hơn
+### 3.2. Retries Must Not Create a Fresh Deadline
 
-Timeout quá ngắn có thể tạo nhiều kết quả chưa rõ, reconnect và retry, làm tăng tải. Timeout quá dài giữ tài nguyên và kéo dài thời gian người dùng phải chờ.
+Wrong budgeting approach:
 
-Cần xem phân bố latency, đuôi trễ, mục tiêu của request, thời gian phục hồi và mức tải. Không lấy một con số từ môi trường local làm cấu hình vận hành chung cho mọi lệnh và mọi dịch vụ.
+```text
+request has 800 ms limit
+attempt 1 uses 500 ms
+wait 200 ms
+attempt 2 gets another 500 ms
+```
 
-## 4. Cấu hình Lettuce với ý nghĩa rõ ràng
+The total can already exceed the request's limit, not counting other overhead. Each attempt must use the remaining budget of the same operation, not restart the end-to-end clock.
 
-### 4.1. Một ví dụ được giới hạn phạm vi
+### 3.3. Shorter Timeouts Are Not Always Better
 
-Dependency Maven minh họa:
+Timeouts that are too short can generate many unknown outcomes, reconnects, and retries, increasing load. Timeouts that are too long hold onto resources and lengthen user wait times.
+
+Examine latency distributions, tail latencies, request goals, recovery times, and load levels. Do not take a single number from a local environment as a universal operational configuration for all commands and all services.
+
+## 4. Configuring Lettuce with Clear Meaning
+
+### 4.1. A Scoped Example
+
+Illustrative Maven dependency:
 
 ```xml
 <dependency>
@@ -133,7 +133,7 @@ Dependency Maven minh họa:
 </dependency>
 ```
 
-Ví dụ cấu hình cho nhóm lệnh thông thường có kỳ vọng phản hồi ngắn, không dùng chung cho blocking worker:
+Configuration example for a group of regular commands expecting short responses, not shared with blocking workers:
 
 ```java
 import io.lettuce.core.ClientOptions;
@@ -172,36 +172,36 @@ public final class TimeoutConfigurationDemo {
 }
 ```
 
-Các con số 300 ms, 500 ms và 256 chỉ phục vụ giải thích. Đây là chương trình học trên Redis local không xác thực; hệ thống thật cần cấu hình địa chỉ, TLS, quyền và bí mật phù hợp môi trường.
+The numbers 300 ms, 500 ms, and 256 are only for illustration. This is a learning program on unauthenticated local Redis; real systems must configure addresses, TLS, permissions, and secrets appropriate to the environment.
 
-### 4.2. Đọc từng lựa chọn
+### 4.2. Reading Each Option
 
-- `RedisURI.withTimeout` cung cấp thời hạn mặc định theo cơ chế connection/client, trong đó sync API dùng khi chờ command.
-- `SocketOptions.connectTimeout` giới hạn pha thiết lập TCP theo transport, không phải ngân sách của toàn request.
-- `TimeoutOptions.enabled(Duration)` bật cơ chế hết hạn command với một thời hạn cố định, bao gồm các API không đồng bộ theo phạm vi được thư viện mô tả.
-- `requestQueueSize` giới hạn hàng đợi request của connection. Khi đầy, ứng dụng phải xử lý từ chối thay vì giả định enqueue nội bộ luôn thành công.
-- `REJECT_COMMANDS` chọn từ chối lệnh mới khi connection ở trạng thái mất kết nối theo chính sách client.
-- `autoReconnect(true)` cho phép phục hồi connection, đồng thời cần hiểu hành vi queue và replay command.
+- `RedisURI.withTimeout` provides a default timeout per client/connection mechanics, which the sync API uses when awaiting commands.
+- `SocketOptions.connectTimeout` bounds the transport TCP setup phase, not the whole request budget.
+- `TimeoutOptions.enabled(Duration)` enables command expiration with a fixed duration, including asynchronous APIs within the scope described by the library.
+- `requestQueueSize` bounds the connection's request queue. When full, the application must handle rejection rather than assuming internal enqueueing always succeeds.
+- `REJECT_COMMANDS` chooses to reject new commands while the connection is in a disconnected state per client policy.
+- `autoReconnect(true)` enables connection recovery, while requiring understanding of queuing and command replay behavior.
 
-Nguồn mô tả: [Lettuce Client Options](https://redis.github.io/lettuce/advanced-usage/client-options/), [TimeoutOptions](https://raw.githubusercontent.com/redis/lettuce/7.9.0.RELEASE/src/main/java/io/lettuce/core/TimeoutOptions.java) và [SocketOptions](https://raw.githubusercontent.com/redis/lettuce/7.9.0.RELEASE/src/main/java/io/lettuce/core/SocketOptions.java).
+Reference sources: [Lettuce Client Options](https://redis.github.io/lettuce/advanced-usage/client-options/), [TimeoutOptions](https://raw.githubusercontent.com/redis/lettuce/7.9.0.RELEASE/src/main/java/io/lettuce/core/TimeoutOptions.java), and [SocketOptions](https://raw.githubusercontent.com/redis/lettuce/7.9.0.RELEASE/src/main/java/io/lettuce/core/SocketOptions.java).
 
-Lettuce mô tả command timeout bắt đầu khi command được gửi tới transport hoặc được xếp hàng trong lúc connection inactive. Nó không tự bao phủ mọi khoảng đợi trước khi ứng dụng gọi client, chẳng hạn đợi một task trong executor.
+Lettuce documents that command timeout starts when the command is dispatched to the transport or queued while the connection is inactive. It does not automatically cover every wait before the application calls the client, such as waiting for a task in an executor.
 
-### 4.3. Cấu hình phải có trước connection
+### 4.3. Options Must Be Set Before Connecting
 
-Connection kế thừa options tại lúc tạo. Đổi options trên client không tự cập nhật các connection đang tồn tại. Vì vậy cần áp dụng cấu hình trong quá trình khởi tạo có kiểm soát. Xem [Client Options](https://redis.github.io/lettuce/advanced-usage/client-options/).
+Connections inherit options at creation time. Changing options on the client does not automatically update already-existing connections. Therefore, apply configuration during controlled initialization. See [Client Options](https://redis.github.io/lettuce/advanced-usage/client-options/).
 
-Trong ứng dụng server, client thường sống theo vòng đời ứng dụng, không được tạo cho từng GET. Nếu dùng framework hoặc pool, xác định lớp nào thực sự tạo connection và cấu hình lớp đó. Chỉ khai báo một bean hoặc một property nhưng connection thật không dùng nó sẽ không tạo ra bảo vệ.
+In a server application, the client typically lives for the application lifecycle, not created per GET. If using a framework or pool, determine which component actually creates connections and configure that component. Simply declaring a bean or property that the real connection never uses provides no protection.
 
-### 4.4. Reconnect không tương đương retry nghiệp vụ
+### 4.4. Reconnect Does Not Equal Business Retry
 
-Từ chối command mới khi disconnected không thu hồi một command đã gửi. Auto reconnect có thể liên quan tới việc gửi lại command chưa hoàn tất theo chính sách client. Đây là một lớp khác với retry do ứng dụng hoặc framework thực hiện.
+Rejecting new commands while disconnected does not retract a command already sent. Auto reconnect can involve re-sending incomplete commands per client policy. This is a different layer from retries performed by the application or framework.
 
-Lettuce có cơ chế như replay filter trong các phiên bản hỗ trợ để kiểm soát replay. Không coi việc lọc một loại lệnh là bằng chứng lệnh cũ chưa chạy. Cần đọc đúng API và đánh giá tác động từng nhóm lệnh; xem [Command Execution Reliability](https://redis.github.io/lettuce/advanced-usage/command-execution-reliability/).
+Lettuce has mechanisms such as replay filters in supported versions to control replay. Do not treat filtering a command type as proof that an earlier command never ran. Read the exact API and evaluate the impact per command group; see [Command Execution Reliability](https://redis.github.io/lettuce/advanced-usage/command-execution-reliability/).
 
-## 5. Timeout của caller không phải timeout tại server
+## 5. Caller Timeout Is Not Server Timeout
 
-### 5.1. Future.get chỉ giới hạn một lần chờ
+### 5.1. `Future.get` Only Bounds One Wait
 
 ```java
 RedisFuture<Long> future = connection.async()
@@ -210,103 +210,103 @@ RedisFuture<Long> future = connection.async()
 Long value = future.get(200, TimeUnit.MILLISECONDS);
 ```
 
-Nếu `get` ném `TimeoutException`, caller đã chờ quá thời hạn đó. Không thể kết luận Redis chưa tăng counter. Command có thể vẫn đang đi, đã chạy hoặc phản hồi chưa được xử lý.
+If `get` throws `TimeoutException`, the caller waited past that limit. You cannot conclude Redis did not increment the counter. The command may still be in flight, already executed, or its response not yet processed.
 
-`Future.get(timeout)` và `cancel` có hợp đồng riêng của Java; không phải một giao thức rollback Redis. Xem [Future](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html).
+`Future.get(timeout)` and `cancel` have their own Java contract; they are not a Redis rollback protocol. See [Future](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html).
 
-### 5.2. orTimeout và cancellation cũng không đảo ngược tác động
+### 5.2. `orTimeout` and Cancellation Do Not Reverse Side Effects Either
 
 ```java
 future.toCompletableFuture()
     .orTimeout(200, TimeUnit.MILLISECONDS);
 ```
 
-`orTimeout` làm future tương ứng hoàn tất đặc biệt nếu chưa xong theo điều kiện API. `CompletableFuture.cancel` cũng là một dạng hoàn tất đặc biệt, không có quyền tự hủy một thay đổi ở hệ thống từ xa. Xem [CompletableFuture](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CompletableFuture.html).
+`orTimeout` causes the corresponding future to complete exceptionally if not yet done per API rules. `CompletableFuture.cancel` is also a form of exceptional completion, with no power to automatically undo a change on a remote system. See [CompletableFuture](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CompletableFuture.html).
 
-Đóng connection sau timeout cũng không chứng minh một thao tác đã gửi chưa chạy. Việc đó có thể còn ảnh hưởng các request khác trên connection dùng chung.
+Closing a connection after a timeout also does not prove an already-sent operation did not execute. Doing so may even affect other requests on a shared connection.
 
-### 5.3. Timeout blocking command phải được cấu hình riêng
+### 5.3. Blocking Command Timeouts Must Be Configured Separately
 
-Nếu `BLPOP` được phép chờ 5 giây nhưng command timeout Java là 300 ms, client có thể hết hạn trước khi Redis hoàn tất thời gian chờ hợp lệ. Worker sẽ liên tục gặp timeout dù queue đang rỗng đúng dự kiến.
+If `BLPOP` is allowed to wait 5 seconds while the Java command timeout is 300 ms, the client may expire before Redis finishes its valid wait period. The worker will continuously hit timeouts even when the queue is legitimately empty.
 
-Nên tách connection hoặc nhóm cấu hình cho các lệnh blocking; phối hợp server-side wait, client timeout, shutdown và thời gian phục hồi. Timeout của worker dài không phải lý do tăng timeout của toàn bộ request đọc cache.
+Separate connections or configuration groups for blocking commands; coordinate server-side wait, client timeout, shutdown, and recovery time. A long worker timeout is no reason to raise the timeout of every cache read request.
 
-## 6. Retry theo loại thao tác và loại lỗi
+## 6. Retrying by Operation Type and Error Type
 
-### 6.1. Hai câu hỏi trước mỗi lần thử lại
+### 6.1. Two Questions Before Every Retry
 
-1. Lỗi có khả năng tạm thời và lần thử mới có khả năng cải thiện không?
-2. Nếu lần trước đã thực hiện, lần thử mới có còn đúng nghiệp vụ không?
+1. Is the error likely transient, and can a new attempt plausibly improve the outcome?
+2. If the previous attempt already executed, is running another attempt still valid for business logic?
 
-Cả hai phải được xem xét. Một lỗi mạng có thể tạm thời nhưng retry INCR vẫn làm sai dữ liệu nếu lần trước đã chạy.
+Both must be evaluated. A network error may be transient, yet retrying `INCR` still corrupts data if the previous attempt already ran.
 
-| Trường hợp | Hướng xử lý |
+| Case | Handling Direction |
 |---|---|
-| GET timeout do lỗi tạm thời | Có thể retry có giới hạn nếu ngân sách và tải cho phép |
-| Sai thông tin xác thực hoặc thiếu quyền | Sửa cấu hình/quyền; retry nhanh thường không có ích |
-| WRONGTYPE, cú pháp hoặc dữ liệu đầu vào sai | Sửa lỗi dữ liệu/mã; không retry mù |
-| Hàng đợi client đầy | Giảm tải hoặc từ chối; retry ngay có thể làm đầy hơn |
-| MOVED/ASK khi dùng Cluster | Để cluster-aware client xử lý theo cấu hình; tính cả số lần điều hướng |
-| NOSCRIPT từ EVALSHA | Có thể có đường nạp/chạy script phù hợp; không coi mọi lỗi script là NOSCRIPT |
-| Mất phản hồi thao tác ghi | Giữ UNKNOWN cho đến khi có bằng chứng hoặc đường thử lại an toàn |
-| Caller đã hủy hoặc thread bị interrupt | Tôn trọng việc dừng; không tự tạo chuỗi retry mới |
+| GET timeout due to transient error | May retry with bounds if budget and load allow |
+| Invalid credentials or missing permissions | Fix config/permissions; fast retries rarely help |
+| `WRONGTYPE`, bad syntax, or invalid input data | Fix data/code bug; do not retry blindly |
+| Client queue full | Shed load or reject; immediate retry can fill it further |
+| `MOVED`/`ASK` with Cluster | Let the cluster-aware client handle per config; count redirections too |
+| `NOSCRIPT` from `EVALSHA` | May have a script load/run path; do not treat every script error as `NOSCRIPT` |
+| Lost response on a write operation | Hold `UNKNOWN` until evidence or a safe retry path exists |
+| Caller canceled or thread interrupted | Respect stopping; do not spawn a new retry chain |
 
-Không dùng `catch (Exception) -> retry` cho mọi trường hợp. Với exception bị bọc trong `ExecutionException` hoặc `CompletionException`, phân loại nguyên nhân có chủ đích; một wrapper kết nối có thể che một lỗi cấu hình không nên lặp.
+Do not use `catch (Exception) -> retry` for every case. For exceptions wrapped in `ExecutionException` or `CompletionException`, classify the root cause intentionally; a connection wrapper may hide a configuration error that should not be repeated.
 
-### 6.2. Mức an toàn của các thao tác ghi khác nhau
+### 6.2. Safety Levels of Different Write Operations
 
-| Thao tác | Rủi ro khi thử lại sau kết quả chưa rõ |
+| Operation | Risk When Retrying After an Unknown Outcome |
 |---|---|
-| `INCR`, `HINCRBY` | Có thể tăng hai lần |
-| `LPUSH`, `RPUSH` | Có thể thêm phần tử trùng |
-| `XADD ... *` | Có thể tạo hai entry cho cùng sự kiện |
-| `SET` cùng giá trị | Có thể ghi đè writer mới hoặc đặt lại TTL |
-| `SET NX` để lấy khóa | Kết quả lần sau không tự cho biết ai đã tạo khóa lần trước |
-| `DEL` | Có thể xóa một giá trị mới được tạo sau lần xóa đầu |
-| Script | Phải xem toàn bộ tác động và cơ chế idempotency |
+| `INCR`, `HINCRBY` | May increment twice |
+| `LPUSH`, `RPUSH` | May append duplicate elements |
+| `XADD ... *` | May create two entries for the same event |
+| `SET` same value | May overwrite a newer writer or reset TTL |
+| `SET NX` to acquire a lock | A subsequent result does not itself tell who created the lock previously |
+| `DEL` | May delete a new value created after the first deletion |
+| Script | Must examine all side effects and idempotency mechanisms |
 
-Không chỉ hỏi một lệnh có idempotent về toán học hay không. Cần xem thời gian, TTL và các writer đồng thời. Ví dụ đặt lại TTL mỗi lần retry có thể kéo dài thời gian tồn tại so với yêu cầu ban đầu; semantics hết hạn được mô tả tại [EXPIRE](https://redis.io/docs/latest/commands/expire/).
+Do not just ask whether a command is mathematically idempotent. Consider timing, TTL, and concurrent writers. For instance, resetting TTL on every retry can extend lifetime beyond the original requirement; expiration semantics are described at [EXPIRE](https://redis.io/docs/latest/commands/expire/).
 
-## 7. Ngân sách retry, backoff và jitter
+## 7. Retry Budget, Backoff, and Jitter
 
-### 7.1. Giới hạn số lần và tổng thời gian
+### 7.1. Bounding Attempt Count and Total Time
 
-Một chính sách cần công bố:
+A policy should state explicitly:
 
 ```text
-maxAttempts: tính cả lần đầu hay chỉ số lần thử lại?
-perAttemptTimeout: bao nhiêu, tính từ mốc nào?
-totalDeadline: toàn bộ thao tác có bao nhiêu thời gian?
-retryableErrors: loại lỗi nào được phép?
-retryableOperations: thao tác nào được phép?
-backoff: chờ bao lâu giữa các lần?
-jitter: phân tán thời điểm thử lại thế nào?
+maxAttempts: does it include the initial attempt or only retries?
+perAttemptTimeout: how long, measured from what starting point?
+totalDeadline: how much total time does the whole operation have?
+retryableErrors: which error types are allowed?
+retryableOperations: which operations are allowed?
+backoff: how long to wait between attempts?
+jitter: how are retry times spread out?
 ```
 
-Viết rõ “3 lần tổng cộng” hoặc “2 lần retry sau lần đầu”. Khác biệt nhỏ này có thể nhân tải khi nhiều lớp cùng thử lại.
+State clearly "3 attempts total" or "2 retries after the initial attempt." This small difference can multiply load when multiple layers retry together.
 
-### 7.2. Backoff làm giảm vòng lặp lỗi dồn dập
+### 7.2. Backoff Reduces Concentrated Error Loops
 
-Một dạng exponential backoff có giới hạn:
+A form of bounded exponential backoff:
 
 ```text
 baseDelay(n) = min(maxDelay, initialDelay × 2^n)
-actualDelay  = một giá trị được phân tán theo chính sách jitter
+actualDelay  = a value spread out per jitter policy
 ```
 
-Jitter giúp nhiều instance không đồng loạt thử lại tại cùng một thời điểm. Nó không tạo thêm năng lực cho Redis; cần kết hợp giới hạn concurrency và cơ chế dừng nhận khi phụ thuộc không khỏe.
+Jitter prevents multiple instances from retrying simultaneously at the exact same instant. It does not add capacity to Redis; combine it with concurrency limits and mechanisms to stop intake when dependencies are unhealthy.
 
-Nếu queue client đã đầy, retry ngay thường chỉ tạo thêm tác vụ đang chờ. Nếu toàn bộ Redis đang gián đoạn, một lượng lớn request retry có thể gây bão khi kết nối hồi phục.
+If the client queue is already full, retrying immediately usually just adds more pending tasks. If all of Redis is disrupted, a flood of retrying requests can cause a storm when connectivity returns.
 
-### 7.3. Tránh nhân retry giữa các tầng
+### 7.3. Avoid Multiplying Retries Across Layers
 
-Giả sử HTTP client của người dùng thử ba lần, service thử Redis ba lần, và client lại replay command khi reconnect. Tổng số lần một tác động có thể được thực hiện không còn là ba.
+Suppose the user's HTTP client retries three times, the service retries Redis three times, and the client also replays commands on reconnect. The total number of times a side effect can execute is no longer three.
 
-Chọn một nơi sở hữu retry nghiệp vụ và ghi rõ các cơ chế khác. Circuit breaker có thể ngừng gọi trong một số giai đoạn, bulkhead giới hạn tài nguyên, rate limit giảm lượng vào; chúng không tự khử trùng một thao tác ghi đã được thực hiện.
+Pick one owner for business retries and document the other mechanisms. Circuit breakers can halt calls during certain periods, bulkheads bound resources, and rate limits reduce intake; none of them automatically deduplicates a write operation that already ran.
 
-## 8. Ví dụ reactive retry chỉ cho GET
+## 8. Reactive Retry Example for GET Only
 
-Ví dụ dưới đây là một hàm đọc với Lettuce reactive API và Reactor. Dùng dependency Reactor tương thích với client/BOM của dự án. Các con số chỉ để minh họa cấu trúc: timeout từng lần, backoff có giới hạn, filter lỗi và timeout toàn chuỗi.
+The example below is a read function using the Lettuce reactive API and Reactor. Use Reactor dependencies compatible with your project's client/BOM. The numbers only illustrate structure: per-attempt timeout, bounded backoff, error filtering, and overall chain timeout.
 
 ```java
 import io.lettuce.core.RedisCommandTimeoutException;
@@ -342,156 +342,156 @@ public final class BoundedRedisRead {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `defer` tạo lần gọi theo mỗi subscription.
-- Timeout 250 ms nằm trước retry, nên áp dụng cho từng lần subscribe upstream.
-- `Retry.backoff(2, ...)` cho tối đa hai lần retry sau lần đầu, không phải hai lần tổng cộng.
-- Filter minh họa chỉ cho hai loại timeout của thao tác đọc; không tự retry mọi exception kết nối.
-- Timeout 800 ms ở ngoài giới hạn toàn chuỗi gồm các lần và thời gian chờ backoff.
-- GET thiếu key vẫn hoàn tất rỗng; đó không phải lỗi để retry.
+- `defer` creates an invocation per subscription.
+- The 250 ms timeout precedes retry, so it applies to each upstream subscription attempt.
+- `Retry.backoff(2, ...)` allows at most two retries after the first attempt, not two attempts total.
+- The filter illustrates allowing only two read timeout exception types; it does not automatically retry all connection exceptions.
+- The outer 800 ms timeout caps the entire chain including attempts and backoff waits.
+- A GET on a missing key still completes empty; that is not an error to retry.
 
-Semantics retry được mô tả trong [Reactor Retry](https://projectreactor.io/docs/core/release/api/reactor/util/retry/Retry.html). Trong ứng dụng thật, deadline còn lại của request cần được truyền vào thay cho một hằng số độc lập. Nếu ngân sách ngoài ngắn hơn, không được giả định hàm luôn có đủ 800 ms.
+Retry semantics are described in [Reactor Retry](https://projectreactor.io/docs/core/release/api/reactor/util/retry/Retry.html). In a real application, the request's remaining deadline should be passed in instead of an independent constant. If the outer budget is shorter, never assume the function always has a full 800 ms.
 
-Không sao chép policy này sang `INCR` hoặc `XADD` chỉ bằng cách đổi tên hàm. Retry reactive là subscribe lại và có thể gửi lệnh mới. Cũng không dùng `Thread.sleep` trong callback Netty để thực hiện backoff; dùng cơ chế lập lịch phù hợp với mô hình async/reactive.
+Do not copy this policy to `INCR` or `XADD` merely by changing the method name. Reactive retry resubscribes and can send a new command. Also never use `Thread.sleep` inside a Netty callback to implement backoff; use scheduling mechanisms suited to the async/reactive model.
 
-## 9. Thiết kế đường xử lý UNKNOWN cho thao tác ghi
+## 9. Designing an `UNKNOWN` Handling Path for Writes
 
-### 9.1. Request ID phải ổn định
+### 9.1. Request IDs Must Be Stable
 
-Khi cùng một ý định nghiệp vụ được thử lại, giữ cùng request ID:
+When the same business intent is retried, keep the same request ID:
 
 ```text
 requestId = reserve-order-42-attempt-business-1
-operation = chuyển trạng thái đặt chỗ của order-42
-payloadHash = hash theo quy tắc chuẩn hóa đã định
+operation = transition reservation state of order-42
+payloadHash = hash per defined canonicalization rule
 ```
 
-ID này khác số thứ tự lần gọi mạng. Nếu mỗi timeout sinh một request ID mới, cơ chế chống trùng sẽ coi đó là yêu cầu mới.
+This ID differs from a network call sequence number. If every timeout generates a new request ID, the deduplication mechanism will treat it as a brand-new request.
 
-Phạm vi thường gồm loại tác động/handler và request ID. Hai tác động nghiệp vụ độc lập không nên vô tình dùng một marker toàn cục khiến chúng chặn nhau.
+Scope usually includes operation/handler type and request ID. Two independent business actions should not accidentally share a global marker that blocks each other.
 
-### 9.2. Cần lưu cả kết quả hoặc bằng chứng hoàn tất
+### 9.2. Store Both the Result or Completion Proof
 
-Một thiết kế có thể lưu:
+A design might store:
 
 ```text
 requestId
 payloadHash
-trạng thái: đang chờ / đã hoàn tất / thất bại đã xác định
-kết quả đã được chấp nhận
-phiên bản nghiệp vụ
-thời điểm và thời hạn giữ
+status: pending / completed / confirmed failed
+accepted result
+business version
+timestamp and retention period
 ```
 
-Sau timeout, ứng dụng tra cứu kết quả theo request ID từ nơi có thẩm quyền. Nếu đã hoàn tất và payload khớp, trả lại kết quả đã lưu. Nếu chưa có bằng chứng, vẫn có thể phải giữ UNKNOWN: việc “chưa thấy marker” trên một replica bị trễ không chứng minh thao tác chưa xảy ra.
+After a timeout, the application looks up the result by request ID from an authoritative store. If already completed and the payload matches, return the stored result. If no proof exists yet, you may still have to hold `UNKNOWN`: "not seeing the marker" on a lagging replica does not prove the operation did not run.
 
-Cùng request ID nhưng payload khác là xung đột hợp đồng, không phải duplicate hợp lệ để bỏ qua im lặng.
+Same request ID with a different payload is a contract conflict, not a valid duplicate to ignore silently.
 
-### 9.3. Marker và tác động phải được kết hợp phù hợp
+### 9.3. Markers and Side Effects Must Be Combined Properly
 
-Nếu tất cả dữ liệu nằm trong Redis, có thể thiết kế script hoặc Function để kiểm tra request ID, kiểm tra điều kiện, cập nhật dữ liệu và lưu kết quả trong phạm vi nguyên tử phù hợp. Cần tuân theo ràng buộc key/slot trong cluster và giữ script ngắn.
+If all data lives in Redis, you can design a script or Function to check the request ID, verify conditions, update data, and save the result within an appropriate atomic scope. Follow key/slot constraints in cluster and keep scripts short.
 
-Atomic execution ngăn client khác xen vào, nhưng không đồng nghĩa mọi lỗi script sẽ rollback các lệnh đã ghi trước đó. Phải kiểm tra kiểu dữ liệu, đầu vào và các đường lỗi. Xem [Redis Lua scripting](https://redis.io/docs/latest/develop/programmability/eval-intro/).
+Atomic execution prevents other clients from interleaving, but does not mean every script error rolls back prior writes. Check data types, inputs, and error paths. See [Redis Lua scripting](https://redis.io/docs/latest/develop/programmability/eval-intro/).
 
-Nếu tác động nằm trong một relational database, inbox và thay đổi nghiệp vụ có thể cần cùng transaction tại database đó. Nếu tác động là gọi HTTP, cần idempotency key hoặc cơ chế đối soát ở hệ thống nhận. Một marker Redis riêng lẻ không tự tạo transaction với database hay API bên ngoài.
+If the side effect lives in a relational database, the inbox and business change may need to share a transaction in that database. If the side effect is an HTTP call, an idempotency key or reconciliation mechanism on the receiving system is needed. A standalone Redis marker does not automatically form a transaction with an external database or API.
 
-### 9.4. Những cách xử lý UNKNOWN không an toàn
+### 9.4. Unsafe Ways to Handle `UNKNOWN`
 
-| Cách làm | Vấn đề |
+| Approach | Problem |
 |---|---|
-| Timeout thì trả “chắc chắn thất bại” | Caller có thể thử lại và tạo tác động trùng |
-| Timeout thì trả thành công để tránh retry | Có thể báo một tác động chưa hề xảy ra |
-| Ghi marker trước, rồi mới tác động độc lập | Crash giữa hai bước có thể làm mất tác động |
-| Tác động trước, ghi marker độc lập sau | Crash có thể để lần sau lặp tác động |
-| Đọc giá trị hiện tại rồi đoán request đã chạy | Các writer khác hoặc replica trễ làm kết luận sai |
-| Dùng một TTL marker tùy ý | Request cũ có thể quay lại sau khi marker hết hạn |
+| On timeout return "definitely failed" | Caller may retry and cause duplicate side effects |
+| On timeout return success to avoid retries | May report an effect that never happened |
+| Write marker first, then apply effect separately | Crash between the two steps can lose the effect |
+| Apply effect first, write marker separately afterward | Crash can cause the next attempt to repeat the effect |
+| Read current value and guess whether the request ran | Other writers or lagging replicas lead to wrong conclusions |
+| Use an arbitrary marker TTL | Old requests can reappear after the marker expires |
 
-Một API nghiệp vụ có thể trả operation ID để caller tra trạng thái. Chỉ báo “đã tiếp nhận để xử lý tiếp” khi hệ thống thực sự đã lưu trách nhiệm đó một cách đủ bền; một entry trong bộ nhớ JVM chưa chắc đáp ứng hợp đồng này.
+A business API can return an operation ID for the caller to query status. Only report "accepted for further processing" once the system has durably persisted that responsibility; an entry in JVM memory rarely meets that contract.
 
-## 10. Lưu bền, replication và WAIT không phải rollback
+## 10. Durability, Replication, and `WAIT` Are Not Rollback
 
-Nhận được kết quả lệnh khác với đáp ứng mọi yêu cầu lưu bền sau sự cố. Cần đánh giá RDB/AOF, replication, failover và phục hồi theo hợp đồng dữ liệu.
+Receiving a command result differs from meeting all post-failure durability requirements. Evaluate RDB/AOF, replication, failover, and recovery against the data contract.
 
-`WAIT` có thể chờ một số replica xác nhận các ghi trước đó trên connection. Nếu số xác nhận không đạt mong muốn khi hết thời gian, thao tác ghi trước đó không bị tự hoàn tác. `WAIT` cũng không biến Redis thành một hệ thống strong consistency trong mọi tình huống failover. Xem [WAIT](https://redis.io/docs/latest/commands/wait/).
+`WAIT` can wait for a number of replicas to acknowledge prior writes on the connection. If the desired number of acknowledgments is not reached when the timeout expires, prior write operations are not automatically undone. `WAIT` also does not turn Redis into a strongly consistent system across all failover scenarios. See [WAIT](https://redis.io/docs/latest/commands/wait/).
 
-Do đó, quy trình `ghi -> WAIT timeout -> ghi lại vô điều kiện` có thể lặp tác động. Phải phân biệt:
+Consequently, a `write -> WAIT timeout -> unconditionally write again` flow can duplicate side effects. Distinguish:
 
-- Đã thực hiện thao tác tại primary chưa?
-- Đã nhận đủ bằng chứng replication theo yêu cầu chưa?
-- Tác động còn tồn tại sau một lỗi cụ thể không?
+- Was the operation executed on the primary?
+- Were enough replication acknowledgments received as required?
+- Does the effect still exist after a specific failure?
 
-Đây là các câu hỏi khác nhau. Việc không đạt một mức xác nhận không chứng minh mức trước đó chưa xảy ra.
+These are distinct questions. Failing to achieve one acknowledgment level does not prove the previous step never occurred.
 
-## 11. Chẩn đoán trước khi tăng timeout
+## 11. Diagnose Before Raising Timeouts
 
-Một command timeout có thể bắt nguồn từ nhiều nơi:
+A command timeout can originate from many places:
 
-| Nhóm nguyên nhân | Điều nên kiểm tra |
+| Cause Group | What to Check |
 |---|---|
-| Redis bận hoặc lệnh lớn | Thời gian lệnh, payload, key nóng và workload cùng chạy |
-| Network hoặc kết nối | RTT, packet loss, reset, TLS, DNS và reconnect |
-| Client quá tải | Command queue, in-flight, executor, GC và heap |
-| Event loop bị chặn | Callback blocking, decode hoặc xử lý nặng trên luồng I/O |
-| Pool cạn | Thời gian mượn, connection bị giữ lâu hoặc rò rỉ |
-| Lệnh blocking dùng chung cấu hình | Thời gian chờ hợp lệ ở server so với deadline client |
-| Retry quá nhiều tầng | Số lần gửi thực tế trên mỗi yêu cầu nghiệp vụ |
+| Busy Redis or large command | Command duration, payload, hot keys, and concurrent workloads |
+| Network or connectivity | RTT, packet loss, resets, TLS, DNS, and reconnects |
+| Overloaded client | Command queue, in-flight count, executor, GC, and heap |
+| Blocked event loop | Blocking callbacks, decoding, or heavy work on I/O threads |
+| Exhausted pool | Borrow time, long-held connections, or leaks |
+| Blocking commands sharing config | Valid server wait time versus client deadline |
+| Too many retry layers | Actual send count per business request |
 
-Tăng timeout có thể giảm số exception nhưng làm thời gian giữ tài nguyên dài hơn, che một nút thắt và khiến hàng đợi tăng. Cần đo trước khi điều chỉnh.
+Increasing timeouts may reduce exception counts while lengthening resource hold times, hiding a bottleneck, and growing queues. Measure before adjusting.
 
-Các chỉ số ứng dụng nên gồm:
+Application metrics should include:
 
-- Tổng deadline và thời gian còn lại lúc bắt đầu từng lần.
-- Thời gian chờ tài nguyên, command latency và thời gian callback.
-- Số lần thử và lý do retry theo loại thao tác.
-- Số UNKNOWN, thời gian đối soát và số kết quả đã được xác minh.
-- Queue depth, in-flight, queue rejection và reconnect.
-- Số duplicate bị ngăn cùng xung đột request ID/payload.
+- Total deadline and remaining time at the start of each attempt.
+- Resource wait time, command latency, and callback duration.
+- Attempt count and retry reason by operation type.
+- `UNKNOWN` count, reconciliation duration, and verified outcome count.
+- Queue depth, in-flight count, queue rejections, and reconnects.
+- Duplicates prevented along with request ID/payload conflicts.
 
-Log nên có request ID, loại lệnh, số lần thử, deadline và loại lỗi. Không ghi password, token hoặc toàn bộ payload nhạy cảm chỉ để debug timeout. Cần phân biệt thao tác đọc, thao tác ghi và thao tác có đường đối soát.
+Logs should contain request ID, command type, attempt count, deadline, and error category. Do not log passwords, tokens, or full sensitive payloads just to debug timeouts. Distinguish reads, writes, and operations with reconciliation paths.
 
-## 12. Bài thực hành với lỗi có kiểm soát
+## 12. Hands-On Practice with Controlled Faults
 
-Chỉ thực hiện trên môi trường thử nghiệm được phép; không cố tạo timeout bằng lệnh nặng trên Redis dùng chung.
+Run only in authorized test environments; never try to induce timeouts with heavy commands on shared Redis.
 
-### Thử nghiệm A: caller hết thời gian nhưng lệnh có thể hoàn tất
+### Experiment A: Caller Times Out While Command May Complete
 
-Gửi một thao tác ghi trên namespace thử nghiệm và tạo tình huống phản hồi về client bị trễ hoặc mất bằng công cụ mô phỏng network phù hợp. Quan sát exception ở Java rồi đối soát trạng thái từ một connection khác.
+Send a write operation on a test namespace and induce a delayed or dropped client return path with a suitable network simulation tool. Observe the exception in Java and then reconcile state from another connection.
 
-Mục tiêu: chứng minh timeout của caller không tương đương “chưa có tác động”. Không chỉ đo số exception.
+Goal: prove caller timeout does not equal "no side effect." Do not just count exceptions.
 
-### Thử nghiệm B: retry một phép tăng
+### Experiment B: Retrying an Increment
 
-Dùng một counter riêng, định danh yêu cầu và ghi số lần gửi thực tế. So sánh retry vô điều kiện với một thiết kế lưu bằng chứng kết quả theo request ID. Sau mỗi lỗi, kiểm tra trạng thái nghiệp vụ chứ không chỉ giá trị future.
+Use a dedicated counter, request identifier, and record actual send counts. Compare unconditional retries against a design storing outcome evidence by request ID. After each failure, inspect business state rather than just future values.
 
-Mục tiêu: một ý định nghiệp vụ được thử nhiều lần vẫn chỉ có một tác động đã chấp nhận theo hợp đồng.
+Goal: a business intent attempted multiple times still produces only one accepted effect per contract.
 
-### Thử nghiệm C: Redis không sẵn sàng
+### Experiment C: Redis Unavailable
 
-So sánh việc cho queue khi disconnected với từ chối lệnh mới, trong giới hạn cấu hình thử nghiệm. Quan sát heap, queue rejection, thời gian request và lượng tải dồn khi phục hồi.
+Compare queuing while disconnected against rejecting new commands, within test config limits. Observe heap, queue rejections, request duration, and burst load on recovery.
 
-Mục tiêu: hiểu đánh đổi giữa chờ phục hồi và bảo vệ tài nguyên. Queue trong client không phải một kho công việc bền qua JVM restart.
+Goal: understand the trade-off between waiting for recovery and protecting resources. A client-side queue is not a durable work store across JVM restarts.
 
-### Thử nghiệm D: timeout của worker blocking
+### Experiment D: Blocking Worker Timeout
 
-Dùng queue rỗng với thời gian chờ hợp lệ ở Redis dài hơn cấu hình command timeout, quan sát lỗi. Sau đó tạo cấu hình riêng phù hợp cho worker và đường dừng.
+Use an empty queue with a valid Redis wait longer than the command timeout config and observe the error. Then create a separate configuration suited for the worker and its shutdown path.
 
-Mục tiêu: không áp một timeout chung cho mọi loại thao tác.
+Goal: never apply one blanket timeout across every operation type.
 
-### Hồ sơ cấu hình cần hoàn thành
+### Configuration Profile to Complete
 
 ```text
-Nhóm thao tác:
-Deadline đầu cuối:
-Thời hạn connect / command / chờ caller:
-Giới hạn queue và in-flight:
-Số lần thử tối đa, tính cả lần đầu hay không:
-Loại lỗi và thao tác được retry:
-Backoff và jitter:
-Ai sở hữu retry nghiệp vụ:
-Cách xử lý UNKNOWN:
-Nơi giữ kết quả theo requestId và thời gian giữ:
-Chỉ số cảnh báo và thử lỗi đã thực hiện:
+Operation group:
+End-to-end deadline:
+Connect / command / caller-wait timeouts:
+Queue and in-flight limits:
+Max attempts, whether initial attempt is included:
+Retryable errors and operations:
+Backoff and jitter:
+Who owns business retries:
+How UNKNOWN is handled:
+Where results are stored by requestId and retention time:
+Alert metrics and fault tests performed:
 ```
 
-Cấu hình tốt phải làm rõ cả thời gian chờ và tính đúng của tác động. Khi mạng chỉ cho biết “chưa nhận được phản hồi”, ứng dụng cần một hợp đồng để đối soát hoặc thử lại an toàn, thay vì biến sự thiếu bằng chứng thành một kết luận sai.
+Good configuration clarifies both waiting time and correctness of side effects. When the network only tells you "no response received yet," the application needs a contract to reconcile or retry safely, instead of turning missing evidence into a false conclusion.

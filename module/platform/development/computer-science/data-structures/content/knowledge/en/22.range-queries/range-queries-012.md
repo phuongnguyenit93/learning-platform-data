@@ -1,78 +1,78 @@
-# Xây cây đoạn, cập nhật điểm và truy vấn đoạn
+# Building Segment Trees, Point Updates, and Range Queries
 
-**Cây đoạn** (*segment tree*) là cấu trúc dữ liệu dạng cây dùng để trả lời các truy vấn trên một đoạn liên tiếp của mảng, đồng thời hỗ trợ cập nhật phần tử. Với một phép kết hợp phù hợp như tổng, min, max hoặc gcd, cây đoạn có thể xây dựng trong O(n), cập nhật một phần tử trong O(log n) và truy vấn một đoạn trong O(log n).
+A **segment tree** is a tree-based data structure used to answer queries over a contiguous interval of an array while also supporting element updates. With a suitable combine operation such as sum, min, max, or gcd, a segment tree can be built in O(n), update a single element in O(log n), and query a range in O(log n).
 
-Ý tưởng chính là chia mảng thành các đoạn con. Mỗi nút lưu kết quả tổng hợp của một đoạn; nút cha được tính bằng cách kết hợp kết quả của hai nút con. Khi một phần tử thay đổi, chỉ các nút trên đường từ lá tương ứng về gốc cần được tính lại. Khi truy vấn một đoạn, ta kết hợp các nút con phủ kín đoạn cần hỏi.
+The core idea is partitioning the array into subranges. Each node stores the aggregated result of a range; a parent node is computed by combining the results of its two child nodes. When an element changes, only the nodes along the path from the corresponding leaf back to the root need recalculation. When querying a range, we combine the subnodes that cover the requested range.
 
-Bài này tập trung vào **cập nhật điểm** (*point update*) và **truy vấn đoạn** (*range query*), dùng quy ước đoạn nửa mở [l, r). Ta sẽ xây cây, truy vấn tổng/min, cập nhật một phần tử, chứng minh chi phí, rồi làm rõ điều kiện đại số để cây đoạn dùng được với nhiều phép tổng hợp khác nhau.
+This lesson focuses on **point updates** and **range queries**, using the half-open range convention [l, r). We will build the tree, query sums/mins, update an element, prove costs, and clarify the algebraic conditions enabling segment trees to support diverse aggregation operations.
 
-Bài thuộc chương **Truy vấn đoạn** của học phần cấu trúc dữ liệu. Cây đoạn là công cụ quan trọng khi cần duy trì thông tin trên mảng có cập nhật, đặc biệt khi truy vấn không chỉ là tổng tiền tố.
+This lesson belongs to the **Range Queries** chapter of the data structures course. Segment trees are an essential tool for maintaining information over mutable arrays, especially when queries go beyond prefix sums.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả cây đoạn và ý nghĩa đoạn mà mỗi nút quản lý.
-- Xây dựng cây cho mảng có n phần tử, kể cả khi n không phải lũy thừa của 2.
-- Cài đặt build, point update và range query.
-- Dùng đoạn nửa mở [l, r) để tránh nhầm chỉ số biên.
-- Giải thích vai trò của phép kết hợp kết hợp được và phần tử đơn vị.
-- Phân tích thời gian O(n), O(log n) và bộ nhớ O(n).
-- Xử lý đoạn rỗng, chỉ số không hợp lệ và mảng rỗng.
-- Nhận biết khi nào cần lazy propagation cho cập nhật cả đoạn.
-- So sánh cây đoạn với Fenwick tree và các cấu trúc truy vấn tĩnh.
+- Describe a segment tree and the range managed by each node.
+- Build a tree for an n-element array, even when n is not a power of 2.
+- Implement build, point update, and range query.
+- Use half-open ranges [l, r) to avoid off-by-one boundary errors.
+- Explain the roles of an associative combine operation and an identity element.
+- Analyze O(n) time, O(log n) time, and O(n) memory.
+- Handle empty ranges, invalid indices, and empty arrays.
+- Recognize when lazy propagation is needed for whole-range updates.
+- Compare segment trees with Fenwick trees and static query structures.
 
-## 1. Bài toán truy vấn đoạn
+## 1. The Range Query Problem
 
-Cho mảng:
+Given an array:
 
 ~~~text
 A = [2, 1, 3, 4, 5, 2, 6, 7]
       0  1  2  3  4  5  6  7
 ~~~
 
-Ta có thể cần thực hiện xen kẽ các thao tác:
+We may need to interleave operations such as:
 
-- Tính tổng A[l] + A[l+1] + ... + A[r-1].
-- Tìm giá trị nhỏ nhất hoặc lớn nhất trong đoạn.
-- Cập nhật A[i] thành một giá trị mới.
-- Tiếp tục truy vấn sau nhiều lần cập nhật.
+- Compute the sum A[l] + A[l+1] + ... + A[r-1].
+- Find the minimum or maximum value in a range.
+- Update A[i] to a new value.
+- Continue querying after many updates.
 
-Nếu mỗi truy vấn quét trực tiếp đoạn, một truy vấn có thể tốn O(n). Nếu có q truy vấn và u cập nhật, cách quét lại có thể tốn O(qn + u) hoặc hơn tùy độ dài đoạn.
+If every query scans the range directly, one query can take O(n). With q queries and u updates, rescanning can cost O(qn + u) or more depending on range lengths.
 
-Cây đoạn tiền xử lý các đoạn con để tái sử dụng kết quả. Nó giúp cả truy vấn và cập nhật điểm có chi phí logarithmic.
+A segment tree precomputes subranges to reuse results, giving logarithmic cost for both queries and point updates.
 
-### Quy ước đoạn nửa mở
+### Half-Open Range Convention
 
-Trong toàn bài, đoạn [l, r) bao gồm l nhưng không bao gồm r:
+Throughout this lesson, range [l, r) includes l and excludes r:
 
 \[
 [l,r)=\{l,l+1,\ldots,r-1\}.
 \]
 
-Ví dụ:
+Examples:
 
-- [0, 3) gồm các chỉ số 0, 1, 2.
-- [2, 5) gồm các chỉ số 2, 3, 4.
-- [4, 4) là đoạn rỗng.
-- [0, n) là toàn bộ mảng.
+- [0, 3) consists of indices 0, 1, 2.
+- [2, 5) consists of indices 2, 3, 4.
+- [4, 4) is an empty range.
+- [0, n) is the entire array.
 
-Đoạn nửa mở giúp độ dài luôn bằng r-l và hai đoạn kề nhau [l,m), [m,r) ghép chính xác thành [l,r).
+Half-open ranges ensure the length is always r-l and two adjacent ranges [l,m), [m,r) concatenate cleanly into [l,r).
 
-## 2. Cấu trúc cây đoạn
+## 2. Segment Tree Structure
 
-Với mảng có n phần tử, gốc đại diện cho toàn bộ đoạn [0,n). Mỗi nút nội bộ quản lý một đoạn [l,r) và chia thành hai đoạn con:
+For an n-element array, the root represents the entire range [0,n). Each internal node manages a range [l,r) and splits it into two child ranges:
 
 \[
 m=\left\lfloor\frac{l+r}{2}\right\rfloor.
 \]
 
-- Con trái quản lý [l,m).
-- Con phải quản lý [m,r).
+- Left child manages [l,m).
+- Right child manages [m,r).
 
-Khi r-l=1, nút là lá và quản lý đúng một phần tử A[l].
+When r-l=1, the node is a leaf and manages a single element A[l].
 
-Ví dụ với n=8:
+Example for n=8:
 
 ~~~text
                          [0,8)
@@ -84,63 +84,63 @@ Ví dụ với n=8:
          [0,1)[1,2)[2,3)[3,4)[4,5)[5,6)[6,7)[7,8)
 ~~~
 
-Mỗi lá tương ứng một vị trí mảng. Mỗi nút cha lưu kết quả kết hợp của hai nút con.
+Each leaf corresponds to an array position. Each parent node stores the combined result of its two children.
 
-### Cây không phải cây tìm kiếm nhị phân
+### Not a Binary Search Tree
 
-Cây đoạn chia **chỉ số mảng** thành các đoạn. Nó không sắp xếp giá trị và không có quy tắc “nhỏ bên trái, lớn bên phải” như BST. Giá trị trong các lá có thể bất kỳ và không theo thứ tự.
+A segment tree partitions **array indices** into ranges. It does not sort values and has no "smaller on left, larger on right" rule like a BST. Values at leaves can be arbitrary and unordered.
 
-## 3. Nút lưu gì? Phép kết hợp và phần tử đơn vị
+## 3. What Does a Node Store? Combine Operation and Identity
 
-Một cây đoạn không chỉ dành cho tổng. Mỗi nút lưu kết quả tổng hợp của đoạn mà nó quản lý.
+A segment tree is not just for sums. Each node stores the aggregated result for the range it manages.
 
-Gọi phép kết hợp là \(\oplus\). Nút cha được tính:
+Let the combine operation be \(\oplus\). A parent node is computed as:
 
 \[
 tree[node]=tree[left]\oplus tree[right].
 \]
 
-Để chia và kết hợp kết quả theo nhiều cách khác nhau, phép toán nên có tính **kết hợp**:
+To split and merge results in various ways, the operation should be **associative**:
 
 \[
 (a\oplus b)\oplus c=a\oplus(b\oplus c).
 \]
 
-Ta cũng cần phần tử đơn vị e sao cho:
+We also need an identity element e such that:
 
 \[
 e\oplus a=a\oplus e=a.
 \]
 
-Một tập hợp gồm phép kết hợp và phần tử đơn vị được gọi là **monoid**.
+A set equipped with an associative operation and an identity element is called a **monoid**.
 
-| Truy vấn | Phép kết hợp \(\oplus\) | Phần tử đơn vị |
+| Query | Combine operation \(\oplus\) | Identity element |
 |---|---|---|
-| Tổng | a + b | 0 |
+| Sum | a + b | 0 |
 | Min | min(a, b) | +∞ |
 | Max | max(a, b) | −∞ |
 | GCD | gcd(a, b) | 0 |
-| Ghép chuỗi theo thứ tự | a + b | chuỗi rỗng |
+| Ordered string concatenation | a + b | empty string |
 
-Với phép min, +∞ bảo đảm khi một nhánh không giao với truy vấn, kết hợp nhánh đó không làm thay đổi kết quả. Với max dùng −∞.
+For min, +∞ ensures that when a branch does not intersect the query, combining that branch does not alter the result. For max, use −∞.
 
-### Có cần tính giao hoán không?
+### Is Commutativity Required?
 
-Không. Phép kết hợp **không nhất thiết giao hoán**. Ghép chuỗi, nhân ma trận hoặc một phép biến đổi có thứ tự có thể dùng được nếu phép toán kết hợp và ta giữ đúng thứ tự trái-phải khi gộp kết quả.
+No. The combine operation **does not have to be commutative**. String concatenation, matrix multiplication, or an ordered transformation can be used as long as the operation is associative and we maintain left-to-right order when merging results.
 
-Tính kết hợp cho phép thay đổi cách đặt ngoặc, nhưng không cho phép đảo thứ tự phần tử. Vì vậy khi truy vấn, kết quả đoạn trái phải được kết hợp trước kết quả đoạn phải.
+Associativity allows changing parenthesization, not reversing operand order. Hence during queries, the left range result must be combined before the right range result.
 
-## 4. Cây đoạn biểu diễn tổng
+## 4. Segment Tree Representing Sums
 
-Với truy vấn tổng, mỗi lá lưu giá trị mảng, còn nút cha lưu tổng hai con.
+For sum queries, each leaf stores an array value, while parent nodes store the sum of their two children.
 
-Cho:
+Given:
 
 ~~~text
 A = [2, 1, 3, 4]
 ~~~
 
-Cây có các giá trị:
+The tree holds the values:
 
 ~~~text
                  10                 [0,4)
@@ -150,47 +150,47 @@ Cây có các giá trị:
           2    1   3    4
 ~~~
 
-- Nút [0,2) lưu 2+1=3.
-- Nút [2,4) lưu 3+4=7.
-- Gốc [0,4) lưu 3+7=10.
+- Node [0,2) stores 2+1=3.
+- Node [2,4) stores 3+4=7.
+- Root [0,4) stores 3+7=10.
 
-Nếu A[2] đổi từ 3 thành 8, chỉ lá [2,3), nút [2,4) và gốc cần cập nhật. Nhánh [0,2) không thay đổi.
+If A[2] changes from 3 to 8, only leaf [2,3), node [2,4), and the root need updating. Branch [0,2) does not change.
 
-## 5. Ba thao tác chính
+## 5. Three Primary Operations
 
-Một cây đoạn cơ bản có ba thao tác:
+A basic segment tree has three operations:
 
-1. **Build:** tạo cây từ mảng ban đầu.
-2. **Point update:** gán A[i] bằng giá trị mới và cập nhật các nút tổ tiên.
-3. **Range query:** kết hợp thông tin các nút phủ chính xác đoạn [l,r).
+1. **Build:** create the tree from the initial array.
+2. **Point update:** assign A[i] to a new value and update ancestor nodes.
+3. **Range query:** combine information from nodes covering exactly [l,r).
 
 ### Build
 
-Chia đôi đoạn đệ quy tới các lá. Khi lá đã có giá trị, tính ngược lên các nút cha bằng phép kết hợp.
+Recursively halve the range down to leaves. Once leaves hold values, compute parent nodes bottom-up via the combine operation.
 
-### Point update
+### Point Update
 
-Đi từ gốc xuống đúng một lá i. Gán giá trị mới ở lá, sau đó khi quay lên, tính lại mỗi nút cha từ hai con.
+Walk from the root down to the single leaf i. Write the new value at the leaf, then as recursion unwinds, recompute each parent node from its two children.
 
-### Range query
+### Range Query
 
-Với một nút quản lý đoạn [L,R), có ba trường hợp:
+For a node managing range [L,R), there are three cases:
 
-- **Không giao:** đoạn nút không giao [l,r); trả về phần tử đơn vị.
-- **Phủ hoàn toàn:** đoạn nút nằm trọn trong [l,r); trả về giá trị nút ngay.
-- **Giao một phần:** truy vấn hai con rồi kết hợp kết quả trái trước, phải sau.
+- **Disjoint:** the node's range does not intersect [l,r); return the identity element.
+- **Fully covered:** the node's range lies completely inside [l,r); return the node's value immediately.
+- **Partially overlapping:** query both children and combine left result first, right result second.
 
-Ba trường hợp này là cốt lõi của truy vấn cây đoạn.
+These three cases are the core of segment tree querying.
 
-## 6. Cài đặt cây đoạn tổng quát bằng Python
+## 6. General Segment Tree Implementation in Python
 
-Lớp sau nhận ba đầu vào:
+The class below takes three inputs:
 
-- `values`: mảng ban đầu.
-- `combine`: hàm kết hợp hai kết quả.
-- `identity`: phần tử đơn vị của phép kết hợp.
+- `values`: initial array.
+- `combine`: function combining two results.
+- `identity`: identity element of the combine operation.
 
-Cây dùng chỉ số nút 1-based trong mảng nội bộ: root ở vị trí 1, con trái ở 2*node và con phải ở 2*node+1. Mảng có kích thước 4n đủ chứa cây đệ quy với n lá; nếu n=0, cấp một ô để biểu diễn cấu trúc rỗng.
+The tree uses 1-based node indexing in an internal array: root at index 1, left child at 2*node, and right child at 2*node+1. An array of size 4n suffices for a recursive tree with n leaves; if n=0, allocate one slot to represent the empty structure.
 
 ~~~python
 class SegmentTree:
@@ -248,11 +248,11 @@ class SegmentTree:
         return self._query(1, 0, self.n, ql, qr)
 
     def _query(self, node, left, right, ql, qr):
-        # Không giao nhau.
+        # Disjoint.
         if qr <= left or right <= ql:
             return self.identity
 
-        # Nút được phủ hoàn toàn.
+        # Node is fully covered.
         if ql <= left and right <= qr:
             return self.tree[node]
 
@@ -264,7 +264,7 @@ class SegmentTree:
             node * 2 + 1, mid, right, ql, qr
         )
 
-        # Giữ thứ tự trái trước, phải sau.
+        # Preserve order: left first, right second.
         return self.combine(result_left, result_right)
 
 
@@ -295,83 +295,83 @@ empty_tree = SegmentTree([], lambda a, b: a + b, 0)
 assert empty_tree.query(0, 0) == 0
 ~~~
 
-### Vì sao mảng cây có 4n ô?
+### Why Does the Tree Array Have 4n Cells?
 
-Cây nhị phân cân bằng có n lá có ít hơn 2n nút nếu biểu diễn bằng node object. Khi lưu bằng chỉ số heap-style trên mảng, các vị trí có thể không liên tục được lấp đầy nếu n không phải lũy thừa của 2. Cấp 4n là cận đơn giản, an toàn và dễ dùng cho cách đệ quy này.
+A balanced binary tree with n leaves has fewer than 2n nodes if represented with node objects. When stored with heap-style array indexing, slots may not be filled contiguously if n is not a power of 2. Allocating 4n is a simple, safe upper bound for this recursive indexing scheme.
 
-Một cách khác là làm tròn kích thước lên lũy thừa của 2 rồi dùng mảng 2S; phần sau sẽ so sánh. Ở đây 4n là dung lượng cấp phát, không có nghĩa mọi ô đều là một nút có ý nghĩa.
+Another option is rounding the size up to a power of 2 and using a 2S array; a later section compares this. Here 4n is the allocated capacity, which does not mean every cell corresponds to a meaningful node.
 
-### Tại sao query dùng identity khi không giao?
+### Why Does Query Return the Identity When Disjoint?
 
-Một nhánh nằm hoàn toàn ngoài đoạn hỏi không đóng góp phần tử nào. Trả identity giúp công thức kết hợp không cần thêm trường hợp đặc biệt ở cha:
+A branch completely outside the query range contributes no elements. Returning the identity allows the parent's combine expression to work without extra special-case checks:
 
 \[
 combine(resultLeft,resultRight).
 \]
 
-Với tổng, nhánh ngoài trả 0; với min, trả +∞. Đoạn rỗng [l,l) cũng trả identity.
+For sum, an outside branch returns 0; for min, it returns +∞. An empty range [l,l) also returns the identity.
 
-## 7. Truy vấn đoạn diễn ra như thế nào?
+## 7. How Does a Range Query Work?
 
-Giả sử truy vấn tổng [2,7) trên mảng có 8 phần tử. Cây phân rã đoạn hỏi thành một số đoạn nút phủ kín, chẳng hạn:
+Suppose we query the sum of [2,7) on an 8-element array. The tree decomposes the query range into covered node intervals, such as:
 
 ~~~text
 [2,7) = [2,4) + [4,6) + [6,7)
 ~~~
 
-Ta không cần đi xuống từng lá. Mỗi đoạn con phủ kín được lấy ngay từ giá trị đã lưu ở nút tương ứng.
+We do not need to descend to every leaf. Each covered subrange is read directly from the value stored at its node.
 
-Với mỗi nút:
+At each node:
 
-1. Nếu đoạn nút không giao đoạn hỏi, bỏ qua bằng identity.
-2. Nếu đoạn nút nằm trọn trong đoạn hỏi, lấy giá trị của nút ngay.
-3. Nếu giao một phần, truy vấn hai con và kết hợp kết quả trái trước, phải sau.
+1. If the node's range is disjoint from the query, skip it by returning the identity.
+2. If the node's range lies completely inside the query, return the node's value immediately.
+3. If partially overlapping, query both children and combine left first, right second.
 
-Một truy vấn chỉ phải đi sâu dọc các biên trái/phải của đoạn hỏi; các nhánh nằm trọn được gom thành các nút lớn. Vì chiều cao cây O(log n), số nút cần xét là O(log n) theo cận chuẩn.
+A query only descends along the left and right boundaries of the query range; fully covered branches are captured at large nodes. Because tree height is O(log n), the number of visited nodes is O(log n) under the standard bound.
 
-### Ví dụ tổng
+### Sum Example
 
 ~~~text
 A = [2, 1, 3, 4, 5, 2, 6, 7]
 Query [2, 7)
 
-Các phần tử: 3 + 4 + 5 + 2 + 6 = 20
+Elements: 3 + 4 + 5 + 2 + 6 = 20
 ~~~
 
-Nếu truy vấn trực tiếp, ta cộng 5 phần tử. Cây đoạn có thể lấy kết quả từ một số nút đã tính trước, và lợi ích rõ hơn khi mảng lớn cùng nhiều truy vấn.
+With direct querying, we add 5 elements. A segment tree reads results from a few precomputed nodes, and the advantage becomes dramatic on large arrays with many queries.
 
-## 8. Cập nhật điểm diễn ra như thế nào?
+## 8. How Does a Point Update Work?
 
-Giả sử cập nhật A[5] từ 2 thành 9.
+Suppose we update A[5] from 2 to 9.
 
-1. Bắt đầu tại root [0,n).
-2. So sánh chỉ số 5 với điểm giữa để chọn con chứa nó.
-3. Lặp lại cho đến lá [5,6).
-4. Gán giá trị mới ở lá.
-5. Khi quay ngược lên, tính lại mỗi nút cha từ hai con.
+1. Start at root [0,n).
+2. Compare index 5 with the midpoint to pick the child containing it.
+3. Repeat down to leaf [5,6).
+4. Set the new value at the leaf.
+5. While unwinding, recompute each parent node from its two children.
 
 ~~~text
-Trước:
+Before:
           root
          /    \
        ...    [4,8)
               /   \
            [4,6) [6,8)
             / \
-         [4,5)[5,6)  <- đổi lá này
+         [4,5)[5,6)  <- update this leaf
 
-Sau:
-- cập nhật lá [5,6)
-- tính lại [4,6)
-- tính lại [4,8)
-- tính lại các tổ tiên tới root
+After:
+- update leaf [5,6)
+- recompute [4,6)
+- recompute [4,8)
+- recompute ancestors up to root
 ~~~
 
-Chỉ có một đường từ gốc tới lá được cập nhật. Các nhánh khác không thay đổi.
+Only one root-to-leaf path is updated. All other branches stay unchanged.
 
-### Gán giá trị hay cộng thêm?
+### Assigning a Value vs. Adding a Delta
 
-Hàm `update(index, value)` trong mã là **gán** A[index] = value. Nếu muốn tăng thêm delta, ta cần biết giá trị hiện tại hoặc lưu riêng mảng gốc:
+`update(index, value)` in the code **assigns** A[index] = value. If you want to add delta, you must know the current value or keep the original array separately:
 
 ~~~python
 current = values[index]
@@ -381,64 +381,64 @@ sum_tree.update(index, new_value)
 values[index] = new_value
 ~~~
 
-Lớp cây chỉ lưu aggregate trong các nút, không tự cập nhật danh sách `values` mà caller truyền vào. Vì vậy caller phải đồng bộ mảng gốc nếu còn dùng nó để tính delta. Nếu không lưu mảng gốc, vẫn có thể lấy giá trị hiện tại bằng truy vấn đoạn đơn [index,index+1), nhưng đó là thêm một thao tác truy vấn.
+The tree class only stores aggregates in nodes; it does not automatically update the `values` list passed by the caller. Hence the caller must keep the original array in sync if using it to compute deltas. Without the original array, you can read the current value via a single-element query [index,index+1), though that adds an extra query operation.
 
-## 9. Chứng minh và phân tích độ phức tạp
+## 9. Proofs and Complexity Analysis
 
-Gọi n là số phần tử.
+Let n be the number of elements.
 
 ### Build: O(n)
 
-Mỗi lá được tạo đúng một lần. Mỗi nút nội bộ kết hợp hai con đúng một lần. Một cây nhị phân đầy đủ với n lá có O(n) nút, vì vậy tổng thời gian build là O(n).
+Each leaf is initialized once. Each internal node combines its two children once. A full binary tree with n leaves has O(n) nodes, so total build time is O(n).
 
-Không phải O(n log n): ta không gọi query riêng cho từng nút; mỗi nút chỉ được tính một lần từ hai con.
+It is not O(n log n): we do not run a separate query for each node; each node is computed once from its two children.
 
-### Point update: O(log n)
+### Point Update: O(log n)
 
-Cây chia đoạn gần một nửa ở mỗi mức. Chiều cao là O(log n). Một cập nhật đi từ root tới đúng một lá rồi tính lại các nút trên đường về; số nút cần xử lý tỉ lệ với chiều cao.
+The tree roughly halves the range at each level. Height is O(log n). An update walks from the root to a single leaf and recomputes nodes on the way back; the number of nodes processed is proportional to tree height.
 
-### Range query: O(log n)
+### Range Query: O(log n)
 
-Một đoạn truy vấn liên tục có nhiều nhất hai biên. Ở mỗi mức, chỉ các nút giao một phần với hai biên cần tiếp tục chia; các nút nằm trọn trong đoạn được trả ngay. Vì thế số nút được thăm là O(log n), không phải O(n).
+A contiguous query range has at most two boundaries. At each level, only nodes partially overlapping those two boundaries need further splitting; nodes fully inside the range return immediately. Thus the number of visited nodes is O(log n), not O(n).
 
-### Bộ nhớ: O(n)
+### Memory: O(n)
 
-Cây lưu O(n) nút. Mảng 4n trong implementation có kích thước tuyến tính theo n. Đệ quy build/update/query dùng stack sâu O(log n).
+The tree stores O(n) nodes. The 4n array in the implementation is linear in n. Recursive build/update/query uses stack depth O(log n).
 
-| Thao tác | Độ phức tạp |
+| Operation | Complexity |
 |---|---:|
 | Build | O(n) |
 | Query [l,r) | O(log n) |
 | Point assignment update | O(log n) |
-| Đọc kết quả toàn đoạn | O(1) tại root |
-| Bộ nhớ cây | O(n) |
+| Read full-range result | O(1) at root |
+| Tree memory | O(n) |
 
-Các cận trên giả định mỗi lần gọi `combine` tốn O(1). Nếu phép kết hợp có chi phí T_combine, thời gian build là O(n·T_combine), còn query/update là O(log n·T_combine).
+These bounds assume each call to `combine` takes O(1). If the combine operation costs T_combine, build takes O(n·T_combine), while query/update take O(log n·T_combine).
 
-## 10. Chọn phép kết hợp cho từng bài toán
+## 10. Choosing a Combine Operation per Problem
 
-Cùng một cấu trúc cây có thể phục vụ nhiều kiểu truy vấn bằng cách thay `combine` và `identity`.
+The same tree structure serves many query types by swapping `combine` and `identity`.
 
 ~~~python
-# Tổng đoạn
+# Range sum
 sum_tree = SegmentTree([4, 1, 7], lambda a, b: a + b, 0)
 
-# Giá trị nhỏ nhất
+# Minimum value
 min_tree = SegmentTree([4, 1, 7], min, float("inf"))
 
-# Giá trị lớn nhất
+# Maximum value
 max_tree = SegmentTree([4, 1, 7], max, float("-inf"))
 
-# Ước chung lớn nhất
+# Greatest common divisor
 from math import gcd
 gcd_tree = SegmentTree([12, 18, 30], gcd, 0)
 ~~~
 
-Phép kết hợp phải nhất quán với phần tử đơn vị. Ví dụ, dùng min nhưng đặt identity=0 là sai nếu mảng có số dương: truy vấn một đoạn có thể trả 0 dù không có phần tử nào bằng 0.
+The combine operation must be consistent with the identity element. For example, using min with identity=0 is wrong if the array has positive numbers: querying a range could return 0 even though no element equals 0.
 
-### Phép kết hợp không giao hoán vẫn dùng được
+### Non-Commutative Combine Operations Still Work
 
-Ví dụ ghép chuỗi theo đúng thứ tự:
+For example, ordered string concatenation:
 
 ~~~python
 text_tree = SegmentTree(
@@ -449,17 +449,17 @@ text_tree = SegmentTree(
 assert text_tree.query(1, 4) == "bcd"
 ~~~
 
-Không được kết hợp đoạn phải trước đoạn trái. Với tổng hoặc min, lỗi đảo thứ tự có thể khó nhận ra vì các phép toán này giao hoán; với ghép chuỗi hoặc nhân ma trận, kết quả sẽ khác.
+Do not combine the right segment before the left segment. With sum or min, an inverted order bug goes unnoticed because those operations are commutative; with string concatenation or matrix multiplication, the result will be wrong.
 
-### Không phải phép toán nào cũng dùng được
+### Not Every Operation Can Be Used
 
-Nếu phép toán không kết hợp, việc gom các đoạn theo hình dạng cây có thể cho kết quả khác với phép tính tuần tự trên mảng. Segment tree chuẩn cần một phép kết hợp có tính associative và một identity phù hợp.
+If an operation is non-associative, grouping segments according to the tree shape can yield a different result from sequential array evaluation. A standard segment tree requires an associative combine operation and a suitable identity.
 
-## 11. Mảng có kích thước không phải lũy thừa của 2
+## 11. Arrays Whose Size Is Not a Power of 2
 
-Không cần đệm mảng đầu vào thành lũy thừa của 2 trong implementation đệ quy ở phần 6. Gốc quản lý [0,n), rồi chia tại mid=floor((l+r)/2) cho đến khi mỗi đoạn còn một phần tử.
+No padding to a power of 2 is needed for the recursive implementation in Section 6. The root manages [0,n), then splits at mid=floor((l+r)/2) until each segment has one element.
 
-Ví dụ n=5:
+Example n=5:
 
 ~~~text
                  [0,5)
@@ -471,125 +471,125 @@ Ví dụ n=5:
                          [3,4)[4,5)
 ~~~
 
-Các lá vẫn đại diện đúng các chỉ số 0 tới 4. Cây có thể không hoàn toàn cân bằng theo số nút ở từng nhánh, nhưng chiều cao vẫn O(log n) vì mỗi lần chia kích thước đoạn gần một nửa.
+Leaves still represent indices 0 through 4 accurately. The tree may not have equal node counts across branches, yet height remains O(log n) because every split roughly halves segment size.
 
-### Cách iterative với lũy thừa hai
+### Iterative Approach with Powers of Two
 
-Một implementation khác chọn S là lũy thừa hai nhỏ nhất không nhỏ hơn n, đặt các phần tử ở các lá từ S tới S+n-1, rồi tính ngược các nút cha. Các lá còn lại được đệm bằng identity. Cách này thuận tiện cho cây mảng iterative, nhưng có thể cấp tới gần 2S ô; nó không thay đổi bản chất phép kết hợp.
+Another implementation picks S as the smallest power of 2 not less than n, places elements at leaves S through S+n-1, and computes parent nodes bottom-up. Remaining leaves are padded with the identity. This is convenient for iterative array trees, though it may allocate nearly 2S cells; it does not change the underlying combine semantics.
 
-## 12. Segment tree và Fenwick tree
+## 12. Segment Trees and Fenwick Trees
 
-**Fenwick tree** (*Binary Indexed Tree*) cũng hỗ trợ cập nhật điểm và truy vấn tổng tiền tố trong O(log n). Với tổng đoạn, ta lấy prefix(r) − prefix(l).
+A **Fenwick tree** (*Binary Indexed Tree*) also supports point updates and prefix sum queries in O(log n). Range sums are obtained via prefix(r) − prefix(l).
 
-| Tiêu chí | Segment tree | Fenwick tree |
+| Criterion | Segment tree | Fenwick tree |
 |---|---|---|
 | Point update | O(log n) | O(log n) |
-| Range sum | O(log n) trực tiếp | O(log n) qua hai prefix sum |
-| Range min/max | Hỗ trợ trực tiếp với phép kết hợp phù hợp và identity | Không hỗ trợ tổng quát như segment tree; có các biến thể với điều kiện riêng |
-| Phép kết hợp | Monoid, kể cả không giao hoán nếu giữ thứ tự | Cách dùng phổ biến dựa trên phép cộng/nhóm và các biến thể |
-| Bộ nhớ | Thường O(4n) trong bản đệ quy | O(n) |
-| Cài đặt | Linh hoạt hơn, nhiều trường hợp biên | Thường ngắn gọn hơn cho prefix sum |
+| Range sum | O(log n) directly | O(log n) via two prefix sums |
+| Range min/max | Directly supported with suitable combine and identity | Not generally supported like segment tree; variants have restricted conditions |
+| Combine operation | Monoid, even non-commutative if order preserved | Common usage relies on addition/group and specialized variants |
+| Memory | Usually O(4n) in recursive version | O(n) |
+| Implementation | More flexible, more edge cases | Usually shorter for prefix sums |
 
-Nếu bài toán chỉ cần cộng điểm và hỏi tổng đoạn, Fenwick tree thường nhỏ gọn. Nếu cần min/max, gcd, ghép chuỗi hoặc một phép kết hợp tổng quát, segment tree linh hoạt hơn.
+If a problem only needs point adds and range sums, a Fenwick tree is usually smaller and simpler. If min/max, gcd, string concatenation, or a general combine operation is needed, a segment tree is more flexible.
 
-Không nên kết luận segment tree luôn tốt hơn: nó có nhiều nút và thao tác phức tạp hơn. Hãy chọn cấu trúc theo đúng loại truy vấn.
+Do not conclude that a segment tree is always better: it has more nodes and more intricate operations. Pick the structure matching the exact query requirements.
 
-## 13. Cập nhật điểm khác cập nhật đoạn
+## 13. Point Updates Differ from Range Updates
 
-Implementation trong bài chỉ hỗ trợ gán một phần tử A[i]. Nếu cần cộng delta vào mọi phần tử trong [l,r), việc cập nhật từng lá sẽ tốn O((r-l)log n) với cách gọi update lặp lại.
+The implementation in this lesson only supports assigning one element A[i]. If you need to add delta to every element in [l,r), calling point update repeatedly on every leaf takes O((r-l)log n).
 
-Để hỗ trợ cập nhật đoạn hiệu quả, thường cần **lazy propagation**: lưu cập nhật đang chờ ở nút cha và đẩy xuống con khi cần. Đây là một kỹ thuật bổ sung, cần định nghĩa rõ cách cập nhật và cách biến đổi kết quả nút.
+To support range updates efficiently, **lazy propagation** is typically needed: store pending updates at parent nodes and push them down to children when necessary. This is an additional technique requiring clear definitions of how updates compose and how they transform node values.
 
-Ví dụ với range add và range sum, khi cộng delta cho toàn bộ đoạn của một nút có độ dài len, tổng nút tăng delta*len. Một lazy tag lưu delta chưa đẩy xuống con. Khi truy vấn hoặc cập nhật đi sâu, tag được truyền cho hai con trước khi xử lý tiếp.
+For example, with range add and range sum, adding delta to the entire range of a node of length len increases the node sum by delta*len. A lazy tag stores the delta not yet pushed to children. When a query or update descends, the tag is propagated to both children before continuing.
 
-Lazy propagation không tự động áp dụng cho mọi phép toán; phải suy ra được cách một cập nhật đoạn biến đổi aggregate của nút.
+Lazy propagation does not apply automatically to every operation; you must derive how a range update transforms a node's aggregate.
 
-## 14. Ứng dụng thực tế
+## 14. Real-World Applications
 
-Cây đoạn phù hợp khi dữ liệu là một dãy có thứ tự và cần truy vấn các đoạn liên tục:
+Segment trees fit well when data is an ordered sequence needing queries over contiguous ranges:
 
-- Tổng doanh thu trong khoảng ngày, đồng thời có điều chỉnh số liệu từng ngày.
-- Min/max nhiệt độ hoặc giá trong một cửa sổ chỉ số.
-- Tổng số sự kiện, số lượng hoặc điểm số trên một đoạn.
-- GCD của các giá trị trong đoạn.
-- Truy vấn thống kê trên một mảng sau nhiều cập nhật điểm.
-- Duy trì các phép tổng hợp có thứ tự như ghép chuỗi hoặc nhân ma trận.
+- Total revenue over a date range, alongside daily figure adjustments.
+- Min/max temperature or price across an index window.
+- Total events, counts, or scores over a range.
+- GCD of values in a range.
+- Statistical queries on an array after many point updates.
+- Maintaining ordered aggregations such as string concatenation or matrix multiplication.
 
-Nếu dữ liệu thay đổi kích thước liên tục, cần thêm cơ chế mở rộng hoặc cấu trúc khác. Cây đoạn trong bài giả định số vị trí n cố định sau khi build.
+If data changes size continuously, an expansion mechanism or another structure is needed. The segment tree here assumes a fixed number of positions n after building.
 
-## 15. Các lỗi thường gặp
+## 15. Common Mistakes
 
-1. **Nhầm cây đoạn với BST:** cây đoạn chia khoảng chỉ số, không sắp xếp giá trị.
-2. **Dùng lẫn đoạn đóng và đoạn nửa mở:** phải nhất quán [l,r) ở build/query/update.
-3. **Cho rằng r được bao gồm:** query(l,r) không đọc A[r].
-4. **Chia đoạn sai:** con trái là [l,mid), con phải là [mid,r); không để hai con chồng lấn hoặc bỏ sót phần tử.
-5. **Quên trường hợp lá:** khi r-l=1 phải dừng đệ quy.
-6. **Cập nhật lá nhưng không tính lại tổ tiên:** kết quả các nút cha sẽ cũ.
-7. **Kết hợp nhánh sai thứ tự:** với phép toán không giao hoán, phải combine trái trước phải.
-8. **Chọn identity sai:** identity không đúng có thể làm truy vấn đoạn rỗng hoặc nhánh ngoài trả kết quả sai.
-9. **Dùng phép toán không kết hợp:** segment tree không bảo đảm kết quả bằng phép tính tuần tự.
-10. **Dùng 0 làm identity cho min:** 0 không phải identity của min trên số thực; dùng +∞.
-11. **Quên kiểm tra biên:** index phải thuộc [0,n), query phải thỏa 0≤l≤r≤n.
-12. **Không xử lý mảng rỗng:** không được gọi build đệ quy trên [0,0); đoạn rỗng trả identity.
-13. **Nghĩ mọi truy vấn đều O(1):** chỉ truy vấn toàn đoạn ở root mới đọc O(1); đoạn bất kỳ là O(log n).
-14. **Nghĩ range update đã được hỗ trợ:** cập nhật nhiều điểm lặp lại không tương đương lazy propagation.
-15. **Không phân biệt assignment và increment:** update(index,value) trong ví dụ là gán giá trị mới.
-16. **Cho rằng n phải là lũy thừa của 2:** cách đệ quy xử lý trực tiếp mọi n dương.
-17. **Cấp phát quá ít ô cho mảng cây:** cách đánh chỉ số heap-style đệ quy dùng 4n để an toàn.
-18. **Nhầm dist hoặc aggregate với dữ liệu gốc:** cây lưu kết quả đoạn; nếu cần increment, phải biết giá trị hiện tại hoặc lưu mảng riêng.
+1. **Confusing a segment tree with a BST:** a segment tree splits index intervals, not sorted values.
+2. **Mixing closed and half-open ranges:** consistently use [l,r) across build/query/update.
+3. **Assuming r is included:** query(l,r) does not read A[r].
+4. **Splitting ranges wrongly:** left child is [l,mid), right child is [mid,r); do not let children overlap or skip elements.
+5. **Forgetting the leaf base case:** stop recursion when r-l=1.
+6. **Updating a leaf without recomputing ancestors:** parent node results become stale.
+7. **Combining branches in the wrong order:** for non-commutative operations, combine left before right.
+8. **Choosing the wrong identity:** a bad identity causes empty range queries or disjoint branches to return wrong results.
+9. **Using a non-associative operation:** the segment tree does not guarantee matching sequential array evaluation.
+10. **Using 0 as identity for min:** 0 is not the identity of min over real numbers; use +∞.
+11. **Forgetting bounds checks:** index must be in [0,n), query must satisfy 0≤l≤r≤n.
+12. **Not handling empty arrays:** do not call recursive build on [0,0); empty range queries return identity.
+13. **Thinking every query is O(1):** only a full-range query at the root reads O(1); arbitrary ranges take O(log n).
+14. **Thinking range updates are already supported:** repeated point updates do not equal lazy propagation.
+15. **Not distinguishing assignment from increment:** update(index,value) in the example assigns a new value.
+16. **Assuming n must be a power of 2:** the recursive approach handles every positive n directly.
+17. **Allocating too few cells for the tree array:** recursive heap-style indexing uses 4n to stay safe.
+18. **Confusing aggregates with underlying data:** the tree stores range results; to increment, you must know the current value or keep a separate array.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-Cho mảng:
+Given array:
 
 ~~~text
 A = [5, 2, 8, 6, 1, 4]
       0  1  2  3  4  5
 ~~~
 
-**Câu 1.** Với quy ước [l,r), tổng đoạn [1,4) bằng bao nhiêu?
+**Question 1.** Under convention [l,r), what is the sum of range [1,4)?
 
-**Câu 2.** Min của đoạn [2,6) bằng bao nhiêu?
+**Question 2.** What is the min of range [2,6)?
 
-**Câu 3.** Sau khi gán A[3]=10, tổng đoạn [1,5) là bao nhiêu?
+**Question 3.** After assigning A[3]=10, what is the sum of range [1,5)?
 
-**Câu 4.** Với n=6, gốc của cây đệ quy quản lý đoạn nào? Các lá đại diện cho những đoạn nào?
+**Question 4.** With n=6, which range does the root of the recursive tree manage? Which ranges do the leaves represent?
 
-**Câu 5.** Vì sao build có thời gian O(n), không phải O(n log n)?
+**Question 5.** Why does build take O(n) time instead of O(n log n)?
 
-**Câu 6.** Vì sao point update chỉ cần tính lại O(log n) nút?
+**Question 6.** Why does a point update only recompute O(log n) nodes?
 
-**Câu 7.** Một query [2,2) nên trả về gì với cây tổng và cây min?
+**Question 7.** What should query [2,2) return on a sum tree and on a min tree?
 
-**Câu 8.** Identity của max và gcd lần lượt là gì?
+**Question 8.** What are the identities of max and gcd respectively?
 
-**Câu 9.** Phép ghép chuỗi có thể dùng trong segment tree không? Vì sao query phải kết hợp trái trước phải?
+**Question 9.** Can string concatenation be used in a segment tree? Why must queries combine left before right?
 
-**Câu 10.** Nếu dùng min với identity=0 cho mảng toàn số dương, lỗi gì có thể xảy ra?
+**Question 10.** If min uses identity=0 on an all-positive array, what bug can happen?
 
-**Câu 11.** Segment tree chuẩn trong bài có hỗ trợ cộng delta cho cả đoạn [l,r) trong O(log n) không? Cần kỹ thuật gì?
+**Question 11.** Does the standard segment tree in this lesson support adding delta to the entire range [l,r) in O(log n)? What technique is needed?
 
-**Câu 12.** Khi nào Fenwick tree có thể là lựa chọn gọn hơn segment tree?
+**Question 12.** When can a Fenwick tree be a more compact choice than a segment tree?
 
-### Gợi ý đáp án
+### Answer Hints
 
-1. [1,4) gồm A[1], A[2], A[3]: 2+8+6 = **16**.
-2. [2,6) gồm 8, 6, 1, 4; min là **1**.
-3. Sau update, đoạn [1,5) là 2+8+10+1 = **21**.
-4. Root quản lý [0,6); các lá lần lượt là [0,1), [1,2), ..., [5,6).
-5. Mỗi lá và mỗi nút nội bộ được tạo/tính đúng một lần; tổng số nút là O(n).
-6. Một chỉ số thuộc đúng một đường từ root tới lá; chiều cao cây O(log n).
-7. Identity: cây tổng trả 0; cây min trả +∞.
-8. Identity của max là −∞; identity của gcd là 0 vì gcd(a,0)=|a|.
-9. Có, vì phép ghép chuỗi kết hợp được và chuỗi rỗng là identity. Giữ thứ tự trái-phải để chuỗi kết quả không bị đảo.
-10. Nhánh không giao trả 0; min(0,x)=0 nên query có thể trả 0 dù không có phần tử 0.
-11. Không. Cần lazy propagation và metadata phù hợp với phép cập nhật đoạn.
-12. Khi chủ yếu cần point add và prefix/range sum; Fenwick tree thường ít bộ nhớ và cài đặt ngắn hơn.
+1. [1,4) includes A[1], A[2], A[3]: 2+8+6 = **16**.
+2. [2,6) includes 8, 6, 1, 4; min is **1**.
+3. After the update, range [1,5) is 2+8+10+1 = **21**.
+4. Root manages [0,6); leaves are [0,1), [1,2), ..., [5,6).
+5. Each leaf and each internal node is created/computed once; total number of nodes is O(n).
+6. An index lies on a single root-to-leaf path; tree height is O(log n).
+7. Identity: sum tree returns 0; min tree returns +∞.
+8. Identity of max is −∞; identity of gcd is 0 since gcd(a,0)=|a|.
+9. Yes, because string concatenation is associative and the empty string is its identity. Preserve left-to-right order so the resulting string is not reversed.
+10. Disjoint branches return 0; min(0,x)=0, so a query can return 0 even when no element is 0.
+11. No. Lazy propagation and metadata suited to the range update operation are needed.
+12. When mainly point adds and prefix/range sums are needed; Fenwick trees typically use less memory and shorter code.
 
-## Ghi nhớ
+## Takeaways
 
-Cây đoạn lưu aggregate của các đoạn con. Với mảng n phần tử, build mất O(n), point assignment update mất O(log n), range query [l,r) mất O(log n), bộ nhớ O(n). Gốc quản lý [0,n), nút nội bộ chia thành [l,mid) và [mid,r), lá quản lý một phần tử.
+A segment tree stores aggregates of subranges. For an n-element array, build takes O(n), point assignment updates take O(log n), range queries [l,r) take O(log n), and memory is O(n). The root manages [0,n), internal nodes split into [l,mid) and [mid,r), and leaves manage single elements.
 
-Một cây đoạn tổng quát cần phép kết hợp có tính associative và identity phù hợp. Khi query, nhánh không giao trả identity, nhánh phủ hoàn toàn trả giá trị nút, nhánh giao một phần kết hợp kết quả trái trước phải. Điều này cho phép dùng tổng, min, max, gcd và cả phép kết hợp không giao hoán.
+A general segment tree needs an associative combine operation and a matching identity. During queries, disjoint branches return identity, fully covered branches return the node value, and partially overlapping branches combine left result before right result. This supports sum, min, max, gcd, and even non-commutative associative combines.
 
-Implementation này hỗ trợ cập nhật điểm. Cập nhật cả đoạn cần lazy propagation. Fenwick tree thường gọn hơn nếu chỉ cần tổng tiền tố/tổng đoạn, còn segment tree phù hợp khi cần nhiều phép tổng hợp và truy vấn đoạn linh hoạt.
+This implementation supports point updates. Whole-range updates require lazy propagation. Fenwick trees are usually leaner if only prefix/range sums are needed, whereas segment trees fit when diverse aggregations and flexible range queries are required.

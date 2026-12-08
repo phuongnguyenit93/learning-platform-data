@@ -1,23 +1,23 @@
-# Giới hạn quản lý dependency của Ant lõi
+# Dependency Management Limitations of Core Ant
 
-Apache Ant lõi là công cụ tự động hóa build dựa trên target và task. Nó có thể biên dịch Java, chạy test, đóng gói JAR/WAR, sao chép thư viện và tạo classpath từ các thư mục hoặc tệp JAR. Tuy nhiên, Ant lõi không cung cấp một hệ thống quản lý dependency cấp module hoàn chỉnh giống Maven hoặc Gradle.
+Core Apache Ant is a target- and task-based build automation tool. It can compile Java, run tests, package JAR/WAR files, copy libraries, and construct classpaths from directories or JAR files. However, core Ant does not provide a complete module-level dependency management system like Maven or Gradle.
 
-Điểm khác biệt quan trọng nằm ở việc **khai báo và sử dụng thư viện** so với **tìm kiếm, phân giải và quản lý toàn bộ đồ thị dependency**. Ant có thể đưa một JAR đã có sẵn vào classpath, nhưng tự nó không hiểu tọa độ artifact theo dạng group/module/version, không tự truy vấn repository Maven để tìm dependency bắc cầu, và không tự giải quyết xung đột phiên bản giữa các module.
+The key distinction lies in **declaring and using libraries** versus **locating, resolving, and managing an entire dependency graph**. Ant can place an existing JAR onto a classpath, but by itself it does not understand artifact coordinates in group/module/version form, does not automatically query Maven repositories for transitive dependencies, and does not automatically resolve version conflicts across modules.
 
-Khi dự án chỉ có ít thư viện và cấu trúc ổn định, quản lý JAR thủ công có thể đủ dùng. Khi số lượng thư viện tăng, có dependency bắc cầu, nhiều phiên bản hoặc nhiều môi trường build, nhóm thường kết hợp Ant với Apache Ivy hoặc một công cụ quản lý dependency chuyên biệt.
+When a project has only a few libraries and a stable structure, manual JAR management may suffice. As the number of libraries grows, or when transitive dependencies, multiple versions, or multiple build environments are introduced, teams typically combine Ant with Apache Ivy or a dedicated dependency management tool.
 
-## 1. Ant lõi làm được gì với thư viện?
+## 1. What Can Core Ant Do with Libraries?
 
-Ant cung cấp các data type và task để mô tả, kết hợp và sử dụng đường dẫn thư viện. Các thành phần thường gặp:
+Ant provides data types and tasks to describe, combine, and use library paths. Common elements include:
 
-- `<path>` và `<pathelement>` mô tả classpath gồm thư mục hoặc file.
-- `<fileset>` chọn các JAR theo pattern trong một thư mục.
-- `classpath` hoặc `classpathref` đưa các đường dẫn đó vào task như `<javac>`.
-- `<copy>` có thể sao chép thư viện từ vị trí này sang vị trí khác.
-- `<jar>` và `<war>` đóng gói nội dung theo cấu trúc artifact.
-- `<get>` có thể tải một file từ URL được chỉ định.
+- `<path>` and `<pathelement>` describe a classpath consisting of directories or files.
+- `<fileset>` selects JARs matching a pattern within a directory.
+- `classpath` or `classpathref` passes those paths into tasks such as `<javac>`.
+- `<copy>` can copy libraries from one location to another.
+- `<jar>` and `<war>` package contents into artifact structures.
+- `<get>` can download a file from a specified URL.
 
-Ví dụ, nếu thư viện đã được đặt trong thư mục `lib`, Ant có thể xây dựng compile classpath:
+For example, if libraries are already placed in the `lib` directory, Ant can build a compile classpath:
 
 ~~~xml
 <path id="compile.classpath">
@@ -36,43 +36,43 @@ Ví dụ, nếu thư viện đã được đặt trong thư mục `lib`, Ant có
 </target>
 ~~~
 
-Đoạn build này giả định mọi JAR cần cho compile đã được cung cấp trong `lib`. Ant chọn các file khớp `*.jar` và đưa chúng vào classpath của compiler.
+This build snippet assumes all JARs needed for compilation have already been provided in `lib`. Ant selects files matching `*.jar` and adds them to the compiler's classpath.
 
-Điều Ant đang làm là sử dụng một tập file đã biết. Nó không tìm hiểu JAR nào cần một JAR khác, phiên bản nào tương thích, hay thư viện nào nên được tải từ repository.
+What Ant is doing is using a known set of files. It does not determine which JAR requires another JAR, which versions are compatible, or which libraries should be downloaded from a repository.
 
-## 2. Những việc Ant lõi không tự đảm nhiệm
+## 2. What Core Ant Does Not Handle Automatically
 
-Quản lý dependency hiện đại thường gồm nhiều công việc liên quan:
+Modern dependency management typically involves several related tasks:
 
-1. Khai báo thư viện bằng tọa độ có cấu trúc, ví dụ tổ chức, tên module và phiên bản.
-2. Tìm artifact trong một hoặc nhiều repository.
-3. Đọc metadata để biết artifact phụ thuộc vào những module nào khác.
-4. Phân giải toàn bộ dependency bắc cầu (transitive dependencies).
-5. Phát hiện và xử lý khi nhiều nhánh yêu cầu các phiên bản khác nhau của cùng module.
-6. Chọn dependency theo cấu hình như compile, runtime, test hoặc optional.
-7. Lưu cache để tránh tải lại artifact không cần thiết.
-8. Kiểm soát phiên bản và nguồn tải để build có thể tái lập.
+1. Declaring libraries using structured coordinates, such as organization, module name, and version.
+2. Locating artifacts in one or more repositories.
+3. Reading metadata to determine which other modules an artifact depends on.
+4. Resolving all transitive dependencies.
+5. Detecting and handling cases where multiple branches require different versions of the same module.
+6. Selecting dependencies by configuration, such as compile, runtime, test, or optional.
+7. Caching artifacts to avoid unnecessary re-downloads.
+8. Controlling versions and download sources so builds remain reproducible.
 
-Ant lõi không cung cấp một dependency resolver tổng quát cho các nhiệm vụ trên. Các target và task trong `build.xml` do dự án định nghĩa; Ant thực hiện những gì build file yêu cầu.
+Core Ant does not provide a general-purpose dependency resolver for these responsibilities. Targets and tasks in `build.xml` are defined by the project; Ant executes what the build file instructs.
 
-| Nhu cầu | Ant lõi | Hệ thống dependency chuyên dụng |
+| Requirement | Core Ant | Dedicated Dependency System |
 |---|---|---|
-| Dùng một JAR đã có trên máy | Có, qua `path`/`fileset` | Có |
-| Kết hợp nhiều thư viện thành classpath | Có | Có |
-| Chọn file theo pattern | Có | Có |
-| Tải một file từ URL đã biết | Có thể dùng `<get>` | Có |
-| Khai báo module bằng tọa độ và phiên bản | Không có mô hình dependency module tích hợp | Có |
-| Tự đọc metadata dependency của artifact | Không có resolver tích hợp | Có |
-| Tự tìm dependency bắc cầu | Không | Có |
-| Giải quyết xung đột phiên bản theo đồ thị | Không | Có, theo quy tắc của công cụ |
-| Quản lý cấu hình compile/runtime/test | Phải tự tổ chức path và target | Có mô hình configuration/scope |
-| Cache và tái sử dụng artifact theo tọa độ | Không có dependency cache tích hợp | Có |
+| Using a JAR already on disk | Yes, via `path`/`fileset` | Yes |
+| Combining multiple libraries into a classpath | Yes | Yes |
+| Selecting files by pattern | Yes | Yes |
+| Downloading a file from a known URL | Possible with `<get>` | Yes |
+| Declaring modules by coordinates and version | No built-in module dependency model | Yes |
+| Automatically reading artifact dependency metadata | No built-in resolver | Yes |
+| Automatically finding transitive dependencies | No | Yes |
+| Resolving graph-level version conflicts | No | Yes, according to tool rules |
+| Managing compile/runtime/test configurations | Must manually organize paths and targets | Has a configuration/scope model |
+| Caching and reusing artifacts by coordinates | No built-in dependency cache | Yes |
 
-Điều này không làm Ant mất khả năng build dự án Java. Nó chỉ có nghĩa trách nhiệm chuẩn bị và kiểm soát thư viện thuộc về build file, script, quy trình CI hoặc công cụ tích hợp thêm.
+This does not prevent Ant from building Java projects. It simply means that the responsibility for preparing and controlling libraries belongs to the build file, scripts, CI pipelines, or an integrated tool.
 
-## 3. Dependency thủ công bằng thư mục `lib`
+## 3. Manual Dependencies Using a `lib` Directory
 
-Cách đơn giản nhất là đưa các JAR vào repository cùng source code:
+The simplest approach is to include JARs in the repository alongside source code:
 
 ~~~text
 project/
@@ -87,7 +87,7 @@ project/
     └── junit-4.13.2.jar
 ~~~
 
-Build file tạo các path riêng:
+The build file creates separate paths:
 
 ~~~xml
 <path id="main.compile.classpath">
@@ -106,7 +106,7 @@ Build file tạo các path riêng:
 </path>
 ~~~
 
-Target compile dùng thư viện chính:
+The compile target uses the main libraries:
 
 ~~~xml
 <target name="compile">
@@ -119,7 +119,7 @@ Target compile dùng thư viện chính:
 </target>
 ~~~
 
-Target test compile thêm class đã biên dịch và thư viện test:
+The test compile target adds the compiled classes and test libraries:
 
 ~~~xml
 <target name="test-compile" depends="compile">
@@ -132,14 +132,14 @@ Target test compile thêm class đã biên dịch và thư viện test:
 </target>
 ~~~
 
-Cách này dễ hiểu, không cần dịch vụ repository khi build và cho phép kiểm soát chính xác JAR được dùng. Tuy nhiên, nhóm phải tự tải, cập nhật, kiểm tra nguồn gốc, đổi tên, loại bỏ phiên bản cũ và giữ classpath đồng nhất giữa máy phát triển với CI.
+This approach is easy to understand, requires no repository service during builds, and provides exact control over which JARs are used. However, the team must manually download, update, verify provenance, rename, remove old versions, and keep classpaths consistent between developer machines and CI.
 
-## 4. Dependency bắc cầu là giới hạn quan trọng
+## 4. Transitive Dependencies Are a Major Limitation
 
-Một thư viện thường phụ thuộc vào các thư viện khác. Ví dụ:
+A library often depends on other libraries. For example:
 
 ~~~text
-Ứng dụng
+Application
    |
    +--> library-a.jar
    |       |
@@ -152,41 +152,41 @@ Một thư viện thường phụ thuộc vào các thư viện khác. Ví dụ:
            +--> json-core.jar
 ~~~
 
-Nếu chỉ đặt `library-a.jar` và `library-b.jar` vào thư mục `lib`, Ant không tự đọc metadata bên trong để biết cần thêm `common-util.jar`, `logging-api.jar` và `json-core.jar`. Người xây dựng phải biết và cung cấp đầy đủ các JAR cần thiết.
+If only `library-a.jar` and `library-b.jar` are placed in the `lib` directory, Ant does not read internal metadata to discover that `common-util.jar`, `logging-api.jar`, and `json-core.jar` are also needed. The build author must know and supply all required JARs.
 
-Nếu thiếu một dependency bắc cầu, compiler có thể báo `package ... does not exist` hoặc `cannot find symbol`. Nếu compile classpath có đủ thư viện nhưng runtime classpath thiếu một thư viện, chương trình có thể biên dịch thành công nhưng lỗi khi chạy với `ClassNotFoundException` hoặc `NoClassDefFoundError`.
+If a transitive dependency is missing, the compiler may report `package ... does not exist` or `cannot find symbol`. If the compile classpath has all required libraries but the runtime classpath is missing one, the program may compile successfully yet fail at runtime with `ClassNotFoundException` or `NoClassDefFoundError`.
 
-Khi dùng JAR thủ công, cần có quy trình lập danh sách dependency đầy đủ. Có thể ghi danh sách và phiên bản trong tài liệu hoặc file cấu hình riêng, nhưng Ant lõi không tự biến danh sách đó thành một đồ thị dependency được phân giải.
+When managing JARs manually, there must be a process for compiling a complete dependency list. That list and its versions can be recorded in documentation or a separate configuration file, but core Ant does not automatically turn such a list into a resolved dependency graph.
 
-## 5. Xung đột phiên bản không được Ant lõi tự giải quyết
+## 5. Version Conflicts Are Not Automatically Resolved by Core Ant
 
-Một tình huống khác xảy ra khi hai thư viện cần các phiên bản khác nhau của cùng dependency:
+Another situation occurs when two libraries require different versions of the same dependency:
 
 ~~~text
-Ứng dụng
+Application
    |
    +--> library-a --> common-util 1.8
    |
    +--> library-b --> common-util 2.2
 ~~~
 
-Nếu thư mục `lib` chứa cả `common-util-1.8.jar` và `common-util-2.2.jar`, Ant có thể đưa cả hai vào classpath nếu FileSet chọn cả hai. Ant không phân tích metadata module để tự chọn phiên bản phù hợp.
+If the `lib` directory contains both `common-util-1.8.jar` and `common-util-2.2.jar`, Ant may include both on the classpath if the FileSet selects both. Ant does not inspect module metadata to select an appropriate version automatically.
 
-Khi cùng một class xuất hiện trong nhiều JAR, kết quả có thể phụ thuộc thứ tự classpath và cách classloader tìm lớp. Đây là nguồn gây lỗi khó chẩn đoán: build có thể compile được nhưng runtime nạp phiên bản khác với phiên bản mà nhóm dự kiến.
+When the same class appears in multiple JARs, the outcome can depend on classpath order and how the classloader locates classes. This is a source of hard-to-diagnose bugs: the build may compile, yet runtime loads a different version than the team expected.
 
-Một số cách xử lý khi quản lý thủ công:
+Several practices help when managing libraries manually:
 
-- Chỉ giữ một phiên bản của mỗi module trong classpath.
-- Ghi rõ phiên bản được chọn và lý do chọn.
-- Kiểm tra các thư viện có yêu cầu phiên bản tối thiểu hoặc tối đa hay không.
-- Xóa JAR cũ khỏi thư mục được FileSet quét.
-- Kiểm tra classpath compile, test và runtime có cùng quyết định phiên bản hay không.
+- Keep only one version of each module on the classpath.
+- Document the chosen version and the reason for choosing it.
+- Check whether libraries specify minimum or maximum version requirements.
+- Delete old JARs from directories scanned by a FileSet.
+- Verify that compile, test, and runtime classpaths share the same version decisions.
 
-Đây là quy trình do nhóm tự quản lý. Khi dependency graph lớn, việc làm thủ công dễ bỏ sót và nên chuyển cho công cụ resolver.
+This is a process managed by the team itself. As the dependency graph grows, manual tracking becomes error-prone and should be delegated to a resolver tool.
 
-## 6. `<get>` không thay thế dependency resolver
+## 6. `<get>` Does Not Replace a Dependency Resolver
 
-Ant có task `<get>` để tải một tài nguyên từ URL đã biết:
+Ant provides the `<get>` task to download a resource from a known URL:
 
 ~~~xml
 <target name="download-library">
@@ -197,21 +197,21 @@ Ant có task `<get>` để tải một tài nguyên từ URL đã biết:
 </target>
 ~~~
 
-Task này có thể hữu ích cho một file có URL cụ thể. Nhưng nó không tự:
+This task can be useful for a file with a specific URL. However, it does not automatically:
 
-- Đọc POM hoặc Ivy metadata để phát hiện dependency bắc cầu.
-- Chọn phiên bản theo quy tắc xung đột.
-- Tính toán classpath compile/runtime/test.
-- Kiểm soát toàn bộ repository và cache dependency.
-- Bảo đảm URL luôn trỏ tới artifact bất biến.
+- Read POM or Ivy metadata to discover transitive dependencies.
+- Select versions according to conflict rules.
+- Compute compile/runtime/test classpaths.
+- Manage full repositories and a dependency cache.
+- Guarantee that a URL always points to an immutable artifact.
 
-Nếu cần tải nhiều JAR, người viết build phải tự khai báo URL, đích lưu và quan hệ giữa chúng. Một script tự tải hàng loạt vẫn là quy trình tải file do dự án quản lý; nó không có đầy đủ semantics của dependency resolver.
+If multiple JARs need to be downloaded, the build author must declare the URLs, destination paths, and relationships among them. A bulk download script is still a project-managed file-fetching procedure; it does not provide the full semantics of a dependency resolver.
 
-Không nên dùng URL động hoặc đường dẫn không cố định cho dependency quan trọng. Nếu repository cho phép ghi đè artifact cùng tọa độ, cùng một build file có thể nhận nội dung khác ở hai thời điểm. Nên dùng phiên bản bất biến, checksum hoặc chữ ký theo chính sách của tổ chức.
+Avoid using dynamic URLs or unfixed paths for critical dependencies. If a repository allows overwriting an artifact at the same coordinates, the same build file may receive different content at two different times. Use immutable versions, checksums, or signatures according to organizational policy.
 
-## 7. Tự quản lý classpath có thể trở nên khó bảo trì
+## 7. Manual Classpath Management Can Become Difficult to Maintain
 
-Một build nhỏ có thể dùng một path chung:
+A small build may use a single shared path:
 
 ~~~xml
 <path id="compile.classpath">
@@ -221,17 +221,17 @@ Một build nhỏ có thể dùng một path chung:
 </path>
 ~~~
 
-Nhưng khi dự án lớn lên, có thể cần nhiều nhóm thư viện:
+As a project grows, however, multiple library groups may be needed:
 
-- Compile: cần để biên dịch source chính.
-- Runtime: cần khi chạy ứng dụng nhưng không nhất thiết cần để compile.
-- Test: chỉ dùng trong test, ví dụ JUnit hoặc mocking framework.
-- Annotation processor: công cụ chạy trong compile để sinh mã hoặc kiểm tra source.
-- Tooling: công cụ chỉ dùng cho task build, không thuộc classpath ứng dụng.
+- Compile: required to compile the main sources.
+- Runtime: required when running the application, though not necessarily required for compilation.
+- Test: used only during testing, such as JUnit or a mocking framework.
+- Annotation processor: tools run during compilation to generate code or check sources.
+- Tooling: tools used only by build tasks, not part of the application classpath.
 
-Nếu gom tất cả vào một thư mục `lib` và đưa toàn bộ vào mọi classpath, build có thể vô tình compile dựa trên thư viện chỉ nên có ở test hoặc runtime. Điều này làm che giấu dependency khai báo thiếu và tạo khác biệt giữa môi trường build với môi trường chạy.
+If everything is placed into a single `lib` directory and added to every classpath, the build may accidentally compile against libraries intended only for tests or runtime. This hides missing dependency declarations and creates discrepancies between the build environment and the runtime environment.
 
-Nên phân tách path theo vai trò:
+Paths should be separated by role:
 
 ~~~xml
 <path id="compile.classpath">
@@ -257,29 +257,29 @@ Nên phân tách path theo vai trò:
 </path>
 ~~~
 
-Các thư mục này là quy ước của dự án, không phải cấu trúc bắt buộc của Ant. Mục tiêu là để classpath phản ánh đúng mục đích sử dụng và tránh đưa mọi JAR vào mọi bước.
+These directories are a project convention, not a structure enforced by Ant. The goal is for each classpath to reflect its intended usage and avoid putting every JAR into every step.
 
-## 8. Quản lý phiên bản và tính tái lập khi dùng JAR thủ công
+## 8. Version Management and Reproducibility with Manual JARs
 
-Nếu nhóm quyết định giữ dependency trong repository, cần kiểm soát chúng như một phần của source build:
+If a team decides to keep dependencies in the repository, they must be controlled as part of the build sources:
 
-1. Ghi tên module, phiên bản, nguồn tải và license.
-2. Không đổi nội dung JAR nhưng giữ nguyên tên file.
-3. Dùng checksum hoặc chữ ký để kiểm tra tính toàn vẹn theo chính sách dự án.
-4. Chỉ giữ các phiên bản thực sự cần thiết trong thư mục classpath.
-5. Ghi nhận JDK, Ant và dependency set được dùng trong CI.
-6. Cập nhật các thư viện theo một thay đổi có kiểm soát và chạy test phù hợp.
-7. Tránh lấy dependency từ thư mục cá nhân hoặc vị trí không được version control quản lý.
+1. Record the module name, version, download source, and license.
+2. Never alter a JAR's contents while keeping the same filename.
+3. Use checksums or signatures to verify integrity according to project policy.
+4. Keep only the versions actually needed in classpath directories.
+5. Record the JDK, Ant version, and dependency set used in CI.
+6. Update libraries in controlled changes and run appropriate tests.
+7. Avoid pulling dependencies from personal directories or locations not managed by version control.
 
-Tên file như `commons-lang3-3.14.0.jar` giúp người đọc nhận biết phiên bản, nhưng chỉ tên file không chứng minh nội dung bên trong đúng phiên bản đó. Có thể lưu checksum trong file metadata hoặc xác minh bằng công cụ quản lý artifact.
+A filename such as `commons-lang3-3.14.0.jar` helps readers identify the version, but the filename alone does not prove that its contents match that version. Checksums can be stored in metadata files or verified using artifact management tools.
 
-Nếu dùng `<fileset dir="lib"><include name="*.jar"/></fileset>`, hãy bảo đảm thư mục không chứa đồng thời các phiên bản cũ và mới. Pattern rộng rất tiện nhưng có thể vô tình đưa mọi phiên bản vào classpath.
+If using `<fileset dir="lib"><include name="*.jar"/></fileset>`, ensure the directory does not simultaneously contain old and new versions. Broad patterns are convenient, but they can accidentally pull every version onto the classpath.
 
-## 9. Khi nào nên bổ sung Apache Ivy?
+## 9. When Should Apache Ivy Be Added?
 
-Apache Ivy là công cụ quản lý dependency có thể tích hợp trực tiếp vào Ant. Ivy bổ sung khả năng khai báo module, phân giải dependency, tải artifact từ repository, quản lý configuration và cung cấp các file được resolve để Ant dùng trong classpath.
+Apache Ivy is a dependency management tool that integrates directly into Ant. Ivy adds the ability to declare modules, resolve dependencies, download artifacts from repositories, manage configurations, and provide resolved files for Ant to use on classpaths.
 
-Mô hình làm việc:
+Workflow model:
 
 ~~~text
 ivy.xml + ivysettings.xml
@@ -288,26 +288,26 @@ ivy.xml + ivysettings.xml
       ivy:resolve
           |
           v
-  Phân giải dependency graph
+  Resolve dependency graph
           |
           v
-  Chọn phiên bản và tải artifact
+  Select versions & download artifacts
           |
           v
       ivy:retrieve
           |
           v
-  JAR vào thư mục theo configuration
+  JARs placed into directories by configuration
           |
           v
   Ant path / javac / test / package
 ~~~
 
-Ivy không thay thế Ant. Ant vẫn điều phối target và task; Ivy đảm nhận phần dependency resolution. Build có thể gọi Ivy trước compile, sau đó tạo Path từ các JAR đã retrieve.
+Ivy does not replace Ant. Ant continues to orchestrate targets and tasks; Ivy handles dependency resolution. The build can invoke Ivy before compilation, then construct a Path from the retrieved JARs.
 
-### 9.1. Khai báo module và dependency trong `ivy.xml`
+### 9.1. Declaring Modules and Dependencies in `ivy.xml`
 
-Một ví dụ tối giản:
+A minimal example:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -335,20 +335,20 @@ Một ví dụ tối giản:
 </ivy-module>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `organisation` và `module` xác định module của dự án.
-- `revision` là phiên bản module hiện tại.
-- `configurations` định nghĩa nhóm dependency của dự án.
-- `<dependency>` khai báo module cần dùng, phiên bản và cách ánh xạ configuration.
-- `compile->default` yêu cầu configuration `compile` của dự án lấy configuration `default` của dependency.
-- `test->default` đưa JUnit vào configuration test.
+- `organisation` and `module` identify the project's module.
+- `revision` is the current module version.
+- `configurations` defines the project's dependency groups.
+- `<dependency>` declares a required module, its version, and configuration mapping.
+- `compile->default` requests that the project's `compile` configuration pull the dependency's `default` configuration.
+- `test->default` places JUnit into the test configuration.
 
-Cấu hình thực tế có thể cần ánh xạ khác theo metadata của thư viện. Một số module công bố nhiều configuration, artifact classifier hoặc loại artifact khác nhau; cần xem metadata Ivy/POM của dependency.
+Real configurations may require different mappings depending on library metadata. Some modules publish multiple configurations, artifact classifiers, or different artifact types; check the dependency's Ivy/POM metadata.
 
-### 9.2. Cấu hình repository bằng `ivysettings.xml`
+### 9.2. Configuring Repositories with `ivysettings.xml`
 
-Ivy cần biết repository nào được dùng để tìm artifact. Ví dụ một resolver Maven-compatible:
+Ivy needs to know which repositories to use when searching for artifacts. Example of a Maven-compatible resolver:
 
 ~~~xml
 <ivysettings>
@@ -361,11 +361,11 @@ Ivy cần biết repository nào được dùng để tìm artifact. Ví dụ m�
 </ivysettings>
 ~~~
 
-Đây là ví dụ repository công khai. Trong doanh nghiệp, thường nên dùng repository nội bộ/proxy để kiểm soát nguồn, cache, quyền truy cập và chính sách lưu artifact. Không đặt token hoặc mật khẩu repository trực tiếp trong file được commit; dùng cơ chế credential an toàn của môi trường build.
+This is an example of a public repository. In enterprise environments, internal/proxy repositories are usually preferred to control sources, caching, access permissions, and artifact retention policies. Do not place repository tokens or passwords directly in committed files; use secure credential mechanisms provided by the build environment.
 
-### 9.3. Gọi Ivy từ Ant
+### 9.3. Invoking Ivy from Ant
 
-Ivy cung cấp Ant tasks thông qua antlib. Cần cài đặt Ivy và đưa JAR Ivy vào classpath Ant để task được nhận diện. Ví dụ:
+Ivy provides Ant tasks through an antlib. Ivy must be installed and its JAR placed on Ant's classpath so the tasks are recognized. Example:
 
 ~~~xml
 <project name="sample-app"
@@ -400,83 +400,83 @@ Ivy cung cấp Ant tasks thông qua antlib. Cần cài đặt Ivy và đưa JAR 
 </project>
 ~~~
 
-Trong cấu hình này, `resolve` gọi Ivy để đọc dependency graph và retrieve các artifact theo configuration. Target `compile` phụ thuộc `resolve`, nên classpath được chuẩn bị trước khi `javac` chạy.
+In this configuration, `resolve` invokes Ivy to read the dependency graph and retrieve artifacts by configuration. The `compile` target depends on `resolve`, so the classpath is prepared before `javac` runs.
 
-Khi tích hợp thật, cần bảo đảm Ivy task đã được nạp vào Ant, `ivysettings.xml` trỏ tới repository phù hợp và configuration mapping trong `ivy.xml` đúng với các module đang dùng. Cần kiểm tra thư mục retrieve có được tạo và có chứa JAR dự kiến trước khi biên dịch.
+In a real integration, verify that the Ivy tasks are loaded into Ant, `ivysettings.xml` points to the appropriate repository, and configuration mappings in `ivy.xml` match the modules in use. Check that the retrieve directory is created and contains the expected JARs before compilation.
 
-### 9.4. Ivy xử lý được những gì?
+### 9.4. What Does Ivy Handle?
 
-So với Ant lõi, Ivy bổ sung các năng lực dependency chuyên biệt:
+Compared to core Ant, Ivy adds dedicated dependency capabilities:
 
-- Đọc dependency metadata và phân giải dependency bắc cầu.
-- Truy vấn resolver/repository để tìm artifact.
-- Áp dụng conflict manager và version matcher theo cấu hình.
-- Chia dependency theo configuration như compile, runtime, test.
-- Cache artifact đã resolve để tái sử dụng.
-- Retrieve dependency vào một cấu trúc thư mục mà Ant có thể đưa vào Path.
-- Publish module/artifact nếu dự án cấu hình quy trình xuất bản Ivy.
+- Reading dependency metadata and resolving transitive dependencies.
+- Querying resolvers/repositories to locate artifacts.
+- Applying configured conflict managers and version matchers.
+- Separating dependencies by configuration such as compile, runtime, and test.
+- Caching resolved artifacts for reuse.
+- Retrieving dependencies into a directory layout that Ant can add to a Path.
+- Publishing modules/artifacts if the project configures an Ivy publication workflow.
 
-Ivy vẫn cần được cấu hình đúng. Nếu dùng dynamic revision, resolver thay đổi hoặc metadata không ổn định, kết quả resolve có thể thay đổi theo thời gian. Với build phát hành, nên ưu tiên revision cố định, repository được kiểm soát và lưu lại thông tin resolve theo chính sách dự án.
+Ivy still requires proper configuration. Using dynamic revisions, changing resolvers, or unstable metadata can cause resolution results to vary over time. For release builds, prefer pinned revisions, controlled repositories, and archiving resolution details per project policy.
 
-## 10. Ant kết hợp với Maven hoặc Gradle trong hệ thống lớn
+## 10. Combining Ant with Maven or Gradle in Large Systems
 
-Không nhất thiết phải chuyển toàn bộ dự án khỏi Ant để có dependency management. Có thể để một công cụ chuyên dụng chuẩn bị dependency rồi Ant thực hiện các target build còn lại. Tuy nhiên, cần xác định rõ công cụ nào là nguồn sự thật cho dependency graph.
+It is not always necessary to migrate an entire project away from Ant to gain dependency management. A dedicated tool can prepare dependencies while Ant executes the remaining build targets. However, it must be clear which tool serves as the source of truth for the dependency graph.
 
-Một số cách tổ chức:
+Common ways to organize this:
 
-- Dùng Ivy với Ant khi muốn tiếp tục viết target/task bằng Ant và bổ sung dependency resolution.
-- Dùng Maven hoặc Gradle để resolve dependency, sau đó gọi Ant cho các bước build legacy hoặc tác vụ tùy biến.
-- Chuyển dần module sang Maven/Gradle nếu dự án cần lifecycle và ecosystem plugin chuẩn hơn.
-- Giữ Ant thuần nếu dependency ít, ổn định và nhóm có quy trình quản lý JAR thủ công đáng tin cậy.
+- Use Ivy with Ant when you want to continue writing targets/tasks in Ant while adding dependency resolution.
+- Use Maven or Gradle to resolve dependencies, then invoke Ant for legacy build steps or custom tasks.
+- Gradually migrate modules to Maven/Gradle if the project needs a more standardized lifecycle and plugin ecosystem.
+- Keep plain Ant if dependencies are few and stable, and the team has a reliable manual JAR management process.
 
-Tránh để Ant, Ivy, Maven và script shell cùng khai báo những phiên bản khác nhau cho cùng thư viện. Khi có nhiều nguồn cấu hình, cần xác định file/module nào là nguồn chính và cách đồng bộ classpath để không tạo hai đồ thị dependency khác nhau.
+Avoid having Ant, Ivy, Maven, and shell scripts each declare different versions for the same library. When multiple configuration sources exist, establish which file or module is the primary source and how classpaths are synchronized so two different dependency graphs are not created.
 
-## 11. Chọn cách quản lý phù hợp
+## 11. Choosing the Right Management Approach
 
-| Tình huống | Cách phù hợp | Lý do |
+| Scenario | Suitable Approach | Reason |
 |---|---|---|
-| Ứng dụng nhỏ, vài JAR ổn định | Ant core + thư mục `lib` | Cấu hình đơn giản, dễ quan sát |
-| Không có mạng khi build, dependency được kiểm soát nội bộ | JAR vendored hoặc repository/cache nội bộ | Build không phụ thuộc truy cập Internet trực tiếp |
-| Nhiều dependency bắc cầu | Ant + Ivy hoặc công cụ resolver khác | Không phải tự lập toàn bộ đồ thị |
-| Nhiều phiên bản xung đột | Dùng resolver và quy tắc conflict rõ ràng | Tránh đưa nhiều phiên bản trùng class vào classpath |
-| Cần scope compile/runtime/test | Ivy/Maven/Gradle hoặc tự tách path rất chặt | Phân loại dependency theo mục đích |
-| Dự án mới cần convention và hệ sinh thái plugin | Cân nhắc Maven hoặc Gradle | Có dependency management và lifecycle tích hợp hơn |
-| Dự án legacy có build.xml phức tạp | Giữ Ant, bổ sung Ivy nếu cần | Có thể cải thiện dependency mà không viết lại toàn bộ build |
+| Small application, a few stable JARs | Core Ant + `lib` directory | Simple configuration, easy to inspect |
+| Offline builds, internally controlled dependencies | Vendored JARs or internal repository/cache | Builds do not depend on direct Internet access |
+| Many transitive dependencies | Ant + Ivy or another resolver tool | Avoids manually constructing the entire graph |
+| Multiple conflicting versions | Use a resolver with explicit conflict rules | Prevents putting duplicate conflicting class versions on the classpath |
+| Need compile/runtime/test scopes | Ivy/Maven/Gradle or strictly separated paths | Classifies dependencies by purpose |
+| New project needing conventions and plugin ecosystem | Consider Maven or Gradle | Provides more integrated dependency management and lifecycle |
+| Legacy project with complex `build.xml` | Keep Ant, add Ivy if needed | Improves dependency handling without rewriting the entire build |
 
-Không có một lựa chọn duy nhất đúng cho mọi dự án. Tiêu chí quan trọng là số lượng dependency, mức độ thay đổi, yêu cầu tái lập, chính sách repository và chi phí bảo trì classpath.
+There is no single right choice for every project. Key criteria include the number of dependencies, rate of change, reproducibility requirements, repository policies, and classpath maintenance cost.
 
-## 12. Những lỗi thường gặp khi Ant quản lý JAR thủ công
+## 12. Common Issues When Ant Manages JARs Manually
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Compile báo thiếu package/class | Thiếu JAR trực tiếp hoặc dependency bắc cầu | Xác định module cung cấp class và bổ sung đúng phiên bản |
-| Compile thành công nhưng runtime lỗi `NoClassDefFoundError` | Runtime classpath thiếu thư viện | Tách và kiểm tra runtime classpath, không chỉ compile classpath |
-| Có hai bản cùng module trong classpath | FileSet quét cả JAR cũ và mới | Loại bản cũ, pin một phiên bản và kiểm tra thứ tự classpath |
-| Local chạy nhưng CI thiếu JAR | Thư viện nằm ngoài repository hoặc chỉ có trên máy cá nhân | Đưa dependency vào nguồn được quản lý hoặc resolve trong CI |
-| Build tải JAR khác nhau giữa các lần chạy | URL động hoặc artifact có thể bị thay thế | Dùng revision bất biến, checksum và repository đáng tin cậy |
-| Test dùng nhầm phiên bản thư viện | Dùng chung một classpath quá rộng | Tạo classpath riêng cho compile, test và runtime |
-| Nâng một thư viện làm thư viện khác lỗi | Dependency bắc cầu không tương thích | Dùng resolver, xem dependency graph và kiểm thử tích hợp |
-| Xóa JAR khỏi `lib` làm nhiều target lỗi | Nhiều target phụ thuộc ngầm vào cùng thư viện | Ghi nhận dependency theo vai trò và kiểm tra tất cả classpath |
+| Compiler reports missing package/class | Missing direct JAR or transitive dependency | Identify the module providing the class and add the correct version |
+| Compiles successfully, fails at runtime with `NoClassDefFoundError` | Runtime classpath missing a library | Separate and verify the runtime classpath, not just the compile classpath |
+| Two versions of the same module on classpath | FileSet scans both old and new JARs | Remove the old version, pin one version, and check classpath order |
+| Works locally, missing JAR on CI | Library lies outside repository or only on a personal machine | Place dependency in managed source or resolve in CI |
+| Build downloads different JARs across runs | Dynamic URL or mutable artifact | Use immutable revisions, checksums, and trusted repositories |
+| Tests use the wrong library version | Overly broad shared classpath | Create separate classpaths for compile, test, and runtime |
+| Upgrading one library breaks another | Incompatible transitive dependency | Use a resolver, inspect the dependency graph, and run integration tests |
+| Deleting a JAR from `lib` breaks many targets | Multiple targets implicitly depend on the same library | Document dependencies by role and check all classpaths |
 
-Khi debug, hãy in classpath thực tế hoặc dùng `pathconvert` để xem các phần tử trong Path. So sánh classpath compile với runtime và test. Nếu dự án dùng Ivy, xem báo cáo resolve để biết phiên bản nào được chọn và vì sao.
+When debugging, print the actual classpath or use `pathconvert` to inspect the elements inside a Path. Compare the compile classpath against the runtime and test classpaths. If the project uses Ivy, check the resolve report to see which version was selected and why.
 
-## 13. Quy trình chuyển từ JAR thủ công sang Ivy
+## 13. Process for Migrating from Manual JARs to Ivy
 
-Có thể bổ sung dependency resolution theo từng bước:
+Dependency resolution can be introduced step by step:
 
-1. Liệt kê toàn bộ JAR hiện có trong `lib`, `lib-test` và các thư mục công cụ.
-2. Ghi tên module, phiên bản, nguồn tải và checksum nếu có.
-3. Xác định JAR nào thuộc compile, runtime, test hoặc tooling.
-4. Tìm metadata dependency của từng module để phát hiện dependency bắc cầu.
-5. Tạo `ivy.xml` với các configuration và dependency tương ứng.
-6. Cấu hình resolver trong `ivysettings.xml` trỏ tới repository được phép sử dụng.
-7. Thêm target `resolve` và `retrieve` vào Ant.
-8. Thay path thủ công bằng FileSet trên thư mục retrieve theo configuration.
-9. So sánh classpath mới với classpath cũ và chạy compile/test.
-10. Khi kết quả ổn định, bỏ các JAR trùng lặp không còn cần thiết trong thư mục cũ.
+1. List all JARs currently in `lib`, `lib-test`, and tooling directories.
+2. Record each module name, version, download source, and checksum if available.
+3. Determine which JARs belong to compile, runtime, test, or tooling.
+4. Inspect each module's dependency metadata to identify transitive dependencies.
+5. Create `ivy.xml` with corresponding configurations and dependencies.
+6. Configure resolvers in `ivysettings.xml` pointing to approved repositories.
+7. Add `resolve` and `retrieve` targets to Ant.
+8. Replace manual paths with FileSets over the retrieve directories by configuration.
+9. Compare the new classpath against the old classpath and run compile/tests.
+10. Once stable, remove duplicate JARs no longer needed from the old directories.
 
-Không nên xóa toàn bộ JAR thủ công ngay khi thêm Ivy. Hãy chuyển từng nhóm, xác nhận artifact và test chạy đúng rồi mới loại bỏ nguồn cũ. Nếu cả hai cơ chế cùng hoạt động trong thời gian chuyển tiếp, phải tránh đưa cùng một dependency từ cả thư mục `lib` và thư mục Ivy retrieve.
+Do not delete all manual JARs immediately when adding Ivy. Migrate one group at a time, verify artifacts and tests pass, and only then remove old sources. If both mechanisms are active during a transition period, avoid pulling the same dependency from both `lib` and the Ivy retrieve directory.
 
-## Kết luận
+## Conclusion
 
-Ant lõi cung cấp công cụ để mô tả classpath, chọn JAR, tải file cụ thể và đưa thư viện vào task compile/test/runtime. Nó không tự đóng vai trò dependency resolver: không quản lý tọa độ module, không tự đọc và phân giải dependency bắc cầu, không giải quyết xung đột phiên bản và không có dependency cache/repository model tích hợp như các công cụ chuyên dụng. Với dự án nhỏ, JAR thủ công có thể phù hợp nếu được pin và kiểm soát chặt. Khi dependency graph phức tạp, Apache Ivy có thể bổ sung resolve/retrieve cho Ant; Maven hoặc Gradle cũng là lựa chọn nếu dự án cần dependency management và lifecycle tích hợp hơn.
+Core Ant provides tools to describe classpaths, select JARs, download specific files, and pass libraries into compile/test/runtime tasks. It does not act as a dependency resolver: it does not manage module coordinates, automatically read and resolve transitive dependencies, resolve version conflicts, or provide a built-in dependency cache/repository model like dedicated tools. For small projects, manual JARs can work well if pinned and tightly controlled. When the dependency graph grows complex, Apache Ivy can add resolve/retrieve capabilities to Ant; Maven or Gradle are also options if the project needs more integrated dependency management and lifecycle support.

@@ -1,611 +1,611 @@
-# Lập quyết định kiến trúc theo bối cảnh thay vì theo xu hướng
+# Making Context-Driven Architectural Decisions Instead of Following Trends
 
-## 1. Vì sao đây là một kỹ năng kiến trúc cốt lõi?
+## 1. Why Is This a Core Architectural Skill?
 
-Một quyết định kiến trúc là lựa chọn có ảnh hưởng đáng kể đến **cấu trúc hệ thống, thuộc tính chất lượng, chi phí thay đổi hoặc cách đội ngũ phát triển và vận hành phần mềm**. Ví dụ: chọn modular monolith hay microservices; dùng giao tiếp đồng bộ hay bất đồng bộ; lưu dữ liệu theo mô hình quan hệ hay tài liệu; triển khai trên máy ảo, container hay nền tảng managed; chia ranh giới module theo nghiệp vụ hay theo lớp kỹ thuật.
+An architectural decision is a choice that significantly impacts **system structure, quality attributes, cost of change, or how teams develop and operate software**. Examples include choosing a modular monolith versus microservices; synchronous versus asynchronous communication; relational versus document data storage; deploying on virtual machines, containers, or managed platforms; and drawing module boundaries by business domain versus technical layer.
 
-Những quyết định này thường có nhiều phương án **đều có thể hoạt động**, nhưng mỗi phương án trao đổi một số lợi ích lấy một số chi phí khác. Vì vậy, mục tiêu của người thiết kế không phải là tìm công nghệ “hiện đại nhất” hay “tốt nhất trong mọi trường hợp”, mà là chọn phương án **phù hợp nhất với vấn đề, ràng buộc, mức rủi ro và khả năng thực thi tại thời điểm ra quyết định**.
+These decisions typically have multiple options that **all work**, yet each trades certain benefits for certain costs. Therefore, the designer's goal is not finding the "most modern" or "universally best" technology, but choosing the option **best aligned with the problem, constraints, risk profile, and execution capacity at the time of decision**.
 
-Ví dụ, một nhóm sáu người đang xây sản phẩm thử nghiệm cần ra mắt trong ba tháng có thể nhận lợi ích lớn từ một **modular monolith** có ranh giới nghiệp vụ rõ. Một tổ chức có hàng chục nhóm, nhiều vùng địa lý và yêu cầu triển khai độc lập thường có động cơ mạnh hơn để dùng các dịch vụ tách rời. Cả hai đều có thể là quyết định đúng trong bối cảnh tương ứng.
+For example, a six-person team building an experimental product to launch in three months can benefit greatly from a **modular monolith** with clear business boundaries. An organization with dozens of teams, multiple geographic regions, and independent deployment needs has stronger motivation for separate services. Both can be right in their respective contexts.
 
-**Nguyên tắc trung tâm:** Bắt đầu từ *điều hệ thống phải đạt được* và *điều nhóm thực sự có thể vận hành*, sau đó mới chọn hình thức kiến trúc. Xu hướng công nghệ là nguồn ý tưởng và giả thuyết cần kiểm chứng, không phải bằng chứng tự thân.
+**Core principle:** Start from *what the system must achieve* and *what the team can genuinely operate*, then select the architectural shape. Technology trends are a source of ideas and hypotheses to test, not proof in themselves.
 
-### Quyết định kiến trúc khác lựa chọn thư viện thông thường ở đâu?
+### How Do Architectural Decisions Differ from Routine Library Choices?
 
-Một thay đổi nhỏ như đổi thư viện xử lý chuỗi có thể được cô lập và hoàn tác dễ. Ngược lại, chuyển từ một database thống nhất sang nhiều database theo dịch vụ có thể ảnh hưởng đến giao dịch, đồng bộ dữ liệu, khả năng truy vấn, bảo mật và quy trình phát hành. Một cách phân biệt thực dụng là hỏi:
+A minor change like swapping a string-processing library can be isolated and reverted easily. By contrast, moving from a unified database to per-service databases impacts transactions, data synchronization, query capabilities, security, and release processes. A practical distinction is to ask:
 
-- Quyết định có thay đổi **ranh giới trách nhiệm, sở hữu dữ liệu hoặc hợp đồng giữa các phần** không?
-- Quyết định có ảnh hưởng đến các thuộc tính như **độ tin cậy, độ trễ, khả năng mở rộng, bảo mật hoặc khả năng bảo trì** không?
-- Nếu sai, việc đảo ngược có tốn nhiều thời gian, dữ liệu, tiền hoặc công phối hợp giữa các nhóm không?
-- Quyết định có tạo phụ thuộc dài hạn vào một nhà cung cấp, giao thức, nền tảng hoặc mô hình dữ liệu không?
+- Does the decision alter **responsibility boundaries, data ownership, or inter-part contracts**?
+- Does it affect attributes like **reliability, latency, scalability, security, or maintainability**?
+- If wrong, does reversing it cost substantial time, data, money, or cross-team coordination?
+- Does it create long-term lock-in to a vendor, protocol, platform, or data model?
 
-Không phải mọi quyết định đều cần một buổi đánh giá lớn. Mức độ phân tích phải **tương xứng với hậu quả của sai lầm**.
+Not every decision warrants a heavy review board. The depth of analysis should be **proportional to the cost of being wrong**.
 
-## 2. “Theo bối cảnh” nghĩa là thu thập những thông tin gì?
+## 2. What Does "Context-Driven" Information Gathering Mean?
 
-Bối cảnh không chỉ là số request mỗi giây. Nó bao gồm mục tiêu kinh doanh, đặc điểm nghiệp vụ, ràng buộc, cách tổ chức nhóm và khả năng vận hành thực tế.
+Context is more than requests per second. It encompasses business goals, domain characteristics, constraints, team organization, and actual operational capability.
 
-| Góc nhìn | Câu hỏi cần trả lời | Tác động đến quyết định |
+| Perspective | Questions to answer | Impact on decision |
 | --- | --- | --- |
-| Mục tiêu kinh doanh | Cần ra mắt nhanh, giảm chi phí, đáp ứng SLA, mở thị trường hay tăng tốc phát hành? | Xác định tiêu chí ưu tiên |
-| Nghiệp vụ | Phần nào thay đổi thường xuyên? Dữ liệu nào phải nhất quán ngay? | Gợi ý ranh giới module/dịch vụ |
-| Tải và hành vi sử dụng | Lưu lượng trung bình/đỉnh, số người dùng, kích thước dữ liệu, yêu cầu đọc/ghi? | Định hướng scale, cache, storage |
-| Chất lượng dịch vụ | Mức trễ, lỗi, thời gian khôi phục, mức mất dữ liệu chấp nhận được? | Định hướng redundancy, timeout, recovery |
-| Bảo mật và pháp lý | Dữ liệu nhạy cảm, vùng lưu trữ, kiểm toán, phân quyền, yêu cầu tuân thủ? | Đặt các điều kiện bắt buộc |
-| Tổ chức | Có bao nhiêu nhóm, ai sở hữu phần nào, kinh nghiệm on-call thế nào? | Quyết định chi phí phối hợp và độ tự chủ |
-| Công nghệ hiện tại | Codebase, dữ liệu, API, triển khai, khả năng quan sát và kỹ năng sẵn có? | Xác định chi phí chuyển đổi |
-| Thời gian và ngân sách | Khi nào cần chạy thật? Có bao nhiêu người, tiền và thời gian cho migration? | Loại bỏ phương án không khả thi |
+| Business goals | Need fast launch, lower cost, meeting SLAs, market expansion, or faster releases? | Defines priority criteria |
+| Business domain | Which parts change frequently? Which data must be immediately consistent? | Suggests module/service boundaries |
+| Load and usage behavior | Average/peak traffic, user count, data size, read/write patterns? | Guides scaling, caching, storage |
+| Quality of service | Acceptable latency, error rates, recovery time, data loss tolerance? | Guides redundancy, timeouts, recovery |
+| Security and compliance | Sensitive data, data residency, auditing, authorization, regulatory mandates? | Sets mandatory constraints |
+| Organization | How many teams, who owns what, what is on-call experience? | Determines coordination cost and autonomy |
+| Existing technology | Codebase, data, APIs, deployment, observability, and available skills? | Determines transition cost |
+| Timeline and budget | When is go-live? How much staffing, budget, and time exist for migration? | Eliminates unfeasible options |
 
-Một giải pháp hợp lý phải thỏa cả **yêu cầu hiện tại** và khả năng thích ứng với thay đổi có cơ sở. Không nên biến mọi dự báo “một ngày nào đó có thể cần” thành ràng buộc hiện tại.
+A sound solution satisfies **current requirements** while remaining adaptable to evidence-backed future change. Avoid turning every "someday we might need this" forecast into a present-day constraint.
 
-### 2.1. Phân biệt sự thật, giả định và mong muốn
+### 2.1. Distinguishing Facts, Assumptions, and Wishes
 
-Khi thảo luận, nên ghi nguồn và độ tin cậy của thông tin:
+During discussions, record the source and confidence level of information:
 
-- **Sự thật đo được:** trong 30 ngày gần đây, p95 latency của endpoint tạo đơn là 180 ms; tỷ lệ lỗi đo được là 0,2%. Số liệu chỉ là ví dụ minh họa.
-- **Yêu cầu đã được xác nhận:** luồng thanh toán phải ngăn thu tiền trùng cho cùng một giao dịch nghiệp vụ.
-- **Giả định:** khối lượng đặt hàng có thể tăng gấp năm lần dịp khuyến mãi; cần load test hoặc số liệu chiến dịch để kiểm chứng.
-- **Mong muốn:** “muốn dùng event sourcing để hệ thống hiện đại hơn” chưa thể tự xem là yêu cầu chất lượng.
+- **Measured facts:** over the past 30 days, order-creation p95 latency was 180 ms; measured error rate was 0.2%. (Figures are illustrative examples.)
+- **Confirmed requirements:** the payment flow must prevent duplicate charges for the same business transaction.
+- **Assumptions:** order volume may increase 5x during promotions; requires load tests or campaign metrics to verify.
+- **Wishes:** "we want event sourcing to make the system more modern" cannot stand on its own as a quality requirement.
 
-Ghi rõ điều chưa biết giúp nhóm tránh xây kiến trúc phức tạp chỉ để bảo vệ một giả định chưa được chứng minh.
+Explicitly noting unknowns keeps the team from building complex architecture just to defend an unproven assumption.
 
-### 2.2. Tách yêu cầu chức năng và thuộc tính chất lượng
+### 2.2. Separating Functional Requirements from Quality Attributes
 
-Yêu cầu chức năng mô tả **hệ thống làm gì**: tạo đơn, giữ hàng, xử lý thanh toán, gửi thông báo. Thuộc tính chất lượng mô tả **hệ thống phải làm điều đó tốt đến đâu hoặc trong điều kiện nào**: tốc độ, độ sẵn sàng, bảo mật, phục hồi, khả năng mở rộng, dễ thay đổi, dễ kiểm thử.
+Functional requirements describe **what the system does**: create orders, reserve stock, process payments, send notifications. Quality attributes describe **how well or under what conditions the system must do it**: speed, availability, security, recoverability, scalability, modifiability, testability.
 
-Hai hệ thống có cùng tính năng tạo đơn có thể cần kiến trúc khác hẳn nếu một hệ thống nhận vài trăm đơn/ngày còn hệ thống kia phục vụ flash sale với lượng truy cập đột biến. Nhưng lưu lượng cao tự nó cũng chưa chứng minh cần microservices: tối ưu truy vấn, cache, tách read workload hoặc mở rộng một ứng dụng có thể giải quyết được.
+Two systems with identical order-creation features may require vastly different architectures if one handles a few hundred orders/day while the other serves flash sales with massive traffic spikes. Yet high traffic alone still does not prove microservices are necessary: query optimization, caching, read-workload separation, or scaling a single application may suffice.
 
-## 3. Biến mục tiêu mơ hồ thành kịch bản có thể kiểm chứng
+## 3. Turning Vague Goals into Verifiable Scenarios
 
-Một phát biểu như “hệ thống phải nhanh, ổn định và dễ mở rộng” khó dùng để đánh giá các phương án. Hãy viết thành **kịch bản thuộc tính chất lượng**: tác nhân/kích thích, tình huống xảy ra, thành phần bị tác động, phản ứng mong muốn và thước đo.
+Statements like "the system must be fast, stable, and easy to scale" are difficult to use when comparing options. Express them as **quality attribute scenarios**: stimulus/actor, situation, affected component, expected response, and measurement.
 
-Ví dụ:
+Example:
 
-| Thuộc tính | Kịch bản cụ thể | Cách kiểm chứng |
-| --- | --- | --- |
-| Hiệu năng | Khi có 2.000 người đồng thời đặt hàng trong chiến dịch, API tạo đơn phải trả xác nhận tiếp nhận trong 500 ms tại p95 | Load test với dữ liệu và tỷ lệ request gần thực tế |
-| Độ tin cậy | Khi nhà cung cấp thanh toán timeout, hệ thống không được thu tiền lặp và trạng thái đơn phải được đối soát | Fault-injection test, kiểm tra idempotency và reconciliation |
-| Khả dụng | Nếu dịch vụ gợi ý sản phẩm bị lỗi, luồng xem sản phẩm và đặt hàng vẫn hoạt động | Thử ngắt dependency và quan sát hành vi |
-| Khả năng thay đổi | Bổ sung một cách tính phí vận chuyển mới không cần sửa mã thanh toán | Theo dõi các điểm thay đổi code và contract test |
-| Phục hồi | Sau sự cố hạ tầng, dịch vụ trở lại trong RTO được chấp thuận và mất dữ liệu không vượt RPO | Diễn tập restore/failover trên dữ liệu thử |
-| Bảo mật | Nhân viên chăm sóc khách hàng chỉ xem thông tin đơn được phép, không xem token thanh toán | Kiểm thử phân quyền và audit log |
+| Attribute | Concrete scenario | Verification method |
+|---|---|---|
+| Performance | When 2,000 users place orders concurrently during a campaign, the order-creation API must return an acknowledgment within 500 ms at p95 | Load testing with realistic data and request mixes |
+| Reliability | When the payment provider times out, the system must not double-charge and order state must be reconciled | Fault-injection tests, idempotency and reconciliation checks |
+| Availability | If the product recommendation service fails, browsing products and placing orders continue working | Dependency disconnection tests and behavior observation |
+| Modifiability | Adding a new shipping-fee calculation rule requires no edits to payment code | Track code-change touchpoints and contract tests |
+| Recoverability | After an infrastructure outage, services return within approved RTO with data loss within RPO | Restore/failover drills on test data |
+| Security | Customer support staff view only permitted order fields, never payment tokens | Authorization tests and audit-log inspection |
 
-Những con số trong bảng là **giả định của tình huống học tập**, không phải giá trị mặc định cho mọi hệ thống. Trong dự án thực, các bên liên quan phải thống nhất mục tiêu, phương pháp đo và chi phí đạt mục tiêu đó.
+Numbers in this table are **learning-scenario assumptions**, not universal defaults. In real projects, stakeholders must agree on targets, measurement methods, and the cost of achieving them.
 
-**RTO (Recovery Time Objective)** là mục tiêu thời gian khôi phục sau sự cố; **RPO (Recovery Point Objective)** là mức dữ liệu có thể mất theo thời gian. **p95 latency** là ngưỡng mà 95% các lần đo có độ trễ nhỏ hơn hoặc bằng, nhưng phải xác định cửa sổ đo và tải kiểm thử.
+**RTO (Recovery Time Objective)** is the target recovery duration after an outage; **RPO (Recovery Point Objective)** is the maximum acceptable data loss measured in time. **p95 latency** is the threshold at or below which 95% of measurements fall, though the measurement window and test load must be specified.
 
-Khi yêu cầu đã đo được, nhóm có thể hỏi: một modular monolith có đáp ứng không? Hệ quản trị dữ liệu hiện tại có đủ không? Cần thêm queue, cache, replication, background job hoặc tách một dịch vụ cụ thể ở đâu?
+Once requirements are measurable, the team can ask: does a modular monolith meet them? Is the current DBMS sufficient? Where are queues, caches, replication, background jobs, or a dedicated service actually needed?
 
-## 4. Phân loại ràng buộc: điều bắt buộc và điều có thể thương lượng
+## 4. Classifying Constraints: Non-Negotiables vs. Trade-Offs
 
-Ràng buộc cứng là những điều **bất kỳ phương án nào cũng phải tuân thủ**. Ví dụ: không chuyển dữ liệu khách hàng ra ngoài khu vực được phép; bắt buộc mã hóa kết nối và lưu audit trail; phải tích hợp hệ thống lõi hiện có qua giao thức được duyệt; thời hạn pháp lý không thể lùi.
+Hard constraints are rules **every candidate option must satisfy**. Examples: customer data must stay within permitted regions; encrypted connections and audit trails are mandatory; integration with an existing core system must use an approved protocol; regulatory deadlines cannot slip.
 
-Ràng buộc mềm là điều có thể tối ưu hoặc đánh đổi: chi phí cloud hàng tháng, tốc độ onboarding kỹ sư, độ dễ bảo trì, thời gian phát hành hay mức lock-in chấp nhận được.
+Soft constraints can be optimized or traded off: monthly cloud spend, engineer onboarding speed, maintainability, release speed, or acceptable vendor lock-in.
 
-Không nên chấm điểm để “bù” một vi phạm bắt buộc. Một phương án có hiệu năng tốt nhưng không đáp ứng quy định pháp lý phải bị loại hoặc được thiết kế lại **trước** khi so sánh điểm tổng.
+Never use weighted scoring to "compensate" for a hard constraint violation. An option with great performance that violates legal compliance must be disqualified or redesigned **before** comparing total scores.
 
-### Ví dụ phân loại
+### Classification Examples
 
-| Yêu cầu | Loại | Cách xử lý |
-| --- | --- | --- |
-| Dữ liệu thanh toán nhạy cảm phải tuân thủ chuẩn và phân quyền đã được phê duyệt | Cứng | Thiết kế và xác minh tuân thủ trước |
-| Ngân sách vận hành nên dưới 40 triệu đồng/tháng | Mềm hoặc cứng tùy cam kết | Xác nhận với chủ ngân sách; tính tổng chi phí |
-| Muốn dùng Kubernetes vì dễ tuyển người | Giả định cần chứng cứ | Kiểm tra kỹ năng nhóm, chi phí vận hành và yêu cầu triển khai |
-| Sản phẩm ra mắt vào một ngày theo hợp đồng | Cứng về tiến độ | Loại phương án chưa thể chuẩn bị và chạy an toàn đúng hạn |
-| Mong muốn độc lập triển khai các nhóm | Mục tiêu chất lượng | Đo tần suất release, coupling và nhu cầu phối hợp |
+| Requirement | Type | Handling |
+|---|---|---|
+| Sensitive payment data must meet approved compliance and access standards | Hard | Design and verify compliance upfront |
+| Operational budget should stay under 40 million VND/month | Soft or hard depending on commitment | Confirm with budget owner; calculate total cost |
+| Want Kubernetes to make hiring easier | Assumption needing evidence | Check team skills, operational cost, and deployment needs |
+| Product must launch on a contractually fixed date | Hard schedule constraint | Reject options that cannot be prepared and safely run on time |
+| Desire independent team deployments | Quality goal | Measure release frequency, coupling, and coordination needs |
 
-Sự phân loại này nên được chốt với người có thẩm quyền về sản phẩm, vận hành, bảo mật và tài chính; kiến trúc sư không tự biến mọi sở thích kỹ thuật thành quy định bất khả thương lượng.
+Lock this classification with authorities across product, operations, security, and finance; architects must not unilaterally turn personal tech preferences into non-negotiable rules.
 
-## 5. Quy trình ra quyết định kiến trúc có bằng chứng
+## 5. Evidence-Based Architectural Decision Process
 
-Một quy trình nhẹ nhưng có cấu trúc có thể thực hiện theo chín bước:
+A lightweight yet structured process can follow nine steps:
 
-1. **Nêu quyết định:** xác định phạm vi và câu hỏi cụ thể, chẳng hạn “trong 12 tháng tới, luồng đặt hàng nên ở modular monolith hay được tách thành các dịch vụ độc lập?”.
-2. **Xác nhận mục tiêu và người liên quan:** ưu tiên trải nghiệm khách hàng, tốc độ phát hành, an toàn dữ liệu, chi phí và trách nhiệm vận hành.
-3. **Thu thập bối cảnh:** tải đo được, đặc tính giao dịch, ranh giới nghiệp vụ, cấu trúc đội ngũ, nền tảng hiện có, deadline.
-4. **Chốt điều kiện bắt buộc và tiêu chí có thể đo:** loại phương án vi phạm ràng buộc cứng; mô tả quality attribute scenarios.
-5. **Tạo một số phương án thực sự khác nhau:** gồm một phương án đơn giản có thể triển khai ngay; không chỉ liệt kê các công nghệ đang phổ biến.
-6. **So sánh trade-off và tổng chi phí sở hữu:** tính cả xây dựng, vận hành, đào tạo, sự cố, di chuyển dữ liệu và khả năng đảo ngược.
-7. **Kiểm chứng giả định rủi ro nhất:** prototype, load test, failure test, contract test, cost model hoặc spike kỹ thuật có giới hạn.
-8. **Ghi quyết định bằng ADR:** bối cảnh, phương án, lý do, hệ quả, trạng thái, người quyết định và điều kiện xem lại.
-9. **Theo dõi thực tế và điều chỉnh:** đặt các chỉ báo có thể kiểm tra; xem lại khi bối cảnh đổi thay hoặc giả định bị bác bỏ.
+1. **Frame the decision:** define scope and a concrete question, e.g., "for the next 12 months, should the ordering flow stay in a modular monolith or be split into independent services?".
+2. **Confirm goals and stakeholders:** prioritize customer experience, release speed, data safety, cost, and operational accountability.
+3. **Gather context:** measured load, transaction characteristics, business boundaries, team topology, existing platform, deadlines.
+4. **Lock mandatory constraints and measurable criteria:** eliminate options violating hard constraints; write quality attribute scenarios.
+5. **Generate genuinely distinct options:** include a simple option deployable immediately; do not merely list trending tech stacks.
+6. **Compare trade-offs and TCO:** include build, operations, training, incidents, data migration, and reversibility.
+7. **Validate riskiest assumptions:** prototypes, load tests, failure tests, contract tests, cost models, or timeboxed technical spikes.
+8. **Record the decision via an ADR:** context, options, rationale, consequences, status, decision makers, and review triggers.
+9. **Monitor reality and adjust:** establish verifiable indicators; revisit when context shifts or assumptions are disproven.
 
 ~~~mermaid
 flowchart TD
-    A["Nhu cầu và mục tiêu kinh doanh"] --> B["Bối cảnh, dữ kiện, ràng buộc"]
-    B --> C["Kịch bản chất lượng đo được"]
-    C --> D["Các phương án khả thi"]
-    D --> E{"Đáp ứng ràng buộc cứng?"}
-    E -- "Không" --> F["Loại bỏ hoặc thiết kế lại"]
-    E -- "Có" --> G["So sánh trade-off, rủi ro, chi phí"]
-    G --> H["Kiểm chứng giả định quan trọng"]
-    H --> I["Ghi ADR và triển khai"]
-    I --> J["Đo kết quả và xem lại theo tín hiệu"]
+    A["Business Needs and Goals"] --> B["Context, Facts, Constraints"]
+    B --> C["Measurable Quality Scenarios"]
+    C --> D["Feasible Options"]
+    D --> E{"Meets Hard Constraints?"}
+    E -- "No" --> F["Reject or Redesign"]
+    E -- "Yes" --> G["Compare Trade-offs, Risks, Costs"]
+    G --> H["Validate Key Assumptions"]
+    H --> I["Record ADR and Implement"]
+    I --> J["Measure Outcomes and Revisit on Signals"]
 ~~~
 
-Không phải dự án nào cũng cần một hội đồng nhiều tầng. Với quyết định nhỏ, ghi vài dòng ADR và một phép thử là đủ. Với quyết định khó đảo ngược liên quan nhiều nhóm hoặc dữ liệu quan trọng, cần nhiều bằng chứng, chủ sở hữu và cơ chế review rõ ràng hơn.
+Not every project needs multi-tiered review boards. For small decisions, a brief ADR and one test suffice. For hard-to-reverse decisions affecting multiple teams or critical data, require stronger evidence, clear owners, and formal review.
 
-## 6. Đánh giá trade-off: mỗi lựa chọn giải quyết và tạo ra vấn đề gì?
+## 6. Evaluating Trade-Offs: What Each Choice Solves and What It Introduces
 
-**Trade-off** là việc chấp nhận mất một số tính chất để đạt ưu tiên quan trọng hơn. Không có mô hình nào đạt đồng thời mọi thuộc tính với chi phí bằng không.
+A **trade-off** is accepting the loss of some qualities to achieve higher-priority ones. No model delivers every attribute simultaneously at zero cost.
 
-| Lựa chọn | Lợi ích khi phù hợp | Chi phí hoặc rủi ro cần tính |
+| Option | Benefits when fitting | Costs or risks to factor in |
 | --- | --- | --- |
-| Monolith | Triển khai đơn giản, lời gọi nội bộ nhanh, giao dịch cùng database thuận tiện | Nếu thiếu ranh giới dễ coupling; thay đổi toàn app có thể ảnh hưởng nhau |
-| Modular monolith | Ranh giới nghiệp vụ rõ, vận hành một ứng dụng, dễ refactor hơn code lẫn lộn | Vẫn thường triển khai/scale theo toàn ứng dụng; phải duy trì kỷ luật module |
-| Microservices | Dịch vụ có thể phát hành và scale độc lập, phù hợp nhiều nhóm có ownership rõ | Lỗi mạng, nhất quán phân tán, observability, CI/CD, bảo mật và on-call phức tạp |
-| REST/gRPC đồng bộ | Dễ yêu cầu và lấy kết quả trực tiếp; hợp với thao tác cần phản hồi ngay | Phụ thuộc thời gian chạy, latency và sự cố của dịch vụ downstream |
-| Event/message bất đồng bộ | Tách thời điểm xử lý, hấp thụ đỉnh tải, hỗ trợ luồng dài | Retry, duplicate, ordering, eventual consistency, dead-letter và debugging |
-| SQL quan hệ | Transaction mạnh, ràng buộc dữ liệu, truy vấn linh hoạt | Cần thiết kế schema/index, migration; scaling phụ thuộc đặc tính tải |
-| NoSQL dạng tài liệu | Linh hoạt với aggregate/tài liệu thay đổi cấu trúc, phù hợp một số kiểu truy cập | Không tự giải quyết mọi bài toán scale; join, transaction và truy vấn phụ thuộc engine |
-| Managed service | Giảm công vận hành hạ tầng và tăng tốc triển khai | Chi phí theo usage, giới hạn nhà cung cấp, dữ liệu, lock-in và kiểm soát nền tảng |
-| Tự vận hành | Kiểm soát cấu hình và vòng đời, có thể phù hợp yêu cầu đặc biệt | Cần chuyên môn, trực sự cố, backup, patch bảo mật và kiểm thử phục hồi |
+| Monolith | Simple deployment, fast internal calls, convenient single-DB transactions | Without boundaries, couples easily; app-wide changes affect one another |
+| Modular monolith | Clear business boundaries, single-app operations, easier refactoring than tangled code | Typically deploys/scales as one app; requires module discipline |
+| Microservices | Independent service releases and scaling, suits multiple teams with clear ownership | Network failures, distributed consistency, complex observability, CI/CD, security, on-call |
+| Synchronous REST/gRPC | Straightforward request-response; fits operations needing immediate answers | Runtime dependency on downstream latency and availability |
+| Asynchronous events/messages | Decouples processing timing, absorbs traffic spikes, supports long flows | Retries, duplicates, ordering, eventual consistency, dead-letter handling, debugging |
+| Relational SQL | Strong transactions, data constraints, flexible querying | Requires schema/index design, migrations; scaling depends on workload shape |
+| Document NoSQL | Flexible for evolving aggregates/documents, suits specific access patterns | Does not auto-solve all scaling problems; joins, transactions, queries depend on engine |
+| Managed service | Reduces infrastructure toil and speeds up deployment | Usage-based pricing, vendor limits, data residency, lock-in, platform control |
+| Self-hosted | Full configuration and lifecycle control, suits specialized requirements | Requires expertise, on-call, backups, security patching, recovery drills |
 
-Một lựa chọn có thể rất tốt trong **phạm vi hẹp**. Ví dụ, dùng queue để gửi email sau khi đơn hàng thành công có thể hữu ích ngay cả khi toàn bộ sản phẩm vẫn là modular monolith. Không cần chuyển cả hệ thống sang event-driven architecture để giải quyết một nhu cầu bất đồng bộ đơn lẻ.
+An option can be very effective in a **narrow scope**. For instance, using a queue to send post-order emails helps even while the rest of the product remains a modular monolith. There is no need to convert the entire system to an event-driven architecture to solve a single async need.
 
-### 6.1. Cách đọc một trade-off cho đúng
+### 6.1. How to Read a Trade-Off Properly
 
-Nếu đề xuất “microservices giúp scale độc lập”, hãy tiếp tục hỏi:
+If someone proposes "microservices enable independent scaling," keep asking:
 
-- Thành phần nào thực sự cần scale theo một đường tải khác?
-- Vấn đề hiện tại nằm ở CPU của ứng dụng, truy vấn database, khóa giao dịch hay API ngoài?
-- Tách tiến trình có giảm bottleneck đó không, hay chỉ thêm lời gọi mạng?
-- Nhóm có khả năng phát hành độc lập không, hay phải phối hợp release vì dữ liệu và API còn coupling?
-- Chi phí thiết lập tracing, deployment, on-call, bảo mật và disaster recovery sẽ tăng bao nhiêu?
+- Which exact component actually needs to scale along a different load curve?
+- Is the current bottleneck application CPU, database queries, transaction locks, or external APIs?
+- Will splitting processes relieve that bottleneck, or simply add network hops?
+- Can teams actually release independently, or must releases coordinate due to data and API coupling?
+- How much will costs rise for tracing, deployments, on-call, security, and disaster recovery?
 
-Nếu “scale độc lập” không giải quyết bottleneck đã được xác định, lập luận đó chưa đủ để biện minh cho một thay đổi kiến trúc lớn.
+If "independent scaling" does not solve the identified bottleneck, that argument alone cannot justify a major architectural shift.
 
-### 6.2. Không tối ưu đồng thời mọi thuộc tính
+### 6.2. Do Not Optimize Every Attribute Simultaneously
 
-Một nhóm thường phải ưu tiên. Ví dụ trong 90 ngày trước launch: **độ tin cậy giao dịch và tốc độ đưa chức năng ra thị trường** có thể quan trọng hơn khả năng triển khai riêng 20 dịch vụ. Với nền tảng đã có nhiều nhóm và release hàng chục lần/ngày, chi phí phối hợp có thể lại là rủi ro lớn nhất.
+Teams usually have to prioritize. For example, 90 days before launch: **transaction reliability and time-to-market** may outweigh independently deploying 20 services. On a mature platform with many teams releasing dozens of times daily, coordination overhead may become the top risk.
 
-Việc công khai ưu tiên giúp giải thích vì sao hai dự án cùng dùng Java/Spring Boot và cùng mức tải vẫn có thể chọn kiến trúc khác nhau.
+Making priorities explicit explains why two projects using the same Java/Spring Boot stack and similar load can legitimately choose different architectures.
 
-## 7. Công cụ so sánh: ma trận quyết định có trọng số
+## 7. Comparison Tool: Weighted Decision Matrix
 
-Ma trận có trọng số giúp cuộc thảo luận trở nên rõ ràng hơn. Nó **không phải công thức chứng minh phương án đúng**, vì điểm số và trọng số vẫn chịu ảnh hưởng của đánh giá chủ quan. Nhưng nó buộc nhóm nêu ra tiêu chí, ưu tiên và giả định có thể tranh luận.
+A weighted matrix clarifies discussions. It is **not a mathematical proof of the right option**, since weights and scores still reflect subjective judgment. However, it forces teams to surface criteria, priorities, and debatable assumptions.
 
-Giả sử nhóm làm nền tảng bán hàng với vài kỹ sư, mục tiêu ra phiên bản ổn định sớm, chưa có đội vận hành hệ thống phân tán. Những ưu tiên minh họa:
+Suppose a team of a few engineers builds an e-commerce platform aiming for an early stable release without a dedicated distributed-systems ops team. Illustrative priorities:
 
-| Tiêu chí | Trọng số | Monolith | Modular monolith | Microservices |
+| Criterion | Weight | Monolith | Modular monolith | Microservices |
 | --- | ---: | ---: | ---: | ---: |
-| Tốc độ ra mắt | 25% | 5 | 4 | 2 |
-| Đơn giản trong vận hành | 20% | 5 | 5 | 2 |
-| Cô lập thay đổi nghiệp vụ trong code | 25% | 2 | 5 | 5 |
-| Triển khai độc lập | 15% | 1 | 2 | 5 |
-| Scale riêng thành phần | 10% | 2 | 3 | 5 |
-| Giao dịch nhất quán xuyên chức năng | 5% | 5 | 4 | 2 |
-| **Tổng điểm quy đổi** | **100%** | **3,35/5** | **4,05/5** | **3,50/5** |
+| Time to launch | 25% | 5 | 4 | 2 |
+| Operational simplicity | 20% | 5 | 5 | 2 |
+| Code isolation of business changes | 25% | 2 | 5 | 5 |
+| Independent deployment | 15% | 1 | 2 | 5 |
+| Per-component scaling | 10% | 2 | 3 | 5 |
+| Cross-function consistent transactions | 5% | 5 | 4 | 2 |
+| **Weighted total score** | **100%** | **3.35/5** | **4.05/5** | **3.50/5** |
 
-Mỗi điểm là đánh giá giả định từ **1 = phù hợp kém** đến **5 = phù hợp cao** theo bối cảnh đã nêu. Công thức:
-
-~~~text
-Điểm phương án = Σ(trọng số tiêu chí × điểm phương án)
-Ví dụ modular monolith:
-0,25×4 + 0,20×5 + 0,25×5 + 0,15×2 + 0,10×3 + 0,05×4
-= 4,05 / 5
-~~~
-
-Trong ví dụ, modular monolith dẫn đầu vì vừa giữ vận hành đơn giản vừa tạo ranh giới code tốt. Điều đó **không có nghĩa modular monolith luôn thắng**. Nếu đổi trọng số để ưu tiên triển khai độc lập và scale từng năng lực, thứ tự có thể khác. Nếu một phương án vi phạm ràng buộc cứng, không được cho nó thắng nhờ điểm tổng cao.
-
-### 7.1. Những giới hạn cần nhớ khi chấm điểm
-
-- **Không chấm điểm khi chưa xác định các tiêu chí đo được**: “hiện đại” và “phổ biến” không nói rõ lợi ích kinh doanh.
-- **Tránh đếm cùng một lợi ích hai lần**: “đội ngũ tự chủ” và “triển khai độc lập” có thể liên hệ mạnh, cần mô tả rõ.
-- **Đừng lấy chênh lệch 0,1 điểm làm bằng chứng chắc chắn**: điểm là công cụ trao đổi, không phải thống kê có độ chính xác cao.
-- **Kiểm tra độ nhạy**: khi đổi các trọng số hợp lý, quyết định có còn ổn định không?
-- **Loại vi phạm bắt buộc trước khi chấm điểm**: không đánh đổi yêu cầu pháp lý bằng điểm hiệu năng.
-- **Ghi người chịu trách nhiệm chấm và dữ kiện hỗ trợ**: tránh kết quả có vẻ khách quan nhưng không có căn cứ.
-
-Các lựa chọn tốt thường còn có **đường thoát**: ví dụ chia module theo bounded context từ sớm để có thể tách dịch vụ sau khi xuất hiện một nhu cầu độc lập cụ thể.
-
-## 8. Ví dụ xuyên suốt: chọn kiến trúc cho nền tảng đặt hàng
-
-### 8.1. Bối cảnh giả định
-
-Một doanh nghiệp đang xây nền tảng bán hàng gồm catalog, giỏ hàng, đơn hàng, tồn kho, thanh toán và thông báo. Đội gồm sáu kỹ sư backend, chưa có SRE chuyên trách. Sản phẩm cần ra mắt trong 12 tuần. Tải hiện tại còn thấp, nhưng có khả năng tăng theo chiến dịch. Giao dịch thanh toán và giữ hàng phải có khả năng xử lý retry an toàn. Đội muốn bổ sung tính năng theo tuần.
-
-Các thông tin này là **dữ kiện giả định cho bài học**. Trước dự án thực, phải đo tải, xác nhận deadline và làm rõ ai chịu trách nhiệm vận hành.
-
-### 8.2. Ba phương án
-
-**A — Monolith ít ranh giới:** một Spring Boot application với package theo controller/service/repository, một database, một pipeline. Triển khai nhanh nhưng dễ tạo các dependency không rõ khi nghiệp vụ lớn lên.
-
-**B — Modular monolith theo nghiệp vụ:** một Spring Boot application với các module catalog, order, inventory, payment; mỗi module giữ quy tắc, API nội bộ và dữ liệu của riêng mình ở mức có thể. Các module nằm trong một deployment, nhưng có thể enforce dependency rule và contract test. Transaction giữa module chỉ dùng khi thực sự cần và có ownership rõ. Tác vụ gửi thông báo có thể dùng background job/outbox.
-
-**C — Microservices ngay từ đầu:** nhiều ứng dụng Spring Boot, database/API riêng, broker/gateway, pipeline từng service, distributed tracing, retry, idempotency và quy trình xử lý sự cố. Có cơ hội release độc lập, nhưng thêm nhiều việc vào deadline ngắn.
-
-### 8.3. Quyết định có lý do
-
-Trong bối cảnh này, nhóm **có thể chọn B: modular monolith** cho giai đoạn đầu. Lý do: giảm chi phí hạ tầng và phối hợp, hỗ trợ giao dịch cục bộ, vẫn xây ranh giới domain để tránh phụ thuộc ngầm. Những điểm cần ghi nhận:
-
-- Không dựa vào việc “monolith nhẹ hơn” như chân lý; đo latency, throughput và độ ổn định của chính hệ thống.
-- Bản thân việc đặt package theo domain không bảo đảm module độc lập; cần hạn chế truy cập bảng của nhau, quy định public interface và kiểm tra dependency.
-- Payment phải chống xử lý lặp; sự nhất quán nghiệp vụ vẫn cần thiết kế dù các module ở cùng process.
-- Nếu email hoặc cập nhật search index là tác vụ nền, queue/outbox nội bộ có thể đủ; không cần tách mọi tác vụ thành service.
-- Khi một module cần release/scale độc lập, nhóm có căn cứ để cân nhắc tách module đó bằng hợp đồng ổn định.
-
-### 8.4. Khi nào xem lại?
-
-Một số tín hiệu có thể khiến quyết định thay đổi:
-
-- Catalog hoặc Search cần scale theo tải rất khác Order và đã xác định bottleneck qua profiling, metrics.
-- Nhiều nhóm có ownership riêng, release thường xuyên nhưng bị chặn vì một deployment chung.
-- Thời gian build, kiểm thử và phát hành tăng vượt ngưỡng nhóm chấp nhận, dù đã cải thiện pipeline và tổ chức module.
-- Ranh giới dữ liệu và hợp đồng của một module đã ổn định, rủi ro tách được lượng hóa.
-- Đội vận hành có đủ khả năng quan sát, xử lý sự cố và triển khai độc lập.
-
-**Tín hiệu phải gắn với vấn đề thực tế**, không phải mốc “đến 10.000 người dùng thì bắt buộc chuyển microservices”. Hai hệ thống cùng lượng người dùng có kiểu tải, độ phức tạp và yêu cầu độ tin cậy rất khác nhau.
-
-## 9. Tình huống đối lập: khi tách dịch vụ có giá trị
-
-Xét một nền tảng lớn hơn: nhiều đội độc lập phát triển chức năng thanh toán, tìm kiếm, xử lý media, đối soát; mỗi đội có lịch phát hành và yêu cầu vận hành khác nhau. Search nhận số lượng truy vấn cao hơn nhiều so với cập nhật đơn. Media processing cần nhiều CPU hoặc GPU. Thanh toán có tiêu chuẩn bảo mật và nhật ký riêng.
-
-Trong trường hợp này, **microservices có thể là một lựa chọn tốt** ở các ranh giới được chứng minh là độc lập. Search có thể scale và index theo cách riêng; Media Service xử lý batch bất đồng bộ; Payment Service giảm bề mặt truy cập và áp dụng chính sách chặt chẽ.
-
-Tuy nhiên, không nên suy ra phải chia **tất cả** domain thành dịch vụ. Những phần cùng thay đổi, có transaction gắn bó và do một nhóm sở hữu có thể tiếp tục trong một modular monolith. Kiến trúc hỗn hợp là hợp lệ nếu ranh giới và chi phí vận hành được quản lý rõ.
-
-### Tại sao team topology ảnh hưởng đến kiến trúc?
-
-Mỗi service là một trách nhiệm dài hạn: build, deploy, migration, logs, alert, security và on-call. Nếu không có nhóm thật sự sở hữu, một nhóm trung tâm sẽ phải duy trì toàn bộ hệ thống, làm mất nhiều lợi ích “tự chủ” của microservices.
-
-Ngược lại, nếu các nhóm thay đổi cùng một monolith liên tục nhưng có quy tắc quản lý module tốt, họ vẫn có thể làm việc hiệu quả mà chưa cần phân tán runtime. Vì vậy cần xem xét **chi phí phối hợp thực tế** song song với topology kỹ thuật.
-
-## 10. Chọn ranh giới trước khi chọn công nghệ
-
-Một ranh giới tốt đặt những quy tắc thay đổi cùng nhau gần nhau và giảm phụ thuộc không cần thiết. Khi phân tích domain, có thể hỏi:
-
-- Năng lực nào tạo ra giá trị nghiệp vụ độc lập?
-- Thuật ngữ và invariant nào chỉ nhất quán trong một **bounded context**?
-- Ai sở hữu dữ liệu? Ai có quyền thay đổi trạng thái? Ai chỉ cần đọc bản sao?
-- Các thành phần thường thay đổi cùng nhau hay độc lập trong lịch sử yêu cầu?
-- Nếu tách, một use case cần bao nhiêu lời gọi qua mạng và bao nhiêu bước bù trừ?
-- Có contract đủ ổn định để consumer không bị buộc cập nhật cùng lúc không?
-
-Một bounded context là gợi ý hữu ích cho ranh giới module/service, **không phải mệnh lệnh mỗi context phải là một microservice**. Kích thước ranh giới còn phụ thuộc vào giao dịch, khả năng vận hành và organizational ownership.
-
-Ví dụ tách mỗi bảng Product, ProductPrice, ProductImage thành một service thường khiến thao tác hiển thị sản phẩm phải gọi dây chuyền. Nếu ba phần cùng thay đổi và có invariant chung, một ranh giới lớn hơn có thể đúng hơn.
-
-## 11. Đánh giá dữ liệu và tính nhất quán trước khi phân tán
-
-Khi chuyển từ một ứng dụng và một database sang nhiều service/database, một giao dịch nghiệp vụ có thể trở thành chuỗi giao dịch cục bộ. Trước khi chọn, hãy vẽ **data flow** và đặt câu hỏi về hậu quả khi một bước thất bại.
-
-Ví dụ:
+Each score is a hypothetical rating from **1 = poor fit** to **5 = strong fit** in the stated context. Formula:
 
 ~~~text
-Tạo đơn -> Giữ hàng -> Gửi yêu cầu thanh toán -> Xác nhận đơn
-                         |
-                         +-- timeout / callback lặp / xử lý chậm
+Option score = Σ(criterion weight × option rating)
+Modular monolith example:
+0.25×4 + 0.20×5 + 0.25×5 + 0.15×2 + 0.10×3 + 0.05×4
+= 4.05 / 5
 ~~~
 
-Trong monolith, một số bước có thể nằm trong transaction cục bộ; nhưng thao tác bên ngoài như thanh toán qua nhà cung cấp vẫn không thể rollback bằng SQL. Trong microservices, nhóm còn phải giải quyết network failure và trạng thái trung gian giữa service.
+In this example, modular monolith leads by keeping operations simple while enforcing solid code boundaries. That **does not mean modular monolith always wins**. Shifting weights to prioritize independent deployment and per-capability scaling changes the ranking. If an option violates a hard constraint, never allow a high total score to make it win.
 
-Những kỹ thuật liên quan có thể gồm:
+### 7.1. Caveats to Remember When Scoring
 
-- **Idempotency key:** ngăn cùng một yêu cầu nghiệp vụ tạo tác dụng lặp khi retry.
-- **Transactional outbox:** ghi sự kiện cần phát và thay đổi dữ liệu trong cùng transaction cục bộ.
-- **Saga:** điều phối nhiều giao dịch cục bộ và hành động bù trừ.
-- **Reconciliation:** định kỳ đối soát trạng thái giữa các nguồn để phát hiện và sửa lệch.
-- **Read model hoặc cache:** phục vụ truy vấn tổng hợp mà không truy cập database nội bộ của service khác.
-- **Versioning schema:** bảo vệ consumer khi cấu trúc message và API thay đổi.
+- **Do not score unmeasurable criteria:** "modern" and "popular" do not express business value.
+- **Avoid double-counting the same benefit:** "team autonomy" and "independent deployment" can overlap heavily; define distinctions clearly.
+- **Do not treat a 0.1-point margin as definitive proof:** scores structure conversation, not high-precision statistics.
+- **Run sensitivity checks:** when varying weights within reasonable ranges, does the winning decision hold?
+- **Disqualify hard-constraint violations before scoring:** never trade regulatory compliance for performance points.
+- **Record scorers and supporting evidence:** prevent seemingly objective numbers that lack backing.
 
-Đó là những **chi phí thiết kế thực**, không chỉ là “thêm một thư viện”. Cũng không nên dùng các kỹ thuật phân tán nếu một transaction cục bộ đơn giản đã giải quyết đúng yêu cầu.
+Good choices also retain an **exit path**: for example, organizing modules by bounded context early so services can be extracted later if a concrete independence need emerges.
 
-## 12. Kiểm chứng bằng thử nghiệm nhỏ có mục tiêu
+## 8. End-to-End Example: Selecting Architecture for an Ordering Platform
 
-Tranh luận lý thuyết thường không thể trả lời các câu hỏi như “database này có đủ tải không?” hoặc “đội có deploy được mỗi dịch vụ một cách độc lập không?”. Hãy chọn **giả định có rủi ro cao nhất** và làm spike/prototype có phạm vi rõ ràng.
+### 8.1. Assumed Context
 
-Ví dụ một thí nghiệm:
+A business is building a retail platform with catalog, cart, orders, inventory, payments, and notifications. The team has six backend engineers and no dedicated SRE. Launch is in 12 weeks. Current load is low, though promotions may bring spikes. Payment and stock-reservation transactions must handle retries safely. The team plans weekly feature additions.
 
-**Giả thuyết:** “Một ứng dụng với database quan hệ hiện tại có thể đáp ứng p95 500 ms ở tải campaign dự kiến; chưa cần tách Order thành service riêng.”
+These details are **illustrative lesson assumptions**. Before a real project, measure load, confirm deadlines, and clarify operational ownership.
 
-**Phạm vi:** tạo tập dữ liệu đại diện; mô phỏng tỷ lệ request đọc/ghi, số concurrent users và các thao tác transaction quan trọng; cấu hình kết nối và chỉ số như production; giới hạn thời gian thử nghiệm.
+### 8.2. Three Options
 
-**Kết quả cần thu:** p50/p95/p99 latency, throughput, error rate, lock wait, database CPU/IO, số connection, resource saturation. Ghi kết quả theo từng mức tải, không chỉ ở một mức dễ đạt.
+**A — Loosely bounded monolith:** one Spring Boot application with `controller/service/repository` packages, one database, one pipeline. Fast initial setup, but prone to tangled dependencies as business rules grow.
 
-**Tiêu chuẩn quyết định:** nếu đáp ứng mục tiêu với headroom hợp lý và có phương án tăng tài nguyên/tối ưu, ưu tiên giữ kiến trúc đơn giản. Nếu không đáp ứng, tìm bottleneck cụ thể rồi so sánh các cách sửa: index, query design, caching, background work, read replica hoặc tách ranh giới hợp lý.
+**B — Business-aligned modular monolith:** one Spring Boot application with `catalog`, `order`, `inventory`, and `payment` modules; each keeps its own rules, internal APIs, and data as far as possible. Modules share a deployment, yet enforce dependency rules and contract tests. Cross-module transactions are used only where genuinely needed with clear ownership. Notifications can use background jobs/outbox.
 
-**Cảnh báo:** một prototype không tái hiện đầy đủ production. Kết quả phụ thuộc dữ liệu, latency mạng, cấu hình, tỷ lệ request và các tải nền. Ghi các giới hạn thí nghiệm trước khi dùng để ra quyết định.
+**C — Microservices from day one:** multiple Spring Boot apps, dedicated databases/APIs, broker/gateway, per-service pipelines, distributed tracing, retries, idempotency, and incident processes. Offers independent release potential, but adds substantial work to a tight deadline.
 
-### 12.1. Chọn phép thử tương ứng với rủi ro
+### 8.3. Reasoned Decision
 
-| Rủi ro chưa rõ | Phép thử phù hợp |
+In this context, the team **can choose B: modular monolith** for the initial stage. Rationale: lowers infrastructure and coordination costs, supports local transactions, and builds domain boundaries to prevent hidden coupling. Key notes:
+
+- Do not treat "monolith is lighter" as dogma; measure actual latency, throughput, and stability.
+- Naming packages by domain alone does not guarantee module independence; restrict cross-table access, define public interfaces, and enforce dependency checks.
+- Payment must still handle duplicate requests; business consistency requires careful design even within one process.
+- If emails or search index updates are background tasks, internal queues/outbox may suffice without splitting every task into a service.
+- When a module needs independent releases/scaling, the team has a clean seam to consider extracting it behind a stable contract.
+
+### 8.4. When to Revisit?
+
+Signals that could alter the decision:
+
+- Catalog or Search requires scaling very differently from Order, with bottlenecks confirmed by profiling and metrics.
+- Multiple teams hold distinct ownership, release frequently, and are blocked by a shared deployment.
+- Build, test, and release times exceed team tolerances despite pipeline and module improvements.
+- A module's data boundaries and contracts have stabilized, and extraction risks are quantified.
+- Operations capacity is sufficient for observability, incident response, and independent deployment.
+
+**Triggers must tie to real problems**, not arbitrary milestones like "must move to microservices at 10,000 users." Two systems with identical user counts can have drastically different load shapes, complexity, and reliability needs.
+
+## 9. Contrasting Scenario: When Extracting Services Adds Clear Value
+
+Consider a larger platform: multiple independent teams develop payments, search, media processing, and reconciliation; each team has distinct release schedules and operational demands. Search receives far more queries than order updates. Media processing demands heavy CPU or GPU. Payments carry strict security standards and dedicated audit logs.
+
+In this scenario, **microservices can be a strong choice** along boundaries proven to be independent. Search can scale and index on its own schedule; Media Service processes batches asynchronously; Payment Service shrinks its access surface and enforces strict policies.
+
+However, do not conclude that **every** domain must become a service. Areas that co-evolve, share tight transactions, and belong to one team can remain inside a modular monolith. Hybrid architectures are valid when boundaries and operational costs are clearly managed.
+
+### Why Does Team Topology Shape Architecture?
+
+Every service is a long-term commitment: builds, deploys, migrations, logs, alerts, security, and on-call. Without genuine team ownership, a central team ends up maintaining everything, erasing much of microservices' "autonomy" benefit.
+
+Conversely, if teams modify the same monolith regularly with strong module governance, they can stay productive without distributing the runtime. Evaluate **actual coordination costs** alongside technical topology.
+
+## 10. Choose Boundaries Before Choosing Technology
+
+Good boundaries group rules that change together and minimize unnecessary dependencies. When analyzing domains, ask:
+
+- Which capabilities deliver independent business value?
+- Which terms and invariants stay consistent only within a **bounded context**?
+- Who owns the data? Who has write authority? Who only reads projections/replicas?
+- Do components historically change together or independently across feature requests?
+- If split, how many network calls and compensating steps would a single use case require?
+- Is there a contract stable enough that consumers are not forced to upgrade simultaneously?
+
+A bounded context is a helpful guide for module/service boundaries, **not a mandate that every context equals one microservice**. Boundary sizing also depends on transactions, operability, and organizational ownership.
+
+For example, splitting `Product`, `ProductPrice`, and `ProductImage` tables into three separate services usually turns displaying a product into a chained call sequence. If all three co-evolve and share invariants, a larger boundary is more appropriate.
+
+## 11. Evaluate Data and Consistency Before Distributing
+
+Moving from one app and one database to multiple services/databases can turn one business transaction into a sequence of local transactions. Before deciding, map the **data flow** and ask what happens when a step fails.
+
+Example:
+
+~~~text
+Create Order -> Reserve Stock -> Send Payment Request -> Confirm Order
+                                    |
+                                    +-- timeout / duplicate callback / slow processing
+~~~
+
+In a monolith, several steps can sit inside a local transaction; however, external actions like provider payments still cannot roll back via SQL. In microservices, teams must also handle network failures and intermediate cross-service states.
+
+Relevant techniques include:
+
+- **Idempotency key:** prevents the same business request from creating duplicate side effects on retries.
+- **Transactional outbox:** writes outgoing events and data changes in the same local transaction.
+- **Saga:** coordinates multiple local transactions and compensating actions.
+- **Reconciliation:** periodically compares states across sources to detect and repair drift.
+- **Read model or cache:** serves aggregated queries without touching another service's internal database.
+- **Schema versioning:** protects consumers when message and API structures evolve.
+
+These are **real design costs**, not just "adding a library." Nor should distributed techniques be used where a simple local transaction already satisfies the requirement cleanly.
+
+## 12. Validate via Small Targeted Experiments
+
+Theoretical debates rarely settle questions like "can this database handle the load?" or "can the team deploy each service independently?". Pick the **highest-risk assumption** and run a clearly scoped spike/prototype.
+
+Example experiment:
+
+**Hypothesis:** "A single application with our current relational database can meet 500 ms p95 under projected campaign load; extracting Order into a separate service is not yet required."
+
+**Scope:** build a representative dataset; simulate read/write mixes, concurrent users, and key transactional flows; configure connections and metrics like production; timebox the test.
+
+**Outputs to collect:** p50/p95/p99 latency, throughput, error rate, lock waits, database CPU/I/O, connection counts, and resource saturation. Record results across load tiers, not just one comfortable level.
+
+**Decision criteria:** if targets are met with healthy headroom and viable optimization/scaling paths, prefer keeping the simpler architecture. If missed, pinpoint the bottleneck and compare fixes: indexing, query design, caching, background work, read replicas, or sensible boundary extraction.
+
+**Caveat:** a prototype does not fully replicate production. Results depend on data shape, network latency, configuration, request mixes, and background load. Document experimental limitations before deciding.
+
+### 12.1. Matching Tests to Unresolved Risks
+
+| Unresolved risk | Appropriate test |
 | --- | --- |
-| Hệ thống không đạt mức tải | Load/stress test với dữ liệu đại diện, profiling |
-| Sự cố dependency gây lỗi dây chuyền | Fault injection: timeout, disconnect, retry, queue lag |
-| Hợp đồng giữa các service dễ vỡ | Consumer-driven contract test, backward compatibility test |
-| Khó migration dữ liệu | Rehearsal trên snapshot đã ẩn dữ liệu nhạy cảm và đo rollback |
-| Chi phí cloud vượt ngân sách | Tính usage theo tải dự kiến và kịch bản tăng trưởng |
-| Nhóm thiếu khả năng vận hành | Diễn tập deploy, rollback, xử lý alert và restore |
-| Giải pháp gây lock-in | Kiểm tra chi phí xuất dữ liệu, thay API, chạy thay thế |
-| Dữ liệu mất khi lỗi | Backup/restore và failover exercise kiểm RPO/RTO |
+| System fails to meet load targets | Load/stress testing with representative data, profiling |
+| Dependency outages cause cascading failures | Fault injection: timeouts, disconnects, retries, queue lag |
+| Inter-service contracts break easily | Consumer-driven contract tests, backward-compatibility tests |
+| Difficult data migrations | Rehearsal on anonymized snapshots and rollback timing |
+| Cloud costs exceed budget | Usage modeling under projected traffic and growth scenarios |
+| Team lacks operational readiness | Rehearsals for deploys, rollbacks, alert handling, and restores |
+| Solution causes lock-in | Estimate data-export costs, API replacement, alternative runs |
+| Data loss during outages | Backup/restore and failover drills verifying RPO/RTO |
 
-Một phép thử tốt trả lời **một câu hỏi ảnh hưởng đến quyết định**; tránh tạo proof of concept khổng lồ không có điều kiện thành công cụ thể.
+A good experiment answers **one question that shifts the decision**; avoid building massive proofs of concept without explicit success criteria.
 
-## 13. Ghi quyết định bằng Architecture Decision Record (ADR)
+## 13. Recording Decisions with Architecture Decision Records (ADRs)
 
-**ADR** là bản ghi ngắn giải thích **đã chọn gì, vì sao, trong bối cảnh nào và đã chấp nhận hệ quả gì**. ADR giúp người mới hiểu lý do của kiến trúc, giúp nhóm tranh luận dựa trên bằng chứng, và tránh lặp lại quyết định khi bối cảnh chưa đổi.
+An **ADR** is a concise record explaining **what was chosen, why, in what context, and what consequences were accepted**. ADRs help newcomers understand architectural rationale, anchor debates in evidence, and avoid re-litigating settled decisions when context has not changed.
 
-Một mẫu tối thiểu:
-
-~~~markdown
-# ADR-00X: <Tên quyết định>
-
-Trạng thái: Proposed | Accepted | Superseded | Deprecated
-Ngày: <YYYY-MM-DD>
-Người tham gia/quyết định: <vai trò hoặc tên nhóm>
-
-## Bối cảnh
-Nhu cầu nghiệp vụ, dữ kiện, giả định, ràng buộc,
-mục tiêu chất lượng và các điểm chưa biết.
-
-## Các phương án
-- A: Lợi ích, chi phí, rủi ro
-- B: Lợi ích, chi phí, rủi ro
-- C: Lợi ích, chi phí, rủi ro
-
-## Quyết định
-Chọn phương án nào, phạm vi áp dụng, lý do.
-
-## Hệ quả
-Điểm được, điểm mất, chi phí vận hành,
-phụ thuộc mới và phần việc cần làm.
-
-## Bằng chứng
-Số liệu, prototype, load test, đánh giá bảo mật,
-các giả định chưa được kiểm chứng.
-
-## Điều kiện xem lại
-Tín hiệu, ngưỡng hoặc thay đổi bối cảnh kích hoạt review.
-~~~
-
-### 13.1. Ví dụ ADR ngắn có thể sử dụng
+Minimal template:
 
 ~~~markdown
-# ADR-007: Dùng modular monolith cho luồng đặt hàng giai đoạn đầu
+# ADR-00X: <Decision Title>
 
-Trạng thái: Accepted (ví dụ minh họa)
-Bối cảnh: 6 backend engineer; launch sau 12 tuần;
-chưa có SRE chuyên trách; tải chưa chứng minh cần scale riêng.
-Độ tin cậy giao dịch và tốc độ phát hành là ưu tiên hiện tại.
+Status: Proposed | Accepted | Superseded | Deprecated
+Date: <YYYY-MM-DD>
+Participants / Decision Makers: <roles or team names>
 
-Phương án:
-1. Monolith không có ranh giới module rõ.
-2. Modular monolith theo Catalog/Order/Inventory/Payment.
-3. Tách microservices ngay từ đầu.
+## Context
+Business needs, facts, assumptions, constraints,
+quality goals, and unknowns.
 
-Quyết định: Chọn (2).
-- Public interface của từng module được quy định rõ.
-- Không truy cập trực tiếp bảng sở hữu bởi module khác
-  nếu đã có ranh giới dữ liệu được thỏa thuận.
-- Kiểm thử dependency giữa module và contract tại CI.
-- Thanh toán dùng idempotency; tác vụ nền có cơ chế
-  retry và theo dõi trạng thái.
+## Options
+- A: Benefits, costs, risks
+- B: Benefits, costs, risks
+- C: Benefits, costs, risks
 
-Hệ quả tích cực: Ít thành phần vận hành hơn; dễ kiểm thử
-giao dịch cục bộ; có ranh giới để phát triển dài hạn.
+## Decision
+Chosen option, scope of applicability, rationale.
 
-Hệ quả phải chấp nhận: Triển khai cùng ứng dụng;
-không scale độc lập từng module trong giai đoạn đầu.
+## Consequences
+Gains, trade-offs, operational costs,
+new dependencies, and follow-up work.
 
-Xem lại khi: có dữ liệu chứng minh một module cần scale
-riêng, release chung tạo nút thắt định lượng, hoặc nhiều
-nhóm có khả năng vận hành dịch vụ độc lập.
+## Evidence
+Metrics, prototypes, load tests, security reviews,
+and unverified assumptions.
+
+## Review Conditions
+Signals, thresholds, or context shifts triggering a review.
 ~~~
 
-Với hệ thống thật, nên đính kèm đường dẫn tới số liệu, ticket hoặc kết quả thử nghiệm. ADR không cần mô tả mọi class hay thay thế tài liệu thiết kế chi tiết. Khi quyết định đổi, ghi ADR mới và đánh dấu bản cũ được thay thế, để giữ lịch sử lý do.
+### 13.1. Usable Short ADR Example
 
-## 14. Không biến ADR thành tài liệu hình thức
+~~~markdown
+# ADR-007: Use a modular monolith for the initial ordering flow
 
-Một ADR tốt phải cho người đọc trả lời được:
+Status: Accepted (illustrative example)
+Context: 6 backend engineers; launch in 12 weeks;
+no dedicated SRE; load has not proven a need for separate scaling.
+Transaction reliability and release speed are top priorities.
 
-- Quyết định giải quyết **vấn đề cụ thể** nào?
-- Tại sao lựa chọn khác **không phù hợp với bối cảnh hiện tại**, dù vẫn có ưu điểm?
-- Những giả định nào nếu sai sẽ khiến quyết định cần xem lại?
-- Ai chịu trách nhiệm đo kết quả và chi phí chuyển đổi?
-- Đâu là điều kiện đủ để cân nhắc thay đổi, tránh cả bảo thủ lẫn thay công nghệ liên tục?
+Options:
+1. Monolith without clear module boundaries.
+2. Modular monolith across Catalog/Order/Inventory/Payment.
+3. Extract microservices from day one.
 
-Tránh ADR chỉ ghi “Chọn Kafka vì scalable” hoặc “Chọn microservices vì cloud native” mà không nói về event volume, độ trễ, yêu cầu durability, kỹ năng vận hành, lựa chọn đơn giản hơn và rủi ro mạng.
+Decision: Choose (2).
+- Each module's public interfaces are explicitly defined.
+- No direct access to tables owned by another module
+  once data boundaries are agreed.
+- Enforce inter-module dependencies and contracts in CI.
+- Payments use idempotency; background jobs include
+  retries and status tracking.
 
-Cũng tránh viết ADR sau khi đã triển khai mọi thứ rồi dùng nó để hợp thức hóa một sở thích. Có thể lập ADR dạng **Proposed** trước khi làm proof of concept và đổi trạng thái khi có dữ kiện.
+Positive consequences: Fewer operational components; straightforward
+local transaction testing; clean boundaries for long-term evolution.
 
-## 15. Chống thiên kiến công nghệ khi thảo luận
+Accepted consequences: Shared application deployment;
+no independent per-module scaling in the initial stage.
 
-Một nhóm dễ bị ảnh hưởng bởi kinh nghiệm gần nhất, bài viết nổi tiếng, sự hấp dẫn của công nghệ mới hoặc mong muốn tối ưu CV. Những thiên kiến này không có nghĩa công nghệ đang được đề xuất là xấu; chúng chỉ có nghĩa **cần kiểm chứng bằng tiêu chí độc lập với danh tiếng công nghệ**.
+Revisit when: data proves a module needs dedicated scaling,
+shared releases create a quantified bottleneck, or multiple
+teams gain capacity to operate independent services.
+~~~
 
-| Thiên kiến | Biểu hiện | Cách giảm |
+In real systems, link to metrics, tickets, or test reports. An ADR does not need to document every class or replace detailed design specs. When a decision changes, write a new ADR and mark the old one superseded to preserve historical reasoning.
+
+## 14. Do Not Turn ADRs into Rubber-Stamp Paperwork
+
+A good ADR lets readers answer:
+
+- What **specific problem** does this decision solve?
+- Why were alternatives **unsuitable for the current context**, despite their merits?
+- Which assumptions, if proven false, require revisiting the decision?
+- Who is accountable for measuring outcomes and transition costs?
+- What constitutes sufficient evidence to consider changing, avoiding both inertia and constant tech churn?
+
+Avoid ADRs that simply say "Choose Kafka because it scales" or "Choose microservices because cloud native" without discussing event volume, latency, durability needs, operational skills, simpler options, and network risks.
+
+Likewise, avoid writing ADRs after everything is already built merely to rationalize a preference. Write a **Proposed** ADR before running a proof of concept and update its status once evidence arrives.
+
+## 15. Countering Technology Biases in Discussions
+
+Teams are easily swayed by recent experiences, popular blog posts, shiny new tools, or resume optimization. These biases do not mean a proposed technology is bad; they simply mean **it must be verified against criteria independent of the technology's reputation**.
+
+| Bias | Symptom | Mitigation |
 | --- | --- | --- |
-| Popularity bias | “Nhiều công ty lớn dùng nên mình cũng phải dùng” | So sánh tải, tổ chức và ràng buộc thực tế |
-| Recency bias | Vừa đọc bài mới về event sourcing nên đề xuất cho mọi domain | Yêu cầu use case và mô hình chi phí cụ thể |
-| Confirmation bias | Chỉ tìm benchmark ủng hộ lựa chọn yêu thích | Tìm dữ kiện bác bỏ và yêu cầu người khác phản biện |
-| Sunk cost | Giữ kiến trúc cũ chỉ vì đã đầu tư nhiều năm | So chi phí tương lai, không coi chi phí đã mất là lợi ích |
-| Premature optimization | Phân tán từ đầu để phục vụ hàng triệu user chưa có | Tách điều cần ngay khỏi khả năng mở rộng theo tín hiệu |
-| Resume-driven development | Chọn stack để có thêm công nghệ trong hồ sơ | Liên hệ công nghệ với SLO, chi phí và năng lực nhóm |
-| One-size-fits-all | “Mọi hệ thống phải theo Clean Architecture/CQRS” | Giới hạn phạm vi pattern ở nơi nó giải quyết vấn đề |
+| Popularity bias | "Big tech companies use it, so we should too" | Compare actual load, org scale, and constraints |
+| Recency bias | Just read an article on event sourcing and propose it for every domain | Require concrete use cases and cost models |
+| Confirmation bias | Seeking only benchmarks supporting a favorite choice | Seek disconfirming evidence and invite structured critique |
+| Sunk cost | Keeping an old architecture solely due to years of prior investment | Compare future costs; do not treat past spend as future value |
+| Premature optimization | Distributing upfront for millions of users that do not exist yet | Separate immediate needs from signal-driven extensibility |
+| Resume-driven development | Choosing a stack to add buzzwords to resumes | Tie technology choices to SLOs, costs, and team capability |
+| One-size-fits-all | "Every system must follow Clean Architecture/CQRS" | Scope patterns strictly to where they solve problems |
 
-Các câu hỏi phản biện hữu ích:
+Useful critical-thinking questions:
 
-1. Nếu bỏ tên công nghệ, **vấn đề cần giải quyết** vẫn là gì?
-2. Có phương án đơn giản hơn nào đạt cùng mục tiêu trong giai đoạn này không?
-3. Những số liệu nào có thể khiến chúng ta **đổi ý**?
-4. Nếu cần hoàn tác sau sáu tháng, chi phí và rủi ro thế nào?
-5. Nhóm nào sẽ trực xử lý sự cố vào ban đêm, và họ có đủ năng lực không?
+1. If we strip away technology names, what is the **core problem** to solve?
+2. Is there a simpler option that achieves the same goal at this stage?
+3. What metrics would make us **change our minds**?
+4. If we had to undo this in six months, what would the cost and risk be?
+5. Which team will answer pages at night for this, and do they have the capability?
 
-Kiến trúc sư có trách nhiệm nêu rõ chi phí của phương án mình đề xuất, ngay cả khi phương án đó hấp dẫn về mặt kỹ thuật.
+Architects have a duty to state the costs of their proposed option clearly, even when it is technically appealing.
 
-## 16. Quyết định có thể đảo ngược và khó đảo ngược
+## 16. Reversible vs. Hard-to-Reverse Decisions
 
-Không phải mọi quyết định đều cần mức phân tích như nhau. Có thể chia thành hai nhóm tương đối:
+Not all decisions demand equal upfront analysis. They divide roughly into two groups:
 
-**Dễ đảo ngược:** đổi thư viện trong một module có interface tốt; điều chỉnh cấu hình autoscale; thêm cache có cơ chế invalidation rõ; tối ưu một endpoint riêng. Có thể thử nhỏ, đo, rollback.
+**Easy to reverse:** swapping a library behind a clean module interface; tuning autoscaling settings; adding a cache with clear invalidation; optimizing a single endpoint. You can run small trials, measure, and roll back.
 
-**Khó đảo ngược:** chọn phân vùng dữ liệu và khóa chính, chia database theo service, chọn nền tảng cloud với managed API đặc thù, công bố public API có nhiều consumer, di chuyển khối lượng dữ liệu lớn, thay kiến trúc giao dịch lõi.
+**Hard to reverse:** choosing data partitioning and primary keys, splitting databases per service, adopting cloud platforms with proprietary managed APIs, publishing public APIs with many consumers, migrating large datasets, altering core transaction architectures.
 
-Với quyết định khó đảo ngược, đầu tư thêm vào option analysis, migration plan, compatibility, dữ liệu thử và phương án thất bại. Với quyết định dễ đảo ngược, nhiều khi **thử nhanh có đo đạc** tốt hơn tranh luận quá lâu.
+For hard-to-reverse decisions, invest more heavily in option analysis, migration planning, compatibility, test data, and failure paths. For easily reversible decisions, **fast measured experimentation** often beats prolonged debate.
 
-### 16.1. Thiết kế để trì hoãn ràng buộc không cần thiết
+### 16.1. Designing to Defer Unnecessary Commitments
 
-Trì hoãn một quyết định chưa đủ dữ liệu không có nghĩa là bỏ qua kiến trúc. Ta có thể:
+Deferring a decision that lacks sufficient data does not mean neglecting architecture. You can:
 
-- Giữ interface ổn định ở các dependency dễ thay đổi.
-- Tách module, giới hạn quyền truy cập dữ liệu và kiểm tra dependency.
-- Sử dụng schema migration an toàn và hợp đồng tương thích.
-- Đo tải và chi phí ngay từ sớm để biết khi nào cần thay đổi.
-- Tránh xây một abstraction tổng quát chỉ để che giấu mọi khác biệt tưởng tượng giữa các nền tảng.
+- Keep interfaces stable around volatile dependencies.
+- Separate modules, restrict data access, and enforce dependency checks.
+- Use safe schema migrations and backward-compatible contracts.
+- Instrument load and costs early to know when change is warranted.
+- Avoid building generic abstractions purely to hide imagined differences across platforms.
 
-Ví dụ, trước khi chọn broker cho một luồng email ít tải, có thể thiết kế một port cho việc enqueue và bắt đầu bằng worker/job queue phù hợp. Khi yêu cầu throughput, durability hoặc multi-consumer thực sự xuất hiện, nhóm có dữ kiện để chọn hạ tầng tiếp theo.
+For example, before picking a message broker for a low-volume email flow, design an enqueue port and start with an appropriate worker/job queue. When throughput, durability, or multi-consumer needs truly appear, the team will have real data to select the next infrastructure tier.
 
-## 17. Quyết định kiến trúc là một vòng lặp, không phải một lần chọn vĩnh viễn
+## 17. Architectural Decision-Making Is a Loop, Not a One-Time Choice
 
-Một hệ thống thay đổi cùng sản phẩm và đội ngũ. Một ADR được chấp nhận hôm nay vẫn có thể trở nên kém phù hợp khi các giả định của nó không còn đúng. Điều cần tránh là **đổi công nghệ chỉ vì công nghệ mới xuất hiện** và **giữ nguyên thiết kế dù số liệu chứng minh nó cản trở sản phẩm**.
+Systems evolve alongside products and teams. An ADR accepted today can become ill-suited once its assumptions no longer hold. Avoid both **changing tech just because something new appeared** and **clinging to a design despite metrics proving it hinders the product**.
 
-Theo dõi các tín hiệu gắn trực tiếp với quyết định:
+Monitor signals tied directly to decisions:
 
-| Quyết định | Tín hiệu cần theo dõi | Lý do |
+| Decision | Signals to monitor | Rationale |
 | --- | --- | --- |
-| Modular monolith | Lead time, thời gian build/test, tỷ lệ module thay đổi cùng nhau | Phát hiện coupling và chi phí phát hành chung |
-| Tách Search Service | Query latency, index freshness, CPU/IO, sự cố dependency | Kiểm tra lợi ích scale/ownership riêng |
-| Giao tiếp bất đồng bộ | Queue depth, lag, duplicate handling, thời gian hoàn tất workflow | Phát hiện nghẽn và eventual consistency quá dài |
-| Cache | Cache hit rate, stale data, memory, invalidation errors | Đánh giá hiệu quả và rủi ro dữ liệu cũ |
-| Managed database | Chi phí usage, thời gian restore, giới hạn connection, failover | Kiểm tra tính phù hợp khi tải tăng |
-| Multi-region | Thời gian failover, RPO/RTO, độ trễ liên vùng, chi phí | Kiểm tra mục tiêu phục hồi có đạt |
+| Modular monolith | Lead time, build/test duration, co-change rate across modules | Detect coupling and shared-release overhead |
+| Extract Search Service | Query latency, index freshness, CPU/I/O, dependency incidents | Verify dedicated scaling/ownership payoffs |
+| Async communication | Queue depth, lag, duplicate handling, workflow completion time | Spot congestion and excessive eventual consistency lag |
+| Caching | Cache hit rate, stale reads, memory usage, invalidation bugs | Evaluate effectiveness and stale-data risk |
+| Managed database | Usage spend, restore duration, connection limits, failover | Verify fit as load scales |
+| Multi-region | Failover duration, RPO/RTO, cross-region latency, cost | Confirm recovery targets are met |
 
-Có thể dùng **fitness function**: một phép kiểm tra tự động giúp kiến trúc giữ thuộc tính đã chọn. Ví dụ build thất bại nếu module Order phụ thuộc trực tiếp package implementation của Inventory; contract test phát hiện thay đổi API breaking; một kiểm thử độ trễ cảnh báo khi p95 vượt giới hạn đã thỏa thuận. Fitness function là cách đưa quyết định vào quy trình kỹ thuật, thay vì chỉ để trong tài liệu.
+Use **fitness functions**: automated checks ensuring the architecture preserves chosen attributes. For instance, failing builds if the Order module directly imports Inventory implementation classes; contract tests catching breaking API changes; or latency tests alerting when p95 exceeds agreed bounds. Fitness functions embed decisions into engineering workflows rather than leaving them in documents.
 
-Không phải fitness function nào cũng tự động hóa được: khả năng sở hữu service, năng lực xử lý sự cố hay chi phí đào tạo cần cả đánh giá định tính.
+Not every fitness function can be automated: service ownership, incident readiness, and training costs also require qualitative assessment.
 
-## 18. Quan hệ giữa kiến trúc và tổ chức
+## 18. Relationship Between Architecture and Organization
 
-Một hệ thống được xây và vận hành bởi con người. Quyết định hợp lý về sơ đồ kỹ thuật có thể thất bại nếu không tương thích với cấu trúc nhóm và quá trình phát hành.
+Systems are built and operated by people. A sound technical diagram can fail if misaligned with team structure and release practices.
 
-Hãy kiểm tra bốn điểm:
+Check four dimensions:
 
-**Ownership:** mỗi phần quan trọng có người/nhóm chịu trách nhiệm về code, dữ liệu, triển khai, alert và sự cố hay chưa?
+**Ownership:** does every critical area have a person/team responsible for code, data, deployments, alerts, and incidents?
 
-**Cognitive load:** một kỹ sư mới phải hiểu bao nhiêu service, broker, gateway, dashboard và công cụ để sửa một use case?
+**Cognitive load:** how many services, brokers, gateways, dashboards, and tools must a new engineer understand to modify one use case?
 
-**Coordination cost:** một thay đổi thường cần bao nhiêu nhóm phê duyệt, phát hành hoặc sửa contract cùng lúc?
+**Coordination cost:** how many teams must approve, deploy, or edit contracts simultaneously for a typical change?
 
-**Operational readiness:** nhóm có đủ CI/CD, rollback, log, tracing, backup/restore, secret management và hướng dẫn xử lý sự cố không?
+**Operational readiness:** do teams have sufficient CI/CD, rollbacks, logs, tracing, backups/restores, secret management, and incident runbooks?
 
-Nếu chưa có năng lực vận hành phân tán, microservices có thể làm giảm tốc độ thay vì tăng. Nếu ownership và ranh giới nghiệp vụ đã rõ, các nhóm có quy trình kỹ thuật mạnh, một vài service độc lập có thể tạo ra lợi ích đáng kể.
+Without distributed operational capability, microservices can slow velocity rather than accelerate it. Where ownership and business boundaries are clear and teams have strong engineering practices, a handful of independent services can deliver substantial value.
 
-## 19. Đánh giá chi phí sở hữu thay vì chỉ chi phí viết code
+## 19. Evaluating Total Cost of Ownership Instead of Coding Cost Alone
 
-**Total Cost of Ownership (TCO)** của một lựa chọn không chỉ gồm thời gian viết tính năng ban đầu. Nó còn bao gồm:
+The **Total Cost of Ownership (TCO)** of an option covers far more than initial feature development time. It includes:
 
-- **Chi phí phát triển:** build, kiểm thử, code review, data migration và tích hợp.
-- **Chi phí vận hành:** compute, storage, network, broker, observability, backup, bảo mật và on-call.
-- **Chi phí thay đổi:** cập nhật contract, triển khai phối hợp, refactor, đào tạo và khắc phục nợ kỹ thuật.
-- **Chi phí sự cố:** downtime, mất dữ liệu, thời gian điều tra, bù trừ nghiệp vụ và ảnh hưởng đến khách hàng.
-- **Chi phí thoát:** chuyển dữ liệu, thay dịch vụ managed, loại bỏ dependency hoặc hợp nhất service.
+- **Development costs:** builds, testing, code reviews, data migrations, and integration.
+- **Operational costs:** compute, storage, networking, brokers, observability, backups, security, and on-call.
+- **Cost of change:** updating contracts, coordinated deploys, refactoring, training, and paying down technical debt.
+- **Incident costs:** downtime, data loss, investigation hours, business compensation, and customer impact.
+- **Exit costs:** migrating data, replacing managed services, removing dependencies, or merging services back together.
 
-Một giải pháp managed có phí sử dụng cao hơn phần mềm tự vận hành nhưng vẫn có TCO thấp hơn nếu giảm đáng kể công sức vận hành. Ngược lại, mua một nền tảng quá lớn cho tải nhỏ có thể tạo chi phí cố định vượt lợi ích. Cần **ước lượng theo kịch bản sử dụng**, không chỉ so giá niêm yết.
+A managed solution with higher usage fees than self-hosted software can still have lower TCO if it sharply cuts operational toil. Conversely, buying an oversized platform for small traffic creates fixed costs exceeding value. **Estimate by usage scenarios**, not list prices alone.
 
-### 19.1. So sánh theo kịch bản
+### 19.1. Scenario-Based Comparison
 
-Ít nhất nên xem ba kịch bản:
+Examine at least three scenarios:
 
-1. **Hiện tại:** tải, đội ngũ và ngân sách đã biết.
-2. **Tăng trưởng hợp lý:** biến động theo dự báo có căn cứ, bao gồm đỉnh tải.
-3. **Sự cố hoặc thay đổi lớn:** dependency ngoài gián đoạn, tăng dữ liệu bất ngờ, migration hoặc thay đổi yêu cầu pháp lý.
+1. **Current:** known load, team size, and budget.
+2. **Reasonable growth:** variations based on grounded forecasts, including peak spikes.
+3. **Major incident or shift:** external dependency outages, sudden data surges, migrations, or regulatory changes.
 
-Nếu giải pháp tối ưu chỉ khi giả định tăng trưởng rất cao trở thành sự thật, nhóm phải cân nhắc xác suất, chi phí chờ đợi và khả năng mở rộng dần.
+If a solution is optimal only when aggressive growth assumptions come true, weigh probabilities, waiting costs, and incremental scalability paths.
 
-## 20. Sai lầm thường gặp và cách sửa lập luận
+## 20. Common Fallacies and How to Correct the Reasoning
 
-**Sai lầm 1: “Microservices luôn scalable hơn monolith.”**  
-Hệ thống không chỉ bị giới hạn bởi số process. Database lock, query, cache miss, network hay API ngoài có thể là bottleneck chính. Hãy profiling rồi giải quyết đúng chỗ nghẽn.
+**Fallacy 1: "Microservices are always more scalable than a monolith."**  
+Systems are not bottlenecked solely by process count. Database locks, queries, cache misses, networking, or external APIs may be the primary constraint. Profile first, then fix the actual bottleneck.
 
-**Sai lầm 2: “Dùng event-driven thì mọi thứ tự nhất quán.”**  
-Thông điệp có thể trùng, trễ, sai thứ tự và bị kẹt. Cần idempotency, consistency model, retry policy, monitoring và đối soát nghiệp vụ.
+**Fallacy 2: "Using event-driven architecture makes everything automatically consistent."**  
+Messages can be duplicated, delayed, reordered, and stuck. You need idempotency, consistency models, retry policies, monitoring, and business reconciliation.
 
-**Sai lầm 3: “SQL cũ, NoSQL mới.”**  
-Chọn theo query, transaction, ràng buộc dữ liệu, scale pattern, vận hành và kỹ năng. Một database quan hệ có thể phục vụ tải rất lớn khi thiết kế đúng; một document database không tự loại bỏ vấn đề consistency.
+**Fallacy 3: "SQL is old, NoSQL is new."**  
+Choose based on queries, transactions, data constraints, scaling patterns, operations, and skills. A well-designed relational database handles massive loads; a document database does not magically eliminate consistency problems.
 
-**Sai lầm 4: “Cứ thêm Kubernetes là cloud native.”**  
-Orchestrator giúp quản lý container nhưng tạo thêm vận hành và cấu hình. Nếu yêu cầu đơn giản, một nền tảng deploy có quản lý khác có thể kinh tế hơn.
+**Fallacy 4: "Adding Kubernetes equals cloud native."**  
+Orchestrators manage containers while adding operational and configuration overhead. For simple requirements, a managed deployment platform can be far more economical.
 
-**Sai lầm 5: “Clean Architecture giải quyết mọi vấn đề.”**  
-Các nguyên tắc cô lập dependency và nghiệp vụ có ích, nhưng số lượng layer/interface nên theo độ phức tạp. Thêm abstraction không được dùng sẽ làm code khó hiểu.
+**Fallacy 5: "Clean Architecture solves every problem."**  
+Principles isolating dependencies and business logic are valuable, yet layer/interface counts should match actual complexity. Unused abstractions make code harder to follow.
 
-**Sai lầm 6: “Cần thiết kế hoàn chỉnh cho 10 năm.”**  
-Phần lớn dự báo dài hạn chứa nhiều bất định. Hãy bảo vệ những ranh giới và invariant khó đổi, giữ các quyết định dễ đảo ngược, và đặt tín hiệu để xem lại.
+**Fallacy 6: "We must design completely for the next 10 years."**  
+Most long-term forecasts carry high uncertainty. Protect hard-to-change boundaries and invariants, keep reversible choices flexible, and set signals for review.
 
-**Sai lầm 7: “Chỉ một người giỏi quyết định là đủ.”**  
-Architecture có tác động đến sản phẩm, bảo mật, dữ liệu, tài chính và vận hành. Quyết định cần tiếng nói của người chịu hậu quả và quyền chốt rõ ràng, tránh vừa độc đoán vừa không ai chịu trách nhiệm.
+**Fallacy 7: "One senior architect deciding alone is enough."**  
+Architecture affects product, security, data, finance, and operations. Decisions require input from those bearing the consequences alongside clear decision authority—avoiding both autocracy and diffusion of responsibility.
 
-**Sai lầm 8: “Chọn một mẫu kiến trúc cho toàn công ty.”**  
-Mẫu chung có thể giúp consistency ở security/observability nhưng không nên ép mọi sản phẩm cùng granularity, storage và runtime khi nhu cầu khác biệt.
+**Fallacy 8: "Pick one architectural template for the entire company."**  
+Shared templates promote consistency in security and observability, yet forcing every product into identical granularity, storage, and runtimes ignores differing needs.
 
-## 21. Mẫu câu hỏi dùng trong một buổi design review
+## 21. Design Review Question Checklist
 
-Một nhóm có thể dùng tập câu hỏi sau trước khi phê duyệt phương án:
+Teams can use these questions before approving a proposal:
 
-1. **Bài toán:** Người dùng hoặc doanh nghiệp đang gặp vấn đề gì? Có số liệu nào chứng minh?
-2. **Mục tiêu:** Những thuộc tính chất lượng nào quan trọng nhất và đo ra sao?
-3. **Ràng buộc:** Phần nào bất khả thương lượng? Ai xác nhận?
-4. **Phương án:** Có ít nhất một lựa chọn đơn giản, một lựa chọn trung gian và lựa chọn đề xuất không?
-5. **Trade-off:** Lợi ích nào có thể đo được; chi phí và tác động vận hành là gì?
-6. **Dữ liệu:** Ai sở hữu dữ liệu, invariant nào cần transaction, lúc lỗi cần trạng thái gì?
-7. **Sự cố:** Dependency timeout, request lặp, mất kết nối hoặc deploy lỗi thì điều gì xảy ra?
-8. **Đội ngũ:** Ai build, deploy, theo dõi, rollback và trực hỗ trợ?
-9. **Bằng chứng:** Giả định nào chưa kiểm chứng, làm phép thử nhỏ nào để giải đáp?
-10. **Điều chỉnh:** Khi nào xem lại, tín hiệu nào có thể khiến thay quyết định?
-11. **Dấu vết:** ADR đặt ở đâu, ai chốt, hệ quả và phương án thay thế được ghi rõ chưa?
+1. **Problem:** What problem are users or the business facing? What metrics prove it?
+2. **Goals:** Which quality attributes matter most and how are they measured?
+3. **Constraints:** What is non-negotiable? Who confirmed it?
+4. **Options:** Are there at least one simple option, one intermediate option, and the proposed option?
+5. **Trade-offs:** What benefits are measurable, and what are the costs and operational impacts?
+6. **Data:** Who owns the data, which invariants need transactions, and what states exist on failure?
+7. **Failures:** What happens on dependency timeouts, duplicate requests, disconnects, or bad deploys?
+8. **Teams:** Who builds, deploys, monitors, rolls back, and handles on-call?
+9. **Evidence:** Which assumptions remain unverified, and what small experiment tests them?
+10. **Adaptation:** When do we revisit, and what signals trigger changing the decision?
+11. **Trail:** Where is the ADR stored, who approved it, and are consequences and alternatives clearly recorded?
 
-Nếu mọi người chỉ thảo luận tên công nghệ mà không trả lời được các câu hỏi này, cuộc họp chưa thực sự là một buổi ra quyết định kiến trúc.
+If participants only debate technology names without answering these questions, the meeting is not yet a real architectural decision review.
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-### Bài tập A — Chọn hình thức triển khai
+### Exercise A — Choosing a Deployment Shape
 
-Một nhóm bốn lập trình viên đang làm ứng dụng quản lý đặt lịch cho vài phòng khám, dữ liệu có tính riêng tư, lượng người dùng chưa lớn. Hệ thống cần phân quyền chặt, lưu lịch sử thay đổi, đảm bảo không đặt trùng một khung giờ và ra mắt sớm.
+A team of four developers is building an appointment-booking app for a few clinics, handling private data with a modest user base. The system needs strict authorization, change audit logs, guaranteed prevention of double-booked time slots, and an early launch.
 
-Hãy:
+Tasks:
 
-1. Liệt kê ít nhất năm dữ kiện cần xác minh trước khi quyết định.
-2. Viết ba quality attribute scenarios cụ thể về bảo mật, tính nhất quán lịch và thời gian phản hồi.
-3. So sánh monolith, modular monolith và microservices bằng ít nhất năm tiêu chí có trọng số.
-4. Đề xuất phương án giai đoạn đầu, giải thích điều kiện đổi ý.
-5. Viết một ADR ngắn, nêu cả hậu quả bất lợi phải chấp nhận.
+1. List at least five facts to verify before deciding.
+2. Write three concrete quality attribute scenarios covering security, schedule consistency, and response time.
+3. Compare monolith, modular monolith, and microservices across at least five weighted criteria.
+4. Propose an initial-stage option and explain conditions for changing direction.
+5. Write a brief ADR including negative consequences to accept.
 
-Điểm mấu chốt cần suy nghĩ: **lịch khám không bị đặt trùng** là invariant nghiệp vụ quan trọng; việc chia nhiều service có thể làm kiểm soát invariant khó hơn nếu làm thiếu thiết kế.
+Key thought point: **preventing double-booked appointments** is a critical business invariant; splitting across multiple services can make enforcing it harder if poorly designed.
 
-### Bài tập B — Phản biện đề xuất công nghệ
+### Exercise B — Critiquing a Technology Proposal
 
-Một kỹ sư nói: “Nên dùng event sourcing cho toàn bộ đơn hàng vì đây là hướng hiện đại, dễ audit và scale.”
+An engineer says: "We should use event sourcing for all orders because it is modern, easy to audit, and scales well."
 
-Hãy hỏi về: yêu cầu audit thực tế, quyền truy cập lịch sử sự kiện, mô hình projection, nhu cầu sửa dữ liệu nhạy cảm, idempotency, migration, retention, replay, kỹ năng vận hành và lựa chọn đơn giản hơn như audit log bất biến trong database giao dịch.
+Ask about: actual audit requirements, access controls over event history, projection models, sensitive-data redaction needs, idempotency, migrations, retention, replay, operational skills, and simpler alternatives like an immutable audit log in a transactional database.
 
-Hãy nêu **một trường hợp event sourcing có giá trị rõ** và **một trường hợp chi phí của nó vượt nhu cầu**, dựa trên bối cảnh.
+State **one scenario where event sourcing delivers clear value** and **one scenario where its costs exceed the need**, grounded in context.
 
-### Bài tập C — Thay đổi giả định
+### Exercise C — Changing Assumptions
 
-Ở ví dụ nền tảng bán hàng, sau một năm:
+In the e-commerce platform example, one year later:
 
-- Có năm nhóm độc lập phát triển các năng lực khác nhau.
-- Search thường cần scale riêng và có chu kỳ index phức tạp.
-- Việc phát hành chung gây trì hoãn đáng kể.
-- Đội đã có CI/CD, observability và năng lực on-call.
+- Five independent teams develop distinct capabilities.
+- Search frequently requires independent scaling and has a complex indexing lifecycle.
+- Shared releases cause substantial delays.
+- The team now has CI/CD, observability, and on-call capabilities.
 
-Hãy cập nhật trọng số, ghi nhận dữ kiện mới và xác định liệu nên tách riêng Search, Payment hay cả hệ thống. Không được kết luận “tách tất cả” chỉ vì một vài điều kiện thay đổi.
+Update the weights, record the new facts, and decide whether to extract Search, Payment, or the entire system. Do not conclude "split everything" solely because several conditions changed.
 
-## 23. Tự kiểm tra kiến thức
+## 23. Self-Check Questions
 
-1. Thế nào là quyết định kiến trúc theo bối cảnh? Vì sao “công ty lớn X đang dùng” chưa phải bằng chứng đủ?
-2. Phân biệt ràng buộc cứng, tiêu chí ưu tiên và giả định cần kiểm chứng bằng ví dụ.
-3. Biến phát biểu “dịch vụ phải ổn định” thành một kịch bản có tác nhân, tình huống, phản ứng và thước đo.
-4. Vì sao cần xét team ownership và khả năng on-call khi lựa chọn microservices?
-5. Khi điểm số giữa hai phương án gần nhau, nên kiểm tra điều gì trước khi chốt?
-6. Vì sao một giao dịch thanh toán đi qua nhiều dịch vụ thường cần idempotency và đối soát?
-7. Một ADR cần ghi điều gì để người mới hiểu quyết định mà không phải hỏi người thiết kế ban đầu?
-8. Hãy đưa ra một fitness function tự động cho ranh giới module và một tín hiệu vận hành cần theo dõi thủ công.
-9. Tại sao một phương án vi phạm điều kiện pháp lý không được thắng bằng điểm tổng cao?
-10. Khi nào nên trì hoãn quyết định công nghệ, và khi nào trì hoãn trở thành rủi ro?
+1. What is a context-driven architectural decision? Why is "big company X uses it" insufficient evidence?
+2. Distinguish hard constraints, weighted criteria, and unverified assumptions with examples.
+3. Turn the statement "the service must be reliable" into a scenario with stimulus, situation, response, and measurement.
+4. Why must team ownership and on-call capacity be evaluated when choosing microservices?
+5. When two options score closely in a matrix, what should be checked before finalizing?
+6. Why does a payment transaction spanning multiple services typically require idempotency and reconciliation?
+7. What must an ADR record so a newcomer understands the decision without asking the original designer?
+8. Give one automated fitness function for module boundaries and one operational signal monitored manually.
+9. Why must an option violating legal mandates never win via a high total score?
+10. When should a technology decision be deferred, and when does deferral itself become a risk?
 
-## 24. Kết luận
+## 24. Conclusion
 
-Lập quyết định kiến trúc theo bối cảnh là quá trình **chuyển nhu cầu thực tế thành tiêu chí kiểm chứng được, so sánh phương án bằng trade-off và bằng chứng, ghi nhận lựa chọn cùng hệ quả, rồi điều chỉnh khi dữ kiện thay đổi**.
+Context-driven architectural decision-making is the process of **turning real needs into verifiable criteria, comparing options using trade-offs and evidence, documenting choices alongside their consequences, and adjusting as facts evolve**.
 
-Một thiết kế tốt không nhất thiết có nhiều dịch vụ, nhiều pattern, nhiều tầng trừu tượng hay công cụ mới. Nó cần giải quyết **đúng vấn đề, trong ràng buộc hiện tại, với chi phí chấp nhận được và đường thay đổi hợp lý**. Chọn kiến trúc là chọn cả những khó khăn mà nhóm sẵn sàng chịu trách nhiệm; mô hình phù hợp hôm nay có thể cần được xem lại khi sản phẩm, tải và tổ chức thực sự thay đổi.
+A good design does not require many services, many patterns, many abstraction layers, or the newest tools. It must solve **the right problem, within current constraints, at an acceptable cost, and with a sensible path for change**. Choosing an architecture means choosing which difficulties the team is prepared to own; a model that fits today may need re-evaluation when product, load, and organization genuinely change.

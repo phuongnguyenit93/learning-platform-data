@@ -1,28 +1,28 @@
-# Vẽ và đối chiếu đồ thị đối tượng với mã lắp ghép
+# Drawing and Reconciling Object Graphs with Wiring Code
 
-Trong chương **Thực hành** của module **Dependency Injection (DI)**, bạn sẽ chuyển qua lại giữa hai cách mô tả cùng một hệ thống:
+In the **Practice** chapter of the **Dependency Injection (DI)** module, you will move back and forth between two ways of describing the same system:
 
-1. **Mã lắp ghép** ở *composition root*: các lệnh tạo object, chọn implementation, truyền dependency vào constructor và quyết định vòng đời.
-2. **Đồ thị đối tượng** (*object graph*) tại runtime: các **instance cụ thể** và những tham chiếu thực sự nối chúng với nhau.
+1. **Wiring code** at the *composition root*: statements that instantiate objects, choose implementations, pass dependencies into constructors, and decide lifecycles.
+2. **The runtime object graph**: **concrete instances** and the actual references connecting them.
 
-Mục tiêu của **Dependency Injection** và **Inversion of Control (IoC)** không phải chỉ là thay lệnh `new` bằng container, mà là tách việc **sử dụng dependency** khỏi việc **tạo và lắp ghép dependency**. Một bản vẽ object graph chính xác giúp bạn phát hiện lỗi mà mã nguồn riêng lẻ khó thể hiện: cùng một repository bị tạo hai lần, một tài nguyên ngắn hạn bị giữ trong singleton, hoặc nhiều consumer vô tình dùng chung trạng thái không an toàn.
+The goal of **Dependency Injection** and **Inversion of Control (IoC)** is not merely replacing `new` with a container, but separating **using dependencies** from **creating and wiring dependencies**. An accurate object graph drawing helps you catch bugs that source code alone makes hard to see: the same repository instantiated twice, a short-lived resource held by a singleton, or multiple consumers accidentally sharing unsafe state.
 
-Bài này dùng **constructor injection, Java thuần và composition root thủ công** để thực hành trước khi mở rộng sang DI container. Bạn có thể biên dịch ví dụ với JDK 17 trở lên, không cần thư viện ngoài.
+This lesson uses **constructor injection, plain Java, and a manual composition root** to practice before scaling to a DI container. You can compile the examples with JDK 17 or later, with no external libraries.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **đồ thị phụ thuộc theo kiểu/class** với **đồ thị instance thực tế**.
-- Đọc một composition root, xác định mỗi lệnh `new` tạo object nào và mỗi tham số constructor tạo cạnh tham chiếu nào.
-- Đánh dấu đúng **instance được chia sẻ** và **instance riêng biệt**, kể cả khi chúng có cùng class.
-- Đối chiếu sơ đồ với code và các assertion kiểm tra **object identity** bằng `==`.
-- Nhận diện ranh giới application/request/job, nguồn tạo resource và người chịu trách nhiệm đóng.
-- Vẽ lại graph sau khi đổi từ khởi tạo trực tiếp sang factory/provider hoặc DI container.
+- Distinguish a **type/class dependency graph** from an **actual instance graph**.
+- Read a composition root, identify which object each `new` creates, and identify which reference edge each constructor parameter creates.
+- Correctly mark **shared instances** and **distinct instances**, even when they share the same class.
+- Reconcile diagrams with code and assertions that verify **object identity** using `==`.
+- Identify application/request/job boundaries, resource creation sites, and closing responsibilities.
+- Redraw the graph after switching from direct instantiation to a factory/provider or DI container.
 
-## 1. Ba thứ rất dễ bị nhầm là cùng một đồ thị
+## 1. Three Things Easily Confused as the Same Graph
 
-### 1.1. Đồ thị phụ thuộc theo kiểu
+### 1.1. Type Dependency Graph
 
-Đây là mô hình quan hệ ở mức **class/interface**. Ví dụ:
+This models relationships at the **class/interface** level. For example:
 
 ```java
 final class BookingService {
@@ -35,14 +35,14 @@ final class BookingService {
 }
 ```
 
-Từ constructor, ta biết `BookingService` cần các hợp đồng `BookingStore`, `PricingPolicy` và `BookingNotifier`. Nhưng **chưa biết**:
+From the constructor, we know `BookingService` needs the `BookingStore`, `PricingPolicy`, and `BookingNotifier` contracts. However, we **do not yet know**:
 
-- `BookingStore` là adapter in-memory hay JDBC.
-- Bao nhiêu instance `BookingStore` sẽ được tạo.
-- Hai service có sử dụng **cùng** repository không.
-- Các object được tạo ngay lúc khởi động hay khi có request.
+- Whether `BookingStore` is an in-memory or JDBC adapter.
+- How many `BookingStore` instances will be created.
+- Whether two services use the **same** repository.
+- Whether objects are created at startup or per request.
 
-Một đồ thị theo kiểu có thể vẽ:
+A type graph can be drawn as:
 
 ```mermaid
 flowchart LR
@@ -52,44 +52,44 @@ flowchart LR
     ReportType["BookingReportService"] --> StoreType
 ```
 
-Đồ thị này mô tả **hợp đồng phụ thuộc**, không khẳng định có một hay hai instance repository. Hai cạnh cùng trỏ vào ô `BookingStore` ở sơ đồ **không chứng minh** hai service dùng chung một object.
+This graph describes **dependency contracts**, not whether there is one or two repository instances. Two edges pointing to the `BookingStore` box in the diagram **do not prove** that the two services share one object.
 
-### 1.2. Đồ thị instance tại runtime
+### 1.2. Runtime Instance Graph
 
-Ở runtime, mỗi nút là **một object cụ thể**, không chỉ một class. Ví dụ:
+At runtime, each node is **a concrete object**, not just a class. For example:
 
 ```text
 bookingService#1 --store--> inMemoryStore#1
 reportService#1  --store--> inMemoryStore#1
 ```
 
-Hai cạnh trên cùng trỏ tới `inMemoryStore#1`: đó là **chia sẻ một instance**. Nếu report service được lắp với `inMemoryStore#2`, hai object repository **khác nhau** dù đều là `InMemoryBookingStore`.
+Both edges above point to `inMemoryStore#1`: that is **sharing one instance**. If the report service is wired with `inMemoryStore#2`, the two repository objects are **different** even though both are `InMemoryBookingStore`.
 
-Tên `#1` và `#2` là **nhãn dùng khi vẽ sơ đồ**, không phải ID do JVM tự gán. Trong Java, bạn có thể kiểm tra hai tham chiếu có trỏ tới **chính cùng một object** bằng `a == b`. Đừng dùng `equals()` để xác định object identity: hai object khác nhau vẫn có thể được định nghĩa là *bằng nhau về giá trị*.
+Names like `#1` and `#2` are **labels used when drawing diagrams**, not IDs assigned by the JVM. In Java, you can check whether two references point to the **exact same object** with `a == b`. Do not use `equals()` to determine object identity: two distinct objects can still be defined as *equal by value*.
 
-### 1.3. Đồ thị tạo và quản lý vòng đời
+### 1.3. Creation and Lifecycle Management Graph
 
-Một composition root thường:
+A composition root typically:
 
-1. Tạo các dependency ở tầng thấp.
-2. Tạo service bằng cách truyền các dependency đó.
-3. Trả hoặc đăng ký một hay nhiều entry point phục vụ ứng dụng.
-4. Quản lý các resource do nó **sở hữu** khi ứng dụng dừng.
+1. Creates low-level dependencies.
+2. Creates services by passing those dependencies.
+3. Returns or registers one or more entry points serving the application.
+4. Manages resources it **owns** when the application stops.
 
-**Thứ tự khởi tạo** là một dòng thời gian, còn **đồ thị object** là trạng thái các tham chiếu sau khi tạo. Chúng liên quan nhưng không đồng nhất. Đặc biệt, factory/provider có thể tạo thêm instance **sau bootstrap**.
+**Initialization order** is a timeline, whereas the **object graph** is the state of references after creation. They are related, not identical. In particular, a factory/provider can create additional instances **after bootstrap**.
 
-| Góc nhìn | Nút là gì? | Cạnh là gì? | Trả lời câu hỏi nào? |
+| Perspective | What Are Nodes? | What Are Edges? | What Question Does It Answer? |
 | --- | --- | --- | --- |
-| Phụ thuộc theo kiểu | Class hoặc interface | “Loại này cần loại kia” | Consumer khai báo dependency nào? |
-| Object graph | Instance có identity riêng | Tham chiếu giữa các instance | Ai đang sử dụng đúng object nào? Có chia sẻ không? |
-| Quá trình lắp ghép | Các bước tạo/resolve | Quan hệ trước–sau và truyền tham số | Root tạo gì trước, inject gì sau? |
-| Ownership/lifecycle | Owner và resource | Quan hệ sở hữu, mượn và giải phóng | Ai đóng tài nguyên, đóng khi nào? |
+| Type dependencies | Classes or interfaces | "This type needs that type" | Which dependencies does a consumer declare? |
+| Object graph | Instances with distinct identities | References between instances | Who is using which exact object? Is anything shared? |
+| Wiring process | Creation/resolution steps | Before–after sequence and argument passing | What does the root create first and inject later? |
+| Ownership/lifecycle | Owners and resources | Ownership, borrowing, and release relations | Who closes the resource, and when? |
 
-Khi vẽ, nên **chú thích ý nghĩa cạnh**: `uses`, `owns`, `creates` hay `calls`. Không dùng một mũi tên duy nhất cho mọi quan hệ rồi suy ra quyền sở hữu từ quan hệ gọi method.
+When drawing, **label edge meanings**: `uses`, `owns`, `creates`, or `calls`. Do not use a single arrow style for every relationship and then infer ownership from method calls.
 
-## 2. Đọc constructor để tìm cạnh phụ thuộc
+## 2. Reading Constructors to Find Dependency Edges
 
-Giả sử có một service:
+Suppose we have a service:
 
 ```java
 final class BookingReportService {
@@ -101,7 +101,7 @@ final class BookingReportService {
 }
 ```
 
-Nếu tại composition root:
+If at the composition root:
 
 ```java
 BookingStore store = new InMemoryBookingStore();
@@ -109,14 +109,14 @@ BookingReportService reportService =
         new BookingReportService(store);
 ```
 
-ta thực hiện hai việc:
+we perform two actions:
 
-- `new InMemoryBookingStore()` tạo một instance; gắn nhãn `store#1`.
-- `new BookingReportService(store)` tạo instance `reportService#1` và truyền **tham chiếu** tới `store#1`, nên thêm cạnh `reportService#1 -> store#1`.
+- `new InMemoryBookingStore()` creates one instance; label it `store#1`.
+- `new BookingReportService(store)` creates `reportService#1` and passes a **reference** to `store#1`, adding the edge `reportService#1 -> store#1`.
 
-Mã trên là đoạn cấu trúc; các kiểu được định nghĩa đầy đủ ở phần 5. Constructor injection **không sao chép object dependency**. Java truyền *giá trị của tham chiếu*, vì thế hai biến có thể cùng trỏ đến một object.
+The code above is structural; the full type definitions appear in Section 5. Constructor injection **does not copy the dependency object**. Java passes *the value of the reference*, so two variables can point to the same object.
 
-Nếu viết:
+If you write:
 
 ```java
 BookingService bookingService = new BookingService(
@@ -125,13 +125,13 @@ BookingReportService reportService =
         new BookingReportService(new InMemoryBookingStore());
 ```
 
-thì có **hai lần `new InMemoryBookingStore()`**, nên có hai instance khác nhau. Sơ đồ phải có `store#1` và `store#2`, dù hai chỗ đều viết cùng tên class. Đây là lỗi lắp ghép rất thường gặp khi service ghi dữ liệu vào một repository in-memory nhưng service báo cáo lại đọc một repository rỗng khác.
+then there are **two `new InMemoryBookingStore()` calls**, so there are two distinct instances. The diagram must show `store#1` and `store#2`, even though both places write the same class name. This is a very common wiring bug when a service writes data into one in-memory repository while a reporting service reads from another empty repository.
 
-**Lưu ý:** Không phải cứ có một lệnh `new` là object đó phải sống tới cuối ứng dụng. Một factory có thể dùng `new` mỗi lần được gọi. Vì vậy bản vẽ luôn gắn với **thời điểm** và **scope** đã chọn.
+**Note:** Not every `new` statement means the object must live until the application shuts down. A factory can call `new` every time it is invoked. Therefore, a drawing is always tied to a **point in time** and a chosen **scope**.
 
-## 3. Bài tập nhìn mã và dự đoán graph trước khi chạy
+## 3. Exercise: Reading Code and Predicting the Graph Before Running
 
-Hãy xem đoạn lắp ghép:
+Examine this wiring snippet:
 
 ```java
 InMemoryBookingStore store = new InMemoryBookingStore();
@@ -144,22 +144,22 @@ BookingReportService reports =
         new BookingReportService(store);
 ```
 
-Chưa xem sơ đồ, hãy tự trả lời:
+Without looking at the diagram, answer for yourself:
 
-1. Có bao nhiêu instance được tạo trực tiếp trong đoạn mã?
-2. Service nào dùng `store`?
-3. `bookings` và `reports` giữ cùng một store hay hai store?
-4. Có bao nhiêu instance `PricingPolicy`?
-5. Mỗi service có cần nhận adapter concrete trong constructor không, hay có thể chỉ biết interface?
+1. How many instances are directly created in this snippet?
+2. Which services use `store`?
+3. Do `bookings` and `reports` hold the same store or two stores?
+4. How many `PricingPolicy` instances exist?
+5. Does each service need to accept concrete adapters in its constructor, or can it only know interfaces?
 
 <details>
-<summary>Gợi ý tự đối chiếu</summary>
+<summary>Self-check hint</summary>
 
-Đoạn code chứa **5 lệnh `new`**, tạo lần lượt repository, policy, notifier, booking service và report service. Hai service cùng nhận **biến `store`**, nên chúng cùng tham chiếu một repository. `BookingService` chỉ cần biết port `BookingStore` và `BookingNotifier`; chỉ composition root cần chọn các adapter concrete.
+The code contains **5 `new` calls**, creating the repository, policy, notifier, booking service, and report service in sequence. Both services receive the **same `store` variable**, so they reference the same repository. `BookingService` only needs to know the `BookingStore` and `BookingNotifier` ports; only the composition root needs to choose concrete adapters.
 
 </details>
 
-Sơ đồ object graph tương ứng:
+The corresponding object graph diagram:
 
 ```mermaid
 flowchart TD
@@ -171,14 +171,14 @@ flowchart TD
     Booking -->|"store"| Store
     Booking -->|"pricing"| Price
     Booking -->|"notifier"| Notify
-    Reports -->|"store (cùng tham chiếu)"| Store
+    Reports -->|"store (same reference)"| Store
 ```
 
-Đây là **đồ thị instance**, không phải chỉ một sơ đồ class. Đường đi từ cả `bookings#1` và `reports#1` hội tụ tại đúng **một nút** `store#1`.
+This is an **instance graph**, not just a class diagram. Paths from both `bookings#1` and `reports#1` converge on **one node**, `store#1`.
 
-## 4. Thêm composition root vào bản vẽ có ý nghĩa gì?
+## 4. What Does Adding the Composition Root to the Drawing Mean?
 
-Một cách lắp ghép dễ đọc là đặt toàn bộ wiring tại một ranh giới duy nhất:
+A readable way to organize wiring is placing it all at a single boundary:
 
 ```text
 ApplicationGraph.assemble()
@@ -190,10 +190,10 @@ ApplicationGraph.assemble()
     └── new BookingReportService(store#1) -> reports#1
 ```
 
-Ứng dụng có thể giữ tất cả object trong một `ApplicationGraph`, nhưng có hai loại cạnh khác nhau cần phân biệt:
+The application can keep all objects in an `ApplicationGraph`, but two kinds of edges must be distinguished:
 
-- `ApplicationGraph` **giữ tham chiếu và có thể chịu trách nhiệm vòng đời** của các resource do nó tạo.
-- `BookingService` và `BookingReportService` **dùng** các dependency được inject, không mặc nhiên sở hữu việc đóng chúng.
+- `ApplicationGraph` **holds references and may own the lifecycle** of the resources it creates.
+- `BookingService` and `BookingReportService` **use** the injected dependencies; they do not implicitly own closing them.
 
 ```mermaid
 flowchart TB
@@ -203,24 +203,24 @@ flowchart TB
     Store["store#1"]
     Pricing["pricing#1"]
     Notifier["notifier#1"]
-    Root -.->|"giữ/tham chiếu"| Bookings
-    Root -.->|"giữ/tham chiếu"| Reports
-    Root -.->|"giữ/tham chiếu"| Store
-    Root -.->|"giữ/tham chiếu"| Pricing
-    Root -.->|"giữ/tham chiếu"| Notifier
+    Root -.->|"holds/references"| Bookings
+    Root -.->|"holds/references"| Reports
+    Root -.->|"holds/references"| Store
+    Root -.->|"holds/references"| Pricing
+    Root -.->|"holds/references"| Notifier
     Bookings -->|"uses"| Store
     Bookings -->|"uses"| Pricing
     Bookings -->|"uses"| Notifier
     Reports -->|"uses"| Store
 ```
 
-Các cạnh nét đứt từ root biểu diễn **tham chiếu root giữ tới các instance**. Cạnh liền từ service biểu diễn **dependency mà service dùng**. Sơ đồ không tự nói resource nào thực sự cần `close()`; điều đó do hợp đồng owner và lifecycle quyết định.
+Dashed edges from the root represent **references held by the root to the instances**. Solid edges from services represent **dependencies used by the service**. The diagram does not by itself tell you which resources actually need `close()`; that is determined by owner and lifecycle contracts.
 
-## 5. Ví dụ hoàn chỉnh Java 17: vẽ rồi kiểm chứng bằng identity
+## 5. Complete Java 17 Example: Draw First, Then Verify by Identity
 
-Mã sau mô phỏng việc ghi booking và xem số lượng booking đã lưu. `BookingService` cần một repository, một chính sách giá và một port gửi xác nhận. `BookingReportService` chỉ cần repository. Root inject **cùng một** repository cho hai service.
+The following code simulates recording a booking and checking the count of saved bookings. `BookingService` needs a repository, a pricing policy, and a confirmation port. `BookingReportService` only needs the repository. The root injects the **same** repository into both services.
 
-Tệp `ObjectGraphPracticeDemo.java`:
+File `ObjectGraphPracticeDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -325,7 +325,7 @@ public class ObjectGraphPracticeDemo {
         }
     }
 
-    // Composition root của ứng dụng Java thuần.
+    // Composition root of the plain Java application.
     static final class ApplicationGraph {
         final InMemoryBookingStore store;
         final PricingPolicy pricing;
@@ -347,12 +347,12 @@ public class ObjectGraphPracticeDemo {
         }
 
         static ApplicationGraph assemble() {
-            // Tạo mỗi dependency dùng chung đúng một lần.
+            // Create each shared dependency exactly once.
             InMemoryBookingStore store = new InMemoryBookingStore();
             PricingPolicy pricing = new PricingPolicy(150_000L);
             RecordingNotifier notifier = new RecordingNotifier();
 
-            // Cấp THAM CHIẾU vào các constructor.
+            // Pass REFERENCES into the constructors.
             BookingService bookings =
                     new BookingService(store, pricing, notifier);
             BookingReportService reports =
@@ -369,11 +369,11 @@ public class ObjectGraphPracticeDemo {
         }
     }
 
-    // Test 1: kiểm tra identity và kết quả của graph đúng.
+    // Test 1: verify identity and outcomes of the correct graph.
     static void testOneSharedStore() {
         ApplicationGraph graph = ApplicationGraph.assemble();
 
-        // == đo identity, không phải giá trị.
+        // == measures identity, not value equality.
         check(graph.bookings.store == graph.reports.store,
                 "Two services must share one store");
         check(graph.bookings.store == graph.store,
@@ -394,7 +394,7 @@ public class ObjectGraphPracticeDemo {
                 "Expected one confirmation");
     }
 
-    // Test 2: hai composition roots tạo hai graph độc lập.
+    // Test 2: two composition roots create two independent graphs.
     static void testTwoIndependentGraphs() {
         ApplicationGraph left = ApplicationGraph.assemble();
         ApplicationGraph right = ApplicationGraph.assemble();
@@ -410,7 +410,7 @@ public class ObjectGraphPracticeDemo {
                 "Right graph must not see left graph data");
     }
 
-    // Test 3: unit test trực tiếp SUT, không cần container.
+    // Test 3: direct unit test of SUT, without a container.
     static void testManualConstructorInjection() {
         InMemoryBookingStore fakeStore = new InMemoryBookingStore();
         List<String> notifications = new ArrayList<>();
@@ -429,7 +429,7 @@ public class ObjectGraphPracticeDemo {
                 "Notifier fake did not receive booking");
     }
 
-    // Test 4: tái hiện lỗi wiring bằng hai instance repository.
+    // Test 4: reproduce wiring bug with two repository instances.
     static void testDuplicateStoreIsObservable() {
         InMemoryBookingStore writeStore = new InMemoryBookingStore();
         InMemoryBookingStore readStore = new InMemoryBookingStore();
@@ -441,7 +441,7 @@ public class ObjectGraphPracticeDemo {
 
         bookings.book("WRONG-WIRING", 1);
 
-        // Dấu hiệu lỗi: nơi ghi có 1 booking nhưng nơi đọc thấy 0.
+        // Symptom: writer has 1 booking, reader sees 0.
         check(writeStore != readStore, "Expected separate stores here");
         check(writeStore.count() == 1 && reports.count() == 0,
                 "The duplicate-store problem was not reproduced");
@@ -457,77 +457,77 @@ public class ObjectGraphPracticeDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac ObjectGraphPracticeDemo.java
 java ObjectGraphPracticeDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 PASS: 4 object graph checks
 ```
 
-**Cách kiểm tra:** Chương trình chạy bốn bài kiểm tra bằng assertion Java thuần, không cần JUnit hoặc DI container. Nếu một assertion sai, chương trình ném `AssertionError` và không in dòng `PASS`.
+**How verification works:** The program runs four checks using plain Java assertions, without needing JUnit or a DI container. If an assertion fails, the program throws `AssertionError` and does not print `PASS`.
 
-### Tại sao test 4 lại chủ động tạo graph sai?
+### Why does Test 4 intentionally create a broken graph?
 
-Để **nhìn thấy đúng nguyên nhân của lỗi wiring**. `testDuplicateStoreIsObservable` tạo **hai repository khác nhau**, rồi kiểm chứng một repository có dữ liệu trong khi repository kia không có. Bài kiểm tra này **không khẳng định cách lắp đó đúng**; nó tái hiện dấu hiệu cần phát hiện khi so sơ đồ với mã. Trong graph ứng dụng hợp lệ, cả service ghi và service đọc phải được inject **cùng instance** nếu dữ liệu in-memory của chúng cần được chia sẻ.
+To **see the exact cause of a wiring bug**. `testDuplicateStoreIsObservable` creates **two different repositories**, then verifies that one repository holds data while the other does not. This test **does not claim that such wiring is right**; it reproduces the symptom you need to spot when comparing a diagram with code. In a valid application graph, both the write service and read service must be injected with the **same instance** if their in-memory data must be shared.
 
-### Những điều có thể xác minh trực tiếp từ mã
+### What Can Be Verified Directly From the Code
 
-| Bằng chứng | Kết luận |
+| Evidence | Conclusion |
 | --- | --- |
-| Một lệnh `new InMemoryBookingStore()` trong `assemble()` | Root tạo một repository instance tại lần assemble này |
-| Cùng biến `store` được truyền cho hai constructor | `BookingService` và `BookingReportService` dùng chung repository |
-| `graph.bookings.store == graph.reports.store` | Kiểm chứng bằng identity đúng như sơ đồ |
-| Gọi `assemble()` lần thứ hai | Tạo một graph mới với repository mới |
-| `left.store != right.store` | Hai graph tạo riêng không chia sẻ repository trong ví dụ |
-| `new BookingService(fakeStore, ...)` trong unit test | SUT có thể được tạo trực tiếp bằng Java thuần |
-| Hai lệnh `new InMemoryBookingStore()` trong test sai | Gây ra hai nút `store#1` và `store#2` trong object graph |
+| One `new InMemoryBookingStore()` in `assemble()` | Root creates one repository instance per assemble call |
+| Same `store` variable passed to both constructors | `BookingService` and `BookingReportService` share the repository |
+| `graph.bookings.store == graph.reports.store` | Verified by identity, matching the diagram |
+| Calling `assemble()` a second time | Creates a new graph with a new repository |
+| `left.store != right.store` | Two separately created graphs do not share repositories in the example |
+| `new BookingService(fakeStore, ...)` in unit test | SUT can be instantiated directly in plain Java |
+| Two `new InMemoryBookingStore()` calls in the broken test | Causes two nodes `store#1` and `store#2` in the object graph |
 
-## 6. Đối chiếu từng dòng mã với từng nút và cạnh
+## 6. Mapping Each Line of Code to Each Node and Edge
 
-Quay lại `ApplicationGraph.assemble()`. Quy tắc vẽ là **đọc từ trên xuống**:
+Returning to `ApplicationGraph.assemble()`. The drawing rule is **reading top-to-bottom**:
 
-| Dòng lắp ghép | Nút mới | Cạnh mới sau khi tạo | Có chia sẻ instance không? |
+| Wiring Line | New Node | New Edges After Creation | Is an Instance Shared? |
 | --- | --- | --- | --- |
-| `new InMemoryBookingStore()` | `store#1` | Chưa có cạnh giữa service | Chưa xác định, vì chưa có consumer |
-| `new PricingPolicy(150_000L)` | `pricing#1` | Chưa có cạnh giữa service | Chưa |
-| `new RecordingNotifier()` | `notifier#1` | Chưa có cạnh giữa service | Chưa |
-| `new BookingService(store, pricing, notifier)` | `bookings#1` | `bookings#1 -> store#1 / pricing#1 / notifier#1` | Nhận lại các instance đã tạo |
-| `new BookingReportService(store)` | `reports#1` | `reports#1 -> store#1` | **Cùng store#1** với bookings |
-| `new ApplicationGraph(...)` | `graph#1` | Root giữ tham chiếu đến năm object | Root không tự tạo bản sao dependency |
+| `new InMemoryBookingStore()` | `store#1` | No service edges yet | Undetermined, no consumer yet |
+| `new PricingPolicy(150_000L)` | `pricing#1` | No service edges yet | Not yet |
+| `new RecordingNotifier()` | `notifier#1` | No service edges yet | Not yet |
+| `new BookingService(store, pricing, notifier)` | `bookings#1` | `bookings#1 -> store#1 / pricing#1 / notifier#1` | Receives already-created instances |
+| `new BookingReportService(store)` | `reports#1` | `reports#1 -> store#1` | **Same `store#1`** as bookings |
+| `new ApplicationGraph(...)` | `graph#1` | Root holds references to the five objects | Root does not copy dependencies |
 
-Mỗi lời gọi `new` trong bảng tạo một object của kiểu được gọi; một constructor có thể còn tự tạo object khác trong thân hàm, nhưng ví dụ này **không** làm vậy. Khi áp dụng vào code thật, hãy kiểm tra cả factory, constructor và bước init nếu chúng có thể tạo thêm dependency.
+Each `new` call in the table creates one object of the invoked type; a constructor could also create other objects inside its body, though this example **does not**. When applying this to real code, inspect factories, constructors, and init steps in case they create additional dependencies.
 
-**Số đếm:** `assemble()` tạo **sáu instance trực tiếp** nếu tính cả `ApplicationGraph`: store, pricing, notifier, booking service, report service và graph. Khi `book(...)` chạy, một instance `Booking` mới được tạo; đây là **dữ liệu của lần gọi**, không phải component được cấp từ container.
+**Count:** `assemble()` creates **six direct instances** including `ApplicationGraph`: store, pricing, notifier, booking service, report service, and graph. When `book(...)` runs, a new `Booking` instance is created; this is **per-call data**, not a container-supplied component.
 
-Điều này giải thích vì sao bản vẽ object graph **có thể thay đổi theo thời điểm**: ở T0 trước khi nhận booking chưa có `Booking("B-01", ...)`; ở T1 sau khi lưu, repository còn giữ tham chiếu tới đối tượng booking đó trong danh sách.
+This explains why an object graph drawing **can change over time**: at T0 before receiving a booking, `Booking("B-01", ...)` does not exist; at T1 after saving, the repository holds a reference to that booking object in its list.
 
-## 7. Vẽ graph đúng ở những thời điểm khác nhau
+## 7. Drawing the Graph Accurately at Different Points in Time
 
-Hãy chọn thời điểm rõ ràng:
+Pick explicit timestamps:
 
 <text>
-**T0 — Ngay sau bootstrap:** Có `graph#1`, `bookings#1`, `reports#1`, `store#1`, `pricing#1` và `notifier#1`. Repository chưa chứa booking.
+**T0 — Right after bootstrap:** There are `graph#1`, `bookings#1`, `reports#1`, `store#1`, `pricing#1`, and `notifier#1`. The repository holds no bookings yet.
 </text>
 
 <text>
-**T1 — Sau `book("B-01", 3)`:** Có thêm object `Booking#1` với ID `B-01` và giá 450.000 VND. Repository giữ nó trong list; notifier giữ chuỗi ID trong list. Hai service vẫn dùng cùng store.
+**T1 — After `book("B-01", 3)`:** There is an additional `Booking#1` object with ID `B-01` and price 450,000 VND. The repository holds it in its list; the notifier holds the ID string in its list. Both services still use the same store.
 </text>
 
 <text>
-**T2 — Khi gọi `ApplicationGraph.assemble()` lần nữa:** Có một graph mới `graph#2` với các instance `store#2`, `pricing#2`, `notifier#2`, `bookings#2` và `reports#2`. Nó **không tự chia sẻ** dữ liệu với graph#1.
+**T2 — Calling `ApplicationGraph.assemble()` again:** There is a new graph `graph#2` with instances `store#2`, `pricing#2`, `notifier#2`, `bookings#2`, and `reports#2`. It **does not automatically share** data with `graph#1`.
 </text>
 
-Trong Java, nhiều object “nhỏ” như `String` có thể được intern hoặc chia sẻ theo cơ chế riêng; trong bài thực hành này, ta chỉ theo dõi **instance quan trọng cho wiring** và các đối tượng được tạo rõ ràng. Không cần mô tả mọi object tạm thời, internal array hoặc frame trên call stack để phân tích DI.
+In Java, many "small" objects such as `String` may be interned or shared by their own mechanisms; in this practice exercise, we only track **instances relevant to wiring** and explicitly created objects. You do not need to depict every temporary object, internal array, or call-stack frame to analyze DI.
 
-## 8. Đối chiếu đồ thị khi có factory/provider
+## 8. Reconciling the Graph When a Factory/Provider Exists
 
-Composition root không phải lúc nào cũng dựng toàn bộ instance ở startup. Xét một factory tạo session theo từng job:
+A composition root does not always construct every instance at startup. Consider a factory that creates a session per job:
 
 ```java
 interface ExportSession extends AutoCloseable {
@@ -536,7 +536,7 @@ interface ExportSession extends AutoCloseable {
 }
 
 interface ExportSessionFactory {
-    // Hợp đồng: mỗi open() trả một session caller phải đóng.
+    // Contract: each open() returns a session the caller must close.
     ExportSession open();
 }
 
@@ -555,60 +555,60 @@ final class ExportJobRunner {
 }
 ```
 
-Ở **T0 sau bootstrap**:
+At **T0 after bootstrap**:
 
 ```text
 runner#1 -> sessionFactory#1
 ```
 
-Ở **T1 khi job A gọi `open()`**:
+At **T1 when job A calls `open()`**:
 
 ```text
 runner#1 -> sessionFactory#1
-run(A)    -> session#A (caller sở hữu, đang mở)
+run(A)    -> session#A (owned by caller, currently open)
 ```
 
-Ở **T2 sau khi job A hoàn tất**:
+At **T2 after job A finishes**:
 
 ```text
 runner#1 -> sessionFactory#1
-session#A đã close theo hợp đồng
+session#A closed per contract
 ```
 
-Một job B có thể nhận `session#B` mới nếu factory thực hiện đúng hợp đồng đó. Không nên vẽ `runner#1` giữ lâu dài `session#A` chỉ vì runner có field chứa **factory**.
+A job B can receive a new `session#B` if the factory fulfills that contract. Do not draw `runner#1` holding onto `session#A` long-term just because the runner has a field containing the **factory**.
 
-Lưu ý: tên `Factory`, `Supplier` hay `Provider` **không tự bảo đảm** mỗi lần gọi tạo một instance mới. Cần biết hợp đồng thực tế của implementation: trả instance độc lập, singleton, scoped proxy hay lease của pool. Nếu factory trả một connection của pool, `close()` trên lease thường có nghĩa là **trả lease**, không nhất thiết phá hủy kết nối vật lý.
+Note: names like `Factory`, `Supplier`, or `Provider` **do not automatically guarantee** a fresh instance on every call. You must know the implementation's actual contract: whether it returns an independent instance, a singleton, a scoped proxy, or a pool lease. If a factory returns a pooled connection, `close()` on the lease usually means **returning the lease**, not necessarily destroying the physical connection.
 
-## 9. Đánh dấu scope và ownership ngay trên sơ đồ
+## 9. Marking Scope and Ownership Directly on the Diagram
 
-Trong bài thực hành, hãy dùng chú thích cạnh hoặc một bảng đi kèm để phân biệt:
+In this exercise, use edge labels or an accompanying table to distinguish:
 
-| Thành phần | Scope đề xuất trong ví dụ | Có state mutable không? | Owner và cleanup |
+| Component | Suggested Scope in Example | Has Mutable State? | Owner and Cleanup |
 | --- | --- | --- | --- |
-| `PricingPolicy` | Application | Không, chỉ có `final long` | Root tạo; không cần đóng |
-| `BookingService` | Có thể dùng chung khi dependency thread-safe | Không lưu request state trong field | Root/container quản lý reference |
-| `BookingReportService` | Có thể dùng chung | Không lưu request state trong field | Root/container quản lý reference |
-| `InMemoryBookingStore` | Application trong bản demo | **Có `ArrayList` mutable** | Root tạo; demo không có tài nguyên ngoài cần close |
-| `RecordingNotifier` | Application trong bản demo | **Có `ArrayList` mutable** | Root tạo; demo không cần close |
-| `Booking` value | Mỗi lời gọi book | Record có các giá trị bất biến của ví dụ | Repository giữ tham chiếu sau khi lưu |
-| `ExportSession` | Mỗi job ở ví dụ factory | Tùy triển khai | Caller của `open()` đóng theo hợp đồng |
+| `PricingPolicy` | Application | No, only `final long` | Created by root; no close needed |
+| `BookingService` | Shareable if dependencies are thread-safe | Stores no request state in fields | Root/container manages reference |
+| `BookingReportService` | Shareable | Stores no request state in fields | Root/container manages reference |
+| `InMemoryBookingStore` | Application in demo | **Has mutable `ArrayList`** | Created by root; demo has no external resource needing close |
+| `RecordingNotifier` | Application in demo | **Has mutable `ArrayList`** | Created by root; demo needs no close |
+| `Booking` value | Per `book` call | Record with immutable values in example | Repository holds reference after saving |
+| `ExportSession` | Per job in factory example | Depends on implementation | Caller of `open()` closes per contract |
 
-**Quan trọng:** Một field `final` không biến object được tham chiếu thành immutable hoặc thread-safe. `InMemoryBookingStore` dùng `ArrayList` nên ví dụ chỉ chạy tuần tự. Nếu graph thực dùng chung repository qua nhiều HTTP request, cần adapter hạ tầng hoặc cơ chế đồng bộ phù hợp.
+**Important:** A `final` field does not make the referenced object immutable or thread-safe. `InMemoryBookingStore` uses `ArrayList`, so the example only runs sequentially. If a real graph shares a repository across concurrent HTTP requests, it needs an appropriate infrastructure adapter or synchronization mechanism.
 
-Không nên suy từ **cạnh sử dụng** sang **quyền sở hữu**: `BookingService` nhận một `BookingStore` không có nghĩa nó được phép đóng connection pool bên dưới. Với tài nguyên thực, root/container có thể sở hữu pool, còn repository mượn pool và lấy connection theo transaction.
+Do not infer **ownership** from a **usage edge**: `BookingService` receiving a `BookingStore` does not mean it is allowed to close the underlying connection pool. For real resources, the root/container may own the pool, while the repository borrows from the pool and acquires connections per transaction.
 
-### Mở rộng cho request scope
+### Extending to Request Scope
 
-Nếu có một `RequestContext` giữ ID request hoặc người dùng hiện tại, hãy chọn một trong hai cách:
+If you have a `RequestContext` holding a request ID or current user, choose one of two approaches:
 
-- **Truyền như dữ liệu phương thức** nếu service chỉ cần một vài giá trị trong lúc xử lý.
-- **Tạo scope theo request** hoặc inject provider đúng scope nếu nhiều collaborator thực sự cần chung một context có lifecycle rõ.
+- **Pass as method data** if the service only needs a few values while processing.
+- **Create a per-request scope** or inject an appropriately scoped provider if multiple collaborators truly need to share a single context with an explicit lifecycle.
 
-Không inject một `RequestContext` được tạo cho request đầu tiên vào singleton service rồi dùng lại mãi. Sơ đồ có thể vẽ được nhưng runtime sẽ rò state hoặc sử dụng dữ liệu cũ.
+Do not inject a `RequestContext` created for the first request into a singleton service and reuse it forever. The diagram may be drawable, but runtime will leak state or use stale data.
 
-## 10. Phát hiện lỗi wiring từ sơ đồ
+## 10. Detecting Wiring Bugs From Diagrams
 
-### 10.1. Lỗi tạo trùng singleton mong muốn
+### 10.1. Accidentally Duplicating an Intended Singleton
 
 ```java
 BookingService bookings = new BookingService(
@@ -617,26 +617,26 @@ BookingReportService reports =
         new BookingReportService(new InMemoryBookingStore());
 ```
 
-Trên sơ đồ phải có `store#1` và `store#2`. Nếu yêu cầu là hai service cùng đọc/ghi một kho in-memory, đây là lỗi lắp ghép. Cách sửa là tạo repository **một lần ở root** rồi truyền cùng biến cho hai constructor.
+On the diagram, there must be `store#1` and `store#2`. If the requirement is that both services read/write the same in-memory store, this is a wiring bug. The fix is creating the repository **once at the root** and passing the same variable to both constructors.
 
-### 10.2. Lỗi chia sẻ nhầm state ngắn hạn
+### 10.2. Accidentally Sharing Short-Lived State
 
 ```text
 singletonBookingService#1 -> requestContext#1
-request#2 -> singletonBookingService#1 -> requestContext#1 (cũ)
+request#2 -> singletonBookingService#1 -> requestContext#1 (stale)
 ```
 
-Đây là dấu hiệu *captive dependency / scope mismatch*. Không nên vẽ `requestContext#1` như một ứng viên chia sẻ lâu dài chỉ vì container có thể inject được ở startup. Đổi ranh giới scope, truyền request data qua tham số hoặc sử dụng factory/provider đúng hợp đồng.
+This is a sign of *captive dependency / scope mismatch*. Do not draw `requestContext#1` as a long-lived shared candidate just because the container can inject it at startup. Adjust the scope boundary, pass request data via parameters, or use a factory/provider with the right contract.
 
-### 10.3. Lỗi vòng phụ thuộc
+### 10.3. Dependency Cycle
 
 ```text
 A#1 -> B#1 -> A#1
 ```
 
-Vòng giữa hai instance có thể được tạo qua setter/lazy, nhưng không chứng minh rằng trách nhiệm đã được tách đúng. Nếu cả hai constructor bắt buộc instance hoàn chỉnh của nhau, composition root Java thuần sẽ không thể tạo trực tiếp. Hãy xem có thể chuyển dữ liệu qua tham số, tách collaborator chung hoặc tạo orchestrator để phá vòng không.
+A cycle between two instances can be constructed via setters/lazy wrappers, but that does not prove responsibilities were cleanly separated. If both constructors require complete instances of each other, a plain Java composition root cannot construct them directly. Check whether data can be passed as parameters, a shared collaborator extracted, or an orchestrator introduced to break the cycle.
 
-### 10.4. Lỗi dùng service locator
+### 10.4. Using a Service Locator
 
 ```java
 final class BadBookingService {
@@ -648,11 +648,11 @@ final class BadBookingService {
 }
 ```
 
-Constructor không lộ ra `BookingStore`, nên **đồ thị kiểu chỉ đọc constructor bị thiếu cạnh**. Cần kiểm tra cả runtime lookup hoặc tốt hơn, refactor thành constructor injection để dependency hiện rõ. `GlobalContainer` ở đoạn trên chỉ là phản mẫu minh họa.
+The constructor does not expose `BookingStore`, so a **type graph built only by reading constructors is missing an edge**. You have to inspect runtime lookups as well—or better, refactor to constructor injection so dependencies are visible. `GlobalContainer` above is purely an illustrative anti-pattern.
 
-### 10.5. Lỗi vòng đời và đóng tài nguyên
+### 10.5. Lifecycle and Resource-Closing Bugs
 
-Nếu `ApplicationGraph` giữ HTTP client và hai service dùng chung client, hãy ghi chú:
+If `ApplicationGraph` holds an HTTP client and two services share it, annotate:
 
 ```text
 graph#1 --owns--> httpClient#1
@@ -660,108 +660,108 @@ serviceA#1 --borrows--> httpClient#1
 serviceB#1 --borrows--> httpClient#1
 ```
 
-Chỉ **owner** đóng client khi không còn request/job sử dụng. Nếu cả hai service đều gọi `close()`, graph có thể có lỗi dùng resource đã đóng hoặc đóng lặp. **Graph về tham chiếu** không tự quyết định ai đóng; hợp đồng ownership cần được biểu diễn thêm.
+Only the **owner** closes the client when no requests/jobs remain. If both services call `close()`, the graph can suffer from use-after-close or double-close errors. **A reference graph** does not automatically decide who closes; ownership contracts must be represented explicitly.
 
-## 11. Quy trình thực hành với một module thật
+## 11. Practice Workflow for a Real Module
 
-Bạn có thể áp dụng chuỗi thao tác sau mà chưa cần đọc code DI container:
+You can follow this sequence without reading DI container internals yet:
 
-1. **Chọn một entry point**, chẳng hạn main, CLI command hoặc HTTP handler; xác định use case cần dựng.
-2. **Liệt kê constructor dependency** của các lớp liên quan, nhưng chưa kết luận về instance sharing.
-3. **Tìm composition root** — đoạn code thực sự gọi `new`, factory hoặc đăng ký container; theo dõi đường đi từ root tới entry point.
-4. **Đặt nhãn instance theo từng lần tạo**: `repository#1`, `client#1`, `bookingService#1`. Không gộp hai nút chỉ vì cùng class.
-5. **Nối cạnh theo tham số constructor và field giữ tham chiếu**; phân biệt cạnh runtime call với cạnh lưu giữ.
-6. **Đánh dấu sharing**: nơi hai tham số được truyền cùng một biến hoặc một binding singleton.
-7. **Đánh dấu scope/lifecycle/owner** của tài nguyên, nhất là request/job connection, pool, executor và session.
-8. **Chạy kiểm chứng bằng Java thuần**: test identity với `==`, behavior với fake/spy, và kiểm tra dữ liệu không bị rò qua graph khác.
-9. **Đối chiếu với sơ đồ**: nếu code tạo thêm instance hoặc factory resolve lazy, cập nhật graph đúng thời điểm tương ứng.
-10. **Chỉ sau đó chuyển sang container** nếu cần; mapping binding/scope phải tạo ra graph phù hợp với thiết kế.
+1. **Pick an entry point**, such as `main`, a CLI command, or an HTTP handler; identify the use case to assemble.
+2. **List constructor dependencies** of the involved classes, without jumping to conclusions about instance sharing.
+3. **Locate the composition root** — the code that actually calls `new`, factories, or container registrations; trace the path from root to entry point.
+4. **Label instances per creation site**: `repository#1`, `client#1`, `bookingService#1`. Never merge two nodes just because they share a class.
+5. **Connect edges by constructor parameters and reference-holding fields**; distinguish runtime call edges from retained reference edges.
+6. **Mark sharing**: where two parameters receive the same variable or a singleton binding.
+7. **Mark scope/lifecycle/owner** of resources, especially request/job connections, pools, executors, and sessions.
+8. **Run plain-Java verification**: test identity with `==`, behavior with fakes/spies, and ensure data does not leak across graphs.
+9. **Reconcile with the diagram**: if the code creates additional instances or factories resolve lazily, update the graph for the corresponding point in time.
+10. **Only then move to a container** if needed; binding/scope mappings must produce the object graph required by the design.
 
-Một sơ đồ đúng không chỉ “đẹp”; nó phải **trả lời được câu hỏi thực tế**: “Hai service đang dùng cùng database pool hay hai pool?”, “Một job có session riêng không?”, “Ai đóng connection?”, “Vì sao ghi xong mà query không thấy dữ liệu?”.
+A good diagram is not merely "pretty"; it must **answer practical questions**: "Are these two services sharing one database pool or using two pools?", "Does each job get its own session?", "Who closes the connection?", "Why did a write succeed while a query sees no data?".
 
-## 12. Kiểm tra khi chuyển từ Java thuần sang DI container
+## 12. Checks When Moving From Plain Java to a DI Container
 
-Một DI container thực hiện việc đăng ký và phân giải graph thay cho một phần mã `new` thủ công. Tuy nhiên, **sơ đồ mục tiêu không nên đổi một cách vô tình**.
+A DI container performs registration and graph resolution in place of some manual `new` code. However, **the target diagram must not change inadvertently**.
 
-| Composition root thủ công | Ý tưởng tương ứng trong container | Điều phải xác minh |
+| Manual Composition Root | Equivalent Container Idea | What Must Be Verified |
 | --- | --- | --- |
-| `new InMemoryBookingStore()` một lần và dùng chung | Đăng ký store với scope dùng chung | Hai consumer resolve cùng instance ở scope dự kiến |
-| `new BookingService(store, ...)` | Binding service và constructor injection | Container chọn đúng port implementation |
-| `new BookingReportService(store)` | Binding report service | Report nhận **cùng** store nếu đó là yêu cầu |
-| `new PricingPolicy(150_000L)` | Bean/value config | Giá trị cấu hình đúng, được validate |
-| `new RequestHandler(...)` cho từng request | Scope request hoặc handler do framework tạo | Context không rò giữa request |
-| `factory.open()` khi job bắt đầu | Factory/provider bean | Instance được cấp và đóng theo hợp đồng |
-| Root tự quản lý resource | Lifecycle callback của container (nếu có) | Không double-close hoặc bỏ quên resource ngoài container |
+| `new InMemoryBookingStore()` once and shared | Register store with shared scope | Both consumers resolve the same instance in the intended scope |
+| `new BookingService(store, ...)` | Service binding and constructor injection | Container selects the right port implementation |
+| `new BookingReportService(store)` | Report service binding | Report receives the **same** store if required |
+| `new PricingPolicy(150_000L)` | Bean/config value | Config value is accurate and validated |
+| `new RequestHandler(...)` per request | Request scope or framework-created handler | Context does not leak between requests |
+| `factory.open()` when job starts | Factory/provider bean | Instance is acquired and closed per contract |
+| Root manages resources itself | Container lifecycle callbacks (if any) | No double-close or orphaned resources outside the container |
 
-**Không suy ra mọi binding là singleton.** Một số container có scope mặc định khác nhau; một binding prototype/transient có thể tạo instance mới mỗi lần resolve. Đồng thời, **inject một prototype vào constructor singleton một lần không tự làm prototype mới được tạo ở mỗi method call**.
+**Do not assume every binding is a singleton.** Containers can have different default scopes; a prototype/transient binding may create a new instance on each resolution. Likewise, **injecting a prototype once into a singleton constructor does not automatically create a fresh prototype on every method call**.
 
-Nếu container có proxy, lazy injection hoặc scoped lookup, bản vẽ cần tách **proxy instance** và **target instance theo scope** khi những chi tiết này ảnh hưởng kết quả. Việc container có thể start thành công không chứng minh app đã có đúng object identity hay lifecycle.
+If the container uses proxies, lazy injection, or scoped lookups, the diagram should separate the **proxy instance** from the **scoped target instance** when those details affect outcomes. The fact that a container starts successfully does not prove the application has the right object identities or lifecycles.
 
-## 13. Các bài tập mở rộng
+## 13. Extension Exercises
 
-### Bài 1 — Vẽ ngược từ code
+### Exercise 1 — Draw Backwards From Code
 
-Không nhìn sơ đồ ở phần 3, đọc `ApplicationGraph.assemble()` và vẽ đủ **6 instance trực tiếp**. Ghi chính xác cạnh `bookings#1 -> store#1`, `reports#1 -> store#1` và các cạnh còn lại. Phân biệt cạnh root giữ tham chiếu với cạnh service sử dụng.
+Without looking at the diagram in Section 3, read `ApplicationGraph.assemble()` and draw all **6 direct instances**. Label `bookings#1 -> store#1`, `reports#1 -> store#1`, and all remaining edges accurately. Distinguish root reference edges from service usage edges.
 
-**Tiêu chí đạt:** Có một repository duy nhất trong graph và cả hai service cùng nối đến nó.
+**Pass criterion:** There is a single repository in the graph and both services connect to it.
 
-### Bài 2 — Tạo lỗi có chủ đích
+### Exercise 2 — Introduce an Intentional Bug
 
-Sửa `ApplicationGraph.assemble()` để `BookingReportService` nhận một `new InMemoryBookingStore()` khác. Dự đoán test `testOneSharedStore()` sẽ thất bại ở assertion nào trước. Chạy lại, ghi nhận biểu hiện rồi khôi phục wiring đúng.
+Modify `ApplicationGraph.assemble()` so `BookingReportService` receives a separate `new InMemoryBookingStore()`. Predict which assertion in `testOneSharedStore()` will fail first. Run it, observe the symptom, then restore the correct wiring.
 
-**Tiêu chí đạt:** Giải thích bằng **hai instance khác nhau**, không kết luận mơ hồ rằng “repository không hoạt động”.
+**Pass criterion:** Explain it in terms of **two different instances**, not a vague claim that "the repository isn't working."
 
-### Bài 3 — Vẽ hai composition roots
+### Exercise 3 — Draw Two Composition Roots
 
-Gọi `ApplicationGraph.assemble()` hai lần. Vẽ `graph#1` và `graph#2`, mỗi graph chứa các service và store riêng. Dùng `==` / `!=` để xác minh không có chia sẻ giữa hai graph, nhưng có chia sẻ store bên trong mỗi graph.
+Call `ApplicationGraph.assemble()` twice. Draw `graph#1` and `graph#2`, each containing its own services and store. Use `==` / `!=` to verify there is no sharing across the two graphs, while store sharing holds within each graph.
 
-**Tiêu chí đạt:** Giải thích vì sao `left.store != right.store` không mâu thuẫn với `left.bookings.store == left.reports.store`.
+**Pass criterion:** Explain why `left.store != right.store` does not contradict `left.bookings.store == left.reports.store`.
 
-### Bài 4 — Bổ sung một consumer
+### Exercise 4 — Add Another Consumer
 
-Tạo `BookingAuditService` nhận `BookingStore` qua constructor để báo cáo tổng số booking. Lắp nó vào root với **store đang có**, không tự tạo store mới. Vẽ cạnh mới và thêm assertion để xác minh số lượng booking giống báo cáo.
+Create `BookingAuditService` accepting `BookingStore` via its constructor to report the total booking count. Wire it into the root with the **existing store**, without creating a new store. Draw the new edge and add an assertion verifying the count matches the report service.
 
-**Tiêu chí đạt:** Thêm một consumer nhưng **không tăng số repository instance**.
+**Pass criterion:** Adding a consumer does **not increase the number of repository instances**.
 
-### Bài 5 — Factory và session theo job
+### Exercise 5 — Factory and Per-Job Sessions
 
-Lập sơ đồ tại T0, T1 và T2 khi `ExportJobRunner` dùng `ExportSessionFactory`. Cho hai job chạy tuần tự, giả sử `open()` tạo session độc lập. Ghi rõ owner của mỗi session, ai gọi `close()` và vì sao runner không giữ session trong field.
+Draw diagrams at T0, T1, and T2 when `ExportJobRunner` uses `ExportSessionFactory`. Run two jobs sequentially, assuming `open()` creates independent sessions. State clearly who owns each session, who calls `close()`, and why the runner does not keep a session in a field.
 
-**Tiêu chí đạt:** Phân biệt factory sống dài với session sống ngắn; không suy ra `Supplier/Factory` luôn tạo mới khi chưa có hợp đồng.
+**Pass criterion:** Distinguish a long-lived factory from a short-lived session; do not assume `Supplier/Factory` always creates a fresh instance without checking the contract.
 
-### Bài 6 — Phát hiện scope mismatch
+### Exercise 6 — Detect a Scope Mismatch
 
-Giả sử `BookingService` dùng chung cho toàn ứng dụng nhưng được inject một `RequestContext` tạo theo request đầu tiên. Vẽ graph qua hai request, chỉ ra node gây rò dữ liệu và đề xuất sửa bằng tham số phương thức hoặc factory/provider đúng scope.
+Suppose `BookingService` is shared application-wide, yet is injected with a `RequestContext` created for the first request. Draw the graph across two requests, point to the node causing data leakage, and propose a fix using a method parameter or an appropriately scoped factory/provider.
 
-**Tiêu chí đạt:** Không chuyển mọi dependency về singleton chỉ để root dễ lắp.
+**Pass criterion:** Do not turn every dependency into a singleton just to make the root easy to wire.
 
-### Bài 7 — So sánh type graph và instance graph
+### Exercise 7 — Compare Type Graph and Instance Graph
 
-Với hai service đều cần `BookingStore`, hãy vẽ:
+For two services that both need `BookingStore`, draw:
 
-- Một đồ thị class/interface.
-- Một object graph **đúng** khi repository dùng chung.
-- Một object graph **sai** khi hai repository bị tạo riêng.
+- A class/interface graph.
+- A **correct** object graph when the repository is shared.
+- A **broken** object graph when two repositories are created separately.
 
-**Tiêu chí đạt:** Giải thích vì sao **cùng một type graph** có thể tương ứng với nhiều **runtime object graph**.
+**Pass criterion:** Explain why **one type graph** can correspond to multiple **runtime object graphs**.
 
-### Bài 8 — Hướng tới container
+### Exercise 8 — Moving Toward a Container
 
-Giả định bạn thay `ApplicationGraph.assemble()` bằng cấu hình container. Thiết kế các binding và scope cần thiết để đảm bảo `BookingService` và `BookingReportService` chia sẻ một repository trong phạm vi ứng dụng. Mô tả kiểm thử integration cần có để xác minh identity và cleanup.
+Assume you replace `ApplicationGraph.assemble()` with container configuration. Design the bindings and scopes required so `BookingService` and `BookingReportService` share one repository at application scope. Describe the integration tests needed to verify identity and cleanup.
 
-**Tiêu chí đạt:** Không chỉ nói “đăng ký singleton”, mà còn chứng minh consumer thực sự nhận đúng instance của binding đó.
+**Pass criterion:** Do not just say "register as singleton"; demonstrate that consumers actually receive the intended binding's instance.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Vì sao sơ đồ class không thể hiện chắc chắn số lượng instance repository?
-2. Khác biệt giữa hai tham chiếu `a == b` và `a.equals(b)` trong bài vẽ object graph là gì?
-3. Một lệnh `new BookingService(store, ...)` có sao chép repository hay chỉ nhận tham chiếu?
-4. Trong `ApplicationGraph.assemble()` có bao nhiêu lệnh `new` trực tiếp, tính cả root?
-5. Vì sao hai service dùng hai repository in-memory giống class có thể quan sát dữ liệu khác nhau?
-6. Sau khi `book` chạy, có instance giá trị nào xuất hiện mà lúc bootstrap chưa có?
-7. Lý do cần phân biệt cạnh `uses` với cạnh `owns` là gì?
-8. Nếu một factory được inject vào singleton, session nó tạo có mặc nhiên thành singleton không?
-9. Một DI container khởi động thành công có chứng minh đúng instance sharing và resource cleanup không?
-10. Kiểm thử Java thuần nào giúp xác nhận graph đúng mà không phải chạy web server?
+1. Why can't a class diagram definitively show how many repository instances exist?
+2. What is the difference between `a == b` and `a.equals(b)` when drawing object graphs?
+3. Does `new BookingService(store, ...)` copy the repository or only pass a reference?
+4. How many direct `new` calls occur in `ApplicationGraph.assemble()`, including the root?
+5. Why can two services using two in-memory repositories of the same class observe different data?
+6. After `book` runs, what value instance exists that did not exist at bootstrap?
+7. Why is it necessary to distinguish a `uses` edge from an `owns` edge?
+8. If a factory is injected into a singleton, do the sessions it creates automatically become singletons?
+9. Does a DI container starting successfully prove correct instance sharing and resource cleanup?
+10. What plain-Java test confirms the graph is correct without starting a web server?
 
-**Kết luận:** Vẽ object graph chính xác nghĩa là theo dõi **instance cụ thể, tham chiếu cụ thể, thời điểm tạo và scope cụ thể** — không chỉ vẽ mũi tên giữa tên class. Hãy đọc composition root, gắn nhãn mỗi lần tạo object, vẽ cạnh theo tham số được truyền, kiểm tra sharing bằng identity và quan sát hành vi với fake. Khi thành thạo bằng Java thuần, bạn có thể đánh giá một DI container dựa trên câu hỏi quan trọng nhất: **nó có lắp đúng object graph mà thiết kế yêu cầu hay không?**
+**Conclusion:** Drawing an accurate object graph means tracking **concrete instances, concrete references, creation timing, and concrete scopes** — not just drawing arrows between class names. Read the composition root, label every object creation, draw edges according to passed arguments, verify sharing via identity, and observe behavior with fakes. Once fluent in plain Java, you can evaluate a DI container by the most important question: **does it wire the exact object graph the design requires?**

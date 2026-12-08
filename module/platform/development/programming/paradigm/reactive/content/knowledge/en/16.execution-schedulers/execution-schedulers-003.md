@@ -1,16 +1,16 @@
-# Luồng thực thi
+# Execution Schedulers
 
-## subscribeOn: thay đổi nơi thực hiện việc đăng ký nguồn
+## subscribeOn: Changing Where Source Subscription Occurs
 
-Một pipeline reactive mô tả cách dữ liệu đi từ nguồn qua các toán tử đến subscriber. Tuy nhiên, việc đăng ký với nguồn cũng là một công việc có thể cần điều phối: một nguồn lạnh có thể mở cursor, gọi thư viện đồng bộ, đọc tệp hoặc đăng ký listener. Nếu những thao tác này chạy trên thread xử lý sự kiện của ứng dụng, chúng có thể chặn thread và làm chậm các yêu cầu khác.
+A reactive pipeline describes how data flows from a source through operators to a subscriber. However, subscribing to a source is itself work that may need scheduling: a cold source might open a cursor, call a synchronous library, read a file, or register a listener. If these operations run on the application's event-processing thread, they can block the thread and slow down other requests.
 
-Project Reactor cung cấp **subscribeOn** để điều khiển scheduler được dùng khi thực hiện quá trình đăng ký vào nguồn. Với nguồn đồng bộ, các tín hiệu được phát ngay trong quá trình đăng ký thường cũng được tạo trên thread mà scheduler đó sử dụng. Điều này đặc biệt hữu ích khi bọc một API blocking thành **Mono** hoặc **Flux**.
+Project Reactor provides **subscribeOn** to control the scheduler used when subscribing to the source. With synchronous sources, signals emitted directly during subscription are typically also produced on the thread used by that scheduler. This is particularly useful when wrapping a blocking API into a **Mono** or **Flux**.
 
-**subscribeOn** có vai trò khác với **publishOn**. subscribeOn điều phối việc subscribe và request ở phía upstream; publishOn chuyển việc xử lý các tín hiệu downstream sau vị trí đặt toán tử sang scheduler được chọn. Hiểu ranh giới này giúp đặt scheduler đúng chỗ và tránh kỳ vọng rằng mọi phần của pipeline tự động chạy trên cùng một thread.
+**subscribeOn** plays a different role from **publishOn**. subscribeOn schedules subscribing and requesting upstream; publishOn shifts processing of downstream signals after the operator's placement onto the chosen scheduler. Understanding this boundary helps place schedulers properly and avoids expecting every part of a pipeline to automatically run on the same thread.
 
-### 1. Quá trình đăng ký đi từ subscriber về nguồn
+### 1. Subscription travels from subscriber back to source
 
-Khi gọi **subscribe**, quá trình đăng ký đi ngược từ subscriber về phía publisher nguồn. Publisher thiết lập các subscription dọc theo chuỗi toán tử, sau đó nguồn bắt đầu phát dữ liệu theo nhu cầu:
+When **subscribe** is called, subscription travels backward from the subscriber toward the source publisher. Publishers establish subscriptions along the operator chain, after which the source begins emitting data according to demand:
 
 ~~~text
 Assembly:
@@ -23,9 +23,9 @@ Data signals:
 Source -> map -> filter -> Subscriber
 ~~~
 
-Đăng ký đi theo hướng upstream, còn các tín hiệu dữ liệu đi theo hướng downstream. Vì vậy, thay đổi scheduler ở giai đoạn đăng ký có thể ảnh hưởng nơi nguồn được gọi và nơi các toán tử đồng bộ phía upstream xử lý tín hiệu do nguồn phát.
+Subscription flows upstream, while data signals flow downstream. Therefore, changing the scheduler at the subscription stage can affect where the source is invoked and where synchronous upstream operators process the signals emitted by the source.
 
-Ví dụ, **Flux.range** là nguồn đồng bộ. Khi subscriber đăng ký, nguồn phát các phần tử trong quá trình xử lý subscription:
+For example, **Flux.range** is a synchronous source. When a subscriber subscribes, the source emits elements while handling the subscription:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -35,11 +35,11 @@ Flux.range(1, 3)
     .subscribe(System.out::println);
 ~~~
 
-Nếu không có toán tử điều phối, nguồn đồng bộ và phép biến đổi có thể chạy trên thread gọi **subscribe**. Trong một ứng dụng web reactive, thread đó có thể là event-loop thread; thực hiện công việc blocking trên thread này có thể làm giảm khả năng phục vụ nhiều request.
+Without a scheduling operator, the synchronous source and the transformation may run on the thread calling **subscribe**. In a reactive web application, that thread may be an event-loop thread; performing blocking work on this thread can reduce the capacity to serve concurrent requests.
 
-### 2. subscribeOn điều phối việc đăng ký nguồn
+### 2. subscribeOn schedules source subscription
 
-**subscribeOn(scheduler)** yêu cầu Reactor thực hiện quá trình đăng ký upstream trên scheduler được chọn:
+**subscribeOn(scheduler)** instructs Reactor to perform the upstream subscription process on the chosen scheduler:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -55,27 +55,27 @@ Flux.range(1, 3)
     );
 ~~~
 
-Với nguồn đồng bộ như **Flux.range**, subscription được thực hiện trên worker của **Schedulers.single()**. Nguồn phát phần tử trong quá trình đó, nên phép **map** phía upstream và callback nhận dữ liệu trong ví dụ cũng có thể chạy trên thread này nếu không có ranh giới scheduler khác.
+With a synchronous source such as **Flux.range**, subscription is executed on a worker of **Schedulers.single()**. The source emits elements during that process, so the upstream **map** and the data-receiving callback in this example may also run on this thread if there is no other scheduler boundary.
 
-**subscribeOn** không tạo một thread mới cho từng phần tử. Scheduler thường quản lý và tái sử dụng worker/thread. Việc chọn scheduler quyết định nơi thực hiện công việc được điều phối, còn số thread và cách tái sử dụng phụ thuộc loại scheduler.
+**subscribeOn** does not create a new thread for each element. Schedulers usually manage and reuse workers/threads. Choosing a scheduler determines where scheduled work is executed, while thread count and reuse depend on the scheduler type.
 
-### 3. Bọc lời gọi blocking đúng cách
+### 3. Wrapping blocking calls properly
 
-Một lỗi thường gặp là gọi API blocking trước khi tạo Mono:
+A common mistake is calling a blocking API before creating the Mono:
 
 ~~~java
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
-// Lời gọi repository xảy ra ngay khi biểu thức này được đánh giá.
+// The repository call happens immediately when this expression is evaluated.
 Mono<Customer> wrong =
     Mono.just(legacyRepository.findCustomer(customerId))
         .subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-**subscribeOn** không thể chuyển một lời gọi đã xảy ra ở assembly time sang scheduler khác. Trong ví dụ, **findCustomer** chạy trước khi **Mono.just** được tạo. Nếu lời gọi mất nhiều thời gian, thread gọi biểu thức vẫn bị chặn.
+**subscribeOn** cannot shift a call that already occurred at assembly time onto another scheduler. In this example, **findCustomer** runs before **Mono.just** is created. If the call takes a long time, the thread evaluating the expression is still blocked.
 
-Hãy trì hoãn lời gọi bằng **Mono.fromCallable** rồi điều phối subscription:
+Defer the call using **Mono.fromCallable** and then schedule the subscription:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -88,9 +88,9 @@ Mono<Customer> customer =
     .subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-**fromCallable** chỉ gọi hàm khi có subscription và chuyển exception được ném ra thành tín hiệu **onError**. **subscribeOn** đưa subscription đến callable lên scheduler phù hợp cho công việc blocking. Nếu callable trả về null, Mono hoàn tất rỗng thay vì phát một phần tử null.
+**fromCallable** invokes the function only upon subscription and turns thrown exceptions into an **onError** signal. **subscribeOn** moves the subscription to the callable onto a scheduler suited for blocking work. If the callable returns null, the Mono completes empty instead of emitting a null element.
 
-Với một API trả về danh sách đồng bộ, có thể trì hoãn cả việc gọi API và tạo Flux:
+For an API returning a synchronous list, you can defer both the API call and Flux creation:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -103,33 +103,33 @@ Flux<Customer> customers =
     .subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-Factory trong **defer** chạy khi có subscription. Do subscription được điều phối qua **boundedElastic**, lời gọi **loadCustomers** và quá trình phát đồng bộ từ Iterable có thể chạy trên worker đó. Mỗi subscription cold sẽ gọi factory lại và có thể đọc dữ liệu mới.
+The factory inside **defer** runs upon subscription. Because subscription is scheduled via **boundedElastic**, the **loadCustomers** call and synchronous emission from the Iterable can run on that worker. Each cold subscription invokes the factory again and can read fresh data.
 
-### 4. Vì sao boundedElastic phù hợp với blocking?
+### 4. Why is boundedElastic suited for blocking?
 
-Reactor cung cấp các scheduler dùng chung cho những loại công việc phổ biến:
+Reactor provides shared schedulers for common workload types:
 
-| Scheduler | Mục đích | Cách dùng điển hình |
+| Scheduler | Purpose | Typical usage |
 | --- | --- | --- |
-| **Schedulers.parallel()** | Công việc tính toán ngắn, không blocking | Biến đổi CPU-bound, xử lý dữ liệu thuần |
-| **Schedulers.boundedElastic()** | Công việc blocking hoặc có thời gian chờ dài | JDBC đồng bộ, API HTTP blocking, đọc tệp đồng bộ |
-| **Schedulers.single()** | Công việc tuần tự trên một thread dùng chung | Tác vụ cần tuần tự hóa trong phạm vi phù hợp |
-| **Schedulers.immediate()** | Thực thi ngay trên thread hiện tại | Trường hợp đặc biệt cần không điều phối |
+| **Schedulers.parallel()** | Short, non-blocking computational work | CPU-bound transformations, pure data processing |
+| **Schedulers.boundedElastic()** | Blocking or long-waiting work | Synchronous JDBC, blocking HTTP APIs, synchronous file reads |
+| **Schedulers.single()** | Sequential work on one shared thread | Tasks requiring serialization within an appropriate scope |
+| **Schedulers.immediate()** | Immediate execution on the current thread | Special cases requiring no scheduling shift |
 
-**boundedElastic** giới hạn tài nguyên thread và hỗ trợ các tác vụ blocking có thời gian chờ. Nó thường là lựa chọn phù hợp khi tích hợp thư viện cũ chưa có API reactive. Không nên dùng **parallel** cho lời gọi blocking vì các worker của scheduler này được thiết kế cho công việc tính toán không blocking.
+**boundedElastic** bounds thread resources and supports blocking tasks with wait times. It is usually the right choice when integrating legacy libraries without reactive APIs. **parallel** should not be used for blocking calls because its workers are designed for non-blocking computation.
 
-Nếu toàn bộ thư viện đã hỗ trợ I/O non-blocking và trả về Publisher, không cần bọc nó vào **fromCallable** chỉ để dùng **subscribeOn**. Hãy giữ nguyên API reactive và chỉ điều phối khi có lý do cụ thể.
+If an entire library already supports non-blocking I/O and returns a Publisher, there is no need to wrap it in **fromCallable** just to use **subscribeOn**. Keep the reactive API as-is and schedule only when there is a specific reason.
 
-### 5. subscribeOn và publishOn giải quyết hai việc khác nhau
+### 5. subscribeOn and publishOn solve two different things
 
-Để hiểu rõ vị trí ảnh hưởng, hãy so sánh hai toán tử:
+To understand their areas of effect clearly, compare the two operators:
 
-| Toán tử | Điều phối | Phạm vi tác động chính |
+| Operator | Schedules | Primary scope of effect |
 | --- | --- | --- |
-| **subscribeOn(scheduler)** | Quá trình subscribe và request đi về upstream | Nơi nguồn được đăng ký; với nguồn đồng bộ, nơi nguồn phát và các bước upstream được thực thi |
-| **publishOn(scheduler)** | Chuyển tiếp tín hiệu downstream qua scheduler | Các toán tử nằm phía downstream sau vị trí đặt publishOn |
+| **subscribeOn(scheduler)** | Subscription and request traveling upstream | Where the source is subscribed; with synchronous sources, where source emission and upstream steps execute |
+| **publishOn(scheduler)** | Forwarding downstream signals via scheduler | Operators located downstream after the placement of publishOn |
 
-Ví dụ kết hợp:
+Combined example:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -143,13 +143,13 @@ Flux.range(1, 3)
     .subscribe(this::storeResult);
 ~~~
 
-Với nguồn đồng bộ, **readOrPrepareValue** nằm phía upstream của **publishOn** và được thực thi trong luồng xử lý được khởi động bởi **subscribeOn**. Tại **publishOn**, tín hiệu được chuyển sang **parallel**; phép **calculateResult** và callback downstream tiếp tục trên scheduler đó, trừ khi một ranh giới điều phối khác được đặt phía sau.
+With a synchronous source, **readOrPrepareValue** sits upstream of **publishOn** and executes on the thread started by **subscribeOn**. At **publishOn**, signals switch to **parallel**; **calculateResult** and the downstream callback continue on that scheduler unless another scheduling boundary is placed later.
 
-Nếu mục tiêu là chuyển việc xử lý từng phần tử sau một bước cụ thể, hãy dùng **publishOn** tại ranh giới đó. Nếu mục tiêu là đăng ký một nguồn blocking trên scheduler khác, hãy dùng **subscribeOn** với nguồn được tạo lười.
+If the goal is to switch per-element processing after a specific step, use **publishOn** at that boundary. If the goal is to subscribe to a blocking source on another scheduler, use **subscribeOn** with a lazily created source.
 
-### 6. Vị trí đặt subscribeOn trong pipeline
+### 6. Placement of subscribeOn in a pipeline
 
-**subscribeOn** ảnh hưởng đến quá trình đăng ký upstream dù được đặt ở vị trí nào trong chuỗi. Tuy nhiên, để người đọc dễ thấy nguồn nào được điều phối, thông thường nên đặt nó gần nguồn:
+**subscribeOn** affects upstream subscription regardless of where it is placed in the chain. However, to make it easy for readers to see which source is being scheduled, it is usually best to place it near the source:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -161,17 +161,17 @@ Mono<Customer> customer =
         .map(this::toCustomerView);
 ~~~
 
-Đặt gần nguồn thể hiện rõ rằng lời gọi blocking được chạy trên bounded elastic. Các toán tử phía sau không tự chuyển sang scheduler khác; chúng tiếp tục xử lý tín hiệu theo thread phát tín hiệu cho đến khi gặp một ranh giới như **publishOn**.
+Placing it near the source clearly expresses that the blocking call runs on bounded elastic. Subsequent operators do not automatically move to another scheduler; they continue processing signals on the emitting thread until a boundary such as **publishOn** is reached.
 
-Nếu có nhiều **subscribeOn** trong cùng pipeline, không nên dùng chúng như cách chia pipeline thành nhiều vùng xử lý dữ liệu. Chúng điều phối quá trình đăng ký và request ở các điểm upstream, còn việc chuyển thread cho các bước xử lý dữ liệu nên được biểu diễn bằng **publishOn**. Trong hầu hết trường hợp, một **subscribeOn** gần nguồn là đủ và dễ hiểu nhất.
+If there are multiple **subscribeOn** calls in the same pipeline, they should not be used as a way to divide the pipeline into multiple data-processing zones. They schedule subscription and requests at upstream points, whereas switching threads for data-processing steps should be expressed with **publishOn**. In most cases, a single **subscribeOn** near the source is sufficient and clearest.
 
-### 7. subscribeOn với nguồn nóng
+### 7. subscribeOn with hot sources
 
-Với nguồn cold, mỗi subscription thường khởi động việc tạo hoặc đọc dữ liệu. **subscribeOn** có thể điều phối nơi thực hiện thao tác khởi động đó.
+With a cold source, each subscription typically initiates creating or reading data. **subscribeOn** can schedule where that startup operation executes.
 
-Với nguồn hot, producer có thể đã chạy độc lập với subscriber. Khi subscriber đăng ký, **subscribeOn** chỉ điều phối lời gọi đăng ký vào nguồn hoặc listener; nó không tự di chuyển thread mà producer dùng để phát các sự kiện sau đó.
+With a hot source, the producer may already be running independently of subscribers. When a subscriber subscribes, **subscribeOn** only schedules the call registering with the source or listener; it does not automatically move the thread the producer uses to emit subsequent events.
 
-Ví dụ, một event bus bên ngoài gọi callback trên thread riêng:
+For example, an external event bus invoking callbacks on its own thread:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -184,13 +184,13 @@ Flux<ExternalEvent> events =
         .map(this::normalize);
 ~~~
 
-Ở đây, đăng ký listener có thể được thực hiện trên bounded elastic. Khi event bus phát callback trên thread của nó, **publishOn** chuyển việc xử lý phía sau sang parallel. Nếu bỏ **publishOn**, các toán tử xử lý sự kiện có thể chạy trên thread mà event bus dùng để gọi callback.
+Here, listener registration can happen on bounded elastic. When the event bus emits callbacks on its own thread, **publishOn** shifts subsequent processing to parallel. If **publishOn** is omitted, event-handling operators may run on the thread the event bus uses to invoke callbacks.
 
-Hãy đọc tài liệu của API nguồn để biết nó phát tín hiệu trên thread nào và có hỗ trợ cancellation hay không. **subscribeOn** không thể kiểm soát một producer bên ngoài nếu producer tự quản lý vòng đời và thread phát dữ liệu.
+Read the source API documentation to know which thread it emits signals on and whether it supports cancellation. **subscribeOn** cannot control an external producer if the producer manages its own lifecycle and emission thread.
 
-### 8. Mỗi subscriber có thể kích hoạt một lần đăng ký riêng
+### 8. Each subscriber can trigger a separate subscription
 
-Với nguồn cold được tạo bằng factory, mỗi subscription sẽ thực hiện quá trình đăng ký riêng. Vì vậy, mỗi lần đăng ký có thể chạy trên scheduler được chọn:
+With a cold source created via a factory, each subscription performs its own subscription process. Therefore, each subscription can execute on the chosen scheduler:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -208,19 +208,19 @@ value.subscribe(System.out::println);
 value.subscribe(System.out::println);
 ~~~
 
-Hai subscriber tạo hai subscription và callable được gọi hai lần. Scheduler có thể tái sử dụng worker/thread; điều đó không làm hai subscription trở thành một lần thực thi chung. Nếu cần chia sẻ một kết quả cho nhiều subscriber, phải chọn cơ chế chia sẻ hoặc cache phù hợp, không dựa vào việc dùng cùng một scheduler.
+Two subscribers create two subscriptions and the callable is invoked twice. The scheduler may reuse workers/threads; that does not turn two subscriptions into a single shared execution. If you need to share one result across multiple subscribers, you must choose an appropriate sharing or caching mechanism, rather than relying on using the same scheduler.
 
-### 9. Demand và cancellation vẫn đi qua subscription
+### 9. Demand and cancellation still flow through the subscription
 
-**subscribeOn** điều phối việc đăng ký và các yêu cầu demand đi về upstream theo scheduler. Nó không thay đổi quy tắc backpressure: Publisher vẫn chỉ được phát số phần tử đã được yêu cầu. Khi downstream hủy subscription, yêu cầu cancellation vẫn được truyền ngược qua chuỗi toán tử đến nguồn.
+**subscribeOn** schedules subscription and demand requests traveling upstream on the scheduler. It does not change backpressure rules: the Publisher is still only allowed to emit the number of elements requested. When downstream cancels the subscription, the cancellation request still propagates back up the operator chain to the source.
 
-Nếu nguồn là một API blocking không hỗ trợ ngắt giữa chừng, việc hủy subscription không nhất thiết dừng ngay lời gọi đang chạy. Cancellation có thể ngăn công việc tiếp tục phát tín hiệu hoặc ngăn các lần yêu cầu tiếp theo, nhưng một lời gọi JDBC hay thư viện cũ đang blocking có thể chỉ kết thúc khi API đó trả về hoặc tự hỗ trợ hủy.
+If the source is a blocking API that does not support mid-flight interruption, cancelling the subscription does not necessarily stop an already-running call immediately. Cancellation can prevent further signal emission or subsequent requests, but a blocking JDBC or legacy library call may only finish when that API returns or natively supports cancellation.
 
-Khi tích hợp nguồn blocking, hãy đặt timeout ở mức API hoặc tầng kết nối nếu thư viện hỗ trợ. Không nên dựa vào cancellation của Reactor như một cơ chế đảm bảo ngắt mọi lời gọi blocking ở hệ điều hành.
+When integrating blocking sources, configure timeouts at the API or connection level if the library supports them. Do not rely on Reactor cancellation as a mechanism guaranteed to interrupt every OS-level blocking call.
 
-### 10. Xử lý lỗi từ nguồn được subscribeOn
+### 10. Handling errors from a subscribeOn source
 
-Lỗi phát sinh trong một nguồn lazy vẫn đi theo kênh tín hiệu reactive. Ví dụ:
+Errors arising inside a lazy source still travel along the reactive signal channel. Example:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -234,13 +234,13 @@ Mono<Customer> customer =
         );
 ~~~
 
-Nếu repository ném **DataAccessException**, **fromCallable** chuyển ngoại lệ thành **onError**. Toán tử **onErrorResume** xử lý lỗi đó ở downstream và thay bằng Mono rỗng. Việc chuyển scheduler không làm thay đổi loại lỗi hay chính sách phục hồi; nó chỉ quyết định nơi lời gọi nguồn được thực hiện.
+If the repository throws **DataAccessException**, **fromCallable** turns the exception into **onError**. The **onErrorResume** operator handles that error downstream and replaces it with an empty Mono. Switching schedulers does not alter the error type or recovery policy; it only determines where the source call is executed.
 
-Nếu lỗi xảy ra ngay khi gọi một phương thức trước khi Publisher được tạo, **subscribeOn** không thể biến ngoại lệ đó thành tín hiệu. Vì vậy, cần đặt lời gọi có khả năng lỗi bên trong **fromCallable** hoặc factory của **defer**.
+If an error occurs immediately when invoking a method before the Publisher is constructed, **subscribeOn** cannot turn that exception into a signal. Therefore, place potentially failing calls inside **fromCallable** or a **defer** factory.
 
-### 11. Kiểm thử scheduler của việc đăng ký nguồn
+### 11. Testing the scheduler of source subscription
 
-Có thể kiểm tra thread thực hiện factory bằng cách ghi lại tên thread khi nguồn được tạo:
+You can verify the thread executing the factory by recording the thread name when the source is created:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicReference;
@@ -273,32 +273,32 @@ try {
 }
 ~~~
 
-Factory trong **defer** chạy khi subscription đến nguồn. Kiểm thử xác nhận tên thread có tiền tố của scheduler được tạo. Scheduler tùy chỉnh cần được giải phóng sau kiểm thử để không giữ thread nền.
+The factory in **defer** runs when the subscription reaches the source. The test verifies that the thread name has the prefix of the created scheduler. Custom schedulers must be disposed after the test so background threads are not retained.
 
-Trong kiểm thử ứng dụng, nên ưu tiên xác minh hành vi cần thiết thay vì phụ thuộc quá sâu vào tên thread nội bộ. Nếu chỉ cần chứng minh lời gọi được trì hoãn, có thể dùng bộ đếm; nếu cần chứng minh scheduler cụ thể được dùng, inject scheduler hoặc dùng một scheduler có tên rõ ràng như ví dụ.
+In application tests, prefer verifying required behavior rather than depending too heavily on internal thread names. If you only need to prove a call is deferred, you can use a counter; if you need to prove a specific scheduler is used, inject the scheduler or use a clearly named scheduler as shown.
 
-### 12. Các lỗi thường gặp
+### 12. Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gọi API blocking trước **Mono.just** | API chạy ngay trên thread gọi biểu thức | Dùng **fromCallable** hoặc **defer** |
-| Nghĩ **subscribeOn** chuyển mọi đoạn xử lý downstream | Các bước sau vẫn có thể chạy trên thread phát tín hiệu | Dùng **publishOn** tại ranh giới cần chuyển |
-| Dùng **parallel** cho JDBC hoặc API blocking | Worker dành cho tính toán bị chặn | Dùng **boundedElastic** hoặc API non-blocking |
-| Nghĩ **subscribeOn** tạo thread mới cho mỗi phần tử | Hiểu sai vòng đời scheduler | Scheduler quản lý và tái sử dụng worker |
-| Dùng **subscribeOn** để điều khiển thread của hot producer | Producer có thể vẫn phát trên thread riêng | Điều phối callback downstream bằng **publishOn** |
-| Tạo scheduler riêng nhưng không dispose | Thread nền và tài nguyên có thể bị giữ | Quản lý vòng đời scheduler rõ ràng |
-| Dùng nhiều **subscribeOn** để chia pipeline | Khó đọc và không thể hiện rõ ranh giới xử lý dữ liệu | Đặt một **subscribeOn** gần nguồn và dùng **publishOn** khi cần |
+| Calling blocking API before **Mono.just** | API runs immediately on the thread evaluating the expression | Use **fromCallable** or **defer** |
+| Thinking **subscribeOn** switches all downstream segments | Subsequent steps may still run on the emitting thread | Use **publishOn** at boundaries needing a switch |
+| Using **parallel** for JDBC or blocking APIs | Workers meant for computation get blocked | Use **boundedElastic** or non-blocking APIs |
+| Thinking **subscribeOn** creates a new thread per element | Misunderstanding scheduler lifecycle | Schedulers manage and reuse workers |
+| Using **subscribeOn** to control a hot producer's thread | Producer may still emit on its own thread | Schedule downstream callbacks using **publishOn** |
+| Creating a custom scheduler without disposing it | Background threads and resources may be leaked | Manage scheduler lifecycle explicitly |
+| Using multiple **subscribeOn** calls to partition a pipeline | Hard to read and does not clearly express data-processing boundaries | Place one **subscribeOn** near the source and use **publishOn** when needed |
 
-### 13. Quy trình lựa chọn subscribeOn
+### 13. Process for choosing subscribeOn
 
-Khi quyết định có cần **subscribeOn** hay không, hãy tự hỏi:
+When deciding whether **subscribeOn** is needed, ask yourself:
 
-1. Nguồn có thực hiện công việc đồng bộ hoặc blocking khi được subscribe không?
-2. Lời gọi nguồn đã được trì hoãn hay đã xảy ra ở assembly time?
-3. Scheduler nào phù hợp với đặc tính công việc: blocking, CPU-bound hay tuần tự?
-4. Có cần chuyển các bước downstream sang scheduler khác không? Nếu có, đặt **publishOn** ở đâu?
-5. Nguồn là cold hay hot; subscribeOn điều khiển việc tạo nguồn hay chỉ đăng ký listener?
-6. Cancellation có thể dừng lời gọi nguồn hay chỉ ngăn các tín hiệu tiếp theo?
-7. Scheduler tùy chỉnh được quản lý và giải phóng ở đâu?
+1. Does the source perform synchronous or blocking work when subscribed to?
+2. Is the source call deferred or already happening at assembly time?
+3. Which scheduler fits the workload characteristics: blocking, CPU-bound, or sequential?
+4. Do downstream steps need to switch to another scheduler? If so, where should **publishOn** be placed?
+5. Is the source cold or hot; does subscribeOn control source creation or only listener registration?
+6. Can cancellation stop the source call or only prevent subsequent signals?
+7. Where is any custom scheduler managed and disposed?
 
-Trong module REACTIVE_PROGRAMMING, **subscribeOn** là công cụ điều phối quá trình đăng ký nguồn và request upstream. Kết hợp nó với nguồn lazy như **fromCallable** hoặc **defer** giúp chuyển API blocking ra khỏi event loop. Dùng **publishOn** cho những ranh giới xử lý downstream cần đổi scheduler. Phân biệt đúng hai toán tử này giúp pipeline **Mono**/**Flux** dễ dự đoán, tránh chặn thread quan trọng và quản lý tài nguyên thực thi có chủ đích.
+In the REACTIVE_PROGRAMMING module, **subscribeOn** is the tool for scheduling source subscription and upstream requests. Combining it with lazy sources like **fromCallable** or **defer** moves blocking APIs off the event loop. Use **publishOn** for downstream processing boundaries that need a scheduler switch. Properly distinguishing these two operators keeps **Mono**/**Flux** pipelines predictable, avoids blocking critical threads, and manages execution resources deliberately.

@@ -1,258 +1,258 @@
 # Security header metric
 
-> **Chương:** Giám sát  
-> **Chủ đề:** Security header metric  
-> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly. Thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+> **Chapter:** Monitoring  
+> **Topic:** Security header metric  
+> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — analyze the security boundaries between the browser, origin, cookie, and web application to understand Same-Origin Policy, CORS, and isolation mechanisms. Practice defending against XSS, CSRF, and clickjacking using CSP, Trusted Types, security headers, and verifying real-world behavior.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xây dựng bộ metric đo mức độ triển khai security headers theo nhóm route và loại response.
-2. Phân biệt header coverage, policy correctness, runtime violation và configuration drift.
-3. Chọn đúng header cần giám sát theo loại nội dung, transport và kiến trúc ứng dụng.
-4. Thu thập CSP violation reports mà không làm lộ dữ liệu nhạy cảm hoặc tạo metric cardinality quá cao.
-5. Định nghĩa dashboard, alert và SLO có ngưỡng hành động rõ ràng.
-6. Kiểm tra header ở response cuối cùng sau redirect, CDN, reverse proxy và application server.
-7. Triển khai một audit job đơn giản và xuất metric theo định dạng Prometheus.
-8. Diễn giải kết quả để ưu tiên khắc phục thay vì chỉ tạo một điểm số bảo mật tổng hợp.
+1. Build a metric set to measure the deployment level of security headers by route group and response type.
+2. Distinguish between header coverage, policy correctness, runtime violation, and configuration drift.
+3. Select the right headers to monitor based on content type, transport, and application architecture.
+4. Collect CSP violation reports without leaking sensitive data or creating excessive metric cardinality.
+5. Define dashboards, alerts, and SLOs with clear actionable thresholds.
+6. Verify headers on the final response after redirects, CDN, reverse proxy, and application server.
+7. Implement a simple audit job and export metrics in Prometheus format.
+8. Interpret results to prioritize remediation instead of just producing a single aggregate security score.
 
-## 1. Security header metric là gì?
+## 1. What is a security header metric?
 
-Security header metric là chỉ số dùng để theo dõi việc các HTTP security headers được triển khai và duy trì đúng trên những response mà ứng dụng phục vụ. Metric giúp trả lời các câu hỏi vận hành:
+A security header metric is an indicator used to track whether HTTP security headers are properly deployed and maintained on the responses served by an application. Metrics help answer operational questions:
 
-- Bao nhiêu phần trăm HTML document có CSP phù hợp?
-- Bao nhiêu response có `X-Content-Type-Options: nosniff`?
-- Có route nào đột ngột mất `Referrer-Policy` sau deploy không?
-- HSTS có được gửi trên toàn bộ HTTPS host cần bảo vệ không?
-- CSP đang tạo bao nhiêu violation report, directive nào bị vi phạm và xu hướng có tăng không?
-- Header do origin phát ra có bị CDN hoặc proxy ghi đè/xóa không?
+- What percentage of HTML documents have an appropriate CSP?
+- How many responses include `X-Content-Type-Options: nosniff`?
+- Did any route suddenly lose `Referrer-Policy` after a deployment?
+- Is HSTS being sent on all protected HTTPS hosts?
+- How many violation reports is CSP generating, which directives are being violated, and is the trend increasing?
+- Are headers emitted by the origin being overwritten or stripped by a CDN or proxy?
 
-Không nên đo bảo mật chỉ bằng việc header có mặt hay không. Ví dụ, `Content-Security-Policy: default-src * 'unsafe-inline' 'unsafe-eval'` có header nhưng policy rất rộng. Tương tự, `Access-Control-Allow-Origin: *` không phải một security header bảo vệ mọi ứng dụng; tính phù hợp phụ thuộc chức năng và dữ liệu được expose.
+Security should not be measured solely by whether a header is present. For example, `Content-Security-Policy: default-src * 'unsafe-inline' 'unsafe-eval'` has the header present, but the policy is very permissive. Similarly, `Access-Control-Allow-Origin: *` is not a security header that protects every application; its appropriateness depends on functionality and the exposed data.
 
-Một chương trình monitoring tốt tách bốn nhóm:
+A good monitoring program separates four groups:
 
-| Nhóm metric | Câu hỏi | Ví dụ |
+| Metric group | Question | Example |
 |---|---|---|
-| Coverage | Header/policy có được áp dụng trên response cần thiết không? | Tỷ lệ HTML có CSP |
-| Quality | Giá trị có đáp ứng baseline không? | CSP không có unsafe-eval, HSTS có max-age đạt ngưỡng |
-| Runtime behavior | Browser thực sự gặp điều gì? | CSP violation theo directive/disposition |
-| Drift/availability | Cấu hình có thay đổi ngoài dự kiến không? | Route mất header, CDN trả policy khác origin |
+| Coverage | Is the header/policy applied on required responses? | Percentage of HTML with CSP |
+| Quality | Do the values meet the baseline? | CSP without unsafe-eval, HSTS with max-age meeting the threshold |
+| Runtime behavior | What does the browser actually encounter? | CSP violations by directive/disposition |
+| Drift/availability | Has the configuration changed unexpectedly? | Route missing header, CDN returning a different policy from origin |
 
-Metric là tín hiệu giúp điều tra và cải thiện. Nó không chứng minh ứng dụng không có XSS, CSRF hoặc lỗ hổng authorization.
+Metrics are signals to aid investigation and improvement. They do not prove that the application is free from XSS, CSRF, or authorization vulnerabilities.
 
-## 2. Phân loại security headers theo phạm vi áp dụng
+## 2. Classifying security headers by scope of application
 
-Không phải mọi header đều phải xuất hiện trên mọi response. Hãy định nghĩa baseline theo route class, content type, transport và chức năng.
+Not every header must appear on every response. Define the baseline by route class, content type, transport, and functionality.
 
-| Header | Mục đích chính | Phạm vi thường cần giám sát |
+| Header | Primary purpose | Scope typically monitored |
 |---|---|---|
-| `Content-Security-Policy` | Giới hạn nguồn và hành vi nội dung của document | HTML document; policy có thể khác theo app/page |
-| `Content-Security-Policy-Report-Only` | Quan sát policy dự kiến mà chưa enforce | Giai đoạn rollout hoặc policy thử nghiệm |
-| `Strict-Transport-Security` | Yêu cầu browser dùng HTTPS cho host | HTTPS response trên host đã sẵn sàng triển khai HSTS |
-| `X-Content-Type-Options: nosniff` | Ngăn một số MIME sniffing cho script/style | Static resources, API và response có thể bị diễn giải sai MIME |
-| `Referrer-Policy` | Kiểm soát thông tin referrer gửi đi | Thường đặt trên document; có thể đặt rộng hơn theo kiến trúc |
-| `Permissions-Policy` | Giới hạn browser features | Document/iframe có nhu cầu feature cụ thể |
-| `X-Frame-Options` | Hạn chế framing theo cơ chế legacy | Document cần tương thích browser cũ; CSP frame-ancestors là lựa chọn hiện đại |
-| `Cross-Origin-Opener-Policy` (COOP) | Tách browsing context group | Document cần isolation phù hợp |
-| `Cross-Origin-Embedder-Policy` (COEP) | Yêu cầu điều kiện embed resource cross-origin | Document chủ động triển khai cross-origin isolation |
-| `Cross-Origin-Resource-Policy` (CORP) | Kiểm soát context được phép load resource | Resource có chính sách embed cross-origin cụ thể |
-| `Cache-Control` | Kiểm soát cache behavior | Response có yêu cầu freshness/privacy; không phải security header thay thế các header trên |
+| `Content-Security-Policy` | Restricts sources and content behavior of a document | HTML documents; policy may vary by app/page |
+| `Content-Security-Policy-Report-Only` | Observes a candidate policy without enforcing it | Rollout phase or experimental policy |
+| `Strict-Transport-Security` | Instructs the browser to use HTTPS for the host | HTTPS responses on hosts ready for HSTS deployment |
+| `X-Content-Type-Options: nosniff` | Prevents certain MIME sniffing for scripts/styles | Static resources, APIs, and responses susceptible to MIME misinterpretation |
+| `Referrer-Policy` | Controls referrer information sent outward | Typically set on documents; may be set more broadly depending on architecture |
+| `Permissions-Policy` | Restricts browser features | Documents/iframes with specific feature requirements |
+| `X-Frame-Options` | Restricts framing via legacy mechanism | Documents requiring older browser compatibility; CSP frame-ancestors is the modern choice |
+| `Cross-Origin-Opener-Policy` (COOP) | Isolates browsing context groups | Documents requiring appropriate isolation |
+| `Cross-Origin-Embedder-Policy` (COEP) | Enforces conditions for embedding cross-origin resources | Documents actively deploying cross-origin isolation |
+| `Cross-Origin-Resource-Policy` (CORP) | Controls which contexts are allowed to load a resource | Resources with a specific cross-origin embedding policy |
+| `Cache-Control` | Controls caching behavior | Responses with freshness/privacy requirements; not a security header replacing the headers above |
 
-### 2.1. CSP cần metric theo policy, không chỉ presence
+### 2.1. CSP requires policy-based metrics, not just presence
 
-Các tín hiệu chất lượng CSP có thể gồm:
+CSP quality signals may include:
 
-- Policy được gửi trên HTML document.
-- Có `default-src` hoặc các directive nguồn cụ thể phù hợp.
-- `object-src 'none'` nếu ứng dụng không cần plugin object.
-- `base-uri` được giới hạn.
-- `frame-ancestors` phản ánh chính sách framing.
-- Không có `unsafe-eval` nếu ứng dụng không cần tính năng này.
-- `unsafe-inline` được loại bỏ hoặc được kiểm soát bằng nonce/hash khi kiến trúc cho phép.
-- Nonce được tạo ngẫu nhiên cho từng response và không bị reuse sai cách.
-- Policy enforce và Report-Only được phân biệt rõ.
+- Policy is sent on HTML documents.
+- Has `default-src` or appropriate specific source directives.
+- `object-src 'none'` if the application does not need object plugins.
+- `base-uri` is restricted.
+- `frame-ancestors` reflects the framing policy.
+- No `unsafe-eval` if the application does not need this feature.
+- `unsafe-inline` is removed or controlled via nonce/hash when architecture permits.
+- Nonce is generated randomly per response and is not improperly reused.
+- Enforce and Report-Only policies are clearly distinguished.
 
-Không dùng một regex duy nhất để chấm CSP. CSP là ngôn ngữ policy có directive, fallback, source expression và semantics riêng. Bộ kiểm tra nên parse policy hoặc dùng CSP evaluator phù hợp, sau đó áp dụng baseline theo ứng dụng.
+Do not use a single regex to score CSP. CSP is a policy language with its own directives, fallbacks, source expressions, and semantics. The checker should parse the policy or use an appropriate CSP evaluator, then apply the per-application baseline.
 
-### 2.2. HSTS chỉ có ý nghĩa trên HTTPS
+### 2.2. HSTS is only meaningful over HTTPS
 
-HSTS được browser học từ response HTTPS. Header nhận qua HTTP không có tác dụng theo cơ chế HSTS chuẩn. Vì vậy, metric HSTS phải phân loại response theo scheme:
+HSTS is learned by the browser from HTTPS responses. A header received over HTTP has no effect under the standard HSTS mechanism. Therefore, HSTS metrics must classify responses by scheme:
 
-- HTTPS host cần HSTS: header phải có, `max-age` đạt baseline và `includeSubDomains`/`preload` chỉ bật khi đã đánh giá toàn bộ subdomain.
-- HTTP endpoint redirect: kiểm tra redirect sang HTTPS; không đánh giá HSTS như thể response HTTP đã cài policy.
-- Localhost/dev: thường loại khỏi production HSTS coverage hoặc dùng baseline riêng.
+- HTTPS hosts requiring HSTS: the header must be present, `max-age` must meet the baseline, and `includeSubDomains`/`preload` must only be enabled after evaluating all subdomains.
+- HTTP redirect endpoints: check the redirect to HTTPS; do not evaluate HSTS as if the HTTP response installed the policy.
+- Localhost/dev: usually excluded from production HSTS coverage or given a separate baseline.
 
-`includeSubDomains` có thể ảnh hưởng mọi subdomain, kể cả host legacy hoặc dịch vụ bên thứ ba dưới cùng domain. `preload` tạo cam kết vận hành dài hạn và cần tuân thủ điều kiện của preload program; không bật chỉ để tăng metric.
+`includeSubDomains` can affect all subdomains, including legacy hosts or third-party services under the same domain. `preload` creates a long-term operational commitment and must comply with the preload program requirements; do not enable it merely to boost metrics.
 
-### 2.3. X-Frame-Options và frame-ancestors
+### 2.3. X-Frame-Options and frame-ancestors
 
-`X-Frame-Options` có các giá trị legacy như `DENY` và `SAMEORIGIN`. Với policy hiện đại, CSP `frame-ancestors` có khả năng biểu đạt linh hoạt hơn và là cơ chế ưu tiên. Metric nên kiểm tra policy framing hiệu lực và compatibility requirement thay vì buộc mọi response phải có cả hai header trong mọi trường hợp.
+`X-Frame-Options` has legacy values such as `DENY` and `SAMEORIGIN`. For modern policies, CSP `frame-ancestors` offers more flexible expression and is the preferred mechanism. Metrics should verify the effective framing policy and compatibility requirements rather than forcing every response to carry both headers in all cases.
 
-### 2.4. COOP, COEP và CORP không phải baseline phổ quát
+### 2.4. COOP, COEP, and CORP are not universal baselines
 
-Các header cross-origin isolation có thể làm hỏng tích hợp với popup OAuth, payment, analytics, worker hoặc tài nguyên bên thứ ba nếu triển khai không đúng. Chỉ đánh giá chúng trên route/app cần isolation. Metric phải ghi rõ policy mong đợi và owner, không đánh dấu thiếu trên toàn hệ thống chỉ vì một ứng dụng không cần COEP.
+Cross-origin isolation headers can break integrations with OAuth popups, payments, analytics, workers, or third-party resources if deployed improperly. Only evaluate them on routes/apps that require isolation. Metrics must specify the expected policy and owner, and should not flag a system-wide gap simply because an application does not need COEP.
 
-## 3. Thiết kế metric có thể hành động
+## 3. Designing actionable metrics
 
-Một metric tốt có định nghĩa rõ ràng, denominator ổn định, phạm vi áp dụng và người chịu trách nhiệm.
+A good metric has a clear definition, a stable denominator, a defined scope, and an accountable owner.
 
 ### 3.1. Header coverage
 
-Với một header h và route class r:
+For a header `h` and route class `r`:
 
 ```text
 coverage(h, r) =
-  eligible responses có header h
-  -------------------------------- × 100%
-  tổng eligible responses thuộc route class r
+  eligible responses with header h
+  ----------------------------------- × 100%
+  total eligible responses in route class r
 ```
 
-Ví dụ: trong 500 HTML document responses thuộc nhóm `customer-app`, 485 response có CSP:
+For example: out of 500 HTML document responses in the `customer-app` group, 485 responses have CSP:
 
 ```text
 CSP coverage = 485 / 500 × 100% = 97%
 ```
 
-Denominator phải chỉ gồm response mà header đó áp dụng. Không đưa API JSON, ảnh hoặc redirect vào mẫu số CSP document coverage nếu baseline không yêu cầu CSP trên chúng.
+The denominator must include only responses to which that header applies. Do not include JSON APIs, images, or redirects in the CSP document coverage denominator if the baseline does not require CSP on them.
 
 ### 3.2. Policy compliance
 
-Presence không đồng nghĩa compliance. Định nghĩa một response là compliant khi tất cả rule áp dụng đều đạt:
+Presence does not equal compliance. Define a response as compliant when all applicable rules pass:
 
 ```text
 policy_compliance =
-  eligible responses đạt toàn bộ rule
-  ----------------------------------- × 100%
-  tổng eligible responses đã audit
+  eligible responses passing all rules
+  ------------------------------------ × 100%
+  total audited eligible responses
 ```
 
-Ví dụ một HTML response có CSP nhưng chứa `unsafe-eval` trong khi baseline cấm, HSTS thiếu `max-age` hoặc Referrer-Policy có giá trị không được chấp nhận. Response đó có header coverage nhưng không đạt policy compliance.
+For example, an HTML response has CSP but contains `unsafe-eval` while the baseline forbids it, HSTS lacks `max-age`, or Referrer-Policy has an unacceptable value. That response counts toward header coverage, but fails policy compliance.
 
-### 3.3. Missing và invalid counts
+### 3.3. Missing and invalid counts
 
-Theo dõi riêng:
+Track separately:
 
-- `security_header_missing_total`: số response thiếu header bắt buộc.
-- `security_header_invalid_total`: số response có header nhưng giá trị không đạt baseline.
-- `security_header_audit_total`: tổng response được audit.
-- `security_header_audit_errors_total`: số lần audit không lấy được response hoặc không phân tích được header.
+- `security_header_missing_total`: number of responses missing a required header.
+- `security_header_invalid_total`: number of responses where the header is present but the value fails the baseline.
+- `security_header_audit_total`: total audited responses.
+- `security_header_audit_errors_total`: number of audit runs that failed to fetch the response or parse headers.
 
-Không gộp audit error vào missing header. Timeout hoặc 502 từ scanner là vấn đề quan sát; không chứng minh origin đã bỏ header.
+Do not merge audit errors into missing headers. A timeout or 502 from the scanner is an observability issue; it does not prove the origin dropped the header.
 
-### 3.4. Drift metric
+### 3.4. Drift metrics
 
-Drift là thay đổi ngoài dự kiến so với baseline đã phê duyệt. Có thể theo dõi:
+Drift is an unexpected change from the approved baseline. You can track:
 
-- Header biến mất sau deployment.
-- Giá trị CSP thay đổi hoặc xuất hiện source expression mới.
-- HSTS `max-age` giảm bất thường.
-- Header trùng lặp hoặc bị proxy ghi đè.
-- Origin và edge trả policy khác nhau.
-- Một route mới chưa có trong inventory.
+- A header disappearing after deployment.
+- CSP value changing or a new source expression appearing.
+- HSTS `max-age` dropping abnormally.
+- Duplicate headers or headers overwritten by a proxy.
+- Origin and edge returning different policies.
+- A new route not yet in the inventory.
 
-Drift alert nên kèm route class, environment, release/build ID và header name. Tránh gửi toàn bộ URL có query chứa token hoặc thông tin cá nhân vào alert.
+Drift alerts should include route class, environment, release/build ID, and header name. Avoid sending full URLs with query strings containing tokens or personal information in alerts.
 
 ### 3.5. Runtime violation metrics
 
-CSP report có thể cho biết browser đã chặn hoặc quan sát một hành vi vi phạm policy. Theo dõi:
+CSP reports can indicate that the browser blocked or observed a policy-violating action. Track:
 
-- Số report theo `effective-directive`.
-- Số report theo `disposition` (`enforce` hoặc `report`).
-- Số report theo ứng dụng/route class.
-- Tỷ lệ tăng so với baseline theo thời gian.
-- Số report từ browser version hoặc release cohort nếu dữ liệu đã được chuẩn hóa.
+- Report count by `effective-directive`.
+- Report count by `disposition` (`enforce` or `report`).
+- Report count by application/route class.
+- Rate of increase compared to the baseline over time.
+- Report count by browser version or release cohort if data is normalized.
 
-Một CSP report không nhất thiết là tấn công. Có thể do script hợp lệ chưa nằm trong allowlist, extension browser, browser plugin, lỗi deploy hoặc nội dung third-party. Phải phân loại trước khi alert mức nghiêm trọng.
+A CSP report is not necessarily an attack. It can result from a legitimate script missing from the allowlist, browser extensions, browser plugins, deployment bugs, or third-party content. Triage before raising critical alerts.
 
-## 4. Định nghĩa inventory và baseline
+## 4. Defining inventory and baseline
 
-Trước khi tạo dashboard, lập inventory các bề mặt cần đo:
+Before building dashboards, create an inventory of the surfaces to measure:
 
-| Thuộc tính | Ví dụ |
+| Attribute | Example |
 |---|---|
 | Application | `customer-portal` |
 | Environment | `production` |
 | Route class | `html-document`, `api-private`, `static-asset`, `download` |
 | Transport | `https`, `http-redirect`, `local-dev` |
-| Owner | Team chịu trách nhiệm |
+| Owner | Responsible team |
 | Header baseline | CSP, HSTS, nosniff, Referrer-Policy... |
 | Audit source | Origin probe, CDN probe, browser report |
-| Frequency | Mỗi deploy, hàng giờ hoặc hàng ngày |
+| Frequency | Per deploy, hourly, or daily |
 
-### 4.1. Ví dụ baseline theo route class
+### 4.1. Example baseline by route class
 
-| Route class | Header kỳ vọng | Lý do |
+| Route class | Expected headers | Rationale |
 |---|---|---|
-| HTML document | CSP, Referrer-Policy, nosniff, Permissions-Policy, COOP nếu cần | Bảo vệ document và browser capabilities |
-| Private API | nosniff, cache policy phù hợp; CORS chỉ theo integration đã duyệt | API không phải HTML document; kiểm soát dữ liệu và cache |
-| Public static asset | nosniff, Content-Type đúng, CORP nếu cần | Ngăn MIME mismatch và định nghĩa embedding |
-| User download | nosniff, Content-Disposition attachment, private/no-store khi nhạy cảm | Tránh render active content ngoài ý muốn |
-| HTTPS host | HSTS theo host policy | Ép browser dùng HTTPS sau khi đã nhận HSTS |
+| HTML document | CSP, Referrer-Policy, nosniff, Permissions-Policy, COOP if needed | Protect documents and browser capabilities |
+| Private API | nosniff, appropriate cache policy; CORS only for approved integrations | APIs are not HTML documents; control data and caching |
+| Public static asset | nosniff, accurate Content-Type, CORP if needed | Prevent MIME mismatch and define embedding |
+| User download | nosniff, Content-Disposition attachment, private/no-store when sensitive | Prevent unintended active content rendering |
+| HTTPS host | HSTS per host policy | Enforce HTTPS in browsers after HSTS is received |
 
-Không áp dụng máy móc baseline của HTML cho API hoặc file download. Một API có thể không cần CSP; một ảnh public có thể cần CORP hoặc không tùy cách nhúng; COEP chỉ phù hợp khi ứng dụng đã xử lý mọi cross-origin resource requirement.
+Do not mechanically apply the HTML baseline to APIs or file downloads. An API may not need CSP; a public image may or may not need CORP depending on how it is embedded; COEP is only appropriate once the application has satisfied all cross-origin resource requirements.
 
-### 4.2. Baseline phải có version và owner
+### 4.2. Baselines must have versions and owners
 
-Lưu baseline cùng mã nguồn hoặc cấu hình có review. Mỗi thay đổi cần:
+Store baselines alongside source code or reviewed configuration. Each change requires:
 
-1. Lý do nghiệp vụ/kỹ thuật.
-2. Route class và môi trường bị ảnh hưởng.
-3. Rủi ro tương thích.
-4. Người phê duyệt.
-5. Thời điểm hiệu lực và rollback plan.
+1. Business/technical justification.
+2. Affected route classes and environments.
+3. Compatibility risks.
+4. Approver.
+5. Effective date and rollback plan.
 
-Không sửa ngưỡng metric để làm dashboard xanh nếu policy thực tế chưa được đánh giá. Nếu policy cần nới lỏng, ghi nhận exception có thời hạn, owner và biện pháp bù trừ.
+Do not lower metric thresholds to make the dashboard green if the actual policy has not been evaluated. If a policy needs to be relaxed, record a time-bound exception with an owner and compensating controls.
 
-## 5. Thu thập CSP violation reports
+## 5. Collecting CSP violation reports
 
-CSP có thể gửi report khi browser phát hiện hành vi vi phạm policy. Report giúp phát hiện script, style, frame hoặc resource chưa phù hợp với CSP đang triển khai.
+CSP can send reports when the browser detects a policy violation. Reports help identify scripts, styles, frames, or resources incompatible with the deployed CSP.
 
-### 5.1. Report-Only trong giai đoạn rollout
+### 5.1. Report-Only during rollout
 
-Khi triển khai policy mới, có thể gửi cả policy đang enforce và policy quan sát:
+When deploying a new policy, you can send both an enforced policy and an observation policy:
 
 ```http
 Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'self'
 Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; report-uri /csp-report
 ```
 
-Policy Report-Only ghi nhận vi phạm nhưng không chặn resource. Nó giúp phát hiện dependency còn thiếu trước khi chuyển policy sang enforce. Report-Only không phải bằng chứng rằng policy enforce đã hoạt động.
+The Report-Only policy logs violations without blocking resources. It helps identify missing dependencies before switching the policy to enforce. Report-Only is not evidence that an enforced policy is active.
 
-### 5.2. report-uri và Reporting API
+### 5.2. report-uri and Reporting API
 
-`report-uri` là cơ chế cũ vẫn hữu ích cho compatibility:
+`report-uri` is a legacy mechanism that remains useful for compatibility:
 
 ```http
 Content-Security-Policy: default-src 'self'; object-src 'none'; report-uri /csp-report
 ```
 
-Reporting API hiện đại có thể cấu hình endpoint:
+The modern Reporting API can configure endpoints as follows:
 
 ```http
 Reporting-Endpoints: csp-endpoint="https://reports.example.test/csp"
 Content-Security-Policy: default-src 'self'; object-src 'none'; report-to csp-endpoint; report-uri /csp-report
 ```
 
-Hỗ trợ `report-to` và format report thay đổi theo browser/version; `report-uri` có thể được giữ làm fallback trong giai đoạn tương thích. Test trên browser mục tiêu và xác nhận request report thực sự tới collector.
+Support for `report-to` and report formats varies by browser/version; `report-uri` can be kept as a fallback during compatibility transitions. Test on target browsers and confirm report requests actually reach the collector.
 
-### 5.3. Thu thập report an toàn
+### 5.3. Collecting reports safely
 
-CSP report là input do client gửi. Collector phải:
+CSP reports are client-supplied input. The collector must:
 
-- Chấp nhận đúng content type/format đã hỗ trợ.
-- Giới hạn kích thước body và rate limit theo nguồn.
-- Parse JSON an toàn; từ chối payload malformed hoặc quá lớn.
-- Chỉ giữ field cần cho phân tích như directive, disposition và loại resource.
-- Redact hoặc loại document URI, blocked URI, referrer, sample và query string nếu có thể chứa dữ liệu nhạy cảm.
-- Không render report field trực tiếp vào HTML dashboard; escape khi hiển thị.
-- Không coi report là bằng chứng xác thực về người gửi; client có thể giả mạo request.
+- Accept only supported content types/formats.
+- Enforce body size limits and rate limit by source.
+- Parse JSON safely; reject malformed or oversized payloads.
+- Retain only fields needed for analysis, such as directive, disposition, and resource type.
+- Redact or strip document URI, blocked URI, referrer, sample, and query strings if they may contain sensitive data.
+- Never render report fields directly into an HTML dashboard; escape output on display.
+- Never treat reports as authenticated proof about the sender; clients can spoof requests.
 
-Không đưa raw `document-uri`, `blocked-uri`, `source-file`, nonce hoặc sample vào metric label. Những giá trị này có thể chứa URL động, query nhạy cảm hoặc dữ liệu do attacker kiểm soát.
+Do not place raw `document-uri`, `blocked-uri`, `source-file`, nonces, or samples into metric labels. These values can contain dynamic URLs, sensitive queries, or attacker-controlled data.
 
-### 5.4. Chuẩn hóa directive và disposition
+### 5.4. Normalizing directives and dispositions
 
-Metric nên map `effective-directive` về danh sách hữu hạn, ví dụ:
+Metrics should map `effective-directive` to a bounded list, for example:
 
 - `script-src`
 - `style-src`
@@ -265,25 +265,25 @@ Metric nên map `effective-directive` về danh sách hữu hạn, ví dụ:
 - `default-src`
 - `other`
 
-Disposition nên giới hạn thành `enforce`, `report` hoặc `unknown`. Nếu report chứa giá trị lạ, map về `other` thay vì tạo label mới cho từng chuỗi không giới hạn.
+Disposition should be restricted to `enforce`, `report`, or `unknown`. If a report contains an unrecognized value, map it to `other` rather than creating new labels for unbounded strings.
 
-Một report có thể được browser gửi nhiều lần hoặc giả mạo. Dùng sampling/deduplication nếu cần, nhưng không làm mất khả năng phát hiện một đợt violation mới. Metric đếm report là telemetry, không phải số lượng tấn công đã xác minh.
+A report may be sent multiple times by the browser or spoofed. Use sampling/deduplication if needed, without losing the ability to detect a new wave of violations. Metrics counting reports are telemetry, not verified attack counts.
 
-## 6. Dashboard, alert và SLO
+## 6. Dashboards, alerts, and SLOs
 
-Dashboard cần giúp người vận hành thấy được độ phủ, chất lượng và thay đổi theo thời gian. Nên có ít nhất các panel:
+Dashboards must help operators see coverage, quality, and changes over time. Include at least these panels:
 
-1. Coverage ratio theo application, environment, route class và header.
-2. Policy compliance ratio theo route class.
-3. Missing/invalid response count theo header.
-4. Audit errors và thời điểm lần audit thành công gần nhất.
-5. CSP reports theo directive/disposition trong khoảng thời gian.
-6. Drift events theo deployment/build.
-7. HSTS coverage theo HTTPS host.
+1. Coverage ratio by application, environment, route class, and header.
+2. Policy compliance ratio by route class.
+3. Missing/invalid response counts by header.
+4. Audit errors and timestamp of the most recent successful audit.
+5. CSP reports by directive/disposition over time.
+6. Drift events by deployment/build.
+7. HSTS coverage by HTTPS host.
 
-### 6.1. Metric exposition kiểu Prometheus
+### 6.1. Prometheus-style metric exposition
 
-Ví dụ metric:
+Example metrics:
 
 ```text
 security_header_coverage_ratio{
@@ -315,11 +315,11 @@ csp_violation_reports_total{
 } 12
 ```
 
-Coverage ratio nằm trong khoảng 0 đến 1. Missing response là gauge của lần audit gần nhất; CSP report count là counter tích lũy.
+Coverage ratio ranges from 0 to 1. Missing responses is a gauge of the latest audit; CSP report count is a cumulative counter.
 
-### 6.2. Tránh cardinality bùng nổ
+### 6.2. Avoiding cardinality explosion
 
-Chỉ dùng label có tập giá trị hữu hạn và ổn định:
+Use only labels with bounded, stable value sets:
 
 - `application`
 - `environment`
@@ -328,38 +328,38 @@ Chỉ dùng label có tập giá trị hữu hạn và ổn định:
 - `effective_directive`
 - `disposition`
 
-Không dùng raw URL/path có ID, query string, user ID, session ID, IP, `blocked-uri` hoặc CSP sample làm label. Các giá trị này có thể tạo hàng triệu series, làm monitoring chậm và tăng chi phí.
+Do not use raw URLs/paths containing IDs, query strings, user IDs, session IDs, IPs, `blocked-uri`, or CSP samples as labels. These values can generate millions of series, slowing monitoring and increasing costs.
 
-Nếu cần điều tra một report cụ thể, lưu bản đã redact trong log/event store có retention và access control phù hợp; metric chỉ giữ nhóm tổng hợp.
+If a specific report needs investigation, store the redacted version in a log/event store with appropriate retention and access control; metrics should only hold aggregated groups.
 
-### 6.3. Alert theo tác động
+### 6.3. Impact-based alerting
 
-Ví dụ alert:
+Example alerts:
 
-| Alert | Điều kiện minh họa | Hành động |
+| Alert | Illustrative condition | Action |
 |---|---|---|
-| Required header missing | Coverage dưới 100% ở route class critical trong hai lần audit liên tiếp | Kiểm tra deploy, middleware và CDN |
-| Policy drift | Header value khác baseline đã phê duyệt | So sánh origin/edge và release |
-| Audit unavailable | Không có lần audit thành công trong khoảng thời gian quy định | Kiểm tra scanner, DNS, TLS và endpoint |
-| CSP violation spike | Report rate tăng mạnh so với baseline | Phân loại release, directive và nguồn resource |
-| HSTS regression | HTTPS host production mất HSTS hoặc max-age giảm dưới ngưỡng | Kiểm tra TLS termination và proxy config |
+| Required header missing | Coverage below 100% on critical route class in two consecutive audits | Check deployment, middleware, and CDN |
+| Policy drift | Header value differs from approved baseline | Compare origin/edge and release |
+| Audit unavailable | No successful audit within the configured time window | Check scanner, DNS, TLS, and endpoint |
+| CSP violation spike | Report rate spikes sharply compared to baseline | Triage release, directive, and resource source |
+| HSTS regression | Production HTTPS host loses HSTS or max-age drops below threshold | Check TLS termination and proxy config |
 
-Không alert mức critical cho mọi CSP report đơn lẻ. Dùng rate, severity, route class và xu hướng; nhóm report lặp lại để giảm noise.
+Do not fire critical alerts for every single CSP report. Use rate, severity, route class, and trend; group repeated reports to reduce noise.
 
-### 6.4. Đặt SLO thực tế
+### 6.4. Setting realistic SLOs
 
-Ví dụ SLO có thể là:
+Example SLOs might be:
 
-- 100% HTML route class critical đạt header coverage.
-- 99.9% eligible response đạt policy compliance trong cửa sổ 30 ngày.
-- Không có HSTS regression trên HTTPS host production.
-- Audit job có success rate trên 99% và dữ liệu không cũ quá 24 giờ.
+- 100% of critical HTML route classes achieve header coverage.
+- 99.9% of eligible responses achieve policy compliance over a 30-day window.
+- Zero HSTS regressions on production HTTPS hosts.
+- Audit job maintains >99% success rate and data staleness under 24 hours.
 
-Ngưỡng phải dựa trên rủi ro, kiến trúc và khả năng vận hành. Không dùng một SLO chung cho mọi header và mọi route.
+Thresholds must be based on risk, architecture, and operational capability. Do not apply a single generic SLO to all headers and routes.
 
-## 7. Kiến trúc thu thập metric
+## 7. Metric collection architecture
 
-Một pipeline thực tế thường có các thành phần:
+A practical pipeline typically includes these components:
 
 ```mermaid
 flowchart LR
@@ -376,45 +376,45 @@ flowchart LR
 
 ### 7.1. Synthetic probe
 
-Probe gọi các URL đại diện cho từng route class, đọc response headers cuối cùng và so sánh với baseline. Nên kiểm tra cả origin và public edge:
+The probe calls representative URLs for each route class, reads the final response headers, and compares them against the baseline. Check both origin and public edge:
 
-- Origin probe giúp xác định application server đã gửi gì.
-- Edge probe giúp phát hiện CDN/reverse proxy xóa, thêm hoặc ghi đè header.
-- Redirect probe cần ghi nhận từng hop hoặc ít nhất response cuối cùng và URL đích.
-- Probe phải có timeout, giới hạn response body và allowlist host để tránh trở thành SSRF proxy.
+- Origin probes help determine what the application server emitted.
+- Edge probes help detect whether a CDN/reverse proxy stripped, added, or overwrote headers.
+- Redirect probes should record each hop or at least the final response and target URL.
+- Probes must enforce timeouts, response body limits, and host allowlists to avoid becoming an SSRF proxy.
 
-Không để scanner nhận URL tùy ý từ request bên ngoài. Danh sách target phải là cấu hình tin cậy, có allowlist scheme/host/port và không cho truy cập metadata IP hoặc private network ngoài phạm vi kiểm thử.
+Do not allow the scanner to accept arbitrary URLs from external requests. Target lists must be trusted configuration with scheme/host/port allowlists and must disallow access to metadata IPs or private networks outside test scope.
 
 ### 7.2. Browser telemetry
 
-Synthetic probe không biết mọi resource mà người dùng thật tải hoặc CSP violation chỉ xuất hiện trong một số browser context. CSP reports bổ sung tín hiệu runtime nhưng có sampling, duplicate, browser support và khả năng spoofing.
+Synthetic probes do not know every resource real users load or CSP violations that occur only in certain browser contexts. CSP reports add runtime signals but are subject to sampling, duplicates, browser support, and spoofing.
 
-Kết hợp hai nguồn:
+Combine both sources:
 
-- Probe đo cấu hình server có thể lặp lại.
-- Browser report đo hành vi policy được quan sát trong client thực.
+- Probes measure repeatable server configuration.
+- Browser reports measure policy behavior observed in real clients.
 
-Không dùng browser report làm nguồn duy nhất để kết luận coverage. Người dùng có thể không truy cập route, report có thể bị chặn hoặc bị giả mạo.
+Do not rely on browser reports as the sole source to conclude coverage. Users might not visit a route, or reports may be blocked or spoofed.
 
-### 7.3. Kiểm tra response cuối cùng
+### 7.3. Checking the final response
 
-Header có thể thay đổi qua nhiều lớp:
+Headers can change across multiple layers:
 
 1. Application middleware.
 2. Web server/reverse proxy.
 3. CDN/edge worker.
-4. Redirect và error handler.
+4. Redirect and error handlers.
 5. Object storage/static hosting.
 
-Đo ở browser-facing response và đối chiếu với origin khi có drift. Chú ý header trùng lặp: browser có thể kết hợp hoặc xử lý khác nhau theo từng header; không giả định hai CSP header sẽ được hợp nhất như một policy đơn giản. Nhiều CSP policy cùng tồn tại thường được áp dụng đồng thời, tạo hiệu lực chặt hơn.
+Measure at the browser-facing response and diff against the origin when drift occurs. Watch out for duplicate headers: browsers may combine or handle them differently depending on the header; do not assume two CSP headers merge into a single simple policy. Multiple coexisting CSP policies are typically enforced simultaneously, yielding a stricter effective policy.
 
-## 8. Thực hành: security header metric với Node.js
+## 8. Hands-on: security header metrics with Node.js
 
-Lab tạo một server có nhiều route class và một audit endpoint. Audit job gọi các route trong inventory, kiểm tra header presence và giá trị theo baseline, sau đó xuất coverage/compliance và số lượng missing/invalid theo Prometheus text format.
+This lab creates a server with multiple route classes and an audit endpoint. The audit job calls routes in the inventory, checks header presence and values against the baseline, and then exports coverage/compliance and missing/invalid counts in Prometheus text format.
 
-Lab có một route document cố ý cấu hình yếu để thấy coverage và compliance khác nhau. Đây là lỗi mô phỏng để kiểm thử metric; không dùng cấu hình đó trong ứng dụng thật.
+The lab includes a document route intentionally configured weakly to illustrate the difference between coverage and compliance. This is a simulated flaw for metric testing; do not use that configuration in real applications.
 
-### 8.1. Tạo file `security-header-metric-lab.cjs`
+### 8.1. Create `security-header-metric-lab.cjs`
 
 ```js
 const http = require('node:http');
@@ -427,25 +427,25 @@ const ENVIRONMENT = 'local';
 
 const documentHtml = [
   '<!doctype html>',
-  '<html lang="vi"><head><meta charset="utf-8">',
+  '<html lang="en"><head><meta charset="utf-8">',
   '<meta name="viewport" content="width=device-width, initial-scale=1">',
   '<title>Security header metric lab</title></head><body>',
   '<h1>Security header metric lab</h1>',
-  '<p>Route này có header theo baseline.</p>',
-  '<a href="/csp-report-demo">Mở CSP Report-Only demo</a>',
+  '<p>This route has baseline-compliant headers.</p>',
+  '<a href="/csp-report-demo">Open CSP Report-Only demo</a>',
   '</body></html>',
 ].join('\n');
 
 const driftHtml = [
   '<!doctype html>',
-  '<html lang="vi"><head><meta charset="utf-8">',
+  '<html lang="en"><head><meta charset="utf-8">',
   '<title>Intentional header drift</title></head><body>',
   '<h1>Intentional weak policy for metric testing</h1>',
   '</body></html>',
 ].join('\n');
 
 const cspDemoHtml = [
-  '<!doctype html><html lang="vi"><meta charset="utf-8">',
+  '<!doctype html><html lang="en"><meta charset="utf-8">',
   '<title>CSP report-only demo</title><body>',
   '<h1>CSP Report-Only demo</h1>',
   '<p>Inline script runs, while the Report-Only policy should report it.</p>',
@@ -794,33 +794,33 @@ server.listen(PORT, HOST, () => {
 });
 ```
 
-### 8.2. Chạy lab và đọc metric
+### 8.2. Running the lab and reading metrics
 
 ```sh
 node security-header-metric-lab.cjs
 ```
 
-Mở các URL:
+Open the URLs:
 
-- `http://127.0.0.1:3000/document` — HTML theo baseline.
-- `http://127.0.0.1:3000/document-drift` — HTML cố ý có CSP yếu và thiếu Referrer-Policy/COOP.
-- `http://127.0.0.1:3000/api/private` — API riêng tư.
+- `http://127.0.0.1:3000/document` — baseline-compliant HTML.
+- `http://127.0.0.1:3000/document-drift` — HTML intentionally configured with weak CSP and missing Referrer-Policy/COOP.
+- `http://127.0.0.1:3000/api/private` — private API.
 - `http://127.0.0.1:3000/assets/app.js` — static JavaScript.
-- `http://127.0.0.1:3000/download/file` — response tải xuống.
-- `http://127.0.0.1:3000/metrics` — chạy audit và trả Prometheus metrics.
+- `http://127.0.0.1:3000/download/file` — download response.
+- `http://127.0.0.1:3000/metrics` — runs the audit and returns Prometheus metrics.
 
-Audit sẽ cho thấy:
+The audit will show:
 
-- `html-document` có CSP coverage 100% vì cả hai document đều có header.
-- CSP policy compliance thấp hơn vì `/document-drift` chứa nguồn quá rộng và `unsafe-*`.
-- Referrer-Policy coverage thấp hơn 100% vì route drift bị thiếu header.
-- API, asset và download được đánh giá theo rule riêng của từng route class.
+- `html-document` has 100% CSP coverage because both documents include the header.
+- CSP policy compliance is lower because `/document-drift` contains overly broad sources and `unsafe-*`.
+- Referrer-Policy coverage is below 100% because the drift route is missing the header.
+- APIs, assets, and downloads are evaluated according to each route class's dedicated rules.
 
-Lab chạy HTTP localhost nên không đánh giá HSTS. HSTS cần probe trên HTTPS host thật; không tính HSTS là missing cho route local HTTP.
+The lab runs on HTTP localhost, so HSTS is not evaluated. HSTS must be probed against real HTTPS hosts; do not count HSTS as missing for local HTTP routes.
 
-### 8.3. Gửi CSP report thử nghiệm
+### 8.3. Sending test CSP reports
 
-Có thể mở `http://127.0.0.1:3000/csp-report-demo` bằng browser để quan sát Report-Only policy. Hoặc gửi report tổng hợp giả lập:
+You can open `http://127.0.0.1:3000/csp-report-demo` in a browser to observe the Report-Only policy. Or send a synthetic mock report:
 
 ```sh
 curl -i -X POST http://127.0.0.1:3000/csp-report \
@@ -828,13 +828,13 @@ curl -i -X POST http://127.0.0.1:3000/csp-report \
   --data "{\"csp-report\":{\"effective-directive\":\"script-src\",\"disposition\":\"report\"}}"
 ```
 
-Sau đó tải lại `/metrics` và tìm `csp_violation_reports_total`. Lab chỉ giữ directive/disposition đã chuẩn hóa; nó không lưu raw URL, sample hoặc report body.
+Then reload `/metrics` and look for `csp_violation_reports_total`. The lab only retains normalized directive/disposition; it does not store raw URLs, samples, or report bodies.
 
-Collector trong lab chỉ nhận `application/csp-report`, `application/reports+json` hoặc `application/json`, giới hạn body 16 KiB và áp dụng fixed-window rate limit 60 report/phút/IP. Đây là cơ chế minh họa trong một process; production cần rate limit phân tán, retention, authentication/network controls phù hợp và giám sát collector riêng.
+The collector in the lab accepts only `application/csp-report`, `application/reports+json`, or `application/json`, enforces a 16 KiB body limit, and applies a fixed-window rate limit of 60 reports/minute/IP. This is an illustrative single-process mechanism; production requires distributed rate limiting, retention, appropriate authentication/network controls, and dedicated collector monitoring.
 
-Audit error được đếm riêng và không đưa vào denominator của policy compliance. Chỉ response nhận được và đánh giá thành công mới được tính là eligible; nếu probe lỗi, metric audit error tăng để dashboard không nhầm lỗi quan sát thành policy failure.
+Audit errors are counted separately and excluded from the policy compliance denominator. Only successfully fetched and evaluated responses count as eligible; if a probe fails, the audit error metric increases so dashboards do not mistake observability errors for policy failures.
 
-### 8.4. Kiểm tra bằng curl
+### 8.4. Checking with curl
 
 ```sh
 curl -sSI http://127.0.0.1:3000/document
@@ -842,74 +842,74 @@ curl -sSI http://127.0.0.1:3000/document-drift
 curl -sS http://127.0.0.1:3000/metrics
 ```
 
-Curl xác minh response headers và metric exposition, nhưng không thực thi CSP hoặc HSTS như browser. Để kiểm tra CSP report runtime, mở trang demo bằng browser và xem Network/Console.
+Curl verifies response headers and metric exposition, but it does not enforce CSP or HSTS like a browser. To test runtime CSP reports, open the demo page in a browser and inspect Network/Console.
 
-## 9. Diễn giải kết quả và khắc phục
+## 9. Interpreting results and remediation
 
-Khi metric xấu đi, điều tra theo thứ tự:
+When metrics degrade, investigate in order:
 
-1. Xác định route class và rule nào thất bại.
-2. Lấy response header cuối cùng từ browser-facing endpoint.
-3. So sánh với response origin để tìm lớp đã thay đổi header.
-4. Kiểm tra deployment, middleware, proxy, CDN và error handler.
-5. Xác định policy thay đổi có chủ ý hay là regression.
-6. Kiểm tra ảnh hưởng chức năng trước khi rollback hoặc siết policy.
-7. Cập nhật baseline sau khi thay đổi được review và phê duyệt.
+1. Identify which route class and rule failed.
+2. Fetch the final response headers from the browser-facing endpoint.
+3. Compare against the origin response to pinpoint the layer that altered the header.
+4. Check deployment, middleware, proxy, CDN, and error handlers.
+5. Determine whether the policy change was intentional or a regression.
+6. Assess functional impact before rolling back or tightening the policy.
+7. Update the baseline after the change is reviewed and approved.
 
-Không sửa policy bằng cách thêm wildcard hoặc `unsafe-inline` chỉ để loại CSP reports. Trước hết xác định resource nào cần được tin cậy; dùng nonce/hash, self-hosting hoặc allowlist hẹp khi phù hợp.
+Do not fix policies by adding wildcards or `unsafe-inline` just to eliminate CSP reports. First identify which resources need to be trusted; use nonces/hashes, self-hosting, or narrow allowlists as appropriate.
 
-## 10. Checklist vận hành security header metrics
+## 10. Security header metrics operational checklist
 
-- [ ] Có inventory ứng dụng, môi trường, route class và owner.
-- [ ] Baseline xác định header áp dụng theo loại response và transport.
-- [ ] Coverage và policy compliance được đo riêng.
-- [ ] Missing header được phân biệt với invalid value và audit error.
-- [ ] CSP được đánh giá theo directive/semantics, không chỉ presence.
-- [ ] Report-Only và enforce được phân biệt trong telemetry.
-- [ ] CSP collector có giới hạn body, rate limit, parse an toàn và redaction.
-- [ ] Metric labels dùng tập giá trị hữu hạn; không chứa raw URL hoặc user data.
-- [ ] HSTS chỉ được đánh giá trên HTTPS host phù hợp.
-- [ ] COOP/COEP/CORP chỉ được yêu cầu ở ứng dụng/route cần chúng.
-- [ ] Probe kiểm tra response cuối cùng qua CDN/proxy và đối chiếu origin.
-- [ ] Redirect, error response và static hosting có test riêng.
-- [ ] Audit error và last-success timestamp có dashboard/alert.
-- [ ] Alert dựa trên route critical, xu hướng và tác động.
-- [ ] Exception có owner, lý do và thời hạn.
-- [ ] Có quy trình rollback và review khi baseline thay đổi.
-- [ ] Browser telemetry được xem là tín hiệu, không phải bằng chứng xác thực.
+- [ ] Inventory exists for applications, environments, route classes, and owners.
+- [ ] Baseline defines applicable headers by response type and transport.
+- [ ] Coverage and policy compliance are measured separately.
+- [ ] Missing headers are distinguished from invalid values and audit errors.
+- [ ] CSP is evaluated by directive/semantics, not presence alone.
+- [ ] Report-Only and enforce are distinguished in telemetry.
+- [ ] CSP collector has body limits, rate limits, safe parsing, and redaction.
+- [ ] Metric labels use bounded value sets; no raw URLs or user data.
+- [ ] HSTS is evaluated only on eligible HTTPS hosts.
+- [ ] COOP/COEP/CORP are required only on apps/routes that need them.
+- [ ] Probes check the final response through CDN/proxy and diff against origin.
+- [ ] Redirects, error responses, and static hosting have dedicated tests.
+- [ ] Audit errors and last-success timestamps have dashboards/alerts.
+- [ ] Alerts are based on critical routes, trends, and impact.
+- [ ] Exceptions have an owner, justification, and expiration date.
+- [ ] Rollback and review procedures exist for baseline changes.
+- [ ] Browser telemetry is treated as a signal, not authenticated proof.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-check questions
 
-**1.** Header coverage đo điều gì?  
-**Trả lời:** Tỷ lệ response đủ điều kiện có header được yêu cầu trên tổng response đủ điều kiện trong route class tương ứng.
+**1.** What does header coverage measure?  
+**Answer:** The ratio of eligible responses containing the required header to total eligible responses within the corresponding route class.
 
-**2.** Vì sao coverage 100% chưa chứng minh policy an toàn?  
-**Trả lời:** Header có thể hiện diện nhưng giá trị quá rộng hoặc sai baseline; cần đo policy compliance riêng.
+**2.** Why doesn't 100% coverage prove a policy is secure?  
+**Answer:** A header may be present with an overly permissive value or fail the baseline; policy compliance must be measured separately.
 
-**3.** Vì sao không đưa API JSON vào mẫu số CSP document coverage?  
-**Trả lời:** CSP document baseline áp dụng cho HTML document; denominator phải chỉ chứa response mà rule thực sự áp dụng.
+**3.** Why shouldn't JSON APIs be included in the CSP document coverage denominator?  
+**Answer:** The CSP document baseline applies to HTML documents; the denominator must only contain responses to which the rule actually applies.
 
-**4.** Vì sao HSTS không nên được đánh giá từ HTTP localhost response?  
-**Trả lời:** Browser chỉ học HSTS từ HTTPS response; môi trường HTTP local không phải mẫu phù hợp cho HSTS coverage.
+**4.** Why shouldn't HSTS be evaluated from local HTTP responses?  
+**Answer:** Browsers only learn HSTS from HTTPS responses; local HTTP environments are not a valid sample for HSTS coverage.
 
-**5.** Content-Security-Policy-Report-Only khác enforce thế nào?  
-**Trả lời:** Report-Only ghi nhận vi phạm mà không chặn resource; enforce vừa ghi nhận vừa áp dụng policy.
+**5.** How does Content-Security-Policy-Report-Only differ from enforce?  
+**Answer:** Report-Only records violations without blocking resources; enforce both records and applies the policy.
 
-**6.** Vì sao CSP report không được xem là bằng chứng chắc chắn về tấn công?  
-**Trả lời:** Report có thể đến từ dependency hợp lệ, lỗi deploy, extension hoặc client giả mạo.
+**6.** Why aren't CSP reports treated as definitive proof of an attack?  
+**Answer:** Reports can originate from legitimate dependencies, deployment bugs, extensions, or spoofed clients.
 
-**7.** Vì sao không dùng blocked-uri làm metric label?  
-**Trả lời:** Giá trị không giới hạn, có thể chứa URL/query nhạy cảm và tạo cardinality rất cao.
+**7.** Why shouldn't blocked-uri be used as a metric label?  
+**Answer:** Its values are unbounded, may contain sensitive URLs/queries, and cause very high cardinality.
 
-**8.** Synthetic probe và browser CSP report bổ sung cho nhau thế nào?  
-**Trả lời:** Probe đo cấu hình server có thể lặp lại; browser report cung cấp tín hiệu runtime từ client thực.
+**8.** How do synthetic probes and browser CSP reports complement each other?  
+**Answer:** Probes measure repeatable server configuration; browser reports provide runtime signals from real clients.
 
-**9.** Khi header có ở origin nhưng mất ở browser-facing response, cần kiểm tra đâu?  
-**Trả lời:** Reverse proxy, CDN, edge worker, redirect, error handler và static hosting.
+**9.** When a header is present at the origin but missing in the browser-facing response, where should you check?  
+**Answer:** Reverse proxy, CDN, edge workers, redirects, error handlers, and static hosting.
 
-**10.** Vì sao không bật COEP hoặc HSTS preload chỉ để tăng điểm metric?  
-**Trả lời:** Chúng có tác động tương thích và vận hành rộng; chỉ triển khai khi kiến trúc và toàn bộ domain/resource đã sẵn sàng.
+**10.** Why shouldn't COEP or HSTS preload be enabled solely to raise metric scores?  
+**Answer:** They carry broad compatibility and operational impacts; deploy them only when the architecture and all domains/resources are ready.
 
-## Tổng kết
+## Summary
 
-Security header metrics cần đo coverage, policy quality, runtime behavior và configuration drift theo route class/transport. Header presence không đồng nghĩa policy an toàn; CSP cần được đánh giá theo directive, HSTS chỉ có ý nghĩa trên HTTPS và COOP/COEP/CORP chỉ nên yêu cầu ở nơi cần isolation. CSP reports bổ sung tín hiệu runtime nhưng phải được giới hạn, chuẩn hóa và redact. Synthetic probes kiểm tra response cuối cùng sau CDN/proxy, còn browser reports giúp quan sát vi phạm trong client. Dashboard và alert cần dùng label hữu hạn, denominator đúng, tách audit error khỏi missing header và gắn mỗi exception với owner. Metric giúp ưu tiên hành động và phát hiện regression; nó không thay thế review policy hoặc kiểm thử bảo mật ứng dụng.
+Security header metrics must measure coverage, policy quality, runtime behavior, and configuration drift by route class and transport. Header presence does not equate to a secure policy; CSP must be evaluated by directives, HSTS is only meaningful over HTTPS, and COOP/COEP/CORP should only be required where isolation is needed. CSP reports add runtime signals but must be bounded, normalized, and redacted. Synthetic probes verify the final response behind CDN/proxies, while browser reports help observe violations in clients. Dashboards and alerts need bounded labels, accurate denominators, separation of audit errors from missing headers, and an owner for every exception. Metrics help prioritize action and detect regressions; they do not replace policy reviews or application security testing.

@@ -1,59 +1,59 @@
-# Tích hợp optimistic locking và xử lý xung đột cập nhật
+# Integrating Optimistic Locking and Handling Update Conflicts
 
-Trong ứng dụng có nhiều người dùng hoặc nhiều service cùng sửa một document, hai request có thể đọc cùng một trạng thái rồi lần lượt ghi lại dữ liệu. Nếu lần ghi sau dùng bản dữ liệu cũ, thay đổi vừa được lưu bởi request trước có thể bị ghi đè. Đây là lỗi lost update.
+In applications where multiple users or services edit the same document concurrently, two requests may read the same state and then sequentially write data back. If the later write uses stale data, the change just saved by the earlier request can be overwritten. This is the lost update problem.
 
-Spring Data Elasticsearch hỗ trợ optimistic locking để phát hiện tình huống này. Ứng dụng đọc document cùng metadata phiên bản, thực hiện thay đổi rồi gửi lại điều kiện phiên bản khi ghi. Elasticsearch chỉ chấp nhận cập nhật nếu document vẫn ở đúng trạng thái mà ứng dụng đã đọc. Nếu một request khác đã thay đổi document, thao tác bị từ chối và Spring Data có thể báo OptimisticLockingFailureException.
+Spring Data Elasticsearch supports optimistic locking to detect this situation. The application reads a document along with its version metadata, applies changes, and sends the version condition back when writing. Elasticsearch accepts the update only if the document is still in the exact state the application read. If another request has already modified the document, the operation is rejected and Spring Data can throw `OptimisticLockingFailureException`.
 
-Bài học này trình bày hai loại metadata thường gặp trong Spring Data Elasticsearch: thuộc tính **@Version** ánh xạ Elasticsearch internal version và **SeqNoPrimaryTerm** mang cặp **_seq_no**/**_primary_term** dùng cho optimistic concurrency control của Elasticsearch. Hai loại metadata có ý nghĩa khác nhau; cần chọn cách phù hợp với luồng ghi và giữ nguyên token từ lúc đọc đến lúc lưu.
+This lesson covers two common metadata types in Spring Data Elasticsearch: the **@Version** property mapping Elasticsearch's internal version and **SeqNoPrimaryTerm** carrying the **_seq_no**/**_primary_term** pair used for Elasticsearch's optimistic concurrency control. These two metadata types have different meanings; choose the approach fitting your write flow and preserve the token from read time to save time.
 
-## 1. Lost update xảy ra như thế nào?
+## 1. How does a lost update happen?
 
-Giả sử document sản phẩm có số lượng tồn kho là 10. Hai nhân viên cùng mở màn hình chỉnh sửa:
+Suppose a product document has an inventory count of 10. Two staff members open the edit screen at the same time:
 
-1. Nhân viên A đọc số lượng 10.
-2. Nhân viên B cũng đọc số lượng 10.
-3. A bán 2 sản phẩm và ghi số lượng 8.
-4. B bán 3 sản phẩm và ghi số lượng 7 dựa trên bản đọc cũ.
+1. Staff A reads quantity 10.
+2. Staff B also reads quantity 10.
+3. A sells 2 items and writes quantity 8.
+4. B sells 3 items and writes quantity 7 based on the stale read.
 
-Kết quả cuối cùng là 7. Hệ thống đã mất thao tác giảm 2 sản phẩm của A; giá trị đúng theo hai giao dịch phải là 5.
+The final result is 7. The system lost A's decrement of 2 items; the correct value after both transactions should be 5.
 
-Nếu ứng dụng chỉ gọi save() với document đầy đủ mà không gửi điều kiện phiên bản, Elasticsearch không thể biết rằng B đang ghi từ một bản đọc cũ. Optimistic locking bổ sung điều kiện để thao tác của B bị từ chối sau khi A đã cập nhật.
+If the application simply calls `save()` with the full document without sending a version condition, Elasticsearch cannot know that B is writing from a stale read. Optimistic locking adds a condition so B's operation is rejected after A has updated.
 
-## 2. Optimistic locking khác pessimistic locking
+## 2. Optimistic locking vs pessimistic locking
 
-Optimistic locking giả định xung đột không xảy ra thường xuyên. Nhiều request có thể đọc cùng document mà không cần khóa trước. Khi ghi, mỗi request kiểm tra xem document có còn ở phiên bản đã đọc hay không.
+Optimistic locking assumes conflicts happen infrequently. Multiple requests can read the same document without acquiring a prior lock. When writing, each request checks whether the document is still at the version that was read.
 
-Pessimistic locking giữ khóa trước khi đọc hoặc sửa để ngăn request khác đồng thời thay đổi dữ liệu. Elasticsearch không cung cấp transaction lock kiểu cơ sở dữ liệu quan hệ cho một luồng đọc-sửa-ghi tùy ý. Với document Elasticsearch, optimistic concurrency control thường là cách phù hợp hơn.
+Pessimistic locking holds a lock before reading or modifying to prevent other requests from changing the data concurrently. Elasticsearch does not provide relational-database-style transaction locks for arbitrary read-modify-write flows. For Elasticsearch documents, optimistic concurrency control is usually the more suitable approach.
 
-| Tiêu chí | Optimistic locking | Pessimistic locking |
+| Criterion | Optimistic locking | Pessimistic locking |
 |---|---|---|
-| Thời điểm kiểm tra | Khi ghi | Trước hoặc trong lúc sửa |
-| Khóa tài nguyên | Không giữ khóa ứng dụng trong thời gian đọc-sửa | Cần cơ chế khóa hoặc điều phối riêng |
-| Khi có xung đột | Một thao tác bị từ chối; ứng dụng xử lý lại | Request khác phải chờ hoặc không lấy được khóa |
-| Phù hợp | Đọc nhiều, ghi ít, thời gian xử lý ngắn | Tranh chấp cao và có hệ thống khóa phù hợp |
-| Hạn chế | Cần xử lý conflict ở ứng dụng | Tăng điều phối, nguy cơ nghẽn hoặc deadlock ở tầng khóa |
+| Check timing | At write time | Before or during modification |
+| Resource locking | Holds no application lock during read-modify | Requires a separate locking or coordination mechanism |
+| On conflict | One operation is rejected; the application handles recovery | Other requests must wait or fail to acquire the lock |
+| Best suited for | High reads, low writes, short processing time | High contention with a suitable locking system |
+| Limitations | Application must handle conflicts | Increases coordination, risk of contention or deadlocks at the lock layer |
 
-Optimistic locking chỉ bảo vệ một document trong một thao tác có điều kiện. Nó không tạo transaction nhiều document và không bảo đảm các cập nhật trên nhiều index cùng thành công hoặc cùng rollback.
+Optimistic locking only protects a single document within a single conditional operation. It does not create multi-document transactions and does not guarantee updates across multiple indices succeed or roll back together.
 
-## 3. Metadata phiên bản của Elasticsearch
+## 3. Elasticsearch version metadata
 
-Elasticsearch trả về một số metadata sau khi đọc hoặc ghi document:
+Elasticsearch returns several pieces of metadata after reading or writing a document:
 
-| Metadata | Ý nghĩa |
+| Metadata | Meaning |
 |---|---|
-| **_version** | Bộ đếm version nội bộ của document |
-| **_seq_no** | Sequence number của thao tác gần nhất trên document |
-| **_primary_term** | Primary term của shard primary thực hiện thao tác |
+| **_version** | Internal version counter of the document |
+| **_seq_no** | Sequence number of the most recent operation on the document |
+| **_primary_term** | Primary term of the primary shard that executed the operation |
 
-_version và cặp _seq_no/_primary_term không phải cùng một giá trị và không thể thay thế cho nhau.
+`_version` and the `_seq_no`/`_primary_term` pair are not the same value and cannot substitute for each other.
 
-Elasticsearch gán sequence number cho mỗi thao tác trên primary shard. Sequence number tăng theo thứ tự thao tác; primary term phân biệt các thế hệ primary shard. Cặp sequence number và primary term xác định chính xác lần thay đổi mà ứng dụng đã đọc.
+Elasticsearch assigns a sequence number to each operation on the primary shard. Sequence numbers increase in operation order; primary terms distinguish generations of the primary shard. The sequence number and primary term pair uniquely identifies the exact change the application read.
 
-Để chỉ cập nhật khi document chưa bị thay đổi kể từ lúc đọc, request gửi **if_seq_no** và **if_primary_term**. Nếu một trong hai giá trị không khớp, Elasticsearch trả HTTP 409 với lỗi version conflict.
+To update only when the document has not changed since it was read, the request sends **if_seq_no** and **if_primary_term**. If either value does not match, Elasticsearch returns HTTP 409 with a version conflict error.
 
-Optimistic concurrency control yêu cầu index còn duy trì sequence number. Nếu index được tạo với cấu hình tắt sequence number, Elasticsearch không thể áp dụng điều kiện if_seq_no/if_primary_term cho index đó. Đây không phải cấu hình mặc định; hãy kiểm tra index settings trước khi thiết kế luồng ghi có điều kiện.
+Optimistic concurrency control requires the index to maintain sequence numbers. If an index is created with sequence numbers disabled, Elasticsearch cannot enforce `if_seq_no`/`if_primary_term` conditions on that index. This is not the default configuration; verify index settings before designing conditional write flows.
 
-Ví dụ response khi đọc document:
+Example response when reading a document:
 
 ~~~http
 GET products/_doc/P-100
@@ -74,15 +74,15 @@ GET products/_doc/P-100
 }
 ~~~
 
-Trong ví dụ, ứng dụng cần giữ cặp 27 và 3 nếu muốn cập nhật theo đúng trạng thái vừa đọc. Không lấy _version bằng 4 rồi truyền nhầm vào if_seq_no.
+In this example, the application needs to keep the pair `27` and `3` if it wants to update against the exact state just read. Do not take `_version` equal to `4` and mistakenly pass it into `if_seq_no`.
 
-## 4. Cách 1: dùng thuộc tính @Version
+## 4. Approach 1: using the @Version property
 
-Spring Data Elasticsearch nhận diện thuộc tính được đánh dấu bằng **org.springframework.data.annotation.Version**. Thuộc tính này ánh xạ metadata **_version** của Elasticsearch; nó không phải một field nghiệp vụ thông thường trong _source.
+Spring Data Elasticsearch recognizes a property annotated with **org.springframework.data.annotation.Version**. This property maps Elasticsearch's **_version** metadata; it is not a regular business field in `_source`.
 
-Với Spring Data Elasticsearch hiện hành, dùng kiểu **Long** cho thuộc tính version. Mapping converter xử lý metadata version của Elasticsearch dưới dạng long. Không tự tăng giá trị version trước khi gọi save() và không để người dùng sửa thuộc tính này như một trường nghiệp vụ.
+With current Spring Data Elasticsearch, use type **Long** for the version property. The mapping converter handles Elasticsearch version metadata as a `long`. Do not manually increment the version value before calling `save()`, and do not let users edit this property as a business field.
 
-Ví dụ entity:
+Example entity:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -141,13 +141,13 @@ public class Product {
 }
 ~~~
 
-Spring Data đọc metadata version từ Elasticsearch và điền vào thuộc tính entity. Khi lưu một entity đã có version, Spring Data gửi điều kiện version phù hợp. Elasticsearch chỉ chấp nhận thao tác nếu version vẫn khớp; nếu document đã được cập nhật ở nơi khác, thao tác sẽ thất bại.
+Spring Data reads version metadata from Elasticsearch and populates the entity property. When saving an entity that already has a version, Spring Data sends the appropriate version condition. Elasticsearch accepts the operation only if the version still matches; if the document was updated elsewhere, the operation fails.
 
-@Version còn tham gia vào cơ chế xác định entity mới. Một version property chưa được khởi tạo có thể được dùng để nhận diện entity mới thay vì chỉ dựa vào ID. Vì vậy, nên để Spring Data quản lý thuộc tính này và kiểm tra trạng thái sau khi insert/save.
+`@Version` also participates in new-entity detection. An uninitialized version property can be used to detect a new entity rather than relying solely on the ID. Therefore, let Spring Data manage this property and inspect its state after insert/save.
 
-## 5. Minh họa xung đột với @Version
+## 5. Demonstrating conflicts with @Version
 
-Giả sử hai luồng cùng đọc một sản phẩm:
+Suppose two flows read the same product concurrently:
 
 ~~~java
 Product firstRead = repository.findById("P-100").orElseThrow();
@@ -160,21 +160,21 @@ secondRead.setStock(7);
 repository.save(secondRead); // OptimisticLockingFailureException
 ~~~
 
-Luồng đầu tiên lưu thành công và Elasticsearch tăng metadata version. Luồng thứ hai vẫn giữ version cũ, vì vậy thao tác ghi bị từ chối. Spring Data chuyển lỗi xung đột thành OptimisticLockingFailureException.
+The first flow saves successfully and Elasticsearch increments the version metadata. The second flow still holds the old version, so its write is rejected. Spring Data translates the conflict error into `OptimisticLockingFailureException`.
 
-Điểm quan trọng là hai bản entity được đọc ở hai thời điểm khác nhau nhưng có cùng version ban đầu. Nếu lần ghi đầu đã thay đổi document, bản entity thứ hai trở thành stale. Spring Data không tự hợp nhất hai thay đổi nghiệp vụ.
+The key point is that two entity instances were read before either wrote, sharing the same initial version. Once the first write modifies the document, the second entity becomes stale. Spring Data does not automatically merge two business changes.
 
-## 6. Cách 2: dùng SeqNoPrimaryTerm
+## 6. Approach 2: using SeqNoPrimaryTerm
 
-Elasticsearch cung cấp optimistic concurrency control dựa trên **_seq_no** và **_primary_term**. Spring Data Elasticsearch biểu diễn cặp này bằng kiểu:
+Elasticsearch provides optimistic concurrency control based on **_seq_no** and **_primary_term**. Spring Data Elasticsearch represents this pair with:
 
 **org.springframework.data.elasticsearch.core.query.SeqNoPrimaryTerm**
 
-Khi entity có thuộc tính kiểu SeqNoPrimaryTerm, Spring Data tự điền giá trị này khi đọc document bằng các thao tác như get hoặc search. Khi thuộc tính có giá trị hợp lệ và entity được index lại, cặp metadata sẽ được gửi đến Elasticsearch làm điều kiện ghi.
+When an entity has a property of type `SeqNoPrimaryTerm`, Spring Data automatically populates this value when reading documents via operations like `get` or `search`. When the property holds a valid value and the entity is re-indexed, the metadata pair is sent to Elasticsearch as a write condition.
 
-Thuộc tính này được Spring Data xem như transient một cách ngầm định; nó không được ghi vào mapping hoặc _source. Không cần thêm @Field để tạo field trong index.
+This property is implicitly treated as transient by Spring Data; it is not written to the mapping or `_source`. There is no need to add `@Field` to create a field in the index.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -226,7 +226,7 @@ public class Product {
 }
 ~~~
 
-Đọc, sửa và lưu bằng ElasticsearchOperations:
+Reading, modifying, and saving with `ElasticsearchOperations`:
 
 ~~~java
 import org.springframework.data.elasticsearch.core.ElasticsearchOperations;
@@ -254,32 +254,32 @@ public class ProductService {
 }
 ~~~
 
-Khi operations.get() đọc document, Spring Data điền SeqNoPrimaryTerm vào entity. operations.save() sử dụng token đó cho thao tác index. Nếu document đã thay đổi kể từ lúc đọc, thao tác sẽ thất bại với OptimisticLockingFailureException.
+When `operations.get()` reads the document, Spring Data populates `SeqNoPrimaryTerm` on the entity. `operations.save()` uses that token for the index operation. If the document has changed since it was read, the operation fails with `OptimisticLockingFailureException`.
 
-Không tạo một entity mới chỉ từ ID và các field nghiệp vụ rồi mong Spring Data tự biết token của bản document cũ. Entity mới như vậy không mang cặp sequence number/primary term. Hãy giữ entity được đọc từ Elasticsearch hoặc chuyển token cùng entity qua toàn bộ luồng xử lý.
+Do not construct a new entity solely from the ID and business fields and expect Spring Data to know the old document's token. Such a new entity does not carry the sequence number/primary term pair. Keep the entity read from Elasticsearch or pass the token alongside the entity through the entire processing flow.
 
-## 7. So sánh @Version và SeqNoPrimaryTerm
+## 7. Comparing @Version and SeqNoPrimaryTerm
 
-| Tiêu chí | @Version | SeqNoPrimaryTerm |
+| Criterion | `@Version` | `SeqNoPrimaryTerm` |
 |---|---|---|
-| Metadata Elasticsearch | _version | _seq_no và _primary_term |
-| Kiểu thuộc tính | Long | SeqNoPrimaryTerm |
-| Vai trò | Version nội bộ của document | Token xác định lần thay đổi gần nhất |
-| Cách Spring Data đọc | Từ metadata version trong response | Từ sequence number và primary term trong response |
-| Ghi có điều kiện | Theo version property | Theo cặp sequence number/primary term |
-| Dữ liệu trong _source | Không phải field nghiệp vụ trong source | Không; thuộc tính được xem là transient |
-| Lỗi xung đột | OptimisticLockingFailureException | OptimisticLockingFailureException |
+| Elasticsearch metadata | `_version` | `_seq_no` and `_primary_term` |
+| Property type | `Long` | `SeqNoPrimaryTerm` |
+| Role | Document internal version | Token identifying the latest change |
+| How Spring Data reads it | From version metadata in response | From sequence number and primary term in response |
+| Conditional write | By version property | By sequence number/primary term pair |
+| Data in `_source` | Not a business field in source | No; property is treated as transient |
+| Conflict exception | `OptimisticLockingFailureException` | `OptimisticLockingFailureException` |
 
-Nếu mục tiêu là áp dụng trực tiếp optimistic concurrency control theo cơ chế hiện hành của Elasticsearch, SeqNoPrimaryTerm là cách biểu diễn rõ ràng cặp token mà Elasticsearch yêu cầu. @Version vẫn hữu ích khi ứng dụng và mô hình Spring Data đang dùng version metadata nội bộ.
+If the goal is directly applying optimistic concurrency control using Elasticsearch's modern mechanism, `SeqNoPrimaryTerm` explicitly represents the token pair Elasticsearch requires. `@Version` remains useful when applications and Spring Data models already use internal version metadata.
 
-Chọn một token làm cơ chế kiểm soát chính cho một luồng ghi. Không tự gán, tăng hoặc đồng bộ thủ công hai loại token. Nếu hệ thống có nhiều ứng dụng cùng ghi một index, cần thống nhất cơ chế giữa tất cả writer; một writer bỏ qua điều kiện phiên bản vẫn có thể ghi đè dữ liệu.
+Choose one token as the primary control mechanism for a write flow. Do not manually assign, increment, or synchronize both token types. If multiple applications write to the same index, standardize the mechanism across all writers; a single writer bypassing version conditions can still overwrite data.
 
-## 8. Dùng Repository và ElasticsearchOperations
+## 8. Using Repositories and ElasticsearchOperations
 
-Spring Data Elasticsearch cung cấp hai cách thao tác phổ biến:
+Spring Data Elasticsearch offers two common ways to operate:
 
-- Repository phù hợp với CRUD và truy vấn theo domain abstraction.
-- ElasticsearchOperations phù hợp khi cần kiểm soát rõ index, query, metadata hoặc API nâng cao.
+- Repositories fit CRUD and domain-abstraction queries.
+- `ElasticsearchOperations` fits when explicit control over indices, queries, metadata, or advanced APIs is needed.
 
 Repository:
 
@@ -291,7 +291,7 @@ public interface ProductRepository
 }
 ~~~
 
-Service dùng repository:
+Service using the repository:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -315,18 +315,18 @@ public class ProductCommandService {
 }
 ~~~
 
-Nếu entity có thuộc tính version/token được Spring Data hỗ trợ và entity được đọc đầy đủ từ Elasticsearch, thao tác save có thể mang điều kiện optimistic locking. Tránh chuyển entity thành DTO rồi tạo lại entity mà quên token.
+If an entity has a version/token property supported by Spring Data and was fully read from Elasticsearch, `save` can carry optimistic locking conditions. Avoid converting an entity to a DTO and reconstructing a new entity while dropping the token.
 
-Với repository tùy biến, hãy kiểm tra implementation của phương thức cập nhật. Một method dùng custom query, bulk update hoặc update-by-query không tự động có cùng semantics với việc đọc entity rồi gọi save().
+With customized repositories, inspect the update method implementation. A method using custom queries, bulk updates, or update-by-query does not automatically share the same semantics as reading an entity and calling `save()`.
 
-## 9. Xung đột được phát hiện ở thời điểm ghi
+## 9. Conflicts are detected at write time
 
-Giả sử document được đọc với:
+Suppose a document is read with:
 
-- _seq_no = 27
-- _primary_term = 3
+- `_seq_no` = 27
+- `_primary_term` = 3
 
-Hai service A và B cùng đọc cặp token này. A lưu thành công; document chuyển sang sequence number 28. Khi B gửi token 27/3, Elasticsearch từ chối vì trạng thái hiện tại không còn khớp.
+Both service A and service B read this token pair. A saves successfully; the document advances to sequence number 28. When B submits token 27/3, Elasticsearch rejects it because the current state no longer matches.
 
 ~~~mermaid
 sequenceDiagram
@@ -339,22 +339,22 @@ sequenceDiagram
     ES-->>A: 200 OK, seq_no=28
     B->>ES: PUT if_seq_no=27, if_primary_term=3
     ES-->>B: 409 Version conflict
-    B->>ES: GET document mới nhất
-    ES-->>B: Dữ liệu và token mới
-    B->>B: Áp dụng lại ý định nghiệp vụ
-    B->>ES: PUT với token mới
-    ES-->>B: 200 OK nếu không có xung đột mới
+    B->>ES: GET latest document
+    ES-->>B: Latest data and token
+    B->>B: Re-apply business intent
+    B->>ES: PUT with new token
+    ES-->>B: 200 OK if no new conflict
 ~~~
 
-Xung đột không có nghĩa Elasticsearch bị lỗi hoặc mất kết nối. Đây là kết quả bảo vệ dữ liệu có chủ đích: hệ thống ngăn bản ghi dựa trên trạng thái cũ ghi đè trạng thái mới.
+A conflict does not mean Elasticsearch is broken or disconnected. It is an intentional data-protection outcome: the system prevents a write based on stale state from overwriting newer state.
 
-## 10. Bắt và xử lý OptimisticLockingFailureException
+## 10. Catching and handling OptimisticLockingFailureException
 
-Spring Data sử dụng exception thuộc Spring DAO abstraction:
+Spring Data uses the exception from Spring's DAO abstraction:
 
 **org.springframework.dao.OptimisticLockingFailureException**
 
-Service có thể bắt lỗi này để chuyển thành kết quả phù hợp với nghiệp vụ:
+Services can catch this error and translate it into an appropriate business outcome:
 
 ~~~java
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -379,21 +379,21 @@ public Product updateName(String id, String name) {
 }
 ~~~
 
-Với HTTP API, status 409 Conflict thường phù hợp để báo client rằng dữ liệu đã thay đổi. Response có thể yêu cầu client tải lại bản mới và xác nhận lại thao tác.
+For HTTP APIs, status `409 Conflict` is typically appropriate to inform clients that data has changed. The response can ask the client to reload the latest version and reconfirm the action.
 
-Không chuyển mọi exception thành 409. Chỉ ánh xạ lỗi optimistic locking; lỗi mapping, authorization, timeout, unavailable cluster và lỗi validation cần được xử lý theo nguyên nhân riêng.
+Do not turn every exception into `409`. Map only optimistic locking failures; mapping errors, authorization errors, timeouts, unavailable clusters, and validation errors must be handled according to their own root causes.
 
-## 11. Retry đúng cách: đọc lại rồi áp dụng lại ý định
+## 11. Retrying properly: re-read and re-apply intent
 
-Retry an toàn phải thực hiện lại toàn bộ chu trình:
+Safe retries must re-run the entire cycle:
 
-1. Đọc document mới nhất.
-2. Kiểm tra điều kiện nghiệp vụ trên trạng thái mới.
-3. Áp dụng lại ý định của người dùng hoặc event.
-4. Lưu bằng token mới.
-5. Nếu tiếp tục xung đột, dừng sau số lần thử giới hạn.
+1. Read the latest document.
+2. Re-check business invariants against the new state.
+3. Re-apply the user's or event's intent.
+4. Save using the new token.
+5. If conflicts persist, stop after a bounded number of attempts.
 
-Ví dụ, người dùng yêu cầu tăng số lượng tồn kho thêm 3. Sau conflict, ứng dụng phải đọc stock mới rồi cộng thêm 3. Không được giữ giá trị stock cũ đã tính từ lần đọc đầu.
+For example, a user requests increasing stock by 3. After a conflict, the application must read the new stock and add 3. Never retain the stale stock value computed during the first read.
 
 ~~~java
 public Product increaseStock(String id, int delta) {
@@ -423,26 +423,26 @@ public Product increaseStock(String id, int delta) {
 }
 ~~~
 
-Đây là ví dụ minh họa retry đồng bộ đơn giản. Trong production, cân nhắc thêm backoff có jitter, timeout tổng, metrics và giới hạn retry theo loại command. Không retry vô hạn khi một document đang có tranh chấp cao.
+This illustrates a simple synchronous retry loop. In production, consider adding jittered backoff, overall timeouts, metrics, and per-command retry limits. Do not retry infinitely when a document experiences high contention.
 
-## 12. Khi nào không được retry tự động?
+## 12. When must you NOT retry automatically?
 
-Không phải mọi conflict đều có thể tự động hợp nhất.
+Not every conflict can be merged automatically.
 
-| Tình huống | Cách xử lý phù hợp |
+| Situation | Appropriate handling |
 |---|---|
-| Tăng/giảm counter theo delta | Có thể đọc lại và áp dụng delta nếu nghiệp vụ cho phép |
-| Thay đổi một field độc lập | Có thể merge field nếu không vi phạm invariant |
-| Hai người sửa cùng tên hoặc địa chỉ | Báo conflict để người dùng chọn dữ liệu |
-| Đặt hàng làm thay đổi tồn kho và trạng thái thanh toán | Kiểm tra lại toàn bộ invariant trước khi retry |
-| Ghi đè toàn bộ document từ form cũ | Không retry nguyên document; cần tải bản mới và merge |
-| Event đến sai thứ tự | Kiểm tra event sequence/version và từ chối event cũ |
+| Incrementing/decrementing a counter by delta | Can re-read and re-apply delta if business rules allow |
+| Modifying an independent field | Can merge fields if no invariants are violated |
+| Two users editing the same name or address | Report conflict so the user chooses which data to keep |
+| Placing an order altering stock and payment status | Re-check all invariants before retrying |
+| Overwriting the entire document from a stale form | Do not retry the whole document; reload the latest version and merge |
+| Out-of-order event arrival | Check event sequence/version and reject stale events |
 
-Ví dụ: nếu một request đổi trạng thái đơn hàng từ PENDING sang CANCELLED, trong khi request khác đã đổi thành PAID, không nên tự động đọc trạng thái mới rồi vẫn áp dụng CANCELLED. Phải chạy lại quy tắc chuyển trạng thái để xác định thao tác có còn hợp lệ hay không.
+For example, if one request transitions an order from `PENDING` to `CANCELLED` while another request has already moved it to `PAID`, do not automatically re-read the new state and still apply `CANCELLED`. Re-run state transition rules to determine whether the operation remains valid.
 
-## 13. Dùng REST API với if_seq_no và if_primary_term
+## 13. Using the REST API with if_seq_no and if_primary_term
 
-Elasticsearch Index API nhận hai tham số để ghi có điều kiện:
+The Elasticsearch Index API accepts two parameters for conditional writes:
 
 ~~~http
 PUT products/_doc/P-100?if_seq_no=27&if_primary_term=3
@@ -454,9 +454,9 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu document vẫn ở đúng cặp 27/3, thao tác thành công và response trả token mới. Nếu document đã thay đổi, Elasticsearch trả lỗi 409.
+If the document is still at the exact pair 27/3, the operation succeeds and the response returns the new token. If the document has changed, Elasticsearch returns 409.
 
-Response thành công có dạng:
+A successful response looks like:
 
 ~~~json
 {
@@ -469,7 +469,7 @@ Response thành công có dạng:
 }
 ~~~
 
-Nếu dùng Search API để đọc nhiều document và cần token cho từng hit, đặt **seq_no_primary_term=true** trong search request. Với Spring Data entity có thuộc tính SeqNoPrimaryTerm, framework hỗ trợ đọc metadata này và điền vào entity.
+When using the Search API to read multiple documents and needing tokens for each hit, set **seq_no_primary_term=true** in the search request. For Spring Data entities with a `SeqNoPrimaryTerm` property, the framework supports reading this metadata and populating the entity.
 
 ~~~http
 POST products/_search
@@ -485,9 +485,9 @@ Content-Type: application/json
 }
 ~~~
 
-## 14. Tích hợp token tường minh với IndexQuery
+## 14. Passing tokens explicitly with IndexQuery
 
-Trong một số luồng xử lý, ứng dụng đã có object và token tách biệt. Spring Data Elasticsearch cung cấp **IndexQueryBuilder.withSeqNoPrimaryTerm(...)** để gắn cặp metadata vào thao tác index.
+In some processing flows, the application holds the object and token separately. Spring Data Elasticsearch provides **IndexQueryBuilder.withSeqNoPrimaryTerm(...)** to attach the metadata pair to an index operation.
 
 ~~~java
 import org.springframework.data.elasticsearch.core.ElasticsearchOperations;
@@ -514,15 +514,15 @@ public void saveWithToken(
 }
 ~~~
 
-Token phải là cặp lấy từ chính document và chính lần đọc mà dữ liệu cập nhật dựa vào. Không tự tạo SeqNoPrimaryTerm từ giá trị đoán, từ _version, hoặc từ một document khác.
+The token must be the pair obtained from that exact document and that exact read on which the update is based. Never construct a `SeqNoPrimaryTerm` from guessed values, from `_version`, or from another document.
 
-IndexQueryBuilder cũng có withVersion(Long) cho metadata version. Dùng đúng API tương ứng với cơ chế đã chọn; không truyền _version vào withSeqNoPrimaryTerm.
+`IndexQueryBuilder` also provides `withVersion(Long)` for version metadata. Use the API matching the chosen mechanism; never pass `_version` into `withSeqNoPrimaryTerm`.
 
-## 15. Conditional update và script update
+## 15. Conditional updates and script updates
 
-Index toàn bộ document phù hợp khi ứng dụng đã đọc entity, thay đổi nhiều field và lưu lại. Nếu chỉ cần một phép biến đổi nguyên tử trên document, Elasticsearch Update API có thể giảm vòng đọc-ghi từ client.
+Indexing the entire document fits when the application read the entity, modified multiple fields, and saved it back. If only an atomic transformation on a document is needed, the Elasticsearch Update API can reduce client read-write round-trips.
 
-Ví dụ tăng counter bằng script:
+Example incrementing a counter via script:
 
 ~~~http
 POST products/_update/P-100
@@ -538,7 +538,7 @@ Content-Type: application/json
 }
 ~~~
 
-Script chạy trên document hiện tại ở Elasticsearch, vì vậy tránh được việc client đọc stock cũ rồi gửi lại toàn bộ document. Tuy nhiên, thao tác này không tự làm cho mọi business rule trở nên đúng. Cần kiểm tra điều kiện trước khi cập nhật:
+The script runs against the current document inside Elasticsearch, avoiding reading stale stock and resending the entire document. However, this does not automatically make every business rule valid. Check conditions before updating:
 
 ~~~http
 POST products/_update/P-100
@@ -554,39 +554,39 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu cần bảo vệ thao tác dựa trên snapshot mà client đã đọc, gửi thêm if_seq_no và if_primary_term trong Update API. Nếu không cần so khớp snapshot mà chỉ cần một phép biến đổi nguyên tử trên trạng thái hiện tại, script có thể phù hợp hơn.
+If the operation must be guarded against a snapshot read by the client, also pass `if_seq_no` and `if_primary_term` in the Update API. If snapshot matching is unnecessary and only an atomic transformation on current state is needed, scripts may fit better.
 
-## 16. retry_on_conflict khác optimistic locking bằng token
+## 16. retry_on_conflict vs token-based optimistic locking
 
-Update API hỗ trợ tham số **retry_on_conflict** cho một số tình huống xung đột khi Elasticsearch thực hiện update. Khi có conflict nội bộ, Elasticsearch có thể đọc lại document và chạy lại update script theo số lần cấu hình.
+The Update API supports the **retry_on_conflict** parameter for certain conflict scenarios while Elasticsearch executes an update. Upon an internal conflict, Elasticsearch can re-read the document and re-run the update script up to the configured retry count.
 
-Điều này khác với việc gửi một document đầy đủ dựa trên snapshot cũ:
+This differs from sending a full document based on an old snapshot:
 
-| Cơ chế | Điều kiện |
+| Mechanism | Condition |
 |---|---|
-| if_seq_no + if_primary_term | Chỉ cập nhật nếu document chưa thay đổi kể từ token đã đọc |
-| retry_on_conflict | Elasticsearch thử lại thao tác update khi có version conflict trong quá trình xử lý |
-| Retry ở ứng dụng | Ứng dụng đọc lại trạng thái mới, đánh giá lại nghiệp vụ rồi gửi thao tác mới |
+| `if_seq_no` + `if_primary_term` | Updates only if the document has not changed since the token was read |
+| `retry_on_conflict` | Elasticsearch retries the update operation on version conflicts during execution |
+| Application-level retry | Application re-reads latest state, re-evaluates business logic, and sends a new operation |
 
-Không dùng retry_on_conflict để thay thế kiểm tra nghiệp vụ. Nếu script không an toàn khi chạy lại hoặc kết quả phụ thuộc dữ liệu bên ngoài, retry tự động có thể tạo kết quả không mong muốn.
+Do not use `retry_on_conflict` to replace business validation. If a script is unsafe to re-run or results depend on external data, automatic retries can produce unintended outcomes.
 
-## 17. Xóa document có điều kiện
+## 17. Conditional document deletion
 
-Optimistic concurrency control cũng áp dụng cho thao tác delete. Nếu người dùng mở một bản ghi cũ rồi yêu cầu xóa, ứng dụng có thể chỉ xóa khi document vẫn chưa bị thay đổi:
+Optimistic concurrency control also applies to delete operations. If a user opens an old record and requests deletion, the application can delete only if the document has not been modified:
 
 ~~~http
 DELETE products/_doc/P-100?if_seq_no=27&if_primary_term=3
 ~~~
 
-Nếu document đã được cập nhật sau lần đọc, Elasticsearch trả 409. Ứng dụng có thể tải lại dữ liệu và yêu cầu xác nhận xóa lần nữa.
+If the document was updated after the read, Elasticsearch returns 409. The application can reload the data and ask for delete confirmation again.
 
-Nếu gọi delete theo ID mà không gửi token, thao tác không kiểm tra snapshot mà người dùng đã xem. Hãy phân biệt rõ xóa vô điều kiện theo ID và xóa có điều kiện theo phiên bản.
+Calling delete by ID without sending a token does not check the snapshot the user viewed. Clearly distinguish unconditional delete by ID from version-conditional delete.
 
-## 18. Bulk update và các thao tác theo query
+## 18. Bulk updates and query-based operations
 
-Bulk API xử lý nhiều item trong một request, nhưng bulk request không phải transaction. Một item có thể thành công trong khi item khác trả version conflict.
+The Bulk API processes multiple items in one request, but a bulk request is not a transaction. One item can succeed while another returns a version conflict.
 
-Spring Data Elasticsearch cung cấp IndexQuery và bulkIndex để xây dựng nhiều thao tác index. Nếu từng item cần optimistic locking, hãy gắn token tương ứng vào từng IndexQuery bằng withSeqNoPrimaryTerm.
+Spring Data Elasticsearch provides `IndexQuery` and `bulkIndex` to construct multiple index operations. If individual items require optimistic locking, attach the corresponding token to each `IndexQuery` using `withSeqNoPrimaryTerm`.
 
 ~~~java
 List<IndexQuery> queries = updates.stream()
@@ -603,13 +603,13 @@ operations.bulkIndex(
 );
 ~~~
 
-Khi xử lý bulk result, kiểm tra lỗi theo từng item và lưu lại ID/token của item thất bại. Không retry toàn bộ danh sách nếu chỉ một số item bị conflict.
+When processing bulk results, inspect errors per item and record the ID/token of failed items. Do not retry the entire list when only a few items hit conflicts.
 
-Với update-by-query hoặc delete-by-query, Elasticsearch có cơ chế version conflict riêng và có thể trả danh sách conflict trong response. Những thao tác này không tương đương với việc một entity Spring Data được đọc, sửa và save bằng token của entity. Nếu nghiệp vụ yêu cầu không ghi đè thay đổi đồng thời, hãy cấu hình xử lý conflict phù hợp và kiểm tra response thay vì giả định optimistic locking tự được áp dụng.
+For `update-by-query` or `delete-by-query`, Elasticsearch has its own version conflict handling and can return conflict details in the response. These operations are not equivalent to a Spring Data entity being read, modified, and saved with its entity token. If business rules forbid overwriting concurrent changes, configure appropriate conflict handling and inspect responses rather than assuming optimistic locking applies automatically.
 
-## 19. Reactive Repository và xử lý lỗi bất đồng bộ
+## 19. Reactive Repositories and asynchronous error handling
 
-Với reactive repository, lỗi optimistic locking được phát ra trong reactive pipeline. Không bắt lỗi như một exception đồng bộ bên ngoài lời gọi repository.
+With reactive repositories, optimistic locking errors are emitted inside the reactive pipeline. Do not catch them as synchronous exceptions outside the repository call.
 
 ~~~java
 public Mono<Product> updateName(String id, String name) {
@@ -628,15 +628,15 @@ public Mono<Product> updateName(String id, String name) {
 }
 ~~~
 
-Nếu muốn retry trong reactive flow, chỉ retry bằng cách thực hiện lại toàn bộ chu trình đọc, kiểm tra và cập nhật. Không dùng toán tử retry đơn giản để subscribe lại cùng một request save với entity/token cũ.
+To retry in a reactive flow, only retry by re-executing the full read, check, and update cycle. Do not apply a simple `retry` operator to resubscribe only the `save` request with the stale entity/token.
 
-Ví dụ, dùng retryWhen quanh toàn bộ hàm command có logic đọc lại và áp dụng lại delta; đặt số lần retry, backoff và bộ lọc exception rõ ràng. Không retry lỗi validation, authorization hoặc mapping.
+For example, wrap the entire command function containing re-read and delta-reapplication logic in `retryWhen`; configure clear retry counts, backoff, and exception filters. Never retry validation, authorization, or mapping errors.
 
-## 20. Đưa concurrency token qua HTTP API
+## 20. Exposing concurrency tokens through HTTP APIs
 
-Một ứng dụng web thường đọc document ở một request rồi gửi cập nhật ở request khác. Nếu token chỉ nằm trong object server-side, token có thể bị mất khi chuyển qua DTO hoặc session.
+Web applications often read a document in one request and submit updates in another. If the token lives only in server-side objects, it can be lost across DTOs or sessions.
 
-Có thể đưa token ra HTTP layer dưới dạng ETag:
+The token can be exposed to the HTTP layer as an `ETag`:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -650,7 +650,7 @@ Content-Type: application/json
 }
 ~~~
 
-Client gửi lại token khi cập nhật:
+The client sends the token back when updating:
 
 ~~~http
 PUT /api/products/P-100
@@ -663,39 +663,39 @@ Content-Type: application/json
 }
 ~~~
 
-Server đọc và xác thực ETag, sau đó chuyển thành cặp sequence number/primary term cho thao tác Elasticsearch. Nếu token không còn khớp, trả 409 Conflict hoặc 412 Precondition Failed theo hợp đồng HTTP API đã chọn.
+The server reads and validates the `ETag`, then converts it into the sequence number/primary term pair for the Elasticsearch operation. If the token no longer matches, return `409 Conflict` or `412 Precondition Failed` per the chosen HTTP API contract.
 
-Không để client gửi một giá trị version tùy ý trong JSON body rồi coi đó là bằng chứng quyền truy cập. Token chỉ là điều kiện đồng thời; server vẫn phải kiểm tra authentication, authorization, tenant scope và quyền sửa document.
+Never let clients send an arbitrary version value in the JSON body and treat it as proof of authorization. The token is solely a concurrency precondition; the server must still enforce authentication, authorization, tenant scope, and document edit permissions.
 
-## 21. Những nguyên nhân thường làm mất optimistic locking
+## 21. Common reasons optimistic locking breaks
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Entity save không báo conflict | Entity được tạo lại và không có token cũ | Giữ SeqNoPrimaryTerm hoặc version metadata từ lần đọc |
-| Token bị null | Projection/DTO không giữ metadata hoặc dữ liệu không đọc từ Elasticsearch | Đọc lại entity đầy đủ hoặc truyền token riêng |
-| Search result không có metadata | Query/projection không lấy sequence number và primary term | Kiểm tra seq_no_primary_term và cấu hình mapping/query |
-| Ghi thành công nhưng mất thay đổi | Writer khác bỏ qua điều kiện phiên bản | Thống nhất cơ chế OCC cho mọi writer |
-| Retry liên tục vẫn conflict | Retry cùng entity cũ hoặc nhiều writer đang tranh chấp cao | Đọc lại, áp dụng lại command, giới hạn retry |
-| Dùng sai token | Truyền _version vào nơi cần _seq_no | Phân biệt metadata và kiểu API |
-| Bulk chỉ báo lỗi tổng quát | Không kiểm tra từng item | Đọc chi tiết bulk failure theo document ID |
-| Update-by-query ghi đè dữ liệu | Kỳ vọng cơ chế entity save tự áp dụng cho query update | Xử lý version conflict theo API update-by-query |
-| Xóa được bản ghi đã thay đổi | Delete theo ID không có token | Dùng conditional delete |
-| Version property không được cập nhật | Kiểu thuộc tính không tương thích | Với @Version, dùng Long |
+| Entity save reports no conflict | Entity was reconstructed without the old token | Preserve `SeqNoPrimaryTerm` or version metadata from the read |
+| Token is null | Projection/DTO dropped metadata or data was not read from Elasticsearch | Re-read full entity or pass token separately |
+| Search results lack metadata | Query/projection did not fetch sequence number and primary term | Check `seq_no_primary_term` and mapping/query settings |
+| Write succeeds yet changes are lost | Another writer bypassed version conditions | Standardize OCC across all writers |
+| Retries keep conflicting | Retrying the same stale entity or high writer contention | Re-read, re-apply command, bound retries |
+| Wrong token used | Passing `_version` where `_seq_no` is expected | Distinguish metadata types and API methods |
+| Bulk reports only generic failure | Not inspecting individual items | Read per-item bulk failures by document ID |
+| `update-by-query` overwrites data | Expecting entity save semantics on query updates | Handle version conflicts per the `update-by-query` API |
+| Modified record still gets deleted | Delete by ID without token | Use conditional delete |
+| Version property never updates | Incompatible property type | With `@Version`, use `Long` |
 
-## 22. Kiểm thử optimistic locking
+## 22. Testing optimistic locking
 
-Kiểm thử quan trọng nhất là chứng minh hai bản đọc cùng một trạng thái không thể cùng ghi thành công.
+The most important test is proving that two concurrent reads of the same state cannot both save successfully.
 
-Một bài kiểm thử tích hợp:
+An integration test flow:
 
-1. Tạo document với ID cố định.
-2. Đọc document hai lần thành hai object độc lập.
-3. Thay đổi object A và save thành công.
-4. Thay đổi object B dựa trên trạng thái cũ.
-5. Xác nhận save B phát sinh OptimisticLockingFailureException.
-6. Đọc lại document và xác nhận dữ liệu của A vẫn được giữ.
+1. Create a document with a fixed ID.
+2. Read the document twice into two independent objects.
+3. Modify object A and save successfully.
+4. Modify object B based on the stale state.
+5. Assert that saving B throws `OptimisticLockingFailureException`.
+6. Re-read the document and assert A's data is preserved.
 
-Ví dụ kiểm thử với JUnit:
+JUnit test example:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -726,13 +726,13 @@ void staleEntityCannotOverwriteNewerVersion() {
 }
 ~~~
 
-Chạy test trên Elasticsearch thật hoặc Testcontainers với phiên bản phù hợp. Mock repository không chứng minh được server thực sự gửi và kiểm tra version/sequence token.
+Run tests against a real Elasticsearch instance or Testcontainers at a compatible version. Mocking the repository does not prove the server actually receives and enforces version/sequence tokens.
 
-## 23. Ma trận tương thích phiên bản
+## 23. Version compatibility matrix
 
-Spring Data Elasticsearch phụ thuộc vào phiên bản Spring Data release train và phiên bản Elasticsearch mà release train đó được xây dựng, kiểm thử.
+Spring Data Elasticsearch depends on the Spring Data release train and the Elasticsearch version that train is built and tested against.
 
-| Spring Data release train | Spring Data Elasticsearch | Elasticsearch tham chiếu |
+| Spring Data release train | Spring Data Elasticsearch | Reference Elasticsearch |
 |---|---|---|
 | 2026.1 | 6.2.x | 9.5.6 |
 | 2026.0 | 6.1.x | 9.4.2 |
@@ -740,97 +740,97 @@ Spring Data Elasticsearch phụ thuộc vào phiên bản Spring Data release tr
 | 2025.0 | 5.5.x | 8.18.1 |
 | 2024.1 | 5.4.x | 8.15.5 |
 
-Các con số trên là phiên bản tham chiếu trong bảng tương thích Spring Data tại thời điểm biên soạn. Khi chọn dependency, dùng Spring Data BOM hoặc dependency management của Spring Boot để giữ các module đồng bộ. Kiểm tra release train hiện hành trước khi nâng cấp.
+The numbers above are reference versions from the Spring Data compatibility table at the time of writing. When choosing dependencies, use the Spring Data BOM or Spring Boot dependency management to keep modules aligned. Check the active release train before upgrading.
 
-SeqNoPrimaryTerm đã có từ Spring Data Elasticsearch 4.0. IndexQueryBuilder.withSeqNoPrimaryTerm(...) có từ 4.2. Nếu ứng dụng dùng phiên bản cũ hơn hoặc client/API tùy biến, kiểm tra Javadoc đúng dependency đang chạy thay vì sao chép trực tiếp ví dụ từ bản mới.
+`SeqNoPrimaryTerm` has existed since Spring Data Elasticsearch 4.0. `IndexQueryBuilder.withSeqNoPrimaryTerm(...)` has existed since 4.2. If an application uses an older version or customized client/API, consult the Javadoc of your exact running dependency instead of copying examples verbatim from newer releases.
 
-## 24. Anti-patterns cần tránh
+## 24. Anti-patterns to avoid
 
-- Tự tăng thuộc tính @Version bằng code nghiệp vụ.
-- Đặt @Version trên kiểu không được Spring Data Elasticsearch hỗ trợ.
-- Dùng _version như một alias cho _seq_no.
-- Tạo entity mới từ DTO nhưng bỏ mất SeqNoPrimaryTerm.
-- Gửi lại nguyên document cũ sau khi nhận conflict.
-- Retry vô hạn khi document có tranh chấp cao.
-- Bỏ qua lỗi conflict vì cho rằng request đã được xác thực.
-- Cho phép một writer cập nhật document mà không có concurrency policy.
-- Giả định bulk request là transaction.
-- Giả định update-by-query tự sử dụng token của entity.
-- Dùng deleteById khi nghiệp vụ yêu cầu xóa có điều kiện theo trạng thái đã đọc.
-- Dùng optimistic locking để bảo vệ invariant trải trên nhiều document mà không có cơ chế phối hợp.
-- Expose token ra client nhưng không kiểm tra authorization hoặc tenant ownership.
+- Manually incrementing `@Version` properties in business code.
+- Placing `@Version` on a type unsupported by Spring Data Elasticsearch.
+- Using `_version` as an alias for `_seq_no`.
+- Constructing a new entity from a DTO while dropping `SeqNoPrimaryTerm`.
+- Resending the same stale document after receiving a conflict.
+- Retrying infinitely on high-contention documents.
+- Ignoring conflict errors under the assumption the request was authenticated.
+- Allowing one writer to update documents without a concurrency policy.
+- Assuming bulk requests are transactions.
+- Assuming `update-by-query` automatically uses entity tokens.
+- Using `deleteById` when business rules require conditional deletion against read state.
+- Using optimistic locking to enforce multi-document invariants without a coordination mechanism.
+- Exposing tokens to clients without checking authorization or tenant ownership.
 
-## 25. Quy trình xử lý conflict trong production
+## 25. Production conflict-handling workflow
 
-Khi một service nhận OptimisticLockingFailureException:
+When a service receives `OptimisticLockingFailureException`:
 
-1. Ghi log document ID, index, operation type và correlation ID.
-2. Không ghi toàn bộ payload nhạy cảm vào log.
-3. Phân loại command có thể merge hay cần người dùng xác nhận.
-4. Nếu merge được, đọc lại trạng thái mới nhất.
-5. Kiểm tra lại business invariant và quyền sửa.
-6. Áp dụng lại delta/command trên trạng thái mới.
-7. Gửi thao tác bằng token mới.
-8. Giới hạn số lần retry và ghi nhận retry exhaustion.
-9. Nếu không thể merge, trả conflict cho client để tải lại và xác nhận.
-10. Theo dõi conflict rate theo index, endpoint, service và document type.
+1. Log document ID, index, operation type, and correlation ID.
+2. Never log full sensitive payloads.
+3. Classify whether the command can be merged or requires user confirmation.
+4. If mergeable, re-read the latest state.
+5. Re-check business invariants and edit permissions.
+6. Re-apply the delta/command onto the latest state.
+7. Submit the operation with the new token.
+8. Bound retry attempts and record retry exhaustion.
+9. If unmergeable, return a conflict to the client to reload and confirm.
+10. Monitor conflict rates by index, endpoint, service, and document type.
 
-Tỷ lệ conflict tăng có thể cho thấy document đang được nhiều luồng ghi đồng thời, API giữ entity quá lâu trước khi save, hoặc mô hình dữ liệu gom quá nhiều field thay đổi độc lập vào một document. Có thể giảm thời gian đọc-sửa-ghi, tách dữ liệu theo aggregate phù hợp hoặc chuyển phép cập nhật đơn giản sang atomic script.
+Rising conflict rates can indicate a document is being written concurrently by too many flows, APIs hold entities too long before saving, or the data model packs too many independently changing fields into a single document. You can shorten read-modify-write windows, split data into appropriate aggregates, or move simple updates to atomic scripts.
 
-## 26. Checklist triển khai
+## 26. Implementation checklist
 
-- [ ] Đã xác định writer nào có thể cập nhật cùng document.
-- [ ] Đã chọn rõ @Version hoặc SeqNoPrimaryTerm cho luồng ghi.
-- [ ] Nếu dùng @Version, thuộc tính có kiểu Long.
-- [ ] Nếu dùng SeqNoPrimaryTerm, entity giữ nguyên token từ lần đọc.
-- [ ] Token không bị mất khi chuyển entity qua DTO/service boundary.
-- [ ] Mọi writer quan trọng đều tuân thủ concurrency policy.
-- [ ] Conflict được ánh xạ thành lỗi nghiệp vụ phù hợp.
-- [ ] Retry thực hiện lại toàn bộ chu trình đọc và kiểm tra.
-- [ ] Retry có giới hạn, backoff và metrics.
-- [ ] Bulk result được kiểm tra theo từng item.
-- [ ] Query update/delete có chiến lược conflict riêng.
-- [ ] API HTTP hỗ trợ ETag/If-Match nếu client sửa dữ liệu dựa trên bản đọc trước.
-- [ ] Có integration test cho hai bản đọc đồng thời.
-- [ ] Có dashboard theo dõi conflict rate và retry exhaustion.
+- [ ] Identified which writers can update the same document.
+- [ ] Explicitly chosen `@Version` or `SeqNoPrimaryTerm` for the write flow.
+- [ ] If using `@Version`, property type is `Long`.
+- [ ] If using `SeqNoPrimaryTerm`, entity retains the token from the read.
+- [ ] Tokens are not lost when passing entities across DTO/service boundaries.
+- [ ] All critical writers adhere to the concurrency policy.
+- [ ] Conflicts are mapped to appropriate business errors.
+- [ ] Retries re-run the full read-and-validate cycle.
+- [ ] Retries are bounded with backoff and metrics.
+- [ ] Bulk results are checked per item.
+- [ ] Query updates/deletes have dedicated conflict strategies.
+- [ ] HTTP APIs support `ETag`/`If-Match` when clients edit based on prior reads.
+- [ ] Integration tests cover two concurrent reads.
+- [ ] Dashboards monitor conflict rates and retry exhaustion.
 
-## 27. Bài tập thực hành
+## 27. Hands-on exercises
 
-**Bài 1 — Mô phỏng lost update**
+**Exercise 1 — Simulating a lost update**
 
-Tạo entity Product có ID, name và stock. Đọc cùng document hai lần, cập nhật từ hai object và quan sát kết quả khi không dùng token so với khi dùng @Version.
+Create a `Product` entity with ID, name, and stock. Read the same document twice, update from both objects, and observe the outcome without tokens versus with `@Version`.
 
-**Bài 2 — Dùng SeqNoPrimaryTerm**
+**Exercise 2 — Using SeqNoPrimaryTerm**
 
-Thêm thuộc tính SeqNoPrimaryTerm vào entity. Đọc bằng ElasticsearchOperations.get(), thay đổi một field rồi save. Xác nhận metadata token được tự động điền và không xuất hiện trong _source.
+Add a `SeqNoPrimaryTerm` property to the entity. Read via `ElasticsearchOperations.get()`, modify a field, and save. Confirm the token metadata is populated automatically and does not appear in `_source`.
 
-**Bài 3 — Kiểm thử stale token**
+**Exercise 3 — Testing stale tokens**
 
-Đọc hai bản entity, save bản thứ nhất rồi save bản thứ hai. Xác nhận bản thứ hai nhận OptimisticLockingFailureException.
+Read two entity instances, save the first, then save the second. Confirm the second receives `OptimisticLockingFailureException`.
 
-**Bài 4 — Retry theo delta**
+**Exercise 4 — Delta-based retry**
 
-Viết method tăng stock theo delta. Khi conflict, đọc lại document, áp dụng delta và giới hạn tối đa ba lần retry.
+Write a method increasing stock by a delta. On conflict, re-read the document, apply the delta, and cap at three retry attempts.
 
-**Bài 5 — Conditional delete**
+**Exercise 5 — Conditional delete**
 
-Đọc document kèm _seq_no và _primary_term, cập nhật document ở một luồng khác rồi thử delete bằng token cũ. Xác nhận Elasticsearch trả 409.
+Read a document with `_seq_no` and `_primary_term`, update the document in another thread, and attempt to delete using the stale token. Confirm Elasticsearch returns 409.
 
-**Bài 6 — Kiểm tra bulk**
+**Exercise 6 — Bulk inspection**
 
-Tạo nhiều IndexQuery, trong đó một số item có token cũ. Đọc chi tiết kết quả bulk và chỉ xử lý lại item bị conflict.
+Create multiple `IndexQuery` objects where some items hold stale tokens. Inspect detailed bulk results and reprocess only the conflicted items.
 
-**Bài 7 — ETag trong REST API**
+**Exercise 7 — ETag in REST APIs**
 
-Trả ETag từ cặp sequence number/primary term. Yêu cầu client gửi If-Match khi cập nhật và trả 409 hoặc 412 khi token cũ.
+Return `ETag` from the sequence number/primary term pair. Require clients to send `If-Match` on updates and return 409 or 412 when the token is stale.
 
-## 28. Kết luận
+## 28. Conclusion
 
-Optimistic locking ngăn một request ghi đè document dựa trên trạng thái đã lỗi thời. Spring Data Elasticsearch hỗ trợ thuộc tính @Version cho metadata version nội bộ và SeqNoPrimaryTerm cho cặp _seq_no/_primary_term của Elasticsearch.
+Optimistic locking prevents a request from overwriting a document based on stale state. Spring Data Elasticsearch supports the `@Version` property for internal version metadata and `SeqNoPrimaryTerm` for Elasticsearch's `_seq_no`/`_primary_term` pair.
 
-Khi có conflict, hệ thống đang bảo vệ dữ liệu. Ứng dụng phải quyết định có thể merge ý định cập nhật hay cần yêu cầu người dùng xác nhận. Retry đúng cách luôn bắt đầu bằng việc đọc trạng thái mới nhất, kiểm tra lại business rule rồi mới gửi thao tác với token mới.
+When a conflict occurs, the system is protecting data integrity. The application must decide whether the update intent can be merged or requires user confirmation. Proper retries always begin by reading the latest state, re-validating business rules, and only then submitting the operation with the new token.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Spring Data Elasticsearch — Object Mapping](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/object-mapping.html)
 - [Spring Data Elasticsearch — SeqNoPrimaryTerm API](https://docs.spring.io/spring-data/elasticsearch/reference/api/java/org/springframework/data/elasticsearch/core/query/SeqNoPrimaryTerm.html)

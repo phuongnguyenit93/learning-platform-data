@@ -1,8 +1,8 @@
-# Lập lịch
+# Scheduling
 
-Trong quá trình thực thi ngôn ngữ chuyên biệt miền (Domain-Specific Language, DSL), **lập lịch (scheduling)** là cơ chế quyết định công việc nào được thực hiện, vào thời điểm nào, theo thứ tự nào và sử dụng tài nguyên nào. DSL có thể mô tả workflow, quy trình nghiệp vụ, tác vụ nền, pipeline dữ liệu, chiến lược giao dịch hoặc các quy tắc cần chạy theo thời gian. Runtime cần một scheduler để biến những mô tả đó thành hoạt động có thể điều phối và theo dõi.
+During the execution of a Domain-Specific Language (DSL), **scheduling** is the mechanism that decides which work executes, at what time, in what order, and using which resources. A DSL may describe workflows, business processes, background tasks, data pipelines, trading strategies, or rules that must run over time. The runtime needs a scheduler to turn those descriptions into orchestratable and trackable activity.
 
-Ví dụ, một DSL vận hành đơn hàng có thể khai báo:
+For example, an order operations DSL might declare:
 
 ~~~text
 workflow xu_ly_don_hang {
@@ -13,9 +13,9 @@ workflow xu_ly_don_hang {
 }
 ~~~
 
-Các bước có quan hệ phụ thuộc: trừ tồn kho chỉ được bắt đầu sau khi xác nhận thành công; đóng gói chờ trừ tồn kho; giao hàng chờ đóng gói. Scheduler xác định khi nào mỗi bước đủ điều kiện chạy, đưa bước đó vào hàng đợi, phân phối cho worker và cập nhật trạng thái khi công việc hoàn tất.
+The steps have dependency relationships: inventory deduction can start only after confirmation succeeds; packing waits on inventory deduction; shipping waits on packing. The scheduler determines when each step becomes eligible to run, places it into a queue, dispatches it to a worker, and updates state when the work completes.
 
-Lập lịch cũng có thể dựa trên thời gian hoặc sự kiện:
+Scheduling can also be time-based or event-based:
 
 ~~~text
 schedule dong_bo_ton_kho {
@@ -29,54 +29,54 @@ schedule gui_bao_cao {
 }
 ~~~
 
-Cú pháp trên chỉ minh họa cách một DSL có thể biểu đạt lịch. Ngôn ngữ thực tế cần quy định rõ múi giờ, thời điểm bắt đầu, cách xử lý lần chạy bị lỡ, giới hạn đồng thời, retry và hành vi khi một tác vụ kéo dài sang kỳ tiếp theo.
+The syntax above only illustrates how a DSL can express schedules. An actual language must clearly specify timezones, start times, handling of missed runs, concurrency limits, retries, and behavior when a task overruns into the next period.
 
-## 1. Lập lịch trong runtime DSL là gì?
+## 1. What is Scheduling in a DSL Runtime?
 
-Scheduler là thành phần runtime chịu trách nhiệm chọn và điều phối các đơn vị công việc theo những điều kiện đã khai báo. Đơn vị công việc có thể là task, job, workflow, rule set, pipeline stage hoặc một lời gọi hàm được runtime quản lý.
+A scheduler is the runtime component responsible for selecting and coordinating units of work according to declared conditions. A unit of work may be a task, job, workflow, rule set, pipeline stage, or a runtime-managed function invocation.
 
-Lập lịch trả lời bốn câu hỏi cơ bản:
+Scheduling answers four fundamental questions:
 
-- **Khi nào:** Công việc được kích hoạt theo thời gian, sự kiện, yêu cầu thủ công hay khi dependency hoàn tất?
-- **Công việc nào:** Trong số các tác vụ đang chờ, tác vụ nào đủ điều kiện và được chọn trước?
-- **Chạy ở đâu:** Worker hoặc tài nguyên nào có khả năng thực hiện công việc?
-- **Tiếp theo là gì:** Khi thành công, thất bại, timeout hoặc bị hủy, scheduler cập nhật trạng thái và quyết định công việc kế tiếp.
+- **When:** Is work triggered by time, event, manual request, or dependency completion?
+- **Which work:** Among pending tasks, which task is eligible and selected first?
+- **Where to run:** Which worker or resource is capable of executing the work?
+- **What next:** Upon success, failure, timeout, or cancellation, how does the scheduler update state and decide the next piece of work?
 
-Scheduler thường không trực tiếp thực hiện nghiệp vụ. Nó quản lý vòng đời và giao việc cho executor hoặc worker. Executor chạy logic do DSL mô tả; scheduler quan sát kết quả rồi tiếp tục điều phối.
+The scheduler usually does not execute business logic directly. It manages lifecycles and hands work off to executors or workers. The executor runs the DSL-described logic; the scheduler observes the result and continues orchestrating.
 
-### 1.1. Phân biệt schedule, trigger, job và task
+### 1.1. Distinguishing Schedule, Trigger, Job, and Task
 
-Các khái niệm liên quan nhưng có vai trò khác nhau:
+These concepts are related yet have distinct roles:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Schedule | Quy tắc xác định thời điểm hoặc điều kiện công việc được kích hoạt |
-| Trigger | Sự kiện cụ thể làm công việc trở nên đủ điều kiện chạy |
-| Job | Một lần thực hiện có danh tính và trạng thái riêng |
-| Task | Đơn vị công việc được thực thi |
-| Workflow | Tập task có quan hệ thứ tự, điều kiện hoặc phụ thuộc |
-| Scheduler | Thành phần chọn và điều phối công việc |
-| Executor | Thành phần thực hiện nội dung công việc |
-| Worker | Tiến trình hoặc luồng nhận và chạy job |
-| Queue | Nơi giữ công việc đang chờ được phân phối |
+| Schedule | Rule defining the time or condition under which work is activated |
+| Trigger | Specific event making work eligible to run |
+| Job | A single execution run with its own identity and state |
+| Task | Unit of work being executed |
+| Workflow | Set of tasks with ordering, conditional, or dependency relationships |
+| Scheduler | Component selecting and coordinating work |
+| Executor | Component performing the body of work |
+| Worker | Process or thread receiving and running jobs |
+| Queue | Place holding work waiting to be dispatched |
 
-Một schedule có thể kích hoạt nhiều job theo thời gian. Mỗi job có thể gồm nhiều task. Một task có thể được thực thi bởi một worker trong executor pool.
+One schedule can trigger many jobs over time. Each job can consist of multiple tasks. A task can be executed by a worker in an executor pool.
 
-### 1.2. Lập lịch không đồng nghĩa với đa luồng
+### 1.2. Scheduling Is Not Synonymous with Multithreading
 
-Lập lịch quyết định công việc nào được chọn và khi nào được giao. Đa luồng hoặc concurrency là cách nhiều công việc có thể tiến triển cùng lúc. Scheduler có thể hoạt động trên một luồng nhưng điều phối nhiều worker; ngược lại, chương trình đa luồng không nhất thiết có lịch nghiệp vụ.
+Scheduling decides which work is chosen and when it is dispatched. Multithreading or concurrency is how multiple pieces of work progress simultaneously. A scheduler can operate on a single thread while coordinating many workers; conversely, a multithreaded program does not necessarily have business scheduling.
 
-### 1.3. Lập lịch không đồng nghĩa với bộ hẹn giờ
+### 1.3. Scheduling Is Not Synonymous with a Timer
 
-Timer phát tín hiệu khi đến thời điểm. Scheduler sử dụng tín hiệu đó cùng dependency, priority, quota, trạng thái và khả năng tài nguyên để quyết định có thực sự chạy công việc hay không. Timer là một nguồn trigger; scheduler là cơ chế điều phối rộng hơn.
+A timer emits a signal when a point in time is reached. The scheduler uses that signal alongside dependencies, priority, quotas, state, and resource availability to decide whether to actually run work. A timer is a trigger source; a scheduler is a broader coordination mechanism.
 
-## 2. Các mô hình kích hoạt công việc
+## 2. Work Triggering Models
 
-DSL có thể hỗ trợ nhiều loại trigger. Một schedule có thể dùng một trigger hoặc kết hợp nhiều điều kiện.
+A DSL can support multiple trigger types. A schedule can use a single trigger or combine multiple conditions.
 
-### 2.1. Kích hoạt theo thời gian
+### 2.1. Time-Based Triggers
 
-Time-based scheduling chạy tại một thời điểm hoặc theo chu kỳ:
+Time-based scheduling runs at a specific instant or periodically:
 
 ~~~text
 schedule tao_bao_cao {
@@ -85,17 +85,17 @@ schedule tao_bao_cao {
 }
 ~~~
 
-Các dạng phổ biến gồm:
+Common forms include:
 
-- Một lần tại thời điểm xác định.
-- Lặp lại sau mỗi khoảng thời gian.
-- Theo lịch ngày, tuần, tháng hoặc năm.
-- Theo biểu thức lịch như cron.
-- Theo thời điểm bắt đầu và kết thúc của một khoảng hiệu lực.
+- Once at a specified timestamp.
+- Repeating after every fixed interval.
+- Daily, weekly, monthly, or yearly calendars.
+- Calendar expressions such as cron.
+- Start and end times of an effective window.
 
-### 2.2. Kích hoạt theo sự kiện
+### 2.2. Event-Based Triggers
 
-Event-based scheduling chạy khi runtime nhận được sự kiện:
+Event-based scheduling runs when the runtime receives an event:
 
 ~~~text
 schedule xu_ly_don_moi {
@@ -104,21 +104,21 @@ schedule xu_ly_don_moi {
 }
 ~~~
 
-Sự kiện có thể đến từ message broker, API, thao tác người dùng, thay đổi dữ liệu hoặc kết quả của task khác. Scheduler cần xác định cách xử lý sự kiện trùng lặp, thứ tự sự kiện và sự kiện đến muộn.
+Events can come from message brokers, APIs, user actions, data changes, or outcomes of other tasks. The scheduler must specify how duplicate events, event ordering, and late-arriving events are handled.
 
-### 2.3. Kích hoạt theo dependency
+### 2.3. Dependency-Based Triggers
 
-Một task có thể đủ điều kiện chạy khi các task phụ thuộc hoàn tất:
+A task can become eligible to run when its dependent tasks complete:
 
 ~~~text
 task tao_hoa_don after xac_nhan_thanh_toan
 ~~~
 
-Scheduler theo dõi trạng thái của các dependency. Task chỉ được đưa vào hàng đợi khi điều kiện phụ thuộc được đáp ứng, ví dụ tất cả task cha thành công hoặc ít nhất một nhánh thỏa điều kiện.
+The scheduler tracks dependency states. A task is enqueued only when its dependency conditions are met, such as all parent tasks succeeding or at least one branch satisfying a condition.
 
-### 2.4. Kích hoạt thủ công
+### 2.4. Manual Triggers
 
-Người dùng hoặc hệ thống bên ngoài có thể yêu cầu chạy một job:
+Users or external systems can request running a job:
 
 ~~~text
 command chay_lai_bao_cao {
@@ -126,11 +126,11 @@ command chay_lai_bao_cao {
 }
 ~~~
 
-Kích hoạt thủ công thường cần kiểm tra quyền, tham số, giới hạn tần suất và chính sách chạy song song với lịch tự động.
+Manual triggers usually require checks on permissions, parameters, rate limits, and concurrent execution policy alongside automated schedules.
 
-### 2.5. Kích hoạt theo điều kiện
+### 2.5. Conditional Triggers
 
-Một schedule có thể kiểm tra điều kiện trước khi tạo job:
+A schedule can evaluate a condition before creating a job:
 
 ~~~text
 schedule dong_bo_khi_co_du_lieu {
@@ -140,98 +140,98 @@ schedule dong_bo_khi_co_du_lieu {
 }
 ~~~
 
-Điều kiện nên được đánh giá theo ngữ nghĩa rõ ràng: tại thời điểm trigger, trước khi enqueue hay ngay trước khi worker bắt đầu. Nếu điều kiện thay đổi giữa các bước, kết quả có thể khác nhau.
+Conditions should be evaluated with explicit semantics: at trigger time, before enqueuing, or right before the worker starts. If the condition changes between steps, results can differ.
 
-### 2.6. Kết hợp trigger
+### 2.6. Combining Triggers
 
-Một schedule có thể chạy theo thời gian và sự kiện, nhưng cần quy định cách kết hợp là OR hay AND. Ví dụ “mỗi giờ hoặc khi có sự kiện” khác với “chỉ chạy vào giờ làm việc khi có sự kiện”. Cú pháp DSL phải làm rõ phép kết hợp để tránh kích hoạt ngoài ý muốn.
+A schedule can run on both time and events, but how they combine—OR vs. AND—must be specified. For example, "every hour or when an event arrives" differs from "only during business hours when an event arrives". DSL syntax must make the combination operator explicit to avoid unintended activations.
 
-## 3. Mô hình thời gian và biểu thức lịch
+## 3. Time Models and Schedule Expressions
 
-Thời gian là một nguồn phức tạp của lỗi lập lịch. DSL cần xác định đơn vị, múi giờ, lịch, thời điểm tuyệt đối và khoảng thời gian.
+Time is a major source of scheduling bugs. The DSL must specify units, timezones, calendars, absolute instants, and durations.
 
-### 3.1. Instant và duration
+### 3.1. Instant and Duration
 
-**Instant** biểu diễn một thời điểm trên dòng thời gian; **duration** biểu diễn khoảng thời gian giữa hai thời điểm. Hai khái niệm không thể thay thế nhau.
+An **instant** represents a point on the timeline; a **duration** represents the time span between two points. The two concepts are not interchangeable.
 
-Ví dụ:
+Example:
 
 ~~~text
 start_at = 2026-11-16T08:00:00+07:00
 timeout = 30 minutes
 ~~~
 
-Giá trị đầu là thời điểm có offset; giá trị sau là khoảng thời gian.
+The first value is a timestamp with an offset; the second is a time interval.
 
-### 3.2. Múi giờ
+### 3.2. Timezones
 
-Lịch “08:00 mỗi ngày” cần một múi giờ để xác định instant thực tế. Nếu không khai báo, runtime có thể dùng timezone máy chủ và tạo hành vi khác nhau giữa môi trường phát triển và production.
+A schedule "08:00 every day" needs a timezone to determine the actual instant. If undeclared, the runtime might use the server timezone and behave differently between development and production.
 
-Nên dùng tên múi giờ có quy tắc lịch sử như IANA Zone ID, ví dụ Asia/Ho_Chi_Minh, thay vì chỉ dùng offset cố định khi lịch cần theo giờ địa phương.
+IANA Zone IDs with historical rules, such as `Asia/Ho_Chi_Minh`, should be used rather than fixed offsets when schedules must follow local wall-clock time.
 
-### 3.3. Giờ mùa hè và thời điểm không tồn tại
+### 3.3. Daylight Saving Time and Nonexistent Instants
 
-Ở một số múi giờ, đồng hồ được điều chỉnh theo giờ mùa hè. Khi chuyển giờ, một thời điểm địa phương có thể bị bỏ qua hoặc xuất hiện hai lần. Scheduler cần quy định:
+In some timezones, clocks shift for daylight saving time. During transitions, a local wall-clock time may be skipped or occur twice. The scheduler must specify:
 
-- Với thời điểm không tồn tại, bỏ lần chạy, dịch sang thời điểm hợp lệ tiếp theo hay báo lỗi.
-- Với thời điểm xuất hiện hai lần, chạy một lần hay hai lần.
-- Khi timezone database được cập nhật, lịch tương lai được tính lại theo quy tắc nào.
+- For nonexistent times: skip the run, shift to the next valid time, or report an error.
+- For ambiguous times occurring twice: run once or twice.
+- When the timezone database updates: by what rule future schedules are recalculated.
 
-Không nên giả định mọi múi giờ đều có ngày dài đúng 24 giờ.
+One must never assume every timezone has days lasting exactly 24 hours.
 
-### 3.4. Khoảng thời gian cố định và lịch theo đồng hồ
+### 3.4. Fixed Intervals vs. Wall-Clock Schedules
 
-“Mỗi 24 giờ” có thể có nghĩa chạy sau mỗi 24 giờ kể từ lần trước, trong khi “mỗi ngày lúc 08:00” có nghĩa theo giờ địa phương. Hai lịch có thể lệch nhau khi đổi múi giờ hoặc giờ mùa hè.
+"Every 24 hours" can mean running 24 hours after the previous run, whereas "every day at 08:00" follows local wall-clock time. The two schedules can drift apart across timezone changes or daylight saving transitions.
 
 ~~~text
 every 24 hours
 ~~~
 
-thường biểu diễn chu kỳ duration; còn:
+typically represents a duration period; whereas:
 
 ~~~text
 at 08:00 every day in Asia/Ho_Chi_Minh
 ~~~
 
-biểu diễn lịch theo đồng hồ địa phương.
+represents a local wall-clock schedule.
 
-### 3.5. Biểu thức cron
+### 3.5. Cron Expressions
 
-Cron là cách biểu diễn lịch lặp bằng các trường thời gian. Cú pháp cron không hoàn toàn giống nhau giữa các hệ thống: số trường, hỗ trợ giây, ký hiệu ngày trong tuần và cách xử lý ngày cuối tháng có thể khác.
+Cron is a way to express recurring schedules via time fields. Cron syntax is not completely uniform across systems: field counts, second support, weekday numbering, and end-of-month handling can differ.
 
-Ví dụ minh họa dạng năm trường:
+Illustrative five-field example:
 
 ~~~text
 0 8 * * 1-5
 ~~~
 
-Có thể được hiểu là 08:00 từ thứ Hai đến thứ Sáu trong dialect tương ứng. DSL nên công bố dialect và cung cấp cách xem những thời điểm chạy kế tiếp để người dùng kiểm tra.
+This can be interpreted as 08:00 Monday through Friday in the corresponding dialect. The DSL should publish its dialect and provide a way to preview upcoming fire times so users can verify them.
 
-### 3.6. Ngày cuối tháng và lịch đặc biệt
+### 3.6. End-of-Month and Special Calendars
 
-Lịch “ngày 31 mỗi tháng” không xác định được trong các tháng ngắn hơn. Runtime cần quy định bỏ tháng đó, chạy vào ngày cuối tháng hay dùng một quy tắc khác. Tương tự, ngày nghỉ, ngày làm việc và lịch tài chính cần calendar được cấu hình rõ.
+A schedule for "day 31 of every month" is undefined in shorter months. The runtime must define whether to skip that month, run on the last day of the month, or apply another rule. Similarly, holidays, business days, and fiscal calendars require explicitly configured calendars.
 
-## 4. Job và vòng đời thực thi
+## 4. Jobs and Execution Lifecycle
 
-Một schedule tạo ra các lần chạy. Mỗi lần chạy nên có job ID riêng để theo dõi, retry, hủy và truy vết.
+A schedule produces runs. Each run should have a unique job ID for tracking, retrying, cancelling, and tracing.
 
-### 4.1. Job instance
+### 4.1. Job Instance
 
-Job instance chứa thông tin về một lần chạy:
+A job instance contains information about a single run:
 
-- ID duy nhất.
-- Schedule hoặc workflow nguồn.
-- Thời điểm trigger dự kiến và thực tế.
-- Input parameters hoặc event payload.
-- Phiên bản DSL/model được dùng.
-- Trạng thái hiện tại.
-- Attempt number và lịch sử retry.
-- Worker đã nhận job.
-- Thời điểm bắt đầu, kết thúc và kết quả.
+- Unique ID.
+- Source schedule or workflow.
+- Scheduled and actual trigger timestamps.
+- Input parameters or event payload.
+- DSL/model version used.
+- Current status.
+- Attempt number and retry history.
+- Worker that claimed the job.
+- Start time, end time, and result.
 
-### 4.2. Các trạng thái thường gặp
+### 4.2. Common States
 
-Một state machine có thể gồm:
+A state machine may include:
 
 ~~~text
 SCHEDULED -> QUEUED -> RUNNING -> SUCCEEDED
@@ -242,23 +242,23 @@ SCHEDULED -> QUEUED -> RUNNING -> SUCCEEDED
 FAILED -> RETRY_WAIT -> QUEUED
 ~~~
 
-Đây là mô hình khái niệm. Một hệ thống có thể có thêm trạng thái PAUSED, SKIPPED, BLOCKED, EXPIRED hoặc UNKNOWN.
+This is a conceptual model. A system may also have states like `PAUSED`, `SKIPPED`, `BLOCKED`, `EXPIRED`, or `UNKNOWN`.
 
-### 4.3. SCHEDULED và QUEUED
+### 4.3. SCHEDULED and QUEUED
 
-SCHEDULED nghĩa là thời điểm chạy đã được xác định nhưng chưa đến hoặc chưa được kích hoạt. QUEUED nghĩa là job đã đủ điều kiện và đang chờ worker.
+`SCHEDULED` means the run time has been determined but has not arrived or triggered yet. `QUEUED` means the job is eligible and waiting for a worker.
 
-### 4.4. RUNNING và terminal states
+### 4.4. RUNNING and Terminal States
 
-RUNNING biểu thị worker đã nhận và bắt đầu xử lý. SUCCEEDED, FAILED, TIMED_OUT và CANCELLED thường là trạng thái kết thúc. Một job terminal không nên tự quay lại RUNNING; retry tạo attempt mới hoặc chuyển qua trạng thái chờ retry theo mô hình đã công bố.
+`RUNNING` indicates a worker has claimed the job and started processing. `SUCCEEDED`, `FAILED`, `TIMED_OUT`, and `CANCELLED` are typically terminal states. A terminal job should not revert to `RUNNING` on its own; retries create a new attempt or transition through a retry-wait state per the published model.
 
-### 4.5. Job và attempt
+### 4.5. Jobs and Attempts
 
-Job biểu diễn yêu cầu nghiệp vụ; attempt biểu diễn một lần thử thực thi. Retry nên giữ job identity để người dùng theo dõi một công việc xuyên suốt, đồng thời có attempt ID riêng để phân biệt log, lỗi và thời gian chạy từng lần.
+A job represents a business request; an attempt represents one execution try. Retries should retain the job identity so users can track one piece of work end-to-end, while assigning a separate attempt ID to distinguish logs, errors, and runtimes per try.
 
-## 5. Lập lịch workflow theo dependency graph
+## 5. Scheduling Workflows via Dependency Graphs
 
-Workflow thường được biểu diễn thành đồ thị có hướng. Một cạnh A → B có nghĩa B phụ thuộc A.
+Workflows are often represented as directed graphs. An edge `A -> B` means `B` depends on `A`.
 
 ~~~text
 workflow don_hang {
@@ -272,82 +272,82 @@ workflow don_hang {
 
 ### 5.1. DAG
 
-Nếu dependency không có chu trình, đồ thị là Directed Acyclic Graph (DAG). Scheduler có thể chạy các node độc lập song song và chỉ chờ các node có quan hệ phụ thuộc.
+If dependencies have no cycles, the graph is a Directed Acyclic Graph (DAG). The scheduler can run independent nodes in parallel and wait only on dependent nodes.
 
 ~~~mermaid
 flowchart TD
-    A[Xác nhận] --> D[Tạo hóa đơn]
-    B[Kiểm tra tồn kho] --> C[Trừ tồn kho]
+    A[Confirm] --> D[Create invoice]
+    B[Check inventory] --> C[Deduct inventory]
     C --> D
-    D --> E[Giao hàng]
+    D --> E[Ship]
 ~~~
 
-### 5.2. Sẵn sàng chạy
+### 5.2. Ready to Run
 
-Một task được xem là ready khi:
+A task is considered ready when:
 
-- Tất cả dependency bắt buộc đã hoàn thành theo điều kiện.
-- Điều kiện kích hoạt của task đúng.
-- Job chưa bị hủy hoặc hết hạn.
-- Có quota và tài nguyên phù hợp.
+- All required dependencies have completed per their conditions.
+- The task's activation condition is true.
+- The job has not been cancelled or expired.
+- Appropriate quotas and resources are available.
 
-Ready không có nghĩa task sẽ chạy ngay. Nó còn phải chờ scheduler chọn và worker có khả năng nhận.
+Ready does not mean the task will run immediately. It still must wait for the scheduler to pick it and a capable worker to accept it.
 
-### 5.3. Topological order
+### 5.3. Topological Order
 
-Topological ordering là thứ tự tuyến tính thỏa mọi quan hệ phụ thuộc của DAG. Scheduler có thể dùng thuật toán Kahn hoặc DFS để xác định thứ tự hợp lệ. Nếu graph có chu trình, không tồn tại topological order và workflow cần bị từ chối hoặc xử lý bằng semantics vòng lặp được định nghĩa riêng.
+Topological ordering is a linear order satisfying all dependency relationships of a DAG. The scheduler can use Kahn's algorithm or DFS to determine a valid order. If the graph has a cycle, no topological order exists and the workflow must be rejected or handled via separately defined loop semantics.
 
-### 5.4. Song song hóa
+### 5.4. Parallelization
 
-Hai task không có quan hệ phụ thuộc có thể chạy song song nếu chúng không tranh chấp tài nguyên hoặc trạng thái dùng chung. Tính độc lập về graph chưa đủ để bảo đảm an toàn; cần xem xét side effect và data dependency.
+Two tasks with no dependency relationship can run in parallel if they do not contend for shared resources or state. Graph independence alone is insufficient to guarantee safety; side effects and data dependencies must be considered.
 
-### 5.5. Join và điều kiện hoàn tất
+### 5.5. Join and Completion Conditions
 
-Một task có thể chờ tất cả nhánh cha (all) hoặc chỉ cần một nhánh thành công (any). Với nhánh lỗi, workflow cần quy định tiếp tục, bỏ qua, chạy compensation hay kết thúc thất bại.
+A task can wait for all parent branches (`all`) or just one successful branch (`any`). For failed branches, the workflow must specify whether to continue, skip, run compensation, or fail completely.
 
 ~~~text
 task gui_thong_bao after all(thanh_toan, cap_nhat_kho)
 ~~~
 
-### 5.6. Chu trình và vòng lặp
+### 5.6. Cycles and Loops
 
-Workflow DAG không cho phép dependency cycle. Nếu miền cần lặp, nên biểu diễn bằng cấu trúc loop, retry hoặc state machine rõ ràng thay vì tạo dependency vòng vô hạn.
+Workflow DAGs forbid dependency cycles. If the domain requires repetition, it should be expressed using explicit loops, retries, or state machines rather than creating infinite dependency cycles.
 
-## 6. Hàng đợi và phân phối công việc
+## 6. Queues and Work Distribution
 
-Queue tách quyết định job đủ điều kiện khỏi việc worker thực sự nhận job.
+Queues decouple deciding that a job is eligible from a worker actually claiming the job.
 
-### 6.1. Ready queue
+### 6.1. Ready Queue
 
-Khi trigger xảy ra hoặc dependency hoàn tất, job được đưa vào ready queue. Scheduler lấy job từ queue theo chính sách chọn việc.
+When a trigger fires or dependencies complete, the job is placed in the ready queue. The scheduler pulls jobs from the queue according to a selection policy.
 
-### 6.2. Queue theo loại công việc
+### 6.2. Queues by Workload Kind
 
-Có thể tách queue theo loại task, tenant, mức ưu tiên hoặc tài nguyên cần thiết. Điều này giúp giới hạn tải và tránh một nhóm công việc chiếm hết worker.
+Queues can be separated by task type, tenant, priority level, or required resources. This helps bound load and keeps one group of jobs from monopolizing all workers.
 
-### 6.3. Queue có giới hạn
+### 6.3. Bounded Queues
 
-Nếu queue không giới hạn, một nguồn event nhanh hơn tốc độ xử lý có thể làm bộ nhớ tăng liên tục. Bounded queue cần chính sách khi đầy: backpressure, từ chối, lưu bền vững, gộp sự kiện hoặc bỏ sự kiện theo quy tắc.
+If a queue is unbounded, an event source faster than processing speed can cause memory to grow endlessly. Bounded queues need an overflow policy: backpressure, rejection, durable spilling, coalescing events, or dropping events according to rules.
 
 ### 6.4. Backpressure
 
-Backpressure truyền tín hiệu ngược về producer khi consumer không theo kịp. DSL hoặc runtime có thể giới hạn tốc độ kích hoạt, số job đang chờ hoặc số event được nhận.
+Backpressure signals upstream producers to slow down when consumers fall behind. The DSL or runtime can limit trigger rates, pending job counts, or accepted event counts.
 
-### 6.5. Persistent queue
+### 6.5. Persistent Queues
 
-Queue lưu bền vững giữ job qua lần restart của runtime. Nó cần cơ chế ghi nhận trạng thái, lease, retry và khôi phục các job đang chạy dở. Queue trong bộ nhớ đơn giản hơn nhưng có thể mất công việc khi tiến trình dừng.
+A persistent queue retains jobs across runtime restarts. It requires state recording, leases, retries, and recovery for in-flight jobs. An in-memory queue is simpler but can lose work when the process stops.
 
-## 7. Chính sách ưu tiên và chọn công việc
+## 7. Priority and Work Selection Policies
 
-Khi nhiều job cùng sẵn sàng, scheduler cần một chính sách để chọn job kế tiếp.
+When multiple jobs are ready simultaneously, the scheduler needs a policy to choose the next job.
 
 ### 7.1. FIFO
 
-First In, First Out chọn job đến trước. Chính sách dễ hiểu và phù hợp khi các job có mức độ quan trọng tương đương. FIFO không xét deadline hoặc chi phí thực thi.
+First In, First Out picks the job that arrived earliest. It is intuitive and fits workloads where jobs have comparable importance. FIFO does not account for deadlines or execution costs.
 
-### 7.2. Priority scheduling
+### 7.2. Priority Scheduling
 
-Mỗi job có priority. Scheduler chọn job ưu tiên cao trước:
+Each job has a priority. The scheduler picks higher-priority jobs first:
 
 ~~~text
 task cap_nhat_so_du {
@@ -359,39 +359,39 @@ task tao_bao_cao {
 }
 ~~~
 
-DSL cần quy định chiều giá trị: số lớn hơn có ưu tiên cao hơn hay ngược lại; giá trị mặc định; phạm vi priority; và cách xử lý job có cùng mức.
+The DSL must define value direction: whether larger numbers mean higher priority or vice versa; default values; priority ranges; and how jobs at the same level are ordered.
 
 ### 7.3. Starvation
 
-Nếu job ưu tiên thấp liên tục bị job ưu tiên cao vượt lên, nó có thể không bao giờ được chạy. Đây là starvation. Scheduler có thể dùng aging, tăng priority theo thời gian chờ hoặc dành quota tối thiểu cho mỗi nhóm.
+If low-priority jobs are continually overtaken by high-priority jobs, they may never run. This is starvation. The scheduler can use aging, boosting priority over wait time, or reserving minimum quotas for each group.
 
-### 7.4. Round robin
+### 7.4. Round Robin
 
-Round robin phân phối cơ hội theo vòng giữa các queue hoặc nhóm công việc. Nó hữu ích khi cần công bằng giữa tenant hoặc loại task, nhưng không nhất thiết tối ưu deadline.
+Round robin distributes opportunities cyclically across queues or job groups. It is useful for fairness across tenants or task types, though it does not necessarily optimize deadlines.
 
-### 7.5. Weighted fair scheduling
+### 7.5. Weighted Fair Scheduling
 
-Weighted fair scheduling phân chia năng lực theo trọng số. Tenant có weight lớn được cấp tỷ lệ worker time cao hơn, nhưng tenant khác vẫn nhận được phần tài nguyên.
+Weighted fair scheduling allocates capacity by weight. Tenants with higher weights receive a larger share of worker time, while other tenants still receive a portion of resources.
 
 ### 7.6. Earliest Deadline First
 
-Earliest Deadline First (EDF) ưu tiên job có deadline gần nhất. Nó phù hợp với một số workload có deadline, nhưng cần ước lượng thời gian chạy và chính sách khi không thể đáp ứng tất cả deadline.
+Earliest Deadline First (EDF) prioritizes the job with the nearest deadline. It suits deadline-driven workloads, though it requires runtime estimates and a policy when not all deadlines can be met.
 
-### 7.7. Aging và fairness
+### 7.7. Aging and Fairness
 
-Aging tăng mức ưu tiên của job theo thời gian chờ để giảm starvation. Fairness cần được đo theo mục tiêu cụ thể: số job, thời gian CPU, thời gian worker hay tài nguyên chuyên biệt.
+Aging increases a job's priority based on wait duration to reduce starvation. Fairness must be measured against concrete goals: job count, CPU time, worker time, or specialized resources.
 
-### 7.8. Tie-breaking
+### 7.8. Tie-Breaking
 
-Khi nhiều job có cùng priority hoặc deadline, cần quy tắc phụ ổn định, ví dụ thời điểm enqueue rồi đến job ID. Thứ tự xác định giúp debug và kiểm thử dễ hơn.
+When multiple jobs share the same priority or deadline, a stable secondary rule is needed, such as enqueue timestamp followed by job ID. Deterministic ordering simplifies debugging and testing.
 
-## 8. Concurrency và giới hạn chạy đồng thời
+## 8. Concurrency and Simultaneous Execution Limits
 
-Concurrency xác định có bao nhiêu job hoặc task được phép chạy cùng lúc.
+Concurrency defines how many jobs or tasks are allowed to run simultaneously.
 
-### 8.1. Global concurrency limit
+### 8.1. Global Concurrency Limit
 
-Runtime có thể giới hạn tổng số job đang chạy để bảo vệ CPU, bộ nhớ hoặc dịch vụ phụ thuộc.
+The runtime can cap total running jobs to protect CPU, memory, or dependent services.
 
 ~~~text
 scheduler {
@@ -399,9 +399,9 @@ scheduler {
 }
 ~~~
 
-### 8.2. Per-schedule limit
+### 8.2. Per-Schedule Limit
 
-Một schedule có thể giới hạn số lần chạy đồng thời:
+A schedule can limit simultaneous runs:
 
 ~~~text
 schedule dong_bo_kho {
@@ -411,11 +411,11 @@ schedule dong_bo_kho {
 }
 ~~~
 
-Nếu lần trước chưa hoàn tất khi trigger mới đến, runtime cần quy định skip, queue, replace hoặc chạy song song.
+If the previous run has not finished when a new trigger arrives, the runtime must define whether to skip, queue, replace, or run concurrently.
 
-### 8.3. Per-key concurrency
+### 8.3. Per-Key Concurrency
 
-Có thể cho phép chạy song song giữa các đơn hàng nhưng không chạy đồng thời hai job của cùng một đơn:
+Parallel execution can be allowed across different orders while preventing two jobs for the same order from running concurrently:
 
 ~~~text
 task cap_nhat_don_hang {
@@ -424,27 +424,27 @@ task cap_nhat_don_hang {
 }
 ~~~
 
-Concurrency key cần được tính ổn định và có phạm vi rõ ràng. Nếu key null hoặc không xác định, runtime cần có chính sách mặc định.
+The concurrency key must be computed deterministically and have a clear scope. If the key is null or undefined, the runtime needs a default policy.
 
-### 8.4. Giới hạn theo tenant
+### 8.4. Per-Tenant Limits
 
-Trong hệ thống nhiều khách hàng, quota theo tenant giúp một tenant có tải lớn không chiếm toàn bộ worker. Quota có thể tính theo số job, CPU time, request rate hoặc resource unit.
+In multi-tenant systems, per-tenant quotas keep a heavy-load tenant from consuming all workers. Quotas can be measured by job count, CPU time, request rate, or resource units.
 
-### 8.5. Resource semaphore
+### 8.5. Resource Semaphores
 
-Một task có thể cần một tài nguyên độc quyền hoặc số lượng giới hạn, ví dụ một kết nối thiết bị hoặc tối đa ba phiên xử lý. Semaphore giúp giới hạn số task đồng thời sử dụng tài nguyên.
+A task may require an exclusive or bounded resource, such as a device connection or at most three processing sessions. Semaphores limit how many tasks concurrently use the resource.
 
-### 8.6. Concurrency không bảo đảm thứ tự hoàn tất
+### 8.6. Concurrency Does Not Guarantee Completion Order
 
-Hai task được khởi chạy theo thứ tự A rồi B có thể hoàn tất theo thứ tự B rồi A. Nếu thứ tự hoàn tất ảnh hưởng nghiệp vụ, cần dependency, lock hoặc cơ chế tuần tự hóa thích hợp.
+Two tasks launched in order `A` then `B` may complete in order `B` then `A`. If completion order matters to business logic, explicit dependencies, locks, or serialization mechanisms are needed.
 
-## 9. Tài nguyên và khả năng worker
+## 9. Resources and Worker Capabilities
 
-Scheduler cần biết công việc yêu cầu gì và worker nào có thể đáp ứng.
+The scheduler must know what work requires and which workers can fulfill it.
 
-### 9.1. Resource requirements
+### 9.1. Resource Requirements
 
-Task có thể khai báo tài nguyên:
+Tasks can declare resource requirements:
 
 ~~~text
 task xu_ly_anh {
@@ -454,31 +454,31 @@ task xu_ly_anh {
 }
 ~~~
 
-Scheduler chỉ nên giao job cho worker đáp ứng các yêu cầu và quota.
+The scheduler should assign jobs only to workers meeting the requirements and quotas.
 
-### 9.2. Worker capabilities
+### 9.2. Worker Capabilities
 
-Worker có thể đăng ký capability như database, gpu, java-compiler hoặc region-vn. Capability giúp scheduler tránh gửi job đến worker không có thư viện, thiết bị hoặc quyền cần thiết.
+Workers can register capabilities such as `database`, `gpu`, `java-compiler`, or `region-vn`. Capabilities prevent the scheduler from sending jobs to workers lacking required libraries, hardware, or permissions.
 
-### 9.3. Affinity và anti-affinity
+### 9.3. Affinity and Anti-Affinity
 
-Affinity ưu tiên chạy các task liên quan trên cùng worker hoặc cùng vùng dữ liệu để giảm truyền dữ liệu. Anti-affinity yêu cầu các replica chạy tách biệt để giảm rủi ro cùng hỏng.
+Affinity prefers running related tasks on the same worker or data locality to reduce data transfer. Anti-affinity requires replicas to run separately to reduce correlated failure risk.
 
-### 9.4. Resource reservation
+### 9.4. Resource Reservation
 
-Scheduler có thể đặt chỗ tài nguyên trước khi giao job. Reservation cần được giải phóng khi job kết thúc, timeout hoặc bị hủy. Nếu worker chết, lease hoặc timeout giúp thu hồi reservation bị bỏ lại.
+The scheduler can reserve resources before dispatching a job. Reservations must be released when the job finishes, times out, or is cancelled. If a worker dies, leases or timeouts help reclaim abandoned reservations.
 
-### 9.5. Ước lượng và giới hạn
+### 9.5. Estimates vs. Hard Limits
 
-Khai báo tài nguyên là hợp đồng hoặc ước lượng. Runtime cần quyết định điều gì xảy ra khi task dùng vượt mức: throttling, hủy job, tăng giới hạn hoặc ghi nhận violation.
+Resource declarations are either contracts or estimates. The runtime must decide what happens when a task exceeds limits: throttling, killing the job, raising the limit, or logging a violation.
 
-## 10. Deadline, timeout và thời gian chờ
+## 10. Deadlines, Timeouts, and Wait Times
 
-Deadline và timeout đều liên quan thời gian nhưng biểu diễn điều kiện khác nhau.
+Deadlines and timeouts both relate to time, yet express different conditions.
 
-### 10.1. Deadline
+### 10.1. Deadlines
 
-Deadline là thời điểm muộn nhất mà công việc cần hoàn thành:
+A deadline is the latest point in time by which work must finish:
 
 ~~~text
 task gui_xac_nhan {
@@ -486,11 +486,11 @@ task gui_xac_nhan {
 }
 ~~~
 
-Job có thể bị từ chối nếu không thể bắt đầu kịp hoặc bị đánh dấu trễ nếu hoàn tất sau deadline. Cần quy định scheduler kiểm tra deadline ở thời điểm enqueue, dispatch hay completion.
+A job can be rejected if it cannot start in time, or marked late if it finishes past its deadline. It must be specified whether the scheduler checks deadlines at enqueue, dispatch, or completion.
 
-### 10.2. Execution timeout
+### 10.2. Execution Timeouts
 
-Execution timeout giới hạn thời gian task được phép chạy sau khi bắt đầu:
+An execution timeout limits how long a task may run after starting:
 
 ~~~text
 task dong_bo {
@@ -498,25 +498,25 @@ task dong_bo {
 }
 ~~~
 
-Khi hết timeout, runtime có thể gửi cancellation signal, ngắt tiến trình hoặc đánh dấu timed out. Không phải tác vụ nào cũng có thể dừng tức thì; cần quy định cách xử lý side effect đang diễn ra.
+When the timeout expires, the runtime can send a cancellation signal, interrupt the process, or mark it timed out. Not every task can stop instantaneously; handling of in-progress side effects must be specified.
 
-### 10.3. Queue timeout
+### 10.3. Queue Timeouts
 
-Queue timeout giới hạn thời gian job được chờ trước khi worker nhận. Nó khác execution timeout: job có thể chưa bắt đầu nhưng đã quá hạn.
+A queue timeout limits how long a job may wait before a worker claims it. It differs from an execution timeout: a job might expire before ever starting.
 
-### 10.4. Start deadline và completion deadline
+### 10.4. Start Deadlines vs. Completion Deadlines
 
-Start deadline yêu cầu job bắt đầu trước một thời điểm; completion deadline yêu cầu hoàn tất trước thời điểm đó. DSL nên dùng tên rõ ràng thay vì một trường deadline mơ hồ nếu cả hai loại đều được hỗ trợ.
+A start deadline requires a job to start before a timestamp; a completion deadline requires finishing before that timestamp. The DSL should use explicit field names rather than an ambiguous single `deadline` field if both are supported.
 
-### 10.5. Deadline propagation
+### 10.5. Deadline Propagation
 
-Workflow có thể truyền deadline còn lại xuống task con. Nếu task cha chỉ còn 20 giây, task con không nên tự nhận timeout 5 phút trừ khi đặc tả cho phép chạy vượt deadline tổng.
+A workflow can pass remaining deadline budget down to child tasks. If the parent task has only 20 seconds remaining, a child task should not independently get a 5-minute timeout unless the specification allows exceeding the total deadline.
 
-## 11. Retry và backoff
+## 11. Retries and Backoff
 
-Retry là chính sách thử lại công việc sau thất bại tạm thời. Scheduler cần quyết định khi nào tạo attempt mới và cách tránh retry vô hạn.
+Retry is the policy of re-attempting work after a transient failure. The scheduler must decide when to create a new attempt and how to avoid infinite retries.
 
-### 11.1. Retry count
+### 11.1. Retry Count
 
 ~~~text
 task goi_dich_vu {
@@ -524,11 +524,11 @@ task goi_dich_vu {
 }
 ~~~
 
-Cần làm rõ retries = 3 nghĩa là ba lần thử tổng cộng hay một lần đầu cộng ba lần retry.
+It must be clarified whether `retries = 3` means three attempts total or one initial attempt plus three retries.
 
-### 11.2. Fixed delay
+### 11.2. Fixed Delay
 
-Sau mỗi lần thất bại, chờ một khoảng cố định:
+After each failure, wait a fixed interval:
 
 ~~~text
 retry {
@@ -537,163 +537,163 @@ retry {
 }
 ~~~
 
-### 11.3. Exponential backoff
+### 11.3. Exponential Backoff
 
-Exponential backoff tăng thời gian chờ sau mỗi lần thất bại, thường theo công thức:
+Exponential backoff increases wait duration after each failure, typically by the formula:
 
 ~~~text
 delay(n) = min(max_delay, base_delay * 2^(n - 1))
 ~~~
 
-Có thể thêm jitter ngẫu nhiên để nhiều client không retry cùng lúc sau một sự cố.
+Random jitter can be added so multiple clients do not retry simultaneously after an outage.
 
-### 11.4. Retry theo loại lỗi
+### 11.4. Retrying by Error Kind
 
-Lỗi mạng tạm thời có thể retry; lỗi kiểu dữ liệu hoặc quyền truy cập thường không thể khắc phục bằng cách thử lại ngay. DSL có thể phân loại lỗi retryable và non-retryable hoặc cho phép predicate xác định.
+Transient network errors can be retried; data-type or permission errors typically cannot be fixed by retrying immediately. The DSL can classify retryable and non-retryable errors or allow predicates to decide.
 
 ### 11.5. Idempotency
 
-Retry có thể khiến cùng một thao tác được thực hiện nhiều lần. Task có side effect nên hỗ trợ idempotency key, kiểm tra trạng thái trước khi ghi hoặc dùng transaction phù hợp. Không được giả định một lần chạy thất bại nghĩa là không có side effect nào xảy ra.
+Retries can cause the same operation to run multiple times. Tasks with side effects should support idempotency keys, check state before writing, or use appropriate transactions. A failed run must never be assumed to have produced zero side effects.
 
-### 11.6. Retry budget
+### 11.6. Retry Budgets
 
-Retry budget giới hạn tổng số lần thử hoặc tổng thời gian dành cho retry trong một khoảng. Nó ngăn sự cố ở dịch vụ phụ thuộc tạo ra lượng tải lớn hơn khi hệ thống đang suy giảm.
+A retry budget caps total attempts or total time spent retrying within a window. It prevents outages in dependent services from generating amplified load while the system is degraded.
 
-### 11.7. Dead-letter queue
+### 11.7. Dead-Letter Queues
 
-Job vượt quá retry policy có thể được đưa vào dead-letter queue để điều tra hoặc xử lý thủ công. Cần lưu input, lỗi cuối, attempt history và nguồn trigger theo chính sách bảo mật dữ liệu.
+Jobs exceeding retry policies can be routed to a dead-letter queue for investigation or manual handling. Inputs, last error, attempt history, and trigger source should be stored according to data security policies.
 
-## 12. Misfire và các lần chạy bị lỡ
+## 12. Misfires and Missed Runs
 
-Misfire xảy ra khi một lần chạy theo lịch đã đến hạn nhưng scheduler không thể thực hiện đúng thời điểm, ví dụ runtime dừng, queue đầy hoặc worker không có sẵn.
+A misfire occurs when a scheduled run comes due yet the scheduler cannot execute it on time—for example because the runtime stopped, the queue was full, or no workers were available.
 
-### 12.1. Các chính sách phổ biến
+### 12.1. Common Policies
 
-Khi khởi động lại, scheduler có thể:
+Upon recovery or restart, the scheduler can:
 
-- **Skip:** Bỏ qua lần chạy đã lỡ.
-- **Fire once now:** Chạy một lần ngay để bù các lần đã lỡ.
-- **Catch up all:** Chạy lần lượt tất cả kỳ bị lỡ.
-- **Coalesce:** Gộp nhiều lần bị lỡ thành một job.
-- **Expire:** Bỏ job nếu đã quá thời hạn cho phép.
+- **Skip:** ignore missed runs.
+- **Fire once now:** run once immediately to make up for missed runs.
+- **Catch up all:** sequentially run every missed period.
+- **Coalesce:** merge multiple missed runs into a single job.
+- **Expire:** drop the job if past its allowable grace period.
 
-### 12.2. Chọn chính sách theo nghiệp vụ
+### 12.2. Choosing Policies by Business Need
 
-Đồng bộ trạng thái hiện tại có thể chỉ cần chạy một lần sau khi khởi động lại; việc tính lãi theo từng kỳ có thể cần catch up từng kỳ; gửi thông báo định kỳ có thể bỏ qua những lần đã quá hạn. Chính sách không nên dùng chung một cách máy móc.
+Synchronizing current state might only need running once after restart; calculating periodic interest might require catching up every period; sending periodic alerts might skip overdue runs. Policies should not be applied uniformly without thought.
 
-### 12.3. Catch-up và tải đột biến
+### 12.3. Catch-Up and Load Spikes
 
-Nếu một scheduler dừng nhiều giờ và khi khởi động tạo hàng nghìn job bù, queue có thể bị quá tải. Cần giới hạn catch-up, tốc độ phát job và mức ưu tiên so với công việc mới.
+If a scheduler stops for hours and generates thousands of catch-up jobs upon startup, the queue can be overwhelmed. Catch-up bounds, emission rate limits, and priority relative to fresh work are needed.
 
-### 12.4. Lưu lần chạy dự kiến cuối cùng
+### 12.4. Persisting the Last Scheduled Run
 
-Scheduler bền vững nên lưu trạng thái lịch hoặc cursor thời gian để xác định những lần nào đã được xử lý. Nếu không, restart có thể tạo job trùng hoặc bỏ sót.
+A durable scheduler should store schedule state or a time cursor to know which occurrences were already processed. Otherwise, restarts can create duplicate or skipped runs.
 
-## 13. Cancellation, pause và reschedule
+## 13. Cancellation, Pause, and Rescheduling
 
-Lịch và job có thể được điều khiển sau khi tạo.
+Schedules and jobs can be controlled after creation.
 
-### 13.1. Pause schedule
+### 13.1. Pausing a Schedule
 
-Pause ngăn schedule tạo job mới nhưng không nhất thiết dừng job đang chạy. DSL hoặc API quản trị cần phân biệt pause trigger với cancel active job.
+Pausing stops a schedule from creating new jobs without necessarily stopping running jobs. The DSL or administrative API should distinguish pausing triggers from cancelling active jobs.
 
-### 13.2. Resume schedule
+### 13.2. Resuming a Schedule
 
-Khi resume, runtime cần xác định có bù các lần bị lỡ hay áp dụng misfire policy. Hành vi này nên được công bố.
+When resuming, the runtime must define whether missed runs are caught up or follow a misfire policy. This behavior should be published clearly.
 
-### 13.3. Cancel job
+### 13.3. Cancelling a Job
 
-Cancel yêu cầu job dừng. Với task đang chạy, cancellation thường là cooperative: executor nhận tín hiệu và có cơ hội dọn dẹp. Nếu task không hỗ trợ cancellation, runtime cần timeout hoặc cơ chế cô lập tiến trình.
+Cancellation requests a job to stop. For running tasks, cancellation is typically cooperative: the executor receives a signal and gets a chance to clean up. If a task does not support cancellation, the runtime needs timeouts or process isolation.
 
-### 13.4. Reschedule
+### 13.4. Rescheduling
 
-Reschedule thay đổi thời điểm hoặc quy tắc chạy trong tương lai. Cần xác định nó có ảnh hưởng job đã được enqueue hay chỉ các lần trigger sau.
+Rescheduling changes future execution times or rules. It must be defined whether this affects already-enqueued jobs or only subsequent triggers.
 
-### 13.5. Graceful shutdown
+### 13.5. Graceful Shutdown
 
-Khi runtime dừng, scheduler có thể ngừng nhận trigger mới, chờ job đang chạy trong một khoảng grace period, lưu trạng thái và đưa job chưa hoàn tất về trạng thái có thể khôi phục.
+When the runtime stops, the scheduler can stop accepting new triggers, wait for running jobs during a grace period, persist state, and transition unfinished jobs into a recoverable state.
 
-## 14. Lập lịch phân tán
+## 14. Distributed Scheduling
 
-Trong hệ thống có nhiều runtime instance, nhiều node có thể cùng nhìn thấy một schedule. Nếu không phối hợp, cùng một lần trigger có thể tạo nhiều job trùng lặp.
+In systems with multiple runtime instances, multiple nodes can observe the same schedule. Without coordination, a single trigger can spawn duplicate jobs.
 
-### 14.1. Single leader
+### 14.1. Single Leader
 
-Một node được bầu làm leader để tạo trigger và enqueue job. Các node khác thực thi worker. Cần cơ chế leader election và xử lý khi leader mất kết nối.
+One node is elected leader to evaluate triggers and enqueue jobs. Other nodes act as workers. Leader election and handling of leader disconnects are required.
 
-### 14.2. Distributed lock
+### 14.2. Distributed Locks
 
-Distributed lock có thể ngăn nhiều node cùng xử lý một schedule tại một thời điểm. Lock cần có lease hoặc expiration để tránh bị giữ mãi khi node chết.
+Distributed locks can prevent multiple nodes from processing the same schedule simultaneously. Locks require leases or expirations so they are not held forever if a node dies.
 
-### 14.3. Lease
+### 14.3. Leases
 
-Lease là quyền sở hữu có thời hạn. Worker nhận job kèm lease; nếu không gia hạn hoặc hoàn tất trước hạn, job có thể được giao lại. Điều này tăng khả năng phục hồi nhưng cũng tạo khả năng một worker cũ vẫn đang chạy sau khi lease hết hạn.
+A lease is time-bounded ownership. A worker receives a job alongside a lease; if it fails to renew or finish before expiry, the job can be reassigned. This improves recoverability while introducing the possibility that an old worker is still running after its lease expired.
 
-### 14.4. Fencing token
+### 14.4. Fencing Tokens
 
-Fencing token là số thế hệ tăng dần gắn với lease. Tài nguyên đích có thể từ chối thao tác từ worker có token cũ, giúp ngăn owner đã mất quyền tiếp tục ghi dữ liệu.
+A fencing token is a monotonically increasing generation number attached to a lease. Target resources can reject operations from workers presenting stale tokens, preventing an owner that lost its lease from continuing to write data.
 
-### 14.5. At-least-once và at-most-once
+### 14.5. At-Least-Once vs. At-Most-Once
 
-At-least-once delivery có thể giao lại job khi không chắc worker đã hoàn tất; một job có thể được xử lý nhiều lần. At-most-once tránh giao trùng nhưng có thể mất job nếu lỗi xảy ra ở thời điểm không thuận lợi.
+At-least-once delivery may redeliver a job when uncertain whether a worker completed it; a job may be processed multiple times. At-most-once avoids duplicate delivery but can drop jobs if failures occur at an unfortunate moment.
 
-Exactly-once execution nói chung khó bảo đảm cho side effect tùy ý. Thực tế thường kết hợp giao at-least-once với idempotency, transaction và deduplication để đạt hiệu ứng nghiệp vụ tương đương một lần.
+Exactly-once execution is generally hard to guarantee for arbitrary side effects. In practice, systems combine at-least-once delivery with idempotency, transactions, and deduplication to achieve equivalent single-execution business effects.
 
-### 14.6. Clock và thời gian phân tán
+### 14.6. Clocks and Distributed Time
 
-Các node có thể lệch đồng hồ. Lịch theo thời gian cần nguồn clock đáng tin cậy, đồng bộ thời gian và quy tắc xử lý timestamp. Không nên dùng thời gian local của mỗi worker làm nguồn duy nhất để xác định thứ tự toàn cục.
+Nodes can experience clock skew. Time-based schedules require reliable clock sources, time synchronization, and timestamp handling rules. A worker's local clock should not be the sole source of truth for global ordering.
 
-### 14.7. Scheduler HA
+### 14.7. Scheduler High Availability
 
-High availability cần lưu bền vững trạng thái schedule/job, phát hiện node lỗi, khôi phục lease và tránh tạo trigger trùng. Việc chuyển leader phải có quy tắc rõ để không bỏ hoặc nhân đôi lần chạy.
+High availability requires durable storage of schedule/job state, node failure detection, lease recovery, and preventing duplicate triggers. Leader failover must have explicit rules so runs are neither dropped nor duplicated.
 
-## 15. Đồng thời, thứ tự và tính xác định
+## 15. Concurrency, Ordering, and Determinism
 
-Khi nhiều task chạy đồng thời, thứ tự hoàn tất có thể thay đổi giữa các lần thực thi. Điều này ảnh hưởng tính xác định của workflow.
+When multiple tasks run concurrently, completion order can vary across executions. This affects workflow determinism.
 
-### 15.1. Deterministic scheduling
+### 15.1. Deterministic Scheduling
 
-Scheduler xác định có cùng trạng thái và đầu vào thì chọn cùng công việc tiếp theo theo quy tắc. Determinism hữu ích cho kiểm thử và tái hiện lỗi, nhưng có thể bị phá bởi thời gian thực, event arrival hoặc trạng thái worker.
+A deterministic scheduler picks the same next piece of work given identical state and inputs according to rules. Determinism aids testing and bug reproduction, though it can be disrupted by wall-clock time, event arrival, or worker state.
 
-### 15.2. Deterministic execution
+### 15.2. Deterministic Execution
 
-Ngay cả khi thứ tự chọn job ổn định, task vẫn có thể cho kết quả khác do dữ liệu ngoài, randomness, clock hoặc side effect. Lập lịch xác định không tự bảo đảm thực thi xác định.
+Even with stable job selection order, tasks can still produce differing results due to external data, randomness, clocks, or side effects. Deterministic scheduling does not by itself guarantee deterministic execution.
 
-### 15.3. Ordering guarantee
+### 15.3. Ordering Guarantees
 
-DSL cần công bố phạm vi bảo đảm thứ tự: theo schedule, theo key, theo workflow, theo tenant hay toàn hệ thống. Không nên để người dùng suy ra thứ tự toàn cục từ thứ tự khai báo nếu scheduler chạy song song.
+The DSL must state the scope of ordering guarantees: per schedule, per key, per workflow, per tenant, or system-wide. Users should not infer global ordering from declaration order if the scheduler runs tasks in parallel.
 
-### 15.4. Serial execution
+### 15.4. Serial Execution
 
-Nếu các task sửa cùng một trạng thái, có thể yêu cầu chạy tuần tự theo key hoặc trong một critical section. Serial execution giảm race condition nhưng làm giảm throughput.
+If tasks mutate the same state, sequential execution by key or within a critical section may be required. Serial execution reduces race conditions at the expense of throughput.
 
-### 15.5. Event ordering
+### 15.5. Event Ordering
 
-Event broker có thể bảo đảm thứ tự trong một partition hoặc key nhưng không nhất thiết trên toàn hệ thống. Scheduler cần giữ ordering contract phù hợp với mô hình event của DSL.
+Event brokers may guarantee ordering within a partition or key, though not necessarily system-wide. The scheduler must preserve ordering contracts matching the DSL's event model.
 
 ### 15.6. Reproducibility
 
-Để tái hiện một lần chạy, cần lưu schedule version, input, event ID, thứ tự task, thời điểm trigger, policy và phiên bản runtime. Log chỉ ghi “job failed” là chưa đủ để tái tạo tình huống.
+To reproduce a run, the runtime must record schedule version, inputs, event IDs, task order, trigger timestamps, policies, and runtime version. A log line saying only "job failed" is insufficient to reconstruct the scenario.
 
-## 16. Điều kiện, dependency và kết quả thất bại
+## 16. Conditions, Dependencies, and Failure Outcomes
 
-Một workflow thực tế cần xác định task tiếp theo phụ thuộc kết quả trước đó như thế nào.
+A real-world workflow must specify how the next task depends on prior outcomes.
 
-### 16.1. Chạy sau thành công
+### 16.1. Run After Success
 
-Đây là quan hệ dependency phổ biến nhất. Task con chỉ chạy nếu tất cả task cha thành công.
+This is the most common dependency relation. A child task runs only if all parent tasks succeed.
 
-### 16.2. Chạy sau khi hoàn tất bất kể kết quả
+### 16.2. Run After Completion Regardless of Outcome
 
-Một task cleanup có thể cần chạy sau khi task cha kết thúc dù thành công hay thất bại:
+A cleanup task may need to run after a parent task ends whether it succeeded or failed:
 
 ~~~text
 task don_dep after completion(task_xu_ly)
 ~~~
 
-### 16.3. Nhánh theo kết quả
+### 16.3. Outcome-Based Branching
 
-Workflow có thể chọn nhánh dựa trên outcome:
+A workflow can branch based on outcome:
 
 ~~~text
 if payment.succeeded:
@@ -704,23 +704,23 @@ else:
 
 ### 16.4. Compensation
 
-Nếu một workflow nhiều bước đã tạo side effect rồi thất bại ở bước sau, compensation có thể thực hiện hành động bù như hoàn tiền hoặc trả lại tồn kho. Compensation không phải rollback cơ sở dữ liệu tự động; nó là logic nghiệp vụ được mô tả rõ.
+If a multi-step workflow produces side effects and fails at a later step, compensation can execute reverse actions such as refunding money or restoring inventory. Compensation is not automatic database rollback; it is explicitly specified business logic.
 
-### 16.5. Saga
+### 16.5. Sagas
 
-Saga tổ chức một quy trình phân tán thành nhiều bước có hành động bù tương ứng. Scheduler điều phối bước tiếp theo và compensation khi có lỗi. Mỗi bước cần idempotency và trạng thái bền vững.
+A saga structures a distributed process into multiple steps with corresponding compensating actions. The scheduler orchestrates subsequent steps and compensation on failure. Each step requires idempotency and durable state.
 
-### 16.6. Fail-fast và continue-on-error
+### 16.6. Fail-Fast vs. Continue-on-Error
 
-Một workflow có thể dừng ngay khi task lỗi hoặc tiếp tục các nhánh độc lập. DSL cần quy định rõ phạm vi: một task lỗi có hủy toàn workflow hay chỉ chặn các hậu duệ phụ thuộc vào nó.
+A workflow may halt immediately when a task fails or let independent branches continue. The DSL must define the scope explicitly: does one failed task cancel the entire workflow or only block its downstream dependents?
 
-## 17. Lập lịch theo sự kiện và event-driven workflow
+## 17. Event-Based Scheduling and Event-Driven Workflows
 
-Event-driven DSL phản ứng với sự kiện thay vì chỉ chạy theo đồng hồ.
+Event-driven DSLs react to events rather than running solely on clocks.
 
-### 17.1. Event subscription
+### 17.1. Event Subscriptions
 
-Schedule có thể đăng ký nhận một loại event và predicate lọc:
+A schedule can subscribe to an event type with a filter predicate:
 
 ~~~text
 schedule don_hang_gia_tri_cao {
@@ -730,51 +730,51 @@ schedule don_hang_gia_tri_cao {
 }
 ~~~
 
-### 17.2. Event time và processing time
+### 17.2. Event Time vs. Processing Time
 
-Event time là thời điểm sự kiện thực sự xảy ra theo nguồn dữ liệu; processing time là thời điểm runtime nhận và xử lý sự kiện. Event có thể đến muộn hoặc không theo thứ tự, nên DSL cần chọn loại thời gian cho cửa sổ và deadline.
+Event time is when the event actually occurred according to the data source; processing time is when the runtime received and processed it. Events can arrive late or out of order, so the DSL must select which time basis governs windows and deadlines.
 
 ### 17.3. Debounce
 
-Debounce gộp các sự kiện đến gần nhau và chỉ chạy sau khi khoảng yên lặng kết thúc. Nó hữu ích cho tác vụ cập nhật trạng thái sau nhiều thay đổi liên tiếp.
+Debounce merges events arriving closely together and runs only after a quiet period ends. It is useful for tasks updating state after bursts of consecutive changes.
 
 ### 17.4. Throttle
 
-Throttle giới hạn số lần kích hoạt trong một khoảng. Ví dụ chỉ cho phép gửi tối đa 10 thông báo mỗi phút.
+Throttle caps trigger frequency within an interval. For example, allowing at most 10 notifications per minute.
 
 ### 17.5. Coalescing
 
-Coalescing gộp nhiều trigger thành một lần chạy, có thể mang theo danh sách event hoặc trạng thái mới nhất. Cần xác định dữ liệu nào được giữ và có làm mất thông tin sự kiện hay không.
+Coalescing merges multiple triggers into a single run, optionally carrying the event list or latest state. It must be specified which data is kept and whether event details may be dropped.
 
 ### 17.6. Deduplication
 
-Event ID hoặc idempotency key giúp nhận diện sự kiện đã xử lý. Deduplication cần có thời gian lưu giữ và phạm vi duy nhất rõ ràng.
+Event IDs or idempotency keys help identify already-processed events. Deduplication needs explicit retention periods and uniqueness scopes.
 
 ### 17.7. Windowing
 
-Một số DSL xử lý luồng dữ liệu cần cửa sổ thời gian: tumbling, sliding hoặc session window. Scheduler hoặc stream processor xác định khi nào cửa sổ đóng và khi nào kết quả được phát ra.
+Some stream-processing DSLs require time windows: tumbling, sliding, or session windows. The scheduler or stream processor determines when windows close and when results emit.
 
-## 18. Lập lịch định kỳ và xử lý lần chạy chồng lấn
+## 18. Periodic Scheduling and Handling Overlapping Runs
 
-Lịch định kỳ có thể tạo trigger mới khi lần trước vẫn đang chạy.
+Periodic schedules can emit a new trigger while the previous run is still active.
 
 ### 18.1. Skip
 
-Nếu job trước chưa hoàn tất, bỏ lần trigger mới. Phù hợp khi chỉ cần kết quả gần nhất và không cần chạy bù từng kỳ.
+If the prior job has not finished, drop the new trigger. Suitable when only the latest result is needed and catching up every period is unnecessary.
 
 ### 18.2. Queue
 
-Giữ lần trigger mới trong queue để chạy sau. Cần giới hạn backlog và quy tắc giữ thứ tự.
+Hold the new trigger in a queue to run later. Requires backlog limits and ordering rules.
 
-### 18.3. Replace hoặc coalesce
+### 18.3. Replace or Coalesce
 
-Hủy hoặc thay thế job cũ bằng job mới, hoặc gộp nhiều lần trigger thành một job. Cách này phù hợp với tác vụ tính lại snapshot nhưng có thể không phù hợp với xử lý giao dịch từng sự kiện.
+Cancel or replace the old job with the new one, or merge multiple waiting triggers into one job. This fits snapshot recomputation tasks, though it may not suit per-event transaction processing.
 
-### 18.4. Allow overlap
+### 18.4. Allow Overlap
 
-Cho phép nhiều lần chạy cùng schedule đồng thời. Cần bảo đảm task an toàn với dữ liệu dùng chung hoặc có partition key.
+Permit multiple runs of the same schedule simultaneously. Requires ensuring tasks are safe with shared data or use partition keys.
 
-### 18.5. Policy minh họa
+### 18.5. Illustrative Policy
 
 ~~~text
 schedule tao_snapshot {
@@ -785,15 +785,15 @@ schedule tao_snapshot {
 }
 ~~~
 
-Tên policy và cú pháp là minh họa; semantics phải được đặc tả chính xác, nhất là việc job đang chạy có bị hủy hay chỉ gộp trigger chờ.
+Policy names and syntax are illustrative; exact semantics must be specified, especially whether an active running job gets cancelled or only queued triggers are coalesced.
 
-## 19. Tạm dừng, lịch làm việc và calendar
+## 19. Pausing, Working Hours, and Calendars
 
-Một số công việc chỉ được chạy trong khung giờ hoặc ngày làm việc.
+Some jobs may run only within specific time windows or business days.
 
-### 19.1. Working calendar
+### 19.1. Working Calendars
 
-DSL có thể tham chiếu calendar chứa ngày làm việc, ngày nghỉ và giờ hoạt động:
+A DSL can reference a calendar containing business days, holidays, and operating hours:
 
 ~~~text
 schedule xu_ly_yeu_cau {
@@ -803,49 +803,49 @@ schedule xu_ly_yeu_cau {
 }
 ~~~
 
-### 19.2. Holiday calendar
+### 19.2. Holiday Calendars
 
-Lịch nghỉ có thể khác nhau theo quốc gia, vùng hoặc tổ chức. Calendar cần được version hóa để lịch sử và lần chạy tương lai có thể được giải thích.
+Holiday calendars vary by country, region, or organization. Calendars should be versioned so historical and future runs can be explained.
 
-### 19.3. Blackout window
+### 19.3. Blackout Windows
 
-Blackout window là khoảng thời gian không được chạy một số tác vụ, ví dụ khi bảo trì hệ thống hoặc đóng sổ kế toán.
+A blackout window is a period during which certain tasks must not run, such as during system maintenance or accounting close.
 
-### 19.4. Calendar update
+### 19.4. Calendar Updates
 
-Khi calendar thay đổi, scheduler cần quyết định có tính lại các trigger đã tạo hay chỉ áp dụng cho lịch tương lai. Thay đổi lịch có thể làm dịch chuyển deadline hoặc lần chạy đã được enqueue.
+When a calendar changes, the scheduler must decide whether to recompute already-generated triggers or apply changes only to future schedules. Calendar changes can shift deadlines or already-enqueued runs.
 
-## 20. Tính bền vững và khôi phục trạng thái scheduler
+## 20. Scheduler Durability and State Recovery
 
-Scheduler production thường cần giữ trạng thái qua restart hoặc lỗi node.
+Production schedulers typically must preserve state across restarts or node failures.
 
-### 20.1. Lưu schedule definition
+### 20.1. Persisting Schedule Definitions
 
-Lưu biểu thức lịch, timezone, tham số, version DSL và trạng thái pause/active. Nên giữ bản definition đã được validate để tránh đọc một cấu hình dở dang.
+Persist schedule expressions, timezones, parameters, DSL versions, and paused/active states. Validated definitions should be stored to avoid reading half-written configurations.
 
-### 20.2. Lưu next fire time
+### 20.2. Persisting Next Fire Time
 
-Scheduler có thể lưu lần trigger kế tiếp. Khi khởi động, nó so sánh thời gian hiện tại với next fire time và áp dụng misfire policy.
+The scheduler can persist the next trigger timestamp. On startup, it compares current time against `next fire time` and applies the misfire policy.
 
-### 20.3. Lưu job state
+### 20.3. Persisting Job State
 
-Job state cần được cập nhật bền vững tại các chuyển trạng thái quan trọng. Cần tránh trạng thái queue nói job đang chờ trong khi worker đã chạy hoặc ngược lại.
+Job state must be updated durably at key state transitions. Avoid inconsistencies where the queue says a job is waiting while a worker is already running it, or vice versa.
 
-### 20.4. Worker crash
+### 20.4. Worker Crashes
 
-Nếu worker chết giữa lúc chạy, job có thể ở RUNNING mãi. Lease timeout hoặc heartbeat cho phép scheduler nhận diện worker không còn hoạt động và quyết định retry hoặc đưa job vào trạng thái cần kiểm tra.
+If a worker dies mid-execution, a job could remain in `RUNNING` forever. Lease timeouts or heartbeats let the scheduler detect unresponsive workers and decide whether to retry or move the job to an inspection state.
 
-### 20.5. Recovery sau restart
+### 20.5. Recovery After Restart
 
-Khi runtime khởi động lại, scheduler đọc schedule và job state, khôi phục queue, kiểm tra lease hết hạn, xử lý misfire và tiếp tục dispatch. Các bước cần có thứ tự để tránh tạo job trùng.
+When the runtime restarts, the scheduler reads schedules and job states, restores queues, checks expired leases, processes misfires, and resumes dispatching. Steps must be ordered carefully to avoid generating duplicate jobs.
 
-### 20.6. State transition nguyên tử
+### 20.6. Atomic State Transitions
 
-Việc claim job và chuyển QUEUED sang RUNNING cần được thực hiện nguyên tử hoặc có cơ chế compare-and-set. Nếu hai worker cùng claim một job, side effect có thể bị thực hiện hai lần.
+Claiming a job and transitioning `QUEUED` to `RUNNING` must be atomic or use compare-and-set. If two workers claim the same job, side effects can run twice.
 
-## 21. Kiến trúc scheduler và executor
+## 21. Scheduler and Executor Architecture
 
-Một kiến trúc thường tách parser/validator, schedule registry, trigger engine, queue, dispatcher và worker pool.
+An architecture typically separates parser/validator, schedule registry, trigger engine, queue, dispatcher, and worker pool.
 
 ~~~mermaid
 flowchart TD
@@ -861,41 +861,41 @@ flowchart TD
     J --> D
 ~~~
 
-### 21.1. Schedule registry
+### 21.1. Schedule Registry
 
-Registry giữ các schedule đã đăng ký, phiên bản, trạng thái và metadata. Nó có thể hỗ trợ activate, pause, update hoặc remove schedule.
+The registry holds registered schedules, versions, states, and metadata. It can support activating, pausing, updating, or removing schedules.
 
-### 21.2. Trigger engine
+### 21.2. Trigger Engine
 
-Trigger engine tính thời điểm kế tiếp, nhận event và kiểm tra điều kiện kích hoạt. Nó tạo job khi trigger hợp lệ.
+The trigger engine computes upcoming fire times, receives events, and evaluates activation conditions. It creates jobs on valid triggers.
 
-### 21.3. Queue và dispatcher
+### 21.3. Queue and Dispatcher
 
-Queue giữ job ready. Dispatcher áp dụng priority, fairness, quota và khả năng worker để chọn job giao đi.
+The queue holds ready jobs. The dispatcher applies priority, fairness, quotas, and worker capabilities to pick jobs for dispatch.
 
-### 21.4. Worker pool
+### 21.4. Worker Pool
 
-Worker pool quản lý số worker, capability, heartbeat và trạng thái tải. Có thể dùng thread pool trong một tiến trình hoặc worker phân tán qua message broker.
+The worker pool manages worker counts, capabilities, heartbeats, and load status. It can use an in-process thread pool or distributed workers via a message broker.
 
-### 21.5. Task executor
+### 21.5. Task Executor
 
-Executor gọi logic thực thi DSL, cung cấp context, cancellation token, deadline và transaction scope nếu cần.
+The executor runs DSL execution logic, providing context, cancellation tokens, deadlines, and transaction scopes as needed.
 
-### 21.6. State store
+### 21.6. State Store
 
-State store lưu job, attempt, lease, next fire time và execution result. Với hệ thống cần khôi phục, dữ liệu này phải bền vững và có quy tắc nhất quán.
+The state store persists jobs, attempts, leases, next fire times, and execution results. For recoverable systems, this data must be durable and have consistency rules.
 
-### 21.7. Control plane và data plane
+### 21.7. Control Plane and Data Plane
 
-Control plane quản lý định nghĩa schedule, cấu hình và chính sách. Data plane nhận trigger, dispatch và thực thi job. Tách hai mặt phẳng giúp cập nhật cấu hình mà không làm gián đoạn toàn bộ worker.
+The control plane manages schedule definitions, configuration, and policies. The data plane receives triggers, dispatches, and executes jobs. Separating the two planes allows updating configuration without disrupting all workers.
 
-## 22. API và mô hình cấu hình cho DSL
+## 22. API and Configuration Model for DSLs
 
-DSL cần cung cấp cú pháp dễ đọc nhưng vẫn biểu đạt đủ semantics để runtime không phải đoán.
+The DSL needs readable syntax that still expresses sufficient semantics so the runtime never has to guess.
 
-### 22.1. Schedule declaration
+### 22.1. Schedule Declarations
 
-Một khai báo có thể gồm:
+A declaration may include:
 
 ~~~text
 schedule dong_bo_hang_ngay {
@@ -906,9 +906,9 @@ schedule dong_bo_hang_ngay {
 }
 ~~~
 
-### 22.2. Task declaration
+### 22.2. Task Declarations
 
-Task có thể khai báo priority, resource, timeout và retry:
+Tasks can declare priority, resources, timeouts, and retries:
 
 ~~~text
 task tinh_tong_ket {
@@ -919,135 +919,135 @@ task tinh_tong_ket {
 }
 ~~~
 
-### 22.3. Dependency declaration
+### 22.3. Dependency Declarations
 
-Dependency nên phân biệt điều kiện thành công, hoàn tất và kết quả cụ thể:
+Dependencies should distinguish success, completion, and specific outcomes:
 
 ~~~text
 task gui_bien_nhan after success(tao_hoa_don)
 task don_dep after completion(xu_ly_don)
 ~~~
 
-### 22.4. Defaults và inheritance
+### 22.4. Defaults and Inheritance
 
-Một schedule có thể kế thừa policy từ nhóm hoặc project. Cần quy định giá trị cục bộ có override giá trị cha không, danh sách có merge không và xung đột được xử lý thế nào.
+A schedule may inherit policies from a group or project. It must be specified whether local values override parent values, whether lists merge, and how conflicts are resolved.
 
-### 22.5. Validation trước khi đăng ký
+### 22.5. Validation Before Registration
 
-Runtime nên kiểm tra biểu thức lịch, timezone, dependency, priority range, resource request và quyền trước khi activate schedule. Schedule sai cấu hình không nên âm thầm được đăng ký với một hành vi mặc định không rõ.
+The runtime should validate schedule expressions, timezones, dependencies, priority ranges, resource requests, and permissions before activating a schedule. Misconfigured schedules should not silently register with unclear default behavior.
 
-## 23. Quan sát và vận hành scheduler
+## 23. Observing and Operating the Scheduler
 
-Scheduler cần cung cấp thông tin đủ để người vận hành biết job đang ở đâu, vì sao chưa chạy và tài nguyên có đang quá tải không.
+The scheduler must expose enough information for operators to see where jobs are, why they have not run, and whether resources are overloaded.
 
 ### 23.1. Metrics
 
-Các metric hữu ích gồm:
+Useful metrics include:
 
-- Số job theo trạng thái.
-- Độ dài ready queue.
-- Thời gian chờ trung bình và percentile.
-- Thời gian thực thi theo task.
-- Số retry và tỷ lệ thất bại.
-- Số lần misfire hoặc schedule trễ.
-- Worker utilization và số worker khả dụng.
-- Số job bị từ chối do quota hoặc thiếu capability.
+- Job counts by status.
+- Ready queue depth.
+- Average and percentile wait times.
+- Execution duration by task.
+- Retry counts and failure rates.
+- Misfire or late schedule counts.
+- Worker utilization and available worker count.
+- Jobs rejected due to quotas or missing capabilities.
 
 ### 23.2. Logs
 
-Log nên có job ID, attempt ID, schedule ID, workflow ID, task name, worker ID và correlation ID. Không nên ghi dữ liệu nhạy cảm trong payload hoặc thông báo lỗi.
+Logs should include job ID, attempt ID, schedule ID, workflow ID, task name, worker ID, and correlation ID. Sensitive data in payloads or error messages should not be logged.
 
-### 23.3. Distributed tracing
+### 23.3. Distributed Tracing
 
-Trace có thể liên kết trigger, enqueue, dispatch, task execution và các lời gọi dịch vụ bên ngoài. Nó giúp phân biệt thời gian chờ queue với thời gian thực thi.
+Traces can link triggers, enqueueing, dispatching, task execution, and external service calls. This separates queue wait time from actual execution time.
 
-### 23.4. Audit
+### 23.4. Auditing
 
-Thay đổi schedule, pause/resume, cancel, retry thủ công và chỉnh policy nên được audit nếu có ảnh hưởng nghiệp vụ hoặc vận hành.
+Schedule changes, pause/resume, cancellations, manual retries, and policy edits should be audited if they have business or operational impact.
 
-### 23.5. Giải thích vì sao job chưa chạy
+### 23.5. Explaining Why a Job Has Not Run
 
-Một hệ thống dễ vận hành nên có khả năng giải thích job đang BLOCKED do dependency, chờ tài nguyên, bị pause, ngoài working calendar, hết quota hay đang chờ priority. Trạng thái tổng quát PENDING thường không đủ để điều tra.
+An easily operable system should explain whether a job is `BLOCKED` by dependencies, waiting for resources, paused, outside working calendars, out of quota, or waiting on priority. A generic `PENDING` state is rarely enough for investigation.
 
-### 23.6. Lịch sử lần chạy
+### 23.6. Run History
 
-Người dùng cần xem lần trigger dự kiến, thời gian thực tế, độ trễ, attempt, worker, kết quả và lỗi. Lịch sử giúp đánh giá schedule có đáp ứng SLA hay không.
+Users need to see scheduled trigger time, actual time, latency, attempts, workers, outcomes, and errors. History helps evaluate whether schedules meet SLAs.
 
-## 24. Bảo mật và kiểm soát quyền
+## 24. Security and Access Control
 
-Lập lịch có thể tạo công việc tự động và lặp lại, vì vậy một khai báo sai hoặc độc hại có thể gây tải lớn hoặc thực hiện hành động ngoài dự kiến.
+Scheduling can generate automated, recurring work, so a faulty or malicious declaration can cause heavy load or perform unintended actions.
 
 ### 24.1. Authorization
 
-Chỉ chủ thể được phép mới có thể tạo, sửa, pause, resume hoặc cancel schedule. Quyền thực thi task cũng cần được kiểm tra ở runtime, không chỉ khi đăng ký.
+Only authorized principals can create, edit, pause, resume, or cancel schedules. Task execution permissions must also be checked at runtime, not only at registration time.
 
-### 24.2. Resource quota
+### 24.2. Resource Quotas
 
-Giới hạn số schedule, trigger rate, job concurrency, thời gian chạy và tài nguyên giúp ngăn một project chiếm toàn bộ hệ thống.
+Limiting schedule counts, trigger rates, job concurrency, runtime duration, and resources prevents one project from monopolizing the entire system.
 
-### 24.3. Giới hạn biểu thức lịch
+### 24.3. Restricting Schedule Expressions
 
-Một biểu thức cron có thể kích hoạt quá thường xuyên. Validator có thể từ chối tần suất vượt giới hạn hoặc yêu cầu quyền cao hơn.
+A cron expression can trigger overly frequently. The validator can reject frequencies exceeding limits or require elevated permissions.
 
-### 24.4. Tenant isolation
+### 24.4. Tenant Isolation
 
-Queue, state và quota của các tenant cần được phân tách phù hợp. Không nên để một tenant đọc payload hoặc hủy job của tenant khác.
+Queues, states, and quotas across tenants must be properly isolated. One tenant should not be able to read payloads or cancel jobs of another tenant.
 
-### 24.5. Secret và payload
+### 24.5. Secrets and Payloads
 
-Job parameters có thể chứa token hoặc dữ liệu cá nhân. Cần giới hạn quyền đọc, mã hóa khi lưu và tránh ghi toàn bộ payload vào log.
+Job parameters may contain tokens or personal data. Read permissions should be restricted, data encrypted at rest, and full payloads omitted from logs.
 
-### 24.6. Giới hạn retry
+### 24.6. Retry Limits
 
-Retry vô hạn có thể gây denial of service cho dịch vụ phụ thuộc. Cần max attempts, backoff, retry budget và cơ chế dead-letter.
+Unbounded retries can cause denial of service against dependent services. Max attempts, backoff, retry budgets, and dead-letter mechanisms are needed.
 
-## 25. Kiểm thử lập lịch
+## 25. Testing Scheduling
 
-Kiểm thử scheduler cần bao gồm cả quy tắc thời gian, trạng thái, concurrency và lỗi phân tán.
+Testing a scheduler must cover time rules, state, concurrency, and distributed failures.
 
-### 25.1. Dùng clock giả lập
+### 25.1. Using Mock Clocks
 
-Không nên phụ thuộc vào thời gian thực trong unit test. Inject clock hoặc virtual time để tiến nhanh đến thời điểm trigger, kiểm tra deadline và misfire một cách xác định.
+Unit tests should not rely on wall-clock time. Inject a clock or virtual time to fast-forward to trigger timestamps and test deadlines and misfires deterministically.
 
-### 25.2. Kiểm thử biểu thức lịch
+### 25.2. Testing Schedule Expressions
 
-Kiểm tra thời điểm kế tiếp, ngày cuối tháng, năm nhuận, timezone, daylight saving và khoảng thời gian không hợp lệ. Với cron, test theo dialect cụ thể.
+Test next fire times, end-of-month dates, leap years, timezones, daylight saving transitions, and invalid intervals. For cron, test against the specific dialect.
 
-### 25.3. Kiểm thử dependency graph
+### 25.3. Testing Dependency Graphs
 
-Kiểm tra DAG hợp lệ, chu trình, task ready, join all/any, nhánh thất bại và task cleanup.
+Test valid DAGs, cycles, ready tasks, `all`/`any` joins, failure branches, and cleanup tasks.
 
-### 25.4. Kiểm thử priority và fairness
+### 25.4. Testing Priority and Fairness
 
-Tạo nhiều queue có priority và weight khác nhau. Xác minh job ưu tiên cao được chọn đúng nhưng job ưu tiên thấp không bị starvation ngoài chính sách.
+Create multiple queues with different priorities and weights. Verify high-priority jobs are picked appropriately while low-priority jobs do not starve outside policy bounds.
 
-### 25.5. Kiểm thử concurrency
+### 25.5. Testing Concurrency
 
-Xác minh global limit, per-schedule limit, per-key lock và resource semaphore. Dùng barrier hoặc fake worker để tái hiện race condition.
+Verify global limits, per-schedule limits, per-key locks, and resource semaphores. Use barriers or fake workers to reproduce race conditions.
 
-### 25.6. Kiểm thử retry và idempotency
+### 25.6. Testing Retries and Idempotency
 
-Giả lập lỗi tạm thời, lỗi vĩnh viễn, worker crash và kết quả không rõ sau side effect. Xác minh attempt count, backoff, deduplication và trạng thái cuối.
+Simulate transient errors, permanent errors, worker crashes, and ambiguous outcomes after side effects. Verify attempt counts, backoff, deduplication, and final states.
 
-### 25.7. Kiểm thử misfire
+### 25.7. Testing Misfires
 
-Tiến clock qua nhiều kỳ trong lúc scheduler tạm dừng rồi khởi động lại. Kiểm tra skip, catch-up, coalesce hoặc expire theo policy.
+Advance the clock across multiple periods while the scheduler is paused, then restart it. Verify `skip`, `catch-up`, `coalesce`, or `expire` per policy.
 
-### 25.8. Kiểm thử phân tán
+### 25.8. Distributed Testing
 
-Mô phỏng hai scheduler cùng claim schedule, lease hết hạn, leader thay đổi và node mất kết nối. Xác minh không có chuyển trạng thái trái phép và side effect được bảo vệ bằng idempotency/fencing khi cần.
+Simulate two schedulers claiming the same schedule, lease expirations, leader failovers, and node disconnects. Verify no illegal state transitions occur and side effects are protected by idempotency/fencing as needed.
 
-### 25.9. Kiểm thử phục hồi
+### 25.9. Recovery Testing
 
-Khởi động lại runtime ở các thời điểm khác nhau: sau enqueue, sau claim, trong lúc task chạy và sau side effect nhưng trước khi ghi success. Kiểm tra job được khôi phục theo semantics đã công bố.
+Restart the runtime at different points: after enqueue, after claim, mid-task execution, and after side effect yet before recording success. Verify jobs recover according to published semantics.
 
-### 25.10. Kiểm thử tải
+### 25.10. Load Testing
 
-Tạo burst trigger và queue backlog để đo throughput, queue latency, fairness, bộ nhớ và khả năng backpressure.
+Generate trigger bursts and queue backlogs to measure throughput, queue latency, fairness, memory, and backpressure capability.
 
-## 26. Ví dụ tổng hợp: lập lịch workflow xử lý đơn hàng
+## 26. Comprehensive Example: Scheduling an Order Processing Workflow
 
-Giả sử DSL mô tả quy trình:
+Suppose a DSL describes the process:
 
 ~~~text
 workflow xu_ly_don_hang {
@@ -1079,161 +1079,161 @@ schedule xu_ly_don_moi {
 }
 ~~~
 
-### 26.1. Khi event đến
+### 26.1. When an Event Arrives
 
-Trigger engine nhận DonHangCreated, kiểm tra schema payload và tạo job. Job được ghi nhận với event ID, schedule ID và input parameters.
+The trigger engine receives `DonHangCreated`, validates the payload schema, and creates a job. The job is recorded with event ID, schedule ID, and input parameters.
 
-### 26.2. Task đầu tiên
+### 26.2. First Task
 
-Task xac_nhan đủ điều kiện vì không có dependency. Scheduler đưa nó vào ready queue và dispatcher chọn worker phù hợp.
+Task `xac_nhan` is eligible because it has no dependencies. The scheduler places it into the ready queue and the dispatcher picks an appropriate worker.
 
-### 26.3. Dependency được mở khóa
+### 26.3. Unlocking Dependencies
 
-Khi xac_nhan thành công, kiem_tra_ton_kho trở thành ready. Nếu worker inventory không khả dụng, task vẫn chờ và trạng thái giải thích cần thể hiện thiếu capability.
+When `xac_nhan` succeeds, `kiem_tra_ton_kho` becomes ready. If no `inventory` worker is available, the task stays waiting and the explanation status should reflect missing capability.
 
-### 26.4. Giới hạn theo đơn hàng
+### 26.4. Per-Order Concurrency Limit
 
-tru_ton_kho dùng concurrency key là ID đơn hàng. Hai job của cùng đơn không được trừ tồn kho đồng thời, trong khi các đơn khác vẫn có thể xử lý song song.
+`tru_ton_kho` uses the order ID as its concurrency key. Two jobs for the same order cannot deduct inventory simultaneously, while other orders can still process in parallel.
 
-### 26.5. Tạo hóa đơn và thông báo
+### 26.5. Invoice Generation and Notification
 
-Hóa đơn chỉ được tạo sau khi trừ tồn kho thành công. Thông báo được chạy sau khi bước tạo hóa đơn hoàn tất theo semantics completion; nếu cần chỉ gửi khi hóa đơn thành công, dependency phải dùng success.
+The invoice is created only after inventory deduction succeeds. Notification runs after invoice creation finishes per `completion` semantics; if it should run only when invoice generation succeeds, the dependency must use `success`.
 
-### 26.6. Lỗi và retry
+### 26.6. Errors and Retries
 
-Nếu xác nhận thất bại do lỗi mạng tạm thời, scheduler chờ theo retry policy. Nếu kiểm tra tồn kho báo hết hàng, đây có thể là kết quả nghiệp vụ chứ không phải lỗi retryable; workflow chuyển sang nhánh xử lý phù hợp.
+If confirmation fails due to a transient network error, the scheduler waits per retry policy. If inventory check reports out of stock, that may be a business outcome rather than a retryable error; the workflow transitions to the appropriate handling branch.
 
-### 26.7. Quan sát
+### 26.7. Observability
 
-Mỗi bước có job/attempt ID, thời gian chờ, worker và kết quả. Người vận hành có thể biết đơn hàng đang chờ inventory, đang retry hay đã hoàn tất.
+Each step carries job/attempt IDs, wait times, workers, and outcomes. Operators can see whether an order is waiting on inventory, retrying, or completed.
 
-## 27. Những sai lầm thường gặp
+## 27. Common Mistakes
 
-### 27.1. Nhầm trigger với thực thi
+### 27.1. Confusing Triggers with Execution
 
-Đến thời điểm trigger không có nghĩa task chắc chắn bắt đầu ngay. Job còn có thể chờ queue, quota, dependency hoặc worker.
+Reaching trigger time does not guarantee the task starts immediately. A job may still wait on queues, quotas, dependencies, or workers.
 
-### 27.2. Không xác định timezone
+### 27.2. Omitting Timezones
 
-Lịch theo giờ địa phương nhưng dùng timezone máy chủ có thể chạy sai thời điểm khi triển khai ở vùng khác. Hãy khai báo timezone hoặc quy định mặc định rõ ràng.
+Schedules meant for local time that rely on server timezones can run at the wrong time when deployed in other regions. Declare timezones or define explicit defaults.
 
-### 27.3. Không định nghĩa misfire
+### 27.3. Leaving Misfires Undefined
 
-Sau khi runtime dừng, scheduler có thể bỏ sót hoặc tạo hàng loạt lần chạy bù. Mỗi loại schedule cần policy phù hợp.
+After a runtime outage, the scheduler might drop runs or flood the system with catch-up runs. Each schedule type needs an appropriate policy.
 
-### 27.4. Retry mọi lỗi
+### 27.4. Retrying Every Error
 
-Retry lỗi dữ liệu hoặc quyền không giúp khắc phục nguyên nhân và có thể tăng tải. Cần phân loại retryable và non-retryable.
+Retrying data or permission errors does not fix root causes and increases load. Classify retryable vs. non-retryable errors.
 
-### 27.5. Giả định task chỉ chạy một lần
+### 27.5. Assuming Tasks Run Only Once
 
-Trong hệ thống phân tán, job có thể được giao lại sau timeout hoặc worker crash. Task có side effect cần idempotency hoặc cơ chế deduplication.
+In distributed systems, jobs can be reassigned after timeouts or worker crashes. Tasks with side effects need idempotency or deduplication mechanisms.
 
-### 27.6. Không giới hạn concurrency
+### 27.6. Leaving Concurrency Unbounded
 
-Trigger dồn dập có thể tạo quá nhiều job chạy cùng lúc, làm cạn connection pool hoặc gây quá tải dịch vụ phụ thuộc.
+Burst triggers can spawn too many simultaneous jobs, exhausting connection pools or overloading dependent services.
 
-### 27.7. Không kiểm tra dependency cycle
+### 27.7. Not Checking for Dependency Cycles
 
-Workflow có chu trình có thể không bao giờ có task ready. Validator nên phát hiện cycle trước khi activate.
+Workflows containing cycles may never have any ready tasks. The validator should detect cycles before activation.
 
-### 27.8. Không chống starvation
+### 27.8. Failing to Prevent Starvation
 
-Priority cao liên tục có thể chặn job thấp. Cần aging, fairness hoặc quota theo nhóm nếu nghiệp vụ yêu cầu.
+Sustained high-priority jobs can starve low-priority ones. Use aging, fairness, or per-group quotas if business rules require it.
 
-### 27.9. Cho rằng thứ tự khai báo là thứ tự hoàn tất
+### 27.9. Assuming Declaration Order Is Completion Order
 
-Khai báo task theo thứ tự không tự tạo bảo đảm hoàn tất tuần tự. Cần dependency hoặc serial policy rõ ràng.
+Declaring tasks sequentially does not automatically guarantee sequential completion. Explicit dependencies or serial policies are needed.
 
-### 27.10. Không lưu trạng thái bền vững
+### 27.10. Not Persisting State Durably
 
-Scheduler chỉ giữ trạng thái trong bộ nhớ có thể mất job khi restart. Hệ thống cần đảm bảo phục hồi phải lưu schedule, job và attempt state.
+Schedulers holding state only in memory can lose jobs on restart. Systems requiring recoverability must persist schedule, job, and attempt state.
 
-### 27.11. Không giải thích job bị chặn
+### 27.11. Not Explaining Blocked Jobs
 
-Một job ở trạng thái pending quá lâu cần có lý do cụ thể như dependency, quota, calendar, pause hoặc thiếu worker capability.
+A job staying pending too long needs a concrete reason such as dependency, quota, calendar, pause, or missing worker capability.
 
-### 27.12. Coi exactly-once là bảo đảm mặc định
+### 27.12. Treating Exactly-Once as a Default Guarantee
 
-Giao job một lần không đồng nghĩa side effect chỉ xảy ra một lần. Cần thiết kế transaction, idempotency, deduplication và fencing theo hệ thống đích.
+Delivering a job once does not mean its side effect occurred only once. Design transactions, idempotency, deduplication, and fencing per target system.
 
-## 28. Nguyên tắc thiết kế lập lịch cho DSL
+## 28. Design Principles for DSL Scheduling
 
-Một DSL có scheduler dễ hiểu cần công khai semantics và cho phép người dùng quan sát trạng thái.
+A DSL with an understandable scheduler must publish clear semantics and let users observe state.
 
-### 28.1. Cú pháp lịch phải không mơ hồ
+### 28.1. Schedule Syntax Must Be Unambiguous
 
-Phân biệt instant với duration, lịch theo đồng hồ với chu kỳ cố định, timezone, ngày nghỉ và cron dialect.
+Distinguish instants from durations, wall-clock schedules from fixed intervals, timezones, holidays, and cron dialects.
 
-### 28.2. Tách trigger khỏi dispatch
+### 28.2. Decouple Triggering from Dispatching
 
-Trigger xác định công việc đủ điều kiện; dispatcher chọn worker dựa trên priority, quota, capability và resource.
+Triggers determine when work is eligible; dispatchers select workers based on priority, quotas, capabilities, and resources.
 
-### 28.3. Định nghĩa state machine
+### 28.3. Define the State Machine
 
-Mọi chuyển trạng thái cần có điều kiện, tác nhân và quy tắc lưu bền vững. Tránh các trạng thái pending chung chung không giải thích được.
+Every state transition needs conditions, actors, and durable persistence rules. Avoid vague pending states that cannot be explained.
 
-### 28.4. Dependency phải được kiểm tra
+### 28.4. Validate Dependencies
 
-Validate cycle, điều kiện join, nhánh lỗi và task cleanup trước khi workflow được kích hoạt.
+Validate cycles, join conditions, failure branches, and cleanup tasks before activating workflows.
 
-### 28.5. Giới hạn concurrency và tài nguyên
+### 28.5. Bound Concurrency and Resources
 
-Hỗ trợ giới hạn toàn cục, theo schedule, tenant, key và loại resource. Mặc định cần an toàn và được tài liệu hóa.
+Support limits globally, per schedule, per tenant, per key, and per resource kind. Defaults should be safe and documented.
 
-### 28.6. Retry phải có giới hạn
+### 28.6. Bound Retries
 
-Định nghĩa attempt count, backoff, jitter, retryable errors, budget và dead-letter behavior.
+Define attempt counts, backoff, jitter, retryable errors, budgets, and dead-letter behavior.
 
-### 28.7. Có chính sách misfire
+### 28.7. Define Misfire Policies
 
-Mỗi schedule cần quy tắc khi runtime dừng hoặc quá tải: skip, catch-up, coalesce hay expire.
+Every schedule needs rules when the runtime stops or overloads: `skip`, `catch-up`, `coalesce`, or `expire`.
 
-### 28.8. Thiết kế cho phân tán
+### 28.8. Design for Distribution
 
-Nếu chạy nhiều node, cần lease, state store, claim nguyên tử, deduplication và idempotency. Không dựa vào một timer trong bộ nhớ để bảo đảm lịch toàn hệ thống.
+If running multiple nodes, use leases, state stores, atomic claims, deduplication, and idempotency. Do not rely on an in-memory timer for system-wide scheduling.
 
-### 28.9. Quan sát được
+### 28.9. Keep Everything Observable
 
-Hiển thị next fire time, job state, queue delay, attempt, worker, dependency block và lý do không dispatch.
+Expose next fire time, job state, queue delay, attempts, workers, dependency blocks, and reasons for not dispatching.
 
-### 28.10. Có thể kiểm thử xác định
+### 28.10. Enable Deterministic Testing
 
-Cho phép inject clock, fake worker và scheduler simulator để kiểm thử mà không chờ thời gian thực.
+Allow injecting clocks, fake workers, and scheduler simulators to test without waiting in real time.
 
-## 29. Thuật ngữ cần nhớ
+## 29. Key Terminology
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Scheduling | Quyết định thời điểm, thứ tự và cách phân phối công việc |
-| Scheduler | Thành phần điều phối trigger, queue và worker |
-| Trigger | Điều kiện hoặc sự kiện làm job đủ điều kiện được tạo |
-| Schedule | Quy tắc kích hoạt job theo thời gian hoặc sự kiện |
-| Job | Một lần chạy có danh tính và trạng thái |
-| Task | Đơn vị công việc được thực thi |
-| Workflow | Tập task có dependency hoặc điều kiện |
-| Ready Queue | Hàng đợi chứa job đủ điều kiện dispatch |
-| Priority Scheduling | Chọn job dựa trên mức ưu tiên |
-| Starvation | Công việc bị trì hoãn vô hạn do luôn bị việc khác vượt lên |
-| Aging | Tăng ưu tiên theo thời gian chờ để giảm starvation |
-| Round Robin | Phân phối cơ hội theo vòng giữa các nhóm |
-| Earliest Deadline First | Ưu tiên job có deadline gần nhất |
-| Concurrency Limit | Giới hạn số công việc chạy đồng thời |
-| Resource Semaphore | Cơ chế giới hạn số task cùng sử dụng tài nguyên |
-| Deadline | Thời điểm muộn nhất cần đạt một điều kiện hoàn thành |
-| Timeout | Khoảng thời gian tối đa cho một giai đoạn hoặc lần chạy |
-| Retry | Thử lại công việc sau thất bại |
-| Backoff | Khoảng chờ tăng dần giữa các lần retry |
-| Misfire | Lần chạy theo lịch bị lỡ thời điểm dự kiến |
-| Coalescing | Gộp nhiều trigger hoặc lần chạy bị lỡ thành một |
-| Idempotency | Chạy lặp không tạo thêm tác động ngoài kết quả đã ổn định |
-| Lease | Quyền sở hữu có thời hạn đối với job hoặc tài nguyên |
-| Fencing Token | Số thế hệ giúp từ chối thao tác từ owner cũ |
-| At-least-once | Giao ít nhất một lần, có thể giao trùng |
-| At-most-once | Giao tối đa một lần, có thể mất job |
-| DAG | Đồ thị có hướng không chu trình biểu diễn dependency |
-| Backpressure | Cơ chế giảm tốc producer khi consumer quá tải |
-| Dead-letter Queue | Nơi giữ job không thể xử lý sau chính sách retry |
-| Saga | Quy trình phân tán gồm các bước và hành động bù |
+| Scheduling | Deciding when, in what order, and how work is distributed |
+| Scheduler | Component coordinating triggers, queues, and workers |
+| Trigger | Condition or event making a job eligible to be created |
+| Schedule | Rule activating jobs by time or event |
+| Job | Single run with identity and state |
+| Task | Unit of work executed |
+| Workflow | Collection of tasks with dependencies or conditions |
+| Ready Queue | Queue holding jobs eligible for dispatch |
+| Priority Scheduling | Selecting jobs based on priority level |
+| Starvation | Work delayed indefinitely due to continually being overtaken |
+| Aging | Increasing priority with wait time to reduce starvation |
+| Round Robin | Distributing turns cyclically across groups |
+| Earliest Deadline First | Prioritizing jobs with nearest deadlines |
+| Concurrency Limit | Cap on simultaneously running work |
+| Resource Semaphore | Mechanism limiting tasks using a resource simultaneously |
+| Deadline | Latest time by which a completion condition must be met |
+| Timeout | Maximum duration for a phase or run |
+| Retry | Re-attempting work after failure |
+| Backoff | Increasing wait interval between retry attempts |
+| Misfire | Scheduled run missing its planned timestamp |
+| Coalescing | Merging multiple triggers or missed runs into one |
+| Idempotency | Repeated execution produces no extra effects beyond the stable result |
+| Lease | Time-bounded ownership of a job or resource |
+| Fencing Token | Generation number rejecting operations from stale owners |
+| At-least-once | Delivering at least once, possibly with duplicates |
+| At-most-once | Delivering at most once, risking lost jobs |
+| DAG | Directed acyclic graph representing dependencies |
+| Backpressure | Mechanism slowing producers when consumers overload |
+| Dead-letter Queue | Place holding jobs unprocessable after retry policies |
+| Saga | Distributed process of steps and compensating actions |
 
-Lập lịch là phần điều phối thời gian và tài nguyên của runtime DSL. Một scheduler cần kết hợp trigger, dependency, queue, priority, worker capability, concurrency, deadline và trạng thái job để quyết định công việc nào được chạy tiếp theo. Với lịch định kỳ, hệ thống còn phải xử lý timezone, misfire và các lần chạy chồng lấn; với môi trường phân tán, cần lease, lưu trạng thái bền vững, deduplication và idempotency. Khi các quy tắc này được biểu đạt rõ trong DSL và có thể quan sát, kiểm thử, người dùng có thể dự đoán cách workflow vận hành và người phát triển runtime có cơ sở để thực thi chúng nhất quán.
+Scheduling is the time- and resource-coordination layer of a DSL runtime. A scheduler must combine triggers, dependencies, queues, priorities, worker capabilities, concurrency, deadlines, and job states to decide what runs next. For recurring schedules, the system must also handle timezones, misfires, and overlapping runs; for distributed environments, leases, durable state persistence, deduplication, and idempotency are required. When these rules are clearly expressed in the DSL and remain observable and testable, users can predict how workflows behave and runtime developers have a solid basis to execute them consistently.

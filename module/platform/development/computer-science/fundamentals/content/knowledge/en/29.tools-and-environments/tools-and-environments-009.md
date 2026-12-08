@@ -1,73 +1,73 @@
-# Môi trường cục bộ, môi trường kiểm thử và sự khác biệt cấu hình
+# Local Environments, Test Environments, and Configuration Differences
 
-Khi học khoa học máy tính và bắt đầu xây dựng phần mềm, một tình huống rất phổ biến là chương trình chạy đúng trên máy của người viết nhưng thất bại trên máy đồng đội hoặc trong hệ thống kiểm thử tự động. Nguyên nhân có thể nằm ở phiên bản ngôn ngữ, thư viện, biến môi trường, quyền truy cập tệp, dữ liệu ban đầu hoặc một dịch vụ mà chương trình phụ thuộc. Hiểu **môi trường thực thi** và **cấu hình** giúp chúng ta giải thích, tái hiện và phòng tránh những khác biệt đó.
+When learning computer science and starting to build software, a very common situation is a program running properly on the author's machine yet failing on a teammate's machine or in an automated test system. The cause can lie in language versions, libraries, environment variables, file access permissions, initial data, or a service the program depends on. Understanding **runtime environments** and **configuration** helps us explain, reproduce, and prevent those discrepancies.
 
-## 1. Môi trường thực thi gồm những gì?
+## 1. What makes up a runtime environment?
 
-**Môi trường thực thi** là tập hợp các điều kiện mà chương trình cần để hoạt động. Mã nguồn giống nhau chưa đủ bảo đảm kết quả giống nhau nếu các điều kiện này khác nhau.
+A **runtime environment** is the collection of conditions a program needs in order to operate. Having identical source code is not enough to guarantee identical behavior if these conditions differ.
 
-| Thành phần | Ví dụ | Ảnh hưởng có thể thấy |
+| Component | Examples | Observable impact |
 | --- | --- | --- |
-| Hệ điều hành và phần cứng | Windows/Linux; kiến trúc x86-64/ARM | Cách xử lý đường dẫn, phân biệt chữ hoa và chữ thường, khả năng chạy tệp nhị phân |
-| Runtime và công cụ | Python 3.x, JDK, Node.js; trình biên dịch | Cú pháp hỗ trợ, cách xử lý thư viện, lỗi tương thích |
-| Thư viện phụ thuộc | Phiên bản gói, driver cơ sở dữ liệu | Hàm đổi hành vi, API không còn tương thích |
-| Cấu hình ứng dụng | Địa chỉ dịch vụ, cổng, thời gian chờ, mức ghi log | Chương trình kết nối đến nơi nào và xử lý ra sao |
-| Dữ liệu và trạng thái | Cơ sở dữ liệu, tệp tải lên, dữ liệu kiểm thử | Kết quả truy vấn hoặc luồng xử lý khác nhau |
-| Dịch vụ bên ngoài | Cơ sở dữ liệu, hàng đợi, API, hệ thống xác thực | Lỗi kết nối, giới hạn tốc độ, độ trễ |
-| Quyền và tài nguyên | Quyền đọc/ghi, CPU, RAM, mạng | Truy cập bị từ chối, thiếu bộ nhớ, quá thời gian |
+| Operating system and hardware | Windows/Linux; x86-64/ARM architecture | Path handling, case sensitivity, ability to run binaries |
+| Runtime and tools | Python 3.x, JDK, Node.js; compilers | Supported syntax, library behavior, compatibility errors |
+| Library dependencies | Package versions, database drivers | Functions change behavior, incompatible APIs |
+| Application configuration | Service address, port, timeout, log level | Where the program connects and how it behaves |
+| Data and state | Databases, uploaded files, test data | Different query results or execution flows |
+| External services | Databases, queues, APIs, auth systems | Connection failures, rate limits, latency |
+| Permissions and resources | Read/write access, CPU, RAM, network | Access denied, out-of-memory, timeouts |
 
-Có thể hình dung:
+You can picture it as:
 
 ```text
-Kết quả chạy
-    = f(mã nguồn, runtime, thư viện, cấu hình,
-        dữ liệu, dịch vụ, quyền truy cập và tài nguyên)
+Execution result
+    = f(source code, runtime, libraries, configuration,
+        data, services, permissions, and resources)
 ```
 
-Biểu thức trên mô tả quan hệ phụ thuộc, không phải công thức để tính ra kết quả. Nó nhắc chúng ta rằng khi hai lần chạy cho kết quả khác nhau, cần so sánh **đầu vào và điều kiện chạy**, thay vì chỉ so sánh mã nguồn.
+This expression describes a dependency relationship, not a literal formula to compute an output. It reminds us that when two runs produce different results, we must compare **inputs and running conditions**, rather than comparing source code alone.
 
-## 2. Môi trường cục bộ và môi trường kiểm thử khác nhau thế nào?
+## 2. How do local environments and test environments differ?
 
-**Môi trường cục bộ (local development)** là nơi lập trình viên viết, chạy, gỡ lỗi và thử nghiệm nhanh. **Môi trường kiểm thử (test)** là nơi kiểm tra một hành vi có đáp ứng kỳ vọng hay không, thường được tự động hóa. Hai môi trường có thể nằm trên cùng một máy, nhưng vẫn cần được tách biệt về cấu hình và dữ liệu.
+A **local development environment** is where programmers write, run, debug, and experiment quickly. A **test environment** is where we verify whether behavior meets expectations, usually automatically. Both environments can exist on the same physical machine, yet still must be separated in configuration and data.
 
-| Môi trường | Mục tiêu chính | Dữ liệu thường dùng | Đặc điểm cần chú ý |
+| Environment | Primary goal | Typical data | Key considerations |
 | --- | --- | --- | --- |
-| **Cục bộ (local)** | Phát triển, quan sát và gỡ lỗi | Dữ liệu giả hoặc dữ liệu phát triển | Công cụ hỗ trợ gỡ lỗi; cho phép thay đổi nhanh |
-| **Kiểm thử (test/CI)** | Đánh giá tự động, lặp lại được | Fixture, dữ liệu tạo mới, cơ sở dữ liệu riêng | Cô lập, có thể đặt lại trạng thái, kết quả ổn định |
-| **Tiền sản xuất (staging)** | Kiểm tra tích hợp, triển khai gần môi trường thật | Dữ liệu giả lập có cấu trúc phù hợp | Cấu hình và cách triển khai gần sản xuất |
-| **Sản xuất (production)** | Phục vụ người dùng thật | Dữ liệu thực | Bảo mật, tính sẵn sàng, giám sát, sao lưu |
+| **Local** | Developing, inspecting, and debugging | Mock or development data | Debugging tools available; allows rapid iteration |
+| **Test (test/CI)** | Automated, repeatable evaluation | Fixtures, freshly seeded data, isolated database | Isolated, resettable state, deterministic outcomes |
+| **Staging** | Integration checks, deployment mimicking production | Appropriately structured synthetic data | Configuration and deployment close to production |
+| **Production** | Serving real users | Real data | Security, availability, monitoring, backups |
 
-Staging không phải dự án nào cũng có. Một dự án nhỏ có thể chỉ dùng local, test và production; điều quan trọng là xác định rõ mục đích của từng môi trường.
+Not every project has staging. A small project may only use local, test, and production; what matters is clearly defining the purpose of each environment.
 
-Ví dụ, một ứng dụng ghi chú có thể dùng tệp cơ sở dữ liệu `data/local.db` khi phát triển, cơ sở dữ liệu `:memory:` của SQLite cho mỗi ca kiểm thử, và một cơ sở dữ liệu được quản lý riêng khi chạy thật. Nếu bài kiểm thử vô tình dùng `data/local.db`, nó có thể làm mất dữ liệu phát triển hoặc cho kết quả phụ thuộc vào những gì còn sót lại từ lần chạy trước.
+For example, a note-taking app might use a `data/local.db` file during development, an SQLite `:memory:` database for each test case, and a dedicated managed database in production. If a test accidentally uses `data/local.db`, it can wipe out development data or produce results depending on leftovers from a previous run.
 
-**Phân biệt quan trọng:** kiểm thử trên máy cá nhân không tự động đồng nghĩa với “môi trường local”. Khi tiến trình chạy với cấu hình kiểm thử và tài nguyên kiểm thử riêng, đó là một lần chạy trong môi trường test, dù vẫn dùng cùng chiếc máy.
+**Important distinction:** running tests on a personal computer does not automatically mean "local environment." When a process runs with test configuration and dedicated test resources, that is a run in the test environment, even though it uses the same physical machine.
 
-## 3. Cấu hình là gì và vì sao cần tách khỏi mã nguồn?
+## 3. What is configuration and why separate it from source code?
 
-**Cấu hình** là các giá trị điều chỉnh cách chương trình hoạt động mà không phải sửa logic cốt lõi. Ví dụ:
+**Configuration** consists of values that adjust how a program behaves without modifying core logic. For example:
 
-- `APP_ENV`: tên môi trường (`local`, `test`, `production`).
-- `DB_PATH` hoặc `DATABASE_URL`: vị trí cơ sở dữ liệu cần kết nối.
-- `APP_DEBUG`: bật hoặc tắt tính năng hỗ trợ gỡ lỗi.
-- `REQUEST_TIMEOUT`: thời gian tối đa chờ phản hồi từ một dịch vụ.
+- `APP_ENV`: environment name (`local`, `test`, `production`).
+- `DB_PATH` or `DATABASE_URL`: database location to connect to.
+- `APP_DEBUG`: enable or disable debugging aids.
+- `REQUEST_TIMEOUT`: maximum wait time for a service response.
 
-Tránh gắn cứng địa chỉ hoặc thông tin nhạy cảm vào mã nguồn:
+Avoid hard-coding addresses or sensitive information in source code:
 
 ```python
-# Dễ sai: tất cả môi trường đều bị buộc dùng cùng một nơi lưu trữ.
+# Fragile: every environment is forced to use the same storage path.
 db_path = "./data/local.db"
 ```
 
-Thay vào đó, chương trình nhận giá trị từ cấu hình, **kiểm tra tính hợp lệ** rồi mới sử dụng. Biến môi trường là một cách truyền cấu hình phổ biến; hệ điều hành cung cấp chúng cho tiến trình khi chương trình chạy. Các giá trị đọc từ biến môi trường thông thường là chuỗi, nên các kiểu như số nguyên, số thực và boolean cần được chuyển đổi, kiểm tra rõ ràng.
+Instead, the program receives values from configuration, **validates them**, and then uses them. Environment variables are a common way to pass configuration; the operating system provides them to the process when the program starts. Values read from environment variables are normally strings, so types like integers, floats, and booleans must be converted and validated explicitly.
 
-Trong một ứng dụng thực tế, nhiều lớp cấu hình có thể cùng tồn tại: giá trị mặc định an toàn, tệp cấu hình theo dự án, biến môi trường khi triển khai và tham số dòng lệnh. Ứng dụng phải định nghĩa **thứ tự ưu tiên nhất quán** nếu các lớp này cùng đặt một khóa. Không nên đoán thứ tự ưu tiên từ tên công cụ; hãy đọc quy ước của chính ứng dụng.
+In a real application, multiple configuration layers may coexist: safe defaults, project config files, runtime environment variables, and command-line flags. The application must define a **consistent precedence order** when multiple layers set the same key. Do not guess precedence from a tool's name; check the conventions of the application itself.
 
-Tách cấu hình khỏi logic mang lại ba lợi ích: dùng cùng mã nguồn ở nhiều môi trường, dễ kiểm tra khác biệt giữa các lần chạy và giảm nguy cơ đưa thông tin nhạy cảm vào kho mã.
+Separating configuration from logic brings three benefits: using the same source code across multiple environments, easily inspecting differences across runs, and reducing the risk of committing sensitive data into the repository.
 
-## 4. Ví dụ Python: chọn cấu hình cục bộ hoặc kiểm thử
+## 4. Python example: selecting local or test configuration
 
-Xét ứng dụng nhỏ sử dụng SQLite. Ví dụ sau chỉ cần thư viện chuẩn Python, nhằm minh họa cách **tập trung cấu hình, xác thực giá trị và bảo vệ môi trường kiểm thử**. Ta tạo tệp `config.py`:
+Consider a small application using SQLite. The following example uses only the Python standard library to illustrate **centralizing configuration, validating values, and protecting the test environment**. Create `config.py`:
 
 ```python
 from dataclasses import dataclass
@@ -82,47 +82,47 @@ class Config:
 
 
 def load_config(source=None):
-    # Truyền dict khi test giúp kiểm thử không phụ thuộc biến môi trường của máy.
+    # Passing a dict in tests keeps tests independent of machine env vars.
     values = os.environ if source is None else source
     env = values.get("APP_ENV", "local").strip().lower()
 
     if env not in {"local", "test", "production"}:
-        raise ValueError(f"APP_ENV không hợp lệ: {env}")
+        raise ValueError(f"Invalid APP_ENV: {env}")
 
     debug_text = values.get("APP_DEBUG", "false").strip().lower()
     if debug_text not in {"true", "false"}:
-        raise ValueError("APP_DEBUG phải là 'true' hoặc 'false'")
+        raise ValueError("APP_DEBUG must be 'true' or 'false'")
     debug = debug_text == "true"
 
     default_path = ":memory:" if env == "test" else "./data/local.db"
     db_path = values.get("DB_PATH", default_path)
 
-    # Chính sách riêng cho ví dụ: test chỉ dùng SQLite trong bộ nhớ.
+    # Example-specific policy: tests must use in-memory SQLite only.
     if env == "test" and db_path != ":memory:":
-        raise ValueError("Test phải dùng DB_PATH=:memory:")
+        raise ValueError("Tests must use DB_PATH=:memory:")
 
     if env == "production":
         if not values.get("DB_PATH"):
-            raise ValueError("Production phải khai báo DB_PATH")
+            raise ValueError("Production must declare DB_PATH")
         if debug:
-            raise ValueError("Không bật APP_DEBUG trên production")
+            raise ValueError("Do not enable APP_DEBUG in production")
 
     return Config(env=env, db_path=db_path, debug=debug)
 ```
 
-Một số kết quả có thể dự đoán được:
+Some predictable outcomes:
 
-| Đầu vào cấu hình | Kết quả của `load_config` |
+| Configuration input | Output of `load_config` |
 | --- | --- |
-| Không truyền biến nào | `env="local"`, `db_path="./data/local.db"`, `debug=False` |
+| No variables passed | `env="local"`, `db_path="./data/local.db"`, `debug=False` |
 | `APP_ENV=test` | `env="test"`, `db_path=":memory:"` |
-| `APP_ENV=test` và `DB_PATH=./data/local.db` | Báo lỗi để tránh ghi nhầm dữ liệu local |
-| `APP_ENV=production`, thiếu `DB_PATH` | Báo lỗi ngay khi nạp cấu hình |
-| `APP_ENV=production`, `DB_PATH` hợp lệ, `APP_DEBUG=true` | Báo lỗi để ngăn bật chế độ gỡ lỗi |
+| `APP_ENV=test` and `DB_PATH=./data/local.db` | Raises error to prevent accidentally writing to local data |
+| `APP_ENV=production`, missing `DB_PATH` | Raises error immediately when loading config |
+| `APP_ENV=production`, valid `DB_PATH`, `APP_DEBUG=true` | Raises error to forbid enabling debug mode |
 
-Trong ví dụ này, `Config` bất biến (`frozen=True`), nên phần còn lại của chương trình có thể dùng một bộ cấu hình đã được kiểm tra mà không vô tình thay đổi các thuộc tính của nó. `:memory:` là tên đặc biệt của SQLite, tạo cơ sở dữ liệu trong bộ nhớ **cho từng kết nối**; nếu đóng kết nối rồi mở kết nối mới, dữ liệu của kết nối cũ không tự tồn tại ở kết nối mới.
+In this example, `Config` is immutable (`frozen=True`), so the rest of the program can use a validated configuration object without accidentally mutating its fields. `:memory:` is a special SQLite name creating an in-memory database **per connection**; closing a connection and opening a new one does not preserve the earlier connection's data.
 
-Để kiểm tra hành vi cấu hình, tạo tệp `tests/test_config.py`:
+To test configuration behavior, create `tests/test_config.py`:
 
 ```python
 import unittest
@@ -160,113 +160,113 @@ if __name__ == "__main__":
     unittest.main()
 ```
 
-Chạy kiểm thử từ thư mục gốc chứa `config.py` và thư mục `tests`:
+Run tests from the root directory containing `config.py` and the `tests` directory:
 
 ```powershell
-# PowerShell trên Windows
+# PowerShell on Windows
 $env:APP_ENV = "test"
 $env:DB_PATH = ":memory:"
 python -m unittest discover -s tests -v
 
-# Xóa các biến tạm khỏi phiên PowerShell hiện tại khi xong.
+# Remove temporary variables from the current PowerShell session when done.
 Remove-Item Env:\APP_ENV
 Remove-Item Env:\DB_PATH
 ```
 
-Trên shell kiểu Bash, có thể đặt biến chỉ cho một lệnh:
+On Bash-style shells, you can set variables for a single command:
 
 ```bash
 APP_ENV=test DB_PATH=:memory: python -m unittest discover -s tests -v
 ```
 
-Các bài kiểm thử trên kiểm tra **logic nạp cấu hình**, chưa kiểm tra toàn bộ truy vấn SQLite hoặc giao tiếp giữa các dịch vụ. Khi viết kiểm thử tích hợp, cần mở kết nối tới cơ sở dữ liệu thử nghiệm thật sự, tạo dữ liệu đầu vào, kiểm tra kết quả và dọn trạng thái sau ca chạy.
+These tests verify **configuration-loading logic**, not full SQLite queries or inter-service communication. When writing integration tests, open a connection to a real test database, seed input data, verify outcomes, and clean up state afterward.
 
-Trong dự án có nhiều kết nối hoặc cần quan sát dữ liệu giữa các tiến trình, cơ sở dữ liệu SQLite `:memory:` của ví dụ có thể không phù hợp. Khi ấy có thể dùng tệp tạm hoặc một cơ sở dữ liệu kiểm thử chuyên dụng, nhưng vẫn phải áp dụng cơ chế ngăn truy cập nhầm dữ liệu thật.
+In projects with multiple connections or needing to inspect data across processes, SQLite's `:memory:` database from this example may not fit. In that case, use temporary files or a dedicated test database, while still enforcing safeguards against touching real data.
 
-## 5. Những khác biệt cấu hình thường gây lỗi
+## 5. Configuration differences that commonly cause bugs
 
-| Hiện tượng | Nguyên nhân có thể | Cách xác minh và xử lý |
+| Symptom | Possible cause | How to verify and resolve |
 | --- | --- | --- |
-| “Chạy được trên máy tôi” nhưng thất bại ở CI | Runtime/thư viện khác phiên bản | So phiên bản thực tế; cố định phiên bản và cài từ danh sách phụ thuộc thống nhất |
-| Đọc tệp được trên Windows nhưng lỗi ở Linux | Sai chữ hoa/chữ thường, dấu phân cách đường dẫn | Kiểm tra tên tệp thật; dùng API đường dẫn như `pathlib` |
-| Chương trình kết nối nhầm cơ sở dữ liệu | `DB_PATH`/`DATABASE_URL` lấy từ môi trường khác | Hiển thị định danh kết nối đã che thông tin nhạy cảm; kiểm tra cấu hình hiệu lực trước khi chạy |
-| Bài kiểm thử lúc đậu lúc trượt | Trạng thái dùng chung, giờ hệ thống, mạng, thứ tự chạy | Cô lập dữ liệu; kiểm soát đồng hồ/nguồn ngẫu nhiên; tránh phụ thuộc thứ tự |
-| Máy cục bộ chạy nhanh, CI bị hết thời gian | Giới hạn CPU, RAM, mạng hoặc tải hệ thống | Đo thời gian từng bước; dùng timeout hợp lý; loại bỏ các thao tác chờ không cần thiết |
-| Một API hoạt động ở local nhưng lỗi ở staging | Địa chỉ, DNS, chứng chỉ, quyền hoặc cấu hình mạng khác | So cấu hình và log; kiểm tra quyền, kết nối và endpoint ở môi trường đích |
-| Kết quả ngày giờ hoặc số thập phân khác nhau | Múi giờ, locale, định dạng dữ liệu | Quy định múi giờ lưu trữ (thường UTC), định dạng và quy tắc chuyển đổi khi hiển thị |
+| "Works on my machine" but fails in CI | Different runtime/library versions | Compare actual versions; pin versions and install from a unified dependency list |
+| Reads files on Windows but fails on Linux | Wrong letter casing, path separators | Check real file names; use path APIs like `pathlib` |
+| Program connects to wrong database | `DB_PATH`/`DATABASE_URL` inherited from another environment | Display redacted connection identifier; inspect effective config before running |
+| Tests pass sometimes and fail sometimes | Shared state, system clock, network, execution order | Isolate data; control clocks/random seeds; eliminate order dependence |
+| Local machine is fast, CI times out | CPU, RAM, network limits, or system load | Time each step; set reasonable timeouts; remove unnecessary waits |
+| API works locally but fails on staging | Different address, DNS, certificates, permissions, or network config | Compare configs and logs; verify permissions, connectivity, and target endpoint |
+| Dates/times or decimals differ | Time zones, locales, data formats | Standardize storage time zone (usually UTC), formats, and display conversion rules |
 
-Điểm cần nhớ là **khác biệt môi trường là một giả thuyết cần kiểm chứng**. Lỗi giống nhau vẫn có thể do bug trong mã nguồn, dữ liệu không hợp lệ hoặc một điều kiện cạnh tranh, nên không nên mặc định mọi lỗi CI đều do “cấu hình sai”.
+Remember that **environment difference is a hypothesis to test**. Identical errors can still stem from a source code bug, invalid data, or a race condition, so do not assume every CI failure is caused by "bad config."
 
-## 6. Cô lập và tái lập kiểm thử
+## 6. Isolating and reproducing tests
 
-Một ca kiểm thử đáng tin cậy cần có kết quả ổn định khi chạy lại với cùng điều kiện. Có ba nguyên tắc cơ bản:
+A reliable test case should yield consistent results when rerun under the same conditions. Three foundational principles:
 
-1. **Cô lập tài nguyên:** dùng cơ sở dữ liệu, thư mục tạm, cổng dịch vụ hoặc namespace riêng cho kiểm thử; không trỏ tới dữ liệu phát triển hay dữ liệu sản xuất.
-2. **Kiểm soát đầu vào:** chủ động tạo dữ liệu mẫu (fixture/seed), trạng thái ban đầu, thời gian và nguồn ngẫu nhiên nếu chúng tác động đến kết quả.
-3. **Dọn dẹp sau chạy:** đóng kết nối, xóa dữ liệu tạm, khôi phục thiết lập bị thay đổi; một bài kiểm thử thất bại cũng cần được dọn trạng thái.
+1. **Isolate resources:** use dedicated test databases, temporary directories, service ports, or namespaces; never point at development or production data.
+2. **Control inputs:** explicitly construct sample data (fixtures/seeds), initial state, timestamps, and random sources whenever they influence outcomes.
+3. **Clean up afterward:** close connections, remove temporary data, restore modified settings; even a failing test must leave state clean.
 
-Ví dụ kiểm thử hàm tính tiền nên truyền số lượng và giá cố định. Kiểm thử xử lý ngày đến hạn nên dùng đồng hồ giả hoặc truyền thời điểm vào hàm, thay vì luôn phụ thuộc vào ngày hiện tại. Nếu mỗi lần chạy lại đọc dữ liệu còn sót từ lần trước, kết quả không còn phản ánh riêng logic đang được kiểm tra.
+For example, testing a billing calculation should pass fixed quantities and prices. Testing due-date handling should use a fake clock or pass the timestamp into the function instead of always reading the current wall-clock date. If each run reads leftovers from a prior run, results no longer isolate the logic under test.
 
-**Không phải kiểm thử nào cũng cần dịch vụ thật:**
+**Not every test needs real services:**
 
-- **Unit test:** kiểm tra một thành phần nhỏ; có thể dùng đối tượng giả (mock/stub) cho phụ thuộc bên ngoài.
-- **Integration test:** kiểm tra nhiều thành phần giao tiếp; cần tài nguyên kiểm thử có hành vi đủ giống thành phần thật.
-- **End-to-end test:** kiểm tra hành trình người dùng trên hệ thống hoàn chỉnh hơn; thường chậm và cần môi trường được chuẩn bị kỹ.
+- **Unit tests:** test a small component; can use fakes (mocks/stubs) for external dependencies.
+- **Integration tests:** test interactions across multiple components; require test resources behaving closely enough to real ones.
+- **End-to-end tests:** test user journeys across a more complete system; typically slower and require carefully prepared environments.
 
-Mock giúp kiểm tra nhanh và chính xác trường hợp cụ thể, nhưng không xác nhận được giao thức kết nối hoặc cấu hình dịch vụ thật. Vì vậy cần phối hợp các cấp kiểm thử tùy theo rủi ro của dự án.
+Mocks help test specific cases quickly and accurately, yet do not verify real network protocols or service configurations. Combine test levels according to project risk.
 
-## 7. Làm cho môi trường có thể tái dựng
+## 7. Making environments reproducible
 
-Tài liệu “cài gói X rồi thử chạy” có thể hoạt động hôm nay nhưng thất bại vài tháng sau khi thư viện cập nhật. Một môi trường dễ tái dựng nên có:
+Documentation saying "install package X and try running" may work today yet fail months later when libraries update. An easily reproducible environment should include:
 
-- Phiên bản runtime và công cụ đã xác định.
-- Danh sách phụ thuộc cùng phiên bản được khóa hoặc quản lý nhất quán.
-- Mẫu cấu hình công khai, chẳng hạn `.env.example`, chỉ chứa tên khóa và giá trị minh họa không nhạy cảm.
-- Lệnh thiết lập, kiểm thử và khởi động được mô tả rõ.
-- Cách khởi tạo dữ liệu thử và dọn dữ liệu.
-- Kiểm tra cấu hình đầu vào trước khi hệ thống bắt đầu phục vụ.
+- Specified runtime and tool versions.
+- A dependency list with pinned or consistently managed versions.
+- A public config template, such as `.env.example`, holding only key names and non-sensitive example values.
+- Clearly documented setup, test, and startup commands.
+- Instructions for seeding and cleaning up test data.
+- Input configuration validation before the system starts serving.
 
-Môi trường ảo của Python, công cụ quản lý phụ thuộc và container có thể giúp giảm khác biệt. Chẳng hạn container thường cố định nhiều thành phần như thư viện và filesystem, nhưng **không bảo đảm mọi máy hoàn toàn giống nhau**: kernel, kiến trúc CPU, mạng, tài nguyên, biến môi trường và dịch vụ ngoài vẫn có thể khác.
+Python virtual environments, dependency managers, and containers help reduce discrepancies. For example, containers pin many components such as libraries and the file system, yet **do not guarantee every machine behaves identically**: the kernel, CPU architecture, networking, resources, environment variables, and external services can still differ.
 
-Một pipeline CI tốt thường thiết lập môi trường từ cấu hình đã lưu cùng dự án, cài phụ thuộc, chạy kiểm thử và trả kết quả rõ ràng. Việc tạo lại môi trường theo cùng quy trình giảm phụ thuộc vào những thao tác thủ công chỉ có trên máy của một lập trình viên.
+A good CI pipeline builds the environment from configuration committed with the project, installs dependencies, runs tests, and reports clear results. Recreating the environment via the same procedure reduces reliance on manual tweaks that only exist on one developer's machine.
 
-## 8. Bảo vệ thông tin và tài nguyên giữa các môi trường
+## 8. Protecting data and resources across environments
 
-Cấu hình có thể chứa mật khẩu, khóa API hoặc chuỗi kết nối. Cần tách **cấu hình công khai** (ví dụ tên môi trường, mức log mặc định) khỏi **bí mật** (mật khẩu, token). Bí mật nên được cung cấp bằng cơ chế quản lý bí mật hoặc môi trường chạy có kiểm soát; không ghi trực tiếp vào mã nguồn, test fixture công khai hoặc commit lên kho mã.
+Configuration can contain passwords, API keys, or connection strings. Separate **public configuration** (such as environment name and default log level) from **secrets** (passwords, tokens). Secrets should be supplied via secret-management mechanisms or controlled runtime environments; never hard-code them into source files, public test fixtures, or commit them to the repository.
 
-Các quy tắc thực hành:
+Practical rules:
 
-- Dùng tài khoản và quyền truy cập riêng cho test; ưu tiên quyền tối thiểu.
-- Không sử dụng dữ liệu sản xuất trong kiểm thử thông thường. Nếu bắt buộc cần dữ liệu có hình dạng tương tự, hãy tạo dữ liệu tổng hợp hoặc dữ liệu đã được xử lý theo chính sách bảo vệ thông tin.
-- Ngăn cấu hình test kết nối tới địa chỉ/nguồn dữ liệu production, tốt nhất bằng cả kiểm tra trong ứng dụng lẫn phân quyền hạ tầng.
-- Không in mật khẩu, token hoặc chuỗi kết nối đầy đủ vào log. Khi chẩn đoán, chỉ ghi thông tin không nhạy cảm như tên môi trường, loại cơ sở dữ liệu và phiên bản ứng dụng.
-- Từ chối chạy sớm khi thiếu biến bắt buộc hoặc nhận giá trị nguy hiểm; không âm thầm dùng giá trị mặc định local trong production.
+- Use separate accounts and credentials for testing; prefer least privilege.
+- Do not use production data in routine testing. If similar data shapes are truly needed, generate synthetic data or sanitize data per data-protection policies.
+- Prevent test configurations from connecting to production addresses/data stores, ideally enforced by both application-level checks and infrastructure access controls.
+- Never print passwords, tokens, or full connection strings to logs. For diagnostics, log only non-sensitive metadata such as environment name, database type, and application version.
+- Fail fast when required variables are missing or hold dangerous values; never silently fall back to local defaults in production.
 
-Các quy tắc này cũng làm việc gỡ lỗi dễ hơn, vì một cấu hình sai sẽ tạo lỗi rõ ngay khi khởi động thay vì dẫn đến mất dữ liệu hoặc kết quả khó giải thích.
+These rules also make debugging easier, because a misconfiguration fails loudly at startup instead of causing data corruption or mysterious behavior later.
 
-## 9. Quy trình điều tra khi local và test cho kết quả khác nhau
+## 9. Investigation workflow when local and test behave differently
 
-Giả sử chức năng tạo ghi chú chạy tốt trên máy cá nhân nhưng bài kiểm thử CI thất bại do “không tìm thấy bảng `notes`”. Có thể điều tra theo thứ tự:
+Suppose a note-creation feature works on a personal laptop, yet CI tests fail with "table `notes` not found." Investigate in order:
 
-1. **Ghi lại triệu chứng:** lệnh thực thi nào lỗi, thông báo cụ thể, phiên bản ứng dụng và bước đầu tiên thất bại.
-2. **So môi trường thực tế:** runtime, thư viện, tên môi trường, đường dẫn cơ sở dữ liệu, quyền truy cập; tránh ghi giá trị bí mật.
-3. **Xác minh trạng thái dữ liệu:** CI có thực hiện bước tạo bảng hoặc migration hay chưa? Bài kiểm thử đã kết nối đúng cơ sở dữ liệu chưa?
-4. **Tái hiện bằng điều kiện giống CI:** dùng cùng phiên bản, biến cấu hình và lệnh khởi tạo; chạy riêng ca lỗi rồi chạy toàn bộ bộ kiểm thử để phát hiện phụ thuộc thứ tự.
-5. **Sửa nguyên nhân:** ví dụ thêm bước khởi tạo schema cho cơ sở dữ liệu thử nghiệm trước khi test; bổ sung kiểm tra cấu hình để phát hiện thiếu bước thiết lập.
-6. **Chạy lại và ghi nhận:** xác minh ca lỗi cùng các ca liên quan; cập nhật hướng dẫn nếu quy trình dựng môi trường đã thay đổi.
+1. **Record the symptom:** which command failed, exact message, application version, and the first failing step.
+2. **Compare actual environments:** runtime, libraries, environment name, database path, access permissions; avoid logging secret values.
+3. **Verify data state:** did CI run the table-creation or migration step? Did the test connect to the intended database?
+4. **Reproduce under CI-like conditions:** use the same versions, config variables, and initialization commands; run the failing test alone and then the full suite to detect order dependencies.
+5. **Fix the root cause:** e.g., add a schema-initialization step for the test database before running tests; add configuration checks to detect missing setup steps.
+6. **Re-run and document:** verify the fixed case along with related cases; update documentation if environment setup steps changed.
 
-Nếu bảng `notes` chỉ tồn tại trong cơ sở dữ liệu local do lập trình viên từng tạo thủ công, việc đổi đường dẫn CI sang cơ sở dữ liệu local sẽ che đi lỗi quy trình. Cách sửa bền vững là để môi trường kiểm thử **tự chuẩn bị được dữ liệu và cấu trúc cần thiết**.
+If table `notes` only existed in the local database because a developer created it manually earlier, pointing CI at the local database would merely hide the workflow bug. The durable fix is ensuring the test environment **prepares its own required schema and data automatically**.
 
-## 10. Tự kiểm tra hiểu biết
+## 10. Self-check understanding
 
-**Tình huống A.** Hai người chạy cùng commit nhưng một người dùng Python phiên bản khác. Vì sao kết quả có thể khác? Cần so sánh runtime và bộ thư viện thực tế trước khi kết luận mã nguồn sai.
+**Scenario A.** Two people run the same commit, yet one uses a different Python version. Why can results differ? Compare the actual runtime and installed library set before concluding the source code is wrong.
 
-**Tình huống B.** Một test truy cập API công khai và thỉnh thoảng thất bại khi mạng chậm. Bạn sẽ cải thiện gì? Có thể thay API bằng stub có phản hồi xác định trong unit test; giữ kiểm thử tích hợp riêng để kiểm tra kết nối thật, có timeout và thông báo lỗi phù hợp.
+**Scenario B.** A test calls a public API and intermittently fails when the network is slow. What would you improve? Replace the API with a stub returning deterministic responses in unit tests; keep a separate integration test for real connectivity with appropriate timeouts and error handling.
 
-**Tình huống C.** Test chạy hai lần: lần đầu đậu, lần hai trượt vì khóa dữ liệu đã tồn tại. Bạn cần kiểm tra tính độc lập của dữ liệu đầu vào, bước dọn dẹp và việc dùng chung tài nguyên giữa các lần chạy.
+**Scenario C.** A test runs twice: passes the first time, fails the second time because a record key already exists. Inspect input data independence, cleanup steps, and shared resources across runs.
 
-**Bài thực hành ngắn:** hãy thêm một trường `REQUEST_TIMEOUT` vào ví dụ `Config`, chuyển chuỗi đầu vào thành số nguyên dương và viết hai test: một test chấp nhận giá trị hợp lệ, một test từ chối giá trị bằng 0. Thử chạy test với biến môi trường khác nhau để thấy việc xác thực cấu hình giúp phát hiện lỗi trước khi chương trình làm việc với dịch vụ bên ngoài.
+**Short exercise:** add a `REQUEST_TIMEOUT` field to the `Config` example, convert the input string to a positive integer, and write two tests: one accepting a valid value and one rejecting `0`. Try running the tests with different environment variables to see how configuration validation catches mistakes before the program talks to external services.
 
-## Kết luận
+## Conclusion
 
-Cùng mã nguồn có thể tạo ra hành vi khác nhau khi runtime, thư viện, cấu hình, dữ liệu hoặc dịch vụ phụ thuộc khác nhau. Môi trường local phục vụ phát triển và gỡ lỗi nhanh; môi trường test được thiết kế để kiểm tra **độc lập, có thể lặp lại và an toàn**. Cách làm hiệu quả là tách cấu hình khỏi logic, xác thực giá trị ngay khi khởi động, cô lập tài nguyên thử nghiệm và mô tả quy trình tái dựng môi trường. Đây là nền tảng để tiến tới kiểm thử tự động, tích hợp liên tục và vận hành phần mềm đáng tin cậy.
+Identical source code can behave differently when runtimes, libraries, configuration, data, or dependent services differ. Local environments support rapid development and debugging; test environments are designed for **independent, repeatable, and safe** verification. Effective practice separates configuration from logic, validates values at startup, isolates test resources, and documents how environments are rebuilt. This lays the groundwork for automated testing, continuous integration, and reliable software operations.

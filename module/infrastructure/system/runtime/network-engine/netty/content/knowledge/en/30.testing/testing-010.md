@@ -1,28 +1,28 @@
-# Kiểm thử tích hợp qua socket thật và cổng được cấp động
+# Integration Testing Over Real Sockets and Dynamically Assigned Ports
 
-Kiểm thử tích hợp qua socket thật xác nhận rằng một ứng dụng Netty có thể mở socket, lắng nghe kết nối, chấp nhận client và trao đổi dữ liệu qua ngăn xếp mạng của hệ điều hành. Bài kiểm thử này bổ sung cho kiểm thử handler bằng `EmbeddedChannel`: nó đi qua transport TCP thực tế, nhưng vẫn chạy hoàn toàn trên loopback của máy kiểm thử, không cần máy chủ bên ngoài.
+Integration testing over real sockets verifies that a Netty application can open sockets, listen for connections, accept clients, and exchange data across the OS network stack. This complements `EmbeddedChannel` handler tests: traffic traverses the real TCP transport, yet runs entirely over the test machine's loopback interface without requiring external servers.
 
-Trong module `RUNTIME_NETWORK_ENGINE_NETTY`, kỹ năng này kết nối các phần đã học về `EventLoop`, `Channel`, pipeline và quản lý `ByteBuf` thành một luồng chạy có thể kiểm chứng. Một bài test tốt tự khởi động server, lấy cổng do hệ điều hành cấp, kết nối client, xác nhận dữ liệu nhận được và đóng toàn bộ tài nguyên kể cả khi assertion thất bại.
+In the `RUNTIME_NETWORK_ENGINE_NETTY` module, this skill ties together `EventLoop`, `Channel`, pipelines, and `ByteBuf` management into a verifiable end-to-end flow. A solid test starts a server, obtains an OS-assigned port, connects a client, verifies received data, and closes all resources even when assertions fail.
 
-## Khi nào cần socket thật?
+## When are real sockets needed?
 
-`EmbeddedChannel` rất phù hợp để kiểm tra một handler có biến đổi message đúng không, decoder có xử lý frame lỗi không, hoặc encoder có tạo đúng byte không. Tuy nhiên, nó không mở socket hệ điều hành. Vì vậy, nó không kiểm tra được các vấn đề phát sinh khi bind, connect, accept, đóng kết nối TCP hoặc phối hợp các channel qua transport NIO.
+`EmbeddedChannel` is great for verifying whether a handler transforms messages properly, whether a decoder rejects malformed frames, or whether an encoder emits the right bytes. However, it does not open OS sockets. Consequently, it cannot test issues arising during bind, connect, accept, TCP connection teardown, or coordinating channels across NIO transport.
 
-Hãy dùng kiểm thử socket thật khi cần xác nhận những hành vi như:
+Use real-socket tests when you need to confirm behaviors such as:
 
-- Server bind được vào địa chỉ và cổng dự kiến, đồng thời client có thể kết nối đến server.
-- Pipeline phía server và client được cài đặt đúng khi channel được khởi tạo.
-- Dữ liệu thực sự đi qua TCP và đến được đầu bên kia.
-- Lỗi kết nối, đóng channel và shutdown `EventLoopGroup` không làm bài test treo hoặc rò rỉ luồng.
-- Cấu hình transport, timeout hoặc TLS của ứng dụng hoạt động trong môi trường gần với lúc chạy thật.
+- The server binds to the intended address and port, and clients can connect to it.
+- Server-side and client-side pipelines are initialized properly when channels are created.
+- Data actually traverses TCP and arrives at the peer.
+- Connection failures, channel closes, and `EventLoopGroup` shutdowns do not hang tests or leak threads.
+- Transport settings, timeouts, or TLS configurations work in an environment close to production.
 
-Không cần thay mọi bài test `EmbeddedChannel` bằng socket thật. Kiểm thử handler bằng channel nhúng thường nhanh và cô lập lỗi tốt hơn; kiểm thử socket thật nên tập trung vào ranh giới giữa ứng dụng và transport.
+Do not replace every `EmbeddedChannel` test with real sockets. Embedded-channel handler tests are generally faster and isolate bugs better; real-socket tests should focus on the boundary between the application and the transport.
 
-## Cấp cổng động bằng cách bind cổng 0
+## Dynamic port allocation by binding port 0
 
-Không nên cố định cổng như `8080` trong test. Một tiến trình khác có thể đang dùng cổng đó, nhiều test có thể chạy song song, hoặc CI có thể chạy nhiều bản build trên cùng máy. Những tình huống này làm test thất bại ngẫu nhiên dù logic Netty vẫn đúng.
+Avoid hardcoding ports like `8080` in tests. Another process may already occupy that port, multiple tests may run in parallel, or CI may execute multiple builds on the same host. Those scenarios cause flaky failures even when Netty logic is sound.
 
-Với socket TCP, truyền cổng `0` vào địa chỉ bind để yêu cầu hệ điều hành chọn một cổng khả dụng:
+For TCP sockets, pass port `0` in the bind address to ask the operating system to pick an available port:
 
 ```java
 InetAddress loopback = InetAddress.getLoopbackAddress();
@@ -34,15 +34,15 @@ InetSocketAddress boundAddress =
 int assignedPort = boundAddress.getPort();
 ```
 
-Chỉ đọc `localAddress()` sau khi bind hoàn tất thành công. Khi đó, `assignedPort` là cổng thực tế mà socket server đang lắng nghe; client có thể dùng chính cổng này để kết nối. Server vẫn giữ socket mở trong suốt bài test, vì vậy không có khoảng trống giữa thao tác tìm cổng và thao tác bind.
+Only read `localAddress()` after binding succeeds. At that point, `assignedPort` is the actual port the server socket is listening on; the client can connect to that exact port. Because the server keeps the socket open throughout the test, there is no race window between port discovery and binding.
 
-Tránh cách tạo một `ServerSocket(0)` để hỏi cổng trống, đóng socket đó rồi mới yêu cầu Netty bind vào cổng vừa tìm. Một tiến trình khác có thể chiếm cổng trong khoảng thời gian giữa hai thao tác. Hãy để chính channel Netty bind cổng `0`, sau đó lấy cổng từ channel đã bind.
+Avoid creating a `ServerSocket(0)` to probe for a free port, closing it, and then telling Netty to bind that port. Another process can claim the port in the gap between those two steps. Let the Netty channel itself bind port `0`, then read the port from the bound channel.
 
-Nên bind vào loopback, chẳng hạn `InetAddress.getLoopbackAddress()`, để bài test chỉ nhận kết nối nội bộ. Dùng cùng địa chỉ loopback cho server và client; không cần mở server ra mọi giao diện mạng bằng `0.0.0.0`. Cổng động giải quyết xung đột cổng, còn loopback giới hạn phạm vi truy cập của test.
+Bind to loopback, such as `InetAddress.getLoopbackAddress()`, so the test accepts only local connections. Use the same loopback address for server and client; there is no need to expose the server on all interfaces with `0.0.0.0`. Dynamic ports solve port conflicts, while loopback restricts test exposure.
 
-## Một bài test TCP end-to-end
+## An end-to-end TCP test
 
-Ví dụ dưới đây dùng JUnit 5 và Netty NIO. Server nhận `ByteBuf` rồi echo nội dung về client. Client gửi một mảng byte và chờ phản hồi trong thời gian giới hạn. Mã tạo một `EventLoopGroup` riêng cho từng vai trò để vòng đời tài nguyên của bài test rõ ràng.
+The example below uses JUnit 5 and Netty NIO. The server receives a `ByteBuf` and echoes its contents back to the client. The client sends a byte array and waits for the response within a bounded timeout. The code creates a separate `EventLoopGroup` per role so test resource lifecycles remain explicit.
 
 ```java
 import io.netty.bootstrap.Bootstrap;
@@ -100,8 +100,8 @@ class NettySocketIntegrationTest {
                             @Override
                             protected void channelRead0(
                                 ChannelHandlerContext context, ByteBuf message) {
-                                // Handler này tự giải phóng message sau channelRead0.
-                                // retainedDuplicate tạo một tham chiếu mà outbound sở hữu.
+                                // This handler auto-releases message after channelRead0.
+                                // retainedDuplicate creates a reference owned by outbound write.
                                 context.writeAndFlush(message.retainedDuplicate());
                             }
                         }
@@ -109,7 +109,7 @@ class NettySocketIntegrationTest {
                 }
             });
 
-        // Cổng 0 yêu cầu hệ điều hành cấp một cổng khả dụng.
+        // Port 0 asks the OS to assign an available port.
         serverChannel = serverBootstrap
             .bind(new InetSocketAddress(loopback, 0))
             .sync()
@@ -139,7 +139,7 @@ class NettySocketIntegrationTest {
         InetSocketAddress boundAddress =
             (InetSocketAddress) serverChannel.localAddress();
         int assignedPort = boundAddress.getPort();
-        assertTrue(assignedPort > 0, "Hệ điều hành phải cấp một cổng TCP hợp lệ");
+        assertTrue(assignedPort > 0, "OS must assign a valid TCP port");
 
         CompletableFuture<byte[]> response = new CompletableFuture<>();
         clientGroup = new NioEventLoopGroup(1);
@@ -162,8 +162,8 @@ class NettySocketIntegrationTest {
                                 message.readBytes(chunk);
                                 received.write(chunk, 0, chunk.length);
 
-                                // TCP là byte stream: một lần write không bảo đảm
-                                // tương ứng với đúng một lần channelRead.
+                                // TCP is a byte stream: one write is not guaranteed
+                                // to correspond to exactly one channelRead.
                                 if (received.size() >= REQUEST.length) {
                                     response.complete(received.toByteArray());
                                 }
@@ -184,7 +184,7 @@ class NettySocketIntegrationTest {
             .channel();
 
         try {
-            // wrappedBuffer chuyển quyền sở hữu ByteBuf cho thao tác write.
+            // wrappedBuffer transfers ByteBuf ownership to the write operation.
             clientChannel.writeAndFlush(Unpooled.wrappedBuffer(REQUEST.clone()))
                 .sync();
 
@@ -197,69 +197,69 @@ class NettySocketIntegrationTest {
 }
 ```
 
-Các điểm cần chú ý trong ví dụ:
+Key points in this example:
 
-1. Server bind trực tiếp vào loopback với cổng `0`, chờ `ChannelFuture` hoàn tất rồi mới lấy `serverChannel.localAddress()`.
-2. Client kết nối tới đúng cổng đã được cấp. Không có cổng cố định nào cần cấu hình trong test.
-3. Server dùng `SimpleChannelInboundHandler<ByteBuf>`, vì vậy Netty tự release message đầu vào sau `channelRead0`. `retainedDuplicate()` tạo một tham chiếu mới để thao tác ghi outbound sở hữu; nếu chỉ chuyển tiếp `message` mà không retain trong handler tự release, buffer có thể bị giải phóng trước khi ghi xong.
-4. Client gom các byte nhận được cho đến khi đủ độ dài mong đợi. TCP cung cấp một luồng byte; ranh giới của lần `write` phía gửi không phải ranh giới message được bảo đảm ở phía nhận.
-5. `response.get(5, TimeUnit.SECONDS)` và `@Timeout` đặt giới hạn chờ. Test không dùng `Thread.sleep()` để đoán khi nào dữ liệu đến.
-6. Client được đóng trong `finally`; server channel và ba `EventLoopGroup` được đóng trong `@AfterEach`. Vì vậy, tài nguyên vẫn được thu hồi khi assertion hoặc thao tác kết nối ném lỗi.
+1. The server binds directly to loopback on port `0`, waits for `ChannelFuture` completion, and then reads `serverChannel.localAddress()`.
+2. The client connects to the exact assigned port. No fixed port needs to be configured in tests.
+3. The server uses `SimpleChannelInboundHandler<ByteBuf>`, so Netty automatically releases the input message after `channelRead0`. `retainedDuplicate()` creates a new reference owned by the outbound write; forwarding `message` without retaining inside an auto-releasing handler could free the buffer before the write finishes.
+4. The client accumulates received bytes until the expected length arrives. TCP provides a byte stream; sender `write` boundaries are not guaranteed message boundaries on the receiver.
+5. `response.get(5, TimeUnit.SECONDS)` and `@Timeout` enforce wait limits. The test never uses `Thread.sleep()` to guess when data arrives.
+6. The client closes in `finally`; the server channel and all three `EventLoopGroup` instances close in `@AfterEach`. Thus, resources are reclaimed even if assertions or connection operations throw.
 
-Các lời gọi `sync()`, `get()` và chờ latch trong ví dụ chạy trên luồng test của JUnit. Không gọi các thao tác chặn này từ handler hoặc callback đang chạy trên event loop: event loop cần tiếp tục xử lý I/O và callback để hoàn tất chính thao tác mà luồng đó đang chờ.
+The `sync()`, `get()`, and latch waits in the example run on the JUnit test thread. Never invoke these blocking calls from handlers or callbacks executing on the event loop: the event loop must stay free to process I/O and callbacks that complete the very operation being awaited.
 
-## Tổ chức vòng đời và tránh test chập chờn
+## Managing lifecycle and avoiding flaky tests
 
-Một test socket đáng tin cậy cần kiểm soát cả lúc khởi động lẫn lúc dừng:
+A reliable socket test controls both startup and teardown:
 
-| Giai đoạn | Việc cần làm | Lý do |
+| Phase | What to do | Why |
 |---|---|---|
-| Khởi tạo | Tạo `EventLoopGroup`, cấu hình `ServerBootstrap`, bind loopback với cổng `0` | Mỗi test có transport và cổng riêng |
-| Xác nhận server | Chờ bind thành công, đọc cổng từ `serverChannel.localAddress()` | Client chỉ kết nối sau khi server thực sự lắng nghe |
-| Kết nối | Dùng `Bootstrap` và `NioSocketChannel` để kết nối đến cổng vừa cấp | Kiểm tra đường đi TCP thật qua hệ điều hành |
-| Trao đổi dữ liệu | Gửi message, thu thập byte phản hồi và đặt timeout hữu hạn | Tránh phụ thuộc vào thời điểm lập lịch hoặc phân mảnh TCP |
-| Dọn dẹp | Đóng client, server channel rồi shutdown các group | Tránh rò rỉ socket, event loop và thread giữa các test |
+| Setup | Create `EventLoopGroup`, configure `ServerBootstrap`, bind loopback port `0` | Each test gets isolated transport and port |
+| Server confirmation | Wait for bind success, read port from `serverChannel.localAddress()` | Client connects only after server is truly listening |
+| Connect | Use `Bootstrap` and `NioSocketChannel` to connect to the assigned port | Tests the real TCP path through the OS |
+| Data exchange | Send messages, collect response bytes, and apply finite timeouts | Avoids dependence on scheduling timing or TCP fragmentation |
+| Cleanup | Close client, server channel, then shut down groups | Prevents socket, event loop, and thread leaks between tests |
 
-Một số nguyên tắc giúp giảm lỗi ngẫu nhiên:
+Principles to reduce random failures:
 
-- Không dùng `Thread.sleep()` để chờ server sẵn sàng hoặc chờ response. Dùng `ChannelFuture`, `CompletableFuture`, `CountDownLatch` hoặc cơ chế đồng bộ có timeout.
-- Không chia sẻ `EventLoopGroup` hoặc handler có trạng thái mutable giữa các test chạy song song, trừ khi thiết kế test chủ động quản lý việc chia sẻ đó. Tạo handler trong `ChannelInitializer` giúp mỗi channel có instance riêng.
-- Đặt timeout cho cả test và các thao tác chờ kết quả. Khi timeout xảy ra, vẫn phải chạy cleanup để đóng channel và group.
-- Không giả định một lần gửi tạo ra một lần nhận. Với giao thức ứng dụng, hãy kiểm thử decoder/encoder và framing rõ ràng, ví dụ length field hoặc delimiter; bài echo trên chỉ gom byte theo độ dài đã biết để minh họa transport.
-- Giữ bài test độc lập với mạng bên ngoài, DNS và dịch vụ dùng chung. Loopback giúp kết quả ổn định và không phụ thuộc kết nối Internet.
-- Nếu test chạy song song, cổng `0` cho phép mỗi server được hệ điều hành cấp cổng riêng. Không cần tự quét dải cổng hoặc dùng chung một cổng cố định.
+- Never use `Thread.sleep()` to wait for server readiness or responses. Use `ChannelFuture`, `CompletableFuture`, `CountDownLatch`, or bounded synchronization primitives.
+- Never share an `EventLoopGroup` or mutable stateful handlers across tests running in parallel unless the test design explicitly manages that sharing. Creating handlers inside `ChannelInitializer` gives each channel its own instance.
+- Set timeouts on both the test and result waits. When a timeout triggers, cleanup must still close channels and groups.
+- Never assume one send produces one receive. For application protocols, explicitly test decoders/encoders and framing such as length fields or delimiters; the echo example accumulates by known length only to illustrate transport behavior.
+- Keep tests independent of external networks, DNS, and shared services. Loopback keeps results deterministic without relying on Internet connectivity.
+- If tests run in parallel, port `0` gives each server an OS-assigned port. There is no need to scan port ranges or share a fixed port.
 
-Nếu server chấp nhận nhiều client hoặc test tạo kết nối mà không đóng ngay, hãy theo dõi các child channel bằng `ChannelGroup` và đóng group đó trong cleanup. Đóng listening channel chỉ ngăn kết nối mới; nó không thay thế việc đóng những kết nối đã được accept.
+If a server accepts multiple clients or tests create connections that are not closed immediately, track child channels with a `ChannelGroup` and close that group during cleanup. Closing the listening channel only stops new connections; it does not replace closing already accepted connections.
 
-## Mở rộng cho UDP và TLS
+## Extending for UDP and TLS
 
-Với UDP, nguyên tắc cấp cổng động vẫn tương tự: bind `NioDatagramChannel` vào `new InetSocketAddress(loopback, 0)`, chờ bind thành công rồi lấy cổng từ `channel.localAddress()`. Tuy nhiên, UDP truyền từng datagram qua `DatagramPacket`; test cần xác nhận ranh giới và địa chỉ của datagram, không gom byte như luồng TCP. Khi gửi, dùng địa chỉ đích lấy từ socket server đã bind.
+For UDP, dynamic port allocation follows the same rule: bind `NioDatagramChannel` to `new InetSocketAddress(loopback, 0)`, wait for bind completion, and read the port from `channel.localAddress()`. However, UDP transmits discrete datagrams via `DatagramPacket`; tests must assert datagram boundaries and addresses rather than accumulating bytes like a TCP stream. When sending, use the target address obtained from the bound server socket.
 
-Nếu ứng dụng dùng TLS, một bài test TCP thuần chỉ chứng minh kết nối và truyền byte qua socket. Hãy cài `SslHandler` trong pipeline test bằng cấu hình chứng thư phù hợp, chờ `handshakeFuture()` hoàn tất với timeout rồi mới gửi dữ liệu ứng dụng. Khi đó test mới xác nhận được cả handshake và luồng dữ liệu sau TLS.
+If the application uses TLS, a plain TCP test only proves socket connectivity and byte transport. Install `SslHandler` in test pipelines with appropriate test certificates, wait for `handshakeFuture()` to complete with a timeout, and only then send application data. That way, the test verifies both the handshake and post-TLS data flow.
 
-Ví dụ trên dùng transport NIO của Netty (`NioServerSocketChannel`, `NioSocketChannel`). Nếu môi trường production dùng transport native như epoll hoặc kqueue, có thể bổ sung một nhóm integration test tương ứng khi thư viện native khả dụng. Không nên để test NIO được hiểu nhầm là đã xác nhận mọi transport native.
+The example above uses Netty's NIO transport (`NioServerSocketChannel`, `NioSocketChannel`). If production uses native transports such as epoll or kqueue, you can add a corresponding integration test group where native libraries are available. Never treat NIO tests as proof covering every native transport.
 
-## Chẩn đoán lỗi thường gặp
+## Troubleshooting common failures
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | What to check |
 |---|---|---|
-| Bind thất bại | Địa chỉ không hợp lệ, group đã shutdown hoặc lỗi hệ điều hành | Kiểm tra nguyên nhân của `ChannelFuture`; xác nhận group còn hoạt động và địa chỉ loopback được hỗ trợ |
-| Client kết nối sai cổng | Đọc cổng trước khi bind hoàn tất hoặc dùng nhầm cổng cấu hình cố định | Chỉ lấy cổng từ `serverChannel.localAddress()` sau `bind().sync()` |
-| Test thỉnh thoảng báo cổng đã được dùng | Test dùng cổng cố định hoặc tự dò cổng rồi mới bind | Bind trực tiếp với cổng `0` trong từng test |
-| Test chờ response đến timeout | Server chưa accept, pipeline không được cài đúng, hai bên dùng sai địa chỉ hoặc handler không phản hồi | Kiểm tra connect future, pipeline hai phía và exception; ghi lại local/remote address khi cần |
-| Test pass cục bộ nhưng treo ở CI | Thiếu timeout hoặc không cleanup khi test lỗi | Đặt timeout hữu hạn và đóng mọi channel/group trong `finally` hoặc lifecycle hook |
-| Có cảnh báo leak `ByteBuf` | Handler giữ buffer nhưng không release, hoặc chuyển buffer qua handler tự release mà không retain | Xác định quyền sở hữu ở từng bước; dùng `retainedDuplicate()` khi chuyển tiếp từ `SimpleChannelInboundHandler` |
+| Bind failed | Invalid address, group already shut down, or OS error | Inspect `ChannelFuture` cause; confirm group is active and loopback address is supported |
+| Client connects to wrong port | Read port before bind completed or accidentally used a hardcoded config port | Only read port from `serverChannel.localAddress()` after `bind().sync()` |
+| Test intermittently reports port in use | Test uses a fixed port or probes a port before binding | Bind directly to port `0` inside each test |
+| Test times out waiting for response | Server hasn't accepted, pipeline misconfigured, mismatched addresses, or handler didn't respond | Inspect connect future, both pipelines, and exceptions; log local/remote addresses if needed |
+| Test passes locally but hangs in CI | Missing timeouts or missing cleanup on test failure | Set finite timeouts and close all channels/groups in `finally` or lifecycle hooks |
+| `ByteBuf` leak warnings appear | Handler kept buffer without releasing, or forwarded buffer through auto-releasing handler without retain | Audit ownership at each step; use `retainedDuplicate()` when forwarding from `SimpleChannelInboundHandler` |
 
-Khi cần chẩn đoán, ghi lại địa chỉ local và remote, trạng thái `ChannelFuture` và nguyên nhân exception. Không ghi payload nhạy cảm vào log chỉ để làm test dễ debug.
+When diagnosing failures, log local and remote addresses, `ChannelFuture` status, and exception causes. Never log sensitive payloads merely to make tests easier to debug.
 
-## Checklist hoàn thành
+## Completion checklist
 
-- [ ] Server bind loopback bằng cổng `0` và chỉ công bố cổng sau khi bind thành công.
-- [ ] Client kết nối bằng cổng đọc từ server channel đang hoạt động.
-- [ ] Test xác nhận dữ liệu nhận được bằng nội dung hoặc byte mong đợi, không chỉ xác nhận connect thành công.
-- [ ] Các thao tác chờ đều có timeout và không chặn event loop.
-- [ ] Quyền sở hữu `ByteBuf` được giữ đúng khi handler đọc, chuyển tiếp hoặc ghi dữ liệu.
-- [ ] Client channel, server channel và mọi `EventLoopGroup` được đóng kể cả khi test thất bại.
-- [ ] Test không phụ thuộc cổng cố định, dịch vụ bên ngoài hoặc thời gian chờ bằng `sleep`.
+- [ ] Server binds loopback on port `0` and publishes the port only after bind succeeds.
+- [ ] Client connects using the port read from the active server channel.
+- [ ] Test verifies received data against expected contents or bytes, not just connection success.
+- [ ] All waits specify timeouts and never block the event loop.
+- [ ] `ByteBuf` ownership is properly preserved when handlers read, forward, or write data.
+- [ ] Client channel, server channel, and all `EventLoopGroup` instances are closed even when tests fail.
+- [ ] Tests do not depend on fixed ports, external services, or `sleep`-based waiting.
 
-Khi các điều kiện này được đáp ứng, kiểm thử socket thật cung cấp bằng chứng rằng cấu hình Netty có thể hoạt động qua transport của hệ điều hành trong một kịch bản tích hợp có thể lặp lại. Các bài test `EmbeddedChannel` vẫn đảm nhiệm việc kiểm tra chi tiết từng handler và codec; hai lớp kiểm thử bổ sung cho nhau để bao phủ pipeline lẫn kết nối mạng thực tế.
+When these criteria are met, real-socket tests provide evidence that the Netty configuration works across the OS transport in a repeatable integration scenario. `EmbeddedChannel` tests continue covering individual handlers and codecs in detail; both testing layers complement each other to cover pipeline logic as well as real network connections.

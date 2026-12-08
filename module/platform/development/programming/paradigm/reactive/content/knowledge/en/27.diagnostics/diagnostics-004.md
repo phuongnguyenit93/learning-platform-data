@@ -1,12 +1,12 @@
-# Theo dõi chuỗi không chạy, không kết thúc hoặc bị hủy sớm
+# Tracking Chains That Do Not Run, Do Not Terminate, or Cancel Early
 
-Khi một pipeline reactive không cho kết quả như mong đợi, triệu chứng thường rơi vào một trong ba nhóm: công việc chưa bắt đầu, subscription đã chạy nhưng không kết thúc, hoặc subscription bị hủy trước khi hoàn thành. Ba tình huống này có nguyên nhân khác nhau. Một publisher cold chưa được subscribe sẽ không thực thi; một nguồn không phát terminal signal có thể giữ downstream chờ vô hạn; còn một toán tử như `take`, `timeout` hoặc `switchMap` có thể chủ động hủy upstream theo đúng hợp đồng của nó.
+When a reactive pipeline fails to produce the expected result, symptoms usually fall into one of three categories: work never starts, a subscription runs without terminating, or a subscription is cancelled before completion. These three situations have different root causes. A cold publisher that has not been subscribed to will not execute; a source that never emits a terminal signal can leave downstream waiting indefinitely; and an operator such as `take`, `timeout`, or `switchMap` may proactively cancel upstream according to its contract.
 
-Muốn chẩn đoán chính xác, cần theo dõi vòng đời subscription và các tín hiệu tại nhiều vị trí trong pipeline. Reactor cung cấp các hook như `doOnSubscribe`, `doOnRequest`, `doOnNext`, `doOnComplete`, `doOnError`, `doOnCancel`, `doFinally`, cùng `log()` và `checkpoint()`. Kết hợp chúng với `StepVerifier`, `TestPublisher` và `PublisherProbe` giúp xác định công việc dừng ở đâu, vì sao nó dừng và thành phần nào đã yêu cầu cancellation.
+To diagnose accurately, you need to monitor the subscription lifecycle and signals at multiple points in the pipeline. Reactor provides hooks such as `doOnSubscribe`, `doOnRequest`, `doOnNext`, `doOnComplete`, `doOnError`, `doOnCancel`, and `doFinally`, along with `log()` and `checkpoint()`. Combining them with `StepVerifier`, `TestPublisher`, and `PublisherProbe` helps determine where work stopped, why it stopped, and which component triggered cancellation.
 
-## 1. Phân biệt subscribe, demand, terminal signal và cancel
+## 1. Distinguishing Subscribe, Demand, Terminal Signals, and Cancel
 
-Một publisher không bắt đầu phát dữ liệu chỉ vì pipeline đã được lắp ráp. Subscriber phải đăng ký trước; sau đó demand (`request(n)`) cho biết downstream muốn nhận bao nhiêu phần tử. Publisher có thể phát `onNext` theo demand rồi kết thúc bằng `onComplete` hoặc `onError`. Subscriber cũng có thể gọi `cancel()` để yêu cầu dừng nhận dữ liệu.
+A publisher does not begin emitting data just because the pipeline was assembled. A subscriber must register first; then demand (`request(n)`) indicates how many elements downstream wants to receive. The publisher can emit `onNext` according to demand and end with `onComplete` or `onError`. The subscriber may also call `cancel()` to stop receiving data.
 
 ```text
 Assembly
@@ -24,24 +24,24 @@ subscribe() ----> onSubscribe
               |               |
           onComplete        onError
 
-Subscriber có thể gọi cancel() trước terminal signal.
+Subscriber may call cancel() before a terminal signal.
 ```
 
-Các khái niệm cần tách biệt:
+Concepts to separate:
 
-| Quan sát | Ý nghĩa | Hướng kiểm tra đầu tiên |
+| Observation | Meaning | First thing to check |
 | --- | --- | --- |
-| Không có `onSubscribe` | Chưa có subscription tới vị trí đang quan sát | Caller có subscribe hoặc framework có nhận publisher không? |
-| Có `onSubscribe`, không có `request` | Subscriber chưa yêu cầu dữ liệu | Có phải subscriber đang giữ demand ở mức 0? |
-| Có request nhưng không có `onNext` | Nguồn chưa phát, đang chờ I/O, đang chờ sự kiện hoặc bị chặn | Nguồn có dữ liệu và có khả năng phát không? |
-| Có `onNext`, không có terminal signal | Luồng vẫn mở hoặc một bước đang chờ hoàn tất | Nguồn có complete/error không; inner nào chưa kết thúc? |
-| Có `cancel` | Subscriber hoặc toán tử downstream yêu cầu dừng upstream | Thành phần nào tạo cancellation? |
+| No `onSubscribe` | No subscription reached the observed position | Did the caller subscribe or did the framework receive the publisher? |
+| `onSubscribe` seen, no `request` | Subscriber has not requested data yet | Is the subscriber holding demand at 0? |
+| Request seen, no `onNext` | Source has not emitted yet, is waiting on I/O, waiting for events, or blocked | Does the source have data and can it emit? |
+| `onNext` seen, no terminal signal | Stream remains open or a step is waiting to complete | Does the source complete/error; has an inner failed to finish? |
+| `cancel` seen | Subscriber or downstream operator requested upstream to stop | Which component generated the cancellation? |
 
-Cancellation không phải `onComplete` hay `onError`. Nó là một hành động từ subscriber lên subscription. Vì vậy, một nguồn bị cancel không nhất thiết phát terminal signal tới subscriber đã hủy.
+Cancellation is neither `onComplete` nor `onError`. It is an action sent from the subscriber to the subscription. Therefore, a cancelled source does not necessarily emit a terminal signal to the cancelled subscriber.
 
-## 2. Quan sát vòng đời bằng các hook Reactor
+## 2. Observing the Lifecycle with Reactor Hooks
 
-Đặt hook ở trước và sau đoạn pipeline nghi ngờ để biết tín hiệu đã đi tới đâu:
+Place hooks before and after a suspected pipeline segment to see how far signals traveled:
 
 ```java
 Mono<Order> traced = orderRepository.findById(orderId)
@@ -54,19 +54,19 @@ Mono<Order> traced = orderRepository.findById(orderId)
     .doFinally(signal -> log.debug("order: finally {}", signal));
 ```
 
-Các hook có ý nghĩa khác nhau:
+Hooks have distinct meanings:
 
-- `doOnSubscribe` chạy khi subscriber đăng ký vào vị trí đặt hook.
-- `doOnRequest` quan sát lượng demand được yêu cầu qua subscription tại vị trí đó.
-- `doOnNext` quan sát từng phần tử đi qua.
-- `doOnComplete` quan sát complete bình thường.
-- `doOnError` quan sát lỗi được truyền qua.
-- `doOnCancel` quan sát cancellation đi qua vị trí đó.
-- `doFinally` chạy khi luồng kết thúc bằng complete, error hoặc cancel và cung cấp `SignalType` tương ứng.
+- `doOnSubscribe` runs when a subscriber registers at the hook's position.
+- `doOnRequest` observes the amount of demand requested through the subscription at that position.
+- `doOnNext` observes each element passing through.
+- `doOnComplete` observes normal completion.
+- `doOnError` observes errors propagating through.
+- `doOnCancel` observes cancellations passing through that position.
+- `doFinally` runs when the stream ends via complete, error, or cancel and supplies the corresponding `SignalType`.
 
-Với `Mono`, `doOnSuccess` được gọi khi hoàn tất thành công; đối số có thể là `null` nếu `Mono` hoàn tất rỗng. Không nhầm `doOnSuccess` với `doOnNext`: nguồn rỗng không có `onNext` nhưng vẫn có thể gọi `doOnSuccess(null)`.
+With `Mono`, `doOnSuccess` is called upon successful completion; its argument may be `null` if the `Mono` completes empty. Do not confuse `doOnSuccess` with `doOnNext`: an empty source has no `onNext` yet still invokes `doOnSuccess(null)`.
 
-Đặt hook ở hai phía của một operator có thể khoanh vùng nơi tín hiệu dừng:
+Placing hooks on both sides of an operator can isolate where signals stop:
 
 ```java
 Flux<Result> result = source
@@ -76,13 +76,13 @@ Flux<Result> result = source
     .map(this::toResult);
 ```
 
-Nếu log trước `filter` xuất hiện nhưng log sau không có, hãy kiểm tra predicate và dữ liệu đầu vào. Nếu không có log ở cả hai vị trí, vấn đề có thể nằm ở subscription, demand hoặc nguồn upstream.
+If logs before `filter` appear but logs after do not, inspect the predicate and input data. If neither position logs anything, the problem may lie in subscription, demand, or the upstream source.
 
-Không ghi payload nhạy cảm, token, dữ liệu cá nhân hoặc toàn bộ body request vào log chẩn đoán. Ưu tiên correlation ID, mã định danh đã được phép ghi và tên bước pipeline. Gỡ hook hoặc giảm mức log sau khi điều tra xong nếu chúng không cần thiết trong vận hành.
+Do not write sensitive payloads, tokens, personal data, or full request bodies into diagnostic logs. Prefer correlation IDs, approved identifiers, and pipeline step names. Remove hooks or lower log levels after finishing investigation if they are not needed in operations.
 
-## 3. Dùng log() và checkpoint() để tìm vị trí lỗi
+## 3. Using log() and checkpoint() to Locate Errors
 
-`log()` ghi lại các sự kiện Reactive Streams như subscribe, request, next, complete, error và cancel:
+`log()` records Reactive Streams events such as subscribe, request, next, complete, error, and cancel:
 
 ```java
 Flux<OrderView> views = orderRepository.findRecent()
@@ -93,9 +93,9 @@ Flux<OrderView> views = orderRepository.findRecent()
     .log("orders.view");
 ```
 
-So sánh log giữa các điểm để xác định subscription đã tới đâu, demand có được gửi không và terminal signal xuất hiện ở đoạn nào. Có thể chỉ định logger name và `Level` để điều chỉnh lượng log. `log()` hữu ích trong môi trường phát triển và khi điều tra có kiểm soát; tránh bật log payload rộng trên luồng có lưu lượng cao hoặc dữ liệu nhạy cảm.
+Compare logs across points to see how far the subscription reached, whether demand was sent, and in which segment a terminal signal occurred. You can specify a logger name and `Level` to control log volume. `log()` is helpful in development and controlled investigations; avoid enabling broad payload logging on high-traffic streams or sensitive data.
 
-`checkpoint()` gắn một mốc mô tả vào assembly trace để lỗi có thêm ngữ cảnh về vị trí pipeline:
+`checkpoint()` attaches a descriptive marker to the assembly trace so errors carry context about the pipeline location:
 
 ```java
 Mono<OrderView> view = orderRepository.findById(orderId)
@@ -104,13 +104,13 @@ Mono<OrderView> view = orderRepository.findById(orderId)
     .checkpoint("OrderService.loadOrderView");
 ```
 
-Checkpoint có mô tả giúp nhận diện đoạn pipeline trong stack trace khi có lỗi. Có thể dùng overload buộc tạo stack trace đầy đủ khi cần điều tra sâu, nhưng việc đó có thêm chi phí. Đặt checkpoint tại ranh giới service hoặc đoạn phối hợp phức tạp thường hữu ích hơn việc gắn tràn lan vào mọi operator.
+Descriptive checkpoints help identify the pipeline segment in stack traces when an error occurs. You can use the overload that forces full stack trace capture for deep investigations, though it adds overhead. Placing checkpoints at service boundaries or complex orchestration points is usually more helpful than sprinkling them on every operator.
 
-`Hooks.onOperatorDebug()` có thể bật assembly tracing rộng hơn trong môi trường phát triển, nhưng có chi phí đáng kể và là hook toàn cục. Nếu chỉ cần đánh dấu một vài pipeline, ưu tiên `checkpoint()` có mô tả. Không bật hook debug toàn cục tùy tiện trên production có tải lớn.
+`Hooks.onOperatorDebug()` can enable broader assembly tracing in development environments, but it carries significant overhead and is a global hook. If you only need to mark a few pipelines, prefer descriptive `checkpoint()` calls. Do not enable the global debug hook arbitrarily on high-load production systems.
 
-## 4. Khi chuỗi không chạy: kiểm tra subscription trước
+## 4. When a Chain Does Not Run: Check Subscription First
 
-Các publisher cold phổ biến trong Reactor chỉ thực hiện công việc khi có subscription. Tạo publisher và trả nó từ một phương thức chưa có nghĩa là công việc đã chạy:
+Common cold publishers in Reactor only execute work when subscribed to. Creating a publisher and returning it from a method does not mean the work has executed:
 
 ```java
 Mono<Customer> load(String id) {
@@ -118,13 +118,13 @@ Mono<Customer> load(String id) {
 }
 
 void refresh(String id) {
-    load(id); // Publisher bị bỏ đi, không có subscription.
+    load(id); // Publisher is discarded, no subscription.
 }
 ```
 
-Trong trường hợp này, `legacyDao.find` không được gọi. Phương thức `refresh` tạo publisher nhưng không trả nó cho caller, không compose nó vào pipeline và cũng không subscribe tại một ranh giới sở hữu phù hợp.
+In this case, `legacyDao.find` is never called. The `refresh` method creates a publisher without returning it to the caller, composing it into a pipeline, or subscribing at an appropriate ownership boundary.
 
-Trong controller WebFlux, hãy trả publisher cho framework:
+In a WebFlux controller, return the publisher to the framework:
 
 ```java
 @GetMapping("/{id}")
@@ -133,26 +133,26 @@ Mono<CustomerView> find(@PathVariable String id) {
 }
 ```
 
-Trong một tác vụ nền có chủ đích, subscription có thể được tạo ở ranh giới điều phối của ứng dụng, nơi có trách nhiệm quản lý lỗi, cancellation và lifecycle. Không gọi `subscribe()` tùy tiện bên trong mapper hoặc service chỉ để “cho nó chạy”, vì subscription tách rời sẽ khó được caller điều khiển.
+For an intentional background task, the subscription can be created at an orchestration boundary of the application responsible for managing errors, cancellation, and lifecycle. Do not call `subscribe()` arbitrarily inside a mapper or service just to "make it run," because detached subscriptions are difficult for callers to control.
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. Phương thức có thực sự trả publisher cho caller không?
-2. Caller có subscribe, hoặc framework có nhận publisher làm kết quả không?
-3. Publisher có bị tạo rồi bỏ đi trong một nhánh điều kiện không?
-4. Có subscription nào bị cancel ngay sau khi bắt đầu không?
-5. Subscriber có phát demand hay đang giữ request ở mức 0?
+1. Does the method actually return the publisher to its caller?
+2. Does the caller subscribe, or does the framework accept the publisher as the result?
+3. Was the publisher created and then dropped in a conditional branch?
+4. Was a subscription cancelled immediately after starting?
+5. Is the subscriber emitting demand or keeping requests at 0?
 
-## 5. Phân biệt lắp ráp publisher với thời điểm thực thi
+## 5. Distinguishing Publisher Assembly from Execution Time
 
-Một số lời gọi được thực thi ngay khi lắp ráp pipeline nếu kết quả được tính trước khi truyền vào factory:
+Some calls execute immediately when assembling the pipeline if the result is computed before being passed to a factory:
 
 ```java
-// Lời gọi legacyDao.find chạy ngay tại assembly.
+// The legacyDao.find call runs immediately at assembly.
 Mono<Customer> eager = Mono.just(legacyDao.find(customerId));
 ```
 
-`Mono.just` giữ giá trị đã được tính. Nếu cần trì hoãn một lời gọi đồng bộ tới lúc subscribe, dùng `fromCallable` hoặc `defer`:
+`Mono.just` holds a value that has already been computed. If you need to defer a synchronous call until subscribe time, use `fromCallable` or `defer`:
 
 ```java
 Mono<Customer> lazy = Mono.fromCallable(() -> legacyDao.find(customerId));
@@ -162,13 +162,13 @@ Mono<Customer> lazyWithDefer = Mono.defer(() ->
 );
 ```
 
-`fromCallable` phù hợp để chuyển một lời gọi đồng bộ thành publisher. `defer` gọi supplier để tạo publisher mới cho mỗi subscription. Nếu lời gọi bên trong blocking, cần cô lập nó bằng scheduler phù hợp, chẳng hạn `subscribeOn(Schedulers.boundedElastic())`; laziness tự nó không biến blocking thành non-blocking.
+`fromCallable` is suited to turning a synchronous call into a publisher. `defer` invokes a supplier to create a new publisher for each subscription. If the inner call is blocking, isolate it on a suitable scheduler, such as `subscribeOn(Schedulers.boundedElastic())`; laziness alone does not turn blocking into non-blocking.
 
-Khi debug, ghi nhận riêng thời điểm phương thức tạo publisher và thời điểm callable được thực thi. Điều này giúp phân biệt “publisher chưa được subscribe” với “side effect đã xảy ra quá sớm trong assembly”.
+When debugging, log the time the method creates the publisher separately from the time the callable executes. This helps distinguish "the publisher was never subscribed to" from "side effects ran too early during assembly."
 
-## 6. Kiểm tra demand khi subscription đã tồn tại nhưng không có dữ liệu
+## 6. Checking Demand When Subscription Exists Without Data
 
-Một subscriber có thể subscribe nhưng chưa yêu cầu phần tử. Với Reactive Streams, publisher không được phát `onNext` vượt quá demand đã nhận. Dùng `doOnRequest` hoặc một test với initial request bằng 0 để quan sát:
+A subscriber can subscribe without requesting elements yet. Under Reactive Streams, a publisher must not emit `onNext` beyond the demand received. Use `doOnRequest` or a test with an initial request of 0 to observe this:
 
 ```java
 Flux<Integer> source = Flux.range(1, 3)
@@ -183,13 +183,13 @@ StepVerifier.create(source, 0)
     .verifyComplete();
 ```
 
-Ở đây subscription tồn tại ngay từ đầu nhưng demand ban đầu bằng 0. Sau `thenRequest(1)`, phần tử đầu tiên được yêu cầu; sau đó test yêu cầu thêm hai phần tử. Nếu một subscriber thật không request, pipeline có thể không phát `onNext` dù nguồn đã subscribe và sẵn sàng.
+Here the subscription exists from the start, but initial demand is 0. After `thenRequest(1)`, the first element is requested; then the test requests two more elements. If a real subscriber never requests, the pipeline may emit no `onNext` even though the source is subscribed and ready.
 
-Không phải mọi publisher đều phát dữ liệu ngay khi subscribe. Một số nguồn chờ I/O, callback, timer hoặc sự kiện từ hệ thống khác. Demand là điều kiện cho phép phát phần tử, nhưng không thể tự tạo dữ liệu nếu nguồn chưa có dữ liệu.
+Not every publisher emits data immediately upon subscription. Some sources wait for I/O, callbacks, timers, or events from external systems. Demand grants permission to emit elements, but cannot create data if the source has none yet.
 
-## 7. Khi chuỗi không kết thúc: tìm nguồn không phát terminal signal
+## 7. When a Chain Does Not Terminate: Find Sources That Emit No Terminal Signal
 
-Một pipeline có thể phát một số phần tử rồi chờ mãi vì nguồn không gửi `onComplete` hoặc `onError`. Ví dụ:
+A pipeline may emit some elements and then wait forever because the source never sends `onComplete` or `onError`. For example:
 
 ```java
 Flux<Event> events = eventSource.listen();
@@ -197,22 +197,22 @@ Flux<Event> events = eventSource.listen();
 Mono<List<Event>> allEvents = events.collectList();
 ```
 
-`collectList()` chỉ phát danh sách sau khi nguồn hoàn tất. Nếu `listen()` là stream dài hạn và không bao giờ complete, `allEvents` sẽ tiếp tục chờ dù đã nhận nhiều event. Đây có thể là hành vi đúng nếu nguồn là feed vô hạn; khi đó không nên đợi một danh sách cuối cùng. Nếu nghiệp vụ cần batch hữu hạn, phải xác định ranh giới bằng thời gian, số lượng, predicate hoặc cancellation.
+`collectList()` only emits the list after the source completes. If `listen()` is a long-lived stream that never completes, `allEvents` will keep waiting even after receiving many events. That may be the right behavior if the source is an infinite feed; in that case, do not wait for a final list. If business logic requires a finite batch, define boundaries by time, count, predicate, or cancellation.
 
-Các nguyên nhân thường gặp khiến nguồn không kết thúc:
+Common reasons a source fails to terminate:
 
-- API callback không gọi `sink.complete()` hoặc `sink.error()` khi kết thúc.
-- Một inner publisher trong `flatMap`/`concatMap` không bao giờ complete.
-- `Mono.never()` hoặc một publisher chờ tín hiệu bên ngoài không có timeout.
-- Lời gọi blocking chưa trả về, giữ worker thread.
-- Một operator như `collectList`, `reduce` hoặc `then` đang chờ nguồn trước hoàn tất.
-- Nguồn là stream dài hạn theo thiết kế, nhưng code phía sau lại giả định nó hữu hạn.
+- A callback API forgets to call `sink.complete()` or `sink.error()` when finished.
+- An inner publisher inside `flatMap`/`concatMap` never completes.
+- `Mono.never()` or a publisher awaiting an external signal has no timeout.
+- A blocking call has not returned, holding a worker thread.
+- An operator such as `collectList`, `reduce`, or `then` is waiting for the upstream source to complete.
+- The source is a long-lived stream by design, while downstream code assumes it is finite.
 
-Đặt hook trước và sau operator chờ hoàn tất. Nếu nguồn đã phát `onNext` nhưng không có terminal signal, kiểm tra hợp đồng của nguồn và điều kiện đóng nó. Nếu nguồn đã complete nhưng publisher kết quả chưa phát, kiểm tra operator kế tiếp và nhánh điều kiện.
+Place hooks before and after operators that wait for completion. If the source has emitted `onNext` without a terminal signal, check the source's contract and closing conditions. If the source has completed but the resulting publisher has not emitted, inspect downstream operators and conditional branches.
 
-## 8. Kiểm tra inner publisher bị treo
+## 8. Checking for Hung Inner Publishers
 
-Với `flatMap`, một inner publisher có thể không hoàn tất. Pipeline ngoài có thể tiếp tục phát kết quả từ các inner khác, nhưng việc hoàn tất toàn bộ `Flux` vẫn cần các inner đang hoạt động kết thúc:
+With `flatMap`, one inner publisher may fail to complete. The outer pipeline can continue emitting results from other inners, yet completing the entire `Flux` still requires active inners to finish:
 
 ```java
 Flux<Result> results = ids.flatMap(id ->
@@ -222,9 +222,9 @@ Flux<Result> results = ids.flatMap(id ->
 );
 ```
 
-Nếu một inner không bao giờ kết thúc, publisher ngoài có thể không hoàn tất dù những inner khác đã hoàn tất. Giới hạn concurrency cũng có thể khiến các phần tử tiếp theo phải chờ slot trống.
+If one inner never ends, the outer publisher may not complete even after all other inners finish. Concurrency limits can also force subsequent elements to wait for a free slot.
 
-Đặt timeout tại ranh giới của từng inner nếu mỗi lời gọi có deadline riêng:
+Apply a timeout at each inner boundary if individual calls have their own deadlines:
 
 ```java
 Flux<Result> results = ids.flatMap(id ->
@@ -235,24 +235,24 @@ Flux<Result> results = ids.flatMap(id ->
 );
 ```
 
-Đoạn mã minh họa một chính sách bỏ qua inner timeout; chỉ dùng nếu nghiệp vụ cho phép thiếu kết quả. Nếu timeout của một inner phải làm thất bại toàn pipeline, bỏ `onErrorResume` để lỗi đi xuống. Timeout giải phóng slot sau khi publisher timeout xử lý cancellation, nhưng không bảo đảm một API blocking không hỗ trợ hủy sẽ dừng tức thời.
+This snippet illustrates a policy that skips timed-out inners; use this only if business rules tolerate missing results. If an inner timeout must fail the entire pipeline, omit `onErrorResume` so the error propagates downstream. A timeout frees the slot once the timed-out publisher handles cancellation, though it does not guarantee a blocking API that ignores cancellation will stop immediately.
 
-Với `concatMap`, một inner không hoàn tất sẽ ngăn inner tiếp theo được subscribe. Đây là hành vi tuần tự đúng theo hợp đồng toán tử; hãy kiểm tra publisher đang được xử lý hiện tại trước khi nghi ngờ các phần tử phía sau bị mất.
+With `concatMap`, a non-terminating inner prevents the next inner from being subscribed to. This is the correct sequential behavior under the operator's contract; inspect the currently executing publisher before suspecting later elements were lost.
 
-## 9. Khi chuỗi bị hủy sớm: tìm toán tử tạo cancellation
+## 9. When a Chain Cancels Early: Find the Operator Issuing Cancellation
 
-Cancellation có thể đến từ caller hoặc do operator downstream không còn cần upstream:
+Cancellation can come from the caller or from a downstream operator that no longer needs upstream:
 
-| Nguồn cancellation | Hành vi quan sát được | Cách xác minh |
+| Source of cancellation | Observable behavior | How to verify |
 | --- | --- | --- |
-| Caller gọi `Subscription.cancel()` | Subscription upstream nhận cancel | `doOnCancel`, `doFinally(CANCEL)` |
-| `take(n)` | Downstream complete sau n phần tử và hủy upstream | Kiểm tra số phần tử và hook upstream |
-| `next()` | Lấy phần tử đầu tiên rồi hủy nguồn Flux | Kiểm tra upstream cancel sau `onNext` đầu |
-| `timeout` | Hủy nguồn upstream và phát timeout error xuống downstream | Hook upstream thấy CANCEL; downstream thấy `TimeoutException` |
-| `switchMap` | Hủy inner cũ khi outer phát giá trị mới | Gắn hook vào từng inner và ghi ID tương ứng |
-| Client HTTP disconnect | Framework hủy publisher response | Theo dõi `doFinally(CANCEL)` và cleanup nguồn |
+| Caller invokes `Subscription.cancel()` | Upstream subscription receives cancel | `doOnCancel`, `doFinally(CANCEL)` |
+| `take(n)` | Downstream completes after n elements and cancels upstream | Check element count and upstream hooks |
+| `next()` | Takes the first element then cancels the Flux source | Check upstream cancel after the first `onNext` |
+| `timeout` | Cancels upstream source and emits a timeout error downstream | Upstream hook sees CANCEL; downstream sees `TimeoutException` |
+| `switchMap` | Cancels the old inner when outer emits a new value | Attach hooks to each inner and log its ID |
+| HTTP client disconnect | Framework cancels the response publisher | Monitor `doFinally(CANCEL)` and resource cleanup |
 
-Ví dụ `take(2)`:
+Example with `take(2)`:
 
 ```java
 Flux<Integer> limited = Flux.range(1, 100)
@@ -264,9 +264,9 @@ StepVerifier.create(limited)
     .verifyComplete();
 ```
 
-Downstream quan sát complete bình thường sau hai phần tử, trong khi upstream nhận cancellation vì `take` không cần phần tử còn lại. Vì vậy, log upstream cancellation không nhất thiết có nghĩa request thất bại.
+Downstream observes normal completion after two elements, while upstream receives cancellation because `take` no longer needs remaining elements. Therefore, an upstream cancellation log does not necessarily mean the request failed.
 
-Với `timeout`, hai phía có thể quan sát hai tín hiệu khác nhau:
+With `timeout`, the two sides can observe two different signals:
 
 ```java
 Mono<String> guarded = Mono.<String>never()
@@ -276,11 +276,11 @@ Mono<String> guarded = Mono.<String>never()
         error -> log.warn("downstream timed out"));
 ```
 
-Nguồn `never()` thấy cancellation khi timeout hủy upstream. Downstream thấy `onError(TimeoutException)`. Đọc log ở cả hai phía sẽ tránh nhầm cancellation upstream với lỗi terminal downstream.
+The `never()` source sees cancellation when timeout cancels upstream. Downstream sees `onError(TimeoutException)`. Reading logs on both sides prevents confusing upstream cancellation with downstream terminal errors.
 
-## 10. switchMap có thể hủy công việc trước đó
+## 10. switchMap Can Cancel Previous Work
 
-`switchMap` chỉ giữ inner publisher mới nhất. Khi outer phát giá trị mới, inner cũ bị cancel để nhường chỗ cho inner mới:
+`switchMap` keeps only the latest inner publisher. When outer emits a new value, the old inner is cancelled to make room for the new one:
 
 ```java
 Flux<SearchResult> results = searchTerms.switchMap(term ->
@@ -290,13 +290,13 @@ Flux<SearchResult> results = searchTerms.switchMap(term ->
 );
 ```
 
-Đây là hành vi mong muốn cho tìm kiếm theo nội dung đang gõ: kết quả của query cũ không còn cần thiết khi query mới xuất hiện. Nếu người dùng nghĩ mọi query đều phải được xử lý, `switchMap` không phù hợp; cân nhắc `flatMap` hoặc `concatMap` theo yêu cầu thứ tự và concurrency.
+This is desirable for type-ahead search: results for an older query are no longer needed once a newer query arrives. If users expect every query to be processed, `switchMap` is unsuitable; consider `flatMap` or `concatMap` depending on ordering and concurrency requirements.
 
-Khi debug, log khóa định danh của từng inner cùng `SignalType`. Nếu thấy inner cũ kết thúc bằng `CANCEL` ngay sau khi inner mới được tạo, đó thường là hành vi chuẩn của `switchMap`, không phải publisher tự biến mất.
+When debugging, log each inner's identifying key alongside `SignalType`. If you see an older inner ending with `CANCEL` right after a new inner is created, that is normal `switchMap` behavior, not a publisher disappearing on its own.
 
-## 11. Phân biệt lỗi, complete và cancellation trong doFinally
+## 11. Distinguishing Error, Complete, and Cancellation in doFinally
 
-`doFinally` nhận một `SignalType` để phân biệt ba đường kết thúc:
+`doFinally` receives a `SignalType` to distinguish the three termination paths:
 
 ```java
 Flux<Data> traced = source.doFinally(signal -> {
@@ -309,25 +309,25 @@ Flux<Data> traced = source.doFinally(signal -> {
 });
 ```
 
-Không dùng một metric “failed” cho mọi lần `doFinally` chạy. Một pipeline có thể bị cancel vì `take`, `switchMap` hoặc client disconnect trong khi nghiệp vụ không thất bại. Ngược lại, timeout có thể làm upstream bị cancel nhưng downstream kết thúc bằng error. Hãy đặt hook ở vị trí phù hợp với góc nhìn cần đo và phân loại tín hiệu riêng.
+Do not increment a single "failed" metric every time `doFinally` runs. A pipeline may be cancelled by `take`, `switchMap`, or a client disconnect while the business flow did not fail. Conversely, a timeout may cancel upstream while downstream terminates with an error. Place hooks at positions matching the perspective you want to measure and classify signals separately.
 
-`doOnTerminate` quan sát complete/error nhưng không quan sát cancel. Nếu cần đo đầy đủ vòng đời subscription, `doFinally` phù hợp hơn. Nếu cần thực hiện cleanup bất đồng bộ, dùng cơ chế quản lý tài nguyên như `usingWhen`; `doFinally` chỉ nhận callback đồng bộ và không chờ publisher cleanup.
+`doOnTerminate` observes complete/error but does not observe cancel. If you need to measure the full subscription lifecycle, `doFinally` is more suitable. If you need asynchronous cleanup, use resource-management constructs such as `usingWhen`; `doFinally` only accepts a synchronous callback and does not wait for cleanup publishers.
 
-## 12. Dùng StepVerifier để tái hiện ba triệu chứng
+## 12. Using StepVerifier to Reproduce the Three Symptoms
 
-`StepVerifier` giúp kiểm tra subscription, demand, dữ liệu và terminal signal mà không cần tự viết subscriber:
+`StepVerifier` lets you test subscription, demand, data, and terminal signals without writing a custom subscriber:
 
 ```java
-// Nguồn rỗng: complete mà không có onNext.
+// Empty source: completes without onNext.
 StepVerifier.create(Mono.<String>empty())
     .verifyComplete();
 
-// Nguồn lỗi: phát onError.
+// Error source: emits onError.
 StepVerifier.create(Mono.<String>error(new IllegalStateException("failed")))
     .expectError(IllegalStateException.class)
     .verify();
 
-// Nguồn không kết thúc: quan sát rồi chủ động cancel.
+// Non-terminating source: observe then cancel explicitly.
 StepVerifier.create(Mono.<String>never())
     .expectSubscription()
     .expectNoEvent(Duration.ofMillis(50))
@@ -335,7 +335,7 @@ StepVerifier.create(Mono.<String>never())
     .verify(Duration.ofSeconds(1));
 ```
 
-Với nguồn không kết thúc, không gọi `verifyComplete()` vì test sẽ chờ vô hạn. Dùng `thenCancel()` hoặc một timeout xác minh hữu hạn. Với timeout dựa trên scheduler mặc định, dùng virtual time:
+For non-terminating sources, do not call `verifyComplete()` because the test will wait forever. Use `thenCancel()` or a finite verification timeout. For timeouts based on the default scheduler, use virtual time:
 
 ```java
 StepVerifier.withVirtualTime(() ->
@@ -347,11 +347,11 @@ StepVerifier.withVirtualTime(() ->
     .verify(Duration.ofSeconds(1));
 ```
 
-Tạo publisher bên trong supplier của `withVirtualTime` để operator thời gian được lắp ráp sau khi virtual scheduler đã được cài đặt. Nếu dùng scheduler tùy chỉnh truyền tường minh, test cần điều khiển scheduler đó riêng.
+Create the publisher inside the `withVirtualTime` supplier so time-based operators are assembled after the virtual scheduler has been installed. If using an explicitly passed custom scheduler, tests must control that scheduler separately.
 
-## 13. Dùng TestPublisher và PublisherProbe để kiểm tra nguồn/nhánh
+## 13. Using TestPublisher and PublisherProbe to Inspect Sources and Branches
 
-`TestPublisher` cho phép chủ động phát tín hiệu sau khi subscriber đã đăng ký:
+`TestPublisher` lets you programmatically emit signals after a subscriber has registered:
 
 ```java
 TestPublisher<String> source = TestPublisher.create();
@@ -363,9 +363,9 @@ StepVerifier.create(source.flux())
     .verifyComplete();
 ```
 
-Test có thể phát error hoặc complete tại thời điểm cụ thể để tái hiện lỗi race, nguồn rỗng hoặc nguồn không gửi terminal signal. Với nguồn không kết thúc, chỉ phát các phần tử cần thiết rồi để nguồn mở; test downstream cancellation và xác minh nguồn nhận cancel.
+Tests can emit error or complete at specific moments to reproduce race conditions, empty sources, or sources that do not send terminal signals. For non-terminating sources, emit only the required elements and leave the source open; test downstream cancellation and verify the source receives cancel.
 
-`PublisherProbe` kiểm tra một publisher thay thế có được subscribe hay không:
+`PublisherProbe` checks whether an alternative publisher was subscribed to:
 
 ```java
 PublisherProbe<String> fallback = PublisherProbe.of(Mono.just("cached"));
@@ -380,11 +380,11 @@ StepVerifier.create(result)
 fallback.assertWasSubscribed();
 ```
 
-Nếu triệu chứng “không chạy” xuất phát từ một nhánh điều kiện không được chọn, probe giúp xác minh nhánh dự phòng có thực sự được đăng ký. Nếu nhánh không được subscribe như dự kiến, kiểm tra điều kiện empty/error và vị trí đặt `switchIfEmpty` hoặc `onErrorResume`.
+If the "did not run" symptom stems from a conditional branch not being selected, a probe verifies whether the fallback branch was actually subscribed to. If the branch is not subscribed to as expected, check empty/error conditions and the placement of `switchIfEmpty` or `onErrorResume`.
 
-## 14. Kiểm tra custom publisher và callback API
+## 14. Inspecting Custom Publishers and Callback APIs
 
-Khi tích hợp API callback bằng `Flux.create` hoặc `Mono.create`, cần kiểm tra mọi đường kết thúc và cleanup:
+When integrating a callback API using `Flux.create` or `Mono.create`, check all termination paths and cleanup:
 
 ```java
 Flux<Event> events = Flux.create(sink -> {
@@ -394,41 +394,41 @@ Flux<Event> events = Flux.create(sink -> {
 });
 ```
 
-Ví dụ này tạo một luồng có thể tồn tại lâu dài cho tới khi subscription bị dispose/cancel hoặc nguồn bên ngoài kết thúc. Nếu API callback có sự kiện “closed”, cần nối nó với `sink.complete()`; nếu có lỗi, gọi `sink.error(error)`. Nếu không có đường nào phát terminal signal, downstream dùng `collectList()` hoặc chờ complete sẽ không kết thúc.
+This example creates a potentially long-lived stream until the subscription is disposed/cancelled or the external source ends. If the callback API has a "closed" event, wire it to `sink.complete()`; if it has an error event, call `sink.error(error)`. If no path emits a terminal signal, downstream consumers using `collectList()` or awaiting completion will never finish.
 
-`sink.onDispose` giúp dọn listener khi subscription bị dispose, bao gồm cancellation và terminal completion/error. Không đăng ký listener ở assembly bên ngoài `Flux.create`, vì khi đó listener có thể được tạo dù publisher không bao giờ subscribe. Cũng không gọi `sink.complete()` từ nhiều thread mà không tuân thủ API và concurrency mode của sink.
+`sink.onDispose` cleans up the listener when the subscription is disposed, including cancellation and terminal completion/error. Do not register the listener at assembly outside `Flux.create`, because then the listener could be created even if the publisher is never subscribed to. Also do not call `sink.complete()` from multiple threads without following the sink's API and concurrency rules.
 
-Khi debug custom source, ghi nhận thời điểm đăng ký listener, nhận callback, gọi complete/error và dispose listener. Test đủ các trường hợp nguồn kết thúc tự nhiên, lỗi, subscriber cancel và nhiều subscriber nếu publisher được thiết kế để hỗ trợ nhiều subscription.
+When debugging a custom source, log when the listener is registered, callbacks are received, complete/error is called, and the listener is disposed. Thoroughly test natural source completion, errors, subscriber cancellation, and multiple subscribers if the publisher is designed to support multiple subscriptions.
 
-## 15. Quy trình khoanh vùng khi pipeline có triệu chứng bất thường
+## 15. Isolation Workflow When a Pipeline Shows Abnormal Symptoms
 
-Thực hiện theo thứ tự để tìm vị trí đầu tiên mà tín hiệu mong đợi không còn xuất hiện:
+Follow these steps in order to find the first place where expected signals no longer appear:
 
-1. **Xác nhận subscription:** đặt `doOnSubscribe` ở đầu pipeline và kiểm tra caller có trả/subscribe publisher hay không.
-2. **Xác nhận demand:** đặt `doOnRequest`; nếu demand bằng 0, kiểm tra subscriber và cách yêu cầu phần tử.
-3. **Theo dõi phần tử:** đặt `doOnNext` hoặc `log()` trước/sau các filter, map và inner publisher.
-4. **Theo dõi terminal signal:** đặt `doOnComplete`, `doOnError` và `doFinally` ở ranh giới nguồn, service và response.
-5. **Tìm điểm chờ:** kiểm tra `never`, callback không complete, blocking call, inner publisher và operator chờ nguồn hoàn tất.
-6. **Tìm điểm cancel:** gắn `doOnCancel`/`doFinally` vào upstream và từng inner; xem có `take`, `next`, `timeout`, `switchMap` hoặc client disconnect.
-7. **Tái hiện bằng test:** dùng `StepVerifier`, `TestPublisher`, `PublisherProbe` và virtual time để tạo lại đúng chuỗi tín hiệu.
+1. **Confirm subscription:** place `doOnSubscribe` at the start of the pipeline and check whether the caller returns/subscribes to the publisher.
+2. **Confirm demand:** place `doOnRequest`; if demand is 0, check the subscriber and how elements are requested.
+3. **Track elements:** place `doOnNext` or `log()` before/after filters, maps, and inner publishers.
+4. **Track terminal signals:** place `doOnComplete`, `doOnError`, and `doFinally` at source, service, and response boundaries.
+5. **Find waiting points:** check for `never`, callbacks without complete, blocking calls, inner publishers, and operators waiting on source completion.
+6. **Find cancellation points:** attach `doOnCancel`/`doFinally` to upstream and each inner; check for `take`, `next`, `timeout`, `switchMap`, or client disconnects.
+7. **Reproduce with tests:** use `StepVerifier`, `TestPublisher`, `PublisherProbe`, and virtual time to recreate the exact signal sequence.
 
-Đừng kết luận pipeline “không chạy” chỉ vì không có `onNext`: nguồn có thể empty, demand có thể bằng 0, filter có thể loại mọi phần tử hoặc publisher có thể đang chờ. Đừng kết luận request thất bại chỉ vì upstream thấy cancel: cancellation có thể là kết quả bình thường của `take` hoặc `switchMap`. Hãy đối chiếu các hook ở nhiều ranh giới trước khi thay đổi code.
+Do not conclude a pipeline "did not run" just because there is no `onNext`: the source might be empty, demand might be 0, a filter might reject all elements, or the publisher might be waiting. Do not conclude a request failed just because upstream saw cancel: cancellation can be the normal outcome of `take` or `switchMap`. Cross-check hooks across multiple boundaries before changing code.
 
-## 16. Bảng triệu chứng và hướng điều tra
+## 16. Symptom and Investigation Table
 
-| Triệu chứng | Nguyên nhân thường gặp | Công cụ/hành động |
+| Symptom | Common cause | Tool / action |
 | --- | --- | --- |
-| Không thấy `onSubscribe` | Publisher không được subscribe hoặc nhánh chưa được chọn | `doOnSubscribe`, `PublisherProbe`, kiểm tra caller |
-| Subscribe nhưng không thấy request | Subscriber chưa tạo demand | `doOnRequest`, test initial request bằng 0 |
-| Có request nhưng không có dữ liệu | Nguồn chờ I/O/event, filter loại hết hoặc nguồn không có dữ liệu | `log`, `doOnNext` ở hai phía operator |
-| Có dữ liệu nhưng không complete | Nguồn dài hạn, custom source thiếu complete, inner không kết thúc | Hook terminal signal, kiểm tra source/inner, timeout |
-| Upstream thấy cancel nhưng downstream complete | `take`, `next` hoặc operator đã đủ dữ liệu | `doFinally` ở cả hai phía |
-| Upstream thấy cancel và downstream error timeout | `timeout` hủy nguồn rồi phát lỗi xuống | Kiểm tra timeout, client deadline và cleanup |
-| Inner cũ cancel khi có giá trị mới | `switchMap` thay inner trước | Log khóa của từng inner, xác nhận semantics mong muốn |
-| Request HTTP stream dừng khi client rời đi | Framework truyền cancellation từ response | `doFinally(CANCEL)`, kiểm tra resource cleanup |
+| No `onSubscribe` seen | Publisher was not subscribed to or branch was not selected | `doOnSubscribe`, `PublisherProbe`, check caller |
+| Subscribed but no request seen | Subscriber has not generated demand | `doOnRequest`, test with initial request of 0 |
+| Request seen but no data | Source waiting for I/O/events, filter drops all items, or source has no data | `log`, `doOnNext` on both sides of operators |
+| Data seen but no complete | Long-lived source, custom source missing complete, hung inner | Terminal signal hooks, check source/inners, timeouts |
+| Upstream sees cancel while downstream completes | `take`, `next`, or operator received enough data | `doFinally` on both sides |
+| Upstream sees cancel and downstream gets timeout error | `timeout` cancelled source then emitted error downstream | Check timeout, client deadline, and cleanup |
+| Old inner cancels when new value arrives | `switchMap` replaced the previous inner | Log each inner's key, confirm desired semantics |
+| HTTP stream request stops when client leaves | Framework propagates cancellation from response | `doFinally(CANCEL)`, check resource cleanup |
 
-## 17. Thiết kế pipeline để dễ chẩn đoán
+## 17. Designing Pipelines for Easy Diagnostics
 
-Đặt ranh giới service và adapter rõ ràng, đặt tên checkpoint có ý nghĩa, ghi correlation ID thay vì payload nhạy cảm và đảm bảo custom publisher có đường complete/error/cancel rõ. Với stream dài hạn, không dùng operator yêu cầu nguồn hoàn tất nếu nghiệp vụ không có ranh giới đóng. Với lời gọi blocking, cấu hình timeout ở client và cô lập scheduler; timeout reactive không bảo đảm ngắt một API không hỗ trợ cancellation.
+Establish clear service and adapter boundaries, use meaningful checkpoint names, log correlation IDs instead of sensitive payloads, and ensure custom publishers have clear complete/error/cancel paths. For long-lived streams, avoid operators that require source completion if business rules have no closing boundary. For blocking calls, configure client timeouts and isolate schedulers; reactive timeouts do not guarantee interrupting an API that does not support cancellation.
 
-Khi một pipeline bị hủy, luôn phân biệt ai yêu cầu cancel và downstream quan sát terminal signal nào. Khi một pipeline không kết thúc, xác định nguồn hoặc inner nào chưa phát terminal signal. Khi pipeline không chạy, xác nhận subscription và demand trước khi xem xét logic nghiệp vụ. Những phân biệt này giúp chẩn đoán theo bằng chứng, tránh thêm `subscribe()`, retry hoặc timeout một cách tùy tiện và giữ được vòng đời tài nguyên đúng trong ứng dụng Project Reactor.
+Whenever a pipeline is cancelled, always distinguish who requested the cancel and which terminal signal downstream observed. Whenever a pipeline does not terminate, identify which source or inner has not emitted a terminal signal. Whenever a pipeline does not run, verify subscription and demand before examining business logic. These distinctions keep diagnostics evidence-driven, avoid arbitrarily adding `subscribe()`, retries, or timeouts, and preserve proper resource lifecycles in Project Reactor applications.

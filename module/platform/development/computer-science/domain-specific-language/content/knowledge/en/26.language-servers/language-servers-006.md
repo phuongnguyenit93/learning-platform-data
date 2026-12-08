@@ -1,10 +1,10 @@
-# Symbol và workspace
+# Symbols and Workspaces
 
-## 1. Symbol là gì trong Language Server?
+## 1. What is a symbol in a Language Server?
 
-Trong một ngôn ngữ lập trình hoặc DSL (Domain-Specific Language), **symbol** là định danh đại diện cho một thành phần có ý nghĩa trong chương trình, chẳng hạn biến, hàm, kiểu dữ liệu, namespace, thuộc tính, hằng số, rule hoặc module. Symbol kết nối nơi một thành phần được khai báo với những nơi thành phần đó được sử dụng.
+In a programming language or DSL (Domain-Specific Language), a **symbol** is an identifier representing a meaningful construct in a program, such as a variable, function, data type, namespace, property, constant, rule, or module. A symbol connects where a construct is declared with where that construct is used.
 
-Ví dụ:
+Example:
 
 ~~~text
 namespace sales;
@@ -24,32 +24,32 @@ rule review-large-order {
 }
 ~~~
 
-Language server có thể nhận diện các symbol như sales, Order, id, total, calculateTax, order, taxRate, review-large-order và requireManualReview. Nó ghi nhận nơi khai báo, phạm vi nhìn thấy, kiểu hoặc chữ ký, module chứa symbol và những tham chiếu liên quan.
+The language server can recognize symbols such as `sales`, `Order`, `id`, `total`, `calculateTax`, `order`, `taxRate`, `review-large-order`, and `requireManualReview`. It records declaration locations, visibility scopes, types or signatures, containing modules, and related references.
 
-Nhờ thông tin đó, editor có thể hỗ trợ:
+Using that information, the editor can support:
 
-- Go to Definition: đi tới nơi khai báo symbol.
-- Find References: tìm mọi vị trí sử dụng symbol.
-- Rename: đổi tên symbol và các tham chiếu an toàn.
-- Hover: hiển thị kiểu, chữ ký hoặc tài liệu.
-- Completion: gợi ý symbol có thể truy cập tại vị trí hiện tại.
-- Document Symbols: hiển thị outline của tệp đang mở.
-- Workspace Symbols: tìm symbol trong nhiều tệp của dự án.
-- Call Hierarchy: xem quan hệ gọi hàm nếu language server hỗ trợ.
+- Go to Definition: jump to where the symbol is declared.
+- Find References: locate every usage of the symbol.
+- Rename: safely rename the symbol and its references.
+- Hover: display type, signature, or documentation.
+- Completion: suggest symbols accessible at the current position.
+- Document Symbols: display the outline of the open file.
+- Workspace Symbols: search for symbols across multiple files in the project.
+- Call Hierarchy: inspect function call relationships if supported by the language server.
 
-Symbol vì vậy là mô hình ngữ nghĩa cốt lõi của Language Server. Nó giúp editor hiểu tên trong chương trình thay vì chỉ tìm kiếm chuỗi ký tự giống nhau.
+Symbols are thus the core semantic model of a Language Server. They enable the editor to understand program names rather than merely searching for matching character sequences.
 
-## 2. Symbol khác token và text occurrence
+## 2. Symbols differ from tokens and text occurrences
 
-Ba khái niệm này không đồng nhất:
+These three concepts are not identical:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Token | Đơn vị từ vựng được lexer nhận diện | IDENTIFIER với lexeme calculateTax |
-| Text occurrence | Một đoạn văn bản có cùng ký tự | Từ calculateTax trong comment |
-| Symbol | Thành phần được khai báo hoặc tham chiếu theo ngữ nghĩa | Hàm calculateTax có chữ ký cụ thể |
+| Token | Lexical unit recognized by the lexer | `IDENTIFIER` with lexeme `calculateTax` |
+| Text occurrence | A piece of text with the same characters | The word `calculateTax` in a comment |
+| Symbol | Semantically declared or referenced entity | Function `calculateTax` with a specific signature |
 
-Một từ có thể xuất hiện nhiều lần nhưng không phải mọi lần đều tham chiếu cùng symbol. Ví dụ:
+A word can appear many times without every occurrence referencing the same symbol. Example:
 
 ~~~text
 let status = "PENDING";
@@ -62,29 +62,29 @@ function process(status: String) {
 // status is used by the workflow
 ~~~
 
-Ở đây có một biến status bên ngoài, một tham số status trong hàm và hai lần xuất hiện trong string/comment. Hai định danh đầu là hai symbol khác nhau vì thuộc scope khác nhau. Các từ trong string và comment không phải tham chiếu symbol.
+Here there is an outer `status` variable, a `status` parameter inside the function, and two occurrences inside a string/comment. The first two identifiers are distinct symbols because they belong to different scopes. The words inside the string and comment are not symbol references.
 
-Tìm kiếm văn bản có thể tìm tất cả chuỗi status, nhưng Find References cần trả về các tham chiếu ngữ nghĩa của đúng symbol được chọn. Rename cũng phải đổi đúng symbol cùng các tham chiếu, không thay mọi chuỗi trùng tên.
+Text search can find every `status` string, whereas Find References must return only semantic references to the specific selected symbol. Rename must likewise update the exact symbol and its references without altering every matching string.
 
-## 3. Mô hình symbol
+## 3. Symbol model
 
-Một symbol thường cần lưu nhiều thông tin hơn tên:
+A symbol typically needs to store more metadata than just its name:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 |---|---|
-| Name | Tên hiển thị hoặc tên khai báo |
-| Kind | Loại symbol: function, variable, class, property, namespace... |
-| Qualified name | Tên đầy đủ theo module hoặc namespace |
-| Container | Scope hoặc symbol cha chứa khai báo |
-| Location | Tệp và vùng nguồn của khai báo |
-| Selection range | Vùng chính xác chứa tên symbol |
-| Type/signature | Kiểu, tham số, kiểu trả về hoặc schema |
-| Visibility | Phạm vi truy cập public, private, internal... |
-| Modifiers | Static, readonly, deprecated, async... |
-| Documentation | Mô tả hoặc liên kết tài liệu |
-| Identity | Định danh nội bộ để phân biệt symbol |
+| Name | Display or declared name |
+| Kind | Symbol kind: function, variable, class, property, namespace, etc. |
+| Qualified name | Full name including module or namespace |
+| Container | Enclosing scope or parent symbol |
+| Location | File and source range of declaration |
+| Selection range | Exact range containing the symbol name |
+| Type/signature | Type, parameters, return type, or schema |
+| Visibility | Access scope: public, private, internal, etc. |
+| Modifiers | Static, readonly, deprecated, async, etc. |
+| Documentation | Description or documentation links |
+| Identity | Internal identifier distinguishing symbols |
 
-Ví dụ mô hình khái niệm:
+Conceptual model example:
 
 ~~~text
 Symbol
@@ -100,24 +100,24 @@ Symbol
   visibility: public
 ~~~
 
-Tên symbol có thể trùng nhau trong các scope khác nhau. Vì vậy, chỉ dùng name làm khóa duy nhất là không đủ. Một language server thường cần symbol identity hoặc khóa kết hợp từ module, scope, loại khai báo và vị trí.
+Symbol names can collide across scopes. Therefore, using only `name` as a unique key is insufficient. A language server usually needs a symbol identity or a composite key derived from module, scope, declaration kind, and position.
 
-## 4. Symbol kinds và cấu trúc phân cấp
+## 4. Symbol kinds and hierarchical structure
 
-Language server thường phân loại symbol theo kind. Các loại phổ biến:
+Language servers classify symbols by kind. Common kinds include:
 
-- File hoặc module.
-- Namespace hoặc package.
-- Class, struct, record hoặc type.
-- Interface hoặc trait.
-- Enum và enum member.
-- Function, method hoặc constructor.
-- Variable, constant hoặc field.
-- Property hoặc accessor.
-- Parameter hoặc local variable.
-- Event, operator hoặc macro nếu DSL hỗ trợ.
+- File or module.
+- Namespace or package.
+- Class, struct, record, or type.
+- Interface or trait.
+- Enum and enum member.
+- Function, method, or constructor.
+- Variable, constant, or field.
+- Property or accessor.
+- Parameter or local variable.
+- Event, operator, or macro if supported by the DSL.
 
-Một chương trình có thể được biểu diễn thành cây:
+A program can be represented as a tree:
 
 ~~~text
 Workspace
@@ -130,58 +130,58 @@ Workspace
     Rule: high-value-order
 ~~~
 
-Cấu trúc này hữu ích cho Document Outline và Workspace Symbol search. Người dùng có thể mở rộng namespace, type hoặc module để tìm thành phần con.
+This hierarchy is useful for Document Outline and Workspace Symbol search. Users can expand namespaces, types, or modules to locate nested members.
 
-Không phải mọi symbol đều cần xuất hiện trong outline. Một local variable có thể hữu ích cho Go to Definition và Rename nhưng không nhất thiết cần hiển thị ở cấp workspace. Language server nên phân biệt symbol dùng cho phân tích nội bộ với symbol được công bố cho editor.
+Not every symbol needs to appear in the outline. A local variable may be useful for Go to Definition and Rename without needing to be exposed at the workspace level. The language server should distinguish symbols used for internal analysis from symbols exposed to the editor.
 
-## 5. Document scope và workspace scope
+## 5. Document scope and workspace scope
 
-Một language server thường làm việc ở hai phạm vi lớn:
+A language server typically operates across two broad scopes:
 
 ### 5.1. Document scope
 
-Document scope là phạm vi của một tài liệu đang mở hoặc một tệp nguồn cụ thể. Nó chứa:
+Document scope covers an individual open document or source file. It includes:
 
-- Token và syntax tree của tệp.
-- Các khai báo trong tệp.
-- Scope cục bộ và block lồng nhau.
-- Tham chiếu tới symbol bên ngoài.
-- Diagnostic và source range của tài liệu.
+- Tokens and syntax tree of the file.
+- Declarations within the file.
+- Local scopes and nested blocks.
+- References to external symbols.
+- Diagnostics and source ranges for the document.
 
-Ví dụ, trong một hàm, tham số và biến cục bộ có thể chỉ nhìn thấy trong thân hàm hoặc block con. Khi document thay đổi, language server cần cập nhật cấu trúc của tệp đó.
+For example, inside a function, parameters and local variables may be visible only within the function body or child blocks. When the document changes, the language server must update that file's structures.
 
 ### 5.2. Workspace scope
 
-Workspace scope bao gồm nhiều tệp và module thuộc dự án. Nó có thể chứa:
+Workspace scope encompasses multiple files and modules belonging to a project. It can include:
 
-- Tất cả module của project.
-- Các symbol được export từ từng module.
-- Import và dependency giữa các module.
-- Symbol từ thư viện hoặc package phụ thuộc.
-- Cấu hình build và language version.
-- Workspace folders hoặc project roots.
+- All project modules.
+- Symbols exported from each module.
+- Imports and dependencies between modules.
+- Symbols from dependent libraries or packages.
+- Build configuration and language version.
+- Workspace folders or project roots.
 
-Một symbol được khai báo trong file A có thể được tham chiếu từ file B nếu module và visibility cho phép. Để hỗ trợ điều đó, language server cần index workspace hoặc có cơ chế tra cứu symbol tương đương.
+A symbol declared in file A can be referenced from file B if module and visibility rules permit. To support this, the language server needs a workspace index or equivalent symbol lookup mechanism.
 
-### 5.3. Phạm vi không đồng nghĩa với thư mục
+### 5.3. Scope is not synonymous with directory
 
-Workspace không nhất thiết chỉ là một thư mục vật lý. Một project có thể gồm nhiều source root, generated source, package ngoài, file cấu hình và thư viện. Một workspace cũng có thể chứa nhiều project độc lập.
+A workspace is not necessarily just a single physical directory. A project may span multiple source roots, generated sources, external packages, configuration files, and libraries. A workspace can also contain multiple independent projects.
 
-Language server cần lấy cấu trúc dự án từ build file, manifest, cấu hình DSL hoặc quy ước workspace. Chỉ quét mọi file trong một thư mục có thể đưa nhầm file vào project hoặc bỏ sót module nằm ngoài root.
+The language server must derive project structure from build files, manifests, DSL configuration, or workspace conventions. Blindly scanning every file in a directory can include wrong files or miss modules outside the root.
 
-## 6. Scope và quy tắc nhìn thấy symbol
+## 6. Scope and symbol visibility rules
 
-Scope xác định nơi một symbol có thể được tham chiếu. Các loại scope thường gặp:
+Scope determines where a symbol can be referenced. Common scope kinds include:
 
-- Global hoặc workspace scope.
-- Module hoặc namespace scope.
+- Global or workspace scope.
+- Module or namespace scope.
 - Type scope.
 - Function scope.
 - Block scope.
 - Parameter scope.
-- Scope riêng của lambda hoặc closure.
+- Lambda or closure scope.
 
-Ví dụ:
+Example:
 
 ~~~text
 let taxRate = 0.08;
@@ -198,11 +198,11 @@ function calculate(order: Order) {
 }
 ~~~
 
-taxRate được khai báo ở scope ngoài và có thể nhìn thấy trong hàm. subtotal chỉ có ý nghĩa trong calculate. tax chỉ nhìn thấy trong block if nếu DSL dùng block scope.
+`taxRate` is declared in an outer scope and is visible inside the function. `subtotal` is meaningful only inside `calculate`. `tax` is visible only inside the `if` block if the DSL uses block scoping.
 
 ### 6.1. Lexical scope
 
-Với lexical scoping, khả năng nhìn thấy symbol được xác định từ cấu trúc khai báo trong source. Khi phân giải một tên, language server tìm từ scope hiện tại rồi đi dần ra các scope cha theo quy tắc của ngôn ngữ.
+With lexical scoping, symbol visibility is determined by the declaration structure in the source code. When resolving a name, the language server searches from the current scope outward through parent scopes according to language rules.
 
 Pseudocode:
 
@@ -216,11 +216,11 @@ resolve(name, currentScope):
     return unresolved
 ~~~
 
-Đây là mô hình giản lược. Thực tế còn phải xét overload, import, namespace, generic parameter, visibility và các quy tắc ưu tiên.
+This is a simplified model. In practice, overloads, imports, namespaces, generic parameters, visibility, and precedence rules must also be evaluated.
 
 ### 6.2. Shadowing
 
-Một khai báo bên trong có thể che khuất khai báo cùng tên ở scope ngoài:
+An inner declaration can shadow an identically named declaration in an outer scope:
 
 ~~~text
 let limit = 100;
@@ -231,43 +231,43 @@ function check() {
 }
 ~~~
 
-Trong hàm, limit tham chiếu tới biến cục bộ có giá trị 50. Symbol index phải giữ cả hai khai báo và resolver phải chọn đúng symbol theo vị trí tham chiếu.
+Inside the function, `limit` refers to the local variable with value 50. The symbol index must retain both declarations, and the resolver must pick the right symbol based on the reference position.
 
 ### 6.3. Overloading
 
-Một ngôn ngữ có thể cho phép nhiều hàm cùng tên nhưng khác chữ ký:
+A language may permit multiple functions with the same name but different signatures:
 
 ~~~text
 function format(value: Integer): String;
 function format(value: Date): String;
 ~~~
 
-Tên format không xác định duy nhất một hàm. Resolver cần xét số lượng và kiểu đối số để chọn overload phù hợp. Find References và Rename có thể áp dụng cho toàn bộ nhóm overload theo chính sách ngôn ngữ, hoặc cho từng declaration nếu ngôn ngữ phân biệt chúng.
+The name `format` does not uniquely identify one function. The resolver must inspect argument count and types to select the matching overload. Find References and Rename may apply to the entire overload group per language policy, or to individual declarations if the language distinguishes them.
 
-## 7. Qualified names và namespace
+## 7. Qualified names and namespaces
 
-Qualified name là tên đầy đủ xác định vị trí của symbol trong namespace hoặc module:
+A qualified name is a full name specifying a symbol's location in a namespace or module:
 
 ~~~text
 sales.tax.calculateTax
 inventory.stock.available
 ~~~
 
-Qualified name hữu ích khi:
+Qualified names are useful when:
 
-- Nhiều module có symbol cùng tên.
-- Import cần xác định nguồn.
-- Workspace symbol search cần phân biệt kết quả.
-- Runtime cần liên kết function hoặc type.
-- Rename hoặc refactor phải cập nhật namespace path.
+- Multiple modules define identically named symbols.
+- Imports must identify a source.
+- Workspace symbol search needs to disambiguate results.
+- Runtime needs to bind functions or types.
+- Rename or refactoring must update namespace paths.
 
-Language server cần lưu cả tên ngắn và tên đầy đủ. Tên ngắn thuận tiện cho completion và hiển thị; tên đầy đủ giúp phân biệt symbol và giải quyết import.
+The language server must store both short names and qualified names. Short names are convenient for completion and display; qualified names distinguish symbols and resolve imports.
 
-Không phải mọi ngôn ngữ đều dùng dấu chấm cho qualified name. Một số dùng dấu gạch chéo, dấu hai chấm hoặc package path. Resolver phải theo grammar và module system của DSL thay vì giả định một cách viết cố định.
+Not every language uses dots for qualified names. Some use slashes, colons, or package paths. The resolver must follow the DSL's grammar and module system rather than assuming a fixed separator.
 
-## 8. Import và phân giải symbol giữa các module
+## 8. Imports and cross-module symbol resolution
 
-Import cho phép một module sử dụng symbol được export từ module khác:
+Imports let one module use symbols exported from another module:
 
 ~~~text
 import sales.tax.calculateTax;
@@ -279,49 +279,49 @@ rule review {
 }
 ~~~
 
-Khi xử lý import, language server cần:
+When processing imports, the language server needs to:
 
-1. Parse đường dẫn module hoặc qualified name.
-2. Xác định module đích theo cấu hình project.
-3. Tải hoặc tìm index của module.
-4. Kiểm tra symbol có được export và có visibility phù hợp.
-5. Gắn import reference với symbol identity.
-6. Phát diagnostic nếu module hoặc symbol không tồn tại.
+1. Parse the module path or qualified name.
+2. Locate the target module using project configuration.
+3. Load or look up the module's index.
+4. Check whether the symbol is exported and satisfies visibility rules.
+5. Bind the import reference to a symbol identity.
+6. Emit a diagnostic if the module or symbol does not exist.
 
-### 8.1. Import alias
+### 8.1. Import aliases
 
-Alias tạo tên cục bộ cho symbol:
+Aliases create a local name for an imported symbol:
 
 ~~~text
 import sales.tax.calculateTax as taxForOrder;
 ~~~
 
-Trong file hiện tại, taxForOrder là tên dùng để tham chiếu; symbol gốc vẫn là calculateTax. Rename cần hiểu alias là một binding riêng liên kết tới symbol gốc. Tùy yêu cầu người dùng, thao tác rename có thể đổi tên khai báo gốc và cập nhật alias, hoặc chỉ đổi tên alias tại module nhập.
+In the current file, `taxForOrder` is the name used in references; the underlying symbol remains `calculateTax`. Rename must understand that an alias is a separate binding linked to the original symbol. Depending on user intent, rename may rename the original declaration and update the alias, or rename only the alias in the importing module.
 
-### 8.2. Wildcard import
+### 8.2. Wildcard imports
 
 ~~~text
 import sales.tax.*;
 ~~~
 
-Wildcard import có thể đưa nhiều symbol vào scope. Language server cần biết tập export của module và giải quyết xung đột nếu hai module cùng export tên giống nhau.
+Wildcard imports can bring many symbols into scope. The language server must know the module's export set and resolve conflicts if two modules export the same name.
 
-Để completion và diagnostics ổn định, nên xác định rõ thứ tự ưu tiên giữa local declaration, explicit import, wildcard import và built-in symbol.
+To keep completion and diagnostics stable, define a clear precedence order among local declarations, explicit imports, wildcard imports, and built-in symbols.
 
-### 8.3. Circular dependency
+### 8.3. Circular dependencies
 
-Nếu module A import B và B import A, language server cần xử lý graph phụ thuộc có chu trình. Một số ngôn ngữ cho phép khai báo type vòng nhưng không cho phép khởi tạo hoặc thực thi vòng.
+If module A imports B and B imports A, the language server must handle cyclic dependency graphs. Some languages allow cyclic type declarations while forbidding cyclic initialization or execution.
 
-Indexing có thể dùng hai pha:
+Indexing can use two phases:
 
-1. Thu thập declaration và module identity của mọi file.
-2. Resolve reference và dependency sau khi symbol skeleton đã có.
+1. Collect declarations and module identities for all files.
+2. Resolve references and dependencies once the symbol skeleton exists.
 
-Cách này tránh yêu cầu một module phải được phân tích hoàn chỉnh trước khi module khác có thể nhìn thấy declaration của nó. Quy tắc hợp lệ của circular import vẫn do ngôn ngữ quyết định.
+This avoids requiring one module to be completely analyzed before another module can see its declarations. Validity rules for circular imports remain governed by the language.
 
 ## 9. Workspace model
 
-Workspace model mô tả những gì language server xem là một dự án và cách các file liên hệ với nhau. Một model có thể gồm:
+The workspace model describes what the language server treats as a project and how files relate to one another. A model can include:
 
 ~~~text
 Workspace
@@ -343,21 +343,21 @@ Workspace
     moduleResolution: strict
 ~~~
 
-Workspace model có thể được tạo từ:
+The workspace model can be built from:
 
-- Workspace folder do editor gửi qua LSP.
-- Build system như Gradle, Maven hoặc công cụ riêng.
-- Manifest của DSL.
-- File cấu hình project.
-- Package manager hoặc dependency lockfile.
+- Workspace folders sent by the editor over LSP.
+- Build systems like Gradle, Maven, or custom tools.
+- DSL manifests.
+- Project configuration files.
+- Package managers or dependency lockfiles.
 
-Language server nên phân biệt workspace root, project root và source root. Workspace root là phạm vi editor mở; project root là đơn vị build hoặc cấu hình; source root là nơi chứa source module. Chúng có thể trùng nhau nhưng không bắt buộc.
+The language server should distinguish workspace root, project root, and source root. The workspace root is the scope opened by the editor; the project root is the build or configuration unit; the source root is where source modules live. They may coincide, though they do not have to.
 
-## 10. Workspace folders và multi-root workspace
+## 10. Workspace folders and multi-root workspaces
 
-Một editor có thể mở nhiều thư mục trong cùng workspace. Trong LSP, client có thể cung cấp danh sách workspace folders và thông báo khi danh sách thay đổi.
+An editor can open multiple folders in the same workspace. In LSP, the client can provide a list of workspace folders and notify when the list changes.
 
-Ví dụ:
+Example:
 
 ~~~text
 Workspace
@@ -366,22 +366,22 @@ Workspace
   - libraries/common
 ~~~
 
-Language server cần quyết định:
+The language server must decide:
 
-- Mỗi folder là một project riêng hay một phần của project chung?
-- Có chia sẻ symbol index giữa các folder không?
-- Import từ folder này sang folder khác được phép theo dependency nào?
-- Cấu hình language version có giống nhau không?
-- Rename có được phép sửa file ở nhiều folder không?
-- Nếu hai folder có module cùng tên, cách phân giải là gì?
+- Is each folder a separate project or part of a shared project?
+- Is the symbol index shared across folders?
+- Which dependencies permit imports from one folder to another?
+- Do they share the same language version configuration?
+- Is rename allowed to modify files across multiple folders?
+- If two folders have identically named modules, how are they resolved?
 
-Không nên giả định một language server process luôn chỉ phục vụ một root. Nếu server hỗ trợ multi-root, mọi index key, cache và diagnostic cần được gắn với workspace/project phù hợp.
+Do not assume a language server process always serves a single root. When supporting multi-root workspaces, all index keys, caches, and diagnostics must be scoped to the appropriate workspace/project.
 
 ## 11. Workspace indexing
 
-Workspace indexing là quá trình thu thập thông tin từ các file trong dự án để tạo chỉ mục symbol và quan hệ tham chiếu. Index cho phép language server trả lời truy vấn trên nhiều file mà không phải parse lại toàn bộ workspace mỗi lần người dùng yêu cầu.
+Workspace indexing is the process of collecting information from project files to build symbol and reference indexes. Indexing lets the language server answer queries across many files without re-parsing the whole workspace on every user request.
 
-Một pipeline indexing:
+An indexing pipeline:
 
 ~~~mermaid
 flowchart TD
@@ -394,57 +394,57 @@ flowchart TD
     G --> H["Publish workspace features"]
 ~~~
 
-Các bước có thể gồm:
+Steps can include:
 
-1. Xác định file nguồn thuộc project.
-2. Loại trừ build output, dependency cache và file không liên quan.
-3. Đọc cấu hình, module path và language version.
-4. Parse file hoặc dùng cache AST.
-5. Thu thập declaration.
-6. Tạo symbol index theo tên, module và loại.
-7. Resolve import và reference.
-8. Lưu metadata cần cho definition, references, rename và workspace search.
+1. Identify source files belonging to the project.
+2. Exclude build outputs, dependency caches, and unrelated files.
+3. Read configuration, module paths, and language version.
+4. Parse files or reuse AST caches.
+5. Collect declarations.
+6. Build symbol index by name, module, and kind.
+7. Resolve imports and references.
+8. Store metadata needed for definition, references, rename, and workspace search.
 
 ### 11.1. File discovery
 
-Không nên quét mọi file không phân biệt. Workspace có thể chứa:
+Do not scan all files indiscriminately. A workspace may contain:
 
-- Source DSL.
-- Generated source.
-- Build output.
+- DSL source files.
+- Generated sources.
+- Build outputs.
 - Vendor dependencies.
 - Test fixtures.
 - Documentation.
-- File tạm hoặc cache.
+- Temporary or cache files.
 
-Project configuration cần xác định file nào thuộc ngôn ngữ và phạm vi indexing. Bỏ qua build directory thường giúp giảm thời gian và tránh index cả artifact được sinh từ source đã có.
+Project configuration should specify which files belong to the language and indexing scope. Excluding build directories reduces indexing time and avoids indexing artifacts generated from existing source.
 
-### 11.2. Index declarations trước references
+### 11.2. Index declarations before references
 
-Một chiến lược hữu ích là index declarations trước, rồi resolve references sau. Điều này cho phép file A tham chiếu symbol khai báo trong file B ngay cả khi B chưa được xử lý trước A.
+A useful strategy is indexing declarations first, then resolving references afterward. This allows file A to reference symbols declared in file B even when B has not yet been processed before A.
 
-Nếu parser có thể tạo declaration outline từ file lỗi, index vẫn có thể giữ một phần symbol để hỗ trợ editor trong lúc người dùng đang sửa.
+If the parser can produce a declaration outline from files with errors, the index can still retain partial symbols to keep editor support working while the user edits.
 
 ### 11.3. Symbol index
 
-Index có thể hỗ trợ nhiều truy vấn:
+The index can support multiple queries:
 
-- Tra cứu symbol theo tên hoặc qualified name.
-- Tra cứu declaration theo symbol identity.
-- Tìm references theo symbol identity.
-- Tìm symbol theo module hoặc container.
-- Tìm export của module.
-- Tìm file phụ thuộc vào một module.
+- Look up symbols by name or qualified name.
+- Look up declaration by symbol identity.
+- Find references by symbol identity.
+- Find symbols by module or container.
+- Find exports of a module.
+- Find files depending on a module.
 
-Với workspace lớn, nên dùng map hoặc database/index phù hợp thay vì duyệt toàn bộ danh sách symbol cho mọi request.
+For large workspaces, use appropriate maps or index databases rather than scanning the entire symbol list on every request.
 
-## 12. LSP DocumentSymbol và WorkspaceSymbol
+## 12. LSP DocumentSymbol and WorkspaceSymbol
 
-Language Server Protocol cung cấp các request để editor lấy danh sách symbol.
+The Language Server Protocol provides requests for the editor to retrieve symbol lists.
 
 ### 12.1. DocumentSymbol
 
-textDocument/documentSymbol trả về các symbol trong tài liệu hiện tại. Kết quả thường có cấu trúc phân cấp:
+`textDocument/documentSymbol` returns symbols in the current document. Results normally have a hierarchical structure:
 
 ~~~text
 Document
@@ -456,23 +456,23 @@ Document
   Rule: high-value-order
 ~~~
 
-DocumentSymbol có thể chứa:
+A `DocumentSymbol` can contain:
 
-- name: tên symbol.
-- detail: thông tin phụ như kiểu hoặc chữ ký.
-- kind: loại symbol.
-- tags: trạng thái như deprecated nếu được hỗ trợ.
-- range: vùng nguồn bao trọn khai báo.
-- selectionRange: vùng tên được chọn khi người dùng điều hướng.
-- children: các symbol con.
+- `name`: symbol name.
+- `detail`: extra info such as type or signature.
+- `kind`: symbol kind.
+- `tags`: status such as deprecated if supported.
+- `range`: source span enclosing the full declaration.
+- `selectionRange`: span of the name selected when navigating.
+- `children`: child symbols.
 
-range và selectionRange có mục đích khác nhau. range có thể bao gồm toàn bộ thân function; selectionRange chỉ bao gồm tên function. Nếu selectionRange quá rộng hoặc sai vị trí, thao tác chọn symbol trong outline có thể gây trải nghiệm khó chịu.
+`range` and `selectionRange` serve different purposes. `range` can encompass the entire function body; `selectionRange` covers only the function name. If `selectionRange` is too wide or misplaced, selecting a symbol in the outline produces a poor experience.
 
 ### 12.2. WorkspaceSymbol
 
-workspace/symbol cho phép tìm symbol trong workspace theo query. Kết quả thường chứa tên, kind, container và location của symbol.
+`workspace/symbol` searches symbols across the workspace by query. Results normally include the symbol's name, kind, container, and location.
 
-Ví dụ người dùng gõ calculateTax, server có thể trả:
+For example, when the user types `calculateTax`, the server can return:
 
 ~~~text
 calculateTax
@@ -481,24 +481,24 @@ calculateTax
   src/tax.dsl:12
 ~~~
 
-WorkspaceSymbol thường được dùng cho chức năng Go to Symbol in Workspace. Kết quả nên được xếp hạng phù hợp, loại bỏ duplicate không cần thiết và có vị trí đủ chính xác để editor mở đúng file.
+`WorkspaceSymbol` is typically used for "Go to Symbol in Workspace". Results should be ranked properly, avoid unnecessary duplicates, and carry accurate locations so the editor opens the right file.
 
-### 12.3. DocumentSymbol dạng cây và dạng phẳng
+### 12.3. Hierarchical vs. flat DocumentSymbol
 
-LSP có dạng DocumentSymbol phân cấp và dạng SymbolInformation phẳng trong một số tương thích cũ. Server cần hỗ trợ theo capability của client và phiên bản giao thức. Nếu client không hỗ trợ hierarchical document symbols, server có thể trả danh sách phẳng có containerName.
+LSP offers hierarchical `DocumentSymbol` and flat `SymbolInformation` for legacy compatibility. The server must support whichever format matches client capabilities and protocol version. If the client does not support hierarchical document symbols, the server can return a flat list with `containerName`.
 
-## 13. Go to Definition và Find References
+## 13. Go to Definition and Find References
 
 ### 13.1. Go to Definition
 
-Khi người dùng đặt con trỏ trên một identifier, editor gửi textDocument/definition. Language server:
+When the user places the cursor on an identifier, the editor sends `textDocument/definition`. The language server:
 
-1. Xác định token tại vị trí con trỏ.
-2. Tìm binding hoặc reference node tương ứng.
-3. Resolve reference thành symbol identity.
-4. Trả location hoặc location link của declaration.
+1. Identifies the token at the cursor position.
+2. Finds the corresponding binding or reference node.
+3. Resolves the reference to a symbol identity.
+4. Returns the declaration's location or location link.
 
-Ví dụ:
+Example:
 
 ~~~text
 // file: rules/approval.dsl
@@ -510,13 +510,13 @@ rule approval {
 }
 ~~~
 
-Khi con trỏ nằm trên calculateTax trong lời gọi, server điều hướng tới declaration trong sales/tax.dsl.
+When the cursor is on `calculateTax` in the call, the server navigates to the declaration in `sales/tax.dsl`.
 
 ### 13.2. Find References
 
-textDocument/references tìm các vị trí tham chiếu tới symbol được chọn. Server có thể bao gồm hoặc loại trừ declaration theo tùy chọn includeDeclaration.
+`textDocument/references` locates places referencing the selected symbol. The server can include or exclude the declaration according to the `includeDeclaration` option.
 
-Một reference record nội bộ có thể gồm:
+An internal reference record might look like:
 
 ~~~text
 Reference
@@ -526,24 +526,24 @@ Reference
   role: call
 ~~~
 
-Reference index nên lưu symbol identity thay vì chỉ lưu tên. Nếu chỉ tìm text, kết quả sẽ bao gồm comment, string và các symbol cùng tên trong scope khác.
+The reference index should store symbol identities rather than just names. Text-only search would falsely include comments, strings, and same-named symbols in unrelated scopes.
 
-### 13.3. References chưa resolve
+### 13.3. Unresolved references
 
-Khi người dùng đang gõ hoặc dependency chưa tải, reference có thể tạm thời chưa resolve. Language server có thể lưu unresolved reference và thử resolve lại khi index hoặc cấu hình thay đổi. Diagnostic cần phân biệt unresolved tạm thời với tên chắc chắn không tồn tại.
+While the user is typing or dependencies have not loaded, a reference may remain temporarily unresolved. The language server can record unresolved references and retry resolving them when the index or configuration changes. Diagnostics should distinguish temporary unresolved states from names that definitively do not exist.
 
 ## 14. Rename symbol
 
-Rename là một thao tác refactoring có rủi ro nếu chỉ thay chuỗi văn bản. Một rename an toàn thường gồm:
+Rename is a refactoring operation that carries risk if implemented as plain text replacement. A safe rename typically involves:
 
-1. Xác định symbol tại vị trí con trỏ.
-2. Kiểm tra tên mới có hợp lệ theo grammar không.
-3. Tìm tất cả references của đúng symbol.
-4. Kiểm tra xung đột trong scope và module.
-5. Tạo WorkspaceEdit chứa các text edits.
-6. Trả edit cho client để người dùng áp dụng.
+1. Identifying the symbol at the cursor position.
+2. Checking whether the new name is valid under the grammar.
+3. Finding all references of that exact symbol.
+4. Checking for conflicts in scopes and modules.
+5. Building a `WorkspaceEdit` containing the text edits.
+6. Returning the edit to the client for the user to apply.
 
-Ví dụ đổi tên calculateTax thành computeTax:
+Example renaming `calculateTax` to `computeTax`:
 
 ~~~text
 Before:
@@ -555,41 +555,41 @@ import sales.tax.computeTax;
 let tax = computeTax(order);
 ~~~
 
-Nếu có một function calculateTax khác trong module khác, nó không được đổi trừ khi cùng symbol identity theo quy tắc của ngôn ngữ.
+If another `calculateTax` function exists in a different module, it must not be changed unless it shares the same symbol identity according to language rules.
 
 ### 14.1. Prepare rename
 
-Một số client hỗ trợ prepareRename để server xác nhận vị trí hiện tại có thể rename và trả range hoặc placeholder. Điều này giúp editor không mở hộp nhập tên mới tại một vị trí không phải symbol.
+Some clients support `prepareRename` so the server confirms the current position can be renamed and returns a range or placeholder. This keeps the editor from opening a rename prompt on a non-symbol position.
 
-### 14.2. Xung đột tên
+### 14.2. Name conflicts
 
-Tên mới có thể trùng với biến, hàm hoặc import đã có trong scope:
+The new name might collide with an existing variable, function, or import in scope:
 
 ~~~text
 let tax = 10;
 let amount = 100;
 ~~~
 
-Nếu đổi amount thành tax, có thể tạo xung đột. Server nên kiểm tra theo quy tắc scope và trả lỗi hoặc từ chối rename thay vì tạo source không hợp lệ.
+Renaming `amount` to `tax` could introduce a conflict. The server should check scope rules and return an error or reject the rename rather than producing invalid source code.
 
-### 14.3. Rename qua nhiều file
+### 14.3. Multi-file rename
 
-Rename workspace có thể sửa nhiều tài liệu. WorkspaceEdit cần dùng URI và range chính xác. Với tài liệu đang mở có thay đổi chưa lưu, server cần dựa trên document version hoặc cơ chế đồng bộ để tránh áp dụng edit lên nội dung khác với nội dung đã phân tích.
+Workspace rename can modify multiple documents. `WorkspaceEdit` must use exact URIs and ranges. For open documents with unsaved changes, the server must rely on document versions or synchronization mechanisms to avoid applying edits against content different from what was analyzed.
 
-## 15. Symbol identity và reference graph
+## 15. Symbol identity and reference graph
 
-Một symbol identity cần phân biệt các khai báo cùng tên. Có thể xây dựng từ:
+A symbol identity needs to distinguish identically named declarations. It can be constructed from:
 
-- Project hoặc workspace identity.
+- Project or workspace identity.
 - Module path.
-- Container hoặc scope identity.
+- Container or scope identity.
 - Declaration kind.
-- Signature hoặc overload key.
-- Stable declaration ID nếu ngôn ngữ có.
+- Signature or overload key.
+- Stable declaration ID if provided by the language.
 
-Không nên chỉ dùng vị trí dòng/cột làm identity lâu dài vì thêm dòng ở đầu file sẽ làm vị trí thay đổi. Tuy vậy, source location vẫn hữu ích để định vị khai báo hiện tại.
+Avoid using line/column positions as a long-term identity because inserting lines at the top of a file shifts positions. Nonetheless, source locations remain useful for locating the current declaration.
 
-Reference graph mô tả quan hệ giữa symbol và nơi sử dụng:
+A reference graph describes relationships between symbols and their usages:
 
 ~~~mermaid
 flowchart LR
@@ -600,20 +600,20 @@ flowchart LR
     E --> G["Variable in approval.dsl"]
 ~~~
 
-Graph này có thể hỗ trợ:
+This graph can support:
 
 - Find References.
 - Rename.
 - Call hierarchy.
 - Dead code analysis.
 - Dependency visualization.
-- Impact analysis khi thay đổi API.
+- Impact analysis when changing APIs.
 
-Một số reference chỉ có thể xác định sau type checking hoặc overload resolution. Vì vậy, index cần hỗ trợ trạng thái unresolved hoặc ambiguous thay vì ép mọi tên thành một symbol.
+Some references can only be resolved after type checking or overload resolution. Thus, the index should support unresolved or ambiguous states rather than forcing every name to resolve to a single symbol.
 
 ## 16. Workspace dependency graph
 
-Ngoài reference giữa symbol, workspace còn có graph phụ thuộc giữa module hoặc project:
+Beyond symbol-level references, a workspace also has a dependency graph between modules or projects:
 
 ~~~text
 app
@@ -628,81 +628,81 @@ reporting
   -> shared-types
 ~~~
 
-Dependency graph giúp language server:
+The dependency graph helps the language server:
 
-- Xác định module nào cần re-index khi dependency đổi.
-- Phân giải import và package.
-- Tìm project chứa declaration.
-- Hạn chế phân tích các module không liên quan.
-- Phát hiện dependency cycle nếu ngôn ngữ hoặc build system không cho phép.
+- Determine which modules need re-indexing when a dependency changes.
+- Resolve imports and packages.
+- Locate the project containing a declaration.
+- Avoid analyzing unrelated modules.
+- Detect dependency cycles if disallowed by the language or build system.
 
-Dependency giữa module khác với reference giữa symbol. Một module có thể phụ thuộc module khác mà không tham chiếu mọi symbol trong đó. Cần giữ hai khái niệm riêng để cập nhật index hiệu quả.
+Module-level dependencies differ from symbol-level references. One module can depend on another without referencing every symbol inside it. Keep the two concepts separate for efficient index updates.
 
-## 17. Cập nhật workspace khi file thay đổi
+## 17. Updating the workspace when files change
 
-Editor gửi các notification khi tài liệu mở, thay đổi, lưu hoặc đóng. Workspace cũng có thể thay đổi khi file được tạo, đổi tên hoặc xóa.
+The editor sends notifications when documents open, change, save, or close. The workspace can also change when files are created, renamed, or deleted.
 
-Một language server cần phối hợp:
+A language server must coordinate:
 
-- didOpen: nạp văn bản và tạo document state.
-- didChange: áp dụng thay đổi và cập nhật parse/index.
-- didSave: xử lý nội dung đã lưu nếu server cần.
-- didClose: giải phóng state riêng của tài liệu nếu phù hợp.
-- File watcher: phát hiện thay đổi trên filesystem.
-- Workspace folder change: cập nhật root và project membership.
+- `didOpen`: load text and create document state.
+- `didChange`: apply edits and update parse/index.
+- `didSave`: process saved content if needed by the server.
+- `didClose`: release open-document state when appropriate.
+- File watchers: detect changes on the filesystem.
+- Workspace folder changes: update roots and project membership.
 
-### 17.1. Open document và file trên đĩa
+### 17.1. Open documents and files on disk
 
-Nội dung trong editor có thể khác file đã lưu. Khi document đang mở, language server thường phải xem nội dung đồng bộ từ client là nguồn hiện hành cho các tính năng editor. Nếu chỉ đọc file trên đĩa, definition hoặc references có thể không phản ánh thay đổi chưa lưu.
+Editor content can differ from the saved file. When a document is open, the language server normally must treat client-synchronized content as the active source of truth for editor features. Reading from disk instead would cause definitions or references to miss unsaved edits.
 
-Khi document đóng, server có thể quay lại dùng nội dung trên filesystem hoặc cache đã xác thực.
+When the document closes, the server can revert to filesystem content or validated caches.
 
 ### 17.2. Incremental indexing
 
-Không nên rebuild toàn bộ workspace sau mỗi phím. Có thể:
+Do not rebuild the entire workspace on every keystroke. You can:
 
-1. Parse lại document đã thay đổi.
-2. Tạo declaration index mới cho document đó.
-3. So sánh export hoặc symbol signature cũ và mới.
-4. Nếu public symbol không đổi, chỉ cập nhật reference trong document.
-5. Nếu public interface thay đổi, đánh dấu module phụ thuộc cần resolve lại.
-6. Chạy cập nhật ở background và công bố index mới theo cách nhất quán.
+1. Re-parse the modified document.
+2. Build a new declaration index for that document.
+3. Compare old and new exports or symbol signatures.
+4. If public symbols did not change, update only references inside that document.
+5. If the public interface changed, mark dependent modules for re-resolution.
+6. Run updates in the background and publish the new index consistently.
 
-### 17.3. File create, rename và delete
+### 17.3. File creation, rename, and deletion
 
-Khi file được đổi tên, URI cũ không còn hợp lệ. Language server cần cập nhật module path, file index, import path và source locations. Nếu file bị xóa, phải loại bỏ declaration và references của nó, sau đó phát diagnostic cho những nơi còn phụ thuộc.
+When a file is renamed, its old URI is no longer valid. The language server must update module paths, file indexes, import paths, and source locations. If a file is deleted, remove its declarations and references, then emit diagnostics for broken dependents.
 
-## 18. File watchers và phạm vi quét
+## 18. File watchers and scan scope
 
-Language server có thể đăng ký file watcher hoặc nhận thông báo từ client. Watcher giúp cập nhật index khi file thay đổi bên ngoài editor.
+The language server can register file watchers or receive notifications from the client. Watchers keep the index up to date when files change outside the editor.
 
-Nên lọc theo:
+Filter watchers by:
 
-- File extension của DSL.
-- Source root.
-- Include/exclude pattern.
-- Generated directory.
-- Vendor và dependency cache.
-- File tạm hoặc backup.
+- DSL file extensions.
+- Source roots.
+- Include/exclude patterns.
+- Generated directories.
+- Vendor and dependency caches.
+- Temporary or backup files.
 
-Theo dõi toàn bộ filesystem có thể tốn tài nguyên và tạo nhiều event không liên quan. Cấu hình watcher nên bám theo workspace model và project configuration.
+Watching the entire filesystem wastes resources and generates irrelevant events. Watcher rules should follow the workspace model and project configuration.
 
-Một số filesystem gửi nhiều event cho một lần lưu hoặc đổi tên. Server có thể cần debounce hoặc gom event, nhưng phải bảo đảm không bỏ sót trạng thái cuối.
+Some filesystems emit multiple events for a single save or rename. The server may need to debounce or coalesce events while ensuring the final state is never missed.
 
-## 19. Workspace configuration và dependency resolution
+## 19. Workspace configuration and dependency resolution
 
-Symbol index chỉ chính xác khi language server biết cách project được cấu hình. Các thông tin quan trọng:
+The symbol index is accurate only when the language server understands how the project is configured. Key details include:
 
 - Language version.
-- Module search path.
+- Module search paths.
 - Source roots.
-- Dependency và package versions.
-- Conditional compilation hoặc feature flags.
+- Dependencies and package versions.
+- Conditional compilation or feature flags.
 - Generated source roots.
-- Case sensitivity của module path.
-- Quy tắc visibility và export.
+- Case sensitivity of module paths.
+- Visibility and export rules.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 languageVersion: 2
@@ -719,23 +719,23 @@ exclude:
   - .cache
 ~~~
 
-Đây là cấu hình minh họa. Language server có thể lấy thông tin tương đương từ build system thay vì yêu cầu một file riêng.
+This configuration is illustrative. The language server can pull equivalent details from a build system rather than requiring a dedicated file.
 
-Nếu cấu hình thay đổi, server có thể phải xây dựng lại module graph và symbol index. Nên phát hiện cấu hình thay đổi qua watcher hoặc notification và thông báo trạng thái indexing cho client nếu cần.
+When configuration changes, the server may need to rebuild the module graph and symbol index. Configuration changes should be detected via watchers or notifications, reporting indexing status to the client if needed.
 
-## 20. Workspace symbols trong LSP
+## 20. Workspace symbols in LSP
 
-Workspace symbol search thường được gọi khi người dùng muốn tìm function, class, rule hoặc type ở bất kỳ đâu trong project.
+Workspace symbol search is typically invoked when the user wants to find a function, class, rule, or type anywhere in the project.
 
-Request có thể chứa query dạng chuỗi. Server có thể hỗ trợ:
+The request may contain a query string. The server can support:
 
 - Prefix matching.
 - Substring matching.
 - Fuzzy matching.
-- Tìm theo qualified name.
-- Xếp hạng theo mức độ phù hợp và phạm vi hiện tại.
+- Qualified name matching.
+- Ranking by relevance and current scope.
 
-Ví dụ query tax có thể tìm:
+For example, query `tax` might find:
 
 ~~~text
 calculateTax      Function   sales.tax
@@ -745,56 +745,56 @@ taxRate           Variable   sales.config
 
 ### 20.1. Ranking
 
-Khi có nhiều kết quả, thứ tự nên hữu ích:
+When many results match, a helpful ordering is:
 
-1. Symbol khớp chính xác.
-2. Symbol có prefix khớp.
-3. Symbol gần với project/module hiện tại.
-4. Symbol có tên gần theo fuzzy matching.
-5. Dependency hoặc thư viện ngoài.
+1. Exact match symbols.
+2. Prefix match symbols.
+3. Symbols closer to the current project/module.
+4. Fuzzy matches.
+5. External dependencies or libraries.
 
-Đây là chính sách xếp hạng, không phải quy tắc bắt buộc của LSP. Nên tránh trả quá nhiều kết quả trùng hoặc symbol từ build output.
+This is a ranking policy, not a mandatory LSP rule. Avoid returning excessive duplicates or symbols from build outputs.
 
-### 20.2. Partial results và cancellation
+### 20.2. Partial results and cancellation
 
-Workspace lớn có thể có hàng trăm nghìn symbol. Nếu giao thức và client hỗ trợ, server có thể trả partial result hoặc progress trong lúc tìm kiếm. Request cũ nên được hủy khi người dùng tiếp tục nhập query mới.
+Large workspaces can contain hundreds of thousands of symbols. If supported by the protocol and client, the server can return partial results or progress while searching. Stale requests should be cancelled when the user continues typing a new query.
 
-Server cần tôn trọng cancellation để không tiêu tốn CPU cho các truy vấn không còn cần thiết. Nếu chỉ hỗ trợ một truy vấn đồng thời, cần tránh để truy vấn cũ chặn request mới trong thời gian dài.
+The server must honor cancellation so CPU is not wasted on obsolete queries. If only one query is handled at a time, avoid letting an old query block a new request for long.
 
-## 21. Workspace symbol index và cache
+## 21. Workspace symbol index and caching
 
-Index có thể được giữ trong bộ nhớ, lưu trên đĩa hoặc kết hợp cả hai.
+The index can live in memory, on disk, or use a hybrid of both.
 
-| Chiến lược | Ưu điểm | Đánh đổi |
+| Strategy | Advantages | Trade-offs |
 |---|---|---|
-| In-memory index | Truy vấn nhanh, cập nhật trực tiếp | Tốn RAM, mất khi server dừng |
-| Disk cache | Khởi động nhanh hơn sau lần đầu | Cần version và invalidation |
-| Lazy indexing | Không phân tích file chưa cần | Kết quả đầu tiên có thể chậm |
-| Eager indexing | Sẵn sàng cho truy vấn toàn workspace | Tốn thời gian khởi động |
-| Hybrid | Cân bằng tốc độ và tài nguyên | Phức tạp hơn trong quản lý trạng thái |
+| In-memory index | Fast queries, direct updates | Consumes RAM, lost on server stop |
+| Disk cache | Faster startup after initial run | Needs versioning and invalidation |
+| Lazy indexing | Skips analyzing unneeded files | Initial queries may be slower |
+| Eager indexing | Ready for workspace-wide queries | Longer startup cost |
+| Hybrid | Balances speed and resource usage | More complex state management |
 
-Cache key cần xét những yếu tố ảnh hưởng kết quả:
+Cache keys must capture all factors affecting results:
 
-- File content hash hoặc timestamp đáng tin cậy.
+- File content hash or reliable timestamp.
 - Language server/parser version.
 - Language version.
 - Project configuration.
 - Dependency versions.
-- Schema của symbol index.
+- Symbol index schema.
 
-Nếu bỏ qua cấu hình hoặc phiên bản grammar, server có thể nạp index cũ và đưa ra definition sai dù source không đổi.
+Omitting configuration or grammar version can cause the server to load an outdated index and produce wrong definitions even when source code is unchanged.
 
-### 21.1. Index generation và tính nhất quán
+### 21.1. Index generations and consistency
 
-Khi cập nhật nhiều file, server không nên để một request đọc nửa index cũ và nửa index mới. Có thể xây dựng index generation mới ở background rồi thay thế snapshot khi hoàn tất.
+When updating multiple files, the server must not let a request read half of an old index and half of a new index. A new index generation can be built in the background and swapped atomically once complete.
 
-Mỗi request có thể đọc một snapshot nhất quán. Cách này giúp references và workspace search không trộn lẫn symbol đã bị xóa với symbol mới.
+Each request can then read a consistent snapshot. This prevents references and workspace searches from mixing deleted symbols with newly added ones.
 
-## 22. Multi-project và dependency ngoài workspace
+## 22. Multi-project workspaces and external dependencies
 
-Một workspace có thể chứa nhiều project với cấu hình khác nhau. Language server cần biết project nào sở hữu file và dependency nào được phép nhìn thấy.
+A workspace can contain multiple projects with differing configurations. The language server must know which project owns each file and which dependencies are visible.
 
-Ví dụ:
+Example:
 
 ~~~text
 workspace/
@@ -809,30 +809,30 @@ workspace/
     src/
 ~~~
 
-Một file trong application có thể phụ thuộc domain nhưng không nhất thiết được import symbol từ tools. Dependency resolution phải tuân theo build graph, không chỉ dựa trên việc file tồn tại trong cùng workspace.
+A file in `application` may depend on `domain`, yet not necessarily be permitted to import symbols from `tools`. Dependency resolution must obey the build graph rather than merely checking whether files sit in the same workspace.
 
-Với package ngoài, server có thể dùng:
+For external packages, the server can use:
 
 - Package metadata.
-- Export index được đóng gói.
-- Source archive.
-- Generated symbol database.
-- API stub hoặc declaration file.
+- Bundled export indexes.
+- Source archives.
+- Generated symbol databases.
+- API stubs or declaration files.
 
-Không nhất thiết phải parse toàn bộ source của dependency nếu package cung cấp symbol metadata đủ dùng. Điều này giúp giảm thời gian index và bộ nhớ.
+Parsing all dependency source code is unnecessary if packages provide sufficient symbol metadata. This saves indexing time and memory.
 
-## 23. Symbol trong generated source
+## 23. Symbols in generated sources
 
-DSL có thể sinh mã hoặc declaration file. Language server cần quyết định generated source có tham gia workspace symbol index hay không.
+A DSL may generate code or declaration files. The language server must decide whether generated sources participate in the workspace symbol index.
 
-Một số trường hợp:
+Possible situations:
 
-- Generated source là nơi debugger cần điều hướng.
-- Generated declaration cung cấp API của module.
-- Generated code chỉ là artifact tạm và trùng symbol với DSL source.
-- Người dùng không nên rename trực tiếp generated symbol.
+- Generated sources are targets the debugger needs to navigate to.
+- Generated declarations define a module's API.
+- Generated code is merely a temporary artifact duplicating symbols from the DSL source.
+- Users should not directly rename generated symbols.
 
-Có thể gắn quan hệ source-to-generated:
+Source-to-generated links can be recorded:
 
 ~~~text
 DSL declaration:
@@ -845,184 +845,184 @@ Origin:
   symbol-approval-01
 ~~~
 
-Khi editor chọn symbol trong generated file, language server có thể điều hướng về DSL source nếu có source map. Nếu generated source được index như một file bình thường mà không có mapping, kết quả WorkspaceSymbol có thể trùng với symbol DSL gốc.
+When the editor selects a symbol in a generated file, the language server can navigate back to the DSL source if a source map exists. If generated sources are indexed like regular files without mapping, `WorkspaceSymbol` results can duplicate original DSL symbols.
 
-Nên có chính sách rõ:
+Establish a clear policy:
 
-- Có index generated source hay không.
-- Generated symbol được hiển thị hay ẩn.
-- Definition ưu tiên source DSL hay generated file.
-- Rename có sửa DSL source, generated source hay cả hai.
-- Generated file có được phép chỉnh sửa thủ công không.
+- Whether generated sources are indexed.
+- Whether generated symbols are shown or hidden.
+- Whether Go to Definition prefers DSL source or generated files.
+- Whether Rename modifies DSL source, generated source, or both.
+- Whether generated files are permitted to be edited manually.
 
-## 24. WorkspaceEdit và thao tác trên nhiều tài liệu
+## 24. WorkspaceEdit and multi-document operations
 
-Một số chức năng như Rename hoặc code action có thể sửa nhiều file. LSP biểu diễn thay đổi bằng WorkspaceEdit, gồm các text edit theo URI và range hoặc document changes có version.
+Features like Rename or code actions can modify multiple files. LSP represents changes using `WorkspaceEdit`, consisting of text edits keyed by URI and range, or versioned document changes.
 
-Một thao tác đổi tên module có thể cần:
+Renaming a module may require:
 
-- Đổi tên file.
-- Cập nhật import.
-- Cập nhật qualified name.
-- Sửa manifest hoặc dependency reference.
-- Cập nhật generated artifact nếu có.
+- Renaming the file.
+- Updating imports.
+- Updating qualified names.
+- Modifying manifests or dependency references.
+- Updating generated artifacts if applicable.
 
-Server cần kiểm tra quyền và xung đột trước khi gửi edit. Client có thể áp dụng edit hoặc yêu cầu xác nhận tùy khả năng. Nếu file đã thay đổi sau khi server phân tích, version check giúp tránh ghi đè nội dung mới.
+The server must check permissions and conflicts before returning edits. The client applies the edits or prompts for confirmation depending on its capabilities. If a file changed after the server analyzed it, version checks prevent overwriting newer content.
 
-## 25. Xử lý lỗi và trạng thái workspace
+## 25. Error handling and workspace state
 
-Workspace có thể tạm thời ở trạng thái chưa hoàn chỉnh:
+A workspace may temporarily be in an incomplete state:
 
-- Build file không hợp lệ.
-- Dependency chưa tải.
-- Một source file đang được sửa dở.
-- Project root chưa được xác định.
-- Index đang chạy.
-- Generated source chưa được tạo.
-- File bị xóa hoặc đổi tên giữa lúc request đang xử lý.
+- Invalid build file.
+- Unfetched dependencies.
+- A source file currently half-written.
+- Undetermined project root.
+- Indexing in progress.
+- Generated sources not yet built.
+- File deleted or renamed mid-request.
 
-Language server nên phân biệt:
+The language server should distinguish between:
 
-- Symbol không tồn tại chắc chắn.
-- Symbol chưa được resolve vì dependency đang thiếu.
-- Index chưa hoàn tất.
-- File chưa được parse thành công.
-- Workspace configuration lỗi.
+- Symbol definitively does not exist.
+- Symbol unresolved due to missing dependencies.
+- Indexing still in progress.
+- File failed to parse cleanly.
+- Broken workspace configuration.
 
-Nếu mọi trạng thái đều được báo là undefined symbol, người dùng sẽ nhận nhiều diagnostic giả khi project vừa mở hoặc dependency đang tải.
+If every state is reported as an undefined symbol, users will get flooded with false diagnostics whenever a project opens or dependencies are downloading.
 
-Có thể cung cấp progress notification hoặc trạng thái indexing. Những tính năng chỉ cần document scope, như lexical highlighting hoặc một phần completion, vẫn có thể hoạt động trước khi workspace index hoàn tất.
+Progress notifications or indexing status can be provided. Features needing only document scope, such as lexical highlighting or partial completion, can continue functioning before workspace indexing completes.
 
-## 26. Hiệu năng và khả năng mở rộng
+## 26. Performance and scalability
 
-Workspace lớn có thể có hàng nghìn file và hàng triệu symbol. Language server cần tối ưu cả indexing lẫn request latency.
+Large workspaces may hold thousands of files and millions of symbols. The language server must optimize both indexing and request latency.
 
-Một số kỹ thuật:
+Techniques:
 
-1. Incremental parsing và indexing.
-2. Chỉ re-resolve module phụ thuộc khi public interface thay đổi.
-3. Dùng cache AST và symbol index có version.
-4. Index theo project hoặc module thay vì một map toàn cục không phân vùng.
-5. Lazy load dependency metadata.
-6. Dùng snapshot hoặc read-copy-update để request đọc index nhất quán.
-7. Hủy request cũ khi client không còn cần kết quả.
-8. Giới hạn kết quả WorkspaceSymbol và hỗ trợ partial result.
-9. Theo dõi memory, indexing time và request latency.
+1. Incremental parsing and indexing.
+2. Re-resolving dependent modules only when public interfaces change.
+3. Versioned AST and symbol index caches.
+4. Partitioning indexes by project or module instead of a single unpartitioned global map.
+5. Lazy loading dependency metadata.
+6. Snapshots or read-copy-update so requests read consistent indexes.
+7. Cancelling stale requests when the client no longer needs results.
+8. Limiting `WorkspaceSymbol` results and supporting partial results.
+9. Monitoring memory, indexing time, and request latency.
 
-Không phải mọi file thay đổi đều yêu cầu re-index toàn workspace. Nếu một biến cục bộ đổi tên, thường chỉ document đó cần cập nhật. Nếu public type hoặc exported function đổi chữ ký, các module phụ thuộc có thể cần resolve lại.
+Not every file edit requires re-indexing the entire workspace. Renaming a local variable typically updates only that document. Changing a public type or exported function signature may require re-resolving dependent modules.
 
-## 27. Bảo mật và quyền truy cập workspace
+## 27. Security and workspace access permissions
 
-Workspace có thể chứa source code, file cấu hình, secret hoặc dữ liệu nhạy cảm. Language server cần:
+Workspaces can contain proprietary source code, config files, secrets, or sensitive data. The language server must:
 
-- Chỉ đọc file trong phạm vi workspace hoặc dependency được phép.
-- Tôn trọng ignore/exclude configuration.
-- Không theo symlink ra ngoài workspace nếu policy không cho phép.
-- Không thực thi build script hoặc plugin tùy ý chỉ để index.
-- Không gửi source hoặc symbol metadata tới dịch vụ ngoài nếu chưa được phép.
-- Kiểm soát URI scheme và file access.
-- Không ghi nội dung nhạy cảm vào log.
+- Read only files within the allowed workspace or dependency roots.
+- Respect ignore/exclude configurations.
+- Avoid following symlinks outside the workspace unless permitted by policy.
+- Never execute arbitrary build scripts or plugins merely to index.
+- Never send source or symbol metadata to external services without authorization.
+- Validate URI schemes and file access.
+- Avoid writing sensitive content to logs.
 
-Nếu language server chạy trong môi trường remote hoặc multi-tenant, workspace identity và index cache phải được cô lập để tránh lộ symbol giữa các project hoặc người dùng.
+If the language server runs in a remote or multi-tenant environment, workspace identities and index caches must be isolated to prevent symbol leaks across projects or users.
 
-## 28. Kiểm thử symbol và workspace features
+## 28. Testing symbol and workspace features
 
-Language server cần được kiểm thử theo từng lớp:
+The language server should be tested layer by layer:
 
 ### 28.1. Symbol extraction
 
-Tạo file có namespace, type, function, field, parameter, local variable và rule. Xác nhận symbol name, kind, container và source range.
+Create files containing namespaces, types, functions, fields, parameters, local variables, and rules. Verify symbol names, kinds, containers, and source ranges.
 
 ### 28.2. Scope resolution
 
-Kiểm tra lexical scope, shadowing, import alias, wildcard import và overload. Xác nhận reference được liên kết đúng symbol.
+Test lexical scopes, shadowing, import aliases, wildcard imports, and overloads. Verify references bind to the right symbols.
 
 ### 28.3. Document symbols
 
-Xác nhận cây DocumentSymbol có parent/child đúng, range bao trọn khai báo và selectionRange chỉ chứa tên.
+Verify the `DocumentSymbol` tree has proper parent/child structure, `range` encloses the declaration, and `selectionRange` covers only the name.
 
 ### 28.4. Workspace symbols
 
-Tạo nhiều file và module. Kiểm tra query prefix, substring hoặc fuzzy theo chính sách server, container và location.
+Create multiple files and modules. Test prefix, substring, or fuzzy queries per server policy, along with container and location metadata.
 
-### 28.5. Definition và references
+### 28.5. Definition and references
 
-Đặt con trỏ trên identifier, kiểm tra definition trả đúng file và references chỉ gồm các tham chiếu ngữ nghĩa.
+Place the cursor on identifiers, verify definition returns the exact file, and verify references include only semantic usages.
 
 ### 28.6. Rename
 
-Kiểm tra rename cập nhật khai báo, references và import liên quan; không đổi string, comment hoặc symbol trùng tên ở scope khác. Kiểm tra xung đột và document version.
+Verify rename updates declarations, references, and related imports without altering strings, comments, or same-named symbols in other scopes. Test conflict detection and document versions.
 
-### 28.7. Incremental update
+### 28.7. Incremental updates
 
-Thay đổi một declaration, xóa file, đổi tên file và thay cấu hình. Xác nhận index được cập nhật và không còn kết quả cũ.
+Modify a declaration, delete a file, rename a file, and change configuration. Verify the index updates and retains no stale results.
 
-### 28.8. Multi-root workspace
+### 28.8. Multi-root workspaces
 
-Mở nhiều project, kiểm tra symbol cùng tên, dependency và quyền rename qua các root.
+Open multiple projects and test same-named symbols, dependencies, and rename boundaries across roots.
 
-### 28.9. Large workspace và cancellation
+### 28.9. Large workspaces and cancellation
 
-Kiểm tra thời gian indexing, memory, partial result và việc hủy truy vấn không còn cần thiết.
+Test indexing time, memory, partial results, and cancellation of unneeded queries.
 
-## 29. Những lỗi thiết kế thường gặp
+## 29. Common design mistakes
 
-### Dùng tên làm symbol identity
+### Using names as symbol identities
 
-Hai biến cùng tên ở scope khác nhau bị gộp. Dùng identity riêng và giữ scope/container.
+Two same-named variables in different scopes get merged. Use distinct identities and retain scope/container metadata.
 
-### Tìm references bằng text search
+### Finding references via text search
 
-Comment, string và symbol cùng tên bị đưa vào kết quả. Resolve reference thành symbol trước khi tìm.
+Comments, strings, and identically named symbols leak into results. Resolve references to symbols before querying.
 
-### Chỉ index file đang mở
+### Indexing only open files
 
-Definition hoặc WorkspaceSymbol không tìm được declaration ở file khác. Xây dựng workspace index hoặc index theo nhu cầu.
+Definition or `WorkspaceSymbol` fails to locate declarations in other files. Build a workspace index or index on demand.
 
-### Quét toàn bộ workspace sau mỗi lần gõ
+### Scanning the entire workspace after every keystroke
 
-Editor bị chậm và tốn CPU. Dùng incremental indexing, dependency graph và cache.
+Editor becomes sluggish and CPU spikes. Use incremental indexing, dependency graphs, and caching.
 
-### Không theo dõi cấu hình project
+### Failing to track project configuration
 
-Import được resolve theo search path sai hoặc language version sai. Đưa cấu hình vào workspace model và cache key.
+Imports resolve against wrong search paths or language versions. Include configuration in the workspace model and cache keys.
 
-### Không phân biệt document scope với workspace scope
+### Failing to distinguish document scope from workspace scope
 
-Completion có thể gợi ý symbol ngoài project hoặc bỏ sót symbol import. Áp dụng quy tắc visibility và dependency rõ ràng.
+Completion may suggest out-of-project symbols or omit imported ones. Enforce clear visibility and dependency rules.
 
-### Index generated source trùng lặp
+### Indexing generated sources redundantly
 
-Một declaration xuất hiện hai lần trong WorkspaceSymbol. Gắn source mapping và quy tắc ưu tiên generated artifact.
+A declaration appears twice in `WorkspaceSymbol`. Maintain source mappings and precedence rules for generated artifacts.
 
-### Áp dụng kết quả bất đồng bộ lỗi thời
+### Applying stale asynchronous results
 
-Request cũ ghi đè index hoặc semantic state mới. Dùng document version, index generation và cancellation.
+Stale requests overwrite newer indexes or semantic state. Use document versions, index generations, and cancellation.
 
-### Không xử lý multi-root
+### Ignoring multi-root workspaces
 
-Cache và symbol cùng tên bị lẫn giữa các project. Phân vùng index theo workspace/project identity.
+Caches and identically named symbols bleed across projects. Partition indexes by workspace/project identity.
 
-## 30. Quy trình xây dựng symbol và workspace support
+## 30. Workflow for building symbol and workspace support
 
-Khi triển khai symbol support cho DSL, có thể thực hiện theo trình tự:
+When implementing symbol support for a DSL, you can proceed in this sequence:
 
-1. **Định nghĩa symbol kinds.** Liệt kê declaration và symbol có ý nghĩa trong ngôn ngữ.
-2. **Thiết kế symbol identity.** Phân biệt tên trùng, overload và khai báo trong scope khác nhau.
-3. **Xây dựng scope model.** Xác định lexical scope, visibility, shadowing và import precedence.
-4. **Xây dựng document symbol tree.** Giữ source range và selection range chính xác.
-5. **Xác định workspace model.** Project root, source root, module, dependency và multi-root.
-6. **Thiết kế index.** Thu thập declaration, export, reference và dependency.
-7. **Tích hợp LSP requests.** DocumentSymbol, WorkspaceSymbol, Definition, References và Rename.
-8. **Cập nhật incremental.** Đồng bộ document, file watcher, file rename/delete và configuration change.
-9. **Quản lý cache và snapshot.** Gắn version, giữ consistency và hỗ trợ cancellation.
-10. **Kiểm thử và quan sát.** Đo indexing, memory, request latency và độ chính xác của symbol resolution.
+1. **Define symbol kinds.** List declarations and meaningful symbols in the language.
+2. **Design symbol identity.** Distinguish duplicate names, overloads, and declarations in different scopes.
+3. **Build the scope model.** Define lexical scopes, visibility, shadowing, and import precedence.
+4. **Build the document symbol tree.** Keep source ranges and selection ranges accurate.
+5. **Define the workspace model.** Project roots, source roots, modules, dependencies, and multi-root support.
+6. **Design the index.** Collect declarations, exports, references, and dependencies.
+7. **Integrate LSP requests.** `DocumentSymbol`, `WorkspaceSymbol`, `Definition`, `References`, and `Rename`.
+8. **Support incremental updates.** Document sync, file watchers, file renames/deletions, and configuration changes.
+9. **Manage caches and snapshots.** Attach versions, preserve consistency, and support cancellation.
+10. **Test and observe.** Measure indexing speed, memory, request latency, and symbol resolution accuracy.
 
-Nên bắt đầu với DocumentSymbol và Go to Definition trong một file, sau đó mở rộng sang workspace index, references và rename. Khi quy mô project tăng, bổ sung dependency graph, cache và incremental indexing dựa trên nhu cầu đo được.
+Start with `DocumentSymbol` and Go to Definition within a single file, then expand to workspace indexing, references, and rename. As project scale grows, add dependency graphs, caching, and incremental indexing guided by measurements.
 
-## 31. Ví dụ end-to-end: tìm symbol trong workspace
+## 31. End-to-end example: locating symbols in a workspace
 
-Giả sử workspace có:
+Suppose the workspace contains:
 
 ~~~text
 project/
@@ -1035,7 +1035,7 @@ project/
       money.dsl
 ~~~
 
-Trong tax.dsl:
+In `tax.dsl`:
 
 ~~~text
 namespace sales.tax;
@@ -1045,7 +1045,7 @@ function calculateTax(order: Order): Money {
 }
 ~~~
 
-Trong approval.dsl:
+In `approval.dsl`:
 
 ~~~text
 namespace sales.approval;
@@ -1058,23 +1058,23 @@ rule review {
 }
 ~~~
 
-Language server có thể thực hiện:
+The language server can perform:
 
-1. Đọc dsl-project.yml để xác định source root và module path.
-2. Index declaration calculateTax trong tax.dsl.
-3. Index declaration review trong approval.dsl.
-4. Resolve import calculateTax sang symbol identity của hàm trong tax.dsl.
-5. Resolve lời gọi calculateTax trong điều kiện.
-6. Khi người dùng gọi Go to Definition, trả location của declaration.
-7. Khi người dùng Find References tại declaration, trả import và lời gọi.
-8. Khi người dùng Rename, tạo WorkspaceEdit đổi declaration, import và call site.
+1. Read `dsl-project.yml` to determine source roots and module paths.
+2. Index the `calculateTax` declaration in `tax.dsl`.
+3. Index the `review` declaration in `approval.dsl`.
+4. Resolve the `calculateTax` import to the function's symbol identity in `tax.dsl`.
+5. Resolve the `calculateTax` call inside the condition.
+6. When the user invokes Go to Definition, return the declaration location.
+7. When the user invokes Find References on the declaration, return the import and call site.
+8. When the user invokes Rename, build a `WorkspaceEdit` updating the declaration, import, and call site.
 
-Nếu người dùng đổi tên hàm trong tax.dsl, language server chỉ cần cập nhật document đó và những module phụ thuộc trực tiếp. Các request khác có thể tiếp tục dùng index snapshot cũ cho đến khi snapshot mới sẵn sàng, miễn server không trộn trạng thái giữa các generation.
+If the user renames the function in `tax.dsl`, the language server needs to update only that document and its direct dependents. Other requests can continue reading the previous index snapshot until the new snapshot is ready, provided the server never mixes states across generations.
 
-## 32. Kết luận
+## 32. Conclusion
 
-Symbol là mô hình định danh ngữ nghĩa của thành phần trong DSL; workspace là phạm vi dự án nơi các symbol, module, file và dependency được tổ chức. Language server cần kết hợp document scope với workspace scope để hiểu khai báo, phân giải import, tìm definition, references và hỗ trợ rename an toàn.
+A symbol is the semantic identifier for a DSL construct; the workspace is the project scope organizing symbols, modules, files, and dependencies. The language server must combine document scope with workspace scope to understand declarations, resolve imports, locate definitions and references, and support safe refactoring.
 
-Một kiến trúc tốt xác định symbol identity rõ ràng, xây dựng scope và dependency graph, index declarations trước khi resolve references, và cập nhật index theo thay đổi của tài liệu cùng workspace. Các request LSP như DocumentSymbol, WorkspaceSymbol, Definition, References và Rename dùng chung nền tảng symbol model đó.
+A solid architecture defines clear symbol identities, builds scope and dependency graphs, indexes declarations before resolving references, and updates indexes in response to document and workspace changes. LSP requests such as `DocumentSymbol`, `WorkspaceSymbol`, `Definition`, `References`, and `Rename` all share that same symbol model foundation.
 
-Khi workspace lớn hoặc có nhiều project, incremental indexing, cache có version, snapshot nhất quán, cancellation và multi-root support trở nên quan trọng. Nếu phân biệt đúng symbol với text occurrence, document với workspace, và source với generated artifact, language server có thể cung cấp điều hướng và refactoring chính xác mà vẫn phản hồi tốt khi dự án thay đổi liên tục.
+When workspaces grow large or span multiple projects, incremental indexing, versioned caches, consistent snapshots, cancellation, and multi-root isolation become critical. By properly distinguishing symbols from text occurrences, documents from workspaces, and source files from generated artifacts, a language server delivers accurate navigation and refactoring while staying responsive as projects evolve continuously.

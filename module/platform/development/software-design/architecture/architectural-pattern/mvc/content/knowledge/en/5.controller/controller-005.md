@@ -1,60 +1,60 @@
-# Chọn kết quả, dữ liệu trả về và View phù hợp
+# Selecting the Appropriate Result, Return Data, and View
 
-Trong module **MODEL_VIEW_CONTROLLER**, Controller tiếp nhận request, điều phối xử lý và quyết định phản hồi mà ứng dụng gửi lại. Sau khi gọi use case hoặc dịch vụ ứng dụng, Controller cần diễn giải kết quả: thao tác thành công hay thất bại, người dùng nên được đưa đến trang nào, dữ liệu nào cần cung cấp cho View và response cần có mã HTTP nào.
+In the **MODEL_VIEW_CONTROLLER** module, the Controller receives requests, orchestrates processing, and decides the response the application sends back. After invoking a use case or application service, the Controller needs to interpret the outcome: did the operation succeed or fail, which page should the user be sent to, what data needs to be provided to the View, and what HTTP status code should the response have.
 
-Việc chọn kết quả là một phần quan trọng của MVC. Cùng một kết quả nghiệp vụ có thể được trình bày theo nhiều cách: render trang HTML, chuyển hướng sang URL khác hoặc trả dữ liệu JSON cho client. Controller chịu trách nhiệm nối kết quả xử lý với hình thức phản hồi phù hợp, còn View tập trung trình bày dữ liệu đã được chuẩn bị.
+Selecting the outcome is a key part of MVC. The same business result can be presented in multiple ways: rendering an HTML page, redirecting to another URL, or returning JSON data to a client. The Controller is responsible for connecting the processing outcome to the appropriate response form, while the View focuses on presenting the prepared data.
 
-## 1. Controller quyết định điều gì sau khi xử lý?
+## 1. What Does the Controller Decide After Processing?
 
-Một request thường bắt đầu từ thao tác của người dùng, nhưng kết thúc bằng một response cụ thể. Sau khi gọi use case, Controller cần quyết định:
+A request typically begins with a user action, but ends with a concrete response. After calling the use case, the Controller must decide:
 
-- **Kết quả xử lý được ánh xạ ra sao?** Ví dụ tạo đơn hàng thành công, dữ liệu không hợp lệ, đơn hàng không tồn tại hoặc thao tác bị từ chối.
-- **Phản hồi có hình thức nào?** Render một View, chuyển hướng đến URL khác, trả JSON/XML, trả tệp hoặc trả response không có nội dung.
-- **Dữ liệu nào cần gửi về?** Chỉ những trường mà trang hoặc client cần để hiển thị kết quả.
-- **Mã trạng thái HTTP nào phù hợp?** Chẳng hạn 200 khi lấy dữ liệu thành công, 201 khi tạo tài nguyên qua API, 302/303 khi chuyển hướng, 404 khi không tìm thấy hoặc 409 khi có xung đột.
-- **Có cần header hoặc cookie nào không?** Ví dụ Location cho redirect hoặc thông tin cache phù hợp.
+- **How is the processing outcome mapped?** For example, order created successfully, invalid input data, order not found, or operation denied.
+- **What form does the response take?** Render a View, redirect to another URL, return JSON/XML, return a file, or return a response with no content.
+- **What data needs to be sent back?** Only the fields that the page or client needs to display the outcome.
+- **Which HTTP status code is appropriate?** Such as 200 when retrieving data successfully, 201 when creating a resource via API, 302/303 when redirecting, 404 when not found, or 409 on conflict.
+- **Are any headers or cookies needed?** For example, `Location` for a redirect or appropriate caching information.
 
-Controller thực hiện việc ánh xạ này dựa trên hợp đồng kết quả của tầng ứng dụng. Nó không nên tự suy luận trạng thái nghiệp vụ từ một chuỗi thông báo hoặc tự viết lại quy tắc nghiệp vụ.
+The Controller performs this mapping based on the application layer's result contract. It should not infer business state from a message string or rewrite business rules itself.
 
-## 2. Phân biệt kết quả nghiệp vụ và response HTTP
+## 2. Distinguishing Business Results from HTTP Responses
 
-Kết quả nghiệp vụ mô tả điều đã xảy ra trong ứng dụng. Response HTTP mô tả cách server thông báo kết quả đó cho client. Hai thứ liên quan nhưng không đồng nhất.
+A business result describes what happened inside the application. An HTTP response describes how the server communicates that result to the client. The two are related, not identical.
 
-Ví dụ, use case đặt hàng có thể trả về:
+For example, a place-order use case might return:
 
-| Kết quả nghiệp vụ | Ý nghĩa |
+| Business result | Meaning |
 | --- | --- |
-| Đặt hàng thành công kèm mã đơn | Đơn hàng đã được tạo |
-| Dữ liệu đầu vào không hợp lệ | Một hoặc nhiều điều kiện đầu vào không đạt |
-| Sản phẩm không còn đủ tồn kho | Không thể hoàn thành thao tác theo trạng thái hiện tại |
-| Khách hàng không tồn tại | Không tìm thấy đối tượng cần thiết |
-| Người dùng không được phép đặt hàng | Thao tác bị từ chối theo quyền hoặc chính sách |
+| Order placed successfully with order ID | The order has been created |
+| Invalid input data | One or more input conditions were not met |
+| Product out of stock | Cannot complete the operation in the current state |
+| Customer does not exist | Required entity was not found |
+| User not permitted to place order | Operation denied by permissions or policy |
 
-Controller ánh xạ các kết quả đó theo loại client:
+The Controller maps those results according to client type:
 
-| Kết quả | Phản hồi HTML thường gặp | API thường gặp |
+| Outcome | Common HTML response | Common API response |
 | --- | --- | --- |
-| Thành công | Redirect đến trang chi tiết hoặc render trang kết quả | 201 Created hoặc 200 OK tùy hợp đồng |
-| Dữ liệu không hợp lệ | Render lại form cùng lỗi | 400 Bad Request hoặc 422 Unprocessable Content theo quy ước API |
-| Không tìm thấy | Trang 404 | 404 Not Found |
-| Xung đột trạng thái | Trang giải thích xung đột | 409 Conflict |
-| Không có quyền | Trang từ chối truy cập | 403 Forbidden |
-| Lỗi ngoài dự kiến | Trang lỗi chung | 500 Internal Server Error |
+| Success | Redirect to detail page or render result page | 201 Created or 200 OK per contract |
+| Invalid data | Re-render form with errors | 400 Bad Request or 422 Unprocessable Content per API convention |
+| Not found | 404 page | 404 Not Found |
+| State conflict | Page explaining the conflict | 409 Conflict |
+| Unauthorized / forbidden | Access denied page | 403 Forbidden |
+| Unexpected error | Generic error page | 500 Internal Server Error |
 
-Mã HTTP phải phản ánh đúng ý nghĩa giao thức. Ví dụ, 401 thường dành cho trường hợp chưa xác thực hoặc cần thông tin xác thực; 403 diễn tả trường hợp đã được xác thực nhưng không được phép thực hiện thao tác. 400 và 422 có thể được dùng theo quy ước API nhất quán, nhưng không nên trả mã thành công cho một thao tác thất bại chỉ để client dễ xử lý.
+HTTP status codes must reflect proper protocol semantics. For instance, `401` is typically for unauthenticated requests or missing/invalid credentials; `403` expresses that the caller is authenticated but not allowed to perform the operation. `400` and `422` can be used per a consistent API convention, but never return a success status code for a failed operation just to make client handling easier.
 
-## 3. Chọn View phù hợp với kết quả
+## 3. Selecting a View Matching the Result
 
-Trong server-side MVC, Controller thường chọn một View dựa trên mục đích của request và kết quả xử lý. Một số lựa chọn phổ biến:
+In server-side MVC, the Controller typically picks a View based on the request's purpose and the processing outcome. Common options include:
 
-- **Render cùng trang:** phù hợp khi cần hiển thị kết quả hoặc form có lỗi ngay trong response hiện tại.
-- **Redirect:** phù hợp khi thao tác đã thay đổi trạng thái và người dùng nên chuyển đến URL mới, chẳng hạn trang chi tiết sau khi tạo đơn.
-- **Trang lỗi:** phù hợp khi tài nguyên không tồn tại, người dùng không có quyền hoặc xảy ra lỗi cần thông báo.
-- **Response body:** phù hợp với API hoặc request bất đồng bộ cần dữ liệu JSON thay vì một trang HTML.
+- **Render the same page:** suitable when displaying results or a form with errors directly in the current response.
+- **Redirect:** suitable when the operation changed state and the user should navigate to a new URL, such as the detail page after creating an order.
+- **Error page:** suitable when a resource does not exist, the user lacks permission, or an error occurs that needs to be reported.
+- **Response body:** suitable for APIs or asynchronous requests needing JSON data rather than an HTML page.
 
-Tên View nên phản ánh trang cần hiển thị, không nên dùng tên kỹ thuật mơ hồ như **successPage2**. Với cấu trúc template theo tính năng, các tên như **orders/detail**, **orders/new** hoặc **errors/not-found** giúp Controller dễ đọc và giúp nhóm phát triển tìm đúng template.
+View names should reflect the page to display, rather than vague technical names like **successPage2**. With feature-based template structures, names like **orders/detail**, **orders/new**, or **errors/not-found** keep Controllers readable and help developers locate the right template.
 
-Ví dụ Controller lấy dữ liệu đơn hàng và chọn trang chi tiết:
+Example of a Controller fetching order data and selecting a detail page:
 
 ~~~java
 @Controller
@@ -75,13 +75,13 @@ public class OrderController {
 }
 ~~~
 
-Trong ví dụ Spring MVC, giá trị trả về **orders/detail** là tên View. Đối tượng **Model** được dùng để chuyển thuộc tính **page** sang View. Đây là Model trong cơ chế web MVC của Spring, không đồng nghĩa với toàn bộ lớp Model nghiệp vụ trong kiến trúc.
+In this Spring MVC example, the return value **orders/detail** is the View name. The **Model** object is used to pass the **page** attribute to the View. This is Spring's web MVC Model mechanism, not synonymous with the entire business Model layer in the architecture.
 
-## 4. Chuẩn bị dữ liệu trả về cho View
+## 4. Preparing Return Data for the View
 
-View cần dữ liệu đủ để trình bày nhưng không cần toàn bộ đối tượng nội bộ của ứng dụng. Controller hoặc tầng ứng dụng nên cung cấp một DTO/view model có cấu trúc rõ ràng.
+The View needs enough data to render presentation, not the application's internal objects. The Controller or application layer should provide a DTO/view model with a clear structure.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record OrderDetailViewModel(
@@ -99,7 +99,7 @@ public record OrderLineViewModel(
 ) {}
 ~~~
 
-Khi đưa dữ liệu vào View, Controller có thể sử dụng thuộc tính có tên ổn định:
+When passing data to the View, the Controller can use an attribute with a stable name:
 
 ~~~java
 OrderDetailViewModel page = orderQuery.getDetail(id);
@@ -107,17 +107,17 @@ model.addAttribute("page", page);
 return "orders/detail";
 ~~~
 
-Hợp đồng dữ liệu này giúp template biết chính xác các trường có thể sử dụng. Không nên đưa entity ORM trực tiếp vào View nếu entity chứa dữ liệu nhạy cảm, quan hệ lazy hoặc cấu trúc lưu trữ không dành cho giao diện. Khi cấu trúc Model thay đổi, DTO giúp giới hạn ảnh hưởng đến template.
+This data contract tells the template exactly which fields it can use. Do not pass ORM entities directly into the View if they hold sensitive data, lazy relationships, or persistence structures not meant for the UI. When the Model structure changes, DTOs help limit the impact on templates.
 
-Tên thuộc tính cũng cần nhất quán. Nếu Controller cung cấp **page** nhưng template lại đọc **order**, trang có thể lỗi khi render. Có thể giảm rủi ro bằng cách dùng kiểu view model rõ ràng và kiểm thử render cho từng View quan trọng.
+Attribute names must also be consistent. If the Controller provides **page** while the template reads **order**, the page can fail at render time. Reduce this risk by using explicit view model types and writing render tests for critical Views.
 
-## 5. Render lại form hay chuyển hướng?
+## 5. Re-render the Form or Redirect?
 
-Hai cách phản hồi phổ biến sau khi người dùng gửi form là render lại cùng View hoặc redirect. Chọn đúng cách giúp tránh gửi lại thao tác ngoài ý muốn và giữ trải nghiệm dễ hiểu.
+Two common responses after a user submits a form are re-rendering the same View or redirecting. Choosing the right one prevents unintended resubmissions and keeps the experience understandable.
 
-### Render lại form khi dữ liệu không hợp lệ
+### Re-render the form when data is invalid
 
-Khi binding hoặc validation phát hiện lỗi, Controller thường trả lại template form cùng dữ liệu đã nhập và thông tin lỗi. Người dùng có thể sửa và gửi lại:
+When binding or validation detects errors, the Controller usually returns the form template along with the entered values and error info. The user can correct and resubmit:
 
 ~~~java
 @PostMapping
@@ -134,31 +134,31 @@ public String create(@Valid @ModelAttribute("form") OrderForm form,
 }
 ~~~
 
-Trong Spring MVC, **BindingResult** phải đặt ngay sau tham số được binding để nhận lỗi tương ứng. Nếu form có các dữ liệu phụ như danh mục hoặc lựa chọn dropdown, Controller cần đưa lại những dữ liệu đó khi render form lỗi.
+In Spring MVC, **BindingResult** must immediately follow the bound parameter to receive its errors. If the form needs supporting data such as categories or dropdown options, the Controller must re-populate that data when rendering the form with errors.
 
-### Redirect sau khi thao tác thành công
+### Redirect after a successful operation
 
-Sau khi tạo đơn hàng thành công, redirect đưa trình duyệt đến URL chi tiết. Đây là một phần của mẫu **Post/Redirect/Get (PRG)**:
+After creating an order successfully, a redirect sends the browser to the detail URL. This is part of the **Post/Redirect/Get (PRG)** pattern:
 
-1. Trình duyệt gửi POST để tạo hoặc thay đổi dữ liệu.
-2. Server xử lý và trả response redirect.
-3. Trình duyệt gửi GET đến URL đích để hiển thị kết quả.
+1. The browser sends POST to create or modify data.
+2. The server processes it and returns a redirect response.
+3. The browser sends GET to the target URL to display the result.
 
-PRG giúp thao tác tải lại trang kết quả không tự gửi lại POST trước đó. Với dữ liệu thông báo chỉ cần tồn tại qua lần chuyển hướng, Spring có thể dùng **RedirectAttributes** để thêm flash attribute:
+PRG ensures that refreshing the result page does not re-send the prior POST. For notification data that only needs to survive across the redirect, Spring can use **RedirectAttributes** to add a flash attribute:
 
 ~~~java
 OrderId id = placeOrder.execute(form.toCommand());
-redirectAttributes.addFlashAttribute("notice", "Đơn hàng đã được tạo.");
+redirectAttributes.addFlashAttribute("notice", "Order has been created.");
 return "redirect:/orders/" + id.value();
 ~~~
 
-Flash attribute được lưu tạm để sử dụng ở request kế tiếp rồi loại bỏ theo cơ chế của framework. Không nên dùng redirect để truyền toàn bộ dữ liệu nhạy cảm hoặc một đối tượng lớn qua URL.
+Flash attributes are stored temporarily for use in the next request and then discarded by the framework's mechanism. Do not use redirects to pass sensitive data or large objects through the URL.
 
-## 6. Trả dữ liệu cho API thay vì chọn template
+## 6. Returning Data for APIs Instead of Selecting Templates
 
-Không phải mọi Controller đều trả tên View. Với REST API, Controller thường trả response body được tuần tự hóa thành JSON. Khi đó client tự dùng dữ liệu để cập nhật giao diện.
+Not every Controller returns a View name. With REST APIs, Controllers usually return a response body serialized to JSON. The client then uses that data to update its own UI.
 
-Ví dụ Spring REST Controller:
+Spring REST Controller example:
 
 ~~~java
 @RestController
@@ -178,9 +178,9 @@ public class OrderApiController {
 }
 ~~~
 
-Ở đây **@RestController** kết hợp hành vi của **@Controller** và **@ResponseBody**. Đối tượng trả về được chuyển thành response body theo cơ chế chuyển đổi của framework; Controller không chọn template HTML.
+Here **@RestController** combines the behavior of **@Controller** and **@ResponseBody**. The returned object is converted into the response body via the framework's conversion mechanism; the Controller does not select an HTML template.
 
-Với thao tác tạo tài nguyên qua API, có thể trả 201 Created cùng header Location và một response DTO:
+When creating a resource via an API, you can return `201 Created` with a `Location` header and a response DTO:
 
 ~~~java
 @PostMapping
@@ -194,23 +194,23 @@ public ResponseEntity<OrderCreatedResponse> create(
 }
 ~~~
 
-Hợp đồng API cần ổn định và không nên phụ thuộc trực tiếp vào entity lưu trữ. Response DTO xác định trường nào được công khai, tên trường và ý nghĩa của chúng.
+API contracts should stay stable and should not depend directly on persistence entities. Response DTOs define which fields are public, their names, and their meanings.
 
-## 7. Ánh xạ lỗi thành kết quả phù hợp
+## 7. Mapping Errors into Appropriate Outcomes
 
-Lỗi có thể xuất hiện ở nhiều giai đoạn: binding dữ liệu, validation, kiểm tra nghiệp vụ, truy cập tài nguyên hoặc hạ tầng. Controller cần ánh xạ lỗi thành phản hồi nhất quán.
+Errors can arise at several stages: data binding, validation, business checks, resource access, or infrastructure. The Controller needs to map errors into consistent responses.
 
-| Tình huống | Phản hồi thường phù hợp | Dữ liệu có thể cung cấp |
+| Situation | Usually appropriate response | Data that can be provided |
 | --- | --- | --- |
-| Form thiếu trường bắt buộc | Render lại form | Lỗi theo trường và dữ liệu người dùng đã nhập |
-| Đơn hàng không tồn tại | 404 hoặc View not-found | Thông báo tài nguyên không tồn tại |
-| Trạng thái không cho phép hủy | 409 hoặc trang xung đột | Trạng thái hiện tại và hướng xử lý phù hợp |
-| Người dùng không có quyền | 403 hoặc trang forbidden | Thông báo chung không tiết lộ dữ liệu nhạy cảm |
-| Lỗi hệ thống ngoài dự kiến | 500 hoặc trang lỗi chung | Mã tham chiếu để hỗ trợ tra cứu |
+| Form missing required field | Re-render form | Field-level errors and user-entered values |
+| Order does not exist | 404 or not-found View | Resource not found message |
+| State disallows cancellation | 409 or conflict page | Current state and appropriate next steps |
+| User lacks permission | 403 or forbidden page | Generic message without disclosing sensitive data |
+| Unexpected system error | 500 or generic error page | Reference ID for troubleshooting |
 
-Không nên đưa stack trace, câu SQL, tên máy chủ, token hoặc nội dung exception thô vào response. Chi tiết kỹ thuật nên được ghi log ở phía server với cơ chế kiểm soát truy cập phù hợp; người dùng nhận thông báo đủ để hiểu và biết bước tiếp theo.
+Never put stack traces, SQL statements, hostnames, tokens, or raw exception messages into the response. Technical details should be logged server-side with proper access controls; users receive enough information to understand what happened and what to do next.
 
-Với ứng dụng Spring, có thể tập trung ánh xạ exception bằng **@ControllerAdvice** và **@ExceptionHandler**. Cách này giúp nhiều Controller dùng chung quy ước phản hồi, tránh lặp cùng một khối xử lý lỗi ở từng endpoint:
+In Spring applications, exception mapping can be centralized with **@ControllerAdvice** and **@ExceptionHandler**. This lets multiple Controllers share response conventions and avoids duplicating error-handling blocks in every endpoint:
 
 ~~~java
 @ControllerAdvice
@@ -220,84 +220,84 @@ public class WebExceptionHandler {
             OrderNotFoundException exception) {
         ApiError error = new ApiError(
                 "ORDER_NOT_FOUND",
-                "Không tìm thấy đơn hàng."
+                "Order not found."
         );
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(error);
     }
 }
 ~~~
 
-Ví dụ trên minh họa phản hồi API dạng JSON. Với giao diện HTML, handler có thể chọn trang lỗi phù hợp hoặc trả response status cùng View. Không phải mọi exception đều nên bị chuyển thành 404; cần ánh xạ theo đúng ý nghĩa của lỗi.
+The snippet above illustrates a JSON API response. For an HTML UI, the handler can select an appropriate error page or return a response status with a View. Not every exception should be turned into a `404`; map each according to the actual meaning of the error.
 
-## 8. Chọn response theo loại request
+## 8. Choosing the Response by Request Type
 
-Một ứng dụng có thể phục vụ cả trình duyệt và client API. Controller hoặc các endpoint riêng cần chọn response theo hợp đồng mà client mong đợi.
+An application may serve both browsers and API clients. Controllers or dedicated endpoints need to select responses matching the contract each client expects.
 
-| Loại request | Kết quả mong đợi | Cách phản hồi |
+| Request type | Expected result | How to respond |
 | --- | --- | --- |
-| Mở trang HTML | Nội dung giao diện | Tên View và dữ liệu Model |
-| Gửi form HTML thành công | Trang đích sau thao tác | Redirect |
-| Gửi form HTML không hợp lệ | Form cùng lỗi | Render lại form |
-| Gọi API lấy dữ liệu | Dữ liệu có cấu trúc | JSON response body |
-| Gọi API tạo tài nguyên | Kết quả tạo và địa chỉ tài nguyên | 201 Created, Location và DTO |
-| Gửi request xóa thành công không cần nội dung | Xác nhận thao tác | 204 No Content nếu hợp đồng phù hợp |
+| Open HTML page | UI content | View name and Model data |
+| Submit HTML form successfully | Target page after operation | Redirect |
+| Submit invalid HTML form | Form with errors | Re-render form |
+| Call API to retrieve data | Structured data | JSON response body |
+| Call API to create resource | Creation result and resource address | 201 Created, Location, and DTO |
+| Send successful delete request needing no body | Operation confirmation | 204 No Content if contract fits |
 
-Không nên trả HTML cho endpoint mà client đang chờ JSON, hoặc trả JSON tùy tiện cho form cần một trang có thể điều hướng. Nếu một endpoint hỗ trợ nhiều loại nội dung, cần xem xét header **Accept**, content negotiation và cấu hình của framework. Trong nhiều ứng dụng, tách endpoint HTML và API giúp hợp đồng dễ hiểu hơn.
+Do not return HTML to an endpoint where the client expects JSON, or arbitrarily return JSON to a form expecting a navigable page. If one endpoint supports multiple content types, examine the **Accept** header, content negotiation, and framework configuration. In many applications, separating HTML and API endpoints makes contracts easier to understand.
 
-## 9. Giữ Controller tập trung vào điều phối
+## 9. Keeping the Controller Focused on Orchestration
 
-Controller cần chọn kết quả và chuẩn bị response, nhưng không nên tự làm tất cả công việc của ứng dụng.
+The Controller should select outcomes and prepare responses, not perform all of the application's work itself.
 
-| Công việc | Trách nhiệm phù hợp |
+| Task | Appropriate responsibility |
 | --- | --- |
-| Đọc path, query, header và body | Controller / tầng web |
-| Kiểm tra định dạng request và binding | Controller / tầng validation |
-| Thực hiện quy tắc tạo, sửa hoặc hủy đơn hàng | Model và use case |
-| Truy vấn dữ liệu cho trang | Dịch vụ truy vấn hoặc tầng ứng dụng |
-| Chuyển dữ liệu nghiệp vụ thành view model | Mapper, presenter hoặc tầng ứng dụng |
-| Chọn tên View, redirect, mã HTTP và response body | Controller |
-| Dựng HTML và trình bày trạng thái giao diện | View |
+| Read path, query, headers, and body | Controller / web layer |
+| Check request format and binding | Controller / validation layer |
+| Execute rules to create, modify, or cancel orders | Model and use case |
+| Query data for the page | Query service or application layer |
+| Convert business data into view model | Mapper, presenter, or application layer |
+| Select View name, redirect, HTTP status, and response body | Controller |
+| Build HTML and present UI state | View |
 
-Nếu Controller chứa nhiều phép tính nghiệp vụ, truy vấn trực tiếp nhiều bảng hoặc xây dựng HTML bằng nối chuỗi, việc chọn response sẽ trở nên khó đọc và khó kiểm thử. Hãy giữ Controller ở mức tiếp nhận, gọi use case, diễn giải kết quả và trả response.
+If a Controller contains heavy business calculations, queries multiple tables directly, or builds HTML via string concatenation, choosing the response becomes hard to read and hard to test. Keep the Controller at the level of receiving requests, invoking use cases, interpreting outcomes, and returning responses.
 
-## 10. Kiểm thử quyết định response của Controller
+## 10. Testing Controller Response Decisions
 
-Kiểm thử Controller nên xác nhận rằng mỗi kết quả quan trọng được ánh xạ thành response đúng:
+Controller tests should verify that every important outcome is mapped to the right response:
 
-- Khi truy vấn thành công, Controller chọn đúng View và cung cấp đủ thuộc tính.
-- Khi không tìm thấy dữ liệu, response có status hoặc View not-found phù hợp.
-- Khi form không hợp lệ, Controller render lại form, giữ dữ liệu và lỗi cần thiết.
-- Khi thao tác thành công, Controller redirect đến URL đúng hoặc trả DTO với status phù hợp.
-- Với API, response có đúng cấu trúc JSON, header và mã HTTP.
-- Khi có lỗi ngoài dự kiến, response không làm lộ chi tiết nội bộ.
+- When a query succeeds, the Controller picks the right View and supplies all required attributes.
+- When data is not found, the response has the appropriate status or not-found View.
+- When a form is invalid, the Controller re-renders the form, preserving input data and required errors.
+- When an operation succeeds, the Controller redirects to the right URL or returns the DTO with the proper status.
+- For APIs, the response has the expected JSON structure, headers, and HTTP status code.
+- When an unexpected error occurs, the response does not leak internal details.
 
-Có thể dùng mock hoặc fake cho use case để tạo ra từng kết quả một cách có kiểm soát. Kiểm thử tích hợp bổ sung xác nhận template thật được render và thuộc tính trong Model có thể được View sử dụng.
+You can use mocks or fakes for the use case to produce each outcome in a controlled way. Additional integration tests confirm that real templates render and Model attributes can be consumed by the View.
 
-Ví dụ các trường hợp cần kiểm tra cho thao tác tạo đơn hàng:
+Example test cases for an order creation operation:
 
-| Đầu vào / kết quả use case | Điều cần xác minh |
+| Input / use case outcome | What to verify |
 | --- | --- |
-| Form sai định dạng | Trả template form và lỗi theo trường |
-| Use case tạo thành công | Redirect đến trang chi tiết với mã đơn đúng |
-| Use case báo xung đột | Trả phản hồi xung đột hoặc View tương ứng |
-| API tạo thành công | Trả 201, Location và response DTO |
-| Lỗi hệ thống | Trả lỗi chung, không chứa thông tin nội bộ |
+| Malformed form | Returns form template and per-field errors |
+| Use case creates successfully | Redirects to detail page with correct order ID |
+| Use case reports conflict | Returns conflict response or corresponding View |
+| API creates successfully | Returns 201, Location, and response DTO |
+| System error | Returns generic error without internal info |
 
-## 11. Quy trình chọn kết quả và View
+## 11. Workflow for Selecting Result and View
 
-Khi viết một action của Controller, có thể thực hiện theo trình tự:
+When writing a Controller action, you can follow this sequence:
 
-1. Xác định client đang mong đợi HTML, JSON, tệp hay một loại response khác.
-2. Gọi use case hoặc dịch vụ phù hợp và nhận kết quả có cấu trúc.
-3. Phân loại kết quả thành thành công, lỗi đầu vào, không tìm thấy, xung đột, từ chối quyền hoặc lỗi ngoài dự kiến.
-4. Chọn mã HTTP và hình thức phản hồi phù hợp với hợp đồng.
-5. Nếu render View, chuẩn bị view model chỉ chứa dữ liệu cần hiển thị và chọn template đúng.
-6. Nếu redirect, chọn URL đích và chỉ truyền thông báo ngắn hoặc dữ liệu tạm cần thiết.
-7. Nếu trả API response, dùng DTO công khai và status/header phù hợp.
-8. Kiểm thử từng nhánh quan trọng để bảo đảm response nhất quán.
+1. Identify whether the client expects HTML, JSON, a file, or another response type.
+2. Call the appropriate use case or service and receive a structured result.
+3. Classify the result into success, input error, not found, conflict, permission denied, or unexpected error.
+4. Pick the HTTP status code and response form matching the contract.
+5. If rendering a View, prepare a view model containing only display data and select the right template.
+6. If redirecting, pick the target URL and pass only brief notices or necessary temporary data.
+7. If returning an API response, use a public DTO and appropriate status/headers.
+8. Test every major branch to guarantee consistent responses.
 
-Ví dụ, khi người dùng hủy đơn hàng, Controller nhận request hủy và gọi use case. Nếu use case xác nhận hủy thành công, Controller redirect về trang chi tiết cùng thông báo. Nếu đơn hàng đã giao và không thể hủy, Controller có thể trả trang giải thích xung đột hoặc mã 409 cho API. Quy tắc “đơn hàng đã giao không thể hủy” thuộc về nghiệp vụ; Controller chỉ chuyển kết quả đó thành phản hồi phù hợp.
+For example, when a user cancels an order, the Controller receives the cancellation request and calls the use case. If the use case confirms cancellation succeeded, the Controller redirects back to the detail page with a notice. If the order was already delivered and cannot be cancelled, the Controller can return a page explaining the conflict or status `409` for an API. The rule "a delivered order cannot be cancelled" belongs to business logic; the Controller simply turns that outcome into an appropriate response.
 
-## Kết luận
+## Conclusion
 
-Controller diễn giải kết quả từ tầng ứng dụng và chọn cách phản hồi phù hợp với client. Với HTML, Controller có thể chọn View, đưa view model vào Model hoặc redirect đến URL khác. Với API, Controller trả response DTO, mã HTTP và header theo hợp đồng. Khi kết quả nghiệp vụ, dữ liệu trình bày và response HTTP được phân biệt rõ, luồng MVC dễ đọc, dễ kiểm thử và nhất quán hơn.
+The Controller interprets outcomes from the application layer and selects the response matching the client. For HTML, the Controller can pick a View, place a view model into the Model, or redirect to another URL. For APIs, the Controller returns a response DTO, HTTP status code, and headers per contract. When business outcomes, presentation data, and HTTP responses are clearly separated, the MVC flow becomes easier to read, test, and keep consistent.

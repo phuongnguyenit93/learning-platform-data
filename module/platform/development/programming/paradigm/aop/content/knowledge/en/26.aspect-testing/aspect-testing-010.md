@@ -1,87 +1,87 @@
-# So sánh hành vi khi bật và tắt một aspect trong AOP
+# Comparing Behavior When Enabling and Disabling an Aspect in AOP
 
-## 1. Bài toán: bật aspect thay đổi điều gì?
+## 1. The problem: what does enabling an aspect change?
 
-Trong lập trình hướng khía cạnh (Aspect-Oriented Programming — AOP), aspect có thể can thiệp vào những join point đã chọn để đo thời gian, ghi log, tạo trace, kiểm tra quyền, cache, retry, quản lý giao dịch hoặc áp dụng một chính sách xuyên suốt. Một phương thức có thể giữ nguyên mã nguồn nhưng biểu hiện khi chạy khác nhau tùy aspect có được gắn và thực thi hay không.
+In Aspect-Oriented Programming (AOP), an aspect can intercept selected join points to measure duration, log, trace, check permissions, cache, retry, manage transactions, or enforce cross-cutting policies. A method's source code stays identical while its runtime behavior differs depending on whether the aspect is attached and executed.
 
-**So sánh hành vi khi bật và tắt aspect** là phép thử để kiểm tra cả hai mặt:
+**Comparing behavior with an aspect enabled and disabled** tests two complementary questions:
 
-1. **Tính đúng:** aspect có giữ nguyên những kết quả và bất biến bắt buộc của chương trình không?
-2. **Tác động có chủ đích:** aspect có tạo đúng khác biệt đã quy định — thêm trace, từ chối quyền, giảm số lần tính toán hoặc thực hiện retry — hay không?
+1. **Correctness:** does the aspect preserve all required program outputs and invariants?
+2. **Intended effect:** does the aspect produce its specified difference—adding traces, denying unauthorized calls, reducing recomputation, or performing retries?
 
-Không có quy tắc chung rằng bật/tắt mọi aspect phải cho kết quả hoàn toàn giống nhau. Đối với aspect chỉ quan sát, **hành vi nghiệp vụ nên tương đương**, trong khi log/metric/trace khác nhau có chủ đích. Đối với aspect kiểm soát quyền hoặc cache, kết quả một vài đường thực thi và số lần gọi target có thể khác theo hợp đồng. Một bài kiểm thử tốt phải xác định trước **cái gì phải giống, cái gì được phép khác và giới hạn sai khác**.
+There is no universal rule that enabling and disabling any aspect must produce identical results. For observation-only aspects, **business behavior should remain equivalent**, while logs/metrics/traces differ intentionally. For access-control or caching aspects, outcomes on certain paths and target call counts legitimately differ per contract. Good tests define upfront **what must match, what may differ, and the bounds of allowed difference**.
 
-## 2. Ôn lại các thành phần AOP
+## 2. Reviewing AOP building blocks
 
-- **Join point:** vị trí trong luồng chương trình có thể bị can thiệp, chẳng hạn method call hoặc method execution.
-- **Pointcut:** biểu thức/rule chọn những join point thuộc phạm vi aspect.
-- **Advice:** logic trước, sau hoặc bao quanh join point; around advice có thể quyết định có gọi proceed hay không.
-- **Aspect:** tập hợp pointcut và advice cho một mối quan tâm xuyên suốt.
-- **Weaving/interception:** cách gắn aspect vào chương trình: có thể là compile-time weaving, load-time weaving hoặc wrapper/proxy theo khả năng của cơ chế cụ thể.
-- **Composition root:** nơi chọn implementation và lắp các lớp chính sách để cung cấp một cổng cho caller.
+- **Join point:** a point in program execution eligible for interception, such as a method call or method execution.
+- **Pointcut:** expression/rule selecting join points within the aspect's scope.
+- **Advice:** logic running before, after, or around a join point; around advice can decide whether to call proceed.
+- **Aspect:** bundle of pointcuts and advice addressing a cross-cutting concern.
+- **Weaving/interception:** how aspects attach to the program—compile-time weaving, load-time weaving, or wrappers/proxies depending on the mechanism's capabilities.
+- **Composition root:** where implementations are chosen and policy layers assembled to expose a port to callers.
 
-Cần làm rõ chính xác **bật/tắt** được hiểu ra sao:
+Clarify precisely what **enabled/disabled** means:
 
-| Cách tắt | Diễn giải | Giới hạn khi so sánh |
+| How it is disabled | Interpretation | Comparison caveat |
 | --- | --- | --- |
-| Không weave hoặc không lắp wrapper | Đường gọi thực sự không có advice tương ứng | Có thể dùng làm baseline chưa instrument |
-| Advice vẫn có nhưng flag bỏ qua logic | Interception vẫn tồn tại; chỉ một số xử lý được vô hiệu | Không đồng nghĩa với không có overhead |
-| Vẫn có advice nhưng tắt collector | Advice vẫn quan sát, bản ghi có thể không được gửi/lưu | Không chứng minh advice đã tắt |
-| Dùng một loại build khác | Khác cả quá trình weaving và cấu hình | Cần xác minh hai bản build có cùng code lõi, dependency và data |
+| Unwoven or unwrapped | Call path genuinely lacks the advice | Valid uninstrumented baseline |
+| Advice present yet bypassed via flag | Interception still runs; only inner logic skips | Does not equal zero overhead |
+| Advice runs yet collector is off | Advice still observes; records are dropped/unsent | Does not prove advice is disabled |
+| Separate build variant | Differs in both weaving and build config | Confirm both builds share core code, deps, and data |
 
-Với AOP được weave vào bytecode ở build time, tắt một flag runtime **không tự hoàn nguyên** bytecode. Nếu dùng proxy, gọi thẳng object gốc có thể bỏ qua proxy. Vì vậy, trước khi đánh giá phép thử phải xác định test đang so sánh **hai phiên bản composition** hay chỉ **hai trạng thái của flag**.
+With build-time bytecode-woven AOP, toggling a runtime flag **does not revert** bytecode. With proxies, calling the raw target bypasses the proxy. Before evaluating results, determine whether tests compare **two composition variants** or **two flag states**.
 
-## 3. Tiêu chuẩn so sánh theo loại aspect
+## 3. Comparison criteria by aspect category
 
-### 3.1. Aspect quan sát kỹ thuật
+### 3.1. Technical observation aspects
 
-Ví dụ: logging, tracing, metrics, đo độ trễ. Bản bật và bản tắt thường phải có cùng:
+Examples: logging, tracing, metrics, latency measurement. Enabled and disabled modes should normally share identical:
 
-- Return value và kiểu kết quả theo hợp đồng.
-- Null hợp lệ, primitive, void và hành vi ngoại lệ.
-- Thứ tự xử lý nghiệp vụ cần thiết.
-- Số lần gọi target và số tác dụng phụ thật.
-- Trạng thái domain cuối cùng và business event được xác nhận.
-- Quyền truy cập vào dữ liệu, kết quả với cùng input/fixture.
-- Ngữ nghĩa bất đồng bộ, cancellation và completion.
+- Return values and return types per contract.
+- Valid nulls, primitives, void behavior, and exception semantics.
+- Required business execution order.
+- Target invocation counts and real side effects.
+- Final domain state and confirmed business events.
+- Data access permissions and outputs for identical inputs/fixtures.
+- Asynchronous semantics, cancellation, and completion.
 
-**Được khác:** lượng log, số span, nhãn metric, bộ đếm nội bộ của recorder và overhead. Đừng đòi hai bản có thời gian chạy bằng nhau; instrumentation vốn tiêu tốn tài nguyên. Nếu collector chỉ best-effort, lỗi collector không được che kết quả hoặc lỗi từ nghiệp vụ.
+**Allowed to differ:** log volume, span counts, metric labels, internal recorder counters, and overhead. Never assert equal wall-clock execution times; instrumentation consumes resources. When collectors are best-effort, collector failures must never mask business values or errors.
 
-### 3.2. Aspect kiểm soát truy cập
+### 3.2. Access-control aspects
 
-Bật aspect authorization có thể khiến yêu cầu thiếu quyền bị từ chối trước khi target chạy, trong khi baseline không gắn policy có thể thực thi. Đây là khác biệt có chủ đích trong **fixture kiểm thử cô lập**, không phải lý do để tắt lớp bảo vệ bắt buộc trên hệ thống thực.
+Enabling an authorization aspect causes unauthorized requests to be rejected before target execution, whereas an unguarded baseline would execute. That is an intended difference inside an **isolated test fixture**, never a reason to disable mandatory protection in production.
 
-Kiểm thử phải phân biệt:
+Tests must verify:
 
-- ALLOW: đúng quyền thì đi vào target và cho kết quả hợp lệ.
-- DENY: không đủ quyền thì target được gọi zero lần, lỗi đúng hợp đồng.
-- Phạm vi: những entry point bắt buộc phải có enforcement đều thực sự đi qua advice.
-- Tính đúng trên từng tài nguyên: quyền tổng quát không thay thế kiểm tra tenant/owner/ACL tại biên giới dữ liệu.
+- ALLOW: authorized requests enter the target and return valid results.
+- DENY: unauthorized requests call the target zero times and fail per contract.
+- Scope: mandatory entry points genuinely pass through enforcement advice.
+- Per-resource correctness: coarse permissions do not replace tenant/owner/ACL checks at data boundaries.
 
-### 3.3. Aspect cache
+### 3.3. Caching aspects
 
-Khi bật cache, cache hit có thể không gọi target; khi tắt, mỗi yêu cầu có thể thực thi phép tính. Do đó **số lần target chạy không nhất thiết bằng nhau**. Phải so kết quả theo cùng tenant, quyền, phiên bản dữ liệu, khóa cache, TTL và invalidation. Với thao tác có tác dụng phụ, việc bỏ qua target do cache hit có thể vi phạm hợp đồng, cần loại khỏi phạm vi cache hoặc thiết kế lại.
+When enabled, cache hits skip calling the target; when disabled, every request executes computation. Thus **target execution counts do not have to match**. Compare outputs across matching tenants, permissions, data versions, cache keys, TTL, and invalidations. For side-effecting operations, skipping targets on cache hits breaks contracts—exclude them from caching or redesign.
 
-### 3.4. Aspect retry, timeout, transaction và audit
+### 3.4. Retry, timeout, transaction, and audit aspects
 
-- Retry có thể tạo nhiều attempt, nhưng phải đúng giới hạn và idempotency.
-- Timeout có thể phát sinh lỗi có chủ đích khi vượt deadline.
-- Transaction có thể thay đổi trạng thái commit/rollback và thời điểm quan sát lỗi.
-- Audit bắt buộc có thể là một phần hợp đồng nghiệp vụ chứ không chỉ telemetry best-effort.
+- Retry may execute multiple attempts within limits and idempotency guarantees.
+- Timeout may intentionally emit timeout errors past deadlines.
+- Transactions may alter commit/rollback boundaries and when errors surface.
+- Mandatory audit can be part of the business contract rather than best-effort telemetry.
 
-Với các policy này, phép thử cần so **điều kiện và tác động cuối**, không chỉ giá trị trả về.
+For these policies, compare **conditions and final effects**, not merely return values.
 
-## 4. Differential test: một bộ tình huống, hai chế độ
+## 4. Differential testing: one scenario suite, two modes
 
-Mô hình:
+Model:
 
 ~~~text
-            Cùng bộ tình huống
+            Identical scenario suite
                     |
              +------+------+
              |             |
              v             v
-        Aspect TẮT    Aspect BẬT
+       Aspect OFF     Aspect ON
              |             |
           Target        Advice
              |             |
@@ -91,25 +91,24 @@ Mô hình:
              |             |
              +------+------+
                     |
-             So sánh theo
-              hợp đồng
+            Compare per contract
                     |
-           So telemetry riêng
+          Check telemetry separately
 ~~~
 
-**Domain snapshot** có thể chứa result, exception, số lần cập nhật DB, số business event logic, trạng thái tài nguyên, số lượt gửi lệnh nghiệp vụ. **Technical snapshot** có thể chứa danh sách advice, trace, metric, số attempt và thông tin về overhead.
+**Domain snapshots** can record return values, exceptions, DB update counts, logical business events, resource states, and dispatched business commands. **Technical snapshots** can record advice traces, spans, metrics, attempt counts, and overhead data.
 
-Để phép thử có ý nghĩa:
+For meaningful comparisons:
 
-1. Dùng **cùng input và policy**: tham số, danh tính, tenant, locale, quyền và version.
-2. Dùng **hai fixture trạng thái tương đương nhưng độc lập**; không để mode chạy trước làm thay đổi dữ liệu của mode sau.
-3. Cố định những yếu tố phi xác định có thể kiểm soát: clock, random seed, response từ dependency giả, network failure injection.
-4. Chọn **tiêu chuẩn so sánh có ý nghĩa** thay vì so toàn bộ log text hoặc timestamp.
-5. Chạy cả happy path lẫn exception, null, void, nhiều lượt gọi và đường không match pointcut.
-6. Tách so sánh tính đúng và so sánh hiệu năng thành những phép thử riêng.
-7. Kiểm cả lời gọi qua interception thực chứ không chỉ gọi trực tiếp code lõi.
+1. Use **identical inputs and policies**: parameters, identity, tenant, locale, permissions, and versions.
+2. Use **two equivalent yet independent state fixtures**; prevent the first run from mutating state seen by the second.
+3. Pin controllable non-determinism: clocks, random seeds, fake dependency responses, and network fault injections.
+4. Pick **meaningful comparison criteria** rather than diffing raw log text or timestamps.
+5. Exercise happy paths plus exceptions, nulls, void, repeated calls, and non-matching paths.
+6. Separate correctness comparison from performance benchmarking.
+7. Test calls passing through real interception, not merely direct core code calls.
 
-Có thể biểu diễn một invariant của aspect chỉ quan sát:
+An observation-only aspect invariant can be expressed as:
 
 ~~~text
 businessSnapshot(runWithoutAspect, sameInput)
@@ -119,15 +118,15 @@ businessSnapshot(runWithAspect, sameInput)
 telemetryWithoutAspect != telemetryWithAspect
 ~~~
 
-Bất biến này **không** áp dụng một cách máy móc cho aspect cố ý chặn lời gọi, cache hoặc retry.
+This invariant does **not** apply mechanically to aspects that intentionally short-circuit, cache, or retry.
 
-## 5. Ví dụ Java 17 chạy được: bật/tắt aspect trace
+## 5. Runnable Java 17 example: toggling a trace aspect on and off
 
-Ví dụ dùng **Java dynamic proxy** để mô phỏng một around advice quanh interface method. Trong chế độ tắt, caller nhận trực tiếp Core. Trong chế độ bật, caller nhận proxy do TraceHandler điều khiển, ghi một sự kiện enter và một sự kiện return/throw cho mỗi lời gọi.
+This example uses **Java dynamic proxy** to simulate around advice around interface methods. In disabled mode, callers receive Core directly. In enabled mode, callers receive a proxy controlled by TraceHandler logging one enter and one return/throw event per call.
 
-**Đặc điểm được kiểm tra:** kiểu int, String bình thường, null hợp lệ, void có side effect, checked IOException, unchecked IllegalArgumentException, số lần gọi target, số lần cập nhật và log quan sát. Đây là minh họa cơ chế interception bằng Java chuẩn; **không khẳng định** mọi cơ chế weaving AOP đều hoạt động giống dynamic proxy.
+**Cases verified:** int, normal String, valid null, void with side effects, checked IOException, unchecked IllegalArgumentException, target call counts, update counts, and observation logs. This illustrates standard-Java proxy interception; it **does not claim** every AOP weaving mechanism behaves identically to dynamic proxies.
 
-Tạo tệp **AspectSwitchDemo.java**:
+Create **AspectSwitchDemo.java**:
 
 ~~~java
 import java.io.IOException;
@@ -255,14 +254,14 @@ public class AspectSwitchDemo {
 }
 ~~~
 
-Chạy bằng JDK 17 trở lên:
+Run with JDK 17 or newer:
 
 ~~~bash
 javac --release 17 AspectSwitchDemo.java
 java AspectSwitchDemo
 ~~~
 
-**Stdout chính xác của ví dụ:**
+**Exact stdout of the example:**
 
 ~~~text
 same-behavior=true
@@ -275,53 +274,53 @@ last=throw:invalid:IllegalArgumentException
 outcomes=[int=6, null=null, value=item, void=done, checked-same=true, runtime-same=true]
 ~~~
 
-Mã ví dụ đã được **biên dịch bằng javac --release 17 và chạy thành công trong môi trường JDK 21**. Kết quả không in số đo thời gian ngẫu nhiên nên có thể đối chiếu chính xác.
+The example code **was compiled with javac --release 17 and ran successfully** in a JDK 21 environment. It prints no random timings so outputs compare deterministically.
 
-### Giải thích
+### Explanation
 
-- Snapshot của hai mode có cùng danh sách kết quả, sáu lần gọi target và một lần update. Record so sánh giá trị theo các thành phần và danh sách List.copyOf.
-- Giá trị int 6 được proxy trả đúng dù InvocationHandler dùng kiểu Object trung gian.
-- lookup(false) trả null bình thường, lookup(true) trả "item"; recorder vẫn phân biệt return:null và return:value.
-- update() là void nhưng có tác dụng phụ đúng một lần; interceptor không tự xem void như nullable result.
-- IOException và IllegalArgumentException giữ **cùng instance trong từng Core**, do handler unwrap InvocationTargetException rồi ném lại cause.
-- Với sáu lượt gọi, mỗi lượt được ghi một enter và một return/throw; vì vậy mode bật có 12 sự kiện kỹ thuật.
-- Mode tắt không có TraceHandler; nó không sinh event kỹ thuật từ aspect.
+- Snapshots from both modes match in outcome list, six target calls, and one update. The record compares field-by-field including the List.copyOf list.
+- int 6 returns accurately through the proxy despite InvocationHandler using Object internally.
+- lookup(false) returns null normally and lookup(true) returns "item"; the recorder still separates return:null from return:value.
+- update() is void yet triggers its side effect once; the interceptor does not treat void as a nullable result.
+- IOException and IllegalArgumentException preserve **exact instance identity within each Core**, because the handler unwraps InvocationTargetException and rethrows its cause.
+- Across six calls, each logs one enter and one return/throw, giving 12 technical events in enabled mode.
+- Disabled mode has no TraceHandler and emits zero technical events from the aspect.
 
-Trong ví dụ hai Core được khởi tạo riêng để không làm lẫn side effect. Danh sách events dùng ArrayList chỉ an toàn trong bài test tuần tự; ứng dụng đồng thời cần collector thread-safe. Proxy chỉ chặn lời gọi đi qua chính proxy, không bao phủ lời gọi trực tiếp vào Core hoặc mọi loại join point.
+Two separate Core instances prevent mixing side effects. The ArrayList event list is safe only for sequential tests; concurrent apps need thread-safe collectors. Proxies intercept only calls traversing the proxy, not direct calls to Core or all join point kinds.
 
-## 6. Kiểm thử pointcut và khả năng bật/tắt thực tế
+## 6. Testing pointcuts and real toggle mechanisms
 
-**Khác biệt log** chưa chắc chứng minh pointcut đã áp dụng đúng tập join point. Cần những phép thử:
+**Log differences** alone do not prove the pointcut covers the intended join points. Verify:
 
-- **Match:** advice chạy tại method/call/execution được quy định.
-- **Non-match:** advice không chạy tại những join point nằm ngoài phạm vi.
-- **Giới hạn cơ chế:** xác định self-invocation, static method, private method và lời gọi trực tiếp có được interception hay không theo công nghệ weaving đang dùng.
-- **Composition:** đối tượng được caller thật nhận là bản đã lắp advice, không phải tham chiếu vô tình tới target gốc.
-- **Tắt ở mức nào:** tắt registration, tắt logic advice hay tắt exporter phải được phân biệt trong test.
-- **Thứ tự:** khi nhiều aspect cùng áp dụng, kiểm thứ tự enter/exit, nhánh exception và lúc policy được quyết định.
-- **Khả năng tái lập:** cùng cấu hình, cùng đầu vào phải cho cùng hành vi logic.
+- **Matches:** advice runs at required method/call/execution points.
+- **Non-matches:** advice stays off out-of-scope join points.
+- **Mechanism bounds:** determine whether self-invocations, static methods, private methods, and direct calls are intercepted under your weaving tech.
+- **Composition:** real callers receive the aspect-wired instance, not a stray raw target reference.
+- **Toggle level:** distinguish disabling registration, disabling advice logic, and disabling exporters in tests.
+- **Ordering:** when multiple aspects apply, check enter/exit order, exception paths, and policy decision timing.
+- **Repeatability:** identical configuration and inputs yield identical logical behavior.
 
-Ví dụ, một phương thức bên trong Core gọi trực tiếp một phương thức khác trên cùng Core có thể bypass dynamic proxy. Nhưng không được áp dụng kết luận ấy cho mọi cơ chế AOP: weaving vào method execution có thể có tập join point khác. Vì thế chỉ kết luận từ cơ chế **được cấu hình và kiểm thử**.
+For example, one method inside Core calling another on Core bypasses dynamic proxies. Never generalize that behavior to all AOP: method-execution weaving can match a different join point set. Draw conclusions strictly from the **configured and tested** mechanism.
 
-## 7. Kiểm chứng tương đương có điều kiện bằng differential oracle
+## 7. Conditional equivalence checking with a differential oracle
 
-Bài kiểm thử kiểu trả về, `null` và ngoại lệ đã mô tả các contract theo từng method. Ở đây bài toán khác: **cùng một kịch bản chạy hai chế độ cấu hình**, rồi phân loại sự khác nhau thành **được phép** hoặc **hồi quy**.
+Testing return types, `null`, and exceptions covers per-method contracts. Here the problem differs: **run one scenario across two configuration modes**, then classify differences as **permitted** or **regressions**.
 
-Không nên so sánh toàn bộ log hay timestamp bằng chuỗi thô. Thay vào đó, dùng một `Outcome` thử nghiệm ghi nhận các thành phần quan trọng:
+Avoid comparing raw logs or timestamps as strings. Instead, record structured test `Outcome` fields covering key properties:
 
-| Thuộc tính của phép chạy | Aspect TẮT và BẬT khi chỉ quan sát | Nếu aspect có chủ đích thay hành vi |
+| Run property | OFF vs ON when observation-only | When aspect intentionally alters behavior |
 | --- | --- | --- |
-| Giá trị trả về và runtime type | Tương đương theo contract, có thể cần cùng identity | So theo quy tắc biến đổi được công bố |
-| `null`, primitive, `void` | Giữ cùng ngữ nghĩa; không gây lỗi unboxing | Cần từng expected outcome rõ |
-| Loại, cause và identity của exception | Không đổi theo hợp đồng observer | Map/wrap lỗi phải được khai báo |
-| Số lần target và domain side effects | Cùng số lần nếu observer chỉ quan sát | Cache/retry/guard có thể thay đổi có chủ đích |
-| Context, lock, resource còn sống sau scope | Cùng postcondition cleanup | Scope bổ sung phải được dọn và không lộ sang request khác |
-| Traces, logs, metrics | Khác nhau **theo đúng sơ đồ event** của observer | So theo riêng từng concern |
-| Thời lượng | Không yêu cầu hai số nanosecond bằng nhau | Benchmark overhead trong phép đo riêng |
+| Return value and runtime type | Contract-equivalent; may require identity | Compare against published transformation rules |
+| `null`, primitives, `void` | Preserved semantics; no unboxing errors | Explicit expected outcomes per case |
+| Exception class, cause, identity | Unchanged per observer contract | Error mapping/wrapping must be declared |
+| Target calls and domain side effects | Equal counts if observation-only | Cache/retry/guards may shift counts intentionally |
+| Post-scope contexts, locks, resources | Identical cleanup postconditions | Added scopes cleaned up and never leaked |
+| Traces, logs, metrics | Differ **per exact observer schema** | Verified per concern |
+| Duration | Do not demand equal nanosecond counts | Benchmark overhead separately |
 
-### 7.1. Chuẩn hóa phép so sánh nhưng không xóa tín hiệu lỗi
+### 7.1. Normalizing comparisons without hiding defect signals
 
-Một phép đo thực hành có thể dùng recorder đồng bộ và dữ liệu kịch bản quyết định:
+Practical checks use deterministic recorders and scenario inputs:
 
 ~~~text
 for each scenario in [normal, null, primitive, void, checkedError, uncheckedError]:
@@ -335,136 +334,136 @@ for each scenario in [normal, null, primitive, void, checkedError, uncheckedErro
     assert noLeakedContextOrResources(off, on)
 ~~~
 
-Đây là **mã giả**: hai fixture phải được dựng độc lập và có cùng trạng thái ban đầu. Nếu chạy OFF rồi ON trên cùng database hoặc đối tượng mutable, phép chạy trước có thể làm thay đổi phép chạy sau; đó là lỗi thiết kế thí nghiệm, không phải lỗi aspect. Nếu mỗi lần cần ID mới, hãy so sánh các thuộc tính nghiệp vụ ổn định hoặc chuẩn hóa chỉ những trường được phép biến đổi — **không loại bỏ toàn bộ difference** chỉ để test pass.
+This is **pseudocode**: both fixtures must start cleanly with identical initial state. Running OFF then ON against the same database or mutable object lets the first run corrupt the second—an experiment bug, not an aspect bug. When unique IDs are generated per run, compare stable business attributes or normalize only fields permitted to vary—**never strip away all differences** just to pass tests.
 
-### 7.2. Failure injection là phần bắt buộc của phép đối chiếu
+### 7.2. Fault injection is mandatory in differential checks
 
-Với một observer best-effort, ép bộ ghi telemetry ném lỗi trong nhánh target trả bình thường, trả `null` và ném ngoại lệ; caller vẫn phải nhận outcome gốc theo policy. Nếu aspect là enforcement hoặc audit bắt buộc, kết quả có thể khác, nhưng **phải có bảng expected và tiêu chí lỗi riêng**, không áp quy tắc “mọi sink failure đều được nuốt”.
+For best-effort observers, force telemetry recorders to throw when targets return normally, return `null`, and throw exceptions; callers must still receive original outcomes per policy. For enforcement or mandatory audit aspects, outcomes may differ, yet **require explicit expected tables and failure criteria** rather than assuming "all sink errors are swallowed".
 
-Nếu caller nhận `CompletionStage`, hãy phân biệt outcome ở **thời điểm method trả handle** và ở **thời điểm stage hoàn tất**. Phép so sánh khi bật/tắt phải chọn đúng mốc cần quan sát và kiểm tra callback/cleanup ở mốc đó.
+When callers receive `CompletionStage`, separate outcomes at **method-return time** from **stage-completion time**. Enable/disable comparisons must pick the right observation milestone and check callbacks/cleanup there.
 
-### 7.3. Đánh giá đúng mức bằng chứng
+### 7.3. Judging evidence accurately
 
-Nếu bật aspect khiến event mong đợi xuất hiện nhưng kết quả nghiệp vụ vẫn đúng, điều đó chứng minh một phần semantics, **chưa chứng minh pointcut match đủ mọi đường**. Vẫn cần test positive/negative và weaving thật ở các join point quan trọng. Ngược lại, nếu ON/OFF giống hệt nhau và hoàn toàn không có event ở ON, có thể aspect đã bị tắt hoặc test đi qua raw target — test không được tự tuyên bố “transparent aspect” khi chưa có positive canary.
+Seeing expected events appear when enabled while business outputs stay intact proves part of the semantics, yet **still does not prove the pointcut matches every path**. Positive/negative tests and real weaving tests remain necessary at key boundaries. Conversely, if ON and OFF behave identically with zero events in ON, the aspect may be inactive or bypassed via raw targets—never claim a "transparent aspect" without a positive canary.
 
-## 8. Số lần proceed và tác dụng phụ
+## 8. Proceed counts and side effects
 
-**Proceed count** là chỉ báo quan trọng nhưng phải diễn giải theo policy:
+**Proceed count** is a critical indicator, interpreted by policy:
 
-| Aspect | Khi bật có thể thế nào? | Điều cần kiểm |
+| Aspect | Behavior when enabled | What to verify |
 | --- | --- | --- |
-| Metrics/tracing | Mỗi lời gọi được phép qua target đúng một lần | Không nhân đôi side effect |
-| Authorization | Từ chối trước target | Zero proceed khi DENY |
-| Cache | Cache hit không cần target | Kết quả đúng key, TTL, tenant, quyền |
-| Retry | Có nhiều attempt | Bounded retries, idempotency, kết quả cuối |
-| Circuit breaker | Từ chối khi circuit open | Đúng state và exception contract |
-| Transaction | Có ranh giới commit/rollback | Dữ liệu lưu bền nhất quán |
+| Metrics/tracing | Permitted calls proceed through target once | Zero duplicate side effects |
+| Authorization | Denies before target | Zero proceed on DENY |
+| Cache | Cache hits skip target | Results match key, TTL, tenant, permissions |
+| Retry | Multiple attempts | Bounded retries, idempotency, final outcome |
+| Circuit breaker | Rejects when circuit open | Right state and exception contract |
+| Transaction | Commit/rollback boundaries | Durable data consistency |
 
-Ví dụ một thao tác trừ tồn kho có thể trả cùng kết quả hiển thị nhưng bị gọi hai lần và làm lệch số dư. Vì thế so sánh chỉ return value là không đủ: cần assert trạng thái DB, event nghiệp vụ, số lần phát message và số lần thực thi quan trọng.
+For instance, an inventory deduction might return the same UI response while executing twice and corrupting balances. Thus comparing return values alone is never enough: assert DB state, business events, message counts, and critical execution counts.
 
-Một business event logic không phải một metric invocation: retry có thể có ba attempt nhưng chỉ được tạo một sự kiện nghiệp vụ sau idempotency. Tách hai loại thông tin trong snapshot.
+A logical business event is not a metric invocation: retry can take three attempts yet emit one business event via idempotency. Keep the two separate in snapshots.
 
-## 9. So sánh khi nhiều aspect phối hợp
+## 9. Comparing multi-aspect compositions
 
-Một chuỗi như sau:
+A chain like:
 
 ~~~text
 caller -> Authorization -> Metrics -> Cache -> Core
 ~~~
 
-có ý nghĩa khác với:
+means something different from:
 
 ~~~text
 caller -> Cache -> Authorization -> Metrics -> Core
 ~~~
 
-Nếu cache trả kết quả trước authorization mà không có kiểm tra tương đương, một người dùng có thể nhận dữ liệu không được phép qua cache hit. Đồng thời metrics bên ngoài/ở trong cache sẽ đếm số request khác nhau.
+If Cache returns results before Authorization without equivalent permission checks, a user can receive unauthorized data via cache hits. Meanwhile Metrics inside vs outside Cache counts different request volumes.
 
-Test tổ hợp nên kiểm:
+Composition tests should verify:
 
-- DENY xảy ra trước khi dữ liệu nhạy cảm được tiết lộ.
-- Cache key và policy dùng đúng ngữ cảnh và quyền.
-- Tracing ghi một yêu cầu tổng hay từng retry attempt theo thiết kế.
-- Retry ở trong hay ngoài transaction, có làm trùng side effect không.
-- Exception translation làm thay đổi loại lỗi ở lớp quan sát nào.
-- Khi tắt **một** aspect, các aspect còn lại giữ hợp đồng và thứ tự như mong đợi.
+- DENY occurs before sensitive data is exposed.
+- Cache keys and policies incorporate proper context and permissions.
+- Tracing records one overall request or per-retry attempts per design.
+- Retry inside vs outside transactions never duplicates side effects.
+- Which observation layer transforms exceptions.
+- Disabling **one** aspect leaves remaining aspects honoring contracts and expected ordering.
 
-Một List<String> trong fixture có thể ghi thứ tự enter/exit của advice để so sánh chính xác, nhưng không nên vô tình ghi token, mật khẩu, thông tin tài khoản hoặc payload nhạy cảm.
+A `List<String>` in a test fixture can capture advice enter/exit sequences for exact assertions, while avoiding tokens, passwords, account details, or sensitive payloads.
 
-## 10. Tác vụ bất đồng bộ và timing
+## 10. Asynchronous tasks and timing
 
-Nếu phương thức trả Future hoặc CompletionStage, bản tắt và bản bật có thể cùng **trả handle thành công** trong khi tác vụ xử lý sau đó thất bại.
+When methods return Future or CompletionStage, disabled and enabled modes can both **return handles successfully** while background work later fails.
 
-Tách hai loại phép thử:
+Separate two test types:
 
-**Return-boundary:** aspect giữ kiểu handle, không gọi join()/get() để ép thành đồng bộ, không thay đổi bất ngờ cancellation hoặc timeout.
+**Return-boundary:** aspect preserves handle types, never blocks with join()/get(), and does not unexpectedly alter cancellation or timeouts.
 
-**Completion-boundary:** cả hai mode hoàn tất bằng cùng giá trị hợp lệ, null bình thường, exceptional completion hoặc cancellation theo hợp đồng. Callback ghi trace không được làm thất bại stage mà caller sử dụng chỉ vì collector lỗi.
+**Completion-boundary:** both modes complete with the exact same valid value, legitimate null, exceptional failure, or cancellation per contract. Trace callbacks must never fail the caller's stage merely because a collector threw.
 
-Nếu có đo thời gian, phân biệt submission latency, queue wait, execution duration và end-to-end completion latency. Cùng một lời gọi async có thể có kết quả thời gian khác nhau dù nghiệp vụ giống nhau. Không assert thời gian chính xác hoặc thứ tự callback không được đảm bảo.
+When timing calls, separate submission latency, queue wait, execution duration, and end-to-end completion latency. Identical async calls can yield different timings for identical business outcomes. Never assert exact timestamps or unguaranteed callback ordering.
 
-## 11. Hiệu năng phải được đo riêng với tính đúng
+## 11. Performance must be measured separately from correctness
 
-Bật aspect có thể tăng CPU, allocation, latency, I/O logging và cardinality metric. Một bài test correctness không nên thất bại chỉ vì nanoTime dao động một chút.
+Enabling aspects can add CPU, allocations, latency, logging I/O, and metric cardinality. Correctness tests must never fail over minor nanoTime jitter.
 
-Để đánh giá overhead:
+To evaluate overhead:
 
-- Chạy workload tương đương với cùng dữ liệu, số luồng và cấu hình.
-- Warm-up JVM; sử dụng công cụ benchmark và đủ vòng đo thay vì một lần đo đơn lẻ.
-- Báo số liệu có phân phối, ví dụ p50/p95/p99 latency, throughput hoặc allocation.
-- Tách thay đổi do cache hit/miss, GC, network, collector và việc sampling.
-- Xác định overhead budget; không đánh đồng performance với correctness.
-- Với retry/cache, cải thiện hoặc giảm hiệu năng có thể là mục đích, nhưng **chỉ có giá trị khi kết quả còn đúng**.
+- Run equivalent workloads with identical data, thread counts, and configuration.
+- Warm up the JVM; use proper benchmarking tools and sufficient iterations instead of single runs.
+- Report distributions such as p50/p95/p99 latency, throughput, or allocations.
+- Isolate effects from cache hits/misses, GC, network, collectors, and sampling.
+- Set overhead budgets; never conflate performance with correctness.
+- With retry/cache, performance gains or costs may be intentional, yet **only matter while results remain correct**.
 
-Ví dụ Java trong bài không in duration nên stdout có tính xác định. Khi cần benchmarking, hãy bổ sung phép thử riêng với tiêu chí thống kê phù hợp.
+The Java example here avoids printing durations so stdout stays deterministic. When benchmarking, add separate tests with proper statistical criteria.
 
-## 12. Ma trận kiểm thử hồi quy
+## 12. Regression testing matrix
 
-| Nhóm | Tình huống | Điều cần khẳng định |
+| Category | Scenario | What to assert |
 | --- | --- | --- |
-| Happy path | Giá trị trả về hợp lệ | Cùng business output nếu aspect chỉ quan sát |
-| Null | Return null | Không bị đổi thành exception |
-| Primitive | int/boolean | Không cast/unbox sai |
-| Void | Side effect | Đúng số lượt thực thi |
-| Checked error | IOException | Type/cause/identity chính xác |
-| Unchecked/Error | Exception hoặc Error | Không nuốt lỗi |
-| Collector | Sink ném lỗi | Không che kết quả nếu best-effort |
-| Pointcut match | Join point nằm trong rule | Advice thật sự chạy |
-| Pointcut non-match | Join point ngoài rule | Không can thiệp |
-| Self-invocation | Lời gọi nội bộ | Đúng giới hạn interception |
-| Authorization | ALLOW / DENY | Policy đúng, không bypass |
-| Cache | Hit / miss / invalidation | Không dùng dữ liệu sai ngữ cảnh |
-| Retry | 1 lỗi rồi thành công | Attempt count và idempotency đúng |
-| Async | Success / null / error / cancel | Quan sát đúng completion |
-| Composition | Hai hoặc nhiều aspects | Thứ tự và kết quả hợp đồng đúng |
-| Performance | Workload ổn định | Overhead được đo riêng |
+| Happy path | Valid return value | Same business output when observation-only |
+| Null | Returns null | Not turned into exception |
+| Primitive | int/boolean | No cast/unboxing errors |
+| Void | Side effect | Exact execution count |
+| Checked error | IOException | Accurate type/cause/identity |
+| Unchecked/Error | Exception or Error | Error not swallowed |
+| Collector | Sink throws error | Does not mask result if best-effort |
+| Pointcut match | Join point inside rule | Advice actually runs |
+| Pointcut non-match | Join point outside rule | No interception |
+| Self-invocation | Internal calls | Respects interception bounds |
+| Authorization | ALLOW / DENY | Right policy, zero bypass |
+| Cache | Hit / miss / invalidation | Never serves wrong-context data |
+| Retry | 1 error then success | Right attempt count and idempotency |
+| Async | Success / null / error / cancel | Observes real completion |
+| Composition | Two or more aspects | Right ordering and contracted outcomes |
+| Performance | Steady workload | Overhead measured separately |
 
-## 13. Sai lầm thường gặp
+## 13. Common mistakes
 
-1. **Chỉ nhìn log rồi cho rằng aspect đúng:** log có thể được ghi ở sai join point hoặc target không được gọi.
-2. **Dùng cùng fixture mutable cho hai mode liên tiếp:** mode trước ảnh hưởng trạng thái mode sau; phải reset hoặc tạo fixture riêng.
-3. **Đòi mọi loại aspect không làm thay đổi call count:** cache/retry/authorization vốn làm thay đổi theo policy.
-4. **So output console tuyệt đối:** phần trace/log được phép khác; chỉ so domain snapshot và technical snapshot theo mục đích.
-5. **Tắt collector rồi gọi là tắt aspect:** advice vẫn có thể chạy, tốn chi phí hoặc thay đổi hành vi.
-6. **Test chỉ thành công bình thường:** bỏ sót null, void, exception, Error, async cancellation.
-7. **Chỉ gọi class lõi trong unit test:** không chứng minh pointcut/weaving được lắp đúng.
-8. **Không kiểm lỗi từ advice:** metric sink có thể che lỗi nghiệp vụ gốc.
-9. **Không xét việc bật aspect bảo mật là bắt buộc:** thử nghiệm tắt enforcement phải nằm trong fixture cô lập, không ảnh hưởng hệ thống thật.
-10. **Dùng ngưỡng thời gian quá chặt trong unit test:** gây test không ổn định vì scheduling và GC.
+1. **Looking only at logs to conclude an aspect works:** logs can come from wrong join points or targets that never ran.
+2. **Reusing the same mutable fixture across modes:** the first mode mutates state seen by the second; reset or construct independent fixtures.
+3. **Expecting every aspect to leave call counts unchanged:** cache/retry/authorization alter counts intentionally per policy.
+4. **Comparing raw console output literally:** traces/logs are meant to differ; compare domain snapshots and technical snapshots intentionally.
+5. **Disabling a collector and calling the aspect disabled:** advice may still execute, add cost, or alter behavior.
+6. **Testing only happy paths:** misses null, void, exceptions, Errors, and async cancellations.
+7. **Calling core classes directly in unit tests:** does not prove pointcuts/weaving are wired.
+8. **Not testing advice-originated failures:** metric sinks can mask original business errors.
+9. **Forgetting security aspects are mandatory:** toggling enforcement off belongs strictly in isolated fixtures, never production.
+10. **Using tight timing thresholds in unit tests:** creates flakiness from OS scheduling and GC.
 
-## 14. Checklist thiết kế phép so sánh
+## 14. Differential test design checklist
 
-1. Xác định mục đích aspect: quan sát hay thay đổi chính sách.
-2. Ghi rõ chính xác bật/tắt ở mức weaving, wrapper, advice flag hay collector.
-3. Xác định join point, pointcut và đường gọi thực tế.
-4. Lập bảng các đại lượng **phải bằng nhau** và **được phép khác**.
-5. Tạo hai fixture độc lập nhưng có cùng trạng thái ban đầu.
-6. Dùng cùng input và dependency response có thể tái lập.
-7. So sánh return, null, void, exception, trạng thái domain và số lần side effect.
-8. Xác nhận advice chạy đúng pointcut và không chạy ngoài phạm vi.
-9. Kiểm proceed count, transaction, cache và retry theo policy.
-10. Thử collector failure, cancellation, concurrency và các đường lỗi.
-11. Kiểm tích hợp composition/weaving thật.
-12. Đo overhead riêng; đưa kiểm thử hồi quy vào build/CI.
+1. Classify aspect purpose: observation or policy enforcement.
+2. Document exact enable/disable level: weaving, wrapper, advice flag, or collector.
+3. Identify join points, pointcuts, and real call paths.
+4. List metrics/attributes that **must match** vs those **permitted to differ**.
+5. Construct two independent fixtures with identical initial states.
+6. Use reproducible inputs and deterministic dependency responses.
+7. Compare returns, nulls, void, exceptions, domain state, and side-effect counts.
+8. Verify advice runs on intended pointcuts and stays off out-of-scope points.
+9. Check proceed counts, transactions, caching, and retries per policy.
+10. Test collector failures, cancellations, concurrency, and error paths.
+11. Test real composition/weaving integration.
+12. Measure overhead separately; add regression tests to build/CI.
 
-**Kết luận:** Bật/tắt một aspect là phép thử về **hợp đồng thực thi**. Với aspect quan sát, giá trị nghiệp vụ và tác dụng phụ nên tương đương, chỉ dữ liệu quan sát khác theo thiết kế. Với aspect chính sách, khác biệt phải được giải thích bằng chính sách và kiểm chứng bằng trạng thái cuối, lỗi, quyền và số lượt gọi. Kết hợp differential test, kiểm thử pointcut và kiểm thử tích hợp là cách phát hiện những thay đổi hành vi âm thầm do AOP gây ra.
+**Conclusion:** toggling an aspect on and off tests its **execution contract**. For observation aspects, business values and side effects should match while observation data differs by design. For policy aspects, differences must align with policy and be verified via final states, errors, permissions, and invocation counts. Combining differential tests, pointcut tests, and integration tests catches subtle behavioral shifts introduced by AOP.

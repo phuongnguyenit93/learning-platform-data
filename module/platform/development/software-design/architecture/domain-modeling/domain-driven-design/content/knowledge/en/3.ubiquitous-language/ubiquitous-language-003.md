@@ -1,290 +1,290 @@
-# Phân biệt từ đồng nghĩa, từ đa nghĩa và khái niệm có tên gần giống nhau
+# Distinguishing Synonyms, Polysemes, and Similarly Named Concepts
 
-Trong Domain-Driven Design (DDD), ngôn ngữ chung (Ubiquitous Language) giúp chuyên gia nghiệp vụ và nhóm phát triển trao đổi về cùng một mô hình bằng những thuật ngữ có ý nghĩa rõ ràng. Tuy nhiên, ngôn ngữ trong tổ chức thường hình thành tự nhiên qua nhiều năm. Một khái niệm có thể được gọi bằng nhiều tên, một từ có thể mang nhiều nghĩa, và hai khái niệm khác nhau có thể có tên gần giống nhau. Nếu nhóm không nhận diện được những tình huống này, các cuộc trao đổi dễ dẫn đến hiểu nhầm, còn mô hình và mã nguồn có thể biểu diễn sai nghiệp vụ.
+In Domain-Driven Design (DDD), Ubiquitous Language helps domain experts and the development team communicate about the same model using terms with clear meanings. However, language in an organization often evolves organically over many years. One concept may be called by multiple names, one word may carry multiple meanings, and two different concepts may have very similar names. If the team fails to recognize these situations, discussions easily lead to misunderstandings, and the model and source code may misrepresent the business.
 
-Vì vậy, xây dựng ngôn ngữ chung không chỉ là lập một bảng thuật ngữ. Nhóm cần tìm hiểu từ ngữ được sử dụng trong tình huống nào, ai sử dụng, nó chỉ đến khái niệm nào, quy tắc nào gắn với khái niệm đó và phạm vi nào làm cho ý nghĩa trở nên đúng. Sau đó, nhóm cùng chuyên gia nghiệp vụ quyết định thuật ngữ nào nên được dùng trong từng bounded context, thuật ngữ nào chỉ là tên gọi cũ hoặc bí danh, và những khái niệm nào cần được phân biệt rõ.
+Therefore, building a Ubiquitous Language is not just compiling a glossary. The team needs to investigate in what situations words are used, who uses them, which concept they refer to, what rules attach to that concept, and what scope makes the meaning valid. Together with domain experts, the team then decides which terms should be used in each bounded context, which terms are merely legacy names or aliases, and which concepts need to be clearly separated.
 
-Bài học này tập trung vào ba hiện tượng thường gặp: **từ đồng nghĩa**, **từ đa nghĩa** và **các khái niệm có tên gần giống nhau**. Phân biệt đúng ba hiện tượng giúp nhóm đặt tên chính xác cho mô hình, giảm mơ hồ trong giao tiếp và giữ cho ngôn ngữ trong mã nguồn phù hợp với nghiệp vụ.
+This lesson focuses on three common phenomena: **synonyms**, **polysemes**, and **concepts with similar names**. Properly distinguishing these three phenomena helps the team name the model accurately, reduce ambiguity in communication, and keep the language in source code aligned with the business.
 
-## 1. Vì sao cần phân biệt thuật ngữ?
+## 1. Why Do We Need to Distinguish Terms?
 
-Một thuật ngữ nghiệp vụ không chỉ là nhãn hiển thị trên giao diện. Nó thường đại diện cho một khái niệm, một trách nhiệm, một trạng thái hoặc một quy tắc. Khi tên gọi không rõ ràng, nhóm có thể đưa ra quyết định sai ngay cả khi mọi người đều nghĩ rằng mình đang nói về cùng một điều.
+A business term is not just a UI display label. It typically represents a concept, a responsibility, a state, or a rule. When names are unclear, the team can make wrong decisions even when everyone thinks they are talking about the same thing.
 
-Hãy xem yêu cầu: “Cập nhật tài khoản khách hàng”. Cụm từ này có thể chỉ việc thay đổi thông tin đăng nhập, cập nhật hồ sơ khách hàng, điều chỉnh hạn mức tín dụng hoặc sửa tài khoản công nợ. Nếu nhóm bắt đầu thiết kế một đối tượng `CustomerAccount` mà chưa làm rõ ý nghĩa, mô hình có thể gộp những trách nhiệm khác nhau vào cùng một nơi.
+Consider the requirement: "Update customer account". This phrase could refer to changing login credentials, updating customer profile details, adjusting a credit limit, or modifying a receivable ledger account. If the team starts designing a `CustomerAccount` object without clarifying the meaning, the model may lump different responsibilities into one place.
 
-Những nhầm lẫn về thuật ngữ thường dẫn đến các vấn đề sau:
+Confusion over terminology often leads to the following issues:
 
-- **Sai phạm vi mô hình:** một khái niệm bị đặt vào sai bounded context hoặc bị gộp với khái niệm khác.
-- **Sai quy tắc nghiệp vụ:** nhóm áp dụng điều kiện của một nghĩa cho một nghĩa khác.
-- **Sai danh tính và vòng đời:** hai đối tượng được xem là một dù chúng được tạo, thay đổi hoặc kết thúc theo các quy tắc khác nhau.
-- **Mã nguồn khó hiểu:** tên lớp, phương thức và sự kiện không cho biết rõ hành vi mà chúng đại diện.
-- **Tích hợp dễ lỗi:** hai context trao đổi cùng một từ nhưng mỗi bên diễn giải payload theo một mô hình khác nhau.
-- **Kiểm thử thiếu chính xác:** ví dụ và điều kiện kiểm thử phản ánh cách hiểu của người viết thay vì chính sách đã được xác nhận.
+- **Wrong model scope:** a concept is placed in the wrong bounded context or merged with another concept.
+- **Wrong business rules:** the team applies conditions belonging to one meaning to another meaning.
+- **Wrong identity and lifecycle:** two objects are treated as one even though they are created, modified, or terminated under different rules.
+- **Hard-to-understand code:** class, method, and event names do not clearly indicate the behaviors they represent.
+- **Error-prone integration:** two contexts exchange the same word, but each side interprets the payload according to a different model.
+- **Inaccurate tests:** test examples and conditions reflect the author's interpretation rather than confirmed policy.
 
-Ngôn ngữ chung giúp giảm các rủi ro đó bằng cách làm rõ ý nghĩa của thuật ngữ trong phạm vi sử dụng cụ thể. Mục tiêu không phải là buộc toàn tổ chức chỉ dùng một từ cho mọi tình huống, mà là bảo đảm những người cùng làm việc trong một mô hình hiểu từ ngữ theo cùng một cách.
+Ubiquitous Language reduces these risks by clarifying a term's meaning within a specific scope of use. The goal is not to force the entire organization to use one word for every situation, but to ensure people working within the same model understand terms the same way.
 
-## 2. Từ đồng nghĩa: nhiều cách gọi cho cùng một khái niệm
+## 2. Synonyms: Multiple Ways to Refer to the Same Concept
 
-**Từ đồng nghĩa** là những từ hoặc cụm từ có ý nghĩa giống nhau hoặc gần giống nhau. Trong môi trường nghiệp vụ, một khái niệm có thể được gọi bằng nhiều tên do thói quen của từng phòng ban, lịch sử hệ thống, cách viết trên biểu mẫu hoặc khác biệt vùng miền.
+**Synonyms** are words or phrases with the same or nearly the same meaning. In a business environment, a single concept may be called by several names due to departmental habits, system history, wording on forms, or regional differences.
 
-Ví dụ, một nhóm có thể dùng “khách mua”, nhóm khác dùng “người mua”, trong khi cả hai đều muốn nói đến cùng một vai trò trong cùng quy trình. Một hệ thống cũ có thể gọi một đối tượng là “phiếu đặt hàng”, còn nhân viên hiện tại quen gọi là “đơn hàng”. Những cách gọi này có thể là bí danh của cùng một khái niệm, nhưng nhóm cần xác minh trước khi hợp nhất.
+For example, one team may say "purchaser", another says "buyer", while both refer to the exact same role in the same workflow. A legacy system might call an object "purchase slip", while current staff routinely call it "order". These names may be aliases for the same concept, but the team needs to verify before merging them.
 
-### 2.1. Khi nào hai từ thực sự là đồng nghĩa?
+### 2.1. When Are Two Words Truly Synonyms?
 
-Không nên kết luận hai từ là đồng nghĩa chỉ vì chúng thường xuất hiện trong cùng một câu hoặc được dùng thay thế trong một vài cuộc trò chuyện. Hãy kiểm tra xem chúng có cùng chỉ đến một khái niệm trong cùng bounded context hay không.
+Do not conclude that two words are synonyms simply because they often appear in the same sentence or are used interchangeably in a few conversations. Check whether they refer to the exact same concept within the same bounded context.
 
-Một số câu hỏi giúp xác minh:
+Several questions help verify this:
 
-1. Hai tên có cùng chỉ đến một đối tượng hoặc vai trò trong cùng tình huống nghiệp vụ không?
-2. Khi thay tên này bằng tên kia trong các quy tắc đã thống nhất, kết quả có thay đổi không?
-3. Hai tên có cùng danh tính, thuộc tính quan trọng, vòng đời và trách nhiệm không?
-4. Người sử dụng hai tên có kỳ vọng hệ thống thực hiện cùng một hành vi không?
-5. Sự khác biệt chỉ nằm ở thói quen gọi tên, cách viết hoặc lịch sử, hay phản ánh một khác biệt nghiệp vụ thật?
+1. Do both names refer to the same object or role in the same business scenario?
+2. When replacing one name with the other in agreed rules, does the outcome change?
+3. Do both names share the same identity, key attributes, lifecycle, and responsibilities?
+4. Do users of both names expect the system to perform the exact same behavior?
+5. Is the difference merely in naming habit, spelling, or history, or does it reflect a real business difference?
 
-Nếu các câu trả lời cho thấy hai tên chỉ đến cùng một khái niệm và có thể thay thế trong phạm vi đó mà không làm thay đổi ý nghĩa, nhóm có thể chọn một tên chuẩn và ghi các tên còn lại là bí danh.
+If the answers show that both names refer to the same concept and can be substituted within that scope without changing meaning, the team can choose one canonical name and record the others as aliases.
 
-### 2.2. Chọn một thuật ngữ chuẩn
+### 2.2. Choosing a Canonical Term
 
-Trong một bounded context, nhóm nên chọn một thuật ngữ chính để dùng nhất quán trong trao đổi, tài liệu, mô hình và mã nguồn. Thuật ngữ chuẩn nên:
+Within a bounded context, the team should choose one primary term to use consistently across discussions, documentation, models, and source code. The canonical term should:
 
-- Được chuyên gia nghiệp vụ hiểu và chấp nhận.
-- Diễn đạt đúng trách nhiệm và ý nghĩa của khái niệm.
-- Phù hợp với cách người dùng thực sự nói về công việc.
-- Phân biệt được với các khái niệm lân cận.
-- Có thể dùng tự nhiên khi đặt tên cho hành vi, trạng thái và sự kiện liên quan.
+- Be understood and accepted by domain experts.
+- Accurately express the concept's responsibility and meaning.
+- Fit how users actually talk about their work.
+- Be distinguishable from neighboring concepts.
+- Work naturally when naming related behaviors, states, and events.
 
-Các tên cũ hoặc cách gọi khác vẫn có thể được ghi trong từ điển thuật ngữ để hỗ trợ tìm kiếm tài liệu, đọc dữ liệu cũ hoặc trao đổi với hệ thống bên ngoài. Tuy nhiên, nhóm cần chỉ rõ đó là bí danh, tên lịch sử hay thuật ngữ chỉ dùng trong một context khác.
+Old names or alternative phrasings can still be documented in the terminology dictionary to support searching documents, reading legacy data, or communicating with external systems. However, the team should explicitly mark whether they are aliases, historical names, or terms used only in another context.
 
-Ví dụ:
+Example:
 
-| Cách gọi được ghi nhận | Quyết định trong context bán hàng | Lý do |
+| Recorded Term | Decision in Sales Context | Reason |
 | --- | --- | --- |
-| Đơn hàng | Thuật ngữ chuẩn | Tên được thống nhất cho cam kết mua hàng của khách |
-| Phiếu đặt hàng | Bí danh cũ, chỉ dùng khi đọc biểu mẫu/hệ thống cũ | Trong quy trình hiện tại, nó chỉ cùng khái niệm với Đơn hàng |
-| Yêu cầu mua hàng | Thuật ngữ riêng nếu nói về đề nghị mua nội bộ | Người tạo, quy trình phê duyệt và vòng đời có thể khác Đơn hàng |
+| Order | Canonical term | Agreed name for a customer's confirmed purchase commitment |
+| Purchase Slip | Legacy alias, used only when reading old forms/legacy systems | In the current workflow, it refers to the same concept as Order |
+| Purchase Requisition | Separate term if referring to an internal purchase request | Creator, approval flow, and lifecycle may differ from Order |
 
-Bảng này là ví dụ minh họa. Một tổ chức có thể dùng các từ trên với ý nghĩa khác; quyết định phải dựa trên cách nghiệp vụ thực sự vận hành.
+This table is an illustrative example. An organization may use the words above with different meanings; decisions must be based on how the business actually operates.
 
-### 2.3. Cẩn thận với những từ chỉ gần đồng nghĩa
+### 2.3. Beware of Near-Synonyms
 
-Hai từ có thể gần nghĩa nhưng không thể thay thế trong mọi trường hợp. Chẳng hạn, “hủy đơn hàng” và “trả hàng” đều có thể dẫn đến việc khách không giữ hàng đã mua, nhưng chúng thường chỉ hai quy trình khác nhau:
+Two words may be close in meaning yet not interchangeable in every case. For instance, "cancel order" and "return order" can both result in the customer not keeping purchased goods, but they typically refer to two different workflows:
 
-- **Hủy đơn hàng** thường xảy ra trước khi nghĩa vụ giao hàng hoàn tất; đơn có thể chưa được chuẩn bị, đang được xử lý hoặc đang chờ xác nhận.
-- **Trả hàng** thường bắt đầu sau khi hàng đã được giao hoặc khách đã nhận hàng; nó có thể kéo theo kiểm tra tình trạng hàng, nhập kho lại và hoàn tiền.
+- **Cancel order** usually happens before delivery obligations are completed; the order may not yet be prepared, may be in processing, or may be awaiting confirmation.
+- **Return order** usually starts after goods have been shipped or received by the customer; it may entail inspecting item condition, restocking inventory, and issuing a refund.
 
-Nếu dùng hai từ này như đồng nghĩa, hệ thống có thể cho phép một hành động không phù hợp với trạng thái hiện tại hoặc bỏ qua bước kiểm tra hàng trả về. Khi phát hiện khác biệt về điều kiện, trách nhiệm hoặc kết quả, nhóm nên xem chúng là hai khái niệm hoặc hai hành vi riêng.
+If these two terms are treated as synonyms, the system might allow an action inappropriate for the current state or skip inspecting returned goods. When differences in conditions, responsibilities, or outcomes are discovered, the team should treat them as two separate concepts or behaviors.
 
-Một phép thử hữu ích là **phép thử thay thế**: lấy một câu nghiệp vụ cụ thể và thay thuật ngữ A bằng thuật ngữ B. Nếu câu mới làm thay đổi quyền hạn, trạng thái, kết quả hoặc kỳ vọng của người dùng, hai từ không phải đồng nghĩa hoàn toàn trong ngữ cảnh đó.
+A useful check is the **substitution test**: take a concrete business sentence and replace term A with term B. If the new sentence changes permissions, state, outcomes, or user expectations, the two words are not full synonyms in that context.
 
-## 3. Từ đa nghĩa: một từ mang nhiều ý nghĩa
+## 3. Polysemes: One Word Carrying Multiple Meanings
 
-**Từ đa nghĩa** là một từ hoặc cụm từ có nhiều ý nghĩa. Các nghĩa có thể có liên hệ với nhau hoặc phát triển theo cách sử dụng trong những lĩnh vực khác nhau. Trong tổ chức, một từ quen thuộc có thể được các phòng ban dùng để chỉ những khái niệm khác nhau.
+**Polysemes** are words or phrases with multiple meanings. The meanings may be related or have evolved through usage in different areas. Within an organization, a familiar word may be used by different departments to refer to different concepts.
 
-Ví dụ, từ “tài khoản” có thể được dùng để nói về:
+For example, the word "account" might be used to talk about:
 
-- Tài khoản đăng nhập dùng để xác thực người dùng.
-- Tài khoản khách hàng dùng để quản lý quan hệ và thông tin giao dịch.
-- Tài khoản công nợ dùng trong nghiệp vụ kế toán.
+- A login account used to authenticate a user.
+- A customer account used to manage relationships and transaction details.
+- A receivable ledger account in accounting operations.
 
-Các nghĩa này có thể liên quan đến cùng một khách hàng hoặc cùng một người dùng, nhưng mục đích, dữ liệu, quyền sở hữu và quy tắc của chúng khác nhau. Một lớp `Account` duy nhất rất dễ trở thành nơi chứa những trách nhiệm không liên quan.
+These meanings may relate to the same customer or the same user, but their purposes, data, ownership, and rules differ. A single `Account` class can easily become a dumping ground for unrelated responsibilities.
 
-### 3.1. Từ đa nghĩa trong một context và giữa nhiều context
+### 3.1. Polysemes Within One Context vs. Across Multiple Contexts
 
-Nếu một từ có nhiều nghĩa ngay trong cùng một bounded context, đó là dấu hiệu cần làm rõ hoặc thay đổi cách đặt tên. Một mô hình có ngôn ngữ rõ ràng không nên để cùng một thuật ngữ chỉ hai khái niệm khác nhau trong cùng phạm vi, trừ khi ngữ cảnh luôn làm rõ và việc dùng chung tên thực sự có chủ đích.
+If a word has multiple meanings within the same bounded context, it is a sign that naming needs clarification or change. A model with clear language should not let the same term refer to two different concepts within the same scope, unless context always disambiguates it and sharing the name is truly intentional.
 
-Giữa các bounded context, cùng một từ có thể có ý nghĩa khác nhau một cách hợp lệ. Ví dụ, “khách hàng” trong context CRM có thể là cá nhân hoặc tổ chức mà doanh nghiệp duy trì quan hệ; trong context thanh toán, “khách hàng” có thể là chủ thể chịu trách nhiệm thanh toán theo hợp đồng; trong context giao hàng, người nhận hàng có thể là một người khác.
+Across bounded contexts, the same word can legitimately carry different meanings. For instance, "customer" in the CRM context may be an individual or organization with whom the business maintains a relationship; in the billing context, "customer" may be the entity legally responsible for payment under a contract; in the shipping context, the recipient may be someone else entirely.
 
-DDD không yêu cầu các context phải ép những mô hình này thành một định nghĩa toàn cục. Mỗi bounded context có mô hình và ngôn ngữ riêng. Điều quan trọng là nhóm nhận biết được sự khác nhau và định nghĩa cách chuyển đổi khi thông tin đi qua ranh giới context.
+DDD does not require contexts to force these models into a single global definition. Each bounded context has its own model and language. What matters is that the team recognizes the difference and defines how to translate when information crosses context boundaries.
 
-### 3.2. Phân biệt đa nghĩa với nhiều thuộc tính của cùng một khái niệm
+### 3.2. Distinguishing Polysemy from Multiple Attributes of the Same Concept
 
-Đôi khi một từ có vẻ mang nhiều nghĩa nhưng thực ra đang mô tả các khía cạnh khác nhau của cùng một khái niệm. Ví dụ, “địa chỉ khách hàng” có thể được dùng để chỉ địa chỉ liên hệ, địa chỉ thanh toán hoặc địa chỉ giao hàng. Cần xác định đây là các vai trò địa chỉ riêng hay chỉ là một địa chỉ được tái sử dụng trong nhiều tình huống.
+Sometimes a word appears to have multiple meanings when it actually describes different facets of the same concept. For example, "customer address" might refer to a contact address, a billing address, or a shipping address. Determine whether these are distinct address roles or simply one address reused across situations.
 
-Nếu mỗi loại địa chỉ có quy tắc xác thực, thời điểm sử dụng, quyền chỉnh sửa hoặc lịch sử thay đổi riêng, nhóm nên đặt tên rõ ràng như `BillingAddress` và `ShippingAddress` trong mô hình phù hợp. Nếu chúng chỉ là cùng một địa chỉ được trình bày dưới hai nhãn trên giao diện, không cần tạo hai khái niệm chỉ vì có hai cách gọi.
+If each address type has its own validation rules, usage timing, edit permissions, or change history, the team should name them explicitly like `BillingAddress` and `ShippingAddress` in the appropriate model. If they are literally the same address displayed under two UI labels, there is no need to create two concepts just because there are two labels.
 
-### 3.3. Không nhầm đa nghĩa với từ đồng âm khác nghĩa
+### 3.3. Do Not Confuse Polysemes with Homonyms
 
-Trong ngôn ngữ học, từ đồng âm khác nghĩa là những từ có hình thức phát âm hoặc chữ viết giống nhau nhưng ý nghĩa không liên quan. Trong công việc mô hình hóa, dù hiện tượng được gọi là đa nghĩa hay đồng âm, vấn đề thực tế vẫn là một nhãn có thể khiến người nghe liên tưởng đến những khái niệm khác nhau.
+In linguistics, homonyms are words with the same pronunciation or spelling whose meanings are unrelated. In modeling work, whether the phenomenon is called polysemy or homonymy, the practical problem remains that one label can cause listeners to think of different concepts.
 
-Nhóm không cần tranh luận phân loại ngôn ngữ học trong mọi trường hợp. Điều cần làm là ghi nhận từng nghĩa, phạm vi sử dụng và thuật ngữ rõ hơn nếu việc dùng chung một từ gây nhầm lẫn trong bounded context.
+The team does not need to debate linguistic classification in every case. What needs to be done is documenting each meaning, its scope of use, and clearer terms if sharing a single word causes confusion within a bounded context.
 
-## 4. Các khái niệm có tên gần giống nhau
+## 4. Concepts with Similar Names
 
-Một trường hợp khác xảy ra khi hai khái niệm khác nhau có tên gần giống nhau. Chúng có thể dùng chung một từ gốc, có cấu trúc tên tương tự hoặc chỉ khác nhau ở một từ bổ nghĩa. Vì tên gần giống, nhóm dễ gộp chúng thành một đối tượng hoặc nhầm lẫn hành vi của chúng.
+Another case occurs when two different concepts share similar names. They may share a root word, follow a similar naming pattern, or differ only by a modifier. Because the names look alike, the team easily merges them into one object or confuses their behaviors.
 
-Ví dụ trong nghiệp vụ mua hàng và kho:
+Examples in purchasing and warehouse operations:
 
-- **Đơn mua hàng (Purchase Order):** cam kết hoặc yêu cầu đặt mua gửi cho nhà cung cấp.
-- **Phiếu nhận hàng (Goods Receipt):** ghi nhận hàng thực tế đã được nhận vào kho.
-- **Phiếu nhập kho:** chứng từ hoặc thao tác ghi nhận hàng được nhập vào một vị trí/kho theo quy trình nội bộ.
+- **Purchase Order:** a commitment or request to buy sent to a supplier.
+- **Goods Receipt:** a record that physical goods have actually been received at the warehouse.
+- **Put-away / Stock-in Note:** a document or operation recording goods placed into a storage location/warehouse per internal procedures.
 
-Ba khái niệm có liên quan trong cùng quy trình nhưng không nhất thiết là một. Đơn mua hàng có thể được tạo trước khi hàng đến; phiếu nhận hàng được lập khi có hàng thực tế; phiếu nhập kho có thể ghi nhận việc đưa hàng vào vị trí lưu trữ. Một đơn mua hàng có thể được nhận thành nhiều đợt, và một đợt nhận có thể cần nhiều bước kiểm tra hoặc nhập kho.
+The three concepts relate to the same workflow yet are not necessarily one thing. A purchase order may be created before goods arrive; a goods receipt is created when physical goods arrive; a stock-in note may record placing goods into storage bins. One purchase order may be received across multiple deliveries, and one delivery may require multiple inspection or put-away steps.
 
-### 4.1. So sánh bằng trách nhiệm và vòng đời
+### 4.1. Comparing by Responsibility and Lifecycle
 
-Khi hai tên gần giống nhau, hãy so sánh những đặc điểm có ý nghĩa đối với mô hình:
+When two names look similar, compare characteristics that matter to the model:
 
-| Tiêu chí | Câu hỏi cần làm rõ |
+| Criterion | Questions to Clarify |
 | --- | --- |
-| Mục đích | Khái niệm này giải quyết nhu cầu nghiệp vụ nào? |
-| Chủ thể tạo | Ai hoặc quy trình nào tạo ra nó? |
-| Thời điểm | Nó xuất hiện ở giai đoạn nào của quy trình? |
-| Danh tính | Nó có mã định danh và được theo dõi độc lập không? |
-| Vòng đời | Nó có những trạng thái nào và kết thúc khi nào? |
-| Quy tắc | Điều kiện tạo, sửa, xác nhận hoặc hủy là gì? |
-| Trách nhiệm | Bộ phận hoặc bounded context nào sở hữu nó? |
-| Quan hệ | Nó liên kết với khái niệm nào và theo quan hệ một-một, một-nhiều hay nhiều-nhiều? |
-| Kết quả | Nó tạo ra sự kiện, nghĩa vụ hoặc thay đổi nào? |
+| Purpose | Which business need does this concept address? |
+| Creator | Who or which process creates it? |
+| Timing | At what stage of the workflow does it appear? |
+| Identity | Does it have its own identifier and get tracked independently? |
+| Lifecycle | What states does it have and when does it end? |
+| Rules | What are the conditions to create, edit, confirm, or cancel it? |
+| Ownership | Which department or bounded context owns it? |
+| Relationships | Which concepts does it link to, and in a one-to-one, one-to-many, or many-to-many relationship? |
+| Outcome | What events, obligations, or changes does it produce? |
 
-Nếu các tiêu chí này khác nhau đáng kể, tên gần giống không phải lý do để gộp hai khái niệm. Ngược lại, nếu các khác biệt chỉ là cách diễn đạt hoặc trường dữ liệu hiển thị, nhóm có thể đang nhìn cùng một khái niệm từ hai góc độ.
+If these criteria differ significantly, similar names are no reason to merge two concepts. Conversely, if differences lie only in phrasing or displayed data fields, the team may be looking at the same concept from two angles.
 
-### 4.2. Tên gần giống không đồng nghĩa với quan hệ kế thừa
+### 4.2. Similar Names Do Not Imply an Inheritance Relationship
 
-Trong thiết kế hướng đối tượng, nhóm đôi khi thấy hai tên có chung từ gốc và lập tức tạo quan hệ kế thừa. Ví dụ, `PurchaseOrder` và `SalesOrder` cùng có hậu tố `Order`, nhưng điều đó không chứng minh chúng là hai loại của một lớp nghiệp vụ chung.
+In object-oriented design, teams sometimes see two names sharing a root word and immediately create an inheritance hierarchy. For instance, `PurchaseOrder` and `SalesOrder` both end with `Order`, but that does not prove they are two subtypes of a shared business class.
 
-Đơn mua hàng và đơn bán hàng có thể có người tạo, bên chịu trách nhiệm, trạng thái, điều kiện xác nhận và quy tắc giá khác nhau. Việc dùng chung một lớp cha chỉ hợp lý khi tồn tại một khái niệm trừu tượng có ý nghĩa nghiệp vụ và các bất biến chung thật sự. Quan hệ từ vựng không tự động tạo ra quan hệ mô hình.
+Purchase orders and sales orders may have different creators, responsible parties, states, confirmation conditions, and pricing rules. Sharing a parent class is only justified when there is a meaningful business abstraction and genuinely shared invariants. Lexical similarity does not automatically create a modeling relationship.
 
-## 5. Phân biệt ba hiện tượng trong thực tế
+## 5. Distinguishing the Three Phenomena in Practice
 
-Bảng sau giúp nhóm định hướng cách xử lý khi phát hiện các thuật ngữ khó phân biệt.
+The following table helps guide the team on how to handle confusing terms when discovered.
 
-| Hiện tượng | Dấu hiệu | Câu hỏi trọng tâm | Cách xử lý thường gặp |
+| Phenomenon | Signs | Key Question | Common Handling |
 | --- | --- | --- | --- |
-| Từ đồng nghĩa | Nhiều tên cùng chỉ một khái niệm trong một context | Có thể thay thế các tên mà không đổi ý nghĩa và quy tắc không? | Chọn một thuật ngữ chuẩn; ghi các tên khác là bí danh hoặc tên cũ |
-| Từ đa nghĩa | Một tên được dùng cho nhiều ý nghĩa | Mỗi lần dùng từ này đang chỉ khái niệm nào và trong context nào? | Làm rõ nghĩa theo context; dùng tên cụ thể hơn nếu cùng context bị mơ hồ |
-| Khái niệm có tên gần giống | Các tên tương tự nhưng có thể chỉ đối tượng khác nhau | Mục đích, danh tính, vòng đời và quy tắc của chúng có khác nhau không? | Định nghĩa riêng; chọn tên làm rõ khác biệt và mối quan hệ |
+| Synonyms | Multiple names refer to one concept within a context | Can the names be substituted without changing meaning and rules? | Pick one canonical term; record other names as aliases or legacy names |
+| Polysemes | One name is used for multiple meanings | Which concept and in which context is each usage referring to? | Clarify meaning by context; use more specific names if ambiguous within the same context |
+| Similarly named concepts | Similar names that may refer to different objects | Do their purpose, identity, lifecycle, and rules differ? | Define separately; choose names that clarify differences and relationships |
 
-Không phải lúc nào cũng có thể phân loại ngay từ một câu nói. Nhóm cần xem xét tình huống, người nói và hành động đang được mô tả. Nếu bằng chứng chưa đủ, hãy ghi nhận câu hỏi chưa được giải đáp thay vì tự quyết định.
+It is not always possible to classify immediately from a single sentence. The team needs to examine the scenario, speaker, and action being described. If evidence is insufficient, record the unanswered question instead of guessing.
 
-## 6. Quy trình làm rõ thuật ngữ
+## 6. Process for Clarifying Terms
 
-Có thể dùng quy trình sau trong phỏng vấn nghiệp vụ, EventStorming, Domain Storytelling, Example Mapping hoặc các buổi thiết kế mô hình.
+The following process can be used in business interviews, EventStorming, Domain Storytelling, Example Mapping, or modeling sessions.
 
-### Bước 1: Thu thập từ ngữ nguyên bản
+### Step 1: Capture Words Verbatim
 
-Ghi lại chính xác từ mà người tham gia sử dụng, bao gồm cách gọi trong hội thoại, biểu mẫu, báo cáo, API hoặc hệ thống hiện tại. Ghi nhận ai dùng từ đó, thuộc bộ phận nào, trong tình huống nào và đang mô tả hành động gì.
+Record the exact words participants use, including terms in conversations, forms, reports, APIs, or current systems. Note who uses the word, which department they belong to, in what situation, and what action they are describing.
 
-Không vội chuẩn hóa từ ngay khi nghe thấy. Nếu đổi từ quá sớm, nhóm có thể vô tình làm mất một khác biệt mà người trong nghiệp vụ đang cố diễn đạt.
+Do not rush to standardize words the moment you hear them. Changing a word too early may inadvertently erase a distinction that business practitioners are trying to express.
 
-### Bước 2: Đặt từ vào một tình huống cụ thể
+### Step 2: Place the Word in a Concrete Scenario
 
-Hỏi người nói kể một trường hợp thực tế: ai thực hiện, đối tượng nào bị tác động, trước đó đang ở trạng thái nào, hành động nào diễn ra và kết quả là gì. Cùng một từ có thể mang nghĩa khác khi xuất hiện trong một quy trình khác.
+Ask the speaker to walk through a real case: who performs it, which object is affected, what state it was in beforehand, what action takes place, and what the result is. The same word can take on a different meaning when appearing in a different workflow.
 
-Ví dụ, khi nghe “tạo tài khoản”, hãy hỏi đó là tạo thông tin đăng nhập cho người dùng, mở tài khoản công nợ cho khách hàng hay tạo hồ sơ khách hàng trong CRM. Tình huống giúp nhóm nhìn thấy khái niệm thực tế đằng sau từ ngữ.
+For example, when hearing "create account", ask whether that means creating login credentials for a user, opening a receivable account for a customer, or creating a customer profile in CRM. Concrete scenarios help the team see the real concept behind the words.
 
-### Bước 3: So sánh các cách gọi
+### Step 3: Compare Terms
 
-Nếu có nhiều từ, hãy so sánh xem chúng có cùng chỉ đến một đối tượng, vai trò hoặc hành vi không. Sử dụng phép thử thay thế và so sánh các quy tắc, trạng thái, quyền hạn, vòng đời.
+If there are multiple words, compare whether they refer to the same object, role, or behavior. Use the substitution test and compare rules, states, permissions, and lifecycles.
 
-Nếu có một từ được dùng theo nhiều nghĩa, hãy liệt kê từng nghĩa cùng context và ví dụ. Nếu có nhiều khái niệm mang tên gần giống, hãy so sánh mục đích, chủ thể tạo, danh tính và kết quả của chúng.
+If one word is used with multiple meanings, list each meaning along with its context and examples. If multiple concepts have similar names, compare their purpose, creator, identity, and outcomes.
 
-### Bước 4: Xác định ranh giới context
+### Step 4: Determine Context Boundaries
 
-Hỏi xem sự khác biệt có phản ánh hai mô hình nghiệp vụ khác nhau hay không. Một từ có thể được dùng hợp lệ theo hai nghĩa trong hai bounded context. Khi đó, cần giữ rõ định nghĩa của từng context và cách trao đổi giữa chúng.
+Ask whether the difference reflects two different business models. A word can legitimately carry two meanings across two bounded contexts. In that case, keep each context's definition clear and define how they communicate.
 
-Nếu hai nghĩa cùng xuất hiện trong một context và gây nhầm lẫn, nhóm nên chọn một thuật ngữ rõ hơn cho từng khái niệm. Không nên trông chờ người đọc phải suy đoán từ màn hình hoặc tên biến xung quanh.
+If two meanings appear inside the same context and cause confusion, the team should choose clearer terms for each concept. Do not expect readers to guess from surrounding UI screens or variable names.
 
-### Bước 5: Thống nhất thuật ngữ chuẩn và bí danh
+### Step 5: Agree on Canonical Terms and Aliases
 
-Chuyên gia nghiệp vụ xác nhận ý nghĩa và cách gọi phù hợp. Nhóm phát triển kiểm tra khả năng dùng tên đó trong mô hình, mã nguồn, API và kiểm thử. Ghi rõ thuật ngữ chuẩn, bí danh được chấp nhận, tên cũ cần nhận diện và các thuật ngữ dễ nhầm cần tránh.
+Domain experts confirm the meaning and appropriate phrasing. The development team checks whether the name works well in the model, source code, APIs, and tests. Explicitly document the canonical term, accepted aliases, legacy names to recognize, and easily confused terms to avoid.
 
-Nếu các chuyên gia chưa thống nhất, hãy ghi lại các cách hiểu và xác định người có thẩm quyền quyết định. Không nên biến cách gọi của một cá nhân thành quy ước chung khi chưa có xác nhận.
+If experts do not yet agree, record the different interpretations and identify who has the authority to decide. Do not turn one individual's phrasing into a shared convention without confirmation.
 
-### Bước 6: Kiểm chứng bằng ví dụ và phản ví dụ
+### Step 6: Validate with Examples and Counter-Examples
 
-Đưa thuật ngữ đã chọn vào một số câu nghiệp vụ và tình huống cụ thể. Hỏi người dùng xem cách diễn đạt có đúng với thực tế không. Kiểm tra cả trường hợp bình thường, ngoại lệ và trường hợp hai khái niệm dễ bị nhầm lẫn.
+Put the chosen term into several business sentences and concrete scenarios. Ask users whether the phrasing matches reality. Check normal cases, exceptions, and cases where two concepts are easily confused.
 
-Ví dụ, nếu nhóm định nghĩa “hủy đơn hàng” và “trả hàng” là hai hành vi riêng, hãy kiểm tra một đơn chưa giao, một đơn đã giao và một đơn đã giao một phần. Nếu mô hình không diễn tả được kết quả khác nhau, định nghĩa hoặc ranh giới vẫn cần được xem lại.
+For example, if the team defines "cancel order" and "return order" as two separate behaviors, test an undelivered order, a delivered order, and a partially delivered order. If the model cannot express different outcomes, the definition or boundary still needs review.
 
-### Bước 7: Đưa thuật ngữ vào mô hình và mã nguồn
+### Step 7: Put Terms into the Model and Source Code
 
-Sử dụng thuật ngữ chuẩn trong tên entity, value object, aggregate, phương thức, sự kiện và kiểm thử tương ứng. Nếu một context nhận dữ liệu từ context khác với tên gọi khác, hãy chuyển đổi ở ranh giới tích hợp và ghi lại ánh xạ.
+Use the canonical term in corresponding entity, value object, aggregate, method, event, and test names. If a context receives data from another context under a different name, translate it at the integration boundary and document the mapping.
 
-Ví dụ, context bán hàng có thể phát sự kiện `OrderCancelled`, trong khi context kho cần xử lý một yêu cầu dừng lấy hàng. Context kho không nhất thiết phải đổi toàn bộ mô hình nội bộ để dùng đúng tên của context bán hàng; nó cần hiểu hợp đồng sự kiện và chuyển đổi sang ngôn ngữ của mình.
+For example, the sales context might emit `OrderCancelled`, while the warehouse context needs to handle a request to stop picking. The warehouse context does not have to change its entire internal model just to match the sales context's names; it needs to understand the event contract and translate it into its own language.
 
-### Bước 8: Duy trì và cập nhật từ điển
+### Step 8: Maintain and Update the Dictionary
 
-Khi quy trình, chính sách hoặc hệ thống thay đổi, thuật ngữ cũng có thể thay đổi. Nhóm cần cập nhật định nghĩa, bí danh, ví dụ và ánh xạ liên context. Những tên cũ vẫn có thể cần thiết để đọc dữ liệu lịch sử hoặc hỗ trợ chuyển đổi hệ thống, nhưng phải được đánh dấu rõ trạng thái sử dụng.
+When workflows, policies, or systems change, terms may change too. The team needs to update definitions, aliases, examples, and cross-context mappings. Legacy names may still be needed to read historical data or support system transitions, but their usage status must be clearly marked.
 
-## 7. Ghi nhận thuật ngữ trong từ điển ngôn ngữ chung
+## 7. Recording Terms in the Ubiquitous Language Dictionary
 
-Một từ điển thuật ngữ hữu ích không chỉ có hai cột “từ” và “định nghĩa”. Nó cần cung cấp đủ ngữ cảnh để người đọc biết cách sử dụng từ và phân biệt nó với các khái niệm liên quan.
+A useful glossary does not just have two columns for "word" and "definition". It needs to provide enough context so readers know how to use the word and distinguish it from related concepts.
 
-Một mục từ có thể gồm các thông tin sau:
+An entry can include the following fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| Thuật ngữ chuẩn | Tên được thống nhất sử dụng trong bounded context |
-| Định nghĩa | Ý nghĩa nghiệp vụ ngắn gọn, đủ để phân biệt với khái niệm khác |
-| Bounded context | Phạm vi mà định nghĩa này có hiệu lực |
-| Ví dụ | Một hoặc nhiều tình huống sử dụng thuật ngữ đúng |
-| Phản ví dụ | Trường hợp dễ nhầm nhưng không thuộc khái niệm này |
-| Bí danh | Các tên khác cùng chỉ đến khái niệm, nếu có |
-| Thuật ngữ dễ nhầm | Các khái niệm liên quan nhưng cần phân biệt |
-| Quy tắc liên quan | Điều kiện, trạng thái hoặc hành vi quan trọng |
-| Chủ thể xác nhận | Người hoặc vai trò chịu trách nhiệm xác nhận ý nghĩa |
-| Trạng thái thuật ngữ | Đang dùng, cũ, chỉ dùng khi tích hợp hoặc đang chờ xác minh |
+| Canonical term | Agreed name used within the bounded context |
+| Definition | Concise business meaning, sufficient to distinguish from other concepts |
+| Bounded context | Scope where this definition applies |
+| Examples | One or more scenarios where the term is used properly |
+| Counter-examples | Cases easily confused that do not belong to this concept |
+| Aliases | Other names referring to the same concept, if any |
+| Easily confused terms | Related concepts that must be distinguished |
+| Related rules | Key conditions, states, or behaviors |
+| Confirmed by | Person or role responsible for confirming meaning |
+| Term status | Active, legacy, integration-only, or pending verification |
 
-Ví dụ về một mục từ:
+Example entry:
 
-| Trường | Giá trị minh họa |
+| Field | Illustrative Value |
 | --- | --- |
-| Thuật ngữ chuẩn | Đơn hàng |
-| Định nghĩa | Cam kết mua hàng được ghi nhận trong quy trình bán hàng |
-| Bounded context | Bán hàng |
-| Ví dụ | Khách gửi yêu cầu mua và hệ thống ghi nhận đơn hàng |
-| Phản ví dụ | Yêu cầu lấy hàng trong kho sau khi đơn bán hàng được xác nhận |
-| Bí danh | Phiếu đặt hàng (tên gọi cũ trong một số biểu mẫu) |
-| Thuật ngữ dễ nhầm | Yêu cầu mua hàng, phiếu lấy hàng, phiếu giao hàng |
-| Quy tắc liên quan | Chỉ được hủy khi thỏa chính sách theo trạng thái đơn |
-| Chủ thể xác nhận | Chuyên gia nghiệp vụ bán hàng |
-| Trạng thái thuật ngữ | Đang dùng |
+| Canonical term | Order |
+| Definition | Purchase commitment recorded in the sales workflow |
+| Bounded context | Sales |
+| Examples | Customer submits a purchase request and the system records an order |
+| Counter-examples | Warehouse picking request after a sales order is confirmed |
+| Aliases | Purchase slip (legacy name in some forms) |
+| Easily confused terms | Purchase requisition, picking slip, delivery note |
+| Related rules | Can only be cancelled when satisfying policy based on order state |
+| Confirmed by | Sales domain expert |
+| Term status | Active |
 
-Định nghĩa minh họa này không áp dụng cho mọi doanh nghiệp. Mỗi nhóm cần xây dựng từ điển dựa trên miền nghiệp vụ và bounded context của mình.
+This illustrative definition does not apply to every business. Each team needs to build its dictionary based on its own domain and bounded contexts.
 
-## 8. Thể hiện sự phân biệt trong thiết kế và mã nguồn
+## 8. Expressing Distinctions in Design and Source Code
 
-Ngôn ngữ chung cần được phản ánh trong mã nguồn để cuộc trao đổi và phần mềm cùng diễn đạt một mô hình. Việc đặt tên không thay thế thiết kế tốt, nhưng tên rõ ràng giúp người đọc hiểu ý định và phát hiện nơi mô hình còn mơ hồ.
+Ubiquitous Language should be reflected in source code so that conversation and software express the same model. Naming does not replace good design, but clear names help readers understand intent and expose where the model is still ambiguous.
 
-### 8.1. Dùng tên cụ thể khi một từ có nhiều nghĩa
+### 8.1. Use Specific Names When a Word Has Multiple Meanings
 
-Giả sử hệ thống có cả tài khoản đăng nhập và tài khoản công nợ. Tên `Account` đứng riêng không cho biết nó thuộc nghiệp vụ nào.
+Suppose the system has both login accounts and receivable accounts. The name `Account` standing alone does not tell which domain it belongs to.
 
 ```java
 public class UserLoginAccount {
-    // Thông tin xác thực và trạng thái truy cập của người dùng.
+    // Authentication details and user access status.
 }
 
 public class CustomerReceivableAccount {
-    // Hạn mức, số dư và nghĩa vụ công nợ của khách hàng.
+    // Credit limit, balance, and customer receivable obligations.
 }
 ```
 
-Tên cụ thể giúp người đọc nhận ra hai khái niệm có trách nhiệm khác nhau. Trong một codebase, nhóm có thể dùng package hoặc bounded context để làm rõ phạm vi và tránh lặp tên quá dài ở mọi nơi.
+Specific names help readers recognize that two concepts carry different responsibilities. Within a codebase, the team can use packages or bounded contexts to clarify scope and avoid repeating overly long names everywhere.
 
-### 8.2. Đặt tên hành vi theo kết quả nghiệp vụ
+### 8.2. Name Behaviors After Business Outcomes
 
-Tên phương thức nên diễn đạt hành động và ý nghĩa mà người dùng nghiệp vụ nhận biết được. Nếu hủy đơn và trả hàng là hai quy trình riêng, không nên gộp cả hai vào một phương thức mơ hồ như `closeOrder()`.
+Method names should express actions and meanings recognized by business users. If cancelling an order and returning items are two separate workflows, do not lump both into an ambiguous method like `closeOrder()`.
 
 ```java
 public class Order {
     public void cancel(CancellationReason reason) {
-        // Kiểm tra chính sách hủy theo trạng thái đơn hàng.
+        // Check cancellation policy according to order status.
     }
 }
 
 public class ReturnRequest {
     public void acceptReturnedItems() {
-        // Xác nhận hàng trả về theo quy trình tiếp nhận.
+        // Confirm returned goods according to the receiving workflow.
     }
 }
 ```
 
-Đoạn mã chỉ minh họa cách đặt tên. Quy tắc thực tế, quyền hạn và cách phối hợp giữa các aggregate cần được xác định cùng chuyên gia nghiệp vụ.
+The code snippet only illustrates naming. Actual rules, permissions, and coordination between aggregates must be determined together with domain experts.
 
-### 8.3. Giữ ngôn ngữ riêng của từng context
+### 8.3. Keep Each Context's Own Language
 
-Giả sử context bán hàng dùng khái niệm `Order`, còn context kho quản lý `PickingTask`. Một sự kiện từ bán hàng có thể được chuyển thành yêu cầu tạo hoặc dừng nhiệm vụ lấy hàng. Việc ánh xạ này cần được thực hiện rõ ràng tại ranh giới tích hợp.
+Suppose the sales context uses the concept `Order`, while the warehouse context manages `PickingTask`. An event from sales can be translated into a request to create or stop a picking task. This mapping needs to happen explicitly at the integration boundary.
 
 ```text
 Sales context                         Warehouse context
@@ -293,50 +293,50 @@ OrderCancelled  --------------------->  StopPickingRequest
 OrderConfirmed  --------------------->  CreatePickingTask
 ```
 
-Context kho có thể lưu tham chiếu đến mã đơn bán hàng để truy vết, nhưng mô hình kho vẫn mô tả công việc lấy hàng bằng khái niệm của kho. Cách làm này giữ cho mỗi context có ngôn ngữ phù hợp với trách nhiệm của nó.
+The warehouse context may store a reference to the sales order ID for traceability, yet the warehouse model still describes picking work using warehouse concepts. This approach keeps each context's language aligned with its responsibilities.
 
-Nếu context nhận phải chuyển đổi nhiều thuật ngữ hoặc cấu trúc từ context gửi, nhóm có thể đặt một lớp chống ăn mòn (Anti-Corruption Layer) ở ranh giới để bảo vệ mô hình nội bộ khỏi cách biểu diễn bên ngoài. Lớp này chuyển đổi ý nghĩa theo hợp đồng tích hợp; nó không phải nơi để che giấu một định nghĩa nghiệp vụ chưa được làm rõ.
+If the receiving context must translate many terms or structures from the sending context, the team can place an Anti-Corruption Layer at the boundary to protect the internal model from external representations. This layer translates meaning according to the integration contract; it is not a place to hide an unclarified business definition.
 
-## 9. Những sai lầm thường gặp
+## 9. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Gộp hai từ gần nghĩa thành đồng nghĩa ngay lập tức | Quy tắc khác nhau có thể bị hợp nhất | Kiểm tra khả năng thay thế, vòng đời và trách nhiệm |
-| Cho rằng mỗi khái niệm chỉ có một tên trong toàn tổ chức | Bỏ qua khác biệt hợp lệ giữa các bounded context | Xác định thuật ngữ theo context và lập ánh xạ khi tích hợp |
-| Dùng cùng một từ cho nhiều khái niệm trong một context | Người đọc không biết hành vi nào đang được nói đến | Chọn tên cụ thể hơn và định nghĩa rõ từng khái niệm |
-| Dựa vào tên để suy ra quan hệ kế thừa | Mô hình kỹ thuật không phản ánh quan hệ nghiệp vụ | Kiểm tra bất biến, trách nhiệm và hành vi chung trước khi tạo quan hệ |
-| Chỉ ghi định nghĩa mà không có ví dụ | Người đọc hiểu định nghĩa theo các cách khác nhau | Bổ sung ví dụ, phản ví dụ và tình huống biên |
-| Chọn thuật ngữ chỉ vì nó đã tồn tại trong database | Tên kỹ thuật cũ chi phối mô hình hiện tại | Đối chiếu với ngôn ngữ nghiệp vụ và ánh xạ tên cũ khi cần |
-| Không ghi nhận bí danh và thuật ngữ lịch sử | Khó tìm kiếm tài liệu, báo cáo hoặc dữ liệu cũ | Ghi rõ bí danh, nguồn gốc và trạng thái sử dụng |
-| Cập nhật tên trong mã nhưng không cập nhật trao đổi và tài liệu | Các bên tiếp tục dùng những cách gọi không thống nhất | Đồng bộ từ điển, tài liệu, mã và kiểm thử |
+| Immediately merging two similar-sounding words as synonyms | Different rules may get combined | Check substitutability, lifecycle, and responsibilities |
+| Assuming each concept has only one name enterprise-wide | Ignores valid differences between bounded contexts | Define terms per context and establish mappings when integrating |
+| Using the same word for multiple concepts in one context | Readers do not know which behavior is being discussed | Choose more specific names and clearly define each concept |
+| Inferring inheritance relationships from names | Technical model fails to reflect business relationships | Check shared invariants, responsibilities, and behaviors before creating hierarchies |
+| Recording definitions without examples | Readers interpret the definition in different ways | Add examples, counter-examples, and edge cases |
+| Choosing a term just because it already exists in the database | Legacy technical names dictate the current model | Cross-check against business language and map old names when needed |
+| Failing to record aliases and historical terms | Hard to search documents, reports, or legacy data | Clearly document aliases, origins, and usage status |
+| Updating names in code without updating communication and docs | Parties continue using inconsistent terminology | Synchronize dictionary, documentation, code, and tests |
 
-Một dấu hiệu cho thấy thuật ngữ chưa được làm rõ là các cuộc họp phải liên tục hỏi “ý bạn là loại nào?” hoặc mỗi người dùng một tên khác nhau cho cùng một thao tác. Nhóm nên xem đây là cơ hội cải thiện mô hình, thay vì chỉ yêu cầu mọi người ghi nhớ cách gọi mới.
+One sign that terminology is not yet clear is when meetings constantly require asking "which kind do you mean?" or everyone uses a different name for the same operation. The team should view this as an opportunity to improve the model, rather than just asking people to memorize a new phrasing.
 
-## 10. Nguyên tắc thực hành
+## 10. Practical Principles
 
-Khi làm việc với từ đồng nghĩa, từ đa nghĩa và các khái niệm có tên gần giống nhau, nhóm nên duy trì các nguyên tắc sau:
+When working with synonyms, polysemes, and similarly named concepts, the team should maintain the following principles:
 
-- **Luôn hỏi về tình huống sử dụng.** Từ ngữ chỉ có ý nghĩa rõ khi gắn với người nói, hành động, đối tượng và quy trình.
-- **Phân biệt tên gọi với khái niệm.** Hai tên khác nhau có thể chỉ cùng một khái niệm; hai tên gần giống có thể chỉ hai khái niệm khác nhau.
-- **Kiểm tra bằng quy tắc và vòng đời.** Danh tính, quyền hạn, trạng thái và kết quả nghiệp vụ cung cấp bằng chứng tốt hơn sự giống nhau của từ ngữ.
-- **Chuẩn hóa trong phạm vi bounded context.** Một thuật ngữ cần có nghĩa nhất quán trong context của nó; context khác có thể có mô hình và cách gọi riêng.
-- **Giữ lại bí danh có ích.** Tên cũ và cách gọi khác có thể cần cho trao đổi, tìm kiếm hoặc tích hợp, nhưng phải được đánh dấu rõ.
-- **Dùng ví dụ và phản ví dụ.** Chúng giúp chuyên gia và nhóm phát triển xác nhận rằng mọi người đang hiểu cùng một khái niệm.
-- **Để chuyên gia nghiệp vụ xác nhận ý nghĩa.** Nhóm phát triển có thể phát hiện sự mơ hồ và đề xuất cách diễn đạt, nhưng ý nghĩa nghiệp vụ cần được xác nhận bởi người phù hợp.
-- **Đưa quyết định vào mã nguồn.** Tên lớp, phương thức, sự kiện và kiểm thử cần phản ánh thuật ngữ đã thống nhất.
-- **Cập nhật khi mô hình thay đổi.** Từ điển ngôn ngữ chung là tài liệu sống, cần được điều chỉnh cùng nghiệp vụ và phần mềm.
+- **Always ask about the usage scenario.** Words only have clear meaning when tied to a speaker, action, object, and workflow.
+- **Distinguish names from concepts.** Two different names may refer to one concept; two similar names may refer to two different concepts.
+- **Verify through rules and lifecycles.** Identity, permissions, states, and business outcomes provide better evidence than word similarity.
+- **Standardize within a bounded context.** A term needs consistent meaning in its context; another context may have its own model and phrasing.
+- **Retain useful aliases.** Old names and alternative phrasings may be needed for communication, search, or integration, but must be clearly marked.
+- **Use examples and counter-examples.** They help experts and developers verify that everyone understands the same concept.
+- **Let domain experts confirm meaning.** The development team can spot ambiguity and propose phrasing, but business meaning must be confirmed by the appropriate people.
+- **Put decisions into source code.** Class, method, event, and test names should reflect agreed terms.
+- **Update when the model changes.** The ubiquitous language dictionary is a living document that needs updating alongside the business and software.
 
-Phân biệt đúng từ đồng nghĩa, từ đa nghĩa và các khái niệm có tên gần giống giúp nhóm xây dựng mô hình chính xác hơn. Một từ có thể có nhiều bí danh, một tên có thể được dùng với những nghĩa khác nhau giữa các context, và những tên gần giống có thể đại diện cho các vòng đời riêng. Khi nhóm kiểm tra ý nghĩa bằng tình huống, quy tắc và ranh giới context, ngôn ngữ chung trở thành công cụ làm rõ mô hình và hỗ trợ phần mềm phản ánh đúng nghiệp vụ.
+Properly distinguishing synonyms, polysemes, and similarly named concepts helps the team build a more accurate model. One word may have several aliases, one name may be used with different meanings across contexts, and similar names may represent separate lifecycles. When the team checks meaning via scenarios, rules, and context boundaries, ubiquitous language becomes a tool to clarify the model and help software faithfully reflect the business.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Vì sao hai từ thường được dùng trong cùng một cuộc trò chuyện chưa chắc là từ đồng nghĩa trong mô hình nghiệp vụ?
-2. Hãy nêu các câu hỏi dùng để xác minh hai tên có cùng chỉ đến một khái niệm trong một bounded context hay không.
-3. Vì sao “hủy đơn hàng” và “trả hàng” thường cần được mô hình hóa như những hành vi riêng?
-4. Từ “tài khoản” có thể mang những ý nghĩa nào trong một hệ thống doanh nghiệp? Cách đặt tên nào giúp giảm mơ hồ?
-5. Vì sao cùng một thuật ngữ có thể có định nghĩa khác nhau một cách hợp lệ giữa hai bounded context?
-6. Khi hai khái niệm có tên gần giống nhau, nhóm cần so sánh những đặc điểm nào trước khi quyết định gộp hoặc tách chúng?
-7. Vì sao tên `PurchaseOrder` và `SalesOrder` giống nhau về từ gốc không đủ để kết luận chúng nên kế thừa cùng một lớp?
-8. Một mục từ trong từ điển ngôn ngữ chung nên có những thông tin nào ngoài tên và định nghĩa?
-9. Anti-Corruption Layer hỗ trợ chuyển đổi ngôn ngữ giữa các context như thế nào?
-10. Hãy chọn một thuật ngữ đang được nhiều bộ phận sử dụng, liệt kê các nghĩa hoặc cách gọi của nó và đề xuất cách chuẩn hóa trong từng bounded context.
+1. Why are two words frequently used in the same conversation not necessarily synonyms in the business model?
+2. State the questions used to verify whether two names refer to the same concept within a bounded context.
+3. Why do "cancel order" and "return order" usually need to be modeled as separate behaviors?
+4. What meanings can the word "account" carry in an enterprise system? What naming approach helps reduce ambiguity?
+5. Why can the same term legitimately have different definitions between two bounded contexts?
+6. When two concepts have similar names, what characteristics should the team compare before deciding to merge or separate them?
+7. Why is the shared root word in `PurchaseOrder` and `SalesOrder` insufficient to conclude they should inherit from the same class?
+8. What information should an entry in the ubiquitous language dictionary contain besides the name and definition?
+9. How does an Anti-Corruption Layer support language translation between contexts?
+10. Pick a term currently used across multiple departments, list its meanings or phrasings, and propose how to standardize it in each bounded context.

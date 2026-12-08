@@ -1,10 +1,10 @@
-# Thứ tự ưu tiên khi nhiều BOM quản lý cùng một thư viện trong Maven
+# Precedence order when multiple BOMs manage the same library in Maven
 
-## 1. Vì sao import nhiều BOM có thể làm version thay đổi?
+## 1. Why can importing multiple BOMs change a version?
 
-Maven cho phép một project import nhiều **BOM (Bill of Materials)** để dùng chung bộ phiên bản thư viện của các nền tảng khác nhau: BOM của framework, BOM cho hạ tầng cloud, BOM nội bộ công ty hoặc BOM của các thư viện dùng chung. Khi hai BOM **cùng quản lý một artifact** nhưng đề xuất **hai version khác nhau**, Maven phải xác định version management nào có hiệu lực.
+Maven allows a project to import multiple **BOMs (Bill of Materials)** to share library version sets from different platforms: framework BOMs, cloud infrastructure BOMs, internal company BOMs, or shared library BOMs. When two BOMs **both manage the same artifact** yet propose **two different versions**, Maven must determine which managed version takes effect.
 
-Ví dụ:
+Example:
 
 ```text
 consumer/pom.xml
@@ -13,27 +13,27 @@ consumer/pom.xml
     2. import bom-beta   -> commons-lang3:3.14.0
 ```
 
-Nếu consumer **không trực tiếp khai báo quản lý** `commons-lang3` và không có tác động từ parent/management khác, **BOM được import trước thắng**: kết quả là `commons-lang3:3.12.0`. Đổi import order để BOM beta đứng trước có thể làm version thành `3.14.0`.
+If `consumer` **does not directly declare management** for `commons-lang3` and there is no interference from a parent or other management, **the earlier-imported BOM wins**: the result is `commons-lang3:3.12.0`. Reversing the import order so BOM beta comes first can change the version to `3.14.0`.
 
-Đây là **thứ tự ưu tiên của việc hợp nhất dependencyManagement khi import BOM**, không phải “Maven luôn chọn version lớn nhất”, không phải “BOM khai báo cuối ghi đè BOM trước”, cũng không phải quy tắc nearest-definition của transitive dependency graph.
+This is **the precedence order when merging `dependencyManagement` during BOM imports**, not "Maven always picks the highest version," not "the last-declared BOM overrides earlier BOMs," and not the nearest-definition rule of the transitive dependency graph.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-1. Hiểu BOM, `<dependencyManagement>` và `<scope>import</scope>`.
-2. Dự đoán kết quả nếu hai hoặc nhiều BOM có **managed entry trùng nhau**.
-3. Phân biệt entry **đến từ BOM** và **khai báo management trực tiếp** trong consumer.
-4. Hiểu vai trò của parent POM, import BOM lồng nhau, direct dependencies và dependency mediation.
-5. Biết dùng `help:effective-pom` và `dependency:tree` để kiểm chứng bằng dữ liệu thực.
-6. Thực hành với **hai BOM độc lập + ứng dụng Java 17** và các kịch bản đảo thứ tự, override version.
-7. Tránh vòng parent/BOM và những thay đổi BOM làm hỏng compatibility ở runtime.
+1. Understand BOMs, `<dependencyManagement>`, and `<scope>import</scope>`.
+2. Predict the outcome when two or more BOMs have **overlapping managed entries**.
+3. Distinguish an entry **coming from a BOM** from **direct management declared** in the consumer.
+4. Understand the roles of parent POMs, nested BOM imports, direct dependencies, and dependency mediation.
+5. Know how to use `help:effective-pom` and `dependency:tree` to verify with real data.
+6. Practice with **two standalone BOMs + a Java 17 application** along with order-swapping and version-override scenarios.
+7. Avoid parent/BOM cycles and BOM changes that break runtime compatibility.
 
-Ví dụ dùng Maven POM model 4.0.0 tương thích Maven 3.9.x, Java 17+. Maven 4 có thêm BOM packaging riêng trong model mới; không trộn cú pháp Maven 4 vào POM của ví dụ Maven 3.
+Examples use Maven POM model 4.0.0 compatible with Maven 3.9.x and Java 17+. Maven 4 introduces dedicated BOM packaging in its new model; do not mix Maven 4 syntax into POMs for Maven 3 examples.
 
-## 2. BOM khác gì với dependency thông thường?
+## 2. How does a BOM differ from an ordinary dependency?
 
-### 2.1. BOM quản lý phiên bản, không tự thêm thư viện vào classpath
+### 2.1. A BOM manages versions; it does not add libraries to the classpath
 
-BOM thông dụng trong Maven 3 là một POM có `<packaging>pom</packaging>` và danh sách `dependencyManagement`. Nó có thể quản lý version, scope và một số thuộc tính khác của dependency khi consumer sử dụng dependency đó.
+A common BOM in Maven 3 is a POM with `<packaging>pom</packaging>` and a `<dependencyManagement>` list. It can manage versions, scopes, and certain other attributes of dependencies when the consumer uses them.
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -57,9 +57,9 @@ BOM thông dụng trong Maven 3 là một POM có `<packaging>pom</packaging>` v
 </project>
 ```
 
-Đây là một POM BOM **độc lập**. Nó không yêu cầu tải `commons-lang3` như dependency runtime của chính BOM và **không tự kéo JAR** này vào consumer chỉ nhờ việc được import.
+This is a **standalone** BOM POM. It does not require downloading `commons-lang3` as a runtime dependency of the BOM itself, and **does not automatically pull this JAR** into the consumer merely by being imported.
 
-### 2.2. Cú pháp import BOM ở consumer
+### 2.2. BOM import syntax in the consumer
 
 ```xml
 <dependencyManagement>
@@ -75,9 +75,9 @@ BOM thông dụng trong Maven 3 là một POM có `<packaging>pom</packaging>` v
 </dependencyManagement>
 ```
 
-Đây là **đoạn XML** phải nằm trong `<project>` của consumer, không phải file POM độc lập. Maven đọc BOM rồi nhập các **managed dependencies** của nó vào mô hình quản lý của consumer. `<scope>import</scope>` chỉ hợp lệ cho dependency loại POM **bên trong `dependencyManagement`**, không phải scope tùy ý cho một JAR.
+This is an **XML snippet** that must reside inside the consumer's `<project>`, not a standalone POM file. Maven reads the BOM and imports its **managed dependencies** into the consumer's management model. `<scope>import</scope>` is only valid for POM-typed dependencies **inside `dependencyManagement`**, not as an arbitrary scope for a JAR.
 
-Consumer vẫn cần **dependency thực sự** nếu code sử dụng thư viện:
+The consumer still needs a **real dependency** if code uses the library:
 
 ```xml
 <dependencies>
@@ -88,25 +88,25 @@ Consumer vẫn cần **dependency thực sự** nếu code sử dụng thư vi�
 </dependencies>
 ```
 
-Version có thể bỏ trống vì đã có management. Nếu không có BOM, parent hoặc entry management nào quản lý artifact ấy, một dependency thiếu version thường bị Maven báo lỗi mô hình. **BOM không tự thêm dependency** vào `<dependencies>`; nó chỉ cung cấp thông tin quản lý khi dependency được yêu cầu.
+The version can be left blank because management is present. If no BOM, parent, or management entry manages that artifact, a dependency missing a version will normally trigger a Maven model error. **A BOM does not add dependencies** to `<dependencies>`; it only supplies management metadata when a dependency is requested.
 
-### 2.3. Khóa trùng nhau phải được hiểu chính xác
+### 2.3. Matching keys must be understood accurately
 
-Maven xác định một managed dependency bằng khóa có dạng:
+Maven identifies a managed dependency using a key of the form:
 
 ```text
 groupId : artifactId : type : classifier
 ```
 
-Đối với JAR mặc định, `type` thường là `jar`, không có classifier, nên trong phần lớn ví dụ có thể nói ngắn là `groupId:artifactId`.
+For default JARs, `type` is normally `jar` with no classifier, so most examples refer to it shortly as `groupId:artifactId`.
 
-Hai BOM cùng quản lý `org.apache.commons:commons-lang3` với cùng type/classifier sẽ tranh chấp cùng managed entry. Ngược lại, một BOM quản lý artifact có classifier riêng thì không nên suy luận ngay rằng nó ghi đè JAR mặc định. Điều này đặc biệt quan trọng với `test-jar` và các artifact có type/classifier khác nhau.
+Two BOMs both managing `org.apache.commons:commons-lang3` with the same type/classifier contend for the same managed entry. Conversely, if a BOM manages an artifact with a specific classifier, do not immediately assume it overrides the default JAR. This is especially important for `test-jar` and artifacts with different types/classifiers.
 
-**Version không phải thành phần của khóa nhận diện managed entry.** Chính vì khóa không phân biệt version mà hai entry có version 3.12.0 và 3.14.0 có thể tranh chấp.
+**Version is not part of the key identifying a managed entry.** Precisely because the key does not distinguish versions, two entries with versions 3.12.0 and 3.14.0 can collide.
 
-## 3. Quy tắc quan trọng nhất: BOM import trước được ưu tiên
+## 3. Most important rule: earlier-imported BOM takes precedence
 
-Giả sử hai BOM đều quản lý X:
+Suppose two BOMs both manage X:
 
 ```text
 BOM A: X = 1.0
@@ -116,9 +116,9 @@ consumer imports:
   A, B
 ```
 
-Consumer không có managed entry trực tiếp cho X. Theo Apache Maven *Introduction to the Dependency Mechanism*, **entry của BOM A được chọn**. Điều này cũng được nêu trong ví dụ chính thức: project Z import X rồi Y; cả X/Y đều quản lý artifact a; phiên bản của artifact a từ X được dùng vì X khai báo trước và Z không tự khai báo quản lý a.
+The consumer has no direct managed entry for X. According to the Apache Maven *Introduction to the Dependency Mechanism*, **BOM A's entry is selected**. This is also stated in the official example: project Z imports X then Y; both X and Y manage artifact a; artifact a's version from X is used because X was declared first and Z did not directly declare management for a.
 
-Ví dụ XML:
+XML example:
 
 ```xml
 <dependencyManagement>
@@ -141,11 +141,11 @@ Ví dụ XML:
 </dependencyManagement>
 ```
 
-Kết quả mong đợi cho X: **version 1.0**. Nếu chỉ đảo hai khối import để BOM B xuất hiện trước BOM A, kết quả mong đợi: **version 2.0**.
+Expected result for X: **version 1.0**. If you simply swap the two import blocks so BOM B appears before BOM A, the expected result is: **version 2.0**.
 
-### 3.1. Vì sao không phải “last BOM wins”?
+### 3.1. Why is it not "last BOM wins"?
 
-Không nên lấy mô hình “cấu hình ở dưới ghi đè cấu hình ở trên” của một số hệ thống khác áp dụng máy móc cho Maven BOM imports. Trong trường hợp **các BOM import cùng cấp**, managed entry trùng khóa được **ưu tiên theo import đứng trước**, miễn không có managed entry riêng của consumer hoặc quan hệ inheritance làm thay đổi model đang xét.
+Do not mechanically apply the "later configuration overrides earlier configuration" mental model from some other systems to Maven BOM imports. For **BOM imports at the same level**, colliding managed entries **favor the earlier import**, provided no direct managed entry in the consumer or inheritance relationship alters the model under evaluation.
 
 ```text
 consumer:
@@ -153,23 +153,23 @@ consumer:
   import B
 
 X:
-  A = 1.0     <-- được chọn
-  B = 2.0     <-- không thay version của X
+  A = 1.0     <-- selected
+  B = 2.0     <-- does not change version of X
 
 consumer:
   import B
   import A
 
 X:
-  B = 2.0     <-- được chọn
+  B = 2.0     <-- selected
   A = 1.0
 ```
 
-Đây là quyết định tại **giai đoạn xây dựng effective dependencyManagement**, không phải vì thư viện 1.0 nằm trong cache trước, hoặc BOM A được Maven tải nhanh hơn.
+This decision happens during the **stage of building effective `dependencyManagement`**, not because library 1.0 was cached earlier or BOM A downloaded faster.
 
-### 3.2. BOM đứng sau vẫn đóng góp những artifact riêng
+### 3.2. Later BOMs still contribute their non-overlapping artifacts
 
-Giả sử:
+Suppose:
 
 ```text
 BOM A             BOM B
@@ -177,21 +177,21 @@ BOM A             BOM B
   Y -> 5.0          Z -> 7.0
 ```
 
-Consumer import A trước B. Effective management có thể có:
+The consumer imports A before B. Effective management may contain:
 
 ```text
-X -> 1.0 (trùng khóa: A thắng)
-Y -> 5.0 (chỉ A có)
-Z -> 7.0 (chỉ B có)
+X -> 1.0 (key collision: A wins)
+Y -> 5.0 (only in A)
+Z -> 7.0 (only in B)
 ```
 
-**BOM B không bị loại bỏ toàn bộ** chỉ vì nó không thắng ở X. Entries không trùng từ BOM B vẫn có hiệu lực. Nếu consumer không thực sự phụ thuộc Z, thì dù version Z được quản lý, JAR Z không tự xuất hiện trên classpath.
+**BOM B is not discarded completely** just because it did not win on X. Non-overlapping entries from BOM B still take effect. If the consumer does not actually depend on Z, even though Z's version is managed, JAR Z does not automatically appear on the classpath.
 
-Đây là hai câu hỏi riêng: **“BOM quản lý version nào?”** và **“project đang dùng artifact nào?”**
+These are two distinct questions: **"which version does the BOM manage?"** and **"which artifacts does the project actually use?"**
 
-### 3.3. Import lồng nhau làm đường nguồn khó nhìn
+### 3.3. Nested imports make origin paths harder to spot
 
-BOM A có thể import BOM C; consumer import A trước B:
+BOM A may import BOM C; consumer imports A before B:
 
 ```text
 consumer
@@ -202,13 +202,13 @@ consumer
     └── managed X:2.0
 ```
 
-Quá trình import là **đệ quy**. Các managed entries từ C có thể được đưa vào A rồi được consumer nhìn thấy như một phần của tập management đến từ A. Vì vậy X:1.0 có thể thắng dù bạn không tìm thấy một khai báo X trực tiếp trong phần POM hiển thị đầu tiên của A.
+The import process is **recursive**. Managed entries from C can be brought into A and then seen by the consumer as part of the management set coming from A. Thus X:1.0 can win even if you do not see a direct X declaration in the top-level visible section of A's POM.
 
-Khi gặp BOM chain lồng nhau, dùng `help:effective-pom` và kiểm tra POM của từng BOM, không chỉ nhìn hai khai báo import ngoài cùng.
+When encountering nested BOM chains, use `help:effective-pom` and inspect each BOM's POM rather than looking only at the two outermost import declarations.
 
-## 4. Consumer quản lý version riêng: khác hẳn ưu tiên giữa các BOM
+## 4. Consumer managing its own version: distinct from precedence between BOMs
 
-Consumer có thể ghi **managed dependency trực tiếp** trong chính `dependencyManagement`, cùng cấp với các import nhưng không nằm bên trong BOM:
+A consumer can write a **direct managed dependency** inside its own `dependencyManagement`, at the same level as the imports rather than inside a BOM:
 
 ```xml
 <dependencyManagement>
@@ -237,15 +237,15 @@ Consumer có thể ghi **managed dependency trực tiếp** trong chính `depend
 </dependencyManagement>
 ```
 
-Trong cấu hình này, **consumer đã tuyên bố quản lý `commons-lang3:3.13.0`**. Entry khai báo trực tiếp ở consumer được ưu tiên hơn những entry cùng khóa **chỉ đến từ import BOM**, nên version quản lý của thư viện đó không còn do thứ tự A/B quyết định.
+In this configuration, **the consumer has declared management for `commons-lang3:3.13.0`**. An entry declared directly in the consumer takes precedence over entries with the same key **coming solely from BOM imports**, so that library's managed version is no longer decided by the order of A and B.
 
-Đây là cách override một version có chủ đích khi bạn cần khắc phục lỗi hoặc cập nhật lỗ hổng nhưng chưa thể đổi toàn bộ BOM. Tuy nhiên, override có thể làm bộ thư viện lệch khỏi tập version đã được nhà cung cấp BOM thử nghiệm; cần test lại toàn bộ chức năng liên quan.
+This is a way to intentionally override a version when you need a bugfix or security patch before upgrading the entire BOM. However, overriding can cause a library suite to diverge from the version set tested by the BOM publisher; re-test all relevant functionality.
 
-**Nên ghi rõ vì sao override tồn tại** trong comment POM hoặc tài liệu version policy: issue, version được chấp thuận, phạm vi ứng dụng và điều kiện gỡ bỏ. Đừng ghi nhiều override tùy tiện làm mất ý nghĩa quản lý tập trung của BOM.
+**Document clearly why an override exists** in a POM comment or version policy doc: issue reference, approved version, scope of application, and removal condition. Do not add arbitrary overrides that defeat centralized BOM management.
 
-### 4.1. Direct dependency có version explicit là một trường hợp khác
+### 4.1. Direct dependency with an explicit version is a separate case
 
-Nếu consumer khai báo:
+If the consumer declares:
 
 ```xml
 <dependencies>
@@ -257,26 +257,26 @@ Nếu consumer khai báo:
 </dependencies>
 ```
 
-thì version `3.14.0` là lựa chọn được ghi **trực tiếp trên dependency**. Không nên phát biểu rằng BOM import trước sẽ tự động override mọi version explicit trong `<dependencies>`.
+then version `3.14.0` is the choice written **directly on the dependency**. Do not claim that an earlier-imported BOM will automatically overwrite every explicit version in `<dependencies>`.
 
-Cách quản lý nhất quán thường là:
-- một nơi quyết định version trong `dependencyManagement` của consumer/parent/BOM;
-- `<dependencies>` khai báo các artifact **thực sự sử dụng**, bỏ version nếu đã có management.
+Consistent management normally means:
+- one place decides versions in `dependencyManagement` of the consumer/parent/BOM;
+- `<dependencies>` declares the artifacts **actually used**, omitting versions when managed.
 
-Nếu thật sự cần override riêng một dependency trực tiếp, hãy làm rõ lý do và xem `dependency:tree`; đừng vô tình để hai nguồn version mâu thuẫn không được giải thích.
+If you genuinely need to override one direct dependency, make the reason clear and check `dependency:tree`; do not accidentally leave two unexplained conflicting version sources.
 
-### 4.2. Dependency mediation không phải import order
+### 4.2. Dependency mediation is not import order
 
-Khi **không có dependencyManagement thích hợp**, Maven cần giải quyết xung đột version trong graph:
+When **no applicable `dependencyManagement` exists**, Maven must resolve version conflicts in the graph:
 
 ```text
 app -> service-a -> X:1.0
 app -> service-b -> X:2.0
 ```
 
-Maven 3 thường dùng **nearest definition wins**: đường ngắn nhất tính từ project gốc có ưu tiên; nếu hai đường cùng độ sâu, **first declaration wins** trong thứ tự dependency của consumer.
+Maven 3 normally uses **nearest definition wins**: the shortest path from the root project wins; if two paths have equal depth, **first declaration wins** in the consumer's dependency order.
 
-Còn với BOM:
+Whereas with BOMs:
 
 ```text
 app dependencyManagement:
@@ -284,18 +284,18 @@ app dependencyManagement:
     import bom-b (X:2.0)
 ```
 
-Ưu tiên đầu tiên là **merge management**: app quản lý X:1.0 vì BOM A import trước. Sau đó, nếu X thực sự xuất hiện trong graph bắc cầu, managed version có thể được áp dụng và **có ưu tiên so với dependency mediation thông thường cho transitive dependencies**.
+The first priority is **merging management**: `app` manages X:1.0 because BOM A is imported first. Later, if X actually appears in the transitive graph, the managed version can be applied and **takes precedence over ordinary dependency mediation for transitive dependencies**.
 
-**Hai loại thứ tự khác nhau:**
-- Thứ tự `<dependencyManagement>` **import BOM** ảnh hưởng managed entry nào được chọn.
-- Thứ tự các `<dependency>` trong `<dependencies>` thường có thể làm tie-break của dependency graph khi không có management điều chỉnh.
-- Thứ tự `<modules>` trong aggregator không phải quy tắc ưu tiên version BOM.
+**Two distinct kinds of ordering:**
+- The order of `<dependencyManagement>` **BOM imports** affects which managed entry is selected.
+- The order of `<dependency>` entries inside `<dependencies>` can serve as a tie-breaker in the dependency graph when no management adjusts it.
+- The order of `<modules>` in an aggregator is not a BOM version precedence rule.
 
-## 5. Parent POM, BOM và quy tắc quản lý nhiều tầng
+## 5. Parent POMs, BOMs, and multi-layer management rules
 
-### 5.1. Parent quản lý version
+### 5.1. Parent manages versions
 
-Parent POM có thể định nghĩa:
+A parent POM can define:
 
 ```xml
 <dependencyManagement>
@@ -309,13 +309,13 @@ Parent POM có thể định nghĩa:
 </dependencyManagement>
 ```
 
-Module con kế thừa các managed entries theo cơ chế inheritance. Nếu child **khai báo trực tiếp** một managed entry cùng khóa với version khác, entry trực tiếp của child **có ưu tiên** so với version của parent (đây là quy tắc được giải thích trong Maven Dependency Mechanism guide).
+Child modules inherit managed entries via inheritance. If a child **directly declares** a managed entry for the same key with a different version, the child's direct entry **takes precedence** over the parent's version (this rule is explained in the Maven Dependency Mechanism guide).
 
-Tuy nhiên, **đừng đồng nhất “child import BOM” với “child khai báo trực tiếp managed entry”** trong mọi tình huống. Khi parent đã quản lý artifact, việc child import thêm BOM có thể chịu ảnh hưởng của quá trình model merge. Để override chắc chắn một entry từ parent, hãy khai báo trực tiếp managed entry trong child rồi kiểm tra effective POM của child, thay vì chỉ đảo import order và suy luận.
+However, **do not equate "child imports a BOM" with "child directly declares a managed entry"** in every scenario. When the parent already manages an artifact, the child importing an additional BOM can be affected by the model merge process. To reliably override an entry from the parent, declare a direct managed entry in the child and inspect the child's effective POM, rather than merely swapping import order and guessing.
 
-### 5.2. BOM import qua nhiều lớp
+### 5.2. BOM imports across multiple layers
 
-Một BOM có thể import những BOM khác, một parent có thể quản lý phiên bản chung và consumer cũng có thể quản lý riêng. Vì vậy, một project thực tế có thể có:
+A BOM can import other BOMs, a parent can manage shared versions, and a consumer can also manage its own. Thus a real project can have:
 
 ```text
 organization-parent
@@ -325,41 +325,41 @@ organization-parent
               └── import testing-bom
 ```
 
-Kết quả không thể chỉ dựa vào một hàng `<version>` trong file app. Cần xét **effective model sau khi kế thừa parent**, mở các BOM lồng nhau và các profile active.
+The result cannot be judged solely from a single `<version>` line in the app file. You must inspect the **effective model after parent inheritance**, expand nested BOMs, and check active profiles.
 
-Giới hạn quan trọng: không được tạo **vòng import/parent**:
+Important constraint: do not create an **import/parent cycle**:
 
 ```text
 parent --imports--> child-bom
 child-bom --parent--> parent
 ```
 
-Để dựng parent, Maven phải nhập BOM; nhưng để dựng BOM lại cần parent. Cấu hình này có thể fail ngay tại model building. Đừng cố import BOM nằm trong submodule của chính importer khi BOM chưa có sẵn để phân giải: đây là rủi ro bootstrap được tài liệu Maven cảnh báo. Nên tạo/release BOM **độc lập** trước consumer.
+To build `parent`, Maven must import `child-bom`; yet to build `child-bom`, it needs `parent`. This configuration can fail right during model building. Do not attempt to import a BOM located in a submodule of the importer itself when that BOM is not yet available to resolve: this is a bootstrap risk warned against in Maven documentation. Create/release the BOM **independently** before the consumer.
 
-### 5.3. Plugin dependencies không bị BOM project quản lý toàn bộ
+### 5.3. Plugin dependencies are not broadly managed by the project BOM
 
-`dependencyManagement` trong POM consumer quản lý **project dependencies**, không tự điều khiển transitive dependencies của Maven plugins (Compiler, Surefire, Help Plugin...). Vì vậy thấy một plugin dùng commons-lang3 ở version khác **không chứng minh** BOM precedence của app bị sai.
+`dependencyManagement` in the consumer POM manages **project dependencies**, not automatically transitive dependencies of Maven plugins (Compiler, Surefire, Help Plugin, etc.). Therefore, seeing a plugin use a different version of `commons-lang3` **does not prove** app BOM precedence failed.
 
-Để điều tra, phân biệt rõ:
+To investigate, clearly separate:
 - project compile/runtime/test classpath;
-- dependencies của plugin được Maven dùng để thực thi build;
-- local repository cache có thể chứa nhiều version.
+- plugin dependencies used by Maven to execute the build;
+- the local repository cache, which may hold multiple versions.
 
-## 6. Ví dụ đầy đủ: hai BOM độc lập và ứng dụng Java 17
+## 6. Complete example: two standalone BOMs and a Java 17 application
 
-Chúng ta sẽ tạo hai BOM tự quản lý version cùng một consumer. Có **ba POM hoàn chỉnh** và **một class Java hoàn chỉnh**. Không cần database, Docker hay framework đặc biệt; Maven chỉ cần có quyền tải các plugin và thư viện công khai khi local cache chưa có.
+We will create two BOMs managing versions independently along with one consumer. There are **three complete POMs** and **one complete Java class**. No database, Docker, or special framework is needed; Maven only needs access to download public plugins and libraries if not already cached locally.
 
-Tập version được dùng để quan sát ưu tiên:
+Version set used to observe precedence:
 
-| Artifact | BOM thứ nhất | BOM thứ hai | Kết quả dự kiến nếu import thứ nhất trước |
+| Artifact | First BOM | Second BOM | Expected result if first imported before second |
 | --- | --- | --- | --- |
 | `org.apache.commons:commons-lang3` | 3.12.0 | 3.14.0 | **3.12.0** |
-| `commons-io:commons-io` | 2.16.1 | Không quản lý | **2.16.1** |
-| `com.google.code.gson:gson` | Không quản lý | 2.11.0 | **2.11.0** |
+| `commons-io:commons-io` | 2.16.1 | Not managed | **2.16.1** |
+| `com.google.code.gson:gson` | Not managed | 2.11.0 | **2.11.0** |
 
-Ứng dụng cố ý sử dụng cả ba thư viện để có thể xem phiên bản trong resolved dependency graph.
+The application deliberately uses all three libraries so their versions can be inspected in the resolved dependency graph.
 
-### 6.1. Cấu trúc
+### 6.1. Structure
 
 ```text
 bom-order-lab/
@@ -375,9 +375,9 @@ bom-order-lab/
                 └── com/example/bomorder/App.java
 ```
 
-Mở terminal ở `bom-order-lab`. Không tạo một aggregator root POM vừa import hai BOM chưa tồn tại vừa yêu cầu build chúng trong cùng model. Trong ví dụ này, hai BOM độc lập được `install` **trước consumer**, để mô phỏng cách một BOM đã phát hành vào repository được dự án khác sử dụng.
+Open a terminal in `bom-order-lab`. Do not create a root aggregator POM that simultaneously imports two non-existent BOMs and expects to build them in the same model. In this example, the two independent BOMs are `install`ed **before the consumer**, simulating how BOMs published to a repository are consumed by another project.
 
-### 6.2. Tệp `bom-first/pom.xml`
+### 6.2. File `bom-first/pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -407,9 +407,9 @@ Mở terminal ở `bom-order-lab`. Không tạo một aggregator root POM vừa 
 </project>
 ```
 
-`bom-first` quản lý Commons Lang và Commons IO. Nó không có parent trỏ về consumer, không import `bom-second` và không cần compile Java.
+`bom-first` manages Commons Lang and Commons IO. It has no parent pointing to the consumer, does not import `bom-second`, and requires no Java compilation.
 
-### 6.3. Tệp `bom-second/pom.xml`
+### 6.3. File `bom-second/pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -439,9 +439,9 @@ Mở terminal ở `bom-order-lab`. Không tạo một aggregator root POM vừa 
 </project>
 ```
 
-`bom-second` quản lý Commons Lang khác version với BOM đầu, đồng thời có entry Gson chỉ nó cung cấp. Vì vậy Gson là phép thử chứng minh BOM đứng sau vẫn có tác dụng.
+`bom-second` manages Commons Lang at a different version from the first BOM, while also providing a Gson entry that only it supplies. Thus Gson serves as a test proving the second BOM still takes effect.
 
-### 6.4. Tệp `consumer/pom.xml`
+### 6.4. File `consumer/pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -515,11 +515,11 @@ Mở terminal ở `bom-order-lab`. Không tạo một aggregator root POM vừa 
 </project>
 ```
 
-Đọc POM theo hai phần:
-- `dependencyManagement` **chỉ import BOM**; thứ tự là `bom-first`, rồi `bom-second`.
-- `dependencies` **khai báo ba JAR thực sự dùng**, bỏ version để nhận từ managed entries.
+Read the POM in two parts:
+- `dependencyManagement` **only imports BOMs**; the order is `bom-first`, then `bom-second`.
+- `dependencies` **declares the three JARs actually used**, omitting versions to take them from managed entries.
 
-### 6.5. Tệp `consumer/src/main/java/com/example/bomorder/App.java`
+### 6.5. File `consumer/src/main/java/com/example/bomorder/App.java`
 
 ```java
 package com.example.bomorder;
@@ -540,11 +540,11 @@ public final class App {
 }
 ```
 
-Class trên chạy được với Java 17. Nó sử dụng một API ổn định của Commons Lang, Commons IO và Gson để minh họa classpath. `StringUtils.upperCase("maven")` trả về `MAVEN`, `FilenameUtils.getExtension("notes.txt")` trả `txt`, và Gson xuất JSON string có dấu ngoặc kép.
+The class above runs on Java 17. It uses stable APIs from Commons Lang, Commons IO, and Gson to illustrate the classpath. `StringUtils.upperCase("maven")` returns `MAVEN`, `FilenameUtils.getExtension("notes.txt")` returns `txt`, and Gson outputs a JSON string with quotes.
 
-### 6.6. Cài hai BOM rồi build consumer
+### 6.6. Installing the two BOMs and building the consumer
 
-Từ thư mục `bom-order-lab`:
+From `bom-order-lab`:
 
 ```bash
 mvn -version
@@ -553,19 +553,19 @@ mvn -f bom-second/pom.xml install
 mvn -f consumer/pom.xml clean verify
 ```
 
-Hai lệnh đầu cài BOM dạng POM vào local repository. Đặc biệt, **thứ tự `install` hai BOM không quyết định version thắng**. Consumer đọc **thứ tự import trong chính POM của nó**, dù bạn đã cài BOM thứ hai trước hoặc sau trên máy.
+The first two commands install the POM-typed BOMs into the local repository. Notably, **the order in which you `install` the two BOMs does not determine which version wins**. The consumer reads **the import order inside its own POM**, regardless of whether you installed the second BOM earlier or later on your machine.
 
-Lệnh cuối biên dịch project Java 17, chạy các phase đến `verify`. Log Maven tùy JDK, cấu hình repository và cache; có thể cần kết nối internet để tải plugin và ba thư viện lần đầu.
+The last command compiles the Java 17 project and runs phases through `verify`. Maven logs vary by JDK, repository settings, and cache; internet access may be required to download plugins and the three libraries on first run.
 
-### 6.7. Quan sát effective dependencyManagement
+### 6.7. Inspecting effective dependencyManagement
 
-Chạy:
+Run:
 
 ```bash
 mvn -f consumer/pom.xml org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom
 ```
 
-Trong cấu hình hiệu lực, những managed versions quan trọng sẽ tương ứng:
+In the effective configuration, key managed versions will match:
 
 ```text
 org.apache.commons:commons-lang3  -> 3.12.0
@@ -573,23 +573,23 @@ commons-io:commons-io             -> 2.16.1
 com.google.code.gson:gson         -> 2.11.0
 ```
 
-Đây là **bản rút gọn diễn giải** các managed entries, không phải nguyên văn XML log. Effective POM có thể chứa nhiều plugin/default entries khác. Nếu cần xem nguồn của dòng XML trong effective POM, Maven Help Plugin hỗ trợ:
+This is a **condensed summary** of the managed entries, not verbatim XML output. The effective POM may contain many other plugin/default entries. To view the origin of XML lines in the effective POM, Maven Help Plugin supports:
 
 ```bash
 mvn -f consumer/pom.xml org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Dverbose=true
 ```
 
-`-Dverbose=true` có thể thêm các comment về nguồn khai báo. Khi POM có parent, profiles và BOM lồng nhau, chức năng này giúp xác định phần cấu hình đến từ file nào.
+`-Dverbose=true` can add comments about declaration sources. When a POM has a parent, profiles, and nested BOMs, this feature helps identify which file each configuration came from.
 
-### 6.8. Xem artifact version trên dependency graph
+### 6.8. Viewing artifact versions on the dependency graph
 
-Chạy:
+Run:
 
 ```bash
 mvn -f consumer/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ```
 
-Các dòng quan trọng **dự kiến** (đã bỏ cấu trúc nhánh/log phụ):
+**Expected** key lines (omitting branch characters/secondary logs):
 
 ```text
 org.apache.commons:commons-lang3:jar:3.12.0:compile
@@ -597,23 +597,23 @@ commons-io:commons-io:jar:2.16.1:compile
 com.google.code.gson:gson:jar:2.11.0:compile
 ```
 
-Maven có thể hiển thị thêm các transitive dependencies tùy POM/version; đừng coi bảng trên là toàn bộ output. **Điểm phải kiểm tra là version được chọn ở project consumer.**
+Maven may display additional transitive dependencies depending on POM/version; do not treat the lines above as the entire output. **What must be verified is the version selected in the consuming project.**
 
-Có thể lọc output:
+You can filter output:
 
 ```bash
 mvn -f consumer/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -Dincludes=org.apache.commons:commons-lang3
 ```
 
-Cờ `-Dincludes` của **dependency:tree** chỉ lọc những dòng được hiển thị; nó **không thay version**, không tạo exclusion trong POM và không làm BOM khác thắng.
+The `-Dincludes` flag of **`dependency:tree`** only filters displayed lines; it **does not change versions**, create an exclusion in the POM, or cause another BOM to win.
 
-### 6.9. Chạy Java với dependencies thực sự được giải quyết
+### 6.9. Running Java with the actually resolved dependencies
 
 ```bash
 mvn -f consumer/pom.xml org.codehaus.mojo:exec-maven-plugin:3.5.1:java -Dexec.mainClass=com.example.bomorder.App
 ```
 
-Chương trình Java in **chính xác ba dòng**:
+The Java program prints **exactly three lines**:
 
 ```text
 lang3=MAVEN
@@ -621,33 +621,33 @@ io=txt
 gson="ready"
 ```
 
-Lệnh Maven có thể in log plugin và trạng thái build trước/sau những dòng này. Đây là **stdout từ code Java**, không phải toàn bộ stdout của Maven process.
+The Maven command may print plugin and build-status logs before/after these lines. This is **stdout from the Java code**, not the entire stdout of the Maven process.
 
-**Quan trọng:** ba dòng trên không xác minh `commons-lang3` có version 3.12.0 hay 3.14.0, vì cả hai version đều có `StringUtils.upperCase`. Phải xem `effective-pom` và `dependency:tree` để chứng minh version được quản lý và đã được chọn.
+**Important:** these three lines do not verify whether `commons-lang3` is version 3.12.0 or 3.14.0, because both versions have `StringUtils.upperCase`. You must inspect `effective-pom` and `dependency:tree` to prove which version was managed and selected.
 
-## 7. Ba thí nghiệm thay đổi ưu tiên
+## 7. Three experiments changing precedence
 
-### Thí nghiệm A — đảo thứ tự hai BOM
+### Experiment A — swapping the order of the two BOMs
 
-Giữ `<dependencies>` của consumer y nguyên. **Chỉ hoán đổi hai khối import** bên trong `dependencyManagement` để `bom-second` đứng trước `bom-first`.
+Keep the consumer's `<dependencies>` unchanged. **Swap only the two import blocks** inside `dependencyManagement` so `bom-second` appears before `bom-first`.
 
-Trước:
+Before:
 
 ```text
 import bom-first:  commons-lang3=3.12.0
 import bom-second: commons-lang3=3.14.0
-=> version được quản lý 3.12.0
+=> managed version 3.12.0
 ```
 
-Sau:
+After:
 
 ```text
 import bom-second: commons-lang3=3.14.0
 import bom-first:  commons-lang3=3.12.0
-=> version được quản lý 3.14.0
+=> managed version 3.14.0
 ```
 
-Chạy:
+Run:
 
 ```bash
 mvn -f consumer/pom.xml org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom
@@ -655,15 +655,15 @@ mvn -f consumer/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.11.0:
 mvn -f consumer/pom.xml clean verify
 ```
 
-Kết quả mong đợi: `commons-lang3:3.14.0`. Gson và Commons IO giữ nguyên version vì chỉ được quản lý ở một BOM tương ứng. Code Java vẫn chạy và có thể in cùng stdout vì các method sử dụng tương thích.
+Expected outcome: `commons-lang3:3.14.0`. Gson and Commons IO keep their versions because each is managed in only one BOM. Java code still runs and prints the same stdout because the used methods are compatible.
 
-**Đây là chứng cứ rằng BOM import order có ý nghĩa**, kể cả khi không thay code hoặc `<dependencies>` trực tiếp.
+**This is proof that BOM import order matters**, even without changing Java code or direct `<dependencies>`.
 
-Khôi phục `bom-first` đứng trước `bom-second` trước thí nghiệm B.
+Restore `bom-first` before `bom-second` before Experiment B.
 
-### Thí nghiệm B — consumer override version bằng managed entry riêng
+### Experiment B — consumer overrides version with its own managed entry
 
-Giữ BOM order ban đầu. Trong `consumer/pom.xml`, thêm **đoạn dependency sau ở đầu `dependencyManagement/dependencies`**, ngay trước hai block import:
+Keep the original BOM order. In `consumer/pom.xml`, add the **following dependency snippet at the top of `dependencyManagement/dependencies`**, right before the two import blocks:
 
 ```xml
 <dependency>
@@ -673,9 +673,9 @@ Giữ BOM order ban đầu. Trong `consumer/pom.xml`, thêm **đoạn dependency
 </dependency>
 ```
 
-Đây là **đoạn XML cần chèn**, không phải POM đầy đủ. Nó phải nằm trong `dependencyManagement`, không phải trong `<dependencies>` của consumer.
+This is an **XML snippet to insert**, not a complete POM. It must be placed inside `dependencyManagement`, not inside the consumer's `<dependencies>`.
 
-Chạy lại:
+Run again:
 
 ```bash
 mvn -f consumer/pom.xml org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom
@@ -683,13 +683,13 @@ mvn -f consumer/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.11.0:
 mvn -f consumer/pom.xml clean verify
 ```
 
-Version mong đợi: **commons-lang3:3.13.0**. Consumer đã quản lý trực tiếp nên không cần nhờ BOM đầu hay BOM sau quyết định. Đây là cách override version riêng có kiểm soát, **không phải khuyến nghị rằng 3.13.0 tốt nhất cho production**.
+Expected version: **commons-lang3:3.13.0**. The consumer manages it directly so neither the first nor second BOM decides it. This is a controlled way to override a specific version, **not a recommendation that 3.13.0 is best for production**.
 
-Xóa entry thử nghiệm khi xong.
+Remove the test entry when finished.
 
-### Thí nghiệm C — version explicit trên dependency trực tiếp
+### Experiment C — explicit version on the direct dependency
 
-Trong danh sách `<dependencies>` thông thường, thay:
+In the regular `<dependencies>` list, replace:
 
 ```xml
 <dependency>
@@ -698,7 +698,7 @@ Trong danh sách `<dependencies>` thông thường, thay:
 </dependency>
 ```
 
-bằng:
+with:
 
 ```xml
 <dependency>
@@ -708,67 +708,67 @@ bằng:
 </dependency>
 ```
 
-Dùng `dependency:tree` để thấy version direct explicit này. Điều đó khác với `dependencyManagement`: trường hợp này **chính dependency thực sự khai báo version**, thay vì chỉ có bản đồ quản lý version.
+Use `dependency:tree` to observe this explicit direct version. That differs from `dependencyManagement`: here **the dependency itself explicitly declares a version**, rather than relying solely on the version management map.
 
-Sau khi quan sát, bỏ version explicit để khôi phục POM tiêu chuẩn của bài.
+After observing, remove the explicit version to restore the lesson's standard POM.
 
-| Kịch bản | Thứ tự import | Managed entry riêng | Kết quả commons-lang3 |
+| Scenario | Import order | Own managed entry | Resulting commons-lang3 |
 | --- | --- | --- | --- |
-| Gốc | first → second | Không | **3.12.0** |
-| A — đảo import | second → first | Không | **3.14.0** |
+| Original | first → second | No | **3.12.0** |
+| A — swapped imports | second → first | No | **3.14.0** |
 | B — override | first → second | **3.13.0** | **3.13.0** |
-| C — direct version | first → second | Không | **3.14.0** |
+| C — direct version | first → second | No | **3.14.0** |
 
-Bảng trên áp dụng **đúng cho các POM và thay đổi được mô tả**. Trong dự án thật có parent, profiles, BOM lồng nhau hoặc classifier đặc biệt, phải kiểm chứng thêm effective model.
+The table above applies **strictly to the POMs and changes described**. In real projects with parents, profiles, nested BOMs, or special classifiers, always verify the effective model.
 
-## 8. Các tình huống thường gặp trong dự án thật
+## 8. Common scenarios in real projects
 
-### 8.1. BOM trùng version của một thư viện lõi
+### 8.1. BOMs overlapping on a core library version
 
-Một project nhập BOM nền tảng và BOM của framework; cả hai quản lý phiên bản của cùng logging, JSON, HTTP hoặc utility library. Nếu import BOM công ty **trước** framework BOM, managed version của BOM công ty có thể thắng ở các key trùng, nhưng điều đó **không đảm bảo tương thích với framework**.
+A project imports a platform BOM and a framework BOM; both manage versions of the same logging, JSON, HTTP, or utility library. If the company BOM is imported **before** the framework BOM, the company BOM's managed version can win on overlapping keys, yet that **does not guarantee compatibility with the framework**.
 
-Trước khi thay BOM order, xem documentation/release train của các nhà cung cấp, xác định những artifact trùng nhau, chạy integration tests và ghi lại quyết định. Có trường hợp tốt hơn là dùng một **platform BOM** đã được kiểm thử tổng thể thay vì tự tổ hợp nhiều BOM không tương thích.
+Before changing BOM order, read the providers' documentation/release trains, identify overlapping artifacts, run integration tests, and document the decision. Sometimes it is better to adopt a **platform BOM** tested as a whole rather than combining incompatible BOMs manually.
 
-### 8.2. Entry riêng ở consumer so với BOM từ parent
+### 8.2. Consumer entry vs BOM from parent
 
-Nếu parent quản lý artifact X, còn child import một BOM cũng quản lý X, không nên đoán “BOM child chắc chắn override parent”. Kết quả phụ thuộc mô hình đã merge. Nếu child cần X version riêng, hãy khai báo **managed entry trực tiếp trong child** rồi xác minh bằng Help Plugin. Tránh dùng thứ tự trong file con để suy ra một thuật toán merge không được kiểm chứng.
+If a parent manages artifact X, and a child imports a BOM that also manages X, do not assume "the child BOM definitely overrides the parent." The outcome depends on the merged model. If a child needs a specific version of X, declare a **direct managed entry in the child** and verify with Help Plugin. Avoid relying on file ordering inside the child to guess an unverified merge algorithm.
 
-### 8.3. BOM B nằm sau nhưng thư viện của B không xuất hiện
+### 8.3. BOM B appears later, yet B's library does not show up
 
-Không hẳn là lỗi ưu tiên: một BOM chỉ thêm **version management**, không tự thêm thư viện. Nếu consumer không khai báo dependency đó và không có đường transitive nào cần tới nó, `dependency:tree` không in artifact chỉ vì BOM đã import. Dùng `help:effective-pom` để nhìn phần management.
+Not necessarily a precedence bug: a BOM only adds **version management**, not libraries themselves. If the consumer does not declare that dependency and no transitive path requires it, `dependency:tree` will not print the artifact just because the BOM was imported. Use `help:effective-pom` to inspect management.
 
-### 8.4. Project dependency khác với plugin dependency
+### 8.4. Project dependency differs from plugin dependency
 
-Một Maven plugin có classpath riêng. Việc consumer quản lý commons-lang3 version X **không tự ép** Maven Compiler Plugin hay Surefire chạy với commons-lang3 version X trong chính plugin. Nếu bạn đang nhìn output của một plugin khác, phải phân biệt **plugin dependency graph** với dependency graph của ứng dụng.
+A Maven plugin has its own classpath. Managing `commons-lang3` version X in the consumer **does not force** Maven Compiler Plugin or Surefire to run with `commons-lang3` version X inside the plugin itself. If you are looking at output from a plugin, distinguish the **plugin dependency graph** from the application's dependency graph.
 
-### 8.5. BOM import không phân giải được
+### 8.5. Unresolvable BOM import
 
-`Non-resolvable import POM` có thể đến từ tọa độ sai, repository/mirror/proxy, credential, hoặc BOM chưa được phát hành/cài. Nếu BOM được khai báo như submodule của importer nhưng chưa có sẵn khi Maven phải dựng model, lỗi bootstrap có thể xảy ra. Nếu parent import BOM mà BOM kế thừa chính parent, đó là **vòng parent/BOM** cần sửa kiến trúc chứ không phải đổi thứ tự.
+`Non-resolvable import POM` can stem from wrong coordinates, repository/mirror/proxy issues, credentials, or the BOM not being published/installed yet. If the BOM is declared as a submodule of the importer yet unavailable when Maven must build the model, a bootstrap error can occur. If a parent imports a BOM while the BOM inherits from that parent, that is a **parent/BOM cycle** requiring an architectural fix rather than reordering.
 
-### 8.6. Có nhiều type/classifier
+### 8.6. Multiple types/classifiers
 
-Khi two BOM entries trùng `groupId:artifactId` nhưng khác type/classifier, điều quan trọng là so đúng **khóa management đầy đủ**. Đừng kết luận mọi entry cùng artifactId phải tuân theo cùng một quy tắc conflict nếu chúng quản lý các biến thể artifact khác nhau. Đọc effective POM và resolved tree ở đúng module/variant.
+When two BOM entries share `groupId:artifactId` yet differ in type/classifier, compare the **full management key**. Do not conclude every entry with the same artifactId follows the same conflict rule if they manage different artifact variants. Read the effective POM and resolved tree for the exact module/variant.
 
-### 8.7. Thay BOM order nhưng runtime bị lỗi
+### 8.7. Changing BOM order breaks runtime
 
-Maven chọn version theo quy tắc phân giải không có nghĩa binary API tương thích. Thay một JAR có thể gây `NoSuchMethodError`, `NoClassDefFoundError`, lỗi serialization hoặc thay đổi hành vi. Mọi lần nâng/đổi BOM order đều cần chạy unit và integration tests, kiểm tra dependency tree, artifact cuối và changelog/security advisories của thư viện.
+Maven selecting a version per resolution rules does not mean binary APIs are compatible. Changing a JAR can cause `NoSuchMethodError`, `NoClassDefFoundError`, serialization errors, or behavioral shifts. Every BOM upgrade or order change requires running unit and integration tests, inspecting the dependency tree, checking the final artifact, and reading library changelogs/security advisories.
 
-## 9. Cách chẩn đoán nhất quán
+## 9. Consistent diagnostic workflow
 
-Khi thấy version khác kỳ vọng:
+When a version differs from expectations:
 
-1. Chạy `mvn -version` và xác định Maven project/module đang build.
-2. Đọc `<dependencyManagement>` của **consumer effective POM**; liệt kê các import theo đúng thứ tự.
-3. Mở POM nguồn của BOM và các BOM lồng nhau, xác định managed keys trùng và không trùng.
-4. Tìm managed entry trực tiếp trong consumer, rồi xét parent và active profiles.
-5. Kiểm tra direct dependency có version explicit không.
-6. Chạy `help:effective-pom` để xác định model cuối.
-7. Chạy `dependency:tree` để xác định version **thực sự được phân giải**.
-8. Kiểm tra scope, optional, exclusions và type/classifier khi artifact thiếu hoặc version lệch.
-9. Nếu build thất bại trước khi tạo model, kiểm tra BOM resolution, parent/import cycles và repository.
-10. Sau khi sửa, chạy `mvn clean verify` cùng test chức năng đại diện; ghi rõ lý do thay đổi BOM order/version.
+1. Run `mvn -version` and identify which Maven project/module is being built.
+2. Read `<dependencyManagement>` in the **consumer's effective POM**; list imports in exact order.
+3. Open source POMs of the BOMs and nested BOMs; identify overlapping and non-overlapping managed keys.
+4. Look for direct managed entries in the consumer, then inspect parents and active profiles.
+5. Check whether the direct dependency has an explicit version.
+6. Run `help:effective-pom` to determine the final model.
+7. Run `dependency:tree` to determine the **actually resolved** version.
+8. Check scope, optional, exclusions, and type/classifier when artifacts are missing or versions diverge.
+9. If the build fails before model construction, check BOM resolution, parent/import cycles, and repositories.
+10. After fixing, run `mvn clean verify` along with representative functional tests; document the reason for changing BOM order/versions.
 
-Các lệnh thường dùng:
+Commonly used commands:
 
 ```bash
 mvn -version
@@ -778,45 +778,45 @@ mvn org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -Dincludes=org.
 mvn -e clean verify
 ```
 
-**Không dùng `mvn -U` như một cách “chọn BOM mới hơn”.** `-U` có vai trò kiểm tra metadata/SNAPSHOT và release chưa phân giải được theo quy tắc của Maven; nó không đảo BOM import order hoặc tự thay đổi version đã được quản lý trong POM.
+**Do not use `mvn -U` as a way to "pick a newer BOM".** `-U` checks metadata/SNAPSHOTs and unresolved releases under Maven's rules; it does not reverse BOM import order or automatically change versions already managed in the POM.
 
-Không cần xóa cả local repository chỉ vì tree dùng bản không mong muốn. Nếu effective POM chọn version X, việc xóa cache có thể chỉ khiến Maven tải lại chính X.
+There is no need to wipe the entire local repository just because the tree uses an unwanted version. If the effective POM selects version X, clearing the cache may simply cause Maven to re-download X.
 
-## 10. Bài tập tự đánh giá
+## 10. Self-assessment exercises
 
-**Bài 1 — hai BOM trùng entry.** BOM A quản lý X:1.0 và Y:5.0, BOM B quản lý X:2.0 và Z:7.0. Consumer import A trước B rồi khai báo dependencies X/Y/Z không có version. Kết quả: **X:1.0, Y:5.0, Z:7.0**.
+**Exercise 1 — two BOMs with an overlapping entry.** BOM A manages X:1.0 and Y:5.0; BOM B manages X:2.0 and Z:7.0. Consumer imports A before B and declares dependencies X/Y/Z without versions. Result: **X:1.0, Y:5.0, Z:7.0**.
 
-**Bài 2 — đảo thứ tự.** Consumer import B trước A, các điều kiện khác giữ nguyên. X: **2.0**; Y và Z vẫn từ BOM tương ứng.
+**Exercise 2 — swapped order.** Consumer imports B before A, all else equal. X: **2.0**; Y and Z still come from their respective BOMs.
 
-**Bài 3 — consumer ghi managed version.** Consumer import A trước B nhưng trực tiếp quản lý X:3.0 trong chính dependencyManagement. Version quản lý X: **3.0**, không do BOM đầu tiên quyết định.
+**Exercise 3 — consumer writes a managed version.** Consumer imports A before B yet directly manages X:3.0 inside its own `dependencyManagement`. Managed version of X: **3.0**, not decided by the first BOM.
 
-**Bài 4 — BOM không thêm JAR.** Consumer import BOM có Gson 2.11.0 nhưng không khai báo Gson và không có dependency nào cần Gson. Gson có tự vào classpath không? **Không**.
+**Exercise 4 — BOM does not add JARs.** Consumer imports a BOM containing Gson 2.11.0 yet declares no Gson and no dependency requires Gson. Does Gson automatically enter the classpath? **No**.
 
-**Bài 5 — parent.** Parent explicit managed X:1.0, child explicit managed X:2.0. Khi build child, entry child thông thường được ưu tiên. Vì sao vẫn cần effective POM? Vì parent/BOM/profile và các entry lồng nhau có thể làm cấu hình thực tế phức tạp.
+**Exercise 5 — parent.** Parent explicitly manages X:1.0, child explicitly manages X:2.0. When building child, the child's entry normally takes precedence. Why is the effective POM still needed? Because parent/BOM/profiles and nested entries can make the actual configuration complex.
 
-**Bài 6 — direct version.** Consumer khai báo direct dependency X:2.0 với version explicit; hai BOM quản lý X ở 1.0 và 3.0. Đừng mặc định BOM đầu sẽ ghi đè direct explicit version; kiểm chứng resolved tree.
+**Exercise 6 — direct version.** Consumer declares direct dependency X:2.0 with an explicit version; two BOMs manage X at 1.0 and 3.0. Do not assume the first BOM will overwrite the direct explicit version; verify the resolved tree.
 
-**Bài 7 — công cụ.** Tại sao `dependency:tree` không in thư viện chỉ có trong BOM mà project không dùng? Vì `dependencyManagement` chỉ quản lý, không tạo dependency.
+**Exercise 7 — tools.** Why does `dependency:tree` not print a library that only exists in a BOM and is unused by the project? Because `dependencyManagement` only manages, and does not create dependencies.
 
-**Bài 8 — policy.** Nếu đảo BOM để nâng một thư viện vì vấn đề bảo mật, cần làm gì ngoài xem tree? Kiểm tra changelog, API compatibility, unit/integration tests, artifact đóng gói và policy vulnerability.
+**Exercise 8 — policy.** If swapping BOMs to upgrade a library for a security issue, what must you do besides checking the tree? Check changelogs, API compatibility, unit/integration tests, packaged artifacts, and vulnerability policies.
 
-## 11. Checklist review thay đổi BOM
+## 11. BOM change review checklist
 
-- [ ] Đã ghi lại những BOM import, tọa độ và thứ tự trong consumer.
-- [ ] Đã biết artifact nào trùng khóa quản lý ở các BOM.
-- [ ] Đã phân biệt **BOM import trước** với **consumer managed entry trực tiếp**.
-- [ ] Đã đọc effective POM cho đúng module.
-- [ ] Đã đối chiếu dependency tree với version mong đợi.
-- [ ] Đã kiểm tra direct explicit versions, parent và profiles.
-- [ ] Đã chắc chắn BOM có thể phân giải độc lập, không vòng parent/import.
-- [ ] Đã chạy kiểm thử phù hợp sau thay đổi; không chỉ nhìn BUILD SUCCESS.
-- [ ] Đã ghi chú override version và chính sách cập nhật bảo mật.
+- [ ] Recorded imported BOMs, coordinates, and their order in the consumer.
+- [ ] Identified which artifacts collide on management keys across BOMs.
+- [ ] Distinguished **earlier-imported BOM** from **consumer direct managed entries**.
+- [ ] Read the effective POM for the exact module.
+- [ ] Cross-checked the dependency tree against expected versions.
+- [ ] Checked direct explicit versions, parents, and profiles.
+- [ ] Verified BOMs can resolve independently without parent/import cycles.
+- [ ] Ran relevant tests after the change rather than looking only at BUILD SUCCESS.
+- [ ] Documented version overrides and security update policies.
 
-**Ghi nhớ:** Khi **nhiều BOM import cùng cấp** quản lý **cùng khóa dependency**, nếu consumer **không quản lý trực tiếp entry ấy**, thì **BOM import trước có ưu tiên**. Các managed entries không trùng vẫn được giữ; consumer có thể ghi đè bằng một managed entry trực tiếp. Hãy xác nhận bằng **effective POM** (quy tắc quản lý) và **dependency:tree** (artifact/version đã được chọn).
+**Key takeaway:** When **multiple BOMs imported at the same level** manage **the same dependency key**, if the consumer **does not directly manage that entry**, **the earlier-imported BOM takes precedence**. Non-overlapping managed entries are still kept; the consumer can override with a direct managed entry. Verify with **effective POM** (management rules) and **`dependency:tree`** (selected artifacts/versions).
 
-### Tài liệu chính thức
+### Official documentation
 
-- [Apache Maven — Introduction to the Dependency Mechanism: Importing Dependencies và BOM](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
+- [Apache Maven — Introduction to the Dependency Mechanism: Importing Dependencies and BOM](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
 - [Apache Maven — POM Reference: dependencyManagement](https://maven.apache.org/pom.html)
 - [Maven Help Plugin — effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html)
 - [Maven Dependency Plugin — dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html)

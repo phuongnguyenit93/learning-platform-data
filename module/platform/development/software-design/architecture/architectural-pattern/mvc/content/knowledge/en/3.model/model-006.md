@@ -1,102 +1,102 @@
-# Thao tác truy vấn và thao tác thay đổi trạng thái
+# Query Operations and State-Changing Operations
 
-Trong một ứng dụng web theo MVC, Model chịu trách nhiệm cung cấp dữ liệu và thực hiện các quy tắc nghiệp vụ. Những tương tác với Model thường thuộc một trong hai nhóm: **truy vấn** để đọc thông tin và **thao tác thay đổi trạng thái** để làm cho ứng dụng chuyển sang một trạng thái mới.
+In an MVC web application, the Model is responsible for providing data and enforcing business rules. Interactions with the Model typically fall into one of two groups: **queries** to read information and **state-changing operations** to move the application into a new state.
 
-Phân biệt hai nhóm này giúp thiết kế luồng request dễ hiểu, xác định đúng nơi đặt giao dịch, xử lý lỗi và bảo vệ dữ liệu. Nó cũng giúp người phát triển nhận ra một lỗi thiết kế phổ biến: một request có vẻ chỉ đọc nhưng lại âm thầm thay đổi dữ liệu, hoặc Controller tự sửa trạng thái mà bỏ qua quy tắc của Model.
+Distinguishing these two groups makes request flows easier to understand, helps pinpoint where to place transactions, error handling, and data protection, and helps developers spot a common design flaw: a request that appears read-only yet silently mutates data, or a Controller that directly edits state while bypassing the Model's rules.
 
-## 1. Hai loại thao tác trong Model
+## 1. Two Types of Operations in the Model
 
-### 1.1. Truy vấn: đọc và trả về thông tin
+### 1.1. Query: Reading and Returning Information
 
-Truy vấn (query) yêu cầu ứng dụng cung cấp thông tin tại một thời điểm. Ví dụ:
+A query asks the application to provide information at a point in time. Examples:
 
-- Lấy chi tiết một đơn hàng.
-- Tìm các công việc đang chờ xử lý của người dùng.
-- Đếm số thông báo chưa đọc.
-- Tính tổng số tiền của giỏ hàng để hiển thị.
-- Tìm kiếm sản phẩm theo từ khóa và bộ lọc.
+- Fetching details of an order.
+- Finding a user's pending tasks.
+- Counting unread notifications.
+- Calculating the shopping cart total for display.
+- Searching products by keyword and filters.
 
-Một truy vấn có thể đọc từ nhiều bảng, kết hợp dữ liệu hoặc tính toán kết quả. Điều quan trọng là nó không làm thay đổi trạng thái nghiệp vụ mà những request khác quan sát được. Kết quả có thể là một đối tượng miền, một projection hoặc một DTO dành cho View.
+A query may read from multiple tables, join data, or compute derived results. What matters is that it does not alter business state observable by other requests. The result can be a domain object, a projection, or a DTO tailored for the View.
 
-Ví dụ, truy vấn danh sách công việc có thể trả về mã, tiêu đề và trạng thái của từng công việc. View chỉ cần các trường này để hiển thị; nó không cần nhận toàn bộ đối tượng lưu trữ cùng các quan hệ nội bộ.
+For example, a task list query might return only the ID, title, and status of each task. The View only needs these fields for display; it does not need the entire persistence object along with all internal associations.
 
-### 1.2. Thao tác thay đổi trạng thái: yêu cầu ứng dụng thực hiện một hành động
+### 1.2. State-Changing Operation: Asking the Application to Perform an Action
 
-Thao tác thay đổi trạng thái thường được gọi là command. Nó yêu cầu ứng dụng thực hiện một hành động làm thay đổi trạng thái nghiệp vụ. Ví dụ:
+A state-changing operation is commonly called a command. It asks the application to perform an action that changes business state. Examples:
 
-- Tạo một đơn hàng.
-- Đổi trạng thái công việc từ đang làm sang hoàn thành.
-- Cập nhật địa chỉ giao hàng.
-- Hủy một đặt chỗ.
-- Ghi nhận một khoản thanh toán.
+- Creating an order.
+- Transitioning a task's status from in progress to completed.
+- Updating a shipping address.
+- Cancelling a reservation.
+- Recording a payment.
 
-Một command cần tuân theo quy tắc nghiệp vụ. Không phải mọi yêu cầu cập nhật dữ liệu đều hợp lệ: đơn hàng đã giao có thể không được hủy; công việc đã đóng có thể không được chuyển về trạng thái đang làm; người dùng chỉ được thay đổi tài nguyên mà họ có quyền thao tác.
+A command must obey business rules. Not every data update request is valid: a shipped order may not be cancellable; a closed task may not be reopened to in progress; a user may only modify resources they have permission to act upon.
 
-Command thường nhận một dữ liệu đầu vào mô tả ý định, kiểm tra điều kiện, thực hiện thay đổi trong một giao dịch và trả kết quả thực hiện. Kết quả có thể là mã định danh, trạng thái mới hoặc phiên bản dữ liệu. Phần đọc chi tiết sau khi thay đổi có thể được thực hiện bằng một truy vấn riêng.
+A command typically receives input describing intent, checks conditions, performs changes inside a transaction, and returns an execution outcome. That outcome may be an identifier, a new status, or a data version. Reading full details after the change can be handled by a separate query.
 
-### 1.3. So sánh hai loại thao tác
+### 1.3. Comparing the Two Operation Types
 
-| Tiêu chí | Truy vấn (query) | Thay đổi trạng thái (command) |
+| Criterion | Query | State-Changing Operation (Command) |
 |---|---|---|
-| Mục đích | Cung cấp thông tin | Thực hiện một hành động |
-| Tác động nghiệp vụ | Không làm đổi trạng thái nghiệp vụ | Làm đổi trạng thái nếu hợp lệ |
-| Đầu vào | Điều kiện tìm kiếm, bộ lọc, mã định danh, phân trang | Ý định thay đổi và dữ liệu cần thiết |
-| Đầu ra | Dữ liệu để đọc hoặc trình bày | Kết quả thực hiện, mã định danh hoặc trạng thái |
-| Quy tắc cần kiểm tra | Phạm vi dữ liệu được phép xem, điều kiện truy vấn | Quyền thao tác, tính hợp lệ của chuyển trạng thái, bất biến nghiệp vụ |
-| Giao dịch | Thường chỉ cần giao dịch đọc khi cần tính nhất quán | Thường cần giao dịch ghi để thay đổi nguyên tử |
-| Ví dụ | Xem chi tiết công việc | Đánh dấu công việc hoàn thành |
+| Purpose | Provide information | Perform an action |
+| Business effect | Does not change business state | Changes state if valid |
+| Input | Search criteria, filters, identifier, pagination | Intent to change and required data |
+| Output | Data for reading or presentation | Execution result, identifier, or status |
+| Rules to check | Scope of data permitted to view, query criteria | Permissions, transition validity, business invariants |
+| Transaction | Usually read-only transaction when consistency is needed | Usually write transaction for atomic changes |
+| Example | View task details | Mark task as completed |
 
-Cả hai loại đều cần kiểm soát quyền truy cập. Quyền xem một đơn hàng và quyền hủy đơn hàng là hai quyền khác nhau. Không nên cho rằng dữ liệu chỉ được đọc thì không cần kiểm tra quyền.
+Both types require access control checks. Permission to view an order and permission to cancel an order are two distinct permissions. Never assume read-only data does not require authorization checks.
 
-## 2. Luồng truy vấn và luồng thay đổi trạng thái trong MVC
+## 2. Query Flow and State-Changing Flow in MVC
 
-Controller tiếp nhận request, chuyển đầu vào sang thao tác phù hợp trong Model, rồi chọn cách tạo phản hồi. Model thực hiện truy vấn hoặc xử lý command theo hợp đồng của nó.
+The Controller receives the request, translates input into the appropriate operation in the Model, and decides how to build the response. The Model executes the query or handles the command according to its contract.
 
 ~~~mermaid
 flowchart TD
     A["HTTP request"] --> B["Controller"]
-    B --> C{"Loại thao tác?"}
-    C -->|"Đọc"| D["Query trong Model"]
-    D --> E["Repository / nguồn dữ liệu"]
+    B --> C{"Operation type?"}
+    C -->|"Read"| D["Query in Model"]
+    D --> E["Repository / data source"]
     E --> D
-    D --> F["DTO hoặc dữ liệu kết quả"]
-    C -->|"Thay đổi"| G["Command trong Model"]
-    G --> H["Kiểm tra quyền và quy tắc nghiệp vụ"]
-    H --> I["Giao dịch ghi"]
-    I --> J["Repository / nguồn dữ liệu"]
-    J --> K["Kết quả command"]
-    F --> L["Controller tạo phản hồi"]
+    D --> F["DTO or result data"]
+    C -->|"Change"| G["Command in Model"]
+    G --> H["Check permissions and business rules"]
+    H --> I["Write transaction"]
+    I --> J["Repository / data source"]
+    J --> K["Command result"]
+    F --> L["Controller builds response"]
     K --> L
-    L --> M["View hoặc HTTP response"]
+    L --> M["View or HTTP response"]
 ~~~
 
-Hai luồng có điểm chung là đi qua Controller và sử dụng Model, nhưng cách xử lý khác nhau:
+Both flows pass through the Controller and use the Model, yet their processing differs:
 
-- Với truy vấn, Controller cung cấp tiêu chí đọc. Model lấy dữ liệu và trả kết quả để View trình bày.
-- Với command, Controller chuyển ý định thay đổi. Model kiểm tra quy tắc, thực hiện thay đổi và trả kết quả. Controller chuyển kết quả thành phản hồi phù hợp.
+- For a query, the Controller supplies read criteria. The Model retrieves data and returns results for the View to present.
+- For a command, the Controller forwards the intent to change. The Model checks rules, performs the change, and returns the outcome. The Controller converts the outcome into an appropriate response.
 
-Không nên để View gọi thẳng repository hoặc tự cập nhật đối tượng miền. View chỉ cần dữ liệu để hiển thị và gửi yêu cầu của người dùng. Controller là điểm tiếp nhận yêu cầu; Model là nơi bảo vệ quy tắc của ứng dụng.
+Do not let the View call repositories directly or mutate domain objects itself. The View only needs data to display and to submit user requests. The Controller is the request entry point; the Model is where application rules are protected.
 
-## 3. Tổ chức thao tác trong Model
+## 3. Organizing Operations in the Model
 
-### 3.1. Đặt thao tác ở nơi sở hữu trách nhiệm
+### 3.1. Placing Operations Where Ownership Lies
 
-Trong ứng dụng nhỏ, truy vấn và thay đổi trạng thái có thể nằm trong cùng một dịch vụ ứng dụng. Khi số lượng chức năng tăng, có thể tách dịch vụ truy vấn và dịch vụ command để làm rõ mục đích và chính sách giao dịch.
+In a small application, queries and state-changing operations can reside in the same application service. As features grow, query services and command services can be separated to clarify intent and transaction policies.
 
-Ví dụ:
+For example:
 
-- TaskQueryService cung cấp danh sách và chi tiết công việc.
-- TaskCommandService xử lý tạo, cập nhật và chuyển trạng thái công việc.
-- TaskRepository cung cấp khả năng đọc và lưu đối tượng.
-- Task bảo vệ các quy tắc chuyển trạng thái của một công việc.
+- `TaskQueryService` provides task lists and task details.
+- `TaskCommandService` handles creating, updating, and transitioning task statuses.
+- `TaskRepository` provides object retrieval and persistence.
+- `Task` protects the state transition rules of an individual task.
 
-Việc tách hai dịch vụ giúp người đọc biết thao tác nào chỉ đọc và thao tác nào có thể thay đổi dữ liệu. Đây là một cách tổ chức mã, không phải yêu cầu bắt buộc phải tạo hai module, hai cơ sở dữ liệu hoặc hai dịch vụ triển khai riêng.
+Separating the two services helps readers see which operations are read-only and which can mutate data. This is a code organization choice, not a mandate to create two separate modules, two databases, or two deployable services.
 
-### 3.2. Trả dữ liệu phù hợp với nhu cầu của View
+### 3.2. Returning Data Suited to the View's Needs
 
-Không nên trả nguyên một đối tượng lưu trữ cho mọi màn hình. Một trang danh sách có thể chỉ cần mã, tiêu đề, trạng thái và ngày cập nhật. Trang chi tiết có thể cần thêm mô tả và người phụ trách.
+Do not return an entire persistence object for every screen. A list page may only need ID, title, status, and updated date. A detail page may additionally need description and assignee.
 
-Có thể định nghĩa DTO hoặc projection dành riêng cho kết quả truy vấn:
+Dedicated DTOs or projections can be defined for query results:
 
 ~~~java
 public record TaskSummary(
@@ -114,13 +114,13 @@ public record TaskDetails(
 ) {}
 ~~~
 
-Kết quả truy vấn như vậy có một hợp đồng rõ ràng. View không phải biết cấu trúc bảng hoặc các quan hệ nội bộ. Nó cũng giúp tránh vô tình trả về trường nhạy cảm như mã nội bộ, thông tin xác thực hoặc dữ liệu mà người dùng không được phép xem.
+Such query results establish a clear contract. The View does not need to know table schemas or internal relationships. It also prevents accidentally returning sensitive fields such as internal codes, credentials, or data the user is not permitted to see.
 
-DTO cho View không phải lúc nào cũng trùng với đối tượng miền. Đối tượng miền ưu tiên bảo vệ trạng thái và quy tắc; DTO ưu tiên cung cấp dữ liệu phù hợp với một mục đích đọc cụ thể.
+A DTO for a View does not always match a domain object. Domain objects prioritize protecting state and rules; DTOs prioritize supplying data tailored to a specific read purpose.
 
-### 3.3. Command mô tả ý định thay đổi
+### 3.3. Commands Express Intent to Change
 
-Đầu vào của command nên thể hiện hành động người dùng muốn thực hiện, chẳng hạn ChangeTaskStatus hoặc CancelOrder. Cách đặt tên này dễ hiểu hơn một phương thức chung chung như updateData.
+Command input should express the action the user wants to perform, such as `ChangeTaskStatus` or `CancelOrder`. Naming like this is clearer than a generic `updateData` method.
 
 ~~~java
 public record ChangeTaskStatusRequest(
@@ -133,13 +133,13 @@ public record ChangeTaskStatusResult(
 ) {}
 ~~~
 
-Command không nên chứa những trường mà người dùng không có quyền tự quyết định, chẳng hạn mã chủ sở hữu, số tiền đã được máy chủ tính hoặc quyền quản trị. Những giá trị đó phải được xác định từ danh tính đã xác thực và dữ liệu nghiệp vụ đáng tin cậy ở phía máy chủ.
+A command should not include fields the user is not authorized to determine themselves, such as owner ID, server-computed totals, or admin privileges. Those values must be derived from authenticated identity and trusted business data on the server side.
 
-### 3.4. Quy tắc chuyển trạng thái thuộc về Model
+### 3.4. State Transition Rules Belong in the Model
 
-Một command có thể được gọi từ nhiều nơi: trang web, API, tác vụ nền hoặc một luồng xử lý khác. Nếu quy tắc chỉ nằm trong Controller của một màn hình, các luồng khác có thể bỏ qua quy tắc đó.
+A command may be invoked from multiple places: a web page, an API, a background job, or another processing flow. If a rule lives only in the Controller of one screen, other flows can bypass that rule.
 
-Ví dụ, một công việc chỉ được chuyển sang hoàn thành khi nó đang ở trạng thái đang thực hiện. Quy tắc này nên được bảo vệ trong đối tượng miền hoặc dịch vụ nghiệp vụ:
+For example, a task can only transition to done when it is in progress. This rule should be enforced inside the domain object or business service:
 
 ~~~java
 enum TaskStatus {
@@ -155,7 +155,7 @@ final class Task {
 
     Task(long id, TaskStatus initialStatus) {
         if (initialStatus == null) {
-            throw new IllegalArgumentException("Trạng thái ban đầu không hợp lệ");
+            throw new IllegalArgumentException("Invalid initial status");
         }
         this.id = id;
         this.status = initialStatus;
@@ -171,7 +171,7 @@ final class Task {
 
     void changeStatus(TaskStatus target) {
         if (target == null) {
-            throw new IllegalArgumentException("Trạng thái đích không hợp lệ");
+            throw new IllegalArgumentException("Invalid target status");
         }
 
         boolean allowed = switch (status) {
@@ -183,7 +183,7 @@ final class Task {
         };
 
         if (!allowed) {
-            throw new IllegalStateException("Không thể chuyển sang trạng thái yêu cầu");
+            throw new IllegalStateException("Cannot transition to requested status");
         }
 
         status = target;
@@ -191,36 +191,36 @@ final class Task {
 }
 ~~~
 
-Ví dụ chỉ minh họa một số chuyển trạng thái. Trong ứng dụng thực tế, có thể biểu diễn các trạng thái và chuyển tiếp bằng một bảng quy tắc hoặc một state machine nếu quy trình phức tạp. Dù dùng cách nào, quy tắc phải được kiểm tra ở Model trước khi lưu trạng thái mới.
+This example illustrates only a few state transitions. In a real application, states and transitions can be represented by a rule table or a state machine if the workflow is complex. Regardless of the approach, rules must be verified in the Model before persisting the new state.
 
-## 4. Ánh xạ truy vấn và command với HTTP
+## 4. Mapping Queries and Commands to HTTP
 
-Trong ứng dụng web, các phương thức HTTP thường gợi ý loại thao tác mà request thực hiện:
+In web applications, HTTP methods typically suggest the kind of operation a request performs:
 
-| Phương thức | Mục đích thường gặp | Đặc tính |
+| Method | Common Purpose | Characteristics |
 |---|---|---|
-| GET | Đọc danh sách hoặc chi tiết | An toàn theo ngữ nghĩa HTTP và có tính idempotent |
-| HEAD | Đọc metadata của tài nguyên | An toàn, không trả phần thân phản hồi |
-| POST | Tạo tài nguyên hoặc thực hiện một hành động | Thường không idempotent |
-| PUT | Tạo hoặc thay thế trạng thái tài nguyên tại URI | Idempotent theo ngữ nghĩa HTTP |
-| PATCH | Thay đổi một phần tài nguyên | Tính idempotent tùy cách định nghĩa thao tác |
-| DELETE | Xóa tài nguyên | Idempotent theo ngữ nghĩa HTTP |
+| GET | Read a list or detail | Safe by HTTP semantics and idempotent |
+| HEAD | Read resource metadata | Safe, returns no response body |
+| POST | Create a resource or perform an action | Typically non-idempotent |
+| PUT | Create or replace resource state at a URI | Idempotent by HTTP semantics |
+| PATCH | Partially modify a resource | Idempotency depends on how the operation is defined |
+| DELETE | Delete a resource | Idempotent by HTTP semantics |
 
-GET không nên được dùng để thay đổi trạng thái. Ví dụ, đường dẫn /tasks/42/complete được gọi bằng GET có thể bị trình duyệt, proxy hoặc công cụ quét tự động truy cập ngoài ý muốn. Một hành động thay đổi trạng thái cần dùng phương thức phù hợp như POST hoặc PATCH.
+`GET` should not be used to change state. For instance, a `/tasks/42/complete` path invoked via `GET` could be triggered unintentionally by browsers, proxies, or automated crawlers. A state-changing action should use an appropriate method such as `POST` or `PATCH`.
 
-Idempotent có nghĩa là thực hiện cùng một yêu cầu nhiều lần tạo ra cùng trạng thái đích như thực hiện một lần. Điều này đặc biệt quan trọng khi mạng lỗi khiến máy khách không biết máy chủ đã xử lý request hay chưa. PUT thường phù hợp khi máy khách gửi trạng thái mong muốn của tài nguyên. Một lệnh kiểu “tăng số lượng thêm một” gửi bằng PATCH có thể không idempotent vì mỗi lần gửi đều tăng thêm một đơn vị.
+Idempotent means that executing the same request multiple times produces the same target state as executing it once. This is especially important when network failures leave the client uncertain whether the server processed the request. `PUT` is often suitable when the client sends the desired state of a resource. A command like "increment quantity by one" sent via `PATCH` may not be idempotent because each submission adds another unit.
 
-Với thao tác POST không idempotent như tạo thanh toán hoặc đặt chỗ, hệ thống có thể cần idempotency key để nhận diện các lần gửi lặp của cùng một ý định. Máy chủ lưu kết quả xử lý theo khóa đó và trả lại kết quả tương ứng khi nhận lại request hợp lệ. Cơ chế này cần được thiết kế cùng phạm vi người dùng, thời hạn lưu khóa và xử lý giao dịch.
+For non-idempotent `POST` operations such as creating a payment or booking, the system may need an idempotency key to recognize repeated submissions of the same intent. The server stores the outcome under that key and returns the corresponding result when a valid duplicate request arrives. This mechanism must be designed alongside user scoping, key retention period, and transaction handling.
 
-Dù phương thức HTTP gợi ý ý nghĩa request, Controller vẫn phải gọi đúng thao tác trong Model. Đổi POST thành PATCH không tự động làm cho nghiệp vụ an toàn hoặc hợp lệ.
+Although the HTTP method hints at request intent, the Controller must still call the right operation in the Model. Switching `POST` to `PATCH` does not automatically make business logic safe or valid.
 
-## 5. Ví dụ: xem công việc và đổi trạng thái công việc
+## 5. Example: Viewing a Task and Changing Task Status
 
-Xét chức năng quản lý công việc. Người dùng có thể xem chi tiết một công việc và chuyển công việc từ đang thực hiện sang hoàn thành.
+Consider a task management feature. Users can view details of a task and transition a task from in progress to completed.
 
-### 5.1. Truy vấn chi tiết
+### 5.1. Detail Query
 
-Dịch vụ truy vấn chỉ lấy dữ liệu cần thiết để hiển thị. Điều kiện truy vấn đồng thời giới hạn tài nguyên mà người dùng được phép xem.
+The query service fetches only the data required for display. The query predicate simultaneously restricts resources the user is allowed to see.
 
 ~~~java
 @Service
@@ -239,13 +239,13 @@ class TaskQueryService {
 }
 ~~~
 
-Tên phương thức findDetailsVisibleTo thể hiện rằng việc tìm kiếm đã gắn với phạm vi quyền xem. Có thể chọn trả 404 khi tài nguyên không tồn tại hoặc không hiển thị với người dùng để tránh tiết lộ sự tồn tại của tài nguyên. Chính sách phản hồi cần nhất quán với yêu cầu bảo mật của ứng dụng.
+The method name `findDetailsVisibleTo` indicates that lookup is already scoped to visibility permissions. Returning 404 when a resource does not exist or is not visible to the user avoids disclosing the resource's existence. The response policy must stay consistent with the application's security requirements.
 
-Thuộc tính readOnly trên giao dịch giúp thể hiện ý định đọc và có thể hỗ trợ framework hoặc nhà cung cấp persistence tối ưu thao tác. Nó không thay thế việc thiết kế truy vấn chỉ đọc và không phải một cơ chế bảo mật ngăn mọi thay đổi trong mọi cấu hình.
+The `readOnly` attribute on the transaction signals read intent and can help the framework or persistence provider optimize execution. It does not replace designing read-only queries and is not a security mechanism preventing all mutations across every configuration.
 
-### 5.2. Thao tác thay đổi trạng thái
+### 5.2. State-Changing Operation
 
-Dịch vụ command kiểm tra quyền, tải đối tượng, yêu cầu Model áp dụng quy tắc rồi hoàn tất thay đổi trong một giao dịch:
+The command service checks permissions, loads the object, asks the Model to apply rules, and completes the change within a transaction:
 
 ~~~java
 @Service
@@ -275,13 +275,13 @@ class TaskCommandService {
 }
 ~~~
 
-Ở đây, repository tìm công việc thuộc phạm vi người dùng và khóa hoặc kiểm soát bản ghi theo chiến lược đồng thời của ứng dụng. Phương thức changeStatus của đối tượng miền quyết định chuyển trạng thái có hợp lệ không. Giao dịch ghi bảo đảm việc thay đổi được lưu như một đơn vị công việc: nếu có lỗi trước khi commit, thay đổi cần được rollback.
+Here, the repository looks up the task within the user's scope and locks or tracks the record according to the application's concurrency strategy. The domain object's `changeStatus` method decides whether the transition is valid. The write transaction ensures the change is saved as a unit of work: if an error occurs before commit, the change must roll back.
 
-Đoạn mã lược bỏ chi tiết ánh xạ ORM, định nghĩa repository và xử lý ngoại lệ. Với JPA, đối tượng được quản lý trong persistence context có thể được cập nhật khi transaction commit; không nhất thiết phải gọi save sau mỗi thay đổi. Cách lưu cụ thể phụ thuộc công nghệ truy cập dữ liệu.
+This snippet omits ORM mapping details, repository definitions, and exception handling. With JPA, an entity managed in a persistence context can be flushed when the transaction commits; calling `save` explicitly after every mutation is not always required. Exact persistence mechanics depend on the data access technology.
 
-### 5.3. Controller điều phối hai thao tác
+### 5.3. Controller Dispatching Both Operations
 
-Một Controller kiểu REST có thể ánh xạ truy vấn sang GET và thay đổi trạng thái sang PATCH:
+A REST-style Controller can map the query to `GET` and the status change to `PATCH`:
 
 ~~~java
 @RestController
@@ -321,111 +321,111 @@ class TaskController {
 }
 ~~~
 
-Controller không tự thay đổi trường status. Nó lấy danh tính người dùng từ ngữ cảnh xác thực, chuyển request thành lời gọi nghiệp vụ và trả kết quả. Nếu dùng View HTML thay cho JSON, Controller có thể trả tên template hoặc redirect sau khi command thành công. Phần Model vẫn chịu trách nhiệm về quy tắc và trạng thái.
+The Controller does not modify the `status` field itself. It retrieves the user identity from the authentication context, translates the request into a business call, and returns the result. If using HTML Views instead of JSON, the Controller can return a template name or redirect after the command succeeds. The Model still remains responsible for rules and state.
 
-Trong ví dụ, ChangeTaskStatusRequest cần được định nghĩa và kiểm tra dữ liệu đầu vào. Nếu trạng thái gửi lên không thuộc tập giá trị hợp lệ, Controller hoặc lớp binding có thể trả lỗi đầu vào. Nếu trạng thái hợp lệ về cú pháp nhưng không hợp lệ theo quy tắc chuyển trạng thái, Model từ chối thao tác.
+In this example, `ChangeTaskStatusRequest` must be defined and validated for input data. If the submitted status does not belong to the valid value set, the Controller or binding layer can return an input error. If the status is syntactically valid yet violates state transition rules, the Model rejects the operation.
 
-## 6. Giao dịch, tính nhất quán và xử lý đồng thời
+## 6. Transactions, Consistency, and Concurrency Handling
 
-### 6.1. Giao dịch bao quanh một thao tác nghiệp vụ
+### 6.1. Transactions Enclosing a Business Operation
 
-Một command thường gồm nhiều bước cần thành công hoặc thất bại cùng nhau. Ví dụ, khi xác nhận đơn hàng, hệ thống có thể cập nhật trạng thái đơn, ghi nhận các dòng đơn hàng và tạo bản ghi thanh toán nội bộ. Nếu chỉ một phần được lưu, trạng thái dữ liệu có thể không nhất quán.
+A command often consists of multiple steps that must succeed or fail together. For example, confirming an order may require updating order status, recording order lines, and creating an internal payment record. If only part is saved, data state can become inconsistent.
 
-Giao dịch cơ sở dữ liệu giúp nhóm các thay đổi liên quan thành một đơn vị nguyên tử. Ranh giới giao dịch thường đặt ở dịch vụ ứng dụng thực hiện use case, bao quanh các thao tác đọc cần thiết và ghi dữ liệu.
+Database transactions group related changes into an atomic unit. The transaction boundary is typically placed on the application service executing the use case, enclosing the necessary reads and data writes.
 
-Không nên mở một giao dịch rồi giữ nó trong suốt thời gian người dùng điền biểu mẫu hoặc chờ xác nhận. Giao dịch nên ngắn, bao quanh công việc phía máy chủ cần được thực hiện nhất quán.
+Do not open a transaction and hold it open while the user fills out a form or waits for confirmation. Transactions should be short, wrapping the server-side work that must execute consistently.
 
-### 6.2. Truy vấn cần một quan điểm dữ liệu nhất quán
+### 6.2. Queries Need a Consistent View of Data
 
-Một trang chi tiết có thể cần đọc thông tin từ nhiều bảng. Nếu các truy vấn được thực hiện ở những thời điểm khác nhau trong khi dữ liệu đang thay đổi, kết quả có thể phản ánh các thời điểm khác nhau. Khi nghiệp vụ yêu cầu một ảnh chụp dữ liệu nhất quán, cần chọn mức cô lập giao dịch và cách truy vấn phù hợp.
+A detail page may need to read information across multiple tables. If queries run at different points in time while data is changing, results may reflect different points in time. When the business requires a consistent snapshot of data, choose an appropriate transaction isolation level and query strategy.
 
-Với danh sách lớn, truy vấn nên giới hạn cột cần đọc, phân trang và sắp xếp ổn định. Các quan hệ được tải không hợp lý có thể tạo ra vấn đề N+1 hoặc đọc nhiều dữ liệu hơn nhu cầu của View. Đây là vấn đề hiệu năng của đường đọc; cần đo và tối ưu theo truy vấn thực tế.
+For large lists, queries should limit fetched columns, paginate, and sort deterministically. Improperly loaded associations can introduce N+1 query issues or fetch far more data than the View needs. This is a read-path performance concern; measure and optimize based on actual queries.
 
-### 6.3. Hai request có thể cùng thay đổi một tài nguyên
+### 6.3. Two Requests May Modify the Same Resource Simultaneously
 
-Giả sử hai người quản lý cùng mở một công việc. Người thứ nhất đánh dấu hoàn thành; người thứ hai hủy công việc dựa trên dữ liệu cũ. Nếu cả hai command đều ghi mà không kiểm soát đồng thời, một thay đổi có thể ghi đè thay đổi còn lại.
+Suppose two managers open the same task. The first marks it completed; the second cancels the task based on stale data. If both commands write without concurrency control, one update can overwrite the other.
 
-Một số cách xử lý phổ biến:
+Common approaches include:
 
-- **Khóa lạc quan:** lưu phiên bản của bản ghi. Khi cập nhật, hệ thống chỉ ghi nếu phiên bản vẫn đúng; nếu có request khác đã cập nhật, thao tác hiện tại nhận xung đột.
-- **Khóa bi quan:** khóa bản ghi trong giao dịch khi cần ngăn các thao tác xung đột cùng cập nhật.
-- **Điều kiện cập nhật:** chỉ cập nhật khi trạng thái hiện tại còn thỏa mãn điều kiện, ví dụ chỉ chuyển từ IN_PROGRESS sang DONE.
+- **Optimistic locking:** store a version number on the record. On update, write only if the version still matches; if another request updated it first, the current operation receives a conflict.
+- **Pessimistic locking:** lock the record during the transaction when conflicting updates must be serialized.
+- **Conditional updates:** update only while the current status still satisfies the condition, such as transitioning only from `IN_PROGRESS` to `DONE`.
 
-Với khóa lạc quan trong JPA, trường version có thể được đánh dấu bằng @Version. Khi phát hiện xung đột, Controller có thể trả HTTP 409 Conflict và yêu cầu người dùng tải lại dữ liệu. Việc thử lại tự động chỉ phù hợp khi nghiệp vụ cho phép và có chiến lược xử lý xung đột rõ ràng.
+With optimistic locking in JPA, a version field can be annotated with `@Version`. When a conflict is detected, the Controller can return HTTP `409 Conflict` and prompt the user to reload the data. Automatic retries are appropriate only when business rules allow and a clear conflict-handling strategy exists.
 
-### 6.4. Tác động bên ngoài giao dịch
+### 6.4. Side Effects Outside the Transaction
 
-Một command đôi khi cần gửi email, phát thông báo hoặc gọi dịch vụ thanh toán. Những tác động này không tự động nằm trong giao dịch cơ sở dữ liệu. Nếu gửi email trước khi transaction commit rồi transaction rollback, người dùng có thể nhận thông báo về một thay đổi chưa từng được lưu.
+A command sometimes needs to send an email, emit a notification, or call a payment service. These side effects do not automatically participate in the database transaction. If an email is sent before the transaction commits and the transaction then rolls back, users may receive a notification for a change that was never persisted.
 
-Với tác động quan trọng, có thể ghi một sự kiện hoặc bản ghi outbox trong cùng giao dịch với thay đổi nghiệp vụ, rồi một tiến trình khác gửi thông báo sau khi commit. Cách này giúp giảm rủi ro mất sự kiện hoặc gửi thông báo sai thời điểm. Không nên giữ transaction cơ sở dữ liệu mở trong lúc chờ một dịch vụ mạng bên ngoài.
+For important side effects, record an event or outbox row in the same transaction as the business change, then let a separate process dispatch notifications after commit. This reduces the risk of lost events or premature notifications. Do not hold a database transaction open while waiting on an external network service.
 
-## 7. Kiểm tra đầu vào, quyền truy cập và lỗi
+## 7. Input Validation, Access Control, and Errors
 
-Truy vấn và command đều cần kiểm tra dữ liệu, nhưng mục đích kiểm tra khác nhau.
+Both queries and commands require validation, though their validation purposes differ.
 
-- **Kiểm tra đầu vào:** xác minh kiểu dữ liệu, định dạng, trường bắt buộc và giới hạn độ dài. Có thể thực hiện tại Controller hoặc lớp nhận request.
-- **Kiểm tra quy tắc nghiệp vụ:** xác minh thao tác có hợp lệ với trạng thái hiện tại không. Phải được bảo vệ trong Model hoặc dịch vụ nghiệp vụ.
-- **Kiểm tra quyền truy cập:** xác minh người dùng được xem hoặc thay đổi tài nguyên nào. Cần áp dụng cho cả query và command.
-- **Kiểm tra tính nhất quán:** xác minh dữ liệu chưa bị thay đổi theo cách làm cho thao tác hiện tại không còn hợp lệ. Có thể cần giao dịch, khóa hoặc kiểm tra phiên bản.
+- **Input validation:** verifies data types, formats, required fields, and length limits. Can be performed in the Controller or request-binding layer.
+- **Business rule checks:** verify whether the operation is valid given the current state. Must be enforced inside the Model or business service.
+- **Access control checks:** verify which resources the user can view or modify. Must apply to both queries and commands.
+- **Consistency checks:** verify data has not changed in a way that invalidates the current operation. May require transactions, locks, or version checks.
 
-Không nên tin các giá trị quyền hạn hoặc trạng thái do trình duyệt gửi lên. Máy chủ cần xác định người dùng từ phiên hoặc token đã xác thực, tải tài nguyên trong phạm vi được phép và áp dụng quy tắc trước khi lưu.
+Never trust permission or status values sent by the browser. The server must identify the user from an authenticated session or token, load resources within permitted scope, and apply rules before saving.
 
-Lỗi nên được chuyển thành phản hồi phù hợp:
+Errors should be translated into appropriate responses:
 
-| Tình huống | Cách phản hồi thường dùng |
+| Scenario | Common Response |
 |---|---|
-| Request sai định dạng hoặc thiếu trường bắt buộc | 400 Bad Request hoặc 422 Unprocessable Content theo quy ước API |
-| Không tìm thấy tài nguyên hoặc không hiển thị trong phạm vi người dùng | 404 Not Found |
-| Đã xác thực nhưng không có quyền thao tác | 403 Forbidden, nếu chính sách cho phép tiết lộ tài nguyên |
-| Chuyển trạng thái vi phạm quy tắc nghiệp vụ | 409 Conflict hoặc lỗi nghiệp vụ được ánh xạ theo hợp đồng API |
-| Phiên bản dữ liệu đã thay đổi | 409 Conflict |
-| Lỗi ngoài dự kiến | 500 Internal Server Error với mã theo dõi phù hợp |
+| Malformed request or missing required field | `400 Bad Request` or `422 Unprocessable Content` per API convention |
+| Resource not found or not visible within user's scope | `404 Not Found` |
+| Authenticated but lacking permission to perform operation | `403 Forbidden`, if policy permits disclosing resource existence |
+| State transition violates business rules | `409 Conflict` or business error mapped per API contract |
+| Stale data version | `409 Conflict` |
+| Unexpected error | `500 Internal Server Error` with an appropriate tracking ID |
 
-Phản hồi cho người dùng nên giải thích điều họ có thể làm tiếp theo. Không trả stack trace, câu truy vấn SQL hoặc thông tin cấu hình nội bộ trong response. Chi tiết kỹ thuật cần được ghi log có kiểm soát để phục vụ chẩn đoán.
+Responses to users should explain what they can do next. Do not return stack traces, SQL queries, or internal configuration details in responses. Technical details should be logged in a controlled manner for diagnostics.
 
-## 8. Phân biệt CQS và CQRS
+## 8. Distinguishing CQS and CQRS
 
-Nguyên tắc Command–Query Separation (CQS) khuyến khích một thao tác ở cấp phương thức tập trung vào một mục đích: hoặc trả về thông tin, hoặc yêu cầu thay đổi trạng thái. Theo cách diễn đạt chặt chẽ của CQS, command không đồng thời trả về dữ liệu truy vấn; trong dịch vụ ứng dụng, kết quả thực hiện như mã định danh hoặc phiên bản mới vẫn có thể được trả riêng mà không gộp việc đọc chi tiết vào command. Ví dụ, phương thức getTaskDetails đọc dữ liệu; phương thức completeTask thực hiện thay đổi. Việc phân biệt này làm hợp đồng của phương thức dễ hiểu và dễ kiểm thử.
+The Command–Query Separation (CQS) principle encourages each method-level operation to focus on one purpose: either returning information or requesting a state change. Under a strict reading of CQS, a command does not simultaneously return query data; in application services, an execution outcome such as an identifier or new version can still be returned without mixing detailed reads into the command. For example, `getTaskDetails` reads data; `completeTask` performs a change. This distinction makes method contracts easier to understand and test.
 
-Command Query Responsibility Segregation (CQRS) mở rộng ý tưởng phân tách trách nhiệm đọc và ghi ở cấp kiến trúc. Trong một hệ thống CQRS, mô hình đọc và mô hình ghi có thể được thiết kế riêng, thậm chí dùng các cấu trúc lưu trữ khác nhau để phục vụ yêu cầu riêng.
+Command Query Responsibility Segregation (CQRS) extends the separation of read and write responsibilities to the architectural level. In a CQRS system, the read model and write model can be designed separately, even using different storage structures to serve distinct requirements.
 
-Không phải ứng dụng MVC nào cũng cần CQRS. Nhiều ứng dụng có thể dùng chung cơ sở dữ liệu và cùng hệ thống Model, chỉ tách rõ phương thức query và command. CQRS có thêm chi phí đồng bộ dữ liệu, vận hành và xử lý nhất quán cuối cùng; chỉ nên áp dụng khi nhu cầu đọc và ghi thực sự khác biệt đáng kể.
+Not every MVC application needs CQRS. Many applications can share a single database and the same Model system, simply keeping query and command methods distinct. CQRS adds data synchronization, operational, and eventual consistency costs; adopt it only when read and write demands genuinely diverge significantly.
 
-Có thể phân biệt ở mức khái quát:
+At a high level, they can be distinguished as:
 
-| Cách tiếp cận | Phạm vi phân tách | Hệ quả |
+| Approach | Scope of Separation | Consequence |
 |---|---|---|
-| CQS | Mục đích của phương thức | Một phương thức tập trung vào đọc hoặc thay đổi |
-| Tách query và command trong Model | Nhóm dịch vụ hoặc use case | Hợp đồng, quyền và giao dịch rõ hơn |
-| CQRS | Mô hình kiến trúc đọc và ghi | Có thể có mô hình dữ liệu và đường triển khai riêng |
+| CQS | Purpose of a method | Each method focuses on either reading or mutating |
+| Separating query and command in the Model | Service groups or use cases | Clearer contracts, permissions, and transactions |
+| CQRS | Architectural read and write models | Can have separate data models and deployment paths |
 
-## 9. Kiểm thử truy vấn và command
+## 9. Testing Queries and Commands
 
-Hai loại thao tác cần các trường hợp kiểm thử khác nhau.
+The two operation types call for different test cases.
 
-### 9.1. Kiểm thử truy vấn
+### 9.1. Testing Queries
 
-- Trả đúng dữ liệu khi tài nguyên tồn tại và người dùng có quyền xem.
-- Không trả dữ liệu thuộc người dùng hoặc tổ chức khác.
-- Xử lý đúng trường hợp không có kết quả.
-- Bộ lọc, phân trang và sắp xếp hoạt động đúng.
-- Không làm thay đổi trạng thái nghiệp vụ sau khi truy vấn.
+- Returns accurate data when the resource exists and the user has permission to view it.
+- Does not return data belonging to other users or organizations.
+- Handles empty results properly.
+- Filters, pagination, and sorting work accurately.
+- Leaves business state unchanged after the query.
 
-### 9.2. Kiểm thử command
+### 9.2. Testing Commands
 
-- Thực hiện thay đổi khi dữ liệu và trạng thái hiện tại hợp lệ.
-- Từ chối chuyển trạng thái không được phép.
-- Từ chối người dùng không có quyền.
-- Không để lại thay đổi một phần khi giao dịch thất bại.
-- Xử lý đúng hai request cạnh tranh trên cùng tài nguyên.
-- Gửi hoặc ghi nhận tác động phụ theo đúng thời điểm commit.
+- Applies changes when input data and current state are valid.
+- Rejects disallowed state transitions.
+- Rejects unauthorized users.
+- Leaves no partial changes when a transaction fails.
+- Handles two competing requests on the same resource properly.
+- Dispatches or records side effects at the proper commit boundary.
 
-Kiểm thử đơn vị cho Model có thể xác minh quy tắc chuyển trạng thái mà không cần chạy web server. Kiểm thử tích hợp xác minh giao dịch và repository hoạt động đúng. Kiểm thử Controller xác minh HTTP method, binding, quyền truy cập và cách ánh xạ lỗi. Với luồng quan trọng, kiểm thử từ request đến response giúp xác minh hợp đồng giữa các thành phần.
+Unit tests for the Model can verify state transition rules without running a web server. Integration tests verify that transactions and repositories behave properly. Controller tests verify HTTP methods, binding, access control, and error mapping. For critical flows, request-to-response tests verify the contract across components.
 
-## 10. Những điểm cần ghi nhớ
+## 10. Key Takeaways
 
-Truy vấn cung cấp thông tin và không làm thay đổi trạng thái nghiệp vụ. Command thể hiện ý định thực hiện một hành động và phải tuân theo quy tắc, quyền truy cập cùng chính sách giao dịch của ứng dụng.
+Queries supply information and do not alter business state. Commands express intent to perform an action and must obey the application's rules, access controls, and transaction policies.
 
-Trong MVC, Controller nhận request và điều phối thao tác; Model thực hiện truy vấn hoặc bảo vệ thay đổi trạng thái; View trình bày kết quả. Truy vấn nên trả dữ liệu vừa đủ cho nhu cầu đọc. Command nên mô tả ý định rõ ràng, kiểm tra điều kiện và thực hiện thay đổi nguyên tử khi cần.
+In MVC, the Controller receives requests and dispatches operations; the Model executes queries or guards state changes; the View presents results. Queries should return just enough data for reading needs. Commands should express clear intent, validate conditions, and perform atomic updates when required.
 
-Tách rõ hai loại thao tác giúp tránh việc request đọc vô tình gây thay đổi dữ liệu, giúp quy tắc nghiệp vụ không bị phân tán vào giao diện và giúp xử lý đồng thời, lỗi cùng kiểm thử có chủ đích. CQS là nguyên tắc hữu ích để bắt đầu; CQRS là lựa chọn kiến trúc rộng hơn, chỉ cần thiết khi mô hình đọc và ghi có nhu cầu khác biệt thực sự.
+Separating these two kinds of operations prevents read requests from accidentally mutating data, keeps business rules from scattering into the UI, and brings clarity to concurrency handling, error handling, and testing. CQS is a practical starting principle; CQRS is a broader architectural option needed only when read and write models have genuinely distinct requirements.

@@ -1,48 +1,48 @@
-# Phụ thuộc ẩn giữa mã nghiệp vụ với cấu hình pointcut trong Aspect-Oriented Programming (AOP)
+# Hidden Coupling Between Business Code and Pointcut Configuration in Aspect-Oriented Programming (AOP)
 
-## 1. Vấn đề kiến trúc: mã không gọi advice nhưng vẫn phụ thuộc vào advice
+## 1. Architectural problem: code does not call advice, yet still depends on it
 
-**Aspect-Oriented Programming (AOP)** tách các mối quan tâm cắt ngang như logging, metrics, tracing, transaction, retry, audit và kiểm soát truy cập khỏi thân phương thức nghiệp vụ. Một **pointcut** xác định tập *join point* được chọn; **advice** thêm hành vi tại những điểm ấy; cơ chế **weaving**, instrumentation hoặc proxy kết nối advice với mã chạy thật.
+**Aspect-Oriented Programming (AOP)** separates cross-cutting concerns such as logging, metrics, tracing, transactions, retries, auditing, and access control out of business method bodies. A **pointcut** specifies the selected set of *join points*; **advice** adds behavior at those points; **weaving**, instrumentation, or proxy mechanisms connect advice to live execution code.
 
-Điểm dễ bị bỏ qua là **phụ thuộc vẫn tồn tại dù không có lời gọi trực tiếp trong source code**. Một phương thức có thể hoạt động đúng chỉ khi advice quanh nó thực hiện một việc ngầm định: mở transaction, lưu audit event, truyền context, kiểm tra quyền, biến đổi lỗi, đo thời gian hay retry. Nếu pointcut ngừng khớp sau lần đổi tên/package/chữ ký, phương thức vẫn có thể biên dịch và các unit test trực tiếp vẫn chạy, nhưng hợp đồng vận hành hoặc an toàn đã bị phá vỡ.
+An easily overlooked fact is that **coupling still exists even when there is no direct call in source code**. A method may function properly only when surrounding advice performs an implicit task: opening a transaction, saving an audit event, propagating context, checking permissions, translating errors, measuring duration, or retrying. If the pointcut stops matching after a rename, package move, or signature change, the method may still compile and direct unit tests may still pass, yet the operational or safety contract is broken.
 
-Đây là **phụ thuộc ẩn giữa mã nghiệp vụ và cấu hình pointcut**: cấu hình chọn join point dựa trên cấu trúc chương trình, trong khi hành vi thực tế của chương trình phụ thuộc ngược lại vào cấu hình đó. Compiler thường không kiểm tra được toàn bộ mối quan hệ này, nhất là với biểu thức chọn điểm ở runtime, file cấu hình hoặc metadata được đọc khi khởi động.
+This is **hidden coupling between business code and pointcut configuration**: the join-point selection configuration depends on program structure, while the actual program behavior depends back on that configuration. Compilers generally cannot verify this entire relationship, especially with runtime pointcut expressions, configuration files, or metadata read at startup.
 
-Ví dụ:
+Example:
 
 ~~~text
-Ý định: mọi thao tác thay đổi trạng thái đơn hàng phải có audit.
+Intent: every operation modifying order state must be audited.
 
-Pointcut: tên phương thức bắt đầu bằng "submit".
-Ban đầu: submitOrder(...) được chọn -> audit chạy.
-Refactor: đổi thành placeOrder(...) -> nghiệp vụ vẫn chạy.
-Hệ quả: pointcut không còn chọn phương thức -> audit mất âm thầm.
+Pointcut: method names starting with "submit".
+Initially: submitOrder(...) matches -> audit runs.
+Refactor: renamed to placeOrder(...) -> business logic still runs.
+Consequence: pointcut no longer matches the method -> audit silently disappears.
 ~~~
 
-Sai sót này không nhất thiết hiện ra bằng một exception. Đặc biệt nguy hiểm khi advice là một phần của ranh giới bảo mật, transaction hoặc cơ chế bảo đảm tính nhất quán.
+This defect does not necessarily surface as an exception. It is especially dangerous when advice forms part of a security boundary, transaction, or consistency mechanism.
 
-**Mục tiêu:** hiểu chính xác phụ thuộc ẩn hình thành thế nào; phân loại rủi ro khi refactor; dùng một thiết kế khai báo chính sách rõ ràng và các phép kiểm tra tự động để phát hiện mất/nhân đôi advice; phân biệt những gì AOP thật sự bảo đảm với những gì kiến trúc vẫn phải bảo vệ ở boundary nghiệp vụ.
+**Goal:** understand precisely how hidden coupling forms; classify refactoring risks; use explicit policy declarations and automated checks to detect missing or duplicated advice; and distinguish what AOP truly guarantees from what the architecture must still protect at business boundaries.
 
-## 2. Những khái niệm cần phân biệt
+## 2. Concepts to distinguish
 
-| Khái niệm | Ý nghĩa | Liên quan tới phụ thuộc ẩn |
+| Concept | Meaning | Relevance to Hidden Coupling |
 | --- | --- | --- |
-| Join point | Điểm mà cơ chế AOP hỗ trợ can thiệp, chẳng hạn lời gọi hoặc thực thi phương thức | Nếu đường chạy không đi qua join point được chọn, advice không có tác dụng |
-| Pointcut | Điều kiện nhận diện join point: tên, kiểu, package, annotation, chữ ký, context... | Có thể phụ thuộc vào cách đặt tên hoặc tổ chức mã thay vì ý nghĩa nghiệp vụ |
-| Advice | Hành vi trước/sau/quanh join point, khi trả kết quả hoặc ném lỗi | Thay đổi đặc tính quan sát, an toàn hoặc semantics của lời gọi |
-| Weaving / proxy | Cơ chế gắn advice vào execution | Quyết định những lời gọi nào có thể bị chặn trên thực tế |
-| Cross-cutting contract | Cam kết áp dụng cho nhiều thao tác, như “mọi lệnh ghi phải được audit” | Hợp đồng có thể không hiện diện trong chữ ký phương thức |
-| Pointcut coverage | Phần giao giữa tập join point **cần** áp dụng và tập join point **thực tế** được chọn | Mất coverage hoặc chọn thừa đều là lỗi kiến trúc |
+| Join point | Point where the AOP mechanism supports intervention, such as method call or method execution | If execution skips the selected join point, advice has no effect |
+| Pointcut | Predicate identifying join points: name, type, package, annotation, signature, context, etc. | May depend on naming or code organization rather than business meaning |
+| Advice | Behavior before/after/around a join point, on return or throw | Alters observability, safety, or call semantics |
+| Weaving / proxy | Mechanism attaching advice to execution | Determines which calls can actually be intercepted |
+| Cross-cutting contract | Commitment spanning multiple operations, such as "every write must be audited" | The contract may not be visible in the method signature |
+| Pointcut coverage | Intersection between join points that **must** be covered and join points **actually** selected | Missing coverage or over-selection are both architectural bugs |
 
-**Pointcut không phải policy nghiệp vụ.** Một biểu thức “mọi phương thức bắt đầu bằng `save`” là cách chọn code theo hình dạng. Nó không bảo đảm mọi thao tác có side effect đều nằm trong tập đó. Ngược lại, tên `savePreview` chưa chắc đại diện cho một hành động ghi trạng thái quan trọng.
+**A pointcut is not a business policy.** An expression like "all methods starting with `save`" selects code by shape. It does not guarantee every operation with side effects falls into that set. Conversely, a name like `savePreview` may not represent a critical state-mutating action.
 
-Điểm quan trọng hơn: **“method được chọn” khác “advice đã chạy cho đúng đường nghiệp vụ”**. Một pointcut có thể khớp một phương thức trên lý thuyết nhưng đường gọi thực tế đi trực tiếp vào target, đi qua lớp khác, chạy trên thread callback hoặc không đi qua proxy. Cần kiểm tra cả tập khớp và đường thực thi thật.
+More importantly: **"method selected" differs from "advice executed on the right business path"**. A pointcut can match a method on paper while actual calls invoke the target directly, go through another class, execute on a callback thread, or bypass proxies. Both the matched set and actual execution paths must be checked.
 
-## 3. Hai chiều của phụ thuộc và chiều thứ ba giữa các aspect
+## 3. Two directions of coupling and a third dimension across aspects
 
-### 3.1 Aspect phụ thuộc vào cấu trúc mã nghiệp vụ
+### 3.1 Aspect depends on business code structure
 
-Một pointcut thường biểu diễn các điều kiện kiểu:
+A pointcut typically expresses conditions such as:
 
 ~~~text
 execution(package.orders.*.submit*(..))
@@ -51,26 +51,26 @@ within(package.services.*)
 method_signature = (name, parameter_types, declaring_type)
 ~~~
 
-Đây là **biểu thức khái niệm** để diễn đạt các kiểu lựa chọn, không phải cú pháp chung do mọi engine AOP đều hỗ trợ. Nếu đổi `package.orders` thành `package.checkout` hoặc `submitOrder` thành `placeOrder`, việc chọn có thể thay đổi dù logic bên trong không đổi.
+These are **conceptual expressions** illustrating selection styles, not universal syntax supported by every AOP engine. Changing `package.orders` to `package.checkout` or `submitOrder` to `placeOrder` can change what matches even though internal logic is unchanged.
 
-Điều này là coupling từ cấu hình aspect tới *hình dạng* codebase: cấu hình cần biết package, modifier, khai báo method hoặc metadata nào tồn tại.
+This is coupling from aspect configuration to codebase *shape*: configuration must know which packages, modifiers, method declarations, or metadata exist.
 
-### 3.2 Mã nghiệp vụ phụ thuộc vào tác dụng của advice
+### 3.2 Business code depends on advice effects
 
-Ví dụ phương thức gọi repository giả định transaction đã được mở bởi advice. Nếu bị gọi trực tiếp mà không qua cơ chế AOP, kết quả có thể khác, side effect không được rollback hoặc kiểm soát truy cập bị bỏ qua. Đây là coupling theo chiều ngược lại: mã nghiệp vụ không import aspect, nhưng hành vi đúng của nó lại trông chờ side effect từ aspect.
+For example, a method calling a repository assumes a transaction has already been opened by advice. If called directly without the AOP mechanism, results may differ, side effects may not roll back, or access checks may be skipped. This is coupling in the reverse direction: business code never imports the aspect, yet its correct behavior relies on side effects from the aspect.
 
-Cần phân biệt **hỗ trợ quan sát** và **bất biến bắt buộc**:
+Distinguish **observational support** from **mandatory invariants**:
 
-- Mất một phép đo latency có thể làm giảm khả năng chẩn đoán nhưng không nhất thiết làm thay đổi kết quả nghiệp vụ.
-- Mất audit bắt buộc, kiểm tra quyền, transaction hoặc ràng buộc nhất quán có thể là lỗi nghiêm trọng.
-- Retry advice có thể làm tăng số lần chạy mã gốc và side effect; nếu nghiệp vụ ngầm trông đợi retry, đó là một phụ thuộc dễ bị bỏ sót.
-- Một exception translator có thể làm caller kỳ vọng loại lỗi khác với loại mà phương thức gốc ném ra.
+- Losing a latency measurement reduces diagnostics without necessarily altering business results.
+- Losing mandatory auditing, permission checks, transactions, or consistency constraints can be a severe bug.
+- Retry advice can increase execution counts of target code and side effects; if business logic implicitly expects retries, that is an easily missed dependency.
+- An exception translator can cause callers to expect a different error type than what the underlying method throws.
 
-**Không nên biến một hiệu ứng ngầm thành điều kiện an toàn duy nhất nếu kiến trúc còn các đường truy cập không được bảo vệ.** Đối với ranh giới quan trọng, cần một điểm cưỡng chế thống nhất và/hoặc kiểm soát bổ sung tại tầng sở hữu dữ liệu/tài nguyên.
+**Never make an implicit effect the sole safety condition if the architecture still has unprotected access paths.** For critical boundaries, establish a unified enforcement point and/or supplemental controls at the data/resource-owning layer.
 
-### 3.3 Các aspect phụ thuộc vào thứ tự nhau
+### 3.3 Aspects depend on one another's ordering
 
-Giả sử cùng join point có:
+Suppose the same join point has:
 
 - Authorization advice.
 - Transaction advice.
@@ -78,80 +78,80 @@ Giả sử cùng join point có:
 - Audit advice.
 - Metrics advice.
 
-Thứ tự có thể quyết định việc kiểm tra quyền diễn ra trước hay sau side effect, mỗi lần retry có transaction riêng hay dùng chung, audit đếm một request logic hay từng attempt, metrics đo thời gian nghiệp vụ hay cả retry, và exception nào được quan sát.
+Ordering can determine whether permission checks occur before or after side effects, whether each retry gets its own transaction or shares one, whether audit counts one logical request or each attempt, whether metrics measure business work or include retries, and which exception is observed.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~text
 Metrics(Retry(Transaction(Operation)))
-  -> metrics đo cả thời gian retry.
+  -> metrics measure total time including retries.
 
 Retry(Metrics(Transaction(Operation)))
-  -> metrics có thể ghi từng attempt bên trong retry.
+  -> metrics may record each attempt inside retry.
 ~~~
 
-Không có một thứ tự mặc định đúng cho mọi bài toán. Nhưng **thứ tự là một phần của hợp đồng thực thi**, phải được khai báo, kiểm tra và đưa vào test tích hợp. Nếu chỉ đổi ưu tiên aspect mà dashboard thay đổi đơn vị đếm, hệ thống đã thay đổi semantics của phép đo dù mã nghiệp vụ vẫn như cũ.
+There is no single default order right for every problem. However, **ordering is part of the execution contract** and must be declared, verified, and covered by integration tests. If changing only an aspect precedence shifts dashboard counting units, the system changed measurement semantics while business code stayed identical.
 
-## 4. Cách pointcut trở nên giòn khi mã được refactor
+## 4. How pointcuts become brittle during refactoring
 
-### 4.1 Đổi tên phương thức
+### 4.1 Renaming methods
 
-Pointcut dùng `get*`, `save*`, `delete*`, `submit*` có thể mất match khi đổi động từ, dùng alias hoặc gom API. Tên cũng có thể mang ý nghĩa khác với hành vi thật. **Không dùng prefix tên method làm nguồn quyết định quyền truy cập hoặc transaction bắt buộc.**
+Pointcuts using `get*`, `save*`, `delete*`, or `submit*` can lose matches when verbs change, aliases are used, or APIs are consolidated. Names can also diverge from actual behavior. **Do not use method name prefixes as the source of truth for access control or mandatory transactions.**
 
-### 4.2 Đổi package hoặc chuyển lớp
+### 4.2 Changing packages or moving classes
 
-Pointcut giới hạn `within(com.company.orders..*)` có thể bỏ sót phương thức khi di chuyển nó sang module mới. Ngược lại, thêm một utility class vào package được chọn có thể khiến advice bắt cả code không dự kiến.
+A pointcut scoped to `within(com.company.orders..*)` can miss a method moved to a new module. Conversely, placing a utility class in the selected package can cause advice to intercept unintended code.
 
-### 4.3 Đổi chữ ký, overload hoặc generic
+### 4.3 Changing signatures, overloads, or generics
 
-Thay `save(String id)` bằng `save(OrderId id)`, thêm tham số context, overload method, hoặc tạo bridge method do generic có thể thay đổi cách engine nhận diện chữ ký. Java reflection trên interface có thể thấy annotation khác với reflection trên implementation. Không suy ra từ một method name rằng mọi overload có cùng chính sách.
+Replacing `save(String id)` with `save(OrderId id)`, adding a context parameter, overloading a method, or generating bridge methods from generics can alter how engines match signatures. Java reflection on an interface may see different annotations than reflection on the implementation. Never infer from a method name that all overloads share the same policy.
 
-### 4.4 Đổi visibility, phương thức static/final và cơ chế weaving
+### 4.4 Changing visibility, static/final methods, and weaving mechanisms
 
-Khả năng chặn method `private`, `final`, `static`, constructor, field access, self-invocation hoặc lời gọi trực tiếp phụ thuộc engine và cách gắn advice. Một cơ chế dùng proxy interface sẽ có khả năng khác cơ chế weaving bytecode. Không ghi kết luận “AOP luôn chặn mọi lời gọi” hoặc “AOP luôn bỏ qua mọi phương thức nội bộ” mà không xác nhận công nghệ đang dùng.
+Whether `private`, `final`, `static` methods, constructors, field accesses, self-invocations, or direct calls can be intercepted depends on the engine and attachment mechanism. Interface proxies have different capabilities than bytecode weaving. Never state "AOP always intercepts every call" or "AOP always skips internal methods" without verifying the technology in use.
 
-### 4.5 Chuyển đồng bộ sang bất đồng bộ
+### 4.5 Converting synchronous to asynchronous
 
-Trước refactor, phương thức trả kết quả sau khi hoàn thành công việc. Sau refactor, nó trả `CompletionStage` hoặc publisher gần như ngay lập tức. Advice quanh lời gọi cũ giờ chỉ nhìn thấy lúc **trả đối tượng biểu diễn tác vụ**, chưa phải lúc tác vụ hoàn tất.
+Before refactoring, the method returned a result after completing its work. After refactoring, it returns a `CompletionStage` or publisher almost immediately. Advice around the old call now observes only **returning the task handle**, not task completion.
 
-Hệ quả có thể là transaction đóng trước khi background task thao tác dữ liệu, metrics báo success quá sớm, hoặc authorization context không còn hiện diện khi callback dùng tài nguyên. Nếu chính sách cần theo dõi vòng đời async, phải chọn rõ join point của completion, subscription, terminal và cancellation, đồng thời quản lý context.
+Consequences include transactions closing before background tasks touch data, metrics reporting success too early, or authorization context missing when callbacks access resources. If a policy must track async lifecycles, explicitly select join points for completion, subscription, terminal signals, and cancellation while managing context propagation.
 
-### 4.6 Thay đổi đường gọi và bypass
+### 4.6 Changing call paths and bypassing
 
-Một lớp ban đầu chỉ được gọi qua proxy nhưng sau refactor lại được tạo trực tiếp bằng `new`, hoặc code nội bộ gọi `this.operation()`, có thể đi vòng điểm chặn. Test chỉ gọi trực tiếp vào implementation sẽ không xác nhận AOP hoạt động. Phải dùng đúng entrypoint mà production gọi và kiểm tra thêm đường bypass có thể xảy ra.
+A class originally called only via a proxy may later be instantiated directly via `new`, or internal code may call `this.operation()`, bypassing the interception point. Tests invoking the implementation directly will not confirm AOP works. Use the actual production entry point and check for possible bypass paths.
 
-## 5. Phân biệt thiếu coverage và chọn thừa
+## 5. Distinguishing under-coverage from over-selection
 
-Gọi:
+Let:
 
-- `R` là tập join point **bắt buộc** phải áp dụng một chính sách.
-- `M` là tập join point **được pointcut chọn** trong runtime/biên dịch thực tế.
+- `R` be the set of join points **required** to have a policy applied.
+- `M` be the set of join points **actually selected** by the pointcut at compile time or runtime.
 
-Khi đó:
+Then:
 
-- **False negative:** phần thuộc `R` nhưng không thuộc `M`. Ví dụ thao tác ghi không được audit.
-- **False positive:** phần thuộc `M` nhưng không thuộc `R`. Ví dụ pointcut mở transaction cho một hàm chuyển đổi dữ liệu thuần túy.
-- **Đúng mục tiêu:** phần giao `R ∩ M`, nhưng vẫn cần kiểm tra thời điểm và thứ tự chạy advice.
+- **False negative:** elements in `R` but not in `M`. E.g., a write operation missing audit.
+- **False positive:** elements in `M` but not in `R`. E.g., a pointcut opening a transaction for a pure data conversion function.
+- **On target:** the intersection `R ∩ M`, though advice timing and ordering still require verification.
 
-Có thể minh họa:
+This can be illustrated as:
 
 ~~~text
-Bắt buộc bảo vệ R:  [submit] [place] [cancel]
-Pointcut hiện tại M: [submit] [status] [helper]
+Required protection R: [submit] [place] [cancel]
+Current pointcut M:    [submit] [status] [helper]
 
-Thiếu: [place] [cancel]
-Chọn thừa: [status] [helper]
+Missing:       [place] [cancel]
+Over-selected: [status] [helper]
 ~~~
 
-False positive cũng có hại: đo lặp, tăng CPU, log dữ liệu nhạy cảm, mở transaction không cần thiết, đổi loại exception hoặc khiến chức năng bị từ chối sai. Một điểm cắt rất rộng **không bảo đảm an toàn hơn** nếu nó thay đổi semantics ngoài dự kiến.
+False positives are harmful too: duplicate measurements, higher CPU usage, logging sensitive data, opening unnecessary transactions, altering exception types, or wrongly rejecting valid features. A very wide pointcut **does not guarantee greater safety** if it alters semantics unexpectedly.
 
-Với chính sách bảo mật, không nên dựa vào việc “không có lỗi trong log” để suy ra coverage đủ: **một advice không bao giờ chạy sẽ không tự ghi log rằng mình đã bị bỏ qua**.
+For security policies, never infer sufficient coverage from "no errors in the logs": **advice that never runs will not log that it was skipped**.
 
-## 6. Ví dụ Java 17+ độc lập: lỗi do pointcut theo tên
+## 6. Standalone Java 17+ example: failure from name-based pointcuts
 
-Ví dụ dùng **JDK dynamic proxy** để minh họa một điểm cắt theo tên và một điểm cắt có khai báo tường minh. Hai method `submit` và `place` đều là thao tác nghiệp vụ có yêu cầu audit. Pointcut theo tên chỉ bắt `submit`, nên `place` chạy mà mất audit; phiên bản dùng `@Audited` chọn cả hai theo metadata đã khai báo.
+This example uses a **JDK dynamic proxy** to compare a name-based pointcut with an explicit metadata-based pointcut. Both `submit` and `place` are business operations requiring auditing. The name-based pointcut catches only `submit`, so `place` runs without audit; the `@Audited` version selects both via declared metadata.
 
-**Tệp: `PointcutCouplingDemo.java`**
+**File: `PointcutCouplingDemo.java`**
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -206,7 +206,7 @@ public class PointcutCouplingDemo {
             try {
                 return method.invoke(target, args);
             } catch (InvocationTargetException ex) {
-                // Giữ nguyên nguyên nhân lỗi nghiệp vụ.
+                // Preserve original business error cause.
                 throw ex.getCause();
             }
         };
@@ -239,14 +239,14 @@ public class PointcutCouplingDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ~~~bash
 javac PointcutCouplingDemo.java
 java PointcutCouplingDemo
 ~~~
 
-**Stdout xác định:**
+**Deterministic stdout:**
 
 ~~~text
 -- name-based pointcut --
@@ -261,22 +261,22 @@ saved D
 status E
 ~~~
 
-Đọc kết quả:
+Reading the output:
 
-1. `byName.submit("A")` in `audit submit` trước `saved A` vì phương thức có tên khớp prefix.
-2. `byName.place("B")` vẫn thực thi business code và trả `saved B` nhưng không có audit; đây là **mất hành vi ngầm** mà việc nhìn giá trị trả về không phát hiện được.
-3. `byContract.submit("C")` và `byContract.place("D")` đều có `@Audited` trên **method của interface**, do đó proxy nhận metadata và ghi audit.
-4. `status("E")` không có annotation và không được audit theo chính sách minh họa.
+1. `byName.submit("A")` prints `audit submit` before `saved A` because the method name matches the prefix.
+2. `byName.place("B")` still executes business code and returns `saved B`, yet has no audit; this is **silent loss of implicit behavior** undetectable by inspecting the return value.
+3. `byContract.submit("C")` and `byContract.place("D")` both carry `@Audited` on the **interface method**, so the proxy reads the metadata and writes the audit.
+4. `status("E")` has no annotation and is not audited under the illustrated policy.
 
-Cần hiểu đúng giá trị của annotation: **khai báo tường minh giúp phản ánh ý định**, nhưng **không tự bảo đảm đầy đủ**. Nếu thêm phương thức ghi mới rồi quên `@Audited`, phiên bản annotation cũng có thể bỏ sót. Muốn bảo đảm mọi operation bắt buộc phải được bảo vệ, phải có danh sách chính sách chuẩn và bài kiểm tra đối chiếu coverage. Với việc kiểm soát quyền, “không có annotation” ở ranh giới cần bảo vệ phải dẫn tới **từ chối hoặc lỗi cấu hình**, thay vì “cho phép vì không thấy rule”.
+Understand the real value of annotations: **explicit declaration reflects intent**, yet **does not automatically guarantee completeness**. If a new write method is added and `@Audited` is forgotten, the annotation-based version can miss it too. To guarantee every required operation is protected, maintain a canonical policy catalog and coverage verification tests. For access control, "missing annotation" at a protected boundary must lead to **denial or a configuration error**, rather than "allow because no rule was seen."
 
-**Giới hạn của mẫu:** `decorate` tạo một proxy trên interface. Nó chỉ áp dụng advice cho lời gọi đi qua proxy đó; gọi `target.place("B")` trực tiếp sẽ không qua advice. Annotation được đặt trên interface vì `Method` mà JDK proxy cung cấp cho handler mô tả phương thức interface. Cơ chế AOP khác có thể lấy metadata từ implementation và có quy tắc kế thừa riêng. Ví dụ in audit trên console nhằm dễ kiểm chứng; hệ production cần audit sink có bảo đảm độ bền, điều kiện thất bại và chính sách bảo vệ dữ liệu phù hợp.
+**Model limitations:** `decorate` builds an interface proxy. It applies advice only to calls routed through that proxy; calling `target.place("B")` directly bypasses advice. Annotations sit on the interface because the `Method` passed by the JDK proxy to the handler describes the interface method. Other AOP mechanisms may read metadata from implementations and follow different inheritance rules. The example prints audits to console for easy verification; production systems need durable audit sinks, failure policies, and data protection.
 
-## 7. Biến phụ thuộc ẩn thành hợp đồng có thể kiểm tra
+## 7. Turning hidden coupling into testable contracts
 
-### 7.1 Định nghĩa danh mục các operation cần áp chính sách
+### 7.1 Define a catalog of operations requiring policies
 
-Thay vì để một regex âm thầm quyết định tác vụ nào quan trọng, lập một **operation catalog** hoặc manifest:
+Instead of letting a regex silently decide which tasks are critical, maintain an **operation catalog** or manifest:
 
 ~~~yaml
 operations:
@@ -294,74 +294,76 @@ operations:
     transaction: none
 ~~~
 
-Đây là **YAML minh họa kiến trúc**, không phải file cấu hình của một engine cụ thể. Mỗi operation có ID nghiệp vụ ổn định và yêu cầu chính sách rõ. Một lớp ánh xạ từ chữ ký method hoặc annotation sang operation ID phải được xác minh, đặc biệt khi đổi tên/refactor.
+This is **architectural illustration YAML**, not a configuration file for any specific engine. Each operation has a stable business ID and clear policy requirements. The mapping layer from method signature or annotation to operation ID must be verified, especially across renames/refactors.
 
-Manifest có thể được dùng trong bài kiểm tra khởi động hoặc build để so sánh:
+The manifest can be checked in startup or build tests to compare:
 
-- Operation nào bắt buộc có audit, authorization, transaction?
-- Pointcut runtime hiện chọn những join point nào?
-- Có operation bị bỏ sót, chọn thừa, trùng policy hoặc thiếu mapping không?
-- Có method mới cần phân loại mà chưa có mục trong manifest không?
+- Which operations require auditing, authorization, and transactions?
+- Which join points does the runtime pointcut currently select?
+- Are any operations missed, over-selected, policy-duplicated, or missing mappings?
+- Are there newly added methods requiring classification that lack an entry in the manifest?
 
-Khi câu trả lời không đúng, phát cảnh báo **có thể kiểm chứng** hoặc dừng khởi động đối với invariant bắt buộc. Không chỉ in một thông báo rồi để hệ thống bảo mật vận hành trong trạng thái mơ hồ.
+When any check fails, emit a **verifiable failure** or halt startup for mandatory invariants. Do not merely print a warning and let a security-critical system operate in an ambiguous state.
 
-### 7.2 Annotation với nội dung giàu ngữ nghĩa
+### 7.2 Semantically rich annotations
 
-Annotation tường minh như `@RequiresPermission("order.write")` hoặc `@Audited(category = "order")` bền hơn phụ thuộc vào prefix tên, vì nó mang **ý định** sang gần code nghiệp vụ. Tuy vậy:
+Explicit annotations like `@RequiresPermission("order.write")` or `@Audited(category = "order")` are more durable than name prefixes because they bring **intent** closer to business code. Even so:
 
-- Không dùng annotation như bằng chứng người gọi đã có quyền; advice phải kiểm tra principal, action, resource và context với dữ liệu tin cậy.
-- Cần quy định annotation đặt trên interface, implementation hay cả hai; kiểm tra inheritance, overload, generic bridge và default method theo công cụ thực tế.
-- Annotation ở sai vị trí hoặc không được công cụ đọc có thể vẫn tạo miss. Test coverage phải dùng đường gọi thực.
-- Một operation chuyển ý nghĩa từ “chỉ đọc” sang “cập nhật” cần thay policy ngay cả khi annotation vẫn còn.
-- Nhiều annotation có thứ tự tương tác: authorization, retry, transaction, audit phải có hợp đồng thực thi rõ.
+- Do not treat an annotation as proof the caller is authorized; advice must verify principal, action, resource, and context against trusted data.
+- Specify whether annotations go on interfaces, implementations, or both; check inheritance, overloads, generic bridges, and default methods in the actual tool.
+- Misplaced annotations or ones unread by the tool can still miss. Coverage tests must exercise real call paths.
+- An operation whose semantics shift from "read-only" to "mutating" needs a policy update even if the old annotation remains.
+- Multiple annotations interact in order: authorization, retry, transaction, and audit must have an explicit execution contract.
 
-### 7.3 Biên cưỡng chế chính sách rõ ràng
+For third-party APIs where annotations cannot be attached, a **typed registry** mapping methods/signatures to policies can work. However, the registry must stay synchronized and pass coverage tests when APIs change.
 
-Với thao tác cần **bảo đảm an toàn**, không nên chỉ dựa vào một matcher động không được kiểm thử. Kiến trúc có thể lựa chọn:
+### 7.3 Explicit policy enforcement boundaries
 
-- Một cổng xử lý lệnh (`command boundary`) bắt buộc đưa mọi lệnh ghi qua middleware có policy rõ.
-- Một interface truy cập tài nguyên được bao bọc và không tiết lộ đối tượng gốc cho caller không tin cậy.
-- Kiểm tra quyền và ràng buộc nhất quán tại nơi thực sự ghi dữ liệu, transaction hoặc kho tài nguyên.
-- Build-time weaving kết hợp kiểm tra điểm cắt và kiểm tra end-to-end; cần xác nhận kiểu join point thực tế chứ không suy từ tên công nghệ.
+For operations requiring **safety guarantees**, do not rely solely on an untested dynamic matcher. The architecture can choose:
 
-Các lựa chọn này có mục tiêu chung là **người sửa code nhìn thấy hợp đồng cần giữ** và **đường bypass bị giới hạn, phát hiện hoặc chặn**.
+- A `command boundary` gateway routing every write command through middleware with explicit policies.
+- Wrapped resource-access interfaces that never expose raw targets to untrusted callers.
+- Permission checks and consistency constraints where data writes, transactions, or resource stores actually execute.
+- Build-time weaving paired with pointcut inspection and end-to-end tests; verify the actual join point kinds rather than guessing from technology names.
 
-## 8. Kiểm soát thay đổi pointcut như một thay đổi hành vi
+These options share one goal: **developers modifying code can see the contract to uphold**, and **bypass paths are restricted, detected, or blocked**.
 
-Một thay đổi cấu hình pointcut có thể có tác động tương đương sửa code nghiệp vụ. Review cần trả lời:
+## 8. Governing pointcut changes as behavioral changes
 
-| Loại thay đổi | Nguy cơ | Kiểm tra đề xuất |
+A pointcut configuration change can carry the same impact as modifying business code. Reviews must answer:
+
+| Change Type | Risk | Recommended Verification |
 | --- | --- | --- |
-| Đổi tên method | Mất match hoặc thêm match do prefix | Diff tập join point trước/sau |
-| Chuyển package | Mất matcher theo package | Test coverage/operation catalog |
-| Thêm overload | Matcher chọn thêm hoặc bỏ một chữ ký | Kiểm tra signature chính xác |
-| Di chuyển annotation | Runtime không đọc được metadata | Kiểm tra annotation resolution trên đường gọi thật |
-| Thay interface/implementation | Proxy không còn chặn lời gọi dự định | Integration test qua entrypoint production |
-| Đổi advice order | Metrics, retry, transaction, authorization đổi semantics | Test hợp đồng kết quả và thứ tự side effect |
-| Chuyển sang async | Advice kết thúc trước công việc | Test completion, lỗi, hủy và context propagation |
-| Mở rộng wildcard | Instrument utility/hạ tầng, recursion hoặc overhead | So sánh tập chọn và performance test |
-| Thay wiring hoặc tạo target trực tiếp | Bypass advice | Test từ đầu vào đến điểm sử dụng resource |
+| Method rename | Lost match or extra match from prefix | Diff join point set before/after |
+| Package move | Lost package-based matcher | Coverage test / operation catalog |
+| Adding overload | Matcher includes or skips a signature | Verify exact signature |
+| Moving annotation | Metadata unread at runtime | Test annotation resolution on real call path |
+| Changing interface/impl | Proxy stops intercepting intended calls | Integration test via production entry point |
+| Changing advice order | Metrics, retry, transaction, authorization semantics shift | Test outcome and side-effect ordering contracts |
+| Converting to async | Advice exits before work finishes | Test completion, error, cancel, and context propagation |
+| Expanding wildcard | Instruments utilities/infra, causes recursion or overhead | Compare selected set and run performance test |
+| Changing wiring or direct instantiation | Bypasses advice | Test end-to-end from entry point to resource usage |
 
-Nếu công cụ AOP hỗ trợ liệt kê match, xuất danh sách đó vào CI và so sánh với tập kỳ vọng. Nếu không, viết phép thử chạy một đường đại diện cho từng operation và dùng một **fake advice/probe** xác nhận số lần kích hoạt, thứ tự và dữ liệu join point. Cần test âm tính để chứng minh operation ngoài scope không bị can thiệp.
+If the AOP tool can list matches, export that list in CI and compare against expected sets. Otherwise, write tests running a representative path per operation using a **fake advice/probe** to assert trigger counts, ordering, and join point data. Negative tests are required to prove out-of-scope operations are untouched.
 
-**Kiểm thử unit trực tiếp vào target chưa đủ.** Nó xác minh logic gốc, nhưng không xác minh weaving, proxy wiring, pointcut, thứ tự aspect, context hay exception translation. Ít nhất một lớp integration test phải gọi từ boundary thật.
+**Unit testing the target directly is insufficient.** It validates core logic, not weaving, proxy wiring, pointcuts, aspect ordering, context, or exception translation. At least one integration test layer must invoke through the real boundary.
 
-## 9. Thiết kế test đặc biệt cho phụ thuộc ẩn
+## 9. Designing tests specifically for hidden coupling
 
-### 9.1 Bất biến về coverage
+### 9.1 Coverage invariants
 
-Đối với mỗi operation bắt buộc audit:
+For every operation requiring mandatory auditing:
 
-1. Khi được gọi qua entrypoint hợp lệ, audit advice phải chạy đúng số lần theo hợp đồng.
-2. Khi code bị đổi tên hoặc thay chữ ký nhưng vẫn cùng operation ID, yêu cầu audit vẫn còn.
-3. Một operation ngoài phạm vi không nhận audit ngoài ý muốn.
-4. Khi thiếu binding bắt buộc, test hoặc khởi động phải báo lỗi thay vì bỏ qua im lặng.
+1. When called via a valid entry point, audit advice must run the exact contracted number of times.
+2. When code is renamed or signatures change under the same operation ID, the audit requirement remains intact.
+3. Out-of-scope operations do not receive unintended audits.
+4. When mandatory bindings are missing, tests or startup must fail rather than silently skip.
 
-Đối với authorization, bổ sung kiểm tra rằng bị từ chối thì **thao tác gốc không được chạy**, thông tin từ chối không làm lộ dữ liệu riêng và mọi đường gọi tài nguyên nhạy cảm đều được bảo vệ.
+For authorization, additionally verify that on denial **the underlying operation does not execute**, denial responses do not leak private data, and every path to sensitive resources is protected.
 
-### 9.2 Bất biến về thứ tự và side effect
+### 9.2 Ordering and side-effect invariants
 
-Với phối hợp authorization–transaction–retry–audit, dùng probe ghi trình tự các sự kiện. Chẳng hạn:
+For authorization–transaction–retry–audit composition, use probes recording event sequences. For example:
 
 ~~~text
 auth-check
@@ -372,140 +374,140 @@ transaction-commit
 audit-record
 ~~~
 
-Thứ tự trên chỉ là **một hợp đồng minh họa**, không phải quy tắc phổ quát. Khi đổi thứ tự aspect, test phải đánh giá quy tắc nghiệp vụ thực: authorization cần chạy trước side effect; audit có thể phải gắn với mỗi attempt hoặc kết quả commit tùy yêu cầu; transaction có thể bao quanh từng attempt hay toàn hoạt động. Quan trọng là test **có kỳ vọng tường minh**.
+This order is **an illustrative contract**, not a universal rule. When aspect order changes, tests must evaluate actual business rules: authorization should run before side effects; audit may need to bind per attempt or per committed outcome depending on requirements; transactions may wrap each attempt or the whole operation. What matters is that tests **assert explicit expectations**.
 
-### 9.3 Bất biến về đường bypass
+### 9.3 Bypass invariants
 
-- Tạo đối tượng qua cơ chế wiring thông thường và xác nhận lời gọi được chặn.
-- Thử tham chiếu trực tiếp vào target nếu kiến trúc có thể tạo ra nó; test phải phát hiện hoặc ràng buộc quyền truy cập.
-- Thử self-invocation, callback, background job, reflection hoặc API đi vào từ đường khác nếu chúng thực sự có trong ứng dụng.
-- Với multiple classloaders hoặc dynamic proxy, kiểm tra đúng interface/class và classloader cần áp dụng.
-- Thử exception, cancellation và các đường kết thúc sớm: advice có phát side effect thiếu hoặc nhân đôi không?
+- Instantiate objects via normal wiring and confirm calls are intercepted.
+- Attempt direct target references if the architecture makes them possible; tests must detect or restrict access.
+- Test self-invocation, callbacks, background jobs, reflection, or alternate APIs if they genuinely exist in the application.
+- With multiple classloaders or dynamic proxies, verify the proper interfaces/classes and classloaders apply.
+- Test exceptions, cancellations, and early exits: does advice emit missing or duplicate side effects?
 
-### 9.4 Khi refactor
+### 9.4 During refactoring
 
-Lập test mang tính *refactoring regression*: đổi tên một method giả lập, đổi package, thêm overload hoặc chuyển API sync sang async trong nhánh thử nghiệm, rồi quan sát coverage và hợp đồng điều khiển. Nếu pointcut không còn khớp thì test phải thất bại rõ ràng. Đây là cách hữu ích để phát hiện những phụ thuộc mà compiler thông thường không nhìn thấy.
+Build *refactoring regression* tests: on a test branch, rename a mock method, move a package, add an overload, or convert sync to async, then inspect coverage and control contracts. If the pointcut stops matching, tests must fail explicitly. This helps catch couplings invisible to standard compilers.
 
-## 10. Thứ tự thực thi: vì sao phụ thuộc dễ sinh lỗi ngầm?
+## 10. Execution ordering: why coupling easily spawns silent bugs
 
-Giả sử có quanh cùng một thao tác:
+Suppose the same operation is wrapped by:
 
 ~~~text
 Authorization -> Retry -> Transaction -> Business
 ~~~
 
-Nếu retry bên ngoài transaction, mỗi attempt có thể có transaction riêng. Nếu transaction ở ngoài retry, nhiều attempt có thể nằm trong một transaction, dẫn tới semantics rollback và lock khác. Nếu metrics nằm ngoài retry, nó đo latency tổng thể; nếu metrics nằm trong, nó đo mỗi attempt.
+With retry outside transaction, each attempt can get its own transaction. With transaction outside retry, multiple attempts share a single transaction, altering rollback and locking semantics. With metrics outside retry, it measures overall latency; with metrics inside, it measures each attempt.
 
-Những điều cần được nêu rõ trong tài liệu kiến trúc:
+Facts that must be stated in architectural documentation:
 
-- Advice nào được phép *không gọi* thao tác gốc? Ví dụ authorization từ chối hoặc cache hit.
-- Advice nào được phép gọi lại thao tác gốc? Retry có giới hạn và chỉ khi nghiệp vụ idempotent hoặc đã giải quyết side effect.
-- Exception nào được chuyển đổi? Caller mong đợi loại lỗi nào?
-- Điểm bắt đầu/kết thúc một transaction hoặc một phép đo là gì?
-- Mỗi attempt và mỗi logical request có cùng policy không?
-- Việc thay đổi thứ tự aspect có cần đánh giá migration và cập nhật dashboard/test không?
+- Which advice layers may *skip calling* the underlying operation? E.g., authorization denial or cache hit.
+- Which advice layers may *re-invoke* the underlying operation? Retries are bounded and valid only when idempotent or side effects are handled.
+- Which exceptions are translated? What error types do callers expect?
+- Where does a transaction or measurement start and end?
+- Do individual attempts and logical requests share the same policy?
+- Does changing aspect order require migration analysis and dashboard/test updates?
 
-Một hệ thống có thể chạy “không lỗi” nhưng báo số liệu sai sau thay đổi: ban đầu metrics đếm một request logic, sau đó đếm từng retry attempt. Đây cũng là lỗi do phụ thuộc ẩn, dù không có exception.
+A system can run "error-free" while reporting wrong numbers after a change: originally metrics counted one logical request, later it counts each retry attempt. This too is a hidden-coupling bug, even without exceptions.
 
-## 11. AOP và tác vụ bất đồng bộ: nơi coupling dễ bị bỏ sót
+## 11. AOP and asynchronous tasks: where coupling is easily overlooked
 
-Khi một method `process()` đổi từ:
+When a `process()` method changes from:
 
 ~~~java
 Result process(Command command);
 ~~~
 
-thành:
+to:
 
 ~~~java
 CompletionStage<Result> process(Command command);
 ~~~
 
-các chữ ký trên là **minh họa API**, không phải chương trình độc lập. Nếu advice vẫn ghi nhận success trong `after returning`, nó chỉ biết method đã trả về stage. Stage đó có thể thất bại sau vài giây.
+these signatures are **API illustrations**, not standalone programs. If advice still records success in `after returning`, it only knows the method returned a stage. That stage can fail seconds later.
 
-Với một publisher sự kiện, lời gọi tạo publisher khác với `subscribe`, từng `onNext`, terminal signal và `cancel`. Một method có thể tạo publisher nhưng chưa thực thi nghiệp vụ trước khi có subscriber. Vì thế:
+With an event publisher, the call creating the publisher differs from `subscribe`, each `onNext`, terminal signals, and `cancel`. A method may construct a publisher without running any business logic until a subscriber attaches. Therefore:
 
-- Tracing/metrics cần quyết định đo lời gọi tạo đối tượng, hoàn tất của stage, hay vòng đời subscription.
-- Transaction/session/resource context không được giả định tự kéo dài qua callback và thread khác.
-- Authorization có thể cần thực thi lại tại thời điểm truy cập tài nguyên nếu quyền có thể thay đổi.
-- Advice quan sát stream phải bảo toàn `request(n)`, thứ tự, error và cancellation; không tạo subscription phụ hoặc queue không giới hạn.
-- Một context nằm trong `ThreadLocal` ở thread gọi không tự lan qua executor; cần propagation tường minh và đóng scope đúng vòng đời.
+- Tracing/metrics must decide whether to measure handle creation, stage completion, or subscription lifecycle.
+- Transaction/session/resource contexts must not be assumed to extend automatically across callbacks and different threads.
+- Authorization may need re-evaluation when the resource is accessed if permissions can change.
+- Advice observing streams must preserve `request(n)`, ordering, errors, and cancellation; never create extra subscriptions or unbounded queues.
+- Context held in a `ThreadLocal` on the caller thread does not automatically cross executors; explicit propagation and lifecycle-matched cleanup are required.
 
-Không có một cơ chế advice chung tự bảo đảm tất cả semantics này. **Chuyển từ sync sang async là thay đổi hợp đồng**, phải review pointcut và vòng đời của các aspect liên quan.
+No generic advice mechanism automatically guarantees all these semantics. **Switching from sync to async is a contract change** requiring review of pointcuts and lifecycles across related aspects.
 
-## 12. Những mức độ phụ thuộc và cách ứng xử
+## 12. Coupling severity levels and how to respond
 
-| Mức | Ví dụ | Yêu cầu khi thiếu advice |
+| Level | Example | Requirement When Advice Is Missing |
 | --- | --- | --- |
-| Quan sát tùy chọn | Đo thời gian phục vụ dashboard | Ứng dụng có thể tiếp tục; phát hiện thiếu telemetry qua coverage/health |
-| Quan sát cần tuân thủ | Audit lệnh ghi bắt buộc | Phải có policy fail-closed hoặc kiểm soát bổ sung đã được duyệt |
-| Kiểm soát truy cập | Kiểm tra subject/action/resource/context | Không cho phép thao tác không được xác minh quyền |
-| Tính nhất quán dữ liệu | Transaction/lock/atomicity | Bảo vệ tại biên dữ liệu hoặc đảm bảo mọi đường đều qua enforcement |
-| Điều khiển tải | Rate limit/concurrency limit | Mọi entrypoint liên quan phải chịu cùng chính sách, gồm retry và async |
-| Thay đổi semantics | Caching, retry, exception translation | Test giá trị, side effect, lỗi và retry contract |
+| Optional observation | Timing for dashboards | Application may continue; detect missing telemetry via coverage/health |
+| Compliance observation | Mandatory write auditing | Must have fail-closed policy or approved compensating control |
+| Access control | Subject/action/resource/context checks | Never allow unverified operations |
+| Data consistency | Transactions/locks/atomicity | Protect at data boundary or ensure all paths traverse enforcement |
+| Load control | Rate limits/concurrency limits | All relevant entry points must share policy, including retries and async |
+| Semantics alteration | Caching, retry, exception translation | Test values, side effects, errors, and retry contracts |
 
-Đừng dùng một tiêu chí chung “có logging là ổn” cho cả những hành vi bắt buộc và tùy chọn. Mỗi phụ thuộc cần **mức độ bảo đảm** tương ứng: review, test coverage, runtime assertion, hoặc bảo vệ bổ sung tại resource boundary.
+Do not apply a single standard like "having logs is good enough" to both mandatory and optional behaviors. Each dependency requires a matching **assurance level**: review, coverage tests, runtime assertions, or supplemental resource-boundary protection.
 
-## 13. Định nghĩa chính xác metadata và trách nhiệm ownership
+## 13. Defining metadata and ownership responsibilities precisely
 
-Một cách hạn chế coupling là phân chia rõ:
+One way to limit coupling is clear division of ownership:
 
-- **Nhóm nghiệp vụ sở hữu ý nghĩa operation:** một lệnh là đọc, ghi, publish, thanh toán hay hành động nhạy cảm.
-- **Nhóm platform/AOP sở hữu cơ chế thực thi:** pointcut, wiring, propagation, logging, đo và kết hợp advice.
-- **Nhóm policy/bảo mật sở hữu quy tắc cho phép hoặc yêu cầu audit:** action, subject/resource, thời điểm kiểm tra, trường hợp ngoại lệ.
+- **Business teams own operation semantics:** whether a command reads, writes, publishes, settles payments, or performs sensitive actions.
+- **Platform/AOP teams own execution mechanisms:** pointcuts, wiring, propagation, logging, measurement, and advice composition.
+- **Policy/security teams own allow/audit rules:** action, subject/resource, check timing, and exception cases.
 
-Mỗi thay đổi operation phải đi kèm kiểm tra policy mapping. Nếu có thể, tự động hóa bằng một danh mục method đã đăng ký so với manifest. Những key ổn định theo nghiệp vụ (ví dụ `order.place`) giúp giảm phụ thuộc vào cấu trúc source code, nhưng chúng cũng phải được version hóa và không được dùng như bằng chứng cấp quyền.
+Every operation change must be accompanied by a policy-mapping check. Where possible, automate comparison between registered methods and the manifest. Business-stable keys (such as `order.place`) reduce coupling to source structure, though they too must be versioned and never treated as authorization grants.
 
-Khi đổi cấu hình điểm cắt, cần có thông tin **trước/sau**: số join point được match, danh sách mới và mất, số lời gọi advice khi chạy workload đại diện, cùng ảnh hưởng hiệu năng. Review “đổi một dòng regex” vẫn cần nghiêm túc nếu dòng đó chọn hàng nghìn điểm thực thi.
+When changing pointcut configuration, capture **before/after** diffs: matched join point counts, newly added and removed points, advice invocation counts on representative workloads, and performance impact. Even a "one-line regex tweak" warrants serious review if that line selects thousands of execution points.
 
-## 14. Chọn pointcut như thế nào cho bền vững?
+## 14. How to choose durable pointcuts
 
-Không có một biểu thức duy nhất phù hợp mọi hệ thống. Một số phương án:
+No single expression fits every system. Common approaches:
 
-**Theo tên/signature:** nhanh, ít annotation, hữu ích cho các quy ước mang tính quan sát nhẹ; dễ bị refactor làm drift. Dùng khi có test kiểm tra danh sách khớp và hậu quả bỏ sót không nguy hiểm.
+**By name/signature:** fast, minimal annotations, useful for lightweight observation conventions; prone to refactoring drift. Use when tests check match lists and missed matches are non-critical.
 
-**Theo package/class:** thuận tiện nếu module thực sự trùng với boundary cần áp dụng; có thể chọn thừa khi module chứa hạ tầng hoặc bỏ sót khi di chuyển class.
+**By package/class:** convenient if modules align strictly with policy boundaries; can over-select when modules hold infrastructure or miss matches when classes move.
 
-**Theo annotation/metadata khai báo:** thể hiện ý định gần code, giảm nhầm lẫn do tên; cần kiểm tra coverage, vị trí annotation, inheritance và thay đổi semantics.
+**By declarative annotation/metadata:** expresses intent near code, reducing name-based confusion; requires checking coverage, annotation placement, inheritance, and semantic shifts.
 
-**Theo manifest/operation registry:** khai báo chính sách tập trung, có thể kiểm tra đầy đủ; đòi hỏi giữ mapping luôn cập nhật và giải quyết mâu thuẫn giữa registry với code.
+**By manifest/operation registry:** centralizes policy declarations and enables completeness checks; requires keeping mappings synchronized and resolving conflicts between registry and code.
 
-**Theo boundary kiến trúc:** middleware hoặc cổng xử lý lệnh không cho caller đi vòng, dễ gắn invariant; có thể cần điều chỉnh thiết kế module và phân quyền truy cập target. Kết hợp với kiểm soát ở data layer khi policy yêu cầu bảo đảm mạnh.
+**By architectural boundary:** middleware or command gateways callers cannot bypass, easy to enforce invariants; may require adjusting module design and raw-target visibility. Combine with data-layer checks when policies demand strong guarantees.
 
-Một chiến lược tốt là dùng **pointcut để áp dụng một hợp đồng được khai báo**, sau đó dùng CI/integration test để chứng minh mọi đường quan trọng đã đi qua hợp đồng ấy. Cần cho phép các operation công khai thực sự bằng chính sách công khai **tường minh** thay vì “không match thì tự được phép”.
+A solid strategy uses **pointcuts to enforce a declared contract**, then uses CI/integration tests to prove every critical path traverses that contract. Genuinely public operations should be permitted via an **explicit** public policy rather than "no match means allowed."
 
-## 15. Các lỗi thường gặp
+## 15. Common mistakes
 
-**“Mã không import aspect, nên hai phần độc lập.”** Phụ thuộc runtime vẫn hiện diện nếu thiếu advice làm mất audit, transaction, quyền hoặc semantics cần thiết.
+**"Code doesn't import the aspect, so the two are independent."** Runtime coupling still exists if missing advice drops auditing, transactions, permissions, or required semantics.
 
-**“Refactor đổi tên method mà compile được là an toàn.”** Compiler thường không biết biểu thức pointcut động và hợp đồng chọn join point. Cần kiểm tra coverage sau refactor.
+**"Renaming a method compiled fine, so it's safe."** Compilers usually know nothing about dynamic pointcut expressions or join-point selection contracts. Verify coverage after refactoring.
 
-**“Dùng wildcard rộng sẽ không bao giờ bỏ sót.”** Wildcard rộng có thể bắt thêm join point ngoài ý muốn, tạo recursion, đếm lặp, overhead hoặc side effect sai.
+**"Using broad wildcards ensures nothing is missed."** Broad wildcards can capture unintended join points, causing recursion, double counting, overhead, or wrong side effects.
 
-**“Thêm annotation nghĩa là đã an toàn tuyệt đối.”** Annotation có thể bị quên, đặt sai vị trí, thay đổi semantics hoặc không được engine nhìn thấy. Đặc biệt, annotation yêu cầu quyền chưa chứng minh người gọi được phép.
+**"Adding an annotation makes it completely safe."** Annotations can be forgotten, placed on the wrong element, decoupled from changing semantics, or missed by the engine. In particular, an annotation demanding permission does not prove the caller is authorized.
 
-**“Unit test gọi implementation trực tiếp đã xác minh AOP.”** Nó thường bỏ qua chính điểm cần kiểm chứng: proxy/weaving, pointcut và thứ tự advice.
+**"Unit tests calling the implementation directly already verify AOP."** They usually skip the exact parts needing verification: proxies/weaving, pointcuts, and advice ordering.
 
-**“Advice around đã chạy nên nghiệp vụ chắc chắn được gọi một lần.”** Một around advice có thể bỏ qua hoặc gọi lại `proceed` tùy thiết kế; phải kiểm tra semantics của từng loại policy.
+**"Around advice ran, so business logic definitely ran once."** Around advice may skip or repeat `proceed` depending on design; verify per-policy semantics.
 
-**“Nếu advice fail thì bỏ qua để ứng dụng tiếp tục là an toàn.”** Với telemetry tùy chọn có thể chấp nhận theo chính sách; với authorization hoặc audit bắt buộc, bỏ qua có thể mở lỗ hổng.
+**"If advice fails, swallowing it so the app keeps running is safe."** Acceptable for optional telemetry per policy; for mandatory authorization or auditing, swallowing opens vulnerabilities.
 
-**“Chuyển method sang async không ảnh hưởng aspect.”** Lifecycle, thời gian đo, transaction, resource và context có thể thay đổi lớn khi method chỉ trả một handle của tác vụ chưa kết thúc.
+**"Switching a method to async doesn't affect aspects."** Lifecycle, measured duration, transactions, resources, and context can change drastically when a method merely returns a handle to unfinished work.
 
-**“Hai aspect đều đúng thì thứ tự nào cũng đúng.”** Retry–transaction–audit–metrics có thể cho kết quả khác nhau khi thay thứ tự.
+**"If two aspects are both correct, any order is fine."** Retry–transaction–audit–metrics can yield completely different results when reordered.
 
-## 16. Quy trình làm việc để kiểm soát coupling
+## 16. Workflow for governing coupling
 
-1. **Lập danh mục hành vi cắt ngang:** phân loại audit, authorization, transaction, retry, metrics, tracing và hành vi nào bắt buộc.
-2. **Viết tập operation cần áp dụng:** xác định một nguồn kỳ vọng có thể kiểm chứng như annotation/manifest/boundary rõ ràng.
-3. **Đo tập join point thực sự được chọn:** ở build/startup hoặc trong một bài test tích hợp; so sánh với tập kỳ vọng.
-4. **Bổ sung negative tests:** chứng minh operation ngoài phạm vi không bị chặn sai và yêu cầu thiếu binding bắt buộc bị từ chối.
-5. **Kiểm tra đường gọi production:** không chỉ gọi target trực tiếp; xem self-invocation, factory, callback, reflection và job nền nếu có.
-6. **Kiểm tra thứ tự và lifecycle:** test retry, exception, transaction, cancellation, completion và context async khi liên quan.
-7. **Review refactor và cấu hình cùng nhau:** đổi package/tên/chữ ký, thêm overload, đổi wiring hoặc advice order đều cần cập nhật contract.
-8. **Theo dõi runtime:** đếm advice invocation và so với operation thực tế ở tầng biên; cảnh báo biến mất bất thường, nhưng không thay thế coverage test.
-9. **Giữ bảo vệ ở boundary quan trọng:** dữ liệu/quan hệ sở hữu/điều kiện nhất quán không được dựa duy nhất vào một matcher có thể bị bypass.
+1. **Inventory cross-cutting behaviors:** classify audit, authorization, transactions, retries, metrics, tracing, and which ones are mandatory.
+2. **List operations requiring policies:** establish a verifiable source of truth such as explicit annotations/manifests/boundaries.
+3. **Measure actually selected join points:** at build/startup or in an integration test; compare against expected sets.
+4. **Add negative tests:** prove out-of-scope operations are not erroneously intercepted and operations lacking mandatory bindings are rejected.
+5. **Inspect production call paths:** do not call only raw targets; examine self-invocation, factories, callbacks, reflection, and background jobs if present.
+6. **Verify ordering and lifecycles:** test retries, exceptions, transactions, cancellations, completions, and async context when relevant.
+7. **Review refactors and configuration together:** changing packages/names/signatures, adding overloads, or altering wiring/advice order all require contract updates.
+8. **Monitor at runtime:** compare advice invocation counts against actual boundary operations; alert on sudden drops, without treating dashboards as replacements for coverage tests.
+9. **Keep protections at critical boundaries:** data, ownership checks, and consistency rules must never rest solely on a bypassable matcher.
 
-## 17. Kết luận
+## 17. Conclusion
 
-AOP tách mã cắt ngang ra khỏi thân nghiệp vụ, nhưng **không xóa phụ thuộc** giữa chúng. Điểm phụ thuộc chuyển sang *pointcut*, cơ chế gắn advice, thứ tự thực thi và vòng đời của các tác vụ. Khi mã được đổi tên, di chuyển, tạo overload, thay kiểu gọi hoặc chuyển sang bất đồng bộ, một aspect có thể mất tác dụng mà code vẫn biên dịch và kết quả đơn giản vẫn trông đúng. Thiết kế bền vững đòi hỏi **policy tường minh, coverage có thể kiểm tra, test đường gọi thực và bảo vệ bổ sung tại boundary có rủi ro cao**.
+AOP extracts cross-cutting code from business method bodies, yet **does not eliminate coupling** between them. Coupling shifts onto *pointcuts*, attachment mechanisms, execution order, and task lifecycles. When code is renamed, moved, overloaded, invoked differently, or made asynchronous, an aspect can silently lose effect while code still compiles and simple outputs appear valid. Durable design requires **explicit policies, verifiable coverage, tests along real call paths, and supplemental safeguards at high-risk boundaries**.

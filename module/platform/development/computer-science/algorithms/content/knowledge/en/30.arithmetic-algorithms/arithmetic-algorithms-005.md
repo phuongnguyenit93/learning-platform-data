@@ -1,35 +1,35 @@
-# Nghịch đảo modulo và điều kiện tồn tại
+# Modular Multiplicative Inverse and Existence Condition
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong nhóm **Thuật toán số học**, **nghịch đảo modulo** (*modular multiplicative inverse*) là công cụ giúp giải phương trình đồng dư, thực hiện “phép chia” hợp lệ trong số học modulo, xây dựng các công thức tổ hợp theo môđun và kết hợp nghiệm bằng định lý phần dư Trung Hoa.
+In **Number-Theoretic Algorithms**, the **modular multiplicative inverse** is the tool used to solve congruence equations, perform valid "division" in modular arithmetic, construct modular combinatorial formulas, and combine solutions via the Chinese Remainder Theorem.
 
-Nhưng **không phải số nào cũng có nghịch đảo modulo**. Với môđun nguyên dương `m≥2`, một số nguyên a có nghịch đảo modulo m **khi và chỉ khi**:
+However, **not every number has a modular inverse**. For a positive integer modulus `m≥2`, an integer `a` has a modular inverse modulo `m` **if and only if**:
 
 \[
 \boxed{\gcd(a,m)=1}.
 \]
 
-Đây là trọng tâm của bài: không được “chia hai vế cho a” trong đồng dư nếu chưa kiểm tra điều kiện trên.
+This is the central theme of this lesson: never "divide both sides by `a`" in a congruence without checking this condition first.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa và kiểm tra nghịch đảo modulo, phân biệt nghịch đảo với phần dư thông thường.
-2. Chứng minh điều kiện cần và đủ `gcd(a,m)=1` bằng **định lý Bézout**.
-3. Dùng **thuật toán Euclid mở rộng** để tìm nghịch đảo cho môđun bất kỳ `m≥2` khi nó tồn tại.
-4. Dùng **định lý Fermat nhỏ** để tính nghịch đảo bằng lũy thừa nhanh khi môđun là **số nguyên tố** và `a\not\equiv0\pmod p`.
-5. Hiểu vai trò của định lý Euler, sự khác biệt giữa môđun nguyên tố và hợp số, và nguy cơ của cách “chia modulo” sai.
-6. Giải phương trình tuyến tính `ax\equiv b\pmod m`: kiểm tra `gcd(a,m)\mid b` và mô tả **tất cả nghiệm**.
-7. Xử lý a âm, a lớn hơn môđun, a=0, m=1, m=0 và tràn số.
-8. Viết chương trình **Java 17+** với `BigInteger`, xác minh công thức và in kết quả chính xác.
-9. Áp dụng trong tổ hợp modulo, xử lý nhiều truy vấn và định lý phần dư Trung Hoa.
-10. Thiết kế kiểm thử độc lập bằng vét cạn trên môđun nhỏ.
+1. Define and verify modular inverses, distinguishing an inverse from an ordinary remainder.
+2. Prove the necessary and sufficient condition `gcd(a,m)=1` using **Bézout's theorem**.
+3. Use the **extended Euclidean algorithm** to find an inverse for any modulus `m≥2` when it exists.
+4. Use **Fermat's little theorem** to compute inverses via fast exponentiation when the modulus is **prime** and `a\not\equiv0\pmod p`.
+5. Understand the role of Euler's theorem, the difference between prime and composite moduli, and the hazard of incorrect "modular division."
+6. Solve the linear congruence `ax\equiv b\pmod m`: check `gcd(a,m)\mid b` and describe **all solutions**.
+7. Handle negative `a`, `a` larger than the modulus, `a=0`, `m=1`, `m=0`, and integer overflow.
+8. Write a **Java 17+** program with `BigInteger`, verify formulas, and output exact results.
+9. Apply modular inverses to modular combinatorics, multi-query problems, and the Chinese Remainder Theorem.
+10. Design independent verification via brute-force search on small moduli.
 
 ---
 
-## 1. Số học modulo: những định nghĩa cần phân biệt
+## 1. Modular Arithmetic: Definitions to Distinguish
 
-Với môđun nguyên dương m, hai số nguyên a và b **đồng dư modulo m** nếu hiệu của chúng chia hết cho m:
+For a positive integer modulus `m`, two integers `a` and `b` are **congruent modulo `m`** if their difference is divisible by `m`:
 
 \[
 a\equiv b\pmod m
@@ -37,29 +37,29 @@ a\equiv b\pmod m
 m\mid(a-b).
 \]
 
-Ví dụ:
+Example:
 
 \[
 17\equiv5\pmod{12}
 \]
 
-vì `17-5=12` chia hết cho 12.
+because `17-5=12` is divisible by `12`.
 
-Lớp đồng dư của a là tập tất cả số dạng `a+km` với k nguyên. Khi làm bài thuật toán, ta thường dùng **đại diện chuẩn** trong khoảng:
+The congruence class of `a` is the set of all integers of the form `a+km` with `k` an integer. In algorithm problems, we typically use the **canonical representative** in the range:
 
 \[
 0,1,\ldots,m-1.
 \]
 
-### 1.1. Phép cộng và nhân modulo
+### 1.1. Modular Addition and Multiplication
 
-Nếu:
+If:
 
 \[
 a\equiv a'\pmod m,\quad b\equiv b'\pmod m,
 \]
 
-thì:
+then:
 
 \[
 a+b\equiv a'+b'\pmod m,
@@ -69,194 +69,194 @@ a+b\equiv a'+b'\pmod m,
 ab\equiv a'b'\pmod m.
 \]
 
-Vì vậy, việc cộng, trừ và nhân hai lớp đồng dư có thể tính bằng các đại diện của chúng rồi lấy dư.
+Thus addition, subtraction, and multiplication of two congruence classes can be computed using their representatives followed by taking the remainder.
 
-**Không có quy tắc tương tự cho phép chia tùy ý.** Muốn chia cho a, trước hết phải chứng minh a có **nghịch đảo nhân** trong modulo m.
+**There is no analogous rule for arbitrary division.** To divide by `a`, you must first prove that `a` has a **multiplicative inverse** modulo `m`.
 
-### 1.2. Định nghĩa nghịch đảo modulo
+### 1.2. Definition of Modular Inverse
 
-Số x là một **nghịch đảo modulo m** của a nếu:
+An integer `x` is a **modular inverse modulo `m`** of `a` if:
 
 \[
 \boxed{ax\equiv1\pmod m.}
 \]
 
-Ký hiệu:
+Notation:
 
 \[
 x\equiv a^{-1}\pmod m.
 \]
 
-Ví dụ:
+Example:
 
 \[
 3\cdot4=12\equiv1\pmod{11},
 \]
 
-nên:
+so:
 
 \[
 \boxed{3^{-1}\equiv4\pmod{11}}.
 \]
 
-Một số cụ thể có thể viết dưới nhiều dạng đồng dư:
+A specific inverse can be written in many congruent forms:
 
 ```text
 4, 15, -7, 26, ...
 ```
 
-đều là các nghịch đảo của 3 modulo 11, vì chúng cùng thuộc lớp đồng dư 4. Khi yêu cầu “tìm nghịch đảo”, chương trình thường trả **một đại diện chuẩn duy nhất** trong khoảng `0..m-1`.
+all are inverses of `3` modulo `11`, because they all belong to the congruence class of `4`. When asked to "find the inverse," a program typically returns **the unique canonical representative** in `0..m-1`.
 
-### 1.3. Nghịch đảo không phải số đối
+### 1.3. An Inverse Is Not an Additive Opposite
 
-**Số đối cộng** của a là −a, thỏa:
+The **additive opposite** of `a` is `−a`, satisfying:
 
 \[
 a+(-a)\equiv0\pmod m.
 \]
 
-**Nghịch đảo nhân** của a là x, thỏa:
+The **multiplicative inverse** of `a` is `x`, satisfying:
 
 \[
 ax\equiv1\pmod m.
 \]
 
-Hai khái niệm khác nhau. Ví dụ modulo 11, số đối của 3 là 8, nhưng nghịch đảo nhân của 3 là 4.
+These are two distinct concepts. For example, modulo `11`, the additive opposite of `3` is `8`, whereas the multiplicative inverse of `3` is `4`.
 
-### 1.4. Nghịch đảo cũng không phải phép chia nguyên
+### 1.4. An Inverse Is Also Not Integer Division
 
-Trong số nguyên thông thường, 1/3 không phải số nguyên. Nhưng trong modulo 11, `3^{-1}` tồn tại và bằng 4. Vì vậy:
+In ordinary integers, `1/3` is not an integer. Modulo `11`, however, `3^{-1}` exists and equals `4`. Therefore:
 
 \[
 \frac{5}{3}\pmod{11}
 \]
 
-nếu được định nghĩa bằng **nhân với nghịch đảo**, sẽ là:
+when defined via **multiplication by the inverse**, equals:
 
 \[
 5\cdot3^{-1}\equiv5\cdot4\equiv9\pmod{11}.
 \]
 
-Ở đây ký hiệu phân số chỉ là cách viết tắt của phép nhân với nghịch đảo modulo, **không phải** phép chia số thực hay phép chia nguyên trước khi lấy dư.
+Here the fraction notation is merely shorthand for multiplying by the modular inverse, **not** floating-point division or integer division prior to taking a remainder.
 
-### 1.5. Quy ước môđun
+### 1.5. Modulus Convention
 
-Bài này làm việc với `m≥2`.
+This lesson works with `m≥2`.
 
-- **m=0:** phép đồng dư modulo 0 không được dùng theo định nghĩa chuẩn của bài, và phép `a.mod(0)` trong Java không hợp lệ.
-- **m âm:** có thể quy đổi về `|m|` trong lý thuyết số, nhưng API mẫu **yêu cầu m≥2** để không nhập nhằng.
-- **m=1:** tất cả số nguyên cùng một lớp đồng dư duy nhất. Cấu trúc này được xem là vành không (zero ring), có những quy ước suy biến khác biệt về đơn vị và nghịch đảo. Để phù hợp bài toán nghịch đảo modulo thông dụng và các API lập trình, chương trình **từ chối m=1** và dùng định lý cần-đủ cho `m≥2`.
+- **`m=0`:** congruence modulo `0` is not used under the standard definition here, and `a.mod(0)` in Java is invalid.
+- **Negative `m`:** in number theory it can be converted to `|m|`, but the sample API **requires `m≥2`** to avoid ambiguity.
+- **`m=1`:** all integers lie in a single congruence class. This structure is the zero ring, which has degenerate conventions for units and inverses. To align with standard modular-inverse problems and programming APIs, the program **rejects `m=1`** and states the necessary-and-sufficient theorem for `m≥2`.
 
-Không đưa m=1 vào công thức lũy thừa Fermat hay công thức đếm nghiệm thông thường mà không quy định riêng.
+Do not plug `m=1` into Fermat's exponentiation formula or standard solution-counting formulas without a separate specification.
 
 ---
 
-## 2. Điều kiện tồn tại: gcd(a,m)=1
+## 2. Existence Condition: `gcd(a,m)=1`
 
-### 2.1. Định lý
+### 2.1. Theorem
 
-Với m nguyên và `m≥2`, một số nguyên a có nghịch đảo modulo m **khi và chỉ khi**:
+For integer `m` with `m≥2`, an integer `a` has a modular inverse modulo `m` **if and only if**:
 
 \[
 \boxed{\gcd(a,m)=1}.
 \]
 
-Gọi a và m là **nguyên tố cùng nhau** (*coprime* hoặc *relatively prime*) khi ước chung lớn nhất bằng 1. Bản thân a **không cần là số nguyên tố**; nó chỉ cần không có thừa số nguyên tố chung với m.
+We call `a` and `m` **coprime** (or *relatively prime*) when their greatest common divisor is `1`. `a` itself **does not need to be prime**; it only needs to share no prime factor with `m`.
 
-### 2.2. Chứng minh chiều cần
+### 2.2. Proof of Necessity
 
-Giả sử tồn tại x sao cho:
+Suppose there exists `x` such that:
 
 \[
 ax\equiv1\pmod m.
 \]
 
-Theo định nghĩa đồng dư, tồn tại số nguyên k để:
+By definition of congruence, there exists an integer `k` such that:
 
 \[
 ax-1=km.
 \]
 
-Suy ra:
+Hence:
 
 \[
 ax-km=1.
 \]
 
-Mọi ước chung của a và m đều chia vế trái, nên phải chia 1. Do đó:
+Every common divisor of `a` and `m` divides the left-hand side, so it must divide `1`. Therefore:
 
 \[
 \gcd(a,m)=1.
 \]
 
-Vậy **nếu có nghịch đảo, gcd bắt buộc bằng 1**.
+Thus **if an inverse exists, the gcd must be `1`**.
 
-### 2.3. Chứng minh chiều đủ bằng Bézout
+### 2.3. Proof of Sufficiency via Bézout
 
-**Định lý Bézout:** với hai số nguyên a,m không đồng thời bằng 0, tồn tại hai số nguyên x,y sao cho:
+**Bézout's theorem:** for any two integers `a,m` not both zero, there exist integers `x,y` such that:
 
 \[
 ax+my=\gcd(a,m).
 \]
 
-Nếu `gcd(a,m)=1`, ta có:
+If `gcd(a,m)=1`, we have:
 
 \[
 ax+my=1.
 \]
 
-Lấy modulo m:
+Taking modulo `m`:
 
 \[
 ax\equiv1\pmod m,
 \]
 
-nên x chính là một nghịch đảo của a modulo m.
+so `x` is a modular inverse of `a` modulo `m`.
 
-Vậy **nếu gcd bằng 1, nghịch đảo chắc chắn tồn tại**.
+Thus **if the gcd is `1`, an inverse is guaranteed to exist**.
 
-### 2.4. Tính duy nhất theo lớp đồng dư
+### 2.4. Uniqueness Modulo `m`
 
-Giả sử x và y đều là nghịch đảo của a:
+Suppose both `x` and `y` are inverses of `a`:
 
 \[
 ax\equiv1\pmod m,\quad ay\equiv1\pmod m.
 \]
 
-Lấy hiệu:
+Subtracting gives:
 
 \[
 a(x-y)\equiv0\pmod m.
 \]
 
-Vì `gcd(a,m)=1`, a có thể được khử hợp lệ khỏi đồng dư, dẫn đến:
+Because `gcd(a,m)=1`, `a` can be validly canceled from the congruence, yielding:
 
 \[
 x-y\equiv0\pmod m.
 \]
 
-Do đó:
+Therefore:
 
 \[
 \boxed{x\equiv y\pmod m}.
 \]
 
-Nghịch đảo **duy nhất theo lớp đồng dư**, mặc dù có vô hạn số nguyên đại diện. Khi chuẩn hóa về `[0,m)`, ta thu được đúng một số.
+The inverse is **unique modulo `m`**, even though infinitely many integer representatives exist. Normalizing into `[0,m)` produces a single unique integer.
 
-### 2.5. Ví dụ tồn tại
+### 2.5. Existence Examples
 
-| a | m | gcd(a,m) | Có nghịch đảo? | Đại diện chuẩn |
+| a | m | gcd(a,m) | Inverse exists? | Canonical representative |
 | ---: | ---: | ---: | --- | ---: |
-| 3 | 11 | 1 | Có | 4 |
-| 7 | 26 | 1 | Có | 15 |
-| 10 | 17 | 1 | Có | 12 |
-| 14 | 33 | 1 | Có | 26 |
-| −3 | 11 | 1 | Có | 7 |
-| 6 | 9 | 3 | Không | — |
-| 0 | 7 | 7 | Không | — |
-| 1 | 2 | 1 | Có | 1 |
+| 3 | 11 | 1 | Yes | 4 |
+| 7 | 26 | 1 | Yes | 15 |
+| 10 | 17 | 1 | Yes | 12 |
+| 14 | 33 | 1 | Yes | 26 |
+| −3 | 11 | 1 | Yes | 7 |
+| 6 | 9 | 3 | No | — |
+| 0 | 7 | 7 | No | — |
+| 1 | 2 | 1 | Yes | 1 |
 
-Kiểm tra:
+Verification:
 
 \[
 7\cdot15=105\equiv1\pmod{26},
@@ -270,7 +270,7 @@ Kiểm tra:
 14\cdot26=364\equiv1\pmod{33}.
 \]
 
-Với a=−3 và m=11:
+For `a=−3` and `m=11`:
 
 \[
 -3\equiv8\pmod{11},
@@ -280,73 +280,73 @@ Với a=−3 và m=11:
 8\cdot7=56\equiv1\pmod{11}.
 \]
 
-Với a=6,m=9:
+For `a=6, m=9`:
 
 \[
 \gcd(6,9)=3\ne1.
 \]
 
-Không có x nào làm `6x≡1(mod 9)`, vì mọi `6x` chia hết cho 3, trong khi 1 thì không.
+No `x` can satisfy `6x≡1(mod 9)`, because every `6x` is divisible by `3`, whereas `1` is not.
 
-### 2.6. Đơn vị modulo
+### 2.6. Units Modulo `m`
 
-Những lớp đồng dư có nghịch đảo tạo thành **nhóm nhân các đơn vị modulo m**, ký hiệu thường gặp là:
+The congruence classes that have inverses form the **multiplicative group of units modulo `m`**, commonly denoted:
 
 \[
 (\mathbb Z/m\mathbb Z)^\times.
 \]
 
-Với `m=10`, các đại diện có nghịch đảo là:
+For `m=10`, the invertible representatives are:
 
 ```text
 1, 3, 7, 9
 ```
 
-vì chúng nguyên tố cùng nhau với 10.
+because they are coprime with `10`.
 
-Các giá trị:
+The values:
 
 ```text
 0, 2, 4, 5, 6, 8
 ```
 
-không có nghịch đảo modulo 10.
+do not have inverses modulo `10`.
 
-Số lớp đồng dư có nghịch đảo bằng **hàm phi Euler** `φ(m)`. Khi m là số nguyên tố p, mọi lớp khác 0 đều khả nghịch và `φ(p)=p-1`.
+The number of invertible congruence classes equals **Euler's totient function** `φ(m)`. When `m` is a prime `p`, every nonzero class is invertible and `φ(p)=p-1`.
 
 ---
 
-## 3. Tại sao không được tùy tiện chia hoặc khử nhân tử?
+## 3. Why You Cannot Blindly Divide or Cancel Factors
 
-Trong số học thông thường:
+In ordinary arithmetic:
 
 \[
 ax=ay\quad (a\ne0)
 \]
 
-suy ra x=y.
+implies `x=y`.
 
-Nhưng với đồng dư:
+In congruences, however:
 
 \[
 ax\equiv ay\pmod m,
 \]
 
-muốn suy ra `x≡y(mod m)`, ta phải có:
+to conclude `x≡y(mod m)`, we must have:
 
 \[
 \gcd(a,m)=1.
 \]
 
-### 3.1. Phản ví dụ modulo 8
+### 3.1. Counterexample Modulo 8
 
-Xét:
+Consider:
 
 \[
 2x\equiv2\pmod8.
 \]
 
-Cả x=1 và x=5 đều thỏa:
+Both `x=1` and `x=5` satisfy it:
 
 \[
 2\cdot1=2\equiv2\pmod8,
@@ -356,13 +356,13 @@ Cả x=1 và x=5 đều thỏa:
 2\cdot5=10\equiv2\pmod8.
 \]
 
-Nếu “chia hai vế cho 2” để được `x≡1(mod 8)`, ta bỏ nghiệm x=5. Thực tế:
+If we "divide both sides by `2`" to get `x≡1(mod 8)`, we lose the solution `x=5`. In reality:
 
 \[
 \gcd(2,8)=2.
 \]
 
-Có thể chia đồng dư và **giảm môđun** một cách đúng đắn:
+We can properly divide the congruence while **reducing the modulus**:
 
 \[
 2x\equiv2\pmod8
@@ -370,63 +370,63 @@ Có thể chia đồng dư và **giảm môđun** một cách đúng đắn:
 x\equiv1\pmod4.
 \]
 
-Những nghiệm modulo 8 là 1 và 5.
+The solutions modulo `8` are `1` and `5`.
 
-### 3.2. Quy tắc khử đúng
+### 3.2. Proper Cancellation Rule
 
-Nếu:
+If:
 
 \[
 ac\equiv bc\pmod m,
 \]
 
-đặt `d=\gcd(c,m)` thì:
+let `d=\gcd(c,m)`, then:
 
 \[
 \boxed{a\equiv b\pmod{m/d}.}
 \]
 
-Muốn giữ nguyên môđun m sau khi khử c, phải có d=1. Đây là quy tắc giải thích tại sao “chia đồng dư” cần kiểm tra ước chung lớn nhất.
+To preserve the original modulus `m` after canceling `c`, we must have `d=1`. This rule explains why "dividing a congruence" requires checking the greatest common divisor.
 
-### 3.3. Khi bài toán cho một phép chia
+### 3.3. When a Problem Writes a Division Expression
 
-Một biểu thức kiểu:
+An expression like:
 
 \[
 a/b\pmod m
 \]
 
-có thể được hiểu là:
+can be interpreted as:
 
 \[
 a\cdot b^{-1}\pmod m
 \]
 
-**chỉ nếu** `gcd(b,m)=1`. Nếu gcd không bằng 1, không thể gán một kết quả duy nhất bằng “nghịch đảo của b” vì nghịch đảo không tồn tại.
+**only if** `gcd(b,m)=1`. If `gcd` is not `1`, a unique value cannot be assigned via "the inverse of `b`" because the inverse does not exist.
 
-Trong trường hợp không khả nghịch, ta có thể giải riêng phương trình tuyến tính:
+In the non-invertible case, one must separately solve the linear congruence:
 
 \[
 bx\equiv a\pmod m,
 \]
 
-và có thể gặp **không nghiệm** hoặc **nhiều nghiệm**, chứ không phải một kết quả chia modulo duy nhất.
+which may yield **zero solutions** or **multiple solutions**, rather than a single modular division value.
 
 ---
 
-## 4. Thuật toán Euclid và Euclid mở rộng
+## 4. Euclid's Algorithm and Extended Euclid
 
-### 4.1. Euclid tìm gcd
+### 4.1. Euclid's Algorithm for `gcd`
 
-Thuật toán Euclid dựa vào:
+Euclid's algorithm relies on:
 
 \[
 \gcd(a,b)=\gcd(b,a\bmod b).
 \]
 
-Lặp cho đến khi số chia trở thành 0; số khác 0 còn lại là gcd.
+Repeat until the divisor becomes `0`; the remaining nonzero value is the `gcd`.
 
-Ví dụ:
+Example:
 
 ```text
 gcd(26, 7)
@@ -439,21 +439,21 @@ gcd(26, 7)
 gcd(26,7) = 1
 ```
 
-Chỉ tính gcd đủ để biết **nghịch đảo có tồn tại**, nhưng chưa cho giá trị nghịch đảo.
+Computing `gcd` alone suffices to check whether **the inverse exists**, but does not yield the inverse value itself.
 
-### 4.2. Euclid mở rộng tìm hệ số Bézout
+### 4.2. Extended Euclid for Bézout Coefficients
 
-Thuật toán Euclid **mở rộng** (*extended Euclidean algorithm*, EEA) tìm thêm x,y sao cho:
+The **extended Euclidean algorithm** (EEA) additionally finds `x,y` such that:
 
 \[
 ax+by=\gcd(a,b).
 \]
 
-Khi b là môđun m và gcd bằng 1, x chính là một nghịch đảo modulo m.
+When `b` is the modulus `m` and `gcd` is `1`, `x` is an inverse modulo `m`.
 
-### 4.3. Truy ngược ví dụ 7 modulo 26
+### 4.3. Back-Substitution Example for 7 Modulo 26
 
-Từ Euclid:
+From Euclid:
 
 ```text
 26 = 3*7 + 5
@@ -461,7 +461,7 @@ Từ Euclid:
  5 = 2*2 + 1
 ```
 
-Truy ngược:
+Back-substitute:
 
 \[
 1=5-2\cdot2,
@@ -479,39 +479,39 @@ Truy ngược:
 =\boxed{3\cdot26-11\cdot7}.
 \]
 
-Do đó:
+Therefore:
 
 \[
 7(-11)+26(3)=1.
 \]
 
-Hệ số của 7 là `-11`, nên:
+The coefficient of `7` is `-11`, so:
 
 \[
 7^{-1}\equiv-11\equiv15\pmod{26}.
 \]
 
-Kiểm tra:
+Check:
 
 \[
 7\cdot15=105=4\cdot26+1.
 \]
 
-### 4.4. Công thức đệ quy của EEA
+### 4.4. Recursive Recurrence of EEA
 
-Với a,b không âm và b>0, viết:
+For nonnegative `a,b` with `b>0`, write:
 
 \[
 a=qb+r,\quad q=\lfloor a/b\rfloor,\quad r=a\bmod b.
 \]
 
-Giả sử lời gọi đệ quy cho:
+Suppose the recursive call returns:
 
 \[
 bx_1+ry_1=g.
 \]
 
-Thay `r=a-qb`:
+Substitute `r=a-qb`:
 
 \[
 bx_1+(a-qb)y_1=g,
@@ -521,25 +521,25 @@ bx_1+(a-qb)y_1=g,
 ay_1+b(x_1-qy_1)=g.
 \]
 
-Vậy:
+Hence:
 
 \[
 \boxed{x=y_1,\qquad y=x_1-qy_1.}
 \]
 
-Trường hợp cơ sở:
+Base case:
 
 \[
 \operatorname{egcd}(a,0)=(a,1,0)
 \]
 
-với a≥0.
+for `a≥0`.
 
-### 4.5. Giả mã
+### 4.5. Pseudocode
 
 ```text
 EXTENDED_GCD(a,b):
-    // tiền điều kiện a>=0, b>=0
+    // precondition a>=0, b>=0
 
     if b==0:
         return (g=a, x=1, y=0)
@@ -555,7 +555,7 @@ EXTENDED_GCD(a,b):
     return (g,x,y)
 ```
 
-Để lấy nghịch đảo:
+To compute the inverse:
 
 ```text
 INVERSE(a,m):
@@ -570,77 +570,77 @@ INVERSE(a,m):
     return normalize(x,m)
 ```
 
-### 4.6. Chuẩn hóa hệ số âm
+### 4.6. Normalizing Negative Coefficients
 
-Kết quả x của Bézout có thể âm, ví dụ x=−11. Công thức chuẩn hóa toán học:
+Bézout's coefficient `x` can be negative, e.g., `x=−11`. Mathematical normalization formula:
 
 \[
 norm(x,m)=((x\bmod m)+m)\bmod m.
 \]
 
-Trong Java `long`, phép `%` với số âm có thể trả số âm. Trong Java `BigInteger`, `x.mod(m)` với m dương luôn trả **đại diện không âm**, nên code có thể dùng:
+In Java `long`, `%` on negative numbers can return a negative value. In Java `BigInteger`, `x.mod(m)` with positive `m` always returns a **nonnegative representative**, so the code can use:
 
 ```java
 x.mod(modulus)
 ```
 
-miễn modulus đã được xác nhận dương.
+once `modulus` is verified positive.
 
-### 4.7. Độ phức tạp
+### 4.7. Complexity
 
-Số bước chia dư của Euclid là **O(log m)** khi đầu vào a đã chuẩn hóa vào `0..m−1`. EEA cũng dùng cùng số bước và thêm một ít số học mỗi bước.
+Euclid performs **`O(log m)`** remainder steps when input `a` is already normalized into `0..m−1`. EEA uses the same number of steps with a bit more arithmetic per step.
 
-Nếu dùng kiểu số cố định và mọi phép số học có chi phí O(1), ta thường nói EEA chạy **O(log m)** thời gian và O(log m) stack nếu đệ quy, hoặc O(1) biến phụ nếu lặp.
+With fixed-width numbers and `O(1)` arithmetic assumptions, EEA runs in **`O(log m)`** time and `O(log m)` stack if recursive, or `O(1)` auxiliary variables if iterative.
 
-Với `BigInteger`, phép chia/nhân/trừ trên số nhiều bit **không có chi phí hằng số**; `O(log m)` khi ấy là **số vòng lặp Euclid**, không phải số phép bit chính xác. Đây là phân biệt quan trọng nếu phân tích thuật toán trên số cực lớn.
+With `BigInteger`, division/multiplication/subtraction on multi-bit numbers **are not constant-time**; `O(log m)` then counts **Euclidean loop iterations**, not exact bit operations. This distinction matters when analyzing algorithms on very large integers.
 
-### 4.8. Vì sao thích dùng BigInteger để giảng?
+### 4.8. Why Prefer `BigInteger` for Teaching?
 
-Bản `long` của EEA có nguy cơ tràn khi tính các hệ số Bézout trung gian với các số lớn. Java `BigInteger` cho phép giữ số nguyên chính xác, không tràn số học theo kiểu long, và có sẵn `gcd`, `mod`, `modPow`, `modInverse`.
+A `long` version of EEA risks overflow when computing intermediate Bézout coefficients for large inputs. Java `BigInteger` keeps integers exact without `long` overflow and offers built-in `gcd`, `mod`, `modPow`, and `modInverse`.
 
-Tất nhiên BigInteger vẫn dùng RAM và CPU tỷ lệ với số bit; nó không biến việc tính toán số cực lớn thành miễn phí.
+Of course, `BigInteger` still uses RAM and CPU proportional to bit length; it does not make giant-integer arithmetic free.
 
 ---
 
-## 5. Tính nghịch đảo bằng Fermat nhỏ
+## 5. Computing Inverse via Fermat's Little Theorem
 
-Khi môđun là **số nguyên tố** p và `p\nmid a`, định lý Fermat nhỏ nói:
+When the modulus is **prime** `p` and `p\nmid a`, Fermat's little theorem states:
 
 \[
 a^{p-1}\equiv1\pmod p.
 \]
 
-Nhân hai vế với nghịch đảo của a, hoặc biến đổi trong nhóm nhân:
+Multiplying both sides by the inverse of `a`, or manipulating within the multiplicative group:
 
 \[
 a^{p-2}\equiv a^{-1}\pmod p.
 \]
 
-Do đó:
+Therefore:
 
 \[
 \boxed{a^{-1}\equiv a^{p-2}\pmod p}
 \]
 
-**chỉ áp dụng khi p nguyên tố và `a\not\equiv0\pmod p`.**
+**applies only when `p` is prime and `a\not\equiv0\pmod p`.**
 
-### 5.1. Ví dụ modulo 11
+### 5.1. Example Modulo 11
 
-Cho a=3,p=11:
+Let `a=3, p=11`:
 
 \[
 3^{-1}\equiv3^{9}\pmod{11}.
 \]
 
-Lũy thừa nhanh cho kết quả 4:
+Fast exponentiation gives `4`:
 
 \[
 3\cdot4=12\equiv1\pmod{11}.
 \]
 
-### 5.2. Lũy thừa nhị phân
+### 5.2. Binary Exponentiation
 
-Để tính `a^e mod m`, không nên nhân a với chính nó e lần. **Binary exponentiation** dùng bình phương và xét từng bit của e:
+To compute `a^e mod m`, do not multiply `a` by itself `e` times. **Binary exponentiation** squares repeatedly and inspects each bit of `e`:
 
 ```text
 MOD_POW(a,e,m):
@@ -657,254 +657,254 @@ MOD_POW(a,e,m):
     return result
 ```
 
-Số vòng lặp là O(log e). Với `e=p−2`, số vòng O(log p), giả sử phép nhân modulo có chi phí hằng số.
+The iteration count is `O(log e)`. With `e=p−2`, this is `O(log p)` iterations, assuming constant-time modular multiplication.
 
-Trong Java, `BigInteger.modPow(exponent,modulus)` cung cấp phép lũy thừa modulo hiệu quả.
+In Java, `BigInteger.modPow(exponent,modulus)` provides efficient modular exponentiation.
 
-### 5.3. Môđun hợp số: Fermat không áp dụng
+### 5.3. Composite Moduli: Fermat Does Not Apply
 
-Ví dụ m=8, a=3. Ta có:
+Example `m=8, a=3`. We have:
 
 \[
 \gcd(3,8)=1,
 \]
 
-nên nghịch đảo tồn tại và bằng 3 vì:
+so the inverse exists and equals `3` because:
 
 \[
 3\cdot3=9\equiv1\pmod8.
 \]
 
-Nếu **sai lầm** lấy `a^{m-2}=3^6` modulo 8:
+If we **mistakenly** compute `a^{m-2}=3^6` modulo `8`:
 
 \[
 3^6\equiv1\pmod8,
 \]
 
-nhận kết quả 1, nhưng:
+we get `1`, yet:
 
 \[
 3\cdot1\not\equiv1\pmod8.
 \]
 
-Vậy không được áp công thức `a^{m-2}` cho môđun hợp số chỉ vì a và m nguyên tố cùng nhau.
+Thus never apply `a^{m-2}` to a composite modulus just because `a` and `m` are coprime.
 
-### 5.4. Điều kiện a không chia hết cho p
+### 5.4. Condition That `a` Is Not Divisible by `p`
 
-Ngay cả khi p là số nguyên tố:
+Even when `p` is prime:
 
 \[
 a\equiv0\pmod p
 \]
 
-thì `gcd(a,p)=p\ne1`, nghịch đảo **không tồn tại**.
+implies `gcd(a,p)=p\ne1`, so the inverse **does not exist**.
 
-Ví dụ:
+Examples:
 
 ```text
-0 mod 11   -> không có nghịch đảo
-11 mod 11  -> không có nghịch đảo
-22 mod 11  -> không có nghịch đảo
+0 mod 11   -> no inverse
+11 mod 11  -> no inverse
+22 mod 11  -> no inverse
 ```
 
-Không nên tính `0^{p-2}` rồi coi kết quả là nghịch đảo.
+Never evaluate `0^{p-2}` and treat the result as an inverse.
 
-### 5.5. Trường hợp p=2
+### 5.5. Case `p=2`
 
-Với p=2, số khác 0 duy nhất là lớp 1. Fermat dùng số mũ `p−2=0`:
+For `p=2`, the only nonzero class is `1`. Fermat uses exponent `p−2=0`:
 
 \[
 1^0\equiv1\pmod2.
 \]
 
-Nên `1^{-1}\equiv1(mod 2)`. Code phải cho phép số mũ 0 trong modPow.
+So `1^{-1}\equiv1(mod 2)`. Code must allow exponent `0` in `modPow`.
 
-### 5.6. Kiểm tra p có nguyên tố?
+### 5.6. Checking Whether `p` Is Prime
 
-Nếu p được chứng minh là nguyên tố từ đề, có thể dùng ngay. Nếu p là dữ liệu bất kỳ, cần kiểm tra số nguyên tố trước khi áp Fermat.
+If `p` is guaranteed prime by the problem statement, Fermat can be used directly. If `p` is arbitrary input, primality must be checked before applying Fermat.
 
-Java `BigInteger.isProbablePrime(certainty)` là **phép kiểm tra xác suất cao**, không phải một chứng minh nguyên tố tuyệt đối. Bài mẫu sử dụng nó như **hàng rào đầu vào thực dụng**, đồng thời nhấn mạnh: điều kiện toán học của Fermat vẫn là “p nguyên tố thật”.
+Java's `BigInteger.isProbablePrime(certainty)` is a **high-confidence probabilistic test**, not an absolute primality proof. The sample code uses it as a **pragmatic input guard**, while emphasizing that Fermat's mathematical requirement remains "truly prime `p`."
 
-Nếu cần chứng minh nguyên tố trong môi trường đối kháng, hãy dùng công cụ kiểm tra nguyên tố có bảo đảm phù hợp với miền đầu vào.
+If a primality proof is required in an adversarial setting, use a deterministic primality test or certificate suitable for the input domain.
 
 ---
 
-## 6. Định lý Euler: mở rộng cho môđun hợp số
+## 6. Euler's Theorem: Extending to Composite Moduli
 
-Định lý Euler phát biểu: nếu `gcd(a,m)=1` thì:
+Euler's theorem states: if `gcd(a,m)=1`, then:
 
 \[
 \boxed{a^{\varphi(m)}\equiv1\pmod m},
 \]
 
-trong đó `\varphi(m)` là số lớp dư từ 1 tới m−1 nguyên tố cùng nhau với m.
+where `\varphi(m)` is the number of residue classes in `1..m−1` coprime with `m`.
 
-Suy ra:
+Consequently:
 
 \[
 \boxed{a^{-1}\equiv a^{\varphi(m)-1}\pmod m}.
 \]
 
-### 6.1. Ví dụ modulo 8
+### 6.1. Example Modulo 8
 
-`m=8`, các phần tử khả nghịch là 1,3,5,7 nên `\varphi(8)=4`.
+`m=8`; the invertible elements are `1,3,5,7`, so `\varphi(8)=4`.
 
-Với a=3:
+For `a=3`:
 
 \[
 3^{-1}\equiv3^{3}\equiv27\equiv3\pmod8.
 \]
 
-Kiểm tra `3·3≡1(mod 8)`.
+Check `3·3≡1(mod 8)`.
 
-### 6.2. Tại sao không luôn dùng Euler thay Euclid?
+### 6.2. Why Not Always Use Euler Instead of Euclid?
 
-Với môđun nguyên tố p, biết ngay `\varphi(p)=p-1` nên Fermat rất tiện. Với môđun hợp số tổng quát, để biết `\varphi(m)` thường cần **phân tích thừa số nguyên tố của m**, có thể khó hơn tìm nghịch đảo bằng Euclid.
+For a prime modulus `p`, `\varphi(p)=p-1` is immediately known, making Fermat very convenient. For a general composite modulus, computing `\varphi(m)` typically requires **factoring `m`**, which can be harder than finding the inverse via Euclid.
 
-Vì vậy nếu chỉ cần **một nghịch đảo bất kỳ**, EEA là cách tổng quát, không cần biết m là nguyên tố và không cần phân tích m.
+Therefore, if you only need **an arbitrary single inverse**, EEA is the general method: it requires neither `m` to be prime nor factoring `m`.
 
-### 6.3. Không bỏ qua gcd
+### 6.3. Do Not Skip `gcd`
 
-Euler cũng yêu cầu `gcd(a,m)=1`. Với a=6,m=9, `\varphi(9)=6` nhưng:
+Euler also requires `gcd(a,m)=1`. For `a=6, m=9`, `\varphi(9)=6`, yet:
 
 \[
 6^6\not\equiv1\pmod9.
 \]
 
-Không thể dùng Euler để tìm nghịch đảo vốn không tồn tại.
+You cannot use Euler to compute an inverse that does not exist.
 
-### 6.4. So sánh ba cách
+### 6.4. Comparing the Three Methods
 
-| Phương pháp | Điều kiện | Cần thông tin đặc biệt? | Số bước cơ bản |
+| Method | Condition | Special info needed? | Basic step count |
 | --- | --- | --- | --- |
-| Euclid mở rộng | `m≥2` và `gcd(a,m)=1` | Không cần m nguyên tố | O(log m) phép chia dư |
-| Fermat nhỏ | p nguyên tố, `a\bmod p\ne0` | Biết/chứng minh p nguyên tố | O(log p) bước lũy thừa |
-| Euler | `gcd(a,m)=1` | Biết `\varphi(m)` | O(log \varphi(m)) bước lũy thừa, chưa tính phi |
+| Extended Euclid | `m≥2` and `gcd(a,m)=1` | Does not require `m` prime | `O(log m)` remainder divisions |
+| Fermat's Little Theorem | `p` prime, `a\bmod p\ne0` | Know/prove `p` is prime | `O(log p)` exponentiation steps |
+| Euler's Theorem | `gcd(a,m)=1` | Know `\varphi(m)` | `O(log \varphi(m))` exponentiation steps, excluding phi |
 
-Nếu kết quả yêu cầu đúng tuyệt đối mà chưa biết m có phải nguyên tố, **Euclid mở rộng** là lựa chọn mặc định đáng tin.
+If exactness is required and `m` is not known to be prime, **Extended Euclid** is the reliable default.
 
 ---
 
-## 7. Phương trình tuyến tính ax ≡ b (mod m)
+## 7. Linear Congruence `ax ≡ b (mod m)`
 
-Đây là ứng dụng quan trọng thể hiện vì sao **không có nghịch đảo** không đồng nghĩa với **mọi phương trình có a làm hệ số đều vô nghiệm**.
+This is an important application illustrating why **having no inverse** does not mean **every congruence with coefficient `a` has no solution**.
 
-Bài toán:
+Problem:
 
 \[
 ax\equiv b\pmod m,\quad m\ge2.
 \]
 
-Đặt:
+Let:
 
 \[
 d=\gcd(a,m).
 \]
 
-### 7.1. Điều kiện có nghiệm
+### 7.1. Solvability Condition
 
-Phương trình có nghiệm **khi và chỉ khi**:
+The congruence has solutions **if and only if**:
 
 \[
 \boxed{d\mid b}.
 \]
 
-**Chiều cần:** nếu `ax≡b(mod m)`, tồn tại k sao cho `ax-b=km`, tức:
+**Necessity:** if `ax≡b(mod m)`, there exists `k` such that `ax-b=km`, i.e.:
 
 \[
 ax-km=b.
 \]
 
-Vì d chia cả a và m, d phải chia b.
+Because `d` divides both `a` and `m`, `d` must divide `b`.
 
-**Chiều đủ:** nếu d chia b, ta chia cả a,b,m cho d:
+**Sufficiency:** if `d` divides `b`, divide `a,b,m` by `d`:
 
 \[
 a'=a/d,\quad b'=b/d,\quad m'=m/d.
 \]
 
-Do:
+Since:
 
 \[
 \gcd(a',m')=1,
 \]
 
-nghịch đảo của a' modulo m' tồn tại (khi m'≥2). Phương trình giảm thành:
+the inverse of `a'` modulo `m'` exists (when `m'≥2`). The equation reduces to:
 
 \[
 a'x\equiv b'\pmod{m'},
 \]
 
-nên:
+so:
 
 \[
 \boxed{x\equiv b'(a')^{-1}\pmod{m'}}.
 \]
 
-Vì vậy luôn xây được nghiệm.
+Hence a solution can always be constructed.
 
-### 7.2. Số nghiệm modulo m
+### 7.2. Number of Solutions Modulo `m`
 
-Nếu d chia b và `m'=m/d\ge2`, có đúng **d nghiệm phân biệt modulo m**:
+If `d` divides `b` and `m'=m/d\ge2`, there are exactly **`d` distinct solutions modulo `m`**:
 
 \[
 \boxed{x=x_0+k\,m',\quad k=0,1,\ldots,d-1},
 \]
 
-trong đó:
+where:
 
 \[
 x_0=(b'\cdot(a')^{-1})\bmod m'.
 \]
 
-Vì `0≤x_0<m'` nên các số `x_0+k m'` đã nằm trong khoảng `0..m-1` và không lặp nhau.
+Because `0≤x_0<m'`, the numbers `x_0+k m'` already lie in `0..m-1` and are all distinct.
 
-Nếu d=1, có **đúng một nghiệm modulo m**. Khi đó bài toán trở về phép nhân với nghịch đảo a.
+If `d=1`, there is **a unique solution modulo `m`**, reducing directly to multiplication by the inverse of `a`.
 
-### 7.3. Trường hợp đặc biệt d=m
+### 7.3. Special Case `d=m`
 
-Nếu `a≡0(mod m)` thì:
+If `a≡0(mod m)`, then:
 
 \[
 ax\equiv0\pmod m
 \]
 
-với **mọi x**. Do đó:
+for **all `x`**. Therefore:
 
-- Nếu `b≡0(mod m)`, **mọi m lớp dư** đều là nghiệm.
-- Nếu `b\not\equiv0(mod m)`, **không có nghiệm**.
+- If `b≡0(mod m)`, **all `m` residue classes** are solutions.
+- If `b\not\equiv0(mod m)`, **there is no solution**.
 
-Khi d=m, môđun rút gọn m'=1, nên ta **không gọi hàm inverse với modulus 1**. Chương trình Java xử lý nhánh này riêng để trả đủ các nghiệm.
+When `d=m`, the reduced modulus is `m'=1`, so **never call `inverse` with modulus `1`**. The Java program handles this branch separately to return all solutions.
 
-### 7.4. Ví dụ có hai nghiệm
+### 7.4. Example with Two Solutions
 
-Giải:
+Solve:
 
 \[
 6x\equiv8\pmod{14}.
 \]
 
-`d=gcd(6,14)=2`, và 2 chia 8 nên có nghiệm.
+`d=gcd(6,14)=2`, and `2` divides `8`, so solutions exist.
 
-Chia cho 2:
+Divide by `2`:
 
 \[
 3x\equiv4\pmod7.
 \]
 
-Vì `3^{-1}\equiv5(mod 7)`:
+Because `3^{-1}\equiv5(mod 7)`:
 
 \[
 x\equiv4\cdot5=20\equiv6\pmod7.
 \]
 
-Có d=2 nghiệm modulo 14:
+There are `d=2` solutions modulo `14`:
 
 \[
 x_0=6,\quad x_1=6+7=13.
 \]
 
-Kiểm tra:
+Check:
 
 \[
 6\cdot6=36\equiv8\pmod{14},
@@ -914,145 +914,145 @@ Kiểm tra:
 6\cdot13=78\equiv8\pmod{14}.
 \]
 
-Kết quả:
+Result:
 
 \[
 \boxed{x\in\{6,13\}\pmod{14}}.
 \]
 
-### 7.5. Ví dụ vô nghiệm
+### 7.5. Example with No Solution
 
-Giải:
+Solve:
 
 \[
 6x\equiv5\pmod{14}.
 \]
 
-`gcd(6,14)=2` nhưng 2 không chia 5, nên:
+`gcd(6,14)=2` does not divide `5`, so:
 
 \[
-\boxed{\text{Không có nghiệm}}.
+\boxed{\text{No solution}}.
 \]
 
-Không nên cố tìm `6^{-1} mod 14` vì nghịch đảo ấy không tồn tại.
+Do not try to find `6^{-1} mod 14` because that inverse does not exist.
 
-### 7.6. Ví dụ có ba nghiệm
+### 7.6. Example with Three Solutions
 
-Giải:
+Solve:
 
 \[
 12x\equiv9\pmod{21}.
 \]
 
-`d=gcd(12,21)=3` và `3|9`. Chia cho 3:
+`d=gcd(12,21)=3` and `3|9`. Divide by `3`:
 
 \[
 4x\equiv3\pmod7.
 \]
 
-`4^{-1}\equiv2(mod 7)`, nên:
+`4^{-1}\equiv2(mod 7)`, so:
 
 \[
 x\equiv6\pmod7.
 \]
 
-Có ba nghiệm modulo 21:
+There are three solutions modulo `21`:
 
 \[
 \boxed{x=6,13,20}.
 \]
 
-### 7.7. Ví dụ hệ số bằng 0
+### 7.7. Example with Coefficient 0
 
-`0x≡0(mod 7)` có tất cả bảy nghiệm `0,1,2,3,4,5,6`.
+`0x≡0(mod 7)` has all seven solutions `0,1,2,3,4,5,6`.
 
-`0x≡1(mod 7)` vô nghiệm.
+`0x≡1(mod 7)` has no solution.
 
-Điều kiện gcd vẫn đúng:
+The `gcd` criterion still holds:
 
 \[
 \gcd(0,7)=7.
 \]
 
-- `7|0` → có 7 nghiệm.
-- `7\nmid1` → không có nghiệm.
+- `7|0` → 7 solutions.
+- `7\nmid1` → no solution.
 
 ---
 
-## 8. Nhiều nghiệm không phải nghịch đảo đa trị
+## 8. Multiple Solutions Do Not Mean a Multi-Valued Inverse
 
-Một số người suy luận:
+Some people reason:
 
-> Vì `6x≡8(mod 14)` có hai nghiệm nên 6 có “hai nghịch đảo modulo 14”.
+> Since `6x≡8(mod 14)` has two solutions, `6` has "two inverses modulo `14`."
 
-Điều đó **sai**. Nghịch đảo của 6 cần thỏa:
+That is **false**. An inverse of `6` must satisfy:
 
 \[
 6x\equiv1\pmod{14},
 \]
 
-nhưng:
+but:
 
 \[
 \gcd(6,14)=2\nmid1,
 \]
 
-nên **không có nghịch đảo nào**.
+so **no inverse exists**.
 
-Phương trình `6x≡8(mod 14)` có hai nghiệm vì vế phải 8 **chia hết cho gcd**, không phải vì 6 khả nghịch. Sự phân biệt này quan trọng khi viết API: nên có **hàm inverse** trả một Optional và **hàm solveLinearCongruence** trả một họ nghiệm.
+`6x≡8(mod 14)` has two solutions because the right-hand side `8` is **divisible by `gcd`**, not because `6` is invertible. This distinction is vital in API design: provide **`inverse`** returning an `Optional` and **`solveLinearCongruence`** returning a solution family.
 
-### 8.1. Quan hệ với “chia hai vế”
+### 8.1. Relation to "Dividing Both Sides"
 
-Với `ax≡b(mod m)`, chỉ khi gcd(a,m)=1 ta mới viết:
+For `ax≡b(mod m)`, only when `gcd(a,m)=1` can we write:
 
 \[
 x\equiv b a^{-1}\pmod m
 \]
 
-mà giữ nguyên môđun m.
+while keeping the same modulus `m`.
 
-Khi gcd=d>1 và d chia b, phép “chia” đúng là chuyển sang:
+When `gcd=d>1` and `d` divides `b`, proper "division" transitions to:
 
 \[
 (a/d)x\equiv(b/d)\pmod{m/d}.
 \]
 
-Sau đó cần **nâng lại** nghiệm từ modulo m/d thành d lớp dư modulo m.
+Then we must **lift** the solution from modulo `m/d` back to `d` residue classes modulo `m`.
 
-### 8.2. Một bất biến kiểm thử
+### 8.2. A Verification Invariant
 
-Với nghiệm x hợp lệ:
+For any valid solution `x`:
 
 \[
 (ax-b)\bmod m=0.
 \]
 
-Khi xây một họ nghiệm `x_0+k(m/d)` với `k=0..d-1`, tất cả nghiệm phải:
+When constructing a solution family `x_0+k(m/d)` for `k=0..d-1`, every solution must:
 
-- Nằm trong `0..m-1`.
-- Phân biệt.
-- Thỏa phương trình.
-- Có đúng d phần tử.
+- Lie in `0..m-1`.
+- Be distinct.
+- Satisfy the congruence.
+- Total exactly `d` elements.
 
-Các thuộc tính này kiểm tra dễ dàng bằng vét cạn cho môđun nhỏ.
+These properties are trivial to check by brute force on small moduli.
 
 ---
 
-## 9. Java 17+: triển khai tổng quát bằng BigInteger
+## 9. Java 17+: General Implementation with `BigInteger`
 
-Chương trình dưới đây:
+The program below:
 
-- Dùng `BigInteger` để tránh tràn số khi tính hệ số Bézout.
-- Dùng EEA để tìm nghịch đảo cho **mọi modulus m≥2**, không đòi m nguyên tố.
-- Chuẩn hóa a âm hoặc a lớn hơn m bằng `a.mod(m)`.
-- Trả `Optional.empty()` khi gcd khác 1.
-- Có ví dụ Fermat cho môđun đã biết là nguyên tố, kèm kiểm tra probable-prime như lớp bảo vệ thực dụng.
-- Giải `ax≡b(mod m)` và biểu diễn **họ nghiệm** bằng nghiệm đầu, bước nhảy và số nghiệm, không tự cấp phát một danh sách khổng lồ.
-- Chỉ liệt kê nghiệm khi số lượng không vượt giới hạn do người gọi cung cấp.
-- Dùng `m≥2` như hợp đồng API rõ ràng.
-- In đủ các ví dụ đã tính tay.
+- Uses `BigInteger` to avoid overflow when computing Bézout coefficients.
+- Uses EEA to find inverses for **any modulus `m≥2`**, without requiring `m` to be prime.
+- Normalizes negative `a` or `a` larger than `m` via `a.mod(m)`.
+- Returns `Optional.empty()` when `gcd` is not `1`.
+- Includes a Fermat example for a known prime modulus, guarded by a probable-prime check as a practical safeguard.
+- Solves `ax≡b(mod m)` and represents the **solution family** using `first`, `step`, and `count`, without eagerly allocating a huge list.
+- Enumerates solutions only when the count does not exceed a caller-specified limit.
+- Enforces `m≥2` as an explicit API contract.
+- Prints all hand-worked examples.
 
-Tệp: **`ModularInverseDemo.java`**.
+File: **`ModularInverseDemo.java`**.
 
 ```java
 import java.math.BigInteger;
@@ -1325,16 +1325,16 @@ public class ModularInverseDemo {
 }
 ```
 
-### 9.1. Lệnh biên dịch và chạy
+### 9.1. Compile and Run Commands
 
-Dùng JDK 17 trở lên:
+Use JDK 17 or later:
 
 ```bash
 javac ModularInverseDemo.java
 java ModularInverseDemo
 ```
 
-**Stdout kỳ vọng chính xác:**
+**Exact expected stdout:**
 
 ```text
 inverse(3 mod 11): 4
@@ -1355,41 +1355,41 @@ inverse(42 mod 2017): 1969
 m<=1 rejected: true
 ```
 
-### 9.2. Ý nghĩa hàm extendedGcd
+### 9.2. How `extendedGcd` Works
 
-Hàm riêng `extendedGcd(a,b)` nhận **hai số không âm**. Ở nhánh cơ sở b=0, nó trả:
+The helper `extendedGcd(a,b)` takes **two nonnegative integers**. At base case `b=0`, it returns:
 
 ```text
 gcd=a, x=1, y=0
 ```
 
-vì `a*1+0*0=a`.
+because `a*1+0*0=a`.
 
-Ở mỗi nhánh đệ quy, nó nhận hệ số Bézout của cặp `(b,a mod b)` rồi biến đổi theo thương `a/b`. Trả về:
+At each recursive branch, it receives Bézout coefficients for `(b,a mod b)` and transforms them using quotient `a/b`. It returns:
 
 \[
 a\cdot x+b\cdot y=\gcd(a,b).
 \]
 
-Hàm `inverse` đã chuẩn hóa a sang khoảng `0..m-1`, còn m≥2, nên tiền điều kiện không âm được bảo đảm.
+`inverse` already normalizes `a` into `0..m-1` and requires `m≥2`, so the nonnegative precondition is guaranteed.
 
-### 9.3. Ý nghĩa Optional
+### 9.3. Purpose of `Optional`
 
-Nghịch đảo **có thể không tồn tại**. Dùng:
+An inverse **might not exist**. Returning:
 
 ```java
 Optional<BigInteger>
 ```
 
-giúp người gọi phân biệt kết quả hợp lệ với trường hợp không có nghịch đảo. Không nên trả 0 để biểu thị thất bại, vì 0 có thể bị hiểu sai trong một API khác; riêng với m≥2, 0 không phải nghịch đảo, nhưng dùng Optional vẫn rõ ý hơn.
+helps callers distinguish a valid result from the nonexistence case. Never return `0` to indicate failure, as `0` can be misunderstood in another API; for `m≥2`, `0` is never an inverse, yet `Optional` still communicates intent clearly.
 
-`inverse(6,9)` trả `Optional.empty()` thay vì phép tính sai.
+`inverse(6,9)` returns `Optional.empty()` rather than computing a bogus value.
 
-### 9.4. Vì sao BigInteger.mod thay vì %
+### 9.4. Why `BigInteger.mod` Instead of `%`
 
-`BigInteger.mod(modulus)` trả số trong `[0,m)` khi m>0. Đây là cách trực tiếp để xử lý a âm và hệ số Bézout âm.
+`BigInteger.mod(modulus)` returns a value in `[0,m)` when `m>0`. This directly handles negative `a` and negative Bézout coefficients.
 
-Ví dụ:
+Example:
 
 ```text
 a = -3
@@ -1399,45 +1399,45 @@ normalize(-3,11) = 8
 inverse(8,11)    = 7
 ```
 
-Vì `8*7=56≡1(mod 11)`, kết quả là 7.
+Since `8*7=56≡1(mod 11)`, the result is `7`.
 
-### 9.5. Hàm inverseFermat không thay thế kiểm tra điều kiện
+### 9.5. `inverseFermat` Does Not Replace Condition Verification
 
-Hàm `inverseFermat` kiểm tra p lớn hơn 1, chạy `isProbablePrime(100)` để **lọc hợp số với độ tin cậy cao**, sau đó chuẩn hóa a và trả rỗng nếu a≡0(mod p).
+`inverseFermat` checks that `p>1`, runs `isProbablePrime(100)` to **filter out composites with high confidence**, then normalizes `a` and returns empty if `a≡0(mod p)`.
 
-Hãy nhớ: `isProbablePrime` là kiểm tra **xác suất**; lập luận Fermat trong toán học cần p thật sự nguyên tố. Trong chương trình mẫu, p=11 là số nguyên tố nhỏ dễ xác minh độc lập.
+Remember: `isProbablePrime` is a **probabilistic** test; Fermat's theorem mathematically requires `p` to be genuinely prime. In the sample program, `p=11` is a small prime easily verified independently.
 
-### 9.6. SolutionFamily là gì?
+### 9.6. What Is `SolutionFamily`?
 
-Với phương trình có nghiệm, `SolutionFamily` lưu:
+When a congruence is solvable, `SolutionFamily` stores:
 
-- `first`: nghiệm nhỏ nhất theo lớp modulo `m/d`, nằm trong `0..m/d-1`.
-- `step`: `m/d`, khoảng cách giữa các nghiệm chuẩn.
-- `count`: `d=gcd(a,m)`, số nghiệm modulo m.
-- `modulus`: môđun gốc m.
+- `first`: smallest solution modulo `m/d`, lying in `0..m/d-1`.
+- `step`: `m/d`, spacing between canonical solutions.
+- `count`: `d=gcd(a,m)`, number of solutions modulo `m`.
+- `modulus`: original modulus `m`.
 
-Các nghiệm:
+The solutions are:
 
 \[
 first+k\cdot step,\quad k=0,\ldots,count-1.
 \]
 
-Thay vì luôn tạo danh sách dài count, object giữ biểu diễn **nén**. Hàm `listAtMost(maximum)` chỉ tạo danh sách nếu count≤maximum. Nếu count quá lớn, nó báo lỗi có chủ đích thay vì cố cấp phát RAM vô hạn.
+Instead of eagerly allocating a list of length `count`, the object keeps a **compact** representation. `listAtMost(maximum)` materializes a list only if `count≤maximum`. If `count` is too large, it deliberately throws rather than attempting to allocate unbounded RAM.
 
-### 9.7. Vì sao không tính inverse trong nhánh a≡0?
+### 9.7. Why Not Call `inverse` in the `a≡0` Branch?
 
-Nếu a chia hết cho m thì d=m. Sau khi chia cả a,b,m cho d sẽ có môđun mới `m/d=1`, nằm ngoài hợp đồng của `inverse`.
+If `a` is divisible by `m`, then `d=m`. Dividing `a,b,m` by `d` produces the new modulus `m/d=1`, which violates `inverse`'s contract.
 
-Vì vậy `solveLinear` xử lý thẳng:
+Hence `solveLinear` handles it directly:
 
-- Nếu b chia hết cho m: tất cả m nghiệm.
-- Nếu không: vô nghiệm.
+- If `b` is divisible by `m`: all `m` residues.
+- Otherwise: no solution.
 
-Điều kiện kiểm tra `b.mod(d)==0` đã loại trường hợp vô nghiệm trước khi đi vào nhánh này.
+The `b.mod(d)==0` check has already ruled out the no-solution case before entering this branch.
 
-### 9.8. An toàn số học
+### 9.8. Arithmetic Safety
 
-Các phép tính:
+Operations like:
 
 ```text
 a*x + m*y
@@ -1445,90 +1445,90 @@ inverse * reducedB
 first + k*step
 ```
 
-có thể vượt phạm vi long với đầu vào lớn. `BigInteger` tránh tràn số nguyên, nhưng bộ nhớ và thời gian vẫn phụ thuộc kích thước số.
+can exceed `long` range on large inputs. `BigInteger` prevents integer overflow, though memory and CPU time still scale with operand size.
 
-Với số lượng nghiệm d quá lớn, không nên xuất tất cả d phần tử. Bản mẫu dùng tham số `maximum` làm chốt kiểm soát tài nguyên khi in danh sách.
+When solution count `d` is huge, never materialize all `d` elements. The sample uses `maximum` as a resource-control guard when listing solutions.
 
 ---
 
-## 10. Độ phức tạp và lựa chọn kiểu dữ liệu
+## 10. Complexity and Data Type Choices
 
-### 10.1. Một truy vấn nghịch đảo bằng EEA
+### 10.1. Single Inverse Query via EEA
 
-Với a đã chuẩn hóa trong `0..m−1`:
+With `a` normalized into `0..m−1`:
 
-- Euclid/EEA có O(log m) bước chia dư.
-- Bộ nhớ đệ quy O(log m) stack frame; bản lặp có thể dùng O(1) biến số học nếu giả định số cố định.
+- Euclid/EEA runs in `O(log m)` remainder steps.
+- Recursive stack space is `O(log m)` frames; iterative space is `O(1)` arithmetic variables assuming fixed-size integers.
 
-Nếu m vừa trong long và hệ số trung gian được tính an toàn, bản số nguyên cố định thường rất nhanh.
+If `m` fits in `long` and intermediate coefficients are kept safe, a fixed-width integer implementation is typically very fast.
 
-Nếu dùng BigInteger, phép chia các số có nhiều bit không O(1). Vì vậy cận **O(log m)** chỉ mô tả **số vòng Euclid**, không phải chi phí bit đầy đủ.
+With `BigInteger`, dividing multi-bit numbers is not `O(1)`. Therefore the **`O(log m)`** bound describes **the number of Euclidean steps**, not full bit complexity.
 
-### 10.2. Fermat bằng modPow
+### 10.2. Fermat via `modPow`
 
-Với p nguyên tố:
+For prime `p`:
 
 \[
 a^{-1}\equiv a^{p-2}\pmod p.
 \]
 
-Lũy thừa nhị phân dùng O(log p) lần nhân modulo ở mức trừu tượng. Với BigInteger, chi phí mỗi phép nhân modulo phụ thuộc số bit của p.
+Binary exponentiation performs `O(log p)` modular multiplications at the abstract level. With `BigInteger`, the cost of each modular multiplication depends on the bit length of `p`.
 
-### 10.3. Giải phương trình tuyến tính
+### 10.3. Solving Linear Congruences
 
-Tính gcd và inverse trên môđun rút gọn mất O(log m) bước Euclid, chưa kể chi phí BigInteger. Sau đó biểu diễn nghiệm bằng `SolutionFamily` là O(1) đối tượng ở mức cấu trúc.
+Computing `gcd` and inverse on the reduced modulus takes `O(log m)` Euclidean steps, plus `BigInteger` bit cost. Representing the solution as a `SolutionFamily` takes `O(1)` object structure.
 
-Nếu **liệt kê** d nghiệm, cần O(d) phần tử đầu ra và ít nhất O(d) thời gian phát sinh nghiệm. Đừng nói toàn bộ hàm giải và in d nghiệm vẫn O(log m).
+If **enumerating** all `d` solutions, you need `O(d)` output elements and at least `O(d)` generation time. Never claim that solving and printing all `d` solutions still takes `O(log m)`.
 
-### 10.4. Khi nào dùng int, long, BigInteger?
+### 10.4. When to Choose `int`, `long`, or `BigInteger`?
 
-- `int` thích hợp cho môđun nhỏ nhưng phép nhân `a*b` dễ tràn.
-- `long` mở rộng phạm vi, nhưng `a*b` vẫn có thể tràn nếu a,b gần `10^{18}`.
-- `BigInteger` tránh tràn chính xác nhưng tốn CPU/RAM hơn; hợp khi muốn code tổng quát và dễ chứng minh.
-- Nếu bài có giới hạn m≤`10^9+7`, có thể dùng `long` cho tích hai phần dư cỡ `10^9` vì tích dưới `10^{18}`, nhưng phải kiểm tra đúng cận.
-- Nếu m và thừa số có thể gần `Long.MAX_VALUE`, cần thuật toán nhân modulo tránh overflow hoặc dùng BigInteger.
+- `int` fits small moduli, though `a*b` overflows easily.
+- `long` widens the range, yet `a*b` still overflows when `a,b` are around `10^{18}`.
+- `BigInteger` avoids overflow exactly at higher CPU/RAM cost; ideal for general, easily proven code.
+- If a problem guarantees `m≤10^9+7`, `long` can hold products of two residues around `10^9` (since the product is below `10^{18}`), provided bounds are verified.
+- If `m` and operands can approach `Long.MAX_VALUE`, use overflow-safe modular multiplication or `BigInteger`.
 
-### 10.5. Số âm trong Java
+### 10.5. Negative Numbers in Java
 
-Đối với kiểu nguyên thủy:
+For primitive types:
 
 ```java
 -3 % 11
 ```
 
-cho **−3**, không phải 8.
+evaluates to **`−3`**, not `8`.
 
-Cách chuẩn hóa toán học:
+The mathematical normalization:
 
 ```java
 long r = ((a % m) + m) % m;
 ```
 
-có thể cần cẩn trọng với tổng `(a % m)+m` nếu m rất lớn gần giới hạn long. Với `m≥2` và BigInteger, dùng thẳng:
+requires care in `(a % m)+m` if `m` is very close to the `long` limit. With `m≥2` and `BigInteger`, directly use:
 
 ```java
 a.mod(m)
 ```
 
-để nhận đại diện không âm mà không tràn.
+to obtain a nonnegative representative without overflow.
 
 ---
 
-## 11. Tính nhiều nghịch đảo modulo một số nguyên tố
+## 11. Computing Many Inverses Modulo a Prime
 
-Giả sử p nguyên tố đã biết, cần tính `inv[1],inv[2],...,inv[N]` với:
+Suppose prime `p` is known, and we need `inv[1],inv[2],...,inv[N]` with:
 
 \[
 1\le N<p.
 \]
 
-Có một công thức tiền xử lý rất hữu ích:
+There is a very useful preprocessing recurrence:
 
 \[
 inv[1]=1.
 \]
 
-Với `2≤i≤N`:
+For `2≤i≤N`:
 
 \[
 \boxed{
@@ -1539,7 +1539,7 @@ inv[i]\equiv
 }
 \]
 
-Chọn đại diện chuẩn:
+Canonical representative:
 
 \[
 inv[i]=
@@ -1547,35 +1547,35 @@ inv[i]=
 \cdot inv[p\bmod i]\right)\bmod p\right)\bmod p.
 \]
 
-### 11.1. Chứng minh công thức
+### 11.1. Proof of the Formula
 
-Viết:
+Write:
 
 \[
 p=q i+r,\quad 0\le r<i.
 \]
 
-Lấy modulo p:
+Taking modulo `p`:
 
 \[
 r\equiv-qi\pmod p.
 \]
 
-Với p nguyên tố và `1≤i<p`, cả i và r (khi r>0) đều khác 0 modulo p và khả nghịch. Nhân với nghịch đảo của r và i suy ra:
+With prime `p` and `1≤i<p`, both `i` and `r` (when `r>0`) are nonzero modulo `p` and invertible. Multiplying by the inverses of `r` and `i` yields:
 
 \[
 i^{-1}\equiv-q\,r^{-1}\pmod p.
 \]
 
-Đó là công thức ở trên với `r=p\bmod i`.
+This is the formula above with `r=p\bmod i`.
 
-Khi p nguyên tố và i<p, `r=0` chỉ xảy ra nếu i chia hết cho p, tức i=p; trường hợp này đã bị loại bởi điều kiện N<p.
+When `p` is prime and `i<p`, `r=0` happens only if `i` divides `p`, i.e., `i=p`, which is excluded by `N<p`.
 
-### 11.2. Ví dụ p=11
+### 11.2. Example `p=11`
 
 `inv[1]=1`.
 
-Với i=2:
+For `i=2`:
 
 \[
 q=11/2=5,\quad r=1,
@@ -1585,7 +1585,7 @@ q=11/2=5,\quad r=1,
 inv[2]\equiv-5\,inv[1]\equiv6\pmod{11}.
 \]
 
-Với i=3:
+For `i=3`:
 
 \[
 q=3,\quad r=2,
@@ -1595,7 +1595,7 @@ q=3,\quad r=2,
 inv[3]\equiv-3\cdot6=-18\equiv4\pmod{11}.
 \]
 
-Kiểm tra:
+Check:
 
 \[
 2\cdot6=12\equiv1\pmod{11},
@@ -1605,33 +1605,33 @@ Kiểm tra:
 3\cdot4=12\equiv1\pmod{11}.
 \]
 
-### 11.3. Chi phí
+### 11.3. Cost
 
-Với modulo p nguyên tố và N<p, bảng cần **O(N)** thời gian và O(N) bộ nhớ nếu mỗi phép nhân modulo được coi là O(1).
+For prime `p` and `N<p`, the table takes **`O(N)`** time and `O(N)` space assuming `O(1)` modular multiplication.
 
-Đối với `p≈10^9+7` và tính trên kiểu Java `long`, tích `(p/i)\cdot inv[p\bmod i]` thường nằm dưới khoảng `p^2≈10^{18}`, nhưng phải kiểm tra cận nếu p hoặc N lớn hơn.
+For `p≈10^9+7` using Java `long`, the product `(p/i)\cdot inv[p\bmod i]` stays below `p^2≈10^{18}`, though bounds must be checked if `p` or `N` is larger.
 
-### 11.4. Không áp công thức bảng bừa bãi cho hợp số
+### 11.4. Do Not Blindly Apply the Table Formula to Composite Moduli
 
-Với môđun hợp số, các giá trị `r=p\bmod i` có thể **không khả nghịch**, ngay cả khi i khả nghịch; lập luận trên không thể dùng như ở modulo nguyên tố.
+For composite moduli, `r=p\bmod i` may be **non-invertible**, even when `i` is invertible; the derivation above fails compared to the prime case.
 
-Nếu cần nhiều nghịch đảo modulo hợp số, nên kiểm tra gcd cho từng giá trị hoặc khai thác cấu trúc số học phù hợp; đừng dùng công thức prime-table mà không xét điều kiện.
+If many inverses modulo a composite are needed, check `gcd` individually or exploit specific arithmetic structure; never apply the prime-table recurrence without verifying hypotheses.
 
 ---
 
-## 12. Nghịch đảo modulo trong công thức tổ hợp
+## 12. Modular Inverse in Combinatorics
 
-Một ứng dụng nổi tiếng là tính:
+A classic application is computing:
 
 \[
 \binom nk \bmod p
 \]
 
-với p nguyên tố.
+for prime `p`.
 
-Nếu `0≤k≤n<p`, các giai thừa `n!,k!,(n-k)!` đều **khác 0 modulo p**, nên đều có nghịch đảo.
+If `0≤k≤n<p`, the factorials `n!, k!, (n-k)!` are all **nonzero modulo `p`**, hence invertible.
 
-Khi đó:
+Then:
 
 \[
 \boxed{
@@ -1642,7 +1642,7 @@ invFact[n-k]\pmod p.
 }
 \]
 
-Có thể tiền xử lý:
+You can precompute:
 
 ```text
 fact[0]=1
@@ -1654,61 +1654,61 @@ for i from n down to 1:
     invFact[i-1]=invFact[i]*i mod p
 ```
 
-### 12.1. Tại sao phải yêu cầu n<p trong cách cơ bản này?
+### 12.1. Why Must `n<p` in This Basic Method?
 
-Nếu `n≥p`, số `n!` chứa thừa số p, nên:
+If `n≥p`, `n!` contains the factor `p`, so:
 
 \[
 n!\equiv0\pmod p.
 \]
 
-Số 0 **không có nghịch đảo modulo p**. Vì vậy không thể dùng trực tiếp công thức với `invFact[n]` trong trường hợp ấy.
+Zero **has no inverse modulo `p`**. Thus you cannot directly use `invFact[n]` in that case.
 
-Khi n có thể vượt p, cần cách khác như **định lý Lucas**, đếm số mũ p trong giai thừa hoặc phương pháp tổ hợp modulo nguyên tố chuyên biệt.
+When `n` can reach or exceed `p`, use another technique such as **Lucas's theorem**, counting the exponent of `p` in factorials, or specialized prime-modulus combinatorial algorithms.
 
-### 12.2. Môđun hợp số thì sao?
+### 12.2. What About Composite Moduli?
 
-Nếu m hợp số, kể cả khi n<m, một số thừa số trong factorial có thể không nguyên tố cùng nhau với m. Khi đó factorial có thể **không khả nghịch**.
+If `m` is composite, even when `n<m`, some factorial factors may not be coprime to `m`. Then the factorial can be **non-invertible**.
 
-Ví dụ modulo 8, `2!=2` và:
+For example, modulo `8`, `2!=2` and:
 
 \[
 \gcd(2,8)=2.
 \]
 
-Không tồn tại `(2!)^{-1} mod 8`. Việc “chia factorial modulo 8” bằng nghịch đảo thông thường là sai.
+`(2!)^{-1} mod 8` does not exist. "Dividing factorials modulo 8" using ordinary modular inverses is wrong.
 
-Muốn tính tổ hợp modulo hợp số, phải dùng kỹ thuật phù hợp với cấu trúc thừa số của m, không tự áp công thức prime.
+To compute binomial coefficients modulo a composite, use techniques adapted to the prime factorization of `m` instead of applying the prime formula.
 
-### 12.3. Tránh chia trước khi lấy dư
+### 12.3. Avoid Dividing Before Taking Modulo
 
-Biểu thức:
+The expression:
 
 \[
 \frac{n!}{k!(n-k)!}
 \]
 
-là một số nguyên thông thường, nhưng nếu tính factorial modulo m **trước khi chia**, thì phần mẫu số có thể không khả nghịch. Hai thao tác này **không tự hoán đổi**.
+is an ordinary integer, yet computing factorials modulo `m` **before dividing** can make the denominator non-invertible. These two operations **do not commute arbitrarily**.
 
-Đặc biệt:
+Specifically:
 
 ```text
 integer division, then mod
 ```
 
-không thể được thay bằng:
+cannot be replaced by:
 
 ```text
 mod both sides, then integer division
 ```
 
-nếu không có lập luận số học cụ thể.
+without a specific number-theoretic justification.
 
 ---
 
-## 13. Định lý phần dư Trung Hoa và vai trò của nghịch đảo
+## 13. Chinese Remainder Theorem and the Role of the Inverse
 
-Xét hệ:
+Consider the system:
 
 \[
 x\equiv a\pmod{m_1},
@@ -1718,180 +1718,180 @@ x\equiv a\pmod{m_1},
 x\equiv b\pmod{m_2}.
 \]
 
-Khi `gcd(m_1,m_2)=1`, định lý phần dư Trung Hoa (**CRT**) bảo đảm có đúng một lớp nghiệm modulo `m_1m_2`.
+When `gcd(m_1,m_2)=1`, the Chinese Remainder Theorem (**CRT**) guarantees a unique solution class modulo `m_1m_2`.
 
-Một cách xây nghiệm:
+One construction:
 
 \[
 x=a+m_1t.
 \]
 
-Thay vào đồng dư thứ hai:
+Substitute into the second congruence:
 
 \[
 m_1t\equiv b-a\pmod{m_2}.
 \]
 
-Vì `gcd(m_1,m_2)=1`, nghịch đảo `m_1^{-1} mod m_2` tồn tại, nên:
+Because `gcd(m_1,m_2)=1`, the inverse `m_1^{-1} mod m_2` exists, giving:
 
 \[
 t\equiv(b-a)\,m_1^{-1}\pmod{m_2}.
 \]
 
-### 13.1. Ví dụ
+### 13.1. Example
 
 ```text
 x ≡ 2 (mod 3)
 x ≡ 3 (mod 5)
 ```
 
-Đặt `x=2+3t`. Khi đó:
+Set `x=2+3t`. Then:
 
 \[
 3t\equiv1\pmod5.
 \]
 
-Nghịch đảo của 3 modulo 5 là 2, nên:
+The inverse of `3` modulo `5` is `2`, so:
 
 \[
 t\equiv2\pmod5.
 \]
 
-Suy ra:
+Therefore:
 
 \[
 x\equiv2+3\cdot2=8\pmod{15}.
 \]
 
-Kiểm tra:
+Check:
 
 \[
 8\bmod3=2,\quad8\bmod5=3.
 \]
 
-### 13.2. Khi hai môđun không nguyên tố cùng nhau
+### 13.2. When Two Moduli Are Not Coprime
 
-Nếu `gcd(m_1,m_2)>1`, nghịch đảo `m_1^{-1} mod m_2` không tồn tại. Nhưng hệ CRT tổng quát **vẫn có thể có nghiệm** nếu hai phần dư tương thích theo ước chung.
+If `gcd(m_1,m_2)>1`, the inverse `m_1^{-1} mod m_2` does not exist. Yet a general CRT system **can still have a solution** if the two residues are compatible modulo their `gcd`.
 
-Do đó không được kết luận “không có nghịch đảo ⇒ mọi hệ CRT đều vô nghiệm”. Phải giải hệ đồng dư với điều kiện tương thích riêng.
+Never conclude "no inverse ⇒ every CRT system has no solution." Solve the congruence system with its own compatibility condition.
 
 ---
 
-## 14. Một số nhận xét toán học mở rộng
+## 14. Additional Mathematical Remarks
 
-### 14.1. Nghịch đảo của tích
+### 14.1. Inverse of a Product
 
-Nếu gcd(a,m)=gcd(b,m)=1, cả a và b đều khả nghịch, và:
+If `gcd(a,m)=gcd(b,m)=1`, both `a` and `b` are invertible, and:
 
 \[
 (ab)^{-1}\equiv a^{-1}b^{-1}\pmod m.
 \]
 
-Chứng minh:
+Proof:
 
 \[
 (ab)(a^{-1}b^{-1})
 =(aa^{-1})(bb^{-1})\equiv1\pmod m.
 \]
 
-Nếu một thừa số không khả nghịch, tích cũng không khả nghịch trong vành `\mathbb Z/m\mathbb Z`.
+If either factor is non-invertible, the product is also non-invertible in the ring `\mathbb Z/m\mathbb Z`.
 
-### 14.2. Nghịch đảo của nghịch đảo
+### 14.2. Inverse of an Inverse
 
-Nếu `x=a^{-1} mod m` thì:
+If `x=a^{-1} mod m`, then:
 
 \[
 x^{-1}\equiv a\pmod m.
 \]
 
-Vì `ax≡1` có tính giao hoán. Đây là một phép kiểm thử hữu ích:
+Because `ax≡1` is symmetric. This yields a useful test property:
 
 ```text
 inverse(inverse(a,m),m) == normalize(a,m)
 ```
 
-khi gcd(a,m)=1.
+whenever `gcd(a,m)=1`.
 
-### 14.3. Nghịch đảo của số đối
+### 14.3. Inverse of the Additive Opposite
 
-Nếu a khả nghịch:
+If `a` is invertible:
 
 \[
 (-a)^{-1}\equiv-a^{-1}\pmod m.
 \]
 
-Ví dụ a=3,m=11, nghịch đảo a là 4; nghịch đảo của −3 bằng −4≡7 modulo 11.
+For example, `a=3, m=11`: the inverse of `a` is `4`; the inverse of `−3` is `−4≡7` modulo `11`.
 
-### 14.4. Nghịch đảo của lũy thừa
+### 14.4. Inverse of a Power
 
-Nếu a khả nghịch thì:
+If `a` is invertible, then:
 
 \[
 (a^k)^{-1}\equiv(a^{-1})^k\pmod m
 \]
 
-với k nguyên không âm. Không cần tính a^k thành số nguyên khổng lồ; có thể dùng lũy thừa modulo.
+for nonnegative integer `k`. You do not need to materialize a huge integer `a^k`; use modular exponentiation.
 
-### 14.5. Lũy thừa số mũ âm
+### 14.5. Negative Exponents
 
-Trong nhóm các đơn vị modulo m, ta có thể định nghĩa:
+In the group of units modulo `m`, we can define:
 
 \[
 a^{-k}\equiv(a^{-1})^k\pmod m,\quad k>0.
 \]
 
-Nhưng nếu gcd(a,m)>1, `a^{-1}` không tồn tại nên ký hiệu số mũ âm không hợp lệ theo phép nhân modulo ấy.
+If `gcd(a,m)>1`, however, `a^{-1}` does not exist, so negative-exponent notation is invalid in modular multiplication.
 
-### 14.6. Đếm những số có nghịch đảo
+### 14.6. Counting Invertible Elements
 
-Từ 0 tới m−1 có đúng `φ(m)` giá trị nguyên tố cùng nhau với m và có nghịch đảo. Với m nguyên tố p, có p−1 phần tử khả nghịch; với m=12, chỉ 1,5,7,11 khả nghịch nên `φ(12)=4`.
+From `0` to `m−1`, there are exactly `φ(m)` integers coprime to `m` that have inverses. For prime `p`, there are `p−1` invertible elements; for `m=12`, only `1,5,7,11` are invertible, so `φ(12)=4`.
 
-### 14.7. Không được chọn nghịch đảo bằng phép chia thực
+### 14.7. Never Approximate an Inverse via Floating-Point Division
 
-Lấy `1.0/a` trên số thực rồi làm tròn không có ý nghĩa để giải `ax≡1(mod m)`. Nghịch đảo modulo thuộc **lớp đồng dư số nguyên**, cần kiểm tra và tính bằng số học nguyên chính xác.
-
----
-
-## 15. Các lỗi triển khai phổ biến
-
-1. **Không kiểm tra gcd(a,m)=1**, trả một “nghịch đảo” cho a không khả nghịch.
-2. **Dùng `a^{m-2}` cho môđun hợp số**, áp Fermat sai điều kiện.
-3. **Dùng Fermat với a chia hết cho p**, mặc dù nghịch đảo của 0 không tồn tại.
-4. **Chỉ kiểm tra a≠0**, quên rằng a khác 0 vẫn có thể không khả nghịch modulo hợp số.
-5. **Coi mọi phương trình `ax≡b` có nghiệm duy nhất**, bỏ điều kiện `gcd(a,m)\mid b`.
-6. **Thấy gcd>1 rồi kết luận mọi `ax≡b` vô nghiệm**, bỏ trường hợp nhiều nghiệm.
-7. **Chia a,b cho d nhưng quên chia m cho d**, khiến tập nghiệm sai.
-8. **Trả duy nhất nghiệm modulo m/d**, bỏ d nghiệm khi nâng về modulo m.
-9. **Không xử lý d=m**, cố gọi inverse với môđun rút gọn 1.
-10. **Không chuẩn hóa a âm**, lấy số âm làm kết quả cuối hoặc lỗi mod.
-11. **Không chuẩn hóa hệ số Bézout âm**, ví dụ −11 thay vì 15 khi cần đại diện chuẩn.
-12. **Nhầm hệ số Bézout của m với hệ số của a**, trả sai nghịch đảo.
-13. **Đổi thứ tự a,m khi gọi EEA mà không đổi hệ số**, làm nhầm x,y.
-14. **Dùng int nhân hai phần dư lớn**, tràn trước `%`.
-15. **Dùng long cho bài có môđun gần 2^63**, nhân/trừ hệ số có thể tràn.
-16. **Tưởng BigInteger khiến phép số học O(1)**, quên chi phí bit.
-17. **Không từ chối m≤1 theo hợp đồng chương trình**, tạo trường hợp không nhất quán.
-18. **Gọi BigInteger.mod với môđun không dương**, ném ArithmeticException.
-19. **Dùng `a % m` của Java primitive rồi giả định không âm**, sai với a âm.
-20. **Coi kết quả của BigInteger.isProbablePrime là chứng minh chắc chắn**, đánh giá sai mức tin cậy.
-21. **Làm n! modulo p rồi nghịch đảo khi n≥p**, thực tế n!≡0.
-22. **Áp công thức inv[i] của môđun nguyên tố cho môđun hợp số**, thiếu điều kiện cần.
-23. **Liệt kê mọi nghiệm khi d rất lớn**, có thể hết RAM.
-24. **Không kiểm tra kết quả bằng `a*x mod m==1`**, bỏ lỗi logic dễ phát hiện.
-25. **Không kiểm tra các nghiệm của `ax≡b` bằng vét cạn trên m nhỏ**, bỏ lỗi nâng nghiệm.
-26. **Đánh đồng số đại diện nguyên vô hạn với số nghiệm modulo m**, không xác định phạm vi chuẩn.
-27. **Nhầm “nghịch đảo không tồn tại” với “phương trình tuyến tính luôn vô nghiệm”**.
-28. **Dùng phép chia nguyên để mô phỏng phân số modulo**, sai nếu mẫu số khả nghịch nhưng phép chia nguyên cắt phần thập phân.
-29. **Quên số mũ 0 trong Fermat với p=2**, bỏ trường hợp hợp lệ.
-30. **Quên rằng kết quả inverse duy nhất theo lớp**, có thể nhận Bézout x khác giữa những triển khai nhưng sau chuẩn hóa phải bằng nhau.
+Taking `1.0/a` in floating point and rounding has no meaning for solving `ax≡1(mod m)`. A modular inverse lives in **integer congruence classes** and must be checked and computed with exact integer arithmetic.
 
 ---
 
-## 16. Kiểm thử độc lập và các bất biến
+## 15. Common Implementation Pitfalls
 
-### 16.1. Oracle nghịch đảo bằng vét cạn
+1. **Skipping `gcd(a,m)=1`**, returning an "inverse" for a non-invertible `a`.
+2. **Using `a^{m-2}` for a composite modulus**, misapplying Fermat.
+3. **Using Fermat when `a` is divisible by `p`**, even though `0` has no inverse.
+4. **Checking only `a≠0`**, forgetting that nonzero `a` can still lack an inverse modulo a composite.
+5. **Assuming every `ax≡b` has a unique solution**, ignoring `gcd(a,m)\mid b`.
+6. **Concluding all `ax≡b` are unsolvable when `gcd>1`**, missing multi-solution cases.
+7. **Dividing `a,b` by `d` while forgetting to divide `m` by `d`**, producing the wrong solution set.
+8. **Returning only the solution modulo `m/d`**, missing the `d` lifted solutions modulo `m`.
+9. **Not handling `d=m`**, attempting to call `inverse` with reduced modulus `1`.
+10. **Not normalizing negative `a`**, returning negative values or causing modulo errors.
+11. **Not normalizing negative Bézout coefficient**, e.g., `−11` instead of `15` when a canonical representative is expected.
+12. **Confusing the Bézout coefficient of `m` with that of `a`**, returning the wrong inverse.
+13. **Swapping `a,m` in EEA without swapping coefficients**, mixing up `x,y`.
+14. **Using `int` to multiply two large residues**, overflowing before `%`.
+15. **Using `long` when the modulus is near `2^63`**, risking overflow in coefficient arithmetic.
+16. **Assuming `BigInteger` arithmetic is `O(1)`**, ignoring bit cost.
+17. **Not rejecting `m≤1` per API contract**, creating inconsistent edge cases.
+18. **Calling `BigInteger.mod` with non-positive modulus**, throwing `ArithmeticException`.
+19. **Using primitive Java `a % m` and assuming it is nonnegative**, failing on negative `a`.
+20. **Treating `BigInteger.isProbablePrime` as a certainty proof**, misjudging confidence guarantees.
+21. **Reducing `n!` modulo `p` and inverting when `n≥p`**, when in fact `n!≡0`.
+22. **Applying the prime-modulus `inv[i]` recurrence to composite moduli**, lacking the required condition.
+23. **Listing all solutions when `d` is huge**, exhausting RAM.
+24. **Not verifying results via `a*x mod m==1`**, missing easily caught logic bugs.
+25. **Not checking `ax≡b` solutions by brute force on small `m`**, missing lifting bugs.
+26. **Confusing infinitely many integer representatives with the number of solutions modulo `m`**, failing to specify the canonical range.
+27. **Conflating "no inverse exists" with "the linear congruence always has no solution"**.
+28. **Using integer division to emulate modular fractions**, failing whenever the denominator is invertible modulo `m` yet integer division truncates.
+29. **Forgetting exponent `0` in Fermat for `p=2`**, mishandling a valid case.
+30. **Forgetting that the inverse is unique per congruence class**, where two implementations might yield different raw Bézout `x` values that match once normalized.
 
-Với môđun m nhỏ, kiểm tra mọi x trong `0..m-1`:
+---
+
+## 16. Independent Testing and Invariants
+
+### 16.1. Brute-Force Inverse Oracle
+
+For small modulus `m`, test every `x` in `0..m-1`:
 
 ```text
 BRUTE_INVERSE(a,m):
@@ -1905,13 +1905,13 @@ BRUTE_INVERSE(a,m):
     return answers
 ```
 
-Nếu gcd(a,m)=1, danh sách phải có **đúng một phần tử** và bằng kết quả EEA đã chuẩn hóa.
+If `gcd(a,m)=1`, the list must contain **exactly one element**, matching the normalized EEA result.
 
-Nếu gcd(a,m)>1, danh sách phải **rỗng**.
+If `gcd(a,m)>1`, the list must be **empty**.
 
-### 16.2. Oracle phương trình tuyến tính
+### 16.2. Linear Congruence Oracle
 
-Với a,b,m nhỏ:
+For small `a,b,m`:
 
 ```text
 BRUTE_SOLVE(a,b,m):
@@ -1924,31 +1924,31 @@ BRUTE_SOLVE(a,b,m):
     return answers
 ```
 
-So danh sách này với:
+Compare this list against:
 
 \[
 \{x_0+k(m/d)\mid k=0,\ldots,d-1\}
 \]
 
-khi d chia b, hoặc danh sách rỗng khi d không chia b.
+when `d` divides `b`, or the empty list when `d` does not divide `b`.
 
-### 16.3. Các ca bắt buộc
+### 16.3. Mandatory Test Cases
 
 | a | m | Inverse |
 | ---: | ---: | --- |
 | 3 | 11 | 4 |
 | 7 | 26 | 15 |
 | 10 | 17 | 12 |
-| 6 | 9 | Không có |
+| 6 | 9 | None |
 | −3 | 11 | 7 |
-| 0 | 7 | Không có |
+| 0 | 7 | None |
 | 1 | 2 | 1 |
 | 14 | 33 | 26 |
 | 42 | 2017 | 1969 |
 
-Các bài `ax≡b`:
+Linear congruence cases `ax≡b`:
 
-| Phương trình | Nghiệm chuẩn |
+| Equation | Canonical solutions |
 | --- | --- |
 | `6x≡8(mod 14)` | `[6,13]` |
 | `6x≡5(mod 14)` | `[]` |
@@ -1957,32 +1957,32 @@ Các bài `ax≡b`:
 | `9x≡0(mod 12)` | `[0,4,8]` |
 | `12x≡9(mod 21)` | `[6,13,20]` |
 
-### 16.4. Kiểm thử ngẫu nhiên có giới hạn nhỏ
+### 16.4. Small-Bound Randomized Testing
 
-Sinh nhiều bộ:
+Generate many triples:
 
 ```text
-m từ 2 tới 50
-a từ -60 tới 60
-b từ -6 tới 6
+m from 2 to 50
+a from -60 to 60
+b from -6 to 6
 ```
 
-Đối với từng bộ:
+For each triple:
 
-1. Tính nghịch đảo bằng EEA.
-2. Tính gcd bằng Euclid độc lập.
-3. Vét cạn x trong `0..m-1` để kiểm tra `ax≡1`.
-4. Kiểm tra tồn tại nghịch đảo **iff gcd=1**.
-5. Giải `ax≡b` bằng công thức rút gọn.
-6. Vét cạn mọi x để so tập nghiệm.
-7. Kiểm tra trường hợp d=m, a=0 và b âm.
-8. Kiểm tra các nghiệm đều nằm trong `0..m-1` và không trùng nhau.
+1. Compute the inverse using EEA.
+2. Compute `gcd` using an independent Euclid implementation.
+3. Brute-force `x` in `0..m-1` to test `ax≡1`.
+4. Verify inverse existence **iff `gcd=1`**.
+5. Solve `ax≡b` via the reduced-modulus formula.
+6. Brute-force all `x` to compare solution sets.
+7. Test `d=m`, `a=0`, and negative `b`.
+8. Check that all solutions lie in `0..m-1` and have no duplicates.
 
-Cách kiểm chứng này bắt được lỗi dấu âm, off-by-one, sai bước nhảy nghiệm và lỗi EEA.
+This verification catches negative-sign bugs, off-by-one errors, wrong step sizes, and EEA flaws.
 
-### 16.5. Những bất biến nên assert
+### 16.5. Invariants to Assert
 
-Nếu trả nghịch đảo x:
+If returning an inverse `x`:
 
 \[
 0\le x<m,
@@ -1996,7 +1996,7 @@ Nếu trả nghịch đảo x:
 \gcd(a,m)=1.
 \]
 
-Nếu trả họ nghiệm của `ax≡b`:
+If returning a solution family for `ax≡b`:
 
 \[
 solutionCount=\gcd(a,m),
@@ -2006,21 +2006,21 @@ solutionCount=\gcd(a,m),
 stride=m/\gcd(a,m),
 \]
 
-và mọi nghiệm chuẩn phải thỏa:
+and every canonical solution must satisfy:
 
 \[
 (a\cdot x-b)\bmod m=0.
 \]
 
-Nếu kết quả báo “không có nghiệm”, cần kiểm tra:
+If reporting "no solution," verify:
 
 \[
 \gcd(a,m)\nmid b.
 \]
 
-### 16.6. Kiểm thử Fermat so với EEA
+### 16.6. Testing Fermat Against EEA
 
-Với một số nguyên tố p đã biết, thử mọi a trong `1..p-1`:
+For a known prime `p`, test every `a` in `1..p-1`:
 
 ```text
 inverseEEA(a,p)
@@ -2028,188 +2028,188 @@ inverseEEA(a,p)
 powMod(a,p-2,p)
 ```
 
-Sau đó thử `a=0,p,2p` và xác minh cả hai hàm đều không trả nghịch đảo.
+Then test `a=0, p, 2p` and verify that neither function returns an inverse.
 
-Đừng dùng kết quả Fermat với môđun hợp số để làm oracle đối chiếu EEA: Fermat không có bảo đảm ở đó.
+Never use Fermat on a composite modulus as an oracle for EEA: Fermat has no validity there.
 
 ---
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-### Bài 1 — Định nghĩa
+### Exercise 1 — Definition
 
-Nghịch đảo modulo m của a phải thỏa phương trình gì? Nó có duy nhất dưới dạng số nguyên tuyệt đối hay duy nhất theo lớp đồng dư?
+What equation must the modular inverse of `a` modulo `m` satisfy? Is it unique as an absolute integer or unique modulo `m`?
 
-### Bài 2 — Điều kiện tồn tại
+### Exercise 2 — Existence Condition
 
-Nêu điều kiện cần và đủ để a có nghịch đảo modulo `m≥2`.
+State the necessary and sufficient condition for `a` to have an inverse modulo `m≥2`.
 
-### Bài 3 — Ví dụ nhỏ
+### Exercise 3 — Small Example
 
-Tìm `3^{-1} mod 11` và xác minh bằng phép nhân.
+Find `3^{-1} mod 11` and verify by multiplication.
 
-### Bài 4 — Không tồn tại
+### Exercise 4 — Nonexistence
 
-Vì sao `6^{-1} mod 9` không tồn tại?
+Why does `6^{-1} mod 9` not exist?
 
-### Bài 5 — Số âm
+### Exercise 5 — Negative Input
 
-Tìm nghịch đảo của −3 modulo 11.
+Find the inverse of `−3` modulo `11`.
 
-### Bài 6 — Bézout
+### Exercise 6 — Bézout
 
-Từ `7(-11)+26(3)=1`, tìm nghịch đảo của 7 modulo 26.
+From `7(-11)+26(3)=1`, find the inverse of `7` modulo `26`.
 
-### Bài 7 — Euclid mở rộng
+### Exercise 7 — Extended Euclid
 
-Nếu lời gọi đệ quy cho `bx_1+(a mod b)y_1=g`, hãy biểu diễn hệ số x,y của `ax+by=g`.
+If the recursive call gives `bx_1+(a mod b)y_1=g`, express the coefficients `x,y` of `ax+by=g`.
 
-### Bài 8 — Tính duy nhất
+### Exercise 8 — Uniqueness
 
-Chứng minh nếu x,y đều là nghịch đảo modulo m của a thì `x≡y(mod m)`.
+Prove that if both `x` and `y` are inverses of `a` modulo `m`, then `x≡y(mod m)`.
 
-### Bài 9 — Khử nhân tử
+### Exercise 9 — Factor Cancellation
 
-`2x≡2(mod 8)` có những nghiệm nào? Vì sao `x≡1(mod 8)` không diễn tả đủ?
+What are the solutions to `2x≡2(mod 8)`? Why is `x≡1(mod 8)` incomplete?
 
-### Bài 10 — Hợp số
+### Exercise 10 — Composite Modulus
 
-Nghịch đảo của 3 modulo 8 có tồn tại không? Nếu có, bằng bao nhiêu?
+Does the inverse of `3` modulo `8` exist? If so, what is it?
 
-### Bài 11 — Fermat sai điều kiện
+### Exercise 11 — Fermat Violating Condition
 
-Vì sao không dùng `3^{8-2} mod 8` để tìm nghịch đảo của 3 modulo 8?
+Why shouldn't we use `3^{8-2} mod 8` to find the inverse of `3` modulo `8`?
 
-### Bài 12 — Fermat đúng điều kiện
+### Exercise 12 — Fermat Satisfying Condition
 
-Tìm nghịch đảo của 3 modulo 11 bằng Fermat nhỏ.
+Find the inverse of `3` modulo `11` using Fermat's little theorem.
 
-### Bài 13 — Prime zero
+### Exercise 13 — Prime Zero
 
-Với p=11, vì sao 11 không có nghịch đảo modulo 11 dù p nguyên tố?
+With `p=11`, why does `11` have no inverse modulo `11` even though `p` is prime?
 
-### Bài 14 — Euler
+### Exercise 14 — Euler
 
-Với m=8, tính `φ(8)` và dùng Euler để tìm nghịch đảo của 3.
+With `m=8`, compute `φ(8)` and use Euler's theorem to find the inverse of `3`.
 
-### Bài 15 — Phương trình đồng dư
+### Exercise 15 — Congruence Equation
 
-Nêu điều kiện để `ax≡b(mod m)` có nghiệm theo `d=gcd(a,m)`.
+State the condition for `ax≡b(mod m)` to have a solution in terms of `d=gcd(a,m)`.
 
-### Bài 16 — Hai nghiệm
+### Exercise 16 — Two Solutions
 
-Giải `6x≡8(mod 14)` và liệt kê nghiệm chuẩn.
+Solve `6x≡8(mod 14)` and list the canonical solutions.
 
-### Bài 17 — Vô nghiệm
+### Exercise 17 — No Solution
 
-Giải `6x≡5(mod 14)`.
+Solve `6x≡5(mod 14)`.
 
-### Bài 18 — Ba nghiệm
+### Exercise 18 — Three Solutions
 
-Giải `12x≡9(mod 21)`.
+Solve `12x≡9(mod 21)`.
 
-### Bài 19 — Hệ số 0
+### Exercise 19 — Zero Coefficient
 
-Giải `0x≡0(mod 7)` và `0x≡1(mod 7)`.
+Solve `0x≡0(mod 7)` and `0x≡1(mod 7)`.
 
-### Bài 20 — Tổng số nghiệm
+### Exercise 20 — Total Solution Count
 
-Nếu d chia b và `d=gcd(a,m)`, có bao nhiêu nghiệm phân biệt modulo m?
+If `d` divides `b` and `d=gcd(a,m)`, how many distinct solutions exist modulo `m`?
 
-### Bài 21 — Nâng nghiệm
+### Exercise 21 — Lifting Solutions
 
-Sau khi giảm `ax≡b(mod m)` thành `a'x≡b'(mod m/d)`, làm sao lấy đủ nghiệm modulo m?
+After reducing `ax≡b(mod m)` to `a'x≡b'(mod m/d)`, how do you obtain all solutions modulo `m`?
 
-### Bài 22 — Java BigInteger
+### Exercise 22 — Java `BigInteger`
 
-Vì sao `BigInteger.mod(m)` với m>0 thuận tiện hơn toán tử `%` của long đối với a âm?
+Why is `BigInteger.mod(m)` with `m>0` more convenient than `long`'s `%` operator when `a` is negative?
 
-### Bài 23 — Tràn số
+### Exercise 23 — Overflow
 
-Nếu môđun gần giới hạn long, vì sao `(a*b)%m` có thể sai dù a,b đều trong khoảng 0..m-1?
+If the modulus is near the `long` limit, why can `(a*b)%m` fail even when `a,b` are both in `0..m-1`?
 
-### Bài 24 — Many inverses
+### Exercise 24 — Many Inverses
 
-Nêu công thức tiền xử lý `inv[i]` modulo một số nguyên tố p và điều kiện cho i.
+State the preprocessing recurrence `inv[i]` modulo a prime `p` and the constraint on `i`.
 
-### Bài 25 — Tổ hợp
+### Exercise 25 — Combinatorics
 
-Vì sao công thức factorial-inverse đơn giản cho `C(n,k) mod p` yêu cầu n<p nếu dùng `invFact[n]`?
+Why does the simple factorial-inverse formula for `C(n,k) mod p` require `n<p` when using `invFact[n]`?
 
-### Bài 26 — CRT
+### Exercise 26 — CRT
 
-Giải hệ `x≡2(mod 3)` và `x≡3(mod 5)` bằng nghịch đảo modulo.
+Solve `x≡2(mod 3)` and `x≡3(mod 5)` using modular inverses.
 
-### Bài 27 — Double inverse
+### Exercise 27 — Double Inverse
 
-Nếu a khả nghịch, kết quả `inverse(inverse(a,m),m)` bằng gì modulo m?
+If `a` is invertible, what does `inverse(inverse(a,m),m)` equal modulo `m`?
 
-### Bài 28 — Test oracle
+### Exercise 28 — Test Oracle
 
-Mô tả cách kiểm chứng thuật toán inverse bằng vét cạn khi m≤50.
+Describe how to verify an inverse algorithm by brute force when `m≤50`.
 
-### Bài 29 — Phân biệt bài toán
+### Exercise 29 — Distinguishing Problems
 
-Vì sao “a không có nghịch đảo” không đồng nghĩa `ax≡b(mod m)` chắc chắn vô nghiệm?
+Why does "`a` has no inverse" not imply "`ax≡b(mod m)` is necessarily unsolvable"?
 
-### Bài 30 — Môđun 1
+### Exercise 30 — Modulus `1`
 
-Tại sao mã mẫu chủ động từ chối m=1, và điều đó ảnh hưởng thế nào đến nhánh a≡0(mod m) trong hàm giải phương trình?
+Why does the sample code intentionally reject `m=1`, and how does that affect the `a≡0(mod m)` branch in the congruence solver?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. `ax≡1(mod m)`; nghịch đảo duy nhất theo **lớp đồng dư modulo m**, không duy nhất như số nguyên.
+1. `ax≡1(mod m)`; the inverse is unique **per congruence class modulo `m`**, not unique as an integer.
 2. `gcd(a,m)=1`.
-3. `4`; vì `3*4=12≡1(mod 11)`.
-4. `gcd(6,9)=3`, mọi `6x` chia hết cho 3 nên không thể đồng dư 1 modulo 9.
-5. `7` vì `(-3)*7=-21≡1(mod 11)`.
-6. Hệ số của 7 là −11, chuẩn hóa `−11 mod26=15`.
-7. `x=y_1` và `y=x_1-(a div b)y_1`.
-8. Từ `a(x-y)≡0` và gcd(a,m)=1, khử a hợp lệ để có `x-y≡0`.
-9. `x=1,5(mod 8)`; vì gcd(2,8)=2, chỉ suy ra `x≡1(mod 4)`.
-10. Có; `3^{-1}≡3(mod 8)` vì `3*3=9≡1`.
-11. Môđun 8 hợp số, không thỏa điều kiện Fermat; `3^6 mod8=1` không phải nghịch đảo.
-12. `3^9 mod11=4`.
-13. `11≡0(mod 11)`, gcd(11,11)=11 nên không có nghịch đảo.
+3. `4`; because `3*4=12≡1(mod 11)`.
+4. `gcd(6,9)=3`, so every `6x` is divisible by `3` and cannot be congruent to `1` modulo `9`.
+5. `7` because `(-3)*7=-21≡1(mod 11)`.
+6. The coefficient of `7` is `−11`, which normalizes to `−11 mod 26=15`.
+7. `x=y_1` and `y=x_1-(a div b)y_1`.
+8. From `a(x-y)≡0` and `gcd(a,m)=1`, canceling `a` is valid, giving `x-y≡0`.
+9. `x=1,5(mod 8)`; because `gcd(2,8)=2`, it only implies `x≡1(mod 4)`.
+10. Yes; `3^{-1}≡3(mod 8)` because `3*3=9≡1`.
+11. Modulus `8` is composite and fails Fermat's condition; `3^6 mod 8=1` is not the inverse.
+12. `3^9 mod 11=4`.
+13. `11≡0(mod 11)`, `gcd(11,11)=11`, so no inverse exists.
 14. `φ(8)=4`; `3^{φ(8)-1}=3^3=27≡3(mod 8)`.
-15. Có nghiệm **iff d chia b**.
-16. d=2, giảm thành `3x≡4(mod 7)`, nghiệm `[6,13]` modulo 14.
-17. Vô nghiệm vì 2 không chia 5.
-18. d=3, nghiệm `[6,13,20]` modulo 21.
-19. Phương trình thứ nhất có cả bảy lớp `0..6`; phương trình thứ hai vô nghiệm.
-20. Đúng d nghiệm modulo m.
-21. Nếu x0 là nghiệm chuẩn modulo m'=m/d, lấy `x0+k*m'` với k=0..d−1.
-22. `BigInteger.mod` trả đại diện không âm khi m dương, không tràn và không cần sửa dấu như long `%`.
-23. Phép nhân a*b có thể vượt giới hạn long **trước khi** lấy dư.
-24. `inv[1]=1`, `inv[i]=-(p div i)*inv[p mod i] mod p`, với p nguyên tố và `1≤i<p`.
-25. Khi n≥p, `n!≡0(mod p)` nên không khả nghịch; không thể lấy `invFact[n]` thông thường.
+15. Solvable **iff `d` divides `b`**.
+16. `d=2`, reduces to `3x≡4(mod 7)`, solutions `[6,13]` modulo `14`.
+17. No solution because `2` does not divide `5`.
+18. `d=3`, solutions `[6,13,20]` modulo `21`.
+19. The first has all seven classes `0..6`; the second has no solution.
+20. Exactly `d` solutions modulo `m`.
+21. If `x0` is the canonical solution modulo `m'=m/d`, take `x0+k*m'` for `k=0..d−1`.
+22. `BigInteger.mod` returns a nonnegative representative when `m` is positive, without overflowing or needing sign correction like `long %`.
+23. The product `a*b` can exceed `long` limits **before** the remainder is taken.
+24. `inv[1]=1`, `inv[i]=-(p div i)*inv[p mod i] mod p`, with `p` prime and `1≤i<p`.
+25. When `n≥p`, `n!≡0(mod p)`, so it is not invertible and ordinary `invFact[n]` cannot be computed.
 26. `x≡8(mod 15)`.
 27. `a mod m`.
-28. Duyệt x từ 0 tới m−1, kiểm tra `ax≡1`, đối chiếu với gcd và kết quả EEA.
-29. `ax≡b` có thể có d>1 nghiệm nếu gcd(a,m)=d chia b, dù `ax≡1` không có nghiệm.
-30. Vì m=1 là vành suy biến với quy ước đặc biệt; hàm giải khi d=m phải trả “mọi lớp dư” mà **không gọi inverse trên m/d=1**.
+28. Iterate `x` from `0` to `m−1`, check `ax≡1`, and compare against `gcd` and the EEA result.
+29. `ax≡b` can have `d>1` solutions if `gcd(a,m)=d` divides `b`, even though `ax≡1` has no solution.
+30. Because `m=1` is a degenerate ring with special conventions; when `d=m`, the solver must return "all residue classes" **without calling `inverse` on `m/d=1`**.
 
 ---
 
-## Ghi nhớ
+## Key Takeaways
 
-**Nghịch đảo modulo m của a tồn tại khi và chỉ khi `gcd(a,m)=1`, với `m≥2`**. Nếu tồn tại, nghịch đảo là duy nhất **theo lớp đồng dư**, và có thể tính tổng quát bằng **Euclid mở rộng** nhờ hệ số Bézout:
+**The inverse of `a` modulo `m` exists if and only if `gcd(a,m)=1`, for `m≥2`**. When it exists, the inverse is unique **modulo `m`**, and can be computed generally via **Extended Euclid** from Bézout's identity:
 
 \[
 ax+my=1\implies x\equiv a^{-1}\pmod m.
 \]
 
-Nếu môđun p là số nguyên tố và `a\not\equiv0(mod p)`, **Fermat nhỏ** cho:
+If the modulus `p` is prime and `a\not\equiv0(mod p)`, **Fermat's little theorem** gives:
 
 \[
 a^{-1}\equiv a^{p-2}\pmod p.
 \]
 
-Không dùng công thức Fermat cho môđun hợp số; không “chia đồng dư” khi hệ số không khả nghịch.
+Never apply Fermat's formula to composite moduli; never "divide a congruence" when the coefficient is non-invertible.
 
-Với phương trình `ax≡b(mod m)`, đặt `d=gcd(a,m)`:
+For `ax≡b(mod m)`, let `d=gcd(a,m)`:
 
-- Nếu `d\nmid b`: **không có nghiệm**.
-- Nếu `d\mid b`: có **đúng d nghiệm phân biệt modulo m**. Khi `m/d≥2`, giải bằng nghịch đảo của `a/d` theo môđun `m/d` rồi nâng nghiệm `x=x0+k(m/d)`; nếu `d=m` và `b≡0(mod m)`, mọi lớp dư đều là nghiệm.
+- If `d\nmid b`: **no solution**.
+- If `d\mid b`: there are **exactly `d` distinct solutions modulo `m`**. When `m/d≥2`, solve using the inverse of `a/d` modulo `m/d` and lift `x=x0+k(m/d)`; if `d=m` and `b≡0(mod m)`, every residue class is a solution.
 
-Khi lập trình Java, **chuẩn hóa số âm**, dùng **BigInteger** nếu cần tránh overflow, luôn xác minh nghịch đảo bằng `a*x≡1(mod m)` và nghiệm đồng dư bằng `a*x≡b(mod m)`.
+When programming in Java, **normalize negative values**, use **`BigInteger`** when needed to prevent overflow, and always verify inverses via `a*x≡1(mod m)` and congruence solutions via `a*x≡b(mod m)`.

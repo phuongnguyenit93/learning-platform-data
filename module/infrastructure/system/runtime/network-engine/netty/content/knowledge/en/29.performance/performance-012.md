@@ -1,220 +1,220 @@
-# Kiểm thử tải tăng dần, đột biến và kéo dài cho hệ thống Netty
+# Ramp, Spike, and Soak Load Testing for Netty Systems
 
-> **Chương:** Hiệu năng  
+> **Chapter:** Performance  
 > **Module:** RUNTIME_NETWORK_ENGINE_NETTY  
-> **Ngữ cảnh:** Đánh giá hiệu năng client/server bất đồng bộ bằng Netty, bao gồm TCP/UDP, TLS, Channel, EventLoop, pipeline handler, codec, ByteBuf, backpressure và executor nghiệp vụ.
+> **Context:** Evaluating asynchronous Netty client/server performance, including TCP/UDP, TLS, `Channel`, `EventLoop`, pipeline handlers, codecs, `ByteBuf`, backpressure, and business executors.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt ramp/load test, spike test và soak test; chọn đúng mục tiêu cho từng loại.
-2. Thiết kế workload với số kết nối, tốc độ đến, số request in-flight, kích thước payload và thời gian chạy có kiểm soát.
-3. Phân biệt mô hình tải open và closed, hiểu vì sao mô hình closed có thể che giấu quá tải.
-4. Tăng tải theo bậc để tìm điểm bão hòa, đo phản ứng với burst và phát hiện suy giảm tích lũy khi chạy lâu.
-5. Đo throughput, p50/p95/p99 latency, lỗi, EventLoop lag, queue, ByteBuf direct memory, GC và khả năng phục hồi.
-6. Phát hiện khi load generator trở thành nút thắt, tránh coordinated omission và kiểm tra dữ liệu đầu ra để không nhầm nhanh với bỏ request.
-7. Xây dựng kịch bản phù hợp TCP, TLS, WebSocket hoặc UDP và đưa ra tiêu chí pass/fail dựa trên SLO.
-8. Lập báo cáo có thể tái lập, xác định capacity limit và headroom trước khi triển khai.
+1. Distinguish ramp/load tests, spike tests, and soak tests; choose the right goal for each.
+2. Design workloads with controlled connection counts, arrival rates, in-flight requests, payload sizes, and durations.
+3. Distinguish open and closed load models, and understand why closed models can hide overload.
+4. Step up load to locate saturation knees, measure burst responses, and catch cumulative degradation over long runs.
+5. Measure throughput, p50/p95/p99 latency, errors, EventLoop lag, queues, `ByteBuf` direct memory, GC, and recovery.
+6. Detect when the load generator becomes the bottleneck, avoid coordinated omission, and validate output correctness so dropped requests are not mistaken for speed.
+7. Design scenarios suited to TCP, TLS, WebSocket, or UDP and define pass/fail criteria tied to SLOs.
+8. Produce reproducible reports determining capacity limits and headroom before rollout.
 
-## 2. Ba loại kiểm thử trả lời ba câu hỏi khác nhau
+## 2. Three Test Types Answer Three Different Questions
 
-Không có một bài test duy nhất chứng minh hệ thống đủ hiệu năng. Ba kiểu tải chính bổ sung cho nhau:
+No single test proves a system has sufficient performance. Three primary load patterns complement one another:
 
-| Loại kiểm thử | Cách tạo tải | Câu hỏi chính | Kết quả cần tìm |
+| Test Type | Load Pattern | Core Question | Desired Findings |
 | --- | --- | --- | --- |
-| **Ramp / load tăng dần** | Tăng kết nối hoặc request rate theo bậc/độ dốc | Hệ thống chịu được bao nhiêu tải trước khi SLO suy giảm? | Capacity, saturation knee, headroom |
-| **Spike / burst** | Tăng tải rất nhanh từ mức thấp lên đỉnh cao, giữ ngắn rồi giảm | Hệ thống phản ứng thế nào với đột biến? | Khả năng hấp thụ burst, queue peak, thời gian hồi phục |
-| **Soak / tải kéo dài** | Giữ tải ổn định trong thời gian dài | Có lỗi hoặc suy giảm tích lũy sau nhiều giờ không? | Memory leak, resource leak, latency drift, connection churn |
+| **Ramp / stepped load** | Increase connections or request rate in steps/ramps | How much load can the system sustain before SLO degrades? | Capacity, saturation knee, headroom |
+| **Spike / burst** | Jump load rapidly from low to high peak, hold briefly, then drop | How does the system react to sudden surges? | Burst absorption, queue peak, recovery time |
+| **Soak / endurance** | Hold steady load over a long period | Are there cumulative bugs or drift after hours? | Memory leaks, resource leaks, latency drift, connection churn |
 
 ```mermaid
 flowchart LR
-    A[Baseline] --> B[Ramp: tăng theo bậc]
-    B --> C[Spike: tăng đột ngột]
-    C --> D[Recovery: hạ về nền]
-    D --> E[Soak: giữ tải lâu]
-    E --> F[Cooldown và đối soát]
+    A[Baseline] --> B[Ramp: step up]
+    B --> C[Spike: sudden surge]
+    C --> D[Recovery: drop to baseline]
+    D --> E[Soak: sustained load]
+    E --> F[Cooldown and reconciliation]
 ```
 
-Một bài **stress test** có thể tiếp tục tăng tải vượt năng lực dự kiến để quan sát cách hệ thống thất bại và giới hạn bảo vệ. Nó khác load test dùng để xác nhận SLO trong vùng tải được hỗ trợ. Trong kế hoạch thực tế, ghi rõ đang chạy loại nào để tránh lấy kết quả “đã quá tải” làm capacity vận hành.
+A **stress test** may keep pushing load past expected capacity to observe failure modes and protective limits. It differs from a load test validating SLOs within the supported region. In real test plans, state clearly which type is running so "already overloaded" results are never reported as operational capacity.
 
-### 2.1. Ramp test: tìm vùng năng lực
+### 2.1. Ramp Test: Finding the Capacity Region
 
-Ramp test tăng tải có kiểm soát. Có thể tăng:
+A ramp test increases load deliberately. You can vary:
 
-- Số Channel kết nối đồng thời.
-- Tốc độ request đến (requests/s hoặc messages/s).
-- Số request đang in-flight trên mỗi Channel.
-- Kích thước payload hoặc tỷ lệ message lớn.
-- Tỷ lệ kết nối TLS, WebSocket hay client phải reconnect.
+- Active connected `Channel` count.
+- Request arrival rate (requests/s or messages/s).
+- In-flight requests per `Channel`.
+- Payload sizes or large-message ratio.
+- TLS connection ratio, WebSocket rate, or client reconnect rate.
 
-Một ramp tốt không tăng tất cả biến cùng lúc. Nếu đồng thời tăng số connection, payload và request rate, sẽ khó biết biến nào làm hệ thống bão hòa.
+A good ramp test does not raise all variables at once. Raising connection count, payload size, and request rate simultaneously makes it hard to tell which factor saturated the system.
 
-### 2.2. Spike test: thử khả năng chịu burst
+### 2.2. Spike Test: Testing Burst Resilience
 
-Ví dụ tải nền 1.000 request/s tăng lên 8.000 request/s trong 10 giây, rồi trở lại 1.000 request/s. Cần quan sát:
+For example, baseline 1,000 requests/s jumps to 8,000 requests/s for 10 seconds, then returns to 1,000 requests/s. Observe:
 
-- Request nào được xử lý, request nào bị từ chối hoặc timeout.
-- Queue có tăng trong giới hạn dự kiến không.
-- Channel.isWritable() và thời gian unwritable có tăng không.
-- CPU, EventLoop lag, GC và direct memory phản ứng ra sao.
-- Sau khi spike kết thúc, backlog giảm về baseline trong bao lâu.
+- Which requests succeed and which are rejected or time out.
+- Whether queues stay within planned caps.
+- Whether `Channel.isWritable()` drops and unwritable duration increases.
+- How CPU, EventLoop lag, GC, and direct memory react.
+- How long backlogs take to drain back to baseline once the spike ends.
 
-Một spike test tốt đo cả **quá trình hồi phục**, không chỉ peak throughput trong 10 giây.
+A good spike test measures **recovery**, not just peak throughput during those 10 seconds.
 
-### 2.3. Soak test: phát hiện vấn đề chỉ xuất hiện theo thời gian
+### 2.3. Soak Test: Catching Time-Dependent Issues
 
-Một hệ thống có thể chạy tốt 10 phút nhưng hỏng sau 6 giờ vì:
+A system can run fine for 10 minutes yet fail after 6 hours due to:
 
-- ByteBuf hoặc object được retain nhưng không release.
-- Channel, timer, scheduled task hoặc listener không được dọn.
-- Queue nhỏ tăng chậm do tốc độ vào nhỉnh hơn tốc độ ra.
-- Thread, file descriptor, socket hoặc connection pool bị rò.
-- Cache không giới hạn hoặc metric label tạo cardinality tăng.
-- TLS session, reconnect, retry hoặc log buffer tích lũy.
-- Latency tăng dần vì GC, fragmentation, lock contention hoặc downstream degradation.
+- `ByteBuf`s or objects retained without being released.
+- Uncleaned `Channel`s, timers, scheduled tasks, or listeners.
+- Small queues growing slowly because arrival rate slightly exceeds drain rate.
+- Leaked threads, file descriptors, sockets, or connection pools.
+- Unbounded caches or growing metric label cardinality.
+- Accumulating TLS sessions, reconnects, retries, or log buffers.
+- Gradually rising latency due to GC, fragmentation, lock contention, or downstream degradation.
 
-Soak test phải đủ lâu để quan sát chu kỳ GC, reconnect, rotation, cache expiry và những công việc định kỳ của ứng dụng. Một bài chạy dài nhưng workload quá thấp hoặc không đại diện vẫn có thể bỏ lỡ vấn đề.
+Soak tests must run long enough to span GC cycles, reconnects, rotations, cache expirations, and periodic jobs. A long run with unrepresentative or overly light traffic can still miss issues.
 
-## 3. Xác định workload trước khi chạy
+## 3. Define the Workload Before Running
 
-Trước khi mở load generator, viết rõ mô hình tải và đơn vị đo.
+Before starting the load generator, document the load model and units.
 
-| Thành phần | Ví dụ | Cần làm rõ |
+| Component | Example | Must Clarify |
 | --- | --- | --- |
-| Kết nối đồng thời | 20.000 TCP clients | Số Channel active hay số user logic? |
-| Tốc độ đến | 5.000 request/s | Open arrival rate hay tốc độ phản hồi của VU? |
-| In-flight | Tối đa 4 request/Channel | Có pipelining hoặc multiplexing không? |
-| Payload | 128 B, 4 KiB, 64 KiB | Kích thước trung bình và phân phối |
-| Response | Echo, JSON, binary, streaming | Có phụ thuộc DB hoặc service khác không? |
-| Protocol | TCP line, TLS, WebSocket, UDP | Handshake, framing, control frames |
-| Thời lượng | Ramp 20 phút, spike 10 giây, soak 4 giờ | Có warm-up, cooldown và recovery không? |
-| Phân phối client | 80% message nhỏ, 20% message lớn | Có phản ánh production không? |
-| Think time | 0–500 ms hoặc không có | Client chờ response trước request kế tiếp? |
-| Kết quả mong đợi | SLO p99 dưới 150 ms | Tính trên response nào và cửa sổ nào? |
+| Concurrent connections | 20,000 TCP clients | Active `Channel`s or logical users? |
+| Arrival rate | 5,000 requests/s | Open arrival rate or VU-paced response rate? |
+| In-flight | Max 4 requests/Channel | Is pipelining or multiplexing used? |
+| Payload | 128 B, 4 KiB, 64 KiB | Mean size and distribution |
+| Response | Echo, JSON, binary, streaming | Does it hit DB or other services? |
+| Protocol | TCP line, TLS, WebSocket, UDP | Handshakes, framing, control frames |
+| Duration | 20 min ramp, 10s spike, 4 hr soak | Are warm-up, cooldown, and recovery included? |
+| Client mix | 80% small messages, 20% large messages | Does it reflect production? |
+| Think time | 0–500 ms or none | Do clients wait for responses before sending next? |
+| Expected outcome | SLO p99 under 150 ms | Computed over which responses and window? |
 
-### 3.1. Dùng workload thực tế, không chỉ một payload cố định
+### 3.1. Use Realistic Workloads, Not a Single Fixed Payload
 
-Một benchmark chỉ gửi chuỗi hello 16 byte thường không đại diện cho hệ thống thật. Hãy lấy phân phối đã được ẩn danh hoặc mô phỏng có kiểm soát:
+A benchmark sending only a 16-byte "hello" string rarely represents real systems. Use anonymized distributions or controlled synthetic models:
 
-- Payload nhỏ, vừa, lớn và tỷ lệ tương ứng.
-- Request hợp lệ, lỗi validation và một tỷ lệ nhỏ response lỗi dự kiến.
-- Kết nối mới, kết nối giữ lâu, reconnect và client ngắt đột ngột.
-- TLS handshake và traffic sau handshake.
-- WebSocket Ping/Pong, fragment hoặc message lớn nếu sản phẩm dùng WebSocket.
-- UDP datagram với kích thước hợp lý và tỷ lệ mất gói giả lập nếu cần.
+- Small, medium, and large payloads in realistic proportions.
+- Valid requests, validation failures, and a small expected error-response rate.
+- New connections, long-lived connections, reconnects, and abrupt client disconnects.
+- TLS handshakes alongside post-handshake traffic.
+- WebSocket Ping/Pong, fragments, or large messages if the product uses WebSockets.
+- UDP datagrams of realistic sizes and simulated packet loss where applicable.
 
-Không dùng dữ liệu production nhạy cảm trong môi trường test. Dữ liệu sinh cần có độ dài, cấu trúc, entropy và chi phí parse gần với traffic thật.
+Never use sensitive production data in test environments. Synthetic payloads should approximate real lengths, structure, entropy, and parsing costs.
 
-### 3.2. Tách connection load khỏi request load
+### 3.2. Separate Connection Load from Request Load
 
-Hai hệ thống có thể cùng 10.000 Channel nhưng tải hoàn toàn khác nhau:
+Two systems can both hold 10,000 `Channel`s under completely different loads:
 
-- 10.000 Channel idle, mỗi 30 giây gửi heartbeat.
-- 10.000 Channel liên tục gửi 20 request/s mỗi Channel.
+- 10,000 idle `Channel`s sending a heartbeat every 30 seconds.
+- 10,000 `Channel`s continuously sending 20 requests/s each.
 
-Kết nối đồng thời kiểm tra tài nguyên theo connection: descriptor, memory per Channel, pipeline, TLS state. Request rate kiểm tra năng lực xử lý: decoder, EventLoop, worker, database, outbound. Hãy đo và tăng hai trục này có chủ đích.
+Concurrent connections stress per-connection resources: descriptors, per-Channel memory, pipelines, and TLS state. Request rate stresses processing capacity: decoders, EventLoops, workers, databases, and outbound paths. Measure and scale these two axes intentionally.
 
-## 4. Open workload và closed workload
+## 4. Open Workload vs. Closed Workload
 
-Hai mô hình tạo tải thường dùng có đặc điểm khác nhau.
+Two common load-generation models behave very differently.
 
-### 4.1. Closed model: số virtual user cố định
+### 4.1. Closed Model: Fixed Number of Virtual Users
 
-Trong mô hình closed, mỗi virtual user gửi request, đợi response rồi mới gửi request tiếp theo (có thể thêm think time). Khi server chậm, mỗi user tự giảm tốc độ tạo request.
+In a closed model, each virtual user sends a request, awaits the response, and then sends the next request (optionally after think time). When the server slows down, each user naturally slows its request rate.
 
 ```text
 1000 virtual users
-Mỗi user:
-    gửi request
-    chờ response
-    đợi 100 ms
-    gửi request kế tiếp
+Each user:
+    send request
+    wait for response
+    wait 100 ms
+    send next request
 ```
 
-Ưu điểm: dễ mô phỏng số người dùng đồng thời và hành vi request-response. Nhược điểm: khi server bắt đầu chậm, tốc độ đến giảm theo; test có thể **không duy trì áp lực đến** như hệ thống production có nguồn sự kiện độc lập.
+Advantage: easy to model concurrent users and sequential request-response behavior. Drawback: as soon as the server slows, arrival rate drops; the test may **fail to sustain arrival pressure** matching production systems fed by independent event sources.
 
-### 4.2. Open model: tốc độ đến được định trước
+### 4.2. Open Model: Pre-Scheduled Arrival Rate
 
-Trong mô hình open, generator lên lịch request theo tốc độ đến mong muốn, không phụ thuộc request trước đã hoàn tất hay chưa.
+In an open model, the generator schedules requests at a target arrival rate regardless of whether prior requests have completed.
 
-Ví dụ 2.000 request/s vẫn được phát theo lịch ngay cả khi response latency tăng. Điều này giúp phát hiện queue tăng, overload và tail latency khi nguồn tải không tự giảm tốc.
+For example, 2,000 requests/s continue being scheduled even as response latency climbs. This exposes queue growth, overload, and tail latency when load sources do not back off.
 
-Nhưng generator phải có giới hạn in-flight và chính sách overload của riêng nó. Nếu generator không phát được 2.000 request/s nhưng dashboard vẫn ghi “target 2.000”, kết quả không hợp lệ. Cần báo cả **target arrival rate** và **achieved arrival rate**.
+However, the generator needs its own in-flight cap and overload policy. If the generator fails to emit 2,000 requests/s yet the dashboard still claims "target 2,000," the result is invalid. Report both **target arrival rate** and **achieved arrival rate**.
 
-### 4.3. Chọn mô hình theo câu hỏi
+### 4.3. Choosing the Model by Question
 
-| Câu hỏi | Mô hình phù hợp |
+| Question | Suitable Model |
 | --- | --- |
-| 5.000 người dùng giữ kết nối, thao tác theo nhịp thực tế | Closed hoặc mô hình user/session |
-| Event stream gửi 3.000 event/s độc lập với phản hồi | Open |
-| Đo giới hạn request/s trước khi queue tăng | Open ramp |
-| Đo trải nghiệm một user gửi request rồi chờ response | Closed |
-| Đánh giá overload khi downstream chậm | Open, có arrival rate đo được |
-| Kiểm tra connection churn | Mô hình tạo/đóng connection có tốc độ xác định |
+| 5,000 connected users acting at realistic human pace | Closed or user/session model |
+| Event stream emitting 3,000 events/s independent of responses | Open |
+| Finding max requests/s before queues build up | Open ramp |
+| Measuring a single user's sequential request-wait experience | Closed |
+| Testing overload when downstream slows | Open, with measured arrival rate |
+| Testing connection churn | Connection open/close model at defined rate |
 
-Không có mô hình nào luôn tốt hơn. Một hệ thống thường cần cả test session/connection (closed) và test arrival rate (open).
+Neither model is universally superior. Systems often need both session/connection tests (closed) and arrival-rate tests (open).
 
-## 5. Thiết kế ramp test theo bậc
+## 5. Designing a Stepped Ramp Test
 
-Thay vì tăng tải liên tục không có khoảng quan sát, có thể dùng staircase:
+Instead of ramping continuously without observation plateaus, use a staircase:
 
-| Giai đoạn | Connection mục tiêu | Request rate mục tiêu | Thời gian giữ |
+| Phase | Target Connections | Target Request Rate | Hold Duration |
 | --- | ---: | ---: | ---: |
-| Baseline | 1.000 | 500/s | 5 phút |
-| Step 1 | 2.000 | 1.000/s | 5 phút |
-| Step 2 | 4.000 | 2.000/s | 5 phút |
-| Step 3 | 6.000 | 3.000/s | 5 phút |
-| Step 4 | 8.000 | 4.000/s | 5 phút |
-| Step 5 | 10.000 | 5.000/s | 5 phút |
-| Cooldown | Giảm dần | Giảm dần | 5 phút |
+| Baseline | 1,000 | 500/s | 5 min |
+| Step 1 | 2,000 | 1,000/s | 5 min |
+| Step 2 | 4,000 | 2,000/s | 5 min |
+| Step 3 | 6,000 | 3,000/s | 5 min |
+| Step 4 | 8,000 | 4,000/s | 5 min |
+| Step 5 | 10,000 | 5,000/s | 5 min |
+| Cooldown | Ramp down | Ramp down | 5 min |
 
-Các số trên chỉ minh họa cách lập kế hoạch; phải thay bằng quy mô workload của dịch vụ.
+These numbers merely illustrate planning structure; substitute scales matching your service workload.
 
-Tại mỗi step:
+At each step:
 
-1. Chờ warm-up đủ để kết nối, JIT, TLS và cache ổn định.
-2. Ghi target rate, achieved rate và số Channel active.
-3. Đo p50/p95/p99, throughput, errors, timeout, queue và memory.
-4. Kiểm tra SLO có giữ được trong toàn bộ khoảng giữ hay chỉ một phần.
-5. Nếu SLO vượt ngưỡng hoặc tài nguyên chạm giới hạn bảo vệ, dừng tăng và ghi rõ điểm bão hòa.
-6. Giảm tải, quan sát backlog có trở về mức bình thường không.
+1. Allow sufficient warm-up for connections, JIT, TLS, and caches to stabilize.
+2. Record target rate, achieved rate, and active `Channel` count.
+3. Measure p50/p95/p99, throughput, errors, timeouts, queues, and memory.
+4. Check whether SLOs hold across the entire step or only part of it.
+5. If SLOs breach or resources hit safety caps, stop ramping and mark the saturation point.
+6. Reduce load and verify backlogs drain back to normal.
 
-### 5.1. Tìm saturation knee
+### 5.1. Locating the Saturation Knee
 
 ```text
-Tải tăng:
-    throughput tăng gần tuyến tính
+Load rises:
+    throughput rises nearly linearly
         ↓
-    throughput bắt đầu phẳng
+    throughput begins to flatten
         ↓
-    latency p95/p99 tăng nhanh
+    p95/p99 latency climbs rapidly
         ↓
-    queue / rejection / timeout tăng
+    queues / rejections / timeouts rise
         ↓
-    hệ thống bão hòa
+    system saturates
 ```
 
-Điểm throughput bắt đầu phẳng trong khi latency tăng là dấu hiệu quan trọng. Không nhất thiết chờ tới khi CPU đạt 100%: bottleneck có thể là database pool, lock, NIC, EventLoop, direct memory hoặc giới hạn connection.
+The point where throughput flattens while latency climbs is the key indicator. You do not need to wait for 100% CPU: the bottleneck could be a database pool, lock, NIC, EventLoop, direct memory, or connection limit.
 
-**Capacity vận hành** nên nằm dưới saturation knee với headroom cho burst, deploy, node mất và biến động workload. Không lấy điểm “vừa đủ chưa lỗi” làm target production.
+**Operational capacity** should sit below the saturation knee with headroom for bursts, deploys, node loss, and traffic variance. Never pick the "barely error-free" edge as a production target.
 
-### 5.2. Giữ từng biến độc lập
+### 5.2. Keeping Variables Independent
 
-Có thể làm các lượt test riêng:
+Run separate passes:
 
-- Giữ connection cố định, tăng request rate.
-- Giữ request rate trên mỗi client cố định, tăng connection.
-- Giữ byte/s gần cố định, thay đổi kích thước message.
-- Giữ message/s cố định, thay đổi payload size.
-- Giữ tải ứng dụng cố định, bật TLS hoặc tăng tỷ lệ TLS handshake.
-- Giữ workload cố định, thay đổi số EventLoop/worker để tìm điểm phù hợp.
+- Hold connections fixed, ramp request rate.
+- Hold per-client request rate fixed, ramp connections.
+- Hold bytes/s roughly constant, vary message size.
+- Hold messages/s constant, vary payload size.
+- Hold app load constant, enable TLS or raise TLS handshake rate.
+- Hold workload constant, vary EventLoop/worker counts to find the sweet spot.
 
-Mỗi lần thay một nhóm biến sẽ giúp diễn giải kết quả dễ hơn.
+Changing one variable group per pass makes results far easier to interpret.
 
-## 6. Thiết kế spike test
+## 6. Designing a Spike Test
 
-Một spike profile cần có ít nhất bốn pha:
+A spike profile needs at least four phases:
 
 ```text
           ┌─────────────── Peak ───────────────┐
@@ -225,331 +225,331 @@ Rate      /                                    \
        baseline    ramp-up      hold      ramp-down  recovery
 ```
 
-Ví dụ:
+Example:
 
-| Pha | Tải | Thời lượng | Quan sát |
+| Phase | Load | Duration | What to Observe |
 | --- | ---: | ---: | --- |
-| Baseline | 1.000/s | 5 phút | Xác nhận nền ổn định |
-| Spike up | 8.000/s | 1–2 giây | Khả năng chịu tăng đột ngột |
-| Peak hold | 8.000/s | 10 giây | Queue, rejection, p99, memory |
-| Spike down | 1.000/s | 1–2 giây | Giảm tải có được phản ánh đúng |
-| Recovery | 1.000/s | 5–10 phút | Backlog, latency, error trở lại nền |
+| Baseline | 1,000/s | 5 min | Confirm steady baseline |
+| Spike up | 8,000/s | 1–2s | Tolerance to sudden surge |
+| Peak hold | 8,000/s | 10s | Queues, rejections, p99, memory |
+| Spike down | 1,000/s | 1–2s | Verify load drop registers properly |
+| Recovery | 1,000/s | 5–10 min | Backlog, latency, errors return to baseline |
 
-### 6.1. Những điều phải quan sát
+### 6.1. What Must Be Observed
 
-- Queue có tăng đến đúng hard limit không?
-- Backpressure có truyền về producer hay chỉ dời backlog sang executor khác?
-- Channel có chuyển unwritable rồi trở lại writable không?
-- Số request bị reject có đúng với policy không?
-- Sau spike, EventLoop lag và worker queue có giảm không?
-- Heap/direct memory có trở về baseline hợp lý sau GC và cleanup không?
-- Client có tạo retry storm sau timeout không?
-- Server có đóng hàng loạt kết nối hợp lệ không?
+- Do queues hit the exact configured hard limit?
+- Does backpressure reach producers, or merely shift backlogs to another executor?
+- Do `Channel`s turn unwritable and later return to writable?
+- Do rejection counts match policy?
+- After the spike, do EventLoop lag and worker queues subside?
+- Do heap and direct memory return to reasonable baselines after GC and cleanup?
+- Do clients trigger a retry storm after timeouts?
+- Does the server drop large batches of valid connections?
 
-Một hệ thống khỏe có thể **từ chối một phần tải** trong spike nhưng phải làm việc đó có kiểm soát, giữ các request được chấp nhận đúng semantics và phục hồi nhanh.
+A healthy system may **reject part of the load** during a spike, yet must do so cleanly, preserve semantics for accepted requests, and recover promptly.
 
-### 6.2. Test nhiều kiểu spike
+### 6.2. Testing Multiple Spike Shapes
 
-- **Short spike:** vài giây, kiểm tra buffer và backpressure.
-- **Long spike:** vài phút, kiểm tra giới hạn tài nguyên và khả năng drain.
-- **Repeated spike:** lặp lại nhiều chu kỳ, kiểm tra tích lũy và cooldown.
-- **Connection spike:** tạo nhiều TCP/TLS connection trong thời gian ngắn.
-- **Reconnect spike:** mô phỏng server restart làm nhiều client đồng loạt reconnect; xác minh exponential backoff và jitter phân tán tải.
+- **Short spike:** a few seconds, testing buffers and backpressure.
+- **Long spike:** several minutes, testing resource caps and drain behavior.
+- **Repeated spikes:** multiple cycles, testing accumulation and cooldown.
+- **Connection spike:** opening many TCP/TLS connections in a short burst.
+- **Reconnect spike:** simulating server restarts where many clients reconnect simultaneously; verify exponential backoff and jitter spread the load.
 
-## 7. Thiết kế soak test
+## 7. Designing a Soak Test
 
-Soak test giữ workload đại diện trong một khoảng thời gian đủ dài. Ví dụ:
+A soak test sustains a representative workload long enough for slow issues to emerge. Example:
 
-| Pha | Thời gian | Mục đích |
+| Phase | Duration | Purpose |
 | --- | --- | --- |
-| Warm-up | 15 phút | JIT, TLS, cache và pool ổn định |
-| Steady load | 4 giờ | Quan sát memory/latency/queue drift |
-| Periodic burst | Mỗi 30 phút | Mô phỏng đỉnh tải định kỳ |
-| Recovery interval | 2 phút sau burst | Kiểm tra backlog drain |
-| Cooldown | 15 phút | Đóng tải và kiểm tra cleanup |
+| Warm-up | 15 min | Stabilize JIT, TLS, caches, and pools |
+| Steady load | 4 hours | Watch for memory/latency/queue drift |
+| Periodic bursts | Every 30 min | Simulate recurring load peaks |
+| Recovery interval | 2 min post-burst | Verify backlog drain |
+| Cooldown | 15 min | Stop load and inspect cleanup |
 
-Thời lượng phải dựa trên vòng đời thực tế. Nếu cache expire sau 24 giờ hoặc certificate rotation mỗi ngày, soak test 4 giờ không thể kiểm tra những sự kiện đó.
+Duration should reflect real lifecycles. If caches expire after 24 hours or certificates rotate daily, a 4-hour soak cannot exercise those events.
 
-### 7.1. Tìm memory leak và resource leak
+### 7.1. Hunting Memory and Resource Leaks
 
-Không chỉ chụp heap lúc bắt đầu và kết thúc. Theo dõi xu hướng:
+Do not snapshot heap only at start and finish. Track trends continuously:
 
-- Heap sau GC (nếu có thể quan sát bằng công cụ phù hợp).
-- Direct memory và số lượng allocation/deallocation của ByteBuf allocator.
-- RSS của process/container.
-- Số Channel active, open file descriptors và socket.
-- Thread count, scheduled task count, executor queue.
-- Pending request, retry queue, timer và subscription.
-- TLS session/cache, connection pool và metric series.
-- GC frequency, pause duration và allocation rate.
+- Post-GC heap usage (where observable with appropriate tools).
+- Direct memory and `ByteBuf` allocator allocation/deallocation counts.
+- Process/container RSS.
+- Active `Channel`s, open file descriptors, and sockets.
+- Thread counts, scheduled task counts, and executor queues.
+- Pending requests, retry queues, timers, and subscriptions.
+- TLS sessions/caches, connection pools, and metric time series.
+- GC frequency, pause duration, and allocation rate.
 
-Nếu memory tăng trong giai đoạn warm-up rồi ổn định, có thể là cache/pool được làm nóng. Nếu memory sau các chu kỳ GC tiếp tục tăng gần tuyến tính trong khi workload ổn định, cần điều tra object retention, reference count, cache và queue.
+If memory climbs during warm-up and then plateaus, caches/pools are warming up. If post-GC memory keeps rising roughly linearly under steady workload, investigate object retention, reference counts, caches, and queues.
 
-### 7.2. Tìm latency drift
+### 7.2. Hunting Latency Drift
 
-Vẽ p50/p95/p99 theo từng khoảng 1 hoặc 5 phút. So sánh:
+Plot p50/p95/p99 over 1- or 5-minute windows. Compare:
 
-- Đầu soak sau warm-up.
-- Sau 30 phút, 1 giờ, 2 giờ.
-- Trước và sau periodic spike.
-- Gần cuối soak.
+- Start of soak after warm-up.
+- After 30 minutes, 1 hour, 2 hours.
+- Before and after periodic spikes.
+- Near the end of the soak.
 
-Nếu p99 tăng dần nhưng throughput không đổi, có thể là queue wait, GC, downstream pool saturation, lock contention hoặc connection state tăng. Nếu latency ổn nhưng error rate tăng, có thể hệ thống đang fail fast/drop nhiều request; phải xem tỷ lệ thành công cùng achieved rate.
+If p99 climbs while throughput stays flat, suspect queue wait, GC, downstream pool saturation, lock contention, or growing connection state. If latency looks flat while error rate rises, the system may be failing fast or dropping requests; inspect success rate alongside achieved rate.
 
-## 8. Thiết kế kịch bản phù hợp Netty
+## 8. Designing Netty-Appropriate Scenarios
 
-Netty là framework bất đồng bộ, do đó benchmark cần bao gồm cả kết nối, pipeline và resource lifecycle.
+Because Netty is an asynchronous framework, benchmarks must cover connections, pipelines, and resource lifecycles.
 
 ### 8.1. TCP
 
-- Dùng framing thực tế; TCP là byte stream, không giữ ranh giới request.
-- Đo connection setup riêng với steady-state message throughput.
-- Kiểm tra cả long-lived connection và connection churn.
-- Đo TCP_NODELAY, socket buffer, RTT và retransmission khi có quyền quan sát.
-- Tạo peer đọc chậm để kiểm tra outbound watermark/backpressure.
-- Tránh để load generator vô tình tái sử dụng cùng một Channel cho nhiều request không tương thích với protocol.
+- Use realistic framing; TCP is a byte stream without request boundaries.
+- Measure connection setup separately from steady-state message throughput.
+- Test both long-lived connections and connection churn.
+- Observe `TCP_NODELAY`, socket buffers, RTT, and retransmissions where observable.
+- Include slow-reading peers to exercise outbound watermarks/backpressure.
+- Prevent the load generator from accidentally multiplexing requests onto one `Channel` incompatibly with the protocol.
 
 ### 8.2. TLS
 
-Tách các lượt đo:
+Separate measurement runs:
 
-1. TCP connect không TLS để xác định baseline transport.
-2. TLS handshake rate và handshake latency.
-3. TLS steady-state throughput với connection đã thiết lập.
-4. Tỷ lệ reconnect/handshake đồng thời sau spike.
-5. CPU, allocation, direct memory và certificate validation.
+1. Plain TCP connects without TLS to establish a transport baseline.
+2. TLS handshake rate and handshake latency.
+3. TLS steady-state throughput on established connections.
+4. Concurrent reconnect/handshake rate after spikes.
+5. CPU, allocations, direct memory, and certificate validation.
 
-Không gộp chi phí TLS handshake vào throughput ổn định mà không ghi rõ tỷ lệ connection mới. Kiểm thử dùng certificate hợp lệ và hostname verification thực; không dùng trust-all để làm benchmark nhanh hơn.
+Do not fold TLS handshake costs into steady-state throughput without explicitly stating the new-connection rate. Test with valid certificates and real hostname verification; never use trust-all to speed up benchmarks.
 
 ### 8.3. WebSocket
 
-- Đo số connection active và message/s.
-- Tách text/binary, message size và fragmentation.
-- Bao gồm Ping/Pong, Close handshake và reconnect nếu production có dùng.
-- Đo fanout/broadcast riêng với message client→server.
-- Có nhóm client đọc chậm để kiểm tra queue per-client và chính sách drop/close.
-- Đếm logical message theo protocol; không coi mỗi continuation frame là một business message.
+- Measure active connections and messages/s.
+- Separate text vs. binary, message sizes, and fragmentation.
+- Include Ping/Pong, Close handshakes, and reconnects if production uses them.
+- Measure fan-out/broadcast separately from client→server messages.
+- Include slow-reading clients to verify per-client queues and drop/close policies.
+- Count logical protocol messages; do not count each continuation frame as a business message.
 
 ### 8.4. UDP
 
-- Đo datagram/s, bytes/s, drop/loss và reorder.
-- Sender UDP không tự giảm tốc theo TCP receive window; test cần quan sát loss và queue overflow.
-- Tách send call success khỏi datagram được receiver xác nhận ở tầng ứng dụng.
-- Thử nhiều payload size, burst và tốc độ vượt năng lực receiver.
-- Nếu cần delivery guarantee, protocol phải có ACK/sequence/retry; đo chi phí đó riêng.
+- Measure datagrams/s, bytes/s, drops/loss, and reordering.
+- UDP senders do not automatically throttle via a TCP receive window; tests must observe packet loss and queue overflows.
+- Separate send-call success from application-level receiver confirmation.
+- Test multiple payload sizes, bursts, and rates exceeding receiver capacity.
+- If delivery guarantees are required, the protocol needs ACKs/sequences/retries; measure that overhead explicitly.
 
-## 9. Load generator cũng phải được kiểm chứng
+## 9. The Load Generator Must Also Be Verified
 
-Một kết quả test chỉ đáng tin khi **generator có đủ năng lực tạo tải**.
+A test result is only trustworthy when **the generator has enough capacity to produce the load**.
 
-Các dấu hiệu generator bị nghẽn:
+Signs the generator is bottlenecking:
 
-- CPU của máy load generator chạm cao, event loop/client worker lag.
-- Achieved request rate thấp hơn target dù server còn headroom.
-- Socket ephemeral port, file descriptor hoặc NIC của generator chạm giới hạn.
-- Generator tự tạo queue pending lớn và latency đo tăng ngay tại client.
-- GC/heap/direct memory của generator tăng.
-- Một máy generator đơn lẻ không đủ network bandwidth hoặc connection capacity.
+- Generator host CPU runs high, or client event loops/workers lag.
+- Achieved request rate falls below target even though the server has headroom.
+- Generator ephemeral ports, file descriptors, or NIC hit limits.
+- Generator builds up large pending queues, inflating latency on the client side.
+- Generator GC/heap/direct memory spikes.
+- A single generator machine lacks network bandwidth or connection capacity.
 
-### 9.1. Dùng nhiều generator khi cần
+### 9.1. Using Multiple Generators When Needed
 
-Có thể phân tải qua nhiều máy/instance, nhưng phải:
+You can distribute load across multiple hosts/instances, provided you:
 
-- Đồng bộ cấu hình và workload seed.
-- Ghi nhận target/achieved rate theo từng generator.
-- Tổng hợp histogram đúng cách; không lấy trung bình các percentile đã tính riêng để suy ra percentile toàn cụm.
-- Tránh nhiều generator khởi động cùng giây nếu đang đo jitter/connection spike; trừ khi đó là mục tiêu.
-- Kiểm tra network path của generator có tương đương client thật không.
+- Synchronize configuration and workload seeds.
+- Record target/achieved rates per generator.
+- Merge histograms accurately; never average independently computed percentiles to get cluster-wide percentiles.
+- Avoid starting all generators in the exact same second when measuring jitter/connection spikes, unless that herd is intentional.
+- Confirm the generator network path matches real clients.
 
-### 9.2. Tránh coordinated omission
+### 9.2. Avoiding Coordinated Omission
 
-Nếu generator chỉ gửi request tiếp theo **sau khi** request trước trả lời, khi server chậm generator tự giảm tải. Các khoảng thời gian mà request đáng lẽ phải được gửi nhưng không được gửi sẽ không xuất hiện trong latency sample. Kết quả có thể đánh giá thấp tail latency trong quá tải.
+If a generator sends the next request only **after** the previous response returns, the generator backs off whenever the server slows down. Intervals during which requests should have arrived never enter the latency samples, understating tail latency under overload.
 
-Đối với workload open, schedule arrival độc lập với response; ghi nhận:
+For open workloads, schedule arrivals independently of responses; record:
 
 - Scheduled arrival time.
 - Actual send time.
-- Response receive time.
-- Delay do generator không gửi kịp.
-- Request bị bỏ qua/rejected tại generator.
+- Response receipt time.
+- Delay caused by generator falling behind.
+- Requests skipped/rejected at the generator.
 
-Có thể dùng histogram/recorder hỗ trợ coordinated-omission correction khi phù hợp, nhưng phải hiểu correction giả định gì. Tốt nhất là generator duy trì lịch arrival, đo achieved rate và báo riêng generator lag.
+You may use recorders supporting coordinated-omission correction where appropriate, provided you understand its assumptions. Best practice is keeping the arrival schedule on the generator, measuring achieved rate, and reporting generator lag separately.
 
-## 10. Bộ chỉ số cần thu thập
+## 10. Metric Suite to Collect
 
-| Nhóm | Chỉ số | Vì sao quan trọng |
+| Group | Metrics | Why It Matters |
 | --- | --- | --- |
-| Load | Target và achieved connections/s | Biết generator tạo đủ kết nối không |
-| Load | Target và achieved requests/messages/s | Đo tải thực sự tới server |
-| Throughput | Inbound/outbound bytes/s | Phát hiện payload lớn hoặc network saturation |
-| Latency | p50/p95/p99/max theo request type | Đo trải nghiệm và tail latency |
-| Correctness | Success, reject, timeout, protocol error | Phân biệt xử lý thành công với bỏ request |
-| Netty | EventLoop task lag/duration | Phát hiện handler blocking hoặc quá tải I/O thread |
-| Netty | Active/unwritable channels | Đánh giá connection và outbound pressure |
-| Netty | Pending outbound bytes / app queue | Backlog có giới hạn hay không |
-| Executor | Active threads, queue depth, rejection | Worker có bị bão hòa không |
-| Memory | Heap, direct memory, RSS | Phát hiện leak/pressure ngoài heap |
-| GC | Allocation rate, pause, frequency | Độ trễ do GC |
-| OS | CPU, run queue, NIC, socket, FD | Giới hạn hệ thống |
-| Dependency | DB pool, downstream latency, timeout | Bottleneck ngoài Netty |
-| Recovery | Time to drain, time to baseline | Khả năng phục hồi sau burst |
+| Load | Target and achieved connections/s | Confirms the generator creates connections at rate |
+| Load | Target and achieved requests/messages/s | Measures load actually reaching the server |
+| Throughput | Inbound/outbound bytes/s | Catches large payloads or network saturation |
+| Latency | p50/p95/p99/max by request type | Measures user experience and tail latency |
+| Correctness | Success, reject, timeout, protocol errors | Separates successful work from dropped requests |
+| Netty | EventLoop task lag/duration | Catches blocking handlers or overloaded I/O threads |
+| Netty | Active/unwritable channels | Assesses connection count and outbound pressure |
+| Netty | Pending outbound bytes / app queues | Checks whether backlogs stay bounded |
+| Executor | Active threads, queue depth, rejections | Checks whether workers are saturated |
+| Memory | Heap, direct memory, RSS | Detects leaks and off-heap pressure |
+| GC | Allocation rate, pauses, frequency | Quantifies GC-induced latency |
+| OS | CPU, run queue, NIC, sockets, FDs | Tracks system-level limits |
+| Dependencies | DB pool, downstream latency, timeouts | Locates bottlenecks outside Netty |
+| Recovery | Time to drain, time to baseline | Measures resilience after bursts |
 
-Không chỉ lưu số trung bình. Dùng histogram và time series theo cửa sổ phù hợp, đồng thời giữ metric label có cardinality hữu hạn.
+Never store averages alone. Use histograms and time series over proper windows while keeping metric label cardinality bounded.
 
-### 10.1. Các định nghĩa phải thống nhất
+### 10.1. Definitions Must Be Consistent
 
-- **Request accepted:** server đã xác nhận nhận request theo policy.
-- **Request completed:** nghiệp vụ hoàn tất theo hợp đồng.
-- **Response write success:** Netty write promise hoàn tất.
-- **Client observed response:** client đã decode response tương quan.
-- **Failed request:** cần định nghĩa gồm timeout, reject, protocol error, business failure hay disconnect.
+- **Request accepted:** server acknowledged receipt per policy.
+- **Request completed:** business logic finished per contract.
+- **Response write success:** Netty write promise completed.
+- **Client observed response:** client decoded the correlated response.
+- **Failed request:** explicitly define whether it covers timeouts, rejects, protocol errors, business failures, or disconnects.
 
-Không gộp các mốc này thành một success rate không rõ nghĩa.
+Never lump these milestones into an ambiguous single "success rate."
 
-## 11. Tiêu chí pass/fail dựa trên SLO và capacity
+## 11. SLO- and Capacity-Based Pass/Fail Criteria
 
-Ví dụ tiêu chí cho một dịch vụ request-response (số liệu minh họa, cần thay bằng SLO thực):
+Example criteria for a request-response service (illustrative figures; replace with real SLOs):
 
-| Điều kiện | Tiêu chí mẫu |
+| Condition | Sample Criterion |
 | --- | --- |
-| Ramp ở 4.000 request/s | p95 dưới 100 ms, p99 dưới 200 ms |
-| Success rate ở tải mục tiêu | Ít nhất 99,9% |
-| Rejection | Chỉ xuất hiện khi vượt giới hạn admission đã định nghĩa |
-| Memory | Không tăng không giới hạn sau warm-up |
-| EventLoop | Lag p99 dưới budget nội bộ |
-| Spike 3× baseline trong 10 giây | Không crash; queue không vượt hard cap |
-| Recovery sau spike | Backlog và latency trở về baseline trong 2 phút |
-| Soak 4 giờ | Không có memory/FD/thread leak; p99 không drift ngoài SLO |
-| Correctness | Không mất/nhân đôi logical operation ngoài semantics đã công bố |
+| Ramp at 4,000 requests/s | p95 under 100 ms, p99 under 200 ms |
+| Success rate at target load | At least 99.9% |
+| Rejections | Occur only when defined admission limits are exceeded |
+| Memory | No unbounded growth after warm-up |
+| EventLoop | Lag p99 below internal budget |
+| 3× baseline spike for 10 seconds | No crashes; queues stay within hard caps |
+| Post-spike recovery | Backlog and latency return to baseline within 2 minutes |
+| 4-hour soak | Zero memory/FD/thread leaks; p99 does not drift past SLO |
+| Correctness | Zero lost/duplicated logical operations beyond published semantics |
 
-Không lấy các con số mẫu này làm mặc định cho production. Tiêu chí cần có owner, cửa sổ đo, lượng mẫu tối thiểu, loại workload và điều kiện môi trường.
+Do not treat these sample figures as production defaults. Criteria require an owner, measurement window, minimum sample count, workload type, and environment specification.
 
-### 11.1. Dừng test an toàn
+### 11.1. Safe Test Termination
 
-Định nghĩa điều kiện dừng trước khi chạy:
+Define abort conditions before starting:
 
-- Error rate vượt ngưỡng an toàn trong thời gian liên tục.
-- Memory/FD/socket tiến gần hard limit.
-- DB/downstream dùng chung với môi trường khác bị ảnh hưởng.
-- Generator đạt saturation.
-- Có dấu hiệu mất dữ liệu hoặc side effect không kiểm soát.
-- Test vượt phạm vi được phê duyệt.
+- Error rate stays above safety thresholds continuously.
+- Memory/FDs/sockets approach hard limits.
+- Shared DB/downstream used by other environments is impacted.
+- Generator reaches saturation.
+- Signs of data loss or uncontrolled side effects appear.
+- Testing exceeds approved scope.
 
-Load test cần chạy ở môi trường được kiểm soát hoặc có phê duyệt phù hợp; không tạo spike/stress tùy tiện trên production hoặc hệ thống bên thứ ba.
+Run load tests in controlled environments or with proper authorization; never generate arbitrary spikes/stress against production or third-party systems.
 
-## 12. Ví dụ kế hoạch kiểm thử hoàn chỉnh
+## 12. Complete Example Test Plan
 
-Giả sử một Netty gateway nhận message TCP/TLS, giải mã JSON, chuyển business task sang bounded executor rồi trả response.
+Suppose a Netty gateway receives TCP/TLS messages, decodes JSON, dispatches business tasks to a bounded executor, and returns responses.
 
-### 12.1. Mục tiêu
+### 12.1. Objectives
 
-- Xác định capacity request/s khi 5.000 Channel duy trì kết nối.
-- Xác nhận p99 response latency dưới 250 ms ở tải mục tiêu.
-- Kiểm tra spike 3× baseline không làm queue vượt hard cap.
-- Kiểm tra soak 4 giờ không có direct memory, Channel hoặc task leak.
-- Xác minh khi downstream chậm, backpressure/rejection hoạt động và gateway phục hồi.
+- Determine requests/s capacity while maintaining 5,000 connected `Channel`s.
+- Verify p99 response latency remains under 250 ms at target load.
+- Verify a 3× baseline spike keeps queues below hard caps.
+- Verify a 4-hour soak exhibits no direct memory, `Channel`, or task leaks.
+- Confirm that when downstream slows, backpressure/rejection engages and the gateway recovers.
 
 ### 12.2. Profile
 
-| Bài test | Profile | Thời gian |
+| Test | Profile | Duration |
 | --- | --- | --- |
-| Baseline | 1.000 Channel, 500 request/s | 10 phút |
-| Ramp | 1.000 → 5.000 Channel; 500 → 4.000 request/s theo bậc | 30 phút |
-| Spike | 1.000 → 12.000 request/s trong 2 giây, giữ 15 giây, hạ về 1.000 | 5 phút gồm recovery |
-| Soak | 5.000 Channel, 2.500 request/s, burst 3× mỗi 30 phút | 4 giờ |
-| Slow downstream | Giữ tải 2.000 request/s, tăng business latency mô phỏng | 15 phút |
-| Cooldown | Dừng tải, chờ pending về 0 và đóng client | 10 phút |
+| Baseline | 1,000 Channels, 500 requests/s | 10 min |
+| Ramp | 1,000 → 5,000 Channels; 500 → 4,000 requests/s in steps | 30 min |
+| Spike | 1,000 → 12,000 requests/s in 2s, hold 15s, drop to 1,000 | 5 min including recovery |
+| Soak | 5,000 Channels, 2,500 requests/s, 3× burst every 30 min | 4 hours |
+| Slow downstream | Hold 2,000 requests/s, inject simulated business latency | 15 min |
+| Cooldown | Stop load, wait for pending to hit 0, close clients | 10 min |
 
-### 12.3. Báo cáo phải ghi
+### 12.3. Required Report Contents
 
-- Commit/build version, JDK, Netty version, OS/kernel và cấu hình JVM.
-- CPU/RAM/NIC, container limits, số node và topology.
-- TLS provider, cipher policy, certificate, protocol và codec.
-- Payload distribution, connection model, open/closed arrival model.
-- Target/achieved rate, active Channel, in-flight limit.
-- p50/p95/p99, error/reject/timeout, throughput.
-- EventLoop lag, worker queue, pending bytes, direct memory, heap, GC, FD.
-- Thời điểm từng step, saturation knee, điều kiện dừng và thời gian recovery.
-- Những sai khác giữa test và production cần được ghi nhận.
+- Commit/build version, JDK, Netty version, OS/kernel, and JVM flags.
+- CPU/RAM/NIC, container limits, node count, and topology.
+- TLS provider, cipher policy, certificates, protocol, and codecs.
+- Payload distribution, connection model, and open/closed arrival model.
+- Target/achieved rates, active `Channel`s, and in-flight limits.
+- p50/p95/p99, errors/rejects/timeouts, and throughput.
+- EventLoop lag, worker queues, pending bytes, direct memory, heap, GC, and FDs.
+- Step timestamps, saturation knee, stop conditions, and recovery duration.
+- Any differences between test and production environments must be documented.
 
-Không báo cáo duy nhất “server đạt 10.000 request/s”. Phải nêu latency, success/error rate, payload, số connection, thời lượng và resource consumption đi kèm.
+Never report solely "server achieves 10,000 requests/s." Include latency, success/error rates, payload, connection count, duration, and resource consumption.
 
-## 13. Cách đọc một số kết quả thường gặp
+## 13. Interpreting Common Findings
 
-| Kết quả | Khả năng cần điều tra |
+| Finding | Possibilities to Investigate |
 | --- | --- |
-| Throughput phẳng, p99 tăng nhanh, CPU cao | CPU-bound handler, encode/decode, TLS hoặc allocation |
-| Throughput phẳng, p99 tăng, CPU thấp | DB/network wait, lock, pool saturation, EventLoop task queue |
-| Active channels tăng nhưng request/s không tăng | Connection overhead, idle clients hoặc admission/worker bottleneck |
-| Direct memory tăng đều trong soak | ByteBuf retain/release, outbound pending, allocator hoặc buffer queue |
-| Heap ổn định, RSS tăng | Direct/native memory, TLS provider, allocator, socket buffers |
-| EventLoop lag tăng khi business latency tăng | Blocking lọt vào EventLoop hoặc callback quá nặng |
-| Spike xong latency không trở lại nền | Queue chưa drain, retry storm, leak, cache/connection pool bị ảnh hưởng |
-| Client timeout tăng nhưng server completed vẫn cao | Response outbound chậm, network/client đọc chậm hoặc timeout budget sai |
-| Achieved rate thấp hơn target, server còn rảnh | Load generator, client scheduler hoặc network generator bottleneck |
-| Soak đầu tốt, cuối test p99 xấu | Memory/resource leak, GC, periodic task, downstream drift |
+| Throughput flat, p99 rising fast, high CPU | CPU-bound handlers, encode/decode, TLS, or allocations |
+| Throughput flat, p99 rising, low CPU | DB/network waits, locks, pool saturation, EventLoop task queues |
+| Active channels increase while requests/s stays flat | Connection overhead, idle clients, or admission/worker bottlenecks |
+| Direct memory climbs steadily in soak | `ByteBuf` retain/release, outbound pending, allocators, or buffer queues |
+| Heap flat while RSS climbs | Direct/native memory, TLS providers, allocators, socket buffers |
+| EventLoop lag spikes alongside business latency | Blocking code leaked onto EventLoop or overly heavy callbacks |
+| Post-spike latency fails to return to baseline | Undrained queues, retry storms, leaks, degraded caches/connection pools |
+| Client timeouts climb while server completed count stays high | Slow outbound responses, network/slow-reading clients, or misaligned timeout budgets |
+| Achieved rate below target while server is idle | Load generator, client scheduler, or generator network bottleneck |
+| Soak starts well, p99 degrades near the end | Memory/resource leaks, GC, periodic tasks, downstream drift |
 
-Đây là giả thuyết để điều tra, không phải chẩn đoán tự động. Dùng tracing, thread dump, heap/native memory profiling và network metrics khi cần xác định nguyên nhân.
+These are hypotheses for investigation, not automatic diagnoses. Use tracing, thread dumps, heap/native memory profiling, and network metrics to establish root cause.
 
-## 14. Những lỗi thường gặp khi load test Netty
+## 14. Common Mistakes When Load Testing Netty
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Chỉ chạy một benchmark vài giây | Không thấy JIT, GC, leak hoặc latency drift | Có warm-up, ramp và soak |
-| Dùng closed model cho nguồn tải độc lập | Server chậm làm generator tự giảm tải | Dùng open model và đo achieved rate |
-| Chỉ tăng request/s, không tăng connection | Bỏ qua chi phí per-Channel | Test hai trục riêng |
-| Mọi payload cùng kích thước nhỏ | Kết quả không đại diện production | Dùng phân phối payload thực tế |
-| Không tính TLS handshake | Đánh giá thấp chi phí connection churn | Đo handshake và steady state riêng |
-| Chỉ đo throughput | Không thấy tail latency hoặc error | Thu p95/p99, success/reject/timeout |
-| Coi write future là response delivery | Báo success sai | Đo client response hoặc ACK nghiệp vụ |
-| Generator không đạt target nhưng vẫn báo target | Capacity kết quả sai | Báo target, achieved và generator lag |
-| Coordinated omission | Latency khi overload bị đánh giá thấp | Open schedule, đo thời điểm dự kiến và thực gửi |
-| Tất cả client reconnect cùng lúc | Test tạo herd không thực tế hoặc vô tình | Mô phỏng jitter nếu đó là hành vi production |
-| Không xác minh correctness | Throughput cao do drop/duplicate | Kiểm tra sequence, count, checksum hoặc operation ID |
-| Không theo dõi direct memory | OOM ngoài heap | Theo dõi native/direct memory và allocator |
-| Không quan sát queue/backpressure | Không biết dữ liệu đang tích tụ ở đâu | Metric per-layer, hard cap và rejection |
-| Không kiểm tra recovery | Bỏ lỡ trạng thái kẹt sau burst | Đo drain và time-to-baseline |
-| Chỉ test một node | Không phát hiện load balancing/hot shard | Test topology và phân phối nhiều node |
-| Thay nhiều cấu hình cùng lúc | Không biết thay đổi nào tạo khác biệt | Thay từng yếu tố, lưu config/version |
+| Running only a few-second benchmark | Misses JIT, GC, leaks, and latency drift | Include warm-up, ramp, and soak |
+| Using closed model for independent load sources | Slow server causes generator to back off | Use open model and measure achieved rate |
+| Scaling requests/s without scaling connections | Ignores per-Channel resource costs | Test both axes independently |
+| Every payload is a tiny fixed size | Unrealistic results vs. production | Use realistic payload distributions |
+| Omitting TLS handshakes | Underestimates connection churn cost | Measure handshakes and steady state separately |
+| Measuring throughput alone | Misses tail latency and errors | Collect p95/p99, success/reject/timeout |
+| Treating write futures as response delivery | False success reporting | Measure client responses or business ACKs |
+| Generator misses target yet target is reported | Wrong capacity figures | Report target, achieved, and generator lag |
+| Coordinated omission | Overload latency severely understated | Open schedule; record scheduled and actual send times |
+| All clients reconnect simultaneously | Unrealistic or accidental thundering herd | Model jitter if that matches production behavior |
+| Skipping correctness verification | High throughput from drops/duplicates | Verify sequences, counts, checksums, or operation IDs |
+| Not monitoring direct memory | Off-heap OOM | Track native/direct memory and allocators |
+| Not observing queues/backpressure | Blind to where data accumulates | Per-layer metrics, hard caps, and rejections |
+| Not testing recovery | Misses wedged states post-burst | Measure drain and time-to-baseline |
+| Testing only a single node | Misses load balancing / hot-shard skew | Test multi-node topology and distribution |
+| Changing multiple configs at once | Unclear which change drove the difference | Change one factor at a time, save config/version |
 
-## 15. Quy trình thực hiện và báo cáo
+## 15. Execution and Reporting Workflow
 
-1. **Chốt mục tiêu:** capacity, spike resilience, soak stability hay stress behavior.
-2. **Định nghĩa workload:** connection, request rate, in-flight, payload, protocol, open/closed model.
-3. **Định nghĩa SLO/pass-fail:** throughput, latency percentile, error rate, memory và recovery time.
-4. **Kiểm tra generator:** đủ CPU, network, socket, connection và achieved rate.
-5. **Warm-up/baseline:** xác nhận môi trường và metric hoạt động đúng.
-6. **Chạy ramp:** tăng từng bậc, tìm saturation knee và headroom.
-7. **Chạy spike:** quan sát peak, hard limit, rejection và recovery.
-8. **Chạy soak:** giữ tải đủ lâu, theo dõi memory/latency/FD/thread drift.
-9. **Đối soát correctness:** request accepted/completed, duplicate, missing, checksum/sequence và response correlation.
-10. **Phân tích:** kết hợp application metrics, Netty, JVM, OS, network và dependency.
-11. **Lặp lại có kiểm soát:** thay một biến, giữ nguyên workload và môi trường còn lại.
-12. **Báo cáo:** lưu profile, version, raw metrics, biểu đồ, saturation point, giới hạn và rủi ro còn lại.
+1. **Lock objectives:** capacity, spike resilience, soak stability, or stress behavior.
+2. **Define workload:** connections, request rate, in-flight, payloads, protocol, open/closed model.
+3. **Define SLO / pass-fail:** throughput, latency percentiles, error rate, memory, and recovery time.
+4. **Validate generator:** sufficient CPU, network, sockets, connections, and achieved rate.
+5. **Warm-up / baseline:** verify environment and metrics work properly.
+6. **Run ramp:** step up gradually, locate saturation knee and headroom.
+7. **Run spike:** inspect peak, hard limits, rejections, and recovery.
+8. **Run soak:** sustain load long enough to watch memory/latency/FD/thread drift.
+9. **Reconcile correctness:** accepted/completed counts, duplicates, missing items, checksums/sequences, and response correlation.
+10. **Analyze:** combine application metrics, Netty, JVM, OS, network, and dependencies.
+11. **Repeat under control:** change one variable while holding workload and environment constant.
+12. **Report:** archive profile, versions, raw metrics, charts, saturation point, limits, and remaining risks.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Ramp test, spike test và soak test trả lời ba câu hỏi khác nhau nào?
-2. Vì sao một test closed model có thể không duy trì áp lực khi server bắt đầu chậm?
-3. Khi tăng số Channel nhưng giữ request rate cố định, bạn đang kiểm tra khía cạnh nào?
-4. Saturation knee được nhận biết qua những dấu hiệu throughput/latency/queue nào?
-5. Tại sao spike test phải đo thời gian phục hồi sau khi hạ tải?
-6. Một heap tăng trong warm-up rồi ổn định khác gì heap sau GC tăng liên tục trong soak?
-7. Vì sao target arrival rate và achieved arrival rate phải được báo riêng?
-8. Coordinated omission có thể làm sai p99 theo hướng nào?
-9. Vì sao cần đo TLS handshake riêng với steady-state throughput?
-10. Nếu p99 tăng nhưng CPU thấp, bạn sẽ kiểm tra những queue và dependency nào?
-11. Làm sao chứng minh throughput cao không phải do server âm thầm drop request?
-12. Khi nào nên dừng một stress test vì an toàn?
-13. Vì sao không thể lấy trung bình p99 của nhiều load generator để có p99 toàn cụm?
-14. Một bài soak 4 giờ có thể bỏ lỡ loại vấn đề nào nếu certificate rotation xảy ra mỗi 24 giờ?
+1. Which three distinct questions do ramp, spike, and soak tests answer?
+2. Why might a closed-model test fail to maintain pressure once the server slows down?
+3. When increasing `Channel` count while holding request rate constant, which aspect are you testing?
+4. What throughput/latency/queue signs identify the saturation knee?
+5. Why must a spike test measure recovery time after load drops?
+6. How does heap rising during warm-up and flattening differ from post-GC heap rising steadily during a soak?
+7. Why must target arrival rate and achieved arrival rate be reported separately?
+8. In which direction does coordinated omission skew p99?
+9. Why measure TLS handshakes separately from steady-state throughput?
+10. If p99 climbs while CPU stays low, which queues and dependencies do you inspect?
+11. How do you prove high throughput isn't caused by the server silently dropping requests?
+12. When should a stress test be aborted for safety?
+13. Why can't you average p99 across multiple load generators to compute cluster p99?
+14. What kind of bug can a 4-hour soak test miss if certificate rotation happens every 24 hours?
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- **Netty 4.1 API:** Bootstrap, ServerBootstrap, Channel, EventLoop, ChannelPipeline, WriteBufferWaterMark, Channel.isWritable(), EmbeddedChannel.
-- **Netty memory management:** ByteBuf, reference counting, pooled allocator và direct memory.
-- **JVM observability:** JFR, GC logs, heap/native memory metrics, thread dump và process RSS.
-- **Load testing:** mô hình open/closed workload, ramp/staircase, spike, soak, stress, coordinated omission và percentile histogram.
-- **Prometheus/OpenTelemetry/Micrometer:** Counter, Gauge, Histogram, rate, latency buckets và cardinality.
+- **Netty 4.1 API:** `Bootstrap`, `ServerBootstrap`, `Channel`, `EventLoop`, `ChannelPipeline`, `WriteBufferWaterMark`, `Channel.isWritable()`, `EmbeddedChannel`.
+- **Netty memory management:** `ByteBuf`, reference counting, pooled allocators, and direct memory.
+- **JVM observability:** JFR, GC logs, heap/native memory metrics, thread dumps, and process RSS.
+- **Load testing:** open/closed workload models, ramp/staircase, spike, soak, stress, coordinated omission, and percentile histograms.
+- **Prometheus / OpenTelemetry / Micrometer:** Counter, Gauge, Histogram, rate, latency buckets, and cardinality.
 
-> **Ghi nhớ:** Một bài load test đáng tin phải chứng minh đồng thời **tải đã thực sự tới server**, **kết quả nghiệp vụ vẫn đúng**, **latency/error nằm trong SLO** và **hệ thống phục hồi sau khi tải giảm**. Ramp tìm giới hạn, spike thử phản ứng với burst, còn soak tìm vấn đề tích lũy theo thời gian.
+> **Takeaway:** A credible load test must prove simultaneously that **load actually reached the server**, **business results remained correct**, **latency/errors stayed within SLO**, and **the system recovered once load subsided**. Ramp finds limits, spike tests burst response, and soak exposes time-accumulating issues.

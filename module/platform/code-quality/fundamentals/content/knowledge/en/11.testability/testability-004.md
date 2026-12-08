@@ -1,95 +1,95 @@
-# Giảm trạng thái toàn cục và sự phụ thuộc thứ tự chạy
+# Reducing Global State and Order Dependencies
 
-> **Chương:** Khả năng kiểm thử  
-> **Học phần:** CODE_QUALITY_FUNDAMENTALS — Hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không.
+> **Chapter:** Testability  
+> **Module:** CODE_QUALITY_FUNDAMENTALS — Understanding the properties that determine whether source code is reliable, understandable, and easy to change.
 
-Một bài kiểm thử Java có thể thành công khi chạy riêng, nhưng thất bại khi chạy cùng các bài khác. Đổi thứ tự kiểm thử, chạy song song hoặc chuyển sang máy CI lại cho kết quả khác. Hiện tượng đó thường được gọi là *flaky test* khi kết quả không ổn định dù mã và đầu vào mong đợi không đổi. Một nguyên nhân quan trọng là bài kiểm thử đang phụ thuộc vào **trạng thái có thể thay đổi nằm ngoài phạm vi của nó**, hoặc ngầm giả định rằng một bài kiểm thử khác sẽ chạy trước.
+A Java test can pass when run in isolation, yet fail when run alongside other tests. Changing execution order, enabling parallel runs, or moving to a CI machine can yield different outcomes. This phenomenon is often called a *flaky test* when results vary even though the code and expected inputs remain unchanged. One major cause is that the test depends on **mutable state outside its own scope**, or implicitly assumes another test will run before it.
 
-Ví dụ, bài kiểm thử A thay ngưỡng miễn phí giao hàng trong một biến `static`; bài kiểm thử B lại giả định ngưỡng ban đầu chưa bị thay. Khi chạy B độc lập, nó đạt. Khi A chạy trước B, B có thể thất bại. Vấn đề không nằm ở việc JUnit “chạy sai thứ tự” mà ở chỗ **hai bài kiểm thử chưa thực sự độc lập**.
+For example, test A changes the free-shipping threshold in a `static` variable; test B assumes the initial threshold has not been altered. Run alone, B passes. When A runs before B, B can fail. The issue is not that JUnit "ran in the wrong order," but that **the two tests are not truly independent**.
 
-**Khả năng kiểm thử** (*testability*) cao nghĩa là ta có thể thiết lập đầu vào và trạng thái cần thiết, thực hiện hành vi rồi quan sát kết quả một cách đáng tin cậy, với ít phụ thuộc ngầm vào môi trường hoặc lịch sử chạy. Giảm trạng thái toàn cục có thể thay đổi và giảm phụ thuộc vào thứ tự là hai cách quan trọng để đạt điều đó.
+High **testability** means we can set up required inputs and state, execute behavior, and observe results reliably, with few hidden dependencies on the environment or execution history. Reducing mutable global state and reducing order dependencies are two key ways to achieve this.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện trạng thái dùng chung làm kiểm thử ảnh hưởng lẫn nhau.
-- Phân biệt dữ liệu bất biến dùng chung với trạng thái toàn cục có thể sửa đổi.
-- Chuyển một chính sách Java từ biến `static` sang cấu hình được truyền qua constructor.
-- Kiểm soát đồng hồ, dữ liệu, tài nguyên và tác dụng phụ để kiểm thử độc lập, tái lập được.
-- Đánh giá đúng khi nào việc reset trạng thái, cố định thứ tự hoặc chạy tuần tự là giải pháp tạm thời chứ không phải cách khắc phục gốc.
+- Identify shared state that causes tests to interfere with one another.
+- Distinguish shared immutable data from mutable global state.
+- Refactor a Java policy from a `static` variable to configuration passed via constructor.
+- Control clocks, data, resources, and side effects so tests are independent and reproducible.
+- Assess accurately when resetting state, pinning test order, or running sequentially is a temporary workaround rather than a root fix.
 
-## 1. Thế nào là kiểm thử độc lập với thứ tự chạy?
+## 1. What Does Order-Independent Testing Mean?
 
-Một bài kiểm thử nên có khả năng chạy **một mình**, chạy **cùng cả bộ** và chạy **sau một bài kiểm thử bất kỳ** mà vẫn kiểm tra cùng một yêu cầu. Điều này không có nghĩa hai lần chạy luôn thành công: nếu hệ thống có lỗi thật, test cần thất bại nhất quán. Mục tiêu là **kết quả phụ thuộc vào hành vi cần kiểm tra, không phụ thuộc vào lịch sử của bài kiểm thử khác**.
+A test should be able to run **alone**, **with the full suite**, and **after any other test** while still checking the same requirement. That does not mean two runs must always pass: if the system has a real bug, the test must fail consistently. The goal is that **results depend on the behavior under test, not on the history of other tests**.
 
-Mô hình một bài kiểm thử dễ tin cậy:
+Model of a reliable test:
 
 ```text
-Thiết lập dữ liệu và phụ thuộc riêng
+Set up isolated data and dependencies
               |
               v
-       Gọi hành vi cần kiểm tra
+     Invoke behavior under test
               |
               v
-       Xác minh kết quả / tác dụng phụ
+    Verify outcome / side effects
               |
               v
-   Giải phóng tài nguyên hoặc cô lập dữ liệu
+  Release resources or isolate data
 ```
 
-Có thể dùng cách nghĩ **Arrange – Act – Assert**:
+You can think in terms of **Arrange – Act – Assert**:
 
-1. **Arrange:** xây dựng đầy đủ tiền điều kiện và phụ thuộc.
-2. **Act:** thực hiện hành vi.
-3. **Assert:** kiểm tra kết quả, ngoại lệ và trạng thái quan sát được.
+1. **Arrange:** build all preconditions and dependencies completely.
+2. **Act:** execute the behavior.
+3. **Assert:** verify outcomes, exceptions, and observable state.
 
-Nếu phần Arrange chỉ thiết lập một nửa điều kiện và dựa vào bài kiểm thử khác để chuẩn bị phần còn lại, test đã có **phụ thuộc thứ tự**.
+If the Arrange phase sets up only half the conditions and relies on another test to prepare the rest, the test has an **order dependency**.
 
-| Đặc tính | Kiểm thử độc lập | Kiểm thử phụ thuộc thứ tự |
+| Characteristic | Independent Test | Order-Dependent Test |
 | --- | --- | --- |
-| Dữ liệu ban đầu | Được tạo hoặc thiết lập rõ cho chính test | Giả định test khác đã tạo sẵn |
-| Cấu hình | Được truyền hoặc cô lập trong phạm vi test | Đọc biến toàn cục do test khác thay |
-| Thời gian | Dùng đồng hồ điều khiển được hoặc điều kiện thời gian rõ | Phụ thuộc thời điểm máy chạy |
-| Kết quả | Có cùng ý nghĩa trong những điều kiện đã định | Thay đổi theo thứ tự chạy, máy hoặc lịch sử |
-| Dọn dẹp | Tài nguyên được quản lý có kiểm soát | Dữ liệu và trạng thái rò sang test sau |
+| Initial data | Explicitly created or configured for this test | Assumes another test already created it |
+| Configuration | Passed in or scoped to the test | Reads a global variable altered by another test |
+| Time | Uses a controllable clock or explicit time conditions | Depends on when the machine runs |
+| Outcome | Has the same meaning under defined conditions | Changes with run order, machine, or history |
+| Cleanup | Resources are managed with discipline | Data and state leak into subsequent tests |
 
-**Độc lập với thứ tự** khác với **không có tác dụng phụ**. Kiểm thử một phương thức ghi cơ sở dữ liệu vẫn có thể độc lập nếu mỗi bài kiểm thử sở hữu dữ liệu riêng và làm sạch đúng phạm vi.
+**Order independence** differs from **having no side effects**. Testing a method that writes to a database can still be independent if each test owns its own data and cleans up within the proper scope.
 
-## 2. Trạng thái toàn cục thường ẩn ở những đâu?
+## 2. Where Does Global State Commonly Hide?
 
-Trong Java, trạng thái dùng chung không chỉ là biến `public static`. Bất kỳ dữ liệu có thể thay đổi nào được chia sẻ ngoài ý muốn giữa các lời gọi hoặc bài kiểm thử đều cần được xem xét.
+In Java, shared state is not just `public static` fields. Any mutable data unintentionally shared across calls or tests needs scrutiny.
 
-| Nguồn trạng thái | Ví dụ | Vì sao dễ gây phụ thuộc ngầm? |
+| State Source | Example | Why Does It Cause Hidden Coupling? |
 | --- | --- | --- |
-| Trường `static` có thể sửa | `static int retryLimit` | Một test thay thì test khác cùng JVM có thể thấy |
-| Singleton có dữ liệu bên trong | Singleton cache hoặc bộ đếm | Các nơi gọi sử dụng cùng một đối tượng và lịch sử |
-| Collection dùng chung | `static final Map` có thể `put()` | `final` chỉ cố định tham chiếu, không làm nội dung bất biến |
-| Thuộc tính JVM và môi trường | `System.setProperty(...)`, `Locale.setDefault(...)`, `TimeZone.setDefault(...)` | Thay đổi có thể ảnh hưởng mã ở nơi khác trong cùng tiến trình |
-| Đồng hồ hoặc ngẫu nhiên không kiểm soát | `Instant.now()`, giá trị random không có nguồn xác định | Kết quả phụ thuộc thời điểm và chuỗi giá trị ngoài test |
-| Tài nguyên bên ngoài | Bảng cơ sở dữ liệu dùng chung, hàng đợi, tệp cố định | Test này ghi hoặc xóa dữ liệu của test kia |
-| Trạng thái cấp ứng dụng | Bean singleton, cache phiên, feature flag trong bộ nhớ | Mọi test dùng chung context có thể nhìn thấy tác dụng phụ |
-| Tác vụ nền | Thread, timer, callback đang chạy | Kết quả test thay đổi tùy thời điểm tác vụ hoàn tất |
+| Mutable `static` fields | `static int retryLimit` | One test alters it and other tests in the same JVM see it |
+| Stateful singletons | Singleton caches or counters | Callers share the same instance and history |
+| Shared collections | Mutable `static final Map` via `put()` | `final` only fixes the reference, not the contents |
+| JVM and environment properties | `System.setProperty(...)`, `Locale.setDefault(...)`, `TimeZone.setDefault(...)` | Changes can affect code elsewhere in the same process |
+| Uncontrolled clocks or randomness | `Instant.now()`, unsourced random values | Results depend on wall-clock time and external sequences |
+| External resources | Shared database tables, queues, fixed file paths | One test writes or deletes data used by another |
+| Application-level state | Singleton beans, session caches, in-memory feature flags | All tests sharing the context observe side effects |
+| Background tasks | Running threads, timers, callbacks | Test results vary with task completion timing |
 
-Một giá trị **toàn cục nhưng bất biến** không tự động gây vấn đề. Ví dụ:
+A **global yet immutable** value does not automatically cause trouble. For example:
 
 ```java
 private static final long STANDARD_SHIPPING_FEE_VND = 30_000L;
 ```
 
-Hằng số nguyên thủy này không bị thay đổi khi chạy test nên thường an toàn để dùng chung. Ngược lại:
+This primitive constant does not change during test execution and is generally safe to share. Conversely:
 
 ```java
 private static final Map<String, Integer> COUNTERS = new HashMap<>();
 ```
 
-Tham chiếu `COUNTERS` là `final` nhưng nội dung `HashMap` vẫn có thể bị sửa. Nó có thể rò trạng thái giữa các test và không an toàn khi nhiều luồng cập nhật đồng thời nếu không có cơ chế bảo vệ.
+The `COUNTERS` reference is `final`, yet the `HashMap` contents remain mutable. It can leak state across tests and is not safe under concurrent updates from multiple threads without proper synchronization.
 
-**Không phải cứ thấy `static` là phải xóa.** Cần hỏi: *giá trị này có thể thay đổi không, ai sở hữu việc thay đổi, phạm vi tồn tại là bao lâu và người gọi có nhận biết nó như một phụ thuộc hay không?*
+**Not every `static` must be deleted.** Ask: *can this value change, who owns changing it, how long does it live, and do callers recognize it as a dependency?*
 
-## 3. Ví dụ lỗi điển hình: test A làm thay đổi kết quả của test B
+## 3. Classic Failure Example: Test A Alters Test B's Outcome
 
-Giả sử chính sách minh họa: phí giao hàng tiêu chuẩn bằng **30.000 VND**, được miễn nếu tổng tiền hàng sau giảm giá đạt một ngưỡng cấu hình.
+Suppose an illustrative policy: standard shipping fee is **30,000 VND**, waived if order subtotal after discount reaches a configurable threshold.
 
-### 3.1. Cài đặt với trạng thái `static` có thể thay đổi
+### 3.1. Implementation with Mutable `static` State
 
 ```java
 public final class LegacyShippingFee {
@@ -116,9 +116,9 @@ public final class LegacyShippingFee {
 }
 ```
 
-Phương thức `calculateVnd(...)` chỉ có một tham số, nhưng kết quả thực tế phụ thuộc thêm vào **ngưỡng đang lưu trong biến toàn cục**. Giá trị này có thể do bất kỳ nơi gọi nào đã chạy trước đó thay đổi.
+`calculateVnd(...)` takes a single parameter, yet its actual outcome also depends on **the threshold stored in a global variable**. That value could have been changed by any earlier caller.
 
-Hai bài kiểm thử minh họa vấn đề:
+Two tests illustrate the issue:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -140,22 +140,22 @@ class LegacyShippingFeeTest {
 }
 ```
 
-Nếu test thứ hai chạy trong một JVM mới với giá trị ban đầu 500.000 VND, nó thành công. Nếu test thứ nhất thay ngưỡng thành 600.000 VND trước, test thứ hai thất bại. JUnit 5 không bảo đảm rằng hai bài kiểm thử trong lớp này luôn được chạy theo thứ tự viết ở tệp, nên cả việc “chạy thường thấy vẫn xanh” cũng không chứng minh chúng độc lập.
+If the second test runs in a fresh JVM with the initial 500,000 VND value, it passes. If the first test raises the threshold to 600,000 VND beforehand, the second test fails. JUnit 5 does not guarantee that two tests in this class will always run in source-file order, so even "usually passes locally" does not prove independence.
 
-Các vấn đề đáng chú ý:
+Notable issues:
 
-- Một lần gọi `setFreeShippingThresholdVnd(...)` làm thay đổi ngữ nghĩa của những lần gọi `calculateVnd(...)` **sau đó** trong cùng JVM.
-- Test không công bố đủ đầu vào: ngưỡng bị ẩn trong trạng thái toàn cục.
-- Chạy riêng một test không đảm bảo phát hiện phụ thuộc thứ tự.
-- Nếu hai test chạy song song, việc đọc/ghi một trường `long` dùng chung không có đồng bộ phù hợp còn tạo rủi ro về tính nhìn thấy và tính nhất quán của trạng thái giữa các luồng.
+- Calling `setFreeShippingThresholdVnd(...)` alters the semantics of **subsequent** `calculateVnd(...)` calls in the same JVM.
+- The test does not declare all its inputs: the threshold is hidden in global state.
+- Running a single test alone does not catch order dependencies.
+- If two tests run in parallel, unsynchronized reads/writes to a shared `long` field also introduce visibility and state-consistency risks across threads.
 
-Không nên “sửa” test thứ hai bằng cách giả định một thứ tự luôn cố định. Điều cần cải thiện là **quyền sở hữu trạng thái và cách truyền cấu hình**.
+Do not "fix" the second test by assuming a fixed order. What needs improvement is **state ownership and how configuration is passed**.
 
-## 4. Thay phụ thuộc ngầm bằng dữ liệu được truyền tường minh
+## 4. Replacing Implicit Dependencies with Explicitly Passed Data
 
-Nếu ngưỡng là cấu hình cho một lần tính chính sách, hãy biến nó thành dữ liệu thuộc về một đối tượng chính sách cụ thể thay vì biến dùng chung có thể sửa tùy ý.
+If the threshold configures a policy calculation, make it data owned by a concrete policy object rather than a freely mutable shared variable.
 
-### 4.1. Định nghĩa chính sách bất biến
+### 4.1. Defining an Immutable Policy
 
 ```java
 // ShippingPolicy.java
@@ -183,9 +183,9 @@ public final class ShippingPolicy {
 }
 ```
 
-Hai trường `final` chứa các giá trị nguyên thủy và không có setter, vì vậy mỗi đối tượng `ShippingPolicy` giữ một cấu hình ổn định sau khi được tạo.
+Two `final` fields hold primitive values with no setters, so each `ShippingPolicy` instance holds a stable configuration after construction.
 
-### 4.2. Truyền chính sách qua constructor
+### 4.2. Passing the Policy via Constructor
 
 ```java
 // ShippingFeeCalculator.java
@@ -210,11 +210,11 @@ public final class ShippingFeeCalculator {
 }
 ```
 
-**Phụ thuộc đã trở nên rõ ràng:** để tạo `ShippingFeeCalculator`, bên dùng phải cung cấp một `ShippingPolicy`. Khi kiểm thử, ta được quyền chọn cấu hình riêng mà không sửa một giá trị toàn cục.
+**The dependency is now explicit:** to instantiate `ShippingFeeCalculator`, the caller must provide a `ShippingPolicy`. In tests, we can choose dedicated configurations without mutating a global value.
 
-Điều này còn có lợi cho bảo trì: một luồng tạo báo giá với chính sách mới có thể dùng một đối tượng mới, trong khi một bài kiểm thử khác sử dụng ngưỡng cũ không bị ảnh hưởng. Trong hệ thống thật, quy tắc nào được áp dụng cho giao dịch nào vẫn phải được quản lý theo phiên bản hoặc thời điểm hiệu lực; dependency injection **không tự giải quyết việc đồng bộ chính sách giữa các dịch vụ**.
+This also aids maintenance: a flow generating quotes under a new policy can use a new object while another test using the old threshold stays unaffected. In a real system, which rule applies to which transaction must still be managed by version or effective time; dependency injection **does not automatically solve policy synchronization across services**.
 
-### 4.3. Test không còn phụ thuộc vào thứ tự
+### 4.3. Tests No Longer Depend on Order
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -253,23 +253,23 @@ class ShippingFeeCalculatorTest {
 }
 ```
 
-Mỗi test thiết lập đầy đủ chính sách mà nó cần. Chúng không dùng biến `static` có thể sửa, không có `setThreshold()` chung và không đòi hỏi test khác chạy trước. **Thứ tự thực thi không nằm trong hợp đồng của những test này.**
+Each test completely configures the policy it needs. They use no mutable `static` fields, no shared `setThreshold()`, and require no prior test to run first. **Execution order is not part of these tests' contract.**
 
-### Trước và sau refactor
+### Before and After Refactoring
 
-| Khía cạnh | Biến `static` có thể sửa | Đối tượng chính sách được truyền vào |
+| Aspect | Mutable `static` Variable | Injected Policy Object |
 | --- | --- | --- |
-| Đầu vào quyết định kết quả | Một tham số công khai và trạng thái ngầm | Tham số và chính sách của chính đối tượng |
-| Cách thiết lập trong test | Sửa giá trị toàn cục | Tạo đối tượng với giá trị test cần |
-| Ảnh hưởng lên test khác | Có thể rò sang mọi nơi trong JVM | Không ảnh hưởng nếu từng test sở hữu đối tượng riêng |
-| Chạy song song | Dễ tranh chấp nếu cùng sửa cấu hình | Các đối tượng bất biến riêng biệt tránh tranh chấp cấu hình |
-| Thay đổi chính sách | Mọi caller thấy thay đổi từ một setter toàn cục | Chọn hoặc phát hành phiên bản chính sách theo luồng phù hợp |
+| Inputs determining outcome | One public parameter plus hidden state | Parameter plus this object's own policy |
+| Test setup | Mutate global value | Construct object with needed test values |
+| Impact on other tests | Can leak anywhere in the JVM | Zero impact if each test owns its instance |
+| Parallel execution | Contention if configuration is mutated simultaneously | Separate immutable objects avoid config contention |
+| Policy changes | All callers see changes from a global setter | Select or publish policy versions per appropriate flow |
 
-Một đối tượng **được truyền qua constructor vẫn có thể là mutable và bị chia sẻ**. Dependency injection không tự động bảo đảm độc lập; cách quản lý vòng đời và khả năng thay đổi của đối tượng mới là yếu tố quyết định.
+An object **passed via constructor can still be mutable and shared**. Dependency injection does not automatically ensure independence; how object lifecycle and mutability are managed is what decides.
 
-## 5. Kiểm soát thời gian để test không phụ thuộc vào lúc chạy
+## 5. Controlling Time So Tests Do Not Depend on When They Run
 
-Trạng thái ngầm không chỉ nằm trong biến `static` do ta viết. Đồng hồ hệ thống cũng là một phụ thuộc toàn cục:
+Implicit state does not only live in `static` variables we write. The system clock is also a global dependency:
 
 ```java
 boolean canSendReminder(Instant scheduledAt) {
@@ -277,9 +277,9 @@ boolean canSendReminder(Instant scheduledAt) {
 }
 ```
 
-Nếu test chọn thời điểm chỉ cách hiện tại vài mili giây, kết quả có thể thay đổi tùy tốc độ máy, độ tải hoặc thời điểm thực thi. Sử dụng `Thread.sleep(...)` để chờ đến một thời điểm thường khiến test chậm và vẫn có thể không ổn định.
+If a test chooses a timestamp only milliseconds away from now, outcomes can vary with machine speed, load, or execution timing. Using `Thread.sleep(...)` to wait for an instant makes tests slow and can still be unstable.
 
-Trong Java, `Clock` cho phép truyền nguồn thời gian tường minh:
+In Java, `Clock` lets you pass an explicit time source:
 
 ```java
 // ReminderEligibility.java
@@ -302,7 +302,7 @@ public final class ReminderEligibility {
 }
 ```
 
-Trong ứng dụng thật, có thể tạo bằng `Clock.systemUTC()`. Trong test, dùng `Clock.fixed(...)`:
+In production, construct with `Clock.systemUTC()`. In tests, use `Clock.fixed(...)`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -336,15 +336,15 @@ class ReminderEligibilityTest {
 }
 ```
 
-Trong ví dụ trên, kết quả phụ thuộc vào **thời điểm cố định do test chọn**, không phụ thuộc vào đồng hồ thật. Việc viết giờ theo UTC với `Instant` và `ZoneOffset.UTC` cũng giúp tránh nhầm lẫn từ múi giờ mặc định trong phép so sánh này. Với nghiệp vụ tính theo ngày địa phương, cần công bố và kiểm thử **múi giờ nghiệp vụ**, không mặc định mọi vấn đề thời gian đều dùng UTC để hiển thị.
+In this example, the outcome depends on the **fixed instant chosen by the test**, not on the real clock. Expressing UTC timestamps with `Instant` and `ZoneOffset.UTC` also prevents default-timezone confusion in this comparison. For business rules based on local calendar dates, explicitly declare and test the **business time zone**, rather than assuming all time concerns display in UTC.
 
-Tương tự, với hành vi có ngẫu nhiên, có thể tiêm một nguồn tạo giá trị qua interface hoặc nguồn sinh số có thể kiểm soát trong test. **Không dùng bộ sinh ngẫu nhiên cố định cho mục đích bảo mật ở môi trường thật** chỉ vì cách đó giúp test dễ hơn.
+Similarly, for random behavior, inject a value source via an interface or use a controllable generator in tests. **Never use a fixed random generator for security purposes in production** just because it makes testing easier.
 
-## 6. Cô lập trạng thái trong bộ nhớ và vòng đời của đối tượng
+## 6. Isolating In-Memory State and Object Lifecycles
 
-### 6.1. Tạo đối tượng mới khi test cần trạng thái riêng
+### 6.1. Create Fresh Instances When Tests Need Isolated State
 
-Giả sử một bộ đếm đơn giản:
+Consider a simple counter:
 
 ```java
 public final class RequestCounter {
@@ -360,19 +360,19 @@ public final class RequestCounter {
 }
 ```
 
-Mỗi test có thể tạo một `RequestCounter` mới và khẳng định giá trị ban đầu là `0`. Nếu đưa bộ đếm vào một singleton dùng chung hoặc một trường `static`, các test sẽ vô tình dùng chung lịch sử.
+Each test can construct a new `RequestCounter` and assert its initial value is `0`. Putting the counter into a shared singleton or `static` field makes tests accidentally share history.
 
-Đoạn lớp trên chỉ dùng để minh họa **quyền sở hữu trạng thái**: nó không an toàn cho nhiều luồng cùng tăng `count` mà không đồng bộ. Nếu ứng dụng thực tế cần bộ đếm dùng chung giữa các luồng, có thể dùng cơ chế đồng bộ, `AtomicInteger` hoặc cấu trúc phù hợp. Khi đó, test vẫn cần sở hữu một đối tượng riêng hoặc thiết lập ranh giới cô lập rõ ràng.
+The class above only illustrates **state ownership**: it is not thread-safe for concurrent increments without synchronization. If production needs a counter shared across threads, use synchronization, `AtomicInteger`, or an appropriate structure. Even then, each test still needs its own instance or clear isolation boundaries.
 
-### 6.2. Hiểu vòng đời mặc định của JUnit 5
+### 6.2. Understanding JUnit 5's Default Lifecycle
 
-Với JUnit Jupiter, mặc định mỗi phương thức `@Test` có một instance mới của lớp test (*PER_METHOD*). Điều đó giúp cách ly các trường instance của lớp kiểm thử, nhưng **không reset** trạng thái `static`, singleton, thuộc tính JVM hoặc dữ liệu trong cơ sở dữ liệu.
+In JUnit Jupiter, each `@Test` method gets a new instance of the test class by default (*PER_METHOD*). That isolates instance fields of the test class, yet **does not reset** `static` state, singletons, JVM properties, or database records.
 
-JUnit hỗ trợ `@BeforeEach` để chuẩn bị dữ liệu trước mỗi test và `@AfterEach` để dọn dẹp, nhưng hai annotation này không thay thế được việc thiết kế ranh giới trạng thái phù hợp. Nếu một test sửa một cấu hình toàn cục trong khi test khác chạy song song, reset trong `@AfterEach` vẫn có thể diễn ra quá muộn để tránh xung đột.
+JUnit provides `@BeforeEach` to prepare data before each test and `@AfterEach` to clean up, yet these annotations cannot substitute for designing proper state boundaries. If one test modifies a global setting while another runs in parallel, `@AfterEach` cleanup still runs too late to prevent collisions.
 
-### 6.3. Đừng hiểu “reset” là luôn an toàn
+### 6.3. Do Not Assume "Resetting" Is Always Safe
 
-Một cách chữa cháy thường gặp:
+A common band-aid:
 
 ```java
 @AfterEach
@@ -381,26 +381,26 @@ void resetGlobalPolicy() {
 }
 ```
 
-Giải pháp này có thể giảm rò rỉ khi chạy tuần tự, nhưng còn nhiều hạn chế:
+This workaround may reduce leaks during sequential runs, yet has major limitations:
 
-- Giả định **500.000 VND** luôn là giá trị gốc đúng, dù cấu hình có thể đổi.
-- Nếu test thất bại vì tác vụ chạy nền hoặc trạng thái ngoài JVM, reset giá trị chưa giải quyết được.
-- Hai test chạy đồng thời vẫn có thể đọc ngưỡng của nhau giữa lúc bắt đầu và dọn dẹp.
-- Cách làm này để lại **phụ thuộc ngầm** trong mã sản phẩm.
+- Assumes **500,000 VND** is always the original value, even if configuration changes.
+- If a test fails due to background tasks or out-of-JVM state, resetting an in-memory value does not fix it.
+- Two concurrent tests can still read each other's threshold between setup and cleanup.
+- It leaves an **implicit dependency** in production code.
 
-Nếu chưa thể refactor mã cũ, test có thể phải sao lưu và phục hồi trạng thái trong một vùng chạy tuần tự có kiểm soát. Hãy ghi rõ đó là **biện pháp chuyển tiếp**, không phải chứng minh rằng hệ thống đã không còn phụ thuộc toàn cục.
+If legacy code cannot be refactored yet, tests may have to back up and restore state inside a controlled sequential execution scope. Mark that explicitly as a **transitional measure**, not proof that the system has no remaining global dependencies.
 
-## 7. Tác động của chạy song song và bất đồng bộ
+## 7. Effects of Parallel Execution and Asynchrony
 
-Các test không phụ thuộc thứ tự vẫn có thể không an toàn khi chạy song song nếu chúng cùng sửa một tài nguyên. Ví dụ, hai bài kiểm thử sử dụng cùng tên tệp `output.json` và một bài xóa tệp khi bài khác đang đọc.
+Order-independent tests can still be unsafe in parallel if they modify the same resource. For example, two tests use the same filename `output.json`, and one deletes it while the other is reading it.
 
 ```text
-Test A: ghi output.json ------- xóa output.json
+Test A: write output.json ------ delete output.json
                        ^
-Test B: ----------- đọc output.json
+Test B: ----------- read output.json
 ```
 
-Một cách giảm xung đột là để **mỗi test sở hữu tài nguyên riêng**:
+One way to reduce contention is letting **each test own its own resources**:
 
 ```java
 import java.nio.file.Files;
@@ -423,36 +423,36 @@ class ReportFileTest {
 }
 ```
 
-`@TempDir` tạo một thư mục tạm được JUnit quản lý cho bài kiểm thử, giúp tránh dùng tên tệp toàn cục cố định. Ví dụ sử dụng `Files.writeString(...)` (Java 11 trở lên); nếu dự án dùng Java cũ hơn cần chọn API I/O tương thích.
+`@TempDir` creates a temporary directory managed by JUnit per test, avoiding fixed global filenames. The example uses `Files.writeString(...)` (Java 11 or later); projects on older Java versions should pick compatible I/O APIs.
 
-### Đồng bộ không đồng nghĩa độc lập
+### Synchronization Does Not Equal Independence
 
-Khóa `synchronized` hoặc `AtomicInteger` có thể giảm lỗi tranh chấp cập nhật nhưng **không làm các test độc lập về ngữ nghĩa**. Hai test dùng chung một bộ đếm được đồng bộ có thể không làm hỏng dữ liệu, nhưng giá trị đếm cuối cùng vẫn phụ thuộc vào việc có bao nhiêu test đã tăng bộ đếm.
+A `synchronized` lock or `AtomicInteger` can prevent lost-update races, yet **does not make tests semantically independent**. Two tests sharing a synchronized counter may not corrupt memory, but the final count still depends on how many tests incremented it.
 
-Với tác vụ bất đồng bộ, tránh giả định “sau 100 ms chắc chắn đã xong”. Thay vào đó, nên dùng tín hiệu hoàn thành, `Future`, `CompletionStage` hoặc công cụ đồng bộ với thời hạn rõ. Các test cần đợi **điều kiện có ý nghĩa** và dọn dẹp tác vụ đã khởi chạy. Không để thread nền từ test trước tiếp tục thay trạng thái trong test sau.
+For asynchronous tasks, avoid assuming "after 100 ms it must be finished." Instead, use completion signals, `Future`, `CompletionStage`, or synchronization utilities with explicit deadlines. Tests should wait for **meaningful conditions** and clean up launched tasks. Never let background threads from a prior test keep mutating state during a later test.
 
-## 8. Dữ liệu và môi trường bên ngoài cũng cần được cô lập
+## 8. External Data and Environments Also Need Isolation
 
-### 8.1. Cơ sở dữ liệu dùng chung
+### 8.1. Shared Databases
 
-Một test ghi đơn hàng có `id = 1`, test khác cũng dùng `id = 1` và kỳ vọng bản ghi chưa tồn tại. Nếu cơ sở dữ liệu được dùng chung, kết quả có thể phụ thuộc vào thứ tự hoặc các lần chạy trước.
+One test inserts an order with `id = 1`, while another test also uses `id = 1` expecting the record not to exist yet. If the database is shared, outcomes can depend on order or prior runs.
 
-Các chiến lược thường dùng tùy dự án:
+Common strategies depending on project needs:
 
-| Chiến lược | Lợi ích | Giới hạn |
+| Strategy | Benefit | Limitation |
 | --- | --- | --- |
-| Tạo định danh và dữ liệu riêng cho mỗi test | Ít va chạm, rõ đối tượng được kiểm thử | Cần dọn dẹp và tránh trùng ở những khóa khác |
-| Dùng transaction rồi rollback ở cuối test | Hạn chế dữ liệu còn sót trong phạm vi giao dịch | Không bao trùm mọi tác vụ bất đồng bộ hay lời gọi dịch vụ ngoài transaction |
-| Dùng schema/database/container riêng | Cách ly tốt khi test đồng thời | Tốn tài nguyên, thời gian khởi tạo |
-| Dùng repository giả hoặc in-memory fake cho unit test | Nhanh, dễ điều khiển các trường hợp lỗi | Không chứng minh tương thích với database thật |
+| Generate unique IDs and data per test | Fewer collisions, clear ownership per test | Requires cleanup and avoiding collisions on other unique keys |
+| Wrap test in a transaction and roll back at the end | Limits leftover data within transaction scope | Does not cover async tasks or external calls outside the transaction |
+| Use separate schema/database/container | Strong isolation during concurrent tests | Resource and startup overhead |
+| Use fake repository or in-memory fake for unit tests | Fast, easy to trigger error cases | Does not prove compatibility with the real database |
 
-Không phải cứ “xóa toàn bộ bảng ở `@AfterEach`” là an toàn. Khi test chạy đồng thời hoặc dùng chung môi trường, thao tác dọn dẹp quá rộng có thể xóa dữ liệu của test khác. Phải xác định quyền sở hữu và phạm vi dữ liệu được phép dọn.
+Simply "truncating all tables in `@AfterEach`" is not always safe. When tests run concurrently or share an environment, overly broad cleanup can wipe another test's data. Ownership and allowed cleanup scope must be defined.
 
-### 8.2. Cấu hình JVM và môi trường
+### 8.2. JVM and Environment Configuration
 
-`Locale.setDefault(...)`, `TimeZone.setDefault(...)` và `System.setProperty(...)` có thể ảnh hưởng tới nhiều thành phần trong cùng JVM. Nếu phải thay đổi chúng để kiểm tra chức năng cũ, cần phục hồi giá trị trước đó trong `finally` hoặc cơ chế dọn dẹp phù hợp, và tránh chạy song song với test cũng đọc/ghi cùng trạng thái.
+`Locale.setDefault(...)`, `TimeZone.setDefault(...)`, and `System.setProperty(...)` can affect many components in the same JVM. If you must alter them to test legacy functionality, restore prior values in `finally` or appropriate cleanup, and avoid parallel execution with tests reading/writing the same state.
 
-Giải pháp bền vững hơn thường là **truyền cấu hình vào thành phần**:
+A more durable solution is usually **passing configuration into the component**:
 
 ```java
 final class InvoiceFormatter {
@@ -462,31 +462,31 @@ final class InvoiceFormatter {
         this.locale = Objects.requireNonNull(locale, "locale");
     }
 
-    // Các phương thức định dạng sử dụng locale của đối tượng,
-    // không đọc Locale.getDefault() mỗi khi được gọi.
+    // Formatting methods use this instance's locale,
+    // rather than reading Locale.getDefault() on every call.
 }
 ```
 
-Đoạn trên minh họa ranh giới cấu hình; khi dùng, cần import `java.util.Locale` và `java.util.Objects`. Khi ứng dụng thật cần nhận một locale mặc định, hãy chọn nó ở **điểm khởi tạo**, thay vì để mọi phương thức tự đọc một biến toàn cục có thể bị thay.
+The snippet illustrates a configuration boundary; when used, import `java.util.Locale` and `java.util.Objects`. When the real app needs a default locale, resolve it at **startup**, rather than letting every method read a global variable that can shift.
 
-### 8.3. Dịch vụ ngoài và sự kiện
+### 8.3. External Services and Events
 
-Test gửi email thật hoặc phát thông điệp vào hàng đợi dùng chung có thể tạo tác dụng ngoài phạm vi test. Unit test thường nên thay phụ thuộc đó bằng fake/mock có hợp đồng rõ; integration test có thể sử dụng môi trường riêng và kiểm tra tác dụng thực tế.
+Tests sending real emails or publishing messages to a shared queue can create side effects outside test scope. Unit tests should usually replace such dependencies with fakes/mocks having clear contracts; integration tests can use dedicated environments and verify real effects.
 
-Với API có retry, idempotency hoặc xử lý bất đồng bộ, không thể chỉ reset một biến Java để xóa mọi tác dụng đã gửi ra ngoài. Cần thiết kế **định danh thử nghiệm, vùng dữ liệu thử nghiệm và quy trình làm sạch hoặc đối soát phù hợp**.
+For APIs with retries, idempotency, or async processing, resetting a Java variable cannot undo effects already sent externally. Design **test identifiers, sandbox data scopes, and suitable cleanup or reconciliation flows**.
 
-## 9. “Ép thứ tự test” có chữa được lỗi không?
+## 9. Does "Forcing Test Order" Fix the Bug?
 
-JUnit 5 cung cấp cơ chế sắp xếp thứ tự khi một bộ kiểm thử **cố ý kiểm tra quy trình có trạng thái**. Tuy nhiên, thêm `@TestMethodOrder` hoặc đặt tên test theo số thứ tự chỉ để khiến một bộ test đang lỗi chuyển sang xanh thường **che nguyên nhân**.
+JUnit 5 offers ordering mechanisms when a suite **intentionally exercises a stateful workflow**. However, adding `@TestMethodOrder` or numbering test names solely to turn a failing suite green usually **masks the root cause**.
 
-Phân biệt hai trường hợp:
+Distinguish two situations:
 
-| Tình huống | Cách kiểm thử nên hướng tới |
+| Situation | Testing Approach to Aim For |
 | --- | --- |
-| Hai chức năng độc lập nhưng test B phải chờ test A thiết lập dữ liệu | Để B tự thiết lập dữ liệu của nó; loại bỏ phụ thuộc thứ tự |
-| Một quy trình nghiệp vụ thực sự phải đi từ “tạo đơn → thanh toán → giao hàng” | Trong **một bài kiểm thử kịch bản**, thực hiện các bước theo thứ tự nghiệp vụ và xác minh từng chuyển trạng thái |
+| Two independent features, yet test B waits for test A to seed data | Let B set up its own data; remove the order dependency |
+| A real business workflow must go "create order → pay → pack" | Within **one scenario test**, execute steps in business order and assert each state transition |
 
-Ví dụ kiểm thử kịch bản:
+Scenario test example:
 
 ```java
 @Test
@@ -499,80 +499,80 @@ void orderLifecycleFollowsExpectedTransitions() {
 }
 ```
 
-Trong ví dụ, `Order`, `OrderStatus` và các thao tác là thành phần giả định của ứng dụng. Sự phụ thuộc **giữa các bước nghiệp vụ trong cùng một test** là có chủ đích. Nó khác với việc test `payOrder()` chỉ chạy được sau một test `createOrder()` riêng biệt, cùng chia sẻ đơn hàng toàn cục.
+In this example, `Order`, `OrderStatus`, and the operations are assumed application components. The dependency **between business steps within one test** is intentional. It differs from `payOrder()` only passing after a separate `createOrder()` test via a shared global order.
 
-Một bộ test tốt cho phép chọn và chạy lại riêng kịch bản đang thất bại mà không cần phải chạy một chuỗi test khác để dựng lịch sử trạng thái.
+A good suite lets you pick and rerun a single failing scenario without needing a chain of other tests to build up state history.
 
-## 10. Cách phát hiện test bị phụ thuộc trạng thái
+## 10. How to Detect State-Dependent Tests
 
-Các dấu hiệu đáng điều tra:
+Signs worth investigating:
 
-1. Test **chạy riêng thì đạt, chạy cả lớp hoặc cả suite thì thất bại**.
-2. Kết quả thay đổi khi bật hoặc tắt chạy song song.
-3. Test chỉ đạt sau khi xóa cache, khởi động lại JVM hoặc làm sạch database.
-4. Một test sửa `static`, singleton, system property, múi giờ hoặc biến cấu hình rồi không phục hồi đúng.
-5. Test dùng tên tệp, khóa dữ liệu hoặc tài khoản cố định chung với test khác.
-6. Test dùng `Thread.sleep()` và hy vọng tác vụ khác hoàn tất đúng lúc.
-7. Test có chú thích “phải chạy sau test X” dù chúng được khai báo là hai test độc lập.
+1. A test **passes alone, fails when running the class or full suite**.
+2. Outcomes change when toggling parallel execution on or off.
+3. A test passes only after clearing caches, restarting the JVM, or wiping the database.
+4. A test mutates `static`, singletons, system properties, time zones, or config variables without proper restoration.
+5. Tests share fixed filenames, data keys, or accounts across tests.
+6. Tests use `Thread.sleep()` hoping another task finishes in time.
+7. A test carries a comment "must run after test X" even though they are declared as two independent tests.
 
-Một quy trình điều tra có kiểm soát:
+A disciplined investigation workflow:
 
-- **Tái hiện** bằng cách chạy một test riêng, chạy cùng các test liên quan và thử các thứ tự khác nhau nếu công cụ hỗ trợ. Không tự kết luận lỗi chỉ vì nó xuất hiện ngẫu nhiên.
-- **Tìm phụ thuộc ngầm**: biến `static` có thể sửa, singleton, cache, time, random, filesystem, database, queue và tác vụ nền.
-- **Xác định quyền sở hữu trạng thái**: test nào tạo, test nào sửa, test nào có quyền xóa và liệu các test có chạy đồng thời không.
-- **Ưu tiên loại bỏ trạng thái chung**: truyền phụ thuộc và tạo tài nguyên riêng trong Arrange.
-- **Giữ bằng chứng kiểm thử**: sau refactor, chạy lại các trường hợp thành công/lỗi và kiểm tra có thay đổi hành vi ngoài ý muốn không.
+- **Reproduce** by running one test alone, running with related tests, and trying varied orders if tools support it. Never dismiss a failure merely because it looks intermittent.
+- **Find hidden dependencies**: mutable `static` fields, singletons, caches, time, randomness, filesystem, databases, queues, and background tasks.
+- **Identify state ownership**: which test creates, mutates, or may delete data, and whether tests run concurrently.
+- **Prefer eliminating shared state**: pass dependencies and create dedicated resources in Arrange.
+- **Preserve test evidence**: after refactoring, rerun success/failure cases and check for unintended behavior changes.
 
-Chạy lặp lại nhiều lần có thể giúp phát hiện tính không ổn định, nhưng một trăm lần xanh **không chứng minh** không còn lỗi cạnh tranh. Cần đánh giá thiết kế trạng thái và cách đồng bộ dựa trên đường thực thi thực tế.
+Running tests repeatedly can help uncover flakiness, yet a hundred green runs **do not prove** the absence of race bugs. Evaluate state design and synchronization based on actual execution paths.
 
-## 11. Những đánh đổi và ngộ nhận thường gặp
+## 11. Common Trade-Offs and Misconceptions
 
-### “Cứ bỏ tất cả `static` là sẽ test tốt”
+### "Just remove all `static` and tests will be good"
 
-Không đúng. Hằng số bất biến, phương thức thuần và dữ liệu cấu hình không thể sửa có thể dùng chung an toàn. Vấn đề chủ yếu nằm ở **trạng thái toàn cục có thể thay đổi** và những phụ thuộc ngầm không được kiểm soát.
+Incorrect. Immutable constants, pure methods, and read-only config data can be shared safely. The problem lies primarily in **mutable global state** and uncontrolled hidden dependencies.
 
-### “Dùng dependency injection là test tự động độc lập”
+### "Using dependency injection automatically makes tests independent"
 
-Nếu mọi test cùng nhận một singleton có bộ đếm mutable, chúng vẫn chia sẻ trạng thái. Phải xét cả **vòng đời và khả năng thay đổi** của đối tượng được inject.
+If every test receives the same singleton holding a mutable counter, they still share state. Consider both the **lifecycle and mutability** of injected objects.
 
-### “Chỉ cần `@BeforeEach` reset trạng thái”
+### "Just reset state in `@BeforeEach`"
 
-Reset có thể hữu ích nhưng không bảo vệ được mọi trường hợp chạy song song, callback còn chạy hoặc tác dụng phụ đã gửi sang hệ thống khác. Khi phù hợp, hãy tạo trạng thái riêng ngay từ đầu.
+Resetting helps, yet does not protect all parallel runs, lingering callbacks, or side effects already sent to external systems. Where appropriate, create isolated state from the start.
 
-### “Khóa đồng bộ giải quyết mọi flaky test”
+### "Synchronization locks solve all flaky tests"
 
-Khóa giúp xử lý một số race condition, nhưng không ngăn việc test khác thay ngữ nghĩa của dữ liệu chung. Tính độc lập và tính an toàn luồng là **hai thuộc tính khác nhau**.
+Locks fix certain race conditions, yet do not stop another test from altering the semantics of shared data. Independence and thread safety are **two distinct properties**.
 
-### “Nếu muốn test thứ tự chạy, phải dùng `@TestMethodOrder`”
+### "To test execution order, you must use `@TestMethodOrder`"
 
-Nếu nghiệp vụ đòi hỏi một chuỗi hành động, có thể đưa chuỗi đó vào một kịch bản kiểm thử với bước Arrange rõ ràng. Sắp thứ tự các test độc lập để vá lỗi rò trạng thái thường làm vấn đề khó thấy hơn.
+If business rules require a sequence of actions, put that sequence inside a single scenario test with explicit Arrange steps. Ordering independent tests to patch state leaks hides the real issue.
 
-### “Mock mọi thứ thì đạt được khả năng kiểm thử cao nhất”
+### "Mocking everything achieves the highest testability"
 
-Mock có thể cô lập đơn vị xử lý, nhưng quá nhiều mock khiến test gắn chặt vào chi tiết triển khai và bỏ sót lỗi tích hợp thật. Kết hợp unit test và integration test ở mức phù hợp với rủi ro để có bằng chứng đáng tin cậy.
+Mocks isolate units, yet excessive mocking ties tests to implementation details and misses real integration bugs. Combine unit and integration tests proportionally to risk for reliable evidence.
 
-### “Test không ổn định thì chỉ cần chạy lại đến khi xanh”
+### "If a test is flaky, just rerun until green"
 
-Retry test trong CI có thể giúp chẩn đoán hoặc giảm gián đoạn tạm thời, nhưng nếu không điều tra nguyên nhân, nó có thể che lỗi sản phẩm, lỗi đồng thời hoặc dữ liệu rò rỉ. Kết quả kiểm thử không đáng tin sẽ làm giảm giá trị của mọi quyết định phát hành dựa vào nó.
+CI test retries can aid diagnosis or mitigate transient blips, yet without investigating root causes, they can hide product bugs, concurrency defects, or leaked data. Unreliable test signals undermine every release decision based on them.
 
-## 12. Checklist khi review khả năng kiểm thử
+## 12. Testability Review Checklist
 
-| Câu hỏi | Dấu hiệu cần cải thiện |
+| Question | Sign Needing Improvement |
 | --- | --- |
-| Test có tạo đầy đủ dữ liệu đầu vào của chính nó không? | Dựa vào bản ghi hoặc test khác đã chạy |
-| Đối tượng được kiểm thử có đọc trạng thái mutable toàn cục không? | `static` setter, singleton cache, biến JVM dùng chung |
-| Có thể cung cấp thời gian và cấu hình kiểm soát được không? | Phụ thuộc `Instant.now()`, múi giờ mặc định hoặc file cấu hình sửa tại runtime |
-| Test có làm thay đổi tài nguyên chung không? | Ghi vào tệp cố định, bảng dữ liệu hoặc hàng đợi chung |
-| Dọn dẹp có đúng phạm vi tài nguyên do test tạo không? | Xóa dữ liệu của test khác hoặc để sót trạng thái |
-| Chạy đồng thời có làm hai test tranh chấp không? | Sửa singleton hoặc collection dùng chung |
-| Test có kiểm tra kết quả và tác dụng phụ theo hợp đồng không? | Chỉ kiểm tra không ném ngoại lệ |
-| Bộ test có cần một thứ tự ngầm để chạy xanh không? | Test B đòi test A phải chạy trước |
-| Test còn đáng tin khi đổi máy hoặc tốc độ xử lý không? | `Thread.sleep()` hoặc phụ thuộc thời gian quá sát |
-| Đã kiểm tra các trường hợp lỗi ở ranh giới ngoài chưa? | Mock chỉ trả đường thành công |
+| Does the test create all of its own input data? | Relies on leftover records or prior tests having run |
+| Does the subject under test read mutable global state? | `static` setters, singleton caches, shared JVM variables |
+| Can controllable time and configuration be supplied? | Depends on `Instant.now()`, default time zone, or runtime-mutated config files |
+| Does the test mutate shared resources? | Writes to fixed files, shared DB tables, or shared queues |
+| Is cleanup scoped to resources created by the test? | Deletes other tests' data or leaves state behind |
+| Does parallel execution cause two tests to contend? | Mutates singletons or shared collections |
+| Does the test assert contract outcomes and side effects? | Only checks that no exception was thrown |
+| Does the suite require an implicit order to pass? | Test B requires test A to run beforehand |
+| Does the test remain reliable across machines or CPU speeds? | `Thread.sleep()` or tight timing assumptions |
+| Are failure cases at external boundaries tested? | Mocks only return the happy path |
 
-## 13. Bài tập thực hành
+## 13. Practice Exercise
 
-Một hệ thống cho phép thiết lập giới hạn số lần thử đăng nhập. Mã cũ:
+A system allows configuring the login attempt limit. Legacy code:
 
 ```java
 final class LoginPolicy {
@@ -584,7 +584,7 @@ final class LoginPolicy {
 }
 ```
 
-Hai bài kiểm thử:
+Two tests:
 
 ```java
 @Test
@@ -599,19 +599,19 @@ void defaultPolicyAllowsFourFailures() {
 }
 ```
 
-Giả sử chính sách mặc định của ứng dụng là khóa sau **5 lần thất bại**, còn một nhóm thử nghiệm sử dụng ngưỡng **3 lần**.
+Suppose the application's default policy locks after **5 failures**, while an experimental group uses a threshold of **3**.
 
-Hãy thực hiện:
+Carry out the following:
 
-1. Chỉ rõ **đầu vào ngầm** của `shouldLock(...)` là gì và vì sao hai test có thể ảnh hưởng lẫn nhau.
-2. Thay biến `static` có thể sửa bằng một lớp cấu hình bất biến được truyền vào đối tượng quyết định khóa. Làm rõ phạm vi hợp lệ của `maxFailedAttempts` (ví dụ phải lớn hơn 0) và của `failedAttempts` (không âm).
-3. Viết lại hai test để mỗi test tự tạo chính sách **5 lần** hoặc **3 lần** và không phụ thuộc vào thứ tự chạy.
-4. Viết thêm các trường hợp biên: `failedAttempts = 0`, ngay dưới ngưỡng, đúng ngưỡng, trên ngưỡng và đầu vào không hợp lệ.
-5. Nếu giới hạn được tải từ một dịch vụ cấu hình có thể thay đổi trong lúc ứng dụng chạy, hãy giải thích ai sở hữu phiên bản cấu hình, thời điểm một yêu cầu bắt đầu dùng phiên bản mới và cách test mô phỏng các phiên bản mà không sửa cấu hình toàn cục.
-6. Nếu nhiều yêu cầu đăng nhập đồng thời cập nhật số lần thất bại của **cùng tài khoản**, tại sao việc bỏ `static` trong `LoginPolicy` chưa đủ bảo đảm không vượt quá giới hạn? Bạn sẽ cần làm rõ cập nhật nguyên tử và hợp đồng trạng thái tài khoản như thế nào?
+1. Identify the **hidden input** of `shouldLock(...)` and explain why the two tests can interfere with each other.
+2. Replace the mutable `static` variable with an immutable configuration class passed into the lock-decision object. Clarify valid ranges for `maxFailedAttempts` (e.g. must be greater than 0) and `failedAttempts` (non-negative).
+3. Rewrite both tests so each constructs its own **5-attempt** or **3-attempt** policy and does not depend on run order.
+4. Add boundary cases: `failedAttempts = 0`, one below threshold, exact threshold, above threshold, and invalid inputs.
+5. If the limit is loaded from a configuration service that can change at runtime, explain who owns the configuration version, when a request begins using the new version, and how tests simulate versions without mutating global configuration.
+6. If multiple concurrent login requests update the failure count for **the same account**, why is removing `static` from `LoginPolicy` not enough to guarantee the limit is never exceeded? How would you clarify atomic updates and the account-state contract?
 
-**Gợi ý:** một đối tượng chính sách bất biến có thể làm phép quyết định đơn giản và kiểm thử được, nhưng số lần đăng nhập thất bại là **trạng thái nghiệp vụ thực** cần được lưu và đồng bộ nhất quán. Mục tiêu không phải xóa mọi trạng thái, mà là đặt đúng trạng thái ở đúng nơi sở hữu.
+**Hint:** an immutable policy object makes the decision logic simple and testable, yet the failed-attempt count is **real business state** that must be stored and synchronized consistently. The goal is not to eliminate all state, but to place the right state in the right owner.
 
-## Ghi nhớ
+## Takeaways
 
-Kiểm thử đáng tin cậy cần **đầu vào rõ ràng, trạng thái được sở hữu và kết quả có thể tái lập**. Hãy tránh để biến toàn cục có thể sửa, singleton mutable, đồng hồ, tài nguyên ngoài hoặc lịch sử test trở thành điều kiện ngầm. Ưu tiên phụ thuộc được truyền tường minh, dữ liệu và tài nguyên riêng cho mỗi test, cùng cơ chế điều khiển thời gian và dọn dẹp có kiểm soát. Khi test có thể chạy độc lập, kết quả xanh hoặc đỏ mới trở thành bằng chứng hữu ích cho tính đúng đắn của mã.
+Reliable testing requires **explicit inputs, owned state, and reproducible results**. Avoid letting mutable globals, mutable singletons, clocks, external resources, or test history become hidden preconditions. Favor explicitly passed dependencies, dedicated data and resources per test, controllable time, and disciplined cleanup. When tests can run independently, green or red results become useful evidence of code correctness.

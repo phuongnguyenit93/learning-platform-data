@@ -1,67 +1,67 @@
-# Metadata POM và phụ thuộc bắc cầu của thư viện xuất bản trong Maven
+# POM Metadata and Transitive Dependencies of Published Libraries in Maven
 
-## 1. Vì sao người dùng một thư viện không chỉ cần file JAR?
+## 1. Why doesn't a library user only need the JAR file?
 
-Giả sử có ba thành phần Java:
+Suppose there are three Java components:
 
 ~~~text
 consumer-app
     |
-    | chỉ khai báo dependency trực tiếp
+    | declares only direct dependency
     v
 greeting-library:1.0.0
     |
-    | dependency trong POM của thư viện
+    | dependency in the library's POM
     v
 core-text:1.0.0
 ~~~
 
-`greeting-library` gọi một class thuộc `core-text`. Khi người dùng thêm đúng **một dependency** vào `greeting-library`, Maven có thể tự tải thêm `core-text` nhờ cơ chế **transitive dependencies (phụ thuộc bắc cầu)**.
+`greeting-library` calls a class in `core-text`. When a user adds just **one dependency** on `greeting-library`, Maven can automatically download `core-text` via **transitive dependencies**.
 
-Điều đó chỉ vận hành đúng khi repository cung cấp không chỉ binary JAR mà còn **POM mô tả thư viện và quan hệ dependency của nó**, đồng thời mọi POM/artifact được tham chiếu đều có thể resolve.
+That only works properly when the repository supplies not just the binary JAR, but also the **POM describing the library and its dependency relationships**, and every referenced POM/artifact is resolvable.
 
-Nếu chỉ chép một file `greeting-library-1.0.0.jar` lên máy rồi chạy, JVM không tự đọc Maven dependencies; nếu `core-text` không có trên runtime classpath, mã thư viện có thể gây `NoClassDefFoundError`. Nếu deploy JAR kèm một **POM rỗng chỉ có GAV**, consumer Maven cũng không tự biết thư viện cần `core-text`.
+If you simply copy a `greeting-library-1.0.0.jar` file to a machine and run it, the JVM does not automatically read Maven dependencies; if `core-text` is absent from the runtime classpath, library code can throw `NoClassDefFoundError`. If you deploy the JAR alongside an **empty POM containing only GAV**, consumer Maven also has no idea the library requires `core-text`.
 
-**Ý chính:** khi phát hành một Maven library, POM không phải “tệp build chỉ dành cho tác giả”. Nó là **artifact descriptor** mà downstream builds sử dụng để biết danh tính, nguồn gốc, dependencies, scopes, optional flags và các quy tắc liên quan.
+**Main idea:** when publishing a Maven library, the POM is not “a build file solely for the author.” It is the **artifact descriptor** that downstream builds use to learn identity, origin, dependencies, scopes, optional flags, and related rules.
 
-Bài này tập trung vào **Install và Deploy**: nội dung POM phải đúng trước khi cài đặt/phát hành thư viện, những gì Maven consumer thực sự kế thừa qua dependency graph, và cách kiểm chứng bằng ba Maven projects Java 17 chạy độc lập.
+This lesson focuses on **Install and Deploy**: what POM contents must be right before installing/publishing a library, what a Maven consumer actually inherits through the dependency graph, and how to verify it with three independently run Java 17 Maven projects.
 
-## 2. Phân biệt artifact JAR, POM và maven-metadata.xml
+## 2. Distinguishing JAR artifact, POM, and `maven-metadata.xml`
 
-Ba loại file có chức năng riêng:
+Three file types have distinct functions:
 
-| File | Vai trò | Maven consumer cần để làm gì? |
+| File | Role | What does a Maven consumer need it for? |
 | --- | --- | --- |
-| `greeting-library-1.0.0.jar` | Java bytecode/resources của thư viện. | Compile/run các class của thư viện. |
-| `greeting-library-1.0.0.pom` | Project Object Model được phát hành với thư viện. | Xây effective model của library, đọc dependencies, scopes, exclusions, parent. |
-| `maven-metadata.xml` | Metadata ở các cấp group/artifact/version trong Maven repository. | Hỗ trợ khám phá versions, SNAPSHOT resolution hoặc những quy trình liên quan. |
+| `greeting-library-1.0.0.jar` | Java bytecode/resources of the library. | Compiling/running the library's classes. |
+| `greeting-library-1.0.0.pom` | Project Object Model published with the library. | Building the library's effective model; reading dependencies, scopes, exclusions, parent. |
+| `maven-metadata.xml` | Metadata at group/artifact/version levels in a Maven repository. | Assisting version discovery, SNAPSHOT resolution, or related workflows. |
 
-Với repository layout chuẩn và GAV `org.example.library:greeting-library:1.0.0`:
+With standard repository layout and GAV `org.example.library:greeting-library:1.0.0`:
 
 ~~~text
 org/example/library/greeting-library/
-├── maven-metadata.xml                  # có thể có ở artifact level
+├── maven-metadata.xml                  # may exist at artifact level
 └── 1.0.0/
     ├── greeting-library-1.0.0.jar
     ├── greeting-library-1.0.0.pom
-    └── ... checksums/signatures nếu repository áp dụng ...
+    └── ... checksums/signatures if enforced by repository ...
 ~~~
 
-**POM artifact ≠ `maven-metadata.xml`.** Dependency `core-text` được khai báo trong `greeting-library-1.0.0.pom`, không phải trong `maven-metadata.xml`. Bản snapshot có thể dùng metadata để ánh xạ base version `1.0.1-SNAPSHOT` sang timestamped files, nhưng nội dung dependency vẫn đến từ POM tương ứng.
+**POM artifact ≠ `maven-metadata.xml`.** The `core-text` dependency is declared in `greeting-library-1.0.0.pom`, not in `maven-metadata.xml`. Snapshot builds may use metadata to map the base version `1.0.1-SNAPSHOT` to timestamped files, yet dependency contents still come from the corresponding POM.
 
-Tên file không phải bằng chứng có metadata hợp lệ. Một file JAR được đổi tên thành `greeting-library-1.0.0.jar` không làm Maven biết POM hoặc dependencies của nó.
+A filename is not proof of valid metadata. Renaming a JAR file to `greeting-library-1.0.0.jar` does not tell Maven its POM or dependencies.
 
-## 3. Metadata POM gồm những lớp thông tin nào?
+## 3. What layers of information does POM metadata contain?
 
-Một POM xuất bản cần được xem ở ít nhất ba lớp:
+A published POM should be examined across at least three layers:
 
-**(1) Tọa độ và packaging.** `modelVersion`, `groupId`, `artifactId`, `version`, `packaging`. Đây là danh tính của artifact mà Maven consumer khai báo.
+**(1) Coordinates and packaging.** `modelVersion`, `groupId`, `artifactId`, `version`, `packaging`. This is the artifact identity that Maven consumers declare.
 
-**(2) Metadata dành cho con người và hệ sinh thái.** `name`, `description`, `url`, `licenses`, `developers`, `scm`, và có thể `organization`, `issueManagement`, `ciManagement`. Dữ liệu này giúp người dùng biết tác giả, giấy phép, source code và cách liên hệ/bảo trì. Kho công khai như Maven Central có yêu cầu riêng về những thông tin được cung cấp.
+**(2) Metadata for humans and the ecosystem.** `name`, `description`, `url`, `licenses`, `developers`, `scm`, and optionally `organization`, `issueManagement`, `ciManagement`. This helps users identify authors, licensing, source code, and contact/maintenance info. Public repositories like Maven Central have specific requirements for these fields.
 
-**(3) Mô tả để Maven resolve build graph.** `dependencies`, `dependencyManagement`, `parent`, `properties` và thông tin có ảnh hưởng đến effective POM. Đây là lớp giúp một consumer tải đúng thư viện bắc cầu.
+**(3) Descriptions for Maven to resolve the build graph.** `dependencies`, `dependencyManagement`, `parent`, `properties`, and information affecting the effective POM. This layer enables a consumer to download the right transitive libraries.
 
-Ví dụ **mảnh dependency đúng chỗ** trong POM của library:
+Example of a **properly placed dependency snippet** in the library's POM:
 
 ~~~xml
 <dependencies>
@@ -74,16 +74,16 @@ Ví dụ **mảnh dependency đúng chỗ** trong POM của library:
 </dependencies>
 ~~~
 
-Khi một app khai báo `greeting-library` với scope compile, Maven có thể đưa `core-text` vào dependency graph của app theo luật transitivity.
+When an app declares `greeting-library` with `compile` scope, Maven can bring `core-text` into the app's dependency graph according to transitivity rules.
 
-Ngược lại, chỉ thêm `core-text` vào `<dependencyManagement>` của library **không tự tạo dependency**. `dependencyManagement` quản lý version/scope cho dependencies thực sự được sử dụng trong model, không thay `<dependencies>`.
+Conversely, adding `core-text` only to the library's `<dependencyManagement>` **does not create a dependency**. `dependencyManagement` manages versions/scopes for dependencies actually used in the model; it does not replace `<dependencies>`.
 
-## 4. “Đã publish library” nghĩa là gì với một consumer Maven?
+## 4. What does “library published” mean to a Maven consumer?
 
-Quá trình bình thường:
+Normal flow:
 
 ~~~text
-TÁC GIẢ                                NGƯỜI DÙNG
+AUTHOR                                  CONSUMER
 src/main/java + pom.xml               consumer/pom.xml
              |                              |
        mvn package                            |
@@ -94,21 +94,21 @@ src/main/java + pom.xml               consumer/pom.xml
              |                              |
         Maven repository --------------------+
              |                              |
-             +--> library-1.0.0.pom --- đọc dependencies
+             +--> library-1.0.0.pom --- read dependencies
              +--> library-1.0.0.jar --- compile/run
-             +--> core-text-1.0.0.pom - đọc dependency tiếp
-             +--> core-text-1.0.0.jar - đưa vào classpath
+             +--> core-text-1.0.0.pom - read next dependency
+             +--> core-text-1.0.0.jar - add to classpath
 ~~~
 
-`install` cài artifact/POM vào **local repository** của máy build; `deploy` gửi chúng tới **remote Maven repository** theo cấu hình được cấp quyền. `package` thường tạo JAR trong `target`, nhưng không thay việc cài đặt hoặc phát hành metadata để một consumer độc lập resolve được.
+`install` installs the artifact/POM into the build machine's **local repository**; `deploy` sends them to a **remote Maven repository** per authorized configuration. `package` normally creates the JAR in `target`, yet does not substitute for installing or publishing metadata so an independent consumer can resolve it.
 
-Nếu thư viện đã deploy ở một remote repository nhưng dependency POM của nó trỏ đến artifact không có trong bất kỳ repository mà consumer có quyền truy cập, transitive resolution vẫn thất bại.
+If a library has been deployed to a remote repository yet its POM points to a dependency artifact absent from any repository the consumer can access, transitive resolution still fails.
 
-Cụm “tự tải dependency bắc cầu” luôn đi kèm điều kiện **dependency được mô tả chính xác và có thể resolve**.
+The phrase “automatically downloads transitive dependencies” always assumes **the dependencies are accurately described and resolvable**.
 
-## 5. Ví dụ thực hành: ba dự án độc lập, không chung reactor
+## 5. Hands-on example: three independent projects, no shared reactor
 
-Để chứng minh POM thực sự được cài đặt và được consumer đọc, ta cố tình **không** dùng một aggregator gộp cả ba thành một reactor. Mỗi project có POM riêng:
+To prove the POM is actually installed and read by the consumer, we deliberately **do not** use an aggregator combining all three into one reactor. Each project has its own POM:
 
 ~~~text
 published-library-demo/
@@ -123,19 +123,19 @@ published-library-demo/
     └── src/main/java/org/example/consumer/Main.java
 ~~~
 
-Ba project là các **thư mục sibling**, mỗi project được build từ POM của nó, theo thứ tự:
+The three projects are **sibling directories**, each built from its own POM, in order:
 
-1. Build và `install` `core-text:1.0.0` vào local Maven repository.
-2. Build và `install` `greeting-library:1.0.0`; POM của nó khai báo `core-text:1.0.0` là dependency.
-3. Build `consumer-app` với **một dependency trực tiếp `greeting-library:1.0.0`**, không tự khai báo `core-text`.
-4. Chạy `dependency:tree` và `copy-dependencies` để thấy cả hai JAR hiện trong runtime classpath.
-5. Chạy Java 17; stdout có thể suy chính xác từ ba file source.
+1. Build and `install` `core-text:1.0.0` into the local Maven repository.
+2. Build and `install` `greeting-library:1.0.0`; its POM declares `core-text:1.0.0` as a dependency.
+3. Build `consumer-app` with **one direct dependency `greeting-library:1.0.0`**, without declaring `core-text` directly.
+4. Run `dependency:tree` and `copy-dependencies` to see both JARs appear in the runtime classpath.
+5. Run Java 17; exact stdout can be derived directly from the three source files.
 
-Môi trường: **JDK 17+**, **Maven 3.9.x**, có quyền tải Maven plugins từ repository thích hợp (hoặc các plugins đã cache). Version plugin trong ví dụ được pin. Đây là **thử nghiệm local install**; không upload bất kỳ file nào lên Maven Central hay kho tổ chức.
+Environment: **JDK 17+**, **Maven 3.9.x**, with access to download Maven plugins from an appropriate repository (or plugins already cached). Plugin versions in the example are pinned. This is a **local install experiment**; no files are uploaded to Maven Central or an organizational repo.
 
-## 6. POM hoàn chỉnh của core-text: thư viện tầng dưới
+## 6. Complete POM of `core-text`: the lower-layer library
 
-Tạo file `core-text/pom.xml`:
+Create `core-text/pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -175,13 +175,13 @@ Tạo file `core-text/pom.xml`:
 </project>
 ~~~
 
-`core-text` có tọa độ `org.example.library:core-text:1.0.0` và không có project dependencies bên ngoài. URL `example.org` là dữ liệu mẫu, **không trỏ website thật của một thư viện đã xuất bản**.
+`core-text` has coordinates `org.example.library:core-text:1.0.0` and no external project dependencies. The `example.org` URL is sample data, **not pointing to a real published library's website**.
 
-Tệp POM này đủ cho **thử nghiệm cài local**. Để đưa một artifact thật lên Maven Central, cần chuẩn bị thêm license/developer/SCM metadata, sources/Javadoc, signatures, yêu cầu namespace và quy trình publishing tương ứng. **Không công bố các giá trị ví dụ `org.example.library` hoặc `example.org` như thể đã xác minh quyền sở hữu tên miền/namespace.**
+This POM is sufficient for **local install testing**. To push a real artifact to Maven Central, you must prepare additional license/developer/SCM metadata, sources/Javadoc, signatures, namespace requirements, and the appropriate publishing workflow. **Never publish sample values like `org.example.library` or `example.org` as if domain/namespace ownership were verified.**
 
-## 7. Mã Java của core-text
+## 7. Java code of `core-text`
 
-Tạo `core-text/src/main/java/org/example/core/TextNormalizer.java`:
+Create `core-text/src/main/java/org/example/core/TextNormalizer.java`:
 
 ~~~java
 package org.example.core;
@@ -198,19 +198,19 @@ public final class TextNormalizer {
 }
 ~~~
 
-Class này chỉ dùng JDK. `strip()` loại khoảng trắng đầu/cuối theo Unicode; `toUpperCase(Locale.ROOT)` chuyển chữ hoa không phụ thuộc locale mặc định của máy. Ví dụ:
+This class uses only the JDK. `strip()` removes leading/trailing Unicode whitespace; `toUpperCase(Locale.ROOT)` uppercases independently of the machine's default locale. For example:
 
 ~~~text
 TextNormalizer.normalize(" Maven ") -> "MAVEN"
 ~~~
 
-API demo giả định `input` khác null. Khi null, lời gọi `strip()` ném `NullPointerException`; phần xử lý null không liên quan đến metadata dependency nên không thêm chính sách giả.
+The demo API assumes `input` is non-null. If null, calling `strip()` throws `NullPointerException`; null handling is unrelated to dependency metadata, so no synthetic policy is added.
 
-Tệp Java nằm đúng package path `org/example/core`. `mvn package` tạo `core-text-1.0.0.jar` với class này, **nhưng không vì thế tạo một bản POM artifact ở remote repository**; phải install/deploy theo lifecycle.
+The Java file sits at the exact package path `org/example/core`. `mvn package` creates `core-text-1.0.0.jar` with this class, **yet that alone does not create a POM artifact in a remote repository**; you must run `install`/`deploy` per the lifecycle.
 
-## 8. POM hoàn chỉnh của greeting-library: phần metadata quyết định
+## 8. Complete POM of `greeting-library`: the decisive metadata section
 
-Tạo `greeting-library/pom.xml`:
+Create `greeting-library/pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -280,9 +280,9 @@ Tạo `greeting-library/pom.xml`:
 </project>
 ~~~
 
-**Tất cả XML trên là một POM hoàn chỉnh cho ví dụ local**, không chứa `<parent>` và không cần aggregator. Metadata `licenses/developers/scm` được đặt để minh họa các trường thường quan trọng khi xuất bản, nhưng **tác giả của một thư viện thực phải thay bằng dữ liệu pháp lý/đầu mối/source repository chính xác**. URL `example.org`/developer minh họa không phù hợp để gửi một release production lên Maven Central.
+**All of the XML above is a complete POM for the local example**, containing no `<parent>` and needing no aggregator. The `licenses/developers/scm` metadata illustrates fields commonly important when publishing, yet **authors of real libraries must substitute accurate legal/contact/source repository details**. Illustrative `example.org`/developer values are unsuitable for submitting a production release to Maven Central.
 
-**Điểm then chốt là `<dependencies>`:**
+**The key section is `<dependencies>`:**
 
 ~~~xml
 <dependencies>
@@ -295,13 +295,13 @@ Tạo `greeting-library/pom.xml`:
 </dependencies>
 ~~~
 
-Đây là **dependency thực sự**, không chỉ quản lý version. Maven ghi quan hệ này trong POM artifact của `greeting-library` được `install`/`deploy`. Consumer Maven đọc quan hệ để resolve `core-text` bắc cầu.
+This is an **actual dependency**, not mere version management. Maven records this relationship in the `install`ed/`deploy`ed POM artifact of `greeting-library`. Consumer Maven reads this relationship to resolve `core-text` transitively.
 
-Không đánh đồng source-level import với Maven dependency discovery: Maven không quét bytecode của JAR để đoán `core-text` một cách đáng tin; **POM metadata** mới là nguồn để xây graph.
+Do not equate source-level imports with Maven dependency discovery: Maven does not scan JAR bytecode to reliably infer `core-text`; **POM metadata** is the source used to build the graph.
 
-## 9. Mã Java của greeting-library
+## 9. Java code of `greeting-library`
 
-Tạo `greeting-library/src/main/java/org/example/greeting/GreetingService.java`:
+Create `greeting-library/src/main/java/org/example/greeting/GreetingService.java`:
 
 ~~~java
 package org.example.greeting;
@@ -318,19 +318,19 @@ public final class GreetingService {
 }
 ~~~
 
-`GreetingService` **thực sự gọi class từ `core-text`**, không chỉ có dependency “cho đẹp”. Khi biên dịch `greeting-library`, Maven cần `core-text:1.0.0` trên compile classpath.
+`GreetingService` **actually calls a class from `core-text`**, rather than having a dependency “for show.” When compiling `greeting-library`, Maven needs `core-text:1.0.0` on the compile classpath.
 
-Với đối số `" Maven "`, `TextNormalizer.normalize` trả `"MAVEN"`, rồi `GreetingService.greet` trả:
+With argument `" Maven "`, `TextNormalizer.normalize` returns `"MAVEN"`, and `GreetingService.greet` returns:
 
 ~~~text
 Hello, MAVEN!
 ~~~
 
-Class này có thể compile khi `core-text` đã được install/deploy đúng GAV. Runtime consumer cũng cần core-text JAR. Nếu một người dùng copy riêng greeting-library JAR mà bỏ core-text JAR, lỗi có thể xuất hiện **khi phương thức gọi đến TextNormalizer được chạy**, không nhất thiết ngay lúc class consumer được load.
+This class compiles once `core-text` has been installed/deployed with the right GAV. Runtime consumers also need the `core-text` JAR. If a user copies `greeting-library` JAR alone while omitting the `core-text` JAR, the failure may appear **when the method calling `TextNormalizer` executes**, not necessarily when the consumer class is first loaded.
 
-## 10. POM hoàn chỉnh của consumer-app: chỉ một dependency trực tiếp
+## 10. Complete POM of `consumer-app`: only one direct dependency
 
-Tạo `consumer-app/pom.xml`:
+Create `consumer-app/pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -376,13 +376,13 @@ Tạo `consumer-app/pom.xml`:
 </project>
 ~~~
 
-**Cố ý không khai báo `core-text` ở consumer.** Maven sẽ lấy dependency này **bắc cầu từ POM của greeting-library**. Điều đó không trái quy tắc “khai báo thư viện được mã nguồn dùng trực tiếp”: consumer code ở mục 11 **chỉ import `GreetingService`**, không import `TextNormalizer`.
+**Intentionally omit declaring `core-text` in the consumer.** Maven obtains this dependency **transitively from `greeting-library`'s POM**. That does not violate the rule of “declaring libraries used directly in source code”: the consumer code in section 11 **only imports `GreetingService`**, not `TextNormalizer`.
 
-`scope` của dependency greeting-library được lược bỏ nên mặc định là `compile`. Nếu consumer cần gọi trực tiếp type của `core-text` trong source code của chính mình, việc khai báo `core-text` trực tiếp là lựa chọn tốt hơn dù hiện nó xuất hiện transitively, vì giúp contract của consumer rõ ràng và ổn định khi greeting-library đổi implementation dependencies.
+`scope` on the `greeting-library` dependency is omitted so it defaults to `compile`. If the consumer directly uses a `core-text` type in its own source code, declaring `core-text` directly is the better choice even when it arrives transitively, because it keeps the consumer's contract explicit and stable if `greeting-library` changes implementation dependencies.
 
-## 11. Mã Java consumer-app và kết quả dự kiến
+## 11. Java code of `consumer-app` and expected result
 
-Tạo `consumer-app/src/main/java/org/example/consumer/Main.java`:
+Create `consumer-app/src/main/java/org/example/consumer/Main.java`:
 
 ~~~java
 package org.example.consumer;
@@ -399,19 +399,19 @@ public final class Main {
 }
 ~~~
 
-Chương trình không có import `org.example.core.TextNormalizer`. Maven compile dependency `greeting-library`, còn khi gọi `GreetingService.greet` tại runtime, JVM sẽ cần class `TextNormalizer`.
+The program has no `import org.example.core.TextNormalizer`. Maven compiles against `greeting-library`, and when calling `GreetingService.greet` at runtime, the JVM will require class `TextNormalizer`.
 
-**Stdout chính xác của ứng dụng khi cả hai JAR dependency có mặt:**
+**Exact stdout of the application when both dependency JARs are present:**
 
 ~~~text
 Hello, MAVEN!
 ~~~
 
-Để đảm bảo output dễ xác minh trên mọi terminal, ví dụ dùng chuỗi ASCII, tránh khác biệt console encoding trên một số môi trường Windows khi hiển thị tiếng Việt.
+To ensure output is easily verifiable on every terminal, the example uses an ASCII string, avoiding console encoding differences in some Windows environments when displaying Vietnamese characters.
 
-## 12. Build và install đúng thứ tự, không cần root aggregator
+## 12. Building and installing in order without a root aggregator
 
-Tại thư mục `published-library-demo/` (thư mục cha của ba subfolders), chạy mỗi lệnh **một Maven invocation riêng**:
+From `published-library-demo/` (parent directory of the three subfolders), run each command as **a separate Maven invocation**:
 
 ~~~bash
 mvn -B -ntp -f core-text/pom.xml clean install
@@ -419,27 +419,27 @@ mvn -B -ntp -f greeting-library/pom.xml clean install
 mvn -B -ntp -f consumer-app/pom.xml clean package
 ~~~
 
-Giải thích:
+Explanation:
 
-1. Lệnh đầu compile, package và install `core-text` vào local repository cùng POM.
-2. Lệnh hai resolve `core-text` từ local repository, compile `greeting-library` rồi install JAR + POM của chính nó.
-3. Lệnh ba build consumer-app; Maven tìm `greeting-library:1.0.0` và đọc POM đã được install, từ đó resolve thêm `core-text:1.0.0`.
+1. The first command compiles, packages, and installs `core-text` into the local repository along with its POM.
+2. The second resolves `core-text` from the local repository, compiles `greeting-library`, and installs its own JAR + POM.
+3. The third builds `consumer-app`; Maven locates `greeting-library:1.0.0` and reads its installed POM, resolving `core-text:1.0.0` as well.
 
-Không nhất thiết cần JAR package `consumer-app` để làm API; mục tiêu là chứng minh consumer dependency resolution. Vì example không có test source, `clean install` chạy lifecycle thích hợp nhưng không có unit tests của demo.
+Packaging `consumer-app` into a JAR is not strictly necessary for an API; the goal is to demonstrate consumer dependency resolution. Since the example has no test sources, `clean install` runs the appropriate lifecycle without demo unit tests.
 
-Nếu lệnh hai chạy **trước** lệnh core-text trong một local repository sạch, Maven có thể báo không resolve được `core-text`. Đây là hành vi dự kiến, không phải “Maven transitive dependencies bị hỏng”.
+If the second command runs **before** `core-text` in a clean local repository, Maven will fail to resolve `core-text`. This is expected behavior, not “Maven transitive dependencies are broken.”
 
-**Quan trọng:** `mvn -f greeting-library/pom.xml install` cài thư viện vào **local repository**, không tự deploy lên Maven Central. Consumer chạy ở máy khác cần các artifacts/POMs được deploy vào remote mà máy đó có quyền truy cập.
+**Important:** `mvn -f greeting-library/pom.xml install` installs the library into the **local repository**, not automatically to Maven Central. Consumers running on another machine need artifacts/POMs deployed to a remote repository that machine can access.
 
-## 13. Xem dependency:tree từ consumer
+## 13. Inspecting `dependency:tree` from the consumer
 
-Tại `published-library-demo/consumer-app/`:
+In `published-library-demo/consumer-app/`:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ~~~
 
-Kết quả sẽ có cấu trúc tương đương (bỏ các dòng log/banner):
+The result will have an equivalent structure (omitting log/banner lines):
 
 ~~~text
 org.example.consumer:consumer-app:jar:1.0.0
@@ -447,32 +447,32 @@ org.example.consumer:consumer-app:jar:1.0.0
    \- org.example.library:core-text:jar:1.0.0:compile
 ~~~
 
-Trong phần mô tả Maven tree trên, hai ký tự `\ -` chỉ là cách biểu diễn hierarchy bằng text; Maven output thực có thể dùng các ký tự `+-` và `\-` tùy vị trí nhánh.
+In the Maven tree depiction above, `\-` is just text formatting for hierarchy; actual Maven output may use `+-` and `\-` depending on branch position.
 
-Điểm xác minh không phải hình thức indentation, mà là:
+The verification point is not indentation style, but that:
 
-- `greeting-library` xuất hiện là **direct dependency** của consumer.
-- `core-text` xuất hiện **một cấp sâu hơn** bên dưới greeting-library.
-- Cả hai có version `1.0.0` và effective scope `compile` trong setup đã cho.
-- Consumer POM **không** trực tiếp khai báo core-text.
+- `greeting-library` appears as a **direct dependency** of the consumer.
+- `core-text` appears **one level deeper** beneath `greeting-library`.
+- Both have version `1.0.0` and effective scope `compile` in this setup.
+- Consumer POM **does not** directly declare `core-text`.
 
-Bạn có thể xem dependency graph bằng một lệnh từ thư mục cha nếu dùng `-f`:
+You can inspect the dependency graph with a single command from the parent directory using `-f`:
 
 ~~~bash
 mvn -B -ntp -f consumer-app/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ~~~
 
-Hai cách đọc cùng POM có thể tạo log khác đường dẫn, nhưng dependency graph về GAV như nhau.
+Both ways of reading the same POM may log different paths, yet the GAV dependency graph is identical.
 
-## 14. Chạy Java với transitive runtime dependencies
+## 14. Running Java with transitive runtime dependencies
 
-Tại `consumer-app/`, sau khi build:
+In `consumer-app/`, after building:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy-dependencies -DincludeScope=runtime
 ~~~
 
-Maven Dependency Plugin sẽ copy những project dependencies có effective scope phù hợp **runtime classpath**, bao gồm direct compile `greeting-library` và transitive compile `core-text`, vào thư mục output mặc định `target/dependency/`:
+Maven Dependency Plugin copies project dependencies whose effective scope fits the **runtime classpath**—including direct compile `greeting-library` and transitive compile `core-text`—into the default output directory `target/dependency/`:
 
 ~~~text
 consumer-app/
@@ -482,37 +482,37 @@ consumer-app/
     └── core-text-1.0.0.jar
 ~~~
 
-Sau đó, trên **Linux/macOS** chạy:
+Next, on **Linux/macOS** run:
 
 ~~~bash
 java -cp "target/classes:target/dependency/*" org.example.consumer.Main
 ~~~
 
-Trên **Windows PowerShell/CMD** dùng `;` để phân cách classpath:
+On **Windows PowerShell/CMD**, use `;` as the classpath separator:
 
 ~~~powershell
 java -cp "target\classes;target\dependency\*" org.example.consumer.Main
 ~~~
 
-**Stdout chính xác của riêng lệnh Java:**
+**Exact stdout of the Java command alone:**
 
 ~~~text
 Hello, MAVEN!
 ~~~
 
-`target/dependency/*` là cú pháp wildcard classpath của Java launcher: đưa các JAR bên trong thư mục vào classpath. Dấu `*` được đặt trong chuỗi để shell không tự mở rộng không đúng ý; JVM/launcher xử lý classpath wildcard. Nó **không có nghĩa** Maven tự đóng gói một uber-JAR.
+`target/dependency/*` is the Java launcher's wildcard classpath syntax: putting all JARs inside that directory on the classpath. The `*` is quoted so the shell does not expand it unintentionally; the JVM/launcher handles classpath wildcards. It **does not mean** Maven packaged an uber-JAR.
 
-Nếu chỉ chạy:
+If you run only:
 
 ~~~bash
 java -cp "target/classes" org.example.consumer.Main
 ~~~
 
-thì consumer không tìm được `GreetingService`. Nếu chỉ thêm `greeting-library-1.0.0.jar` mà không có core-text, lời gọi tới `TextNormalizer` sẽ thiếu class. Có dependency bắc cầu trong Maven **không** tự khiến lệnh `java -cp` thủ công nạp JAR nếu bạn không cung cấp runtime classpath phù hợp.
+the consumer cannot find `GreetingService`. If you add only `greeting-library-1.0.0.jar` without `core-text`, the call to `TextNormalizer` fails with a missing class. Having a transitive dependency in Maven **does not** make a manual `java -cp` command load JARs unless you supply an appropriate runtime classpath.
 
-## 15. Cài đặt vào local repository: POM nào thực sự được lưu?
+## 15. Installing to the local repository: which POM is actually saved?
 
-Sau `mvn install` thư viện, cấu trúc local repository mặc định thường như sau:
+After `mvn install` of the libraries, the default local repository layout typically looks like:
 
 ~~~text
 ~/.m2/repository/
@@ -525,21 +525,21 @@ Sau `mvn install` thư viện, cấu trúc local repository mặc định thư�
         └── greeting-library-1.0.0.pom
 ~~~
 
-Local repository có thể được đổi bằng `settings.xml` hoặc tham số `-Dmaven.repo.local=...`; vì vậy đường dẫn `~/.m2/repository` chỉ là default thông dụng. Các metadata/sidecar files khác có thể tồn tại nhưng không cần liệt kê hết để hiểu cơ chế.
+The local repository can be changed via `settings.xml` or `-Dmaven.repo.local=...`; thus `~/.m2/repository` is only the common default. Other metadata/sidecar files may exist, though listing them all is unnecessary to understand the mechanism.
 
-Đọc file:
+Reading:
 
 ~~~text
 .../org/example/library/greeting-library/1.0.0/greeting-library-1.0.0.pom
 ~~~
 
-thường thấy một **POM artifact** giữ dependency tới `core-text`, chứ không chỉ POM có GAV. Maven consumer dùng descriptor ấy để tính transitive graph.
+normally shows a **POM artifact** preserving the dependency on `core-text`, rather than a POM with only GAV. Consumer Maven uses that descriptor to compute the transitive graph.
 
-**Đừng sửa thủ công file POM trong local repository** rồi công bố quy trình đã đúng. Điều đó có thể chỉ che lỗi của nguồn POM, không thay bản đã deploy remote và khiến build ở máy bạn khác máy đồng nghiệp. Sửa source `greeting-library/pom.xml` rồi phát hành version thích hợp.
+**Do not manually edit the POM file in the local repository** and claim the workflow is fixed. That only hides bugs in the source POM, does not change any remotely deployed version, and causes builds on your machine to diverge from teammates'. Fix the source `greeting-library/pom.xml` and publish an appropriate version.
 
-## 16. Điều gì xảy ra khi phát hành “JAR trần” kèm generic POM?
+## 16. What happens when publishing a “bare JAR” with a generic POM?
 
-Maven Install Plugin hoặc Deploy Plugin có tùy chọn tạo **generic/minimal POM** trong trường hợp chỉ có một third-party JAR, không có POM gốc. Generic POM thường có những field tối thiểu:
+The Maven Install Plugin or Deploy Plugin has an option to generate a **generic/minimal POM** when you only have a third-party JAR and no original POM. A generic POM usually contains minimal fields:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0">
@@ -551,20 +551,20 @@ Maven Install Plugin hoặc Deploy Plugin có tùy chọn tạo **generic/minima
 </project>
 ~~~
 
-POM trên **không khai báo `core-text`**. Nếu Maven consumer chỉ nhìn generic POM này, nó không có đủ metadata để biết library thực sự cần gì. Khi consumer compile một class chỉ dùng `GreetingService`, build có thể **trông như thành công**, nhưng tại runtime, lệnh Java thiếu `core-text` có thể gây `NoClassDefFoundError`.
+The POM above **does not declare `core-text`**. If consumer Maven sees only this generic POM, it lacks the metadata to know what the library really needs. When a consumer compiles a class calling only `GreetingService`, the build may **appear to succeed**, yet at runtime a Java command missing `core-text` can throw `NoClassDefFoundError`.
 
-**Phân biệt hai use case:**
+**Distinguish two use cases:**
 
-- **Cài JAR bên thứ ba không có POM:** generic POM là giải pháp hạn chế, có thể chấp nhận cho một artifact cô lập với dependencies được quản lý ngoài.
-- **Phát hành thư viện Maven của chính bạn:** cần publish POM **thật**, có dependencies/scopes/optional/exclusions và metadata đúng. Không dùng generic POM chỉ để “đỡ viết XML”.
+- **Installing a third-party JAR without a POM:** a generic POM is a limited workaround acceptable for an isolated artifact whose dependencies are managed externally.
+- **Publishing your own Maven library:** publish the **real** POM with accurate dependencies/scopes/optional/exclusions and metadata. Never use a generic POM just to “avoid writing XML.”
 
-Các tools như `install:install-file`/`deploy:deploy-file` có tham số `pomFile` để cung cấp POM thực khi cần thủ công; thông thường với project Maven, **ưu tiên `mvn install`/`mvn deploy` theo POM nguồn**.
+Tools such as `install:install-file`/`deploy:deploy-file` provide a `pomFile` parameter to supply a real POM when needed manually; normally for Maven projects, **prefer `mvn install`/`mvn deploy` from the source POM**.
 
-Đừng chạy một lệnh install-file lên cùng GAV đã cài sẵn rồi âm thầm thay POM có dependency bằng generic POM. Nó làm sai graph trên chính local repository, khó debug và không phản ánh release process hợp lệ.
+Do not run `install-file` onto an already-installed GAV and silently overwrite a POM with dependencies with a generic POM. That corrupts the graph in your local repository, is hard to debug, and does not reflect a valid release process.
 
-## 17. Maven đọc phụ thuộc bắc cầu thế nào?
+## 17. How does Maven read transitive dependencies?
 
-Với dependency graph:
+For a dependency graph:
 
 ~~~text
 A (consumer)
@@ -572,49 +572,49 @@ A (consumer)
        -> C (core-text)
 ~~~
 
-Maven đọc POM của B, nhận dependency C; tiếp tục đọc POM của C để tính graph (có thể sâu hơn nhiều cấp). Maven không giới hạn concept ở “chỉ hai tầng”, nhưng dependency cycles hoặc conflict có thể gây lỗi.
+Maven reads B's POM and finds dependency C; it continues reading C's POM to compute the graph (which can be many levels deep). Maven does not conceptually limit resolution to “just two levels,” though dependency cycles or conflicts can cause errors.
 
-Trong ví dụ:
+In our example:
 
-- A khai báo B với effective scope `compile`.
-- B khai báo C với `scope=compile`.
-- A nhận C bắc cầu, thường có effective scope `compile`.
+- A declares B with effective scope `compile`.
+- B declares C with `scope=compile`.
+- A receives C transitively, typically with effective scope `compile`.
 
-Đây là hành vi theo **POM dependency metadata**, không phải do A cùng Git repository với B/C hay Maven dùng bytecode scanning.
+This is driven by **POM dependency metadata**, not by A sharing a Git repository with B/C or Maven scanning bytecode.
 
-Có các cơ chế làm hạn chế hoặc biến đổi graph: **scope**, **optional**, **exclusions**, **dependency mediation** (chọn version khi xung đột) và **dependencyManagement** của consumer. Vì vậy “B phụ thuộc C” không có nghĩa **mọi consumer** sẽ luôn nhận C trên **mọi classpath**.
+Several mechanisms restrict or transform the graph: **scope**, **optional**, **exclusions**, **dependency mediation** (version selection on conflicts), and the consumer's **`dependencyManagement`**. Hence “B depends on C” does not mean **every consumer** always gets C on **every classpath**.
 
-## 18. Scope ảnh hưởng phụ thuộc bắc cầu ra sao?
+## 18. How do scopes affect transitive dependencies?
 
-Theo Maven Dependency Mechanism, scope direct dependency và transitive dependency tương tác để xác định classpath cuối:
+Under the Maven Dependency Mechanism, direct dependency scope and transitive dependency scope interact to determine the final classpath:
 
-| Scope của C trong POM B | B là compile dependency của A | Kết quả thường thấy ở A |
+| Scope of C in B's POM | B is a `compile` dependency of A | Typical result in A |
 | --- | --- | --- |
-| `compile` (hoặc không khai báo scope) | A → B compile | C được đưa vào A với effective scope compile. |
-| `runtime` | A → B compile | C được đưa vào A với effective scope runtime, không vào compile classpath của A. |
-| `provided` | A → B compile | C không được truyền bắc cầu tới A theo matrix Maven. |
-| `test` | A → B compile | C không được truyền bắc cầu tới A. |
-| `system` | A → B compile | Không nên dùng để phát hành portable library; systemPath gắn với máy xây. |
-| `import` | Chỉ hợp lệ với dependency type `pom` trong dependencyManagement. | Không phải runtime dependency scope; dùng để import BOM management. |
+| `compile` (or omitted) | A → B `compile` | C is included in A with effective scope `compile`. |
+| `runtime` | A → B `compile` | C is included in A with effective scope `runtime`, not on A's compile classpath. |
+| `provided` | A → B `compile` | C is not propagated transitively to A per the Maven matrix. |
+| `test` | A → B `compile` | C is not propagated transitively to A. |
+| `system` | A → B `compile` | Unsuitable for publishing portable libraries; `systemPath` is tied to the build machine. |
+| `import` | Valid only on `pom`-type dependencies in `dependencyManagement`. | Not a runtime dependency scope; used to import BOM management. |
 
-Các scopes chính:
+Key scopes:
 
-- **compile**: mặc định, dùng ở compile/test/runtime và được truyền xuống consumer phù hợp.
-- **runtime**: không cần tại compile của module khai báo nhưng cần khi ứng dụng chạy; truyền bắc cầu với runtime semantics.
-- **provided**: cần compile/test tại module khai báo, môi trường/container chịu trách nhiệm cung cấp khi chạy; không nên kỳ vọng transitively đến consumer.
-- **test**: chỉ cho test compile/runtime của module khai báo; không được truyền như một production dependency cho consumer.
-- **system**: dùng path local được chỉ định, không tải từ repository; có tính di động kém và không phù hợp library công khai.
-- **import**: chỉ cho BOM trong `<dependencyManagement>` với type pom.
+- **compile**: default; used at compile/test/runtime and propagated to downstream consumers as appropriate.
+- **runtime**: not needed to compile the declaring module, yet needed when the application runs; propagates transitively with runtime semantics.
+- **provided**: needed to compile/test the declaring module, expected to be supplied by the environment/container at runtime; should not be expected to flow transitively to consumers.
+- **test**: only for test compile/runtime of the declaring module; never propagated as a production dependency to consumers.
+- **system**: uses a specified local path instead of downloading from a repository; poorly portable and unsuitable for public libraries.
+- **import**: only for BOMs inside `<dependencyManagement>` with type `pom`.
 
-**Không đặt dependency cần cho `GreetingService.greet` vào scope `test` hoặc `provided`** rồi mong consumer sẽ có core-text trên runtime classpath. Trong demo, dependency `core-text` được khai báo `compile` vì implementation của library thực sự sử dụng nó khi chạy.
+**Do not put a dependency needed by `GreetingService.greet` into `test` or `provided` scope** and expect consumers to get `core-text` on their runtime classpath. In the demo, `core-text` is declared `compile` because the library's implementation actually uses it at runtime.
 
-## 19. API dependencies và implementation dependencies: chọn scope có chủ đích
+## 19. API dependencies vs. implementation dependencies: choosing scopes intentionally
 
-Một library có thể dùng dependency theo hai kiểu:
+A library can use a dependency in two ways:
 
-**Chỉ dùng nội bộ ở implementation.** `GreetingService.greet(String)` trả `String`, nhưng code bên trong dùng `TextNormalizer`. Consumer không phải import core-text trong source code của nó, song runtime của library vẫn cần JAR core-text. Với Maven thông thường, `compile` dependency vẫn transitively hiện diện khi consumer khai báo greeting-library.
+**Used purely internally in the implementation.** `GreetingService.greet(String)` returns `String`, while the code inside calls `TextNormalizer`. The consumer never imports `core-text` in its own source code, yet the library's runtime still needs the `core-text` JAR. In standard Maven, a `compile` dependency remains transitively present when the consumer declares `greeting-library`.
 
-**Đưa type của dependency lên public API.** Ví dụ **mảnh minh họa**, không thuộc source runnable:
+**Exposing a dependency's type in the public API.** **Illustrative snippet**, not part of runnable sources:
 
 ~~~java
 package org.example.greeting;
@@ -631,13 +631,13 @@ public final class GreetingApi {
 }
 ~~~
 
-Đoạn trên chỉ minh họa về **public type phụ thuộc library khác**, không phải một API design có ý nghĩa nghiệp vụ; trong code thật, nên dùng một public type có thể sử dụng được. Khi public method parameters/return types/annotations/generics nhắc đến type từ dependency, consumer compiler có thể cần các types đó trong compile classpath. `provided`/`optional`/`exclusions` sai có thể khiến downstream compile fail.
+The snippet above only illustrates a **public type depending on another library**, not meaningful business API design; in real code, use a usable public type. When public method parameters, return types, annotations, or generics reference types from a dependency, the consumer compiler may require those types on the compile classpath. Misconfigured `provided`/`optional`/`exclusions` can break downstream compilation.
 
-Nguyên tắc: **dependency mà thư viện cần trực tiếp nên được khai báo trực tiếp**, không chỉ trông chờ một thư viện trung gian tình cờ kéo vào. Tương tự, consumer trực tiếp sử dụng `TextNormalizer` trong source của mình nên thêm dependency `core-text` vào POM consumer, ngay cả khi đang nhận nó transitively; như vậy consumer không bị phụ thuộc mơ hồ vào implementation detail của greeting-library.
+Principle: **a dependency that a library requires directly should be declared directly**, rather than hoping an intermediate library happens to pull it in. Similarly, a consumer directly importing `TextNormalizer` in its own source should add `core-text` to the consumer POM even if it currently arrives transitively; this keeps the consumer from implicitly relying on `greeting-library`'s implementation details.
 
-## 20. Optional dependencies: library không ép mọi consumer tải một tính năng
+## 20. Optional dependencies: letting the library avoid forcing every consumer to download a feature
 
-Giả sử library hỗ trợ tính năng phụ tùy chọn (ví dụ một adapter cho database). Nó có thể khai báo:
+Suppose a library supports an optional secondary feature (such as a database adapter). It can declare:
 
 ~~~xml
 <dependency>
@@ -648,15 +648,15 @@ Giả sử library hỗ trợ tính năng phụ tùy chọn (ví dụ một adap
 </dependency>
 ~~~
 
-Đây là **mảnh POM giả định**, không thuộc runnable demo và artifact `org.example.addons` không được phát hành trong bài. `optional=true` có nghĩa dependency phục vụ build/feature của thư viện nhưng **không mặc định được kéo bắc cầu** vào consumer. Khi consumer muốn feature đó, consumer khai báo `database-adapter` trực tiếp theo version cần thiết.
+This is a **hypothetical POM fragment**, not part of the runnable demo, and artifact `org.example.addons` is not published in this lesson. `optional=true` means the dependency serves the library's build/feature yet **is not transitively pulled into consumers by default**. When a consumer wants that feature, the consumer declares `database-adapter` directly at the needed version.
 
-Tránh dùng optional để che một dependency **bắt buộc** cho đường chạy cốt lõi. Nếu đổi `core-text` thành optional nhưng `GreetingService.greet` luôn cần `TextNormalizer`, consumer dùng feature cơ bản có thể gặp `NoClassDefFoundError` trừ khi khai báo core-text riêng. Điều này là một POM contract không thuận tiện và dễ gây lỗi.
+Avoid marking a **mandatory** dependency for core execution paths as optional. Changing `core-text` to optional when `GreetingService.greet` always needs `TextNormalizer` causes consumers using the basic feature to hit `NoClassDefFoundError` unless they declare `core-text` separately. That creates an awkward and error-prone POM contract.
 
-Khi một library có nhiều chức năng tùy chọn lớn, tách thành các module artifacts riêng thường dễ quản lý hơn việc có rất nhiều optional dependencies trong một JAR.
+When a library has several large optional features, splitting them into separate module artifacts is often easier to manage than piling many optional dependencies into one JAR.
 
-## 21. Exclusions: consumer chủ động bỏ một nhánh dependency
+## 21. Exclusions: consumer actively dropping a dependency branch
 
-Người dùng có thể không muốn nhận một dependency bắc cầu cụ thể vì conflict, vulnerability hoặc muốn thay implementation. Trong POM consumer, đặt exclusion trên **dependency cạnh tạo đường vào graph**:
+A user may want to exclude a specific transitive dependency due to a conflict, vulnerability, or desire to swap implementations. In the consumer POM, place the exclusion on **the dependency edge that introduces the path into the graph**:
 
 ~~~xml
 <dependency>
@@ -672,15 +672,15 @@ Người dùng có thể không muốn nhận một dependency bắc cầu cụ 
 </dependency>
 ~~~
 
-Đây là **mảnh minh họa tác động của exclusions**, không nên áp dụng vào POM runnable của demo. Với `GreetingService` đang gọi trực tiếp `TextNormalizer`, exclusion sẽ khiến runtime **thiếu core-text** nếu không cung cấp một artifact thay thế phù hợp.
+This is a **snippet illustrating the effect of exclusions**, not to be applied to the demo's runnable POM. With `GreetingService` directly calling `TextNormalizer`, excluding it leaves runtime **missing `core-text`** unless a suitable replacement artifact is supplied.
 
-Một exclusion được gắn vào **đường quan hệ A → B**, không phải cờ cấm toàn cục cho mọi đường có thể đưa C vào graph. Nếu C còn được kéo vào qua dependency khác, nó có thể vẫn xuất hiện. Muốn đảm bảo một nhóm artifact không xuất hiện trên classpath, có thể dùng Maven Enforcer Plugin với banned dependencies policy và rà soát tất cả các đường.
+An exclusion attaches to the **A → B relationship edge**, not as a global ban across all paths that might pull C into the graph. If C enters via another dependency, it can still appear. To ensure an artifact group never enters the classpath, use Maven Enforcer Plugin with a banned dependencies policy and audit all paths.
 
-**Đừng exclude bừa bãi chỉ để làm dependency tree ngắn lại**. Trước hết xác định artifact không cần/không tương thích rồi chạy test thực tế.
+**Do not exclude indiscriminately just to shorten the dependency tree.** First confirm the artifact is unneeded or incompatible, then run real tests.
 
-## 22. Phiên bản xung đột: dependency mediation
+## 22. Conflicting versions: dependency mediation
 
-Giả sử app có graph:
+Suppose an app has the graph:
 
 ~~~text
 consumer
@@ -690,22 +690,22 @@ consumer
     └── logging-api:2.0.0
 ~~~
 
-Đây là **ví dụ lý thuyết với artifacts không có trong runnable demo**. Maven 3 thường sử dụng nguyên tắc **nearest definition** khi cùng một artifact xuất hiện với nhiều phiên bản: đường gần consumer hơn được ưu tiên. Nếu hai đường cùng độ sâu, thứ tự declaration có thể quyết định phiên bản chọn khi không có quy tắc quản lý khác.
+This is a **theoretical example with artifacts absent from the runnable demo**. Maven 3 normally applies the **nearest definition** rule when the same artifact appears at multiple versions: the path closer to the consumer wins. At equal depth, declaration order can decide the selected version when no other management rules apply.
 
-Khi version quan trọng, consumer có thể:
+When version matters, the consumer can:
 
-- Khai báo direct dependency `logging-api:2.0.0` để chủ động chọn version.
-- Dùng `dependencyManagement` của consumer/parent để quản lý version transitive.
-- Dùng Maven Enforcer rules như `dependencyConvergence` hoặc `requireUpperBoundDeps` theo release policy để phát hiện graph xung đột.
-- Chạy `dependency:tree` và tests để kiểm binary/API compatibility, vì **chọn một version** không đảm bảo mọi dependency sử dụng nó đều tương thích.
+- Declare a direct dependency on `logging-api:2.0.0` to explicitly choose the version.
+- Use `dependencyManagement` in the consumer/parent to govern transitive versions.
+- Use Maven Enforcer rules such as `dependencyConvergence` or `requireUpperBoundDeps` per release policy to catch graph conflicts.
+- Run `dependency:tree` and tests to verify binary/API compatibility, because **picking one version** does not guarantee all dependencies using it are compatible.
 
-**Đặc biệt:** `dependencyManagement` của **consumer effective POM** có thể ảnh hưởng phiên bản transitive được chọn, và có ưu tiên khác với mediation nearest. `dependencyManagement` của Maven build plugins không điều khiển plugin dependencies theo cách tương tự project dependencies.
+**Specifically:** `dependencyManagement` in the **consumer's effective POM** can influence the chosen transitive version and takes precedence differently from nearest mediation. `dependencyManagement` does not govern Maven build plugin dependencies the same way it governs project dependencies.
 
-Một consumer có thể build được hôm nay rồi lỗi sau khi thư viện publish update với dependency versions mới; vì vậy thư viện xuất bản cần theo dõi compatibility và semver/release notes.
+A consumer that builds today can break after a library publishes an update with new dependency versions; therefore, published libraries must track compatibility and semver/release notes.
 
-## 23. dependencyManagement và BOM không tạo ra dependency
+## 23. `dependencyManagement` and BOMs do not create dependencies
 
-Mảnh `dependencyManagement` trong consumer:
+A `dependencyManagement` fragment in the consumer:
 
 ~~~xml
 <dependencyManagement>
@@ -719,9 +719,9 @@ Mảnh `dependencyManagement` trong consumer:
 </dependencyManagement>
 ~~~
 
-Dòng này **chỉ đặt một rule version** nếu `core-text` xuất hiện trong graph. Nó không khiến consumer compiler/runtime tự có core-text nếu không có dependency thực tế nào đưa nó vào.
+This block **only sets a version rule** if `core-text` appears in the graph. It does not automatically supply `core-text` to the consumer compiler/runtime if no actual dependency brings it in.
 
-**BOM import** là một trường hợp khác:
+**BOM import** is another case:
 
 ~~~xml
 <dependencyManagement>
@@ -737,15 +737,15 @@ Dòng này **chỉ đặt một rule version** nếu `core-text` xuất hiện t
 </dependencyManagement>
 ~~~
 
-Đây là **mảnh minh họa**, không phải BOM đã xuất bản trong demo. Nó đưa các dependency management entries của BOM vào model consumer, **không** tự thêm những libraries ấy làm dependencies.
+This is an **illustrative fragment**, not a BOM published in the demo. It imports the BOM's dependency management entries into the consumer model; it does **not** automatically add those libraries as dependencies.
 
-BOM POM là một artifact khác với library JAR, thường dùng packaging `pom`. Maven consumer phải resolve BOM đó nếu POM của consumer hoặc parent đang import nó.
+A BOM POM is a separate artifact from a library JAR, typically using `pom` packaging. Maven consumers must be able to resolve that BOM if the consumer's POM or parent imports it.
 
-**Không dùng BOM thay metadata dependency của library**: `greeting-library` vẫn cần khai báo rằng code của nó thực sự phụ thuộc `core-text`, dù platform BOM quản lý version.
+**Do not use a BOM instead of a library's dependency metadata**: `greeting-library` still must declare that its code actually depends on `core-text`, even if a platform BOM manages the version.
 
-## 24. Parent POM có thể làm metadata publication khó hơn
+## 24. A parent POM can complicate metadata publication
 
-Ví dụ library xuất bản dưới một parent:
+Example of a library published under a parent:
 
 ~~~xml
 <parent>
@@ -758,51 +758,51 @@ Ví dụ library xuất bản dưới một parent:
 <artifactId>greeting-library</artifactId>
 ~~~
 
-Đây là **mảnh child POM**, không thuộc runnable demo (demo cố tình không có parent). Khi consumer Maven đọc published POM của `greeting-library`, nó có thể cần resolve parent `org.example.build:company-build-parent:3.1.0` để dựng **effective model** và xác định inherited metadata/dependencyManagement.
+This is a **child POM fragment**, not part of the runnable demo (which intentionally omits a parent). When consumer Maven reads `greeting-library`'s published POM, it may need to resolve parent `org.example.build:company-build-parent:3.1.0` to build the **effective model** and determine inherited metadata/`dependencyManagement`.
 
-`relativePath` trên máy tác giả không giúp consumer ngoài source tree nếu parent POM không có ở repository được phép truy cập. Nếu parent chỉ nằm trong laptop, một build local của tác giả có thể pass trong khi người dùng báo `Non-resolvable parent POM`.
+`relativePath` on the author's machine does not help consumers outside the source tree if the parent POM is absent from accessible repositories. If the parent lives only on a laptop, a local build on the author's machine may pass while users report `Non-resolvable parent POM`.
 
-Một thư viện có parent cần phát hành:
+A library with a parent must publish so that:
 
-1. Đảm bảo parent POM cùng **đúng GAV/version** có thể resolve trong target repository hoặc repository phù hợp.
-2. Đảm bảo published child POM có parent reference đúng.
-3. Kiểm dependencyManagement/properties từ parent thực sự mang lại những versions cần thiết.
-4. Test consumer trên environment không có source parent.
-5. Nếu dùng shared parent private, cân nhắc public compatibility và quyền truy cập khi phát hành library công khai.
+1. The parent POM at the **exact GAV/version** is resolvable in the target repository or an appropriate repository.
+2. The published child POM has an accurate parent reference.
+3. `dependencyManagement`/properties from the parent actually yield the required versions.
+4. Consumers are tested in an environment lacking the parent's source.
+5. If using a private shared parent, consider public compatibility and access permissions when publishing a public library.
 
-Thư viện độc lập trong bài không có parent nên giảm một nguyên nhân gây lỗi khi học cách resolve transitive dependencies.
+The standalone library in this lesson has no parent, eliminating one source of error while learning transitive dependency resolution.
 
-## 25. POM đăng lên repository phải consumable, không chỉ build được ở source tree
+## 25. A POM published to a repository must be consumable, not only buildable in source
 
-Một source POM có thể dùng:
+A source POM may use:
 
 ~~~xml
 <version>${revision}${changelist}</version>
 ~~~
 
-trong cơ chế **Maven 3 CI-friendly versions**, hoặc một tập property/BOM/parent phức tạp. Source reactor có thể build được vì properties/local parent có sẵn, nhưng **published POM** cần được consumer ngoài source tree đọc/resolved đúng.
+under **Maven 3 CI-friendly versions**, or a complex set of properties/BOMs/parents. The source reactor can build because local properties/parents exist, yet the **published POM** must be readable/resolvable properly by consumers outside the source tree.
 
-Với Maven 3 CI-friendly versions, Apache Maven hướng dẫn dùng **Flatten Maven Plugin** (ví dụ mode `resolveCiFriendliesOnly`) khi phù hợp để published POM chứa phiên bản đã resolve. Việc flatten phải được cấu hình/test kỹ: **không xóa mất các dependencies cần cho transitive resolution** trong quá trình tạo published descriptor.
+For Maven 3 CI-friendly versions, Apache Maven recommends using the **Flatten Maven Plugin** (e.g., `resolveCiFriendliesOnly` mode) when appropriate so the published POM holds resolved versions. Flattening must be configured/tested carefully: **do not strip away dependencies needed for transitive resolution** while generating the published descriptor.
 
-Dù dùng plugin nào, kiểm artifact thực tế ở repository:
+Regardless of plugin choice, verify the actual artifact in the repository:
 
-- POM GAV đúng artifact/JAR.
-- `dependencies` giữ những dependency thực sự cần cho consumer.
-- `scope`, `optional` và `exclusions` đúng.
-- `parent`/BOM imports nếu còn được tham chiếu thì resolve được.
-- CI-friendly placeholders hoặc dynamic properties không bị publish sai.
-- Sources/Javadocs/signatures/licenses đáp ứng policy kho đích.
+- POM GAV matches the artifact/JAR.
+- `dependencies` retains dependencies actually needed by consumers.
+- `scope`, `optional`, and `exclusions` are accurate.
+- Any still-referenced `parent`/BOM imports are resolvable.
+- CI-friendly placeholders or dynamic properties are not published broken.
+- Sources/Javadocs/signatures/licenses satisfy target repository policies.
 
-**Một JAR được build thành công nhưng POM được publish thiếu dependencies là một release lỗi về metadata.**
+**A JAR built cleanly alongside a published POM missing dependencies is a broken release with respect to metadata.**
 
-## 26. Phân biệt library POM với POM của plugin và build dependency
+## 26. Distinguishing library POMs from plugin and build dependency POMs
 
-Maven có hai đồ thị khác nhau cần tách bạch:
+Maven maintains two distinct graphs that must be kept separate:
 
-- **Project dependencies** dưới `<dependencies>` phục vụ compile/test/runtime của ứng dụng.
-- **Plugin dependencies** của Maven plugins phục vụ process build, không phải thư viện Java sẽ tự đi theo mọi consumer khi họ dùng JAR của bạn.
+- **Project dependencies** under `<dependencies>` serve the application's compile/test/runtime.
+- **Plugin dependencies** of Maven plugins serve the build process, not Java libraries automatically carried along to every consumer using your JAR.
 
-Ví dụ mảnh build plugin:
+Example build plugin snippet:
 
 ~~~xml
 <build>
@@ -816,67 +816,67 @@ Ví dụ mảnh build plugin:
 </build>
 ~~~
 
-`maven-compiler-plugin` dùng lúc compile nhưng **consumer không cần plugin này trên application runtime classpath** chỉ vì library POM có build configuration. Maven có plugin class realms riêng.
+`maven-compiler-plugin` is used during compilation, yet **consumers do not need this plugin on their application runtime classpath** just because the library POM has build configuration. Maven uses separate plugin class realms.
 
-Tương tự, nếu library dùng test dependency `junit-jupiter` với `scope=test`, consumer không nên tự nhận JUnit như một production transitive dependency chỉ vì tests của library dùng nó.
+Similarly, if the library uses test dependency `junit-jupiter` with `scope=test`, consumers should not automatically receive JUnit as a production transitive dependency just because the library's tests use it.
 
-Khi phân tích một JAR “tại sao Maven tải thêm file X?”, cần phân biệt **resolver tải build plugin** và **resolver tải project dependency**. `dependency:tree` của consumer tập trung vào project dependencies; debug plugin nên nhìn effective POM/build logs và plugin dependency resolution riêng.
+When analyzing “why did Maven download file X?”, distinguish **the resolver downloading a build plugin** from **the resolver downloading a project dependency**. Consumer `dependency:tree` focuses on project dependencies; debugging plugins requires checking effective POM/build logs and plugin dependency resolution separately.
 
-## 27. Dùng dependency:analyze để tránh khai báo trực tiếp thiếu/thừa
+## 27. Using `dependency:analyze` to avoid missing/extra direct declarations
 
-Apache Maven Dependency Plugin hỗ trợ goal `analyze`:
+Apache Maven Dependency Plugin supports the `analyze` goal:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:analyze
 ~~~
 
-Goal phân tích tham chiếu class trong bytecode để phát hiện các trường hợp như:
+This goal analyzes class references in bytecode to detect cases such as:
 
-- Source code trực tiếp dùng classes từ dependency chỉ đi vào **transitively** (*used undeclared*).
-- Dependency được khai báo trực tiếp nhưng chương trình không thực sự sử dụng theo phân tích tĩnh (*unused declared*).
+- Source code directly using classes from a dependency that only enters **transitively** (*used undeclared*).
+- A directly declared dependency that the program does not actually use per static analysis (*unused declared*).
 
-Tuy nhiên, analysis dựa trên bytecode có hạn chế với reflection, ServiceLoader, annotation processors, DI framework và dynamic loading. Đừng tự xóa một dependency runtime quan trọng chỉ vì `analyze` báo unused. Hãy đối chiếu POM semantics và behavior.
+However, bytecode-based analysis has limitations with reflection, `ServiceLoader`, annotation processors, DI frameworks, and dynamic loading. Never delete an important runtime dependency solely because `analyze` reports it unused. Cross-check POM semantics and behavior.
 
-Với runnable demo, `consumer-app` chỉ import `GreetingService` nên direct dependency greeting-library là đủ; `core-text` là transitive runtime dependency hợp lệ. Nếu consumer bổ sung import `TextNormalizer`, hãy khai báo trực tiếp core-text trong POM consumer để dependency ownership rõ.
+In the runnable demo, `consumer-app` only imports `GreetingService`, so a direct dependency on `greeting-library` suffices; `core-text` is a valid transitive runtime dependency. If the consumer adds an import for `TextNormalizer`, declare `core-text` directly in the consumer POM for clear dependency ownership.
 
-## 28. Consumer mới và kiểm thử tách biệt local cache
+## 28. Clean consumers and testing with an isolated local cache
 
-Nếu chỉ build trên máy tác giả, một `~/.m2/repository` đã có sẵn nhiều artifacts có thể che lỗi publication. Ví dụ tác giả đã tự install `core-text` nhưng quên deploy lên remote; consumer của họ pass, còn một người dùng thật trên máy sạch không resolve được transitive dependency.
+If you build only on the author's machine, an existing `~/.m2/repository` full of cached artifacts can mask publication bugs. For example, if the author installed `core-text` locally yet forgot to deploy it remotely, their consumer passes while a real user on a clean machine fails to resolve the transitive dependency.
 
-Quy trình test release đáng tin:
+Reliable release test workflow:
 
-1. Publish library JAR + **đúng POM** và mọi parent/BOM artifacts cần thiết tới kho staging/test có quyền.
-2. Chỉ định một **local repository riêng** khi kiểm consumer, tránh tình cờ dùng artifact đã install ở môi trường dev.
-3. Dùng consumer POM chỉ khai báo library trực tiếp.
-4. Chạy `dependency:tree`/`copy-dependencies`.
-5. Chạy unit/runtime smoke test trên JARs được tải.
-6. Kiểm repository manager đã có đúng POM, checksum và release version.
+1. Publish the library JAR + **accurate POM** and all required parent/BOM artifacts to an authorized staging/test repo.
+2. Specify a **separate local repository** when checking the consumer to avoid accidentally using artifacts installed in the dev environment.
+3. Use a consumer POM declaring only the library directly.
+4. Run `dependency:tree`/`copy-dependencies`.
+5. Run unit/runtime smoke tests against the downloaded JARs.
+6. Verify the repository manager shows the exact POM, checksums, and release version.
 
-Ví dụ tham số tách local cache:
+Example parameter to isolate local cache:
 
 ~~~bash
 mvn -B -ntp -Dmaven.repo.local=./isolated-m2 dependency:tree
 ~~~
 
-Lệnh mang tính minh họa; nó chỉ thành công nếu consumer có thể truy cập các repositories chứa artifact, parent, plugins và dependencies. **Đừng chạy lệnh cô lập cache này trong runnable demo local install ở mục 12 rồi kết luận thư viện bị lỗi**: local install artifacts chỉ nằm trong local repository trước đó, không có trong cache mới.
+This command is illustrative; it only succeeds if the consumer can reach repositories containing the artifact, parent, plugins, and dependencies. **Do not run this cache-isolation command in the local-install runnable demo in section 12 and conclude the library is broken**: locally installed artifacts exist only in the prior local repository, not in a fresh cache.
 
-Trên CI, không phụ thuộc vào những artifacts tồn tại tình cờ trong home directory; ghi rõ repo/mirror settings và version đã phát hành.
+In CI, do not rely on artifacts sitting accidentally in a home directory; configure explicit repo/mirror settings and published versions.
 
-## 29. Install so với Deploy trong workflow xuất bản
+## 29. `install` vs. `deploy` in a publishing workflow
 
-| Lệnh | Kết quả chính | Phạm vi người dùng |
+| Command | Main result | Audience scope |
 | --- | --- | --- |
-| `mvn package` | Tạo JAR trong `target/`. | Workspace build. |
-| `mvn install` | Đưa artifact/POM vào local repository. | Những Maven projects dùng cùng local repo trên máy đó. |
-| `mvn deploy` | Deploy artifact/POM lên remote repository theo configuration. | Các clients có quyền và cấu hình resolve remote repo. |
-| `install:install-file` | Cài một file artifact tùy chọn, có thể dùng POM cung cấp hoặc generic POM. | Local, cần cẩn thận metadata. |
-| `deploy:deploy-file` | Gửi artifact tùy chọn tới remote; có tùy chọn `pomFile`. | Remote, cần permission và POM đúng. |
+| `mvn package` | Creates JAR in `target/`. | Workspace build. |
+| `mvn install` | Places artifact/POM in local repository. | Maven projects sharing the same local repo on that machine. |
+| `mvn deploy` | Deploys artifact/POM to remote repository per config. | Clients with permissions and config to resolve from the remote repo. |
+| `install:install-file` | Installs an arbitrary artifact file, with provided or generic POM. | Local; must be careful with metadata. |
+| `deploy:deploy-file` | Pushes an arbitrary artifact to remote; optional `pomFile`. | Remote; requires permission and accurate POM. |
 
-Với một Maven library có source/POM, thường ưu tiên lifecycle `install`/`deploy` thay vì `install-file`/`deploy-file`; Maven sẽ có POM descriptor từ project thực. Các plugin **không tự bảo đảm** giấy phép hoặc nội dung POM được khai báo đúng: phần đó do chủ dự án chịu trách nhiệm.
+For a Maven library with source/POM, normally prefer lifecycle `install`/`deploy` over `install-file`/`deploy-file`; Maven derives the POM descriptor from the real project. Plugins **do not automatically guarantee** licensing or POM content accuracy—the project owner is responsible for that.
 
-**Không chạy `mvn deploy` trong demo** nếu chưa cấu hình `distributionManagement`, repository credentials, namespace và quyền. Remote deploy là hành động phát hành có tác dụng bên ngoài.
+**Do not run `mvn deploy` in the demo** without configuring `distributionManagement`, repository credentials, namespace, and authorization. Remote deploy is a publishing action with external side effects.
 
-Một cấu hình remote repository minh họa (không thuộc POM runnable):
+Illustrative remote repository configuration (not part of the runnable POM):
 
 ~~~xml
 <distributionManagement>
@@ -891,101 +891,101 @@ Một cấu hình remote repository minh họa (không thuộc POM runnable):
 </distributionManagement>
 ~~~
 
-`example.org` là miền ví dụ, không phải endpoints thật. Trong thực tế credentials thường được quản lý trong Maven `settings.xml` hoặc CI secrets, khớp `<id>` tương ứng; **không ghi token/password trực tiếp vào `pom.xml`**.
+`example.org` is an illustrative domain, not real endpoints. In practice, credentials are normally managed in Maven `settings.xml` or CI secrets matching the `<id>`; **never put tokens/passwords directly in `pom.xml`**.
 
-## 30. Release/SNAPSHOT và tính nhất quán của metadata
+## 30. Release/SNAPSHOT and metadata consistency
 
-Với release `1.0.0`, một repository có chính sách tốt sẽ **không cho overwrite** cùng GAV. Nếu POM publication bị sai dependencies, không nên sửa âm thầm `greeting-library-1.0.0.pom` trên kho release trong khi JAR giữ nguyên mà consumer đã cache bản cũ. Cách thích hợp thường là **phát hành một version mới** và thông báo sửa metadata.
+For release `1.0.0`, a well-configured repository **disallows overwriting** the same GAV. If a published POM has wrong dependencies, do not silently edit `greeting-library-1.0.0.pom` in the release repo while keeping the JAR unchanged after consumers may have cached the old descriptor. The proper fix is normally to **publish a new version** and announce the metadata correction.
 
-Với `-SNAPSHOT`, remote repository có thể lưu timestamped builds dưới base version; cùng `1.0.1-SNAPSHOT` có thể khác bytes/POM theo lần deploy. Maven metadata ở level version giúp resolver chọn snapshot. Điều này hữu ích trong phát triển nhưng làm consumer khó tái lập nếu không khóa artifacts.
+For `-SNAPSHOT`, remote repositories may store timestamped builds under the base version; the same `1.0.1-SNAPSHOT` can differ in bytes/POM across deploys. Version-level Maven metadata guides the resolver to pick a snapshot. This helps during development yet hurts consumer reproducibility if artifacts are not locked.
 
-Trước release:
+Before releasing:
 
-- Đảm bảo các internal và external dependencies của library có versions đã release, theo repository policy.
-- Pin plugin/dependency versions khi cần reproducibility.
-- Giữ POM và JAR thuộc **cùng source commit/cùng release artifact set**.
-- Kiểm parent/BOM và POM transitive dependency GAV đều resolve được.
-- Kiểm checksum/signature/artifact provenance theo yêu cầu của kho.
-- Nếu release candidate có external mutable SNAPSHOT dependencies, xác định rủi ro và giải quyết theo policy.
+- Ensure internal and external dependencies of the library use released versions per repository policy.
+- Pin plugin/dependency versions when reproducibility is needed.
+- Keep POM and JAR from **the same source commit / same release artifact set**.
+- Verify parent/BOM and POM transitive dependency GAVs are all resolvable.
+- Verify checksums/signatures/artifact provenance per repository rules.
+- If a release candidate holds external mutable SNAPSHOT dependencies, assess risk and resolve per policy.
 
-Maven Central có các điều kiện riêng cho public release (source/Javadoc/signatures/metadata/namespace); **đọc yêu cầu mới nhất của nhà cung cấp repository** trước khi cấu hình pipeline thật.
+Maven Central has specific requirements for public releases (sources/Javadoc/signatures/metadata/namespace); **read the repository provider's latest requirements** before configuring a real pipeline.
 
-## 31. Public publication metadata: những field người dùng thật cần
+## 31. Public publication metadata: fields real users need
 
-Một thư viện public nên có đủ metadata mô tả:
+A public library should provide complete descriptive metadata:
 
-| Trường | Vì sao quan trọng |
+| Field | Why it matters |
 | --- | --- |
-| `name` | Tên thân thiện cho người dùng tìm kiếm/review. |
-| `description` | Mô tả chức năng và giới hạn ứng dụng. |
-| `url` | Đường dẫn tài liệu/trang chủ có thể truy cập. |
-| `licenses/license` | Thông tin giấy phép đúng với quyền phân phối thực tế. |
-| `developers/developer` | Đầu mối bảo trì, nhận báo lỗi/đóng góp. |
-| `scm/connection`, `scm/url` | Nguồn mã, kiểm tra version/tag tương ứng. |
-| `groupId:artifactId:version` | Tọa độ để consumer khai báo. |
-| `dependencies` | Danh sách cần cho dependency resolution. |
-| `parent` | Nguồn inherited metadata nếu có; phải resolve được. |
-| `packaging` | Loại artifact được publish. |
+| `name` | Friendly name for users searching/reviewing. |
+| `description` | Explains functionality and scope/limits. |
+| `url` | Accessible documentation/homepage link. |
+| `licenses/license` | License matching actual distribution rights. |
+| `developers/developer` | Maintainer contacts for bug reports/contributions. |
+| `scm/connection`, `scm/url` | Source location, verifying corresponding versions/tags. |
+| `groupId:artifactId:version` | Coordinates for consumers to declare. |
+| `dependencies` | List needed for dependency resolution. |
+| `parent` | Source of inherited metadata if any; must be resolvable. |
+| `packaging` | Type of published artifact. |
 
-Theo tài liệu chính thức của Sonatype Central, public publishing có thể yêu cầu **sources/Javadoc JAR, chữ ký và thông tin POM** theo chính sách hiện hành. **Ví dụ local trong bài không phải một upload package hoàn chỉnh lên Central**, vì nó dùng tọa độ/example URLs và chỉ minh họa metadata fields.
+Per Sonatype Central official documentation, public publishing may require **sources/Javadoc JARs, signatures, and POM details** under current policy. **The local example in this lesson is not a complete upload package for Central**, because it uses example coordinates/URLs and merely illustrates metadata fields.
 
-**Tách hai khái niệm:** khai báo đẹp ở `<name>`, `<description>` chưa đủ để Maven tải dependencies; và khai báo đúng dependencies chưa chắc đủ để kho public chấp nhận publication nếu thiếu license/developers/SCM/signatures.
+**Separate two concepts:** nice `<name>` and `<description>` tags are not enough for Maven to download dependencies; and accurate `<dependencies>` alone are not enough for a public repo to accept publication if license/developers/SCM/signatures are missing.
 
-## 32. Fat JAR, shaded JAR và POM transitive dependencies
+## 32. Fat JARs, shaded JARs, and POM transitive dependencies
 
-Một số thư viện đóng gói **uber-JAR** (Shade/Assembly), khiến classes từ third-party dependencies được nhúng trực tiếp trong một JAR. Điều này **không tự động có nghĩa** POM được publish phải xóa mọi dependency, hay Maven consumer không còn dùng transitive resolution.
+Some libraries package an **uber-JAR** (Shade/Assembly), embedding classes from third-party dependencies directly inside one JAR. This **does not automatically mean** the published POM must strip every dependency, or that consumer Maven stops using transitive resolution.
 
-Có các tình huống:
+Scenarios:
 
-1. **Library JAR bình thường:** dependencies được giữ là JARs riêng, POM khai báo đầy đủ.
-2. **Application executable uber-JAR:** thường dành cho chạy độc lập; POM deployment cho app có mục tiêu khác library consumer.
-3. **Shaded library:** phụ thuộc được relocate/nhúng; phải quyết định thông tin POM publication, classifier và dependency-reduced POM **theo chính xác cấu hình plugin**, tránh double inclusion hoặc class conflicts.
+1. **Normal library JAR:** dependencies remain separate JARs, and the POM declares them completely.
+2. **Executable application uber-JAR:** usually intended for standalone execution; POM deployment for an app has a different purpose than a consumer library.
+3. **Shaded library:** dependencies are relocated/embedded; you must configure published POM info, classifiers, and dependency-reduced POMs **strictly per plugin settings**, avoiding double inclusion or class conflicts.
 
-**Đừng phát hành một JAR có classes đã nhúng rồi đồng thời để POM kê khai dependency một cách máy móc**, khiến consumer nhận cả bản classes bên trong JAR và bản dependency riêng ngoài JAR. Ngược lại, cũng không bỏ dependencies cần thiết khỏi POM chỉ vì một số JARs đã được bundle.
+**Never publish a JAR with embedded classes while mechanically leaving the same dependencies in the POM**, which causes consumers to get both embedded classes inside the JAR and separate dependency JARs outside it. Conversely, do not drop required dependencies from the POM just because some JARs were bundled.
 
-Với bài này, **không dùng Shade/Assembly**: hai JAR core-text và greeting-library vẫn là artifacts riêng, nên consumer graph minh bạch và bài học transitive dependency được thể hiện trực tiếp.
+In this lesson, **Shade/Assembly is not used**: the two JARs `core-text` and `greeting-library` remain separate artifacts, keeping the consumer graph transparent and illustrating transitive dependencies directly.
 
-## 33. Troubleshooting: consumer tải sai hoặc thiếu dependency
+## 33. Troubleshooting: consumer downloads wrong or missing dependencies
 
-| Triệu chứng | Nguyên nhân có thể | Hướng chẩn đoán |
+| Symptom | Possible cause | Diagnostic direction |
 | --- | --- | --- |
-| `Could not find artifact greeting-library:1.0.0`. | Library mới install local máy tác giả, chưa deploy remote hoặc repo URL/quyền sai. | Kiểm GAV, repository và publication. |
-| Consumer thấy greeting-library nhưng không thấy core-text trong tree. | Library POM thiếu `dependencies`, core-text bị optional/test/provided hoặc consumer exclude. | Đọc **published POM** và `dependency:tree`. |
-| `NoClassDefFoundError: TextNormalizer` khi chạy Java thủ công. | Runtime classpath thiếu core-text JAR. | Dùng `copy-dependencies` và wildcard classpath, kiểm effective scope. |
-| Generic POM chỉ có GAV. | Dùng `generatePom=true` thay POM nguồn có dependencies. | Publish POM thật, version release mới nếu cần. |
-| `Non-resolvable parent POM`. | Published library POM tham chiếu parent private/missing/wrong version. | Publish parent đúng GAV hoặc thiết kế descriptor consumable. |
-| `Non-resolvable import POM`. | BOM dependencyManagement chưa publish/có repo access. | Kiểm BOM GAV/repository credentials. |
-| Consumer dùng core-text version khác tác giả. | Dependency mediation/management override hoặc conflicts. | Kiểm `dependency:tree`, effective POM, versions. |
-| Thêm `dependencyManagement` nhưng library vẫn thiếu C. | Management không tạo dependency thật. | Thêm `core-text` vào library `<dependencies>`. |
-| `provided` dependency không đến consumer. | Scope không transitive theo matrix. | Đặt scope theo runtime contract hoặc yêu cầu container cung cấp. |
-| Bật `optional=true` gây runtime thiếu C. | Consumer không nhận optional dependency. | Cho consumer khai báo trực tiếp hoặc sửa API/library contract. |
-| Exclusion không xóa C khỏi toàn graph. | C đi vào qua một nhánh khác. | Xem các đường trong dependency tree và Enforcer rules. |
-| Thư viện build pass trên máy tác giả, fail trên CI mới. | Cache local chứa missing parent/BOM/library. | Test với repo sạch/staging và source artifacts đúng. |
-| CI consumer tải version SNAPSHOT khác. | Metadata/updatePolicy thay phiên bản resolved. | Pin release hoặc ghi snapshot timestamp/provenance. |
-| JAR được publish nhưng không có `-sources.jar`. | Chưa cấu hình Maven Source Plugin/publication yêu cầu. | Bổ sung sources/javadoc packaging theo policy. |
-| Maven Central từ chối upload. | Thiếu metadata, signatures, namespace hoặc files policy. | Đối chiếu yêu cầu hiện hành của Central/portal. |
-| `dependency:analyze` báo unused nhưng runtime fail khi xóa dependency. | Reflection/ServiceLoader/dynamic loading không hiện rõ trong static analysis. | Review code và test runtime/feature path. |
-| Java JAR đã compile nhưng Maven plugin vẫn tải thêm artifacts. | Nhầm project dependencies và plugin dependencies. | Xem logs plugin resolution riêng. |
+| `Could not find artifact greeting-library:1.0.0`. | Library only installed locally on author's machine, not deployed remotely, or wrong repo URL/permissions. | Check GAV, repository, and publication. |
+| Consumer sees `greeting-library` yet misses `core-text` in tree. | Library POM lacks `dependencies`, `core-text` is `optional`/`test`/`provided`, or consumer excluded it. | Inspect **published POM** and `dependency:tree`. |
+| `NoClassDefFoundError: TextNormalizer` when running Java manually. | Runtime classpath missing `core-text` JAR. | Use `copy-dependencies` and wildcard classpath; check effective scope. |
+| Generic POM has only GAV. | Used `generatePom=true` instead of source POM with dependencies. | Publish real POM, new release version if needed. |
+| `Non-resolvable parent POM`. | Published library POM references private/missing/wrong-version parent. | Publish parent with exact GAV or design consumable descriptor. |
+| `Non-resolvable import POM`. | BOM in `dependencyManagement` not published or lacks repo access. | Check BOM GAV/repository credentials. |
+| Consumer gets different `core-text` version than author. | Dependency mediation/management override or conflicts. | Check `dependency:tree`, effective POM, versions. |
+| Added `dependencyManagement` yet library still lacks C. | Management creates no actual dependency. | Add `core-text` to library `<dependencies>`. |
+| `provided` dependency does not reach consumer. | Scope is non-transitive per matrix. | Set scope per runtime contract or require container to provide it. |
+| Enabling `optional=true` causes runtime missing C. | Consumer does not inherit optional dependencies. | Have consumer declare directly or revise API/library contract. |
+| Exclusion did not remove C from whole graph. | C enters via another branch. | Inspect all paths in dependency tree and Enforcer rules. |
+| Library builds on author's machine, fails on clean CI. | Local cache held missing parent/BOM/library. | Test against clean repo/staging and valid source artifacts. |
+| CI consumer gets a different SNAPSHOT version. | Metadata/updatePolicy altered resolved build. | Pin releases or record snapshot timestamp/provenance. |
+| JAR published without `-sources.jar`. | Maven Source Plugin/required publication not configured. | Add sources/javadoc packaging per policy. |
+| Maven Central rejects upload. | Missing metadata, signatures, namespace, or file policies. | Check current Central/portal requirements. |
+| `dependency:analyze` says unused yet runtime fails when removed. | Reflection/`ServiceLoader`/dynamic loading hidden from static analysis. | Review code and test runtime/feature paths. |
+| Java JAR already compiled yet Maven plugins download more artifacts. | Confusing project dependencies with plugin dependencies. | Inspect plugin resolution logs separately. |
 
-**Thứ tự điều tra:** consumer POM → artifact GAV/remote availability → **published library POM** → parent/BOM availability → dependency scopes/optional/exclusions → mediation → runtime classpath → CI/cache/repository policy.
+**Investigation order:** consumer POM → artifact GAV/remote availability → **published library POM** → parent/BOM availability → dependency scopes/optional/exclusions → mediation → runtime classpath → CI/cache/repository policy.
 
-## 34. Quy trình QA trước khi publish một library dùng lại được
+## 34. QA process before publishing a reusable library
 
-**Bước 1 — Kiểm binary.** Compile, unit tests, integration tests, Java target/JDK compatibility, public API surface.
+**Step 1 — Verify binary.** Compile, unit tests, integration tests, Java target/JDK compatibility, public API surface.
 
-**Bước 2 — Kiểm POM nguồn.** Đúng GAV, packaging, name/description/license/developers/SCM, dependencies trực tiếp, scopes, optional flags và exclusions.
+**Step 2 — Verify source POM.** Accurate GAV, packaging, name/description/license/developers/SCM, direct dependencies, scopes, optional flags, and exclusions.
 
-**Bước 3 — Kiểm model.** Dùng `help:effective-pom` để biết parent/BOM/properties resolution và xem dependency tree của library.
+**Step 3 — Verify model.** Run `help:effective-pom` to inspect parent/BOM/properties resolution and inspect the library's dependency tree.
 
-**Bước 4 — Cài thử local.** `mvn clean install`, đọc JAR/POM trong local repository. Không dùng install-file generic POM nếu source POM có dependencies thật.
+**Step 4 — Local test install.** `mvn clean install`, inspect JAR/POM in local repository. Do not use `install-file` generic POM when the source POM has real dependencies.
 
-**Bước 5 — Consumer smoke test.** Một project ngoài reactor chỉ khai báo library làm direct dependency; dùng `dependency:tree` và runtime test để xác minh transitive deps. Với public publication, thử bằng local cache riêng và remote staging.
+**Step 5 — Consumer smoke test.** A project outside the reactor declares only the library as a direct dependency; use `dependency:tree` and runtime tests to verify transitive deps. For public publication, test with an isolated local cache and remote staging.
 
-**Bước 6 — Kiểm remote repository.** POM, JAR, sources/javadoc/signatures/checksum, parent/BOM và mọi transitive artifact đều available theo quyền truy cập thực tế.
+**Step 6 — Verify remote repository.** POM, JAR, sources/javadoc/signatures/checksums, parent/BOM, and every transitive artifact are available under real access permissions.
 
-**Bước 7 — Chốt release.** Nếu có vấn đề metadata, sửa trước khi phát hành; nếu release đã immutable, dùng version mới theo chính sách thay vì lặng lẽ ghi đè cùng GAV.
+**Step 7 — Finalize release.** Fix metadata issues before publishing; if the release is already immutable, use a new version per policy instead of silently overwriting the same GAV.
 
-Mẫu lệnh kiểm:
+Sample verification commands:
 
 ~~~bash
 mvn -B -ntp -f core-text/pom.xml clean install
@@ -994,102 +994,102 @@ mvn -B -ntp -f consumer-app/pom.xml clean package
 mvn -B -ntp -f consumer-app/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ~~~
 
-Sau đó, từ `consumer-app/`, dùng `copy-dependencies` và `java -cp` như mục 14. Không có lệnh nào trong checklist này tự xuất bản remote artifact.
+Afterward, from `consumer-app/`, run `copy-dependencies` and `java -cp` as in section 14. None of the commands in this checklist automatically publish remote artifacts.
 
-## 35. Các câu hỏi tự kiểm tra
+## 35. Self-check questions
 
-1. **Tại sao chỉ copy JAR lên repository là chưa đủ cho một Maven library?**  
-   Vì consumer cần POM artifact để biết project metadata và dependencies bắc cầu.
+1. **Why is simply copying a JAR to a repository insufficient for a Maven library?**  
+   Because consumers need the POM artifact for project metadata and transitive dependencies.
 
-2. **`maven-metadata.xml` có chứa trực tiếp danh sách core-text dependencies của greeting-library không?**  
-   Không; dependencies nằm trong POM artifact.
+2. **Does `maven-metadata.xml` directly list `greeting-library`'s `core-text` dependencies?**  
+   No; dependencies reside in the POM artifact.
 
-3. **Consumer khai báo greeting-library, core-text có tự xuất hiện không?**  
-   Có nếu POM thư viện khai báo dependency phù hợp, scope/optional/exclusion không chặn và artifact resolve được.
+3. **When a consumer declares `greeting-library`, does `core-text` appear automatically?**  
+   Yes, if the library POM declares the dependency properly, scopes/optional/exclusions do not block it, and the artifact is resolvable.
 
-4. **`dependencyManagement` trong POM của thư viện có tự thêm core-text cho consumers không?**  
-   Không; phải có dependency thực tế.
+4. **Does `dependencyManagement` in the library's POM automatically add `core-text` for consumers?**  
+   No; an actual dependency entry is required.
 
-5. **Core-text scope test trong library có truyền sang app runtime không?**  
-   Không; test scope không là production transitive dependency.
+5. **Does a `test`-scoped `core-text` in a library propagate to the app runtime?**  
+   No; `test` scope is not a production transitive dependency.
 
-6. **`optional=true` có nghĩa “Maven sẽ luôn tải dependency khi chạy” không?**  
-   Không; consumer không tự nhận optional dependency từ library.
+6. **Does `optional=true` mean “Maven will always download the dependency at runtime”?**  
+   No; consumers do not automatically pull optional dependencies from a library.
 
-7. **Exclusion có xóa một GAV khỏi mọi đường dẫn graph không?**  
-   Không mặc định; exclusions gắn trên quan hệ dependency cụ thể.
+7. **Does an exclusion remove a GAV from every path in the graph?**  
+   Not by default; exclusions attach to a specific dependency edge.
 
-8. **Khi nhiều versions cùng xuất hiện transitively, Maven chọn thế nào?**  
-   Maven 3 có cơ chế nearest definition, cùng độ sâu xét thứ tự declaration; consumer management/direct declaration có thể chi phối.
+8. **When multiple versions appear transitively, how does Maven choose?**  
+   Maven 3 uses nearest definition, with declaration order at equal depth; consumer management/direct declarations can override.
 
-9. **Nếu library được publish kèm POM có parent, consumer cần gì?**  
-   Parent POM đúng version phải resolve được để dựng effective model.
+9. **If a library is published with a POM that has a parent, what does the consumer need?**  
+   The parent POM at the exact version must be resolvable to construct the effective model.
 
-10. **Vì sao `install:install-file -DgeneratePom=true` có thể làm mất transitive dependency?**  
-    Generic POM thường chỉ chứa GAV/packaging mà không biết dependencies thực.
+10. **Why can `install:install-file -DgeneratePom=true` lose transitive dependencies?**  
+    A generic POM normally contains only GAV/packaging without knowing real dependencies.
 
-11. **`mvn install` có tạo remote artifact cho đồng đội không?**  
-    Không; install là local repository, deploy mới là remote publication.
+11. **Does `mvn install` create a remote artifact for teammates?**  
+    No; `install` is for the local repository, while `deploy` is for remote publication.
 
-12. **Người dùng chỉ khai báo greeting-library, có cần copy cả core-text JAR khi chạy Java thủ công không?**  
-    Có nếu library sử dụng core-text tại runtime; Maven resolution không tự thiết lập `java -cp` do người dùng viết tay.
+12. **If a user declares only `greeting-library`, must they also include the `core-text` JAR when running Java manually?**  
+    Yes if the library uses `core-text` at runtime; Maven resolution does not configure a user's handwritten `java -cp`.
 
-13. **Vì sao consumer nên khai báo một library trực tiếp nếu source code thực sự import type của nó?**  
-    Vì rõ dependency ownership và không phụ thuộc tình cờ vào graph transitive của thư viện khác.
+13. **Why should a consumer declare a library directly if its source code actually imports types from it?**  
+    To make dependency ownership explicit rather than relying accidentally on another library's transitive graph.
 
-14. **`<plugin>maven-compiler-plugin</plugin>` trong published POM có biến thành runtime dependency của app không?**  
-    Không; build plugin và project dependency classpath là hai thế giới riêng.
+14. **Does `<plugin>maven-compiler-plugin</plugin>` in a published POM become a runtime dependency of the app?**  
+    No; build plugins and project dependency classpaths are separate worlds.
 
-15. **Làm sao xác nhận bản POM trên remote đúng hơn bản POM trong workspace tác giả?**  
-    Inspect published POM hoặc thử consumer từ staging/fresh local cache, kiểm tree và runtime.
+15. **How can you verify the remote POM rather than the POM in the author's workspace?**  
+    Inspect the published POM or test a consumer from staging/fresh local cache, checking tree and runtime.
 
-16. **Một release library có external SNAPSHOT dependency có thể mất tính tái lập không?**  
-    Có, nếu snapshot mutable được đổi qua thời điểm.
+16. **Can a release library with an external SNAPSHOT dependency lose reproducibility?**  
+    Yes, if the mutable snapshot changes over time.
 
-17. **Vì sao không sửa đè release POM sau khi public?**  
-    Vì các clients có thể cache descriptor cũ, dẫn tới cùng GAV có graph khác nhau; phát hành version mới là quy trình an toàn hơn.
+17. **Why should you never overwrite a release POM after publishing?**  
+    Because clients may cache the old descriptor, causing the same GAV to yield different graphs; publishing a new version is safer.
 
-18. **Các trường name/description/license/SCM có thay thế dependency metadata không?**  
-    Không; chúng là thông tin dành cho hệ sinh thái và con người, còn `dependencies` quyết định graph.
+18. **Do `name`/`description`/`license`/`SCM` fields replace dependency metadata?**  
+    No; they are ecosystem and human-facing metadata, whereas `dependencies` governs the graph.
 
-## 36. Checklist nhanh cho người viết và người dùng thư viện
+## 36. Quick checklist for library authors and consumers
 
-- [ ] GAV, packaging và version của JAR trùng published POM.
-- [ ] POM của library có `<dependencies>` đúng với code thật.
-- [ ] Không để chỉ có generic POM nếu thư viện có dependencies bắt buộc.
-- [ ] Scope compile/runtime/provided/test phản ánh classpath contract.
-- [ ] Optional/exclusions là quyết định có chủ đích, không làm hỏng use case chính.
-- [ ] BOM/parent POM được phát hành hoặc resolve được với đúng version.
-- [ ] Metadata name/description/url/licenses/developers/scm đúng thực tế.
-- [ ] External dependencies dùng versions có thể resolve từ kho được phép.
-- [ ] Release artifacts immutable; snapshot update policy được hiểu đúng.
-- [ ] Không dùng `systemPath` cho library cần portable distribution.
-- [ ] Người tiêu dùng không phải phụ thuộc local cache tình cờ của tác giả.
-- [ ] Có consumer test **ngoài reactor**, dùng dependency:tree và runtime smoke.
-- [ ] Dùng `dependency:analyze` có kiểm lại reflection/runtime paths.
-- [ ] Dùng Maven deploy lifecycle hoặc deploy-file kèm POM thật, không gây mất metadata.
-- [ ] Cần sources/Javadoc/signatures khi repository đích yêu cầu.
-- [ ] Khi Shade/uber-JAR được dùng, published POM phản ánh artifact packaging thật.
-- [ ] Không tự cho rằng Maven build plugins là transitive dependencies của library.
-- [ ] Chỉ công bố sau khi consumer từ repository sạch resolve graph và chạy được.
+- [ ] JAR's GAV, packaging, and version match the published POM.
+- [ ] Library POM has `<dependencies>` matching actual code.
+- [ ] Do not leave only a generic POM when the library has mandatory dependencies.
+- [ ] `compile`/`runtime`/`provided`/`test` scopes reflect the classpath contract.
+- [ ] Optional/exclusions are intentional decisions that do not break primary use cases.
+- [ ] BOM/parent POMs are published or resolvable at exact versions.
+- [ ] `name`/`description`/`url`/`licenses`/`developers`/`scm` metadata are accurate.
+- [ ] External dependencies use versions resolvable from authorized repositories.
+- [ ] Release artifacts are immutable; snapshot update policies are understood.
+- [ ] Never use `systemPath` for libraries needing portable distribution.
+- [ ] Consumers do not rely on the author's accidental local cache.
+- [ ] Consumer tests exist **outside the reactor**, running `dependency:tree` and runtime smoke tests.
+- [ ] Use `dependency:analyze` while double-checking reflection/runtime paths.
+- [ ] Use Maven's deploy lifecycle or `deploy-file` with a real POM, without losing metadata.
+- [ ] Include sources/Javadoc/signatures when required by the target repository.
+- [ ] When Shade/uber-JAR is used, the published POM reflects the real artifact packaging.
+- [ ] Never assume Maven build plugins are transitive dependencies of the library.
+- [ ] Publish only after a consumer from a clean repository resolves the graph and runs cleanly.
 
-## 37. Tài liệu tham khảo chính thức
+## 37. Official references
 
-- [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): transitive dependencies, mediation, scopes, exclusions, optional và management.
-- [Apache Maven — Introduction to Optional and Excludes Dependencies](https://maven.apache.org/guides/introduction/introduction-to-optional-and-excludes-dependencies): semantics của optional và exclusions.
-- [Apache Maven — POM Reference](https://maven.apache.org/pom.html): dependencies, metadata, parent, dependencyManagement, repository.
-- [Apache Maven — Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html): POM model, effective inheritance và cấu trúc project.
-- [Apache Maven — Frequently Asked Questions About Project Metadata](https://maven.apache.org/project-faq.html): vì sao metadata và dependencies trong published POM phải đúng.
-- [Apache Maven — Maven Repositories](https://maven.apache.org/repositories/): repository layout và artifacts.
-- [Apache Maven — Maven Metadata](https://maven.apache.org/repositories/metadata.html): phân biệt repository metadata với POM artifact.
-- [Apache Maven — Maven Install Plugin](https://maven.apache.org/plugins/maven-install-plugin/): install/install-file và local publication.
-- [Apache Maven — Generating a Generic POM](https://maven.apache.org/components/plugins/maven-install-plugin/examples/generic-pom-generation.html): giới hạn của một POM tự sinh tối thiểu.
-- [Apache Maven — Maven Deploy Plugin](https://maven.apache.org/plugins/maven-deploy-plugin/): deploy lifecycle, deploy-file và remote artifacts.
-- [Apache Maven — Disable the Generation of Generic POM](https://maven.apache.org/plugins/maven-deploy-plugin/examples/disabling-generic-pom.html): `generatePom` với deploy-file.
-- [Apache Maven — Dependency Plugin, tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): kiểm graph đã resolve.
-- [Apache Maven — Dependency Plugin, copy-dependencies](https://maven.apache.org/plugins/maven-dependency-plugin/copy-dependencies-mojo.html): gom runtime JARs để kiểm dùng thực tế.
-- [Apache Maven — Dependency Plugin, analyze](https://maven.apache.org/plugins/maven-dependency-plugin/analyze-mojo.html): cảnh báo used undeclared và unused declared.
-- [Apache Maven — Maven CI Friendly Versions](https://maven.apache.org/guides/mini/guide-maven-ci-friendly.html): published POM khi dùng revision/changelist.
-- [Sonatype Central — Publishing Requirements](https://central.sonatype.org/publish/requirements/): yêu cầu POM metadata/sources/Javadoc/signatures của kho công khai.
+- [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): transitive dependencies, mediation, scopes, exclusions, optional, and management.
+- [Apache Maven — Introduction to Optional and Excludes Dependencies](https://maven.apache.org/guides/introduction/introduction-to-optional-and-excludes-dependencies): semantics of optional and exclusions.
+- [Apache Maven — POM Reference](https://maven.apache.org/pom.html): dependencies, metadata, parent, `dependencyManagement`, repository.
+- [Apache Maven — Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html): POM model, effective inheritance, and project structure.
+- [Apache Maven — Frequently Asked Questions About Project Metadata](https://maven.apache.org/project-faq.html): why metadata and dependencies in published POMs must be accurate.
+- [Apache Maven — Maven Repositories](https://maven.apache.org/repositories/): repository layout and artifacts.
+- [Apache Maven — Maven Metadata](https://maven.apache.org/repositories/metadata.html): distinguishing repository metadata from POM artifacts.
+- [Apache Maven — Maven Install Plugin](https://maven.apache.org/plugins/maven-install-plugin/): `install`/`install-file` and local publication.
+- [Apache Maven — Generating a Generic POM](https://maven.apache.org/components/plugins/maven-install-plugin/examples/generic-pom-generation.html): limitations of a minimal auto-generated POM.
+- [Apache Maven — Maven Deploy Plugin](https://maven.apache.org/plugins/maven-deploy-plugin/): deploy lifecycle, `deploy-file`, and remote artifacts.
+- [Apache Maven — Disable the Generation of Generic POM](https://maven.apache.org/plugins/maven-deploy-plugin/examples/disabling-generic-pom.html): `generatePom` with `deploy-file`.
+- [Apache Maven — Dependency Plugin, tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): inspecting the resolved graph.
+- [Apache Maven — Dependency Plugin, copy-dependencies](https://maven.apache.org/plugins/maven-dependency-plugin/copy-dependencies-mojo.html): gathering runtime JARs for practical testing.
+- [Apache Maven — Dependency Plugin, analyze](https://maven.apache.org/plugins/maven-dependency-plugin/analyze-mojo.html): warnings for used undeclared and unused declared dependencies.
+- [Apache Maven — Maven CI Friendly Versions](https://maven.apache.org/guides/mini/guide-maven-ci-friendly.html): published POMs when using revision/changelist.
+- [Sonatype Central — Publishing Requirements](https://central.sonatype.org/publish/requirements/): public repository requirements for POM metadata/sources/Javadoc/signatures.
 
-**Kết luận:** Khi xuất bản một Maven library, **JAR cung cấp mã chạy, còn POM cung cấp hợp đồng dependency cho consumer**. Trong ví dụ, consumer chỉ khai báo greeting-library, nhưng Maven vẫn resolve core-text nhờ `<dependencies>` trong POM đã install/deploy của greeting-library. Hãy kiểm graph, scopes, optional/exclusions, parent/BOM và published POM thực tế; **đừng để một generic POM hoặc thư viện chỉ có JAR làm mất phụ thuộc bắc cầu**. Một release đáng tin cần binary, POM và các artifacts tham chiếu nhất quán, có thể resolve trên môi trường consumer sạch.
+**Conclusion:** When publishing a Maven library, **the JAR supplies the executable code, while the POM supplies the dependency contract for consumers**. In the example, the consumer declares only `greeting-library`, yet Maven still resolves `core-text` thanks to `<dependencies>` in `greeting-library`'s installed/deployed POM. Verify the graph, scopes, optional/exclusions, parent/BOM, and actual published POM; **never let a generic POM or a JAR-only artifact drop transitive dependencies**. A trustworthy release requires consistent binary, POM, and referenced artifacts resolvable in a clean consumer environment.

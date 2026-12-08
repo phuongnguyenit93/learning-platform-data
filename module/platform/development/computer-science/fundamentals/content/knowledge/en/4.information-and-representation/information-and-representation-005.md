@@ -1,105 +1,105 @@
-# Biểu diễn số nguyên, số có dấu và giới hạn miền giá trị
+# Integer Representation, Signed Numbers, and Value Range Limits
 
-Máy tính lưu và xử lý thông tin bằng các bit, mỗi bit chỉ nhận giá trị **0** hoặc **1**. Trong toán học, tập số nguyên kéo dài vô hạn theo cả hai phía; trong phần lớn kiểu số nguyên có kích thước cố định của máy tính, ta chỉ có một số lượng bit hữu hạn. Vì vậy, các câu hỏi “giá trị này có biểu diễn được không?”, “dãy bit này là số bao nhiêu?”, “phép cộng này có tràn không?” đều cần **biết số bit và quy ước diễn giải**.
+Computers store and process information using bits, each taking only the value **0** or **1**. In mathematics, the set of integers extends infinitely in both directions; in most fixed-size integer types on computers, we have only a finite number of bits. Consequently, questions like "can this value be represented?", "what number is this bit sequence?", and "will this addition overflow?" all require **knowing the bit count and the interpretation convention**.
 
-Bài học thuộc chương **Thông tin và biểu diễn** của **COMPUTER_SCIENCE_FUNDAMENTALS**. Đây là nền tảng cho việc thiết kế thuật toán, chọn kiểu dữ liệu, phân tích tính đúng đắn và hiểu những giới hạn xuất hiện khi chương trình giao tiếp với bộ nhớ, hệ điều hành, mạng và cơ sở dữ liệu.
+This lesson belongs to the **Information and Representation** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**. It provides the foundation for designing algorithms, choosing data types, analyzing correctness, and understanding limits that appear when programs interact with memory, operating systems, networks, and databases.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Chuyển đổi giữa số nguyên không âm ở hệ thập phân, nhị phân và thập lục phân; nhận ra vai trò của **độ rộng bit**.
-2. Phân biệt **dãy bit**, **giá trị số học** và **kiểu diễn giải có dấu/không dấu**.
-3. Tính đúng miền giá trị của số nguyên không dấu và số nguyên có dấu theo **bù hai** (*two's complement*) với `n` bit.
-4. Mã hóa và giải mã số âm trong bù hai; giải thích vì sao dải số âm và dải số dương không đối xứng.
-5. Nhận diện tràn số, cắt bit, mở rộng dấu và các trường hợp biểu diễn sai do chọn kiểu không phù hợp.
-6. Vận dụng kiến thức vào kiểm tra đầu vào, phép tính, truyền dữ liệu qua mạng, lưu trữ và đọc dữ liệu từ các ngôn ngữ lập trình.
+1. Convert between non-negative integers in decimal, binary, and hexadecimal; recognize the role of **bit width**.
+2. Distinguish **bit sequence**, **arithmetic value**, and **signed/unsigned interpretation**.
+3. Correctly calculate the value range of unsigned integers and signed integers in **two's complement** for `n` bits.
+4. Encode and decode negative numbers in two's complement; explain why the negative range and positive range are asymmetric.
+5. Identify overflow, bit truncation, sign extension, and misinterpretation errors caused by choosing an unsuitable type.
+6. Apply this knowledge to input validation, arithmetic, network transmission, storage, and reading data across programming languages.
 
-## 2. Ba lớp ý nghĩa: giá trị, mã bit và quy ước
+## 2. Three Layers of Meaning: Value, Bit Code, and Convention
 
-Hãy xem dãy 8 bit:
+Consider the 8-bit sequence:
 
 ```text
 1111 1111
 ```
 
-Nếu coi đó là **số nguyên không dấu 8 bit** (*unsigned 8-bit integer*), giá trị là `255`. Nếu coi đó là **số nguyên có dấu 8 bit theo bù hai** (*signed 8-bit integer, two's complement*), giá trị là `-1`. Nếu coi đó là **một byte chứa các cờ**, mỗi bit có thể mang một ý nghĩa bật/tắt mà không cần hiểu cả byte là một số nguyên.
+If treated as an **unsigned 8-bit integer**, its value is `255`. If treated as a **signed 8-bit integer in two's complement**, its value is `-1`. If treated as **a byte of flags**, each bit can carry an on/off meaning without interpreting the whole byte as an integer.
 
-**Không có dấu “âm” tự nhiên nằm sẵn trong chuỗi bit.** Giá trị mà con người đọc ra phụ thuộc vào quy ước và độ rộng:
+**There is no natural "minus" sign embedded in a bit string.** The value humans read out depends on convention and bit width:
 
-| Nội dung lưu | Cách hiểu | Giá trị / ý nghĩa |
+| Stored content | Interpretation | Value / meaning |
 | --- | --- | --- |
-| `1111 1111` | Không dấu, 8 bit | `255` |
-| `1111 1111` | Có dấu bù hai, 8 bit | `-1` |
-| `1111 1111` | Một phần của số không dấu, 16 bit `0000 0000 1111 1111` | `255` |
-| `1111 1111` | Dữ liệu cờ | Tám cờ đều bật, nếu giao thức quy định như vậy |
+| `1111 1111` | Unsigned, 8-bit | `255` |
+| `1111 1111` | Signed two's complement, 8-bit | `-1` |
+| `1111 1111` | Low part of 16-bit unsigned `0000 0000 1111 1111` | `255` |
+| `1111 1111` | Flag data | All eight flags enabled, if defined by the protocol |
 
-Điểm cần ghi nhớ: **bit là cách mã hóa, còn giá trị là kết quả giải mã theo một hợp đồng**. Khi đọc tệp nhị phân, gói tin hoặc dữ liệu bộ nhớ, biết nội dung các bit mà không biết kiểu/độ rộng vẫn chưa đủ.
+Key point to remember: **bits are the encoding, while value is the result of decoding under a contract**. When reading binary files, packets, or memory dumps, knowing the bit contents without knowing type/width is still insufficient.
 
-### 2.1. Byte và bit
+### 2.1. Bytes and Bits
 
-- **Bit** là đơn vị nhị phân nhỏ nhất, có giá trị 0 hoặc 1.
-- **Byte** trên các hệ thống phổ biến hiện nay gồm **8 bit**; trong bài, ta dùng quy ước này.
-- **Độ rộng `n` bit** nghĩa là có đúng `n` vị trí nhị phân để mã hóa một giá trị, chẳng hạn 8, 16, 32 hoặc 64 bit.
-- Một dãy `n` bit có tất cả `2^n` cấu hình khác nhau. Điều này giới hạn số giá trị phân biệt có thể mã hóa.
+- **Bit** is the smallest binary unit, taking value 0 or 1.
+- **Byte** on modern mainstream systems consists of **8 bits**; this lesson follows that convention.
+- **Width `n` bits** means there are exactly `n` binary positions encoding one value, such as 8, 16, 32, or 64 bits.
+- An `n`-bit sequence has `2^n` distinct configurations in total. This bounds the number of distinct values that can be encoded.
 
-Với 3 bit, tập mã có tám phần tử: `000`, `001`, `010`, `011`, `100`, `101`, `110`, `111`. Nếu quy ước mã hóa không có sự trùng lặp, tối đa cũng chỉ có tám giá trị khác nhau, dù miền số nguyên trong toán học là vô hạn.
+With 3 bits, the code set has eight elements: `000`, `001`, `010`, `011`, `100`, `101`, `110`, `111`. Without duplicate mappings, at most eight distinct values can exist, even though mathematical integers are infinite.
 
-## 3. Hệ nhị phân và hệ thập lục phân
+## 3. Binary and Hexadecimal Systems
 
-Trong hệ thập phân, các hàng mang trọng số `10^0`, `10^1`, `10^2`... Trong hệ nhị phân, các vị trí mang trọng số `2^0`, `2^1`, `2^2`... tính từ phải sang trái.
+In decimal, places carry weights `10^0`, `10^1`, `10^2`... In binary, positions carry weights `2^0`, `2^1`, `2^2`... from right to left.
 
-Ví dụ, dãy `1011 0101₂` (8 bit) có các bit 1 ở vị trí 7, 5, 4, 2 và 0:
-
-```text
-Vị trí bit:    7 6 5 4   3 2 1 0
-Trọng số:    128 64 32 16  8 4 2 1
-Bit:          1 0 1 1   0 1 0 1
-
-Giá trị = 128 + 32 + 16 + 4 + 1 = 181
-```
-
-Đổi một số nguyên không âm sang nhị phân bằng cách chia liên tiếp cho 2, lấy các số dư từ dưới lên. Chẳng hạn:
+For example, `1011 0101₂` (8 bits) has 1 bits at positions 7, 5, 4, 2, and 0:
 
 ```text
-13 / 2 = 6 dư 1
- 6 / 2 = 3 dư 0
- 3 / 2 = 1 dư 1
- 1 / 2 = 0 dư 1
+Bit position:  7 6 5 4   3 2 1 0
+Weight:      128 64 32 16  8 4 2 1
+Bit:           1 0 1 1   0 1 0 1
 
-13 (thập phân) = 1101 (nhị phân)
-Ở độ rộng 8 bit: 0000 1101
+Value = 128 + 32 + 16 + 4 + 1 = 181
 ```
 
-**Số 0 ở đầu** không làm thay đổi giá trị của số không dấu, nhưng có thể xác định độ rộng của một kiểu dữ liệu: `1101` là một dãy **4 bit**, còn `0000 1101` là một dãy **8 bit**. Độ rộng này ảnh hưởng trực tiếp đến cách giải mã số có dấu.
+Convert a non-negative integer to binary by repeated division by 2, reading remainders from bottom to top. For instance:
 
-### 3.1. Tại sao kỹ sư thường dùng hệ 16?
+```text
+13 / 2 = 6 remainder 1
+ 6 / 2 = 3 remainder 0
+ 3 / 2 = 1 remainder 1
+ 1 / 2 = 0 remainder 1
 
-Một chữ số thập lục phân (*hexadecimal*) biểu diễn đúng **4 bit**. Các chữ số đi từ `0` đến `9` rồi `A` đến `F`, tương ứng giá trị 10–15.
+13 (decimal) = 1101 (binary)
+At 8-bit width: 0000 1101
+```
 
-| Nhị phân | Hex | Thập phân |
+**Leading zeros** do not change the value of an unsigned number, yet they can define the width of a data type: `1101` is a **4-bit** sequence, whereas `0000 1101` is an **8-bit** sequence. This width directly affects how signed numbers are decoded.
+
+### 3.1. Why Do Engineers Often Use Base 16?
+
+One hexadecimal digit represents exactly **4 bits**. Digits run from `0` to `9` and then `A` to `F`, corresponding to values 10–15.
+
+| Binary | Hex | Decimal |
 | --- | --- | --- |
 | `0000` | `0` | 0 |
 | `0101` | `5` | 5 |
 | `1010` | `A` | 10 |
 | `1111` | `F` | 15 |
 
-Vì vậy `1111 1011₂ = FB₁₆ = 251₁₀` nếu đọc là số không dấu. Trong mã nguồn, các tiền tố thường thấy là `0b` cho nhị phân và `0x` cho hex, chẳng hạn `0b11111011` và `0xFB`. Hex chỉ là cách **viết gọn các bit**; nó không tự quyết định số đó có dấu hay không.
+Thus `1111 1011₂ = FB₁₆ = 251₁₀` when read as unsigned. In source code, common prefixes are `0b` for binary and `0x` for hex, such as `0b11111011` and `0xFB`. Hex is simply a **compact way to write bits**; it does not by itself decide whether a number is signed.
 
-## 4. Biểu diễn số nguyên **không dấu** (unsigned)
+## 4. **Unsigned** Integer Representation
 
-Với `n` bit, cách hiểu không dấu là tổng trọng số của những vị trí bit bằng 1:
+With `n` bits, the unsigned interpretation is the sum of weights at bit positions equal to 1:
 
 ```text
-Giá trị = b[0]×2^0 + b[1]×2^1 + ... + b[n-1]×2^(n-1)
-Trong đó mỗi b[i] thuộc {0, 1}.
+Value = b[0]×2^0 + b[1]×2^1 + ... + b[n-1]×2^(n-1)
+Where each b[i] is in {0, 1}.
 ```
 
-Giá trị nhỏ nhất đạt được khi tất cả bit bằng 0; giá trị lớn nhất khi tất cả bit bằng 1:
+The minimum value occurs when all bits are 0; the maximum occurs when all bits are 1:
 
-**Miền không dấu `n` bit: từ `0` đến `2^n - 1`, kể cả hai đầu.**
+**`n`-bit unsigned range: from `0` to `2^n - 1`, inclusive.**
 
-Ví dụ 8 bit:
+8-bit examples:
 
 ```text
 0000 0000 ->   0
@@ -109,256 +109,256 @@ Ví dụ 8 bit:
 1111 1111 -> 255
 ```
 
-Lưu ý rằng **bit ngoài cùng bên trái không phải bit dấu** của kiểu không dấu: `1000 0000` là 128, không phải số âm.
+Note that **the leftmost bit is not a sign bit** in an unsigned type: `1000 0000` is 128, not a negative number.
 
-Nếu dùng 8 bit không dấu để lưu số lượng mặt hàng, mọi giá trị từ 0 đến 255 đều biểu diễn được. Giá trị 256 cần ít nhất 9 bit, do `256 = 2^8`. Không thể lưu chính xác 256 trong 8 bit chỉ bằng việc “cố ép” nó vào ô nhớ.
+If 8 unsigned bits store an item count, every value from 0 to 255 is representable. The value 256 requires at least 9 bits, since `256 = 2^8`. You cannot store 256 accurately in 8 bits merely by "forcing" it into the memory cell.
 
-## 5. Tại sao số nguyên có dấu cần quy ước?
+## 5. Why Do Signed Integers Need a Convention?
 
-Với số nguyên, ta muốn biểu diễn cả số âm, số 0 và số dương. Một ý tưởng ban đầu là dành bit ngoài cùng bên trái để thể hiện dấu, còn lại là trị tuyệt đối. Đây là cách **dấu và độ lớn** (*sign–magnitude*), nhưng không phải cách phổ biến để biểu diễn số nguyên có dấu trong các CPU hiện đại.
+For integers, we want to represent negative numbers, zero, and positive numbers. An early idea is reserving the leftmost bit for sign and the rest for magnitude. This is **sign–magnitude**, though it is not the common way modern CPUs represent signed integers.
 
-Có ba cách thường được giới thiệu:
+Three conventions are often introduced:
 
-| Quy ước 8 bit | Ví dụ mã cho `+5` | Ví dụ mã cho `-5` | Đặc điểm quan trọng |
+| 8-bit Convention | Example code for `+5` | Example code for `-5` | Key Characteristic |
 | --- | --- | --- | --- |
-| **Dấu và độ lớn** (*sign–magnitude*) | `0000 0101` | `1000 0101` | Bit đầu chỉ dấu; tồn tại hai cách viết số 0. |
-| **Bù một** (*one's complement*) | `0000 0101` | `1111 1010` | Số âm là đảo từng bit của số dương; vẫn có hai mã số 0. |
-| **Bù hai** (*two's complement*) | `0000 0101` | `1111 1011` | Số âm được biểu diễn theo modulo `2^n`; có duy nhất một mã cho 0. |
+| **Sign–magnitude** | `0000 0101` | `1000 0101` | Leading bit indicates sign; two encodings for 0 exist. |
+| **One's complement** | `0000 0101` | `1111 1010` | Negative is bitwise inversion of positive; still two codes for 0. |
+| **Two's complement** | `0000 0101` | `1111 1011` | Negative represented modulo `2^n`; unique encoding for 0. |
 
-Với 8 bit, dấu–độ lớn có `+0 = 0000 0000` và `-0 = 1000 0000`. Bù một có `+0 = 0000 0000` và `-0 = 1111 1111`. Vì “hai số 0” chiếm hai mã mà cho cùng một giá trị, miền có dấu của hai cách này không đối xứng với bù hai.
+With 8 bits, sign–magnitude has `+0 = 0000 0000` and `-0 = 1000 0000`. One's complement has `+0 = 0000 0000` and `-0 = 1111 1111`. Because "two zeros" consume two codes for the same value, their signed ranges differ slightly from two's complement.
 
-Phần còn lại của bài tập trung vào **bù hai**, quy ước phổ biến cho kiểu số nguyên có dấu kích thước cố định. Khi đọc một chuẩn tệp hay giao thức cụ thể, vẫn phải xem chính xác chuẩn đó sử dụng quy ước nào.
+The remainder of this lesson focuses on **two's complement**, the standard convention for fixed-size signed integers. When reading a specific file format or protocol, always verify which convention that specification uses.
 
-## 6. Bù hai: một dãy bit, hai cách diễn giải
+## 6. Two's Complement: One Bit Sequence, Two Interpretations
 
-Giả sử một dãy có **đúng `n` bit** và giá trị **không dấu** của dãy đó là `U`, với `0 ≤ U ≤ 2^n - 1`. Trong cách hiểu có dấu bù hai:
+Suppose a sequence has **exactly `n` bits** and its **unsigned** value is `U`, with `0 ≤ U ≤ 2^n - 1`. Under signed two's complement interpretation:
 
 ```text
-Nếu U < 2^(n-1):
+If U < 2^(n-1):
     S = U
-Nếu U >= 2^(n-1):
+If U >= 2^(n-1):
     S = U - 2^n
 ```
 
-`S` là giá trị số nguyên có dấu. Vì thế, với 8 bit:
+`S` is the signed integer value. Hence, for 8 bits:
 
-- `0111 1111`: `U = 127`, nên `S = 127`.
-- `1000 0000`: `U = 128`, nên `S = 128 - 256 = -128`.
-- `1111 1011`: `U = 251`, nên `S = 251 - 256 = -5`.
-- `1111 1111`: `U = 255`, nên `S = 255 - 256 = -1`.
+- `0111 1111`: `U = 127`, so `S = 127`.
+- `1000 0000`: `U = 128`, so `S = 128 - 256 = -128`.
+- `1111 1011`: `U = 251`, so `S = 251 - 256 = -5`.
+- `1111 1111`: `U = 255`, so `S = 255 - 256 = -1`.
 
-Bit cao nhất của giá trị bù hai 8 bit cho biết giá trị **không âm** (bit 0) hay **âm** (bit 1), nhưng không nên hiểu quy tắc này tách rời khỏi **độ rộng và kiểu**.
+The highest bit of an 8-bit two's complement value tells whether it is **non-negative** (bit 0) or **negative** (bit 1), but this rule must not be detached from **bit width and data type**.
 
-Một cách giải thích tương đương: trong bù hai, bit cao nhất có trọng số **`-2^(n-1)`**, các bit còn lại giữ trọng số dương. Ví dụ:
+An equivalent explanation: in two's complement, the highest bit carries weight **`-2^(n-1)`**, while the remaining bits keep positive weights. For example:
 
 ```text
-1111 1011 (bù hai, 8 bit)
+1111 1011 (two's complement, 8-bit)
 = -128 + 64 + 32 + 16 + 8 + 0 + 2 + 1
 = -5
 ```
 
-Hai công thức giải mã cho kết quả như nhau. Công thức `S = U - 2^n` khi bit cao nhất là 1 thường tiện nhất để kiểm tra bằng phép tính thập phân.
+Both decoding formulas give the same result. The `S = U - 2^n` formula when the highest bit is 1 is often handiest for checking with decimal arithmetic.
 
-### 6.1. Mã hóa một số âm bằng “đảo bit rồi cộng 1”
+### 6.1. Encoding a Negative Number via "Invert Bits and Add 1"
 
-Để mã hóa `-5` trong bù hai 8 bit:
-
-```text
- +5:  0000 0101
-Đảo:  1111 1010
-Cộng 1:
-       1111 1011  -> -5
-```
-
-Tương tự, mã của `-13`:
+To encode `-5` in 8-bit two's complement:
 
 ```text
- +13: 0000 1101
-Đảo:  1111 0010
-+1:   1111 0011  -> -13 (8 bit)
+ +5:     0000 0101
+Invert:  1111 1010
+Add 1:
+         1111 1011  -> -5
 ```
 
-Quy tắc này sử dụng các phép toán trong **đúng độ rộng 8 bit**. Khi phát sinh bit thứ 9 sau phép cộng, bit ngoài độ rộng bị loại bỏ. Cũng có thể mã hóa số âm `x` bằng cách tính `x mod 2^n` rồi viết kết quả không âm thành đúng `n` bit, miễn là `x` nằm trong miền có dấu cho phép.
-
-### 6.2. Giải mã trực tiếp từ bù hai
-
-Ví dụ `1010 1101` (8 bit):
-
-1. Đọc không dấu: `U = 128 + 32 + 8 + 4 + 1 = 173`.
-2. Bit cao nhất là 1, nên giá trị có dấu là `173 - 256 = -83`.
-
-Nếu đã biết đó là mã bù hai của số âm, có thể đảo bit và cộng 1 để tìm **độ lớn**:
+Similarly, the code for `-13`:
 
 ```text
-Mã gốc:      1010 1101
-Đảo bit:     0101 0010
-Cộng 1:      0101 0011 = 83
-Giá trị:     -83
+ +13:    0000 1101
+Invert:  1111 0010
++1:      1111 0011  -> -13 (8-bit)
 ```
 
-Không nên lẫn phép **đọc mã bù hai** với phép “cộng dấu trừ vào trước một số nhị phân không dấu”. Bản thân mã đã mang quy ước tính giá trị.
+This rule operates within **exactly 8-bit width**. When a 9th bit arises after addition, the carry beyond the width is discarded. You can also encode a negative number `x` by computing `x mod 2^n` and writing the non-negative result in `n` bits, provided `x` lies within the allowed signed range.
 
-## 7. Giới hạn miền giá trị theo độ rộng bit
+### 6.2. Decoding Directly from Two's Complement
 
-Với `n` bit có đúng `2^n` mã bit. Ở bù hai, một nửa mã dành cho số âm và nửa còn lại dành cho số không âm:
+Example `1010 1101` (8-bit):
 
-**Miền có dấu bù hai `n` bit: từ `-2^(n-1)` đến `2^(n-1) - 1`, kể cả hai đầu.**
+1. Read unsigned: `U = 128 + 32 + 8 + 4 + 1 = 173`.
+2. The highest bit is 1, so the signed value is `173 - 256 = -83`.
 
-| Độ rộng | Miền không dấu | Miền có dấu bù hai |
+If you already know it is a negative two's complement code, you can invert bits and add 1 to find the **magnitude**:
+
+```text
+Original code:  1010 1101
+Invert bits:    0101 0010
+Add 1:          0101 0011 = 83
+Value:          -83
+```
+
+Do not confuse **decoding two's complement** with "putting a minus sign in front of an unsigned binary number." The code itself already embeds the value computation convention.
+
+## 7. Value Range Limits by Bit Width
+
+With `n` bits there are exactly `2^n` bit codes. In two's complement, half the codes go to negative numbers and the other half to non-negative numbers:
+
+**`n`-bit signed two's complement range: from `-2^(n-1)` to `2^(n-1) - 1`, inclusive.**
+
+| Width | Unsigned range | Signed two's complement range |
 | --- | --- | --- |
-| 4 bit | `0 … 15` | `-8 … 7` |
-| 8 bit | `0 … 255` | `-128 … 127` |
-| 16 bit | `0 … 65.535` | `-32.768 … 32.767` |
-| 32 bit | `0 … 4.294.967.295` | `-2.147.483.648 … 2.147.483.647` |
-| 64 bit | `0 … 18.446.744.073.709.551.615` | `-9.223.372.036.854.775.808 … 9.223.372.036.854.775.807` |
+| 4 bits | `0 … 15` | `-8 … 7` |
+| 8 bits | `0 … 255` | `-128 … 127` |
+| 16 bits | `0 … 65.535` | `-32.768 … 32.767` |
+| 32 bits | `0 … 4.294.967.295` | `-2.147.483.648 … 2.147.483.647` |
+| 64 bits | `0 … 18.446.744.073.709.551.615` | `-9.223.372.036.854.775.808 … 9.223.372.036.854.775.807` |
 
-Các dấu chấm trong bảng là **dấu phân nhóm hàng nghìn** theo cách viết số ở Việt Nam, không phải dấu thập phân.
+The dots in the table are **thousands separators** according to Vietnamese number notation, not decimal points.
 
-### 7.1. Vì sao số âm nhỏ nhất có độ lớn lớn hơn số dương lớn nhất?
+### 7.1. Why Does the Most Negative Number Have Larger Magnitude Than the Largest Positive Number?
 
-Đối với 8 bit, có 256 mã:
+For 8 bits, there are 256 codes:
 
-- 128 mã cho các số `-128` đến `-1`.
-- 128 mã cho các số `0` đến `127`.
+- 128 codes for numbers `-128` through `-1`.
+- 128 codes for numbers `0` through `127`.
 
-Số 0 chiếm một mã phía không âm, vì vậy phía dương chỉ còn 127 giá trị dương, còn phía âm có 128 giá trị âm. Đây là lý do `-128` biểu diễn được nhưng `+128` không biểu diễn được trong số nguyên có dấu 8 bit.
+Zero occupies one code on the non-negative side, leaving only 127 positive values on the positive side while the negative side has 128 negative values. This is why `-128` is representable while `+128` is not in an 8-bit signed integer.
 
-Điều này dẫn đến trường hợp biên quan trọng: **`abs(-128) = 128` không thể biểu diễn trong cùng kiểu có dấu 8 bit**. Tương tự, phép đổi dấu của `-2^(n-1)` không có kết quả hợp lệ trong chính miền có dấu `n` bit. Phải xét chính sách tràn hoặc chuyển sang kiểu rộng hơn trước khi lấy trị tuyệt đối.
+This leads to an important boundary case: **`abs(-128) = 128` cannot be represented in the same 8-bit signed type**. Likewise, negating `-2^(n-1)` has no valid result inside the same `n`-bit signed range. Overflow policies or widening to a larger type must be considered before taking absolute values.
 
-### 7.2. Chọn độ rộng tối thiểu
+### 7.2. Choosing Minimum Width
 
-Giả sử cần biểu diễn tất cả các số nguyên từ `-20` đến `+20`:
+Suppose you need to represent all integers from `-20` to `+20`:
 
-- 5 bit có dấu: `-16 … 15`, **không đủ**.
-- 6 bit có dấu: `-32 … 31`, **đủ**.
+- 5 signed bits: `-16 … 15`, **not enough**.
+- 6 signed bits: `-32 … 31`, **enough**.
 
-Nếu chỉ cần lưu số không âm từ 0 đến 20, thì 5 bit không dấu (`0 … 31`) đã đủ. Tuy nhiên, trong một ngôn ngữ lập trình, không nhất thiết có sẵn kiểu 5 hoặc 6 bit; ta thường chọn kiểu thực tế đủ rộng (8, 16, 32 hoặc 64 bit) và kiểm tra giới hạn nghiệp vụ riêng.
+If storing only non-negative numbers from 0 to 20, 5 unsigned bits (`0 … 31`) suffice. However, programming languages do not necessarily offer 5- or 6-bit built-in types; we normally choose a practical wider type (8, 16, 32, or 64 bits) and enforce business bounds separately.
 
-### 7.3. Giới hạn biểu diễn khác giới hạn nghiệp vụ
+### 7.3. Representation Limits Differ from Business Limits
 
-Một biến `uint16` về lý thuyết chứa được `0 … 65.535`. Nhưng nếu số chỗ tối đa trong một lớp học theo nghiệp vụ chỉ là 500, chương trình vẫn phải kiểm tra `0 ≤ capacity ≤ 500`. Biểu diễn được **không đồng nghĩa với hợp lệ** trong bài toán.
+A `uint16` variable theoretically holds `0 … 65,535`. Yet if business rules cap classroom capacity at 500, the program must still check `0 ≤ capacity ≤ 500`. Being representable **does not mean valid** in the problem domain.
 
-Ngược lại, nếu nghiệp vụ cho phép `capacity = 300` mà biến được lưu bằng số không dấu 8 bit, dữ liệu sẽ vượt khả năng biểu diễn dù nghiệp vụ chấp nhận. Cần lựa chọn kiểu dựa trên **miền giá trị hiện tại, khả năng tăng trưởng và phép tính trung gian**.
+Conversely, if business rules permit `capacity = 300` while the variable uses an 8-bit unsigned integer, data will exceed representation capacity even though the business domain accepts it. Choose types based on **current ranges, growth potential, and intermediate calculations**.
 
-## 8. Phép cộng trong số bit cố định và hiện tượng tràn
+## 8. Fixed-Width Addition and Overflow
 
-Trong toán học, `127 + 1 = 128`. Nhưng kiểu bù hai 8 bit có dấu chỉ biểu diễn được đến `127`. Nếu phép cộng được thực hiện bằng mạch cộng 8 bit và **chỉ giữ lại 8 bit thấp**, ta có:
+In mathematics, `127 + 1 = 128`. Yet an 8-bit signed two's complement type only represents up to `127`. If addition is performed by an 8-bit adder and **only the low 8 bits are kept**, we get:
 
 ```text
   0111 1111   (127)
 + 0000 0001   (1)
 ------------
-  1000 0000   (mẫu bit 8 bit)
+  1000 0000   (8-bit pattern)
 
-Giải mã có dấu: -128
-Kết quả toán học: 128 (ngoài miền [-128, 127])
+Signed decode: -128
+Mathematical result: 128 (outside [-128, 127])
 ```
 
-Đây là **tràn số nguyên có dấu** (*signed integer overflow*). Nếu hệ thống dùng quy tắc “giữ `n` bit thấp” (*wrapping*), kết quả có thể được giải mã thành `-128`. Tuy nhiên, **không phải mọi ngôn ngữ đều quy định hành vi tràn giống nhau**; không được tự động suy luận rằng một biểu thức tràn trong mọi chương trình sẽ trả về đúng giá trị đã cuốn vòng.
+This is **signed integer overflow**. If the system uses a "keep low `n` bits" (*wrapping*) rule, the result decodes to `-128`. However, **not all languages define overflow behavior identically**; never automatically assume an overflowing expression in any program will return the wrapped value.
 
-Tương tự ở kiểu không dấu 8 bit:
+Similarly, in 8-bit unsigned:
 
 ```text
   1111 1111   (255)
 + 0000 0001   (1)
 ------------
-1 0000 0000   (phép cộng toán học ra 256)
+1 0000 0000   (mathematical sum is 256)
 
-Giữ 8 bit thấp -> 0000 0000 -> 0 (theo modulo 256)
+Keep low 8 bits -> 0000 0000 -> 0 (modulo 256)
 ```
 
-### 8.1. Phép toán modulo `2^n`
+### 8.1. Arithmetic Modulo `2^n`
 
-Nếu cố ý dùng phép toán cuốn vòng với `n` bit, mã kết quả là:
+When intentionally using wrapping arithmetic with `n` bits, the resulting code is:
 
 ```text
-Mã kết quả = (giá trị toán học) mod 2^n
+Result code = (mathematical value) mod 2^n
 ```
 
-Ví dụ:
+Examples:
 
-- Không dấu 8 bit: `250 + 10 = 260`, mã còn lại `260 mod 256 = 4`.
-- Không dấu 8 bit: `0 - 1 = -1`, mã còn lại `(-1) mod 256 = 255`.
-- Bù hai 8 bit: `100 + 60 = 160`, mã `160 mod 256 = 160 = 1010 0000₂`, giải mã thành `-96` nếu cuốn vòng.
-- Bù hai 8 bit: `-128 + (-1) = -129`, mã thấp 8 bit tương ứng `127`, nếu cuốn vòng.
+- 8-bit unsigned: `250 + 10 = 260`, remaining code `260 mod 256 = 4`.
+- 8-bit unsigned: `0 - 1 = -1`, remaining code `(-1) mod 256 = 255`.
+- 8-bit two's complement: `100 + 60 = 160`, code `160 mod 256 = 160 = 1010 0000₂`, decoded as `-96` if wrapped.
+- 8-bit two's complement: `-128 + (-1) = -129`, low 8-bit code corresponds to `127`, if wrapped.
 
-**Không được nhầm kết quả modulo với kết quả toán học chính xác.** Trong một số ứng dụng, modulo là hành vi mong muốn (ví dụ bộ đếm chu kỳ, thuật toán băm). Trong số dư tài khoản, số lượng hàng tồn hoặc giá trị bảo mật, sự cuốn vòng ngoài ý muốn có thể gây sai nghiêm trọng.
+**Never confuse modulo results with exact mathematical results.** In some applications, modulo arithmetic is desired (e.g., cyclic counters, hash algorithms). In account balances, inventory counts, or security checks, unintended wrap-around can cause severe bugs.
 
-### 8.2. Tràn có dấu không giống bit nhớ ra ngoài cùng
+### 8.2. Signed Overflow Differs from Outermost Carry-Out
 
-Phép cộng không dấu có thể tạo **bit nhớ (*carry-out*)** vượt quá độ rộng. Phép cộng có dấu bù hai xét **kết quả có còn thuộc miền có dấu hay không**. Hai khái niệm không tương đương.
+Unsigned addition can produce a **carry-out** bit beyond the width. Signed two's complement addition checks **whether the result stays within the signed range**. The two concepts are not equivalent.
 
-Với cộng hai số có dấu `n` bit:
+When adding two `n`-bit signed numbers:
 
-- Nếu **hai số cùng dấu dương** nhưng kết quả `n` bit được diễn giải thành âm, đã xảy ra tràn có dấu.
-- Nếu **hai số cùng dấu âm** nhưng kết quả được diễn giải thành không âm, đã xảy ra tràn có dấu.
-- Nếu hai số **khác dấu**, tổng toán học nằm trong miền biểu diễn có dấu của cùng độ rộng, nên phép cộng không gây tràn có dấu.
+- If **both numbers are positive** yet the `n`-bit result is interpreted as negative, signed overflow occurred.
+- If **both numbers are negative** yet the result is interpreted as non-negative, signed overflow occurred.
+- If the two numbers have **opposite signs**, the mathematical sum stays inside the signed representable range of the same width, so addition cannot cause signed overflow.
 
-Ví dụ `127 + 1` tràn dù mẫu cộng 8 bit không nhất thiết có carry-out; còn `-1 + 1 = 0` có thể phát sinh carry-out khi xét phép cộng bit nhưng không tràn có dấu.
+For example, `127 + 1` overflows even though the 8-bit addition does not necessarily have a carry-out; whereas `-1 + 1 = 0` generates a bit-level carry-out without signed overflow.
 
-### 8.3. Ba chính sách xử lý ngoài miền
+### 8.3. Three Out-of-Range Handling Policies
 
-| Chính sách | Ý tưởng | Ví dụ với `127 + 1` trên số có dấu 8 bit |
+| Policy | Idea | Example with `127 + 1` on 8-bit signed |
 | --- | --- | --- |
-| **Checked** (kiểm tra) | Báo lỗi hoặc cho biết phép tính vượt miền. | Thông báo tràn; không coi `-128` là tổng hợp lệ. |
-| **Wrapping** (cuốn vòng) | Giữ đúng `n` bit thấp và giải mã theo kiểu đã chọn. | Kết quả bit `1000 0000`, đọc thành `-128`. |
-| **Saturating** (bão hòa) | Kẹp kết quả vào biên gần nhất. | `127`. |
+| **Checked** | Raise an error or signal that the operation exceeded the range. | Report overflow; do not treat `-128` as a valid sum. |
+| **Wrapping** | Keep exact low `n` bits and decode under the chosen type. | Bit result `1000 0000`, read as `-128`. |
+| **Saturating** | Clamp the result to the nearest boundary. | `127`. |
 
-Chính sách **bão hòa** khác với việc “bỏ các bit thừa”; bão hòa có kiểm tra miền và chọn biên. Khi thiết kế hàm, phải nói rõ dùng chính sách nào. Quy tắc được chọn có thể là đặc tính của kiểu, thư viện hoặc chuẩn dữ liệu, không phải mặc định chung của mọi máy tính.
+**Saturating** differs from "dropping extra bits"; saturation checks the range and picks the boundary. When designing functions, state explicitly which policy is used. The chosen rule may be a property of the type, library, or data standard, not a universal default across all computers.
 
-## 9. Mở rộng dấu, mở rộng bằng 0 và cắt bit
+## 9. Sign Extension, Zero Extension, and Truncation
 
-Khi chuyển một giá trị từ kiểu hẹp sang kiểu rộng hơn, mục tiêu thông thường là **giữ nguyên giá trị số học**. Điều đó đòi hỏi cách bổ sung bit phù hợp.
+When converting a value from a narrower type to a wider type, the usual goal is **preserving the arithmetic value**. That requires adding bits appropriately.
 
-### 9.1. Mở rộng không dấu (*zero extension*)
+### 9.1. Zero Extension
 
-Với số không dấu 8 bit `1111 1011`, mở rộng thành 16 bit bằng cách thêm 0 ở đầu:
-
-```text
-8 bit không dấu:   1111 1011          = 251
-16 bit không dấu:  0000 0000 1111 1011 = 251
-```
-
-### 9.2. Mở rộng có dấu (*sign extension*)
-
-Với số có dấu bù hai 8 bit `1111 1011 = -5`, phải thêm các bit **1** ở đầu để bảo toàn số âm:
+For 8-bit unsigned `1111 1011`, widen to 16 bits by prepending 0s:
 
 ```text
-8 bit có dấu:      1111 1011           = -5
-16 bit có dấu:     1111 1111 1111 1011 = -5
+8-bit unsigned:   1111 1011           = 251
+16-bit unsigned:  0000 0000 1111 1011 = 251
 ```
 
-Nếu thêm 0 như trường hợp không dấu, ta được `0000 0000 1111 1011 = 251`, tức đã **đổi giá trị**. Khi mở rộng số có dấu bù hai, lặp lại bit cao nhất: nếu bit dấu là 0 thì thêm 0; nếu là 1 thì thêm 1.
+### 9.2. Sign Extension
 
-### 9.3. Thu hẹp độ rộng (*truncation*)
+For 8-bit two's complement signed `1111 1011 = -5`, **1** bits must be prepended to preserve the negative value:
 
-Giữ 8 bit thấp của số không dấu 16 bit `0000 0001 0010 1100` (giá trị 300) sẽ tạo `0010 1100` (giá trị 44). Giá trị bị thay đổi vì `300` vượt miền 8 bit không dấu. Tương tự, chỉ giữ 8 bit thấp của một số có dấu rộng hơn có thể tạo số âm không liên quan đến giá trị ban đầu.
+```text
+8-bit signed:     1111 1011           = -5
+16-bit signed:    1111 1111 1111 1011 = -5
+```
 
-Trong các chương trình cần tính đúng đắn, **hãy kiểm tra miền trước khi ép sang kiểu hẹp**. Không thể suy ra việc ép kiểu luôn bảo toàn giá trị chỉ từ cú pháp của ngôn ngữ.
+If 0s were prepended as in the unsigned case, we would get `0000 0000 1111 1011 = 251`, **changing the value**. When extending a two's complement signed number, replicate the highest bit: if the sign bit is 0, prepend 0s; if it is 1, prepend 1s.
 
-### 9.4. Thứ tự byte (*endianness*) là một vấn đề khác
+### 9.3. Narrowing Width (*Truncation*)
 
-Một số nguyên 16 bit gồm hai byte. Trong biểu diễn `-2` theo bù hai 16 bit, mẫu bit là `1111 1111 1111 1110`, tương ứng hex `0xFFFE`.
+Keeping the low 8 bits of 16-bit unsigned `0000 0001 0010 1100` (value 300) produces `0010 1100` (value 44). The value changed because `300` exceeds the 8-bit unsigned range. Likewise, keeping only the low 8 bits of a wider signed number can produce a negative number unrelated to the original value.
 
-| Quy tắc sắp xếp byte | Các byte theo thứ tự truyền/lưu |
+In programs requiring correctness, **check the range before casting to a narrower type**. Never assume a cast preserves value merely from language syntax.
+
+### 9.4. Byte Order (*Endianness*) Is a Separate Issue
+
+A 16-bit integer consists of two bytes. In the 16-bit two's complement representation of `-2`, the bit pattern is `1111 1111 1111 1110`, or hex `0xFFFE`.
+
+| Byte ordering rule | Bytes in transmission/storage order |
 | --- | --- |
 | **Big-endian** | `FF FE` |
 | **Little-endian** | `FE FF` |
 
-**Endianness mô tả thứ tự byte**, còn bù hai mô tả cách đọc các bit như số có dấu. Hai khái niệm độc lập: cùng một giá trị `-2` có thể được gửi theo hai thứ tự byte khác nhau nhưng vẫn giải mã thành `-2` nếu bên nhận dùng đúng cả hai quy ước.
+**Endianness describes byte order**, whereas two's complement describes reading bits as signed numbers. The two concepts are independent: the same `-2` can be sent in two different byte orders and still decode to `-2` if the receiver uses both conventions properly.
 
-Với gói tin hoặc tệp nhị phân, hợp đồng dữ liệu phải ghi **độ rộng, tính có dấu, byte order và giới hạn hợp lệ**. Thiếu bất kỳ yếu tố nào đều có thể khiến hai hệ thống hiểu khác nhau.
+For packets or binary files, the data contract must specify **width, signedness, byte order, and valid bounds**. Missing any factor can cause two systems to interpret data differently.
 
-## 10. Mô hình thuật toán: mã hóa, giải mã, kiểm tra miền
+## 10. Algorithmic Model: Encoding, Decoding, Range Checking
 
-Python có kiểu `int` độ chính xác tùy ý trong giới hạn bộ nhớ, nên phép toán số nguyên Python thông thường **không tự cuốn vòng theo độ rộng 8/16/32 bit**. Ta có thể dùng Python để mô phỏng các quy tắc biểu diễn cố định mà không dựa vào hành vi tràn của ngôn ngữ.
+Python's `int` type has arbitrary precision within memory limits, so ordinary Python integer operations **do not automatically wrap at 8/16/32-bit widths**. We can use Python to simulate fixed-width representation rules without relying on language-native overflow behavior.
 
-### 10.1. Hàm kiểm tra miền và mã hóa
+### 10.1. Range-Checking and Encoding Functions
 
 ```python
 def check_width(bits: int) -> None:
     if isinstance(bits, bool) or not isinstance(bits, int) or bits < 1:
-        raise ValueError("Độ rộng bits phải là số nguyên >= 1")
+        raise ValueError("Bit width must be an integer >= 1")
 
 
 def unsigned_range(bits: int) -> tuple[int, int]:
@@ -374,30 +374,30 @@ def signed_range(bits: int) -> tuple[int, int]:
 def encode_unsigned(value: int, bits: int) -> int:
     low, high = unsigned_range(bits)
     if isinstance(value, bool) or not isinstance(value, int):
-        raise TypeError("Giá trị phải là số nguyên")
+        raise TypeError("Value must be an integer")
     if not low <= value <= high:
-        raise OverflowError("Giá trị vượt miền không dấu")
+        raise OverflowError("Value exceeds unsigned range")
     return value
 
 
 def encode_signed(value: int, bits: int) -> int:
-    """Trả mẫu bit dưới dạng một số không âm từ 0 đến 2^bits - 1."""
+    """Return bit pattern as a non-negative integer from 0 to 2^bits - 1."""
     low, high = signed_range(bits)
     if isinstance(value, bool) or not isinstance(value, int):
-        raise TypeError("Giá trị phải là số nguyên")
+        raise TypeError("Value must be an integer")
     if not low <= value <= high:
-        raise OverflowError("Giá trị vượt miền có dấu")
+        raise OverflowError("Value exceeds signed range")
     return value % (1 << bits)
 
 
 def decode_signed(raw: int, bits: int) -> int:
-    """Đọc mẫu bit không âm đúng độ rộng thành số có dấu bù hai."""
-    encode_unsigned(raw, bits)  # Kiểm tra raw có nằm trong n bit.
+    """Read an exact-width non-negative bit pattern as two's complement signed."""
+    encode_unsigned(raw, bits)  # Verify raw fits in n bits.
     sign_threshold = 1 << (bits - 1)
     return raw if raw < sign_threshold else raw - (1 << bits)
 ```
 
-Ví dụ:
+Examples:
 
 ```python
 print(f"{encode_signed(-5, 8):08b}")    # 11111011
@@ -414,23 +414,23 @@ assert decode_signed(0xFF, 16) == 255  # 0000 0000 1111 1111
 try:
     encode_signed(128, 8)
 except OverflowError:
-    print("128 không nằm trong miền có dấu 8 bit")
+    print("128 is outside the 8-bit signed range")
 ```
 
-Hàm `encode_signed` trả về **mã bit** dưới dạng số nguyên Python không âm. Điều này không có nghĩa số âm đã biến thành số dương: giá trị `251` chỉ đại diện cho chuỗi bit `1111 1011`, được đọc lại thành `-5` khi gọi `decode_signed` với `bits=8`.
+`encode_signed` returns the **bit code** as a non-negative Python integer. This does not mean the negative number became positive: the value `251` merely represents the bit string `1111 1011`, which is read back as `-5` when calling `decode_signed` with `bits=8`.
 
-### 10.2. Phân biệt phép cộng có kiểm tra và phép cộng cuốn vòng
+### 10.2. Distinguishing Checked Addition from Wrapping Addition
 
 ```python
 def add_signed_checked(a: int, b: int, bits: int) -> int:
     low, high = signed_range(bits)
     if any(isinstance(x, bool) or not isinstance(x, int) for x in (a, b)):
-        raise TypeError("Các toán hạng phải là số nguyên")
+        raise TypeError("Operands must be integers")
     if not (low <= a <= high and low <= b <= high):
-        raise OverflowError("Toán hạng ngoài miền")
+        raise OverflowError("Operand out of range")
     result = a + b
     if not low <= result <= high:
-        raise OverflowError("Tổng vượt miền có dấu")
+        raise OverflowError("Sum exceeds signed range")
     return result
 
 
@@ -448,14 +448,14 @@ assert add_signed_wrapping(-128, -1, 8) == 127
 try:
     add_signed_checked(127, 1, 8)
 except OverflowError:
-    print("Phép cộng có dấu 8 bit bị tràn")
+    print("8-bit signed addition overflowed")
 ```
 
-Từ những ví dụ này, có thể kiểm chứng chính xác mối quan hệ giữa **giá trị toán học**, **miền biểu diễn** và **chính sách xử lý ngoài miền**. Các câu lệnh mô phỏng giúp ta hiểu hành vi; trong hệ thống thực tế phải đọc quy định của ngôn ngữ và kiểu dữ liệu sử dụng.
+From these examples, we can verify the exact relationship between **mathematical value**, **representation range**, and **out-of-range policy**. Simulation code helps build intuition; in real systems, always read the rules of the language and data types in use.
 
-### 10.3. Chuyển giữa byte và số nguyên
+### 10.3. Converting Between Bytes and Integers
 
-Python có các API thể hiện rõ tính có dấu và thứ tự byte:
+Python provides APIs that explicitly specify signedness and byte order:
 
 ```python
 payload = (-2).to_bytes(2, byteorder="big", signed=True)
@@ -471,186 +471,186 @@ little_endian_payload = (-2).to_bytes(2, byteorder="little", signed=True)
 assert little_endian_payload.hex() == "feff"
 ```
 
-Nếu cố mã hóa `128` thành một byte có dấu, `(128).to_bytes(1, "big", signed=True)` sẽ phát sinh `OverflowError` vì miền cho phép chỉ đến `127`. Việc yêu cầu kiểm tra miền ngay tại biên giao tiếp dữ liệu giúp phát hiện lỗi sớm.
+Attempting to encode `128` into one signed byte via `(128).to_bytes(1, "big", signed=True)` raises `OverflowError` because the allowed range stops at `127`. Enforcing range checks right at data boundaries helps catch bugs early.
 
-## 11. Khi chuyển từ kiến thức bit sang ngôn ngữ lập trình
+## 11. Moving from Bit Knowledge to Programming Languages
 
-Một quy tắc ở mức máy không nhất thiết là quy tắc của mọi kiểu số nguyên trong mã nguồn. Những điểm cần phân biệt:
+A machine-level rule is not necessarily the rule of every integer type in source code. Points to distinguish:
 
-| Môi trường / kiểu | Điều cần lưu ý |
+| Environment / type | What to note |
 | --- | --- |
-| **Python `int`** | Độ chính xác tùy ý; không tự động tràn 8, 32 hay 64 bit trong phép cộng thông thường. |
-| **Java `int`** | Kiểu có dấu 32 bit; phép cộng `int` thông thường dùng kết quả cuốn vòng theo bù hai, trừ khi dùng API kiểm tra tràn như `Math.addExact`. |
-| **C/C++ với số không dấu** | Phép toán không dấu có quy tắc modulo theo độ rộng kiểu. |
-| **C/C++ với số có dấu** | Tràn số nguyên có dấu trong phép toán thông thường là **hành vi không được định nghĩa**; không được dựa vào kết quả cuốn vòng. |
-| **JavaScript `Number`** | Dùng số dấu phẩy động nhị phân; chỉ biểu diễn chính xác mọi số nguyên trong khoảng từ `-(2^53 - 1)` đến `2^53 - 1`; với số lớn cần cân nhắc `BigInt`. |
-| **Kiểu số nguyên trong cơ sở dữ liệu** | Miền giá trị, điều kiện chuyển đổi và lỗi ngoài miền phụ thuộc hệ quản trị, kiểu cột và cấu hình; cần kiểm tra tài liệu của hệ được dùng. |
+| **Python `int`** | Arbitrary precision; does not automatically overflow at 8, 32, or 64 bits in normal addition. |
+| **Java `int`** | 32-bit signed type; standard `int` addition wraps in two's complement unless using overflow-checking APIs like `Math.addExact`. |
+| **C/C++ unsigned** | Unsigned arithmetic follows modulo rules according to type width. |
+| **C/C++ signed** | Signed integer overflow in standard arithmetic is **undefined behavior**; never rely on wrapping results. |
+| **JavaScript `Number`** | Uses binary floating-point; represents every integer accurately only in `-(2^53 - 1)` to `2^53 - 1`; for larger integers consider `BigInt`. |
+| **Database integer types** | Value ranges, cast conditions, and out-of-range errors depend on the DBMS, column type, and configuration; consult the target system's docs. |
 
-Để thấy khác biệt, `255 + 1` có thể được tính thành **256** bởi một kiểu đủ rộng, **0** trong phép toán không dấu 8 bit có cuốn vòng, hoặc **bị từ chối** nếu sử dụng API kiểm tra tràn. Câu hỏi “phép cộng trả bao nhiêu?” vì thế không có đáp án chính xác nếu thiếu ngữ cảnh kiểu và quy định thực thi.
+To see the difference, `255 + 1` can evaluate to **256** in a sufficiently wide type, **0** in wrapping 8-bit unsigned arithmetic, or **be rejected** when using an overflow-checking API. Thus, "what does addition return?" has no definitive answer without type and execution-rule context.
 
-Một lưu ý khác là phép **dịch bit** và phép **chia số nguyên âm** có thể khác nhau tùy ngôn ngữ, kiểu và toán tử. Ví dụ Python dùng `-5 // 2 == -3` (làm tròn xuống), còn một số ngôn ngữ chọn làm tròn phép chia nguyên về 0 (cho `-2`). Không nên đồng nhất hai phép toán này hoặc suy luận máy móc từ cách bit được mã hóa.
+Another note: **bit shifting** and **negative integer division** can also differ by language, type, and operator. For instance, Python uses `-5 // 2 == -3` (floor division), whereas some languages truncate integer division toward 0 (giving `-2`). Never equate these operations or assume behavior mechanically from bit encoding alone.
 
-## 12. Tình huống thực tế: giới hạn bộ đếm và dữ liệu trên mạng
+## 12. Real-World Scenarios: Counter Limits and Network Data
 
-### 12.1. Bộ đếm số lượng bị chọn sai kiểu
+### 12.1. Wrong Type Chosen for a Quantity Counter
 
-Một hệ thống ghi số thiết bị trong kho và dùng số không dấu 8 bit. Số lượng hiện tại là `250`; một đợt hàng đến gồm `10` thiết bị.
+A system tracks devices in stock using an 8-bit unsigned integer. Current stock is `250`; a shipment arrives with `10` devices.
 
-Trong toán học: `250 + 10 = 260`. Nếu chương trình để phép cộng cuốn vòng 8 bit: `260 mod 256 = 4`. Báo cáo kho hiện “4 thiết bị” dù đã có 260. Kiểu 8 bit **không phù hợp với miền nghiệp vụ**, ngay cả khi hoạt động trơn tru trước thời điểm số lượng vượt 255.
+Mathematically: `250 + 10 = 260`. If the program lets 8-bit addition wrap: `260 mod 256 = 4`. The inventory report shows "4 devices" even though 260 exist. The 8-bit type **does not fit the business domain**, even though it worked smoothly before stock exceeded 255.
 
-Hướng khắc phục:
+Remediation:
 
-1. Xác định mức lớn nhất trong nghiệp vụ, gồm cả phép cộng/trừ trung gian.
-2. Chọn kiểu đủ rộng và quy tắc giới hạn nghiệp vụ.
-3. Kiểm tra tràn hoặc dùng phép tính có kiểm tra trước khi ghi lại.
-4. Viết kiểm thử với các giá trị sát biên: `254`, `255`, `256`, và các trường hợp cộng vượt biên.
+1. Determine the maximum business level, including intermediate additions/subtractions.
+2. Choose a sufficiently wide type and business bound rules.
+3. Check for overflow or use checked arithmetic before writing.
+4. Write tests around boundaries: `254`, `255`, `256`, and additions crossing the boundary.
 
-### 12.2. Một trường độ dài trong gói tin
+### 12.2. A Length Field in a Network Packet
 
-Giả sử giao thức quy định **2 byte không dấu big-endian** cho độ dài thông điệp. Hai byte `FF FF` nghĩa là `65.535` byte. Nếu bên nhận giải mã như **số có dấu bù hai 16 bit**, cùng mã sẽ thành `-1`. Việc này có thể dẫn đến từ chối nhầm thông điệp, tính sai độ dài hoặc lỗi kiểm tra kích thước.
+Suppose a protocol specifies **2 unsigned big-endian bytes** for message length. Bytes `FF FF` mean `65,535` bytes. If the receiver decodes it as a **16-bit two's complement signed integer**, the same code becomes `-1`. This can cause falsely rejected messages, miscalculated lengths, or broken size checks.
 
-Một đặc tả trường nhị phân nên ghi rõ:
+A binary field specification should explicitly state:
 
 ```text
-Tên trường: payload_length
-Kích thước: 16 bit (2 byte)
-Độ dấu: unsigned
-Thứ tự byte: big-endian
-Miền biểu diễn: 0 .. 65535
-Miền hợp lệ theo giao thức: 0 .. 4096
-Đơn vị: byte
-Quy tắc lỗi: từ chối giá trị ngoài 0 .. 4096
+Field name: payload_length
+Size: 16 bits (2 bytes)
+Signedness: unsigned
+Byte order: big-endian
+Representable range: 0 .. 65535
+Valid protocol range: 0 .. 4096
+Unit: byte
+Error rule: reject values outside 0 .. 4096
 ```
 
-Miền `0..4096` là **quy tắc ví dụ** của giao thức giả định, khác với miền biểu diễn `0..65535`. Dù giải mã đúng 65.535, bên nhận vẫn phải từ chối nếu quy tắc nghiệp vụ chỉ cho tối đa 4.096. Đây là một minh họa cho mối liên hệ giữa biểu diễn bit và **đặc tả/kiểm tra đầu vào**.
+The range `0..4096` is an **example rule** of a hypothetical protocol, distinct from the representation range `0..65535`. Even when 65,535 is decoded accurately, the receiver must reject it if business rules allow at most 4,096. This illustrates the link between bit representation and **input specification/validation**.
 
-### 12.3. Dữ liệu lưu bền vững và quá trình nâng cấp
+### 12.3. Persistent Storage and Schema Upgrades
 
-Một trường `count` có thể ban đầu dùng 16 bit, sau vài năm cần giá trị lớn hơn. Việc chuyển sang 32 hoặc 64 bit không chỉ là đổi kiểu trong một hàm: có thể phải cập nhật lược đồ dữ liệu, trình đọc tệp cũ, giao thức mạng và các phép tính phụ thuộc. Nếu dữ liệu có dấu, cần bảo đảm chuyển đổi bằng **mở rộng dấu**, không phải lúc nào cũng thêm 0 vào trước.
+A `count` field may start out as 16-bit and require larger values a few years later. Moving to 32 or 64 bits is not just changing a type in one function: it may require updating data schemas, legacy file readers, network protocols, and dependent calculations. If the data is signed, conversions must use **sign extension**, not blindly prepending zeros.
 
-Đối với ID, thời gian, kích thước tệp, tổng giao dịch và bộ đếm, độ rộng bit là một phần của **hợp đồng hệ thống**. Vì vậy, ngay từ thiết kế, hãy dự kiến thời gian tồn tại và mức phát triển của dữ liệu.
+For IDs, timestamps, file sizes, transaction totals, and counters, bit width is part of the **system contract**. Therefore, from initial design, anticipate data lifespan and growth.
 
-## 13. Một sơ đồ quyết định khi gặp kiểu số nguyên
+## 13. Decision Flowchart for Integer Types
 
 ```mermaid
 flowchart TD
-    A["Có một giá trị nguyên cần lưu hoặc truyền"] --> B{"Có thể âm không?"}
-    B -->|Không| C["Cân nhắc kiểu không dấu"]
-    B -->|Có| D["Cân nhắc kiểu có dấu"]
-    C --> E["Xác định giá trị nhỏ nhất/lớn nhất"]
+    A["Have an integer value to store or transmit"] --> B{"Can it be negative?"}
+    B -->|No| C["Consider unsigned type"]
+    B -->|Yes| D["Consider signed type"]
+    C --> E["Determine min/max values"]
     D --> E
-    E --> F["Chọn n đủ để chứa cả miền"]
-    F --> G["Kiểm tra phép toán trung gian và tràn"]
-    G --> H{"Truyền/lưu dưới dạng byte?"}
-    H -->|Có| I["Cố định width, signedness, endianness"]
-    H -->|Không| J["Giữ rõ hợp đồng kiểu trong mã"]
-    I --> K["Kiểm thử các giá trị ở ranh giới"]
+    E --> F["Choose n large enough to hold the range"]
+    F --> G["Check intermediate operations and overflow"]
+    G --> H{"Transmit/store as bytes?"}
+    H -->|Yes| I["Fix width, signedness, endianness"]
+    H -->|No| J["Keep explicit type contract in code"]
+    I --> K["Test boundary values"]
     J --> K
 ```
 
-Sơ đồ là phương pháp suy nghĩ, không áp đặt rằng mọi ngôn ngữ đều cung cấp cả kiểu có dấu và không dấu ở mọi độ rộng. Một thiết kế tốt phải xét kiểu thực tế có sẵn, đặc tả của môi trường thực thi và mục tiêu an toàn dữ liệu.
+This diagram is a thinking method, not a claim that every language supplies both signed and unsigned types at every bit width. Good design considers the actual available types, runtime specifications, and data safety goals.
 
-## 14. Các lỗi tư duy thường gặp
+## 14. Common Thinking Traps
 
-| Nhận định dễ nhầm | Vì sao sai hoặc thiếu | Cách hiểu đúng |
+| Misleading Statement | Why It Is Wrong or Incomplete | Accurate Understanding |
 | --- | --- | --- |
-| “Bit trái nhất bằng 1 thì luôn là số âm.” | Chỉ đúng với một số cách diễn giải có dấu, chẳng hạn bù hai; không đúng với unsigned. | Phải biết độ rộng, cách mã hóa và kiểu dữ liệu. |
-| “8 bit biểu diễn được từ -255 đến +255.” | 8 bit chỉ có 256 tổ hợp, trong khi miền đó có 511 giá trị. | Bù hai 8 bit: `-128..127`; không dấu 8 bit: `0..255`. |
-| “Số âm được ghi bằng ký tự dấu trừ phía trước bit.” | Máy dùng mã bit theo quy ước; không có “ký tự trừ” trong số nguyên bù hai cố định. | Giải mã theo bù hai, ví dụ `1111 1111` là `-1` với 8 bit. |
-| “Thêm các số 0 ở đầu luôn giữ giá trị.” | Mở rộng số âm có dấu bằng 0 có thể đổi giá trị. | Dùng mở rộng dấu khi bảo toàn số có dấu. |
-| “Tràn có dấu chỉ cần xem có carry-out.” | Carry-out là tín hiệu khác với tràn phạm vi có dấu. | Dùng điều kiện tràn có dấu hoặc kiểm tra miền. |
-| “Ép kiểu nhỏ hơn chỉ làm số chiếm ít bộ nhớ.” | Có thể làm mất bit cao và đổi giá trị. | Kiểm tra miền trước khi thu hẹp. |
-| “Python cộng không tràn nên chương trình bên ngoài cũng không tràn.” | Kiểu số và quy tắc ngôn ngữ khác nhau. | Xem giới hạn ở mọi biên: API, driver, DB, tệp, giao thức. |
-| “Một số lưu được trong kiểu thì luôn hợp lệ.” | Miền biểu diễn rộng hơn miền nghiệp vụ. | Kiểm tra điều kiện nghiệp vụ độc lập với khả năng lưu. |
+| "Leftmost bit 1 always means negative." | True only in certain signed interpretations like two's complement; false for unsigned. | Must know bit width, encoding, and data type. |
+| "8 bits can represent -255 to +255." | 8 bits have only 256 combinations, while that range has 511 values. | 8-bit two's complement: `-128..127`; 8-bit unsigned: `0..255`. |
+| "Negative numbers are stored with a minus character before the bits." | Machines use bit codes by convention; there is no "minus character" in fixed two's complement integers. | Decode per two's complement, e.g., `1111 1111` is `-1` in 8 bits. |
+| "Prepending 0s always preserves value." | Zero-extending a negative signed number changes its value. | Use sign extension to preserve signed numbers. |
+| "Signed overflow just means checking carry-out." | Carry-out is a different signal from signed range overflow. | Use signed overflow conditions or range checks. |
+| "Casting to a smaller type only saves memory." | Can drop high bits and alter the value. | Validate range before narrowing. |
+| "Python addition doesn't overflow so external programs won't either." | Languages and numeric types have different rules. | Check limits at every boundary: API, driver, DB, file, protocol. |
+| "Any number storable in the type is valid." | Representable range is wider than business range. | Enforce business constraints independently of storage capacity. |
 
-## 15. Bài tập vận dụng có lời giải
+## 15. Worked Practice Exercises
 
-### Bài tập 1 — Một mã, hai giá trị
+### Exercise 1 — One Code, Two Values
 
-**Đề:** Giải mã `1100 1000` theo unsigned 8 bit và signed bù hai 8 bit.
+**Problem:** Decode `1100 1000` as 8-bit unsigned and 8-bit signed two's complement.
 
-**Lời giải:** giá trị không dấu là `128 + 64 + 8 = 200`. Bit cao nhất bằng 1, nên giá trị có dấu là `200 - 256 = -56`. Cùng mã bit, khác cách diễn giải.
+**Solution:** unsigned value is `128 + 64 + 8 = 200`. Highest bit is 1, so signed value is `200 - 256 = -56`. Same bit code, different interpretation.
 
-### Bài tập 2 — Biểu diễn `-13` và `+13`
+### Exercise 2 — Representing `-13` and `+13`
 
-**Đề:** Ghi mẫu bit bù hai 8 bit cho `+13` và `-13`.
+**Problem:** Write the 8-bit two's complement bit patterns for `+13` and `-13`.
 
-**Lời giải:**
+**Solution:**
 
 ```text
  +13 = 0000 1101
- Đảo 1111 0010, cộng 1 -> 1111 0011 = -13
+ Invert 1111 0010, add 1 -> 1111 0011 = -13
 ```
 
-Kiểm tra: `1111 0011₂` có giá trị không dấu `243`, và `243 - 256 = -13`.
+Check: `1111 0011₂` has unsigned value `243`, and `243 - 256 = -13`.
 
-### Bài tập 3 — Số bit ít nhất
+### Exercise 3 — Minimum Bit Count
 
-**Đề:** Cần biểu diễn mọi số từ `-40` đến `+40` bằng bù hai. Cần ít nhất bao nhiêu bit?
+**Problem:** Need to represent all integers from `-40` to `+40` in two's complement. What is the minimum number of bits?
 
-**Lời giải:** 6 bit có dấu cho miền `-32..31` nên không đủ. 7 bit có dấu cho miền `-64..63` nên đủ. **Đáp án: 7 bit**, nếu xét số bit tối thiểu theo lý thuyết; kiểu nguyên có sẵn trong ngôn ngữ có thể rộng hơn.
+**Solution:** 6 signed bits give `-32..31`, not enough. 7 signed bits give `-64..63`, enough. **Answer: 7 bits**, in terms of theoretical minimum bit count; built-in language integer types may be wider.
 
-### Bài tập 4 — Tràn có dấu và không dấu
+### Exercise 4 — Signed and Unsigned Overflow
 
-**Đề:** Xét hai phép cộng ở 8 bit: `200 + 100` (không dấu) và `100 + 60` (có dấu bù hai). Tính kết quả toán học và kết quả cuốn vòng nếu chỉ giữ 8 bit.
+**Problem:** Consider two 8-bit additions: `200 + 100` (unsigned) and `100 + 60` (signed two's complement). Compute the mathematical results and the wrapping results if only 8 bits are kept.
 
-**Lời giải:** `200 + 100 = 300`; `300 mod 256 = 44`. Phép thứ hai `100 + 60 = 160` vượt `127`, mẫu 8 bit bằng `1010 0000`, giải mã có dấu thành `160 - 256 = -96`. Cả hai đều vượt miền của kiểu tương ứng, nhưng theo cách diễn giải khác nhau.
+**Solution:** `200 + 100 = 300`; `300 mod 256 = 44`. For the second, `100 + 60 = 160` exceeds `127`, 8-bit pattern is `1010 0000`, decoded as signed gives `160 - 256 = -96`. Both exceed their respective type's range, under different interpretations.
 
-### Bài tập 5 — Mở rộng dấu
+### Exercise 5 — Sign Extension
 
-**Đề:** Mã `1111 1011` đang là số có dấu bù hai 8 bit. Mở rộng sang 16 bit mà giữ giá trị, rồi cho biết kết quả nếu nhầm lẫn dùng zero extension.
+**Problem:** Code `1111 1011` is an 8-bit signed two's complement number. Extend it to 16 bits preserving value, and state what happens if zero extension is mistakenly used.
 
-**Lời giải:**
+**Solution:**
 
 ```text
 Sign extension: 1111 1111 1111 1011 = -5 (signed 16-bit)
 Zero extension: 0000 0000 1111 1011 = 251 (signed 16-bit)
 ```
 
-Mã 16 bit đầu tiên giữ giá trị `-5`; mã thứ hai biểu diễn `251`.
+The first 16-bit code preserves `-5`; the second represents `251`.
 
-### Bài tập 6 — Phân biệt “biểu diễn được” và “hợp lệ”
+### Exercise 6 — Distinguishing "Representable" from "Valid"
 
-**Đề:** Một API dùng trường không dấu 16 bit `quantity` nhưng chỉ chấp nhận số lượng từ 1 đến 1.000. Hãy phân loại `0`, `500`, `1000`, `1001`, `65535` và `65536`.
+**Problem:** An API uses a 16-bit unsigned field `quantity` but only accepts quantities from 1 to 1,000. Classify `0`, `500`, `1000`, `1001`, `65535`, and `65536`.
 
-**Đáp án tham khảo:**
+**Reference answer:**
 
-| Giá trị | Biểu diễn được bằng unsigned 16 bit? | Hợp lệ theo API? |
+| Value | Representable in unsigned 16-bit? | Valid per API? |
 | --- | --- | --- |
-| `0` | Có | Không |
-| `500` | Có | Có |
-| `1000` | Có | Có |
-| `1001` | Có | Không |
-| `65535` | Có | Không |
-| `65536` | Không | Không |
+| `0` | Yes | No |
+| `500` | Yes | Yes |
+| `1000` | Yes | Yes |
+| `1001` | Yes | No |
+| `65535` | Yes | No |
+| `65536` | No | No |
 
-Người lập trình cần kiểm tra **cả hai tầng** nếu dữ liệu đến từ nguồn chưa tin cậy: giải mã an toàn theo độ rộng/kiểu và đối chiếu với ràng buộc nghiệp vụ.
+Programmers must validate **both layers** when data comes from untrusted sources: decode safely per width/type and enforce business constraints.
 
-## 16. Bảng tra cứu nhanh và tự kiểm
+## 16. Quick Reference and Self-Check
 
-### Công thức cần nhớ
+### Formulas to Remember
 
-| Trường hợp | Công thức |
+| Case | Formula |
 | --- | --- |
-| Số mã của `n` bit | `2^n` |
-| Unsigned `n` bit | `0 … 2^n - 1` |
-| Signed bù hai `n` bit | `-2^(n-1) … 2^(n-1) - 1` |
-| Mã `n` bit của số nguyên `x` khi dùng wrapping | `x mod 2^n` |
-| Giải mã signed từ mẫu không dấu `U` | `U` nếu `U < 2^(n-1)`; ngược lại `U - 2^n` |
-| Mở rộng signed bù hai | Lặp bit cao nhất để giữ giá trị |
-| Mở rộng unsigned | Thêm các bit 0 bên trái |
+| Number of codes in `n` bits | `2^n` |
+| `n`-bit unsigned | `0 … 2^n - 1` |
+| `n`-bit signed two's complement | `-2^(n-1) … 2^(n-1) - 1` |
+| `n`-bit code of integer `x` with wrapping | `x mod 2^n` |
+| Signed decode from unsigned pattern `U` | `U` if `U < 2^(n-1)`; otherwise `U - 2^n` |
+| Signed two's complement extension | Replicate highest bit to preserve value |
+| Unsigned extension | Prepend 0 bits on the left |
 
-Trước khi làm việc với một kiểu số nguyên cố định, hãy tự hỏi:
+Before working with a fixed integer type, ask yourself:
 
-1. Đây là **giá trị toán học**, **mẫu bit**, hay **số đã được giải mã**?
-2. Độ rộng bao nhiêu bit, có dấu hay không, dùng bù hai hay quy ước khác?
-3. Miền giá trị **biểu diễn được** là gì; miền **hợp lệ theo nghiệp vụ** là gì?
-4. Các phép tính trung gian có thể vượt miền không; khi đó chương trình cần **báo lỗi, bão hòa hay cuốn vòng**?
-5. Nếu đọc/ghi byte, bên gửi và bên nhận có thống nhất **byte order, signedness và width** không?
-6. Khi đổi độ rộng, ta có đang **bảo toàn giá trị**, hay chỉ giữ các bit thấp?
+1. Is this a **mathematical value**, a **bit pattern**, or a **decoded number**?
+2. How many bits wide is it, is it signed or unsigned, and does it use two's complement or another convention?
+3. What is the **representable** range, and what is the **business-valid** range?
+4. Can intermediate operations exceed the range; if so, should the program **raise an error, saturate, or wrap**?
+5. When reading/writing bytes, do sender and receiver agree on **byte order, signedness, and width**?
+6. When changing width, am I **preserving value**, or merely keeping the low bits?
 
-## 17. Kết luận
+## 17. Conclusion
 
-Số nguyên trong toán học không bị giới hạn, nhưng với `n` bit, máy chỉ có `2^n` mẫu mã. Cách phân bổ những mã đó quyết định miền giá trị: số không dấu dùng toàn bộ mã cho `0..2^n-1`, còn số có dấu bù hai dùng miền `-2^(n-1)..2^(n-1)-1`. **Cùng một dãy bit có thể mang những giá trị khác nhau nếu thay đổi độ rộng hoặc cách diễn giải.**
+Mathematical integers are unbounded, yet with `n` bits a computer has only `2^n` code patterns. How those codes are allocated determines the value range: unsigned numbers use all codes for `0..2^n-1`, while signed two's complement uses `-2^(n-1)..2^(n-1)-1`. **The same bit sequence can carry different values if width or interpretation changes.**
 
-Hiểu bù hai giúp giải thích số âm, giới hạn không đối xứng, phép cộng modulo, tràn số, mở rộng dấu và mất dữ liệu khi thu hẹp kiểu. Khi lập trình thực tế, cần thêm một lớp suy nghĩ: **ngôn ngữ xử lý tràn ra sao, dữ liệu được lưu và truyền theo quy ước nào, và giới hạn nghiệp vụ có chặt hơn giới hạn kiểu dữ liệu hay không**. Đó là cách chuyển kiến thức biểu diễn thông tin thành quyết định kỹ thuật có thể kiểm chứng và an toàn hơn.
+Understanding two's complement explains negative numbers, asymmetric bounds, modulo arithmetic, overflow, sign extension, and data loss during narrowing. In practical programming, add one more layer of thinking: **how does the language handle overflow, by what conventions is data stored and transmitted, and are business bounds stricter than type bounds?** That is how knowledge of information representation translates into verifiable, safer engineering decisions.

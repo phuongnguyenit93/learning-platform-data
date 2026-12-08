@@ -1,98 +1,98 @@
-# Diễn tập phục hồi với mục tiêu RPO và RTO
+# Recovery Drills with RPO and RTO Targets
 
-Một bản snapshot chỉ có giá trị vận hành khi đội ngũ có thể khôi phục nó trong thời gian đã cam kết và chứng minh dữ liệu sau phục hồi đáp ứng yêu cầu nghiệp vụ. Vì vậy, chiến lược backup Elasticsearch cần được thiết kế cùng mục tiêu RPO (Recovery Point Objective) và RTO (Recovery Time Objective), sau đó được kiểm chứng bằng các buổi diễn tập phục hồi định kỳ.
+A snapshot only has operational value when the team can restore it within committed timeframes and prove that recovered data meets business requirements. Therefore, an Elasticsearch backup strategy must be designed alongside RPO (Recovery Point Objective) and RTO (Recovery Time Objective) targets and validated through periodic recovery drills.
 
-RPO trả lời câu hỏi **doanh nghiệp chấp nhận mất tối đa bao nhiêu dữ liệu** khi xảy ra sự cố. RTO trả lời câu hỏi **dịch vụ được phép gián đoạn tối đa bao lâu** trước khi phải hoạt động trở lại. Hai mục tiêu này phụ thuộc vào tần suất snapshot, thời gian snapshot hoàn tất, khả năng truy cập repository, năng lực cluster đích, thời gian phục hồi shard, bước kiểm tra dữ liệu và quy trình chuyển ứng dụng sang cluster phục hồi.
+RPO answers **how much data loss the business can tolerate** during an incident. RTO answers **how long the service may be disrupted** before it must return to operation. Both targets depend on snapshot frequency, snapshot completion duration, repository accessibility, target cluster capacity, shard recovery time, data verification steps, and application cutover procedures.
 
-Elasticsearch Snapshot and Restore tạo bản sao dữ liệu ở repository bên ngoài cluster. Snapshot có thể được tạo khi cluster vẫn đang hoạt động và được lưu theo cơ chế tăng dần, nhưng nó không thay thế việc kiểm thử restore. Một cluster có hàng nghìn snapshot thành công vẫn có thể không đáp ứng RTO nếu repository không truy cập được, phiên bản không tương thích, thiếu template, thiếu cấu hình node hoặc đội ngũ chưa từng thực hiện cutover.
+Elasticsearch Snapshot and Restore creates data copies in an external repository outside the cluster. Snapshots can be taken while the cluster remains active and are stored incrementally, yet they do not replace restore testing. A cluster with thousands of successful snapshots can still fail to meet RTO if the repository is unreachable, versions are incompatible, templates are missing, node configurations are absent, or the team has never executed a cutover.
 
-## 1. RPO và RTO trong hệ thống Elasticsearch
+## 1. RPO and RTO in Elasticsearch systems
 
-### 1.1. RPO: giới hạn mất dữ liệu
+### 1.1. RPO: limit on data loss
 
-RPO là khoảng thời gian dữ liệu tối đa mà tổ chức chấp nhận bị mất khi khôi phục về một điểm trước sự cố. Ví dụ, RPO 15 phút nghĩa là sau khi phục hồi, dữ liệu có thể thiếu các thay đổi gần nhất nhưng khoảng mất dữ liệu phải nằm trong giới hạn 15 phút theo cách đo đã thống nhất.
+RPO is the maximum time span of data an organization tolerates losing when restoring to a pre-incident point. For example, a 15-minute RPO means that after recovery, data may lack the most recent changes, yet the data loss window must stay within 15 minutes per the agreed measurement method.
 
-RPO không đồng nghĩa với lịch chạy snapshot. Nếu SLM được cấu hình chạy mỗi 15 phút, điều đó không tự động bảo đảm RPO đúng 15 phút. Snapshot có thời gian bắt đầu và kết thúc; mỗi shard được chụp tại một thời điểm trong khoảng đó. Ngoài ra, snapshot có thể thất bại, hoàn tất chậm, bị đánh dấu partial hoặc chưa được xác nhận là có thể phục hồi. Cần đo điểm dữ liệu mới nhất thực sự có trong snapshot thành công gần nhất.
+RPO is not synonymous with snapshot schedule interval. Configuring SLM to run every 15 minutes does not automatically guarantee an exact 15-minute RPO. Snapshots have start and end times; each shard is captured at some point during that window. Moreover, snapshots can fail, complete slowly, be marked partial, or remain unverified as restorable. Measure the latest actual data point present in the most recent successful snapshot.
 
-Nếu dữ liệu được ghi đồng thời vào nhiều index có quan hệ nghiệp vụ, thời điểm capture của từng shard có thể khác nhau. Một snapshot không đại diện cho một thời điểm transaction duy nhất trên toàn cluster. Khi cần tính nhất quán xuyên nhiều index, hãy dùng application checkpoint, tạm dừng luồng ghi trong khoảng capture phù hợp hoặc thiết kế cơ chế replay từ event log/outbox sau khi restore.
+If data is written concurrently across multiple business-related indices, capture timestamps of individual shards may differ. A single snapshot does not represent a single cluster-wide transaction point. When cross-index consistency is required, use application checkpoints, pause writes during an appropriate capture window, or design an event-log/outbox replay mechanism after restore.
 
-### 1.2. RTO: giới hạn gián đoạn dịch vụ
+### 1.2. RTO: limit on service disruption
 
-RTO là khoảng thời gian tối đa từ mốc bắt đầu sự cố đã thống nhất đến khi dịch vụ đáp ứng lại tiêu chí hoạt động. Với Elasticsearch, không nên coi thời điểm API `_restore` trả về là thời điểm kết thúc RTO.
+RTO is the maximum elapsed time from an agreed incident start milestone until the service once again meets operational criteria. With Elasticsearch, do not treat the moment the `_restore` API returns as the end of RTO.
 
-Một quy trình phục hồi thường bao gồm:
+A recovery workflow typically includes:
 
-1. Phát hiện sự cố, xác nhận phạm vi và quyết định kích hoạt DR.
-2. Cấp phát hoặc xác nhận cluster đích, node, dung lượng và phiên bản.
-3. Kết nối repository, kiểm tra snapshot và quyền truy cập.
-4. Restore dữ liệu, chờ primary shard recovery và replica allocation.
-5. Khôi phục hoặc xác nhận templates, aliases, pipelines, ILM và feature states cần thiết.
-6. Kiểm tra dữ liệu, quyền truy cập, query quan trọng và luồng ghi.
-7. Chuyển ứng dụng, DNS, load balancer hoặc endpoint sang cluster phục hồi.
-8. Theo dõi sau cutover và xác nhận dịch vụ ổn định.
+1. Incident detection, scope confirmation, and DR activation decision.
+2. Provisioning or verifying the target cluster, nodes, storage capacity, and version.
+3. Connecting the repository, inspecting snapshots, and checking access permissions.
+4. Restoring data, waiting for primary shard recovery and replica allocation.
+5. Restoring or verifying required templates, aliases, pipelines, ILM, and feature states.
+6. Verifying data, access permissions, critical queries, and write flows.
+7. Switching applications, DNS, load balancers, or endpoints to the recovery cluster.
+8. Post-cutover monitoring and confirming service stability.
 
-RTO nên kết thúc khi các luồng nghiệp vụ được chọn đã hoạt động, dữ liệu đạt tiêu chí kiểm tra và nhóm vận hành chấp nhận mở lại traffic. Nếu chỉ đo thời gian shard recovery, RTO sẽ thấp hơn thực tế.
+RTO should end when selected business flows operate properly, data meets verification criteria, and operations accepts reopening traffic. Measuring shard recovery time alone understates true RTO.
 
-### 1.3. Ví dụ về mục tiêu
+### 1.3. Target example
 
-Giả sử hệ thống đơn hàng đặt mục tiêu RPO 10 phút và RTO 60 phút:
+Suppose an orders system sets a 10-minute RPO and a 60-minute RTO:
 
-| Chỉ tiêu | Mục tiêu | Cách xác nhận |
+| Metric | Target | Verification method |
 | --- | --- | --- |
-| RPO | Không mất quá 10 phút dữ liệu | So sánh watermark/event ID mới nhất trong dữ liệu phục hồi với watermark của nguồn ghi tại thời điểm sự cố |
-| RTO | Khôi phục dịch vụ trong 60 phút | Đo từ lúc incident được tuyên bố đến khi kiểm tra đọc/ghi và cutover hoàn tất |
-| Snapshot | Có snapshot thành công thường xuyên hơn giới hạn RPO | Theo dõi lịch, thời gian capture, trạng thái và watermark; không chỉ kiểm tra policy tồn tại |
-| Restore | Hoàn tất trong ngân sách thời gian còn lại | Đo thời gian cấp cluster, restore, recovery, validation và cutover riêng biệt |
+| RPO | Lose no more than 10 minutes of data | Compare latest watermark/event ID in recovered data against write source watermark at incident time |
+| RTO | Restore service within 60 minutes | Measure from incident declaration until read/write verification and cutover finish |
+| Snapshot | Successful snapshots more frequent than RPO limit | Track schedule, capture duration, status, and watermark; do not just check policy existence |
+| Restore | Complete within remaining time budget | Measure cluster provisioning, restore, recovery, validation, and cutover separately |
 
-Các con số trên chỉ là ví dụ. Mục tiêu thực tế phải do chủ sở hữu nghiệp vụ, vận hành và bảo mật thống nhất dựa trên mức độ ảnh hưởng của việc mất dữ liệu hoặc gián đoạn dịch vụ.
+These figures are examples only. Actual targets must be agreed upon by business, operations, and security owners based on the impact of data loss or downtime.
 
-## 2. Snapshot không giống replica hay bản sao thư mục dữ liệu
+## 2. Snapshots are not replicas or data directory copies
 
-Replica giúp cluster tiếp tục phục vụ khi một shard copy hoặc node gặp lỗi. Tuy nhiên, thao tác xóa nhầm, cập nhật sai, lỗi ứng dụng hoặc dữ liệu bị hỏng có thể được ghi nhận và lan sang replica. Replica phục vụ tính sẵn sàng; snapshot phục vụ phục hồi về một trạng thái dữ liệu trước đó.
+Replicas help a cluster continue serving when a shard copy or node fails. However, accidental deletes, erroneous updates, application bugs, or corrupted data are recorded and propagated to replicas. Replicas serve availability; snapshots serve recovery to an earlier data state.
 
-Snapshot được lưu trong snapshot repository bên ngoài cluster. Elasticsearch sao chép các Lucene segment cần thiết vào repository và tái sử dụng segment bất biến giữa các snapshot, nhờ đó snapshot tiếp theo thường chỉ phải ghi phần dữ liệu mới. Mỗi snapshot vẫn có thể được quản lý như một bản độc lập về mặt logic; xóa một snapshot bằng API sẽ chỉ loại bỏ dữ liệu không còn được snapshot khác tham chiếu.
+Snapshots are stored in a snapshot repository outside the cluster. Elasticsearch copies needed Lucene segments to the repository and reuses immutable segments across snapshots, so subsequent snapshots typically write only new data. Each snapshot can still be managed as a logically independent copy; deleting a snapshot via API removes only data no longer referenced by other snapshots.
 
-Không sao chép trực tiếp thư mục data của một node Elasticsearch đang chạy để thay thế Snapshot and Restore. Cách đó không bảo đảm tính nhất quán của shard, cluster state hoặc repository metadata. Hãy dùng Snapshot API hoặc công cụ Snapshot and Restore được hỗ trợ.
+Never directly copy a running Elasticsearch node's data directory as a substitute for Snapshot and Restore. That approach does not guarantee consistency of shards, cluster state, or repository metadata. Always use the Snapshot API or supported Snapshot and Restore tools.
 
-### 2.1. Snapshot chứa những gì?
+### 2.1. What does a snapshot contain?
 
-Một snapshot cluster thông thường có thể chứa các index, data stream và cluster state được chọn. Cluster state có thể gồm persistent cluster settings, index templates, ingest pipelines, ILM policies và stored scripts. Snapshot cũng có thể chứa feature states, ví dụ dữ liệu cấu hình nội bộ của Elasticsearch Security, Kibana, Fleet hoặc Watcher, tùy phiên bản và lựa chọn khi tạo snapshot.
+A typical cluster snapshot can contain selected indices, data streams, and cluster state. Cluster state can include persistent cluster settings, index templates, ingest pipelines, ILM policies, and stored scripts. Snapshots can also include feature states, such as internal configuration data for Elasticsearch Security, Kibana, Fleet, or Watcher, depending on version and creation options.
 
-Có những thành phần cần backup riêng vì không nằm trong snapshot:
+Certain items require separate backups because they are not inside snapshots:
 
-- File cấu hình node như `elasticsearch.yml`, JVM options, keystore và cấu hình logging.
-- File cấu hình bảo mật bên ngoài, ví dụ file realm và các file certificate/key do tổ chức quản lý.
-- Thông tin đăng ký snapshot repository trên cluster.
+- Node configuration files such as `elasticsearch.yml`, JVM options, keystores, and logging configurations.
+- External security config files, such as file realms and organization-managed certificate/key files.
+- Snapshot repository registration details on the cluster.
 - Transient cluster settings.
-- Cấu hình hạ tầng như DNS, load balancer, firewall, service account, secret manager và manifest triển khai.
+- Infrastructure configurations such as DNS, load balancers, firewalls, service accounts, secret managers, and deployment manifests.
 
-Vì vậy, DR plan cần backup cả snapshot lẫn cấu hình triển khai dưới dạng Infrastructure as Code hoặc kho cấu hình được bảo vệ. Không giả định restore snapshot sẽ tự dựng lại toàn bộ máy chủ và network.
+Accordingly, a DR plan must back up both snapshots and deployment configurations as Infrastructure as Code or a secured config store. Do not assume restoring a snapshot automatically rebuilds servers and networks.
 
-### 2.2. Feature states và system indices
+### 2.2. Feature states and system indices
 
-Với Elasticsearch 8 trở lên, system indices và system data streams được backup/restore thông qua feature states. Không thể tùy ý restore system index như một index nghiệp vụ thông thường. Dùng `GET _features` để xem các feature state mà phiên bản đang chạy hỗ trợ.
+In Elasticsearch 8 and newer, system indices and system data streams are backed up/restored via feature states. System indices cannot be arbitrarily restored like regular business indices. Use `GET _features` to view the feature states supported by the running version.
 
-Feature state `security` có thể chứa dữ liệu hệ thống dùng cho user, role và cấu hình bảo mật lưu trong Elasticsearch. Restore feature state này có thể ghi đè các system indices xác thực hiện tại và khiến thông tin đăng nhập đang dùng không còn hợp lệ. Trước khi restore, cần có phương án break-glass phù hợp: quyền truy cập quản trị ngoài luồng, file realm user tạm thời trên self-managed cluster hoặc quyền truy cập API Console theo khả năng của môi trường managed.
+The `security` feature state can hold system data used for users, roles, and security settings stored in Elasticsearch. Restoring this feature state can overwrite current authentication system indices and invalidate active login credentials. Before restoring, prepare an appropriate break-glass method: out-of-band admin access, a temporary file-realm user on self-managed clusters, or API Console access per managed-environment capabilities.
 
-### 2.3. Snapshot chỉ bao gồm index đang mở
+### 2.3. Snapshots include only open indices
 
-Snapshot chỉ backup các index đang mở. Index đã đóng không được đưa vào snapshot và không thể phục hồi dữ liệu của index đó từ snapshot được tạo trong trạng thái đóng. Trước khi thiết kế phạm vi backup, hãy xác định index nào được đóng bởi ILM hoặc thao tác vận hành và kiểm tra snapshot contents để tránh khoảng trống dữ liệu.
+Snapshots back up only open indices. Closed indices are excluded from snapshots and cannot have their data recovered from a snapshot taken while closed. Before finalizing backup scope, identify any indices closed by ILM or operational actions and inspect snapshot contents to prevent data gaps.
 
-## 3. Thiết kế snapshot repository cho DR
+## 3. Designing a snapshot repository for DR
 
-Repository phải nằm ngoài cluster đang được bảo vệ. Có thể dùng object storage như S3, Azure Blob hoặc Google Cloud Storage, hoặc shared filesystem được cấu hình đúng cho tất cả node liên quan. Repository cần đáp ứng tính nhất quán, khả năng truy cập đồng thời, dung lượng, bảo mật và độ bền phù hợp với mục tiêu phục hồi.
+The repository must reside outside the cluster being protected. You can use object storage such as S3, Azure Blob, or Google Cloud Storage, or a shared filesystem properly configured across all relevant nodes. The repository must provide consistency, concurrent access support, capacity, security, and durability aligned with recovery objectives.
 
-### 3.1. Ví dụ repository dùng shared filesystem
+### 3.1. Shared filesystem repository example
 
-Ví dụ self-managed cluster dùng filesystem repository. Đường dẫn cần được mount với cùng nội dung trên các node đủ điều kiện và được khai báo trong `path.repo` trên các node cần truy cập repository:
+Example self-managed cluster using a filesystem repository. The path must be mounted with identical contents on eligible nodes and declared in `path.repo` on nodes requiring repository access:
 
 ```yaml
-# elasticsearch.yml trên các node liên quan
+# elasticsearch.yml on relevant nodes
 path.repo:
   - /mnt/es-snapshots
 ```
 
-Sau khi áp dụng cấu hình node-level theo quy trình triển khai, đăng ký repository:
+After applying node-level configuration per deployment procedures, register the repository:
 
 ```http
 PUT _snapshot/dr_repository
@@ -105,11 +105,11 @@ PUT _snapshot/dr_repository
 }
 ```
 
-Đường dẫn phải nằm bên dưới một trong các thư mục `path.repo` đã khai báo. Ví dụ này chỉ minh họa shared filesystem; với object storage, cần cài đặt/cấu hình repository plugin phù hợp, cấp quyền truy cập qua secure settings hoặc identity của workload và kiểm tra hướng dẫn của deployment.
+The path must lie beneath one of the declared `path.repo` directories. This example illustrates only a shared filesystem; for object storage, install/configure the matching repository plugin, grant access via secure settings or workload identity, and follow deployment guidelines.
 
-### 3.2. Không để nhiều cluster cùng ghi một repository
+### 3.2. Never let multiple clusters write to one repository
 
-Một repository không nên được nhiều cluster đăng ký với quyền ghi đồng thời. Nếu cluster production và cluster DR cùng cần truy cập một repository, cluster chính được quyền ghi; cluster còn lại đăng ký repository ở chế độ read-only:
+A single repository must not be registered with write permissions by multiple clusters simultaneously. If both production and DR clusters need access to one repository, the primary cluster gets write permissions while the other registers the repository in read-only mode:
 
 ```http
 PUT _snapshot/dr_repository
@@ -122,41 +122,41 @@ PUT _snapshot/dr_repository
 }
 ```
 
-Đăng ký lại repository trên cluster DR phải dùng cùng loại và vị trí repository, đồng thời bật `readonly: true`. Điều này tránh nhiều cluster cùng sửa metadata repository và giảm nguy cơ repository bị hỏng.
+Registering the repository on the DR cluster must use the same repository type and location while enabling `readonly: true`. This avoids multiple clusters modifying repository metadata simultaneously and reduces the risk of repository corruption.
 
-### 3.3. Xác minh repository
+### 3.3. Verifying the repository
 
-Sau khi đăng ký, Elasticsearch thực hiện kiểm tra repository trên các node liên quan. Có thể chủ động gọi API verify:
+After registration, Elasticsearch verifies the repository across relevant nodes. You can proactively call the verify API:
 
 ```http
 POST _snapshot/dr_repository/_verify
 ```
 
-API này kiểm tra các node có thể truy cập repository. Với storage tương thích S3 API hoặc hệ thống lưu trữ thay thế, cần kiểm tra thêm tính nhất quán và hành vi khi nhiều node truy cập đồng thời. Repository Analysis API có thể thực hiện các thao tác đọc/ghi để đánh giá hành vi và hiệu năng của storage:
+This API checks that nodes can reach the repository. For S3-compatible storage or alternative storage systems, also verify consistency and behavior under concurrent multi-node access. The Repository Analysis API can run read/write operations to evaluate storage behavior and performance:
 
 ```http
 POST _snapshot/dr_repository/_analyze
 ```
 
-Chạy phân tích repository trong môi trường có kế hoạch vì API tạo tải đọc/ghi. Nếu nghi ngờ repository bị hỏng, dừng mọi hoạt động ghi vào repository, chuyển repository sang read-only và làm theo hướng dẫn kiểm tra integrity của phiên bản đang dùng. API `_verify_integrity` có thể đọc lượng lớn metadata/blob và được đánh dấu experimental trong các phiên bản hiện hành; không xem đây là health check nhẹ chạy liên tục.
+Run repository analysis in planned windows because the API generates read/write load. If repository corruption is suspected, stop all writes to the repository, switch it to read-only, and follow integrity verification guidance for your version. The `_verify_integrity` API can read large amounts of metadata/blobs and is marked experimental in current versions; do not treat it as a lightweight continuous health check.
 
-### 3.4. Bảo vệ repository
+### 3.4. Protecting the repository
 
-- Dùng encryption at rest của storage và TLS khi truyền dữ liệu.
-- Cấp quyền tối thiểu cho Elasticsearch nodes để đọc/ghi đúng bucket hoặc path.
-- Tách quyền xóa snapshot khỏi quyền tạo snapshot nếu mô hình vận hành cho phép.
-- Bật versioning, object lock hoặc immutable retention ở storage khi chính sách yêu cầu chống sửa/xóa.
-- Theo dõi dung lượng, lỗi upload, throttling, request rate và thời gian snapshot.
-- Không xóa hoặc sửa file blob bên trong repository bằng công cụ filesystem/object storage thông thường.
-- Lưu thông tin repository, credential reference và cách khôi phục quyền truy cập trong runbook bảo mật.
+- Use storage encryption at rest and TLS in transit.
+- Grant least-privilege permissions for Elasticsearch nodes to read/write the exact bucket or path.
+- Separate snapshot deletion permissions from snapshot creation permissions if your operating model allows.
+- Enable versioning, object lock, or immutable retention at the storage layer when policies require anti-tampering/deletion protection.
+- Monitor capacity, upload errors, throttling, request rates, and snapshot duration.
+- Never delete or edit blob files inside the repository using standard filesystem/object storage tools.
+- Document repository details, credential references, and access recovery steps in a security runbook.
 
-## 4. Tự động hóa backup bằng Snapshot Lifecycle Management
+## 4. Automating backups with Snapshot Lifecycle Management
 
-Snapshot Lifecycle Management (SLM) tạo snapshot theo lịch và quản lý retention. Policy SLM cần repository đã đăng ký trước. Lịch chạy cần được chọn từ RPO và thời gian snapshot thực tế, còn retention cần đủ để khôi phục cả lỗi được phát hiện muộn.
+Snapshot Lifecycle Management (SLM) creates scheduled snapshots and manages retention. An SLM policy requires a pre-registered repository. The schedule must be chosen from RPO and actual snapshot durations, while retention must last long enough to recover from late-detected errors.
 
-### 4.1. Tạo policy snapshot dữ liệu thường xuyên
+### 4.1. Creating a frequent data snapshot policy
 
-Ví dụ policy tạo snapshot các index đơn hàng và khách hàng mỗi 10 phút, giữ tối đa 7 ngày:
+Example policy snapshotting order and customer indices every 10 minutes, retaining up to 7 days:
 
 ```http
 PUT _slm/policy/orders-dr-10m
@@ -178,13 +178,13 @@ PUT _slm/policy/orders-dr-10m
 }
 ```
 
-Với lịch 10 phút, một tuần có tối đa 1008 lần chạy theo lịch nếu không tính lần chạy thủ công. `min_count` giữ lại một số snapshot thành công tối thiểu ngay cả khi chúng đã quá tuổi; `max_count` giới hạn số snapshot thành công được giữ. Đây là ví dụ cho một nhóm dữ liệu, cần điều chỉnh theo dung lượng, chi phí và yêu cầu audit.
+On a 10-minute schedule, one week has at most 1,008 scheduled runs excluding manual executions. `min_count` keeps a minimum number of successful snapshots even after they exceed age limits; `max_count` caps retained successful snapshots. This is an example for one dataset and must be tuned for storage size, cost, and audit needs.
 
-`partial: false` yêu cầu snapshot thất bại nếu một hoặc nhiều index được chọn không có đủ primary shard. Cách này giúp tránh coi một snapshot thiếu shard là recovery point hoàn chỉnh. Nếu workload cần tạo partial snapshot để tiếp tục backup phần dữ liệu còn khả dụng, phải ghi nhận rõ trạng thái `PARTIAL` và không đưa nó vào danh sách recovery point đáp ứng RPO cho toàn bộ dữ liệu.
+`partial: false` causes the snapshot to fail if one or more selected indices lack all primary shards. This prevents treating a shard-missing snapshot as a complete recovery point. If a workload needs partial snapshots to continue backing up available data, explicitly track `PARTIAL` status and exclude it from recovery points satisfying full-dataset RPO.
 
-### 4.2. Backup cluster state và feature states
+### 4.2. Backing up cluster state and feature states
 
-Có thể tạo policy riêng để backup cấu hình nền tảng và các index cần thiết với cluster state:
+You can create a separate policy to back up platform configuration and required indices with cluster state:
 
 ```http
 PUT _slm/policy/platform-state-daily
@@ -206,11 +206,11 @@ PUT _slm/policy/platform-state-daily
 }
 ```
 
-Khi `include_global_state` được bật cho snapshot, cluster state và các feature states phù hợp có thể được đưa vào snapshot. Kiểm tra nội dung snapshot và feature states thực tế thay vì chỉ dựa vào cấu hình policy. Nếu tổ chức muốn backup riêng một số feature state, dùng `GET _features` và trường `feature_states` theo tài liệu của phiên bản hiện hành.
+When `include_global_state` is enabled for a snapshot, cluster state and applicable feature states can be included. Verify actual snapshot contents and feature states rather than relying solely on policy settings. If the organization wants to back up specific feature states separately, use `GET _features` and the `feature_states` field per current version documentation.
 
-### 4.3. Theo dõi SLM
+### 4.3. Monitoring SLM
 
-Các API thường dùng để kiểm tra policy và trạng thái SLM:
+Common APIs to check policies and SLM status:
 
 ```http
 GET _slm/status
@@ -219,89 +219,89 @@ GET _slm/policy/orders-dr-10m
 GET _snapshot/dr_repository/*?verbose=false
 ```
 
-Để chạy policy ngay trong buổi diễn tập:
+To execute a policy immediately during a drill:
 
 ```http
 POST _slm/policy/orders-dr-10m/_execute
 ```
 
-SLM chạy snapshot ở nền. Sau khi policy được thực thi, kiểm tra snapshot cụ thể, trạng thái `SUCCESS`/`PARTIAL`/`FAILED`, danh sách shard thành công/thất bại và thời gian hoàn tất. Theo dõi SLM history và alert khi policy thất bại liên tiếp hoặc không có snapshot thành công mới trong thời gian vượt ngưỡng.
+SLM runs snapshots in the background. After a policy executes, inspect the specific snapshot, `SUCCESS`/`PARTIAL`/`FAILED` status, successful/failed shard lists, and completion time. Monitor SLM history and alert on consecutive policy failures or when no new successful snapshot completes within threshold windows.
 
-Retention task chạy theo lịch riêng với lịch tạo snapshot. Đồng bộ thời gian trên các node để tránh retention tính tuổi snapshot sai. Không đặt retention quá ngắn so với thời gian phát hiện sự cố, điều tra và phê duyệt phục hồi.
+Retention tasks run on a separate schedule from snapshot creation. Synchronize clocks across nodes so retention does not miscalculate snapshot age. Never set retention shorter than incident detection, investigation, and recovery approval timelines.
 
-## 5. Tính RPO từ snapshot và nguồn dữ liệu
+## 5. Calculating RPO from snapshots and data sources
 
-### 5.1. Tần suất snapshot chỉ là một thành phần
+### 5.1. Snapshot frequency is only one factor
 
-Để ước lượng RPO, cần xem ít nhất:
+To estimate RPO, review at least:
 
-- Khoảng cách giữa các lần snapshot theo lịch.
-- Thời gian snapshot thực tế từ lúc bắt đầu đến lúc hoàn tất.
-- Độ trễ trước khi snapshot được xác nhận `SUCCESS` và có thể truy cập.
-- Thời điểm dữ liệu được ghi bền vững vào Elasticsearch.
-- Thời điểm capture dữ liệu của từng shard.
-- Khả năng replay sự kiện từ CDC, Kafka, transactional outbox hoặc nguồn dữ liệu gốc.
+- Interval between scheduled snapshots.
+- Actual snapshot duration from start to completion.
+- Delay before the snapshot is confirmed `SUCCESS` and accessible.
+- Time until data is durably written into Elasticsearch.
+- Capture timestamps of individual shards.
+- Replay capability from CDC, Kafka, transactional outboxes, or original data sources.
 
-Vì mỗi shard được chụp tại một thời điểm trong khoảng snapshot start/end, không thể dùng thời điểm snapshot hoàn tất làm watermark dữ liệu một cách máy móc. Nếu ứng dụng có event sequence hoặc checkpoint, hãy lưu checkpoint gần nhất mà snapshot đã bao phủ. Đây là cách đo RPO đáng tin cậy hơn chỉ so sánh timestamp file snapshot.
+Because each shard is captured at a point within the snapshot start/end window, you cannot mechanically treat snapshot completion time as the data watermark. If the application tracks event sequences or checkpoints, store the latest checkpoint covered by the snapshot. That measures RPO far more reliably than comparing snapshot file timestamps alone.
 
-### 5.2. Kết hợp snapshot với event replay
+### 5.2. Combining snapshots with event replay
 
-Nếu mục tiêu RPO ngắn hơn mức snapshot có thể đáp ứng, hãy cân nhắc kết hợp snapshot định kỳ với nguồn dữ liệu có thể replay. Ví dụ, snapshot phục hồi index đến checkpoint `orders-offset-890000`, sau đó consumer replay các event tiếp theo từ log bền vững. Cần bảo đảm replay idempotent, có thứ tự hoặc versioning phù hợp và có cách xác định checkpoint chính xác.
+If the RPO target is shorter than snapshots alone can satisfy, consider combining periodic snapshots with a replayable data source. For example, a snapshot restores the index up to checkpoint `orders-offset-890000`, and consumers then replay subsequent events from a durable log. Ensure replays are idempotent, properly ordered or versioned, and have an accurate checkpoint determination mechanism.
 
-Không thể replay an toàn chỉ bằng timestamp nếu event có thể đến trễ, trùng lặp hoặc được xử lý ngoài thứ tự. Nên lưu source offset, event ID hoặc sequence đã commit trong metadata của ứng dụng và đối chiếu với dữ liệu đã restore.
+Timestamp-only replay is unsafe if events can arrive late, duplicate, or process out of order. Store committed source offsets, event IDs, or sequences in application metadata and reconcile against restored data.
 
-### 5.3. Ví dụ đo RPO
+### 5.3. RPO measurement example
 
-Giả sử snapshot bắt đầu lúc 10:10 và hoàn tất lúc 10:13. Hệ thống gặp sự cố lúc 10:17. Trong buổi diễn tập, đội ngũ xác định watermark cuối cùng có mặt trong dữ liệu phục hồi là 10:12. Khoảng mất dữ liệu đo được là khoảng 5 phút so với thời điểm sự cố.
+Suppose a snapshot starts at 10:10 and finishes at 10:13. The system fails at 10:17. During the drill, the team determines the latest watermark present in recovered data is 10:12. The measured data loss window is roughly 5 minutes relative to the incident time.
 
-Nếu mục tiêu RPO là 10 phút, lần diễn tập này đạt mục tiêu. Tuy nhiên, cần lặp lại với tải cao, snapshot chậm, một shard đang recovery và repository có throttling để tìm trường hợp xấu nhất. Một lần đạt RPO không chứng minh mọi lần phục hồi đều đạt.
+If the RPO target is 10 minutes, this drill meets the target. However, repeat under heavy load, slow snapshots, recovering shards, and throttled repositories to find worst-case bounds. Passing RPO once does not prove every recovery will meet it.
 
-## 6. Chuẩn bị cluster phục hồi
+## 6. Preparing the recovery cluster
 
-RTO thường bị đánh giá thấp khi chỉ đo thao tác restore. Một cluster DR có thể cần nhiều thời gian để cấp phát, nhận cấu hình, mount repository và phục hồi replica.
+RTO is frequently underestimated when only measuring the restore call. A DR cluster can take substantial time to provision, receive configurations, mount repositories, and recover replicas.
 
-Trước khi diễn tập, chuẩn bị:
+Before a drill, prepare:
 
-- Cluster đích có phiên bản tương thích với snapshot và các index cần restore.
-- Đủ dung lượng đĩa, RAM, CPU và network bandwidth cho dữ liệu phục hồi cùng replica.
-- Node roles và topology phù hợp; kiểm tra allocation filtering hoặc tier preference có thể chặn shard.
-- Repository đã được đăng ký read-only trên cluster DR.
-- Credentials, TLS certificates, keystore và cấu hình node được cấp từ nguồn được bảo vệ.
-- Index templates cần thiết cho data stream, ingest pipelines, ILM policies, stored scripts và aliases.
-- Quyền truy cập của ứng dụng, API key, user và role cần cho luồng kiểm tra.
-- Endpoint, DNS, load balancer và quy trình cutover/rollback.
-- Nguồn dữ liệu để đối chiếu số lượng document, tổng hợp nghiệp vụ và source checkpoint.
+- Target cluster on a version compatible with the snapshot and indices to restore.
+- Sufficient disk, RAM, CPU, and network bandwidth for restored data plus replicas.
+- Suitable node roles and topology; check allocation filtering or tier preferences that might block shards.
+- Repository registered read-only on the DR cluster.
+- Credentials, TLS certificates, keystores, and node configs sourced from secured stores.
+- Required index templates for data streams, ingest pipelines, ILM policies, stored scripts, and aliases.
+- Application access permissions, API keys, users, and roles needed for test flows.
+- Endpoints, DNS, load balancers, and cutover/rollback procedures.
+- Reference data sources to reconcile document counts, business totals, and source checkpoints.
 
-Nếu restore data stream, cluster đích cần có index template phù hợp với data stream. Nếu template không có, data stream có thể không rollover hoặc tạo backing index mới đúng cách.
+When restoring a data stream, the target cluster needs a matching data stream index template. Without the template, the data stream may fail to roll over or create new backing indices properly.
 
-### 6.1. Kiểm tra tương thích phiên bản
+### 6.1. Checking version compatibility
 
-Snapshot chỉ có thể restore khi phiên bản snapshot, cluster đích và phiên bản tạo index tương thích. Không thể restore snapshot vào phiên bản Elasticsearch cũ hơn phiên bản đã tạo snapshot. Khi thiết kế DR cho nâng cấp, phải kiểm tra bảng tương thích chính thức và diễn tập đường phục hồi của chính phiên bản nguồn/đích.
+A snapshot can only be restored when snapshot version, target cluster version, and index creation versions are compatible. Never restore a snapshot onto an Elasticsearch version older than the version that created the snapshot. When planning DR for upgrades, inspect official compatibility tables and drill recovery paths for the exact source/target versions.
 
-Không giả định snapshot là phương tiện rollback tùy ý sau khi nâng cấp. Nếu cần quay lại phiên bản cũ, phải giữ snapshot phù hợp được tạo trước nâng cấp và cluster đích ở phiên bản tương ứng, đồng thời xác nhận repository vẫn truy cập được.
+Do not assume snapshots serve as an arbitrary post-upgrade rollback tool. If returning to an older version is needed, retain a suitable pre-upgrade snapshot and a target cluster on that matching version, confirming the repository remains accessible.
 
-### 6.2. Cluster state và cấu hình node
+### 6.2. Cluster state and node configuration
 
-Khi restore vào một cluster đang tồn tại, hãy quyết định rõ có restore cluster state hay không. `include_global_state: true` có thể thay thế persistent cluster settings, index templates không phải legacy, ingest pipelines và ILM policies trên cluster đích; legacy templates có quy tắc merge riêng. Điều này có thể làm thay đổi cấu hình của cluster DR đang hoạt động.
+When restoring into an existing cluster, explicitly decide whether to restore cluster state. `include_global_state: true` can replace persistent cluster settings, composable index templates, ingest pipelines, and ILM policies on the target cluster; legacy templates follow separate merge rules. This can alter the configuration of a running DR cluster.
 
-Đối với bài diễn tập phục hồi dữ liệu nghiệp vụ trên cluster DR đã được chuẩn bị, thường nên dùng `include_global_state: false`, restore đúng index cần thiết và áp dụng cấu hình qua quy trình IaC. Chỉ restore global state khi kịch bản yêu cầu và đội ngũ hiểu rõ tác động lên cấu hình hiện tại.
+For business data recovery drills on a pre-configured DR cluster, typically use `include_global_state: false`, restore only needed indices, and apply configurations through IaC pipelines. Restore global state only when the scenario requires it and the team understands its impact on existing settings.
 
-## 7. Quy trình restore an toàn
+## 7. Safe restore procedure
 
-### 7.1. Liệt kê snapshot và xác nhận recovery point
+### 7.1. Listing snapshots and confirming the recovery point
 
-Trên cluster phục hồi, xác nhận repository đã đăng ký và đọc được snapshot:
+On the recovery cluster, confirm the repository is registered and snapshots are readable:
 
 ```http
 GET _snapshot
 GET _snapshot/dr_repository/*?verbose=true
 ```
 
-Kiểm tra snapshot name, trạng thái, thời điểm bắt đầu/kết thúc, index/data stream được chứa, shard failures, feature states và metadata checkpoint. Chọn snapshot `SUCCESS` gần nhất đáp ứng phạm vi dữ liệu cần phục hồi. Nếu snapshot là `PARTIAL`, xác định chính xác shard thiếu và quyết định có nguồn phục hồi thay thế hay không.
+Inspect snapshot name, status, start/end timestamps, included indices/data streams, shard failures, feature states, and checkpoint metadata. Select the latest `SUCCESS` snapshot covering the required data scope. If a snapshot is `PARTIAL`, identify the exact missing shards and determine whether an alternative recovery source exists.
 
-### 7.2. Restore sang tên mới để kiểm thử
+### 7.2. Restoring to a new name for testing
 
-Trong buổi diễn tập, ưu tiên restore sang tên mới để giữ nguyên dữ liệu hiện có trên cluster đích. Ví dụ:
+During drills, prefer restoring to a new name to preserve existing data on the target cluster. Example:
 
 ```http
 POST _snapshot/dr_repository/orders-dr-snapshot/_restore?wait_for_completion=true
@@ -316,17 +316,17 @@ POST _snapshot/dr_repository/orders-dr-snapshot/_restore?wait_for_completion=tru
 }
 ```
 
-Request này minh họa restore các index được chọn với prefix `drill-`. Nếu snapshot chứa data stream, rename data stream cũng đổi tên backing indices. Kiểm tra tên đích để tránh xung đột; nếu nhiều tên sau rename bị trùng, restore sẽ thất bại. Với data stream được đổi tên, cần có index template khớp pattern tên mới để data stream tiếp tục rollover và tạo backing index. Vì `include_aliases` đang là `false`, alias trong snapshot không được restore; hãy tạo lại alias cần thiết sau khi kiểm tra index đích.
+This request illustrates restoring selected indices with prefix `drill-`. If the snapshot contains data streams, renaming a data stream also renames its backing indices. Check target names to prevent collisions; if multiple renamed targets collide, the restore fails. For renamed data streams, an index template matching the new name pattern is needed so the stream continues rolling over and creating backing indices. Because `include_aliases` is `false`, aliases in the snapshot are not restored; recreate required aliases after validating the target indices.
 
-### 7.3. Restore tại chỗ khi có sự cố thật
+### 7.3. Restoring in place during a real incident
 
-Restore trực tiếp về tên index đang tồn tại cần được kiểm soát chặt. Elasticsearch không restore đè một index đang mở. Có thể phải đóng index hiện tại và bảo đảm số primary shard của index đích trùng với index trong snapshot; trong một số tình huống phải xóa index đích trước khi restore.
+Restoring directly onto existing index names requires tight control. Elasticsearch will not overwrite an open index. You may need to close the current index and ensure the target index's primary shard count matches the snapshot; in some situations, you must delete the target index before restoring.
 
-Nếu xóa index, tạm dừng các luồng ghi có thể tự tạo lại index trong lúc restore. Chỉ nhắm đến tên index đã xác định; tránh lệnh wildcard có khả năng xóa system indices hoặc dữ liệu ngoài phạm vi. Với data stream, cần xử lý đúng data stream và backing indices.
+If deleting an index, pause write streams that could auto-create the index during restore. Target only explicitly identified index names; avoid wildcard commands capable of deleting system indices or out-of-scope data. For data streams, handle both the data stream and its backing indices properly.
 
-### 7.4. Restore feature state
+### 7.4. Restoring feature states
 
-System indices không được restore như index nghiệp vụ thông thường. Dùng `feature_states` theo API. Ví dụ khôi phục một feature state cụ thể mà không restore cluster state:
+System indices are not restored like regular business indices. Use `feature_states` per API. Example recovering a specific feature state without restoring cluster state:
 
 ```http
 POST _snapshot/dr_repository/platform-snapshot/_restore
@@ -337,13 +337,13 @@ POST _snapshot/dr_repository/platform-snapshot/_restore
 }
 ```
 
-Ví dụ chỉ minh họa cú pháp và cần điều chỉnh theo feature state được hỗ trợ trong phiên bản thực tế. Với `security`, chuẩn bị quyền truy cập break-glass trước vì dữ liệu xác thực hiện tại có thể bị ghi đè.
+This example illustrates syntax only and must be adapted to feature states supported by your actual version. For `security`, prepare break-glass access first because existing authentication data may be overwritten.
 
-## 8. Theo dõi quá trình phục hồi
+## 8. Monitoring the recovery process
 
-Restore sử dụng shard recovery. Sau khi primary shards được phục hồi, replica được tạo và phân bổ trên các node đủ điều kiện. Cluster có thể ở trạng thái `yellow` trong lúc replica chưa hoàn tất; trạng thái cuối cùng cần được đánh giá theo topology và tiêu chí sẵn sàng của hệ thống.
+Restore uses shard recovery. After primary shards recover, replicas are built and allocated across eligible nodes. The cluster may stay `yellow` while replicas finish; final status must be evaluated against the system's topology and readiness criteria.
 
-Các API hữu ích:
+Useful APIs:
 
 ```http
 GET _cluster/health?pretty
@@ -353,15 +353,15 @@ GET _cluster/pending_tasks
 GET _nodes/stats/fs,process,jvm
 ```
 
-Theo dõi:
+Monitor:
 
-- Số primary/replica shard đang initializing, recovering, started hoặc unassigned.
-- Tỷ lệ recovery hoàn tất và tốc độ truyền dữ liệu.
-- Disk free, I/O latency, CPU, heap/GC và network throughput.
-- Lỗi allocation, shard failure và pending cluster tasks.
-- Node restart, repository throttling hoặc lỗi xác thực storage.
+- Number of primary/replica shards initializing, recovering, started, or unassigned.
+- Recovery completion percentage and data transfer rates.
+- Free disk space, I/O latency, CPU, heap/GC, and network throughput.
+- Allocation errors, shard failures, and pending cluster tasks.
+- Node restarts, repository throttling, or storage authentication errors.
 
-Nếu shard không được phân bổ, dùng allocation explain để tìm nguyên nhân:
+If a shard stays unassigned, use allocation explain to diagnose why:
 
 ```http
 POST _cluster/allocation/explain
@@ -372,17 +372,17 @@ POST _cluster/allocation/explain
 }
 ```
 
-Ví dụ index/shard phải được thay bằng shard thực tế đang unassigned. Nguyên nhân có thể là thiếu dung lượng, allocation filtering, tier preference, shard limit, node không đủ role hoặc snapshot recovery thất bại.
+Example index/shard values must be replaced with the actual unassigned shard. Causes may include low disk space, allocation filtering, tier preferences, shard limits, missing node roles, or failed snapshot recovery.
 
-API restore hoàn tất không có nghĩa dịch vụ đã sẵn sàng. Kiểm tra số shard failed trong response, cluster health, alias, template, quyền truy cập và query nghiệp vụ trước khi cutover.
+Restore API completion does not mean the service is ready. Verify zero failed shards in responses, cluster health, aliases, templates, access permissions, and business queries before cutover.
 
-## 9. Xác minh dữ liệu sau restore
+## 9. Verifying data after restore
 
-Một buổi diễn tập đạt yêu cầu phải chứng minh dữ liệu phục hồi đúng và ứng dụng có thể dùng được. Không chỉ kiểm tra số lượng shard đã started.
+A passing drill must prove recovered data is accurate and usable by the application. Do not merely check the number of started shards.
 
-### 9.1. Kiểm tra cấu trúc index
+### 9.1. Checking index structure
 
-Kiểm tra index, mapping, settings, aliases và data streams:
+Inspect indices, mappings, settings, aliases, and data streams:
 
 ```http
 GET _cat/indices/drill-*?v
@@ -392,209 +392,209 @@ GET _alias
 GET _data_stream/*
 ```
 
-Đối chiếu các trường quan trọng, analyzer, normalizer, routing, shard count, replica setting, index lifecycle và alias write index. Với data stream, kiểm tra backing indices và template dùng cho rollover. Nếu restore bằng `include_aliases: false`, xác nhận alias đã được tạo lại và trỏ đúng index hoặc data stream trước khi chuyển ứng dụng.
+Compare critical fields, analyzers, normalizers, routing, shard counts, replica settings, index lifecycles, and alias write indices. For data streams, verify backing indices and rollover templates. If restored with `include_aliases: false`, confirm aliases have been recreated and point to the right indices or data streams before switching applications.
 
-### 9.2. Kiểm tra tính toàn vẹn nghiệp vụ
+### 9.2. Checking business integrity
 
-Chọn các phép kiểm tra có thể lặp lại:
+Choose repeatable checks:
 
-- So sánh document count theo ngày, tenant hoặc trạng thái với nguồn dữ liệu gốc.
-- Kiểm tra min/max timestamp và source offset/watermark mới nhất.
-- So sánh tổng tiền, số đơn hàng, số khách hàng hoặc các aggregate quan trọng.
-- Đọc một tập ID đã biết, xác nhận field bắt buộc và version/sequence hợp lệ.
-- Kiểm tra document đã xóa hoặc cập nhật trong giai đoạn gần snapshot có đúng trạng thái không.
-- Chạy các query quan trọng có filter, sort, aggregation và pagination giống ứng dụng.
+- Compare document counts by date, tenant, or status against original data sources.
+- Check min/max timestamps and latest source offsets/watermarks.
+- Compare revenue totals, order counts, customer counts, or key aggregations.
+- Fetch a set of known IDs and verify required fields and valid versions/sequences.
+- Check whether documents deleted or updated near the snapshot window show the expected state.
+- Run critical queries with filters, sorts, aggregations, and pagination matching the application.
 
-Không dùng `_count` đơn lẻ để kết luận toàn bộ dữ liệu đúng. Hai index có cùng document count vẫn có thể khác nội dung hoặc thiếu những document quan trọng. Cần kiểm tra nhiều chiều và có tập dữ liệu tham chiếu độc lập.
+Never rely on `_count` alone to conclude all data is correct. Two indices with identical document counts can still differ in content or lack critical documents. Validate across multiple dimensions using an independent reference dataset.
 
-### 9.3. Kiểm tra quyền và luồng ứng dụng
+### 9.3. Checking permissions and application flows
 
-Thực hiện smoke test bằng service account tương đương ứng dụng:
+Run smoke tests using a service account equivalent to the application:
 
-1. Đọc index được cấp quyền.
-2. Xác nhận truy cập index ngoài phạm vi bị từ chối.
-3. Chạy query nghiệp vụ và kiểm tra response shape.
-4. Thực hiện ghi thử vào index kiểm thử hoặc một namespace riêng.
-5. Kiểm tra ingest pipeline, alias write target và refresh/read-after-write theo yêu cầu.
-6. Xác nhận dashboard, alert, monitoring và log shipper hoạt động.
+1. Read authorized indices.
+2. Confirm access to out-of-scope indices is denied.
+3. Run business queries and check response shapes.
+4. Perform test writes into a test index or separate namespace.
+5. Verify ingest pipelines, alias write targets, and refresh/read-after-write behavior per requirements.
+6. Confirm dashboards, alerts, monitoring, and log shippers work.
 
-Không dùng user superuser để chứng minh quyền của ứng dụng đã được khôi phục đúng. Kiểm tra cả positive case và negative case để phát hiện quyền quá rộng.
+Do not use a `superuser` account to prove application permissions were restored properly. Test both positive and negative cases to detect overly broad permissions.
 
-## 10. Thiết kế buổi diễn tập RPO/RTO
+## 10. Designing an RPO/RTO drill
 
-Một buổi diễn tập nên có kịch bản, người điều phối, tiêu chí pass/fail và bằng chứng. Không nên chỉ chạy một lệnh restore rồi ghi nhận thành công.
+A drill should have a scenario, facilitator, pass/fail criteria, and evidence. Do not simply run a restore command and declare success.
 
-### 10.1. Kịch bản diễn tập
+### 10.1. Drill scenarios
 
-| Kịch bản | Mục tiêu | Tiêu chí thành công |
+| Scenario | Objective | Success criteria |
 | --- | --- | --- |
-| Xóa nhầm một index | Khôi phục dữ liệu cụ thể | Restore đúng index, xác minh dữ liệu và alias, đạt RPO/RTO |
-| Ghi đè dữ liệu sai | Quay lại trạng thái trước thao tác lỗi | Chọn đúng snapshot, đối chiếu document và xác định phần event cần replay |
-| Mất một node hoặc shard copy | Phân biệt HA với DR | Cluster tự phục hồi bằng replica; không restore snapshot nếu còn shard copy hợp lệ |
-| Mất toàn bộ cluster | Khôi phục sang cluster mới | Provision, đăng ký repository, restore dữ liệu/feature state và cutover trong RTO |
-| Repository không truy cập được | Kiểm tra phụ thuộc storage | Phát hiện lỗi, alert đúng, có phương án repository/credential dự phòng |
-| Snapshot partial hoặc thất bại | Kiểm tra recovery point | Không đánh dấu snapshot thiếu shard là backup đầy đủ; chọn recovery point khác hoặc nguồn replay |
-| Nâng cấp không thành công | Kiểm tra đường quay lui | Khôi phục snapshot tương thích với phiên bản cluster đích và cấu hình trước nâng cấp |
+| Accidental index deletion | Recover specific data | Restore exact index, verify data and aliases, meet RPO/RTO |
+| Erroneous data overwrite | Return to pre-error state | Select right snapshot, reconcile documents, and identify events needing replay |
+| Loss of a node or shard copy | Distinguish HA from DR | Cluster self-heals via replicas; do not restore snapshots while valid shard copies exist |
+| Loss of entire cluster | Recover onto a new cluster | Provision, register repository, restore data/feature states, and cut over within RTO |
+| Unreachable repository | Test storage dependency | Detect failure, alert accurately, execute fallback repository/credential plan |
+| Partial or failed snapshot | Test recovery point selection | Never mark a shard-missing snapshot as complete; pick another recovery point or replay source |
+| Failed upgrade | Test rollback path | Restore snapshot compatible with target cluster version and pre-upgrade config |
 
-### 10.2. Chuẩn bị trước buổi diễn tập
+### 10.2. Pre-drill preparation
 
-- Chọn môi trường cô lập có dung lượng gần với cluster cần bảo vệ.
-- Chốt RPO, RTO, phạm vi index, feature states và tiêu chí dữ liệu.
-- Chọn snapshot cụ thể và ghi lại trạng thái, thời gian, watermark.
-- Xác nhận repository read-only, quyền truy cập và phiên bản tương thích.
-- Chuẩn bị template, secret, certificate, endpoint và manifest triển khai.
-- Tạo tập ID và aggregate tham chiếu từ nguồn độc lập.
-- Phân công người điều phối, người thực hiện, người xác minh nghiệp vụ và người ghi thời gian.
-- Chuẩn bị phương án dừng diễn tập nếu thao tác có thể ảnh hưởng production.
+- Choose an isolated environment sized close to the protected cluster.
+- Lock down RPO, RTO, index scope, feature states, and data criteria.
+- Pick a specific snapshot and record its state, timestamp, and watermark.
+- Confirm read-only repository, access permissions, and compatible versions.
+- Prepare templates, secrets, certificates, endpoints, and deployment manifests.
+- Generate a set of reference IDs and aggregations from an independent source.
+- Assign facilitator, executor, business verifier, and timekeeper.
+- Prepare a halt plan in case actions could impact production.
 
-### 10.3. Đo thời gian từng giai đoạn
+### 10.3. Timing each phase
 
-Ghi lại timestamp bắt đầu/kết thúc cho từng bước:
+Record start/end timestamps for every step:
 
-| Giai đoạn | Thời điểm cần ghi |
+| Phase | Milestone to record |
 | --- | --- |
-| Detection/declare | Sự cố được xác nhận và DR được kích hoạt |
-| Provisioning | Cluster đích sẵn sàng nhận restore |
-| Repository access | Repository được đăng ký và snapshot được liệt kê |
-| Restore | Restore request bắt đầu và primary shard recovery hoàn tất |
-| Replica recovery | Cluster đạt trạng thái shard theo tiêu chí đã chọn |
-| Validation | Kiểm tra cấu trúc, dữ liệu, quyền và query hoàn tất |
-| Cutover | Ứng dụng chuyển endpoint và smoke test production-like thành công |
-| Stable | Hệ thống qua cửa sổ theo dõi ổn định sau cutover |
+| Detection/declare | Incident confirmed and DR activated |
+| Provisioning | Target cluster ready to accept restore |
+| Repository access | Repository registered and snapshots listed |
+| Restore | Restore request starts and primary shard recovery completes |
+| Replica recovery | Cluster reaches shard state per chosen criteria |
+| Validation | Structure, data, permission, and query checks complete |
+| Cutover | Application switches endpoints and production-like smoke test passes |
+| Stable | System passes post-cutover stability monitoring window |
 
-Tổng RTO là thời gian từ mốc incident đã thống nhất đến mốc service restored. Ghi riêng từng giai đoạn để biết nút thắt nằm ở provisioning, repository, shard recovery, validation hay cutover.
+Total RTO is the duration from the agreed incident milestone to service restored. Record each phase separately to pinpoint whether bottlenecks lie in provisioning, repository, shard recovery, validation, or cutover.
 
-### 10.4. Ví dụ báo cáo kết quả
+### 10.4. Example result report
 
-Giả sử buổi diễn tập đo được:
+Suppose a drill measured:
 
-| Giai đoạn | Thời gian |
+| Phase | Duration |
 | --- | ---: |
-| Xác nhận sự cố và quyết định DR | 4 phút |
-| Provision cluster đích | 9 phút |
-| Kết nối repository và chọn snapshot | 3 phút |
-| Restore primary shards | 18 phút |
-| Replica recovery | 5 phút |
-| Validation và smoke test | 6 phút |
-| Cutover và xác nhận ổn định | 4 phút |
-| **Tổng** | **49 phút** |
+| Incident confirmation and DR decision | 4 minutes |
+| Target cluster provisioning | 9 minutes |
+| Repository connection and snapshot selection | 3 minutes |
+| Primary shard restore | 18 minutes |
+| Replica recovery | 5 minutes |
+| Validation and smoke tests | 6 minutes |
+| Cutover and stability confirmation | 4 minutes |
+| **Total** | **49 minutes** |
 
-Nếu mục tiêu RTO là 60 phút, lần diễn tập này đạt với biên dự phòng 11 phút. Tuy nhiên, cần lặp lại dưới điều kiện tải và dung lượng khác nhau; không nên dùng một kết quả tốt nhất làm cam kết cho mọi tình huống.
+If the RTO target is 60 minutes, this drill passes with an 11-minute buffer. Still, repeat under varying loads and data volumes; do not treat one best-case result as a guarantee for all scenarios.
 
-## 11. Runbook phục hồi mẫu
+## 11. Sample recovery runbook
 
-Runbook nên có đủ lệnh, người chịu trách nhiệm, tiêu chí dừng và đường lui. Trình tự dưới đây minh họa phục hồi dữ liệu đơn hàng vào cluster DR.
+A runbook should contain full commands, owners, stop criteria, and rollback paths. The sequence below illustrates recovering order data into a DR cluster.
 
-### Bước 1: Xác nhận sự cố và phạm vi
+### Step 1: Confirm incident and scope
 
-Ghi lại thời điểm incident, index/data stream bị ảnh hưởng, nguồn ghi, mức độ mất dữ liệu chấp nhận được và người phê duyệt DR. Xác định đây là lỗi shard/node còn có replica hay là sự cố cần snapshot restore.
+Record incident timestamp, affected indices/data streams, write sources, acceptable data loss, and DR approver. Determine whether this is a shard/node failure with surviving replicas or an incident requiring snapshot restore.
 
-### Bước 2: Chọn recovery point
+### Step 2: Select recovery point
 
-Kiểm tra SLM, snapshot status, phạm vi index, feature states, thời điểm capture và watermark. Không chọn snapshot `PARTIAL` nếu shard bị thiếu nằm trong phạm vi bắt buộc mà chưa có phương án bù dữ liệu.
+Inspect SLM, snapshot status, index scope, feature states, capture time, and watermark. Never select a `PARTIAL` snapshot if missing shards lie within mandatory scope without a data compensation plan.
 
-### Bước 3: Chuẩn bị cluster đích
+### Step 3: Prepare target cluster
 
-Xác nhận phiên bản tương thích, node roles, disk capacity, network, security, template và endpoint. Nếu khôi phục sang cluster mới, triển khai cấu hình node từ nguồn IaC đã được phê duyệt.
+Confirm version compatibility, node roles, disk capacity, networking, security, templates, and endpoints. If recovering to a new cluster, deploy node configurations from approved IaC sources.
 
-### Bước 4: Đăng ký repository read-only
+### Step 4: Register repository read-only
 
-Đăng ký repository trên cluster DR với `readonly: true`, sau đó gọi `_verify`. Không cho cluster DR ghi vào repository production đang được cluster chính sử dụng.
+Register the repository on the DR cluster with `readonly: true`, then call `_verify`. Never allow the DR cluster to write into a production repository actively used by the primary cluster.
 
-### Bước 5: Restore dữ liệu
+### Step 5: Restore data
 
-Ưu tiên restore sang prefix riêng trong lần diễn tập. Với sự cố thật, chọn restore tại chỗ hoặc restore sang index mới theo kế hoạch cutover đã được phê duyệt. Luôn chỉ định rõ index/data stream cần phục hồi.
+Prefer restoring to a dedicated prefix during drills. In real incidents, choose in-place restore or restoring to new indices per an approved cutover plan. Always specify exact indices/data streams to recover.
 
-### Bước 6: Theo dõi recovery
+### Step 6: Monitor recovery
 
-Kiểm tra restore response, shard failures, `_cat/recovery`, `_cat/shards`, cluster health và allocation explain. Ghi lại thời gian primary recovery và replica recovery riêng.
+Check restore responses, shard failures, `_cat/recovery`, `_cat/shards`, cluster health, and allocation explain. Record primary recovery time and replica recovery time separately.
 
-### Bước 7: Khôi phục cấu hình ứng dụng
+### Step 7: Restore application configurations
 
-Áp dụng template, pipeline, ILM, alias, credential và role mapping cần thiết. Nếu restore global state hoặc security feature state, tuân thủ quy trình riêng để tránh ghi đè cấu hình hiện hành hoặc mất quyền truy cập.
+Apply required templates, pipelines, ILM, aliases, credentials, and role mappings. If restoring global state or the security feature state, follow separate procedures to avoid overwriting live configs or losing access.
 
-### Bước 8: Kiểm tra dữ liệu và quyền
+### Step 8: Verify data and permissions
 
-Chạy count, aggregate, kiểm tra ID, watermark, query nghiệp vụ, positive/negative authorization test và ghi thử vào namespace kiểm thử.
+Run counts, aggregations, ID checks, watermarks, business queries, positive/negative authorization tests, and test writes to a test namespace.
 
-### Bước 9: Replay dữ liệu sau snapshot
+### Step 9: Replay post-snapshot data
 
-Nếu nguồn event log cho phép, replay các event từ checkpoint đã lưu. Bảo đảm thao tác idempotent, kiểm tra duplicate và xác nhận watermark mới nhất sau replay.
+If event-log sources allow, replay events from the saved checkpoint. Ensure operations are idempotent, check for duplicates, and verify the latest watermark after replay.
 
-### Bước 10: Cutover
+### Step 10: Cutover
 
-Chuyển endpoint ứng dụng, DNS hoặc load balancer theo quy trình. Theo dõi lỗi kết nối, rejected requests, latency, shard state và log bảo mật. Giữ phương án quay lại endpoint cũ nếu điều kiện cho phép.
+Switch application endpoints, DNS, or load balancers per procedure. Monitor connection errors, rejected requests, latency, shard states, and security logs. Retain a rollback option to the old endpoint if conditions allow.
 
-### Bước 11: Xác nhận và đóng sự cố
+### Step 11: Confirm and close incident
 
-Chủ sở hữu nghiệp vụ xác nhận dữ liệu, vận hành xác nhận cluster ổn định, bảo mật xác nhận quyền truy cập. Ghi RPO/RTO thực tế, snapshot được sử dụng, các sai lệch và hành động tiếp theo.
+Business owners confirm data, operations confirms cluster stability, and security confirms access permissions. Record actual RPO/RTO, snapshot used, discrepancies, and follow-up actions.
 
-## 12. Những lỗi phục hồi thường gặp
+## 12. Common recovery failures
 
-### Repository không được truy cập trên cluster DR
+### Repository unreachable on the DR cluster
 
-Kiểm tra quyền storage, network, TLS, credential, `path.repo` đối với filesystem repository và trạng thái read-only. Với shared repository, xác nhận cluster DR không đăng ký quyền ghi cùng cluster production.
+Check storage permissions, networking, TLS, credentials, `path.repo` for filesystem repositories, and read-only status. For shared repositories, confirm the DR cluster did not register write access alongside the production cluster.
 
-### Restore báo index đã tồn tại
+### Restore reports index already exists
 
-Index đang mở có cùng tên sẽ ngăn restore. Trong diễn tập, dùng `rename_pattern`/`rename_replacement`. Trong sự cố thật, dừng luồng ghi liên quan và chỉ đóng/xóa index cụ thể sau khi đã xác nhận kế hoạch phục hồi.
+An open index with the same name blocks restore. In drills, use `rename_pattern`/`rename_replacement`. In real incidents, pause relevant write streams and close/delete only specific indices after confirming the recovery plan.
 
-### Data stream không hoạt động sau restore
+### Data stream fails to operate after restore
 
-Kiểm tra index template có `data_stream` phù hợp, backing indices đã được restore và alias/data stream name đúng. Restore một backing index riêng lẻ không tự động thêm nó vào data stream hiện có.
+Check for a matching index template with `data_stream`, restored backing indices, and correct alias/data stream names. Restoring an individual backing index does not automatically attach it to an existing data stream.
 
-### Snapshot hoặc shard bị thiếu
+### Missing snapshot or shards
 
-Kiểm tra snapshot state và shard failures. Nếu snapshot là partial, các shard không có trong snapshot không thể được tái tạo dữ liệu chỉ bằng thao tác restore; chúng có thể được tạo rỗng trong quy trình partial restore. Tìm snapshot khác, replica/source system hoặc event replay để bù.
+Inspect snapshot state and shard failures. If a snapshot is partial, shards absent from the snapshot cannot have their data reconstructed by restore alone; they may be created empty during a partial restore. Find another snapshot, surviving replicas/source systems, or event replay to compensate.
 
-### Không tương thích phiên bản
+### Version incompatibility
 
-Đối chiếu phiên bản snapshot, cluster đích và index creation version. Không restore snapshot vào phiên bản Elasticsearch cũ hơn phiên bản đã tạo snapshot. Chuẩn bị cluster đích đúng phiên bản hoặc thực hiện quy trình nâng cấp/migration được hỗ trợ.
+Compare snapshot version, target cluster version, and index creation versions. Never restore a snapshot onto an Elasticsearch version older than the version that created the snapshot. Provision a target cluster on the right version or follow supported upgrade/migration procedures.
 
-### Restore security feature state làm mất quyền truy cập
+### Restoring security feature state causes loss of access
 
-Security feature state có thể ghi đè system indices xác thực. Dùng break-glass access đã chuẩn bị, làm theo hướng dẫn restore feature state của phiên bản và xác nhận tài khoản/role sau khi restore. Không thực hiện thử nghiệm này lần đầu trên production.
+The Security feature state can overwrite authentication system indices. Use prepared break-glass access, follow version-specific feature-state restore guidance, and verify accounts/roles post-restore. Never attempt this for the first time in production.
 
-### RTO vượt mục tiêu dù snapshot thành công
+### RTO exceeds target despite successful snapshots
 
-Phân tích từng giai đoạn: provisioning, storage throughput, shard recovery, replica allocation, validation và cutover. Tăng snapshot frequency không giải quyết được RTO nếu bottleneck nằm ở cluster đích thiếu tài nguyên hoặc runbook thủ công quá lâu.
+Analyze each phase: provisioning, storage throughput, shard recovery, replica allocation, validation, and cutover. Increasing snapshot frequency will not fix RTO if the bottleneck is an under-resourced target cluster or slow manual runbooks.
 
-## 13. Cải thiện sau mỗi lần diễn tập
+## 13. Improving after every drill
 
-Sau buổi diễn tập, lập báo cáo chênh lệch giữa mục tiêu và kết quả thực tế. Với RPO, xem thời gian snapshot, watermark, độ trễ indexing và khả năng replay. Với RTO, xem thời gian provision, restore, recovery, validation và cutover.
+After each drill, publish a variance report comparing targets with actual results. For RPO, examine snapshot duration, watermarks, indexing lag, and replay capability. For RTO, examine provisioning, restore, recovery, validation, and cutover durations.
 
-Ưu tiên các cải thiện có tác động đo được:
+Prioritize improvements with measurable impact:
 
-- Tăng tần suất snapshot hoặc bổ sung event replay nếu RPO chưa đạt.
-- Tăng throughput repository/network hoặc chuẩn bị cluster DR nóng hơn nếu restore quá lâu.
-- Chuẩn bị trước template, pipeline, role, certificate và endpoint để giảm thao tác thủ công.
-- Giảm số shard không cần thiết và thiết kế shard size phù hợp để recovery hiệu quả.
-- Tự động hóa kiểm tra dữ liệu, smoke test và đo thời gian từng giai đoạn.
-- Cảnh báo snapshot không thành công, SLM policy ngừng chạy, repository không truy cập được và thiếu recovery point mới.
-- Tách quyền tạo/xóa snapshot và lưu bản sao immutable để chống hành vi phá hoại.
-- Cập nhật runbook sau thay đổi lớn về phiên bản, topology, mapping, data stream hoặc storage.
+- Increase snapshot frequency or add event replay if RPO falls short.
+- Increase repository/network throughput or maintain a warmer DR cluster if restores take too long.
+- Pre-provision templates, pipelines, roles, certificates, and endpoints to cut manual steps.
+- Eliminate unnecessary shards and size shards appropriately for efficient recovery.
+- Automate data checks, smoke tests, and per-phase timing capture.
+- Alert on failed snapshots, stopped SLM policies, unreachable repositories, and missing recent recovery points.
+- Separate snapshot creation/deletion privileges and keep immutable copies to guard against tampering.
+- Update runbooks after major changes to versions, topology, mappings, data streams, or storage.
 
-Diễn tập nên được thực hiện theo chu kỳ do mức độ rủi ro và chính sách tổ chức quyết định, đồng thời lặp lại sau các thay đổi có ảnh hưởng đến backup/restore. Một bài diễn tập chỉ được xem là hoàn tất khi có bằng chứng dữ liệu đúng, dịch vụ hoạt động, RPO/RTO đo được và các vấn đề phát hiện đã có người chịu trách nhiệm xử lý.
+Drills should run on a cadence determined by risk and organizational policy, and repeat after changes impacting backup/restore. A drill is complete only when evidence proves data accuracy, service operation, measured RPO/RTO, and identified issues have assigned owners.
 
-## 14. Checklist triển khai và diễn tập
+## 14. Implementation and drill checklist
 
-- [ ] RPO và RTO được chủ sở hữu nghiệp vụ phê duyệt và có cách đo cụ thể.
-- [ ] Snapshot repository nằm ngoài cluster, có độ bền, dung lượng và quyền truy cập phù hợp.
-- [ ] Repository được verify trên các node cần thiết; storage tương thích được kiểm tra định kỳ.
-- [ ] Chỉ một cluster có quyền ghi vào repository dùng chung; cluster DR đăng ký read-only.
-- [ ] SLM policy có lịch, retention, phạm vi index và xử lý partial rõ ràng.
-- [ ] Có snapshot thành công mới nhất trong giới hạn RPO và có alert khi policy thất bại.
-- [ ] Snapshot bao gồm index/data stream, cluster state và feature states cần thiết.
-- [ ] File cấu hình node, security files, certificates, secrets và hạ tầng được backup riêng.
-- [ ] Có cluster DR tương thích phiên bản, đủ disk/CPU/RAM và network throughput.
-- [ ] Runbook xác định rõ restore theo prefix, restore tại chỗ, data stream và security feature state.
-- [ ] Có source checkpoint/event replay nếu snapshot không đáp ứng RPO yêu cầu.
-- [ ] Có kiểm tra dữ liệu nghiệp vụ, quyền truy cập, alias, template, pipeline và luồng ghi.
-- [ ] Đã diễn tập ít nhất một kịch bản mất index và một kịch bản mất cluster theo mức độ rủi ro.
-- [ ] Đã đo thời gian provision, restore, shard recovery, validation và cutover.
-- [ ] Kết quả diễn tập được so sánh với RPO/RTO, có bằng chứng và action owner.
+- [ ] RPO and RTO are approved by business owners with concrete measurement methods.
+- [ ] Snapshot repository resides outside the cluster with proper durability, capacity, and permissions.
+- [ ] Repository is verified on required nodes; storage compatibility is checked periodically.
+- [ ] Only one cluster has write permission on shared repositories; DR cluster registers read-only.
+- [ ] SLM policies have clear schedules, retention, index scopes, and partial-snapshot handling.
+- [ ] A recent successful snapshot exists within the RPO limit with alerts on policy failures.
+- [ ] Snapshots include required indices/data streams, cluster state, and feature states.
+- [ ] Node configs, security files, certificates, secrets, and infrastructure are backed up separately.
+- [ ] A DR cluster exists with a compatible version, sufficient disk/CPU/RAM, and network throughput.
+- [ ] Runbooks clearly specify prefix restore, in-place restore, data streams, and security feature state.
+- [ ] Source checkpoint/event replay is available if snapshots cannot meet required RPO.
+- [ ] Business data, access permissions, aliases, templates, pipelines, and write flows are checked.
+- [ ] At least one index-loss scenario and one cluster-loss scenario have been drilled per risk level.
+- [ ] Provisioning, restore, shard recovery, validation, and cutover times have been measured.
+- [ ] Drill results are compared against RPO/RTO with evidence and action owners.
 
-## Tài liệu tham khảo
+## References
 
 - [Elastic Docs: Snapshot and restore](https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore)
 - [Elastic Docs: Create, monitor and delete snapshots](https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore/create-snapshots)
@@ -603,4 +603,4 @@ Diễn tập nên được thực hiện theo chu kỳ do mức độ rủi ro v
 - [Elastic API: Snapshot repository verification](https://www.elastic.co/docs/api/elasticsearch/operation/operation-snapshot-verify-repository)
 - [Elastic API: Snapshot repository analysis](https://www.elastic.co/docs/api/elasticsearch/operation/operation-snapshot-repository-analyze)
 
-Một chiến lược DR chỉ đáng tin khi snapshot có thể đọc được, dữ liệu sau restore được xác minh và toàn bộ dịch vụ quay lại hoạt động trong giới hạn đã cam kết. Hãy dùng RPO/RTO làm tiêu chí đo lường cho từng buổi diễn tập, sau đó cải thiện lịch snapshot, repository, năng lực cluster đích và runbook dựa trên kết quả thực tế.
+A DR strategy is only trustworthy when snapshots are readable, restored data is verified, and the entire service returns to operation within committed limits. Use RPO/RTO as measurement criteria for every drill, then improve snapshot schedules, repositories, target cluster capacity, and runbooks based on actual results.

@@ -1,19 +1,19 @@
-# Console output, catalina.out và khác biệt theo cách chạy
+# Console Output, catalina.out, and Differences by Launch Mode
 
-Một lỗi startup Tomcat có thể xuất hiện trong `catalina.out` khi khởi động bằng `startup.sh`, trong `journalctl` khi chạy bằng systemd, trong `docker logs` khi chạy container, hoặc trong một file `*-stderr.YYYY-MM-DD.log` khi Tomcat được cài dưới dạng Windows Service. Trong khi đó, cùng lỗi ấy có thể **đồng thời** được JULI ghi vào `catalina.YYYY-MM-DD.log`. Nếu không phân biệt luồng đầu ra của tiến trình với cơ chế logging, người vận hành dễ tìm nhầm file, tưởng log bị mất, lưu hai bản giống nhau hoặc thiết lập rotation sai khiến ổ đĩa đầy.
+A Tomcat startup error may appear in `catalina.out` when started via `startup.sh`, in `journalctl` when run via systemd, in `docker logs` when running in a container, or in a `*-stderr.YYYY-MM-DD.log` file when Tomcat is installed as a Windows Service. Meanwhile, the same error may **simultaneously** be written by JULI into `catalina.YYYY-MM-DD.log`. Without distinguishing process output streams from the logging mechanism, operators easily inspect the wrong file, assume logs are missing, store two identical copies, or configure rotation wrongly and fill the disk.
 
-Đối với Apache Tomcat, **console output không đồng nghĩa với `catalina.out`**, và **`catalina.out` không đồng nghĩa với file log `catalina.YYYY-MM-DD.log`**. Console output là nội dung đi qua stdout/stderr của tiến trình JVM. `catalina.out` chỉ là một **đích nhận** hai stream đó trong một chế độ chạy trên Unix. Các JULI Handler, ứng dụng web, AccessLogValve và runtime JVM có những đường xuất log riêng, có thể cùng đổ về một stream hoặc nhiều file.
+For Apache Tomcat, **console output is not synonymous with `catalina.out`**, and **`catalina.out` is not synonymous with the `catalina.YYYY-MM-DD.log` log file**. Console output is whatever passes through the JVM process's stdout/stderr. `catalina.out` is merely one **destination** for those two streams in a specific Unix launch mode. JULI handlers, web applications, `AccessLogValve`, and the JVM runtime each have their own log emission paths, which can converge into a single stream or multiple files.
 
-Bài học thuộc chương **Nhật ký** trong module Apache Tomcat (servlet container cho ứng dụng Java), giải thích nguồn phát log, các đường đi và hành vi theo `catalina.sh run`/`start`, systemd, Docker/Kubernetes, Windows Service và IDE. Cuối bài có cấu hình mẫu, cách tránh log trùng, quản lý `catalina.out` khi file lớn, bảng xử lý sự cố và quy trình kiểm thử log trên môi trường thử nghiệm. Các chi tiết mặc định tham chiếu Tomcat 11; với distro package hoặc launcher tùy chỉnh, phải kiểm tra cấu hình **đang thực sự chạy** thay vì suy luận từ tên file.
+This lesson belongs to the **Logging** chapter in the Apache Tomcat module (servlet container for Java applications), explaining log sources, routing paths, and behavior across `catalina.sh run`/`start`, systemd, Docker/Kubernetes, Windows Service, and IDEs. At the end are sample configurations, ways to avoid duplicate logs, handling large `catalina.out` files, a troubleshooting table, and a lab procedure for testing logging in a staging environment. Default details reference Tomcat 11; for distro packages or custom launchers, check the **actually running** configuration instead of inferring from file names.
 
-## 1. Mô hình nền tảng: nguồn log, handler và nơi thu nhận
+## 1. Foundational Model: Log Sources, Handlers, and Receivers
 
-Một message được tạo ở tầng nào và được gửi qua cơ chế nào? Có bốn nguồn thường bị gộp lại:
+At which layer is a message created, and through which mechanism is it sent? Four sources are commonly conflated:
 
-1. `System.out.println(...)` và `System.err.println(...)`: ghi trực tiếp vào stdout/stderr của JVM.
-2. **JULI / java.util.logging**: Tomcat internal logging và `ServletContext.log(...)`, qua logger và các Handler có thể gửi đến console và/hoặc file.
-3. **Framework logging của WAR**: chẳng hạn SLF4J + Logback/Log4j2, có appender riêng tùy ứng dụng.
-4. **HTTP access log**: thường do `AccessLogValve` ghi riêng vào file dựa theo request/response, không phải mặc định chuyển qua JULI ConsoleHandler.
+1. `System.out.println(...)` and `System.err.println(...)`: write directly to JVM stdout/stderr.
+2. **JULI / java.util.logging**: Tomcat internal logging and `ServletContext.log(...)`, passing through loggers and Handlers that can send to console and/or files.
+3. **WAR logging frameworks**: such as SLF4J + Logback/Log4j2, with appenders configured by the application.
+4. **HTTP access log**: typically written separately to a file per request/response by `AccessLogValve`, not routed through JULI `ConsoleHandler` by default.
 
 ~~~mermaid
 flowchart TD
@@ -21,68 +21,68 @@ flowchart TD
     A --> C["JULI AsyncFileHandler"]
     D["System.out / System.err"] --> E["JVM stdout / stderr"]
     B --> E
-    C --> F["catalina.YYYY-MM-DD.log và các file JULI"]
-    G["Ứng dụng SLF4J / Logback / Log4j2"] --> H["Appenders theo cấu hình WAR"]
+    C --> F["catalina.YYYY-MM-DD.log and JULI files"]
+    G["App SLF4J / Logback / Log4j2"] --> H["Appenders per WAR config"]
     H --> E
-    H --> I["File hoặc collector riêng"]
+    H --> I["Dedicated file or collector"]
     J["AccessLogValve"] --> K["localhost_access_log.YYYY-MM-DD.txt"]
-    E --> L{"Cách khởi chạy JVM"}
-    L -->|"catalina.sh start"| M["catalina.out hoặc CATALINA_OUT"]
-    L -->|"catalina.sh run / systemd"| N["Terminal hoặc journald"]
+    E --> L{"How the JVM is launched"}
+    L -->|"catalina.sh start"| M["catalina.out or CATALINA_OUT"]
+    L -->|"catalina.sh run / systemd"| N["Terminal or journald"]
     L -->|"container foreground"| O["Docker / Kubernetes log collector"]
     L -->|"Windows service"| P["Procrun StdOutput / StdError"]
 ~~~
 
-Sơ đồ minh họa **những tuyến có thể xảy ra**, không phải mọi instance cùng bật tất cả handler và appender. Chẳng hạn, nếu WAR chỉ log ra file Logback thì message có thể không đi qua stdout; nếu `ConsoleHandler` bị tắt thì JULI không gửi một bản tới stderr.
+The diagram illustrates **possible paths**, not that every instance enables all handlers and appenders simultaneously. For example, if a WAR logs only to a Logback file, messages may bypass stdout; if `ConsoleHandler` is disabled, JULI will not send a copy to stderr.
 
-### Tách hai câu hỏi
+### Separating Two Questions
 
-- **Ai phát thông báo?** Tomcat core, Servlet, ứng dụng, JVM, reverse proxy?
-- **Đường đi nào đưa thông báo đến nơi bạn đang đọc?** JULI file handler, ConsoleHandler → stderr → startup redirect, systemd journal, container stdout hoặc Windows Procrun?
+- **Who emitted the message?** Tomcat core, Servlet, application, JVM, or reverse proxy?
+- **Which path carried the message to where you are reading?** JULI file handler, `ConsoleHandler` → stderr → startup redirect, systemd journal, container stdout, or Windows Procrun?
 
-Khi biết cả hai, việc “tìm log ở đâu” trở thành câu hỏi có thể kiểm tra, thay vì chỉ thử `tail -f catalina.out`.
+Knowing both turns "where are the logs?" into a verifiable question rather than blindly running `tail -f catalina.out`.
 
-## 2. stdout, stderr và console output là gì?
+## 2. What Are stdout, stderr, and Console Output?
 
-Hệ điều hành gán các stream tiêu chuẩn cho tiến trình:
+The operating system assigns standard streams to a process:
 
-| Stream | File descriptor trên Unix | Nội dung thường gặp |
+| Stream | File Descriptor on Unix | Typical Content |
 |---|---|---|
-| stdin | `0` | Dữ liệu đầu vào của tiến trình |
-| stdout | `1` | `System.out`, output bình thường, một số framework appender |
-| stderr | `2` | `System.err`, `ConsoleHandler` mặc định của JUL, uncaught exception |
+| stdin | `0` | Process input data |
+| stdout | `1` | `System.out`, normal output, some framework appenders |
+| stderr | `2` | `System.err`, default JUL `ConsoleHandler`, uncaught exceptions |
 
-Trong Java:
+In Java:
 
 ~~~java
 System.out.println("APP_DIAGNOSTIC: stdout");
 System.err.println("APP_DIAGNOSTIC: stderr");
 ~~~
 
-Hai câu lệnh không cần JULI, Logback hay `logging.properties`. Nơi xuất hiện phụ thuộc stdout/stderr của **process JVM** được thiết lập bởi launcher, supervisor hoặc container runtime.
+These two statements require neither JULI, Logback, nor `logging.properties`. Where they appear depends on the **JVM process**'s stdout/stderr set up by the launcher, supervisor, or container runtime.
 
-Tính chất quan trọng:
+Important properties:
 
-- Khi stdout và stderr được thu gom chung, thứ tự các dòng không phải lúc nào cũng phản ánh chính xác thứ tự gọi giữa hai stream.
-- Console output có thể không có timestamp/logger name; collector có thể tự gắn timestamp ở bên ngoài.
-- Nếu tiến trình được chạy bằng `nohup`, systemd hoặc Docker, “console” không nhất thiết là một terminal đang hiển thị trên màn hình.
-- Nếu stream bị redirect tới file, nội dung đi tới file; nếu redirect tới journal/pipe, nội dung được thu bởi hệ thống tương ứng.
-- Redirect ở shell là **điều khiển I/O process**, không phải cấu hình logger. Sửa JULI logger level không thể ngăn lệnh `System.out.println` trực tiếp.
+- When stdout and stderr are collected together, line order does not always reflect the exact call order across the two streams.
+- Console output may lack timestamps/logger names; collectors may attach external timestamps.
+- If the process runs under `nohup`, systemd, or Docker, "console" does not necessarily mean an interactive terminal on screen.
+- If a stream is redirected to a file, output goes to the file; if redirected to a journal/pipe, it is collected by that system.
+- Shell redirection is **process I/O control**, not logger configuration. Changing JULI logger levels cannot stop direct `System.out.println` calls.
 
-### ConsoleHandler là một lớp khác
+### `ConsoleHandler` Is a Separate Layer
 
-`java.util.logging.ConsoleHandler` thường gửi record định dạng từ logger ra **System.err**. Với cấu hình mặc định Tomcat, JULI vừa có ConsoleHandler vừa có nhiều AsyncFileHandler, nên một log record của Tomcat có thể được ghi:
+`java.util.logging.ConsoleHandler` normally sends formatted records from loggers to **System.err**. With Tomcat's default configuration, JULI has both `ConsoleHandler` and multiple `AsyncFileHandler`s, so a single Tomcat log record can be written to:
 
 ~~~text
 JULI Logger ──> ConsoleHandler ──> stderr ──> (catalina.out / journal / docker logs)
            └─> AsyncFileHandler ──> catalina.YYYY-MM-DD.log
 ~~~
 
-Vì thế, cùng một câu thông báo trong hai file không nhất thiết là ứng dụng đã thực thi hai lần. Trước khi kết luận “logging bị duplicate”, hãy so timestamp, logger, thread và handler routing.
+Therefore, the same message appearing in two files does not imply the application executed twice. Before concluding "logging is duplicated," compare timestamps, loggers, threads, and handler routing.
 
-## 3. Phân biệt chính xác các loại file log
+## 3. Accurately Distinguishing Log File Types
 
-Với Tomcat tarball được cấu hình theo kiểu phổ biến:
+With a commonly configured Tomcat tarball:
 
 ~~~text
 $CATALINA_BASE/
@@ -97,110 +97,110 @@ $CATALINA_BASE/
     └── localhost_access_log.2026-11-28.txt
 ~~~
 
-**Không phải máy nào cũng có đủ các file trên.** `host-manager` chỉ có log khi handler/ứng dụng liên quan được sử dụng; tên, hậu tố, thời gian rotation và nơi lưu phụ thuộc cấu hình.
+**Not every machine has all of these files.** `host-manager` only has logs if the corresponding handler/application is used; names, suffixes, rotation times, and locations depend on configuration.
 
-| Tên thường thấy | Ai tạo? | Nội dung chính | Có bắt buộc tồn tại? |
+| Common Name | Created By | Main Content | Mandatory to Exist? |
 |---|---|---|---|
-| `catalina.out` | Script Unix ở nhánh `start` hoặc redirect tùy chỉnh | stdout và stderr của JVM | Không |
-| `catalina.YYYY-MM-DD.log` | JULI file handler | Tomcat logger records theo cấu hình | Không, nếu đổi/tắt handler |
-| `localhost.YYYY-MM-DD.log` | JULI handler cho Host/Context | Container và ứng dụng liên quan | Phụ thuộc routing |
-| `manager.YYYY-MM-DD.log` | JULI handler riêng | Log từ Manager Context | Phụ thuộc cấu hình |
-| `host-manager.YYYY-MM-DD.log` | JULI handler riêng | Log từ Host Manager | Phụ thuộc cấu hình |
-| `localhost_access_log.YYYY-MM-DD.txt` | `AccessLogValve` | HTTP method/path/status/latency... | Chỉ nếu Valve bật |
-| `gc.log` hoặc file tùy chọn | JVM GC logging (`-Xlog`) | GC/heap thông tin chuyên biệt | Chỉ nếu JVM flags bật |
-| `hs_err_pidNNN.log` | JVM fatal error handler | Native crash và diagnostics | Chỉ khi xảy ra lỗi tương ứng |
-| File Logback/Log4j2 | Appender của WAR | Ứng dụng nghiệp vụ | Hoàn toàn do app quyết định |
+| `catalina.out` | Unix script in `start` branch or custom redirect | JVM stdout and stderr | No |
+| `catalina.YYYY-MM-DD.log` | JULI file handler | Tomcat logger records per config | No, if handler changed/disabled |
+| `localhost.YYYY-MM-DD.log` | JULI handler for Host/Context | Container and related apps | Depends on routing |
+| `manager.YYYY-MM-DD.log` | Dedicated JULI handler | Logs from Manager Context | Depends on config |
+| `host-manager.YYYY-MM-DD.log` | Dedicated JULI handler | Logs from Host Manager | Depends on config |
+| `localhost_access_log.YYYY-MM-DD.txt` | `AccessLogValve` | HTTP method/path/status/latency... | Only if Valve enabled |
+| `gc.log` or custom file | JVM GC logging (`-Xlog`) | Specialized GC/heap info | Only if JVM flags enabled |
+| `hs_err_pidNNN.log` | JVM fatal error handler | Native crashes and diagnostics | Only when corresponding crash occurs |
+| Logback/Log4j2 file | WAR appender | Business application logs | Entirely up to the app |
 
-Tên `catalina` trong hai filename đầu **không** chứng minh hai file được tạo bởi cùng cơ chế. Một bên là redirect toàn stream của process; bên kia là JULI handler có formatter, level và rotation riêng.
+Having `catalina` in both of the first two filenames does **not** prove they were produced by the same mechanism. One is full-process stream redirection; the other is a JULI handler with its own formatter, level, and rotation.
 
-### CATALINA_BASE khác CATALINA_HOME
+### `CATALINA_BASE` vs. `CATALINA_HOME`
 
-`CATALINA_HOME` thường chứa binary và thư viện, còn `CATALINA_BASE` chứa `conf`, `logs`, `webapps`, `temp` và `work` cho instance. Nếu nhiều instance dùng chung một bản binary:
+`CATALINA_HOME` typically holds binaries and libraries, while `CATALINA_BASE` holds `conf`, `logs`, `webapps`, `temp`, and `work` for an instance. When multiple instances share one binary:
 
 ~~~text
 /opt/tomcat-11/                   # CATALINA_HOME
-/srv/tomcat/instance-a/logs/      # CATALINA_BASE của node A
-/srv/tomcat/instance-b/logs/      # CATALINA_BASE của node B
+/srv/tomcat/instance-a/logs/      # CATALINA_BASE of node A
+/srv/tomcat/instance-b/logs/      # CATALINA_BASE of node B
 ~~~
 
-Chỉ tìm `$CATALINA_HOME/logs/catalina.out` khi `HOME` và `BASE` thực sự trùng nhau sẽ dễ kiểm tra nhầm hoặc bỏ sót. Với systemd package, thư mục log có thể ở `/var/log/tomcat*`; với Docker có thể chủ yếu nằm trong logging backend, không hiện trong `BASE/logs`.
+Looking only in `$CATALINA_HOME/logs/catalina.out` works only when `HOME` and `BASE` are actually the same; otherwise you will look in the wrong place or miss files. With systemd packages, logs may live in `/var/log/tomcat*`; with Docker, they may reside mostly in the logging backend rather than in `BASE/logs`.
 
-## 4. Unix: catalina.sh start và startup.sh
+## 4. Unix: `catalina.sh start` and `startup.sh`
 
-Khi dùng bộ script chuẩn của Tomcat trên Unix-like OS:
+When using Tomcat's standard scripts on Unix-like OSes:
 
 ~~~bash
 export CATALINA_HOME=/opt/tomcat-11
 export CATALINA_BASE=/srv/tomcat/instance-a
 
 "$CATALINA_HOME/bin/startup.sh"
-# startup.sh chuyển tới chế độ start của catalina.sh.
+# startup.sh delegates to the start mode of catalina.sh.
 ~~~
 
-Ở nhánh `catalina.sh start` thông thường, script chạy JVM **ở background** và redirect stdout/stderr:
+In the typical `catalina.sh start` branch, the script runs the JVM **in the background** and redirects stdout/stderr:
 
 ~~~bash
-# Mô phỏng cơ chế redirect, KHÔNG phải toàn bộ script khởi động Tomcat:
+# Illustrates the redirection mechanism, NOT the entire Tomcat startup script:
 java ... org.apache.catalina.startup.Bootstrap start \
     >> "$CATALINA_OUT" 2>&1 &
 ~~~
 
-Trong đó:
+Where:
 
-- `>>` là **append** vào file, không xóa nội dung cũ khi Tomcat restart.
-- `2>&1` chuyển stderr tới cùng destination với stdout.
-- `&` đưa JVM vào background; shell script trả về sau khi khởi chạy.
-- Mặc định `CATALINA_OUT=$CATALINA_BASE/logs/catalina.out` nếu không override.
+- `>>` **appends** to the file without truncating old content when Tomcat restarts.
+- `2>&1` sends stderr to the same destination as stdout.
+- `&` puts the JVM into the background; the shell script returns after launching it.
+- By default, `CATALINA_OUT=$CATALINA_BASE/logs/catalina.out` unless overridden.
 
-Vậy một thông báo từ `System.err`, `System.out` hoặc JULI ConsoleHandler sẽ thường vào `catalina.out`. Tuy nhiên, JULI file handlers vẫn có thể ghi **một bản khác** vào `catalina.YYYY-MM-DD.log`.
+Thus, messages from `System.err`, `System.out`, or JULI `ConsoleHandler` generally go into `catalina.out`. Meanwhile, JULI file handlers may still write **another copy** to `catalina.YYYY-MM-DD.log`.
 
-### Điều quan trọng về tên file
+### Important Note About File Naming
 
-`catalina.out` được script mở/redirect bằng shell, không phải một JULI file handler. Vì vậy:
+`catalina.out` is opened/redirected by the shell script, not by a JULI file handler. Therefore:
 
-- Nó **không tự rotate hằng ngày** chỉ vì có ngày trong filename của các log JULI khác.
-- Thiết lập `1catalina.org.apache.juli.AsyncFileHandler.maxDays` không tự xóa `catalina.out`.
-- Đổi logger level có thể giảm log của ConsoleHandler, nhưng không kiểm soát mọi `System.out/err` từ code.
-- Khi một process còn giữ file descriptor mở, xóa tên file hoặc rename không nhất thiết thay destination mà JVM đang ghi tới.
+- It **does not automatically rotate daily** just because other JULI logs have dates in their filenames.
+- Setting `1catalina.org.apache.juli.AsyncFileHandler.maxDays` does not delete `catalina.out`.
+- Changing logger levels may reduce `ConsoleHandler` logs, but does not control all `System.out/err` calls from code.
+- While a process holds an open file descriptor, deleting or renaming the file does not necessarily change where the JVM is writing.
 
-### Cấu hình CATALINA_OUT bằng setenv.sh
+### Configuring `CATALINA_OUT` via `setenv.sh`
 
-Thay vì sửa script `catalina.sh` do Tomcat phát hành, có thể đặt biến môi trường trong `$CATALINA_BASE/bin/setenv.sh` (hoặc `$CATALINA_HOME/bin/setenv.sh` nếu không có bản riêng theo BASE):
+Instead of modifying the Tomcat-distributed `catalina.sh`, you can set environment variables in `$CATALINA_BASE/bin/setenv.sh` (or `$CATALINA_HOME/bin/setenv.sh` if no per-BASE file exists):
 
 ~~~bash
 #!/bin/sh
-# Cấu hình cho một instance thử nghiệm: phải tồn tại directory và quyền ghi.
+# Configuration for a test instance: directory must exist and be writable.
 CATALINA_OUT="$CATALINA_BASE/logs/tomcat-console.out"
 export CATALINA_OUT
 ~~~
 
-Nếu dùng `catalina.sh start`, nội dung stdout/stderr sẽ được redirect tới file mới. Điều này **không** làm JULI AsyncFileHandler đổi `prefix` hoặc `directory`; cần cấu hình JULI riêng nếu muốn đổi cả file logger.
+When using `catalina.sh start`, stdout/stderr output will be redirected to the new file. This does **not** change `prefix` or `directory` on JULI `AsyncFileHandler`; configure JULI separately if you also want to move file loggers.
 
-**Không đặt CATALINA_OUT sang `/dev/null` như cách chữa lỗi ổ đĩa đầy** nếu chưa có nơi thu stdout/stderr thay thế. Uncaught exceptions, thread dumps hoặc lỗi native/bootstrap có thể là dấu vết duy nhất trên stream, không nhất thiết có bản JULI.
+**Do not set `CATALINA_OUT` to `/dev/null` as a fix for a full disk** unless an alternative stdout/stderr collector exists. Uncaught exceptions, thread dumps, or native/bootstrap failures may leave traces only on standard streams, with no JULI copy.
 
-### CATALINA_OUT_CMD: một lựa chọn cho rotation khi dùng start
+### `CATALINA_OUT_CMD`: An Option for Rotation When Using `start`
 
-Một số bản startup script Tomcat (bao gồm cách triển khai hiện đại của `catalina.sh`) hỗ trợ `CATALINA_OUT_CMD`. Khi được cấu hình, script sử dụng `CATALINA_OUT` như một **named pipe** và cho một command tiêu thụ stdout/stderr, ví dụ `rotatelogs`:
+Some Tomcat startup script versions (including modern implementations of `catalina.sh`) support `CATALINA_OUT_CMD`. When configured, the script uses `CATALINA_OUT` as a **named pipe** and lets a command consume stdout/stderr, such as `rotatelogs`:
 
 ~~~bash
-# Chỉ tham khảo; cần kiểm tra đúng phiên bản script và đường dẫn rotatelogs.
+# Reference only; verify exact script version and rotatelogs path.
 CATALINA_OUT_CMD="/usr/bin/rotatelogs -f $CATALINA_BASE/logs/console.%Y-%m-%d.log 86400"
 export CATALINA_OUT_CMD
 ~~~
 
-Không thể xem ví dụ này là cấu hình copy-paste chung: script cần hỗ trợ biến, `rotatelogs` phải được cài, và `CATALINA_OUT` phải là named pipe đúng quy ước. Cần kiểm thử restart, rotation, tiêu thụ pipe và xử lý lỗi command; nếu consumer của pipe chết, stdout/stderr writer có thể bị ảnh hưởng. Trong production dùng systemd/container, đưa stdout/stderr tới supervisor/collector thường đơn giản hơn.
+Do not treat this example as a universal copy-paste config: the script must support the variable, `rotatelogs` must be installed, and `CATALINA_OUT` must follow the named-pipe convention. Test restarts, rotation, pipe consumption, and command failure handling; if the pipe consumer dies, stdout/stderr writers can be affected. In production using systemd/containers, sending stdout/stderr to the supervisor/collector is usually simpler.
 
-## 5. Unix: catalina.sh run — foreground và console thật
+## 5. Unix: `catalina.sh run` — Foreground and True Console
 
-Khi gọi:
+When invoking:
 
 ~~~bash
 "$CATALINA_HOME/bin/catalina.sh" run
 ~~~
 
-nhánh `run` chạy JVM **ở foreground** và kế thừa stdout/stderr từ shell hoặc process supervisor; nó không thực hiện cơ chế `start` redirect hai stream tới `CATALINA_OUT`.
+the `run` branch executes the JVM **in the foreground** and inherits stdout/stderr from the shell or process supervisor; it does not perform `start`'s redirection of both streams to `CATALINA_OUT`.
 
-Hành vi:
+Behavior:
 
 ~~~text
 catalina.sh run
@@ -209,51 +209,51 @@ catalina.sh run
          └── stderr ──> terminal / systemd / container runtime
 ~~~
 
-Nếu chạy trong terminal, người vận hành thấy console output trực tiếp. Nếu shell tự chuyển hướng:
+If run in a terminal, the operator sees console output directly. If the shell manually redirects it:
 
 ~~~bash
-# Chỉ minh họa cơ chế redirect; không dùng như quy trình service chuẩn.
+# Illustrates redirection mechanics only; not a standard service procedure.
 "$CATALINA_HOME/bin/catalina.sh" run > /tmp/tomcat-stdout.log 2>&1
 ~~~
 
-thì stdout/stderr vào file do chính shell chọn, **không phải `CATALINA_OUT` chỉ vì tên biến đó đã được khai báo**. JULI file handler vẫn có thể ghi vào `BASE/logs`.
+then stdout/stderr go to the shell-chosen file, **not `CATALINA_OUT` just because that variable was declared**. JULI file handlers can still write to `BASE/logs`.
 
-### Bảng đối chiếu run và start
+### Comparison Table: `run` vs. `start`
 
-| Tiêu chí | `catalina.sh run` | `catalina.sh start` / `startup.sh` |
+| Criterion | `catalina.sh run` | `catalina.sh start` / `startup.sh` |
 |---|---|---|
- JVM | Chạy foreground | Chạy background |
-| stdout/stderr | Kế thừa từ parent process | Script redirect tới `CATALINA_OUT` (hoặc cơ chế pipe) |
-| `catalina.out` mặc định | Không cần tạo/mở | Thường được tạo hoặc append |
-| systemd/container phù hợp | Thường phù hợp | Thường không phù hợp nếu supervisor kỳ vọng main process |
-| ConsoleHandler JULI | Theo stdout/stderr inherited | Theo redirect tới `CATALINA_OUT` |
-| JULI file handlers | Vẫn có thể hoạt động | Vẫn có thể hoạt động |
-| Đóng terminal | Tác động tùy cách quản lý process | JVM background, nhưng vẫn cần service manager |
+| JVM | Runs in foreground | Runs in background |
+| stdout/stderr | Inherited from parent process | Script redirects to `CATALINA_OUT` (or pipe mechanism) |
+| Default `catalina.out` | Not created/opened by default | Usually created or appended |
+| Suitability for systemd/containers | Usually suitable | Usually unsuitable if supervisor expects a main foreground process |
+| JULI `ConsoleHandler` | Follows inherited stdout/stderr | Follows redirect to `CATALINA_OUT` |
+| JULI file handlers | Still able to operate | Still able to operate |
+| Closing terminal | Effect depends on process management | JVM runs in background, still needs a service manager |
 
-Không kết luận một file `catalina.out` đang tồn tại nghĩa rằng instance hiện tại **đang** ghi vào đó. File có thể còn lại từ cách chạy trước, từ một node/instance khác hoặc đã bị rotate/rename.
+Do not conclude from an existing `catalina.out` file that the current instance **is actively** writing to it. The file may be left over from a previous launch mode, another node/instance, or already rotated/renamed.
 
-## 6. JULI: logging.properties quyết định logger đi về đâu
+## 6. JULI: `logging.properties` Decides Where Loggers Go
 
-Logging nội bộ Tomcat dùng JULI, một triển khai `java.util.logging` có ý thức về webapp classloader. Startup scripts bình thường đặt:
+Tomcat's internal logging uses JULI, a webapp-classloader-aware implementation of `java.util.logging`. Normal startup scripts set:
 
 ~~~text
 -Djava.util.logging.manager=org.apache.juli.ClassLoaderLogManager
 -Djava.util.logging.config.file=<CATALINA_BASE>/conf/logging.properties
 ~~~
 
-Các system properties này làm Tomcat chọn `logging.properties` theo instance. Nếu dùng IDE, custom Java launcher hoặc jsvc, phải kiểm tra launcher có đặt properties thích hợp hay không; đừng mặc định JULI file handlers giống tarball startup script.
+These system properties tell Tomcat to load the per-instance `logging.properties`. If using an IDE, custom Java launcher, or `jsvc`, verify whether the launcher sets appropriate properties; do not assume JULI file handlers behave identically to the tarball startup script.
 
-Trong Tomcat 11:
+In Tomcat 11:
 
-- `java.util.logging.ConsoleHandler` ghi log record tới stderr.
-- `org.apache.juli.AsyncFileHandler` ghi log record ra file bất đồng bộ.
-- Handler có formatter, level, encoding, directory, prefix và retention.
-- JULI có thể cấu hình `WEB-INF/classes/logging.properties` riêng cho từng webapp theo classloader.
-- Appender của Logback/Log4j2 trong WAR không tự chịu mọi cài đặt của JULI.
+- `java.util.logging.ConsoleHandler` writes log records to stderr.
+- `org.apache.juli.AsyncFileHandler` writes log records to files asynchronously.
+- Handlers have formatter, level, encoding, directory, prefix, and retention settings.
+- JULI supports per-webapp `WEB-INF/classes/logging.properties` per classloader.
+- Logback/Log4j2 appenders inside a WAR do not automatically inherit JULI settings.
 
-### Cấu hình minh họa dùng đồng thời console và file
+### Illustrative Config Using Console and File Together
 
-Đoạn trích `$CATALINA_BASE/conf/logging.properties`:
+Excerpt of `$CATALINA_BASE/conf/logging.properties`:
 
 ~~~properties
 handlers = 1catalina.org.apache.juli.AsyncFileHandler, \
@@ -273,30 +273,30 @@ java.util.logging.ConsoleHandler.formatter = org.apache.juli.OneLineFormatter
 java.util.logging.ConsoleHandler.encoding = UTF-8
 ~~~
 
-Đây là **cấu hình mẫu rút gọn**, không thay thế toàn bộ file mặc định có các handler cho localhost/manager/host-manager. Khi áp dụng thực tế, giữ những logger/handler cần thiết và kiểm tra routing của từng Context.
+This is a **condensed sample configuration**, not a replacement for the full default file containing handlers for `localhost`/`manager`/`host-manager`. In real deployments, retain needed loggers/handlers and verify routing for each Context.
 
-Nếu cùng một record được cả hai handler nhận, nó sẽ:
+If the same record is accepted by both handlers, it will:
 
-1. Vào file JULI có prefix `catalina.` theo `AsyncFileHandler`.
-2. Vào stderr theo `ConsoleHandler`.
-3. Từ stderr, tùy launcher, vào `catalina.out`, systemd journal hoặc container logs.
+1. Enter the JULI file prefixed `catalina.` via `AsyncFileHandler`.
+2. Enter stderr via `ConsoleHandler`.
+3. From stderr, depending on the launcher, enter `catalina.out`, systemd journal, or container logs.
 
-### Handler level và logger level là hai bộ lọc
+### Handler Level and Logger Level Are Two Filters
 
-Để debug một nhóm class, phải đặt mức phù hợp ở **logger** và **handler**:
+To debug a group of classes, set the appropriate level on both the **logger** and the **handler**:
 
 ~~~properties
 org.apache.catalina.session.level = FINE
 java.util.logging.ConsoleHandler.level = FINE
 ~~~
 
-Nếu logger phát `FINE` nhưng handler chỉ nhận `INFO`, message vẫn không đi ra ConsoleHandler. Không đổi global `.level=ALL` trên production chỉ vì một lỗi nhỏ: log rất lớn, làm tăng I/O và có thể đưa dữ liệu nhạy cảm vào log.
+If the logger emits `FINE` while the handler only accepts `INFO`, the message still will not reach `ConsoleHandler`. Never set global `.level=ALL` in production for a minor issue: logs become huge, increase I/O, and may expose sensitive data.
 
-Tomcat JULI dùng các mức JUL: `SEVERE`, `WARNING`, `INFO`, `CONFIG`, `FINE`, `FINER`, `FINEST`, `ALL`. Đừng nhầm tên mức `DEBUG` của SLF4J với tên property level mà JULI chấp nhận.
+Tomcat JULI uses JUL levels: `SEVERE`, `WARNING`, `INFO`, `CONFIG`, `FINE`, `FINER`, `FINEST`, `ALL`. Do not confuse SLF4J's `DEBUG` level name with the property level values accepted by JULI.
 
-## 7. Tại sao xuất hiện hai bản giống hệt nhau?
+## 7. Why Do Two Identical Copies Appear?
 
-Theo tài liệu Logging chính thức của Tomcat, cấu hình mặc định thường ghi **cùng log record** vào `AsyncFileHandler` và `ConsoleHandler`. Ví dụ:
+Per official Tomcat Logging documentation, the default configuration often writes **the same log record** to both `AsyncFileHandler` and `ConsoleHandler`. For example:
 
 ~~~text
 # catalina.2026-11-28.log (JULI file handler):
@@ -306,21 +306,21 @@ Theo tài liệu Logging chính thức của Tomcat, cấu hình mặc định t
 28-Nov-2026 10:00:01.234 INFO [main] org.apache.catalina.startup.Catalina.start Server startup ...
 ~~~
 
-Đây là ví dụ định dạng, không phải log thu được từ một instance thật. Hai dòng trùng nhau không nhất thiết là sự kiện xử lý hai lần. Có thể là **hai destination** của một logger.
+This is a formatting example, not logs captured from a real instance. Two matching lines do not necessarily mean the event ran twice. They may be **two destinations** for one logger.
 
-### Tùy mục tiêu, chọn một tuyến chính
+### Choosing One Primary Path Based on Goals
 
-**Mô hình tập trung stdout/stderr:** dùng `ConsoleHandler`, thu bằng systemd/container, và cân nhắc không dùng file handler không cần thiết sau khi đánh giá nhu cầu logging riêng của Tomcat. Mục tiêu là giảm bản sao file và tận dụng log platform.
+**Centralized stdout/stderr model:** use `ConsoleHandler`, collect via systemd/container, and consider removing unneeded file handlers after evaluating Tomcat-specific logging needs. The goal is reducing duplicate files and leveraging the log platform.
 
-**Mô hình log file trên máy:** dùng JULI file handlers cho log container; nếu muốn tránh các bản trùng ở `catalina.out`, có thể bỏ `ConsoleHandler` khỏi cấu hình JULI. Nhưng `System.out/err` trực tiếp và lỗi JVM vẫn có thể tới console redirect, không biến mất chỉ vì bỏ handler.
+**On-host file log model:** use JULI file handlers for container logs; to avoid duplicates in `catalina.out`, you can remove `ConsoleHandler` from JULI config. However, direct `System.out/err` calls and JVM errors still go to console redirection and will not vanish just by removing the handler.
 
-**Mô hình hai tuyến:** nếu chủ đích cần file cục bộ và collector theo console, có thể giữ cả hai nhưng phải ghi rõ retention, capacity, privacy và cảnh báo khi trùng. Không mặc định “càng nhiều copy càng an toàn”.
+**Dual-path model:** if local files and console collection are both intentionally needed, you can keep both while explicitly documenting retention, capacity, privacy, and duplicate alerting. Do not assume "more copies is always safer."
 
-Không xóa hết `ConsoleHandler` trước khi xác minh những lỗi cần quan sát qua supervisor; và không xóa file handlers nếu audit/forensics đang phụ thuộc chúng mà chưa có thay thế phù hợp.
+Do not delete all `ConsoleHandler`s before verifying which errors are monitored via the supervisor; and do not delete file handlers if audits/forensics depend on them without an adequate replacement.
 
-## 8. System.out, System.err và ServletContext.log khác nhau
+## 8. `System.out`, `System.err`, and `ServletContext.log` Are Different
 
-Ví dụ trong Servlet:
+Example inside a Servlet:
 
 ~~~java
 import jakarta.servlet.annotation.WebServlet;
@@ -348,46 +348,46 @@ public class LogLabServlet extends HttpServlet {
 }
 ~~~
 
-Nếu chạy thử trên Tomcat 11:
+When tested on Tomcat 11:
 
-| Câu lệnh | Đường đi thường gặp |
+| Statement | Typical Path |
 |---|---|
-| `System.out.println` | JVM stdout → nơi supervisor/launcher redirect |
-| `System.err.println` | JVM stderr → nơi supervisor/launcher redirect |
-| `ServletContext.log(...)` | Tomcat internal JULI logger theo tên ContainerBase/Context |
-| `Logger.info(...)` | JUL/JULI logger → handler theo cấu hình và classloader |
+| `System.out.println` | JVM stdout → wherever supervisor/launcher redirects |
+| `System.err.println` | JVM stderr → wherever supervisor/launcher redirects |
+| `ServletContext.log(...)` | Tomcat internal JULI logger named by `ContainerBase`/Context |
+| `Logger.info(...)` | JUL/JULI logger → handler per config and classloader |
 
-Trong Tomcat, `ServletContext.log(String)` được ghi ở mức `INFO`, còn overload kèm `Throwable` ở mức `SEVERE`. Logger category của nó có dạng `org.apache.catalina.core.ContainerBase.[engine].[host].[context]`, vì vậy không nhất thiết rơi vào file `catalina.*.log`.
+In Tomcat, `ServletContext.log(String)` is logged at `INFO`, while the overload with `Throwable` is logged at `SEVERE`. Its logger category has the form `org.apache.catalina.core.ContainerBase.[engine].[host].[context]`, so it does not necessarily go into `catalina.*.log`.
 
-### swallowOutput không phải giải pháp chuẩn
+### `swallowOutput` Is Not a Standard Solution
 
-`Context` có attribute `swallowOutput="true"` để bắt một số lời gọi trực tiếp tới `System.out/err` **trong chu kỳ xử lý request** và đưa vào logging của ServletContext:
+`Context` has the attribute `swallowOutput="true"` to intercept some direct calls to `System.out/err` **during request processing** and feed them into `ServletContext` logging:
 
 ~~~xml
 <Context swallowOutput="true" />
 ~~~
 
-Tomcat nhấn mạnh đây là một biện pháp tương thích hạn chế cho ứng dụng cũ. Nó:
+Tomcat stresses this is a limited compatibility measure for legacy apps. It:
 
-- Không bảo đảm bắt được output từ thread ứng dụng tự tạo.
-- Không bắt được mọi framework appender đã giữ reference tới stream trước khi đổi.
-- Không dùng để thay logging framework có structured fields, level và rotation.
-- Không tự sửa chiến lược console của systemd/container.
+- Does not guarantee capturing output from application-spawned threads.
+- Does not intercept framework appenders that already obtained a stream reference beforehand.
+- Cannot replace a logging framework with structured fields, levels, and rotation.
+- Does not fix systemd/container console strategies on its own.
 
-Đối với ứng dụng mới, dùng một logging API như SLF4J/JUL với cấu hình appender/handler rõ ràng. Không rải `System.out.println` trong business logic rồi cố khắc phục mọi thứ bằng `swallowOutput`.
+For new applications, use a logging API such as SLF4J/JUL with explicit appender/handler configuration. Do not scatter `System.out.println` across business logic and try to patch everything with `swallowOutput`.
 
-## 9. Ứng dụng web có logging riêng: đừng nhầm với JULI
+## 9. Web Apps Have Their Own Logging: Don't Confuse with JULI
 
-Một WAR chạy trên Tomcat có thể dùng Logback, Log4j2 hoặc `java.util.logging`. Ví dụ Spring Boot WAR thường dùng SLF4J với một backend logging được tích hợp theo bộ dependency của ứng dụng. Những appender này có thể:
+A WAR running on Tomcat may use Logback, Log4j2, or `java.util.logging`. For instance, a Spring Boot WAR usually uses SLF4J with a logging backend bundled via application dependencies. Those appenders can:
 
-- Gửi log ra stdout/stderr.
-- Ghi file riêng, ví dụ `/var/log/shop/application.json`.
-- Gửi qua socket/OTLP/logging agent theo cấu hình.
-- Dùng nhiều output cùng lúc.
+- Send logs to stdout/stderr.
+- Write to dedicated files, e.g. `/var/log/shop/application.json`.
+- Ship over socket/OTLP/logging agents per configuration.
+- Write to multiple outputs simultaneously.
 
-Các hệ thống này không tự nhận cấu hình `1catalina.org.apache.juli.AsyncFileHandler`. Ngược lại, sửa file Logback của WAR không tự thay các log Catalina/JULI trước khi ứng dụng load xong.
+These systems do not automatically adopt `1catalina.org.apache.juli.AsyncFileHandler` configuration. Conversely, editing the WAR's Logback file does not change Catalina/JULI logs emitted before the app loads.
 
-### Sơ đồ lớp log trong một ứng dụng Spring WAR
+### Log Layer Diagram in a Spring WAR
 
 ~~~text
 Tomcat startup:
@@ -400,21 +400,21 @@ Spring Controller / Service:
     SLF4J -> Logback ConsoleAppender / FileAppender
 
 HTTP access requests:
-    AccessLogValve -> access file (nếu cấu hình)
+    AccessLogValve -> access file (if configured)
 ~~~
 
-Một request có lỗi có thể tạo:
+A failing request can generate:
 
-- WARN/ERROR trong app logger.
-- Stack trace tại stderr nếu ứng dụng tự `printStackTrace`.
-- Dòng access log status 500.
-- JULI log nếu container ghi exception/context error.
+- `WARN`/`ERROR` in the app logger.
+- A stack trace on stderr if the app calls `printStackTrace` directly.
+- An access log line with status 500.
+- A JULI log if the container records an exception/context error.
 
-Do đó có thể có nhiều event liên quan cùng một request nhưng không nhất thiết là duplicate. Nên dùng correlation/request ID để kết nối log từ các nguồn, thay vì gộp chúng thành một logger hoặc bỏ một nguồn bất kỳ.
+Hence multiple events related to the same request can exist without being duplicates. Use a correlation/request ID to connect logs across sources instead of forcing them into one logger or dropping a source.
 
-## 10. Access log không phải console log
+## 10. Access Logs Are Not Console Logs
 
-Access logging là một đường khác, thường cấu hình bằng `AccessLogValve` trong `server.xml` hoặc Context:
+Access logging is a separate path, usually configured via `AccessLogValve` in `server.xml` or Context:
 
 ~~~xml
 <Valve className="org.apache.catalina.valves.AccessLogValve"
@@ -425,19 +425,19 @@ Access logging là một đường khác, thường cấu hình bằng `AccessLo
        rotatable="true" />
 ~~~
 
-Đây là ví dụ phổ biến của Common Log Format. `AccessLogValve` ghi method/path/status/bytes khi request hoàn tất; nó không được điều khiển như JULI record thông thường và có chính sách định dạng/rotation riêng.
+This is a common example of the Common Log Format. `AccessLogValve` writes method/path/status/bytes upon request completion; it is not governed like normal JULI records and has its own formatting/rotation policy.
 
-Nếu muốn có access logs trong `docker logs` hay journald, phải thiết kế **một đường thu riêng** (ví dụ collector đọc file access log, hoặc custom Valve/pipeline tương thích). Không giả định `catalina.sh run` tự in tất cả access requests lên stdout.
+If you want access logs in `docker logs` or `journald`, you must design **a dedicated collection path** (e.g., a collector tailing the access log file, or a compatible custom Valve/pipeline). Do not assume `catalina.sh run` automatically prints all access requests to stdout.
 
-Lưu ý bảo mật: `%r` chứa request line, có thể ghi query string; với URL quản trị hoặc endpoint dùng token trong query, nên xem xét format tránh lộ dữ liệu. Cần thiết kế redaction, retention, quyền đọc và policy theo dữ liệu thực tế, không chỉ copy pattern mặc định.
+Security note: `%r` contains the request line, which can record query strings; for admin URLs or endpoints passing tokens in query parameters, adjust the format to avoid exposing data. Design redaction, retention, read permissions, and policy based on actual data rather than blindly copying default patterns.
 
-## 11. Chạy Tomcat bằng systemd: stdout/stderr đi vào journald
+## 11. Running Tomcat with systemd: stdout/stderr Go to journald
 
-Khi Tomcat chạy dưới systemd trên Linux, một cách triển khai phổ biến là dùng `catalina.sh run` để JVM là foreground process mà systemd theo dõi trực tiếp:
+When running Tomcat under systemd on Linux, a common deployment uses `catalina.sh run` so the JVM is the foreground process directly tracked by systemd:
 
 ~~~ini
-# Fragment minh họa cấu hình unit cho môi trường thử nghiệm.
-# Không thay thế unit hiện có khi chưa kiểm tra user, directory, quyền và stop policy.
+# Illustrative unit configuration fragment for a test environment.
+# Do not replace an existing unit without checking user, directory, permissions, and stop policy.
 [Unit]
 Description=Apache Tomcat 11
 After=network.target
@@ -459,9 +459,9 @@ RestartSec=5
 WantedBy=multi-user.target
 ~~~
 
-**Đây là ví dụ học tập, không phải unit production hoàn chỉnh.** Cần cấu hình Java home, stop/restart lifecycle, limit tài nguyên, umask, sandbox, writable directories, quyền service account và cách quản lý phiên bản theo hệ thống đang vận hành. Trong môi trường có unit package do distribution cung cấp, nên kiểm tra và tạo drop-in phù hợp thay vì ghi đè không kiểm soát.
+**This is a learning example, not a complete production unit.** Configure Java home, stop/restart lifecycle, resource limits, umask, sandboxing, writable directories, service account permissions, and version management to match your running system. In environments with distribution-provided package units, inspect them and create appropriate drop-ins instead of overwriting blindly.
 
-Với ví dụ trên:
+With the example above:
 
 ~~~text
 catalina.sh run -> JVM stdout/stderr
@@ -475,99 +475,99 @@ catalina.sh run -> JVM stdout/stderr
 JULI AsyncFileHandler -> $CATALINA_BASE/logs/catalina.YYYY-MM-DD.log
 ~~~
 
-Không có lý do mặc định để JVM tạo `catalina.out` trong nhánh `run`; nếu file tồn tại có thể là dấu tích từ lần chạy `start` trước hoặc do unit/launcher tùy chỉnh.
+There is no default reason for the JVM to create `catalina.out` in the `run` branch; if the file exists, it may be a remnant from a prior `start` run or from a custom unit/launcher.
 
-### Xem log bằng journalctl
+### Viewing Logs with `journalctl`
 
 ~~~bash
-# Kiểm tra unit đúng tên và startup command.
+# Check the exact unit name and startup command.
 sudo systemctl cat tomcat
 sudo systemctl status tomcat
 
-# Những event gần nhất của unit.
+# Most recent events of the unit.
 sudo journalctl -u tomcat -n 200 --no-pager
 
-# Theo dõi trực tiếp.
+# Follow live.
 sudo journalctl -u tomcat -f
 
-# Chọn khoảng thời gian: cú pháp date/time phụ thuộc timezone host.
+# Filter by time range: date/time syntax depends on host timezone.
 sudo journalctl -u tomcat --since "2026-11-28 10:00:00" --no-pager
 ~~~
 
-`systemctl status` thường chỉ hiển thị một số dòng gần đây; không dùng nó thay cho truy vấn toàn bộ journal. `journalctl -u` đọc log unit theo khả năng lưu trữ và quyền đang có; dữ liệu có thể không còn nếu journald retention nhỏ, journal volatile hoặc node được khởi tạo lại.
+`systemctl status` usually shows only a few recent lines; do not use it in place of querying the full journal. `journalctl -u` reads unit logs within available storage and permissions; older data may be missing if journald retention is small, journal storage is volatile, or the node was rebuilt.
 
-### Tránh kết hợp run/start trong cùng một unit
+### Avoid Mixing `run` and `start` in One Unit
 
-Một unit `Type=simple` thường kỳ vọng process được start là process dài hạn. Nếu thay `ExecStart` thành `startup.sh`, script có thể trả về nhanh sau khi tách JVM background, làm systemd hiểu sai main PID và quản lý restart/stop không đúng.
+A `Type=simple` unit expects the started process to be long-lived. If `ExecStart` is changed to `startup.sh`, the script may exit quickly after detaching the JVM into the background, causing systemd to misidentify the main PID and mismanage restarts/stops.
 
-Có thể xây một service kiểu forking với PID file được kiểm soát, nhưng cần cấu hình `Type=forking`, `PIDFile` và stop logic đúng. Không nên đổi sang background chỉ để “có catalina.out” nếu systemd journald đang làm tốt việc thu console.
+A forking service with a controlled PID file can be built, but requires `Type=forking`, `PIDFile`, and proper stop logic. Do not switch to background mode just to "get `catalina.out`" when systemd journald already collects console output cleanly.
 
-### JULI file log vẫn tồn tại
+### JULI File Logs Still Exist
 
-Đặt `StandardOutput=journal` không tự tắt JULI `AsyncFileHandler`. Nếu Tomcat đang ghi vào `catalina.YYYY-MM-DD.log` và `ConsoleHandler` vẫn bật, cùng record có thể có trong cả journal và file. Chọn một tuyến logging chính hoặc chấp nhận trùng với retention/chi phí được tính trước.
+Setting `StandardOutput=journal` does not disable JULI `AsyncFileHandler`. If Tomcat still writes to `catalina.YYYY-MM-DD.log` and `ConsoleHandler` remains enabled, the same record can exist in both journal and file. Pick a primary logging path or accept duplication with planned retention and storage costs.
 
-## 12. Docker và Kubernetes: console là hợp đồng của container
+## 12. Docker and Kubernetes: Console Is the Container Contract
 
-Trong mô hình container thông dụng, tiến trình chính phải chạy foreground để container runtime theo dõi. Image Apache Tomcat chính thức thường chạy:
+In the standard container model, the main process must run in the foreground for the container runtime to track. Official Apache Tomcat images typically run:
 
 ~~~text
 CMD ["catalina.sh", "run"]
 ~~~
 
-Khi đó stdout/stderr được Docker/CRI runtime thu thập. Người vận hành truy cập:
+Stdout/stderr are then collected by Docker/CRI runtime. Operators access them via:
 
 ~~~bash
-# Docker: thay container name/id thật.
+# Docker: substitute the real container name/id.
 docker logs --tail 200 tomcat-app
 docker logs --since 10m -f tomcat-app
 ~~~
 
-Với Kubernetes:
+With Kubernetes:
 
 ~~~bash
-# Chọn namespace, pod và container thật.
+# Select the real namespace, pod, and container.
 kubectl logs -n production pod/tomcat-app-abc123 -c tomcat --tail=200
 kubectl logs -n production pod/tomcat-app-abc123 -c tomcat -f
 
-# Đọc log của container instance trước đó trong cùng pod khi có restart.
+# Read logs from the previous container instance in the same pod after a restart.
 kubectl logs -n production pod/tomcat-app-abc123 -c tomcat --previous
 ~~~
 
-Không có bảo đảm các tên `production`/`tomcat-app-abc123` tồn tại; đây là placeholders. Nếu image hoặc entrypoint đã thay từ `run` sang `start`, log có thể chỉ đi vào file bên trong container và `docker logs` sẽ không hiển thị như kỳ vọng. Hãy kiểm tra entrypoint/CMD thật của deployment.
+There is no guarantee names like `production`/`tomcat-app-abc123` exist; these are placeholders. If the image or entrypoint changed `run` to `start`, logs may go only into a file inside the container and `docker logs` will not show what you expect. Check the deployment's actual entrypoint/`CMD`.
 
-### Vì sao docker logs không hiển thị catalina.YYYY-MM-DD.log?
+### Why Doesn't `docker logs` Show `catalina.YYYY-MM-DD.log`?
 
-Docker/Kubernetes log API thu **stdout/stderr của tiến trình container**. File JULI bên trong `$CATALINA_BASE/logs` là một file khác. Nó chỉ có trong central logging nếu:
+The Docker/Kubernetes log API captures **stdout/stderr of the container process**. A JULI file inside `$CATALINA_BASE/logs` is a separate file. It reaches central logging only if:
 
-- Một sidecar/agent có quyền đọc file và gửi đi.
-- Ứng dụng/container dùng cơ chế output chuyển file về stdout phù hợp.
-- Pipeline logging được cấu hình để thu cả file-based logs.
+- A sidecar/agent has permission to read and ship the file.
+- The app/container uses a supported mechanism to forward file output to stdout.
+- The logging pipeline is configured to collect file-based logs as well.
 
-Không tự ý thêm `tail -f /path/to/file` vào entrypoint chỉ để chuyển file log ra console: có thể trùng record, làm shutdown phức tạp, mất tín hiệu log rotate hoặc khiến container sống nhờ process tail khi JVM đã chết. Nếu có nhu cầu thu file, hãy thiết kế pipeline có lifecycle/rotation/restart rõ ràng.
+Do not tack `tail -f /path/to/file` onto the entrypoint just to stream file logs to console: it can duplicate records, complicate shutdown, break on log rotation, or keep the container alive on `tail` after the JVM has died. If file collection is needed, design a pipeline with clear lifecycle/rotation/restart semantics.
 
-### Console-first và bất biến
+### Console-First and Immutability
 
-Một kiến trúc container thường ưu tiên:
+A container architecture typically favors:
 
-1. JULI ConsoleHandler ra stderr.
-2. Ứng dụng Logback/Log4j2 ConsoleAppender ra stdout hoặc stderr.
-3. Runtime thu hai stream vào logging backend với metadata node/pod/container.
-4. Access log có collector riêng hoặc được cấu hình theo platform.
-5. Log retention, giới hạn dung lượng và bảo mật thực hiện ở platform.
+1. JULI `ConsoleHandler` to stderr.
+2. Application Logback/Log4j2 `ConsoleAppender` to stdout or stderr.
+3. Runtime collecting both streams into the logging backend with node/pod/container metadata.
+4. Access logs having a dedicated collector or platform configuration.
+5. Log retention, size limits, and security handled by the platform.
 
-Tuy vậy, việc **tắt file handlers** hoặc chuyển access log là một quyết định vận hành, không phải điều Tomcat tự thực hiện khi thấy nó đang chạy trong Docker. Nếu vẫn dùng file JULI bên trong writable layer mà không thu gom, log có thể bị mất khi container bị thay.
+Even so, **disabling file handlers** or redirecting access logs is an operational decision, not something Tomcat performs automatically upon detecting Docker. If JULI files continue to be written inside the container's writable layer without collection, logs can be lost when the container is replaced.
 
-### Giới hạn của kubectl logs
+### Limits of `kubectl logs`
 
-`kubectl logs` cho biết những dòng còn trong log store của node/container runtime; nó không phải durable archive. Log có thể bị rotate theo kích thước, không còn sau khi pod/node bị thay hoặc khi collector gặp lỗi. Với production, cần log forwarding, retention, access control và kiểm tra collector health.
+`kubectl logs` reflects lines currently held in the node/container runtime's log store; it is not a durable archive. Logs can be size-rotated, lost when a pod/node is replaced, or missed if the collector fails. For production, use log forwarding, retention, access control, and collector health monitoring.
 
-## 13. Windows: console, batch script và Windows Service khác nhau
+## 13. Windows: Console, Batch Scripts, and Windows Service Differ
 
-Trên Windows, không nên mặc định tìm `catalina.out`. Tomcat được khởi động bằng batch script, Windows service do Apache Commons Daemon Procrun quản lý hoặc IDE, và mỗi chế độ có stream destination khác nhau.
+On Windows, do not look for `catalina.out` by default. Tomcat is launched via batch scripts, a Windows Service managed by Apache Commons Daemon Procrun, or an IDE, and each mode has different stream destinations.
 
-### Chạy trong console bằng batch
+### Running in Console via Batch
 
-Ví dụ trên Command Prompt:
+Example on Command Prompt:
 
 ~~~bat
 set "CATALINA_HOME=C:\Tomcat\apache-tomcat-11"
@@ -575,187 +575,187 @@ set "CATALINA_BASE=C:\Tomcat\instance-a"
 "%CATALINA_HOME%\bin\catalina.bat" run
 ~~~
 
-Console window hiện tại nhận output theo batch launcher và Java process. Nếu dùng `startup.bat`, script khởi chạy qua cơ chế Windows riêng; không suy luận nó tạo `catalina.out` theo logic của Unix `catalina.sh start`.
+The current console window receives output according to the batch launcher and Java process. If using `startup.bat`, the script launches via Windows-specific mechanisms; do not infer that it creates `catalina.out` like Unix `catalina.sh start`.
 
-### Chạy Windows Service (Procrun)
+### Running as a Windows Service (Procrun)
 
-Tomcat 11 trên Windows có service executable (thường `tomcat11.exe`) và GUI `tomcat11w.exe`. Các tham số Procrun đáng chú ý:
+Tomcat 11 on Windows has a service executable (typically `tomcat11.exe`) and GUI `tomcat11w.exe`. Notable Procrun parameters:
 
-| Tham số | Vai trò |
+| Parameter | Role |
 |---|---|
-| `--LogPath` | Directory chứa **Procrun service logs** |
-| `--LogPrefix` | Prefix service logs, thường mặc định `commons-daemon` |
-| `--LogLevel` | Mức log của Procrun (`Error`, `Info`, `Warn`, `Debug`) |
-| `--StdOutput` | File nhận stdout nếu cấu hình |
-| `--StdError` | File nhận stderr nếu cấu hình |
-| `--LogJniMessages` | Phục vụ diagnostic native JNI trong trường hợp thích hợp |
+| `--LogPath` | Directory holding **Procrun service logs** |
+| `--LogPrefix` | Service log prefix, typically defaulting to `commons-daemon` |
+| `--LogLevel` | Procrun log level (`Error`, `Info`, `Warn`, `Debug`) |
+| `--StdOutput` | File receiving stdout if configured |
+| `--StdError` | File receiving stderr if configured |
+| `--LogJniMessages` | For native JNI diagnostics when appropriate |
 
-Với `--StdOutput=auto` hoặc `--StdError=auto`, Procrun dùng `--LogPath` để tạo file dạng:
+With `--StdOutput=auto` or `--StdError=auto`, Procrun uses `--LogPath` to create files such as:
 
 ~~~text
 Tomcat11-stdout.YYYY-MM-DD.log
 Tomcat11-stderr.YYYY-MM-DD.log
 ~~~
 
-Tên thực tế dựa trên **ServiceName**, không luôn là `Tomcat11`. Nếu `--StdOutput`/`--StdError` không được cấu hình, không thể mặc định file như trên tồn tại. `--LogPath` dùng cho service logs khác với JULI `catalina.YYYY-MM-DD.log` đặt theo cấu hình `logging.properties`.
+The actual name is based on **ServiceName**, not always `Tomcat11`. If `--StdOutput`/`--StdError` are not configured, do not assume such files exist. `--LogPath` for service logs differs from JULI `catalina.YYYY-MM-DD.log` set via `logging.properties`.
 
-Ví dụ command để **xem cấu hình đã cài**, không thay đổi service:
+Example commands to **inspect installed configuration** without changing the service:
 
 ~~~powershell
 Get-CimInstance Win32_Service -Filter "Name='Tomcat11'" |
     Select-Object Name, State, StartName, PathName
 
-# Đường dẫn thực phải được xác định trong service configuration.
+# The actual path must be verified in the service configuration.
 Get-ChildItem -LiteralPath 'C:\Tomcat\instance-a\logs' |
     Select-Object Name, Length, LastWriteTime
 ~~~
 
-Từ GUI `tomcat11w.exe` có thể xem/điều chỉnh logging settings của service. Thay đổi tham số Procrun cần quyền admin và kế hoạch restart/rollback; chỉ điều chỉnh khi xác định chính xác service name, log path, user và tác động trên node.
+From the `tomcat11w.exe` GUI you can view/adjust service logging settings. Changing Procrun parameters requires admin privileges and a restart/rollback plan; modify only after confirming exact service name, log path, user, and node impact.
 
-### Phân biệt ba nơi log trên Windows
+### Distinguishing Three Log Locations on Windows
 
 ~~~text
-Procrun service logging  -> commons-daemon.YYYY-MM-DD.log (hoặc LogPrefix khác)
-Procrun stdout/stderr    -> ServiceName-stdout/stderr.YYYY-MM-DD.log (nếu bật)
-Tomcat JULI file handler -> catalina.YYYY-MM-DD.log, localhost... (theo BASE)
+Procrun service logging  -> commons-daemon.YYYY-MM-DD.log (or another LogPrefix)
+Procrun stdout/stderr    -> ServiceName-stdout/stderr.YYYY-MM-DD.log (if enabled)
+Tomcat JULI file handler -> catalina.YYYY-MM-DD.log, localhost... (per BASE)
 ~~~
 
-Ngoài ra, Windows Event Viewer, log của service wrapper hoặc ứng dụng có thể có thông tin bổ sung; chúng không tự động chứa toàn bộ JULI/Servlet output. Khi thiếu log, phải xác định process và handler đích thay vì chỉ mở Event Viewer.
+Additionally, Windows Event Viewer, service wrapper logs, or application logs may contain extra information; they do not automatically include all JULI/Servlet output. When logs are missing, identify the process and target handler instead of opening only Event Viewer.
 
-## 14. IDE, jsvc và embedded Tomcat
+## 14. IDE, `jsvc`, and Embedded Tomcat
 
-Không phải mọi Tomcat instance đi qua `bin/catalina.sh`:
+Not every Tomcat instance runs through `bin/catalina.sh`:
 
-- IDE có thể khởi tạo JVM với custom system properties và stream được hiển thị trong IDE console.
-- `jsvc` hoặc service wrapper khác có thể định tuyến stdout/stderr tới file, syslog hoặc service logger riêng.
-- Spring Boot embedded Tomcat chạy trong JVM ứng dụng; thông thường không có mô hình `CATALINA_BASE/logs/catalina.out` giống standalone tarball.
-- Custom Java launcher có thể không đặt `java.util.logging.manager`/`java.util.logging.config.file` tương ứng JULI mặc định.
+- An IDE may start the JVM with custom system properties and display streams in the IDE console.
+- `jsvc` or other service wrappers may route stdout/stderr to files, syslog, or dedicated service loggers.
+- Spring Boot embedded Tomcat runs inside the application JVM; typically it has no `CATALINA_BASE/logs/catalina.out` layout like the standalone tarball.
+- A custom Java launcher may omit `java.util.logging.manager`/`java.util.logging.config.file` expected by default JULI.
 
-### Embedded Tomcat không tự tạo catalina.out
+### Embedded Tomcat Does Not Automatically Create `catalina.out`
 
-Khi chạy Spring Boot executable JAR có embedded Tomcat:
+When running a Spring Boot executable JAR with embedded Tomcat:
 
 ~~~bash
 java -jar shop-app.jar
 ~~~
 
-stdout/stderr và application logging do launcher/systemd/container và cấu hình Spring Boot quyết định. Không có một quy tắc “mọi chương trình dùng Tomcat đều viết vào `catalina.out`”. Nếu ứng dụng chạy bằng service supervisor, đọc chính cấu hình supervisor đó.
+stdout/stderr and application logging are determined by the launcher/systemd/container and Spring Boot configuration. There is no rule that "every program using Tomcat writes to `catalina.out`." If the app runs under a service supervisor, read that supervisor's configuration.
 
-### Phải xác định JVM nào đang được chạy
+### Identify Which JVM Is Actually Running
 
-Trước khi sửa log configuration, ghi lại:
+Before editing log configuration, note:
 
-- Tomcat standalone hay embedded?
-- Shell script, Windows service, systemd, Docker hay IDE khởi động?
-- `CATALINA_HOME`/`BASE` hoặc các đường dẫn config có thực sự được dùng không?
-- Logging framework và handlers nào có mặt?
-- Process stdout/stderr đang trỏ đi đâu?
-- Application access log và JVM diagnostic logs có pipeline độc lập không?
+- Standalone or embedded Tomcat?
+- Launched by shell script, Windows service, systemd, Docker, or IDE?
+- Which `CATALINA_HOME`/`BASE` or config paths are actually in use?
+- Which logging frameworks and handlers are active?
+- Where are process stdout/stderr pointing?
+- Do application access logs and JVM diagnostic logs have independent pipelines?
 
-Một câu trả lời đúng cho Tomcat tarball trên Linux có thể sai hoàn toàn với Tomcat cài bằng package hoặc container tùy chỉnh.
+An answer that is accurate for a Linux Tomcat tarball can be completely wrong for a distro-packaged Tomcat or custom container.
 
-## 15. Rotation và retention: tại sao catalina.out có thể đầy đĩa
+## 15. Rotation and Retention: Why `catalina.out` Can Fill Disks
 
-`AsyncFileHandler` của JULI sử dụng file naming theo thời gian và có thuộc tính `maxDays`. Tài liệu Tomcat 11 mô tả default retention của file handlers là **90 ngày** trong cấu hình thông thường; giá trị không dương có thể làm file được giữ vô thời hạn. Nhưng điều đó **không áp dụng cho `catalina.out`** do Unix shell redirect.
+JULI's `AsyncFileHandler` uses date-based file naming and has a `maxDays` property. Tomcat 11 documentation describes default file handler retention as **90 days** in the standard configuration; non-positive values can retain files indefinitely. However, that **does not apply to `catalina.out`** created by Unix shell redirection.
 
-### Sự cố thường gặp
+### Common Incident
 
 ~~~text
 logs/
   catalina.2026-11-26.log      30 MiB
   catalina.2026-11-27.log      42 MiB
   catalina.2026-11-28.log      38 MiB
-  catalina.out                 90 GiB   <-- không tự rotate theo JULI
+  catalina.out                 90 GiB   <-- not auto-rotated by JULI
 ~~~
 
-Nếu Java application ghi nhiều `System.out.println` hoặc JULI ConsoleHandler phát ra lượng lớn log, `catalina.out` có thể tăng vô hạn trong nhiều lần khởi động và làm đầy filesystem.
+If a Java application prints heavily with `System.out.println` or JULI `ConsoleHandler` emits high log volume, `catalina.out` can grow unbounded across restarts and fill the filesystem.
 
-### Các chiến lược
+### Strategies
 
-| Chiến lược | Khi phù hợp | Điểm cần kiểm soát |
+| Strategy | When Appropriate | What Must Be Controlled |
 |---|---|---|
-| Chạy `catalina.sh run` dưới systemd | Linux host có journald | journal retention, file JULI có còn bật không |
-| Foreground trong container | Docker/Kubernetes | node log rotation, collector, không lẫn file-only logs |
-| `CATALINA_OUT_CMD` + rotator | Unix `start` script có hỗ trợ | named pipe, command health, quyền và rotation |
-| JULI AsyncFileHandler retention | JULI file log | `maxDays`, disk/quota, cấu hình từng handler |
-| External logrotate cho catalina.out | Legacy `start` phải dùng file | FD semantics, copytruncate race, test kỹ |
-| Bỏ JULI ConsoleHandler | Khi file JULI là tuyến chính | `System.out/err` trực tiếp vẫn tồn tại |
+| Run `catalina.sh run` under systemd | Linux host with journald | Journal retention, whether JULI files are still enabled |
+| Foreground in container | Docker/Kubernetes | Node log rotation, collector, avoid file-only logs |
+| `CATALINA_OUT_CMD` + rotator | Supported Unix `start` script | Named pipe, command health, permissions, and rotation |
+| JULI `AsyncFileHandler` retention | JULI file logs | `maxDays`, disk/quota, per-handler settings |
+| External `logrotate` for `catalina.out` | Legacy `start` must use file | FD semantics, `copytruncate` race, thorough testing |
+| Remove JULI `ConsoleHandler` | When JULI files are primary | Direct `System.out/err` still go to stdout/stderr |
 
-### Rename file đang mở không đổi nơi JVM ghi
+### Renaming an Open File Does Not Change Where the JVM Writes
 
-Trên Unix, process giữ file descriptor tới inode đã mở. Nếu bạn:
+On Unix, a process holds a file descriptor to the opened inode. If you run:
 
 ~~~bash
-# CHỈ MINH HỌA, không thực hiện tùy tiện trên production.
+# ILLUSTRATION ONLY; do not run arbitrarily in production.
 mv catalina.out catalina.out.old
 touch catalina.out
 ~~~
 
-JVM có thể **tiếp tục ghi vào inode đã bị rename**, chứ không tự chuyển tới file mới. Nếu xóa file đang mở, dung lượng disk có thể chưa được thu hồi cho tới khi file descriptor đóng.
+the JVM can **keep writing to the renamed inode** instead of automatically switching to the new file. If you delete an open file, disk space may not be reclaimed until the file descriptor is closed.
 
-Một số hệ thống dùng `copytruncate` (copy file rồi truncate file gốc) để giữ nguyên FD, nhưng có khoảng race giữa copy và truncate, có thể mất log. Không coi đó là cơ chế audit đảm bảo đầy đủ. Trước khi rotation, phải có kế hoạch backup, retention, lock/collector integration và thử nghiệm restart.
+Some setups use `copytruncate` (copy the file then truncate the original) to preserve the FD, but there is a race window between copy and truncate where logs can be lost. Do not treat that as a guaranteed complete audit mechanism. Before rotating, establish a plan for backup, retention, lock/collector integration, and restart testing.
 
-### Theo dõi và kiểm tra file lớn
+### Monitoring and Inspecting Large Files
 
 ~~~bash
-# Chọn đúng path BASE; các lệnh dưới đây chỉ đọc thông tin.
+# Choose the right BASE path; the commands below are read-only.
 du -h /srv/tomcat/instance-a/logs/catalina.out
 df -h /srv/tomcat/instance-a
 df -i /srv/tomcat/instance-a
 
-# Hiện các file log lớn nhất ở một instance mẫu.
+# List the largest log files in a sample instance.
 du -ah /srv/tomcat/instance-a/logs | sort -h | tail -n 20
 ~~~
 
-Nếu `df` báo đầy trong khi `du` không thấy lượng file tương ứng, có thể có file đã bị xóa nhưng vẫn đang mở. Xác định bằng công cụ quản trị như `lsof +L1` trên Linux khi được phép, không xóa bừa các file khác để chữa triệu chứng.
+If `df` reports full while `du` does not account for the space, there may be deleted files still held open. Identify them with admin tools like `lsof +L1` on Linux when authorized; do not blindly delete other files to treat the symptom.
 
-**Không khuyến nghị `rm catalina.out`, `truncate -s 0 catalina.out` hoặc restart bất ngờ như bước đầu tiên của incident**: có thể xóa chứng cứ, làm mất log quan trọng hoặc gián đoạn giao dịch. Tùy mức khẩn cấp phải bảo toàn bản sao, xác định nguồn phát log, chọn cách giảm tải, thu hồi dung lượng an toàn và cập nhật runbook.
+**Do not recommend `rm catalina.out`, `truncate -s 0 catalina.out`, or an abrupt restart as the first step of an incident**: that can destroy evidence, lose critical logs, or disrupt transactions. Depending on urgency, preserve a copy, identify the log emitter, reduce load safely, reclaim space properly, and update the runbook.
 
-## 16. Dữ liệu nào có thể chỉ xuất hiện ở stdout/stderr?
+## 16. What Data May Appear Only on stdout/stderr?
 
-Không phải mọi sự kiện đều đi qua logger. Các tình huống cần lưu ý:
+Not every event goes through a logger. Cases to keep in mind:
 
-- `System.out.println`/`System.err.println` trong thư viện cũ.
-- Uncaught exception được JVM/thread group in ra stderr.
-- Lệnh `Throwable.printStackTrace()` ghi ra stderr nếu dùng mặc định.
-- Một số thread dump được yêu cầu qua tín hiệu hệ điều hành và được JVM ghi ra standard output/error theo runtime.
-- Lỗi JVM/native component trong giai đoạn rất sớm trước khi JULI initialized.
-- Cảnh báo native library/JDK nếu nó trực tiếp dùng stderr.
+- `System.out.println`/`System.err.println` in legacy libraries.
+- Uncaught exceptions printed to stderr by the JVM/thread group.
+- `Throwable.printStackTrace()` writing to stderr by default.
+- Certain thread dumps triggered via OS signals and printed by the JVM to standard output/error per runtime behavior.
+- Very early JVM/native component errors occurring before JULI initializes.
+- Native library/JDK warnings if written directly to stderr.
 
-Ngược lại, có dữ liệu diagnostic nằm ở **file riêng**:
+Conversely, some diagnostic data lives in **separate files**:
 
-- JVM fatal error log như `hs_err_pid*.log`, path tùy `-XX:ErrorFile`.
-- GC unified logging `-Xlog:gc...:file=...` nếu được cấu hình ra file.
-- Java Flight Recorder (`.jfr`) theo đường dẫn do JVM flags/JFR quy định.
-- Heap dump `.hprof` nếu bật `HeapDumpOnOutOfMemoryError` với path tương ứng.
-- Servlet application logs theo FileAppender riêng.
+- JVM fatal error logs such as `hs_err_pid*.log`, path controlled by `-XX:ErrorFile`.
+- GC unified logging `-Xlog:gc...:file=...` when configured to write to a file.
+- Java Flight Recorder (`.jfr`) at paths defined by JVM flags/JFR.
+- Heap dumps (`.hprof`) if `HeapDumpOnOutOfMemoryError` is enabled with a corresponding path.
+- Servlet application logs via separate `FileAppender`s.
 
-Một `jcmd <pid> Thread.print` thông thường hiển thị kết quả ở **terminal của người gọi lệnh**, không được giả định nó tự ghi vào `catalina.out`. Trong khi đó, cơ chế gửi signal như `SIGQUIT` trên Unix có thể làm JVM in thread dump về output streams của JVM. Cần xác định công cụ và invocation cụ thể.
+A typical `jcmd <pid> Thread.print` prints its output to **the caller's terminal**; do not assume it writes to `catalina.out` automatically. By contrast, sending a signal such as `SIGQUIT` on Unix can cause the JVM to print a thread dump to the JVM's output streams. Verify the specific tool and invocation.
 
-### Vì sao không được bỏ stdout/stderr hoàn toàn?
+### Why Must stdout/stderr Not Be Discarded Completely?
 
-Khi cấu hình file-only JULI, các log bình thường của Tomcat có thể nằm an toàn trong JULI file; nhưng ứng dụng/thư viện/JVM vẫn có thể phát diagnostic trực tiếp. Nếu stdout/stderr bị redirect tới `/dev/null` hoặc bị wrapper bỏ qua, các dấu vết ấy có thể mất.
+With a file-only JULI configuration, normal Tomcat logs may safely land in JULI files; however, applications, libraries, and the JVM can still emit diagnostics directly. If stdout/stderr are redirected to `/dev/null` or ignored by a wrapper, those traces can be lost.
 
-Một thiết kế file-first tốt vẫn nên giữ kênh bắt stderr/stdout có **retention, quota và cảnh báo** thay vì cố tình loại bỏ không quan sát. Với systemd/container, kênh này có sẵn qua supervisor, nhưng phải kiểm tra log retention thực tế.
+A good file-first design should still keep an stdout/stderr capture channel with **retention, quotas, and alerts** rather than intentionally discarding it unobserved. With systemd/containers, this channel exists via the supervisor, though actual log retention must still be verified.
 
-## 17. Bảo mật, dữ liệu nhạy cảm và tính toàn vẹn của console logs
+## 17. Security, Sensitive Data, and Integrity of Console Logs
 
-Console output thường được thu bởi nhiều tầng (terminal, systemd, Docker, Kubernetes, CI, aggregator). Vì thế một lệnh debug vô tình in ra secret có thể phát tán tới nhiều người có quyền đọc log.
+Console output is often collected by multiple layers (terminal, systemd, Docker, Kubernetes, CI, aggregators). Thus a debug statement accidentally printing a secret can spread to many people who have log read access.
 
-Không ghi:
+Never log:
 
-- HTTP `Authorization` header, bearer/API token hoặc mật khẩu.
-- Cookie `JSESSIONID` đầy đủ, CSRF token, session secret.
-- JDBC credentials, database connection string chứa password.
-- TLS keystore password, private key, secret mount contents.
-- Dữ liệu cá nhân/định danh nhạy cảm không cần cho chẩn đoán.
-- Request body hoặc URL query không được lọc chỉ để “debug nhanh”.
+- HTTP `Authorization` headers, bearer/API tokens, or passwords.
+- Full `JSESSIONID` cookies, CSRF tokens, or session secrets.
+- JDBC credentials or database connection strings containing passwords.
+- TLS keystore passwords, private keys, or secret mount contents.
+- Sensitive personal/identifying data not required for diagnostics.
+- Unfiltered request bodies or URL queries just for "quick debugging."
 
-### Structured logging và correlation
+### Structured Logging and Correlation
 
-Nên có timestamp UTC, severity, service, environment, node/pod, trace ID hoặc request correlation ID **được tạo/xác thực bởi tầng tin cậy**, thread/logger và thông điệp ngắn gọn. Khi correlation ID đến từ client, phải giới hạn độ dài và ký tự, tránh log injection và cardinality quá lớn.
+Logs should include UTC timestamps, severity, service, environment, node/pod, trace ID or request correlation ID **generated/validated by a trusted layer**, thread/logger, and concise messages. When a correlation ID originates from a client, enforce length and character restrictions to prevent log injection and excessive cardinality.
 
-Ví dụ bản ghi logic:
+Example logical record:
 
 ~~~json
 {
@@ -769,163 +769,163 @@ Ví dụ bản ghi logic:
 }
 ~~~
 
-Đây là **định dạng mong muốn do ứng dụng/log pipeline tạo**, không phải output JULI mặc định. Nếu muốn JSON từ app logging, dùng backend/formatter phù hợp; không giả định JULI `OneLineFormatter` phát JSON.
+This is a **desired format produced by an application/log pipeline**, not default JULI output. To emit JSON from application logging, use an appropriate backend/formatter; do not assume JULI `OneLineFormatter` emits JSON.
 
-### Quản trị quyền và retention
+### Permission Governance and Retention
 
-- Tài khoản Tomcat chỉ có quyền ghi nơi cần thiết; log collector chỉ cần quyền đọc.
-- Log files không world-readable và không nằm trong `webapps` có thể phục vụ HTTP.
-- Giới hạn disk/inode, retention và tốc độ tăng log.
-- Gửi log quan trọng tới hệ thống thu thập tách quyền khỏi JVM để hạn chế sửa/xóa chứng cứ.
-- Chú ý terminal escape sequences hoặc chuỗi xuống dòng từ input không tin cậy làm giả log line.
-- Có quyền truy cập theo vai trò và kiểm toán người đọc log.
+- The Tomcat account should have write access only where needed; log collectors only need read access.
+- Log files must not be world-readable and must not sit inside `webapps` where HTTP can serve them.
+- Enforce disk/inode limits, retention, and log growth rate limits.
+- Ship critical logs to a collection system with privileges separated from the JVM to hinder tampering/deletion of evidence.
+- Guard against terminal escape sequences or newlines from untrusted input forging log lines.
+- Enforce role-based access control and audit who reads logs.
 
-Log nằm trong `catalina.out` do chính UID Tomcat ghi **không có tính chống sửa đổi tuyệt đối** khi JVM đã bị xâm nhập. Nếu cần kiểm toán quản trị đáng tin cậy, bổ sung IdP/proxy/deployment audit ngoài host.
+Logs in `catalina.out` written by the Tomcat UID itself **are not strictly tamper-proof** if the JVM is compromised. For trustworthy administrative auditing, supplement with off-host IdP/proxy/deployment audits.
 
-## 18. Chẩn đoán: không thấy log, log trùng hoặc sai file
+## 18. Troubleshooting: Missing Logs, Duplicate Logs, or Wrong File
 
-| Triệu chứng | Nguyên nhân thường gặp | Bước kiểm tra |
+| Symptom | Common Cause | Verification Step |
 |---|---|---|
-| Không có `catalina.out` nhưng Tomcat chạy tốt | `catalina.sh run`/systemd/container/Windows service | Xem launcher, `journalctl`/`docker logs` |
-| `catalina.out` có file nhưng không tăng | File cũ từ lần `start` hoặc stdout đã đổi đích | Xác định PID, command line, FD 1/2 |
-| `catalina.out` chỉ có stdout, thiếu JULI | `ConsoleHandler` bị bỏ, log vào file riêng | Đọc `logging.properties` và JULI handlers |
-| Một lỗi có trong cả `catalina.out` và `catalina.YYYY-MM-DD.log` | ConsoleHandler và AsyncFileHandler cùng nhận | Kiểm tra `.handlers`, tránh trùng không chủ ý |
-| Log JULI không có nhưng console vẫn có | `logging.properties` sai/không nạp, handler level, quyền file | JULI config system properties và startup diagnostics |
-| Không thấy application Logback trong JULI | WAR có FileAppender riêng | Xem `logback.xml`/`log4j2.xml` của app theo quy trình |
-| `docker logs` có Catalina startup nhưng không thấy access log | AccessLogValve ghi file | Kiểm tra Valve và collector cho access log |
-| `journalctl -u tomcat` trống | Unit khác tên, stdout redirect file, JDK chạy qua wrapper, journal retention | `systemctl cat`, `systemctl status`, PID/streams |
-| Windows service không có `catalina.out` | Procrun dùng file StdOutput/StdError khác hoặc không bật | `--LogPath`/`--StdOutput`/`--StdError` |
-| Log dừng sau khi rotate bằng mv | JVM vẫn giữ FD của inode cũ | Kiểm tra open descriptors; chọn rotation phù hợp |
-| `catalina.out` tăng rất nhanh | Chatty `System.out` hoặc ConsoleHandler INFO/DEBUG | Thống kê nguồn, giảm log, áp quota/rotation |
-| Không có stack trace sau crash | Fatal error nằm `hs_err`, stderr bị bỏ hoặc OOM kill | JVM flags, journal/container events, OS logs |
-| Quyền `Permission denied` khi tạo JULI file | User/group/ACL, quota hoặc systemd sandbox chặn | `stat`, `namei`, `df`, unit ReadWritePaths |
-| Log trùng ba lần | JULI ConsoleHandler + JULI file + app framework/collector duplicate | So event id, logger, pipeline và destinations |
-| Timestamp khác nhau giữa file và journal | Timezone/formatter/collector time khác | NTP, timezone, formatter và ingestion timestamp |
+| No `catalina.out`, Tomcat runs fine | `catalina.sh run`/systemd/container/Windows service | Check launcher, `journalctl`/`docker logs` |
+| `catalina.out` exists but stops growing | Leftover file from `start` or stdout redirected elsewhere | Check PID, command line, FD 1/2 |
+| `catalina.out` has stdout only, missing JULI | `ConsoleHandler` removed, logging goes to separate files | Read `logging.properties` and JULI handlers |
+| Same error in `catalina.out` and `catalina.YYYY-MM-DD.log` | Both `ConsoleHandler` and `AsyncFileHandler` receive it | Check `.handlers` to avoid unintended duplicates |
+| No JULI file logs, console logs exist | Bad/unloaded `logging.properties`, handler level, file permissions | JULI config system properties and startup diagnostics |
+| App Logback missing from JULI | WAR has its own `FileAppender` | Check app's `logback.xml`/`log4j2.xml` per procedure |
+| `docker logs` has Catalina startup, no access log | `AccessLogValve` writes to a file | Check Valve and collector for access logs |
+| `journalctl -u tomcat` is empty | Different unit name, stdout redirected to file, JDK launched via wrapper, journal retention | `systemctl cat`, `systemctl status`, PID/streams |
+| Windows service has no `catalina.out` | Procrun uses other `StdOutput`/`StdError` files or disabled | `--LogPath`/`--StdOutput`/`--StdError` |
+| Logs stop after rotating via `mv` | JVM still holds FD of old inode | Check open descriptors; choose proper rotation |
+| `catalina.out` grows very fast | Chatty `System.out` or `ConsoleHandler` at `INFO`/`DEBUG` | Profile sources, reduce logs, apply quota/rotation |
+| No stack trace after crash | Fatal error in `hs_err`, stderr dropped, or OOM kill | JVM flags, journal/container events, OS logs |
+| `Permission denied` creating JULI file | User/group/ACL, quota, or systemd sandbox restriction | `stat`, `namei`, `df`, unit `ReadWritePaths` |
+| Logs duplicated three times | JULI `ConsoleHandler` + JULI file + app framework/collector duplicate | Compare event ID, logger, pipeline, and destinations |
+| Timestamps differ between file and journal | Different timezone/formatter/collector time | NTP, timezone, formatter, and ingestion timestamp |
 
-### Runbook xác định đúng nơi thu stdout/stderr
+### Runbook to Locate Where stdout/stderr Are Collected
 
-1. Xác định **Tomcat instance** và launcher; đọc unit/entrypoint/service config chính xác.
-2. Xác định `CATALINA_BASE`, `java.util.logging.config.file` và file `logging.properties` thực tế.
-3. Kiểm tra ConsoleHandler, AsyncFileHandler và application appender routing.
-4. Xem log đúng nơi: `journalctl`, `docker logs`/`kubectl logs`, Procrun logs hoặc `catalina.out`.
-5. Phân biệt stdout/stderr, JULI file, app file và access log; không gộp tất cả thành “Tomcat log”.
-6. Nếu thiếu record, kiểm tra logger/handler levels, file permission, disk/quota, retention, collector health và JVM stderr.
-7. Nếu trùng, chỉ bỏ một tuyến sau khi đã hiểu hệ thống giám sát/forensics dựa vào tuyến nào.
-8. Kiểm tra lại sau restart, deploy, rotation và khi node chuyển môi trường.
+1. Identify the **Tomcat instance** and launcher; read the exact unit/entrypoint/service config.
+2. Identify `CATALINA_BASE`, `java.util.logging.config.file`, and the actual `logging.properties` file.
+3. Inspect `ConsoleHandler`, `AsyncFileHandler`, and application appender routing.
+4. Read logs in the right place: `journalctl`, `docker logs`/`kubectl logs`, Procrun logs, or `catalina.out`.
+5. Distinguish stdout/stderr, JULI files, app files, and access logs; do not lump them all as "Tomcat log."
+6. If records are missing, check logger/handler levels, file permissions, disk/quotas, retention, collector health, and JVM stderr.
+7. If duplicated, remove one path only after confirming which monitoring/forensic systems rely on which path.
+8. Re-verify after restarts, deployments, rotations, and node environment changes.
 
-### Kiểm tra trên Linux (chỉ đọc)
+### Read-Only Checks on Linux
 
 ~~~bash
-# Xem service và launcher.
+# Inspect service and launcher.
 sudo systemctl cat tomcat
 sudo systemctl status tomcat
 
-# Xác định file trong logs của đúng instance (đường dẫn ví dụ).
+# List files in the logs directory of the right instance (example path).
 ls -lh /srv/tomcat/instance-a/logs/
 
-# Xem log JULI hiện tại và log stdout redirect nếu có.
+# Inspect current JULI logs and redirected stdout log if present.
 tail -n 100 /srv/tomcat/instance-a/logs/catalina.*.log
 tail -n 100 /srv/tomcat/instance-a/logs/catalina.out
 
-# Kiểm tra disk space/inodes.
+# Check disk space/inodes.
 df -h /srv/tomcat/instance-a
 df -i /srv/tomcat/instance-a
 ~~~
 
-Lệnh `tail` có thể báo file không tồn tại; đó không phải bằng chứng Tomcat không ghi log. Đừng tạo file rỗng bằng tay chỉ để “sửa lỗi tail”.
+`tail` may report a file does not exist; that is not proof Tomcat is not logging. Never create empty files manually just to "fix `tail` errors."
 
-Trên Linux, có thể xem stdout/stderr FD của JVM bằng `/proc/<PID>/fd/1` và `/proc/<PID>/fd/2` khi có quyền. Một link tới `socket:[...]` hoặc `pipe:[...]` là bình thường khi journald/container nhận dữ liệu, không phải lỗi logging.
+On Linux, you can inspect the JVM's stdout/stderr FDs via `/proc/<PID>/fd/1` and `/proc/<PID>/fd/2` when authorized. A link to `socket:[...]` or `pipe:[...]` is normal when journald/containers consume the streams, not a logging error.
 
 ~~~bash
-# Thay 12345 bằng PID JVM được xác nhận, chỉ đọc.
+# Replace 12345 with the confirmed JVM PID; read-only.
 readlink /proc/12345/fd/1
 readlink /proc/12345/fd/2
 ~~~
 
-Để xác định PID, dùng service manager và process metadata; không suy PID từ file `catalina.pid` nếu chưa xác minh vì PID file có thể stale.
+To determine the PID, use the service manager and process metadata; do not rely solely on `catalina.pid` without verification, as a PID file can be stale.
 
-## 19. Thực hành đối chiếu ba kiểu chạy
+## 19. Lab: Comparing Three Launch Modes
 
-Bài thực hành này dành cho **staging/lab**, không dùng production. Cần một Tomcat thử nghiệm, service/container riêng hoặc hai lần khởi động tuần tự, và một endpoint có khả năng tạo message kiểm soát được.
+This lab is for **staging/lab** only, never production. You need a test Tomcat instance, a separate service/container or two sequential runs, and an endpoint capable of emitting controlled messages.
 
-### Bước A — Khởi động foreground
+### Step A — Foreground Startup
 
-1. Cấu hình `CATALINA_HOME` và `CATALINA_BASE` cho môi trường lab.
-2. Khởi động bằng `catalina.sh run` trong terminal.
-3. Gọi `GET /log-lab` từ ví dụ Servlet ở phần 8.
-4. Quan sát nội dung `System.out` và `System.err` trong terminal.
-5. Kiểm tra JULI logger/`ServletContext.log` trong console và/hoặc `catalina.*.log` tùy handler.
-6. Kiểm tra `localhost_access_log` chỉ nếu `AccessLogValve` đã bật.
+1. Configure `CATALINA_HOME` and `CATALINA_BASE` for the lab environment.
+2. Start via `catalina.sh run` in a terminal.
+3. Call `GET /log-lab` from the Servlet example in section 8.
+4. Observe `System.out` and `System.err` output in the terminal.
+5. Check JULI logger/`ServletContext.log` in the console and/or `catalina.*.log` depending on handlers.
+6. Check `localhost_access_log` only if `AccessLogValve` is enabled.
 
-Kỳ vọng: **không bắt buộc có file `catalina.out` mới** trong kiểu chạy foreground nếu không có redirect riêng.
+Expected: **no new `catalina.out` file is required** in foreground mode unless explicitly redirected.
 
-### Bước B — Khởi động background bằng Unix startup
+### Step B — Background Startup via Unix Script
 
-1. Dừng Tomcat lab đúng cách, bảo đảm không còn JVM chiếm cổng.
-2. Chạy `startup.sh`/`catalina.sh start` bằng tài khoản dịch vụ thử nghiệm.
-3. Gọi lại endpoint `/log-lab`.
-4. Kiểm tra `$CATALINA_BASE/logs/catalina.out` (hoặc `CATALINA_OUT` custom).
-5. So sánh một JULI record xuất hiện trong file JULI và trong console redirect nếu ConsoleHandler bật.
+1. Stop the lab Tomcat properly, ensuring no JVM remains bound to the ports.
+2. Run `startup.sh`/`catalina.sh start` under the test service account.
+3. Call `/log-lab` again.
+4. Check `$CATALINA_BASE/logs/catalina.out` (or custom `CATALINA_OUT`).
+5. Compare a JULI record appearing in both the JULI file and console redirect if `ConsoleHandler` is enabled.
 
-Kỳ vọng: stdout/stderr thường **append** vào `catalina.out`; file này không tự rotate theo `AsyncFileHandler.maxDays`.
+Expected: stdout/stderr normally **append** to `catalina.out`; this file does not auto-rotate per `AsyncFileHandler.maxDays`.
 
-### Bước C — Chạy dưới systemd hoặc container
+### Step C — Running Under systemd or Container
 
-1. Dùng một unit staging `catalina.sh run` với stdout/stderr tới journal, **hoặc** image container dùng foreground run.
-2. Gọi lại `/log-lab`.
-3. Xem `journalctl -u <service>` hoặc `docker logs`/`kubectl logs`.
-4. Kiểm tra `$CATALINA_BASE/logs` bên trong process/container để xác định JULI file handler còn bật không.
-5. Nếu có collector, so sánh timestamp, logger, stream và request ID để phát hiện duplicate.
+1. Use a staging unit running `catalina.sh run` with stdout/stderr to journal, **or** a container image running in foreground.
+2. Call `/log-lab` again.
+3. View `journalctl -u <service>` or `docker logs`/`kubectl logs`.
+4. Inspect `$CATALINA_BASE/logs` inside the process/container to confirm whether JULI file handlers remain active.
+5. If a collector is active, compare timestamps, loggers, streams, and request IDs to detect duplicates.
 
-Kỳ vọng: không lấy sự hiện diện của `catalina.out` làm điều kiện hệ thống đang hoạt động. Thử cả một message ở stderr và một JULI record, vì chúng có thể đi qua những đường khác nhau.
+Expected: do not use the presence of `catalina.out` as proof the system is working. Test both an stderr message and a JULI record, since they may traverse different paths.
 
-### Bước D — Thử thay handler có kiểm soát
+### Step D — Controlled Handler Change Test
 
-Trong lab, thử bỏ `ConsoleHandler` khỏi các danh sách handler thích hợp của JULI, sau đó restart Tomcat bằng cơ chế đã chọn.
+In the lab, try removing `ConsoleHandler` from the relevant JULI handler lists, then restart Tomcat using the chosen mechanism.
 
-- JULI record có thể chỉ còn trong file JULI.
-- `System.out/err` trực tiếp vẫn đi vào stdout/stderr.
-- Access log và app framework file appenders không nhất thiết thay đổi.
-- Nếu không còn JULI ở journal, đây là **tác động dự kiến** của việc bỏ ConsoleHandler, không phải Tomcat mất log hoàn toàn.
+- JULI records may remain only in JULI files.
+- Direct `System.out/err` calls still go to stdout/stderr.
+- Access logs and app framework file appenders do not necessarily change.
+- If JULI records no longer appear in the journal, that is the **expected effect** of removing `ConsoleHandler`, not Tomcat losing all logging.
 
-Khôi phục cấu hình sau test và thử lại. Không chỉnh `logging.properties` của production trực tiếp chỉ để quan sát khác biệt; cần dùng configuration management và rollback.
+Restore the configuration after testing and re-verify. Do not edit production `logging.properties` directly just to observe differences; use configuration management and rollback.
 
-## 20. Checklist vận hành console output
+## 20. Console Output Operations Checklist
 
-- [ ] Xác định Tomcat standalone hay embedded, Windows/Linux/IDE/container.
-- [ ] Biết chính xác JVM được start bằng `run`, `start`, systemd, Procrun hay launcher khác.
-- [ ] Ghi nhận `CATALINA_HOME`/`CATALINA_BASE` và process/service account.
-- [ ] Phân biệt `catalina.out` với `catalina.YYYY-MM-DD.log` và access log.
-- [ ] Đã xác định stdout/stderr đang tới terminal, file, journal hay container runtime.
-- [ ] `CATALINA_OUT` chỉ được dùng khi script/launcher có hỗ trợ và thực sự áp dụng.
-- [ ] Không kỳ vọng `catalina.out` khi dùng `catalina.sh run` không có redirect riêng.
-- [ ] Có ConsoleHandler/AsyncFileHandler được chọn có chủ đích, tránh trùng bản không cần thiết.
-- [ ] Không nhầm mức JULI `FINE` với mức `DEBUG` của SLF4J/Logback.
-- [ ] `ServletContext.log`, System.out/err và framework appender có đường xử lý riêng.
-- [ ] AccessLogValve được bật, thu gom và bảo vệ theo mục tiêu observability.
-- [ ] File handler/collector có UTF-8, rotation/retention phù hợp.
-- [ ] `catalina.out` hoặc file console redirect có chính sách rotation, quota và alert riêng.
-- [ ] Không xóa hoặc rename file đang mở tùy tiện để xử lý log lớn.
-- [ ] systemd unit có stdout/stderr và process lifecycle phù hợp; không mix forking với Type=simple.
-- [ ] Container runtime thu stdout/stderr; file JULI vẫn có collector nếu cần.
-- [ ] Windows service đã kiểm tra `--LogPath`, `--StdOutput`, `--StdError` và ServiceName.
-- [ ] JVM fatal error/GC/JFR/heap dumps có đường lưu và quyền bảo mật riêng.
-- [ ] Log không ghi secret/cookie/token; có redaction, retention và quyền đọc tối thiểu.
-- [ ] Có correlation ID và biết các trường do proxy/IdP đáng tin tạo.
-- [ ] Đã thử startup, request lỗi, restart, file rotation và log collector trên staging.
-- [ ] Runbook ghi rõ người trực ca phải mở nơi nào trước khi điều tra incident.
+- [ ] Identify standalone vs. embedded Tomcat, Windows/Linux/IDE/container.
+- [ ] Know exactly whether the JVM is started via `run`, `start`, systemd, Procrun, or another launcher.
+- [ ] Record `CATALINA_HOME`/`CATALINA_BASE` and the process/service account.
+- [ ] Distinguish `catalina.out` from `catalina.YYYY-MM-DD.log` and access logs.
+- [ ] Confirm whether stdout/stderr go to terminal, file, journal, or container runtime.
+- [ ] Use `CATALINA_OUT` only when the script/launcher supports and actually applies it.
+- [ ] Do not expect `catalina.out` when running `catalina.sh run` without custom redirection.
+- [ ] Select `ConsoleHandler`/`AsyncFileHandler` intentionally to avoid unnecessary duplicates.
+- [ ] Do not confuse JULI level `FINE` with SLF4J/Logback level `DEBUG`.
+- [ ] Ensure `ServletContext.log`, `System.out/err`, and framework appenders have clear handling paths.
+- [ ] Enable, collect, and protect `AccessLogValve` per observability goals.
+- [ ] Ensure file handlers/collectors have UTF-8 and proper rotation/retention.
+- [ ] Ensure `catalina.out` or console redirect files have dedicated rotation, quota, and alerts.
+- [ ] Never delete or rename open files arbitrarily to handle large logs.
+- [ ] Configure systemd unit stdout/stderr and process lifecycle appropriately; do not mix forking with `Type=simple`.
+- [ ] Container runtime captures stdout/stderr; JULI files still have collectors if needed.
+- [ ] For Windows services, verify `--LogPath`, `--StdOutput`, `--StdError`, and `ServiceName`.
+- [ ] Ensure JVM fatal error/GC/JFR/heap dumps have dedicated storage paths and security permissions.
+- [ ] Keep secrets/cookies/tokens out of logs; enforce redaction, retention, and least-privilege read access.
+- [ ] Use correlation IDs and know which fields are created by trusted proxies/IdPs.
+- [ ] Test startup, error requests, restarts, file rotation, and log collectors in staging.
+- [ ] Document in the runbook where on-call engineers should look first during an incident.
 
-## Kết luận
+## Conclusion
 
-`catalina.out` không phải cơ chế logging mặc định của Java hay toàn bộ Tomcat; nó chủ yếu là **file nhận stdout/stderr do nhánh Unix `catalina.sh start` redirect**. Khi chuyển sang `catalina.sh run`, systemd, Docker/Kubernetes, Windows Procrun hoặc embedded Tomcat, đích đến của console output thay đổi. Trong khi đó, JULI `ConsoleHandler` và `AsyncFileHandler` vẫn hoạt động theo `logging.properties`, nên một thông báo có thể xuất hiện ở hai nơi khác nhau. `AccessLogValve` và logging framework trong WAR là những tuyến riêng cần quản trị độc lập.
+`catalina.out` is neither Java's default logging mechanism nor all of Tomcat's logging; it is primarily **a file receiving stdout/stderr redirected by the Unix `catalina.sh start` branch**. When switching to `catalina.sh run`, systemd, Docker/Kubernetes, Windows Procrun, or embedded Tomcat, the destination of console output changes. Meanwhile, JULI `ConsoleHandler` and `AsyncFileHandler` continue operating according to `logging.properties`, meaning one message can appear in two places. `AccessLogValve` and WAR logging frameworks are separate pipelines requiring independent governance.
 
-Đối với production, hãy **chọn một kiến trúc thu log rõ ràng**, kiểm tra đúng launcher và streams, bảo vệ những lỗi chỉ xuất hiện ở stdout/stderr, tránh duplicate không cần thiết, giới hạn dung lượng và thực hành rotation/retention có kiểm chứng. Nếu biết rõ message đi từ nguồn nào qua handler nào tới supervisor hoặc file nào, việc chẩn đoán “mất log”, “log trùng” hay “catalina.out đầy đĩa” sẽ nhanh và đáng tin cậy hơn nhiều.
+For production, **choose a clear log collection architecture**, verify the exact launcher and streams, protect errors that appear only on stdout/stderr, avoid unnecessary duplicates, bound disk usage, and test rotation/retention. Once you know which source emits a message, through which handler, to which supervisor or file, diagnosing "missing logs," "duplicate logs," or "`catalina.out` filling the disk" becomes much faster and more reliable.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Tomcat 11 — Logging in Tomcat](https://tomcat.apache.org/tomcat-11.0-doc/logging.html)
 - [Apache Tomcat 11 — Windows Service How-To](https://tomcat.apache.org/tomcat-11.0-doc/windows-service-howto.html)
-- [Apache Tomcat 11 — Introduction (CATALINA_HOME và CATALINA_BASE)](https://tomcat.apache.org/tomcat-11.0-doc/introduction.html)
+- [Apache Tomcat 11 — Introduction (CATALINA_HOME and CATALINA_BASE)](https://tomcat.apache.org/tomcat-11.0-doc/introduction.html)
 - [Apache Tomcat 11 — Tomcat Setup](https://tomcat.apache.org/tomcat-11.0-doc/setup.html)
 - [Apache Tomcat 11 — AccessLogValve Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/valve.html)
 - [Apache Tomcat 11 — Context: swallowOutput](https://tomcat.apache.org/tomcat-11.0-doc/config/context.html)

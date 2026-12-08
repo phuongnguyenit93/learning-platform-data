@@ -1,224 +1,224 @@
-# Lộ trình học từ cấu trúc cơ bản đến cấu trúc chuyên dụng
+# Learning Roadmap from Basic to Specialized Structures
 
-## 1. Vì sao cần một lộ trình?
+## 1. Why Do We Need a Roadmap?
 
-Cấu trúc dữ liệu không chỉ là cách lưu giá trị trong bộ nhớ. Mỗi cấu trúc duy trì một số **bất biến** (điều luôn phải đúng sau mọi thao tác), cung cấp những **thao tác** nhất định và đánh đổi giữa **thời gian thực thi**, **bộ nhớ sử dụng** và **độ phức tạp khi triển khai**. Cùng một bài toán, lựa chọn cấu trúc khác nhau có thể biến thao tác thường xuyên từ tuyến tính thành gần như hằng số, hoặc khiến hệ thống tốn bộ nhớ mà không thu được lợi ích.
+A data structure is not just a way to store values in memory. Each structure maintains certain **invariants** (conditions that must hold after every operation), provides specific **operations**, and trades off **execution time**, **memory usage**, and **implementation complexity**. For the same problem, choosing a different structure can turn a frequent operation from linear to nearly constant, or cause the system to spend memory without gaining any benefit.
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, mục tiêu là xây dựng nền tảng qua **mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị**; đồng thời biết phân tích bất biến, thao tác, độ phức tạp về thời gian và bộ nhớ để chọn cấu trúc phù hợp. Chương **Tổng quan** này trình bày thứ tự học, tiêu chí hoàn thành từng chặng và cách nối các kiến thức thành năng lực giải bài toán thực tế.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, the goal is to build foundations across **arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs**, while learning to analyze invariants, operations, and time/memory complexity to select the right structure. This **Overview** chapter lays out the learning order, milestone criteria for each stage, and how to connect concepts into the ability to solve real problems.
 
-Sau bài học, bạn nên có thể:
+After this lesson, you should be able to:
 
-1. Giải thích vì sao nên học cấu trúc tuyến tính trước khi đến cây, heap, đồ thị và cấu trúc chuyên dụng.
-2. Với một cấu trúc bất kỳ, nêu được bất biến, thao tác chính, chi phí thời gian và không gian.
-3. So sánh các lựa chọn dựa trên **mẫu truy cập dữ liệu** thay vì chỉ nhớ tên hoặc một con số Big-O.
-4. Thiết kế lộ trình luyện tập, biết thời điểm có thể chuyển sang chủ đề tiếp theo.
+1. Explain why linear structures should be studied before trees, heaps, graphs, and specialized structures.
+2. For any structure, state its invariants, primary operations, and time and space costs.
+3. Compare options based on **data access patterns** instead of merely memorizing names or single Big-O numbers.
+4. Design a practice roadmap and recognize when you are ready to move to the next topic.
 
-## 2. Bản đồ kiến thức: học theo quan hệ phụ thuộc
+## 2. Knowledge Map: Learning by Dependency
 
 ~~~mermaid
 flowchart TD
-    A["Nền tảng: bộ nhớ, Big-O, bất biến"] --> B["Mảng và mảng động"]
-    B --> C["Danh sách liên kết"]
-    B --> D["Stack và queue"]
+    A["Foundations: memory, Big-O, invariants"] --> B["Arrays and dynamic arrays"]
+    B --> C["Linked lists"]
+    B --> D["Stacks and queues"]
     C --> D
-    B --> E["Bảng băm: map và set"]
-    D --> F["Cây: nút, cạnh, duyệt cây"]
-    F --> G["Cây tìm kiếm và heap"]
-    D --> H["Đồ thị: biểu diễn, BFS, DFS"]
+    B --> E["Hash tables: maps and sets"]
+    D --> F["Trees: nodes, edges, traversals"]
+    F --> G["Search trees and heaps"]
+    D --> H["Graphs: representations, BFS, DFS"]
     E --> H
     F --> H
-    E --> I["Cấu trúc chuyên dụng"]
+    E --> I["Specialized structures"]
     G --> I
     H --> I
 ~~~
 
-Sơ đồ diễn tả **thứ tự khuyến nghị**, không phải điều kiện cứng: chẳng hạn có thể học bảng băm trước danh sách liên kết. Tuy nhiên, khi đã hiểu cách lưu trữ tuần tự, tham chiếu giữa các nút, chính sách lấy phần tử và chi phí thao tác, các cấu trúc phức tạp sẽ dễ lý giải hơn.
+The diagram shows a **recommended order**, not a rigid rule: for instance, you can study hash tables before linked lists. However, once you understand sequential storage, references between nodes, removal policies, and operation costs, more complex structures become much easier to reason about.
 
-Một cách chia chặng học:
+One way to divide the learning stages:
 
-| Chặng | Nội dung trung tâm | Năng lực cần đạt trước khi chuyển tiếp |
+| Stage | Core content | Competency needed before moving on |
 | --- | --- | --- |
-| 0. Nền tảng | Mô hình bộ nhớ, Big-O, bất biến | Giải thích được vì sao một vòng lặp hoặc thao tác tốn O(n) |
-| 1. Lưu trữ tuyến tính | Mảng, mảng động, danh sách liên kết | Phân biệt truy cập theo chỉ số và thao tác nối/xóa nút |
-| 2. Chính sách truy cập | Stack, queue | Dùng LIFO/FIFO đúng mục đích, tự cài đặt bằng cấu trúc nền |
-| 3. Truy cập theo khóa | Hash map, hash set | Giải thích được hàm băm, va chạm và chi phí kỳ vọng |
-| 4. Dữ liệu phân cấp và ưu tiên | Cây, cây tìm kiếm, heap | Duyệt cây, nhận biết suy biến, xử lý phần tử ưu tiên nhất |
-| 5. Quan hệ tổng quát | Đồ thị | Biểu diễn đồ thị, duyệt BFS/DFS, đánh giá O(V + E) |
-| 6. Chuyên dụng và tích hợp | Trie, DSU, LRU, Fenwick/segment tree (mở rộng) | Chọn cấu trúc dựa trên loại truy vấn và giới hạn tài nguyên |
+| 0. Foundations | Memory model, Big-O, invariants | Can explain why a loop or operation costs O(n) |
+| 1. Linear storage | Arrays, dynamic arrays, linked lists | Can distinguish index access from node linking/deletion |
+| 2. Access policies | Stacks, queues | Can use LIFO/FIFO appropriately and implement them with underlying structures |
+| 3. Key-based access | Hash maps, hash sets | Can explain hash functions, collisions, and expected cost |
+| 4. Hierarchical and priority data | Trees, search trees, heaps | Can traverse trees, spot degeneration, and process extreme-priority items |
+| 5. General relationships | Graphs | Can represent graphs, run BFS/DFS, and evaluate O(V + E) |
+| 6. Specialized and integrated | Trie, DSU, LRU, Fenwick/segment tree (extension) | Can choose structures from query types and resource constraints |
 
-## 3. Bốn câu hỏi phải giữ xuyên suốt
+## 3. Four Questions to Keep Throughout
 
-**1. Dữ liệu được biểu diễn thế nào?** Mảng động thường lưu tham chiếu trong vùng liên tiếp; danh sách liên kết lưu các nút trỏ sang nhau; bảng băm ánh xạ khóa đến vị trí lưu trữ; đồ thị có thể dùng danh sách kề hoặc ma trận kề. Cách biểu diễn quyết định chi phí truy cập và bộ nhớ phụ.
+**1. How is the data represented?** Dynamic arrays usually store references in a contiguous region; linked lists store nodes pointing to each other; hash tables map keys to storage slots; graphs can use adjacency lists or adjacency matrices. Representation determines access cost and auxiliary memory.
 
-**2. Bất biến nào phải được bảo toàn?** Stack chỉ cho thêm/lấy ở đỉnh; queue xử lý theo thứ tự vào trước ra trước; cây tìm kiếm nhị phân có quy tắc thứ tự giữa các nhánh; min-heap đòi khóa ở cha không lớn hơn khóa ở con. Khi viết một thao tác, cần chứng minh hoặc kiểm tra nó không phá vỡ bất biến.
+**2. Which invariants must be preserved?** A stack only allows insertion/removal at the top; a queue processes in first-in, first-out order; a binary search tree has ordering rules across branches; a min-heap requires a parent's key to be no greater than its children's keys. When writing an operation, prove or test that it does not break the invariant.
 
-**3. Thao tác nào chiếm phần lớn tải thực tế?** Cần phân biệt tra cứu, chèn, xóa, duyệt, tìm phần tử nhỏ nhất, lấy phần tử cũ nhất và kiểm tra kết nối. Một cấu trúc tối ưu cho thao tác này có thể bất lợi với thao tác khác.
+**3. Which operations account for most of the real workload?** Distinguish lookup, insertion, deletion, traversal, finding the minimum element, removing the oldest item, and checking connectivity. A structure optimized for one operation can perform poorly on another.
 
-**4. Độ phức tạp được đo trong điều kiện nào?** Phân biệt trường hợp xấu nhất, trung bình/kỳ vọng và **khấu hao (amortized)**. Ví dụ, thêm cuối mảng động có thể mất O(n) lúc mở rộng bộ nhớ, nhưng chi phí khấu hao trên một chuỗi thao tác thêm là O(1). Đừng quên chi phí bộ nhớ và hằng số ẩn khi dữ liệu nhỏ.
+**4. Under what conditions is complexity measured?** Distinguish worst-case, average/expected, and **amortized** costs. For example, appending to a dynamic array can cost O(n) when expanding memory, yet amortized cost across a sequence of appends is O(1). Do not forget memory cost and hidden constants on small inputs.
 
-> Quy tắc ghi nhớ: mỗi khi học một cấu trúc, hãy viết được một câu về **bất biến**, một bảng về **thao tác**, một ví dụ về **trường hợp sử dụng**, và một phản ví dụ về **khi không nên chọn**.
+> Rule of thumb: whenever you learn a structure, write one sentence about its **invariant**, one table of its **operations**, one example **use case**, and one counterexample of **when not to choose it**.
 
-## 4. Chặng 0 — Nền tảng trước khi chọn cấu trúc
+## 4. Stage 0 — Foundations Before Choosing Structures
 
-### Kiến thức cần nắm
+### Knowledge to Master
 
-- **Độ phức tạp thời gian:** O(1), O(log n), O(n), O(n log n), O(n²) theo kích thước đầu vào; biết cộng chi phí thao tác liên tiếp và nhận ra vòng lặp lồng nhau.
-- **Độ phức tạp bộ nhớ:** phần lưu trữ dữ liệu so với bộ nhớ phụ do thuật toán sử dụng; phân biệt sao chép dữ liệu và lưu tham chiếu.
-- **Bất biến:** phát biểu bằng ngôn ngữ kiểm chứng được, ví dụ “sau mỗi lần lấy khỏi queue, các phần tử còn lại giữ nguyên thứ tự đến”.
-- **Mô hình thao tác:** biết xác định rõ đầu vào, đầu ra, tiền điều kiện, hậu điều kiện, trường hợp rỗng, trùng lặp và vượt dung lượng.
+- **Time complexity:** O(1), O(log n), O(n), O(n log n), O(n²) with respect to input size; know how to sum sequential operation costs and spot nested loops.
+- **Space complexity:** data storage versus auxiliary memory used by the algorithm; distinguish copying data from storing references.
+- **Invariants:** express in testable language, e.g., “after every dequeue, the remaining elements keep their arrival order”.
+- **Operation modeling:** clearly specify inputs, outputs, preconditions, postconditions, empty cases, duplicates, and capacity overflow.
 
-**Bài tập khởi động:** Cho một dãy n phần tử, ước lượng chi phí (a) lấy phần tử ở chỉ số i, (b) tìm một giá trị chưa biết vị trí, (c) chèn vào đầu, (d) duyệt toàn bộ. Giải thích bằng số phần tử có thể phải đọc hoặc dời, thay vì chỉ ghi Big-O.
+**Warm-up exercise:** Given an `n`-element sequence, estimate the cost of (a) getting the element at index `i`, (b) searching for a value whose position is unknown, (c) inserting at the front, (d) traversing all elements. Explain in terms of elements that may need to be read or shifted, rather than just writing Big-O.
 
-**Điểm qua chặng:** Với mỗi câu trả lời, bạn chỉ ra được **điều kiện áp dụng**. Chẳng hạn truy cập O(1) theo chỉ số chỉ có ý nghĩa khi cấu trúc hỗ trợ ánh xạ trực tiếp chỉ số đến vị trí lưu trữ.
+**Stage checkpoint:** For each answer, you can state the **applicability condition**. For instance, O(1) index access is meaningful only when the structure supports direct mapping from index to storage location.
 
-## 5. Chặng 1 — Mảng và danh sách liên kết
+## 5. Stage 1 — Arrays and Linked Lists
 
-### Mảng và mảng động
+### Arrays and Dynamic Arrays
 
-Mảng cung cấp khả năng truy cập trực tiếp theo chỉ số trong O(1). Trong **mảng động**, số phần tử có thể tăng; khi hết sức chứa, chương trình cần cấp phát vùng lớn hơn và sao chép tham chiếu/phần tử. Việc chèn hoặc xóa giữa dãy thường phải dời các phần tử phía sau, nên tốn O(n).
+Arrays provide direct access by index in O(1). In a **dynamic array**, the element count can grow; when capacity runs out, the program must allocate a larger buffer and copy references/elements. Inserting or deleting in the middle usually shifts subsequent elements, costing O(n).
 
-Các bất biến đáng kiểm tra: chỉ số hợp lệ nằm trong khoảng [0, n), thứ tự phần tử được giữ đúng sau khi chèn/xóa, số phần tử không vượt dung lượng đã cấp phát. Ở những ngôn ngữ có mảng động như Python, **list** là một ví dụ hữu ích, nhưng chi tiết quản lý dung lượng là đặc thù của runtime.
+Invariants worth checking: valid indexes lie in `[0, n)`, element order is preserved after insertion/deletion, and element count does not exceed allocated capacity. In languages with dynamic arrays such as Python, **list** is a useful example, though capacity management details are runtime-specific.
 
-### Danh sách liên kết
+### Linked Lists
 
-Một danh sách liên kết đơn chứa các nút có **giá trị** và **tham chiếu đến nút tiếp theo**. Với danh sách liên kết đôi, mỗi nút còn tham chiếu về nút trước. Có thể thêm ở đầu trong O(1), nhưng muốn truy cập phần tử thứ i thường phải đi qua i nút, tức O(n). Muốn chèn/xóa tại một vị trí bất kỳ cũng phải tính **thời gian tìm vị trí**; chỉ khi đã có đủ tham chiếu đến nút liên quan, thao tác nối lại liên kết mới là O(1).
+A singly linked list contains nodes with a **value** and a **reference to the next node**. In a doubly linked list, each node also holds a reference to the previous node. You can prepend at the head in O(1), yet accessing the `i`-th element typically walks `i` nodes, i.e., O(n). Inserting/deleting at an arbitrary position must also include **the time to find that position**; only when you already hold all needed node references is relinking O(1).
 
-Các bất biến cần kiểm tra: **head** trỏ đúng nút đầu (hoặc rỗng), **tail** trỏ đúng nút cuối nếu có lưu tail, đường liên kết không vô tình tạo chu trình, và số nút khớp với kích thước khai báo.
+Invariants to verify: **head** points to the first node (or null), **tail** points to the last node if tracked, links do not accidentally form a cycle, and node count matches the declared size.
 
-| Câu hỏi thực hành | Mảng động | Danh sách liên kết |
+| Practice question | Dynamic array | Linked list |
 | --- | --- | --- |
-| Cần lấy phần tử thứ i nhiều lần? | Phù hợp, O(1) | Không thuận lợi, O(n) |
-| Cần duyệt toàn bộ? | O(n), thường có lợi về tính cục bộ bộ nhớ | O(n), phải đi theo tham chiếu |
-| Cần thêm/xóa đầu dãy liên tục? | Thường O(n) vì dời phần tử | O(1) nếu quản lý head đúng |
-| Cần chèn sau nút đã biết? | Có thể phải dời O(n) phần tử | O(1) khi có đủ tham chiếu |
-| Bộ nhớ cho mỗi phần tử? | Có thể có dung lượng dự phòng | Có thêm tham chiếu giữa các nút |
+| Need to read `i`-th element often? | Suitable, O(1) | Unfavorable, O(n) |
+| Need to traverse all elements? | O(n), usually good memory locality | O(n), must follow references |
+| Need frequent front insert/delete? | Typically O(n) from shifting elements | O(1) if head is managed properly |
+| Need to insert after a known node? | May require shifting O(n) elements | O(1) when holding needed references |
+| Memory per element? | May have reserved spare capacity | Extra references between nodes |
 
-**Thực hành:** Tự cài đặt danh sách liên kết đơn với các thao tác thêm đầu, thêm cuối, tìm kiếm, xóa nút đầu và duyệt. Sau mỗi thao tác, kiểm tra head/tail, kích thước, trường hợp danh sách rỗng hoặc chỉ một nút. Sau đó đo/đếm chi phí khi thêm 10, 100, 1.000 phần tử vào đầu mảng động và đầu danh sách liên kết.
+**Practice:** Implement a singly linked list with insert-head, append, search, delete-head, and traverse. After each operation, check `head`/`tail`, size, empty list, and single-node cases. Then measure/count operations when prepending 10, 100, and 1,000 elements to a dynamic array versus a linked list.
 
-**Điểm qua chặng:** Bạn giải thích được vì sao “chèn danh sách liên kết O(1)” là phát biểu **thiếu điều kiện** nếu chưa có tham chiếu tới vị trí cần chèn.
+**Stage checkpoint:** You can explain why “linked list insertion is O(1)” is an **incomplete statement** if you do not already hold a reference to the insertion position.
 
-## 6. Chặng 2 — Stack và queue: trật tự xử lý
+## 6. Stage 2 — Stacks and Queues: Processing Order
 
-**Stack** là kiểu dữ liệu trừu tượng hoạt động theo **LIFO** (vào sau ra trước). Thao tác điển hình: push, pop, peek. **Queue** hoạt động theo **FIFO** (vào trước ra trước), thường có enqueue, dequeue, front. Chúng mô tả *quy tắc truy cập*, còn phần lưu trữ có thể dùng mảng động, danh sách liên kết hoặc bộ đệm vòng.
+A **Stack** is an abstract data type operating under **LIFO** (last in, first out). Typical operations: `push`, `pop`, `peek`. A **Queue** operates under **FIFO** (first in, first out), typically with `enqueue`, `dequeue`, `front`. They describe *access policies*, while storage can use a dynamic array, linked list, or circular buffer.
 
-| Cấu trúc | Bất biến chính | Tình huống phù hợp |
+| Structure | Primary invariant | Suitable scenarios |
 | --- | --- | --- |
-| Stack | Chỉ phần tử ở đỉnh được lấy ra trước | Undo/redo, xử lý dấu ngoặc, mô phỏng lời gọi hàm |
-| Queue | Phần tử vào trước được lấy ra trước | Hàng đợi công việc, mô phỏng yêu cầu, duyệt theo chiều rộng |
-| Circular queue | Đầu/cuối di chuyển theo vòng, quản lý chính xác trạng thái đầy/rỗng | Bộ đệm giới hạn dung lượng, luồng dữ liệu |
+| Stack | Only the top element is removed first | Undo/redo, bracket matching, call-stack simulation |
+| Queue | The earliest-entered element is removed first | Job queues, request simulation, breadth-first traversal |
+| Circular queue | Front/back wrap around, accurately tracking full/empty state | Bounded-capacity buffers, data streams |
 
-Với cách triển khai phù hợp, push/pop của stack và enqueue/dequeue của queue đều O(1), riêng việc mở rộng mảng động có thể khiến một lần push tốn O(n), nhưng chi phí khấu hao vẫn O(1).
+With a suitable implementation, `push`/`pop` on a stack and `enqueue`/`dequeue` on a queue are O(1); expanding a dynamic array can make a single `push` cost O(n), though amortized cost remains O(1).
 
-Ví dụ Python cho thấy sự khác biệt giữa thao tác đúng và sai cấu trúc:
+Python example showing the difference between proper and improper structure operations:
 
 ~~~python
 from collections import deque
 
-# Stack: dùng cuối list làm đỉnh.
+# Stack: use the end of a list as the top.
 undo_stack = []
-undo_stack.append("sửa tiêu đề")
-undo_stack.append("xóa dòng")
-print(undo_stack.pop())  # "xóa dòng" — hành động mới nhất
+undo_stack.append("edit title")
+undo_stack.append("delete line")
+print(undo_stack.pop())  # "delete line" — most recent action
 
-# Queue: dùng deque để lấy ở đầu với O(1).
-work_queue = deque(["yêu cầu A", "yêu cầu B"])
-work_queue.append("yêu cầu C")
-print(work_queue.popleft())  # "yêu cầu A" — đến sớm nhất
+# Queue: use deque to remove from the front in O(1).
+work_queue = deque(["request A", "request B"])
+work_queue.append("request C")
+print(work_queue.popleft())  # "request A" — earliest arrival
 ~~~
 
-**Lưu ý:** Trong Python, lấy phần tử đầu bằng **list.pop(0)** thường tốn O(n) vì phải dời phần tử còn lại. Với hàng đợi FIFO, **collections.deque** thích hợp hơn.
+**Note:** In Python, removing the front element via **list.pop(0)** usually costs O(n) because remaining elements must be shifted. For FIFO queues, **collections.deque** is more appropriate.
 
-**Thực hành:** Viết bộ kiểm tra dấu ngoặc cân bằng bằng stack; viết bộ mô phỏng cửa hàng nhận và xử lý yêu cầu bằng queue. Thử đầu vào rỗng, yêu cầu trùng và nhiều lượt thêm/lấy. Giải thích vì sao đổi LIFO thành FIFO làm thay đổi kết quả.
+**Practice:** Write a balanced-bracket checker using a stack; write a store simulator receiving and serving requests using a queue. Test empty inputs, duplicate requests, and repeated enqueue/dequeue cycles. Explain why switching LIFO to FIFO changes the results.
 
-**Điểm qua chặng:** Bạn phân biệt được **kiểu dữ liệu trừu tượng** (stack/queue) với **cấu trúc dùng để hiện thực** nó (mảng, linked list, ring buffer).
+**Stage checkpoint:** You can distinguish an **abstract data type** (stack/queue) from the **structure used to implement it** (array, linked list, ring buffer).
 
-## 7. Chặng 3 — Bảng băm: truy cập theo khóa
+## 7. Stage 3 — Hash Tables: Key-Based Access
 
-Khi yêu cầu chuyển từ “lấy phần tử thứ i” sang “tìm giá trị theo mã định danh”, nên học **hash map** (khóa → giá trị) và **hash set** (tập khóa). Bảng băm dùng hàm băm để xác định vị trí ứng viên, rồi xử lý **va chạm** khi nhiều khóa rơi vào cùng vùng lưu trữ.
+When requirements shift from “get the `i`-th element” to “find a value by identifier”, study **hash maps** (key → value) and **hash sets** (key set). A hash table uses a hash function to pick a candidate slot and handles **collisions** when multiple keys land in the same storage bucket.
 
-Các khái niệm cần nắm: tính ổn định của phép băm đối với cùng khóa, so sánh khóa đúng, hệ số tải (**load factor**), tái phân bố (**rehash**) và chiến lược va chạm như chaining hoặc open addressing. Bất biến then chốt là mỗi khóa hiện diện theo đúng quy tắc duy nhất, và tra cứu vẫn tìm được khóa sau thêm/xóa/rehash.
+Concepts to master: hash stability for the same key, proper key equality comparison, **load factor**, **rehashing**, and collision strategies such as chaining or open addressing. The core invariant is that each key appears according to the uniqueness rule and remains findable after insertions, deletions, and rehashes.
 
-| Thao tác | Chi phí thường kỳ vọng | Điều kiện/cảnh báo |
+| Operation | Typical expected cost | Conditions / warnings |
 | --- | --- | --- |
-| Thêm hoặc cập nhật theo khóa | O(1) | Hàm băm phân bố tốt và bảng được quản lý tải |
-| Tra cứu theo khóa | O(1) | Trường hợp xấu nhất của bảng băm tổng quát có thể O(n) |
-| Xóa theo khóa | O(1) | Phải xử lý va chạm và phần tử đã xóa đúng cách |
-| Duyệt tất cả n mục | O(n) | Bảng băm không tự bảo đảm thứ tự khóa đã sắp xếp |
+| Insert or update by key | O(1) | Well-distributed hash function and controlled load factor |
+| Lookup by key | O(1) | Worst case of a general hash table can be O(n) |
+| Delete by key | O(1) | Must handle collisions and deleted entries properly |
+| Traverse all `n` entries | O(n) | Hash tables do not guarantee sorted key order |
 
-Ví dụ: hệ thống tra cứu thông tin sản phẩm theo **product_id** phù hợp với hash map; kiểm tra một mã đã xuất hiện hay chưa phù hợp với hash set. Nếu yêu cầu liệt kê khóa theo khoảng tăng dần, nên cân nhắc **cây tìm kiếm cân bằng** hoặc duy trì thêm cấu trúc phục vụ thứ tự.
+Example: a system looking up product details by **product_id** fits a hash map; checking whether a code has already appeared fits a hash set. If listing keys in an ascending range is required, consider a **balanced search tree** or maintain an additional ordering structure.
 
-**Thực hành:** Tự mô phỏng bảng băm nhỏ với chaining; cố ý tạo hai khóa va chạm, rồi kiểm tra thêm, tra cứu, xóa một khóa mà không làm mất khóa còn lại. So sánh tìm bằng quét danh sách O(n) với tra cứu hash map kỳ vọng O(1).
+**Practice:** Simulate a small hash table with chaining; intentionally create two colliding keys, then test inserting, looking up, and deleting one key without losing the other. Compare O(n) list scanning against expected O(1) hash map lookup.
 
-**Điểm qua chặng:** Bạn không phát biểu tuyệt đối “hash map luôn O(1)” và hiểu rằng một cấu trúc tra cứu nhanh theo khóa không tự nhiên hỗ trợ tìm phần tử nhỏ nhất.
+**Stage checkpoint:** You avoid absolute claims like “hash maps are always O(1)” and understand that a fast key-lookup structure does not naturally support finding the smallest element.
 
-## 8. Chặng 4 — Cây, cây tìm kiếm và heap
+## 8. Stage 4 — Trees, Search Trees, and Heaps
 
-### Cây: tổ chức phân cấp
+### Trees: Hierarchical Organization
 
-Cây có **nút gốc**, quan hệ **cha/con** và không có chu trình khi xét cây vô hướng. Trong cây có gốc, khái niệm độ sâu, chiều cao, lá và cây con giúp mô tả cấu trúc thư mục, menu phân cấp hoặc biểu thức. Học ba cách duyệt DFS thường gặp (preorder, inorder, postorder) và duyệt BFS theo từng tầng bằng queue.
+A tree has a **root node**, **parent/child** relationships, and no cycles when viewed as an undirected tree. In a rooted tree, depth, height, leaf, and subtree describe directory trees, nested menus, or expressions. Learn the three common DFS traversals (preorder, inorder, postorder) and level-by-level BFS traversal using a queue.
 
-Trên cây nhị phân tìm kiếm (**BST**), các khóa trong nhánh trái nhỏ hơn khóa của nút, nhánh phải lớn hơn (với một quy ước rõ ràng cho khóa trùng). Tra cứu, chèn, xóa có chi phí **O(h)**, với h là chiều cao cây:
+In a binary search tree (**BST**), keys in the left branch are smaller than the node's key and keys in the right branch are larger (with a clear rule for duplicates). Lookup, insertion, and deletion cost **O(h)**, where `h` is tree height:
 
-- Nếu cây được giữ cân bằng, h = O(log n) nên các thao tác trên có thể đạt O(log n).
-- Nếu cây suy biến thành chuỗi, h = O(n) và thao tác có thể chậm như duyệt danh sách.
+- If the tree stays balanced, `h = O(log n)` so those operations can reach O(log n).
+- If the tree degenerates into a chain, `h = O(n)` and operations can become as slow as scanning a list.
 
-Điểm phải nhớ là **BST thông thường không tự bảo đảm cân bằng**. Những biến thể như AVL hoặc red-black tree duy trì thêm bất biến để giới hạn chiều cao.
+The key point is that **plain BSTs do not automatically stay balanced**. Variants like AVL or red-black trees maintain extra invariants to bound height.
 
-### Heap: ưu tiên phần tử cực trị
+### Heaps: Prioritizing Extreme Elements
 
-**Min-heap** duy trì khóa của cha không lớn hơn khóa của các con; **max-heap** làm ngược lại. Heap thường được cài bằng mảng, trong đó quan hệ cha/con được suy ra từ chỉ số. Nó hữu ích khi liên tục cần lấy công việc có **độ ưu tiên cao nhất** hoặc giá trị nhỏ nhất/lớn nhất.
+A **min-heap** maintains that a parent's key is no greater than its children's keys; a **max-heap** does the reverse. Heaps are commonly implemented with arrays, where parent/child relationships are derived from indexes. They are useful when you repeatedly need the **highest-priority** job or minimum/maximum value.
 
-| Thao tác trên heap nhị phân | Thời gian |
+| Operation on a binary heap | Time |
 | --- | --- |
-| Xem phần tử ưu tiên nhất ở gốc | O(1) |
-| Chèn phần tử mới | O(log n) |
-| Lấy và loại bỏ phần tử ưu tiên nhất | O(log n) |
-| Tìm tùy ý một giá trị | O(n) trong trường hợp tổng quát |
-| Xây heap từ n phần tử bằng heapify | O(n) |
+| Peek highest-priority element at root | O(1) |
+| Insert new element | O(log n) |
+| Extract and remove highest-priority element | O(log n) |
+| Search for an arbitrary value | O(n) in the general case |
+| Build heap from `n` elements via heapify | O(n) |
 
-**Heap không phải danh sách đã sắp xếp**: chỉ có quan hệ cha/con được bảo đảm. Cũng đừng đồng nhất heap (cấu trúc dữ liệu) với vùng nhớ *heap* trong quản lý bộ nhớ của chương trình.
+**A heap is not a sorted list**: only the parent/child relation is guaranteed. Also do not confuse a heap (the data structure) with the *heap* memory region in program memory management.
 
-Ví dụ Python về hàng đợi ưu tiên:
+Python priority queue example:
 
 ~~~python
 import heapq
 
-# Số ưu tiên càng nhỏ thì công việc càng được xử lý sớm.
-# sequence dùng để phân biệt các công việc cùng độ ưu tiên.
+# Smaller priority number means the job is processed earlier.
+# sequence breaks ties among jobs with equal priority.
 tasks = []
-heapq.heappush(tasks, (2, 0, "tổng hợp báo cáo"))
-heapq.heappush(tasks, (1, 1, "khôi phục dịch vụ"))
-heapq.heappush(tasks, (2, 2, "gửi thông báo"))
+heapq.heappush(tasks, (2, 0, "compile report"))
+heapq.heappush(tasks, (1, 1, "restore service"))
+heapq.heappush(tasks, (2, 2, "send notification"))
 
 while tasks:
     priority, sequence, name = heapq.heappop(tasks)
     print(priority, sequence, name)
 ~~~
 
-**Thực hành:** Biểu diễn một cây thư mục nhỏ và viết preorder/postorder; cài BST cơ bản, thử dữ liệu nhập tăng dần để quan sát cây suy biến; dùng heap thực hiện lấy k phần tử nhỏ nhất. Giải thích vì sao queue FIFO và heap ưu tiên cho kết quả khác nhau.
+**Practice:** Represent a small directory tree and write preorder/postorder traversals; implement a basic BST and feed ascending inputs to observe degeneration; use a heap to retrieve the `k` smallest elements. Explain why a FIFO queue and a priority heap yield different results.
 
-**Điểm qua chặng:** Bạn liên hệ được **bất biến → chiều cao hoặc vị trí gốc → độ phức tạp thao tác**, đồng thời phân biệt cây tìm kiếm (truy cập theo khóa có thứ tự) và heap (lấy cực trị hiệu quả).
+**Stage checkpoint:** You can connect **invariant → height or root position → operation complexity**, and distinguish search trees (ordered key access) from heaps (efficient extreme retrieval).
 
-## 9. Chặng 5 — Đồ thị: quan hệ không còn là phân cấp đơn giản
+## 9. Stage 5 — Graphs: Relationships Beyond Simple Hierarchies
 
-**Đồ thị** gồm tập đỉnh V và tập cạnh E. Cạnh có thể có hướng/vô hướng, trọng số/không trọng số. Nếu một đối tượng có nhiều mối liên hệ ngang hàng hoặc dữ liệu có thể tạo chu trình (mạng xã hội, tuyến vận chuyển, phụ thuộc công việc), đồ thị mô tả tự nhiên hơn cây.
+A **graph** consists of a vertex set `V` and an edge set `E`. Edges can be directed/undirected and weighted/unweighted. When an object has many peer connections or data can form cycles (social networks, shipping routes, task dependencies), a graph models it more naturally than a tree.
 
-Hai cách biểu diễn phổ biến:
+Two common representations:
 
-| Cách biểu diễn | Bộ nhớ | Khi phù hợp |
+| Representation | Memory | When suitable |
 | --- | --- | --- |
-| Danh sách kề | O(V + E) | Đồ thị thưa; cần duyệt các láng giềng |
-| Ma trận kề | O(V²) | Đồ thị dày hoặc cần kiểm tra cạnh giữa hai đỉnh trong O(1) |
+| Adjacency list | O(V + E) | Sparse graphs; need to iterate neighbors |
+| Adjacency matrix | O(V²) | Dense graphs or need O(1) edge checks between two vertices |
 
-**BFS (Breadth-First Search)** dùng queue và khám phá theo từng lớp; trên đồ thị **không trọng số**, BFS cho số cạnh ít nhất từ đỉnh nguồn tới các đỉnh có thể đến. **DFS (Depth-First Search)** dùng stack tường minh hoặc ngăn xếp lời gọi, thích hợp để khám phá thành phần liên thông, chu trình và thứ tự duyệt. Với danh sách kề, BFS và DFS đều có độ phức tạp O(V + E) cho lần duyệt toàn đồ thị.
+**BFS (Breadth-First Search)** uses a queue and explores layer by layer; on **unweighted** graphs, BFS gives the fewest edges from the source vertex to reachable vertices. **DFS (Depth-First Search)** uses an explicit stack or the call stack, suited for exploring connected components, cycles, and traversal orders. With an adjacency list, both BFS and DFS take O(V + E) complexity for a full-graph traversal.
 
-Ví dụ dưới đây kết hợp **hash map** để lưu danh sách kề, **hash map** để ghi khoảng cách và **queue** cho BFS:
+The example below combines a **hash map** to store the adjacency list, a **hash map** to record distances, and a **queue** for BFS:
 
 ~~~python
 from collections import deque
 
 def min_hops(graph, start):
-    """Trả về số cạnh ít nhất từ start tới mỗi đỉnh đến được."""
+    """Return the minimum number of edges from start to each reachable vertex."""
     distance = {start: 0}
     queue = deque([start])
 
@@ -239,112 +239,112 @@ graph = {
 print(min_hops(graph, "A"))  # {'A': 0, 'B': 1, 'C': 1, 'D': 2}
 ~~~
 
-Với mỗi đỉnh chỉ được đưa vào queue một lần, thuật toán chạy trong O(V + E) cho phần đồ thị được thăm và dùng O(V) bộ nhớ phụ; danh sách kề ban đầu tốn O(V + E) bộ nhớ. **Nếu cạnh có trọng số khác nhau**, BFS không còn bảo đảm đường đi có *tổng trọng số* nhỏ nhất; đó là lúc cần học thuật toán đường đi phù hợp, có thể dùng priority queue dựa trên heap.
+Because each vertex is enqueued at most once, the algorithm runs in O(V + E) for the visited portion of the graph and uses O(V) auxiliary memory; the initial adjacency list uses O(V + E) memory. **If edges have varying weights**, BFS no longer guarantees the path with the minimum *total weight*; that is when you need appropriate shortest-path algorithms, potentially using a heap-based priority queue.
 
-**Thực hành:** Từ danh sách quan hệ phụ thuộc giữa các khóa học, xây đồ thị có hướng; in các đỉnh có thể đến từ một môn bằng BFS/DFS; bổ sung phát hiện chu trình. So sánh danh sách kề và ma trận kề cho đồ thị có 1.000 đỉnh nhưng chỉ vài nghìn cạnh.
+**Practice:** From a list of course prerequisites, build a directed graph; print vertices reachable from a course via BFS/DFS; add cycle detection. Compare adjacency lists and adjacency matrices for a graph with 1,000 vertices and only a few thousand edges.
 
-**Điểm qua chặng:** Bạn xác định rõ V và E, diễn giải tại sao phải có tập **visited**, và phân biệt bài toán “ít cạnh nhất” với “tổng trọng số nhỏ nhất”.
+**Stage checkpoint:** You clearly identify `V` and `E`, explain why a **visited** set is required, and distinguish “fewest edges” from “minimum total weight”.
 
-## 10. Chặng 6 — Cấu trúc chuyên dụng: học theo loại truy vấn
+## 10. Stage 6 — Specialized Structures: Learn by Query Type
 
-Sau khi nắm cấu trúc nền, hãy mở rộng **khi bài toán thực sự yêu cầu**. Các cấu trúc dưới đây là các nhánh học tiếp, không phải kiến thức cần thuộc ngay từ đầu.
+After mastering foundational structures, expand **when the problem truly requires it**. The structures below are follow-on branches, not topics to memorize from day one.
 
-| Nhu cầu nổi bật | Cấu trúc gợi ý | Ý tưởng và chi phí điển hình |
+| Prominent need | Suggested structure | Idea and typical cost |
 | --- | --- | --- |
-| Tìm từ theo tiền tố, gợi ý tìm kiếm | Trie | Lần theo ký tự của khóa, thường O(L) cho khóa dài L; tốn thêm nút/nhánh |
-| Nối nhóm và hỏi hai phần tử có cùng nhóm | Disjoint Set Union (DSU) | Union/find với nén đường đi và union by rank/size: O(α(n)) khấu hao mỗi thao tác |
-| Cache giới hạn kích thước, loại phần tử ít dùng gần đây | LRU cache | Kết hợp hash map và danh sách liên kết đôi để get/put/evict trung bình O(1) |
-| Cập nhật điểm và tính tổng tiền tố nhiều lần | Fenwick tree | Cập nhật và truy vấn tổng tiền tố O(log n), bộ nhớ O(n) |
-| Cập nhật điểm và truy vấn trên đoạn, với phép gộp phù hợp | Segment tree | Truy vấn/cập nhật đoạn hoặc điểm tùy biến thể; thường O(log n) cho truy vấn đoạn và cập nhật điểm, bộ nhớ O(n) |
-| Tra cứu khóa có thứ tự và truy vấn theo khoảng | Cây tìm kiếm cân bằng | Tìm/chèn/xóa O(log n); liệt kê k phần tử trong một khoảng có thể O(log n + k) |
+| Prefix word search, autocomplete | Trie | Follows characters of a key, typically O(L) for a key of length `L`; extra node/branch overhead |
+| Merge groups and query whether two items share a group | Disjoint Set Union (DSU) | Union/find with path compression and union by rank/size: O(α(n)) amortized per operation |
+| Size-bounded cache evicting least recently used item | LRU cache | Combines hash map and doubly linked list for expected O(1) get/put/evict |
+| Point updates and frequent prefix sums | Fenwick tree | Prefix-sum query and point update O(log n), memory O(n) |
+| Point updates and range queries with suitable merge operation | Segment tree | Range/point query or update depending on variant; typically O(log n) for range query and point update, memory O(n) |
+| Ordered key lookup and range queries | Balanced search tree | Search/insert/delete O(log n); listing `k` elements in a range can be O(log n + k) |
 
-Ký hiệu **α(n)** là hàm Ackermann ngược, tăng rất chậm. Với trie, chi phí O(L) phụ thuộc cách quản lý cạnh/ký tự; tổng bộ nhớ có thể lớn vì lưu các nút theo tiền tố. Với segment tree, cần xác định rõ phép gộp và kiểu cập nhật để phát biểu chi phí chính xác.
+The notation **α(n)** is the inverse Ackermann function, which grows extremely slowly. For a trie, O(L) cost depends on how edges/characters are managed; total memory can be large because prefix nodes are stored. For a segment tree, the merge operation and update mode must be specified to state complexity accurately.
 
-**Một ví dụ tích hợp:** Xây bộ lập lịch chạy công việc. Ban đầu, queue FIFO đáp ứng thứ tự đến. Khi công việc có mức khẩn cấp, dùng heap để lấy ưu tiên tốt nhất. Khi cần tra cứu nhanh trạng thái theo mã, bổ sung hash map. Khi các công việc phụ thuộc nhau, biểu diễn quan hệ bằng đồ thị và kiểm tra chu trình. Nếu cache kết quả chỉ giữ tối đa k mục, cân nhắc LRU. Mỗi thay đổi bắt nguồn từ **yêu cầu mới**, không phải vì cấu trúc sau “cao cấp hơn” cấu trúc trước.
+**An integrated example:** Build a job scheduler. Initially, a FIFO queue handles arrival order. When jobs gain urgency levels, use a heap to fetch the highest priority. When fast status lookup by ID is needed, add a hash map. When jobs depend on each other, represent dependencies as a graph and check for cycles. If caching results for at most `k` items, consider LRU. Every change comes from a **new requirement**, not because a later structure is “more advanced” than an earlier one.
 
-## 11. Bảng đối chiếu nhanh khi giải bài toán
+## 11. Quick Reference Table for Problem Solving
 
-Giả sử n là số phần tử, h là chiều cao cây, V/E là số đỉnh/cạnh. Chi phí trong bảng là cho **một thao tác điển hình** với điều kiện ghi rõ; đây không phải bảo đảm cho mọi cài đặt.
+Let `n` be the element count, `h` tree height, and `V`/`E` vertex/edge counts. Costs in the table are for **one typical operation** under stated conditions; they are not guarantees across all implementations.
 
-| Cấu trúc | Thao tác mạnh nhất | Hạn chế cần nhớ | Bộ nhớ cơ bản |
+| Structure | Strongest operations | Limitations to remember | Baseline memory |
 | --- | --- | --- | --- |
-| Mảng động | Truy cập chỉ số O(1); thêm cuối O(1) khấu hao | Chèn/xóa giữa O(n) | O(n), có thể có dung lượng dự phòng |
-| Linked list | Thêm đầu O(1); nối/xóa tại nút đã xác định O(1) với đủ liên kết | Tìm vị trí O(n); chi phí con trỏ | O(n) |
-| Stack | Push/pop O(1) trên cài đặt phù hợp | Chỉ truy cập đầu đỉnh theo giao diện LIFO | O(n) |
-| Queue | Enqueue/dequeue O(1) trên deque/ring buffer phù hợp | Không tối ưu tìm phần tử bất kỳ | O(n) |
-| Hash map/set | Tìm/thêm/xóa theo khóa O(1) kỳ vọng | Va chạm; không có thứ tự sắp xếp mặc định | O(n) |
-| BST cân bằng | Tìm/chèn/xóa O(log n) | Cần duy trì cân bằng; nhiều tham chiếu | O(n) |
-| Binary heap | Xem cực trị O(1); lấy/chèn O(log n) | Tìm tùy ý O(n); không sắp xếp toàn bộ | O(n) |
-| Đồ thị dạng danh sách kề | Duyệt BFS/DFS O(V + E) | Chi phí truy vấn phụ thuộc thuật toán dùng trên đồ thị | O(V + E) |
+| Dynamic array | Index access O(1); append O(1) amortized | Middle insert/delete O(n) | O(n), may include slack capacity |
+| Linked list | Insert head O(1); splice/delete at identified node O(1) with needed links | Finding position O(n); pointer overhead | O(n) |
+| Stack | Push/pop O(1) on suitable implementation | Access limited to top via LIFO interface | O(n) |
+| Queue | Enqueue/dequeue O(1) on suitable deque/ring buffer | Not optimized for arbitrary element search | O(n) |
+| Hash map / set | Key search/insert/delete O(1) expected | Collisions; no default sorted order | O(n) |
+| Balanced BST | Search/insert/delete O(log n) | Must maintain balance; many references | O(n) |
+| Binary heap | Peek extreme O(1); extract/insert O(log n) | Arbitrary search O(n); not fully sorted | O(n) |
+| Adjacency-list graph | BFS/DFS traversal O(V + E) | Query cost depends on algorithm run on graph | O(V + E) |
 
-Đừng dùng bảng như công thức máy móc. Ví dụ, hệ thống yêu cầu truy cập theo vị trí sẽ ưu tiên mảng; hệ thống cần tra cứu theo mã thường ưu tiên bảng băm; hệ thống cần luôn biết việc có ưu tiên cao nhất sẽ ưu tiên heap; yêu cầu quan hệ nhiều-nhiều có thể đòi đồ thị.
+Do not apply the table mechanically. For example, a system requiring positional access will favor arrays; a system needing ID lookup will typically favor hash tables; a system needing the highest-priority item will favor heaps; many-to-many relationships may demand graphs.
 
-### Quy trình ra quyết định trong 5 bước
+### Five-Step Decision Process
 
-1. **Xác định dữ liệu và thao tác chính:** số bản ghi, tần suất đọc/ghi, truy cập chỉ số/khóa, thứ tự hay mối quan hệ.
-2. **Đặt giới hạn:** thời gian phản hồi, bộ nhớ, cần truy vấn theo khoảng không, có thể chấp nhận chi phí kỳ vọng không.
-3. **Lập 2–3 phương án:** so sánh độ phức tạp cho các thao tác *thực sự thường xuyên*, kể cả chi phí xây dựng hoặc cập nhật cấu trúc.
-4. **Kiểm tra bất biến và ca biên:** rỗng, một phần tử, trùng khóa, dữ liệu tăng dần, va chạm, chu trình, cập nhật liên tục.
-5. **Đo trên dữ liệu đại diện:** Big-O định hướng khả năng mở rộng, nhưng hằng số ẩn, tính cục bộ bộ nhớ và thư viện triển khai cũng ảnh hưởng tốc độ thực tế.
+1. **Identify data and primary operations:** record count, read/write ratio, index/key access, order, or relationships.
+2. **Set constraints:** response time, memory, whether range queries are needed, whether expected-case cost is acceptable.
+3. **Draft 2–3 options:** compare complexity for *actually frequent* operations, including construction or update costs.
+4. **Check invariants and edge cases:** empty, single element, duplicate keys, ascending data, collisions, cycles, continuous updates.
+5. **Measure on representative data:** Big-O guides scalability, while hidden constants, memory locality, and library implementations also affect real speed.
 
-## 12. Lịch học gợi ý trong 8 tuần
+## 12. Suggested 8-Week Study Schedule
 
-Lịch dưới đây dành cho người đã biết cú pháp và vòng lặp của một ngôn ngữ lập trình. Có thể tăng/giảm thời lượng; **đạt tiêu chí thực hành** quan trọng hơn số ngày.
+The schedule below is for learners already comfortable with syntax and loops in a programming language. Duration can be scaled up/down; **meeting practice criteria** matters more than day counts.
 
-| Tuần | Trọng tâm | Sản phẩm tự kiểm tra |
+| Week | Focus | Self-check deliverable |
 | --- | --- | --- |
-| 1 | Big-O, bộ nhớ, bất biến; mảng và mảng động | Phân tích chi phí cho 4 kiểu thao tác trên dãy; thử mảng với dữ liệu lớn |
-| 2 | Singly/doubly linked list | Tự cài đặt, kiểm tra head/tail, rỗng, một nút và xóa giữa |
-| 3 | Stack, queue, deque, circular queue | Bộ kiểm tra ngoặc và trình mô phỏng hàng đợi |
-| 4 | Hash map, set, hàm băm và va chạm | Bảng băm nhỏ có xử lý va chạm; bộ đếm tần suất |
-| 5 | Cây, traversal, BST và cân bằng | Duyệt cây, tìm kiếm và tình huống BST suy biến |
-| 6 | Heap và priority queue | Bộ xử lý tác vụ theo độ ưu tiên; giải thích chi phí từng thao tác |
-| 7 | Biểu diễn đồ thị, BFS, DFS | Đồ thị quan hệ và truy vấn số bước ít nhất trên đồ thị không trọng số |
-| 8 | Kết hợp và thử một cấu trúc chuyên dụng | Mini project có quyết định thiết kế, kiểm thử ca biên và đo hiệu năng |
+| 1 | Big-O, memory, invariants; arrays and dynamic arrays | Cost analysis for 4 sequence operations; benchmark arrays with large data |
+| 2 | Singly/doubly linked lists | Self-implementation testing head/tail, empty, single node, and middle deletion |
+| 3 | Stack, queue, deque, circular queue | Bracket validator and queue simulator |
+| 4 | Hash map, set, hash functions, and collisions | Small hash table with collision handling; frequency counter |
+| 5 | Trees, traversals, BSTs, and balancing | Tree traversals, search, and BST degeneration scenario |
+| 6 | Heaps and priority queues | Priority-based task processor; explain cost of each operation |
+| 7 | Graph representations, BFS, DFS | Relationship graph and minimum-hop query on an unweighted graph |
+| 8 | Integration and trying one specialized structure | Mini project with design decisions, edge-case tests, and performance benchmarks |
 
-Mỗi tuần nên có ba vòng luyện:
+Each week should have three practice rounds:
 
-- **Hiểu:** vẽ sơ đồ bộ nhớ/liên kết, tự giải thích bất biến bằng lời.
-- **Làm:** tự cài đặt ít nhất các thao tác cốt lõi mà không phụ thuộc hoàn toàn vào thư viện.
-- **Kiểm chứng:** tạo ca biên, đếm thao tác hoặc đo với kích thước đầu vào tăng, so sánh với dự đoán Big-O.
+- **Understand:** draw memory/link diagrams and explain invariants aloud.
+- **Build:** implement at least the core operations yourself without relying entirely on libraries.
+- **Verify:** craft edge cases, count operations, or measure as input size grows, comparing against Big-O predictions.
 
-Với người cần học sâu hơn, hãy dành thêm thời gian cho cây cân bằng, DSU, trie, segment tree và sự phối hợp cấu trúc trong thuật toán. Những chủ đề này phát huy giá trị khi bạn đã biết phân tích loại truy vấn cần tối ưu.
+For learners going deeper, spend additional time on balanced trees, DSU, tries, segment trees, and combining structures inside algorithms. These topics pay off once you know how to analyze which query types need optimization.
 
-## 13. Bài thực hành tổng hợp: dịch vụ quản lý công việc
+## 13. Capstone Practice: Task Management Service
 
-**Đề bài:** Một dịch vụ nhận công việc có **mã duy nhất**, **độ ưu tiên**, **thời điểm đến** và danh sách **công việc phụ thuộc**. Người dùng cần tra cứu trạng thái theo mã, chọn việc sẵn sàng có ưu tiên cao nhất và phát hiện quan hệ phụ thuộc không hợp lệ.
+**Problem statement:** A service receives tasks with a **unique ID**, **priority**, **arrival timestamp**, and a list of **dependency tasks**. Users need to check status by ID, select the highest-priority ready task, and detect invalid dependency relationships.
 
-Hãy xây bài theo từng nấc:
+Build the exercise step by step:
 
-1. Lưu công việc trong mảng động, đọc toàn bộ và thống kê tổng số; ghi nhận chi phí tìm theo mã bằng quét tuyến tính.
-2. Thêm hash map ánh xạ **job_id → bản ghi** để tra cứu/cập nhật trạng thái theo mã; xác định quy tắc xử lý mã trùng.
-3. Thêm queue nếu cần chạy theo FIFO, rồi thay bằng heap nếu hệ thống có độ ưu tiên. Với các việc cùng độ ưu tiên, dùng chỉ số tăng dần của thời điểm tiếp nhận để xử lý ổn định theo thứ tự đến.
-4. Dùng đồ thị có hướng để biểu diễn quan hệ “A phải xong trước B”; phát hiện chu trình trước khi lên lịch, và chỉ đưa việc đã thỏa mọi phụ thuộc vào hàng chờ.
-5. Viết bộ thử cho hệ thống rỗng, công việc trùng mã, hai việc cùng ưu tiên, phụ thuộc vào mã không tồn tại và chu trình A → B → A.
+1. Store tasks in a dynamic array, read all tasks, and compute total count; note the cost of linear scanning by ID.
+2. Add a hash map mapping **job_id → record** for ID lookup/status updates; define rules for duplicate IDs.
+3. Add a queue if FIFO execution is needed, then replace with a heap when priorities apply. For tasks sharing the same priority, use an increasing arrival sequence index to process stably in arrival order.
+4. Use a directed graph to represent “A must finish before B”; detect cycles before scheduling, and enqueue only tasks whose dependencies are all satisfied.
+5. Write a test suite for an empty system, duplicate task IDs, two equal-priority tasks, a dependency on a non-existent ID, and an `A → B → A` cycle.
 
-**Câu hỏi thiết kế bắt buộc:** Khi một công việc đổi ưu tiên, bạn sửa heap như thế nào để không xử lý bản ghi cũ? Một cách là đưa bản ghi có phiên bản mới vào heap và bỏ qua mục cũ khi lấy ra; cách khác là duy trì cấu trúc chỉ mục cho cập nhật khóa. Hãy đánh giá chi phí và sự phức tạp của mỗi lựa chọn.
+**Mandatory design question:** When a task changes priority, how do you update the heap so stale entries are not processed? One approach pushes a newly versioned entry onto the heap and skips stale entries on pop; another maintains an indexed structure for key updates. Evaluate the cost and complexity of each choice.
 
-**Tiêu chí hoàn thành:** Bạn mô tả được vai trò của mảng, hash map, queue/heap và đồ thị trong cùng một thiết kế; phát biểu bất biến cho mỗi cấu trúc, chi phí các thao tác chính, trường hợp xấu và chi phí bộ nhớ. Chương trình vượt qua các ca biên đã nêu.
+**Completion criteria:** You can describe the roles of arrays, hash maps, queues/heaps, and graphs within one design; state invariants for each structure, costs of primary operations, worst cases, and memory costs. The program passes all stated edge cases.
 
-## 14. Những ngộ nhận thường gặp
+## 14. Common Misconceptions
 
-- **“Cấu trúc xuất hiện sau luôn tốt hơn cấu trúc trước.”** Sai: mảng thường đơn giản, tiết kiệm bộ nhớ và truy cập theo chỉ số nhanh hơn linked list; cấu trúc chuyên dụng có chi phí duy trì riêng.
-- **“Linked list chèn/xóa ở đâu cũng O(1).”** Chỉ đúng ở vị trí đã xác định và có đủ tham chiếu; tìm vị trí có thể O(n).
-- **“Hash map bảo đảm tìm O(1) trong mọi tình huống.”** Đó thường là chi phí kỳ vọng/trung bình, phụ thuộc quản lý va chạm và tải.
-- **“Cây tìm kiếm bất kỳ đều cho O(log n).”** Cần giới hạn chiều cao; BST lệch có thể là O(n).
-- **“Heap chứa các phần tử đã sắp xếp.”** Heap chỉ giữ quan hệ ưu tiên cha/con; phần tử bất kỳ không có vị trí thứ tự đầy đủ.
-- **“BFS tìm đường đi ngắn nhất cho mọi đồ thị.”** BFS cho ít cạnh nhất trên đồ thị không trọng số; đồ thị có trọng số cần lựa chọn thuật toán khác.
-- **“Chỉ cần thuộc bảng Big-O.”** Không đủ: phải biết bất biến, kiểu truy vấn, chi phí cập nhật, bộ nhớ và giới hạn của kết luận.
+- **“Later structures are always better than earlier ones.”** False: arrays are usually simpler, save memory, and access by index faster than linked lists; specialized structures carry their own maintenance costs.
+- **“Linked lists insert/delete anywhere in O(1).”** True only at an identified position with all needed references; finding the position can take O(n).
+- **“Hash maps guarantee O(1) lookup in all cases.”** That is usually expected/average cost, depending on collision handling and load.
+- **“Any search tree gives O(log n).”** Height must be bounded; a skewed BST can be O(n).
+- **“A heap holds sorted elements.”** A heap only preserves parent/child priority; arbitrary elements do not have a full sorted order.
+- **“BFS finds the shortest path for every graph.”** BFS gives fewest edges on unweighted graphs; weighted graphs require other algorithm choices.
+- **“Memorizing a Big-O table is enough.”** Insufficient: you must know invariants, query patterns, update costs, memory, and the bounds of conclusions.
 
-## 15. Tự đánh giá trước khi chuyển sang chủ đề chuyên sâu
+## 15. Self-Assessment Before Moving to Advanced Topics
 
-Hãy tự trả lời, không tra bảng:
+Answer on your own without looking up tables:
 
-1. Tại sao mảng truy cập theo chỉ số O(1), còn linked list thường O(n)? Trường hợp nào linked list vẫn đáng chọn?
-2. Khi nào stack và queue có thể dùng cùng cấu trúc lưu trữ nhưng tạo hành vi khác nhau?
-3. Tại sao hash map hiệu quả cho tra cứu theo mã nhưng không trực tiếp thay thế cây tìm kiếm cân bằng cho truy vấn khóa theo khoảng?
-4. Vì sao BST có thể chậm khi nhập các khóa theo thứ tự tăng dần? Heap khắc phục vấn đề nào và không khắc phục vấn đề nào?
-5. Với một đồ thị có V đỉnh và E cạnh, vì sao duyệt BFS trên danh sách kề là O(V + E), và tại sao cần đánh dấu đỉnh đã thăm?
-6. Một bộ đệm LRU cần hỗ trợ tra cứu và đưa mục lên đầu trong thời gian trung bình O(1). Vì sao chỉ dùng mảng hoặc chỉ dùng hash map chưa giải quyết trọn vẹn hai yêu cầu?
+1. Why do arrays access by index in O(1) while linked lists typically take O(n)? When is a linked list still worth choosing?
+2. When can a stack and a queue use the same underlying storage structure yet produce different behaviors?
+3. Why is a hash map efficient for ID lookup yet cannot directly replace a balanced search tree for key range queries?
+4. Why can a BST become slow when keys are inserted in ascending order? What problem does a heap solve, and what does it not solve?
+5. On a graph with `V` vertices and `E` edges, why is BFS on an adjacency list O(V + E), and why must visited vertices be marked?
+6. An LRU cache must support lookup and moving an entry to the front in average O(1) time. Why do an array alone or a hash map alone fall short of solving both requirements completely?
 
-Bạn đã sẵn sàng khi có thể **tự dựng ví dụ**, **nêu và kiểm tra bất biến**, **giải thích độ phức tạp theo thao tác** và **bảo vệ lựa chọn cấu trúc** trước một phương án khác. Đó là năng lực cốt lõi để tiếp tục từ các cấu trúc dữ liệu cơ bản đến những cấu trúc chuyên dụng và thuật toán dựa trên chúng.
+You are ready when you can **construct your own examples**, **state and verify invariants**, **explain complexity by operation**, and **defend a structural choice** against an alternative. That is the core skill for progressing from basic data structures to specialized structures and the algorithms built on them.

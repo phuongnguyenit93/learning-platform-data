@@ -1,259 +1,259 @@
-# Bộ nhớ trên mỗi phần tử và chi phí do cấp phát
+# Memory per Element and Allocation Overhead
 
-## 1. Vì sao hai cấu trúc cùng `O(n)` bộ nhớ vẫn có thể tốn RAM rất khác nhau?
+## 1. Why can two `O(n)`-space structures use very different amounts of RAM?
 
-Trong chương **Đặc tả và chi phí**, khi nói một cấu trúc dữ liệu chiếm `O(n)` bộ nhớ, ta mới mô tả **cách nhu cầu bộ nhớ tăng theo số phần tử**. Ký hiệu này chưa cho biết cần bao nhiêu byte cho một phần tử, có bao nhiêu ô dự phòng, mỗi nút có thêm những con trỏ nào và chi phí phát sinh khi xin hoặc giải phóng vùng nhớ.
+In the **Specifications and Costs** chapter, saying a data structure uses `O(n)` memory only describes **how memory demand scales with element count**. It does not reveal how many bytes each element needs, how many spare slots are reserved, what pointers each node adds, or the overhead of allocating and freeing regions.
 
-Ví dụ, để lưu `100.000` số nguyên 64-bit:
+For example, to store `100,000` 64-bit integers:
 
-- Một **mảng giá trị liên tục** cần `100.000 × 8 = 800.000` byte cho phần dữ liệu, trước khi tính thông tin quản lý mảng.
-- Một **danh sách liên kết đơn** mà mỗi nút chứa giá trị 8 byte và con trỏ `next` 8 byte cần ít nhất `100.000 × 16 = 1.600.000` byte cho các trường của nút; còn chưa tính chi phí cấp phát từng nút.
-- Một **danh sách liên kết đôi** có thêm con trỏ `prev` cần ít nhất `100.000 × 24 = 2.400.000` byte cho các trường của nút trong cùng mô hình.
+- A **contiguous value array** needs `100,000 × 8 = 800,000` bytes for data alone, before container metadata.
+- A **singly linked list** where each node holds an 8-byte value and an 8-byte `next` pointer needs at least `100,000 × 16 = 1,600,000` bytes for node fields, before per-node allocation overhead.
+- A **doubly linked list** adding a `prev` pointer needs at least `100,000 × 24 = 2,400,000` bytes for node fields under the same model.
 
-Cả ba đều dùng `O(n)` bộ nhớ nhưng hệ số chi phí khác nhau. Trên thực tế, phần đệm căn chỉnh, header đối tượng, bộ cấp phát và cách ngôn ngữ biểu diễn dữ liệu có thể khiến chênh lệch lớn hơn.
+All three use `O(n)` memory, yet their constant multipliers differ sharply. In real environments, alignment padding, object headers, allocator bookkeeping, and language-level data representations can widen the gap further.
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, cách phân tích này áp dụng cho **mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị**. Học cách tính bộ nhớ trên mỗi phần tử giúp ta chọn cấu trúc đáp ứng đồng thời bất biến, thao tác, thời gian và giới hạn RAM của bài toán.
+In **COMPUTER_SCIENCE_DATA_STRUCTURES**, this analysis applies across **arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs**. Computing memory per element helps choose structures meeting invariants, operations, time goals, and RAM limits together.
 
-**Sau bài học, bạn cần có thể:**
+**After this lesson, you should be able to:**
 
-1. Tách bộ nhớ chứa dữ liệu khỏi chi phí con trỏ, metadata, căn chỉnh và ô dự phòng.
-2. Ước lượng chi phí mỗi phần tử của các cấu trúc điển hình dưới những giả định được nêu rõ.
-3. Giải thích ảnh hưởng của cấp phát rời rạc, mở rộng mảng, phân mảnh và bộ nhớ đỉnh.
-4. Đo và so sánh bộ nhớ thực tế mà không nhầm số đo của một đối tượng với toàn bộ dữ liệu nó tham chiếu.
+1. Separate payload storage from pointers, metadata, alignment, and reserved slots.
+2. Estimate per-element cost for common structures under stated assumptions.
+3. Explain the effects of fragmented per-node allocations, array expansion, fragmentation, and peak memory.
+4. Measure and compare real memory without mistaking a container's shallow size for all referenced data.
 
-## 2. Mô hình tính bộ nhớ thực tế
+## 2. A practical memory accounting model
 
-Giả sử cấu trúc có `n` phần tử hợp lệ và có thể giữ sức chứa `c ≥ n`. Một mô hình ước lượng là:
+Suppose a structure holds `n` active elements with capacity `c ≥ n`. An estimation model is:
 
 \[
 M_{\text{total}} \approx M_{\text{container}} + M_{\text{payload}} + M_{\text{links/index}} + M_{\text{reserved}} + M_{\text{allocator}} + M_{\text{temporary}}
 \]
 
-Trong đó:
+Where:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| `M_container` | Thông tin quản lý cấu trúc | Số phần tử, con trỏ đầu/cuối, capacity, bảng bucket |
-| `M_payload` | Dữ liệu nghiệp vụ thực sự | Số nguyên, bản ghi, khóa và giá trị |
-| `M_links/index` | Liên kết, chỉ mục, metadata mỗi nút | `next`, `prev`, `left`, `right`, chỉ số hash, thông tin cân bằng |
-| `M_reserved` | Vùng đã cấp phát nhưng chưa dùng để chứa phần tử hợp lệ | Các ô còn trống của mảng động hoặc bảng băm |
-| `M_allocator` | Header khối cấp phát, căn chỉnh và tổn thất do phân mảnh | Padding hoặc phần trống không tái sử dụng được |
-| `M_temporary` | Bộ nhớ xuất hiện trong lúc thực hiện thao tác | Mảng mới khi resize, queue khi BFS, bộ đệm sắp xếp |
+| `M_container` | Container management metadata | Element count, head/tail pointers, capacity, bucket array header |
+| `M_payload` | Actual domain data | Integers, records, keys, and values |
+| `M_links/index` | Links, indices, per-node metadata | `next`, `prev`, `left`, `right`, hash values, balance info |
+| `M_reserved` | Allocated space not currently holding active elements | Unused slots in a dynamic array or hash table |
+| `M_allocator` | Allocator block headers, alignment, fragmentation loss | Padding or unusable gaps |
+| `M_temporary` | Memory created during operations | New array during resize, queue during BFS, sorting buffer |
 
-Đây là **mô hình để kiểm kê**, không phải công thức bắt buộc mỗi runtime phải tuân theo. Tránh **đếm hai lần**: nếu `M_payload` đã tính toàn bộ một đối tượng, không cộng lại các trường của nó vào `M_links/index`; nếu kích thước bucket đã bao gồm metadata, không cộng metadata ấy lần nữa.
+This is an **accounting checklist**, not a rigid formula every runtime enforces. Avoid **double-counting**: if `M_payload` already includes a whole object, do not add its fields again in `M_links/index`; if bucket size already includes metadata, do not add that metadata twice.
 
-Hai đại lượng hay bị nhầm:
+Two frequently confused metrics:
 
-- **Bộ nhớ trên mỗi phần tử hợp lệ:** `M_total / n` khi `n > 0`. Chỉ số này tăng khi nhiều ô dự phòng hoặc nhiều nút nhỏ có header riêng.
-- **Bộ nhớ bổ sung cho một thao tác:** lượng RAM tăng thêm trong lúc chèn, xóa, mở rộng hoặc duyệt. Giá trị này có thể lớn hơn phần RAM cấu trúc giữ ở trạng thái ổn định.
+- **Memory per active element:** `M_total / n` for `n > 0`. This rises with lots of spare slots or many small nodes carrying individual headers.
+- **Additional memory per operation:** extra RAM required during insert, delete, expansion, or traversal. This can exceed steady-state memory.
 
-### Giả định về byte và con trỏ
+### Assumptions about bytes and pointers
 
-Trong các ví dụ tính tay ở bài này, dùng **mô hình đơn giản trên máy 64-bit**: một số nguyên hoặc con trỏ có độ rộng 8 byte, không tính header, padding và chi phí của thư viện trừ khi được nêu rõ. Đây **không phải số đo cố định** của Python, Java, C++ hay mọi hệ thống 64-bit. Kích thước đối tượng phụ thuộc ABI, kiểu dữ liệu, chế độ nén con trỏ, quy tắc căn chỉnh, trình biên dịch, bộ cấp phát và runtime.
+Hand calculations in this lesson use a **simplified 64-bit machine model**: an integer or pointer is 8 bytes wide, ignoring object headers, padding, and library overhead unless stated otherwise. These are **not fixed measurements** for Python, Java, C++, or all 64-bit systems. Real object sizes depend on ABI, types, pointer compression, alignment rules, compilers, allocators, and runtimes.
 
-Chẳng hạn, trong C, một mảng `uint64_t` có thể lưu giá trị trực tiếp thành các ô 8 byte liên tục. Trong Python, `list` thường giữ **tham chiếu** đến các đối tượng, còn mỗi đối tượng `int` có bộ nhớ và header riêng; vì vậy lấy `n × 8` làm tổng RAM của một `list[int]` là không chính xác.
+For example, in C, a `uint64_t` array can store values directly in contiguous 8-byte slots. In Python, a `list` generally holds **references** to objects while each `int` object carries its own memory and header; taking `n × 8` as the total RAM of a `list[int]` is inaccurate.
 
-## 3. Chi phí mỗi phần tử ở những cấu trúc thường gặp
+## 3. Per-element cost in common structures
 
-### 3.1. Mảng tĩnh và mảng động
+### 3.1. Static and dynamic arrays
 
-Một mảng chứa trực tiếp `n` giá trị, mỗi giá trị rộng `s` byte, có phần dữ liệu:
+An array storing `n` values inline, each `s` bytes wide, has data storage:
 
 \[
 M_{\text{array-data}} = n \times s
 \]
 
-Nếu là **mảng động** đã cấp phát sức chứa `c` phần tử thì phần vùng chứa có kích thước `c × s`; trong đó `(c - n) × s` byte nằm ở các ô chưa dùng. Cộng thêm kích thước, sức chứa và metadata của container để ra tổng ước lượng.
+For a **dynamic array** with allocated capacity `c`, container storage is `c × s`, of which `(c - n) × s` bytes sit in unused slots. Add size, capacity, and container metadata for the total estimate.
 
-Ví dụ một mảng động lưu trực tiếp `100.000` khóa 8 byte, với `capacity = 125.000`:
+Example: a dynamic array storing `100,000` 8-byte keys inline with `capacity = 125,000`:
 
-| Hạng mục | Phép tính | Kết quả |
+| Item | Calculation | Result |
 | --- | --- | --- |
-| Ô đang chứa khóa | `100.000 × 8` | `800.000` byte |
-| Ô được cấp phát tổng cộng | `125.000 × 8` | `1.000.000` byte |
-| Ô dự phòng | `25.000 × 8` | `200.000` byte |
-| Chi phí vùng chứa trên mỗi phần tử hợp lệ | `1.000.000 / 100.000` | `10` byte/phần tử |
+| Slots holding keys | `100,000 × 8` | `800,000` bytes |
+| Total allocated slots | `125,000 × 8` | `1,000,000` bytes |
+| Reserved unused slots | `25,000 × 8` | `200,000` bytes |
+| Storage cost per active element | `1,000,000 / 100,000` | `10` bytes/element |
 
-Tức một phần tử 8 byte có thể **gánh 10 byte vùng chứa** do dự phòng 25% theo ví dụ. Đổi lại, thêm phần tử cuối mảng thường không phải cấp phát ngay khi vẫn còn chỗ.
+Thus each 8-byte element effectively **carries 10 bytes of container storage** due to 25% reserve overhead in this example. In return, appending at the end avoids immediate allocation while spare slots remain.
 
-Mảng còn có lợi thế thực tế: dữ liệu nằm tương đối liên tục, thường thuận lợi cho cache và CPU prefetch khi duyệt. Tuy nhiên, nếu mảng chứa con trỏ đến đối tượng nằm rải rác, chỉ các **con trỏ** là liên tục; đối tượng được tham chiếu chưa chắc nằm cạnh nhau.
+Arrays also enjoy a practical benefit: contiguous layout typically favors CPU caching and prefetching during scans. Note that if an array holds pointers to scattered heap objects, only the **pointers** are contiguous; referenced objects need not sit adjacent.
 
-### 3.2. Danh sách liên kết: con trỏ và số lần cấp phát
+### 3.2. Linked lists: pointers and allocation counts
 
-Một nút danh sách liên kết đơn điển hình chứa:
+A typical singly linked list node contains:
 
 ```text
 ┌─────────────────┬─────────────────┐
-│ Giá trị: 8 byte │ next: 8 byte    │
+│ Value: 8 bytes  │ next: 8 bytes   │
 └─────────────────┴─────────────────┘
-          16 byte trường dữ liệu của nút
+           16 bytes of node fields
 ```
 
-Với danh sách liên kết đôi, mỗi nút còn có `prev`:
+In a doubly linked list, each node also carries `prev`:
 
 ```text
 ┌─────────────────┬─────────────────┬─────────────────┐
-│ prev: 8 byte    │ Giá trị: 8 byte │ next: 8 byte    │
+│ prev: 8 bytes   │ Value: 8 bytes  │ next: 8 bytes   │
 └─────────────────┴─────────────────┴─────────────────┘
-                24 byte trường dữ liệu của nút
+                 24 bytes of node fields
 ```
 
-Các con số trên là **kích thước trường theo mô hình**, không phải lượng RAM cuối cùng. Mỗi lần cấp phát riêng có thể thêm header, đệm căn chỉnh và chi phí quản lý của allocator. Các nút còn có thể phân tán trên heap, khiến CPU phải theo con trỏ để lấy nút tiếp theo.
+These numbers are **modeled field sizes**, not final RAM usage. Each separate allocation can incur allocator headers, alignment padding, and management overhead. Nodes may also scatter across the heap, forcing pointer-chasing reads.
 
-Danh sách liên kết có lợi khi thao tác chèn/xóa tại vị trí đã biết có thể đổi một số liên kết thay vì dời cả dãy. Nhưng nếu phải tìm nút trước, bước tìm kiếm vẫn có thể là `O(n)`; bộ nhớ con trỏ và chi phí cấp phát vì vậy chỉ đáng đổi khi kiểu thao tác thực sự cần.
+Linked lists excel when inserts/deletes at a known position only rewire a few links instead of shifting an entire array. Yet if you must locate the node first, search still takes `O(n)`; extra pointer memory and allocation cost pay off only when the workload genuinely benefits.
 
-### 3.3. Stack, queue và heap: nhìn vào *cách cài đặt*
+### 3.3. Stack, queue, and heap: look at *how they are implemented*
 
-**Stack** (LIFO) và **queue** (FIFO) là các kiểu dữ liệu trừu tượng; chúng không mặc nhiên có một bố cục bộ nhớ cố định:
+**Stack** (LIFO) and **queue** (FIFO) are abstract data types; they do not dictate a fixed memory layout:
 
-| Cấu trúc/cách cài | Bộ nhớ vùng chứa | Cấp phát và chi phí đặc trưng |
+| Structure / implementation | Container memory | Characteristic allocation and cost |
 | --- | --- | --- |
-| Stack dùng mảng động | `O(c)` ô | Thường cấp phát theo lô khi tăng capacity; `push` cuối có chi phí amortized `O(1)` |
-| Stack dùng danh sách liên kết | `O(n)` nút và liên kết | Có thể cấp phát một nút mỗi lần `push`, trừ khi có node pool |
-| Queue vòng dùng mảng | `O(c)` ô | Tận dụng lại ô đầu sau khi dequeue; ít phải dời phần tử |
-| Queue dùng danh sách liên kết | `O(n)` nút và liên kết | Thao tác tại đầu/cuối hiệu quả, đổi lại nhiều nút và cấp phát rời rạc |
-| Binary heap dùng mảng | `O(c)` ô | Ít overhead liên kết; thêm/lấy phần tử ưu tiên thường `O(log n)` |
+| Dynamic-array stack | `O(c)` slots | Typically allocates in batches on capacity growth; end `push` is amortized `O(1)` |
+| Linked-list stack | `O(n)` nodes and links | May allocate one node per `push`, unless backed by a node pool |
+| Circular-array queue | `O(c)` slots | Reuses front slots after dequeue; avoids shifting elements |
+| Linked-list queue | `O(n)` nodes and links | Efficient head/tail operations at the cost of many nodes and individual allocations |
+| Array-backed binary heap | `O(c)` slots | Minimal link overhead; priority insert/extract typically `O(log n)` |
 
-Binary heap lưu bằng mảng thường không cần con trỏ `left/right` ở từng phần tử; với cách đánh chỉ số từ `0`, con trái và phải của phần tử `i` ở `2i + 1`, `2i + 2`. Đây là **đánh đổi bố cục để tiết kiệm bộ nhớ** trong khi vẫn duy trì bất biến heap.
+An array-backed binary heap avoids `left/right` pointers on each element; with 0-based indexing, children of index `i` sit at `2i + 1` and `2i + 2`. This is a **layout trade-off to save memory** while preserving the heap invariant.
 
-> **Phân biệt hai nghĩa của “stack” và “heap”:** *stack* và *heap* ở đây là cấu trúc dữ liệu. “Call stack” và “heap memory” lại là khái niệm về vùng nhớ/quản lý cấp phát của chương trình. Một stack dữ liệu vẫn có thể được cài bằng mảng được cấp phát trên heap memory; một binary heap cũng chỉ là cách tổ chức dữ liệu, không phải bộ cấp phát bộ nhớ.
+> **Distinguishing two meanings of "stack" and "heap":** *stack* and *heap* here are data structures. "Call stack" and "heap memory" refer to program memory regions and allocation management. A stack data structure can live inside an array allocated on heap memory; a binary heap is purely a data organization, not a memory allocator.
 
-### 3.4. Bảng băm: chi phí của ô trống
+### 3.4. Hash tables: the cost of empty slots
 
-Một bảng băm thường cần giữ khoảng trống để giảm va chạm. Gọi `m` là số ô (bucket/slot), `n` là số phần tử, **hệ số tải**:
+A hash table usually keeps empty space to limit collisions. Let `m` be the slot/bucket count and `n` the entry count; the **load factor** is:
 
 \[
 \alpha = \frac{n}{m}
 \]
 
-Nếu mỗi ô chiếm `b` byte và tất cả ô được cấp phát từ đầu thì phần bảng là `m × b` byte, tương ứng khoảng `b / α` byte trên một phần tử đang lưu. Ví dụ giả định một bucket chỉ chiếm 8 byte, `n = 1.000`, `m = 2.000` (`α = 0,5`):
+If each slot occupies `b` bytes and all slots are allocated upfront, the table occupies `m × b` bytes—roughly `b / α` bytes per stored entry. For example, assuming a bucket takes 8 bytes, `n = 1,000`, and `m = 2,000` (`α = 0.5`):
 
-- Bộ nhớ các bucket: `2.000 × 8 = 16.000` byte.
-- Chi phí bucket trung bình cho phần tử hợp lệ: `16` byte, dù giá trị giả định chỉ 8 byte.
-- Số liệu **chưa tính** cờ trạng thái, giá trị đi kèm khóa, đối tượng khóa, metadata hay cấu trúc liên kết chống va chạm.
+- Bucket memory: `2,000 × 8 = 16,000` bytes.
+- Average bucket overhead per active entry: `16` bytes, even though one slot is only 8 bytes.
+- This **excludes** status flags, associated values, key objects, metadata, and collision-chaining nodes.
 
-Với bảng băm **open addressing**, hệ số tải tăng thường tiết kiệm vùng trống nhưng có thể khiến việc dò tìm khi va chạm tốn nhiều bước hơn. Với **separate chaining**, ngoài mảng bucket còn có node/liên kết của các phần tử trong mỗi bucket. Cả hai có thể mất thêm bộ nhớ tạm trong lúc **rehash** để mở rộng bảng.
+With **open addressing**, higher load factors save empty slots at the cost of longer probe sequences on collisions. With **separate chaining**, beyond the bucket array, each bucket holds collision nodes/links. Both approaches can need temporary memory during **rehashing** when growing the table.
 
-Không nên coi bảng băm là “đắt bộ nhớ” trong mọi trường hợp: với yêu cầu tra cứu theo khóa rất thường xuyên, chi phí bộ nhớ thêm có thể đổi lấy thời gian tra cứu kỳ vọng `O(1)`; lựa chọn còn phụ thuộc hệ số tải, phân bố khóa và cách cài đặt.
+Do not assume hash tables are always "memory-expensive": under heavy key-lookup workloads, extra table memory buys `O(1)` expected lookup time; the right choice depends on load factor, key distribution, and implementation.
 
-### 3.5. Cây: các liên kết và metadata duy trì bất biến
+### 3.5. Trees: links and invariant metadata
 
-Một nút cây nhị phân chứa giá trị 8 byte cùng `left` và `right` 8 byte mỗi con trỏ: ít nhất 24 byte trường cơ bản trong mô hình. Cây có con trỏ `parent`, chiều cao, màu hoặc thông tin cân bằng có thể cần thêm bộ nhớ. Cấu trúc cụ thể và căn chỉnh quyết định kích thước thực tế.
+A binary tree node holding an 8-byte value plus 8-byte `left` and `right` pointers needs at least 24 bytes of core fields in our model. Trees adding a `parent` pointer, height, color bit, or balance factor need more. Concrete struct layout and alignment determine real size.
 
-Ví dụ:
+Examples:
 
-| Cấu trúc | Vì sao dùng thêm bộ nhớ? | Đổi lại |
+| Structure | Why extra memory is used | Trade-off |
 | --- | --- | --- |
-| Cây tìm kiếm nhị phân | Liên kết hai nhánh | Duy trì quan hệ thứ tự giữa khóa |
-| Cây AVL/red-black | Liên kết và thông tin hỗ trợ cân bằng | Tìm, thêm, xóa có giới hạn `O(log n)` khi duy trì đúng bất biến |
-| Binary heap lưu mảng | Thường chỉ dự phòng capacity của mảng | Lấy min/max nhanh mà không cần liên kết nút |
+| Binary search tree | Two child links | Maintains key ordering |
+| AVL / red–black tree | Links plus balancing metadata | Guarantees `O(log n)` search/insert/delete when invariants hold |
+| Array-backed binary heap | Usually only array capacity reserve | Fast min/max without per-node links |
 
-Cây tìm kiếm cân bằng hỗ trợ truy vấn theo khoảng và duyệt thứ tự mà bảng băm thông thường không cung cấp trực tiếp. Độ phức tạp triển khai và metadata vì thế có thể là chi phí hợp lý khi **thứ tự khóa** là yêu cầu bắt buộc.
+Balanced search trees support range queries and ordered traversal that plain hash tables do not offer directly. Implementation complexity and per-node metadata can be a worthwhile price when **key ordering** is mandatory.
 
-### 3.6. Đồ thị: bộ nhớ phụ thuộc `V`, `E` và cách biểu diễn
+### 3.6. Graphs: memory depends on `V`, `E`, and representation
 
-Với `V` đỉnh, `E` cạnh:
+Given `V` vertices and `E` edges:
 
-| Cách biểu diễn | Mức bộ nhớ tiệm cận | Chi phí nổi bật |
+| Representation | Asymptotic memory | Notable costs |
 | --- | --- | --- |
-| Danh sách kề | `O(V + E)` | Thông tin đầu danh sách mỗi đỉnh và các mục biểu diễn cạnh |
-| Ma trận kề | `O(V²)` | Dành ô cho mọi cặp đỉnh, kể cả khi không có cạnh |
-| Danh sách cạnh | `O(V + E)` nếu tính cả thông tin đỉnh | Các cặp đầu-cuối cạnh, không hỗ trợ tra hàng xóm trực tiếp hiệu quả nếu chưa có chỉ mục |
+| Adjacency list | `O(V + E)` | List header per vertex plus edge entries |
+| Adjacency matrix | `O(V²)` | Allocates a cell for every vertex pair, even absent edges |
+| Edge list | `O(V + E)` if vertex metadata included | Endpoint pairs; lacks direct neighbor lookup without an index |
 
-Ví dụ đồ thị **có hướng** có `V = 10.000`, `E = 30.000`:
+Example **directed** graph with `V = 10,000`, `E = 30,000`:
 
-- Một ma trận kề lưu **mỗi cặp đỉnh bằng 1 bit** cần tối thiểu `10.000² / 8 = 12.500.000` byte chỉ cho các bit; nếu lưu **1 byte mỗi ô**, cần `100.000.000` byte. Hai cách lưu ma trận có cùng `O(V²)` nhưng chi phí thực khác nhau.
-- Một biểu diễn kề giả định sử dụng một tham chiếu 8 byte cho mỗi cạnh và một đầu danh sách 8 byte cho mỗi đỉnh cần `30.000 × 8 + 10.000 × 8 = 320.000` byte cho các mục được đếm, **chưa gồm** overhead container, cấp phát và đối tượng.
+- An adjacency matrix storing **1 bit per vertex pair** needs at least `10,000² / 8 = 12,500,000` bytes for bits alone; at **1 byte per cell**, it needs `100,000,000` bytes. Both are `O(V²)`, with very different real footprints.
+- A modeled adjacency list using an 8-byte reference per edge and an 8-byte list header per vertex needs `30,000 × 8 + 10,000 × 8 = 320,000` bytes for those counted items, **excluding** container, allocator, and object overhead.
 
-Như vậy, đồ thị thưa thường có lợi khi dùng danh sách kề. Nhưng khi cần kiểm tra “có cạnh từ `u` sang `v` không?” với tần suất cao, ma trận kề có thể cho truy cập `O(1)` và phù hợp nếu đủ RAM. Trong đồ thị vô hướng, mỗi cạnh có thể được ghi ở cả hai danh sách kề; số mục kề xấp xỉ `2E`.
+Thus sparse graphs usually favor adjacency lists. Yet when checking "is there an edge from `u` to `v`?" at high frequency, an adjacency matrix gives `O(1)` lookups if RAM allows. In undirected graphs, each edge typically appears in both endpoints' adjacency lists, totaling roughly `2E` neighbor entries.
 
-## 4. Chi phí của thao tác cấp phát và giải phóng
+## 4. Cost of allocation and deallocation operations
 
-### 4.1. Một lần cấp phát có thể tốn những gì?
+### 4.1. What can a single allocation cost?
 
-Khi yêu cầu tạo thêm vùng nhớ, ngoài số byte mong muốn có thể phát sinh:
+When requesting new memory, costs beyond payload bytes can include:
 
-1. **Thời gian của allocator:** tìm khối phù hợp, cập nhật thông tin quản lý, đồng bộ trong một số môi trường và tương tác với hệ điều hành khi cần.
-2. **Metadata và căn chỉnh:** allocator có thể dành thêm byte cho quản lý khối hoặc làm tròn kích thước để phù hợp ranh giới căn chỉnh.
-3. **Phân mảnh:** tổng RAM còn trống có thể đủ, nhưng được chia thành các khoảng khó dùng cho yêu cầu cấp phát liên tục cụ thể; hoặc khối cấp phát lớn hơn dữ liệu thực.
-4. **Tính cục bộ bộ nhớ:** các nút nằm rời rạc có thể tạo nhiều lần cache miss khi duyệt, ngay cả khi Big-O thời gian bằng với giải pháp dùng mảng.
-5. **Công việc của bộ quản lý bộ nhớ:** môi trường có garbage collector hoặc đếm tham chiếu có thể tạo thêm công theo dõi và thu hồi đối tượng.
+1. **Allocator time:** finding a fitting block, updating metadata, synchronizing across threads if needed, and requesting OS pages when necessary.
+2. **Metadata and alignment:** allocators may add block headers or round sizes up to alignment boundaries.
+3. **Fragmentation:** total free RAM may suffice, yet be split into gaps unsuitable for a contiguous allocation; or allocated blocks exceed actual payload size.
+4. **Memory locality:** scattered nodes can cause frequent cache misses during traversal, even when Big-O time matches an array solution.
+5. **Memory manager work:** garbage collectors or reference counting add tracking and reclamation overhead.
 
-Vì vậy, **cấp phát một khối lớn** và **cấp phát hàng chục nghìn khối nhỏ** có thể cùng chứa số byte dữ liệu nhưng khác nhau về tốc độ, số byte phụ trợ và hành vi cache.
+Therefore, **allocating one large block** versus **allocating tens of thousands of small blocks** can hold identical payload bytes while differing greatly in speed, overhead bytes, and cache behavior.
 
-### 4.2. Phân mảnh nội bộ và bên ngoài
+### 4.2. Internal and external fragmentation
 
-**Phân mảnh nội bộ** là phần diện tích trong khối đã được cấp phát mà dữ liệu không sử dụng, chẳng hạn khối 32 byte được dùng để lưu đối tượng thực sự cần 25 byte. Ô trống dự phòng của mảng cũng là phần sức chứa chưa dùng, nhưng nên thống kê riêng với phần làm tròn kích thước của allocator để dễ xác định nguyên nhân.
+**Internal fragmentation** is unused space inside an allocated block—such as a 32-byte block holding a 25-byte object. Spare capacity in an array is also unused space, though it should be tracked separately from allocator size rounding to pinpoint causes accurately.
 
-**Phân mảnh bên ngoài** xuất hiện khi các vùng đã giải phóng xen kẽ với vùng còn sống, tạo các khoảng trống rời nhau. Mức ảnh hưởng tùy allocator, cơ chế di chuyển đối tượng và bố cục cấp phát; không thể kết luận cứ dùng danh sách liên kết là chắc chắn bị phân mảnh nặng.
+**External fragmentation** happens when freed regions interleave with live allocations, leaving scattered free gaps. Its severity depends on the allocator, object compaction/movement, and allocation patterns; do not assume every linked list automatically suffers severe fragmentation.
 
-Ví dụ, hệ thống tạo và xóa nhiều nút nhỏ với tuổi thọ rất khác nhau có thể khiến bộ cấp phát giữ nhiều vùng nhớ chưa tận dụng tốt. Ngược lại, cấp phát từ **pool/arena** theo khối có thể giảm overhead và cải thiện locality nếu nhiều đối tượng cùng kích cỡ hoặc có vòng đời tương tự nhau.
+For example, creating and deleting many tiny nodes with wildly differing lifetimes can leave the allocator holding poorly utilized pages. Conversely, allocating from a **pool or arena** in blocks can cut overhead and improve locality when objects share sizes or lifetimes.
 
-### 4.3. Pool, arena và cấp phát theo lô
+### 4.3. Pools, arenas, and batch allocation
 
-Một **pool** dành trước vùng chứa nhiều nút cùng kích cỡ và phát từng nút khi cần. Lợi ích có thể gồm giảm số lần gọi allocator tổng quát, giảm metadata trên mỗi nút và kiểm soát thời gian cấp phát. Đổi lại, pool có thể giữ bộ nhớ chưa dùng và khó thu hồi từng phần nếu vòng đời đối tượng không phù hợp.
+A **pool** preallocates space for many same-sized nodes and hands them out on demand. Benefits can include fewer general-purpose allocator calls, lower per-node metadata, and predictable allocation timing. Trade-offs include holding unused pool memory and difficulty reclaiming space piecemeal under mismatched lifetimes.
 
-**Arena** thường nhóm nhiều đối tượng và giải phóng chung theo vòng đời. Cách này phù hợp khi tạo hàng loạt nút cho một pha xử lý rồi bỏ cả tập. Nó kém phù hợp nếu cần giải phóng chọn lọc những đối tượng sống lâu/ngắn xen kẽ.
+An **arena** groups many objects and frees them all together at once. This fits temporary graphs or nodes built for a single processing phase and discarded wholesale, but fits poorly when short- and long-lived objects interleave selectively.
 
-Khi sử dụng ngôn ngữ có bộ quản lý bộ nhớ tự động, runtime hoặc thư viện có thể đã dùng những kỹ thuật tương tự; không nên tự thiết kế bộ cấp phát trước khi đo rõ điểm nghẽn.
+In garbage-collected or managed languages, the runtime or standard library may already employ similar techniques; do not write a custom allocator before profiling a real bottleneck.
 
-## 5. Mở rộng vùng chứa: nhanh trung bình nhưng có đỉnh bộ nhớ
+## 5. Buffer expansion: fast on average, yet with memory peaks
 
-Một mảng động thường cấp phát **nhiều hơn số ô đang dùng**. Khi hết sức chứa, nó có thể xin mảng lớn hơn, sao chép hoặc di chuyển các phần tử sang mảng mới, rồi giải phóng mảng cũ.
+A dynamic array normally allocates **more slots than currently used**. When capacity runs out, it allocates a larger buffer, copies or moves elements over, and frees the old buffer.
 
 ```mermaid
 flowchart TD
-    A[Thêm một phần tử] --> B{Còn ô trống?}
-    B -->|Có| C[Ghi vào ô kế tiếp]
-    B -->|Không| D[Cấp phát vùng chứa lớn hơn]
-    D --> E[Sao chép hoặc di chuyển phần tử]
-    E --> F[Thu hồi vùng cũ]
+    A[Append an element] --> B{Free slot available?}
+    B -->|Yes| C[Write to next slot]
+    B -->|No| D[Allocate larger buffer]
+    D --> E[Copy or move elements]
+    E --> F[Reclaim old buffer]
     F --> C
 ```
 
-Việc thêm cuối khi còn chỗ thường `O(1)`; lần mở rộng có thể mất `O(n)` để di chuyển `n` phần tử. Nếu capacity tăng theo hệ số cố định lớn hơn 1, chi phí nhiều lần mở rộng được phân bổ trên chuỗi thao tác, nên **thêm cuối có thời gian amortized `O(1)`**. Điều này không có nghĩa mọi lần thêm đều tốn cùng một số bước.
+Appending when space remains is typically `O(1)`; an expansion step can take `O(n)` to move `n` elements. When capacity grows by a fixed factor strictly greater than 1, expansion work spreads across the operation sequence, making **append `O(1)` amortized**. This does not mean every append takes the same number of steps.
 
-Với vùng chứa cũ `c_old` ô và vùng mới `c_new` ô, một số cách mở rộng tạm thời phải giữ cả hai vùng:
+With an old buffer of `c_old` slots and a new buffer of `c_new` slots, resizing often holds both buffers concurrently for a moment:
 
 \[
 M_{\text{peak-storage}} \approx (c_{old} + c_{new}) \times s
 \]
 
-Ví dụ, mảng chứa giá trị 8 byte vừa đầy ở `100.000` ô và chuyển sang `150.000` ô:
+For example, an array of 8-byte values filling `100,000` slots and growing to `150,000` slots:
 
-| Giai đoạn | Vùng chứa được cấp phát |
+| Phase | Allocated storage |
 | --- | --- |
-| Trước resize | `100.000 × 8 = 800.000` byte |
-| Sau resize, đã bỏ vùng cũ | `150.000 × 8 = 1.200.000` byte |
-| Đỉnh nếu cả hai cùng tồn tại trong lúc chuyển | `(100.000 + 150.000) × 8 = 2.000.000` byte |
+| Before resize | `100,000 × 8 = 800,000` bytes |
+| After resize, old buffer freed | `150,000 × 8 = 1,200,000` bytes |
+| Peak while both coexist during copy | `(100,000 + 150,000) × 8 = 2,000,000` bytes |
 
-Đây chỉ là **đỉnh bộ nhớ của hai vùng chứa**, chưa tính header, đối tượng được trỏ đến hoặc bộ đệm khác. Một số thư viện/allocator có thể mở rộng tại chỗ; một số cần di chuyển toàn bộ vùng. Không được giả định sẽ luôn có hay luôn không có bản sao cùng lúc.
+This counts only **peak buffer storage for the two arrays**, excluding headers, pointed-to objects, or other buffers. Some libraries or allocators can extend blocks in place; others must relocate the whole buffer. Never assume concurrent duplication always happens or never happens.
 
-### Chọn hệ số tăng capacity
+### Choosing a capacity growth factor
 
-| Chiến lược | Lợi ích tiềm năng | Chi phí tiềm năng |
+| Strategy | Potential benefit | Potential cost |
 | --- | --- | --- |
-| Tăng từng lượng cố định | Ít ô trống dư khi dữ liệu nhỏ | Có thể phải cấp phát và sao chép quá nhiều khi số phần tử lớn |
-| Tăng theo hệ số vừa phải, chẳng hạn `1,5×` | Cân bằng dự phòng và số lần mở rộng | Vẫn có lần sao chép và đỉnh RAM khi resize |
-| Tăng mạnh, chẳng hạn `2×` | Ít lần mở rộng hơn trong nhiều kịch bản | Có thể giữ nhiều sức chứa chưa dùng ngay sau khi mở rộng |
-| Biết trước nhu cầu rồi `reserve` | Giảm mở rộng trong giai đoạn nạp dữ liệu | Có thể cấp phát dư nếu dự đoán quá cao |
+| Fixed-increment growth | Few spare slots at small sizes | Excessive reallocations and copies at large element counts |
+| Moderate factor, e.g., `1.5×` | Balances slack space and expansion count | Still incurs copies and peak RAM spikes on resize |
+| Aggressive factor, e.g., `2×` | Fewer expansions across many workloads | Holds substantial unused capacity right after expansion |
+| Known target with `reserve` | Avoids expansions during bulk loading | Wastes memory if estimated size is way too high |
 
-Hệ số và công thức tăng thực tế là **chi tiết triển khai** của từng container. Ngoài ra, thu hẹp capacity sau khi xóa liên tục cũng có thể gây cấp phát lặp đi lặp lại nếu chính sách thu hẹp quá nhạy.
+Actual growth factors and formulas are **implementation details** of each container. Also, shrinking capacity after deletions can trigger repeated reallocations if shrink thresholds are overly eager.
 
-## 6. Đo bộ nhớ trong chương trình thực tế
+## 6. Measuring memory in real programs
 
-### 6.1. Phân biệt số đo *shallow* và *deep*
+### 6.1. Distinguishing *shallow* and *deep* measurements
 
-- **Shallow size**: kích thước trực tiếp của một đối tượng/container, thường bao gồm phần lưu tham chiếu của chính container nhưng chưa tính toàn bộ đối tượng mà nó trỏ tới.
-- **Deep/retained size**: chi phí đối tượng và phần dữ liệu liên quan theo một quy tắc sở hữu rõ ràng. Phải tránh đếm hai lần nếu nhiều container cùng trỏ đến một đối tượng.
-- **Peak memory**: mức cao nhất trong khoảng đo; hữu ích khi xây bảng băm, resize hoặc tạo chỉ mục tạm.
-- **RSS/process memory**: bộ nhớ resident của quá trình theo hệ điều hành; có thể bao gồm dữ liệu và vùng runtime khác mà phép đo từng đối tượng không phản ánh.
+- **Shallow size**: direct memory of an object/container itself, usually including its array of references, without counting all objects it points to.
+- **Deep/retained size**: cost of the object plus associated referenced data under a clear ownership rule. Avoid double-counting objects shared by multiple containers.
+- **Peak memory**: maximum memory observed over a window; crucial during hash table building, resizing, or temporary indexing.
+- **RSS / process memory**: OS-level resident memory of the process; includes runtime and unrelated data not visible in per-object inspections.
 
-Một phép đo đáng tin cần nêu **ngôn ngữ, runtime/phiên bản, kiến trúc, kích cỡ phần tử và kiểu dữ liệu**, và sử dụng cùng khối lượng công việc cho các phương án.
+Credible measurements must specify **language, runtime/version, architecture, element size, and data types**, using identical workloads across candidates.
 
-### 6.2. Ví dụ Python: quan sát vùng nhớ của `list`
+### 6.2. Python example: observing `list` storage growth
 
-Trong CPython, `sys.getsizeof()` thường cho thấy kích thước trực tiếp của đối tượng `list`, kể cả phần lưu các tham chiếu đến phần tử, **nhưng không tự cộng toàn bộ kích thước các đối tượng `int`** bên trong:
+In CPython, `sys.getsizeof()` reports the direct size of a `list` object, including its internal reference array, **without adding the sizes of the `int` objects** inside:
 
 ```python
 import sys
@@ -265,15 +265,15 @@ for number in range(1, 101):
     values.append(number)
     current_size = sys.getsizeof(values)
     if current_size != previous_size:
-        print(f"so_phan_tu={len(values):3d}; shallow_bytes={current_size}")
+        print(f"count={len(values):3d}; shallow_bytes={current_size}")
         previous_size = current_size
 
-print("Shallow size cuoi:", sys.getsizeof(values))
+print("Final shallow size:", sys.getsizeof(values))
 ```
 
-Bạn sẽ thường thấy kích thước thay đổi theo **bậc** thay vì tăng đúng một lượng cố định mỗi lần thêm, do runtime có chính sách cấp phát dự phòng. Không nên ghi cứng kết quả byte vì chúng có thể thay đổi theo phiên bản Python và nền tảng.
+You will typically see size grow in **steps** rather than by a fixed increment per append, due to runtime overallocation policies. Never hardcode exact byte counts because they vary across Python versions and platforms.
 
-Để quan sát lượng cấp phát trong một đoạn chương trình Python, có thể dùng `tracemalloc`:
+To observe allocations during a Python code block, use `tracemalloc`:
 
 ```python
 import sys
@@ -291,47 +291,47 @@ print("list:", measure(lambda: list(range(10_000))))
 print("set: ", measure(lambda: set(range(10_000))))
 ```
 
-`tracemalloc` chỉ phản ánh các cấp phát được cơ chế theo dõi của Python ghi nhận trong phạm vi đo; **không đồng nghĩa với tổng RAM resident của toàn bộ tiến trình**. `sys.getsizeof` và `tracemalloc` có mục đích đo khác nhau, vì vậy không thể cộng các kết quả lại để suy ra tổng bộ nhớ.
+`tracemalloc` captures only allocations tracked by Python's allocator tracer within the measurement scope; **it is not equivalent to the whole process's resident RAM**. `sys.getsizeof` and `tracemalloc` measure different things, so do not sum their outputs to compute total memory.
 
-Muốn so sánh khách quan, hãy chạy nhiều lần với đầu vào tương đương, đo cả trạng thái ổn định và đỉnh cấp phát, và ghi rõ liệu cấu trúc mới có giữ tham chiếu đến dữ liệu đã tồn tại từ trước hay không.
+For fair comparisons, run multiple trials on equivalent inputs, record both steady-state and peak allocations, and note whether the new structure merely references pre-existing objects.
 
-## 7. Tình huống lựa chọn: khi byte và thời gian cùng quan trọng
+## 7. Selection scenarios: when bytes and time both matter
 
-**Tình huống A — Lưu hàng triệu mã định danh, đọc theo chỉ số thường xuyên.** Nếu định danh có kích cỡ cố định, mảng giá trị liên tục hoặc container chuyên biệt có thể tiết kiệm RAM và thuận lợi cho việc duyệt. Danh sách liên kết thêm con trỏ và thường tạo nhiều lần cấp phát; lợi ích chèn/xóa tại nút đã biết có thể không bù được chi phí này.
+**Scenario A — Storing millions of IDs with frequent indexed reads.** If IDs have fixed width, a contiguous value array or specialized container saves RAM and speeds up scans. Linked lists add pointers and per-node allocations; O(1) insert/delete at known nodes rarely offsets that cost here.
 
-**Tình huống B — Hệ thống cần tra khóa cực nhanh.** Bảng băm dùng các ô dự phòng và có thể cần rehash, nhưng hỗ trợ tra cứu kỳ vọng `O(1)`. Nếu số khóa tăng mạnh, phải tính thêm **bộ nhớ đỉnh khi mở rộng**. Nếu việc duy trì thứ tự khóa cũng bắt buộc, cây tìm kiếm cân bằng có thể phù hợp hơn dù dùng con trỏ và metadata mỗi nút.
+**Scenario B — Very fast key lookup.** Hash tables reserve empty slots and may rehash, yet deliver `O(1)` expected lookup. Under rapid key growth, account for **peak memory during expansion**. If sorted key order is mandatory, a balanced search tree may fit better despite node pointers and metadata.
 
-**Tình huống C — Hàng đợi xử lý tác vụ liên tục.** Queue vòng trên mảng tận dụng lại các ô khi lấy tác vụ ra, tránh cấp phát một nút riêng cho mỗi phần tử trong các cách cài đặt thông thường. Nếu cần **ưu tiên theo độ quan trọng** thay vì FIFO, binary heap lưu trên mảng có thể phù hợp dù thao tác thêm/lấy là `O(log n)`.
+**Scenario C — Continuous task queue.** A circular-array queue reuses slots as items dequeue, avoiding per-item node allocations in typical designs. If **priority order** rather than FIFO is required, an array-backed binary heap fits well with `O(log n)` insert/extract.
 
-**Tình huống D — Duyệt đồ thị nhiều đỉnh, ít cạnh.** Danh sách kề dùng bộ nhớ tăng theo `V + E` và cho BFS/DFS hiệu quả. Tuy nhiên, ngoài cấu trúc lưu cạnh còn có `visited`, queue/stack và các chỉ mục tạm, có thể chiếm `O(V)` bộ nhớ bổ sung. Đo lượng RAM cuối cùng phải tính cả các phần ấy.
+**Scenario D — Traversing a large, sparse graph.** Adjacency lists scale memory as `V + E` and support efficient BFS/DFS. Still, account for `visited`, queue/stack, and temporary indices, which can take `O(V)` extra space. Total RAM planning must include all of them.
 
-### Checklist trước khi chọn cấu trúc
+### Pre-selection checklist
 
-1. **Bất biến và thao tác:** cần truy cập bằng chỉ số, tra khóa, FIFO/LIFO, lấy min/max, giữ thứ tự hay duyệt cạnh?
-2. **Kiểu phần tử:** lưu giá trị trực tiếp hay tham chiếu đến đối tượng? Có chia sẻ đối tượng giữa nhiều container không?
-3. **Dung lượng thật:** số phần tử tối đa `n`, sức chứa `c`, số đỉnh `V`, số cạnh `E`, hệ số tải `α` là bao nhiêu?
-4. **Chi phí phụ:** mỗi nút/bucket phải có bao nhiêu con trỏ, header, cờ trạng thái và byte căn chỉnh?
-5. **Mẫu cấp phát:** cấp phát theo lô hay theo từng nút? Có resize, rehash, sao chép hoặc giữ bộ nhớ pool dư không?
-6. **Giới hạn hệ thống:** RAM ổn định và **RAM đỉnh** có cùng đạt yêu cầu không? Có vấn đề độ trễ do allocator, cache miss hoặc GC không?
-7. **Đo lại:** sử dụng dữ liệu và tải đại diện để kiểm tra dự đoán trước khi tối ưu quá sớm.
+1. **Invariants and operations:** need indexed access, key lookup, FIFO/LIFO, min/max, sorted order, or edge traversal?
+2. **Element layout:** inline values or object references? Are objects shared across containers?
+3. **Real scale:** what are max element count `n`, capacity `c`, vertices `V`, edges `E`, load factor `α`?
+4. **Per-element overhead:** how many pointers, headers, status flags, and alignment bytes per node/bucket?
+5. **Allocation pattern:** batch allocation or per-node? Are there resizes, rehashes, copies, or retained pool slack?
+6. **System limits:** do both steady-state RAM and **peak RAM** fit? Could allocator overhead, cache misses, or GC hurt latency?
+7. **Re-measure:** benchmark with representative data and workloads before premature optimization.
 
-## 8. Các sai lầm cần tránh
+## 8. Mistakes to avoid
 
-- **Đọc `O(n)` thành `n` byte:** ký hiệu tiệm cận không cho biết số byte trên phần tử.
-- **Nhầm capacity với size:** mảng có `size = 100` vẫn có thể đã cấp phát nhiều hơn 100 ô.
-- **Chỉ đếm payload:** bỏ quên liên kết, header, padding, bucket trống và metadata cân bằng cây.
-- **Cho rằng một đối tượng là một lần cấp phát:** container có thể cấp phát theo lô, đối tượng có thể dùng chung vùng nhớ, hoặc runtime có cơ chế riêng.
-- **Bỏ qua bộ nhớ đỉnh:** cấu trúc đã ổn định có thể vừa đủ RAM nhưng thất bại khi resize/rehash.
-- **Dùng `sys.getsizeof(list)` làm tổng RAM của `list[int]`:** phép đo nông không tính toàn bộ đối tượng được tham chiếu.
-- **Tối ưu chỉ theo số byte:** một cấu trúc tiết kiệm RAM nhưng truy cập chậm hoặc phức tạp khi giữ bất biến có thể không phù hợp toàn hệ thống.
+- **Reading `O(n)` as `n` bytes:** asymptotic notation hides bytes per element.
+- **Confusing capacity with size:** an array with `size = 100` may have allocated far more than 100 slots.
+- **Counting only payload:** forgetting links, headers, padding, empty buckets, and tree balance metadata.
+- **Assuming one object means one allocation:** containers allocate in batches, objects share memory, or runtimes optimize allocations.
+- **Ignoring peak memory:** a structure may fit steady-state RAM yet crash during resize or rehash.
+- **Using `sys.getsizeof(list)` as total RAM of `list[int]`:** shallow size omits referenced objects.
+- **Optimizing solely for bytes:** a tiny structure with slow access or brittle invariant maintenance may harm the overall system.
 
-## 9. Tự kiểm tra kiến thức
+## 9. Knowledge check
 
-1. Trong mô hình giá trị và con trỏ đều 8 byte, một nút danh sách liên kết đôi chứa giá trị, `prev` và `next` có ít nhất bao nhiêu byte trường? Vì sao số này chưa phải chi phí thực tế khi chạy?
-2. Mảng động có `size = 80.000`, `capacity = 100.000`, mỗi ô 8 byte. Hãy tính số byte vùng chứa, số byte cho ô dự phòng và byte vùng chứa trên mỗi phần tử hợp lệ.
-3. Bảng băm có `n = 600`, `m = 1.200`. Hệ số tải `α` bằng bao nhiêu? Tăng `α` có thể ảnh hưởng gì đến bộ nhớ và tra cứu?
-4. Khi một mảng đầy 10.000 ô và cần tạo vùng mới 15.000 ô, vì sao mức RAM đỉnh có thể lớn hơn tổng bộ nhớ sau khi resize?
-5. Một đội phát triển dùng Python `list[int]` và muốn biết toàn bộ RAM đã dùng. Vì sao kết quả `sys.getsizeof(list)` chưa đủ? Nên kết hợp những quan sát nào?
-6. Với đồ thị thưa, danh sách kề thường tiết kiệm RAM hơn ma trận kề. Khi nào ma trận kề vẫn có thể là lựa chọn hợp lý?
+1. Under a model where values and pointers are both 8 bytes, how many field bytes at minimum does a doubly linked list node holding a value, `prev`, and `next` have? Why is that not actual runtime memory cost?
+2. A dynamic array has `size = 80,000`, `capacity = 100,000`, and 8 bytes per slot. Compute total container bytes, unused reserved bytes, and container bytes per active element.
+3. A hash table has `n = 600` and `m = 1,200`. What is load factor `α`? How can increasing `α` affect memory and lookups?
+4. When a 10,000-slot array fills and allocates a new 15,000-slot buffer, why can peak RAM exceed post-resize memory?
+5. A team uses Python `list[int]` and wants total RAM used. Why is `sys.getsizeof(list)` insufficient? What observations should be combined?
+6. For sparse graphs, adjacency lists usually save RAM over adjacency matrices. When might an adjacency matrix still be reasonable?
 
-**Điểm cần nhớ:** đánh giá bộ nhớ của cấu trúc dữ liệu phải đi từ **byte của dữ liệu**, đến **byte quản lý trên mỗi phần tử**, **sức chứa dự phòng**, **chi phí cấp phát**, rồi đến **bộ nhớ đỉnh** lúc thao tác. Kết hợp những ước lượng đó với bất biến, thời gian thao tác và phép đo thực tế để lựa chọn cấu trúc phù hợp.
+**Key point to remember:** evaluating data structure memory must progress from **payload bytes**, to **per-element management overhead**, **reserved capacity**, **allocation costs**, and **peak memory** during operations. Combine those estimates with invariants, operation timing, and empirical measurements to make sound structure choices.

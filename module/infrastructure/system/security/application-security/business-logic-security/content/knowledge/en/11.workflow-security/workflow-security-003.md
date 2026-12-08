@@ -1,92 +1,92 @@
-# Workflow interruption: bảo vệ quy trình khi bị gián đoạn
+# Workflow interruption: protecting workflows when interrupted
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Trong chương **Workflow Security** của module **Bảo mật logic nghiệp vụ** (mã dịch vụ: SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY), **workflow interruption** là tình huống quy trình nhiều bước bị dừng hoặc mất liên lạc trước khi các bên cùng biết kết quả cuối cùng.
+In the **Workflow Security** chapter of the **Business Logic Security** module (service code: SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY), **workflow interruption** is the situation where a multi-step workflow stops or loses contact before all parties mutually know the final outcome.
 
-Gián đoạn có thể đến từ người dùng đóng trình duyệt, mất mạng, request timeout, tiến trình bị dừng, worker khởi động lại hoặc một dịch vụ phụ thuộc chưa phản hồi. Kẻ tấn công cũng có thể chủ động tạo ra những điều kiện này để giữ tài nguyên, gửi lại yêu cầu, thay dữ liệu giữa các bước hoặc lợi dụng trạng thái chưa hoàn tất.
+Interruptions can come from a user closing the browser, network loss, request timeouts, process termination, worker restarts, or an unresponsive dependent service. Attackers can also intentionally create these conditions to hold resources, replay requests, alter data between steps, or exploit incomplete states.
 
-Mục tiêu bảo mật là giữ các quy tắc nghiệp vụ đúng khi quy trình bị ngắt, đồng thời cung cấp đường tiếp tục, hủy và phục hồi có kiểm soát. Sau bài học, bạn có thể:
+The security goal is to keep business rules intact when the workflow is interrupted, while providing controlled paths for continuation, cancellation, and recovery. After this lesson, you will be able to:
 
-- Phân biệt “thao tác thất bại” với “chưa biết thao tác đã thành công hay chưa”.
-- Xác định trạng thái, bằng chứng và định danh phải được lưu bền vững trước hiệu ứng bên ngoài.
-- Thiết kế resume, retry, cancellation và compensation mà không bỏ qua quyền hay bước phê duyệt.
-- Hạn chế lạm dụng các quy trình bị bỏ dở để chiếm giữ tài nguyên.
-- Xây dựng các tình huống kiểm thử tại những điểm gián đoạn có rủi ro nghiệp vụ cao.
+- Distinguish a "failed operation" from "unknown whether the operation succeeded."
+- Identify the state, evidence, and identifiers that must be durably stored before external effects.
+- Design resume, retry, cancellation, and compensation without bypassing permissions or approval steps.
+- Limit abuse of abandoned workflows used to lock up resources.
+- Build test cases at interruption points with high business risk.
 
-## 2. Gián đoạn trở thành lỗ hổng nghiệp vụ như thế nào?
+## 2. How does interruption become a business logic vulnerability?
 
-Xét một checkout đơn giản:
+Consider a simple checkout:
 
 ~~~text
-Chốt nội dung đơn
-    → giữ hàng
-    → yêu cầu thanh toán
-    → xác nhận thanh toán
-    → tạo yêu cầu giao hàng
+Finalize order content
+    → reserve inventory
+    → request payment
+    → confirm payment
+    → create fulfillment request
 ~~~
 
-Các bước không nhất thiết chạy trong cùng một transaction. Cơ sở dữ liệu nội bộ, cổng thanh toán và hệ thống giao hàng có thời điểm ghi nhận riêng.
+The steps do not necessarily run in the same transaction. The internal database, payment gateway, and fulfillment system each have their own commit timing.
 
-Giả sử cổng thanh toán đã thu tiền nhưng response về ứng dụng bị mất:
+Suppose the payment gateway captured the funds, but the response back to the application was lost:
 
 ~~~text
-Ứng dụng                  Cổng thanh toán
+Application               Payment Gateway
     | --- charge -------------> |
-    |                           | Ghi nhận thu tiền
-    | <--- response bị mất ---- X
+    |                           | Record payment capture
+    | <--- response lost ------ X
     |
     | Request timeout
 ~~~
 
-Nếu ứng dụng coi timeout là “chưa thu tiền” và tạo giao dịch mới, khách hàng có thể bị thu hai lần. Nếu ứng dụng coi timeout là “đã thu tiền” và giao hàng, hệ thống có thể giao cho một khoản thanh toán chưa thành công.
+If the application treats the timeout as "not charged" and creates a new transaction, the customer may be charged twice. If the application treats the timeout as "charged" and ships goods, the system may ship for an unsuccessful payment.
 
-Những kiểu lạm dụng thường gặp còn gồm:
+Other common abuse patterns include:
 
-| Tình huống bị khai thác | Hệ quả có thể xảy ra |
+| Exploited scenario | Potential consequence |
 |---|---|
-| Bỏ dở nhiều checkout sau bước giữ hàng | Hàng bị giữ quá lâu, người khác không mua được |
-| Đóng trang rồi gọi thẳng endpoint hoàn tất | Bỏ qua bước xác nhận, thanh toán hoặc phê duyệt |
-| Đổi giỏ hàng sau khi đã được xác nhận giá | Thanh toán theo giá cũ cho nội dung mới |
-| Resume bằng workflowId của người khác | Tiếp tục hoặc đọc dữ liệu của đối tượng không thuộc quyền |
-| Gửi lại command khi worker đang xử lý | Tạo thêm giao dịch, thêm reservation hoặc giao hàng trùng |
-| Hủy ngay khi thanh toán đang hoàn tất | Vừa được giao hàng vừa được giải phóng tiền/hạn mức |
-| Giữ một resume token quá lâu | Dùng lại ngữ cảnh quyền hoặc phê duyệt đã hết hiệu lực |
+| Abandoning many checkouts after inventory reservation | Inventory held too long, others cannot buy |
+| Closing the page and calling the completion endpoint directly | Skipping confirmation, payment, or approval steps |
+| Modifying the cart after price was confirmed | Paying at the old price for new content |
+| Resuming with someone else's workflowId | Continuing or reading data of an unauthorized object |
+| Resending the command while a worker is processing | Creating extra transactions, duplicate reservations, or duplicate shipments |
+| Cancelling right as payment is completing | Both getting goods shipped and having funds/limits released |
+| Holding a resume token for too long | Reusing expired permission or approval contexts |
 
-Không cần hệ thống có lỗi hạ tầng lớn mới xuất hiện rủi ro. Một lần timeout đúng thời điểm cũng đủ bộc lộ hợp đồng nghiệp vụ chưa rõ.
+The system does not need major infrastructure failures for risk to appear. A well-timed timeout is enough to expose an unclear business contract.
 
-## 3. Phân biệt kết quả thất bại và kết quả chưa biết
+## 3. Distinguish failed outcomes from unknown outcomes
 
-Mỗi bước có hiệu ứng cần phân loại ít nhất các kết quả sau:
+Every step with side effects needs to classify at least the following outcomes:
 
-| Kết quả | Ý nghĩa | Cách xử lý điển hình |
+| Outcome | Meaning | Typical handling |
 |---|---|---|
-| Chưa bắt đầu | Chưa có ý định thực thi được ghi bền vững | Có thể bắt đầu nếu tiền điều kiện còn đúng |
-| Đã ghi ý định, chưa biết đã gửi chưa | Command và định danh đã được lưu; worker có thể đang chạy | Tiếp tục cùng operation, không tạo operation mới |
-| Thành công được xác nhận | Có bằng chứng phù hợp từ nguồn có thẩm quyền | Ghi kết quả và mở bước kế tiếp |
-| Thất bại dứt khoát | Có kết quả cuối cùng được xác thực cho operation đó | Áp dụng nhánh thất bại hoặc giải phóng theo hợp đồng |
-| Chưa xác định | Có khả năng hiệu ứng đã xảy ra nhưng chưa đủ bằng chứng | Đối soát, retry an toàn theo hợp đồng hoặc chuyển xử lý thủ công |
+| Not started | No execution intent durably recorded yet | Can start if preconditions still hold |
+| Intent recorded, unknown if sent | Command and identifier saved; worker may be running | Continue the same operation, do not create a new operation |
+| Confirmed success | Appropriate evidence from an authoritative source | Record outcome and open next step |
+| Definite failure | Verified final outcome for that operation | Apply failure branch or release per contract |
+| Unknown | Effect may have occurred, but evidence is insufficient | Reconcile, safe retry per contract, or escalate to manual handling |
 
-**Timeout, mất kết nối và worker bị dừng không tự chứng minh giao dịch thất bại.** Ngược lại, log “đã gửi request” cũng không chứng minh hiệu ứng đã xảy ra.
+**Timeouts, lost connections, and stopped workers do not by themselves prove a transaction failed.** Conversely, a "request sent" log does not prove the effect occurred.
 
-Một kết quả “không tìm thấy” khi truy vấn nhà cung cấp có thể chưa dứt khoát nếu hệ thống ngoài có độ trễ hiển thị hoặc request trước vẫn đang xử lý. Chỉ coi đó là căn cứ cho một lần thực thi mới khi hợp đồng của nhà cung cấp cho phép kết luận như vậy.
+A "not found" result when querying a provider may not be conclusive if the external system has visibility lag or the prior request is still processing. Only treat it as grounds for a new execution when the provider's contract permits that conclusion.
 
-Không gom mọi trường hợp vào một trạng thái FAILED rồi cho phép người dùng bấm “thử lại từ đầu”. Cách đó làm mất sự khác biệt quyết định giữa một thao tác chưa xảy ra và một thao tác có thể đã xảy ra.
+Do not lump every case into a single FAILED state and let the user click "try again from the start." That erases the critical distinction between an operation that has not happened and one that may have happened.
 
-## 4. Đặc tả một checkout có thể phục hồi
+## 4. Specifying a recoverable checkout
 
-Ví dụ trong bài sử dụng các chính sách minh họa sau:
+The example in this lesson uses the following illustrative policies:
 
-- Một checkout thuộc một tenant và một khách hàng xác định.
-- Nội dung đơn, tổng tiền và loại tiền được chốt theo một revision trước khi thanh toán.
-- Mỗi lần có thể tạo hiệu ứng thanh toán có một paymentOperationId được lưu trước khi gọi hệ thống ngoài.
-- Chỉ tạo yêu cầu giao hàng khi có thanh toán đã xác nhận và tài nguyên thực hiện đơn còn hợp lệ.
-- Nếu thanh toán thành công nhưng không thể thực hiện đơn, hệ thống đi vào quy trình giải quyết/hoàn tiền riêng.
-- Resume không tự kéo dài thời hạn giữ hàng hoặc khôi phục một phê duyệt đã hết hiệu lực.
+- A checkout belongs to an identified tenant and customer.
+- Order content, total amount, and currency are finalized under a revision before payment.
+- Each attempt that can create a payment effect has a paymentOperationId saved before calling the external system.
+- Only create a fulfillment request when there is a confirmed payment and valid fulfillment resources.
+- If payment succeeds but the order cannot be fulfilled, the system enters a dedicated resolution/refund flow.
+- Resuming does not automatically extend inventory hold duration or restore an expired approval.
 
-### 4.1. Những bất biến cần được bảo vệ
+### 4.1. Invariants that must be protected
 
-**Không giao hàng khi thiếu bằng chứng thanh toán.**
+**Do not fulfill without payment evidence.**
 
 ~~~text
 canRequestFulfillment
@@ -94,114 +94,114 @@ canRequestFulfillment
        ∧ paidAmount = orderSnapshot.total
        ∧ paidCurrency = orderSnapshot.currency
        ∧ payment.orderRevision = orderSnapshot.revision
-       ∧ inventoryCommitment hợp lệ
+       ∧ valid inventoryCommitment
 ~~~
 
-**Một lần thử nghiệp vụ không tạo thêm hiệu ứng chỉ vì bị gửi lại.**
+**A single business attempt does not create extra effects just by being resent.**
 
 ~~~text
-cùng paymentOperationId
-    ⇒ cùng danh tính thao tác tại nhà cung cấp
-       và không có lần thu tiền độc lập mới do retry
+same paymentOperationId
+    ⇒ same operation identity at the provider
+       and no new independent charge caused by retry
 ~~~
 
-Để đạt được điều này, phải có cơ chế idempotency hoặc bảo vệ tương đương ở ranh giới có hiệu ứng. Chỉ lưu UUID trong cơ sở dữ liệu của ứng dụng không đủ nếu nhà cung cấp vẫn thực thi mọi lần gọi như một giao dịch mới.
+To achieve this, idempotency or equivalent protection must exist at the side-effect boundary. Merely saving a UUID in the application database is insufficient if the provider still executes every call as a new transaction.
 
-**Hàng không được tính là vừa sẵn bán vừa đang được cam kết cho cùng một đơn.**
+**Inventory must not be counted as both sellable and committed to the same order.**
 
-Ví dụ với mô hình tồn kho đơn giản:
+For example, with a simple inventory model:
 
 ~~~text
 available = sellable - activeReservations - allocated
 available ≥ 0
 ~~~
 
-Mọi thao tác giữ, hết hạn, gia hạn và chuyển giữ chỗ thành phân bổ phải bảo vệ cùng một mô hình tồn kho. Không kiểm tra theo một bộ đếm rồi cập nhật theo một khái niệm khác.
+Every hold, expiration, extension, and reservation-to-allocation conversion must protect the same inventory model. Do not check against one counter and update a different concept.
 
-**Trạng thái cuối phải phản ánh đầy đủ nghĩa vụ còn tồn tại.**
+**Final status must fully reflect remaining obligations.**
 
-Nếu đã yêu cầu hủy nhưng vẫn có một khoản thanh toán chưa rõ kết quả, hệ thống chưa thể công bố “đã hủy và đã giải quyết xong”. Có thể công bố “đã nhận yêu cầu hủy, đang đối soát”. Nếu phát hiện đã thu tiền, cần theo dõi nghĩa vụ hoàn tiền cho đến kết quả phù hợp.
+If cancellation was requested while a payment still has an unknown outcome, the system cannot declare "cancelled and fully resolved." It can declare "cancellation requested, reconciling." If payment capture is discovered, refund obligations must be tracked to an appropriate outcome.
 
-### 4.2. Một sơ đồ luồng minh họa
+### 4.2. An illustrative flow diagram
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> OPEN
-    OPEN --> RESERVED: Chốt đơn và giữ hàng
-    RESERVED --> PAYMENT_PENDING: Ghi ý định thanh toán
-    RESERVED --> CANCELLED: Hủy trước khi có thao tác thanh toán
-    PAYMENT_PENDING --> PAYMENT_CONFIRMED: Xác nhận đã thu tiền
-    PAYMENT_PENDING --> RECONCILING: Timeout hoặc chưa rõ kết quả
-    PAYMENT_PENDING --> CANCEL_REQUESTED: Nhận yêu cầu hủy
-    RECONCILING --> PAYMENT_CONFIRMED: Đối soát xác nhận thành công
-    RECONCILING --> CANCELLED: Xác nhận thất bại cuối cùng và hủy
-    RECONCILING --> CANCEL_REQUESTED: Nhận yêu cầu hủy
-    CANCEL_REQUESTED --> CANCELLED: Không còn hiệu ứng thanh toán chưa giải quyết
-    CANCEL_REQUESTED --> REFUND_PENDING: Xác nhận đã thu tiền
-    REFUND_PENDING --> CANCELLED: Xác nhận đã xử lý xong nghĩa vụ hoàn
-    PAYMENT_CONFIRMED --> FULFILLMENT_PENDING: Còn quyền thực hiện đơn và đủ tài nguyên
-    PAYMENT_CONFIRMED --> REFUND_PENDING: Không thể thực hiện đơn
-    FULFILLMENT_PENDING --> COMPLETED: Xác nhận hoàn tất
+    OPEN --> RESERVED: Finalize order and hold inventory
+    RESERVED --> PAYMENT_PENDING: Record payment intent
+    RESERVED --> CANCELLED: Cancel before any payment operation
+    PAYMENT_PENDING --> PAYMENT_CONFIRMED: Confirm funds captured
+    PAYMENT_PENDING --> RECONCILING: Timeout or unknown outcome
+    PAYMENT_PENDING --> CANCEL_REQUESTED: Cancellation request received
+    RECONCILING --> PAYMENT_CONFIRMED: Reconciliation confirms success
+    RECONCILING --> CANCELLED: Definite failure confirmed and cancelled
+    RECONCILING --> CANCEL_REQUESTED: Cancellation request received
+    CANCEL_REQUESTED --> CANCELLED: No unresolved payment effects remain
+    CANCEL_REQUESTED --> REFUND_PENDING: Confirm funds captured
+    REFUND_PENDING --> CANCELLED: Confirm refund obligation completed
+    PAYMENT_CONFIRMED --> FULFILLMENT_PENDING: Fulfillment authorized and resources sufficient
+    PAYMENT_CONFIRMED --> REFUND_PENDING: Cannot fulfill order
+    FULFILLMENT_PENDING --> COMPLETED: Confirm completion
 ~~~
 
-Sơ đồ chỉ thể hiện một số đường chính. Hệ thống thực tế còn cần nhánh thất bại hoàn tiền, lỗi giao hàng và xử lý thủ công. Nếu có các nhánh chạy song song, nên tách trạng thái payment, inventory, fulfillment và cancellation thay vì ép mọi tổ hợp vào một enum duy nhất.
+The diagram shows only some main paths. Real systems also need refund failure branches, shipping errors, and manual handling. If branches run in parallel, separate payment, inventory, fulfillment, and cancellation states rather than forcing all combinations into a single enum.
 
-Điểm quyết định là các điều kiện chuyển phải đọc **sự thật bền vững**. Client không được chọn bước tiếp theo bằng cách gửi step=PAYMENT_CONFIRMED.
+The key point is that transition conditions must read **durable truth**. The client must not pick the next step by sending step=PAYMENT_CONFIRMED.
 
-### 4.3. Dữ liệu tối thiểu để tiếp tục an toàn
+### 4.3. Minimum data to resume safely
 
-| Dữ liệu | Mục đích |
+| Data | Purpose |
 |---|---|
-| workflowId, tenantId, ownerId | Định danh và giới hạn quyền theo đối tượng |
-| orderRevision, snapshotHash hoặc snapshot bất biến | Ràng buộc thanh toán với đúng nội dung đã chốt |
-| amount, currency | Đối chiếu số tiền thực tế và ngăn sửa giá |
-| phase và trạng thái từng tài nguyên | Biết nghĩa vụ nào đã được tạo, nghĩa vụ nào chưa xong |
-| paymentOperationId, providerReference | Đối soát đúng thao tác, tránh tạo lại khi chưa rõ kết quả |
-| reservationId, reservationExpiresAt | Theo dõi tài nguyên được giữ và thời hạn hiệu lực |
-| commandId hoặc idempotency key, fingerprint, receipt | Nhận diện request lặp và phát hiện cùng khóa nhưng khác nội dung |
-| version | Chặn các command dựa trên ảnh chụp cũ |
-| cancelRequestedAt, nextCheckAt, deadline | Điều phối hủy, đối soát và giới hạn thời gian chờ |
-| audit và outbox | Lưu dấu quyết định và ý định thực hiện bước tiếp theo |
+| workflowId, tenantId, ownerId | Identify and restrict access per object |
+| orderRevision, snapshotHash, or immutable snapshot | Bind payment to the exact finalized content |
+| amount, currency | Reconcile actual amount and prevent price tampering |
+| phase and status of each resource | Know which obligations were created and which remain open |
+| paymentOperationId, providerReference | Reconcile the right operation, avoid recreating when outcome is unknown |
+| reservationId, reservationExpiresAt | Track held resources and validity deadline |
+| commandId or idempotency key, fingerprint, receipt | Recognize duplicate requests and detect same key with different content |
+| version | Reject commands based on stale snapshots |
+| cancelRequestedAt, nextCheckAt, deadline | Coordinate cancellation, reconciliation, and wait limits |
+| audit and outbox | Record decisions and intent to execute the next step |
 
-Không nhất thiết mọi trường nằm trong cùng một bảng. Chúng phải có quan hệ rõ ràng và được cập nhật theo những transaction bảo vệ các bất biến liên quan.
+Not every field must reside in the same table. They must have clear relationships and be updated in transactions that protect the relevant invariants.
 
-Session trong trình duyệt hoặc một biến trong worker không phải nguồn sự thật đủ bền vững cho những dữ liệu này.
+Browser session or a variable in a worker is not a sufficiently durable source of truth for this data.
 
-## 5. Thiết kế theo các điểm có thể bị ngắt
+## 5. Designing around interruption points
 
-Hãy đặt câu hỏi tại mỗi ranh giới ghi dữ liệu hoặc gọi hệ thống ngoài: nếu tiến trình dừng ngay tại đây, tiến trình mới sẽ biết điều gì và được phép làm gì?
+Ask at every data-write or external-call boundary: if the process stops right here, what will a new process know and what is it allowed to do?
 
-| Điểm gián đoạn | Sự thật có thể tin cậy | Hành động phục hồi |
+| Interruption point | Trustworthy truth | Recovery action |
 |---|---|---|
-| Trước commit transaction tạo ý định | Chưa có ý định bền vững của lần thử đó | Gửi lại cùng command; kiểm tra tiền điều kiện |
-| Sau commit, trước khi gửi ra ngoài | Đã có operation và outbox | Worker đọc lại ý định, tiếp tục đúng operation |
-| Sau khi gửi, trước khi nhận response | Hiệu ứng có thể đã xảy ra | Đối soát hoặc retry cùng định danh theo hợp đồng nhà cung cấp |
-| Sau thành công bên ngoài, trước khi ghi kết quả nội bộ | Nội bộ còn pending nhưng thế giới ngoài đã thay đổi | Khôi phục từ operationId/providerReference và bằng chứng được xác minh |
-| Sau commit kết quả, trước khi trả response/ack | Kết quả nội bộ đã bền vững | Replay kết quả, không thực hiện thêm hiệu ứng |
-| Sau khi reservation hết hạn, payment còn chưa rõ | Hàng có thể không còn được giữ; nghĩa vụ tài chính vẫn chưa rõ | Ngăn giao hàng theo reservation cũ, tiếp tục đối soát thanh toán |
+| Before intent-creation transaction commits | No durable intent exists for that attempt | Resend the same command; check preconditions |
+| After commit, before sending externally | Operation and outbox already exist | Worker re-reads intent and continues the exact operation |
+| After sending, before receiving response | Effect may have occurred | Reconcile or retry with same identifier per provider contract |
+| After external success, before recording internal result | Internal state still pending while external world changed | Recover from operationId/providerReference and verified evidence |
+| After result commit, before returning response/ack | Internal result is durable | Replay result, do not execute additional effects |
+| After reservation expires, payment still unknown | Inventory may no longer be held; financial obligation still unknown | Prevent shipping under old reservation, continue reconciling payment |
 
-Transaction nội bộ giúp phần dữ liệu cùng kho lưu trữ commit hoặc rollback cùng nhau. Nó không hoàn tác được hiệu ứng đã commit tại nhà cung cấp.
+An internal transaction ensures data in the same store commits or rolls back together. It cannot undo an effect already committed at the provider.
 
-Một handler trong finally hoặc shutdown hook có thể hỗ trợ dọn dẹp, nhưng không thể là cơ chế duy nhất bảo vệ nghiệp vụ: mất điện, dừng cưỡng bức và mất liên lạc có thể khiến đoạn mã đó không chạy hoặc chạy không xong.
+A handler in finally or a shutdown hook can help with cleanup, but cannot be the sole business protection mechanism: power loss, forced termination, and connection loss can prevent that code from running or completing.
 
-## 6. Ghi ý định trước, thực hiện hiệu ứng sau
+## 6. Record intent first, execute effects after
 
-### 6.1. Một transaction để chấp nhận command
+### 6.1. One transaction to accept the command
 
-Trước khi bắt đầu thanh toán, nên có transaction ghi đồng thời:
+Before starting payment, a transaction should simultaneously record:
 
-1. Workflow chuyển sang trạng thái đang chờ xử lý thanh toán.
-2. Payment operation chứa số tiền, currency, revision và định danh cố định.
-3. Outbox yêu cầu thực hiện operation đó.
-4. Receipt của command được chấp nhận và audit tương ứng.
+1. Workflow transitions to pending payment processing.
+2. Payment operation containing amount, currency, revision, and a fixed identifier.
+3. Outbox requesting execution of that operation.
+4. Command receipt accepted and corresponding audit entry.
 
-Nếu transaction rollback, không có worker hợp lệ nào được tạo hiệu ứng từ một ý định chưa commit. Nếu commit thành công rồi ứng dụng dừng, outbox vẫn cho phép tiếp tục.
+If the transaction rolls back, no valid worker may create an effect from an uncommitted intent. If commit succeeds and the application stops, the outbox still allows continuation.
 
-Đây là lý do không nên gọi cổng thanh toán trước rồi mới tạo paymentOperationId trong cơ sở dữ liệu.
+This is why you should not call the payment gateway first and only afterward create paymentOperationId in the database.
 
-### 6.2. Java minh họa bước chấp nhận thanh toán
+### 6.2. Java illustration of the payment acceptance step
 
-Mã dưới đây sử dụng các interface giả định để mô tả hợp đồng. Nó không phải một ứng dụng độc lập; các repository phải tham gia cùng transaction và khóa phải có hiệu lực đến hết transaction.
+The code below uses hypothetical interfaces to describe the contract. It is not a standalone application; repositories must participate in the same transaction and locks must remain held until the end of the transaction.
 
 ~~~java
 PaymentAccepted requestPayment(Actor actor, PayCommand cmd) {
@@ -233,7 +233,7 @@ PaymentAccepted requestPayment(Actor actor, PayCommand cmd) {
         var operation = PaymentOperation.requested(
                 operationId,
                 workflow.id(),
-                workflow.orderSnapshot()); // Số tiền do server chốt.
+                workflow.orderSnapshot()); // Server-finalized amount.
 
         paymentOperations.insert(operation);
         workflow.markPaymentPending(operationId);
@@ -248,360 +248,360 @@ PaymentAccepted requestPayment(Actor actor, PayCommand cmd) {
 }
 ~~~
 
-Các điểm cần giữ đúng khi triển khai:
+Points to uphold during implementation:
 
-- Truy vấn workflow phải giới hạn tenant và đối tượng; biết workflowId không cấp quyền.
-- Snapshot chứa dữ liệu nghiệp vụ đã chốt; không nhận tổng tiền thay thế từ client.
-- Kiểm tra reservation phải được phối hợp với luồng hết hạn hoặc chuyển giữ chỗ, bằng khóa/version/cập nhật có điều kiện phù hợp. Chỉ so thời gian trên một bản ghi đã đọc cũ là chưa đủ.
-- Phải có ràng buộc ngăn hai payment operation chưa được giải quyết cùng đại diện cho một ý định thanh toán, kể cả khi có request cạnh tranh.
-- Receipt có unique constraint trên scope và key. Lỗi trùng phải làm rollback transaction thua; đọc lại receipt trong transaction mới để so nội dung.
-- Transaction wrapper chỉ trả thành công ra ngoài sau khi commit. Accepted nghĩa là đã ghi nhận công việc, chưa có nghĩa là đã thanh toán.
+- Workflow queries must be scoped by tenant and object; knowing workflowId does not grant permission.
+- Snapshot contains finalized business data; never accept a replacement total amount from the client.
+- Reservation checks must coordinate with expiration or reservation-conversion flows via appropriate locks/versioning/conditional updates. Merely comparing time on a stale read is insufficient.
+- There must be a constraint preventing two unresolved payment operations from representing the same payment intent, even under concurrent requests.
+- Receipt has a unique constraint on scope and key. Duplicate key errors must roll back the losing transaction; re-read the receipt in a new transaction to compare content.
+- The transaction wrapper only returns success externally after commit. Accepted means the work was recorded, not that payment succeeded.
 
-Trong ví dụ, receipt được xử lý trước kiểm tra version và phase để một retry hợp lệ nhận lại kết quả đã lưu dù workflow đã đi xa hơn. Quyền truy cập hiện tại vẫn phải được kiểm tra trước khi trả receipt.
+In the example, the receipt is checked before version and phase checks so that a valid retry receives the saved result even if the workflow has progressed further. Current access rights must still be verified before returning the receipt.
 
-### 6.3. Worker phải tiếp tục đúng operation
+### 6.3. Workers must continue the exact operation
 
-Worker lấy thông tin từ operation đã lưu, không dựng lại amount từ giỏ hàng hiện tại và không tạo khóa thanh toán mới cho mỗi lần retry.
+Workers take details from the saved operation, never reconstruct the amount from the current cart, and never generate a new payment key on each retry.
 
-Một chu trình xử lý có thể gồm:
-
-~~~text
-Đọc operation đã commit
-    → nhận quyền xử lý bằng cập nhật có điều kiện
-    → ghi nhận bắt đầu dispatch
-    → gọi nhà cung cấp với định danh ổn định
-    → xác minh kết quả
-    → commit kết quả nội bộ và ý định bước tiếp theo
-~~~
-
-Lời gọi mạng thường nằm ngoài transaction giữ khóa cơ sở dữ liệu lâu. Vì vậy cần chủ động xử lý khoảng trống giữa “đã ghi nhận bắt đầu dispatch” và “đã biết kết quả”.
-
-Nếu worker timeout:
+A processing cycle might include:
 
 ~~~text
-operationId giữ nguyên
-provider idempotency key giữ nguyên
-amount, currency, orderRevision giữ nguyên
-kết quả chuyển sang cần đối soát nếu còn chưa xác định
+Read committed operation
+    → claim processing right via conditional update
+    → record start of dispatch
+    → call provider with stable identifier
+    → verify result
+    → commit internal result and intent for next step
 ~~~
 
-Không đổi định danh chỉ để thoát một lỗi timeout. Thời hạn lưu khóa idempotency của nhà cung cấp cũng là một phần của hợp đồng. Khi quá thời hạn đó, không được mặc định gửi lại khóa cũ vẫn có tác dụng chống trùng.
+Network calls typically stay outside transactions that hold database locks for long. Therefore, actively handle the gap between "recorded start of dispatch" and "outcome known."
 
-### 6.4. Ghi kết quả phải chống trùng và chống lùi trạng thái
+If a worker times out:
 
-Callback và worker đối soát có thể cùng nhận biết một kết quả. Handler ghi kết quả cần:
+~~~text
+operationId stays the same
+provider idempotency key stays the same
+amount, currency, orderRevision stay the same
+outcome transitions to reconciliation-needed if still unknown
+~~~
 
-1. Xác minh nguồn và ràng buộc kết quả với đúng provider account, operation, số tiền, currency và đối tượng.
-2. Khóa hoặc cập nhật có điều kiện trên payment operation/workflow liên quan.
-3. Nếu kết quả đã được áp dụng, trả kết quả tương ứng mà không tạo thêm hiệu ứng.
-4. Không để timeout hoặc phản hồi cũ ghi đè một kết quả thành công đã được xác nhận.
-5. Ghi kết quả, audit, dấu đã xử lý và outbox cho bước tiếp theo trong cùng transaction.
-6. Xét lại cancelRequested và tình trạng tài nguyên trước khi cho phép giao hàng.
+Do not change identifiers just to escape a timeout error. The provider's idempotency key retention window is also part of the contract. Once that window expires, do not assume resending the old key still deduplicates.
 
-Một phản hồi “pending” đến muộn không được đưa operation từ CONFIRMED quay lại PENDING. Một callback thành công đúng thao tác cũng không được bị bỏ qua chỉ vì người dùng đã đăng xuất: đó là sự thật tài chính phải được ghi nhận, rồi mới quyết định giao hàng hay hoàn tiền.
+### 6.4. Recording outcomes must prevent duplicates and state regression
 
-Worker sử dụng danh tính dịch vụ và quyền thực thi được giới hạn theo thiết kế. Nó không dựa vào việc phiên đăng nhập của người khởi tạo còn sống để quyết định có ghi nhận khoản tiền đã xảy ra hay không.
+Callbacks and reconciliation workers may both learn of an outcome. The outcome-recording handler must:
 
-## 7. Resume, retry và cancellation là ba hành vi khác nhau
+1. Verify source and bind the outcome to the right provider account, operation, amount, currency, and object.
+2. Lock or conditionally update the related payment operation/workflow.
+3. If the outcome was already applied, return the corresponding result without creating additional effects.
+4. Do not let a timeout or stale response overwrite a confirmed success outcome.
+5. Record the outcome, audit, processed marker, and outbox for the next step in the same transaction.
+6. Re-check cancelRequested and resource status before allowing fulfillment.
 
-| Hành vi | Mục đích | Điều không được suy diễn |
+A late "pending" response must not move an operation from CONFIRMED back to PENDING. A valid success callback for the right operation must also not be ignored just because the user logged out: it is a financial fact that must be recorded before deciding whether to ship or refund.
+
+Workers use a service identity with permissions scoped by design. They do not depend on the initiator's login session remaining alive to decide whether to record funds that were captured.
+
+## 7. Resume, retry, and cancellation are three distinct behaviors
+
+| Behavior | Purpose | What must not be inferred |
 |---|---|---|
-| Resume | Tiếp tục từ trạng thái bền vững và bước hiện được phép | Không tự chứng minh các quyền hoặc phê duyệt cũ vẫn còn hiệu lực |
-| Retry | Gửi lại cùng ý định sau lỗi tạm thời hoặc mất response | Không mặc định được tạo một operation bên ngoài mới |
-| Cancel | Yêu cầu dừng phần chưa xảy ra và giải quyết nghĩa vụ đã phát sinh | Không có nghĩa mọi hiệu ứng trước đó đã được hoàn tác |
+| Resume | Continue from durable state and currently permitted step | Does not prove old permissions or approvals are still valid |
+| Retry | Resend the same intent after a transient error or lost response | Does not imply permission to create a new external operation |
+| Cancel | Request stopping unexecuted parts and resolving incurred obligations | Does not mean all previous effects have been undone |
 
-### 7.1. Resume phải được quyết định ở server
+### 7.1. Resume must be decided on the server
 
-Endpoint resume nên đọc trạng thái hiện tại, kiểm tra quyền theo đối tượng và xác định hành động hợp lệ. Client có thể gửi ý định tiếp tục, nhưng không được tự khai rằng các bước trước đã hoàn tất.
+A resume endpoint should read current state, verify object-level permission, and determine valid actions. The client can express intent to continue, but must not self-assert that prior steps completed.
 
-Nếu dùng resume token:
+If using a resume token:
 
-- Token phải gắn với workflow, mục đích và phạm vi sử dụng phù hợp.
-- Server vẫn kiểm tra quyền đối với workflow; token thông thường không thay thế xác thực.
-- Token có hạn dùng và phải có cách vô hiệu hóa khi ngữ cảnh thay đổi.
-- Token không cho phép sửa amount, revision hoặc nhảy phase.
-- Token không nên làm lộ bí mật qua URL, log hoặc các nơi không cần biết.
+- The token must be bound to the workflow, purpose, and appropriate usage scope.
+- The server still verifies permissions on the workflow; tokens normally do not replace authentication.
+- The token has an expiration and must have a way to be invalidated when context changes.
+- The token does not allow altering amount, revision, or skipping phases.
+- The token should not leak secrets through URLs, logs, or unintended places.
 
-Nếu sản phẩm chủ ý cho phép một capability token thay thế một phần xác thực, phải đặc tả rõ quyền mà token cấp, ai có thể dùng và cách thu hồi. Không vô tình biến một mã tiếp tục quy trình thành quyền thanh toán hoặc phê duyệt.
+If a product intentionally allows a capability token to substitute for part of authentication, it must explicitly specify the permissions the token grants, who can use it, and how it is revoked. Do not accidentally turn a workflow continuation code into authorization to pay or approve.
 
-### 7.2. Phân biệt chứng cứ cũ và quyền cho hành động mới
+### 7.2. Distinguish historical evidence from permission for a new action
 
-Khi resume, cần quyết định theo từng bước:
+When resuming, decide per step:
 
-- Một xác nhận thanh toán đã xảy ra vẫn là sự thật cần lưu giữ.
-- Một phê duyệt gắn với revision cũ không cho phép xử lý nội dung mới.
-- Quyền thực hiện bước tiếp theo phải được kiểm tra theo chính sách hiện hành.
-- Một xác thực tăng cường đã quá thời hạn có thể phải làm lại trước hành động nhạy cảm.
-- Receipt của command cũ có thể được trả lại cho người hiện có quyền xem, nhưng không tạo quyền thực hiện command mới.
+- A payment confirmation that already happened remains a fact to preserve.
+- An approval tied to an old revision does not authorize processing new content.
+- Permission to execute the next step must be checked under current policy.
+- An expired step-up authentication may need to be redone before a sensitive action.
+- A receipt of an old command may be returned to someone currently permitted to view it, but does not grant permission to run a new command.
 
-Không “reset” toàn bộ workflow chỉ vì quyền hiện tại đã thay đổi. Việc đó có thể làm mất liên kết với khoản thanh toán hoặc reservation đã tồn tại.
+Do not "reset" the entire workflow just because current permissions changed. Doing so can sever links to existing payments or reservations.
 
-### 7.3. Hủy khi payment đang chưa rõ kết quả
+### 7.3. Cancelling while payment outcome is unknown
 
-Giả sử người dùng bấm hủy trong lúc worker có thể đã gửi yêu cầu thu tiền. Quy trình phù hợp là:
-
-~~~text
-Ghi cancelRequested
-    → chặn việc mở thêm bước giao hàng chưa được cam kết
-    → xác định kết quả payment operation hiện có
-    → nếu chưa thu và có thể kết thúc an toàn: hoàn tất hủy
-    → nếu đã thu: tạo nghĩa vụ hoàn tiền
-    → nếu chưa rõ: tiếp tục đối soát, không tuyên bố đã giải quyết xong
-~~~
-
-Có thể hủy ngay một operation còn chờ gửi nếu việc hủy và việc nhận quyền dispatch tranh chấp qua cùng cập nhật có điều kiện: bên hủy thắng thì worker không được bắt đầu gửi; bên dispatch thắng thì phải coi hiệu ứng là có khả năng đã xảy ra.
-
-Chỉ kiểm tra “chưa gửi” rồi cập nhật CANCELLED bằng một lệnh rời rạc tạo ra cuộc đua: worker có thể gửi ngay giữa hai bước đó.
-
-Nếu đã có worker được phép bắt đầu dispatch, việc lease hết hạn không chứng minh worker cũ sẽ không gọi nhà cung cấp nữa. Một kết quả truy vấn chưa thấy giao dịch cũng không nhất thiết loại bỏ lần gửi đến muộn. Muốn công bố hủy dứt khoát cần căn cứ ở hợp đồng nhà cung cấp, chẳng hạn trạng thái kết thúc ngăn thực thi thêm hoặc cơ chế hết hạn được phía có hiệu ứng thực thi; nếu chưa có căn cứ, giữ nghĩa vụ đối soát.
-
-## 8. Hết hạn tài nguyên và chống chiếm giữ do bỏ dở
-
-### 8.1. Thời hạn giữ tài nguyên phải độc lập với sự có mặt của client
-
-Đóng trình duyệt không bảo đảm server nhận được một thông báo đáng tin cậy. Không dùng sự kiện đóng trang làm cơ chế duy nhất giải phóng hàng, mã giảm giá hay quota.
-
-Mỗi loại giữ chỗ cần có:
-
-- Thời điểm bắt đầu và hạn dùng do server xác lập.
-- Quy tắc gia hạn và giới hạn gia hạn.
-- Tiến trình thu hồi có thể chạy lại an toàn.
-- Ràng buộc tránh vừa hết hạn vừa chuyển thành phân bổ thành công.
-- Giới hạn tài nguyên mà một chủ thể được giữ cùng lúc.
-
-TTL trong bảng chỉ là dữ liệu. Phải có cơ chế thực thi hết hạn và các command tiêu thụ reservation phải kiểm tra tính hợp lệ tại thời điểm quyết định.
-
-### 8.2. Không kéo dài thời hạn bằng thao tác đọc
-
-Nếu mỗi lần polling hoặc resume lại đặt expiresAt = now + TTL, người dùng có thể giữ tài nguyên vô hạn chỉ bằng cách gửi request định kỳ.
-
-Một chính sách minh họa có thể là giữ hàng trong một khoảng thời gian cố định, cho phép số lần gia hạn hạn chế nếu đáp ứng điều kiện nghiệp vụ. Các con số phải dựa trên sản phẩm và khả năng vận hành; không có một TTL đúng cho mọi hệ thống.
-
-Biện pháp chống lạm dụng có thể gồm quota theo tài khoản/tenant, giới hạn số workflow đang giữ chỗ, kiểm tra theo đối tượng và giới hạn tần suất. Rate limit một endpoint không thay thế được invariant về tổng tài nguyên đang bị giữ.
-
-### 8.3. Hết hạn hàng không xóa nghĩa vụ tài chính
-
-Nếu reservation hết hạn khi payment còn UNKNOWN, hệ thống có thể phải trả hàng về pool để bảo vệ khả năng phục vụ, theo chính sách đã chọn. Nhưng cần đồng thời lưu rằng đơn hiện không còn quyền giao hàng theo reservation cũ.
-
-Nếu sau đó phát hiện đã thu tiền, chỉ có thể:
-
-- Giữ lại hàng bằng một thao tác mới hợp lệ, nếu chính sách cho phép và vẫn đáp ứng nội dung đã chốt; hoặc
-- Chuyển sang giải quyết/hoàn tiền.
-
-Không tự tái chiếm một sản phẩm đã được phân bổ cho đơn khác và không xóa payment operation để coi như chưa có gì xảy ra.
-
-## 9. Phục hồi bền vững và bù trừ
-
-### 9.1. Checkpoint phải đi cùng thay đổi nghiệp vụ
-
-Trường lastCompletedStep chỉ hữu ích nếu việc cập nhật nó nhất quán với dữ liệu mà bước đó tạo ra.
-
-Hai cách ghi sau đều nguy hiểm:
+Suppose the user clicks cancel while a worker may have already sent the charge request. The appropriate flow is:
 
 ~~~text
-Ghi checkpoint = RESERVED
-    → tiến trình dừng
-    → chưa có reservation thực tế
+Record cancelRequested
+    → block opening any uncommitted fulfillment steps
+    → determine outcome of the existing payment operation
+    → if not captured and safe to terminate: complete cancellation
+    → if captured: create refund obligation
+    → if unknown: continue reconciling, do not declare resolved
+~~~
+
+An operation awaiting dispatch can be cancelled immediately if cancellation and dispatch claim contend through the same conditional update: if cancel wins, the worker cannot start sending; if dispatch wins, the effect must be treated as potentially occurred.
+
+Checking "not sent" and then updating CANCELLED in separate statements creates a race: the worker can send right between those two steps.
+
+If a worker was already allowed to begin dispatch, lease expiration does not prove the old worker will not still call the provider. A query returning transaction not found also does not necessarily rule out a late send. Declaring definite cancellation requires grounds in the provider's contract, such as a terminal state preventing further execution or expiration enforced by the side executing the effect; lacking such grounds, maintain the reconciliation obligation.
+
+## 8. Resource expiration and preventing hoarding via abandonment
+
+### 8.1. Resource holds must be independent of client presence
+
+Closing a browser does not guarantee the server receives a reliable notification. Do not use page-close events as the sole mechanism to release inventory, promo codes, or quota.
+
+Every hold type needs:
+
+- Start time and expiration set by the server.
+- Extension rules and extension limits.
+- A reclamation process that can safely rerun.
+- Constraints preventing simultaneous expiration and conversion into allocation.
+- Limits on resources a single actor may hold concurrently.
+
+A TTL column in a table is just data. There must be an enforcement mechanism for expiration, and commands consuming reservations must verify validity at decision time.
+
+### 8.2. Do not extend expiration via read operations
+
+If every polling or resume call sets expiresAt = now + TTL, a user can hold resources indefinitely simply by sending periodic requests.
+
+An illustrative policy might hold inventory for a fixed window, allowing a limited number of extensions if business conditions are met. Specific numbers must be based on product and operational capacity; there is no single right TTL for every system.
+
+Abuse countermeasures can include per-account/tenant quotas, limits on concurrent workflows holding inventory, per-object checks, and rate limiting. Rate limiting a single endpoint does not replace invariants on total held resources.
+
+### 8.3. Inventory expiration does not erase financial obligations
+
+If a reservation expires while payment is still UNKNOWN, the system may have to return inventory to the pool to protect availability, per chosen policy. At the same time, it must record that the order no longer has fulfillment rights under the old reservation.
+
+If payment capture is later discovered, only two options exist:
+
+- Re-reserve inventory via a valid new operation, if policy allows and finalized content can still be fulfilled; or
+- Move to resolution/refund.
+
+Do not re-claim an item already allocated to another order, and do not delete the payment operation to pretend nothing happened.
+
+## 9. Durable recovery and compensation
+
+### 9.1. Checkpoints must accompany business mutations
+
+A lastCompletedStep field is only useful if updating it is consistent with the data that step produces.
+
+Both of the following write patterns are dangerous:
+
+~~~text
+Write checkpoint = RESERVED
+    → process stops
+    → no actual reservation exists
 ~~~
 
 ~~~text
-Tạo reservation
-    → tiến trình dừng
-    → checkpoint vẫn là OPEN
-    → resume tạo thêm reservation
+Create reservation
+    → process stops
+    → checkpoint is still OPEN
+    → resume creates another reservation
 ~~~
 
-Nếu cùng cơ sở dữ liệu, hãy commit reservation, trạng thái workflow, audit và ý định bước tiếp theo trong cùng transaction. Nếu ở hệ thống khác nhau, cần operation có định danh, xử lý trùng và đối soát; thêm một cột step không tạo ra tính nguyên tử xuyên hệ thống.
+Within the same database, commit reservation, workflow state, audit, and next-step intent in the same transaction. Across different systems, use identified operations, duplicate handling, and reconciliation; adding a step column does not create cross-system atomicity.
 
-### 9.2. Outbox và hàng đợi không loại bỏ việc thực thi lặp
+### 9.2. Outbox and queues do not eliminate duplicate execution
 
-Worker có thể ghi kết quả xong rồi dừng trước khi ack message. Hàng đợi sẽ giao lại message; publisher cũng có thể phát lại outbox.
+A worker may record the result and then stop before acking the message. The queue will redeliver the message; a publisher may also replay the outbox.
 
-Vì vậy cần phân biệt:
+Therefore, distinguish:
 
-- eventId: danh tính một thông điệp/sự kiện.
-- operationId: danh tính một hiệu ứng nghiệp vụ.
-- attempt: một lần cố gắng thực thi operation.
-- workflowId: danh tính toàn bộ quy trình.
+- eventId: identity of a message/event.
+- operationId: identity of a business effect.
+- attempt: one try at executing an operation.
+- workflowId: identity of the entire workflow.
 
-Một operation có thể có nhiều attempt nhưng vẫn chỉ được tạo một hiệu ứng tương ứng theo hợp đồng. Nếu một event mới vô tình tạo operation mới sau mỗi lần retry, việc deduplicate theo eventId có thể chưa đủ.
+An operation can have multiple attempts yet still create only one corresponding effect under the contract. If a new event accidentally creates a new operation on every retry, deduplicating by eventId may not be enough.
 
-### 9.3. Lease và fencing bảo vệ những phạm vi khác nhau
+### 9.3. Leases and fencing protect different boundaries
 
-Lease giúp phân chia công việc giữa các worker, nhưng worker có thể chạy chậm hoặc tiếp tục sau khi lease hết hạn.
+Leases distribute work among workers, but a worker can run slowly or resume after its lease expires.
 
-Đối với ghi dữ liệu nội bộ, có thể dùng version hoặc fencing token tăng đơn điệu để từ chối cập nhật của worker đã mất quyền sở hữu. Việc kiểm tra phải diễn ra tại tài nguyên được bảo vệ.
+For internal data writes, monotonically increasing versions or fencing tokens can reject updates from a worker that lost ownership. Checking must happen at the protected resource.
 
-Đối với lời gọi bên ngoài, một fencing token chỉ lưu trong bảng của ứng dụng không ngăn được nhà cung cấp thực thi request từ worker cũ. Cần cơ chế phía nhà cung cấp như idempotency, điều kiện thực thi hoặc giao thức hủy/hết hạn phù hợp.
+For external calls, a fencing token stored only in the application's table does not stop the provider from executing a request from an old worker. Provider-side mechanisms such as idempotency, execution conditions, or appropriate cancellation/expiration protocols are needed.
 
-Không sử dụng việc “đã có distributed lock” làm bằng chứng duy nhất rằng không thể có lời gọi thanh toán trùng hoặc đến muộn.
+Do not use "there is a distributed lock" as the sole proof that duplicate or late payment calls cannot happen.
 
-### 9.4. Compensation là một nghiệp vụ mới
+### 9.4. Compensation is a new business operation
 
-Bù trừ không phải lúc nào cũng trả thế giới thực về trạng thái ban đầu:
+Compensation does not always restore the real world to its initial state:
 
-| Hiệu ứng đã xảy ra | Hành động phục hồi có thể cần |
+| Effect that occurred | Recovery action that may be needed |
 |---|---|
-| Giữ hàng nội bộ | Giải phóng reservation một lần, nếu chưa chuyển thành phân bổ |
-| Đã thu tiền | Tạo yêu cầu hoàn tiền và theo dõi kết quả |
-| Đã tạo vận đơn | Yêu cầu hủy nếu đơn vị giao hàng còn cho phép |
-| Đã gửi hàng | Quy trình chặn giao hoặc đổi trả theo chính sách |
-| Đã tiêu thụ mã giảm giá | Hoàn lại lượt theo chính sách, có kiểm soát chống sử dụng lại sai |
+| Internal inventory hold | Release reservation once, if not yet converted to allocation |
+| Funds captured | Create refund request and track outcome |
+| Waybill created | Request cancellation if carrier still permits |
+| Goods shipped | Intercept delivery or return flow per policy |
+| Promo code consumed | Restore usage per policy, with controls against improper reuse |
 
-Mỗi compensation cần có tiền điều kiện, trạng thái, định danh, idempotency và audit riêng. Một refundOperationId phải được phân biệt với paymentOperationId gốc và tham chiếu về khoản cần hoàn; không dùng lẫn khóa của hai loại hiệu ứng.
+Each compensation needs its own preconditions, state, identifier, idempotency, and audit. A refundOperationId must be distinct from the original paymentOperationId and reference the charge to refund; do not mix keys across the two effect types.
 
-Nếu bù trừ thất bại, lưu nghĩa vụ chưa hoàn tất và lên lịch xử lý lại có giới hạn. Không đánh dấu toàn bộ workflow đã giải quyết chỉ vì đã phát yêu cầu bù trừ.
+If compensation fails, persist the incomplete obligation and schedule bounded retries. Do not mark the whole workflow resolved just because a compensation request was emitted.
 
-### 9.5. Đối soát là một phần của thiết kế
+### 9.5. Reconciliation is part of the design
 
-Một tiến trình đối soát có thể tìm các operation pending/unknown quá ngưỡng, kiểm tra kết quả bên ngoài và áp dụng transition hợp lệ. Nó cần:
+A reconciliation process can find operations pending/unknown past a threshold, query external outcomes, and apply valid transitions. It needs:
 
-- nextCheckAt, khoảng nghỉ tăng dần và độ ngẫu nhiên thích hợp để tránh nhiều worker đồng loạt gửi lại.
-- Giới hạn số lần và thời gian tự động xử lý theo hợp đồng phụ thuộc.
-- Cơ chế nhận quyền xử lý và chống áp dụng kết quả trùng.
-- Đường chuyển sang xử lý thủ công khi không thể kết luận an toàn.
-- Quy tắc lưu chứng cứ và định danh đủ lâu cho thời hạn truy vấn, gửi lại và callback.
+- nextCheckAt, backoff intervals, and appropriate jitter to avoid all workers resending simultaneously.
+- Bounds on retry count and duration per dependency contract.
+- Claiming mechanism and duplicate-result protection.
+- Escalation path to manual handling when safe conclusion is impossible.
+- Retention rules keeping evidence and identifiers long enough for query, retry, and callback windows.
 
-Chuyển sang xử lý thủ công không được ngầm xóa nghĩa vụ tài chính hoặc cho phép tạo payment mới. Người vận hành cũng cần thao tác có kiểm tra quyền, version và audit; tránh một nút “reset về đầu” có thể gây thu tiền lại.
+Escalating to manual handling must not implicitly erase financial obligations or allow creating a new payment. Operators also need actions checked for permissions, version, and audit; avoid a "reset to start" button that can cause re-charging.
 
-## 10. Kiểm thử bằng cách chủ động làm gián đoạn
+## 10. Testing by deliberately inducing interruptions
 
-Không chỉ kiểm tra đường chạy thành công. Hãy chọn các ranh giới mà một bên đã có thể commit nhưng bên khác chưa biết, rồi dừng hoặc gây lỗi có kiểm soát.
+Do not test only the happy path. Choose boundaries where one side may have committed while the other does not yet know, then stop or inject faults in a controlled way.
 
-### 10.1. Ma trận tình huống
+### 10.1. Scenario matrix
 
-| Tình huống | Điều phải kiểm chứng |
+| Scenario | What must be verified |
 |---|---|
-| Đóng trình duyệt sau khi command đã commit | Công việc vẫn có thể được tìm thấy và phục hồi; không phụ thuộc session phía client |
-| Tiến trình dừng trước commit tạo operation | Không có ý định/outbox nửa vời của lần thử và không phát sinh lời gọi ngoài từ dữ liệu chưa commit |
-| Dừng sau commit outbox, trước dispatch | Worker mới tiếp tục đúng operation đã lưu |
-| Nhà cung cấp thu tiền rồi làm mất response | Operation được đối soát hoặc retry cùng định danh; không tạo khoản thu độc lập |
-| Ghi kết quả xong nhưng chưa ack queue | Message giao lại không tạo thêm fulfillment hoặc thay đổi bộ đếm lần nữa |
-| Hai request resume cùng lúc | Chỉ các transition hợp lệ được chấp nhận; không nhân đôi reservation/operation |
-| Resume từ tenant hoặc owner khác | Không đọc hoặc điều khiển được workflow |
-| Sửa số tiền/revision trong request tiếp tục | Không thể dùng phê duyệt hay payment của snapshot cũ cho nội dung mới |
-| Hủy tranh chấp với dispatch | Bên thắng được xác định bằng cơ chế nhất quán; nếu hiệu ứng có thể xảy ra thì chưa công bố hủy dứt khoát |
-| Reservation hết hạn khi payment unknown | Không giao hàng theo reservation đã hết hạn; vẫn lưu nghĩa vụ đối soát |
-| Callback thành công đến sau yêu cầu hủy | Ghi nhận sự thật thanh toán và mở nhánh giải quyết phù hợp; không tự giao hàng |
-| Callback pending đến sau confirmed | Không làm lùi trạng thái hoặc tạo lại operation |
-| Quyền thao tác bị thu hồi trong lúc gián đoạn | Chặn hành động mới theo chính sách; vẫn xử lý chứng cứ của hiệu ứng đã xảy ra |
-| Polling/resume liên tục | Không tự gia hạn tài nguyên vô hạn |
-| Dùng lại khóa cũ với payload khác | Báo xung đột, không thực hiện ý định mới |
-| Worker cũ chạy tiếp sau khi mất lease | Không ghi đè trạng thái mới; hiệu ứng ngoài vẫn được bảo vệ ở ranh giới nhà cung cấp |
-| Bù trừ thất bại hoặc message hoàn tiền bị giao lại | Nghĩa vụ còn được theo dõi; không hoàn tiền trùng |
+| Close browser after command commits | Work can still be found and recovered; does not depend on client session |
+| Process stops before operation-creation commit | No half-baked intent/outbox for that attempt and no external call from uncommitted data |
+| Stop after outbox commit, before dispatch | New worker continues the exact saved operation |
+| Provider captures funds then drops response | Operation is reconciled or retried with same identifier; no independent charge created |
+| Result recorded but queue not acked | Redelivered message creates no extra fulfillment or counter updates |
+| Two concurrent resume requests | Only valid transitions accepted; no duplicate reservation/operation |
+| Resume from different tenant or owner | Cannot read or control the workflow |
+| Alter amount/revision in resume request | Cannot use old snapshot's approval or payment for new content |
+| Cancellation races with dispatch | Winner determined consistently; if effect may have occurred, do not declare final cancellation |
+| Reservation expires while payment unknown | Do not ship under expired reservation; retain reconciliation obligation |
+| Success callback arrives after cancellation request | Record payment fact and open appropriate resolution branch; do not auto-ship |
+| Pending callback arrives after confirmed | Do not regress state or recreate operation |
+| Operational permission revoked during interruption | Block new actions per policy; still process evidence of already-occurred effects |
+| Continuous polling/resume | Does not extend resources indefinitely |
+| Reuse old key with different payload | Report conflict, do not execute new intent |
+| Old worker resumes after losing lease | Does not overwrite new state; external effects protected at provider boundary |
+| Compensation fails or refund message redelivered | Obligation remains tracked; no duplicate refund |
 
-### 10.2. Một kiểm thử có sức phân biệt lỗi
+### 10.2. A high-signal fault-discriminating test
 
-Dùng một cổng thanh toán giả lập có trạng thái độc lập với cơ sở dữ liệu ứng dụng:
+Use a simulated payment gateway whose state is independent of the application database:
 
 ~~~text
-1. Tạo đơn revision 7, tổng tiền 500000 VND, giữ hàng hợp lệ.
-2. Chấp nhận payment operation P và commit outbox.
-3. Fake provider ghi nhận thành công cho P.
-4. Ngắt response trước khi ứng dụng ghi nhận kết quả.
-5. Khởi động worker khác và gửi lại command với cùng khóa.
-6. Cho tiến trình đối soát truy vấn hoặc thực thi lại theo cùng định danh P.
-7. Đọc trạng thái từ một transaction mới.
+1. Create order revision 7, total 500000 VND, valid inventory hold.
+2. Accept payment operation P and commit outbox.
+3. Fake provider records success for P.
+4. Cut off response before application records outcome.
+5. Start another worker and resend command with the same key.
+6. Have reconciliation query or retry under the same identifier P.
+7. Read state from a new transaction.
 ~~~
 
-Kết quả cần quan sát:
+Observations required:
 
-- Nhà cung cấp chỉ có một hiệu ứng thu tiền tương ứng với P.
-- Ứng dụng tham chiếu đúng P và revision 7.
-- Số tiền/currency khớp snapshot.
-- Không có payment operation mới chỉ vì timeout.
-- Bước giao hàng chỉ được mở nếu tài nguyên và chính sách hiện tại cho phép.
-- Audit phản ánh được lần gửi, sự gián đoạn và cách kết quả được phục hồi.
+- Provider has only one capture effect corresponding to P.
+- Application references exact P and revision 7.
+- Amount/currency matches snapshot.
+- No new payment operation created merely due to timeout.
+- Fulfillment step opens only if current resources and policy allow.
+- Audit reflects the send attempt, interruption, and how the outcome was recovered.
 
-Chỉ mock hàm charge rồi cho lần gọi đầu ném exception không chứng minh được tình huống “đã thu tiền nhưng mất response”. Fake provider phải thực sự ghi hiệu ứng trước khi mô phỏng mất liên lạc.
+Merely mocking the charge function and throwing an exception on the first call does not prove the "charged but lost response" scenario. The fake provider must actually record the effect before simulating connection loss.
 
-### 10.3. Kiểm thử cạnh tranh phải điều phối đúng điểm
+### 10.3. Concurrency tests must coordinate at the exact race point
 
-Đối với cuộc đua cancel/dispatch:
+For the cancel/dispatch race:
 
-1. Chuẩn bị operation đã commit nhưng chưa được nhận xử lý.
-2. Dùng hai transaction/kết nối độc lập cho cancel và claim dispatch.
-3. Điều phối để cả hai cạnh tranh trên cùng trạng thái/version.
-4. Chạy riêng cả trường hợp cancel thắng và dispatch thắng.
-5. Kiểm tra trường hợp cancel thắng không có dispatch hợp lệ; trường hợp dispatch thắng đi qua nhánh chờ kết quả/đối soát khi cần.
+1. Prepare a committed operation not yet claimed for processing.
+2. Use two independent transactions/connections for cancel and dispatch claim.
+3. Coordinate so both contend on the same state/version.
+4. Run both cancel-wins and dispatch-wins cases separately.
+5. Verify cancel-wins has no valid dispatch; dispatch-wins goes through awaiting-outcome/reconciliation as needed.
 
-Với worker đã bắt đầu gửi, kiểm tra thêm tình huống worker cũ bị treo rồi chạy tiếp. Không kết luận an toàn chỉ từ việc lease trong cơ sở dữ liệu đã được cấp cho worker mới.
+For a worker that has begun sending, also test the case where an old worker pauses and then resumes. Do not conclude safety merely because a database lease was granted to a new worker.
 
-### 10.4. Kiểm tra cả khả năng phục hồi và khả năng chống lạm dụng
+### 10.4. Test both recoverability and abuse resistance
 
-Một workflow có thể không làm sai số tiền nhưng vẫn bị lạm dụng để làm cạn tài nguyên. Kiểm thử thêm:
+A workflow may not corrupt amounts yet still be abused to exhaust resources. Also test:
 
-- Tạo nhiều workflow bỏ dở có chạm quota giữ chỗ không?
-- Có endpoint phụ nào gia hạn hoặc tạo thêm reservation ngoài quy tắc chung không?
-- Một tài khoản có thể tái tạo workflow ngay khi hết hạn để giữ mãi cùng tài nguyên không?
-- Quá nhiều operation unknown có làm nghẽn toàn bộ worker không?
-- Đối soát có tiếp tục hoạt động sau khi ứng dụng khởi động lại hoặc triển khai phiên bản mới không?
+- Does creating many abandoned workflows hit hold quotas?
+- Is there any side endpoint extending or creating extra reservations outside general rules?
+- Can an account recreate workflows right upon expiration to hold the same resource forever?
+- Do too many unknown operations stall all workers?
+- Does reconciliation continue operating after application restarts or new version deployments?
 
-Các tình huống này liên quan trực tiếp đến bảo vệ logic nghiệp vụ, vì tài nguyên bị giữ phải phục vụ đúng chủ thể, đúng thời hạn và đúng mục đích.
+These scenarios relate directly to business logic protection, because held resources must serve the right actor, duration, and purpose.
 
-## 11. Quan sát để phát hiện workflow mắc kẹt
+## 11. Observability to detect stuck workflows
 
-Theo dõi tối thiểu:
+Track at a minimum:
 
-- Tuổi của workflow và operation trong các trạng thái pending/unknown.
-- Số reservation đã quá hạn nhưng chưa được thu hồi hoặc xử lý.
-- Số lần retry trên mỗi operation và số lần xung đột idempotency.
-- Khoản thanh toán xác nhận thành công nhưng chưa có nhánh thực hiện đơn hoặc hoàn tiền.
-- Compensation thất bại, callback trễ/trùng và kết quả bị từ chối vì không khớp dữ liệu.
-- Số workflow bị bỏ dở và tổng tài nguyên đang giữ theo tài khoản/tenant.
+- Age of workflows and operations in pending/unknown states.
+- Number of expired reservations not yet reclaimed or processed.
+- Retry counts per operation and idempotency conflict counts.
+- Payments confirmed successful without a fulfillment or refund branch.
+- Failed compensations, late/duplicate callbacks, and outcomes rejected due to data mismatch.
+- Abandoned workflow counts and total held resources per account/tenant.
 
-Log và audit nên liên kết workflowId, operationId, eventId, attempt và version. Không ghi thông tin thanh toán nhạy cảm, thông tin xác thực hoặc toàn bộ resume token chỉ để thuận tiện truy vết.
+Logs and audits should link workflowId, operationId, eventId, attempt, and version. Do not log sensitive payment details, authentication credentials, or full resume tokens merely for tracing convenience.
 
-Thông báo người dùng cần phản ánh đúng sự thật, ví dụ: “Yêu cầu đã được nhận, đang xác nhận thanh toán” hoặc “Đã nhận yêu cầu hủy, đang xác định nghĩa vụ hoàn tiền”. Một dòng “Thất bại, hãy thanh toán lại” là không phù hợp khi kết quả bên ngoài còn chưa xác định.
+User messages should reflect truth, for example: "Request received, confirming payment" or "Cancellation request received, determining refund obligation." A line saying "Failed, please pay again" is inappropriate while the external outcome remains unknown.
 
-## 12. Các dấu hiệu cần xem lại trong thiết kế
+## 12. Design smells to review
 
-| Dấu hiệu | Rủi ro |
+| Smell | Risk |
 |---|---|
-| Chỉ lưu tiến độ trong session hoặc bộ nhớ worker | Không thể tiếp tục đáng tin cậy sau restart hoặc đổi phiên |
-| Timeout luôn chuyển về bước đầu | Tạo lại hiệu ứng có thể đã xảy ra |
-| Gọi nhà cung cấp trước khi lưu operation | Có hiệu ứng ngoài nhưng thiếu định danh bền vững để đối soát |
-| Một khóa mới cho mỗi lần retry | Cơ chế chống trùng không còn nhận ra cùng ý định |
-| Đổi workflow thành CANCELLED trước khi biết nghĩa vụ | Che giấu khoản thu hoặc khoản hoàn chưa giải quyết |
-| Mọi lần resume đều gia hạn TTL | Tạo đường giữ tài nguyên vô hạn |
-| Tin step/status từ client | Cho phép nhảy bước hoặc khôi phục ngữ cảnh đã hết hiệu lực |
-| Mặc định lease ngăn mọi worker cũ | Bỏ sót hiệu ứng đến muộn tại hệ thống ngoài |
-| Xóa workflow bỏ dở khi còn operation unknown | Mất dữ liệu đối soát và bằng chứng nghiệp vụ |
-| “Reset thủ công” không có kiểm soát | Đường vận hành trở thành cách vượt state machine |
+| Storing progress only in session or worker memory | Cannot resume reliably after restart or session change |
+| Timeout always resets to the first step | Recreates effects that may have already occurred |
+| Calling provider before saving operation | External effect exists without a durable identifier for reconciliation |
+| A new key for each retry | Deduplication no longer recognizes the same intent |
+| Setting workflow to CANCELLED before knowing obligations | Hides unresolved charges or refunds |
+| Every resume extends TTL | Creates an infinite resource-holding path |
+| Trusting step/status from client | Allows skipping steps or restoring expired contexts |
+| Assuming leases block all old workers | Misses late effects at external systems |
+| Deleting abandoned workflows while unknown operations exist | Loses reconciliation data and business evidence |
+| Uncontrolled "manual reset" | Operational path becomes a way to bypass the state machine |
 
-## 13. Bài tập tình huống
+## 13. Case study exercise
 
-Một đơn đã giữ sản phẩm cuối cùng trong kho. Worker gửi payment operation P; cổng thanh toán thu tiền nhưng response bị mất. Người dùng bấm hủy, reservation hết hạn, rồi callback thành công đến.
+An order holds the last unit of a product in inventory. A worker sends payment operation P; the payment gateway captures the funds, but the response is lost. The user clicks cancel, the reservation expires, and then the success callback arrives.
 
-Hãy xác định:
+Determine:
 
-1. Sau timeout, trạng thái nào thể hiện đúng mức độ chắc chắn?
-2. Khi nhận hủy, hệ thống phải lưu thêm ý định gì và ngăn bước nào?
-3. Reservation hết hạn có cho phép xóa P hoặc coi thanh toán thất bại không?
-4. Callback cần được đối chiếu với những dữ liệu nào?
-5. Nếu sản phẩm đã được bán cho đơn khác, quy trình phải mở nghĩa vụ gì?
-6. Khi callback được gửi lại, những hiệu ứng nào không được lặp?
-7. Nếu yêu cầu hoàn tiền cũng timeout, cần giữ định danh và trạng thái nào?
+1. After the timeout, which state accurately expresses the level of certainty?
+2. Upon receiving cancellation, what additional intent must the system store and which steps must it block?
+3. Does reservation expiration allow deleting P or treating payment as failed?
+4. Against what data must the callback be reconciled?
+5. If the product has already been sold to another order, what obligation must the workflow open?
+6. When the callback is redelivered, which effects must not be repeated?
+7. If the refund request also times out, which identifiers and states must be retained?
 
-Một lời giải phù hợp phải giữ P xuyên suốt, ghi nhận thanh toán đã xảy ra, không giao hàng dựa trên reservation cũ và tạo/theo dõi nghĩa vụ hoàn tiền nếu không thể thực hiện đơn. “Quay lại OPEN rồi thử lại” không bảo vệ được các sự thật đã phát sinh.
+A sound solution must preserve P throughout, record that payment occurred, refuse to ship under the old reservation, and create/track a refund obligation if the order cannot be fulfilled. "Go back to OPEN and retry" fails to protect the facts that have occurred.
 
-## 14. Khung rà soát một workflow có thể bị ngắt
+## 14. Review checklist for an interruptible workflow
 
-Trước khi triển khai, hãy viết rõ cho từng bước:
+Before implementation, write down clearly for each step:
 
 ~~~text
-Bước và đối tượng:
-Tiền điều kiện, quyền và revision:
-Thay đổi nội bộ cần commit cùng nhau:
-Hiệu ứng ngoài hệ thống:
-Định danh ổn định của hiệu ứng:
-Bằng chứng thành công hoặc thất bại dứt khoát:
-Cách biểu diễn kết quả chưa xác định:
-Hành vi khi retry/resume/cancel:
-Tài nguyên đang giữ và thời hạn:
-Quy tắc xử lý worker cũ và message trùng:
-Bù trừ hoặc đối soát:
-Ca kiểm thử gián đoạn:
+Step and target object:
+Preconditions, permissions, and revision:
+Internal changes that must commit together:
+External system effects:
+Stable identifier of the effect:
+Evidence of definite success or definite failure:
+How unknown outcomes are represented:
+Behavior on retry/resume/cancel:
+Held resources and deadlines:
+Rules for handling old workers and duplicate messages:
+Compensation or reconciliation:
+Interruption test cases:
 ~~~
 
-Một quy trình chịu được gián đoạn phải có câu trả lời dựa trên dữ liệu đã lưu và hợp đồng thực thi. Việc client còn mở trang, worker còn sống hay request có nhận được response không phải bằng chứng đủ để quyết định rằng tiền, hàng hoặc quyền phê duyệt đang ở trạng thái nào.
+An interruption-resilient workflow must have answers grounded in persisted data and execution contracts. Whether the client keeps the page open, whether a worker is alive, or whether a request received a response is insufficient evidence to determine the state of funds, inventory, or approval authority.

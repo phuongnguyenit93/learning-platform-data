@@ -1,31 +1,31 @@
-# Kiểm tra origin, xác thực và thương lượng subprotocol
+# Origin Checking, Authentication, and Subprotocol Negotiation
 
-Trong mô-đun **RUNTIME_NETWORK_ENGINE_NETTY**, ta xây dựng client/server mạng bất đồng bộ bằng Netty, hiểu `EventLoop`, `Channel`, pipeline handler, codec, TCP/UDP, quản lý `ByteBuf`, reference counting, TLS, backpressure và kiểm thử `EmbeddedChannel`. Khi chuyển từ HTTP/1.1 sang WebSocket, kết nối có thể tồn tại hàng giờ, truyền message hai chiều và sử dụng cookie/session sẵn có của trình duyệt. Vì vậy, **phải kiểm soát ai được phép mở WebSocket, từ origin nào và đang nói application subprotocol nào**.
+In the **RUNTIME_NETWORK_ENGINE_NETTY** module, we build asynchronous network clients/servers with Netty, understanding `EventLoop`, `Channel`, pipeline handlers, codecs, TCP/UDP, managing `ByteBuf`, reference counting, TLS, backpressure, and `EmbeddedChannel` testing. When upgrading from HTTP/1.1 to WebSocket, a connection can live for hours, exchange bidirectional messages, and carry existing browser cookies/sessions. Therefore, **you must control who is allowed to open a WebSocket, from which origin, and speaking which application subprotocol**.
 
-Bài thuộc chương **WebSocket**, với đề bài trực tiếp **“Kiểm tra origin, xác thực và thương lượng subprotocol”**. Nội dung sử dụng API Netty 4.1.x; trình bày kiểm tra `Origin`, chống **Cross-Site WebSocket Hijacking (CSWSH)**, xác thực trước HTTP Upgrade, xử lý session sau handshake, `Sec-WebSocket-Protocol` và thiết kế pipeline an toàn. Các ví dụ có giới hạn dữ liệu, không chặn `EventLoop`, và chỉ dùng credential demo cho localhost. Không có ghi chú bổ sung từ `SPECIAL_NOTE`.
+This lesson belongs to the **WebSocket** chapter, directly covering **"Origin Checking, Authentication, and Subprotocol Negotiation."** The content uses the Netty 4.1.x API and presents `Origin` validation, **Cross-Site WebSocket Hijacking (CSWSH)** defense, pre-HTTP Upgrade authentication, post-handshake session handling, `Sec-WebSocket-Protocol`, and secure pipeline design. Examples enforce data limits, never block the `EventLoop`, and use demo credentials for localhost only. No additional notes from `SPECIAL_NOTE` apply.
 
-> **Nguyên tắc:** WebSocket handshake thành công với HTTP `101 Switching Protocols` không có nghĩa client đã được xác thực. `Origin` là tín hiệu hữu ích để chống trang web khác khởi tạo kết nối bằng cookie của người dùng, **không phải danh tính đáng tin đối với mọi client**. `Sec-WebSocket-Protocol` là thỏa thuận định dạng/ngữ nghĩa ứng dụng, **không phải nơi vận chuyển bí mật**. Server cần kiểm tra origin, authentication, authorization và subprotocol **trước khi chấp nhận Upgrade**.
+> **Principle:** A successful WebSocket handshake with HTTP `101 Switching Protocols` does not mean the client is authenticated. `Origin` is a useful signal to stop another website from initiating a connection using the user's cookies, **not a trusted identity for all clients**. `Sec-WebSocket-Protocol` is an agreement on application format/semantics, **not a secret transport**. The server must verify origin, authentication, authorization, and subprotocol **before accepting the Upgrade**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích luồng HTTP/1.1 Upgrade thành WebSocket và vị trí của security gate.
-2. Phân biệt origin của trang web với địa chỉ WebSocket server, HTTP `Host` và CORS.
-3. Nhận diện Cross-Site WebSocket Hijacking khi browser tự gửi session cookie.
-4. Thiết kế allowlist `Origin` có kiểm tra scheme, hostname và port chính xác; từ chối `null`, nhiều giá trị hoặc origin không hợp lệ theo policy.
-5. Phân biệt các lựa chọn xác thực: session cookie, bearer token của non-browser client, one-time ticket, first-message auth.
-6. Thực thi xác thực và authorization trước khi Netty gửi `101`; không block `EventLoop` khi tra cứu session.
-7. Thương lượng `Sec-WebSocket-Protocol`: chọn đúng một token server hỗ trợ và client đã đề xuất, hoặc từ chối handshake nếu subprotocol bắt buộc.
-8. Cấu hình `WebSocketServerProtocolHandler` và xử lý `HandshakeComplete` event.
-9. Quản lý `Channel` identity, session expiry/revocation, frame limits, ping/pong, close codes và backpressure.
-10. Viết demo Netty WebSocket server có origin/auth/subprotocol gate và kiểm thử bằng `EmbeddedChannel` với cả positive/negative cases.
+1. Explain the HTTP/1.1 Upgrade-to-WebSocket flow and where the security gate sits.
+2. Distinguish a web page's origin from the WebSocket server address, HTTP `Host`, and CORS.
+3. Recognize Cross-Site WebSocket Hijacking when browsers automatically attach session cookies.
+4. Design an `Origin` allowlist checking exact scheme, hostname, and port; reject `null`, multiple values, or invalid origins per policy.
+5. Distinguish authentication options: session cookies, non-browser bearer tokens, one-time tickets, and first-message auth.
+6. Enforce authentication and authorization before Netty sends `101`; never block the `EventLoop` during session lookup.
+7. Negotiate `Sec-WebSocket-Protocol`: select exactly one token supported by the server and offered by the client, or reject the handshake if a subprotocol is mandatory.
+8. Configure `WebSocketServerProtocolHandler` and handle the `HandshakeComplete` event.
+9. Manage `Channel` identity, session expiry/revocation, frame limits, ping/pong, close codes, and backpressure.
+10. Build a Netty WebSocket server demo with an origin/auth/subprotocol gate and test both positive/negative cases using `EmbeddedChannel`.
 
-## 2. HTTP Upgrade và điểm đặt các bước kiểm tra
+## 2. HTTP Upgrade and Where Checks Are Placed
 
-Một WebSocket handshake cổ điển dùng HTTP/1.1 trên TCP, có thể được TLS bảo vệ khi URL bắt đầu bằng `wss://`.
+A classic WebSocket handshake uses HTTP/1.1 over TCP, optionally protected by TLS when the URL starts with `wss://`.
 
-Client gửi yêu cầu:
+The client sends a request:
 
 ```http
 GET /ws HTTP/1.1
@@ -39,7 +39,7 @@ Cookie: session=example-session-value
 Sec-WebSocket-Protocol: chat.v2, chat.v1
 ```
 
-Nếu request được chấp nhận, server trả một response dạng:
+If accepted, the server returns a response of the form:
 
 ```http
 HTTP/1.1 101 Switching Protocols
@@ -49,50 +49,50 @@ Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=
 Sec-WebSocket-Protocol: chat.v2
 ```
 
-Sau `101`, byte stream không còn là HTTP request/response thông thường. Netty xử lý **WebSocket frames**, chẳng hạn `TextWebSocketFrame`, `BinaryWebSocketFrame`, `PingWebSocketFrame`, `PongWebSocketFrame` và `CloseWebSocketFrame`. Client và server phải cùng hiểu subprotocol được chọn.
+After `101`, the byte stream is no longer standard HTTP requests/responses. Netty processes **WebSocket frames**, such as `TextWebSocketFrame`, `BinaryWebSocketFrame`, `PingWebSocketFrame`, `PongWebSocketFrame`, and `CloseWebSocketFrame`. Client and server must agree on the selected subprotocol.
 
-### 2.1. Phân biệt từng điều kiện
+### 2.1. Distinguishing Each Check
 
-| Kiểm tra | Dữ liệu cần xem | Mục tiêu |
+| Check | Data inspected | Goal |
 | --- | --- | --- |
-| HTTP method/path | `GET /ws` | Chỉ cho phép đúng endpoint |
-| HTTP Upgrade hợp lệ | `Connection`, `Upgrade`, `Sec-WebSocket-Key`, version | Đúng RFC 6455 handshake |
-| Origin policy | `Origin` | Hạn chế trang browser không được phép tạo kết nối có cookie |
-| Authentication | Session cookie, ticket hoặc bearer | Xác định principal/session thực |
-| Authorization | Principal, tenant, room/resource | Chỉ cho phép chức năng được cấp quyền |
-| Subprotocol | `Sec-WebSocket-Protocol` | Đồng ý một application wire contract |
-| Quota/rate limit | Connections/user/IP, handshake rate | Không cạn FD/CPU/heap |
-| TLS và Host policy | `wss`, certificate, `Host`/SNI | Bảo vệ transport, đúng virtual host |
-| Sau handshake | Frames, roles, expiry, backpressure | Không để session đã nâng cấp vượt kiểm soát |
+| HTTP method/path | `GET /ws` | Permit only the intended endpoint |
+| Valid HTTP Upgrade | `Connection`, `Upgrade`, `Sec-WebSocket-Key`, version | Valid RFC 6455 handshake |
+| Origin policy | `Origin` | Prevent unauthorized browser pages from opening connections with cookies |
+| Authentication | Session cookie, ticket, or bearer | Identify real principal/session |
+| Authorization | Principal, tenant, room/resource | Allow only permitted functionality |
+| Subprotocol | `Sec-WebSocket-Protocol` | Agree on an application wire contract |
+| Quotas/rate limits | Connections/user/IP, handshake rate | Prevent exhausting FDs/CPU/heap |
+| TLS and Host policy | `wss`, certificate, `Host`/SNI | Protect transport, match virtual host |
+| Post-handshake | Frames, roles, expiry, backpressure | Keep upgraded sessions under control |
 
-Thứ tự nên là **reject sớm, trước `101`**. Nếu auth thất bại, server có thể trả HTTP `401 Unauthorized`; nếu Origin không được phép, `403 Forbidden`; nếu subprotocol bắt buộc không khớp, `400 Bad Request` hoặc phản hồi phù hợp policy. Sau `101`, không còn cách trả một HTTP `401` thông thường trên connection đó; phải dùng WebSocket close semantics.
+The order should be **reject early, before `101`**. If auth fails, the server can return HTTP `401 Unauthorized`; if Origin is disallowed, `403 Forbidden`; if a mandatory subprotocol fails to match, `400 Bad Request` or another policy-defined response. After `101`, there is no longer a way to return a normal HTTP `401` on that connection; WebSocket close semantics must be used instead.
 
-### 2.2. Sơ đồ xử lý
+### 2.2. Processing Flow Diagram
 
 ```mermaid
 flowchart TD
-    A["TCP / TLS (nếu wss)"] --> B["HttpServerCodec"]
-    B --> C["HttpObjectAggregator với body cap"]
-    C --> D{"Origin hợp lệ và được cho phép?"}
-    D -->|"Không"| X["HTTP 403 + close"]
-    D -->|"Có"| E{"Session/token hợp lệ?"}
-    E -->|"Không"| Y["HTTP 401 + close"]
-    E -->|"Có"| F{"Principal có quyền endpoint?"}
-    F -->|"Không"| Z["HTTP 403 + close"]
-    F -->|"Có"| G{"Subprotocol phù hợp?"}
-    G -->|"Không"| Q["HTTP 400 + close"]
-    G -->|"Có"| H["WebSocketServerProtocolHandler"]
-    H --> I{"RFC 6455 Upgrade hợp lệ?"}
-    I -->|"Không"| R["HTTP 400/426/close theo codec"]
-    I -->|"Có"| J["HTTP 101 + negotiated protocol"]
+    A["TCP / TLS (if wss)"] --> B["HttpServerCodec"]
+    B --> C["HttpObjectAggregator with body cap"]
+    C --> D{"Origin valid and allowed?"}
+    D -->|"No"| X["HTTP 403 + close"]
+    D -->|"Yes"| E{"Session/token valid?"}
+    E -->|"No"| Y["HTTP 401 + close"]
+    E -->|"Yes"| F{"Principal authorized for endpoint?"}
+    F -->|"No"| Z["HTTP 403 + close"]
+    F -->|"Yes"| G{"Subprotocol matches?"}
+    G -->|"No"| Q["HTTP 400 + close"]
+    G -->|"Yes"| H["WebSocketServerProtocolHandler"]
+    H --> I{"Valid RFC 6455 Upgrade?"}
+    I -->|"No"| R["HTTP 400/426/close per codec"]
+    I -->|"Yes"| J["HTTP 101 + negotiated protocol"]
     J --> K["WebSocket frame pipeline + per-message authorization"]
 ```
 
-Kiểm tra Origin/credential **không** thay thế cho RFC 6455 validation; dùng handshaker của Netty để xử lý `Sec-WebSocket-Key`, `Sec-WebSocket-Version`, masking và wire-format đúng chuẩn.
+Checking Origin/credentials **does not** replace RFC 6455 validation; let Netty's handshaker verify `Sec-WebSocket-Key`, `Sec-WebSocket-Version`, masking, and wire format per standard.
 
-## 3. Origin là gì? Khác Host, URL WebSocket và CORS ra sao?
+## 3. What Is Origin? How Does It Differ from Host, WebSocket URL, and CORS?
 
-Một web page được tải từ `https://portal.example.test/dashboard` có origin gồm **scheme, host, effective port**: `https://portal.example.test`. Từ trang đó, JavaScript có thể gọi:
+A web page loaded from `https://portal.example.test/dashboard` has an origin consisting of **scheme, host, effective port**: `https://portal.example.test`. From that page, JavaScript can call:
 
 ```javascript
 const ws = new WebSocket(
@@ -101,82 +101,82 @@ const ws = new WebSocket(
 );
 ```
 
-Trong handshake do browser tạo, `Origin` phản ánh **origin của trang mở kết nối** (trong ví dụ là `https://portal.example.test`); `Host` và URL đích phản ánh server `socket.example.test`. Hai thông tin **không cần bằng nhau** nếu ứng dụng chủ động cho phép cross-origin endpoint.
+In the handshake built by the browser, `Origin` reflects the **origin of the page opening the connection** (`https://portal.example.test` here); `Host` and the target URL reflect the server `socket.example.test`. The two **need not match** when an application intentionally permits cross-origin endpoints.
 
-| Thành phần | Ví dụ | Dùng để làm gì? |
+| Component | Example | What is it used for? |
 | --- | --- | --- |
-| Origin của trang | `https://portal.example.test` | Nguồn browser context khởi tạo handshake |
-| WebSocket URL | `wss://socket.example.test/ws` | Địa chỉ service đích |
+| Page origin | `https://portal.example.test` | Browser context initiating the handshake |
+| WebSocket URL | `wss://socket.example.test/ws` | Target service address |
 | `Host` | `socket.example.test` | HTTP target authority / virtual host |
-| Cookie | `session=...` | Credential browser có thể tự gửi |
-| Subprotocol | `chat.v2` | Phiên bản application message protocol |
-| CORS | `Access-Control-Allow-Origin` | Cơ chế riêng cho HTTP fetch/XHR, không phải WebSocket origin gate |
+| Cookie | `session=...` | Credential the browser may attach automatically |
+| Subprotocol | `chat.v2` | Application message protocol version |
+| CORS | `Access-Control-Allow-Origin` | Separate mechanism for HTTP fetch/XHR, not a WebSocket origin gate |
 
-### 3.1. CORS không tự bảo vệ WebSocket handshake
+### 3.1. CORS Does Not Automatically Protect the WebSocket Handshake
 
-Browser WebSocket API không áp dụng mô hình CORS preflight/`Access-Control-Allow-Origin` để cho phép hay cấm một trang kết nối như `fetch`. Một trang tại `https://evil.example` có thể **thử mở** `wss://socket.example.test/ws`. Nếu browser gửi cookie của người dùng và server chấp nhận handshake dựa trên cookie mà **không kiểm tra Origin**, trang độc hại có thể tương tác bằng kết nối đã được xác thực.
+The browser WebSocket API does not use the CORS preflight / `Access-Control-Allow-Origin` model to allow or block a page from connecting as `fetch` does. A page at `https://evil.example` can **attempt to open** `wss://socket.example.test/ws`. If the browser sends the user's cookies and the server accepts the handshake based on cookies **without checking Origin**, the malicious page can interact over the authenticated connection.
 
-Vì vậy cấu hình CORS cho REST API **không thay thế** việc kiểm tra `Origin` ở WebSocket endpoint. Đừng lấy `Access-Control-Allow-Origin: *` làm biện pháp cho WebSocket security.
+Therefore, configuring CORS for a REST API **does not replace** `Origin` checking on WebSocket endpoints. Never treat `Access-Control-Allow-Origin: *` as WebSocket security.
 
-### 3.2. Origin là tín hiệu của browser, không là authentication
+### 3.2. Origin Is a Browser Signal, Not Authentication
 
-Native clients, scripts và proxies có thể tự xây HTTP Upgrade request và gửi `Origin` giả. Một non-browser client có thể đặt `Origin: https://portal.example.test` dù không chạy trên trang đó. Do đó:
+Native clients, scripts, and proxies can craft raw HTTP Upgrade requests and send a spoofed `Origin`. A non-browser client can set `Origin: https://portal.example.test` even though it is not running on that page. Thus:
 
-- Origin allowlist giúp chống một nhóm tấn công từ browser (CSWSH).
-- Authentication xác định principal; authorization kiểm soát quyền.
-- TLS và server certificate validation bảo vệ đường truyền/định danh server.
-- Origin **không chứng minh** người dùng đã đăng nhập.
+- An Origin allowlist mitigates a class of browser-based attacks (CSWSH).
+- Authentication establishes the principal; authorization controls permissions.
+- TLS and server certificate validation protect the transport and server identity.
+- Origin **does not prove** the user is logged in.
 
-Không viết điều kiện kiểu `if (Origin hợp lệ) { allowAllMessages(); }`.
+Never write logic like `if (Origin is valid) { allowAllMessages(); }`.
 
 ## 4. Cross-Site WebSocket Hijacking (CSWSH)
 
-Giả sử người dùng đã đăng nhập vào `https://portal.example.test`, browser đang giữ cookie session cho WebSocket backend. Sau đó người dùng truy cập một trang do attacker điều khiển:
+Suppose a user is logged into `https://portal.example.test`, and the browser holds a session cookie for the WebSocket backend. The user then visits an attacker-controlled page:
 
 ```javascript
-// Ví dụ mô hình tấn công; dùng để hiểu chính sách phòng thủ.
+// Attack model example; shown to understand defensive policy.
 const ws = new WebSocket("wss://socket.example.test/ws");
 ws.onopen = () => ws.send(
   JSON.stringify({type: "listPrivateMessages"})
 );
 ws.onmessage = (event) => {
-  // Trang độc hại có thể đọc message nếu server đã
-  // chấp nhận WebSocket session dựa trên cookie.
+  // The malicious page can read messages if the server
+  // accepted the WebSocket session based on the cookie.
 };
 ```
 
-Nếu cookie được gửi theo các quy tắc cookie/browser và server không kiểm tra Origin, attacker có thể điều khiển phiên WebSocket thay người dùng. Khả năng khai thác cụ thể phụ thuộc SameSite, domain/path cookie, browser behavior, các lớp bảo vệ khác và quyền của phiên.
+If the cookie is sent under cookie/browser rules and the server fails to check Origin, the attacker can drive the WebSocket session on the user's behalf. Exact exploitability depends on `SameSite`, cookie domain/path, browser behavior, other defenses, and session privileges.
 
-### 4.1. Các lớp phòng vệ chính
+### 4.1. Key Defensive Layers
 
-1. Kiểm tra `Origin` bằng allowlist chính xác cho browser endpoint.
-2. Xác thực session/token; không chỉ dựa vào Origin.
-3. Dùng cookie phù hợp production: `Secure`, `HttpOnly`, `SameSite` và phạm vi `Path`/`Domain` hẹp (ví dụ `__Host-` cookie khi thỏa quy tắc).
-4. Áp authorization cho resource/room/tenant cụ thể ở handshake và từng message quan trọng.
-5. Hạn chế tốc độ mở connection, số session/identity và số message.
-6. Có cơ chế hết hạn/revocation session trên kết nối dài.
-7. Không phản hồi thông tin riêng tư trước khi identity và subprotocol đã được xác nhận.
+1. Validate `Origin` against an exact allowlist for browser endpoints.
+2. Authenticate the session/token; never rely on Origin alone.
+3. Use production-grade cookies: `Secure`, `HttpOnly`, `SameSite`, and narrow `Path`/`Domain` scopes (e.g., `__Host-` cookies when applicable).
+4. Enforce authorization on specific resources/rooms/tenants at handshake and on every important message.
+5. Rate-limit connection opens, sessions per identity, and message rates.
+6. Implement session expiration/revocation on long-lived connections.
+7. Never send private data before identity and subprotocol are verified.
 
-**SameSite không phải lý do để bỏ qua Origin checking.** Một số tình huống same-site cross-origin (subdomain), ứng dụng cũ hoặc policy cookie khác nhau vẫn có thể phát sinh rủi ro; có thể cần thêm nonce/CSRF-style protection phù hợp với threat model.
+**`SameSite` is not a reason to skip Origin checking.** Certain same-site cross-origin scenarios (subdomains), legacy applications, or varying cookie policies can still expose risk; additional nonce/CSRF-style protections may also be needed depending on the threat model.
 
-### 4.2. Endpoint nào được phép không có Origin?
+### 4.2. Which Endpoints May Omit Origin?
 
-Một số client máy chủ, CLI hay thiết bị không phải browser có thể không gửi `Origin`. Nếu endpoint chỉ phục vụ browser, chính sách an toàn thường là **từ chối thiếu Origin**. Nếu có native clients, hai hướng rõ ràng:
+Some server-to-server clients, CLIs, or non-browser devices may omit `Origin`. If an endpoint serves browsers only, the safe policy is usually **rejecting missing Origin**. If native clients exist, two clear paths exist:
 
-- Dành endpoint riêng cho browser với Origin allowlist + cookie session; endpoint native dùng strong authentication độc lập (ví dụ bearer token/mTLS) và chính sách riêng.
-- Hoặc cho phép thiếu Origin **chỉ khi** client có cơ chế xác thực mạnh khác và được phân loại đúng; tuyệt đối không suy rằng “không có Origin → an toàn”.
+- Dedicate one endpoint to browsers with Origin allowlist + cookie session; use a separate native endpoint with independent strong auth (e.g., bearer token/mTLS) and its own policy.
+- Or allow missing Origin **only when** the client presents another strong auth mechanism and is properly classified; never assume "no Origin → safe."
 
-Không tự động chấp nhận `Origin: null`. Giá trị này xuất hiện ở một số browser contexts như sandboxed/opaque origin; phải có quyết định threat model riêng nếu muốn hỗ trợ.
+Never accept `Origin: null` by default. That value appears in browser contexts such as sandboxed/opaque origins; supporting it requires an explicit threat-model decision.
 
-## 5. Kiểm tra Origin bằng allowlist chính xác
+## 5. Checking Origin with an Exact Allowlist
 
-Một Origin cần được so sánh theo **scheme, host, effective port** và chính sách canonicalization rõ ràng. Những cách như `startsWith` hoặc `endsWith` dễ mắc lỗi:
+An Origin must be compared by **scheme, host, effective port**, and explicit canonicalization rules. Checks like `startsWith` or `endsWith` are error-prone:
 
 ```text
-Dự kiến allow:
+Intended allow:
   https://portal.example.test
 
-Không được tự động allow:
+Must NOT automatically allow:
   https://portal.example.test.attacker.invalid
   https://notportal.example.test
   http://portal.example.test
@@ -185,13 +185,13 @@ Không được tự động allow:
   https://portal.example.test@attacker.invalid
 ```
 
-### 5.1. Đúng dấu phân cách và effective port
+### 5.1. Correct Delimiters and Effective Port
 
-`https://portal.example.test` có effective port 443. Có thể chấp nhận cùng origin được viết `https://portal.example.test:443` khi canonicalization cho phép. Ngược lại, `https://portal.example.test:8443` là origin khác. `http` và `https` là origin khác nhau.
+`https://portal.example.test` has effective port 443. You may accept the same origin written as `https://portal.example.test:443` when canonicalization permits. Conversely, `https://portal.example.test:8443` is a different origin. `http` and `https` are different origins.
 
-Trong production, dùng parser `URI` + chuẩn hóa scheme/host/port. Nếu hỗ trợ internationalized domain names (IDN), cần chuẩn hóa tên miền theo chính sách nhất quán; không so sánh vài ký tự cuối của host.
+In production, use a `URI` parser plus scheme/host/port normalization. If supporting internationalized domain names (IDN), canonicalize domains under a consistent policy; never compare just the last few characters of a host.
 
-### 5.2. Mẫu Java kiểm tra Origin
+### 5.2. Java Example for Checking Origin
 
 ```java
 import java.net.URI;
@@ -243,7 +243,7 @@ final class OriginPolicy {
 }
 ```
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```java
 OriginPolicy policy = new OriginPolicy(Set.of(
@@ -256,157 +256,157 @@ assert !policy.allows(
     "https://portal.example.test.attacker.invalid");
 ```
 
-Mẫu này chủ yếu minh họa scheme/host/port và giới hạn dữ liệu. Với deployment dùng IPv6/IDN, proxy phức tạp hay nonstandard scheme, hãy thiết kế canonical form đã được kiểm thử; không lấy các allowlist entries từ dữ liệu client tùy ý.
+This sample primarily illustrates scheme/host/port matching and input bounds. For deployments with IPv6/IDN, complex proxies, or nonstandard schemes, design a tested canonical form; never populate allowlist entries from arbitrary client-supplied data.
 
-### 5.3. Kiểm tra số lượng Origin headers
+### 5.3. Checking Origin Header Count
 
-Nếu HTTP request chứa nhiều `Origin` headers hoặc giá trị không xác định, không chọn đại giá trị đầu/giữa để chấp nhận. Có thể yêu cầu đúng **một header Origin** với một giá trị hợp lệ cho browser endpoint và từ chối các trường hợp còn lại.
+If an HTTP request contains multiple `Origin` headers or ambiguous values, do not arbitrarily pick the first or middle value. Require **exactly one `Origin` header** with one valid value for browser endpoints and reject everything else.
 
 ```java
 List<String> origins =
     request.headers().getAll(HttpHeaderNames.ORIGIN);
 
 if (origins.size() != 1 || !originPolicy.allows(origins.get(0))) {
-    // HTTP 403, không Upgrade.
+    // HTTP 403, do not Upgrade.
 }
 ```
 
-Các trường `Host`/`Forwarded`/`X-Forwarded-Host` từ môi trường reverse proxy cũng phải có trust boundary rõ; không tự xây origin allowlist động bằng cách tin bất kỳ header nào do Internet client gửi.
+`Host`/`Forwarded`/`X-Forwarded-Host` headers in reverse-proxy environments also need clear trust boundaries; never dynamically build an origin allowlist by trusting arbitrary client-sent headers.
 
-### 5.4. TLS và wss://
+### 5.4. TLS and wss://
 
-Trên production, WebSocket chứa cookie/token nên sử dụng `wss://`. Browser `Origin` vẫn thường có scheme `https://` của web page, **không phải** `wss://`. HTTPS origin allowlist không đồng nghĩa bỏ xác minh TLS certificate ở client.
+In production, WebSockets carrying cookies/tokens should use `wss://`. The browser `Origin` will still normally carry the `https://` scheme of the web page, **not** `wss://`. An HTTPS origin allowlist does not remove the need for client-side TLS certificate verification.
 
-## 6. Xác thực trước HTTP Upgrade
+## 6. Authenticating Before HTTP Upgrade
 
-WebSocket chạy trên HTTP handshake ban đầu, nên có thể xác thực **trước khi trả `101`**. Với browser, JavaScript `WebSocket` API không cho ứng dụng tự đặt một header `Authorization` tùy ý như `fetch`. Vì vậy cookie session, one-time ticket được cấp qua HTTPS, hoặc auth message sau kết nối là các lựa chọn phổ biến tùy kiến trúc.
+WebSocket starts with an initial HTTP handshake, so authentication can occur **before returning `101`**. For browsers, the JavaScript `WebSocket` API does not let applications attach an arbitrary `Authorization` header as `fetch` does. Hence session cookies, one-time tickets issued over HTTPS, or post-connect auth messages are common options depending on architecture.
 
-| Cách xác thực | Browser WebSocket JS | Ưu điểm | Rủi ro/cần lưu ý |
+| Auth method | Browser WebSocket JS | Pros | Risks / considerations |
 | --- | --- | --- | --- |
-| Cookie-backed session | Browser có thể tự gửi cookie hợp lệ | Tích hợp login session | CSWSH, SameSite, session expiration, CSRF-style policy |
-| `Authorization: Bearer` | Native clients thường hỗ trợ; WebSocket JS chuẩn không đặt custom header | Credential tường minh | Browser compatibility, token lifetime, logging |
-| One-time short-lived ticket | Có thể lấy trước bằng HTTPS rồi dùng theo contract | Giảm lifetime credential trong Upgrade | Ticket replay/expiry, URI/log leak nếu ở query |
-| First-message authentication | Browser thực hiện được | Không cần custom header | Upgrade được mở trước auth; phải khóa mọi business action cho tới auth |
-| Mutual TLS (mTLS) | Phụ thuộc client/deployment | Machine identity, mạnh ở service-to-service | Không thay user-level authorization, cert management |
-| `Sec-WebSocket-Protocol` chứa token | Browser gửi được giá trị này | Không nên dùng làm credential | Token xuất hiện trong protocol negotiation/log/response; sai mục đích |
+| Cookie-backed session | Browser can send valid cookies automatically | Integrates with login sessions | CSWSH, SameSite, session expiry, CSRF-style policy |
+| `Authorization: Bearer` | Native clients usually support; standard JS WebSocket cannot set custom headers | Explicit credential | Browser compatibility, token lifetime, logging |
+| One-time short-lived ticket | Obtained beforehand over HTTPS then used per contract | Limits credential lifetime in Upgrade | Ticket replay/expiry, URI/log leaks if placed in query |
+| First-message authentication | Supported by browsers | Needs no custom headers | Upgrade opens before auth; must block all business actions until authenticated |
+| Mutual TLS (mTLS) | Depends on client/deployment | Machine identity, strong for service-to-service | Does not replace user-level authz, cert management |
+| `Sec-WebSocket-Protocol` carrying token | Browsers can send this value | Should not be used for credentials | Token appears in protocol negotiation/logs/responses; misuse of header |
 
-### 6.1. Cookie session: authentication khác authorization
+### 6.1. Cookie Sessions: Authentication Differs from Authorization
 
-Một cookie `session=...` chỉ là credential tham chiếu. Server phải kiểm tra nó tồn tại, chưa hết hạn, chưa bị thu hồi và liên kết đúng identity/tenant. Sau đó vẫn phải kiểm tra người dùng có quyền mở `/ws` và sử dụng các action cụ thể như `joinRoom`, `publish` hoặc `subscribe`.
+A `session=...` cookie is only a reference credential. The server must verify it exists, has not expired, has not been revoked, and binds to the right identity/tenant. Then it must still check that the user has permission to open `/ws` and execute specific actions like `joinRoom`, `publish`, or `subscribe`.
 
-Không chấp nhận cookie chỉ vì nó có tên `session` hoặc trông giống UUID. Không lưu một bản copy raw session token trong metrics, exception traces hay Channel attributes nếu có thể lưu principal/session ID nội bộ an toàn hơn.
+Do not accept a cookie merely because it is named `session` or looks like a UUID. Do not keep a copy of the raw session token in metrics, exception traces, or Channel attributes when a safer internal principal/session ID suffices.
 
-### 6.2. Nếu xác thực cần gọi cơ sở dữ liệu/Redis
+### 6.2. If Authentication Needs Database/Redis Lookups
 
-Không gọi JDBC đồng bộ hoặc chờ Redis blocking trên Netty `EventLoop`. Một thiết kế async:
+Never run synchronous JDBC or blocking Redis waits on the Netty `EventLoop`. An async design:
 
 ```text
-FullHttpRequest đến gate
-  → kiểm tra Origin/header/cap nhanh trên EventLoop
-  → bắt đầu async session lookup (có timeout)
-  → giữ request bằng retain / owner rõ ràng
-  → callback trở về EventLoop
-  → nếu auth OK: chuyển request tới WebSocket handshaker
-  → nếu auth FAIL: HTTP 401/403 + release request
-  → nếu Channel đóng/cancel/timeout: release đúng một lần
+FullHttpRequest arrives at gate
+  → fast Origin/header/cap checks on EventLoop
+  → start async session lookup (with timeout)
+  → retain request / establish clear owner
+  → callback returns to EventLoop
+  → if auth OK: forward request to WebSocket handshaker
+  → if auth FAIL: HTTP 401/403 + release request
+  → if Channel closes/cancels/times out: release exactly once
 ```
 
-Bài mẫu ở phần sau dùng **in-memory demo validator** để tránh blocking và minh họa HTTP gate. Với session store thật, cần state machine đảm bảo chỉ xử lý một handshake, chống race với `channelInactive` và trả quota/ref count đúng mọi đường lỗi.
+The sample code later uses an **in-memory demo validator** to avoid blocking and illustrate the HTTP gate. With a real session store, use a state machine ensuring only one handshake proceeds, guarding against races with `channelInactive`, and returning quotas/ref counts cleanly on all error paths.
 
-### 6.3. Token trong URL query
+### 6.3. Tokens in URL Queries
 
-Một browser có thể mở `wss://host/ws?ticket=...`, nhưng URL có thể lọt vào access logs, reverse proxy telemetry, browser history-like tooling, tracing và error reports. Nếu bắt buộc dùng ticket qua URI, ticket cần **sống cực ngắn, dùng một lần, gắn với user/session/audience và TLS**, đồng thời phải redact khỏi logs. Đừng dùng long-lived bearer token trong URL.
+A browser can open `wss://host/ws?ticket=...`, yet URLs can leak into access logs, reverse-proxy telemetry, browser-history tools, tracing, and error reports. If a URI ticket is unavoidable, make it **extremely short-lived, single-use, bound to user/session/audience and TLS**, and redact it from logs. Never pass long-lived bearer tokens in URLs.
 
-### 6.4. First-message auth không được mở quyền sớm
+### 6.4. First-Message Auth Must Not Unlock Permissions Early
 
-Nếu authentication chỉ diễn ra qua WebSocket message đầu tiên, server đã gửi `101` trước khi biết identity. Do đó nó phải khóa publish/subscribe, giảm quota chưa xác thực, đặt authentication deadline và đóng kết nối khi token không hợp lệ; tuyệt đối không gửi dữ liệu riêng tư trong khoảng thời gian chờ.
+If authentication occurs only in the first WebSocket message, the server already sent `101` before knowing the identity. Therefore it must lock publish/subscribe, apply strict unauthenticated quotas, enforce an auth deadline, and close on invalid tokens; never push private data during the waiting window.
 
-## 7. Thương lượng subprotocol: Sec-WebSocket-Protocol
+## 7. Subprotocol Negotiation: Sec-WebSocket-Protocol
 
-WebSocket là transport của **frames**; bản thân RFC 6455 không quy định JSON schema, message types hoặc business semantics. Application subprotocol định nghĩa cách hai bên hiểu payload.
+WebSocket is a transport for **frames**; RFC 6455 itself does not prescribe JSON schemas, message types, or business semantics. Application subprotocols define how both sides interpret payloads.
 
-Client có thể gửi:
+A client may send:
 
 ```http
 Sec-WebSocket-Protocol: chat.v2, chat.v1
 ```
 
-Server đáp **tối đa một** protocol đã được client đề xuất và server hỗ trợ:
+The server replies with **at most one** protocol that the client offered and the server supports:
 
 ```http
 Sec-WebSocket-Protocol: chat.v2
 ```
 
-### 7.1. Quy tắc chọn protocol
+### 7.1. Protocol Selection Rules
 
-- Mỗi token là một tên subprotocol application có semantics cụ thể.
-- Server chỉ chọn tên có trong tập client **đã đề xuất** và server **hỗ trợ**.
-- Không trả giá trị khác với danh sách client gửi.
-- Nếu không chọn subprotocol, server có thể bỏ header trong `101` khi application cho phép “không subprotocol”.
-- Nếu ứng dụng **bắt buộc** có subprotocol để hiểu frames, **từ chối handshake trước `101`** khi không có giao nhau.
-- Token phân biệt hoa/thường theo protocol semantics; không tự biến `chat.v1` thành `CHAT.V1` rồi xem tương đương.
-- Không dùng subprotocol làm phiên đăng nhập, authentication token, secret hoặc authorization grant.
+- Each token is an application subprotocol name with specific semantics.
+- The server may select only a name present in both what the client **offered** and what the server **supports**.
+- Never return a value outside the list sent by the client.
+- If selecting no subprotocol, the server may omit the header in `101` when the application permits "no subprotocol."
+- If the application **requires** a subprotocol to interpret frames, **reject the handshake before `101`** when there is no intersection.
+- Tokens are case-sensitive per protocol semantics; do not silently rewrite `chat.v1` into `CHAT.V1` and treat them as equivalent.
+- Never use subprotocol as a login session, authentication token, secret, or authorization grant.
 
-Client sẽ biết protocol được chọn qua `ws.protocol` trong browser.
+The client learns the selected protocol via `ws.protocol` in browsers.
 
-### 7.2. Subprotocol khác version và extensions
+### 7.2. Subprotocol Differs from Version and Extensions
 
-| Header | Vai trò |
+| Header | Role |
 | --- | --- |
-| `Sec-WebSocket-Version: 13` | Version của WebSocket framing/handshake theo RFC 6455 |
-| `Sec-WebSocket-Protocol: chat.v2` | Application subprotocol bên trên WebSocket frames |
-| `Sec-WebSocket-Extensions: permessage-deflate` | Extensions xử lý frame/payload, ví dụ compression |
-| `Origin` | Nguồn browser context, dùng trong origin policy |
-| `Cookie` / `Authorization` | Credential cho authentication |
+| `Sec-WebSocket-Version: 13` | WebSocket framing/handshake version per RFC 6455 |
+| `Sec-WebSocket-Protocol: chat.v2` | Application subprotocol layered above WebSocket frames |
+| `Sec-WebSocket-Extensions: permessage-deflate` | Frame/payload extensions, e.g., compression |
+| `Origin` | Browser context origin, used in origin policy |
+| `Cookie` / `Authorization` | Credentials for authentication |
 
-Ví dụ `chat.v2` có thể định nghĩa JSON:
+For instance, `chat.v2` may define JSON:
 
 ```json
 {"type":"join","room":"team-42"}
 ```
 
-Còn `chat.v1` có thể có schema cũ. Nếu hai phiên bản thật sự khác nhau, server phải route/parser theo negotiated protocol chứ không chỉ gắn nhãn `chat.v2` rồi parse bằng schema v1.
+while `chat.v1` has an older schema. If the two versions genuinely differ, the server must route/parse according to the negotiated protocol rather than labeling `chat.v2` and parsing with the v1 schema.
 
-### 7.3. Một server bắt buộc subprotocol
+### 7.3. A Server Requiring a Subprotocol
 
-Giả sử server hỗ trợ `chat.v2` và `chat.v1`:
+Suppose the server supports `chat.v2` and `chat.v1`:
 
-| Client đề xuất | Kết quả mong muốn |
+| Client offers | Expected result |
 | --- | --- |
-| `chat.v2` | Chọn `chat.v2` |
-| `chat.v1` | Chọn `chat.v1` |
-| `chat.v1, chat.v2` | Chọn một protocol chung theo policy/implementation |
-| `unknown.v1, chat.v2` | Có thể chọn `chat.v2` nếu policy cho phép unknown alternatives |
-| `unknown.v1` | Từ chối vì không có giao nhau |
-| Header vắng mặt | Từ chối nếu bắt buộc subprotocol |
-| `CHAT.V2` | Không coi là `chat.v2` nếu chỉ hỗ trợ token lowercase |
-| Giá trị rỗng, duplicate hoặc malformed | Từ chối theo strict input policy |
+| `chat.v2` | Select `chat.v2` |
+| `chat.v1` | Select `chat.v1` |
+| `chat.v1, chat.v2` | Select one shared protocol per policy/implementation |
+| `unknown.v1, chat.v2` | May select `chat.v2` if policy allows unknown alternatives |
+| `unknown.v1` | Reject because there is no intersection |
+| Header absent | Reject if subprotocol is mandatory |
+| `CHAT.V2` | Do not treat as `chat.v2` if only lowercase tokens are supported |
+| Empty, duplicate, or malformed values | Reject per strict input policy |
 
-Một gate có thể đặt policy **nghiêm ngặt hơn** RFC: ví dụ chỉ chấp nhận những tên đã hỗ trợ, không cho unknown alternatives, không cho hai header values cùng lúc. Cần công bố rõ chính sách này để tránh lỗi interoperability không cần thiết.
+A gate can enforce a **stricter** policy than the RFC: e.g., accepting only supported names, disallowing unknown alternatives, or disallowing two header values. Document this policy clearly to avoid unnecessary interoperability bugs.
 
-### 7.4. Server preference và client preference
+### 7.4. Server Preference vs. Client Preference
 
-Không giả định handler Netty luôn chọn protocol theo server preference nếu client gửi thứ tự khác. Nếu cần priority cố định (ví dụ luôn chọn v2 khi cả hai được đề xuất), phải đọc và xác minh thuật toán selection trong phiên bản Netty đang dùng hoặc thực hiện negotiation có kiểm tra bằng test. Điều bất biến là protocol trả trong `101` **phải nằm trong danh sách client gửi**.
+Do not assume Netty's handler always picks according to server preference if the client sends a different order. If deterministic priority is required (e.g., always picking v2 when both are offered), inspect and verify the selection algorithm in your Netty version or implement tested negotiation logic. The invariant is that the protocol returned in `101` **must be in the client's offered list**.
 
-## 8. Những API Netty liên quan
+## 8. Relevant Netty APIs
 
-Netty 4.1.x có các thành phần phổ biến:
+Netty 4.1.x provides common components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `HttpServerCodec` | Parse HTTP/1.1 Upgrade request, encode HTTP handshake response |
-| `HttpObjectAggregator` | Gom HTTP start-line/headers/body thành `FullHttpRequest` |
-| Security gate tự viết | Kiểm tra Origin, session, authorization và subprotocol offer trước handshake |
-| `WebSocketServerProtocolConfig` | Cấu hình path, supported subprotocols, timeout, max frame size, extensions |
-| `WebSocketServerProtocolHandler` | Thực hiện WebSocket handshake và xử lý các control behaviors theo config |
-| `WebSocketServerProtocolHandler.HandshakeComplete` | Event có URI, headers và subprotocol được chọn |
-| `WebSocketFrameAggregator` | Gom fragmented WebSocket frames thành message với limit |
-| `SimpleChannelInboundHandler<TextWebSocketFrame>` | Xử lý application text message |
-| `Channel.attr(AttributeKey)` | Giữ identity và protocol đã xác minh trên connection |
-| `ChannelFutureListener` | Xử lý write completion/close bất đồng bộ |
-| `IdleStateHandler` | Phát hiện idle theo policy; không thay session expiry |
+| `HttpServerCodec` | Parses HTTP/1.1 Upgrade request, encodes HTTP handshake response |
+| `HttpObjectAggregator` | Combines HTTP start-line/headers/body into `FullHttpRequest` |
+| Custom security gate | Validates Origin, session, authorization, and subprotocol offers before handshake |
+| `WebSocketServerProtocolConfig` | Configures path, supported subprotocols, timeouts, max frame size, extensions |
+| `WebSocketServerProtocolHandler` | Performs WebSocket handshake and handles control behaviors per config |
+| `WebSocketServerProtocolHandler.HandshakeComplete` | Event containing URI, headers, and selected subprotocol |
+| `WebSocketFrameAggregator` | Assembles fragmented WebSocket frames into a message with a limit |
+| `SimpleChannelInboundHandler<TextWebSocketFrame>` | Processes application text messages |
+| `Channel.attr(AttributeKey)` | Stores verified identity and protocol on the connection |
+| `ChannelFutureListener` | Handles asynchronous write completion/closure |
+| `IdleStateHandler` | Detects idle per policy; does not replace session expiry |
 
-### 8.1. Thứ tự pipeline cần giữ
+### 8.1. Pipeline Order to Maintain
 
 ```java
 pipeline
@@ -418,56 +418,56 @@ pipeline
     .addLast("application", new ChatFrameHandler());
 ```
 
-Đây là thiết kế: gate nằm **trước `WebSocketServerProtocolHandler`** để có thể từ chối bằng HTTP 401/403/400 trước `101`. Nếu đặt gate chỉ sau `WebSocketServerProtocolHandler` và xử lý text frames, kết nối đã nâng cấp; khi đó bạn không thể dùng HTTP status để từ chối và session chưa xác thực có thể chiếm tài nguyên WebSocket.
+This is the design: the gate sits **before `WebSocketServerProtocolHandler`** so it can reject with HTTP 401/403/400 prior to `101`. Placing the gate only after `WebSocketServerProtocolHandler` to inspect text frames means the connection is already upgraded; at that point you cannot reject with an HTTP status and unauthenticated sessions can consume WebSocket resources.
 
-### 8.2. Aggregator và giới hạn data
+### 8.2. Aggregators and Data Limits
 
-`HttpObjectAggregator(8192)` giới hạn HTTP **handshake request content** được gom, không giới hạn tổng WebSocket frames sau Upgrade. `WebSocketServerProtocolConfig.maxFramePayloadLength(16384)` giới hạn payload frame được codec xử lý, nhưng **message fragmentation** cần thêm `WebSocketFrameAggregator` hoặc application-level cumulative limit.
+`HttpObjectAggregator(8192)` caps the **HTTP handshake request content** being assembled, not total WebSocket frames after Upgrade. `WebSocketServerProtocolConfig.maxFramePayloadLength(16384)` caps single-frame payloads handled by the codec, while **message fragmentation** needs `WebSocketFrameAggregator` or an application-level cumulative cap.
 
-`WebSocketFrameAggregator(16384)` hữu ích khi ứng dụng xử lý text message dạng nguyên khối; không nên gom file/binary stream lớn vô hạn. Sau handshake cần quota per-user, per-Channel, inbound/outbound bytes, auth expiry và rate limit, không chỉ một max frame size.
+`WebSocketFrameAggregator(16384)` is useful when the application processes whole text messages; never buffer massive binary/file streams unboundedly. Post-handshake, enforce per-user and per-Channel quotas, inbound/outbound byte limits, auth expiry, and rate limits—not merely a single max frame size.
 
-## 9. Thiết kế gate: kiểm tra trước, chỉ chuyển request đã được duyệt
+## 9. Gate Design: Validate First, Forward Only Approved Requests
 
-Ta muốn bảo đảm mọi `FullHttpRequest` đi tới WebSocket handshake handler đã qua:
+We want to guarantee every `FullHttpRequest` reaching the WebSocket handshake handler has passed:
 
-1. Đúng endpoint/method.
-2. Đúng Origin allowlist và header syntax.
-3. Có session cookie/ticket hợp lệ, chưa hết hạn.
-4. Có quyền truy cập WebSocket endpoint.
-5. Có ít nhất một subprotocol được server hỗ trợ.
-6. Đã đạt admission quota cho connections và handshake.
+1. Correct endpoint/method.
+2. Valid Origin allowlist and header syntax.
+3. Valid, unexpired session cookie/ticket.
+4. Permission to access the WebSocket endpoint.
+5. At least one server-supported subprotocol.
+6. Connection and handshake admission quotas.
 
-**Quan trọng với Netty reference counting:** Một `FullHttpRequest` là reference-counted. Nếu gate **forward** request bằng `ctx.fireChannelRead(msg)`, nó đã chuyển ownership xuống pipeline và **không release** ở gate. Nếu gate **từ chối** request và không forward, nó phải release inbound object đúng một lần.
+**Crucial for Netty reference counting:** A `FullHttpRequest` is reference-counted. If the gate **forwards** the request with `ctx.fireChannelRead(msg)`, it transfers ownership down the pipeline and **must not release** it in the gate. If the gate **rejects** the request and does not forward it, it must release the inbound object exactly once.
 
-### 9.1. Vì sao dùng ChannelInboundHandlerAdapter?
+### 9.1. Why Use ChannelInboundHandlerAdapter?
 
-`SimpleChannelInboundHandler<FullHttpRequest>` mặc định auto-release sau `channelRead0`. Nếu gọi `ctx.fireChannelRead(request)` trong nó nhưng quên `retain()`/cấu hình autoRelease, downstream handshaker có thể thấy object đã bị release hoặc bị double-release.
+`SimpleChannelInboundHandler<FullHttpRequest>` auto-releases after `channelRead0` by default. Calling `ctx.fireChannelRead(request)` inside it without calling `retain()` or disabling autoRelease leaves the downstream handshaker seeing a released object or triggering a double-release.
 
-Dùng `ChannelInboundHandlerAdapter` giúp kiểm soát ownership rõ:
+Using `ChannelInboundHandlerAdapter` keeps ownership explicit:
 
 ```java
 @Override
 public void channelRead(ChannelHandlerContext ctx, Object msg) {
     if (!(msg instanceof FullHttpRequest)) {
-        ctx.fireChannelRead(msg); // WebSocket frames sau Upgrade.
+        ctx.fireChannelRead(msg); // WebSocket frames after Upgrade.
         return;
     }
 
     FullHttpRequest request = (FullHttpRequest) msg;
     if (approved(request)) {
-        ctx.fireChannelRead(request); // Chuyển ownership xuống ws.
+        ctx.fireChannelRead(request); // Transfer ownership down to ws.
     } else {
-        ReferenceCountUtil.release(request); // Gate sở hữu request bị từ chối.
+        ReferenceCountUtil.release(request); // Gate owns rejected request.
         rejectWithHttpResponse(ctx);
     }
 }
 ```
 
-Trong code thực tế, phải đảm bảo reject path không được gửi response hai lần, không giữ raw credentials và không gọi blocking operation trên EventLoop.
+In real code, ensure the reject path never sends two responses, never retains raw credentials, and never performs blocking operations on the EventLoop.
 
-### 9.2. Đặt session identity vào Channel attributes
+### 9.2. Storing Session Identity in Channel Attributes
 
-Khi xác thực xong, có thể lưu một principal đã được verify vào attribute:
+Once authenticated, you can store a verified principal in an attribute:
 
 ```java
 static final AttributeKey<String> PRINCIPAL =
@@ -476,11 +476,11 @@ static final AttributeKey<String> PRINCIPAL =
 ctx.channel().attr(PRINCIPAL).set(verifiedUserId);
 ```
 
-Lưu **principal** hoặc session reference an toàn, không lưu raw token. Attribute thuộc một Channel, phù hợp với connection WebSocket; nhưng mọi action vẫn phải authorization theo resource/tenant, vì xác thực không có nghĩa được làm mọi việc.
+Store a safe **principal** or session reference, not the raw token. Attributes belong to a Channel, fitting a WebSocket connection; still, every action must be authorized per resource/tenant, because authentication does not grant permission to do everything.
 
-### 9.3. Bắt buộc kiểm tra subprotocol thực sự được chọn
+### 9.3. Enforcing the Actually Selected Subprotocol
 
-Trước handshake, gate có thể ghi nhận tập subprotocol client đề xuất. Sau handshake, lắng nghe:
+Before the handshake, the gate can record the set of subprotocols offered by the client. After the handshake, listen for:
 
 ```java
 if (evt instanceof WebSocketServerProtocolHandler.HandshakeComplete) {
@@ -488,20 +488,19 @@ if (evt instanceof WebSocketServerProtocolHandler.HandshakeComplete) {
         (WebSocketServerProtocolHandler.HandshakeComplete) evt;
 
     String selected = done.selectedSubprotocol();
-    // Phải thuộc tập client offered và server supported.
+    // Must belong to both client-offered and server-supported sets.
 }
 ```
 
-Event này cho phép application ghi nhận một **kết quả đã thương lượng**, không chỉ dựa vào header client đề xuất. Nếu không có protocol trong một endpoint yêu cầu protocol, đóng kết nối theo policy và không cho phép thực hiện business messages.
+This event lets the application record the **negotiated result**, rather than trusting only the client's offered header. If no protocol was selected on an endpoint that requires one, close the connection per policy and disallow business messages.
 
+## 10. Netty Server Example: Origin + Cookie + Subprotocol Before Upgrade
 
-## 10. Ví dụ Netty server: Origin + Cookie + Subprotocol trước Upgrade
+This is a **loopback demo** illustrating the validation sequence and ownership. The server binds only to `127.0.0.1:9108`, permits Origin `http://localhost:3000`, and requires a `session` cookie matching a test token supplied via the `WS_DEMO_SESSION` environment variable. **Never use this static shared token as a production auth mechanism**: real systems require a session store/identity provider with expiration, revocation, tenant binding, and auditing; real endpoints use `wss://` and cookies with `Secure`, `HttpOnly`, and `SameSite` per policy.
 
-Đây là một **demo chạy trên loopback**, dùng để minh họa trình tự kiểm tra và ownership. Server chỉ bind `127.0.0.1:9108`, cho phép Origin `http://localhost:3000` và yêu cầu cookie `session` bằng một token thử nghiệm được cấp qua biến môi trường `WS_DEMO_SESSION`. **Không dùng shared token cố định này như cơ chế xác thực production**: hệ thống thật phải dùng session store/identity provider có expiry, revocation, tenant binding và audit; endpoint thật dùng `wss://` và cookie có `Secure`, `HttpOnly`, `SameSite` đúng policy.
+The demo requires exactly one `Sec-WebSocket-Protocol` header whose tokens are strictly from `chat.v2`/`chat.v1`. If there is no intersection or an unknown token appears, it rejects the HTTP Upgrade. This is the **demo's strict allowlist policy**; real products may allow clients to offer extra unsupported tokens and select a common one, provided RFC 6455 is respected.
 
-Demo yêu cầu đúng một `Sec-WebSocket-Protocol` header có các token chỉ thuộc `chat.v2`/`chat.v1`. Nếu không có giao nhau hoặc có token lạ, nó từ chối HTTP Upgrade. Đây là **strict allowlist policy của demo**; sản phẩm thực tế có thể cho phép client đề xuất thêm các token không hỗ trợ rồi chọn token chung, miễn là không vi phạm RFC 6455.
-
-### 10.1. Đường pipeline
+### 10.1. Pipeline Layout
 
 ```text
 NioServerSocketChannel (TCP listening)
@@ -523,11 +522,11 @@ NioServerSocketChannel (TCP listening)
              └── authorization and limits per message
 ```
 
-Tùy cấu hình Netty, `WebSocketServerProtocolHandler` tự xử lý một số control frames. Business handler vẫn phải có chính sách với những frame types không phải text, fragmentation và close events.
+Depending on Netty config, `WebSocketServerProtocolHandler` handles certain control frames itself. The business handler must still define policies for non-text frames, fragmentation, and close events.
 
-### 10.2. Mã SecureWebSocketServer.java
+### 10.2. Code: SecureWebSocketServer.java
 
-Để code tự chứa, mẫu bên dưới đặt allowlist, session verifier, security gate và frame handler trong cùng một Java class. Chương trình yêu cầu Java 11+ và Netty 4.1.x.
+To keep the code self-contained, the sample below places the allowlist, session verifier, security gate, and frame handler in one Java class. It requires Java 11+ and Netty 4.1.x.
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -641,7 +640,7 @@ public final class SecureWebSocketServer {
                         }
                     })
                 .bind("127.0.0.1", PORT)
-                .sync() // Chỉ main thread được chờ.
+                .sync() // Only the main thread may wait.
                 .channel();
 
             System.out.println("Demo WebSocket: ws://localhost:"
@@ -694,8 +693,8 @@ public final class SecureWebSocketServer {
         }
     }
 
-    // Chỉ dùng cho demo! Production phải có session
-    // store/IdP với expiry, revocation và tenant checks.
+    // Demo only! Production needs a real session
+    // store/IdP with expiry, revocation, and tenant checks.
     static final class DemoSessionVerifier {
         private final byte[] token;
 
@@ -730,7 +729,7 @@ public final class SecureWebSocketServer {
         public void channelRead(
                 ChannelHandlerContext ctx, Object msg) {
             if (!(msg instanceof FullHttpRequest)) {
-                // Sau Upgrade, các WebSocketFrame đi qua.
+                // After Upgrade, WebSocketFrames pass through.
                 ctx.fireChannelRead(msg);
                 return;
             }
@@ -758,8 +757,8 @@ public final class SecureWebSocketServer {
             String cookie = sessionCookie(req);
             String principal = sessions.authenticate(cookie);
             if (principal == null) {
-                // Cookie-only demo: dùng 403; nếu dùng 401
-                // phải cung cấp WWW-Authenticate challenge phù hợp.
+                // Cookie-only demo: use 403; if using 401
+                // a proper WWW-Authenticate challenge must be provided.
                 reject(ctx, req, HttpResponseStatus.FORBIDDEN);
                 return;
             }
@@ -770,7 +769,7 @@ public final class SecureWebSocketServer {
                 return;
             }
 
-            // Một điểm duy nhất chuyển ownership sang
+            // Single point transferring ownership to
             // WebSocketServerProtocolHandler.
             ctx.channel().attr(PRINCIPAL).set(principal);
             ctx.channel().attr(OFFERED).set(offered);
@@ -790,8 +789,8 @@ public final class SecureWebSocketServer {
                 if (raw.length() > 4096) {
                     return null;
                 }
-                // Bổ sung check tên cookie thô vì decoder
-                // có thể hợp nhất những tên bị lặp lại.
+                // Extra raw cookie-name check since decoder
+                // may merge duplicate cookie names.
                 for (String pair : raw.split(";")) {
                     String p = pair.trim();
                     int eq = p.indexOf('=');
@@ -804,7 +803,7 @@ public final class SecureWebSocketServer {
                         ServerCookieDecoder.STRICT.decode(raw)) {
                     if ("session".equals(cookie.name())) {
                         if (session != null) {
-                            return null; // Không nhận duplicate.
+                            return null; // Reject duplicates.
                         }
                         session = cookie.value();
                     }
@@ -815,8 +814,8 @@ public final class SecureWebSocketServer {
 
         private Set<String> offeredProtocols(
                 FullHttpRequest req) {
-            // Strict demo: chính xác một header và chỉ
-            // cho hai token đã định nghĩa.
+            // Strict demo: exactly one header and only
+            // the two defined tokens.
             List<String> values = req.headers()
                 .getAll("Sec-WebSocket-Protocol");
             if (values.size() != 1
@@ -846,7 +845,7 @@ public final class SecureWebSocketServer {
                 ChannelHandlerContext ctx,
                 FullHttpRequest req,
                 HttpResponseStatus status) {
-            // Không forward: gate sở hữu inbound request.
+            // Do not forward: gate owns the rejected inbound request.
             ReferenceCountUtil.release(req);
 
             byte[] body = "WebSocket handshake rejected\n"
@@ -895,7 +894,7 @@ public final class SecureWebSocketServer {
                 if (principal == null || selected == null
                         || offered == null
                         || !offered.contains(selected)) {
-                    // Sau 101 chỉ còn WebSocket close, không HTTP 401.
+                    // After 101 only WebSocket close exists, not HTTP 401.
                     ctx.close();
                     return;
                 }
@@ -919,7 +918,7 @@ public final class SecureWebSocketServer {
             }
 
             if (frame instanceof PongWebSocketFrame) {
-                return; // Có thể được protocol handler xử lý.
+                return; // May be handled by protocol handler.
             }
             if (frame instanceof PingWebSocketFrame) {
                 ctx.writeAndFlush(new PongWebSocketFrame(
@@ -935,8 +934,8 @@ public final class SecureWebSocketServer {
             TextWebSocketFrame text =
                 (TextWebSocketFrame) frame;
 
-            // FrameAggregator đã giới hạn bytes; vẫn
-            // kiểm tra size theo business policy.
+            // FrameAggregator already bounded bytes; still
+            // verify size per business policy.
             if (text.content().readableBytes() > MAX_MESSAGE_BYTES) {
                 close(ctx,
                     WebSocketCloseStatus.MESSAGE_TOO_BIG.code());
@@ -944,8 +943,8 @@ public final class SecureWebSocketServer {
             }
 
             String body = text.text();
-            // Demo chỉ echo thông tin vô hại. Production
-            // cần parse schema và authorization từng action.
+            // Demo only echoes harmless info. Production
+            // must parse schema and authorize each action.
             String response = ("chat.v2".equals(protocol)
                     ? "v2:" : "v1:") + body;
 
@@ -970,22 +969,22 @@ public final class SecureWebSocketServer {
 }
 ```
 
-### 10.3. Lưu ý khi đọc ví dụ
+### 10.3. Notes When Reading the Example
 
-- **Trước `101`:** `OriginAuthGate` xem `FullHttpRequest`, xử lý lỗi bằng HTTP status, không đưa request không hợp lệ xuống handshaker.
-- **Accepted path:** gate đặt principal và offered list vào `Channel.attr`, rồi gọi `ctx.fireChannelRead(req)`. Đây là bước chuyển ownership; không gọi `release(req)` nữa.
-- **Rejected path:** gate gọi `ReferenceCountUtil.release(req)`, tạo response HTTP mới, ghi và đóng Channel.
-- **Sau `101`:** `HandshakeComplete` xác nhận protocol đã chọn; business handler chỉ xử lý frame khi đã có principal và selected protocol.
-- **Subprotocols:** phần handler trả prefix v1/v2 chỉ để mô phỏng sự phụ thuộc ngữ nghĩa. Khi dùng thực, tạo bộ parser/schema/version tương ứng.
-- **Cookie parser:** demo xử lý cookie bằng `ServerCookieDecoder.STRICT`. Production phải có chính sách chặt với duplicate/ambiguous cookie headers, proxy normalization, session expiry/revocation và logging; parser cũng cần test với nhiều client/proxy.
-- **Loopback:** server demo **không dùng TLS**. Không đưa credential thật qua `ws://` trên mạng public. Bật `wss://` và TLS certificate validation trong production.
-- **SessionVerifier:** so sánh token từ environment chỉ giúp test; không coi một shared token dài tồn tại mãi là hệ thống identity thực tế.
-- **Netty API:** khi nâng cấp bản Netty, kiểm tra tên enum/constants và `WebSocketServerProtocolConfig` builder signatures trong release đang dùng, rồi chạy tests.
-- **Không blocking:** `main` dùng `sync()` được; gate và frame handler không gọi `get()`/`sync()`.
+- **Before `101`:** `OriginAuthGate` inspects `FullHttpRequest`, returns HTTP errors, and keeps invalid requests out of the handshaker.
+- **Accepted path:** the gate sets principal and offered list in `Channel.attr`, then calls `ctx.fireChannelRead(req)`. That transfers ownership; do not call `release(req)` anymore.
+- **Rejected path:** the gate calls `ReferenceCountUtil.release(req)`, builds a new HTTP response, writes it, and closes the Channel.
+- **After `101`:** `HandshakeComplete` confirms the selected protocol; the business handler processes frames only once both principal and selected protocol are present.
+- **Subprotocols:** the handler returning a `v1:`/`v2:` prefix merely simulates schema dependence. In real systems, instantiate the corresponding parser/schema/version handler.
+- **Cookie parser:** the demo parses cookies with `ServerCookieDecoder.STRICT`. Production needs strict policies for duplicate/ambiguous cookie headers, proxy normalization, session expiry/revocation, and logging, plus tests against diverse clients/proxies.
+- **Loopback:** the demo server **does not use TLS**. Never send real credentials over `ws://` on public networks. Enable `wss://` and TLS certificate validation in production.
+- **SessionVerifier:** comparing a token from an environment variable is solely for testing; never treat a long-lived shared token as a real identity system.
+- **Netty API:** when upgrading Netty versions, verify enum/constant names and `WebSocketServerProtocolConfig` builder signatures in your target release and run tests.
+- **Non-blocking:** `main` may call `sync()`; the gate and frame handler never call `get()`/`sync()`.
 
-### 10.4. Cấu hình Origin của demo
+### 10.4. Demo Origin Configuration
 
-Mẫu `OriginPolicy` chuẩn hóa chuỗi dạng `scheme://host:effectivePort`. Vì origin browser `http://localhost:3000` đã có port 3000, entry allowlist **phải** là `http://localhost:3000` (không lặp port). Đây cũng là giá trị đã dùng trong code demo:
+`OriginPolicy` normalizes strings into `scheme://host:effectivePort`. Because the browser origin `http://localhost:3000` already includes port 3000, the allowlist entry **must** be `http://localhost:3000` (without repeating the port). That is also the value used in the demo code:
 
 ```java
 OriginPolicy origins = new OriginPolicy(Set.of(
@@ -993,11 +992,11 @@ OriginPolicy origins = new OriginPolicy(Set.of(
 ));
 ```
 
-Với `Origin: http://localhost:3000`, policy sẽ chấp nhận. Trong production, nên cấu hình allowlist `https://portal.example.test:443` cho trang HTTPS cùng scheme/host/port sau canonicalization. Giá trị origin phải được kiểm tra từ cấu hình trusted, không được suy ra từ `Host`/`X-Forwarded-Host` do client gửi.
+With `Origin: http://localhost:3000`, the policy accepts it. In production, configure allowlist entries like `https://portal.example.test:443` for HTTPS pages using canonical scheme/host/port. Origins must be checked against trusted config, never derived from client-sent `Host`/`X-Forwarded-Host`.
 
-## 11. Thử client browser với subprotocol
+## 11. Testing a Browser Client with Subprotocols
 
-Sau khi server demo chạy và web page được phục vụ từ `http://localhost:3000`, ví dụ JavaScript:
+Once the demo server is running and a web page is served from `http://localhost:3000`, JavaScript example:
 
 ```javascript
 const socket = new WebSocket(
@@ -1027,66 +1026,66 @@ socket.addEventListener("error", () => {
 });
 ```
 
-### 11.1. Browser không tự lấy được cookie demo
+### 11.1. Browser Cannot Set the Demo Cookie Automatically
 
-Để gate chấp nhận, browser còn phải có cookie `session` hợp lệ được scope cho host đích. Trang chạy ở `http://localhost:3000` có thể nhận cookie từ một demo login route phù hợp; **không** dùng JS gắn `Cookie` header tùy ý — WebSocket constructor không cho đặt custom request headers.
+For the gate to accept, the browser also needs a valid `session` cookie scoped for the target host. A page served on `http://localhost:3000` could receive that cookie from an appropriate demo login route; **do not** try attaching a `Cookie` header via JS—the WebSocket constructor does not allow setting custom request headers.
 
-Trong production, cookie nhạy cảm nên `HttpOnly` để JavaScript không đọc được, `Secure` và `SameSite` phù hợp. Demo không cung cấp login endpoint thực tế; thay bằng hệ thống login đã được bảo vệ hoặc test raw HTTP Upgrade với session fixture trong môi trường kiểm thử. Không coi chuỗi token từ environment là credential production.
+In production, sensitive cookies should be `HttpOnly` so JavaScript cannot read them, plus `Secure` and `SameSite` as appropriate. The demo does not provide an actual login endpoint; replace it with a protected login flow or test raw HTTP Upgrade with session fixtures in a test environment. Never treat an environment-variable token string as a production credential.
 
-### 11.2. Browser kiểm tra negotiated protocol
+### 11.2. Browser Checks the Negotiated Protocol
 
-Giá trị `socket.protocol` là protocol server trả về hoặc chuỗi rỗng khi server không chọn. Nếu client yêu cầu một trong những subprotocol nhưng server trả token không nằm trong danh sách, browser thường sẽ từ chối handshake theo RFC 6455. Dù vậy, app cũng nên kiểm tra `protocol` để chọn message codec và không gửi schema không tương thích.
+`socket.protocol` is the protocol returned by the server, or an empty string if the server chose none. If the client offered subprotocols yet the server returned a token outside that list, the browser normally rejects the handshake per RFC 6455. Still, the app should check `protocol` to select its message codec and avoid sending incompatible schemas.
 
-### 11.3. WebSocket constructor không có Authorization headers tùy ý
+### 11.3. WebSocket Constructor Has No Custom Authorization Headers
 
-Không viết code tưởng tượng:
+Do not write imaginary code like:
 
 ```javascript
-// API WebSocket chuẩn KHÔNG có dạng options.headers này.
+// Standard WebSocket API does NOT have this options.headers form.
 new WebSocket("wss://socket.example.test/ws", {
   headers: { Authorization: "Bearer ..." }
 });
 ```
 
-Nếu browser app cần bearer-based flow, có thể lấy **one-time ticket** qua HTTPS rồi dùng một cơ chế đã thiết kế và redaction cẩn thận, hoặc yêu cầu first-message authentication với giới hạn thật chặt trước khi cho phép business actions. Native clients có thể gửi `Authorization` theo API riêng.
+If a browser app needs a bearer-based flow, obtain a **one-time ticket** over HTTPS and use a carefully designed and redacted mechanism, or require first-message authentication with tight restrictions before allowing business actions. Native clients can send `Authorization` via their own APIs.
 
-## 12. Lựa chọn status khi từ chối handshake
+## 12. Choosing Status Codes When Rejecting the Handshake
 
-Trước `101`, server có thể trả HTTP status theo policy:
+Before `101`, the server can return HTTP statuses per policy:
 
-| Tình huống | Response gợi ý | Ghi chú |
+| Situation | Suggested response | Notes |
 | --- | --- | --- |
-| Không đúng path | `404 Not Found` | Không expose quá nhiều endpoint internals |
-| Method không phù hợp | `405 Method Not Allowed` hoặc `400` | Nếu 405 cần đáp `Allow` hợp lệ |
-| Origin thiếu/không được phép | `403 Forbidden` | Browser endpoint strict policy |
-| Session thiếu/hết hạn | `403 Forbidden` (demo cookie-only), hoặc `401` kèm challenge | Theo policy; response `401` cần `WWW-Authenticate` phù hợp |
-| Principal thiếu quyền | `403 Forbidden` | Authentication khác authorization |
-| Subprotocol không phù hợp | `400 Bad Request` hoặc policy rõ | Không gửi 101 rồi nhận frame không hiểu |
-| WebSocket version sai | `426 Upgrade Required` và version header theo RFC 6455 | Để Netty handshaker xử lý handshake chuẩn |
-| Header/frame payload quá lớn | `400`/`413` hoặc đóng theo pipeline policy | Tránh tích lũy vô hạn |
+| Wrong path | `404 Not Found` | Do not expose excessive endpoint internals |
+| Wrong method | `405 Method Not Allowed` or `400` | If 405, include a valid `Allow` header |
+| Origin missing/disallowed | `403 Forbidden` | Strict browser endpoint policy |
+| Session missing/expired | `403 Forbidden` (cookie-only demo), or `401` with challenge | Per policy; `401` responses need an appropriate `WWW-Authenticate` |
+| Principal lacks permission | `403 Forbidden` | Authentication differs from authorization |
+| Subprotocol mismatch | `400 Bad Request` or explicit policy | Never send 101 and then receive unintelligible frames |
+| Wrong WebSocket version | `426 Upgrade Required` and version header per RFC 6455 | Let Netty's handshaker handle standard handshake |
+| Header/frame payload too large | `400`/`413` or close per pipeline policy | Prevent unbounded accumulation |
 
-Đừng trả thông tin khác biệt “token tồn tại nhưng user bị khóa” hoặc “session thuộc tenant X” cho anonymous attacker. Không ghi raw cookie, `Sec-WebSocket-Key`, bearer token hoặc payload nhạy cảm trong log.
+Never return distinguishing messages like `"token exists but user locked"` or `"session belongs to tenant X"` to anonymous attackers. Never log raw cookies, `Sec-WebSocket-Key`, bearer tokens, or sensitive payloads.
 
-### 12.1. HTTP 403 không phải CORS block
+### 12.1. HTTP 403 Is Not a CORS Block
 
-Nếu server trả 403 do Origin policy, đó là kiểm soát trực tiếp của WebSocket endpoint. Nó không phụ thuộc browser CORS preflight hay `Access-Control-Allow-Origin`. Một non-browser client có thể giả Origin để vượt gate này nhưng vẫn phải qua authentication/authorization.
+When the server returns 403 due to Origin policy, that is direct enforcement by the WebSocket endpoint. It does not rely on browser CORS preflight or `Access-Control-Allow-Origin`. A non-browser client can spoof Origin to pass this check, yet must still pass authentication/authorization.
 
-### 12.2. Lỗi trước và sau 101
+### 12.2. Errors Before and After 101
 
 ```text
-Trước Upgrade:
+Before Upgrade:
   HTTP 400/401/403/404/426 + close
 
-Sau Upgrade:
+After Upgrade:
   WebSocket Close frame (1002, 1003, 1008, 1009, ...)
-  + close Channel khi phù hợp
+  + close Channel when appropriate
 ```
 
-Close code 1008 thường dùng cho policy violation, 1009 cho message too big và 1003 cho unsupported data. Không dùng code 1006 trên wire vì nó dành cho báo cáo đóng bất thường, không phải giá trị gửi trong Close frame. HTTP status không còn hiệu lực khi protocol đã chuyển sang WebSocket.
+Close code `1008` is commonly used for policy violations, `1009` for message too big, and `1003` for unsupported data. Never send code `1006` on the wire, as it is reserved for reporting abnormal closure rather than a Close frame status. HTTP statuses have no meaning once the protocol has switched to WebSocket.
 
-## 13. Bắt buộc authorization cho từng message quan trọng
+## 13. Enforcing Per-Message Authorization for Sensitive Actions
 
-Authentication ở handshake tạo principal cho Channel, nhưng người dùng có thể được phép đọc room A mà không được publish room B. Vì vậy **không** làm:
+Handshake authentication establishes a principal on the Channel, yet a user may be allowed to read room A while forbidden from publishing to room B. Therefore, **never** do:
 
 ```java
 if (channel.attr(PRINCIPAL).get() != null) {
@@ -1094,22 +1093,22 @@ if (channel.attr(PRINCIPAL).get() != null) {
 }
 ```
 
-Mẫu nguyên tắc:
+Standard pattern:
 
 ```text
 WebSocket Text message:
-  parse JSON / binary frame theo selected subprotocol
+  parse JSON / binary frame per selected subprotocol
     → validate type + schema + max bytes
-    → resolve tenant/room/target từ message
+    → resolve tenant/room/target from message
     → authorization(principal, action, resource)
     → bounded business dispatch
-    → response/result với correlation ID
+    → response/result with correlation ID
 ```
 
-### 13.1. Ví dụ kiểm tra quyền theo hành động
+### 13.1. Example Per-Action Permission Check
 
 ```java
-// PSEUDOCODE: schema và aclService do ứng dụng định nghĩa.
+// PSEUDOCODE: schema and aclService are defined by the application.
 Command command = parserFor(selectedProtocol).decode(text);
 if (!aclService.can(principal, command.action(),
                     command.resource())) {
@@ -1119,31 +1118,30 @@ if (!aclService.can(principal, command.action(),
 dispatchBounded(command);
 ```
 
-Các method là abstraction ứng dụng, không có sẵn trong Netty. Cần kiểm tra authorization ngay khi xử lý message vì role/ACL có thể đã thay đổi sau handshake.
+These methods are application abstractions, not built into Netty. Enforce authorization at message-processing time because roles/ACLs can change after the handshake.
 
-### 13.2. Subprotocol không cấp quyền
+### 13.2. Subprotocol Does Not Grant Permissions
 
-`chat.v2` có thể cho biết schema hỗ trợ `type: subscribe`, nhưng không tự cấp quyền subscribe mọi phòng chat. Ngay cả khi protocol và user đều hợp lệ, authorization từng action/tenant vẫn bắt buộc.
+`chat.v2` may indicate the schema supports `type: subscribe`, yet it does not grant permission to subscribe to every chat room. Even when both protocol and user are valid, per-action/per-tenant authorization remains mandatory.
 
+## 14. Session Expiry, Revocation, and Reconnect
 
-## 14. Session expiry, revocation và reconnect
+WebSockets can outlive the HTTP handshake. **A session accepted when opening the connection does not remain valid forever.** For sensitive applications, design:
 
-WebSocket có thể tồn tại lâu hơn HTTP handshake. **Session được chấp nhận lúc mở kết nối không có nghĩa nó còn hợp lệ mãi mãi.** Đối với ứng dụng nhạy cảm, cần thiết kế:
-
-- Expiry deadline theo session hoặc access token; đóng với WebSocket close code thích hợp khi session hết hạn.
-- Logout/account lock/revocation: đóng tất cả Channel của session liên quan hoặc bắt buộc reauthentication.
-- Thay đổi role/tenant: authorization cho từng action phải dùng trạng thái còn hiệu lực.
-- Reauthentication nếu được phép: tạm khóa actions nhạy cảm, deadline ngắn, fail-closed.
-- Reconnect: chạy lại đầy đủ Origin/auth/subprotocol checks; không tin lịch sử kết nối.
-- Cleanup: cancel timers, room subscriptions, pending requests và retained buffers khi Channel inactive.
+- Expiry deadline tied to the session or access token; close with an appropriate WebSocket close code upon expiration.
+- Logout/account lock/revocation: close all Channels tied to the affected session or require reauthentication.
+- Role/tenant changes: per-action authorization must evaluate current effective state.
+- Reauthentication if permitted: temporarily lock sensitive actions, enforce a short deadline, fail-closed.
+- Reconnect: re-run all Origin/auth/subprotocol checks; never trust past connection history.
+- Cleanup: cancel timers, room subscriptions, pending requests, and retained buffers on `channelInactive`.
 
 ```mermaid
 stateDiagram-v2
     [*] --> HANDSHAKE
-    HANDSHAKE --> REJECTED: Origin/auth/protocol không hợp lệ
+    HANDSHAKE --> REJECTED: Invalid Origin/auth/protocol
     HANDSHAKE --> OPEN: HTTP 101 + principal + selected protocol
     OPEN --> OPEN: Authorized message
-    OPEN --> REAUTH: Session gần hết hạn
+    OPEN --> REAUTH: Session nearing expiry
     REAUTH --> OPEN: Reauthentication OK
     REAUTH --> CLOSING: Timeout/revoked
     OPEN --> CLOSING: Logout/overload/policy
@@ -1152,17 +1150,17 @@ stateDiagram-v2
     CLOSED --> [*]
 ```
 
-### 14.1. Không suy session từ IP
+### 14.1. Do Not Infer Session from IP
 
-Nhiều người dùng có thể chung một IP qua NAT và một người dùng có thể chuyển IP vì VPN/mạng di động. `remoteAddress()` dùng cho network telemetry/limits, không thay session credential và identity đã xác minh.
+Multiple users may share an IP behind NAT, and one user may change IPs across VPNs or cellular networks. `remoteAddress()` is useful for network telemetry/limits, not for replacing verified session credentials and identity.
 
-### 14.2. Không block EventLoop khi revalidate
+### 14.2. Do Not Block EventLoop When Revalidating
 
-`EventLoop.schedule` thích hợp cho thời hạn nhẹ. Nếu cần truy cập Redis/DB/IdP, dùng async client hoặc bounded offload, sau đó dispatch kết quả trở lại Channel EventLoop trước khi đổi state. Callback cancellation/close phải trả quota và release đúng một lần.
+`EventLoop.schedule` works well for lightweight deadlines. If hitting Redis/DB/IdP is required, use an async client or bounded offload, then dispatch the result back to the Channel's EventLoop before mutating state. Cancellation/close callbacks must return quotas and release exactly once.
 
-## 15. Proxy, Host, SNI và trust boundary
+## 15. Proxies, Host, SNI, and Trust Boundaries
 
-Một WebSocket deployment thường có nhiều hop:
+A WebSocket deployment often spans multiple hops:
 
 ```text
 Browser at https://portal.example.test
@@ -1174,14 +1172,14 @@ Reverse proxy / CDN (TLS termination)
 Netty backend
 ```
 
-- `Origin` thường là **source browser origin**, không phải IP của Netty backend.
-- `Host` là HTTP target authority/virtual host, không phải credential.
-- `SNI` và TLS certificate/hostname validation thuộc transport security.
-- `Forwarded`/`X-Forwarded-Host`/`X-Forwarded-Proto` chỉ đáng tin nếu xuất phát từ proxy đã được cấu hình tin cậy và proxy ghi đè giá trị client tự gửi.
+- `Origin` is normally the **source browser origin**, not the Netty backend's IP.
+- `Host` is the HTTP target authority/virtual host, not a credential.
+- `SNI` and TLS certificate/hostname validation belong to transport security.
+- `Forwarded`/`X-Forwarded-Host`/`X-Forwarded-Proto` are trustworthy only when emitted by a configured trusted proxy that overwrites client-supplied values.
 
-Không xây dynamic origin allowlist từ `Host` hoặc `X-Forwarded-Host` chưa tin cậy. Không lấy chính việc kết nối đến backend từ một IP proxy làm bằng chứng người dùng đã được xác thực; nếu cần proxy authentication headers, phải khóa network boundary và xác thực hop.
+Never construct a dynamic origin allowlist from untrusted `Host` or `X-Forwarded-Host` headers. Never treat the fact that a connection arrived from a proxy IP as proof that the end user is authenticated; if relying on proxy-injected auth headers, lock down the network boundary and authenticate the hop.
 
-### 15.1. Môi trường tách riêng
+### 15.1. Separate Environments
 
 ```text
 Development: http://localhost:3000
@@ -1190,70 +1188,70 @@ Production:  https://portal.example.test:443
 Production:  https://admin.example.test:443
 ```
 
-Không đem các origin localhost/staging sang production nếu không có lý do được review. Tránh wildcard subdomain tùy tiện khi subdomain có thể bị takeover hoặc thuộc tenant khác.
+Do not carry localhost/staging origins into production without a reviewed reason. Avoid arbitrary wildcard subdomains when subdomains are vulnerable to takeover or belong to other tenants.
 
-## 16. Không trộn subprotocol, extensions và authentication
+## 16. Do Not Conflate Subprotocol, Extensions, and Authentication
 
-| Cơ chế | Header | Dữ liệu nào được thương lượng? |
+| Mechanism | Header | What is negotiated? |
 | --- | --- | --- |
-| WebSocket protocol version | `Sec-WebSocket-Version` | Wire handshake/framing version, thường 13 |
+| WebSocket protocol version | `Sec-WebSocket-Version` | Wire handshake/framing version, typically 13 |
 | Application subprotocol | `Sec-WebSocket-Protocol` | `chat.v1`, `chat.v2`, custom wire contract |
-| WebSocket extension | `Sec-WebSocket-Extensions` | Ví dụ `permessage-deflate` |
-| Origin policy | `Origin` | Browser context được phép |
+| WebSocket extension | `Sec-WebSocket-Extensions` | E.g., `permessage-deflate` |
+| Origin policy | `Origin` | Permitted browser context |
 | Session/auth | `Cookie`, `Authorization`, ticket | Principal/session |
 | TLS | TLS handshake, SNI | Encryption, server certificate/trust |
 
-### 16.1. Không dùng Sec-WebSocket-Protocol chở bearer token
+### 16.1. Do Not Carry Bearer Tokens in Sec-WebSocket-Protocol
 
-Browser cho phép gửi `Sec-WebSocket-Protocol` và server có thể lặp tên protocol được chọn trong response. Headers thường có trong proxy logs, tracing và developer tools. Token trong trường này dễ bị lộ và làm hỏng nghĩa application protocol. Dùng short-lived one-time ticket/secure cookie/first-message auth theo policy đã phân tích, không biến protocol ID thành password.
+Browsers allow sending `Sec-WebSocket-Protocol` and the server echoes the selected protocol name in the response. Headers routinely appear in proxy logs, tracing, and developer tools. Tokens placed there easily leak and corrupt application protocol semantics. Use short-lived one-time tickets/secure cookies/first-message auth per the analyzed policy instead of turning a protocol ID into a password.
 
-### 16.2. permessage-deflate cần policy riêng
+### 16.2. permessage-deflate Needs Its Own Policy
 
-Nếu bật `Sec-WebSocket-Extensions: permessage-deflate` trong tương lai:
+If enabling `Sec-WebSocket-Extensions: permessage-deflate` in the future:
 
-- Kiểm tra đúng extension negotiation của client/server; `chat.v2` không có nghĩa compression tự được bật.
-- Giới hạn **decompressed message bytes**, không chỉ compressed frame bytes.
-- Đo CPU/memory per connection và context takeover behavior.
-- Đánh giá length side-channel khi nén secrets cùng attacker-controlled input.
-- Test fragmented text/binary frames, cancellation, oversized body và cleanup.
+- Verify proper client/server extension negotiation; `chat.v2` does not automatically enable compression.
+- Bound **decompressed message bytes**, not only compressed frame bytes.
+- Measure per-connection CPU/memory and context-takeover behavior.
+- Evaluate length side-channels when compressing secrets alongside attacker-controlled input.
+- Test fragmented text/binary frames, cancellations, oversized bodies, and cleanup.
 
-Demo chủ động `allowExtensions(false)` để cô lập bài toán Origin/auth/subprotocol.
+The demo intentionally sets `allowExtensions(false)` to isolate the Origin/auth/subprotocol problem.
 
-### 16.3. Masking không phải danh tính
+### 16.3. Masking Is Not Identity
 
-Client-to-server WebSocket frames phải được masked theo RFC 6455, server-to-client frames không mask. Kiểm tra masking là protocol validation, **không thay authentication** và không giúp tin Origin do non-browser client tự tạo.
+Client-to-server WebSocket frames must be masked per RFC 6455; server-to-client frames are unmasked. Checking masking is protocol validation—it **does not replace authentication** and does not make a non-browser client's forged Origin trustworthy.
 
-### 16.4. WebSocket over HTTP/2 là cơ chế khác
+### 16.4. WebSocket over HTTP/2 Is a Different Mechanism
 
-WebSocket chạy trên HTTP/2 qua extended CONNECT (RFC 8441) không dùng HTTP/1.1 `Upgrade` theo đúng cùng pipeline. Cần HTTP/2 stream handlers, SETTINGS negotiation, subprotocol validation và origin/auth policy tương ứng. Không copy nguyên `WebSocketServerProtocolHandler` HTTP/1.1 sang HTTP/2 rồi tự kết luận hoạt động.
+WebSocket over HTTP/2 via extended CONNECT (RFC 8441) does not use HTTP/1.1 `Upgrade` over the exact same pipeline. It requires HTTP/2 stream handlers, `SETTINGS` negotiation, subprotocol validation, and corresponding origin/auth policies. Never copy HTTP/1.1 `WebSocketServerProtocolHandler` onto HTTP/2 and assume it works.
 
-## 17. Giới hạn, backpressure và ByteBuf ownership
+## 17. Limits, Backpressure, and ByteBuf Ownership
 
-Sau `101`, HTTP `HttpObjectAggregator` không còn là bộ giới hạn cho WebSocket business frames. Cần bảo vệ nhiều lớp:
+After `101`, HTTP `HttpObjectAggregator` no longer bounds WebSocket business frames. Multi-layer protection is needed:
 
-| Tài nguyên | Biện pháp |
+| Resource | Mitigation |
 | --- | --- |
 | Handshake initial line/headers | `HttpServerCodec` size limits |
 | Handshake HTTP body | `HttpObjectAggregator(maxContentLength)` |
-| Handshake chờ auth | Deadline, concurrency cap |
-| Số connections/user | Per-principal/per-tenant quota |
+| Pending handshake auth | Deadlines, concurrency caps |
+| Connections/user | Per-principal/per-tenant quotas |
 | Frame payload | `maxFramePayloadLength` |
 | Fragmented logical message | `WebSocketFrameAggregator(maxContentLength)` |
 | Message schema | JSON depth, field counts, body length |
-| Messages/s | Rate limit theo principal và Channel |
+| Messages/s | Rate limits per principal and Channel |
 | Outbound buffer | `Channel.isWritable()`, hard pending byte cap |
-| Business I/O | Bounded async executor, không block EventLoop |
+| Business I/O | Bounded async executor, never block EventLoop |
 | Liveness | Ping/pong, idle & total deadlines |
 | Session lifetime | Expiry/revocation |
 | Room subscriptions | Max count, cleanup on close |
 
-### 17.1. Không biến writability thành hard limit giả
+### 17.1. Do Not Mistake Writability for a Hard Limit
 
-`WriteBufferWaterMark` khiến Channel chuyển sang trạng thái unwritable khi outbound queue quá lớn, nhưng không tự dừng producer. Application phải giới hạn số ByteBuf đang chờ, tạm dừng nguồn dữ liệu và đóng khi client tiêu thụ quá chậm. `setAutoRead(false)` không thay thế quota message/inflight work.
+`WriteBufferWaterMark` flips the Channel to unwritable when the outbound queue grows too large, yet does not stop producers automatically. The application must bound pending `ByteBuf`s, pause data producers, and close persistently slow clients. `setAutoRead(false)` does not replace message/in-flight work quotas.
 
-### 17.2. Reference counting của WebSocketFrame
+### 17.2. Reference Counting of WebSocketFrame
 
-`TextWebSocketFrame` và `BinaryWebSocketFrame` là `ByteBufHolder`. `SimpleChannelInboundHandler<WebSocketFrame>` mặc định auto-release inbound frame sau callback. Đừng giữ `frame.content()` trong async task mà không copy/retain.
+`TextWebSocketFrame` and `BinaryWebSocketFrame` are `ByteBufHolder`s. `SimpleChannelInboundHandler<WebSocketFrame>` auto-releases inbound frames after the callback by default. Do not keep `frame.content()` in an async task without copying or retaining.
 
 ```java
 @Override
@@ -1269,23 +1267,23 @@ protected void channelRead0(
     frame.content().getBytes(
         frame.content().readerIndex(), snapshot);
 
-    // Worker sở hữu snapshot; quota trả đúng một lần
-    // dù thành công, timeout, rejection hay cancellation.
+    // Worker owns snapshot; quota is returned exactly once
+    // across success, timeout, rejection, or cancellation.
     submitBounded(snapshot);
 }
 ```
 
-`MAX_MESSAGE`, `quota` và `submitBounded` ở đây là abstraction ứng dụng, không phải API Netty tích hợp sẵn. Nếu dùng `retain()` thay vì copy, mỗi retain cần một release đúng owner, kể cả khi Channel close.
+`MAX_MESSAGE`, `quota`, and `submitBounded` here are application abstractions, not built-in Netty APIs. If using `retain()` instead of copying, every retain needs one matching release on the proper owner, including on Channel close.
 
-### 17.3. WebSocket không tự có application ACK
+### 17.3. WebSocket Has No Built-in Application ACK
 
-`ctx.writeAndFlush(new TextWebSocketFrame(...))` báo kết quả ghi local theo transport, không chứng minh peer đã đọc/xử lý nghiệp vụ. Nếu cần reliability end-to-end, thiết kế message ID, application ACK, timeout/deduplication và giới hạn pending requests theo subprotocol.
+`ctx.writeAndFlush(new TextWebSocketFrame(...))` reports local transport write completion, not that the peer read or processed the business operation. If end-to-end reliability is required, design message IDs, application ACKs, timeouts/deduplication, and bounded pending requests per subprotocol.
 
-## 18. Kiểm thử Origin/auth/subprotocol gate bằng EmbeddedChannel
+## 18. Testing the Origin/Auth/Subprotocol Gate with EmbeddedChannel
 
-`EmbeddedChannel` cho phép đưa `DefaultFullHttpRequest` trực tiếp vào `OriginAuthGate`, không cần socket hay HTTP parser. Mục tiêu là kiểm tra **forward vs reject**, HTTP status và reference counting. Đặt test Java cùng package với `SecureWebSocketServer`; các nested classes của demo có package-private visibility.
+`EmbeddedChannel` lets us feed `DefaultFullHttpRequest` directly into `OriginAuthGate` without sockets or an HTTP parser. The goal is verifying **forward vs. reject**, HTTP status, and reference counting. Place the Java test in the same package as `SecureWebSocketServer`; the demo's nested classes have package-private visibility.
 
-### 18.1. Mã WebSocketGateEmbeddedTest.java
+### 18.1. Code: WebSocketGateEmbeddedTest.java
 
 ```java
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -1425,41 +1423,40 @@ public final class WebSocketGateEmbeddedTest {
 }
 ```
 
-### 18.2. Điều test chứng minh
+### 18.2. What the Tests Prove
 
-- Chỉ request có Origin, cookie và subprotocol hợp lệ được forward.
-- Origin khác scheme/host/port bị từ chối dù cookie đúng.
-- Thiếu/sai session không được phép nâng cấp.
-- Thiếu hoặc unsupported subprotocol bị từ chối.
-- Input `FullHttpRequest` bị reject có `refCnt()==0`; input được accepted có ownership đúng cho downstream/test.
-- Principal được gắn vào Channel attribute sau xác thực.
+- Only requests with valid Origin, cookie, and subprotocol are forwarded.
+- An Origin with a different scheme/host/port is rejected even with a valid cookie.
+- Missing/invalid sessions cannot upgrade.
+- Missing or unsupported subprotocols are rejected.
+- Rejected `FullHttpRequest` inputs have `refCnt()==0`; accepted inputs have exact ownership for downstream/test.
+- Principal is attached to a Channel attribute after authentication.
 
-**Giới hạn:** Test chỉ kiểm tra security gate, chưa kiểm tra RFC 6455 `Sec-WebSocket-Accept`, `101` hoặc frame masking. Cần test toàn pipeline tiếp theo.
+**Limitation:** This test covers only the security gate, not RFC 6455 `Sec-WebSocket-Accept`, `101`, or frame masking. Add full-pipeline tests next.
 
-### 18.3. Ca kiểm thử âm tính nên bổ sung
+### 18.3. Negative Test Cases to Add
 
 ```text
-Origin absent, "null", empty, hoặc có hai header values
+Origin absent, "null", empty, or two header values
 Origin http://localhost:3000.attacker.invalid
 Origin http://localhost:3000@attacker.invalid
-Origin https://localhost:3000 (scheme khác)
-Origin http://localhost:3001 (port khác)
+Origin https://localhost:3000 (different scheme)
+Origin http://localhost:3001 (different port)
 Sec-WebSocket-Protocol: CHAT.V2
 Sec-WebSocket-Protocol: chat.v2, chat.v2
-Sec-WebSocket-Protocol trống
-Cookie có session trùng/ambiguous
+Empty Sec-WebSocket-Protocol
+Cookie with duplicate/ambiguous session
 Method POST, URI /ws/other
-Credential quá dài, header quá dài
+Oversized credential, oversized header
 ```
 
-Với Origin parser, test cả IPv6, default port, IDN/punycode và proxy trusted headers nếu ứng dụng triển khai chúng. Không suy rằng test một URL prefix là đủ để chống CSWSH.
+For Origin parsers, also test IPv6, default ports, IDN/punycode, and trusted proxy headers if implemented. Never assume testing a single URL prefix is enough against CSWSH.
 
+## 19. Testing HTTP 101 and Selected Subprotocol
 
-## 19. Kiểm thử HTTP 101 và subprotocol được chọn
+To verify **HTTP Upgrade** properly, pass raw HTTP/1.1 requests through `HttpServerCodec` → `HttpObjectAggregator` → gate → `WebSocketServerProtocolHandler`. Then drain outbound bytes from `EmbeddedChannel` to inspect the HTTP response and `Sec-WebSocket-Protocol`.
 
-Để kiểm tra đúng **HTTP Upgrade**, đưa raw HTTP/1.1 request qua `HttpServerCodec` → `HttpObjectAggregator` → gate → `WebSocketServerProtocolHandler`. Sau đó lấy outbound bytes của `EmbeddedChannel` để xem HTTP response và `Sec-WebSocket-Protocol`.
-
-### 19.1. Mã WebSocketHandshakeEmbeddedTest.java
+### 19.1. Code: WebSocketHandshakeEmbeddedTest.java
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -1584,215 +1581,215 @@ public final class WebSocketHandshakeEmbeddedTest {
 }
 ```
 
-### 19.2. Những gì test chứng minh
+### 19.2. What the Tests Prove
 
-- Request hợp lệ đi qua gate và nhận `101 Switching Protocols`.
-- `Sec-WebSocket-Protocol` server gửi khớp token client đề xuất.
-- Request đến từ Origin không được phép không nhận `101` dù cookie đúng.
-- Outbound HTTP bytes được thu từ **tất cả** ByteBuf của `EmbeddedChannel`, không giả định HTTP codec chỉ tạo một buffer.
-- Test release từng ByteBuf được lấy ra và giải phóng queued messages khi kết thúc.
+- Valid requests pass the gate and receive `101 Switching Protocols`.
+- `Sec-WebSocket-Protocol` sent by the server matches the client-offered token.
+- Requests from disallowed Origins do not receive `101` even with a valid cookie.
+- Outbound HTTP bytes are collected across **all** `ByteBuf`s from `EmbeddedChannel` rather than assuming the HTTP codec emits only one buffer.
+- The test releases every retrieved `ByteBuf` and drains queued messages on completion.
 
-Đây là pipeline test trong process, **chưa** kiểm chứng browser cookie policy, TLS, load balancer hoặc WebSocket framing mask trên socket thật. Những vấn đề đó cần integration test.
+This is an in-process pipeline test and **does not** verify browser cookie policies, TLS, load balancers, or WebSocket frame masking on real sockets. Those require integration tests.
 
-### 19.3. Test giao thức không đồng thuận
+### 19.3. Testing Non-Matching Protocols
 
-Đổi `Sec-WebSocket-Protocol` thành `unknown.v1`, `CHAT.V2` hoặc bỏ header. Gate của demo phải từ chối trước `101`. Đổi thành `chat.v1` thì server phải trả protocol v1, và application parser dùng đúng v1. Nếu cả v1/v2 được gửi, cần đo selection của bản Netty đang dùng; không tự đoán priority chưa test.
+Change `Sec-WebSocket-Protocol` to `unknown.v1`, `CHAT.V2`, or omit the header. The demo gate must reject before `101`. Change it to `chat.v1` and the server must return `chat.v1`, with the application parser using `v1`. If both `v1`/`v2` are sent, measure selection behavior in your exact Netty version rather than guessing untested priority.
 
-### 19.4. Test masking và text frames trên transport
+### 19.4. Testing Masking and Text Frames over Transport
 
-Trong integration test, browser hoặc WebSocket client đúng chuẩn gửi client-to-server **masked** frames. Server phải decode được và không chấp nhận malformed/unmasked frames khi client masking là bắt buộc. Đồng thời kiểm tra server-to-client frames không được masked.
+In integration tests, browsers or compliant WebSocket clients send client-to-server **masked** frames. The server must decode them and reject malformed/unmasked frames when client masking is mandatory. Also verify server-to-client frames are unmasked.
 
-Nếu dùng `EmbeddedChannel` để kiểm tra frame level, nên tạo một client pipeline có WebSocket frame encoder (với masking phía client) và một server pipeline có decoder tương ứng; trao đổi `ByteBuf` ở hai phía rồi assert text/binary/control semantics. Không tạo frames thủ công sai chuẩn rồi coi kết quả là interoperability.
+When using `EmbeddedChannel` for frame-level testing, create a client pipeline with a WebSocket frame encoder (with client-side masking) and a server pipeline with the corresponding decoder; pass `ByteBuf`s between both sides and assert text/binary/control semantics. Never construct non-compliant frames by hand and call the result interoperability.
 
-## 20. Ma trận kiểm thử trên mạng thật
+## 20. Real-Network Test Matrix
 
-Bộ kiểm thử nên chạy trên `ws://` loopback cho demo và `wss://` staging/production-like, sử dụng browser cùng các native clients thực tế.
+Tests should run on loopback `ws://` for demos and staging/production-like `wss://` using real browsers and native clients.
 
-| Trường hợp | Dữ liệu/kịch bản | Kết quả |
+| Case | Data / scenario | Result |
 | --- | --- | --- |
-| Origin allowlist | Browser từ trang được phép | Handshake thành công nếu auth hợp lệ |
-| Cross-origin browser | Trang không được phép, cookie vẫn có thể được gửi | Từ chối trước 101 |
-| Origin thiếu | Native/no Origin vào browser-only endpoint | Từ chối theo policy |
-| Origin giá trị null | Sandboxed/opaque origin | Từ chối trừ khi có ngoại lệ đã review |
-| Host suffix spoof | `https://portal.example.test.evil.invalid` | Từ chối |
-| Scheme/port mismatch | HTTP thay HTTPS, port khác | Từ chối |
-| Duplicate Origin headers | Hai header hoặc list không hợp lệ | Từ chối |
-| Session hợp lệ | Cookie đúng, chưa hết hạn | Có principal attr, có thể nâng cấp |
-| Session thiếu/sai/hết hạn | Không xác thực được | Từ chối trước 101 |
-| Session bị thu hồi khi đang mở | Logout hoặc revoke | Đóng hoặc reauthenticate theo policy |
-| Auth store chậm | Timeout/rejection | Không block EventLoop, cleanup |
-| No subprotocol | Thiếu Sec-WebSocket-Protocol | Từ chối khi protocol bắt buộc |
-| Unknown-only subprotocol | `other.v1` | Không 101 |
-| Offered supported | `chat.v1` hoặc `chat.v2` | Chọn đúng một offered protocol |
-| Case mismatch | `CHAT.V2` | Không coi bằng `chat.v2` nếu policy strict |
-| Invalid WebSocket key/version | RFC 6455 malformed | Netty từ chối handshake |
-| Frame quá lớn | Quá maxFrame hoặc max logical message | Đóng 1009 / reject theo policy |
-| Fragmented text | Text + continuation frames | Không bỏ byte, không vượt cap |
-| Unmasked client frame | Protocol invalid | Từ chối theo decoder policy |
-| Ping/Pong | Heartbeat từ client/server | Đáp ứng/timeout policy đúng |
-| Unauthorized business action | User join room không được phép | Reject/close, không lộ data |
-| Rate flood | Quá messages/s | Throttle/drop/close có quota |
-| Slow receiver | Server gửi nhanh, client đọc chậm | Bounded queue, backpressure |
-| Reconnect | Close rồi kết nối lại | Revalidate Origin/auth/subprotocol |
-| TLS invalid certificate | Browser/native client | Không bỏ qua certificate validation |
-| Proxy Upgrade | Reverse proxy có hỗ trợ WebSocket | Headers/connection lifecycle đúng |
-| HTTP/2 extended CONNECT | Nếu bật RFC 8441 | Test handler riêng, không giả định Upgrade |
-| Shutdown | Channel có subscriptions/timers | Cleanup không leak |
+| Origin allowlist | Browser from permitted page | Handshake succeeds if auth is valid |
+| Cross-origin browser | Disallowed page; cookie may still be sent | Rejected before 101 |
+| Missing Origin | Native/no Origin hits browser-only endpoint | Rejected per policy |
+| `null` Origin | Sandboxed/opaque origin | Rejected unless reviewed exception exists |
+| Host suffix spoof | `https://portal.example.test.evil.invalid` | Rejected |
+| Scheme/port mismatch | HTTP instead of HTTPS, wrong port | Rejected |
+| Duplicate Origin headers | Two headers or invalid list | Rejected |
+| Valid session | Valid cookie, unexpired | Principal attr set, eligible to upgrade |
+| Missing/invalid/expired session | Cannot authenticate | Rejected before 101 |
+| Session revoked while open | Logout or revoke | Close or reauthenticate per policy |
+| Slow auth store | Timeout/rejection | Never block EventLoop, clean up |
+| No subprotocol | Missing `Sec-WebSocket-Protocol` | Rejected when protocol is mandatory |
+| Unknown-only subprotocol | `other.v1` | No 101 |
+| Supported offer | `chat.v1` or `chat.v2` | Selects exactly one offered protocol |
+| Case mismatch | `CHAT.V2` | Not treated as `chat.v2` under strict policy |
+| Invalid WebSocket key/version | Malformed RFC 6455 | Netty rejects handshake |
+| Oversized frame | Exceeds maxFrame or max logical message | Close 1009 / reject per policy |
+| Fragmented text | Text + continuation frames | No dropped bytes, within cap |
+| Unmasked client frame | Protocol violation | Rejected per decoder policy |
+| Ping/Pong | Heartbeat from client/server | Proper response/timeout policy |
+| Unauthorized business action | User joins forbidden room | Reject/close, leak no data |
+| Rate flood | Exceeds messages/s | Throttle/drop/close with quota |
+| Slow receiver | Server sends fast, client reads slowly | Bounded queues, backpressure |
+| Reconnect | Close then reconnect | Revalidate Origin/auth/subprotocol |
+| Invalid TLS certificate | Browser/native client | Never bypass certificate validation |
+| Proxy Upgrade | WebSocket-capable reverse proxy | Headers/connection lifecycle intact |
+| HTTP/2 extended CONNECT | If RFC 8441 enabled | Test dedicated handler, do not assume Upgrade |
+| Shutdown | Channels holding subscriptions/timers | Clean up without leaks |
 
-### 20.1. Bảo vệ trước trạng thái half-open
+### 20.1. Protecting Against Half-Open States
 
-WebSocket ping/pong dùng kiểm tra liveness, nhưng không thay tổng session deadline. Một connection có thể đang gửi ping hợp lệ mà vẫn thực hiện hành vi không được phép. Phải giám sát cả heartbeat, authentication lifetime và action authorization.
+WebSocket ping/pong checks liveness, yet does not replace overall session deadlines. A connection may keep sending valid pings while performing unauthorized actions. Monitor heartbeats, authentication lifetimes, and action authorization together.
 
-### 20.2. Tránh thay đổi security policy theo IP
+### 20.2. Avoid Relying on IP for Security Policy
 
-Nếu app chạy sau proxy, nguồn `remoteAddress()` thường là địa chỉ proxy. Rate limiting cần hiểu trusted proxy configuration và identity/session. Đừng chỉ cho phép Origin do proxy thêm vào mà bỏ qua việc client có thể tự giả Origin.
+When running behind a proxy, `remoteAddress()` is usually the proxy's address. Rate limiting must account for trusted proxy configs and identity/sessions. Never allow Origin solely because a proxy added headers while ignoring that clients can spoof Origin themselves.
 
-### 20.3. Khi Browser không gửi Cookie như mong đợi
+### 20.3. When Browsers Do Not Send Cookies as Expected
 
-Kiểm tra cookie `Domain`, `Path`, `SameSite`, `Secure`, URL `ws://` vs `wss://`, cross-site context và policy browser. Không sửa bằng cách vô hiệu Origin check hoặc chuyển long-lived session token vào query string. Nếu cần cross-site access chính đáng, phải thiết kế ticket/auth contract có kiểm chứng và threat review.
+Check cookie `Domain`, `Path`, `SameSite`, `Secure`, `ws://` vs. `wss://`, cross-site context, and browser policies. Do not fix it by disabling Origin checks or moving long-lived session tokens into query strings. If legitimate cross-site access is needed, design a vetted, threat-reviewed ticket/auth contract.
 
-## 21. Observability và cảnh báo
+## 21. Observability and Alerting
 
-Ghi nhận kết quả security gate và handshake **không kèm bí mật**. Một số metrics hữu ích:
+Record security-gate and handshake outcomes **without secrets**. Useful metrics:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| `ws_handshake_attempts_total{result="accepted"}` | Tỷ lệ Upgrade được chấp nhận |
-| `ws_handshake_rejected_total{reason="origin"}` | Nguồn bị Origin policy chặn |
-| `ws_handshake_rejected_total{reason="auth"}` | Xác thực thất bại |
-| `ws_handshake_rejected_total{reason="subprotocol"}` | Không thỏa thuận được protocol |
-| `ws_handshake_latency_seconds` | Thời gian từ HTTP GET tới 101/reject |
-| `ws_connections_active{protocol="chat.v2"}` | Connections theo subprotocol đã chọn |
-| `ws_messages_received_total{type=...}` | Thống kê message types đã validate |
-| `ws_messages_rejected_total{reason=...}` | Schema/authorization/quota rejects |
-| `ws_frames_too_large_total` | Frame/message vượt giới hạn |
+| `ws_handshake_attempts_total{result="accepted"}` | Accepted Upgrade rate |
+| `ws_handshake_rejected_total{reason="origin"}` | Requests blocked by Origin policy |
+| `ws_handshake_rejected_total{reason="auth"}` | Failed authentications |
+| `ws_handshake_rejected_total{reason="subprotocol"}` | Failed protocol negotiations |
+| `ws_handshake_latency_seconds` | Duration from HTTP GET to 101/reject |
+| `ws_connections_active{protocol="chat.v2"}` | Active connections per selected subprotocol |
+| `ws_messages_received_total{type=...}` | Validated message types |
+| `ws_messages_rejected_total{reason=...}` | Schema/authorization/quota rejections |
+| `ws_frames_too_large_total` | Oversized frames/messages |
 | `ws_outbound_pending_bytes` | Backpressure/memory pressure |
-| `ws_connection_duration_seconds` | Tuổi thọ kết nối |
-| `ws_session_revocations_total` | Disconnect do session revoke |
-| `ws_close_total{code=...}` | Lý do WebSocket close |
+| `ws_connection_duration_seconds` | Connection lifetime |
+| `ws_session_revocations_total` | Disconnects due to session revocation |
+| `ws_close_total{code=...}` | WebSocket close reasons |
 
-### 21.1. Không log raw credentials
+### 21.1. Do Not Log Raw Credentials
 
-Tránh log raw `Cookie`, `Authorization`, one-time ticket, WebSocket body, identity secrets hay full URL chứa query token. Metrics labels phải có cardinality thấp như `originPolicy="allowed/denied"`, `subprotocol="chat.v1/chat.v2"`, `errorClass`, không dùng raw session/user/IP làm label.
+Avoid logging raw `Cookie`, `Authorization`, one-time tickets, WebSocket bodies, identity secrets, or full URLs carrying query tokens. Metric labels must stay low-cardinality—like `originPolicy="allowed/denied"`, `subprotocol="chat.v1/chat.v2"`, `errorClass`—never raw sessions, users, or IPs.
 
-### 21.2. Dấu hiệu vận hành bất thường
+### 21.2. Abnormal Operational Signals
 
-Một đợt tăng `origin_reject` có thể là CSWSH probing hoặc lỗi cấu hình frontend origin. `auth_reject` tăng có thể do session expire, cookie scope hoặc tấn công. `subprotocol_reject` tăng sau deploy thường báo frontend/backend version mismatch. Hãy phân biệt security incident và rollout mismatch trước khi đổi policy.
+A spike in `origin_reject` can indicate CSWSH probing or a frontend origin misconfiguration. Rising `auth_reject` can indicate expired sessions, cookie scope issues, or attacks. Rising `subprotocol_reject` after a deploy typically signals frontend/backend version mismatch. Distinguish security incidents from rollout mismatches before changing policy.
 
-### 21.3. Đừng biến origin allowlist thành cấu hình im lặng
+### 21.3. Do Not Make Origin Allowlists Silent Configuration
 
-Khi deploy, nên log **danh sách Origin đã chuẩn hóa** ở mức metadata không nhạy cảm, config revision và phiên bản subprotocols mà server hỗ trợ. Có staging integration test để xác nhận frontend origin thực đã được allow, thay vì tắt kiểm tra cho qua.
+At deploy time, log the **normalized Origin allowlist** as non-sensitive metadata, config revision, and supported subprotocol versions. Run staging integration tests verifying the real frontend origin is allowed rather than disabling checks to unblock traffic.
 
-## 22. Những sai lầm thường gặp
+## 22. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tin cấu hình CORS đã bảo vệ WebSocket | CSWSH vẫn xảy ra | Origin allowlist ở WS handshake |
-| Chấp nhận Origin chỉ vì nó có header | Attacker site vẫn kết nối | So sánh chính xác scheme/host/port |
-| Kiểm tra Origin bằng `startsWith` | Suffix spoofing | Parse URI và canonicalize |
-| Cho phép mọi Origin với cookie session | Cross-site action/read khi cookie được gửi | Strict browser allowlist |
-| Coi Origin là authentication | Native client có thể giả Origin | Session/token/mTLS + authorization |
-| Cho phép `Origin: null` mặc định | Opaque origin ngoài dự kiến | Reject trừ khi policy riêng |
-| Tin `X-Forwarded-Host` từ client | Origin allowlist bypass | Chỉ tin trusted proxies |
-| Chỉ kiểm tra cookie tồn tại | Chấp nhận session giả/hết hạn | Verify expiry/revocation/tenant |
-| Dùng WebSocket JS với custom Authorization header không có trong API | Client không chạy | Cookie hoặc ticket flow phù hợp |
-| Đưa bearer token vào Sec-WebSocket-Protocol | Leak/log, sai protocol meaning | Token channel tách biệt |
-| Cho token dài hạn vào URL query | Leak qua logs/tracing | One-time ticket + redaction nếu cần |
-| Chỉ xác thực sau 101, nhưng vẫn xử lý business frames | Lộ dữ liệu cho client chưa auth | Gate trước Upgrade hoặc locked state |
-| Cho unknown-only subprotocol vẫn Upgrade | Không thống nhất payload format | Reject nếu protocol bắt buộc |
-| Trả protocol không được client đề xuất | Browser/peer từ chối handshake | Chọn từ intersection |
-| Coi `chat.v2` là permission grant | Unauthorized actions | Per-message authorization |
-| Handler tự release request đã forward | Use-after-release/double release | Một owner, rõ đường forward/reject |
-| Giữ ByteBuf sau auto-release | Leak/IllegalReferenceCountException | Snapshot/retain có cleanup |
-| Dùng HttpObjectAggregator làm WebSocket frame cap | Frame flooding | WebSocketFrameAggregator + quotas |
-| Quên session expiry trên kết nối dài | Revoked user vẫn giữ connection | Expiry/revocation/reauth |
-| Bật permessage-deflate không có decoded quota | Memory/CPU abuse | Compression policy/limits |
-| Gửi HTTP 401 sau khi đã 101 | HTTP bytes sai wire protocol | WebSocket close frame |
-| Bỏ qua TLS certificate verification | MITM credential/session | WSS + verify trust/SNI/hostname |
-| Chỉ test EmbeddedChannel | Không thấy browser cookies/proxy/TLS | Integration tests |
+| Assuming CORS protects WebSockets | CSWSH still possible | Enforce Origin allowlist at WS handshake |
+| Accepting Origin just because the header exists | Attacker sites still connect | Exact comparison of scheme/host/port |
+| Checking Origin with `startsWith` | Suffix spoofing | Parse URI and canonicalize |
+| Allowing any Origin with session cookies | Cross-site actions/reads via cookies | Strict browser allowlist |
+| Treating Origin as authentication | Native clients can spoof Origin | Session/token/mTLS + authorization |
+| Allowing `Origin: null` by default | Unexpected opaque origins | Reject unless explicit policy |
+| Trusting client-supplied `X-Forwarded-Host` | Origin allowlist bypass | Trust only configured trusted proxies |
+| Checking only that a cookie is present | Accepts fake/expired sessions | Verify expiry/revocation/tenant |
+| Using JS WebSocket with nonexistent custom `Authorization` header | Client fails to run | Use cookie or ticket flow |
+| Putting bearer tokens in `Sec-WebSocket-Protocol` | Leaks/logs, breaks protocol meaning | Separate token channel |
+| Putting long-lived tokens in URL query | Leaks in logs/traces | One-time ticket + redaction if needed |
+| Authenticating only after 101 while allowing business frames | Leaks data to unauthenticated clients | Gate before Upgrade or locked state |
+| Upgrading unknown-only subprotocols anyway | No agreed payload format | Reject if protocol is mandatory |
+| Returning a protocol not offered by the client | Browser/peer rejects handshake | Pick from intersection |
+| Treating `chat.v2` as an authorization grant | Unauthorized actions | Per-message authorization |
+| Gate releasing a forwarded request | Use-after-release/double release | One owner, clear forward/reject paths |
+| Holding `ByteBuf` past auto-release | Leaks/`IllegalReferenceCountException` | Snapshot/retain with cleanup |
+| Using `HttpObjectAggregator` as WebSocket frame cap | Frame flooding | `WebSocketFrameAggregator` + quotas |
+| Forgetting session expiry on long-lived connections | Revoked users keep connections open | Expiry/revocation/reauth |
+| Enabling `permessage-deflate` without decoded quotas | Memory/CPU abuse | Compression policies/limits |
+| Sending HTTP 401 after 101 | Wrong-protocol HTTP bytes on wire | WebSocket close frame |
+| Skipping TLS certificate verification | MITM steals credentials/sessions | WSS + verify trust/SNI/hostname |
+| Testing only with `EmbeddedChannel` | Misses browser cookies/proxies/TLS | Write integration tests |
 
-## 23. Bài tập thực hành
+## 23. Practical Exercises
 
-**Bài 1 — Origin exact match.** Tạo allowlist `https://portal.example.test:443` và kiểm tra allowed/disallowed cases: port mặc định, scheme khác, suffix domain, userinfo, null/missing, duplicate Origin.
+**Exercise 1 — Origin exact match.** Create an allowlist for `https://portal.example.test:443` and test allowed/disallowed cases: default port, different scheme, domain suffix, userinfo, null/missing, duplicate Origin.
 
-**Bài 2 — CSWSH threat model.** Vẽ luồng browser đã đăng nhập, attacker site gọi WebSocket server. Chỉ ra lúc cookie có thể được gửi và nơi Origin gate chặn truy cập.
+**Exercise 2 — CSWSH threat model.** Diagram a logged-in browser while an attacker site calls the WebSocket server. Show when cookies can be sent and where the Origin gate blocks access.
 
-**Bài 3 — CORS khác WebSocket.** Giải thích vì sao `Access-Control-Allow-Origin` cho REST endpoint không thể thay `Origin` check trong WS handshake.
+**Exercise 3 — CORS differs from WebSocket.** Explain why `Access-Control-Allow-Origin` on a REST endpoint cannot replace `Origin` checking in the WS handshake.
 
-**Bài 4 — Gate trước Upgrade.** Dùng `ChannelInboundHandlerAdapter` và `FullHttpRequest` để trả HTTP 403 trước `WebSocketServerProtocolHandler` khi Origin sai; test không xuất `101`.
+**Exercise 4 — Gate before Upgrade.** Use `ChannelInboundHandlerAdapter` and `FullHttpRequest` to return HTTP 403 ahead of `WebSocketServerProtocolHandler` on invalid Origin; test that no `101` is emitted.
 
-**Bài 5 — Ownership.** Thử forward request từ `SimpleChannelInboundHandler<FullHttpRequest>` có auto-release mà không retain để quan sát lỗi trong test. Sửa bằng `ChannelInboundHandlerAdapter` hoặc chuyển ownership đúng.
+**Exercise 5 — Ownership.** Attempt forwarding a request from an auto-releasing `SimpleChannelInboundHandler<FullHttpRequest>` without calling `retain` and observe the failure in tests. Fix with `ChannelInboundHandlerAdapter` or proper ownership transfer.
 
-**Bài 6 — Session cookie.** Thay `DemoSessionVerifier` bằng interface `SessionVerifier` đọc session cache async, có expiry/revoke/tenant; không block EventLoop.
+**Exercise 6 — Session cookie.** Replace `DemoSessionVerifier` with a `SessionVerifier` interface reading an async session cache with expiry/revocation/tenant checks without blocking the EventLoop.
 
-**Bài 7 — Browser credential.** Trình bày cách browser WebSocket JS dùng cookie session và vì sao không thể tự set header `Authorization` như với fetch.
+**Exercise 7 — Browser credentials.** Explain how browser JS WebSocket uses session cookies and why it cannot set a custom `Authorization` header as `fetch` does.
 
-**Bài 8 — One-time ticket.** Thiết kế ticket có expiry rất ngắn, single-use nonce, audience và redaction. Phân tích trade-off nếu ticket đi qua query string.
+**Exercise 8 — One-time ticket.** Design a ticket with very short expiry, single-use nonce, audience, and log redaction. Analyze the trade-offs if the ticket travels via query string.
 
-**Bài 9 — Subprotocol bắt buộc.** Server hỗ trợ `chat.v2,chat.v1`; test `chat.v2`, `chat.v1`, unknown-only, missing, duplicates, khác casing.
+**Exercise 9 — Mandatory subprotocol.** Server supports `chat.v2,chat.v1`; test `chat.v2`, `chat.v1`, unknown-only, missing, duplicates, and case mismatches.
 
-**Bài 10 — Selection order.** Client đề xuất `chat.v1,chat.v2` và ngược lại. Xác minh server handler chọn protocol nào trong phiên bản Netty đang dùng, không tự đoán.
+**Exercise 10 — Selection order.** Client offers `chat.v1,chat.v2` and vice versa. Verify which protocol the server handler chooses in your Netty version rather than guessing.
 
-**Bài 11 — HandshakeComplete.** Dùng `WebSocketServerProtocolHandler.HandshakeComplete` để ghi selected protocol vào Channel attr; đảm bảo business handler không xử lý text frame trước khi xác thực.
+**Exercise 11 — HandshakeComplete.** Use `WebSocketServerProtocolHandler.HandshakeComplete` to record the selected protocol in a Channel attribute; ensure the business handler processes no text frames before authentication.
 
-**Bài 12 — Role authorization.** Triển khai `joinRoom`, `publish`, `subscribe` với ACL theo principal/tenant/room. Test user hợp lệ nhưng hành động không được phép.
+**Exercise 12 — Role authorization.** Implement `joinRoom`, `publish`, `subscribe` with ACLs by principal/tenant/room. Test a valid user attempting an unauthorized action.
 
-**Bài 13 — Session revocation.** Mở WebSocket, logout trên HTTPS, phát signal revoke; server đóng kết nối hoặc yêu cầu reauth trong deadline.
+**Exercise 13 — Session revocation.** Open a WebSocket, log out over HTTPS, emit a revoke signal; server closes the connection or enforces reauth within a deadline.
 
-**Bài 14 — Slow auth store.** Mô phỏng tra cứu Redis chậm; dùng async callback với timeout, channelInactive race cleanup và hạn mức pending handshakes.
+**Exercise 14 — Slow auth store.** Simulate a slow Redis lookup; use an async callback with timeout, `channelInactive` race cleanup, and a cap on pending handshakes.
 
-**Bài 15 — Fragmentation.** Gửi fragmented text frames với tổng payload vượt cap; đảm bảo server đóng theo policy, không tích lũy ByteBuf vô hạn.
+**Exercise 15 — Fragmentation.** Send fragmented text frames whose combined payload exceeds the cap; verify the server closes per policy without accumulating `ByteBuf`s infinitely.
 
-**Bài 16 — Masking.** Gửi unmasked client frame trong test transport; assert decoder xử lý đúng protocol violation.
+**Exercise 16 — Masking.** Send an unmasked client frame in a transport test; assert the decoder handles the protocol violation properly.
 
-**Bài 17 — Backpressure.** Client nhận chậm, server gửi 10.000 responses; dùng hard pending byte cap và `channelWritabilityChanged` để tránh OOM.
+**Exercise 17 — Backpressure.** Slow-reading client, server sending 10,000 responses; use a hard pending byte cap and `channelWritabilityChanged` to avoid OOM.
 
-**Bài 18 — WebSocket compression.** Thử `permessage-deflate` trong lab, giới hạn decoded bytes và đánh giá length side-channel với secret+attacker text.
+**Exercise 18 — WebSocket compression.** Test `permessage-deflate` in a lab, cap decoded bytes, and assess length side-channels with secret + attacker text.
 
-**Bài 19 — Reverse proxy.** Deploy sau một trusted proxy, kiểm tra Origin, Host, SNI, Forwarded headers và Upgrade; xác minh no spoofing từ direct client.
+**Exercise 19 — Reverse proxy.** Deploy behind a trusted proxy, validate Origin, Host, SNI, Forwarded headers, and Upgrade; verify no spoofing from direct clients.
 
-**Bài 20 — WebSocket over HTTP/2.** So sánh HTTP/1.1 Upgrade với RFC 8441 extended CONNECT, chỉ ra những handler/SETTINGS cần kiểm chứng riêng.
+**Exercise 20 — WebSocket over HTTP/2.** Compare HTTP/1.1 Upgrade with RFC 8441 extended CONNECT, identifying which handlers/SETTINGS need dedicated verification.
 
-**Bài 21 — Security dashboard.** Đo số 101, rejects theo origin/auth/subprotocol, active connections, frame size rejects, close codes và memory pressure; không lộ credentials trong labels.
+**Exercise 21 — Security dashboard.** Measure 101s, rejections by origin/auth/subprotocol, active connections, frame-size rejections, close codes, and memory pressure without leaking credentials in labels.
 
-**Bài 22 — Reconnect.** Client tự reconnect với cookie đã hết hạn và protocol phiên bản cũ; server phải chạy lại gate và từ chối nếu không đáp contract.
+**Exercise 22 — Reconnect.** Client reconnects with an expired cookie and an older protocol version; server must re-run the gate and reject if it fails the contract.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-1. Origin trong WebSocket handshake nói về trang nguồn hay WebSocket URL đích?
-2. `Host` và `Origin` có bắt buộc bằng nhau không?
-3. Browser WebSocket có áp CORS preflight như fetch/XHR không?
-4. CSWSH xảy ra trong điều kiện nào?
-5. Vì sao SameSite cookie không thay thế Origin allowlist?
-6. Vì sao Origin do native client gửi không phải bằng chứng danh tính?
-7. Vì sao `startsWith("https://portal.example")` không an toàn?
-8. Tại sao phải so sánh scheme và effective port?
-9. `Origin: null` có nên chấp nhận mặc định không?
-10. Khi nào một browser-only endpoint nên từ chối thiếu Origin?
-11. Browser WebSocket JS có thể đặt `Authorization` custom header không?
-12. Cookie-based session cần những kiểm tra gì ngoài cookie có mặt?
-13. Nếu auth lookup phải gọi DB đồng bộ, có được chạy trên EventLoop không?
-14. Vì sao cần authentication trước `101` khi có thể?
-15. `Sec-WebSocket-Version`, `Sec-WebSocket-Protocol` và `Sec-WebSocket-Extensions` khác nhau thế nào?
-16. Server được trả subprotocol không nằm trong danh sách client offer không?
-17. Khi nào server được bỏ header selected subprotocol, khi nào phải reject?
-18. `HandshakeComplete` giúp xác nhận điều gì?
-19. Vì sao `chat.v2` không phải authorization grant?
-20. Khi `FullHttpRequest` bị reject, ai release?
-21. Khi request được forward bằng `fireChannelRead`, gate có nên release tiếp không?
-22. `HttpObjectAggregator` có giới hạn tổng WebSocket message sau Upgrade không?
-23. Fragmented WebSocket frames cần giới hạn ra sao?
-24. Sau `101` có được gửi HTTP `401` để từ chối action không?
-25. Session hết hạn khi Channel vẫn mở nên xử lý thế nào?
-26. Vì sao không đặt raw bearer token vào subprotocol header?
-27. Tại sao `wss://` và certificate verification cần thiết?
-28. `WriteBufferWaterMark` có tạo hard outbound byte cap không?
-29. Có thể nhận biết subprotocol mismatch bằng `EmbeddedChannel` ra sao?
-30. HTTP/2 extended CONNECT có giống HTTP/1.1 Upgrade không?
+1. Does `Origin` in a WebSocket handshake refer to the source page or the target WebSocket URL?
+2. Must `Host` and `Origin` be identical?
+3. Does browser WebSocket enforce CORS preflight like fetch/XHR?
+4. Under what conditions does CSWSH occur?
+5. Why does a `SameSite` cookie not replace an Origin allowlist?
+6. Why is an Origin sent by a native client not proof of identity?
+7. Why is `startsWith("https://portal.example")` unsafe?
+8. Why must scheme and effective port be compared?
+9. Should `Origin: null` be accepted by default?
+10. When should a browser-only endpoint reject missing Origin?
+11. Can browser WebSocket JS set a custom `Authorization` header?
+12. What checks does a cookie-based session need beyond cookie presence?
+13. If an auth lookup needs a synchronous DB call, may it run on the EventLoop?
+14. Why authenticate before `101` whenever possible?
+15. How do `Sec-WebSocket-Version`, `Sec-WebSocket-Protocol`, and `Sec-WebSocket-Extensions` differ?
+16. Can the server return a subprotocol not in the client's offered list?
+17. When may the server omit the selected subprotocol header, and when must it reject?
+18. What does `HandshakeComplete` help confirm?
+19. Why is `chat.v2` not an authorization grant?
+20. When a `FullHttpRequest` is rejected, who releases it?
+21. When a request is forwarded via `fireChannelRead`, should the gate also release it?
+22. Does `HttpObjectAggregator` limit total WebSocket messages after Upgrade?
+23. How must fragmented WebSocket frames be bounded?
+24. After `101`, can you send HTTP `401` to reject an action?
+25. How should an expired session on an open Channel be handled?
+26. Why should raw bearer tokens not be placed in the subprotocol header?
+27. Why are `wss://` and certificate verification necessary?
+28. Does `WriteBufferWaterMark` create a hard outbound byte cap?
+29. How can subprotocol mismatches be detected using `EmbeddedChannel`?
+30. Is HTTP/2 extended CONNECT the same as HTTP/1.1 Upgrade?
 
-**Kết luận:** Bảo vệ WebSocket server trong Netty cần một **security gate trước HTTP 101**: kiểm tra Origin theo scheme/host/port chính xác, xác thực session/token và quyền truy cập endpoint, thương lượng application subprotocol được cả hai bên chấp nhận, sau đó mới cho phép frame processing. Origin giúp giảm CSWSH từ browser nhưng không thay identity; session hợp lệ cũng không thay authorization từng message. `WebSocketServerProtocolHandler` giải quyết RFC 6455 handshake và frame protocol, còn ứng dụng phải quản lý session expiry, quotas, ByteBuf ownership, TLS, backpressure và kiểm thử cả reject/success paths. `EmbeddedChannel` kiểm tra pipeline/ownership; integration test với browser, WSS và proxy chứng minh bảo vệ thực sự trong deployment.
+**Conclusion:** Protecting a WebSocket server in Netty requires a **security gate before HTTP 101**: check Origin strictly by scheme/host/port, authenticate sessions/tokens and endpoint permissions, negotiate an application subprotocol acceptable to both sides, and only then allow frame processing. Origin mitigates CSWSH from browsers yet does not replace identity; a valid session likewise does not replace per-message authorization. `WebSocketServerProtocolHandler` handles the RFC 6455 handshake and frame protocol, while the application must manage session expiry, quotas, `ByteBuf` ownership, TLS, backpressure, and test both reject and success paths. `EmbeddedChannel` verifies pipeline/ownership; integration tests with browsers, WSS, and proxies prove real protection in deployment.
 
-## Tài liệu tham khảo
+## References
 
 - [Netty 4.x — User Guide](https://netty.io/wiki/user-guide-for-4.x.html)
 - [Netty 4.1 API — WebSocketServerProtocolHandler](https://netty.io/4.1/api/io/netty/handler/codec/http/websocketx/WebSocketServerProtocolHandler.html)
@@ -1813,5 +1810,3 @@ Khi deploy, nên log **danh sách Origin đã chuẩn hóa** ở mức metadata 
 - [OWASP — WebSocket Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/WebSocket_Security_Cheat_Sheet.html)
 - [OWASP — Cross-Site WebSocket Hijacking](https://owasp.org/www-community/attacks/Cross-Site_WebSocket_Hijacking)
 - [MDN — WebSocket API](https://developer.mozilla.org/en-US/docs/Web/API/WebSocket)
-
-

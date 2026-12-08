@@ -1,718 +1,718 @@
-# Lập kế hoạch cộng tác và phát hành theo phần nhỏ
+# Collaborative Planning and Small-Increment Releases
 
-Một nhóm xây dựng nền tảng học trực tuyến nhận yêu cầu: “Học viên phải tiếp tục học từ vị trí đang dở trên mọi thiết bị”. Nếu lập một kế hoạch chi tiết kéo dài ba tháng rồi chờ hoàn thành tất cả tính năng mới đưa tới người dùng, nhóm có thể phát hiện quá muộn rằng học viên cần nút “Học tiếp” dễ tìm hơn là một cơ chế đồng bộ phức tạp. Ngược lại, nếu chỉ cố ra bản mới hằng ngày mà không có kiểm thử hoặc tiêu chí hoàn tất, nhóm có thể làm mất tiến độ của học viên.
+A team building an online learning platform receives a requirement: "Learners must continue studying from where they left off across all devices." If the team creates a detailed three-month plan and waits until all features are complete before reaching users, they may discover too late that learners needed an easy-to-find "Resume Learning" button far more than a complex sync engine. Conversely, if the team merely tries to push a release every day without tests or completion criteria, they risk losing learner progress.
 
-**Extreme Programming (XP) đề cao việc lập kế hoạch cùng người hiểu giá trị sản phẩm và giao những phần mềm nhỏ, hoạt động được, đủ chất lượng để nhận phản hồi sớm.** Bên hiểu nhu cầu kinh doanh quyết định điều gì có giá trị và cần ưu tiên; những người thực hiện giải thích chi phí, khả năng kỹ thuật và rủi ro; cả nhóm thương lượng phạm vi thay vì biến ước lượng thành mệnh lệnh. Các thực hành kỹ thuật như **test-first, tích hợp liên tục, thiết kế đơn giản, refactoring và lập trình cặp** làm cho những lần thay đổi nhỏ có thể thực hiện an toàn.
+**Extreme Programming (XP) champions planning alongside those who understand product value and delivering small, working, sufficient-quality software to get early feedback.** Those who understand business needs decide what has value and priority; those doing the work explain cost, technical capability, and risks; the whole team negotiates scope rather than turning estimates into commands. Technical practices such as **test-first, continuous integration, simple design, refactoring, and pair programming** make small changes safe to execute.
 
-Bài thuộc chương **Extreme Programming** của module **AGILE_DEVELOPMENT**. Nội dung tập trung vào **lập kế hoạch cộng tác và phát hành theo phần nhỏ**, đồng thời kết nối với user story, backlog, Scrum, Kanban và đo lường dòng công việc để lựa chọn cách phối hợp thích hợp. Mục tiêu không phải học một lịch phát hành cứng mà là xây được **vòng học hỏi ngắn**: lựa chọn giá trị → lập kế hoạch đủ dùng → tạo phần mềm đáng tin → giao/phát hành an toàn → nhận phản hồi → điều chỉnh kế hoạch.
+This lesson belongs to the **Extreme Programming** chapter of the **AGILE_DEVELOPMENT** module. It focuses on **collaborative planning and releasing in small increments**, while connecting with user stories, backlogs, Scrum, Kanban, and workflow metrics to choose appropriate coordination. The goal is not memorizing a rigid release schedule, but building a **short learning loop**: choose value → plan just enough → build reliable software → deliver/release safely → gather feedback → adjust the plan.
 
-## 1. Kết quả học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích cách **Planning Game** và các chu kỳ lập kế hoạch trong XP giúp người hiểu nghiệp vụ và Developers cùng ra quyết định.
-2. Phân biệt trách nhiệm về **giá trị, mức ưu tiên, phạm vi** với trách nhiệm về **ước lượng, thiết kế, cách thực hiện và chất lượng**.
-3. Chuyển một yêu cầu lớn thành các **user story dạng lát cắt dọc**, mỗi lát cắt có thể kiểm thử và tạo phản hồi.
-4. Lập một kế hoạch phát hành tăng dần với **mục tiêu, phạm vi, rủi ro, tiêu chí chấp nhận và điểm điều chỉnh**.
-5. Phân biệt **iteration, Increment, deployment, release và outcome**; không nhầm nhịp lập kế hoạch với lịch phát hành.
-6. Sử dụng dữ liệu năng lực, flow và phản hồi sản phẩm để điều chỉnh thứ tự ưu tiên, thay vì bảo vệ dự báo ban đầu bằng mọi giá.
-7. Áp dụng TDD, CI, refactoring, pair programming và kiểm thử chấp nhận để bảo vệ chất lượng khi giao thường xuyên.
-8. Nhận diện những phản mẫu: “lập kế hoạch thay cho khách hàng”, “tính năng nào cũng phải xong một lần”, “ra nhanh bằng cách cắt kiểm thử” hoặc “đo năng suất bằng số story point”.
+1. Explain how the **Planning Game** and planning cycles in XP help domain experts and Developers make joint decisions.
+2. Distinguish responsibilities for **value, priority, and scope** from responsibilities for **estimation, design, implementation, and quality**.
+3. Turn a large requirement into **vertical-slice user stories**, each testable and feedback-generating.
+4. Build an incremental release plan with **goals, scope, risks, acceptance criteria, and adjustment checkpoints**.
+5. Distinguish **iteration, Increment, deployment, release, and outcome**; avoid confusing planning cadence with release schedule.
+6. Use capacity data, flow metrics, and product feedback to reprioritize rather than defending initial forecasts at all costs.
+7. Apply TDD, CI, refactoring, pair programming, and acceptance testing to protect quality when releasing frequently.
+8. Spot anti-patterns: "planning on the customer's behalf," "every feature must ship all at once," "shipping fast by cutting tests," or "measuring productivity by story points."
 
-## 2. Vì sao XP nối lập kế hoạch với phát hành nhỏ?
+## 2. Why Does XP Connect Planning with Small Releases?
 
-Phần mềm có độ bất định ở ít nhất ba phía:
+Software carries uncertainty on at least three fronts:
 
-- **Bất định về giá trị:** người dùng có cần giải pháp này không? Vấn đề quan trọng nhất của họ là gì?
-- **Bất định về cách làm:** công nghệ, kiến trúc, dữ liệu và phụ thuộc nào có thể gây trở ngại?
-- **Bất định về việc giao hàng:** thực tế nhóm có thể hoàn thành bao nhiêu công việc đạt chất lượng trong khoảng thời gian tới?
+- **Value uncertainty:** do users need this solution? What is their biggest problem?
+- **Implementation uncertainty:** which technologies, architecture, data, and dependencies might impede us?
+- **Delivery uncertainty:** how much quality-compliant work can the team actually finish in the coming period?
 
-Một kế hoạch dài hạn thường phải giả định trước cả ba điều trên. Khi giả định sai, chi phí làm lại tăng theo số lượng công việc đã thực hiện mà chưa được kiểm chứng. XP phản ứng bằng cách **giảm khoảng cách từ một quyết định đến lúc nhận bằng chứng**.
+A long-term plan must assume answers to all three upfront. When assumptions prove wrong, rework cost grows with the amount of unverified work already built. XP responds by **shrinking the distance from a decision to receiving evidence**.
 
-| Cách vận hành | Nhận phản hồi khi nào? | Rủi ro điển hình |
-| --- | --- | --- |
-| Thiết kế toàn bộ rồi triển khai một lần | Sau khi hoàn tất nhiều tháng phát triển | Phát hiện sai nhu cầu, khó tích hợp, chi phí sửa lớn |
-| Chỉ chia lịch thành nhiều đợt nhưng mỗi đợt không có phần mềm dùng được | Có báo cáo tiến độ thường xuyên, phản hồi người dùng vẫn muộn | Nhầm lịch họp ngắn với vòng học hỏi ngắn |
-| Lập kế hoạch cộng tác và giao lát cắt nhỏ đạt chuẩn | Ngay khi có phần mềm đủ an toàn để thử và dùng | Giảm độ lớn mỗi quyết định, điều chỉnh được ưu tiên |
+| Operating Mode | When Does Feedback Arrive? | Typical Risks |
+|---|---|---|
+| Design everything then build all at once | After months of development | Wrong need discovered late, hard integration, huge fix cost |
+| Split schedule into iterations without usable software each round | Frequent progress reports, yet user feedback still arrives late | Mistaking short meetings for short learning loops |
+| Collaborative planning and delivering quality-compliant small slices | As soon as software is safe enough to try and use | Shrinks size of each bet; priorities can adjust |
 
-**Phát hành nhỏ không có nghĩa làm hệ thống nửa vời hoặc bỏ qua bảo mật.** Một lát cắt có thể hẹp về tính năng và đối tượng phục vụ nhưng phải đúng với điều đã hứa. Ví dụ, bản đầu chỉ hỗ trợ học tiếp trên cùng thiết bị, tuy nhiên vẫn phải kiểm soát quyền truy cập và lưu tiến độ đúng tài khoản.
+**Small releases do not mean half-baked systems or skipping security.** A slice can be narrow in features and target audience yet must be faithful to what it promises. For example, a first release might support resuming only on the same device, yet must still enforce access control and save progress accurately per account.
 
-## 3. Nền tảng tư duy XP: giá trị, phản hồi và kỷ luật kỹ thuật
+## 3. XP Mindset Foundation: Values, Feedback, and Technical Discipline
 
-XP thường được giới thiệu với các giá trị **Communication, Simplicity, Feedback, Courage, Respect** — giao tiếp, đơn giản, phản hồi, dũng cảm và tôn trọng. Chúng không chỉ dành cho việc viết mã:
+XP is commonly introduced with the values **Communication, Simplicity, Feedback, Courage, Respect**. They apply well beyond coding:
 
-| Giá trị | Biểu hiện trong lập kế hoạch | Biểu hiện trong phát hành |
-| --- | --- | --- |
-| **Giao tiếp** | Người hiểu nghiệp vụ nói rõ điều cần đạt; Developers nói rõ rủi ro, năng lực và phương án | Các bên thấy phần đã Done, phản hồi và giới hạn chức năng |
-| **Đơn giản** | Chọn lát cắt ít phức tạp nhất vẫn tạo giá trị thực | Không xây trước mọi biến thể chưa có bằng chứng cần thiết |
-| **Phản hồi** | Kế hoạch được kiểm tra bằng hiểu biết mới sau mỗi chu kỳ | Kiểm thử tự động, tích hợp và người dùng phản hồi nhanh |
-| **Dũng cảm** | Báo sớm rằng phạm vi không khả thi; đề xuất bỏ giả định sai | Sửa thiết kế, refactor hoặc dừng phát hành khi rủi ro quá cao |
-| **Tôn trọng** | Không ép người thực hiện hứa điều thiếu cơ sở; lắng nghe vai trò khác | Không đánh đổi an toàn người dùng hoặc đổ lỗi khi một thử nghiệm không xác nhận giả thuyết |
+| Value | Expression in Planning | Expression in Releases |
+|---|---|---|
+| **Communication** | Domain experts state desired outcomes; Developers state risks, capacity, and options | Stakeholders see what is Done, feedback, and feature boundaries |
+| **Simplicity** | Pick the least complex slice that still creates real value | Avoid pre-building unvalidated variants |
+| **Feedback** | Plans are tested against new learning each cycle | Automated tests, integration, and users respond quickly |
+| **Courage** | Report unfeasible scope early; propose dropping wrong assumptions | Fix design, refactor, or halt release when risk is too high |
+| **Respect** | Never force implementers into baseless promises; listen to other roles | Never trade away user safety or blame people when an experiment disproves a hypothesis |
 
-XP là cách làm có cả **thực hành cộng tác** và **thực hành kỹ thuật**. Nếu chỉ tổ chức buổi Planning Game mà không có khả năng tích hợp, kiểm thử và giao phần mềm thường xuyên, vòng phản hồi sẽ vẫn chậm. Nếu chỉ có CI và TDD nhưng không hỏi người dùng cần gì, nhóm có thể phát triển rất nhanh một giải pháp sai.
+XP combines **collaborative practices** and **technical practices**. Holding Planning Game sessions without frequent integration, testing, and release capability leaves feedback loops slow. Having CI and TDD without asking what users need lets a team rapidly build the wrong solution.
 
-## 4. Planning Game: đưa quyết định giá trị và khả năng thực hiện vào cùng một cuộc trao đổi
+## 4. Planning Game: Bringing Value and Feasibility into One Conversation
 
-Trong XP cổ điển, **Planning Game** là cách các bên kinh doanh và kỹ thuật cộng tác để lựa chọn phạm vi cho bản phát hành hoặc chu kỳ làm việc. Đây không phải trò chơi lấy phiếu xem ai thắng, mà là cơ chế **đàm phán liên tục giữa điều mong muốn và điều có thể thực hiện**.
+In classic XP, the **Planning Game** is how business and engineering collaborate to choose scope for a release or work cycle. It is not a game to score wins over the other side, but a **continuous negotiation between what is desired and what is feasible**.
 
-### Hai loại quyết định cần phân biệt
+### Two Decision Types to Distinguish
 
-| Nhóm quyết định | Ai có thông tin và trách nhiệm chính? | Câu hỏi tiêu biểu |
-| --- | --- | --- |
-| **Giá trị và ưu tiên sản phẩm** | Customer / người đại diện nghiệp vụ có quyền quyết định; cùng các bên liên quan cần thiết | Người dùng nào cần hành vi này? Story nào quan trọng hơn? Phần nào có thể hoãn? |
-| **Khả năng thực hiện và giải pháp kỹ thuật** | Programmers / Developers, phối hợp kiểm thử, vận hành và chuyên gia | Story lớn đến đâu? Rủi ro gì? Có thể kiểm thử và giao an toàn trong thời gian nào? |
+| Decision Group | Who Holds Primary Info & Responsibility? | Typical Questions |
+|---|---|---|
+| **Product value and priorities** | Customer / empowered domain representative, with needed stakeholders | Which users need this behavior? Which story matters more? What can wait? |
+| **Feasibility and technical solution** | Programmers / Developers, coordinating with testing, ops, and specialists | How big is the story? What risks exist? Can it be tested and shipped safely when? |
 
-“Customer” trong thực hành XP là **người có khả năng đưa ra quyết định nghiệp vụ kịp thời**, không nhất thiết một cá nhân đại diện cho mọi người dùng. Trong tổ chức thực tế, vai trò này có thể do người phụ trách sản phẩm đảm nhiệm, có sự hỗ trợ của người dùng, chuyên gia nghiệp vụ, thiết kế, hỗ trợ khách hàng và các bên liên quan.
+"Customer" in XP practice means **someone able to make timely business decisions**, not necessarily one person representing every user. In real organizations, this role may be filled by a product manager/Product Owner supported by users, domain specialists, design, support, and stakeholders.
 
-**Không nên hiểu là khách hàng chỉ viết danh sách chức năng rồi Developers bị buộc hứa ngày.** Hai phía trao đổi để chọn một tập công việc có giá trị, phù hợp năng lực, có rủi ro được nhìn thấy.
+**Never read this as the customer writing a wishlist while Developers are forced to promise dates.** Both sides trade off to select a valuable work set fitting capacity and visible risk.
 
-### Một vòng trao đổi thường gặp
+### A Typical Dialogue Cycle
 
-1. Người hiểu nghiệp vụ diễn đạt **mục đích** và các **câu chuyện** theo hành vi người dùng.
-2. Developers đặt câu hỏi về ví dụ, giới hạn, tiêu chuẩn kiểm thử và rủi ro.
-3. Developers đưa ra ước lượng tương đối/dự báo và những phần chưa biết.
-4. Người quyết định nghiệp vụ **ưu tiên** dựa trên giá trị, tính khẩn, phụ thuộc và cơ hội học hỏi.
-5. Các bên thương lượng tập story có thể hoàn tất trong chu kỳ hoặc đợt phát hành.
-6. Khi nhóm giao phần mềm và nhận phản hồi, **quay lại** các quyết định trên.
+1. Domain experts express **goals** and **stories** in terms of user behavior.
+2. Developers ask about examples, boundaries, test standards, and risks.
+3. Developers provide relative estimates/forecasts and highlight unknowns.
+4. Business decision-makers **prioritize** by value, urgency, dependencies, and learning opportunities.
+5. Both sides negotiate the story set completable within the cycle or release wave.
+6. As the team delivers software and gets feedback, **revisit** those decisions.
 
-Planning Game không kết thúc trách nhiệm lập kế hoạch. **Kế hoạch là một dự báo có thể cập nhật**, không phải lời khẳng định rằng mọi story đã chọn chắc chắn sẽ hoạt động như kỳ vọng.
+The Planning Game does not end planning responsibility. **A plan is an updatable forecast**, not a guarantee that every selected story will perform as expected.
 
-## 5. Lập kế hoạch dài hơi và ngắn hạn: hai chân trời quyết định
+## 5. Long-Term Direction and Short-Term Commitment: Two Planning Horizons
 
-Các mô tả thực hành XP có thể nhắc đến **release planning / iteration planning** trong cách tiếp cận cổ điển, hoặc **quarterly cycle / weekly cycle** trong các mô tả ở ấn bản sau. Đừng biến tên gọi và độ dài ví dụ thành luật cứng: điểm chung là **định hướng sản phẩm ở chân trời rộng** và **lựa chọn, điều chỉnh việc sắp làm ở chân trời gần**.
+XP practice descriptions may mention **release planning / iteration planning** in classic accounts, or **quarterly cycle / weekly cycle** in later editions. Do not turn labels or example lengths into rigid laws: the common thread is **setting product direction over a wider horizon** and **selecting and adjusting immediate work over a near horizon**.
 
-| Chân trời | Câu hỏi chính | Đầu ra có ích | Điều chưa nên giả vờ chắc chắn |
-| --- | --- | --- | --- |
-| **Định hướng phát hành / nhiều tuần** | Giá trị nào đáng đạt trước? Những đợt tăng dần nào có ý nghĩa? Rủi ro lớn nằm ở đâu? | Mục tiêu, thứ tự các lát cắt, giả định, phương án phát hành, điểm review | Ngày chính xác cho từng story xa nhiều tuần khi nhu cầu còn thay đổi |
-| **Lập kế hoạch chu kỳ ngắn** | Với năng lực hiện tại, story nào nên làm tiếp và có thể Done? Cần phối hợp ra sao? | Tập story ưu tiên, tiêu chí chấp nhận, kế hoạch đủ hành động, trở ngại cần giải quyết | Mọi task sẽ diễn ra đúng giờ dự đoán |
-| **Điều phối hằng ngày** | Đang bị chặn ở đâu? Cần kết hợp để hoàn tất việc gì? | Thứ tự công việc mới, hỗ trợ review/test, phản hồi kỹ thuật | Xem kế hoạch ngắn hạn là bất biến |
+| Horizon | Key Questions | Useful Outputs | What Not to Pretend Is Certain |
+|---|---|---|---|
+| **Release direction / multi-week** | Which value comes first? What meaningful increments exist? Where are big risks? | Goals, slice order, assumptions, release approach, review points | Exact dates for individual stories weeks away while needs still shift |
+| **Short-cycle planning** | With current capacity, which stories go next and can reach Done? How to coordinate? | Prioritized story set, acceptance criteria, actionable plan, blockers to clear | Every task unfolding on the exact predicted hour |
+| **Daily coordination** | Where are we blocked? What needs pairing to finish? | Reordered tasks, review/test help, technical feedback | Treating the short-term plan as immutable |
 
-Ví dụ một nhóm chọn chu kỳ kế hoạch **một tuần**, còn đánh giá hướng sản phẩm theo **vài tuần**. Nhóm khác có thể dùng nhịp khác nếu loại công việc, phụ thuộc và thời gian tạo bằng chứng khác nhau. **Tần suất phù hợp phải giúp nhận phản hồi hữu ích, không chỉ tạo thêm cuộc họp.**
+For instance, one team chooses a **one-week** planning cycle while reviewing product direction every **few weeks**. Another uses a different cadence when work types, dependencies, and evidence-gathering times differ. **The right frequency must deliver useful feedback, not just extra meetings.**
 
-### Đặt mốc đánh giá, không khóa mọi chi tiết
+### Set Review Checkpoints, Do Not Lock Every Detail
 
-Một kế hoạch phát hành có thể đánh dấu:
+A release plan might mark:
 
-- **Mốc 1:** Học viên có thể tìm lại bài dở trên cùng thiết bị.
-- **Mốc 2:** Học viên quay lại từ thiết bị khác mà tiến độ vẫn đúng.
-- **Mốc 3:** Trải nghiệm xử lý mất mạng và xung đột cập nhật an toàn.
+- **Milestone 1:** Learners can resume an unfinished lesson on the same device.
+- **Milestone 2:** Learners switch to another device and progress stays accurate.
+- **Milestone 3:** Safe handling of offline gaps and update conflicts.
 
-Thứ tự chỉ là **giả thuyết giá trị và rủi ro**. Nếu phản hồi cho thấy người dùng chủ yếu đổi thiết bị, mốc 2 có thể phải làm sớm hơn. Nếu rủi ro mất dữ liệu rất cao, cần xác minh cơ chế đồng bộ **trước khi phát hành** phần có thể gây hại.
+The sequence is merely a **value and risk hypothesis**. If feedback reveals users mostly switch devices, Milestone 2 may move earlier. If data-loss risk is severe, sync mechanics must be verified **before releasing** potentially harmful parts.
 
-## 6. Từ nhu cầu lớn đến các user story tạo giá trị
+## 6. From Large Need to Value-Creating User Stories
 
-User story diễn đạt nhu cầu để nhóm cùng trao đổi, thường theo dạng:
+A user story expresses a need for shared team discussion, often structured as:
 
-> “Là **[đối tượng]**, tôi muốn **[hành vi/khả năng]** để **[lợi ích]**.”
+> "As a **[role]**, I want **[behavior/capability]** so that **[benefit]**."
 
-Đây là cách mở đầu trao đổi, không thay thế ví dụ nghiệp vụ, tiêu chí chấp nhận hay thảo luận về giải pháp.
+This opens conversation; it does not replace business examples, acceptance criteria, or solution design.
 
-**Yêu cầu lớn:**
+**Large requirement:**
 
-> “Là học viên, tôi muốn học tiếp ở vị trí gần nhất trên mọi thiết bị, ngay cả khi kết nối kém, để không mất tiến độ.”
+> "As a learner, I want to resume from my latest position across all devices, even on poor connections, so I never lose progress."
 
-Yêu cầu có nhiều luồng, quy tắc và rủi ro. Nhóm có thể tách thành các lát cắt:
+This request spans multiple flows, rules, and risks. The team can split it into slices:
 
-| Story nhỏ | Lợi ích độc lập | Điều còn chưa hỗ trợ |
-| --- | --- | --- |
-| **S1 — Học tiếp trực tuyến trên cùng thiết bị** | Không phải duyệt danh sách để tìm bài dở | Chưa hứa đồng bộ tức thời giữa các thiết bị |
-| **S2 — Học tiếp từ thiết bị thứ hai** | Có thể chuyển thiết bị mà không tìm thủ công | Chưa hứa làm việc offline |
-| **S3 — Xử lý hai cập nhật tiến độ gần đồng thời** | Tránh mất dữ liệu do đồng bộ sai | Có thể chưa hỗ trợ lưu nhiều phiên offline kéo dài |
-| **S4 — Tiếp tục sau mất kết nối** | Trải nghiệm ổn định hơn trong điều kiện mạng yếu | Những trường hợp ngoài phạm vi đã công bố vẫn cần chính sách |
-| **S5 — Hướng dẫn khi bài đã hoàn thành hoặc không còn quyền học** | Người dùng hiểu hành động tiếp theo | Giao diện nâng cao không phải điều kiện để phân quyền cơ bản có hiệu lực |
+| Small Story | Independent Benefit | Not Yet Supported |
+|---|---|---|
+| **S1 — Resume online on same device** | No scrolling lists to find unfinished lessons | No promise of instant cross-device sync |
+| **S2 — Resume from a second device** | Switch devices without manual searching | No promise of offline mode |
+| **S3 — Handle two near-simultaneous progress updates** | Prevent data loss from overwrite races | May not cover extended multi-session offline edits |
+| **S4 — Resume after connection drops** | More stable experience on weak networks | Scenarios outside published scope still follow policy |
+| **S5 — Guidance when lesson finished or access expired** | Users understand next action | Polished UI is not a precondition for enforcing basic access control |
 
-**Lưu ý quan trọng:** Những điều kiện **bắt buộc về phân quyền, tính đúng đắn dữ liệu và an toàn** phải hiện diện ngay trong mọi story được phát hành. S5 có thể bổ sung thông điệp hướng dẫn, nhưng **không được hoãn kiểm tra quyền truy cập** đến khi làm S5. Nếu S1 có thể mất dữ liệu khi nhiều phiên thao tác, phải xử lý rủi ro trước khi mở cho người dùng tương ứng.
+**Important note:** **Mandatory conditions for authorization, data correctness, and safety** must exist in every released slice. S5 may refine helpful messages, yet **access checks cannot be deferred** until S5. If S1 risks corrupting progress across multiple open tabs, fix that risk before opening to affected users.
 
-## 7. “Small release” là lát cắt dọc, không phải chia nhỏ các tầng kỹ thuật
+## 7. A "Small Release" Is a Vertical Slice, Not Splitting Technical Layers
 
-Một lỗi phổ biến là chia tính năng thành:
+A common mistake is splitting a feature into:
 
 ~~~text
-Đợt A: Tạo database
-Đợt B: Viết API
-Đợt C: Làm UI
-Đợt D: Kiểm thử
-Đợt E: Người dùng mới thử được
+Wave A: Create database
+Wave B: Write API
+Wave C: Build UI
+Wave D: Test
+Wave E: Users finally try it
 ~~~
 
-Đây là cách chia **công việc kỹ thuật** có thể cần thiết để phối hợp, nhưng các đợt A–D chưa chắc tạo một phần mềm có thể đem đến người dùng. Vòng học từ sản phẩm chỉ bắt đầu ở E.
+That splits **technical tasks** that may be needed for coordination, yet Waves A–D rarely produce software ready for users. Product learning only starts at E.
 
-Một cách chia dọc:
+A vertical slicing approach:
 
 ~~~mermaid
 flowchart LR
-    A["Nhu cầu học viên<br/>tìm lại bài đang dở"] --> B["Lát cắt 1<br/>UI + logic + dữ liệu + test"]
-    B --> C["Increment nhỏ đạt chuẩn<br/>có thể thử an toàn"]
-    C --> D["Quan sát người học<br/>và lỗi thực tế"]
-    D --> E["Chọn lát cắt 2<br/>theo điều học được"]
-    E --> F["Increment tiếp theo<br/>vẫn đạt chuẩn"]
-    F -. "Phản hồi" .-> D
+    A["Learner need:<br/>find unfinished lesson"] --> B["Slice 1<br/>UI + logic + data + tests"]
+    B --> C["Small compliant Increment<br/>safe to try"]
+    C --> D["Observe learners<br/>and real errors"]
+    D --> E["Pick Slice 2<br/>from what was learned"]
+    E --> F["Next Increment<br/>still compliant"]
+    F -. "Feedback" .-> D
 ~~~
 
-| Phân rã theo tầng | Phân rã theo hành vi |
-| --- | --- |
-| “Tạo endpoint đọc tiến độ” | “Học viên mở lại đúng bài đang dở” |
-| “Tạo component nút” | “Học viên tìm thấy và sử dụng được hành động Học tiếp” |
-| “Viết kịch bản kiểm thử” | “Story đạt điều kiện chấp nhận và có kiểm thử cần thiết” |
+| Layer-Based Breakdown | Behavior-Based Breakdown |
+|---|---|
+| "Create progress-read endpoint" | "Learner reopens the exact unfinished lesson" |
+| "Create button component" | "Learner finds and uses the Resume action" |
+| "Write test scripts" | "Story meets acceptance criteria with needed tests" |
 
-**Công việc kỹ thuật không biến mất**; nó trở thành các task nằm trong story có giá trị và được thực hiện theo cách giúp sớm tích hợp end-to-end. Một số backlog item kỹ thuật hoặc thử nghiệm rủi ro độc lập vẫn có thể hợp lý; điều cần tránh là **gọi mỗi task kỹ thuật là một release mang giá trị người dùng**.
+**Technical tasks do not vanish**; they become tasks inside a valuable story executed toward early end-to-end integration. Some standalone technical backlog items or risk experiments still make sense; what to avoid is **calling each technical task a user-value release**.
 
-## 8. Chọn thứ tự phát hành: giá trị, rủi ro và phụ thuộc
+## 8. Choosing Release Order: Value, Risk, and Dependencies
 
-Không nhất thiết làm story dễ nhất trước. Nhóm cần cân đối:
+The easiest story does not automatically go first. The team balances:
 
-1. **Giá trị người dùng:** lát cắt nào giải quyết khó khăn đang được quan sát rõ?
-2. **Rủi ro nếu giả định sai:** phần nào có thể khiến phải làm lại nhiều hoặc gây hậu quả nghiêm trọng?
-3. **Tốc độ học:** story nào cho phản hồi đủ tin cậy trong thời gian ngắn?
-4. **Phụ thuộc:** story nào cần API, dữ liệu, quyền truy cập hoặc quyết định bên ngoài?
-5. **Chi phí trì hoãn:** điều gì mất giá trị nếu chưa giao trong thời gian thích hợp?
-6. **Năng lực giao an toàn:** nhóm có kiểm thử, triển khai và theo dõi cần thiết chưa?
+1. **User value:** which slice resolves a clearly observed pain point?
+2. **Risk of wrong assumptions:** which area could force heavy rework or cause severe consequences?
+3. **Learning speed:** which story returns reliable feedback quickly?
+4. **Dependencies:** which story needs external APIs, data, access permissions, or decisions?
+5. **Cost of delay:** what loses value if not delivered in time?
+6. **Safe delivery capability:** does the team have required testing, deployment, and monitoring?
 
-| Lát cắt | Giá trị | Bất định/rủi ro | Quyết định minh họa |
-| --- | --- | --- | --- |
-| Nút Học tiếp trong cùng phiên học | Dễ kiểm chứng người học có tìm bài nhanh hơn không | Phải lưu tiến độ đúng tài khoản | Có thể ưu tiên sớm với phạm vi người dùng phù hợp |
-| Đồng bộ nhiều thiết bị | Rất quan trọng nếu người dùng thường đổi thiết bị | Xung đột cập nhật, tính nhất quán và quyền truy cập | Cần kiểm chứng rủi ro sớm, có thể ưu tiên trước tính năng trang trí |
-| Cá nhân hóa màu và hình minh họa | Có thể làm giao diện hấp dẫn hơn | Rủi ro kỹ thuật thấp | Chưa cần nếu vấn đề chính vẫn là mở đúng bài |
-| Chống mất dữ liệu khi mất mạng | Bảo vệ trải nghiệm và tin cậy | Rủi ro vận hành cao | Bắt buộc trước khi hứa hỗ trợ offline thực sự |
+| Slice | Value | Uncertainty / Risk | Illustrative Decision |
+|---|---|---|---|
+| Same-session Resume button | Easy to verify if learners find lessons faster | Must persist progress to right account | Can prioritize early for suitable user scope |
+| Multi-device sync | Vital if users switch devices often | Update conflicts, consistency, access control | Verify risks early; may outrank cosmetic features |
+| Custom colors and illustrations | Might make UI look nicer | Low technical risk | Defer if finding the right lesson remains the main problem |
+| Prevent data loss offline | Protects experience and trust | High operational risk | Mandatory before promising true offline support |
 
-**Ưu tiên một điều chưa biết có hậu quả lớn** có thể có ích hơn làm xong nhiều story ít quan trọng. Tuy nhiên, không nên biến mọi bất định thành một dự án “nghiên cứu đến khi chắc chắn”; hãy chọn **phép kiểm chứng hẹp có thời hạn** và nêu quyết định cần hỗ trợ.
+**Prioritizing a high-consequence unknown** can beat finishing many low-impact stories. Still, avoid turning every unknown into an endless "research until certain" project; run **timeboxed narrow checks** and specify the decision they inform.
 
-## 9. Lập kế hoạch một release nhỏ: mẫu thực hành
+## 9. Planning a Small Release: Practical Template
 
-Một kế hoạch phát hành cần đủ thông tin để cùng quyết định, không phải tài liệu hàng trăm trang.
+A release plan needs enough clarity for joint decisions, not hundreds of pages.
 
 ~~~text
-MỤC TIÊU GIÁ TRỊ
-  Người dùng nào cần kết quả gì? Vì sao quan trọng?
+VALUE GOAL
+  Which users need what outcome? Why does it matter?
 
-PHẠM VI CỦA ĐỢT
-  Các user story/lát cắt được chọn và điều kiện chấp nhận.
-  Những hành vi chưa hỗ trợ phải được nói rõ.
+RELEASE SCOPE
+  Selected user stories/slices and acceptance criteria.
+  Unsupported behaviors must be stated explicitly.
 
-TIÊU CHUẨN CHẤT LƯỢNG
-  Kiểm thử, dữ liệu, bảo mật, vận hành, tài liệu cần thiết.
-  Điều kiện nào là bắt buộc trước khi gọi Done/release?
+QUALITY STANDARDS
+  Testing, data, security, operations, needed documentation.
+  Which conditions are mandatory before Done/release?
 
-RỦI RO VÀ GIẢ ĐỊNH
-  Điều gì có thể sai? Bằng chứng nào cần có trước?
+RISKS AND ASSUMPTIONS
+  What could go wrong? What evidence is needed upfront?
 
-NĂNG LỰC VÀ DỰ BÁO
-  Dữ liệu lịch sử, thời gian, phụ thuộc và mức bất định.
+CAPACITY AND FORECAST
+  Historical data, timeframe, dependencies, uncertainty level.
 
-CÁCH GIAO VÀ THU PHẢN HỒI
-  Đối tượng phát hành, feature flag/canary nếu phù hợp,
-  phép đo/quan sát, cách rollback, liên hệ hỗ trợ.
+DELIVERY AND FEEDBACK APPROACH
+  Target audience, feature flag/canary if appropriate,
+  metrics/observation, rollback plan, support contacts.
 
-ĐIỂM QUYẾT ĐỊNH TIẾP THEO
-  Khi nào và ai đánh giá kết quả để giữ, đổi hoặc dừng hướng?
+NEXT DECISION POINT
+  When and who evaluates results to keep, adjust, or stop?
 ~~~
 
-### Ví dụ release đầu tiên
+### First Release Example
 
-**Mục tiêu:** Học viên đang học dở có thể quay lại đúng bài nhanh hơn.
+**Goal:** Learners with unfinished lessons return to the right lesson faster.
 
-**Phạm vi:** Một học viên đã đăng nhập, một khóa học đang có quyền truy cập, một bài chưa hoàn thành, trực tuyến trên cùng thiết bị; nút “Học tiếp” mở đúng vị trí hợp lệ.
+**Scope:** Signed-in learner, course with active access, one unfinished lesson, online on same device; "Resume Learning" button opens the valid saved spot.
 
-**Chất lượng:** Phân quyền theo tài khoản, dữ liệu không hợp lệ được xử lý đúng, kiểm thử tự động và tích hợp, có khả năng phát hiện lỗi/hoàn tác phù hợp.
+**Quality:** Account-level authorization, invalid data handled properly, automated and integration tests, suitable error detection and recovery.
 
-**Chưa hỗ trợ:** Không tuyên bố đồng bộ offline hay đồng bộ nhiều thiết bị trong thời gian thực.
+**Not supported:** No claim of offline or real-time multi-device sync.
 
-**Bằng chứng cần học:** Học viên có tìm thấy nút và mở đúng bài không? Thời gian từ trang khóa học tới bài tiếp theo thay đổi ra sao? Có lỗi mất tiến độ không?
+**Evidence to learn:** Do learners find the button and land on the right lesson? How does navigation time from course page to lesson change? Are there progress-loss bugs?
 
-**Quyết định sau phản hồi:** Mở rộng đa thiết bị, cải thiện khả dụng hoặc điều chỉnh lại giả thuyết sản phẩm.
+**Post-feedback decision:** Expand to multi-device, improve usability, or revise product hypothesis.
 
-## 10. Từ release planning đến chu kỳ thực hiện ngắn
+## 10. From Release Planning to Short Execution Cycles
 
-Một cách triển khai XP có thể dùng chu kỳ ngắn một tuần; nhóm khác chọn nhịp khác miễn giúp giao phần mềm và học hỏi thực chất. Chu kỳ **không tự động đồng nghĩa một lần phát hành production**, và một chu kỳ có thể hoàn tất nhiều lát cắt nếu chúng đạt điều kiện cần thiết.
+One XP setup uses one-week cycles; another picks a different rhythm so long as it ships software and creates real learning. An iteration **does not automatically equal a production release**, and one iteration may finish several slices if they meet criteria.
 
-### Trước chu kỳ
+### Before the Cycle
 
-- Người đại diện nghiệp vụ trình bày các story đang ưu tiên và lý do.
-- Developers nêu năng lực có thể sử dụng, các việc đang dở, rủi ro và phụ thuộc.
-- Nhóm làm rõ acceptance criteria và giới hạn chất lượng.
-- Hai phía chọn tập story vừa đủ; không ép công việc lấp đầy mọi phút.
+- Business representative presents top-priority stories and rationale.
+- Developers state available capacity, in-flight work, risks, and dependencies.
+- The team clarifies acceptance criteria and quality boundaries.
+- Both sides select a reasonable story set without packing every minute full.
 
-### Trong chu kỳ
+### During the Cycle
 
-- Các Developers phối hợp, tích hợp liên tục, test-first/refactor khi phù hợp.
-- Người hiểu nghiệp vụ có thể trả lời câu hỏi và đưa ví dụ chấp nhận kịp thời.
-- Cả nhóm thấy sớm lỗi tích hợp, nhiệm vụ bị chặn và phạm vi cần làm rõ.
-- Không đợi cuối chu kỳ mới thảo luận một điều có thể gây hại cho release.
+- Developers collaborate, integrate continuously, and apply test-first/refactoring where suitable.
+- Domain experts answer questions and supply acceptance examples promptly.
+- Everyone spots integration failures, blocked tasks, and scope clarifications early.
+- Do not wait until cycle end to raise something threatening the release.
 
-### Kết thúc chu kỳ
+### End of the Cycle
 
-- Xác nhận story nào thực sự đạt điều kiện chấp nhận và tiêu chuẩn chất lượng.
-- Chạy kiểm thử tích hợp, xem phần mềm hoạt động và thu phản hồi phù hợp.
-- Nêu rõ item còn dở, rủi ro còn lại và những giả định vừa được xác nhận/bác bỏ.
-- Người quyết định nghiệp vụ cập nhật thứ tự ưu tiên; Developers cập nhật ước lượng và kế hoạch.
+- Confirm which stories truly meet acceptance criteria and quality standards.
+- Run integration tests, inspect working software, and gather relevant feedback.
+- Explicitly note unfinished items, remaining risks, and confirmed/disproved assumptions.
+- Business decision-makers update priorities; Developers update estimates and plans.
 
-**Chu kỳ ngắn là điểm kiểm tra sự thật, không phải cơ chế tự động biến phần chưa đạt chất lượng thành Done.**
+**A short cycle is a truth checkpoint, not a mechanism that automatically turns sub-standard work into Done.**
 
-## 11. Acceptance tests và sự hiện diện của người hiểu nghiệp vụ
+## 11. Acceptance Tests and Domain Expert Presence
 
-Một phần quan trọng của lập kế hoạch cộng tác là **làm rõ điều kiện để người dùng/nghiệp vụ chấp nhận story**. Developers có thể làm đúng đặc tả kỹ thuật nhưng vẫn giải quyết sai vấn đề nếu ví dụ nghiệp vụ chưa rõ.
+A core part of collaborative planning is **clarifying what lets users/business accept a story**. Developers can implement technical specs cleanly yet solve the wrong problem if business examples stay vague.
 
-### Ví dụ story
+### Story Example
 
-> “Là học viên đã đăng nhập và còn quyền học, tôi muốn mở lại đúng bài chưa hoàn thành từ trang khóa học để không phải tìm lại thủ công.”
+> "As a signed-in learner with active access, I want to reopen my unfinished lesson from the course page so I do not have to hunt for it manually."
 
-**Acceptance criteria có thể trao đổi bằng ví dụ:**
+**Acceptance criteria discussed through examples:**
 
 ~~~gherkin
-Feature: Tiếp tục bài học đang dở
+Feature: Resume unfinished lesson
 
-  Scenario: Học viên tiếp tục một bài đang học
-    Given học viên đã đăng nhập và có quyền truy cập khóa học K
-      And học viên đang học dở bài B và đã có vị trí lưu hợp lệ
-    When học viên mở trang khóa học K và chọn "Học tiếp"
-    Then hệ thống mở bài B tại vị trí đã lưu
-      And không hiển thị dữ liệu tiến độ của tài khoản khác
+  Scenario: Learner resumes an in-progress lesson
+    Given the learner is signed in and has access to course K
+      And the learner has unfinished lesson B with a valid saved position
+    When the learner opens course K page and selects "Resume Learning"
+    Then the system opens lesson B at the saved position
+      And displays no progress data from other accounts
 
-  Scenario: Người dùng không còn quyền truy cập
-    Given học viên không còn quyền truy cập khóa học K
-    When học viên yêu cầu mở lại bài B
-    Then hệ thống từ chối trả nội dung được bảo vệ
-      And hiển thị trạng thái không thể truy cập phù hợp
+  Scenario: User no longer has access
+    Given the learner no longer has access to course K
+    When the learner requests to reopen lesson B
+    Then the system refuses to return protected content
+      And displays an appropriate inaccessible status
 ~~~
 
-Những ví dụ này có thể được **tự động hóa thành kiểm thử chấp nhận** khi phù hợp, nhưng quan trọng hơn là chúng khiến bên nghiệp vụ và kỹ thuật có **cùng cách hiểu về hành vi**. Chúng không thay thế mọi kiểm thử hiệu năng, bảo mật, khả năng phục hồi hoặc các tiêu chuẩn chất lượng chung.
+These examples can be **automated as acceptance tests** where helpful, yet more importantly they align business and engineering on **one shared view of behavior**. They do not replace performance, security, resilience, or general quality checks.
 
-### Ví dụ không nằm trong phạm vi đầu tiên
+### Example Outside the Initial Scope
 
-Người hiểu nghiệp vụ và Developers cùng ghi:
+Domain experts and Developers record together:
 
-> “Release này chưa hỗ trợ học tiếp offline; khi kết nối bị mất, hệ thống phải phản hồi an toàn, không báo lưu thành công nếu chưa lưu.”
+> "This release does not support offline resume; when connectivity drops, the system must respond safely and never claim saved if persistence failed."
 
-Nêu ranh giới rõ là **trung thực về khả năng sản phẩm**, không phải thiếu Agile. Người dùng cần biết hành vi nào đáng tin và hành vi nào sẽ được mở rộng sau.
+Stating clear boundaries is **honesty about product capability**, not a lack of agility. Users need to know which behaviors are dependable and which will expand later.
 
-## 12. Kỷ luật kỹ thuật giúp small releases trở nên an toàn
+## 12. Technical Discipline Makes Small Releases Safe
 
-XP không chỉ nói “phát hành thường xuyên”. Nó cung cấp những thực hành giúp **mỗi thay đổi nhỏ được kiểm chứng nhanh và ít làm hỏng phần đã có**.
+XP does not just say "release often." It supplies practices that keep **each small change fast to verify and unlikely to break existing parts**.
 
-| Thực hành XP | Vòng phản hồi tạo ra | Hỗ trợ phát hành nhỏ thế nào? |
-| --- | --- | --- |
-| **Test-first / TDD** | Viết kiểm thử hành vi nhỏ trước khi triển khai, sửa mã rồi refactor | Phát hiện sớm hiểu sai quy tắc và giảm lỗi hồi quy |
-| **Continuous Integration (CI)** | Tích hợp và kiểm tra thường xuyên mỗi thay đổi | Tránh dồn xung đột giao diện/API đến cuối release |
-| **Refactoring / incremental design** | Cải thiện cấu trúc khi kiểm thử giữ hành vi ổn định | Không cần thiết kế trước tất cả biến thể mới có thể mở rộng |
-| **Pair programming** | Phản hồi giữa hai người khi làm việc | Nhìn ra lỗi và lựa chọn thiết kế sớm, chia sẻ hiểu biết |
-| **Shared code / coding conventions** | Thành viên cùng có khả năng sửa phần cần thiết theo quy tắc | Giảm chờ một cá nhân “sở hữu” duy nhất đoạn mã |
-| **Small releases** | Phần mềm tới người dùng/đối tượng thử sớm | Đưa giả định giá trị vào kiểm chứng thực tế |
-| **Energized work / sustainable pace** | Nhịp làm việc có thể duy trì | Giảm việc chạy nước rút liên tục làm suy giảm chất lượng lâu dài |
+| XP Practice | Feedback Loop Created | How It Supports Small Releases |
+|---|---|---|
+| **Test-first / TDD** | Write small behavioral test before implementing, code, then refactor | Catches misunderstood rules early and cuts regression bugs |
+| **Continuous Integration (CI)** | Frequent integration and automated checks on changes | Avoids piling UI/API conflicts until release end |
+| **Refactoring / incremental design** | Improve structure while tests hold behavior steady | Avoids designing every future variant upfront before expanding |
+| **Pair programming** | Real-time feedback between two people while working | Catches bugs and design choices early; spreads knowledge |
+| **Shared code / coding conventions** | Members can safely edit needed areas following rules | Cuts waiting on a single "owner" of a code block |
+| **Small releases** | Software reaches users/pilots early | Tests value hypotheses against reality |
+| **Energized work / sustainable pace** | Maintainable working rhythm | Avoids endless crunch that erodes long-term quality |
 
-Các thực hành trên cần điều chỉnh theo hệ thống và yêu cầu vận hành thực tế. Pair programming không có nghĩa mọi phút đều phải có hai người gõ cùng một bàn phím; CI không bảo đảm đúng nghiệp vụ nếu bộ kiểm thử thiếu trường hợp quan trọng.
+These practices must adapt to real systems and operational demands. Pair programming does not mean two people glued to one keyboard every minute; CI does not assure business correctness if tests miss key cases.
 
-### TDD ở mức quy tắc nghiệp vụ
+### TDD at the Business-Rule Level
 
 ~~~text
 Red:
-  Nếu học viên đã hoàn thành bài B, "Học tiếp"
-  không được đưa tới một vị trí dở giả của bài B.
+  If learner already finished lesson B, "Resume Learning"
+  must not jump to a stale unfinished position inside B.
 
 Green:
-  Viết mã tối thiểu để chọn bài hợp lệ theo quy tắc đã thống nhất.
+  Write minimal code to pick the valid lesson per agreed rules.
 
 Refactor:
-  Làm rõ hàm chọn bài, giảm lặp,
-  giữ mọi kiểm thử hành vi cũ vẫn đạt.
+  Clarify lesson-selection method, remove duplication,
+  keep all prior behavioral tests passing.
 
-Tiếp tục:
-  Thêm trường hợp chưa có tiến độ hoặc bài bị khóa
-  theo ưu tiên, chất lượng và phạm vi đã được chốt.
+Next:
+  Add no-progress or locked-lesson cases
+  according to agreed priority, quality, and scope.
 ~~~
 
-Thực hành kỹ thuật tốt giúp nhóm **thay đổi ý tưởng ít tốn kém hơn**, từ đó việc cập nhật kế hoạch theo phản hồi trở nên khả thi.
+Sound engineering practices make **changing ideas less costly**, which makes updating plans from feedback practical.
 
-## 13. Deployment, release và phản hồi giá trị không phải một mốc duy nhất
+## 13. Deployment, Release, and Value Feedback Are Not One Milestone
 
-Các từ thường bị sử dụng lẫn nhau:
+Terms often get conflated:
 
-| Khái niệm | Câu hỏi | Ví dụ |
-| --- | --- | --- |
-| **Build / tích hợp** | Thay đổi đã hợp nhất và kiểm tra kỹ thuật chưa? | CI xanh cho luồng học tiếp |
-| **Increment đạt chuẩn** | Phần mềm có hành vi hữu ích và chất lượng cần thiết chưa? | Luồng trên cùng thiết bị đạt kiểm thử chấp nhận và bảo mật |
-| **Deploy** | Phiên bản đã được đưa tới môi trường nào? | Mã chạy trên production nhưng tính năng chưa bật |
-| **Release / expose** | Người dùng nào được phép trải nghiệm khả năng mới? | Bật tính năng cho nhóm học viên thử nghiệm |
-| **Outcome** | Người dùng có thực sự nhận được lợi ích không? | Tỷ lệ mở đúng bài và tiếp tục học có cải thiện |
+| Concept | Question | Example |
+|---|---|---|
+| **Build / integration** | Are changes merged and technically verified? | Green CI for the resume flow |
+| **Compliant Increment** | Does software have useful behavior and required quality? | Same-device flow passes acceptance and security tests |
+| **Deploy** | Which environment has the build reached? | Code runs in production behind an inactive flag |
+| **Release / expose** | Which users may experience the new capability? | Feature turned on for a pilot learner cohort |
+| **Outcome** | Did users actually receive benefit? | Correct-lesson reopen and continuation rates improve |
 
-**Deploy thường xuyên không tự đồng nghĩa release thường xuyên**, nhất là khi sản phẩm dùng feature flags. Một nhóm có thể đưa mã lên production nhưng bật dần cho từng nhóm người dùng để quan sát và giảm rủi ro. Ngược lại, không nên tuyên bố đã tạo giá trị cho người dùng nếu tính năng mới chỉ tồn tại ở môi trường staging.
+**Frequent deployment does not automatically mean frequent release**, especially with feature flags. A team can deploy to production yet enable features gradually for cohorts to observe and contain risk. Conversely, never claim user value was delivered if the feature sits only on staging.
 
-### Chuỗi giao hàng an toàn
+### Safe Delivery Chain
 
 ~~~mermaid
 flowchart LR
-    A["Story nhỏ + acceptance criteria"] --> B["Code, test-first,<br/>CI và review"]
-    B --> C["Kiểm tra chất lượng<br/>và điều kiện bảo mật"]
-    C --> D["Deploy an toàn"]
-    D --> E["Release cho đối tượng<br/>phù hợp / bật tính năng"]
-    E --> F["Quan sát người dùng,<br/>lỗi và hiệu quả"]
-    F --> G["Thương lượng ưu tiên<br/>story tiếp theo"]
+    A["Small story + acceptance criteria"] --> B["Code, test-first,<br/>CI and review"]
+    B --> C["Quality checks<br/>and security gates"]
+    C --> D["Safe deploy"]
+    D --> E["Release to target audience<br/>/ enable feature"]
+    E --> F["Observe users,<br/>errors, and impact"]
+    F --> G["Negotiate priority<br/>for next story"]
     G -.-> A
 ~~~
 
-Nếu sản phẩm có quy định tuân thủ hoặc nguy cơ cao, cần thêm bằng chứng và phê duyệt phù hợp. Phát hành phần nhỏ giúp **giới hạn phạm vi thay đổi**, không cho phép bỏ quy tắc an toàn.
+Products with compliance rules or high risk require extra evidence and approvals. Small increments **limit change blast radius** without permitting safety shortcuts.
 
-## 14. Các kỹ thuật giao tăng dần có kiểm soát
+## 14. Controlled Incremental Delivery Techniques
 
-| Kỹ thuật | Mục đích | Điều kiện sử dụng có trách nhiệm |
-| --- | --- | --- |
-| **Feature flag** | Tách triển khai mã khỏi thời điểm bật tính năng | Phân quyền, dọn flag cũ, kiểm thử cả trạng thái bật/tắt, quan sát lỗi |
-| **Canary / progressive rollout** | Thử với tỷ lệ/nhóm người dùng nhỏ rồi mở rộng | Có giám sát, tiêu chí dừng, khả năng rollback và tránh gây hại cho nhóm thử |
-| **Lát cắt dọc** | Giao một hành vi hoàn chỉnh trước khi mở rộng biến thể | Có tiêu chí chấp nhận, test, dữ liệu, bảo mật và thông tin giới hạn |
-| **Backward-compatible changes** | Thay đổi API/schema từng bước không phá phiên bản đang hoạt động | Thử tương thích và kế hoạch chuyển đổi dữ liệu khi cần |
-| **Observability** | Biết tính năng có hoạt động và người dùng bị ảnh hưởng không | Log/metrics đủ dùng, bảo vệ quyền riêng tư, có người phản ứng khi cảnh báo |
-| **Rollback / roll-forward** | Giảm tác động khi phát hành gây sự cố | Đánh giá trường hợp không thể rollback dễ dàng, nhất là dữ liệu |
+| Technique | Purpose | Conditions for Responsible Use |
+|---|---|---|
+| **Feature flag** | Decouple code deployment from feature activation | Access control, flag cleanup, test both on/off states, error monitoring |
+| **Canary / progressive rollout** | Test with small percentage/cohort then expand | Monitoring, stop criteria, rollback capability, avoid harming pilot users |
+| **Vertical slice** | Deliver one complete behavior before adding variants | Acceptance criteria, tests, data, security, clear boundaries |
+| **Backward-compatible changes** | Evolve APIs/schemas step-by-step without breaking running versions | Compatibility tests and data migration plans when needed |
+| **Observability** | Know if feature works and how users are affected | Sufficient logs/metrics, privacy protection, alert responders |
+| **Rollback / roll-forward** | Limit impact when a release triggers an incident | Assess cases not easily rolled back, especially data |
 
-Không phải mọi story đều cần feature flag hay canary; lựa chọn phải tương ứng mức rủi ro. Một tính năng chỉ dùng nội bộ có thể đơn giản hơn hệ thống thanh toán. Tuy nhiên, **kế hoạch phát hành phải trả lời được “Nếu sai thì chúng ta phát hiện và xử lý thế nào?”**.
+Not every story needs a feature flag or canary; pick controls matching risk. An internal tool differs from a payment system. Still, **a release plan must answer "If something breaks, how do we detect and handle it?"**.
 
-### Vấn đề dữ liệu không thể chỉ dùng rollback mã
+### Data Issues Cannot Be Solved by Code Rollback Alone
 
-Nếu một release đã thay đổi cấu trúc dữ liệu hoặc ghi tiến độ sai, quay về phiên bản mã trước **không tự phục hồi dữ liệu**. Kế hoạch nhỏ và an toàn cần nghĩ tới migration, tương thích, sao lưu phù hợp, phát hiện dữ liệu hỏng và phương án khôi phục. Những việc này có thể là điều kiện để phát hành, không phải “để Sprint sau”.
+If a release alters data schemas or writes corrupted progress, reverting application code **does not automatically restore data**. Safe small planning considers migrations, compatibility, backups, bad-data detection, and recovery plans. These can be release prerequisites, not "for next Sprint."
 
-## 15. Dự báo năng lực và thương lượng phạm vi trong XP
+## 15. Forecasting Capacity and Negotiating Scope in XP
 
-Planning Game cần có thông tin về khả năng thực hiện, nhưng **ước lượng không phải bản hợp đồng buộc nhóm phải làm mọi thứ bằng mọi giá**.
+The Planning Game needs feasibility data, yet **estimates are not contracts forcing the team to deliver everything at all costs**.
 
-### Dùng dữ liệu lịch sử thế nào?
+### How to Use Historical Data?
 
-Nhóm có thể tham khảo:
+Teams can consult:
 
-- **Số story đạt Done** mỗi chu kỳ với kích thước/loại việc đủ nhất quán.
-- **Throughput** và **cycle time** để nhận diện mức biến thiên của dòng công việc.
-- **WIP / công việc đang dở** để biết có bao nhiêu năng lực bị giữ lại ở việc chưa hoàn thành.
-- **Năng lực khả dụng** do nghỉ phép, sự cố, hỗ trợ người dùng, phụ thuộc hoặc việc học.
-- **Chất lượng và rework**: pipeline có ổn định, có nhiều lỗi production hoặc làm lại không?
+- **Done stories** per cycle when item size/type stays fairly consistent.
+- **Throughput** and **cycle time** to see workflow variability.
+- **WIP / work in progress** to see how much capacity is tied up unfinished.
+- **Available capacity** given leave, incidents, user support, dependencies, or learning.
+- **Quality and rework:** is the pipeline stable, or are production bugs and rework spiking?
 
-| Dữ liệu minh họa | Cách diễn giải hữu ích | Cách diễn giải sai |
-| --- | --- | --- |
-| Ba chu kỳ gần đây Done 4, 5, 3 story nhỏ | Có biến thiên, nên cân nhắc năng lực thực tế và phạm vi nhỏ | “Chu kỳ tới bắt buộc 4 story, không được khác” |
-| Một story đang chờ kiểm thử 8 ngày | Có thể cần giải quyết tắc nghẽn thay vì kéo thêm việc | “Lập trình viên phải viết mã nhanh hơn” |
-| Dự báo theo phạm vi có 80% xác suất đạt mốc | Đưa mức rủi ro vào quyết định ưu tiên và thời gian | “Đã hứa chắc chắn ngày đó” |
-| Một bản phát hành nhỏ nhận phản hồi giá trị thấp | Cần học xem giả thuyết sai và có nên đổi hướng không | “Đã triển khai thì phải xây hết roadmap để khỏi phí” |
+| Illustrative Data | Helpful Interpretation | Misuse to Avoid |
+|---|---|---|
+| Last three cycles completed 4, 5, 3 small stories | Variability exists; consider realistic capacity and small scope | "Next cycle must do 4 stories, no exceptions" |
+| One story waiting in test for 8 days | Need to clear bottleneck instead of pulling more work | "Developers must type faster" |
+| Probabilistic range forecast with 80% confidence | Factor risk into priority and timing choices | "Promised that exact date for sure" |
+| Small release receives low value feedback | Learn hypothesis failed; consider pivoting | "Already started, must finish whole roadmap anyway" |
 
-Các con số chỉ là **ví dụ**. Không có một chuẩn story point hoặc throughput áp dụng cho mọi nhóm. Đếm story chỉ hữu ích khi loại/kích thước công việc đủ tương đồng; story point nếu được dùng là quy ước nội bộ và **không nên dùng so sánh năng suất cá nhân**.
+Numbers are **examples**. There is no universal story-point or throughput standard. Story counts help only when items are roughly similar; story points, if used, are an internal convention and **must never compare individual productivity**.
 
-### Cố định thời gian, thương lượng phạm vi có trách nhiệm
+### Fixed Time, Responsible Scope Negotiation
 
-Khi nhóm có chu kỳ ngắn cố định, cách tiếp cận phù hợp thường là **giữ nhịp phản hồi, lựa chọn lại phạm vi theo giá trị và rủi ro**, không tăng ca vô hạn để hoàn tất mọi việc đã nêu ban đầu. Chất lượng và các nghĩa vụ bắt buộc vẫn phải được duy trì.
+With fixed short cycles, the healthy approach is **keeping the feedback cadence and re-selecting scope by value and risk**, rather than working endless overtime to finish everything initially listed. Quality and mandatory obligations remain intact.
 
-Nếu có **deadline hợp đồng thực sự**, người quyết định nghiệp vụ và Developers phải làm rõ đánh đổi sớm: giảm những biến thể không bắt buộc, đổi giải pháp, tăng khả năng hỗ trợ hoặc thương lượng thời gian. Không thể tự ý bỏ điều kiện pháp lý, an toàn hoặc bảo mật chỉ vì muốn bảo vệ ngày hẹn.
+When a **true contractual deadline** exists, business authorities and Developers must clarify trade-offs early: trim optional variants, switch approaches, add support, or renegotiate timing. Legal, safety, or security conditions cannot be dropped just to protect a calendar date.
 
-## 16. Tình huống xuyên suốt: ba lần phát hành cho chức năng “Học tiếp”
+## 16. End-to-End Scenario: Three Releases for "Resume Learning"
 
-Tình huống dưới đây là **ví dụ giảng dạy**. Thời gian, năng lực và kết quả giả định không phải chuẩn chung hay dữ liệu dự án thật.
+The scenario below is a **teaching example**. Hypothetical times, capacities, and outcomes are neither universal standards nor real project metrics.
 
-### 16.1. Cuộc trao đổi ban đầu
+### 16.1. Initial Conversation
 
-**Người phụ trách sản phẩm:** “Chúng tôi muốn học viên tiếp tục bài học từ mọi thiết bị, tránh bỏ dở lộ trình. Tôi hy vọng có bản dùng được sớm.”
+**Product owner:** "We want learners to resume lessons from any device so they don't abandon courses. I hope we can get a usable version early."
 
-**Developer:** “Chúng tôi có thể giao sớm một luồng trên cùng thiết bị. Đồng bộ nhiều thiết bị có rủi ro ghi đè, nên cần kiểm chứng song song. Những quy tắc quyền truy cập và lưu tiến độ đúng phải có từ bản đầu.”
+**Developer:** "We can deliver a single-device flow early. Multi-device sync risks overwrites, so it needs parallel verification. Access checks and accurate progress saving must be in from release one."
 
-**Tester:** “Tôi sẽ cùng mọi người xác định ví dụ cho đang học, hoàn thành, hết quyền và dữ liệu không hợp lệ. Cần biết rõ nhánh nào đã được hứa trong bản đầu.”
+**Tester:** "I'll work with everyone to define examples for in-progress, completed, expired access, and invalid data. We need clarity on which branches are promised in release one."
 
-**Người phụ trách sản phẩm:** “Vậy bản đầu ưu tiên học viên tìm lại bài đang dở; sau khi quan sát, chúng ta đánh giá luồng đổi thiết bị và quyết định mở rộng.”
+**Product owner:** "Then release one prioritizes helping learners find their unfinished lesson; after observing, we'll evaluate device switching and decide expansion."
 
-Điểm cốt lõi là hai phía **cùng lựa chọn một kết quả có thể tạo ra và kiểm chứng**, thay vì chỉ hỏi mỗi người mất bao nhiêu ngày để hoàn thành toàn bộ epic.
+The core point is both sides **jointly selecting a buildable, verifiable outcome**, rather than just asking each person how many days the whole epic takes.
 
-### 16.2. Lộ trình release minh họa
+### 16.2. Illustrative Release Roadmap
 
-| Release | Giá trị cho học viên | Story và rủi ro nổi bật | Bằng chứng để quyết định tiếp |
-| --- | --- | --- | --- |
-| **R1 — Học tiếp trong phạm vi hẹp** | Học viên đang học dở tìm lại bài ngay trên cùng thiết bị | UI–API–dữ liệu end-to-end; phân quyền và tính đúng đắn bắt buộc | Quan sát tác vụ, tỷ lệ mở đúng bài, sự cố tiến độ |
-| **R2 — Tiếp tục trên thiết bị thứ hai** | Người học chuyển thiết bị mà vẫn thấy đúng tiến độ | Xác thực, đọc/ghi tiến độ nhất quán, kiểm chứng cập nhật cạnh tranh | Mức thành công khi đổi thiết bị, lỗi đồng bộ, thời gian chờ |
-| **R3 — Trải nghiệm khi mạng gián đoạn** | Người học biết trạng thái lưu và phục hồi khi kết nối trở lại | Retry, xung đột dữ liệu, quan sát lỗi, giới hạn offline | Số lần mất dữ liệu, khả năng phục hồi, phản hồi từ người dùng ở mạng yếu |
+| Release | Learner Value | Key Stories & Risks | Evidence to Decide Next |
+|---|---|---|---|
+| **R1 — Narrow-scope resume** | Unfinished learners find their lesson immediately on same device | End-to-end UI–API–data; mandatory auth and correctness | Task observation, right-lesson open rate, progress incidents |
+| **R2 — Resume on second device** | Learners switch devices and see accurate progress | Auth, consistent read/write progress, concurrent update tests | Cross-device success rate, sync errors, latency |
+| **R3 — Disrupted-network experience** | Learners know save state and recover when reconnected | Retries, data conflicts, error observability, offline limits | Data-loss incidents, recovery reliability, weak-network feedback |
 
-Thứ tự có thể đổi khi dữ liệu cho thấy ưu tiên mới. **R1 không được phát hành nếu nó vi phạm quyền truy cập hoặc có nguy cơ mất dữ liệu trong phạm vi đã hứa**. R2 cũng không được bỏ kiểm thử xung đột chỉ vì muốn ra bản đúng lịch.
+Order can change if data reveals new priorities. **R1 must not ship if it breaches permissions or risks losing data within its promised scope.** R2 likewise cannot skip conflict testing merely to hit a date.
 
-### 16.3. Lập kế hoạch cho R1
+### 16.3. Planning R1
 
-**Mục tiêu:** Học viên trở lại đúng bài đang học mà không phải tìm thủ công.
+**Goal:** Learners return to their active lesson without manual searching.
 
-**Các story nhỏ được chọn:**
+**Selected small stories:**
 
-1. Học viên hợp lệ mở đúng bài đang dở từ trang khóa học.
-2. Khi không có tiến độ, hệ thống hiển thị hành động bắt đầu hợp lệ nếu thuộc phạm vi R1.
-3. Hệ thống ghi nhận hành vi và lỗi cần thiết để hiểu hiệu quả, có kiểm soát quyền riêng tư.
+1. Authorized learner opens exact unfinished lesson from the course page.
+2. When no progress exists, system shows a valid start action if within R1 scope.
+3. System logs needed events and errors to gauge effectiveness with privacy controls.
 
-**Cách thực hiện:** Xác nhận ví dụ chấp nhận → xây một luồng API–UI tối thiểu → chạy kiểm thử tích hợp và bảo mật → quan sát trên môi trường phù hợp → phát hành hạn chế nếu an toàn.
+**Execution:** Confirm acceptance examples → build minimal API–UI path → run integration and security tests → observe in suitable environment → limited release if safe.
 
-**Ranh giới:** Không hứa đồng bộ offline hoặc multi-device trong R1. Phải kiểm soát quyền truy cập và phản hồi an toàn với dữ liệu không hợp lệ.
+**Boundaries:** No promise of offline or multi-device sync in R1. Must enforce access control and fail safely on invalid data.
 
-### 16.4. Thông tin mới giữa chu kỳ
+### 16.4. New Information Mid-Cycle
 
-Trong ngày thứ ba, Developers phát hiện khi học viên đổi bài nhanh, phiên cũ có thể ghi đè tiến độ mới. Đây là vấn đề **tính đúng đắn của phần đang xây**, không phải “ngoại lệ để làm sau”.
+On day three, Developers discover that switching lessons quickly lets an older session overwrite newer progress. This is a **correctness issue in what is being built**, not an "edge case for later."
 
-Nhóm chọn:
+The team decides to:
 
-1. Tạm dừng phần UI trang trí để tái hiện lỗi.
-2. Bổ sung kiểm thử chống ghi đè theo cơ chế dữ liệu được thống nhất.
-3. Cặp Developers xử lý API và chạy CI.
-4. Cập nhật dự báo R1, báo người quyết định sản phẩm nếu cần bớt biến thể không bắt buộc.
-5. Chỉ phát hành khi tiêu chuẩn chất lượng cần thiết được đáp ứng.
+1. Pause decorative UI work to reproduce the bug.
+2. Add anti-overwrite tests matching an agreed data mechanism.
+3. Pair Developers on the API and run CI.
+4. Update the R1 forecast and inform product decision-makers if optional variants need trimming.
+5. Release only once required quality standards are met.
 
-Đây là **kế hoạch cộng tác thích ứng**: người hiểu nghiệp vụ quyết định ưu tiên giá trị, Developers quyết định cách xử lý kỹ thuật và cùng thương lượng phạm vi khi có bằng chứng mới.
+This is **adaptive collaborative planning**: business prioritizes value, Developers handle technical resolution, and both negotiate scope when new evidence arrives.
 
-### 16.5. Sau R1: không suy diễn từ “đã phát hành”
+### 16.5. After R1: Do Not Over-Infer from "Shipped"
 
-Giả sử trong một nhóm dùng thử nhỏ, nhiều học viên tìm thấy nút nhanh hơn, nhưng một số chưa biết “Học tiếp” sẽ mở ở vị trí nào. Nhóm cần:
+Suppose in a small trial cohort, many learners find the button faster, yet some are unsure exactly where "Resume Learning" will land them. The team should:
 
-- Xem mẫu thử có đại diện cho nhóm người dùng mục tiêu không.
-- Tách cải thiện **khả dụng** khỏi tuyên bố **retention dài hạn** đã tăng.
-- Giữ/đổi thiết kế dựa trên quan sát có căn cứ.
-- Đánh giá R2 có thực sự là nhu cầu tiếp theo quan trọng nhất không.
-- Kiểm tra lỗi dữ liệu, tính riêng tư và hiệu năng trước khi mở rộng.
+- Check whether the trial sample represents target users.
+- Separate **usability** gains from claims that **long-term retention** jumped.
+- Keep/adjust design based on grounded observation.
+- Evaluate whether R2 is genuinely the next highest need.
+- Audit data errors, privacy, and performance before expanding rollout.
 
-Không nên dùng “đã ship R1” làm bằng chứng người dùng thích mọi phần còn lại trong roadmap.
+Never treat "R1 shipped" as proof users want everything left on the roadmap.
 
-### 16.6. Khi R2 khó hơn dự kiến
+### 16.6. When R2 Proves Harder Than Expected
 
-Nếu thử nghiệm cập nhật đồng thời cho thấy cơ chế đồng bộ gây mất tiến độ, một cách phản ứng phù hợp là **thu hẹp thử nghiệm hoặc giữ feature flag tắt**, hoàn thiện kiểm thử và xem lại dự báo. Không đánh dấu R2 hoàn tất chỉ vì giao diện giữa hai thiết bị đã hiển thị giống nhau.
+If concurrent-update tests show sync logic risks losing progress, an appropriate response is **narrowing the trial or keeping the feature flag off**, completing tests, and revising forecasts. Never mark R2 complete simply because two devices render identical screens.
 
-### 16.7. Tổng kết câu chuyện
+### 16.7. Story Summary
 
-Ba lần phát hành là **ba cơ hội học và quản lý rủi ro**, chứ không phải ba mốc phân chia đều một danh sách code. Giá trị đến từ hành vi được sử dụng, chất lượng đáng tin và quyết định ưu tiên tiếp theo được cải thiện.
+Three releases are **three opportunities to learn and manage risk**, not three equal slices of a coding checklist. Value comes from used behavior, reliable quality, and better-informed next priorities.
 
-## 17. Giảm phụ thuộc tổ chức để duy trì vòng phản hồi ngắn
+## 17. Reducing Organizational Dependencies to Keep Feedback Loops Short
 
-Ngay cả khi Developers áp dụng TDD và CI, việc phát hành vẫn có thể chậm nếu phải chờ môi trường, phê duyệt hoặc thông tin từ bộ phận khác. Lập kế hoạch cộng tác cần nhìn cả **chuỗi tạo giá trị end-to-end**.
+Even when Developers practice TDD and CI, delivery stays slow if they wait on environments, approvals, or answers from other departments. Collaborative planning must inspect the **end-to-end value chain**.
 
-### Các phụ thuộc thường làm vòng học kéo dài
+### Dependencies That Commonly Lengthen Learning Loops
 
-| Phụ thuộc | Dấu hiệu | Hành động phối hợp |
-| --- | --- | --- |
-| **Thông tin nghiệp vụ** | Developers chờ nhiều ngày mới biết một quy tắc | Bố trí người có quyền quyết định tham gia thường xuyên; dùng ví dụ chấp nhận rõ |
-| **Thiết kế và nghiên cứu người dùng** | Tính năng xây xong mới phát hiện luồng không sử dụng được | Trao đổi mẫu thử sớm, quan sát tác vụ với người dùng phù hợp |
-| **Môi trường kiểm thử** | Hằng tuần có thể mất nhiều ngày chờ staging | Cải thiện quyền truy cập an toàn, dữ liệu thử và cấp môi trường |
-| **API/hệ thống khác** | Tích hợp thất bại vào sát ngày release | Thống nhất contract sớm, kiểm tra tương thích, giữ liên lạc giữa nhóm |
-| **Bảo mật/tuân thủ** | Chỉ đánh giá an toàn sau khi mã đã hoàn thiện | Đưa chính sách bắt buộc vào thiết kế, test và kế hoạch ngay từ đầu |
-| **Triển khai/quan sát** | Có mã chạy nhưng không biết ai dùng, lỗi ra sao | CI/CD phù hợp, khả năng theo dõi, rollback và trách nhiệm vận hành rõ |
+| Dependency | Signs | Coordinated Action |
+|---|---|---|
+| **Domain answers** | Developers wait days to learn a rule | Arrange frequent participation by empowered decision-makers; use clear acceptance examples |
+| **Design & user research** | Unusable flow discovered only after feature is built | Discuss prototypes early; run task observations with suitable users |
+| **Test environments** | Days lost each week waiting for staging | Improve safe access, test data, and environment provisioning |
+| **Other APIs / systems** | Integration breaks right before release | Agree on contracts early, run compatibility checks, maintain cross-team links |
+| **Security / compliance** | Safety reviewed only after code is finished | Bake mandatory policies into design, tests, and plans from the start |
+| **Deployment / observability** | Code runs yet nobody knows who uses it or what fails | Suitable CI/CD, observability, rollback, and clear ops ownership |
 
-Người quản lý tổ chức có vai trò **bảo vệ năng lực nhóm, tháo phụ thuộc và cho phép giao an toàn**, không nên tự chiếm quyền lựa chọn giải pháp kỹ thuật hoặc ưu tiên nghiệp vụ.
+Organizational managers act to **protect team capacity, clear dependencies, and enable safe delivery**—never to hijack technical solution picks or business priorities.
 
-### Không nhầm “nhóm đa chức năng” với “ai cũng làm mọi việc”
+### Do Not Confuse "Cross-Functional Team" with "Everyone Does Everything"
 
-Để phát hành theo phần nhỏ, nhóm cần **truy cập được** các năng lực đủ cho một lát cắt end-to-end: hiểu nhu cầu, phát triển, kiểm thử, thiết kế và vận hành. Không có nghĩa một người phải thành thạo tất cả. Lập trình cặp, review và làm việc cùng người có chuyên môn giúp giảm thời gian chờ mà vẫn giữ chất lượng.
+To ship small increments, the team needs **access** to skills spanning an end-to-end slice: domain insight, development, testing, design, and operations. One person need not master all of them. Pair programming, reviews, and working alongside specialists cut wait times while preserving quality.
 
-## 18. Đo lường để học: giao nhanh có thật sự tạo giá trị?
+## 18. Measuring to Learn: Does Delivering Fast Actually Create Value?
 
-Một nhóm có thể tăng số lần deploy nhưng đồng thời tăng lỗi. Một nhóm khác đóng nhiều ticket hơn nhờ tách vụn việc, trong khi người dùng vẫn phải chờ một luồng sử dụng được. Vì thế cần đo **flow, chất lượng và giá trị**, không chỉ số lần phát hành.
+A team can raise deploy counts while simultaneously raising bugs. Another closes more tickets by chopping work tiny while users still wait for one usable flow. Hence measure **flow, quality, and value**, not just release counts.
 
-| Nhóm chỉ số | Ví dụ | Câu hỏi cần trả lời | Sai lầm cần tránh |
-| --- | --- | --- | --- |
-| **Dòng công việc** | Throughput, cycle time, WIP, work item age | Công việc bị chặn ở đâu? Lát cắt đạt Done nhanh hơn không? | So sánh số ticket khi cách chia item khác nhau |
-| **Khả năng giao thay đổi** | Thời gian đưa thay đổi đến môi trường dùng, tần suất triển khai | Vòng phản hồi kỹ thuật/phát hành nhanh tới đâu? | Ép tăng số deploy mà bỏ qua an toàn |
-| **Chất lượng** | Lỗi hồi quy, lỗi production, sự cố dữ liệu, thời gian phục hồi | Thay đổi nhỏ có thật sự giữ phần mềm đáng tin? | Đóng lỗi sớm để số liệu đẹp |
-| **Phản hồi sản phẩm** | Hoàn thành tác vụ, tỷ lệ mở đúng bài, thời gian tìm bài, phản hồi định tính | Giải pháp có giúp người học đạt mục tiêu không? | Dùng số click làm bằng chứng chắc chắn về giá trị |
-| **Sức khỏe đội ngũ** | Gián đoạn, làm thêm giờ, mức quá tải, thời gian học | Nhịp lập kế hoạch và release có bền vững không? | Coi “bận 100%” là tối ưu |
+| Metric Group | Examples | Questions to Answer | Pitfalls to Avoid |
+|---|---|---|---|
+| **Workflow** | Throughput, cycle time, WIP, work item age | Where is work blocked? Do slices reach Done faster? | Comparing ticket counts when slicing granularity changed |
+| **Delivery capability** | Lead time to usable environment, deploy frequency | How fast are technical/release feedback loops? | Forcing deploy counts up by skipping safety |
+| **Quality** | Regressions, production bugs, data incidents, recovery time | Do small changes keep software reliable? | Closing bugs prematurely to pretty up metrics |
+| **Product feedback** | Task completion, right-lesson open rate, time-to-find, qualitative feedback | Does the solution help learners reach goals? | Treating click counts as certain proof of value |
+| **Team health** | Interruptions, overtime, overload, learning time | Is the planning and release pace sustainable? | Treating "100% busy" as optimal |
 
-### Ví dụ nhìn số liệu có bối cảnh
+### Example of Contextual Metrics Reading
 
-Giả sử trong bốn tuần:
+Suppose over four weeks:
 
-- Nhóm deploy từ một lần/tháng thành nhiều lần/tuần.
-- Cycle time của story nhỏ giảm.
-- Nhưng lỗi mất tiến độ từ người dùng tăng rõ sau phát hành.
+- Deploys rise from once/month to several times/week.
+- Small-story cycle time drops.
+- Yet user reports of lost progress jump noticeably after release.
 
-Không thể kết luận “XP thành công vì deploy thường xuyên”. Cần điều tra kiểm thử đồng bộ, cách rollout, dữ liệu và điều kiện release. **Chất lượng là một phần của năng lực giao nhanh**, không phải mục tiêu có thể bỏ qua để đạt tốc độ.
+You cannot conclude "XP succeeded because deploys are frequent." Investigate sync tests, rollout practices, data, and release gates. **Quality is part of fast delivery capability**, not a goal tradeable for speed.
 
-### Phân biệt số đo theo loại đơn vị
+### Distinguish Metrics by Work-Item Granularity
 
-Nếu trước đây một story chứa toàn bộ luồng “Học tiếp”, còn bây giờ chia thành mười ticket kỹ thuật, throughput tính theo ticket có thể tăng mạnh mà **thời gian tới giá trị người dùng không đổi**. Khi đo, cần giữ nhất quán định nghĩa work item và ranh giới Done; công bố mọi thay đổi cách đếm.
+If one story previously held the whole "Resume Learning" flow and is now split into ten technical tickets, ticket-based throughput can surge while **time to user value stays flat**. Keep work-item and Done definitions consistent when measuring, and disclose any counting changes.
 
-## 19. XP liên hệ với Scrum và Kanban như thế nào?
+## 19. How Does XP Relate to Scrum and Kanban?
 
-XP, Scrum và Kanban có thể được dùng bổ sung nhau, nhưng **không phải tên gọi thay thế**.
+XP, Scrum, and Kanban can complement one another, yet **are not interchangeable labels**.
 
-| Khía cạnh | Extreme Programming (XP) | Scrum | Kanban |
-| --- | --- | --- | --- |
-| **Trọng tâm** | Phối hợp gần khách hàng và kỹ thuật để xây, kiểm thử, giao thay đổi nhỏ | Scrum Team tạo giá trị theo Sprint, mục tiêu và kiểm tra/thích ứng | Định nghĩa, điều hành và cải tiến luồng công việc |
-| **Cách lập kế hoạch** | Planning Game, lựa chọn story qua thương lượng nghiệp vụ–kỹ thuật, chu kỳ ngắn | Sprint Planning với Why–What–How, Product Backlog và Sprint Goal | Chính sách pull/replenishment, ưu tiên và giới hạn WIP |
-| **Cách phản hồi** | Test-first, CI, người hiểu nghiệp vụ, small releases | Daily Scrum, Sprint Review, Sprint Retrospective và học hỏi trong Sprint | Flow metrics, WIP, SLE và các vòng feedback |
-| **Chất lượng** | Thực hành kỹ thuật rất rõ: TDD, refactoring, pair programming, CI | Increment phải đạt Definition of Done; framework không quy định TDD | Chất lượng được biểu diễn bằng tiêu chuẩn, chính sách Done và thông tin luồng |
-| **Nhịp** | Có thể lập kế hoạch theo tuần hoặc chu kỳ được chọn | Sprint cố định, không quá một tháng | Có thể kéo việc liên tục, nhịp kiểm tra theo nhu cầu |
+| Aspect | Extreme Programming (XP) | Scrum | Kanban |
+|---|---|---|---|
+| **Focus** | Close customer–tech collaboration to build, test, deliver small changes | Scrum Team creates value per Sprint via goals and inspect/adapt | Define, operate, and improve workflow |
+| **Planning style** | Planning Game, business–tech story negotiation, short cycles | Sprint Planning (Why–What–How), Product Backlog, Sprint Goal | Pull/replenishment policies, priorities, WIP limits |
+| **Feedback style** | Test-first, CI, domain engagement, small releases | Daily Scrum, Sprint Review, Sprint Retrospective, intra-Sprint learning | Flow metrics, WIP, SLE, feedback cadences |
+| **Quality** | Explicit engineering practices: TDD, refactoring, pair programming, CI | Increment must meet Definition of Done; framework does not mandate TDD | Quality expressed via standards, Done policies, and flow signals |
+| **Cadence** | Weekly or chosen planning cycle | Fixed Sprint, one month or less | Continuous pull, review cadence as needed |
 
-### Kết hợp trong một nhóm Scrum
+### Combining Inside a Scrum Team
 
-Nhóm có thể dùng **Sprint Planning** để thống nhất Sprint Goal, Developers chọn PBIs cùng Product Owner, rồi sử dụng **TDD, CI, pair programming và refactoring** theo XP để tạo Increment nhỏ đạt Done. Trong Sprint, nhóm có thể dùng **WIP và work item age** của Kanban để tránh mở quá nhiều việc và nhận biết điểm nghẽn.
+A team can use **Sprint Planning** to agree on a Sprint Goal, have Developers select PBIs with the Product Owner, and apply **TDD, CI, pair programming, and refactoring** from XP to craft small Done Increments. Inside the Sprint, Kanban **WIP limits and work item age** prevent opening too much work and expose bottlenecks.
 
-Việc dùng XP **không xóa bỏ** trách nhiệm Product Owner, Developers và Scrum Master khi nhóm đang thực hiện Scrum. Các thực hành Kanban cũng không thay thế Sprint Goal. Mỗi thực hành phục vụ một câu hỏi cụ thể: **giá trị gì, làm cách nào an toàn, công việc đang chảy ra sao, có thể học gì tiếp?**
+Using XP **does not erase** Product Owner, Developer, and Scrum Master accountabilities in Scrum. Kanban practices likewise do not replace the Sprint Goal. Each practice answers a specific question: **what value, how safely, how is work flowing, and what do we learn next?**
 
-### Nhóm Kanban không bắt buộc có Sprint để dùng XP
+### A Kanban Team Needs No Sprint to Use XP
 
-Một nhóm hỗ trợ sản phẩm có thể dùng workflow Kanban kéo việc liên tục, nhưng mỗi thay đổi vẫn được test-first, tích hợp và phát hành theo phần nhỏ. Nhóm cần cơ chế làm rõ giá trị và trách nhiệm nghiệp vụ; **không nhất thiết tổ chức Sprint Planning nếu không theo Scrum**.
+A product-support team can pull work continuously via Kanban while still building every change test-first, integrating continuously, and releasing in small pieces. The team needs a way to clarify value and business ownership; **Sprint Planning is unnecessary if not doing Scrum**.
 
-## 20. Những phản mẫu thường gặp
+## 20. Common Anti-Patterns
 
-### 20.1. Chỉ định ngày phát hành trước, rồi ép ước lượng khớp ngày
+### 20.1. Fixing Release Date Upfront, Then Forcing Estimates to Fit
 
-**Hệ quả:** Developers thiếu động lực báo rủi ro, dễ bỏ kiểm thử hoặc che việc còn dở.  
-**Cải thiện:** Làm rõ ngày mong muốn là mục tiêu hay nghĩa vụ, trình bày dự báo có điều kiện, thương lượng phạm vi theo giá trị và bảo vệ chuẩn chất lượng.
+**Consequence:** Developers hide risks, drop tests, or conceal unfinished work.  
+**Fix:** Clarify whether dates are targets or obligations, present conditional forecasts, negotiate scope by value, and protect quality standards.
 
-### 20.2. Người nghiệp vụ viết hết giải pháp, Developers chỉ nhận task
+### 20.2. Business Writes Full Solutions; Developers Just Take Tickets
 
-**Hệ quả:** Thiếu phản hồi kỹ thuật sớm và ít khả năng tìm lát cắt đơn giản.  
-**Cải thiện:** Người nghiệp vụ xác định vấn đề và ưu tiên; Developers tham gia phân tích khả thi, lựa chọn giải pháp và rủi ro.
+**Consequence:** Missing early technical feedback and missed simple-slice options.  
+**Fix:** Business defines problems and priorities; Developers co-analyze feasibility, solution choices, and risks.
 
-### 20.3. Developers tự quyết định ưu tiên vì “biết kỹ thuật hơn”
+### 20.3. Developers Pick Priorities Because They "Know Tech Better"
 
-**Hệ quả:** Backlog chạy theo điều thú vị hoặc dễ lập trình, xa người dùng.  
-**Cải thiện:** Trao đổi bằng bằng chứng, minh bạch chi phí; quyền quyết định giá trị nằm ở người chịu trách nhiệm nghiệp vụ.
+**Consequence:** Backlog drifts toward fun or easy engineering away from user needs.  
+**Fix:** Discuss with evidence, keep costs transparent; business authority owns value decisions.
 
-### 20.4. Chia release thành các tầng UI/API/database
+### 20.4. Splitting Releases into UI/API/Database Layers
 
-**Hệ quả:** Mỗi đợt có thể hoàn tất task nhưng người dùng chưa nhận được hành vi có ích.  
-**Cải thiện:** Chia thành **lát cắt dọc** đi qua những tầng cần thiết và đạt kiểm thử chấp nhận.
+**Consequence:** Tasks finish each wave while users get zero usable behavior.  
+**Fix:** Split into **vertical slices** spanning needed layers and passing acceptance tests.
 
-### 20.5. Lập kế hoạch quá chi tiết cho nhiều tháng khi chưa có phản hồi
+### 20.5. Over-Detailing Months Ahead Before Feedback Exists
 
-**Hệ quả:** Cảm giác chắc chắn giả, chi phí duy trì kế hoạch cao.  
-**Cải thiện:** Giữ hướng mục tiêu, mốc học và thứ tự tương đối ở chân trời xa; chi tiết hóa công việc ở chân trời gần.
+**Consequence:** False certainty and high plan-maintenance overhead.  
+**Fix:** Keep goals, learning milestones, and relative order at distant horizons; detail only near-term work.
 
-### 20.6. Gọi mọi thay đổi hằng ngày là small release có giá trị
+### 20.6. Calling Every Daily Deploy a Valuable Small Release
 
-**Hệ quả:** Đếm deploy/build rồi tuyên bố thành công dù tính năng chưa bật hoặc chưa có người dùng.  
-**Cải thiện:** Phân biệt build, deploy, release, Increment và outcome; đo đúng sự kiện cần học.
+**Consequence:** Counting builds/deploys as success even when features sit disabled or unused.  
+**Fix:** Distinguish build, deploy, release, Increment, and outcome; measure what actually informs learning.
 
-### 20.7. Giảm kiểm thử để tăng tần suất phát hành
+### 20.7. Cutting Tests to Boost Release Frequency
 
-**Hệ quả:** Lỗi hồi quy và sự cố dữ liệu tăng, cuối cùng làm vòng học chậm hơn.  
-**Cải thiện:** Test-first, CI, review, tự động hóa có giá trị, cơ chế rollout và khôi phục phù hợp.
+**Consequence:** Regressions and data incidents mount, eventually slowing learning loops.  
+**Fix:** Test-first, CI, reviews, valuable automation, suitable rollout and recovery mechanisms.
 
-### 20.8. Chỉ làm các story dễ để “velocity” tăng
+### 20.8. Picking Easy Stories Just to Inflate "Velocity"
 
-**Hệ quả:** Chậm xử lý rủi ro giá trị và kỹ thuật lớn.  
-**Cải thiện:** Sắp xếp theo giá trị, mức bất định, phụ thuộc và hậu quả; không dùng story point để xếp hạng cá nhân.
+**Consequence:** Major value and technical risks sit unresolved.  
+**Fix:** Order by value, uncertainty, dependencies, and impact; never use story points to rank individuals.
 
-### 20.9. Mọi thứ đều “khẩn”, không có chỗ cho công việc chất lượng
+### 20.9. Everything Is "Urgent," Leaving Zero Room for Quality
 
-**Hệ quả:** Kế hoạch liên tục bị chen ngang; nợ kỹ thuật và lỗi tích lũy.  
-**Cải thiện:** Chính sách ưu tiên rõ, năng lực cho sự cố và cải tiến, hạn chế WIP và minh bạch đánh đổi.
+**Consequence:** Plans get constantly disrupted; technical debt and bugs pile up.  
+**Fix:** Clear priority policies, reserved capacity for incidents/improvement, WIP limits, transparent trade-offs.
 
-### 20.10. Nhận phản hồi nhưng vẫn giữ nguyên roadmap
+### 20.10. Gathering Feedback Yet Keeping the Roadmap Unchanged
 
-**Hệ quả:** Phát hành nhiều phần nhỏ mà không học được gì; chỉ chia nhỏ cách xây sai.  
-**Cải thiện:** Mỗi release có câu hỏi giá trị, số liệu hoặc quan sát, người ra quyết định và hành động cập nhật ưu tiên.
+**Consequence:** Shipping many small pieces without learning; merely slicing the wrong build smaller.  
+**Fix:** Tie each release to value questions, metrics/observation, decision owners, and priority updates.
 
-### 20.11. Dùng spike để kéo dài thời gian nghiên cứu vô hạn
+### 20.11. Using Spikes for Open-Ended Research
 
-**Hệ quả:** Có nhiều tài liệu kỹ thuật nhưng thiếu phần mềm sử dụng được.  
-**Cải thiện:** Đặt giới hạn thời gian, câu hỏi, điều kiện đủ bằng chứng; sau spike phải quyết định thực hiện lát cắt, thử thêm vấn đề hẹp hoặc dừng.
+**Consequence:** Lots of technical docs, scarce usable software.  
+**Fix:** Set timeboxes, explicit questions, and sufficient-evidence criteria; afterward decide to build a slice, narrow-test further, or stop.
 
-### 20.12. Coi một bản thử hẹp là giấy phép làm sai với người dùng
+### 20.12. Treating a Narrow Pilot as License to Harm Users
 
-**Hệ quả:** Phát hành cho “ít người” nhưng có nguy cơ lộ dữ liệu hoặc thu phí sai.  
-**Cải thiện:** Giới hạn phạm vi tính năng và đối tượng thử, nhưng vẫn bảo vệ an toàn, tính đúng đắn và quyền riêng tư.
+**Consequence:** Shipping to "just a few users" with data leaks or billing errors.  
+**Fix:** Narrow feature scope and pilot audience while still guarding safety, correctness, and privacy.
 
-## 21. Workshop: lập một kế hoạch XP trong 60 phút
+## 21. Workshop: Building an XP Plan in 60 Minutes
 
-Đây là **bài thực hành minh họa**, không phải thời lượng chính thức bắt buộc của XP.
+This is an **illustrative group exercise**, not an official mandatory XP timebox.
 
-| Giai đoạn | Thời lượng gợi ý | Hoạt động | Đầu ra |
-| --- | ---: | --- | --- |
-| **1. Mục tiêu và đối tượng** | 10 phút | Người phụ trách sản phẩm giải thích nhu cầu, giá trị và ràng buộc | Mục tiêu sản phẩm, giả thuyết cần học |
-| **2. Story mapping nhanh** | 10 phút | Cùng vẽ luồng chính, nhánh thay thế, điều kiện biên | Bản đồ những hành vi có thể giao |
-| **3. Chia lát cắt nhỏ** | 10 phút | Developers và nghiệp vụ tách theo luồng, quy tắc, rủi ro | Danh sách story dọc có thể kiểm chứng |
-| **4. Khả năng thực hiện** | 10 phút | Developers nêu ước lượng, năng lực, phụ thuộc, điều kiện chất lượng | Rủi ro và dự báo có điều kiện |
-| **5. Chọn release đầu** | 10 phút | Người nghiệp vụ ưu tiên, cả nhóm thương lượng phạm vi | Tập story tạo hành vi dùng được, ranh giới rõ |
-| **6. Kế hoạch phản hồi** | 10 phút | Xác định kiểm thử, triển khai, phép đo, mốc điều chỉnh | Kế hoạch thực hiện và học từ người dùng |
+| Stage | Suggested Time | Activity | Output |
+|---|---:|---|---|
+| **1. Goal & audience** | 10 min | Product owner explains need, value, and constraints | Product goal, hypotheses to learn |
+| **2. Rapid story mapping** | 10 min | Map main flow, alternate branches, edge conditions together | Map of deliverable behaviors |
+| **3. Vertical slicing** | 10 min | Developers and business split by flow, rule, risk | List of verifiable vertical stories |
+| **4. Feasibility** | 10 min | Developers share estimates, capacity, dependencies, quality gates | Risks and conditional forecast |
+| **5. Pick first release** | 10 min | Business prioritizes; group negotiates scope | Usable behavior story set with clear boundaries |
+| **6. Feedback plan** | 10 min | Define tests, deployment, metrics, adjustment checkpoints | Execution and user-learning plan |
 
-**Cách đánh giá workshop:** Kết quả tốt không phải nhiều thẻ nhất. Nhóm phải trả lời được:
+**Evaluating the workshop:** Success is not the most index cards. The team must answer:
 
-- Người dùng nhận được **hành vi hoàn chỉnh nào** sau release đầu?
-- Điều kiện chất lượng nào bắt buộc và ai xác nhận?
-- Rủi ro lớn nhất là gì, làm thế nào biết sớm?
-- Nếu capacity thấp hơn dự báo, có thể hoãn **biến thể nào** mà vẫn giữ giá trị?
-- Khi bản đầu được dùng, **bằng chứng nào** quyết định release sau?
+- What **complete behavior** do users receive after release one?
+- Which quality conditions are mandatory and who verifies them?
+- What is the biggest risk, and how will we detect it early?
+- If capacity falls below forecast, which **variants** can defer while keeping core value?
+- Once release one is used, **what evidence** guides the next release?
 
-## 22. Bài tập tình huống và gợi ý
+## 22. Case Exercises and Hints
 
-### Bài tập A — Ai nên quyết định điều gì?
+### Exercise A — Who Should Decide What?
 
-Trong Planning Game:
+In the Planning Game:
 
-1. Bên kinh doanh muốn xây email nhắc học trước, nhưng phỏng vấn cho thấy học viên thường không tìm lại được bài.
-2. Developers phát hiện đồng bộ offline có rủi ro ghi đè dữ liệu.
-3. Người quản lý yêu cầu mọi người nhận thêm 30% story point vì “chu kỳ trước quá ít”.
-4. Tester phát hiện thiếu kịch bản hết quyền truy cập.
+1. Business wants reminder emails first, yet interviews show learners mostly struggle to find their lesson again.
+2. Developers discover offline sync risks overwriting data.
+3. A manager demands taking 30% more story points because "last cycle was too light."
+4. A tester notices missing expired-access scenarios.
 
-Hãy phân loại quyết định về **giá trị/thứ tự ưu tiên**, **giải pháp/ước lượng kỹ thuật**, **chất lượng bắt buộc** và **quyết định tổ chức**, rồi đề xuất cách thảo luận.
+Classify decisions into **value/priority**, **technical solution/estimate**, **mandatory quality**, and **organizational decision**, then propose how to discuss them.
 
-**Gợi ý:** Người chịu trách nhiệm sản phẩm phải xem lại ưu tiên dựa trên người dùng; Developers đánh giá rủi ro và đề xuất cách làm; phân quyền là yêu cầu cần đáp ứng, không phải mục tùy chọn; mục tiêu story point không thay thế năng lực thực.
+**Hint:** The product value owner must revisit priorities based on user data; Developers evaluate risks and propose approaches; authorization is mandatory, not optional; story-point targets cannot substitute for real capacity.
 
-### Bài tập B — Chia epic thành ba lần phát hành
+### Exercise B — Splitting an Epic into Three Releases
 
-Epic: “Là người mua hàng, tôi muốn sử dụng mã giảm giá trong quá trình thanh toán để trả đúng số tiền được ưu đãi.”
+Epic: "As a shopper, I want to apply promo codes during checkout to pay the right discounted amount."
 
-Hãy đề xuất **ba lát cắt có giá trị**, ví dụ:
+Propose **three valuable slices**, for example:
 
-1. Áp một loại mã hợp lệ theo quy tắc cơ bản, thể hiện số tiền sau giảm chính xác.
-2. Bổ sung một nhóm quy tắc giảm giá khác và thông báo lỗi có ích.
-3. Bổ sung trường hợp dùng một lần hoặc xung đột khi nhiều giao dịch cạnh tranh, **nếu các trường hợp đó chưa thể xảy ra trong phạm vi release đầu**.
+1. Apply one valid code type under basic rules, displaying accurate discounted total.
+2. Add a second discount-rule group and helpful error messages.
+3. Add single-use enforcement or concurrent-checkout conflict protection **if those cases cannot occur inside release one's scope**.
 
-**Điều kiện quan trọng:** Nếu ngay release đầu đã có mã dùng một lần hoặc nguy cơ tính tiền sai, **không được trì hoãn kiểm soát đó**. Hãy nêu rõ trạng thái nào được phép thử, cách đảm bảo tính đúng đắn và vì sao lát cắt đầu có thể giao an toàn.
+**Critical condition:** If single-use codes or miscalculation risks already exist in release one, **do not defer those controls**. State allowed pilot conditions, correctness safeguards, and why slice one is safe to ship.
 
-### Bài tập C — Chọn release khi năng lực hạn chế
+### Exercise C — Choosing a Release Under Tight Capacity
 
-Nhóm có sáu story ưu tiên, ba chu kỳ trước lần lượt Done 3, 5 và 4 story nhỏ, nhưng chu kỳ tới hai người phải hỗ trợ sự cố. Một story có phụ thuộc API chưa chắc chắn.
+A team has six priority stories; the past three cycles finished 3, 5, and 4 small stories, yet next cycle two people must handle incident support. One story has an uncertain API dependency.
 
-Hãy:
+Tasks:
 
-- Chọn **một tập story có giá trị** cho release/chu kỳ trước mắt.
-- Giải thích vì sao lịch sử 3, 5, 4 không có nghĩa chắc chắn làm được bốn story.
-- Đề xuất cách xử lý phụ thuộc hoặc một timeboxed spike có câu hỏi cụ thể.
-- Nêu cách thương lượng nếu Product Owner vẫn cần một hạn chót kinh doanh.
+- Select a **valuable story set** for the upcoming release/cycle.
+- Explain why a 3, 5, 4 history does not guarantee finishing four stories.
+- Propose how to handle the dependency or run a timeboxed spike with specific questions.
+- Describe how to negotiate if the Product Owner still faces a business deadline.
 
-**Gợi ý:** Dự báo dựa trên capacity thực, ưu tiên lát cắt nhỏ đạt Done, giữ thời gian cho chất lượng và điều chỉnh theo dữ liệu mới.
+**Hint:** Forecast from actual capacity, favor small Done slices, protect quality time, and adjust with fresh data.
 
-### Bài tập D — Lập tiêu chí chấp nhận và kế hoạch giao an toàn
+### Exercise D — Writing Acceptance Criteria and a Safe Delivery Plan
 
-Story: “Học viên đã đăng nhập có thể tiếp tục bài đang dở từ trang khóa học”.
+Story: "Signed-in learners can resume an unfinished lesson from the course page."
 
-Viết ít nhất ba ví dụ Given–When–Then bao gồm:
+Write at least three Given–When–Then examples covering:
 
-1. Có quyền học và có vị trí lưu hợp lệ.
-2. Không còn quyền truy cập.
-3. Dữ liệu tiến độ không hợp lệ hoặc đã cũ.
+1. Active access and valid saved position.
+2. Expired access.
+3. Invalid or stale progress data.
 
-Sau đó xác định các kiểm thử kỹ thuật bổ sung, điều kiện release, chỉ số giám sát và cách thu phản hồi người dùng. Tránh chỉ dùng một bài kiểm thử UI thành công để kết luận hệ thống đủ an toàn.
+Then identify additional technical tests, release gates, monitoring metrics, and user-feedback methods. Avoid relying on one passing UI test to claim the system is safe.
 
-### Bài tập E — Khi phản hồi bác bỏ giả định
+### Exercise E — When Feedback Disproves an Assumption
 
-R1 đã được phát hành an toàn cho một nhóm nhỏ. Kết quả: người học tìm bài nhanh hơn nhưng tỷ lệ quay lại sau bảy ngày chưa cải thiện rõ; nhiều người đề cập khó tìm bài phù hợp tiếp theo.
+R1 shipped safely to a small group. Results: learners find lessons faster, yet seven-day return rates show no clear gain; many mention trouble finding the right *next* lesson.
 
-Bạn sẽ làm gì với kế hoạch R2/R3?
+What do you do with the R2/R3 plan?
 
-**Gợi ý:** Kiểm tra độ tin cậy và cửa sổ dữ liệu, nghiên cứu hành vi thực tế, xem nhu cầu mới có quan trọng hơn đồng bộ đa thiết bị hay không. Người phụ trách giá trị cùng Developers thương lượng ưu tiên thay vì tiếp tục roadmap vì đã lên lịch. Không suy từ một mẫu nhỏ rằng toàn bộ người dùng có cùng hành vi.
+**Hint:** Check data reliability and observation windows, research real behavior, and evaluate whether the new need outweighs multi-device sync. Value owners and Developers renegotiate priorities instead of sticking to the roadmap just because it was scheduled. Do not infer from a small sample that all users behave identically.
 
-## 23. Checklist cho kế hoạch cộng tác và release nhỏ
+## 23. Checklist for Collaborative Planning and Small Releases
 
-- [ ] Đã xác định **người dùng, vấn đề và giá trị cần kiểm chứng**, không chỉ danh sách tính năng.
-- [ ] Có người **đưa quyết định nghiệp vụ kịp thời**, được hỗ trợ bằng phản hồi thật từ người dùng.
-- [ ] Developers có quyền nói rõ ước lượng, rủi ro, phụ thuộc, năng lực và phương án kỹ thuật.
-- [ ] Quyết định giá trị và cách thực hiện được **thương lượng**, không áp đặt một chiều.
-- [ ] Một yêu cầu lớn được tách thành **user story dọc**, không chỉ ticket UI/API/database rời rạc.
-- [ ] Mỗi release đầu tạo **hành vi sử dụng được** và có thể học được điều mới.
-- [ ] Phạm vi chưa hỗ trợ được công bố rõ; không hứa tính năng tổng quát khi mới hỗ trợ một trường hợp.
-- [ ] Quy tắc bắt buộc về **phân quyền, dữ liệu, bảo mật, tính đúng đắn và tuân thủ** không bị hoãn sai.
-- [ ] Có **acceptance criteria** và kiểm thử có thể kiểm tra hành vi.
-- [ ] CI, test-first/TDD, review/cặp lập trình, refactoring và tích hợp được xem là phần năng lực giao hàng.
-- [ ] Kế hoạch deploy/release có điều kiện giám sát và xử lý sự cố phù hợp.
-- [ ] Đã phân biệt **Increment, deploy, release và outcome**.
-- [ ] Người dùng được tiếp xúc với phần mềm sớm trong phạm vi an toàn để đưa phản hồi.
-- [ ] Kế hoạch nhiều tuần ghi **giả định và mốc học**, còn kế hoạch gần đủ chi tiết để hành động.
-- [ ] Throughput/cycle time được đọc đúng ngữ cảnh; không ép story points thành KPI cá nhân.
-- [ ] Có cơ chế điều chỉnh **thứ tự ưu tiên, phạm vi, giải pháp hoặc thời điểm** theo bằng chứng.
-- [ ] Không tuyên bố Done hoặc phát hành nếu kiểm thử bắt buộc chưa đạt.
-- [ ] Có cách giữ nhịp làm việc bền vững và giảm phụ thuộc gây chậm vòng phản hồi.
-- [ ] Sau mỗi release, có **quyết định kế tiếp**: mở rộng, cải tiến, tìm hiểu thêm hoặc dừng.
+- [ ] Identified **users, problem, and value to validate**, not just a feature list.
+- [ ] Someone makes **timely business decisions**, backed by real user feedback.
+- [ ] Developers can openly share estimates, risks, dependencies, capacity, and technical options.
+- [ ] Value and feasibility choices are **negotiated**, not dictated one-way.
+- [ ] Large needs are split into **vertical user stories**, not isolated UI/API/database tickets.
+- [ ] Every initial release delivers **usable behavior** and teaches something new.
+- [ ] Unsupported scope is stated explicitly; no generic promises when only one case works.
+- [ ] Mandatory rules on **authorization, data, security, correctness, and compliance** are never wrongly deferred.
+- [ ] **Acceptance criteria** and tests exist to verify behavior.
+- [ ] CI, test-first/TDD, review/pairing, refactoring, and integration are treated as delivery capacity.
+- [ ] Deploy/release plans include monitoring and incident recovery conditions.
+- [ ] Distinguished **Increment, deploy, release, and outcome**.
+- [ ] Users interact with software early within safe bounds to provide feedback.
+- [ ] Multi-week plans note **assumptions and learning checkpoints**, while near-term plans are actionable.
+- [ ] Throughput/cycle time are read in context; story points are never forced into individual KPIs.
+- [ ] Mechanisms exist to adjust **priority, scope, approach, or timing** based on evidence.
+- [ ] Never declare Done or release if mandatory tests fail.
+- [ ] Ways exist to keep a sustainable pace and cut dependencies that slow feedback loops.
+- [ ] After each release, make a **next decision**: expand, refine, investigate further, or stop.
 
-## 24. Tài liệu đọc tiếp và tổng kết
+## 24. Further Reading and Summary
 
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/): các giá trị và nguyên tắc về giao phần mềm sớm, hợp tác khách hàng, phản hồi và thích ứng.
-- Kent Beck và Cynthia Andres, *Extreme Programming Explained: Embrace Change*, ấn bản 2 (2004): giá trị XP, Stories, Weekly Cycle, Quarterly Cycle, Test-First Programming, Continuous Integration, Pair Programming và Incremental Design.
-- Kent Beck, *Extreme Programming Explained: Embrace Change* (1999): thực hành và tư duy XP thời kỳ đầu, gồm Planning Game, Small Releases và kiểm thử.
-- [The Scrum Guide](https://scrumguides.org/): Product Backlog, Sprint Goal, Sprint Backlog, Increment và Definition of Done; tham khảo khi nhóm kết hợp XP với Scrum.
-- [The Kanban Guide](https://kanbanguides.org/): workflow, WIP, throughput, cycle time, work item age và Service Level Expectation.
-- Jeff Patton, *User Story Mapping* (2014): xây bản đồ hành trình để nhận diện các lát cắt phát hành có giá trị.
-- Jez Humble và David Farley, *Continuous Delivery* (2010): các năng lực kiểm thử, tích hợp, triển khai và quản trị rủi ro giúp phần mềm sẵn sàng giao thường xuyên.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/): values and principles for early delivery, customer collaboration, feedback, and adaptation.
+- Kent Beck and Cynthia Andres, *Extreme Programming Explained: Embrace Change*, 2nd ed. (2004): XP values, Stories, Weekly Cycle, Quarterly Cycle, Test-First Programming, Continuous Integration, Pair Programming, and Incremental Design.
+- Kent Beck, *Extreme Programming Explained: Embrace Change* (1999): early XP practices and thinking, including the Planning Game, Small Releases, and testing.
+- [The Scrum Guide](https://scrumguides.org/): Product Backlog, Sprint Goal, Sprint Backlog, Increment, and Definition of Done when pairing XP with Scrum.
+- [The Kanban Guide](https://kanbanguides.org/): workflow, WIP, throughput, cycle time, work item age, and Service Level Expectation.
+- Jeff Patton, *User Story Mapping* (2014): mapping user journeys to identify valuable release slices.
+- Jez Humble and David Farley, *Continuous Delivery* (2010): testing, integration, deployment, and risk-management capabilities keeping software releasable.
 
-**Điểm cốt lõi:** Lập kế hoạch cộng tác trong XP đưa **người chịu trách nhiệm giá trị** và **những người thực hiện** vào cùng một quá trình lựa chọn dựa trên bằng chứng. Phát hành theo phần nhỏ đưa **một hành vi thật, đủ chất lượng** đến người dùng sớm để kiểm chứng giả định. Hai việc chỉ thực sự hỗ trợ Agile khi được nối bằng **kỷ luật kỹ thuật, phạm vi minh bạch, phản hồi đáng tin và khả năng thay đổi kế hoạch**. Mục tiêu không phải số lần phát hành hay số ticket Done cao nhất, mà là **giao giá trị bền vững và học nhanh với chi phí rủi ro có thể kiểm soát**.
+**Core takeaway:** Collaborative planning in XP brings **value owners** and **implementers** into one evidence-based selection process. Small releases put **real, quality-compliant behavior** in front of users early to test assumptions. The two truly serve Agile only when linked by **technical discipline, transparent scope, trustworthy feedback, and willingness to adapt plans**. The goal is not maximizing release counts or Done tickets, but **delivering sustainable value and learning fast at controlled risk**.

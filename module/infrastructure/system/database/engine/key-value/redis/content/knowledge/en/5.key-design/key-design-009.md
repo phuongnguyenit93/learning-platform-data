@@ -1,152 +1,152 @@
-# Khóa quá lớn, khóa truy cập dày đặc và nguy cơ tập trung tải trong Redis
+# Oversized Keys, Heavily Accessed Keys, and Load Concentration Risks in Redis
 
-## 1. Vấn đề bắt đầu từ thiết kế khóa
+## 1. Problems That Start in Key Design
 
-Redis là hệ thống dữ liệu khóa–giá trị có nhiều kiểu dữ liệu: String, Hash, Set, Sorted Set, List và Streams. Một key có thể lưu một String vài byte, một Hash gồm hàng triệu field hoặc một Sorted Set lớn phục vụ bảng xếp hạng. Ở chiều ngược lại, một key chỉ lưu vài byte vẫn có thể phải xử lý hàng chục nghìn yêu cầu mỗi giây.
+Redis is a key–value data store supporting multiple data types: String, Hash, Set, Sorted Set, List, and Streams. One key might store a String of a few bytes, a Hash with millions of fields, or a large Sorted Set powering a leaderboard. Conversely, a key storing only a few bytes can still handle tens of thousands of requests per second.
 
-Trong module `DATABASE_ENGINE_KEY_VALUE_REDIS`, thiết kế key cần phục vụ cả cache, TTL, persistence, replication, clustering và client Java. Khi lượng dữ liệu hoặc lưu lượng tăng, một lựa chọn key thiếu cân nhắc có thể khiến server bị chiếm CPU, tăng độ trễ đuôi (*tail latency*), lãng phí bộ nhớ, tắc mạng, kéo dài thời gian khôi phục hoặc đẩy toàn bộ tải lên một Redis primary.
+In the `DATABASE_ENGINE_KEY_VALUE_REDIS` module, key design must serve caching, TTL, persistence, replication, clustering, and Java clients. As data volume or traffic grows, an unexamined key choice can saturate server CPU, inflate tail latency, waste memory, congest the network, slow down recovery, or push all load onto a single Redis primary.
 
-**Ba vấn đề cần phân biệt:**
+**Three issues to distinguish:**
 
-| Khái niệm | Bản chất | Ví dụ | Rủi ro chính |
+| Concept | Nature | Example | Primary Risk |
 |---|---|---|---|
-| **Big key** | Một key chứa giá trị rất lớn, nhiều phần tử hoặc có footprint bộ nhớ lớn | `HSET tenant:42:users ...` tạo Hash có hàng triệu field | Lệnh xử lý toàn bộ dữ liệu chậm, trả response lớn, xóa/di chuyển tốn tài nguyên |
-| **Hot key** | Một key được truy cập quá thường xuyên so với năng lực xử lý của node | `GET price:flash-sale:42` nhận phần lớn yêu cầu của chiến dịch | Tải CPU/mạng, hàng đợi lệnh, thời gian phản hồi tăng |
-| **Hot shard / hot node** | Một primary gánh phần lớn dữ liệu hoặc lượng lệnh trong hệ thống nhiều shard | Nhiều key có cùng hash tag `{tenant42}` nên rơi vào một slot | Tăng node khác không giải quyết được nút nghẽn bị tập trung tải |
+| **Big key** | A key holding a very large value, many elements, or a large memory footprint | `HSET tenant:42:users ...` creating a Hash with millions of fields | Full-data commands run slowly, return huge responses, and take heavy resources to delete/migrate |
+| **Hot key** | A key accessed far too frequently relative to a node's processing capacity | `GET price:flash-sale:42` receiving most requests of a campaign | CPU/network saturation, command queueing, rising response times |
+| **Hot shard / hot node** | One primary bearing most of the data or command volume in a multi-shard system | Many keys sharing hash tag `{tenant42}` landing in one slot | Adding other nodes does not relieve the concentrated bottleneck |
 
-Ba hiện tượng có thể xảy ra độc lập hoặc đồng thời. Một key lớn chưa chắc nhiều truy cập; một hot key chưa chắc lớn; một hot shard có thể gồm hàng nghìn key nhỏ nhưng cùng chịu tải. **Big key đồng thời hot** thường nguy hiểm hơn vì mỗi yêu cầu đắt, lại xảy ra liên tục.
+These three phenomena can happen independently or simultaneously. A large key is not necessarily heavily accessed; a hot key is not necessarily large; a hot shard can consist of thousands of small keys sharing load. **A key that is both big and hot** is especially dangerous because every request is expensive and happens continuously.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định big key, hot key và hot shard bằng tín hiệu ứng dụng lẫn Redis.
-2. Hiểu ảnh hưởng tới command latency, RAM, network, AOF/RDB, replication và Cluster.
-3. Dùng `MEMORY USAGE`, `SCAN`, `SLOWLOG` và thống kê theo shard một cách an toàn.
-4. Chọn thiết kế lại cấu trúc dữ liệu, partition key, cache cục bộ, giới hạn phản hồi và tránh cache stampede.
-5. Phân tích đánh đổi về tính nguyên tử, truy vấn, TTL, khả năng tổng hợp và độ nhất quán khi chia key.
+1. Identify big keys, hot keys, and hot shards using both application and Redis signals.
+2. Understand impacts on command latency, RAM, network, AOF/RDB, replication, and Cluster.
+3. Safely use `MEMORY USAGE`, `SCAN`, `SLOWLOG`, and per-shard metrics.
+4. Choose data-structure redesigns, key partitioning, local caching, response limits, and cache stampede prevention.
+5. Analyze trade-offs in atomicity, querying, TTL, aggregation, and consistency when splitting keys.
 
-## 2. Thế nào là một big key?
+## 2. What Makes a Key a Big Key?
 
-Một key được gọi là *big key* khi **kích thước hoặc số lượng phần tử** của nó đủ lớn để tạo vấn đề cho mức tải, phần cứng và kiểu thao tác đang dùng. Redis không có một ngưỡng chung áp dụng được cho mọi hệ thống: cùng 2 MiB dữ liệu có thể chấp nhận được với tác vụ nền ít truy cập, nhưng không phù hợp nếu mỗi request HTTP đều `GET` rồi truyền qua mạng.
+A key is considered a *big key* when its **size or element count** is large enough to cause problems for the current load, hardware, and command patterns. Redis has no universal threshold fitting every system: 2 MiB of data may be acceptable for a rarely accessed background job, yet completely unsuitable if every HTTP request `GET`s and transfers it over the network.
 
-Big key có ít nhất hai góc nhìn:
+Big keys have at least two dimensions:
 
-- **Dung lượng bộ nhớ:** bao gồm dữ liệu, metadata và overhead của cấu trúc nội bộ. `MEMORY USAGE key` hỗ trợ ước lượng; với cấu trúc lồng nhau, tùy chọn `SAMPLES` ảnh hưởng độ chính xác và chi phí đo.
-- **Số phần tử hoặc kích thước phản hồi:** một Hash chứa nhiều field, Sorted Set có nhiều member, Stream dài hoặc List khổng lồ làm các lệnh duyệt toàn bộ phát sinh CPU/response lớn, kể cả từng phần tử rất nhỏ.
+- **Memory footprint:** includes payload, metadata, and internal structure overhead. `MEMORY USAGE key` estimates this; for nested structures, the `SAMPLES` option trades accuracy against measurement cost.
+- **Element count or response size:** a Hash with many fields, a Sorted Set with many members, a long Stream, or a giant List causes full-scan commands to generate high CPU/response sizes even if each individual element is tiny.
 
-| Kiểu dữ liệu | Đo kích thước logic | Thao tác dễ phát sinh công việc lớn |
+| Data Type | Logical Size Check | Operations Prone to Heavy Work |
 |---|---|---|
-| String | `STRLEN key` (số byte) | `GET` trả toàn giá trị, ghi đè String lớn |
-| Hash | `HLEN key` (số field) | `HGETALL`, `HKEYS`, `HVALS` |
-| Set | `SCARD key` (số member) | `SMEMBERS` và các phép toán trên tập lớn |
-| Sorted Set | `ZCARD key` (số member) | `ZRANGE` không giới hạn, `ZRANGE ... WITHSCORES` trên tập lớn, phép hợp tập |
-| List | `LLEN key` (số phần tử) | `LRANGE key 0 -1`, thao tác phải duyệt nhiều phần tử |
-| Stream | `XLEN key` (số entry) | Đọc phạm vi rộng, lưu Stream không có chính sách trim |
+| String | `STRLEN key` (bytes) | `GET` returning whole String, overwriting large Strings |
+| Hash | `HLEN key` (field count) | `HGETALL`, `HKEYS`, `HVALS` |
+| Set | `SCARD key` (member count) | `SMEMBERS` and large-set operations |
+| Sorted Set | `ZCARD key` (member count) | Unbounded `ZRANGE`, `ZRANGE ... WITHSCORES` on large sets, union ops |
+| List | `LLEN key` (element count) | `LRANGE key 0 -1`, operations traversing many elements |
+| Stream | `XLEN key` (entry count) | Wide range reads, storing Streams without a trim policy |
 
-Các số đo logic không thay thế số byte thật trong RAM. Hai Hash cùng 100.000 field có thể dùng dung lượng khác nhau đáng kể do độ dài tên field, độ dài value, cách mã hóa nội bộ và overhead. Tương tự, *String key ngắn* không mặc nhiên tiết kiệm bộ nhớ nếu cần tạo hàng triệu key riêng rẽ.
+Logical counts do not replace actual RAM bytes. Two Hashes with 100,000 fields each can use drastically different amounts of RAM due to field-name lengths, value lengths, internal encoding, and overhead. Similarly, *short String keys* do not automatically save memory if you end up creating millions of separate keys.
 
-### 2.1. Vì sao lệnh trên big key gây chậm?
+### 2.1. Why Do Commands on Big Keys Cause Slowdowns?
 
-Redis thực thi phần lớn lệnh dữ liệu của một primary theo thứ tự trên đường xử lý chính. Lệnh xử lý hàng triệu phần tử hoặc chuẩn bị phản hồi lớn có thể làm các lệnh khác phải chờ. Bảng dưới đây chỉ nêu xu hướng; độ phức tạp chính xác phụ thuộc từng lệnh và phiên bản:
+Redis executes most data commands on a primary sequentially on the main processing path. Commands processing millions of elements or preparing massive responses can make other commands wait. The table below shows general tendencies; exact complexity depends on the command and Redis version:
 
-| Lệnh | Hành vi chính | Rủi ro |
+| Command | Primary Behavior | Risk |
 |---|---|---|
-| `GET big:string` | Trả toàn bộ String | Phản hồi lớn, copy/serialize, tắc mạng và bộ đệm client |
-| `HGETALL huge:hash` | Trả tất cả field và value | CPU và kích thước response tỷ lệ số field; tăng tail latency |
-| `SMEMBERS huge:set` | Trả toàn bộ member | Dùng nhiều RAM cho response, kéo dài thời gian phục vụ |
-| `LRANGE huge:list 0 -1` | Đọc danh sách toàn bộ | Response lớn và ứng dụng nhận nhiều dữ liệu không cần thiết |
-| `ZRANGE huge:zset 0 -1` | Đọc nhiều phần tử theo thứ tự | Chi phí tăng theo số member được trả về |
-| `DEL huge:key` | Xóa key và có thể giải phóng cấu trúc lớn trên luồng lệnh | Có thể gây spike latency |
-| `UNLINK huge:key` | Gỡ key khỏi keyspace rồi giải phóng bộ nhớ theo cơ chế bất đồng bộ khi phù hợp | Thường giảm thời gian chặn, nhưng vẫn có tải giải phóng nền |
+| `GET big:string` | Returns entire String | Huge response, copying/serialization, network and client buffer congestion |
+| `HGETALL huge:hash` | Returns all fields and values | CPU and response size scale with field count; raises tail latency |
+| `SMEMBERS huge:set` | Returns all members | Heavy RAM usage for response; lengthens service time |
+| `LRANGE huge:list 0 -1` | Reads the entire list | Large response and application receives unneeded data |
+| `ZRANGE huge:zset 0 -1` | Reads many ordered elements | Cost scales with number of members returned |
+| `DEL huge:key` | Deletes key and may free large structure on command thread | Can cause latency spikes |
+| `UNLINK huge:key` | Removes key from keyspace then frees memory asynchronously when eligible | Usually reduces blocking time, though background freeing load remains |
 
-`HSCAN`, `SSCAN`, `ZSCAN` và `SCAN` giúp chia công việc quét thành nhiều lượt gọi nhỏ hơn, **không biến key lớn thành nhỏ**. Phương pháp này hữu ích để không trả toàn bộ dữ liệu trong một response và tránh dồn công việc vào một lệnh duy nhất. Nếu một key đang chứa một khối dữ liệu quá lớn, vẫn cần thay đổi cách chia key hoặc chính sách giữ dữ liệu.
+`HSCAN`, `SSCAN`, `ZSCAN`, and `SCAN` break scanning into smaller calls, **but do not shrink a big key into a small one**. They help avoid returning all data in one response and crowding work into one command. If a single key holds too much data, you still need to redesign key partitioning or retention policies.
 
-### 2.2. Hậu quả không dừng ở latency
+### 2.2. Consequences Beyond Latency
 
-Big key có thể gây tác động dây chuyền:
+Big keys can trigger cascading effects:
 
-- **Memory pressure:** key lớn chiếm tỷ lệ đáng kể RAM. Nếu eviction bật, một nhóm key hot có thể bị đẩy khỏi cache vì các key lớn ít giá trị, hoặc toàn bộ workload chịu áp lực bộ nhớ.
-- **Persistence:** snapshot RDB và AOF rewrite cần xử lý trạng thái dữ liệu. Trong quá trình fork và copy-on-write, ghi lên nhiều trang bộ nhớ có thể làm tăng peak memory; hiệu ứng phụ thuộc cấu hình và khối lượng ghi.
-- **Replication/failover:** đồng bộ toàn phần hoặc các lần ghi lớn có thể làm tăng lưu lượng, thời gian khởi tạo replica và độ trễ; một lần failover trên bộ dữ liệu lớn cũng cần cân nhắc RTO.
-- **Xóa, hết hạn, migration:** giải phóng hoặc truyền dữ liệu lớn giữa các node có thể gây spike, nhất là khi key thường xuyên cập nhật.
-- **Application heap:** một phản hồi `HGETALL` rất lớn có thể tạo nhiều object Java, tăng garbage collection và gây OOM ở ứng dụng trước cả khi Redis hết RAM.
+- **Memory pressure:** large keys consume a substantial share of RAM. With eviction enabled, hot keys may be evicted because huge low-value keys sit around, or the whole workload suffers memory pressure.
+- **Persistence:** RDB snapshots and AOF rewrites process dataset state. During fork and copy-on-write, writes touching many memory pages can raise peak memory; exact effects depend on configuration and write volume.
+- **Replication/failover:** full resynchronizations or large writes increase network traffic, replica initialization time, and lag; failover duration (RTO) on massive datasets must also be weighed.
+- **Deletion, expiration, migration:** freeing or transferring large values between nodes can trigger spikes, especially for frequently updated keys.
+- **Application heap:** a massive `HGETALL` response can allocate many Java objects, drive up garbage collection, and trigger application OOM even before Redis runs out of RAM.
 
-## 3. Hot key: rất ít dữ liệu nhưng quá nhiều yêu cầu
+## 3. Hot Keys: Tiny Data, Massive Request Volume
 
-Một key được gọi là *hot* vì lượng truy cập hoặc chi phí thao tác vào key vượt khả năng phân bổ tải mong muốn. Một String 20 byte được `GET` liên tục vẫn có thể là hot key, dù không có vấn đề dung lượng.
+A key is *hot* when its request rate or operation cost exceeds the desired load distribution. A 20-byte String hit continuously by `GET` can still be a hot key despite having zero size issues.
 
-Ví dụ giá sản phẩm đang flash sale:
+Example of a flash-sale product price:
 
 ```text
-                    40.000 request/giây
+                    40,000 requests/sec
 App instance A ───┐
 App instance B ───┤
 App instance C ───┼─── Redis primary ── GET product:42:price
 App instance D ───┘
 
-Giá trị ở Redis: "99000" (rất nhỏ)
-Nhưng mọi yêu cầu đều tranh cùng tài nguyên của một primary.
+Value in Redis: "99000" (very small)
+Yet all requests contend for the same primary's resources.
 ```
 
-**Hotness không chỉ là QPS.** Cùng 10.000 lệnh/giây, `GET` một String nhỏ có chi phí khác với `HGETALL` một Hash lớn. Nên quan sát đồng thời: request rate theo key/key group, loại lệnh, payload trung bình, CPU, network throughput, độ trễ p95/p99 và vị trí của key trong Cluster.
+**Hotness is not just QPS.** At the same 10,000 commands/sec, `GET` on a small String costs far less than `HGETALL` on a large Hash. Monitor together: request rate per key/key group, command type, average payload, CPU, network throughput, p95/p99 latency, and the key's location in Cluster.
 
-Một ước lượng giúp hình dung sức ép mạng: **50.000 lượt GET/giây × 3 KiB mỗi phản hồi ≈ 146,5 MiB/giây dữ liệu payload**, chưa tính chi phí giao thức, TCP và các truy cập khác. Khi các request ấy cùng đi vào một primary, tăng số Java thread chỉ tạo thêm cạnh tranh tài nguyên.
+A quick estimate of network pressure: **50,000 GETs/sec × 3 KiB per response ≈ 146.5 MiB/sec of payload data**, before protocol framing, TCP overhead, and other traffic. When those requests all hit one primary, adding more Java threads only increases resource contention.
 
-### 3.1. Hot read và hot write có giải pháp khác nhau
+### 3.1. Hot Reads and Hot Writes Require Different Solutions
 
-| Dạng tải | Ví dụ | Hướng xử lý thường dùng |
+| Load Type | Example | Common Mitigation Approaches |
 |---|---|---|
-| **Hot read** | Đọc cấu hình, giá, feature flag, số liệu dashboard | Cache tại process, request coalescing, TTL phù hợp, replica đọc nếu chấp nhận dữ liệu trễ |
-| **Hot write** | `INCR page:view:today`, cập nhật một leaderboard chung | Phân vùng bộ đếm/tập dữ liệu, gom cập nhật nếu nghiệp vụ cho phép, thiết kế phân phối qua nhiều primary |
-| **Hot mixed read/write** | Số dư/stock được đọc và thay đổi liên tục | Phân tích yêu cầu nhất quán trước; cân nhắc thay đổi miền dữ liệu, hàng đợi hoặc authoritative store |
-| **Big + hot** | Một Hash lớn bị `HGETALL` mỗi request | Trước tiên giới hạn response và chia model; sau đó giảm request rate |
+| **Hot read** | Reading config, prices, feature flags, dashboard stats | In-process caching, request coalescing, appropriate TTL, replica reads if staleness is acceptable |
+| **Hot write** | `INCR page:view:today`, updating a shared leaderboard | Partition counters/collections, batch updates if business allows, distribute across multiple primaries |
+| **Hot mixed read/write** | Balances/stock read and mutated continuously | Analyze consistency requirements first; consider changing data domain, queues, or authoritative store |
+| **Big + hot** | A large Hash hit by `HGETALL` on every request | Bound responses and split the data model first; then reduce request rate |
 
-**Không có ngưỡng QPS tuyệt đối** cho hot key. Cùng key và cấu hình, ngưỡng thay đổi theo CPU, network, I/O, persistence, độ phức tạp lệnh và các workload khác của node. Chỉ số phù hợp là **tải thực đo so với SLO và khả năng đáp ứng**.
+**There is no absolute QPS threshold** for a hot key. For the same key and config, thresholds shift with CPU, network, I/O, persistence, command complexity, and other workloads on the node. The right gauge is **measured load against SLOs and capacity**.
 
-### 3.2. Hot key và cache stampede là hai khái niệm liên quan
+### 3.2. Hot Keys and Cache Stampede Are Related Concepts
 
-Cache stampede (*thundering herd*) xảy ra khi nhiều request cùng gặp cache miss, ví dụ TTL hết hạn tại cùng thời điểm, rồi đồng loạt truy vấn database và ghi lại cùng key:
+Cache stampede (*thundering herd*) occurs when many requests suffer a cache miss simultaneously—for example, when a TTL expires—and concurrently query the database and rewrite the same key:
 
 ```text
-TTL của key hot vừa hết
+Hot key's TTL just expired
              |
-  1.000 request cùng GET -> nil
+  1,000 concurrent GETs -> nil
              |
-  1.000 request cùng gọi database
+  1,000 concurrent database queries
              |
-  Database và Redis chịu cú tăng tải đột ngột
+  Database and Redis suffer a sudden load spike
 ```
 
-Hot key là **đặc tính truy cập thường xuyên**. Stampede là **mẫu bùng nổ tải do nhiều request cùng tái tạo dữ liệu**, có thể xuất hiện với hot key hoặc một tập key cùng hết TTL. Không nên gọi mọi trường hợp hot key là cache stampede.
+A hot key is a **high-frequency access pattern**. A stampede is a **burst of load from many requests regenerating data concurrently**, which can affect a hot key or a group of keys expiring together. Do not label every hot key scenario a cache stampede.
 
-## 4. Hot shard và tập trung tải trong Redis Cluster
+## 4. Hot Shards and Load Concentration in Redis Cluster
 
-Redis Cluster phân phối key qua **16.384 hash slot**, các slot được gán cho các primary. Theo mặc định, slot được tính từ hash của key; khi key có hash tag dạng `{...}` hợp lệ, Redis sử dụng phần nằm trong cặp ngoặc nhọn đó để tính slot.
+Redis Cluster distributes keys across **16,384 hash slots**, assigned to primaries. By default, slots are hashed from the key name; when a key has a valid `{...}` hash tag, Redis uses only the substring inside the braces to compute the slot.
 
-Ví dụ:
+Example:
 
 ```text
 order:{tenant-42}:1 ─┐
-order:{tenant-42}:2 ─┼── cùng hash tag -> cùng slot -> cùng primary
+order:{tenant-42}:2 ─┼── same hash tag -> same slot -> same primary
 cart:{tenant-42}:8  ─┘
 
-order:{tenant-43}:1 ───── hash tag khác -> có thể sang slot / primary khác
+order:{tenant-43}:1 ───── different hash tag -> may map to another slot / primary
 ```
 
-Hash tag có ích khi cần nhiều key **cùng slot** để dùng transaction, Lua script hoặc lệnh multi-key trong Cluster. Tuy nhiên, nếu toàn bộ dữ liệu của một tenant lớn đều mang `{tenant-42}` thì việc mở rộng số node không thể tự phân tán key của tenant ấy: một slot chỉ thuộc về một primary tại một thời điểm.
+Hash tags are useful when multiple keys must reside in the **same slot** for transactions, Lua scripts, or multi-key commands in Cluster. However, if every key for a massive tenant carries `{tenant-42}`, adding more nodes cannot automatically spread that tenant's keys: a single slot belongs to one primary at any time.
 
-### 4.1. Những kiểu thiết kế gây tập trung tải
+### 4.1. Designs That Cause Load Concentration
 
-- **Hash tag quá rộng:** mọi key của toàn hệ thống gắn `{global}` hoặc mọi key của khách hàng lớn gắn `{tenantId}`.
-- **Khóa tổng hợp toàn cục:** `stats:all:views`, `leaderboard:global`, `cart:all-users` là điểm cập nhật chung.
-- **Phân mảnh theo thuộc tính lệch:** chia theo country hoặc tenant khi một nhóm chiếm phần lớn lượt truy cập.
-- **Dữ liệu và lưu lượng không đồng đều:** số slot mỗi primary gần bằng nhau nhưng một primary chứa phần lớn key hot hoặc key nặng.
-- **Một cluster có một primary duy nhất bị đọc/ghi chủ đạo:** thêm replica có thể hỗ trợ một phần *read traffic* nhưng không phân tán mọi thao tác ghi.
+- **Overly broad hash tags:** tagging every key with `{global}` or every key of a huge customer with `{tenantId}`.
+- **Global aggregation keys:** `stats:all:views`, `leaderboard:global`, `cart:all-users` acting as shared update bottlenecks.
+- **Skewed sharding keys:** partitioning by country or tenant when one group dominates traffic.
+- **Uneven data and traffic:** primaries hold nearly equal slot counts, yet one primary holds most hot or heavy keys.
+- **A cluster with one primary taking most reads/writes:** adding replicas can offload some *read traffic* but does not distribute single-key writes.
 
-### 4.2. Kiểm tra hash slot
+### 4.2. Checking Hash Slots
 
-Trong Redis Cluster, có thể thử:
+In Redis Cluster, you can test:
 
 ```bash
 redis-cli -c CLUSTER KEYSLOT 'order:{tenant-42}:1'
@@ -154,30 +154,30 @@ redis-cli -c CLUSTER KEYSLOT 'order:{tenant-42}:2'
 redis-cli -c CLUSTER KEYSLOT 'order:{tenant-43}:1'
 ```
 
-Hai lệnh đầu có cùng kết quả slot, lệnh thứ ba có thể khác. Cần xem thêm slot đó đang thuộc primary nào và lượng tải thực tế trên primary, không kết luận mức cân bằng chỉ dựa vào số slot. `CLUSTER KEYSLOT` là lệnh dành cho node Cluster; server standalone không cần/không hỗ trợ cùng cơ chế phân slot.
+The first two commands yield the same slot, while the third likely differs. Also check which primary owns that slot and the primary's actual load—never judge balance from slot counts alone. `CLUSTER KEYSLOT` is a Cluster command; standalone servers neither need nor support the same slotting mechanism.
 
-**Điểm phải chấp nhận khi phân tán key:** những thao tác nhiều key nằm ở **khác hash slot** có thể không thực thi được bằng một lệnh multi-key hay transaction trên Redis Cluster. Một số thư viện Java cung cấp cơ chế phân tách lệnh hoặc tổng hợp kết quả, nhưng không biến nhiều primary thành một giao dịch nguyên tử. Thiết kế chia tải phải tính đến phạm vi nhất quán.
+**Trade-off when distributing keys:** multi-key operations spanning **different hash slots** may fail to execute as a single multi-key command or transaction on Redis Cluster. Some Java libraries split commands or aggregate results, but do not turn multiple primaries into an atomic transaction. Load-splitting designs must respect consistency boundaries.
 
-## 5. Phát hiện big key và hot key theo quy trình
+## 5. Systematic Detection of Big Keys and Hot Keys
 
-Không có một chỉ số duy nhất chẩn đoán được mọi trường hợp. Kết hợp dấu hiệu ứng dụng, phân tích Redis và phân bố tải trên các primary.
+No single metric diagnoses every case. Combine application signals, Redis inspection, and per-primary load distribution.
 
-### 5.1. Bắt đầu từ triệu chứng
+### 5.1. Start from Symptoms
 
-| Triệu chứng | Nhóm nguyên nhân đáng nghi | Cần thu thập |
+| Symptom | Suspect Cause Group | What to Collect |
 |---|---|---|
-| p99 Redis tăng đột ngột nhưng QPS không tăng nhiều | Lệnh trên big key, lệnh chặn event loop, băng thông bị bão hòa | SLOWLOG, kích thước response, CPU, latency |
-| RAM tăng nhanh theo một loại dữ liệu | Big key tăng số phần tử hoặc quá nhiều key | `INFO memory`, `MEMORY USAGE`, `SCAN`, kích thước kiểu dữ liệu |
-| Một primary CPU cao, các primary khác nhàn | Hot shard, hot key, phân bố slot không đều | CPU/QPS/bytes per primary, routing, hash tag |
-| Database tăng tải sau mỗi đợt hết TTL | Cache stampede hoặc nhiều key hết hạn cùng lúc | Cache hit/miss theo thời gian, TTL pattern, DB QPS |
-| Client Java timeout hoặc GC tăng | Response lớn, memory pressure, queueing, backpressure | Heap/GC, payload size, Lettuce/Jedis metrics, server metrics |
-| Replica lag hoặc backup lâu | Ghi nhiều, dataset lớn, giant key, persistence pressure | replication offset/lag, AOF/RDB status, memory COW |
+| Redis p99 spikes suddenly without major QPS growth | Big-key commands, event-loop blocking, saturated bandwidth | SLOWLOG, response sizes, CPU, latency |
+| RAM grows rapidly for one data type | Growing element counts in big keys or key explosion | `INFO memory`, `MEMORY USAGE`, `SCAN`, data-type sizes |
+| One primary has high CPU while others are idle | Hot shard, hot key, skewed slot distribution | Per-primary CPU/QPS/bytes, routing, hash tags |
+| Database load spikes after each TTL expiry wave | Cache stampede or synchronized expirations | Time-series cache hit/miss, TTL patterns, DB QPS |
+| Java client timeouts or rising GC | Large responses, memory pressure, queueing, backpressure | Heap/GC, payload sizes, Lettuce/Jedis metrics, server metrics |
+| Replica lag or slow backups | Heavy writes, huge dataset, giant keys, persistence pressure | Replication offset/lag, AOF/RDB status, COW memory |
 
-Phải phân biệt **nguyên nhân** và **hậu quả**. Timeout Redis có thể do mạng, connection pool, client thread bị nghẽn hoặc primary phải chạy lệnh dài; chỉ tăng timeout sẽ che giấu vấn đề.
+Distinguish **root causes** from **symptoms**. Redis timeouts can stem from network issues, connection pools, blocked client threads, or slow commands on a primary; merely raising timeouts hides the problem.
 
-### 5.2. Các lệnh quan sát từ Redis
+### 5.2. Read-Only Redis Inspection Commands
 
-Những ví dụ sau chỉ đọc trạng thái:
+These examples only inspect state:
 
 ```bash
 redis-cli INFO memory
@@ -191,13 +191,13 @@ redis-cli MEMORY USAGE app:tenant:42:orders
 redis-cli HLEN app:tenant:42:orders
 ```
 
-- `INFO memory` cung cấp tổng quan memory và fragmentation; `INFO stats` cho biết số lệnh, cache hit/miss, eviction và các chỉ số tổng hợp tùy phiên bản.
-- `INFO cpu` và `INFO commandstats` phản ánh tải CPU/lệnh ở **cấp server hoặc loại lệnh**, không chỉ ra ngay key nào hot.
-- `SLOWLOG` lưu lệnh có thời gian thực thi vượt ngưỡng cấu hình, không gồm toàn bộ thời gian client chờ, truyền mạng hay queueing. Hot key sử dụng lệnh `GET` rất nhanh có thể **không xuất hiện** trong SLOWLOG.
-- `LATENCY DOCTOR` có ích khi đã bật theo dõi latency bằng cấu hình phù hợp; absence of data không tự chứng minh server không có spike.
-- `MEMORY USAGE` ước lượng bộ nhớ của một key; với Hash/Set/Sorted Set có thể chọn tham số `SAMPLES` để thay đổi độ chính xác. Đừng chạy đo sâu hàng loạt key lớn giữa giờ cao điểm.
+- `INFO memory` shows overall memory and fragmentation; `INFO stats` reports command counts, cache hits/misses, evictions, and version-specific aggregates.
+- `INFO cpu` and `INFO commandstats` reflect CPU/command load at the **server or command-type level**, not immediately naming which key is hot.
+- `SLOWLOG` records commands whose execution time exceeded the configured threshold, excluding client wait time, network transit, or queueing. A hot key hit by ultra-fast `GET` calls may **never appear** in SLOWLOG.
+- `LATENCY DOCTOR` helps when latency monitoring is appropriately enabled; absence of entries does not prove the server had no spikes.
+- `MEMORY USAGE` estimates memory for one key; for Hashes/Sets/Sorted Sets, `SAMPLES` trades accuracy against speed. Avoid running deep scans on lots of huge keys during peak traffic.
 
-**Đo số phần tử đúng theo kiểu dữ liệu:**
+**Check element count by data type:**
 
 ```bash
 redis-cli TYPE app:big:hash
@@ -209,53 +209,53 @@ redis-cli XLEN app:big:stream
 redis-cli STRLEN app:big:string
 ```
 
-Các ví dụ trên giả định những key mẫu có đúng kiểu. Gọi `HLEN` trên List/Set có thể trả `WRONGTYPE`; trong công cụ rà soát, đọc `TYPE` trước rồi chọn lệnh thích hợp. Trường hợp key hết TTL giữa `TYPE` và lệnh sau cũng cần được xử lý.
+These examples assume sample keys match those types. Calling `HLEN` on a List or Set returns `WRONGTYPE`; in inspection scripts, check `TYPE` first and choose the matching length command. Also handle keys whose TTL expires between `TYPE` and the subsequent check.
 
-### 5.3. Quét tìm key lớn
+### 5.3. Scanning for Big Keys
 
 ```bash
 redis-cli --bigkeys
 ```
 
-`redis-cli --bigkeys` quét keyspace và báo các key nổi bật theo kích thước logic từng kiểu (cách đánh giá cụ thể tùy phiên bản công cụ). Lệnh hữu ích để **khám phá ứng viên**, nhưng chưa thay thế cho đo memory footprint và loại lệnh thực tế. Quá trình quét vẫn tiêu thụ tài nguyên; nên chạy có kiểm soát trong khung ít tải, đặc biệt với kho dữ liệu lớn.
+`redis-cli --bigkeys` scans the keyspace and highlights standout keys by logical size per type (exact evaluation varies by tool version). It is handy for **discovering candidates**, though it does not replace measuring memory footprints and actual command costs. Scanning still consumes resources; run it deliberately during low-traffic windows, especially on large datasets.
 
-Có thể quét theo prefix:
+You can also scan by prefix:
 
 ```bash
 redis-cli SCAN 0 MATCH 'app:tenant:*:orders' COUNT 100
 ```
 
-`SCAN` trả **cursor mới và một batch key**. Phải lặp với cursor mà Redis trả cho tới khi cursor bằng `0`, không giả định một lượt quét trả toàn bộ key. `COUNT` là gợi ý, số key mỗi lần có thể khác; giữa các vòng quét key có thể thêm/xóa và một key có thể xuất hiện lặp. Công cụ kiểm kê phải chấp nhận sự thay đổi đó.
+`SCAN` returns **a new cursor and a batch of keys**. Keep iterating with the returned cursor until it equals `0`; never assume one pass returns everything. `COUNT` is a hint, so returned counts vary; keys may be added or deleted mid-scan, and keys may repeat. Inventory tools must tolerate these variations.
 
-**Redis Cluster:** mỗi primary có keyspace riêng. Chạy thống kê và các lệnh quét trên từng primary liên quan; một lần `SCAN` ở một node hoặc một lần `--bigkeys` không mặc nhiên bao phủ toàn cluster.
+**Redis Cluster:** each primary maintains its own keyspace. Run stats and scans on every relevant primary; a single `SCAN` or `--bigkeys` on one node does not cover the entire cluster.
 
-### 5.4. Tìm hot key
+### 5.4. Finding Hot Keys
 
-Redis có thể cung cấp tín hiệu về mức sử dụng key khi cấu hình chính sách **LFU**. Với server và công cụ hỗ trợ:
+Redis can expose key-usage hints when configured with an **LFU** policy. On supported servers and tools:
 
 ```bash
 redis-cli OBJECT FREQ app:config:global
 redis-cli --hotkeys
 ```
 
-`OBJECT FREQ` và chế độ `--hotkeys` phụ thuộc cấu hình LFU phù hợp (ví dụ chính sách eviction `allkeys-lfu` hoặc `volatile-lfu`) và dùng bộ đếm tần suất **xấp xỉ**, có thời gian suy giảm. Chúng không phải số QPS chính xác theo key; cũng không nên đổi chính sách eviction trên production chỉ để bật một công cụ đo.
+`OBJECT FREQ` and `--hotkeys` depend on an LFU configuration (such as `allkeys-lfu` or `volatile-lfu` eviction policies) and use **approximate**, decaying frequency counters. They are not exact per-key QPS meters, and you should not switch production eviction policies solely to enable a measurement tool.
 
-Khi không có LFU, có thể dựa vào:
+Without LFU, rely on:
 
-- Metrics ở tầng Java/API: top endpoint, top key group/prefix và volume theo trường nhận diện **đã ẩn hoặc hash** để tránh phát tán dữ liệu nhạy cảm.
-- APM/tracing và Redis command timing theo phương pháp lấy mẫu; gắn thẻ *loại key* thay vì ghi toàn bộ key chứa ID cá nhân.
-- Tốc độ lệnh, CPU, network, latency **theo primary** và so sánh trước/sau chiến dịch hoặc thay đổi cấu hình.
-- Một bản sao dữ liệu/test tái tạo tải, profiler phù hợp; dùng kiểm thử trong môi trường cô lập để xác nhận giả thuyết.
+- Java/API-layer telemetry: top endpoints, top key groups/prefixes, and volumes using **redacted or hashed** identifiers to avoid leaking sensitive data.
+- APM/tracing and sampled Redis command timings; tag *key categories* rather than recording raw keys containing personal IDs.
+- Command rates, CPU, network, and latency **per primary**, comparing before and after campaigns or config changes.
+- A dataset copy/load-replay environment and appropriate profilers; validate hypotheses in isolation.
 
-Không dùng `MONITOR` liên tục trên Redis production bận rộn để “xem key nào hot”: nó có thể tạo lượng output rất lớn, tăng tải và làm lộ dữ liệu trong câu lệnh. Nếu bắt buộc điều tra bằng MONITOR, cần giới hạn thời gian, truy cập và lưu trữ dữ liệu quan sát.
+Never leave `MONITOR` running on busy production Redis to "see which keys are hot": it generates huge output, adds heavy overhead, and exposes command payloads. If `MONITOR` is strictly necessary, tightly bound duration, access, and log retention.
 
-## 6. Thiết kế lại big key: giảm đơn vị dữ liệu phải xử lý
+## 6. Redesigning Big Keys: Shrinking the Unit of Processing
 
-Thay đổi thiết kế cần bắt đầu từ **pattern đọc/ghi** và tính nhất quán mong muốn. Không phải cứ một Hash lớn là phải biến toàn bộ field thành key riêng: cách đó có thể tăng đáng kể overhead bộ nhớ và số lệnh.
+Redesigns must start from **read/write patterns** and desired consistency. Not every large Hash must be exploded into individual keys: doing so can drastically increase memory overhead and command counts.
 
-### 6.1. Chia Hash rất lớn thành các bucket có kích thước có kiểm soát
+### 6.1. Bucketing a Giant Hash into Bounded Chunks
 
-**Thiết kế ban đầu:**
+**Initial design:**
 
 ```text
 user:all-profile                (1 Hash)
@@ -265,7 +265,7 @@ user:all-profile                (1 Hash)
   field user:2_000_000 -> ...
 ```
 
-**Thiết kế bucket:**
+**Bucketed design:**
 
 ```text
 user:profiles:bucket:00         (Hash)
@@ -275,96 +275,96 @@ user:profiles:bucket:63         (Hash)
 
 bucket = stableHash(userId) modulo 64
 field = userId
-value = dữ liệu profile đã được serialize
+value = serialized profile data
 ```
 
-Ưu điểm: hạn chế kích thước từng Hash; có thể phân tán trên nhiều slot/primary khi không ép tất cả bucket vào cùng hash tag. Ứng dụng tính bucket bằng hàm băm **ổn định giữa mọi instance**, không dựa vào random hoặc cấu hình Java thay đổi giữa các lần chạy.
+Benefits: bounds each Hash's size and allows distribution across slots/primaries as long as buckets are not forced into one hash tag. Applications compute the bucket with a hash function that is **stable across all instances**, never relying on randomness or Java configuration that shifts across restarts.
 
-Đánh đổi:
+Trade-offs:
 
-- Đọc một user vẫn hiệu quả nếu biết trực tiếp bucket, nhưng thao tác “lấy mọi user” phải duyệt nhiều key.
-- Di chuyển từ 64 sang 128 bucket thay đổi ánh xạ, cần kế hoạch migration/versioned key scheme.
-- TTL của Hash áp dụng ở mức key (các khả năng TTL theo field phụ thuộc phiên bản và lệnh hỗ trợ); vòng đời dữ liệu không nên bị suy ra tự động.
-- Một thao tác nguyên tử trên một Hash không tự động giữ nguyên tính nguyên tử khi chuyển sang nhiều Hash ở nhiều slot.
+- Single-user reads remain efficient once the bucket is computed, but "fetch all users" must traverse multiple keys.
+- Scaling from 64 to 128 buckets changes the mapping, requiring a migration plan / versioned key scheme.
+- Hash TTLs apply at the key level (field-level TTL features depend on Redis version and supported commands); expiration should not be inferred implicitly.
+- An atomic operation on one Hash does not automatically remain atomic across multiple Hashes in different slots.
 
-Với dữ liệu có các trường thường dùng chung, có thể giữ một Hash nhỏ **theo entity** (ví dụ `user:42:profile`) thay vì Hash toàn hệ thống, hoặc tách các field lớn sang key riêng để chỉ đọc khi cần.
+When an entity's fields are frequently accessed together, keeping a small **per-entity** Hash (such as `user:42:profile`) instead of a global Hash—or splitting huge fields into separate keys read only on demand—often works well.
 
-### 6.2. Tránh đọc trọn dữ liệu khi chỉ cần một phần
+### 6.2. Avoid Reading Full Values When Only a Subset Is Needed
 
-| Thiết kế dễ gây vấn đề | Phương án theo nhu cầu |
+| Problem-Prone Pattern | Need-Based Alternative |
 |---|---|
-| `HGETALL user:42:profile` mọi request dù chỉ cần tên | `HGET`/`HMGET` các field cần thiết |
-| `SMEMBERS group:42:members` lấy hàng triệu ID | `SSCAN` và giới hạn batch, hoặc thay đổi mô hình phân trang |
-| `ZRANGE ranking:global 0 -1` | `ZRANGE ranking:global 0 99` cho top 100; đọc các cửa sổ hữu hạn |
-| `LRANGE queue:all 0 -1` | Thiết kế consumer lấy phần tử dần; dùng Streams nếu cần consumer group và ACK |
-| `GET serialized:tenant:42` trả blob hàng MB | Chia theo entity/khối dữ liệu, hoặc chọn hệ lưu trữ thích hợp cho blob lớn |
-| Stream tăng vô hạn | Chính sách retention/trim, phân vùng theo stream và lưu trữ dài hạn khi cần |
+| `HGETALL user:42:profile` every request when only `name` is needed | `HGET`/`HMGET` only the needed fields |
+| `SMEMBERS group:42:members` fetching millions of IDs | `SSCAN` with bounded batches, or redesign pagination |
+| `ZRANGE ranking:global 0 -1` | `ZRANGE ranking:global 0 99` for top 100; read bounded windows |
+| `LRANGE queue:all 0 -1` | Have consumers pop elements incrementally; use Streams for consumer groups and ACK |
+| `GET serialized:tenant:42` returning multi-MB blobs | Split by entity/chunk, or choose a storage system suited for large blobs |
+| Unbounded Stream growth | Retention/trim policies, stream partitioning, and long-term archival if needed |
 
-Chú ý: `HSCAN`/`SSCAN`/`ZSCAN` là thao tác duyệt từng đợt, **không đảm bảo snapshot nhất quán** khi dữ liệu đồng thời thay đổi; có thể xuất hiện phần tử lặp. Pagination bằng offset trên một danh sách đang thay đổi cũng cần quy tắc ổn định nếu API yêu cầu không bỏ sót/trùng.
+Note: `HSCAN`/`SSCAN`/`ZSCAN` are incremental scans and **do not guarantee a consistent snapshot** under concurrent modifications; duplicates can appear. Offset pagination over changing lists also needs stability rules if APIs prohibit skips or duplicates.
 
-### 6.3. Giới hạn tăng trưởng và retention
+### 6.3. Bounding Growth and Retention
 
-Với Stream dùng như hàng đợi sự kiện:
+For a Stream acting as an event queue:
 
 ```redis
 XADD events:orders MAXLEN ~ 100000 * type created order_id 42
 XLEN events:orders
 ```
 
-`MAXLEN ~` dùng trimming gần đúng để giảm chi phí so với ràng buộc độ dài tuyệt đối. Đây chỉ là ví dụ **chính sách giới hạn chiều dài**, không bảo đảm dữ liệu đã được consumer xử lý và không tự động giải quyết pending entries, replay, audit hay yêu cầu lưu trữ lâu dài. Với dữ liệu giao dịch, retention phải phù hợp nhu cầu nghiệp vụ và cơ chế xử lý lại.
+`MAXLEN ~` uses approximate trimming to reduce overhead compared to exact length caps. This is merely a **length-limiting policy** example; it does not ensure entries have been processed by consumers and does not automatically address pending entries, replay, auditing, or long-term retention. For transactional data, retention must align with business requirements and reprocessing workflows.
 
-Với cache String lớn, đặt TTL hợp lý, giới hạn kích thước payload và không cache một object “mọi bản ghi” rồi sửa một trường phải ghi đè toàn bộ blob. Các giá trị rất lớn, truy cập tuần tự hoặc cần lưu bền chính có thể thích hợp hơn ở object storage/database; Redis giữ metadata, index nhỏ hoặc cache phần thường dùng.
+For large String caches, set sensible TTLs, cap payload sizes, and avoid caching a single "all records" blob that forces rewriting the entire blob to change one field. Huge, sequentially scanned, or primary-durability values may belong in object storage or a database, leaving Redis to hold metadata, small indexes, or hot subsets.
 
-### 6.4. Xóa big key an toàn
+### 6.4. Deleting Big Keys Safely
 
 ```redis
 UNLINK cache:huge:result
 ```
 
-`UNLINK` có thể giảm thời gian chặn khi giải phóng cấu trúc lớn nhờ giải phóng bộ nhớ ở nền. Tuy nhiên, nó **không trả lại ngay mọi byte RAM** và không khắc phục nguyên nhân key tiếp tục phình ra. Cần kiểm tra memory sau một khoảng thời gian và bảo đảm không có client vẫn tạo lại key với thiết kế cũ. Nếu key liên quan đến dữ liệu nghiệp vụ quan trọng, phải có chính sách backup, retention và migration trước khi xóa.
+`UNLINK` can reduce blocking when freeing large structures by reclaiming memory in the background. However, it **does not return every byte of RAM instantly** and does not fix whatever caused the key to grow huge. Check memory afterward and verify no client continues recreating the key under the old design. If the key relates to important business data, ensure backup, retention, and migration policies are in place before deleting.
 
-## 7. Giảm hot read mà vẫn kiểm soát tính mới của dữ liệu
+## 7. Mitigating Hot Reads While Controlling Freshness
 
-### 7.1. Thêm cache L1 trong tiến trình Java
+### 7.1. Adding an L1 Cache in the Java Process
 
-Với dữ liệu đọc rất thường xuyên nhưng cập nhật ít, một cache kích thước giới hạn trong mỗi instance Java có thể giảm truy cập Redis:
+For data read very frequently yet updated rarely, a bounded local cache inside each Java instance can cut Redis traffic:
 
 ```mermaid
 flowchart LR
-    R["HTTP request"] --> L1{"Java local cache có dữ liệu?"}
-    L1 -- Có --> APP["Trả từ RAM của ứng dụng"]
-    L1 -- Không --> REDIS["GET Redis"]
-    REDIS --> SET["Lưu L1 với TTL ngắn/giới hạn bộ nhớ"]
+    R["HTTP request"] --> L1{"Data in Java local cache?"}
+    L1 -- Yes --> APP["Serve from app RAM"]
+    L1 -- No --> REDIS["GET Redis"]
+    REDIS --> SET["Store in L1 with short TTL/size cap"]
     SET --> APP
 ```
 
-Ví dụ: cấu hình tính phí vận chuyển chỉ thay đổi vài lần một ngày, nhiều nghìn request mỗi giây. Cache L1 vài giây hoặc vài chục giây có thể cắt phần lớn tải Redis, nhưng cần xác định độ trễ cập nhật chấp nhận được.
+Example: shipping-rate configuration changing a few times a day under thousands of requests per second. An L1 cache of a few seconds or tens of seconds can shed most Redis load, provided acceptable staleness is defined.
 
-**Các ràng buộc phải nêu rõ:**
+**Explicit constraints:**
 
-- Mỗi instance Java có bản sao riêng; sửa key tại Redis **không tự xóa** các bản sao ở mọi process.
-- TTL ngắn làm dữ liệu eventually consistent; TTL dài hơn giảm tải nhưng tăng nguy cơ stale data.
-- Cần chặn số lượng entry/bộ nhớ L1, tránh tự tạo một big cache trong Java heap.
-- Nếu cần cập nhật nhanh, có thể thêm thông báo invalidation bằng Pub/Sub, versioned keys hoặc client-side caching phù hợp; vẫn cần xử lý kết nối lại và trường hợp bỏ lỡ thông báo.
-- Không chọn cache L1 có TTL dài cho dữ liệu như số dư, quyền truy cập, stock hoặc thông tin có yêu cầu nhất quán mạnh nếu thiết kế chưa giải quyết được tính mới.
+- Each Java instance holds its own copy; updating a Redis key **does not automatically evict** copies in every process.
+- Short TTLs provide eventual consistency; longer TTLs cut load further at the cost of staler data.
+- Cap L1 entry counts/memory so you do not create a massive cache inside the Java heap.
+- If faster propagation is needed, combine with Pub/Sub invalidation, versioned keys, or appropriate client-side caching; still handle reconnects and missed notifications.
+- Avoid long-TTL L1 caches for balances, permissions, stock, or strongly consistent data unless freshness guarantees are explicitly solved.
 
-### 7.2. Đọc từ replica khi nghiệp vụ chấp nhận độ trễ
+### 7.2. Reading from Replicas When Staleness Is Acceptable
 
-Trong kiến trúc primary/replica, có thể định tuyến một phần **read-only traffic** sang replica để giảm CPU/network của primary. Giải pháp chỉ phù hợp nếu ứng dụng chấp nhận replica có thể **chưa thấy lần ghi gần nhất** do replication bất đồng bộ. Hot write lên một key vẫn phải qua primary sở hữu key.
+In primary/replica architectures, you can route part of **read-only traffic** to replicas to reduce CPU/network load on the primary. This fits only if the application tolerates replicas potentially **missing the most recent writes** due to asynchronous replication. Hot writes to a single key must still go through the primary owning that key.
 
-Đọc từ replica còn cần cân nhắc failover, replica lag, phân bố kết nối và cơ chế xác nhận dữ liệu. Không dùng “có nhiều replica” làm bằng chứng rằng throughput ghi vào một key đã tăng.
+Replica reads also require accounting for failover, replica lag, connection distribution, and data verification. Never equate "having many replicas" with higher write throughput on a single key.
 
-### 7.3. Hạn chế cache stampede
+### 7.3. Mitigating Cache Stampedes
 
-Với key cache có lượt truy cập cao, nên kết hợp một số kỹ thuật:
+For high-traffic cache keys, combine several techniques:
 
-1. **TTL jitter có giới hạn:** phân tán thời điểm hết hạn của **nhiều key** được tạo cùng lúc. Không áp dụng tùy tiện cho key có deadline nghiệp vụ cứng.
-2. **Request coalescing/single flight:** cùng một process Java, nhiều request cùng miss chỉ tạo một tác vụ tải lại; các request còn lại dùng chung kết quả.
-3. **Stale-while-revalidate:** phục vụ bản cũ có kiểm soát trong khi một worker cập nhật nếu nghiệp vụ cho phép; cần định nghĩa thời gian stale tối đa.
-4. **Distributed lock/lease nếu thật sự cần:** `SET lock:key token NX PX milliseconds` giúp chọn một bên tải lại. Phải dùng token và thao tác unlock có kiểm tra, tính đến lease hết hạn, process chết và retry. Lock Redis dạng lease **không thay thế** cơ chế bảo đảm tính đúng của cập nhật tài chính hoặc hệ thống yêu cầu đồng thuận.
-5. **Admission control và giới hạn tải backend:** rate limit, backoff, queue hoặc fallback để cache miss không phá hỏng database.
+1. **Bounded TTL jitter:** spread out expiration times across **many keys** created at the same time. Do not apply arbitrarily to keys with strict business deadlines.
+2. **Request coalescing / single flight:** within one Java process, multiple concurrent misses trigger a single reload task while waiting requests share its result.
+3. **Stale-while-revalidate:** serve a slightly stale value in a controlled way while one worker refreshes it if business rules permit; define a maximum stale window.
+4. **Distributed lock/lease if truly needed:** `SET lock:key token NX PX milliseconds` elects one refresher. Must use an ownership token and verified unlock, accounting for lease expiry, crashed processes, and retries. A lease-based Redis lock **does not replace** correctness guarantees for financial updates or consensus systems.
+5. **Admission control and backend load shedding:** rate limits, backoff, queues, or fallbacks so cache misses cannot overwhelm the database.
 
-Ví dụ với Lettuce, thêm một khoảng TTL biến thiên nhỏ khi cache dữ liệu có thể tái tạo:
+Example with Lettuce adding small TTL jitter when caching reconstructible data:
 
 ```java
 import io.lettuce.core.api.sync.RedisCommands;
@@ -374,27 +374,27 @@ static void cacheWithJitter(
         RedisCommands<String, String> redis,
         String key,
         String payload) {
-    long baseTtlSeconds = 3600L; // TTL nền 1 giờ
+    long baseTtlSeconds = 3600L; // 1-hour base TTL
     long extraSeconds = ThreadLocalRandom.current().nextLong(0, 301);
     redis.setex(key, baseTtlSeconds + extraSeconds, payload);
 }
 ```
 
-Đoạn mã áp dụng khi có nhiều key cache tương tự, có thể chấp nhận TTL từ 60 đến 65 phút và `payload` là String hợp lệ. Nó **không tự ngăn** stampede nếu mọi request cùng miss trên **một hot key duy nhất**; trường hợp đó cần single flight/refresh trước hạn hoặc điều tiết truy cập.
+This snippet applies when caching many similar keys that can tolerate a 60-to-65-minute TTL with a valid String `payload`. It **does not prevent** a stampede if all requests miss simultaneously on **a single hot key**; that case requires single-flight coalescing, pre-expiry refresh, or access throttling.
 
-## 8. Xử lý hot write và tổng hợp theo bucket
+## 8. Handling Hot Writes and Bucketed Aggregation
 
-### 8.1. Vấn đề của bộ đếm toàn cục
+### 8.1. The Global Counter Problem
 
 ```redis
 INCR metric:page:homepage:views:2026-11-29
 ```
 
-`INCR` là thao tác nguyên tử trên một primary; nhiều client cùng gọi không gây lost update trong điều kiện server thực thi bình thường. Nhưng hàng trăm nghìn lệnh `INCR` vẫn phải được xử lý tại primary sở hữu key đó. Một lệnh nguyên tử **không đồng nghĩa được tự động phân tán CPU qua nhiều primary**.
+`INCR` is atomic on a primary; concurrent clients do not cause lost updates under normal server operation. Yet hundreds of thousands of `INCR` commands must still be processed by the primary owning that key. Being atomic **does not automatically distribute CPU across multiple primaries**.
 
-### 8.2. Chia bộ đếm thành nhiều bucket
+### 8.2. Splitting a Counter into Multiple Buckets
 
-Ví dụ 16 bucket:
+Example with 16 buckets:
 
 ```text
 metric:page:homepage:views:2026-11-29:00 ->  350
@@ -402,12 +402,12 @@ metric:page:homepage:views:2026-11-29:01 ->  421
 ...
 metric:page:homepage:views:2026-11-29:15 ->  385
 
-Tổng lượt xem = SUM(16 bucket)
+Total views = SUM(16 buckets)
 ```
 
-Các ứng dụng chọn bucket bằng một hàm băm ổn định từ request ID/user ID hoặc một phương pháp phân bổ thích hợp. **Tránh hash tag cố định** cho tất cả bucket nếu mục tiêu là phân tán trên nhiều primary của Redis Cluster.
+Applications select a bucket via a deterministic hash of request ID / user ID or another suitable distribution method. **Avoid a fixed hash tag** across all buckets if the goal is spreading across multiple Redis Cluster primaries.
 
-Với mỗi lượt xem, client cập nhật đúng một key bucket:
+For each view, the client increments exactly one bucket key:
 
 ```java
 import io.lettuce.core.api.sync.RedisCommands;
@@ -423,108 +423,108 @@ static void countView(
 }
 ```
 
-Đoạn ví dụ minh họa **phân bucket**, không đảm bảo đếm chính xác khi request được xử lý lại: cùng một request ID được retry vẫn có thể gọi `INCR` nhiều lần. Nếu cần đếm **mỗi sự kiện đúng một lần**, phải bổ sung idempotency/deduplication, xác định nơi lưu trạng thái và đánh giá failure mode.
+This example demonstrates **bucketing**, not exact counting under request retries: retrying the same request ID will still call `INCR` again. If **each event must be counted exactly once**, add idempotency/deduplication, decide where state lives, and analyze failure modes.
 
-**Đánh đổi khi phân tán ghi:**
+**Trade-offs of write sharding:**
 
-- Việc đọc tổng cần lấy nhiều key và cộng; số liệu có thể **không phải snapshot tức thời** khi các bucket vẫn đang thay đổi.
-- `MGET` đa key trên Cluster chịu ràng buộc cùng slot nếu gửi trực tiếp tới server; khi bucket ở nhiều slot, ứng dụng phải đọc riêng theo node hoặc dùng client hỗ trợ scatter/gather, rồi tự tổng hợp. Việc tổng hợp đó không phải giao dịch nguyên tử toàn cluster.
-- Bucket quá ít vẫn hot; bucket quá nhiều làm tăng key count, bộ nhớ, mạng và chi phí truy vấn tổng.
-- Mỗi bucket cần lifecycle/TTL phù hợp. Ghi `INCR` không tự tạo TTL; phải thiết kế đặt expiry an toàn, tránh thao tác nhiều bước gây race condition.
-- Những bất biến mạnh như tồn kho không âm hoặc số dư kế toán **không thể** chỉ đổi sang bucket mà vẫn bảo đảm đúng.
+- Reading the total requires fetching multiple keys and summing them; the total may **not be an instantaneous snapshot** while buckets keep changing.
+- Multi-key `MGET` in Cluster requires same-slot keys if sent directly to the server; when buckets span slots, the app must read per node or use a client supporting scatter/gather and aggregate itself. That aggregation is not a cluster-wide atomic transaction.
+- Too few buckets still run hot; too many inflate key counts, memory, network traffic, and total-query cost.
+- Every bucket needs proper lifecycle/TTL handling. `INCR` does not set a TTL automatically; apply expirations safely without multi-step races.
+- Strong invariants like non-negative inventory or accounting balances **cannot** simply be split into buckets while keeping correctness intact.
 
-### 8.3. Với dữ liệu cần thứ tự hoặc giao dịch chính xác
+### 8.3. When Data Needs Strict Ordering or Exact Transactions
 
-Nếu nghiệp vụ đòi hỏi một thứ tự cập nhật chặt chẽ cho một entity (ví dụ trừ stock không âm), hãy cân nhắc:
+If business rules enforce strict update ordering per entity (such as deducting non-negative stock), consider:
 
-- Giữ đơn vị nhất quán theo entity trên một shard và **đánh giá throughput tối đa có thể chấp nhận**.
-- Phân chia domain/ownership thật sự, ví dụ tồn kho theo kho hàng thay vì một số dư toàn cục, nếu mô hình nghiệp vụ cho phép.
-- Đưa yêu cầu ghi vào Streams/queue và phân vùng consumer theo entity ID để tuần tự hóa xử lý tại tầng ứng dụng. Phải thiết kế ACK, retry, idempotency, pending entries và bảo đảm persistence phù hợp; queue không tự tạo “exactly once”.
-- Coi hệ thống giao dịch chính là nguồn dữ liệu đáng tin cậy khi cần ACID hoặc phối hợp đa hệ thống; Redis có thể giữ cache/index/derived counters.
+- Keeping the consistency unit per entity on one shard and **evaluating maximum acceptable throughput**.
+- Splitting domain ownership genuinely—for example, inventory per warehouse instead of one global balance—when business modeling allows it.
+- Buffering write requests in Streams/queues and partitioning consumers by entity ID to serialize processing in the application layer. Design ACKs, retries, idempotency, pending entries, and suitable persistence; queues do not automatically provide "exactly once."
+- Treating the primary transactional database as the source of truth when ACID or cross-system coordination is required; Redis can hold caches, indexes, or derived counters.
 
-**Không** phân tán số dư tài khoản thành nhiều key rồi đọc tổng để quyết định chi tiêu, trừ khi có một giao thức nhất quán riêng đủ mạnh. Tăng throughput không được đánh đổi bằng lost update hoặc vi phạm bất biến.
+**Never** shard an account balance across multiple keys and sum them to authorize spending unless backed by a sufficiently strong consistency protocol. Never trade correctness—lost updates or violated invariants—for throughput.
 
-## 9. Thiết kế hash tag để phân tán tải mà vẫn hỗ trợ multi-key
+## 9. Designing Hash Tags to Spread Load While Supporting Multi-Key Ops
 
-Thiết kế key cần đặt song song hai yêu cầu: **nhiều key liên quan có cần atomically thao tác cùng nhau không?** và **chúng có cần phân tán qua nhiều primary không?**
+Key design must balance two requirements side by side: **do related keys need atomic multi-key operations?** and **do they need to spread across multiple primaries?**
 
-| Kiểu key | Ưu điểm | Rủi ro |
+| Key Pattern | Advantage | Risk |
 |---|---|---|
-| `cart:{user:42}`, `coupon:{user:42}` | Hai key cùng slot; thuận tiện thao tác multi-key trên một user | Nếu một user quá hot, slot đó chịu tải cao |
-| `cart:{tenant:acme}:user:42`, `cart:{tenant:acme}:user:43` | Tất cả key tenant cùng slot | Tenant lớn có thể trở thành hot shard rất nặng |
-| `cart:{user:42}:items`, `cart:{user:43}:items` | Phân tán theo user; tương tác mỗi user vẫn dễ gom trong một slot | Truy vấn multi-user vượt slot phải xử lý khác |
-| `metric:views:bucket:00` đến `...:63` không có hash tag chung | Có cơ hội phân tán các key qua nhiều slot | Tổng hợp và thao tác đa bucket không nguyên tử |
+| `cart:{user:42}`, `coupon:{user:42}` | Same slot; convenient multi-key ops per user | If one user is ultra-hot, that slot takes high load |
+| `cart:{tenant:acme}:user:42`, `cart:{tenant:acme}:user:43` | All tenant keys share a slot | A large tenant can become a severe hot shard |
+| `cart:{user:42}:items`, `cart:{user:43}:items` | Spreads across users while keeping each user's data in one slot | Cross-user queries across slots need separate handling |
+| `metric:views:bucket:00` through `...:63` without shared tag | Opportunity to spread keys across slots | Cross-bucket aggregation/ops are non-atomic |
 
-Lưu ý, key không có hash tag cũng có thể **tình cờ** cùng slot; key có hash tag khác nhau cũng có thể hash trùng slot. Tính phân tán thực tế phải được đo bằng `CLUSTER KEYSLOT` và topology, không suy ra chỉ từ tên.
+Note that keys without hash tags can still **coincidentally** hash to the same slot, and keys with different hash tags can hash to the same slot as well. Verify actual dispersion using `CLUSTER KEYSLOT` and topology rather than inferring from names alone.
 
-### 9.1. Đừng vội đặt mọi key cùng một hash tag
+### 9.1. Do Not Hastily Put Every Key Under One Hash Tag
 
-Một anti-pattern phổ biến là đặt `{global}` vào tất cả key để tránh lỗi `CROSSSLOT` khi gọi lệnh multi-key. Điều này vô tình biến Redis Cluster thành một điểm xử lý tập trung đối với hầu hết dữ liệu của ứng dụng. Thay vì vậy:
+A common anti-pattern is putting `{global}` on all keys to avoid `CROSSSLOT` errors in multi-key commands. That accidentally turns Redis Cluster into a single bottleneck for most of the application's data. Instead:
 
-1. Xác định **ranh giới transaction thật sự**: một user, một order, một warehouse hay một bucket.
-2. Chỉ dùng hash tag cho nhóm key bắt buộc đồng vị trí.
-3. Với truy vấn tổng hợp xuyên nhóm, thiết kế bước fan-out/aggregate có kiểm soát, vật hóa chỉ số hoặc dùng công cụ lưu trữ phù hợp.
-4. Kiểm thử chênh lệch tải giữa primary với dữ liệu thật, đặc biệt tenant lớn và mùa cao điểm.
+1. Identify **true transaction boundaries**: a user, an order, a warehouse, or a bucket.
+2. Apply hash tags only to key groups requiring co-location.
+3. For cross-group aggregations, design controlled fan-out/aggregate steps, materialized metrics, or appropriate storage tools.
+4. Test load skew across primaries with realistic data, especially large tenants and peak seasons.
 
-Redis Cluster chia **hash slot**, không trực tiếp chia đều số yêu cầu từng key. Chuyển các slot khác tới node mới sẽ không giải quyết triệt để một key duy nhất chiếm phần lớn tải; để xử lý hot key đó phải thay đổi cách ứng dụng truy cập hoặc chia dữ liệu.
+Redis Cluster partitions **hash slots**, not per-key request rates directly. Moving other slots to new nodes will not cure a single key driving most of the traffic; relieving a single hot key requires changing application access patterns or splitting the data.
 
-## 10. Chi phí và rủi ro khi sửa thiết kế key
+## 10. Costs and Risks of Changing Key Designs
 
-Đổi từ một key sang nhiều key là thay đổi **hợp đồng dữ liệu**. Cần quản lý migration và consistency một cách có chủ đích:
+Splitting one key into multiple keys is a **data contract change**. Plan migration and consistency deliberately:
 
-| Rủi ro | Câu hỏi phải trả lời | Cách giảm thiểu |
+| Risk | Question to Answer | Mitigation |
 |---|---|---|
-| **Mất tính nguyên tử** | Bất biến trước đây nằm trong một key nay nằm ở đâu? | Định nghĩa lại đơn vị nguyên tử; không giả định transaction xuyên slot |
-| **Đọc kép/ghi kép** | Trong lúc migration, version cũ và mới có thể lệch? | Versioned namespace, kiểm tra reconciliation, cutover theo giai đoạn |
-| **Thay đổi hàm hash** | Thêm số bucket làm key cũ nằm ở đâu? | Gắn version bucket, có bản đồ chuyển đổi thay vì đổi modulus đột ngột |
-| **TTL bị lệch** | Có bucket hết hạn sớm trong lúc tổng hợp? | Quy định retention thống nhất, monitor số key thiếu |
-| **Bộ nhớ tăng** | Nhiều key nhỏ gây overhead metadata? | Đo `MEMORY USAGE` và total memory trước/sau |
-| **Tăng fan-out** | Một request cần chạm bao nhiêu shard? | Giới hạn số bucket, cache kết quả tổng hợp, batch hợp lý |
-| **Tái thử lệnh** | Client timeout sau ghi có thể gửi lại? | Idempotency và chiến lược retry theo từng command |
-| **Khó rollback** | Mô hình cũ còn nhận ghi trong thời gian chuyển đổi? | Có quy trình chuẩn hóa dữ liệu và kiểm tra trước khi tắt ghi cũ |
+| **Loss of atomicity** | Where do invariants that previously lived in one key reside now? | Redefine the atomic unit; never assume cross-slot transactions |
+| **Dual-read / dual-write** | Can old and new versions diverge during migration? | Versioned namespaces, reconciliation checks, staged cutover |
+| **Hash function changes** | Where do old keys live after increasing bucket count? | Version bucket schemes and maintain a transition map instead of changing modulus abruptly |
+| **TTL drift** | Could one bucket expire early during aggregation? | Standardize retention and monitor missing key counts |
+| **Memory growth** | Do many small keys add metadata overhead? | Measure `MEMORY USAGE` and total memory before and after |
+| **Increased fan-out** | How many shards must one request touch? | Cap bucket counts, cache aggregated results, batch sensibly |
+| **Command retries** | Could a client resend writes after a timeout? | Idempotency and per-command retry policies |
+| **Hard rollback** | Does the old model still receive writes during transition? | Define data normalization and verification steps before turning off legacy writes |
 
-### 10.1. Quy trình chuyển một big Hash sang nhiều bucket
+### 10.1. Migrating a Big Hash to Multiple Buckets
 
-Ví dụ đang có `user:all-profile` rất lớn và muốn chuyển sang `user:profiles:v2:bucket:NN`:
+Suppose you have a huge `user:all-profile` Hash and want to move to `user:profiles:v2:bucket:NN`:
 
-1. Đo kích thước và cách sử dụng hiện tại: `HLEN`, `MEMORY USAGE`, tỷ lệ `HGET`/`HGETALL`, latency và memory headroom.
-2. Chọn số bucket dựa trên phân bố thực tế, cách truy cập và ranh giới nguyên tử. Thêm prefix `v2` để tránh nhầm schema.
-3. Viết công cụ chuyển dữ liệu theo batch bằng `HSCAN`; kiểm soát tốc độ để không ảnh hưởng production. Kết quả quét có thể trùng, dữ liệu có thể thay đổi trong lúc quét.
-4. Nếu hệ thống còn ghi vào v1, phải có chiến lược đồng bộ thay đổi (ví dụ dual-write có xử lý lỗi, change stream/event log hoặc thời gian dừng ghi kiểm soát). Chỉ quét một lần không đảm bảo bản sao v2 đầy đủ khi v1 tiếp tục thay đổi.
-5. Chạy kiểm tra dữ liệu, đối chiếu số field và giá trị theo mẫu/tập đầy đủ phù hợp; thử đường đọc v2, kiểm tra tải mỗi primary.
-6. Cutover bằng feature flag hoặc định tuyến có kiểm soát; quan sát cache hit, lỗi, timeout, dữ liệu lệch.
-7. Chỉ khi xác nhận v2 ổn định và có phương án khôi phục, mới dọn dữ liệu cũ. Dùng `UNLINK` phù hợp cho key lớn và kiểm tra memory sau xử lý.
+1. Measure current size and usage: `HLEN`, `MEMORY USAGE`, `HGET`/`HGETALL` ratios, latency, and memory headroom.
+2. Choose bucket count from actual distribution, access patterns, and atomicity boundaries. Add `v2` prefix to avoid schema confusion.
+3. Write a batched backfill tool using `HSCAN`, throttled to protect production. Scan output may contain duplicates and data may mutate mid-scan.
+4. If v1 still receives writes, plan change synchronization (e.g., error-handled dual-writes, change stream/event log, or controlled write freeze). A single scan pass is incomplete if v1 keeps mutating.
+5. Validate data by comparing field counts and values via sampling or full checks; test v2 read paths and monitor per-primary load.
+6. Cut over via feature flags or controlled routing; watch cache hit rates, errors, timeouts, and drift.
+7. Clean up old data only after v2 is confirmed stable and recovery paths exist. Use `UNLINK` appropriately for huge keys and monitor memory afterward.
 
-Trong Java, phải bảo đảm mọi service và batch job dùng **cùng hàm ánh xạ bucket**. Một ứng dụng ghi bucket bằng `hashCode() % 64` còn ứng dụng khác đọc bằng một thuật toán khác sẽ biến dữ liệu thành “mất key”, dù Redis vẫn lưu đúng.
+In Java, ensure every service and batch job uses **the exact same bucket mapping function**. One app bucketing via `hashCode() % 64` while another reads with a different algorithm makes data appear as "missing keys" even though Redis stored them correctly.
 
-## 11. Một ca điều tra mẫu: sự kiện giảm giá làm p99 tăng
+## 11. Sample Investigation Case: Sale Event Spikes p99
 
-**Tình huống:** Redis Cluster ba primary phục vụ một nền tảng mua sắm. Khi flash sale bắt đầu, p99 request Java tăng từ 25 ms lên hơn 400 ms. Tổng memory cluster vẫn dưới ngưỡng cảnh báo; một primary CPU cao gần bão hòa, hai primary khác còn nhàn.
+**Scenario:** A three-primary Redis Cluster serves an e-commerce platform. When a flash sale starts, Java request p99 jumps from 25 ms to over 400 ms. Total cluster memory stays well below alert thresholds; one primary approaches CPU saturation while the other two primaries stay mostly idle.
 
-**Tín hiệu sơ bộ:**
+**Initial signals:**
 
-- Nhóm request `GET campaign:2026:11:29:price` tăng mạnh; mỗi giá trị chỉ vài chục byte.
-- Toàn bộ key của chiến dịch dùng hash tag `{campaign:2026-11-29}`, nên cùng rơi vào một slot.
-- Khi TTL của key giá hết hạn, hàng trăm ứng dụng cùng lấy dữ liệu từ database để nạp lại.
-- `SLOWLOG` không có một lệnh lớn bất thường vì mỗi `GET` riêng lẻ rất nhanh.
+- Requests for `GET campaign:2026:11:29:price` surge; each value is only a few dozen bytes.
+- Every campaign key carries hash tag `{campaign:2026-11-29}`, landing in the same slot.
+- Whenever the price key's TTL expires, hundreds of app instances query the database simultaneously to reload it.
+- `SLOWLOG` shows no unusually slow single commands because each individual `GET` is fast.
 
-**Phân tích:** đây chủ yếu là **hot read + hot shard**, đồng thời có **stampede lúc hết TTL**, chứ không phải big key. Tăng timeout có thể giảm một số lỗi nhưng không loại bỏ nguyên nhân.
+**Analysis:** this is primarily a **hot read + hot shard**, compounded by a **cache stampede at TTL expiry**, not a big key. Increasing client timeouts may reduce some errors without removing the root cause.
 
-**Hướng cải thiện:**
+**Improvements:**
 
-1. Thêm cache L1 TTL ngắn cho giá nếu chấp nhận trễ cập nhật; cơ chế invalidation khi giá thay đổi.
-2. Với cache miss, dùng single flight để tránh nhiều luồng trong cùng instance cùng tải từ database.
-3. Tránh dùng một hash tag chung cho mọi key chiến dịch nếu không cần multi-key atomicity; giữ hash tag theo đối tượng thực sự cần giao dịch.
-4. Nếu vẫn cần đọc trực tiếp Redis ở QPS cao, đánh giá các replica cho luồng đọc được phép trễ, kèm đo replication lag.
-5. Đặt SLO và quan sát: QPS Redis per primary, p95/p99, cache hit của L1, số lần database reload, CPU/network và lỗi từ client Java.
+1. Add a short-TTL L1 cache for prices if brief update lag is acceptable, paired with invalidation when prices change.
+2. On cache misses, use single flight so concurrent threads in the same instance do not all hit the database together.
+3. Avoid forcing all campaign keys into one shared hash tag unless multi-key atomicity demands it; scope hash tags to entities truly needing transactions.
+4. If high direct Redis QPS remains necessary, evaluate replicas for lag-tolerant reads while monitoring replication lag.
+5. Define SLOs and observability: Redis QPS per primary, p95/p99, L1 hit rate, database reload count, CPU/network, and Java client errors.
 
-**Kiểm chứng:** chạy workload mô phỏng trong môi trường kiểm thử, so sánh số request tới Redis, phân bố CPU/slot, database QPS và p99 trước/sau. Không dùng việc “một lần benchmark tăng throughput” thay cho khả năng hoạt động đúng khi cập nhật giá và failover.
+**Verification:** replay a simulated workload in a test environment comparing Redis request counts, CPU/slot distribution, database QPS, and p99 before and after. Never mistake a "single throughput benchmark win" for correctness during price updates and failovers.
 
-## 12. Thực hành trong Redis lab
+## 12. Hands-On Practice in Lab Redis
 
-Chỉ thực hiện các lệnh tạo dữ liệu dưới đây ở môi trường học tập. Các key sử dụng prefix `lab:key-design:` và có thể xóa sau khi hoàn thành.
+Run the data-creation commands below only in a learning environment. Keys use the `lab:key-design:` prefix and can be deleted afterward.
 
-### Bài 1 — Nhận diện một Hash lớn dần
+### Exercise 1 — Observing a Growing Hash
 
 ```bash
 redis-cli HSET lab:key-design:users user:1 Alice user:2 Bob
@@ -534,9 +534,9 @@ redis-cli HGET lab:key-design:users user:1
 redis-cli HSCAN lab:key-design:users 0 COUNT 10
 ```
 
-Hãy bổ sung thêm dữ liệu giả lập theo từng batch có giới hạn, quan sát `HLEN`, `MEMORY USAGE` và độ dài phản hồi của `HGETALL` trong lab. Giải thích vì sao việc tăng từ 2 lên 20.000 field có thể thay đổi đáng kể tác động của `HGETALL` trong khi `HGET` chỉ lấy một field.
+Try adding synthetic data in bounded batches and watching `HLEN`, `MEMORY USAGE`, and `HGETALL` response length in the lab. Explain why growing from 2 to 20,000 fields drastically changes `HGETALL`'s impact while `HGET` fetches only one field.
 
-### Bài 2 — Một key nhỏ vẫn có thể hot
+### Exercise 2 — Even a Small Key Can Be Hot
 
 ```bash
 redis-cli SET lab:key-design:promo:price 99000
@@ -544,11 +544,11 @@ redis-cli STRLEN lab:key-design:promo:price
 redis-cli MEMORY USAGE lab:key-design:promo:price
 ```
 
-Thiết kế một workload giả lập trong môi trường cô lập với nhiều client cùng `GET` key trên. Theo dõi CPU và p95/p99 thay vì chỉ nhìn `STRLEN`. Mô tả cách cache L1 làm giảm số request thực sự tới Redis; thảo luận ảnh hưởng nếu giá thay đổi trong thời gian cache L1 còn sống.
+Design a simulated workload in an isolated environment with multiple clients issuing `GET` on this key. Monitor CPU and p95/p99 rather than just looking at `STRLEN`. Describe how an L1 cache cuts Redis requests and discuss the impact if the price changes while L1 still holds stale entries.
 
-### Bài 3 — Thử hash slot
+### Exercise 3 — Testing Hash Slots
 
-Trong Redis Cluster lab:
+In a lab Redis Cluster:
 
 ```bash
 redis-cli -c CLUSTER KEYSLOT 'cart:{tenant42}:user:1'
@@ -557,40 +557,40 @@ redis-cli -c CLUSTER KEYSLOT 'cart:{user:1}:items'
 redis-cli -c CLUSTER KEYSLOT 'cart:{user:2}:items'
 ```
 
-Hai key đầu có cùng slot. Với hai key sau, slot thường khác nhau (không bảo đảm không va chạm về mặt hash). Hãy giải thích vì sao hash tag toàn tenant thuận tiện cho một số multi-key command nhưng có thể tạo hot shard khi tenant rất lớn.
+The first two keys share a slot. The latter two usually map to different slots (without a mathematical guarantee against hash collisions). Explain why a tenant-wide hash tag eases certain multi-key commands yet creates a hot shard when a tenant grows very large.
 
-### Bài 4 — Thiết kế phân mảnh bộ đếm
+### Exercise 4 — Designing Counter Sharding
 
-Tạo 8 key bộ đếm theo bucket; cho các Java thread tăng vào những bucket xác định và kiểm tra giá trị tổng bằng cách cộng các lần đọc. Sau đó:
+Create 8 bucket counter keys; have Java threads increment deterministic buckets and verify the total by summing reads. Then:
 
-- Mô tả điểm khác nhau giữa **mỗi `INCR` nguyên tử** và **tổng nhiều bucket nhất quán tức thời**.
-- Cho biết cần lưu trạng thái gì nếu API retry một request và không được phép đếm hai lần.
-- Đề xuất cách chuyển từ 8 sang 16 bucket mà vẫn đọc được dữ liệu lịch sử.
-- Phân tích tại sao nhiều key bucket có thể làm memory overhead tăng.
+- Describe the difference between **each atomic `INCR`** and **an instantaneously consistent multi-bucket sum**.
+- Specify what state must be stored if the API retries a request and double-counting is forbidden.
+- Propose how to migrate from 8 to 16 buckets while still reading historical data.
+- Analyze why many bucket keys can increase memory overhead.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Một String 10 byte nhận 100.000 lượt `GET`/giây là big key hay hot key? Vì sao?
-2. Một Hash có 1 triệu field nhưng mỗi phút chỉ `HGET` một field có rủi ro gì? Rủi ro nào khác khi gọi `HGETALL`?
-3. Tại sao `HLEN` không đủ để đo chính xác bộ nhớ Hash?
-4. Vì sao `SLOWLOG` có thể không tìm được hot key bị đọc rất thường xuyên?
-5. `redis-cli --bigkeys` và `--hotkeys` khác nhau ở mục đích và điều kiện sử dụng ra sao?
-6. Tại sao `SCAN` giúp chia nhỏ công việc nhưng không làm một Hash lớn trở thành nhiều key nhỏ?
-7. Hash tag `{tenant42}` ảnh hưởng tới phân phối tải Redis Cluster như thế nào?
-8. Vì sao thêm Redis replica có thể tăng read capacity nhưng không tự tăng write capacity của một hot counter?
-9. Chia một counter thành 32 bucket làm mất những tính chất nào của việc đọc/ghi một key duy nhất?
-10. Nên xử lý ra sao nếu cache miss hàng loạt xuất hiện đúng lúc một hot key hết hạn?
-11. Vì sao dùng `UNLINK` không thể xem là biện pháp duy nhất xử lý big key?
-12. Khi thay đổi số bucket, tại sao cần versioned naming và kế hoạch migration?
+1. Is a 10-byte String receiving 100,000 `GET`s/sec a big key or a hot key? Why?
+2. What risks does a 1-million-field Hash carry if only one field is read via `HGET` per minute? What extra risks arise if `HGETALL` is called?
+3. Why is `HLEN` insufficient to measure a Hash's memory usage accurately?
+4. Why might `SLOWLOG` fail to catch a heavily read hot key?
+5. How do `redis-cli --bigkeys` and `--hotkeys` differ in purpose and prerequisites?
+6. Why does `SCAN` break work into chunks without turning one giant Hash into many small keys?
+7. How does hash tag `{tenant42}` affect load distribution in Redis Cluster?
+8. Why does adding Redis replicas increase read capacity without automatically increasing write capacity for a hot counter?
+9. Splitting a counter into 32 buckets sacrifices which properties of single-key reads and writes?
+10. How should you handle simultaneous cache misses occurring right when a hot key expires?
+11. Why can't `UNLINK` serve as the sole fix for big keys?
+12. When changing bucket counts, why are versioned naming and a migration plan necessary?
 
-## 14. Tổng kết nguyên tắc thiết kế
+## 14. Summary of Design Principles
 
-| Khi phát hiện | Ưu tiên kiểm tra | Hướng giải quyết |
+| When You Detect | Check First | Resolution Path |
 |---|---|---|
-| **Key lớn** | Loại dữ liệu, số phần tử, `MEMORY USAGE`, truy vấn toàn bộ | Giới hạn response, chia theo entity/bucket, retention, `UNLINK` khi dọn dẹp |
-| **Key bị đọc dày đặc** | Read QPS, payload, p99, cache hit, dữ liệu có cần mới tức thời không? | Cache L1, request coalescing, replica đọc phù hợp, điều chỉnh TTL/invalidation |
-| **Key bị ghi dày đặc** | Write QPS, bất biến nghiệp vụ, độ chính xác, khả năng retry | Partition theo domain/bucket, idempotency, queue/stream xử lý phù hợp |
-| **Một primary nóng** | CPU/network/QPS theo primary, hash tags, slot mapping | Thiết kế lại hash tag/partition, rebalance slot khi thích hợp |
-| **Miss bùng nổ** | TTL đồng loạt, số luồng reload, tải database | Jitter, single flight, stale-while-revalidate, giới hạn tải |
+| **Large key** | Data type, element count, `MEMORY USAGE`, full-key reads | Bound responses, split by entity/bucket, set retention, use `UNLINK` for cleanup |
+| **Heavily read key** | Read QPS, payload, p99, cache hit rate, freshness requirements | L1 cache, request coalescing, suitable replica reads, tune TTL/invalidation |
+| **Heavily written key** | Write QPS, business invariants, accuracy, retry behavior | Partition by domain/bucket, idempotency, suitable queue/stream processing |
+| **Hot primary** | Per-primary CPU/network/QPS, hash tags, slot mapping | Redesign hash tags/partitioning, rebalance slots where appropriate |
+| **Miss burst** | Synchronized TTLs, reload concurrency, database load | Jitter, single flight, stale-while-revalidate, load limiting |
 
-Điểm mấu chốt: thiết kế key tốt không chỉ giúp đọc ghi đúng và có tên rõ ràng. Nó phải giới hạn được **chi phí của một thao tác**, **khối lượng dữ liệu trong một key** và **mức tải mà một shard phải chịu**. Luôn dựa vào pattern truy cập, số đo thực tế và ranh giới nguyên tử để quyết định chia khóa; giải pháp giảm tải chỉ thật sự có ích khi giữ được tính đúng của nghiệp vụ.
+Bottom line: strong key design does more than keep reads/writes accurate and names readable. It must bound **per-operation cost**, **data volume inside one key**, and **the load borne by any single shard**. Always ground key-splitting decisions in access patterns, real measurements, and atomicity boundaries; load-shedding techniques are only truly valuable when business correctness remains intact.

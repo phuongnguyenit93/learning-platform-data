@@ -1,113 +1,113 @@
-# Xác định khả năng tích hợp và phần mở rộng theo môi trường Redis
+# Identifying Integration Capabilities and Extensions by Redis Environment
 
-Không phải mọi Redis server đều hỗ trợ cùng một tập lệnh hoặc cùng một loại dữ liệu. Một ứng dụng Java có thể chạy tốt với `GET`, `HSET` và `XADD` ở môi trường phát triển, nhưng khi triển khai lên Redis managed service lại không gọi được `JSON.SET`, `FT.SEARCH`, `BF.ADD` hay `TS.ADD`. Ngược lại, một hệ thống có Search hoặc vector index ở production có thể cần thêm bộ nhớ, quyền truy cập và quy trình sao lưu mà môi trường test chưa hề kiểm chứng.
+Not every Redis server supports the same command set or the same data types. A Java application might run fine with `GET`, `HSET`, and `XADD` in a development environment, yet fail to call `JSON.SET`, `FT.SEARCH`, `BF.ADD`, or `TS.ADD` when deployed to a managed Redis service. Conversely, a system with Search or a vector index in production might require additional memory, permissions, and backup procedures that the test environment has never verified.
 
-Trong chương **Dữ liệu chuyên biệt** của module `DATABASE_ENGINE_KEY_VALUE_REDIS`, bài này tập trung vào **xác định khả năng tích hợp và phần mở rộng theo môi trường**: điều tra năng lực thực tế của Redis đang kết nối, đánh giá sự phù hợp của từng cấu trúc dữ liệu, kiểm tra phụ thuộc phiên bản và quyền, rồi đưa ra quyết định dùng tính năng chuyên biệt hoặc phương án thay thế. Mục tiêu không phải học thuộc danh sách module mà là xây được **quy trình đánh giá có bằng chứng** trước khi phụ thuộc vào chúng trong một dịch vụ Java.
+In the **Specialized Data Types** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module, this lesson focuses on **identifying integration capabilities and extensions by environment**: investigating the actual capabilities of the connected Redis instance, evaluating the suitability of each data structure, verifying version and permission dependencies, and deciding whether to use a specialized feature or an alternative approach. The goal is not to memorize a list of modules, but to build an **evidence-based evaluation process** before depending on them in a Java service.
 
-Các ví dụ dùng lệnh Redis core, Redis Search/Query Engine, JSON, Bloom Filter và Time Series. **Những tính năng mở rộng có thể không được cài trong môi trường của bạn.** Không chạy thử lệnh ghi trên Redis production; chỉ thực hiện smoke test trong namespace thử nghiệm đã được cấp quyền.
+The examples use Redis core, Redis Search/Query Engine, JSON, Bloom Filter, and Time Series commands. **Extended features may not be installed in your environment.** Do not run test write commands on production Redis; perform smoke tests only in an authorized test namespace.
 
-**Kết quả học tập:**
+**Learning outcomes:**
 
-1. Phân biệt tính năng Redis core với các khả năng bổ sung phụ thuộc bản phân phối, module, phiên bản, license hoặc nhà cung cấp.
-2. Thu thập bằng chứng từ `INFO`, `COMMAND INFO`, `MODULE LIST`, `ACL WHOAMI` và các lệnh kiểm tra phạm vi phù hợp.
-3. Lập ma trận `environment × capability` cho development, staging, production và các vùng/cluster khác nhau.
-4. Xác minh khả năng **đọc/ghi thực tế** của JSON, Search, Bloom, Time Series và vector thay vì chỉ dựa vào tên phiên bản.
-5. Đánh giá Redis Cluster, replication, AOF/RDB, backup/restore, Java client, bảo mật và độ trễ.
-6. Thiết kế feature detection, fallback, migration, rollback và kiểm thử tương thích trước khi triển khai.
+1. Distinguish Redis core features from add-on capabilities that depend on distribution, module, version, license, or provider.
+2. Gather evidence from `INFO`, `COMMAND INFO`, `MODULE LIST`, `ACL WHOAMI`, and appropriate scope-checking commands.
+3. Build an `environment × capability` matrix for development, staging, production, and different regions/clusters.
+4. Verify the **actual read/write** capability of JSON, Search, Bloom, Time Series, and vector indexes instead of relying solely on version names.
+5. Evaluate Redis Cluster, replication, AOF/RDB, backup/restore, Java clients, security, and latency.
+6. Design feature detection, fallbacks, migration, rollback, and compatibility testing before deployment.
 
-## 1. Vì sao “dùng Redis” chưa đủ để suy ra khả năng?
+## 1. Why Is "Using Redis" Not Enough to Infer Capabilities?
 
-Cùng được gọi là Redis nhưng hai endpoint có thể khác biệt lớn:
+Two endpoints can both be called Redis yet differ significantly:
 
-- **Redis tự quản lý**: nhóm vận hành quyết định bản Redis, cấu hình, module bổ sung, quyền chạy lệnh và chu kỳ nâng cấp.
-- **Bản phân phối có chức năng tích hợp**: một số phiên bản/bản đóng gói cung cấp JSON, Search hoặc các cấu trúc chuyên biệt mà không cần tải module riêng theo cách cũ.
-- **Managed Redis**: nhà cung cấp quyết định tính năng, gói dịch vụ, vùng triển khai, command restrictions, phiên bản và khả năng nạp module.
-- **Redis Cluster/replica**: cùng một ứng dụng có thể kết nối primary, replica hoặc proxy, dẫn tới khác nhau về quyền ghi, định tuyến và hỗ trợ lệnh đa-key.
-- **Môi trường CI hoặc test container**: thường chỉ có Redis core tối thiểu, không giống production.
+- **Self-managed Redis**: the operations team decides the Redis build, configuration, add-on modules, command permissions, and upgrade cycle.
+- **Distributions with built-in features**: some versions/packages provide JSON, Search, or specialized structures without loading separate modules in the traditional way.
+- **Managed Redis**: the provider decides features, service tiers, deployment regions, command restrictions, versions, and module loading capabilities.
+- **Redis Cluster/replica**: the same application may connect to a primary, replica, or proxy, leading to differences in write permissions, routing, and multi-key command support.
+- **CI or test container environments**: often have only minimal Redis core, unlike production.
 
-Vì vậy, một phát biểu như “Redis hỗ trợ vector search” chỉ có ý nghĩa khi chỉ rõ **endpoint nào, phiên bản và bản phân phối nào, chức năng nào đang bật, tài khoản nào có quyền và client nào có thể sử dụng**.
+Therefore, a statement such as "Redis supports vector search" is only meaningful when it specifies **which endpoint, which version and distribution, which features are enabled, which account has permissions, and which client can use it**.
 
-### 1.1. Bốn câu hỏi kiểm tra tính năng
+### 1.1. Four Capability Verification Questions
 
-Với mỗi capability, cần trả lời:
+For each capability, you need to answer:
 
-1. **Có mặt không?** Lệnh và engine cần dùng có được server đăng ký/hỗ trợ?
-2. **Được phép không?** Tài khoản dịch vụ có quyền chạy lệnh và truy cập các key/index liên quan?
-3. **Dùng được không?** Lệnh hoạt động đúng với kiểu dữ liệu, schema, Redis Cluster, dữ liệu thử và Java client thật?
-4. **Vận hành được không?** Có đáp ứng latency, bộ nhớ, độ bền, backup/restore, failover và giới hạn kinh phí?
+1. **Is it present?** Are the required commands and engine registered/supported by the server?
+2. **Is it permitted?** Does the service account have permission to run the commands and access the related keys/indexes?
+3. **Is it usable?** Do the commands work properly with your data types, schema, Redis Cluster, test data, and actual Java client?
+4. **Is it operable?** Does it meet latency, memory, durability, backup/restore, failover, and cost constraints?
 
-Chỉ khi cả bốn lớp đạt yêu cầu mới nên xem capability là **sẵn sàng dùng trong production**.
+Only when all four layers pass requirements should a capability be considered **production-ready**.
 
-## 2. Phân loại các cấu trúc chuyên biệt
+## 2. Classifying Specialized Structures
 
-Trước khi cài thêm thành phần, cần biết những gì đã có trong Redis core và những gì thường phụ thuộc khả năng mở rộng.
+Before installing additional components, you need to know what is already in Redis core and what usually depends on extended capabilities.
 
-| Nhu cầu dữ liệu | Cấu trúc hoặc chức năng | Lệnh ví dụ | Điều kiện cần kiểm tra |
+| Data need | Structure or feature | Example commands | Conditions to verify |
 | --- | --- | --- | --- |
-| Khóa–giá trị/cache | String, Hash | `SET`, `GET`, `HSET` | Redis core, version, ACL |
-| Tập hợp/định danh | Set, Sorted Set, List | `SADD`, `ZADD`, `LPUSH` | Redis core |
-| Luồng sự kiện và consumer group | Streams | `XADD`, `XREADGROUP` | Phiên bản core hỗ trợ và quyền |
-| Bit cờ và bộ đếm đóng gói | Bitmap, Bitfield | `SETBIT`, `BITFIELD` | Redis core và giới hạn offset |
-| Đếm phân biệt **ước lượng** | HyperLogLog | `PFADD`, `PFCOUNT` | Redis core |
-| Điểm địa lý trên Sorted Set | Geospatial | `GEOADD`, `GEOSEARCH` | Redis core, phiên bản lệnh |
-| Tài liệu JSON có đường dẫn | JSON | `JSON.SET`, `JSON.GET` | JSON capability theo bản triển khai |
+| Key–value/cache | String, Hash | `SET`, `GET`, `HSET` | Redis core, version, ACL |
+| Sets/identifiers | Set, Sorted Set, List | `SADD`, `ZADD`, `LPUSH` | Redis core |
+| Event streams and consumer groups | Streams | `XADD`, `XREADGROUP` | Supported core version and permissions |
+| Flag bits and packed counters | Bitmap, Bitfield | `SETBIT`, `BITFIELD` | Redis core and offset limits |
+| **Approximate** distinct counting | HyperLogLog | `PFADD`, `PFCOUNT` | Redis core |
+| Geographic points on Sorted Set | Geospatial | `GEOADD`, `GEOSEARCH` | Redis core, command version |
+| Path-based JSON documents | JSON | `JSON.SET`, `JSON.GET` | JSON capability per deployment |
 | Full-text/field search | Search / Query Engine | `FT.CREATE`, `FT.SEARCH` | Search capability, schema, index |
-| Vector similarity search | Vector index trong Search | `FT.CREATE ... VECTOR`, `FT.SEARCH ... KNN` | Search hỗ trợ vector, dữ liệu embedding, index |
-| Bloom/Cuckoo filter | Probabilistic filter | `BF.ADD`, `BF.EXISTS`, `CF.ADD` | Bloom capability phù hợp |
-| Count-Min Sketch/TopK/T-Digest | Approximate analytics | `CMS.INCRBY`, `TOPK.ADD`, `TDIGEST.ADD` | Chức năng thống kê được cung cấp |
-| Chuỗi số liệu thời gian | Time Series | `TS.CREATE`, `TS.ADD`, `TS.RANGE` | Time Series capability, retention/downsampling |
-| Logic trên server | Lua, Redis Functions | `EVAL`, `FUNCTION` | Redis core theo version, ACL, chính sách vận hành |
+| Vector similarity search | Vector index in Search | `FT.CREATE ... VECTOR`, `FT.SEARCH ... KNN` | Search with vector support, embedding data, index |
+| Bloom/Cuckoo filter | Probabilistic filter | `BF.ADD`, `BF.EXISTS`, `CF.ADD` | Appropriate Bloom capability |
+| Count-Min Sketch/TopK/T-Digest | Approximate analytics | `CMS.INCRBY`, `TOPK.ADD`, `TDIGEST.ADD` | Provided statistical functionality |
+| Time-series metrics | Time Series | `TS.CREATE`, `TS.ADD`, `TS.RANGE` | Time Series capability, retention/downsampling |
+| Server-side logic | Lua, Redis Functions | `EVAL`, `FUNCTION` | Redis core by version, ACL, operational policy |
 
-**Lưu ý:** `GEOADD` và kiểu trường `GEO` của Redis Search là **hai cơ chế khác nhau**. Tương tự, `PFADD` của HyperLogLog là chức năng core và không phải `BF.ADD` của Bloom Filter. Không gộp tất cả vào một nhóm “module” chỉ vì tên gọi giống cấu trúc chuyên biệt.
+**Note:** `GEOADD` and the `GEO` field type of Redis Search are **two different mechanisms**. Similarly, `PFADD` of HyperLogLog is a core feature and is not `BF.ADD` of Bloom Filter. Do not lump everything into a single "module" category just because the names resemble specialized structures.
 
-### 2.1. Tính năng phụ thuộc bản phân phối và phiên bản
+### 2.1. Distribution- and Version-Dependent Features
 
-Lịch sử Redis có các module như RedisJSON, RediSearch, RedisBloom và RedisTimeSeries, thường được đóng gói cùng Redis Stack. Những bản Redis mới hơn có thể tích hợp một số chức năng này khác với trước. Tên sản phẩm, cách đóng gói và hỗ trợ có thể thay đổi.
+Historically, Redis had modules such as RedisJSON, RediSearch, RedisBloom, and RedisTimeSeries, often packaged together with Redis Stack. Newer Redis releases may integrate some of these features differently than before. Product names, packaging, and support may change.
 
-Do đó:
+Therefore:
 
-- Không lấy **tên phiên bản Redis core** làm bằng chứng đủ rằng `FT.SEARCH` hoặc `TS.CREATE` sẵn sàng.
-- Không lấy kết quả `MODULE LIST` rỗng làm bằng chứng chắc chắn rằng server **không có** chức năng đã được tích hợp trực tiếp.
-- Không lấy tên “Redis Stack” hoặc “Redis compatible” trong tài liệu marketing làm bảo đảm mọi subcommand, dialect và index type được hỗ trợ.
-- Không giả định module có thể được nạp thủ công trong managed service; nhiều nhà cung cấp hạn chế thao tác này.
+- Do not take the **Redis core version name** as sufficient proof that `FT.SEARCH` or `TS.CREATE` is ready.
+- Do not take an empty `MODULE LIST` result as definitive proof that the server **does not have** directly integrated features.
+- Do not take "Redis Stack" or "Redis compatible" in marketing documentation as a guarantee that every subcommand, dialect, and index type is supported.
+- Do not assume modules can be loaded manually in a managed service; many providers restrict this operation.
 
-**Nguồn sự thật cuối cùng** là endpoint thật cùng kết quả kiểm tra command, quyền, một smoke test tương ứng và tài liệu hỗ trợ của bản phân phối/nhà cung cấp.
+**The ultimate source of truth** is the actual endpoint together with command check results, permissions, a corresponding smoke test, and the support documentation of the distribution/provider.
 
-## 3. Định nghĩa “capability” rõ hơn một giá trị true/false
+## 3. Defining a "Capability" More Clearly Than a True/False Boolean
 
-Chỉ lưu `hasSearch=true` dễ dẫn tới quyết định sai: server có lệnh `FT.SEARCH` nhưng tài khoản ứng dụng không có quyền tạo index; Search chạy được trên Hash nhưng không hỗ trợ JSONPath hay vector HNSW; hoặc command xuất hiện trên primary mà proxy client đang dùng không định tuyến được.
+Storing only `hasSearch=true` easily leads to wrong decisions: the server has the `FT.SEARCH` command, but the application account lacks permission to create indexes; Search works on Hash but does not support JSONPath or HNSW vectors; or the command exists on the primary, but the proxy client you use cannot route it.
 
-Một bản ghi đánh giá nên có các chiều:
+An evaluation record should have the following dimensions:
 
-| Thuộc tính | Ví dụ | Vì sao quan trọng |
+| Attribute | Example | Why it matters |
 | --- | --- | --- |
-| `environment` | `dev`, `staging`, `prod` | Không suy kết quả của dev cho prod |
-| `endpoint/role` | Primary qua cluster-aware client | Replica có thể không cho ghi |
-| `redisVersion` | Lấy từ `INFO server` | Một số cú pháp chỉ xuất hiện từ phiên bản nhất định |
-| `distribution/provider` | Self-host, managed, bản có Query Engine | Ảnh hưởng tính năng và hợp đồng hỗ trợ |
-| `capability` | `search.text`, `search.vector.hnsw` | Tránh gộp nhiều cấp tính năng vào một tên |
-| `commandRegistered` | Có/không/chưa rõ | Lệnh hiện hữu ở server |
-| `commandAuthorized` | Có/không/chưa rõ | Lệnh có thể bị ACL chặn |
-| `smokeResult` | PASS/FAIL/SKIPPED | Đã kiểm tra hành vi thật hay chưa |
-| `clientCompatibility` | Lettuce + module adapter được xác minh | Server có lệnh chưa đủ |
-| `operationalApproval` | Memory/backup/failover đã kiểm chứng | Tránh go-live khi chưa có phương án vận hành |
-| `checkedAt` | Thời điểm đánh giá | Nâng cấp/failover có thể làm kết quả cũ |
+| `environment` | `dev`, `staging`, `prod` | Do not infer prod results from dev |
+| `endpoint/role` | Primary via cluster-aware client | A replica may not allow writes |
+| `redisVersion` | Obtained from `INFO server` | Some syntax only appears starting from certain versions |
+| `distribution/provider` | Self-host, managed, build with Query Engine | Affects features and support contracts |
+| `capability` | `search.text`, `search.vector.hnsw` | Avoid merging multiple feature levels under one name |
+| `commandRegistered` | Yes/no/unknown | Command exists on the server |
+| `commandAuthorized` | Yes/no/unknown | Command may be blocked by ACL |
+| `smokeResult` | PASS/FAIL/SKIPPED | Whether actual behavior has been tested |
+| `clientCompatibility` | Lettuce + verified module adapter | Server having the command is not enough |
+| `operationalApproval` | Memory/backup/failover verified | Avoid going live without an operational plan |
+| `checkedAt` | Evaluation timestamp | Upgrades/failovers can make results stale |
 
-### 3.1. Không dùng một cờ boolean cho mọi trạng thái
+### 3.1. Do Not Use a Single Boolean Flag for All States
 
-Nên phân biệt tối thiểu:
+At minimum, distinguish:
 
-- **`SUPPORTED`:** command và hành vi cần dùng đã được kiểm chứng với tài khoản ứng dụng.
-- **`UNAVAILABLE`:** chức năng thật sự không tồn tại hoặc không được cung cấp.
-- **`FORBIDDEN`:** chức năng có thể có, nhưng tài khoản hoặc chính sách endpoint từ chối sử dụng.
-- **`INCOMPATIBLE`:** command có nhưng phiên bản, dialect, kiểu index, cluster hoặc client không đáp ứng yêu cầu.
-- **`UNKNOWN`:** chưa đủ bằng chứng (ví dụ managed service khóa quyền `COMMAND` và không cho smoke test).
+- **`SUPPORTED`:** the required commands and behaviors have been verified with the application account.
+- **`UNAVAILABLE`:** the feature genuinely does not exist or is not provided.
+- **`FORBIDDEN`:** the feature may exist, but the account or endpoint policy denies usage.
+- **`INCOMPATIBLE`:** the command exists, but the version, dialect, index type, cluster, or client does not meet requirements.
+- **`UNKNOWN`:** insufficient evidence (for example, a managed service locks down `COMMAND` permissions and does not allow smoke tests).
 
-Một kiểm tra lỗi mạng hoặc timeout **không được tự động đổi thành `UNAVAILABLE`**. Đó có thể là vấn đề kết nối/tài nguyên và cần điều tra riêng.
+A network error or timeout during verification **must not automatically be turned into `UNAVAILABLE`**. That may be a connectivity/resource issue and needs separate investigation.
 
-## 4. Quy trình kiểm kê ban đầu bằng redis-cli
+## 4. Initial Inventory Process Using redis-cli
 
-Đầu tiên, kết nối đúng **endpoint và danh tính** mà ứng dụng thực sự sử dụng. Các ví dụ dưới đây giả định `redis-cli` đã được cấu hình URI/TLS/credential an toàn từ môi trường; không đặt mật khẩu vào lịch sử shell hoặc tài liệu.
+First, connect to the exact **endpoint and identity** that the application actually uses. The examples below assume `redis-cli` is already configured securely with URI/TLS/credentials from the environment; do not put passwords into shell history or documentation.
 
 ```bash
 redis-cli PING
@@ -117,17 +117,17 @@ redis-cli INFO persistence
 redis-cli ACL WHOAMI
 ```
 
-Những kết quả nên ghi lại:
+Results that should be recorded:
 
-- `redis_version` và thông tin build từ `INFO server`.
-- Role hiện tại là primary/replica và cấu hình replication liên quan.
-- Có đang dùng AOF/RDB theo cấu hình và tình trạng persistence hay không.
-- Username ACL thực tế (nếu server cho phép xem).
-- Redis endpoint có thông qua proxy hoặc load balancer, và kết nối Java có đi cùng tuyến đó hay không.
+- `redis_version` and build details from `INFO server`.
+- Current role as primary/replica and related replication configuration.
+- Whether AOF/RDB is enabled according to configuration and persistence status.
+- Actual ACL username (if the server permits viewing it).
+- Whether the Redis endpoint goes through a proxy or load balancer, and whether Java connections follow that same path.
 
-**Có thể gặp hạn chế:** managed service/ACL có thể chặn `INFO`, `ACL WHOAMI` hoặc những phần thông tin nhạy cảm. Lỗi `NOPERM` không tự chứng minh Redis không hỗ trợ tính năng; chỉ cho biết phiên thăm dò hiện tại thiếu quyền.
+**Potential limitations:** managed services/ACLs may block `INFO`, `ACL WHOAMI`, or sensitive information sections. A `NOPERM` error alone does not prove Redis does not support a feature; it only indicates the current probing session lacks permission.
 
-### 4.1. Kiểm tra lệnh đã được đăng ký
+### 4.1. Checking Registered Commands
 
 ```bash
 redis-cli COMMAND INFO GET
@@ -140,69 +140,69 @@ redis-cli COMMAND INFO TS.CREATE
 redis-cli COMMAND INFO TS.ADD
 ```
 
-Trong những phiên bản thông dụng, `COMMAND INFO` trả mô tả lệnh đã đăng ký; với lệnh không có, phần tương ứng có thể là **nil/null/empty**. Kiểu hiển thị thay đổi theo RESP và phiên bản client.
+In common versions, `COMMAND INFO` returns metadata for registered commands; for missing commands, the corresponding entry may be **nil/null/empty**. The display format varies by RESP and client version.
 
-**Đừng nhầm ba kết quả:**
+**Do not confuse three outcomes:**
 
-1. **Lệnh không tồn tại:** server không đăng ký tên lệnh đang hỏi.
-2. **`NOPERM` hoặc lỗi truy vấn metadata:** không đủ quyền kiểm tra; chưa thể kết luận về khả năng.
-3. **Lệnh tồn tại:** chỉ chứng tỏ metadata có lệnh; cần xác minh ACL, cú pháp phiên bản, kiểu dữ liệu và hành vi thật.
+1. **Command does not exist:** the server has not registered the queried command name.
+2. **`NOPERM` or metadata query error:** insufficient permission to inspect; cannot conclude capability yet.
+3. **Command exists:** only proves metadata has the command; you still need to verify ACLs, version syntax, data types, and actual behavior.
 
-Nếu nhà cung cấp đổi tên/ẩn một lệnh hoặc proxy không công bố đầy đủ metadata, `COMMAND INFO` có thể không là kiểm chứng cuối cùng.
+If a provider renames/hides a command or a proxy does not expose full metadata, `COMMAND INFO` may not be the final verification.
 
-### 4.2. Xem module khi môi trường cho phép
+### 4.2. Viewing Modules When the Environment Allows
 
 ```bash
 redis-cli MODULE LIST
 ```
 
-Khi hỗ trợ, phản hồi có thể cho biết các module được nạp cùng thông tin tên và phiên bản. Tuy nhiên:
+When supported, the response can show loaded modules along with name and version information. However:
 
-- Không phải tất cả tính năng hiện đại đều bắt buộc xuất hiện như **module loadable**.
-- Managed Redis có thể chặn `MODULE LIST`.
-- Một module có mặt chưa chắc đã có **subcommand hoặc index schema** mà ứng dụng yêu cầu.
-- Không chạy `MODULE LOAD`/`UNLOAD` để “thử nhanh” trên production; đây là thao tác có rủi ro vận hành và thường cần đặc quyền.
+- Not all modern features are required to appear as a **loadable module**.
+- Managed Redis may block `MODULE LIST`.
+- A module being present does not guarantee it has the **subcommand or index schema** the application requires.
+- Do not run `MODULE LOAD`/`UNLOAD` for a "quick test" in production; this is an operationally risky operation and usually requires high privileges.
 
-### 4.3. Kiểm tra Redis Cluster theo đúng kiểu triển khai
+### 4.3. Checking Redis Cluster According to Deployment Type
 
 ```bash
 redis-cli CLUSTER INFO
 redis-cli CLUSTER SLOTS
 ```
 
-Trên standalone, `CLUSTER INFO` có thể trả lỗi vì cluster mode không bật. Đây không phải lỗi nếu ứng dụng **không dùng Cluster**. Với Redis Cluster, phải xác nhận client Java xử lý slot routing và failover; đừng suy từ một lệnh `PING` thành công rằng mọi command đa-key đều chạy được.
+On standalone, `CLUSTER INFO` may return an error because cluster mode is not enabled. This is not an error if the application **does not use Cluster**. With Redis Cluster, you must confirm the Java client handles slot routing and failover; do not infer from a successful `PING` that all multi-key commands will work.
 
-## 5. Kiểm tra an toàn theo ba tầng
+## 5. Safe Three-Tier Verification
 
-Để tránh chẩn đoán sai, hãy thực hiện theo thứ tự tăng dần về khả năng gây thay đổi:
+To avoid misdiagnosis, proceed in ascending order of mutability:
 
-**Tầng 1 — Không thay đổi dữ liệu:** `INFO`, `COMMAND INFO`, `MODULE LIST`, thông tin phiên bản và cấu hình, tài liệu nhà cung cấp.
+**Tier 1 — Non-mutating:** `INFO`, `COMMAND INFO`, `MODULE LIST`, version and configuration details, provider documentation.
 
-**Tầng 2 — Thực hiện đọc có giới hạn:** kiểm tra schema/index thử nghiệm đã có, quyền đọc và parser query; tránh gửi `FT.SEARCH *` không giới hạn trên index production lớn.
+**Tier 2 — Bounded reads:** inspect existing test schemas/indexes, read permissions, and query parsing; avoid sending unbounded `FT.SEARCH *` against a large production index.
 
-**Tầng 3 — Smoke test ghi trong namespace lab:** tạo một JSON nhỏ, một Search index lab, một Bloom filter hoặc Time Series nhỏ rồi đọc lại. Chỉ làm khi đã được phép và có quy trình dọn đúng **key/index lab**, không dùng `FLUSHDB` hay xóa theo tiền tố rộng.
+**Tier 3 — Write smoke test in a lab namespace:** create a small JSON document, a lab Search index, a small Bloom filter, or a small Time Series and read it back. Do this only when authorized and with a cleanup process for the exact **lab keys/indexes**, never using `FLUSHDB` or broad prefix deletions.
 
-Quy trình:
+Workflow:
 
 ```mermaid
 flowchart TD
-    A["Xác định endpoint, role và account"] --> B["Đọc version, distribution, topology"]
-    B --> C["COMMAND INFO: lệnh và metadata"]
-    C --> D{"Kết quả rõ ràng?"}
-    D -->|Không| E["UNKNOWN: kiểm tra ACL/provider"]
-    D -->|Có| F["Xác minh quyền và syntax cần dùng"]
-    F --> G["Smoke test nhỏ trong namespace lab"]
-    G --> H{"Hành vi và kết quả đúng?"}
-    H -->|Không| I["FORBIDDEN/INCOMPATIBLE/FAIL"]
-    H -->|Có| J["Benchmark + backup/failover + Java integration"]
-    J --> K["APPROVED cho environment cụ thể"]
+    A["Identify endpoint, role, and account"] --> B["Read version, distribution, topology"]
+    B --> C["COMMAND INFO: commands and metadata"]
+    C --> D{"Clear result?"}
+    D -->|No| E["UNKNOWN: check ACL/provider"]
+    D -->|Yes| F["Verify permissions and required syntax"]
+    F --> G["Small smoke test in lab namespace"]
+    G --> H{"Correct behavior and results?"}
+    H -->|No| I["FORBIDDEN/INCOMPATIBLE/FAIL"]
+    H -->|Yes| J["Benchmark + backup/failover + Java integration"]
+    J --> K["APPROVED for specific environment"]
 ```
 
-Không bỏ qua bước xử lý `UNKNOWN` bằng việc **mặc định tính năng có hoặc không**. Có thể chọn phương án an toàn hoặc trì hoãn phụ thuộc tính năng cho tới khi có bằng chứng.
+Do not skip handling `UNKNOWN` by **assuming a feature exists or does not exist by default**. You can choose a safe alternative or defer depending on the feature until evidence is gathered.
 
-## 6. Tình huống JSON: Hash có đủ hay cần JSON?
+## 6. JSON Scenario: Is Hash Enough or Do You Need JSON?
 
-Redis Hash phù hợp với các field phẳng. Khi dữ liệu có mảng, object lồng nhau hoặc cần thao tác theo JSONPath, JSON capability có thể phù hợp:
+Redis Hash fits flat fields well. When data contains arrays, nested objects, or requires JSONPath operations, the JSON capability may be appropriate:
 
 ```json
 {
@@ -215,9 +215,9 @@ Redis Hash phù hợp với các field phẳng. Khi dữ liệu có mảng, obje
 }
 ```
 
-### 6.1. Kiểm tra capability JSON trong lab
+### 6.1. Testing JSON Capability in the Lab
 
-**Chỉ chạy nếu `COMMAND INFO JSON.SET` cho thấy command hiện hữu và tài khoản được phép ghi key lab:**
+**Run only if `COMMAND INFO JSON.SET` shows the command exists and the account is permitted to write lab keys:**
 
 ```bash
 redis-cli JSON.SET lab:cap:json '$' '{"id":42,"profile":{"name":"Lan"},"tags":["java","redis"]}'
@@ -225,36 +225,36 @@ redis-cli JSON.GET lab:cap:json '$.profile.name'
 redis-cli JSON.GET lab:cap:json '$'
 ```
 
-Kết quả mong đợi: dữ liệu được lưu dưới dạng JSON và `JSON.GET` có thể đọc đúng đường dẫn. Hãy kiểm tra cấu trúc phản hồi theo **JSONPath và phiên bản**; truy vấn `$.profile.name` có thể trả một mảng giá trị phù hợp, không giống `HGET` trả chuỗi đơn.
+Expected result: the data is stored as JSON and `JSON.GET` can read the path properly. Check the response structure according to **JSONPath and version**; querying `$.profile.name` may return an array of matching values, unlike `HGET` returning a single string.
 
-Đừng dùng `TYPE key` rồi mong được chữ “json” ở tất cả bản Redis có chức năng tích hợp; cách biểu diễn kiểu dữ liệu nội bộ hoặc cách báo cáo có thể khác theo bản triển khai.
+Do not run `TYPE key` and expect the literal string "json" on every Redis build with integrated features; internal data type representation or reporting may vary by implementation.
 
-### 6.2. Khi nào nên giữ Hash?
+### 6.2. When Should You Keep Hash?
 
-- Dữ liệu nhỏ và **phẳng**: Hash dễ đọc/ghi bằng `HGET`/`HSET`.
-- Cần cập nhật độc lập một số field mà không thực sự cần mảng/object.
-- Client Java, migration và công cụ vận hành hiện tại đã hỗ trợ Hash tốt.
+- Data is small and **flat**: Hash is easy to read/write with `HGET`/`HSET`.
+- You need independent updates to specific fields without actually needing arrays/objects.
+- Your Java client, migrations, and operational tools already support Hash well.
 
-Chọn JSON khi lợi ích cấu trúc và đường dẫn vượt chi phí memory, serialization và vận hành. Không nên chuyển tất cả Hash sang JSON chỉ vì môi trường mới cho phép `JSON.SET`.
+Choose JSON when structural and path benefits outweigh memory, serialization, and operational costs. Do not convert every Hash to JSON just because a new environment allows `JSON.SET`.
 
-## 7. Tình huống Search và Vector: kiểm tra nhiều cấp khả năng
+## 7. Search and Vector Scenario: Verifying Multiple Capability Levels
 
-Search cho phép index tài liệu từ HASH/JSON và lọc theo các trường `TEXT`, `TAG`, `NUMERIC`, `GEO`; vector index cho phép truy vấn similarity với embedding khi chức năng tương ứng được hỗ trợ.
+Search lets you index documents from HASH/JSON and filter by `TEXT`, `TAG`, `NUMERIC`, and `GEO` fields; vector indexes enable similarity queries with embeddings when the corresponding feature is supported.
 
-**Không đánh đồng các cấp:**
+**Do not equate the levels:**
 
-1. `FT.SEARCH` có mặt.
-2. `FT.CREATE` được phép tạo index.
-3. Index `ON HASH` hoặc `ON JSON` hoạt động đúng.
-4. Các field/filter mà ứng dụng dùng được hỗ trợ.
-5. `VECTOR` với thuật toán (`FLAT`, `HNSW` hoặc loại được hỗ trợ) và kiểu embedding được hỗ trợ.
-6. `KNN`, dialect, parameter binding, vector metric hoạt động với client và topology của bạn.
+1. `FT.SEARCH` is present.
+2. `FT.CREATE` is permitted to create indexes.
+3. Indexing `ON HASH` or `ON JSON` works properly.
+4. The fields/filters used by the application are supported.
+5. `VECTOR` with the algorithm (`FLAT`, `HNSW`, or supported type) and embedding type is supported.
+6. `KNN`, dialect, parameter binding, and vector metrics work with your client and topology.
 
-Một endpoint có `FT.SEARCH` **không tự bảo đảm** tất cả sáu mức đều đạt.
+An endpoint having `FT.SEARCH` **does not automatically guarantee** all six levels are met.
 
-### 7.1. Search smoke test trên Hash
+### 7.1. Search Smoke Test on Hash
 
-Trong **lab riêng** có Search và quyền tạo index:
+In a **dedicated lab** with Search and index creation permissions:
 
 ```redis
 FT.CREATE idx:lab:cap ON HASH PREFIX 1 "lab:cap:search:" SCHEMA title TEXT category TAG price NUMERIC SORTABLE
@@ -264,42 +264,42 @@ FT.SEARCH idx:lab:cap "@category:{java}" RETURN 2 title price LIMIT 0 10
 FT.INFO idx:lab:cap
 ```
 
-Kỳ vọng tìm thấy tài liệu `lab:cap:search:2`. Nếu `FT.CREATE` thành công nhưng `FT.SEARCH` không trả kết quả:
+Expected to find document `lab:cap:search:2`. If `FT.CREATE` succeeds but `FT.SEARCH` returns no results:
 
-- Kiểm tra tiền tố `PREFIX` có khớp tên key không.
-- Kiểm tra schema `category TAG` và dữ liệu nguồn.
-- Kiểm tra index build/backfill, quyền và Search dialect.
-- Tránh giả định index tức thời ở mọi kiến trúc mà chưa kiểm chứng.
+- Check whether `PREFIX` matches the key names.
+- Check the `category TAG` schema and source data.
+- Check index build/backfill, permissions, and Search dialect.
+- Avoid assuming instant indexing in every architecture without verifying.
 
-### 7.2. Vector index cần kiểm tra gì?
+### 7.2. What Needs to Be Verified for a Vector Index?
 
-Ví dụ **minh họa cú pháp**, chỉ chạy khi engine hỗ trợ vector index tương ứng:
+**Syntax illustration** example, run only when the engine supports the corresponding vector index:
 
 ```redis
 FT.CREATE idx:lab:vector ON HASH PREFIX 1 "lab:cap:vector:" SCHEMA embedding VECTOR HNSW 6 TYPE FLOAT32 DIM 3 DISTANCE_METRIC COSINE
 ```
 
-Đoạn này khai báo vector ba chiều dùng `FLOAT32` và khoảng cách cosine. Để thật sự thêm tài liệu, field `embedding` phải chứa **dãy byte nhị phân theo đúng kiểu, số chiều và byte order của client/engine**. **Không thể dùng chuỗi CSV `"0.1,0.2,0.3"` rồi cho rằng Search sẽ tự giải mã thành FLOAT32 vector.**
+This snippet declares a three-dimensional vector using `FLOAT32` and cosine distance. To actually add a document, the `embedding` field must contain a **binary byte sequence matching the exact type, dimensions, and byte order of the client/engine**. **You cannot pass a CSV string `"0.1,0.2,0.3"` and expect Search to automatically decode it into a FLOAT32 vector.**
 
-Những điểm cần nghiệm thu:
+Acceptance criteria to verify:
 
-- **Dimensions:** model embedding trả đúng số chiều `DIM`.
-- **Element type:** FLOAT32/FLOAT64 hoặc loại được engine hỗ trợ; không trộn tùy tiện.
-- **Metric:** COSINE/L2/IP theo index; kết quả score/score direction phải được hiểu đúng.
-- **Index algorithm:** FLAT hay HNSW, tham số xây index và đánh đổi RAM–latency–recall.
-- **Query syntax/dialect:** `KNN` và tham số vector nhị phân qua client có hoạt động không?
-- **Update/delete:** khi tài liệu bị xóa hoặc thay embedding, index được cập nhật như kỳ vọng?
-- **Recovery:** restart, snapshot/restore, reshard/failover có giữ index và dữ liệu một cách đáng tin cậy?
+- **Dimensions:** the embedding model returns the exact `DIM` dimension count.
+- **Element type:** FLOAT32/FLOAT64 or engine-supported type; do not mix arbitrarily.
+- **Metric:** COSINE/L2/IP per the index; score and score direction must be interpreted accurately.
+- **Index algorithm:** FLAT or HNSW, index build parameters, and RAM–latency–recall trade-offs.
+- **Query syntax/dialect:** Do `KNN` and binary vector parameters work through your client?
+- **Update/delete:** when a document is deleted or its embedding changes, is the index updated as expected?
+- **Recovery:** do restarts, snapshot/restore, and reshard/failover reliably preserve indexes and data?
 
-Nếu hệ thống chỉ cần lọc TAG/NUMERIC, **đừng bật vector index** vì nghĩ nó giúp mọi truy vấn Search nhanh hơn. Vector index phục vụ bài toán khác và thường có chi phí RAM/CPU đáng kể.
+If the system only needs TAG/NUMERIC filtering, **do not enable a vector index** thinking it speeds up every Search query. Vector indexes serve a different problem and typically carry significant RAM/CPU costs.
 
-## 8. Tình huống Bloom Filter và các cấu trúc xác suất
+## 8. Bloom Filter and Probabilistic Structures Scenario
 
-**Bloom Filter** kiểm tra một giá trị *có thể đã có* hay *chắc chắn chưa có* trong tập đã thêm, với đặc tính **có thể false positive**. Nó phù hợp khi cần giảm truy vấn không cần thiết đến cơ sở dữ liệu lớn và chấp nhận xác minh lại các kết quả “có thể tồn tại”.
+A **Bloom Filter** tests whether a value *might already exist* or *definitely does not exist* in the inserted set, with the property that **false positives can occur**. It is suitable when you need to reduce unnecessary queries to a large database and accept re-verifying "may exist" results.
 
-### 8.1. Smoke test Bloom trong lab
+### 8.1. Bloom Smoke Test in the Lab
 
-Nếu `BF.RESERVE`, `BF.ADD`, `BF.EXISTS` được hỗ trợ:
+If `BF.RESERVE`, `BF.ADD`, and `BF.EXISTS` are supported:
 
 ```bash
 redis-cli BF.RESERVE lab:cap:bloom 0.01 1000
@@ -308,47 +308,47 @@ redis-cli BF.EXISTS lab:cap:bloom user:42
 redis-cli BF.EXISTS lab:cap:bloom user:missing
 ```
 
-`BF.RESERVE ... 0.01 1000` yêu cầu thiết kế ban đầu với tỷ lệ false positive mục tiêu khoảng **1%** và capacity 1.000 phần tử. Đây là tham số của filter, **không phải cam kết đầu ra sẽ chính xác tuyệt đối**.
+`BF.RESERVE ... 0.01 1000` requests an initial design with a target false positive rate around **1%** and a capacity of 1,000 elements. These are parameters of the filter, **not a guarantee that outputs will be 100% exact**.
 
-Diễn giải:
+Interpretation:
 
-- `BF.EXISTS ... user:42` trả có thể tồn tại; với dữ liệu vừa thêm, thông thường kết quả là `1`.
-- `BF.EXISTS ... user:missing` thường trả `0`, nhưng vẫn **có thể trả `1` vì false positive** khi filter tích lũy dữ liệu.
-- **Không dùng Bloom Filter một mình để từ chối hoặc cấp quyền bảo mật**, và không coi nó là sổ dữ liệu gốc.
+- `BF.EXISTS ... user:42` returns may exist; for freshly added data, the result is typically `1`.
+- `BF.EXISTS ... user:missing` usually returns `0`, but **can still return `1` due to false positives** as the filter accumulates data.
+- **Do not use a Bloom Filter alone to deny or grant security permissions**, and do not treat it as a source-of-truth ledger.
 
-Bloom Filter thông thường không hỗ trợ xóa member tùy ý theo cách Redis Set hỗ trợ `SREM`. Nếu cần xóa, phải đánh giá Cuckoo Filter hoặc kiến trúc khác và các đánh đổi false positive/false negative trong thao tác xóa.
+A standard Bloom Filter does not support deleting arbitrary members the way Redis Set supports `SREM`. If deletion is needed, evaluate Cuckoo Filter or another architecture along with the false-positive/false-negative trade-offs of deletion.
 
-### 8.2. HyperLogLog là chức năng khác
+### 8.2. HyperLogLog Is a Different Feature
 
-Redis core có `PFADD` và `PFCOUNT` để **ước lượng số lượng phần tử phân biệt**, không phải kiểm tra membership từng ID như Bloom:
+Redis core provides `PFADD` and `PFCOUNT` to **estimate the number of distinct elements**, not to check individual ID membership like Bloom:
 
 ```bash
 redis-cli PFADD lab:cap:hll user:1 user:2 user:2 user:3
 redis-cli PFCOUNT lab:cap:hll
 ```
 
-Trên tập nhỏ, kết quả thường gần 3, nhưng HyperLogLog vẫn là cấu trúc **ước lượng thống kê**. Không dùng `PFCOUNT` làm nguồn sự thật chính xác cho số người dùng hoặc doanh thu cần đối soát. Nó khác `SCARD` của một Set thật vì Set có thể lưu đầy đủ các member.
+On small sets, the result is usually close to 3, yet HyperLogLog remains a **statistical estimation** structure. Do not use `PFCOUNT` as the exact source of truth for user counts or revenue requiring reconciliation. It differs from `SCARD` on a real Set because a Set stores all members completely.
 
-### 8.3. Không nhầm các phép ước lượng
+### 8.3. Do Not Confuse Estimation Primitives
 
-| Nhu cầu | Cấu trúc phù hợp để xem xét |
+| Need | Structure to consider |
 | --- | --- |
-| Kiểm tra ID chắc chắn chưa có, chấp nhận false positive cho “có thể có” | Bloom Filter |
-| Ước lượng số user phân biệt, không cần biết từng user | HyperLogLog |
-| Đếm tần suất phần tử gần đúng | Count-Min Sketch |
-| Tìm nhóm item xuất hiện nhiều | TopK |
-| Ước lượng percentile/phân vị của phân phối | T-Digest |
-| Membership chính xác và cần liệt kê phần tử | Redis Set |
+| Check whether an ID is definitely absent, accepting false positives for "may exist" | Bloom Filter |
+| Estimate distinct users without needing individual users | HyperLogLog |
+| Approximate element frequency counting | Count-Min Sketch |
+| Find frequently occurring items | TopK |
+| Estimate percentiles/quantiles of a distribution | T-Digest |
+| Exact membership and need to list elements | Redis Set |
 
-Các lựa chọn CMS/TopK/T-Digest phụ thuộc chức năng chuyên biệt thực sự có trên endpoint. Không dùng một chỉ số `MODULE LIST` duy nhất để suy toàn bộ các lệnh `CMS.*`, `TOPK.*`, `TDIGEST.*` được phép chạy.
+CMS/TopK/T-Digest choices depend on the specialized functionality actually present on the endpoint. Do not use a single `MODULE LIST` check to assume all `CMS.*`, `TOPK.*`, and `TDIGEST.*` commands are permitted.
 
-## 9. Tình huống Time Series: dữ liệu đo theo thời điểm
+## 9. Time Series Scenario: Measurements Over Time
 
-Nếu cần ghi nhiệt độ, CPU, độ trễ hay metric thiết bị theo timestamp, Redis Time Series (khi môi trường hỗ trợ) cung cấp các lệnh riêng cho điểm đo, nhãn và một số chính sách tổng hợp/retention.
+If you need to record temperature, CPU, latency, or device metrics by timestamp, Redis Time Series (when supported by the environment) provides dedicated commands for samples, labels, and certain aggregation/retention policies.
 
-### 9.1. Smoke test trong namespace riêng
+### 9.1. Smoke Test in a Dedicated Namespace
 
-Sau khi xác nhận `TS.CREATE` và `TS.ADD` có mặt/được phép:
+After confirming `TS.CREATE` and `TS.ADD` are present/permitted:
 
 ```bash
 redis-cli TS.CREATE lab:cap:latency LABELS app demo metric p95
@@ -357,43 +357,43 @@ redis-cli TS.ADD lab:cap:latency 1700000001000 13.7
 redis-cli TS.RANGE lab:cap:latency - +
 ```
 
-Hai sample có timestamp mili giây và giá trị số. Phản hồi `TS.RANGE` nên có hai điểm đã ghi theo thứ tự thời gian.
+Two samples have millisecond timestamps and numeric values. The `TS.RANGE` response should contain the two recorded points in chronological order.
 
-**Khác biệt quan trọng:**
+**Important differences:**
 
-- `TS.ADD` thao tác trên một time-series key chuyên biệt, không phải thêm entry vào Redis Stream bằng `XADD`.
-- Redis Streams lưu nhiều field–value theo entry ID, phù hợp event log và consumer groups.
-- Redis Time Series hướng tới sample số theo timestamp, truy vấn chuỗi điểm và thao tác aggregation/retention phù hợp.
-- Nếu chỉ cần một bộ đếm cập nhật hoặc vài sample, Redis String/Hash/Sorted Set có thể đủ; không nên thêm capability phức tạp khi chưa có yêu cầu cụ thể.
+- `TS.ADD` operates on a specialized time-series key, not adding an entry to a Redis Stream with `XADD`.
+- Redis Streams store multiple field–value pairs per entry ID, fitting event logs and consumer groups.
+- Redis Time Series targets numeric samples by timestamp, series range queries, and suitable aggregation/retention operations.
+- If you only need an updated counter or a few samples, Redis String/Hash/Sorted Set may suffice; do not add complex capabilities without a concrete requirement.
 
-### 9.2. Những yêu cầu cần xác minh
+### 9.2. Requirements to Verify
 
-1. **Timestamp policy:** producer dùng mili giây hay giây, clock của thiết bị có đáng tin không?
-2. **Duplicate timestamp:** khi hai sample cùng timestamp, chính sách giữ, cập nhật hoặc báo lỗi là gì?
-3. **Retention:** xóa sample cũ theo thời hạn dữ liệu, không nhầm với TTL của key.
-4. **Aggregation/downsampling:** trung bình, min/max hoặc quy tắc tổng hợp nào thực sự có trên phiên bản triển khai?
-5. **Labels/cardinality:** hàng triệu series khác nhau có thể làm tốn metadata dù mỗi series ít sample.
-6. **Java client:** giá trị đọc về là các cặp timestamp/value, không mặc định cùng API của `XREADGROUP`.
+1. **Timestamp policy:** do producers use milliseconds or seconds, and are device clocks trustworthy?
+2. **Duplicate timestamp:** when two samples share the same timestamp, is the policy to keep, update, or return an error?
+3. **Retention:** purging old samples based on data age, not to be confused with key TTL.
+4. **Aggregation/downsampling:** which average, min/max, or rollup rules actually exist on the deployed version?
+5. **Labels/cardinality:** millions of distinct series can consume metadata memory even if each series has few samples.
+6. **Java client:** returned values are timestamp/value pairs, not by default the same API as `XREADGROUP`.
 
-## 10. Ma trận tương thích giữa các môi trường
+## 10. Cross-Environment Compatibility Matrix
 
-Đừng dùng một ma trận chưa kiểm chứng như “Redis 8 là có hết”. Dưới đây là **mẫu minh họa**, các ô phải được điền lại bằng kết quả của **chính hệ thống**:
+Do not rely on an unverified matrix like "Redis 8 has everything." Below is an **illustrative template**; cells must be filled with results from **your own system**:
 
-| Capability | Local Redis core | Staging (bản có Search) | Prod managed |
+| Capability | Local Redis core | Staging (build with Search) | Managed Prod |
 | --- | --- | --- | --- |
-| String/Hash/Set/Streams | Cần xác minh version/ACL | Cần smoke test | Cần kiểm tra endpoint và quyền |
-| HyperLogLog/Bitfield/GEO core | Kiểm tra các command cụ thể | Kiểm tra | Kiểm tra |
-| JSON path | Có thể thiếu | Có thể có | **UNKNOWN** đến khi xác minh |
-| Search TEXT/TAG/NUMERIC/GEO | Có thể thiếu | Có thể có | **UNKNOWN** |
-| Vector HNSW/KNN | Có thể thiếu | Cần kiểm tra cụ thể | **UNKNOWN** |
-| Bloom/Count-Min/TopK | Có thể thiếu | Phụ thuộc packaging | **UNKNOWN** |
-| Time Series | Có thể thiếu | Phụ thuộc packaging | **UNKNOWN** |
-| Module load hoặc config quyền cao | Phụ thuộc quyền host | Phụ thuộc chính sách | Thường bị quản lý/hạn chế |
+| String/Hash/Set/Streams | Verify version/ACL | Requires smoke test | Verify endpoint and permissions |
+| Core HyperLogLog/Bitfield/GEO | Check specific commands | Check | Check |
+| JSON path | May be missing | May be present | **UNKNOWN** until verified |
+| Search TEXT/TAG/NUMERIC/GEO | May be missing | May be present | **UNKNOWN** |
+| Vector HNSW/KNN | May be missing | Requires specific check | **UNKNOWN** |
+| Bloom/Count-Min/TopK | May be missing | Depends on packaging | **UNKNOWN** |
+| Time Series | May be missing | Depends on packaging | **UNKNOWN** |
+| Module load or high-privilege config | Depends on host permissions | Depends on policy | Usually managed/restricted |
 
-Một ma trận **đã nghiệm thu** nên ghi trạng thái cụ thể cùng bằng chứng:
+An **accepted** matrix should record specific statuses with evidence:
 
 ```yaml
-# Ví dụ minh họa một bản ghi kiểm kê; không phải kết quả máy thật.
+# Illustrative example of an inventory record; not real machine output.
 environment: staging
 endpointRole: primary
 capabilities:
@@ -402,30 +402,30 @@ capabilities:
     evidence: "COMMAND INFO XADD + smoke XADD/XLEN"
   search.text:
     status: SUPPORTED
-    evidence: "FT.CREATE/FT.SEARCH trên index lab"
+    evidence: "FT.CREATE/FT.SEARCH on lab index"
   search.vector.hnsw:
     status: UNKNOWN
-    evidence: "Chưa chạy thử index vector bằng client Java"
+    evidence: "Vector index not yet tested with Java client"
   timeseries:
     status: FORBIDDEN
-    evidence: "Tài khoản test bị ACL chặn TS.CREATE"
+    evidence: "Test account blocked by ACL on TS.CREATE"
 ```
 
-Thông tin trên chỉ là **mẫu cấu trúc**, không được copy các trạng thái giả định vào báo cáo production. Với mỗi môi trường thật, lưu ngày kiểm tra, phiên bản server, client, principal ACL và ID của lần test để có thể đối chiếu sau nâng cấp.
+The information above is only a **structural template**; do not copy hypothetical statuses into production reports. For each real environment, record the check date, server version, client, ACL principal, and test ID so you can re-verify after upgrades.
 
-## 11. Redis Cluster và dịch vụ managed: những ràng buộc cần kiểm tra
+## 11. Redis Cluster and Managed Services: Constraints to Check
 
-Một tính năng có thể chạy trên Redis standalone nhưng gặp lỗi khi triển khai phân tán:
+A feature may run on standalone Redis yet fail in a distributed deployment:
 
-- **Một key thuộc một hash slot** trong Redis Cluster; các lệnh core đa-key thường có yêu cầu cùng slot.
-- Search/Query Engine có cơ chế truy vấn phân tán riêng tùy bản phân phối; không suy lệnh `FT.SEARCH` luôn có cùng giới hạn như `MGET` hoặc ngược lại.
-- JSON hay Bloom/TimeSeries dùng những command chuyên biệt; client phải định tuyến tới node phù hợp và thực hiện transaction đa-key đúng quy tắc.
-- Không phải replica hoặc endpoint đọc nào cũng nhận lệnh ghi; proxy của nhà cung cấp có thể thay đổi thông báo lỗi.
-- Một số managed service giới hạn `MODULE LOAD`, `CONFIG`, `ACL`, `SCRIPT` hoặc lệnh quản trị khác, dù capability có thể được cung cấp sẵn.
+- **One key belongs to one hash slot** in Redis Cluster; multi-key core commands typically require the same slot.
+- Search/Query Engine has its own distributed query mechanism depending on the distribution; do not assume `FT.SEARCH` always shares the exact same constraints as `MGET` or vice versa.
+- JSON or Bloom/TimeSeries use specialized commands; the client must route to the right node and execute multi-key transactions according to the rules.
+- Not every replica or read endpoint accepts write commands; a provider's proxy may alter error messages.
+- Some managed services restrict `MODULE LOAD`, `CONFIG`, `ACL`, `SCRIPT`, or other administrative commands even when capabilities are pre-enabled.
 
-### 11.1. Key naming và hash tag
+### 11.1. Key Naming and Hash Tags
 
-Ví dụ:
+Example:
 
 ```text
 profile:{tenant42}:user:1
@@ -434,53 +434,53 @@ events:{tenant42}:audit
 index:tenant42:products
 ```
 
-Hai key có cùng hash tag `{tenant42}` thường được gán cùng slot. Điều đó hữu ích nếu một transaction/script **thực sự cần** thao tác đa-key trên cùng slot, nhưng dồn toàn bộ dữ liệu tenant vào một slot có thể tạo **hot slot**.
+Two keys sharing the same hash tag `{tenant42}` are typically assigned to the same slot. This is useful when a transaction/script **genuinely needs** multi-key operations on the same slot, but concentrating all tenant data into one slot can create a **hot slot**.
 
-Index Search không tự “đi theo” quy tắc đặt hash tag của mọi key core trong mọi bản phân phối. Cần thử đúng lệnh Search với topology managed/cluster thực tế.
+Search indexes do not automatically "follow" the hash-tag placement rules of every core key in all distributions. You must test the exact Search commands against your actual managed/cluster topology.
 
-### 11.2. Không suy từ quyền quản trị sang quyền ứng dụng
+### 11.2. Do Not Infer Application Permissions from Admin Permissions
 
-Một kết quả `FT.CREATE` thành công bằng tài khoản admin không có nghĩa service account với ACL tối thiểu có thể:
+A `FT.CREATE` that succeeds under an admin account does not mean a least-privilege ACL service account can:
 
-- Gọi `FT.SEARCH` hoặc `JSON.GET`.
-- Tạo index hoặc thay schema.
-- Đọc tất cả key dưới namespace.
-- Truy cập data của tenant khác.
+- Call `FT.SEARCH` or `JSON.GET`.
+- Create indexes or modify schemas.
+- Read all keys under a namespace.
+- Access another tenant's data.
 
-Hãy dùng **chính service identity** cho các probe đọc/ghi cần thiết, và tách quyền bootstrap/migration với quyền runtime.
+Use the **actual service identity** for required read/write probes, and separate bootstrap/migration privileges from runtime privileges.
 
-## 12. Persistence, replication và khôi phục phần mở rộng
+## 12. Persistence, Replication, and Extension Recovery
 
-Đây là điều kiện để capability được coi là sẵn sàng phục vụ nghiệp vụ lâu dài. Redis có RDB/AOF và cơ chế replication, nhưng mỗi chức năng chuyên biệt có cách lưu dữ liệu/index và yêu cầu tương thích khi khôi phục riêng.
+This is the prerequisite for a capability to be considered ready for long-term business workloads. Redis has RDB/AOF and replication mechanisms, but each specialized feature has its own way of storing data/indexes and its own restore compatibility requirements.
 
-### 12.1. Cần kiểm chứng những gì?
+### 12.1. What Needs Verification?
 
-1. **Persistence:** RDB/AOF có chứa đầy đủ dữ liệu của cấu trúc chuyên biệt trong bản phân phối đang dùng không?
-2. **Restore:** bản Redis đích có khả năng/phiên bản phù hợp để đọc dữ liệu snapshot/AOF và nạp lại dữ liệu module không?
-3. **Index rebuild:** index Search hoặc vector có phải xây lại sau restore/nâng cấp không, mất bao lâu?
-4. **Replication/failover:** tính năng được hỗ trợ trên các node có thể trở thành primary không? Sau failover, command và schema còn hoạt động?
-5. **Backup portability:** backup có dùng được khi chuyển từ self-host sang managed hay từ bản có module sang bản chỉ có core không?
-6. **Data loss window:** cấu hình fsync và replication có đáp ứng RPO/RTO mà nghiệp vụ yêu cầu không?
-7. **Rollback:** nếu nâng cấp bản có capability mới rồi ghi dữ liệu định dạng mới, bản cũ có đọc lại được không?
+1. **Persistence:** do RDB/AOF files capture all data of the specialized structures in the distribution you use?
+2. **Restore:** does the target Redis build have the matching capability/version to read snapshot/AOF files and reload module data?
+3. **Index rebuild:** do Search or vector indexes need to be rebuilt after restore/upgrade, and how long does it take?
+4. **Replication/failover:** is the feature supported on all nodes eligible to become primary? After failover, do commands and schemas still work?
+5. **Backup portability:** can backups be used when moving from self-hosted to managed, or from a build with modules to a core-only build?
+6. **Data loss window:** do fsync and replication settings meet the RPO/RTO required by the business?
+7. **Rollback:** if you upgrade to a build with a new capability and write data in a new format, can the old build read it back?
 
-**Không suy:** vì `SAVE` hoặc `BGSAVE` chạy thành công nên toàn bộ dữ liệu JSON/vector/TimeSeries chắc chắn có thể restore trên một endpoint khác không có capability tương ứng. Bài kiểm tra **backup → restore → read/query → failover** là bắt buộc khi dữ liệu đó quan trọng.
+**Do not assume:** just because `SAVE` or `BGSAVE` succeeds, all JSON/vector/TimeSeries data can be restored onto another endpoint lacking the corresponding capability. A **backup → restore → read/query → failover** test is mandatory when that data matters.
 
-### 12.2. Đối với dữ liệu xác suất
+### 12.2. For Probabilistic Data
 
-Bloom Filter/Count-Min/HyperLogLog là trạng thái **tổng hợp**. Nếu mất hoặc không khôi phục được cấu trúc, ứng dụng có thể phải **rebuild từ nguồn sự thật**. Hãy trả lời trước:
+Bloom Filter/Count-Min/HyperLogLog represent **aggregated state**. If the structure is lost or unrecoverable, the application may have to **rebuild from the source of truth**. Answer beforehand:
 
-- Có nguồn sự kiện hoặc database để rebuild không?
-- Trong lúc rebuild, ứng dụng có thể dùng fallback nào?
-- Rebuild mất bao lâu và có tác động thế nào tới tỷ lệ false positive hoặc kết quả ước lượng?
-- Có cần lưu/khôi phục tham số capacity, error rate và version của thuật toán không?
+- Is there an event source or database to rebuild from?
+- During rebuild, what fallback can the application use?
+- How long does rebuild take, and how does it affect false positive rates or estimation results?
+- Do capacity, error rate, and algorithm version parameters need to be stored/restored?
 
-## 13. Tích hợp Java: kiểm tra capability trước khi chọn code path
+## 13. Java Integration: Check Capabilities Before Choosing a Code Path
 
-Trong Java, `StringRedisTemplate`/`RedisTemplate`/Lettuce/Jedis hỗ trợ tốt các lệnh Redis core theo phiên bản client. Khả năng xử lý JSON/Search/Bloom/TimeSeries có thể yêu cầu client API chuyên biệt, gửi lệnh thô, hoặc adapter phù hợp.
+In Java, `StringRedisTemplate`/`RedisTemplate`/Lettuce/Jedis support core Redis commands well depending on client version. Handling JSON/Search/Bloom/TimeSeries may require specialized client APIs, sending raw commands, or appropriate adapters.
 
-**Một phiên bản Java client mới không “cài thêm” command lên Redis server.** Ngược lại, command có trên server chưa đủ nếu client không biết mã hóa payload, giải mã kết quả hoặc định tuyến Cluster.
+**A newer Java client version does not "install" commands onto the Redis server.** Conversely, a command existing on the server is not enough if the client does not know how to encode payloads, decode responses, or route Cluster requests.
 
-### 13.1. Ví dụ đọc metadata lệnh bằng Spring Data Redis
+### 13.1. Example Reading Command Metadata with Spring Data Redis
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -498,9 +498,9 @@ public final class RedisCapabilityProbe {
         return text.getBytes(StandardCharsets.UTF_8);
     }
 
-    // Trả raw reply để lớp adapter giải mã theo RESP/client version.
-    // Đây là probe metadata, chưa chứng minh service được phép
-    // thực thi command thực tế trên đúng key/index.
+    // Returns raw reply for the adapter layer to decode by RESP/client version.
+    // This is a metadata probe; it does not prove the service is authorized
+    // to execute the actual command on the target key/index.
     public Object inspectCommand(String commandName) {
         if (!commandName.matches("[A-Z][A-Z0-9.]*")) {
             throw new IllegalArgumentException("Invalid command name");
@@ -516,15 +516,15 @@ public final class RedisCapabilityProbe {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `COMMAND INFO` thường trả một cấu trúc lồng nhau; phần lệnh **không tồn tại** có thể được biểu diễn bằng null/nil trong array.
-- `Object` ở đây không phải mô hình dữ liệu cuối. Adapter cần decode theo Lettuce/Jedis/Spring Data và RESP version đang dùng.
-- Exception `NOPERM`, Redis unavailable, connection reset hoặc timeout phải được phân biệt; không trả `false` chung cho mọi lỗi.
-- Không nên chạy probe này **trên mỗi request HTTP**. Nên thực hiện tại bootstrap/health kiểm soát, cache kết quả cùng endpoint/version và làm mới khi failover/nâng cấp.
-- Với command có dữ liệu nhị phân như `JSON.SET` hoặc truy vấn vector, dùng serializer/codec phù hợp, không gửi embedding FLOAT32 bằng chuỗi CSV.
+- `COMMAND INFO` typically returns a nested structure; a **non-existent** command entry may be represented as null/nil in the array.
+- `Object` here is not the final domain model. The adapter needs to decode it according to Lettuce/Jedis/Spring Data and the RESP version in use.
+- `NOPERM`, Redis unavailable, connection reset, and timeout exceptions must be distinguished; do not return a blanket `false` for all errors.
+- Do not run this probe **on every HTTP request**. Execute it during controlled bootstrap/health checks, cache the result alongside endpoint/version, and refresh upon failover/upgrade.
+- For commands with binary data such as `JSON.SET` or vector queries, use the proper serializer/codec; do not send FLOAT32 embeddings as CSV strings.
 
-### 13.2. Interface phân tách capability khỏi nghiệp vụ
+### 13.2. Interface Decoupling Capability from Business Logic
 
 ```java
 public interface UniqueVisitorCounter {
@@ -532,96 +532,96 @@ public interface UniqueVisitorCounter {
     long approximateUniqueCount();
 }
 
-// Khi cần cardinality gần đúng có thể dùng PFADD/PFCOUNT (core).
-// Khi cần exact membership/list user phải chọn thiết kế Set/DB.
+// When approximate cardinality is needed, PFADD/PFCOUNT (core) can be used.
+// When exact membership/user listing is needed, choose a Set/DB design.
 
 public interface SearchGateway {
     java.util.List<String> findProducts(String text, long minPrice,
                                         long maxPrice, int limit);
 }
 
-// Factory chọn implementation đã được xác minh:
-// - Redis Search implementation nếu được hỗ trợ và cho phép
-// - Database search implementation nếu đáp ứng yêu cầu tương đương
-// - Fail fast nếu không có backend nào thỏa chức năng bắt buộc
+// Factory selects a verified implementation:
+// - Redis Search implementation if supported and permitted
+// - Database search implementation if equivalent requirements are met
+// - Fail fast if no backend satisfies required functionality
 ```
 
-Điểm mạnh của cách thiết kế này là controller và business service **không biết** cụ thể một environment có `FT.SEARCH` hay phải dùng database search.
+The strength of this design is that controllers and business services **do not know** whether a specific environment has `FT.SEARCH` or must use database search.
 
-**Nhưng không được tạo fallback giả:** `KEYS product:*` rồi tải hàng triệu Hash về JVM không phải bản thay thế an toàn cho một query full-text có index. Fallback phải có cùng ý nghĩa nghiệp vụ, ngân sách tài nguyên và tính nhất quán được chấp nhận; nếu không, hãy từ chối tính năng hoặc giảm chức năng có chủ đích.
+**However, do not build fake fallbacks:** running `KEYS product:*` and loading millions of Hashes into the JVM is not a safe substitute for an indexed full-text query. A fallback must have equivalent business semantics, acceptable resource budget, and acceptable consistency; otherwise, reject the feature or intentionally degrade functionality.
 
-### 13.3. Tương thích phiên bản khi ứng dụng khởi động
+### 13.3. Version Compatibility at Application Startup
 
-Ứng dụng nên có hai lớp kiểm tra:
+The application should have two verification layers:
 
-1. **Required capabilities:** nếu thiếu thì **không đánh dấu readiness PASS** cho service phụ thuộc (ví dụ Search là chức năng bắt buộc).
-2. **Optional capabilities:** có thể disable chức năng phụ, dùng fallback đã kiểm thử hoặc đưa tính năng vào trạng thái “chưa khả dụng”.
+1. **Required capabilities:** if missing, **do not mark readiness as PASS** for dependent services (e.g., when Search is mandatory).
+2. **Optional capabilities:** you can disable secondary features, use a tested fallback, or mark the feature as "unavailable."
 
-Tránh fail-open ở security/authorization. Một cache Bloom hoặc Search không sẵn sàng không được làm hệ thống **bỏ qua kiểm tra quyền**.
+Avoid failing open in security/authorization. An unavailable Bloom cache or Search index must never cause the system to **bypass permission checks**.
 
-## 14. Lộ trình đưa phần mở rộng từ dev lên production
+## 14. Roadmap for Promoting an Extension from Dev to Production
 
-### Giai đoạn A — Chốt yêu cầu
+### Phase A — Lock Requirements
 
-Xác định bài toán thực tế, độ chính xác, độ bền dữ liệu, quy mô và tần suất truy vấn:
+Define the real problem, accuracy, data durability, scale, and query frequency:
 
 ```text
-Requirement: tìm sản phẩm theo từ khóa + category + price
-Core Redis commands đủ?    Không phù hợp để scan toàn bộ
-Option 1: Redis Search      Cần FT.CREATE, FT.SEARCH, index
-Option 2: Database search   Nếu đã có index và SLA đáp ứng
-Required:                  TEXT/TAG/NUMERIC, limit, tenant isolation
-Optional:                  vector KNN, GEO
+Requirement: search products by keyword + category + price
+Core Redis commands enough? Not suitable for full scans
+Option 1: Redis Search      Needs FT.CREATE, FT.SEARCH, index
+Option 2: Database search   If already indexed and SLA meets requirements
+Required:                   TEXT/TAG/NUMERIC, limit, tenant isolation
+Optional:                   vector KNN, GEO
 ```
 
-### Giai đoạn B — Kiểm tra môi trường
+### Phase B — Inspect the Environment
 
-Thu thập command metadata, ACL, topology, version, provider support rồi chạy smoke test nhỏ. Ghi lại **actual**, không điền theo giả định.
+Gather command metadata, ACLs, topology, version, and provider support, then run a small smoke test. Record **actuals**, do not fill in based on assumptions.
 
-### Giai đoạn C — Kiểm thử và benchmark
+### Phase C — Testing and Benchmarking
 
-Thử:
+Test:
 
-- Dữ liệu thực tế có schema/serializer tương tự production.
-- Khoảng giá trị biên, ký tự Unicode, JSON nested/missing field và lỗi nhập.
-- Nhiều producer cập nhật đồng thời, delete/expire, sửa index.
-- p50/p95/p99 latency, memory index, tốc độ ghi và tác động trên CPU.
-- Read replica/Cluster routing, restart, failover, backup/restore.
-- Trường hợp giới hạn tài khoản không được phép tạo index/module.
+- Realistic data with schemas/serializers matching production.
+- Boundary values, Unicode characters, nested JSON/missing fields, and input errors.
+- Concurrent producers updating, deleting/expiring, and modifying indexes.
+- p50/p95/p99 latency, index memory, write throughput, and CPU impact.
+- Read replica/Cluster routing, restart, failover, and backup/restore.
+- Cases where a restricted account is not allowed to create indexes/modules.
 
-### Giai đoạn D — Triển khai có kiểm soát
+### Phase D — Controlled Rollout
 
-1. Dựng hoặc cập nhật index/module bằng quyền quản trị phù hợp.
-2. Đảm bảo **index ready** và dữ liệu đã được backfill nếu cần.
-3. Dùng feature flag/traffic ramp để đưa từng phần lưu lượng sang đường xử lý mới.
-4. Giám sát query errors, memory, latency, failover và kết quả đúng nghiệp vụ.
-5. Có kế hoạch rollback **cả code và dữ liệu/index format**, không chỉ đổi nhị phân Java.
+1. Create or update indexes/modules with appropriate admin privileges.
+2. Ensure the **index is ready** and data is backfilled if needed.
+3. Use feature flags/traffic ramps to gradually shift traffic to the new path.
+4. Monitor query errors, memory, latency, failover, and business-correct results.
+5. Have a rollback plan covering **both code and data/index formats**, not just swapping Java binaries.
 
-### Giai đoạn E — Vận hành lâu dài
+### Phase E — Long-Term Operations
 
-Đặt lịch kiểm tra lại capability khi nâng cấp Redis, đổi nhà cung cấp, thay tier, resize cluster, đổi ACL hoặc thay Java client. Có thể đặt alarm khi command bắt đầu trả `unknown command`, `NOPERM`, `CROSSSLOT` hoặc lỗi index không tồn tại.
+Schedule capability re-verification on Redis upgrades, provider changes, tier changes, cluster resizes, ACL updates, or Java client upgrades. Set up alerts when commands begin returning `unknown command`, `NOPERM`, `CROSSSLOT`, or missing-index errors.
 
-## 15. Fallback và quyết định không sử dụng phần mở rộng
+## 15. Fallbacks and Deciding Not to Use an Extension
 
-| Tính năng mong muốn | Nếu có và đạt yêu cầu | Nếu chưa có/không được phép |
+| Desired feature | If available and meets requirements | If unavailable/not permitted |
 | --- | --- | --- |
-| JSON path | `JSON.SET`/`JSON.GET` với serializer tương thích | Hash cho field phẳng hoặc DB JSON nếu yêu cầu |
-| Full-text & filters | Redis Search index | Database search có index; không scan Redis toàn bộ |
-| Vector nearest neighbor | Vector index Search có metric/phạm vi phù hợp | Vector store khác hoặc tắt semantic search |
-| Bloom membership | Bloom Filter làm cache hỗ trợ kiểm tra | Tra nguồn thật/Redis Set khi yêu cầu chính xác |
-| Ước lượng unique | HyperLogLog của Redis core | Batch/DB aggregation khi cần kết quả khác |
-| Time Series metric | `TS.*` với retention/aggregation | Monitoring TSDB, Streams/DB theo yêu cầu |
-| GEO radius | Redis GEO core hoặc Search GEO | Database spatial index nếu cần |
-| Lua/Functions | Logic nguyên tử đã đánh giá runtime | Transaction core hoặc thiết kế DB có consistency phù hợp |
+| JSON path | `JSON.SET`/`JSON.GET` with compatible serializer | Hash for flat fields or DB JSON if required |
+| Full-text & filters | Redis Search index | Indexed database search; do not scan all of Redis |
+| Vector nearest neighbor | Search vector index with suitable metric/scope | Another vector store or disable semantic search |
+| Bloom membership | Bloom Filter as a lookup-assist cache | Query source of truth/Redis Set when exactness is required |
+| Unique estimation | Redis core HyperLogLog | Batch/DB aggregation when exact/other results are needed |
+| Time Series metrics | `TS.*` with retention/aggregation | Monitoring TSDB, Streams/DB as required |
+| GEO radius | Redis GEO core or Search GEO | Database spatial index if needed |
+| Lua/Functions | Atomic logic with evaluated runtime | Core transactions or DB design with suitable consistency |
 
-**Giá trị của fallback** không nằm ở việc “lệnh vẫn chạy”. Nó nằm ở chỗ hệ thống **vẫn giữ đúng cam kết nghiệp vụ**. Ví dụ, trả toàn bộ sản phẩm thay vì lọc khi Redis Search lỗi là **fail-open** về điều kiện tìm kiếm; nếu filter liên quan tenant/quyền, hành vi đó có thể tạo rò rỉ dữ liệu.
+**The value of a fallback** does not lie in "the command still runs." It lies in the system **still upholding its business contract**. For instance, returning all products instead of filtering when Redis Search fails is **failing open** on search conditions; if filters involve tenants/permissions, that behavior can cause data leaks.
 
-## 16. Kiểm kê tính năng như một hợp đồng triển khai
+## 16. Capability Inventory as a Deployment Contract
 
-Một **capability contract** cho service có thể thể hiện:
+A **capability contract** for a service can be expressed as:
 
 ```yaml
-# Mẫu yêu cầu của dịch vụ, không phải kết quả kiểm kê.
+# Template of service requirements, not an inventory result.
 service: DATABASE_ENGINE_KEY_VALUE_REDIS
 capabilityRequirements:
   redis.core.hash:
@@ -645,30 +645,30 @@ policies:
   optionalFeatureMissingBehavior: "disable-or-tested-fallback"
 ```
 
-Mẫu này là **nội dung học tập**, không phải cấu hình thư viện hay file mà bài học đã tạo. Dịch vụ cụ thể có thể thay đổi các thuộc tính required/optional theo mục tiêu của nó.
+This template is **educational material**, not a library configuration or a file generated by the lesson. A specific service can adjust required/optional attributes according to its goals.
 
-### 16.1. Checklist nghiệm thu
+### 16.1. Acceptance Checklist
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required evidence |
 | --- | --- |
-| Đã biết bản Redis thực chạy chưa? | `INFO server` và thông tin nhà cung cấp |
-| Đã kiểm tra lệnh cụ thể? | `COMMAND INFO` hoặc test tương đương |
-| Account runtime có quyền? | Smoke test bằng service identity, ACL phù hợp |
-| Schema và kiểu dữ liệu chính xác? | Kết quả đọc/ghi lab, query biên |
-| Client Java tương thích? | Test integration với thư viện/serializer đang dùng |
-| Cluster/replica hoạt động? | Test routing/failover/slot |
-| RAM/latency đủ? | Benchmark + capacity model |
-| Backup/restore thành công? | Restore thử và đọc/query dữ liệu |
-| Có fallback/fail-fast? | Test khi command missing/NOPERM/unavailable |
-| Có quy trình nâng cấp/rollback? | Runbook và môi trường thử tái lập |
+| Do you know the actual Redis build running? | `INFO server` and provider details |
+| Have specific commands been checked? | `COMMAND INFO` or equivalent test |
+| Does the runtime account have permissions? | Smoke test with service identity, proper ACLs |
+| Are schema and data types accurate? | Lab read/write results, boundary queries |
+| Is the Java client compatible? | Integration tests with current library/serializer |
+| Do Cluster/replicas work? | Routing/failover/slot tests |
+| Are RAM/latency sufficient? | Benchmark + capacity model |
+| Does backup/restore succeed? | Trial restore and data read/query |
+| Is there a fallback/fail-fast path? | Tests when command missing/NOPERM/unavailable |
+| Is there an upgrade/rollback procedure? | Runbook and reproducible test environment |
 
-Khi bất kỳ ô nào chưa có bằng chứng, ghi `UNKNOWN` thay vì tự đánh dấu `PASS`.
+Whenever any cell lacks evidence, record `UNKNOWN` rather than marking `PASS` by default.
 
-## 17. Bài thực hành trên Redis lab
+## 17. Lab Exercises on a Redis Lab
 
-Các bài dưới đây **không yêu cầu** máy của bạn có mọi phần mở rộng. Trước mỗi bài, chỉ chạy lệnh ghi khi command đã được kiểm tra, tài khoản được cấp quyền, và key/index thuộc namespace thử nghiệm. Nếu capability không tồn tại, đó là kết quả khảo sát hợp lệ, **không phải lý do sửa server production**.
+The exercises below **do not require** your machine to have every extension. Before each exercise, run write commands only after checking the command, verifying account permissions, and ensuring keys/indexes belong to a test namespace. If a capability does not exist, that is a valid survey finding, **not a reason to alter a production server**.
 
-### Bài A — Kiểm kê lệnh core và phần mở rộng
+### Exercise A — Inventory Core Commands and Extensions
 
 ```bash
 redis-cli PING
@@ -682,117 +682,117 @@ redis-cli COMMAND INFO BF.ADD
 redis-cli COMMAND INFO TS.ADD
 ```
 
-Lập bảng `Command / Registered? / Authorized? / Smoke tested? / Notes`. Phân biệt rõ **không có lệnh**, **không có quyền**, **chưa kiểm thử**.
+Create a table `Command / Registered? / Authorized? / Smoke tested? / Notes`. Clearly distinguish **command missing**, **permission missing**, and **not yet tested**.
 
-### Bài B — Kiểm tra JSON có khả dụng không
+### Exercise B — Check Whether JSON Is Available
 
-Nếu đã có `JSON.SET`/`JSON.GET`:
+If `JSON.SET`/`JSON.GET` are available:
 
 ```bash
 redis-cli JSON.SET lab:cap:json '$' '{"topic":"redis","difficulty":2}'
 redis-cli JSON.GET lab:cap:json '$.topic'
 ```
 
-So sánh với cách lưu dữ liệu tương tự bằng Redis Hash:
+Compare with storing similar data using Redis Hash:
 
 ```bash
 redis-cli HSET lab:cap:hash topic redis difficulty 2
 redis-cli HGET lab:cap:hash topic
 ```
 
-Trả lời: khi dữ liệu trở thành một mảng object lồng nhau, lợi ích và chi phí đổi sang JSON là gì?
+Answer: when data becomes an array of nested objects, what are the benefits and costs of switching to JSON?
 
-### Bài C — Tạo chỉ mục Search nếu được phép
+### Exercise C — Create a Search Index If Permitted
 
-Trong một Redis lab hỗ trợ Search, thực hiện `FT.CREATE`, `HSET`, `FT.SEARCH` theo mục 7.1. Sau đó đổi `price` và kiểm tra kết quả index:
+In a Redis lab supporting Search, run `FT.CREATE`, `HSET`, and `FT.SEARCH` as in Section 7.1. Then change `price` and verify the index result:
 
 ```redis
 HSET lab:cap:search:2 price 250
 FT.SEARCH idx:lab:cap "@price:[200 300]" RETURN 2 title price LIMIT 0 10
 ```
 
-Nếu không có Search, ghi nhận `UNAVAILABLE` hoặc `UNKNOWN` theo bằng chứng đã thu, **không** thay bài tập bằng `KEYS lab:cap:search:*` trên Redis production.
+If Search is unavailable, record `UNAVAILABLE` or `UNKNOWN` per collected evidence; **do not** replace the exercise with `KEYS lab:cap:search:*` on production Redis.
 
-### Bài D — So sánh Bloom và HyperLogLog
+### Exercise D — Compare Bloom and HyperLogLog
 
-Nếu có chức năng Bloom, thực hiện các lệnh `BF.*` ở mục 8.1. Bất kể Bloom có được bật hay không, trong môi trường Redis core hỗ trợ HLL có thể thử:
+If Bloom functionality exists, run the `BF.*` commands in Section 8.1. Regardless of whether Bloom is enabled, in any Redis core environment supporting HLL you can try:
 
 ```bash
 redis-cli PFADD lab:cap:hll a b c a b
 redis-cli PFCOUNT lab:cap:hll
 ```
 
-Giải thích vì sao HLL không thể trả lời “`a` có tồn tại không?”, còn Bloom không thể được coi là danh sách member đầy đủ.
+Explain why HLL cannot answer "does `a` exist?", and why Bloom cannot be treated as a complete member list.
 
-### Bài E — Time Series và cách khôi phục
+### Exercise E — Time Series and Recovery
 
-Nếu `TS.CREATE`/`TS.ADD` có mặt, tạo một series thử theo mục 9.1 và đọc lại `TS.RANGE`. Từ kết quả đó đề xuất:
+If `TS.CREATE`/`TS.ADD` are present, create a test series as in Section 9.1 and read back with `TS.RANGE`. Based on that result, propose:
 
-- Chính sách giữ sample 7 ngày và cách đo retention thật.
-- Cách lưu nhãn `tenant`/`metric` để tránh cardinality quá cao.
-- Bài test backup/restore trên bản có cùng Time Series capability.
+- A 7-day sample retention policy and how to measure real retention.
+- How to store `tenant`/`metric` labels to avoid excessive cardinality.
+- A backup/restore test on a build with the same Time Series capability.
 
-### Bài F — Java readiness và thiếu quyền
+### Exercise F — Java Readiness and Missing Permissions
 
-Đặt câu hỏi với hệ thống Java:
+Ask these questions about your Java system:
 
-1. Nếu `COMMAND INFO FT.SEARCH` bị ACL chặn thì trạng thái là `FORBIDDEN` hay `UNKNOWN`?
-2. Nếu Search bắt buộc nhưng smoke query thất bại, service có nên báo readiness thành công?
-3. Nếu Search tùy chọn, fallback nào **thật sự đáp ứng cùng điều kiện tenant và filter**?
-4. Khi Redis failover sang node mới, capability cache có cần kiểm tra lại không?
+1. If `COMMAND INFO FT.SEARCH` is blocked by ACL, is the status `FORBIDDEN` or `UNKNOWN`?
+2. If Search is required but the smoke query fails, should the service report readiness success?
+3. If Search is optional, which fallback **genuinely satisfies the same tenant and filter conditions**?
+4. When Redis fails over to a new node, does the capability cache need re-verification?
 
-### Bài G — Dọn đúng tài nguyên lab
+### Exercise G — Clean Up Exact Lab Resources
 
-Chỉ xóa **chính xác** những key mà bài lab đã tạo và bạn đang sở hữu. Ví dụ:
+Delete **only the exact** keys that the lab created and you own. For example:
 
 ```bash
 redis-cli DEL lab:cap:json lab:cap:hash lab:cap:bloom lab:cap:hll lab:cap:latency lab:cap:search:1 lab:cap:search:2
 ```
 
-Nếu đã tạo index `idx:lab:cap` trong lab có Search, xóa **chỉ index lab** bằng `FT.DROPINDEX idx:lab:cap` và **không thêm tùy chọn `DD`**, trừ khi có chủ đích xóa tài liệu nguồn. Với vector lab index riêng, dọn đúng tên index đã được cấp quyền. Không sử dụng `FLUSHDB`, `FLUSHALL` hoặc quy tắc xóa rộng để dọn lab khi dùng chung Redis.
+If you created index `idx:lab:cap` in a Search-enabled lab, delete **only the lab index** with `FT.DROPINDEX idx:lab:cap` and **do not add the `DD` option** unless you intentionally want to delete the source documents. For a separate vector lab index, clean up the exact authorized index name. Never use `FLUSHDB`, `FLUSHALL`, or broad wildcard deletions to clean up a lab on a shared Redis instance.
 
-## 18. Các sai lầm thường gặp
+## 18. Common Mistakes
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “Có Redis 8 là có mọi cấu trúc chuyên biệt.” | Khả năng phụ thuộc bản phân phối, phiên bản, dịch vụ và cấu hình thực tế |
-| “`MODULE LIST` rỗng nghĩa là JSON/Search không tồn tại.” | Chức năng có thể tích hợp trực tiếp, hoặc quyền xem module bị hạn chế |
-| “Có `COMMAND INFO` nghĩa là ứng dụng chắc chắn sử dụng được.” | Còn ACL, syntax, kiểu dữ liệu, topology và Java client |
-| “`NOPERM` là command không được hỗ trợ.” | Có thể là thiếu quyền, không phải thiếu command |
-| “Redis Cluster hỗ trợ mọi lệnh đa-key không cần xét slot.” | Nhiều lệnh có điều kiện same-slot; Search có cơ chế riêng theo bản phân phối |
-| “JSON và Hash có tác dụng/chi phí như nhau.” | JSON có cấu trúc lồng nhau, đường dẫn và overhead riêng |
-| “`FT.SEARCH` có mặt thì vector HNSW chắc chắn hoạt động.” | Phải thử index VECTOR, KNN, binary embedding và dialect riêng |
-| “`GEOADD` và Search field GEO chia sẻ cùng chỉ mục.” | Hai cơ chế khác nhau |
-| “Bloom trả có thì ID chắc chắn tồn tại.” | Bloom có thể false positive |
-| “HyperLogLog đếm exact và liệt kê ID.” | HLL ước lượng cardinality, không lưu danh sách truy xuất trực tiếp |
-| “Time Series giống Redis Streams, thay lệnh được.” | Khác ngữ nghĩa sample/entry, retention, group/ACK |
-| “Client Java mới tự thêm tính năng server.” | Client chỉ biết giao tiếp với khả năng server đã có |
-| “Một benchmark dev chứng minh production đủ RAM.” | Cần thử topology, payload, tải và cấu hình production tương ứng |
-| “Backup thành công nên restore sang Redis core chắc chắn được.” | Dữ liệu module/index có yêu cầu tương thích và restore riêng |
-| “Khi Search lỗi có thể trả dữ liệu không lọc.” | Có thể rò rỉ tenant/điều kiện quyền; phải fail-safe hoặc fallback có kiểm thử |
-| “Index không cần làm mới khi dữ liệu nguồn thay đổi.” | Cơ chế cập nhật/indexing và cache phải được xác minh |
+| "Having Redis 8 means having every specialized structure." | Capabilities depend on actual distribution, version, service, and configuration |
+| "An empty `MODULE LIST` means JSON/Search does not exist." | Features may be integrated directly, or module viewing permissions may be restricted |
+| "`COMMAND INFO` existing means the app can definitely use it." | Also depends on ACLs, syntax, data types, topology, and Java client |
+| "`NOPERM` means the command is unsupported." | May be missing permission, not a missing command |
+| "Redis Cluster supports every multi-key command without considering slots." | Many commands have same-slot requirements; Search has its own mechanism per distribution |
+| "JSON and Hash have the same purpose and cost." | JSON has nested structures, paths, and its own overhead |
+| "`FT.SEARCH` present means HNSW vectors definitely work." | Must separately test VECTOR index, KNN, binary embeddings, and dialect |
+| "`GEOADD` and Search GEO fields share the same index." | They are two separate mechanisms |
+| "Bloom returning yes means the ID definitely exists." | Bloom can produce false positives |
+| "HyperLogLog counts exact values and lists IDs." | HLL estimates cardinality and does not store a retrievable list |
+| "Time Series is like Redis Streams; commands are interchangeable." | Different sample/entry semantics, retention, consumer groups/ACKs |
+| "A newer Java client automatically adds server features." | Clients only communicate with capabilities the server already has |
+| "A dev benchmark proves production has enough RAM." | Must test corresponding production topology, payloads, load, and config |
+| "Backup succeeded, so restoring to Redis core will definitely work." | Module/index data has specific compatibility and restore requirements |
+| "When Search errors, return unfiltered data." | Can leak tenant/permission boundaries; must fail-safe or use a tested fallback |
+| "Indexes don't need refresh checks when source data changes." | Update/indexing mechanisms and caches must be verified |
 
-## 19. Câu hỏi ôn tập và bài tập tình huống
+## 19. Review Questions and Scenario Exercises
 
-1. Kể tên ba tính năng thường có trong Redis core và ba tính năng phụ thuộc khả năng bổ sung. Vì sao tên phiên bản chưa đủ để khẳng định?
-2. `COMMAND INFO FT.SEARCH` thành công nhưng `FT.SEARCH` thực tế trả `NOPERM`. Capability là `SUPPORTED`, `FORBIDDEN` hay `UNKNOWN` đối với service account?
-3. `MODULE LIST` không hiển thị RedisJSON trên một bản Redis mới. Những kiểm tra tiếp theo nào cần làm trước khi kết luận không có JSON?
-4. So sánh `JSON.SET` và `HSET` khi lưu hồ sơ có mảng địa chỉ và metadata lồng nhau.
-5. Một engine hỗ trợ `FT.SEARCH` nhưng lỗi khi tạo `VECTOR HNSW`. Bạn sẽ ghi nhận khả năng Search TEXT và vector ra sao?
-6. Một embedding có 768 chiều FLOAT32 nhưng schema khai báo DIM 384. Những bước xác minh nào cần làm?
-7. Vì sao Bloom Filter không được thay thế unique constraint của database?
-8. Khi nào dùng HyperLogLog thay Set? Bạn phải giải thích sai số và giới hạn tính năng nào cho nhóm sản phẩm?
-9. Time Series và Streams khác nhau thế nào khi theo dõi CPU và khi xử lý các event cần consumer group?
-10. Tại sao một lệnh `TS.ADD` có trên staging chưa chứng minh backup production sẽ restore được dữ liệu tương ứng?
-11. Redis managed không cho `MODULE LOAD`, nhưng tài liệu nhà cung cấp nói đã có Query Engine. Bạn xác minh thế nào?
-12. Redis Cluster có nhiều node nhưng một Search/vector index rất lớn gây áp lực RAM và latency. Bạn cần đo và xem lại những quyết định nào?
-13. Thế nào là “khả năng có mặt”, “được phép” và “được nghiệm thu vận hành”? Nêu minh họa cụ thể.
-14. Một microservice bắt buộc Search để lọc theo tenant và giá. Nếu Search thiếu ở production, service nên tiếp tục phục vụ trả toàn bộ sản phẩm hay fail readiness? Vì sao?
-15. Chỉ ra sự khác biệt giữa `GEOSEARCH` của Redis core và điều kiện `@location:[lon lat r km]` trong Search.
-16. Xây ma trận kiểm kê cho ba môi trường dev/staging/prod với các trường version, endpoint, ACL, JSON, Search, Bloom, TimeSeries, Java client và kết quả backup test.
-17. Mô tả một smoke test có kiểm soát, tạo chính xác một index thử và xóa đúng tài nguyên sau khi hoàn tất.
-18. Nếu Redis có chức năng nhưng tài khoản chạy `COMMAND INFO` bị chặn, vì sao không được kết luận tính năng `UNAVAILABLE`?
-19. Khi chuyển từ Redis tự quản lý sang managed service, những yếu tố nào phải được kiểm tra lại trước khi migrate dữ liệu module?
-20. Thiết kế Java capability registry cho một Search tùy chọn: thời điểm probe, phân loại lỗi, fallback, readiness, cảnh báo và refresh sau failover.
+1. Name three features typically found in Redis core and three features that depend on add-on capabilities. Why is the version name alone insufficient to confirm them?
+2. `COMMAND INFO FT.SEARCH` succeeds, but `FT.SEARCH` actually returns `NOPERM`. Is the capability `SUPPORTED`, `FORBIDDEN`, or `UNKNOWN` for the service account?
+3. `MODULE LIST` does not show RedisJSON on a new Redis build. What follow-up checks are needed before concluding JSON is absent?
+4. Compare `JSON.SET` and `HSET` when storing a profile with an address array and nested metadata.
+5. An engine supports `FT.SEARCH` but errors when creating `VECTOR HNSW`. How should you record Search TEXT and vector capabilities?
+6. An embedding has 768 FLOAT32 dimensions, yet the schema declares `DIM 384`. What verification steps are needed?
+7. Why must a Bloom Filter never replace a database unique constraint?
+8. When should you use HyperLogLog instead of Set? What error characteristics and feature limits must you explain to the product team?
+9. How do Time Series and Streams differ when monitoring CPU versus processing events that require consumer groups?
+10. Why does `TS.ADD` working on staging not prove production backups can restore the corresponding data?
+11. Managed Redis forbids `MODULE LOAD`, yet provider docs state Query Engine is included. How do you verify?
+12. Redis Cluster has multiple nodes, yet a very large Search/vector index strains RAM and latency. Which measurements and decisions should you review?
+13. What do "capability present", "authorized", and "operationally accepted" mean? Give concrete examples.
+14. A microservice requires Search to filter by tenant and price. If Search is missing in production, should the service continue serving all products or fail readiness? Why?
+15. Point out the difference between core Redis `GEOSEARCH` and the `@location:[lon lat r km]` condition in Search.
+16. Build an inventory matrix for three environments (dev/staging/prod) with fields for version, endpoint, ACL, JSON, Search, Bloom, TimeSeries, Java client, and backup test results.
+17. Describe a controlled smoke test that creates one exact test index and deletes the exact resources afterward.
+18. If Redis has a feature but the account running `COMMAND INFO` is blocked, why must you not conclude the feature is `UNAVAILABLE`?
+19. When migrating from self-managed Redis to a managed service, what factors must be re-verified before migrating module data?
+20. Design a Java capability registry for an optional Search feature: probe timing, error classification, fallback, readiness, alerting, and post-failover refresh.
 
-**Ghi nhớ:** Đánh giá dữ liệu chuyên biệt trong Redis không dừng ở câu hỏi **“có lệnh này không?”**. Hãy xác minh **bản phân phối/phiên bản → command registration → ACL → hành vi trên dữ liệu thử → Java client → Cluster/replication → persistence/backup → hiệu năng và vận hành**. JSON, Search/vector, Bloom/Count-Min, Time Series và các cấu trúc core có năng lực và rủi ro khác nhau. Ghi nhận trạng thái `SUPPORTED`, `UNAVAILABLE`, `FORBIDDEN`, `INCOMPATIBLE` hoặc `UNKNOWN` cho **từng environment**, chỉ kích hoạt chức năng khi có bằng chứng, và chuẩn bị fallback **không làm sai yêu cầu nghiệp vụ hoặc bỏ qua bảo mật**.
+**Takeaway:** Evaluating specialized data types in Redis does not stop at asking **"does this command exist?"**. Verify **distribution/version → command registration → ACL → behavior on test data → Java client → Cluster/replication → persistence/backup → performance and operations**. JSON, Search/vector, Bloom/Count-Min, Time Series, and core structures carry different capabilities and risks. Record `SUPPORTED`, `UNAVAILABLE`, `FORBIDDEN`, `INCOMPATIBLE`, or `UNKNOWN` for **each environment**, enable features only with evidence, and prepare fallbacks that **never compromise business requirements or bypass security**.

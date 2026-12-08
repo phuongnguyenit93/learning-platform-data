@@ -1,63 +1,63 @@
-# Apache Ant là gì và bài toán tự động hóa quy trình dựng phần mềm
+# What Apache Ant Is and the Build Process Automation Problem
 
-Khi một chương trình Java còn nhỏ, ta có thể mở IDE, bấm nút Run và gần như không cần quan tâm đến những bước phía sau. Nhưng khi dự án có nhiều lớp, thư viện ngoài, tài nguyên, kiểm thử và yêu cầu đóng gói, việc tạo ra một bản chạy được sẽ gồm nhiều thao tác liên tiếp. Nếu mỗi lần dựng phần mềm đều phải nhớ và thực hiện thủ công các lệnh đó, quy trình rất dễ sai khác giữa máy của các thành viên, giữa môi trường phát triển và máy chủ CI, hoặc giữa hai lần phát hành.
+When a Java program is small, we can open the IDE, click the Run button, and barely worry about the steps underneath. However, when a project has many classes, external libraries, resources, tests, and packaging requirements, producing a runnable build involves many consecutive operations. If every time we build the software we have to remember and manually execute those commands, the process easily diverges across team members' machines, between development environments and CI servers, or between two releases.
 
-Apache Ant ra đời để giải quyết bài toán này: mô tả các bước dựng phần mềm thành một quy trình có thể chạy lại bằng lệnh, có thứ tự rõ ràng và được lưu cùng mã nguồn. Để hiểu Ant, trước hết cần hiểu chính xác quy trình dựng phần mềm đang phải giải quyết vấn đề gì.
+Apache Ant was created to solve this problem: describing software build steps as a process that can be re-run by command, has a clear order, and is stored alongside the source code. To understand Ant, we first need to understand exactly what problem the software build process is solving.
 
-## 1. Bài toán dựng phần mềm
+## 1. The Software Build Problem
 
-### 1.1. Dựng phần mềm không chỉ là biên dịch mã nguồn
+### 1.1. Building Software Is Not Just Compiling Source Code
 
-Với một ứng dụng Java thông thường, để chuyển mã nguồn thành sản phẩm có thể chạy hoặc phân phối, ta thường phải thực hiện một chuỗi công việc như:
+For a typical Java application, to turn source code into a product that can be run or distributed, we usually have to perform a sequence of tasks such as:
 
-1. Xóa kết quả cũ nếu cần, tránh để file cũ làm sai lệch kết quả mới.
-2. Tạo các thư mục đầu ra cho file `.class`, tài nguyên và gói phát hành.
-3. Xác định các thư viện mà mã nguồn cần sử dụng.
-4. Biên dịch các file `.java` thành bytecode `.class`.
-5. Sao chép tài nguyên như file cấu hình, mẫu hoặc dữ liệu tĩnh vào đúng vị trí.
-6. Biên dịch và chạy kiểm thử.
-7. Đóng gói các lớp và tài nguyên thành JAR, WAR hoặc một định dạng phân phối khác.
-8. Có thể tiếp tục tạo tài liệu, tạo checksum, sao chép sản phẩm hoặc triển khai lên môi trường đích.
+1. Cleaning old outputs if needed, preventing stale files from corrupting new results.
+2. Creating output directories for `.class` files, resources, and distribution packages.
+3. Identifying the libraries that the source code needs to use.
+4. Compiling `.java` files into `.class` bytecode.
+5. Copying resources such as configuration files, templates, or static data to the right locations.
+6. Compiling and running tests.
+7. Packaging classes and resources into a JAR, WAR, or another distribution format.
+8. Potentially continuing to generate documentation, create checksums, copy artifacts, or deploy to a target environment.
 
-Các bước này có quan hệ với nhau. Chẳng hạn, không thể đóng gói các lớp vừa biên dịch nếu bước biên dịch chưa hoàn tất. Kiểm thử thường cần mã đã biên dịch và các thư viện kiểm thử. Việc triển khai chỉ nên diễn ra sau khi sản phẩm đã được tạo và các bước xác minh cần thiết đã thành công.
+These steps depend on one another. For example, you cannot package freshly compiled classes if the compilation step has not finished. Tests usually require compiled code and testing libraries. Deployment should only happen after the artifact has been created and the necessary verification steps have succeeded.
 
-Vì vậy, **build (dựng phần mềm)** là quy trình biến mã nguồn cùng tài nguyên, thư viện và cấu hình đầu vào thành kết quả đầu ra có thể kiểm tra, chạy hoặc phân phối. Biên dịch chỉ là một công đoạn trong quy trình đó.
+Therefore, a **build** is the process of transforming source code along with resources, libraries, and input configurations into output results that can be tested, executed, or distributed. Compilation is only one stage in that process.
 
-### 1.2. Điều gì xảy ra nếu thực hiện mọi thứ bằng tay?
+### 1.2. What Happens If Everything Is Done Manually?
 
-Giả sử một thành viên phải tự gõ các lệnh `javac`, tự tạo thư mục, tự sao chép tài nguyên rồi gọi lệnh đóng gói JAR. Quy trình này có thể hoạt động trong lần đầu, nhưng nhanh chóng bộc lộ các vấn đề:
+Suppose a team member has to manually type `javac` commands, create directories, copy resources, and then invoke the JAR packaging command. This process might work the first time, but it quickly reveals problems:
 
-| Vấn đề | Hậu quả thực tế |
+| Problem | Practical Consequence |
 |---|---|
-| Phải nhớ nhiều lệnh và thứ tự chạy | Dễ bỏ sót bước hoặc chạy đóng gói trước khi biên dịch xong |
-| Mỗi người tự chọn đường dẫn và classpath | Máy của người này chạy được nhưng máy người khác báo thiếu thư viện |
-| Các bước lặp lại mỗi lần sửa mã | Tốn thời gian và tạo thêm cơ hội thao tác nhầm |
-| Không có một quy trình được lưu trong dự án | Thành viên mới khó biết phải dựng ứng dụng như thế nào |
-| Máy phát triển và máy CI chạy các lệnh khác nhau | Kết quả kiểm thử và phát hành có thể không nhất quán |
-| Kết quả cũ còn sót lại | Một bản build có thể vô tình chứa file được tạo từ lần chạy trước |
+| Having to remember many commands and their execution order | Easy to miss a step or run packaging before compilation finishes |
+| Everyone chooses their own paths and classpath | One person's machine works while another reports missing libraries |
+| Repeating steps on every code change | Wastes time and creates more opportunities for human error |
+| No process stored in the project | New team members struggle to know how to build the application |
+| Development machines and CI machines run different commands | Test and release results may be inconsistent |
+| Old outputs remain | A build may accidentally include files generated from a previous run |
 
-Ví dụ, một người có thể biên dịch bằng JDK đang được IDE cấu hình, trong khi máy CI dùng một JDK khác. Một người khác có thể quên thêm thư viện vào classpath. Khi dự án lớn dần, việc ghi nhớ và truyền đạt quy trình bằng tin nhắn hoặc tài liệu rời rạc không còn đáng tin cậy.
+For example, one person might compile using the JDK configured in their IDE, while the CI machine uses a different JDK. Another person might forget to add a library to the classpath. As the project grows, memorizing and passing along the process via chat messages or scattered documents is no longer reliable.
 
-Vấn đề cốt lõi không phải là thiếu một lệnh biên dịch. Vấn đề là **các thao tác cần thiết chưa được mô tả thành một quy trình thống nhất, có thể thực thi và kiểm soát**.
+The core problem is not the lack of a compilation command. The problem is that **the necessary operations have not yet been described as a unified, executable, and controllable process**.
 
-### 1.3. Một quy trình build tự động cần có gì?
+### 1.3. What Does an Automated Build Process Need?
 
-Một quy trình build hữu ích thường cần đáp ứng các yêu cầu sau:
+A useful build process generally needs to satisfy the following requirements:
 
-- **Có thể lặp lại:** thành viên trong nhóm và máy CI có thể gọi cùng một quy trình thay vì tự ghép các lệnh.
-- **Có thứ tự:** bước chuẩn bị chạy trước bước biên dịch; bước đóng gói chạy sau khi các đầu vào cần thiết đã sẵn sàng.
-- **Có quan hệ phụ thuộc:** khi yêu cầu một kết quả cuối, hệ thống biết những công việc nào phải được thực hiện trước.
-- **Có cấu hình tập trung:** đường dẫn, tên sản phẩm và các giá trị thường thay đổi được khai báo rõ ràng.
-- **Có phản hồi lỗi:** khi một bước bắt buộc thất bại, quy trình phải báo lỗi để người dùng biết sản phẩm chưa được tạo thành công.
-- **Có thể dùng ngoài IDE:** quy trình chạy được từ terminal và có thể được gọi trong CI/CD.
+- **Repeatable:** team members and CI machines can invoke the same process instead of assembling commands manually.
+- **Ordered:** preparation steps run before compilation; packaging steps run after the required inputs are ready.
+- **Dependency-aware:** when requesting a final result, the system knows which tasks must be executed first.
+- **Centrally configured:** paths, artifact names, and frequently changing values are declared clearly.
+- **Error-reporting:** when a required step fails, the process must report an error so the user knows the artifact was not created successfully.
+- **Usable outside the IDE:** the process can run from the terminal and be invoked in CI/CD.
 
-Tự động hóa không có nghĩa là mọi dự án phải có quy trình giống nhau. Mỗi dự án có thể cần các bước riêng; điều quan trọng là những bước đó được mô tả rõ và có thể chạy lại theo cách nhất quán.
+Automation does not mean every project must have the exact same process. Each project may need its own steps; what matters is that those steps are clearly described and can be re-run consistently.
 
-## 2. Apache Ant là gì?
+## 2. What Is Apache Ant?
 
-**Apache Ant** là một công cụ tự động hóa quá trình build, được viết bằng Java và thuộc hệ sinh thái dự án Apache. Ant cho phép nhóm phát triển mô tả các công việc cần thực hiện trong một file XML, thường có tên `build.xml`, rồi chạy các công việc đó thông qua chương trình Ant.
+**Apache Ant** is a build automation tool written in Java and part of the Apache project ecosystem. Ant allows development teams to describe the tasks to be performed in an XML file, usually named `build.xml`, and then run those tasks through the Ant program.
 
-Thay vì phải tự nhớ hàng loạt lệnh biên dịch, sao chép và đóng gói, người phát triển có thể yêu cầu Ant chạy một mục tiêu đã được định nghĩa, ví dụ:
+Instead of having to remember a series of compilation, copying, and packaging commands, developers can ask Ant to run a defined target, for example:
 
 ```bash
 ant compile
@@ -65,76 +65,76 @@ ant jar
 ant clean
 ```
 
-Mỗi mục tiêu mô tả một phần công việc. Ant đọc file build, xác định mục tiêu được yêu cầu cùng các mục tiêu phụ thuộc, sau đó thực hiện các tác vụ theo thứ tự.
+Each target describes a portion of the work. Ant reads the build file, identifies the requested target along with its dependent targets, and then executes the tasks in order.
 
-Ant là **công cụ thực thi quy trình build do dự án mô tả**. Ant không tự đoán toàn bộ cấu trúc dự án hay tự quyết định dự án cần làm những bước nào. Người viết `build.xml` chủ động khai báo các bước và mối quan hệ giữa chúng.
+Ant is **a tool for executing the build process described by the project**. Ant does not automatically infer the entire project structure or decide on its own which steps the project needs to perform. The author of `build.xml` actively declares the steps and the relationships between them.
 
-## 3. Những thành phần cơ bản của Ant
+## 3. Basic Components of Ant
 
-Một file `build.xml` thường được tổ chức từ các thành phần sau:
+A `build.xml` file is typically organized from the following components:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| `project` | Phần tử gốc mô tả một dự án Ant, có thể đặt tên, thư mục gốc và mục tiêu mặc định |
-| `target` | Một mục tiêu gồm một hoặc nhiều công việc có liên quan, chẳng hạn `clean`, `compile` hoặc `jar` |
-| `task` | Một thao tác cụ thể bên trong target, chẳng hạn tạo thư mục, biên dịch hoặc sao chép file |
-| `depends` | Khai báo target cần chạy trước target hiện tại |
-| `property` | Khai báo một giá trị có tên để tái sử dụng trong file build |
-| `path` và `fileset` | Mô tả classpath hoặc tập hợp file cần dùng cho một thao tác |
+| `project` | The root element describing an Ant project, where you can set the name, base directory, and default target |
+| `target` | A goal consisting of one or more related tasks, such as `clean`, `compile`, or `jar` |
+| `task` | A specific operation inside a target, such as creating a directory, compiling, or copying files |
+| `depends` | Declares targets that need to run before the current target |
+| `property` | Declares a named value for reuse within the build file |
+| `path` and `fileset` | Describes a classpath or a set of files needed for an operation |
 
-### 3.1. Project và target
+### 3.1. Project and Target
 
-`project` bao bọc toàn bộ cấu hình build. Thuộc tính `default` cho biết target nào sẽ được chạy khi người dùng gọi `ant` mà không chỉ rõ tên target.
+`project` wraps the entire build configuration. The `default` attribute specifies which target will be run when the user invokes `ant` without specifying a target name.
 
 ```xml
 <project name="hello-ant" default="jar" basedir=".">
 
     <target name="prepare">
-        <!-- Các thao tác chuẩn bị thư mục sẽ đặt ở đây. -->
+        <!-- Directory preparation tasks go here. -->
     </target>
 
     <target name="compile" depends="prepare">
-        <!-- Các thao tác biên dịch sẽ đặt ở đây. -->
+        <!-- Compilation tasks go here. -->
     </target>
 
     <target name="jar" depends="compile">
-        <!-- Các thao tác đóng gói sẽ đặt ở đây. -->
+        <!-- Packaging tasks go here. -->
     </target>
 
 </project>
 ```
 
-Trong ví dụ này, `jar` là target mặc định. Target `jar` phụ thuộc vào `compile`, còn `compile` phụ thuộc vào `prepare`. Khi chạy target `jar`, Ant thực hiện các target phụ thuộc trước rồi mới thực hiện nội dung của `jar`.
+In this example, `jar` is the default target. The `jar` target depends on `compile`, and `compile` depends on `prepare`. When running the `jar` target, Ant executes the dependent targets first and then executes the contents of `jar`.
 
 ### 3.2. Task
 
-Task là thao tác cụ thể mà Ant thực hiện. Một số task thường gặp gồm:
+A task is a specific operation that Ant performs. Some common tasks include:
 
-| Task | Công việc |
+| Task | Work |
 |---|---|
-| `mkdir` | Tạo thư mục |
-| `delete` | Xóa file hoặc thư mục |
-| `javac` | Biên dịch mã nguồn Java |
-| `copy` | Sao chép file |
-| `jar` | Tạo file JAR |
-| `java` | Chạy một lớp Java |
-| `echo` | In thông báo ra đầu ra của Ant |
+| `mkdir` | Creates a directory |
+| `delete` | Deletes a file or directory |
+| `javac` | Compiles Java source code |
+| `copy` | Copies files |
+| `jar` | Creates a JAR file |
+| `java` | Runs a Java class |
+| `echo` | Prints a message to Ant's output |
 
-Task thường nằm bên trong target. Một target có thể chứa nhiều task và Ant thực hiện chúng theo thứ tự xuất hiện trong target đó.
+Tasks usually reside inside a target. A target can contain multiple tasks, and Ant executes them in the order they appear in that target.
 
 ```xml
 <target name="prepare">
     <mkdir dir="build"/>
     <mkdir dir="dist"/>
-    <echo message="Da chuan bi thu muc build va dist."/>
+    <echo message="Prepared build and dist directories."/>
 </target>
 ```
 
-Khi gọi `ant prepare`, Ant lần lượt tạo hai thư mục rồi in thông báo.
+When calling `ant prepare`, Ant sequentially creates the two directories and then prints the message.
 
 ### 3.3. Property
 
-Property đặt tên cho các giá trị được dùng nhiều lần. Nhờ vậy, nếu thư mục đầu ra thay đổi, người viết build chỉ cần điều chỉnh giá trị khai báo thay vì sửa nhiều đường dẫn rải rác.
+Properties give names to values that are used repeatedly. As a result, if an output directory changes, the build author only needs to adjust the declared value instead of editing multiple scattered paths.
 
 ```xml
 <property name="src.dir" location="src/main/java"/>
@@ -143,13 +143,13 @@ Property đặt tên cho các giá trị được dùng nhiều lần. Nhờ v�
 <property name="dist.dir" location="dist"/>
 ```
 
-Giá trị của property được tham chiếu bằng cú pháp `${ten-property}`. Ví dụ `${classes.dir}` là đường dẫn thư mục chứa các file `.class` sau khi biên dịch.
+A property's value is referenced using the `${property-name}` syntax. For example, `${classes.dir}` is the path to the directory containing `.class` files after compilation.
 
-Property cũng có thể nhận giá trị từ dòng lệnh. Ví dụ `ant -Dbuild.dir=out jar` truyền giá trị `out` cho property `build.dir` nếu property đó chưa được thiết lập trước đó. Trong cách dùng thông thường, Ant property có tính chất chỉ thiết lập một lần; vì vậy thứ tự khai báo và truyền giá trị cần được hiểu rõ.
+Properties can also receive values from the command line. For example, `ant -Dbuild.dir=out jar` passes the value `out` to the `build.dir` property if that property has not been set previously. In standard usage, Ant properties are set-once; therefore, the order of declaration and value passing needs to be clearly understood.
 
-### 3.4. Depends và thứ tự thực hiện
+### 3.4. Depends and Execution Order
 
-Thuộc tính `depends` giúp mô tả quan hệ giữa các target. Nó tránh việc người dùng phải nhớ và gọi từng target theo đúng thứ tự.
+The `depends` attribute helps describe relationships between targets. It avoids forcing users to remember and invoke each target in the right order.
 
 ```xml
 <target name="clean">
@@ -158,27 +158,27 @@ Thuộc tính `depends` giúp mô tả quan hệ giữa các target. Nó tránh 
 </target>
 
 <target name="compile" depends="prepare">
-    <!-- Biên dịch sau khi thư mục đã được chuẩn bị. -->
+    <!-- Compile after directories have been prepared. -->
 </target>
 
 <target name="jar" depends="compile">
-    <!-- Đóng gói sau khi biên dịch. -->
+    <!-- Package after compilation. -->
 </target>
 ```
 
-Nếu chạy `ant jar`, Ant đi theo chuỗi phụ thuộc `prepare` → `compile` → `jar`. Target `clean` không tự động chạy vì không được khai báo là phụ thuộc. Nếu muốn xóa kết quả cũ trước khi build, ta có thể gọi `ant clean jar` hoặc thiết kế một target khác phụ thuộc vào `clean` theo đúng nhu cầu của dự án.
+If you run `ant jar`, Ant follows the dependency chain `prepare` → `compile` → `jar`. The `clean` target does not run automatically because it is not declared as a dependency. If you want to delete old outputs before building, you can run `ant clean jar` or design another target that depends on `clean` according to the project's needs.
 
-Điểm cần nhớ: `depends` mô tả thứ tự phụ thuộc giữa các target; nó không tự phân tích mã Java để suy ra mọi quan hệ phụ thuộc của ứng dụng.
+Point to remember: `depends` describes the dependency order between targets; it does not analyze Java code to automatically infer all application dependencies.
 
-## 4. Ví dụ: mô tả một quy trình Java bằng Ant
+## 4. Example: Describing a Java Process with Ant
 
-Giả sử dự án có cấu trúc đơn giản:
+Suppose a project has a simple structure:
 
 ```text
 hello-ant/
 ├── build.xml
 ├── lib/
-│   └── (các thư viện JAR nếu có)
+│   └── (JAR libraries if any)
 ├── src/
 │   └── main/
 │       ├── java/
@@ -189,19 +189,19 @@ hello-ant/
 └── dist/
 ```
 
-Ta muốn tự động hóa ba việc chính:
+We want to automate three main things:
 
-1. Chuẩn bị thư mục đầu ra.
-2. Biên dịch mã nguồn Java và sao chép tài nguyên.
-3. Đóng gói kết quả thành một file JAR.
+1. Prepare the output directories.
+2. Compile Java source code and copy resources.
+3. Package the result into a JAR file.
 
-Một file `build.xml` minh họa có thể viết như sau:
+An illustrative `build.xml` file can be written as follows:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="hello-ant" default="jar" basedir=".">
 
-    <!-- Các đường dẫn được khai báo tập trung. -->
+    <!-- Paths are declared centrally. -->
     <property name="src.dir" location="src/main/java"/>
     <property name="resources.dir" location="src/main/resources"/>
     <property name="build.dir" location="build"/>
@@ -209,25 +209,25 @@ Một file `build.xml` minh họa có thể viết như sau:
     <property name="dist.dir" location="dist"/>
     <property name="jar.file" location="${dist.dir}/hello-ant.jar"/>
 
-    <!-- Các thư viện JAR trong lib được đưa vào classpath biên dịch. -->
+    <!-- JAR libraries in lib are included in the compile classpath. -->
     <path id="compile.classpath">
         <fileset dir="lib" includes="**/*.jar" erroronmissingdir="false"/>
     </path>
 
-    <!-- Xóa kết quả cũ. Target này chỉ chạy khi được gọi trực tiếp
-         hoặc được một target khác khai báo trong depends. -->
+    <!-- Delete old outputs. This target only runs when called directly
+         or declared in depends by another target. -->
     <target name="clean">
         <delete dir="${build.dir}"/>
         <delete dir="${dist.dir}"/>
     </target>
 
-    <!-- Tạo các thư mục cần cho những bước tiếp theo. -->
+    <!-- Create directories needed for subsequent steps. -->
     <target name="prepare">
         <mkdir dir="${classes.dir}"/>
         <mkdir dir="${dist.dir}"/>
     </target>
 
-    <!-- Biên dịch Java và chép tài nguyên vào cùng thư mục đầu ra. -->
+    <!-- Compile Java and copy resources into the same output directory. -->
     <target name="compile" depends="prepare">
         <javac srcdir="${src.dir}"
                destdir="${classes.dir}"
@@ -241,7 +241,7 @@ Một file `build.xml` minh họa có thể viết như sau:
         </copy>
     </target>
 
-    <!-- Đóng gói các lớp và tài nguyên thành JAR. -->
+    <!-- Package classes and resources into a JAR. -->
     <target name="jar" depends="compile">
         <jar destfile="${jar.file}" basedir="${classes.dir}"/>
     </target>
@@ -249,109 +249,109 @@ Một file `build.xml` minh họa có thể viết như sau:
 </project>
 ```
 
-Đây là ví dụ minh họa cách tổ chức target và task; để chạy thành công, máy cần có môi trường Java phù hợp và dự án phải có mã nguồn hợp lệ. Nếu mã nguồn sử dụng thư viện ngoài, các file JAR tương ứng cần có trong `lib` hoặc classpath phải được cấu hình theo cách khác. Ví dụ cũng tạo một JAR chứa lớp và tài nguyên; để chạy bằng `java -jar`, dự án cần khai báo thêm `Main-Class` trong manifest và bảo đảm các thư viện runtime được cung cấp đúng cách.
+This is an example illustrating how to organize targets and tasks; to run successfully, the machine needs an appropriate Java environment and the project must have valid source code. If the source code uses external libraries, the corresponding JAR files need to be present in `lib` or the classpath must be configured differently. The example also creates a JAR containing classes and resources; to run it with `java -jar`, the project needs to declare `Main-Class` in the manifest and ensure runtime libraries are provided properly.
 
-### 4.1. Điều gì xảy ra khi chạy `ant jar`?
+### 4.1. What Happens When Running `ant jar`?
 
-Vì `jar` là target mặc định, ta có thể chạy:
+Because `jar` is the default target, we can run:
 
 ```bash
 ant
 ```
 
-Hoặc chỉ rõ target:
+Or specify the target explicitly:
 
 ```bash
 ant jar
 ```
 
-Ant đọc `build.xml`, nhận thấy `jar` phụ thuộc vào `compile`, còn `compile` phụ thuộc vào `prepare`. Trình tự thực hiện là:
+Ant reads `build.xml`, sees that `jar` depends on `compile`, and `compile` depends on `prepare`. The execution sequence is:
 
 ```mermaid
 flowchart TD
-    A["ant jar"] --> B["prepare: tạo thư mục"]
-    B --> C["compile: javac và copy tài nguyên"]
-    C --> D["jar: đóng gói thành hello-ant.jar"]
+    A["ant jar"] --> B["prepare: create directories"]
+    B --> C["compile: javac and copy resources"]
+    C --> D["jar: package into hello-ant.jar"]
     D --> E["dist/hello-ant.jar"]
 ```
 
-Người dùng chỉ cần yêu cầu kết quả cuối. Ant tự thực hiện những target đã khai báo là phụ thuộc. Nếu một task bắt buộc thất bại, build sẽ báo lỗi và dừng ở bước không thể tiếp tục theo cấu hình thông thường; khi đó không nên xem sản phẩm đầu ra là một bản build thành công.
+The user only needs to request the final result. Ant automatically executes the targets declared as dependencies. If a required task fails, the build will report an error and stop at the step where it cannot continue under standard configuration; in that case, the output artifact should not be considered a successful build.
 
-### 4.2. Một số lệnh Ant thường dùng
+### 4.2. Some Common Ant Commands
 
-Chạy các lệnh trong thư mục có `build.xml`:
+Run the commands in the directory containing `build.xml`:
 
 ```bash
-# Xem phiên bản Ant
+# Check Ant version
 ant -version
 
-# Liệt kê các target có mô tả
+# List targets with descriptions
 ant -p
 
-# Chạy target mặc định của project
+# Run the project's default target
 ant
 
-# Chỉ chạy target compile
+# Run only the compile target
 ant compile
 
-# Xóa kết quả cũ
+# Delete old outputs
 ant clean
 
-# Chạy clean rồi tạo JAR
+# Run clean then create the JAR
 ant clean jar
 
-# Dùng một file build có đường dẫn khác
+# Use a build file at a different path
 ant -f path/to/build.xml jar
 ```
 
-Tên target phải khớp với tên được khai báo trong file build. Khi cần truyền cấu hình, có thể dùng tham số dạng `-Dten=value`, ví dụ `ant -Dbuild.dir=out jar`.
+The target name must match the name declared in the build file. When configuration needs to be passed, you can use arguments of the form `-Dname=value`, for example `ant -Dbuild.dir=out jar`.
 
-## 5. Ant giúp tự động hóa quy trình như thế nào?
+## 5. How Does Ant Help Automate the Process?
 
-Khi quy trình được mô tả trong `build.xml` và file này được quản lý cùng mã nguồn, nhóm phát triển có một cách thực hiện build thống nhất:
+When the process is described in `build.xml` and this file is managed alongside the source code, the development team has a unified way to execute the build:
 
-- Thành viên mới có thể xem các target để biết dự án hỗ trợ những thao tác nào.
-- Thành viên trong nhóm gọi cùng một lệnh thay vì tự ghi nhớ danh sách lệnh riêng.
-- Máy CI có thể chạy Ant từ terminal để biên dịch, kiểm thử và tạo gói phát hành.
-- Khi quy trình thay đổi, nhóm cập nhật file build và có thể xem lại thay đổi thông qua hệ thống quản lý phiên bản.
-- Các giá trị dùng chung như thư mục đầu ra và classpath có thể được khai báo tập trung.
+- New team members can inspect the targets to see what operations the project supports.
+- Team members run the same command instead of memorizing separate lists of commands.
+- CI servers can run Ant from the terminal to compile, test, and create release packages.
+- When the process changes, the team updates the build file and can review changes through the version control system.
+- Shared values such as output directories and classpaths can be declared centrally.
 
-Ví dụ, một bước CI có thể gọi `ant clean jar`. Nếu dự án có target kiểm thử, pipeline có thể gọi target đó trước target đóng gói hoặc tạo một target tổng hợp có quan hệ phụ thuộc phù hợp. Nhờ vậy, quy trình trên máy lập trình và quy trình trên CI có thể dùng chung định nghĩa build.
+For example, a CI step can call `ant clean jar`. If the project has a test target, the pipeline can call that target before the packaging target or create a composite target with appropriate dependency relationships. As a result, the process on a developer's machine and the process on CI can share the same build definition.
 
-Ant cũng có thể được mở rộng bằng task bổ sung hoặc tích hợp công cụ khác. Do đó, quy trình không bị giới hạn ở việc gọi trình biên dịch Java; nó có thể bao gồm xử lý file, tạo tài liệu, chạy chương trình, gọi lệnh bên ngoài hoặc thực hiện các bước phục vụ phát hành.
+Ant can also be extended with additional tasks or integrated with other tools. Thus, the process is not limited to invoking the Java compiler; it can include file processing, generating documentation, running programs, calling external commands, or performing release-related steps.
 
-Tuy nhiên, một file build chỉ giúp quy trình rõ ràng và lặp lại khi các đầu vào cần thiết cũng được kiểm soát. Muốn kết quả ổn định, nhóm vẫn cần thống nhất phiên bản JDK, thư viện, công cụ ngoài và cấu hình môi trường. Ant không tự bảo đảm mọi máy có cùng môi trường hoặc tự làm cho mọi sản phẩm giống hệt nhau từng byte.
+However, a build file only makes the process clear and repeatable when the required inputs are also controlled. For stable results, the team still needs to standardize JDK versions, libraries, external tools, and environment configurations. Ant does not automatically guarantee every machine has the same environment or automatically make every artifact byte-for-byte identical.
 
-## 6. Ant làm gì và không tự làm gì?
+## 6. What Does Ant Do and What Does It Not Do Automatically?
 
-Ant chịu trách nhiệm thực thi những công việc mà file build mô tả. Cần phân biệt điều đó với một số nhiệm vụ khác trong hệ sinh thái build:
+Ant is responsible for executing the tasks described by the build file. This should be distinguished from several other responsibilities in the build ecosystem:
 
-| Nội dung | Vai trò của Ant |
+| Aspect | Role of Ant |
 |---|---|
-| Xác định các bước build | Người phát triển định nghĩa bằng target và task trong file XML |
-| Thực hiện biên dịch, sao chép, đóng gói | Ant cung cấp task tương ứng và thực thi chúng |
-| Điều phối thứ tự công việc | Ant dùng quan hệ `depends` giữa các target và thứ tự task trong target |
-| Quản lý classpath | Có thể khai báo bằng `path`, `fileset` và cấu hình của task |
-| Tự tìm và tải mọi dependency theo tọa độ thư viện | Không phải chức năng quản lý dependency mặc định của Ant; dự án có thể kết hợp công cụ khác hoặc tự cung cấp thư viện |
-| Tự suy ra quy trình chuẩn từ cấu trúc dự án | Ant không áp đặt một vòng đời build cố định; dự án tự mô tả quy trình |
+| Defining build steps | Developers define them using targets and tasks in an XML file |
+| Executing compilation, copying, packaging | Ant provides the corresponding tasks and executes them |
+| Orchestrating task order | Ant uses `depends` relationships between targets and task order within a target |
+| Managing classpath | Can be declared using `path`, `fileset`, and task configurations |
+| Automatically finding and downloading all dependencies by library coordinates | Not Ant's default dependency management feature; projects can integrate other tools or provide libraries themselves |
+| Automatically inferring a standard process from project structure | Ant does not enforce a fixed build lifecycle; the project describes the process itself |
 
-Đặc điểm này khiến Ant linh hoạt với các dự án có quy trình đặc thù hoặc cấu trúc lâu đời. Đổi lại, người viết build phải chủ động mô tả nhiều chi tiết hơn và chịu trách nhiệm duy trì chúng.
+This characteristic makes Ant flexible for projects with specialized processes or legacy structures. In return, build authors must proactively describe more details and take responsibility for maintaining them.
 
-## 7. Khi nào cần hiểu về Ant?
+## 7. When Do You Need to Understand Ant?
 
-Ant vẫn hữu ích khi làm việc với dự án Java cũ, dự án có `build.xml`, quy trình build tùy chỉnh hoặc hệ thống CI đang gọi các target Ant. Ngay cả khi một dự án sử dụng công cụ build khác, việc hiểu Ant giúp người phát triển đọc được quy trình tự động hóa đã tồn tại và biết cách lần theo lỗi từ target đến task.
+Ant remains useful when working with legacy Java projects, projects with a `build.xml`, custom build processes, or CI systems that invoke Ant targets. Even when a project uses another build tool, understanding Ant helps developers read existing automation processes and trace errors from targets down to tasks.
 
-Một số dấu hiệu cho thấy dự án đang dùng Ant:
+Some signs that a project is using Ant:
 
-- Có file `build.xml` ở thư mục gốc hoặc trong một thư mục con.
-- Tài liệu hướng dẫn yêu cầu chạy lệnh `ant`.
-- CI gọi các lệnh như `ant clean`, `ant test` hoặc `ant deploy`.
-- File XML chứa các phần tử `<project>`, `<target>` và các task như `<javac>`, `<copy>`, `<jar>`.
+- There is a `build.xml` file in the root directory or in a subdirectory.
+- Documentation instructs running the `ant` command.
+- CI invokes commands such as `ant clean`, `ant test`, or `ant deploy`.
+- An XML file contains `<project>`, `<target>` elements and tasks such as `<javac>`, `<copy>`, `<jar>`.
 
-Khi đọc một dự án Ant, nên bắt đầu từ thuộc tính `default` của `project`, tìm target tương ứng, rồi lần theo `depends` để hiểu thứ tự các công việc. Sau đó đọc các task bên trong từng target và xác định file đầu vào, thư mục đầu ra cùng classpath mà chúng sử dụng.
+When reading an Ant project, you should start from the `default` attribute of `project`, locate the corresponding target, and then trace `depends` to understand the order of work. Afterward, read the tasks inside each target and identify the input files, output directories, and classpaths they use.
 
-## 8. Kết luận
+## 8. Conclusion
 
-Apache Ant giải quyết bài toán tự động hóa các thao tác dựng phần mềm bằng cách cho phép dự án mô tả quy trình trong file XML và chạy quy trình đó qua các target. Target nhóm các công việc; task thực hiện thao tác cụ thể; property giúp tái sử dụng cấu hình; còn `depends` biểu diễn thứ tự giữa các mục tiêu.
+Apache Ant solves the problem of automating software build operations by allowing a project to describe its process in an XML file and run that process through targets. Targets group tasks; tasks perform specific operations; properties enable configuration reuse; and `depends` expresses the order between goals.
 
-Điều quan trọng nhất khi học Ant là nhìn build như một chuỗi công việc có đầu vào, đầu ra và quan hệ phụ thuộc. Khi chuỗi đó được mô tả rõ trong `build.xml`, việc biên dịch, sao chép tài nguyên và đóng gói có thể được gọi bằng một lệnh nhất quán trên máy lập trình hoặc trong CI. Đây chính là nền tảng của tự động hóa quy trình dựng phần mềm.
+The most important thing when learning Ant is to view a build as a sequence of tasks with inputs, outputs, and dependencies. When that sequence is clearly described in `build.xml`, compiling, copying resources, and packaging can be invoked with a consistent command on a developer's machine or in CI. This is the foundation of software build process automation.

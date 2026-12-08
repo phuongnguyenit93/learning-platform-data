@@ -1,35 +1,35 @@
-# Đóng gói và chạy JAR đầu tiên
+# Packaging and Running Your First JAR
 
-Sau khi biên dịch mã nguồn Java, bước tiếp theo thường là đóng gói các lớp đã biên dịch thành một tệp JAR để dễ phân phối và chạy. Với Apache Ant, task `jar` tạo archive theo định dạng JAR; task `java` có thể chạy lớp chính hoặc chạy trực tiếp một JAR. Nếu muốn người dùng khởi chạy ứng dụng bằng lệnh ngắn `java -jar`, JAR cần khai báo lớp bắt đầu trong manifest.
+After compiling Java source code, the next step is usually packaging the compiled classes into a JAR file for easier distribution and execution. With Apache Ant, the `jar` task creates an archive in JAR format; the `java` task can run a main class or run a JAR directly. If you want users to launch the application using the short `java -jar` command, the JAR needs to declare the entry-point class in its manifest.
 
-Bài học này xây dựng một ứng dụng Java nhỏ, dùng Ant để biên dịch, đóng gói thành executable JAR và chạy ứng dụng. Qua đó, bạn sẽ hiểu cấu trúc JAR, vai trò của manifest, cách truyền tham số và cách xử lý dependency khi ứng dụng cần thư viện bên ngoài.
+This lesson builds a small Java application, uses Ant to compile it, packages it into an executable JAR, and runs the application. Through this, you will understand JAR structure, the role of the manifest, how to pass arguments, and how to handle dependencies when an application needs external libraries.
 
-## 1. JAR là gì?
+## 1. What is a JAR?
 
-JAR (Java Archive) là một tệp lưu trữ theo định dạng ZIP, được dùng để gom các thành phần Java vào một gói duy nhất. Một JAR có thể chứa:
+A JAR (Java Archive) is a ZIP-format archive file used to bundle Java components into a single package. A JAR can contain:
 
-- Các tệp bytecode `.class` đã biên dịch.
-- Tài nguyên ứng dụng như cấu hình, ảnh, mẫu dữ liệu và tệp văn bản.
-- Metadata trong thư mục `META-INF/`, bao gồm manifest.
-- Chữ ký số hoặc metadata bổ sung trong những trường hợp cần xác minh nguồn gốc và tính toàn vẹn.
+- Compiled `.class` bytecode files.
+- Application resources such as configurations, images, sample data, and text files.
+- Metadata in the `META-INF/` directory, including the manifest.
+- Digital signatures or additional metadata in cases where origin and integrity verification are needed.
 
-Ví dụ, thay vì gửi nhiều thư mục chứa các tệp class riêng lẻ, bạn có thể gửi một tệp `hello-ant.jar`. JVM đọc các lớp trong JAR như đọc lớp từ một thư mục classpath.
+For example, instead of sending multiple directories full of individual class files, you can distribute a single `hello-ant.jar` file. The JVM reads classes inside a JAR just as it reads classes from a classpath directory.
 
-Một JAR thông thường có thể được dùng làm thư viện cho ứng dụng khác. Một **executable JAR** (JAR có thể khởi chạy trực tiếp) còn khai báo lớp chính trong manifest để Java biết cần gọi phương thức `main` nào.
+A regular JAR can be used as a library by other applications. An **executable JAR** (a JAR that can be launched directly) also declares a main class in its manifest so Java knows which `main` method to call.
 
-Hai khái niệm này có liên quan nhưng không hoàn toàn giống nhau:
+These concepts are related but not identical:
 
-| Loại JAR | Nội dung và cách sử dụng |
+| JAR Type | Contents and Usage |
 |---|---|
-| JAR thư viện | Chứa lớp và tài nguyên để ứng dụng khác đưa vào classpath |
-| JAR ứng dụng | Chứa các lớp của một ứng dụng; có thể chạy qua classpath và tên lớp chính |
-| Executable JAR | Có manifest khai báo `Main-Class`, có thể chạy bằng `java -jar` |
+| Library JAR | Contains classes and resources for other applications to place on the classpath |
+| Application JAR | Contains the classes of an application; can be run via classpath and main class name |
+| Executable JAR | Has a manifest declaring `Main-Class`, runnable via `java -jar` |
 
-Không phải cứ có đuôi `.jar` là có thể chạy bằng `java -jar`. Nếu manifest không có `Main-Class` hợp lệ, Java không biết điểm bắt đầu của ứng dụng.
+Having a `.jar` extension does not automatically mean a file can be run with `java -jar`. Without a valid `Main-Class` in the manifest, Java does not know the application's entry point.
 
-## 2. Chuẩn bị ứng dụng Java mẫu
+## 2. Preparing the Sample Java Application
 
-Tạo một thư mục dự án có cấu trúc như sau:
+Create a project directory with the following structure:
 
 ```text
 hello-ant/
@@ -41,7 +41,7 @@ hello-ant/
                 └── Main.java
 ```
 
-Tệp `Main.java`:
+File `Main.java`:
 
 ```java
 package com.example.hello;
@@ -55,19 +55,19 @@ public class Main {
 }
 ```
 
-Lớp có một phương thức:
+The class has one method:
 
 ```java
 public static void main(String[] args)
 ```
 
-Đây là điểm vào mà Java launcher có thể gọi. Khi chạy chương trình, các đối số sau tên lớp hoặc tên JAR được truyền vào mảng `args`. Trong ví dụ này, nếu người dùng truyền một đối số thì chương trình in lời chào với giá trị đó; nếu không truyền, chương trình dùng tên mặc định là `Ant`.
+This is the entry point the Java launcher can invoke. When running the program, arguments following the class name or JAR name are passed into the `args` array. In this example, if the user passes an argument, the program prints a greeting with that value; otherwise, it defaults to `Ant`.
 
-Tên package và vị trí tệp cần khớp nhau. Với package `com.example.hello`, mã nguồn nằm trong thư mục `com/example/hello`; sau khi biên dịch, tệp bytecode sẽ nằm trong đường dẫn tương ứng bên dưới thư mục output.
+The package name and file location must match. With `package com.example.hello`, the source code lives in `com/example/hello`; after compilation, the bytecode file will reside in the corresponding path beneath the output directory.
 
-## 3. Viết build.xml để biên dịch và đóng gói
+## 3. Writing build.xml to Compile and Package
 
-Tạo tệp `build.xml` ở thư mục gốc dự án:
+Create `build.xml` in the project root directory:
 
 ```xml
 <project name="hello-ant" default="jar" basedir=".">
@@ -106,7 +106,7 @@ Tạo tệp `build.xml` ở thư mục gốc dự án:
                     value="${main.class}"/>
             </manifest>
         </jar>
-        <echo message="Đã tạo ${jar.file}"/>
+        <echo message="Created ${jar.file}"/>
     </target>
 
     <target name="run" depends="jar">
@@ -116,45 +116,45 @@ Tạo tệp `build.xml` ở thư mục gốc dự án:
 </project>
 ```
 
-Ví dụ này dùng Java 17 làm mức source/bytecode minh họa. Hãy đổi thuộc tính `java.version` theo JDK và mức Java mà dự án hỗ trợ. Giá trị `source` và `target` phải được compiler đang dùng hỗ trợ; với JDK mới, có thể cân nhắc thuộc tính `release` của task `javac` để giới hạn cả API nền tảng theo phiên bản mục tiêu khi phiên bản Ant hỗ trợ thuộc tính đó.
+This example uses Java 17 as an illustrative source/bytecode level. Change the `java.version` property to match the JDK and Java level supported by your project. The `source` and `target` values must be supported by the compiler in use; on newer JDKs, consider the `release` attribute of the `javac` task to constrain platform APIs to the target version as well when supported by your Ant version.
 
-### Vai trò của từng phần
+### Role of Each Part
 
-**Các property**
+**Properties**
 
-- `src.dir`: thư mục mã nguồn.
-- `build.dir`: thư mục chứa kết quả trung gian.
-- `classes.dir`: nơi lưu bytecode sau khi biên dịch.
-- `dist.dir`: nơi chứa sản phẩm có thể phân phối.
-- `jar.file`: đường dẫn JAR đầu ra.
-- `main.class`: tên đầy đủ của lớp có phương thức `main`, bao gồm package.
-- `java.version`: mức Java dùng để biên dịch.
+- `src.dir`: source code directory.
+- `build.dir`: directory containing intermediate outputs.
+- `classes.dir`: location where compiled bytecode is saved.
+- `dist.dir`: location holding distributable artifacts.
+- `jar.file`: output JAR path.
+- `main.class`: fully qualified name of the class containing the `main` method, including its package.
+- `java.version`: Java level used for compilation.
 
-Khai báo đường dẫn bằng property giúp thay đổi cấu trúc dự án tại một nơi. Thuộc tính Ant thường có tính chất chỉ thiết lập một lần; bạn có thể truyền giá trị khác từ dòng lệnh để ghi đè giá trị mặc định khi chạy build.
+Declaring paths via properties allows changing the project layout in one place. Ant properties are generally immutable once set; you can pass different values from the command line to override defaults when running a build.
 
 **Target `clean`**
 
-`delete` xóa output cũ để có thể build lại từ đầu. Target này không bắt buộc phải chạy trước mỗi lần biên dịch, nhưng hữu ích khi muốn loại bỏ bytecode hoặc JAR còn sót lại từ cấu hình trước.
+`delete` removes old outputs so you can rebuild from scratch. This target is not strictly required before every compile, but it is useful when you want to clear out stale bytecode or JARs left over from a previous configuration.
 
 **Target `compile`**
 
-`mkdir` tạo thư mục đích nếu chưa tồn tại. Task `javac` biên dịch các tệp Java tìm thấy trong `src.dir` và ghi bytecode vào `classes.dir`.
+`mkdir` creates the destination directory if it does not exist yet. The `javac` task compiles Java files found in `src.dir` and writes bytecode into `classes.dir`.
 
-Thuộc tính `includeantruntime="false"` tránh đưa thư viện nội bộ của Ant vào classpath biên dịch một cách không chủ ý. Với dự án có dependency, hãy khai báo classpath ứng dụng rõ ràng bằng nested element `<classpath>`.
+The `includeantruntime="false"` attribute prevents inadvertently adding Ant's internal libraries to the compilation classpath. For projects with dependencies, declare the application classpath explicitly using a nested `<classpath>` element.
 
 **Target `jar`**
 
-Target này phụ thuộc vào `compile`, vì vậy Ant thực hiện biên dịch trước khi đóng gói. Task `jar` lấy nội dung trong `classes.dir` và tạo tệp `hello-ant.jar`.
+This target depends on `compile`, so Ant performs compilation before packaging. The `jar` task takes the contents of `classes.dir` and creates `hello-ant.jar`.
 
-Nested element `<manifest>` thêm metadata vào JAR. Thuộc tính `Main-Class` chỉ ra lớp chính mà Java launcher phải gọi. Giá trị phải là tên lớp đầy đủ, ví dụ `com.example.hello.Main`, không phải đường dẫn `com/example/hello/Main.class`.
+The nested `<manifest>` element adds metadata to the JAR. The `Main-Class` attribute specifies the main class the Java launcher should invoke. Its value must be a fully qualified class name, such as `com.example.hello.Main`, not a file path like `com/example/hello/Main.class`.
 
 **Target `run`**
 
-Target `run` phụ thuộc vào `jar`, nên ứng dụng được biên dịch và đóng gói trước khi chạy. Thuộc tính `jar` của task `java` yêu cầu Ant chạy JAR đó; `fork="true"` chạy trong tiến trình JVM riêng, còn `failonerror="true"` khiến build thất bại nếu chương trình kết thúc với lỗi.
+The `run` target depends on `jar`, so the application is compiled and packaged before running. The `jar` attribute of the `java` task tells Ant to run that JAR; `fork="true"` runs it in a separate JVM process, and `failonerror="true"` fails the build if the program exits with an error.
 
-## 4. Chạy build và tạo JAR
+## 4. Running the Build and Creating the JAR
 
-Mở terminal tại thư mục `hello-ant`. Trước tiên, kiểm tra công cụ:
+Open a terminal in the `hello-ant` directory. First, verify the tools:
 
 ```bash
 ant -version
@@ -162,21 +162,21 @@ java -version
 javac -version
 ```
 
-Ant cần chạy được, và môi trường biên dịch cần có JDK tương thích. Nếu chỉ có JRE hoặc không có compiler phù hợp, target `compile` có thể thất bại.
+Ant must be runnable, and the build environment needs a compatible JDK. If only a JRE is present or no suitable compiler is available, the `compile` target may fail.
 
-Chạy target mặc định:
+Run the default target:
 
 ```bash
 ant
 ```
 
-Vì project khai báo `default="jar"`, lệnh trên tương đương với:
+Because the project declares `default="jar"`, this command is equivalent to:
 
 ```bash
 ant jar
 ```
 
-Nếu build thành công, thư mục dự án có dạng:
+If the build succeeds, the project directory looks like:
 
 ```text
 hello-ant/
@@ -196,29 +196,29 @@ hello-ant/
                 └── Main.java
 ```
 
-Trong cấu trúc này:
+In this structure:
 
-- `src/` là mã nguồn do lập trình viên quản lý.
-- `build/classes/` là kết quả biên dịch trung gian.
-- `dist/` là nơi chứa JAR để phân phối.
+- `src/` is the source code managed by developers.
+- `build/classes/` is the intermediate compilation output.
+- `dist/` is where the JAR for distribution is stored.
 
-Bạn cũng có thể truyền giá trị property khi chạy Ant:
+You can also pass property values when running Ant:
 
 ```bash
 ant -Djava.version=17 clean jar
 ```
 
-Lệnh trên đặt mức Java là 17 cho lần chạy này, sau đó thực hiện `clean` và `jar`. Nếu đổi giá trị thành một phiên bản khác, JDK đang dùng phải hỗ trợ mức đó.
+This command sets the Java level to 17 for this run, then runs `clean` and `jar`. If you change it to another version, the JDK in use must support that level.
 
-## 5. Kiểm tra nội dung bên trong JAR
+## 5. Inspecting the Contents Inside the JAR
 
-JAR là archive ZIP nên có thể kiểm tra nội dung bằng công cụ `jar` đi kèm JDK:
+Because a JAR is a ZIP archive, you can inspect its contents using the `jar` tool included with the JDK:
 
 ```bash
 jar tf dist/hello-ant.jar
 ```
 
-Kết quả có thể tương tự:
+The output should look similar to:
 
 ```text
 META-INF/
@@ -229,56 +229,56 @@ com/example/hello/
 com/example/hello/Main.class
 ```
 
-Điều cần xác nhận là:
+Things to verify:
 
-1. `Main.class` có trong đường dẫn khớp với package.
-2. `META-INF/MANIFEST.MF` tồn tại.
-3. Manifest có thuộc tính `Main-Class` với đúng tên lớp chính.
+1. `Main.class` is present under the path matching its package.
+2. `META-INF/MANIFEST.MF` exists.
+3. The manifest has the `Main-Class` attribute with the exact main class name.
 
-Có thể xem manifest bằng cách giải nén JAR hoặc dùng công cụ ZIP. Nội dung sẽ có dạng:
+You can view the manifest by extracting the JAR or using a ZIP utility. Its contents will look like:
 
 ```text
 Manifest-Version: 1.0
 Main-Class: com.example.hello.Main
 ```
 
-Ant tự tạo manifest hợp lệ khi dùng nested element `<manifest>`; bạn không cần tự nối chuỗi hoặc tự xử lý định dạng dòng của manifest.
+Ant generates a valid manifest automatically when using the nested `<manifest>` element; you do not need to concatenate strings or handle manifest line formatting yourself.
 
-## 6. Chạy executable JAR
+## 6. Running the Executable JAR
 
-Khi JAR có `Main-Class`, có thể chạy từ terminal:
+When a JAR has `Main-Class`, you can run it from the terminal:
 
 ```bash
 java -jar dist/hello-ant.jar
 ```
 
-Kết quả:
+Output:
 
 ```text
 Xin chào, Ant!
 ```
 
-Truyền đối số cho chương trình bằng cách đặt chúng sau đường dẫn JAR:
+Pass arguments to the program by placing them after the JAR path:
 
 ```bash
 java -jar dist/hello-ant.jar Java
 ```
 
-Kết quả:
+Output:
 
 ```text
 Xin chào, Java!
 ```
 
-Lệnh `java -jar` đọc `Main-Class` từ manifest và gọi phương thức `main` của lớp đó. Các giá trị theo sau tên JAR được chuyển thành phần tử của `String[] args`.
+The `java -jar` command reads `Main-Class` from the manifest and invokes that class's `main` method. Values after the JAR name are passed as elements of `String[] args`.
 
-Bạn cũng có thể chạy thông qua Ant:
+You can also run it through Ant:
 
 ```bash
 ant run
 ```
 
-Nếu muốn truyền một đối số cố định trong target, thêm nested element `<arg>`:
+If you want to pass a fixed argument in the target, add a nested `<arg>` element:
 
 ```xml
 <target name="run" depends="jar">
@@ -288,13 +288,13 @@ Nếu muốn truyền một đối số cố định trong target, thêm nested 
 </target>
 ```
 
-Đối số trong ví dụ được truyền cho ứng dụng, không phải tham số cấu hình của Ant.
+The argument in this example is passed to the application, not as a configuration parameter to Ant.
 
-## 7. Truyền tài nguyên vào JAR
+## 7. Including Resources in the JAR
 
-Ứng dụng thực tế thường cần tệp cấu hình hoặc tài nguyên khác. Các tệp này phải được đưa vào JAR nếu chương trình đọc chúng từ classpath.
+Real-world applications often need configuration files or other resources. These files must be included in the JAR if the program reads them from the classpath.
 
-Giả sử dự án có thêm:
+Suppose the project also has:
 
 ```text
 src/
@@ -303,7 +303,7 @@ src/
     └── greeting.txt
 ```
 
-Có thể mở rộng target `compile` để sao chép tài nguyên vào cùng thư mục output:
+You can extend the `compile` target to copy resources into the same output directory:
 
 ```xml
 <target name="compile">
@@ -325,34 +325,34 @@ Có thể mở rộng target `compile` để sao chép tài nguyên vào cùng t
 </target>
 ```
 
-Vì task `jar` đóng gói toàn bộ nội dung của `classes.dir`, tệp `config/greeting.txt` cũng được đưa vào JAR. Cách này phù hợp với cấu trúc ví dụ nhỏ. Trong dự án lớn, nên tách mã nguồn và tài nguyên thành hai thư mục rõ ràng, chẳng hạn `src/main/java` và `src/main/resources`, rồi cấu hình `javac` và `copy` theo từng thư mục.
+Because the `jar` task packages the entire contents of `classes.dir`, `config/greeting.txt` is included in the JAR as well. This approach fits a small example layout. In larger projects, separate source code and resources into two clear directories, such as `src/main/java` and `src/main/resources`, and configure `javac` and `copy` for each directory.
 
-Khi đọc tài nguyên nằm trong JAR, ứng dụng nên dùng classloader, ví dụ:
+When reading a resource inside a JAR, the application should use a classloader, for example:
 
 ```java
 try (var input = Main.class.getClassLoader()
         .getResourceAsStream("config/greeting.txt")) {
     if (input == null) {
-        throw new IllegalStateException("Không tìm thấy greeting.txt");
+        throw new IllegalStateException("greeting.txt not found");
     }
-    // Đọc nội dung từ input
+    // Read content from input
 }
 ```
 
-Đường dẫn resource được tính từ gốc classpath, không phải từ thư mục làm việc của terminal.
+Resource paths are resolved from the classpath root, not from the terminal's working directory.
 
-## 8. JAR có dependency bên ngoài
+## 8. JARs with External Dependencies
 
-Task `jar` mặc định đóng gói những tệp được chỉ định trong `basedir` hoặc fileset. Nó **không tự động gom các dependency JAR** mà ứng dụng sử dụng vào bên trong JAR đầu ra.
+By default, the `jar` task packages the files specified in `basedir` or its filesets. It **does not automatically bundle dependency JARs** used by the application into the output JAR.
 
-Ví dụ, nếu mã nguồn tham chiếu một thư viện nằm trong `lib/example-library.jar`, cần xử lý hai việc riêng:
+For example, if the source code references a library located in `lib/example-library.jar`, two separate tasks must be handled:
 
-1. Đưa thư viện vào classpath khi biên dịch và chạy.
-2. Làm cho JVM tìm thấy thư viện khi người dùng khởi chạy ứng dụng đã đóng gói.
+1. Include the library on the classpath when compiling and running.
+2. Make it possible for the JVM to locate the library when users launch the packaged application.
 
-Một cách phổ biến là phân phối JAR ứng dụng cùng thư mục `lib/` và khai báo `Class-Path` trong manifest.
+A common approach is to distribute the application JAR alongside a `lib/` directory and declare `Class-Path` in the manifest.
 
-Giả sử cấu trúc dự án:
+Suppose the project layout is:
 
 ```text
 hello-ant/
@@ -363,7 +363,7 @@ hello-ant/
     └── com/example/hello/Main.java
 ```
 
-Khai báo path dependency:
+Declare the dependency path:
 
 ```xml
 <path id="application.classpath">
@@ -373,7 +373,7 @@ Khai báo path dependency:
 </path>
 ```
 
-Thêm classpath vào task `javac`:
+Add the classpath to the `javac` task:
 
 ```xml
 <javac
@@ -385,7 +385,7 @@ Thêm classpath vào task `javac`:
 </javac>
 ```
 
-Khi đóng gói, sao chép các dependency vào thư mục phân phối và khai báo đường dẫn tương đối trong manifest:
+When packaging, copy dependencies into the distribution directory and declare relative paths in the manifest:
 
 ```xml
 <target name="jar" depends="compile">
@@ -410,46 +410,46 @@ Khi đóng gói, sao chép các dependency vào thư mục phân phối và khai
 </target>
 ```
 
-Nếu có nhiều dependency, giá trị `Class-Path` chứa các URI tương đối, phân tách bằng dấu cách, ví dụ:
+If there are multiple dependencies, the `Class-Path` value contains space-separated relative URIs, for example:
 
 ```text
 Class-Path: lib/example-library.jar lib/logging.jar
 ```
 
-Các đường dẫn được phân giải tương đối với vị trí JAR ứng dụng. Vì vậy, nếu `hello-ant.jar` nằm trong `dist/`, thư viện ở `dist/lib/example-library.jar` có thể được tham chiếu bằng `lib/example-library.jar`. Không nên ghi đường dẫn tuyệt đối trên máy phát triển vì máy khác sẽ không có cùng cấu trúc thư mục.
+Paths are resolved relative to the location of the application JAR. Thus, if `hello-ant.jar` is in `dist/`, the library at `dist/lib/example-library.jar` can be referenced as `lib/example-library.jar`. Do not write absolute paths from a developer's machine, because other machines will not have the same directory layout.
 
-### Có nên tạo một fat JAR?
+### Should You Create a Fat JAR?
 
-Một số dự án muốn tạo một JAR duy nhất chứa cả lớp ứng dụng và nội dung dependency. Cách đóng gói này thường được gọi là **fat JAR** hoặc **uber JAR**.
+Some projects want to create a single JAR containing both application classes and dependency contents. This packaging approach is often called a **fat JAR** or **uber JAR**.
 
-Task `jar` đơn giản ở trên không tự tạo fat JAR. Có thể ghép nội dung từ các dependency bằng fileset hoặc cơ chế đóng gói phù hợp, nhưng cần xử lý cẩn thận:
+The simple `jar` task above does not automatically create a fat JAR. It is possible to merge contents from dependencies using filesets or appropriate packaging mechanisms, but this must be handled carefully:
 
-- Nhiều dependency có thể chứa tệp trùng tên.
-- Các tệp service provider trong `META-INF/services` có thể cần được hợp nhất thay vì ghi đè.
-- Chữ ký số cũ trong `META-INF` có thể không còn hợp lệ sau khi nội dung JAR bị thay đổi.
-- Manifest của các thư viện có thể chứa thuộc tính không phù hợp khi ghép.
-- License và notice của dependency vẫn phải được phân phối theo yêu cầu.
+- Multiple dependencies may contain files with colliding names.
+- Service provider files in `META-INF/services` may need to be merged rather than overwritten.
+- Old digital signatures in `META-INF` may become invalid once JAR contents are altered.
+- Library manifests may contain attributes inappropriate for merging.
+- Dependency licenses and notices must still be distributed as required.
 
-Với ứng dụng nhỏ, JAR ứng dụng đi kèm thư mục `lib/` thường dễ hiểu và dễ kiểm soát hơn. Chỉ tạo fat JAR khi dự án thực sự cần cách phân phối đó và có quy tắc xử lý metadata của dependency.
+For small applications, an application JAR paired with a `lib/` directory is easier to understand and control. Only create a fat JAR when the project truly needs that distribution format and has rules for handling dependency metadata.
 
-## 9. Chạy JAR bằng classpath khi không dùng manifest
+## 9. Running a JAR via Classpath Without Using the Manifest
 
-Không phải JAR nào cũng cần executable manifest. Nếu JAR chỉ là thư viện hoặc bạn muốn tự chỉ định lớp chính, có thể chạy bằng classpath:
+Not every JAR needs an executable manifest. If a JAR is only a library or you want to specify the main class yourself, you can run it via the classpath:
 
 ```bash
 java -cp dist/hello-ant.jar com.example.hello.Main
 ```
 
-Khi có dependency bên ngoài, thêm chúng vào classpath. Dấu phân tách phần tử classpath là dấu chấm phẩy trên Windows và dấu hai chấm trên Linux/macOS:
+When there are external dependencies, add them to the classpath. The classpath entry separator is a semicolon on Windows and a colon on Linux/macOS:
 
 ```text
 Windows: java -cp "dist/hello-ant.jar;dist/lib/*" com.example.hello.Main
 Linux/macOS: java -cp "dist/hello-ant.jar:dist/lib/*" com.example.hello.Main
 ```
 
-Ở chế độ `java -jar`, Java sử dụng manifest để tìm lớp chính và classpath của JAR; tùy chọn classpath bên ngoài không được dùng theo cách thông thường như khi chạy với `-cp`. Vì vậy, hãy chọn một cách khởi chạy phù hợp với cách phân phối ứng dụng và dependency.
+In `java -jar` mode, Java uses the manifest to find the main class and the JAR's classpath; external classpath options are not applied in the usual way as when running with `-cp`. Therefore, choose a launch method matching how the application and its dependencies are distributed.
 
-Trong Ant, có thể dùng task `java` với `classname` và nested classpath:
+In Ant, you can use the `java` task with `classname` and a nested classpath:
 
 ```xml
 <target name="run-with-classpath" depends="compile">
@@ -467,68 +467,68 @@ Trong Ant, có thể dùng task `java` với `classname` và nested classpath:
 </target>
 ```
 
-Cách này gọi trực tiếp lớp chính từ output biên dịch và dependency; nó không cần manifest `Main-Class`. Đây cũng là cách hữu ích để kiểm tra ứng dụng trước khi đóng gói.
+This invokes the main class directly from compiled output and dependencies; it does not require a `Main-Class` manifest. This is also a useful way to test the application before packaging.
 
-## 10. Một số lỗi thường gặp
+## 10. Common Errors
 
-| Lỗi hoặc biểu hiện | Nguyên nhân thường gặp | Cách xử lý |
+| Error or Symptom | Common Cause | Resolution |
 |---|---|---|
-| `no main manifest attribute` | Manifest không có `Main-Class` | Thêm nested `<manifest>` và khai báo đúng tên lớp chính |
-| `Could not find or load main class` | Sai tên lớp, package hoặc classpath | Kiểm tra `Main-Class`, vị trí `.class` và cấu trúc package |
-| `Main method not found` | Lớp không có phương thức main đúng chữ ký | Khai báo `public static void main(String[] args)` |
-| `UnsupportedClassVersionError` | JAR được biên dịch bằng mức Java mới hơn JVM đang chạy hỗ trợ | Dùng JVM tương thích hoặc biên dịch với mức Java mục tiêu thấp hơn |
-| `ClassNotFoundException` hoặc `NoClassDefFoundError` | Thiếu dependency khi chạy | Kiểm tra manifest `Class-Path`, thư mục `lib/` hoặc classpath khởi chạy |
-| JAR tạo được nhưng không có lớp ứng dụng | `basedir` trỏ sai thư mục hoặc output compile rỗng | Kiểm tra `destdir` của `javac` và `basedir` của task `jar` |
-| Tài nguyên không tìm thấy | Tài nguyên chưa được copy vào JAR hoặc sai đường dẫn resource | Kiểm tra nội dung JAR bằng `jar tf` và đường dẫn classloader |
-| Chạy được trong Ant nhưng không chạy khi phát hành | Ant đang cung cấp classpath hoặc cấu hình mà gói phân phối thiếu | Kiểm tra độc lập bằng `java -jar` trên môi trường sạch |
+| `no main manifest attribute` | Manifest lacks `Main-Class` | Add nested `<manifest>` and declare the exact main class name |
+| `Could not find or load main class` | Incorrect class name, package, or classpath | Check `Main-Class`, `.class` location, and package structure |
+| `Main method not found` | Class lacks a `main` method with the exact signature | Declare `public static void main(String[] args)` |
+| `UnsupportedClassVersionError` | JAR was compiled with a newer Java level than the running JVM supports | Use a compatible JVM or compile targeting a lower Java level |
+| `ClassNotFoundException` or `NoClassDefFoundError` | Missing dependency at runtime | Check manifest `Class-Path`, `lib/` directory, or launch classpath |
+| JAR is created but lacks application classes | `basedir` points to wrong directory or compile output is empty | Check `destdir` of `javac` and `basedir` of the `jar` task |
+| Resource not found | Resource was not copied into the JAR or resource path is wrong | Inspect JAR contents with `jar tf` and check classloader path |
+| Runs inside Ant but fails when distributed | Ant provides classpath entries or configuration missing from the distribution package | Test independently with `java -jar` in a clean environment |
 
-Một quy trình chẩn đoán hiệu quả:
+An effective diagnostic workflow:
 
-1. Chạy `ant clean jar` để tạo lại output từ mã nguồn hiện tại.
-2. Dùng `jar tf dist/hello-ant.jar` kiểm tra lớp và tài nguyên.
-3. Đọc `META-INF/MANIFEST.MF` để xác nhận `Main-Class` và `Class-Path`.
-4. Chạy trực tiếp bằng `java -jar` để tách lỗi đóng gói khỏi lỗi riêng của target Ant.
-5. So sánh phiên bản JDK dùng biên dịch với phiên bản JVM dùng chạy.
+1. Run `ant clean jar` to regenerate outputs from current source code.
+2. Use `jar tf dist/hello-ant.jar` to check classes and resources.
+3. Read `META-INF/MANIFEST.MF` to confirm `Main-Class` and `Class-Path`.
+4. Run directly with `java -jar` to isolate packaging issues from Ant target-specific behavior.
+5. Compare the JDK version used for compilation with the JVM version used for execution.
 
-Không nên chỉ dựa vào việc target `run` của Ant thành công. Môi trường Ant có thể cung cấp thêm classpath hoặc thuộc tính mà người dùng cuối không có. Hãy thử đúng lệnh khởi chạy mà bạn dự định ghi trong tài liệu phát hành.
+Do not rely solely on Ant's `run` target succeeding. The Ant environment might supply additional classpath entries or properties that end users do not have. Test the exact launch command you plan to document in release notes.
 
-## 11. Quy trình build thường dùng
+## 11. Common Build Workflow
 
-Trong quá trình phát triển, một chuỗi thao tác ngắn gọn là:
+During development, a concise command sequence is:
 
 ```bash
 ant clean jar
 java -jar dist/hello-ant.jar
 ```
 
-Khi chỉ cần biên dịch và tạo lại JAR:
+When you only need to compile and recreate the JAR:
 
 ```bash
 ant jar
 ```
 
-Khi muốn chạy thông qua build file:
+When you want to run through the build file:
 
 ```bash
 ant run
 ```
 
-Khi kiểm tra output:
+When inspecting outputs:
 
 ```bash
 jar tf dist/hello-ant.jar
 java -jar dist/hello-ant.jar Java
 ```
 
-Một JAR sẵn sàng phân phối cần có lớp chính và tài nguyên cần thiết, manifest đúng, dependency có thể được tìm thấy và mức Java tương thích với môi trường người dùng. Hãy lưu lại lệnh build và lệnh chạy trong README của dự án để thành viên khác có thể tái tạo kết quả.
+A distribution-ready JAR needs the main class and required resources, a valid manifest, discoverable dependencies, and a Java level compatible with the user's environment. Save the build and run commands in the project's README so other team members can reproduce the result.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- Task `javac` biên dịch mã nguồn Java thành bytecode; task `jar` đóng gói các tệp output thành JAR.
-- `Main-Class` trong `META-INF/MANIFEST.MF` xác định lớp có phương thức `main` mà Java launcher gọi.
-- `java -jar app.jar` chạy executable JAR; các đối số phía sau đường dẫn JAR được chuyển cho chương trình.
-- JAR không tự động chứa dependency bên ngoài. Có thể phân phối thư viện trong thư mục `lib/` và khai báo manifest `Class-Path`, hoặc dùng classpath khi khởi chạy.
-- `basedir` của task `jar` quyết định nội dung được đóng gói; hãy kiểm tra archive bằng `jar tf` khi cần chẩn đoán.
-- Một build thành công trong Ant chưa đảm bảo gói chạy độc lập. Hãy kiểm tra bằng đúng lệnh Java mà người dùng cuối sẽ thực thi.
+- The `javac` task compiles Java source code into bytecode; the `jar` task packages output files into a JAR.
+- `Main-Class` in `META-INF/MANIFEST.MF` specifies the class containing the `main` method that the Java launcher invokes.
+- `java -jar app.jar` runs an executable JAR; arguments after the JAR path are passed to the program.
+- A JAR does not automatically contain external dependencies. You can distribute libraries in a `lib/` directory and declare manifest `Class-Path`, or use a classpath at launch time.
+- The `basedir` of the `jar` task determines what gets packaged; inspect the archive with `jar tf` when diagnosing issues.
+- A successful build in Ant does not guarantee the package runs standalone. Verify using the exact `java` command end users will execute.
 
-Sau bài học này, bạn đã có quy trình cơ bản để biên dịch ứng dụng Java bằng Ant, tạo executable JAR và chạy nó từ terminal. Đây là nền tảng để tiếp tục đóng gói ứng dụng có tài nguyên, dependency và cấu hình phát hành phức tạp hơn.
+After this lesson, you have a basic workflow for compiling a Java application with Ant, creating an executable JAR, and running it from the terminal. This forms the foundation for packaging applications with more complex resources, dependencies, and release configurations.

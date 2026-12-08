@@ -1,105 +1,105 @@
-# Serialization không an toàn và dữ liệu không đáng tin cậy
+# Unsafe Serialization and Untrusted Data
 
-## 1. Vì sao dữ liệu trên kết nối Netty phải được xem là không đáng tin cậy?
+## 1. Why Must Data on a Netty Connection Be Treated as Untrusted?
 
-Trong module **RUNTIME_NETWORK_ENGINE_NETTY**, chúng ta xây dựng client/server bất đồng bộ bằng Netty, xử lý EventLoop, ChannelPipeline, codec, ByteBuf, TCP/UDP và TLS. Mỗi khi server nhận một gói tin hoặc một frame từ peer, dữ liệu đó có thể là dữ liệu hợp lệ do client chuẩn gửi tới, nhưng cũng có thể bị sửa, bị cắt, sai phiên bản, quá lớn, trùng lặp hoặc được tạo cố ý để làm hệ thống hoạt động sai.
+In the **RUNTIME_NETWORK_ENGINE_NETTY** module, we build asynchronous clients/servers with Netty, handling EventLoop, ChannelPipeline, codecs, ByteBuf, TCP/UDP, and TLS. Whenever a server receives a packet or a frame from a peer, that data may be valid input sent by a compliant client, or it may be altered, truncated, wrong-version, oversized, duplicated, or crafted intentionally to make the system misbehave.
 
-Ví dụ: ứng dụng nhận yêu cầu tra cứu sản phẩm. Một client hợp lệ gửi ID `A123` dài 4 ký tự. Một client khác gửi length field tuyên bố payload dài 2 GiB; một client gửi chuỗi UTF-8 sai; client thứ ba gửi JSON có trường kiểu đối tượng để ép server dựng một class bất ngờ. Nếu server tin hoàn toàn vào payload, lỗi có thể xuất hiện **trước cả khi mã nghiệp vụ chạy**.
+For example: an application receives a product lookup request. A legitimate client sends a 4-character ID `A123`. Another client sends a length field claiming a 2 GiB payload; another sends malformed UTF-8; a third sends JSON containing an object type field to force the server to instantiate an unexpected class. If the server trusts the payload completely, failures can occur **before any business code even runs**.
 
-**Serialization** là chuyển dữ liệu/đối tượng thành biểu diễn có thể truyền hoặc lưu trữ, như bytes, JSON hay Protocol Buffers. **Deserialization** là đọc biểu diễn đó thành giá trị hoặc đối tượng trong chương trình. Bước deserialization đặc biệt nhạy cảm vì parser phải giải thích bytes do bên ngoài kiểm soát.
+**Serialization** converts data/objects into a representation that can be transmitted or stored, such as bytes, JSON, or Protocol Buffers. **Deserialization** reads that representation back into program values or objects. The deserialization step is especially sensitive because the parser must interpret externally controlled bytes.
 
-Mục tiêu của bài học trong chương **Bảo vệ giao thức** là thiết kế ranh giới tin cậy rõ ràng: nhận bytes có giới hạn, xác định đúng frame, giải mã thành cấu trúc dữ liệu được cho phép, kiểm tra ngữ nghĩa, xác thực/phân quyền rồi mới gọi nghiệp vụ. Đồng thời, toàn bộ quá trình cần bảo vệ EventLoop khỏi tác vụ blocking hoặc chi phí CPU/bộ nhớ vô hạn.
+The goal of this lesson in the **Protocol Protection** chapter is to design clear trust boundaries: receive bounded bytes, determine valid frames, decode into allowed data structures, validate semantics, authenticate/authorize, and only then invoke business logic. At the same time, the entire process must protect the EventLoop from blocking tasks or unbounded CPU/memory costs.
 
-## 2. Những điều mà một peer có thể kiểm soát
+## 2. What a Peer Can Control
 
-Một peer không đáng tin cậy có thể chủ động chọn:
+An untrusted peer can actively choose:
 
-- Số lượng kết nối, tần suất và nhịp gửi dữ liệu; với TCP, peer có thể gửi từng mẩu rất nhỏ để kéo dài thời gian ghép frame.
-- Giá trị của **length field**, phiên bản giao thức, mã loại thông điệp, ID, offset, số phần tử và dữ liệu lồng nhau.
-- Nội dung chuỗi, ký tự Unicode, JSON keys, metadata, trường tùy chọn và trường không được định nghĩa.
-- Thông tin nhận dạng tự khai trong payload; thông tin này **không tự động trở thành danh tính đã xác thực**.
-- Thời điểm đóng kết nối hoặc bỏ dở thông điệp giữa chừng.
+- Connection count, frequency, and send cadence; over TCP, a peer can send tiny chunks to stretch frame assembly time.
+- Values of the **length field**, protocol version, message type code, ID, offset, element count, and nested data.
+- String contents, Unicode characters, JSON keys, metadata, optional fields, and undefined fields.
+- Self-declared identity information inside the payload; this information **does not automatically become an authenticated identity**.
+- When to close the connection or abandon a message mid-flight.
 
-Ngay cả khi đường truyền sử dụng TLS, payload vẫn có thể được tạo bởi client đã xác thực nhưng bị lỗi hoặc có chủ đích tấn công. TLS hỗ trợ bảo mật đường truyền và xác thực endpoint khi cấu hình phù hợp; nó không tự thực hiện kiểm tra schema, giới hạn nội dung, phân quyền hay bảo đảm một lệnh nghiệp vụ hợp lệ.
+Even when the transport uses TLS, payloads can still come from an authenticated client that is buggy or malicious. TLS protects transport security and endpoint authentication when properly configured; it does not perform schema validation, content limits, authorization, or guarantee a valid business command.
 
-Tư duy đúng là: **không tin bytes, không tin tên class/kiểu dữ liệu được khai báo trong bytes, không tin length, không tin kết quả parse trước khi kiểm tra quy tắc nghiệp vụ**.
+The right mindset is: **do not trust bytes, do not trust class/type names declared inside bytes, do not trust length, and do not trust parse results before checking business rules**.
 
-## 3. Các dạng rủi ro của deserialization không an toàn
+## 3. Risk Categories of Unsafe Deserialization
 
-| Nhóm rủi ro | Cơ chế | Hậu quả có thể có |
-|---|---|---|
-| Dựng đối tượng tùy ý | Peer cung cấp metadata kiểu và thư viện tự chọn class/constructor | Chạy đường xử lý nguy hiểm trong object graph; trường hợp xấu có thể thực thi mã không mong muốn |
-| Gadget chain | Các class sẵn có có hành vi đặc biệt khi giải tuần tự hóa | Dùng hành vi có sẵn để tạo side effect ngoài ý định |
-| Cạn bộ nhớ | Length, array, collection hoặc chuỗi rất lớn; bộ đệm tăng vô hạn | OOM, direct memory pressure, GC kéo dài |
-| Cạn CPU | Cấu trúc lồng quá sâu, regex/tạo đối tượng tốn kém, parse lặp | EventLoop bị nghẽn, tăng độ trễ cho nhiều Channel |
-| Parser ambiguity | Trường trùng tên, nhiều cách mã hóa cùng một giá trị, số tràn, chuỗi Unicode khó chuẩn hóa | Hai thành phần hiểu cùng payload khác nhau, bỏ qua kiểm tra hoặc xử lý sai |
-| Logic injection | Giá trị hợp lệ về mặt cú pháp nhưng bị dùng làm tên file, SQL, command, path hoặc class name | Sai phân quyền, truy cập trái phép hoặc injection ở tầng nghiệp vụ |
-| Lỗi phiên bản | Client/server hiểu khác định dạng, mặc định các trường khác nhau | Chấp nhận yêu cầu sai hoặc mất tính tương thích |
-| Rò rỉ thông tin | Ghi log nguyên payload hoặc trả stack trace/parser error chi tiết | Lộ token, dữ liệu cá nhân, cấu trúc nội bộ |
+| Risk Category | Mechanism | Possible Consequence |
+| --- | --- | --- |
+| Arbitrary object instantiation | Peer provides type metadata and library chooses class/constructor automatically | Executes dangerous paths in object graph; worst case can lead to unintended code execution |
+| Gadget chain | Existing classes have special behavior during deserialization | Abuses built-in behavior to create unintended side effects |
+| Memory exhaustion | Huge length, array, collection, or string; unbounded buffer growth | OOM, direct memory pressure, prolonged GC |
+| CPU exhaustion | Deeply nested structures, expensive regex/object creation, repeated parsing | EventLoop stalled, increased latency across many Channels |
+| Parser ambiguity | Duplicate field names, multiple encodings for one value, integer overflow, hard-to-canonicalize Unicode | Two components interpret the same payload differently, bypassing checks or misprocessing |
+| Logic injection | Syntactically valid values used as file names, SQL, commands, paths, or class names | Broken authorization, unauthorized access, or business-layer injection |
+| Version mismatch | Client/server interpret format differently, differing field defaults | Accepting invalid requests or losing compatibility |
+| Information leakage | Logging raw payloads or returning detailed stack traces/parser errors | Leaking tokens, personal data, internal structure |
 
-Serialization object graph tổng quát thường khó kiểm soát hơn một **message schema đơn giản**. Tuy vậy, chuyển từ Java serialization sang JSON/Protobuf không tự động giải quyết mọi rủi ro: dữ liệu vẫn cần bị giới hạn và kiểm tra ngữ nghĩa.
+General-purpose object-graph serialization is usually harder to control than a **simple message schema**. Still, switching from Java serialization to JSON/Protobuf does not automatically eliminate all risks: data still needs limits and semantic validation.
 
-## 4. Vì sao không giải mã Java object tùy ý từ mạng?
+## 4. Why Not Decode Arbitrary Java Objects from the Network?
 
-Ví dụ cần tránh ở ranh giới mạng:
+Pattern to avoid at network boundaries:
 
 ~~~java
-// MÔ HÌNH KHÔNG AN TOÀN: tuyệt đối không dùng cho input không tin cậy.
+// UNSAFE PATTERN: never use for untrusted input.
 ObjectInputStream in = new ObjectInputStream(socket.getInputStream());
 Object obj = in.readObject();
-// obj có thể kích hoạt hành vi phức tạp trong quá trình deserialize,
-// ngay cả trước lúc chương trình thực hiện kiểm tra kiểu mong đợi.
+// obj can trigger complex behavior during deserialization,
+// even before the program checks the expected type.
 ~~~
 
-`ObjectInputStream.readObject()` có thể khởi tạo object graph theo metadata trong stream; một số class hỗ trợ hook/callback deserialization hoặc tác dụng phụ ở quá trình dựng object. Chỉ kiểm tra `obj instanceof ExpectedType` **sau** khi gọi `readObject()` là quá muộn để ngăn mọi hành vi xảy ra trong lúc deserialization.
+`ObjectInputStream.readObject()` can instantiate an object graph based on stream metadata; some classes support deserialization hooks/callbacks or side effects during object construction. Checking `obj instanceof ExpectedType` **after** calling `readObject()` is too late to prevent behavior triggered during deserialization.
 
-Trong Netty, các codec dựa trên Java serialization như `ObjectDecoder`/`ObjectEncoder` không phải lựa chọn thích hợp để nhận dữ liệu tùy ý từ client Internet. Việc giới hạn kích thước object stream là một lớp kiểm soát cần thiết nhưng chưa loại bỏ nguy cơ dựng object graph/class không mong muốn.
+In Netty, codecs based on Java serialization such as `ObjectDecoder`/`ObjectEncoder` are not an appropriate choice for accepting arbitrary data from Internet clients. Limiting object stream size is one control layer, yet does not eliminate the risk of instantiating unwanted object graphs/classes.
 
-Đối với ứng dụng Java bắt buộc xử lý dữ liệu serialized đã tồn tại, cơ chế `ObjectInputFilter` (bộ lọc của Java) có thể giới hạn class, độ sâu graph, số references, bytes/array length theo chính sách. Đây là **biện pháp giảm thiểu trong hệ thống legacy**; không nên coi nó là giấy phép để công khai một endpoint nhận serialized Java object tùy ý. Ưu tiên chuyển sang message schema rõ ràng với các kiểu dữ liệu cụ thể.
+For Java applications that must process existing serialized data, `ObjectInputFilter` (Java's filtering mechanism) can restrict classes, graph depth, reference counts, and byte/array lengths by policy. This is a **mitigation for legacy systems**; it should not be treated as a license to expose an endpoint accepting arbitrary serialized Java objects. Prefer migrating to explicit message schemas with concrete data types.
 
-Một số bẫy tương tự cần rà soát:
+Similar traps to audit:
 
-- JSON polymorphism cấu hình cho phép dữ liệu chỉ định tên class Java, chẳng hạn các cơ chế default typing quá rộng hoặc khai báo kiểu dùng tên class từ input.
-- YAML parser hỗ trợ custom tags/constructors có thể khởi tạo class theo nội dung không tin cậy.
-- Các thư viện object serialization khác như Hessian/Kryo khi được dùng với cơ chế class resolution không giới hạn.
-- XML parser nếu bật xử lý external entities hoặc các tính năng nguy hiểm không cần thiết; đây là rủi ro cấu hình parser cần kiểm soát riêng.
+- JSON polymorphism configured to allow input to specify Java class names, such as overly broad default typing or type declarations using class names from input.
+- YAML parsers supporting custom tags/constructors that can instantiate classes from untrusted content.
+- Other object serialization libraries such as Hessian/Kryo when used with unrestricted class resolution.
+- XML parsers if external entity processing or unnecessary dangerous features are enabled; these are parser configuration risks requiring separate control.
 
-Nguyên tắc thiết kế: **client chỉ gửi loại message đã được giao thức định nghĩa, không gửi yêu cầu “hãy dựng class X”**. Chọn kiểu bằng một mã enum nằm trong allowlist do server quyết định.
+Design principle: **clients only send message types defined by the protocol, never requests saying "instantiate class X"**. Select types via an enum code from a server-controlled allowlist.
 
-## 5. Ranh giới xử lý an toàn trong Netty
+## 5. Safe Processing Boundaries in Netty
 
-Một pipeline nhận TCP có thể đi qua các bước:
+A TCP receive pipeline can flow through these steps:
 
 ~~~mermaid
 flowchart TD
-    A[Socket / TLS bytes] --> B[Giới hạn kết nối và tốc độ nhận]
-    B --> C[Frame decoder: giới hạn độ dài]
+    A[Socket / TLS bytes] --> B[Connection and receive rate limits]
+    B --> C[Frame decoder: length limit]
     C --> D[Schema decoder: version, type, field]
-    D --> E[Validate cú pháp và ngữ nghĩa]
-    E --> F[Xác thực phiên và phân quyền hành động]
+    D --> E[Syntax and semantic validation]
+    E --> F[Session authentication and action authorization]
     F --> G[Business handler]
-    G --> H[Encoder phản hồi]
-    C --> X[Từ chối / đóng / metric]
+    G --> H[Response encoder]
+    C --> X[Reject / close / metric]
     D --> X
     E --> X
-    F --> Y[Từ chối theo giao thức]
+    F --> Y[Reject per protocol]
 ~~~
 
-Thứ tự cụ thể phụ thuộc giao thức: một handshake xác thực riêng có thể diễn ra trước các business messages; TLS termination xảy ra trước xử lý payload ứng dụng. Nhưng các **giới hạn chi phí thấp** phải được áp dụng đủ sớm để payload bất thường không buộc hệ thống allocate/parse dữ liệu lớn.
+The exact order depends on the protocol: a separate auth handshake may occur before business messages; TLS termination occurs before application payload handling. However, **low-cost limits** must be applied early enough so abnormal payloads do not force the system to allocate/parse large data.
 
-Có ba tầng kiểm tra độc lập:
+There are three independent check layers:
 
-1. **Transport/framing:** bao nhiêu byte là một frame, frame có đầy đủ chưa, vượt giới hạn không, connection/read timeout thế nào?
-2. **Schema/protocol:** version nào, loại thông điệp nào, mỗi trường dài bao nhiêu, cách mã hóa nào, có trường bắt buộc và trạng thái protocol hợp lệ không?
-3. **Business/security:** người gửi đã xác thực chưa, có quyền thực hiện hành động không, ID thuộc tenant nào, dữ liệu có phù hợp ngữ cảnh không?
+1. **Transport/framing:** how many bytes form one frame, is the frame complete, does it exceed limits, what are connection/read timeouts?
+2. **Schema/protocol:** which version, which message type, how long is each field, what encoding, are required fields and protocol state valid?
+3. **Business/security:** is the sender authenticated, authorized for the action, which tenant owns the ID, does data fit context?
 
-Một frame parse thành công mới chỉ vượt qua một phần hàng rào. Ví dụ, `{"accountId":"B"}` có thể là JSON hợp lệ nhưng người dùng A chưa chắc được truy cập tài khoản B.
+A frame that parses successfully has only cleared part of the barrier. For example, `{"accountId":"B"}` may be valid JSON, yet user A is not necessarily allowed to access account B.
 
-## 6. Chặn frame quá lớn ngay khi ghép TCP
+## 6. Blocking Oversized Frames During TCP Assembly
 
-**TCP là byte stream, không bảo toàn ranh giới message.** Một lần `channelRead()` có thể chứa nửa frame hoặc nhiều frame. Không được mặc định một lần đọc TCP tương ứng một JSON/object hoàn chỉnh.
+**TCP is a byte stream and does not preserve message boundaries.** One `channelRead()` call may contain half a frame or multiple frames. Never assume one TCP read corresponds to one complete JSON/object.
 
-Ví dụ giao thức nhị phân đơn giản:
+Example simple binary protocol:
 
 ~~~text
 0               3  4       5  6 ...
@@ -113,13 +113,13 @@ totalFrameBytes = 4 + bodyLength
 Byte order: network byte order (big-endian).
 ~~~
 
-Một length field 4 byte do client kiểm soát **không** cho phép server cấp phát đúng số byte được khai báo nếu số đó vượt ngưỡng. Đặt ngân sách frame trước, ví dụ:
+A client-controlled 4-byte length field must **not** let the server allocate the declared byte count if that value exceeds the threshold. Set a frame budget upfront, for example:
 
-- `MAX_PAYLOAD_BYTES = 1024`: giới hạn payload theo framing của ví dụ.
-- `MAX_FRAME_BYTES = 4 + 2 + 1024 = 1030`: bao gồm length field và hai byte header của body.
-- Từng loại message có giới hạn ngữ nghĩa còn **chặt hơn**, ví dụ khóa lookup không quá 64 bytes.
+- `MAX_PAYLOAD_BYTES = 1024`: payload limit for the example framing.
+- `MAX_FRAME_BYTES = 4 + 2 + 1024 = 1030`: includes length field and two body header bytes.
+- Individual message types have even **stricter** semantic limits, e.g., lookup keys no longer than 64 bytes.
 
-Netty cung cấp `LengthFieldBasedFrameDecoder` để ghép frame theo length field và từ chối frame vượt ngưỡng:
+Netty provides `LengthFieldBasedFrameDecoder` to assemble frames by length field and reject frames exceeding the threshold:
 
 ~~~java
 private static final int MAX_FRAME_BYTES = 4 + 2 + 1024;
@@ -129,22 +129,22 @@ pipeline.addLast("frame", new LengthFieldBasedFrameDecoder(
     0,               // lengthFieldOffset
     4,               // lengthFieldLength
     0,               // lengthAdjustment
-    4                // initialBytesToStrip: bỏ trường độ dài
+    4                // initialBytesToStrip: strip length field
 ));
 pipeline.addLast("protocol", new StrictBinaryHandler());
 ~~~
 
-Ở cấu hình này, length field là **số byte body** tính từ sau chính length field. Decoder bỏ 4 byte đầu nên handler tiếp theo thấy `[version][type][payload]`. Cấu hình offset/adjustment phải khớp chính xác định dạng thực tế. Nếu length trong giao thức bao gồm cả header hoặc có trailer, cần thay đổi công thức và kiểm thử bằng các frame biên.
+In this configuration, the length field is the **number of body bytes** starting right after the length field itself. The decoder strips the first 4 bytes so the next handler sees `[version][type][payload]`. Offset/adjustment settings must match the actual format accurately. If protocol length includes headers or has a trailer, change the formula and test with boundary frames.
 
-`LengthFieldBasedFrameDecoder` có thể phát sinh `TooLongFrameException` khi nhận frame quá lớn. Ứng dụng phải có đường xử lý lỗi và đóng Channel hoặc áp dụng chính sách rõ ràng. Đừng tiếp tục chờ đủ hàng gigabyte chỉ để biết payload sai. Đồng thời, với mạng có khách gửi byte rất chậm, cần thêm **deadline nhận đủ frame**, giới hạn kết nối và rate limit; max length đơn lẻ không ngăn hoàn toàn slowloris.
+`LengthFieldBasedFrameDecoder` can throw `TooLongFrameException` when receiving an oversized frame. The application must have an error path and close the Channel or apply a clear policy. Do not keep waiting for gigabytes just to find out the payload is invalid. Also, on networks with clients sending bytes very slowly, add a **frame completion deadline**, connection limits, and rate limits; max length alone does not completely stop slowloris.
 
-## 7. Ví dụ Netty: decode kiểu cố định, UTF-8 nghiêm ngặt và whitelist
+## 7. Netty Example: Fixed-Type Decoding, Strict UTF-8, and Allowlist
 
-Đây là ví dụ tự chứa ở **tầng protocol**; nó cố ý không dùng Java object deserialization, class names do client gửi hay reflection. Các loại message được định nghĩa trước:
+This is a self-contained example at the **protocol layer**; it intentionally avoids Java object deserialization, client-supplied class names, and reflection. Message types are predefined:
 
-- `PING (type=1)`: payload rỗng, server trả `PONG (type=3)`.
-- `LOOKUP (type=2)`: payload là khóa sản phẩm UTF-8, tối đa 64 bytes, chỉ chấp nhận ký tự ASCII trong bộ `A-Z a-z 0-9 _ -`. Server trả `ACCEPTED (type=4)` để minh họa response. Trong hệ thống thật, handler nghiệp vụ sẽ thực hiện truy vấn có kiểm tra quyền.
-- Mọi type khác, version khác, UTF-8 sai hoặc dữ liệu thừa bất hợp lệ đều bị từ chối.
+- `PING (type=1)`: empty payload, server replies `PONG (type=3)`.
+- `LOOKUP (type=2)`: payload is a UTF-8 product key, max 64 bytes, accepting only ASCII characters in `A-Z a-z 0-9 _ -`. The server replies `ACCEPTED (type=4)` to illustrate a response. In a real system, the business handler executes the lookup with authorization checks.
+- Any other type, other version, invalid UTF-8, or invalid trailing bytes are rejected.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -181,7 +181,7 @@ final class StrictBinaryHandler extends SimpleChannelInboundHandler<ByteBuf> {
         int remaining = body.readableBytes();
 
         if (type == TYPE_PING) {
-            // PING không có payload; bytes thừa là lỗi schema.
+            // PING has no payload; extra bytes are a schema error.
             if (remaining != 0) {
                 ctx.close();
                 return;
@@ -201,8 +201,8 @@ final class StrictBinaryHandler extends SimpleChannelInboundHandler<ByteBuf> {
 
             final String key;
             try {
-                // Mặc định nhiều API thay thế byte lỗi bằng U+FFFD;
-                // với identifier giao thức, phải từ chối dữ liệu sai.
+                // By default many APIs replace bad bytes with U+FFFD;
+                // for protocol identifiers, malformed data must be rejected.
                 CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
                     .onMalformedInput(CodingErrorAction.REPORT)
                     .onUnmappableCharacter(CodingErrorAction.REPORT);
@@ -217,15 +217,15 @@ final class StrictBinaryHandler extends SimpleChannelInboundHandler<ByteBuf> {
                 return;
             }
 
-            // Đây chỉ là xác nhận message có schema hợp lệ.
-            // Một handler nghiệp vụ thật còn phải authn/authz và
-            // dùng service bất đồng bộ hoặc pool riêng nếu truy vấn blocking.
+            // This only confirms the message has a valid schema.
+            // A real business handler must also perform authn/authz and
+            // use an async service or dedicated pool if lookup is blocking.
             writeReply(ctx, TYPE_ACCEPTED,
                 "ACCEPTED".getBytes(StandardCharsets.UTF_8));
             return;
         }
 
-        // Không tin type bất kỳ, kể cả loại chỉ dành cho phía server.
+        // Do not trust any unexpected type, including server-only types.
         ctx.close();
     }
 
@@ -248,7 +248,7 @@ final class StrictBinaryHandler extends SimpleChannelInboundHandler<ByteBuf> {
 
     private static void writeReply(
             ChannelHandlerContext ctx, int type, byte[] payload) {
-        // Phản hồi cũng tuân theo cùng framing:
+        // Replies follow the same framing:
         // 4 bytes bodyLength + 1 version + 1 type + payload.
         ByteBuf out = ctx.alloc().buffer(4 + 2 + payload.length);
         out.writeInt(2 + payload.length);
@@ -261,191 +261,191 @@ final class StrictBinaryHandler extends SimpleChannelInboundHandler<ByteBuf> {
     @Override
     public void exceptionCaught(
             ChannelHandlerContext ctx, Throwable cause) {
-        // Tại biên protocol, hạn chế trả parser internals cho client.
-        // Ghi metric/log đã lọc theo chính sách hệ thống.
+        // At the protocol boundary, avoid returning parser internals to clients.
+        // Record filtered metrics/logs per system policy.
         ctx.close();
     }
 }
 ~~~
 
-Chú ý cách ghép pipeline:
+Pay attention to how the pipeline is wired:
 
 ~~~java
-// Ví dụ cho TCP đã qua TLS nếu SslHandler được dùng phía trước.
-// Mỗi Channel có một bộ decoder/handler riêng.
+// Example for TCP over TLS if SslHandler is placed ahead of this.
+// Each Channel gets its own decoder/handler instances.
 pipeline.addLast("frame", new LengthFieldBasedFrameDecoder(
     4 + 2 + 1024, 0, 4, 0, 4
 ));
 pipeline.addLast("strict", new StrictBinaryHandler());
-// Không gắn LengthFieldPrepender ở outbound trong ví dụ này,
-// vì writeReply() đã tự ghi trường bodyLength.
+// Do not attach outbound LengthFieldPrepender in this example,
+// because writeReply() already writes the bodyLength field itself.
 ~~~
 
-Trong hệ thống thật, các import Netty cho `LengthFieldBasedFrameDecoder`, bootstrap và `SslHandler` được bổ sung tại nơi cấu hình pipeline. Nếu đặt `LengthFieldPrepender` outbound đồng thời với `writeReply()` như trên, sẽ **ghi độ dài hai lần** và làm sai wire format. Chỉ chọn **một** thành phần có trách nhiệm thêm length field.
+In a real system, Netty imports for `LengthFieldBasedFrameDecoder`, bootstrap, and `SslHandler` are added where the pipeline is configured. Attaching an outbound `LengthFieldPrepender` alongside `writeReply()` above would **write the length twice** and corrupt the wire format. Choose **only one** component responsible for adding the length field.
 
-Những điểm quan trọng của ví dụ:
+Key takeaways from the example:
 
-1. Frame được giới hạn **trước khi** đi vào handler nghiệp vụ; handler kiểm tra schema theo version và type cố định.
-2. Các phép đọc dùng `readableBytes()` và `readUnsignedByte()`, tránh đọc vượt phần còn lại. Không cấp phát theo length field chưa bị giới hạn.
-3. Identifier được decode bằng UTF-8 chế độ từ chối byte lỗi, sau đó kiểm tra tập ký tự và độ dài; không dùng identifier nhận được để chọn class hay thực thi lệnh.
-4. `SimpleChannelInboundHandler<ByteBuf>` mặc định tự release inbound ByteBuf sau `channelRead0()`. Ví dụ xử lý hoàn toàn trong callback nên không lưu giữ buffer sau khi method kết thúc.
-5. Không có DB/HTTP/blocking call trong EventLoop. Đoạn phản hồi `ACCEPTED` chỉ minh họa tính hợp lệ của message, **chưa chứng minh truy vấn hay nghiệp vụ thành công**.
+1. Frames are bounded **before** entering the business handler; the handler validates schema against fixed version and type.
+2. Reads use `readableBytes()` and `readUnsignedByte()`, avoiding reading past remaining bytes. Never allocate from an unbounded length field.
+3. Identifiers are decoded with UTF-8 configured to reject invalid bytes, then checked for character set and length; never use received identifiers to select classes or execute commands.
+4. `SimpleChannelInboundHandler<ByteBuf>` auto-releases inbound ByteBufs after `channelRead0()`. The example finishes entirely inside the callback so it retains no buffer after the method returns.
+5. There are no DB/HTTP/blocking calls on the EventLoop. The `ACCEPTED` reply only illustrates message validity; **it does not prove a lookup or business operation succeeded**.
 
-Đây là một ví dụ giảng dạy, không phải toàn bộ server production: ứng dụng còn cần TLS/authentication nếu phù hợp, deadline đọc frame, quota theo Channel/IP/principal, kiểm soát outbound queue, audit log an toàn, shutdown và chính sách trả lỗi chính xác. Việc đóng Channel với input sai là một lựa chọn cho giao thức ví dụ; các protocol khác có thể trả lỗi có giới hạn rồi đóng hoặc cho phép phục hồi theo contract.
+This is a teaching example, not a full production server: an application still needs TLS/authentication if applicable, frame read deadlines, per-Channel/IP/principal quotas, outbound queue controls, safe audit logs, shutdown handling, and an exact error-response policy. Closing the Channel on invalid input is one choice for the example protocol; other protocols may return a bounded error and then close or allow recovery per contract.
 
-## 8. Kiểm tra cấu trúc chưa đủ: validate ngữ nghĩa và trạng thái
+## 8. Structural Checks Are Not Enough: Validate Semantics and State
 
-Dữ liệu “deserialize được” chưa chắc hợp lệ. Hãy xác định hợp đồng cho **từng** field:
+Data that "can be deserialized" is not necessarily valid. Define the contract for **every** field:
 
-| Kiểm tra | Ví dụ |
-|---|---|
-| Kiểu và phiên bản | Chỉ nhận version 1, type thuộc allowlist |
-| Kích thước bytes | Frame tối đa 1030 bytes; khóa tối đa 64 bytes |
-| Phạm vi số | `quantity` từ 1 đến 100; kiểm tra trước cộng/nhân để tránh overflow |
-| Chuỗi | Định nghĩa UTF-8 strict, tối đa N bytes/ký tự và tập ký tự hợp lệ |
-| Collection | Giới hạn số phần tử, độ sâu, kích thước từng phần tử và tổng |
-| Trường bắt buộc | Thiếu `requestId` thì từ chối, không tự suy đoán |
-| Trường trùng/không biết | Có chính sách rõ ràng: reject, bỏ qua có kiểm soát hoặc negotiation |
-| Trạng thái protocol | Không nhận lệnh nghiệp vụ trước authentication/handshake |
-| Xác thực | Danh tính lấy từ cơ chế đã xác thực, không từ tên client tự khai |
-| Phân quyền | Kiểm tra quyền theo tài nguyên/tenant ngay trước thao tác |
-| Chống lặp nếu cần | Request ID, sequence/nonce, deadline, idempotency key |
+| Check | Example |
+| --- | --- |
+| Type and version | Accept only version 1, types in allowlist |
+| Byte size | Frame max 1030 bytes; key max 64 bytes |
+| Numeric range | `quantity` from 1 to 100; check before addition/multiplication to prevent overflow |
+| Strings | Define strict UTF-8, max N bytes/chars, and valid character set |
+| Collections | Limit element count, depth, per-element size, and total size |
+| Required fields | Reject if `requestId` is missing; do not guess |
+| Duplicate/unknown fields | Explicit policy: reject, controlled ignore, or negotiation |
+| Protocol state | Do not accept business commands before authentication/handshake |
+| Authentication | Take identity from verified mechanism, not self-declared client name |
+| Authorization | Check permissions per resource/tenant right before operation |
+| Replay protection if needed | Request ID, sequence/nonce, deadline, idempotency key |
 
-Ví dụ JSON có hai trường `"role"` cùng tên có thể được parser A hiểu là giá trị đầu tiên nhưng parser B lấy giá trị cuối cùng. Nếu gateway và backend dùng cách hiểu khác, có thể xảy ra **parser differential**. Trong giao thức yêu cầu nhất quán cao, hãy cấu hình reject duplicate keys khi parser hỗ trợ, hoặc chuẩn hóa và xác thực trên cùng biểu diễn có quy tắc nhất quán.
+For example, JSON containing two `"role"` fields with the same name might be read by parser A using the first value while parser B uses the last value. If the gateway and backend interpret them differently, a **parser differential** occurs. In protocols requiring high consistency, configure duplicate-key rejection when supported by the parser, or canonicalize and validate on one consistent representation.
 
-Với số nguyên, không nên làm kiểu `int total = count * unitSize` rồi mới kiểm tra vì phép nhân có thể đã overflow. Kiểm tra phạm vi trước hoặc dùng `Math.multiplyExact`/kiểu số đủ rộng theo thiết kế. Với length field nhị phân, parser cần hiểu dấu, endian và đơn vị đo (bytes hay số phần tử) một cách tường minh.
+For integers, avoid writing `int total = count * unitSize` and checking afterward because the multiplication may already have overflowed. Validate ranges beforehand or use `Math.multiplyExact`/a sufficiently wide numeric type by design. For binary length fields, parsers must explicitly handle signedness, endianness, and units (bytes vs. element count).
 
-Nếu giao thức hỗ trợ nén, phải giới hạn **cả kích thước trước và sau giải nén**. Một payload nén rất nhỏ có thể bung thành dữ liệu cực lớn; giới hạn frame nén không đủ để tránh decompression bomb.
+If the protocol supports compression, limit **both pre- and post-decompression sizes**. A tiny compressed payload can expand into massive data; limiting compressed frames alone cannot prevent decompression bombs.
 
-## 9. JSON, Protobuf và định dạng khác có an toàn tuyệt đối không?
+## 9. Are JSON, Protobuf, and Other Formats Completely Safe?
 
-Không có định dạng serialization nào tự động làm input trở nên đáng tin.
+No serialization format automatically makes input trustworthy.
 
 ### JSON
 
-JSON dễ quan sát, hữu dụng cho API, nhưng cần:
+JSON is readable and useful for APIs, yet requires:
 
-- Deserialize vào DTO/schema **được định nghĩa sẵn**, kiểm soát unknown fields và required fields.
-- Tránh bật cơ chế chọn class tùy ý dựa trên trường type trong JSON; nếu cần polymorphism, ánh xạ một enum discriminator sang allowlist kiểu đã định nghĩa.
-- Giới hạn số bytes, độ sâu, độ dài chuỗi, số trường, số phần tử và kích thước collection trước/trong parse theo khả năng thư viện.
-- Quy định duplicate field, xử lý số lớn, null/default và Unicode sao cho gateway/backend nhất quán.
-- Không dùng toàn bộ JSON làm template, SQL, shell command, file path hoặc dynamic class name mà thiếu kiểm tra theo ngữ cảnh.
+- Deserializing into **predefined DTOs/schemas**, controlling unknown fields and required fields.
+- Avoiding arbitrary class selection based on a JSON type field; if polymorphism is needed, map an enum discriminator to a predefined type allowlist.
+- Limiting bytes, depth, string length, field count, element count, and collection sizes before/during parsing per library capabilities.
+- Defining duplicate field handling, large numbers, null/defaults, and Unicode consistently across gateway/backend.
+- Never using raw JSON directly as templates, SQL, shell commands, file paths, or dynamic class names without contextual checks.
 
-### Protocol Buffers / schema-first binary
+### Protocol Buffers / Schema-First Binary
 
-Schema giúp cố định field number, type và cách giải mã, hạn chế nhu cầu dựng class tùy ý. Tuy nhiên vẫn cần giới hạn **serialized size**, recursion depth, repeated field count, unknown fields, nested messages và quy tắc nghiệp vụ. Unknown fields có thể được giữ lại trong một số cách xử lý; phải cân nhắc chi phí và chính sách compatibility. Không dùng protobuf như một cơ chế phân quyền.
+Schemas fix field numbers, types, and decoding rules, reducing the need for arbitrary class instantiation. However, you still need limits on **serialized size**, recursion depth, repeated field counts, unknown fields, nested messages, and business rules. Unknown fields may be preserved in some processing paths; consider compatibility costs and policies. Never use protobuf as an authorization mechanism.
 
-### YAML, XML, CBOR/MessagePack và custom binary
+### YAML, XML, CBOR/MessagePack, and Custom Binary
 
-Các định dạng này vẫn có thể gặp cấu hình parser nguy hiểm, object construction quá rộng, cấu trúc lồng sâu, alias/reference expansion, độ dài bất thường hoặc lỗi parser. Chỉ bật tính năng cần thiết và dùng schema/allowlist cùng resource limits. Custom binary có thể nhỏ, nhanh nhưng cần kiểm thử kỹ vì tự viết parser dễ sai về length, endian, signedness và phân mảnh TCP.
+These formats can still suffer from dangerous parser configurations, overly broad object construction, deep nesting, alias/reference expansion, abnormal lengths, or parser bugs. Enable only needed features and enforce schemas/allowlists with resource limits. Custom binary can be compact and fast, yet requires thorough testing because hand-written parsers easily get length, endianness, signedness, and TCP fragmentation wrong.
 
-**Tiêu chí chọn định dạng:** hợp đồng schema rõ ràng, giới hạn tài nguyên khả thi, parser được duy trì tốt, tương thích phiên bản có kiểm soát, dễ đo lường/kiểm thử và không yêu cầu peer chỉ định tên class tùy ý.
+**Format selection criteria:** clear schema contract, enforceable resource limits, well-maintained parser, controlled version compatibility, easy measurability/testing, and no requirement for peers to specify arbitrary class names.
 
-## 10. Kiểm soát tài nguyên: không để parser chiếm EventLoop
+## 10. Resource Control: Keep Parsers from Monopolizing the EventLoop
 
-Trong Netty, một EventLoop thường quản lý nhiều Channel. Một client gửi dữ liệu đặc biệt khiến parser chạy CPU 200 ms có thể làm các Channel khác trên cùng EventLoop cùng chậm. Một frame bị cắt thành nhiều mẩu nhỏ cũng có thể chiếm bộ nhớ giữ trạng thái chờ ghép frame.
+In Netty, one EventLoop usually manages many Channels. One client sending crafted data that keeps a parser busy for 200 ms CPU time slows down all other Channels on that EventLoop. A frame split into tiny chunks can also tie up memory holding assembly state.
 
-Vì vậy cần các lớp giới hạn phối hợp:
+Coordinated limit layers are needed:
 
-1. **Per-frame:** tối đa bytes trên wire, depth và số trường; đóng/từ chối frame malformed.
-2. **Per-Channel:** số request in-flight, tổng byte đang giữ, thời gian hoàn tất frame và tốc độ message.
-3. **Per-principal / tenant / IP:** quota/limiter tránh một phía chiếm tài nguyên toàn hệ thống.
-4. **Process-wide:** tổng kết nối, heap/direct memory, worker queue, TLS handshakes, số task đang chờ.
-5. **Outbound:** theo dõi `channel.isWritable()` và `WriteBufferWaterMark`; tránh ghi vô hạn khi client đọc chậm.
-6. **Downstream:** timeout, giới hạn request đồng thời, circuit breaker khi backend không khỏe.
+1. **Per-frame:** max wire bytes, depth, and field count; close/reject malformed frames.
+2. **Per-Channel:** in-flight requests, total retained bytes, frame completion time, and message rate.
+3. **Per-principal / tenant / IP:** quotas/limiters to keep one party from starving the whole system.
+4. **Process-wide:** total connections, heap/direct memory, worker queues, TLS handshakes, pending tasks.
+5. **Outbound:** watch `channel.isWritable()` and `WriteBufferWaterMark`; avoid unbounded writes to slow-reading clients.
+6. **Downstream:** timeouts, concurrent request limits, circuit breakers when backends are unhealthy.
 
-Đừng chuyển mọi parser sang worker pool và coi vấn đề đã hết. Nếu worker queue vô hạn thì nghẽn chỉ chuyển từ EventLoop sang RAM. Parser đơn giản, có giới hạn và đủ nhanh có thể ở trên EventLoop; payload lớn/CPU-intensive cần worker pool có giới hạn hoặc thiết kế streaming thích hợp. **Không** gọi `Future.get()`, `join()`, `Thread.sleep()` hoặc I/O đồng bộ trong `channelRead()`.
+Do not move every parser to a worker pool and consider the issue solved. If the worker queue is unbounded, the bottleneck merely shifts from the EventLoop to RAM. Simple, bounded, fast parsers can stay on the EventLoop; large/CPU-intensive payloads need bounded worker pools or streaming designs. **Never** call `Future.get()`, `join()`, `Thread.sleep()`, or blocking I/O inside `channelRead()`.
 
-### Tách bước parse khỏi bước nghiệp vụ
+### Separating Parsing from Business Execution
 
-Phần decode/validate protocol nên làm việc có giới hạn và trả DTO bất biến. Sau đó:
+Protocol decoding/validation should do bounded work and produce an immutable DTO. Then:
 
 ~~~text
-EventLoop: frame -> decode bounded -> validate -> DTO immutable
+EventLoop: frame -> bounded decode -> validate -> immutable DTO
                                         |
                                         v
-                        [submit worker nếu business blocking]
+                        [submit to worker if business logic is blocking]
                                         |
                                         v
-                         callback về Channel.eventLoop()
+                         callback back to Channel.eventLoop()
                                         |
                                         v
                          authz/state check -> encode/write
 ~~~
 
-Nếu nghiệp vụ cần JDBC đồng bộ, offload sang pool có bounded queue; callback về EventLoop để cập nhật state Channel và trả kết quả. Việc chuyển thread không thay thế giới hạn in-flight và không bảo đảm thứ tự response. Với giao thức có yêu cầu thứ tự, cần request ID, resequencing có giới hạn hoặc xử lý nối tiếp theo Channel.
+If business logic needs synchronous JDBC, offload to a pool with a bounded queue; post callbacks back to the EventLoop to update Channel state and send replies. Switching threads does not replace in-flight limits and does not guarantee response ordering. For protocols requiring ordering, use request IDs, bounded resequencing, or sequential per-Channel processing.
 
-## 11. ByteBuf và reference counting ở ranh giới tin cậy
+## 11. ByteBuf and Reference Counting at Trust Boundaries
 
-`ByteBuf` có thể dùng reference counting để giảm copy và kiểm soát direct memory. Đây là lợi ích hiệu năng nhưng cũng tạo nghĩa vụ quản lý vòng đời:
+`ByteBuf` can use reference counting to reduce copies and control direct memory. This brings performance benefits but also lifecycle obligations:
 
-- `SimpleChannelInboundHandler<ByteBuf>` mặc định auto-release message sau khi `channelRead0()` hoàn tất. Không lưu reference vào background task rồi dùng tiếp mà chưa copy/retain đúng cách.
-- Nếu muốn chuyển bytes sang worker, cách đơn giản cho frame nhỏ là **copy sang byte[]/DTO bất biến** với kích thước đã giới hạn. Đó là cách trong ví dụ.
-- Nếu cần chuyển quyền sở hữu `ByteBuf`, định nghĩa nơi `retain()` và nơi `release()` duy nhất, kể cả khi timeout, bị reject khỏi executor, Channel đóng hoặc task bị hủy.
-- `retain()` chỉ tăng reference count; không làm ByteBuf thread-safe. Tránh hai thread cùng cập nhật readerIndex/writerIndex hoặc sửa cùng vùng memory.
-- Sau `ctx.writeAndFlush(out)`, outbound ByteBuf được bàn giao cho pipeline Netty; không tự tiếp tục sửa hoặc release nó một cách tùy tiện.
-- Trong test, sử dụng `ReferenceCountUtil.release(...)`/`finishAndReleaseAll()` khi còn message cần giải phóng; theo dõi dấu hiệu `IllegalReferenceCountException` và direct memory tăng.
+- `SimpleChannelInboundHandler<ByteBuf>` auto-releases the message after `channelRead0()` finishes. Never save a reference into a background task and keep using it without proper copying/retaining.
+- To pass bytes to a worker, a simple approach for small frames is **copying into a size-bounded byte[]/immutable DTO**. That is what the example does.
+- If `ByteBuf` ownership must be transferred, define a single `retain()` point and a single `release()` point, including on timeouts, executor rejection, Channel close, or task cancellation.
+- `retain()` only increments the reference count; it does not make a ByteBuf thread-safe. Avoid having two threads concurrently mutate `readerIndex`/`writerIndex` or the same memory region.
+- After `ctx.writeAndFlush(out)`, the outbound ByteBuf is handed over to the Netty pipeline; do not continue modifying or releasing it arbitrarily.
+- In tests, use `ReferenceCountUtil.release(...)`/`finishAndReleaseAll()` when messages remain to be freed; watch for `IllegalReferenceCountException` and rising direct memory.
 
-Một length field hợp lệ cũng không bảo đảm mọi phép copy/allocate an toàn. Cộng kích thước header, payload hoặc nhân count với elementSize phải được kiểm soát overflow và giới hạn tổng trước khi allocate.
+A valid length field also does not guarantee every copy/allocation is safe. Adding header and payload sizes or multiplying count by elementSize must check for overflow and enforce total caps before allocation.
 
-## 12. Xác thực, phân quyền và chống replay: các lớp khác với parser
+## 12. Authentication, Authorization, and Replay Protection: Distinct Layers from Parsing
 
-Một protocol decoder an toàn về cú pháp **không đủ** để cho phép thực thi mọi lệnh. Ví dụ, `LOOKUP customer/123` hoàn toàn có thể là message hợp lệ nhưng peer chỉ được xem tài nguyên của tenant khác.
+A syntactically safe protocol decoder is **not enough** to permit executing arbitrary commands. For instance, `LOOKUP customer/123` may be a completely valid message, yet the peer might only be allowed to view resources of another tenant.
 
-Tách trách nhiệm:
+Separate responsibilities:
 
-- **TLS/mTLS:** bảo vệ đường truyền và, với cấu hình phù hợp, xác thực máy/peer.
-- **Authentication/session:** ánh xạ request với principal đã xác thực, quản lý expiry và trạng thái handshake.
-- **Authorization:** kiểm tra hành động trên tài nguyên cụ thể, dựa trên thông tin đáng tin cậy và chính sách hiện hành.
-- **Replay protection/idempotency:** nếu nghiệp vụ có side effect, dùng request ID, nonce, sequence hoặc idempotency key theo protocol; TLS một mình không thay thế quy tắc nghiệp vụ khi request được gửi lại sau reconnect.
-- **Validation:** áp dụng limits và quy tắc schema trước khi truyền dữ liệu vào logic nghiệp vụ, kể cả trên kết nối nội bộ.
+- **TLS/mTLS:** protects transport and, when properly configured, authenticates machines/peers.
+- **Authentication/session:** maps requests to a verified principal, manages expiry and handshake state.
+- **Authorization:** checks actions on specific resources using trustworthy data and active policies.
+- **Replay protection/idempotency:** if operations have side effects, use request IDs, nonces, sequences, or idempotency keys per protocol; TLS alone does not replace business rules when a request is resent after reconnect.
+- **Validation:** applies limits and schema rules before passing data to business logic, even on internal connections.
 
-Nếu một endpoint sử dụng chữ ký trên payload, cần xác định rõ **biểu diễn canonical** được ký. Tránh việc gateway verify theo một cách parse còn backend thực thi theo cách parse khác, đặc biệt khi có duplicate field hoặc thứ tự/encoding không nhất quán.
+If an endpoint uses payload signatures, define the **canonical representation** being signed. Avoid having the gateway verify under one parse rule while the backend executes under another, especially with duplicate fields or inconsistent ordering/encoding.
 
-## 13. Quản lý lỗi giao thức và quan sát an toàn
+## 13. Protocol Error Management and Safe Observability
 
-Một lỗi protocol nên được xử lý theo **chính sách có giới hạn**, tránh biến đường lỗi thành điểm nghẽn mới. Có thể đóng kết nối với frame quá lớn hoặc cấu trúc sai nặng; với lệnh không có quyền, có thể trả response lỗi được định nghĩa trong giao thức và ghi audit.
+Protocol errors should be handled under a **bounded policy**, avoiding turning the error path into a new bottleneck. Connections can be closed on oversized frames or severe structural errors; for unauthorized commands, a protocol-defined error response can be returned and audited.
 
-Không nên:
+Avoid:
 
-- Trả stack trace, tên class nội bộ, câu SQL hoặc toàn bộ payload cho client.
-- Log nguyên văn token, thông tin cá nhân hoặc payload cực lớn từ peer.
-- Gửi một phản hồi quá lớn tương ứng với dữ liệu lỗi (response amplification).
-- Retry parse mãi cùng một frame malformed hoặc tiếp tục đồng bộ hóa trên stream bị lệch khung.
-- Nuốt mọi exception rồi cho rằng request đã thành công.
+- Returning stack traces, internal class names, SQL statements, or full payloads to clients.
+- Logging raw tokens, personal data, or huge payloads from peers.
+- Sending disproportionately large error responses for invalid data (response amplification).
+- Retrying parsing forever on the same malformed frame or continuing to synchronize on a misaligned stream.
+- Swallowing all exceptions and assuming the request succeeded.
 
-Các metric hữu ích:
+Useful metrics:
 
-| Chỉ số | Mục đích |
-|---|---|
-| `invalid_frame_total` theo lý do | Phát hiện length sai, version lạ, type không hỗ trợ |
-| `oversized_frame_total` | Xác định tấn công hoặc client không tuân thủ giới hạn |
-| `deserialize_error_total` | Theo dõi malformed UTF-8, schema parse error |
-| `validation_reject_total` | Phân biệt lỗi ngữ nghĩa với lỗi framing |
-| `authn_fail_total` / `authz_deny_total` | Phát hiện truy cập trái phép mà không lộ dữ liệu nhạy cảm |
-| `parse_duration` p50/p95/p99 | Phát hiện parser gây tải CPU trên EventLoop |
-| `inbound_buffer_bytes` / direct memory | Quan sát áp lực bộ nhớ trước/trong parse |
-| `channel_close_reason`, EventLoop lag | Liên hệ dữ liệu xấu với độ trễ và khả năng phục hồi |
-| `worker_queue_depth` và reject count | Phát hiện quá tải khi offload công việc nặng |
+| Metric | Purpose |
+| --- | --- |
+| `invalid_frame_total` by reason | Detect bad lengths, unknown versions, unsupported types |
+| `oversized_frame_total` | Identify attacks or non-compliant clients |
+| `deserialize_error_total` | Track malformed UTF-8, schema parse errors |
+| `validation_reject_total` | Distinguish semantic errors from framing errors |
+| `authn_fail_total` / `authz_deny_total` | Detect unauthorized access without leaking sensitive data |
+| `parse_duration` p50/p95/p99 | Detect parsers causing CPU load on the EventLoop |
+| `inbound_buffer_bytes` / direct memory | Observe memory pressure before/during parsing |
+| `channel_close_reason`, EventLoop lag | Correlate bad data with latency and resilience |
+| `worker_queue_depth` and reject count | Detect overload when offloading heavy work |
 
-Metric label phải được giới hạn cardinality; không gắn nguyên user input, request ID hay full payload vào label Prometheus/metric backend.
+Metric labels must have bounded cardinality; do not put raw user input, request IDs, or full payloads into Prometheus/metric backend labels.
 
-## 14. Kiểm thử bằng EmbeddedChannel và fuzzing có giới hạn
+## 14. Testing with EmbeddedChannel and Bounded Fuzzing
 
-`EmbeddedChannel` giúp test codec và handler mà không cần mở socket thật. Với ví dụ ở trên, kiểm thử tối thiểu:
+`EmbeddedChannel` helps test codecs and handlers without opening real sockets. For the example above, test at minimum:
 
-1. **Frame hợp lệ:** `PING` có bodyLength=2, version=1, type=1; xác nhận outbound PONG có length field và type đúng.
-2. **TCP fragmentation:** đưa 1–2 byte header, rồi phần còn lại; decoder chỉ phát một message hoàn chỉnh, không parse trước hạn.
-3. **Multiple frames:** gửi hai frame liền nhau trong một chunk inbound; decoder tách đúng hai message.
-4. **Giới hạn độ dài:** kiểm tra frame ở sát và vượt 1030 bytes; oversized frame bị từ chối/đóng theo chính sách.
-5. **Thiếu trường hoặc sai version:** body dài 0/1 byte, version không hỗ trợ, type lạ đều bị từ chối.
-6. **Malformed UTF-8:** các chuỗi byte không hợp lệ, kí tự Unicode không nằm trong allowlist, key rỗng/quá 64 bytes.
-7. **Không thực thi ngoài ý định:** payload chứa tên class Java, chuỗi shell hoặc JSON lạ chỉ được xem như dữ liệu và bị từ chối theo schema.
-8. **Timeout khi frame chưa hoàn chỉnh:** client gửi length rồi ngừng; application read deadline đóng Channel.
-9. **Áp lực tải:** nhiều client gửi frame xấu, payload sát giới hạn, chunk nhỏ; theo dõi EventLoop lag, direct memory và số channel đóng.
-10. **Leak check:** xác nhận inbound ByteBuf được release và outbound buffer được tiêu thụ/giải phóng khi test kết thúc.
+1. **Valid frame:** `PING` with bodyLength=2, version=1, type=1; verify outbound PONG has correct length field and type.
+2. **TCP fragmentation:** feed 1–2 header bytes, then the rest; decoder emits only one complete message, never parses prematurely.
+3. **Multiple frames:** send two consecutive frames in one inbound chunk; decoder splits accurately into two messages.
+4. **Length limits:** test frames near and above 1030 bytes; oversized frames are rejected/closed per policy.
+5. **Missing fields or bad version:** body of 0/1 bytes, unsupported version, unknown type are all rejected.
+6. **Malformed UTF-8:** invalid byte sequences, Unicode characters outside the allowlist, empty/over-64-byte keys.
+7. **No unintended execution:** payloads containing Java class names, shell strings, or strange JSON are treated solely as data and rejected by schema.
+8. **Incomplete frame timeout:** client sends length then stops; application read deadline closes Channel.
+9. **Load pressure:** many clients send bad frames, near-limit payloads, tiny chunks; monitor EventLoop lag, direct memory, and closed channels.
+10. **Leak check:** verify inbound ByteBufs are released and outbound buffers are consumed/released when tests finish.
 
-Ví dụ test đơn giản cho khung PING bằng `EmbeddedChannel` (imports Netty/JUnit được giả định ở file test):
+Simple test example for the PING frame using `EmbeddedChannel` (Netty/JUnit imports assumed in test file):
 
 ~~~java
 EmbeddedChannel channel = new EmbeddedChannel(
@@ -473,44 +473,44 @@ try {
 }
 ~~~
 
-Đoạn test chỉ minh họa luồng decode/response thành công; cần bổ sung case lỗi, byte fragment, oversize và các điều kiện hoạt động khác. Trong STEP 4 hiện tại, nội dung test là hướng dẫn và ví dụ, **chưa được biên dịch hay chạy trên repository**.
+This snippet only illustrates the happy decode/response flow; error cases, byte fragments, oversize frames, and operational conditions must be added. At the current STEP 4 stage, test snippets are guidelines and examples, **not yet compiled or run against a repository**.
 
-Fuzzing nên sinh input gồm length sai, field không đầy đủ, dữ liệu lồng, số tràn, invalid encoding và các frame xen kẽ đúng/sai; giới hạn thời gian/thử nghiệm và kiểm tra server không crash, không chiếm CPU quá lâu, không làm leak ByteBuf. Có thể kết hợp property-based tests cho bất biến: “decoder không xuất message khi thiếu bytes”, “message hợp lệ có đúng một kết quả”, “không allocate vượt policy”.
+Fuzzing should generate inputs with bad lengths, incomplete fields, nested data, overflowing numbers, invalid encodings, and interleaved valid/invalid frames; bound test duration/iterations and verify the server does not crash, consume excessive CPU, or leak ByteBufs. Combine with property-based tests for invariants: "decoder emits no message when bytes are missing", "valid message yields exactly one result", "never allocates beyond policy".
 
-## 15. Lỗi triển khai thường gặp và hướng xử lý
+## 15. Common Implementation Mistakes and Remedies
 
-| Sai lầm | Hậu quả | Cách sửa |
-|---|---|---|
-| Dùng `ObjectInputStream` hoặc `ObjectDecoder` cho peer không tin cậy | Dựng class/object graph ngoài ý định | Thay bằng DTO/schema-first; legacy thì harden bằng filter chặt |
-| Deserialize JSON vào `Object` với typing cho phép class bất kỳ | Chấp nhận metadata kiểu nguy hiểm | Ánh xạ type enum allowlist vào DTO rõ ràng |
-| Dùng `ByteBuf.readInt()` làm kích thước cấp phát ngay | Allocation lớn, overflow, OOM | Limit ở frame decoder trước; kiểm tra phạm vi |
-| Coi một `channelRead` là một message | Parse hỏng khi TCP split/coalesce | Dùng frame decoder theo wire format |
-| Chỉ giới hạn kích thước compressed payload | Decompression bomb | Giới hạn cả bytes sau giải nén và CPU |
-| UTF-8 decoder thay thế lỗi rồi vẫn chấp nhận identifier | Tạo dữ liệu nhập nhằng | UTF-8 strict và quy tắc ký tự rõ ràng |
-| Parse xong là cho phép nghiệp vụ | Bỏ qua authentication/authorization | Kiểm tra quyền theo session và tài nguyên |
-| Parser CPU nặng nằm trên EventLoop | Một peer gây trễ cho nhiều Channel | Giới hạn work, offload có bounded queue khi cần |
-| Chuyển ByteBuf cho worker nhưng không retain/copy | Use-after-release hoặc data race | Ràng buộc ownership và vòng đời rõ ràng |
-| Thêm hai length encoder cùng lúc | Frame outbound sai, peer không parse được | Một nơi duy nhất quyết định wire framing |
-| Log nguyên payload malformed | Lộ secret, bùng dung lượng log | Log metadata đã lọc, giới hạn độ dài và rate |
-| Nuốt lỗi parse và tiếp tục dùng frame không đồng bộ | Lệch trạng thái protocol | Định nghĩa lỗi, reject và/hoặc đóng Channel |
+| Mistake | Consequence | Fix |
+| --- | --- | --- |
+| Using `ObjectInputStream` or `ObjectDecoder` for untrusted peers | Unintended class/object graph instantiation | Replace with DTO/schema-first; legacy systems hardened with strict filters |
+| Deserializing JSON into `Object` with typing allowing arbitrary classes | Accepts dangerous type metadata | Map allowlisted type enum to explicit DTOs |
+| Using `ByteBuf.readInt()` directly as allocation size | Huge allocation, overflow, OOM | Cap at frame decoder first; check ranges |
+| Assuming one `channelRead` is one message | Broken parsing on TCP split/coalesce | Use frame decoder matching wire format |
+| Limiting only compressed payload size | Decompression bomb | Cap both decompressed bytes and CPU |
+| UTF-8 decoder replaces errors yet still accepts identifier | Creates ambiguous data | Strict UTF-8 and explicit character rules |
+| Allowing business execution immediately after parsing | Bypasses authentication/authorization | Check permissions by session and resource |
+| CPU-heavy parser on the EventLoop | One peer adds latency to many Channels | Bound work, offload with bounded queue when needed |
+| Passing ByteBuf to worker without retain/copy | Use-after-release or data race | Explicit ownership and lifecycle contracts |
+| Adding two length encoders at once | Corrupted outbound frame, peer cannot parse | Single place responsible for wire framing |
+| Logging raw malformed payload | Secret leakage, exploding log volume | Log sanitized metadata, limit length and rate |
+| Swallowing parse errors and continuing on desynchronized frames | Protocol state drift | Define error handling, reject and/or close Channel |
 
-## 16. Bài tập tình huống
+## 16. Scenario Exercise
 
-Một gateway IoT sử dụng Netty nhận frame TCP/TLS từ 50.000 thiết bị. Mỗi frame chứa `deviceId`, `timestamp`, `messageType` và một danh sách readings. Một nhóm firmware cũ gửi JSON, firmware mới gửi protobuf. Gateway phải gửi dữ liệu vào hệ thống lưu trữ, đồng thời từ chối thiết bị không có quyền.
+An IoT gateway uses Netty to receive TCP/TLS frames from 50,000 devices. Each frame contains `deviceId`, `timestamp`, `messageType`, and a list of readings. Legacy firmware sends JSON; newer firmware sends protobuf. The gateway must persist data to storage while rejecting unauthorized devices.
 
-Hãy thiết kế ranh giới bảo vệ bằng cách trả lời:
+Design the defense boundaries by answering:
 
-1. Bạn xác định wire format và phiên bản giao thức ở bước nào để tránh nhầm JSON với protobuf? Có dùng cùng port không, và nếu có thì dùng handshake/discriminator ra sao?
-2. Giới hạn frame bytes, số readings, độ sâu message, thời gian đọc đủ frame và số request in-flight theo Channel thế nào?
-3. Xử lý `deviceId` tự khai khác với danh tính thực đã xác thực từ TLS/session ra sao? Kiểm tra quyền gửi dữ liệu thuộc tenant nào ở đâu?
-4. Khi payload hợp lệ nhưng storage backend chậm, làm sao tránh chặn EventLoop và không tăng worker queue vô hạn?
-5. Nếu firmware gửi length lớn, JSON trùng keys, protobuf repeated field quá nhiều hoặc UTF-8 lỗi, gateway phản ứng theo chính sách nào?
-6. Bạn kiểm thử codec bằng `EmbeddedChannel`, kiểm thử load, fuzzing và theo dõi direct memory như thế nào?
+1. At which step do you identify the wire format and protocol version to avoid confusing JSON with protobuf? Do they share a port, and if so, what handshake/discriminator is used?
+2. How do you limit frame bytes, number of readings, message depth, frame assembly time, and per-Channel in-flight requests?
+3. How do you handle a self-declared `deviceId` that differs from the verified TLS/session identity? Where do you check write permissions for a given tenant?
+4. When payloads are valid yet the storage backend is slow, how do you avoid blocking the EventLoop and prevent unbounded worker queue growth?
+5. If firmware sends huge lengths, JSON with duplicate keys, protobuf with too many repeated fields, or invalid UTF-8, what policy governs the gateway's response?
+6. How do you test codecs with `EmbeddedChannel`, run load tests, fuzzing, and monitor direct memory?
 
-**Gợi ý:** chọn protocol discriminator/handshake được định nghĩa rõ; đặt framing limit trước deserialization; dùng parser schema-first và strict validation; ánh xạ thiết bị tới principal đã xác thực và kiểm tra quyền ghi; đưa I/O blocking sang pool có giới hạn; dùng flow control/backpressure và quan sát metric reject/parse time/ByteBuf lifecycle.
+**Hints:** choose a clearly defined protocol discriminator/handshake; place framing limits before deserialization; use schema-first parsers and strict validation; map devices to verified principals and check write permissions; offload blocking I/O to bounded pools; apply flow control/backpressure and observe rejection/parse-time/ByteBuf-lifecycle metrics.
 
-## 17. Những nguyên tắc cần giữ
+## 17. Key Principles to Remember
 
-Dữ liệu truyền trên mạng luôn đi qua một **ranh giới tin cậy**, kể cả khi nó đến từ TLS, một service nội bộ hoặc một thiết bị từng được cấp credential. Trong Netty, hãy giới hạn dữ liệu ở tầng framing, deserialize thành **kiểu được định nghĩa trước**, kiểm tra encoding và schema, rồi kiểm tra trạng thái phiên và quyền nghiệp vụ trước khi thực thi.
+Data transmitted over a network always crosses a **trust boundary**, even when arriving over TLS, from an internal service, or from a previously credentialed device. In Netty, bound data at the framing layer, deserialize into **predefined types**, validate encoding and schema, and verify session state and business permissions before executing.
 
-Tránh deserialization tùy ý của Java object graph và mọi cơ chế cho phép peer quyết định class cần dựng. Bảo vệ cả CPU, heap và direct memory: giới hạn kích thước, độ sâu, thời gian, số message và hàng đợi; quản lý `ByteBuf` đúng reference counting; không chặn EventLoop. Một parser tốt phải vừa **đọc đúng message hợp lệ**, vừa **từ chối có kiểm soát message xấu** mà không gây mất ổn định cho các kết nối khác.
+Avoid arbitrary deserialization of Java object graphs and any mechanism allowing peers to dictate which class to instantiate. Protect CPU, heap, and direct memory alike: bound size, depth, time, message count, and queues; manage `ByteBuf` reference counting properly; never block the EventLoop. A good parser must both **decode valid messages accurately** and **reject malformed messages in a controlled way** without destabilizing other connections.

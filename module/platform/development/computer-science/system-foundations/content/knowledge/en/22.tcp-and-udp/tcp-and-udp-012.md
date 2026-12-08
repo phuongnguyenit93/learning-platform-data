@@ -1,268 +1,268 @@
-# QUIC: kết nối trên UDP, nhiều luồng và các khác biệt nền tảng với TCP
+# QUIC: Connections Over UDP, Multiple Streams, and Fundamental Differences from TCP
 
-TCP và UDP là hai giao thức vận chuyển quen thuộc trong mạng IP. TCP cung cấp luồng byte tin cậy, có thứ tự; UDP cung cấp các datagram độc lập với cơ chế tối thiểu. QUIC được thiết kế để cung cấp một dịch vụ vận chuyển hiện đại trên UDP: có kết nối logic, mã hóa tích hợp, kiểm soát luồng, kiểm soát tắc nghẽn, phục hồi mất gói và nhiều luồng dữ liệu độc lập trong cùng một kết nối.
+TCP and UDP are the two familiar transport protocols in IP networks. TCP provides a reliable, ordered byte stream; UDP provides independent datagrams with minimal machinery. QUIC was designed to provide a modern transport service on top of UDP: featuring logical connections, built-in encryption, flow control, congestion control, packet loss recovery, and multiple independent data streams within a single connection.
 
-QUIC thường được nhắc đến cùng HTTP/3, nhưng hai khái niệm không đồng nhất. QUIC là giao thức vận chuyển; HTTP/3 là giao thức ứng dụng dùng QUIC để truyền các yêu cầu và phản hồi HTTP. Điểm khác biệt quan trọng nhất so với cách HTTP/2 thường chạy trên TCP là QUIC quản lý nhiều luồng ngay ở tầng vận chuyển. Nhờ đó, mất một gói chứa dữ liệu của một luồng không nhất thiết chặn việc giao dữ liệu đã nhận đủ của các luồng khác.
+QUIC is frequently mentioned alongside HTTP/3, yet the two concepts are not identical. QUIC is the transport protocol; HTTP/3 is the application protocol that uses QUIC to carry HTTP requests and responses. The most important difference compared to how HTTP/2 commonly runs over TCP is that QUIC manages multiple streams directly at the transport layer. Consequently, losing a packet carrying data for one stream does not necessarily block delivering already-received data for other streams.
 
-## 1. QUIC nằm ở đâu trong ngăn xếp mạng?
+## 1. Where Does QUIC Sit in the Network Stack?
 
-Trong mô hình TCP truyền thống, ứng dụng thường dùng TCP để có luồng byte tin cậy, sau đó dùng TLS để mã hóa kết nối. Với QUIC, giao thức vận chuyển chạy trên UDP và tích hợp quá trình bắt tay TLS 1.3 vào việc thiết lập kết nối:
+In the traditional TCP model, applications commonly use TCP for a reliable byte stream and then layer TLS on top to encrypt the connection. With QUIC, the transport protocol runs over UDP and integrates the TLS 1.3 handshake into connection setup:
 
 ```mermaid
 flowchart TB
-    subgraph A[Ung dung tren TCP]
-        A1[HTTP / giao thuc ung dung]
+    subgraph A[Applications over TCP]
+        A1[HTTP / application protocol]
         A2[TLS]
         A3[TCP]
         A4[IP]
         A1 --> A2 --> A3 --> A4
     end
-    subgraph B[Ung dung tren QUIC]
-        B1[HTTP/3 / giao thuc ung dung]
-        B2[QUIC va TLS 1.3]
+    subgraph B[Applications over QUIC]
+        B1[HTTP/3 / application protocol]
+        B2[QUIC and TLS 1.3]
         B3[UDP]
         B4[IP]
         B1 --> B2 --> B3 --> B4
     end
 ```
 
-UDP cung cấp khả năng gửi và nhận datagram qua các cổng. Bản thân UDP không thiết lập kết nối, không đánh số thứ tự byte, không xác nhận dữ liệu, không truyền lại gói bị mất và không điều khiển tắc nghẽn. QUIC bổ sung những chức năng cần thiết ở phía trên UDP.
+UDP provides the ability to send and receive datagrams across ports. UDP itself does not establish connections, number bytes, acknowledge data, retransmit lost packets, or perform congestion control. QUIC adds those required capabilities on top of UDP.
 
-QUIC được triển khai chủ yếu trong không gian người dùng (*user space*) của ứng dụng hoặc thư viện mạng. Vì vậy, nhóm phát triển có thể cập nhật thuật toán phục hồi mất gói, bảo mật và điều khiển luồng mà không phải chờ thay đổi ngăn xếp TCP trong nhân hệ điều hành. Tuy nhiên, điều đó cũng đặt thêm trách nhiệm triển khai, kiểm thử và quản lý tài nguyên lên thư viện QUIC.
+QUIC is predominantly implemented in *user space* within applications or networking libraries. Thus, developers can update loss-recovery algorithms, security, and flow control without waiting for OS kernel TCP stack updates. However, that also places implementation, testing, and resource management responsibilities onto the QUIC library.
 
-QUIC không đơn giản là “TCP được bọc trong UDP”. Nó có mô hình kết nối, gói tin, số thứ tự gói, luồng, bắt tay bảo mật và cơ chế phục hồi riêng. Các đặc tính này được thiết kế đồng bộ để hỗ trợ nhiều luồng và bảo vệ dữ liệu ứng dụng.
+QUIC is not simply "TCP wrapped in UDP." It has its own connection model, packets, packet numbering, streams, security handshake, and recovery mechanisms. These features are designed cohesively to support multiple streams and protect application data.
 
-## 2. Thiết lập kết nối và TLS 1.3
+## 2. Connection Setup and TLS 1.3
 
-QUIC dùng TLS 1.3 để xác thực máy chủ, thương lượng khóa và bảo vệ dữ liệu. TLS không được đặt thành một lớp bản ghi riêng bên dưới HTTP như cách TLS thường chạy trên TCP; thay vào đó, thông điệp bắt tay TLS được mang trong các frame của QUIC và việc bắt tay tạo ra khóa bảo vệ các gói QUIC.
+QUIC uses TLS 1.3 to authenticate the server, negotiate keys, and protect data. TLS is not placed as a separate record layer underneath HTTP as TLS commonly runs over TCP; instead, TLS handshake messages are carried inside QUIC frames, and the handshake derives keys protecting QUIC packets.
 
-Ở một kết nối mới, luồng khái quát như sau:
+For a new connection, the high-level flow is:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
     C->>S: QUIC Initial + TLS ClientHello
-    S->>C: Initial / Handshake + TLS ServerHello va thong diep xac thuc
-    C->>S: Handshake + thong diep TLS con lai
-    Note over C,S: Hai ben xac lap khoa va tham so van chuyen
+    S->>C: Initial / Handshake + TLS ServerHello and auth messages
+    C->>S: Handshake + remaining TLS messages
+    Note over C,S: Both sides establish keys and transport parameters
     C->>S: 1-RTT application data
     S->>C: 1-RTT application data
 ```
 
-Đây là sơ đồ khái quát, lược bỏ nhiều chi tiết về khóa, xác nhận gói, địa chỉ và phiên bản. Trong trường hợp thông thường, QUIC có thể hoàn tất thiết lập bảo mật và bắt đầu trao đổi dữ liệu ứng dụng sau một vòng khứ hồi mạng (*1-RTT handshake*). Nó tránh phải hoàn tất một lần bắt tay TCP rồi mới bắt đầu bắt tay TLS như mô hình TCP cộng TLS truyền thống.
+This is a simplified diagram omitting many details about keys, packet acknowledgments, addressing, and versions. In the typical case, QUIC can complete security setup and start exchanging application data after one network round-trip (*1-RTT handshake*). It avoids completing a full TCP handshake before starting a TLS handshake as in traditional TCP-plus-TLS.
 
-Các điểm quan trọng:
+Key points:
 
-- TLS 1.3 cung cấp xác thực và dẫn xuất khóa; QUIC sử dụng khóa đó để bảo vệ gói tin và dữ liệu vận chuyển.
-- Mã hóa là thành phần bắt buộc của QUIC. Dữ liệu ứng dụng không được gửi dưới dạng văn bản rõ như một luồng UDP tùy ý.
-- Các tham số vận chuyển QUIC, chẳng hạn giới hạn dữ liệu luồng và thời gian nhàn rỗi, được thương lượng trong quá trình bắt tay.
-- QUIC có cơ chế thương lượng phiên bản và xác thực địa chỉ máy khách nhằm hỗ trợ tương thích và hạn chế một số hình thức lạm dụng tài nguyên.
+- TLS 1.3 provides authentication and key derivation; QUIC uses those keys to protect packets and transport data.
+- Encryption is a mandatory part of QUIC. Application data is not sent in cleartext like an arbitrary UDP stream.
+- QUIC transport parameters, such as stream data limits and idle timeouts, are negotiated during the handshake.
+- QUIC includes version negotiation and client address validation mechanisms to support compatibility and limit certain forms of resource abuse.
 
-### 0-RTT khi kết nối lại
+### 0-RTT on Reconnection
 
-Khi máy khách đã kết nối trước đó và có thông tin phiên phù hợp, QUIC có thể cho phép gửi dữ liệu sớm (*0-RTT data*) ngay trong quá trình bắt tay kết nối lại. Điều này giảm độ trễ cho các thao tác phù hợp vì máy khách không phải chờ hoàn tất bắt tay mới gửi dữ liệu đầu tiên.
+When a client has connected previously and holds valid session information, QUIC can permit sending early data (*0-RTT data*) directly during the reconnection handshake. This lowers latency for suitable operations because the client does not wait for the handshake to finish before sending initial data.
 
-Tuy nhiên, dữ liệu 0-RTT có rủi ro bị phát lại (*replay*). Một kẻ tấn công có thể tìm cách khiến dữ liệu sớm được máy chủ xử lý nhiều lần trong những điều kiện nhất định. Vì vậy, ứng dụng chỉ nên cho phép 0-RTT đối với thao tác an toàn khi lặp lại, hoặc phải có cơ chế chống phát lại phù hợp ở tầng ứng dụng. Những thao tác làm thay đổi trạng thái như chuyển tiền, tạo đơn hàng hay tăng bộ đếm không nên được mặc định gửi bằng 0-RTT.
+However, 0-RTT data carries *replay* risks. An attacker could attempt to cause early data to be processed multiple times by the server under certain conditions. Therefore, applications should only enable 0-RTT for operations safe to repeat, or enforce suitable anti-replay mechanisms at the application layer. State-mutating operations such as money transfers, order creation, or incrementing counters should not be allowed over 0-RTT by default.
 
-0-RTT không có nghĩa là toàn bộ kết nối được xác thực và hoàn tất ngay lập tức. Nó là khả năng gửi sớm dữ liệu dựa trên thông tin phiên trước; máy chủ vẫn có thể từ chối dữ liệu sớm và yêu cầu máy khách gửi lại sau khi bắt tay hoàn tất.
+0-RTT does not mean the entire connection is instantly authenticated and finalized. It is an ability to send early data based on prior session state; the server can still reject early data and require the client to resend after the handshake finishes.
 
-## 3. Kết nối QUIC và Connection ID
+## 3. QUIC Connections and Connection IDs
 
-TCP thường nhận diện một kết nối bằng bộ bốn địa chỉ IP nguồn, cổng nguồn, địa chỉ IP đích và cổng đích. Nếu một thiết bị di động chuyển từ Wi-Fi sang mạng di động và địa chỉ IP hoặc cổng thay đổi, kết nối TCP hiện tại thường không còn khớp với trạng thái kết nối cũ.
+TCP typically identifies a connection by the four-tuple of source IP address, source port, destination IP address, and destination port. If a mobile device switches from Wi-Fi to a cellular network and its IP address or port changes, the existing TCP connection no longer matches the old connection state.
 
-QUIC dùng **Connection ID (CID)** để định danh kết nối logic. CID cho phép endpoint tiếp tục nhận diện một kết nối ngay cả khi địa chỉ IP hoặc cổng của đường truyền thay đổi, miễn là các điều kiện và chính sách của kết nối cho phép. Một kết nối có thể dùng nhiều CID; CID cũng giúp máy chủ phân phối gói đến đúng trạng thái kết nối khi triển khai nhiều máy hoặc nhiều tiến trình xử lý.
+QUIC uses a **Connection ID (CID)** to identify a logical connection. A CID lets an endpoint continue recognizing a connection even when path IP addresses or ports change, provided connection conditions and policies allow. A connection can use multiple CIDs; CIDs also help servers route packets to the right connection state across multi-server or multi-process deployments.
 
-Ví dụ chuyển mạng:
+Network handoff example:
 
 ```mermaid
 flowchart LR
-    A[Client Wi-Fi: IP A, port 51000] -->|Connection ID X| S[Server QUIC]
-    B[Client mang di dong: IP B, port 62000] -->|Connection ID X / CID moi| S
+    A[Wi-Fi Client: IP A, port 51000] -->|Connection ID X| S[QUIC Server]
+    B[Cellular Client: IP B, port 62000] -->|Connection ID X / new CID| S
 ```
 
-Địa chỉ mạng mới không tự động được tin cậy. QUIC có cơ chế xác thực đường truyền mới (*path validation*), thường dùng các frame `PATH_CHALLENGE` và `PATH_RESPONSE`, để kiểm tra endpoint thực sự có thể nhận gói trên đường truyền đó. Cơ chế này giúp hạn chế việc kẻ tấn công giả mạo địa chỉ khiến máy chủ gửi lượng dữ liệu lớn đến một nạn nhân khác.
+The new network address is not trusted automatically. QUIC has a *path validation* mechanism, commonly using `PATH_CHALLENGE` and `PATH_RESPONSE` frames, to verify that the endpoint can actually receive packets on that path. This limits address-spoofing attacks where an attacker tries to make a server flood a victim with large traffic.
 
-Khả năng duy trì kết nối qua thay đổi đường truyền thường được gọi là *connection migration*. Nó hữu ích cho điện thoại, máy tính xách tay và các thiết bị di chuyển giữa các mạng. Tuy nhiên, migration không bảo đảm mọi lần chuyển mạng đều liền mạch: mất sóng kéo dài, thay đổi chính sách mạng, NAT, tường lửa hoặc máy chủ không còn trạng thái kết nối vẫn có thể làm kết nối thất bại.
+Keeping a connection alive across path changes is commonly called *connection migration*. It helps phones, laptops, and devices moving between networks. However, migration does not guarantee every network switchover is seamless: prolonged signal loss, network policy changes, NATs, firewalls, or lost server connection state can still cause the connection to fail.
 
-## 4. Stream multiplexing: nhiều luồng trong một kết nối
+## 4. Stream Multiplexing: Multiple Streams in One Connection
 
-Một kết nối QUIC có thể chứa nhiều luồng (*streams*) độc lập. Mỗi stream là một chuỗi byte có thứ tự trong phạm vi của chính stream đó. Ứng dụng có thể đọc hoặc ghi trên nhiều stream mà không cần tạo một kết nối UDP/QUIC riêng cho từng luồng.
+A QUIC connection can contain many independent *streams*. Each stream is an ordered sequence of bytes within that stream's scope. Applications can read and write across multiple streams without opening a separate UDP/QUIC connection per stream.
 
-QUIC hỗ trợ hai loại stream:
+QUIC supports two stream types:
 
-- **Bidirectional stream:** cả bên mở stream và bên kia đều có thể gửi dữ liệu trên cùng stream.
-- **Unidirectional stream:** chỉ bên mở stream gửi dữ liệu; phía còn lại chỉ nhận.
+- **Bidirectional stream:** both the stream initiator and the peer can send data on the same stream.
+- **Unidirectional stream:** only the stream initiator sends data; the other side only receives.
 
-Stream có thể được mở bởi máy khách hoặc máy chủ. Các ID stream phân biệt bên khởi tạo và loại stream; ứng dụng không cần tự quản lý một kết nối vận chuyển riêng cho mỗi stream. Việc mở stream và gửi dữ liệu chịu giới hạn do peer quảng bá, nhằm ngăn một endpoint tạo vô hạn luồng làm cạn tài nguyên bên kia.
+Streams can be opened by either the client or the server. Stream IDs distinguish the initiator and stream type; applications do not need to manage separate transport connections per stream. Opening streams and sending data are subject to limits advertised by the peer, preventing an endpoint from creating unbounded streams to exhaust the other side's resources.
 
-### Ví dụ nhiều yêu cầu HTTP/3
+### Example: Multiple HTTP/3 Requests
 
-Một trình duyệt có thể tải HTML, ảnh, CSS và JavaScript từ cùng một máy chủ. HTTP/3 thường ánh xạ mỗi yêu cầu/trao đổi cần thiết vào stream QUIC riêng:
+A browser can fetch HTML, images, CSS, and JavaScript from the same server. HTTP/3 typically maps each required request/exchange onto its own QUIC stream:
 
 ```mermaid
 flowchart TB
-    C[Mot ket noi QUIC] --> S1[Stream 0: HTML]
+    C[Single QUIC connection] --> S1[Stream 0: HTML]
     C --> S2[Stream 4: CSS]
-    C --> S3[Stream 8: Anh]
+    C --> S3[Stream 8: Image]
     C --> S4[Stream 12: JavaScript]
-    S1 --> R1[Du lieu HTML theo thu tu]
-    S2 --> R2[Du lieu CSS theo thu tu]
-    S3 --> R3[Du lieu anh theo thu tu]
-    S4 --> R4[Du lieu JavaScript theo thu tu]
+    S1 --> R1[Ordered HTML data]
+    S2 --> R2[Ordered CSS data]
+    S3 --> R3[Ordered image data]
+    S4 --> R4[Ordered JavaScript data]
 ```
 
-Các ID trong hình chỉ để minh họa. Mỗi stream giữ thứ tự byte riêng, nhưng dữ liệu từ các stream khác nhau có thể được xen kẽ trong các gói QUIC. Ứng dụng không cần chờ toàn bộ dữ liệu của stream ảnh mới có thể nhận dữ liệu CSS đã sẵn sàng.
+Stream IDs in the diagram are illustrative. Each stream preserves its own byte order, while data from different streams can be interleaved in QUIC packets. The application does not have to wait for all image stream data before receiving ready CSS data.
 
-QUIC không tự định nghĩa ngữ nghĩa của HTTP. HTTP/3 quy định cách dùng stream, frame HTTP, header và cơ chế điều khiển HTTP trên QUIC. Một ứng dụng khác có thể dùng QUIC stream cho giao thức riêng của nó.
+QUIC does not define HTTP semantics itself. HTTP/3 specifies how to use streams, HTTP frames, headers, and HTTP control mechanisms over QUIC. Other applications can use QUIC streams for their own custom protocols.
 
-## 5. Head-of-line blocking và cách QUIC giảm ảnh hưởng của mất gói
+## 5. Head-of-Line Blocking and How QUIC Reduces Packet Loss Impact
 
-**Head-of-line blocking (HOL blocking)** xảy ra khi dữ liệu ở phía sau không thể được giao cho ứng dụng vì dữ liệu đứng trước chưa sẵn sàng. TCP cung cấp một luồng byte duy nhất và có thứ tự. Nếu một đoạn byte bị mất, TCP phải chờ truyền lại đoạn đó trước khi giao các byte phía sau cho ứng dụng, ngay cả khi những byte sau đã đến nơi.
+**Head-of-line blocking (HOL blocking)** occurs when trailing data cannot be delivered to the application because preceding data is not yet ready. TCP provides a single ordered byte stream. If a slice of bytes is lost, TCP must wait to retransmit that slice before delivering later bytes to the application, even if those later bytes have arrived.
 
-Điều này ảnh hưởng đến HTTP/2 khi nhiều yêu cầu được ghép kênh trên cùng một kết nối TCP. HTTP/2 có nhiều luồng ở tầng ứng dụng, nhưng dữ liệu của chúng vẫn nằm trong một luồng byte TCP duy nhất. Một mất gói TCP có thể trì hoãn việc giao dữ liệu của tất cả các luồng HTTP/2 trên kết nối đó.
+This impacts HTTP/2 when multiple requests are multiplexed onto a single TCP connection. HTTP/2 has multiple streams at the application layer, yet their data sits inside a single TCP byte stream. One lost TCP packet can delay data delivery across all HTTP/2 streams on that connection.
 
-QUIC có thứ tự độc lập ở từng stream. Nếu một gói mang dữ liệu của stream A bị mất, dữ liệu đã nhận đủ của stream B vẫn có thể được chuyển lên ứng dụng, miễn là B không phụ thuộc vào phần dữ liệu bị mất và các giới hạn tài nguyên chung chưa bị chạm tới.
+QUIC maintains independent ordering per stream. If a packet carrying stream A's data is lost, fully received data for stream B can still be delivered to the application, provided B does not depend on the missing data and shared resource limits have not been reached.
 
 ```mermaid
 flowchart TB
-    subgraph T[TCP voi nhieu luong ung dung]
-        T1[Mot luong byte TCP duy nhat]
-        T2[Doan byte bi mat]
-        T3[Du lieu phia sau phai cho]
+    subgraph T[TCP with multiple app streams]
+        T1[Single TCP byte stream]
+        T2[Lost byte slice]
+        T3[Later data must wait]
         T1 --> T2 --> T3
     end
-    subgraph Q[QUIC voi nhieu stream]
-        Q1[Stream A: goi bi mat]
-        Q2[Stream B: du lieu da nhan du]
-        Q3[Stream C: du lieu da nhan du]
-        Q2 --> Q4[Co the giao B]
-        Q3 --> Q5[Co the giao C]
+    subgraph Q[QUIC with multiple streams]
+        Q1[Stream A: packet lost]
+        Q2[Stream B: data fully received]
+        Q3[Stream C: data fully received]
+        Q2 --> Q4[Can deliver B]
+        Q3 --> Q5[Can deliver C]
     end
 ```
 
-Điểm này thường được mô tả là QUIC tránh HOL blocking giữa các stream ở tầng vận chuyển. Cần hiểu chính xác giới hạn: QUIC vẫn giữ thứ tự trong từng stream, nên mất một phần dữ liệu của stream A có thể chặn phần sau của chính A. Các stream cũng dùng chung tài nguyên kết nối và cơ chế điều khiển tắc nghẽn; nếu đường truyền quá tải, tất cả stream vẫn có thể chậm.
+This property is often described as QUIC avoiding inter-stream HOL blocking at the transport layer. Be precise about its limits: QUIC still enforces ordering within each individual stream, so losing part of stream A can still block later parts of A itself. Streams also share connection resources and congestion control; if the path is overloaded, all streams can still slow down.
 
-Ứng dụng cũng có thể tự tạo phụ thuộc. Ví dụ, stream B chứa dữ liệu cần thiết để giải mã stream A. Dù QUIC có thể giao B trước, ứng dụng vẫn phải chờ phần phụ thuộc logic đó. QUIC loại bỏ một nguồn chặn do thứ tự byte toàn kết nối, không loại bỏ mọi phụ thuộc giữa các tác vụ.
+Applications can also introduce dependencies themselves. For instance, stream B might hold data needed to decode stream A. Even though QUIC can deliver B early, the application must still wait on that logical dependency. QUIC removes a block caused by connection-wide byte ordering, not all task dependencies.
 
-## 6. Flow control và congestion control
+## 6. Flow Control and Congestion Control
 
-Hai cơ chế này thường bị nhầm lẫn nhưng giải quyết hai vấn đề khác nhau.
+These two mechanisms are frequently confused yet solve two different problems.
 
-**Flow control (kiểm soát luồng)** bảo vệ bên nhận khỏi bị gửi nhiều dữ liệu hơn khả năng tiếp nhận hoặc lưu đệm. QUIC có giới hạn dữ liệu ở cấp stream và cấp kết nối:
+**Flow control** protects the receiver from being sent more data than it can accept or buffer. QUIC enforces data limits at both the stream level and connection level:
 
-- Giới hạn cấp stream kiểm soát lượng dữ liệu được gửi trên từng stream.
-- Giới hạn cấp kết nối kiểm soát tổng lượng dữ liệu được gửi trên tất cả stream trong một kết nối.
-- Bên nhận có thể cập nhật giới hạn khi ứng dụng tiêu thụ dữ liệu và giải phóng bộ đệm.
+- Stream-level limits control how much data can be sent on each individual stream.
+- Connection-level limits control total data sent across all streams within one connection.
+- The receiver can update limits as the application consumes data and frees buffer space.
 
-**Congestion control (kiểm soát tắc nghẽn)** bảo vệ mạng khỏi bị quá tải. QUIC theo dõi việc gửi, xác nhận, mất gói và thời gian khứ hồi để điều chỉnh lượng dữ liệu đang lưu chuyển trên đường truyền. Một kết nối QUIC thường có trạng thái congestion control chung cho các stream của kết nối đó.
+**Congestion control** protects the network from overload. QUIC tracks transmissions, acknowledgments, packet losses, and round-trip times to adjust in-flight data on the path. One QUIC connection typically shares congestion control state across its streams.
 
-| Tiêu chí | Flow control | Congestion control |
+| Criterion | Flow Control | Congestion Control |
 |---|---|---|
-| Bảo vệ ai? | Bộ đệm và khả năng xử lý của bên nhận | Mạng và các luồng lưu lượng cùng chia sẻ đường truyền |
-| Phạm vi trong QUIC | Theo stream và toàn kết nối | Chủ yếu theo kết nối/đường truyền |
-| Tín hiệu quan trọng | Giới hạn dữ liệu mà peer quảng bá | ACK, mất gói, RTT và trạng thái đường truyền |
-| Khi giới hạn bị chạm | Người gửi không được vượt giới hạn dữ liệu | Người gửi giảm hoặc điều chỉnh tốc độ gửi |
+| Protects whom? | Receiver's buffers and processing capacity | The network and traffic flows sharing the path |
+| Scope in QUIC | Per stream and whole connection | Primarily per connection / path |
+| Key signals | Data limits advertised by peer | ACKs, packet loss, RTT, and path state |
+| When limit is hit | Sender must not exceed data limits | Sender reduces or adjusts sending rate |
 
-Vì flow control có cả mức stream và mức kết nối, một stream bị ứng dụng đọc chậm có thể làm đầy giới hạn của chính stream đó. Nếu tổng dữ liệu chưa được tiêu thụ chạm giới hạn kết nối, việc gửi thêm trên các stream khác cũng có thể bị hạn chế. Tương tự, congestion control dùng chung có nghĩa là mất gói và tắc nghẽn trên một kết nối có thể làm giảm tốc độ của nhiều stream cùng lúc.
+Because flow control exists at both stream and connection levels, one stream read slowly by an application can exhaust that stream's own limit. If total unconsumed data hits the connection limit, sending on other streams can also be restricted. Similarly, shared congestion control means packet loss and congestion on a connection can slow down multiple streams simultaneously.
 
-## 7. Đánh số gói, ACK và phục hồi mất gói
+## 7. Packet Numbering, ACKs, and Loss Recovery
 
-QUIC đánh số các gói tin trong những không gian số thứ tự (*packet number spaces*) riêng cho các giai đoạn Initial, Handshake và Application Data. ACK có thể xác nhận các khoảng packet number đã nhận, cho phép bên gửi biết những gói nào đã đến. Thông tin ACK, thời gian gửi và RTT được dùng để phát hiện mất gói và điều chỉnh truyền dữ liệu.
+QUIC numbers packets in separate *packet number spaces* for Initial, Handshake, and Application Data phases. ACKs can confirm received ranges of packet numbers, letting the sender know which packets arrived. ACK info, send timestamps, and RTT are used to detect packet loss and pace data transmission.
 
-Một khác biệt dễ nhầm là QUIC không đơn giản gửi lại nguyên gói có cùng số thứ tự. Khi dữ liệu bị mất, QUIC có thể tạo gói mới với packet number mới và đưa lại các frame chứa dữ liệu cần truyền. Việc đánh số gói mới giúp tránh nhầm lẫn giữa bản truyền ban đầu và bản truyền lại, đồng thời hỗ trợ đo thời gian và xử lý ACK chính xác hơn.
+A common misconception is that QUIC simply resends the exact same packet with the same sequence number. When data is lost, QUIC creates a new packet with a new packet number and places frames containing the needed data inside it. Assigning new packet numbers avoids ambiguity between original transmissions and retransmissions, supporting cleaner timing measurements and ACK handling.
 
-Quá trình khái quát:
+High-level process:
 
-1. Bên gửi tạo gói QUIC có một hoặc nhiều frame, chẳng hạn frame dữ liệu stream.
-2. Bên nhận nhận gói và gửi ACK cho các packet number đã nhận.
-3. Bên gửi dùng ACK, RTT và bộ định thời để xác định gói có khả năng bị mất.
-4. Dữ liệu cần thiết trong gói mất được lập lịch gửi lại trong gói mới, nếu vẫn còn cần thiết.
-5. Thuật toán congestion control điều chỉnh tốc độ gửi dựa trên tín hiệu mạng.
+1. The sender builds a QUIC packet with one or more frames, such as stream data frames.
+2. The receiver receives the packet and sends ACKs for received packet numbers.
+3. The sender uses ACKs, RTT, and timers to detect likely lost packets.
+4. Needed data from lost packets is scheduled for retransmission inside new packets, if still required.
+5. The congestion control algorithm adjusts sending rate based on network signals.
 
-Không phải mọi frame đều có ý nghĩa truyền lại giống nhau. Frame điều khiển có thể cần được gửi lại để đảm bảo trạng thái giao thức; frame dữ liệu ứng dụng có thể đã hết giá trị nếu stream bị hủy hoặc ứng dụng không còn cần dữ liệu đó. QUIC xử lý phục hồi ở mức frame và trạng thái giao thức thay vì coi toàn bộ datagram UDP là một khối dữ liệu phải lặp nguyên vẹn.
+Not all frames have identical retransmission semantics. Control frames may need to be resent to preserve protocol state; application data frames may no longer matter if the stream was canceled or the app no longer needs that data. QUIC handles recovery at the frame and protocol-state level rather than treating an entire UDP datagram as a monolithic block to repeat verbatim.
 
-QUIC cũng có cơ chế PTO (*Probe Timeout*) để thăm dò khi chưa nhận được ACK trong thời gian dự kiến. Chi tiết thuật toán phát hiện mất gói và congestion control có thể khác nhau giữa các triển khai, nhưng phải tuân thủ các quy tắc giao thức để tương tác an toàn.
+QUIC also has a PTO (*Probe Timeout*) mechanism to probe when expected ACKs have not arrived in time. Exact loss detection and congestion control algorithms can differ across implementations, while adhering to protocol rules for safe interoperability.
 
-## 8. Đóng kết nối, timeout và quản lý tài nguyên
+## 8. Connection Closing, Timeouts, and Resource Management
 
-QUIC có các cơ chế đóng kết nối và thời gian nhàn rỗi (*idle timeout*). Nếu không có hoạt động trong thời gian đã thương lượng, endpoint có thể đóng kết nối để giải phóng trạng thái. Ứng dụng có thể gửi tín hiệu giữ kết nối hoặc tạo lưu lượng phù hợp nếu cần duy trì phiên, nhưng giữ kết nối vô thời hạn sẽ tiêu tốn bộ nhớ và trạng thái trên cả hai phía.
+QUIC includes connection closing mechanisms and *idle timeouts*. If no activity occurs within the negotiated duration, endpoints can close the connection to free state. Applications can send keepalive signals or generate appropriate traffic if a session must stay open, though holding connections open indefinitely consumes memory and state on both sides.
 
-Khi ứng dụng không còn cần một stream, nó có thể kết thúc hướng gửi của mình hoặc hủy stream theo cơ chế QUIC. Việc hủy stream không nhất thiết đóng toàn bộ kết nối; các stream khác vẫn có thể tiếp tục. Đây là lợi ích quan trọng của việc tách vòng đời stream khỏi vòng đời kết nối.
+When an application no longer needs a stream, it can finish its sending direction or reset/cancel the stream via QUIC mechanisms. Canceling a stream does not necessarily close the entire connection; other streams can continue. Decoupling stream lifecycles from connection lifecycles is an important advantage.
 
-Máy chủ phải giới hạn số kết nối, số stream, bộ đệm và lượng dữ liệu chưa được ứng dụng tiêu thụ. Các giới hạn vận chuyển và chính sách ứng dụng phối hợp để ngăn một peer tiêu thụ tài nguyên vô hạn. Mã hóa và CID không loại bỏ nhu cầu kiểm soát tải, chống lạm dụng và xác thực ở tầng ứng dụng.
+Servers must bound connection counts, stream counts, buffers, and unconsumed data. Transport limits and application policies work together to prevent a peer from consuming unbounded resources. Encryption and CIDs do not remove the need for load control, abuse prevention, and application-layer authentication.
 
-## 9. So sánh QUIC với TCP
+## 9. Comparing QUIC and TCP
 
-| Đặc điểm | TCP | QUIC |
+| Characteristic | TCP | QUIC |
 |---|---|---|
-| Nền tảng | Chạy trực tiếp trên IP | Chạy trên UDP |
-| Mô hình dữ liệu | Một luồng byte có thứ tự cho mỗi kết nối | Nhiều stream byte có thứ tự độc lập trong một kết nối |
-| Thiết lập bảo mật | TLS thường được đặt phía trên TCP | TLS 1.3 tích hợp trong quá trình bắt tay QUIC |
-| Mã hóa | TCP tự nó không mã hóa | Bảo vệ dữ liệu ứng dụng là bắt buộc |
-| Multiplexing | Ứng dụng tự ghép kênh trên luồng TCP | Có multiplexing stream ở tầng vận chuyển |
-| Ảnh hưởng mất gói | Có thể chặn giao byte phía sau trong toàn luồng TCP | Mất dữ liệu một stream không nhất thiết chặn stream khác |
-| Flow control | Theo luồng byte TCP | Theo stream và toàn kết nối |
-| Congestion control | Theo kết nối TCP | Theo kết nối QUIC; dùng chung giữa các stream |
-| Nhận diện kết nối | Thường gắn với bộ địa chỉ/cổng của kết nối | Có Connection ID, hỗ trợ duy trì kết nối khi đường truyền thay đổi |
-| Cập nhật triển khai | Thường phụ thuộc ngăn xếp trong kernel và hệ điều hành | Thường triển khai trong user space, cập nhật linh hoạt hơn |
-| Hệ sinh thái | Rất trưởng thành, hỗ trợ rộng | Phụ thuộc hỗ trợ UDP, thư viện QUIC và thiết bị mạng |
+| Foundation | Runs directly on IP | Runs over UDP |
+| Data model | One ordered byte stream per connection | Multiple independently ordered byte streams in one connection |
+| Security setup | TLS usually layered on top of TCP | TLS 1.3 integrated into the QUIC handshake |
+| Encryption | TCP itself does not encrypt | Protecting application data is mandatory |
+| Multiplexing | Application multiplexes over the TCP stream | Transport-layer stream multiplexing built in |
+| Packet loss impact | Can block later bytes across the entire TCP stream | Data loss on one stream does not necessarily block other streams |
+| Flow control | Per TCP byte stream | Per stream and whole connection |
+| Congestion control | Per TCP connection | Per QUIC connection; shared across streams |
+| Connection identification | Usually tied to address/port tuple | Uses Connection ID, supporting connection persistence across path changes |
+| Deployment updates | Usually tied to kernel stacks and OS releases | Often implemented in user space, easier to update flexibly |
+| Ecosystem | Very mature, broad support | Depends on UDP support, QUIC libraries, and network devices |
 
-QUIC không làm TCP trở nên lỗi thời. TCP vẫn phù hợp với nhiều ứng dụng, giao thức cũ, môi trường có hỗ trợ TCP tốt hoặc nơi việc triển khai QUIC không mang lại lợi ích đủ lớn. QUIC đặc biệt hữu ích khi ứng dụng cần multiplexing, giảm ảnh hưởng HOL giữa các luồng, bảo mật tích hợp và khả năng thay đổi đường truyền.
+QUIC does not render TCP obsolete. TCP remains well-suited for many applications, legacy protocols, environments with strong TCP support, or cases where adopting QUIC yields insufficient benefit. QUIC shines when applications need multiplexing, reduced inter-stream HOL, integrated security, and path mobility.
 
-## 10. HTTP/3 và vị trí của QUIC trong thực tế
+## 10. HTTP/3 and QUIC's Role in Practice
 
-HTTP/3 sử dụng QUIC thay cho TCP làm giao thức vận chuyển. Mỗi yêu cầu/trao đổi HTTP được ánh xạ lên stream phù hợp; các frame HTTP và header được truyền trong các stream đó. HTTP/3 sử dụng QPACK để nén header, với cơ chế điều khiển riêng nhằm giảm phụ thuộc giữa các stream khi giải mã header.
+HTTP/3 uses QUIC instead of TCP as its transport protocol. Each HTTP request/exchange maps to appropriate streams; HTTP frames and headers are carried inside those streams. HTTP/3 uses QPACK for header compression, with its own control mechanism to reduce cross-stream dependencies during header decoding.
 
-Sự kết hợp này tạo ra một số đặc điểm:
+This combination yields several traits:
 
-- Một kết nối QUIC có thể phục vụ nhiều yêu cầu HTTP/3 đồng thời.
-- Mất gói ảnh hưởng trực tiếp đến dữ liệu cần truyền lại, nhưng không buộc mọi stream chờ một luồng byte TCP toàn cục.
-- TLS 1.3 và bảo vệ dữ liệu được tích hợp trong QUIC.
-- Kết nối có thể tiếp tục qua một số thay đổi địa chỉ mạng nếu CID, path validation và chính sách endpoint cho phép.
+- One QUIC connection can serve many concurrent HTTP/3 requests.
+- Packet loss directly affects the data requiring retransmission, without forcing all streams to wait on a global TCP byte stream.
+- TLS 1.3 and data protection are integrated inside QUIC.
+- Connections can survive certain network address changes if CIDs, path validation, and endpoint policies allow.
 
-QUIC cũng có thể dùng cho giao thức ngoài HTTP/3. Ngoài stream, QUIC có phần mở rộng DATAGRAM cho ứng dụng cần gửi thông điệp không tin cậy theo kiểu datagram trong một kết nối QUIC. DATAGRAM không có đảm bảo truyền lại hay thứ tự như stream; ứng dụng phải tự quyết định cách xử lý mất thông điệp. Đây là phần mở rộng tùy chọn, không nên nhầm với dữ liệu stream tin cậy mặc định.
+QUIC can also carry protocols beyond HTTP/3. Besides streams, QUIC has a DATAGRAM extension for applications needing to send unreliable datagram-style messages inside a QUIC connection. DATAGRAM carries no retransmission or ordering guarantees like streams; the application must decide how to handle lost messages. This is an optional extension and should not be confused with default reliable stream data.
 
-## 11. Chi phí và giới hạn khi dùng QUIC
+## 11. Costs and Limitations of Using QUIC
 
-Các đặc tính của QUIC đi kèm chi phí và điều kiện triển khai:
+QUIC's capabilities come with costs and deployment constraints:
 
-- Vì QUIC chạy trên UDP, một số mạng doanh nghiệp, firewall hoặc thiết bị trung gian có thể chặn, giới hạn tốc độ hoặc xử lý UDP kém hơn TCP. Ứng dụng có thể cần cơ chế fallback phù hợp.
-- Mã hóa phần lớn thông tin giao thức khiến việc quan sát gói tin bằng công cụ mạng truyền thống khó hơn. Quản trị viên có thể cần log từ endpoint, qlog hoặc công cụ phân tích hỗ trợ QUIC.
-- Triển khai congestion control, loss recovery, TLS và quản lý stream trong user space đòi hỏi thư viện có chất lượng và cập nhật bảo mật thường xuyên.
-- Mã hóa và xử lý gói ở user space có thể làm tăng tải CPU hoặc chi phí sao chép dữ liệu trong một số hệ thống; hiệu năng thực tế phụ thuộc triển khai, phần cứng và workload.
-- QUIC giảm HOL blocking giữa các stream, nhưng không loại bỏ mất gói, tắc nghẽn, độ trễ đường truyền hoặc phụ thuộc logic của ứng dụng.
-- Connection migration hỗ trợ thay đổi đường truyền, nhưng không thể đảm bảo kết nối sống sót trước mọi thay đổi mạng hoặc trạng thái máy chủ.
-- 0-RTT giúp giảm độ trễ nhưng cần xem xét replay; không phải mọi thao tác ứng dụng đều phù hợp.
+- Because QUIC runs over UDP, some enterprise networks, firewalls, or middleboxes may block, rate-limit, or handle UDP worse than TCP. Applications may need appropriate fallback mechanisms.
+- Encrypting most protocol metadata makes packet inspection harder with traditional network tools. Administrators may need endpoint logs, qlog, or QUIC-aware analysis tools.
+- Implementing congestion control, loss recovery, TLS, and stream management in user space requires high-quality libraries and frequent security updates.
+- Encryption and packet processing in user space can increase CPU usage or data-copy overhead on some systems; actual performance depends on implementation, hardware, and workload.
+- QUIC reduces inter-stream HOL blocking, but does not eliminate packet loss, congestion, propagation delay, or application logic dependencies.
+- Connection migration assists path changes, yet cannot guarantee a connection survives every network change or server state loss.
+- 0-RTT reduces latency yet requires replay consideration; not every application operation is suitable.
 
-Khi đánh giá QUIC, nên đo trên mạng và tải thực tế: thời gian bắt tay, thời gian đến byte đầu tiên, thông lượng, độ trễ phân vị, tỷ lệ mất gói, mức sử dụng CPU, tỷ lệ fallback và số lần kết nối bị đóng. Một giao thức có nhiều tính năng hơn không tự động nhanh hơn trong mọi môi trường.
+When evaluating QUIC, measure on real networks and workloads: handshake time, time to first byte, throughput, percentile latency, packet loss rate, CPU utilization, fallback rate, and connection drop counts. A protocol with more features is not automatically faster in every environment.
 
-## 12. Đọc tình huống và tự kiểm tra
+## 12. Scenarios and Self-Check
 
-**Tình huống 1:** Một ứng dụng dùng HTTP/2 trên TCP có nhiều yêu cầu đang truyền. Một gói TCP bị mất. Vì sao dữ liệu của các yêu cầu khác cũng có thể bị chậm?
+**Scenario 1:** An application using HTTP/2 over TCP has multiple requests in flight. One TCP packet is lost. Why might data for the other requests also slow down?
 
-Vì dữ liệu của mọi yêu cầu HTTP/2 trên kết nối đó được ghép vào cùng luồng byte TCP có thứ tự. TCP phải khôi phục đoạn byte bị mất trước khi giao phần byte phía sau cho ứng dụng, nên mất gói có thể gây HOL blocking trên toàn kết nối.
+Because data for all HTTP/2 requests on that connection is multiplexed into the same ordered TCP byte stream. TCP must recover the lost byte slice before delivering subsequent bytes to the application, so packet loss can cause connection-wide HOL blocking.
 
-**Tình huống 2:** Một gói QUIC chứa dữ liệu của stream A bị mất, trong khi stream B đã nhận đủ dữ liệu. B có phải chờ A được truyền lại không?
+**Scenario 2:** A QUIC packet carrying data for stream A is lost, while stream B has received all its data. Must B wait for A to be retransmitted?
 
-Không nhất thiết. QUIC giữ thứ tự trong từng stream, nên dữ liệu đã đủ của B có thể được giao dù A đang chờ truyền lại. Tuy nhiên, congestion control và giới hạn flow control cấp kết nối vẫn có thể ảnh hưởng đến tốc độ chung.
+Not necessarily. QUIC maintains order per stream, so complete data for B can be delivered even while A awaits retransmission. However, shared congestion control and connection-level flow control limits can still affect overall speed.
 
-**Tình huống 3:** Một điện thoại chuyển từ Wi-Fi sang mạng di động và địa chỉ IP thay đổi. Vì sao QUIC có thể giữ kết nối trong khi TCP thông thường khó tiếp tục?
+**Scenario 3:** A phone switches from Wi-Fi to cellular and its IP address changes. Why can QUIC keep the connection alive whereas ordinary TCP struggles to continue?
 
-QUIC dùng Connection ID để nhận diện kết nối logic thay vì chỉ dựa vào bộ địa chỉ/cổng cũ. Endpoint cần xác thực đường truyền mới và đáp ứng các điều kiện về CID, NAT, trạng thái máy chủ và chính sách mạng; vì vậy migration được hỗ trợ nhưng không được bảo đảm trong mọi tình huống.
+QUIC uses a Connection ID to identify the logical connection rather than relying solely on the old address/port tuple. Endpoints must validate the new path and meet CID, NAT, server state, and network policy conditions; thus migration is supported though not guaranteed in every situation.
 
-**Tình huống 4:** Một ứng dụng muốn dùng 0-RTT để gửi lệnh tạo đơn hàng ngay khi kết nối lại. Có nên mặc định cho phép không?
+**Scenario 4:** An application wants to use 0-RTT to send an order-creation command immediately upon reconnecting. Should this be enabled by default?
 
-Không. Dữ liệu 0-RTT có thể bị phát lại. Lệnh tạo đơn hàng làm thay đổi trạng thái và có thể tạo đơn trùng nếu bị xử lý nhiều lần. Chỉ nên dùng nếu tầng ứng dụng có cơ chế chống phát lại hoặc bảo đảm thao tác lặp an toàn.
+No. 0-RTT data can be replayed. An order-creation command mutates state and could create duplicate orders if processed multiple times. Only use it if the application layer has anti-replay defenses or ensures repeated execution is safe.
 
-**Tình huống 5:** Một stream QUIC bị giới hạn flow control. Điều đó có nghĩa toàn bộ kết nối đã chạm congestion control không?
+**Scenario 5:** One QUIC stream hits flow control limits. Does that mean the entire connection has hit congestion control?
 
-Không. Flow control giới hạn lượng dữ liệu bên gửi được phép đưa tới bên nhận; congestion control điều chỉnh lượng dữ liệu đang lưu chuyển để tránh quá tải mạng. Đây là hai cơ chế khác nhau và có thể được kích hoạt độc lập.
+No. Flow control limits how much data the sender may deliver to the receiver; congestion control regulates in-flight data to avoid network overload. These are two distinct mechanisms that can be triggered independently.
 
-**Tình huống 6:** QUIC chạy trên UDP. Có thể kết luận QUIC không tin cậy vì UDP không truyền lại gói không?
+**Scenario 6:** QUIC runs over UDP. Can we conclude QUIC is unreliable because UDP does not retransmit packets?
 
-Không. UDP chỉ là lớp datagram nền. QUIC tự xây dựng ACK, phát hiện mất gói, truyền lại frame cần thiết, kiểm soát luồng và kiểm soát tắc nghẽn để cung cấp dịch vụ vận chuyển tin cậy cho stream. Phần mở rộng DATAGRAM là trường hợp ứng dụng có thể chọn thông điệp không tin cậy.
+No. UDP is only the underlying datagram layer. QUIC builds ACKs, loss detection, retransmission of needed frames, flow control, and congestion control to provide reliable transport for streams. The DATAGRAM extension is an optional case where applications can choose unreliable messages.
 
-## Kết luận
+## Summary
 
-QUIC xây dựng một giao thức vận chuyển trên UDP, tích hợp TLS 1.3 và cung cấp nhiều stream có thứ tự độc lập trong cùng một kết nối. So với TCP, QUIC giảm hiện tượng HOL blocking giữa các stream, hỗ trợ flow control theo stream và theo kết nối, quản lý mất gói ở mức gói/frame, đồng thời dùng Connection ID để hỗ trợ migration. Những lợi ích này đi kèm chi phí triển khai, quan sát và quản lý bảo mật; congestion control vẫn dùng chung giữa các stream và 0-RTT cần được thiết kế chống replay. Hiểu rõ các ranh giới đó giúp lựa chọn QUIC hoặc TCP dựa trên yêu cầu thực tế của ứng dụng và môi trường mạng.
+QUIC builds a transport protocol over UDP, integrating TLS 1.3 and providing multiple independently ordered streams within a single connection. Compared to TCP, QUIC reduces inter-stream HOL blocking, supports per-stream and per-connection flow control, manages loss at the packet/frame level, and uses Connection IDs to support migration. These benefits come with implementation, observability, and security management costs; congestion control remains shared across streams and 0-RTT requires anti-replay design. Understanding these boundaries helps you choose between QUIC and TCP based on actual application requirements and network environments.

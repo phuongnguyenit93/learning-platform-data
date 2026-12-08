@@ -1,16 +1,16 @@
-# Health check, loại instance lỗi và khôi phục lưu lượng
+# Health Checks, Unhealthy Instance Ejection, and Traffic Recovery
 
-Khi một ứng dụng Java chạy trên nhiều **Apache Tomcat instances** phía sau reverse proxy hoặc load balancer, mục tiêu không chỉ là phân phối request đều nhau. Hệ thống còn phải phát hiện **instance không còn đủ khả năng phục vụ**, ngừng gửi request mới đến instance đó và đưa nó trở lại cụm một cách có kiểm soát sau khi phục hồi. Các thao tác này gọi chung là **health checking, outlier detection, traffic draining và recovery**.
+When a Java application runs across multiple **Apache Tomcat instances** behind a reverse proxy or load balancer, the goal goes beyond distributing requests evenly. The system must also detect **instances that are no longer capable of serving**, stop sending new requests to them, and reintroduce them cleanly once recovered. Together, these behaviors are known as **health checking, outlier detection, traffic draining, and recovery**.
 
-Một cổng TCP mở không đồng nghĩa ứng dụng hoạt động. Tomcat có thể nhận kết nối nhưng một Context đang khởi động lỗi, connection pool cạn, thread pool bão hòa hoặc endpoint bắt buộc đã mất khả năng phục vụ. Ngược lại, một instance có thể đang xử lý tốt những request đã nhận nhưng **không nên tiếp nhận request mới** vì sắp được bảo trì. Vì vậy, health check cần trả lời chính xác câu hỏi: *đối tượng nào khỏe, khỏe theo tiêu chí gì và hệ thống sẽ làm gì khi trạng thái thay đổi?*
+An open TCP port does not mean the application works. Tomcat can accept TCP connections while a Context fails startup, a connection pool runs dry, a thread pool saturates, or a required dependency becomes unreachable. Conversely, an instance may be serving existing requests fine yet **must stop accepting new requests** before scheduled maintenance. Therefore, health checks must answer precisely: *which target is healthy, by what criteria, and what happens when its state changes?*
 
-Bài thuộc chương **Proxy và cân bằng tải** trong module `RUNTIME_SERVLET_CONTAINER_TOMCAT` — tìm hiểu kiến trúc và vận hành Tomcat như servlet container cho ứng dụng web Java, từ Connector, vòng đời Servlet, triển khai WAR, session và JNDI đến TLS, logging, giám sát, hiệu năng và xử lý sự cố production.
+This lesson belongs to the **Proxy and Load Balancing** chapter in the `RUNTIME_SERVLET_CONTAINER_TOMCAT` module—covering Tomcat architecture and operations as a servlet container for Java web apps, from Connectors, Servlet lifecycles, WAR deployments, sessions, and JNDI to TLS, logging, monitoring, performance, and production troubleshooting.
 
-Các ví dụ tập trung vào Tomcat độc lập triển khai `orders.war` sau HAProxy; khái niệm tương tự áp dụng cho Apache HTTP Server, NGINX, ingress controller hoặc service mesh, nhưng **cú pháp và hành vi health check của từng sản phẩm không giống nhau**. Các địa chỉ IP, tên host và ngưỡng bên dưới chỉ dành cho môi trường thực hành.
+Examples focus on standalone Tomcat deploying `orders.war` behind HAProxy; the same concepts apply to Apache HTTP Server, NGINX, ingress controllers, or service meshes, though **health-check syntax and behavior vary by product**. IP addresses, hostnames, and thresholds below are strictly for lab/practice setups.
 
-## 1. Bức tranh tổng thể
+## 1. The big picture
 
-Giả sử hệ thống có ba Tomcat instances và một proxy:
+Suppose a system has three Tomcat instances behind a proxy:
 
 ~~~mermaid
 flowchart LR
@@ -23,47 +23,47 @@ flowchart LR
     HC -->|GET /orders/internal/ready| D
 ~~~
 
-Trong mô hình:
+In this model:
 
-- **Tomcat** sở hữu Connector, Servlet, application Context, session và các tài nguyên phục vụ request.
-- **Ứng dụng** sở hữu thông tin nghiệp vụ để biết mình đã sẵn sàng: migration, khởi tạo cache, credential, database, message broker...
-- **Load balancer** quyết định gửi request mới tới backend nào, dùng kết quả health check và chính sách routing.
-- **Monitoring/operations** quan sát số instance khả dụng, nguyên nhân lỗi, thời gian chuyển trạng thái và quá trình phục hồi.
+- **Tomcat** owns Connectors, Servlets, application Contexts, sessions, and request-serving resources.
+- **The application** owns the business knowledge of readiness: migrations, cache warm-up, credentials, database, message broker...
+- **The load balancer** chooses which backend receives each new request using health-check results and routing rules.
+- **Monitoring/operations** tracks available instance counts, fault reasons, state transition timings, and recovery progress.
 
-Tomcat không tự tạo một cụm load-balanced chỉ vì triển khai cùng WAR lên nhiều JVM. Việc chọn upstream, health check, retry và traffic recovery thường thuộc thành phần cân bằng tải **bên ngoài**.
+Tomcat does not form a load-balanced cluster automatically just by deploying the same WAR across multiple JVMs. Upstream selection, health checks, retries, and traffic recovery normally belong to **external** load-balancing components.
 
-### 1.1. Những trạng thái cần phân biệt
+### 1.1. States to distinguish
 
-| Trạng thái | Ý nghĩa | Cách xử lý traffic |
+| State | Meaning | Traffic handling |
 |---|---|---|
-| **STARTING** | Tomcat/process đã chạy nhưng ứng dụng đang khởi tạo | Chưa nhận request nghiệp vụ |
-| **READY / HEALTHY** | Đạt điều kiện để nhận request mới | Có thể đưa vào pool |
-| **DEGRADED** | Phục vụ được một phần, latency hoặc dependency bất thường | Giảm tải hoặc loại có điều kiện tùy policy |
-| **UNREADY / UNHEALTHY** | Không đạt điều kiện tiếp nhận request | Loại khỏi lựa chọn request mới |
-| **DRAINING** | Chủ động ngừng nhận traffic mới nhưng còn request đang chạy | Cho request cũ hoàn tất, hạn chế/tắt routing mới |
-| **MAINTENANCE / DISABLED** | Được đưa ra khỏi pool bằng thao tác quản trị | Không tự tái nhập cho tới khi được cho phép |
-| **RECOVERING** | Backend bắt đầu qua probe nhưng còn cần warm-up | Đưa vào dần theo chính sách |
+| **STARTING** | Tomcat/process is up, application still initializing | Do not send business requests yet |
+| **READY / HEALTHY** | Meets criteria to accept new requests | Eligible for the pool |
+| **DEGRADED** | Partially serving; elevated latency or dependency fault | Shed load or eject conditionally per policy |
+| **UNREADY / UNHEALTHY** | Fails readiness criteria for requests | Removed from new-request selection |
+| **DRAINING** | Actively stopping new traffic while finishing active requests | Let existing requests finish; restrict/stop new routing |
+| **MAINTENANCE / DISABLED** | Taken out of pool by operator action | Do not auto-reenter until re-enabled |
+| **RECOVERING** | Backend passes probes again but still warming up | Ramp traffic gradually per policy |
 
-Các nhãn này là **mô hình vận hành tổng quát**. HAProxy, Apache HTTP Server, Kubernetes hay các cloud load balancer có tên trạng thái và semantics riêng. Đừng coi các nhãn trên là một enum chuẩn của Tomcat.
+These labels form a **general operational model**. HAProxy, Apache HTTP Server, Kubernetes, and cloud load balancers use their own state names and semantics. Do not mistake these labels for a standard Tomcat enum.
 
-## 2. Health check không phải một phép ping duy nhất
+## 2. Health checking is not a single ping
 
-Khi nói một instance "khỏe", cần xác định kiểm tra ở tầng nào:
+When asking if an instance is "healthy," specify which layer is being tested:
 
-| Kiểu kiểm tra | Ví dụ | Chứng minh được | Không chứng minh được |
+| Check type | Example | What it proves | What it does NOT prove |
 |---|---|---|---|
-| Process check | JVM process còn sống | Process chưa chết | WAR đã deploy hoặc request chạy tốt |
-| TCP check | Mở socket tới `:8080` | Connector/listener có thể chấp nhận TCP | Servlet trả đúng response |
-| TLS check | Handshake với HTTPS Connector | TLS stack và certificate/handshake hoạt động | URL ứng dụng sẵn sàng |
-| HTTP check | `GET /orders/internal/ready` nhận `200` | Route và logic health trả kết quả mong đợi | Mọi tính năng nghiệp vụ đều hoạt động |
-| Synthetic transaction | Đọc dữ liệu test hoặc thực hiện giao dịch giả được kiểm soát | Một business flow quan trọng đang chạy | Tất cả dependency/tài nguyên đều khỏe |
-| Passive health | Thống kê timeout, 502/503/504 từ traffic thật | Tình trạng thực tế với request người dùng | Nguồn lỗi chính xác khi chưa phân loại |
+| Process check | JVM process alive | Process has not crashed | WAR deployed or requests work |
+| TCP check | Open socket to `:8080` | Connector/listener accepts TCP | Servlets return valid responses |
+| TLS check | Handshake with HTTPS Connector | TLS stack and certificate/handshake work | Application URL is ready |
+| HTTP check | `GET /orders/internal/ready` returns `200` | Route and health logic return expected status | All business features work |
+| Synthetic transaction | Read test record or run controlled mock transaction | One key business flow works | Every dependency/resource is healthy |
+| Passive health | Count timeouts, 502/503/504 from live traffic | Real experience on user requests | Exact root fault without classification |
 
-Health check nên đủ đại diện nhưng **nhẹ, nhanh và an toàn khi lặp lại liên tục**. Một probe dùng chính request nghiệp vụ có side effect, ghi dữ liệu production hoặc cần thao tác thanh toán là lựa chọn nguy hiểm nếu được gọi mỗi vài giây.
+Health checks must be representative yet **lightweight, fast, and safe to repeat continuously**. Calling a side-effecting business endpoint that writes production data or triggers payments every few seconds is dangerous.
 
-### 2.1. Active health check
+### 2.1. Active health checks
 
-**Active check** là proxy/controller chủ động gửi probe định kỳ đến từng backend, kể cả khi hiện không có người dùng gửi request. Ví dụ:
+An **active check** means the proxy/controller periodically sends probes to every backend, even when no user traffic is arriving. Example:
 
 ~~~http
 GET /orders/internal/ready HTTP/1.1
@@ -71,7 +71,7 @@ Host: orders.internal.test
 Connection: close
 ~~~
 
-Ứng dụng trả:
+Healthy response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -81,7 +81,7 @@ Cache-Control: no-store
 READY
 ~~~
 
-Khi không sẵn sàng:
+When unready:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -90,61 +90,61 @@ Cache-Control: no-store
 NOT_READY
 ~~~
 
-HTTP status **quan trọng hơn** chữ trong body đối với cấu hình health check chỉ kỳ vọng `200`. Hãy nhất quán: một endpoint không nên trả `200` kèm `{"status":"DOWN"}` trừ khi load balancer được cấu hình **thực sự đọc body** và hiểu schema ấy.
+HTTP status **matters more** than body text for health checks configured to expect `200`. Be consistent: never return `200` with `{"status":"DOWN"}` unless the load balancer is configured **to parse the body** and understand that schema.
 
-### 2.2. Passive health check
+### 2.2. Passive health checks
 
-**Passive check** dựa vào request thật: kết nối thất bại, upstream timeout, reset hoặc một số response code đã được quy định. Nó phát hiện những lỗi mà active probe đơn giản có thể không thấy, nhưng chỉ có dữ liệu khi có traffic.
+A **passive check** observes live traffic: connection failures, upstream timeouts, resets, or configured error status codes. It catches faults simple active probes miss, yet produces signals only when traffic flows.
 
-Hành vi phụ thuộc sản phẩm và phiên bản:
+Behavior depends on product and version:
 
-- HAProxy hỗ trợ các cơ chế phân tích lỗi từ traffic và điều khiển trạng thái theo cấu hình.
-- NGINX Open Source thông thường có cơ chế passive upstream failure như `max_fails`/`fail_timeout`; active HTTP health check là tính năng tùy sản phẩm/edition hoặc module.
-- Apache HTTP Server có `mod_proxy_balancer` và, trong các bản cấu hình thích hợp, `mod_proxy_hcheck` để thực hiện active checks.
+- HAProxy provides traffic-error analysis and configurable state transitions.
+- NGINX Open Source commonly provides passive upstream failure tracking via `max_fails`/`fail_timeout`; active HTTP checks depend on edition or external modules.
+- Apache HTTP Server offers `mod_proxy_balancer` and, in suitable builds, `mod_proxy_hcheck` for active checks.
 
-Không sao chép tham số `fall/rise` của HAProxy vào NGINX và kỳ vọng ý nghĩa giống nhau. Đọc tài liệu của đúng proxy và biết loại lỗi nào được coi là backend failure.
+Never copy HAProxy `fall`/`rise` parameters into NGINX expecting identical semantics. Read docs for your exact proxy and know which failures count as backend failures.
 
-### 2.3. Cần kết hợp active và passive không?
+### 2.3. Should you combine active and passive checks?
 
-Nhiều hệ thống kết hợp cả hai: active readiness nhanh chóng xác định instance có thể nhận traffic; passive error/latency giúp phát hiện sự cố chỉ xảy ra ở request thật. Nhưng nếu passive policy coi **mọi HTTP 500** là hỏng cả JVM, một lỗi nghiệp vụ ở một route có thể khiến nhiều backend bị loại đồng loạt.
+Many systems combine both: active readiness quickly determines eligibility for traffic; passive error/latency tracking catches failures surfacing only on real requests. However, if a passive rule treats **every HTTP 500** as a dead JVM, a single route bug on bad input could eject multiple backends simultaneously.
 
-Do đó, cần phân loại:
+Classify faults clearly:
 
-- Lỗi **instance-wide** (connection refused, Connector treo, pool cạn, JVM mất phản hồi).
-- Lỗi **route-specific** (một Servlet bug hoặc dữ liệu đầu vào không hợp lệ).
-- Lỗi **shared dependency** (database chung chậm) có thể ảnh hưởng tất cả instances.
+- **Instance-wide** failures (connection refused, hung Connector, exhausted pool, unresponsive JVM).
+- **Route-specific** failures (a Servlet bug or bad input payload).
+- **Shared dependency** failures (shared database slowing down), affecting all instances together.
 
-Một bộ lọc thô không nên tự biến mọi application error thành một quyết định loại backend.
+A coarse filter must never turn every application exception into an instance ejection.
 
-## 3. Liveness, readiness và startup: ba câu hỏi khác nhau
+## 3. Liveness, readiness, and startup: three distinct questions
 
-Trong orchestration như Kubernetes, các thuật ngữ **liveness**, **readiness** và **startup** thường có semantics riêng. Với Tomcat phía sau load balancer thuần, bạn có thể triển khai các endpoint tương ứng, nhưng **proxy không tự hiểu tên endpoint**; nó chỉ làm theo cấu hình.
+In orchestrators like Kubernetes, **liveness**, **readiness**, and **startup** carry distinct semantics. With Tomcat behind a standalone load balancer, you can implement matching endpoints, though **the proxy does not understand endpoint names inherently**—it follows your config.
 
-### 3.1. Liveness: tiến trình còn có khả năng tự phục vụ?
+### 3.1. Liveness: can the process still serve or self-heal?
 
-**Liveness** trả lời: "Instance có đang ở trạng thái mà việc restart có thể là biện pháp hợp lý khi không còn phản hồi?"
+**Liveness** asks: "Is the instance stuck in a state where restarting the process is a reasonable recovery?"
 
-Một liveness endpoint nên nhẹ, không truy vấn nhiều dependency bên ngoài. Nếu cứ database tạm gián đoạn là liveness thất bại và orchestrator restart mọi Tomcat, hệ thống có thể tạo **restart storm**, làm tình trạng tồi hơn.
+A liveness endpoint should be lightweight and avoid querying external dependencies. If brief database blips fail liveness and trigger mass Tomcat restarts, you create a **restart storm** that worsens the outage.
 
 ~~~text
 /orders/internal/live
-  200  -> application process đang phản hồi
-  503  -> health mechanism xác định trạng thái lỗi nghiêm trọng
+  200  -> application process is responding
+  503  -> health mechanism detected a critical fault
 ~~~
 
-Không được suy ra rằng `200` của liveness chứng minh WAR đã khởi tạo mọi dependency và có thể tiếp nhận request mới.
+Never infer that a `200` from liveness proves the WAR initialized all dependencies and is ready for traffic.
 
-### 3.2. Readiness: có nên nhận request mới?
+### 3.2. Readiness: should it accept new requests?
 
-**Readiness** trả lời: "Instance có thể phục vụ loại traffic đang được cân bằng tải không?"
+**Readiness** asks: "Can this instance serve the traffic being load-balanced to it?"
 
-Tín hiệu readiness thường phụ thuộc:
+Readiness signals typically check:
 
-- Context và Servlet/filter chain đã khởi tạo đủ.
-- Cấu hình/secrets bắt buộc đã nạp thành công.
-- Connection pools, cache khởi tạo, dữ liệu tham chiếu thiết yếu sẵn sàng.
-- Ứng dụng không đang drain hoặc chủ động bảo trì.
-- Dependency thật sự bắt buộc cho chức năng mà pool này phục vụ không bị lỗi.
+- Context and Servlet/filter chain initialized completely.
+- Required configs/secrets loaded cleanly.
+- Connection pools, initial caches, and essential reference data ready.
+- Instance is not draining or in maintenance.
+- Mandatory dependencies needed by this pool's functions are healthy.
 
 ~~~text
 /orders/internal/ready
@@ -152,48 +152,48 @@ Tín hiệu readiness thường phụ thuộc:
   503  -> do not route new business traffic
 ~~~
 
-Không dùng readiness để kiểm tra **mọi** downstream service nếu chúng có thể degrade độc lập và một phần ứng dụng vẫn phục vụ được. Với ứng dụng nhiều loại request, có thể cần tách backend pools hoặc kiểm tra theo capability rõ ràng.
+Do not check **every** downstream service in readiness if non-critical services can degrade gracefully while core routes keep working. For multi-purpose apps, consider separate backend pools or capability-scoped health checks.
 
-### 3.3. Startup: khi nào nên bắt đầu đánh giá liveness/readiness?
+### 3.3. Startup: when should liveness/readiness evaluation begin?
 
-Một WAR có thể cần migration, warm cache hoặc kết nối khởi tạo lâu. Startup check/initial delay ngăn việc system controller coi quá trình khởi động bình thường thành lỗi chết JVM.
+A WAR may run migrations, warm caches, or open initial connections slowly. Startup checks or initial delays prevent controllers from mistaking normal boot time for a dead JVM.
 
-Phân biệt:
+Distinguish:
 
-- **Startup check** cho biết ứng dụng đã qua giai đoạn khởi động.
-- **Readiness** cho biết đã đủ điều kiện nhận traffic, kể cả sau startup.
-- **Liveness** nhằm phát hiện trạng thái không thể tiến triển hoặc cần phục hồi bằng restart.
+- **Startup check:** reports when initialization has finished.
+- **Readiness:** reports ongoing eligibility to serve traffic even after startup.
+- **Liveness:** detects wedged states requiring a process restart.
 
-Với Kubernetes, startup probe thành công có thể mở đường cho liveness/readiness hoạt động theo cấu hình. Với HAProxy, thường không có một khái niệm "startupProbe" độc lập giống Kubernetes, nhưng bạn có thể sử dụng readiness endpoint, initial delays/warm-up và ngưỡng rise/fall.
+In Kubernetes, a passing startup probe gates when liveness/readiness begin. HAProxy lacks a separate `startupProbe` primitive, so you combine the readiness endpoint with initial warm-up delays and `rise`/`fall` thresholds.
 
-### 3.4. Ma trận phản hồi nên thiết kế
+### 3.4. Response matrix to design
 
-| Tình huống | Liveness | Readiness | Hành động gợi ý |
+| Scenario | Liveness | Readiness | Suggested action |
 |---|---|---|---|
-| Tomcat process mới chạy, app đang warm-up | Pass nếu handler đã sẵn | Fail | Chưa route request |
-| Application chạy bình thường | Pass | Pass | Phục vụ |
-| Chủ động deploy/drain | Pass | Fail | Ngừng request mới, chờ in-flight |
-| Database bắt buộc gián đoạn tạm thời | Thường pass | Fail hoặc degrade theo capability | Không restart hàng loạt |
-| Một optional cache/CDN lỗi | Pass | Thường pass nếu có fallback | Ghi nhận degraded, không loại vô cớ |
-| Deadlock hoặc event loop/worker bị treo | Fail/timeout nếu probe bị ảnh hưởng | Fail/timeout | Điều tra và có thể restart |
-| JVM chết hoặc Connector không lắng nghe | Không kết nối được | Không kết nối được | Loại khỏi LB, phục hồi process |
+| Tomcat process booting, app warming up | Pass once handler is up | Fail | Hold off routing requests |
+| Application running normally | Pass | Pass | Serve traffic |
+| Planned deploy/drain | Pass | Fail | Stop new requests, finish in-flight |
+| Mandatory DB briefly unreachable | Usually pass | Fail or degrade by capability | Avoid mass restarts |
+| Optional cache/CDN down | Pass | Usually pass if fallback exists | Report degraded; don't eject blindly |
+| Deadlock or worker/event loop wedged | Fail/timeout if probe hits it | Fail/timeout | Investigate and potentially restart |
+| JVM dead or Connector not listening | Connection fails | Connection fails | Eject from LB, restart process |
 
-Một probe được xử lý bởi **cùng Connector và worker pool** như traffic thật có thể phát hiện tình trạng bão hòa tốt hơn một probe hoàn toàn tách biệt; nhưng nếu health check bị ngăn bởi rate limiting hoặc authentication không phù hợp, nó có thể tạo false negative.
+A probe handled by **the same Connector and worker pool** as real traffic catches thread starvation better than an isolated management port—provided rate limiting or auth filters do not accidentally trigger false negatives on the probe.
 
-## 4. Thiết kế endpoint readiness cho ứng dụng Tomcat
+## 4. Designing a readiness endpoint for Tomcat apps
 
-Endpoint phải có hợp đồng rõ, idempotent, thời gian phản hồi ngắn và không tiết lộ nội tình. Với WAR ở Context `/orders`:
+Endpoints need a clear contract, idempotency, low latency, and zero leakage of internals. For a WAR at Context `/orders`:
 
 ~~~text
 GET /orders/internal/live
 GET /orders/internal/ready
 ~~~
 
-Không gọi path `/internal/ready` khi gửi trực tiếp tới Connector nếu Context path là `/orders`, trừ khi ứng dụng được deploy dưới root. Health check cần đi tới **đúng Context, đúng Host, đúng port**.
+Do not probe `/internal/ready` against the Connector when the Context path is `/orders`, unless deployed at root. Probes must hit **the exact Context, Host, and port**.
 
-### 4.1. Mẫu Servlet tối giản
+### 4.1. Minimal Servlet pattern
 
-Ví dụ sau dùng Jakarta Servlet (Tomcat thuộc thế hệ Jakarta); không phụ thuộc framework. Trạng thái readiness được giữ trong process; sau mỗi redeploy classloader mới sẽ tạo gate mới ở trạng thái false.
+This Jakarta Servlet example (for Jakarta-era Tomcat) uses zero external frameworks. Readiness state stays in-process; each redeploy creates a fresh classloader with the gate initialized to `false`.
 
 ~~~java
 package com.example.orders.health;
@@ -219,7 +219,7 @@ public final class ReadinessGate {
 }
 ~~~
 
-Servlet trả 200/503:
+Servlet returning `200`/`503`:
 
 ~~~java
 package com.example.orders.health;
@@ -249,19 +249,19 @@ public class HealthServlet extends HttpServlet {
 }
 ~~~
 
-**Phần tích hợp còn bắt buộc:** code khởi động ứng dụng phải gọi `ReadinessGate.markReady()` **sau khi** các thành phần thiết yếu hoàn tất khởi tạo; quy trình drain gọi `markUnready()` **trước khi** dừng nhận traffic. Nếu không gọi `markReady()`, readiness luôn trả 503, đúng với cách thiết kế gate fail-closed của ví dụ.
+**Mandatory integration:** application startup code must invoke `ReadinessGate.markReady()` **after** essential initialization completes; drain procedures must invoke `markUnready()` **before** stopping traffic. Without calling `markReady()`, readiness always returns `503`—deliberately fail-closed.
 
-Không coi servlet này là triển khai health production hoàn chỉnh: nó chỉ minh họa giao thức và state gate. Cần bổ sung lifecycle hooks, dependency checks có giới hạn thời gian, metrics và tests theo kiến trúc ứng dụng. Servlet cũng chỉ gọi đúng khi Context đã được Tomcat deploy thành công.
+Do not treat this servlet as a complete production health framework: it only illustrates the protocol and state gate. Add lifecycle hooks, time-bounded dependency checks, metrics, and tests matching your architecture. Note also that the Servlet only responds once Tomcat successfully deploys the Context.
 
-### 4.2. Khi nào nên kiểm tra database?
+### 4.2. When should readiness check the database?
 
-Có hai cách:
+Two common patterns:
 
-**Kiểm tra đồng bộ trên mỗi probe:** gọi một truy vấn nhẹ rồi trả health result. Dễ hiểu nhưng mỗi health checker/instance liên tục gây tải thêm cho database; nếu database chậm, probe có thể kéo dài và tạo cascade.
+**Synchronous check per probe:** runs a lightweight query on every probe. Simple, yet every health checker/instance generates continuous DB load; if the DB slows down, probes stall and cascade.
 
-**Kiểm tra bất đồng bộ rồi cache trạng thái:** một health monitor chạy định kỳ có timeout, cập nhật trạng thái/expiry; readiness handler đọc trạng thái gần nhất. Cách này giới hạn tải và latency endpoint, nhưng phải có giới hạn độ cũ và trả "unready" nếu không thể chứng minh health trong thời gian cho phép.
+**Asynchronous cached check:** a background monitor runs periodically with tight timeouts and caches state with an expiry; the readiness handler reads the latest cached state. This bounds DB load and probe latency, while marking unready if fresh health cannot be proved within the staleness window.
 
-Ví dụ tiêu chí:
+Example criteria:
 
 ~~~text
 ready = applicationInitialized
@@ -270,50 +270,50 @@ ready = applicationInitialized
         AND criticalConfigLoaded
 ~~~
 
-Không đưa health probe vào logic thanh toán, tạo đơn hàng mới hay gửi message có side effect. Kiểm tra dependency nên là thao tác **read-only, bounded, có timeout và có quyền tối thiểu**.
+Never place payments, order creation, or side-effecting messaging inside health probes. Dependency checks must be **read-only, bounded, timed out, and least-privilege**.
 
-### 4.3. Tránh false positive và false negative
+### 4.3. Avoiding false positives and false negatives
 
-**False positive:** endpoint trả 200 dù request thực tế thất bại, ví dụ chỉ kiểm tra Servlet được gọi nhưng pool database đã cạn.
+**False positive:** endpoint returns `200` while real requests fail—for example, checking only that the Servlet responds while the DB pool is exhausted.
 
-**False negative:** endpoint trả 503 vì một tùy chọn không quan trọng bị lỗi hoặc vì probe bị security filter chặn 401, dù ứng dụng vẫn phục vụ tốt.
+**False negative:** endpoint returns `503` because a non-essential option failed or a security filter blocked the probe with `401`, even though the app serves fine.
 
-Endpoint tốt phải diễn giải đúng **khả năng phục vụ của pool**. Nếu cùng Tomcat phục vụ orders và reports với dependency khác nhau, một endpoint chung có thể không mô tả đầy đủ; cân nhắc tách traffic route/pool hoặc health theo chức năng quan trọng.
+A good endpoint accurately reflects **the pool's ability to serve**. If one Tomcat serves both `orders` and `reports` with different dependencies, a single shared check may mislead; consider separate traffic pools or capability-specific checks.
 
-### 4.4. Bảo vệ health endpoint
+### 4.4. Securing health endpoints
 
-Health URL phải được load balancer gọi được mà không gây vòng login/redirect, nhưng không vì thế phải public ra Internet.
+Health URLs must be reachable by the load balancer without login redirects, yet need not be exposed to the Internet.
 
-- Chỉ cho phép từ proxy/health checker subnet hoặc qua kênh mTLS/mesh tin cậy.
-- Không in stack trace, JDBC URL, secret, tên user hay danh sách host nội bộ.
-- Dùng response nhỏ, ổn định; đừng trả JSON lớn với toàn bộ dependency tree.
-- Không để CDN/cache proxy giữ kết quả health cũ; dùng `Cache-Control: no-store`.
-- Không dùng cùng endpoint lộ nhiều chi tiết như actuator diagnostics mà không có kiểm soát truy cập.
+- Restrict access to proxy/health-checker subnets or trusted mTLS/mesh channels.
+- Never print stack traces, JDBC URLs, secrets, usernames, or internal host lists.
+- Keep responses small and deterministic; avoid huge JSON dependency trees.
+- Prevent CDN/cache proxies from caching stale health states via `Cache-Control: no-store`.
+- Do not expose detailed diagnostic endpoints like full actuators on the same unauthenticated path.
 
-Khi backend yêu cầu HTTP Host header để map đúng Tomcat Host, health checker phải gửi Host đúng. Nếu HTTPS backend, SNI và certificate verification cần khớp backend hostname.
+When backends rely on HTTP `Host` headers to select a Tomcat `Host`, the checker must send the exact `Host`. Over HTTPS backends, align SNI and certificate verification with the backend hostname.
 
-## 5. Những lý do một instance bị đánh dấu unhealthy
+## 5. Reasons an instance gets marked unhealthy
 
-Không phải mọi lỗi đều xảy ra ở tầng Java application:
+Not all faults occur in Java application code:
 
-| Nhóm lỗi | Ví dụ | Kiểm tra tương ứng |
+| Failure layer | Examples | Corresponding check |
 |---|---|---|
-| Process/JVM | JVM exit, OOM, stop service | OS supervisor, container status |
-| Connector | Port không listen, accept queue đầy, TLS handshake thất bại | TCP/TLS probe, Connector logs |
-| Deployment | WAR fail, Context `/orders` không có | HTTP check đúng Context, Catalina logs |
-| Worker concurrency | `maxThreads`/Executor bão hòa, request xếp hàng | Active threads, p95/p99 latency |
-| Dependency | Connection pool cạn, DB/messaging không sẵn sàng | Bounded readiness dependency checks |
-| Proxy config | Sai path, Host, scheme, upstream address | Manual direct probe và proxy logs |
-| Resource pressure | Heap, GC pause, CPU, disk I/O | JVM metrics, system metrics |
-| Draining | Instance chủ động trả 503 readiness | Deployment/orchestration state |
-| Security mismatch | Health URL bị 401/403 hoặc redirect login | Auth/filter/Valve/allowlist |
-| Routing/network | DNS, firewall, NAT, packet loss | Network telemetry và layer-4 checks |
+| Process/JVM | JVM exit, OOM, service stopped | OS supervisor, container status |
+| Connector | Port not listening, full accept queue, TLS handshake failure | TCP/TLS probe, Connector logs |
+| Deployment | WAR failed deploy, `/orders` Context missing | HTTP check on exact Context, Catalina logs |
+| Worker concurrency | `maxThreads`/Executor saturated, queued requests | Active threads, p95/p99 latency |
+| Dependency | Connection pool exhausted, DB/broker unavailable | Bounded readiness dependency checks |
+| Proxy config | Wrong path, `Host`, scheme, upstream address | Direct manual probe and proxy logs |
+| Resource pressure | Heap, GC pauses, CPU, disk I/O | JVM metrics, system metrics |
+| Draining | Instance intentionally returning `503` readiness | Deployment/orchestration state |
+| Security mismatch | Health URL returns `401`/`403` or login redirect | Auth/filter/Valve/allowlist |
+| Routing/network | DNS, firewall, NAT, packet loss | Network telemetry and L4 checks |
 
-Khi backend bị loại, cần xác định **lý do do ứng dụng tự báo unready hay do checker không kết nối được**. Hai nhóm có phương án xử lý khác nhau.
+When a backend is ejected, distinguish whether **the app explicitly reported unready** or **the checker failed to connect**. Each requires different remediation.
 
-## 6. Ví dụ HAProxy: active HTTP readiness check
+## 6. HAProxy example: active HTTP readiness checks
 
-HAProxy là một load balancer có thể kiểm tra HTTP endpoint của từng upstream rồi đánh dấu server `UP` hoặc `DOWN`. Ví dụ fragment backend (HAProxy phiên bản hỗ trợ cú pháp `http-check send` và `http-check expect`):
+HAProxy can poll an HTTP endpoint on each upstream and mark servers `UP` or `DOWN`. Example backend fragment (for HAProxy versions supporting `http-check send` and `http-check expect`):
 
 ~~~haproxy
 backend orders_tomcat
@@ -331,25 +331,25 @@ backend orders_tomcat
     server tomcat-c 10.20.0.13:8080 check
 ~~~
 
-Các IP thuộc mạng lab, không phải topology production thực tế. Đây là **phần cấu hình backend**; frontend bind, TLS termination, logging, security và timeouts cần được định nghĩa bởi cấu hình HAProxy đầy đủ. Đường dẫn `/orders/internal/ready` giả định WAR có Context path `/orders`. Nếu WAR được triển khai thành `ROOT.war`, path thực tế cần thay đổi.
+IPs represent a lab network, not real production topology. This is only the **backend section**; frontend binds, TLS termination, logging, security, and timeouts belong in a full HAProxy config. `/orders/internal/ready` assumes the WAR deploys at `/orders`; adjust if deployed as `ROOT.war`.
 
-Giải thích:
+Explanation:
 
-| Cấu hình | Ý nghĩa |
+| Setting | Meaning |
 |---|---|
-| `mode http` | HAProxy xử lý HTTP semantics cho traffic backend |
-| `balance roundrobin` | Phân phối đều theo lịch khi tất cả server đủ điều kiện |
-| `option httpchk` | Bật active HTTP check |
-| `http-check send ...` | Gửi GET với URL và Host được chỉ định |
-| `http-check expect status 200` | Chỉ coi HTTP 200 là kết quả phù hợp |
-| `inter 3s` | Khoảng kiểm tra thông thường giữa các probes |
-| `fall 3` | Cần các kết quả fail liên tiếp theo cơ chế health check trước khi đánh DOWN |
-| `rise 2` | Cần các kết quả pass liên tiếp trước khi đánh UP |
-| `server ... check` | Đăng ký backend server và bật check trên server đó |
+| `mode http` | HAProxy applies HTTP semantics to backend traffic |
+| `balance roundrobin` | Rotates across eligible healthy servers |
+| `option httpchk` | Enables active HTTP checks |
+| `http-check send ...` | Sends `GET` with the specified URI and `Host` |
+| `http-check expect status 200` | Treats only HTTP `200` as healthy |
+| `inter 3s` | Normal interval between probes |
+| `fall 3` | Consecutive failures required to mark `DOWN` |
+| `rise 2` | Consecutive passes required to mark `UP` |
+| `server ... check` | Registers backend server and enables health checks on it |
 
-Không nên suy ra ngưỡng này là cấu hình tối ưu mặc định. Phải cân đối **thời gian phát hiện** với chi phí false positive, đặc biệt trong môi trường GC pause, mạng không ổn định hoặc database có độ trễ biến thiên. Một checker có timeout ngắn hơn latency bình thường của endpoint sẽ gây flapping.
+Do not assume these numbers are universally optimal defaults. Balance **detection speed** against false positives, especially with GC pauses, jittery networks, or variable DB latency. A check timeout shorter than normal endpoint latency causes flapping.
 
-### 6.1. Điều gì xảy ra khi tomcat-b bị lỗi?
+### 6.1. What happens when `tomcat-b` fails?
 
 ~~~mermaid
 sequenceDiagram
@@ -369,11 +369,11 @@ sequenceDiagram
     LB->>LB: Mark B UP / eligible again
 ~~~
 
-Sau khi B bị đánh DOWN, load balancer **thường ngừng chọn B cho request mới**, nhưng **không có nghĩa mọi kết nối đang hoạt động bị cắt ngay**. Chính sách close connection, retry và xử lý in-flight phụ thuộc phần mềm/proxy configuration và cách backend bị down (health check, manual maintenance hay process failure).
+Once B is marked `DOWN`, the load balancer **stops picking B for new requests**, though that **does not necessarily sever every active connection immediately**. Connection closing, retries, and in-flight handling depend on proxy settings and how B went down (health check, manual maintenance, or process crash).
 
-### 6.2. Health checker phải gọi được đúng backend
+### 6.2. The health checker must reach the exact backend
 
-Để xác nhận việc cấu hình:
+Verify configuration with:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -381,11 +381,11 @@ curl --fail-with-body --silent --show-error \
   http://10.20.0.11:8080/orders/internal/ready
 ~~~
 
-Tùy phiên bản curl, cờ `--fail-with-body` có thể không có; dùng `curl -i` hoặc `--fail` theo khả năng công cụ. Nếu Tomcat nằm sau một HTTPS connector backend, phải thay scheme, cấu hình SNI/certificate và health check transport đúng. **Không dùng HTTP check trên cổng TLS rồi kết luận Tomcat chết khi handshake thất bại.**
+Depending on `curl` version, `--fail-with-body` may not exist; use `curl -i` or `--fail`. If Tomcat sits behind a backend HTTPS Connector, switch scheme, configure SNI/certificates, and align check transport. **Never point a plaintext HTTP check at a TLS port and assume Tomcat died when the handshake fails.**
 
-### 6.3. Không đi health check qua chính load balancer
+### 6.3. Never run health checks through the load balancer itself
 
-Một lỗi thiết kế:
+Design flaw:
 
 ~~~text
 HAProxy health check for tomcat-b
@@ -395,24 +395,24 @@ HAProxy health check for tomcat-b
   -> 200
 ~~~
 
-Checker sẽ nhận tín hiệu 200 từ **A** nhưng lại dùng nó để đánh giá **B**; B bị hỏng vẫn có thể được coi là khỏe. Active probe nên kết nối **trực tiếp tới backend được kiểm tra** hoặc qua một kênh xác thực mà vẫn xác định đích tới đúng backend đó.
+The checker gets `200` from **A** and credits **B**, keeping a broken B in rotation. Active probes must connect **directly to the backend being evaluated** or via an authenticated path guaranteed to hit that exact node.
 
-### 6.4. Health checks và proxy timeouts
+### 6.4. Health checks and proxy timeouts
 
-Phải có timeout cho **connect** và **response**. Nếu health endpoint chậm, checker cần quyết định thời gian chờ hợp lý. Ví dụ tách bạch:
+Set timeouts for both **connect** and **response**. If the health endpoint stalls, the checker needs bounded wait times. Separate:
 
-- Thời gian connect tới backend.
-- Thời gian tối đa chờ phản hồi check.
-- Chu kỳ giữa các check.
-- Số lần fail/pass trước khi chuyển trạng thái.
+- Backend connect timeout.
+- Max wait for check response.
+- Interval between checks.
+- Failure/success thresholds for state changes.
 
-Chỉ tăng timeout để che một endpoint bị block bởi database là không đủ: hãy xác định thread pool, dependency và đường gọi thực sự của health code.
+Raising probe timeouts alone to hide a DB-blocked endpoint is insufficient: inspect thread pools, dependencies, and what code the health handler executes.
 
-## 7. Các proxy khác: hành vi không đồng nhất
+## 7. Other proxies: behaviors are not identical
 
-### 7.1. NGINX upstream và passive failure
+### 7.1. NGINX upstream and passive failures
 
-Với NGINX Open Source thông dụng, upstream có thể dùng `max_fails` và `fail_timeout` cho **passive** failures:
+In standard NGINX Open Source, upstreams use `max_fails` and `fail_timeout` for **passive** failures:
 
 ~~~nginx
 upstream orders_backend {
@@ -432,13 +432,13 @@ server {
 }
 ~~~
 
-Snippet trên minh họa hành vi upstream; cổng `8088` là lab và **không thay thế** cấu hình public HTTPS, firewall, forwarded headers và các timeout cần thiết. Các directive `max_fails`/`fail_timeout` không tự tạo request định kỳ `GET /internal/ready`. Nếu cần active check với NGINX, phải xác minh tính năng, edition hoặc module/controller hỗ trợ của môi trường.
+This snippet demonstrates upstream behavior; port `8088` is for lab use and **does not replace** public HTTPS, firewalls, forwarded headers, or timeouts. `max_fails`/`fail_timeout` do not send periodic `GET /internal/ready` probes. Active checks in NGINX depend on edition, modules, or external controllers.
 
-**Lưu ý riêng:** upstream chỉ có một server có thể có các trường hợp đặc biệt đối với failed-server marking; không nên suy mặc định của một cluster nhiều node sang cấu hình chỉ một node.
+**Special caveat:** single-server upstreams behave differently for failed-server marking; never extrapolate multi-node cluster behavior to a one-node upstream.
 
-### 7.2. Apache HTTP Server làm reverse proxy
+### 7.2. Apache HTTP Server as reverse proxy
 
-Apache HTTP Server có thể kết hợp `mod_proxy`, `mod_proxy_http`, `mod_proxy_balancer` và một số load balancing method. Ví dụ backend pool cơ bản:
+Apache HTTP Server combines `mod_proxy`, `mod_proxy_http`, `mod_proxy_balancer`, and balancing methods. Basic backend pool:
 
 ~~~apache
 <Proxy "balancer://orders-cluster">
@@ -452,24 +452,24 @@ ProxyPass "/orders/" "balancer://orders-cluster/orders/"
 ProxyPassReverse "/orders/" "balancer://orders-cluster/orders/"
 ~~~
 
-Các `route` minh họa khả năng định danh worker; chúng **không tự bật sticky sessions**. Khi cần sticky, phải cấu hình proxy/balancer và session route tương ứng trong Tomcat (`jvmRoute` hoặc chính sách khác), tránh chỉ đặt tên route mà cho rằng request cùng user sẽ giữ nguyên node.
+The `route` labels identify workers; they **do not turn on sticky sessions automatically**. Stickiness requires configuring both the balancer and Tomcat's `jvmRoute` (or another policy)—merely naming routes will not keep a user on one node.
 
-**Active health check** ở Apache HTTP Server cần xem `mod_proxy_hcheck`, `hcmethod`/`hcuri`/`hcinterval` và version tương ứng; một `BalancerMember` trần như trên **không đủ** để bảo đảm chủ động gọi HTTP readiness. Nếu dùng `mod_jk` thay vì HTTP proxy, trạng thái worker, ping, recovery và stickiness có semantics riêng của mod_jk.
+**Active health checks** in Apache HTTP Server require `mod_proxy_hcheck`, `hcmethod`/`hcuri`/`hcinterval`, and compatible versions; bare `BalancerMember` entries **do not** actively poll HTTP readiness. If using `mod_jk` instead of HTTP proxying, worker state, cping/cpong, recovery, and stickiness follow `mod_jk` semantics.
 
-### 7.3. Cloud LB, ingress và service mesh
+### 7.3. Cloud LB, ingress, and service mesh
 
-Trong cloud hoặc Kubernetes, một service có thể bị loại khỏi pool dựa trên:
+In cloud or Kubernetes environments, targets get removed based on:
 
-- Health check của external load balancer.
-- Kubernetes Endpoint/EndpointSlice readiness.
+- External load-balancer health checks.
+- Kubernetes `Endpoint`/`EndpointSlice` readiness.
 - Ingress controller configuration.
-- Service mesh outlier detection, retries hoặc active checks.
+- Service mesh outlier detection, retries, or active probes.
 
-Phân biệt **ai thực sự ra quyết định**. Pod readiness fail không đồng nghĩa ngay tức khắc mọi cloud load balancer đã xóa target, vì state có thể cần thời gian đồng bộ. Ngược lại, cloud LB có thể tự đánh target unhealthy dù Pod readiness vẫn báo pass.
+Identify **who actually makes the routing decision**. A failing Pod readiness probe does not instantaneously purge every cloud LB target—syncing takes time. Conversely, a cloud LB can mark a target unhealthy even while Pod readiness passes.
 
-## 8. Chống flapping bằng thresholds và hysteresis
+## 8. Preventing flapping with thresholds and hysteresis
 
-Nếu instance thay đổi nhanh giữa UP và DOWN, traffic có thể dao động và gây cascading failure. Hiện tượng đó gọi là **flapping**.
+If an instance oscillates rapidly between `UP` and `DOWN`, traffic surges unpredictably and can trigger cascading failures. That oscillation is **flapping**.
 
 ~~~mermaid
 flowchart LR
@@ -479,45 +479,45 @@ flowchart LR
     D -.->|one transient success| D
 ~~~
 
-Hai ngưỡng **fall** và **rise** tạo hysteresis: không chuyển trạng thái ngay khi gặp một probe thất bại hoặc thành công ngắn ngủi.
+Two thresholds—**fall** and **rise**—create hysteresis so single transient glitches or brief blips do not flip state immediately.
 
-### 8.1. Chọn ngưỡng theo thực tế
+### 8.1. Choosing realistic thresholds
 
-Các yếu tố phải cân đối:
+Balance these factors:
 
-- Health endpoint p95/p99 latency và GC pause.
-- Network jitter, DNS/load balancer hop và TLS handshake overhead.
-- Thời gian tối đa chấp nhận tiếp tục gửi traffic tới instance lỗi.
-- Thời gian warm-up application/database pool sau restart.
-- Số nodes trong pool và tỷ lệ dự phòng capacity.
-- Mức độ rủi ro khi tái nhập backend chưa ổn định.
+- Health endpoint p95/p99 latency and GC pauses.
+- Network jitter, DNS/LB hops, and TLS handshake overhead.
+- Maximum tolerable window sending traffic to a failing instance.
+- App/DB pool warm-up time after restart.
+- Pool size and spare capacity headroom.
+- Risk of re-admitting an unstable backend too early.
 
-Ngưỡng quá nhạy khiến instance khỏe bị loại do transient failure. Ngưỡng quá chậm khiến proxy tiếp tục gửi request tới instance hỏng lâu hơn. **Không dùng một ngưỡng chung** cho tất cả dịch vụ có đặc tính response khác nhau mà không đo.
+Overly sensitive thresholds eject healthy nodes on tiny blips. Overly sluggish thresholds keep sending user traffic to broken nodes. **Never apply one universal threshold** across services with different latency profiles without measuring.
 
-### 8.2. Health threshold không thay thế alert threshold
+### 8.2. Health thresholds do not replace alert thresholds
 
-LB có thể quyết định routing sau vài lỗi, còn monitoring có thể alert theo tỷ lệ instance unhealthy trong một khoảng thời gian. Cần thiết kế cả hai:
+The LB makes routing decisions after a few failed probes, while monitoring alerts on unhealthy ratios over time. Design both:
 
-| Chính sách | Câu hỏi | Hành động |
+| Policy | Question | Action |
 |---|---|---|
-| Health threshold | Có nên route request mới tới instance này? | UP/DOWN |
-| Alert threshold | Cụm đang có rủi ro cần người xử lý không? | Gửi cảnh báo |
-| Autoscaling threshold | Có cần tăng/giảm capacity không? | Scale out/in |
-| Incident threshold | Hệ thống có mất SLO hoặc tính sẵn sàng không? | Kích hoạt runbook |
+| Health threshold | Should new requests go to this instance? | `UP`/`DOWN` |
+| Alert threshold | Is the cluster at risk needing human attention? | Fire alert |
+| Autoscaling threshold | Should capacity scale out or in? | Scale out/in |
+| Incident threshold | Is the system breaching SLOs or availability? | Trigger runbook |
 
-Nếu ba node đều mất readiness do cùng một database down, tự scale thêm nhiều Tomcat nodes có thể **tăng tải** lên database chứ không giải quyết lỗi.
+If all three nodes lose readiness because the shared database went down, autoscaling more Tomcat nodes **adds load** to the database instead of fixing the outage.
 
-### 8.3. Slow start khi trở lại pool
+### 8.3. Slow start when rejoining the pool
 
-Một node mới qua `rise` có thể chưa có cache nóng, JIT warm-up hoặc đầy đủ connection pool. Nếu LB đưa nó vào nhận phần traffic ngang bằng node đã chạy lâu, node có thể tái quá tải rồi lại DOWN.
+A node that just passed `rise` may still have cold caches, cold JIT compilation, or partially filled connection pools. Sending full equal traffic immediately can overload it and knock it `DOWN` again.
 
-Khi proxy hỗ trợ **slow start/weight ramp-up**, có thể bắt đầu bằng tỷ trọng thấp rồi tăng dần sau khi ổn định. HAProxy có cơ chế `slowstart` trên server ở các phiên bản hỗ trợ; cần kiểm tra phiên bản và loại load balancing algorithm. Điều này khác với ngưỡng `rise`: *rise* xác nhận trở lại trạng thái đủ điều kiện, còn *slow start* giảm tải trong giai đoạn vừa tái nhập.
+When the proxy supports **slow start / weight ramp-up**, start with reduced traffic weight and ramp up as it stabilizes. HAProxy supports `slowstart` on supported versions and algorithms. This complements `rise`: *rise* confirms basic eligibility, while *slow start* cushions initial load on reentry.
 
-Nếu dùng weighted routing, đặt trọng số phù hợp capacity từng Tomcat instance; không bắt buộc mọi JVM có cùng heap/CPU đều nhận được cùng số request nếu workload và session distribution khác nhau.
+With weighted routing, align weights with real Tomcat instance capacity; not all JVMs necessarily share identical heap/CPU or session load.
 
-## 9. Graceful draining trước bảo trì hoặc rolling deployment
+## 9. Graceful draining before maintenance or rolling deployments
 
-**Loại instance vì lỗi** và **chủ động drain để bảo trì** là hai sự kiện khác nhau. Khi instance gặp lỗi cứng, LB cần dừng gửi traffic nhanh. Khi chuẩn bị deploy, nên cho request hiện tại hoàn tất:
+**Ejecting a broken instance** and **draining for planned maintenance** are distinct events. When an instance fails hard, stop sending traffic fast. Before a deploy, let current requests finish cleanly:
 
 ~~~mermaid
 sequenceDiagram
@@ -538,52 +538,52 @@ sequenceDiagram
     LB->>LB: Return B to pool, optionally slow start
 ~~~
 
-Thứ tự chính xác phụ thuộc proxy, automation và cách service shutdown. Nếu có HAProxy runtime API hoặc orchestrator điều khiển trạng thái trực tiếp, có thể drain ở LB **trước** hoặc đồng thời đánh readiness false. Điểm bắt buộc là **đừng bắt đầu stop process khi nó vẫn đang nhận request mới mà không có kế hoạch xử lý**.
+Exact sequencing depends on proxy, automation, and shutdown mechanics. If you have HAProxy's Runtime API or an orchestrator controlling LB state directly, drain at the LB **before** or alongside flipping readiness to false. The non-negotiable rule: **never begin stopping a process while it still receives new requests without a handling plan**.
 
-### 9.1. Drain không nhất thiết đóng các connection cũ
+### 9.1. Draining does not always close existing connections
 
-Với HTTP/1.1 keep-alive, HTTP/2 multiplexing, long polling, streaming hoặc WebSocket, một kết nối có thể sống lâu. Thậm chí sau khi instance bị loại khỏi lựa chọn request mới, client vẫn có thể dùng connection đang tồn tại nếu proxy/backend policy cho phép.
+With HTTP/1.1 keep-alive, HTTP/2 multiplexing, long polling, streaming, or WebSockets, connections stay open for a long time. Even after a node leaves new-request selection, clients may continue using open sockets if proxy/backend policies permit.
 
-Do đó cần chính sách:
+Therefore, define a policy to:
 
-- Ngừng tạo request/stream mới tới backend draining theo khả năng proxy.
-- Đợi các request đang xử lý hoàn tất trong một **drain timeout** hữu hạn.
-- Nếu còn WebSocket/streaming lâu, quyết định cơ chế thông báo/reconnect.
-- Sau deadline, đóng hoặc chuyển kết nối theo policy, không giữ mãi một instance.
+- Stop opening new requests/streams to the draining backend per proxy capabilities.
+- Wait for in-flight requests to finish within a bounded **drain timeout**.
+- For long-lived WebSockets/streams, send reconnect/close notices cleanly.
+- After the deadline, close or shift remaining sockets per policy instead of hanging indefinitely.
 
-Không gọi `kill -9` hay tắt JVM đột ngột như đường đi mặc định của rolling deployment.
+Never use `kill -9` or abrupt JVM kills as the default rolling-deploy path.
 
-### 9.2. Tomcat graceful shutdown và application lifecycle
+### 9.2. Tomcat graceful shutdown and application lifecycle
 
-Tomcat có lifecycle của Connector, Context, Servlet và các thread/resource được quản lý. Ứng dụng phải dừng nhận công việc mới ở các queue/workers do nó tạo, cho công việc đang làm thời gian hoàn tất và giải phóng resource. Với embedded Tomcat/Spring Boot, có cấu hình graceful shutdown của framework nếu phiên bản hỗ trợ.
+Tomcat manages lifecycles across Connectors, Contexts, Servlets, and managed resources. Applications must also stop accepting new work into custom queues/executors, let active tasks finish, and release resources. Embedded Tomcat/Spring Boot provides framework graceful-shutdown settings where supported.
 
-Không suy rằng chỉ bật một cờ `server.shutdown=graceful` ở Spring Boot thì external Tomcat nhận được signal từ framework này. Với WAR trên Tomcat độc lập, quá trình dừng/redeploy do **container và deployment controller** kiểm soát, cần tích hợp readiness và drain với thành phần bên ngoài.
+Do not assume setting `server.shutdown=graceful` in Spring Boot controls an external standalone Tomcat's stop signals. For WARs on standalone Tomcat, shutdown/redeploy is driven by **the container and deployment controller**, requiring coordinated readiness and external draining.
 
-### 9.3. Quy trình bảo trì từng node
+### 9.3. Per-node maintenance procedure
 
-1. Kiểm tra cụm còn đủ số nodes/capacity khi một node bị rút.
-2. Chọn một node để drain, ghi deployment identifier.
-3. Rút node khỏi target selection hoặc chuyển readiness false.
-4. Quan sát số active requests, open connections và in-flight sessions.
-5. Chờ drain deadline; xử lý request dài theo runbook.
-6. Dừng/redeploy/restart node theo quy trình.
-7. Kiểm tra startup, WAR version, readiness và smoke tests.
-8. Đưa node trở lại pool với rise threshold và slow start nếu cần.
-9. Chỉ sau khi node ổn định mới chuyển sang node kế tiếp.
+1. Verify the cluster retains enough healthy nodes/capacity with one node removed.
+2. Pick one node to drain and record the deployment identifier.
+3. Remove the node from target selection or set readiness to `false`.
+4. Watch active requests, open connections, and in-flight sessions drop.
+5. Wait up to the drain deadline; handle lingering connections per runbook.
+6. Stop, redeploy, and restart the node cleanly.
+7. Verify startup, WAR version, readiness, and smoke tests.
+8. Reintroduce the node via `rise` threshold and slow start if used.
+9. Proceed to the next node only after stability is confirmed.
 
-Nếu cụm có hai node và một node đang lỗi, không nên rút node còn lại để deploy mà không có kế hoạch capacity hoặc downtime rõ ràng.
+In a two-node cluster where one node is already failing, never drain the sole surviving node for a deploy without an explicit capacity or maintenance-window plan.
 
-### 9.4. Phân biệt trạng thái tạm thời và maintenance
+### 9.4. Separating temporary unready state from maintenance
 
-Một node tự báo readiness 503 có thể trở lại UP khi probe pass. Một node được đặt **maintenance** vì điều tra bảo mật hoặc cấu hình lỗi thường không nên tự tái nhập khi endpoint bất ngờ trả 200.
+A node self-reporting readiness `503` can rejoin `UP` once probes pass. A node placed in **maintenance** for a security investigation or broken config should never auto-rejoin just because an endpoint starts returning `200`.
 
-Một số LB cho phép đánh trạng thái admin `MAINT`/`DRAIN` tách khỏi health status. Cần kiểm tra trạng thái thủ công lẫn automated để tránh node bị người vận hành loại vì sự cố nghiêm trọng nhưng controller lại tự động bật lại.
+Some LBs maintain administrative states like `MAINT`/`DRAIN` independently from health status. Track both manual and automated states so automation does not accidentally re-enable a node isolated by an operator during an incident.
 
-## 10. Sticky sessions, jvmRoute và failover
+## 10. Sticky sessions, `jvmRoute`, and failover
 
-Một trong những hậu quả thường bị bỏ sót khi loại instance là **trạng thái phiên (session state)** của người dùng.
+An often-overlooked consequence of ejecting an instance is **user session state**.
 
-Giả sử người dùng đã đăng nhập vào Tomcat A và session chỉ tồn tại trong RAM của A. Khi A bị loại, proxy chuyển request của cùng người dùng đến B. Nếu B không có dữ liệu session, ứng dụng có thể coi người dùng như chưa đăng nhập hoặc mất dữ liệu phiên.
+Suppose a user logs into Tomcat A and their session exists solely in A's RAM. When A is removed, the proxy sends the user's next request to B. Without session data on B, the app treats the user as logged out or loses session state.
 
 ~~~mermaid
 sequenceDiagram
@@ -601,17 +601,17 @@ sequenceDiagram
     B-->>U: New/anonymous session or error
 ~~~
 
-Health checking chỉ giải quyết **routing eligibility**. Nó không tự làm các session có trên A xuất hiện ở B.
+Health checking solves **routing eligibility** only. It does not magically move sessions from A onto B.
 
 ### 10.1. Sticky sessions
 
-**Sticky** (session affinity) là chính sách cố gửi các request của cùng session về một backend khi backend ấy còn khỏe. Các chiến lược:
+**Stickiness** (session affinity) tries to send all requests of a session to the same backend while it stays healthy. Common mechanisms:
 
-- Dựa trên cookie do load balancer cấp.
-- Dựa trên route suffix của `JSESSIONID`.
-- Dựa trên hash của client IP hoặc header/cookie khác (cần thận trọng với NAT, privacy và phân phối tải).
+- Load-balancer-issued affinity cookies.
+- Route suffixes inside `JSESSIONID`.
+- Client IP or header/cookie hashing (use caution with NAT, privacy, and load skew).
 
-Tomcat có cơ chế `jvmRoute` ở Engine cho môi trường load balancing. Ví dụ **đoạn cấu hình Engine** trên A:
+Tomcat supports `jvmRoute` on `Engine` for load-balanced environments. Example **`Engine` snippet** on A:
 
 ~~~xml
 <Engine name="Catalina"
@@ -621,71 +621,71 @@ Tomcat có cơ chế `jvmRoute` ở Engine cho môi trường load balancing. V�
 </Engine>
 ~~~
 
-Trên B, dùng một `jvmRoute` khác, ví dụ `tomcat-b`. Khi session ID có route suffix, proxy có thể sử dụng suffix đó để chọn backend tương ứng **nếu proxy được cấu hình hỗ trợ**.
+On B, use a distinct `jvmRoute`, such as `tomcat-b`. When session IDs carry a route suffix, proxies can use that suffix to select the matching backend **if configured to support it**.
 
-Giá trị `jvmRoute` cần thống nhất với route name trong load balancer. **Chỉ đặt `jvmRoute` không tự cấu hình HAProxy/Apache HTTP Server/NGINX để sticky**.
+`jvmRoute` values must match the route names defined in the load balancer. **Setting `jvmRoute` alone does not configure HAProxy/Apache HTTP Server/NGINX to be sticky.**
 
-### 10.2. Sticky không bảo đảm session survive
+### 10.2. Stickiness does not guarantee session survival
 
-Nếu A hỏng hoặc bị rút khỏi pool, proxy có thể chuyển request đến B theo failover policy. Nếu session chỉ giữ trong A, B không có state. Các giải pháp cần được cân nhắc:
+If A crashes or is drained, the proxy shifts traffic to B per failover policy. If sessions lived only inside A, B lacks that state. Evaluate alternatives:
 
-| Cách quản lý session | Khi A lỗi | Chi phí / rủi ro |
+| Session strategy | When A fails | Cost / risk |
 |---|---|---|
-| Session local + sticky | Người dùng có thể mất session trên failover | Đơn giản nhưng không bảo đảm HA session |
-| Tomcat session replication | Node khác có thể giữ phiên đã được nhân bản | Cần cấu hình clustering, serialization, mạng và consistency |
-| External session store | B có thể đọc session từ nguồn dùng chung | Độ trễ và sự sẵn sàng phụ thuộc session backend |
-| Stateless token/client state | Backend xử lý request không phụ thuộc local session | Cần token security, revocation và state design đúng |
+| Local sessions + sticky | Users can lose sessions on failover | Simple, but no session HA |
+| Tomcat session replication | Peers hold replicated sessions | Needs clustering config, serialization, network, and consistency |
+| External session store | B reads sessions from shared backend | Latency and availability depend on session store |
+| Stateless tokens / client state | Any backend serves without local session | Requires strong token security, revocation, and state design |
 
-Tomcat hỗ trợ một số cơ chế clustering/Manager như `DeltaManager` và `BackupManager` ở những phiên bản phù hợp, nhưng **không tự bật session replication chỉ vì đặt các node sau proxy**. Việc nhân bản object trong session yêu cầu tuân thủ serialization/compatibility, có thể tăng network/memory và làm rollout khó hơn.
+Tomcat provides clustering Managers such as `DeltaManager` and `BackupManager` in supported versions, yet **never enables session replication automatically behind a proxy**. Replicating session objects requires strict serialization/version compatibility, adds network/memory load, and complicates rollouts.
 
-### 10.3. Rolling deployment và phiên không tương thích
+### 10.3. Rolling deployments and incompatible sessions
 
-Nếu phiên bản ứng dụng mới thay đổi cấu trúc object đặt trong `HttpSession`, session từ bản cũ có thể không deserialize được hoặc hành xử khác trên node mới. Trước rolling deploy, thiết kế:
+If a new app release changes the structure of objects stored in `HttpSession`, old sessions may fail deserialization or misbehave on updated nodes. Before rolling deploys, plan:
 
-- Backward-compatible session schema hoặc cơ chế migration.
-- Session timeout/expiration và chính sách logout rõ ràng.
-- Có hay không pin phiên về nhóm node theo version trong giai đoạn chuyển tiếp.
-- Thời gian drain cho long-lived sessions và rollback.
+- Backward-compatible session schemas or migration logic.
+- Clear session timeouts/expirations and logout policies.
+- Whether to pin sessions to versioned node groups during transition.
+- Drain windows for long-lived sessions and rollback compatibility.
 
-Tuyên bố “zero downtime” chỉ có ý nghĩa khi **cả in-flight requests lẫn session/business state** đều được xử lý đúng, không chỉ khi load balancer trả HTTP 200.
+"Zero downtime" means **both in-flight requests and session/business state** survive smoothly—not merely that the LB keeps returning HTTP `200`.
 
-### 10.4. Cookie và path
+### 10.4. Cookies and path
 
-Cookie `JSESSIONID` có thể gắn Path tương ứng Context. Nếu proxy rewrite `/orders` thành một prefix khác, route và cookie Path phải nhất quán. Sai Path hoặc Domain khiến browser không gửi cookie và tạo ấn tượng rằng load balancer làm mất session.
+`JSESSIONID` cookies typically carry a `Path` matching the Context. If the proxy rewrites `/orders` to another prefix, route and cookie `Path` must align. Wrong `Path` or `Domain` stops browsers from sending cookies, mimicking load-balancer session loss.
 
-Hãy phân biệt mất session vì backend failover với mất cookie vì reverse proxy rewrite, Secure/SameSite policy hoặc lỗi authentication.
+Always distinguish session loss due to backend failover from dropped cookies caused by reverse-proxy rewrites, `Secure`/`SameSite` policies, or auth bugs.
 
-## 11. Retry và failover: tránh nhân đôi side effect
+## 11. Retries and failover: avoiding duplicate side effects
 
-Khi upstream hỏng, proxy có thể thử backend khác. Nhưng **retry không phải thao tác luôn an toàn**.
+When an upstream fails, proxies may retry on another backend. Yet **retrying is not unconditionally safe**.
 
-Ví dụ:
+Example:
 
 ~~~text
 POST /orders
-  -> Tomcat A nhận request, ghi đơn hàng thành công
-  -> A mất kết nối trước khi client nhận response
-  -> Proxy retry POST trên B
-  -> B tạo đơn hàng thứ hai
+  -> Tomcat A receives request, commits order
+  -> A drops connection before client receives response
+  -> Proxy retries POST on B
+  -> B creates a second order
 ~~~
 
-Khách hàng thấy một request, nhưng hệ thống có thể ghi hai giao dịch. Hệ quả tương tự xuất hiện khi mạng timeout sau khi backend đã commit transaction.
+The customer clicked once, yet two orders were recorded. The same hazard arises when a network timeout fires after the backend already committed the transaction.
 
-### 11.1. Chọn retry theo HTTP semantics và nghiệp vụ
+### 11.1. Choosing retries by HTTP semantics and business rules
 
-| Loại request | Retry tự động | Điều kiện |
+| Request type | Auto-retry | Conditions |
 |---|---|---|
-| GET/HEAD không có side effect | Thường khả thi | Bounded retry, timeout budget và routing an toàn |
-| PUT/DELETE với semantics idempotent được triển khai đúng | Có thể | Kiểm soát concurrency, version/conditional requests |
-| POST tạo resource hoặc thanh toán | Không retry mù | Idempotency key, deduplication và logic transaction |
-| Streaming upload | Khó retry sau khi body đã gửi một phần | Client/proxy có thể cần buffer; xác định tính an toàn |
-| WebSocket/long-lived stream | Không coi như HTTP request thường | Reconnect, resume cursor và application protocol riêng |
+| Side-effect-free `GET`/`HEAD` | Usually feasible | Bounded retries, timeout budget, safe routing |
+| Properly idempotent `PUT`/`DELETE` | Conditional | Concurrency control, version/conditional requests |
+| `POST` creating resources or payments | Never retry blindly | Idempotency keys, deduplication, transactional guards |
+| Streaming uploads | Hard to retry once partial body sent | Client/proxy buffering needed; verify safety |
+| WebSocket/long-lived streams | Not like plain HTTP requests | Dedicated reconnect, resume cursor, and app protocol |
 
-“GET là an toàn” phụ thuộc ứng dụng tuân thủ HTTP semantics. Nếu GET vô tình thay đổi dữ liệu, proxy retry có thể lộ lỗi thiết kế. Việc truyền một phần request/response cũng ảnh hưởng khả năng replay body; cần hiểu khả năng buffer và điểm mà proxy quyết định retry.
+"`GET` is safe" assumes the app obeys HTTP semantics. If a `GET` mutates state, proxy retries expose the design bug. Partial request/response transmission also constrains body replayability; know your proxy's buffering and retry-trigger rules.
 
-### 11.2. Idempotency key
+### 11.2. Idempotency keys
 
-Với API tạo đơn hàng, client có thể gửi một mã duy nhất cho ý định nghiệp vụ:
+For order-creation APIs, clients can supply a unique key per business intent:
 
 ~~~http
 POST /orders HTTP/1.1
@@ -695,30 +695,30 @@ Content-Type: application/json
 {"sku":"A100","quantity":1}
 ~~~
 
-Backend lưu kết quả theo key và scope phù hợp (tenant/user/operation) trong một giao dịch có khả năng chống race, để request lặp không tạo thêm đơn hàng. Chỉ có header mà không có deduplication phía server **không tạo tính idempotent**.
+The backend persists the result keyed by `(key, tenant/user/operation scope)` inside a race-safe transaction so duplicate requests return the saved outcome instead of creating a second order. Having the header without server-side deduplication **does not create idempotency**.
 
-### 11.3. Retry storm
+### 11.3. Retry storms
 
-Khi 1 node hỏng trong cluster 3 node, traffic còn lại dồn vào 2 node. Nếu mỗi request timeout bị retry nhiều lần, số lần xử lý thực tế có thể tăng mạnh, làm hai node còn lại quá tải và tiếp tục bị loại.
+When 1 node dies in a 3-node cluster, remaining traffic piles onto 2 nodes. If every timed-out request triggers multiple retries, effective load multiplies, overwhelming and knocking out the remaining 2 nodes.
 
-Biện pháp:
+Defenses:
 
-- Retry budget rất rõ, thường chỉ một số lỗi đã phân loại.
-- Timeout được tính theo end-to-end request deadline, không reset vô hạn.
-- Backoff/jitter phù hợp ở client và upstream.
-- Rate limiting/load shedding khi backend gần saturation.
-- Circuit breaker hoặc tránh backend đã được đánh DOWN.
-- Không retry non-idempotent writes nếu không có bảo đảm nghiệp vụ.
+- Strict retry budgets limited to classified transient faults.
+- Timeouts bounded by end-to-end request deadlines rather than resetting endlessly.
+- Exponential backoff with jitter at clients and upstreams.
+- Rate limiting/load shedding near backend saturation.
+- Circuit breakers or avoiding backends already marked `DOWN`.
+- Never retry non-idempotent writes without business guarantees.
 
-**Đừng tăng số retry để chữa một cụm thiếu capacity.** Cần giải quyết nguyên nhân, thêm capacity thực sự hoặc trả lỗi có kiểm soát.
+**Never increase retries to cure an under-provisioned cluster.** Fix root causes, add real capacity, or shed load cleanly.
 
-## 12. Khi một node chết: ảnh hưởng tới capacity và latency
+## 12. When a node dies: capacity and latency impact
 
-Một cluster ba node với mỗi node đã sử dụng phần lớn capacity có thể không chịu nổi khi mất một node. Health check có thể hoạt động đúng — loại node lỗi thành công — nhưng hai node còn lại quá tải.
+A three-node cluster running hot on every node may collapse if one node drops. Health checks worked as designed—ejecting the failed node—yet the two survivors saturate.
 
-### 12.1. N+1 và headroom
+### 12.1. N+1 and headroom
 
-Thiết kế nên xác định số node tối thiểu còn lại phải gánh được peak traffic:
+Capacity planning must verify surviving nodes can carry peak traffic:
 
 ~~~text
 Required spare capacity depends on:
@@ -730,43 +730,43 @@ Required spare capacity depends on:
   proxy concurrency and queue limits
 ~~~
 
-Không thể suy capacity bằng số Tomcat JVM đơn thuần; hai requests cùng HTTP status có thể tiêu tốn tài nguyên khác nhau rất lớn.
+You cannot calculate capacity simply by counting Tomcat JVMs; two requests returning the same HTTP status can consume vastly different resources.
 
-### 12.2. Thời gian detect, khôi phục và đồng bộ
+### 12.2. Detection, recovery, and sync delays
 
-Các giai đoạn ảnh hưởng RTO:
+Stages impacting Recovery Time Objective (RTO):
 
-1. Lỗi xảy ra.
-2. Probe bắt đầu thất bại hoặc passive detector ghi nhận lỗi.
-3. Threshold đạt đủ để backend bị đánh DOWN.
-4. Pool/ingress/proxy caches đồng bộ trạng thái.
-5. Node được sửa hoặc restart.
-6. App/Context warm-up và readiness pass.
-7. `rise` threshold và optional slow start đưa node lại pool.
+1. Fault occurs.
+2. Active probes begin failing or passive detectors record errors.
+3. Threshold is reached to mark backend `DOWN`.
+4. Pool/ingress/proxy caches synchronize state.
+5. Node is repaired or restarted.
+6. App/Context warms up and passes readiness.
+7. `rise` threshold and optional slow start bring the node back into rotation.
 
-Thời gian khôi phục **không chỉ** là thời gian JVM restart. Nếu readiness phải chờ database/migration/cache, phần warm-up có thể dài hơn startup process.
+Recovery time **is not just** JVM restart time. When readiness waits on database connections, migrations, or cache warming, warm-up often exceeds process startup.
 
-### 12.3. Khi toàn bộ pool unhealthy
+### 12.3. When the entire pool is unhealthy
 
-Trường hợp tất cả nodes đều trả readiness 503 thường là dấu hiệu **shared dependency** hoặc sai cấu hình đồng loạt. Load balancer có thể trả `503 No available server` hoặc status tương đương khi không còn backend đủ điều kiện.
+All nodes returning readiness `503` typically points to a **shared dependency** or a cluster-wide config error. The load balancer returns `503 No available server` or equivalent when no eligible backends remain.
 
-Không thiết lập “khi toàn bộ unhealthy thì cứ route tới node bất kỳ” như default không qua đánh giá. Một fallback fail-open có thể tiếp tục đưa request vào hệ thống đang không bảo vệ được dữ liệu hoặc gây tăng tải dependency. Chính sách suy giảm phải được thiết kế theo nghiệp vụ và độ an toàn: ví dụ chỉ cho phép read-only từ cache khi database unavailable nếu dữ liệu phù hợp.
+Never configure "if all backends are unhealthy, route to any node anyway" as an unreviewed default. Fail-open fallbacks push requests into broken systems, risking data integrity or worsening dependency overload. Design degradation explicitly around business safety—for instance, serving read-only cached data during DB outages only where appropriate.
 
-### 12.4. Một health checker cũng có thể bị lỗi
+### 12.4. Health checkers themselves can fail
 
-Hạ tầng health check có thể bị sai DNS, firewall, client cert, timeout hoặc thậm chí bug của LB. Nếu nhiều nodes bị DOWN cùng lúc mà application metrics vẫn bình thường, kiểm tra **đường probe chung**:
+Health-check infrastructure can fail due to DNS, firewalls, client certificates, timeouts, or LB bugs. If every node drops `DOWN` simultaneously while app metrics look normal, inspect **the common probe path**:
 
-- Config drift ở Host header, path và TLS/SNI.
-- Certificate hết hạn trên backend.
-- Firewall thay đổi chặn health checker subnet.
-- Proxy deployment làm mất header/cookie bắt buộc.
-- Rate-limit/WAF vô tình chặn user-agent health check.
+- Config drift in `Host` header, path, or TLS/SNI.
+- Expired backend certificates.
+- Firewall rules blocking the health-checker subnet.
+- Proxy deploys dropping required headers/cookies.
+- Rate limiters or WAF blocking the health-check User-Agent.
 
-Không restart toàn bộ Tomcat chỉ vì health checker trả “unhealthy” khi chưa xác định nguyên nhân.
+Never restart all Tomcat nodes blindly just because the checker says "unhealthy" before confirming the root cause.
 
-## 13. Health check cho Tomcat nhiều Context và nhiều Host
+## 13. Health checks for Tomcat with multiple Contexts and Hosts
 
-Một Tomcat instance có thể phục vụ:
+A single Tomcat instance may serve:
 
 ~~~text
 http://tomcat-a:8080/orders/
@@ -774,85 +774,85 @@ http://tomcat-a:8080/reports/
 http://tomcat-a:8080/admin-portal/
 ~~~
 
-**TCP check tới port 8080** chỉ chứng minh Connector hoạt động. **Readiness `/orders/internal/ready`** chỉ phản ánh khả năng phục vụ của ứng dụng orders theo hợp đồng health của nó; không chứng minh reports hoặc admin-portal đang khỏe.
+A **TCP check on port 8080** proves only that the Connector is up. **Readiness `/orders/internal/ready`** reflects only the `orders` app's health contract—not whether `reports` or `admin-portal` are healthy.
 
-### 13.1. Một upstream pool cho nhiều WAR
+### 13.1. One upstream pool for multiple WARs
 
-Nếu proxy route `/orders` và `/reports` tới cùng một nhóm Tomcat nodes nhưng các WAR có lifecycle khác nhau:
+When a proxy routes `/orders` and `/reports` to the same Tomcat nodes while the WARs have independent lifecycles:
 
-- Có thể cần hai health checks và hai backend pools logic, dù danh sách IP giống nhau.
-- Một node có thể khỏe cho orders nhưng lỗi deploy reports; không nhất thiết phải loại node khỏi traffic orders.
-- Nếu mọi ứng dụng phụ thuộc một tài nguyên chung và có cùng failure domain, một health signal tổng hợp có thể phù hợp, nhưng phải công bố định nghĩa cụ thể.
+- Consider separate health checks and separate logical backend pools, even if backend IPs overlap.
+- A node healthy for `orders` whose `reports` deploy failed need not be pulled from `orders` traffic.
+- If all apps share core resources and the same failure domain, an aggregate health signal can work if explicitly defined.
 
-Không nên thiết kế readiness instance-wide bằng phép “mọi WAR trên node đều phải sẵn sàng” nếu một ứng dụng phụ có thể khiến toàn bộ cụm bị loại không cần thiết.
+Avoid designing instance-wide readiness as "every WAR on the node must be ready" if one minor app outage could needlessly take down the entire cluster.
 
-### 13.2. Host header và virtual hosting
+### 13.2. `Host` headers and virtual hosting
 
-Tomcat có Engine/Host/Context hierarchy. Backend health request không gửi đúng `Host` có thể vào **defaultHost** và trả 404/200 từ một ứng dụng khác:
+Tomcat routes through an `Engine`/`Host`/`Context` hierarchy. A backend health check omitting the right `Host` can land in `defaultHost` and hit `404` or `200` from an unintended app:
 
 ~~~http
 GET /orders/internal/ready HTTP/1.1
 Host: orders.internal.test
 ~~~
 
-Nếu Host tên khác, cần cấu hình checker/proxy để chọn đúng Host. Với HTTPS backend, kiểm tra **SNI** và hostname verification riêng; chỉ gửi HTTP Host header đúng chưa đủ đảm bảo TLS certificate hợp lệ.
+When using multiple virtual Hosts, configure checkers/proxies to send the exact `Host`. Over HTTPS backends, check **SNI** and hostname verification separately; a matching HTTP `Host` header alone does not guarantee valid TLS certificates.
 
-### 13.3. Khi Context redeploy, Connector vẫn hoạt động
+### 13.3. When a Context redeploys, the Connector stays open
 
-Tomcat có thể restart/redeploy **một Context** trong khi Connector và các WAR khác vẫn phục vụ. Vì vậy active HTTP check ở đúng Context phát hiện một số lỗi mà TCP check không thấy.
+Tomcat can restart or redeploy **a single Context** while the Connector and sibling WARs keep serving. Active HTTP probes hitting the exact Context catch failures invisible to TCP checks.
 
-Một trường hợp khó: Context dừng và ứng dụng health trả HTML error page `404`; checker phải coi status đó fail, chứ không kiểm tra “có bất kỳ HTTP response nào” là healthy.
+Subtle trap: a stopped Context returns an HTML `404` error page; checkers must fail on `404`, never treating "any HTTP response" as healthy.
 
-## 14. Cần phân biệt health endpoint với actuator/management endpoint
+## 14. Distinguishing health endpoints from actuator/management endpoints
 
-Framework như Spring Boot có thể cung cấp health endpoints qua actuator, với khái niệm readiness/liveness ở những phiên bản có hỗ trợ. Nhưng một endpoint tên `/actuator/health` không tự động tương đương readiness.
+Frameworks like Spring Boot expose actuator health endpoints, including readiness/liveness support on newer releases. Yet `/actuator/health` does not automatically equal LB readiness.
 
-Ví dụ những bất đồng thường gặp:
+Common mismatches:
 
-| Endpoint | Có thể phản ánh | Cần kiểm tra |
+| Endpoint | What it may reflect | What to verify |
 |---|---|---|
-| `/actuator/health` | Tổng hợp nhiều health indicators | Có phải quá nghiêm hoặc không đủ nghiêm cho LB? |
-| `/actuator/health/liveness` | Trạng thái process/framework | Có quá phụ thuộc external DB không? |
-| `/actuator/health/readiness` | Khả năng phục vụ theo state/indicators được cấu hình | Có bao gồm dependency thiết yếu và draining không? |
-| `/internal/ready` tự viết | Chính sách do ứng dụng xác định | Có timeout/cache/fail-closed và test đầy đủ không? |
+| `/actuator/health` | Aggregate of many health indicators | Is it too strict or too lenient for LB routing? |
+| `/actuator/health/liveness` | Process/framework state | Does it depend too heavily on external DBs? |
+| `/actuator/health/readiness` | Serving readiness per configured indicators | Does it include critical dependencies and draining? |
+| Custom `/internal/ready` | App-defined policy | Does it have timeouts, caching, fail-closed design, and full tests? |
 
-Đối với embedded Spring Boot, readiness có thể được framework bật/khai báo; đối với WAR chạy trên external Tomcat, hãy kiểm tra sự tích hợp và đường dẫn Actuator thực tế. **Không đoán URL** bằng cách thêm `/actuator` vào trước mọi Context.
+In embedded Spring Boot, readiness may be auto-wired; for WARs deployed on external Tomcat, verify actual Actuator integration and URL paths. **Never guess URLs** by blindly prepending `/actuator` to every Context.
 
-Management endpoint khác có thể tiết lộ environment variables, stack traces, metrics hoặc configuration. Chỉ expose tín hiệu tối thiểu cho LB, đặt endpoint chi tiết sau authentication và network control.
+Other management endpoints can expose environment variables, stack traces, metrics, or configs. Expose only minimal health signals to LBs, keeping detailed management endpoints behind authentication and network controls.
 
-## 15. Quan sát health state và ảnh hưởng thực tế
+## 15. Observing health state and real-world impact
 
-Một dashboard hữu ích cần kết hợp **góc nhìn của load balancer** với **góc nhìn JVM/ứng dụng**. Chỉ có một ô xanh “Tomcat up” là chưa đủ.
+An effective dashboard pairs **the load balancer's view** with **the JVM/application's view**. One green box saying "Tomcat up" is never enough.
 
-### 15.1. Metrics và log nên thu
+### 15.1. Metrics and logs to collect
 
-| Nhóm | Dữ liệu | Dùng để |
+| Group | Data | Used for |
 |---|---|---|
-| LB state | UP/DOWN/DRAIN/MAINT, số eligible backends | Xác định capacity thực tế |
-| Health check | Success/failure, latency, reason, consecutive fails | Phân biệt timeout, 503, network error |
-| Traffic | Requests/sec từng node, active connections, active streams | Phát hiện skew và mất traffic |
-| Error | 502/503/504, upstream reset, retry count | Phân biệt proxy/backend failures |
-| Tomcat Executor | Busy/current threads, queue, active requests | Tìm saturation |
-| Connector | Connections, error count, request time | Kiểm tra accept/processing |
-| JVM | Heap, GC pause, CPU, thread count, OOM | Giải thích transient unready |
-| Application | Readiness reason code, DB/pool health, warm-up progress | Xác định nguyên nhân từ nghiệp vụ |
-| Session | Active sessions, affinity distribution, invalidation/failover | Giám sát sự ổn định người dùng |
-| Deployment | WAR version, startedAt, readyAt, drain duration | Khôi phục truy vết release |
+| LB state | `UP`/`DOWN`/`DRAIN`/`MAINT`, eligible backend count | Tracking real serving capacity |
+| Health checks | Pass/fail, latency, reason, consecutive fails | Separating timeouts, `503`s, and network errors |
+| Traffic | RPS per node, active connections, active streams | Spotting skew and traffic drops |
+| Errors | `502`/`503`/`504`, upstream resets, retry counts | Separating proxy vs. backend failures |
+| Tomcat Executor | Busy/current threads, queue, active requests | Detecting saturation |
+| Connector | Connections, error count, request time | Checking accept/processing health |
+| JVM | Heap, GC pauses, CPU, thread count, OOM | Explaining transient unreadiness |
+| Application | Readiness reason code, DB/pool health, warm-up progress | Pinpointing business-layer causes |
+| Sessions | Active sessions, affinity skew, invalidations/failovers | Monitoring user session stability |
+| Deployment | WAR version, `startedAt`, `readyAt`, drain duration | Tracing release timelines |
 
-Tên metric/JMX MBean phụ thuộc Tomcat, proxy và monitoring stack. Đừng giả định có cùng một attribute về HTTP/2 streams hoặc readiness ở mọi bản Tomcat. Với external Tomcat có nhiều Context, nên gắn nhãn **node, Host, Context, backend pool, build version**.
+Exact metric/JMX MBean names depend on Tomcat, proxy, and monitoring stack versions. Never assume identical attributes for HTTP/2 streams or readiness across Tomcat releases. On multi-Context external Tomcats, label metrics by **node, Host, Context, backend pool, and build version**.
 
-### 15.2. Status code 502, 503, 504 chưa xác định được nguồn
+### 15.2. `502`, `503`, `504` status codes do not identify origin by themselves
 
-| HTTP status phía client | Có thể do | Cách phân biệt |
+| Client HTTP status | Possible source | How to distinguish |
 |---|---|---|
-| `502 Bad Gateway` | Proxy không nhận được response hợp lệ từ backend | Proxy error log, upstream connect/reset |
-| `503 Service Unavailable` | LB hết backend khỏe, app chủ động báo unready/overload, hoặc policy khác | Response origin, LB target count, app logs |
-| `504 Gateway Timeout` | Proxy chờ backend quá thời gian | Timeouts từng hop, backend latency/GC/DB |
-| `500 Internal Server Error` | Lỗi ứng dụng hoặc lỗi server nội bộ | Stack trace, request ID, route-specific error |
+| `502 Bad Gateway` | Proxy got invalid response or error from backend | Proxy error logs, upstream connect/reset |
+| `503 Service Unavailable` | LB has no healthy backends, app reports unready/overload, or policy | Response origin, LB healthy count, app logs |
+| `504 Gateway Timeout` | Proxy waited past timeout on backend | Per-hop timeouts, backend latency/GC/DB |
+| `500 Internal Server Error` | App bug or internal server error | Stack trace, request ID, route-specific failures |
 
-Không dùng HTTP status **một mình** để kết luận "Tomcat bị lỗi". `503` có thể là câu trả lời đúng của health probe khi node đang drain, trong khi `503` cho request người dùng vì cả pool đều DOWN lại là sự cố mức hệ thống.
+Never conclude "Tomcat crashed" from an HTTP status alone. `503` is the expected response of a readiness probe while draining, whereas `503` on user traffic because the entire pool is `DOWN` signals a system-wide outage.
 
-### 15.3. Mẫu sự kiện audit khi đổi trạng thái
+### 15.3. Sample state-transition audit event
 
 ~~~text
 time=2026-11-28T10:30:00Z
@@ -865,83 +865,83 @@ in_flight_requests=12
 deployment=orders-2026.11
 ~~~
 
-Sự kiện trên chỉ minh họa. Tránh ghi Authorization header, session ID, cookies, JDBC URL có secret hoặc payload nghiệp vụ vào log health. Nếu health check chuyển trạng thái quá thường xuyên, cần phân tích false positives, chứ không chỉ tăng log retention.
+This format is illustrative. Avoid writing `Authorization` headers, session IDs, cookies, JDBC URLs with credentials, or business payloads into health logs. If health checks flap frequently, investigate false positives rather than just extending log retention.
 
-### 15.4. Cảnh báo theo số node khỏe, không chỉ có/không
+### 15.4. Alert on healthy node count, not just total outage
 
-Alert nên theo:
+Alert when:
 
-- Số eligible backends thấp hơn mức dự phòng tối thiểu.
-- Tỷ lệ hoặc thời lượng node bị DOWN vượt ngưỡng.
-- Traffic dồn vào ít nodes, p95/p99 latency tăng.
-- Nhiều node chuyển DOWN cùng lúc (nghi shared dependency).
-- Node ở DRAIN/MAINT quá deadline.
-- Node pass readiness nhưng business error rate vẫn cao.
+- Eligible backends drop below minimum N+1 redundancy.
+- Percentage or duration of `DOWN` nodes crosses threshold.
+- Traffic concentrates on remaining nodes and p95/p99 climbs.
+- Multiple nodes drop `DOWN` simultaneously (suspect shared dependency).
+- A node stays in `DRAIN`/`MAINT` past deadline.
+- Nodes pass readiness while business error rates spike.
 
-Nếu chỉ alert khi toàn bộ pool không còn node, đội vận hành đã bỏ qua khoảng thời gian rủi ro khi cluster mất khả năng chịu lỗi N+1.
+Alerting only when zero healthy nodes remain leaves operations blind throughout the risky window when the cluster has already lost N+1 fault tolerance.
 
-## 16. Quy trình điều tra khi load balancer loại một instance
+## 16. Investigation runbook when the LB ejects an instance
 
-Khi dashboard hiển thị `tomcat-b DOWN`, hãy thu thập bằng chứng có thứ tự:
+When dashboards show `tomcat-b DOWN`, gather evidence systematically:
 
-1. **Định danh chính xác backend:** hostname/IP/port, Context path, Host header, deployment version và node ID.
-2. **Xác định check nào thất bại:** active HTTP, passive failure, TCP/TLS hay trạng thái maintenance thủ công.
-3. **Đọc thông báo lý do:** timeout, connection refused, TLS error, 401/403, 404, 500 hay 503.
-4. **Thử đúng endpoint trực tiếp từ vùng mạng được phép:** không kiểm tra qua load balancer để tránh được chuyển sang node khác.
-5. **Kiểm tra Tomcat:** process, Connector, Catalina logs, WAR deploy, busy threads, JVM/GC.
-6. **Kiểm tra readiness service:** state gate, dependency metrics, cache warm-up, drain flag.
-7. **Kiểm tra shared dependency:** liệu các nodes khác cũng bị ảnh hưởng?
-8. **Kiểm tra health configuration drift:** Host header, URL, proxy timeouts, certificate và allowlist.
-9. **Khắc phục nguyên nhân hoặc rollback release** theo quy trình đã phê duyệt.
-10. **Đợi đủ điều kiện tái nhập:** rise threshold, warm-up và observation window; đo business metrics sau recovery.
+1. **Identify exact backend:** hostname/IP/port, Context path, `Host` header, deploy version, and node ID.
+2. **Identify which check failed:** active HTTP, passive failure, TCP/TLS, or manual maintenance state.
+3. **Read failure reason:** timeout, connection refused, TLS error, `401`/`403`, `404`, `500`, or `503`.
+4. **Probe endpoint directly from an authorized network zone:** never test through the LB, which could route to a healthy sibling node.
+5. **Inspect Tomcat:** process, Connector, Catalina logs, WAR deploy state, busy threads, JVM/GC.
+6. **Inspect readiness logic:** state gate, dependency metrics, cache warm-up, drain flag.
+7. **Check shared dependencies:** are peer nodes affected too?
+8. **Check health config drift:** `Host` header, URL, proxy timeouts, certificates, and allowlists.
+9. **Remediate root cause or roll back release** per approved procedure.
+10. **Wait for full recovery gates:** `rise` threshold, warm-up, and observation window; verify business metrics post-recovery.
 
-### 16.1. Khi direct probe tốt nhưng LB vẫn thấy DOWN
+### 16.1. Direct probe passes, yet LB still reports `DOWN`
 
-Có thể:
+Possible causes:
 
-- LB đang gọi **URL/Host/port khác**.
-- LB dùng timeout thấp hơn request trực tiếp.
-- IP health checker bị firewall/WAF/Valve chặn, còn máy của bạn được phép.
-- Backend là HTTPS nhưng health checker dùng HTTP hoặc SNI sai.
-- LB đang giữ trạng thái admin MAINT ngoài health status.
-- Con đường tới backend từ mỗi LB node khác nhau.
-- Status chưa đủ lần pass để đạt `rise`.
+- LB probes a **different URL/Host/port**.
+- LB uses a shorter timeout than your manual test.
+- Checker's IP is blocked by firewall/WAF/Valve while your jump box is allowed.
+- Backend speaks HTTPS while checker sends HTTP or wrong SNI.
+- LB retains an administrative `MAINT` override.
+- Network paths from individual LB nodes to the backend differ.
+- Node has not yet accumulated enough passes to reach `rise`.
 
-Đọc **log của checker ở LB**, không chỉ log ứng dụng.
+Inspect **the LB checker's own logs**, not just application logs.
 
-### 16.2. Khi LB báo UP nhưng người dùng lỗi
+### 16.2. LB reports `UP`, yet users see errors
 
-Đây là trường hợp readiness false positive. Kiểm tra:
+This is a readiness false positive. Check:
 
-- Endpoint health chỉ trả tĩnh 200 hay thực sự xét điều kiện thiết yếu?
-- App có lỗi ở riêng một route/tenant hoặc chỉ khi tải cao không?
-- Passive error rate trên các backend.
-- Session affinity: người dùng được gửi tới backend khác nhưng mất session.
-- Database pool, queue và thread saturation.
-- Timeout lớn/nhỏ giữa LB và service.
+- Does the health endpoint return static `200` without verifying essential conditions?
+- Is failure isolated to one route/tenant or only under load?
+- Passive error rates per backend.
+- Session affinity: are users bouncing to another node and losing sessions?
+- Database pools, queues, and thread saturation.
+- Too-tight/too-loose timeouts between LB and backend.
 
-Phải nâng chất lượng readiness hoặc thêm synthetic test/observability phù hợp, không chỉ tăng `fall`.
+Improve readiness accuracy, synthetic probes, and observability rather than blindly raising `fall`.
 
-### 16.3. Khi tất cả nodes bị rút sau deploy
+### 16.3. All nodes get ejected after a deploy
 
-Các khả năng:
+Likely causes:
 
-- Cùng deploy WAR lỗi và health endpoint không đăng ký được.
-- Mọi node bật `draining=true` nhưng không reset sau startup.
-- Health check path đổi tên nhưng proxy chưa cập nhật.
-- Auth/security filter mới bảo vệ nhầm health endpoint, trả 401/302.
-- Database migration không tương thích và readiness fail trên mọi node.
-- TLS certificate/Host config lỗi đồng loạt.
+- Broken WAR deployed everywhere so the health endpoint fails to register.
+- Every node stays stuck with `draining=true` after startup.
+- Health check path renamed without updating the proxy.
+- New auth/security filter accidentally intercepts the health URL with `401`/`302`.
+- Incompatible DB migration breaks readiness across every node.
+- Shared TLS certificate or `Host` misconfiguration.
 
-Ưu tiên bảo toàn evidence và rollback có điều kiện. Không lặp tự động việc restart toàn bộ nodes vì chúng sẽ tiếp tục bị rút nếu nguyên nhân là shared config hoặc dependency.
+Preserve evidence and execute a controlled rollback. Never loop automatic restarts across all nodes when the fault is a shared config or dependency outage.
 
-## 17. Thực hành: kiểm tra và phục hồi từng node
+## 17. Practice labs: per-node testing and recovery
 
-Các bài này dành cho **lab hoặc staging đã được phép**, không chủ động phá traffic production. Dùng WAR `orders` và HAProxy backend ví dụ mục 6.
+Run these exercises strictly in **authorized lab or staging**, never disrupting live production traffic. Use the `orders` WAR and HAProxy backend from section 6.
 
-### 17.1. Bài 1: So sánh ba kiểu probe
+### 17.1. Lab 1: Comparing three probe types
 
-Thiết lập:
+Setup:
 
 ~~~text
 Tomcat A: 10.20.0.11:8080, /orders/health
@@ -949,46 +949,46 @@ Tomcat B: 10.20.0.12:8080, /orders/health
 Tomcat C: 10.20.0.13:8080, /orders/health
 ~~~
 
-Thử:
+Test:
 
-1. TCP connect check tới cổng.
-2. HTTP check tới root `/`.
-3. HTTP readiness check tới `/orders/internal/ready`.
+1. TCP connect check on the port.
+2. HTTP check against root `/`.
+3. HTTP readiness check against `/orders/internal/ready`.
 
-Tạo tình huống app orders chưa READY trong khi Connector vẫn nghe cổng. Ghi nhận check nào thấy khác biệt và giải thích vì sao **TCP pass** không chứng minh Context sẵn sàng.
+Simulate `orders` not yet READY while the Connector still listens. Record which check catches the difference and explain why **TCP passing** does not prove Context readiness.
 
-### 17.2. Bài 2: Threshold và flapping
+### 17.2. Lab 2: Thresholds and flapping
 
-Trong môi trường test, cho readiness của B trả xen kẽ `200,503,200,503`. Quan sát backend có bị chuyển DOWN không với `fall=3` và khi nào đủ `rise=2` để UP. Sau đó thử nhiều lần 503 liên tiếp.
+In test, make B's readiness alternate `200,503,200,503`. Observe whether the backend drops `DOWN` with `fall=3`, and when `rise=2` brings it back `UP`. Then test consecutive `503` responses.
 
-Mục tiêu là hiểu **consecutive checks** và cách threshold giảm dao động, không phải tạo health endpoint bất định ở production.
+The goal is understanding **consecutive checks** and hysteresis, not building nondeterministic health endpoints in production.
 
-### 17.3. Bài 3: Draining trước deploy
+### 17.3. Lab 3: Draining before deploy
 
-Mô phỏng:
+Simulate:
 
-1. Cho cả ba nodes READY.
-2. Đánh B draining bằng readiness flag hoặc LB admin state.
-3. Quan sát new requests chỉ chọn A/C sau khi trạng thái được áp dụng.
-4. Đảm bảo active requests của B hoàn tất theo drain timeout.
-5. Deploy lại B, đợi Context khởi tạo và readiness 200.
-6. Quan sát rise threshold và traffic ramp-up.
+1. Start with all three nodes `READY`.
+2. Mark B draining via readiness flag or LB admin state.
+3. Verify new requests route only to A/C once the state propagates.
+4. Let active requests on B finish within the drain timeout.
+5. Redeploy B, wait for Context initialization and readiness `200`.
+6. Observe the `rise` threshold and traffic ramp-up.
 
-Ghi lại thời gian chuyển trạng thái, số request lỗi, in-flight count và bước nào cần operator phê duyệt.
+Record state-transition timings, error counts, in-flight counts, and which steps require operator approval.
 
-### 17.4. Bài 4: Sticky session failover
+### 17.4. Lab 4: Sticky session failover
 
-Tạo session trên A; lưu `JSESSIONID` trong client. Cho A unready rồi kiểm tra session khi proxy chuyển request sang B:
+Establish a session on A and keep `JSESSIONID` in the client. Make A unready and observe the session when the proxy routes to B:
 
-- Với session chỉ lưu local, điều gì xảy ra?
-- Với external session store hoặc Tomcat clustering cấu hình đúng, kết quả thay đổi thế nào?
-- Cookie Path/Domain và `jvmRoute` có khớp proxy stickiness không?
+- With local-only sessions, what happens?
+- With an external session store or properly configured Tomcat clustering, how does behavior change?
+- Do cookie `Path`/`Domain` and `jvmRoute` match proxy stickiness?
 
-Không đưa session ID hoặc cookie giá trị thật vào log/báo cáo công khai.
+Never paste real session IDs or cookie values into public logs or reports.
 
-### 17.5. Bài 5: HTTP status không đồng nghĩa instance failure
+### 17.5. Lab 5: Business HTTP status is not instance failure
 
-Cho backend trả:
+Have the backend return:
 
 ~~~text
 GET /orders/internal/ready -> HTTP 200
@@ -996,154 +996,154 @@ GET /orders/999999        -> HTTP 404
 POST /orders              -> HTTP 500 for a simulated bad input
 ~~~
 
-Kiểm tra rằng LB vẫn coi backend healthy nếu active health check là 200 và passive policy không đánh DOWN từ lỗi nghiệp vụ không đại diện. Sau đó thiết kế cảnh báo application error riêng.
+Verify the LB keeps the backend healthy when active readiness returns `200` and passive rules do not mark `DOWN` on isolated business/input errors. Then configure separate alerts for application errors.
 
-### 17.6. Bài 6: Retry idempotency
+### 17.6. Lab 6: Retry idempotency
 
-Trong staging, mô phỏng một POST mà backend đã commit nhưng client mất response. Xác định nguy cơ duplicate write nếu proxy retry; triển khai idempotency key với lưu kết quả atomic ở service rồi chứng minh request lặp không tạo hai bản ghi.
+In staging, simulate a `POST` that commits on the backend while the client loses the response. Demonstrate duplicate-write risk on proxy retry; then implement an idempotency key with atomic server-side storage and prove repeated requests do not create two records.
 
-### 17.7. Bài 7: Common dependency outage
+### 17.7. Lab 7: Shared dependency outage
 
-Giả lập một critical dependency không sẵn sàng để cả ba instances unready. Giải thích vì sao health check hoạt động đúng nhưng cụm vẫn trả 503. Đề xuất degraded mode, fail-closed, caching, dependency recovery và alert policy theo nghiệp vụ.
+Simulate making a critical dependency unavailable so all three instances turn unready. Explain why health checks worked accurately even though the cluster returns `503`. Propose degraded mode, fail-closed behavior, caching, dependency recovery, and alert rules aligned with business risk.
 
-## 18. Điều khiển thủ công backend: DRAIN, MAINT và READY
+## 18. Manual backend control: `DRAIN`, `MAINT`, and `READY`
 
-Trong một số đợt bảo trì hoặc incident, đợi health check tự đánh DOWN chưa đủ; operator cần điều khiển trạng thái của một backend. Nhiều load balancers có management API/socket/UI riêng để làm điều đó.
+During certain maintenance windows or incidents, waiting for probes to flip `DOWN` is not enough; operators need direct control over backend state. Most load balancers expose a management API, socket, or UI for this.
 
-### 18.1. Ví dụ HAProxy Runtime API trong lab
+### 18.1. HAProxy Runtime API lab example
 
-Giả sử HAProxy **đã được cấu hình** một Unix-domain stats/admin socket tại `/run/haproxy/admin.sock` và account vận hành có quyền truy cập thích hợp. Từ terminal quản trị **trong môi trường lab**, có thể gửi:
+Assuming HAProxy **is configured** with a Unix-domain stats/admin socket at `/run/haproxy/admin.sock` and the operator account has appropriate permissions, from an admin terminal **in lab**:
 
 ~~~bash
-# Đưa backend B sang trạng thái drain.
+# Put backend B into drain state.
 printf '%s\n' 'set server orders_tomcat/tomcat-b state drain' \
   | socat stdio /run/haproxy/admin.sock
 
-# Chặn backend B ở trạng thái maintenance.
+# Isolate backend B in maintenance state.
 printf '%s\n' 'set server orders_tomcat/tomcat-b state maint' \
   | socat stdio /run/haproxy/admin.sock
 
-# Sau khi bảo trì và xác minh health, cho phép lại.
+# After maintenance and health verification, re-enable.
 printf '%s\n' 'set server orders_tomcat/tomcat-b state ready' \
   | socat stdio /run/haproxy/admin.sock
 ~~~
 
-Cú pháp này thuộc HAProxy Runtime API được hỗ trợ trong nhiều phiên bản hiện đại. Trước khi áp dụng, phải xác minh tính năng, socket path, backend/server names và privilege level của **đúng bản đang chạy**. Các thao tác thực sự thay đổi routing, do đó không chạy trên production ngoài quy trình change đã được phê duyệt.
+This syntax belongs to the HAProxy Runtime API supported in modern releases. Before running, confirm support, socket path, exact backend/server names, and privilege level for **your running version**. These commands alter live routing, so never run them in production outside an approved change process.
 
-**Không nhầm `DRAIN` với `MAINT`:**
+**Do not confuse `DRAIN` with `MAINT`:**
 
-- `DRAIN` thường ngừng chọn server cho **new load-balanced sessions**, nhưng có thể tiếp tục phục vụ những phiên đã sticky/được ánh xạ tới server, tùy mode và policy.
-- `MAINT` là trạng thái hành chính loại server khỏi phục vụ, sử dụng khi cần bảo trì/cô lập mạnh hơn; ảnh hưởng lên connection hiện có tùy config.
-- `READY` bỏ trạng thái hành chính drain/maintenance, **không bỏ qua** các điều kiện health check nếu server vẫn thật sự unhealthy.
+- `DRAIN` typically stops selecting the server for **new load-balanced sessions**, while allowing existing sticky/pinned sessions to continue depending on mode and config.
+- `MAINT` administratively pulls the server out of service for stricter maintenance/isolation; impact on existing connections varies by config.
+- `READY` clears administrative drain/maintenance flags; it **does not override** active health checks if the server is genuinely unhealthy.
 
-Vì thế, một lệnh “state ready” không phải phép biến node lỗi thành khỏe. Nó chỉ cho phép health/routing policy đánh giá lại node theo cấu hình.
+Thus `state ready` does not magically heal a broken node—it simply allows health/routing policies to evaluate the node normally again.
 
-### 18.2. Bảo vệ admin socket
+### 18.2. Protecting the admin socket
 
-Admin socket có thể thay đổi cấu hình chạy và trạng thái backend; không đưa socket này vào public TCP listener. Hạn chế bằng quyền file, account chuyên trách và log thao tác. Trong container environment, không mount admin socket vào container ứng dụng không đáng tin cậy.
+The admin socket alters live config and backend states; never bind it on a public TCP listener. Restrict it via file permissions, dedicated service accounts, and audit logging. In container setups, never mount the admin socket into untrusted application containers.
 
-Một số thay đổi Runtime API chỉ có hiệu lực trên cấu hình **đang chạy** và có thể mất sau restart/reload nếu không lưu/replay state phù hợp. Cần quản lý trạng thái kỳ vọng trong deployment controller/IaC và xác minh sau khi HAProxy reload.
+Some Runtime API changes apply only to **in-memory** runtime state and vanish after a restart/reload unless persisted or replayed. Track desired state in your deployment controller/IaC and verify after HAProxy reloads.
 
-### 18.3. Khi nào dùng health check, khi nào dùng admin action?
+### 18.3. When to use health checks vs. admin actions
 
-| Tình huống | Hành động ưu tiên |
+| Situation | Preferred action |
 |---|---|
-| Instance tự phát sinh lỗi | Active/passive health đánh unhealthy, alert |
-| Triển khai WAR tuần tự | Chủ động drain, đợi in-flight, deploy, readiness, đưa lại pool |
-| Điều tra nghi xâm nhập | Cô lập bằng maintenance/network control; không tự reenable chỉ vì probe pass |
-| Endpoint health bị lỗi cấu hình | Sửa probe và kiểm chứng, không force-up mù |
-| Đang giảm capacity có kế hoạch | Drain và đánh giá headroom, autoscaling policy |
-| Shared dependency outage | Xử lý dependency/chiến lược degraded; tránh restart storm |
+| Instance encounters organic faults | Active/passive health marks unhealthy, fire alert |
+| Sequential WAR rollout | Proactively drain, wait for in-flight, deploy, verify readiness, restore |
+| Suspected security compromise | Isolate via maintenance/network controls; never auto-re-enable on probe pass |
+| Misconfigured health endpoint | Fix probe and verify; never force-up blindly |
+| Planned capacity scale-down | Drain and verify headroom / autoscaling policy |
+| Shared dependency outage | Fix dependency / degraded mode; avoid restart storms |
 
-## 19. Những hiểu nhầm thường gặp
+## 19. Common misconceptions
 
-**“TCP port 8080 mở nghĩa là Tomcat đã sẵn sàng.”** Sai. Connector có thể lắng nghe khi Context đang lỗi; cần kiểm tra ứng dụng.
+**"TCP port 8080 open means Tomcat is ready."** False. The Connector can listen while Context startup failed; check the application itself.
 
-**“Liveness và readiness phải giống nhau.”** Sai. Liveness trả lời có cần hồi phục process, readiness trả lời có nên nhận traffic; readiness có thể false trong lúc drain khi liveness true.
+**"Liveness and readiness must be identical."** False. Liveness asks whether to restart the process; readiness asks whether to route traffic. Readiness should turn `false` during drains while liveness stays `true`.
 
-**“Một lần health 503 là đủ để xóa node.”** Không luôn. Ngưỡng fall/rise giúp giảm flapping; phải chọn theo mục tiêu phát hiện lỗi và hệ thống thật.
+**"One `503` health check is enough to remove a node."** Not usually. `fall`/`rise` thresholds prevent flapping; tune to detection goals and real systems.
 
-**“Health check tới public URL là đủ biết từng node khỏe.”** Sai nếu public LB chọn node khác. Probe phải gắn đúng target.
+**"Checking the public URL proves every backend node is healthy."** False, because the public LB may route probes to a healthy sibling node. Probes must target each node directly.
 
-**“Proxy sẽ chuyển session sang node khác khi node lỗi.”** Không. Routing failover không đồng nghĩa session replication.
+**"The proxy moves sessions to another node when one fails."** No. Routing failover does not equate to session replication.
 
-**“Sticky session luôn bảo đảm high availability.”** Không. Sticky có thể giảm mất state trong hoạt động bình thường nhưng nếu node chết và state chỉ nằm local, session vẫn mất.
+**"Sticky sessions guarantee high availability."** No. Stickiness keeps state in normal operation, yet if a node dies with local-only state, sessions are still lost.
 
-**“Cho phép retry tất cả requests sẽ tăng độ tin cậy.”** Có thể gây duplicate POST, retry storm và làm quá tải các node còn lại.
+**"Retrying all requests improves reliability."** It can cause duplicate `POST`s, retry storms, and overload surviving nodes.
 
-**“Nếu readiness fail vì database thì restart Tomcat là cách sửa.”** Thường không. Một shared dependency outage có thể khiến tất cả nodes cùng restart mà vẫn lỗi.
+**"If readiness fails because of the database, restart Tomcat."** Usually counterproductive. A shared dependency outage leaves all restarted nodes still failing.
 
-**“Đưa node UP lại ngay khi probe đầu tiên trả 200.”** Không nhất thiết. Nên có rise threshold và kiểm tra warm-up, đôi khi slow start.
+**"Bring a node right back `UP` on its first `200` probe."** Often risky. Use a `rise` threshold, warm-up verification, and slow start where helpful.
 
-**“DRAIN nghĩa là toàn bộ kết nối cũ bị đóng.”** Không đúng trong mọi LB và mode. Cần kiểm tra sticky/persistent connections, in-flight requests và timeout.
+**"`DRAIN` closes all existing connections."** Not across all LBs and modes. Verify sticky/persistent connection handling, in-flight requests, and timeouts.
 
-**“503 ở client chắc chắn do ứng dụng trả 503.”** Không. Proxy cũng có thể trả 503 khi không còn backend khả dụng.
+**"`503` at the client definitely means the app returned `503`."** No. Proxies also emit `503` when no backends remain eligible.
 
-**“Có ba Tomcat nodes nghĩa là có ba lần capacity và không cần dự phòng.”** Không. Mỗi node còn phụ thuộc DB, session affinity, payload distribution và phần headroom.
+**"Three Tomcat nodes equals triple capacity with no spare margin needed."** No. Capacity also depends on DB limits, session affinity skew, payload mix, and N+1 headroom.
 
-**“Không cần kiểm tra HTTP Host vì đã gửi tới đúng IP.”** Sai với Tomcat virtual hosting: Host/Context mapping có thể chuyển probe sang webapp khác.
+**"No need to pass HTTP `Host` since we already connected to the IP."** Wrong with Tomcat virtual hosting: `Host`/Context mapping can route the probe to a completely different webapp.
 
-**“Active check trả 200 thì không cần giám sát business errors.”** Sai. Một endpoint nhẹ có thể hoạt động trong khi route nghiệp vụ vẫn lỗi hoặc chỉ lỗi dưới tải.
+**"Passing active `200` checks means no need to monitor business errors."** False. A lightweight health endpoint can pass while business routes fail or break under load.
 
-## 20. Checklist production
+## 20. Production checklist
 
-- [ ] Biết mỗi backend pool phục vụ Context/Host nào; health path đúng Context path.
-- [ ] Không dùng duy nhất TCP check để suy ra WAR đã sẵn sàng.
-- [ ] Có định nghĩa rõ liveness, readiness, startup/warm-up và draining.
-- [ ] Readiness phản ánh dependencies thực sự bắt buộc, không thực hiện transaction có side effect.
-- [ ] Probe có timeout, response nhỏ, không cache, không tiết lộ bí mật.
-- [ ] Health checker kết nối trực tiếp đúng backend, gửi đúng Host/SNI/TLS scheme.
-- [ ] Endpoint health chỉ truy cập từ mạng/identity checker được phép.
-- [ ] Active/passive health policy phân biệt instance failure và lỗi nghiệp vụ theo route.
-- [ ] `fall`/`rise` hoặc thresholds tương ứng được kiểm thử với jitter/GC pauses.
-- [ ] Có cơ chế chống flapping, restart storm và slow start khi tái nhập.
-- [ ] Capacity vẫn đủ phục vụ khi một node rời pool, hoặc có kế hoạch degraded mode.
-- [ ] LB và Tomcat có timeout nhất quán và end-to-end request deadline.
-- [ ] Retry được giới hạn; không retry mù các thao tác non-idempotent.
-- [ ] Có idempotency key/transaction dedup nếu business flow cần retry an toàn.
-- [ ] Sticky session, `jvmRoute` và session replication/external store được thiết kế có chủ đích.
-- [ ] Rolling deployment bắt đầu bằng drain, đợi in-flight, rồi mới dừng/redeploy.
-- [ ] HTTP/2, WebSocket và long-lived connections có chiến lược drain/reconnect.
-- [ ] Trạng thái admin MAINT không bị automation tự ý xóa khi chưa được phép.
-- [ ] Có alert khi eligible nodes giảm dưới mức dự phòng, không đợi toàn pool DOWN.
-- [ ] Quan sát proxy health reason, request error rates, Tomcat busy threads, GC và downstream latency.
-- [ ] Phân biệt 502/503/504 do proxy hay application tạo ra.
-- [ ] Có runbook xử lý một node lỗi, toàn cluster lỗi và shared dependency outage.
-- [ ] Smoke test direct backend, qua proxy, failover, session và rollback trên staging.
-- [ ] Ghi release version/health transition trong audit mà không ghi cookie, token hoặc secret.
+- [ ] Know which Context/Host each backend pool serves; health path matches Context path.
+- [ ] Never rely solely on TCP checks to infer WAR readiness.
+- [ ] Clear definitions exist for liveness, readiness, startup/warm-up, and draining.
+- [ ] Readiness reflects genuinely required dependencies with no side-effecting transactions.
+- [ ] Probes are bounded by timeouts, lightweight, uncached, and secret-free.
+- [ ] Checkers connect directly to the right backend with matching `Host`/SNI/TLS scheme.
+- [ ] Health endpoints accessible only from authorized checker networks/identities.
+- [ ] Active/passive policies distinguish instance failures from route-level business errors.
+- [ ] `fall`/`rise` or equivalent thresholds tested against jitter and GC pauses.
+- [ ] Protections exist against flapping, restart storms, and cold reentry (slow start).
+- [ ] Surviving capacity handles peak load with one node out, or degraded mode is planned.
+- [ ] LB and Tomcat share consistent timeouts and end-to-end request deadlines.
+- [ ] Retries bounded; never blindly retry non-idempotent operations.
+- [ ] Idempotency keys/deduplication implemented if business flows need safe retries.
+- [ ] Sticky sessions, `jvmRoute`, and session replication/external stores intentionally designed.
+- [ ] Rolling deploys start with drain, wait for in-flight requests, then stop/redeploy.
+- [ ] HTTP/2, WebSockets, and long-lived connections have explicit drain/reconnect plans.
+- [ ] Admin `MAINT` overrides cannot be cleared automatically by health probes.
+- [ ] Alerts fire when eligible nodes fall below redundancy headroom, before total pool loss.
+- [ ] Observability tracks proxy health reasons, error rates, Tomcat busy threads, GC, and downstream latency.
+- [ ] Dashboards separate `502`/`503`/`504` generated by proxy vs. application.
+- [ ] Runbooks exist for single-node failure, full-pool outage, and shared dependency outages.
+- [ ] Direct backend, proxied, failover, session, and rollback flows smoke-tested in staging.
+- [ ] Release versions and health transitions recorded in audit logs without cookies, tokens, or secrets.
 
-## 21. Tóm tắt lựa chọn theo mục tiêu
+## 21. Summary of choices by objective
 
-| Mục tiêu | Cơ chế chính | Lưu ý quan trọng |
+| Objective | Primary mechanism | Key caveat |
 |---|---|---|
-| Phát hiện Tomcat process chết | TCP/connectivity check + process supervisor | Không thay readiness ứng dụng |
-| Chỉ route vào instance xử lý được request | Active HTTP readiness check | Đúng Context/Host và status |
-| Phát hiện lỗi thực tế dưới tải | Passive error/latency monitoring | Không coi mọi HTTP 500 là hỏng instance |
-| Giảm nhảy UP/DOWN | Fall/rise hysteresis | Cân đối detection delay và false positives |
-| Không mất request khi deploy | Drain + graceful shutdown + readiness | Long-lived connections cần timeout/reconnect |
-| Khôi phục ổn định sau restart | Rise threshold + warm-up + slow start | Theo dõi actual business latency |
-| Giảm mất session khi node chết | Session replication/store hoặc stateless design | Sticky session không đủ |
-| Tránh duplicate write khi failover | Idempotency + bounded retry | POST không retry mù |
-| Điều tra backend bị loại | Proxy logs + direct probe + Tomcat/JVM metrics | Không kiểm tra qua LB rồi nhầm node |
-| Mọi nodes unready | Shared dependency diagnosis / degraded mode | Không tự fail-open hoặc restart storm |
+| Detect crashed Tomcat process | TCP/connectivity check + process supervisor | Does not replace app readiness |
+| Route only to request-ready instances | Active HTTP readiness check | Must match Context/Host and status |
+| Catch real-world faults under load | Passive error/latency monitoring | Never mark instance down for every HTTP `500` |
+| Reduce `UP`/`DOWN` oscillation | `fall`/`rise` hysteresis | Balance detection delay vs. false positives |
+| Avoid dropping requests during deploys | Drain + graceful shutdown + readiness | Long-lived connections need timeouts/reconnects |
+| Stabilize recovery after restart | `rise` threshold + warm-up + slow start | Watch live business latency |
+| Prevent session loss on node failure | Session replication/store or stateless design | Sticky sessions alone are insufficient |
+| Prevent duplicate writes on failover | Idempotency + bounded retries | Never retry `POST` blindly |
+| Investigate ejected backend | Proxy logs + direct probe + Tomcat/JVM metrics | Never probe through the LB and hit the wrong node |
+| Entire pool unready | Shared dependency diagnosis / degraded mode | Avoid fail-open routing or restart storms |
 
-## 22. Ghi nhớ
+## 22. Key reminders
 
-**Health check là một tín hiệu phục vụ quyết định routing, không phải một phép ping vạn năng.** Với Tomcat, cần phân biệt process/Connector sống, Context và ứng dụng đã READY, một phần chức năng DEGRADED và trạng thái đang DRAINING trước bảo trì. Một HTTP readiness endpoint trả `200` khi đủ điều kiện nhận traffic và `503` khi chưa đủ; load balancer phải kiểm tra **đúng backend, Host, Context và TLS hop**.
+**A health check is a routing-decision signal, not an all-purpose ping.** For Tomcat, separate live process/Connector, `READY` Context/app, `DEGRADED` partial service, and `DRAINING` before maintenance. An HTTP readiness endpoint returns `200` when eligible for traffic and `503` when not; load balancers must target **the exact backend, Host, Context, and TLS hop**.
 
-Load balancer có thể dùng **active HTTP checks**, **passive failure detection**, ngưỡng **fall/rise**, cơ chế **maintenance/drain** và **slow start** để quyết định loại và tái nhập instance. Nhưng việc loại node không đồng nghĩa giải quyết được **session failover, retry của request có side effect hay thiếu capacity dự phòng**.
+Load balancers use **active HTTP checks**, **passive failure detection**, **`fall`/`rise` thresholds**, **maintenance/drain** states, and **slow start** to eject and re-admit instances. Yet removing a node does not solve **session failover, side-effecting request retries, or missing spare capacity**.
 
-Khi thực hiện rolling deployment, hãy rút traffic mới, để in-flight requests kết thúc, dừng/deploy có kiểm soát, khởi tạo ứng dụng đủ điều kiện, xác minh readiness rồi đưa node trở lại cụm từng bước. Khi sự cố xảy ra, kiểm tra cả góc nhìn **proxy** lẫn **Tomcat/Servlet/JVM**, không bắt đầu bằng việc restart tất cả nodes hoặc vô hiệu hóa health check.
+During rolling deployments, drain new traffic, let in-flight requests finish, stop/deploy cleanly, wait for full initialization, verify readiness, and bring nodes back step by step. When incidents hit, examine both **proxy** and **Tomcat/Servlet/JVM** perspectives instead of immediately restarting every node or disabling health checks.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Tomcat – HTTP Connector](https://tomcat.apache.org/tomcat-11.0-doc/config/http.html): Connectors, threads, connection và timeout.
-- [Apache Tomcat – Cluster Configuration](https://tomcat.apache.org/tomcat-11.0-doc/cluster-howto.html): clustering, session replication và giới hạn vận hành.
-- [Apache Tomcat – Engine Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/engine.html): `jvmRoute` và Host routing.
-- [HAProxy Configuration Manual](https://docs.haproxy.org/): active health check, `http-check`, `rise`/`fall`, `slowstart` và backend state theo phiên bản.
-- [HAProxy Runtime API](https://www.haproxy.com/documentation/haproxy-runtime-api/): `set server ... state`, thống kê và điều khiển admin state.
-- [NGINX – HTTP Health Checks](https://docs.nginx.com/nginx/admin-guide/load-balancer/http-health-check/): sự khác biệt active/passive và tính năng theo edition.
-- [Apache HTTP Server – mod_proxy_balancer](https://httpd.apache.org/docs/2.4/mod/mod_proxy_balancer.html) và [mod_proxy_hcheck](https://httpd.apache.org/docs/2.4/mod/mod_proxy_hcheck.html): balancing và active checks.
-- [Kubernetes – Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/): semantics của probe trong orchestrator.
+- [Apache Tomcat – HTTP Connector](https://tomcat.apache.org/tomcat-11.0-doc/config/http.html): Connectors, threads, connections, and timeouts.
+- [Apache Tomcat – Cluster Configuration](https://tomcat.apache.org/tomcat-11.0-doc/cluster-howto.html): clustering, session replication, and operational limits.
+- [Apache Tomcat – Engine Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/engine.html): `jvmRoute` and Host routing.
+- [HAProxy Configuration Manual](https://docs.haproxy.org/): active health checks, `http-check`, `rise`/`fall`, `slowstart`, and version-specific backend states.
+- [HAProxy Runtime API](https://www.haproxy.com/documentation/haproxy-runtime-api/): `set server ... state`, stats, and admin state control.
+- [NGINX – HTTP Health Checks](https://docs.nginx.com/nginx/admin-guide/load-balancer/http-health-check/): active vs. passive checks and edition differences.
+- [Apache HTTP Server – mod_proxy_balancer](https://httpd.apache.org/docs/2.4/mod/mod_proxy_balancer.html) and [mod_proxy_hcheck](https://httpd.apache.org/docs/2.4/mod/mod_proxy_hcheck.html): balancing and active checks.
+- [Kubernetes – Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/): probe semantics in orchestrators.
 
-Các cấu hình và giá trị trong bài chỉ là ví dụ học tập. Hãy đối chiếu tài liệu của **đúng Tomcat, reverse proxy, JDK, framework và orchestrator version** trước khi áp dụng. Tập trung vào tính đúng đắn của chính sách loại/tái nhập instance và sự ổn định của ứng dụng, không chỉ làm dashboard hiển thị màu xanh.
+Configurations and numbers in this lesson are educational examples. Always consult docs for **your exact Tomcat, reverse proxy, JDK, framework, and orchestrator versions** before applying them. Focus on sound instance ejection/recovery policies and application stability—not just turning dashboard lights green.

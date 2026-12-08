@@ -1,44 +1,44 @@
-# Nội suy đa thức và đánh giá sai số
+# Polynomial Interpolation and Error Estimation
 
-## Mục tiêu
+## Objectives
 
-Trong nhóm **Thuật toán số**, bài toán **nội suy đa thức** (*polynomial interpolation*) xây dựng một đa thức khớp những giá trị đã biết tại các **nút nội suy**. Nhưng khớp điểm dữ liệu **không tự bảo đảm** dự đoán tốt ở giữa các nút hoặc khi ngoại suy. Vì vậy, việc nội suy phải được học cùng với **đánh giá sai số**.
+In **Numerical Algorithms**, **polynomial interpolation** constructs a polynomial matching known values at **interpolation nodes**. However, matching data points **does not automatically guarantee** accurate predictions between nodes or when extrapolating. Therefore, interpolation must be studied alongside **error estimation**.
 
-Cho n+1 cặp:
+Given n+1 pairs:
 
 \[
 (x_0,y_0),\ldots,(x_n,y_n)
 \]
 
-với `x_i` **đôi một phân biệt**, có duy nhất một đa thức `P_n` bậc **không vượt quá n** sao cho:
+with **pairwise distinct** `x_i`, there exists a unique polynomial `P_n` of degree **at most n** such that:
 
 \[
 \boxed{P_n(x_i)=y_i,\quad i=0,\ldots,n.}
 \]
 
-Nếu giá trị dữ liệu được sinh từ một hàm thật f, tức `y_i=f(x_i)`, sai số nội suy ở x là:
+If data values are generated from a true function f, i.e., `y_i=f(x_i)`, the interpolation error at x is:
 
 \[
 \boxed{R_n(x)=f(x)-P_n(x).}
 \]
 
-Bài học này giải thích:
+This lesson explains:
 
-- Định lý tồn tại/duy nhất, vai trò các nút và hệ Vandermonde.
-- **Lagrange**, **Newton với sai phân chia** và **barycentric Lagrange**.
-- Tính toán O(n²) khi tiền xử lý, O(n) mỗi truy vấn bằng Newton Horner hoặc barycentric.
-- Công thức sai số theo **đạo hàm bậc n+1**, điều kiện áp dụng và ví dụ `f(x)=\sin x`.
-- **Sai số xấp xỉ**, **nhiễu dữ liệu** và **sai số dấu phẩy động**.
-- **Hàm Lebesgue** và mức khuếch đại nhiễu.
-- **Runge phenomenon**, nút cách đều, nút **Chebyshev**, spline và hồi quy.
-- Chương trình **Java 17+** tự chạy, có stdout đối chiếu độc lập.
-- Kiểm thử, lỗi thường gặp và bài tập có lời giải.
+- Existence/uniqueness theorem, role of nodes, and the Vandermonde system.
+- **Lagrange**, **Newton with divided differences**, and **barycentric Lagrange**.
+- O(n²) preprocessing, O(n) per query via Newton Horner or barycentric.
+- Error formula via the **(n+1)-th derivative**, applicability conditions, and `f(x)=\sin x` example.
+- **Approximation error**, **data noise**, and **floating-point error**.
+- **Lebesgue function** and noise amplification factor.
+- **Runge phenomenon**, uniform nodes, **Chebyshev** nodes, splines, and regression.
+- Standalone **Java 17+** program with independent cross-checked stdout.
+- Testing, common pitfalls, and exercises with answers.
 
 ---
 
-## 1. Phát biểu bài toán và ví dụ mở đầu
+## 1. Problem Statement and Opening Example
 
-Giả sử có dữ liệu:
+Suppose we have data:
 
 | x | y |
 | ---: | ---: |
@@ -46,100 +46,100 @@ Giả sử có dữ liệu:
 | 0 | 1 |
 | 2 | 9 |
 
-Đa thức:
+The polynomial:
 
 \[
 P(x)=(x+1)^2=x^2+2x+1
 \]
 
-khớp cả ba điểm:
+matches all three points:
 
 \[
 P(-1)=0,\quad P(0)=1,\quad P(2)=9.
 \]
 
-Vì có ba nút phân biệt, đa thức nội suy **bậc ≤2** là duy nhất. Nó tình cờ có bậc thực tế bằng 2.
+Because there are three distinct nodes, the interpolating polynomial of **degree ≤2** is unique. It happens to have actual degree 2.
 
-Nếu ba điểm là `(0,1),(1,3),(2,5)`, đa thức nội suy duy nhất lại là `P(x)=2x+1`, bậc thực tế **1**. Do đó “n+1 nút ⇒ đa thức bậc không vượt quá n”, **không phải luôn đúng bậc n**.
+If the three points are `(0,1),(1,3),(2,5)`, the unique interpolating polynomial is `P(x)=2x+1`, actual degree **1**. Thus “n+1 nodes ⇒ polynomial of degree at most n”, **not always exact degree n**.
 
-### 1.1. Nội suy chính xác và dữ liệu bị nhiễu
+### 1.1. Exact Interpolation vs. Noisy Data
 
-Nếu `y_i=f(x_i)`, dữ liệu được xem là các mẫu **chính xác** của hàm f.
+If `y_i=f(x_i)`, data is treated as **exact** samples of function f.
 
-Nếu cảm biến trả:
+If sensors return:
 
 \[
 \tilde y_i=f(x_i)+\eta_i,
 \]
 
-với `\eta_i` là sai số phép đo, đa thức nội suy được dựng từ dữ liệu ấy thỏa:
+with `\eta_i` being measurement error, the interpolating polynomial built from that data satisfies:
 
 \[
 \tilde P_n(x_i)=\tilde y_i,
 \]
 
-không nhất thiết thỏa `\tilde P_n(x_i)=f(x_i)`.
+not necessarily `\tilde P_n(x_i)=f(x_i)`.
 
-Đây là lý do một đa thức **khớp hoàn toàn các phép đo** vẫn có thể sai so với hiện tượng thật.
+This explains why a polynomial that **perfectly fits measurements** can still deviate from the true underlying phenomenon.
 
-### 1.2. Phân biệt nội suy, hồi quy và ngoại suy
+### 1.2. Distinguishing Interpolation, Regression, and Extrapolation
 
-**Nội suy:** buộc đa thức đi qua mọi cặp `(x_i,y_i)`.
+**Interpolation:** forces the polynomial to pass through every `(x_i,y_i)` pair.
 
-**Hồi quy:** chọn tham số mô hình để giảm một hàm mất mát (chẳng hạn bình phương sai số) và có thể **không** đi qua mọi điểm.
+**Regression:** picks model parameters to minimize a loss function (such as squared error) and may **not** pass through every point.
 
-**Ngoại suy:** dùng đa thức tại x **ngoài khoảng** từ nút nhỏ nhất đến lớn nhất. Ngoại suy có thể không đáng tin ngay cả khi các điểm nội suy được khớp chính xác.
+**Extrapolation:** evaluates the polynomial at x **outside the interval** from the smallest to largest node. Extrapolation can be unreliable even when interpolation nodes are matched exactly.
 
 ---
 
-## 2. Định lý tồn tại và duy nhất
+## 2. Existence and Uniqueness Theorem
 
-**Định lý:** Cho n+1 nút x_i đôi một khác nhau và giá trị y_i bất kỳ. Tồn tại duy nhất một đa thức thực P bậc ≤n sao cho `P(x_i)=y_i`.
+**Theorem:** Given n+1 pairwise distinct nodes x_i and arbitrary values y_i. There exists a unique real polynomial P of degree ≤n such that `P(x_i)=y_i`.
 
-### 2.1. Chứng minh tính duy nhất
+### 2.1. Proof of Uniqueness
 
-Giả sử P,Q là hai đa thức bậc ≤n cùng thỏa mọi điều kiện. Đặt:
+Suppose P,Q are two polynomials of degree ≤n satisfying all conditions. Set:
 
 \[
 S(x)=P(x)-Q(x).
 \]
 
-Vì:
+Since:
 
 \[
 S(x_i)=P(x_i)-Q(x_i)=0,
 \]
 
-nên S có n+1 nghiệm phân biệt. Nhưng một đa thức khác 0 bậc ≤n chỉ có tối đa n nghiệm phân biệt trên trường thực. Do đó S≡0, suy ra P=Q.
+S has n+1 distinct roots. Yet a nonzero polynomial of degree ≤n can have at most n distinct roots over the reals. Therefore S≡0, implying P=Q.
 
-### 2.2. Chứng minh tồn tại
+### 2.2. Proof of Existence
 
-Công thức Lagrange ở mục 3 xây được một đa thức bậc ≤n đi qua mọi nút; vậy nó chứng minh tồn tại. Kết hợp chứng minh duy nhất, ta có định lý.
+The Lagrange formula in Section 3 constructs a polynomial of degree ≤n passing through all nodes; hence it proves existence. Combined with uniqueness, we get the theorem.
 
-### 2.3. Khi các x_i trùng nhau
+### 2.3. When x_i Values Duplicate
 
-Dữ liệu:
+Data:
 
 ```text
 (1,2)
 (1,5)
 ```
 
-mâu thuẫn, vì không có hàm đơn trị nào đồng thời nhận hai giá trị khác nhau tại x=1.
+is contradictory, as no single-valued function can take two distinct values at x=1 simultaneously.
 
-Ngay cả khi hai bản ghi trùng cả x và y, ràng buộc ấy là **lặp lại**; nó không thêm một điều kiện độc lập cho tính duy nhất khi đếm số nút.
+Even when two records duplicate both x and y, the constraint is **redundant**; it adds no independent condition for uniqueness when counting nodes.
 
-Các công thức sai phân chia và barycentric sẽ xuất hiện mẫu `x_i-x_j`. Nếu x_i=x_j, xảy ra phép chia cho 0. Bài mẫu chọn hợp đồng **từ chối mọi nút trùng**, thay vì tự ý gộp hoặc xử lý nội suy Hermite (bài toán khác cần thông tin đạo hàm).
+Divided-difference and barycentric formulas contain denominators `x_i-x_j`. If x_i=x_j, division by 0 occurs. The sample lesson adopts the contract of **rejecting all duplicate nodes**, rather than silently merging or doing Hermite interpolation (a different problem needing derivative data).
 
-### 2.4. Quan hệ với Vandermonde
+### 2.4. Relationship with Vandermonde
 
-Viết:
+Write:
 
 \[
 P_n(x)=a_0+a_1x+\cdots+a_nx^n.
 \]
 
-Thay x_i tạo hệ tuyến tính với ma trận:
+Substituting x_i yields a linear system with matrix:
 
 \[
 V=
@@ -151,21 +151,21 @@ V=
 \end{bmatrix}.
 \]
 
-Định thức:
+Determinant:
 
 \[
 \boxed{\det V=\prod_{0\le i<j\le n}(x_j-x_i).}
 \]
 
-Nếu các nút phân biệt, định thức khác 0 nên hệ xác định duy nhất hệ số của đa thức.
+If nodes are distinct, the determinant is nonzero so the system uniquely determines the polynomial's coefficients.
 
-Tuy nhiên, **giải trực tiếp hệ Vandermonde bằng double** có thể không ổn định khi các x_i phân bố kém hoặc bậc lớn. Tính duy nhất về mặt toán học không bảo đảm thuật toán số nào cũng cho kết quả đáng tin.
+However, **solving the Vandermonde system directly in double** can be unstable when x_i are poorly distributed or degree is high. Mathematical uniqueness does not guarantee every numerical algorithm produces reliable results.
 
 ---
 
-## 3. Nội suy Lagrange
+## 3. Lagrange Interpolation
 
-Với mỗi nút i, định nghĩa đa thức cơ sở:
+For each node i, define the basis polynomial:
 
 \[
 \boxed{
@@ -175,9 +175,9 @@ L_i(x)=
 }
 \]
 
-Do các nút khác nhau, mẫu số luôn khác 0.
+Since nodes are distinct, denominators are always nonzero.
 
-**Tính chất nút:**
+**Node property:**
 
 \[
 L_i(x_k)=
@@ -187,25 +187,25 @@ L_i(x_k)=
 \end{cases}
 \]
 
-Đa thức nội suy:
+Interpolating polynomial:
 
 \[
 \boxed{P_n(x)=\sum_{i=0}^{n}y_iL_i(x).}
 \]
 
-### 3.1. Chứng minh công thức
+### 3.1. Proof of Formula
 
-Tại x=x_k, mọi L_i với i≠k đều bằng 0, chỉ L_k(x_k)=1. Vì vậy:
+At x=x_k, every L_i with i≠k vanishes, leaving only L_k(x_k)=1. Therefore:
 
 \[
 P_n(x_k)=\sum_i y_iL_i(x_k)=y_k.
 \]
 
-Mỗi L_i bậc ≤n, nên P_n cũng có bậc ≤n. Điều này vừa dựng được đa thức nội suy, vừa chứng minh tồn tại.
+Each L_i has degree ≤n, so P_n also has degree ≤n. This both constructs the interpolant and proves existence.
 
-### 3.2. Ví dụ ba nút
+### 3.2. Three-Node Example
 
-Với `x=[-1,0,2]`:
+With `x=[-1,0,2]`:
 
 \[
 L_0(x)=\frac{x(x-2)}{3},
@@ -219,48 +219,48 @@ L_1(x)=-\frac{(x+1)(x-2)}{2},
 L_2(x)=\frac{x(x+1)}{6}.
 \]
 
-Với `y=[0,1,9]`:
+With `y=[0,1,9]`:
 
 \[
 P_2(x)=0L_0(x)+1L_1(x)+9L_2(x)
 =(x+1)^2.
 \]
 
-Tại x=0.5:
+At x=0.5:
 
 \[
 \boxed{P_2(0.5)=2.25}.
 \]
 
-Tại x=3:
+At x=3:
 
 \[
 \boxed{P_2(3)=16}.
 \]
 
-Mặc dù x=3 nằm ngoài [−1,2], ví dụ này vẫn đúng hoàn toàn vì hàm gốc chính là một đa thức bậc ≤2. **Không khái quát kết quả ấy cho ngoại suy những hàm khác**.
+Although x=3 lies outside [−1,2], this example remains exact because the underlying function itself is a polynomial of degree ≤2. **Do not generalize this to extrapolating other functions**.
 
-### 3.3. Tổng các cơ sở
+### 3.3. Sum of Basis Polynomials
 
-Vì đa thức hằng 1 được nội suy chính xác, ta có đẳng thức:
+Because the constant polynomial 1 is interpolated exactly, we have the identity:
 
 \[
 \boxed{\sum_{i=0}^{n}L_i(x)=1.}
 \]
 
-Nó sẽ được dùng để đánh giá khuếch đại sai số phép đo.
+This will be used to evaluate measurement noise amplification.
 
-### 3.4. Độ phức tạp
+### 3.4. Complexity
 
-Tại một query x, tính n+1 cơ sở L_i, mỗi cơ sở có n thừa số, cần **O(n²)** phép số học theo cách trực tiếp.
+At a single query x, computing n+1 basis polynomials L_i, each with n factors, takes **O(n²)** arithmetic operations directly.
 
-Nó dễ chứng minh và làm oracle, nhưng nếu có rất nhiều query trên cùng các nút, ta nên tiền xử lý để đánh giá nhanh hơn.
+It is easy to prove and useful as an oracle, but if many queries share the same nodes, preprocessing enables faster evaluation.
 
 ---
 
-## 4. Nội suy Newton với sai phân chia
+## 4. Newton Interpolation with Divided Differences
 
-Đa thức Newton có dạng:
+The Newton polynomial has the form:
 
 \[
 \boxed{
@@ -271,17 +271,17 @@ c_n\prod_{j=0}^{n-1}(x-x_j).
 }
 \]
 
-Các hệ số c_k là **sai phân chia** (*divided differences*).
+The coefficients c_k are **divided differences**.
 
-### 4.1. Định nghĩa
+### 4.1. Definition
 
-Bậc 0:
+Order 0:
 
 \[
 f[x_i]=y_i.
 \]
 
-Bậc cao hơn:
+Higher orders:
 
 \[
 \boxed{
@@ -297,22 +297,22 @@ x_{i+k}-x_i
 }
 \]
 
-Hệ số:
+Coefficients:
 
 \[
 c_k=f[x_0,\ldots,x_k].
 \]
 
-### 4.2. Ví dụ tính tay
+### 4.2. Hand-Calculation Example
 
-Với:
+With:
 
 ```text
 x = [-1,0,2]
 y = [ 0,1,9]
 ```
 
-Sai phân bậc 1:
+First-order differences:
 
 \[
 f[-1,0]=\frac{1-0}{0-(-1)}=1,
@@ -322,27 +322,27 @@ f[-1,0]=\frac{1-0}{0-(-1)}=1,
 f[0,2]=\frac{9-1}{2-0}=4.
 \]
 
-Sai phân bậc 2:
+Second-order difference:
 
 \[
 f[-1,0,2]=\frac{4-1}{2-(-1)}=1.
 \]
 
-Do đó:
+Hence:
 
 \[
 \boxed{c=[0,1,1].}
 \]
 
-Và:
+And:
 
 \[
 P(x)=0+1(x+1)+1(x+1)x=(x+1)^2.
 \]
 
-### 4.3. Cập nhật tại chỗ
+### 4.3. In-Place Update
 
-Giả mã (m=n+1 nút):
+Pseudocode (m=n+1 nodes):
 
 ```text
 DIVIDED_DIFFERENCES(x,y):
@@ -358,11 +358,11 @@ DIVIDED_DIFFERENCES(x,y):
     return c
 ```
 
-**Phải duyệt i giảm dần** ở cùng một order. Nếu đi từ trái sang phải, c[i−1] đã có thể bị cập nhật và không còn là sai phân của bậc trước.
+**Must loop i descending** within each order. Going left-to-right would overwrite c[i−1] so it is no longer the previous order's difference.
 
-### 4.4. Horner theo cơ sở Newton
+### 4.4. Horner in the Newton Basis
 
-Khi đã có c, đánh giá tại z mà không tính mọi tích từ đầu:
+Once c is computed, evaluate at z without computing all products from scratch:
 
 ```text
 NEWTON_HORNER(x,c,z):
@@ -374,7 +374,7 @@ NEWTON_HORNER(x,c,z):
     return value
 ```
 
-Tại z=0.5:
+At z=0.5:
 
 ```text
 value=1
@@ -382,22 +382,22 @@ value=1*(0.5-0)+1=1.5
 value=1.5*(0.5-(-1))+0=2.25
 ```
 
-Nó là Horner lồng theo các nhân tử `(z-x_i)`, **không phải** coi c[i] là hệ số của `x^i`.
+This is nested Horner on factors `(z-x_i)`, **not** treating c[i] as coefficients of monomials `x^i`.
 
-### 4.5. Độ phức tạp
+### 4.5. Complexity
 
-- Tiền xử lý sai phân chia: **O(m²)**.
-- Lưu m hệ số: **O(m)**.
-- Mỗi lần đánh giá Newton Horner: **O(m)**.
-- q lần đánh giá sau tiền xử lý: **O(m²+qm)**.
+- Divided-difference preprocessing: **O(m²)**.
+- Storing m coefficients: **O(m)**.
+- Each Newton Horner evaluation: **O(m)**.
+- q evaluations after preprocessing: **O(m²+qm)**.
 
-Dạng Newton còn thuận tiện khi bổ sung một nút mới vào cuối thứ tự nút, vì có thể giữ hệ số cũ và tính thêm hệ số sai phân chia mới. Không thể chỉ nối y mới mà bỏ bước tính hệ số.
+Newton form is also convenient when appending a new node to the end of the node list, as old coefficients remain valid and one new divided-difference coefficient can be computed. One cannot simply append a new y without computing the new coefficient.
 
 ---
 
-## 5. Công thức barycentric Lagrange
+## 5. Barycentric Lagrange Formula
 
-Đặt:
+Set:
 
 \[
 \boxed{
@@ -405,7 +405,7 @@ w_i=\frac1{\prod_{j\ne i}(x_i-x_j)}.
 }
 \]
 
-Với z **khác tất cả nút**, giá trị nội suy:
+For z **distinct from all nodes**, the interpolated value is:
 
 \[
 \boxed{
@@ -415,39 +415,39 @@ P_n(z)=
 }
 \]
 
-Nếu z=x_k, trả ngay:
+If z=x_k, return immediately:
 
 \[
 \boxed{P_n(x_k)=y_k}.
 \]
 
-Không được tính tỉ số ở trên khi z trùng nút vì sẽ chia cho 0.
+Never evaluate the ratio above when z coincides with a node, as that divides by 0.
 
-### 5.1. Suy ra công thức
+### 5.1. Deriving the Formula
 
-Đặt:
+Set:
 
 \[
 \omega(z)=\prod_{j=0}^{n}(z-x_j).
 \]
 
-Với z khác nút:
+For z not at a node:
 
 \[
 L_i(z)=\omega(z)\frac{w_i}{z-x_i}.
 \]
 
-Từ `\sum_iL_i(z)=1`:
+From `\sum_iL_i(z)=1`:
 
 \[
 \omega(z)\sum_i\frac{w_i}{z-x_i}=1.
 \]
 
-Thay vào `P_n(z)=\sum_i y_iL_i(z)`, ta thu được công thức barycentric.
+Substituting into `P_n(z)=\sum_i y_iL_i(z)` yields the barycentric formula.
 
-### 5.2. Trọng số ví dụ
+### 5.2. Example Weights
 
-Với `x=[-1,0,2]`:
+With `x=[-1,0,2]`:
 
 \[
 w_0=\frac13,\quad
@@ -455,38 +455,38 @@ w_1=-\frac12,\quad
 w_2=\frac16.
 \]
 
-Barycentric trả `P(0.5)=2.25`, khớp Lagrange và Newton.
+Barycentric returns `P(0.5)=2.25`, matching Lagrange and Newton.
 
-### 5.3. Chi phí
+### 5.3. Cost
 
-Với m nút:
+With m nodes:
 
-- Tính w_i bằng tích ngây thơ: **O(m²)**.
-- Một query sau tiền xử lý: **O(m)**.
-- Lưu m trọng số: **O(m)**.
-- q query: **O(m²+qm)**.
+- Computing w_i via naive products: **O(m²)**.
+- One query after preprocessing: **O(m)**.
+- Storing m weights: **O(m)**.
+- q queries: **O(m²+qm)**.
 
-Vì tử và mẫu cùng nhân một hệ số nếu tất cả w_i được nhân cùng c≠0, có thể **chuẩn hóa đồng thời trọng số** mà không đổi giá trị toán học. Tuy nhiên nếu đã overflow/underflow **khi tính trọng số**, chuẩn hóa về sau không khôi phục được thông tin.
+Because numerator and denominator scale together if all w_i are multiplied by the same c≠0, one can **simultaneously rescale weights** without altering the mathematical value. However, if overflow/underflow already occurred **while computing weights**, later rescaling cannot recover lost information.
 
-### 5.4. Lưu ý về ổn định
+### 5.4. Stability Notes
 
-Dạng barycentric thường hữu ích để tính nội suy trong số học dấu phẩy động, nhưng **không tuyệt đối chính xác**:
+The barycentric form is often helpful for evaluating interpolation in floating-point arithmetic, yet **not unconditionally exact**:
 
-- Tính trọng số có thể mất độ chính xác nếu nút rất gần nhau.
-- Bậc rất cao có thể làm trọng số overflow/underflow.
-- Tử và mẫu có thể triệt tiêu khi ngoại suy.
-- Query rất gần nút có thể nhạy.
-- Trọng số chỉ phụ thuộc x_i, nên y_i thay đổi không cần tính lại trọng số, nhưng điều đó không có nghĩa sai số đo bị loại bỏ.
+- Weight computation can lose accuracy if nodes are very close together.
+- Very high degree can cause weights to overflow/underflow.
+- Numerator and denominator can suffer cancellation during extrapolation.
+- Queries very close to a node can be sensitive.
+- Weights depend only on x_i, so changing y_i does not require recomputing weights, though that does not mean measurement errors are eliminated.
 
-Đừng dùng một ngưỡng gần bằng tuyệt đối tùy ý để tự biến query gần x_i thành x_i: làm thế có thể đổi giá trị cần hỏi.
+Do not use an arbitrary near-equality threshold to snap queries near x_i to x_i: doing so alters the queried value.
 
 ---
 
-## 6. Sai số nội suy và phần dư
+## 6. Interpolation Error and Remainder
 
-Giả sử `y_i=f(x_i)` là giá trị chính xác, f có đạo hàm liên tục đến bậc n+1 trên một khoảng chứa các nút và điểm query x.
+Suppose `y_i=f(x_i)` are exact values and f has continuous derivatives up to order n+1 on an interval containing the nodes and query point x.
 
-Khi đó tồn tại `\xi` trên khoảng bao trùm các nút và x sao cho:
+Then there exists `\xi` in the interval spanning the nodes and x such that:
 
 \[
 \boxed{
@@ -496,57 +496,57 @@ f(x)-P_n(x)=
 }
 \]
 
-Nếu x trùng nút, sai số bằng 0. Nếu x khác nút, công thức có thể chứng minh bằng Rolle.
+If x equals a node, error is 0. If x differs from all nodes, the formula is proven via Rolle's theorem.
 
-### 6.1. Phác thảo chứng minh
+### 6.1. Proof Sketch
 
-Đặt:
+Set:
 
 \[
 \omega(t)=\prod_{i=0}^{n}(t-x_i)
 \]
 
-và với x không trùng nút:
+and for x not equal to any node:
 
 \[
 K=\frac{f(x)-P_n(x)}{\omega(x)}.
 \]
 
-Xét:
+Consider:
 
 \[
 g(t)=f(t)-P_n(t)-K\omega(t).
 \]
 
-g có n+2 nghiệm: n+1 nút và x. Theo Rolle lặp n+1 lần, tồn tại `\xi` mà:
+g has n+2 roots: the n+1 nodes and x. By Rolle's theorem applied n+1 times, there exists `\xi` where:
 
 \[
 g^{(n+1)}(\xi)=0.
 \]
 
-Do `P_n^{(n+1)}=0` và `\omega^{(n+1)}=(n+1)!`:
+Since `P_n^{(n+1)}=0` and `\omega^{(n+1)}=(n+1)!`:
 
 \[
 0=f^{(n+1)}(\xi)-K(n+1)!.
 \]
 
-Vậy:
+Hence:
 
 \[
 K=\frac{f^{(n+1)}(\xi)}{(n+1)!}.
 \]
 
-Thế lại định nghĩa K cho công thức phần dư.
+Substituting back the definition of K yields the remainder formula.
 
-### 6.2. Cận sai số
+### 6.2. Error Bound
 
-Nếu:
+If:
 
 \[
 |f^{(n+1)}(t)|\le M
 \]
 
-trên khoảng cần xét, thì:
+on the interval considered, then:
 
 \[
 \boxed{
@@ -557,24 +557,24 @@ trên khoảng cần xét, thì:
 }
 \]
 
-Cận phụ thuộc **độ trơn của f**, **vị trí nút** và **vị trí query**. Không được kết luận rằng cứ tăng n là sai số sẽ giảm, vì đạo hàm bậc cao và tích các khoảng cách cũng thay đổi.
+The bound depends on **smoothness of f**, **node placement**, and **query position**. One must not conclude that increasing n always reduces error, because higher derivatives and the product of distances also change.
 
-### 6.3. Cận chỉ tính sai số nội suy lý tưởng
+### 6.3. Bound Covers Ideal Interpolation Error Only
 
-Công thức giả sử:
+The formula assumes:
 
-- Giá trị tại nút đúng bằng f(x_i).
-- Các phép tính là số học chính xác.
-- f có đạo hàm cấp yêu cầu.
-- Cận M đúng trên khoảng chứa cả nút và x.
+- Node values equal exact f(x_i).
+- Computations use exact arithmetic.
+- f possesses derivatives of the required order.
+- Bound M holds across the interval containing all nodes and x.
 
-Nếu có nhiễu ở y_i hoặc số học double, ta cần cộng thêm các nguồn sai số khác.
+If y_i has noise or double arithmetic is used, additional error sources must be accounted for.
 
 ---
 
-## 7. Ví dụ kiểm tra cận với f(x)=sin(x)
+## 7. Example Checking the Bound with f(x)=sin(x)
 
-Lấy ba nút:
+Take three nodes:
 
 \[
 x_0=0,\quad x_1=1,\quad x_2=2,
@@ -584,28 +584,28 @@ x_0=0,\quad x_1=1,\quad x_2=2,
 y_i=\sin(x_i).
 \]
 
-Đánh giá tại x=0.5:
+Evaluate at x=0.5:
 
 \[
 P_2(0.5)\approx0.5174410603.
 \]
 
-Hàm thật:
+True function:
 
 \[
 \sin(0.5)\approx0.4794255386.
 \]
 
-Sai số tuyệt đối:
+Absolute error:
 
 \[
 \boxed{|P_2(0.5)-\sin(0.5)|
 \approx0.0380155216.}
 \]
 
-### 7.1. Cận đạo hàm
+### 7.1. Derivative Bound
 
-Vì n=2:
+Since n=2:
 
 \[
 f'(x)=\cos x,
@@ -613,13 +613,13 @@ f'(x)=\cos x,
 \quad f'''(x)=-\cos x.
 \]
 
-Trên [0,2]:
+On [0,2]:
 
 \[
 |f'''(x)|\le1.
 \]
 
-Chọn M=1. Tích khoảng cách:
+Pick M=1. Distance product:
 
 \[
 |(0.5-0)(0.5-1)(0.5-2)|
@@ -627,7 +627,7 @@ Chọn M=1. Tích khoảng cách:
 =0.375.
 \]
 
-Do đó:
+Hence:
 
 \[
 |R_2(0.5)|
@@ -635,121 +635,121 @@ Do đó:
 =\boxed{0.0625}.
 \]
 
-Đối chiếu:
+Comparison:
 
 \[
 \boxed{0.038016\le0.062500}.
 \]
 
-**Cận trên không phải sai số thật.** Nó là giới hạn được chứng minh cho dữ liệu/hàm đáp ứng điều kiện.
+**An upper bound is not the actual error.** It is a proven limit for data/functions satisfying the conditions.
 
-### 7.2. Ở nút và ngoài khoảng
+### 7.2. At Nodes and Outside the Interval
 
-Tại x=0,1,2, đa thức nội suy lý tưởng khớp chính xác sin.
+At x=0,1,2, ideal polynomial interpolation matches sin exactly.
 
-Nếu cần ngoại suy tại x=10, **không được dùng cận M được chứng nhận riêng trên [0,2]**. Định lý sai số cần khoảng chứa cả x=10 và các nút. Ngay khi điều kiện trơn vẫn đúng, tích `\prod|x-x_i|` có thể rất lớn ở ngoại suy xa.
+If extrapolating at x=10, **never apply a bound M certified only on [0,2]**. The error theorem requires an interval containing both x=10 and the nodes. Even when smoothness holds, the product `\prod|x-x_i|` can blow up under far extrapolation.
 
 ---
 
-## 8. Ba loại sai số và sự khác nhau
+## 8. Three Types of Error and Their Differences
 
-### 8.1. Sai số xấp xỉ
+### 8.1. Approximation Error
 
-Ngay cả khi dữ liệu chính xác:
+Even when data is exact:
 
 \[
 E_{\text{interp}}(x)=f(x)-P_n(x)
 \]
 
-có thể khác 0 giữa các nút. Đạo hàm bậc n+1 giúp đánh giá nó trong những điều kiện phù hợp.
+can be nonzero between nodes. The (n+1)-th derivative helps bound it under suitable conditions.
 
-### 8.2. Sai số dữ liệu
+### 8.2. Data Error
 
-Nếu quan sát:
+If we observe:
 
 \[
 \tilde y_i=f(x_i)+\eta_i,
 \]
 
-thì nội suy `\tilde P_n` đi qua dữ liệu bị nhiễu. Thay đổi `\tilde P_n-P_n` được kiểm soát bởi các hàm cơ sở Lagrange và hàm Lebesgue.
+then interpolant `\tilde P_n` passes through the noisy data. The change `\tilde P_n-P_n` is governed by Lagrange basis polynomials and the Lebesgue function.
 
-### 8.3. Sai số làm tròn
+### 8.3. Rounding Error
 
-Với `double`:
+In `double`:
 
-- Một số thập phân có thể không biểu diễn chính xác.
-- Mẫu số sai phân nhỏ khuếch đại sai số.
-- Phép cộng trừ các số gần nhau có thể mất chữ số có nghĩa.
-- Trọng số có thể underflow/overflow.
-- Các công thức tương đương toán học có thể cho kết quả cuối khác vài bit.
+- Decimal numbers may not be represented exactly.
+- Small difference denominators amplify errors.
+- Adding/subtracting nearly equal numbers can lose significant digits.
+- Weights can underflow/overflow.
+- Mathematically equivalent formulas can produce outputs differing by a few bits.
 
-### 8.4. Conditioning và numerical stability
+### 8.4. Conditioning and Numerical Stability
 
-**Điều kiện (conditioning)** là độ nhạy vốn có của bài toán: dữ liệu đổi rất nhỏ thì kết quả đổi bao nhiêu?
+**Conditioning** is the inherent sensitivity of the problem: how much does the output change for a tiny change in input data?
 
-**Độ ổn định số (numerical stability)** là tính chất của cách tính: thuật toán có hạn chế việc tăng sai số làm tròn hay không?
+**Numerical stability** is a property of the computation method: does the algorithm limit amplification of rounding errors?
 
-Một thuật toán ổn định vẫn có thể khó cho kết quả chính xác nếu bài toán **rất nhạy**, đặc biệt với nút kém và bậc cao.
+Even a stable algorithm can struggle to produce accurate results if the problem is **ill-conditioned**, especially with poor node placement and high degree.
 
 ---
 
-## 9. Hàm Lebesgue và nhiễu dữ liệu
+## 9. Lebesgue Function and Data Noise
 
-Từ Lagrange:
+From Lagrange:
 
 \[
 P_n(x)=\sum_{i=0}^{n}y_iL_i(x).
 \]
 
-Nếu mỗi giá trị bị nhiễu `\eta_i`:
+If each value is perturbed by `\eta_i`:
 
 \[
 \tilde P_n(x)-P_n(x)
 =\sum_{i=0}^{n}\eta_iL_i(x).
 \]
 
-Nếu `|\eta_i|\le\varepsilon` thì:
+If `|\eta_i|\le\varepsilon` then:
 
 \[
 |\tilde P_n(x)-P_n(x)|
 \le\varepsilon\sum_i|L_i(x)|.
 \]
 
-Định nghĩa **hàm Lebesgue**:
+Define the **Lebesgue function**:
 
 \[
 \boxed{\lambda_n(x)=\sum_{i=0}^{n}|L_i(x)|.}
 \]
 
-Cận:
+Bound:
 
 \[
 \boxed{|\tilde P_n(x)-P_n(x)|
 \le\varepsilon\lambda_n(x).}
 \]
 
-### 9.1. Tính chất
+### 9.1. Properties
 
-Vì `\sum_i L_i(x)=1`:
+Since `\sum_i L_i(x)=1`:
 
 \[
 \lambda_n(x)\ge
 \left|\sum_iL_i(x)\right|=1.
 \]
 
-Tại nút x_k, `L_k(x_k)=1` và các L_i khác 0, nên `\lambda_n(x_k)=1`.
+At node x_k, `L_k(x_k)=1` and all other L_i are 0, so `\lambda_n(x_k)=1`.
 
-**Hằng số Lebesgue** trên [a,b]:
+The **Lebesgue constant** on [a,b]:
 
 \[
 \Lambda_n=\max_{x\in[a,b]}\lambda_n(x)
 \]
 
-đo cận khuếch đại nhiễu trong chuẩn đều trên khoảng.
+measures the noise amplification bound in the uniform norm over the interval.
 
-### 9.2. Ví dụ nút 0,1,2 tại x=0.5
+### 9.2. Example with Nodes 0,1,2 at x=0.5
 
-Các cơ sở:
+Basis values:
 
 \[
 L_0(0.5)=0.375,
@@ -763,27 +763,27 @@ L_1(0.5)=0.75,
 L_2(0.5)=-0.125.
 \]
 
-Tổng:
+Sum:
 
 \[
 0.375+0.75-0.125=1.
 \]
 
-Hàm Lebesgue:
+Lebesgue function:
 
 \[
 \boxed{\lambda_2(0.5)=1.25}.
 \]
 
-Nếu mỗi phép đo có nhiễu tuyệt đối ≤0.01, sai số do nhiễu tại x=0.5 bị chặn bởi:
+If every measurement has absolute noise ≤0.01, the noise-induced error at x=0.5 is bounded by:
 
 \[
 0.01\cdot1.25=\boxed{0.0125}.
 \]
 
-### 9.3. Chỉ một phép đo thay đổi
+### 9.3. Perturbing a Single Measurement
 
-Nếu chỉ y_1 ở nút x_1=1 được tăng 0.01, hai dữ liệu khác giữ nguyên:
+If only y_1 at node x_1=1 is increased by 0.01 while the other two stay fixed:
 
 \[
 \tilde P(0.5)-P(0.5)
@@ -791,18 +791,18 @@ Nếu chỉ y_1 ở nút x_1=1 được tăng 0.01, hai dữ liệu khác giữ 
 =\boxed{0.0075}.
 \]
 
-Chương trình Java dùng chính ví dụ này để in đầu ra.
+The Java program uses this exact example for its printed output.
 
-### 9.4. Ghép cận nhiễu và sai số nội suy
+### 9.4. Combining Noise and Interpolation Bounds
 
-Với dữ liệu có nhiễu:
+With noisy data:
 
 \[
 f(x)-\tilde P_n(x)
 =[f(x)-P_n(x)]+[P_n(x)-\tilde P_n(x)].
 \]
 
-Suy ra:
+Hence:
 
 \[
 |f(x)-\tilde P_n(x)|
@@ -810,7 +810,7 @@ Suy ra:
 +\varepsilon\lambda_n(x).
 \]
 
-Nếu có cận M:
+Given bound M:
 
 \[
 \boxed{
@@ -822,47 +822,47 @@ Nếu có cận M:
 }
 \]
 
-**Chú ý:** cận trên chưa tự tính sai số làm tròn của chương trình double.
+**Note:** the bound above does not automatically include double rounding errors in the program.
 
-### 9.5. Liên hệ xấp xỉ tốt nhất
+### 9.5. Connection to Best Approximation
 
-Gọi `E_n(f)` là sai số đều nhỏ nhất khi xấp xỉ hàm liên tục f bằng các đa thức bậc ≤n trên [a,b]. Với các nút nằm trong khoảng:
+Let `E_n(f)` be the smallest uniform error when approximating continuous f by polynomials of degree ≤n on [a,b]. With nodes inside the interval:
 
 \[
 \|f-P_n\|_\infty
 \le(1+\Lambda_n)E_n(f).
 \]
 
-Vì vậy một tập nút có Lebesgue constant lớn có thể làm nội suy kém ngay cả khi tồn tại một đa thức bậc n xấp xỉ f tốt.
+Thus a node set with a large Lebesgue constant can yield poor interpolation even when a degree-n polynomial approximating f well exists.
 
 ---
 
-## 10. Hiện tượng Runge và nút Chebyshev
+## 10. Runge Phenomenon and Chebyshev Nodes
 
-Xét hàm:
+Consider the function:
 
 \[
 \boxed{f(x)=\frac1{1+25x^2},\quad x\in[-1,1].}
 \]
 
-Hàm này trơn. Nhưng nếu nội suy bằng một đa thức bậc cao qua nhiều **nút cách đều**, đa thức có thể dao động mạnh gần hai đầu khoảng và sai số tăng.
+This function is smooth. Yet interpolating it with a high-degree polynomial through many **equally spaced nodes** can cause violent oscillations near the interval endpoints and growing error.
 
-Đây là **Runge phenomenon**.
+This is the **Runge phenomenon**.
 
-### 10.1. Vì sao tăng bậc không tự bảo đảm tốt hơn?
+### 10.1. Why Does Increasing Degree Not Guarantee Better Quality?
 
-Nội suy chỉ bắt buộc khớp f tại các nút. Nó không buộc sai số nhỏ giữa các nút. Với nút kém:
+Interpolation only forces matching f at the nodes. It does not constrain error between nodes. With poor nodes:
 
-- Các cơ sở Lagrange có độ lớn lớn.
-- Hàm Lebesgue có thể tăng nhanh.
-- Nhiễu dữ liệu và roundoff có thể bị khuếch đại.
-- Đa thức có thể dao động lớn gần biên.
+- Lagrange basis polynomials become huge.
+- The Lebesgue function can grow rapidly.
+- Data noise and roundoff get amplified.
+- The polynomial can oscillate wildly near boundaries.
 
-Không có định lý chung “cứ dùng thêm nút cách đều là sai số trên toàn khoảng giảm”.
+There is no general theorem stating “adding more equally spaced nodes always decreases error across the whole interval”.
 
-### 10.2. Nút Chebyshev roots
+### 10.2. Chebyshev Root Nodes
 
-Với m=n+1 nút trong [a,b]:
+With m=n+1 nodes in [a,b]:
 
 \[
 \boxed{
@@ -873,55 +873,55 @@ x_k=\frac{a+b}{2}
 }
 \]
 
-Các nút này dày hơn gần hai đầu khoảng, thường cho chất lượng nội suy đa thức toàn cục tốt hơn nút cách đều ở bậc cao.
+These nodes cluster more densely near the endpoints, typically giving much better global polynomial interpolation than uniform nodes at high degrees.
 
-Nút Chebyshev là **lựa chọn vị trí lấy mẫu**, không thay thế công thức Lagrange/Newton/barycentric.
+Chebyshev nodes are a **sampling-location choice**, not a replacement for Lagrange/Newton/barycentric formulas.
 
-### 10.3. Ví dụ định lượng
+### 10.3. Quantitative Example
 
-Dùng hàm Runge, **11 nút** (đa thức bậc ≤10), đánh giá sai số trên lưới 2001 điểm:
+Using the Runge function, **11 nodes** (polynomial degree ≤10), evaluated over a 2001-point grid:
 
 \[
 z_j=-1+\frac{2j}{2000},\quad j=0,\ldots,2000.
 \]
 
-Kết quả gần đúng:
+Approximate results:
 
-| Nút | Sai số tuyệt đối lớn nhất **trên lưới** |
+| Nodes | Max absolute error **on grid** |
 | --- | ---: |
-| 11 nút cách đều | **1.915643** |
-| 11 nút Chebyshev | **0.109153** |
+| 11 uniform nodes | **1.915643** |
+| 11 Chebyshev nodes | **0.109153** |
 
-Những con số này là **cực đại trên lưới hữu hạn**, không phải chứng minh chính xác supremum trên toàn khoảng liên tục. Không suy ra Chebyshev luôn tốt hơn mọi cấu hình với mọi hàm.
+These numbers are **maxima on a finite grid**, not a proven exact supremum on the continuous interval. Do not infer Chebyshev is always superior for every configuration and function.
 
-### 10.4. Nếu không thể chọn nút
+### 10.4. When Nodes Cannot Be Chosen
 
-Dữ liệu đo thường đến từ các x_i cố định. Khi đó có thể:
+Measurement data often arrives at fixed x_i. In that case, one can:
 
-- Nội suy **cục bộ bậc thấp**.
-- Dùng **spline** theo từng khoảng.
-- Dùng **hồi quy** nếu dữ liệu nhiễu.
-- Chuẩn hóa thang x.
-- Dùng phép tính độ chính xác cao hơn nếu roundoff là vấn đề chính.
+- Use **low-degree local** interpolation.
+- Use piecewise **splines**.
+- Use **regression** if data is noisy.
+- Normalize the x scale.
+- Use higher-precision arithmetic if roundoff is the main issue.
 
-Tăng độ chính xác số học **không thay đổi điều kiện toán học** của một bộ nút kém.
+Increasing arithmetic precision **does not change the mathematical conditioning** of a poor node set.
 
 ---
 
-## 11. Java 17+: chương trình hoàn chỉnh
+## 11. Java 17+: Complete Program
 
-Mã độc lập sau:
+The standalone code below:
 
-- Kiểm tra các nút phân biệt, cùng số giá trị y, dữ liệu hữu hạn.
-- Sao chép mảng đầu vào để tránh sửa dữ liệu ngoài ý muốn.
-- Tính sai phân chia Newton và trọng số barycentric.
-- Có ba hàm `newtonHorner`, `lagrangeDirect`, `barycentric`.
-- Có `lebesgue` tại điểm query.
-- Minh họa đa thức chính xác, sin và cận đạo hàm, nhiễu một mẫu, Runge với hai tập nút.
-- Định dạng in 6 chữ số sau dấu thập phân bằng `Locale.ROOT`.
-- Xử lý n=1 và dữ liệu lỗi.
+- Checks distinct nodes, equal y count, and finite data.
+- Clones input arrays to prevent accidental external mutation.
+- Computes Newton divided differences and barycentric weights.
+- Provides `newtonHorner`, `lagrangeDirect`, and `barycentric`.
+- Provides `lebesgue` at any query point.
+- Demonstrates exact polynomial fit, sin and derivative bound, single-sample noise, and Runge with two node sets.
+- Formats printed output to 6 decimal places using `Locale.ROOT`.
+- Handles n=1 and invalid data.
 
-Tệp **`PolynomialInterpolationErrorDemo.java`**:
+File **`PolynomialInterpolationErrorDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -1287,16 +1287,16 @@ public final class PolynomialInterpolationErrorDemo {
 }
 ```
 
-### 11.1. Biên dịch và chạy
+### 11.1. Compile and Run
 
-Dùng JDK 17 trở lên:
+With JDK 17 or later:
 
 ```bash
 javac PolynomialInterpolationErrorDemo.java
 java PolynomialInterpolationErrorDemo
 ```
 
-**Stdout kỳ vọng:**
+**Expected stdout:**
 
 ```text
 Newton coefficients: [0.0, 1.0, 1.0]
@@ -1320,196 +1320,196 @@ Nonfinite query rejected: true
 Empty data rejected: true
 ```
 
-### 11.2. Giải thích thiết kế
+### 11.2. Design Explanation
 
-**Interpolant:** giữ các mảng nút, giá trị y, hệ số Newton và trọng số barycentric dưới dạng `private final`. Constructor **clone** input để dữ liệu không bị thay đổi ngoài ý muốn.
+**Interpolant:** holds node, y-value, Newton coefficient, and barycentric weight arrays as `private final`. Constructor **clones** inputs so data cannot be mutated externally.
 
-**Sai phân Newton:** khởi tạo `coefficients=y.clone()`, duyệt order từ 1 đến n−1, rồi i từ n−1 xuống order để tránh ghi đè thông tin.
+**Newton divided differences:** initializes `coefficients=y.clone()`, loops order from 1 to n−1, then i from n−1 down to order to prevent overwriting needed terms.
 
-**Newton Horner:** sau tiền xử lý, chạy một vòng O(n) tại query z, dùng `z-x[i]` và hệ số c.
+**Newton Horner:** after preprocessing, runs a single O(n) loop at query z, using `z-x[i]` and coefficient c.
 
-**Barycentric:** nếu z trùng nút x_i thì trả y_i; nếu không, tính hai tổng của công thức.
+**Barycentric:** if z equals node x_i, returns y_i; otherwise computes both sums of the formula.
 
-**Lagrange trực tiếp:** nhân các thừa số cơ sở ở mỗi query, chậm hơn nhưng dễ đối chiếu.
+**Direct Lagrange:** multiplies basis factors on each query; slower, yet easy to cross-check against.
 
-**Lebesgue:** cộng trị tuyệt đối các cơ sở L_i; tại nút trả 1.
+**Lebesgue:** sums absolute values of basis L_i; returns 1 at any node.
 
-### 11.3. Quy tắc dữ liệu
+### 11.3. Data Rules
 
-- Mảng x/y null → `NullPointerException`.
-- Mảng rỗng hoặc hai mảng khác chiều dài → `IllegalArgumentException`.
-- Nút trùng x → `IllegalArgumentException`.
-- NaN/Infinity trong x/y hoặc query → `IllegalArgumentException`.
-- Một nút là hợp lệ, cho đa thức hằng.
-- `-0.0==+0.0` trong Java, nên chúng được xem là hai nút trùng theo nghĩa toán học.
+- Null x/y array → `NullPointerException`.
+- Empty arrays or mismatched lengths → `IllegalArgumentException`.
+- Duplicate x nodes → `IllegalArgumentException`.
+- NaN/Infinity in x/y or query → `IllegalArgumentException`.
+- Single node is valid, giving a constant polynomial.
+- `-0.0==+0.0` in Java, so they are treated as duplicate nodes mathematically.
 
-### 11.4. Giới hạn
+### 11.4. Limitations
 
-Đây là mã giảng dạy dùng `double`, không phải bộ nội suy độ chính xác tùy ý. Với rất nhiều nút hoặc nút gần nhau, trọng số có thể underflow/overflow và sai phân chia có thể kém ổn định. Cần chuẩn hóa, sử dụng nút tốt hơn, chia đoạn hoặc các thuật toán chuyên dụng.
+This is teaching code using `double`, not an arbitrary-precision interpolator. With many nodes or closely spaced nodes, weights can underflow/overflow and divided differences can become unstable. Normalization, better node placement, piecewise splitting, or specialized algorithms are needed.
 
-Đầu ra số thực được định dạng sáu chữ số thập phân. Các cách nội suy tương đương về toán học có thể khác nhau ở các bit cuối của double.
+Floating-point outputs are formatted to six decimal places. Mathematically equivalent interpolation methods may differ in the last bits of double.
 
 ---
 
-## 12. Đánh giá sai số thực nghiệm
+## 12. Empirical Error Evaluation
 
-### 12.1. Sai số tuyệt đối
+### 12.1. Absolute Error
 
-Khi có f thật:
+When true f is known:
 
 \[
 \boxed{E_{\mathrm{abs}}(x)=|P_n(x)-f(x)|.}
 \]
 
-Nó có đơn vị như f và có ý nghĩa ngay cả khi f(x)=0.
+It carries the same units as f and remains meaningful even when f(x)=0.
 
-### 12.2. Sai số tương đối
+### 12.2. Relative Error
 
-Khi `f(x)\ne0`:
+When `f(x)\ne0`:
 
 \[
 \boxed{E_{\mathrm{rel}}(x)=|P_n(x)-f(x)|/|f(x)|.}
 \]
 
-Nếu f gần 0, sai số tương đối có thể rất lớn ngay khi sai số tuyệt đối nhỏ; không nên dùng riêng chỉ số tương đối trong mọi trường hợp.
+If f is near 0, relative error can be huge even when absolute error is small; do not rely solely on relative error in all cases.
 
-### 12.3. Cực đại trên lưới kiểm thử
+### 12.3. Maximum Over a Test Grid
 
-Với các điểm z_j không nhất thiết là nút, đo:
+At points z_j not necessarily equal to nodes, measure:
 
 \[
 \max_j|P_n(z_j)-f(z_j)|.
 \]
 
-Lưới càng dày càng hữu ích để quan sát dao động, nhưng **cực đại trên lưới hữu hạn không mặc nhiên là cực đại liên tục đã chứng minh**.
+A denser grid helps reveal oscillations, yet **a maximum on a finite grid is not automatically a proven continuous supremum**.
 
-### 12.4. Không đánh giá chỉ trên training nodes
+### 12.4. Do Not Evaluate Only on Training Nodes
 
-Nội suy lý tưởng có:
+Ideal interpolation satisfies:
 
 \[
 P_n(x_i)=y_i.
 \]
 
-Vì thế sai số tại các nút dữ liệu bằng 0 theo thiết kế. Điều đó **không** chứng minh kết quả tốt giữa các nút.
+Hence error at the data nodes is 0 by design. That **does not** prove good accuracy between nodes.
 
-Nên dành điểm kiểm chứng độc lập hoặc dùng cận đạo hàm, thông tin nhiễu và lập luận mô hình.
+Hold out independent check points or use derivative bounds, noise estimates, and modeling arguments.
 
-### 12.5. Nếu không biết hàm thật
+### 12.5. When the True Function Is Unknown
 
-Với dữ liệu cảm biến, có thể không biết f tại các vị trí mới. Khi đó:
+With sensor data, f may be unknown at new positions. In that case:
 
-- Đo thêm các điểm kiểm chứng.
-- Sử dụng tập validation không đưa vào xây nội suy.
-- Kiểm tra tính phù hợp với mô hình vật lý.
-- Ước lượng độ nhiễu cảm biến.
-- Cân nhắc spline/hồi quy nếu mục tiêu là dự báo.
+- Measure additional check points.
+- Use a validation set excluded from building the interpolant.
+- Check consistency with physical models.
+- Estimate sensor noise level.
+- Consider splines/regression if the goal is prediction.
 
-Không tự gọi sai số tại các nút là “độ chính xác dự báo”.
-
----
-
-## 13. Chọn nội suy toàn cục, spline hay hồi quy?
-
-### 13.1. Nội suy toàn cục
-
-Một đa thức duy nhất đi qua tất cả điểm, tiện về lý thuyết và có các công thức Lagrange/Newton. Tuy nhiên bậc rất cao với nhiều nút cách đều có thể dao động mạnh (Runge).
-
-### 13.2. Nội suy spline
-
-**Cubic spline** dùng các đa thức bậc 3 trên từng khoảng nút, nối nhau theo điều kiện trơn thích hợp (thường tới đạo hàm bậc hai). Nó thường kiểm soát dao động tốt hơn một đa thức toàn cục bậc rất cao trên khoảng rộng.
-
-### 13.3. Hồi quy
-
-Nếu dữ liệu chứa nhiễu và mục tiêu là ước lượng xu hướng, **least squares/regularization** không buộc đi qua mọi điểm, có thể giảm overfitting và tổng quát hóa tốt hơn. Đây là bài toán khác nội suy chuẩn.
-
-### 13.4. Ngoại suy xa
-
-Nếu query nằm xa khoảng nút, các công thức nội suy vẫn trả số nhưng không bảo đảm tin cậy. Nên dùng mô hình phản ánh cấu trúc thật của hiện tượng, hoặc đánh giá độ nhạy và cận mở rộng trước khi kết luận.
+Never call error at the interpolation nodes “prediction accuracy”.
 
 ---
 
-## 14. So sánh công thức và chi phí
+## 13. Choosing Global Interpolation, Splines, or Regression?
 
-| Tiêu chí | Lagrange trực tiếp | Newton | Barycentric |
+### 13.1. Global Interpolation
+
+A single polynomial passing through all points, clean in theory with Lagrange/Newton formulas. However, very high degrees with many equally spaced nodes can oscillate wildly (Runge).
+
+### 13.2. Spline Interpolation
+
+**Cubic splines** use degree-3 polynomials on each subinterval between nodes, joined with appropriate smoothness conditions (typically up to second derivatives). They generally control oscillation far better than a single very high-degree global polynomial over wide intervals.
+
+### 13.3. Regression
+
+When data contains noise and the goal is estimating a trend, **least squares / regularization** avoids passing through every point, reducing overfitting and improving generalization. This is a different problem from exact interpolation.
+
+### 13.4. Far Extrapolation
+
+If a query lies far outside the node interval, interpolation formulas still return numbers without reliability guarantees. Use a model reflecting the phenomenon's true structure, or evaluate sensitivity and extension bounds before drawing conclusions.
+
+---
+
+## 14. Comparison of Formulations and Cost
+
+| Criterion | Direct Lagrange | Newton | Barycentric |
 | --- | --- | --- | --- |
-| Dạng | `\sum y_iL_i(x)` | Tích `(x-x_j)` với hệ số c | Tỉ số hai tổng trọng số |
-| Tiền xử lý | Có thể không cần | O(n²) | O(n²) theo công thức cơ bản |
-| Mỗi query | O(n²) | O(n) | O(n) |
-| Dữ liệu lưu | x,y | x,y,c | x,y,w |
-| Dễ thêm một nút | Cơ sở thay đổi | Có thể thêm hệ số | Cần cập nhật trọng số |
-| Rủi ro | Tích và triệt tiêu | Sai phân chia nhạy nút gần | Trọng số và hai tổng nhạy |
-| Query trùng nút | Khớp theo định nghĩa | Khớp theo toán học | Cần xử lý đặc biệt trong mã |
+| Form | `\sum y_iL_i(x)` | Products `(x-x_j)` with coeffs c | Ratio of two weighted sums |
+| Preprocessing | Optional | O(n²) | O(n²) via basic formula |
+| Per query | O(n²) | O(n) | O(n) |
+| Stored data | x,y | x,y,c | x,y,w |
+| Adding one node | Basis changes | Can append new coefficient | Must update weights |
+| Risks | Products and cancellation | Divided diffs sensitive to close nodes | Weights and sums sensitive |
+| Query at node | Matches by definition | Matches mathematically | Needs explicit check in code |
 
-n là bậc tối đa, có n+1 nút; có thể thay bằng m=n+1 mà không đổi bậc lớn-O.
-
----
-
-## 15. Những lỗi thường gặp
-
-1. **Không kiểm tra nút trùng**, chia cho 0.
-2. **Đếm n nút là đa thức bậc ≤n** mà quên n+1 nút cho bậc n.
-3. **Tuyên bố một hàm duy nhất đi qua dữ liệu** thay vì đa thức bậc ≤n duy nhất.
-4. **Coi Vandermonde giải bằng double luôn ổn định**.
-5. **Nhầm y_i là hệ số Newton**, không tính sai phân chia.
-6. **Duyệt cập nhật sai phân từ trái sang phải**, ghi đè hệ số.
-7. **Dùng mẫu sai `x_i-x_{i-k}`**.
-8. **Đánh giá Newton như đa thức hệ số đơn thức x^i**, sai.
-9. **Không kiểm tra z trùng nút trong barycentric**, chia cho 0.
-10. **Tưởng trọng số barycentric không thể overflow/underflow**.
-11. **Tự gộp hai nút gần nhau bằng tolerance tùy ý**, đổi bài toán.
-12. **Không kiểm tra NaN/Infinity** trong dữ liệu.
-13. **Dùng training error bằng 0 làm bằng chứng dự đoán tốt**.
-14. **Áp phần dư đạo hàm khi hàm không đủ trơn**.
-15. **Dùng cận M trên miền không chứa điểm ngoại suy**.
-16. **Nhầm upper bound với sai số thật**.
-17. **Bỏ nhiễu dữ liệu**, nhất là từ phép đo.
-18. **Bỏ sai số làm tròn double**.
-19. **Không xét hàm Lebesgue** khi dữ liệu có nhiễu.
-20. **Dùng relative error khi f=0**, phép chia không xác định.
-21. **Coi grid max là cực đại liên tục đã chứng minh**.
-22. **Cho rằng tăng bậc với nút cách đều luôn tốt**, quên Runge.
-23. **Cho rằng Chebyshev luôn tốt hơn với mọi hàm và mọi nút**.
-24. **Ngoại suy xa mà không kiểm tra mô hình**, có thể sai lớn.
-25. **Nội suy bậc rất cao vào dữ liệu nhiều nhiễu**, dễ overfit.
-26. **Không thử trường hợp một nút**, bỏ đa thức hằng.
-27. **Không thử mảng rỗng/mảng khác độ dài**, phát sinh lỗi khó hiểu.
-28. **Hoán vị x mà không hoán vị y tương ứng**, làm sai dữ liệu.
-29. **Đòi ba cách double bằng nhau bit-for-bit**, quá nghiêm với sai số làm tròn.
-30. **Không so với một đa thức gốc đã biết**, bỏ oracle có giá trị.
-31. **Nhầm nội suy với least squares**, hai hợp đồng khác nhau.
-32. **Không phân biệt conditioning và numerical stability**, phân tích sai nguyên nhân.
+n is max degree, corresponding to n+1 nodes; substituting m=n+1 leaves big-O orders unchanged.
 
 ---
 
-## 16. Kiểm thử độc lập
+## 15. Common Mistakes
 
-### 16.1. Kiểm tra tại nút
+1. **Not checking for duplicate nodes**, causing division by 0.
+2. **Counting n nodes as degree ≤n** instead of n+1 nodes for degree n.
+3. **Claiming a unique function passes through the data** instead of a unique polynomial of degree ≤n.
+4. **Assuming Vandermonde solved in double is always stable**.
+5. **Mistaking y_i for Newton coefficients**, skipping divided differences.
+6. **Updating divided differences left-to-right**, overwriting coefficients.
+7. **Using the wrong denominator `x_i-x_{i-k}`**.
+8. **Evaluating Newton as monomial coefficients of x^i**, wrong.
+9. **Not checking z at a node in barycentric**, dividing by 0.
+10. **Thinking barycentric weights cannot overflow/underflow**.
+11. **Silently merging nearby nodes with an arbitrary tolerance**, altering the problem.
+12. **Not checking for NaN/Infinity** in data.
+13. **Using zero training error as proof of good prediction**.
+14. **Applying derivative remainder bounds when f lacks smoothness**.
+15. **Using a bound M from an interval not containing the extrapolated point**.
+16. **Confusing an upper bound with actual error**.
+17. **Ignoring data noise**, especially from measurements.
+18. **Ignoring double rounding error**.
+19. **Ignoring the Lebesgue function** when data is noisy.
+20. **Using relative error when f=0**, undefined division.
+21. **Treating grid max as a proven continuous maximum**.
+22. **Assuming increasing degree with uniform nodes always helps**, forgetting Runge.
+23. **Assuming Chebyshev is always better for every function and node layout**.
+24. **Far extrapolating without checking the model**, risking huge errors.
+25. **High-degree interpolation on noisy data**, prone to overfitting.
+26. **Not testing the single-node case**, missing constant polynomials.
+27. **Not testing empty or mismatched-length arrays**, causing cryptic errors.
+28. **Permuting x without permuting corresponding y**, scrambling data.
+29. **Demanding bit-for-bit equality across three double methods**, overly strict against rounding.
+30. **Failing to test against a known planted polynomial**, missing a valuable oracle.
+31. **Confusing interpolation with least squares**, two distinct contracts.
+32. **Failing to distinguish conditioning and numerical stability**, misdiagnosing root causes.
 
-Trong số học chính xác:
+---
+
+## 16. Independent Testing
+
+### 16.1. Checking at Nodes
+
+In exact arithmetic:
 
 \[
 P_n(x_i)=y_i.
 \]
 
-Barycentric trong mã trả trực tiếp y_i nếu query bằng nút. Với Newton/double, một sai khác rất nhỏ có thể do roundoff; nên dùng tolerance hợp lý thay vì ép equality bit-for-bit.
+Barycentric in code returns y_i directly if query matches a node. For Newton/double, tiny differences can arise from roundoff; use a reasonable tolerance rather than bit-for-bit equality.
 
-### 16.2. Đa thức gốc đã biết
+### 16.2. Known Underlying Polynomial
 
-Dùng `f(x)=(x+1)^2`, nút −1,0,2, y=0,1,9.
+Use `f(x)=(x+1)^2`, nodes −1,0,2, y=0,1,9.
 
-Kiểm thử:
+Check:
 
 ```text
 P(0.5)=2.25
 P(3)=16
 ```
 
-Vì f bậc ≤2, sai số nội suy toán học bằng 0 ở **mọi x**, không chỉ các nút.
+Since f has degree ≤2, mathematical interpolation error is 0 at **every x**, not just the nodes.
 
-### 16.3. Đối chiếu ba biểu diễn
+### 16.3. Cross-Checking Three Representations
 
-Tại các điểm z khác nút, so kết quả:
+At query points z distinct from nodes, compare:
 
 ```text
 newtonHorner(z)
@@ -1517,17 +1517,17 @@ lagrangeDirect(z)
 barycentric(z)
 ```
 
-Chọn dữ liệu nút phân biệt, phân bố tốt, bậc vừa phải và so trong tolerance số thực. Điều này phát hiện nhiều bug về công thức và thứ tự cập nhật.
+Pick distinct, well-spaced nodes and moderate degrees, comparing within floating-point tolerance. This catches many formula and update-order bugs.
 
-### 16.4. Các hàm cơ sở
+### 16.4. Basis Functions
 
-`L_i(x_j)=\delta_{ij}` và:
+`L_i(x_j)=\delta_{ij}` and:
 
 \[
 \sum_iL_i(z)\approx1.
 \]
 
-Với nút 0,1,2, tại z=0.5:
+With nodes 0,1,2, at z=0.5:
 
 ```text
 L0=0.375
@@ -1537,19 +1537,19 @@ sum=1
 lambda=1.25
 ```
 
-### 16.5. Nhiễu một nút
+### 16.5. Perturbing One Node
 
-Thay y_1 thành y_1+0.01:
+Change y_1 to y_1+0.01:
 
 \[
 \tilde P(0.5)-P(0.5)=0.0075.
 \]
 
-Nếu mọi dữ liệu bị nhiễu ≤0.01, cận Lebesgue là 0.0125 ở z=0.5.
+If all data has noise ≤0.01, the Lebesgue bound is 0.0125 at z=0.5.
 
-### 16.6. Sin và cận lý thuyết
+### 16.6. Sin and Theoretical Bound
 
-Với f=sin, nút 0,1,2, query 0.5:
+With f=sin, nodes 0,1,2, query 0.5:
 
 ```text
 P(0.5)           ~ 0.5174410603
@@ -1558,175 +1558,175 @@ absolute error   ~ 0.0380155216
 theoretical bound = 0.0625
 ```
 
-Kiểm tra sai số thật nhỏ hơn cận 0.0625.
+Verify actual error is below the bound 0.0625.
 
-### 16.7. Runge và nút
+### 16.7. Runge and Nodes
 
-Dùng 11 nút, lưới 2001 điểm: sai số tối đa trên lưới của nút cách đều khoảng 1.915643, Chebyshev khoảng 0.109153. Trường hợp này minh họa bậc cao và phân bố nút ảnh hưởng mạnh đến chất lượng giữa nút.
+With 11 nodes, 2001-point grid: max grid error for uniform nodes is ~1.915643, Chebyshev ~0.109153. This illustrates how high degree and node distribution strongly affect inter-node quality.
 
-### 16.8. Đầu vào biên
+### 16.8. Boundary Inputs
 
-Thử:
+Test:
 
-- 0 nút.
-- Chỉ 1 nút.
-- x/y khác độ dài.
-- Có hai x trùng (kể cả +0.0 và −0.0).
-- x hoặc y là NaN, Infinity.
-- Query NaN, Infinity.
-- Nút rất gần nhau, nhiều nút, ngoại suy xa để quan sát độ nhạy.
+- 0 nodes.
+- Single node.
+- x/y mismatched lengths.
+- Duplicate x (including +0.0 and −0.0).
+- x or y equal to NaN, Infinity.
+- Query equal to NaN, Infinity.
+- Very close nodes, many nodes, far extrapolation to observe sensitivity.
 
-### 16.9. Kiểm thử ngẫu nhiên
+### 16.9. Randomized Testing
 
-1. Sinh m nút khác nhau, m nhỏ (1..8).
-2. Chọn một đa thức f bậc ≤m−1 với hệ số nhỏ.
-3. Sinh y_i=f(x_i).
-4. Dựng ba cách nội suy.
-5. So ở các điểm ngẫu nhiên với f(z).
-6. Hoán vị đồng thời các cặp (x_i,y_i), xác minh kết quả toán học không đổi.
-7. Tăng một y_i bởi `\eta`, đối chiếu thay đổi theo `\eta L_i(z)`.
-8. Dùng tolerance phù hợp double, không đòi mọi phép số thực chính xác vô hạn.
+1. Generate m distinct nodes, small m (1..8).
+2. Pick a polynomial f of degree ≤m−1 with small coefficients.
+3. Generate y_i=f(x_i).
+4. Build all three interpolants.
+5. Compare at random points against f(z).
+6. Simultaneously permute pairs (x_i,y_i), verify mathematical results do not change.
+7. Shift one y_i by `\eta`, verify change matches `\eta L_i(z)`.
+8. Use double-appropriate tolerances, not demanding infinite real-number exactness.
 
 ---
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-### Bài 1
-Phát biểu điều kiện để có duy nhất một đa thức bậc ≤n qua n+1 cặp dữ liệu.
+### Exercise 1
+State the condition for a unique polynomial of degree ≤n passing through n+1 data pairs.
 
-### Bài 2
-Vì sao nút x trùng nhưng y khác làm bài toán vô nghiệm?
+### Exercise 2
+Why do duplicate x nodes with different y values make the problem unsolvable?
 
-### Bài 3
-Chứng minh tính duy nhất bằng hiệu hai đa thức.
+### Exercise 3
+Prove uniqueness using the difference of two polynomials.
 
-### Bài 4
-Ba điểm `(0,1),(1,3),(2,5)` cho đa thức nội suy bậc thực tế mấy?
+### Exercise 4
+Three points `(0,1),(1,3),(2,5)` give an interpolating polynomial of what actual degree?
 
-### Bài 5
-Viết công thức L_i(x) của Lagrange.
+### Exercise 5
+Write the Lagrange basis formula L_i(x).
 
-### Bài 6
-Vì sao L_i(x_j) bằng 1 khi i=j và bằng 0 khi i≠j?
+### Exercise 6
+Why does L_i(x_j) equal 1 when i=j and 0 when i≠j?
 
-### Bài 7
-Với `(-1,0),(0,1),(2,9)`, tìm P(x).
+### Exercise 7
+With `(-1,0),(0,1),(2,9)`, find P(x).
 
-### Bài 8
-Tính P(0.5) và P(3) cho ví dụ trên.
+### Exercise 8
+Compute P(0.5) and P(3) for the example above.
 
-### Bài 9
-Định nghĩa sai phân chia bậc một và bậc hai.
+### Exercise 9
+Define first-order and second-order divided differences.
 
-### Bài 10
-Tìm các hệ số Newton cho ví dụ ba nút.
+### Exercise 10
+Find the Newton coefficients for the three-node example.
 
-### Bài 11
-Viết giả mã Horner cho dạng Newton.
+### Exercise 11
+Write Horner pseudocode for Newton form.
 
-### Bài 12
-Vì sao cần duyệt i từ phải qua trái khi cập nhật sai phân chia?
+### Exercise 12
+Why must i loop from right to left when updating divided differences?
 
-### Bài 13
-Viết trọng số w_i và công thức barycentric khi z khác mọi nút.
+### Exercise 13
+Write barycentric weights w_i and the barycentric formula when z differs from all nodes.
 
-### Bài 14
-Khi query đúng nút, barycentric cần trả gì?
+### Exercise 14
+When a query equals a node, what must barycentric return?
 
-### Bài 15
-So chi phí một query của Lagrange trực tiếp, Newton và barycentric.
+### Exercise 15
+Compare per-query cost of direct Lagrange, Newton, and barycentric.
 
-### Bài 16
-Viết công thức phần dư f(x)-P_n(x).
+### Exercise 16
+Write the remainder formula f(x)-P_n(x).
 
-### Bài 17
-Để dùng cận đạo hàm, f phải có tính chất gì trên khoảng nào?
+### Exercise 17
+To use the derivative bound, what property must f have and on which interval?
 
-### Bài 18
-Tính cận sai số sin với nút 0,1,2 tại x=0.5.
+### Exercise 18
+Compute the sin error bound with nodes 0,1,2 at x=0.5.
 
-### Bài 19
-Phân biệt sai số nội suy với sai số nhiễu dữ liệu.
+### Exercise 19
+Distinguish interpolation error from data noise error.
 
-### Bài 20
-Định nghĩa hàm Lebesgue và cận khuếch đại nhiễu.
+### Exercise 20
+Define the Lebesgue function and noise amplification bound.
 
-### Bài 21
-Với nút 0,1,2 tại x=0.5, tính các L_i và λ.
+### Exercise 21
+With nodes 0,1,2 at x=0.5, compute each L_i and λ.
 
-### Bài 22
-Nếu chỉ y tại nút 1 tăng 0.01, giá trị nội suy tại 0.5 thay đổi bao nhiêu?
+### Exercise 22
+If only y at node 1 increases by 0.01, by how much does the interpolated value at 0.5 change?
 
-### Bài 23
-Giải thích Runge phenomenon.
+### Exercise 23
+Explain the Runge phenomenon.
 
-### Bài 24
-Viết công thức n+1 nút Chebyshev roots trên [a,b].
+### Exercise 24
+Write the formula for n+1 Chebyshev root nodes on [a,b].
 
-### Bài 25
-Cực đại sai số trên 2001 điểm có phải cực đại đã chứng minh trên khoảng liên tục không?
+### Exercise 25
+Is the maximum error across 2001 points a proven maximum on the continuous interval?
 
-### Bài 26
-Vì sao cận M trên [0,2] không được dùng tùy tiện cho x=10?
+### Exercise 26
+Why must a bound M on [0,2] not be used arbitrarily at x=10?
 
-### Bài 27
-Khi dữ liệu nhiễu, tại sao hồi quy có thể phù hợp hơn nội suy?
+### Exercise 27
+When data is noisy, why can regression be more suitable than interpolation?
 
-### Bài 28
-Spline bậc ba có ưu điểm gì với dữ liệu dài?
+### Exercise 28
+What advantage do cubic splines have for long datasets?
 
-### Bài 29
-Phân biệt conditioning và stability.
+### Exercise 29
+Distinguish conditioning and stability.
 
-### Bài 30
-Nêu ít nhất bốn cách kiểm thử một triển khai Newton/barycentric.
+### Exercise 30
+List at least four ways to test a Newton/barycentric implementation.
 
-### Đáp án
+### Answers
 
-1. Có n+1 nút hoành độ đôi một khác nhau; duy nhất một đa thức bậc ≤n.
-2. Hàm đơn trị không thể nhận hai y khác nhau tại cùng x.
-3. Hiệu P−Q có n+1 nghiệm nhưng bậc ≤n, nên là đa thức không.
-4. Bậc 1, `P(x)=2x+1`.
+1. n+1 nodes with pairwise distinct x-coordinates; unique polynomial of degree ≤n.
+2. A single-valued function cannot take two different y values at the same x.
+3. Difference P−Q has n+1 roots yet degree ≤n, so it is the zero polynomial.
+4. Degree 1, `P(x)=2x+1`.
 5. `L_i(x)=\prod_{j\ne i}(x-x_j)/(x_i-x_j)`.
-6. Tại nút khác có thừa số 0; tại đúng nút mọi thừa số bằng 1.
+6. At another node there is a zero factor; at its own node every factor equals 1.
 7. `P(x)=(x+1)^2=x²+2x+1`.
 8. `P(0.5)=2.25`, `P(3)=16`.
-9. `f[x_i,x_j]=(y_j-y_i)/(x_j-x_i)`; bậc hai là hiệu hai sai phân bậc một chia khoảng cách hai nút ngoài.
+9. `f[x_i,x_j]=(y_j-y_i)/(x_j-x_i)`; second order is the difference of two first-order differences divided by the span of the outer nodes.
 10. `c=[0,1,1]`.
-11. `v=c[n]`, với i=n−1..0: `v=v(z-x_i)+c_i`.
-12. Để c[i−1] chưa bị ghi đè trong cùng một order.
+11. `v=c[n]`, for i=n−1..0: `v=v(z-x_i)+c_i`.
+12. So c[i−1] has not yet been overwritten within the same order.
 13. `w_i=1/\prod_{j\ne i}(x_i-x_j)`; `P=(\sum w_i y_i/(z-x_i))/(\sum w_i/(z-x_i))`.
-14. Trả y_i, tránh chia 0.
-15. Lagrange trực tiếp O(n²); Newton và barycentric O(n) mỗi query sau tiền xử lý O(n²).
+14. Return y_i, avoiding division by 0.
+15. Direct Lagrange O(n²); Newton and barycentric O(n) per query after O(n²) preprocessing.
 16. `f(x)-P_n(x)=f^{(n+1)}(\xi)\prod_i(x-x_i)/(n+1)!`.
-17. f có đạo hàm liên tục đến bậc n+1 trên khoảng bao gồm x và tất cả nút.
+17. f must have continuous derivatives up to order n+1 on an interval containing x and all nodes.
 18. `|(0.5)(-0.5)(-1.5)|/6=0.0625`.
-19. Sai số nội suy tồn tại cả khi y_i chính xác; nhiễu là thay đổi các giá trị đầu vào.
+19. Interpolation error exists even when y_i are exact; noise is perturbation of input values.
 20. `\lambda_n(x)=\sum|L_i(x)|`; `|\tilde P-P|\le\varepsilon\lambda_n(x)`.
 21. `L0=0.375,L1=0.75,L2=-0.125,\lambda=1.25`.
 22. `0.01\cdot0.75=0.0075`.
-23. Với nút cách đều và bậc cao, đa thức có thể dao động lớn gần biên dù hàm trơn.
+23. With uniform nodes and high degree, the polynomial can oscillate widely near boundaries even when f is smooth.
 24. `x_k=(a+b)/2+((b-a)/2)\cos((2k+1)\pi/(2(n+1)))`.
-25. Không, đó chỉ là cực đại trên lưới hữu hạn.
-26. Khoảng của định lý phải bao gồm cả x=10 và các nút.
-27. Hồi quy không buộc khớp mọi nhiễu và có thể cho dự đoán tổng quát tốt hơn.
-28. Spline dùng đa thức bậc thấp ghép theo đoạn, thường tránh dao động toàn cục.
-29. Conditioning là độ nhạy bài toán; stability là sự ổn định của thuật toán số.
-30. Kiểm tra tại nút; đa thức gốc đã biết; so ba phương pháp; thử nhiễu; cận sin; Runge; NaN/nút trùng; ngoại suy.
+25. No, that is only the maximum over a finite grid.
+26. The theorem's interval must contain both x=10 and the nodes.
+27. Regression does not force fitting all noise and can generalize better.
+28. Splines use low-degree polynomials pieced together per interval, typically avoiding global oscillations.
+29. Conditioning is problem sensitivity; stability is numerical algorithm robustness.
+30. Check at nodes; planted polynomial; compare three methods; noise perturbation; sin bound; Runge; NaN/duplicate nodes; extrapolation.
 
 ---
 
-## Ghi nhớ
+## Key Takeaways
 
-Với n+1 nút phân biệt, **đa thức nội suy bậc ≤n tồn tại duy nhất**.
+Given n+1 distinct nodes, **there exists a unique interpolating polynomial of degree ≤n**.
 
-Ba cách biểu diễn:
+Three representations:
 
 1. **Lagrange:** `P_n(x)=\sum_i y_iL_i(x)`.
-2. **Newton:** hệ số sai phân chia, đánh giá bằng Horner.
-3. **Barycentric:** trọng số w_i, đánh giá O(n) mỗi query sau tiền xử lý.
+2. **Newton:** divided-difference coefficients, evaluated via Horner.
+3. **Barycentric:** weights w_i, O(n) per query after preprocessing.
 
-Sai số nội suy với các mẫu chính xác của f đủ trơn:
+Interpolation error for exact samples of sufficiently smooth f:
 
 \[
 \boxed{
@@ -1737,7 +1737,7 @@ Sai số nội suy với các mẫu chính xác của f đủ trơn:
 }
 \]
 
-Nếu các y_i bị nhiễu nhiều nhất ε:
+If y_i values are perturbed by at most ε:
 
 \[
 \boxed{
@@ -1747,4 +1747,4 @@ Nếu các y_i bị nhiễu nhiều nhất ε:
 }
 \]
 
-**Không nhầm** cận sai số xấp xỉ với sai số do nhiễu hoặc roundoff. Khớp mọi nút không bảo đảm sai số nhỏ giữa các nút hoặc khi ngoại suy. Với bậc cao, cần xem xét **Runge** và cách chọn nút **Chebyshev**; với dữ liệu dài/nhiễu, cân nhắc **spline** hoặc **hồi quy** và đánh giá trên dữ liệu độc lập.
+**Do not confuse** approximation error bounds with noise or roundoff errors. Matching all nodes does not guarantee small error between nodes or when extrapolating. At high degrees, consider **Runge** and **Chebyshev** node placement; for long/noisy data, consider **splines** or **regression** and evaluate on independent data.

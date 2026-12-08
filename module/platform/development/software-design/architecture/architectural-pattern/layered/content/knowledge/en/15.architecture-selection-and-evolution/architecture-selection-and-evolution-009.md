@@ -1,337 +1,335 @@
-# Ghi quyết định ADR, cân nhắc phương án thay thế và điều kiện cần xem lại
+# Writing ADRs, weighing alternatives, and defining revisit triggers
 
-*Chương: Lựa chọn và tiến hóa kiến trúc*
+*Chapter: Architecture Selection and Evolution*
 
-Bài học này thuộc module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, có mục tiêu **Học tổ chức phần mềm theo kiến trúc phân tầng**. Trong quá trình thiết kế, nhóm thường phải chọn giữa nhiều phương án đều có thể hoạt động: tổ chức ứng dụng thành các tầng trong một tiến trình, tách module theo miền, triển khai thành nhiều dịch vụ, chọn cách lưu trữ hoặc quyết định hướng phụ thuộc. Nếu chỉ ghi lại cấu trúc cuối cùng mà không ghi lý do chọn, người bảo trì sau này khó biết quyết định xuất phát từ yêu cầu nào, phương án nào đã được cân nhắc và điều kiện nào có thể khiến lựa chọn không còn phù hợp.
+This lesson belongs to the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module, aiming at **Learning to organize software with layered architecture**. During design, teams frequently have to choose among multiple workable options: organizing the application into layers within one process, splitting modules by domain, deploying as multiple services, choosing persistence mechanisms, or deciding dependency directions. If only the final structure is recorded without the reasoning behind it, future maintainers struggle to tell which requirements drove the decision, which alternatives were considered, and what conditions might invalidate the choice.
 
-**Architecture Decision Record (ADR)** là bản ghi ngắn gọn về một quyết định kiến trúc quan trọng. ADR giúp lưu lại bối cảnh, các yếu tố chi phối, phương án đã xem xét, quyết định được chọn và hệ quả dự kiến. Một ADR tốt không cố chứng minh lựa chọn là đúng mãi mãi. Nó giúp người đọc hiểu tại sao lựa chọn hợp lý trong bối cảnh tại thời điểm đó và biết khi nào cần đánh giá lại.
+An **Architecture Decision Record (ADR)** is a concise record of a significant architectural decision. An ADR captures context, driving factors, considered options, the chosen decision, and expected consequences. A good ADR does not try to prove a choice is right forever. It helps readers understand why the choice made sense in the context of that time and know when it should be re-evaluated.
 
-## 1. ADR giải quyết vấn đề gì?
+## 1. What problem does an ADR solve?
 
-Quyết định kiến trúc thường có ảnh hưởng vượt ra ngoài một lớp hoặc một chức năng. Ví dụ:
+Architectural decisions typically have impact beyond a single class or feature. For example:
 
-- Chọn kiến trúc phân tầng cho ứng dụng Spring Boot.
-- Quyết định giữ ứng dụng dưới dạng modular monolith hay tách một số phần thành dịch vụ độc lập.
-- Chọn JPA hay JDBC cho một nhóm truy vấn.
-- Quy định module nghiệp vụ được phép phụ thuộc vào module nào.
-- Chọn cách quản lý transaction và phát sự kiện sau commit.
-- Quyết định API công khai dùng phiên bản trong URL hay cơ chế thương lượng nội dung.
+- Choosing layered architecture for a Spring Boot application.
+- Deciding to keep the application as a modular monolith or split parts into independent services.
+- Choosing JPA or JDBC for a set of queries.
+- Governing which business modules are allowed to depend on which modules.
+- Choosing how to manage transactions and publish events after commit.
+- Deciding whether a public API uses URL versioning or content negotiation.
 
-Nếu quyết định chỉ nằm trong cuộc họp hoặc một đoạn chat, kiến thức dễ mất khi thành viên thay đổi. Nếu tài liệu chỉ mô tả cấu trúc hiện tại, nó không giải thích được các phương án đã bị loại bỏ và cái giá phải trả của phương án được chọn.
+If decisions live only in a meeting or a chat thread, knowledge is easily lost when team members change. If documentation only describes the current structure, it fails to explain rejected options and the cost paid for the chosen option.
 
-ADR ghi lại phần lý do đó. Nó đặc biệt hữu ích khi:
+ADRs record that rationale. They are especially valuable when:
 
-- Quyết định có ảnh hưởng đến nhiều module, nhóm hoặc hệ thống tích hợp.
-- Việc đảo ngược quyết định có chi phí đáng kể.
-- Có nhiều phương án với trade-off khác nhau.
-- Một giả định hoặc ràng buộc quan trọng có thể thay đổi theo thời gian.
-- Người mới cần hiểu vì sao codebase được tổ chức theo cách hiện tại.
+- A decision affects multiple modules, teams, or integrated systems.
+- Reversing the decision carries substantial cost.
+- Multiple options exist with distinct trade-offs.
+- An important assumption or constraint may change over time.
+- Newcomers need to understand why the codebase is organized as it is.
 
-Không phải mọi thay đổi code đều cần ADR. Đổi tên một biến hoặc sửa một lỗi cục bộ thường không tạo ra quyết định kiến trúc. Hãy ghi ADR khi quyết định tạo ra một ràng buộc, quy ước hoặc hệ quả dài hạn mà người khác cần hiểu và có thể cần xem xét lại.
+Not every code change needs an ADR. Renaming a variable or fixing a local bug rarely constitutes an architectural decision. Write an ADR when a decision introduces a constraint, convention, or long-term consequence that others need to understand and potentially revisit.
 
-## 2. ADR ghi lại quyết định, không chỉ ghi kết quả
+## 2. An ADR records a decision, not just an outcome
 
-Một ADR nên giúp người đọc trả lời được sáu câu hỏi:
+An ADR should help readers answer six questions:
 
-1. **Bối cảnh:** Vấn đề nào cần giải quyết? Hệ thống đang ở trạng thái nào?
-2. **Yếu tố chi phối:** Yêu cầu, ràng buộc và tiêu chí nào quan trọng nhất?
-3. **Phương án:** Những lựa chọn khả thi nào đã được cân nhắc?
-4. **Quyết định:** Nhóm chọn phương án nào và phạm vi áp dụng là gì?
-5. **Hệ quả:** Lợi ích, chi phí, rủi ro và công việc phát sinh là gì?
-6. **Điều kiện xem lại:** Bằng chứng hoặc sự kiện nào cho thấy quyết định có thể không còn phù hợp?
+1. **Context:** What problem needs solving? What state is the system currently in?
+2. **Decision drivers:** Which requirements, constraints, and criteria matter most?
+3. **Options:** Which viable alternatives were considered?
+4. **Decision:** Which option did the team choose, and what is its scope?
+5. **Consequences:** What are the benefits, costs, risks, and follow-up work?
+6. **Revisit triggers:** What evidence or events indicate the decision may no longer fit?
 
-Một ADR chỉ viết “Chúng ta dùng kiến trúc phân tầng vì nó dễ bảo trì” chưa đủ. Cần nói rõ hệ thống đang giải quyết vấn đề gì, vì sao phân tầng phù hợp hơn các lựa chọn đã cân nhắc, và điều gì sẽ trở thành chi phí của lựa chọn đó.
+An ADR stating only "We use layered architecture because it is easy to maintain" is not enough. It must clarify what problem the system is solving, why layering fits better than the considered alternatives, and what becomes the cost of that choice.
 
-ADR cũng không phải tài liệu hướng dẫn triển khai chi tiết. Nó không cần mô tả từng package hoặc từng method. Những chi tiết đó có thể nằm trong tài liệu thiết kế, sơ đồ module hoặc code. ADR tập trung vào lý do và ràng buộc của quyết định.
+An ADR is also not a detailed implementation guide. It does not need to describe every package or every method. Those details belong in design docs, module diagrams, or code. An ADR focuses on the rationale and constraints of the decision.
 
-## 3. Cấu trúc thường dùng của một ADR
+## 3. Common structure of an ADR
 
-Không có một mẫu ADR bắt buộc cho mọi tổ chức. Một cấu trúc gọn có thể gồm:
+There is no single mandatory ADR template for every organization. A concise structure can include:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| ID và tiêu đề | Mã định danh duy nhất và quyết định được mô tả |
-| Trạng thái | Proposed, Accepted, Rejected, Deprecated hoặc Superseded tùy quy ước nhóm |
-| Ngày và người chịu trách nhiệm | Thời điểm ghi nhận và người/nhóm đưa ra quyết định |
-| Bối cảnh | Vấn đề, phạm vi hệ thống và lý do phải quyết định |
-| Decision drivers | Tiêu chí, yêu cầu và ràng buộc quan trọng |
-| Phương án đã cân nhắc | Các lựa chọn, ưu/nhược điểm và lý do loại bỏ |
-| Quyết định | Phương án được chọn và phạm vi áp dụng |
-| Hệ quả | Lợi ích, chi phí, rủi ro, giới hạn và biện pháp giảm thiểu |
-| Điều kiện xem lại | Trigger, tín hiệu hoặc thời điểm đánh giá lại |
-| Tham chiếu | Tài liệu, prototype, số liệu hoặc ADR liên quan |
+| ID and title | Unique identifier and the decision being described |
+| Status | Proposed, Accepted, Rejected, Deprecated, or Superseded per team convention |
+| Date and owners | When recorded and the person/team making the decision |
+| Context | Problem, system scope, and reason a decision is needed |
+| Decision drivers | Key criteria, requirements, and constraints |
+| Considered options | Alternatives, pros/cons, and reasons for rejection |
+| Decision | Selected option and scope of application |
+| Consequences | Benefits, costs, risks, limitations, and mitigations |
+| Revisit triggers | Triggers, signals, or timing for re-evaluation |
+| References | Related documents, prototypes, metrics, or ADRs |
 
-Trạng thái là một quy ước của nhóm. Có thể dùng các giá trị khác, miễn là ý nghĩa rõ. Thông thường:
+Status is a team convention. Other values can be used as long as meanings are clear. Commonly:
 
-- **Proposed:** đang được thảo luận, chưa được chấp nhận.
-- **Accepted:** đã được chấp nhận và là quyết định hiện hành.
-- **Rejected:** đã xem xét nhưng không chọn.
-- **Deprecated:** không còn khuyến nghị áp dụng cho quyết định mới.
-- **Superseded:** đã được thay thế bởi một quyết định khác.
+- **Proposed:** under discussion, not yet accepted.
+- **Accepted:** accepted and currently in effect.
+- **Rejected:** evaluated but not chosen.
+- **Deprecated:** no longer recommended for new decisions.
+- **Superseded:** replaced by another decision.
 
-Một ADR được chấp nhận không nên bị viết lại âm thầm khi bối cảnh thay đổi. Giữ bản ghi cũ để hiểu lịch sử và tạo ADR mới liên kết đến ADR trước khi thay thế. Cách này bảo tồn lý do của quyết định cũ và cho thấy kiến trúc đã tiến hóa như thế nào.
+An accepted ADR should not be silently rewritten when context changes. Keep the old record to preserve history and create a new ADR linking to the previous one when superseding it. This preserves the rationale behind the earlier decision and shows how the architecture evolved.
 
-## 4. Xác định bối cảnh và tiêu chí trước khi so sánh
+## 4. Define context and criteria before comparing
 
-Trước khi liệt kê phương án, hãy mô tả vấn đề bằng dữ kiện. Bối cảnh nên đủ cụ thể để người đọc biết quyết định áp dụng cho phần nào của hệ thống, ai sử dụng và giới hạn hiện tại là gì.
+Before listing options, describe the problem with facts. Context should be concrete enough for readers to know which part of the system the decision applies to, who uses it, and what current constraints exist.
 
-Ví dụ, thay vì viết:
+For example, instead of writing:
 
-> Ứng dụng cần một kiến trúc dễ mở rộng.
+> The application needs a scalable architecture.
 
-Hãy làm rõ hơn:
+Be more specific:
 
-- Ứng dụng là hệ thống quản lý đơn hàng nội bộ, hiện do một nhóm phát triển.
-- Phần lớn chức năng được phát hành cùng một ứng dụng Spring Boot.
-- Các nghiệp vụ đặt hàng, thanh toán và báo cáo có một số quy tắc riêng nhưng vẫn dùng chung quy trình triển khai.
-- Nhóm cần tách trách nhiệm để kiểm thử và thay đổi dễ hơn.
-- Hiện chưa có yêu cầu rõ ràng về triển khai độc lập cho từng nghiệp vụ.
+- The application is an internal order management system, currently developed by one team.
+- Most capabilities are released together as a single Spring Boot application.
+- Ordering, payment, and reporting areas have some distinct rules yet share the same deployment process.
+- The team needs to separate responsibilities for easier testing and change.
+- Currently there is no clear requirement for independent deployment per business area.
 
-Tiêu chí quyết định (decision drivers) có thể bao gồm:
+Decision drivers can include:
 
-- **Tính đúng đắn:** có bảo vệ bất biến và ranh giới transaction cần thiết không?
-- **Khả năng thay đổi:** một thay đổi nghiệp vụ có lan sang nhiều module không?
-- **Khả năng kiểm thử:** quy tắc có thể kiểm tra độc lập không?
-- **Hiệu năng:** số lần gọi mạng, truy vấn, bộ nhớ và độ trễ có phù hợp không?
-- **Vận hành:** nhóm có thể triển khai, giám sát và khôi phục hệ thống không?
-- **Tổ chức nhóm:** ai sở hữu module, ai chịu trách nhiệm trực vận hành?
-- **Chi phí:** thời gian phát triển, hạ tầng và độ phức tạp dài hạn là bao nhiêu?
-- **Khả năng đảo ngược:** nếu lựa chọn không phù hợp, có thể thay đổi với chi phí nào?
+- **Correctness:** does it protect required invariants and transaction boundaries?
+- **Modifiability:** does a business change ripple across multiple modules?
+- **Testability:** can rules be tested independently?
+- **Performance:** are network calls, queries, memory, and latency acceptable?
+- **Operations:** can the team deploy, monitor, and recover the system?
+- **Team structure:** who owns which modules, and who is on-call?
+- **Cost:** what are development time, infrastructure, and long-term complexity costs?
+- **Reversibility:** if the choice proves unsuitable, at what cost can it be changed?
 
-Không phải tiêu chí nào cũng có trọng số ngang nhau. Một hệ thống cần xử lý dữ liệu nhạy cảm có thể ưu tiên bảo mật và audit. Một dịch vụ có lưu lượng biến động lớn có thể ưu tiên khả năng mở rộng. ADR nên nêu tiêu chí quan trọng trong bối cảnh cụ thể, thay vì dùng một danh sách chung để tạo cảm giác đầy đủ.
+Not all criteria carry equal weight. A system handling sensitive data may prioritize security and auditing. A service with highly variable traffic may prioritize scalability. An ADR should highlight the drivers that matter in that specific context rather than using a generic list to create an illusion of completeness.
 
-## 5. Cân nhắc phương án thay thế công bằng
+## 5. Weigh alternatives fairly
 
-Một quyết định đáng tin cậy cần so sánh những phương án thực sự khả thi. Không nên mô tả phương án được chọn bằng toàn bộ ưu điểm và phương án bị loại bằng những nhược điểm cực đoan.
+A credible decision requires comparing genuinely viable alternatives. Do not describe the chosen option using only advantages and rejected options using extreme disadvantages.
 
-Với mỗi phương án, hãy mô tả:
+For each option, describe:
 
-- Cách nó giải quyết vấn đề.
-- Những điều kiện cần có để phương án hoạt động.
-- Lợi ích quan trọng.
-- Chi phí và rủi ro.
-- Những yêu cầu hiện tại mà nó đáp ứng hoặc chưa đáp ứng.
-- Chi phí đảo ngược nếu sau này cần thay đổi.
+- How it solves the problem.
+- Preconditions required for the option to work.
+- Key benefits.
+- Costs and risks.
+- Which current requirements it meets or fails to meet.
+- Reversal cost if changes are needed later.
 
-Có thể dùng bảng để so sánh:
+A comparison table can help:
 
-| Tiêu chí | Phương án A | Phương án B | Phương án C |
+| Criterion | Option A | Option B | Option C |
 |---|---|---|---|
-| Đáp ứng yêu cầu hiện tại | Mức độ phù hợp và bằng chứng | Mức độ phù hợp và bằng chứng | Mức độ phù hợp và bằng chứng |
-| Độ phức tạp ban đầu | Công việc cần làm | Công việc cần làm | Công việc cần làm |
-| Vận hành | Thành phần phải quản lý | Thành phần phải quản lý | Thành phần phải quản lý |
-| Khả năng thay đổi | Những thay đổi được khoanh vùng | Những thay đổi được khoanh vùng | Những thay đổi được khoanh vùng |
-| Rủi ro | Rủi ro và cách giảm thiểu | Rủi ro và cách giảm thiểu | Rủi ro và cách giảm thiểu |
+| Meets current requirements | Fit level and evidence | Fit level and evidence | Fit level and evidence |
+| Initial complexity | Work required | Work required | Work required |
+| Operations | Components to manage | Components to manage | Components to manage |
+| Modifiability | Which changes are localized | Which changes are localized | Which changes are localized |
+| Risks | Risks and mitigations | Risks and mitigations | Risks and mitigations |
 
-Nếu dùng điểm số, cần giải thích thang điểm, trọng số và bằng chứng. Điểm số không thay thế lập luận; một bảng 4,5/5 không có tiêu chí rõ ràng có thể tạo ra độ chính xác giả. Với nhiều quyết định, mô tả định tính và nêu rõ trade-off đã đủ.
+If using numerical scores, explain the scale, weights, and evidence. Numbers do not replace reasoning; a 4.5/5 table without clear criteria can create false precision. For many decisions, qualitative descriptions with explicit trade-offs are sufficient.
 
-Không cần liệt kê mọi ý tưởng từng được nhắc thoáng qua. Hãy ghi các phương án có khả năng được lựa chọn và những phương án phổ biến mà người đọc có thể thắc mắc vì sao không chọn.
+You do not need to list every passing idea ever mentioned. Record options that were serious candidates and common alternatives readers might wonder why you did not choose.
 
-## 6. Ví dụ: chọn modular monolith với kiến trúc phân tầng
+## 6. Example: choosing a modular monolith with layered architecture
 
-Giả sử một nhóm phát triển hệ thống quản lý đơn hàng bằng Java/Spring. Hệ thống có các nhóm chức năng đơn hàng, thanh toán và báo cáo. Nhóm cần ranh giới rõ giữa trình bày, điều phối ứng dụng, nghiệp vụ và truy cập dữ liệu. Hiện tại, một nhóm phát triển cùng phát hành ứng dụng; chưa có yêu cầu mỗi nhóm nghiệp vụ phải triển khai độc lập.
+Suppose a team is building an order management system in Java/Spring. The system includes ordering, payment, and reporting capabilities. The team wants clear boundaries between presentation, application orchestration, business logic, and data access. Currently, one team releases the application together; there is no requirement for each business area to deploy independently.
 
-Ba phương án được cân nhắc:
+Three options are considered:
 
-| Phương án | Ưu điểm | Chi phí hoặc giới hạn |
+| Option | Pros | Costs or limitations |
 |---|---|---|
-| A. Modular monolith, phân tầng bên trong từng module | Gọi nội bộ đơn giản, transaction database dễ quản lý, triển khai và debug tập trung | Cần quy tắc module và dependency rõ; một tiến trình có thể cần scale cùng nhau |
-| B. Microservices theo nghiệp vụ | Có thể triển khai và scale độc lập; ranh giới vận hành rõ khi ownership đã trưởng thành | Thêm giao tiếp mạng, quản lý dữ liệu phân tán, tracing, versioning và vận hành nhiều dịch vụ |
-| C. Một ứng dụng monolith ít ranh giới, các chức năng gọi repository trực tiếp | Bắt đầu nhanh, ít cấu trúc | Quy tắc và truy cập dữ liệu dễ đan xen; khó khoanh vùng thay đổi khi hệ thống lớn lên |
+| A. Modular monolith, layered inside each module | Simple internal calls, manageable database transactions, centralized deployment and debugging | Requires clear module and dependency rules; one process may have to scale together |
+| B. Microservices by business domain | Independent deployment and scaling; clear operational boundaries once ownership matures | Adds network communication, distributed data management, tracing, versioning, and operating multiple services |
+| C. Monolith with minimal boundaries, features calling repositories directly | Fast start, minimal structure | Rules and data access easily tangle; hard to isolate changes as the system grows |
 
-Nhóm chọn phương án A: một modular monolith, mỗi module tổ chức trách nhiệm theo cách phù hợp và sử dụng hợp đồng rõ ràng. Ví dụ module đơn hàng có controller, application use case, mô hình nghiệp vụ và adapter lưu trữ. Module thanh toán có thể cung cấp một hợp đồng mà module đơn hàng gọi qua; không để các module truy cập tùy tiện vào bảng nội bộ của nhau.
+The team selects Option A: a modular monolith where each module organizes responsibilities appropriately and uses explicit contracts. For instance, the order module has controllers, application use cases, a domain model, and persistence adapters. The payment module can provide a contract that the order module calls; modules are prevented from arbitrarily accessing each other's internal tables.
 
-Quyết định này không khẳng định modular monolith luôn tốt hơn microservices. Nó phù hợp với số nhóm, cách phát hành và yêu cầu hiện tại. Nếu sau này một miền cần triển khai độc lập hoặc có yêu cầu scale và cô lập lỗi riêng, nhóm có thể xem xét tách nó theo một quyết định mới.
+This decision does not claim modular monoliths are always superior to microservices. It fits the current team count, release model, and requirements. If a domain later needs independent deployment or separate scaling and fault isolation requirements, the team can consider extracting it under a new decision.
 
-## 7. Ví dụ ADR hoàn chỉnh
+## 7. Complete ADR example
 
-Dưới đây là một ADR minh họa. Tên hệ thống, tiêu chí và điều kiện xem lại cần được thay bằng dữ kiện của dự án thực tế.
+Below is an illustrative ADR. System names, drivers, and revisit triggers should be replaced with facts from the actual project.
 
 ~~~markdown
-# ADR-004: Tổ chức hệ thống đơn hàng dưới dạng modular monolith phân tầng
+# ADR-004: Organize the order system as a layered modular monolith
 
 - **Status:** Accepted
 - **Date:** 2026-11-25
-- **Decision owners:** Nhóm phát triển hệ thống đơn hàng
+- **Decision owners:** Order System Development Team
 
 ## Context
 
-Hệ thống đơn hàng được phát triển bằng Java và Spring Boot.
-Một nhóm chịu trách nhiệm phát triển và phát hành ứng dụng.
-Các chức năng đơn hàng, thanh toán và báo cáo cần có ranh giới
-trách nhiệm rõ, nhưng hiện chưa có yêu cầu triển khai độc lập
-cho từng miền.
+The order system is built with Java and Spring Boot.
+A single team is responsible for developing and releasing the application.
+Ordering, payment, and reporting features require clear responsibility
+boundaries, yet there is currently no requirement for independent
+deployment per domain.
 
 ## Decision drivers
 
-- Bảo vệ quy tắc nghiệp vụ và trạng thái đơn hàng.
-- Kiểm thử use case và adapter độc lập.
-- Giữ triển khai và vận hành phù hợp năng lực hiện tại.
-- Hạn chế phụ thuộc chéo giữa các module.
-- Cho phép thay đổi công nghệ lưu trữ có kiểm soát.
+- Protect business rules and order states.
+- Test use cases and adapters independently.
+- Keep deployment and operations aligned with current capacity.
+- Limit cross-dependencies between modules.
+- Allow controlled changes to persistence technology.
 
 ## Considered options
 
-1. Modular monolith với kiến trúc phân tầng trong module.
-   - Ưu điểm: lời gọi nội bộ đơn giản, transaction cục bộ,
-     triển khai và quan sát tập trung.
-   - Chi phí: cần kiểm soát dependency và ownership của module.
+1. Modular monolith with layered architecture inside modules.
+   - Pros: simple internal calls, local transactions,
+     centralized deployment and observability.
+   - Costs: requires enforcing module dependencies and ownership.
 
-2. Microservices theo miền nghiệp vụ.
-   - Ưu điểm: có thể triển khai, scale và sở hữu độc lập.
-   - Chi phí: cần xử lý giao tiếp mạng, dữ liệu phân tán,
-     versioning, tracing và vận hành nhiều dịch vụ.
+2. Microservices by business domain.
+   - Pros: independent deployment, scaling, and ownership.
+   - Costs: requires handling network calls, distributed data,
+     versioning, tracing, and operating multiple services.
 
-3. Monolith không có ranh giới module rõ.
-   - Ưu điểm: ít cấu trúc ban đầu.
-   - Chi phí: dễ tạo phụ thuộc chéo và khó khoanh vùng thay đổi.
+3. Monolith without clear module boundaries.
+   - Pros: minimal upfront structure.
+   - Costs: prone to cross-dependencies and hard to localize changes.
 
 ## Decision
 
-Chọn modular monolith. Mỗi module tổ chức các trách nhiệm
-trình bày, ứng dụng, nghiệp vụ và truy cập dữ liệu theo nhu cầu.
-Các module trao đổi qua hợp đồng được công khai có chủ đích.
-Module không truy cập trực tiếp bảng nội bộ của module khác.
+Choose a modular monolith. Each module organizes presentation,
+application, domain, and data access responsibilities as needed.
+Modules communicate through deliberately published contracts.
+Modules must not directly access internal tables of other modules.
 
 ## Consequences
 
-- Nhóm có thể triển khai ứng dụng bằng một đơn vị vận hành.
-- Transaction cục bộ và kiểm thử tích hợp đơn giản hơn so với
-  quy trình trải qua nhiều dịch vụ.
-- Cần kiểm tra dependency giữa module trong review.
-- Một module không thể scale độc lập khỏi tiến trình chung.
-- Khi có nhu cầu tách dịch vụ, cần thiết kế hợp đồng mạng,
-  quyền sở hữu dữ liệu và xử lý lỗi phân tán.
+- The team can deploy the application as a single operational unit.
+- Local transactions and integration testing are simpler than
+  workflows spanning multiple services.
+- Module dependencies must be checked during reviews.
+- A single module cannot scale independently of the shared process.
+- When service extraction becomes necessary, network contracts,
+  data ownership, and distributed error handling must be designed.
 
 ## Revisit triggers
 
-Xem xét lại quyết định khi:
-- Một miền cần phát hành độc lập với nhịp phát hành chung.
-- Nhu cầu scale của một miền khác biệt đáng kể và được đo lường.
-- Một nhóm chuyên trách có ownership và khả năng vận hành độc lập.
-- Phụ thuộc chéo giữa module gây cản trở thay đổi dù đã áp dụng
-  các biện pháp kiểm soát.
-- Yêu cầu cô lập lỗi hoặc bảo mật đòi hỏi ranh giới triển khai riêng.
+Revisit this decision when:
+- A domain requires an independent release cadence from the shared release.
+- Scaling demand of one domain diverges significantly and is measured.
+- A dedicated team assumes independent ownership and operational capability.
+- Cross-module dependencies impede changes despite applied controls.
+- Fault isolation or security requirements demand separate deployment boundaries.
 
 ## References
 
-- Sơ đồ module hiện tại.
-- Tài liệu yêu cầu triển khai và vận hành.
+- Current module diagram.
+- Deployment and operational requirements document.
 ~~~
 
-Ví dụ cho thấy ADR có thể ngắn nhưng vẫn hữu ích nếu bối cảnh, lựa chọn, hệ quả và điều kiện xem lại đủ cụ thể. Không nên sao chép ngày, mã ADR hoặc quyết định trong ví dụ vào dự án mà không xác nhận thông tin thực tế.
+This example shows an ADR can be brief yet useful when context, options, consequences, and revisit triggers are specific enough. Do not copy the date, ADR number, or decision from an example into a project without verifying actual project facts.
 
-## 8. Viết hệ quả trung thực, bao gồm cả mặt bất lợi
+## 8. Write honest consequences, including downsides
 
-Phần hệ quả thường bị viết sơ sài vì nhóm chỉ muốn ghi lợi ích của phương án đã chọn. Nhưng quyết định kiến trúc luôn có trade-off. Ghi cả mặt bất lợi giúp người bảo trì hiểu giới hạn và không lặp lại tranh luận cũ mà thiếu bối cảnh.
+The consequences section is often written superficially because teams only want to list benefits of the chosen option. Yet architectural decisions always involve trade-offs. Documenting downsides helps maintainers understand limits and avoid repeating old debates without context.
 
-Có thể phân loại hệ quả:
+Consequences can be categorized into:
 
-- **Tích cực:** giảm phụ thuộc, tăng khả năng kiểm thử, giữ transaction cục bộ hoặc đơn giản hóa vận hành.
-- **Tiêu cực:** thêm mapper, tăng số module, phải tuân thủ quy tắc dependency hoặc không scale từng module độc lập.
-- **Rủi ro:** nhóm có thể bỏ qua ranh giới, một truy vấn dùng chung có thể tạo phụ thuộc dữ liệu, hoặc một dịch vụ ngoài có thể trở thành nút thắt.
-- **Công việc tiếp theo:** tạo contract test, bổ sung giám sát, tài liệu hóa API hoặc thiết lập kiểm tra dependency.
-- **Chi phí đảo ngược:** cần chuyển dữ liệu, tách deployment, thay hợp đồng hoặc cập nhật caller.
+- **Positive:** reduced coupling, improved testability, local transactions preserved, or simplified operations.
+- **Negative:** additional mappers, more modules, dependency rules to follow, or inability to scale individual modules independently.
+- **Risks:** teams might bypass boundaries, a shared query might create data coupling, or an external service might become a bottleneck.
+- **Follow-up work:** writing contract tests, adding monitoring, documenting APIs, or setting up dependency checks.
+- **Reversal cost:** migrating data, splitting deployments, changing contracts, or updating callers.
 
-Hệ quả nên phân biệt giữa điều chắc chắn xảy ra và điều có thể xảy ra. Ví dụ, “modular monolith không thể scale độc lập từng module theo tiến trình” là hệ quả của cách triển khai đã chọn; “sau này chắc chắn phải tách microservice” là dự đoán chưa có bằng chứng.
+Consequences should distinguish between what will definitely happen and what might happen. For instance, "a modular monolith cannot scale individual modules independently by process" is a consequence of the chosen deployment model; "we will definitely have to split into microservices later" is an unsupported prediction.
 
-Nếu có biện pháp giảm thiểu, hãy ghi rõ ai sẽ thực hiện hoặc nơi theo dõi. Một rủi ro được nêu nhưng không có cách quan sát hoặc xử lý sẽ khó giúp nhóm ra quyết định sau này.
+When mitigations exist, state who will perform them or where they are tracked. A stated risk with no way to observe or address it helps little with future decisions.
 
-## 9. Xác định điều kiện cần xem lại quyết định
+## 9. Define conditions to revisit the decision
 
-Một ADR không nên kết thúc bằng câu “sẽ xem lại khi cần”. Câu đó không cho biết khi nào cần và ai nhận ra tín hiệu. Hãy định nghĩa **revisit trigger**: sự kiện, xu hướng hoặc bằng chứng đủ cụ thể để mở lại quyết định.
+An ADR should not end with "will revisit when needed." That phrase fails to say when it is needed or who will recognize the signal. Define **revisit triggers**: events, trends, or evidence concrete enough to reopen the decision.
 
-Có thể phân loại trigger:
+Triggers can be categorized:
 
-| Loại trigger | Ví dụ |
+| Trigger type | Example |
 |---|---|
-| Nhu cầu sản phẩm | Một miền cần chu kỳ phát hành độc lập |
-| Quy mô và tải | Một module có tải khác biệt rõ, đo được qua CPU, latency hoặc throughput |
-| Vận hành | Sự cố ở một chức năng thường xuyên ảnh hưởng toàn ứng dụng |
-| Tổ chức | Một nhóm chuyên trách có ownership và năng lực trực độc lập |
-| Phụ thuộc | Thay đổi một module thường buộc sửa nhiều module khác dù hợp đồng đã rõ |
-| Chi phí | Chi phí vận hành hoặc bảo trì của lựa chọn hiện tại vượt lợi ích |
-| Yêu cầu bên ngoài | Quy định bảo mật, lưu trữ hoặc tích hợp mới yêu cầu ranh giới khác |
+| Product demand | A domain needs an independent release cycle |
+| Scale and load | A module has distinctly different load, measured via CPU, latency, or throughput |
+| Operations | Incidents in one feature regularly impact the entire application |
+| Organization | A dedicated team has independent ownership and on-call capacity |
+| Dependencies | Changing one module routinely forces edits across multiple other modules despite clear contracts |
+| Cost | Operational or maintenance costs of the current choice exceed its benefits |
+| External requirements | New security, data residency, or integration rules require different boundaries |
 
-Trigger cần gắn với tín hiệu có thể quan sát. Ví dụ, thay vì “khi hiệu năng kém”, hãy ghi “khi số liệu production cho thấy module báo cáo tiêu thụ phần lớn tài nguyên và việc scale ứng dụng chung gây chi phí đáng kể, nhóm sẽ đánh giá khả năng tách workload đọc”. Không cần đặt một ngưỡng số tùy tiện nếu chưa có baseline; có thể ghi rõ nhóm sẽ xác định ngưỡng từ số liệu vận hành.
+Triggers should tie to observable signals. For example, rather than "when performance is poor," write "when production metrics show the reporting module consumes most resources and scaling the shared app incurs significant cost, the team will evaluate separating read workloads." Do not invent arbitrary numeric thresholds without a baseline; you can state that the team will establish thresholds from operational metrics.
 
-Cũng có thể đặt ngày xem lại định kỳ cho quyết định có rủi ro cao hoặc phụ thuộc vào giả định dễ thay đổi. Ngày xem lại là lời nhắc đánh giá, không phải ngày tự động hết hiệu lực. Một ADR có thể vẫn phù hợp sau khi được xem lại; khi đó ghi nhận kết quả và ngày đánh giá tiếp theo theo quy ước nhóm.
+Periodic review dates can also be set for high-risk decisions or those resting on volatile assumptions. A review date is a reminder to evaluate, not an automatic expiration date. An ADR may still hold after review; if so, record the outcome and next review date per team convention.
 
-## 10. Đánh giá lại bằng bằng chứng, không theo xu hướng
+## 10. Re-evaluate with evidence, not trends
 
-Khi trigger xuất hiện, đừng mặc định rằng phải thay kiến trúc. Hãy xác minh nguyên nhân và so sánh lại các phương án trong bối cảnh mới.
+When a trigger occurs, do not assume the architecture must change. Verify the root cause and re-compare alternatives in the new context.
 
-Ví dụ, một endpoint chậm không tự động chứng minh cần tách microservice. Nguyên nhân có thể là N+1 query, thiếu index, tải dữ liệu dư thừa, transaction kéo dài hoặc thuật toán không phù hợp. Tối ưu truy vấn hoặc tách workload đọc có thể giải quyết vấn đề với chi phí thấp hơn.
+For example, a slow endpoint does not automatically prove you need microservices. The cause may be N+1 queries, missing indexes, fetching excessive data, long-running transactions, or an unsuitable algorithm. Optimizing queries or separating read workloads can resolve the issue at lower cost.
 
-Tương tự, một nhóm mới được thành lập không tự động có nghĩa module cần triển khai thành dịch vụ riêng. Cần xem nhóm có ownership thực sự, hợp đồng đủ ổn định, dữ liệu có thể quản lý độc lập và năng lực vận hành hay không.
+Similarly, forming a new team does not automatically mean a module needs a separate service deployment. Check whether the team has real ownership, sufficiently stable contracts, independently manageable data, and operational capacity.
 
-Một quy trình xem lại có thể gồm:
+A review process can include:
 
-1. Xác nhận trigger đã xảy ra và có dữ liệu hỗ trợ.
-2. Kiểm tra giả định ban đầu còn đúng hay đã thay đổi.
-3. Xác định vấn đề thực sự của kiến trúc hiện tại.
-4. Cập nhật tiêu chí và phương án khả thi.
-5. So sánh chi phí thay đổi với lợi ích kỳ vọng.
-6. Chọn giữ nguyên, điều chỉnh cục bộ hoặc thay thế quyết định.
-7. Ghi ADR mới nếu quyết định thay đổi; liên kết nó với ADR trước.
-8. Lập kế hoạch chuyển đổi và xác minh sau khi triển khai.
+1. Confirm the trigger has occurred with supporting data.
+2. Check whether initial assumptions still hold or have changed.
+3. Identify the real bottleneck or issue in the current architecture.
+4. Update criteria and viable options.
+5. Compare migration cost against expected benefits.
+6. Choose to keep as-is, adjust locally, or supersede the decision.
+7. Write a new ADR if the decision changes; link it to the previous ADR.
+8. Plan the transition and verify after rollout.
 
-Không phải mọi trigger đều dẫn đến thay đổi. Kết quả “đã xem xét, giữ nguyên vì bằng chứng chưa đủ” cũng có giá trị nếu được ghi lại.
+Not every trigger leads to change. Recording "reviewed, kept as-is because evidence is insufficient" is also valuable.
 
-## 11. Quản lý vòng đời ADR
+## 11. Managing the ADR lifecycle
 
-ADR có giá trị khi nhóm có thể tìm, đọc và liên kết chúng với code hoặc tài liệu liên quan. Một số thực hành hữu ích:
+ADRs have value when the team can find, read, and link them to related code or documentation. Useful practices include:
 
-- Lưu ADR trong repository hoặc nơi tài liệu có lịch sử phiên bản và quyền truy cập rõ.
-- Dùng mã định danh và tiêu đề dễ tìm, ví dụ `0004-modular-monolith.md`.
-- Mỗi ADR tập trung vào một quyết định có liên quan chặt chẽ; tránh gom nhiều quyết định độc lập vào một tài liệu dài.
-- Giữ nội dung đủ ngắn để review nhưng đủ thông tin để hiểu trade-off.
-- Liên kết ADR với pull request, issue, sơ đồ hoặc tài liệu triển khai có liên quan.
-- Khi quyết định bị thay thế, cập nhật trạng thái ADR cũ thành Superseded theo quy ước và dẫn đến ADR mới.
-- Không xóa ADR cũ chỉ vì phương án không còn được dùng; lịch sử quyết định giúp giải thích quá trình tiến hóa.
+- Store ADRs in the repository or a documentation space with version history and clear access.
+- Use searchable IDs and titles, such as `0004-modular-monolith.md`.
+- Focus each ADR on one closely related decision; avoid bundling multiple independent decisions into one long document.
+- Keep content short enough to review yet detailed enough to explain trade-offs.
+- Link ADRs to relevant pull requests, issues, diagrams, or deployment docs.
+- When a decision is replaced, update the old ADR's status to Superseded per convention and link to the new ADR.
+- Do not delete old ADRs just because the option is no longer used; decision history explains how the system evolved.
 
-Một ADR có thể được đề xuất trong pull request, thảo luận trong buổi review kiến trúc và được chấp nhận bởi người hoặc nhóm có quyền quyết định. Tổ chức cần thống nhất ai phê duyệt quyết định có phạm vi toàn hệ thống và quyết định nào một nhóm module có thể tự đưa ra.
+An ADR can be proposed in a pull request, discussed in an architecture review, and accepted by the person or group with decision authority. The organization should agree on who approves system-wide decisions and which decisions a module team can make on its own.
 
-ADR không thay thế code review, threat modeling, kiểm thử hiệu năng hay tài liệu vận hành. Nó bổ sung phần giải thích tại sao nhóm chọn một hướng và điều kiện nào sẽ khiến hướng đó cần được xem lại.
+ADRs do not replace code reviews, threat modeling, performance testing, or operational documentation. They supplement them by explaining why the team picked a direction and what conditions will trigger revisiting it.
 
-## 12. Các lỗi thường gặp khi viết ADR
+## 12. Common mistakes when writing ADRs
 
-| Lỗi | Vì sao gây khó khăn | Cách cải thiện |
+| Mistake | Why it causes trouble | How to improve |
 |---|---|---|
-| Chỉ ghi phương án được chọn | Người đọc không hiểu lựa chọn khác đã được cân nhắc chưa | Ghi các phương án khả thi và lý do loại bỏ |
-| Bối cảnh chung chung | Không thể đánh giá quyết định còn phù hợp không | Ghi dữ kiện, phạm vi và ràng buộc cụ thể |
-| Chỉ nêu ưu điểm | Che giấu chi phí và rủi ro dài hạn | Ghi cả hệ quả tiêu cực và biện pháp giảm thiểu |
-| Tiêu chí không liên quan mục tiêu | So sánh có vẻ đầy đủ nhưng không giúp chọn | Ưu tiên decision drivers thực sự chi phối |
-| Điểm số không có căn cứ | Tạo cảm giác chính xác giả | Nêu trọng số, bằng chứng hoặc dùng đánh giá định tính |
-| Trigger mơ hồ | Không ai biết lúc nào cần xem lại | Dùng sự kiện hoặc metric có thể quan sát |
-| Sửa ADR cũ như thể quyết định chưa từng thay đổi | Mất lịch sử và lý do tiến hóa | Tạo ADR mới và đánh dấu ADR cũ bị thay thế |
-| Ghi mọi thay đổi nhỏ | Tạo nhiều tài liệu khó duy trì | Chỉ ghi quyết định có ảnh hưởng kiến trúc đáng kể |
+| Recording only the chosen option | Readers cannot tell whether alternatives were weighed | Document viable options and reasons for rejection |
+| Vague context | Impossible to judge if the decision still fits | Record specific facts, scope, and constraints |
+| Listing only pros | Hides long-term costs and risks | Record negative consequences and mitigations too |
+| Criteria unrelated to goals | Comparison looks thorough yet does not aid choice | Prioritize drivers that truly govern the decision |
+| Unsubstantiated scores | Creates a false sense of precision | State weights and evidence, or use qualitative comparison |
+| Vague triggers | Nobody knows when to revisit | Use observable events or metrics |
+| Editing old ADRs as if nothing changed | Loses history and evolutionary rationale | Write a new ADR and mark the old one superseded |
+| Recording every minor change | Creates too many docs to maintain | Record only decisions with significant architectural impact |
 
-ADR quá dài cũng có thể trở thành tài liệu khó đọc. Hãy đưa chi tiết triển khai vào tài liệu phù hợp và giữ ADR tập trung vào quyết định. Ngược lại, một ADR chỉ có vài câu khẩu hiệu cũng không đủ giúp người đọc hiểu trade-off.
+An overly long ADR can also become hard to read. Move implementation details into appropriate design documents and keep the ADR focused on the decision. Conversely, an ADR with just a few slogans is not enough for readers to understand trade-offs.
 
-## 13. Checklist trước khi chấp nhận ADR
+## 13. Checklist before accepting an ADR
 
-Trước khi đánh dấu ADR là Accepted, hãy kiểm tra:
+Before marking an ADR as Accepted, verify:
 
-- [ ] Vấn đề và phạm vi quyết định được mô tả rõ.
-- [ ] Bối cảnh dựa trên dữ kiện và giả định được nêu rõ.
-- [ ] Các tiêu chí quyết định phản ánh nhu cầu thật của hệ thống.
-- [ ] Những phương án khả thi được mô tả công bằng.
-- [ ] Lý do chọn và loại bỏ phương án có thể kiểm tra được.
-- [ ] Hệ quả tích cực, tiêu cực và rủi ro được ghi nhận.
-- [ ] Có biện pháp giảm thiểu hoặc công việc tiếp theo khi cần.
-- [ ] Điều kiện xem lại đủ cụ thể để quan sát.
-- [ ] Người hoặc nhóm có quyền quyết định đã được xác định.
-- [ ] ADR liên kết đến bằng chứng và tài liệu liên quan.
-- [ ] Có cách đánh dấu ADR cũ khi quyết định được thay thế.
+- [ ] The problem and decision scope are clearly described.
+- [ ] Context is grounded in facts, with assumptions stated clearly.
+- [ ] Decision drivers reflect real system needs.
+- [ ] Viable options are described fairly.
+- [ ] Reasons for selecting and rejecting options are verifiable.
+- [ ] Positive consequences, negative consequences, and risks are recorded.
+- [ ] Mitigations or follow-up work are included where needed.
+- [ ] Revisit triggers are concrete enough to observe.
+- [ ] Decision owners or approving group are identified.
+- [ ] The ADR links to supporting evidence and related documents.
+- [ ] There is a convention to mark old ADRs when superseded.
 
-Checklist không phải thủ tục để tạo thêm giấy tờ. Nó giúp bảo đảm quyết định quan trọng có thể được hiểu, thực hiện và đánh giá lại bởi những người không tham gia cuộc thảo luận ban đầu.
+This checklist is not bureaucracy for extra paperwork. It ensures important decisions can be understood, executed, and re-evaluated by people who were not in the initial discussion.
 
-## 14. Nguyên tắc duy trì quyết định kiến trúc có thể tiến hóa
+## 14. Principles for keeping architectural decisions evolvable
 
-ADR ghi lại lý do của quyết định, không đóng băng kiến trúc. Một bản ghi hữu ích mô tả bối cảnh tại thời điểm lựa chọn, tiêu chí quan trọng, các phương án thực sự được cân nhắc, quyết định đã chọn, hệ quả và điều kiện cần xem lại.
+ADRs record the reasoning behind decisions; they do not freeze the architecture. A useful record describes the context at the time of choice, key drivers, options seriously considered, the selected decision, consequences, and conditions to revisit.
 
-Khi lựa chọn kiến trúc phân tầng, nhóm có thể bắt đầu với một ứng dụng triển khai đơn giản, nhưng cần ghi rõ ranh giới logic và trade-off. Khi quy mô, tải, cơ cấu nhóm hoặc yêu cầu vận hành thay đổi, revisit trigger cung cấp tín hiệu để đánh giá lại bằng bằng chứng. Có thể giữ quyết định cũ, điều chỉnh cách tổ chức hoặc tạo ADR mới thay thế.
+When selecting layered architecture, a team can start with a simple single deployment while clearly documenting logical boundaries and trade-offs. As scale, load, team structure, or operational demands change, revisit triggers provide signals to re-evaluate with evidence. You can keep the earlier decision, adjust the organization, or create a new superseding ADR.
 
-Một quy trình quyết định tốt không đòi hỏi dự đoán chính xác mọi nhu cầu tương lai. Nó giúp nhóm hiểu vì sao mình đang ở vị trí hiện tại, nhận ra giả định nào đang thay đổi và chọn bước tiến hóa tiếp theo với chi phí và rủi ro được nhìn thấy rõ.
-
+A good decision process does not require predicting every future need accurately. It helps the team understand why they are where they are, recognize which assumptions are shifting, and choose the next evolutionary step with costs and risks clearly visible.

@@ -1,34 +1,34 @@
-# Tìm kiếm chi phí đều và quan hệ với Dijkstra
+# Uniform-Cost Search and Its Relationship to Dijkstra
 
-**Tìm kiếm chi phí đều** (*Uniform-Cost Search*, UCS) là thuật toán tìm một **trạng thái đích có tổng chi phí đường đi nhỏ nhất** từ trạng thái bắt đầu. Trong bài toán tìm kiếm trạng thái, mỗi hành động thay đổi cấu hình hiện tại và có một chi phí. UCS không mở rộng theo số bước ít nhất như BFS, cũng không ưu tiên theo cảm giác “gần đích” như greedy best-first search: UCS luôn chọn trạng thái có **chi phí tích lũy từ đầu nhỏ nhất** trong hàng đợi ưu tiên.
+**Uniform-Cost Search** (UCS) is an algorithm that finds a **goal state with the minimum total path cost** from the start state. In state-space search, each action changes the current configuration and has a cost. UCS does not expand by fewest steps like BFS, nor does it prioritize by how "close to the goal" a state looks like greedy best-first search: UCS always selects the state in the priority queue with the **smallest accumulated cost from the start**.
 
-Tên “uniform-cost” rất dễ gây hiểu nhầm. UCS **không đòi mọi hành động có cùng chi phí**. Chi phí có thể là 0, 1, 5, 100…; giả thiết cốt lõi là chúng **không âm**. Điều “đều” ở đây là **quy tắc dùng một thước đo chi phí tích lũy g** cho mọi trạng thái.
+The name "uniform-cost" is easy to misunderstand. UCS **does not require all actions to have the same cost**. Costs can be 0, 1, 5, 100...; the core assumption is that they are **non-negative**. What is "uniform" here is the **rule of applying a single accumulated cost metric g** to all states.
 
-Bài học thuộc nhóm **Tìm kiếm trạng thái**, tập trung vào:
+This lesson belongs to **State-Space Search** and focuses on:
 
-- Xây mô hình không gian trạng thái, hành động, chi phí, trạng thái bắt đầu và mục tiêu.
-- Tìm kiếm theo `g(state)` bằng min-heap, relax và phục hồi đường đi.
-- Dừng khi **lấy mục tiêu ra khỏi hàng đợi** ở nhãn tối ưu, không khi vừa sinh mục tiêu.
-- Chứng minh UCS tối ưu và chỉ rõ quan hệ thuật toán với **Dijkstra**.
-- Phân biệt UCS/Dijkstra với BFS, 0–1 BFS, A* có `h=0`, và greedy search.
-- Xử lý trạng thái lặp, bản ghi stale, cạnh chi phí 0, mục tiêu không tới được, nhiều mục tiêu, không gian vô hạn và tràn số.
-- Cài đặt **Java 17+ chạy độc lập**: UCS tổng quát trên trạng thái ẩn; Dijkstra tất cả đỉnh; BFS đối chứng; 400 đồ thị nhỏ kiểm thử ngẫu nhiên.
+- Building the state-space model, actions, costs, start state, and goals.
+- Searching by `g(state)` with a min-heap, relaxation, and path reconstruction.
+- Stopping when **popping the goal from the queue** with an optimal label, not when first generating the goal.
+- Proving UCS optimality and clarifying its algorithmic relationship with **Dijkstra**.
+- Distinguishing UCS/Dijkstra from BFS, 0–1 BFS, A* with `h=0`, and greedy search.
+- Handling duplicate states, stale entries, 0-cost edges, unreachable goals, multiple goals, infinite spaces, and numeric overflow.
+- Standalone **Java 17+** implementation: generic UCS on implicit states; all-nodes Dijkstra; cross-checking BFS; and 400 small random graphs for testing.
 
-## 1. Mô hình bài toán và cách chuyển sang đồ thị
+## 1. Problem model and reduction to a graph
 
-Một bài toán tìm kiếm trạng thái có:
+A state-space search problem has:
 
-| Thành phần | Ký hiệu | Ý nghĩa |
+| Component | Symbol | Meaning |
 | --- | --- | --- |
-| Trạng thái bắt đầu | `s` | Cấu hình xuất phát |
-| Tập trạng thái | `S` | Mọi cấu hình hợp lệ |
-| Bộ sinh hành động | `expand(u)` | Các bước chuyển từ u tới trạng thái mới |
-| Chi phí một bước | `w(u,v)` | Giá phải trả khi chuyển u→v |
-| Điều kiện mục tiêu | `goal(u)` | u có đáp ứng yêu cầu kết thúc không? |
-| Đường giải | `π` | Chuỗi hành động/trạng thái từ s đến một mục tiêu |
-| Tổng chi phí | `C(π)` | Tổng w trên tất cả các bước của π |
+| Start state | `s` | Initial configuration |
+| State set | `S` | All valid configurations |
+| Action generator | `expand(u)` | Transitions from u to new states |
+| Step cost | `w(u,v)` | Cost paid for transition u→v |
+| Goal condition | `goal(u)` | Does u satisfy the termination requirement? |
+| Solution path | `π` | Sequence of actions/states from s to a goal |
+| Total cost | `C(π)` | Sum of w over all steps in π |
 
-Cho một đường:
+Given a path:
 
 ```text
 π = (s = v0, v1, v2, ..., vk = g)
@@ -37,75 +37,75 @@ C(π) =
     w(v0,v1) + w(v1,v2) + ... + w(v(k-1),vk)
 ```
 
-Nếu trạng thái bắt đầu đã là mục tiêu, đường rỗng có cost 0. Trong bài này, mọi w phải là **số nguyên không âm**; mã dùng kiểu long cho mỗi bước và tổng đường đi.
+If the start state is already a goal, the empty path has cost 0. In this lesson, every w must be a **non-negative integer**; the code uses `long` for each step and for path totals.
 
-### 1.1. Trạng thái phải chứa đủ thông tin cho tương lai
+### 1.1. States must hold enough information for the future
 
-Ví dụ bài đi trong mê cung có khóa:
+For example, in a maze with keys:
 
 ```text
 State = (row, col, keyMask)
 ```
 
-Nếu chỉ lưu (row,col), hai lần đến cùng ô nhưng mang tập chìa khóa khác nhau bị gộp thành một trạng thái. Hành động tương lai của chúng có thể khác nhau: một cấu hình mở được cửa, cấu hình kia không. Khi ấy UCS trên state key thiếu thông tin có thể trả đáp án sai, dù cách dùng PriorityQueue hoàn toàn đúng.
+If only (row,col) is stored, two arrivals at the same cell carrying different sets of keys are merged into one state. Their future actions can differ: one configuration can open a door, while the other cannot. In that case, UCS on an under-specified state key can return the wrong answer even if PriorityQueue usage is completely right.
 
-Một trạng thái nên biểu diễn **đầy đủ những yếu tố ảnh hưởng tập bước đi và chi phí tương lai**. Ví dụ:
+A state should represent **all factors affecting the available future moves and costs**. For instance:
 
-- Vị trí, hướng và năng lượng của robot.
-- Cấu hình bàn cờ, số thao tác và các thuộc tính có tác động về sau.
-- Đỉnh hiện tại và bitmask các vật phẩm đã nhặt.
-- Trạng thái thời gian nếu đường đi phụ thuộc một chu kỳ.
-- Một số nguyên x khi hành động là +1, ×2, trừ, đổi chữ số…
+- Robot position, orientation, and energy.
+- Board configuration, operation counts, and attributes affecting later moves.
+- Current vertex and bitmask of collected items.
+- Time state if transitions depend on a cycle.
+- An integer x when actions are +1, ×2, subtract, digit swaps, etc.
 
-Trong Java, có thể dùng record bất biến như `record State(int row,int col,int mask) {}` làm key của HashMap/HashSet. Với dữ liệu kiểu mảng có thể thay đổi, cần cẩn thận vì equals/hashCode của array mặc định so tham chiếu, không so nội dung.
+In Java, an immutable record such as `record State(int row,int col,int mask) {}` can serve as a HashMap/HashSet key. With mutable array data, be careful because default array equals/hashCode compares references, not contents.
 
-### 1.2. Đồ thị tường minh và không gian trạng thái ẩn
+### 1.2. Explicit graphs vs. implicit state spaces
 
-Nếu trạng thái là đỉnh 0..n−1 và các cung đã được liệt kê sẵn, ta có một **đồ thị tường minh** (*explicit graph*) và dễ dùng mảng dist[].
+If states are vertices 0..n−1 and edges are listed upfront, we have an **explicit graph** and can easily use a `dist[]` array.
 
-Nếu trạng thái sinh theo hành động, ta có thể **không biết trước toàn bộ đồ thị**. Thay vì dựng mọi cạnh, viết:
+If states are generated by actions, we may **not know the entire graph in advance**. Instead of building every edge, write:
 
 ```text
-expand(u) -> danh sách Move:
+expand(u) -> list of Move:
     (nextState, stepCost, actionName)
 ```
 
-và chỉ gọi expand khi UCS thực sự mở rộng u. Phương pháp này tiết kiệm công khi chỉ một phần nhỏ không gian trạng thái liên quan đến đích.
+and call `expand` only when UCS actually expands u. This saves work when only a small portion of the state space is relevant to the goal.
 
-UCS và Dijkstra đều có thể chạy trên đồ thị tường minh hoặc ẩn. Việc thường giới thiệu UCS với hàm sinh láng giềng, còn Dijkstra với adjacency list, là khác biệt **cách sử dụng và giao diện**, không phải giới hạn toán học bắt buộc.
+Both UCS and Dijkstra can run on explicit or implicit graphs. Introducing UCS with a neighbor-generation function and Dijkstra with an adjacency list is a difference in **usage and interface**, not a mandatory mathematical restriction.
 
-## 2. UCS làm việc như thế nào?
+## 2. How does UCS work?
 
-Ký hiệu:
+Notation:
 
 ```text
-best[v] = chi phí nhỏ nhất của một đường
-          từ start tới v đã được phát hiện
+best[v] = smallest cost of a path
+          from start to v discovered so far
 ```
 
-Ban đầu:
+Initially:
 
 ```text
 best[start] = 0
-best[trạng thái khác] = chưa biết
+best[other states] = unknown
 
 PriorityQueue = {(start, g=0)}
-settled = tập rỗng
+settled = empty set
 ```
 
-Vòng lặp:
+Loop:
 
-1. Lấy bản ghi `(u,g)` có g nhỏ nhất.
-2. Nếu `g != best[u]`, đó là bản ghi lỗi thời (*stale*): bỏ qua.
-3. Nếu u đã được chốt (*settled*), bỏ qua.
-4. **Chốt u** tại g; với trọng số không âm, g là chi phí tối ưu từ start đến u.
-5. Nếu `goal(u)` đúng, trả g và đường đi phục hồi theo parent.
-6. Nếu chưa là đích, sinh mọi chuyển u→v với bước cost≥0.
-7. Tính `candidate=g+cost`. Nếu v chưa có nhãn hoặc candidate nhỏ hơn best[v], cập nhật best[v], parent[v], action[v] và chèn bản ghi mới vào heap.
+1. Pop entry `(u,g)` with the smallest g.
+2. If `g != best[u]`, it is a *stale* entry: skip it.
+3. If u is already *settled*, skip it.
+4. **Settle u** at g; with non-negative weights, g is the optimal cost from start to u.
+5. If `goal(u)` holds, return g and the path reconstructed via parent.
+6. Otherwise, generate all transitions u→v with step cost≥0.
+7. Compute `candidate=g+cost`. If v has no label yet or candidate is strictly less than best[v], update best[v], parent[v], action[v], and insert a new entry into the heap.
 
-Khi heap hết mà vẫn chưa lấy được goal, trong **không gian trạng thái hữu hạn đã khám phá hết** không tồn tại mục tiêu tới được từ start.
+When the heap empties without popping a goal, in a **fully explored finite state space**, no goal is reachable from start.
 
-### Giả mã
+### Pseudocode
 
 ```text
 UCS(start, goal, expand):
@@ -141,11 +141,11 @@ UCS(start, goal, expand):
     return NO_SOLUTION
 ```
 
-**Bất biến:** Mọi best[v] đã lưu đều là giá của một đường **thực sự tồn tại** tới v. Mỗi khi một bản ghi tối ưu của u được pop từ min-heap dưới giả thiết cost không âm, nhãn ấy không thể được cải thiện bởi một đường đi sau này.
+**Invariant:** Every stored best[v] is the cost of a path to v that **actually exists**. Whenever an optimal entry for u is popped from the min-heap under the non-negative cost assumption, that label cannot be improved by any later path.
 
-### 2.1. Vì sao không dừng khi vừa sinh ra đích?
+### 2.1. Why not stop as soon as the goal is generated?
 
-Cho đồ thị:
+Consider the graph:
 
 ```text
 s -> goal      cost 9
@@ -154,22 +154,22 @@ a -> b         cost 1
 b -> goal      cost 1
 ```
 
-Nếu dừng ngay lúc mở rộng s và sinh ra goal, thuật toán trả cost9. Nhưng đường s→a→b→goal có cost3.
+If the algorithm stopped immediately upon expanding s and generating goal, it would return cost 9. Yet path s→a→b→goal has cost 3.
 
-UCS cho goal(9) và a(1) vào heap. Vì 1 nhỏ hơn 9, lấy a trước; tiếp theo b(2); rồi goal(3). **Chỉ khi goal(3) được pop**, ta có thể kết luận đường đó tối ưu. Bản ghi goal(9) là stale và không được dùng.
+UCS pushes goal(9) and a(1) onto the heap. Since 1 is less than 9, a is popped first; then b(2); then goal(3). **Only when goal(3) is popped** can we conclude that path is optimal. Entry goal(9) is stale and is discarded.
 
-Quy tắc trọng yếu: **goal khi được phát hiện không chắc tối ưu; goal khi được lấy ra ở nhãn tốt nhất mới có chứng minh tối ưu**.
+Key rule: **a goal when discovered is not necessarily optimal; a goal when popped at its best label has an optimality proof**.
 
-### 2.2. Phát hiện và chốt là hai trạng thái khác nhau
+### 2.2. Discovered and settled are two distinct states
 
-- `best[v]` tồn tại nghĩa là đã **tìm thấy một đường** tới v.
-- `settled[v]=true` nghĩa là đã **xác nhận chi phí tối ưu** tới v nhờ pop ở g nhỏ nhất.
+- `best[v]` existing means **a path** to v has been found.
+- `settled[v]=true` means **the optimal cost** to v has been confirmed by popping at the smallest g.
 
-Trong BFS đơn vị trọng số, thường đánh dấu visited khi enqueue là an toàn vì BFS tìm số cạnh ít nhất theo từng lớp. Trong UCS trọng số không đều, đánh dấu “xong” ngay khi enqueue đầu tiên sẽ chặn các đường rẻ hơn phát hiện sau; đây là lỗi phổ biến.
+In unit-weight BFS, marking visited upon enqueue is safe because BFS finds fewest edges layer by layer. In non-uniform-weight UCS, marking "done" on the first enqueue would block cheaper paths discovered later; this is a common bug.
 
-## 3. Ví dụ UCS có trọng số không đều
+## 3. UCS example with non-uniform weights
 
-Đồ thị sáu đỉnh, nguồn 0, đích 4; đỉnh 5 không tới được:
+Six-vertex graph, source 0, goal 4; vertex 5 is unreachable:
 
 ```text
 0 -> 1 : 2
@@ -182,43 +182,43 @@ Trong BFS đơn vị trọng số, thường đánh dấu visited khi enqueue l�
 0 -> 4 : 20
 ```
 
-Một số đường từ 0 đến 4:
+Some paths from 0 to 4:
 
 ```text
 0 -> 4                  20
 0 -> 2 -> 3 -> 4         7
 0 -> 1 -> 3 -> 4         8
 0 -> 1 -> 2 -> 4         9
-0 -> 1 -> 2 -> 3 -> 4    5    <-- tối ưu
+0 -> 1 -> 2 -> 3 -> 4    5    <-- optimal
 ```
 
-### Trình tự pop
+### Pop sequence
 
-| Lượt | Pop | g | Relax quan trọng |
+| Turn | Pop | g | Notable relaxations |
 | ---: | ---: | ---: | --- |
 | 1 | 0 | 0 | best[1]=2,best[2]=5,best[4]=20 |
-| 2 | 1 | 2 | best[2] giảm xuống3,best[3]=7 |
-| 3 | 2 | 3 | best[3] giảm xuống4,best[4] giảm xuống9 |
-| 4 | 3 | 4 | best[4] giảm xuống5 |
-| 5 | 4 | 5 | **Lấy đích tối ưu, dừng** |
+| 2 | 1 | 2 | best[2] drops to 3,best[3]=7 |
+| 3 | 2 | 3 | best[3] drops to 4,best[4] drops to 9 |
+| 4 | 3 | 4 | best[4] drops to 5 |
+| 5 | 4 | 5 | **Optimal goal popped, stop** |
 
-Các bản ghi cũ như (2,5), (3,7), (4,20) có thể còn trong heap; chúng không làm đáp án sai nếu kiểm tra stale khi pop.
+Old entries like (2,5), (3,7), (4,20) may remain in the heap; they do not corrupt the answer if staleness is checked on pop.
 
-Nếu goal predicate cho phép **đỉnh 3 hoặc 4**, ta sẽ dừng ở 3 với chi phí 4, không nhất thiết đến 4. Nếu cần tất cả khoảng cách từ nguồn, Dijkstra tiếp tục đến khi heap cạn, trả:
+If the goal predicate accepts **vertex 3 or 4**, we stop at 3 with cost 4 without necessarily reaching 4. If all distances from the source are needed, Dijkstra continues until the heap empties, returning:
 
 ```text
 [0, 2, 3, 4, 5, INF]
 ```
 
-### Quy tắc phá hòa
+### Tie-breaking rules
 
-Khi nhiều trạng thái có cùng g, mọi lựa chọn pop ở g thấp nhất đều giữ bảo đảm **giá trị chi phí tối ưu**. Tuy nhiên, thứ tự này có thể ảnh hưởng số trạng thái mở rộng và đường đi cụ thể khi nhiều đường hòa.
+When multiple states have the same g, any choice popping at the lowest g preserves the **optimal cost value** guarantee. However, this order can affect the number of expanded states and the specific path returned when paths tie.
 
-Mã Java dùng số `sequence` tăng theo lần chèn làm tiêu chí phụ: g nhỏ hơn trước, bằng g thì bản ghi được chèn trước. Cách này tái lập stdout với cùng thứ tự sinh láng giềng. Nó **không tự chứng minh** đường đi trả về là nhỏ nhất theo thứ tự từ điển; mục tiêu thứ hai đó cần thiết kế bổ sung.
+The Java code uses an insertion-ordered `sequence` number as a secondary criterion: smaller g first, and on equal g, the entry inserted earlier. This reproduces stdout given the same neighbor generation order. It **does not automatically prove** the returned path is lexicographically smallest; that secondary objective requires dedicated design.
 
-## 4. UCS và Dijkstra: một lõi thuật toán
+## 4. UCS and Dijkstra: one algorithmic core
 
-Hai thuật toán đều dùng công thức **relax**:
+Both algorithms use the **relax** formula:
 
 ```text
 candidate = dist[u] + weight(u,v)
@@ -227,47 +227,47 @@ if candidate < dist[v]:
     dist[v] = candidate
 ```
 
-Đồng thời đều ưu tiên trạng thái/đỉnh có **nhãn tổng chi phí từ nguồn nhỏ nhất**. Dưới điều kiện mọi cạnh không âm, khi một đỉnh u được pop ở nhãn nhỏ nhất còn đúng, nhãn ấy đã bằng khoảng cách ngắn nhất thật `d(s,u)`.
+Both also prioritize the state/vertex with the **smallest total cost label from the source**. Under the condition that all edges are non-negative, when a vertex u is popped at its valid minimum label, that label equals the true shortest distance `d(s,u)`.
 
-| Khía cạnh | UCS thường dùng | Dijkstra thường dùng |
+| Aspect | Typical UCS | Typical Dijkstra |
 | --- | --- | --- |
-| Dữ liệu | Trạng thái tổng quát và hàm expand | Đỉnh đánh số, danh sách kề |
-| Khóa hàng đợi | `g(state)` | `dist[vertex]` |
-| Phép relax | `g+w` nếu tốt hơn | `dist+w` nếu tốt hơn |
-| Trọng số | Không âm | Không âm |
-| Điều kiện dừng | Goal predicate sau pop | Hết heap hoặc một đích cụ thể đã pop |
-| Kết quả | Đích tối ưu và đường hành động | Thường toàn bộ dist hoặc đường tới đích |
-| Nền tảng đúng | Định lý chốt đỉnh | Cùng định lý |
+| Data | General states and expand function | Numbered vertices, adjacency list |
+| Queue key | `g(state)` | `dist[vertex]` |
+| Relax step | `g+w` if better | `dist+w` if better |
+| Weights | Non-negative | Non-negative |
+| Stopping condition | Goal predicate after pop | Empty heap or specific target popped |
+| Output | Optimal goal and action path | Often all dist values or path to target |
+| Correctness basis | Vertex-settling theorem | Same theorem |
 
-**Kết luận:** Dijkstra dừng sớm khi pop một đích cố định chính là UCS đối với một đích đó. Một UCS chạy đến hết heap mà lưu đủ nhãn đạt các khoảng cách như Dijkstra. Hai tên gọi làm nổi bật **bài toán tìm đích trong không gian trạng thái** và **bài toán đường đi ngắn nhất một nguồn**, không phải hai tiêu chí tối ưu khác nhau.
+**Conclusion:** Dijkstra stopping early when popping a fixed target is precisely UCS for that single target. UCS running until the heap empties while retaining all labels obtains the same distances as Dijkstra. The two names highlight the **goal-finding problem in a state space** versus the **single-source shortest-path problem**, not two different optimization criteria.
 
-### 4.1. Chứng minh tính đúng của nhãn khi pop
+### 4.1. Proof of label correctness on pop
 
-Giả sử u là đỉnh đầu tiên bị chốt với best[u] lớn hơn khoảng cách tối ưu d(s,u). Lấy một đường tối ưu từ s đến u. Trên đường ấy, chọn x là trạng thái đầu tiên **chưa được chốt** ngay trước khi u được lấy ra. Trạng thái đứng trước x trên đường (nếu tồn tại) đã được chốt đúng vì u là trường hợp sai đầu tiên.
+Suppose u is the first vertex settled with best[u] strictly greater than the optimal distance d(s,u). Take an optimal path from s to u. Along that path, pick x as the first **not-yet-settled** state immediately before u is popped. The state preceding x on the path (if it exists) has already been settled accurately since u is the first erroneous case.
 
-Khi mở rộng trạng thái đứng trước x, thuật toán relax đến x nên:
+When expanding the state before x, the algorithm relaxes to x, so:
 
 ```text
 best[x] <= d(s,x)
 ```
 
-Mặt khác best[x] luôn là giá của một đường thật, nên best[x]≥d(s,x). Do đó best[x]=d(s,x).
+On the other hand, best[x] is always the cost of a real path, so best[x]≥d(s,x). Hence best[x]=d(s,x).
 
-Vì mọi trọng số sau x tới u đều không âm:
+Because all weights from x to u are non-negative:
 
 ```text
 d(s,x) <= d(s,u) < best[u]
 ```
 
-Heap phải có một bản ghi còn hợp lệ của x với khóa **nhỏ hơn best[u]**. Điều này trái với việc u được chọn popMin để chốt. Suy ra best[u]=d(s,u).
+The heap must hold a valid entry for x with key **strictly less than best[u]**. This contradicts u being selected by popMin for settling. Therefore best[u]=d(s,u).
 
-Nếu UCS lấy mục tiêu đầu tiên g ra, d(s,g) đã tối ưu. Nếu tồn tại một đích khác có d nhỏ hơn, nó phải được lấy ra trước; mâu thuẫn. Vậy UCS trả **mục tiêu có tổng chi phí nhỏ nhất**.
+If UCS pops the first goal g, d(s,g) is optimal. If another goal existed with a smaller d, it would have been popped earlier; contradiction. Thus UCS returns a **goal with minimum total cost**.
 
-**Chứng minh dựa vào không âm.** Có cạnh âm thì bất đẳng thức d(s,x)≤d(s,u) có thể sai.
+**The proof relies on non-negativity.** With negative edges, the inequality d(s,x)≤d(s,u) can fail.
 
-### 4.2. Trọng số âm làm hỏng UCS như thế nào?
+### 4.2. How negative weights break UCS
 
-Phản ví dụ:
+Counterexample:
 
 ```text
 s -> goal   cost  2
@@ -275,66 +275,66 @@ s -> a      cost  5
 a -> goal   cost -10
 ```
 
-UCS chưa kiểm tra cạnh âm sẽ pop goal(2) trước a(5) và dừng, dù đường s→a→goal có tổng `5−10=−5`. Đây là lỗi **giả thiết toán học**, không phải thiếu một dòng heap.
+UCS without negative-edge checks pops goal(2) before a(5) and stops, even though s→a→goal totals `5−10=−5`. This is a **mathematical assumption violation**, not a missing line of heap code.
 
-Trên đồ thị hữu hạn có trọng số âm, cần thuật toán phù hợp như Bellman–Ford hoặc biến đổi trọng số được chứng minh đúng. Nếu có chu trình âm tới được nằm trên đường tới goal và cho phép lặp, có thể không tồn tại một giá trị tối ưu hữu hạn.
+On finite graphs with negative weights, an appropriate algorithm such as Bellman–Ford or a proven weight transformation is needed. If a reachable negative cycle lies on a path to a goal and repetition is permitted, no finite optimal value may exist.
 
-Trong mã mẫu, đồ thị **tường minh** được xác thực toàn bộ chi phí không âm trước khi chạy. Với trạng thái **ngầm**, các bước chưa được sinh không thể kiểm tra trước, nên bản thân **bộ sinh bước chuyển** phải tuân thủ hợp đồng không âm trên toàn không gian liên quan.
+In the sample code, the **explicit** graph validates non-negativity of all edges before running. For **implicit** states, ungenerated steps cannot be checked upfront, so the **transition generator itself** must uphold the non-negativity contract across the entire relevant space.
 
-## 5. Các thuật toán liên quan
+## 5. Related algorithms
 
-| Thuật toán | Ưu tiên | Miền chi phí | Khi phù hợp |
+| Algorithm | Priority | Cost domain | When suitable |
 | --- | --- | --- | --- |
-| **BFS** | FIFO theo **số cạnh** | Mỗi cạnh có cùng cost dương nếu tối ưu tổng cost | Ít bước nhất |
-| **0–1 BFS** | Deque: cạnh0 vào đầu, cạnh1 vào cuối | Chỉ 0 hoặc 1 | Shortest path O(V+E) |
-| **UCS** | Min-heap theo tổng g | Không âm | Một mục tiêu hoặc tập mục tiêu |
-| **Dijkstra** | Min-heap theo dist | Không âm | Một nguồn đến nhiều đỉnh |
-| **Greedy best-first** | Heuristic h | Không tự bảo đảm tối ưu g | Tìm hướng có vẻ hứa hẹn |
-| **A\*** | `f=g+h` | Giả thiết heuristic/chi phí phù hợp | Tận dụng ước lượng tới đích |
-| **Bellman–Ford** | Relax theo lượt | Cho phép âm | Đường đi ngắn nhất có cạnh âm |
+| **BFS** | FIFO by **edge count** | All edges share same positive cost if minimizing cost | Fewest steps |
+| **0–1 BFS** | Deque: 0-edge to front, 1-edge to back | Only 0 or 1 | Shortest path O(V+E) |
+| **UCS** | Min-heap by total g | Non-negative | One goal or set of goals |
+| **Dijkstra** | Min-heap by dist | Non-negative | Single source to many vertices |
+| **Greedy best-first** | Heuristic h | No automatic g optimality guarantee | Searching promising directions |
+| **A\*** | `f=g+h` | Suitable heuristic/cost assumptions | Exploiting remaining-cost estimates |
+| **Bellman–Ford** | Iterative passes | Negative allowed | Shortest path with negative edges |
 
-### 5.1. Khi BFS và UCS tương đương
+### 5.1. When BFS and UCS are equivalent
 
-Nếu mỗi cạnh có cùng chi phí dương c, đường k cạnh có tổng cost k×c. Tối ưu số cạnh tương đương tối ưu tổng chi phí. BFS không cần heap, chỉ O(V+E).
+If every edge has the same positive cost c, a k-edge path has total cost k×c. Minimizing edge count is equivalent to minimizing total cost. BFS needs no heap and runs in O(V+E).
 
-Nếu các cạnh không đều, sự tương đương mất đi. Ví dụ:
+If edges are non-uniform, the equivalence breaks down. Example:
 
 ```text
-0 -> 3  cost 9          // chỉ một cạnh
+0 -> 3  cost 9          // just one edge
 0 -> 1  cost 1
 1 -> 2  cost 1
-2 -> 3  cost 1          // ba cạnh
+2 -> 3  cost 1          // three edges
 ```
 
-BFS chọn đường [0,3], ít cạnh nhất nhưng cost9. UCS chọn [0,1,2,3] với cost3. Bài hỏi **tổng chi phí thấp nhất** thì UCS đúng.
+BFS picks path [0,3], fewest edges yet cost 9. UCS picks [0,1,2,3] with cost 3. When asking for **lowest total cost**, UCS is right.
 
-Nếu mọi cạnh có cùng cost0, tất cả các đường tới được đều có cost0; BFS vẫn tối thiểu hóa số cạnh như một tiêu chí phụ, nhưng không nhất thiết lấy cùng đường với UCS.
+If all edges cost 0, every reachable path has cost 0; BFS still minimizes edge count as a secondary tie-breaker, though it may not choose the exact same path as UCS.
 
 ### 5.2. 0–1 BFS
 
-Nếu mọi trọng số chỉ là **0 hoặc 1**, có thể dùng ArrayDeque:
+If every weight is only **0 or 1**, an ArrayDeque can be used:
 
 ```text
-Nếu relax qua cạnh trọng số 0:
+If relaxing via a weight-0 edge:
     pushFront(next)
 
-Nếu relax qua cạnh trọng số 1:
+If relaxing via a weight-1 edge:
     pushBack(next)
 ```
 
-Kèm dist và xử lý bản ghi cũ/đã chốt đúng, 0–1 BFS là lựa chọn O(V+E). UCS vẫn chạy đúng trên trọng số0/1 nhưng cần heap. **Không** áp dụng quy tắc deque cho cạnh cost2 trở lên nếu chưa có biến đổi phù hợp.
+Together with dist and proper stale/settled checks, 0–1 BFS is an O(V+E) choice. UCS still works on 0/1 weights, yet requires a heap. **Do not** apply the deque rule to edges of cost 2 or higher without a proper transformation.
 
-### 5.3. A* và UCS
+### 5.3. A* and UCS
 
-A* ưu tiên `f(u)=g(u)+h(u)`. Nếu `h(u)=0` mọi nơi, f=g: A* trở thành UCS về khóa ưu tiên. Tie-break và cách quản lý closed set có thể khác, nhưng quy tắc chi phí cốt lõi giống nhau.
+A* prioritizes `f(u)=g(u)+h(u)`. If `h(u)=0` everywhere, f=g: A* becomes UCS in priority key. Tie-breaking and closed-set management may differ, yet the core cost rule is identical.
 
-Nếu h khác0, muốn bảo đảm tối ưu cần những giả thiết đúng về **admissibility/consistency**, dừng và khả năng mở lại trạng thái nếu heuristic không consistent. Một heuristic tùy ý không có quyền kế thừa tự động chứng minh tối ưu của UCS.
+When h is nonzero, guaranteeing optimality requires appropriate assumptions on **admissibility/consistency**, termination, and state reopening if the heuristic is inconsistent. An arbitrary heuristic does not automatically inherit UCS's optimality proof.
 
-Greedy best-first chỉ nhìn h, có thể mở rộng trạng thái trông gần goal nhưng đường đi đến nó quá đắt. UCS nhìn g, tức chi phí đã thực trả.
+Greedy best-first looks only at h, so it may expand states that appear close to the goal while the path to reach them is overly expensive. UCS looks at g, the cost actually paid so far.
 
-## 6. Trạng thái lặp, heap stale và tính ổn định
+## 6. Duplicate states, stale heap entries, and stability
 
-Một trạng thái có thể được phát hiện qua nhiều đường:
+A state can be discovered via multiple paths:
 
 ```text
 0 -> 1  cost 10
@@ -343,14 +343,14 @@ Một trạng thái có thể được phát hiện qua nhiều đường:
 1 -> 3  cost  0
 ```
 
-Sau khi mở rộng0, best[1]=10. Khi mở rộng2, best[1] giảm xuống2. PriorityQueue có thể chứa đồng thời:
+After expanding 0, best[1]=10. When expanding 2, best[1] decreases to 2. The PriorityQueue can simultaneously contain:
 
 ```text
-(1, 10)  // bản ghi cũ
-(1,  2)  // bản ghi mới
+(1, 10)  // old entry
+(1,  2)  // new entry
 ```
 
-Không sửa trực tiếp đối tượng (1,10) đã nằm trong Java PriorityQueue: heap **không tự xây lại** khi key của đối tượng đổi. Thay vào đó, chèn bản ghi mới, và khi pop kiểm tra:
+Do not mutate the `(1,10)` object already inside Java's PriorityQueue: the heap **does not re-heapify** when an element's key changes. Instead, insert a new entry, and on pop check:
 
 ```java
 Long recorded = best.get(item.state());
@@ -359,103 +359,103 @@ if (recorded == null || item.g() != recorded) {
 }
 ```
 
-Kèm Set `settled`, mỗi trạng thái chỉ được mở rộng tối đa một lần trên đồ thị hữu hạn đúng giả thiết.
+Combined with the `settled` Set, each state is expanded at most once on a finite graph meeting the assumptions.
 
-### 6.1. Chỉ cập nhật khi tốt hơn nghiêm ngặt
+### 6.1. Update only on strict improvement
 
-Điều kiện:
+The condition:
 
 ```text
 candidate < best[v]
 ```
 
-giữ parent và heap ổn định khi có nhiều đường **bằng chi phí**. Nếu đổi thành `candidate<=best[v]` mà không có chiến lược chặt chẽ, chu trình chi phí0 có thể dẫn tới thay parent và enqueue trùng vô hạn trong bản cài đặt thiếu kiểm soát.
+keeps parents and the heap stable when multiple paths **tie in cost**. Changing this to `candidate<=best[v]` without a strict strategy can cause 0-cost cycles to swap parents and enqueue endlessly in an unchecked implementation.
 
-Khi nhiều đường cùng tối ưu, UCS có thể trả một đường bất kỳ trong số chúng. Nếu yêu cầu **số đường tối ưu** hoặc **đường từ điển nhỏ nhất**, đó là phần mở rộng riêng, không phải kết quả tự động của một comparator g.
+When multiple paths are equally optimal, UCS can return any one of them. If **number of optimal paths** or **lexicographically smallest path** is requested, that is a separate extension, not an automatic consequence of a g comparator.
 
-### 6.2. So sánh g an toàn
+### 6.2. Safe g comparison
 
-Không so bằng:
+Do not compare using:
 
 ```java
 (a, b) -> (int) (a.g() - b.g())
 ```
 
-vì phép trừ có thể tràn hoặc ép int làm mất bit. Dùng:
+because subtraction can overflow or casting to int can lose bits. Use:
 
 ```java
 int c = Long.compare(a.g(), b.g());
 ```
 
-Khi bằng chi phí, mã dùng sequence để ưu tiên bản ghi chèn trước; cần có thứ tự sinh move xác định nếu muốn stdout xác định.
+On cost ties, the code uses `sequence` to prefer entries inserted earlier; deterministic move generation order is needed for deterministic stdout.
 
-### 6.3. State key ổn định
+### 6.3. Stable state keys
 
-Với HashMap/HashSet, hai trạng thái logic bằng nhau phải có equals/hashCode giống nhau. Nếu object dùng làm key bị thay đổi sau khi chèn, cấu trúc có thể không tìm lại được nó. Nếu dùng array trong state, phải bọc bằng cấu trúc so nội dung hoặc mã hóa state, không mặc nhiên dựa vào array.equals.
+For HashMap/HashSet, two logically equal states must share equal equals/hashCode. If a key object is mutated after insertion, the collection may fail to find it again. If arrays are used in states, wrap them in a structure comparing content or encode the state; never rely by default on array.equals.
 
-## 7. Điều kiện kết thúc trong không gian hữu hạn và vô hạn
+## 7. Termination in finite and infinite spaces
 
-**Trên đồ thị hữu hạn:** Nếu số trạng thái tới được hữu hạn, mỗi trạng thái sinh hữu hạn bước chuyển, các cost không âm, và dùng strict improvement + settled set, UCS xử lý hữu hạn lần. Chu trình cost0 không làm lặp vô tận vì bản ghi cùng chi phí không cải thiện best.
+**On finite graphs:** If reachable states are finite, each state generates finitely many transitions, costs are non-negative, and strict improvement + settled set are used, UCS performs finitely many operations. Cost-0 cycles do not loop forever because equal-cost entries do not improve best.
 
-**Trên không gian vô hạn:** Trọng số không âm **chưa đủ** để bảo đảm tìm được goal. Giả sử từ số nguyên x có hành động x→x+1 cost0, sinh vô hạn trạng thái có g=0, đồng thời tồn tại một goal có g=1. UCS có thể liên tục mở rộng các trạng thái g=0 và **không bao giờ lấy goal(1)**.
+**On infinite spaces:** Non-negative weights **are not enough** to guarantee finding a goal. Suppose from integer x there is an action x→x+1 with cost 0, generating infinitely many states with g=0, while a goal exists at g=1. UCS can endlessly expand g=0 states and **never pop goal(1)**.
 
-Một điều kiện đủ quen thuộc:
+A well-known sufficient condition:
 
-- Mỗi trạng thái có **số hành động hữu hạn**;
-- Có ε>0 sao cho mọi cost của một bước **ít nhất ε**;
-- Có một goal với tổng chi phí tối ưu hữu hạn C*.
+- Every state has **finitely many actions**;
+- There exists ε>0 such that every step cost is **at least ε**;
+- There exists a goal with finite optimal total cost C*.
 
-Vì mọi đường có cost≤C* có không quá C*/ε bước, và branching hữu hạn, số nút có thể nằm dưới ngưỡng chi phí ấy là hữu hạn. UCS sẽ lấy ra goal tối ưu sau hữu hạn lần mở rộng nếu các thao tác khác cũng kết thúc.
+Because every path of cost≤C* has at most C*/ε steps and branching is finite, the number of nodes under that cost bound is finite. UCS will pop the optimal goal after finitely many expansions if the other operations also terminate.
 
-**Không có mục tiêu:** Với đồ thị hữu hạn, heap hết và trả NO_SOLUTION. Với không gian vô hạn, có thể không kết thúc. Dừng vì giới hạn thời gian/bộ nhớ/chặn số trạng thái chỉ có nghĩa “chưa tìm được trong giới hạn”, không chứng minh vô nghiệm.
+**No goal:** On finite graphs, the heap empties and returns NO_SOLUTION. On infinite spaces, it may not terminate. Stopping due to time/memory limits or a state-count cap means only "not found within the limit," not a proof of unsolvability.
 
-**Có cạnh chi phí âm:** Không chỉ ảnh hưởng kết thúc mà còn phá chứng minh chốt đỉnh. Không được gộp hai vấn đề này thành một.
+**Negative-cost edges:** Not only affect termination, they also break the vertex-settling proof. Do not conflate these two issues.
 
-## 8. An toàn số: INF và overflow
+## 8. Numeric safety: INF and overflow
 
-Một đường thật có thể có chi phí đúng bằng `Long.MAX_VALUE`. Nếu dùng nó làm sentinel INF mà không có giới hạn đầu vào, ta không phân biệt được “không tới được” với “tới được, chi phí bằng Long.MAX_VALUE”.
+A real path can have cost equal to `Long.MAX_VALUE`. Using it as an INF sentinel without input bounds makes it impossible to distinguish "unreachable" from "reachable with cost Long.MAX_VALUE."
 
-Bản UCS dùng Map:
+The Map-based UCS uses:
 
 ```java
 Map<State, Long> best = new HashMap<>();
 ```
 
-Nghĩa là:
+Which means:
 
-- **Chưa có key**: chưa tìm được đường tới state.
-- **Key tồn tại, value=0**: có đường chi phí0.
-- **Key tồn tại, value=Long.MAX_VALUE**: có đường thật chi phí đúng bằng max.
+- **Key absent**: no path to state found yet.
+- **Key present, value=0**: path of cost 0 exists.
+- **Key present, value=Long.MAX_VALUE**: actual path of cost exactly equal to max exists.
 
-Bản Dijkstra trên mảng dùng `boolean[] reached` riêng với `long[] dist`.
+The array-based Dijkstra uses a separate `boolean[] reached` alongside `long[] dist`.
 
-Phép cộng `g+w` có thể vượt long. Mã dùng:
+Adding `g+w` can overflow long. The code uses:
 
 ```java
 long candidate = Math.addExact(g, w);
 ```
 
-Nếu vượt miền, Math.addExact ném ArithmeticException thay vì tạo số âm giả. Đó là **chính sách fail-fast**, không phải bằng chứng không có đường. Muốn hỗ trợ tổng nguyên lớn hơn long, dùng BigInteger hoặc mô hình có chứng minh cận.
+If it exceeds the range, Math.addExact throws ArithmeticException rather than silently producing fake negative numbers. That is a **fail-fast policy**, not proof of no path. To support integer sums beyond long, use BigInteger or a model with proven bounds.
 
-Ngoài g+w, phải kiểm soát cả các phép tính trong bộ sinh trạng thái. Ví dụ khi nhân x×2, nếu x có thể lớn gần giới hạn int, kiểm tra x≤limit/2 trước khi nhân (nếu miền không âm) hoặc dùng Math.multiplyExact; Math.addExact chỉ bảo vệ **chi phí**, không bảo vệ tự động việc tạo state.
+Beyond g+w, calculations inside the state generator must also be guarded. For instance, when multiplying x×2, if x can approach int limits, check x≤limit/2 before multiplying (on non-negative domains) or use Math.multiplyExact; Math.addExact protects only **costs**, not state generation automatically.
 
-## 9. Ví dụ trạng thái ngầm: biến đổi số
+## 9. Implicit state example: number transformations
 
-Trạng thái là số x trong [1,10]. Bắt đầu tại x=1, goal là x=10. Có hai phép:
+The state is an integer x in [1,10]. Start at x=1, goal is x=10. Two operations exist:
 
 ```text
-x -> x+1 : cost 3, nếu x+1<=10
-x -> 2*x : cost 1, nếu 2*x<=10
+x -> x+1 : cost 3, if x+1<=10
+x -> 2*x : cost 1, if 2*x<=10
 ```
 
-Từ x=1, hai hành động đều cho next=2 nhưng chi phí khác nhau:
+From x=1, both actions yield next=2 with different costs:
 
 ```text
 Move(next=2, cost=3, action="+1")
 Move(next=2, cost=1, action="*2")
 ```
 
-UCS phải giữ phương án tới2 với g thấp hơn. Lời giải tối ưu:
+UCS must keep the way to 2 with lower g. Optimal solution:
 
 ```text
 1 --*2/1--> 2 --*2/1--> 4
@@ -466,22 +466,22 @@ actions = [*2,*2,+1,*2]
 cost    = 1+1+3+1 = 6
 ```
 
-Đây là ví dụ cho thấy UCS **không nhất thiết phải dựng trước đồ thị**: chỉ cần hàm nhận x và trả danh sách Move hợp lệ theo điều kiện trạng thái.
+This example shows UCS **does not need to build the graph ahead of time**: it only needs a function taking x and returning the valid Move list based on state conditions.
 
-## 10. Chương trình Java 17+ hoàn chỉnh
+## 10. Complete Java 17+ program
 
-Mã **UniformCostSearchDemo.java** chứa:
+**UniformCostSearchDemo.java** contains:
 
-- UCS tổng quát `ucs(start,isGoal,expand)` với kiểu trạng thái S tùy ý, Map best, Set settled và PriorityQueue theo tổng g.
-- Kết quả `Solution<S>` gồm goal, cost, danh sách trạng thái, hành động và số trạng thái được mở rộng.
-- Dijkstra trên đồ thị id đỉnh, tính khoảng cách đến **mọi đỉnh**, dùng mảng reached[] để tránh sentinel INF.
-- BFS tìm đường **ít cạnh nhất** để so sánh với UCS trên một đồ thị chi phí không đều.
-- Các ca kiểm thử: nhiều mục tiêu, unreachable, start=goal, stale-entry, cạnh0 và self-loop0, đường cost đúng Long.MAX_VALUE, overflow, cạnh âm bị từ chối.
-- 400 đồ thị nhỏ ngẫu nhiên có cạnh song song, self-loop, cost0, so UCS và Dijkstra cả bài **một mục tiêu** và **hai mục tiêu**.
+- Generic UCS `ucs(start,isGoal,expand)` for arbitrary state type S, Map best, Set settled, and PriorityQueue ordered by total g.
+- Result `Solution<S>` holding goal, cost, state list, actions, and number of expanded states.
+- Dijkstra on vertex IDs computing distances to **all vertices**, using a `reached[]` array to avoid an INF sentinel.
+- BFS finding the **fewest-edge** path to compare with UCS on a non-uniform-cost graph.
+- Test cases: multiple goals, unreachable, start=goal, stale-entry, 0-edges and 0-self-loops, exact Long.MAX_VALUE path cost, overflow, and rejected negative edges.
+- 400 small random graphs with parallel edges, self-loops, and cost-0 edges, comparing UCS against Dijkstra for both **single-goal** and **two-goal** problems.
 
-Tất cả phép chuyển trong UCS được yêu cầu cost≥0. Với đồ thị tường minh, hàm adjacency xác thực toàn bộ cạnh trước khi chạy. Với hàm sinh move ngầm, bản cài đặt chỉ kiểm tra **những move đã được gọi expand sinh ra**; hợp đồng không có cạnh âm trên toàn mô hình vẫn thuộc trách nhiệm người định nghĩa bài toán.
+All transitions in UCS are required to have cost≥0. For explicit graphs, `adjacency` validates all edges before running. For implicit move generators, the implementation validates **only the moves returned by expand calls**; ensuring non-negativity across the whole model remains the problem author's responsibility.
 
-### 10.1. Mã Java
+### 10.1. Java code
 
 ```java
 import java.util.*;
@@ -532,7 +532,7 @@ public class UniformCostSearchDemo {
             }
 
             expanded++;
-            // Chot dich KHI LAY RA, khong phai khi sinh ra.
+            // Settle goal ON POP, not on generation.
             if (isGoal.test(u)) {
                 List<S> states = new ArrayList<>();
                 List<String> actions = new ArrayList<>();
@@ -674,7 +674,7 @@ public class UniformCostSearchDemo {
         return out.toString();
     }
 
-    // BFS chi toi uu SO CANH, khong toi uu tong cost.
+    // BFS optimizes EDGE COUNT only, not total cost.
     static List<Integer> bfsFewestEdges(
             int n, List<Edge> edges,
             int source, int target) {
@@ -916,14 +916,14 @@ public class UniformCostSearchDemo {
 }
 ```
 
-### 10.2. Chạy chương trình
+### 10.2. Running the program
 
 ```bash
 javac UniformCostSearchDemo.java
 java UniformCostSearchDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Weighted goal 4: cost=5 path=[0, 1, 2, 3, 4] actions=[0->1, 1->2, 2->3, 3->4]
@@ -942,231 +942,231 @@ Negative edge rejected: edge cost must be nonnegative
 Random cross-check: PASS (400 graphs)
 ```
 
-### 10.3. Đọc output theo từng trường hợp
+### 10.3. Reading the output case by case
 
-- **Weighted goal 4:** Đường 0→1→2→3→4 có tổng5, rẻ hơn cạnh trực tiếp 0→4 cost20.
-- **Weighted goals {3,4}:** Mục tiêu3 được pop ở cost4, nên dừng trước mục tiêu4 cost5.
-- **Dijkstra from0:** Trả khoảng cách tới mọi đỉnh, trong đó đỉnh5 không tới được và được in INF.
-- **Unreachable:** Optional.empty, không báo cost0.
-- **Start is goal:** Đường [0], cost0, không có hành động.
-- **Stale entry:** Đỉnh1 ban đầu có g10, được cải thiện qua đỉnh2 thành g2; đường tới3 tối ưu là [0,2,1,3] cost2.
-- **Zero-cost edges:** Đường qua các cạnh0 vẫn hợp lệ, self-loop cost0 không gây vòng lặp do strict improvement.
-- **BFS vs UCS:** BFS ít cạnh nhất [0,3] có cost9; UCS nhiều bước hơn nhưng cost3.
-- **Implicit puzzle:** [1,2,4,5,10] có chuỗi hành động ×2,×2,+1,×2 tổng6.
-- **Long.MAX_VALUE:** Chi phí bằng số này **vẫn là một đường có thật**; Map không dùng sentinel để phân biệt.
-- **Overflow:** Math.addExact báo lỗi khi cost toán học vượt miền long.
-- **Negative edge rejected:** Đồ thị tường minh có cạnh âm bị từ chối trước tìm.
-- **Random cross-check:** Sinh 400 đồ thị nhỏ có hướng, gồm tự khuyên, cạnh trùng và trọng số0, rồi kiểm tra cost/reachability UCS so với Dijkstra, kể cả bài có hai đích. Nếu mismatch, chương trình ném AssertionError thay vì in PASS.
+- **Weighted goal 4:** Path 0→1→2→3→4 has total 5, cheaper than direct edge 0→4 of cost 20.
+- **Weighted goals {3,4}:** Goal 3 is popped at cost 4, stopping before goal 4 of cost 5.
+- **Dijkstra from 0:** Returns distances to all vertices, where vertex 5 is unreachable and printed as INF.
+- **Unreachable:** Optional.empty, does not report cost 0.
+- **Start is goal:** Path [0], cost 0, no actions.
+- **Stale entry:** Vertex 1 initially has g=10, then improves via vertex 2 to g=2; optimal path to 3 is [0,2,1,3] cost 2.
+- **Zero-cost edges:** Paths through cost-0 edges remain valid, and cost-0 self-loops do not cause loops due to strict improvement.
+- **BFS vs UCS:** Fewest-edge BFS [0,3] costs 9; UCS takes more steps yet costs 3.
+- **Implicit puzzle:** [1,2,4,5,10] has action sequence ×2,×2,+1,×2 totaling 6.
+- **Long.MAX_VALUE:** A cost equal to this number **is still a real path**; the Map does not use a sentinel to distinguish it.
+- **Overflow:** Math.addExact reports an error when the mathematical cost exceeds the long range.
+- **Negative edge rejected:** Explicit graph with negative edge is rejected before searching.
+- **Random cross-check:** Generates 400 small directed graphs, including self-loops, duplicate edges, and weight 0, then checks UCS cost/reachability against Dijkstra, including two-goal cases. On mismatch, the program throws AssertionError instead of printing PASS.
 
-## 11. Độ phức tạp
+## 11. Complexity
 
-Cho đồ thị hữu hạn V đỉnh, E cung, heap chứa cả các bản ghi cũ do cải thiện best:
+For a finite graph of V vertices and E edges, with the heap also holding outdated entries due to best improvements:
 
-- Xây adjacency: O(V+E).
-- Mỗi đỉnh được settled tối đa một lần, duyệt các cung ra của đỉnh đó.
-- Mỗi lần tìm nhãn tốt hơn, chèn một bản ghi mới; có nhiều nhất O(E+1) lần chèn trong triển khai tường minh này.
-- Mỗi thao tác heap tốn O(log(E+1)) trong trường hợp xấu.
+- Building adjacency: O(V+E).
+- Each vertex is settled at most once, iterating over its outgoing edges.
+- Each time a better label is found, a new entry is pushed; there are at most O(E+1) pushes in this explicit implementation.
+- Each heap operation takes O(log(E+1)) in the worst case.
 
-Do đó tổng thời gian thường viết:
+Thus total time is usually written:
 
 ```text
 O((V+E) * log(E+1))
 ```
 
-Nếu đồ thị đơn và E≤O(V²), có thể diễn đạt thường gặp là **O((V+E)log V)**. Bộ nhớ O(V+E), gồm adjacency, dist/best, parent, settled và heap.
+If the graph is simple and E≤O(V²), it is commonly expressed as **O((V+E)log V)**. Space is O(V+E), covering adjacency, dist/best, parent, settled, and the heap.
 
-Với đồ thị sinh ngầm, gọi R là số trạng thái được phát hiện, M là số phép chuyển thực sự sinh từ các trạng thái đã mở rộng. Khi hash/equals và sinh mỗi move trung bình O(1), chi phí tương tự:
+For implicitly generated graphs, let R be the number of discovered states and M be the number of transitions actually generated from expanded states. When hash/equals and generating each move average O(1), the cost is similarly:
 
 ```text
 O((R+M) * log(M+1))
 ```
 
-Cần cộng thêm chi phí tạo/copy/hashing state phức tạp; trong không gian vô hạn không thể dùng V,E hữu hạn cho toàn bộ bài toán.
+Add the cost of creating/copying/hashing complex states; in an infinite space, finite V,E cannot be used for the entire problem.
 
-### Vì sao dừng ở goal có thể nhanh hơn chạy hết Dijkstra?
+### Why can stopping at a goal be faster than running full Dijkstra?
 
-Nếu goal tối ưu được pop sớm, UCS không cần mở rộng tất cả trạng thái khác. Khi goal không tới được hoặc rất đắt so với phần lớn trạng thái, UCS vẫn có thể duyệt nhiều hoặc hầu hết các trạng thái có thể tới được. **Dừng sớm là lợi ích thực tiễn**, không bảo đảm giảm một bậc độ phức tạp trên mọi input.
+If an optimal goal is popped early, UCS does not need to expand all other states. When the goal is unreachable or very expensive compared to most states, UCS can still explore many or nearly all reachable states. **Early stopping is a practical benefit**, not a guarantee of reducing asymptotic complexity on all inputs.
 
-Nếu chỉ cần tổng cost, không bắt buộc lưu parent. Nếu cần đường đi k hành động, lưu parent/action khi relax và phục hồi ngược mất O(k).
+If only total cost is needed, storing parents is unnecessary. If a k-action path is needed, storing parent/action on relax and tracing backward takes O(k).
 
-## 12. Lỗi thường gặp
+## 12. Common mistakes
 
-1. **Cho rằng “chi phí đều” nghĩa là mọi bước cost1.** UCS chấp nhận cost không âm khác nhau.
-2. **Dùng FIFO BFS khi trọng số không đều.** BFS tối ưu số bước, không tối ưu tổng cost.
-3. **Dừng khi vừa sinh goal.** Có thể còn một đường rẻ hơn tới goal đang chờ.
-4. **Đánh dấu settled khi push.** Lần gặp đầu tiên có thể không rẻ nhất.
-5. **Sắp PriorityQueue theo cost của cạnh cuối.** Phải theo tổng g từ start.
-6. **Sắp theo depth/số cạnh.** Đây là BFS chứ không phải UCS.
-7. **Dùng greedy h thay cho g.** Không được thừa hưởng bảo đảm tối ưu của UCS.
-8. **Quên stale-entry check.** Có thể mở rộng thừa hoặc xử lý nhãn không còn tốt nhất.
-9. **Sửa key bên trong Java PriorityQueue.** Heap không tự sắp lại theo key đã đổi.
-10. **Dùng phép trừ hai long trong comparator.** Có thể tràn hoặc bị ép int làm sai thứ tự.
-11. **Relax cả khi candidate bằng best mà không có quy tắc xử lý hòa.** Chu trình0 có thể gây parent không ổn định.
-12. **Dùng 0 làm dấu unreachable.** Có đường thật cost0.
-13. **Dùng Long.MAX_VALUE làm INF vô điều kiện.** Đường cost đúng MAX là hợp lệ nhưng bị nhầm.
-14. **Để phép cộng g+w tràn long.** Dùng Math.addExact hoặc BigInteger.
-15. **Bắt ArithmeticException rồi in “NO_SOLUTION”.** Overflow không đồng nghĩa không có đường.
-16. **Không kiểm tra start==goal.** Kết quả phải là cost0, đường một trạng thái.
-17. **Bỏ mục tiêu không tới được và mặc định dist=0.** Cần Optional.empty hoặc reached riêng.
-18. **Cho phép chi phí âm nhưng vẫn dừng UCS/Dijkstra khi pop goal.** Vi phạm định lý chốt.
-19. **Cho rằng chu trình cost0 luôn gây lặp vô hạn.** Với đồ thị hữu hạn, closed set và strict improvement ngăn lặp.
-20. **Cho rằng cost≥0 bảo đảm kết thúc trong mọi không gian vô hạn.** Có thể vô hạn trạng thái g=0 trước goal g=1.
-21. **Không giới hạn số hành động sinh ra tại một trạng thái.** Một lần expand có thể không kết thúc.
-22. **Dùng key chỉ gồm vị trí khi còn phụ thuộc keyMask/năng lượng/thời gian.** Gộp sai trạng thái.
-23. **Dùng state mutable làm key HashMap.** Đổi key sau chèn có thể không tìm lại được.
-24. **So sánh mảng state bằng equals tham chiếu.** Trạng thái nội dung giống nhau không được gộp.
-25. **Không lưu parent/action khi cần phục hồi.** Chỉ có cost mà không có chuỗi lời giải.
-26. **Cho rằng nghiệm tối ưu luôn duy nhất.** Có thể có nhiều đường bằng cost.
-27. **Nhầm tie-break heap là bảo đảm đường từ điển nhỏ nhất.** Cần tối ưu tiêu chí thứ hai đúng cách.
-28. **Trộn h vào g khi in chi phí.** h là ước lượng trong A*, không phải cost đã đi.
-29. **Dùng 0–1 BFS cho cạnh cost2 trở lên.** Kỹ thuật deque 0/1 không còn đúng.
-30. **Chỉ kiểm tra một goal mà quên predicate nhiều goal.** UCS có thể chọn đích tốt nhất trong một tập.
-31. **Dùng int làm g cho đường dài.** Tổng chi phí có thể vượt int.
-32. **Quên kiểm tra tràn trong hàm sinh trạng thái.** Math.addExact chỉ bảo vệ tổng cost.
-33. **Cho rằng Dijkstra bắt buộc chạy đến hết đồ thị.** Có thể dừng khi đích được pop tối ưu.
-34. **Cho rằng UCS bắt buộc dựng toàn bộ state graph.** Có thể sinh move khi cần.
-35. **Chỉ kiểm thử cây không có chu trình.** Không phát hiện vấn đề stale và trạng thái lặp.
-36. **Không đối chiếu với thuật toán tham chiếu trên test nhỏ.** Nên so với Dijkstra cho đồ thị có trọng số không âm.
-37. **Coi kết quả bị ngắt do giới hạn tài nguyên là chứng minh vô nghiệm.** Đó chỉ là chưa tìm thấy trong giới hạn.
-38. **Không phân biệt số bản ghi heap và số trạng thái khác nhau.** Một state có thể được chèn nhiều lần.
-39. **Không kiểm tra edge endpoint/null move/chi phí âm ở lớp dữ liệu.** Lỗi input có thể làm hỏng logic.
-40. **Tin rằng PriorityQueue tự bảo đảm tối ưu mà không cần giả thiết trọng số.** Chính điều kiện không âm và relax đúng mới cho định lý.
+1. **Assuming "uniform-cost" means every step costs 1.** UCS accepts varying non-negative costs.
+2. **Using FIFO BFS when weights differ.** BFS optimizes step count, not total cost.
+3. **Stopping as soon as the goal is generated.** A cheaper path to the goal may still be waiting.
+4. **Marking settled on push.** The first encounter may not be the cheapest.
+5. **Ordering PriorityQueue by the last edge's cost.** Must order by total g from start.
+6. **Ordering by depth/edge count.** That is BFS, not UCS.
+7. **Using greedy h instead of g.** Does not inherit UCS's optimality guarantee.
+8. **Forgetting the stale-entry check.** Can cause redundant expansions or processing outdated labels.
+9. **Mutating a key inside Java PriorityQueue.** The heap does not re-sort around modified keys.
+10. **Subtracting two longs in a comparator.** Can overflow or truncate when cast to int, breaking order.
+11. **Relaxing when candidate equals best without a tie-breaking rule.** Zero-cost cycles can cause unstable parents.
+12. **Using 0 as an unreachable marker.** Valid paths can have cost 0.
+13. **Using Long.MAX_VALUE unconditionally as INF.** Valid paths of cost MAX get confused with unreachable.
+14. **Letting `g+w` overflow long.** Use Math.addExact or BigInteger.
+15. **Catching ArithmeticException and printing "NO_SOLUTION".** Overflow does not mean no path exists.
+16. **Failing to check start==goal.** Result should be cost 0 and a single-state path.
+17. **Skipping unreachable checks and defaulting dist=0.** Need Optional.empty or a separate reached flag.
+18. **Allowing negative costs while still stopping UCS/Dijkstra on goal pop.** Violates the settling theorem.
+19. **Assuming cost-0 cycles always cause infinite loops.** On finite graphs, closed set and strict improvement prevent looping.
+20. **Assuming cost≥0 guarantees termination in all infinite spaces.** Infinitely many g=0 states can precede a g=1 goal.
+21. **Not bounding the number of actions generated at a state.** A single expand call might not terminate.
+22. **Using position-only keys when keyMask/energy/time matters.** Erroneously merges states.
+23. **Using mutable states as HashMap keys.** Mutating after insertion can break lookup.
+24. **Comparing array states with reference equals.** States with identical content fail to merge.
+25. **Omitting parent/action when reconstruction is required.** Yields only cost without a solution sequence.
+26. **Assuming the optimal solution is always unique.** Multiple paths can tie in cost.
+27. **Confusing heap tie-breaking with lexicographically smallest path guarantee.** Secondary criteria must be optimized explicitly.
+28. **Adding h into g when printing cost.** h is an estimate in A*, not spent cost.
+29. **Using 0–1 BFS for edges of cost 2 or more.** The 0/1 deque rule no longer holds.
+30. **Checking only one goal instead of a multi-goal predicate.** UCS can pick the best goal in a set.
+31. **Using int for g on long paths.** Total cost can exceed int.
+32. **Forgetting overflow checks inside the state generator.** Math.addExact only guards total cost.
+33. **Assuming Dijkstra must run over the whole graph.** It can stop once a target is optimally popped.
+34. **Assuming UCS must build the whole state graph upfront.** Moves can be generated on demand.
+35. **Testing only acyclic trees.** Fails to expose stale entries and duplicate states.
+36. **Not cross-checking against a reference algorithm on small tests.** Compare with Dijkstra on non-negative weighted graphs.
+37. **Treating a resource-limited abort as proof of unsolvability.** It only means not found within the limit.
+38. **Confusing number of heap entries with number of distinct states.** One state can be inserted multiple times.
+39. **Not validating edge endpoints, null moves, or negative costs at the data layer.** Bad input can corrupt search logic.
+40. **Believing PriorityQueue alone guarantees optimality without weight assumptions.** Non-negativity and proper relaxation are what yield the theorem.
 
-## 13. Bài tập có đáp án
+## 13. Exercises with answers
 
-**Bài 1.** UCS có yêu cầu mọi cạnh mang cost bằng nhau không?
+**Exercise 1.** Does UCS require all edges to carry equal cost?
 
-**Đáp án:** Không. Chỉ yêu cầu không âm theo bản chuẩn; heap ưu tiên tổng g.
+**Answer:** No. The standard version only requires non-negative costs; the heap prioritizes total g.
 
-**Bài 2.** UCS và BFS khác nhau ở mục tiêu gì?
+**Exercise 2.** How do UCS and BFS differ in objective?
 
-**Đáp án:** UCS tối thiểu hóa tổng chi phí; BFS tối thiểu hóa số cạnh. Tương đương về cost khi mọi cạnh cùng cost dương.
+**Answer:** UCS minimizes total cost; BFS minimizes edge count. They agree on cost when all edges share the same positive cost.
 
-**Bài 3.** s→goal cost9; s→a cost1; a→b cost1; b→goal cost1. UCS phải trả gì?
+**Exercise 3.** s→goal cost 9; s→a cost 1; a→b cost 1; b→goal cost 1. What must UCS return?
 
-**Đáp án:** s→a→b→goal, cost3; không dừng khi sinh goal cost9.
+**Answer:** s→a→b→goal, cost 3; do not stop when generating goal at cost 9.
 
-**Bài 4.** Vì sao goal phải được kiểm tra khi pop ở nhãn tốt nhất?
+**Exercise 4.** Why must the goal be checked when popped at its best label?
 
-**Đáp án:** Chỉ lúc ấy định lý chốt đỉnh cho biết g(goal)=khoảng cách tối ưu; lúc sinh vẫn có thể cải thiện sau.
+**Answer:** Only then does the vertex-settling theorem guarantee g(goal)=optimal distance; at generation time it can still improve later.
 
-**Bài 5.** Quan hệ UCS và Dijkstra?
+**Exercise 5.** What is the relationship between UCS and Dijkstra?
 
-**Đáp án:** Cùng pop nhãn g/dist nhỏ nhất và relax trong đồ thị không âm. UCS thường dừng ở goal predicate và sinh trạng thái ngầm, Dijkstra thường tính mọi dist.
+**Answer:** Both pop the smallest g/dist label and relax in non-negative graphs. UCS typically stops at a goal predicate and generates states implicitly, while Dijkstra typically computes all dists.
 
-**Bài 6.** Với đồ thị phần 3, chi phí tối ưu từ0 đến4 là bao nhiêu?
+**Exercise 6.** On the graph in Section 3, what is the optimal cost from 0 to 4?
 
-**Đáp án:** 5 qua [0,1,2,3,4].
+**Answer:** 5 via [0,1,2,3,4].
 
-**Bài 7.** Nếu goal là 3 hoặc4 trong đồ thị đó?
+**Exercise 7.** What if the goal is 3 or 4 in that graph?
 
-**Đáp án:** Trả3, cost4, vì rẻ hơn goal4 cost5.
+**Answer:** Returns 3 at cost 4, because it is cheaper than goal 4 at cost 5.
 
-**Bài 8.** Đỉnh5 không tới được từ0, nên trả gì?
+**Exercise 8.** Vertex 5 is unreachable from 0; what should be returned?
 
-**Đáp án:** NO_SOLUTION/Optional.empty sau khi heap cạn trên đồ thị hữu hạn.
+**Answer:** NO_SOLUTION/Optional.empty after the heap empties on a finite graph.
 
-**Bài 9.** Nếu start đã là goal, đáp án?
+**Exercise 9.** If start is already a goal, what is the answer?
 
-**Đáp án:** cost0, states=[start], actions=[].
+**Answer:** Cost 0, states=[start], actions=[].
 
-**Bài 10.** best[1]=2 nhưng heap có (1,10); xử lý thế nào?
+**Exercise 10.** best[1]=2 while the heap holds (1,10); how should this be handled?
 
-**Đáp án:** Bỏ (1,10) vì stale, tiếp tục với bản ghi g=2.
+**Answer:** Discard (1,10) as stale and continue with the g=2 entry.
 
-**Bài 11.** Vì sao visited khi push có thể sai?
+**Exercise 11.** Why can marking visited on push be wrong?
 
-**Đáp án:** Một đường rẻ hơn tới cùng trạng thái có thể xuất hiện sau khi push lần đầu nhưng trước khi pop.
+**Answer:** A cheaper path to the same state can appear after the first push but before popping.
 
-**Bài 12.** candidate==best[v] có buộc cập nhật parent không?
+**Exercise 12.** Must `candidate==best[v]` update parent?
 
-**Đáp án:** Không. Thường chỉ relax khi nhỏ hơn nghiêm ngặt.
+**Answer:** No. Typically relax only on strict improvement.
 
-**Bài 13.** Với đường trực tiếp một cạnh cost9 và đường ba cạnh cost3, BFS/UCS chọn gì?
+**Exercise 13.** With a direct one-edge path of cost 9 and a three-edge path of cost 3, what do BFS and UCS choose?
 
-**Đáp án:** BFS ít cạnh nhất chọn cost9; UCS tổng thấp nhất chọn cost3.
+**Answer:** Fewest-edge BFS picks cost 9; lowest-cost UCS picks cost 3.
 
-**Bài 14.** Nếu mọi cạnh cost7, BFS và UCS có cùng giá trị tối ưu không?
+**Exercise 14.** If every edge costs 7, do BFS and UCS have the same optimal cost?
 
-**Đáp án:** Có, vì cost=7×số cạnh.
+**Answer:** Yes, since cost=7×edge count.
 
-**Bài 15.** Trọng số chỉ 0/1 nên cân nhắc thuật toán nào?
+**Exercise 15.** With weights only 0/1, which algorithm should be considered?
 
-**Đáp án:** 0–1 BFS với deque, đẩy cost0 vào đầu và cost1 vào cuối.
+**Answer:** 0–1 BFS with a deque, pushing cost 0 to the front and cost 1 to the back.
 
-**Bài 16.** A* có h=0 trở thành gì?
+**Exercise 16.** What does A* with h=0 become?
 
-**Đáp án:** UCS về khóa ưu tiên f=g+h=g.
+**Answer:** UCS in terms of priority key f=g+h=g.
 
-**Bài 17.** Phản ví dụ có cạnh âm khiến UCS dừng sai?
+**Exercise 17.** Give a counterexample with a negative edge where UCS stops wrongly.
 
-**Đáp án:** s→goal2,s→a5,a→goal−10: UCS dừng ở cost2 nhưng lời giải thật cost−5.
+**Answer:** s→goal 2, s→a 5, a→goal −10: UCS stops at cost 2, yet the true solution costs −5.
 
-**Bài 18.** Đồ thị hữu hạn có chu trình cost0 làm UCS đúng bị kẹt không?
+**Exercise 18.** Does a finite graph with a cost-0 cycle cause a correct UCS to loop forever?
 
-**Đáp án:** Không nếu dùng settled và chỉ relax khi tốt hơn nghiêm ngặt.
+**Answer:** No, if using settled and relaxing only on strict improvement.
 
-**Bài 19.** Vì sao không gian vô hạn với x→x+1 cost0 có thể làm UCS không đến goal cost1?
+**Exercise 19.** Why can an infinite space with x→x+1 cost 0 prevent UCS from reaching a cost-1 goal?
 
-**Đáp án:** Có vô hạn trạng thái chi phí0 được ưu tiên trước goal cost1.
+**Answer:** There are infinitely many cost-0 states prioritized before the cost-1 goal.
 
-**Bài 20.** Điều kiện đủ quen thuộc để tìm được goal chi phí hữu hạn trong không gian vô hạn?
+**Exercise 20.** What is a well-known sufficient condition to find a finite-cost goal in an infinite space?
 
-**Đáp án:** Branching hữu hạn, mỗi bước cost≥ε>0 và goal tối ưu có cost hữu hạn.
+**Answer:** Finite branching, every step cost≥ε>0, and an optimal goal of finite cost.
 
-**Bài 21.** Từ1 đến10, +1 cost3, ×2 cost1. Đường tối ưu nào?
+**Exercise 21.** From 1 to 10, +1 cost 3, ×2 cost 1. What is the optimal path?
 
-**Đáp án:** [1,2,4,5,10], actions=[×2,×2,+1,×2], tổng6.
+**Answer:** [1,2,4,5,10], actions=[×2,×2,+1,×2], total 6.
 
-**Bài 22.** Vì sao state key nên bất biến và có equals/hashCode đúng?
+**Exercise 22.** Why should state keys be immutable and implement equals/hashCode properly?
 
-**Đáp án:** Để Map/Set nhận ra trạng thái logic giống nhau và không gộp các trạng thái khác nhau.
+**Answer:** So Map/Set recognizes logically equal states and does not merge distinct states.
 
-**Bài 23.** Tổng chi phí vượt Long.MAX_VALUE phải làm gì?
+**Exercise 23.** What should be done if total cost exceeds Long.MAX_VALUE?
 
-**Đáp án:** BigInteger/biểu diễn đủ miền; Math.addExact chỉ báo overflow.
+**Answer:** Use BigInteger or a wider representation; Math.addExact only detects overflow.
 
-**Bài 24.** Có thể dùng Long.MAX_VALUE làm INF vô điều kiện không?
+**Exercise 24.** Can Long.MAX_VALUE be used unconditionally as INF?
 
-**Đáp án:** Không, vì cost thực có thể bằng số đó. Dùng Map presence hoặc reached riêng.
+**Answer:** No, because a real cost can equal that number. Use Map presence or a separate reached flag.
 
-**Bài 25.** Muốn phục hồi chuỗi thao tác thì cần lưu gì?
+**Exercise 25.** What must be stored to reconstruct the action sequence?
 
-**Đáp án:** parent và action khi relax tốt hơn; khi pop goal, truy vết ngược.
+**Answer:** parent and action upon improving relaxation; trace backward when popping the goal.
 
-**Bài 26.** Thời gian heap điển hình trên đồ thị hữu hạn V,E?
+**Exercise 26.** What is the typical heap-based time complexity on a finite graph with V,E?
 
-**Đáp án:** O((V+E)log(E+1)) với bản ghi cũ và thao tác O(1) trên cost/state; bộ nhớ O(V+E).
+**Answer:** O((V+E)log(E+1)) with duplicate entries and O(1) cost/state operations; space O(V+E).
 
-**Bài 27.** Nêu cách kiểm thử bản UCS mới.
+**Exercise 27.** How should a new UCS implementation be tested?
 
-**Đáp án:** Test cạnh0, self-loop0, nhiều đường tới cùng state, multiple goals, unreachable, start==goal, overflow, cạnh âm từ chối; so cost/reachability với Dijkstra trên đồ thị nhỏ ngẫu nhiên.
+**Answer:** Test 0-edges, 0-self-loops, multiple paths to the same state, multiple goals, unreachable, start==goal, overflow, negative edges rejected; compare cost/reachability with Dijkstra on small random graphs.
 
-## 14. Bảng ghi nhớ
+## 14. Summary table
 
-| Câu hỏi | Trả lời |
+| Question | Answer |
 | --- | --- |
-| UCS dùng khóa ưu tiên gì? | Tổng g từ start |
-| Kiểm tra goal khi nào? | Sau pop bản ghi tốt nhất |
-| Trọng số âm có được không? | Không trong UCS/Dijkstra chuẩn |
-| Cạnh0 có được không? | Có |
-| Khi nào settled? | Khi pop ở nhãn best hợp lệ |
-| Khi nào relax? | `candidate<best[v]` |
-| Có cần stale-entry? | Có nếu heap giữ nhiều bản ghi cùng state |
-| Nhiều goal? | Dùng predicate, chọn goal được pop đầu tiên |
-| Start là goal? | Cost0, đường một trạng thái |
-| Không có đường? | Optional.empty/reached=false |
-| Tổng vượt long? | Math.addExact báo lỗi hoặc BigInteger |
-| Mọi cost bằng c>0? | BFS tối ưu tương đương về cost |
-| Cost chỉ 0/1? | Có thể dùng 0–1 BFS |
-| A* với h=0? | Tương đương UCS về khóa ưu tiên |
-| Không gian trạng thái vô hạn? | Cần xét branching, cost ε và termination |
-| Thời gian hữu hạn dùng heap? | O((V+E)log(E+1)) |
+| What priority key does UCS use? | Total g from start |
+| When is the goal checked? | After popping the best entry |
+| Are negative weights allowed? | No in standard UCS/Dijkstra |
+| Are cost-0 edges allowed? | Yes |
+| When is a state settled? | When popped at its valid best label |
+| When do we relax? | `candidate<best[v]` |
+| Is a stale-entry check needed? | Yes if the heap holds multiple entries for a state |
+| Multiple goals? | Use a predicate, pick the first goal popped |
+| Start is goal? | Cost 0, single-state path |
+| No path? | Optional.empty/reached=false |
+| Sum exceeds long? | Math.addExact throws or use BigInteger |
+| Every cost equals c>0? | BFS is cost-equivalent |
+| Costs only 0/1? | 0–1 BFS can be used |
+| A* with h=0? | Equivalent to UCS in priority key |
+| Infinite state space? | Must consider branching, step bound ε, and termination |
+| Finite heap-based time? | O((V+E)log(E+1)) |
 
-## Kết luận
+## Conclusion
 
-**UCS chính là tư duy Dijkstra áp dụng trực tiếp vào tìm kiếm trạng thái:** luôn ưu tiên cấu hình đang biết có **tổng chi phí từ đầu nhỏ nhất**, kiểm tra mục tiêu **khi cấu hình ấy được lấy ra ở nhãn tốt nhất**, rồi thư giãn các phép chuyển với **chi phí không âm**.
+**UCS is Dijkstra's logic applied directly to state-space search:** always prioritize the known configuration with the **smallest total cost from the start**, check the goal **when that configuration is popped at its best label**, and relax transitions with **non-negative costs**.
 
-Điều khác nhau chủ yếu là **bài toán và giao diện**: UCS thường dừng ở mục tiêu và có thể sinh đồ thị trạng thái khi cần, trong khi Dijkstra thường tính khoảng cách từ một nguồn đến nhiều đỉnh. Chứng minh tính đúng của cả hai dựa trên cùng một bất biến chốt đỉnh.
+The main difference is **problem framing and interface**: UCS typically stops at a goal and can generate the state graph on demand, whereas Dijkstra typically computes distances from one source to many vertices. The correctness proof for both rests on the same vertex-settling invariant.
 
-Khi áp dụng, hãy nhớ đồng thời ba lớp: **mô hình trạng thái phải đủ thông tin**, **min-heap/stale/settled phải đúng**, và **chi phí số học không được âm hay tràn**. Nếu tất cả các bước cùng cost dương, BFS đơn giản hơn; nếu chỉ có 0/1, cân nhắc 0–1 BFS; nếu có heuristic đã được chứng minh, xem xét A*; còn nếu có cạnh âm, cần rời UCS/Dijkstra chuẩn để dùng thuật toán phù hợp.
+When applying UCS, keep three layers intact simultaneously: **the state model must carry sufficient information**, **min-heap/stale/settled logic must be exact**, and **cost arithmetic must neither go negative nor overflow**. If all steps have the same positive cost, BFS is simpler; if only 0/1, consider 0–1 BFS; if a proven heuristic exists, consider A*; and if negative edges exist, leave standard UCS/Dijkstra for an appropriate algorithm.

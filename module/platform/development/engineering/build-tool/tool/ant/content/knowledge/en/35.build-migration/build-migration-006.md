@@ -1,46 +1,46 @@
-# So sánh sản phẩm, báo cáo và hành vi trước và sau chuyển đổi build
+# Comparing Artifacts, Reports, and Behavior Before and After Build Migration
 
-Khi chuyển một dự án Java từ **Apache Ant** sang công cụ khác như Gradle hoặc Maven, hoặc tổ chức lại các file `build.xml` và task Ant, mục tiêu không chỉ là làm cho lệnh build mới trả về `BUILD SUCCESSFUL`. Một lần chuyển đổi chỉ có thể được xem là hoàn tất khi nhóm chứng minh được rằng **sản phẩm tạo ra, báo cáo kiểm tra và hành vi sử dụng thực tế** đáp ứng cùng những cam kết đã tồn tại trước chuyển đổi, trừ các thay đổi đã được chủ động phê duyệt.
+When migrating a Java project from **Apache Ant** to another tool such as Gradle or Maven, or reorganizing `build.xml` files and Ant tasks, the goal is not merely getting the new build command to return `BUILD SUCCESSFUL`. A migration can be considered complete only when the team proves that **produced artifacts, inspection reports, and actual runtime behavior** uphold the same commitments that existed prior to migration, aside from explicitly approved changes.
 
-Ví dụ, một dự án có thể biên dịch thành công với cả Ant và Gradle nhưng bản JAR mới thiếu `META-INF/services`, không còn `Main-Class` trong manifest hoặc không chứa các tệp cấu hình cần thiết. Mặt khác, hai tệp JAR có mã băm khác nhau đôi khi chỉ do thời điểm đóng gói hoặc thứ tự các mục ZIP khác nhau. Vì vậy, **so sánh đúng đối tượng và đúng mức độ** quan trọng hơn việc chỉ chạy `sha256sum` trên hai tệp.
+For example, a project might compile cleanly under both Ant and Gradle, yet the new JAR lacks `META-INF/services`, drops `Main-Class` from its manifest, or omits required configuration files. Conversely, two JARs with differing hashes may simply reflect different packaging timestamps or ZIP entry orderings. Therefore, **comparing the right artifacts at the right granularity** matters far more than running `sha256sum` on two files alone.
 
-Bài học trình bày cách lập đường cơ sở (*baseline*) với Ant, xây dựng bộ bằng chứng cho build mới, so sánh artifact, báo cáo và hành vi, rồi đưa các kiểm tra đó vào cổng CI/CD để quyết định có thể chuyển đổi chính thức hay cần khắc phục tiếp.
+This lesson explains how to establish an Ant *baseline*, assemble an evidence suite for the new build, compare artifacts, reports, and behavior, and wire those checks into CI/CD gates to decide whether to cut over officially or remediate further.
 
-## 1. Xác định rõ “tương đương” nghĩa là gì
+## 1. Define Clearly What "Equivalent" Means
 
-Trước khi viết lệnh so sánh, cần xác định **hợp đồng build** mà người dùng, ứng dụng và hệ thống phát hành đang phụ thuộc vào. Không có một định nghĩa duy nhất về “hai bản build giống nhau” áp dụng cho mọi dự án.
+Before writing comparison commands, define the **build contract** that users, applications, and release systems rely upon. No single definition of "two builds are identical" fits every project.
 
-| Lớp so sánh | Câu hỏi cốt lõi | Ví dụ bằng chứng |
+| Comparison Layer | Core Question | Example Evidence |
 | --- | --- | --- |
-| **Sản phẩm (artifact)** | Build tạo đúng loại, số lượng, tên, nội dung và cấu trúc tệp cần thiết không? | JAR/WAR/ZIP, danh sách mục trong archive, manifest, tài nguyên, checksum |
-| **Báo cáo** | Các bước test, kiểm tra chất lượng, coverage và báo cáo có được chạy, ghi nhận chính xác không? | JUnit XML, tổng số test, lỗi, skipped, coverage, cảnh báo static analysis |
-| **Hành vi** | Chương trình hoặc công cụ được build ra có hoạt động như trước ở các kịch bản quan trọng không? | Mã thoát, stdout/stderr có ý nghĩa, phản hồi API, kết quả chức năng, tương thích runtime |
-| **Quy trình build** | Các tác vụ quan trọng còn đúng thứ tự và đúng điều kiện thất bại không? | Ánh xạ target/task, dependency, thông số JVM, CI job và exit code |
-| **Tính tái lập, phát hành** | Từ một commit và cấu hình đầu vào có thể tạo artifact đã kiểm tra và phát hành đúng bản đó không? | Toolchain, dependency đã khóa, SBOM, hash, thông tin commit và artifact provenance |
+| **Artifacts** | Does the build produce the expected type, count, names, contents, and file structure? | JAR/WAR/ZIP, archive entry lists, manifest, resources, checksums |
+| **Reports** | Do tests, quality checks, coverage, and reports execute and record accurately? | JUnit XML, total tests, failures, errors, skipped, coverage, static analysis warnings |
+| **Behavior** | Does the built program or tool behave as before across critical scenarios? | Exit codes, meaningful stdout/stderr, API responses, functional results, runtime compatibility |
+| **Build workflow** | Do critical tasks still run in the right order with proper failure conditions? | Target/task mappings, dependencies, JVM flags, CI jobs, and exit codes |
+| **Reproducibility & release** | From a fixed commit and inputs, can the verified artifact be reproduced and released accurately? | Toolchains, locked dependencies, SBOMs, hashes, commit info, and artifact provenance |
 
-Có ít nhất ba mức tương đương thường gặp:
+At least three levels of equivalence are common:
 
-1. **Bằng nhau theo byte:** hai tệp có cùng SHA-256. Đây là bằng chứng mạnh về tính giống hệt nội dung, nhưng quá chặt với artifact chứa timestamp hoặc metadata sinh động.
-2. **Bằng nhau về cấu trúc/nội dung quan trọng:** các class, resource, manifest, thư viện nhúng và quyền truy cập cần thiết khớp, dù timestamp ZIP hoặc thứ tự đóng gói khác nhau.
-3. **Bằng nhau về hành vi được yêu cầu:** đầu vào quan trọng tạo ra kết quả tương đương, các điều kiện lỗi giống nhau, giao diện tích hợp không bị phá vỡ; bytecode có thể khác do compiler hoặc tối ưu hóa.
+1. **Byte-for-byte identical:** both files share the same SHA-256 hash. This is strong proof of identical contents, yet often too strict for artifacts containing timestamps or dynamically generated metadata.
+2. **Structurally/content equivalent:** required classes, resources, manifest, embedded libraries, and permissions match, even if ZIP timestamps or entry ordering differ.
+3. **Behaviorally equivalent as required:** critical inputs yield equivalent outputs, failure modes match, and integration interfaces remain intact; bytecode may differ due to compiler versions or optimizations.
 
-Không được tự động kết luận rằng mức 3 cho phép bỏ qua khác biệt ở mức 2. Với thư viện công bố cho hệ thống khác, public API và metadata phiên bản là một phần hợp đồng; với một bộ phân phối có ký số, chữ ký và cấu trúc archive cũng có ý nghĩa thực tế.
+Never automatically assume Level 3 permits ignoring differences at Level 2. For libraries published to external consumers, public APIs and version metadata are part of the contract; for signed distributions, signatures and archive structure carry real operational weight.
 
-## 2. Chốt phạm vi và điều kiện thí nghiệm trước khi so sánh
+## 2. Lock Scope and Experimental Conditions Before Comparing
 
-Một so sánh đáng tin phải giữ các biến đầu vào có ảnh hưởng ở mức nhất quán:
+A trustworthy comparison keeps all influential input variables consistent:
 
-- **Cùng commit mã nguồn**, cùng tài nguyên và cấu hình đầu vào; tránh build bản Ant từ commit cũ rồi build mới từ commit đã sửa logic ứng dụng.
-- **Toolchain có thể xác minh:** phiên bản JDK, bộ mã hóa, locale/timezone, phiên bản Ant và công cụ thay thế, các compiler flag ảnh hưởng bytecode.
-- **Dependency đã nhận diện:** phiên bản trực tiếp và bắc cầu, nguồn repository, thư viện nội bộ, plugin/task Ant được nạp.
-- **Cùng cách chạy kiểm thử:** profile/môi trường, test filters, cấu hình cơ sở dữ liệu và dữ liệu thử, thời hạn timeout, biến môi trường cần thiết.
-- **Hai thư mục đầu ra độc lập và sạch:** không để kết quả cũ hoặc build cache tạo cảm giác artifact đã được tạo trong lần chạy hiện tại.
-- **Cùng chính sách kiểm tra:** không hạ ngưỡng lỗi, vô hiệu hóa test hoặc bỏ qua bước tạo báo cáo chỉ để build mới chạy qua.
+- **Same source commit**, resources, and input configs; avoid building Ant from an older commit and the new build from a commit that already changed application logic.
+- **Verifiable toolchain:** JDK version, file encoding, locale/timezone, Ant and replacement tool versions, and bytecode-affecting compiler flags.
+- **Identified dependencies:** direct and transitive versions, repository sources, internal libraries, and loaded Ant plugins/tasks.
+- **Identical test execution:** profiles/environments, test filters, database configs and test data, timeouts, and required environment variables.
+- **Two clean, independent output directories:** prevent stale files or build caches from creating the illusion that the current run generated an artifact.
+- **Identical check policies:** never relax failure thresholds, disable tests, or skip report generation just to get the new build through.
 
-Ví dụ hồ sơ baseline có thể ghi:
+Example baseline profile record:
 
 ```yaml
-# Ví dụ hồ sơ so sánh, không phải cấu hình sẵn có của Ant.
+# Example comparison profile, not a built-in Ant configuration.
 sourceCommit: "<full-git-commit-id>"
 baseline:
   tool: "Apache Ant"
@@ -51,7 +51,7 @@ candidate:
   version: "<record-from-gradle-version>"
   command: "./gradlew clean test jar"
 environment:
-  java: "JDK 21 (cùng nhà cung cấp và bản vá khi cần so bytecode)"
+  java: "JDK 21 (same vendor and patch level when comparing bytecode)"
   os: "<record-os-and-architecture>"
   locale: "<record-locale>"
 artifacts:
@@ -64,17 +64,17 @@ checks:
   - "runtime-smoke"
 ```
 
-Trong ví dụ này, `verify` và `package` chỉ là **tên target giả định** của build Ant hiện có. Từng dự án phải điền đúng lệnh thực tế, bởi Ant không tự cung cấp một chuỗi target tiêu chuẩn giống nhau cho mọi `build.xml`.
+In this example, `verify` and `package` are merely **illustrative target names** for an existing Ant build. Each project must plug in its actual commands, as Ant imposes no universal standard target sequence across all `build.xml` files.
 
-Một thay đổi môi trường là chủ đích, chẳng hạn vừa chuyển sang Gradle vừa nâng JDK, cần được ghi riêng vì có thể làm sai lệch kết luận. Nếu có thể, chuyển từng yếu tố theo nhiều lượt: **giữ nguyên JDK/dependency để so đổi công cụ trước; sau đó nâng JDK/dependency như những thay đổi riêng**.
+Intentional environmental changes—such as migrating to Gradle while simultaneously upgrading the JDK—must be documented separately because they can skew conclusions. Whenever possible, change one factor across separate passes: **hold JDK/dependencies constant to compare the tool switch first; then upgrade JDK/dependencies as separate changes**.
 
-## 3. Thu baseline Ant trước khi thay đổi build
+## 3. Capture the Ant Baseline Before Modifying the Build
 
-Đừng đợi xóa `build.xml` rồi mới hỏi “bản cũ đã tạo những gì?”. Trước khi chuyển đổi, cần thu đủ bằng chứng từ một bản build Ant sạch, thành công và được xác định bởi commit.
+Do not wait until `build.xml` is deleted to ask "what did the old build produce?" Before migrating, collect full evidence from a clean, successful Ant build tied to a specific commit.
 
-### 3.1. Ghi lệnh và môi trường Ant
+### 3.1. Record Ant Commands and Environment
 
-Tại một bản checkout riêng cho baseline:
+In a dedicated checkout for the baseline:
 
 ```bash
 ant -version
@@ -82,19 +82,19 @@ ant -diagnostics
 java -version
 ```
 
-Sau đó chạy các target thực tế của dự án. Ví dụ nếu build Ant khai báo `clean`, `test` và `package`:
+Then run the project's actual targets. For example, if the Ant build defines `clean`, `test`, and `package`:
 
 ```bash
 ant -f build.xml clean test package
 ```
 
-`ant -diagnostics` có thể in ra đường dẫn môi trường và dữ liệu khác; chỉ chia sẻ phần cần thiết và tránh công bố log chứa bí mật CI. Nếu một target có side effect (upload, phát hành, gửi dữ liệu), phải chọn **target build/kiểm tra tương đương không gây tác động bên ngoài**, không dùng lệnh `release` cho thí nghiệm so sánh.
+`ant -diagnostics` can print environment paths and other details; share only necessary excerpts and avoid exposing logs containing CI secrets. If any target has side effects (uploads, releases, sending external data), select an **equivalent non-mutating build/check target** rather than running `release` for comparison experiments.
 
-Điều cần ghi nhận không chỉ là lệnh *dự định* chạy mà còn là: lệnh thực tế, mã thoát, phiên bản công cụ, thư mục làm việc, các tham số `-D`, những target đã chạy và đường dẫn artifact sau khi hoàn thành.
+Record not just the *intended* command, but also the actual command executed, exit code, tool versions, working directory, `-D` arguments, targets executed, and final artifact paths.
 
-### 3.2. Giữ đầu ra và báo cáo có định danh
+### 3.2. Preserve Identifiable Outputs and Reports
 
-Sau build, lưu một snapshot riêng, chẳng hạn:
+After building, save an isolated snapshot, for example:
 
 ```text
 comparison/
@@ -116,31 +116,31 @@ comparison/
     └── inventory.json
 ```
 
-Đây là cấu trúc **tham khảo** cho thư mục so sánh, không phải thư mục Ant mặc định. Báo cáo thật có thể nằm ở đường dẫn khác và có nhiều file XML/HTML. Khi lưu kết quả, tránh đưa private key, token, mật khẩu hoặc tài liệu không được phép phát hành vào bộ bằng chứng.
+This is a **reference layout** for a comparison directory, not an Ant default. Real reports may live elsewhere and span multiple XML/HTML files. When archiving results, keep private keys, tokens, passwords, and non-releasable data out of the evidence bundle.
 
-Nếu baseline đã thất bại, đừng lấy kết quả đó làm chuẩn “thành công”. Cần phân loại lỗi tồn tại từ trước và thiết kế tiêu chí: lỗi nào bắt buộc được sửa, lỗi nào thuộc danh sách ngoại lệ có bằng chứng. Việc build mới cũng thất bại theo đúng cách cũ chưa chứng minh chuyển đổi thành công.
+If the baseline itself failed, do not treat that result as a passing standard. Classify pre-existing failures and define criteria: which defects must be fixed, and which belong on an evidence-backed exception list. Having the new build fail in the exact same broken way does not prove a successful migration.
 
-## 4. Lập bảng ánh xạ target Ant sang công việc ở build mới
+## 4. Map Ant Targets to Work in the New Build
 
-Ant tổ chức công việc theo các target và `depends`; Gradle có task graph, Maven có lifecycle và plugin. Tên gọi khác nhau không có nghĩa hành vi cũng phải khác, nhưng **việc một task mới tồn tại không bảo đảm nó chạy cùng kiểm tra mà Ant từng chạy**.
+Ant organizes work around targets and `depends`; Gradle uses a task graph, and Maven uses lifecycles and plugins. Differing names do not mean behavior must differ, yet **the existence of a new task does not guarantee it runs the same checks Ant ran**.
 
-| Việc cần giữ | Ví dụ trong Ant | Ví dụ khi chuyển sang Gradle | Bằng chứng cần quan sát |
+| Work to Preserve | Example in Ant | Example Migrated to Gradle | Evidence to Observe |
 | --- | --- | --- | --- |
-| Dọn đầu ra | `clean` | `clean` | Không còn artifact cũ sau khi dọn |
-| Biên dịch | `compile` + `<javac>` | `compileJava` | Cùng source/resource, flag cần thiết và dependency |
-| Kiểm thử | `test` + `<junit>` hoặc `<junitlauncher>` | `test` | Bộ test đầy đủ, lỗi làm build thất bại, báo cáo được giữ |
-| Đóng gói | `jar`/`package` + `<jar>` | `jar` hoặc task đóng gói khác | JAR có đủ nội dung, manifest và thông số sản phẩm |
-| Kiểm tra bổ sung | `<checkstyle>`, `<exec>`, task tùy biến | Plugin/task tương đương | Quy tắc và ngưỡng kiểm tra giữ được |
-| Tạo tài liệu | `javadoc` + `<javadoc>` | `javadoc` | Đủ trang, link, tài nguyên quan trọng |
-| Phát hành | `release` phụ thuộc kiểm tra | Stage CI hoặc task publish | Chỉ phát hành artifact đã xác minh |
+| Clean outputs | `clean` | `clean` | No stale artifacts remain after cleaning |
+| Compilation | `compile` + `<javac>` | `compileJava` | Same sources/resources, required flags, and dependencies |
+| Testing | `test` + `<junit>` or `<junitlauncher>` | `test` | Full test suite, failures fail the build, reports preserved |
+| Packaging | `jar`/`package` + `<jar>` | `jar` or custom packaging task | JAR contains expected contents, manifest, and artifact specs |
+| Additional checks | `<checkstyle>`, `<exec>`, custom tasks | Equivalent plugin/task | Rules and failure thresholds preserved |
+| Documentation | `javadoc` + `<javadoc>` | `javadoc` | Required pages, links, and resources present |
+| Release | `release` depending on checks | CI stage or `publish` task | Releases only verified artifacts |
 
-Tên trong bảng là **ví dụ thông dụng**, không phải ánh xạ tự động. Chẳng hạn Ant có thể build WAR, fat JAR hoặc tạo nhiều tệp phân phối; Gradle `jar` mặc định chỉ tạo JAR từ đầu ra của `sourceSets.main`, không tự thay thế logic đóng gói bổ sung của Ant.
+Names in the table are **common examples**, not automatic one-to-one mappings. For example, Ant might build a WAR, a fat JAR, or multiple distribution files; Gradle's default `jar` only archives outputs of `sourceSets.main` and does not automatically replicate Ant's extra packaging logic.
 
-Khi lập bảng ánh xạ, ghi đủ **đầu vào, điều kiện phụ thuộc, đầu ra và điều kiện thất bại** của từng bước. Nếu build Ant cũ có target `generate-sources` chạy trước `<javac>`, chuyển sang Gradle mà quên generator có thể vẫn build thành công nhờ nguồn sinh tồn từ lần chạy trước. Clean build trên runner mới thường phát hiện được lỗi này.
+When mapping, document **inputs, dependency conditions, outputs, and failure conditions** for every step. If legacy Ant ran a `generate-sources` target before `<javac>`, a Gradle build that forgets the generator might still pass locally using leftover generated sources from a prior run. Clean builds on a fresh runner usually catch this bug.
 
-## 5. Ví dụ nhỏ: hai cấu hình tạo cùng loại JAR
+## 5. Small Example: Two Configurations Producing the Same JAR Type
 
-Giả sử dự án có mã nguồn `src/main/java/demo/Main.java` và cần xuất một JAR chạy được tên `sample-app.jar`.
+Suppose a project has source `src/main/java/demo/Main.java` and needs a runnable JAR named `sample-app.jar`.
 
 ```java
 package demo;
@@ -152,7 +152,7 @@ public final class Main {
 }
 ```
 
-### 5.1. Baseline bằng Apache Ant
+### 5.1. Apache Ant Baseline
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -186,18 +186,18 @@ public final class Main {
 </project>
 ```
 
-Lệnh baseline:
+Baseline commands:
 
 ```bash
 ant -f build.xml clean package
 java -jar legacy-dist/sample-app.jar
 ```
 
-Ant biên dịch class, tạo JAR có manifest cho phép `java -jar` và chương trình in `Build migration demo`.
+Ant compiles the class, builds a JAR with a manifest supporting `java -jar`, and the program prints `Build migration demo`.
 
-### 5.2. Candidate bằng Gradle
+### 5.2. Gradle Candidate
 
-Một cấu hình Gradle Groovy DSL tối thiểu cho cùng dự án:
+A minimal Gradle Groovy DSL configuration for the same project:
 
 ```groovy
 plugins {
@@ -219,67 +219,67 @@ tasks.named('jar') {
 }
 ```
 
-Lệnh khi dự án đã có Gradle wrapper hợp lệ:
+Commands when the project has a valid Gradle wrapper:
 
 ```bash
 ./gradlew clean jar
 java -jar build/libs/sample-app.jar
 ```
 
-Trên Windows, có thể dùng `gradlew.bat clean jar`. File `build.gradle` trên dùng Java plugin và toolchain JDK 21; bản Ant phải được chạy bằng toolchain được chọn phù hợp nếu muốn so sánh bytecode dưới điều kiện tương đương. Ví dụ minh họa phần **đóng gói class và manifest**, chưa khai báo test, tài nguyên, dependency hoặc các nhiệm vụ phát hành của một dự án thực tế.
+On Windows, use `gradlew.bat clean jar`. The `build.gradle` above uses the Java plugin and a JDK 21 toolchain; the Ant build must be run with a matching toolchain if you intend to compare bytecode under equivalent conditions. This example illustrates **class and manifest packaging** without declaring tests, resources, dependencies, or release tasks of a real project.
 
-Hai JAR nằm ở **đường dẫn khác nhau**, nhưng có thể đáp ứng cùng hợp đồng: tên logic `sample-app.jar`, chứa `demo/Main.class`, có `Main-Class: demo.Main`, chạy thành công và in cùng thông điệp. Khi chuyển đổi thật, cần kiểm tra thêm những nội dung mà bản Ant cũ đã thực hiện ngoài ví dụ đơn giản này.
+The two JARs sit at **different paths**, yet can satisfy the same contract: logical name `sample-app.jar`, containing `demo/Main.class`, declaring `Main-Class: demo.Main`, running cleanly, and printing the same message. In a real migration, also inspect everything else legacy Ant performed beyond this minimal example.
 
-## 6. So sánh sản phẩm: từ tên tệp đến cấu trúc archive
+## 6. Comparing Artifacts: From Filenames to Archive Structure
 
-### 6.1. Kiểm tra số lượng, loại và tên logic
+### 6.1. Verify Artifact Count, Types, and Logical Names
 
-Đầu tiên, xác định mỗi build cần tạo những artifact nào:
+First, verify which artifacts each build must produce:
 
-- JAR, WAR, ZIP hay tập file phân phối?
-- Artifact được xuất dưới tên nào? Có chứa phiên bản, classifier hoặc kiến trúc không?
-- File nào là sản phẩm chính, file nào là debug/source/docs?
-- Công đoạn triển khai hoặc người tiêu thụ artifact đang dùng **đường dẫn** nào?
-- Những tài nguyên cấu hình, script, license, metadata hoặc file ký số nào phải được đóng gói?
+- JAR, WAR, ZIP, or a distribution file set?
+- Under what names are artifacts emitted? Do they include versions, classifiers, or architectures?
+- Which files are primary artifacts, and which are debug/source/docs?
+- Which **paths** do deployment steps or artifact consumers expect?
+- Which config resources, scripts, licenses, metadata, or signature files must be packaged?
 
-Đường dẫn artifact thay đổi là điều bình thường khi đổi công cụ; cần sửa consumer hoặc tạo lớp tương thích có chủ đích. Tuy nhiên, mất một artifact mà downstream job vẫn kỳ vọng là lỗi chức năng dù phần biên dịch được báo thành công.
+Changing artifact paths is normal when switching tools; update consumers or provide an intentional compatibility layer. However, dropping an artifact expected by a downstream job is a functional defect even if compilation succeeded.
 
-### 6.2. So sánh checksum toàn tệp để kiểm tra byte-for-byte
+### 6.2. Compare Whole-File Checksums for Byte-for-Byte Checks
 
-Nếu chính sách yêu cầu artifact hoàn toàn giống nhau, tính SHA-256:
+If policy requires strictly identical artifacts, compute SHA-256:
 
 ```bash
 sha256sum legacy-dist/sample-app.jar
 sha256sum build/libs/sample-app.jar
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath "legacy-dist/sample-app.jar"
 Get-FileHash -Algorithm SHA256 -LiteralPath "build/libs/sample-app.jar"
 ```
 
-**Hash trùng nhau** chứng minh byte nội dung trùng nhau trong phép băm đã sử dụng; **hash khác nhau** chỉ chứng minh hai tệp khác byte. Sự khác biệt có thể do thay đổi class/resource, nhưng cũng có thể do thứ tự entry, timestamp ZIP, tham số nén hoặc metadata build. Không nên bỏ qua hash khác nhau mà chưa xem thành phần nào đã đổi.
+**Matching hashes** prove identical byte contents under that hash algorithm; **differing hashes** prove only that the two files differ at the byte level. Differences may stem from changed classes/resources, or from entry ordering, ZIP timestamps, compression settings, or build metadata. Never dismiss differing hashes without checking which components changed.
 
-### 6.3. Xem entry và manifest trong JAR
+### 6.3. Inspect Entries and Manifests Inside JARs
 
-JDK cung cấp công cụ `jar` để liệt kê nội dung:
+The JDK ships `jar` to list archive contents:
 
 ```bash
 jar tf legacy-dist/sample-app.jar
 jar tf build/libs/sample-app.jar
 ```
 
-Với JAR có thể chạy trực tiếp, tối thiểu cần xác nhận `META-INF/MANIFEST.MF` chứa `Main-Class` đúng. Với thư viện, cần kiểm tra class API công khai, resource, `META-INF/services`, `module-info.class` (nếu dùng Java Module System) và metadata liên quan đến tiêu thụ thư viện. Với WAR hoặc fat JAR, cấu trúc thư mục và các dependency nhúng cũng là một phần hợp đồng.
+For directly runnable JARs, confirm at minimum that `META-INF/MANIFEST.MF` contains the proper `Main-Class`. For libraries, inspect public API classes, resources, `META-INF/services`, `module-info.class` (if using the Java Module System), and consumer-facing metadata. For WARs or fat JARs, directory layout and embedded dependencies are also part of the contract.
 
-Không chỉ so file `.class`: JAR mới có thể giữ mọi class Java nhưng thiếu file cấu hình, chứng chỉ truststore do dự án cung cấp, template, tệp i18n hoặc dịch vụ đăng ký qua SPI. Những lỗi này nhiều khi chỉ xuất hiện lúc chạy.
+Do not compare `.class` files alone: a new JAR may preserve every Java class yet lack configuration files, project-bundled truststore certificates, templates, i18n bundles, or SPI service registrations. Such omissions often surface only at runtime.
 
-### 6.4. Tạo manifest nội dung có thể so sánh bằng Python
+### 6.4. Generate Comparable Content Manifests with Python
 
-Đối với JAR/ZIP, có thể kiểm tra **tên entry và SHA-256 của nội dung từng entry**. Script chuẩn Python dưới đây không phụ thuộc công cụ build; nó báo cả entry trùng tên để tránh trường hợp một mục bị ghi đè âm thầm khi dùng dictionary.
+For JAR/ZIP archives, you can compare **entry names and per-entry SHA-256 hashes**. The standard-library Python script below has no build-tool dependencies; it also flags duplicate entry names so entries are not silently overwritten in a dictionary.
 
-Tạo `tools/jar_inventory.py` trong khu vực phục vụ việc so sánh:
+Create `tools/jar_inventory.py` in your comparison workspace:
 
 ```python
 #!/usr/bin/env python3
@@ -309,214 +309,214 @@ if __name__ == "__main__":
                      ensure_ascii=False, sort_keys=True))
 ```
 
-Gọi script hai lần:
+Run the script twice:
 
 ```bash
 python tools/jar_inventory.py legacy-dist/sample-app.jar > ant-entries.json
 python tools/jar_inventory.py build/libs/sample-app.jar > new-entries.json
 ```
 
-Nếu dùng Git, có thể xem khác biệt bằng:
+With Git, inspect differences using:
 
 ```bash
 git diff --no-index -- ant-entries.json new-entries.json
 ```
 
-`git diff --no-index` trả mã `1` khi có khác biệt; trong bước CI có thể dùng khác biệt như tín hiệu phải phân tích hoặc phải chặn, tùy chính sách. Nội dung JSON tạo theo tên entry nên thứ tự entry và timestamp của ZIP không ảnh hưởng kết quả. Tuy nhiên, script **không đánh giá quyền file, cờ nén, timestamp, chữ ký ZIP và tên thư mục rỗng**; nếu những thuộc tính này quan trọng với artifact, phải kiểm tra thêm. Nó cũng xem JAR lồng trong fat JAR như một entry nhị phân, không tự mở sâu từng JAR con.
+`git diff --no-index` exits `1` when differences exist; in CI, treat diffs as signals requiring investigation or blocking depending on policy. Because the JSON sorts keys by entry name, ZIP entry ordering and timestamps do not affect the diff. However, the script **does not inspect file permissions, compression flags, timestamps, ZIP signatures, or empty directories**; if those matter for your artifact, check them separately. It also treats nested JARs inside a fat JAR as single binary entries without unpacking them recursively.
 
-Với `META-INF/MANIFEST.MF`, dù khác biệt chỉ là một dòng như `Created-By`, kết quả vẫn báo khác biệt. Đây là lựa chọn thận trọng: chỉ chuẩn hóa những trường đã được xác định rõ là không ảnh hưởng hợp đồng, sau khi xác minh chúng không dùng trong runtime, ký số hoặc truy vết phát hành.
+For `META-INF/MANIFEST.MF`, even a single-line difference like `Created-By` triggers a diff. This is intentionally conservative: normalize only fields verified not to affect the contract, after confirming they are unused by runtime, signing, or release traceability.
 
-### 6.5. Phân loại các khác biệt trước khi kết luận
+### 6.5. Classify Differences Before Concluding
 
-| Khác biệt phát hiện | Có thể chấp nhận? | Hướng xác minh |
+| Detected Difference | Acceptable? | Verification Step |
 | --- | --- | --- |
-| Timestamp hoặc thứ tự entry ZIP khác | Có thể, nếu chỉ là metadata không thuộc hợp đồng | So danh sách và hash nội dung entry; xem yêu cầu reproducible build |
-| `Main-Class` bị mất hoặc đổi | Thường không, nếu cần `java -jar` | Đọc manifest và chạy thử JAR |
-| Thiếu `.class` hoặc thay public API | Thường không, trừ thay đổi có chủ đích | So cấu trúc class, API compatibility và test gọi từ consumer |
-| Thiếu `META-INF/services` | Có thể làm ServiceLoader không tìm được implementation | Smoke test luồng dịch vụ và so resource |
-| Thay dependency bên trong fat JAR | Phải xem xét riêng | Kiểm tra dependency graph, phiên bản và hành vi runtime |
-| Khác compression level, bytecode không đổi | Có thể chấp nhận ở mức tương đương chức năng | Đối chiếu nội dung và yêu cầu ký số/artifact digest |
-| Thiếu file cấu hình hoặc script chạy | Thường không | Chạy packaging/deployment smoke test |
-| Tên đường dẫn output thay đổi | Có thể, nếu pipeline/consumer được cập nhật | Kiểm tra upload, download, deploy và tài liệu vận hành |
+| Different ZIP timestamps or entry order | Possibly, if non-contractual metadata only | Compare entry lists and per-entry content hashes; check reproducible build requirements |
+| Missing or altered `Main-Class` | Usually no, if `java -jar` is needed | Inspect manifest and test launching the JAR |
+| Missing `.class` or altered public API | Usually no, unless intentionally changed | Check class structure, API compatibility, and consumer tests |
+| Missing `META-INF/services` | Can break `ServiceLoader` discovery | Run service-loading smoke tests and compare resources |
+| Changed dependencies inside a fat JAR | Must be reviewed individually | Check dependency graph, versions, and runtime behavior |
+| Different compression level, unchanged bytecode | Acceptable under functional equivalence | Verify contents and signing/artifact digest requirements |
+| Missing config files or launch scripts | Usually no | Run packaging/deployment smoke tests |
+| Changed output paths | Acceptable if pipelines/consumers are updated | Audit upload, download, deploy, and runbooks |
 
-Đối với JAR có chữ ký, thay bất kỳ nội dung hoặc metadata liên quan đến cơ chế ký có thể làm chữ ký không hợp lệ. Cần **kiểm tra chữ ký sau đóng gói bằng công cụ phù hợp**, không xem loại bỏ chữ ký cũ là một cách “chuẩn hóa” để vượt diff.
+For signed JARs, changing any content or signature-related metadata can invalidate signatures. **Verify signatures after packaging with appropriate tools**, rather than stripping old signatures as a "normalization" trick to make diffs pass.
 
-## 7. So sánh báo cáo kiểm thử và chất lượng
+## 7. Comparing Test and Quality Reports
 
-Hai build cùng tạo JAR và có exit code `0` vẫn có thể khác nhau về mức độ kiểm tra: build mới có thể bỏ qua test, chỉ chạy test nhỏ, hoặc không phát ra báo cáo mà CI trước đây dùng để quyết định phát hành.
+Two builds that both produce a JAR and exit `0` can still differ in verification depth: the new build might skip tests, run only a subset, or omit reports that CI previously used to gate releases.
 
-### 7.1. So sánh bộ test, số lượng và trạng thái
+### 7.1. Compare Test Suites, Counts, and Statuses
 
-Với JUnit XML, các trường thường hữu ích gồm số test, failures, errors, skipped và tên từng test case. Ví dụ:
+In JUnit XML, useful fields include test count, failures, errors, skipped count, and individual test-case names. For example:
 
 ```xml
 <testsuite name="demo.UserServiceTest"
            tests="12" failures="0" errors="0" skipped="1">
-    <!-- Các testcase thực tế được ghi tại đây. -->
+    <!-- Individual test cases are recorded here. -->
 </testsuite>
 ```
 
-Một bảng so sánh có thể trông như sau (**số liệu minh họa**):
+A comparison table might look like this (**illustrative numbers**):
 
-| Chỉ số | Ant baseline | Build mới | Cần xử lý |
+| Metric | Ant Baseline | New Build | Action Needed |
 | --- | ---: | ---: | --- |
-| Test cases được chạy | 120 | 120 | Đối chiếu tên test, không chỉ tổng số |
-| Failures | 0 | 0 | Đạt nếu cùng phạm vi và điều kiện |
-| Errors | 0 | 0 | Đạt nếu cùng phạm vi và điều kiện |
-| Skipped | 2 | 5 | Cần giải thích 3 test được bỏ qua thêm |
-| Bộ test integration | 8 | 0 | Chưa tương đương; tìm task còn thiếu |
+| Test cases executed | 120 | 120 | Compare test names, not just totals |
+| Failures | 0 | 0 | Pass if scope and conditions match |
+| Errors | 0 | 0 | Pass if scope and conditions match |
+| Skipped | 2 | 5 | Explain why 3 extra tests were skipped |
+| Integration test suites | 8 | 0 | Not equivalent; locate missing task |
 
-Số test bằng nhau vẫn chưa đủ: một nhóm kiểm thử có thể bị thay bằng nhóm khác. Nếu có thể, so **định danh test** (`classname`, `name`), trạng thái và những bộ kiểm thử phải chạy theo contract. Tùy framework và report formatter, XML có thêm thời gian, hostname, stdout/stderr và thứ tự khác nhau; nên so các trường **có ý nghĩa**, không yêu cầu byte XML giống hệt.
+Matching test counts alone is insufficient: one group of tests may have been substituted for another. Whenever possible, compare **test identities** (`classname`, `name`), statuses, and required suites per contract. Depending on frameworks and report formatters, XML files vary in timestamps, hostnames, stdout/stderr, and ordering; compare **meaningful** fields rather than demanding byte-identical XML.
 
-### 7.2. So sánh coverage và static analysis đúng điều kiện
+### 7.2. Compare Coverage and Static Analysis Under Equivalent Conditions
 
-Coverage được tạo bởi các plugin/tool khác nhau có thể đo không giống nhau. Ví dụ, cùng mã nguồn nhưng tỷ lệ line/branch coverage đổi vì:
+Coverage metrics produced by different plugins/tools may measure differently. Even on identical source code, line/branch coverage percentages can shift because:
 
-- Một số test integration đã không còn chạy.
-- Bộ instrumentation hoặc bộ lọc class được thay đổi.
-- Những mã nguồn được sinh tự động nay được tính vào mẫu số.
-- Phiên bản công cụ coverage hoặc quy tắc tính số liệu khác nhau.
+- Certain integration tests no longer executed.
+- Instrumentation or class filters changed.
+- Auto-generated sources are now included in the denominator.
+- Coverage tool versions or calculation rules differ.
 
-Vì vậy, nếu muốn so số phần trăm trực tiếp, cần giữ cùng phạm vi mã nguồn, bộ test và cơ chế đo, hoặc ghi rõ phần nào đã đổi. Một mức coverage cao hơn không chứng minh build mới tương đương nếu danh sách test đã thay đổi.
+To compare percentages directly, hold source scope, test sets, and measurement settings constant, or document what changed. Higher coverage does not prove equivalence if the executed test list changed.
 
-Tương tự, báo cáo lint, Checkstyle, PMD hoặc static analysis cần so **ruleset, severity, phạm vi file, loại cảnh báo và chính sách exit code**. Nếu build Ant cũ chặn cảnh báo mức `error` nhưng build mới chỉ tạo report và vẫn trả thành công, khả năng bảo vệ đã bị giảm dù báo cáo HTML vẫn tồn tại.
+Similarly, lint, Checkstyle, PMD, or static analysis reports require comparing **rulesets, severities, file scopes, warning categories, and exit-code policies**. If legacy Ant blocked `error`-level violations while the new build generates a report yet exits cleanly, enforcement weakened even though an HTML report still exists.
 
-### 7.3. Bảo đảm báo cáo vẫn được CI thu thập
+### 7.3. Ensure CI Still Collects Reports
 
-Đường dẫn báo cáo thường khác nhau giữa công cụ:
+Report paths commonly differ across tools:
 
 ```text
-Ví dụ Ant:    build/reports/junit/TEST-demo.UserServiceTest.xml
-Ví dụ Gradle: build/test-results/test/TEST-demo.UserServiceTest.xml
+Ant example:    build/reports/junit/TEST-demo.UserServiceTest.xml
+Gradle example: build/test-results/test/TEST-demo.UserServiceTest.xml
 ```
 
-CI cần được cập nhật đường dẫn upload. Có thể hai build đều chạy test, nhưng CI hiển thị “0 tests” chỉ vì cấu hình report vẫn trỏ vào thư mục cũ. Phải phân biệt **test không chạy**, **report không được tạo**, và **report có nhưng CI không đọc được**.
+Update CI upload paths accordingly. Both builds can execute tests properly, yet CI shows "0 tests" simply because the report collector still points at the legacy folder. Distinguish between **tests not running**, **reports not generated**, and **reports existing where CI does not read them**.
 
-Với test failure, vẫn nên lưu log/JUnit XML bằng bước CI chạy có điều kiện thích hợp để phục vụ điều tra, trong khi **trạng thái thất bại của bước xác minh vẫn được giữ**. Không bật `continue-on-error` cho test bắt buộc chỉ để giữ được báo cáo.
+On test failures, keep uploading logs/JUnit XML via appropriate conditional CI steps for debugging while **preserving the failing status of the verification step**. Never enable `continue-on-error` on mandatory tests merely to retain reports.
 
-## 8. So sánh hành vi chạy của sản phẩm
+## 8. Comparing Runtime Behavior of the Built Product
 
-Sau khi xác nhận artifact có cấu trúc phù hợp, cần kiểm tra phần mà người dùng và các hệ thống tích hợp thật sự nhìn thấy.
+Once artifact structure is verified, test what users and integrated systems actually observe.
 
-### 8.1. Hành vi của ứng dụng dòng lệnh
+### 8.1. Command-Line Application Behavior
 
-Đối với ví dụ JAR ở mục 5:
+For the JAR example in Section 5:
 
 ```bash
 java -jar legacy-dist/sample-app.jar
 java -jar build/libs/sample-app.jar
 ```
 
-Cả hai phiên bản dự kiến in `Build migration demo` và kết thúc với exit code `0`. Nhưng trong dự án thật, phải kiểm tra cả tình huống lỗi:
+Both versions are expected to print `Build migration demo` and exit `0`. In real projects, also verify error scenarios:
 
-- Đối số hợp lệ và không hợp lệ có được xử lý nhất quán không?
-- Exit code có phù hợp với giao diện CLI đã công bố không?
-- Đầu ra có giữ nội dung và định dạng máy đọc được không?
-- Đầu vào/đầu ra tệp có đúng đường dẫn, encoding và quyền cần thiết không?
-- Chương trình có xử lý cùng các biến môi trường và property JVM không?
+- Are valid and invalid arguments handled consistently?
+- Do exit codes conform to the published CLI interface?
+- Do outputs preserve expected content and machine-readable formatting?
+- Do file inputs/outputs match expected paths, encodings, and permissions?
+- Does the program handle the same environment variables and JVM properties?
 
-Khi so, nên tách **stdout** và **stderr**, đồng thời ghi riêng exit code. Một chương trình chuyển lỗi sang stdout trong bản mới có thể phá vỡ script tiêu thụ output dù text nhìn có vẻ giống.
+When comparing, separate **stdout** from **stderr** and record exit codes independently. Switching error messages onto stdout in a new build can break downstream scripts parsing output even when text looks similar.
 
-### 8.2. Hành vi của dịch vụ/API
+### 8.2. Service/API Behavior
 
-Với ứng dụng server, các bài kiểm tra khả thi bao gồm:
+For server applications, practical checks include:
 
-| Hạng mục | Điều cần đối chiếu |
+| Area | What to Compare |
 | --- | --- |
-| Khởi động | Server khởi động được từ artifact mới, đúng entry point, cổng và profile |
-| API | Route, HTTP status, schema JSON, headers quan trọng và lỗi chuẩn |
-| Bảo mật | Cấu hình auth/authz, TLS, quyền truy cập tài nguyên và chính sách secret |
-| Tài nguyên | Template, static files, `application.properties`, logging config và ServiceLoader |
-| Tương tác dữ liệu | Kết nối, transaction, migration, schema và cách xử lý lỗi |
-| Vận hành | Shutdown, health-check, signal handling, logging và nhu cầu tài nguyên |
+| Startup | Server starts from the new artifact with the right entry point, port, and profile |
+| API | Routes, HTTP statuses, JSON schemas, key headers, and standard errors |
+| Security | Auth/authz config, TLS, resource permissions, and secret policies |
+| Resources | Templates, static assets, `application.properties`, logging config, and `ServiceLoader` |
+| Data interaction | Connections, transactions, migrations, schemas, and error handling |
+| Operations | Shutdown, health checks, signal handling, logging, and resource usage |
 
-Không nên kiểm tra trên hai hệ thống thật đang chia sẻ dữ liệu có thể bị sửa chỉ để lấy số liệu so sánh. Ưu tiên môi trường test cô lập và **bộ dữ liệu đầu vào đã biết**, nhất là đối với lệnh gửi thông báo, xử lý thanh toán hoặc ghi dữ liệu.
+Do not run comparisons against two live systems sharing mutable data just to collect metrics. Prefer isolated test environments and **known input datasets**, especially for operations sending notifications, processing payments, or mutating records.
 
-### 8.3. So sánh kết quả có ý nghĩa thay vì log thô
+### 8.3. Compare Meaningful Outcomes Rather Than Raw Logs
 
-Log có timestamp, ID ngẫu nhiên, thread name và đường dẫn khác nhau. So byte toàn bộ log dễ tạo ra vô số khác biệt không ảnh hưởng nghiệp vụ. Có thể chuẩn hóa những trường **được công nhận là không ổn định** (ví dụ timestamp trong log thử nghiệm), rồi so các sự kiện và kết quả quan trọng:
+Logs contain differing timestamps, random IDs, thread names, and file paths. Byte-comparing raw logs produces endless noise unrelated to business behavior. Normalize **recognized volatile fields** (such as timestamps in test logs), then compare key events and outcomes:
 
 ```text
 Scenario: create-user-valid
-Input:     cùng request fixture
-Expected: HTTP 201, JSON có id hợp lệ, user được ghi đúng
+Input:     same request fixture
+Expected: HTTP 201, JSON has valid id, user persisted properly
 Ant:      PASS
 New build: PASS
 
 Scenario: create-user-invalid
-Input:     thiếu trường bắt buộc
-Expected: HTTP 400, mã lỗi xác định
+Input:     missing required field
+Expected: HTTP 400, defined error code
 Ant:      PASS
 New build: FAIL (HTTP 500)
 ```
 
-Ví dụ trên cho thấy **artifact có thể được đóng gói thành công nhưng hành vi không tương đương**. Kết quả `FAIL` phải chặn quyết định chuyển đổi hoặc được xử lý như một thay đổi giao diện có chủ đích và phê duyệt, không được bỏ qua vì “build đã xanh”.
+This example shows that **an artifact can package cleanly yet behave differently**. Any `FAIL` result must block cutover or be addressed as an intentional, approved interface change—never ignored because "the build was green."
 
-## 9. So sánh hành vi của chính quy trình build
+## 9. Comparing Behavior of the Build Process Itself
 
-Một mục tiêu chuyển đổi khác là bảo toàn **ngữ nghĩa vận hành** mà các nhóm đang phụ thuộc vào, chẳng hạn lệnh chạy test, tham số môi trường, điều kiện dừng và các file được tạo ra.
+Another migration goal is preserving the **operational semantics** teams rely on—such as test commands, environment parameters, stop conditions, and generated files.
 
-Các tình huống nên kiểm tra ngoài happy path:
+Test scenarios beyond the happy path:
 
-1. **Build sạch:** xóa đầu ra, biên dịch, test, đóng gói; không dựa vào file stale.
-2. **Build lỗi biên dịch:** cố tình đưa vào một nhánh thử nghiệm có lỗi Java; cả Ant và build mới phải thất bại ở bước xác minh.
-3. **Test thất bại:** một test có chủ đích trả lỗi phải khiến job CI thất bại; không được chỉ ghi XML báo lỗi mà tiếp tục phát hành.
-4. **Thiếu dependency bắt buộc:** không được âm thầm tạo JAR thiếu lớp/tài nguyên hoặc thay bằng dependency không được duyệt.
-5. **Sai cấu hình:** không có property/secret bắt buộc phải báo lỗi rõ, không dùng giá trị fallback nguy hiểm.
-6. **Chạy nhiều lần:** sau lần build thành công, chạy lại với cùng đầu vào phải cho kết quả nhất quán theo hợp đồng; đặc biệt chú ý generated sources và incremental build.
-7. **Môi trường runner mới:** từ checkout sạch và dependency cache trống, build phải tái tạo được artifact theo điều kiện truy cập kho đã công bố.
+1. **Clean build:** delete outputs, compile, test, package; rely on zero stale files.
+2. **Compilation failure:** test a temporary branch with a Java compile error; both Ant and the new build must fail at verification.
+3. **Test failure:** an intentionally failing test must fail the CI job; never emit failure XML and proceed to publish.
+4. **Missing required dependency:** never silently create a JAR missing classes/resources or substitute an unapproved dependency.
+5. **Misconfiguration:** missing required properties/secrets must fail loudly rather than falling back to unsafe defaults.
+6. **Repeated runs:** after a successful build, re-running with unchanged inputs must yield contract-consistent results; pay special attention to generated sources and incremental builds.
+7. **Fresh runner environment:** from a clean checkout and empty dependency cache, the build must reproduce the artifact against published repository access rules.
 
-Trong Ant, một target `package` có thể phụ thuộc `test`; khi chuyển sang Gradle, `jar` mặc định **không nhất thiết phụ thuộc `test`**. Nếu CI chỉ đổi `ant release` thành `./gradlew jar`, gate kiểm thử có thể bị bỏ mất. Cần chọn một task tổng hợp, ví dụ `check` cùng `jar`, hoặc thiết kế dependency pipeline rõ ràng, đồng thời kiểm tra lệnh publish phụ thuộc vào job xác minh thành công.
+In Ant, a `package` target may depend on `test`; when migrating to Gradle, `jar` by default **does not necessarily depend on `test`**. If CI simply replaces `ant release` with `./gradlew jar`, the test gate gets dropped. Choose an aggregate task (such as `check` alongside `jar`) or define explicit pipeline dependencies, and verify that publishing depends on passing verification jobs.
 
-Tham số cũng cần ánh xạ có chủ đích: `-Denv=prod` truyền property cho Ant **không tương đương tự động** với mọi cách Gradle đọc project property, system property hoặc environment variable. Phải xác định từng property thuộc lớp nào, nơi được đọc và cách chuyển đúng sang build mới.
+Parameters also require intentional mapping: `-Denv=prod` passing an Ant property **does not automatically translate** to how Gradle reads project properties, system properties, or environment variables. Identify which category each property belongs to, where it is read, and how to pass it cleanly in the new build.
 
-## 10. Lập ma trận đối chiếu có tiêu chí chấp nhận
+## 10. Building a Comparison Matrix with Acceptance Criteria
 
-Một báo cáo đối chiếu hữu ích cần chỉ rõ trạng thái và bằng chứng, thay vì kết luận chung “hai build tương đương”. Ví dụ:
+A useful comparison report states explicit status and evidence rather than concluding vaguely that "both builds are equivalent." For example:
 
-| Kiểm tra | Baseline Ant | Candidate | Kết luận | Bằng chứng/hành động |
+| Check | Ant Baseline | Candidate | Conclusion | Evidence / Action |
 | --- | --- | --- | --- | --- |
-| Đóng gói `sample-app.jar` | Có | Có | Đạt | Tên logic, định dạng và đường dẫn tiêu thụ đã xác nhận |
-| `Main-Class` | `demo.Main` | `demo.Main` | Đạt | Manifest của hai JAR |
-| Hash toàn JAR | A | B | Cần phân tích | Entry inventory; timestamp hoặc nội dung nào đổi? |
-| Entry quan trọng | 24 | 23 | Không đạt | Thiếu `META-INF/services/...` |
-| Unit tests | 120/120 | 120/120 | Đạt một phần | Cần so danh sách test và skipped |
-| Integration tests | 8/8 | Không chạy | Không đạt | Thêm task/job tương ứng |
-| CLI success | Exit `0` | Exit `0` | Đạt | Smoke test cùng input |
-| CLI invalid input | Exit `2` | Exit `0` | Không đạt | Sửa xử lý lỗi hoặc hợp đồng CLI |
-| CI chặn publish khi test lỗi | Có | Chưa xác minh | Chưa đạt | Thực hiện failure injection |
+| Package `sample-app.jar` | Yes | Yes | Pass | Logical name, format, and consumer paths confirmed |
+| `Main-Class` | `demo.Main` | `demo.Main` | Pass | Manifests of both JARs |
+| Whole-JAR hash | A | B | Needs analysis | Entry inventory; did timestamps or contents change? |
+| Critical entries | 24 | 23 | Fail | Missing `META-INF/services/...` |
+| Unit tests | 120/120 | 120/120 | Partial pass | Compare test list and skipped cases |
+| Integration tests | 8/8 | Not run | Fail | Add corresponding task/job |
+| CLI success | Exit `0` | Exit `0` | Pass | Smoke test with identical input |
+| CLI invalid input | Exit `2` | Exit `0` | Fail | Fix error handling or CLI contract |
+| CI blocks publish on test failure | Yes | Unverified | Not met | Perform failure injection |
 
-Các con số, hash và kết luận trong bảng **chỉ mang tính minh họa**. Một bảng thật cần đường dẫn báo cáo hoặc artifact cụ thể, commit nguồn, môi trường, người đánh giá và liên kết đến job CI. Điều kiện “đạt” nên được định nghĩa trước khi chạy so sánh, tránh thay đổi tiêu chí sau khi thấy kết quả.
+Numbers, hashes, and conclusions in this table are **purely illustrative**. A real matrix requires specific report or artifact paths, source commit, environment, reviewer, and links to CI jobs. Define "pass" criteria before running the comparison rather than moving goalposts after seeing results.
 
-Phân loại phát hiện theo ba nhóm:
+Classify findings into three buckets:
 
-- **Khác biệt không được phép:** thiếu API/resource, đổi lỗi runtime, bỏ test, mất điều kiện chặn phát hành, thay đổi phiên bản dependency không được duyệt.
-- **Khác biệt chấp nhận có giải thích:** tên thư mục output mới, timestamp archive không thuộc hợp đồng, thứ tự mục ZIP, báo cáo HTML có bố cục khác nhưng cùng dữ liệu kiểm tra.
-- **Thay đổi có chủ đích:** nâng JDK, nâng thư viện, đổi cấu trúc đóng gói hoặc sửa hành vi; cần yêu cầu, bằng chứng và phê duyệt riêng, không coi là “tương đương” một cách mặc định.
+- **Unacceptable differences:** missing APIs/resources, altered runtime errors, dropped tests, bypassed release gates, unapproved dependency version changes.
+- **Acceptable explained differences:** new output folder names, non-contractual archive timestamps, ZIP entry ordering, HTML reports with altered layouts carrying identical test data.
+- **Intentional changes:** JDK upgrades, library upgrades, packaging restructuring, or behavior fixes; require separate requirements, evidence, and approval rather than being labeled "equivalent" by default.
 
-## 11. Tổ chức so sánh trong CI/CD
+## 11. Organizing Comparisons in CI/CD
 
-Một giai đoạn chuyển đổi an toàn có thể giữ cả hai đường build trong thời gian đủ để thu bằng chứng:
+A safe migration period can keep both build paths running long enough to gather evidence:
 
 ```mermaid
 flowchart TD
-    S["Một commit + đầu vào đã chốt"] --> A["Ant baseline: clean, build, test"]
+    S["Fixed commit + locked inputs"] --> A["Ant baseline: clean, build, test"]
     S --> B["Candidate: clean, build, test"]
-    A --> A1["Artifact và báo cáo Ant"]
-    B --> B1["Artifact và báo cáo mới"]
-    A1 --> C["Đối chiếu cấu trúc, test và metadata"]
+    A --> A1["Ant artifacts and reports"]
+    B --> B1["New artifacts and reports"]
+    A1 --> C["Compare structure, tests, and metadata"]
     B1 --> C
     C --> D["Smoke / contract / integration tests"]
-    D --> E{"Tiêu chí chấp nhận đạt?"}
-    E -->|Không| F["Chặn chuyển đổi và phát hành candidate"]
-    E -->|Có| G["Cho phép bước duyệt chuyển đổi"]
+    D --> E{"Acceptance criteria met?"}
+    E -->|No| F["Block cutover and candidate release"]
+    E -->|Yes| G["Allow migration approval step"]
 ```
 
-Hai job có thể chạy ở những môi trường độc lập để tránh ghi đè output. Sau đó, job `compare` nhận artifact/report **của cùng một commit** và chạy script đối chiếu. Với pipeline có quyền phát hành, job `publish` phải phụ thuộc vào `compare` và các test bắt buộc đã thành công; không dùng `continue-on-error` hoặc `if: always()` cho bước deploy.
+Both jobs can run in isolated environments to prevent output collisions. Next, a `compare` job fetches artifacts/reports **from the exact same commit** and runs comparison scripts. In pipelines with release permissions, `publish` must depend on `compare` and all mandatory tests succeeding; never put `continue-on-error` or `if: always()` on deployment steps.
 
-Quy tắc về mã thoát cần rõ ràng: nếu phép so sánh phát hiện khác biệt **không cho phép**, script cần trả mã khác `0` và CI phải chặn. Chỉ in một bảng `FAIL` ra console nhưng vẫn exit `0` sẽ khiến pipeline có thể báo xanh giả. Khi mục tiêu là thu thập bằng chứng trong giai đoạn thử nghiệm, có thể đặt job so sánh ở chế độ quan sát theo chính sách, nhưng phải phân biệt với cổng phát hành chính thức và không tuyên bố đã đạt khi còn khác biệt quan trọng.
+Exit-code rules must be unambiguous: if comparison detects **unapproved differences**, the script must exit non-zero and CI must block. Printing a `FAIL` table to the console while still exiting `0` creates false-green pipelines. During exploratory trials, a comparison job may run in observation mode per policy, provided it is distinct from official release gates and never declared passing while significant differences remain.
 
-### Ví dụ pseudocode cho bộ so sánh
+### Example Pseudocode for a Comparator
 
 ```text
 baseline = load_artifact_and_test_manifest("baseline/")
@@ -537,51 +537,51 @@ write_comparison_report()
 exit_zero()
 ```
 
-Đây là **thuật toán minh họa**, không phải code chạy trực tiếp. Khi hiện thực, phải lưu định danh artifact, tên và loại kiểm tra; phân biệt lỗi hạ tầng/thiếu báo cáo với trường hợp báo cáo cho biết test thất bại. Thiếu bằng chứng của một cổng bắt buộc nên được coi là **chưa đạt**, không được mặc định là pass.
+This is an **illustrative algorithm**, not runnable code. When implementing it, record artifact identifiers, check names, and check types; distinguish infrastructure/missing-report errors from reports showing failing tests. Missing evidence for a mandatory gate should be treated as **failed**, never assumed passing.
 
-## 12. Tránh những kết luận sai phổ biến
+## 12. Avoiding Common Misconceptions
 
-### “Hai lệnh đều build thành công, vậy đã chuyển đổi xong”
+### "Both commands succeeded, so the migration is done"
 
-Build mới có thể bỏ qua bước test, lint, code generation hoặc đóng gói resource. Cần đối chiếu task graph, báo cáo và artifact thực tế. Exit code `0` là **điều kiện cần**, không phải toàn bộ bằng chứng.
+The new build might skip tests, linting, code generation, or resource packaging. Inspect the task graph, reports, and actual artifacts. Exit code `0` is a **necessary condition**, not complete proof.
 
-### “Hai JAR có SHA-256 khác nhau, vậy build mới sai”
+### "The two JARs have different SHA-256 hashes, so the new build is broken"
 
-Sự khác biệt có thể đến từ timestamp ZIP, thứ tự entry hoặc compiler flag; phân loại nguyên nhân trước khi kết luận. Nếu tổ chức có yêu cầu reproducible build thì khác byte vẫn là vấn đề cần xử lý theo chính sách, nhưng không đồng nghĩa với sai hành vi ứng dụng.
+Differences can come from ZIP timestamps, entry order, or compiler flags; classify root causes before concluding. If your organization mandates reproducible builds, byte differences still require policy remediation, but they do not automatically imply broken application logic.
 
-### “Hai JAR có cùng tên và dung lượng gần bằng nhau, vậy tương đương”
+### "Both JARs have the same name and nearly the same size, so they are equivalent"
 
-Tên và dung lượng không chứng minh nội dung. Một resource nhỏ bị thiếu hoặc thuộc tính `Main-Class` bị thay có thể phá vỡ khả năng chạy. So entry, metadata và hành vi.
+Filenames and sizes do not prove contents. One missing resource or altered `Main-Class` can break startup. Compare entries, metadata, and behavior.
 
-### “Tỷ lệ coverage bằng nhau nghĩa là cùng test”
+### "Identical coverage percentages mean the same tests ran"
 
-Coverage có thể được đo bằng công cụ khác, bộ lọc khác hoặc bộ test khác. So định danh test và cách đo trước khi đối chiếu tỷ lệ.
+Coverage may be measured by a different tool, filter, or test set. Compare test identities and measurement setup before comparing percentages.
 
-### “Chỉ cần so đầu ra từ một lần chạy cục bộ”
+### "Comparing outputs from a single local run is enough"
 
-Kết quả cục bộ có thể phụ thuộc cache, file sinh cũ và cấu hình riêng. Cần ít nhất một vòng **clean build trên môi trường tái tạo được**, rồi đối chiếu trên cùng commit.
+Local results can depend on caches, leftover generated files, and personal configs. Run at least one **clean build in a reproducible environment**, comparing against the exact same commit.
 
-### “Khác biệt không quan trọng thì cứ xóa khỏi báo cáo”
+### "Minor differences can just be stripped from the report"
 
-Nếu cần chuẩn hóa timestamp hay đường dẫn, hãy **ghi rõ chính sách chuẩn hóa và bằng chứng vì sao trường đó không ảnh hưởng hợp đồng**. Không xóa hàng loạt entry `META-INF`, file cấu hình hoặc dependency chỉ để hai danh sách khớp.
+If normalizing timestamps or paths, **document the normalization policy and evidence showing why those fields lie outside the contract**. Never strip `META-INF` entries, config files, or dependencies wholesale just to make two lists match.
 
-### “Build ứng dụng đúng thì phát hành an toàn”
+### "If the application builds right, releasing is safe"
 
-Pipeline có thể chuyển nhầm artifact sang job publish hoặc dùng artifact từ lần chạy trước. Cần giữ liên kết giữa commit, job verify, checksum và file được phát hành. Nếu baseline Ant chỉ là bản tham chiếu, không được để đường build cũ tạo tác động ngoài ý muốn trong quá trình chạy song song.
+A pipeline could still pass the wrong artifact to `publish` or pick up an artifact from an earlier run. Maintain traceability linking commit, verify job, checksum, and published file. If the Ant baseline is purely a reference build, ensure the legacy path cannot cause unintended side effects during parallel runs.
 
-## 13. Quy trình ra quyết định và bàn giao chuyển đổi
+## 13. Decision and Handover Workflow for Migration
 
-Khi đã có bằng chứng, một đợt chuyển đổi có thể được bàn giao theo trình tự sau:
+Once evidence is gathered, hand over a migration through the following sequence:
 
-1. **Chốt hợp đồng:** artifact nào, test nào, hành vi nào, môi trường nào và điều kiện phát hành nào bắt buộc giữ.
-2. **Ghi baseline từ Ant:** lưu commit, lệnh thực tế, toolchain, artifact, report và mã thoát của các kịch bản quan trọng.
-3. **Build candidate độc lập:** chạy clean build và cùng bộ kiểm tra; lưu đầu ra dưới định danh khác.
-4. **So sánh nhiều lớp:** hash toàn tệp, entry/resource/manifest, dependencies, báo cáo test/chất lượng và các smoke/contract tests.
-5. **Giải quyết khác biệt:** sửa lỗi hoặc ghi lại thay đổi có chủ đích và phê duyệt; tránh che lỗi bằng tắt kiểm tra hoặc giảm ngưỡng.
-6. **Thử đường thất bại:** cố ý gây lỗi compile/test hoặc thiếu file cấu hình để xác nhận CI không phát hành candidate.
-7. **Duyệt và chuyển mặc định:** đổi lệnh CI, đường dẫn artifact, cấu hình báo cáo và tài liệu cho người dùng; giữ khả năng quay lại trong giới hạn chính sách.
-8. **Theo dõi sau chuyển đổi:** dùng các kiểm tra và metric vận hành để phát hiện khác biệt chỉ xuất hiện khi dùng thực tế.
+1. **Lock the contract:** which artifacts, tests, behaviors, environments, and release conditions must be preserved.
+2. **Record the Ant baseline:** store commit, actual commands, toolchain, artifacts, reports, and exit codes for critical scenarios.
+3. **Build the candidate independently:** run a clean build and the same test suite; store outputs under distinct identifiers.
+4. **Compare across layers:** whole-file hashes, entries/resources/manifests, dependencies, test/quality reports, and smoke/contract tests.
+5. **Resolve differences:** fix bugs or document intentional, approved changes; avoid hiding errors by disabling checks or lowering thresholds.
+6. **Test failure paths:** inject compile/test failures or missing config files to confirm CI blocks candidate publishing.
+7. **Approve and switch default:** update CI commands, artifact paths, report configs, and user documentation; retain rollback capability within policy limits.
+8. **Monitor post-cutover:** use operational checks and metrics to spot discrepancies that surface only under real usage.
 
-Bộ bằng chứng bàn giao tối thiểu nên gồm bảng ánh xạ target/task, hồ sơ môi trường, danh sách sản phẩm và cấu trúc archive, bảng so sánh test/report, kết quả smoke/contract tests, giải thích các khác biệt được chấp nhận, trạng thái cổng CI và cách xử lý rollback. Người đánh giá phải có thể truy ra **artifact nào đã được kiểm tra và nó được tạo từ nguồn nào**.
+A minimal handover evidence pack includes the target/task mapping table, environment profile, artifact list and archive structures, test/report comparison table, smoke/contract test results, explanations for accepted differences, CI gate status, and rollback instructions. Reviewers must be able to trace **which exact artifact was verified and from which source it was built**.
 
-Trong chuyển đổi build từ Apache Ant, sự thành công của công cụ thay thế chỉ là điểm bắt đầu. Chứng minh được **sản phẩm đúng, báo cáo đầy đủ, hành vi phù hợp và tín hiệu thất bại được truyền đến CI** mới là cơ sở để chuyển đường build chính thức mà không làm thay đổi ngầm những cam kết của dự án.
+In an Apache Ant build migration, a passing replacement tool is only the starting point. Proving **correct artifacts, complete reports, matching behavior, and reliable CI failure propagation** is what justifies switching the official build path without silently breaking project commitments.

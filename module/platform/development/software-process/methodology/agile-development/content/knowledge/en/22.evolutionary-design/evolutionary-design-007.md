@@ -1,506 +1,506 @@
-# Quản lý nợ kỹ thuật và chi phí thay đổi tích lũy
+# Managing Technical Debt and the Accumulated Cost of Change
 
-Một nhóm phát triển nền tảng học trực tuyến có chức năng **“Tiếp tục bài học đang dở”**. Khi mới ra mắt, nhóm lưu tiến độ bằng một bảng đơn giản và viết điều kiện kiểm tra quyền truy cập ngay trong từng API. Cách này giúp giao một lát cắt giá trị nhanh. Sáu tháng sau, sản phẩm hỗ trợ nhiều khóa học, gói đăng ký khác nhau và đồng bộ nhiều thiết bị. Mỗi lần bổ sung một quy tắc mới, Developers phải tìm và sửa cùng một điều kiện ở ba dịch vụ. Một lỗi nhỏ có thể chỉ xuất hiện khi học viên đổi tài khoản hoặc hết quyền truy cập. Kiểm thử tích hợp khó chạy, còn việc triển khai phải chờ một người hiểu dữ liệu cũ.
+A team developing an online learning platform builds a **"Continue unfinished lesson"** feature. At launch, they store progress in one simple table and write access checks directly inside each API. That helps deliver a value slice quickly. Six months later, the product supports multiple courses, subscription tiers, and multi-device sync. Each new rule forces Developers to hunt down and edit the same condition across three services. Minor bugs surface only when learners switch accounts or lose access. Integration tests are hard to run, and deployments wait on one person who understands legacy data.
 
-Từ góc nhìn backlog, nhóm vẫn có nhiều tính năng cần phát triển. Từ góc nhìn kỹ thuật, **chi phí để thay đổi một tính năng đang tăng lên**. Đây là vấn đề cốt lõi của **nợ kỹ thuật (*technical debt*)** và **chi phí thay đổi tích lũy (*accumulated cost of change*)**.
+From the backlog perspective, the team still has plenty of features to build. From an engineering perspective, **the cost to change a feature is rising**. This is the core problem of **technical debt** and the **accumulated cost of change**.
 
-Tư duy **thiết kế tiến hóa (*evolutionary design*)** không yêu cầu thiết kế toàn bộ tương lai ngay từ đầu. Nó khuyến khích tạo giải pháp đủ tốt cho nhu cầu hiện tại, **giữ khả năng thay đổi**, thu nhận phản hồi sớm và cải thiện cấu trúc khi hiểu biết tăng lên. Vì vậy, việc để lại một đánh đổi kỹ thuật đôi khi hợp lý; điều quan trọng là **biết mình đang đánh đổi gì, rủi ro nào đang lớn dần, khi nào cần xử lý và cách xử lý với những bước an toàn**.
+**Evolutionary design** does not demand designing the entire future from day one. It encourages building solutions good enough for current needs, **preserving adaptability**, gathering early feedback, and improving structure as understanding grows. Leaving a technical trade-off in place can sometimes be reasonable; what matters is **knowing what you traded off, which risks are growing, when to address it, and how to repay it safely in steps**.
 
-Bài học thuộc chương **Thiết kế tiến hóa** của mô-đun **AGILE_DEVELOPMENT**. Nó liên hệ cách quản lý nợ kỹ thuật với user story, Product Backlog, Scrum, Kanban, các thực hành XP như TDD, refactoring, Continuous Integration và khả năng đo dòng công việc để giao phần mềm tăng dần, thích ứng qua phản hồi và cải tiến liên tục.
+This lesson belongs to the **Evolutionary Design** chapter of the **AGILE_DEVELOPMENT** module. It connects technical debt management with user stories, the Product Backlog, Scrum, Kanban, XP practices such as TDD, refactoring, Continuous Integration, and workflow measurement to deliver software incrementally, adapt through feedback, and continuously improve.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **nợ kỹ thuật** như một phép ẩn dụ về đánh đổi thiết kế và chi phí tương lai, phân biệt nó với bug, tính năng chưa làm, công việc vận hành và sở thích cá nhân.
-- Nhận diện **chi phí gốc (*principal*)**, **chi phí phát sinh (*interest*)**, rủi ro và **thời điểm trả nợ** mà không coi chúng là khoản tiền có công thức tài chính chính xác.
-- Phân biệt nợ kỹ thuật **có chủ đích/không chủ đích** và **thận trọng/thiếu thận trọng** qua mô hình *Technical Debt Quadrant*.
-- Phân tích những cơ chế khiến chi phí thay đổi tăng: **coupling, duplication, thiếu test, kiến trúc khó mở rộng, phụ thuộc một chuyên gia, chờ tích hợp và dữ liệu cũ**.
-- Xây dựng **debt register** đủ minh bạch để ra quyết định, gắn khoản nợ với phạm vi ảnh hưởng và công việc sắp tới.
-- Đánh giá **khi nào nên xử lý ngay, khi nào xử lý từng phần, khi nào chấp nhận trì hoãn và khi nào không cần đầu tư**.
-- Chọn cách trả nợ bằng **refactoring từng bước, characterization tests, seams, CI, chuyển đổi tương thích và chia lát cắt dọc**, tránh “big-bang rewrite” không cần thiết.
-- Đưa nợ kỹ thuật vào trao đổi **Product Backlog, Sprint Planning, Retrospective và quản lý dòng Kanban** mà không đánh đồng mọi việc kỹ thuật với user story.
-- Theo dõi cải tiến bằng **thời gian chờ, cycle time, work item age, lỗi hồi quy, thay đổi thất bại, độ tin cậy CI và outcome người dùng**.
-- Trình bày một quyết định đầu tư kỹ thuật cho Product Owner và stakeholder bằng ngôn ngữ **rủi ro, khả năng giao giá trị, chi phí trì hoãn và bằng chứng**.
+- Explain **technical debt** as a metaphor for design trade-offs and future cost, distinguishing it from bugs, unbuilt features, operational work, and personal style preferences.
+- Identify **principal**, **interest**, risk, and **repayment timing** without treating them as financial loans governed by exact formulas.
+- Distinguish **deliberate/inadvertent** and **prudent/reckless** technical debt using the *Technical Debt Quadrant*.
+- Analyze mechanisms driving up change costs: **coupling, duplication, missing tests, rigid architecture, single-expert dependency, integration waits, and legacy data**.
+- Build a **debt register** transparent enough for decision-making, tying debt items to blast radius and upcoming work.
+- Assess **when to fix immediately, when to address incrementally, when to defer intentionally, and when no investment is warranted**.
+- Select repayment strategies using **incremental refactoring, characterization tests, seams, CI, compatible transitions, and vertical slicing**, avoiding unnecessary big-bang rewrites.
+- Bring technical debt into **Product Backlog, Sprint Planning, Retrospective, and Kanban flow management** without equating every engineering task with a user story.
+- Track improvements via **wait times, cycle time, work item age, regressions, change failures, CI reliability, and user outcomes**.
+- Present technical investment decisions to the Product Owner and stakeholders using **risk, value delivery capability, cost of delay, and evidence**.
 
-## 2. Thiết kế tiến hóa không đồng nghĩa “thiết kế sơ sài”
+## 2. Evolutionary Design Does Not Mean "Sloppy Design"
 
-### 2.1. Thiết kế vừa đủ cho điều đã biết
+### 2.1. Designing Just Enough for What Is Known
 
-Trong phát triển phần mềm phức tạp, nhiều điều chỉ rõ khi sản phẩm đã được người dùng sử dụng: hành vi thật, ngoại lệ, khối lượng truy cập, cách các bộ phận phối hợp và rủi ro phát sinh.
+In complex software development, many realities emerge only once users interact with the product: actual usage, exceptions, traffic patterns, component interactions, and operational risks.
 
-Hai lựa chọn cực đoan thường gây vấn đề:
+Two extremes typically cause trouble:
 
-1. **Thiết kế quá sớm cho mọi tương lai có thể tưởng tượng.** Nhóm xây nền tảng mở rộng nhiều tầng, nhiều dịch vụ và nhiều điểm cấu hình trước khi có bằng chứng rằng sản phẩm cần chúng.
-2. **Không đầu tư cho khả năng thay đổi.** Nhóm liên tục thêm điều kiện tạm, bỏ kiểm thử và sao chép logic; mỗi yêu cầu mới làm hệ thống khó sửa hơn.
+1. **Over-designing prematurely for every imaginable future.** The team builds multi-layer extensible platforms, services, and configuration hooks before evidence shows the product needs them.
+2. **Investing nothing in adaptability.** The team keeps adding quick conditionals, skips tests, and copies logic; every new requirement makes edits harder.
 
-**Thiết kế tiến hóa** tìm một con đường ở giữa: xây phần đơn giản đáp ứng nhu cầu hiện tại, giữ ranh giới quan trọng rõ ràng, liên tục kiểm chứng và refactor khi có đủ bằng chứng về hướng thay đổi.
+**Evolutionary design** takes a middle path: build simple parts satisfying current needs, keep key boundaries clear, verify continuously, and refactor when evidence clarifies change directions.
 
-Điều đó không phải “code trước, nghĩ sau”. Đội vẫn cần cân nhắc **chất lượng, bảo mật, dữ liệu, khả năng kiểm chứng và rủi ro không thể đảo ngược** ngay từ đầu.
+That does not mean "code first, think later." Teams must still weigh **quality, security, data, testability, and irreversible risks** from the start.
 
-### 2.2. Phân biệt “chưa xây tương lai” với “đã vay nợ kỹ thuật”
+### 2.2. Distinguishing "Not Building the Future Yet" from "Taking On Technical Debt"
 
-Ví dụ:
+Examples:
 
-- Chưa xây **đồng bộ đa thiết bị** vì người dùng hiện chỉ cần học tiếp trên một thiết bị: có thể là **quyết định giới hạn phạm vi đúng đắn**, không phải nợ.
-- Chưa xây một framework cấu hình cho 20 loại khóa học khi mới chỉ có hai loại: có thể là **thực hiện YAGNI (*You Aren't Gonna Need It*)**.
-- Sao chép quy tắc phân quyền vào bốn endpoint dù biết nó sẽ thường thay đổi, không có test bảo vệ: có thể tạo **nợ kỹ thuật đáng theo dõi**.
-- Tạm sử dụng một cấu trúc dữ liệu đơn giản để kiểm chứng giá trị rồi ghi rõ rủi ro migration khi tăng quy mô: có thể là **đánh đổi có chủ đích**, cần điều kiện xem lại.
+- Not building **multi-device sync** because users currently only resume on one device: likely a **sound scope limit**, not debt.
+- Not building a configuration framework for 20 course types when only two exist: likely **applying YAGNI (*You Aren't Gonna Need It*)**.
+- Copying authorization rules into four endpoints despite knowing they change often, with no protective tests: likely creates **trackable technical debt**.
+- Temporarily using a simple data structure to validate value while recording migration risks for larger scale: likely an **intentional trade-off** needing a review trigger.
 
-**Không có trừu tượng hóa chưa cần thiết không tự động là nợ.** Nợ xuất hiện khi một lựa chọn hiện tại **dự kiến làm những thay đổi hợp lý trong tương lai tốn thêm công sức, chậm hơn hoặc rủi ro hơn** so với một lựa chọn thiết kế thích hợp.
+**Lacking unneeded abstractions is not automatically debt.** Debt arises when a current choice is **expected to make reasonable future changes require more effort, move slower, or carry higher risk** than an appropriate design alternative.
 
-### 2.3. Mục tiêu là chi phí thay đổi bền vững
+### 2.3. The Goal Is a Sustainable Cost of Change
 
-Một nhóm khỏe không nhất thiết có **mã hoàn hảo**. Họ có khả năng:
+A healthy team does not necessarily have **perfect code**. They can:
 
-- Giao Increment nhỏ, dùng được và đáp ứng chất lượng.
-- Hiểu được tác động của một thay đổi.
-- Viết kiểm chứng trước hoặc cùng khi sửa hành vi.
-- Tích hợp và phát hành với rủi ro trong khả năng kiểm soát.
-- Phản ứng với phản hồi người dùng mà không phải sửa nhiều khu vực không liên quan.
-- Nhìn thấy phần việc chưa chắc chắn và quyết định xử lý theo giá trị.
+- Deliver small, usable, quality-compliant Increments.
+- Understand the impact of a change.
+- Write checks before or alongside behavior changes.
+- Integrate and release within controlled risk.
+- Respond to user feedback without editing many unrelated areas.
+- Surface uncertain work and prioritize by value.
 
-**Tốc độ ở Sprint đầu không đủ đánh giá chất lượng thiết kế.** Cần quan sát xem nhóm còn thay đổi được với chi phí hợp lý sau nhiều vòng phản hồi hay không.
+**Velocity in Sprint 1 cannot measure design quality.** Watch whether the team can still change code at reasonable cost after multiple feedback loops.
 
-## 3. Nợ kỹ thuật là gì?
+## 3. What Is Technical Debt?
 
-### 3.1. Phép ẩn dụ của Ward Cunningham
+### 3.1. Ward Cunningham's Metaphor
 
-Ward Cunningham giới thiệu phép ẩn dụ **technical debt** để diễn đạt việc một lựa chọn triển khai chưa phản ánh đầy đủ hiểu biết hoặc thiết kế mong muốn có thể giúp tiến nhanh lúc đầu, nhưng sau đó tạo chi phí khi tiếp tục phát triển.
+Ward Cunningham introduced the **technical debt** metaphor to describe how an implementation choice not yet reflecting full understanding or ideal design may help ship faster initially, yet creates ongoing cost during continued development.
 
-Trong phép ẩn dụ:
+In the metaphor:
 
-- **Principal — phần nợ gốc:** công sức cần để cải thiện lựa chọn thiết kế đang gây cản trở đến mức phù hợp, ví dụ hợp nhất quy tắc trùng lặp hoặc tạo bộ kiểm thử tin cậy.
-- **Interest — “lãi” của nợ:** công sức/rủi ro tăng thêm mỗi khi nhóm phải làm việc trên hoặc xung quanh lựa chọn ấy, ví dụ tìm nhiều vị trí sửa, kiểm thử thủ công nhiều lần hoặc xử lý lỗi hồi quy.
-- **Repayment — trả nợ:** thay đổi mã, kiểm thử, cấu trúc, phụ thuộc hoặc cách làm để giảm chi phí và rủi ro trong tương lai.
-- **Debt horizon — khoảng thời gian liên quan:** nếu mã sẽ bị thay thế rất sớm hoặc ít thay đổi, giá trị trả nợ có thể khác mã cốt lõi sắp được mở rộng liên tục.
+- **Principal:** the effort required to improve the obstructing design choice to an adequate state—such as consolidating duplicated rules or building reliable tests.
+- **Interest:** the extra effort or risk incurred every time the team works in or around that choice—such as hunting multiple edit sites, manual regression testing, or fixing regressions.
+- **Repayment:** modifying code, tests, structure, dependencies, or practices to lower future cost and risk.
+- **Debt horizon:** if code will soon be replaced or rarely changes, the value of repaying it differs from core code undergoing weekly expansion.
 
-Đây là **phép ẩn dụ ra quyết định**, không phải một khoản vay thật có lãi suất tự nhiên, số dư chính xác hoặc nghĩa vụ phải trả bằng mọi giá.
+This is a **decision-making metaphor**, not a literal loan with fixed interest rates, exact balances, or an obligation to repay everything at all costs.
 
-### 3.2. Ví dụ về gốc và lãi
+### 3.2. Example of Principal and Interest
 
-Đội có ba bản sao của cùng một quy tắc kiểm tra quyền truy cập khóa học.
+A team has three copies of the same course access rule.
 
-- **Nợ gốc minh họa:** cần làm rõ hợp đồng quyền truy cập, tạo kiểm thử API, đưa quy tắc về một chính sách rõ ràng và đổi ba nơi gọi.
-- **Lãi minh họa:** mỗi thay đổi gói đăng ký buộc sửa ba chỗ; Developer dễ bỏ sót một chỗ, PR khó review và kiểm thử tích hợp kéo dài.
-- **Rủi ro:** một bản sao có thể cho người học truy cập bài không còn quyền sử dụng.
-- **Thời điểm cần xử lý:** trước khi bổ sung nhiều loại gói mới hoặc mở đường truy cập nhạy cảm, có thể đáng ưu tiên hơn chờ đến cuối quý.
+- **Illustrative principal:** clarify the access contract, write API tests, move the rule into one clear policy, and update three call sites.
+- **Illustrative interest:** every subscription tier change forces three edits; Developers easily miss one, PR reviews drag, and integration testing takes longer.
+- **Risk:** one stale copy might grant learners access to content they no longer hold rights to.
+- **When to address:** before adding several new subscription plans or sensitive access paths, prioritizing early may beat waiting until quarter-end.
 
-Lãi **không nhất thiết phát sinh đều mỗi ngày**. Một đoạn mã ít thay đổi có thể hầu như không tạo chi phí trong nhiều tháng; khi sản phẩm mở rộng sang một luồng mới, chi phí có thể tăng đột ngột.
+Interest **does not accrue evenly every day**. Untouched code may add near-zero cost for months; once the product expands into a new flow, cost can jump abruptly.
 
-### 3.3. Nợ kỹ thuật cần được mô tả như một tác động có thể lý giải
+### 3.3. Technical Debt Must Be Described as an Explainable Impact
 
-Nói “module này rất xấu” chưa đủ để kết luận nợ. Cách nói hữu ích hơn:
+Saying "this module is ugly" does not establish debt. A more useful framing:
 
-> “Quy tắc quyền truy cập khóa được sao chép ở bốn endpoint. Hai lần bổ sung loại thuê bao gần nhất phải sửa cả bốn chỗ và một lần bỏ sót kiểm tra. Sprint tới có ba PBI liên quan quyền truy cập; nếu chưa thống nhất quy tắc và kiểm thử, thời gian tích hợp và nguy cơ hồi quy sẽ tăng.”
+> "Course access rules are duplicated across four endpoints. The last two subscription additions required updating all four places, and one missed a check. Next Sprint has three PBIs touching access control; without unifying the rule and tests, integration time and regression risk will rise."
 
-Mô tả này có **cơ chế gây chi phí, bằng chứng và bối cảnh quyết định**, thay vì đánh giá thẩm mỹ.
+This description states **cost mechanisms, evidence, and decision context**, rather than aesthetic taste.
 
-## 4. Phân biệt nợ kỹ thuật với các loại công việc khác
+## 4. Distinguishing Technical Debt from Other Types of Work
 
-Không phải tất cả những việc đội muốn sửa đều thuộc nợ kỹ thuật.
+Not everything a team wants to fix qualifies as technical debt.
 
-| Hiện tượng | Có tự động là nợ kỹ thuật? | Cách xem đúng hơn |
+| Phenomenon | Automatically technical debt? | Better way to view it |
 | --- | --- | --- |
-| **Bug làm sai hành vi người dùng** | **Không tự động** | Lỗi cần xử lý theo mức tác động; thiếu test/cấu trúc khiến bug tái phát có thể là nợ liên quan. |
-| **Tính năng chưa được phát triển** | **Không** | Phạm vi sản phẩm hoặc cơ hội trong backlog, chưa chắc là khoản nợ thiết kế. |
-| **Chưa có hạ tầng cho tải gấp 100 lần** | **Không tự động** | Nếu chưa có nhu cầu, có thể là không xây trước; cần đánh giá rủi ro dự báo. |
-| **Quy tắc nghiệp vụ bị sao chép nhiều nơi** | **Thường có thể** | Mỗi lần thay đổi phải sửa nhiều nơi, tăng nguy cơ lệch hành vi. |
-| **Test CI thường xuyên thất bại ngẫu nhiên** | **Có thể** | Tạo thêm thời gian chờ và khiến đội không tin vào tín hiệu chất lượng. |
-| **Không có tài liệu cho mọi method** | **Không tự động** | Nợ nếu sự thiếu hụt làm quyết định, sửa mã hoặc vận hành thường xuyên bị cản trở. |
-| **Thư viện hết vòng hỗ trợ, có lỗ hổng** | **Có thể kèm nợ, nhưng trước hết là rủi ro an toàn** | Cần xử lý theo mức độ nghiêm trọng và nghĩa vụ bảo mật, không chờ một “quỹ nợ” tùy ý. |
-| **Thiết kế có nhiều lớp hơn mức cần thiết** | **Có thể** | Overengineering cũng làm chi phí thay đổi tăng. |
-| **Một quyết định kiến trúc có đánh đổi rõ** | **Không tự động** | Đánh đổi hợp lý nếu phù hợp mục tiêu hiện tại và có cách xem lại. |
-| **Chỉ một người hiểu khâu triển khai** | **Có thể là nợ tri thức/quy trình** | Rủi ro phụ thuộc chuyên gia và thời gian khôi phục khi sự cố. |
-| **Báo cáo kế hoạch lạc hậu** | **Không nhất thiết là nợ mã** | Có thể là vấn đề quản trị hoặc minh bạch cần xử lý riêng. |
+| **Bug breaking user behavior** | **Not automatically** | Defect to address by impact; missing tests/structure causing repeat bugs may be related debt. |
+| **Unbuilt features** | **No** | Product scope or backlog opportunities, not necessarily design debt. |
+| **No infrastructure for 100x load** | **Not automatically** | Without current demand, likely avoiding premature build; evaluate forecast risks. |
+| **Business rule copied everywhere** | **Often yes** | Every edit hits multiple spots, raising drift risk. |
+| **Flaky CI tests failing randomly** | **Likely yes** | Creates wait times and erodes trust in quality signals. |
+| **Missing docstrings on every method** | **Not automatically** | Debt only if the gap regularly obstructs decisions, edits, or operations. |
+| **End-of-life library with vulnerabilities** | **May carry debt, primarily a security risk** | Handle by severity and security obligations, not a discretionary debt budget. |
+| **Over-layered design beyond need** | **Likely yes** | Overengineering also drives up change costs. |
+| **Architectural choice with clear trade-offs** | **Not automatically** | Reasonable trade-off if suited to current goals with review triggers. |
+| **Single-person deployment knowledge** | **Can be knowledge/process debt** | Bus-factor risk and slow incident recovery. |
+| **Outdated project status reports** | **Not necessarily code debt** | Governance or transparency issue needing separate handling. |
 
-**Không dùng nhãn “nợ kỹ thuật” để giảm nhẹ một lỗ hổng bảo mật đang gây hại**. Rủi ro khẩn cấp phải được xử lý theo cơ chế bảo vệ người dùng và nghĩa vụ tổ chức, bất kể nó có nguồn gốc từ thiết kế cũ hay không.
+**Never use the label "technical debt" to downplay an active security vulnerability.** Urgent risks must follow user protection and organizational policies regardless of legacy origins.
 
-### 4.1. Nợ kỹ thuật không đồng nghĩa nợ công việc (*work backlog*)
+### 4.1. Technical Debt Is Not Identical to a Work Backlog
 
-Một PBI sửa lỗi, một nhiệm vụ nâng cấp phiên bản hoặc một đề xuất refactor có thể nằm trong backlog. Nhưng **backlog là nơi quản lý lựa chọn công việc**, còn nợ kỹ thuật là **một loại đánh đổi và chi phí tương lai**. Không nên đưa mọi nhiệm vụ kỹ thuật vào một danh sách dài rồi gọi toàn bộ là nợ.
+A bug-fix PBI, version upgrade task, or refactoring proposal can sit in the backlog. Yet **the backlog manages work choices**, while technical debt is **a type of trade-off and future cost**. Do not dump every technical chore into one list and call all of it debt.
 
-### 4.2. Code smell là tín hiệu, không phải bản án
+### 4.2. Code Smells Are Signals, Not Verdicts
 
-Tên khó hiểu, hàm dài, vòng phụ thuộc, nhiều tham số, duplicate code hoặc class nhiều trách nhiệm có thể là **code smell**. Chúng báo hiệu cần xem xét, nhưng **không tự chứng minh mức chi phí hoặc thứ tự ưu tiên trả nợ**.
+Cryptic names, long methods, dependency cycles, long parameter lists, duplicated code, or multi-responsibility classes can be **code smells**. They signal areas worth inspecting, yet **do not automatically prove cost magnitude or repayment priority**.
 
-Một hàm dài nhưng ổn định, ít thay đổi và được kiểm chứng có thể ít cấp thiết hơn một kiểm tra quyền truy cập bị nhân đôi ở nhiều API đang sửa hàng tuần.
+A long, stable, rarely modified, well-tested function may be far less urgent than an access check duplicated across four APIs modified weekly.
 
-## 5. Nợ có chủ đích, không chủ đích, thận trọng và thiếu thận trọng
+## 5. Deliberate, Inadvertent, Prudent, and Reckless Debt
 
-Martin Fowler trình bày một cách nhìn thường được gọi **Technical Debt Quadrant**, kết hợp hai chiều:
+Martin Fowler's **Technical Debt Quadrant** combines two dimensions:
 
-- **Deliberate / Inadvertent:** nợ được chấp nhận có ý thức hay chỉ được phát hiện về sau.
-- **Prudent / Reckless:** quyết định có cân nhắc chuyên môn và rủi ro hay thiếu thận trọng.
+- **Deliberate / Inadvertent:** debt accepted consciously versus discovered only later.
+- **Prudent / Reckless:** decisions weighing expertise and risk versus careless shortcuts.
 
-| Phân loại | Tình huống minh họa | Điều cần làm |
+| Category | Illustrative scenario | What to do |
 | --- | --- | --- |
-| **Thận trọng, có chủ đích** (*prudent/deliberate*) | Để một cơ chế lưu tạm có ranh giới rõ nhằm kiểm chứng nhu cầu sớm, biết giới hạn và có điểm xem lại | Ghi giả định, rủi ro, trigger và chi phí thay thế dự kiến. |
-| **Thiếu thận trọng, có chủ đích** (*reckless/deliberate*) | Biết đang bỏ kiểm tra bắt buộc chỉ để kịp “đóng ticket” | Không coi đây là đánh đổi Agile hợp lý; cần sửa và xử lý trách nhiệm, chất lượng. |
-| **Thận trọng, không chủ đích** (*prudent/inadvertent*) | Sau khi người dùng thực sự dùng, đội mới hiểu cấu trúc đơn giản ban đầu không phù hợp biến thể mới | Cập nhật hiểu biết và tiến hóa thiết kế; không quy kết lựa chọn cũ là sai chỉ vì học được điều mới. |
-| **Thiếu thận trọng, không chủ đích** (*reckless/inadvertent*) | Nhóm thiếu kiến thức về transaction hoặc dữ liệu nên tạo coupling nghiêm trọng mà không nhận ra | Bổ sung năng lực, review, kiểm chứng và cải thiện cấu trúc phù hợp. |
+| **Prudent, deliberate** | Keeping a bounded simple storage model to validate demand early, knowing limits and setting review triggers | Record assumptions, risks, triggers, and expected replacement cost. |
+| **Reckless, deliberate** | Skipping mandatory checks knowingly just to "close the ticket" | Never treat as valid Agile trade-off; fix and address quality accountability. |
+| **Prudent, inadvertent** | Once users adopt the product, the team learns the initial simple structure no longer fits new variants | Update understanding and evolve design; do not blame the earlier choice simply because new learning arrived. |
+| **Reckless, inadvertent** | Team lacks transaction or data modeling knowledge and creates severe coupling unknowingly | Build capability, improve reviews, strengthen tests, and fix structure appropriately. |
 
-**Không nên dùng góc phần tư để dán nhãn đạo đức cho một cá nhân**. Phân loại giúp hiểu cơ chế ra quyết định và cách cải thiện điều kiện nhóm.
+**Never use the quadrant to assign moral blame to individuals.** Classification illuminates decision mechanics and ways to improve team conditions.
 
-### 5.1. Ví dụ một đánh đổi có thể hợp lý
+### 5.1. Example of a Potentially Reasonable Trade-Off
 
-Đội cần thử tính năng “Tiếp tục bài đang dở” trên một thiết bị, chưa có yêu cầu đồng bộ đa thiết bị. Họ lưu vị trí học trong một cấu trúc đơn giản, nhưng:
+The team needs to trial "Continue unfinished lesson" on one device, with no multi-device sync requirement yet. They store viewing position simply, while ensuring:
 
-- Ghi rõ giả định “một thiết bị, một dòng tiến độ hợp lệ”.
-- Đặt quy tắc chọn bài ở một nơi đủ rõ.
-- Kiểm tra quyền truy cập tại server và có test.
-- Tránh lộ dữ liệu riêng qua API.
-- Có một phương án migration nếu phát sinh dữ liệu nhiều thiết bị.
-- Xem lại khi Product Backlog ưu tiên đồng bộ.
+- Explicit assumption: "one device, one valid progress row."
+- Lesson-selection rule kept in one clear place.
+- Server-side authorization checks and tests exist.
+- No private data leaks via APIs.
+- A migration path exists if multi-device records arrive later.
+- Review scheduled when the Product Backlog prioritizes sync.
 
-Đây là **thiết kế vừa đủ và có khả năng mở rộng có chủ đích**, không mặc nhiên là nợ xấu.
+This is **good-enough design with intentional extensibility**, not inherently bad debt.
 
-### 5.2. Khi “tạm thời” trở thành mặc định
+### 5.2. When "Temporary" Becomes Permanent
 
-Một giải pháp tạm dễ thành nợ khó xử lý nếu:
+A temporary workaround easily hardens into intractable debt when:
 
-1. Không ghi vì sao đã chọn và giới hạn áp dụng.
-2. Không có trigger xem lại.
-3. Không có test để thay thế an toàn.
-4. Nhiều tính năng mới bắt đầu phụ thuộc vào chi tiết tạm.
-5. Nhóm vẫn mở rộng nó dù giả định ban đầu đã không còn đúng.
+1. No one records why it was chosen or its applicability limits.
+2. There is no review trigger.
+3. No tests exist to swap it safely.
+4. New features begin depending on temporary details.
+5. The team keeps extending it long after initial assumptions broke.
 
-**Nợ không đáng sợ vì nó được tạo có chủ đích; nợ nguy hiểm khi chi phí và điều kiện trả bị mất khỏi tầm nhìn.**
+**Debt is not scary when taken deliberately; debt turns dangerous when its costs and exit conditions slip out of sight.**
 
-## 6. Chi phí thay đổi tích lũy hình thành thế nào?
+## 6. How Does the Accumulated Cost of Change Form?
 
-Một chức năng không tồn tại độc lập. Thay đổi có thể lan qua module, dữ liệu, test, hạ tầng và quy trình cộng tác.
+A feature never lives in isolation. Changes ripple through modules, data, tests, infrastructure, and team collaboration.
 
-### 6.1. Coupling khiến một thay đổi chạm nhiều nơi
+### 6.1. Coupling Forces One Change to Touch Many Places
 
-**Coupling** là mức độ phụ thuộc giữa các phần của hệ thống. Nếu một quy tắc “khóa đã hết quyền” xuất hiện trong frontend, API, scheduler và báo cáo, đổi quy tắc có thể đòi sửa cả bốn nơi.
+**Coupling** measures how strongly system parts depend on each other. If an "expired course access" rule lives in frontend, API, scheduler, and reports, changing it requires editing all four.
 
-Hệ quả:
+Consequences:
 
-- Tăng số phần phải hiểu.
-- Tăng số biến thể cần kiểm chứng.
-- Tăng nguy cơ bỏ sót.
-- Tăng thời gian review và tích hợp.
-- Tăng phụ thuộc giữa các thành viên/nhóm.
+- More parts to understand.
+- More variants to verify.
+- Higher risk of missing a spot.
+- Longer reviews and integration.
+- Stronger dependencies across people/teams.
 
-Tách module không phải lúc nào cũng giảm coupling; đôi khi chia thành nhiều dịch vụ riêng tạo thêm hợp đồng mạng, deployment và giám sát phức tạp. **Cần đo sự phụ thuộc ở hành vi thực, không chỉ đếm số lớp hoặc số repository**.
+Splitting modules does not always reduce coupling; splitting into separate services can add network contracts, coordinated deploys, and monitoring overhead. **Measure real behavioral coupling, not class or repository counts.**
 
-### 6.2. Duplication làm quy tắc lệch dần
+### 6.2. Duplication Causes Rules to Drift
 
-Hai đoạn code nhìn giống nhau có thể là hai trường hợp nghiệp vụ khác nhau; không phải mọi duplication đều nên hợp nhất. Nhưng nếu **một quy tắc chung** được sao chép nhiều nơi, các bản sao có thể được sửa không đồng bộ.
+Two similar snippets may represent distinct business cases; not every duplication should merge. Yet when **one shared rule** is copied everywhere, copies drift out of sync.
 
-Ví dụ:
+Example:
 
-- API A cho truy cập nếu trạng thái là `ACTIVE`.
-- API B cho truy cập nếu `ACTIVE` hoặc `TRIAL`.
-- Scheduler C dùng cả điều kiện thời gian hết hạn.
-- Ứng dụng mobile D dùng dữ liệu cache chưa được cập nhật.
+- API A grants access if status is `ACTIVE`.
+- API B grants access if `ACTIVE` or `TRIAL`.
+- Scheduler C also checks expiration timestamps.
+- Mobile app D relies on stale cached data.
 
-Khi Product Owner đổi chính sách thuê bao, nhóm phải tìm nơi nào đang phản ánh **cùng một quyết định nghiệp vụ** rồi thay đổi thống nhất.
+When the Product Owner updates subscription policies, the team must track down every place encoding **that same business decision** and update them consistently.
 
-### 6.3. Thiếu test làm mỗi thay đổi cần kiểm tra lại thủ công
+### 6.3. Missing Tests Turn Every Edit into Manual Re-Verification
 
-Khi một vùng mã không có kiểm chứng đáng tin, Developer không chỉ viết thay đổi. Họ còn phải:
+When a code area lacks trustworthy verification, Developers do more than code the edit. They also have to:
 
-- Dựng lại dữ liệu thử.
-- Nhờ một người biết quy trình chạy thủ công.
-- Kiểm tra tác động tới chức năng liên quan.
-- Chờ môi trường tích hợp hoặc release.
-- Sửa lỗi chỉ phát hiện muộn.
+- Recreate test datasets manually.
+- Ask someone familiar with manual steps to verify.
+- Check impacts on neighboring features.
+- Wait on shared integration or release environments.
+- Fix defects discovered late.
 
-Đây là **chi phí lặp lại** mà đầu tư vào test đúng rủi ro có thể giảm.
+This is **recurring interest** that targeted risk-based testing can reduce.
 
-### 6.4. Hạ tầng phản hồi không tin cậy tạo chi phí chờ
+### 6.4. Unreliable Feedback Infrastructure Creates Wait Costs
 
-Nếu pipeline CI chạy 40 phút nhưng thường đỏ do test flaky, mọi PR có thể phải chạy lại và đợi. Nhóm mất niềm tin vào kết quả, rồi bắt đầu bỏ qua cảnh báo. Chi phí kỹ thuật lúc này gồm cả **thời gian chờ, chuyển ngữ cảnh và nguy cơ đưa lỗi vào dòng mã chung**.
+If a 40-minute CI pipeline regularly fails due to flaky tests, PRs get re-run and stalled. Teams lose trust in results and begin ignoring warnings. Technical cost now includes **waiting, context switching, and risk of merging defects into mainline**.
 
-### 6.5. Dữ liệu và hợp đồng cũ tạo chi phí khó đảo ngược
+### 6.5. Legacy Data and Contracts Create Hard-to-Reverse Costs
 
-Một quyết định định danh người học bằng một mã giả định không đổi có thể trở thành nợ khi sản phẩm hỗ trợ gộp tài khoản, xóa dữ liệu hoặc đồng bộ. Thay đổi dữ liệu thật thường cần kế hoạch migration, tương thích giữa phiên bản, khôi phục và kiểm tra quyền truy cập.
+Identifying learners by an assumed immutable code becomes debt when the product later supports account merging, deletion, or sync. Changing real data usually requires migration plans, cross-version compatibility, recovery options, and permission checks.
 
-**Không thể cứ refactor database production như đổi tên biến.** Những quyết định khó đảo ngược cần được xem xét sớm hơn, ngay cả khi nhu cầu sản phẩm còn xa.
+**You cannot refactor a production database like renaming a local variable.** Hard-to-reverse decisions deserve earlier attention, even when future product needs seem distant.
 
-### 6.6. Nợ tri thức và phụ thuộc tổ chức
+### 6.6. Knowledge Debt and Organizational Dependencies
 
-Chỉ một Developer biết cách triển khai có thể khiến một thay đổi kỹ thuật nhỏ chờ nhiều ngày. Quy trình phê duyệt lặp lại hoặc trách nhiệm mơ hồ cũng tạo chi phí.
+If only one Developer knows how to deploy, minor technical edits stall for days. Repeated approval gates or unclear ownership also impose costs.
 
-Các yếu tố này có thể được gọi là **nợ tri thức, nợ quy trình hoặc nợ kiến trúc** trong thực hành, nhưng không có một hệ phân loại chính thức duy nhất. Điều quan trọng là tìm **cơ chế ảnh hưởng đến khả năng thay đổi**.
+These factors are often called **knowledge debt, process debt, or architectural debt** in practice, though no single universal taxonomy exists. What matters is identifying **mechanisms hindering adaptability**.
 
-## 7. Lãi của nợ không tăng theo một công thức cố định
+## 7. Debt Interest Does Not Grow by a Fixed Formula
 
-### 7.1. Một phép tính minh họa có điều kiện
+### 7.1. A Conditional Illustrative Calculation
 
-Giả sử một module có quy tắc bị lặp lại. Mỗi thay đổi thuộc cùng loại hiện tốn thêm trung bình khoảng **2 giờ** để tìm bản sao, sửa và kiểm chứng so với khi quy tắc được tổ chức tốt.
+Suppose a module has duplicated rules. Each comparable change currently takes about **2 extra hours** to locate copies, edit, and verify compared to well-structured code.
 
-Nhóm dự kiến có **12 thay đổi tương tự** trong vài tháng tới. Công sức refactor và thêm kiểm chứng ước tính **16 giờ**.
+The team expects **12 similar changes** over the next few months. Refactoring and adding tests is estimated at **16 hours**.
 
 ```text
-Chi phí tăng thêm dự kiến (kịch bản đơn giản):
-12 lần thay đổi × 2 giờ/lần = 24 giờ
+Expected extra cost (simplified scenario):
+12 changes × 2 hours/change = 24 hours
 
-Chi phí cải thiện một lần: khoảng 16 giờ
+One-time improvement cost: ~16 hours
 
-Chênh lệch công sức theo giả định:
-24 giờ - 16 giờ = 8 giờ có thể tránh
+Assumed effort difference:
+24 hours - 16 hours = 8 hours potentially avoided
 ```
 
-Đây là **bài toán tư duy**, không phải cam kết tiết kiệm chắc chắn. Kết quả có thể khác vì kích thước công việc, chi phí review, rủi ro migration, lỗi phát sinh, thay đổi nhu cầu hoặc việc ước lượng ban đầu sai.
+This is a **thinking exercise**, not a guaranteed savings pledge. Actual outcomes vary with task size, review time, migration risks, bugs, shifting demand, or misestimation.
 
-Điều quan trọng là **xem xét tần suất chạm vào vùng nợ và chi phí tăng thêm khi chạm**, không chỉ xếp hạng mã theo độ xấu.
+What matters is **examining touch frequency and extra cost per touch**, rather than ranking code purely by ugliness.
 
-### 7.2. Cùng khoản nợ, quyết định khác theo thời hạn
+### 7.2. Same Debt, Different Decision by Horizon
 
-Nếu module sắp bị thay thế sau **hai thay đổi nhỏ**, đầu tư 16 giờ chỉ để tiết kiệm 4 giờ có thể không hợp lý — trừ khi nợ còn kéo theo rủi ro bảo mật hoặc sự cố lớn.
+If the module will be retired after **two minor edits**, investing 16 hours to save 4 hours makes little sense—unless the debt also carries security or major incident risks.
 
-Nếu module là phần lõi dự kiến được sửa **hàng tuần**, trả nợ sớm có thể có giá trị cao hơn và giúp nhiều PBI sau đó hoàn tất nhanh.
+If the module is core code edited **weekly**, repaying earlier may offer high value and speed up many upcoming PBIs.
 
-Một vùng ít thay đổi nhưng có **mức độ nguy hại cao** vẫn có thể cần xử lý ngay. **Tần suất thay đổi không được dùng để bỏ qua rủi ro nghiêm trọng**.
+A rarely edited area carrying **high hazard** may still require immediate fixes. **Change frequency must never excuse ignoring severe risks.**
 
-### 7.3. Tránh tuyên bố chi phí luôn tăng theo cấp số nhân
+### 7.3. Avoid Claiming Costs Always Grow Exponentially
 
-Chi phí thay đổi có thể tăng tuyến tính, tăng theo từng ngưỡng, có lúc ổn định hoặc thậm chí giảm sau một cải tiến khác. Không có quy luật chung rằng mọi hệ thống có nợ kỹ thuật sẽ “tăng lãi kép theo tháng”.
+Change costs can grow linearly, in step changes, plateau, or even fall after unrelated improvements. No universal law says every system with technical debt suffers "monthly compounding interest."
 
-Một mô hình thực tế hơn:
+A more realistic model:
 
-> **Chi phí thay đổi chịu tác động của cấu trúc hiện tại, loại yêu cầu, tần suất thay đổi, chất lượng kiểm chứng, khả năng phối hợp và rủi ro dữ liệu.**
+> **The cost of change is shaped by current structure, requirement type, edit frequency, verification quality, coordination overhead, and data risk.**
 
-Hãy theo dõi **những lần thay đổi có thể so sánh được**, thay vì suy ra quan hệ nhân quả chỉ từ một Sprint chậm.
+Track **comparable changes over time** rather than inferring causality from one slow Sprint.
 
-## 8. Nhận diện nợ kỹ thuật bằng các tín hiệu có thể kiểm tra
+## 8. Identifying Technical Debt via Verifiable Signals
 
-### 8.1. Tín hiệu trong mã và kiến trúc
+### 8.1. Signals in Code and Architecture
 
-- Một quy tắc nghiệp vụ được sửa ở nhiều module mỗi khi thay đổi.
-- Phần mã thường xuyên bị sửa cùng nhau dù chức năng không liên quan trực tiếp.
-- Vòng phụ thuộc khiến không thể kiểm thử hoặc phát hành độc lập.
-- Thay đổi nhỏ kéo theo PR rất lớn.
-- Một module có nhiều điều kiện ngoại lệ và hành vi không được mô tả rõ.
-- Migration hoặc API mới bắt buộc phải giữ nhiều nhánh tương thích quá lâu.
-- Khu vực cũ không ai tự tin sửa vì chưa có test bảo vệ.
-- Có nhiều “cổng” phê duyệt kỹ thuật cho thay đổi đơn giản.
+- One business rule requires edits across multiple modules every time it changes.
+- Unrelated code areas frequently change together.
+- Circular dependencies prevent independent testing or release.
+- Small feature tweaks require huge PRs.
+- A module accumulates many special cases with poorly documented behavior.
+- Migrations or new APIs force maintaining multiple compatibility branches too long.
+- Nobody dares touch an old area because it lacks protective tests.
+- Simple changes pass through multiple technical approval gates.
 
-Các tín hiệu này **mời đội điều tra**, không phải bằng chứng đủ để kết luận ngay phải viết lại module.
+These signals **invite investigation**, not an automatic verdict to rewrite the module.
 
-### 8.2. Tín hiệu trong luồng công việc
+### 8.2. Signals in Workflow
 
-- PBI có tuổi công việc cao khi chạm một khu vực mã cụ thể.
-- Nhiều PR chờ một reviewer hoặc người vận hành duy nhất.
-- Build/test thường đỏ và phải chạy lại nhiều lần.
-- Nhiều PBI chưa đạt Definition of Done vào cuối Sprint vì tích hợp muộn.
-- Cùng loại lỗi hồi quy xuất hiện sau mỗi lần thay đổi chính sách.
-- Nhiều việc “mới làm được một phần” mở song song, gây chuyển ngữ cảnh.
-- Việc vận hành/sửa lỗi khẩn liên tục chiếm năng lực của nhóm.
+- PBIs show high work item age whenever touching a specific code area.
+- PRs queue behind a single reviewer or operator.
+- Builds/tests fail frequently and require repeated re-runs.
+- PBIs fail Definition of Done at Sprint end due to late integration.
+- The same category of regression bug recurs after every policy change.
+- Multiple "half-done" items stay open concurrently, causing context switching.
+- Urgent ops/hotfixes continually consume team capacity.
 
-Tín hiệu dòng chảy chịu ảnh hưởng của nhiều yếu tố. Ví dụ PBI chậm có thể do **yêu cầu chưa rõ hoặc phụ thuộc pháp lý**, không nhất thiết do code.
+Flow signals reflect multiple causes. Slow PBIs might stem from **unclear requirements or legal dependencies**, not necessarily code.
 
-### 8.3. Quan sát “hotspot” thay vì đọc ngẫu nhiên mọi file
+### 8.3. Watch "Hotspots" Instead of Reading Random Files
 
-Một **hotspot** có thể được hình dung là vùng mã vừa:
+A **hotspot** can be pictured as a code area that is both:
 
-1. **Thay đổi thường xuyên**, hoặc nằm trên đường của nhiều PBI.
-2. **Khó hiểu, dễ lỗi, phụ thuộc cao hoặc mất nhiều công sức sửa**.
+1. **Changed frequently**, or sitting in the path of many PBIs.
+2. **Hard to understand, bug-prone, tightly coupled, or costly to modify**.
 
-Khi hai đặc điểm cùng xuất hiện, nhóm có thể tìm cơ hội cải tiến mang lại lợi ích lặp lại. Một file rất phức tạp nhưng nhiều năm không đổi có thể ít cấp thiết hơn file vừa phức tạp vừa bị sửa mỗi Sprint.
+When both traits coincide, improvements yield repeated returns. A highly complex file untouched for years is less urgent than a complex file edited every Sprint.
 
-Phân tích lịch sử commit, lỗi và luồng công việc có thể hỗ trợ, nhưng cần xem **bối cảnh sản phẩm và độ tin cậy của dữ liệu**. Không đánh giá một người kém chỉ vì tên họ xuất hiện trong nhiều commit sửa lỗi.
+Analyzing commit history, bugs, and workflow can help, provided you weigh **product context and data reliability**. Never judge an individual poorly simply because their name appears in many bug-fix commits.
 
-## 9. Xây “sổ nợ kỹ thuật” đủ dùng
+## 9. Building a Good-Enough "Debt Register"
 
-**Debt register** là cách ghi lại những khoản nợ đáng quan tâm. Nó có thể nằm trong backlog, hệ thống issue hoặc một bảng nhỏ; Scrum không bắt buộc tạo artifact tên này.
+A **debt register** logs noteworthy debt items. It can live inside the backlog, an issue tracker, or a compact table; Scrum mandates no artifact by this name.
 
-### 9.1. Mỗi khoản nợ nên trả lời bảy câu hỏi
+### 9.1. Seven Questions Every Debt Entry Should Answer
 
-1. **Vùng nào đang gây trở ngại?** Module, luồng nghiệp vụ, dữ liệu hoặc quy trình.
-2. **Tình trạng thực tế là gì?** Điều kiện thiết kế nào đang tồn tại.
-3. **Ảnh hưởng cụ thể?** Tăng thời gian sửa, lỗi, chờ review hay rủi ro chất lượng nào.
-4. **Bằng chứng?** Hai PR vừa qua, sự cố, thời gian chờ, ví dụ cần sửa nhiều nơi.
-5. **Nếu không xử lý?** Những thay đổi sắp tới chịu tác động ra sao và đến mức nào.
-6. **Có những phương án nào?** Trả ngay, trả từng phần, kiểm soát rủi ro tạm thời hoặc giữ nguyên.
-7. **Khi nào xem lại?** Khi có PBI liên quan, khi thay đổi quy mô, khi sắp release hoặc theo ngày đánh giá phù hợp.
+1. **Where is the obstacle?** Module, business flow, data, or process.
+2. **What is the actual condition?** Which design reality exists today?
+3. **What is the concrete impact?** Extra edit time, defects, review queues, or quality risks.
+4. **What is the evidence?** Recent two PRs, incidents, wait times, multi-spot edit examples.
+5. **What if unaddressed?** How and how severely upcoming work is affected.
+6. **What options exist?** Fix now, fix incrementally, mitigate risk temporarily, or leave as is.
+7. **When to revisit?** Before related PBIs, at scale thresholds, before releases, or at a scheduled review.
 
-### 9.2. Ví dụ debt register
+### 9.2. Example Debt Register
 
-| Mã | Khoản nợ/cơ chế | Bằng chứng và tác động | Hướng xử lý | Khi nào đánh giá lại |
+| ID | Debt item / mechanism | Evidence and impact | Handling direction | When to re-evaluate |
 | --- | --- | --- | --- | --- |
-| **TD-01** | Quy tắc quyền truy cập khóa bị sao chép ở bốn API | Một lần thêm gói học bỏ sót một endpoint; tăng rủi ro dữ liệu | Viết kiểm thử API, tạo chính sách quyền thống nhất, di chuyển từng endpoint | Trước PBI thêm loại thuê bao |
-| **TD-02** | Test CI cho tiến độ học không ổn định | Nhiều PR phải chạy lại; chờ review tăng | Cố định clock/dữ liệu, điều tra race condition, đo tỷ lệ flaky | Trong Sprint kế tiếp |
-| **TD-03** | Chỉ một người biết migration dữ liệu tiến độ | Release phụ thuộc lịch một thành viên | Pairing, runbook, rehearsal với dữ liệu thử, phân quyền dự phòng | Trước thay đổi schema |
-| **TD-04** | Giao diện có logic chọn bài trùng với backend | Trường hợp hoàn tất khóa cho kết quả khác nhau | Di chuyển quyết định nghiệp vụ về hợp đồng phù hợp, test tích hợp | Khi làm PBI cải thiện tiếp tục học |
+| **TD-01** | Course access rule copied across four APIs | One tier addition missed an endpoint; elevated data risk | Write API tests, unify policy, migrate endpoint by endpoint | Before PBI adding subscription tier |
+| **TD-02** | Unstable CI tests for learning progress | Multiple PRs re-run; review waits rising | Stabilize clocks/data, investigate race conditions, track flake rate | Next Sprint |
+| **TD-03** | Only one person knows progress data migrations | Releases depend on one member's schedule | Pairing, runbook, dry runs with test data, backup permissions | Before schema changes |
+| **TD-04** | UI duplicates lesson-selection logic from backend | Course completion edge cases give divergent results | Move business decision behind proper contract, add integration tests | During PBI improving continue-learning |
 
-Những mã và sự kiện trên **hoàn toàn minh họa**. Đội không cần ghi hàng trăm hạng mục cho từng cảnh báo lint. Chọn những khoản nợ có tác động đủ rõ để ra quyết định.
+These IDs and events are **purely illustrative**. Do not log hundreds of items for every lint warning. Pick debts with clear enough impact to drive decisions.
 
-### 9.3. Ai “sở hữu” khoản nợ?
+### 9.3. Who "Owns" Debt?
 
-Có thể chỉ định một người **theo dõi thông tin và nhắc xem lại**, nhưng việc xử lý là trách nhiệm cộng tác:
+You may assign one person to **track updates and prompt reviews**, yet resolution is collaborative:
 
-- **Developers** có chuyên môn để phân tích cấu trúc, rủi ro và phương án.
-- **Product Owner** trong Scrum chịu trách nhiệm tối đa hóa giá trị sản phẩm và thứ tự Product Backlog.
-- **Scrum Master** hỗ trợ hiệu quả của Scrum Team, giúp tháo gỡ trở ngại do hệ thống làm việc tạo ra.
-- **Người có chuyên môn vận hành, bảo mật, dữ liệu** tham gia khi rủi ro cần.
-- **Stakeholder** cần thông tin về tác động và lựa chọn, không nhất thiết được yêu cầu đọc mọi chi tiết mã.
+- **Developers** bring expertise to analyze structure, risks, and options.
+- **Product Owner** in Scrum is accountable for maximizing product value and ordering the Product Backlog.
+- **Scrum Master** supports Scrum Team effectiveness and helps remove systemic impediments.
+- **Operations, security, and data specialists** engage where risks require.
+- **Stakeholders** need impact and trade-off visibility, not necessarily code-level walkthroughs.
 
-**Không nên gán khoản nợ cho “người viết đoạn mã cũ” như một hình thức đổ lỗi.** Quyết định cũ có thể hợp lý với thông tin cũ.
+**Never pin debt on "whoever wrote the old code" as blame.** Old decisions may have been sound given old information.
 
-## 10. Ưu tiên khoản nợ nào?
+## 10. Which Debt Should Be Prioritized?
 
-### 10.1. Đặt nợ cạnh giá trị và rủi ro sản phẩm
+### 10.1. Place Debt Alongside Product Value and Risk
 
-Một khoản nợ nên được ưu tiên nếu nó:
+Prioritize a debt item when it:
 
-- **Chặn hoặc làm chậm nhiều PBI giá trị cao** sắp đến.
-- **Tăng khả năng lỗi nghiêm trọng** về tiền, dữ liệu, quyền truy cập hoặc an toàn.
-- **Tạo hàng chờ lặp lại** do chỉ một người hoặc một công cụ có thể xử lý.
-- **Làm thay đổi ngày càng khó dự báo** khiến đội không thể giao Increment nhỏ.
-- **Gây sự cố vận hành lặp lại** hoặc làm phục hồi chậm.
-- **Khiến kiểm chứng rủi ro không đáng tin**, ví dụ suite bắt buộc thường flaky.
-- Có **chi phí xử lý tương đối nhỏ** so với chi phí lặp lại dự kiến.
+- **Blocks or slows multiple high-value PBIs** arriving soon.
+- **Raises likelihood of severe defects** involving money, data, permissions, or safety.
+- **Creates recurring queues** due to a single person or tool bottleneck.
+- **Makes changes unpredictable**, stopping the team from delivering small Increments.
+- **Causes recurring operational incidents** or slow recovery.
+- **Makes risk verification unreliable**, such as flaky mandatory suites.
+- Has a **relatively small fix cost** compared to expected recurring costs.
 
-Ngược lại, một tên lớp chưa thật đẹp trong module ít thay đổi, dễ hiểu, không gây lỗi và không nằm trên đường phát triển gần hạn có thể được **hoãn hoặc xử lý khi chạm tới**.
+Conversely, an awkward class name in a rarely changed, understandable, bug-free module outside near-term roadmaps can be **deferred or cleaned when touched**.
 
-### 10.2. Ma trận quyết định thực hành
+### 10.2. Practical Decision Matrix
 
-| Tác động/khả năng phát sinh | Thấp | Cao |
+| Impact / likelihood of surfacing | Low | High |
 | --- | --- | --- |
-| **Rủi ro thấp** | Theo dõi hoặc xử lý khi chạm | Cải tiến từng phần để giảm chờ và lặp lại |
-| **Rủi ro cao** | Giảm thiểu bằng kiểm soát, xét yêu cầu bắt buộc | Ưu tiên xử lý, làm rõ phương án an toàn trước khi mở rộng |
+| **Low risk** | Monitor or fix when touched | Improve incrementally to cut waits and rework |
+| **High risk** | Mitigate with controls; check mandatory rules | Prioritize resolution; establish safe path before expanding |
 
-Ma trận chỉ giúp mở cuộc trao đổi. **Rủi ro bảo mật nghiêm trọng có thể cần xử lý ngay ngay cả khi chưa biết xác suất**, vì hậu quả hoặc nghĩa vụ tuân thủ không cho phép đợi một phép chấm điểm cơ học.
+The matrix only sparks conversation. **Severe security risks may require immediate fixes even with unknown probability**, as consequences or compliance obligations forbid waiting for mechanical scoring.
 
-### 10.3. Câu hỏi về thời điểm trả nợ
+### 10.3. Questions About Repayment Timing
 
-- Có PBI nào trong **Now/Next** sắp chạm vùng mã này?
-- Nếu trả nợ sau PBI ấy, có phải làm lại phần vừa xây?
-- Trả trước có giúp nhiều hạng mục cùng hưởng lợi?
-- Có thể xây một kiểm tra an toàn nhỏ trước rồi trả dần?
-- Hệ thống có chuẩn bị thay thế/đóng bỏ không?
-- Có deadline pháp lý, bảo mật hoặc tích hợp đối tác?
-- Việc trả nợ có thể tạo rủi ro migration hoặc ngắt dịch vụ lớn không?
-- Có phương án thay đổi nhỏ rẻ và an toàn hơn một lần viết lại toàn bộ không?
+- Do any **Now/Next** PBIs touch this code area soon?
+- If repaid after that PBI, will we rework what we just built?
+- Does paying upfront benefit multiple upcoming items?
+- Can we build a small safety check first and pay down gradually?
+- Is the system slated for retirement/replacement?
+- Are there legal, security, or partner deadlines?
+- Does repayment introduce major migration or outage risk?
+- Is there a smaller, safer change cheaper than a full rewrite?
 
-### 10.4. Không bắt buộc “mỗi Sprint phải dành X% cho nợ”
+### 10.4. No Rule Requires "Dedicating X% of Every Sprint to Debt"
 
-Một số đội thử dành một phần năng lực đều đặn cho cải tiến kỹ thuật; đây là **chính sách thử nghiệm của đội**, không phải tỷ lệ bắt buộc trong Scrum, XP hay Lean.
+Some teams experiment with reserving steady capacity for technical improvements; that is a **team experiment policy**, not a mandatory quota in Scrum, XP, or Lean.
 
-Một Sprint cần xử lý lỗ hổng nghiêm trọng có thể phải ưu tiên phần lớn năng lực vào chất lượng. Sprint khác có thể hầu như không có việc trả nợ riêng vì các cải tiến được thực hiện ngay trong PBI.
+One Sprint facing a severe vulnerability may dedicate most capacity to quality. Another Sprint may need almost no separate debt items because improvements happen directly inside PBIs.
 
-Điều quan trọng là **nợ có cơ chế được nhìn thấy và quyết định**, không tự động bị đẩy xuống cuối bởi KPI số tính năng.
+What matters is having a **mechanism making debt visible and decidable**, rather than letting feature-count KPIs bury it permanently.
 
-## 11. Ba chiến lược: trả ngay, trả khi chạm, chấp nhận có kiểm soát
+## 11. Three Strategies: Pay Now, Pay When Touched, Controlled Acceptance
 
-### 11.1. Trả ngay khi rủi ro hoặc chi phí sắp rất lớn
+### 11.1. Pay Now When Risk or Upcoming Cost Is High
 
-Phù hợp khi:
+Appropriate when:
 
-- Có rủi ro nghiêm trọng đối với người dùng.
-- Một khoản nợ chặn nhiều hạng mục sắp triển khai.
-- Việc tiếp tục xây trên cấu trúc hiện tại sẽ khiến migration khó hơn đáng kể.
-- Chỉ một lần cải tiến nhỏ đã giảm lỗi hoặc chờ đáng kể.
+- Users face serious risk.
+- A debt item blocks several upcoming items.
+- Building further on the current structure makes migration drastically harder.
+- One small improvement sharply reduces defects or wait times.
 
-**Trả ngay không có nghĩa bỏ qua quyết định phát hành hay phê duyệt cần thiết**. Phải thiết kế phương án an toàn và có khả năng khôi phục.
+**"Pay now" never bypasses release decisions or required approvals.** Design a safe, recoverable plan.
 
-### 11.2. Trả khi chạm (*opportunistic refactoring*)
+### 11.2. Pay When Touched (*Opportunistic Refactoring*)
 
-Khi một PBI mới cần sửa vùng mã có nợ:
+When a new PBI modifies a debt-ridden area:
 
-1. Làm rõ yêu cầu mới và hợp đồng hiện có.
-2. Bổ sung kiểm chứng đủ tin cậy cho hành vi cần giữ.
-3. Refactor một bước nhỏ giúp thay đổi dễ hơn.
-4. Thực hiện hành vi mới.
-5. Chạy test và tích hợp sớm.
-6. Ghi lại phần nợ còn lại nếu cần.
+1. Clarify the new requirement and existing contract.
+2. Add reliable checks for behavior that must hold.
+3. Refactor one small step to make the edit easier.
+4. Implement the new behavior.
+5. Run tests and integrate early.
+6. Note remaining debt if needed.
 
-Điều này tránh mở một “dự án dọn dẹp” không có điểm kết thúc. Nhưng cũng cần tránh **phình phạm vi**: không tiện tay sửa toàn bộ codebase khi một PBI nhỏ đang cần giao.
+This avoids endless "cleanup projects." Still guard against **scope creep**: do not refactor the entire codebase while trying to ship one small PBI.
 
-### 11.3. Chấp nhận có kiểm soát
+### 11.3. Controlled Acceptance
 
-Đôi khi việc hoãn hợp lý:
+Sometimes deferring is sensible:
 
-- Vùng mã ổn định, hiếm thay đổi.
-- Sản phẩm sắp rút bỏ phần tương ứng.
-- Chi phí migration cao hơn chi phí rủi ro trong thời hạn liên quan.
-- Có biện pháp giảm thiểu đủ tin cậy và rõ người theo dõi.
+- The code area is stable and rarely touched.
+- The corresponding product capability is being retired.
+- Migration costs exceed risk costs over the relevant horizon.
+- Reliable mitigations and a clear watcher are in place.
 
-Khi đó, hãy ghi **lý do, rủi ro chấp nhận, điều kiện khiến phải xem lại và giới hạn thời gian phù hợp**. Đừng dùng “chấp nhận nợ” để che một vi phạm bảo mật đang cần xử lý.
+Document **rationale, accepted risks, triggers demanding re-review, and an appropriate time horizon**. Never label an unaddressed active security breach "accepted debt."
 
-### 11.4. Cách quyết định không phải chọn một lần mãi mãi
+### 11.4. Decisions Are Not Made Once Forever
 
-Một khoản nợ ít ưu tiên hôm nay có thể trở nên quan trọng khi backlog thay đổi, nhóm người dùng tăng hoặc có một sự cố mới. Quyết định phải **được kiểm tra và thích ứng** cùng sản phẩm, đúng tinh thần Agile.
+Low-priority debt today can become urgent when the backlog shifts, user volume grows, or an incident strikes. Decisions must be **inspected and adapted** alongside the product, true to Agile.
 
-## 12. Refactoring: trả nợ mà không thay đổi hành vi ngoài ý muốn
+## 12. Refactoring: Repaying Debt Without Unintended Behavior Changes
 
-### 12.1. Refactoring là gì?
+### 12.1. What Is Refactoring?
 
-Theo cách hiểu được phổ biến trong sách *Refactoring* của Martin Fowler, **refactoring** là thay đổi cấu trúc bên trong mã mà **không thay đổi hành vi bên ngoài đã xác định**.
+As popularized in Martin Fowler's *Refactoring*, **refactoring** changes internal code structure **without altering defined external behavior**.
 
-Ví dụ:
+Examples:
 
-- Đổi tên method để diễn đạt ý định.
-- Tách một quy tắc lặp lại thành hàm/chính sách chung.
-- Giảm phụ thuộc giữa module thông qua một interface có ý nghĩa.
-- Di chuyển logic khỏi lớp giao diện về ranh giới nghiệp vụ phù hợp.
-- Loại bỏ trạng thái dùng chung không cần thiết.
+- Renaming a method to express intent.
+- Extracting a duplicated rule into a shared helper/policy.
+- Decoupling modules through a meaningful interface.
+- Moving business logic out of UI layers into proper domain boundaries.
+- Eliminating unneeded shared state.
 
-**Thêm một quy tắc bảo mật mới** là thay đổi hành vi, không phải refactoring thuần túy. Có thể làm cùng đợt nhưng nên phân biệt để review và kiểm thử đúng.
+**Adding a new security rule** is a behavior change, not pure refactoring. They can occur in the same effort, yet should be distinguished for proper review and testing.
 
-### 12.2. Đường đi an toàn
+### 12.2. Safe Path
 
 ```mermaid
 flowchart TD
-    A["Nhận diện vùng nợ và thay đổi cần làm"] --> B["Xác định hợp đồng hiện có"]
-    B --> C["Bổ sung characterization / unit / integration tests"]
-    C --> D["Thay đổi cấu trúc nhỏ, dễ review"]
-    D --> E["Chạy CI và kiểm chứng phù hợp"]
-    E --> F{"Hành vi còn đúng và rủi ro kiểm soát được?"}
-    F -->|Không| G["Dừng, hoàn tác hoặc điều chỉnh"]
+    A["Identify debt area and needed change"] --> B["Clarify existing contracts"]
+    B --> C["Add characterization / unit / integration tests"]
+    C --> D["Make small, reviewable structural change"]
+    D --> E["Run CI and appropriate checks"]
+    E --> F{"Behavior intact and risk controlled?"}
+    F -->|No| G["Stop, revert, or adjust"]
     G --> C
-    F -->|Có| H["Tích hợp thay đổi"]
-    H --> I["Thực hiện lát cắt tiếp theo và quan sát"]
-    I --> J["Xem khoản nợ còn lại / cập nhật backlog"]
+    F -->|Yes| H["Integrate change"]
+    H --> I["Deliver next slice and observe"]
+    I --> J["Review remaining debt / update backlog"]
 ```
 
-Sơ đồ là **một luồng tư duy**, không phải quy trình cố định với các cuộc họp mới. Nhóm có thể gộp hoặc tách bước tùy rủi ro và công cụ.
+This diagram is a **thinking flow**, not a rigid process adding new meetings. Teams combine or split steps based on risk and tooling.
 
-### 12.3. Characterization test với mã cũ
+### 12.3. Characterization Tests for Legacy Code
 
-Khi kế thừa module không có tài liệu đầy đủ, **characterization test** ghi lại cách mã đang hoạt động để giúp hiểu và giữ hành vi trong lúc thay đổi cấu trúc.
+When inheriting an undocumented module, **characterization tests** capture how code currently behaves to help understand and preserve behavior during structural edits.
 
-Tuy nhiên:
+However:
 
-- Test có thể ghi nhận cả **hành vi đang sai**.
-- Phải phân biệt những hành vi cần giữ với lỗi cần sửa.
-- Những rủi ro như phân quyền cần có **yêu cầu đúng mong muốn** từ nguồn đáng tin.
-- Không để test mô tả hành vi cũ ngăn sửa một lỗi đã được xác nhận.
+- Tests may capture **existing bugs**.
+- Distinguish behavior to preserve from defects needing fixes.
+- Risks like authorization require **confirmed intended behavior** from trusted sources.
+- Never let tests describing legacy quirks block fixing confirmed bugs.
 
-**Characterization test là bản đồ của hiện trạng, không tự động là nguồn sự thật nghiệp vụ.**
+**Characterization tests map the current state; they are not automatically business truth.**
 
-## 13. Ví dụ Java: hợp nhất quy tắc quyền truy cập bị trùng
+## 13. Java Example: Consolidating Duplicated Access Rules
 
-Giả sử ứng dụng hiện có hai API cùng viết điều kiện:
+Suppose the app currently has two APIs repeating a condition:
 
 ```java
-// API xem bài học
+// View lesson API
 if (enrollment != null && "ACTIVE".equals(enrollment.status())) {
     return lessonService.loadLesson(lessonId);
 }
 
-// API tiếp tục bài học
+// Resume lesson API
 if (enrollment != null && "ACTIVE".equals(enrollment.status())) {
     return progressService.resume(courseId);
 }
 ```
 
-Hai đoạn trên **chỉ là ví dụ rút gọn**. Chúng chưa cho biết cách xác thực danh tính hay các điều kiện bảo mật khác, nên không được sao chép vào production như mã phân quyền hoàn chỉnh. Nhưng có thể thấy **một quy tắc trạng thái thuê bao đang lặp lại**. Khi sản phẩm thêm trạng thái `TRIAL` hoặc giới hạn theo ngày, hai đoạn dễ lệch nhau.
+Both snippets are **abbreviated examples**. They omit identity authentication and other security checks, so never copy them into production as complete authorization code. Still, you can see **a duplicated subscription-status rule**. Once the product adds `TRIAL` or date bounds, the two copies easily drift.
 
-### 13.1. Tách chính sách thuần, mô tả giả định
+### 13.1. Extract a Pure Policy, State Assumptions
 
-Giả sử quy tắc nghiệp vụ đã được làm rõ:
+Suppose business rules are clarified:
 
-- Chỉ người học có enrollment đang hoạt động mới có quyền sử dụng nội dung tương ứng.
-- `accessEndsAt == null` nghĩa là enrollment hiện không có mốc hết hạn.
-- Nếu có mốc hết hạn, quyền dừng **tại** mốc đó.
-- Kiểm tra **enrollment thực sự thuộc tài khoản và khóa yêu cầu** phải được thực hiện ở ranh giới phù hợp ngoài ví dụ này.
+- Only learners with usable active enrollments may access corresponding content.
+- `accessEndsAt == null` means the enrollment currently has no expiration date.
+- If an expiration exists, access stops **at** that instant.
+- Verifying **the enrollment truly belongs to the authenticated account and requested course** happens at an appropriate boundary outside this snippet.
 
-Một chính sách nhỏ dùng Java 17+:
+A small policy in Java 17+:
 
 ```java
 import java.time.Instant;
@@ -523,11 +523,11 @@ public final class CourseAccessPolicy {
 }
 ```
 
-Đội có thể cho hai API gọi cùng một chính sách sau khi **xác minh cách lấy enrollment đáng tin**. Tách quy tắc không tự động làm hệ thống an toàn nếu client vẫn có thể gửi enrollment của tài khoản khác.
+The team can have both APIs invoke this shared policy after **verifying how enrollment is fetched from trusted sources**. Extracting a rule does not automatically secure the system if clients can still pass another account's enrollment.
 
-### 13.2. Unit test làm rõ ranh giới
+### 13.2. Unit Tests Clarify Boundaries
 
-Ví dụ dùng **JUnit Jupiter**:
+Example using **JUnit Jupiter**:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -564,648 +564,648 @@ class CourseAccessPolicyTest {
 }
 ```
 
-Các test kiểm chứng **quy tắc thuần** trong ví dụ. Đội vẫn cần:
+These tests verify the **pure rule** in the example. The team still needs:
 
-- Test API rằng tài khoản B **không truy cập dữ liệu của A**.
-- Test rằng enrollment thuộc đúng khóa cần mở.
-- Kiểm tra cùng kết quả ở các đường truy cập khác nhau.
-- Kiểm tra dữ liệu lịch sử và migration nếu có.
-- Tuân thủ Definition of Done và chính sách bảo mật phù hợp.
+- API tests confirming account B **cannot access A's data**.
+- Tests verifying the enrollment matches the target course.
+- Consistent outcomes verified across all entry points.
+- Checks on historical data and migrations if applicable.
+- Compliance with Definition of Done and security policies.
 
-### 13.3. Vì sao đây là trả nợ hữu ích?
+### 13.3. Why Is This Useful Debt Repayment?
 
-Trước khi hợp nhất, đổi quy tắc có thể cần sửa nhiều nơi. Sau khi thống nhất **một chính sách chung có test**, thay đổi quy tắc được cô lập hơn và có phản hồi nhanh. Nhưng cải tiến chỉ thực sự tạo lợi ích khi **hai API đã dùng chính sách ấy, các trường hợp cũ được giữ, và không phát sinh một cơ chế truy cập khác ngoài tầm kiểm soát**.
+Before unifying, changing a rule meant editing multiple places. With **one test-backed shared policy**, rule edits are isolated with fast feedback. Yet the improvement yields real benefits only once **both APIs actually use the policy, legacy cases remain intact, and no stray access path bypasses it**.
 
-Không nên tạo một framework phân quyền mới với hàng chục lớp khi nhu cầu hiện tại chỉ cần một chính sách nhỏ và hợp đồng rõ.
+Do not build a new authorization framework with dozens of classes when current needs require only one small policy and a clear contract.
 
-## 14. Những kỹ thuật giảm chi phí thay đổi ở cấp kiến trúc
+## 14. Architectural Techniques to Lower Change Costs
 
-### 14.1. Tạo ranh giới thay đổi ổn định
+### 14.1. Build Stable Change Boundaries
 
-Một ranh giới tốt giúp đổi một quyết định mà ít phần khác cần biết. Ví dụ:
+A clean boundary lets one decision change with minimal ripple elsewhere. For example:
 
-- API chỉ công bố hợp đồng cần thiết cho người gọi.
-- Quy tắc nghiệp vụ quan trọng có vị trí rõ để kiểm chứng.
-- Logic đọc/ghi dữ liệu không bị lặp ngoài các module không liên quan.
-- Thay đổi biểu diễn dữ liệu nội bộ không buộc tất cả client đổi ngay.
-- Những điểm tích hợp bên ngoài có cách kiểm thử hợp đồng.
-- Cấu trúc module phản ánh **lý do thay đổi** thay vì chỉ chia theo công nghệ.
+- APIs expose only contracts callers need.
+- Key business rules sit in clear, testable locations.
+- Data read/write logic is not duplicated across unrelated modules.
+- Internal representation changes do not force immediate edits across all clients.
+- External integration points have contract tests.
+- Module structure mirrors **reasons to change** rather than pure tech layers.
 
-Đừng biến mục tiêu này thành “càng nhiều abstraction càng tốt”. **Abstraction không có nhu cầu rõ cũng tạo chi phí học và sửa**.
+Never turn this goal into "maximize abstractions." **Abstractions without clear demand also add learning and maintenance costs.**
 
-### 14.2. Seam: điểm có thể thay đổi một phần mà không làm hỏng toàn hệ thống
+### 14.2. Seam: A Spot Where One Part Changes Without Breaking the Whole
 
-Một *seam* là vị trí có thể thay thế hoặc thay đổi hành vi mà không phải sửa nhiều phần khác đồng thời. Ví dụ:
+A *seam* is a point where behavior can be swapped or altered without editing many other components simultaneously. Examples:
 
-- Interface truy cập dữ liệu cho phép kiểm tra quy tắc với dữ liệu giả rồi đổi triển khai.
-- Adapter API đối tác cô lập format/timeout của hệ thống ngoài.
-- Feature flag có kiểm soát cho phép bật một lát cắt đã kiểm chứng với nhóm phù hợp.
-- Một lớp chuyển đổi tương thích giúp API cũ/mới cùng hoạt động trong giai đoạn migration.
+- Data-access interfaces allowing rule tests with test doubles before swapping implementations.
+- Partner API adapters isolating external formats/timeouts.
+- Controlled feature flags enabling verified slices for selected cohorts.
+- Compatibility translation layers keeping old/new APIs running during migrations.
 
-Không nên tạo seam chỉ để “dự phòng tương lai” không có bằng chứng. Đặt seam vào **ranh giới nhiều khả năng thay đổi hoặc có rủi ro đáng kể**.
+Do not add seams purely "for the future" without evidence. Place seams at **boundaries likely to change or carrying major risk**.
 
-### 14.3. Thay thế tăng dần thay vì viết lại toàn bộ
+### 14.3. Incremental Replacement Instead of Full Rewrites
 
-Khi một phần hệ thống thật sự cần thay, đội có thể dùng cách **thay thế tăng dần (*strangler-style migration*)**:
+When part of a system truly needs replacement, use **incremental strangler-style migration**:
 
-1. Xác định hành vi/luồng người dùng nhỏ cần di chuyển.
-2. Đặt điểm định tuyến hoặc adapter rõ và có kiểm chứng.
-3. Chạy song song phần cũ/phần mới trong giới hạn an toàn khi cần.
-4. Di chuyển một lát cắt đã kiểm chứng.
-5. Quan sát lỗi, dữ liệu, hiệu năng và kết quả thực.
-6. Loại phần cũ khi không còn phụ thuộc.
+1. Identify a small user flow/behavior to move.
+2. Place a clear, verified routing seam or adapter.
+3. Run old/new paths in parallel within safe limits if needed.
+4. Migrate one verified slice.
+5. Monitor errors, data, performance, and real results.
+6. Remove the legacy path once zero dependents remain.
 
-**Không có nghĩa phải triển khai hai hệ thống song song vô thời hạn.** Thời gian duy trì hai đường có thể tự tạo nợ mới; cần kế hoạch loại bỏ và tiêu chí hoàn tất.
+**This does not mean running two parallel systems indefinitely.** Maintaining dual paths long-term creates new debt; set removal plans and completion criteria.
 
-### 14.4. Migration dữ liệu thường cần cách xử lý riêng
+### 14.4. Data Migrations Usually Need Special Handling
 
-Với dữ liệu tiến độ học:
+For learning progress data:
 
-- Xác định nguồn dữ liệu đúng và phiên bản schema.
-- Đánh giá dữ liệu cũ có thiếu trường hoặc sai quy tắc.
-- Lập kế hoạch đọc/ghi tương thích trong thời gian chuyển đổi.
-- Dùng bản sao dữ liệu thử phù hợp, tránh lộ dữ liệu thật.
-- Kiểm tra số bản ghi, tính nhất quán, quyền truy cập và trường hợp lỗi.
-- Chuẩn bị rollback hoặc phương án khôi phục theo tính khả thi.
-- Đánh giá thời điểm tắt code tương thích cũ.
+- Identify authoritative data sources and schema versions.
+- Inspect legacy records for missing fields or rule violations.
+- Plan compatible read/write handling during transitions.
+- Test on safe representative copies without exposing real personal data.
+- Verify record counts, consistency, permissions, and error cases.
+- Prepare rollback or recovery paths suited to feasibility.
+- Decide when to retire legacy compatibility code.
 
-**Không lấy “refactor từng bước” làm lý do bỏ qua rủi ro không thể đảo ngược**. Migration nhiều dữ liệu hoặc tiền bạc có thể cần review chuyên sâu và diễn tập trước khi chạy thật.
+**Never invoke "incremental refactoring" to ignore irreversible risks.** High-volume or financial migrations may require deep reviews and dry runs before live execution.
 
-## 15. Kiểm thử, CI và công cụ phản hồi ảnh hưởng đến “lãi” của nợ
+## 15. How Testing, CI, and Feedback Tools Affect Debt "Interest"
 
-### 15.1. Thiếu kiểm thử biến mỗi thay đổi thành lần dò xét mới
+### 15.1. Missing Tests Turn Every Edit into a Fresh Investigation
 
-Nếu một API chưa có kiểm thử phân quyền, mỗi PBI liên quan tới tài khoản có thể cần chạy thủ công cả luồng đăng nhập A/B, gói hết hạn và dữ liệu cũ. Điều này vừa tốn thời gian vừa dễ bỏ sót.
+Without API authorization tests, every account-related PBI might force manual runs of A/B logins, expired plans, and legacy records—slow and error-prone.
 
-Một bộ kiểm tra phù hợp:
+A balanced suite:
 
-- **Unit test** cho quy tắc thuần.
-- **Integration/API test** cho xác thực và truy cập dữ liệu.
-- **Contract test** cho giao diện giữa các thành phần.
-- **E2E test chọn lọc** cho hành trình quan trọng.
-- **Quan sát sau phát hành** để phát hiện tác dụng phụ.
+- **Unit tests** for pure rules.
+- **Integration/API tests** for authentication and data access.
+- **Contract tests** for component interfaces.
+- **Selective E2E tests** for critical journeys.
+- **Post-release observability** to spot side effects.
 
-Không nên chỉ tăng line coverage. **Test chỉ có ích nếu nó bảo vệ hành vi hoặc rủi ro đúng**.
+Never chase raw line coverage. **Tests help only when they guard the right behaviors or risks.**
 
-### 15.2. CI giảm lãi khi phản hồi đáng tin
+### 15.2. CI Cuts Interest Only When Feedback Is Trustworthy
 
-Một pipeline tốt giúp biết nhanh liệu thay đổi đã phá hợp đồng nào. Khi các bước tự động hóa chạy ổn định, đội không cần tái tạo kiểm chứng thủ công cho mọi PR.
+A healthy pipeline quickly reveals whether edits broke any contracts. When automated checks run reliably, teams avoid manual re-verification on every PR.
 
-Nhưng CI chậm, thường flaky hoặc bị bỏ qua có thể chính nó trở thành nguồn nợ:
+Yet a slow, flaky, or ignored CI pipeline becomes its own source of debt:
 
-- PR chờ kết quả quá lâu.
-- Developers chạy lại nhiều lần để “xanh”.
-- Người review mất niềm tin và dùng cảm giác thay bằng chứng.
-- Nhánh kéo dài tăng xung đột tích hợp.
+- PRs stall waiting on builds.
+- Developers re-run jobs repeatedly hoping for "green."
+- Reviewers lose faith and substitute gut feel for evidence.
+- Long-lived branches worsen merge conflicts.
 
-Nên theo dõi **thời gian chạy, thời gian chờ, tỷ lệ kết quả không ổn định và nguyên nhân build hỏng**, không chỉ tỷ lệ xanh.
+Track **run duration, wait times, flake rates, and failure causes**, not merely pass percentages.
 
-### 15.3. Refactoring và TDD bổ trợ nhau
+### 15.3. Refactoring and TDD Reinforce Each Other
 
-Trong XP, vòng **Red–Green–Refactor** giúp:
+In XP, the **Red–Green–Refactor** cycle helps:
 
-1. Biến một hành vi thành phép kiểm tra.
-2. Thực hiện thay đổi tối thiểu để đạt yêu cầu.
-3. Cải thiện cấu trúc khi test bảo vệ đủ ranh giới.
-4. Tích hợp và nhận phản hồi tiếp.
+1. Express a behavior as a check.
+2. Make the minimal change to satisfy it.
+3. Improve structure while tests guard boundaries.
+4. Integrate and gather further feedback.
 
-Có thể áp dụng **TDD** cho các quy tắc nghiệp vụ phù hợp, nhưng không phải mọi loại nợ đều giải quyết được chỉ với unit test. Một nợ liên quan dữ liệu hoặc quyền truy cập cần kiểm tra ở tầng cao hơn.
+Apply **TDD** to suitable business rules, remembering unit tests alone cannot solve every debt. Data or permission debts need checks at higher layers.
 
-### 15.4. Đừng biến test thành nợ khác
+### 15.4. Avoid Turning Tests into Another Form of Debt
 
-Một test suite có thể gây chi phí khi:
+Test suites impose costs when they:
 
-- Gắn chặt vào chi tiết triển khai, dễ vỡ khi refactor.
-- Phụ thuộc thời gian thực, mạng, thứ tự chạy.
-- Có nhiều test trùng nhau mà không tăng khả năng phát hiện lỗi.
-- Dùng mock thay cho chính điều phải kiểm tra.
-- Thiếu dữ liệu và tên rõ, người khác không thể hiểu.
-- Tốn nhiều giờ chạy nhưng ít phát hiện rủi ro cần thiết.
+- Lock onto implementation details and break on valid refactors.
+- Depend on wall-clock time, live networks, or execution order.
+- Duplicate assertions without catching new bugs.
+- Mock out the very behavior under test.
+- Lack clear data and naming, baffling readers.
+- Run for hours while missing critical risks.
 
-**Bảo trì chất lượng bộ kiểm tra cũng là quản lý khả năng thay đổi.**
+**Maintaining test-suite quality is also managing adaptability.**
 
-## 16. Đưa nợ kỹ thuật vào Scrum, Kanban và backlog
+## 16. Integrating Technical Debt into Scrum, Kanban, and the Backlog
 
-### 16.1. Trong Scrum: nợ là thông tin ảnh hưởng giá trị
+### 16.1. In Scrum: Debt Is Information Affecting Value
 
-Theo *Scrum Guide 2020*:
+Per the *Scrum Guide 2020*:
 
-- **Product Backlog** là danh sách có thứ tự, phát triển dần về những gì cần để cải thiện sản phẩm.
-- **Product Owner** chịu trách nhiệm tối đa hóa giá trị và quản lý Product Backlog hiệu quả.
-- **Developers** chịu trách nhiệm tạo Increment và chất lượng bằng cách tuân thủ **Definition of Done**.
-- **Scrum Master** chịu trách nhiệm thiết lập Scrum và hiệu quả Scrum Team, hỗ trợ tự quản và tháo gỡ trở ngại.
-- **Sprint Backlog** là kế hoạch của Developers được điều chỉnh khi hiểu biết thay đổi.
+- The **Product Backlog** is an emergent, ordered list of what is needed to improve the product.
+- The **Product Owner** is accountable for maximizing value and effective Product Backlog management.
+- **Developers** are accountable for creating Increments and adhering to the **Definition of Done**.
+- The **Scrum Master** is accountable for establishing Scrum and Scrum Team effectiveness, supporting self-management and impediment removal.
+- The **Sprint Backlog** is the Developers' plan adjusted as understanding evolves.
 
-Một PBI liên quan nợ kỹ thuật có thể được diễn đạt như:
+A technical debt PBI might be framed as:
 
-> “Giảm nguy cơ truy cập sai quyền và giảm chỗ phải sửa khi thay đổi gói học bằng cách thống nhất quy tắc quyền truy cập, có kiểm chứng API và di chuyển các đường gọi hiện có.”
+> "Reduce unauthorized access risk and cut edit locations when adding course plans by unifying access policies with API tests and migrating existing endpoints."
 
-Không bắt buộc bịa một user story theo công thức “Là một người dùng, tôi muốn refactor…”. Mục đích là **giao tiếp rõ ảnh hưởng, lợi ích và rủi ro**.
+You do not have to force fake user stories like "As a user, I want to refactor…" The goal is **clearly communicating impact, benefit, and risk**.
 
-### 16.2. Không được sửa DoD để che nợ
+### 16.2. Never Alter DoD to Hide Debt
 
-Nếu DoD yêu cầu kiểm chứng bảo mật hoặc tích hợp, một PBI không đạt điều kiện ấy **chưa thuộc Increment Done**. Việc mã cũ khó test có thể giải thích trở ngại nhưng không làm điều kiện chất lượng biến mất.
+If DoD mandates security or integration checks, a PBI missing them **is not part of a Done Increment**. Hard-to-test legacy code explains an obstacle—it does not erase quality obligations.
 
-Đội có thể:
+The team can:
 
-- Thương lượng **phạm vi** với PO khi có thêm thông tin.
-- Tách một lát cắt nhỏ hơn nhưng thật sự đáp ứng DoD.
-- Đầu tư thêm vào test và cấu trúc để hoàn tất an toàn.
-- Đưa phần chưa Done trở lại Product Backlog theo Scrum Guide.
+- Negotiate **scope** with the PO as new facts emerge.
+- Carve a smaller slice that genuinely passes DoD.
+- Invest more in tests and structure to finish safely.
+- Return unfinished items to the Product Backlog per the Scrum Guide.
 
-**Nợ kỹ thuật không phải lý do hợp thức hóa chất lượng chưa đạt.**
+**Technical debt never legitimizes substandard quality.**
 
-### 16.3. Sprint Planning và năng lực thật
+### 16.3. Sprint Planning and Real Capacity
 
-Khi một PBI sắp chạm vùng có nợ, Developers nên nói rõ:
+When a PBI enters a debt-heavy area, Developers should speak openly:
 
-- Có kiểm chứng nào chưa sẵn sàng?
-- Có cần một bước refactor trước khi mở rộng?
-- Có phụ thuộc chuyên gia hoặc môi trường?
-- Có migration hoặc nguy cơ đổi hợp đồng?
-- Khả năng giao lát cắt Done trong Sprint ra sao?
+- Which checks are still missing?
+- Is a pre-expansion refactoring step needed?
+- Are specialist reviews or environments required?
+- Are migrations or contract shifts involved?
+- What is realistic capacity for delivering a Done slice?
 
-Product Owner có thể cân nhắc thứ tự dựa trên giá trị và rủi ro. **Không nên giấu chi phí kiểm chứng bằng cách chỉ ước lượng thời gian gõ mã**.
+The Product Owner weighs ordering by value and risk. **Never hide verification costs by estimating only typing time.**
 
-### 16.4. Sprint Retrospective: cải thiện cơ chế gây nợ
+### 16.4. Sprint Retrospective: Improving Debt-Creating Habits
 
-Retrospective phù hợp để xem:
+Retrospectives are ideal for examining:
 
-- Vì sao review liên tục dồn cuối Sprint?
-- Những quy tắc nào cứ bị sao chép khi gấp?
-- Test nào thường flaky khiến đội bỏ qua pipeline?
-- Vì sao một module chỉ một người dám sửa?
-- Những thói quen nào trong phân chia PBI làm phát sinh code cục bộ khó tích hợp?
+- Why do reviews pile up at Sprint end?
+- Which rules keep getting copy-pasted under rush?
+- Which flaky tests erode pipeline trust?
+- Why does only one person dare edit a module?
+- Which PBI-slicing habits create isolated code hard to integrate?
 
-Kết quả tốt là **một hoặc hai thử nghiệm có thể kiểm chứng**, không chỉ tuyên bố “từ nay phải viết code sạch hơn”.
+Good outcomes are **one or two verifiable experiments**, not vague pledges to "write cleaner code."
 
-### 16.5. Trong Kanban: quản lý nợ như công việc ảnh hưởng luồng
+### 16.5. In Kanban: Manage Debt as Flow-Impacting Work
 
-Một đội dùng Kanban có thể:
+A Kanban team can:
 
-- Công khai debt item quan trọng cùng những loại công việc khác.
-- Giới hạn WIP để tránh mở thêm PBI trong lúc review/test đang nghẽn.
-- Dùng chính sách rõ để quyết định hạng mục cần xử lý gấp.
-- Xem work item age, cycle time và blocked time để tìm điểm nghẽn.
-- Theo dõi liệu cải thiện kỹ thuật có giúp nhiều hạng mục sau đó hoàn thành nhanh hơn không.
+- Make significant debt items visible alongside other work types.
+- Limit WIP so teams avoid starting new PBIs while review/testing queues choke.
+- Set clear policies for urgent remediation items.
+- Monitor work item age, cycle time, and blocked time to locate bottlenecks.
+- Check whether technical improvements actually speed up subsequent items.
 
-Kanban **không tự quyết định đâu là giá trị cao**. Đội vẫn cần đánh giá tác động sản phẩm, rủi ro và nhu cầu người sử dụng.
+Kanban **does not decide product value on its own**. Teams still evaluate product impact, risk, and user needs.
 
-## 17. Kết hợp ưu tiên sản phẩm và sức khỏe hệ thống
+## 17. Balancing Product Priorities and System Health
 
-### 17.1. “Feature hay refactor?” là một câu hỏi chưa đủ tốt
+### 17.1. "Features or Refactoring?" Is the Wrong Question
 
-Nếu refactor giúp đội giao ba tính năng giá trị cao an toàn hơn, công việc kỹ thuật **không cạnh tranh với giá trị** theo nghĩa đơn giản. Nó là đầu tư để tạo và bảo vệ giá trị.
+If refactoring lets the team ship three high-value features safely, technical work **does not compete with value** in a zero-sum way. It protects and enables value delivery.
 
-Một cuộc trao đổi hữu ích:
+A helpful conversation:
 
-> “Ba PBI sắp tới đều thay đổi quyền truy cập khóa. Nếu giữ cấu trúc hiện tại, mỗi PBI phải sửa bốn API và kiểm thử thủ công. Chúng ta đề xuất một bước hợp nhất quy tắc và bổ sung kiểm chứng trước khi triển khai PBI đầu. Phương án này tốn thêm công sức ngắn hạn nhưng giảm rủi ro bỏ sót ở cả ba PBI.”
+> "Our next three PBIs all modify course access rules. On current code, each PBI requires editing four APIs plus manual testing. We propose one step to unify the rule and add automated checks before building the first PBI. That costs extra upfront effort yet cuts the risk of missed checks across all three PBIs."
 
-Không nên nói:
+Avoid saying:
 
-> “Developers cần hai Sprint để làm sạch code; Product Owner không cần biết vì đây là việc kỹ thuật.”
+> "Developers need two Sprints to clean up code; the Product Owner doesn't need to understand because it's technical."
 
-**Ngôn ngữ ra quyết định nên nói về lựa chọn, tác động, thời hạn, rủi ro và bằng chứng.**
+**Decision language should speak in options, impact, horizons, risk, and evidence.**
 
-### 17.2. Các phương án cần so sánh
+### 17.2. Options to Compare
 
-| Phương án | Lợi ích trước mắt | Rủi ro/chi phí tương lai |
+| Option | Immediate benefit | Future risk/cost |
 | --- | --- | --- |
-| **Làm PBI mới ngay trên cấu trúc cũ** | Có thể giao sớm nếu thay đổi nhỏ | Có thể tăng duplication và lỗi hồi quy |
-| **Refactor một bước trước PBI** | Giảm rủi ro thay đổi sắp tới | Tốn công kiểm chứng trước khi tạo hành vi mới |
-| **Xây PBI và refactor ngay phần chạm tới** | Có thể cân bằng giá trị và cải tiến | Dễ phình phạm vi nếu không giới hạn |
-| **Lùi PBI, làm thay đổi kiến trúc lớn** | Có thể giải quyết nguyên nhân cấu trúc sâu | Rủi ro trì hoãn giá trị, migration và viết lại |
-| **Hoãn xử lý nợ với rào chắn** | Giữ năng lực cho vấn đề cấp bách hơn | Cần theo dõi trigger; không phù hợp rủi ro không thể chấp nhận |
+| **Build new PBI directly on old structure** | Ships earlier if edit is tiny | May worsen duplication and regressions |
+| **Refactor one step before PBI** | De-risks upcoming changes | Upfront verification effort before new behavior |
+| **Build PBI and refactor touched parts together** | Balances value and improvement | Risk of scope creep if unbounded |
+| **Defer PBI for major architectural rework** | Can resolve deep structural roots | Delays value; adds migration and rewrite risk |
+| **Defer debt with guardrails** | Preserves capacity for urgent priorities | Requires watching triggers; unfit for unacceptable risks |
 
-**Không có lựa chọn đúng chung**. Đội cần chọn dựa trên mức ảnh hưởng và khả năng kiểm chứng.
+**No universal choice fits all cases.** Decide based on impact and verifiability.
 
-### 17.3. Quyết định càng khó đảo ngược càng cần bằng chứng
+### 17.3. Harder-to-Reverse Decisions Demand Stronger Evidence
 
-Một lần đổi tên method có thể rất dễ hoàn tác; thay đổi khóa chính của dữ liệu thật hoặc tách database giữa các dịch vụ khó hơn nhiều. Với quyết định khó đảo ngược, cần cân nhắc sớm:
+Renaming a method is easy to undo; changing production primary keys or splitting databases across services is much harder. For hard-to-reverse choices, weigh early:
 
-- Dữ liệu hiện có và tính toàn vẹn.
-- Tính tương thích giữa các phiên bản.
-- Khả năng khôi phục và quan sát.
-- Ràng buộc pháp lý, bảo mật và vận hành.
-- Sự lệ thuộc của những nhóm hoặc đối tác khác.
-- Kế hoạch cắt bỏ đường cũ.
+- Existing data and integrity.
+- Cross-version compatibility.
+- Recoverability and observability.
+- Legal, security, and operational constraints.
+- Dependencies on other teams or partners.
+- Decommissioning plans for legacy paths.
 
-Tư duy tiến hóa **không đồng nghĩa mọi quyết định đều có thể sửa dễ về sau**.
+Evolutionary thinking **does not mean every decision can be cheaply fixed later**.
 
-## 18. Tình huống xuyên suốt: từ tiến độ một thiết bị tới đồng bộ nhiều thiết bị
+## 18. End-to-End Scenario: From Single-Device Progress to Multi-Device Sync
 
-Toàn bộ số liệu dưới đây là **tình huống giả định cho việc học**, không phải dữ liệu sản phẩm thực tế.
+All figures below are **hypothetical learning scenarios**, not real product telemetry.
 
-### 18.1. Giai đoạn đầu: thiết kế vừa đủ
+### 18.1. Early Stage: Good-Enough Design
 
-Nền tảng học chỉ hỗ trợ tiếp tục bài trên một thiết bị. Product Goal hướng tới giúp học viên quay lại học dễ dàng hơn. Nhóm xây:
+The platform only supports resuming lessons on one device. The Product Goal focuses on helping learners return to study easily. The team builds:
 
-- Một bảng tiến độ theo tài khoản và khóa.
-- Một API trả bài học đang dở.
-- Kiểm tra quyền truy cập cơ bản tại server.
-- Test cho quy tắc chọn bài và các trường hợp quyền truy cập quan trọng.
-- Một nút “Tiếp tục” rõ ràng trên giao diện.
+- One progress table keyed by account and course.
+- One API returning the unfinished lesson.
+- Basic server-side access checks.
+- Tests for lesson-selection rules and critical permission scenarios.
+- A clear "Continue" button in the UI.
 
-**Đây chưa tự động là nợ.** Đội chưa xây đồng bộ đa thiết bị vì chưa có bằng chứng về nhu cầu, nhưng vẫn cần kiểm tra tính đúng và quyền truy cập.
+**This is not automatically debt.** The team skipped multi-device sync because demand lacked evidence, yet still verified correctness and permissions.
 
-### 18.2. Giai đoạn tăng trưởng: xuất hiện dấu hiệu
+### 18.2. Growth Stage: Warning Signs Emerge
 
-Sau nhiều Sprint, nhóm thêm:
+Over several Sprints, the team adds:
 
-- Gói học theo tổ chức có thời hạn.
-- Bài học có thể bị ẩn theo vai trò.
-- Tự động đánh dấu hoàn tất và gợi ý bài tiếp.
-- Phiên bản mobile mới.
-- Tính năng dùng chung thiết bị giữa nhiều tài khoản.
+- Time-limited organizational plans.
+- Role-based hidden lessons.
+- Auto-completion and next-lesson recommendations.
+- A new mobile release.
+- Shared-device switching across accounts.
 
-Vì các PBI trước bị thực hiện vội, mỗi thành phần phát triển một điều kiện riêng để kiểm tra quyền sử dụng nội dung. CI thiếu test tài khoản A/B; vài PR phải chờ người hiểu dữ liệu tiến độ.
+Because earlier PBIs were rushed, each component grew its own eligibility check. CI lacks A/B account tests; several PRs stall waiting on one progress-data specialist.
 
-Nhóm ghi nhận:
+The team records:
 
-| Quan sát giả định | Cơ chế có thể gây nợ | Điều cần xác minh |
+| Hypothetical observation | Possible debt mechanism | What to verify |
 | --- | --- | --- |
-| Một thay đổi gói học phải sửa bốn endpoint | Quy tắc nghiệp vụ bị sao chép | Bốn nơi có thật sự cùng một quy tắc không? |
-| Hai lần PR chờ chuyên gia dữ liệu nhiều ngày | Nợ tri thức và quy trình | Chờ vì thiếu quyền, thiếu test hay thiếu người dự phòng? |
-| Lỗi quyền truy cập phát hiện ở kiểm thử cuối Sprint | Kiểm chứng ranh giới chưa đủ | Có test API A/B và dữ liệu cũ không? |
-| CI phải chạy lại nhiều lần | Test flaky hoặc môi trường thiếu ổn định | Test nào gây lỗi, tần suất và nguyên nhân nào? |
-| Đội muốn viết lại toàn bộ dịch vụ tiến độ | Giải pháp có thể quá rộng | Có thể tách seam và chuyển từng hành vi không? |
+| Plan change requires editing four endpoints | Duplicated business rule | Do all four places genuinely share one rule? |
+| Two PRs waited days on data specialist | Knowledge and process debt | Blocked by permissions, missing tests, or missing backup? |
+| Permission bug found during late-Sprint testing | Weak boundary checks | Are A/B API tests and legacy data fixtures present? |
+| CI requires frequent re-runs | Flaky tests or unstable environment | Which tests fail, how often, and why? |
+| Team wants to rewrite entire progress service | Overbroad proposed solution | Can seams be extracted to migrate incrementally? |
 
-### 18.3. Ghi nhận khoản nợ quan trọng
+### 18.3. Logging the Key Debt Item
 
-Đội tạo TD-01:
+The team logs TD-01:
 
-> **Cơ chế:** Quy tắc quyền truy cập khóa bị sao chép tại bốn đường API và có biến thể không tương thích.
+> **Mechanism:** Course access rules are copied across four API paths with incompatible variations.
 >
-> **Ảnh hưởng:** tăng công sức sửa, nguy cơ endpoint bỏ sót thay đổi, khó kiểm chứng quyền truy cập ở các gói học.
+> **Impact:** higher edit cost, risk of missing an endpoint on policy edits, hard to verify plan permissions.
 >
-> **Bằng chứng:** một lỗi đã phát hiện khi thêm gói theo tổ chức; các PBI sắp tới tiếp tục chạm quy tắc này.
+> **Evidence:** one defect surfaced when adding org plans; upcoming PBIs keep touching this rule.
 >
-> **Phương án:** xác định hợp đồng quyền tại server, thêm kiểm thử API và chuyển từng endpoint dùng chung chính sách.
+> **Plan:** define server-side permission contract, add API tests, and migrate endpoints one by one to the shared policy.
 >
-> **Rào chắn:** không giảm kiểm tra bảo mật hoặc thay DoD để báo hoàn thành.
+> **Guardrails:** never reduce security checks or relax DoD to report completion.
 >
-> **Điểm xem lại:** sau PBI đầu tiên được chuyển đổi và trong retrospective.
+> **Review point:** after migrating the first endpoint and during retrospective.
 
-### 18.4. Quyết định không viết lại toàn bộ ngay
+### 18.4. Deciding Not to Rewrite Everything Immediately
 
-Developers phân tích thấy cơ chế lưu tiến độ còn dùng được cho phần lớn hành vi. Vấn đề chính là **quy tắc quyền nằm rải rác** và test API chưa đầy đủ.
+Developers see existing progress storage still works for most flows. The core issues are **scattered permission rules** and incomplete API tests.
 
-Nhóm cân nhắc ba lựa chọn:
+They weigh three options:
 
-| Lựa chọn | Nhận định |
+| Option | Assessment |
 | --- | --- |
-| Tiếp tục sửa từng endpoint riêng | Nhanh trước mắt nhưng lặp rủi ro cho những PBI tiếp theo |
-| Viết lại toàn bộ hệ thống tiến độ | Phạm vi lớn, thay đổi dữ liệu và triển khai phức tạp; chưa có bằng chứng cần làm ngay |
-| Thống nhất chính sách quyền và di chuyển từng endpoint | Tập trung nguyên nhân, có thể kiểm chứng từng lát cắt, giữ Increment nhỏ |
+| Keep patching each endpoint separately | Fast short-term, repeats risk on next PBIs |
+| Rewrite entire progress system | Huge scope, risky data/deploy changes; lacks justification now |
+| Unify access policy and migrate endpoints one by one | Targets root cause, verifiable per slice, keeps Increments small |
 
-Nhóm chọn **phương án thứ ba**, đồng thời giữ kế hoạch xem lại cấu trúc dữ liệu khi tính năng đồng bộ nhiều thiết bị trở thành ưu tiên thực.
+The team selects **the third option**, while scheduling a data-structure review once multi-device sync becomes a real priority.
 
-### 18.5. Sprint 1 — tạo rào chắn và di chuyển đường quan trọng
+### 18.5. Sprint 1 — Building Guardrails and Migrating the Critical Path
 
-Sprint Goal minh họa:
+Illustrative Sprint Goal:
 
-> “Học viên tiếp tục bài đang dở theo đúng quyền truy cập với một luồng đã kiểm chứng từ đầu đến cuối.”
+> "Learners resume unfinished lessons under accurate access permissions through one end-to-end verified flow."
 
 Developers:
 
-1. Trao đổi với PO về trường hợp gói hết hạn, bài ẩn và tài khoản A/B.
-2. Bổ sung API integration tests cho quyền truy cập.
-3. Trích xuất chính sách dùng chung ở quy mô nhỏ.
-4. Chuyển endpoint “Tiếp tục” đầu tiên sử dụng chính sách.
-5. Đảm bảo hành vi và test được tích hợp đúng Definition of Done.
-6. Quan sát lỗi khi đưa Increment đến môi trường phù hợp.
+1. Clarify expired plans, hidden lessons, and A/B accounts with the PO.
+2. Add API integration tests for access control.
+3. Extract a small shared policy.
+4. Switch the first "Continue" endpoint to the policy.
+5. Ensure behavior and tests integrate per Definition of Done.
+6. Monitor errors when deployed to appropriate environments.
 
-Các endpoint khác **chưa được tuyên bố đã chuyển đổi**. Phạm vi Done được mô tả đúng.
+Remaining endpoints **are not claimed migrated yet**. Done scope is reported honestly.
 
-### 18.6. Sprint 2 — mở rộng và giảm chi phí lặp lại
+### 18.6. Sprint 2 — Expanding and Cutting Repetition Cost
 
-Các PBI mới cần thay đổi chính sách gói học. Nhóm:
+New PBIs require adjusting plan policies. The team:
 
-- Dùng chính sách chung cho các endpoint tiếp theo.
-- Đo số điểm cần sửa khi thay quy tắc.
-- Review sự nhất quán của thông báo lỗi.
-- Chia sẻ kiến thức qua pairing cho người chưa quen module.
-- Giảm hàng chờ CI bằng cách xử lý test flaky gây ảnh hưởng lớn.
+- Adopts the shared policy across remaining endpoints.
+- Tracks how many places change per rule edit.
+- Reviews consistency of error responses.
+- Pairs to spread module knowledge to unfamiliar teammates.
+- Cuts CI wait queues by fixing the highest-impact flaky tests.
 
-Nếu phát hiện hai endpoint **không thực sự có cùng quy tắc**, nhóm không ép hợp nhất sai chỉ để giảm số bản sao. Họ ghi rõ phần khác biệt trong thiết kế.
+Whenever two endpoints prove **not to share the exact same rule**, the team avoids forcing a wrong merge solely to drop copy counts and models differences explicitly.
 
-### 18.7. Sprint 3 — nhu cầu đồng bộ xuất hiện
+### 18.7. Sprint 3 — Sync Demand Arrives
 
-Dữ liệu sử dụng cho thấy một nhóm học viên thường đổi điện thoại và máy tính. Product Owner ưu tiên đồng bộ. Đội nhận ra vấn đề mới:
+Usage data shows a segment switching frequently between phone and laptop. The Product Owner prioritizes sync. New challenges surface:
 
-- Hai thiết bị có thể ghi tiến độ đồng thời.
-- Dữ liệu cũ chỉ có “vị trí hiện tại”, chưa lưu lịch sử cần thiết để giải quyết xung đột.
-- Cần quyết định khi nào lấy bản mới, khi nào yêu cầu người dùng chọn.
-- Migration ảnh hưởng dữ liệu thật.
+- Two devices can write progress concurrently.
+- Legacy records hold only "current position," lacking history to resolve conflicts.
+- Business rules must state when newest wins versus prompting users.
+- Migrations affect real data.
 
-**Đây là thông tin mới**. Không nên tự động gọi việc chưa xây đồng bộ từ ngày đầu là nợ do quyết định sai. Đội cần đánh giá **chi phí thay đổi hiện tại**, rủi ro dữ liệu và các lựa chọn tiến hóa.
+**This is new information.** Never blindly label omitting sync on day one "bad-decision debt." Now assess **current change cost**, data risks, and evolutionary paths.
 
-### 18.8. Tín hiệu nên xem sau cải tiến
+### 18.8. Signals to Inspect After Improvements
 
-| Chiều | Tín hiệu |
+| Dimension | Signal |
 | --- | --- |
-| **Chi phí sửa quy tắc** | Số nơi cần thay đổi cho một chính sách, thời gian hoàn tất PR tương tự |
-| **Chất lượng** | Lỗi phân quyền và hồi quy, mức kiểm chứng API đạt yêu cầu |
-| **Độ tin cậy phản hồi** | Thời gian CI, số lần rerun, flaky tests |
-| **Dòng công việc** | Work item age ở Review, cycle time của PBI cùng loại, blocker liên quan chuyên gia |
-| **Khả năng học hỏi** | Có thêm người hiểu và sửa được module, quyết định được ghi rõ |
-| **Giá trị sản phẩm** | Học viên tiếp tục đúng bài nhanh và an toàn hơn, ít mất tiến độ |
+| **Rule change cost** | Edit points per policy change, PR turnaround for comparable edits |
+| **Quality** | Permission bugs and regressions, API verification completeness |
+| **Feedback reliability** | CI duration, re-run counts, flaky test rates |
+| **Workflow** | Work item age in Review, cycle time for comparable PBIs, specialist blockers |
+| **Learning capability** | More teammates able to understand and edit the module; clear documented decisions |
+| **Product value** | Learners resume the right lesson faster and safer with less lost progress |
 
-Không được kết luận thành công chỉ vì **đã giảm số class hoặc tăng số commit**. Điều quan trọng là **giảm chi phí thay đổi mà vẫn tạo giá trị và bảo vệ chất lượng**.
+Never claim success merely because **class counts fell or commit counts rose**. What matters is **lowering change costs while delivering value and protecting quality**.
 
-## 19. Đo chi phí thay đổi mà không biến số liệu thành mục tiêu sai
+## 19. Measuring Change Costs Without Turning Metrics into Bad Targets
 
-### 19.1. Các tín hiệu có thể sử dụng
+### 19.1. Signals Available for Use
 
-| Tín hiệu | Gợi ý đọc | Giới hạn |
+| Signal | Reading guidance | Limitations |
 | --- | --- | --- |
-| **Cycle time** | Thời gian từ bắt đầu tới Done của hạng mục theo định nghĩa | Bị ảnh hưởng kích thước PBI, thay đổi nhu cầu và WIP |
-| **Work item age** | Hạng mục chưa Done đang nằm trong luồng bao lâu | Không xác định nguyên nhân nếu thiếu bối cảnh |
-| **Throughput** | Số hạng mục Done trong một khoảng thời gian | Nhiều ticket nhỏ chưa chắc tạo nhiều giá trị |
-| **WIP** | Số việc đang làm song song | Giảm WIP không tự sửa kiến trúc nếu gốc nghẽn ở nơi khác |
-| **Thời gian PR/review chờ** | Hàng chờ khi cần tích hợp thay đổi | Phải phân biệt review thực với đợi người duyệt |
-| **Thời gian CI và tỷ lệ flaky** | Độ trễ/độ tin cậy của vòng phản hồi | Pipeline nhanh nhưng bỏ test quan trọng là tín hiệu xấu |
-| **Lỗi hồi quy** | Chất lượng sau thay đổi | Số lượng chịu ảnh hưởng lưu lượng và mức độ báo cáo |
-| **Phạm vi ảnh hưởng của thay đổi** | Số module/hợp đồng phải xem lại | Đếm file đơn lẻ không thể hiện độ khó |
-| **Tính ổn định phát hành/khôi phục** | Rủi ro khi đưa thay đổi đến người dùng | Cần định nghĩa sự cố và phân loại theo ngữ cảnh |
-| **Outcome người dùng** | Sản phẩm còn tạo giá trị sau cải tiến không? | Không thể suy ra chỉ từ các chỉ số kỹ thuật |
+| **Cycle time** | Elapsed time from start to Done per definition | Affected by PBI size, shifting needs, and WIP |
+| **Work item age** | How long an unfinished item has sat in flow | Does not explain root causes without context |
+| **Throughput** | Completed items per time window | Many tiny tickets do not equal high value |
+| **WIP** | Concurrent active items | Cutting WIP won't fix architecture if bottleneck lies elsewhere |
+| **PR/review wait time** | Queue waiting for integration | Separate active review from waiting on approvers |
+| **CI duration and flake rate** | Latency/reliability of feedback loops | Fast pipelines skipping vital tests are bad signals |
+| **Regressions** | Quality after changes | Counts depend on traffic and reporting habits |
+| **Change blast radius** | Modules/contracts requiring review | Single-file counts miss actual difficulty |
+| **Release/recovery stability** | Risk when shipping to users | Requires clear incident definitions in context |
+| **User outcomes** | Does the product still deliver value post-change? | Cannot be inferred from technical metrics alone |
 
-Một số tổ chức dùng những chỉ số gắn với **DORA** như thời gian đưa thay đổi vào môi trường dùng thật, tần suất phát hành, tỷ lệ thay đổi gây lỗi và khả năng khôi phục. Chúng có thể cung cấp **tín hiệu ở cấp hệ thống giao phần mềm**, nhưng không đo trực tiếp một khoản nợ cụ thể và không nên dùng để xếp hạng cá nhân. Tên và cách định nghĩa chỉ số cần nhất quán với tài liệu đang được tổ chức áp dụng.
+Some organizations track **DORA**-aligned indicators like lead time for changes, deployment frequency, change failure rate, and time to restore. These give **delivery-system signals**, yet do not measure specific debt items directly and must never rank individuals. Metric names and definitions should align with organizational standards.
 
-### 19.2. Đo trước–sau cần so sánh điều tương tự
+### 19.2. Before–After Measurement Must Compare Comparable Work
 
-Giả sử sau một đợt refactor, cycle time trung bình giảm từ 9 ngày xuống 6 ngày. Điều này **chưa chứng minh** refactor là nguyên nhân duy nhất. Cần hỏi:
+Suppose average cycle time drops from 9 days to 6 days after refactoring. That **does not prove** refactoring was the sole cause. Ask:
 
-- PBI trước–sau có cùng loại và mức phức tạp tương đối không?
-- Có ít sự cố hoặc nghỉ phép hơn không?
-- Product Owner có làm rõ yêu cầu sớm hơn không?
-- Đội có giảm WIP cùng lúc không?
-- DoD có giữ nguyên tiêu chuẩn chất lượng không?
-- Có lỗi hồi quy mới chưa được phát hiện không?
-- Xu hướng có tiếp tục qua nhiều nhịp không?
+- Were pre/post PBIs comparable in type and complexity?
+- Were there fewer incidents or vacations?
+- Did the Product Owner clarify requirements earlier?
+- Did the team reduce WIP simultaneously?
+- Did DoD quality standards stay constant?
+- Are new undetected regressions hiding?
+- Does the trend hold across multiple cycles?
 
-**Một thử nghiệm cải tiến nên nêu giả thuyết, tiêu chí quan sát và điều kiện gây nhiễu**, không chỉ chọn chỉ số nào tăng đẹp.
+**An improvement experiment should state hypotheses, observation criteria, and confounders**, not cherry-pick whichever metric rose.
 
-### 19.3. Đánh giá giá trị của việc phòng ngừa lỗi
+### 19.3. Assessing the Value of Defect Prevention
 
-Khi refactor và thêm test giúp **không xảy ra sự cố**, rất khó tính chính xác “đã tiết kiệm bao nhiêu tiền” nếu không biết sự cố sẽ xảy ra hay không. Có thể:
+When refactoring and tests **prevent incidents**, calculating exact "dollars saved" is rarely credible without knowing whether an incident would have occurred. You can:
 
-- Ghi nhận **loại rủi ro** đã được kiểm soát.
-- Xem test trước đây không có nay phát hiện được lỗi giả lập/hồi quy.
-- Theo dõi các sự cố tương tự trong thời gian phù hợp.
-- Đánh giá tác động tiềm ẩn có thể xảy ra với người dùng.
-- Tránh công bố khoản tiết kiệm tài chính cụ thể không có căn cứ.
+- Document **risk categories** brought under control.
+- Note previously uncovered bugs caught by new tests.
+- Monitor comparable incidents over an appropriate window.
+- Evaluate potential user impact if unmitigated.
+- Avoid fabricating unsupported financial savings claims.
 
-Giữ tính khiêm tốn trước bất định không làm đầu tư kỹ thuật mất giá trị; nó giúp quyết định đáng tin.
+Intellectual honesty under uncertainty makes engineering proposals more credible.
 
-## 20. Giao tiếp khoản nợ với Product Owner và stakeholder
+## 20. Communicating Debt to the Product Owner and Stakeholders
 
-### 20.1. Tránh chỉ nói bằng thuật ngữ mã nguồn
+### 20.1. Avoid Speaking Only in Source-Code Jargon
 
-Những câu như “cần refactor domain service do abstraction leak” có thể đúng về kỹ thuật nhưng chưa giải thích vì sao nên ưu tiên.
+Statements like "we need to refactor the domain service due to abstraction leaks" may be technically accurate yet fail to explain priority.
 
-Hãy chuyển thành:
+Translate into:
 
-> “Chính sách quyền truy cập hiện được xử lý ở bốn nơi. Khi bổ sung gói học mới, chúng ta có nguy cơ cập nhật không đồng đều và làm lộ nội dung. Ba hạng mục sắp tới đều liên quan khu vực này. Chúng tôi đề xuất chuyển quy tắc về một chính sách có kiểm thử, làm từng endpoint để giảm rủi ro và giúp các thay đổi sau dễ hoàn tất hơn.”
+> "Access policies are currently checked in four places. Adding new course tiers risks inconsistent updates and exposed content. Three upcoming backlog items touch this area. We propose consolidating the rule into one tested policy, migrating endpoint by endpoint, to reduce risk and make upcoming changes safer to finish."
 
-Điều cần nêu:
+Cover:
 
-- **Rủi ro đối với người dùng hoặc khả năng giao giá trị**.
-- **Bằng chứng** đã quan sát.
-- **Các phương án** và đánh đổi.
-- **Phạm vi đầu tư**, mức bất định và thời điểm xem lại.
-- **Điều kiện chất lượng** không thể bỏ qua.
-- **Tác động lên backlog** và kế hoạch sắp tới.
+- **Risks to users or value delivery**.
+- **Observed evidence**.
+- **Options** and trade-offs.
+- **Investment scope**, uncertainty, and review points.
+- **Non-negotiable quality conditions**.
+- **Impact on the backlog** and near-term plans.
 
-### 20.2. Không dùng nợ làm “lá chắn” tránh giao sản phẩm
+### 20.2. Do Not Use Debt as a Shield Against Shipping Product
 
-Developers không nên biến mọi bất đồng về phong cách thành việc gấp. Product Owner cũng không nên buộc bỏ mọi cải tiến vì “khách hàng không thấy mã”.
+Developers must not turn stylistic disagreements into emergencies. Equally, Product Owners must not ban improvements claiming "customers don't see the code."
 
-Hai phía cần cùng hỏi:
+Both sides ask together:
 
-> “Nếu không giải quyết, những giá trị hoặc rủi ro cụ thể nào sẽ bị ảnh hưởng, trong thời hạn nào? Nếu giải quyết, chúng ta có thể tạo một phần cải tiến đủ nhỏ và kiểm chứng được không?”
+> "If left unaddressed, which specific values or risks suffer, and over what timeframe? If addressed, can we define a small, verifiable improvement slice?"
 
-Đây là bài toán **quyết định sản phẩm và khả năng giao thay đổi**, không phải cuộc tranh luận “tính năng quan trọng hơn kỹ thuật” theo hai phe.
+This is a **product decision and change-capability problem**, not an adversarial debate of "features vs. engineering."
 
-### 20.3. Công khai bất định thay vì hứa chắc ROI
+### 20.3. Be Transparent About Uncertainty Instead of Promising Guaranteed ROI
 
-Nếu chỉ có một số PR làm bằng chứng, có thể nói:
+When only a few PRs provide evidence, say:
 
-> “Chúng tôi ước lượng việc sửa cấu trúc sẽ giúp giảm đáng kể công sức lặp lại ở những PBI sắp tới, nhưng mức tiết kiệm còn bất định. Đề xuất thử trên một endpoint trước, xem thời gian review, test và tác dụng phụ, rồi quyết định có mở rộng không.”
+> "We estimate structural cleanup will noticeably cut repetitive effort on upcoming PBIs, though exact savings remain uncertain. We propose trialing it on one endpoint first, observing review time, tests, and side effects before expanding."
 
-Một thử nghiệm nhỏ, có ranh giới và cách dừng rõ, thường dễ đưa ra quyết định hơn yêu cầu “viết lại toàn bộ vì kiến trúc hiện tại không tốt”.
+A small, bounded experiment with clear stopping rules is far easier to approve than "rewrite everything because current architecture is bad."
 
-## 21. Các ngộ nhận và cách xử lý
+## 21. Misconceptions and How to Handle Them
 
-| Ngộ nhận | Vì sao chưa đúng | Hướng nhìn phù hợp |
+| Misconception | Why it falls short | Better perspective |
 | --- | --- | --- |
-| “Mọi code xấu đều là nợ gấp.” | Sở thích khác nhau; tác động phụ thuộc mức sử dụng/thay đổi. | Mô tả cơ chế gây chi phí và rủi ro bằng ví dụ. |
-| “Tính năng chưa làm là nợ kỹ thuật.” | Chưa phát triển phạm vi tương lai có thể là lựa chọn hợp lý. | Phân biệt phạm vi sản phẩm với chi phí từ thiết kế hiện tại. |
-| “Đã có nợ thì phải trả hết ngay.” | Chi phí trả có thể cao hơn lợi ích ở thời hạn liên quan. | Ưu tiên theo rủi ro, tần suất chạm và giá trị. |
-| “Nợ luôn sinh lãi mỗi ngày với một tỷ lệ cố định.” | Chi phí phụ thuộc thay đổi thực và bối cảnh. | Tính kịch bản có giả định, xem trigger. |
-| “Agile nghĩa là code nhanh, sửa sau.” | Chất lượng kỹ thuật hỗ trợ sự thích ứng lâu dài. | Giao lát cắt nhỏ, test và refactor liên tục. |
-| “Thiết kế tiến hóa nghĩa là không cần nghĩ kiến trúc.” | Quyết định khó đảo ngược cần được xem trước. | Thiết kế vừa đủ nhưng rõ ranh giới và rủi ro. |
-| “Microservices tự động làm hết nợ.” | Hệ thống phân tán mang thêm hợp đồng, hạ tầng và phối hợp. | Chọn kiến trúc theo nhu cầu và chi phí thay đổi thực. |
-| “Viết lại toàn bộ luôn tốt hơn cải tiến mã cũ.” | Big-bang rewrite có thể trì hoãn giá trị và tái tạo lỗi cũ. | Thử chuyển đổi tăng dần khi khả thi. |
-| “Coverage cao là không có nợ.” | Test có thể thiếu assertion, có coupling hoặc CI yếu. | Kiểm chứng chất lượng test và khả năng thay đổi. |
-| “Có CI xanh là đủ để Done.” | Pipeline chỉ kiểm tra những bước đã cấu hình. | Tuân thủ DoD và rủi ro cần kiểm chứng khác. |
-| “Nợ kỹ thuật là lỗi của người viết mã ban đầu.” | Quyết định cũ có thể hợp lý với thông tin lúc đó. | Cải tiến hệ thống, chia sẻ trách nhiệm và tri thức. |
-| “Chỉ Developers mới được quyết định khi nào trả nợ.” | Thứ tự backlog liên quan giá trị sản phẩm. | Developers cung cấp bằng chứng và phương án, PO quyết định thứ tự trong Scrum. |
-| “PO yêu cầu giao nhanh nên có thể bỏ kiểm tra bảo mật.” | Nghĩa vụ chất lượng không biến mất vì deadline. | Giảm phạm vi hoặc thay cách làm, không bỏ rào chắn bắt buộc. |
-| “Cứ dành đúng 20% mỗi Sprint là đủ.” | Mức cần đầu tư phụ thuộc rủi ro và bối cảnh. | Dùng chính sách linh hoạt, minh bạch và đánh giá lại. |
-| “Đếm số smell là có thứ tự ưu tiên.” | Mức độ ảnh hưởng không đồng đều. | Kết hợp thay đổi thực, hotspot, sự cố và phụ thuộc. |
-| “Refactor là sửa mọi thứ chưa đẹp khi tiện tay.” | Dễ phình phạm vi và tăng rủi ro. | Refactor nhỏ, có mục tiêu và test. |
-| “Lỗi mới sau refactor chứng minh không nên refactor.” | Có thể do thiếu rào chắn hoặc phạm vi quá lớn. | Phân tích nguyên nhân, cải thiện quy trình và kiểm chứng. |
-| “Throughput tăng là nợ đã giảm.” | Có thể thay đổi kích thước hạng mục hoặc hạ chất lượng. | Xem dòng công việc cùng lỗi, DoD và outcome. |
+| "All ugly code is urgent debt." | Tastes vary; impact depends on usage/change frequency. | Describe cost mechanisms and risks with concrete examples. |
+| "Unbuilt features are technical debt." | Deferring future scope can be wise. | Separate product scope from costs caused by current design. |
+| "All debt must be repaid immediately." | Repayment cost may exceed near-term benefit. | Prioritize by risk, touch frequency, and value. |
+| "Debt accrues interest daily at a fixed rate." | Costs depend on real edits and context. | Model scenarios with assumptions and watch triggers. |
+| "Agile means code fast, fix later." | Technical quality sustains long-term adaptability. | Ship small slices, test, and refactor continuously. |
+| "Evolutionary design means ignoring architecture." | Hard-to-reverse choices require early review. | Design just enough with clear boundaries and risks. |
+| "Microservices automatically erase debt." | Distributed systems add contracts, ops, and coordination. | Pick architecture by real needs and change costs. |
+| "Full rewrites are always cleaner than fixing old code." | Big-bang rewrites delay value and recreate old bugs. | Prefer incremental transition where feasible. |
+| "High coverage means zero debt." | Tests may lack assertions, couple tightly, or rely on weak CI. | Verify test quality and actual adaptability. |
+| "Green CI is enough to be Done." | Pipelines check only configured steps. | Uphold full DoD and remaining risk checks. |
+| "Debt is the fault of whoever wrote the original code." | Past choices may have fit past information. | Improve systems and share ownership and knowledge. |
+| "Only Developers decide when to repay debt." | Backlog ordering affects product value. | Developers supply evidence and options; PO orders Product Backlog in Scrum. |
+| "PO wants speed, so skip security checks." | Quality obligations do not vanish under deadlines. | Trim scope or change approaches, never mandatory guardrails. |
+| "Dedicating 20% every Sprint always suffices." | Needed investment varies with risk and context. | Use flexible, transparent policies reviewed periodically. |
+| "Counting smells produces a priority list." | Impacts differ wildly across code areas. | Combine edit frequency, hotspots, incidents, and dependencies. |
+| "Refactoring means fixing anything unsightly while nearby." | Breeds scope creep and risk. | Keep refactors small, purposeful, and test-backed. |
+| "New bugs after refactoring prove we shouldn't refactor." | Often stems from missing safety nets or oversized scope. | Analyze root causes and improve process and verification. |
+| "Higher throughput means debt fell." | Can reflect smaller tickets or lowered quality. | Read flow alongside defects, DoD, and outcomes. |
 
-## 22. Quy trình quyết định nhanh cho một khoản nợ
+## 22. Quick Decision Process for a Debt Item
 
-### 22.1. Sáu câu hỏi trước khi hành động
+### 22.1. Six Questions Before Acting
 
-1. **Điều gì thực sự đang cản trở?** Một hành vi, cấu trúc, test, phụ thuộc hay quyết định?
-2. **Ai bị ảnh hưởng?** Người dùng, nhóm phát triển, bên vận hành hay nhiều nhóm?
-3. **Có bằng chứng gì?** Sự cố, PR, thời gian chờ, thay đổi lặp lại hay dữ liệu sản phẩm?
-4. **Điều gì sẽ xảy ra nếu không xử lý?** Rủi ro và chi phí trong thời hạn quan trọng?
-5. **Cách xử lý nhỏ nhất có thể kiểm chứng là gì?** Test, refactor, giảm coupling, pairing hay migration tăng dần?
-6. **Xem kết quả khi nào?** Tín hiệu chất lượng, dòng công việc và outcome nào cần theo dõi?
+1. **What is actually blocking us?** Behavior, structure, tests, dependencies, or a pending decision?
+2. **Who is affected?** Users, dev team, operations, or multiple teams?
+3. **What evidence exists?** Incidents, PRs, wait times, repeated edits, or product metrics?
+4. **What happens if left unaddressed?** Risk and cost across the relevant timeframe?
+5. **What is the smallest verifiable step?** Tests, refactoring, decoupling, pairing, or incremental migration?
+6. **When will we review outcomes?** Which quality, flow, and outcome signals will we watch?
 
-### 22.2. Sơ đồ lựa chọn
+### 22.2. Selection Flowchart
 
 ```mermaid
 flowchart TD
-    A["Nhận diện một khoản nợ nghi ngờ"] --> B["Tìm bằng chứng về rủi ro và chi phí thay đổi"]
-    B --> C{"Có rủi ro an toàn/nghĩa vụ cần xử lý ngay?"}
-    C -->|Có| D["Ưu tiên bảo vệ người dùng, xử lý theo chính sách"]
-    C -->|Không| E{"Sắp có thay đổi giá trị cao chạm vùng mã này?"}
-    E -->|Có| F["So sánh xử lý trước / trong PBI / hoãn có rào chắn"]
-    E -->|Không| G{"Chi phí duy trì hoặc rủi ro hiện tại cao?"}
-    G -->|Có| F
-    G -->|Không| H["Ghi nhận và đặt trigger xem lại khi cần"]
-    F --> I["Chọn lát cắt cải tiến nhỏ + test + CI"]
+    A["Identify suspected debt item"] --> B["Gather evidence on risk and change cost"]
+    B --> C{"Urgent safety/compliance risk?"}
+    C -->|Yes| D["Prioritize user protection; act per policy"]
+    C -->|No| E{"High-value changes hitting this area soon?"}
+    E -->|Yes| F["Compare pay before / during PBI / defer with guardrails"]
+    E -->|No| G{"High ongoing maintenance or current risk?"}
+    G -->|Yes| F
+    G -->|No| H["Log and set review triggers as needed"]
+    F --> I["Pick small improvement slice + tests + CI"]
     D --> I
-    I --> J["Kiểm tra chất lượng, dòng công việc và tác dụng phụ"]
-    J --> K["Giữ, mở rộng, điều chỉnh hoặc dừng"]
-    H --> L["Cập nhật backlog khi bối cảnh thay đổi"]
+    I --> J["Inspect quality, flow, and side effects"]
+    J --> K["Keep, expand, adjust, or stop"]
+    H --> L["Update backlog as context shifts"]
     K --> L
 ```
 
-Đây là một **heuristic**, không thay thế đánh giá chuyên môn, quy trình sự cố hoặc quyết định sản phẩm. Đặc biệt với an toàn, dữ liệu nhạy cảm và tài chính, cần cơ chế kiểm soát phù hợp.
+This is a **heuristic**, not a replacement for professional judgment, incident procedures, or product decisions. Safety, sensitive data, and finance demand appropriate controls.
 
-## 23. Checklist thực hành
+## 23. Practical Checklists
 
-### 23.1. Khi phát hiện nợ kỹ thuật
+### 23.1. When Identifying Technical Debt
 
-- [ ] Nêu rõ vùng mã/quy trình và **cơ chế gây chi phí**.
-- [ ] Phân biệt bug, yêu cầu chưa xây, smell và nợ thực sự.
-- [ ] Có một hoặc hai ví dụ thay đổi hay sự cố liên quan.
-- [ ] Xác định **rủi ro với người dùng và tiêu chuẩn bắt buộc**.
-- [ ] Xem có PBI gần hạn dự kiến chạm vùng này không.
-- [ ] Ghi lại giả định và những điều chưa biết.
+- [ ] Clearly name the code/process area and **cost mechanism**.
+- [ ] Distinguish bugs, unbuilt scope, smells, and real debt.
+- [ ] Cite one or two relevant change examples or incidents.
+- [ ] Identify **user risks and mandatory standards**.
+- [ ] Check whether near-term PBIs touch this area.
+- [ ] Record assumptions and unknowns.
 
-### 23.2. Khi quyết định ưu tiên
+### 23.2. When Prioritizing
 
-- [ ] Cân nhắc khả năng lỗi và mức tác động, không chỉ số lần thay đổi.
-- [ ] So sánh chi phí trả nợ, chi phí trì hoãn và thời hạn liên quan.
-- [ ] Xem lựa chọn làm nhỏ, xử lý khi chạm và không làm.
-- [ ] Trao đổi rõ ảnh hưởng đối với Product Goal/Sprint Goal nếu dùng Scrum.
-- [ ] Không áp dụng một tỷ lệ năng lực cứng cho mọi Sprint.
-- [ ] Không hạ tiêu chuẩn DoD để “tạo thời gian” cho tính năng.
-- [ ] Đặt trigger xem lại với khoản nợ được hoãn.
+- [ ] Weigh failure likelihood and impact, not edit frequency alone.
+- [ ] Compare repayment cost, cost of delay, and relevant timelines.
+- [ ] Consider small slices, pay-when-touched, and intentional deferral.
+- [ ] Communicate impact on Product Goal/Sprint Goal clearly in Scrum.
+- [ ] Avoid enforcing rigid fixed capacity percentages across every Sprint.
+- [ ] Never lower DoD standards to "make room" for features.
+- [ ] Set review triggers on deferred items.
 
-### 23.3. Khi thực hiện trả nợ
+### 23.3. When Repaying Debt
 
-- [ ] Hiểu hợp đồng hiện có, ràng buộc dữ liệu và an toàn.
-- [ ] Có test hoặc cách kiểm chứng phù hợp trước khi thay đổi nguy hiểm.
-- [ ] Chia phạm vi thành bước nhỏ có thể tích hợp.
-- [ ] Phân biệt refactor giữ hành vi với sửa lỗi/thay đổi nghiệp vụ.
-- [ ] Review theo rủi ro, có người hiểu chuyên môn liên quan.
-- [ ] CI phản hồi đủ tin cậy; không chạy lại test đỏ để che vấn đề.
-- [ ] Migration có kế hoạch tương thích và phục hồi nếu cần.
-- [ ] Không tuyên bố một endpoint đã chuyển đổi nghĩa là cả hệ thống đã hết nợ.
-- [ ] Chia sẻ kiến thức, không tạo chuyên gia độc quyền mới.
+- [ ] Understand existing contracts, data, and safety constraints.
+- [ ] Add protective tests or checks before risky edits.
+- [ ] Break scope into small, integratable steps.
+- [ ] Separate behavior-preserving refactors from bug fixes/business changes.
+- [ ] Review according to risk with domain-knowledgeable reviewers.
+- [ ] Keep CI reliable; never re-run red tests to mask issues.
+- [ ] Include compatibility and recovery plans for migrations.
+- [ ] Never claim migrating one endpoint cleared debt system-wide.
+- [ ] Spread knowledge rather than creating new single-expert silos.
 
-### 23.4. Sau cải tiến
+### 23.4. After Improving
 
-- [ ] Xem chi phí thay đổi tiếp theo thực sự có giảm không.
-- [ ] Xem lỗi hồi quy, rủi ro bảo mật và khả năng vận hành.
-- [ ] Đọc số liệu dòng công việc trong đúng bối cảnh.
-- [ ] Kiểm tra Increment đạt DoD và outcome người dùng không bị ảnh hưởng xấu.
-- [ ] Cập nhật debt register và Product Backlog nếu có thay đổi thứ tự.
-- [ ] Giữ, mở rộng hoặc dừng phương án theo bằng chứng.
+- [ ] Check whether subsequent change costs actually fell.
+- [ ] Monitor regressions, security risks, and operability.
+- [ ] Interpret flow metrics in proper context.
+- [ ] Confirm Increments pass DoD and user outcomes do not degrade.
+- [ ] Update the debt register and Product Backlog if ordering shifts.
+- [ ] Keep, expand, or halt based on evidence.
 
-Checklist này là **công cụ thảo luận**, không phải một cổng phê duyệt mới bắt buộc mọi thay đổi mã trải qua đầy đủ hình thức.
+This checklist is a **discussion aid**, not a bureaucratic approval gate forcing every edit through heavy ceremony.
 
-## 24. Bài tập ứng dụng
+## 24. Applied Exercises
 
-### Bài tập 1 — Nợ kỹ thuật hay không?
+### Exercise 1 — Technical Debt or Not?
 
-Phân loại các tình huống sau thành **nợ kỹ thuật tiềm năng, bug/rủi ro cần xử lý, phạm vi chưa làm hoặc quyết định thiết kế vừa đủ**; giải thích vì sao:
+Classify each situation as **potential technical debt, bug/risk requiring action, unbuilt scope, or good-enough design choice**, and explain why:
 
-1. Nền tảng chưa có đồng bộ đa thiết bị vì chưa có nhu cầu được xác minh.
-2. Quy tắc phân quyền bị copy ở năm API thường thay đổi.
-3. Có lỗi một tài khoản đọc được tiến độ người khác.
-4. Một module có tên lớp không đúng sở thích của reviewer nhưng ít thay đổi và có test.
-5. Pipeline CI có ba test flaky khiến phải rerun liên tục.
-6. Chỉ một người được phép chạy migration production theo quy định bảo mật, nhưng chưa có người dự phòng.
-7. Nhóm chưa xây hệ thống mở rộng cho một triệu người dùng khi hiện tại đang kiểm chứng với một nhóm nhỏ.
+1. The platform lacks multi-device sync because demand is unproven.
+2. Authorization rules are copy-pasted across five frequently changing APIs.
+3. A bug lets one account read another learner's progress.
+4. A module has class names a reviewer dislikes, yet rarely changes and has tests.
+5. CI pipeline has three flaky tests forcing constant re-runs.
+6. Only one person holds security clearance to run production migrations, with no backup.
+7. The team has not built scaling infrastructure for one million users while testing with a small pilot group.
 
-### Bài tập 2 — Phép ẩn dụ principal/interest
+### Exercise 2 — Principal/Interest Metaphor
 
-Một khoản nợ ước tính cần **24 giờ** để xử lý. Mỗi thay đổi tương tự bị tăng thêm khoảng **3 giờ**; nhóm dự kiến **10 thay đổi** trong thời hạn liên quan.
+A debt item is estimated at **24 hours** to resolve. Each comparable change incurs roughly **3 extra hours**; the team expects **10 changes** over the relevant horizon.
 
-Hãy tính chi phí tăng thêm theo giả định, so sánh với chi phí xử lý và nêu ít nhất **năm điều khiến phép tính không chắc chắn**. Nếu chỉ có hai thay đổi trước khi module bị bỏ, quyết định có thay đổi không? Điều gì xảy ra nếu module có rủi ro dữ liệu nghiêm trọng?
+Compute assumed extra cost, compare with fix cost, and name at least **five factors making the calculation uncertain**. If only two changes remain before retiring the module, does the decision change? What if the module carries severe data risk?
 
-### Bài tập 3 — Nợ có chủ đích và không chủ đích
+### Exercise 3 — Deliberate vs. Inadvertent Debt
 
-Một đội cố ý dùng cấu trúc đơn giản để giao MVP có kiểm chứng và đặt lịch xem lại khi có nhu cầu nhiều thiết bị. Đội khác bỏ mọi test để kịp deadline mà không xem rủi ro.
+One team deliberately uses a simple structure to ship a validated MVP and schedules a review when multi-device demand emerges. Another team skips all tests to hit a deadline without reviewing risks.
 
-Hãy phân tích hai trường hợp bằng **Technical Debt Quadrant**, chỉ ra giả định cần ghi lại và lý do không nên coi mọi sự trì hoãn kỹ thuật là “nợ hợp lý”.
+Analyze both via the **Technical Debt Quadrant**, naming assumptions to record and why not every technical delay counts as "prudent debt."
 
-### Bài tập 4 — Thiết kế debt register
+### Exercise 4 — Designing a Debt Register
 
-Chọn một hệ thống giả định có:
+Assume a system with:
 
-- CI flaky.
-- Quy tắc tính tiền bị lặp ở ba module.
-- Một nhóm duy nhất biết cách phát hành.
-- Một hàm dài trong vùng mã hiếm thay đổi.
+- Flaky CI.
+- Pricing logic duplicated across three modules.
+- Only one team member able to deploy releases.
+- A long function in a rarely edited code area.
 
-Lập bảng gồm **cơ chế gây chi phí, bằng chứng cần thu thập, rủi ro, phương án xử lý, trigger xem lại và ưu tiên sơ bộ**. Giải thích vì sao không thể chỉ dựa vào số dòng mã.
+Build a table listing **cost mechanism, evidence to gather, risk, handling option, review trigger, and preliminary priority**. Explain why line count alone fails.
 
-### Bài tập 5 — Refactoring có bảo vệ
+### Exercise 5 — Protected Refactoring
 
-Từ ví dụ `CourseAccessPolicy`, hãy nêu:
+Using the `CourseAccessPolicy` example, list:
 
-1. Những test nghiệp vụ nào cần có trước khi hợp nhất các endpoint?
-2. Kiểm thử nào phải chạy ở tầng API với tài khoản A/B?
-3. Vì sao chỉ trích xuất một hàm dùng chung chưa bảo đảm an toàn?
-4. Nên chia việc di chuyển bốn endpoint thành các lát cắt thế nào?
-5. Cần theo dõi gì sau khi tích hợp mỗi lát cắt?
+1. Business tests needed before unifying endpoints.
+2. API-layer tests needed with accounts A/B.
+3. Why extracting one shared helper alone does not guarantee safety.
+4. How to slice migrating four endpoints incrementally.
+5. What to monitor after integrating each slice.
 
-### Bài tập 6 — Quyết định đầu tư kỹ thuật
+### Exercise 6 — Technical Investment Decision
 
-Product Owner muốn bổ sung hai loại gói học trong Sprint tới. Developers ước lượng việc tiếp tục sao chép logic nhanh hơn trong một ngày, nhưng có nguy cơ bỏ sót quyền truy cập. Phương án khác là thêm một bước kiểm chứng/hợp nhất quy tắc trước.
+The Product Owner wants two new course plan types next Sprint. Developers estimate copying logic again takes one day less, yet risks missing access checks. The alternative is adding a verification/consolidation step first.
 
-Hãy viết một đề xuất ngắn **không dùng lập luận “code xấu”**, nêu giá trị, rủi ro, hai phương án, thời điểm đánh giá và tiêu chuẩn không được đánh đổi.
+Write a short proposal **without saying "ugly code,"** covering value, risk, both options, review point, and non-negotiable standards.
 
-### Bài tập 7 — Tránh big-bang rewrite
+### Exercise 7 — Avoiding a Big-Bang Rewrite
 
-Một đội đề xuất ngừng phát triển tính năng ba tháng để viết lại toàn bộ dịch vụ tiến độ học. Chưa có baseline về lỗi, thời gian chờ hoặc những điểm khó thay đổi.
+A team proposes halting features for three months to rewrite the entire progress service. No baselines exist for defects, wait times, or edit friction.
 
-Hãy đề xuất các bước **khám phá hotspot, thêm characterization tests, chọn seam và di chuyển từng lát cắt**, cùng những điều kiện mà một đợt thay thế lớn mới đáng cân nhắc.
+Propose steps for **hotspot discovery, characterization tests, seam selection, and incremental slicing**, plus conditions under which a large replacement might actually make sense.
 
-### Bài tập 8 — Đọc flow metrics thận trọng
+### Exercise 8 — Reading Flow Metrics Cautiously
 
-Sau khi refactor, một đội báo:
+Post-refactor, a team reports:
 
-| Chỉ số | Trước | Sau |
+| Metric | Before | After |
 | --- | ---: | ---: |
-| Cycle time trung bình | 10 ngày | 7 ngày |
-| PR chờ review trung bình | 3 ngày | 1 ngày |
-| PBI đạt DoD mỗi Sprint | 6 | 8 |
-| Lỗi hồi quy sau phát hành | 1 | 5 |
+| Average cycle time | 10 days | 7 days |
+| Average PR review wait | 3 days | 1 day |
+| DoD-compliant PBIs per Sprint | 6 | 8 |
+| Post-release regressions | 1 | 5 |
 
-Hãy phân tích tín hiệu tích cực và tiêu cực, các yếu tố gây nhiễu và bước kiểm chứng tiếp theo. Vì sao không thể kết luận ngay “đã trả nợ thành công” chỉ từ cycle time?
+Analyze positive and negative signals, confounding factors, and next verification steps. Why can you not conclude "debt successfully repaid" from cycle time alone?
 
-### Bài tập 9 — Nợ dữ liệu khó đảo ngược
+### Exercise 9 — Hard-to-Reverse Data Debt
 
-Sản phẩm muốn đổi khóa định danh tiến độ từ một trường `courseId` đơn giản sang khóa theo `learnerId`, `courseId` và thiết bị. Có nhiều bản ghi cũ và nhiều client đang dùng API hiện tại.
+The product wants to change the progress key from simple `courseId` to `learnerId`, `courseId`, and device. Many legacy records exist and multiple clients call the current API.
 
-Hãy nêu kế hoạch an toàn gồm **schema/migration, tương thích, kiểm thử dữ liệu, quyền truy cập, rollback/khôi phục và điều kiện loại bỏ code cũ**. Vì sao đây không giống một lần refactor tên biến?
+Outline a safe plan covering **schema/migration, compatibility, data tests, access control, rollback/recovery, and legacy removal criteria**. Why is this unlike renaming a variable?
 
-### Bài tập 10 — Retrospective về chi phí thay đổi
+### Exercise 10 — Retrospective on Cost of Change
 
-Trong ba Sprint gần nhất, nhiều PBI bị dồn vào Review cuối Sprint và Developers thường xuyên sửa cùng quy tắc ở ba nơi. Hãy đề xuất **một hoặc hai thử nghiệm** cho Sprint tới, gồm:
+Over the last three Sprints, PBIs piled up in Review at Sprint end and Developers repeatedly edited the same rule in three places. Propose **one or two experiments** for next Sprint, including:
 
-- Giả thuyết giảm chi phí thay đổi.
-- Hành động nhỏ có thể làm.
-- Người theo dõi và những người phối hợp.
-- Tín hiệu đo trước–sau.
-- Rào chắn chất lượng/DoD.
-- Thời điểm xem lại và điều kiện dừng.
+- Hypothesis for lowering change cost.
+- Small actionable step.
+- Owner and collaborators.
+- Before–after signals.
+- Quality/DoD guardrails.
+- Review point and stopping criteria.
 
-## 25. Tóm tắt kiến thức cốt lõi
+## 25. Core Knowledge Summary
 
-**Nợ kỹ thuật là phép ẩn dụ về lựa chọn thiết kế hoặc cách làm khiến thay đổi tương lai tốn công hoặc rủi ro hơn.** Phần “gốc” là công sức cần cải thiện lựa chọn ấy; phần “lãi” là công sức/rủi ro tăng thêm khi tiếp tục phát triển trên nó. Các yếu tố này **không tăng theo một công thức chung** và không nên được gán số tiền chính xác thiếu bằng chứng.
+**Technical debt is a metaphor for design or process choices that make future changes costlier or riskier.** "Principal" is the effort to improve that choice; "interest" is the extra effort/risk incurred when continuing to build on it. Neither **grows by one universal formula** nor supports fabricated exact monetary figures without evidence.
 
-**Thiết kế tiến hóa** không cố đoán mọi yêu cầu tương lai, cũng không bỏ mặc kiến trúc. Nó tạo giải pháp vừa đủ, giữ khả năng kiểm chứng, phát hiện chi phí thay đổi đang tăng và **cải thiện từng bước khi có nhu cầu cùng dữ liệu**. Nợ có thể được tạo có chủ đích và chấp nhận hợp lý, nhưng phải có rủi ro, điều kiện xem lại và cách xử lý minh bạch.
+**Evolutionary design** neither predicts every future requirement nor abandons architecture. It builds good-enough solutions, stays testable, spots rising change costs, and **improves incrementally alongside demand and data**. Debt may be taken deliberately and accepted sensibly, provided risks, review triggers, and mitigation plans remain transparent.
 
-Để quản lý nợ, hãy **phân biệt vấn đề kỹ thuật với bug và phạm vi chưa làm; mô tả cơ chế gây chi phí; ưu tiên theo rủi ro, tần suất thay đổi và mục tiêu sản phẩm; chọn lát cắt trả nợ nhỏ; bổ sung test, CI và refactoring an toàn; theo dõi tác động thực tế**. Những quyết định khó đảo ngược như migration dữ liệu và bảo mật phải được đánh giá thận trọng hơn.
+To manage debt, **distinguish engineering issues from bugs and unbuilt scope; articulate cost mechanisms; prioritize by risk, change frequency, and product goals; take small repayment slices; strengthen tests, CI, and safe refactoring; and monitor real outcomes**. Hard-to-reverse choices like data migrations and security demand extra care.
 
-Trong **AGILE_DEVELOPMENT**, nợ kỹ thuật không đối lập với việc tạo giá trị. Quản lý nợ tốt giúp Scrum Team hoặc nhóm dùng Kanban/XP **giữ chi phí thay đổi đủ thấp để phản hồi người dùng sớm, giao Increment chất lượng và cải tiến liên tục**. Mục tiêu không phải có một codebase “không tì vết”, mà là **khả năng thay đổi phần mềm một cách an toàn, có lý do và bền vững**.
+In **AGILE_DEVELOPMENT**, technical debt does not oppose value delivery. Managing debt well helps Scrum Teams and Kanban/XP teams **keep change costs low enough to respond early to users, deliver quality Increments, and continuously improve**. The goal is not a "spotless" codebase, but **sustainable, justified, and safe software changeability**.
 
-## Tài liệu tham khảo
+## References
 
-1. [Ward Cunningham — Technical Debt (C2 Wiki)](https://wiki.c2.com/?TechnicalDebt) — nguồn gốc phép ẩn dụ nợ kỹ thuật trong phát triển phần mềm.
-2. [Martin Fowler — TechnicalDebt](https://martinfowler.com/bliki/TechnicalDebt.html) — cách hiểu phép ẩn dụ về nợ và chi phí phát sinh khi tiếp tục thay đổi.
-3. [Martin Fowler — TechnicalDebtQuadrant](https://martinfowler.com/bliki/TechnicalDebtQuadrant.html) — phân loại prudent/reckless và deliberate/inadvertent.
-4. [Martin Fowler — DesignStaminaHypothesis](https://martinfowler.com/bliki/DesignStaminaHypothesis.html) — chi phí đầu tư thiết kế và khả năng duy trì tốc độ thay đổi.
-5. Martin Fowler, *Refactoring: Improving the Design of Existing Code*, ấn bản 2 (2018) — kỹ thuật thay đổi cấu trúc nhỏ với kiểm chứng hành vi.
-6. Philippe Kruchten, Robert L. Nord & Ipek Ozkaya, *Managing Technical Debt: Reducing Friction in Software Development* (2019) — nhận diện, đánh giá và quản lý nợ kỹ thuật ở cấp tổ chức.
-7. Adam Tornhill, *Software Design X-Rays: Fix Technical Debt with Behavioral Code Analysis* (2018) — dùng lịch sử thay đổi và hotspot để tìm những vùng đáng ưu tiên.
-8. Kent Beck & Cynthia Andres, *Extreme Programming Explained: Embrace Change*, ấn bản 2 (2004) — thiết kế tăng dần, refactoring, TDD, CI và cộng tác.
-9. Mary & Tom Poppendieck, *Lean Software Development: An Agile Toolkit* (2003) — loại bỏ lãng phí, giao giá trị và giữ khả năng thích ứng.
-10. [The Scrum Guide](https://scrumguides.org/scrum-guide.html), bản tháng 11/2020 — Product Backlog, Sprint Backlog, Developers, Increment và Definition of Done.
-11. [Manifesto for Agile Software Development](https://agilemanifesto.org/) và [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — giao phần mềm thường xuyên, chú trọng thiết kế tốt và điều chỉnh theo thay đổi.
-12. [Kanban Guide](https://kanbanguides.org/english/) — WIP, work item age, cycle time, throughput và cải thiện dòng công việc.
-13. [DORA — DevOps Research and Assessment](https://dora.dev/) — nghiên cứu và hướng dẫn về hiệu quả giao phần mềm, các chỉ số và khả năng cải tiến hệ thống.
+1. [Ward Cunningham — Technical Debt (C2 Wiki)](https://wiki.c2.com/?TechnicalDebt) — origin of the technical debt metaphor in software development.
+2. [Martin Fowler — TechnicalDebt](https://martinfowler.com/bliki/TechnicalDebt.html) — understanding the debt metaphor and ongoing cost of change.
+3. [Martin Fowler — TechnicalDebtQuadrant](https://martinfowler.com/bliki/TechnicalDebtQuadrant.html) — prudent/reckless and deliberate/inadvertent classification.
+4. [Martin Fowler — DesignStaminaHypothesis](https://martinfowler.com/bliki/DesignStaminaHypothesis.html) — design investment and sustaining change velocity.
+5. Martin Fowler, *Refactoring: Improving the Design of Existing Code*, 2nd edition (2018) — small structural change techniques with behavior verification.
+6. Philippe Kruchten, Robert L. Nord & Ipek Ozkaya, *Managing Technical Debt: Reducing Friction in Software Development* (2019) — identifying, assessing, and managing technical debt organization-wide.
+7. Adam Tornhill, *Software Design X-Rays: Fix Technical Debt with Behavioral Code Analysis* (2018) — using change history and hotspots to prioritize improvements.
+8. Kent Beck & Cynthia Andres, *Extreme Programming Explained: Embrace Change*, 2nd edition (2004) — incremental design, refactoring, TDD, CI, and collaboration.
+9. Mary & Tom Poppendieck, *Lean Software Development: An Agile Toolkit* (2003) — eliminating waste, delivering value, and keeping adaptability.
+10. [The Scrum Guide](https://scrumguides.org/scrum-guide.html), November 2020 edition — Product Backlog, Sprint Backlog, Developers, Increment, and Definition of Done.
+11. [Manifesto for Agile Software Development](https://agilemanifesto.org/) and [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — frequent delivery, attention to good design, and responding to change.
+12. [Kanban Guide](https://kanbanguides.org/english/) — WIP, work item age, cycle time, throughput, and workflow improvement.
+13. [DORA — DevOps Research and Assessment](https://dora.dev/) — research and guidance on software delivery performance, metrics, and improvement capability.

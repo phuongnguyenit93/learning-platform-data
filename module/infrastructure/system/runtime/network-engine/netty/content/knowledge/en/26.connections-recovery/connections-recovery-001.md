@@ -1,99 +1,99 @@
-# IdleStateHandler và các loại trạng thái nhàn rỗi
+# IdleStateHandler and Idle State Types
 
-> **Chương:** Kết nối và phục hồi  
-> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — xây dựng client/server mạng bất đồng bộ với Netty, hiểu `EventLoop`, `Channel`, pipeline handler, codec, TCP/UDP; thực hành `ByteBuf`, reference counting, backpressure, TLS và tránh chặn EventLoop.  
-> **Trọng tâm:** Dùng `IdleStateHandler` để nhận biết kết nối không có hoạt động đọc, ghi hoặc cả hai; hiểu ba trạng thái `READER_IDLE`, `WRITER_IDLE`, `ALL_IDLE`; từ đó xây dựng heartbeat, timeout và chính sách đóng/phục hồi kết nối có kiểm soát.
+> **Chapter:** Connections and Recovery  
+> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — build asynchronous network clients/servers with Netty, understand `EventLoop`, `Channel`, pipeline handlers, codecs, TCP/UDP; practice `ByteBuf`, reference counting, backpressure, TLS, and avoiding blocking the EventLoop.  
+> **Focus:** Use `IdleStateHandler` to detect connections without read, write, or both activities; understand the three states `READER_IDLE`, `WRITER_IDLE`, `ALL_IDLE`; and from there build heartbeats, timeouts, and controlled connection closing/recovery policies.
 
-## 1. Vì sao kết nối TCP có thể còn mở nhưng không còn hữu ích?
+## 1. Why Can a TCP Connection Still Be Open Yet No Longer Useful?
 
-Một client Netty kết nối tới server, đã hoàn tất TCP handshake và có `Channel.isActive() == true`. Điều này **không bảo đảm** ứng dụng ở đầu kia còn khỏe, còn xử lý request hoặc còn nhận được phản hồi. Trong thực tế có thể xảy ra:
+A Netty client connects to a server, completes the TCP handshake, and has `Channel.isActive() == true`. This **does not guarantee** that the application on the other end is still healthy, still processing requests, or still able to receive responses. In practice, the following can happen:
 
-- Peer gặp lỗi, tiến trình treo hoặc ngừng xử lý nhưng socket chưa được phát hiện là đóng.
-- Một thiết bị mạng/NAT/firewall làm mất trạng thái luồng; client chưa nhận được tín hiệu đóng kết nối.
-- Server vẫn kết nối nhưng không gửi dữ liệu trong thời gian dài.
-- Client gửi nhiều dữ liệu nhưng không nhận thêm response, do downstream nghẽn hoặc bị ngắt một chiều.
-- Đầu nhận đọc chậm, buffer ghi bị tích lũy, hoặc `EventLoop` bị chặn khiến mọi callback đến muộn.
+- The peer crashes, the process hangs, or stops processing, yet the socket has not been detected as closed.
+- A network device/NAT/firewall drops flow state; the client has not yet received a connection close signal.
+- The server remains connected but sends no data for a long period.
+- The client sends a lot of data but receives no further responses, because downstream is congested or disconnected in one direction.
+- The receiving side reads slowly, the write buffer accumulates, or the `EventLoop` is blocked, causing all callbacks to arrive late.
 
-Nếu ứng dụng chỉ kiểm tra `channel.isActive()` hoặc chờ `channelInactive()`, nó có thể giữ tài nguyên rất lâu. `IdleStateHandler` là thành phần của Netty giúp **phát hiện thiếu hoạt động theo thời gian**, để ứng dụng tự quyết định gửi heartbeat, ghi log, đóng Channel hoặc tái kết nối.
+If an application only checks `channel.isActive()` or waits for `channelInactive()`, it can hold onto resources for a very long time. `IdleStateHandler` is Netty's component for **detecting inactivity over time**, so the application can decide for itself whether to send a heartbeat, log, close the Channel, or reconnect.
 
-**Điểm quan trọng:** `IdleStateHandler` không phải giao thức ping/pong hoàn chỉnh, không tự chứng minh peer còn hoạt động, không tự reconnect và **không tự đóng Channel chỉ vì đã idle**. Nó phát sinh `IdleStateEvent` trên pipeline; logic nghiệp vụ phải xử lý sự kiện.
+**Key point:** `IdleStateHandler` is not a complete ping/pong protocol, does not by itself prove the peer is still active, does not automatically reconnect, and **does not automatically close the Channel just because it has become idle**. It emits `IdleStateEvent` on the pipeline; business logic must handle the event.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt `READER_IDLE`, `WRITER_IDLE` và `ALL_IDLE`, hiểu chúng đếm thời gian theo hoạt động nào.
-2. Cấu hình `IdleStateHandler` trong `ChannelPipeline` và quyết định vị trí trước/sau codec.
-3. Nhận `IdleStateEvent` qua `userEventTriggered()`, sử dụng `state()` và `isFirst()`.
-4. Tạo heartbeat ứng dụng PING/PONG có deadline, giới hạn frame và xử lý Channel không writable.
-5. Phân biệt idle detection với `ReadTimeoutHandler`, `WriteTimeoutHandler`, TCP keepalive, TLS handshake timeout và request deadline.
-6. Kiểm thử những kịch bản mất đọc, mất ghi, kết nối nửa mở và tải cao mà không chặn `EventLoop`.
+1. Distinguish `READER_IDLE`, `WRITER_IDLE`, and `ALL_IDLE`, and understand which activities each counts time against.
+2. Configure `IdleStateHandler` in a `ChannelPipeline` and decide placement before or after codecs.
+3. Receive `IdleStateEvent` via `userEventTriggered()`, using `state()` and `isFirst()`.
+4. Build an application PING/PONG heartbeat with a deadline, frame limits, and handling for non-writable Channels.
+5. Distinguish idle detection from `ReadTimeoutHandler`, `WriteTimeoutHandler`, TCP keepalive, TLS handshake timeout, and request deadlines.
+6. Test loss of reads, loss of writes, half-open connections, and high-load scenarios without blocking the `EventLoop`.
 
-## 2. Ba loại trạng thái nhàn rỗi của `IdleStateHandler`
+## 2. The Three Idle States of `IdleStateHandler`
 
-Netty cung cấp `io.netty.handler.timeout.IdleStateHandler`. Handler này theo dõi thời gian đọc/ghi dựa trên các sự kiện mà nó quan sát trong pipeline và phát sự kiện khi vượt ngưỡng đã cấu hình.
+Netty provides `io.netty.handler.timeout.IdleStateHandler`. This handler tracks read/write timing based on the events it observes in the pipeline and emits events when configured thresholds are exceeded.
 
-| Trạng thái | Điều kiện khái quát | Ý nghĩa thực tế | Phản ứng thường gặp |
+| State | General Condition | Practical Meaning | Common Reaction |
 | --- | --- | --- | --- |
-| **`IdleState.READER_IDLE`** | Không có hoạt động inbound mà handler quan sát được trong khoảng `readerIdleTime` | Chưa có dữ liệu mới từ peer theo định nghĩa vị trí handler | Cảnh báo, xác định peer im lặng, đóng kênh sau timeout |
-| **`IdleState.WRITER_IDLE`** | Không có hoạt động ghi outbound mà handler quan sát được trong khoảng `writerIdleTime` | Ứng dụng chưa ghi gì ra phía peer trong một khoảng thời gian | Gửi heartbeat PING hoặc một bản tin giữ phiên |
-| **`IdleState.ALL_IDLE`** | Cả chiều đọc **và** ghi đều không có hoạt động trong khoảng `allIdleTime` | Kết nối hoàn toàn yên lặng theo góc nhìn handler | Log, đánh dấu nhàn rỗi, giảm tài nguyên hoặc đóng kênh theo chính sách |
+| **`IdleState.READER_IDLE`** | No inbound activity observed by the handler during `readerIdleTime` | No new data from the peer according to the handler's position definition | Warn, determine the peer is silent, close the channel after timeout |
+| **`IdleState.WRITER_IDLE`** | No outbound write activity observed by the handler during `writerIdleTime` | The application has not written anything to the peer for a period of time | Send a heartbeat PING or a session keepalive message |
+| **`IdleState.ALL_IDLE`** | Neither read **nor** write has had activity during `allIdleTime` | The connection is completely silent from the handler's perspective | Log, mark as idle, reduce resources, or close the channel per policy |
 
-### 2.1. `READER_IDLE` — không đọc từ peer
+### 2.1. `READER_IDLE` — No Reads from the Peer
 
-Khi không có read activity trong khoảng được cấu hình, Netty phát `IdleStateEvent` với `state() == IdleState.READER_IDLE`. Ví dụ reader timeout 30 giây, không nhận một message nào đi qua handler trong 30 giây thì sự kiện có thể xuất hiện.
+When there is no read activity during the configured interval, Netty fires `IdleStateEvent` with `state() == IdleState.READER_IDLE`. For example, with a 30-second reader timeout, if no message passes through the handler for 30 seconds, the event may be emitted.
 
-**Không nhầm “không có dữ liệu đọc” với “request đã timeout”.** Client gửi một request ở giây 0 và server trả một dòng bất kỳ ở giây 15 thì reader idle timer có thể được đặt lại, nhưng response cho request đó vẫn chưa chắc đã thành công. Với request có deadline nghiệp vụ cần thêm timeout tương ứng.
+**Do not confuse "no data read" with "request has timed out".** If a client sends a request at second 0 and the server returns an arbitrary line at second 15, the reader idle timer may be reset, yet the response for that request is still not guaranteed to have succeeded. Requests with business deadlines need corresponding timeouts.
 
-Vị trí handler cũng thay đổi ý nghĩa đọc:
+Handler placement also changes what counts as a read:
 
-- **Trước frame decoder:** một chunk TCP mới, kể cả frame chưa đầy đủ, có thể được tính là đọc.
-- **Sau frame decoder:** chỉ các frame/message đã đi qua decoder mới được tính là hoạt động đọc theo tầng đó.
+- **Before the frame decoder:** a new TCP chunk, even an incomplete frame, can be counted as a read.
+- **After the frame decoder:** only frames/messages that have passed through the decoder count as read activity at that layer.
 
-Do đó một client cố gửi từng byte rất chậm có thể giữ read activity nếu handler đặt trước decoder, dù ứng dụng chưa nhận được frame hợp lệ. Nếu yêu cầu chống *slowloris* hoặc giới hạn thời gian tạo một frame, cần thêm cơ chế framing deadline/bytes-per-second/connection budget thích hợp.
+Therefore, a client intentionally sending one byte at a time very slowly can keep read activity alive if the handler is placed before the decoder, even though the application has not received a valid frame. If *slowloris* protection or a time limit to assemble a frame is required, appropriate framing deadlines/bytes-per-second/connection budgets must be added.
 
-### 2.2. `WRITER_IDLE` — không ghi ra peer
+### 2.2. `WRITER_IDLE` — No Writes to the Peer
 
-Khi handler không ghi dữ liệu outbound trong khoảng cấu hình, Netty phát `WRITER_IDLE`. Đây là nơi phù hợp để chủ động gửi một heartbeat nếu giao thức hỗ trợ.
+When the handler writes no outbound data within the configured interval, Netty fires `WRITER_IDLE`. This is a suitable place to proactively send a heartbeat if the protocol supports it.
 
-Ví dụ server chưa ghi bất kỳ application response nào trong 10 giây; `WRITER_IDLE` có thể kích hoạt gửi `PING`. Nếu đã có một hoạt động ghi khác, thời gian writer idle được đặt lại và heartbeat thường không cần gửi ngay.
+For example, the server has not written any application response for 10 seconds; `WRITER_IDLE` can trigger sending a `PING`. If another write activity has already occurred, the writer idle timer is reset and a heartbeat usually does not need to be sent immediately.
 
-**Ghi vào Netty không đồng nghĩa peer đã xử lý dữ liệu.** `writeAndFlush()` hoặc completion của write future không chứng minh ứng dụng phía bên kia đã nhận và phản hồi. Phải có bản tin xác nhận như `PONG`, `ACK` hoặc cơ chế request-response ở tầng ứng dụng nếu muốn kiểm tra liveness.
+**Writing into Netty does not mean the peer has processed the data.** `writeAndFlush()` or write future completion does not prove the remote application has received and responded. An application-layer confirmation message such as `PONG`, `ACK`, or request-response mechanism is required if liveness must be verified.
 
-### 2.3. `ALL_IDLE` — không đọc và không ghi
+### 2.3. `ALL_IDLE` — Neither Read Nor Write
 
-`ALL_IDLE` xuất hiện khi cả hai chiều đều im lặng trong khoảng thời gian cấu hình. Đây là tín hiệu hữu ích để nhận biết kết nối không được sử dụng.
+`ALL_IDLE` occurs when both directions are silent during the configured interval. This is a useful signal for identifying an unused connection.
 
-Ví dụ một dịch vụ streaming một chiều vẫn thường xuyên ghi dữ liệu cho client: `READER_IDLE` có thể xuất hiện vì client không gửi gì, nhưng `ALL_IDLE` chưa chắc xuất hiện vì chiều ghi vẫn hoạt động. Ngược lại nếu cả hai đầu hoàn toàn yên lặng, `ALL_IDLE` có thể xuất hiện.
+For example, a unidirectional streaming service regularly writes data to the client: `READER_IDLE` may appear because the client sends nothing, whereas `ALL_IDLE` may not appear because the write direction remains active. Conversely, if both ends are completely silent, `ALL_IDLE` can appear.
 
-**Không suy rằng `ALL_IDLE` phải được phát ngay sau `READER_IDLE` hoặc `WRITER_IDLE`.** Mỗi ngưỡng có logic riêng; ví dụ gửi heartbeat định kỳ ở writer idle sẽ tạo hoạt động ghi và có thể khiến all-idle timer không bao giờ tới ngưỡng.
+**Do not assume `ALL_IDLE` must fire immediately after `READER_IDLE` or `WRITER_IDLE`.** Each threshold has its own logic; for instance, sending periodic heartbeats on writer idle creates write activity and may prevent the all-idle timer from ever reaching its threshold.
 
-### 2.4. Ba thời gian này độc lập
+### 2.4. These Three Times Are Independent
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```java
 new IdleStateHandler(
-        30,  // 30 giây không đọc => READER_IDLE
-        10,  // 10 giây không ghi => WRITER_IDLE
-        45,  // 45 giây không đọc và không ghi => ALL_IDLE
+        30,  // 30 seconds without reading => READER_IDLE
+        10,  // 10 seconds without writing => WRITER_IDLE
+        45,  // 45 seconds without reading or writing => ALL_IDLE
         TimeUnit.SECONDS);
 ```
 
-Nếu từ lúc active không có read/write và ứng dụng **không ghi heartbeat**, writer idle có thể xuất hiện quanh mốc 10, 20, 30... giây; reader idle xuất hiện quanh 30, 60... giây; all idle xuất hiện quanh 45, 90... giây. Đây là minh họa xấp xỉ: scheduler của `EventLoop`, thời điểm ghi/đọc và event ordering thực tế có thể làm thời điểm chênh lệch. Nếu phản ứng với writer idle bằng cách ghi `PING`, tình huống không còn là “không đọc/ghi gì”, nên lịch all idle thay đổi.
+If there are no reads/writes from the moment the channel becomes active and the application **does not write heartbeats**, writer idle can fire around 10, 20, 30... seconds; reader idle around 30, 60... seconds; all idle around 45, 90... seconds. This is an approximate illustration: the `EventLoop` scheduler, actual write/read times, and event ordering can shift the exact firing times. If reacting to writer idle writes a `PING`, the situation is no longer "no reads/writes," so the all-idle schedule changes.
 
-Đặt một trong các thời gian bằng `0` để **tắt loại phát hiện idle tương ứng**. Ví dụ:
+Set one of the times to `0` to **disable the corresponding idle detection type**. For example:
 
 ```java
-// Theo dõi đọc và ghi, không phát ALL_IDLE.
+// Monitor reads and writes, do not fire ALL_IDLE.
 new IdleStateHandler(30, 10, 0, TimeUnit.SECONDS);
 ```
 
-Đặt mọi thời gian về 0 thì handler không còn cung cấp ba loại phát hiện idle. Khi cần nhiều loại trạng thái, nên chọn ngưỡng theo hợp đồng giao thức, heartbeat interval, độ trễ mạng và ngân sách timeout thay vì sao chép một bộ số chung cho mọi dịch vụ.
+Setting all times to 0 means the handler no longer provides any of the three idle detections. When multiple state types are needed, thresholds should be chosen based on the protocol contract, heartbeat interval, network latency, and timeout budget rather than copying one generic set of numbers across every service.
 
-## 3. Sự kiện `IdleStateEvent` được xử lý như thế nào?
+## 3. How Is `IdleStateEvent` Handled?
 
-`IdleStateHandler` là một `ChannelDuplexHandler` và phát **user event** trên pipeline. Handler đặt **sau** nó trong luồng inbound có thể đón sự kiện bằng `userEventTriggered()`.
+`IdleStateHandler` is a `ChannelDuplexHandler` and emits a **user event** on the pipeline. A handler placed **after** it in the inbound flow can catch the event via `userEventTriggered()`.
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -114,107 +114,107 @@ public final class IdleObserver extends ChannelInboundHandlerAdapter {
                     + ", first=" + idle.isFirst());
 
             if (idle.state() == IdleState.READER_IDLE) {
-                // Chỉ minh họa: quyết định đóng phải theo giao thức.
+                // Illustration only: closing decision must follow the protocol.
                 ctx.close();
                 return;
             }
         }
-        // Truyền tiếp các event chưa tiêu thụ cho handler sau.
+        // Forward unconsumed events to the next handler.
         super.userEventTriggered(ctx, event);
     }
 }
 ```
 
-### 3.1. `isFirst()` dùng để làm gì?
+### 3.1. What Is `isFirst()` Used For?
 
-Trong Netty 4.1.x, một loại idle event có thể được phát **lần đầu** rồi tiếp tục phát khi tình trạng nhàn rỗi kéo dài. `IdleStateEvent.isFirst()` giúp phân biệt sự kiện đầu tiên sau khi bộ đếm trạng thái được đặt lại với các lần tiếp theo.
+In Netty 4.1.x, an idle event type can fire for the **first time** and continue firing as idleness persists. `IdleStateEvent.isFirst()` distinguishes the first event after the state timer has been reset from subsequent ones.
 
-Có thể sử dụng để:
+It can be used to:
 
-- Lần đầu writer idle: gửi heartbeat.
-- Các lần writer idle tiếp theo: tránh gửi thêm PING nếu bản tin trước chưa nhận PONG.
-- Lần đầu reader idle: ghi nhận cảnh báo; các lần tiếp theo: đóng kênh nếu giao thức cho phép.
-- Giảm log spam bằng cách log chi tiết sự kiện đầu tiên, chỉ tăng metric ở những lần sau.
+- First writer idle: send a heartbeat.
+- Subsequent writer idles: avoid sending additional PINGs if the previous message has not received a PONG.
+- First reader idle: record a warning; subsequent ones: close the channel if the protocol permits.
+- Reduce log spam by logging details on the first event and only incrementing metrics on subsequent ones.
 
-Giá trị `isFirst()` không thay thế logic timeout hoặc trạng thái PING/PONG. Khi có hoạt động đọc/ghi thực sự, việc xác lập trạng thái “first” có thể được đặt lại theo loại idle tương ứng.
+The value of `isFirst()` does not replace timeout logic or PING/PONG state. When real read/write activity occurs, the "first" state flag can be reset for the corresponding idle type.
 
-### 3.2. Event này không phải exception
+### 3.2. This Event Is Not an Exception
 
-`IdleStateEvent` đi qua `userEventTriggered()`, không đi qua `exceptionCaught()` như `IOException`. Vì vậy chỉ override `exceptionCaught()` sẽ không biết lúc nào idle.
+`IdleStateEvent` flows through `userEventTriggered()`, not through `exceptionCaught()` like `IOException`. Therefore, overriding only `exceptionCaught()` will not reveal when idle occurs.
 
-Ngoài ra, idle event tự nó **không phải `ByteBuf`** và không cần `release()` như dữ liệu inbound reference-counted. Không chặn `EventLoop` bằng `Thread.sleep()` hoặc `Future.sync()` bên trong `userEventTriggered()`; nếu cần đợi, đặt deadline hoặc lên lịch task bất đồng bộ.
+In addition, an idle event itself **is not a `ByteBuf`** and does not require `release()` like reference-counted inbound data. Do not block the `EventLoop` with `Thread.sleep()` or `Future.sync()` inside `userEventTriggered()`; if waiting is needed, set a deadline or schedule an asynchronous task.
 
-## 4. Cấu hình vị trí handler trong Netty pipeline
+## 4. Configuring Handler Placement in the Netty Pipeline
 
-Trong Netty, vị trí `IdleStateHandler` quyết định loại traffic được quan sát. Cùng một kết nối TCP có thể có nhiều tầng: TLS, framing, decoder, handler nghiệp vụ, encoder.
+In Netty, the position of `IdleStateHandler` determines what kind of traffic is observed. A single TCP connection can have multiple layers: TLS, framing, decoder, business handler, encoder.
 
-### 4.1. Đếm hoạt động ở tầng socket hay ở tầng thông điệp?
+### 4.1. Counting Activity at the Socket Layer or the Message Layer?
 
 ```text
-Socket TCP
+TCP Socket
     |
     v
-SslHandler                    (nếu dùng TLS)
+SslHandler                    (if using TLS)
     |
     v
-LengthFieldBasedFrameDecoder  (hoặc LineBasedFrameDecoder)
+LengthFieldBasedFrameDecoder  (or LineBasedFrameDecoder)
     |
     v
 StringDecoder / message codec
     |
     v
-IdleStateHandler              <-- theo dõi message đã decode
+IdleStateHandler              <-- tracks decoded messages
     |
     v
 Application / HeartbeatHandler
 ```
 
-Nếu đặt `IdleStateHandler` sau decoder như sơ đồ, inbound read activity của nó phản ánh những thông điệp có thể được gửi tới application handler. Một kết nối chỉ gửi vài byte lẻ chưa đủ frame có thể bị coi là reader-idle dù socket vẫn nhận byte.
+If `IdleStateHandler` is placed after the decoder as shown in the diagram, its inbound read activity reflects messages that can be delivered to the application handler. A connection sending only a few stray bytes not forming a complete frame can be considered reader-idle even though the socket still receives bytes.
 
-Nếu đặt trước decoder, hoạt động đọc phản ánh dữ liệu đến ở tầng thấp hơn, hữu ích cho transport-idle nhưng có thể bị giữ sống bởi lưu lượng không tạo được frame hợp lệ. **Hãy ghi rõ định nghĩa “idle” mà hệ thống cần đo.**
+If placed before the decoder, read activity reflects incoming data at a lower layer, which is useful for transport-idle but can be kept alive by traffic that never forms a valid frame. **Explicitly document the definition of "idle" that the system needs to measure.**
 
-### 4.2. Thứ tự outbound
+### 4.2. Outbound Order
 
-Với outbound, các handler trong Netty được duyệt theo chiều ngược pipeline từ context nơi gọi `writeAndFlush()`. Trong ví dụ:
+For outbound, handlers in Netty are traversed in reverse pipeline order starting from the context where `writeAndFlush()` is called. For example:
 
 ```text
 Inbound:  frameDecoder -> stringDecoder -> stringEncoder
           -> idle -> app
 
-Outbound từ app:
+Outbound from app:
           app -> idle -> stringEncoder -> transport
 ```
 
-`IdleStateHandler` sẽ thấy hoạt động ghi của application trước khi bytes được mã hóa bởi `StringEncoder`. Nếu muốn theo dõi bytes đã qua một outbound codec cụ thể, phải xem lại vị trí và đường `write()` thực tế, không chỉ thứ tự được khai báo trong pipeline.
+`IdleStateHandler` will see the application's write activity before bytes are encoded by `StringEncoder`. If you want to track bytes that have already passed through a specific outbound codec, you must review the actual placement and `write()` path, not merely the declared order in the pipeline.
 
-### 4.3. TLS không thay thế heartbeat tầng ứng dụng
+### 4.3. TLS Does Not Replace Application-Layer Heartbeats
 
-TLS giúp mã hóa và xác thực peer theo chính sách. Nó không làm `IdleStateHandler` có thể biết ứng dụng phía bên kia còn khỏe. Với `SslHandler`, đặt nó gần đầu pipeline để giải mã TLS records trước khi framing/application logic.
+TLS provides encryption and peer authentication according to policy. It does not enable `IdleStateHandler` to know whether the application on the other side is still healthy. With `SslHandler`, place it near the head of the pipeline to decrypt TLS records before framing/application logic.
 
-Nếu idle timer được kích hoạt trước khi TLS handshake hoàn tất, có thể nhầm thời gian handshake chậm với application idle. Dùng `SslHandler.setHandshakeTimeoutMillis(...)` hoặc `handshakeFuture()` để quản lý **handshake timeout** riêng; có thể chỉ cho phép heartbeat sau khi handshake thành công hoặc thêm idle handler khi kết nối đã sẵn sàng.
+If idle timers start before the TLS handshake completes, a slow handshake can be mistaken for application idle. Use `SslHandler.setHandshakeTimeoutMillis(...)` or `handshakeFuture()` to manage the **handshake timeout** separately; you can allow heartbeats only after the handshake succeeds or add the idle handler once the connection is ready.
 
-**Không dùng heartbeat để thay thế xác minh chứng chỉ TLS.** Một peer độc hại cũng có thể trả PONG; xác thực danh tính và kiểm tra liveness là hai vấn đề khác nhau.
+**Do not use heartbeats to replace TLS certificate verification.** A malicious peer can also reply with PONG; identity verification and liveness checking are two different concerns.
 
-## 5. Ví dụ Netty 4.1.x: server phát hiện idle và dùng PING/PONG
+## 5. Netty 4.1.x Example: Server Detecting Idle and Using PING/PONG
 
-Ví dụ sử dụng **JDK 17, Netty 4.1.x** với TCP line protocol. Server nhận từng dòng UTF-8, có thể trả `ECHO:<text>` cho thông điệp thông thường. Khi không ghi dữ liệu trong 10 giây, server gửi `PING <sequence>`; client cần trả `PONG <sequence>` đúng số thứ tự trong một thời gian có hạn.
+The example uses **JDK 17, Netty 4.1.x** with a TCP line protocol. The server receives UTF-8 lines and can reply `ECHO:<text>` for normal messages. When no data has been written for 10 seconds, the server sends `PING <sequence>`; the client must reply `PONG <sequence>` with the matching sequence number within a bounded time.
 
-Chính sách demo:
+Demo policy:
 
-| Tín hiệu | Ngưỡng | Hành động |
+| Signal | Threshold | Action |
 | --- | ---: | --- |
-| `WRITER_IDLE` | 10 giây | Nếu chưa chờ PONG, gửi một PING có ID |
-| PONG deadline | 12 giây sau lúc gửi PING | Không có PONG khớp ID thì đóng kênh |
-| `READER_IDLE` | 30 giây | Đóng kênh vì giao thức demo yêu cầu inbound activity định kỳ |
-| `ALL_IDLE` | 45 giây | Ghi metric/log; không tự tạo bản tin mới |
-| Kích thước frame | 4096 byte | Từ chối frame quá lớn, chống tích lũy vô hạn |
-| Outbound không writable | Khi cần PING | Không xếp thêm heartbeat, đóng kênh theo chính sách demo |
+| `WRITER_IDLE` | 10 seconds | If not already waiting for PONG, send one PING with an ID |
+| PONG deadline | 12 seconds after sending PING | If no PONG matches the ID, close the channel |
+| `READER_IDLE` | 30 seconds | Close the channel because the demo protocol requires periodic inbound activity |
+| `ALL_IDLE` | 45 seconds | Record metric/log; do not generate a new message |
+| Frame size | 4096 bytes | Reject oversized frames, preventing unbounded accumulation |
+| Outbound unwritable | When PING is needed | Do not enqueue more heartbeats, close the channel per demo policy |
 
-Các giá trị trên là giả định minh họa, **không** phải mặc định dùng cho mọi môi trường. Tùy ứng dụng, việc gửi PING có thể được client đảm nhiệm, hoặc dùng application heartbeat interval dài hơn để tiết kiệm pin/băng thông.
+These values are illustrative assumptions, **not** defaults for every environment. Depending on the application, sending PING may be the client's responsibility, or a longer application heartbeat interval may be used to save battery/bandwidth.
 
-### 5.1. Mã server đầy đủ
+### 5.1. Complete Server Code
 
-Tạo `IdleHeartbeatServer.java`:
+Create `IdleHeartbeatServer.java`:
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -260,7 +260,7 @@ public final class IdleHeartbeatServer {
                                     .addLast("encoder",
                                             new StringEncoder(
                                                     StandardCharsets.UTF_8))
-                                    // Mỗi Channel có IdleStateHandler riêng.
+                                    // Each Channel has its own IdleStateHandler.
                                     .addLast("idle", new IdleStateHandler(
                                             true, 30, 10, 45,
                                             TimeUnit.SECONDS))
@@ -269,7 +269,7 @@ public final class IdleHeartbeatServer {
                         }
                     });
 
-            // sync() ở thread main, KHÔNG gọi trong EventLoop.
+            // sync() on the main thread, DO NOT call inside EventLoop.
             Channel listener = server.bind(PORT).sync().channel();
             System.out.println("Idle heartbeat server listening on :9008");
             listener.closeFuture().sync();
@@ -279,7 +279,7 @@ public final class IdleHeartbeatServer {
         }
     }
 
-    // Một instance cho mỗi Channel; state thuộc EventLoop của Channel.
+    // One instance per Channel; state belongs to the Channel's EventLoop.
     private static final class HeartbeatHandler
             extends SimpleChannelInboundHandler<String> {
         private long nextPingId;
@@ -299,7 +299,7 @@ public final class IdleHeartbeatServer {
                     cancelPongDeadline();
                     System.out.println("PONG verified: " + pendingPingId);
                 } else {
-                    // PONG lạ không được dùng để xác nhận liveness.
+                    // Unexpected PONG must not be used to confirm liveness.
                     System.err.println("Unexpected PONG; closing channel");
                     ctx.close();
                 }
@@ -307,13 +307,13 @@ public final class IdleHeartbeatServer {
             }
 
             if (line.startsWith("PING ")) {
-                // Hỗ trợ peer chủ động gửi ping.
+                // Support peer proactively sending ping.
                 ctx.writeAndFlush("PONG " + line.substring(5) + "\n")
                         .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
                 return;
             }
 
-            // Nghiệp vụ demo không blocking.
+            // Non-blocking demo business logic.
             ctx.writeAndFlush("ECHO:" + line + "\n")
                     .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
         }
@@ -329,8 +329,8 @@ public final class IdleHeartbeatServer {
                         sendPing(ctx);
                     }
                 } else if (idle.state() == IdleState.READER_IDLE) {
-                    // Chính sách demo: không inbound trong 30 giây
-                    // nghĩa là không còn đủ tín hiệu liveness.
+                    // Demo policy: no inbound for 30 seconds
+                    // means insufficient liveness signal.
                     System.err.println("Reader idle; closing: "
                             + ctx.channel().id());
                     ctx.close();
@@ -348,7 +348,7 @@ public final class IdleHeartbeatServer {
                 return;
             }
             if (!ctx.channel().isWritable()) {
-                // Không tích lũy các bản tin heartbeat khi peer đọc chậm.
+                // Do not accumulate heartbeat messages when peer reads slowly.
                 ctx.close();
                 return;
             }
@@ -357,8 +357,8 @@ public final class IdleHeartbeatServer {
             waitingForPong = true;
             final long expected = pendingPingId;
 
-            // Deadline theo ứng dụng, độc lập với reader idle timer.
-            // Callback được chạy trên EventLoop của Channel.
+            // Application-level deadline, independent of reader idle timer.
+            // Callback runs on the Channel's EventLoop.
             pongDeadline = ctx.executor().schedule(() -> {
                 if (ctx.channel().isActive()
                         && waitingForPong
@@ -397,21 +397,21 @@ public final class IdleHeartbeatServer {
 }
 ```
 
-### 5.2. Giải thích chi tiết luồng chạy
+### 5.2. Detailed Execution Flow Explanation
 
-1. Mỗi `SocketChannel` có `IdleStateHandler` riêng. Các bộ đếm idle không được chia sẻ giữa clients; không lấy một instance stateful duy nhất rồi gắn cho nhiều channels.
-2. `LineBasedFrameDecoder(4096)` giới hạn inbound line. `StringDecoder` tạo `String` nên ứng dụng không giữ `ByteBuf`; handler inbound tự giải phóng message phù hợp hợp đồng của `SimpleChannelInboundHandler`.
-3. `IdleStateHandler(true,30,10,45,SECONDS)` dùng tùy chọn `observeOutput=true`. Ở các phiên bản hỗ trợ, handler còn quan sát thay đổi trong outbound buffer để giảm một số idle event gây hiểu lầm khi output vẫn có tiến triển; **không** được dùng tính năng này làm bằng chứng peer đã ACK hay đọc bản tin.
-4. Khi writer idle, server chỉ tạo **một** heartbeat đang chờ. Nếu chưa có PONG, các writer-idle events tiếp theo không làm phát thêm PING; nhờ đó không tạo heartbeat storm.
-5. Trên cùng `EventLoop`, `pendingPingId`, `waitingForPong` và timer có thể được quản lý mà không dùng blocking lock. Một peer gửi `PONG` sai ID sẽ bị từ chối thay vì vô tình reset trạng thái kiểm tra.
-6. Timeout PONG được tạo bằng `ctx.executor().schedule(...)`, không bằng `Thread.sleep()`. Sau deadline, Channel bị đóng nếu chưa có xác nhận đúng.
-7. Khi nhận PONG đúng ID, code hủy deadline. Khi Channel đóng, `channelInactive()` cũng hủy timer riêng, tránh tác vụ trì hoãn không còn giá trị.
-8. `READER_IDLE` được dùng để đóng những kết nối **không có inbound message hợp lệ** trong 30 giây, theo đúng giả định của giao thức này. Không nên sao chép hành vi đóng đó sang giao thức chỉ gửi dữ liệu một chiều mà không cần client phản hồi.
-9. Heartbeat `PING`, `PONG` chỉ là bản tin của **giao thức ứng dụng demo**. Đây không phải TCP keepalive probe và cũng không phải WebSocket Ping/Pong control frame.
+1. Each `SocketChannel` has its own `IdleStateHandler`. Idle counters must not be shared across clients; do not take a single stateful instance and attach it to multiple channels.
+2. `LineBasedFrameDecoder(4096)` bounds inbound lines. `StringDecoder` produces a `String` so the application does not hold `ByteBuf`; the inbound handler automatically releases messages per `SimpleChannelInboundHandler`'s contract.
+3. `IdleStateHandler(true,30,10,45,SECONDS)` uses `observeOutput=true`. In supported versions, the handler also observes changes in the outbound buffer to reduce some misleading idle events while output is still making progress; this feature **must not** be used as proof that the peer has ACKed or read the message.
+4. On writer idle, the server creates only **one** pending heartbeat. If no PONG has arrived, subsequent writer-idle events do not emit additional PINGs; this prevents a heartbeat storm.
+5. On the same `EventLoop`, `pendingPingId`, `waitingForPong`, and the timer can be managed without blocking locks. A peer sending a `PONG` with the wrong ID is rejected rather than accidentally resetting the check state.
+6. The PONG timeout is created with `ctx.executor().schedule(...)`, not `Thread.sleep()`. After the deadline, the Channel is closed if no valid confirmation has arrived.
+7. When a PONG with the matching ID arrives, the code cancels the deadline. When the Channel closes, `channelInactive()` also cancels its own timer, avoiding stale delayed tasks.
+8. `READER_IDLE` is used to close connections that have **no valid inbound messages** for 30 seconds, matching this protocol's assumption. Do not copy that closing behavior to a unidirectional streaming protocol that does not expect client replies.
+9. `PING` and `PONG` heartbeats are only messages of the **demo application protocol**. They are neither TCP keepalive probes nor WebSocket Ping/Pong control frames.
 
-### 5.3. Client demo đáp ứng PING
+### 5.3. Demo Client Responding to PING
 
-Có thể dùng một TCP client được xây dựng bằng Netty và phản hồi PING, hoặc nhập thủ công bằng trình client TCP dòng. Handler sau minh họa logic cần có ở một Netty client với pipeline `LineBasedFrameDecoder → StringDecoder → StringEncoder → PongHandler`:
+You can use a Netty-based TCP client that responds to PING, or type manually using a line-based TCP client. The following handler illustrates the logic needed in a Netty client with the pipeline `LineBasedFrameDecoder → StringDecoder → StringEncoder → PongHandler`:
 
 ```java
 import io.netty.channel.ChannelFutureListener;
@@ -441,201 +441,200 @@ public final class PongHandler
 }
 ```
 
-Một kết nối khỏe, ít traffic nghiệp vụ: sau khoảng 10 giây server phát PING, client trả PONG, reader timer được cập nhật, và vòng tiếp theo tiếp tục. Nếu client cố tình **không** trả PONG, server đóng sau deadline PONG (hoặc theo các điều kiện idle khác).
+On a healthy connection with low business traffic: after about 10 seconds the server emits PING, the client replies PONG, the reader timer is refreshed, and the next cycle continues. If the client intentionally **does not** reply PONG, the server closes after the PONG deadline (or per other idle conditions).
 
-Đừng dùng `readIdleTime=30s` và `pongTimeout=12s` như những số liệu đủ tốt cho production nếu không có đo đạc RTT, load, GC pauses, mạng di động, độ trễ EventLoop và đặc tính ứng dụng.
+Do not treat `readIdleTime=30s` and `pongTimeout=12s` as production-ready numbers without measuring RTT, load, GC pauses, mobile networks, EventLoop latency, and application characteristics.
 
-## 6. Thời gian idle, heartbeat và timeout không giống nhau
+## 6. Idle Time, Heartbeat, and Timeout Are Not the Same
 
-### 6.1. Phân biệt các cơ chế
+### 6.1. Distinguishing Mechanisms
 
-| Công cụ | Tín hiệu/đơn vị theo dõi | Mục đích | Điều không bảo đảm |
+| Tool | Tracked Signal / Unit | Purpose | What It Does Not Guarantee |
 | --- | --- | --- | --- |
-| `IdleStateHandler` | Khoảng im lặng đọc, ghi hoặc cả hai | Phát sự kiện để ứng dụng tự xử lý | Không tự đóng kênh, không kiểm chứng PONG |
-| `ReadTimeoutHandler` | Không có read activity trong khoảng thời gian | Chủ động báo read timeout, thường dẫn tới đóng kênh | Không biết request nghiệp vụ nào đang chờ |
-| `WriteTimeoutHandler` | Một thao tác write không hoàn tất trong deadline | Phát hiện ghi bị trì hoãn/thất bại | Không chứng minh peer đã xử lý nội dung |
-| `ChannelOption.SO_KEEPALIVE` | TCP keepalive ở tầng kernel | Hỗ trợ phát hiện một số peer half-open theo cấu hình OS | Thời gian mặc định có thể rất dài; không biết liveness ứng dụng |
-| PING/PONG tầng ứng dụng | Request heartbeat và response tương ứng | Kiểm tra peer còn đọc/giải mã/phản hồi theo giao thức | Không thay thế authorization hoặc request deadlines |
-| `SslHandler` handshake timeout | Giai đoạn thiết lập TLS | Ngăn handshake kéo dài vô hạn | Không kiểm tra liveness nghiệp vụ sau handshake |
-| Request deadline | Một request/RPC cụ thể | Bảo đảm tổng thời gian phục vụ nằm trong ngân sách | Không tự nói toàn bộ kết nối đã chết |
+| `IdleStateHandler` | Silent interval for read, write, or both | Emits events for the application to handle | Does not auto-close the channel, does not verify PONG |
+| `ReadTimeoutHandler` | No read activity within an interval | Proactively signals read timeout, usually closing the channel | Does not know which business request is waiting |
+| `WriteTimeoutHandler` | A write operation not completing within deadline | Detects delayed/failed writes | Does not prove the peer processed the content |
+| `ChannelOption.SO_KEEPALIVE` | Kernel-level TCP keepalive | Helps detect some half-open peers per OS config | Default intervals can be very long; unaware of app liveness |
+| Application-layer PING/PONG | Heartbeat request and corresponding response | Verifies the peer still reads/decodes/responds per protocol | Does not replace authorization or request deadlines |
+| `SslHandler` handshake timeout | TLS setup phase | Prevents handshake from hanging indefinitely | Does not check business liveness after handshake |
+| Request deadline | A specific request/RPC | Ensures total service time stays within budget | Does not by itself indicate the entire connection is dead |
 
-### 6.2. Reader idle không phải “mỗi request phải được trả lời sau N giây”
+### 6.2. Reader Idle Is Not "Every Request Must Be Answered Within N Seconds"
 
-Ví dụ client gửi request A, nhưng server chỉ gửi thông điệp giữ phiên PONG. Reader idle timer có thể được cập nhật vì inbound vẫn hoạt động, trong khi request A đã chờ quá hạn.
+For example, a client sends request A, while the server only sends PONG keepalive messages. The reader idle timer may be refreshed because inbound traffic is still active, even while request A has waited past its deadline.
 
-Đối với RPC, cần gắn timeout cho từng request ID, hủy hoặc bỏ qua response muộn, giới hạn số request inflight và retry có kiểm soát. Không lạm dụng reader idle để thay thế lời hứa SLA riêng của mỗi request.
+For RPCs, attach a timeout per request ID, cancel or ignore late responses, limit inflight requests, and retry in a controlled manner. Do not misuse reader idle as a substitute for per-request SLA promises.
 
-### 6.3. Khi nào có thể đóng ngay? Khi nào cần dung sai?
+### 6.3. When to Close Immediately? When Is Tolerance Needed?
 
-Một chính sách thường gồm ít nhất hai mức:
+A policy typically consists of at least two tiers:
 
-- **Phát hiện bất thường:** không có read trong X giây hoặc thiếu ack heartbeat.
-- **Kết luận không còn tin cậy:** quá thời gian PONG, quá số heartbeat liên tiếp bị mất, hoặc TCP/transport báo lỗi rõ ràng.
+- **Anomaly detection:** no reads for X seconds or missing heartbeat ack.
+- **Unreliability conclusion:** PONG deadline exceeded, consecutive lost heartbeats exceeded, or explicit TCP/transport error reported.
 
-Với mạng có độ trễ biến thiên lớn, chọn ngưỡng cần chừa biên độ; có thể dùng RTT đo được, jitter, tần suất idle, tải EventLoop và kỳ vọng của giao thức. Nếu đóng quá nhạy, người dùng gặp reconnect liên tục; nếu chờ quá lâu, tài nguyên treo và phát hiện sự cố chậm.
+For networks with high latency variance, thresholds must leave headroom; you can use measured RTT, jitter, idle frequency, EventLoop load, and protocol expectations. Closing too aggressively causes users to reconnect continuously; waiting too long leaves resources hanging and delays failure detection.
 
-Không gửi heartbeat với tần suất cao không cần thiết: mỗi frame và timer đều có chi phí CPU, scheduler, mạng, pin thiết bị và bộ nhớ.
+Do not send heartbeats unnecessarily frequently: every frame and timer incurs CPU, scheduler, network, device battery, and memory costs.
 
-## 7. Phục hồi sau idle: đóng kênh không đồng nghĩa đã hồi phục
+## 7. Recovery After Idle: Closing a Channel Does Not Mean Recovery Is Complete
 
-Trong hệ thống Netty, **phát hiện idle** và **phục hồi kết nối** là hai tầng thiết kế.
+In a Netty system, **idle detection** and **connection recovery** are two separate design layers.
 
-### 7.1. Server-side
+### 7.1. Server-Side
 
-Server thường:
+The server typically:
 
-1. Gửi heartbeat hoặc xác nhận tình trạng nhàn rỗi theo policy.
-2. Hủy request/liveness timer khi hợp lệ hoặc đóng channel nếu quá hạn.
-3. Giải phóng state per-channel: pending requests, subscription, retained `ByteBuf`, session, các tài nguyên nghiệp vụ.
-4. Cập nhật metrics: idle cause, timeout, close count, inflight tasks.
-5. Cho client tạo **kết nối mới**; không “reconnect” chính đối tượng `Channel` đã đóng.
+1. Sends heartbeats or confirms idle status per policy.
+2. Cancels request/liveness timers when valid, or closes the channel if expired.
+3. Releases per-channel state: pending requests, subscriptions, retained `ByteBuf`, sessions, business resources.
+4. Updates metrics: idle cause, timeouts, close count, inflight tasks.
+5. Lets the client establish a **new connection**; never "reconnect" the closed `Channel` object itself.
 
-### 7.2. Client-side reconnect an toàn
+### 7.2. Safe Client-Side Reconnect
 
-Client thường nhận `channelInactive()` hoặc connect failure, rồi tạo kết nối mới với **backoff có giới hạn và jitter**. Đừng lặp lại `bootstrap.connect()` trong vòng `while(true)` trên `EventLoop`; nó có thể làm nóng CPU, gây reconnect storm và đè lên server vừa phục hồi.
+The client typically receives `channelInactive()` or a connect failure, then creates a new connection with **bounded backoff and jitter**. Do not loop `bootstrap.connect()` inside a `while(true)` on the `EventLoop`; it can burn CPU, cause a reconnect storm, and overwhelm a recovering server.
 
-Ví dụ mô hình trách nhiệm:
+Responsibility model example:
 
 ```text
 Client CONNECTING
      |
      +--> TCP/TLS OK --> ACTIVE (heartbeat / request)
      |                     |
-     |                     +--> idle hoặc lỗi --> CLOSED
+     |                     +--> idle or error --> CLOSED
      |                                            |
      +<----------- schedule retry(backoff+jitter)-+
      |
-     +--> TCP/TLS lỗi --> schedule retry(backoff+jitter)
+     +--> TCP/TLS error --> schedule retry(backoff+jitter)
 
-Mỗi lần CONNECT phải tạo Channel, handler và timer mới.
-Request retry cần deadline, request ID/idempotency và ngân sách riêng.
+Each CONNECT must create a new Channel, handlers, and timers.
+Request retries require their own deadline, request ID/idempotency, and budget.
 ```
 
-Có thể dùng `EventLoopGroup.next().schedule(...)` để hẹn một lượt kết nối sau này; task phải kiểm tra client có đang shutdown hay không. Tránh lên lịch trùng nhiều reconnect từ `exceptionCaught`, `channelInactive` và connect-failure listener. Khi stop service, hủy nhiệm vụ reconnect và đóng groups đúng thứ tự.
+You can use `EventLoopGroup.next().schedule(...)` to schedule a later connection attempt; the task must check whether the client is shutting down. Avoid scheduling duplicate reconnects from `exceptionCaught`, `channelInactive`, and the connect-failure listener. When stopping the service, cancel the reconnect task and shut down groups in the right order.
 
-Nếu kết nối chứa stream, transaction hoặc subscription, reconnect chỉ phục hồi transport. Ứng dụng còn phải quyết định cách khôi phục state, đăng ký lại, đồng bộ offset, deduplicate request và xử lý những bản tin có thể đã được server nhận nhưng client chưa thấy ACK.
+If the connection carries streams, transactions, or subscriptions, reconnecting only restores the transport. The application must still decide how to restore state, resubscribe, synchronize offsets, deduplicate requests, and handle messages that the server may have received while the client missed the ACK.
 
-### 7.3. Heartbeat không tự đồng bộ dữ liệu sau khi kết nối lại
+### 7.3. Heartbeats Do Not Automatically Synchronize Data After Reconnection
 
-Một PONG chứng minh peer đã xử lý heartbeat đó trong khung thời gian đã chọn, **không** chứng minh dữ liệu giữa hai phía đã đồng bộ hoặc các transaction trước đã commit. Sau reconnect, phải có protocol khôi phục trạng thái hoặc replay theo offset/version. Tránh tự động gửi lại tác vụ không idempotent (chẳng hạn thanh toán) chỉ vì Channel cũ đã bị đóng.
+A PONG proves the peer processed that heartbeat within the chosen time window; it **does not** prove data between both sides is synchronized or that prior transactions committed. After reconnecting, there must be a state recovery protocol or offset/version-based replay. Avoid automatically resending non-idempotent operations (such as payments) simply because the old Channel closed.
 
-## 8. Tương tác với backpressure, EventLoop, TLS và ByteBuf
+## 8. Interaction with Backpressure, EventLoop, TLS, and ByteBuf
 
-### 8.1. EventLoop lag tạo false timeout
+### 8.1. EventLoop Lag Creates False Timeouts
 
-`IdleStateHandler` dùng các scheduled tasks trên executor gắn với pipeline; khi `EventLoop` bị chặn bởi database call, `Thread.sleep()` hoặc xử lý CPU lâu, idle event và callback nhận PONG đều có thể chạy muộn. Điều này làm kết luận timeout không đáng tin và có thể tạo một loạt kết nối bị đóng khi EventLoop phục hồi.
+`IdleStateHandler` uses scheduled tasks on the executor bound to the pipeline; when the `EventLoop` is blocked by a database call, `Thread.sleep()`, or heavy CPU processing, idle events and PONG receipt callbacks can run late. This makes timeout conclusions unreliable and can trigger a wave of closed connections once the EventLoop recovers.
 
-Giải pháp: tách blocking business tasks sang executor có hàng đợi hữu hạn; giữ EventLoop chỉ thực hiện I/O và callback nhanh; đo event-loop lag và độ trễ xử lý. Một timer 10 giây không bảo đảm callback chạy chính xác ở mốc 10 giây nếu loop đang quá tải.
+Solution: offload blocking business tasks to an executor with a bounded queue; keep the EventLoop strictly for I/O and fast callbacks; measure event-loop lag and processing latency. A 10-second timer does not guarantee the callback runs at exactly the 10-second mark if the loop is overloaded.
 
-### 8.2. Heartbeat cũng phải tuân theo writability
+### 8.2. Heartbeats Must Also Respect Writability
 
-Khi client không đọc response, `ChannelOutboundBuffer` có thể tích lũy dữ liệu. Nếu thấy `!channel.isWritable()`, đừng tiếp tục enqueue PING không giới hạn. Kết hợp `WriteBufferWaterMark`, kiểm tra `isWritable()` và hạn mức pending writes. Đối với giao thức hỗ trợ multiplexing, tránh để heartbeat chặn vô hạn bởi backlog nghiệp vụ; có thể cần chính sách ưu tiên bản tin kiểm soát nhưng vẫn bounded.
+When a client does not read responses, `ChannelOutboundBuffer` can accumulate data. If you see `!channel.isWritable()`, stop enqueuing PINGs unboundedly. Combine `WriteBufferWaterMark`, `isWritable()` checks, and pending-write limits. For protocols supporting multiplexing, avoid letting heartbeats be blocked indefinitely by business backlogs; a policy prioritizing control messages—while still bounded—may be needed.
 
-Trong server demo, khi cần gửi PING nhưng Channel không writable, code đóng kênh để tránh tăng bộ đệm. Đây là một lựa chọn nghiêm ngặt; các hệ thống thực tế có thể chọn retry có giới hạn dựa trên mức độ nghiêm trọng của kết nối.
+In the demo server, when a PING needs to be sent while the Channel is unwritable, the code closes the channel to prevent buffer growth. That is a strict choice; real-world systems may choose bounded retries depending on connection criticality.
 
-### 8.3. ByteBuf thuộc về ai?
+### 8.3. Who Owns the `ByteBuf`?
 
-Nếu heartbeat dùng `StringEncoder`, handler chỉ gửi String; Netty encoder tạo và quản lý outbound `ByteBuf`. Nếu tự dựng frame `ByteBuf`, phải tuân thủ quy tắc ownership: sau khi message được bàn giao thành công qua `writeAndFlush()`, **không release lại buffer** ở callback; nếu exception xảy ra trước khi giao message cho Netty, giải phóng đúng phần ownership của ứng dụng.
+If heartbeats use `StringEncoder`, the handler only sends a String; the Netty encoder creates and manages the outbound `ByteBuf`. If constructing a `ByteBuf` frame manually, follow ownership rules: once the message is successfully handed over via `writeAndFlush()`, **do not release the buffer again** in callbacks; if an exception occurs before handing the message to Netty, release only the application's ownership share.
 
-Trong `channelRead()` nhận inbound `ByteBuf`, `SimpleChannelInboundHandler<ByteBuf>` mặc định auto-release. Khi offload nghiệp vụ ra worker khác, dùng copy/`retainedDuplicate()` và release đúng ở nhánh worker, reject, cancel; không để heartbeat/idle callback giữ buffer được auto-release.
+In `channelRead()` receiving an inbound `ByteBuf`, `SimpleChannelInboundHandler<ByteBuf>` auto-releases by default. When offloading business work to another worker, use a copy/`retainedDuplicate()` and release properly in worker completion, rejection, and cancellation paths; do not let heartbeat/idle callbacks hold onto an auto-released buffer.
 
-### 8.4. TLS và heartbeat
+### 8.4. TLS and Heartbeats
 
-Trên kết nối TLS, `SslHandler` nên được đặt trước decoder và application handlers theo chiều inbound. Nếu muốn đọc/ghi idle được tính theo **application messages**, đặt `IdleStateHandler` sau codec và chỉ chạy protocol heartbeat sau khi `SslHandler.handshakeFuture()` thành công. Khi TLS xác thực thất bại, đóng kênh; **không fallback sang plaintext** để giữ kết nối hoạt động.
+On a TLS connection, `SslHandler` should be placed before decoders and application handlers in the inbound direction. If read/write idle is to be counted by **application messages**, place `IdleStateHandler` after the codec and only run the heartbeat protocol after `SslHandler.handshakeFuture()` succeeds. When TLS verification fails, close the channel; **never fall back to plaintext** to keep the connection alive.
 
-TLS session resumption và TCP reconnect là hai việc khác nhau. Một kết nối TCP mới có thể cần TLS handshake mới (có hoặc không resumption); không tái sử dụng `SslHandler` stateful của Channel cũ.
+TLS session resumption and TCP reconnection are two different things. A new TCP connection may require a new TLS handshake (with or without resumption); never reuse a stateful `SslHandler` from an old Channel.
 
-## 9. Kiểm thử ba loại idle và hành vi heartbeat
+## 9. Testing the Three Idle Types and Heartbeat Behavior
 
-### 9.1. Ma trận kịch bản
+### 9.1. Scenario Matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Không đọc, không ghi, không tạo heartbeat | Quan sát cả reader/writer/all idle theo các ngưỡng tương ứng |
-| Chỉ có inbound messages định kỳ | `READER_IDLE` không phát nếu inbound đến kịp; `WRITER_IDLE` vẫn có thể phát |
-| Chỉ có outbound messages định kỳ | `WRITER_IDLE` không phát nếu ghi đúng hạn; `READER_IDLE` vẫn có thể phát |
-| Hai chiều có traffic liên tục | Không phát idle trong khoảng kiểm tra nếu activity phù hợp |
-| Server gửi PING, client trả PONG đúng ID | Hủy PONG deadline, kết nối không bị đóng do heartbeat |
-| Client không trả PONG | Đóng kênh khi PONG deadline hết |
-| Client trả PONG sai ID | Không coi là liveness hợp lệ; đóng/kết thúc theo policy |
-| Client chỉ gửi từng byte không đủ frame | Khi handler sau decoder, reader idle vẫn có thể xuất hiện |
-| Channel outbound trở nên unwritable | Không tích lũy heartbeat vô hạn |
-| Client đóng giữa lúc chờ PONG | Hủy timer riêng, dọn session state |
-| EventLoop bị chặn | Timer callback có thể muộn; phát hiện qua event-loop lag metric |
-| Server shutdown | Không tạo timer/reconnect mới; giải phóng handler state |
+| No reads, no writes, no heartbeats | Observe reader/writer/all idle at their respective thresholds |
+| Only periodic inbound messages | `READER_IDLE` does not fire if inbound arrives in time; `WRITER_IDLE` may still fire |
+| Only periodic outbound messages | `WRITER_IDLE` does not fire if writes occur on time; `READER_IDLE` may still fire |
+| Continuous bidirectional traffic | No idle fires during the test window if activity matches |
+| Server sends PING, client returns PONG with matching ID | Cancels PONG deadline, connection is not closed by heartbeat |
+| Client does not reply PONG | Closes channel when PONG deadline expires |
+| Client returns PONG with wrong ID | Not treated as valid liveness; closes/terminates per policy |
+| Client sends only individual bytes, incomplete frame | With handler after decoder, reader idle can still occur |
+| Channel outbound becomes unwritable | Does not accumulate heartbeats unboundedly |
+| Client closes while waiting for PONG | Cancels its timer, cleans up session state |
+| EventLoop is blocked | Timer callbacks may be delayed; detected via event-loop lag metric |
+| Server shutdown | Does not create new timers/reconnects; releases handler state |
 
-### 9.2. Kiểm tra phân biệt `isFirst()`
+### 9.2. Verifying `isFirst()` Distinction
 
-Với một test chỉ theo dõi writer idle, tắt các ngưỡng khác (`new IdleStateHandler(0, 1, 0, TimeUnit.SECONDS)`). Khi không ghi gì, nhận sự kiện đầu tiên có `isFirst() == true`; những sự kiện lặp lại thường có `false`. Sau một hoạt động ghi hợp lệ đi qua handler, một chu kỳ writer idle mới có thể lại bắt đầu bằng “first”. Cần lưu ý chạy scheduled tasks trên EventLoop và đo thời gian có biên độ phù hợp.
+With a test tracking only writer idle, disable the other thresholds (`new IdleStateHandler(0, 1, 0, TimeUnit.SECONDS)`). When nothing is written, the first event received has `isFirst() == true`; repeated events typically have `false`. After a valid write activity passes through the handler, a new writer idle cycle can again start with "first". Remember to run scheduled tasks on the EventLoop and measure time with appropriate margins.
 
-### 9.3. Sử dụng `EmbeddedChannel`
+### 9.3. Using `EmbeddedChannel`
 
-`EmbeddedChannel` cho phép dựng pipeline `IdleStateHandler + handler bắt event` để kiểm tra hành vi khi không có socket thật. Vì idle dựa trên scheduled tasks, bài kiểm thử phải **thực sự kích hoạt các scheduled tasks của EmbeddedChannel** theo thời gian/chức năng mà phiên bản Netty hỗ trợ (ví dụ điều khiển thời gian và gọi `runScheduledPendingTasks()`); chỉ gọi `writeInbound()` một lần rồi lập tức assert timeout sẽ không đủ.
+`EmbeddedChannel` lets you assemble a pipeline of `IdleStateHandler + event-capturing handler` to test behavior without a real socket. Because idle relies on scheduled tasks, tests must **actually trigger the EmbeddedChannel's scheduled tasks** using the time/scheduling features supported by the Netty version (e.g., advancing time and calling `runScheduledPendingTasks()`); calling `writeInbound()` once and immediately asserting a timeout is insufficient.
 
-Ngoài unit test, nên có integration test với TCP thật và thời gian idle ngắn, thực hiện ít nhất hai client: một trả PONG đúng và một không trả. Với TLS, bổ sung tình huống handshake thành công, handshake thất bại và application heartbeat chỉ bắt đầu sau handshake.
+Beyond unit tests, there should be integration tests with real TCP and short idle intervals, using at least two clients: one returning valid PONGs and one not returning them. With TLS, add cases for handshake success, handshake failure, and application heartbeats starting only after the handshake.
 
-**Không được giả định mọi bài test heartbeat đều xác thực liveness end-to-end.** Nếu test chỉ inject trực tiếp `IdleStateEvent` thì nó kiểm tra code phản ứng sự kiện, chưa kiểm tra bộ đếm thời gian của `IdleStateHandler` hay hành vi TCP thực tế.
+**Do not assume every heartbeat test validates end-to-end liveness.** If a test only injects `IdleStateEvent` directly, it tests the event-handling code, not `IdleStateHandler`'s timers or real TCP behavior.
 
-## 10. Quan sát vận hành và lỗi cấu hình thường gặp
+## 10. Operational Observability and Common Misconfigurations
 
-### 10.1. Các metric nên có
+### 10.1. Recommended Metrics
 
-- `netty.channel.active`: số kết nối đang active, phân theo loại dịch vụ/protocol.
-- `netty.idle.reader_events`, `writer_events`, `all_events`: số sự kiện theo trạng thái.
-- `netty.heartbeat.ping_sent`, `pong_received`, `pong_timeout`: độ tin cậy liveness.
-- `netty.heartbeat.rtt_ms`: thời gian PING → PONG để điều chỉnh ngưỡng.
+- `netty.channel.active`: number of active connections, broken down by service/protocol type.
+- `netty.idle.reader_events`, `writer_events`, `all_events`: event counts by state.
+- `netty.heartbeat.ping_sent`, `pong_received`, `pong_timeout`: liveness reliability.
+- `netty.heartbeat.rtt_ms`: PING → PONG duration for tuning thresholds.
 - `netty.channel.close.reason`: timeout, remote close, TLS failure, protocol violation, overload.
-- `netty.channel.unwritable_time_ms`: nhận diện client đọc chậm hoặc write buffer bị đầy.
-- `netty.eventloop.lag_ms`, CPU, GC pauses: tìm nguyên nhân timeout không chính xác.
-- `netty.client.reconnect_attempts`, `reconnect_backoff_ms`: phát hiện reconnect storm.
+- `netty.channel.unwritable_time_ms`: identifies slow-reading clients or full write buffers.
+- `netty.eventloop.lag_ms`, CPU, GC pauses: diagnoses inaccurate timeouts.
+- `netty.client.reconnect_attempts`, `reconnect_backoff_ms`: detects reconnect storms.
 
-Hạn chế cardinality khi gắn nhãn metric; không gắn địa chỉ IP, request ID hoặc Channel ID vô hạn vào histogram. Ghi log các ví dụ có trace ID phù hợp khi cần điều tra, không log dữ liệu nhạy cảm của heartbeat payload.
+Control cardinality when labeling metrics; do not attach unbounded IP addresses, request IDs, or Channel IDs to histograms. Log representative examples with appropriate trace IDs when investigating, and do not log sensitive data from heartbeat payloads.
 
-### 10.2. Bảng xử lý sự cố
+### 10.2. Troubleshooting Table
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Không thấy `IdleStateEvent` | Chưa thêm handler, đặt ngưỡng bằng 0, Channel inactive, hoặc event không được propagate | Kiểm tra pipeline, cấu hình, `userEventTriggered()` |
-| `READER_IDLE` dù socket vẫn có byte | Handler đặt sau decoder; byte chưa tạo frame | Xác định định nghĩa read activity, thêm framing deadline |
-| `ALL_IDLE` gần như không xuất hiện | Server cứ gửi PING/response làm phát sinh write activity | Không ép all idle phải có; đánh giá lại mục tiêu |
-| Kết nối bị đóng quá sớm | Ngưỡng quá thấp, RTT/jitter cao hoặc EventLoop lag | Đo và tăng biên an toàn, tách blocking tasks |
-| Nhận `WRITER_IDLE` dù client vẫn gửi dữ liệu | Writer idle chỉ xem chiều **ghi** | Giải thích sự khác nhau giữa reader/writer |
-| Bị ping storm hoặc nhiều timers | Không giữ trạng thái PONG pending; mỗi event gửi PING mới | Chỉ một heartbeat pending mỗi Channel |
-| Client còn sống nhưng server báo không có PONG | Client không hiểu protocol, packet delay, queue outbound hoặc timeout quá ngắn | Xác minh format và deadline, đo mạng |
-| Bật `SO_KEEPALIVE` mà không thấy heartbeat ứng dụng | TCP keepalive không sinh PING/PONG của protocol | Dùng heartbeat nếu cần liveness tầng ứng dụng |
-| Reconnect quá dày khi server down | Retry không có backoff hoặc nhiều nơi cùng lên lịch | Exponential backoff có jitter và giới hạn |
-| Sau reconnect bị gửi trùng request | Auto-retry thao tác không idempotent | Request IDs, deduplication, reconciliation |
+| No `IdleStateEvent` seen | Handler not added, threshold set to 0, Channel inactive, or event not propagated | Check pipeline, configuration, `userEventTriggered()` |
+| `READER_IDLE` even though socket receives bytes | Handler placed after decoder; bytes have not formed a frame | Clarify read-activity definition, add framing deadline |
+| `ALL_IDLE` almost never appears | Server keeps sending PING/responses generating write activity | Do not force all idle to occur; re-evaluate objective |
+| Connections close too early | Threshold too low, high RTT/jitter, or EventLoop lag | Measure and increase safety margin, offload blocking tasks |
+| Receiving `WRITER_IDLE` despite client sending data | Writer idle only tracks the **write** direction | Clarify difference between reader and writer |
+| Ping storm or multiple timers | Not tracking pending PONG state; every event sends a new PING | Keep only one pending heartbeat per Channel |
+| Client is alive but server reports missing PONG | Client does not understand protocol, packet delay, outbound queue, or timeout too short | Verify format and deadline, measure network |
+| `SO_KEEPALIVE` enabled yet no application heartbeat seen | TCP keepalive does not generate protocol PING/PONG | Use application heartbeats if app-layer liveness is needed |
+| Reconnects too dense when server is down | Retry without backoff or multiple places scheduling retries | Exponential backoff with jitter and cap |
+| Duplicate requests sent after reconnect | Auto-retrying non-idempotent operations | Request IDs, deduplication, reconciliation |
 
-## 11. Bài tập tự thực hành
+## 11. Practice Exercises
 
-### Bài 1 — Quan sát từng trạng thái riêng
+### Exercise 1 — Observing Each State Separately
 
-Tạo ba cấu hình `IdleStateHandler`, lần lượt bật một loại `READER_IDLE`, `WRITER_IDLE`, `ALL_IDLE` và tắt hai loại còn lại. Dùng hai Netty peers gửi dữ liệu theo một chiều rồi đổi chiều. Ghi lại chính xác sự kiện nào xuất hiện và lý do.
+Create three `IdleStateHandler` configurations, enabling `READER_IDLE`, `WRITER_IDLE`, and `ALL_IDLE` one at a time while disabling the other two. Use two Netty peers sending data in one direction and then reversing direction. Record exactly which events occur and why.
 
-### Bài 2 — Chuyển vị trí handler
+### Exercise 2 — Moving Handler Position
 
-Trong TCP server có `LineBasedFrameDecoder`, đặt `IdleStateHandler` lần lượt trước và sau decoder. Một client gửi 1 byte mỗi 3 giây nhưng không gửi dấu xuống dòng. Với ngưỡng reader idle 5 giây, giải thích vì sao kết quả hai cách đặt khác nhau; bổ sung giải pháp chống slow-message.
+In a TCP server with `LineBasedFrameDecoder`, place `IdleStateHandler` first before and then after the decoder. A client sends 1 byte every 3 seconds without a newline. With a 5-second reader idle threshold, explain why the two placements yield different results; add a slow-message protection solution.
 
-### Bài 3 — Heartbeat mất phản hồi
+### Exercise 3 — Missing Heartbeat Responses
 
-Sửa server demo để đóng sau **hai lần heartbeat timeout liên tiếp** thay vì một lần, nhưng không để một Channel có hơn một PING đang chờ cùng lúc. Xác định chỗ reset counter, chỗ cancel deadline và thử kịch bản PONG tới sát thời gian deadline.
+Modify the demo server to close after **two consecutive heartbeat timeouts** instead of one, without allowing more than one pending PING per Channel at a time. Identify where to reset the counter, where to cancel the deadline, and test a scenario where PONG arrives right near the deadline.
 
-### Bài 4 — Client phục hồi sau mất kết nối
+### Exercise 4 — Client Recovery After Connection Loss
 
-Thiết kế client Netty reconnect với backoff: thử lại ở các khoảng giả định 1s, 2s, 4s, 8s và giới hạn tối đa, thêm jitter. Khi client dừng, không được tạo thêm Channel mới. Nêu cách tránh retry trùng giữa connect failure và `channelInactive()`.
+Design a Netty client that reconnects with backoff: retrying at illustrative intervals of 1s, 2s, 4s, 8s up to a maximum cap, with jitter. When the client stops, no new Channels may be created. Explain how to avoid duplicate retries between connect failure and `channelInactive()`.
 
-### Bài 5 — Liveness và request deadline
+### Exercise 5 — Liveness and Request Deadlines
 
-Một kết nối liên tục nhận PONG nhưng request `getBalance` đã chờ 10 giây. Hãy giải thích vì sao `READER_IDLE` không phát và thiết kế timeout đúng cho request có ID, đồng thời vẫn giữ heartbeat phục vụ phát hiện kết nối chết.
+A connection continuously receives PONGs, yet a `getBalance` request has waited 10 seconds. Explain why `READER_IDLE` does not fire and design a proper timeout for ID-tagged requests while keeping heartbeats to detect dead connections.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `WRITER_IDLE` có nghĩa phía bên kia không nhận được dữ liệu không? Vì sao?
-2. `ALL_IDLE` có nhất thiết xuất hiện sau `READER_IDLE` không?
-3. Khi nào nên dùng `isFirst()`, và vì sao vẫn phải giữ trạng thái heartbeat riêng?
-4. `setAutoRead(false)` do backpressure có thể ảnh hưởng tới việc quan sát reader idle như thế nào?
-5. Vì sao `SslHandler` và `SO_KEEPALIVE` không thay thế heartbeat nghiệp vụ?
-6. Tại sao không được gọi `Thread.sleep()` trong `userEventTriggered()`?
+1. Does `WRITER_IDLE` mean the other side is not receiving data? Why or why not?
+2. Must `ALL_IDLE` necessarily occur after `READER_IDLE`?
+3. When should `isFirst()` be used, and why must separate heartbeat state still be kept?
+4. How can `setAutoRead(false)` due to backpressure affect reader idle observation?
+5. Why do `SslHandler` and `SO_KEEPALIVE` not replace business-layer heartbeats?
+6. Why must `Thread.sleep()` never be called inside `userEventTriggered()`?
 
-**Kết luận:** `IdleStateHandler` là bộ cảm biến **độ im lặng của Channel theo chiều đọc/ghi**, không phải một cơ chế tự chữa lỗi. Trong Netty, hãy chọn đúng vị trí handler và ngưỡng `READER_IDLE`/`WRITER_IDLE`/`ALL_IDLE`, nhận sự kiện ở `userEventTriggered()`, dùng heartbeat có giới hạn và deadline hợp lý, rồi quản lý đóng kênh, tài nguyên, reconnect và trạng thái nghiệp vụ một cách rõ ràng.
-
+**Conclusion:** `IdleStateHandler` is a sensor for **Channel silence along read/write directions**, not a self-healing mechanism. In Netty, choose the right handler placement and `READER_IDLE`/`WRITER_IDLE`/`ALL_IDLE` thresholds, consume events in `userEventTriggered()`, use bounded heartbeats with sensible deadlines, and explicitly manage channel closing, resources, reconnection, and business state.

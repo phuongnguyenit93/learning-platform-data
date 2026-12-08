@@ -1,111 +1,111 @@
-# Khóa thay đổi sau khi chèn và nguy cơ không tìm lại được dữ liệu
+# Mutating Keys After Insertion and the Risk of Unreachable Data
 
-Một chương trình dùng **bảng băm (hash table)** để lưu hồ sơ theo mã nhân viên. Ban đầu, đối tượng khóa có mã `"E101"` và chương trình chèn `key → hồ sơ` vào bảng. Sau đó, một thành phần khác sửa thuộc tính mã trong **chính đối tượng khóa** thành `"E202"`. Bảng vẫn giữ mục đã chèn, nhưng lần gọi `get(key)` có thể báo **không tìm thấy**. Tệ hơn, một lần chèn tiếp có thể tạo thêm mục mà về mặt logic đáng lẽ phải trùng khóa.
+A program uses a **hash table** to store profiles by employee code. Initially, the key object has code `"E101"` and the program inserts `key → profile` into the table. Later, another component mutates the code attribute inside **that same key object** to `"E202"`. The table still holds the inserted entry, yet calling `get(key)` can report **not found**. Worse, a subsequent insert can create an extra entry that logically ought to have been a duplicate key.
 
-Lỗi nằm ở **bất biến biểu diễn**: bảng băm chọn vị trí lưu và đường tìm kiếm bằng `hash(key)`, đồng thời dùng **quy tắc bằng nhau (equality)** để phân biệt khóa. Nếu những thông tin làm nên hash hoặc equality đổi **trong khi khóa đang nằm trong bảng**, các mục cũ không tự động được tổ chức lại. Một con trỏ vẫn trỏ đến đúng đối tượng không có nghĩa rằng bảng băm vẫn tìm được đối tượng theo khóa ấy.
+The bug lies in the **representation invariant**: a hash table chooses storage positions and search paths using `hash(key)`, while using **equality rules** to distinguish keys. If the information forming the hash or equality changes **while the key sits inside the table**, old entries are not automatically reorganized. Holding a pointer to the exact same object does not mean the hash table can still find the object under that key.
 
-Bài thuộc chương **Bảng băm** trong học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; chú trọng bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để chọn cấu trúc phù hợp. Bài này tập trung vào **khóa có thể thay đổi**, hậu quả đối với tra cứu/thêm/xóa, cách thiết kế khóa ổn định và những biện pháp sửa lỗi an toàn.
+This lesson belongs to the **Hash Tables** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** course. The course builds data structure foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; emphasizing invariants, operations, and time/memory complexity to pick suitable structures. Here we focus on **mutable keys**, consequences for lookup/insert/delete, designing stable keys, and safe remediation steps.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả vì sao hash table phải dựa vào cả **giá trị băm** và **quy tắc bằng nhau** khi tìm khóa.
-2. Phát biểu bất biến **khóa bằng nhau phải có hash tương thích**, cùng yêu cầu khóa giữ ổn định về hash/equality trong thời gian lưu trữ.
-3. Giải thích tại sao sửa một trường tham gia `hash` hoặc `equality` sau khi chèn có thể khiến `get`, `contains` và `remove` hoạt động sai kỳ vọng.
-4. Phân biệt **sửa giá trị (value)** với **đổi định danh (key)** và với **sửa thuộc tính không liên quan tới định danh**.
-5. Chỉ ra những rủi ro khi dùng đối tượng tùy biến làm khóa của Python `dict`, Java `HashMap` và C++ `std::unordered_map`.
-6. Áp dụng cách thay khóa an toàn bằng **kiểm tra xung đột, xóa khóa cũ và chèn khóa mới**, thay vì đột ngột sửa đối tượng khóa.
-7. Tự kiểm tra các trường hợp biên: khóa ghép, chuẩn hóa chữ, dữ liệu cache, chỉ mục phụ và truy cập đồng thời.
+1. Describe why a hash table relies on both **hash values** and **equality rules** when finding keys.
+2. State the invariant **equal keys must have compatible hashes**, along with the requirement that keys keep stable hash/equality during storage.
+3. Explain why mutating a field participating in `hash` or `equality` after insertion can cause `get`, `contains`, and `remove` to misbehave.
+4. Distinguish **mutating a value** from **changing an identifier (key)** and from **mutating attributes unrelated to identity**.
+5. Point out risks when using custom objects as keys in Python `dict`, Java `HashMap`, and C++ `std::unordered_map`.
+6. Apply safe key replacement via **conflict checking, deleting the old key, and inserting the new key**, rather than abruptly mutating the key object.
+7. Check edge cases yourself: composite keys, text normalization, cached data, secondary indices, and concurrent access.
 
-## 2. Nhắc lại: bảng băm tìm một khóa như thế nào?
+## 2. Recap: how does a hash table find a key?
 
-Một hash map lưu các cặp `(key, value)`. Với một khóa `k`, các bước cơ bản khi tra cứu thường là:
+A hash map stores `(key, value)` pairs. For a key `k`, the basic steps during lookup are usually:
 
-1. Tính `h = hash(k)`.
-2. Dựa trên `h` và sức chứa bảng để xác định **vùng/bucket hoặc chuỗi vị trí ứng viên**.
-3. So sánh `k` với các khóa ứng viên bằng quy tắc **equality**.
-4. Nếu tìm được khóa tương đương, trả giá trị của mục đó; nếu hết vị trí cần kiểm tra, báo thiếu khóa.
+1. Compute `h = hash(k)`.
+2. Use `h` and table capacity to identify the **candidate region/bucket or sequence of slots**.
+3. Compare `k` against candidate keys using **equality**.
+4. If an equivalent key is found, return that entry's value; once all candidate locations are exhausted, report missing key.
 
-Ví dụ đơn giản hóa bằng chỉ số bucket:
+Simplified example using a bucket index:
 
 \[
 \mathrm{bucket}(k)=\mathrm{hash}(k)\bmod m,
 \]
 
-với `m` là số bucket. Đây là **mô hình minh họa**, không phải thuật toán xác định vị trí của mọi thư viện. Một số triển khai dùng open addressing, mặt nạ bit, mã hash đã trộn hoặc metadata bổ sung; nhưng nguyên tắc chung vẫn là **khi tìm lại phải dùng thông tin phù hợp với thông tin đã dùng để chèn**.
+where `m` is the bucket count. This is an **illustrative model**, not the exact locating algorithm of every library. Some implementations use open addressing, bit masks, mixed hashes, or extra metadata; yet the general principle stays: **lookup must use information consistent with what was used on insertion**.
 
 ```text
-Lúc chèn:
+At insertion:
 key.code = "E101"
-hash(key) ────────▶ bucket 2 ──▶ [key → hồ sơ]
+hash(key) ────────▶ bucket 2 ──▶ [key → profile]
 
-Sau khi sửa cùng đối tượng key:
+After mutating the same key object:
 key.code = "E202"
-hash(key) ────────▶ bucket 6 ──▶ không tìm thấy mục
+hash(key) ────────▶ bucket 6 ──▶ entry not found
 
-Trong khi mục cũ vẫn có thể đang nằm ở bucket 2.
+Meanwhile the old entry may still be sitting in bucket 2.
 ```
 
-Nếu hash của khóa đổi từ vị trí dẫn tới bucket 2 sang vị trí dẫn tới bucket 6, việc tra cứu **không tự chuyển mục cũ sang bucket mới**. Tùy thuật toán, ngay cả khi hash không đổi mà quan hệ equality thay đổi, cấu trúc vẫn có thể vi phạm quy tắc khóa duy nhất.
+If the key's hash shifts from pointing to bucket 2 to pointing to bucket 6, lookup **does not automatically move the old entry to the new bucket**. Depending on the algorithm, even when hash stays unchanged while equality changes, the structure can still violate the unique-key rule.
 
-## 3. Bất biến cốt lõi: hash, equality và sự ổn định
+## 3. Core invariant: hash, equality, and stability
 
-Trong hash map, điều kiện quan trọng là:
+In a hash map, the critical condition is:
 
 \[
 \boxed{a \equiv b\ \Longrightarrow\ \mathrm{hash}(a)=\mathrm{hash}(b)}.
 \]
 
-Ở đây `a \equiv b` nghĩa là hai khóa được map coi là bằng nhau. Chiều ngược lại **không đúng**: hash trùng chưa chắc là khóa bằng nhau, vì **va chạm băm (collision)** là bình thường.
+Here `a \equiv b` means two keys are considered equal by the map. The converse **does not hold**: equal hashes do not mean equal keys, because **hash collisions** are normal.
 
-Đối với khóa `k` đã được chèn, còn cần một **bất biến theo thời gian**:
+For an inserted key `k`, a **temporal invariant** is also required:
 
-> Trong suốt thời gian `k` đang là khóa của bảng, những thông tin quyết định `hash(k)` và kết quả so sánh `k` với các khóa khác phải giữ ổn định theo hợp đồng của bảng.
+> Throughout the entire time `k` serves as a key in the table, the information determining `hash(k)` and comparisons between `k` and other keys must remain stable under the table's contract.
 
-Nói cách khác, bảng phải có thể sử dụng **cùng ý nghĩa định danh** để tìm mục ở thời điểm chèn và ở thời điểm tra cứu sau này.
+In other words, the table must be able to use the **same identifying meaning** to locate the entry at insertion time and at later lookup time.
 
-### Điều gì được phép thay đổi?
+### What is allowed to change?
 
-| Thành phần | Có thể sửa khi mục đang nằm trong map? | Giải thích |
+| Component | Can it mutate while the entry sits in the map? | Explanation |
 |---|---|---|
-| **Value** của cặp khóa–giá trị | Thường **có**, theo API | Bảng tra vị trí bằng khóa, không phải giá trị |
-| Trường của đối tượng khóa **tham gia hash/equality** | **Không được sửa trực tiếp** nếu làm thay đổi kết quả | Làm sai vị trí tìm hoặc quan hệ khóa |
-| Trường khóa **không tham gia hash/equality** | Có thể, nếu API và quyền sở hữu cho phép | Không đổi cách nhận diện khóa |
-| Bản sao độc lập của một khóa không nằm trong bảng | Có thể | Không tác động đến khóa đã lưu, nếu thực sự là bản sao riêng |
-| Quy tắc hash/equality/comparator ở môi trường ngoài | Không được đổi theo cách làm thay đổi ý nghĩa khóa đã lưu | Bảng không tự lập chỉ mục lại khi quy tắc đổi |
+| **Value** of the key–value pair | Usually **yes**, per API | The table locates entries by key, not by value |
+| Field of key object **participating in hash/equality** | **Must not be mutated directly** if it changes results | Breaks search position or key relation |
+| Key field **not participating in hash/equality** | Possibly, if API and ownership allow | Does not alter key identification |
+| Independent copy of a key not in the table | Yes | Does not affect stored keys, if truly separate |
+| External hash/equality/comparator rules | Must not change in ways altering stored key meanings | Table does not re-index automatically when rules change |
 
-**Không cần mọi đối tượng phải bất biến tuyệt đối.** Điều cần thiết là **phần trạng thái tham gia nhận diện khóa** không được biến đổi khi đối tượng đang ở trong bảng. Tuy nhiên, dùng **kiểu khóa bất biến** thường giúp bảo đảm nguyên tắc đó dễ hơn và ít lỗi hơn.
+**Not every object has to be strictly immutable.** What is required is that **the portion of state participating in key identification** does not mutate while the object sits in the table. Still, using **immutable key types** usually enforces this rule more easily and with fewer bugs.
 
-## 4. Diễn tiến lỗi: chèn, thay đổi, tra cứu không thành công
+## 4. Progression of a bug: insert, mutate, failed lookup
 
-Giả sử bảng có `m=8` bucket và mã số nhân viên là số nguyên. Để dễ quan sát, dùng hash minh họa `h(k)=k.code`:
+Suppose a table has `m=8` buckets and employee codes are integers. To make tracing easy, use illustrative hash `h(k)=k.code`:
 
 ```text
-Bước 1 — chèn:
+Step 1 — insert:
 key.code = 11
 bucket = 11 % 8 = 3
 
 bucket 3: [key → "An"]
 
-Bước 2 — sửa trực tiếp:
+Step 2 — mutate directly:
 key.code = 20
-Lưu ý: không gọi hàm xóa/chèn của bảng.
+Note: neither delete nor re-insert was called on the table.
 
-Bước 3 — tìm:
+Step 3 — lookup:
 bucket = 20 % 8 = 4
 
-bucket 4: không có mục phù hợp
-bucket 3: vẫn giữ tham chiếu tới key
+bucket 4: no matching entry
+bucket 3: still holds reference to key
 ```
 
-Điều bất ngờ là **bảng có thể vẫn chứa một mục** (kích thước chưa đổi) nhưng `get(key)` không tìm ra mục đó. Đó là một dạng **khóa bị thất lạc về mặt tra cứu**, không nhất thiết là dữ liệu đã được giải phóng hay mất khỏi bộ nhớ.
+The surprise is that **the table can still hold an entry** (size unchanged), yet `get(key)` fails to find it. This is a **lookup-stranded key**, not necessarily data freed or missing from memory.
 
-**Mức độ xảy ra cụ thể phụ thuộc triển khai**: bộ cấp phát, phép trộn hash, cấu trúc bucket và những tối ưu như so sánh nhanh theo identity có thể ảnh hưởng kết quả một lần truy vấn cụ thể. Nhưng nếu hash/equality của khóa thay đổi khi đang nằm trong bảng, **không còn được bảo đảm** các thao tác tra cứu, thêm, xóa giữ đúng hợp đồng ban đầu.
+**Whether it manifests visibly depends on implementation**: allocator, hash mixing, bucket structure, and optimizations like fast-path identity comparison can affect a single query's outcome. Yet once hash/equality of a key changes while in the table, **there is no longer any guarantee** that lookup, insert, and delete uphold the original contract.
 
-## 5. Ví dụ Python: khóa hashable nhưng vẫn có thể biến đổi
+## 5. Python example: a hashable key that can still mutate
 
-Các kiểu như `list` và `dict` của Python không thể dùng trực tiếp làm khóa của `dict`. Nhưng **một lớp tùy biến** có thể định nghĩa `__hash__` và `__eq__` dựa trên trường có thể sửa, tạo ra lỗi tinh vi.
+Types like Python `list` and `dict` cannot be used directly as `dict` keys. Yet a **custom class** can define `__hash__` and `__eq__` over mutable fields, creating subtle bugs.
 
 ```python
 class EmployeeKey:
@@ -128,35 +128,35 @@ employees = {key: {"name": "An"}}
 print(len(employees))            # 1
 print(employees[key])            # {'name': 'An'}
 
-key.code = 20                    # SAI: đổi trường tham gia hash/equality.
+key.code = 20                    # WRONG: mutating field used in hash/equality.
 
-# Kể từ đây, KHÔNG ĐƯỢC dựa vào:
+# From here on, DO NOT rely on:
 # employees[key]
 # key in employees
 # del employees[key]
-# để luôn cho kết quả như trước khi đổi khóa.
+# behaving as they did before the key mutation.
 
-print(list(employees.items()))   # Mục có thể vẫn hiện diện khi duyệt.
+print(list(employees.items()))   # The entry may still appear when iterating.
 ```
 
-Trong một bảng băm thông dụng, lần `employees[key]` sau khi đổi mã có thể phát sinh `KeyError`, dù `len(employees)` vẫn bằng `1` và việc duyệt `items()` vẫn thấy đối tượng khóa.
+In a standard hash table, `employees[key]` after changing the code can raise `KeyError`, even though `len(employees)` stays `1` and iterating `items()` still shows the key object.
 
-**Quan sát quan trọng:** biến `key` vẫn trỏ tới **cùng một đối tượng**, nhưng hash của đối tượng đó không còn là hash đã dùng lúc chèn. **Giữ nguyên identity không cứu được một khóa có ngữ nghĩa hash thay đổi.**
+**Key observation:** variable `key` still points to **the exact same object**, yet that object's hash is no longer the hash used during insertion. **Preserving identity does not rescue a key whose hash semantics changed.**
 
-### Vì sao chỉ kiểm tra “có __hash__” là chưa đủ?
+### Why is checking "has `__hash__`" insufficient?
 
-Một đối tượng có thể gọi được `hash(key)` và vẫn là **khóa thiết kế sai**. Khả năng hashable chỉ là điều kiện cơ chế; nó không bảo đảm rằng:
+An object can support `hash(key)` and still be a **badly designed key**. Hashability is only a mechanical check; it does not guarantee that:
 
-- Hash sẽ không thay đổi theo thời gian.
-- Equality không phụ thuộc vào một biến toàn cục có thể đổi.
-- Hai đối tượng được xem là bằng nhau luôn có cùng hash.
-- Quy tắc bằng nhau giữ tính phản xạ, đối xứng và bắc cầu trên miền khóa dự định.
+- The hash will not change over time.
+- Equality does not depend on a mutable global variable.
+- Two objects considered equal always share the same hash.
+- Equality stays reflexive, symmetric, and transitive over the intended key domain.
 
-Hãy kiểm tra **hợp đồng theo thời gian** chứ không chỉ kiểm tra có thể chèn ở một khoảnh khắc.
+Check the **temporal contract**, not just whether insertion works at one instant.
 
-## 6. Hash không đổi nhưng equality đổi vẫn gây lỗi
+## 6. Constant hash with mutating equality still breaks
 
-Thay đổi một trường dùng trong equality có thể làm sai logic ngay cả khi giá trị hash **không đổi**. Ví dụ sau cố ý đặt hash của mọi khóa bằng `0`, để thấy vấn đề độc lập với việc đổi bucket:
+Mutating a field used in equality can break logic even when the hash value **does not change**. The next example intentionally sets every key's hash to `0`, showing the issue is independent of switching buckets:
 
 ```python
 class ConstantHashKey:
@@ -176,51 +176,51 @@ class ConstantHashKey:
 left = ConstantHashKey("A")
 right = ConstantHashKey("B")
 data = {left: 1, right: 2}
-print(len(data))                 # 2: A và B ban đầu khác nhau.
+print(len(data))                 # 2: A and B initially differ.
 
-right.label = "A"               # Hai khóa đang lưu nay bằng nhau.
+right.label = "A"               # Two stored keys are now equal.
 print(left == right)             # True
-print(len(data))                 # 2: bảng không tự loại bớt mục.
+print(len(data))                 # 2: table does not auto-deduplicate entries.
 ```
 
-Đây là **vi phạm bất biến khóa duy nhất về mặt logic**: hai đối tượng được equality mới xem là cùng khóa nhưng bảng vẫn có hai mục được tạo ở thời điểm chúng khác nhau. Giá trị đọc ra có thể phụ thuộc đường tìm kiếm và trạng thái nội bộ của bảng; không còn nên dựa vào việc chọn ra một trong hai giá trị như một quy tắc nghiệp vụ.
+This is a **violation of the logical unique-key invariant**: two objects treated as the same key by the new equality coexist as two entries created when they differed. Values read back can depend on search path and internal table state; you can no longer rely on picking one of the two values as a business rule.
 
-**Kết luận:** không đủ để đảm bảo mỗi khóa có hash “ổn định”; **quan hệ bằng nhau giữa những khóa đang lưu cũng phải ổn định**. Trường hợp trên có collision liên tục vì hash cố định, nhưng **nguyên nhân phá tính duy nhất** là đổi equality của khóa sau khi chèn, không phải chỉ việc collision xảy ra.
+**Conclusion:** having each key keep a "stable" hash is not enough; **the equality relation among stored keys must also stay stable**. The case above has constant collisions due to fixed hash, yet the **root cause breaking uniqueness** is mutating key equality after insertion, not merely that collisions happened.
 
-## 7. Dữ liệu không mất khỏi RAM nhưng có thể không thao tác được qua API
+## 7. Data stays in RAM yet becomes unusable via API
 
-Sau khi sửa sai khóa, người lập trình đôi khi thấy:
+After wrongly mutating a key, programmers sometimes observe:
 
-| Quan sát | Có thể xảy ra? | Cần hiểu gì? |
+| Observation | Can it happen? | What to understand? |
 |---|---|---|
-| `len(map)` vẫn bằng số cũ | Có | Mục lưu trữ chưa tự bị xóa |
-| Duyệt `items()` vẫn thấy cặp cũ | Có | Duyệt cấu trúc khác với tra bằng hash hiện tại |
-| `get(key)` không tìm thấy | Có | Vị trí tìm theo hash/equality mới không khớp vị trí lưu |
-| `remove(key)` không xóa được | Có | Thao tác xóa cũng phải định vị mục bằng khóa |
-| Chèn lại cùng đối tượng khóa làm `size` tăng | Có thể, tùy triển khai | Bảng có thể coi khóa là mục mới ở đường tìm khác |
-| Dùng mã cũ để tra ra đúng mục | Không nên giả định | Đối tượng khóa đang lưu đã đổi trạng thái |
-| Tự động `rehash` sẽ luôn chữa dữ liệu | Không được bảo đảm | Bảng không có nghĩa vụ sửa vi phạm hợp đồng của người dùng |
+| `len(map)` stays at old count | Yes | Stored entry was not automatically removed |
+| Iterating `items()` still sees old pair | Yes | Structure traversal differs from hash-based lookup |
+| `get(key)` misses | Yes | Search slot from new hash/equality mismatches stored slot |
+| `remove(key)` fails to delete | Yes | Deletion also must locate the entry by key |
+| Re-inserting same key object grows `size` | Possible, depends on implementation | Table may treat key as a new entry along a different search path |
+| Using old code retrieves right entry | Should not be assumed | Stored key object itself changed state |
+| Auto-`rehash` will always heal data | Not guaranteed | Table has no obligation to repair user contract violations |
 
-**Không nên coi việc duyệt `items()` hoặc thay đổi ngược thuộc tính khóa là quy trình phục hồi tổng quát.** Chúng có thể hỗ trợ chẩn đoán trong chương trình cụ thể, nhưng phương án khắc phục đáng tin cậy là **khôi phục một tập dữ liệu chuẩn, bảo đảm khóa hợp lệ, rồi xây lại chỉ mục** theo chính sách được kiểm soát.
+**Do not treat iterating `items()` or flipping the key attribute back as a general recovery procedure.** They may aid diagnostics in a specific program, yet reliable recovery means **restoring from a canonical dataset, ensuring valid keys, and rebuilding indices** under controlled policy.
 
-Nếu đã xuất hiện hai mục nay được xem là cùng khóa, cần quyết định rõ phải giữ giá trị nào, có cần gộp hay báo lỗi không. Bảng băm không thể tự suy ra ý nghĩa nghiệp vụ.
+If two entries have become equal keys, explicitly decide which value to keep, whether to merge, or whether to error. A hash table cannot infer business intent.
 
-## 8. Khóa không thể sửa trực tiếp và khóa có thể sửa gián tiếp
+## 8. Directly unmodifiable keys vs. indirectly mutable keys
 
-Một số ngôn ngữ/thư viện cố gắng ngăn lỗi từ lớp kiểu dữ liệu. Ví dụ, khóa của `std::unordered_map` C++ được giữ trong cặp có phần `const Key`, nên các API thông thường **không cho phép sửa trực tiếp đối tượng khóa qua iterator**.
+Some languages/libraries try to prevent the bug at the type level. For example, keys in C++ `std::unordered_map` sit inside pairs with `const Key`, so normal APIs **forbid directly mutating the key object through an iterator**.
 
-Tuy vậy, `const` ở lớp ngoài không luôn bảo vệ mọi trạng thái liên quan đến định danh:
+Even so, outer `const` does not always protect all state tied to identity:
 
-- Một khóa có thể chứa **con trỏ** tới đối tượng khác; dữ liệu đích có thể vẫn bị sửa.
-- Hash/equality có thể phụ thuộc vào **cấu hình bên ngoài**, bộ đếm hoặc locale thay đổi.
-- Một kiểu tùy biến có thể có trạng thái nội bộ thay đổi được ngoài ý muốn của API.
-- Cơ chế sửa vượt qua ràng buộc kiểu bằng ép kiểu không hợp lệ hoặc sửa bộ nhớ trực tiếp có thể phá hợp đồng của container.
+- A key can contain a **pointer** to another object; the target data may still be mutated.
+- Hash/equality might read **external config**, counters, or a changing locale.
+- A custom type might carry mutable interior state outside the API's expectation.
+- Casting away type safety or mutating memory directly can break container invariants.
 
-Mấu chốt vẫn là **trạng thái mà hash và equality quan sát phải ổn định**, không chỉ đối tượng khóa trông có vẻ `const` hay thuộc một kiểu được gọi là “immutable”.
+The crux remains that **state observed by hash and equality must stay stable**, not merely that the key object looks `const` or bears a label like "immutable".
 
-## 9. Ví dụ Java: HashMap với khóa có trường mutable
+## 9. Java example: HashMap with a mutable key field
 
-Java `HashMap` dùng `hashCode()` và `equals()` của khóa. Nếu các phương thức đó dựa trên trường có thể sửa, mã sau biểu diễn cùng loại rủi ro:
+Java `HashMap` uses `hashCode()` and `equals()` on keys. If those methods rely on a mutable field, the following code demonstrates the same risk:
 
 ```java
 import java.util.HashMap;
@@ -261,36 +261,36 @@ class Demo {
         employees.put(key, "An");
         System.out.println(employees.get(key));  // An
 
-        key.setCode("E202");  // SAI: đổi định danh khóa đang lưu.
+        key.setCode("E202");  // WRONG: changing key identity while stored.
 
-        // Từ đây, kết quả get/remove không còn được bảo đảm.
-        System.out.println(employees.size());    // Vẫn có thể là 1.
+        // From here on, get/remove outcomes are no longer guaranteed.
+        System.out.println(employees.size());    // May still be 1.
     }
 }
 ```
 
-Trong một triển khai `HashMap` điển hình, mã băm của khóa được sử dụng khi đưa mục vào bucket; sửa `code` sau đó không tự chuyển mục. `get(key)` có thể trả `null` sau khi sửa. Cần lưu ý `null` cũng có thể là giá trị hợp lệ trong một số map, vì vậy dùng `null` làm kết luận “chắc chắn không có mục” phải xét hợp đồng API.
+In a typical `HashMap` implementation, the key's hash code is used when placing the entry in a bucket; mutating `code` afterward does not automatically relocate the entry. `get(key)` may return `null` after mutation. Note that `null` can also be a valid value in some maps, so treating `null` as proof of "definitely absent" must follow the API contract.
 
-### Cách tốt hơn ở Java
+### Better practice in Java
 
-Đối với ID được dùng làm khóa, ưu tiên **`String` hoặc một kiểu value object bất biến**, ví dụ:
+For IDs used as keys, prefer **`String` or an immutable value-object type**, for example:
 
 ```java
 Map<String, String> employees = new HashMap<>();
 employees.put("E101", "An");
 
-// Nếu nghiệp vụ thực sự đổi mã định danh:
+// If business logic genuinely renames the identifier:
 String value = employees.remove("E101");
 if (value != null) {
     employees.put("E202", value);
 }
 ```
 
-Đây là mô hình chuyển khóa cơ bản; nó cần được mở rộng nếu `null` là value hợp lệ, có xung đột ở khóa đích hoặc có nhiều luồng cập nhật. Bước chuyển khóa phải có **chính sách kiểm tra tồn tại và nguyên tử** phù hợp hoàn cảnh.
+This is the basic key-replacement pattern; it must be extended if `null` is a valid value, conflicts can happen on the target key, or multiple threads update concurrently. Key replacement needs **existence checking and atomicity policies** fitting the context.
 
-## 10. C++ std::unordered_map: đừng cho hash theo dữ liệu bên ngoài có thể đổi
+## 10. C++ std::unordered_map: don't hash mutable external data
 
-`std::unordered_map<Key, T>` biểu diễn các khóa bên trong container như phần `const Key` của mục. Điều đó giúp tránh việc sửa khóa thông thường qua iterator:
+`std::unordered_map<Key, T>` stores keys inside the container as the `const Key` part of each entry. That prevents ordinary key mutation through an iterator:
 
 ```cpp
 #include <string>
@@ -304,26 +304,26 @@ int main() {
 
     auto it = ages.find("E101");
     if (it != ages.end()) {
-        it->second = 26;         // OK: sửa value.
-        // it->first = "E303";   // Không hợp lệ: key là const.
+        it->second = 26;         // OK: mutating value.
+        // it->first = "E303";   // Invalid: key is const.
     }
 
-    ages.erase("E101");          // Xóa dưới khóa cũ.
-    ages.emplace("E303", 26);    // Chèn dưới khóa mới.
+    ages.erase("E101");          // Delete under old key.
+    ages.emplace("E303", 26);    // Insert under new key.
 }
 ```
 
-Trường `first` là khóa, còn `second` là giá trị. Khi muốn đổi khóa, **xóa mục cũ và thêm mục mới** là con đường trực tiếp của API. Nếu cần giữ giá trị có chi phí di chuyển lớn, có thể cân nhắc API **node handle** như `extract` từ C++17, rồi đổi khóa trên nút đã tách và `insert` trở lại. Cần xử lý trường hợp chèn trở lại **thất bại vì trùng khóa**, cũng như bảo đảm không làm mất nút khi có lỗi.
+`first` is the key, and `second` is the value. To change a key, **erasing the old entry and inserting the new entry** is the direct API path. If moving a large value is expensive, consider **node handle** APIs such as C++17 `extract`, modifying the key on the extracted node, and calling `insert` back. Handle the case where reinsertion **fails due to a duplicate key**, ensuring the node is not lost on error.
 
-### “Khóa const” không bảo vệ mọi quan hệ gián tiếp
+### "`const` key" does not protect indirect relations
 
-Giả sử key là một con trỏ tới `Employee` và hàm băm **đọc trực tiếp trường `employee.code`** của đối tượng được trỏ đến. Khi `code` thay đổi, hash của **con trỏ xét như một khóa nghiệp vụ** cũng đổi dù giá trị địa chỉ con trỏ không đổi. Lỗi nằm ở **hash/equality đọc trạng thái bên ngoài có thể thay đổi**.
+Suppose the key is a pointer to `Employee` and the hash function **reads `employee.code` directly** from the pointed-to object. When `code` mutates, the hash of **the pointer as a business key** changes even though the pointer's memory address did not. The bug is **hashing/comparing mutable external state**.
 
-Nếu mục tiêu là định danh theo **địa chỉ đối tượng**, hãy sử dụng chính sách hash/equality theo identity phù hợp. Nếu mục tiêu là định danh theo **mã nhân viên**, hãy lưu bản sao **mã ổn định** làm key; không nên dùng con trỏ rồi hash theo thuộc tính có thể sửa của đối tượng đích.
+If the goal is identifying by **object address**, use identity-based hash/equality policies. If the goal is identifying by **employee code**, store a **stable copy of the code** as the key; do not use a pointer and hash mutable attributes of the target object.
 
-## 11. JavaScript Map: trường hợp khóa đối tượng theo identity
+## 11. JavaScript Map: object keys compared by identity
 
-Không phải mọi cấu trúc được gọi là “map” đều quyết định khóa giống nhau. Trong JavaScript, `Map` so sánh khóa đối tượng theo **identity** (cùng tham chiếu đối tượng), không tự hash theo các thuộc tính bên trong.
+Not every structure called a "map" identifies keys the same way. In JavaScript, `Map` compares object keys by **identity** (same object reference), rather than hashing inner properties automatically.
 
 ```javascript
 const key = { code: "E101" };
@@ -337,24 +337,24 @@ console.log(employees.has(key));                 // true
 console.log(employees.get({ code: "E202" }));    // undefined
 ```
 
-Ở ví dụ này, sửa `key.code` **không làm mất khả năng tra cứu qua cùng đối tượng `key`**, vì danh tính khóa là **identity**, không phải nội dung `code`. Nhưng nếu ứng dụng cần tra bằng **một đối tượng mới có cùng mã**, cách thiết kế này lại không đáp ứng nhu cầu.
+In this example, mutating `key.code` **does not break lookup via the same `key` object**, because key identity is **object identity**, not the `code` content. Yet if the application needs to look up using **a fresh object carrying the same code**, this design fails that requirement.
 
-Đối với ánh xạ theo mã nhân viên, dùng `Map<string, Value>` với khóa chuỗi ID thường rõ ràng hơn:
+For mapping by employee code, `Map<string, Value>` with string ID keys is usually clearer:
 
 ```javascript
 const employees = new Map();
 employees.set("E101", { name: "An", department: "ENG" });
 
-// Có thể đổi thuộc tính của value mà không đổi key.
+// Value properties can mutate without changing the key.
 employees.get("E101").department = "OPS";
 console.log(employees.get("E101").name); // "An"
 ```
 
-**Bài học:** “thay đổi đối tượng khóa” chỉ nguy hiểm cho cấu trúc khi nó thay đổi **cách cấu trúc nhận diện khóa**. Với identity-key map, sửa thuộc tính không tham gia identity có thể an toàn về tra cứu, nhưng vẫn có thể gây lỗi **nghiệp vụ** nếu người khác nghĩ `code` chính là khóa logic.
+**Lesson:** "mutating a key object" breaks the structure only when it changes **how the structure identifies the key**. In an identity-keyed map, mutating attributes unrelated to identity may be lookup-safe, yet still cause **business** bugs if others think `code` is the logical key.
 
-## 12. Khi nào được sửa đối tượng vẫn đang được dùng làm khóa?
+## 12. When can you mutate an object while it serves as a key?
 
-Hãy tách **trạng thái định danh** khỏi **trạng thái dữ liệu**. Ví dụ:
+Separate **identifying state** from **data state**. For example:
 
 ```python
 from dataclasses import dataclass
@@ -376,43 +376,43 @@ records = {
     EmployeeId("HN", "007"): EmployeeProfile("An", "ENG")
 }
 
-# Sửa value: an toàn với cách xác định key.
+# Mutate value: safe for key locating.
 records[EmployeeId("HN", "007")].department = "OPS"
 print(records[EmployeeId("HN", "007")].department)  # OPS
 ```
 
-`EmployeeId` là một kiểu **khóa ghép bất biến**. `EmployeeProfile` là value có thể thay đổi mà không ảnh hưởng tới vị trí tìm khóa.
+`EmployeeId` is an **immutable composite key** type. `EmployeeProfile` is a mutable value whose changes do not affect key lookup locations.
 
-**Giới hạn của `frozen=True`:** nó chặn gán thuộc tính thông thường cho dataclass, nhưng không biến mọi đối tượng lồng bên trong thành bất biến sâu. Trong ví dụ, hai trường khóa đều là `str`, vốn bất biến, nên phù hợp. Nếu một trường khóa chứa danh sách hoặc đối tượng tùy biến có thể sửa, cần kiểm tra sâu hơn; một kiểu `frozen` chứa trường không hashable có thể không dùng được làm khóa.
+**Limitation of `frozen=True`:** it blocks normal attribute reassignment on the dataclass, yet does not make nested inner objects deeply immutable. In the example, both key fields are `str`, which are immutable, so it works. If a key field holds a list or custom mutable object, inspect deeper; a `frozen` type holding an unhashable field may not even work as a key.
 
-### Nếu cần “đổi mã” thì đó là đổi key, không phải sửa value
+### If you need to "change the code", that is a key change, not a value edit
 
-Giả sử người dùng `("HN","007")` được đổi mã thành `("HN","008")`. Quy tắc đúng là **chuyển ánh xạ** từ khóa cũ sang khóa mới, sau khi kiểm tra mã đích chưa thuộc một nhân viên khác. Đây là thao tác nghiệp vụ có khả năng phát sinh xung đột, cần được thực hiện **có chủ đích**.
+Suppose employee `("HN","007")` has their code changed to `("HN","008")`. The right rule is **migrating the mapping** from the old key to the new key, after verifying the target code does not already belong to another employee. That is a business operation with potential conflicts and must be done **explicitly**.
 
-## 13. Quy trình đổi khóa an toàn: kiểm tra, xóa cũ, chèn mới
+## 13. Safe key-replacement workflow: check, delete old, insert new
 
-Khi chỉ mục không cho trùng khóa và nguồn dữ liệu chính là map, có thể dùng quy trình:
+When an index disallows duplicate keys and the map is the primary store, you can follow:
 
-1. Giữ nguyên **khóa cũ còn hợp lệ**, không sửa nó trước.
-2. Tạo **khóa mới bất biến** bằng quy tắc chuẩn hóa và equality nhất quán.
-3. Kiểm tra khóa cũ tồn tại và khóa mới chưa gây xung đột.
-4. Lấy giá trị của mục cũ.
-5. Xóa ánh xạ cũ và chèn ánh xạ mới.
-6. Nếu có chỉ mục phụ hoặc hệ thống khác, cập nhật chúng như **một đơn vị nhất quán**.
+1. Keep the **old key valid**; do not mutate it beforehand.
+2. Construct the **new immutable key** using consistent normalization and equality rules.
+3. Verify the old key exists and the new key does not conflict.
+4. Retrieve the old entry's value.
+5. Delete the old mapping and insert the new mapping.
+6. If secondary indices or external systems exist, update them as **one consistent unit**.
 
-Ví dụ Python:
+Python example:
 
 ```python
 def rename_key(index, old_key, new_key):
     if old_key not in index:
-        raise KeyError(f"Không tìm thấy khóa cũ: {old_key!r}")
+        raise KeyError(f"Old key not found: {old_key!r}")
     if old_key == new_key:
         return
     if new_key in index:
-        raise ValueError(f"Khóa đích đã tồn tại: {new_key!r}")
+        raise ValueError(f"Target key already exists: {new_key!r}")
 
-    # Giả định đây là dict đơn luồng, có keys bất biến/hợp lệ,
-    # không bị đổi đồng thời và value có thể chuyển nguyên tham chiếu.
+    # Assumes single-threaded dict, valid immutable keys,
+    # no concurrent mutation, and value reference can be moved directly.
     value = index[old_key]
     del index[old_key]
     index[new_key] = value
@@ -428,43 +428,43 @@ print(index[("HN", "008")])  # {'name': 'An'}
 print(("HN", "007") in index)  # False
 ```
 
-Hàm này minh họa **ngữ nghĩa**; nó **không cung cấp giao dịch nguyên tử** hoặc cơ chế rollback khi cấp phát thất bại trong lúc chèn khóa mới. Trong cơ sở dữ liệu hoặc hệ thống đa luồng, cần **transaction**, khóa hoặc thao tác có tính nguyên tử phù hợp. Nếu phải bảo toàn dữ liệu khi xảy ra mọi lỗi giữa chừng, hãy xây dựng/kiểm tra cấu trúc mới hoặc dùng công cụ chuyển khóa có bảo đảm mạnh hơn.
+This function illustrates **semantics**; it **does not provide an atomic transaction** or rollback if allocation fails while inserting the new key. In databases or multithreaded systems, use **transactions**, locks, or atomic operations fitting the store's contract. If data must stay intact across mid-way failures, build/validate the new structure or use a stronger key-migration primitive.
 
-**Không đảo thứ tự thành “sửa key trước, rồi xóa”**: khi thuộc tính định danh đã bị sửa, `remove(old_key_object)` có thể không còn định vị được mục cũ.
+**Never invert the order to "mutate key first, then delete"**: once the identifying field is mutated, `remove(old_key_object)` may no longer locate the old entry.
 
-## 14. Nếu khóa đã bị sửa sai thì phục hồi thế nào?
+## 14. How do you recover if a key was already wrongly mutated?
 
-Khi phát hiện đối tượng khóa đã đổi hash/equality lúc đang nằm trong bảng, không có một lời gọi `get` hay `rehash` chung nào được bảo đảm sẽ sửa mọi tình huống. Một hướng xử lý đáng tin cậy là:
+Once a key object is discovered to have changed hash/equality while sitting in a table, no generic `get` or `rehash` call is guaranteed to fix every case. A reliable recovery path is:
 
-1. **Ngừng thao tác ghi** vào bảng bị ảnh hưởng hoặc cô lập nó.
-2. **Thu thập dữ liệu từ nguồn đáng tin cậy**, như bản ghi chính hoặc bản sao có mã định danh ổn định. Nếu phải duyệt bảng hiện tại để cứu dữ liệu, cần ghi nhận đây là thao tác phục hồi theo đặc tính triển khai, không phải bảo đảm mọi tình huống.
-3. **Chuẩn hóa và kiểm tra tính duy nhất** theo quy tắc khóa cuối cùng, giải quyết các bản ghi xung đột.
-4. **Tạo bảng băm mới** bằng các khóa bất biến hoặc trạng thái hash/equality đã được ổn định.
-5. **Thay thế bảng cũ** một cách nhất quán với chỉ mục liên quan và phép đọc của hệ thống.
+1. **Halt writes** to the affected table or isolate it.
+2. **Collect data from a trusted source**, such as a primary record store or a backup with stable identifiers. If you must iterate the corrupted table to salvage entries, note that this is implementation-dependent recovery, not a universal guarantee.
+3. **Normalize and verify uniqueness** under final key rules, resolving conflicting records.
+4. **Build a fresh hash table** using immutable keys or stabilized hash/equality state.
+5. **Swap out the old table** consistently with related indices and system reads.
 
-Điều này khác với “đổi hash của đối tượng thêm một lần để tìm lại”: cách đó có thể tình cờ giúp một triển khai cụ thể nhưng **không phải chiến lược hệ thống an toàn**.
+This differs from "mutating the object's hash one more time to find it": that might work by luck in one specific implementation, yet is **not a safe system strategy**.
 
-### Vì sao nên xây mới thay vì cố sửa nội bộ?
+### Why rebuild fresh rather than patching in place?
 
-Nếu một số khóa đã đổi, bảng hiện tại có thể vừa sai **vị trí bucket**, vừa có **nhiều mục hiện tương đương**, vừa có giá trị cũ/mới mâu thuẫn. Một bảng mới được xây lại từ **khóa chuẩn ổn định** cho phép xác định rõ:
+If keys mutated, the current table may simultaneously have wrong **bucket positions**, **multiple entries now considered equal**, and conflicting old/new values. Rebuilding a fresh table from **canonical stable keys** makes explicit:
 
-- Có bao nhiêu khóa phân biệt thực sự?
-- Phần tử nào được giữ nếu dữ liệu trùng?
-- Có cần giữ lịch sử hoặc ghi log những xung đột?
-- Các chỉ mục phụ nào phải được xây lại?
+- How many genuinely distinct keys exist?
+- Which element wins if duplicates occur?
+- Should conflicts be logged or audited?
+- Which secondary indices must be rebuilt?
 
-Đó là cách chuyển từ **sửa lỗi cục bộ khó kiểm soát** sang **tái thiết lập bất biến** một cách có thể xác minh.
+That shifts from **fragile local patching** to **verifiably re-establishing invariants**.
 
-## 15. Khóa ghép: một trường thay đổi cũng có thể làm hỏng hash
+## 15. Composite keys: mutating one field can break the hash too
 
-Khóa ghép thường có dạng `(branch, employee_id)`. Một trong hai thành phần có thể là thông tin định danh:
+Composite keys often have the form `(branch, employee_id)`. Either component can be identifying information:
 
 ```text
-("HN", "007")  → hồ sơ A
-("HCM", "007") → hồ sơ B
+("HN", "007")  → profile A
+("HCM", "007") → profile B
 ```
 
-Nếu khóa là tuple chứa các `str` bất biến, cách này an toàn hơn một đối tượng mutable mà hash đọc từ hai trường có thể sửa. Cả hai thành phần phải được xác định **trước khi chèn** và dùng nhất quán khi tra cứu.
+Using a tuple of immutable `str` values is safer than a mutable object whose hash reads two editable fields. Both components must be fixed **before insertion** and used consistently on lookup.
 
 ```python
 employees = {
@@ -472,171 +472,171 @@ employees = {
     ("HCM", "007"): {"name": "Bình"},
 }
 
-# Sửa tên — value, không đổi key:
+# Edit name — value, key unchanged:
 employees[("HN", "007")]["name"] = "An Nguyễn"
 
-# Đổi mã — thao tác chuyển key rõ ràng:
+# Change code — explicit key migration:
 rename_key(employees, ("HN", "007"), ("HN", "008"))
 ```
 
-Không nên chuyển `"007"` thành số `7` nếu số 0 ở đầu là một phần của mã định danh nghiệp vụ. Không tự ý `casefold`/`strip` khóa nếu yêu cầu của hệ thống coi chữ hoa/thường hoặc khoảng trắng là khác nhau. Một bước chuẩn hóa khóa có thể gộp hai bản ghi; cần dùng cùng chính sách ở thời điểm chèn, tìm và chuyển khóa.
+Do not convert `"007"` into integer `7` if leading zeros are part of the business identifier. Do not arbitrarily `casefold`/`strip` keys if system rules distinguish casing or whitespace. Any key normalization can merge records; use the exact same policy on insert, lookup, and key change.
 
-### Sửa kiểu dữ liệu lồng trong tuple cũng không tự an toàn
+### Mutable types nested in a tuple are not automatically safe
 
-Tuple trong Python là cấu trúc **không thể thay đổi phần tử của tuple**, nhưng nếu nó chứa **đối tượng tùy biến** có `__hash__` dựa trên trạng thái mutable, hash của tuple vẫn có thể thay đổi theo đối tượng lồng bên trong. **Bất biến vỏ ngoài không đồng nghĩa bất biến ngữ nghĩa hash của mọi thành phần.**
+Python tuples are **fixed in their element slots**, yet if a tuple contains a **custom object** whose `__hash__` reads mutable state, the tuple's hash can still change alongside the inner object. **Outer-shell immutability does not imply hash-semantic immutability of every component.**
 
-## 16. Từ điển, cache và chỉ mục ngược
+## 16. Dictionaries, caches, and reverse indices
 
-Lỗi khóa thay đổi đặc biệt nguy hiểm trong những hệ thống kết hợp nhiều cấu trúc dữ liệu.
+Key-mutation bugs are especially hazardous in systems combining multiple data structures.
 
-### Cache dùng bảng băm
+### Hash-table-backed caches
 
-Cache có thể lưu `request_key → result`. Nếu khóa dựa trên một đối tượng yêu cầu bị sửa trong lúc cache còn lưu mục, lần kiểm tra cache sau có thể trả **cache miss giả**, tạo thêm bản ghi trùng logic và tiêu tốn bộ nhớ.
+A cache can store `request_key → result`. If the key relies on a request object mutated while the entry sits cached, later cache checks can produce **false cache misses**, insert logically duplicate entries, and waste memory.
 
-Một cách phòng ngừa:
+Preventive measures:
 
-- Tạo **khóa chuẩn bất biến** từ các tham số ảnh hưởng đến kết quả, ví dụ tuple chứa mã bất biến hoặc một cấu trúc khóa đã freeze.
-- Không đưa trực tiếp đối tượng mutable đang được nhiều thành phần chia sẻ vào map khi hash/equality đọc các thuộc tính ấy.
-- Khi tham số cấu thành khóa thay đổi, **tạo khóa mới** thay vì sửa đối tượng khóa cũ.
+- Build an **immutable canonical key** from result-determining parameters, e.g., a tuple of immutable codes or a frozen key struct.
+- Do not pass shared mutable objects directly into maps when hash/equality read those attributes.
+- When key-forming parameters change, **create a new key** instead of mutating the old key object.
 
-### LRU cache: map và danh sách liên kết đôi
+### LRU cache: map and doubly linked list
 
-Một LRU cache thường có `hash map: key → node`, cộng danh sách liên kết đôi để thay đổi thứ tự gần đây nhất. Nếu khóa bị đổi trực tiếp:
+An LRU cache often pairs `hash map: key → node` with a doubly linked list to track recency. If a key is mutated directly:
 
-1. Bảng băm có thể không tìm được `node` theo khóa.
-2. Nút LRU vẫn có thể nằm trong danh sách liên kết.
-3. Thao tác loại bỏ nút ở cuối có thể không xóa đúng mục của map, gây lệch hai cấu trúc.
+1. The hash map may fail to find `node` by key.
+2. The LRU node still remains in the linked list.
+3. Evicting the tail node may fail to delete the matching map entry, desynchronizing the two structures.
 
-Vì vậy, **khóa ổn định là điều kiện để giữ bất biến đồng bộ** giữa bảng băm và danh sách. Khi xóa cache entry phải xóa cả mục map và nút liên kết tương ứng; khi thay khóa phải cập nhật mọi cấu trúc theo cùng chính sách.
+Thus **stable keys are required to keep synchronization invariants** between hash map and linked list. Evicting a cache entry must delete both map entry and linked node; changing a key must update all structures under the same policy.
 
-### Đồ thị: bảng băm ánh xạ định danh đỉnh
+### Graphs: hash map mapping vertex identifiers
 
-Một cách lưu đồ thị là `vertex_id → adjacency_list`. Nếu sửa trực tiếp ID của đối tượng đang được dùng làm khóa, các cạnh tham chiếu ID cũ có thể trở thành **dangling reference về mặt logic**. Tốt hơn, dùng **ID bất biến** cho đỉnh, còn tên hiển thị hoặc thuộc tính có thể thay đổi nằm trong dữ liệu gắn với đỉnh.
+One graph representation is `vertex_id → adjacency_list`. Mutating the ID of an object serving as a key can turn edges referencing the old ID into **logically dangling references**. Better yet, use **immutable IDs** for vertices while keeping mutable display names or attributes in attached vertex data.
 
-## 17. Đồng thời: khóa ổn định vẫn chưa đủ
+## 17. Concurrency: stable keys alone are still not enough
 
-Ngay cả khi mỗi khóa là bất biến, chương trình có nhiều luồng vẫn cần **cơ chế đồng bộ** để tránh hai thao tác chèn/xóa xen kẽ sai.
+Even when every key is immutable, multithreaded programs still need **synchronization** so two insert/delete operations do not interleave wrongly.
 
-Ví dụ, hai luồng cùng muốn chuyển mã từ `"E101"` sang `"E202"`:
+For instance, two threads both try migrating code `"E101"` to `"E202"`:
 
-- Luồng A kiểm tra `E202` chưa tồn tại.
-- Luồng B chèn `E202`.
-- Luồng A tiếp tục xóa `E101` rồi chèn `E202`.
+- Thread A checks `E202` does not exist.
+- Thread B inserts `E202`.
+- Thread A proceeds to delete `E101` and insert `E202`.
 
-Nếu không có giao thức nguyên tử, kết quả có thể **ghi đè mục của B**, mất dữ liệu hoặc vi phạm quy tắc nghiệp vụ.
+Without an atomic protocol, A can **overwrite B's entry**, lose data, or violate business rules.
 
-**Một hash map thread-safe cho từng thao tác riêng** chưa tự bảo đảm chuỗi `contains → remove → put` là **một giao dịch nguyên tử**. Nếu tính duy nhất quan trọng, phải sử dụng khóa, transaction hoặc thao tác tổng hợp nguyên tử theo hợp đồng của kho lưu trữ.
+**A per-operation thread-safe hash map** does not automatically make `contains → remove → put` an **atomic transaction**. When uniqueness matters, use locks, transactions, or atomic composite operations per the store's contract.
 
-Ngoài ra, một luồng **đang sửa các trường của một khóa mutable** trong khi luồng khác đọc để hash/equality có thể tạo **data race** trong ngôn ngữ yêu cầu đồng bộ, hoặc kết quả quan sát không nhất quán. Cách an toàn nhất là **không bao giờ sửa trạng thái định danh của khóa đang nằm trong map**.
+Additionally, one thread **mutating fields of a mutable key** while another reads them for hash/equality can create a **data race** in languages requiring synchronization, or inconsistent observations. The safest approach is **never mutating identifying state of a key sitting in a map**.
 
-## 18. Ảnh hưởng đến độ phức tạp và hiệu năng
+## 18. Impact on complexity and performance
 
-Với `n` cặp khóa–giá trị và hàm băm có chất lượng phù hợp, hash table thường có:
+With `n` key–value pairs and a suitable hash function, a hash table typically offers:
 
-| Thao tác | Chi phí thường phân tích | Điều kiện |
+| Operation | Commonly analyzed cost | Condition |
 |---|---|---|
-| `get(key)` | Kỳ vọng `O(1)` | Hash/equality hợp lệ, tải được kiểm soát, chi phí hash/so sánh khóa `O(1)` theo mô hình |
-| `put(key,value)` | Kỳ vọng `O(1)` hoặc khấu hao phù hợp khi có rehash | Có thể có lần tái phân bố `O(n)` |
-| `remove(key)` | Kỳ vọng `O(1)` | Định vị được khóa hợp lệ |
-| Duyệt `n` mục | `\Theta(n)` | Mỗi mục cần được thăm một lần |
-| Xây lại chỉ mục `n` mục | Kỳ vọng `O(n)` | Chi phí lấy hash/so sánh và cấp phát phù hợp |
+| `get(key)` | Expected `O(1)` | Valid hash/equality, controlled load, O(1) key hash/comparison in model |
+| `put(key,value)` | Expected `O(1)` or suitable amortized with rehashes | Occasional `O(n)` redistribution |
+| `remove(key)` | Expected `O(1)` | Locates valid key |
+| Iterate `n` entries | `\Theta(n)` | Each entry visited once |
+| Rebuild index of `n` entries | Expected `O(n)` | Suitable hash/comparison and allocation cost |
 
-Nếu khóa là chuỗi dài `L` ký tự, **tính hash từ nội dung** thường cần `O(L)` nếu chưa có kết quả được lưu phù hợp. Khi đó không nên diễn giải `O(1)` là thời gian tuyệt đối không phụ thuộc độ dài khóa.
+If keys are strings of length `L`, **computing hash from content** usually takes `O(L)` if not already safely cached. Then do not interpret `O(1)` as absolute time independent of key length.
 
-**Khi khóa đã bị sửa, các bảo đảm hiệu năng trên không còn liên quan đến việc tra đúng mục mong muốn**: một thao tác `get` chạy rất nhanh và trả “không có” vẫn là sai về **tính đúng đắn**. Ưu tiên đầu tiên là **duy trì bất biến hash/equality**; tối ưu tốc độ chỉ có ý nghĩa sau đó.
+**Once a key has mutated, these performance guarantees no longer pertain to retrieving the right entry**: a `get` running very fast and returning "not found" is still wrong on **correctness**. First priority is **maintaining hash/equality invariants**; speed optimizations only matter afterward.
 
-### Đổi khóa có chi phí bao nhiêu?
+### How expensive is replacing a key?
 
-Trong mô hình hash map thông thường, **xóa một khóa hợp lệ rồi chèn khóa mới** tốn kỳ vọng `O(1)` cho thao tác map, nhưng còn có thể:
+In a standard hash map model, **deleting a valid key and inserting a new key** takes expected `O(1)` for the map operations, yet may also involve:
 
-- Phát hiện xung đột khóa mới.
-- Cập nhật nhiều chỉ mục phụ.
-- Tái băm khi bảng tăng sức chứa.
-- Sao chép hoặc di chuyển giá trị lớn.
-- Cập nhật giao dịch ở hệ thống lưu trữ bên ngoài.
+- Detecting conflicts on the new key.
+- Updating multiple secondary indices.
+- Rehashing if the table grows.
+- Copying or moving large values.
+- Transactional updates in external storage.
 
-Vì vậy, không được đánh đồng “đổi một thuộc tính trong đối tượng `O(1)`” với “đổi định danh khóa an toàn `O(1)` và luôn không có điều kiện”.
+Therefore, never equate "mutating an object attribute in `O(1)`" with "safely changing key identity in unconditional `O(1)`".
 
-## 19. Ngộ nhận và lỗi thường gặp
+## 19. Misconceptions and common mistakes
 
-| Ngộ nhận/lỗi | Vì sao sai? | Cách phòng tránh |
+| Misconception/mistake | Why is it wrong? | Prevention |
 |---|---|---|
-| “Có tham chiếu cùng đối tượng là chắc chắn `get` được” | Đường tìm dựa trên hash/equality, không chỉ identity | Giữ phần trạng thái định danh bất biến |
-| “Chỉ hash không đổi là đủ” | Equality giữa các khóa vẫn có thể đổi | Giữ cả quan hệ equality ổn định |
-| “Hai khóa có hash giống nhau là cùng khóa” | Collision khác trùng khóa | Dùng equality để phân biệt |
-| “Mọi đối tượng Python hashable đều an toàn làm khóa” | `__hash__` có thể phụ thuộc trường mutable | Dùng kiểu khóa bất biến và tuân thủ hợp đồng |
-| “Sửa value và sửa key là như nhau” | Value không quyết định vị trí tra cứu; key có | Chỉ sửa value khi thay đổi dữ liệu |
-| “`const Key` trong C++ bảo vệ cả dữ liệu mà con trỏ khóa trỏ đến” | `const` của phần tử không đóng băng trạng thái ngoài | Không hash theo dữ liệu bên ngoài có thể đổi |
-| “Mọi Map với khóa đối tượng hoạt động như Python dict” | JavaScript `Map` so khóa đối tượng theo identity | Xác định hợp đồng equality của từng API |
-| “Đổi key trước rồi remove sau sẽ được” | Sau khi đổi, `remove` có thể không tìm được mục | Remove bằng khóa cũ còn hợp lệ trước khi đổi |
-| “Cứ rehash là sửa được bảng đã bị hỏng” | Không có bảo đảm phục hồi khóa mutated | Xây lại từ dữ liệu chuẩn đáng tin cậy |
-| “Đã `get` trả none/null thì chắc chắn khóa không tồn tại” | Null có thể là value hợp lệ; khi khóa hỏng còn có lookup miss giả | Phân biệt missing/value, giữ invariants |
-| “Thao tác map riêng lẻ thread-safe thì chuyển khóa cũng atomic” | Kiểm tra/xóa/chèn là nhiều bước | Đồng bộ hoặc transaction |
-| “Bộ nhớ không rò thì không có lỗi” | Mục vẫn ở RAM nhưng không thể tìm đúng | Kiểm tra tính tìm lại được, không chỉ kích thước |
+| "Holding a reference to the same object guarantees `get` succeeds" | Search path uses hash/equality, not only identity | Keep identifying state immutable |
+| "Keeping only the hash constant is enough" | Equality among keys can still change | Keep equality relation stable too |
+| "Two keys with equal hashes are the same key" | Collisions differ from duplicate keys | Use equality to distinguish |
+| "Any hashable Python object is safe as a key" | `__hash__` can depend on mutable fields | Use immutable key types honoring the contract |
+| "Mutating value and mutating key are the same" | Values do not govern search slots; keys do | Only mutate values when data changes |
+| "`const Key` in C++ protects data pointed to by pointer keys" | Element `const` does not freeze external state | Do not hash mutable external data |
+| "Every Map with object keys behaves like Python dict" | JavaScript `Map` compares object keys by identity | Check each API's equality contract |
+| "Mutate key first, then remove later" | After mutation, `remove` may fail to find the entry | Remove using the still-valid old key before changing |
+| "Just calling rehash fixes a corrupted table" | No guarantee of recovering mutated keys | Rebuild from trusted canonical data |
+| "If `get` returns none/null, the key is definitely absent" | Null can be a valid value; broken keys also cause false misses | Separate missing/value, preserve invariants |
+| "Thread-safe individual map ops make key replacement atomic" | Check/delete/insert is multi-step | Synchronize or use transactions |
+| "If memory isn't leaking, there's no bug" | Entry stays in RAM yet cannot be retrieved properly | Test retrievability, not just size |
 
-## 20. Checklist khi thiết kế khóa cho bảng băm
+## 20. Checklist when designing hash-table keys
 
-Trước khi dùng một kiểu làm key, hãy tự hỏi:
+Before using a type as a key, ask:
 
-1. **Danh tính khóa là gì?** ID bất biến, tuple các trường hay identity của đối tượng?
-2. **Equality so những trường nào?** Có bỏ sót hoặc tính thừa trường biến đổi theo thời gian?
-3. **Hash tương thích với equality không?** Hai khóa bằng nhau có luôn có hash bằng nhau?
-4. **Những trường đó có sửa được không?** Nếu có, làm sao bảo đảm không sửa khi khóa nằm trong bảng?
-5. **Có trạng thái bên ngoài ảnh hưởng không?** Locale, cấu hình, dữ liệu được trỏ đến, đồng hồ hoặc biến toàn cục?
-6. **Kiểu khóa có bất biến sâu hợp lý không?** Tuple/frozen object chứa thành phần mutable nguy hiểm không?
-7. **Khi đổi ID, API sẽ làm gì?** Xóa–chèn lại, kiểm tra trùng, cập nhật chỉ mục, xử lý rollback?
-8. **Có chính sách chuẩn hóa khóa nhất quán không?** Case, Unicode, số 0 ở đầu, khoảng trắng?
-9. **Có bản ghi trùng sau đổi khóa không?** Phải reject, merge hay overwrite theo quy tắc?
-10. **Kết quả thiếu khóa có thể bị nhầm với value hợp lệ không?** Có dùng `None`, `null` hoặc sentinel riêng?
-11. **Có nhiều thành phần cùng giữ khóa không?** Cache, LRU, đồ thị, database index phải được đồng bộ?
-12. **Có nhiều luồng không?** Thao tác chuyển khóa có cần atomic/transaction không?
+1. **What is the key's identity?** Immutable ID, tuple of fields, or object identity?
+2. **Which fields does equality compare?** Are any time-varying fields missing or accidentally included?
+3. **Is hash compatible with equality?** Do two equal keys always share the same hash?
+4. **Are those fields mutable?** If so, how do we ensure no mutation occurs while stored in the table?
+5. **Does external state affect it?** Locale, config, pointed-to data, clock, or globals?
+6. **Is the key type reasonably deeply immutable?** Could a tuple/frozen object hold dangerous mutable parts?
+7. **When changing IDs, what does the API do?** Delete–reinsert, conflict checks, index updates, rollback?
+8. **Is there a consistent normalization policy?** Case, Unicode, leading zeros, whitespace?
+9. **Are duplicate records possible after key replacement?** Reject, merge, or overwrite per rules?
+10. **Can missing-key results be confused with valid values?** Use `None`, `null`, or a dedicated sentinel?
+11. **Do multiple components hold the key?** Caches, LRUs, graphs, database indices stayed synced?
+12. **Is concurrency present?** Does key migration need atomicity/transactions?
 
-## 21. Bài tập vận dụng
+## 21. Practice exercises
 
-**Bài 1 — Xác định bucket.** Trong hash table minh họa `bucket(k)=k.code % 8`, khóa có `code=11` được chèn vào bucket nào? Nếu sửa `code=20` mà không xóa/chèn lại, việc tra cứu bắt đầu ở bucket nào?
+**Exercise 1 — Locating buckets.** In an illustrative hash table `bucket(k)=k.code % 8`, which bucket is a key with `code=11` inserted into? If `code` is mutated to `20` without delete/re-insert, which bucket does lookup start at?
 
-**Gợi ý:** Chèn ở bucket `11%8=3`; sau sửa, tra từ bucket `20%8=4`. Nếu mục còn ở bucket 3, tra cứu có thể không tìm thấy.
+**Hint:** Inserted at bucket `11%8=3`; after mutation, lookup starts at bucket `20%8=4`. Since the entry sits at bucket 3, lookup may fail to find it.
 
-**Bài 2 — Trường được sửa có an toàn?** Map dùng khóa `employee_id` dạng chuỗi; value là `{"name":"An","department":"ENG"}`. Sửa `department` thành `"OPS"` có làm đổi hash của key không?
+**Exercise 2 — Safe mutation?** A map uses string `employee_id` as key; value is `{"name":"An","department":"ENG"}`. Does changing `department` to `"OPS"` change the key's hash?
 
-**Gợi ý:** Không, nếu hash/equality dựa trên chuỗi `employee_id` độc lập. Sửa value không đổi vị trí tra cứu theo key.
+**Hint:** No, if hash/equality depend solely on string `employee_id`. Mutating value leaves key search position unchanged.
 
-**Bài 3 — Equality đổi nhưng hash không đổi.** Hai đối tượng khóa có hash luôn bằng `0`, equality so theo `label`. Ban đầu `label` lần lượt `"A"` và `"B"`, đều đã chèn. Nếu sửa nhãn thứ hai thành `"A"`, bất biến nào có thể bị phá?
+**Exercise 3 — Equality changes while hash stays fixed.** Two key objects always hash to `0`, and equality compares `label`. Initially their labels are `"A"` and `"B"`, both inserted. If the second label is mutated to `"A"`, which invariant can break?
 
-**Gợi ý:** Hai mục hiện được xem là cùng khóa logic dù `size` vẫn có thể bằng 2; tính duy nhất và ý nghĩa của tra cứu không còn đáng tin cậy.
+**Hint:** Two entries are now considered the same logical key even though `size` may still be 2; uniqueness and lookup semantics become unreliable.
 
-**Bài 4 — Đọc mã Python lỗi.** Cho lớp có `__hash__` và `__eq__` đều dùng trường `code`. Mã tạo `d={key:value}` rồi đổi `key.code`. Tại sao `key in d` không nhất thiết trả `True`?
+**Exercise 4 — Reading buggy Python code.** A class has both `__hash__` and `__eq__` using field `code`. Code builds `d={key:value}` and then changes `key.code`. Why is `key in d` not guaranteed to return `True`?
 
-**Gợi ý:** Hash tính lúc tìm có thể khác hash dùng để đặt mục ban đầu; mục không tự chuyển bucket.
+**Hint:** The hash computed during lookup can differ from the hash used when placing the entry originally; entries do not relocate buckets automatically.
 
-**Bài 5 — Khóa ghép.** Cần định danh nhân viên theo `(branch, employee_id)`. Chọn giữa (a) tuple hai chuỗi bất biến, (b) đối tượng mutable có hai trường dùng để hash. Phương án nào dễ bảo toàn bất biến hơn?
+**Exercise 5 — Composite keys.** Need to identify employees by `(branch, employee_id)`. Choose between (a) a tuple of two immutable strings, (b) a mutable object with two fields used for hashing. Which preserves invariants more easily?
 
-**Gợi ý:** (a) thường an toàn hơn nếu các chuỗi và tuple bất biến. Với (b), phải bảo đảm không sửa hai trường khi khóa đang lưu.
+**Hint:** (a) is usually safer when the strings and tuple are immutable. With (b), you must ensure neither field mutates while stored.
 
-**Bài 6 — Chuyển khóa.** Map có `("HN","007") → profile`, muốn chuyển thành `("HN","008")`. Viết các bước cần làm, bao gồm xử lý khi mã đích đã tồn tại.
+**Exercise 6 — Key migration.** A map holds `("HN","007") → profile` and needs to rename it to `("HN","008")`. Write the required steps, including handling when the target code already exists.
 
-**Gợi ý:** Kiểm tra nguồn tồn tại; kiểm tra đích không trùng; giữ value; xóa nguồn khi khóa cũ còn hợp lệ; chèn khóa mới; đồng bộ các chỉ mục liên quan. Dùng transaction nếu cần tính nguyên tử.
+**Hint:** Check source exists; check target does not collide; save value; delete source while old key is valid; insert new key; sync related indices. Use a transaction if atomicity is needed.
 
-**Bài 7 — JavaScript.** Với `const key={code:"A"}; const m=new Map([[key,1]])`, sửa `key.code="B"` có làm `m.get(key)` mất giá trị không? `m.get({code:"B"})` thì sao?
+**Exercise 7 — JavaScript.** Given `const key={code:"A"}; const m=new Map([[key,1]])`, does mutating `key.code="B"` lose the value on `m.get(key)`? What about `m.get({code:"B"})`?
 
-**Gợi ý:** `m.get(key)` vẫn trả 1 vì dùng identity. Đối tượng mới `{code:"B"}` khác tham chiếu nên không phải cùng key; kết quả `undefined` khi chưa có mục tương ứng.
+**Hint:** `m.get(key)` still returns 1 because it uses identity. The new object `{code:"B"}` has a different reference so it is not the same key; result is `undefined` since no matching entry exists.
 
-**Bài 8 — Cache LRU.** Một cache giữ `Map<key,node>` và danh sách đôi. Nếu key bị sửa khiến map không tìm được node, hãy nêu hai bất biến có thể bị ảnh hưởng.
+**Exercise 8 — LRU cache.** A cache maintains `Map<key,node>` and a doubly linked list. If a key mutates so the map cannot find the node, name two invariants affected.
 
-**Gợi ý:** Khả năng tra từ key tới node và sự đồng bộ giữa những mục trong map với các nút đang nằm trong danh sách. Việc loại một node phải tương ứng với loại đúng key ở map.
+**Hint:** Key-to-node lookup accuracy and synchronization between map entries and nodes in the linked list. Evicting a node must remove the matching key from the map.
 
-**Bài 9 — Tìm lỗi thiết kế.** `EmployeeKey.__hash__` lấy hash từ `employee_id`, nhưng `__eq__` so cả `employee_id` và `display_name`. `display_name` thay đổi được. Có rủi ro gì dù `hash` không đổi?
+**Exercise 9 — Finding a design flaw.** `EmployeeKey.__hash__` hashes `employee_id`, yet `__eq__` compares both `employee_id` and `display_name`. `display_name` is mutable. What risk exists even though `hash` never changes?
 
-**Gợi ý:** Quan hệ equality giữa các khóa có thể đổi sau khi chèn, phá bất biến duy nhất hoặc ý nghĩa tra cứu. Đưa `display_name` sang value nếu nó không phải định danh, hoặc bảo đảm trường dùng trong equality cũng ổn định.
+**Hint:** Equality among stored keys can change after insertion, breaking uniqueness or lookup semantics. Move `display_name` into the value if it is not part of identity, or ensure fields in equality are also stable.
 
-**Bài 10 — Chính sách phục hồi.** Bảng đã chứa khóa mutated và xuất hiện hai mục nay bằng nhau theo equality. Có thể chỉ gọi `rehash` để quyết định giữ mục nào không?
+**Exercise 10 — Recovery policy.** A table already contains mutated keys and two entries now compare equal under equality. Can calling `rehash` alone decide which entry to keep?
 
-**Gợi ý:** Không có bảo đảm chung. Cần thu thập dữ liệu đáng tin, giải quyết trùng theo chính sách nghiệp vụ và dựng lại map bằng khóa ổn định.
+**Hint:** No general guarantee. Collect trusted data, resolve duplicates per business policy, and rebuild the map using stable keys.
 
-## 22. Tổng kết
+## 22. Summary
 
-**Một khóa hashable chưa chắc là một khóa an toàn.** Bảng băm phụ thuộc vào **hash và equality** để tổ chức dữ liệu. Nếu những thông tin tạo nên chúng thay đổi **sau khi khóa đã được chèn**, bảng không tự điều chỉnh vị trí mục, nên các thao tác `get`, `contains` hoặc `remove` có thể không tìm được dữ liệu, dù mục vẫn nằm trong cấu trúc. Ngay cả khi hash không đổi, thay đổi equality có thể làm hai mục đang lưu trở thành **khóa trùng logic**.
+**A hashable key is not automatically a safe key.** Hash tables depend on **hash and equality** to organize data. If the information forming them mutates **after a key is inserted**, the table does not adjust entry positions automatically, so `get`, `contains`, or `remove` can fail to find data even though the entry remains in the structure. Even when hash does not change, mutating equality can turn two stored entries into **logically duplicate keys**.
 
-Giải pháp bền vững là **giữ định danh khóa ổn định**: dùng chuỗi ID, số nguyên hoặc khóa ghép bất biến; đặt thuộc tính thay đổi được vào **value**; và khi thực sự cần đổi định danh, thực hiện **kiểm tra xung đột, xóa khóa cũ, chèn khóa mới**, kèm đồng bộ/transaction khi cần. Sự khác nhau giữa Python `dict`, Java `HashMap`, C++ `unordered_map` và JavaScript `Map` nhắc rằng phải hiểu **hợp đồng nhận diện khóa** của API đang dùng.
+The durable solution is **keeping key identity stable**: use ID strings, integers, or immutable composite keys; put changeable attributes in the **value**; and when identity genuinely changes, run **conflict check, delete old key, insert new key**, with synchronization/transactions as needed. Differences across Python `dict`, Java `HashMap`, C++ `unordered_map`, and JavaScript `Map` underscore the need to verify the **key-identification contract** of whichever API you use.
 
-Bảo toàn bất biến này là điều kiện tiên quyết để tận dụng tra cứu kỳ vọng `O(1)` của bảng băm mà không đánh đổi tính đúng đắn. Nó cũng giúp các cấu trúc xây trên hash table — như **set, cache LRU, chỉ mục theo ID và bảng tra đỉnh đồ thị** — vận hành nhất quán, an toàn và có thể bảo trì.
+Preserving this invariant is a prerequisite for harnessing a hash table's expected `O(1)` lookup without sacrificing correctness. It also keeps structures built atop hash tables — such as **sets, LRU caches, ID indices, and graph vertex lookup tables** — consistent, safe, and maintainable.

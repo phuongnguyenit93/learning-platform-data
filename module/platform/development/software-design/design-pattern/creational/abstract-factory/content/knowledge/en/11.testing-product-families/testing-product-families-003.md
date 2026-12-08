@@ -1,50 +1,50 @@
-# Dùng bộ contract test chung để kiểm tra mọi họ thực hiện đúng product interface
+# Using a Shared Contract Test Suite to Verify Every Family Implements the Product Interfaces Correctly
 
-## 1. Bài toán: các họ sản phẩm có cùng lời hứa hành vi
+## 1. The Problem: Product Families Share the Same Behavioral Promises
 
-**Abstract Factory** là mẫu thiết kế khởi tạo cho phép client làm việc với **một họ sản phẩm liên quan** thông qua các interface chung, thay vì phụ thuộc lớp cụ thể. Ví dụ, ứng dụng hỗ trợ giao diện sáng (Light) và tối (Dark):
+**Abstract Factory** is a creational design pattern that lets a client work with **a family of related products** through common interfaces rather than depending on concrete classes. For example, an application supports Light and Dark themes:
 
-- `LightUiFactory` cung cấp `LightButton` và `LightCheckbox`.
-- `DarkUiFactory` cung cấp `DarkButton` và `DarkCheckbox`.
-- `SettingsPanel` chỉ biết `UiFactory`, `Button` và `Checkbox`.
+- `LightUiFactory` provides `LightButton` and `LightCheckbox`.
+- `DarkUiFactory` provides `DarkButton` and `DarkCheckbox`.
+- `SettingsPanel` knows only `UiFactory`, `Button`, and `Checkbox`.
 
-Các họ có thể khác màu sắc, tài nguyên và cách render. Nhưng vì cùng thực hiện `Button`, mọi button đều phải tuân theo quy tắc chung: một cú click khi đang bật sẽ chạy callback; khi bị vô hiệu hóa thì không chạy callback. Tương tự, `Checkbox` phải lưu và trả lại đúng trạng thái chọn.
+Families may differ in colors, resources, and rendering approaches. However, because they all implement `Button`, every button must obey the same rules: a click while enabled invokes the callback; while disabled, it does not invoke the callback. Likewise, `Checkbox` must store and return the selected state accurately.
 
-Lỗi thường gặp là viết test riêng cho Light và Dark, sau đó sao chép cùng những assertion. Khi thêm một họ, lập trình viên có thể quên một ca kiểm thử; khi hợp đồng thay đổi, mỗi bộ test lại cần sửa thủ công.
+A common mistake is writing separate tests for Light and Dark and duplicating the same assertions. When a new family is added, developers might forget a test case; when the contract changes, each test suite has to be updated manually.
 
-**Contract test** giải quyết bằng cách định nghĩa **một bộ kiểm thử hành vi của interface** và chạy nguyên bộ đó với **từng concrete factory**. Đối tượng được thử là sản phẩm thật mà factory trả về, còn dữ liệu test chỉ thay đổi theo họ.
+A **contract test** solves this by defining **a single behavioral test suite for the interface** and running that entire suite against **each concrete factory**. The subjects under test are real products returned by the factory, while only the test data varies by family.
 
-Mục tiêu sau bài này:
+Learning goals after this lesson:
 
-1. Phân biệt hợp đồng của product interface với đặc điểm riêng của concrete product.
-2. Viết bộ contract test dùng chung cho từng loại sản phẩm và chạy trên tất cả họ.
-3. Thiết lập dữ liệu và kết quả mong đợi độc lập để test có thể phát hiện factory trả sai sản phẩm.
-4. Kiểm tra các bất biến ở mức factory và các hành vi cộng tác mà unit contract test chưa chứng minh.
-5. Mở rộng số họ hoặc số loại sản phẩm mà không phải sao chép hàng loạt test.
+1. Distinguish the product interface contract from concrete product specifics.
+2. Write shared contract test suites for each product type and execute them across all families.
+3. Establish independent test data and expected outcomes so tests catch factories returning the wrong products.
+4. Verify factory-level invariants and collaboration behaviors that unit contract tests alone do not prove.
+5. Expand the number of families or product types without duplicating tests en masse.
 
-## 2. Product interface phải mô tả cả hành vi
+## 2. Product Interfaces Must Also Describe Behavior
 
-Một interface chỉ khai báo tên phương thức và kiểu tham số. **Hợp đồng hành vi** còn nói rõ trạng thái ban đầu, điều kiện hợp lệ, hậu điều kiện và những trường hợp biên.
+An interface only declares method names and parameter types. A **behavioral contract** also specifies initial state, valid preconditions, postconditions, and edge cases.
 
-Với ví dụ học tập, quy ước chung là:
+For the learning example, the shared conventions are:
 
-| Interface | Thao tác | Hợp đồng mà mọi họ phải giữ |
+| Interface | Operation | Contract Every Family Must Uphold |
 | --- | --- | --- |
-| `Button` | `isEnabled()` | Button mới tạo ở trạng thái enabled |
-| `Button` | `onClick(handler)` | Đăng ký handler mới **thay thế** handler cũ |
-| `Button` | `click()` khi enabled | Gọi handler hiện tại **đúng một lần**, đồng bộ |
-| `Button` | `click()` khi disabled | Không gọi handler |
-| `Button` | `setEnabled(true/false)` | Giá trị đọc qua `isEnabled()` phản ánh thao tác vừa thực hiện |
-| `Checkbox` | `isChecked()` | Checkbox mới tạo ở trạng thái unchecked |
-| `Checkbox` | `setChecked(value)` | `isChecked()` trả về chính `value`, kể cả sau khi gán lặp |
-| Cả hai | `theme()` | Trả về đúng họ Light hoặc Dark theo factory được chọn |
-| `UiFactory` | `createButton()`, `createCheckbox()` | Không trả `null`; mỗi lần gọi tạo instance sản phẩm độc lập |
+| `Button` | `isEnabled()` | A newly created button starts enabled |
+| `Button` | `onClick(handler)` | Registering a new handler **replaces** the old handler |
+| `Button` | `click()` when enabled | Invokes the current handler **exactly once**, synchronously |
+| `Button` | `click()` when disabled | Does not invoke the handler |
+| `Button` | `setEnabled(true/false)` | Value read via `isEnabled()` reflects the operation just performed |
+| `Checkbox` | `isChecked()` | A newly created checkbox starts unchecked |
+| `Checkbox` | `setChecked(value)` | `isChecked()` returns `value`, even after repeated assignments |
+| Both | `theme()` | Returns the right Light or Dark family according to the chosen factory |
+| `UiFactory` | `createButton()`, `createCheckbox()` | Never returns `null`; each call creates an independent product instance |
 
-Các lựa chọn như “click đồng bộ”, “handler mới thay thế handler cũ” hay “mỗi lần tạo là một instance mới” là **quy định minh họa của hệ thống này**, không phải luật bắt buộc cho mọi Abstract Factory. Nếu API thực tế cho phép singleton hoặc callback bất đồng bộ, cần viết hợp đồng và test đúng theo API đó.
+Choices such as "synchronous click", "new handler replaces old handler", or "every creation returns a new instance" are **illustrative rules for this system**, not mandatory laws for every Abstract Factory. If a real API permits singletons or asynchronous callbacks, write the contract and tests to match that API.
 
-Hợp đồng chung không nên ép mọi họ có cùng màu, class CSS, hiệu ứng animation hay cơ chế render. Đây là những chi tiết có thể khác nhau mà client vẫn hoạt động đúng.
+A shared contract should not force every family to share the same colors, CSS classes, animations, or rendering mechanism. Those are details that can differ while the client continues working properly.
 
-## 3. Kiến trúc cần kiểm thử
+## 3. Architecture Under Test
 
 ~~~mermaid
 flowchart TB
@@ -61,16 +61,16 @@ flowchart TB
     CT -.-> DC
 ~~~
 
-Có hai cấp độ trách nhiệm:
+There are two levels of responsibility:
 
-- **Product contract:** `LightButton` và `DarkButton` phải cùng đáp ứng mọi quy tắc của `Button`; tương tự với `Checkbox`.
-- **Family invariant:** `LightUiFactory` phải trả về **cả Button lẫn Checkbox thuộc Light**; `DarkUiFactory` phải trả về cả hai thuộc Dark.
+- **Product contract:** `LightButton` and `DarkButton` must both satisfy every rule of `Button`; likewise for `Checkbox`.
+- **Family invariant:** `LightUiFactory` must return **both Button and Checkbox belonging to Light**; `DarkUiFactory` must return both belonging to Dark.
 
-Việc mọi product đều hợp lệ riêng lẻ **chưa chứng minh** factory ghép đúng họ. Nếu `LightUiFactory.createCheckbox()` trả về `DarkCheckbox`, contract `Checkbox` vẫn có thể thành công hoàn toàn. Vì thế phải có thêm assertion về họ mong đợi.
+Every product being individually valid **does not prove** that the factory assembles the right family. If `LightUiFactory.createCheckbox()` returns `DarkCheckbox`, the `Checkbox` contract can still pass completely. Therefore, additional assertions on the expected family are required.
 
-## 4. Tạo ví dụ Java đủ nhỏ để quan sát hành vi
+## 4. Creating a Java Example Small Enough to Observe Behavior
 
-Ví dụ dùng **Java 17+** và JUnit Jupiter 5. Các interface sau giữ nguyên ý nghĩa cho cả hai họ; `theme()` là thuộc tính định danh họ được thêm vào ví dụ để kiểm tra factory.
+The example uses **Java 17+** and JUnit Jupiter 5. The following interfaces keep the same meaning for both families; `theme()` is the family-identifying property added in the example to test the factory.
 
 ~~~java
 enum Theme {
@@ -99,9 +99,9 @@ interface UiFactory {
 }
 ~~~
 
-Trong dự án thật, product có thể cung cấp style token, cấu hình renderer hoặc metadata khác thay vì `theme()`. Nếu không muốn expose thông tin họ trong production interface, có thể kiểm tra thông qua cấu hình/renderer public hoặc một test adapter được thiết kế riêng; không cần sửa interface chỉ để phản ánh tên class.
+In a real project, products might expose style tokens, renderer configs, or other metadata instead of `theme()`. If you do not want to expose family info on the production interface, you can check it through public config/renderers or a dedicated test adapter; do not modify an interface solely to mirror class names.
 
-Đây là một bộ hiện thực tối giản để chạy ví dụ. Phần trạng thái chung đặt trong base class; mỗi họ vẫn có lớp product và concrete factory riêng.
+Here is a minimal implementation set to run the example. Shared state lives in base classes; each family still has its own concrete product classes and concrete factory.
 
 ~~~java
 import java.util.Objects;
@@ -216,11 +216,11 @@ final class DarkUiFactory implements UiFactory {
 }
 ~~~
 
-Việc base class dùng chung logic chỉ giúp ví dụ ngắn gọn. Trong hệ thống thật, các sản phẩm có thể hoàn toàn khác code; **contract test không dựa vào base class**, chỉ gọi các phương thức public trên interface. Đây mới là lý do test dùng được cho các họ độc lập.
+Sharing logic via base classes simply keeps the example concise. In a real system, products can have completely different code; **contract tests do not depend on base classes**, calling only public methods on the interfaces. That is why the tests work across independent families.
 
-## 5. Thiết kế fixture theo họ, không theo lớp cụ thể
+## 5. Designing Fixtures by Family, Not by Concrete Class
 
-Thay vì viết riêng `LightButtonTest` và `DarkButtonTest` với các assertion giống nhau, khai báo **danh sách factory** để truyền vào một suite tham số hóa.
+Instead of writing separate `LightButtonTest` and `DarkButtonTest` classes with identical assertions, declare a **list of factories** to pass into a parameterized suite.
 
 ~~~java
 import java.util.function.Supplier;
@@ -245,17 +245,17 @@ static Stream<FactoryCase> families() {
 }
 ~~~
 
-Đưa `FactoryCase` và `families()` vào class test ở phần tiếp theo. `Supplier<UiFactory>` tạo **factory mới cho mỗi lần chạy**, giúp tránh state từ test trước làm ảnh hưởng test sau. Dữ liệu `expectedTheme` được viết rõ theo đặc tả, **không suy ra từ `product.theme()` hay một giá trị tự báo cáo của factory đang được kiểm thử**.
+Place `FactoryCase` and `families()` inside the test class in the next section. `Supplier<UiFactory>` creates a **fresh factory for each run**, preventing state from earlier tests from affecting later ones. `expectedTheme` is explicitly written from the specification, **not derived from `product.theme()` or a self-reported value from the factory under test**.
 
-Mỗi khi thêm họ `HighContrast`, chỉ cần bổ sung một `FactoryCase("HighContrast", Theme.HIGH_CONTRAST, HighContrastUiFactory::new)` và cập nhật enum `Theme` trong ví dụ. Bộ contract test sẽ tự chạy trên họ mới.
+Whenever a `HighContrast` family is added, simply add a `FactoryCase("HighContrast", Theme.HIGH_CONTRAST, HighContrastUiFactory::new)` and update the `Theme` enum in the example. The contract test suite will automatically run against the new family.
 
-Nếu các factory cần database, mạng hoặc tài nguyên dùng chung, fixture cần thiết lập và dọn dẹp chúng theo vòng đời JUnit. Đảm bảo mỗi lần chạy độc lập hoặc cô lập bằng transaction/test container; không tái sử dụng một product đang có state giữa các ca.
+If factories require databases, networks, or shared resources, the fixture needs to set up and tear them down according to the JUnit lifecycle. Ensure each run is independent or isolated via transactions/test containers; do not reuse a stateful product across test cases.
 
-## 6. Bộ contract test dùng chung bằng JUnit 5
+## 6. Shared Contract Test Suite in JUnit 5
 
-Sử dụng dependency **JUnit Jupiter API + Params** (thông thường có trong `junit-jupiter`). Trong ví dụ, code của mục 5 được đặt vào class `UiFactoryContractTest` bên dưới; các import và phương thức test đặt trong cùng class.
+Use the **JUnit Jupiter API + Params** dependency (typically included in `junit-jupiter`). In the example, the code from section 5 is placed into `UiFactoryContractTest` below; imports and test methods reside in the same class.
 
-### 6.1. Contract của Button: trạng thái, click và disabled
+### 6.1. Button Contract: State, Click, and Disabled
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -266,7 +266,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 class UiFactoryContractTest {
 
-    // Chèn FactoryCase và families() từ mục 5 tại đây.
+    // Insert FactoryCase and families() from section 5 here.
 
     @ParameterizedTest(name = "{0} / Button contract")
     @MethodSource("families")
@@ -275,33 +275,33 @@ class UiFactoryContractTest {
 
         assertNotNull(button);
         assertEquals(c.expectedTheme(), button.theme());
-        assertTrue(button.isEnabled(), "Button mới phải enabled");
+        assertTrue(button.isEnabled(), "New button must be enabled");
 
         AtomicInteger firstHandlerCalls = new AtomicInteger();
         button.onClick(firstHandlerCalls::incrementAndGet);
 
         button.click();
         assertEquals(1, firstHandlerCalls.get(),
-            "Một click enabled phải gọi handler đúng một lần");
+            "An enabled click must invoke handler exactly once");
 
         button.setEnabled(false);
         assertFalse(button.isEnabled());
         button.click();
         assertEquals(1, firstHandlerCalls.get(),
-            "Click disabled không được gọi handler");
+            "Disabled click must not invoke handler");
 
         button.setEnabled(true);
         assertTrue(button.isEnabled());
         button.click();
         assertEquals(2, firstHandlerCalls.get(),
-            "Bật lại phải khôi phục khả năng click");
+            "Re-enabling must restore click capability");
 
         AtomicInteger secondHandlerCalls = new AtomicInteger();
         button.onClick(secondHandlerCalls::incrementAndGet);
         button.click();
 
         assertEquals(2, firstHandlerCalls.get(),
-            "Đăng ký handler mới thay thế handler cũ");
+            "Registering a new handler replaces the old handler");
         assertEquals(1, secondHandlerCalls.get());
     }
 
@@ -312,14 +312,14 @@ class UiFactoryContractTest {
 
         assertNotNull(checkbox);
         assertEquals(c.expectedTheme(), checkbox.theme());
-        assertFalse(checkbox.isChecked(), "Checkbox mới phải unchecked");
+        assertFalse(checkbox.isChecked(), "New checkbox must be unchecked");
 
         checkbox.setChecked(true);
         assertTrue(checkbox.isChecked());
 
         checkbox.setChecked(true);
         assertTrue(checkbox.isChecked(),
-            "Gán lặp cùng giá trị không làm đảo trạng thái");
+            "Repeatedly setting the same value must not flip state");
 
         checkbox.setChecked(false);
         assertFalse(checkbox.isChecked());
@@ -352,28 +352,28 @@ class UiFactoryContractTest {
 
         firstCheckbox.setChecked(true);
         assertFalse(secondCheckbox.isChecked(),
-            "Hai Checkbox được tạo riêng không chia sẻ state");
+            "Two separately created Checkboxes do not share state");
     }
 }
 ~~~
 
-Khi cấu hình đúng, JUnit thực hiện **3 phương thức tham số hóa × 2 họ = 6 lượt chạy**. Từng lượt có assertion độc lập; nếu một họ bị lỗi, tên hiển thị chỉ rõ họ đó và contract bị vi phạm.
+When configured properly, JUnit executes **3 parameterized methods × 2 families = 6 runs**. Each run has independent assertions; if one family fails, the display name clearly indicates which family and which contract were violated.
 
-Lưu ý: `AtomicInteger` trong ví dụ dùng làm bộ đếm callback dễ quan sát, **không có nghĩa** interface `Button` bắt buộc thread-safe. Contract đang quy định callback chạy đồng bộ trong lời gọi `click()`.
+Note: `AtomicInteger` in the example serves as an easily observable callback counter, which **does not mean** the `Button` interface requires thread-safety. The contract specifies that the callback runs synchronously within `click()`.
 
-### 6.2. Vì sao tách Button, Checkbox và Factory contract?
+### 6.2. Why Separate Button, Checkbox, and Factory Contracts?
 
-- `every_button_obeys_interface_contract` đo hành vi riêng của **abstract product Button** trên mọi họ.
-- `every_checkbox_obeys_interface_contract` đo hành vi riêng của **abstract product Checkbox** trên mọi họ.
-- `factory_creates_correct_independent_products` đo cam kết của **abstract factory**: đủ loại, đúng họ, mỗi lần tạo độc lập.
+- `every_button_obeys_interface_contract` measures the individual behavior of the **Button abstract product** across all families.
+- `every_checkbox_obeys_interface_contract` measures the individual behavior of the **Checkbox abstract product** across all families.
+- `factory_creates_correct_independent_products` measures the **abstract factory** promise: all types present, right family, each creation independent.
 
-Các phương thức test dùng API của interface. Nếu thêm `DarkButton` từ thư viện khác với implementation mới, test vẫn áp dụng. Nếu factory trả sai loại, lỗi sẽ xuất hiện ngay tại thao tác nhận/sử dụng sản phẩm qua kiểu interface hoặc ở invariant về họ.
+The test methods use the interface API. If a `DarkButton` from another library with a new implementation is added, the tests still apply. If the factory returns the wrong type, the failure surfaces immediately upon receiving/using the product via its interface type or at the family invariant.
 
-**Không chỉ kiểm tra `instanceof Button`.** Một `DarkButton` có thể đúng interface về mặt kiểu nhưng `click()` gọi handler hai lần hoặc bỏ qua trạng thái disabled. Chỉ kiểm tra kiểu sẽ bỏ sót vi phạm hành vi này.
+**Do not check only `instanceof Button`.** A `DarkButton` may satisfy the interface by type yet invoke the handler twice on `click()` or ignore its disabled state. Type checking alone misses these behavioral violations.
 
-## 7. Kiểm tra sự cộng tác mà product contract chưa bao phủ
+## 7. Testing Collaboration Not Covered by Product Contracts
 
-Một họ chỉ thật sự hữu ích khi các sản phẩm của nó cộng tác trong client. Thêm một `SettingsPanel` sử dụng đúng hai interface mà không hề biết Light hay Dark:
+A family is only truly useful when its products collaborate inside a client. Add a `SettingsPanel` that uses the two interfaces without knowing anything about Light or Dark:
 
 ~~~java
 final class SettingsPanel {
@@ -407,7 +407,7 @@ final class SettingsPanel {
 }
 ~~~
 
-Và chạy một test tích hợp cho **mọi** factory trong `families()`:
+And run an integration test for **every** factory in `families()`:
 
 ~~~java
 @ParameterizedTest(name = "{0} / Product collaboration")
@@ -428,180 +428,180 @@ void products_in_family_collaborate(FactoryCase c) {
 }
 ~~~
 
-Đặt phương thức test này trong `UiFactoryContractTest`. Sau khi thêm, tổng số lượt chạy tham số hóa trong ví dụ tăng thành **4 × 2 = 8**.
+Place this test method inside `UiFactoryContractTest`. After adding it, the total number of parameterized runs in the example increases to **4 × 2 = 8**.
 
-Test cộng tác bắt lỗi ở ranh giới product: handler của Button phải tác động được lên Checkbox, state phải nhất quán trong toàn bộ màn hình và không được trộn theme. Tuy nhiên, một bài test kiểu này không thay thế kiểm thử giao diện thực hoặc screenshot regression nếu đặc tả có yêu cầu màu sắc và rendering chính xác.
+Collaboration tests catch bugs at product boundaries: the Button's handler must be able to act on the Checkbox, state must stay consistent across the entire screen, and themes must not be mixed. However, this kind of test does not replace real UI testing or screenshot regression testing when the specification mandates exact colors and rendering.
 
-## 8. Ma trận truy vết contract cho từng họ
+## 8. Contract Traceability Matrix for Each Family
 
-Một bộ contract test không tự bảo đảm **đã đăng ký tất cả concrete factory**. Nguồn `families()` cần được duy trì cùng danh sách các họ được hỗ trợ trong ứng dụng, ví dụ qua một registry đã kiểm tra hoặc kiểm soát trong review.
+A contract test suite does not automatically guarantee **all concrete factories have been registered**. The `families()` source must be kept in sync with the list of supported families in the application, for example via a checked registry or review gates.
 
-| Mã | Hợp đồng / invariant | Light | Dark | Test |
+| Code | Contract / Invariant | Light | Dark | Test |
 | --- | --- | :---: | :---: | --- |
-| CT-B01 | Button mới enabled | ✓ | ✓ | `every_button_obeys_interface_contract` |
-| CT-B02 | Click enabled gọi handler đúng một lần | ✓ | ✓ | `every_button_obeys_interface_contract` |
-| CT-B03 | Click disabled không chạy handler | ✓ | ✓ | `every_button_obeys_interface_contract` |
-| CT-B04 | Thay handler, bật lại vẫn đúng | ✓ | ✓ | `every_button_obeys_interface_contract` |
-| CT-C01 | Checkbox mới unchecked | ✓ | ✓ | `every_checkbox_obeys_interface_contract` |
-| CT-C02 | Set/get checked ổn định, kể cả gán lặp | ✓ | ✓ | `every_checkbox_obeys_interface_contract` |
-| CT-F01 | Factory trả đúng theme của cả hai loại | ✓ | ✓ | `factory_creates_correct_independent_products` |
-| CT-F02 | Mỗi lần tạo instance độc lập | ✓ | ✓ | `factory_creates_correct_independent_products` |
-| CT-I01 | Button cộng tác với Checkbox trong client | ✓ | ✓ | `products_in_family_collaborate` |
+| CT-B01 | New button is enabled | ✓ | ✓ | `every_button_obeys_interface_contract` |
+| CT-B02 | Enabled click invokes handler exactly once | ✓ | ✓ | `every_button_obeys_interface_contract` |
+| CT-B03 | Disabled click does not run handler | ✓ | ✓ | `every_button_obeys_interface_contract` |
+| CT-B04 | Replacing handler and re-enabling still works | ✓ | ✓ | `every_button_obeys_interface_contract` |
+| CT-C01 | New checkbox is unchecked | ✓ | ✓ | `every_checkbox_obeys_interface_contract` |
+| CT-C02 | Set/get checked is stable, even on repeated assignments | ✓ | ✓ | `every_checkbox_obeys_interface_contract` |
+| CT-F01 | Factory returns the right theme for both types | ✓ | ✓ | `factory_creates_correct_independent_products` |
+| CT-F02 | Each creation yields an independent instance | ✓ | ✓ | `factory_creates_correct_independent_products` |
+| CT-I01 | Button collaborates with Checkbox inside client | ✓ | ✓ | `products_in_family_collaborate` |
 
-Dấu ✓ ở đây thể hiện **ca cần được chạy**, không phải kết quả test đã chạy thành công. Lưu PASS/FAIL thực tế từ JUnit XML hoặc CI bên cạnh ma trận nếu cần bằng chứng kiểm thử.
+The ✓ marks here indicate **cases that must be executed**, not passing test results. Store actual PASS/FAIL outcomes from JUnit XML or CI alongside the matrix when test evidence is needed.
 
-Thống kê theo **ô contract × họ** giúp thấy lỗ hổng bao phủ tốt hơn việc chỉ đếm số phương thức test: một phương thức tham số hóa có thể xác minh nhiều ô và chạy nhiều lần.
+Tracking by **contract × family cells** reveals coverage gaps better than simply counting test methods: a single parameterized method can verify multiple cells and run multiple times.
 
-## 9. Làm sao biết bộ contract test thực sự bắt được lỗi?
+## 9. How to Know the Contract Suite Actually Catches Bugs
 
-Hãy cố ý tạo các phiên bản implementation sai trong môi trường thử nghiệm, sau đó dự đoán assertion nào thất bại.
+Intentionally create broken implementation variants in a test environment, then predict which assertions should fail.
 
-| Lỗi cài vào sản phẩm/factory | Assertion dự kiến phát hiện |
+| Bug Injected into Product/Factory | Assertion Expected to Catch It |
 | --- | --- |
-| `DarkButton.click()` gọi handler hai lần | CT-B02: `assertEquals(1, firstHandlerCalls.get())` |
-| `LightButton.click()` vẫn chạy khi disabled | CT-B03: bộ đếm tăng không đúng |
-| `DarkButton.onClick()` cộng dồn handler cũ | CT-B04: bộ đếm handler cũ tăng sau khi thay |
-| `LightCheckbox.setChecked(true)` tự đảo state mỗi lần gọi | CT-C02: gán lặp `true` thất bại |
-| `LightUiFactory.createCheckbox()` trả `DarkCheckbox` | CT-F01 hoặc assertion theme ở Checkbox |
-| `DarkUiFactory.createButton()` trả cùng instance dùng chung | CT-F02: `assertNotSame(...)` |
-| Client tạo Checkbox từ factory khác | CT-I01: theme trong màn hình không nhất quán |
+| `DarkButton.click()` calls handler twice | CT-B02: `assertEquals(1, firstHandlerCalls.get())` |
+| `LightButton.click()` still runs when disabled | CT-B03: counter increments unexpectedly |
+| `DarkButton.onClick()` appends to old handler | CT-B04: old handler counter increments after replacement |
+| `LightCheckbox.setChecked(true)` flips state on each call | CT-C02: repeated `true` assignment fails |
+| `LightUiFactory.createCheckbox()` returns `DarkCheckbox` | CT-F01 or theme assertion on Checkbox |
+| `DarkUiFactory.createButton()` returns the same shared instance | CT-F02: `assertNotSame(...)` |
+| Client creates Checkbox from a different factory | CT-I01: inconsistent theme within the screen |
 
-Một số lỗi có thể không bị bắt nếu hợp đồng chưa đề cập tới chúng. Ví dụ, `Button.onClick(null)` nên ném exception hay bỏ đăng ký handler? Đây là **quyết định hợp đồng**; nếu ứng dụng đòi `NullPointerException` thì thêm một test cụ thể với `assertThrows`. Không áp đặt hành vi chưa được quy định lên mọi họ.
+Some bugs may go uncaught if the contract does not mention them. For example, should `Button.onClick(null)` throw an exception or unregister the handler? That is a **contract decision**; if the application requires `NullPointerException`, add a specific test using `assertThrows`. Do not impose unspecified behavior across all families.
 
-Có thể dùng mutation testing để đo khả năng bộ test nhận ra các thay đổi sai hành vi. Tuy nhiên, điểm mutation cao không chứng minh mọi quy tắc nghiệp vụ đều đã được mô tả trong contract.
+Mutation testing can be used to measure how well the test suite detects behavioral faults. However, a high mutation score does not prove that every business rule has been captured in the contract.
 
-## 10. Mở rộng bộ contract test đúng cách
+## 10. Extending the Contract Test Suite Properly
 
-### 10.1. Thêm một họ sản phẩm mới
+### 10.1. Adding a New Product Family
 
-Khi thêm `HighContrastUiFactory`:
+When adding `HighContrastUiFactory`:
 
-1. Hiện thực đủ `Button`, `Checkbox` theo hợp đồng chung.
-2. Bổ sung `HIGH_CONTRAST` vào tập theme mong đợi (nếu mô hình có enum này).
-3. Thêm một `FactoryCase` vào `families()`; cung cấp expected theme theo đặc tả.
-4. Chạy toàn bộ suite. Mọi contract test hiện có sẽ tự chạy cho họ mới.
-5. Thêm test cho yêu cầu **riêng** của High Contrast, ví dụ độ tương phản nếu quy định; không nhét tiêu chí riêng vào contract chung của Button.
+1. Implement `Button` and `Checkbox` fully according to the shared contract.
+2. Add `HIGH_CONTRAST` to the expected theme set (if the model has this enum).
+3. Add a `FactoryCase` entry to `families()`; provide the expected theme from the specification.
+4. Run the full suite. All existing contract tests automatically execute for the new family.
+5. Add tests for requirements **specific** to High Contrast, such as contrast ratios if specified; do not push variant-specific criteria into the shared Button contract.
 
-### 10.2. Thêm một loại sản phẩm mới
+### 10.2. Adding a New Product Type
 
-Khi thêm `Dialog` vào `UiFactory`:
+When adding `Dialog` to `UiFactory`:
 
-- Xác định hợp đồng của `Dialog`, chẳng hạn `open()` làm `isOpen()` thành `true` và `close()` đưa về `false` nếu API quy định như vậy.
-- Viết **một phương thức test contract mới** `every_dialog_obeys_interface_contract` dùng cùng nguồn `families()`.
-- Mở rộng factory invariant để xác nhận mọi họ đều tạo `Dialog` đúng họ.
-- Mở rộng test client nếu luồng cộng tác có sử dụng Dialog.
+- Define `Dialog`'s contract, such as `open()` making `isOpen()` return `true` and `close()` resetting it to `false` if specified by the API.
+- Write **one new contract test method** `every_dialog_obeys_interface_contract` using the same `families()` source.
+- Extend the factory invariant to verify every family creates a `Dialog` of the right family.
+- Extend client tests if collaboration flows use Dialog.
 
-Không tạo bản sao `LightDialogTest` và `DarkDialogTest` nếu các assertion chỉ khác factory khởi tạo.
+Do not duplicate `LightDialogTest` and `DarkDialogTest` if their assertions differ only in which factory is instantiated.
 
-### 10.3. Khi những họ có thêm năng lực riêng
+### 10.3. When Certain Families Have Extra Capabilities
 
-Có thể sản phẩm Cloud có thao tác async, còn sản phẩm Local không có. Nếu `AsyncButton` là năng lực **tùy chọn** chứ không thuộc `Button` chung, không nên ép mọi `Button` phải hỗ trợ. Tách contract bổ sung cho interface có năng lực đó và đăng ký **đúng những factory hỗ trợ**. Nếu thao tác là bắt buộc theo `Button`, mọi họ phải thực hiện hoặc sửa thiết kế interface cho đúng.
+Cloud products might support async operations while Local products do not. If `AsyncButton` is an **optional** capability rather than part of the common `Button`, do not force every `Button` to support it. Separate an additional contract for the interface offering that capability and register **only the factories that support it**. If the operation is mandatory for `Button`, all families must implement it, or the interface design should be corrected.
 
-### 10.4. Giới hạn của nguồn dữ liệu viết thủ công
+### 10.4. Limits of Hand-Maintained Data Sources
 
-Nguồn `families()` viết tay có thể quên family mới. Để tránh test xanh giả do **bỏ sót implementation**, có thể:
+A hand-written `families()` source can miss a newly added family. To avoid false greens from **omitted implementations**, you can:
 
-- Dùng danh sách factory từ registry chính thức của ứng dụng khi registry chính là nguồn sự thật.
-- Viết một assertion so sánh tập họ đăng ký cho test với tập họ được hỗ trợ từ cấu hình/registry độc lập.
-- Thêm checklist review: mỗi concrete factory mới phải xuất hiện trong bộ contract test.
-- Hiển thị tên họ trong report CI để dễ nhận thấy họ bị bỏ sót.
+- Pull the factory list from the application's official registry when that registry is the source of truth.
+- Write an assertion comparing the set of families registered for testing against the supported set from an independent config/registry.
+- Add a review checklist item: every new concrete factory must appear in the contract test suite.
+- Print family names in CI reports so omitted families stand out easily.
 
-Đừng quét classpath tùy ý và mặc định mọi lớp có hậu tố `Factory` đều là production factory hợp lệ; cách tìm kiếm cần phù hợp cách ứng dụng đăng ký implementation.
+Do not arbitrarily scan the classpath and assume every class ending in `Factory` is a valid production factory; discovery should match how the application registers implementations.
 
-## 11. Phân biệt contract test với những lớp kiểm thử khác
+## 11. Distinguishing Contract Tests from Other Test Layers
 
-| Loại kiểm thử | Phát hiện loại lỗi nào? | Dùng factory/sản phẩm nào? |
+| Test Type | What Bugs Does It Catch? | Which Factory/Products Are Used? |
 | --- | --- | --- |
-| **Product contract test** | Concrete product vi phạm hành vi chung của interface | Product thật của từng họ |
-| **Factory invariant test** | Factory thiếu loại, sai họ hoặc trả instance trái contract | Concrete factory thật |
-| **Client integration test** | Sản phẩm kết hợp sai trong một luồng sử dụng | Client thật + factory thật hoặc fixture tương đương |
-| **Visual/UI test** | Màu, căn chỉnh, accessibility/interaction trên UI thật | UI framework/rendering |
-| **Resource lifecycle test** | Rò rỉ handle, đóng sai thứ tự, giữ state qua các lần dùng | Factory/product thật và tài nguyên/fake có đếm close |
-| **Unit test với mock product** | Client gọi đúng phương thức trên dependency đã mock | Mock/stub theo kịch bản |
+| **Product contract test** | Concrete product violates shared interface behavior | Real products from each family |
+| **Factory invariant test** | Factory misses a type, picks the wrong family, or returns contract-violating instances | Real concrete factories |
+| **Client integration test** | Products combine improperly in a usage flow | Real client + real factory or equivalent fixture |
+| **Visual/UI test** | Colors, alignment, accessibility/interaction on real UI | UI framework/rendering |
+| **Resource lifecycle test** | Handle leaks, out-of-order closing, stale state across uses | Real factory/products and real/fake close-counting resources |
+| **Unit test with mock products** | Client calls the right methods on mocked dependencies | Scenario-configured mocks/stubs |
 
-**Mock product không thể thay thế hoàn toàn product contract test.** Một mock luôn trả giá trị đúng theo cấu hình của test, nên nó không xác minh concrete `DarkCheckbox` có thật sự lưu trạng thái hay `DarkButton` có bỏ qua click khi disabled.
+**Mock products cannot completely replace product contract tests.** A mock always returns values configured by the test, so it cannot verify whether concrete `DarkCheckbox` actually saves state or whether `DarkButton` ignores clicks when disabled.
 
-Ngược lại, product contract test **không cần** dựng toàn bộ màn hình, kết nối network, hoặc chạy visual snapshot trong từng lượt. Giữ suite ổn định và nhanh, rồi đặt những kiểm chứng tốn kém hơn ở lớp tích hợp phù hợp.
+Conversely, product contract tests **do not need** to mount full screens, open network connections, or run visual snapshots on every execution. Keep the suite fast and stable, and place costlier checks in the appropriate integration layer.
 
-## 12. Những lỗi thường gặp khi viết bộ test chung
+## 12. Common Mistakes When Writing Shared Test Suites
 
-**Lỗi 1 – Viết expected dựa trên actual.**
+**Mistake 1 – Deriving expected from actual.**
 
 ~~~java
-// Sai: khẳng định một sản phẩm bằng chính giá trị nó khai báo.
+// Wrong: validating a product against the very value it reports.
 assertEquals(button.theme(), button.theme());
 
-// Đúng: so với kỳ vọng độc lập gắn với case.
+// Right: compare against an independent expectation tied to the case.
 assertEquals(c.expectedTheme(), button.theme());
 ~~~
 
-Kể cả `assertEquals(factory.theme(), button.theme())` cũng có thể bỏ sót lỗi nếu factory và product cùng khai báo sai theme. Trường hợp này chỉ đạt một bất biến tương đối; muốn kiểm tra đúng họ đích phải có oracle độc lập.
+Even `assertEquals(factory.theme(), button.theme())` can miss bugs if both the factory and product report the wrong theme. That only checks a relative invariant; verifying the right target family requires an independent oracle.
 
-**Lỗi 2 – Chỉ kiểm tra constructor không ném lỗi.**
+**Mistake 2 – Only checking that the constructor does not throw.**
 
 ~~~java
-// Chưa đủ để khẳng định tuân theo interface.
+// Insufficient to assert interface compliance.
 assertNotNull(factory.createButton());
 ~~~
 
-Button không null vẫn có thể bỏ qua `setEnabled(false)` hoặc gửi nhiều callback. Contract test phải thực thi các hậu điều kiện quan sát được.
+A non-null Button can still ignore `setEnabled(false)` or fire multiple callbacks. Contract tests must exercise observable postconditions.
 
-**Lỗi 3 – Dùng trực tiếp lớp cụ thể trong test dùng chung.**
+**Mistake 3 – Using concrete classes directly in shared tests.**
 
 ~~~java
-// Làm test bị gắn cứng với một họ:
+// Tightly couples the test to a single family:
 LightButton button = new LightButton();
 
-// Đúng hướng cho một bộ test nhiều họ:
+// Right approach for a multi-family suite:
 Button button = c.createFactory().get().createButton();
 ~~~
 
-Nếu cần test riêng cho phần rendering của `LightButton`, hãy đặt nó ở một test khác, có mục tiêu rõ ràng.
+If you need a dedicated test for `LightButton`'s rendering details, put it in a separate, clearly targeted test.
 
-**Lỗi 4 – Dùng chung đối tượng có state giữa các lượt test.**
+**Mistake 4 – Sharing stateful objects across test runs.**
 
-Nếu `families()` giữ một singleton factory có state, hoặc các test cùng chia sẻ Button và Checkbox, kết quả phụ thuộc vào thứ tự chạy. Dùng supplier tạo fixture độc lập, reset tài nguyên và tránh làm thay đổi state toàn cục.
+If `families()` holds a stateful singleton factory, or tests share Button and Checkbox instances, results depend on execution order. Use suppliers to create independent fixtures, reset resources, and avoid mutating global state.
 
-**Lỗi 5 – Bắt các họ có đặc tính khác nhau hoạt động giống nhau ở phần không thuộc interface.**
+**Mistake 5 – Forcing families with distinct traits to behave identically outside the interface.**
 
-Hợp đồng chung nên kiểm tra hành vi client được phép trông đợi. Kiểm thử hiệu ứng riêng của Dark hoặc Light phải tách ra để không phá ý nghĩa thay thế được của các abstract product.
+Shared contracts should test behavior the client is entitled to expect. Testing Light- or Dark-specific effects must be separated so as not to undermine the substitutability of abstract products.
 
-**Lỗi 6 – Bỏ sót họ mới dù toàn bộ test hiện có đều xanh.**
+**Mistake 6 – Missing a new family while all existing tests pass.**
 
-Tham số hóa giảm việc nhân bản logic, nhưng vẫn cần giám sát danh sách implementation được test. Tập họ chính thức là một phần quan trọng của độ bao phủ.
+Parameterization eliminates logic duplication, yet you still must monitor the list of tested implementations. The official family set is a vital part of coverage.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercise
 
-Ứng dụng đa nền tảng có ba họ sản phẩm: `DesktopFactory`, `MobileFactory` và `WebFactory`. Mỗi họ tạo `Button` và `TextInput`. Các hợp đồng giả định:
+A cross-platform application has three product families: `DesktopFactory`, `MobileFactory`, and `WebFactory`. Each family creates `Button` and `TextInput`. Hypothetical contracts:
 
-- `Button.setEnabled(false)` khiến `click()` không gọi callback.
-- `TextInput.setText(value)` phải làm `getText()` trả về đúng `value`, kể cả chuỗi rỗng.
-- Factory trả về một instance độc lập mỗi lần tạo sản phẩm.
-- Client `LoginForm` dùng Button để gửi nội dung TextInput.
+- `Button.setEnabled(false)` prevents `click()` from invoking the callback.
+- `TextInput.setText(value)` must make `getText()` return `value`, including empty strings.
+- The factory returns an independent instance on every product creation.
+- The client `LoginForm` uses Button to submit TextInput's content.
 
-Hãy:
+Tasks:
 
-1. Viết `FactoryCase` cho cả ba họ và một bộ test `@ParameterizedTest` dùng chung cho Button.
-2. Viết một bộ contract test cho TextInput với ít nhất ba giá trị: chuỗi rỗng, Unicode và chuỗi dài.
-3. Thêm kiểm tra factory trả về đúng family cho cả hai product, sử dụng oracle mong đợi độc lập.
-4. Viết một integration test xác nhận `LoginForm` đọc đúng giá trị TextInput khi Button enabled và không submit khi Button disabled.
-5. Cố ý làm `MobileButton` bỏ qua `setEnabled(false)` và chỉ ra assertion nào cần thất bại.
+1. Write `FactoryCase` for all three families and a shared `@ParameterizedTest` suite for Button.
+2. Write a contract test suite for TextInput with at least three values: empty string, Unicode, and a long string.
+3. Add a check that the factory returns the right family for both products, using an independent expected oracle.
+4. Write an integration test verifying `LoginForm` reads the right TextInput value when Button is enabled and does not submit when Button is disabled.
+5. Intentionally make `MobileButton` ignore `setEnabled(false)` and identify which assertion must fail.
 
-**Định hướng đáp án:** Với ba factory và ba nhóm test (Button, TextInput, factory invariant), có **9 lượt chạy tham số hóa**; thêm integration test cho ba họ sẽ là **12 lượt chạy**. Mọi phương thức test dùng interface chung và chỉ khác dữ liệu factory đầu vào. Test TextInput không cần phân biệt kiểu render của Desktop/Mobile/Web trừ khi đặc tả yêu cầu.
+**Answer guide:** With three factories and three test groups (Button, TextInput, factory invariant), there are **9 parameterized runs**; adding the integration test for the three families yields **12 runs**. Every test method uses common interfaces and differs only in the input factory data. TextInput tests do not need to distinguish Desktop/Mobile/Web rendering styles unless required by the specification.
 
-## 14. Checklist áp dụng vào dự án
+## 14. Project Adoption Checklist
 
-- [ ] Mỗi product interface có mô tả rõ trạng thái đầu, thao tác, hậu điều kiện và trường hợp biên.
-- [ ] Một bộ contract test riêng cho từng interface mà client thực sự phụ thuộc.
-- [ ] Mọi concrete family được đăng ký trong nguồn dữ liệu test, có kỳ vọng độc lập.
-- [ ] Fixture tạo được product thật và độc lập giữa các lần chạy.
-- [ ] Contract test xác minh **hành vi**, không chỉ kiểu dữ liệu hay `null`.
-- [ ] Test factory kiểm tra đúng họ, đủ loại và điều kiện tạo instance theo hợp đồng.
-- [ ] Có ít nhất một test tích hợp cho tình huống cộng tác quan trọng của client.
-- [ ] Trường hợp không thuộc hợp đồng chung được thử trong bộ test riêng thích hợp.
-- [ ] Khi thêm family hoặc product type, cập nhật nguồn dữ liệu và ma trận bao phủ.
-- [ ] Báo cáo test hiển thị rõ **family × contract**, giúp xác định implementation bị lỗi.
+- [ ] Each product interface has clearly described initial state, operations, postconditions, and edge cases.
+- [ ] A dedicated contract test suite exists for each interface the client actually depends on.
+- [ ] Every concrete family is registered in the test data source with independent expectations.
+- [ ] Fixtures create real products independently across runs.
+- [ ] Contract tests verify **behavior**, not just data types or `null`.
+- [ ] Factory tests verify right family, completeness of types, and instance creation rules per contract.
+- [ ] At least one integration test covers a critical client collaboration scenario.
+- [ ] Cases outside the shared contract are tested in appropriate dedicated suites.
+- [ ] When adding a family or product type, update the data source and coverage matrix.
+- [ ] Test reports clearly display **family × contract**, making it easy to pinpoint broken implementations.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-Abstract Factory giúp client sử dụng **các interface sản phẩm ổn định** trong khi thay đổi cả họ triển khai. Bộ **contract test chung** kiểm chứng lời hứa đó bằng một tập assertion hành vi duy nhất, chạy cho tất cả concrete factory qua dữ liệu tham số hóa. Kết hợp **product contract**, **factory invariant** và **client integration** sẽ phát hiện cả sản phẩm sai hành vi lẫn factory ghép sai họ, đồng thời giảm công sức kiểm thử mỗi khi bổ sung một họ sản phẩm mới.
+Abstract Factory lets clients use **stable product interfaces** while swapping entire implementation families. A **shared contract test suite** verifies that promise with a single set of behavioral assertions run across all concrete factories via parameterized data. Combining **product contracts**, **factory invariants**, and **client integration** catches both misbehaving products and factories assembling the wrong family, while reducing testing effort whenever a new product family is introduced.

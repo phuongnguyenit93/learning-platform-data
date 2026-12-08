@@ -1,613 +1,613 @@
-# Phân bổ thời gian khám phá trong vòng lặp phát triển
+# Allocating Exploration Time in the Development Loop
 
-Kiểm thử thăm dò là hoạt động trong đó người kiểm thử vừa tìm hiểu sản phẩm, vừa thiết kế và thực hiện kiểm thử dựa trên những gì quan sát được. Hoạt động này giúp phát hiện hành vi bất ngờ, giả định sai và rủi ro chưa được mô tả đầy đủ trong yêu cầu hoặc bộ kiểm thử hiện có.
+Exploratory testing is an activity in which testers simultaneously learn about the product, design tests, and execute checks based on what they observe. This activity helps uncover unexpected behaviors, flawed assumptions, and risks not fully captured in requirements or existing test suites.
 
-Để kiểm thử thăm dò tạo ra giá trị ổn định, nhóm cần dành thời gian cho nó ngay trong vòng lặp phát triển. Nếu chỉ thực hiện vào cuối dự án hoặc khi còn thời gian, những phát hiện quan trọng thường đến quá muộn, khó sửa và dễ bị trì hoãn. Ngược lại, nếu đặt lịch cố định mà không xét đến thay đổi, rủi ro và kết quả trước đó, thời gian có thể bị dùng cho những khu vực ít giá trị.
+For exploratory testing to deliver consistent value, the team needs to allocate time for it directly within the development loop. If performed only at the end of a project or when spare time remains, important findings often arrive too late, become expensive to fix, and easily get deferred. Conversely, setting a fixed schedule without considering changes, risks, and prior results can spend time on low-value areas.
 
-Phân bổ thời gian khám phá là quyết định về năng lực và thời điểm: ai sẽ khám phá, khám phá phần nào, trong bao lâu, dựa trên tín hiệu nào và kết quả sẽ được đưa trở lại quy trình ra sao. Mục tiêu là tạo các khoảng thời gian có chủ đích để tìm hiểu và kiểm chứng rủi ro, đồng thời giữ khả năng điều chỉnh khi sản phẩm hoặc bằng chứng thay đổi.
+Allocating exploration time is a capacity and timing decision: who will explore, which areas, for how long, based on which signals, and how results feed back into the workflow. The goal is to carve out purposeful time slots to investigate and verify risks while keeping the flexibility to adjust when the product or evidence changes.
 
-## 1. Vì sao cần dành thời gian khám phá trong suốt vòng lặp?
+## 1. Why allocate exploration time throughout the loop?
 
-Kiểm thử theo kịch bản có sẵn rất hữu ích khi hành vi và điều kiện đã được hiểu rõ. Tuy nhiên, trong quá trình phát triển, yêu cầu có thể thay đổi, thiết kế có thể chứa giả định chưa được xác minh và các thành phần mới có thể tương tác theo cách nhóm chưa dự đoán.
+Scripted testing is very useful when behavior and conditions are well understood. However, during development, requirements can evolve, designs can harbor unverified assumptions, and new components can interact in unforeseen ways.
 
-Kiểm thử thăm dò bổ sung góc nhìn này bằng cách cho phép người kiểm thử điều chỉnh hướng đi dựa trên bằng chứng vừa thu được. Một thao tác bất thường có thể dẫn đến giả thuyết mới; một phản hồi chậm có thể gợi ý kiểm tra trạng thái đồng thời; một thông báo khó hiểu có thể cho thấy người dùng không biết cách phục hồi sau lỗi.
+Exploratory testing complements this perspective by letting testers adjust direction based on newly gathered evidence. An unusual interaction can spark a new hypothesis; a slow response can suggest checking concurrent state; a confusing message can reveal that users do not know how to recover from errors.
 
-Nếu dành thời gian khám phá xuyên suốt vòng lặp, nhóm có thể:
+By allocating exploration time across the development loop, the team can:
 
-- Phát hiện câu hỏi nghiệp vụ và yêu cầu mơ hồ trước khi chúng trở thành chi phí sửa đổi lớn.
-- Tìm lỗi trong thay đổi mới khi ngữ cảnh kỹ thuật còn rõ và người phát triển vẫn sẵn sàng hỗ trợ.
-- Kiểm tra các tương tác giữa chức năng, dữ liệu, vai trò và trạng thái mà kịch bản định sẵn chưa bao phủ.
-- Điều chỉnh phạm vi kiểm thử theo rủi ro mới xuất hiện.
-- Khám phá lỗi hồi quy ở khu vực bị ảnh hưởng bởi thay đổi.
-- Chuyển phát hiện có giá trị thành kiểm thử hồi quy, cải tiến thiết kế hoặc cập nhật yêu cầu.
-- Giảm việc dồn toàn bộ hoạt động khám phá vào giai đoạn cuối trước phát hành.
+- Uncover business questions and ambiguous requirements before they incur high rework costs.
+- Find defects in new changes while technical context is fresh and developers are still available to assist.
+- Test interactions across features, data, roles, and states that pre-written scripts miss.
+- Adjust testing scope as new risks emerge.
+- Discover regressions in areas affected by changes.
+- Turn valuable findings into regression tests, design improvements, or requirement updates.
+- Reduce bunching all exploration into the final stage before release.
 
-Khám phá sớm không có nghĩa mọi vấn đề đều được phát hiện trước khi viết mã. Một số hành vi chỉ có thể quan sát khi thành phần đã tích hợp hoặc chạy trong môi trường gần thực tế. Vì vậy, thời gian khám phá cần được phân bổ ở nhiều điểm trong vòng lặp, theo bản chất của rủi ro.
+Exploring early does not mean every issue can be found before code is written. Certain behaviors can only be observed once components integrate or run in realistic environments. Therefore, exploration time needs to be distributed across multiple points in the loop according to the nature of the risks.
 
-## 2. Hiểu đúng thời gian kiểm thử thăm dò
+## 2. Understanding exploratory testing time properly
 
-Một phiên kiểm thử thăm dò không phải là khoảng thời gian sử dụng sản phẩm tùy ý. Đó là một hoạt động có mục tiêu, phạm vi, thời lượng và kết quả cần ghi nhận. Người kiểm thử có thể thay đổi các bước trong phiên, nhưng vẫn cần biết mình đang tìm hiểu điều gì và vì sao.
+An exploratory testing session is not freeform time spent casually using the product. It is an activity with a goal, scope, duration, and results to record. Testers may change steps during the session, yet they still need to know what they are investigating and why.
 
-Một phiên thường có:
+A session typically has:
 
-- **Mục tiêu khám phá:** câu hỏi hoặc rủi ro cần làm rõ.
-- **Phạm vi:** chức năng, luồng, thành phần, vai trò hoặc dữ liệu liên quan.
-- **Điều kiện:** môi trường, phiên bản, tài khoản và dữ liệu.
-- **Timebox:** khoảng thời gian được dành cho phiên.
-- **Hướng kiểm tra:** giả thuyết, vùng cần chú ý hoặc gợi ý thao tác.
-- **Ghi nhận:** thao tác, quan sát, câu hỏi, lỗi và bằng chứng.
-- **Debrief:** tổng hợp điều đã học và hành động tiếp theo.
+- **Exploration goal:** the question or risk to clarify.
+- **Scope:** features, flows, components, roles, or data involved.
+- **Conditions:** environment, version, accounts, and data.
+- **Timebox:** the time period dedicated to the session.
+- **Testing direction:** hypotheses, focus areas, or interaction hints.
+- **Notes:** actions, observations, questions, defects, and evidence.
+- **Debrief:** synthesis of lessons learned and next actions.
 
-Timebox là giới hạn thời gian giúp giữ trọng tâm, không phải cam kết rằng mọi rủi ro sẽ được kiểm tra xong trong khoảng đó. Nếu phát hiện vấn đề quan trọng cần điều tra thêm, nhóm có thể tạo một nhiệm vụ tiếp nối hoặc tổ chức phiên mới.
+A timebox is a time boundary to maintain focus, not a guarantee that every risk will be checked within that window. If an important issue requires deeper investigation, the team can create a follow-up task or schedule another session.
 
-### Phân biệt khám phá với kiểm thử tùy hứng
+### Distinguishing exploration from ad hoc testing
 
-| Hoạt động | Đặc điểm | Cách quản lý thời gian |
+| Activity | Characteristics | Time management approach |
 |---|---|---|
-| Kiểm thử theo kịch bản | Thực hiện các bước và assertion đã định nghĩa | Ước lượng theo số kịch bản, dữ liệu và thời gian chạy |
-| Kiểm thử thăm dò | Học, thiết kế và kiểm tra đồng thời; hướng đi có thể thay đổi | Dành timebox theo mục tiêu và rủi ro |
-| Kiểm tra nhanh (ad hoc) | Thao tác không có mục tiêu hoặc ghi nhận rõ ràng | Có thể hữu ích để quan sát ban đầu nhưng khó đo và truy vết |
-| Rà soát hoặc điều tra lỗi | Tập trung xác minh một phát hiện hoặc nguyên nhân | Ước lượng theo độ phức tạp và bằng chứng còn thiếu |
+| Scripted testing | Executes predefined steps and assertions | Estimate by number of scripts, data, and runtime |
+| Exploratory testing | Learns, designs, and checks simultaneously; direction can adapt | Allocate timeboxes by goal and risk |
+| Ad hoc checking | Unstructured interaction without a clear goal or notes | Useful for initial observation, hard to measure or trace |
+| Bug review or investigation | Focuses on verifying a finding or root cause | Estimate by complexity and missing evidence |
 
-Khám phá có thể bắt đầu tự do, nhưng cần chuyển thành một phiên có cấu trúc khi nhóm muốn dùng kết quả làm bằng chứng hoặc giao việc tiếp theo.
+Exploration may start informally, but it must transition into a structured session when the team wants to use results as evidence or assign follow-up work.
 
-## 3. Những nguyên tắc phân bổ thời gian
+## 3. Principles for allocating time
 
-Một cách phân bổ tốt cần đủ ổn định để nhóm duy trì thói quen, nhưng đủ linh hoạt để thay đổi theo rủi ro.
+A good allocation approach must be steady enough for the team to sustain a habit, yet flexible enough to shift with risk.
 
-### Dành thời gian như một phần của công việc phát triển
+### Treat time as part of development work
 
-Không nên xem khám phá là phần việc chỉ làm sau khi phát triển và kiểm thử theo kịch bản đã hoàn tất. Khi lập kế hoạch một tính năng, nhóm cần dự trù thời gian để hiểu hành vi mới, khám phá các giả định và kiểm tra tương tác.
+Do not view exploration as work done only after development and scripted testing finish. When planning a feature, the team needs to budget time to understand new behavior, explore assumptions, and check interactions.
 
-### Phân bổ theo rủi ro và độ bất định
+### Allocate by risk and uncertainty
 
-Khu vực mới, phức tạp, có nhiều phụ thuộc hoặc có hậu quả lỗi lớn thường cần nhiều thời gian khám phá hơn khu vực ổn định, ít thay đổi và đã có bằng chứng tốt.
+New, complex areas with many dependencies or severe failure consequences generally need more exploration time than stable, rarely changed areas with solid existing evidence.
 
-### Chia nhỏ thời gian qua nhiều thời điểm
+### Split time across multiple checkpoints
 
-Một phiên ngắn khi làm rõ yêu cầu có thể tìm ra thiếu sót sớm. Một phiên khác sau khi tích hợp có thể phát hiện vấn đề ở ranh giới. Một phiên trước phát hành có thể tập trung vào các giả thuyết còn lại. Việc chia nhỏ giúp phản hồi xuất hiện đúng lúc.
+A short session during requirement refinement can catch gaps early. Another after integration can uncover boundary issues. One before release can focus on remaining hypotheses. Splitting time brings feedback when it matters most.
 
-### Bảo vệ thời gian đã thống nhất
+### Protect agreed time
 
-Nếu mọi phiên khám phá đều bị thay thế bởi công việc khẩn cấp khác, hoạt động này sẽ không diễn ra. Nhóm cần thống nhất năng lực dành cho khám phá và chỉ thay đổi lịch khi có lý do rõ ràng.
+If every exploratory session gets replaced by urgent tasks, the activity never happens. The team needs to agree on capacity reserved for exploration and reschedule only for clear reasons.
 
-### Điều chỉnh theo bằng chứng mới
+### Adjust based on new evidence
 
-Nếu một phiên phát hiện lỗi nghiêm trọng hoặc một phụ thuộc mới có hành vi không ổn định, nhóm có thể chuyển thời gian từ khu vực ít rủi ro sang khu vực đó. Ngược lại, khu vực đã có bằng chứng tốt và ít thay đổi có thể cần ít thời gian hơn.
+If a session reveals a severe defect or an unstable new dependency, the team can shift time from lower-risk areas toward that area. Conversely, areas with solid evidence and little change may require less time.
 
-### Không dùng khám phá để thay thế mọi kiểm thử khác
+### Do not use exploration to replace all other testing
 
-Những quy tắc quan trọng, hành vi lặp lại và điều kiện phát hành cần được kiểm tra có thể tái hiện, thường xuyên bằng tự động hóa phù hợp. Khám phá giúp tìm ra điều cần kiểm tra và mở rộng hiểu biết, sau đó kết quả có thể được chuyển thành kiểm thử ổn định.
+Critical rules, repetitive behaviors, and release conditions need repeatable, frequent verification through appropriate automation. Exploration helps discover what to test and expands understanding, after which findings can become stable checks.
 
-## 4. Đặt khám phá tại các điểm trong vòng lặp phát triển
+## 4. Placing exploration at points in the development loop
 
-Thời điểm phù hợp phụ thuộc vào loại câu hỏi cần trả lời. Không có một phiên duy nhất có thể phát hiện mọi rủi ro.
+Appropriate timing depends on the kind of question needing an answer. No single session can uncover every risk.
 
-### Khi làm rõ yêu cầu và tiêu chí chấp nhận
+### During requirement and acceptance criteria clarification
 
-Trước khi triển khai, nhóm có thể khám phá mô hình nghiệp vụ, bản mẫu giao diện, dữ liệu mẫu hoặc hành trình hiện tại. Mục tiêu là phát hiện giả định thiếu rõ ràng và tình huống người dùng chưa được mô tả.
+Before implementation, the team can explore business models, UI prototypes, sample data, or current journeys. The goal is to spot unclear assumptions and undescribed user scenarios.
 
-Ví dụ:
+Examples:
 
-- Người dùng có thể hủy thao tác ở bước nào?
-- Điều gì xảy ra khi dữ liệu đã thay đổi ở hệ thống khác?
-- Vai trò nào được phép xem hoặc sửa thông tin?
-- Quy tắc thời gian áp dụng theo múi giờ nào?
-- Người dùng nhận được thông tin gì khi một phụ thuộc không sẵn sàng?
+- At which step can a user cancel the action?
+- What happens when data has changed in another system?
+- Which roles are allowed to view or edit information?
+- Which time zone do time-based rules follow?
+- What information do users see when a dependency is unavailable?
 
-Phiên khám phá ở giai đoạn này có thể ngắn, dùng prototype, ví dụ dữ liệu hoặc mô hình trạng thái. Kết quả nên được đưa vào yêu cầu và tiêu chí chấp nhận trước khi nhóm bắt đầu triển khai.
+Exploratory sessions at this stage can be short, using prototypes, sample data, or state models. Outcomes should feed into requirements and acceptance criteria before implementation starts.
 
-### Trong quá trình phát triển từng thay đổi
+### During development of each change
 
-Khi chức năng đã có bản chạy được, người kiểm thử có thể khám phá các hành vi mới và kiểm tra giả định trong thiết kế. Đây là thời điểm tốt để phối hợp trực tiếp với người phát triển vì mã và quyết định kỹ thuật còn mới.
+Once a feature has a runnable build, testers can explore new behaviors and verify design assumptions. This is a good time to collaborate directly with developers because code and technical decisions are still fresh.
 
-Có thể khám phá:
+Areas to explore include:
 
-- Đầu vào bất thường và giá trị biên.
-- Trạng thái trước và sau thao tác.
-- Hành vi khi người dùng thao tác nhanh hoặc gửi lặp.
-- Thông báo lỗi và khả năng phục hồi.
-- Các vai trò và quyền khác nhau.
-- Tương tác với chức năng lân cận.
+- Abnormal inputs and boundary values.
+- States before and after actions.
+- Behavior when users act quickly or resubmit.
+- Error messages and recoverability.
+- Different roles and permissions.
+- Interactions with neighboring features.
 
-### Khi tích hợp giữa các thành phần
+### During component integration
 
-Sau khi các thành phần kết nối, cần dành thời gian khám phá dữ liệu, trạng thái và lỗi tại ranh giới. Những vấn đề này có thể không xuất hiện khi từng thành phần được kiểm tra riêng.
+Once components connect, dedicate time to exploring data, states, and errors at the boundaries. These issues may not surface when each component is tested in isolation.
 
-Ví dụ:
+Examples:
 
-- Phản hồi đến muộn hoặc sai thứ tự.
-- Thông điệp được giao lặp.
-- Dịch vụ ngoài timeout sau khi đã xử lý yêu cầu.
-- Một phần giao dịch thành công, phần khác thất bại.
-- Cấu hình hoặc quyền giữa các môi trường khác nhau.
+- Responses arriving late or out of order.
+- Messages delivered more than once.
+- External services timing out after processing a request.
+- One part of a transaction succeeding while another fails.
+- Configuration or permission mismatches across environments.
 
-### Trong pull request và tích hợp liên tục
+### In pull requests and continuous integration
 
-Không phải mọi pull request đều cần một phiên dài. Với thay đổi nhỏ, có thể dành một khoảng khám phá ngắn cho vùng bị ảnh hưởng. Với thay đổi lớn hoặc nhạy cảm, cần phiên riêng sau khi có bản dựng tích hợp.
+Not every pull request needs a long session. For small changes, allocate a short exploration burst for the affected area. For large or sensitive changes, run a dedicated session once an integrated build is ready.
 
-Mục tiêu là xem xét hành vi mà kiểm thử tự động có thể chưa bao phủ, kiểm tra các giả định mới và đánh giá xem thay đổi có tác động dây chuyền hay không.
+The goal is to examine behaviors automated tests may miss, verify new assumptions, and assess whether the change causes ripple effects.
 
-### Trước phát hành
+### Before release
 
-Phiên khám phá trước phát hành nên tập trung vào rủi ro còn lại, thay đổi gần đây, các luồng quan trọng và những khu vực có bằng chứng chưa đầy đủ. Không nên dùng phiên này để bắt đầu tìm hiểu toàn bộ sản phẩm từ đầu.
+Pre-release exploration should focus on residual risks, recent changes, critical flows, and areas lacking sufficient evidence. Do not use this session to start learning the entire product from scratch.
 
-### Sau phát hành và trong vận hành
+### Post-release and in operations
 
-Phản hồi người dùng, log, cảnh báo và sự cố có thể tạo ra giả thuyết mới. Nhóm nên dành thời gian khám phá để xác minh vấn đề trong môi trường an toàn, hiểu điều kiện gây lỗi và tìm các khu vực có hành vi tương tự.
+User feedback, logs, alerts, and incidents can generate new hypotheses. The team should allocate time to verify issues in a safe environment, understand failure conditions, and look for similar behaviors elsewhere.
 
-Không nên thực hiện thao tác gây ảnh hưởng lên dữ liệu thật hoặc người dùng thật nếu chưa có quyền và biện pháp kiểm soát phù hợp. Có thể tái hiện trong môi trường thử nghiệm bằng dữ liệu tổng hợp hoặc bản sao đã được bảo vệ.
+Do not perform actions affecting real data or real users without appropriate authorization and controls. Reproduce in test environments using synthetic data or protected copies.
 
-## 5. Xác định lượng thời gian cần dành
+## 5. Determining how much time to allocate
 
-Thời lượng nên được quyết định dựa trên phạm vi, độ bất định, rủi ro và khả năng sẵn sàng của sản phẩm. Một tỷ lệ cố định cho mọi nhóm thường không phù hợp.
+Duration should be decided based on scope, uncertainty, risk, and product readiness. A single fixed ratio across all teams rarely works well.
 
-Có thể cân nhắc các yếu tố sau:
+Consider these factors:
 
-- Mức độ mới của chức năng hoặc công nghệ.
-- Độ phức tạp của quy tắc và số lượng trạng thái.
-- Số lượng điểm tích hợp và phụ thuộc bên ngoài.
-- Tác động nếu lỗi xảy ra.
-- Lịch sử lỗi và sự cố của khu vực.
-- Mức độ thay đổi so với phiên bản trước.
-- Chất lượng yêu cầu và mức độ rõ của tiêu chí chấp nhận.
-- Chất lượng và phạm vi của kiểm thử tự động hiện có.
-- Khả năng chuẩn bị môi trường, dữ liệu và người tham gia.
-- Thời gian cần để phân tích và chuyển phát hiện thành hành động.
+- Novelty of the feature or technology.
+- Rule complexity and number of states.
+- Number of integration points and external dependencies.
+- Impact if a failure occurs.
+- Defect and incident history of the area.
+- Degree of change compared to previous versions.
+- Quality of requirements and clarity of acceptance criteria.
+- Quality and coverage of existing automated tests.
+- Readiness of environments, data, and participants.
+- Time needed to analyze and turn findings into actions.
 
-### Dùng mức rủi ro để chọn timebox
+### Using risk levels to choose a timebox
 
-Một hướng dẫn tham khảo:
+A reference guide:
 
-| Mức rủi ro và độ bất định | Cách phân bổ gợi ý |
+| Risk and uncertainty level | Suggested allocation |
 |---|---|
-| Thấp, hành vi quen thuộc, thay đổi nhỏ | Một phiên ngắn tập trung vào vùng bị ảnh hưởng hoặc khám phá theo cặp với rà soát thay đổi |
-| Trung bình, có một số quy tắc hoặc tích hợp mới | Một hoặc nhiều phiên có mục tiêu riêng, kèm thời gian debrief |
-| Cao, nhiều trạng thái hoặc phụ thuộc quan trọng | Nhiều phiên qua các giai đoạn, có chuyên gia nghiệp vụ/kỹ thuật tham gia |
-| Rất cao, ảnh hưởng tiền, dữ liệu nhạy cảm hoặc hoạt động cốt lõi | Kế hoạch khám phá riêng, ưu tiên theo rủi ro, có phiên xác minh lỗi và thời gian kiểm tra lại |
+| Low, familiar behavior, small change | One short session focused on the affected area or paired exploration during change review |
+| Medium, some new rules or integrations | One or more targeted sessions, including debrief time |
+| High, multiple states or critical dependencies | Multiple sessions across phases, involving business/technical specialists |
+| Very high, affecting money, sensitive data, or core operations | Dedicated exploration plan, risk-prioritized, including bug verification and retest time |
 
-Không nên hiểu các mức này thành số giờ cố định. Nhóm cần ước lượng theo phạm vi thật và cập nhật sau mỗi phiên.
+Do not interpret these levels as fixed hour quotas. Estimate based on actual scope and adjust after each session.
 
-### Ví dụ về timebox
+### Example timeboxes
 
-Có thể bắt đầu với các khoảng thời gian dễ tổ chức:
+Start with easy-to-schedule blocks:
 
-- 30–45 phút để khám phá một thay đổi nhỏ hoặc một câu hỏi cụ thể.
-- 60–90 phút cho một luồng hoặc một nhóm giả thuyết có phạm vi vừa phải.
-- 2–3 giờ cho khu vực phức tạp, cần nhiều dữ liệu hoặc phối hợp giữa các thành phần.
-- Nhiều phiên nối tiếp khi cần khám phá một hành trình lớn hoặc điều tra vấn đề khó tái hiện.
+- 30–45 minutes to explore a small change or a specific question.
+- 60–90 minutes for a moderate-scope flow or group of hypotheses.
+- 2–3 hours for complex areas needing extensive data or cross-component coordination.
+- Multiple consecutive sessions when exploring a major journey or investigating hard-to-reproduce issues.
 
-Đây chỉ là khoảng tham khảo để lập lịch. Nếu phiên kéo dài nhưng không có thêm thông tin mới, nên dừng để debrief và đổi hướng. Nếu rủi ro quan trọng vẫn chưa được kiểm tra, hãy lập phiên tiếp theo thay vì kéo dài không giới hạn.
+These are scheduling references only. If a session drags on without yielding new information, stop to debrief and redirect. If critical risks remain unchecked, schedule a follow-up session rather than extending indefinitely.
 
-## 6. Dùng mô hình phân bổ kết hợp
+## 6. Using a hybrid allocation model
 
-Một cách thực tế là kết hợp hai loại thời gian:
+A practical approach combines two types of time:
 
-1. **Năng lực khám phá định kỳ:** khoảng thời gian được dành đều trong mỗi vòng lặp để nhóm không phải chờ đến khi có sự cố mới khám phá.
-2. **Năng lực khám phá theo sự kiện:** thời gian bổ sung khi có thay đổi lớn, rủi ro mới, lỗi nghiêm trọng hoặc tín hiệu vận hành đáng chú ý.
+1. **Recurring exploration capacity:** regular time reserved in each iteration so the team does not wait for incidents to explore.
+2. **Event-driven exploration capacity:** extra time added for major changes, new risks, severe defects, or notable operational signals.
 
-Cách kết hợp này tạo nhịp làm việc ổn định và vẫn cho phép phản ứng với tình huống mới.
+This combination establishes a steady cadence while still allowing rapid response to new situations.
 
-### Năng lực định kỳ
+### Recurring capacity
 
-Có thể bố trí:
+Possible arrangements:
 
-- Một phiên khám phá ngắn trong mỗi vòng lặp cho tính năng đang phát triển.
-- Một phiên theo cặp giữa người phát triển và người kiểm thử khi hoàn tất thay đổi quan trọng.
-- Một khoảng thời gian khám phá luồng hoặc khu vực có rủi ro cao trong mỗi sprint.
-- Một phiên rà soát phát hiện và khoảng trống sau mỗi mốc tích hợp.
+- A short exploratory session each iteration for features under development.
+- A pairing session between developer and tester when completing important changes.
+- A time block dedicated to high-risk flows or areas each sprint.
+- A review session for findings and gaps after each integration milestone.
 
-Tần suất cụ thể tùy độ dài sprint, quy mô nhóm và nhịp phát hành. Nhóm nhỏ có thể kết hợp phiên khám phá với buổi refinement hoặc kiểm tra theo cặp. Nhóm lớn có thể phân bổ theo từng nhóm sản phẩm hoặc dịch vụ.
+Exact frequency depends on sprint length, team size, and release cadence. Small teams can fold exploration into refinement or paired checks. Larger teams can allocate capacity per product or service team.
 
-### Năng lực theo sự kiện
+### Event-driven capacity
 
-Nên dự trù khả năng bổ sung phiên khi:
+Budget additional sessions when:
 
-- Có thay đổi lớn về kiến trúc hoặc hợp đồng.
-- Một lỗi nghiêm trọng xuất hiện ở sản xuất.
-- Một phụ thuộc bên ngoài thay đổi phiên bản hoặc hành vi.
-- Kiểm thử tự động trở nên không ổn định.
-- Có phản hồi người dùng lặp lại nhưng chưa rõ nguyên nhân.
-- Một luồng quan trọng được sửa sau sự cố.
-- Một trạng thái mới hoặc quy tắc nghiệp vụ mới được thêm.
+- Major architecture or contract changes occur.
+- A severe bug appears in production.
+- An external dependency changes version or behavior.
+- Automated tests become unstable.
+- Repeated user feedback appears without a clear root cause.
+- A critical flow is patched after an incident.
+- A new state or new business rule is introduced.
 
-Không nên để mọi sự kiện đều làm gián đoạn kế hoạch. Hãy đánh giá mức độ ảnh hưởng và quyết định có cần thay đổi ưu tiên hay chỉ đưa vào phiên khám phá kế tiếp.
+Do not let every event disrupt the plan. Assess impact and decide whether to reprioritize immediately or schedule into the next exploratory session.
 
-## 7. Phân bổ theo rủi ro, thay đổi và độ bất định
+## 7. Allocating by risk, change, and uncertainty
 
-Khi nhiều khu vực cùng cần khám phá, nhóm cần cách chọn thứ tự. Có thể đánh giá từng khu vực theo một số chiều:
+When multiple areas compete for exploration, the team needs a way to order them. Evaluate each area along several dimensions:
 
-- **Tác động:** hậu quả nếu hành vi sai.
-- **Khả năng xảy ra:** mức độ phức tạp, thay đổi hoặc lịch sử lỗi.
-- **Độ bất định:** mức độ chưa rõ về yêu cầu, thiết kế hoặc hành vi.
-- **Mức phơi nhiễm:** số người dùng, giao dịch hoặc thành phần bị ảnh hưởng.
-- **Khả năng phát hiện:** khả năng hệ thống hoặc nhóm nhận ra lỗi khi xảy ra.
-- **Chi phí kiểm tra:** thời gian và điều kiện cần thiết để tạo bằng chứng.
+- **Impact:** consequences if behavior is wrong.
+- **Likelihood:** complexity, churn, or defect history.
+- **Uncertainty:** how much is unknown about requirements, design, or behavior.
+- **Exposure:** number of users, transactions, or components affected.
+- **Detectability:** how easily the system or team detects a failure when it happens.
+- **Testing cost:** time and conditions needed to generate evidence.
 
-Có thể dùng thang định tính cao, trung bình và thấp. Không cần tạo điểm số phức tạp nếu nó không giúp nhóm quyết định. Điều quan trọng là giải thích vì sao một khu vực được ưu tiên.
+A qualitative scale of high, medium, and low works well. Avoid complex scoring if it does not help the team decide. What matters is explaining why an area is prioritized.
 
-### Ma trận ưu tiên tham khảo
+### Reference prioritization matrix
 
-| Khu vực | Tác động | Độ bất định | Ưu tiên khám phá |
+| Area | Impact | Uncertainty | Exploration priority |
 |---|---|---|---|
-| Tính phí và thanh toán vừa thay đổi | Cao | Cao | Rất cao |
-| Màn hình nội dung ít thay đổi | Thấp | Thấp | Thấp |
-| API mới kết nối nhà cung cấp bên ngoài | Cao | Cao | Rất cao |
-| Bộ lọc báo cáo quen thuộc, ít phụ thuộc | Trung bình | Thấp | Trung bình |
-| Quy trình hủy đơn từng có lỗi | Cao | Trung bình | Cao |
+| Pricing and checkout recently changed | High | High | Very high |
+| Rarely changed content screen | Low | Low | Low |
+| New API connecting to external provider | High | High | Very high |
+| Familiar report filters, few dependencies | Medium | Low | Medium |
+| Order cancellation flow with past defects | High | Medium | High |
 
-Ma trận chỉ minh họa. Nếu một khu vực có hậu quả nghiêm trọng nhưng khả năng xảy ra thấp, vẫn có thể cần khám phá sâu. Không nên để một điểm số tổng hợp làm mất đi rủi ro đặc biệt.
+This matrix is illustrative. If an area has severe consequences despite low likelihood, it may still need deep exploration. Do not let a composite score obscure exceptional risks.
 
-### Ưu tiên theo thay đổi
+### Prioritizing by change
 
-Mức khám phá nên tăng khi thay đổi:
+Increase exploration when changes:
 
-- Thêm hành vi hoặc trạng thái mới.
-- Thay đổi hợp đồng API hoặc schema sự kiện.
-- Thay đổi quyền, xác thực hoặc dữ liệu nhạy cảm.
-- Thay đổi thuật toán tính toán hoặc quy tắc nghiệp vụ.
-- Thay đổi cơ chế retry, timeout hoặc xử lý đồng thời.
-- Chạm đến thành phần được nhiều luồng phụ thuộc.
-- Sửa lỗi từng gây sự cố nghiêm trọng.
+- Introduce new behaviors or states.
+- Alter API contracts or event schemas.
+- Modify permissions, authentication, or sensitive data.
+- Change calculation algorithms or business rules.
+- Alter retry, timeout, or concurrency handling.
+- Touch components depended upon by many flows.
+- Fix defects that previously caused severe incidents.
 
-Với thay đổi nhỏ, ổn định và có kiểm thử tự động đáng tin cậy, có thể dành thời gian khám phá ngắn hơn.
+For small, stable changes backed by reliable automated tests, shorter exploration suffices.
 
-## 8. Lập kế hoạch khám phá trong sprint
+## 8. Planning exploration in a sprint
 
-Thời gian khám phá cần được đưa vào kế hoạch sprint cùng với phát triển, kiểm thử theo kịch bản, sửa lỗi và công việc kỹ thuật khác.
+Exploration time must be planned into the sprint alongside development, scripted testing, bug fixes, and other engineering work.
 
-### Trong refinement
+### During refinement
 
-Khi xem xét một hạng mục:
+When reviewing a backlog item:
 
-1. Xác định mục tiêu người dùng và quy tắc nghiệp vụ.
-2. Liệt kê điểm chưa rõ và giả định cần xác minh.
-3. Xác định rủi ro và khu vực cần khám phá.
-4. Ước lượng thời gian chuẩn bị và phiên khám phá.
-5. Xác định ai cần tham gia và môi trường cần có.
-6. Đưa kết quả mong đợi vào tiêu chí hoàn tất.
+1. Identify user goals and business rules.
+2. List ambiguities and assumptions needing verification.
+3. Identify risks and areas needing exploration.
+4. Estimate preparation and exploratory session time.
+5. Identify who needs to participate and what environments are required.
+6. Include expected outcomes in completion criteria.
 
-Nếu yêu cầu còn mơ hồ, có thể tổ chức một phiên khám phá prototype hoặc dữ liệu trước khi cam kết phạm vi triển khai.
+If requirements remain vague, run a prototype or data exploration session before committing to implementation scope.
 
-### Trong planning
+### During planning
 
-Đưa các phiên đã xác định vào năng lực sprint. Đừng chỉ ghi “kiểm thử” mà không nêu mục tiêu. Một công việc khám phá nên có tên, timebox, người phụ trách và đầu ra dự kiến.
+Put identified sessions into sprint capacity. Do not just write “testing” without stating a goal. An exploration task should have a name, timebox, owner, and expected output.
 
-Ví dụ:
+Example:
 
-| Công việc | Timebox minh họa | Kết quả |
+| Task | Illustrative timebox | Output |
 |---|---:|---|
-| Khám phá quy tắc mã giảm giá mới | 60 phút | Danh sách nhánh và câu hỏi nghiệp vụ |
-| Khám phá tích hợp thanh toán | 90 phút | Bằng chứng về timeout, gửi lặp và trạng thái |
-| Khám phá hồi quy ở luồng hủy đơn | 60 phút | Phát hiện và khu vực cần chạy lại |
-| Debrief và cập nhật kiểm thử | 30 phút | Quyết định về lỗi, test hồi quy và rủi ro còn lại |
+| Explore new discount code rules | 60 minutes | List of branches and business questions |
+| Explore checkout integration | 90 minutes | Evidence on timeouts, resubmissions, and states |
+| Targeted regression exploration on order cancellation | 60 minutes | Findings and areas needing retesting |
+| Debrief and test updates | 30 minutes | Decisions on bugs, regression tests, and residual risks |
 
-Timebox phải tính cả việc chuẩn bị và tổng hợp nếu các công việc này không được bố trí riêng. Nếu chỉ tính thời gian thao tác mà bỏ qua ghi nhận và debrief, lịch sẽ thường xuyên vượt dự kiến.
+The timebox must account for preparation and synthesis unless scheduled separately. Counting only interaction time while ignoring note-taking and debriefing causes schedules to overrun repeatedly.
 
-### Trong daily hoặc đồng bộ nhóm
+### During daily standups or team syncs
 
-Không cần báo cáo chi tiết từng thao tác. Chỉ cần nêu:
+No need to report every detailed click. Only state:
 
-- Phiên khám phá đã hoàn thành hay chưa.
-- Phát hiện nào đang chặn hoặc thay đổi ưu tiên.
-- Điều kiện hoặc phụ thuộc nào đang thiếu.
-- Cần ai hỗ trợ và khi nào.
-- Có cần điều chỉnh thời gian khám phá tiếp theo không.
+- Whether the exploratory session is complete.
+- Any findings blocking progress or shifting priorities.
+- Missing conditions or dependencies.
+- Whose help is needed and when.
+- Whether upcoming exploration time needs adjustment.
 
-### Trong review và retrospective
+### During review and retrospective
 
-Chia sẻ những điều đã học, rủi ro đã phát hiện, vấn đề còn mở và cải tiến cho vòng lặp tiếp theo. Nếu phiên khám phá liên tục bị dời, hãy tìm nguyên nhân trong cách lập kế hoạch hoặc phân bổ năng lực.
+Share lessons learned, uncovered risks, open issues, and improvements for the next iteration. If exploratory sessions are repeatedly postponed, diagnose the cause in planning or capacity allocation.
 
-## 9. Thiết kế charter cho mỗi phiên khám phá
+## 9. Designing a charter for each exploratory session
 
-Charter là nhiệm vụ ngắn mô tả mục tiêu và phạm vi phiên. Nó giúp người kiểm thử có định hướng mà vẫn được tự do thay đổi cách kiểm tra khi có phát hiện mới.
+A charter is a short mission statement describing the session's goal and scope. It gives the tester direction while preserving freedom to adjust testing methods as new findings emerge.
 
-Một charter nên có:
+A charter should include:
 
-- **Mục tiêu:** điều cần tìm hiểu hoặc rủi ro cần kiểm tra.
-- **Phạm vi:** chức năng, luồng, trạng thái hoặc điểm tích hợp.
-- **Giả thuyết:** điều có thể sai hoặc chưa rõ.
-- **Dữ liệu và điều kiện:** tài khoản, trạng thái, môi trường và cấu hình.
-- **Hướng khám phá:** nhóm thao tác hoặc kỹ thuật gợi ý.
-- **Timebox:** thời gian thực hiện.
-- **Người tham gia:** người khám phá, người hỗ trợ và người ghi nhận.
-- **Điều kiện dừng:** hết thời gian, đạt mục tiêu hoặc cần chuyển sang điều tra riêng.
-- **Đầu ra:** phát hiện, câu hỏi, bằng chứng và hành động tiếp theo.
+- **Goal:** what to learn or which risk to check.
+- **Scope:** features, flows, states, or integration points.
+- **Hypotheses:** what might go wrong or remains unclear.
+- **Data and conditions:** accounts, states, environment, and configuration.
+- **Exploration direction:** suggested interaction groups or techniques.
+- **Timebox:** execution duration.
+- **Participants:** explorer, supporter, and note-taker.
+- **Stop conditions:** time expiration, goal achieved, or need to switch to dedicated investigation.
+- **Outputs:** findings, questions, evidence, and next actions.
 
-Ví dụ charter:
+Example charter:
 
 ~~~text
-Mục tiêu:
-Khám phá cách luồng thanh toán xử lý phản hồi chậm và yêu cầu gửi lặp.
+Goal:
+Explore how the checkout flow handles slow responses and duplicate submissions.
 
-Phạm vi:
-Từ lúc xác nhận đơn đến khi trạng thái thanh toán được ghi nhận.
+Scope:
+From order confirmation until payment state is recorded.
 
-Giả thuyết:
-- Timeout có thể xảy ra sau khi nhà cung cấp đã xử lý giao dịch.
-- Gửi lại yêu cầu có thể tạo giao dịch trùng.
-- Webhook đến lặp có thể cập nhật trạng thái nhiều lần.
+Hypotheses:
+- Timeouts may occur after the provider has already processed the transaction.
+- Resubmitting requests may create duplicate transactions.
+- Duplicate webhooks may update state multiple times.
 
-Điều kiện:
-- Môi trường sandbox.
-- Một tài khoản và đơn hàng thử nghiệm.
-- Có thể xem log và trạng thái giao dịch.
+Conditions:
+- Sandbox environment.
+- One test account and test order.
+- Access to view logs and transaction states.
 
-Hướng khám phá:
-- Mô phỏng phản hồi chậm.
-- Gửi lại cùng yêu cầu.
-- Phát lại webhook.
-- Đối chiếu trạng thái đơn và giao dịch.
+Exploration direction:
+- Simulate slow responses.
+- Resubmit the same request.
+- Replay webhooks.
+- Reconcile order and transaction states.
 
 Timebox:
-90 phút.
+90 minutes.
 
-Đầu ra:
-- Phát hiện có thể tái hiện.
-- Bằng chứng request/response và trạng thái dữ liệu.
-- Rủi ro chưa được kiểm tra.
-- Đề xuất kiểm thử hồi quy hoặc điều tra tiếp.
+Outputs:
+- Reproducible findings.
+- Request/response evidence and data state.
+- Unchecked risks.
+- Proposed regression tests or further investigation.
 ~~~
 
-Charter không phải kịch bản đóng. Nếu phát hiện mới cho thấy rủi ro quan trọng hơn, người kiểm thử có thể đổi hướng và ghi lại lý do trong ghi chú phiên.
+A charter is not a closed script. If new findings point to a higher risk, the tester can pivot and record the reason in session notes.
 
-## 10. Cấu trúc một phiên khám phá có timebox
+## 10. Structuring a timeboxed exploratory session
 
-Với phiên 60–90 phút, có thể chia thời gian như sau:
+For a 60–90 minute session, time can be divided as follows:
 
-| Phần | Thời gian tham khảo | Mục đích |
+| Segment | Reference time | Purpose |
 |---|---:|---|
-| Định hướng | 5–10 phút | Nhắc mục tiêu, phạm vi, dữ liệu và rủi ro |
-| Khám phá chính | 35–55 phút | Thực hiện thao tác, thử giả thuyết và quan sát |
-| Xác minh phát hiện | 10–15 phút | Tái hiện hoặc thu thập thêm bằng chứng |
-| Debrief | 10 phút | Tổng hợp điều học được và quyết định tiếp theo |
+| Framing | 5–10 minutes | Review goal, scope, data, and risks |
+| Core exploration | 35–55 minutes | Perform actions, test hypotheses, and observe |
+| Verify findings | 10–15 minutes | Reproduce or gather additional evidence |
+| Debrief | 10 minutes | Synthesize lessons learned and decide next steps |
 
-Đây là cách chia tham khảo. Phiên ngắn có thể chỉ cần vài phút debrief; phiên phức tạp có thể cần một buổi riêng để điều tra.
+This is a reference split. Short sessions may only need a few minutes to debrief; complex ones may require a separate session for investigation.
 
-### Khi nào nên dừng phiên?
+### When should a session stop?
 
-Nên dừng hoặc chuyển sang nhiệm vụ khác khi:
+Stop or switch tasks when:
 
-- Timebox kết thúc.
-- Mục tiêu đã có đủ bằng chứng.
-- Môi trường hoặc dữ liệu không còn đáng tin cậy.
-- Phát hiện cần điều tra sâu hơn và có thể ảnh hưởng dữ liệu.
-- Một rủi ro nghiêm trọng xuất hiện cần báo ngay.
-- Hướng khám phá không còn tạo ra thông tin mới.
+- The timebox ends.
+- The goal has sufficient evidence.
+- The environment or data becomes unreliable.
+- A finding needs deeper investigation and could affect data.
+- A critical risk surfaces that needs immediate escalation.
+- The exploration path stops yielding new information.
 
-Không nên kéo dài phiên chỉ để hoàn thành mọi ý tưởng. Hãy ghi nhận giả thuyết chưa thử và ưu tiên lại.
+Do not extend a session merely to finish every idea. Log untried hypotheses and reprioritize.
 
-## 11. Phân bổ người tham gia và phối hợp theo cặp
+## 11. Assigning participants and pairing
 
-Thời gian khám phá không chỉ phụ thuộc số giờ mà còn phụ thuộc người có mặt. Một phiên với người hiểu nghiệp vụ có thể phát hiện vấn đề khác với phiên chỉ có kỹ sư.
+Exploration time depends not only on hours but also on who attends. A session with someone who understands the business uncovers different issues than one with engineers alone.
 
-Các cách phối hợp:
+Ways to collaborate:
 
-- **Người kiểm thử khám phá độc lập:** phù hợp khi cần góc nhìn người dùng hoặc tìm hành vi chưa dự đoán.
-- **Khám phá theo cặp với nhà phát triển:** phù hợp khi thay đổi kỹ thuật phức tạp hoặc cần điều tra nhanh.
-- **Khám phá cùng chuyên gia nghiệp vụ:** phù hợp khi quy tắc và ngoại lệ chưa rõ.
-- **Khám phá theo nhóm nhỏ:** phù hợp với luồng xuyên nhiều thành phần hoặc rủi ro liên nhóm.
-- **Khám phá cùng người dùng đại diện:** phù hợp khi cần đánh giá quy trình thực tế và khả năng sử dụng.
+- **Solo tester exploration:** suited for a user perspective or finding unexpected behaviors.
+- **Pairing with a developer:** suited for complex technical changes or rapid investigation.
+- **Exploring with a business specialist:** suited when rules and exceptions are unclear.
+- **Small-group exploration:** suited for cross-component flows or cross-team risks.
+- **Exploring with a user representative:** suited for evaluating real-world workflows and usability.
 
-Không cần có tất cả vai trò trong mọi phiên. Hãy mời người có thể giải đáp câu hỏi của phiên và tránh làm gián đoạn quá nhiều người.
+Not every role needs to be in every session. Invite people who can answer the session's questions and avoid disrupting too many people.
 
-### Luân phiên để chia sẻ kiến thức
+### Rotating to share knowledge
 
-Nếu chỉ một người luôn khám phá một khu vực, hiểu biết có thể tập trung. Có thể luân phiên người khám phá hoặc ghép cặp để nhiều thành viên hiểu sản phẩm, dữ liệu và các rủi ro đặc thù.
+If only one person ever explores an area, knowledge concentrates there. Rotate explorers or pair up so multiple team members understand the product, data, and specific risks.
 
-Luân phiên không có nghĩa bỏ qua chuyên môn. Với rủi ro bảo mật, dữ liệu hoặc tài chính, vẫn cần người có năng lực phù hợp xem xét kết quả.
+Rotation does not mean ignoring expertise. For security, data, or financial risks, qualified reviewers still need to inspect results.
 
-## 12. Bảo đảm môi trường và dữ liệu không làm lãng phí timebox
+## 12. Ensuring environment and data do not waste the timebox
 
-Một phiên khám phá có thể mất phần lớn thời gian nếu tài khoản không hoạt động, dữ liệu không đúng trạng thái hoặc phụ thuộc không sẵn sàng. Cần tính công việc chuẩn bị vào kế hoạch.
+An exploratory session can lose most of its time if accounts fail, data is in the wrong state, or dependencies are down. Include preparation work in the plan.
 
-Trước phiên, xác nhận:
+Before the session, confirm:
 
-- Bản dựng và phiên bản đúng phạm vi.
-- Môi trường có thể truy cập và đủ ổn định.
-- Tài khoản và vai trò đã được cấp.
-- Dữ liệu có thể tái tạo và đặt lại.
-- Dịch vụ phụ thuộc đang hoạt động hoặc có phương án giả lập.
-- Log, trace và công cụ quan sát sẵn sàng.
-- Người hỗ trợ có thể tham gia khi cần.
-- Có cách dừng an toàn nếu thao tác gây tác động không mong muốn.
+- Build and version match the scope.
+- Environment is accessible and sufficiently stable.
+- Accounts and roles are provisioned.
+- Data can be recreated and reset.
+- Dependent services are up or mocks are available.
+- Logs, traces, and observability tools are ready.
+- Support contacts are available if needed.
+- A safe stop mechanism exists if actions cause unwanted side effects.
 
-Nếu một điều kiện không sẵn sàng, hãy quyết định có thể tiếp tục khám phá phần khác hay phải dời phiên. Ghi nhận thời gian bị mất do chuẩn bị để cải thiện quy trình, không quy toàn bộ thành thời gian khám phá kém hiệu quả.
+If a prerequisite is missing, decide whether to explore another area or reschedule. Track time lost to setup to improve processes rather than attributing it to ineffective exploration.
 
-## 13. Ghi nhận kết quả và chuyển giao sau phiên
+## 13. Recording outcomes and handing off after the session
 
-Thời gian khám phá chỉ tạo giá trị khi kết quả được chuyển thành hành động. Người kiểm thử nên ghi lại đủ để người khác hiểu điều đã thử, điều quan sát được và lý do cần tiếp tục.
+Exploration time creates value only when outcomes turn into action. Testers should record enough for others to understand what was tried, what was observed, and why follow-up is needed.
 
-Ghi nhận tối thiểu:
+Minimum records:
 
-- Charter và timebox.
-- Người tham gia và thời điểm.
-- Phiên bản, môi trường, dữ liệu và cấu hình.
-- Các thao tác đáng chú ý.
-- Giả thuyết đã kiểm tra và kết quả.
-- Phát hiện cùng bằng chứng.
-- Câu hỏi hoặc rủi ro chưa được làm rõ.
-- Kiểm thử hồi quy hoặc cập nhật yêu cầu cần tạo.
-- Người phụ trách và bước tiếp theo.
+- Charter and timebox.
+- Participants and timestamp.
+- Version, environment, data, and configuration.
+- Notable actions.
+- Hypotheses tested and results.
+- Findings with evidence.
+- Unresolved questions or risks.
+- Regression tests or requirement updates to create.
+- Owner and next steps.
 
-### Phân loại đầu ra của phiên
+### Categorizing session outputs
 
-| Đầu ra | Hành động tiếp theo |
+| Output | Next action |
 |---|---|
-| Lỗi có thể tái hiện | Tạo issue, ưu tiên, giao người sửa và kiểm tra lại |
-| Dấu hiệu bất thường chưa rõ | Tạo nhiệm vụ điều tra hoặc phiên khám phá tiếp |
-| Yêu cầu chưa rõ | Trao đổi với chủ sản phẩm hoặc chuyên gia nghiệp vụ |
-| Khoảng trống kiểm thử | Bổ sung kịch bản, kiểm thử tự động hoặc tiêu chí bao phủ |
-| Rủi ro đã được xác minh không xảy ra trong điều kiện thử | Ghi điều kiện và giới hạn; không kết luận rủi ro đã biến mất |
-| Cải tiến trải nghiệm | Đánh giá giá trị, chi phí và đưa vào backlog |
-| Không có phát hiện mới | Ghi phạm vi đã khám phá và điều kiện đã thử |
+| Reproducible defect | File issue, prioritize, assign fix, and retest |
+| Unclear anomaly | Create investigation task or follow-up exploratory session |
+| Unclear requirement | Discuss with product owner or business specialist |
+| Testing gap | Add scenarios, automated checks, or coverage criteria |
+| Risk verified not to occur under test conditions | Record conditions and limits; do not conclude the risk disappeared |
+| UX improvement | Assess value, cost, and add to backlog |
+| No new findings | Record explored scope and tested conditions |
 
-Một phiên không tìm được lỗi vẫn có thể có giá trị nếu nhóm đã kiểm tra một giả thuyết quan trọng và thu được bằng chứng. Không nên đánh giá phiên chỉ bằng số lỗi được báo.
+A session finding zero bugs still creates value if the team tested an important hypothesis and gathered evidence. Never evaluate a session purely by bug count.
 
-### Debrief ngắn
+### Short debrief
 
-Cuối phiên, người tham gia có thể trả lời:
+At the end of the session, participants can answer:
 
-- Mục tiêu ban đầu đã được đáp ứng đến đâu?
-- Điều gì mới được phát hiện hoặc hiểu rõ?
-- Khu vực nào có rủi ro cao hơn dự đoán?
-- Điều gì chưa thể kiểm tra và vì sao?
-- Có cần tạo kiểm thử hồi quy hoặc cập nhật yêu cầu không?
-- Ai sở hữu hành động tiếp theo và khi nào cần xem lại?
+- How far was the initial goal met?
+- What new things were discovered or clarified?
+- Which areas turned out riskier than expected?
+- What could not be tested and why?
+- Do we need regression tests or requirement updates?
+- Who owns next actions and when will they be reviewed?
 
-Debrief giúp chuyển kinh nghiệm cá nhân thành kiến thức chung và tránh việc cùng một giả thuyết được khám phá lặp lại mà không có thông tin mới.
+Debriefing turns individual experience into shared knowledge and prevents the same hypothesis from being re-explored repeatedly without new insight.
 
-## 14. Chuyển phát hiện thành kiểm thử ổn định
+## 14. Turning findings into stable tests
 
-Không phải mọi thao tác trong phiên khám phá đều cần tự động hóa. Hãy chọn những phát hiện có giá trị lặp lại hoặc liên quan đến rủi ro quan trọng.
+Not every action in an exploratory session needs automation. Choose findings with repeatable value or tied to important risks.
 
-Nên cân nhắc chuyển thành kiểm thử hồi quy khi:
+Consider converting into regression checks when:
 
-- Lỗi đã xảy ra hoặc có hậu quả nghiêm trọng.
-- Quy tắc có thể mô tả rõ bằng điều kiện và assertion.
-- Hành vi có khả năng bị ảnh hưởng bởi thay đổi thường xuyên.
-- Việc chạy lại thủ công tốn thời gian hoặc dễ bỏ sót.
-- Có thể tạo dữ liệu và môi trường ổn định.
+- The defect already occurred or carries severe consequences.
+- The rule can be expressed clearly via conditions and assertions.
+- The behavior is likely affected by frequent changes.
+- Manual re-execution is time-consuming or error-prone.
+- Stable data and environments can be created.
 
-Chọn tầng phù hợp. Một lỗi tính toán nên được bảo vệ bằng kiểm thử đơn vị; lỗi hợp đồng bằng kiểm thử hợp đồng; lỗi phối hợp nhiều dịch vụ bằng kiểm thử tích hợp; lỗi trong hành trình người dùng có thể cần một kiểm thử E2E đại diện.
+Pick the right layer. A calculation bug should be guarded by unit tests; contract bugs by contract tests; multi-service coordination bugs by integration tests; user journey bugs may need a representative E2E test.
 
-Sau khi tạo kiểm thử tự động, vẫn có thể cần khám phá thêm các giả thuyết mới. Tự động hóa bảo vệ hành vi đã hiểu; khám phá tiếp tục tìm điều chưa biết.
+After adding automated tests, further exploration of new hypotheses may still be needed. Automation guards known behavior; exploration keeps looking for unknowns.
 
-## 15. Theo dõi hiệu quả phân bổ thời gian
+## 15. Tracking time allocation effectiveness
 
-Không nên đánh giá hiệu quả chỉ bằng số giờ đã dành hoặc số lỗi tìm được. Cần xem thời gian có tạo ra hiểu biết và bằng chứng hữu ích không.
+Do not measure effectiveness solely by hours spent or bugs found. Look at whether the time produced useful understanding and evidence.
 
-Một số chỉ số và tín hiệu:
+Metrics and signals include:
 
-- Tỷ lệ phiên đã thực hiện so với phiên đã lên kế hoạch.
-- Tỷ lệ thời gian bị mất do môi trường, dữ liệu hoặc quyền truy cập.
-- Số rủi ro ưu tiên cao đã được khám phá hoặc có kế hoạch xử lý.
-- Thời gian từ khi phát hiện đến khi có người sở hữu.
-- Tỷ lệ phát hiện được tái hiện và xác minh.
-- Số phát hiện được chuyển thành kiểm thử hồi quy hoặc cập nhật yêu cầu.
-- Lỗi quan trọng được phát hiện trước khi phát hành.
-- Mức độ lặp lại của cùng một loại lỗi.
-- Phản hồi của nhóm về giá trị và tính khả thi của timebox.
+- Ratio of completed sessions to planned sessions.
+- Proportion of time lost to environment, data, or access issues.
+- Number of high-priority risks explored or with an action plan.
+- Time from finding discovery to owner assignment.
+- Proportion of findings reproduced and verified.
+- Number of findings converted into regression tests or requirement updates.
+- Critical defects caught before release.
+- Recurrence rate of the same defect category.
+- Team feedback on timebox value and feasibility.
 
-Không nên đặt mục tiêu cứng như mỗi phiên phải tìm được một số lỗi nhất định. Mục tiêu như vậy có thể khiến người kiểm thử tạo báo cáo ít giá trị hoặc ưu tiên lỗi nhỏ dễ tìm.
+Do not set rigid targets like requiring each session to find a fixed number of bugs. Such quotas push testers to file low-value reports or prioritize trivial, easy-to-find bugs.
 
-### Đánh giá cả chi phí cơ hội
+### Evaluating opportunity cost too
 
-Thời gian khám phá sử dụng năng lực của nhóm. Cần so sánh giá trị thu được với công việc bị trì hoãn, nhưng không nên xem khám phá là chi phí phụ có thể loại bỏ mỗi khi sprint bận.
+Exploration time uses team capacity. Weigh value gained against deferred work, yet do not treat exploration as optional overhead to drop whenever a sprint gets busy.
 
-Nếu nhóm liên tục không có thời gian khám phá, đó có thể là dấu hiệu lập kế hoạch thiếu năng lực cho chất lượng, yêu cầu thay đổi quá nhiều hoặc công việc phát triển chưa được phân rã phù hợp. Hãy xử lý nguyên nhân thay vì chỉ rút ngắn phiên.
+If the team consistently lacks exploration time, it may indicate under-allocated quality capacity, excessive requirement churn, or poorly broken-down development work. Address the root cause rather than just shrinking sessions.
 
-## 16. Ví dụ: phân bổ thời gian khám phá cho tính năng thanh toán trong sprint hai tuần
+## 16. Example: allocating exploration time for a payment feature in a two-week sprint
 
-Giả sử nhóm phát triển tính năng hỗ trợ một phương thức thanh toán mới. Thay đổi liên quan đến giao diện, dịch vụ đơn hàng, dịch vụ thanh toán, webhook và cập nhật trạng thái giao dịch.
+Suppose a team develops support for a new payment method. Changes touch the UI, order service, payment service, webhooks, and transaction status updates.
 
-Đây là khu vực có rủi ro cao vì liên quan đến tiền, phụ thuộc bên ngoài và xử lý bất đồng bộ. Nhóm quyết định phân bổ nhiều phiên khám phá ở các thời điểm khác nhau.
+This is a high-risk area involving money, external dependencies, and asynchronous processing. The team decides to allocate multiple exploratory sessions at different points.
 
-### Lịch minh họa
+### Illustrative schedule
 
-| Thời điểm | Phiên khám phá | Timebox | Mục tiêu |
+| Timing | Exploratory session | Timebox | Goal |
 |---|---|---:|---|
-| Đầu sprint | Khám phá quy tắc và prototype | 45 phút | Làm rõ trạng thái, từ chối và hủy |
-| Khi có bản dựng đầu tiên | Khám phá giao diện và đầu vào | 60 phút | Tìm lỗi dữ liệu, thông báo và thao tác lặp |
-| Sau tích hợp API | Khám phá hợp đồng và phản hồi lỗi | 90 phút | Kiểm tra timeout, mã lỗi và dữ liệu không hợp lệ |
-| Sau khi tích hợp webhook | Khám phá thông điệp bất đồng bộ | 90 phút | Kiểm tra lặp, trễ và sai thứ tự |
-| Trước khi kết thúc sprint | Khám phá hồi quy có trọng điểm | 60 phút | Kiểm tra tác động đến luồng đặt hàng hiện có |
-| Debrief và chuyển giao | Tổng hợp phát hiện | 30 phút | Tạo issue, test hồi quy và danh sách rủi ro còn lại |
+| Start of sprint | Explore rules and prototype | 45 minutes | Clarify statuses, declines, and cancellations |
+| First runnable build | Explore UI and inputs | 60 minutes | Find data bugs, messaging issues, and duplicate submits |
+| After API integration | Explore contracts and error responses | 90 minutes | Check timeouts, error codes, and invalid data |
+| After webhook integration | Explore asynchronous messages | 90 minutes | Check duplicates, delays, and out-of-order events |
+| Before sprint end | Targeted regression exploration | 60 minutes | Check impact on existing ordering flows |
+| Debrief and handoff | Synthesize findings | 30 minutes | Create issues, regression tests, and residual risk list |
 
-Tổng thời gian trong ví dụ là 6 giờ 15 phút, chưa tính phần chuẩn bị môi trường nếu cần một công việc riêng. Đây không phải tỷ lệ bắt buộc cho mọi tính năng; nhóm cần điều chỉnh theo phạm vi và năng lực thực tế.
+Total time in this example is 6 hours 15 minutes, excluding environment setup if handled separately. This is not a mandatory ratio for every feature; adjust for actual scope and capacity.
 
-### Cách điều chỉnh khi phát hiện mới xuất hiện
+### Adapting when new findings appear
 
-Giả sử phiên webhook phát hiện cùng một thông điệp có thể cập nhật giao dịch hai lần. Nhóm nên:
+Suppose the webhook session reveals that the same message can update a transaction twice. The team should:
 
-1. Ghi lại bằng chứng và xác minh khả năng tái hiện.
-2. Đánh giá tác động đến trạng thái đơn và giao dịch.
-3. Tạm ưu tiên điều tra và sửa cơ chế idempotency.
-4. Chuyển một phần thời gian khám phá hồi quy sang kiểm tra thông điệp lặp và các luồng liên quan.
-5. Tạo kiểm thử tích hợp để bảo vệ lỗi đã phát hiện.
-6. Xác minh lại sau khi sửa và cập nhật rủi ro còn lại.
+1. Record evidence and verify reproducibility.
+2. Assess impact on order and transaction states.
+3. Temporarily prioritize investigating and fixing idempotency.
+4. Shift part of regression exploration time to check duplicate messages and related flows.
+5. Create integration tests to guard the discovered defect.
+6. Re-verify after the fix and update residual risks.
 
-Nếu phiên đầu không phát hiện vấn đề lớn và các giả thuyết đã được kiểm tra, nhóm có thể giảm thời gian ở khu vực đó và chuyển sang điểm tích hợp chưa có bằng chứng.
+If an early session finds no major issues and hypotheses have been checked, the team can reduce time there and shift focus to untested integration points.
 
-## 17. Ví dụ: duy trì khám phá cho sản phẩm đang vận hành
+## 17. Example: sustaining exploration for an operational product
 
-Với sản phẩm đã phát hành, nhóm không có sprint riêng cho mọi lỗi. Có thể duy trì nhịp khám phá bằng cách gắn phiên vào các sự kiện thường xuyên:
+For a released product, the team does not have dedicated sprints for every bug. Exploration cadence can be maintained by tying sessions to regular triggers:
 
-- Sau khi phát hành thay đổi lớn, khám phá luồng bị ảnh hưởng.
-- Khi có phản hồi hỗ trợ lặp lại, tái hiện và mở rộng kiểm tra.
-- Khi metric hoặc log cho thấy bất thường, khám phá điều kiện gây ra.
-- Khi nhà cung cấp thay đổi API, kiểm tra hành vi tích hợp trong môi trường an toàn.
-- Trong mỗi chu kỳ bảo trì, chọn một khu vực có nợ kiểm thử hoặc ít được kiểm tra.
-- Sau sự cố, khám phá các điều kiện tương tự ở thành phần liên quan.
+- After releasing major changes, explore affected flows.
+- When recurring support feedback arrives, reproduce and broaden checks.
+- When metrics or logs show anomalies, explore triggering conditions.
+- When a provider changes an API, check integration behavior in a safe environment.
+- In each maintenance cycle, pick an area with test debt or low test coverage.
+- After an incident, explore similar conditions in related components.
 
-Có thể dành một phiên ngắn mỗi tuần cho khu vực rủi ro cao và bổ sung phiên theo sự kiện. Nhịp này cần được thống nhất với lịch trực, bảo trì và phát hành của nhóm.
+A short weekly session can be dedicated to high-risk areas alongside event-driven sessions. This cadence should align with on-call, maintenance, and release schedules.
 
-Nếu không có thay đổi hoặc tín hiệu mới, thời gian có thể dùng để khám phá sâu một giả thuyết chưa được kiểm tra hoặc xem lại dữ liệu và quy trình. Không nên tạo hoạt động giả chỉ để lấp đầy lịch.
+If no new changes or signals exist, the time can go toward deeply exploring an untested hypothesis or reviewing data and workflows. Do not invent busywork just to fill a calendar slot.
 
-## 18. Những sai lầm thường gặp khi phân bổ thời gian khám phá
+## 18. Common mistakes when allocating exploration time
 
-- **Chỉ khám phá ở cuối dự án:** phát hiện đến muộn và khó sửa.
-- **Chỉ khám phá khi còn thời gian:** hoạt động liên tục bị dời và không tạo được nhịp ổn định.
-- **Dùng một tỷ lệ cố định cho mọi tính năng:** không phản ánh rủi ro và độ bất định.
-- **Không có mục tiêu hoặc charter:** phiên dễ trôi sang thao tác ngẫu nhiên.
-- **Timebox quá ngắn cho phạm vi phức tạp:** không đủ thời gian hiểu dữ liệu, trạng thái và phụ thuộc.
-- **Timebox quá dài mà không debrief:** khó nhận ra khi phiên không còn tạo thông tin mới.
-- **Không tính thời gian chuẩn bị và ghi nhận:** lịch thường vượt dự kiến và kết quả không được chuyển giao.
-- **Chỉ mời một người kiểm thử quen thuộc:** có thể bỏ lỡ góc nhìn nghiệp vụ, vận hành hoặc người dùng.
-- **Không bảo vệ thời gian:** phiên liên tục bị thay bằng công việc khác.
-- **Đo thành công bằng số lỗi:** khuyến khích tìm lỗi nhỏ và bỏ qua giá trị học hỏi.
-- **Không chuyển phát hiện thành hành động:** cùng một rủi ro phải khám phá lại ở vòng lặp sau.
-- **Tự động hóa mọi thứ được tìm thấy:** tạo bộ kiểm thử nặng nề và khó bảo trì.
-- **Không điều chỉnh theo bằng chứng:** tiếp tục dành thời gian cho khu vực đã ổn định trong khi rủi ro mới bị bỏ qua.
+- **Exploring only at project end:** findings arrive late and are hard to fix.
+- **Exploring only when spare time remains:** sessions keep getting pushed back without a steady cadence.
+- **Using a fixed ratio for every feature:** fails to reflect risk and uncertainty.
+- **Having no goal or charter:** sessions easily drift into random actions.
+- **Timebox too short for complex scope:** insufficient time to understand data, states, and dependencies.
+- **Timebox too long without debrief:** hard to recognize when the session stops yielding new information.
+- **Excluding setup and note-taking time:** schedules repeatedly overrun and results are not handed off.
+- **Inviting only one familiar tester:** misses business, operational, or user perspectives.
+- **Failing to protect time:** sessions are constantly displaced by other work.
+- **Measuring success by bug counts:** encourages chasing minor bugs and ignores learning value.
+- **Not converting findings into action:** the same risk gets re-explored in the next iteration.
+- **Automating everything found:** creates a heavy, hard-to-maintain test suite.
+- **Failing to adapt to evidence:** continuing to spend time on stable areas while ignoring new risks.
 
-## 19. Mẫu kế hoạch phân bổ thời gian khám phá
+## 19. Exploratory time allocation plan template
 
-Nhóm có thể dùng mẫu sau trong refinement hoặc sprint planning:
+Teams can use this template during refinement or sprint planning:
 
 ~~~text
-VÒNG LẶP / SPRINT:
-TÍNH NĂNG / KHU VỰC:
-MỤC TIÊU NGHIỆP VỤ:
+ITERATION / SPRINT:
+FEATURE / AREA:
+BUSINESS GOAL:
 
-RỦI RO VÀ ĐỘ BẤT ĐỊNH:
-- Rủi ro chính:
-- Thay đổi gần đây:
-- Phụ thuộc:
-- Lịch sử lỗi:
-- Bằng chứng hiện có:
+RISKS AND UNCERTAINTY:
+- Key risks:
+- Recent changes:
+- Dependencies:
+- Defect history:
+- Existing evidence:
 
-KẾ HOẠCH PHIÊN:
-1. Mục tiêu:
-   Phạm vi:
-   Người tham gia:
+SESSION PLAN:
+1. Goal:
+   Scope:
+   Participants:
    Timebox:
-   Điều kiện chuẩn bị:
-   Đầu ra mong đợi:
+   Setup conditions:
+   Expected outputs:
 
-2. Mục tiêu:
-   Phạm vi:
-   Người tham gia:
+2. Goal:
+   Scope:
+   Participants:
    Timebox:
-   Điều kiện chuẩn bị:
-   Đầu ra mong đợi:
+   Setup conditions:
+   Expected outputs:
 
-NĂNG LỰC DỰ PHÒNG:
-- Sự kiện có thể kích hoạt phiên bổ sung:
-- Cách điều chỉnh ưu tiên:
-- Người quyết định:
+BUFFER CAPACITY:
+- Events that can trigger additional sessions:
+- How priorities are adjusted:
+- Decision maker:
 
-SAU PHIÊN:
-- Phát hiện:
-- Câu hỏi còn mở:
-- Kiểm thử hồi quy cần bổ sung:
-- Người sở hữu:
-- Thời điểm xem xét lại:
+POST-SESSION:
+- Findings:
+- Open questions:
+- Regression tests to add:
+- Owner:
+- Review date:
 ~~~
 
-Mẫu nên được điều chỉnh theo quy mô. Với thay đổi nhỏ, một charter ngắn trong ticket có thể đủ. Với rủi ro cao hoặc tích hợp nhiều nhóm, nên có kế hoạch riêng và liên kết đến bằng chứng.
+Adapt the template to scale. For small changes, a short charter in the ticket may suffice. For high risk or multi-team integrations, maintain a separate plan linked to evidence.
 
-## Kết luận
+## Conclusion
 
-Phân bổ thời gian khám phá trong vòng lặp phát triển giúp nhóm tìm hiểu sản phẩm và kiểm chứng rủi ro khi còn đủ thời gian để hành động. Thời gian cần được đặt tại những điểm phù hợp: làm rõ yêu cầu, phát triển tính năng, tích hợp, trước phát hành và khi có tín hiệu từ vận hành.
+Allocating exploration time in the development loop helps the team learn about the product and verify risks while there is still time to act. Time should be placed at key checkpoints: requirement clarification, feature development, integration, pre-release, and when operational signals emerge.
 
-Một kế hoạch hiệu quả kết hợp năng lực khám phá định kỳ với các phiên theo sự kiện, chọn timebox theo rủi ro và độ bất định, chuẩn bị người cùng môi trường, rồi dành thời gian debrief và chuyển phát hiện thành hành động. Khi nhóm theo dõi giá trị của bằng chứng và điều chỉnh ưu tiên theo những gì đã học, kiểm thử thăm dò trở thành một phần tự nhiên của vòng lặp phát triển thay vì công việc chỉ thực hiện khi còn thời gian.
+An effective plan combines recurring exploratory capacity with event-driven sessions, sizes timeboxes by risk and uncertainty, prepares people and environments, and sets aside time to debrief and turn findings into action. When the team tracks evidence value and adjusts priorities based on what it learns, exploratory testing becomes a natural part of the development loop rather than leftover work done only when time permits.

@@ -1,39 +1,39 @@
-# AJP Connector và vai trò khi tích hợp web server
+# AJP Connector and Its Role in Web Server Integration
 
-Apache Tomcat có thể nhận HTTP trực tiếp từ trình duyệt, nhưng trong nhiều hệ thống production, một web server đứng phía trước để tiếp nhận kết nối công khai. Apache HTTP Server có thể xử lý TLS, phục vụ nội dung tĩnh, áp dụng chính sách truy cập và chuyển những request cần chạy Java sang Tomcat. Một trong các giao thức dùng cho kết nối giữa Apache HTTP Server và Tomcat là **AJP (Apache JServ Protocol)**, được Tomcat tiếp nhận thông qua AJP Connector.
+Apache Tomcat can receive HTTP directly from browsers, yet in many production deployments a web server sits in front to accept public connections. Apache HTTP Server can handle TLS, serve static content, enforce access policies, and forward requests requiring Java execution to Tomcat. One protocol used between Apache HTTP Server and Tomcat is **AJP (Apache JServ Protocol)**, which Tomcat receives through an AJP Connector.
 
-AJP hữu ích trong những kiến trúc đã dùng Apache HTTP Server và cần tích hợp Tomcat ở phía sau. Tuy nhiên, AJP có mức tin cậy cao hơn một HTTP request thông thường và truyền dữ liệu ở dạng rõ. Vì vậy, người vận hành phải hiểu đường đi của request, cấu hình Connector đúng địa chỉ, đồng bộ shared secret giữa hai đầu và giới hạn kết nối trong mạng tin cậy. Bài học này giải thích AJP/1.3, vai trò của web server, hai cách tích hợp phổ biến là mod_proxy_ajp và mod_jk, cấu hình Tomcat, cân bằng tải, bảo mật và xử lý sự cố.
+AJP is useful in architectures that already use Apache HTTP Server and need to integrate Tomcat behind it. However, AJP carries higher trust than a regular HTTP request and transmits data in cleartext. Operators must therefore understand the request path, bind the Connector to the right address, synchronize the shared secret between both ends, and restrict connections to trusted networks. This lesson explains AJP/1.3, the web server's role, the two common integration methods `mod_proxy_ajp` and `mod_jk`, Tomcat configuration, load balancing, security, and troubleshooting.
 
-## 1. AJP là gì?
+## 1. What is AJP?
 
-**AJP (Apache JServ Protocol)** là giao thức nhị phân dùng để chuyển tiếp request và response giữa web server và servlet container. Phiên bản thường gặp là **AJP/1.3**. Apache HTTP Server có thể dùng module mod_proxy_ajp hoặc mod_jk để chuyển request đến AJP Connector của Tomcat.
+**AJP (Apache JServ Protocol)** is a binary protocol used to forward requests and responses between a web server and a servlet container. The common version is **AJP/1.3**. Apache HTTP Server can use `mod_proxy_ajp` or `mod_jk` to forward requests to Tomcat's AJP Connector.
 
-AJP không phải HTTP được đổi tên. Hai đầu phải hiểu đúng định dạng packet AJP; một trình duyệt không thể gửi HTTP trực tiếp vào cổng AJP. Trong một request AJP, web server có thể chuyển các thông tin như:
+AJP is not simply renamed HTTP. Both ends must speak the AJP packet format; a browser cannot send raw HTTP directly to an AJP port. Within an AJP request, the web server can pass information such as:
 
-- HTTP method, URI, protocol và query string;
-- hostname, server port và các header;
-- địa chỉ IP/port của client mà web server nhìn thấy;
-- thông tin TLS mà web server đã xử lý, nếu cấu hình chuyển tiếp;
-- một số request attribute dành cho tích hợp với container;
-- phần body của request theo cơ chế packet/chunk của AJP.
+- HTTP method, URI, protocol, and query string;
+- hostname, server port, and headers;
+- client IP/port as seen by the web server;
+- TLS information handled by the web server, if configured to forward it;
+- certain request attributes for container integration;
+- request body via AJP's packet/chunk mechanism.
 
-Tomcat nhận packet qua AJP Connector, chuyển request vào Catalina rồi xử lý như một request web thông thường. Servlet, Filter, Listener, Session và các thành phần ứng dụng vẫn chạy trong web application như khi request đến qua HTTP Connector.
+Tomcat receives packets through the AJP Connector, passes the request into Catalina, and processes it like a regular web request. Servlets, Filters, Listeners, Sessions, and application components execute inside the web application just as when requests arrive via an HTTP Connector.
 
-### AJP giải quyết nhu cầu nào?
+### What need does AJP solve?
 
-Giả sử một hệ thống có Apache HTTP Server ở biên mạng và Tomcat chạy phía sau:
+Suppose a system places Apache HTTP Server at the network edge with Tomcat running behind it:
 
-- Apache HTTP Server nhận kết nối HTTPS từ người dùng và quản lý chứng chỉ TLS.
-- Apache có thể phục vụ trực tiếp CSS, JavaScript, ảnh và nội dung tĩnh.
-- Những URL cần chạy Servlet/JSP được chuyển tiếp qua AJP đến Tomcat.
-- Tomcat xử lý nghiệp vụ Java và gửi response ngược về Apache.
-- Apache gửi response qua kết nối HTTPS đến trình duyệt.
+- Apache HTTP Server accepts HTTPS connections from users and manages TLS certificates.
+- Apache can serve CSS, JavaScript, images, and static content directly.
+- URLs requiring Servlet/JSP execution are forwarded over AJP to Tomcat.
+- Tomcat executes Java business logic and sends the response back to Apache.
+- Apache sends the response over the HTTPS connection to the browser.
 
-Mô hình này cho phép tách nhiệm vụ web server và servlet container. Apache quản lý các chức năng HTTP ở biên, còn Tomcat tập trung thực thi ứng dụng Java.
+This model separates web server and servlet container responsibilities. Apache manages edge HTTP duties while Tomcat focuses on executing the Java application.
 
-## 2. Kiến trúc request qua AJP Connector
+## 2. Request architecture through the AJP Connector
 
-Một request đi qua các thành phần theo thứ tự:
+A request passes through components in order:
 
 ~~~mermaid
 sequenceDiagram
@@ -45,12 +45,12 @@ sequenceDiagram
 
     B->>A: HTTPS request
     A->>A: TLS, virtual host, access rules
-    alt Nội dung tĩnh
+    alt Static content
         A-->>B: Static response
-    else Request cần chạy Java
+    else Request requiring Java execution
         A->>J: AJP/1.3 request
-        J->>C: Chuyển request vào container
-        C->>S: Filter chain và Servlet mapping
+        J->>C: Pass request into container
+        C->>S: Filter chain and Servlet mapping
         S-->>C: HTTP response data
         C-->>J: Response
         J-->>A: AJP response packets
@@ -58,44 +58,44 @@ sequenceDiagram
     end
 ~~~
 
-Ở đây, trình duyệt chỉ giao tiếp HTTP/HTTPS với Apache. AJP là kết nối nội bộ giữa Apache và Tomcat. Tomcat không cần mở cổng HTTP công khai nếu toàn bộ request đều được chuyển qua web server, dù có thể giữ HTTP Connector riêng cho health check nội bộ hoặc nhu cầu vận hành đã xác định.
+Here, the browser speaks HTTP/HTTPS only to Apache. AJP is an internal link between Apache and Tomcat. Tomcat does not need to open a public HTTP port if all requests go through the web server, though it may keep a separate HTTP Connector for internal health checks or defined operational needs.
 
-### Những thành phần tham gia
+### Participating components
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Browser/client | Gửi HTTP hoặc HTTPS request đến web server |
-| Apache HTTP Server | Kết thúc TLS, chọn virtual host, áp dụng rule và định tuyến URL |
-| mod_proxy_ajp | Module của mod_proxy hỗ trợ chuyển tiếp bằng AJP/1.3 |
-| mod_jk | Apache Tomcat Connector (JK), dùng worker để kết nối và cân bằng tải đến Tomcat |
-| AJP Connector | Socket endpoint của Tomcat nhận packet AJP |
-| Catalina | Định tuyến request đến Host, Context, Filter và Servlet |
-| Servlet/ứng dụng | Thực hiện xử lý nghiệp vụ và tạo response |
+| Browser/client | Sends HTTP or HTTPS requests to the web server |
+| Apache HTTP Server | Terminates TLS, selects virtual host, applies rules, and routes URLs |
+| `mod_proxy_ajp` | `mod_proxy` extension module supporting AJP/1.3 forwarding |
+| `mod_jk` | Apache Tomcat Connector (JK), using workers to connect and load-balance to Tomcat |
+| AJP Connector | Tomcat socket endpoint receiving AJP packets |
+| Catalina | Routes requests to Host, Context, Filter, and Servlet |
+| Servlet/application | Executes business logic and produces responses |
 
-## 3. So sánh AJP Connector với HTTP Connector
+## 3. Comparing AJP Connector with HTTP Connector
 
-Tomcat hỗ trợ cả HTTP Connector và AJP Connector. Việc chọn giao thức cần dựa trên kiến trúc và khả năng vận hành của hệ thống.
+Tomcat supports both HTTP and AJP Connectors. Choosing between them should be based on system architecture and operational capabilities.
 
-| Tiêu chí | HTTP Connector | AJP Connector |
+| Criterion | HTTP Connector | AJP Connector |
 |---|---|---|
-| Giao thức | HTTP/1.1 | AJP/1.3 |
-| Cách truyền | HTTP message | Packet nhị phân AJP |
-| Client thường gặp | Browser, API client, reverse proxy | Web server hoặc connector hỗ trợ AJP |
-| TLS | Có thể kết thúc TLS trực tiếp tại Tomcat | AJP không mã hóa; thường TLS kết thúc ở web server phía trước |
-| Tích hợp Apache | mod_proxy_http hoặc cấu hình proxy HTTP | mod_proxy_ajp hoặc mod_jk |
-| Thông tin request | Header và dữ liệu HTTP | Có thể chuyển request attribute và metadata của proxy |
-| Cấu hình bảo mật | TLS, bind address, firewall, header trust | Bind address, firewall, secret, giới hạn request attribute và mạng tin cậy |
-| Tương thích | Phổ biến với hầu hết reverse proxy | Cần web server/module hỗ trợ AJP |
+| Protocol | HTTP/1.1 | AJP/1.3 |
+| Transport format | HTTP messages | Binary AJP packets |
+| Typical clients | Browsers, API clients, reverse proxies | Web servers or AJP-capable connectors |
+| TLS | Can terminate TLS directly at Tomcat | AJP is unencrypted; TLS typically terminates at the front-end web server |
+| Apache integration | `mod_proxy_http` or HTTP proxy config | `mod_proxy_ajp` or `mod_jk` |
+| Request metadata | HTTP headers and data | Can pass request attributes and proxy metadata |
+| Security config | TLS, bind address, firewall, header trust | Bind address, firewall, secret, request attribute allowlist, trusted network |
+| Compatibility | Broadly supported by nearly all reverse proxies | Requires a web server/module with AJP support |
 
-HTTP Connector thường đơn giản hơn khi kết nối giữa reverse proxy và Tomcat cần đi qua nhiều mạng hoặc cần TLS trên cả chặng backend. AJP có lợi khi hệ thống đã sử dụng Apache HTTP Server và cần các khả năng tích hợp của AJP, nhưng làm tăng yêu cầu bảo vệ mạng và đồng bộ cấu hình.
+An HTTP Connector is usually simpler when proxy-to-Tomcat traffic crosses networks or requires TLS on the backend leg. AJP offers advantages when systems already rely on Apache HTTP Server and need AJP integration features, at the cost of stricter network protection and configuration synchronization.
 
-Không nên chọn AJP chỉ vì cổng 8009 là giá trị quen thuộc trong một cấu hình cũ. Nếu không có yêu cầu tích hợp cụ thể, HTTP reverse proxy là lựa chọn cần được xem xét trước vì dễ quan sát và tương thích rộng.
+Do not choose AJP just because port 8009 looks familiar from an older config. Without a specific integration requirement, consider an HTTP reverse proxy first because it is easier to inspect and more widely compatible.
 
-## 4. AJP Connector trong server.xml
+## 4. AJP Connector in server.xml
 
-AJP Connector được khai báo trong file cấu hình Tomcat, thường là CATALINA_BASE/conf/server.xml. Với cấu hình hiện đại, protocol thường dùng là AJP/1.3 và implementation Java NIO.
+The AJP Connector is declared in Tomcat's configuration file, usually `CATALINA_BASE/conf/server.xml`. In modern setups, the protocol is typically `AJP/1.3` with the Java NIO implementation.
 
-Ví dụ một Connector chỉ lắng nghe trên loopback:
+Example Connector listening only on loopback:
 
 ~~~xml
 <Connector
@@ -106,65 +106,65 @@ Ví dụ một Connector chỉ lắng nghe trên loopback:
     secret="REPLACE_WITH_LONG_RANDOM_ASCII_SECRET" />
 ~~~
 
-Đây là cấu hình minh họa cho Apache HTTP Server và Tomcat cùng chạy trên một máy. Thay giá trị secret bằng một chuỗi ngẫu nhiên đủ mạnh được lưu và phân phối qua cơ chế quản lý bí mật của môi trường. Không dùng chuỗi minh họa trong production.
+This is an illustrative configuration when Apache HTTP Server and Tomcat run on the same host. Replace `secret` with a strong random string stored and distributed via your environment's secret management mechanism. Never use placeholder strings in production.
 
-Các thuộc tính quan trọng:
+Important attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| protocol | Chọn giao thức AJP; giá trị tiêu chuẩn là AJP/1.3 |
-| address | Địa chỉ IP mà Connector bind để lắng nghe |
-| port | Cổng TCP; 8009 thường được dùng cho AJP |
-| secret | Shared secret mà worker phải gửi đúng trong request |
-| secretRequired | Kiểm soát việc Connector có khởi động khi chưa cấu hình secret hay không |
-| packetSize | Kích thước packet AJP tối đa, mặc định 8192 byte trong cấu hình hiện hành |
-| maxThreads | Số request processing thread tối đa nếu Connector dùng thread pool nội bộ |
-| maxConnections | Số kết nối được chấp nhận và xử lý đồng thời |
-| connectionTimeout | Thời gian chờ dữ liệu đầu request theo đơn vị millisecond |
-| allowedRequestAttributesPattern | Regex cho phép tên request attribute tùy chỉnh do proxy chuyển đến |
+| `protocol` | Selects the AJP protocol; standard value is `AJP/1.3` |
+| `address` | IP address the Connector binds to for listening |
+| `port` | TCP port; `8009` is conventionally used for AJP |
+| `secret` | Shared secret the worker must send correctly in requests |
+| `secretRequired` | Controls whether the Connector starts when no `secret` is configured |
+| `packetSize` | Maximum AJP packet size, defaulting to 8192 bytes in current configs |
+| `maxThreads` | Maximum request-processing threads when the Connector uses an internal pool |
+| `maxConnections` | Number of concurrent connections accepted and processed |
+| `connectionTimeout` | Wait time for initial request data in milliseconds |
+| `allowedRequestAttributesPattern` | Regex allowing custom request attribute names forwarded by the proxy |
 
-Tomcat 11 sử dụng AJP NIO/NIO2 và tài liệu cấu hình hiện hành mô tả secret, secretRequired, address và allowedRequestAttributesPattern là các thuộc tính cần chú ý đặc biệt. Mặc định secretRequired là true; nếu bật giá trị này, Connector chỉ khởi động khi có secret khác rỗng. Khi secret đã được cấu hình, worker vẫn phải gửi secret khớp kể cả khi secretRequired được đặt false. Xem [AJP Connector configuration reference](https://tomcat.apache.org/tomcat-11.0-doc/config/ajp.html).
+Tomcat 11 uses AJP NIO/NIO2, and current documentation highlights `secret`, `secretRequired`, `address`, and `allowedRequestAttributesPattern` as attributes needing special attention. By default `secretRequired` is `true`; when enabled, the Connector only starts if a non-empty `secret` is configured. Once a `secret` is configured, workers must still send the matching secret even if `secretRequired` is set to `false`. See [AJP Connector configuration reference](https://tomcat.apache.org/tomcat-11.0-doc/config/ajp.html).
 
-### Chọn address và port
+### Choosing address and port
 
-Không để AJP lắng nghe trên mọi interface nếu chỉ Apache cục bộ cần truy cập. Hãy đặt address cụ thể:
+Do not let AJP listen on all interfaces if only a local Apache server needs access. Set an explicit `address`:
 
-- 127.0.0.1 khi Apache và Tomcat cùng máy, kết nối qua IPv4 loopback.
-- Địa chỉ private interface khi Apache ở máy khác trong mạng nội bộ.
-- Không bind vào IP public nếu không có một thiết kế mạng và biện pháp bảo vệ đặc biệt.
+- `127.0.0.1` when Apache and Tomcat are on the same host, connecting over IPv4 loopback.
+- A private interface address when Apache is on another host inside an internal network.
+- Never bind to a public IP without a specialized network design and protective controls.
 
-Hành vi address mặc định có thể khác giữa nhánh và implementation Tomcat. Khai báo tường minh giúp tránh phụ thuộc mặc định của phiên bản. Nếu Apache và Tomcat ở hai máy khác nhau, firewall ở máy Tomcat chỉ nên cho phép IP nguồn của Apache hoặc proxy node được phê duyệt truy cập cổng AJP.
+Default `address` behavior can differ across Tomcat branches and implementations. Declaring it explicitly avoids relying on version defaults. If Apache and Tomcat sit on separate hosts, the Tomcat host's firewall should permit only the source IPs of approved Apache or proxy nodes to reach the AJP port.
 
-### Secret và secretRequired
+### Secret and secretRequired
 
-Hai thuộc tính này có mục đích khác nhau:
+These two attributes serve distinct purposes:
 
-- secretRequired="true" yêu cầu secret phải được khai báo để Connector có thể khởi động.
-- secret="..." là giá trị shared secret mà worker phải gửi trong từng request.
+- `secretRequired="true"` requires `secret` to be declared for the Connector to start.
+- `secret="..."` is the shared secret value the worker must include in each request.
 
-secretRequired="false" không có nghĩa là tắt kiểm tra secret khi secret đã được cấu hình. Nếu secret tồn tại, request không có secret hoặc có secret sai vẫn bị từ chối. Chỉ cân nhắc bỏ yêu cầu secret trong một mạng thực sự tin cậy và khi phiên bản, mô hình bảo vệ đã được đánh giá. Tài liệu bảo mật Tomcat nhấn mạnh AJP là giao thức rõ và secret cũng có thể bị quan sát trên đường truyền. Xem [Tomcat Security Considerations](https://tomcat.apache.org/tomcat-11.0-doc/security-howto.html).
+`secretRequired="false"` does not disable secret validation when a `secret` is configured. If a `secret` is set, requests missing the secret or sending a wrong secret are still rejected. Only consider secretless mode in genuinely isolated networks where the version and protection model have been evaluated. Tomcat security docs stress that AJP is a cleartext protocol and the secret can be observed on the wire. See [Tomcat Security Considerations](https://tomcat.apache.org/tomcat-11.0-doc/security-howto.html).
 
-Secret nên là chuỗi ASCII ngẫu nhiên, không chứa khoảng trắng hoặc ký tự Unicode. Hai đầu phải có cùng giá trị. Không commit secret vào repository công khai, không ghi secret vào log và giới hạn quyền đọc file cấu hình. Khi xoay secret, cập nhật đồng bộ Tomcat và web server trong một cửa sổ triển khai có kiểm soát.
+The secret should be a random ASCII string without spaces or Unicode characters. Both ends must share the exact value. Never commit secrets to public repositories, log secrets, or leave config files broadly readable. When rotating secrets, update Tomcat and the web server synchronously within a controlled deployment window.
 
-Tên thuộc tính đã thay đổi qua các thế hệ Tomcat. Các bản phát hành rất cũ trước đợt hardening AJP năm 2020 từng dùng tên requiredSecret; cấu hình hiện đại dùng secret và secretRequired. Khi duy trì hệ thống cũ, phải đối chiếu tài liệu đúng phiên bản và lập kế hoạch nâng cấp thay vì sao chép nguyên cấu hình từ một bài hướng dẫn cũ.
+Attribute names changed across Tomcat generations. Very old releases prior to the 2020 AJP hardening used `requiredSecret`; modern configs use `secret` and `secretRequired`. When maintaining legacy systems, check the exact version's docs and plan upgrades rather than copying old guide snippets verbatim.
 
 ### allowedRequestAttributesPattern
 
-AJP có thể chuyển một số request attribute từ web server đến Tomcat. Những thuộc tính chuẩn phục vụ SSL, chứng chỉ hoặc load balancer được Tomcat nhận diện. Các thuộc tính tùy ý không nằm trong danh sách được chấp nhận sẽ bị từ chối với HTTP 403 nếu tên không khớp allowedRequestAttributesPattern.
+AJP can pass certain request attributes from the web server to Tomcat. Standard attributes for SSL, certificates, or load balancers are recognized by Tomcat. Arbitrary attributes outside the recognized set are rejected with HTTP 403 unless their names match `allowedRequestAttributesPattern`.
 
-Không đặt regex rộng như .* chỉ để khắc phục lỗi 403. Trước hết hãy xác định chính xác module nào gửi thuộc tính nào, rồi cho phép đúng tên cần thiết. Nếu ứng dụng không cần custom request attribute, giữ mặc định không cho phép các tên tùy ý.
+Do not set an overly broad regex like `.*` merely to silence 403 errors. First identify exactly which module sends which attributes, then allow only the specific names required. If the application needs no custom request attributes, keep the default rejecting arbitrary names.
 
-## 5. TLS ở web server và thông tin HTTPS chuyển đến Tomcat
+## 5. TLS at the web server and forwarding HTTPS info to Tomcat
 
-Một kiến trúc phổ biến là trình duyệt kết nối HTTPS đến Apache HTTP Server, sau đó Apache gửi AJP đến Tomcat. Trong kiến trúc này:
+A common architecture has browsers connect via HTTPS to Apache HTTP Server, after which Apache sends AJP to Tomcat. In this setup:
 
-1. Apache quản lý chứng chỉ, private key, TLS protocol và cipher suite trên kết nối public.
-2. Apache chuyển trạng thái kết nối TLS và một số metadata SSL trong AJP request.
-3. Tomcat cần nhận diện request gốc là HTTPS để tạo redirect, cookie Secure và URL tuyệt đối chính xác.
+1. Apache manages certificates, private keys, TLS protocols, and cipher suites on public connections.
+2. Apache passes TLS connection state and certain SSL metadata inside the AJP request.
+3. Tomcat needs to recognize the original request as HTTPS to generate accurate redirects, `Secure` cookies, and absolute URLs.
 
-AJP Connector có các thuộc tính scheme và secure. Tuy nhiên, khi trường is_ssl trong AJP forward request được đặt, Tomcat lấy scheme là https và secure là true; trong trường hợp đó hai thuộc tính scheme và secure bị bỏ qua. Vì vậy, cần xác nhận web server thực sự gửi đúng thông tin SSL khi TLS kết thúc ở Apache. Xem [AJP Connector proxy support](https://tomcat.apache.org/tomcat-11.0-doc/config/ajp.html).
+The AJP Connector has `scheme` and `secure` attributes. However, when the `is_ssl` field in an AJP forwarded request is set, Tomcat treats `scheme` as `https` and `secure` as `true`; in that case, those two attributes are ignored. Therefore, verify that the web server actually forwards accurate SSL state when TLS terminates at Apache. See [AJP Connector proxy support](https://tomcat.apache.org/tomcat-11.0-doc/config/ajp.html).
 
-Ví dụ nếu web server không gửi trạng thái SSL trong AJP, có thể cấu hình thông tin proxy tĩnh:
+For instance, if the web server does not send SSL state in AJP, you can configure static proxy attributes:
 
 ~~~xml
 <Connector
@@ -179,59 +179,59 @@ Ví dụ nếu web server không gửi trạng thái SSL trong AJP, có thể c�
     proxyPort="443" />
 ~~~
 
-Chỉ cấu hình scheme, secure, proxyName và proxyPort theo đúng topology. Nếu một Connector nhận cả request HTTP lẫn HTTPS từ các virtual host hoặc proxy khác nhau, cấu hình tĩnh có thể làm request được nhận diện sai. Trong trường hợp đó, ưu tiên chuyển metadata chính xác từ proxy và kiểm tra request thực tế trong ứng dụng.
+Only configure `scheme`, `secure`, `proxyName`, and `proxyPort` to match your exact topology. If a single Connector receives both HTTP and HTTPS requests from different virtual hosts or proxies, static values can misidentify requests. In that case, prefer accurate metadata forwarding from the proxy and test real requests in the application.
 
-AJP không tự mã hóa kết nối backend. Secret không phải TLS và không bảo vệ confidentiality. Nếu traffic AJP đi qua mạng giữa hai máy, cần có mạng riêng được kiểm soát, firewall, VPN hoặc lớp bảo vệ mạng phù hợp. Nếu yêu cầu mã hóa end-to-end trên chặng backend, cân nhắc HTTP Connector với HTTPS thay cho AJP.
+AJP does not encrypt backend connections by itself. A secret is not TLS and does not protect confidentiality. If AJP traffic crosses a network between two machines, use a controlled private network, firewall, VPN, or appropriate network encryption. If end-to-end encryption on the backend hop is required, consider an HTTP Connector with HTTPS instead of AJP.
 
-## 6. Tích hợp bằng mod_proxy_ajp
+## 6. Integration via mod_proxy_ajp
 
-mod_proxy_ajp là module mở rộng của Apache HTTP Server, hoạt động cùng mod_proxy để chuyển request đến backend bằng AJP/1.3. Đây là cách tích hợp trực tiếp và tương đối gọn khi chỉ cần reverse proxy đến một Tomcat hoặc cấu hình proxy balancer.
+`mod_proxy_ajp` is an Apache HTTP Server extension module working alongside `mod_proxy` to forward requests to backends using AJP/1.3. It is a direct and relatively compact integration method when proxying to a single Tomcat or configuring a proxy balancer.
 
-### Bật module cần thiết
+### Enabling required modules
 
-Trên Apache HTTP Server, cần có mod_proxy và mod_proxy_ajp. Cách bật module tùy cách cài đặt Apache. Ví dụ:
+On Apache HTTP Server, both `mod_proxy` and `mod_proxy_ajp` are needed. How modules are enabled depends on the Apache installation. Example:
 
 ~~~apache
 LoadModule proxy_module modules/mod_proxy.so
 LoadModule proxy_ajp_module modules/mod_proxy_ajp.so
 ~~~
 
-Trên một số bản phân phối, các module này đã được nạp qua file cấu hình riêng. Kiểm tra danh sách module đang hoạt động trước khi thêm LoadModule để tránh nạp trùng.
+On some distributions, these modules are already loaded via dedicated config files. Check active modules before adding `LoadModule` to avoid duplicate loading.
 
-### Proxy một ứng dụng
+### Proxying an application
 
-Ví dụ Apache tiếp nhận URL /shop/ và chuyển đến Context /shop trên Tomcat:
+Example where Apache receives `/shop/` and forwards to Context `/shop` on Tomcat:
 
 ~~~apache
 ProxyPass        "/shop/" "ajp://127.0.0.1:8009/shop/" secret=REPLACE_WITH_LONG_RANDOM_ASCII_SECRET
 ~~~
 
-Đối với cấu hình giữ nguyên path ở proxy và backend, ProxyPassReverse thường không cần thiết vì AJP chuyển host gốc trong request. Chỉ dùng quy tắc rewrite response khi redirect hoặc URL public cần được sửa theo mapping cụ thể. Tài liệu mod_proxy_ajp cũng lưu ý secret trong ProxyPass được hỗ trợ từ Apache HTTP Server 2.4.42 trở lên. Xem [Apache HTTP Server mod_proxy_ajp](https://httpd.apache.org/docs/2.4/mod/mod_proxy_ajp.html).
+When preserving the same path on proxy and backend, `ProxyPassReverse` is often unnecessary because AJP forwards the original host in the request. Use response-rewriting rules only when redirects or public URLs require adjustment for a specific mapping. `mod_proxy_ajp` docs also note that the `secret` parameter in `ProxyPass` is supported starting in Apache HTTP Server 2.4.42. See [Apache HTTP Server mod_proxy_ajp](https://httpd.apache.org/docs/2.4/mod/mod_proxy_ajp.html).
 
-Secret trong ProxyPass phải khớp với secret trong AJP Connector của Tomcat. Nếu Apache HTTP Server cũ hơn 2.4.42 không hỗ trợ tham số secret trong ProxyPass, hãy nâng cấp Apache hoặc dùng một connector tương thích có hỗ trợ secret; không hạ bảo mật của Tomcat chỉ để làm cấu hình cũ hoạt động.
+The `secret` in `ProxyPass` must match the `secret` in Tomcat's AJP Connector. If Apache HTTP Server is older than 2.4.42 and lacks `ProxyPass` secret support, upgrade Apache or use a compatible connector supporting secrets; do not weaken Tomcat security just to make an old config work.
 
-### Định tuyến tài nguyên tĩnh
+### Routing static assets
 
-Một ProxyPass cho toàn bộ /shop/ sẽ chuyển mọi URL trong prefix đó sang Tomcat. Nếu Apache có DocumentRoot chứa một nhóm tài nguyên tĩnh độc lập, có thể đặt ngoại lệ trước quy tắc proxy tổng quát:
+A `ProxyPass` on `/shop/` forwards all URLs under that prefix to Tomcat. If Apache has a `DocumentRoot` holding a separate set of static assets, place an exclusion before the general proxy rule:
 
 ~~~apache
 ProxyPass "/shop/assets/" "!"
 ProxyPass "/shop/" "ajp://127.0.0.1:8009/shop/" secret=REPLACE_WITH_LONG_RANDOM_ASCII_SECRET
 ~~~
 
-Apache chỉ phục vụ đường dẫn assets nếu các file tương ứng thực sự tồn tại trong DocumentRoot hoặc Alias đã cấu hình. Quy tắc loại trừ phải đứng trước quy tắc ProxyPass tổng quát. Hãy kiểm thử mapping để bảo đảm không vô tình phục vụ WEB-INF, META-INF hoặc file cấu hình nội bộ của web application trực tiếp từ web server.
+Apache serves assets only if the corresponding files actually exist in `DocumentRoot` or a configured `Alias`. Exclusions must appear before the general `ProxyPass` rule. Test mappings to ensure `WEB-INF`, `META-INF`, or internal web application config files are never inadvertently served directly by the web server.
 
-Không cấu hình Apache thành open proxy. Chỉ định rõ backend đích, giới hạn proxy rule trong VirtualHost phù hợp và không cho client tùy ý quyết định hostname/port đích mà Apache sẽ kết nối.
+Do not configure Apache as an open proxy. Explicitly specify target backends, scope proxy rules within appropriate `VirtualHost` blocks, and never let clients arbitrarily dictate the destination hostname/port Apache connects to.
 
-## 7. Tích hợp bằng mod_jk
+## 7. Integration via mod_jk
 
-mod_jk là Apache Tomcat Connector (JK), một module riêng dùng để chuyển request từ web server đến Tomcat. Khác với mod_proxy_ajp, mod_jk sử dụng file workers.properties để định nghĩa worker, connection pool, route, timeout và load balancing.
+`mod_jk` is the Apache Tomcat Connector (JK), a separate module for forwarding requests from web servers to Tomcat. Unlike `mod_proxy_ajp`, `mod_jk` uses a `workers.properties` file to define workers, connection pools, routes, timeouts, and load balancing.
 
-Một worker đại diện cho một Tomcat instance có thể nhận request từ web server. Một Apache HTTP Server có thể cấu hình nhiều worker để phục vụ các context khác nhau hoặc cân bằng tải giữa nhiều Tomcat node. Xem [Apache Tomcat Connectors workers.properties reference](https://tomcat.apache.org/connectors-doc/reference/workers.html).
+A worker represents a Tomcat instance able to receive requests from the web server. One Apache HTTP Server can define multiple workers for different contexts or to load-balance across Tomcat nodes. See [Apache Tomcat Connectors workers.properties reference](https://tomcat.apache.org/connectors-doc/reference/workers.html).
 
-### Cấu hình một worker
+### Configuring a single worker
 
-Ví dụ file workers.properties:
+Example `workers.properties` file:
 
 ~~~properties
 worker.list=shopWorker
@@ -244,20 +244,20 @@ worker.shopWorker.socket_timeout=30
 worker.shopWorker.connection_pool_timeout=60
 ~~~
 
-Các thuộc tính:
+Attributes:
 
-- worker.list liệt kê worker mà JK được phép sử dụng.
-- type=ajp13 chọn AJP/1.3 worker.
-- host và port xác định địa chỉ AJP Connector của Tomcat.
-- secret là shared secret phải khớp với Connector.
-- socket_timeout đặt thời gian chờ I/O của kết nối theo giây.
-- connection_pool_timeout điều khiển thời gian giữ kết nối nhàn rỗi trong pool theo giây.
+- `worker.list` lists workers JK is permitted to use.
+- `type=ajp13` selects an AJP/1.3 worker.
+- `host` and `port` identify Tomcat's AJP Connector address.
+- `secret` is the shared secret matching the Connector.
+- `socket_timeout` sets the connection I/O wait timeout in seconds.
+- `connection_pool_timeout` controls how long idle connections stay in the pool in seconds.
 
-Giá trị timeout trong workers.properties có thể dùng đơn vị khác với thuộc tính Connector của Tomcat. Đặc biệt, socket_timeout của mod_jk là giây, trong khi connectionTimeout trong server.xml là millisecond. Không sao chép số nguyên giữa hai file mà không đổi đơn vị.
+Timeout values in `workers.properties` can use different units than Tomcat Connector attributes. Notably, `mod_jk`'s `socket_timeout` is in seconds, whereas `connectionTimeout` in `server.xml` is in milliseconds. Do not copy integers across the two files without converting units.
 
-### Cấu hình Apache HTTP Server với mod_jk
+### Configuring Apache HTTP Server with mod_jk
 
-Ví dụ:
+Example:
 
 ~~~apache
 LoadModule jk_module modules/mod_jk.so
@@ -270,15 +270,15 @@ JkMount /shop shopWorker
 JkMount /shop/* shopWorker
 ~~~
 
-JkWorkersFile chỉ định file worker, JkLogFile và JkLogLevel điều khiển log của mod_jk, còn JkMount ánh xạ URL pattern sang worker. Tên worker trong JkMount phải trùng với tên được định nghĩa trong workers.properties.
+`JkWorkersFile` points to the worker file, `JkLogFile` and `JkLogLevel` control `mod_jk` logging, and `JkMount` maps URL patterns to a worker. Worker names in `JkMount` must match those defined in `workers.properties`.
 
-Có thể dùng JkUnMount để loại trừ tài nguyên tĩnh khỏi worker và để Apache phục vụ trực tiếp, nhưng phải xác minh mapping cụ thể và cấu trúc tài nguyên của ứng dụng. Đừng để các file trong WEB-INF hoặc META-INF trở thành tài nguyên có thể truy cập trực tiếp từ web server.
+You can use `JkUnMount` to exclude static assets from a worker so Apache serves them directly, provided you verify the exact mapping and application asset layout. Ensure files inside `WEB-INF` or `META-INF` never become directly accessible from the web server.
 
-## 8. Cân bằng tải nhiều Tomcat bằng AJP
+## 8. Load balancing multiple Tomcats with AJP
 
-Khi có nhiều Tomcat instance, web server có thể phân phối request đến nhiều worker. Với mod_jk, worker kiểu lb đại diện cho nhóm worker AJP thật.
+With multiple Tomcat instances, the web server can distribute requests across several workers. In `mod_jk`, an `lb` worker represents a group of actual AJP workers.
 
-Ví dụ:
+Example:
 
 ~~~properties
 worker.list=shopLB
@@ -300,44 +300,44 @@ worker.shopLB.balance_workers=node1,node2
 worker.shopLB.sticky_session=true
 ~~~
 
-Trong Apache:
+In Apache:
 
 ~~~apache
 JkMount /shop shopLB
 JkMount /shop/* shopLB
 ~~~
 
-Trong Tomcat, đặt jvmRoute trên Engine để worker có thể định tuyến session nhất quán:
+In Tomcat, set `jvmRoute` on the `Engine` so workers can route sessions consistently:
 
 ~~~xml
 <Engine name="Catalina" defaultHost="localhost" jvmRoute="node1">
 ~~~
 
-Tomcat node thứ hai dùng jvmRoute="node2". Tên worker của mod_jk thường trùng với jvmRoute tương ứng. Khi bật sticky session, load balancer ưu tiên đưa request có session ID về đúng node đã tạo session.
+The second Tomcat node uses `jvmRoute="node2"`. `mod_jk` worker names usually match the corresponding `jvmRoute`. With sticky sessions enabled, the load balancer prefers routing requests carrying a session ID back to the node that created the session.
 
-Sticky session không đồng nghĩa với session replication. Nếu node chứa session bị lỗi, request có thể được chuyển sang node khác nhưng dữ liệu session trong bộ nhớ có thể mất. Muốn giữ session khi failover, cần thiết kế session replication, session persistence hoặc một cơ chế lưu trạng thái dùng chung phù hợp.
+Sticky sessions do not equal session replication. If the node holding a session fails, requests may fail over to another node, yet in-memory session data can be lost. To preserve sessions across failover, design session replication, session persistence, or an appropriate shared session store.
 
-### Những yếu tố cần cân nhắc khi cân bằng tải
+### Factors to evaluate when load balancing
 
-- **lbfactor:** Trọng số phân phối request giữa các worker.
-- **sticky_session:** Giữ request của cùng session ở cùng node.
-- **worker health:** Worker lỗi có thể bị loại khỏi luồng phân phối và được thử phục hồi sau đó.
-- **timeout/retry:** Cần phù hợp với thời gian xử lý ứng dụng và tránh retry request không idempotent một cách thiếu kiểm soát.
-- **session state:** Xác định rõ dữ liệu session được lưu ở đâu và hành vi khi node hỏng.
-- **connection pool:** Số kết nối từ web server đến Tomcat cần tương xứng với số thread và khả năng xử lý của backend.
+- **`lbfactor`:** request distribution weight across workers.
+- **`sticky_session`:** keeps requests for the same session on the same node.
+- **Worker health:** failing workers can be taken out of rotation and periodically retried for recovery.
+- **Timeouts/retries:** must match application processing durations and avoid recklessly retrying non-idempotent requests.
+- **Session state:** clearly determine where session data lives and behavior during node failure.
+- **Connection pool:** connections from web server to Tomcat must align with backend threads and processing capacity.
 
-Không đặt lbfactor, connection pool hay retry theo cảm tính. Hãy đo tải thực tế, latency, số request đồng thời, số connection AJP và thời gian xử lý trước khi điều chỉnh.
+Do not set `lbfactor`, connection pools, or retries by guesswork. Measure real load, latency, concurrent requests, AJP connections, and processing durations before tuning.
 
-## 9. packetSize và các tham số hiệu năng
+## 9. packetSize and performance parameters
 
-Thông thường, packetSize mặc định 8192 byte là đủ. Nếu request cần chuyển certificate chain hoặc dữ liệu metadata lớn, có thể phát sinh lỗi do giới hạn packet. Khi cần tăng packet size:
+Normally, the default `packetSize` of 8192 bytes is sufficient. If requests must carry large certificate chains or metadata, packet limit errors can occur. When increasing packet size is necessary:
 
-- packetSize của AJP Connector Tomcat và max_packet_size của mod_jk phải khớp nhau;
-- giá trị tối đa là 65536 byte;
-- mod_jk yêu cầu giá trị là bội số của 1024;
-- chỉ tăng khi log hoặc trace chứng minh giới hạn hiện tại là nguyên nhân.
+- `packetSize` on Tomcat's AJP Connector and `max_packet_size` in `mod_jk` must match;
+- maximum allowed value is 65536 bytes;
+- `mod_jk` requires values to be multiples of 1024;
+- increase only when logs or traces prove the current limit is the cause.
 
-Ví dụ nếu thật sự cần packet 16384 byte:
+Example if a 16384-byte packet is truly required:
 
 ~~~xml
 <Connector
@@ -349,161 +349,161 @@ Ví dụ nếu thật sự cần packet 16384 byte:
     packetSize="16384" />
 ~~~
 
-Và trong workers.properties:
+And in `workers.properties`:
 
 ~~~properties
 worker.shopWorker.max_packet_size=16384
 ~~~
 
-Không tăng packetSize chỉ để che lỗi cấu hình chứng chỉ hoặc request attribute. Giá trị lớn hơn có thể làm tăng lượng bộ nhớ cần thiết trên mỗi kết nối.
+Do not increase `packetSize` merely to mask certificate or request-attribute misconfigurations. Larger sizes increase memory needed per connection.
 
-### Thread và connection pool
+### Threads and connection pools
 
-AJP Connector có thể dùng thread pool nội bộ hoặc một Executor được chia sẻ. Nếu cấu hình Executor, các thuộc tính thread của Connector như maxThreads không còn quyết định pool thực thi request theo cách thông thường. Cần đọc cấu hình Executor và quan sát JMX để biết giới hạn thực tế.
+An AJP Connector can use an internal thread pool or a shared Executor. If an Executor is configured, Connector thread attributes like `maxThreads` no longer govern the execution pool directly. Inspect the Executor config and observe JMX to see effective limits.
 
-Connection pool ở Apache và thread pool ở Tomcat phải được thiết kế đồng bộ. Nếu Apache mở nhiều kết nối AJP hơn năng lực xử lý của Tomcat, request có thể chờ, queue tăng hoặc timeout. Nếu pool quá nhỏ, Apache có thể chờ một kết nối rảnh dù Tomcat vẫn còn khả năng xử lý.
+Apache's connection pool and Tomcat's thread pool must be sized coherently. If Apache opens more AJP connections than Tomcat can process, requests can wait, queues grow, or timeouts occur. If the pool is too small, Apache may wait for a free connection even when Tomcat still has headroom.
 
-Theo dõi tối thiểu:
+Monitor at a minimum:
 
-- số kết nối AJP hiện tại và tối đa;
-- số thread đang bận/nhàn rỗi;
-- request queue và thời gian chờ;
-- latency giữa Apache và Tomcat;
-- lỗi kết nối, reset và timeout;
-- CPU, heap, GC và I/O của Tomcat;
-- log lỗi từ mod_jk hoặc mod_proxy_ajp.
+- current and maximum AJP connections;
+- busy/idle threads;
+- request queues and wait times;
+- latency between Apache and Tomcat;
+- connection errors, resets, and timeouts;
+- Tomcat CPU, heap, GC, and I/O;
+- error logs from `mod_jk` or `mod_proxy_ajp`.
 
-## 10. Bảo mật AJP và bài học từ Ghostcat
+## 10. AJP security and lessons from Ghostcat
 
-AJP cần được xem là một kênh nội bộ có độ tin cậy cao. Tomcat có thể nhận từ AJP những thông tin do reverse proxy cung cấp, bao gồm địa chỉ client, trạng thái TLS và request attribute. Nếu kẻ tấn công truy cập trực tiếp được cổng AJP, họ có thể gửi dữ liệu giả mạo mà Tomcat vốn kỳ vọng chỉ đến từ web server tin cậy.
+AJP must be treated as a high-trust internal channel. Tomcat can accept metadata supplied by the reverse proxy over AJP, including client address, TLS state, and request attributes. If an attacker can reach the AJP port directly, they can inject forged metadata that Tomcat expects only from a trusted web server.
 
 ### CVE-2020-1938 (Ghostcat)
 
-Năm 2020, Apache Tomcat công bố lỗ hổng AJP Request Injection và khả năng Remote Code Execution được biết đến với tên Ghostcat, CVE-2020-1938. Trong các cấu hình bị ảnh hưởng, kẻ tấn công truy cập được AJP Connector có thể đọc file trong web application, bao gồm một số tài nguyên nội bộ như WEB-INF/META-INF, hoặc khiến file trong ứng dụng được xử lý như JSP. Khả năng thực thi mã còn phụ thuộc điều kiện triển khai, chẳng hạn khả năng upload file vào web application.
+In 2020, Apache Tomcat disclosed an AJP Request Injection vulnerability with potential Remote Code Execution known as Ghostcat, CVE-2020-1938. In affected configurations, an attacker able to reach the AJP Connector could read files inside a web application—including internal resources like `WEB-INF`/`META-INF`—or cause files within the application to be processed as JSPs. Code execution depended on deployment conditions, such as the ability to upload files into the web application.
 
-Apache ghi nhận bản sửa cho Tomcat 9.0.31; các nhánh khác có bản sửa tương ứng. Tài liệu bảo mật nêu nguyên nhân rủi ro lớn là AJP Connector cũ lắng nghe trên tất cả địa chỉ cấu hình và tin cậy request từ kết nối AJP. Xem [Apache Tomcat 9 security advisories](https://tomcat.apache.org/security-9.html).
+Apache released fixes in Tomcat 9.0.31, with corresponding fixes across other branches. Security advisories noted a major risk factor was legacy AJP Connectors listening on all configured addresses and trusting incoming AJP requests. See [Apache Tomcat 9 security advisories](https://tomcat.apache.org/security-9.html).
 
-Bài học vận hành:
+Operational lessons:
 
-1. Tắt AJP Connector nếu ứng dụng không cần AJP.
-2. Nâng cấp Tomcat lên bản vá được hỗ trợ mới nhất trong nhánh đang sử dụng.
-3. Bind Connector vào loopback hoặc private interface cụ thể.
-4. Dùng secret và giữ secret đồng bộ giữa Tomcat và worker.
-5. Firewall chỉ cho phép web server được phép truy cập cổng AJP.
-6. Không để cổng AJP truy cập từ Internet hoặc mạng người dùng không tin cậy.
-7. Giữ allowedRequestAttributesPattern ở phạm vi hẹp.
-8. Kiểm tra access log, network flow và log Connector để phát hiện kết nối bất thường.
+1. Disable the AJP Connector if the application does not need AJP.
+2. Upgrade Tomcat to the latest supported patched release in your branch.
+3. Bind the Connector to loopback or a specific private interface.
+4. Use a `secret` and keep it synchronized between Tomcat and workers.
+5. Firewall the AJP port to allow only authorized web servers.
+6. Never expose the AJP port to the Internet or untrusted user networks.
+7. Keep `allowedRequestAttributesPattern` narrow.
+8. Inspect access logs, network flows, and Connector logs for anomalous connections.
 
-### Secret không thay thế network isolation
+### A secret does not replace network isolation
 
-Secret xác thực worker, nhưng AJP vẫn là giao thức rõ. Người có thể quan sát traffic có thể nhìn thấy secret. Do đó:
+A secret authenticates the worker, yet AJP remains a cleartext protocol. Anyone able to sniff traffic can observe the secret. Therefore:
 
-- không truyền AJP qua mạng công cộng;
-- nếu kết nối qua nhiều subnet, giới hạn bằng firewall/ACL và dùng mạng riêng hoặc tunnel bảo vệ;
-- dùng secret riêng cho từng môi trường, không dùng chung development/staging/production;
-- thay secret khi có nghi ngờ bị lộ;
-- không đưa secret vào URL, log, ticket hoặc tài liệu công khai.
+- do not transmit AJP over public networks;
+- if crossing subnets, restrict via firewalls/ACLs and use private networks or encrypted tunnels;
+- use distinct secrets per environment; never share across development/staging/production;
+- rotate secrets upon any suspicion of exposure;
+- never put secrets into URLs, logs, tickets, or public docs.
 
-Tài liệu bảo mật Tomcat khuyến nghị AJP Connector chỉ nên sử dụng trên mạng tin cậy. Nếu phải dùng trên mạng không tin cậy, secret chỉ giới hạn client được phép nhưng không che giấu secret khỏi người quan sát traffic. Xem [Tomcat 11 Security Considerations](https://tomcat.apache.org/tomcat-11.0-doc/security-howto.html).
+Tomcat security documentation recommends using the AJP Connector only on trusted networks. On untrusted networks, a secret limits authorized clients but does not hide the secret from network observers. See [Tomcat 11 Security Considerations](https://tomcat.apache.org/tomcat-11.0-doc/security-howto.html).
 
-## 11. Những lỗi cấu hình thường gặp
+## 11. Common configuration errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to check |
 |---|---|---|
-| Tomcat không khởi động AJP Connector | secretRequired=true nhưng secret chưa khai báo hoặc rỗng | Kiểm tra server.xml và startup log |
-| Apache báo 502/503 hoặc backend unavailable | AJP port không mở, sai IP/port, firewall hoặc Tomcat chưa chạy | Kiểm tra listener và kết nối TCP từ Apache |
-| Request bị 403 | Secret không khớp hoặc request attribute tùy chỉnh không được phép | So khớp secret hai đầu; xem log và xác định attribute |
-| Request bị 404 | JkMount/ProxyPass không khớp path hoặc Context path sai | So sánh URL public, path backend và mapping |
-| Redirect quay vòng hoặc URL trả về sai scheme | Tomcat không nhận metadata HTTPS hoặc proxyName/proxyPort sai | Kiểm tra is_ssl, scheme, secure và proxy support |
-| Session thay đổi node liên tục | jvmRoute và worker route không khớp hoặc sticky session chưa bật | Kiểm tra JSESSIONID suffix, jvmRoute và worker config |
-| Mất session khi node lỗi | Chỉ có sticky session, chưa có replication/persistence | Kiểm tra Session Manager và thiết kế failover |
-| Lỗi certificate chain hoặc packet quá lớn | packetSize khác max_packet_size hoặc quá nhỏ | Đồng bộ packetSize hai đầu khi có bằng chứng |
-| Kết nối bị reset ngẫu nhiên | Firewall đóng idle connection, timeout lệch hoặc pool tái sử dụng socket cũ | So sánh keepAliveTimeout, connection_pool_timeout và firewall idle timeout |
-| Tomcat có nhiều thread chờ AJP | Apache giữ nhiều connection hoặc pool/thread sizing không hợp lý | Theo dõi connection pool, maxThreads và tải thực tế |
+| Tomcat fails to start AJP Connector | `secretRequired=true` without a non-empty `secret` | Inspect `server.xml` and startup logs |
+| Apache reports 502/503 or backend unavailable | AJP port closed, wrong IP/port, firewall, or Tomcat down | Check listener and TCP connectivity from Apache |
+| Requests return 403 | Mismatched secret or disallowed custom request attribute | Compare secrets on both ends; check logs and identify attributes |
+| Requests return 404 | `JkMount`/`ProxyPass` path mismatch or wrong Context path | Compare public URL, backend path, and mappings |
+| Redirect loops or wrong scheme in URLs | Tomcat misses HTTPS metadata or wrong `proxyName`/`proxyPort` | Check `is_ssl`, `scheme`, `secure`, and proxy support |
+| Sessions bounce between nodes constantly | `jvmRoute` and worker route mismatch or sticky session disabled | Check `JSESSIONID` suffix, `jvmRoute`, and worker config |
+| Sessions lost on node failure | Sticky sessions enabled without replication/persistence | Check Session Manager and failover design |
+| Certificate chain or oversized packet errors | `packetSize` differs from `max_packet_size` or too small | Align `packetSize` on both ends when evidenced |
+| Random connection resets | Firewall closes idle connections, mismatched timeouts, or stale pooled sockets | Compare `keepAliveTimeout`, `connection_pool_timeout`, and firewall idle timeout |
+| Tomcat shows many threads waiting on AJP | Apache holds many connections or pool/thread sizing is misaligned | Monitor connection pools, `maxThreads`, and real load |
 
-### Kiểm tra listener trên Linux
+### Checking listener on Linux
 
 ~~~bash
 ss -lntp | grep 8009
 ~~~
 
-Kết quả cần cho thấy Tomcat chỉ lắng nghe trên địa chỉ dự kiến, ví dụ 127.0.0.1:8009 hoặc private IP cụ thể. Nếu thấy 0.0.0.0:8009 hay [::]:8009, hãy xác minh điều đó có chủ đích và được firewall bảo vệ.
+Output should confirm Tomcat listens only on the intended address, such as `127.0.0.1:8009` or a specific private IP. If you see `0.0.0.0:8009` or `[::]:8009`, verify that it is intentional and firewall-protected.
 
-### Kiểm tra kết nối TCP từ Apache
+### Checking TCP connectivity from Apache
 
 ~~~bash
 nc -vz 127.0.0.1 8009
 ~~~
 
-Lệnh này chỉ xác minh TCP port có thể kết nối. Nó không xác nhận AJP handshake, shared secret hay request mapping hoạt động. Không dùng trình duyệt hoặc curl HTTP để gửi request trực tiếp đến cổng AJP; AJP là giao thức packet riêng.
+This command only verifies TCP reachability. It does not confirm the AJP handshake, shared secret, or request mappings work. Do not use a browser or HTTP `curl` directly against the AJP port; AJP uses its own packet protocol.
 
-Trên Windows PowerShell, có thể kiểm tra TCP reachability bằng:
+On Windows PowerShell, test TCP reachability with:
 
 ~~~powershell
 Test-NetConnection -ComputerName 127.0.0.1 -Port 8009
 ~~~
 
-Tiếp theo, xem log của Apache/mod_jk và Tomcat. Với mod_jk, kiểm tra mod_jk log level và worker status; với mod_proxy_ajp, xem error log của Apache; với Tomcat, kiểm tra catalina log và trạng thái Connector.
+Next, check Apache/`mod_jk` and Tomcat logs. For `mod_jk`, inspect `mod_jk` log level and worker status; for `mod_proxy_ajp`, inspect Apache's error log; for Tomcat, inspect Catalina logs and Connector status.
 
-## 12. Quy trình triển khai AJP an toàn
+## 12. Safe AJP deployment procedure
 
-Một lần triển khai nên được thực hiện theo từng bước có thể xác minh:
+Rollouts should proceed through verifiable steps:
 
-1. Xác nhận AJP thực sự cần thiết và chọn mod_proxy_ajp hoặc mod_jk.
-2. Xác nhận phiên bản Tomcat, Apache HTTP Server và module connector hỗ trợ nhau.
-3. Tạo secret ASCII ngẫu nhiên và phân phối an toàn đến cả hai đầu.
-4. Cấu hình AJP Connector với address, port, secretRequired và secret phù hợp.
-5. Cấu hình firewall chỉ cho phép nguồn Apache đến cổng AJP.
-6. Cấu hình worker hoặc ProxyPass đúng context path.
-7. Xác nhận TLS được kết thúc ở đúng nơi và Tomcat nhận scheme/secure chính xác.
-8. Kiểm tra cấu hình cú pháp của Apache và Tomcat trước khi restart/reload.
-9. Khởi động Tomcat, kiểm tra AJP Connector và log.
-10. Gửi request qua hostname công khai và xác minh status, redirect, cookie, session và log.
-11. Kiểm tra trực tiếp từ mạng không được phép rằng cổng AJP không thể truy cập.
-12. Theo dõi connection, thread, latency và error rate sau triển khai.
+1. Confirm AJP is genuinely required and choose `mod_proxy_ajp` or `mod_jk`.
+2. Confirm Tomcat, Apache HTTP Server, and connector module versions are compatible.
+3. Generate a random ASCII secret and distribute it securely to both ends.
+4. Configure the AJP Connector with appropriate `address`, `port`, `secretRequired`, and `secret`.
+5. Configure firewalls allowing only Apache sources to reach the AJP port.
+6. Configure workers or `ProxyPass` matching the target context paths.
+7. Confirm TLS terminates at the right point and Tomcat sees accurate `scheme`/`secure` state.
+8. Validate Apache and Tomcat config syntax before restarting/reloading.
+9. Start Tomcat, inspect AJP Connector status and logs.
+10. Send requests via the public hostname and verify status codes, redirects, cookies, sessions, and logs.
+11. Verify directly from an unauthorized network that the AJP port is unreachable.
+12. Monitor connections, threads, latency, and error rates after deployment.
 
-Không bỏ bước kiểm tra từ mạng không được phép. Một Connector có secret nhưng bind public vẫn làm tăng bề mặt tấn công và để lộ metadata nhạy cảm trên đường truyền.
+Do not skip testing from unauthorized networks. A secret-protected Connector bound publicly still widens the attack surface and leaks sensitive metadata on the wire.
 
-## 13. Khi nào nên dùng AJP và khi nào nên dùng HTTP reverse proxy?
+## 13. When to use AJP vs. HTTP reverse proxy?
 
-| Bối cảnh | Lựa chọn nên đánh giá |
+| Context | Option to evaluate |
 |---|---|
-| Apache HTTP Server và Tomcat cùng máy, hệ thống hiện tại đã dùng AJP | AJP loopback với secret có thể phù hợp |
-| Apache và Tomcat ở hai máy trong mạng riêng | AJP qua private network, firewall và secret; hoặc HTTP backend TLS |
-| Cần mã hóa chặng giữa proxy và Tomcat | HTTP Connector với HTTPS hoặc tunnel bảo vệ mạng |
-| Nhiều loại reverse proxy khác nhau | HTTP reverse proxy thường dễ tích hợp hơn |
-| Đã có mod_jk và cần sticky session/worker management | Tiếp tục mod_jk nếu có quy trình bảo trì và phiên bản được hỗ trợ |
-| Chỉ cần proxy một backend đơn giản từ Apache 2.4.42+ | mod_proxy_ajp có thể đáp ứng |
-| Không có yêu cầu cụ thể của AJP | Ưu tiên xem xét HTTP Connector |
+| Apache HTTP Server and Tomcat on same host; system already uses AJP | Loopback AJP with secret may fit |
+| Apache and Tomcat on two hosts in a private network | AJP over private network with firewall and secret; or HTTPS HTTP backend |
+| Encryption needed on proxy-to-Tomcat hop | HTTP Connector with HTTPS or encrypted network tunnel |
+| Multiple types of reverse proxies | HTTP reverse proxy is usually easier to integrate |
+| Existing `mod_jk` needing sticky sessions/worker management | Continue with `mod_jk` if maintained and on supported versions |
+| Simple single-backend proxy from Apache 2.4.42+ | `mod_proxy_ajp` can fit cleanly |
+| No AJP-specific requirement | Prefer evaluating HTTP Connector first |
 
-Lựa chọn cuối cùng cần dựa trên khả năng bảo vệ network, phiên bản module, yêu cầu vận hành và khả năng quan sát. AJP không tự làm ứng dụng nhanh hơn trong mọi tình huống; cần benchmark theo workload và kiến trúc thực tế.
+The final choice should rest on network protection capabilities, module versions, operational requirements, and observability. AJP does not automatically make applications faster in every scenario; benchmark against real workloads and architecture.
 
-## 14. Checklist vận hành
+## 14. Operations checklist
 
-- [ ] Đã xác định rõ lý do cần AJP thay cho HTTP reverse proxy.
-- [ ] Tomcat và Apache/module đang dùng phiên bản được hỗ trợ.
-- [ ] AJP Connector chỉ bind vào loopback hoặc private interface đã định.
-- [ ] Firewall chỉ cho phép web server tin cậy truy cập port AJP.
-- [ ] secretRequired và secret được cấu hình đúng theo phiên bản Tomcat.
-- [ ] Shared secret khớp giữa Tomcat và mod_proxy_ajp/mod_jk.
-- [ ] Secret được lưu trong nơi quản lý bí mật và không xuất hiện trong log/repository công khai.
-- [ ] allowedRequestAttributesPattern chỉ cho phép tên attribute thực sự cần.
-- [ ] TLS public được cấu hình ở web server; Tomcat nhận diện đúng scheme và secure state.
-- [ ] ProxyPass/JkMount khớp context path và không mở thành open proxy.
-- [ ] packetSize và max_packet_size khớp nếu đã thay đổi.
-- [ ] jvmRoute, worker route và sticky session được cấu hình đồng bộ nếu có load balancing.
-- [ ] Có thiết kế session replication/persistence nếu cần giữ session khi failover.
-- [ ] Log Apache, mod_jk và Tomcat đủ để chẩn đoán lỗi kết nối.
-- [ ] Đã kiểm tra TCP reachability và thử request qua web server.
-- [ ] Đã xác nhận mạng không tin cậy không truy cập được cổng AJP.
+- [ ] Clearly justified why AJP is needed instead of an HTTP reverse proxy.
+- [ ] Tomcat and Apache/modules run supported versions.
+- [ ] AJP Connector binds only to loopback or a defined private interface.
+- [ ] Firewall allows only trusted web servers to access the AJP port.
+- [ ] `secretRequired` and `secret` configured properly per Tomcat version.
+- [ ] Shared secret matches between Tomcat and `mod_proxy_ajp`/`mod_jk`.
+- [ ] Secret stored in secret management and absent from logs/public repositories.
+- [ ] `allowedRequestAttributesPattern` permits only strictly needed attribute names.
+- [ ] Public TLS configured on web server; Tomcat recognizes accurate `scheme` and `secure` state.
+- [ ] `ProxyPass`/`JkMount` matches context paths and does not create an open proxy.
+- [ ] `packetSize` and `max_packet_size` match if modified.
+- [ ] `jvmRoute`, worker routes, and sticky sessions aligned if load-balancing.
+- [ ] Session replication/persistence designed if sessions must survive failover.
+- [ ] Apache, `mod_jk`, and Tomcat logs suffice to diagnose connection errors.
+- [ ] Tested TCP reachability and end-to-end requests through the web server.
+- [ ] Confirmed untrusted networks cannot reach the AJP port.
 
-## Kết luận
+## Conclusion
 
-AJP Connector cho phép Apache HTTP Server chuyển request đến Tomcat bằng giao thức AJP/1.3. Apache có thể xử lý TLS và nội dung tĩnh ở phía trước, trong khi Tomcat tập trung thực thi Servlet và ứng dụng Java. Có hai cách tích hợp phổ biến: mod_proxy_ajp cho cấu hình reverse proxy gọn và mod_jk cho worker, mapping và load balancing chuyên biệt.
+The AJP Connector lets Apache HTTP Server forward requests to Tomcat over the AJP/1.3 protocol. Apache can handle TLS and static assets up front while Tomcat focuses on executing Servlets and Java applications. Two common integration methods exist: `mod_proxy_ajp` for compact reverse proxy setups and `mod_jk` for dedicated workers, mappings, and load balancing.
 
-Điều quan trọng nhất khi vận hành AJP là kiểm soát ranh giới tin cậy. Hãy bind vào địa chỉ nội bộ, giới hạn firewall, dùng shared secret, giữ request attribute trong phạm vi cần thiết, đồng bộ cấu hình hai đầu và kiểm tra phiên bản Tomcat đã vá bảo mật. Nếu không cần AJP hoặc cần mã hóa chặng backend, HTTP reverse proxy qua TLS có thể là lựa chọn phù hợp hơn.
+The most important aspect of operating AJP is enforcing the trust boundary. Bind to internal addresses, enforce firewalls, require a shared secret, keep request attributes tightly scoped, synchronize settings on both ends, and keep Tomcat patched against security advisories. If AJP is unnecessary or the backend hop requires encryption, an HTTP reverse proxy over TLS may be a better fit.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Tomcat 11.0 - AJP Connector Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/ajp.html)
 - [Apache Tomcat 11.0 - Security Considerations](https://tomcat.apache.org/tomcat-11.0-doc/security-howto.html)

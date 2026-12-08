@@ -1,70 +1,70 @@
-# Duyệt thay đổi SQL và thực thi schema migration có kiểm soát trên Alibaba Cloud
+# Reviewing SQL Changes and Executing Controlled Schema Migrations on Alibaba Cloud
 
-> **Chương:** Quản trị và di chuyển dữ liệu  
-> **Mô-đun:** `CLOUD_PROVIDERS_ALIBABA`  
-> **Phạm vi:** Quản trị việc thay đổi cấu trúc cơ sở dữ liệu quan hệ phục vụ các ứng dụng Java/Spring Boot chạy trên Alibaba Cloud. Bài sử dụng **Alibaba Cloud Data Management (DMS)**, **ApsaraDB RDS for MySQL/PostgreSQL**, quy trình Git/CI/CD, **Flyway/Liquibase** và các phương pháp migration giảm rủi ro. Các nguồn RDS, OSS, ECS/ACK/SAE và hệ thống quan sát được đặt trong bối cảnh vận hành ứng dụng an toàn, mở rộng được và có chi phí kiểm soát.
+> **Chapter:** Data Governance and Migration  
+> **Module:** `CLOUD_PROVIDERS_ALIBABA`  
+> **Scope:** Governing relational database schema changes serving Java/Spring Boot applications on Alibaba Cloud. This lesson covers **Alibaba Cloud Data Management (DMS)**, **ApsaraDB RDS for MySQL/PostgreSQL**, Git/CI/CD workflows, **Flyway/Liquibase**, and risk-reducing migration techniques. RDS, OSS, ECS/ACK/SAE, and observability systems are framed around secure, scalable, and cost-controlled application operations.
 
-## 1. Bài toán: một câu SQL có thể ảnh hưởng cả hệ thống
+## 1. Problem Statement: One SQL Statement Can Impact the Entire System
 
-Nhóm phát triển cần đổi tên cột `customer_name` thành `buyer_name` trong bảng đơn hàng. Một developer chạy:
+A development team needs to rename column `customer_name` to `buyer_name` in the orders table. A developer writes:
 
 ```sql
--- MINH HỌA RỦI RO; KHÔNG CHẠY TRÊN PRODUCTION.
+-- RISK ILLUSTRATION; DO NOT RUN IN PRODUCTION.
 ALTER TABLE orders
   CHANGE COLUMN customer_name buyer_name VARCHAR(200) NOT NULL;
 ```
 
-Môi trường dev chỉ có vài trăm dòng nên câu lệnh hoàn thành nhanh. Nhưng production có hàng chục triệu đơn hàng, các phiên bản Spring Boot cũ vẫn sử dụng `customer_name`, các báo cáo chạy truy vấn trực tiếp và ứng dụng có traffic 24/7. Hậu quả có thể là:
+In dev with a few hundred rows, it finishes instantly. Yet production holds tens of millions of orders, older Spring Boot replicas still query `customer_name`, reports hit the table directly, and traffic runs 24/7. Consequences can include:
 
-- API của phiên bản cũ báo lỗi vì column không tồn tại.
-- Một DDL đợi **metadata lock** khiến ghi/đọc xếp hàng.
-- Rebuild table/index làm tăng CPU, I/O, dung lượng tạm và replication lag.
-- Đang rollback app nhưng schema đã thay đổi và không thể “quay lại” tự động.
-- Các job DataWorks/BI hoặc CDC/Data Transmission Service (DTS) phụ thuộc schema cũ bị lỗi.
-- Người thực hiện không có change ticket, backup/restore plan hoặc bản ghi phê duyệt.
+- Older API builds fail with unknown-column errors.
+- DDL waits on a **metadata lock**, queuing subsequent reads and writes behind it.
+- Table/index rebuilds spike CPU, I/O, temp storage, and replication lag.
+- App rollbacks fail because the schema already changed and cannot auto-revert.
+- DataWorks/BI jobs or CDC/Data Transmission Service (DTS) pipelines relying on the old schema break.
+- The operator lacks a change ticket, backup/restore plan, or approval audit.
 
-Một câu SQL hợp lệ về cú pháp **không đồng nghĩa** một thay đổi có thể thực thi an toàn trong sản xuất.
+A syntactically valid SQL statement **does not mean** it is safe to execute in production.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-1. Phân biệt SQL review, change approval, SQL execution, migration versioning và recovery.
-2. Hiểu vai trò của **Alibaba Cloud DMS** và những phần vẫn do RDS, CI/CD, Flyway/Liquibase và ứng dụng đảm nhiệm.
-3. Thiết kế quy trình đề nghị → review → kiểm thử → phê duyệt → thực thi → kiểm chứng → audit.
-4. Đọc rủi ro của DDL trên MySQL/PostgreSQL: locks, implicit commit, online DDL, table rewrite, indexes và replication.
-5. Áp dụng **expand–backfill–contract** để thay schema không cắt đứt các phiên bản ứng dụng đang chạy.
-6. Viết migration có thứ tự, tái lập được, không chứa secrets và không phụ thuộc thao tác SQL thủ công không ghi lịch sử.
-7. Thiết kế preflight, backup/PITR, rollback, kill-switch về mặt vận hành và runbook cho sự cố.
-8. Theo dõi SLO, performance, backup, bảo mật, quyền hạn và chi phí trong giai đoạn thay đổi.
-9. Thực hành với dữ liệu giả lập trước khi dùng quy trình phù hợp lên môi trường thật.
+1. Distinguish SQL review, change approval, SQL execution, migration versioning, and recovery.
+2. Understand **Alibaba Cloud DMS**’s role versus responsibilities remaining with RDS, CI/CD, Flyway/Liquibase, and applications.
+3. Design an end-to-end flow: proposal → review → testing → approval → execution → verification → audit.
+4. Assess DDL risks on MySQL/PostgreSQL: locks, implicit commits, online DDL, table rewrites, indexes, and replication.
+5. Apply **expand–backfill–contract** to evolve schemas without breaking live application versions.
+6. Author ordered, reproducible migrations free of secrets and untracked manual SQL edits.
+7. Design preflight checks, backup/PITR, rollback, operational kill-switches, and incident runbooks.
+8. Monitor SLOs, performance, backups, security, permissions, and costs across the change window.
+9. Practice with synthetic data before applying proper workflows to live environments.
 
-**Giới hạn phiên bản:** DMS có những tính năng như quản lý instance/cơ sở dữ liệu, kiểm tra SQL, workflow thay đổi và audit tùy **edition, Region, engine, phiên bản dịch vụ, quyền và cấu hình tổ chức**. Tên menu, cấp kiểm soát SQL và hành vi DDL chính xác có thể thay đổi. Ví dụ trong bài là **quy trình kỹ thuật tham chiếu**, không khẳng định một nút Console hay OpenAPI có mặt ở mọi DMS account.
+**Version limitations:** DMS features covering instance/DB management, SQL checks, change workflows, and auditing vary by **edition, Region, engine, service version, permissions, and organizational settings**. Exact menu names, SQL control levels, and DDL behavior may differ. Examples here are **reference technical workflows**, never guaranteeing a specific Console button or OpenAPI exists in every DMS account.
 
-## 2. Bốn khái niệm phải phân biệt
+## 2. Four Concepts to Distinguish
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Core Question | Example |
 | --- | --- | --- |
-| **SQL review** | Câu lệnh có hợp lệ, an toàn và đúng quy tắc không? | Phát hiện `DROP TABLE`, `UPDATE` thiếu `WHERE` |
-| **Change approval** | Ai cho phép thay đổi, lúc nào và trên môi trường nào? | DBA, chủ sở hữu dữ liệu, SRE phê duyệt ticket |
-| **Schema migration** | Làm thế nào đưa schema từ version cũ sang version mới có kiểm soát? | `V3__add_buyer_name.sql` |
-| **Execution and verification** | Câu lệnh có thực thi thành công, dữ liệu và ứng dụng còn đúng không? | DDL status, locks, API 5xx, kiểm tra schema |
+| **SQL review** | Is the statement valid, safe, and compliant with rules? | Catching `DROP TABLE` or `UPDATE` missing `WHERE` |
+| **Change approval** | Who authorizes the change, when, and in which environment? | DBA, Data Owner, SRE approving the ticket |
+| **Schema migration** | How do we transition schema versions cleanly? | `V3__add_buyer_name.sql` |
+| **Execution and verification** | Did it run cleanly, and do data and apps still work? | DDL status, locks, API 5xx, schema checks |
 
-**SQL review** không thay thế **approval**, approval không bảo đảm DDL an toàn, và Flyway ghi migration thành công không chứng minh request nghiệp vụ hoạt động đúng.
+**SQL review** does not replace **approval**, approval does not make unsafe DDL safe, and Flyway logging a successful migration does not prove business requests succeed.
 
-### 2.1. SQL thuộc loại nào?
+### 2.1. Which Kind of SQL Is It?
 
-- **DDL:** `CREATE`, `ALTER`, `DROP`, `TRUNCATE`; thay cấu trúc, có thể lock/rewrite.
-- **DML:** `INSERT`, `UPDATE`, `DELETE`; thay bản ghi, có thể phát sinh transaction/replication load.
-- **DCL:** `GRANT`, `REVOKE`; thay quyền.
-- **TCL:** `COMMIT`, `ROLLBACK`, `SAVEPOINT`; quản lý transaction theo engine.
-- **Session/parameter:** `SET`, thay timeout/timezone/sql mode; có thể ảnh hưởng runtime và consistency.
+- **DDL:** `CREATE`, `ALTER`, `DROP`, `TRUNCATE`; mutates structure, risking locks/rewrites.
+- **DML:** `INSERT`, `UPDATE`, `DELETE`; mutates rows, generating transaction/replication load.
+- **DCL:** `GRANT`, `REVOKE`; modifies permissions.
+- **TCL:** `COMMIT`, `ROLLBACK`, `SAVEPOINT`; controls transactions per engine.
+- **Session/parameter:** `SET`, altering timeouts/timezones/`sql_mode`; impacts runtime and consistency.
 
-Bài tập trung **DDL/schema migration**, nhưng quy trình duyệt phải nhận diện SQL dữ liệu và quyền vì một migration có thể chứa backfill DML hoặc tác động đến user/schema permissions.
+This lesson focuses on **DDL/schema migration**, yet review processes must also catch data SQL and grant edits since migrations often bundle backfill DML or permission changes.
 
-### 2.2. Database schema khác application binary
+### 2.2. Database Schemas Differ from Application Binaries
 
-Phiên bản Spring Boot được triển khai trên SAE/ACK/ECS có thể có nhiều replicas và đang rollout đồng thời. Schema RDS là tài nguyên chia sẻ. Nếu chỉ thay binary rồi thay schema theo kiểu “ngắt tất cả, đổi một lần” có thể không đáp ứng SLO. Cần thiết kế **compatibility window** giữa phiên bản code cũ/mới và schema trong vài đợt release.
+Spring Boot on SAE/ACK/ECS runs multiple replicas rolling out concurrently, while RDS schemas are shared state. Stopping everything to flip binary and schema together rarely meets SLOs. Design a **compatibility window** letting old and new code coexist across releases.
 
-## 3. Vị trí của DMS trong hệ sinh thái Alibaba Cloud
+## 3. Where DMS Fits in the Alibaba Cloud Ecosystem
 
 ```mermaid
 flowchart TD
@@ -72,8 +72,8 @@ flowchart TD
     CI --> Ticket["Change request / DMS workflow\nwhere supported"]
     Owner["Data owner / DBA / Security"] --> Ticket
     Ticket --> Gate{"Reviewed + approved?"}
-    Gate -->|Không| Revise["Reject / revise"]
-    Gate -->|Có| Exec["Controlled execution\nDMS or approved deploy path"]
+    Gate -->|No| Revise["Reject / revise"]
+    Gate -->|Yes| Exec["Controlled execution\nDMS or approved deploy path"]
     Exec --> RDS[("Alibaba Cloud RDS\nMySQL / PostgreSQL")]
     RDS --> App["Spring Boot apps\nECS / SAE / ACK"]
     RDS --> CDC["DTS / ETL / BI consumers"]
@@ -81,82 +81,82 @@ flowchart TD
     RDS -. "Backups / restore" .-> Recovery["RDS backups / PITR\nif configured"]
 ```
 
-**DMS** là lớp quản lý và hỗ trợ điều phối kiểm soát thay đổi dữ liệu/SQL được sản phẩm cung cấp. **RDS** là nơi SQL thực sự tác động đến engine; **Flyway/Liquibase** là công cụ version hóa/thực thi migration trong quá trình phát hành; **DTS** phục vụ truyền/đồng bộ dữ liệu, không đồng nghĩa DMS và cũng không thay SQL review.
+**DMS** provides managed SQL/data change orchestration and governance. **RDS** executes SQL against the database engine; **Flyway/Liquibase** version and apply migrations in releases; **DTS** transfers/synchronizes data and is neither DMS nor a substitute for SQL review.
 
-### 3.1. DMS không là “một bộ phận chịu mọi rủi ro”
+### 3.1. DMS Does Not Eliminate All Risk
 
-Một thay đổi có thể được DMS xem là hợp lệ nhưng vẫn làm ứng dụng cũ hỏng vì code chưa tương thích. Review tĩnh không thể dự đoán hoàn toàn:
+A statement marked valid by DMS can still break legacy app builds. Static reviews cannot fully predict:
 
-- Tải thực và phân bố dữ liệu.
-- Metadata locks do transaction dài.
-- Số lượng index và ảnh hưởng DDL tới replica.
-- Schema dependencies ở application hoặc BI.
-- Độ trễ CDC và RDS HA/failover.
-- Việc rollback app tương tác với schema mới.
+- Live traffic and data skew.
+- Metadata locks held by long transactions.
+- Index counts and DDL lag on read replicas.
+- Hidden schema dependencies in apps or BI.
+- CDC latency and RDS HA/failovers.
+- App rollbacks colliding with new schemas.
 
-Vì vậy cần kết hợp rule-based review, test bằng dữ liệu đủ gần production, vận hành có giám sát và người phê duyệt hiểu nghiệp vụ.
+Pair rule-based reviews with production-like staging tests, monitored execution, and domain-aware approvers.
 
-### 3.2. Đừng giả định tự động hóa của DMS giống nhau ở mọi edition
+### 3.2. Never Assume DMS Automation Is Identical Across Editions
 
-Một số khả năng có thể mang tên SQL Review/SQL Audit, Database DevOps, Data Change, Schema Design hoặc Change Ticket tùy tài liệu sản phẩm hiện hành. Chỉ mô tả chức năng **khi đã xác minh DMS instance/engine đang dùng có hỗ trợ**. Không tự tạo payload OpenAPI từ tên màn hình, không khẳng định DMS tự có canary DDL/rollback DDL tự động.
+Capabilities may appear under SQL Review/SQL Audit, Database DevOps, Data Change, Schema Design, or Change Ticket depending on product docs. Describe features **only after confirming support on your exact DMS instance/engine**. Never invent OpenAPI payloads from UI labels or assume DMS offers automatic canary DDL or automatic DDL rollback.
 
-## 4. Nguyên tắc kiểm soát thay đổi
+## 4. Change Control Principles
 
-Một thay đổi production đáng tin cần trả lời:
+Every trustworthy production change must answer:
 
-1. **Why:** lý do nghiệp vụ và kết quả mong muốn?
-2. **What:** SQL/schema diff/data backfill nào?
-3. **Where:** account, Region, VPC/RDS instance, DB/schema, environment nào?
-4. **When:** maintenance/change window, dependencies và giờ cao điểm?
-5. **Who:** tác giả, reviewer, approver, executor, on-call, owner?
-6. **How:** kế hoạch thực thi, đo lường, stop conditions và rollback?
-7. **Evidence:** test, backups, query plans, row estimates và approval?
-8. **After:** cách xác minh consistency và thông báo downstream?
+1. **Why:** business purpose and desired outcome?
+2. **What:** exact SQL, schema diff, or data backfill?
+3. **Where:** account, Region, VPC/RDS instance, DB/schema, environment?
+4. **When:** maintenance/change window, dependencies, peak traffic?
+5. **Who:** author, reviewer, approver, executor, on-call, owner?
+6. **How:** execution plan, metrics, stop conditions, rollback?
+7. **Evidence:** tests, backups, query plans, row estimates, approvals?
+8. **After:** consistency checks and downstream notifications?
 
-Tối thiểu, một change ticket phải truy ra được chính xác **bản SQL đã được duyệt**. Không duyệt một đoạn SQL rồi chạy một file khác chưa được review.
+At minimum, every change ticket must trace to the **exact approved SQL checksum**. Never approve one snippet and execute a different unreviewed file.
 
-### 4.1. Các nguyên tắc “bất biến”
+### 4.1. Non-Negotiable Principles
 
-- **Không đổi trực tiếp production theo trí nhớ:** SQL phải có artifact/checksum và audit.
-- **Không tự chạy câu lệnh nguy hiểm qua tài khoản root** nếu có identity hạn chế quyền.
-- **Không dùng migration history như công cụ xóa log:** migration đã chạy phải giữ bất biến.
-- **Không mở quyền rộng để sửa lỗi pipeline:** dùng least privilege.
-- **Không đồng thời thay DB engine version, schema và runtime app nếu có thể tách**.
-- **Không hứa rollback của DDL như rollback transaction** nếu engine không hỗ trợ.
-- **Không bỏ qua người sử dụng downstream:** DTS, ETL, reporting, search và APIs.
-- **Không chỉ kiểm tra lệnh trả success:** phải kiểm tra dữ liệu, SLO và quyền truy cập.
+- **Never modify production from memory:** SQL needs versioned artifacts, checksums, and audits.
+- **Never run risky commands under root** when scoped identities work.
+- **Never treat migration history as an eraser:** applied migrations stay immutable.
+- **Never widen permissions to fix broken pipelines:** preserve least privilege.
+- **Avoid coupling DB engine upgrades, schema changes, and app runtime changes together** when separable.
+- **Never promise transactional rollback on DDL** where engines disallow it.
+- **Never ignore downstream consumers:** DTS, ETL, reporting, search, and APIs.
+- **Never treat exit-code zero as total success:** verify data, SLOs, and permissions.
 
-## 5. Thiết kế RACI và separation of duties
+## 5. RACI Design and Separation of Duties
 
-| Vai trò | Trách nhiệm | Không nên mặc định có |
+| Role | Responsibility | Should Not Hold by Default |
 | --- | --- | --- |
-| Developer | Đề xuất migration, viết tests và schema contract | Quyền DDL production trực tiếp |
-| Code reviewer | Review logic/compatibility/migration history | Quyền phê duyệt thay đổi nghiệp vụ một mình |
-| DBA/platform DB | Đánh giá lock, index, RDS capacity, backup | Quyền thay đổi quyết định nghiệp vụ |
-| Data owner | Xác nhận dữ liệu và rủi ro nghiệp vụ | Quyền tạo superuser |
-| SRE/on-call | Chốt change window, guardrail và phục hồi | Quyền tự đổi schema ngoài ticket |
-| Security/IAM | Kiểm tra role, audit, PII, policy | Quyền đọc toàn bộ PII |
-| CI/CD executor | Chạy artifact approved qua đường được phép | Credential root hoặc DDL rộng toàn account |
-| Auditor | Kiểm tra ai làm gì/khi nào | Quyền sửa/xóa audit log |
+| Developer | Propose migrations, write tests and schema contracts | Direct production DDL execution |
+| Code reviewer | Review logic, compatibility, migration history | Sole authority to approve business impact |
+| DBA / platform DB | Assess locks, indexes, RDS capacity, backups | Unilateral authority over business decisions |
+| Data owner | Validate data impact and business risk | Ability to create superusers |
+| SRE / on-call | Gate change window, guardrails, recovery | Ad-hoc schema edits outside tickets |
+| Security / IAM | Audit roles, PII, policies | Blanket access to read all cleartext PII |
+| CI/CD executor | Apply approved artifacts via permitted paths | Root credentials or account-wide DDL |
+| Auditor | Verify who did what and when | Ability to alter/delete audit logs |
 
-**Separation of duties:** với thay đổi có rủi ro cao, người viết SQL không nên là người duy nhất phê duyệt và thực thi. DMS workflow hoặc hệ thống phê duyệt của tổ chức phải hỗ trợ mô hình thực tế; nếu edition thiếu một cấp, bổ sung bước xác nhận bên ngoài có audit.
+**Separation of duties:** for high-risk changes, the SQL author must not be the sole approver and executor. Align DMS workflows or enterprise ticketing accordingly; if an edition lacks an approval tier, add an audited external sign-off step.
 
-### 5.1. Khẩn cấp không có nghĩa bỏ kiểm soát
+### 5.1. Emergency Does Not Mean Zero Controls
 
-Emergency change có thể dùng quy trình nhanh, nhưng vẫn cần:
+Emergency changes can use expedited paths yet still require:
 
-- Incident ID và người chịu trách nhiệm.
-- Bản SQL có checksum.
-- Phê duyệt khẩn qua kênh được công nhận.
-- Backup/stop plan tương xứng.
-- Audit và retrospective review sau incident.
+- An Incident ID and accountable owner.
+- A checksummed SQL artifact.
+- Emergency approval through an official channel.
+- Proportionate backup and abort plans.
+- Post-incident audit and retrospective.
 
-Không trao quyền admin dài hạn cho mọi developer chỉ vì thỉnh thoảng có incident.
+Never give developers permanent admin rights merely because incidents happen occasionally.
 
-## 6. Mẫu change request dùng cho DMS/Git
+## 6. Change Request Template for DMS/Git
 
 ```yaml
-# MẪU NỘI BỘ, KHÔNG PHẢI PAYLOAD API DMS.
+# INTERNAL TEMPLATE; NOT A DMS API PAYLOAD.
 change_id: CHG-2026-1129-008
 title: "Add nullable buyer_name to commerce.orders"
 service: order-service
@@ -197,74 +197,74 @@ observability:
   replication_lag_threshold: "<agreed>"
 ```
 
-Cần lưu **ID và checksum của SQL thực thi**, không chỉ tên file. Tên migration và version hóa có ích nhưng không tự chứng minh bytes được chạy bằng bytes đã duyệt.
+Record the **ID and checksum of the executed SQL**, not just the filename. Filenames and versions alone do not prove executed bytes match reviewed bytes.
 
-### 6.1. Khi nào phải mở ticket riêng?
+### 6.1. When Does a Change Require Its Own Ticket?
 
-Nên phân loại theo **blast radius và bất khả hồi phục**:
+Classify by **blast radius and irreversibility**:
 
-- Thêm column nullable, không có default phức tạp trên bảng nhỏ: có thể low/medium nếu đã kiểm chứng engine.
-- Tạo index trên bảng lớn: có thể high do locks/IO và ảnh hưởng replica.
-- Đổi loại cột, collation hoặc xoá column: high do rewrite/dữ liệu.
-- Thay quyền truy cập production: high về security, kể cả SQL nhanh.
-- Backfill hàng chục triệu rows: high về tải/consistency.
-- Schema migration có liên quan nhiều services: cần coordinated release và change window.
+- Adding a nullable column without complex defaults on a small table: low/medium once engine-verified.
+- Creating indexes on large tables: potentially high due to locks/IO and replica impact.
+- Changing column types, collations, or dropping columns: high due to rewrites/data loss.
+- Altering production privileges: security-high regardless of fast execution.
+- Backfilling tens of millions of rows: high load/consistency risk.
+- Cross-service schema migrations: require coordinated releases and change windows.
 
-Không phân loại rủi ro chỉ theo số dòng SQL. Một câu `DROP COLUMN` có thể nguy hiểm hơn hàng trăm câu `CREATE TABLE` trên schema test.
+Never classify risk by SQL line count: a single `DROP COLUMN` carries far more danger than a hundred `CREATE TABLE` lines in a test schema.
 
-## 7. Phân loại SQL và quy tắc review tự động
+## 7. SQL Classification and Automated Review Rules
 
-Một policy kiểm tra SQL có thể dùng các nhóm:
+An automated SQL review policy commonly covers:
 
-| Nhóm | Ví dụ | Cách kiểm soát |
+| Category | Examples | Control |
 | --- | --- | --- |
-| Destructive DDL | `DROP TABLE`, `TRUNCATE` | Cấm mặc định/approval đặc biệt |
-| Destructive DML | `DELETE`, `UPDATE` không `WHERE` | Chặn hoặc yêu cầu giới hạn, review kế hoạch |
-| Table rewrite | `ALTER COLUMN`/type/collation | Estimate time/IO/locks/replication |
-| Index operations | Tạo/xóa unique/non-unique index | Query plan, duplicates, online capability |
+| Destructive DDL | `DROP TABLE`, `TRUNCATE` | Forbidden by default / special approval |
+| Destructive DML | `DELETE`, `UPDATE` without `WHERE` | Block or mandate caps and plan review |
+| Table rewrite | `ALTER COLUMN`/type/collation | Estimate duration/IO/locks/replication |
+| Index operations | Create/drop unique/non-unique indexes | Query plans, duplicates, online support |
 | Privileges | `GRANT`/`REVOKE` | IAM/DB security review |
 | Schema compatibility | Rename/drop/type narrowing | Consumer inventory, expand-contract |
-| Full scans | DML backfill trên table lớn | Batching, index, throttle |
-| Transaction scope | Migration trộn DDL và DML | Engine-specific commit/rollback behavior |
-| Nondeterministic data | `NOW()`, timezone, implicit casts | Explicit business semantics |
-| Sensitive content | Secret/PII trong SQL/log/comments | Redaction và quản trị secrets |
+| Full scans | Large-table DML backfill | Batching, indexes, throttling |
+| Transaction scope | Mixing DDL and DML in migrations | Engine-specific commit/rollback semantics |
+| Nondeterministic data | `NOW()`, timezones, implicit casts | Explicit business semantics |
+| Sensitive content | Secrets/PII in SQL/logs/comments | Redaction and secret management |
 
-Đây là **khung rule**; tên rule cụ thể, engine parser, khả năng deny/warn và SQL review tính năng DMS phải đối chiếu với edition thật.
+This is a **policy framework**; check exact rule names, engine parsers, deny/warn actions, and SQL review capabilities against your live DMS edition.
 
-### 7.1. Tĩnh và động
+### 7.1. Static vs. Dynamic Review
 
-**Static review:** đọc SQL text, cấu trúc DDL, tên schema, allowlist, chính sách đặt tên, thao tác nguy hiểm. Hữu ích nhưng không có dữ liệu runtime.
+**Static review:** parses SQL text, DDL structure, schema names, allowlists, naming conventions, and dangerous keywords—useful yet blind to runtime state.
 
-**Dynamic review/preflight:** kiểm tra database version, `SHOW CREATE TABLE`, statistics, locks, số rows, indexes, query plans, workload, replica và môi trường production hiện tại. Đây mới là nơi đánh giá tác động thực thi.
+**Dynamic review/preflight:** inspects DB version, `SHOW CREATE TABLE`, table statistics, locks, row counts, indexes, query plans, live workload, and replicas—revealing true execution impact.
 
-**Testing:** chạy migration trên staging có kích thước và schema tương tự, sau đó đo duration/locks/latency. Không biến staging test thành guarantee tuyệt đối cho production vì workload và phần cứng khác.
+**Testing:** executes migrations on staging matching production scale and schema to measure duration, locks, and latency. Never treat staging passes as absolute production guarantees due to workload and hardware differences.
 
-## 8. Checklist review trước khi approve
+## 8. Pre-Approval Review Checklist
 
-Một reviewer nên trả lời:
+Reviewers should verify:
 
-- SQL chạy trên **đúng engine/version** chưa?
-- Schema/DB/table có tồn tại? Có bị khác code assumptions không?
-- New column nullable hay NOT NULL? Default có làm rewrite không?
-- Ràng buộc UNIQUE có duplicate theo collation mục tiêu không?
-- Có foreign keys/triggers/views/stored procedures phụ thuộc không?
-- Có **long-running transaction/metadata lock** trong giờ chạy?
-- DDL có algorithm/lock option nào được engine hỗ trợ không?
-- Có cần storage headroom cho table/index rebuild không?
-- Read replicas/CDC/binlog/WAL có chịu được không?
-- App cũ và app mới có cùng hoạt động với schema này không?
-- Rollback có thực sự đảo ngược được và **mất dữ liệu gì**?
-- Backup/PITR và restore test có đạt RPO/RTO không?
-- Monitoring/abort criteria có người trực chịu trách nhiệm không?
-- SQL review output có gắn cùng checksum với deployment artifact không?
+- Does SQL target the **exact engine/version**?
+- Do schemas/DBs/tables exist matching code assumptions?
+- Is a new column nullable or `NOT NULL`? Does the default trigger a table rewrite?
+- Will new `UNIQUE` constraints hit duplicates under target collation?
+- Do dependent foreign keys, triggers, views, or stored procedures exist?
+- Are **long-running transactions/metadata locks** active during the window?
+- Which DDL `ALGORITHM`/`LOCK` options does the engine support?
+- Is storage headroom sufficient for table/index rebuilds?
+- Can read replicas and CDC/binlog/WAL handle the load?
+- Do both old and new app builds work against the updated schema?
+- Is rollback genuinely reversible, and **what data would be lost**?
+- Do backup/PITR and restore tests meet RPO/RTO?
+- Are monitoring, abort criteria, and on-call owners confirmed?
+- Does SQL review output match the exact checksum of the deployment artifact?
 
-### 8.1. Chấp thuận không tương đương “100% không có downtime”
+### 8.1. Approved Does Not Mean “100% Zero Downtime”
 
-Ngay cả DDL được báo `online` cũng có thể có pha lấy metadata lock hoặc tái xây dựng nội bộ. Nếu engine không hỗ trợ một thao tác online, không nên bỏ `LOCK=NONE` rồi chạy production trong lúc có traffic mà không đánh giá lại.
+Even DDL labeled `online` can acquire brief metadata locks or execute internal rebuilds. If the engine rejects an online operation, never simply delete `LOCK=NONE` and push to live traffic without re-evaluating risk.
 
-## 9. Quản lý schema bằng version control
+## 9. Managing Schemas Under Version Control
 
-Một dự án Spring Boot có thể lưu migration cùng source:
+A Spring Boot project can store migrations alongside source code:
 
 ```text
 order-service/
@@ -280,24 +280,24 @@ order-service/
     schema-contract.md
 ```
 
-Với Flyway thông thường, tên `V<version>__<description>.sql` có ý nghĩa theo quy tắc công cụ/phiên bản. Với Liquibase, dùng changelog và changeset IDs. **Không sử dụng đồng thời cả hai tool thực thi trên một schema nếu chưa có thiết kế ownership rõ.**
+In Flyway, `V<version>__<description>.sql` follows strict naming/versioning rules. In Liquibase, changelogs use `changeSet` IDs. **Never run both tools independently on the same schema without strict ownership separation.**
 
-### 9.1. Migration bất biến
+### 9.1. Immutable Migrations
 
-Sau khi `V003` đã chạy trên một môi trường, không sửa nội dung file `V003` rồi “hy vọng” checksum tự đổi có lợi. Cần:
+Once `V003` runs in any shared environment, never edit `V003` hoping checksum updates help. Instead:
 
-1. Tạo migration mới `V005` để điều chỉnh.
-2. Giữ lịch sử kiểm chứng được.
-3. Có review và CI tests.
-4. Nếu buộc xử lý lỗi checksum/history, dùng quy trình maintenance có phê duyệt và hiểu tác động; không dùng repair tự động để che thất bại.
+1. Create a new migration `V005` for follow-up adjustments.
+2. Preserve an auditable history.
+3. Require code review and CI tests.
+4. When checksum/history repair is genuinely unavoidable, follow an approved maintenance procedure understanding full impact—never run `repair` blindly to mask failures.
 
-### 9.2. Mỗi migration một ý định rõ
+### 9.2. One Clear Intent per Migration
 
-Ví dụ `add_buyer_name_nullable` dễ đánh giá hơn file vừa rename cột, chuyển collation, xóa dữ liệu và thêm 10 indexes. Có thể group các thay đổi cần atomicity khi engine hỗ trợ, nhưng không trộn nhiều risk profiles làm tăng khó rollback.
+A focused `add_buyer_name_nullable` script is far easier to review than one file renaming columns, shifting collations, deleting rows, and adding 10 indexes. Group statements requiring atomicity where supported, yet never mix unrelated risk profiles that complicate rollback.
 
-## 10. Ví dụ Flyway trên Spring Boot
+## 10. Flyway Example with Spring Boot
 
-Spring Boot có thể tích hợp Flyway khi dự án thêm dependency và cấu hình phù hợp. Ví dụ property dành cho một ứng dụng **lab/staging**, với MySQL engine tương thích:
+Spring Boot integrates Flyway via dependencies and properties. Example configuration for a **lab/staging** app on compatible MySQL:
 
 ```properties
 spring.datasource.url=${DB_JDBC_URL}
@@ -307,47 +307,47 @@ spring.datasource.password=${DB_PASSWORD}
 spring.flyway.enabled=true
 spring.flyway.locations=classpath:db/migration
 
-# Production phải có owner/chính sách execution duy nhất.
+# Production requires a single authoritative execution owner/policy.
 spring.jpa.hibernate.ddl-auto=validate
 ```
 
-**Quan trọng:**
+**Important:**
 
-- Chạy Flyway lúc mỗi application replica khởi động không nhất thiết phù hợp production: có thể xung đột rollout, credentials DDL và thời gian startup. Nên có **migration job/pipeline riêng** khi phù hợp, app runtime chỉ có quyền đọc/ghi cần thiết.
-- Flyway có history table và kiểm soát concurrency theo cơ chế của nó, nhưng không vì thế mà bỏ qua control plane review/RDS locks.
-- Dialect/version của MySQL, MariaDB, PostgreSQL và dependency Flyway có thể khác; phải pin tool version.
-- `ddl-auto=validate` giúp ứng dụng kiểm tra mapping JPA, không thay DDL migration hay xác minh business data.
+- Running Flyway automatically on every application replica startup is often risky in production: concurrent rollouts clash, runtime apps shouldn't hold DDL credentials, and startup slows down. Prefer a **dedicated migration job/pipeline**, restricting app runtime to DML only.
+- Flyway manages locking via its history table, yet cannot replace control-plane review or RDS lock analysis.
+- MySQL, MariaDB, PostgreSQL dialects and Flyway versions vary—pin tool versions.
+- `ddl-auto=validate` checks JPA entity mappings only; it does not apply DDL or verify business data.
 
-### 10.1. Migration ví dụ thêm cột nullable
+### 10.1. Example Migration Adding a Nullable Column
 
-File `V003__add_buyer_name_nullable.sql`:
+`V003__add_buyer_name_nullable.sql`:
 
 ```sql
--- MySQL lab: cú pháp tối giản để minh họa.
--- Trên production cần preflight lock/algorithm theo đúng version.
+-- MySQL lab: minimal illustrative syntax.
+-- Production requires preflight lock/algorithm checks for exact engine version.
 ALTER TABLE orders
   ADD COLUMN buyer_name VARCHAR(200) NULL;
 ```
 
-Điểm mạnh: cột cũ `customer_name` vẫn tồn tại; phiên bản app cũ không bị mất cột. Đây là bước **expand**. Sau đó cần rollout code tương thích, backfill và verification trước khi xóa cột cũ.
+Benefit: `customer_name` stays intact so legacy app builds continue working (**expand**). Compatible code rollout, backfill, and verification follow before eventually dropping the old column.
 
-### 10.2. History table chỉ là một nguồn bằng chứng
+### 10.2. History Tables Are Only One Piece of Evidence
 
-Lưu thêm trong hệ thống change ticket:
+Also log in your change ticketing system:
 
-- SQL SHA-256 đã review.
-- Git SHA/artifact version.
+- Reviewed SQL SHA-256.
+- Git SHA / artifact version.
 - DB engine/version/instance.
-- Thời điểm và người thực thi.
-- Kết quả preflight và postflight.
-- Metrics trước/sau và backup reference.
-- Incident ID nếu cần.
+- Execution timestamp and operator.
+- Preflight and postflight results.
+- Before/after metrics and backup references.
+- Incident ID if applicable.
 
-Một dòng “success” trong Flyway history không chứng minh index được query planner dùng đúng hoặc downstream BI không lỗi.
+A `success` row in Flyway history does not prove query planners use new indexes properly or downstream BI pipelines remain healthy.
 
-## 11. Liquibase: changelog và changeSet
+## 11. Liquibase: Changelogs and ChangeSets
 
-Liquibase cũng phục vụ quản lý migration theo version history. Ví dụ **XML minh họa**:
+Liquibase likewise versions migrations. Illustrative **XML** example:
 
 ```xml
 <databaseChangeLog
@@ -364,32 +364,32 @@ Liquibase cũng phục vụ quản lý migration theo version history. Ví dụ 
 </databaseChangeLog>
 ```
 
-Cú pháp/changelog version và hỗ trợ DDL phụ thuộc Liquibase version, DB driver và engine. File ví dụ cần project setup và testing đầy đủ trước khi chạy. **Không mặc định Liquibase tự sinh rollback an toàn cho mọi thay đổi**, đặc biệt khi xóa cột hoặc backfill có dữ liệu mới.
+Changelog schemas and DDL behavior depend on Liquibase version, JDBC driver, and DB engine; test thoroughly in project setups before running. **Never assume Liquibase auto-generates safe rollbacks for every change**, especially dropping columns or mutating live data.
 
-### 11.1. Nên chọn Flyway hay Liquibase?
+### 11.1. Flyway or Liquibase?
 
-| Tiêu chí | Flyway | Liquibase |
+| Criterion | Flyway | Liquibase |
 | --- | --- | --- |
-| Khái niệm chính | Migration versions và SQL/scripts | Changelog/changesets và database abstraction |
-| SQL tự viết | Phù hợp | Có thể dùng SQL/raw changesets |
-| Change tracking | History/checksum | Change log/checksum |
-| Rollback | Tùy edition/strategy, cần thiết kế | Có tính năng rollback cho một số changes, vẫn cần kiểm chứng |
-| DB-specific DDL | Có thể viết trực tiếp theo engine | Abstract changes có thể khác SQL thực được sinh ra |
-| Production approval | Vẫn cần | Vẫn cần |
+| Core model | Versioned SQL/script migrations | Changelogs/changesets and DB abstractions |
+| Handwritten SQL | Native fit | Supports SQL/raw changesets too |
+| Change tracking | History/checksums | Changelog/checksums |
+| Rollback | Edition/strategy-dependent, custom-designed | Built-in rollback for some changes; still requires testing |
+| DB-specific DDL | Direct engine-native SQL | Abstract tags may generate unexpected SQL |
+| Production approval | Still required | Still required |
 
-Chọn một framework nhất quán với tổ chức và DMS/change workflow. Đừng chọn chỉ vì một tool “có rollback button”.
+Standardize on one framework aligned with your organization and DMS/change workflow—never choose purely for a “rollback button.”
 
-## 12. Đường thực thi migration: chọn một owner duy nhất
+## 12. Migration Execution Paths: Pick One Single Owner
 
-Có ít nhất ba cách vận hành:
+At least three execution patterns exist:
 
-1. DMS có workflow duyệt và thực thi SQL theo tính năng được hỗ trợ.
-2. CI/CD được duyệt chạy Flyway/Liquibase qua một migration runner có quyền giới hạn.
-3. DBA vận hành câu lệnh đã review qua công cụ chính thức theo ticket.
+1. DMS approves and executes SQL via supported workflows.
+2. Approved CI/CD runs Flyway/Liquibase through a scoped migration runner.
+3. DBAs run reviewed statements through official ticket-backed tooling.
 
-**Không để hai hệ thống cùng độc lập chạy một migration lên cùng database.** Nếu DMS nhận ticket duyệt còn CI/CD thực thi, DMS/approval phải gắn được **đúng artifact và kết quả CI**. Nếu DMS trực tiếp thực thi SQL, migration history của Flyway/Liquibase cần được đồng bộ bằng quy trình chuẩn, không sửa tay bảng history để “cho giống”.
+**Never let two systems independently apply migrations to the same database.** If DMS approves tickets while CI/CD executes, link DMS approvals strictly to **exact CI artifacts and outcomes**. If DMS executes SQL directly, sync Flyway/Liquibase history via standardized procedures rather than hand-editing history tables.
 
-### 12.1. Mô hình approval gate
+### 12.1. Approval Gate Flow
 
 ```mermaid
 flowchart TD
@@ -407,39 +407,39 @@ flowchart TD
     Verify --> Close["Close ticket and archive evidence"]
 ```
 
-### 12.2. Chống “TOCTOU” trong review
+### 12.2. Preventing “TOCTOU” in Reviews
 
-Time-of-check-to-time-of-use xảy ra khi SQL được review trên một state/schema, nhưng đến lúc chạy production đã thay đổi.
+Time-of-check-to-time-of-use happens when SQL is reviewed against one schema state, yet production mutates before execution.
 
-Cần preflight lại ngay trước execution:
+Re-run preflight right before execution:
 
-- Target instance/DB đúng.
-- Current schema signature/indexes đúng expected version.
-- Không có migration khác vừa applied.
-- SQL checksum khớp approved.
-- Lock/replica/capacity state còn cho phép.
-- Không có open incident ảnh hưởng thay đổi.
+- Exact target instance/DB confirmed.
+- Live schema signature/indexes match expected version.
+- No unexpected migration ran in the interim.
+- SQL checksum matches approved artifact.
+- Lock/replica/capacity state remains within bounds.
+- Zero open incidents conflict with the change.
 
-Nếu state không khớp, **dừng** và xin re-review, không ép chạy vì ticket đã approve tuần trước.
+If live state drifted, **halt** and request re-review rather than forcing execution just because last week’s ticket was approved.
 
-## 13. Alibaba Cloud RDS: preflight engine và topology
+## 13. Alibaba Cloud RDS: Preflight Engine and Topology
 
-Trước khi sửa schema, ghi chính xác:
+Before altering schemas, record exact:
 
-- RDS product/engine/version/edition/instance specification và Region.
-- Primary/standby topology; có read-only instances hay database proxy không.
-- VPC, connection endpoint và source application identity.
-- Table size, row count ước lượng, index sizes, hot query patterns.
-- Maximum connections, CPU, IOPS, disk/storage headroom.
-- Backup/point-in-time recovery và retention được hỗ trợ/cấu hình thực.
-- Engine-specific online DDL capability và lock algorithm.
-- Read replicas, CDC/DTS tasks, BI views và schema-dependent jobs.
-- Rollout hiện tại của Spring Boot: app old/new replicas cùng tồn tại không?
+- RDS product, engine, version, edition, instance spec, and Region.
+- Primary/standby topology, read-only instances, or Database Proxy.
+- VPC, endpoint, and application source identity.
+- Table sizes, estimated row counts, index sizes, and hot query patterns.
+- Max connections, CPU, IOPS, and disk/storage headroom.
+- Supported/configured backups, PITR, and retention.
+- Engine-specific online DDL capabilities and lock algorithms.
+- Read replicas, CDC/DTS tasks, BI views, and schema-dependent jobs.
+- Live Spring Boot rollout state: are old and new replicas running simultaneously?
 
-### 13.1. Metadata read-only MySQL
+### 13.1. Read-Only MySQL Metadata Checks
 
 ```sql
--- MySQL/RDS: chạy bằng tài khoản đủ quyền đọc metadata.
+-- MySQL/RDS: run using an account authorized to read metadata.
 SELECT VERSION() AS version;
 
 SELECT
@@ -458,12 +458,12 @@ SHOW CREATE TABLE commerce.orders;
 SHOW INDEX FROM commerce.orders;
 ```
 
-`TABLE_ROWS` có thể là **ước lượng** đối với InnoDB, không phải COUNT chính xác. Không chạy `SELECT COUNT(*)` quét bảng nóng hàng trăm triệu rows chỉ để lấy estimate khi chưa đánh giá tải.
+InnoDB `TABLE_ROWS` is an **estimate**, not an exact `COUNT`. Never scan a hot 100-million-row table with `SELECT COUNT(*)` just for an estimate without assessing load.
 
-### 13.2. MySQL session/transaction diagnostic
+### 13.2. MySQL Session/Transaction Diagnostics
 
 ```sql
--- Các view có thể cần quyền và không phải bản RDS nào cũng expose đủ.
+-- Views may require privileges and vary by RDS edition.
 SELECT
   trx_id,
   trx_started,
@@ -473,32 +473,32 @@ FROM information_schema.innodb_trx
 ORDER BY trx_started;
 ```
 
-Nếu hệ thống expose `performance_schema.metadata_locks` hoặc performance views tương ứng, DBA có thể xác định metadata lock contention. Không tự chạy `KILL CONNECTION` trên production khi chưa biết transaction đang xử lý; phải tuân quy trình incident/approval.
+Where `performance_schema.metadata_locks` or equivalent views are exposed, DBAs can inspect metadata lock contention. Never run `KILL CONNECTION` in production blindly without understanding the active transaction; follow incident/approval procedures.
 
-## 14. MySQL DDL: implicit commit và giới hạn rollback
+## 14. MySQL DDL: Implicit Commits and Rollback Limits
 
-Nhiều câu DDL trong MySQL thực hiện **implicit commit**; vì vậy:
+Most MySQL DDL statements trigger an **implicit commit**; thus:
 
 ```sql
--- Đây KHÔNG PHẢI cách bảo đảm ALTER TABLE rollback trên MySQL:
+-- This DOES NOT guarantee ALTER TABLE rolls back in MySQL:
 START TRANSACTION;
 ALTER TABLE orders ADD COLUMN sample_flag TINYINT;
 ROLLBACK;
 ```
 
-Không được tưởng `ROLLBACK` hoàn tác `ALTER TABLE` chỉ vì đã viết `START TRANSACTION`. Một số engine/version hỗ trợ **atomic DDL** ở mức crash recovery của chính một DDL operation, nhưng điều đó **không đồng nghĩa transaction người dùng có thể rollback schema**.
+Never assume `ROLLBACK` reverts `ALTER TABLE` simply because you wrapped it in `START TRANSACTION`. Newer engines/versions support **atomic DDL** for crash-recovery atomicity of individual DDL statements, which **does not mean user transactions can roll back schema changes**.
 
-### 14.1. Khi nào DDL làm lock?
+### 14.1. When Does DDL Acquire Locks?
 
-- Pha đầu/cuối có thể cần metadata lock.
-- DDL có thể chờ transaction đang giữ metadata.
-- Các truy vấn mới có thể bị xếp hàng theo lock scheduling.
-- Thao tác có thể rebuild data/index và tiêu thụ IO lâu.
-- Failover/replication có thể tác động tới ứng dụng dù SQL syntax hợp lệ.
+- Initial/final phases often require metadata locks.
+- DDL waits behind active transactions holding metadata locks.
+- Subsequent queries queue behind pending DDL lock requests.
+- Operations may rebuild data/indexes, consuming heavy I/O for long durations.
+- Failovers/replication lag can impact apps despite valid SQL syntax.
 
-Không coi từ khóa `ONLINE` hoặc `LOCK=NONE` là một SLA zero-downtime. Phải kiểm chứng operation và engine version, bao gồm workload concurrency.
+Never equate `ONLINE` or `LOCK=NONE` with a zero-downtime SLA. Verify exact behavior against engine version and concurrent workload.
 
-### 14.2. Rủi ro “chỉ một DDL nhưng treo cả hệ thống”
+### 14.2. Risk of “One DDL Blocking the Whole System”
 
 ```mermaid
 sequenceDiagram
@@ -514,81 +514,81 @@ sequenceDiagram
     DB-->>API: Timeout / high latency
 ```
 
-Đây là một **kịch bản có thể xảy ra**, không mô tả toàn bộ chính sách khóa của mọi MySQL version. Cần đo transaction duration, pending metadata locks và API latency trước khi phát hành.
+This illustrates a **plausible lock-queue scenario**, not the locking internals of every MySQL version. Measure transaction ages, pending metadata locks, and API latency before executing.
 
-## 15. MySQL online DDL: INSTANT, INPLACE và COPY
+## 15. MySQL Online DDL: `INSTANT`, `INPLACE`, and `COPY`
 
-InnoDB hỗ trợ các thuật toán DDL như **INSTANT**, **INPLACE** và **COPY** với phạm vi tùy phiên bản/operation.
+InnoDB supports DDL algorithms including **`INSTANT`**, **`INPLACE`**, and **`COPY`** depending on version and operation.
 
-| Cơ chế | Ý tưởng | Điều phải kiểm chứng |
+| Mechanism | Concept | What to Verify |
 | --- | --- | --- |
-| INSTANT | Chỉ thay metadata cho một số operations | Version, cột/row format/giới hạn hỗ trợ |
-| INPLACE | Thao tác theo đường được engine tối ưu, một số cần rebuild | Có concurrent DML không, lock level, IO |
-| COPY | Tạo bảng/bản sao mới rồi chuyển đổi | Dung lượng và nguy cơ lock dài |
-| External online schema change | Công cụ shadow table + copy/sync + cutover | Triggers/binlog/FK/replica và cutover metadata lock |
+| `INSTANT` | Metadata-only update for qualifying operations | Version, column/row format, supported limits |
+| `INPLACE` | Engine-optimized path, some requiring rebuilds | Concurrent DML support, lock level, I/O |
+| `COPY` | Builds a full table copy and swaps | Free storage and extended lock risk |
+| External online schema change | Shadow table + copy/sync + cutover | Triggers/binlogs/FKs/replicas and cutover metadata lock |
 
-Ví dụ **chỉ trên MySQL version có hỗ trợ**:
+Example **only on supporting MySQL versions**:
 
 ```sql
--- KHÔNG chạy trước khi xác nhận ALGORITHM=INSTANT được hỗ trợ.
+-- DO NOT run without confirming ALGORITHM=INSTANT support.
 ALTER TABLE commerce.orders
   ADD COLUMN buyer_name VARCHAR(200) NULL,
   ALGORITHM=INSTANT;
 ```
 
-Nếu engine từ chối `ALGORITHM=INSTANT`, đừng xóa tùy chọn rồi để fallback sang một thuật toán đắt trên production. Quay lại preflight, đo rủi ro và xin phê duyệt mới.
+If the engine rejects `ALGORITHM=INSTANT`, never delete the clause and silently fall back to an expensive table-copy algorithm in production. Return to preflight, re-assess risk, and obtain new approvals.
 
-### 15.1. Khả năng online không giải quyết backward compatibility
+### 15.1. Being Online Does Not Solve Backward Compatibility
 
-Ngay cả khi ADD COLUMN diễn ra nhanh, việc **rename/drop** cột mà app cũ đang query vẫn gây lỗi. Phải thiết kế expand–backfill–contract; đây là bài toán **contract giữa code và schema**, không thuần túy DDL performance.
+Even an instantaneous `ADD COLUMN`, or fast `RENAME`/`DROP`, still breaks older app builds querying removed columns. You still need expand–backfill–contract—a **code-schema contract problem**, not purely a DDL performance issue.
 
-## 16. Công cụ online schema change ngoài engine
+## 16. External Online Schema Change Tools
 
-Trong hệ sinh thái MySQL, có các công cụ như `pt-online-schema-change` hoặc `gh-ost` dùng chiến lược bảng thay thế/sao chép dữ liệu và cutover phù hợp điều kiện cụ thể. Nhưng:
+In the MySQL ecosystem, tools like `pt-online-schema-change` or `gh-ost` copy data to shadow tables and swap atomically under specific prerequisites. However:
 
-- Không mặc định được Alibaba Cloud RDS edition cho phép mọi thao tác/privilege cần thiết.
-- Foreign keys, triggers, binary logging, GTID, replication topology, binlog retention có thể giới hạn cách chạy.
-- Cần kiểm tra quyền, network, disk headroom và tương thích phiên bản.
-- Cutover có thể vẫn cần metadata lock ngắn và tạo outage nếu lock kéo dài.
-- Phải theo dõi write amplification, replica lag, CPU/IO, application errors.
-- Nếu dùng DMS có tính năng **online change** riêng, phải xác minh cách nền tảng thực thi/khả năng hỗ trợ trước khi chọn công cụ khác.
+- Managed Alibaba Cloud RDS editions may not grant every required privilege/operation.
+- Foreign keys, triggers, binary logging, GTID, replication topology, and binlog retention can constrain execution.
+- Verify permissions, networking, disk headroom, and version compatibility.
+- Final table swap still acquires a brief metadata lock that can stall traffic if blocked.
+- Monitor write amplification, replica lag, CPU/IO, and app errors.
+- If using DMS’s built-in **online change** feature, verify platform mechanics and support before introducing external tools.
 
-**Không biến bài thực hành thành việc tự chạy external OSC trên production.** Chọn kỹ thuật theo runbook được tổ chức/DBA phê duyệt và test trên clone có tải tương tự.
+**Never turn this exercise into running external OSC tools against production.** Follow DBA-approved runbooks tested on production-like clones.
 
-### 16.1. Khi nào nên cân nhắc phương án khác?
+### 16.1. When to Consider Alternatives?
 
-Nếu table nhỏ và window rõ, native DDL có thể đủ đơn giản. Nếu table rất lớn, thời gian lock/rewrite vượt SLO thì cần xem online change, tách bảng, shadow data/migration app hoặc chấp nhận maintenance window. **Không mặc định OSC luôn tốt hơn**: chi phí phụ trợ và cutover có thể đáng kể.
+For small tables in clear maintenance windows, native DDL is simpler. For huge tables whose locks/rewrites breach SLOs, evaluate online changes, table partitioning/splitting, shadow apps, or scheduled maintenance windows. **External OSC is not universally superior**: operational overhead and swap risk can be substantial.
 
-## 17. PostgreSQL DDL và transactional semantics
+## 17. PostgreSQL DDL and Transactional Semantics
 
-RDS for PostgreSQL có những khác biệt quan trọng so với MySQL:
+RDS for PostgreSQL differs importantly from MySQL:
 
-- Nhiều câu DDL có thể chạy trong transaction và rollback **nếu PostgreSQL hỗ trợ thao tác cụ thể**.
-- Một số hoạt động như `CREATE INDEX CONCURRENTLY` **không được chạy bên trong transaction block**.
-- `ALTER TABLE` có thể cần lock mạnh và giữ lock suốt transaction.
-- Thao tác thay loại dữ liệu có thể rewrite table, làm tăng WAL/replication lag.
-- PostgreSQL version có các tối ưu DDL khác nhau; không suy tất cả `ADD COLUMN DEFAULT` đều nhanh.
-- Migration runner có thể mặc định nhóm statements trong transaction, gây lỗi với câu non-transactional.
-- Extension/partition/view/function dependencies cần đánh giá thêm.
+- Many DDL statements run inside transactions and can roll back **when supported by PostgreSQL**.
+- Operations such as `CREATE INDEX CONCURRENTLY` **cannot run inside a transaction block**.
+- `ALTER TABLE` can acquire strict locks held for the entire enclosing transaction.
+- Column type changes can rewrite tables, spiking WAL and replication lag.
+- DDL optimizations vary by PostgreSQL version; never assume all `ADD COLUMN DEFAULT` variants are instant.
+- Migration runners wrap scripts in transactions by default, failing non-transactional commands.
+- Extension, partition, view, and function dependencies require explicit review.
 
-### 17.1. Index đồng thời (PostgreSQL)
+### 17.1. Concurrent Index Creation (PostgreSQL)
 
 ```sql
--- PostgreSQL lab; chạy bằng công cụ ngoài transaction block.
+-- PostgreSQL lab; execute outside any transaction block.
 CREATE INDEX CONCURRENTLY idx_orders_paid_at
 ON commerce.orders (paid_at);
 ```
 
-**Lưu ý:** tạo index concurrently có thể tốn nhiều thời gian/I/O hơn cách thường, có nhiều pha quét và phụ thuộc transactions khác. Nếu thất bại, có thể để lại **invalid index**, cần điều tra và cleanup theo PostgreSQL docs. Không coi từ `CONCURRENTLY` là bảo đảm không lock hoặc “luôn an toàn”.
+**Caveat:** concurrent index builds consume more time and I/O than blocking builds across multiple scan phases and depend on concurrent transactions. Failures can leave an **invalid index** requiring inspection and cleanup per PostgreSQL docs. Never treat `CONCURRENTLY` as zero-lock or unconditionally safe.
 
-### 17.2. Migration tool và non-transactional statements
+### 17.2. Migration Tools and Non-Transactional Statements
 
-Flyway/Liquibase có cách cấu hình transaction execution riêng theo phiên bản. Với PostgreSQL `CREATE INDEX CONCURRENTLY`, phải cấu hình để câu đó không bị bọc trong transaction, tách migration khi cần. Không copy cấu hình từ internet mà không kiểm tra Flyway version và edition.
+Flyway and Liquibase configure non-transactional execution per version. For PostgreSQL `CREATE INDEX CONCURRENTLY`, configure the migration to run outside transactions and isolate it in its own file. Never copy random config snippets online without verifying your exact Flyway version and edition.
 
-### 17.3. PostgreSQL lock diagnostic
+### 17.3. PostgreSQL Lock Diagnostics
 
 ```sql
--- PostgreSQL read-only diagnostic; visibility phụ thuộc role.
+-- Read-only PostgreSQL diagnostic; visibility depends on role.
 SELECT
     pid,
     usename,
@@ -603,11 +603,11 @@ WHERE datname = current_database()
 ORDER BY xact_start;
 ```
 
-Không công khai nguyên văn SQL chứa dữ liệu nhạy cảm/PII ra bảng theo dõi chung. Nếu query bị đợi lock, DBA có thể kết hợp `pg_locks`, `pg_stat_activity` và các công cụ engine được phép để phân tích. Không tự `pg_terminate_backend` trên production nếu chưa đánh giá hậu quả.
+Never expose SQL containing sensitive data/PII onto shared dashboards. When queries wait on locks, DBAs inspect `pg_locks`, `pg_stat_activity`, and approved engine tools. Never invoke `pg_terminate_backend` in production without evaluating impact.
 
-## 18. Expand–backfill–contract: chiến lược trọng tâm
+## 18. Expand–Backfill–Contract: The Core Strategy
 
-Để đổi `orders.customer_name` thành `orders.buyer_name` mà không phá phiên bản ứng dụng cũ:
+To rename `orders.customer_name` to `orders.buyer_name` without breaking live app builds:
 
 ```mermaid
 flowchart LR
@@ -620,46 +620,46 @@ flowchart LR
     Drain --> Contract["CONTRACT\nDROP old column after window"]
 ```
 
-**Phân biệt phase:**
+**Phase breakdown:**
 
-- **Expand:** thay schema theo hướng tương thích.
-- **Compatibility:** ứng dụng viết/đọc được cả cũ và mới, có cơ chế kiểm soát source of truth.
-- **Backfill:** chuyển dữ liệu lịch sử có kiểm chứng.
-- **Verify:** đo dữ liệu, quyền, query plans, CDC/BI compatibility.
-- **Cutover:** đổi nguồn đọc chính sang cột mới.
-- **Contract:** xóa cột cũ **chỉ sau khi mọi consumer không còn dùng**.
+- **Expand:** apply backward-compatible schema additions.
+- **Compatibility:** app reads/writes both old and new columns with clear source-of-truth rules.
+- **Backfill:** migrate historical rows with verification.
+- **Verify:** check data, permissions, query plans, and CDC/BI compatibility.
+- **Cutover:** switch primary reads to the new column.
+- **Contract:** drop the old column **only after every consumer stops using it**.
 
-### 18.1. Vì sao không đổi tên ngay?
+### 18.1. Why Not Rename Immediately?
 
-Trong rolling deployment, Spring Boot replicas của version N và N+1 có thể cùng nhận request. Nếu cột cũ bị xóa sớm, version N lỗi; nếu chỉ app mới viết cột mới, app cũ đọc dữ liệu mới có thể thiếu. Compatibility cần được thiết kế ở **cả read lẫn write path**.
+During rolling deployments, Spring Boot replicas on version N and N+1 serve live traffic together. Dropping the old column early breaks version N; writing only the new column breaks version N reads. Build compatibility on **both read and write paths**.
 
-### 18.2. Hình dung các phiên bản tương thích
+### 18.2. Compatibility Matrix Across Versions
 
-| Schema / App | App N chỉ biết old | App N+1 dual-compatible | App N+2 chỉ biết new |
+| Schema / App | App N (old-only) | App N+1 (dual-compatible) | App N+2 (new-only) |
 | --- | --- | --- | --- |
-| Old-only column | PASS | Chỉ PASS nếu code có fallback và không ghi cột mới | FAIL |
-| Old + new nullable | PASS | PASS nếu dual-write/fallback đúng | Có thể PASS sau backfill |
-| New-only column | FAIL | Có thể FAIL nếu vẫn phụ thuộc old | PASS |
+| Old-only column | PASS | PASS only if fallback exists and skips new column writes | FAIL |
+| Old + new nullable | PASS | PASS if dual-write/fallback implemented properly | Can PASS post-backfill |
+| New-only column | FAIL | May FAIL if still touching old column | PASS |
 
-Điều kiện PASS là **theo contract và test thực tế**, không chỉ “query compile”.
+PASS requires **contract compliance and live integration testing**, not just “queries compile.”
 
-## 19. Phase Expand: thêm cột mới không phá code cũ
+## 19. Expand Phase: Adding Columns Without Breaking Old Code
 
-Ví dụ MySQL lab:
+MySQL lab example:
 
 ```sql
 ALTER TABLE commerce.orders
   ADD COLUMN buyer_name VARCHAR(200) NULL;
 ```
 
-Preflight cần biết table size, row format, constraints và DDL algorithm. Không gắn `NOT NULL` hoặc `UNIQUE` ngay khi dữ liệu cũ chưa được điền, nếu điều đó khiến DDL nặng hoặc lỗi.
+Preflight table size, row format, constraints, and DDL algorithm. Never attach `NOT NULL` or `UNIQUE` before populating existing rows if doing so locks/rewrites or fails validation.
 
-### 19.1. App N+1: read fallback
+### 19.1. App N+1: Read Fallback
 
-Pseudocode Java:
+Java pseudocode:
 
 ```java
-// Pseudocode: OrderRecord/OrderDto và repository do dự án định nghĩa.
+// Pseudocode: OrderRecord/OrderDto and repository defined by project.
 String effectiveBuyerName(OrderRecord row) {
     if (row.buyerName() != null) {
         return row.buyerName();
@@ -668,9 +668,9 @@ String effectiveBuyerName(OrderRecord row) {
 }
 ```
 
-Fallback giúp data cũ chưa backfill vẫn hiển thị. Nhưng cần lưu ý bản mới và bản cũ có thể lệch do concurrent writes; không để fallback che conflict kéo dài.
+Fallback displays un-backfilled historical rows cleanly. Beware stale divergence under concurrent writes; never let fallback mask ongoing sync conflicts indefinitely.
 
-### 19.2. App N+1: dual-write trong cùng transaction RDS
+### 19.2. App N+1: Dual-Write Inside One RDS Transaction
 
 ```java
 // Pseudocode: domain transaction/repository abstractions.
@@ -680,37 +680,37 @@ public void updateBuyerName(long orderId, String newName) {
 }
 ```
 
-Với hai cột trong **cùng RDS row/transaction**, có thể đảm bảo cùng commit khi SQL/update semantics đúng. Nếu một giá trị mới còn đồng bộ sang OSS/Redis/queue, không có transaction đa hệ thống mặc định; cần outbox/retry/idempotency.
+Two columns inside **one RDS row/transaction** commit atomically when SQL semantics match. If changes also sync to OSS/Redis/queues, cross-system atomicity does not exist—use outbox/retry/idempotency.
 
-### 19.3. Cạm bẫy khi old app vẫn ghi
+### 19.3. Pitfall While Old Apps Still Write
 
-App N chỉ update `customer_name`; app N+1 update cả hai. Trong thời gian cả hai cùng chạy, cột `buyer_name` có thể bị stale do app N tiếp tục ghi old-only. Không chỉ đơn giản backfill một lần rồi cắt:
+App N updates only `customer_name`; App N+1 updates both. While both run concurrently, `buyer_name` can go stale whenever App N edits a row. Never backfill once and blindly cut over:
 
-- Đợi app N rút khỏi traffic/được thay thế hoặc
-- Thiết kế DB trigger/CDC/dual-write strategy phù hợp và được review hoặc
-- Dùng version/updated_at logic để reconciliation.
+- Wait for App N to drain/retire, or
+- Design reviewed, tested DB triggers/CDC/dual-write sync, or
+- Reconcile using version/`updated_at` tracking.
 
-Trigger có rủi ro load và replication; chỉ sử dụng khi được DBA phê duyệt và test.
+Triggers add load and replication risk; use them only with DBA approval and testing.
 
-## 20. Backfill có kiểm soát: batch nhỏ, checkpoint và throttling
+## 20. Controlled Backfill: Small Batches, Checkpoints, and Throttling
 
-Một lệnh tưởng đơn giản:
+A deceptively simple statement:
 
 ```sql
--- KHÔNG chạy nguyên khối trên bảng lớn đang hot.
+-- NEVER run monolithically on a large hot table.
 UPDATE commerce.orders
 SET buyer_name = customer_name
 WHERE buyer_name IS NULL;
 ```
 
-Có thể khóa nhiều rows, phát sinh transaction log/binlog, tăng replica lag và ảnh hưởng request API.
+Locks massive row ranges, floods transaction/binlog streams, spikes replica lag, and degrades APIs.
 
-### 20.1. Chiến lược batch theo khóa chính
+### 20.1. Primary-Key Batching Strategy
 
-Với bảng có primary key `id` tăng, chạy có checkpoint:
+For ascending primary key `id`, process via checkpoints:
 
 ```sql
--- MySQL minh họa. Nên chọn khoảng ID từ checkpoint của job.
+-- Illustrative MySQL. Compute ID bounds from job checkpoint.
 UPDATE commerce.orders
 SET buyer_name = customer_name
 WHERE id > :last_id
@@ -718,114 +718,114 @@ WHERE id > :last_id
   AND buyer_name IS NULL;
 ```
 
-`:last_id` và `:upper_id` là placeholders để ứng dụng/job bind theo API được hỗ trợ, **không phải cú pháp biến SQL gốc có thể gửi nguyên văn trong CLI MySQL**.
+`:last_id` and `:upper_id` are application bind placeholders, **not native MySQL CLI variable syntax**.
 
-### 20.2. Thao tác một batch
+### 20.2. Executing a Single Batch
 
-1. Đọc checkpoint bền vững chứa `last_processed_id`, `run_id` và version.
-2. Chọn khoảng ID có giới hạn, ví dụ tối đa vài nghìn rows theo đo lường.
-3. Chạy update **idempotent** trong transaction có timeout phù hợp.
-4. Đo affected rows, lock wait, CPU, binlog/replica lag và application p95.
-5. Ghi checkpoint sau transaction thành công; nếu fail thì retry cùng batch.
-6. Throttle hoặc dừng khi guardrail vượt ngưỡng.
-7. Không nhảy qua các IDs mới được thêm nếu migration có yêu cầu dữ liệu phát sinh.
-8. Sau quét toàn bảng, chạy reconciliation trong lúc dual-write vẫn hoạt động.
+1. Read durable checkpoint storing `last_processed_id`, `run_id`, and version.
+2. Select a bounded ID slice (e.g., at most a few thousand rows per benchmark).
+3. Execute an **idempotent** `UPDATE` inside a bounded-timeout transaction.
+4. Measure affected rows, lock waits, CPU, binlog/replica lag, and app p95.
+5. Persist the checkpoint only after commit; retry the same slice on failure.
+6. Throttle or pause if guardrails trip.
+7. Do not skip newly inserted IDs if backfill semantics cover recent rows.
+8. Once the table scan completes, run reconciliation while dual-writes remain active.
 
-`WHERE buyer_name IS NULL` làm thao tác lặp dễ idempotent, nhưng **không tự xử lý** row đã điền rồi nhưng stale do old-only writer. Phải giải quyết điều kiện này trước cutover.
+`WHERE buyer_name IS NULL` makes retries idempotent, yet **misses rows already populated that went stale under an old-only writer**. Resolve old-only writers before cutover.
 
-### 20.3. Tổng số rows không bằng tính đúng
+### 20.3. Equal Non-Null Counts Do Not Equal Accuracy
 
-`COUNT(buyer_name) = COUNT(customer_name)` chưa chứng minh các cặp bằng nhau. So sánh từng row theo collation/null semantics phù hợp, sample và checksum; không quét bảng nóng quá thường xuyên.
+`COUNT(buyer_name) = COUNT(customer_name)` does not prove values match. Compare rows under proper collation/NULL semantics using samples and checksums without overloading hot tables.
 
 ```sql
--- MySQL lab; dùng null-safe comparison để phát hiện khác nhau.
+-- MySQL lab; null-safe comparison detects mismatches.
 SELECT COUNT(*) AS mismatched_rows
 FROM commerce.orders
 WHERE NOT (buyer_name <=> customer_name);
 ```
 
-`<=>` là null-safe equality của MySQL. Kết quả còn phụ thuộc collation text; nếu business cần byte-exact, dùng cách so sánh phù hợp và không lầm accent-insensitive với equality tuyệt đối. Trên bảng rất lớn, kiểm tra bằng batches và sampling để tránh full scan trong giờ cao điểm.
+`<=>` is MySQL’s null-safe equality operator. String comparison still depends on collation; if byte-exact equality is required, compare binaries rather than assuming accent-insensitive equality suffices. On massive tables, check in throttled batches/samples off-peak.
 
-## 21. Phase Cutover: chuyển nguồn đọc sau khi dữ liệu đồng nhất
+## 21. Cutover Phase: Switching Reads After Data Converges
 
-Chỉ cutover khi:
+Cut over reads only when:
 
-- Tất cả phiên bản app đang hoạt động có thể đọc cột mới.
-- Old-only writers đã được rút hoặc có sync strategy.
-- Backfill và mismatched checks đạt ngưỡng theo contract.
-- Metrics mới ổn định: DB latency, locks, API 5xx, CDC lag, reporting.
-- Feature flag/read path cho phép rollback nhanh nếu cần.
-- Downstream DTS/ETL/BI đã nhận schema mới hoặc có view compatibility.
+- All active app versions can read the new column.
+- Old-only writers are retired or reconciled reliably.
+- Backfill and mismatch checks pass contract thresholds.
+- Metrics stay healthy: DB latency, locks, API 5xx, CDC lag, reports.
+- Feature flags/read paths allow rapid rollback if needed.
+- Downstream DTS/ETL/BI adapted to the new schema or compatibility views.
 
-### 21.1. Feature flag rollout
+### 21.1. Feature Flag Rollout
 
-Thay vì bật đọc `buyer_name` cho toàn bộ production ngay lập tức:
+Instead of switching all production reads to `buyer_name` at once:
 
-1. Bật cho 1% requests/tenant test nếu mô hình app cho phép.
-2. So sánh result với cột cũ có sampling không lộ PII.
-3. Tăng dần nếu consistency và latency đạt.
-4. Chuyển default read path sang new.
-5. Giữ dual-write một thời gian đủ để xác minh.
-6. Chỉ ngừng viết cũ sau khi không còn consumer cũ.
+1. Enable for 1% of traffic or a test tenant if routing permits.
+2. Compare against the old column via non-PII-leaking sampling.
+3. Ramp gradually while consistency and latency hold.
+4. Make the new column the default read path.
+5. Keep dual-writes active through an observation window.
+6. Stop writing the old column only once zero old consumers remain.
 
-**Không cố định tỷ lệ canary** nếu hệ thống không có routing/flag theo tenant hoặc app edition không hỗ trợ; thiết kế canary theo khả năng thật.
+**Never mandate a fixed canary percentage** if your app lacks tenant/traffic routing flags; design rollouts around actual capabilities.
 
-## 22. Phase Contract: xóa cột cũ sau khi deprecate
+## 22. Contract Phase: Dropping the Old Column Post-Deprecation
 
-Câu lệnh destructive:
+Destructive DDL:
 
 ```sql
--- CHỈ trên lab hoặc production đã đáp ứng đủ prerequisites.
+-- ONLY in lab or production after all prerequisites pass.
 ALTER TABLE commerce.orders
   DROP COLUMN customer_name;
 ```
 
-Trước khi chạy:
+Before running:
 
-- Code search và runtime query logs chứng minh app/cron/BI không dùng cột cũ.
-- CDC/DTS mappings không phụ thuộc cột cũ.
-- Views/triggers/stored procedures/indexes/foreign keys đã review.
-- Data contract có owner và deprecation notice.
-- Backup/PITR và khôi phục cột cũ có phương án rõ.
-- Engine DDL algorithm/lock risk và table size đã đánh giá.
-- Monitoring và người chịu trách nhiệm trực.
+- Code searches and live query logs prove zero apps/crons/BI read the old column.
+- CDC/DTS mappings have zero dependencies on the old column.
+- Views, triggers, stored procedures, indexes, and foreign keys reviewed.
+- Data contracts, owners, and deprecation notices fulfilled.
+- Backups/PITR and column recovery plans documented.
+- Engine DDL algorithm/lock risk and table size assessed.
+- Monitoring and on-call coverage confirmed.
 
-**Rollback app N về old-only sau Contract có thể không còn khả thi.** Giữ deployment compatibility window cho đến khi đã quyết định bỏ đường quay lại phiên bản cũ.
+**Rolling back App N to old-only post-Contract is no longer feasible.** Maintain the compatibility window until you deliberately retire backward rollback.
 
-## 23. Thêm NOT NULL có kiểm soát
+## 23. Adding `NOT NULL` Safely
 
-Một yêu cầu mới: `orders.currency` phải NOT NULL. Không nên gắn constraint ngay nếu dữ liệu cũ có NULL.
+New requirement: `orders.currency` must become `NOT NULL`. Never apply the constraint immediately while historical rows hold `NULL`.
 
-### 23.1. Quy trình
+### 23.1. Workflow
 
-1. Thêm cột nullable nếu mới, không phá app cũ.
-2. Deploy code viết non-null cho rows mới.
-3. Backfill giá trị cũ **theo luật nghiệp vụ**, không gán tùy ý.
-4. Kiểm tra `COUNT(*) WHERE currency IS NULL` và concurrent writer behavior.
-5. Đảm bảo old writers không tiếp tục tạo NULL.
-6. Tạo/áp constraint theo engine và cơ chế lock phù hợp.
-7. Kiểm thử query planner, application mapping, ETL schema.
-8. Giữ rollback reference.
+1. Add the column nullable if new, keeping old apps working.
+2. Deploy code writing non-null values for all new rows.
+3. Backfill legacy `NULL`s **per business rules**—never guess arbitrary defaults.
+4. Check `COUNT(*) WHERE currency IS NULL` and concurrent writer behavior.
+5. Ensure legacy writers can no longer insert `NULL`.
+6. Apply the constraint using engine-appropriate locking/algorithms.
+7. Verify query plans, app mappings, and ETL schemas.
+8. Keep rollback references.
 
-MySQL lab:
+MySQL lab check:
 
 ```sql
--- Đọc dữ liệu kiểm chứng trước khi đổi constraint:
+-- Read-only validation before enforcing constraint:
 SELECT COUNT(*) AS missing_currency
 FROM commerce.orders
 WHERE currency IS NULL;
 ```
 
-Không tự `UPDATE currency='VND'` nếu bảng có giao dịch đa tiền tệ. Quyết định backfill phải được data owner phê duyệt.
+Never blindly run `UPDATE currency='VND'` across a multi-currency table; data owners must approve backfill rules.
 
-## 24. Thêm UNIQUE và vấn đề dữ liệu trùng
+## 24. Adding `UNIQUE` and Handling Duplicate Data
 
-Ví dụ muốn `customers.username` duy nhất. Nếu collation case/accent-insensitive, `Minh` và `minh` hoặc `Hoa` và `Hòa` có thể được so bằng nhau tùy collation.
+Suppose `customers.username` must become unique. Under case/accent-insensitive collations, `Minh` and `minh`—or `Hoa` and `Hòa`—may compare equal depending on collation.
 
-### 24.1. Kiểm tra duplicate theo semantics mục tiêu
+### 24.1. Checking Duplicates Under Target Semantics
 
 ```sql
--- MySQL lab, sử dụng collation chỉ khi engine hỗ trợ.
+-- MySQL lab; specify collation only where supported by engine.
 SELECT
   username COLLATE utf8mb4_0900_ai_ci AS normalized_username,
   COUNT(*) AS occurrences
@@ -834,23 +834,23 @@ GROUP BY username COLLATE utf8mb4_0900_ai_ci
 HAVING COUNT(*) > 1;
 ```
 
-`utf8mb4_0900_ai_ci` cần MySQL tương thích, không có trên MySQL 5.7. Nếu collation cột/engine khác, chọn phép so sánh mục tiêu đúng và test với dữ liệu tổng hợp.
+`utf8mb4_0900_ai_ci` requires compatible MySQL versions (absent in MySQL 5.7). Match the exact target collation and test with representative synthetic strings.
 
-### 24.2. Đừng tạo unique index trước khi giải quyết duplicates
+### 24.2. Never Create Unique Indexes Before Resolving Duplicates
 
-1. Business quyết định dữ liệu nào giữ/merge/reject.
-2. Viết migration data cleaning idempotent có audit.
-3. Quét duplicates trên bản sao/staging đủ lớn.
-4. Theo dõi concurrent writes để không tạo duplicates mới.
-5. Khi dữ liệu sạch, chọn online index DDL supported.
-6. Kiểm tra lock/replica/CDC và ứng dụng.
-7. Sau tạo index, thử insert duplicate và verify đúng lỗi.
+1. Business owners decide which records to keep, merge, or reject.
+2. Write idempotent, audited data-cleanup migrations.
+3. Scan for duplicates on full-scale staging/replicas.
+4. Watch concurrent writers so no new duplicates enter.
+5. Once clean, build the index using supported online DDL.
+6. Inspect locks, replicas, CDC, and apps.
+7. Post-creation, test inserting a duplicate to confirm constraint enforcement.
 
-Không để DB tự chọn một row để xoá trong production khi chưa có quy tắc nghiệp vụ.
+Never let automated SQL pick arbitrary rows to delete in production without business rules.
 
-## 25. Đổi kiểu cột, charset và collation
+## 25. Changing Column Types, Charsets, and Collations
 
-Các thay đổi:
+Common changes:
 
 - `INT` → `BIGINT`.
 - `VARCHAR(100)` → `VARCHAR(500)`.
@@ -859,36 +859,36 @@ Các thay đổi:
 - `DATETIME` → `TIMESTAMP`.
 - `DECIMAL(10,2)` → `DECIMAL(20,4)`.
 
-Đều cần kiểm tra:
+All require checking:
 
-1. Độ tương thích với bytes/dữ liệu hiện có.
-2. Dạng giá trị từ Java/JDBC/Hibernate.
-3. DB engine/version behavior (table rebuild, lock, defaults).
-4. Unique collisions và index key length.
+1. Compatibility with existing byte lengths/values.
+2. Java/JDBC/Hibernate serialization shapes.
+3. Engine/version behavior (table rebuilds, locks, defaults).
+4. Unique collisions and index key byte limits.
 5. Precision/range/timezone semantics.
-6. Query plans/ORDER BY/GROUP BY và downstream.
-7. Khả năng rollback nếu giá trị mới vượt phạm vi kiểu cũ.
+6. Query plans, `ORDER BY`, `GROUP BY`, and downstream consumers.
+7. Rollback feasibility if new values exceed old type bounds.
 
-### 25.1. Ví dụ MySQL timestamp không tự có UTC semantics
+### 25.1. MySQL `DATETIME` Lacks Implicit UTC Semantics
 
-`DATETIME` lưu các thành phần ngày giờ, không mang IANA zone; `TIMESTAMP` có chuyển đổi theo session timezone. Không thay type hàng loạt chỉ để “fix lệch 7 giờ” khi chưa xác định các giá trị lịch sử đang đại diện UTC hay local time. Cần migration có data interpretation rõ, tránh convert hai lần.
+`DATETIME` stores calendar/clock parts without an IANA zone; `TIMESTAMP` converts by session timezone. Never convert column types wholesale to “fix a 7-hour offset” without knowing whether legacy values stored UTC or local time—you risk double-converting data. Define explicit data interpretation rules first.
 
-### 25.2. Vì sao thay collation làm thay đổi business behavior?
+### 25.2. Why Changing Collation Alters Business Behavior
 
-Một cột UNIQUE trước đây phân biệt hoa/thường có thể không còn phân biệt sau đổi collation; ngoài chuyện index rebuild, nó có thể làm **hai tài khoản đang tồn tại bị coi là trùng**. SQL review phải xem dữ liệu thật, không chỉ syntax.
+A `UNIQUE` column previously treating uppercase/lowercase as distinct may suddenly treat **two existing accounts as duplicates** after a collation change, beyond just rebuilding indexes. SQL reviews must inspect actual data, not syntax alone.
 
-## 26. Index migration: không thêm index vô tội vạ
+## 26. Index Migrations: Never Add Indexes Indiscriminately
 
-Index có thể tăng tốc query nhưng cũng:
+Indexes speed queries, yet also:
 
-- Tốn storage và backup capacity.
-- Làm INSERT/UPDATE/DELETE chậm hơn.
-- Có thể tạo lock hoặc IO spike trong lúc build.
-- Tăng CDC/replication overhead.
-- Không được optimizer dùng nếu query filter/col order không phù hợp.
-- Gây thêm write amplification khi backfill.
+- Consume storage and backup capacity.
+- Slow down `INSERT`/`UPDATE`/`DELETE` operations.
+- Trigger locks or I/O spikes during builds.
+- Increase CDC/replication overhead.
+- Go unused by optimizers if filter/column ordering mismatches.
+- Amplify write overhead during backfills.
 
-### 26.1. Preflight query plan
+### 26.1. Query Plan Preflight
 
 ```sql
 -- MySQL lab, query example:
@@ -901,12 +901,12 @@ ORDER BY paid_at DESC
 LIMIT 50;
 ```
 
-Giá trị `tenant-demo` chỉ là synthetic. Sau khi tạo index, chạy lại `EXPLAIN` và so p95 latency/rows examined, không chỉ đo một query nhỏ khi cold cache.
+`tenant-demo` is synthetic. After building an index, re-run `EXPLAIN` and compare p95 latency and examined rows rather than benchmarking one cold-cache query.
 
-### 26.2. MySQL online index minh họa
+### 26.2. Illustrative MySQL Online Index
 
 ```sql
--- Chỉ áp dụng nếu phiên bản/DDL operation hỗ trợ.
+-- Apply ONLY if supported by engine version and DDL operation.
 ALTER TABLE commerce.orders
   ADD INDEX idx_orders_tenant_status_paid
   (tenant_id, status, paid_at),
@@ -914,15 +914,15 @@ ALTER TABLE commerce.orders
   LOCK=NONE;
 ```
 
-Nếu RDS/engine không hỗ trợ combo này, câu lệnh có thể bị từ chối; đó là **tín hiệu cần quay lại review**, không được bỏ option và chạy lâu trên production. Lock/IO vẫn có thể tồn tại ngay cả khi `LOCK=NONE` được chấp thuận.
+If RDS/engine rejects this combination, **stop and re-review**—never delete those options and force a blocking rebuild on production. Even with `LOCK=NONE`, metadata locks and heavy I/O still occur.
 
-### 26.3. Remove index cũng cần đo
+### 26.3. Dropping Indexes Also Requires Measurement
 
-Xóa index tưởng nhanh nhưng có thể làm query critical chuyển sang full scan, tăng CPU và chi phí. Trước `DROP INDEX`, đo usage/query plans, có đường rollback rebuild và phối hợp application traffic.
+Dropping an index looks instant yet can flip critical queries to full table scans, spiking CPU and cost. Measure index usage and query plans, prepare a rebuild rollback path, and coordinate with app teams before `DROP INDEX`.
 
-## 27. Multi-service schema ownership và dữ liệu dùng chung
+## 27. Multi-Service Schema Ownership and Shared Data
 
-Một database phục vụ nhiều microservices dễ gây “schema shared ownership”. Ví dụ:
+One database shared across microservices creates “shared schema ownership”:
 
 ```text
 order-service (Spring Boot)
@@ -937,22 +937,22 @@ DataWorks/BI
   maps paid_at and total_amount
 ```
 
-Nếu order-service tự rename cột, cả bốn đường khác có thể hỏng.
+If `order-service` renames a column unilaterally, all four downstream consumers break.
 
-### 27.1. Data contract và consumer inventory
+### 27.1. Data Contracts and Consumer Inventory
 
-- Có owner chính của schema.
-- Thống kê consumers theo query logs, repo search và lineage nếu có.
-- Quy định public data contract cho CDC/views/BI.
-- Thông báo deprecation và deadline.
-- Đề xuất compatibility view/API hoặc versioned event schema.
-- Kiểm thử contract ở staging với consumer code thực.
+- Assign one primary schema owner.
+- Discover consumers via query logs, repo searches, and lineage tools.
+- Publish explicit data contracts for CDC, views, and BI.
+- Announce deprecations and deadlines upfront.
+- Provide compatibility views/APIs or versioned event schemas.
+- Test contracts in staging against real consumer code.
 
-Đừng tin rằng DMS SQL review tự tìm được **mọi consumer** của một cột ở những service khác; cần inventory chủ động.
+Never assume DMS SQL Review automatically finds **every consumer** across other repositories; inventory proactively.
 
-### 27.2. Không trói nhiều release vào một migration lớn
+### 27.2. Never Bundle Multiple Releases into One Giant Migration
 
-Thay đổi nên chia thành các deploy độc lập có thể monitor:
+Split changes into independently monitorable releases:
 
 ```text
 Release A: ADD nullable field
@@ -962,112 +962,112 @@ Release D: Read new field / deprecate old
 Release E: Drop old field
 ```
 
-Từng release có criteria để dừng/quay lại. Nếu phát hiện lỗi ở Release C, giữ schema mở rộng, rollback app feature flag và sửa backfill; không nhất thiết phải drop cột ngay.
+Each release carries clear abort/rollback rules. If Release C breaks, keep the expanded schema, revert app feature flags, and fix the backfill rather than dropping columns mid-incident.
 
-## 28. DMS approval và sự khác biệt với rollback dữ liệu
+## 28. DMS Approvals vs. Data Rollback
 
-DMS có thể hỗ trợ change request, review rules, execution và audit theo edition. Nhưng DMS không thể biến một câu SQL destructive thành thao tác không có hậu quả chỉ nhờ phê duyệt.
+DMS supports change requests, review rules, execution, and audits per edition. Yet DMS approval never turns destructive SQL into a harmless action.
 
-### 28.1. Approval phải có bằng chứng
+### 28.1. Approvals Must Reference Evidence
 
-Một ticket được chấp nhận nên trỏ đến:
+Approved tickets should link to:
 
-- PR/SQL diff/commit SHA.
-- Static review và engine compatibility.
-- Staging test (schema/data/integration).
+- PR, SQL diff, and commit SHA.
+- Static review and engine compatibility checks.
+- Staging tests (schema/data/integration).
 - Data owner sign-off.
 - DBA lock/replication/capacity assessment.
-- Backup restore point và drill result.
-- Change window, executor và stop conditions.
-- Expected postflight SQL và API SLO.
-- Downstream notification và audit location.
+- Backup restore points and drill outcomes.
+- Change window, executor, and stop conditions.
+- Expected postflight SQL and API SLOs.
+- Downstream notifications and audit archive paths.
 
-### 28.2. Execution path phải minh bạch
+### 28.2. Keep Execution Paths Transparent
 
-- Nếu DMS chạy SQL: ghi ticket execution ID, SQL hash, result/log và error state.
-- Nếu CI chạy Flyway/Liquibase: ghi pipeline ID, migration history version, SQL hash và DB target.
-- Nếu DBA chạy thủ công theo ticket: kiểm chứng transcript đã redact secrets và đúng SQL.
-- Tránh “hai nguồn lịch sử” mâu thuẫn; xác định hệ thống nào ghi **execution of record**, hệ thống nào ghi approval.
+- If DMS executes SQL: log ticket execution ID, SQL hash, output/logs, and error status.
+- If CI runs Flyway/Liquibase: log pipeline ID, migration version, SQL hash, and target DB.
+- If DBAs execute manually per ticket: archive secret-scrubbed transcripts matching the exact SQL.
+- Prevent conflicting “dual histories” by defining one **execution system of record** and one approval system.
 
-## 29. Backup, PITR và khả năng phục hồi
+## 29. Backups, PITR, and Recoverability
 
-**Backup tồn tại** không đồng nghĩa **khôi phục an toàn trong RTO**. Trước change rủi ro cao:
+**Having backups** does not mean **recovering within RTO**. Before high-risk changes:
 
-1. Kiểm tra RDS backup/PITR capability theo engine/edition/retention.
-2. Xác định điểm khôi phục hoặc backup mới nhất và khoảng mất dữ liệu.
-3. Thử restore vào instance lab/cô lập với schema/data tương thích.
-4. Đo thời gian restore, size, KMS/decryption và quyền app.
-5. Tính phương án replay các giao dịch hợp lệ phát sinh sau backup.
-6. Xác định ứng dụng cần switch endpoint/VPC/DNS thế nào nếu restore sang instance mới.
-7. Có chiến lược đối với CDC/DTS offsets và downstream.
-8. Không restore production về thời điểm cũ chỉ để “quay lại schema” nếu làm mất orders mới.
+1. Verify RDS backup/PITR features per engine/edition/retention.
+2. Confirm latest restore point and potential data-loss window.
+3. Test restoring into an isolated/lab instance with matching schemas/data.
+4. Time the restore and verify size, KMS decryption, and app privileges.
+5. Plan how to replay valid transactions committed after the backup.
+6. Plan app endpoint/VPC/DNS switching if promoting a restored instance.
+7. Account for CDC/DTS offsets and downstream pipelines.
+8. Never restore live production backward merely to “undo a schema change” if valid new orders would disappear.
 
-### 29.1. RPO và RTO theo nghiệp vụ
+### 29.1. Business-Driven RPO and RTO
 
-- **RPO**: lượng thời gian/dữ liệu tối đa chấp nhận mất khi khôi phục.
-- **RTO**: thời gian tối đa từ sự cố đến khi dịch vụ trở lại mức phục vụ đủ điều kiện.
-- Backup/PITR của RDS có feature/retention thực khác nhau theo sản phẩm, không tự giả định RPO=0.
-- Dữ liệu thanh toán có thể cần reconciliation với provider/ledger; không được giải quyết bằng rollback dữ liệu đơn giản.
+- **RPO:** maximum tolerable data loss measured in time/records.
+- **RTO:** maximum tolerable time until service recovers to SLO.
+- RDS backup/PITR capabilities vary by product; never assume RPO=0.
+- Payment data may require PSP/ledger reconciliation beyond simple DB restores.
 
-### 29.2. Rollback kế hoạch khác rollback câu SQL
+### 29.2. Plan Rollback vs. Statement Rollback
 
-| Trường hợp | Khả năng phục hồi thực tế |
+| Change | Practical Recoverability |
 | --- | --- |
-| ADD nullable column | Giữ cột không dùng; rollback app feature path |
-| Tạo index | Drop index khi không còn cần; vẫn phải đánh giá lock |
-| Backfill cột mới từ cũ | Re-run idempotent/corrective update khi dữ liệu còn giữ |
-| DROP old column | Cần backup, code compatibility; có thể mất thông tin |
-| Type narrowing | Giá trị ngoài range có thể mất/truncate; khó hoàn tác |
-| Schema rename trên app đang dùng | Reintroduce compatibility hoặc restore; cần kịch bản |
-| DDL đã gây long lock | Cancel/terminate theo hướng dẫn engine có thể cần thời gian cleanup |
+| `ADD` nullable column | Leave column unused; revert app feature path |
+| Create index | `DROP INDEX` once unused (still assess locks) |
+| Backfill new column from old | Re-run idempotent/corrective update while old column remains |
+| `DROP` old column | Requires backups and compatible code; risks data loss |
+| Type narrowing | Out-of-range values may truncate/lose precision; hard to revert |
+| Live schema rename | Reintroduce compatibility or restore; plan explicitly |
+| DDL stuck on long lock | Engine cancel/kill still needs internal cleanup time |
 
-**Ưu tiên thiết kế không cần rollback DDL ngay:** với expand-only, có thể tắt feature/rollback app trong khi giữ schema mới vô hại. Điều đó an toàn hơn cố drop cột lúc incident đang diễn ra.
+**Prefer designs needing no immediate DDL rollback:** under expand-only, toggling off a feature flag or reverting an app build while leaving the new column benign is far safer than dropping columns mid-outage.
 
-## 30. Preflight cuối trước giờ thay đổi
+## 30. Final Preflight Before Execution
 
-Ngay trước khi execute, on-call/DBA cần xác nhận:
+Right before executing, on-call/DBA confirms:
 
-- Change window còn hiệu lực và có người trực.
-- DMS approval/ticket/SQL artifact checksum vẫn khớp.
-- Git SHA đã build/test trên staging.
-- Production RDS target/account/Region đúng.
-- Schema hiện tại và migration version đúng expected.
-- Không có major incident/DB maintenance đang diễn ra.
-- Backup/PITR và restore plan sẵn.
-- Resource headroom đủ (CPU/IO/storage).
-- Replication/CDC trạng thái ổn định.
-- Transactions dài/metadata locks đã kiểm tra.
-- API p95/5xx/error baseline ghi lại.
-- Không có backfill khác cạnh tranh với cùng table.
-- Alerts và dashboard accessible theo đúng quyền.
-- Stop conditions có thể quan sát, escalation owner online.
+- Change window is active and on-call coverage is online.
+- DMS approval, ticket, and SQL artifact checksums still match.
+- Exact Git SHA passed staging build/tests.
+- Production RDS target/account/Region double-checked.
+- Current live schema and migration version match expectations.
+- No active major incident or competing DB maintenance exists.
+- Backups/PITR and restore plans verified.
+- Sufficient resource headroom (CPU/IO/storage).
+- Replication/CDC lag is healthy.
+- Long transactions and metadata locks checked.
+- Baseline API p95/5xx/errors recorded.
+- No competing backfills target the same table.
+- Alerts and dashboards accessible to operators.
+- Stop conditions observable and escalation owners online.
 
-Nếu thiếu một mục critical, **hoãn** thay đổi thay vì chạy vội vì “ticket đã được duyệt”.
+If any critical item fails, **postpone** rather than rushing just because “the ticket was already approved.”
 
-## 31. Guardrails và điều kiện dừng
+## 31. Guardrails and Stop Conditions
 
-Một migration cần xác định trước **ngưỡng dừng** theo sản phẩm/workload:
+Define quantitative **abort thresholds** matching product/workload beforehand:
 
-| Tín hiệu | Cảnh báo | Stop/rollback consideration |
+| Signal | Warning | Stop / Rollback Consideration |
 | --- | --- | --- |
-| API 5xx rate | Tăng vượt baseline | Vượt SLO threshold đã duyệt |
-| DB p95 latency | Tăng liên tục | Suy giảm customer-facing nghiêm trọng |
-| Metadata lock wait | Có query chờ | Lock wait kéo dài và backlog tăng |
-| CPU/IOPS | Gần quota | DB ảnh hưởng OLTP |
-| RDS free storage | Giảm nhanh | Có nguy cơ full disk/rebuild thất bại |
-| Replica lag | Tăng khỏi budget | Read stale / DR risk |
-| DTS/CDC lag | Tăng bất thường | Downstream delayed/inconsistent |
-| Backfill errors | Retry nhiều/constraint failure | Dừng để không tiếp tục dữ liệu sai |
-| App compatibility | Query unknown column | Dừng cutover, rollback code path |
-| Audit drift | SQL hash khác approved | Dừng ngay, điều tra integrity |
+| API 5xx rate | Climbs above baseline | Breaches approved SLO threshold |
+| DB p95 latency | Climbs steadily | Severe customer-facing degradation |
+| Metadata lock waits | Queries queuing | Prolonged lock waits and growing backlog |
+| CPU/IOPS | Nearing quota | Threatens OLTP stability |
+| RDS free storage | Dropping rapidly | Risks disk full / failed rebuild |
+| Replica lag | Exceeds budget | Stale reads / DR risk |
+| DTS/CDC lag | Spikes abnormally | Downstream delays / inconsistency |
+| Backfill errors | Repeated retries / constraint errors | Halt to avoid corrupting more rows |
+| App compatibility | Unknown column errors | Halt cutover, roll back code path |
+| Audit drift | SQL hash mismatches approved | Halt immediately, investigate integrity |
 
-Ngưỡng cụ thể cần định lượng theo RDS spec, SLO và load test. Không viết “CPU trên 80%” như một quy tắc áp dụng cho mọi workload.
+Size thresholds around real RDS specs, SLOs, and load tests—never apply “CPU > 80%” as a universal rule.
 
-### 31.1. Cancellation không phải nút “undo” tức thì
+### 31.1. Cancellation Is Not an Instant “Undo” Button
 
-Khi online DDL/index build đang chạy, cancel/kill theo engine có thể cần rollback hoặc cleanup nội bộ, còn giữ tài nguyên trong một khoảng. Không khẳng định dừng SQL sẽ trả trạng thái về trước ngay. Runbook phải ghi engine-specific cancel semantics và người được phép thao tác.
+Killing an in-progress online DDL or index build triggers engine-level rollback/cleanup that continues holding resources temporarily. Never promise that cancelling SQL restores prior state instantaneously; document engine-specific cancel semantics and authorized operators in the runbook.
 
-## 32. Observability cho schema migration
+## 32. Observability for Schema Migrations
 
 ```mermaid
 flowchart LR
@@ -1082,15 +1082,15 @@ flowchart LR
     Monitor --> OnCall["On-call / incident response"]
 ```
 
-Theo dõi ở ba lớp:
+Monitor three layers:
 
-**Database:** DDL execution state, metadata locks, active transactions, CPU, memory, IO, disk, connections, slow queries, replica lag, failover.
+**Database:** DDL progress, metadata locks, active transactions, CPU, memory, IO, disk, connections, slow queries, replica lag, failovers.
 
-**Application:** Spring Boot health, readiness, 4xx/5xx, p95/p99 latency, connection pool pending, transaction timeouts, business error/correctness.
+**Application:** Spring Boot health, readiness, 4xx/5xx, p95/p99 latency, connection pool pending counts, transaction timeouts, business errors.
 
-**Downstream:** DTS CDC/schema mappings, ETL jobs, DLF metadata/schema, BI/reporting availability và data freshness.
+**Downstream:** DTS CDC/schema mappings, ETL jobs, DLF metadata/schemas, BI/report availability and freshness.
 
-### 32.1. Audit record mẫu
+### 32.1. Sample Audit Record
 
 ```json
 {
@@ -1109,139 +1109,139 @@ Theo dõi ở ba lớp:
 }
 ```
 
-Đây là **audit schema tự thiết kế**, không phải output mặc định DMS. Không log full SQL nếu chứa PII/secrets; cần redact, lưu original artifact trong kho có kiểm soát và giữ integrity digest.
+This is a **custom audit schema**, not default DMS output. Never log full SQL containing PII or secrets; redact logs, store original artifacts in access-controlled storage, and retain integrity digests.
 
-## 33. Runbook khi migration bị treo vì lock
+## 33. Runbook When a Migration Hangs on Locks
 
-### 33.1. Nhận diện
+### 33.1. Diagnosis
 
-1. Xác định change ticket, target DB, migration version và SQL ID.
-2. Kiểm tra MySQL metadata locks hoặc PostgreSQL lock waits bằng quyền đọc phù hợp.
-3. Xem transactions dài, application p95/5xx và connection pool queue.
-4. Phân biệt DDL đang thực thi IO-heavy với DDL **đợi lock**.
-5. Kiểm tra read replicas và CDC lag.
-6. Ghi timeline và snapshot metrics trước khi thao tác.
+1. Identify change ticket, target DB, migration version, and SQL ID.
+2. Inspect MySQL metadata locks or PostgreSQL lock waits via read-only tools.
+3. Check long transactions, app p95/5xx, and connection pool queues.
+4. Distinguish IO-heavy DDL execution from **DDL waiting on a lock**.
+5. Check read replicas and CDC lag.
+6. Capture timelines and metric snapshots before intervening.
 
-### 33.2. Quyết định can thiệp
+### 33.2. Intervention Decision
 
-- Có thể tiếp tục nếu nằm trong time/latency guardrail.
-- Nếu vượt threshold: dùng cơ chế cancel/abort đã được review cho engine và product.
-- Không kill transactions nghiệp vụ quan trọng khi chưa đánh giá commit/side effects.
-- Nếu cần failover/restore, phải có DBA/SRE tham gia và kiểm tra RPO/RTO.
-- Không chạy một DDL thứ hai để “sửa” khi câu đầu chưa rõ trạng thái.
+- Allow completion if inside time/latency guardrails.
+- If thresholds breach: use engine/product-approved cancel/abort mechanics.
+- Never kill critical business transactions without evaluating commit/side-effect impact.
+- If failover/restore is needed, engage DBA/SRE and verify RPO/RTO.
+- Never launch a second DDL trying to “fix” a stalled first one whose state is unclear.
 
-### 33.3. Phục hồi sau khi dừng
+### 33.3. Post-Abort Recovery
 
-1. Xác định DDL có hoàn tất một phần/đã commit không bằng metadata readback.
-2. Kiểm tra migration history/ticket result có phù hợp runtime state không.
-3. Kiểm tra application health, errors, read/write.
-4. Kiểm tra hậu quả đối với replica, DTS/ETL.
-5. Nếu schema khác expected, lập **corrective migration** và review; không sửa lịch sử tùy tiện.
-6. Ghi root cause và tối ưu window/tool/backfill/queries.
+1. Inspect live engine metadata to see if DDL partially completed or committed.
+2. Reconcile migration history/ticket status against live schema state.
+3. Verify application health, error rates, and reads/writes.
+4. Assess impacts on replicas and DTS/ETL.
+5. If schema drifted from expectations, draft and review a **corrective migration**—never fudge history tables manually.
+6. Document root cause and refine change windows, tools, backfills, or queries.
 
-## 34. Runbook khi schema mới làm application lỗi
+## 34. Runbook When a New Schema Breaks the Application
 
-Một release bị lỗi `Unknown column 'customer_name'` hoặc PostgreSQL tương đương.
+A release throws `Unknown column 'customer_name'` or its PostgreSQL equivalent.
 
-### 34.1. Khoanh vùng
+### 34.1. Isolation
 
-- Có phiên bản app cũ trong traffic không?
-- Cột cũ có bị DROP/RENAME sớm không?
-- Flyway/Liquibase history cho thấy step nào đã chạy?
-- ORM/JPA mapping, SQL native queries và ETL/CDC có đang dùng schema cũ?
-- Có database read replica chưa đồng bộ schema?
-- Error phát sinh từ app, BI hay migration job?
+- Are older app replicas still receiving traffic?
+- Was the old column dropped/renamed prematurely?
+- Which steps did Flyway/Liquibase history record?
+- Are ORM/JPA mappings, native SQL queries, or ETL/CDC still referencing the old schema?
+- Are read replicas lagging behind the schema change?
+- Do errors originate from APIs, BI, or migration jobs?
 
-### 34.2. Phục hồi ưu tiên
+### 34.2. Priority Recovery
 
-Nếu vẫn ở phase expand/compatibility, **rollback feature flag/app release** để dùng schema cũ và dừng contract. Nếu đã drop old column, cân nhắc tạo compatibility layer hoặc khôi phục có kiểm soát; đừng tự thêm cột rỗng rồi cho rằng dữ liệu cũ sẽ trở lại.
+If still inside the expand/compatibility phase, **roll back feature flags/app release** to use the old schema and pause contraction. If the old column was already dropped, evaluate restoring a compatibility layer or controlled recovery—never add an empty dummy column assuming old data magically reappears.
 
-### 34.3. Rà soát release order
+### 34.3. Reviewing Release Ordering
 
-Một runbook nên liệt kê app versions được hỗ trợ ở từng schema state. Không rollback app về version trước compatibility window nếu nó chắc chắn truy cập cột đã xóa.
+Runbooks should list supported app versions per schema state. Never roll apps back to a pre-compatibility build that queries already-dropped columns.
 
-## 35. Khôi phục migration thất bại và history mismatch
+## 35. Recovering from Failed Migrations and History Mismatches
 
-Tình huống:
+Scenario:
 
-- SQL DDL đã có hiệu lực ở MySQL.
-- Migration runner bị timeout/mất network trước khi ghi trạng thái success.
-- Một lần chạy lại phát hiện table/column đã tồn tại hoặc báo checksum mismatch.
+- DDL already committed on MySQL.
+- The migration runner timed out or lost connectivity before recording success.
+- Re-running fails with “table/column already exists” or checksum mismatch.
 
-Đây là một **ambiguous outcome**. Không chạy lại mù và không xóa Flyway history.
+This is an **ambiguous outcome**. Never retry blindly and never wipe Flyway history.
 
-### 35.1. Hướng xử lý
+### 35.1. Resolution
 
-1. Đóng đường tự retry cho migration có outcome không rõ.
-2. Đọc schema runtime từ engine.
-3. Xem DMS/pipeline logs, start/end times và DB events.
-4. Kiểm tra data/backfill stage nào đã commit.
-5. So với approved SQL digest và desired schema.
-6. Nhờ DBA/platform owner quyết định repair history theo procedure chính thức hoặc corrective migration.
-7. Test lại application/CDC.
-8. Lưu incident/ticket và bằng chứng quyết định.
+1. Disable automatic retries for ambiguous migrations.
+2. Inspect live runtime schema from the DB engine.
+3. Examine DMS/pipeline logs, start/end times, and DB events.
+4. Verify which data/backfill steps actually committed.
+5. Compare against the approved SQL digest and target schema.
+6. Have DBA/platform owner formally repair history per official procedure or issue a corrective migration.
+7. Re-test applications and CDC.
+8. Archive incident/ticket evidence and rationale.
 
-**Idempotency của schema migration** không chỉ là thêm `IF NOT EXISTS` vào mọi câu. Một column có thể “tồn tại” nhưng type/default/collation/constraints sai; câu lệnh bỏ qua có thể che drift.
+**Schema migration idempotency** means more than adding `IF NOT EXISTS` everywhere: an existing column might have the wrong type, default, collation, or constraints, causing silent drift if skipped.
 
-## 36. Schema drift giữa dev, staging và production
+## 36. Schema Drift Across Dev, Staging, and Production
 
-Drift xảy ra khi:
+Drift occurs when:
 
-- Developer hotfix production bằng Console mà không commit migration.
-- Staging chạy thêm migration thủ công.
-- Một rollout thất bại để lại schema khác history.
-- Flyway/Liquibase có versions/flags khác nhau.
-- RDS engine versions có default collation/behavior khác.
-- Một tenant database bỏ lỡ migration khi triển khai nhiều schema.
+- Developers hotfix production via Console without committing migrations.
+- Staging receives extra manual migrations.
+- Failed rollouts leave schemas out of sync with history.
+- Flyway/Liquibase run differing versions/flags across environments.
+- RDS engines differ in default collations/behaviors.
+- Multi-tenant DBs miss a rollout on one shard/schema.
 
-### 36.1. Drift detection
+### 36.1. Drift Detection
 
-- So schema metadata: columns, types, nullability, indexes, constraints, charset/collation.
-- So migration history/version/checksum.
-- So DB engine/version và approved configuration.
-- Kiểm tra views/functions/triggers và roles.
-- Tìm thay đổi không có ticket/audit.
-- So với expected schema contract trong repo.
+- Compare schema metadata: columns, types, nullability, indexes, constraints, charsets/collations.
+- Compare migration history versions and checksums.
+- Compare DB engine/versions and approved server configs.
+- Inspect views, functions, triggers, and roles.
+- Flag changes lacking tickets or audit trails.
+- Diff live schemas against the repo’s expected schema contract.
 
-Không tạo migration “đồng bộ” bằng cách drop/recreate mọi table; trước tiên xác định dữ liệu hiện có và các quan hệ phụ thuộc.
+Never “sync” drift by dropping/recreating live tables; inventory existing data and dependencies first.
 
-## 37. Bảo mật migration và quyền tối thiểu
+## 37. Migration Security and Least Privilege
 
-Nguyên tắc:
+Principles:
 
-1. **Runtime identity** của Spring Boot chỉ có DML tối thiểu; không có DDL/admin.
-2. **Migration identity** chỉ có DDL cần thiết trên database/schema mục tiêu, có thể dùng credential ngắn hạn nếu cơ chế tích hợp hỗ trợ.
-3. **Approver** không nhất thiết là **executor**.
-4. DMS/RDS/RAM permissions hạn chế theo môi trường/owner.
-5. Không đưa DB passwords/AccessKeys vào SQL migration file, Docker image, Git hoặc logs.
-6. Các thay đổi `GRANT/REVOKE` có risk class riêng và security review.
-7. DMS audit và RDS log/ActionTrail phải theo tính năng thực, retention và quyền truy cập.
-8. Backup/PITR có mã hóa và phục hồi được bằng identity được phép.
-9. Dữ liệu clone/staging có masking; không dùng PII production nguyên bản cho lab khi chưa được phép.
-10. SQL execution qua đường private/VPC, TLS và network policy được quản lý.
-11. Không cho phép migration job tùy ý chạy shell/SQL tải từ URL không tin cậy.
-12. SQL review không thay prepared statements trong application; tránh SQL injection tại API.
+1. Spring Boot **runtime identity** holds minimal DML only—zero DDL/admin.
+2. **Migration identity** holds scoped DDL only on the target DB/schema, ideally short-lived where supported.
+3. **Approvers** differ from **executors**.
+4. Scope DMS/RDS/RAM permissions by environment and owner.
+5. Never embed DB passwords or AccessKeys in SQL migrations, Docker images, Git, or logs.
+6. Treat `GRANT`/`REVOKE` edits as a distinct security-reviewed risk tier.
+7. Align DMS audits, RDS logs, and ActionTrail with real feature retention and access controls.
+8. Encrypt backups/PITR and restrict restore to authorized identities.
+9. Mask staging clones; never copy raw production PII to labs without approval.
+10. Route SQL execution over private VPC paths, TLS, and controlled network policies.
+11. Never let migration jobs fetch and execute arbitrary SQL/scripts from untrusted URLs.
+12. SQL review never replaces prepared statements—prevent SQL injection at the API layer.
 
-### 37.1. Không lạm dụng SQL comment chứa thông tin nhạy cảm
+### 37.1. Never Abuse SQL Comments for Sensitive Data
 
-SQL artifact thường đi qua CI logs, DMS review, audit và source control. Không đưa tài khoản khách hàng, access token, DB credentials, connection string có password hoặc full dữ liệu cá nhân vào comment để “minh họa”.
+SQL artifacts travel across CI logs, DMS reviews, audits, and Git. Never write customer accounts, access tokens, DB credentials, passworded connection strings, or PII inside SQL comments “as examples.”
 
-## 38. Di chuyển dữ liệu giữa RDS instances khác schema migration
+## 38. Migrating Data Between RDS Instances vs. Schema Migration
 
-**Schema migration** thay database schema của hệ thống hiện tại. **Database/data migration** có thể còn chuyển dữ liệu từ on-premise/ECS/RDS cũ sang RDS mới qua DTS, dump/restore, dual-write hoặc CDC.
+**Schema migration** evolves structures inside an existing system. **Database/data migration** relocates data from on-premises/ECS/old RDS to a new RDS via DTS, dump/restore, dual-write, or CDC.
 
-Trong data migration:
+In data migration:
 
-- Có source/target và replication task.
-- Schema source/target cần tương thích và được quản lý version.
-- Cutover liên quan write freeze, catch-up lag, consistency checks, application endpoint switch.
-- DTS hỗ trợ những kiểu task và DDL propagation khác nhau theo engine/version/topology.
-- Migration schema trong lúc DTS đang replicating có thể tạo schema drift hoặc task failure.
-- Cutover rollback khó hơn khi writes đã phát sinh trên target mới.
+- You manage source/target endpoints and replication tasks.
+- Source and target schemas require compatibility checks and versioning.
+- Cutover involves write freezes, catch-up lag, consistency verification, and endpoint switches.
+- DTS supports different tasks and DDL propagation across engines/versions/topologies.
+- Altering schemas while DTS replicates risks drift or task crashes.
+- Cutover rollback grows harder once the target accepts live writes.
 
-**Không đồng nhất DMS (Data Management) với DTS (Data Transmission Service).** Một hệ thống có thể sử dụng cả hai, nhưng mỗi dịch vụ có vai trò riêng và giới hạn phải kiểm tra.
+**Never confuse DMS (Data Management) with DTS (Data Transmission Service).** A system may use both, yet each has distinct roles and limits to verify.
 
-### 38.1. Cutover database example
+### 38.1. Database Cutover Illustration
 
 ```text
 Source RDS → DTS/CDC → Target RDS
@@ -1253,31 +1253,31 @@ Source RDS → DTS/CDC → Target RDS
 rollback decision depends on where new writes occurred
 ```
 
-Đừng hứa reverse cutover đơn giản nếu đã có ghi mới trên target mà source không nhận ngược; cần reconcile hoặc reverse replication được thiết kế từ trước.
+Never promise easy reverse cutover after target writes occurred unless reverse replication or reconciliation was engineered beforehand.
 
-## 39. Hiệu năng, replica và tác động chi phí
+## 39. Performance, Replicas, and Cost Impact
 
-Chi phí schema migration không chỉ là câu SQL “miễn phí”.
+Schema migrations are never “free SQL”:
 
-| Hạng mục | Tại sao phát sinh tải/phí |
+| Item | Why Load / Cost Occurs |
 | --- | --- |
-| RDS CPU/IOPS | Index/table scan, rebuild và backfill |
-| Disk headroom | Shadow tables, temporary files, indexes |
-| Binlog/WAL | DDL/data updates và replication |
-| Read replicas | Replay changes, replica lag, read latency |
-| DTS/CDC | Capture/sync data và schema change events |
-| Application | Connection retries/timeouts và lost throughput |
-| ETL/BI | Pipeline fail/rerun do schema mismatch |
-| Clone/staging | Test trên instance tương đương |
-| Backup/restore | Snapshot, retention và test restore |
-| CloudMonitor/SLS/ARMS | Logs/metrics/traces lưu trữ |
-| Human incident cost | On-call, downtime và business impact |
+| RDS CPU/IOPS | Table/index scans, rebuilds, and backfills |
+| Disk headroom | Shadow tables, temp files, indexes |
+| Binlog/WAL | DDL/data mutations and replication logs |
+| Read replicas | Replay load, replica lag, read latency |
+| DTS/CDC | Capturing/syncing rows and DDL events |
+| Application | Connection retries/timeouts and lost throughput |
+| ETL/BI | Pipeline failures/reruns from schema mismatch |
+| Clones/staging | Production-scale rehearsal instances |
+| Backup/restore | Snapshots, retention, restore drills |
+| CloudMonitor/SLS/ARMS | Log/metric/trace retention |
+| Human incident cost | On-call time, downtime, business loss |
 
-Đơn giá và loại phí phụ thuộc RDS/edition/Region, công cụ, data volume và billing model. Không sử dụng giá cố định không có căn cứ.
+Unit prices depend on RDS/edition/Region, tools, volume, and billing models—never assume unverified flat costs.
 
-### 39.1. Ví dụ backfill resource estimate
+### 39.1. Backfill Resource Estimate Example
 
-Giả sử bảng có **20 triệu rows**, batch tối đa **5.000 rows**, tốc độ bền vững đo được là **4 batch/phút**:
+Suppose a table holds **20 million rows**, max batch size is **5,000 rows**, and measured sustainable speed is **4 batches/minute**:
 
 ```text
 Number of batches = 20,000,000 / 5,000 = 4,000
@@ -1285,19 +1285,19 @@ Baseline elapsed  = 4,000 / 4 = 1,000 minutes
                   ≈ 16 hours 40 minutes
 ```
 
-Đây là ước lượng theo throughput giả định; thực tế còn tải OLTP, retries, I/O skew, index updates, replica lag, maintenance và thời gian kiểm chứng. Với 20 triệu rows, việc “xong trong vài phút” là giả định rất nguy hiểm nếu chưa đo.
+This assumes uniform throughput; real execution faces OLTP contention, retries, I/O skew, index updates, replica lag, maintenance windows, and verification time. Claiming 20 million rows “finishes in minutes” without measuring is dangerous.
 
-### 39.2. Tăng spec tạm thời có đáng không?
+### 39.2. Is Temporary Scaling Worth It?
 
-Có thể xem tạm tăng RDS storage/compute/IOPS nếu dịch vụ, chi phí và maintenance window cho phép. Nhưng nâng spec có thể gây restart/failover theo operation, và không sửa được metadata lock vì transaction dài. Ưu tiên phân tích bottleneck trước khi chi tiền.
+Temporarily scaling RDS storage/compute/IOPS can help if service rules, budgets, and windows allow. However, scaling can trigger restarts/failovers and cannot cure metadata locks held by long transactions. Diagnose the actual bottleneck before spending.
 
-## 40. Lab 1 — Duyệt SQL thay đổi qua checklist/ticket
+## 40. Lab 1 — Reviewing SQL Changes via Checklist/Ticket
 
-**Môi trường:** tài khoản staging/lab được cấp quyền, không dùng production hoặc thông tin khách hàng. Nếu không có DMS edition hỗ trợ workflow, mô phỏng phần ticket/approval qua tài liệu review nhưng **không khẳng định đã kiểm thử DMS thật**.
+**Environment:** authorized staging/lab account, never production or customer data. If your DMS edition lacks full ticket workflows, simulate tickets/approvals via review docs while **never claiming live DMS verification**.
 
-### 40.1. Đề bài
+### 40.1. Prompt
 
-Có ba đề xuất:
+Three proposals:
 
 ```sql
 -- Change A: expand
@@ -1312,29 +1312,29 @@ DROP COLUMN customer_name;
 DELETE FROM lab_orders;
 ```
 
-### 40.2. Yêu cầu
+### 40.2. Requirements
 
-1. Phân loại DDL/DML và độ rủi ro.
-2. Với Change A, kiểm tra database engine, size, online DDL support, old app compatibility.
-3. Với Change B, chứng minh consumer inventory, backfill/verification/cutover đã xong chưa.
-4. Với Change C, **không thực thi**; giải thích thiếu phạm vi và cách thiết kế archive/deletion nếu nghiệp vụ thật sự cần.
-5. Tạo một change request có hash SQL, rollback, DBA/data owner approval.
-6. Nếu có quyền DMS SQL review thật, đưa SQL qua đường kiểm tra được hỗ trợ; ghi response/rule, không giả lập output.
-7. Phân biệt kết quả static review với staging runtime test.
+1. Classify DDL/DML and risk levels.
+2. For Change A, check DB engine, size, online DDL support, and old-app compatibility.
+3. For Change B, verify consumer inventory, backfill, verification, and cutover completion.
+4. For Change C, **do not execute**; explain the missing scope and how real archival/deletion should be designed if business-justified.
+5. Draft a change request with SQL hash, rollback plan, and DBA/Data Owner approvals.
+6. If authorized on live DMS SQL Review, submit via supported flows and record exact rules/responses without fabricating output.
+7. Distinguish static review results from staging runtime testing.
 
-### 40.3. Tiêu chí đạt
+### 40.3. Pass Criteria
 
-Học viên biết từ chối câu SQL không đáp ứng stop/rollback/scope policy dù cú pháp hợp lệ.
+Learners reject syntactically valid SQL that violates stop/rollback/scope policies.
 
-## 41. Lab 2 — Flyway hoặc Liquibase trên database lab
+## 41. Lab 2 — Flyway or Liquibase on a Lab Database
 
-**Mục tiêu:** tạo migration history tái lập được, không phụ thuộc lệnh nhập tay.
+**Objective:** establish reproducible migration history free of ad-hoc manual commands.
 
-### 41.1. Chuẩn bị
+### 41.1. Setup
 
-Một database MySQL test mới, không có dữ liệu thật, cấp quyền chỉ trên schema lab. Sử dụng **một** framework Flyway hoặc Liquibase theo lựa chọn dự án.
+Create a fresh test MySQL database containing zero real data, scoped strictly to lab privileges. Use **one** framework (Flyway or Liquibase) per project choice.
 
-Migration đầu tạo bảng:
+First migration creates the table:
 
 ```sql
 -- V001__create_lab_orders.sql (MySQL lab)
@@ -1346,7 +1346,7 @@ CREATE TABLE lab_orders (
 ) CHARACTER SET utf8mb4;
 ```
 
-Thêm dữ liệu giả và migration thứ hai:
+Seed synthetic rows and add a second migration:
 
 ```sql
 -- V002__add_buyer_name_nullable.sql
@@ -1354,230 +1354,230 @@ ALTER TABLE lab_orders
 ADD COLUMN buyer_name VARCHAR(200) NULL;
 ```
 
-### 41.2. Kiểm chứng
+### 41.2. Verification
 
-- Lần chạy đầu tạo table và migration history.
-- Lần chạy thứ hai không áp cùng migration nếu already applied.
-- Kiểm tra column metadata và JPA validation.
-- Sửa file V001 sau khi đã chạy → quan sát tool báo checksum mismatch theo version.
-- Không chạy repair tùy tiện để “fix bài lab”; quay về bản migration bất biến và tạo new version.
-- Ghi DMS/change-ticket artifact checksum nếu tích hợp.
-- Dọn schema/resource lab sau test.
+- First run creates the table and history table.
+- Second run skips already-applied migrations cleanly.
+- Verify column metadata and JPA `validate`.
+- Edit `V001` post-execution → observe version checksum mismatch failure.
+- Never run `repair` lazily to “fix the lab”; revert `V001` to remain immutable and create a new version.
+- Log artifact checksums in the DMS/change ticket if integrated.
+- Clean up lab schemas/resources post-test.
 
-## 42. Lab 3 — Expand–backfill–contract không gián đoạn ứng dụng
+## 42. Lab 3 — Zero-Disruption Expand–Backfill–Contract
 
-Tạo hai phiên bản ứng dụng giả:
+Build two mock app versions:
 
-- App N: chỉ đọc/ghi `customer_name`.
-- App N+1: đọc fallback, dual-write `customer_name` và `buyer_name`.
+- App N: reads/writes `customer_name` only.
+- App N+1: reads with fallback, dual-writes `customer_name` and `buyer_name`.
 
-### 42.1. Kịch bản
+### 42.1. Scenario
 
-1. Tạo bảng lab 10.000 rows synthetic.
-2. Áp `ADD buyer_name NULL`.
-3. Chạy app N và N+1 cùng lúc, xác minh cả hai hoạt động.
-4. Backfill bằng batches và checkpoint (không chạy UPDATE full-table nóng).
-5. Mô phỏng app N cập nhật một row sau khi batch đã chạy, ghi nhận mismatch.
-6. Thiết kế cách loại bỏ old-only writers hoặc reconciliation hợp lệ.
-7. Khi data đồng nhất, bật read-new feature flag.
-8. Test rollback app về dual-compatible version mà không drop new column.
-9. Giả lập giai đoạn contract **chỉ trên lab**, sau khi đã gỡ old app.
-10. Ghi những trường hợp rollback old-only app sẽ không còn được hỗ trợ.
+1. Seed a lab table with 10,000 synthetic rows.
+2. Apply `ADD buyer_name NULL`.
+3. Run App N and N+1 simultaneously; confirm both succeed.
+4. Backfill via batches and checkpoints (no unbatched hot full-table `UPDATE`).
+5. Simulate App N updating a row after its batch ran; detect the mismatch.
+6. Design old-only writer retirement or valid reconciliation.
+7. Once data converges, flip the read-new feature flag.
+8. Test rolling back the app to dual-compatible mode without dropping the new column.
+9. Simulate Contract **in the lab only** after retiring old apps.
+10. Document when rolling back to old-only App N becomes unsupported.
 
-### 42.2. Bằng chứng
+### 42.2. Evidence
 
-| Phase | Kiểm chứng |
+| Phase | Verification |
 | --- | --- |
-| Expand | App N không lỗi column |
-| Dual mode | App N+1 ghi hai cột đúng |
-| Backfill | Không lost updates, checkpoint retry hợp lệ |
-| Cutover | Đọc new column ra kết quả đúng |
-| Contract | Không còn consumer cũ |
-| Rollback | Code rollback trong compatibility window |
-| Observability | Không tăng 5xx, p95, lock waits bất thường |
+| Expand | App N sees zero column errors |
+| Dual mode | App N+1 writes both columns cleanly |
+| Backfill | Zero lost updates; checkpoint retries valid |
+| Cutover | Reading new column returns accurate results |
+| Contract | Zero old consumers remain |
+| Rollback | Code rolls back inside compatibility window |
+| Observability | No abnormal 5xx, p95, or lock-wait spikes |
 
-## 43. Lab 4 — Phát hiện lock và đánh giá online DDL
+## 43. Lab 4 — Lock Detection and Online DDL Evaluation
 
-**Không thử chặn lock trên RDS production.** Có thể dùng MySQL/PostgreSQL sandbox hoặc RDS test instance được cấp quyền với transaction/data giả.
+**Never test lock contention on production RDS.** Use a MySQL/PostgreSQL sandbox or authorized test RDS with synthetic transactions/data.
 
 ### 43.1. MySQL
 
-1. Tạo bảng `lab_orders` đủ lớn để đo duration theo khả năng máy.
-2. Mở một transaction thử giữ lock liên quan theo kịch bản được duyệt.
-3. Thử DDL trên một connection khác và quan sát `metadata lock wait` nếu xảy ra.
-4. Dùng query read-only/metrics phù hợp để xác minh nguyên nhân.
-5. Dừng thử nghiệm, cleanup transaction theo quy trình lab.
-6. Đối chiếu khả năng native DDL `INSTANT`/`INPLACE` trên phiên bản thực; ghi Unsupported nếu không có.
-7. Đánh giá tác động SQL timeout, API latency, replication.
+1. Create `lab_orders` large enough to measure timing on your instance.
+2. Open one transaction holding a relevant lock under an approved test script.
+3. Run DDL from a second connection and observe `metadata lock wait` if triggered.
+4. Inspect causes via authorized read-only queries/metrics.
+5. Abort test and clean up transactions per lab procedure.
+6. Check actual `INSTANT`/`INPLACE` support on your exact engine version; record Unsupported if unavailable.
+7. Assess SQL timeout, API latency, and replication impact.
 
 ### 43.2. PostgreSQL
 
-1. Tạo bảng và dữ liệu giả.
-2. Thử `CREATE INDEX` so với `CREATE INDEX CONCURRENTLY` trên lab và đo load.
-3. Kiểm tra yêu cầu chạy ngoài transaction block.
-4. Kiểm tra `pg_stat_activity` / locks bằng quyền được cấp.
-5. Nếu test thất bại, xem invalid index và cleanup theo tài liệu PostgreSQL.
-6. Không sử dụng những kết quả này làm cam kết zero-downtime cho production.
+1. Create a lab table with synthetic data.
+2. Compare `CREATE INDEX` vs. `CREATE INDEX CONCURRENTLY` in the lab and measure load.
+3. Verify the non-transactional block requirement.
+4. Inspect `pg_stat_activity`/locks with authorized read-only access.
+5. On forced failure, inspect invalid indexes and clean up per PostgreSQL docs.
+6. Never extrapolate lab timings into zero-downtime production promises.
 
-## 44. Lab 5 — Diễn tập incident và khôi phục an toàn
+## 44. Lab 5 — Incident Drill and Safe Recovery
 
-Tình huống giả: migration được approve nhưng metadata lock kéo dài, p95 latency tăng, một số Spring Boot requests timeout.
+Hypothetical scenario: an approved migration hits prolonged metadata locks, p95 climbs, and Spring Boot requests time out.
 
-**Các bước:**
+**Steps:**
 
-1. Ghi change ticket/run ID, engine và approved SQL hash.
-2. Xác minh câu SQL đang chờ lock hay đang rebuild IO-heavy.
-3. Kiểm tra 5xx, connection pool, replica lag và on-call owner.
-4. Theo dõi abort threshold đã định trước.
-5. Thực hiện giả lập quyết định tiếp tục/dừng/escalate trên giấy hoặc lab.
-6. Sau khi dừng, đọc lại schema engine, đối chiếu migration history.
-7. Nếu schema mới đã tồn tại nhưng tool báo failed, mô tả xử lý ambiguous outcome.
-8. Chọn rollback app feature flag hay corrective migration, giải thích không nên restore DB tùy tiện.
-9. Viết postmortem, corrective actions, thay đổi SQL review/checklist.
-10. Ghi cost impact (RDS load, retries, operator time), không chỉ thời lượng DDL.
+1. Log change ticket/run ID, engine, and approved SQL hash.
+2. Determine whether SQL is waiting on locks or executing heavy I/O rebuilds.
+3. Inspect 5xx rates, connection pools, replica lag, and on-call ownership.
+4. Track pre-defined abort thresholds.
+5. Walk through proceed/abort/escalate calls on paper or in lab.
+6. Post-stop, read live schema metadata and compare against migration history.
+7. If the new column exists yet the tool reported failure, describe handling the ambiguous outcome.
+8. Choose app feature-flag rollback vs. corrective migration, explaining why blind DB restores are unsafe.
+9. Draft a postmortem, action items, and SQL review/checklist updates.
+10. Record full cost impact (RDS load, retries, operator hours), not just DDL duration.
 
-## 45. Ma trận nghiệm thu
+## 45. Acceptance Matrix
 
-| Hạng mục | Tiêu chí thành công |
+| Item | Success Criterion |
 | --- | --- |
-| Đề bài | Đúng business intent, owner, database target |
-| SQL review | Có result/rule theo engine và edition thật |
-| Approval | Đủ reviewer/DBA/data owner và ticket |
-| Artifact integrity | SQL checksum khớp bản được duyệt |
-| Preflight | Backup, schema, engine, locks, load, replicas |
-| Compatibility | Old/new app test trên expanded schema |
-| Execution ownership | Một runner xác định, không double execution |
-| Migration history | Trạng thái/checksum có thể tái lập |
-| Backfill | Checkpoint, batch, idempotent, không lost update |
-| Data correctness | Counts, consistency, business reconciliation |
-| Index/DDL | Lock/time/IO trong guardrail |
-| Observability | 5xx, p95, DB locks, CDC/replica lag |
-| Rollback | Kế hoạch khả thi theo từng phase |
-| Security | RAM/DB migration role least privilege |
-| Cost | Compute/IO/storage/backups/operational impact |
-| Audit | Before/after schema, approval/execution logs |
-| Cleanup | Không để lại tài nguyên test/credentials thừa |
+| Proposal | Clear business intent, owner, target DB |
+| SQL review | Rules/results match real engine and edition |
+| Approval | Reviewer/DBA/Data Owner sign-offs and ticket complete |
+| Artifact integrity | SQL checksum matches approved artifact |
+| Preflight | Backups, schema, engine, locks, load, replicas verified |
+| Compatibility | Old/new apps tested on expanded schema |
+| Execution ownership | Single designated runner, zero duplicate execution |
+| Migration history | Reproducible status and checksums |
+| Backfill | Checkpointed, batched, idempotent, zero lost updates |
+| Data correctness | Counts, consistency, and business reconciliation pass |
+| Index/DDL | Locks/time/IO within guardrails |
+| Observability | 5xx, p95, DB locks, CDC/replica lag monitored |
+| Rollback | Actionable plan for each phase |
+| Security | Least-privilege RAM/DB migration roles |
+| Cost | Compute/IO/storage/backup/ops impacts estimated |
+| Audit | Before/after schemas, approvals, execution logs archived |
+| Cleanup | Zero leftover test resources or credentials |
 
-## 46. Production checklist
+## 46. Production Checklist
 
-- [ ] Có người sở hữu schema và change ticket cho mọi DDL production.
-- [ ] SQL artifact có Git commit và checksum, khớp bản reviewer phê duyệt.
-- [ ] DMS edition/Region/engine workflow được xác minh, không đoán API/menu.
-- [ ] Change class low/medium/high theo data loss/lock/consumers.
-- [ ] Code review, SQL static review và staging test đã PASS.
-- [ ] Phân định developer, DBA, data owner, executor, auditor.
-- [ ] Không có tài khoản app runtime với quyền DDL ngoài nhu cầu.
-- [ ] Target account/Region/RDS instance/database được xác minh.
-- [ ] Engine/version/DDL algorithm được kiểm tra theo operation.
-- [ ] RDS backups/PITR/restore plan đã có bằng chứng.
-- [ ] Có inventory schema, indexes, constraints, views, triggers.
-- [ ] Có inventory code consumers, CDC/DTS và ETL/BI dependencies.
-- [ ] Có compatibility matrix app N/N+1/N+2 với schema states.
-- [ ] Với rename/drop/type change, có expand–backfill–contract plan.
-- [ ] Backfill có checkpoint/idempotency/rate limit và người giám sát.
-- [ ] Duplicates/NULLs/collation collisions đã scan trước constraint.
-- [ ] Có kiểm tra metadata locks/long transactions trước window.
-- [ ] Có headroom RDS CPU/IOPS/free storage/connection budget.
-- [ ] Có ngưỡng abort p95/5xx/locks/replica lag/disk rõ ràng.
-- [ ] Không chạy hai migration executors song song lên cùng schema.
-- [ ] CI/Flyway/Liquibase và DMS execution ownership không xung đột.
-- [ ] Có monitoring application, RDS và DTS/ETL/downstream.
-- [ ] Có audit timestamp UTC, ticket ID, SQL hash và execution result.
-- [ ] Không dùng SQL destructive trực tiếp thiếu approval/scope.
-- [ ] Rollback không dựa vào `ROLLBACK` cho MySQL DDL.
-- [ ] Nếu PostgreSQL cần concurrent index, có transaction policy phù hợp.
-- [ ] App rollback compatibility được thử trước Contract phase.
-- [ ] Cost estimate cho clone, index rebuild, backfill, replication và logs.
-- [ ] Có kế hoạch xử lý migration history drift/ambiguous outcome.
-- [ ] Schema drift giữa dev/staging/prod được phát hiện định kỳ.
-- [ ] Đã thông báo owner/consumer trước cutover và deprecation.
-- [ ] Có postflight schema+data+API+CDC/BI verification.
-- [ ] Có runbook incident, on-call và rollback/corrective migration.
-- [ ] Đã dọn tài nguyên lab và không chạm file/status bài khác.
+- [ ] Schema owner and change ticket exist for every production DDL.
+- [ ] SQL artifact has Git commit and checksum matching reviewer approval.
+- [ ] DMS edition/Region/engine workflow verified—never guessed APIs/menus.
+- [ ] Change classified low/medium/high by data-loss/lock/consumer impact.
+- [ ] Code review, static SQL review, and staging tests PASSED.
+- [ ] Developer, DBA, Data Owner, executor, and auditor roles separated.
+- [ ] App runtime accounts hold zero unneeded DDL privileges.
+- [ ] Target account/Region/RDS instance/database verified.
+- [ ] Engine/version/DDL algorithms checked for exact operations.
+- [ ] RDS backups/PITR/restore drills evidenced.
+- [ ] Schemas, indexes, constraints, views, and triggers inventoried.
+- [ ] Code consumers, CDC/DTS, and ETL/BI dependencies inventoried.
+- [ ] Compatibility matrix covers App N/N+1/N+2 across schema states.
+- [ ] Rename/drop/type changes follow expand–backfill–contract.
+- [ ] Backfills use checkpoints, idempotency, rate limits, and monitoring.
+- [ ] Duplicates/NULLs/collation collisions scanned before adding constraints.
+- [ ] Metadata locks and long transactions checked pre-window.
+- [ ] RDS CPU/IOPS/free storage/connection budgets have headroom.
+- [ ] Clear abort thresholds defined for p95/5xx/locks/replica lag/disk.
+- [ ] Never run two migration executors concurrently on the same schema.
+- [ ] CI/Flyway/Liquibase and DMS execution ownership never conflict.
+- [ ] Application, RDS, and DTS/ETL/downstream monitoring active.
+- [ ] UTC timestamps, ticket IDs, SQL hashes, and execution results audited.
+- [ ] Zero ad-hoc destructive SQL lacking approvals and bounds.
+- [ ] Rollback plans never rely on `ROLLBACK` for MySQL DDL.
+- [ ] PostgreSQL concurrent indexes use proper non-transactional config.
+- [ ] App rollback compatibility tested before Contract phase.
+- [ ] Costs budgeted for clones, index rebuilds, backfills, replication, and logs.
+- [ ] Recovery plan ready for migration history drift / ambiguous outcomes.
+- [ ] Schema drift across dev/staging/prod audited periodically.
+- [ ] Owners/consumers notified prior to cutover and deprecation.
+- [ ] Postflight checks cover schema + data + API + CDC/BI.
+- [ ] Incident runbooks, on-call, and rollback/corrective plans ready.
+- [ ] Lab resources cleaned up without touching unrelated files/states.
 
-## 47. Câu hỏi ôn tập
+## 47. Review Questions
 
-1. SQL review, approval và migration execution khác nhau thế nào?
-2. DMS khác RDS và DTS như thế nào?
-3. Vì sao SQL hợp lệ chưa chắc an toàn trên bảng hàng trăm triệu rows?
-4. Thế nào là separation of duties trong database change?
-5. Một change ticket phải gắn những thông tin gì để kiểm chứng artifact?
-6. Vì sao SQL checksum phải khớp giữa PR, ticket và executor?
-7. Static SQL review khác runtime preflight ở điểm nào?
-8. Kể tên những tác động có thể có của DDL tới RDS read replicas/CDC.
-9. MySQL DDL implicit commit gây rủi ro gì cho rollback?
-10. Atomic DDL nghĩa là có thể `ROLLBACK` một `ALTER TABLE` không?
-11. Metadata lock có thể khiến API timeout khi DDL còn đợi lock như thế nào?
-12. `ALGORITHM=INSTANT`, `INPLACE` và `COPY` khác nhau ở mức khái niệm?
-13. Vì sao `LOCK=NONE` không tương đương zero-downtime SLA?
-14. Khi nào phải dùng online schema change tool bên ngoài? Rủi ro?
-15. PostgreSQL `CREATE INDEX CONCURRENTLY` có được chạy trong transaction block không?
-16. Một migration tạo index concurrently thất bại có thể để lại trạng thái gì?
-17. Quy trình expand–backfill–contract giải quyết vấn đề nào?
-18. Vì sao app old-only vẫn ghi có thể làm cột mới stale sau backfill?
-19. Batching theo primary key có lợi gì và vẫn thiếu điều kiện gì?
-20. Khi nào nên rollback feature flag thay vì rollback DDL?
-21. Vì sao thêm NOT NULL trước backfill có thể thất bại?
-22. Collation ảnh hưởng UNIQUE và migration dữ liệu như thế nào?
-23. Đổi DATETIME sang TIMESTAMP có thể gây sai giờ vì sao?
-24. Vì sao migration history success chưa đủ chứng minh app khỏe?
-25. Làm sao xác định drift giữa actual schema và expected migration history?
-26. Thế nào là ambiguous outcome khi network timeout sau ALTER TABLE?
-27. Vì sao không tự sửa bảng Flyway history để “fix” schema drift?
-28. Vì sao có backup không đồng nghĩa restore đạt RTO?
-29. Khi nào PITR có thể làm mất transaction hợp lệ mới phát sinh?
-30. Lập trình viên có nên có quyền DDL production trong runtime app không?
-31. DDL/index migration gây những khoản chi phí nào ngoài tiền execution?
-32. Khi nào backfill 20 triệu rows cần throttle?
-33. Tại sao DTS migration/cutover không đồng nghĩa schema migration?
-34. Thế nào là điều kiện dừng migration và ai chịu trách nhiệm?
-35. Vì sao cần kiểm tra ETL/BI sau schema change dù API vẫn chạy?
-36. Khi nào có thể xóa cột cũ một cách an toàn?
-37. Quy tắc xử lý emergency change nào không nên bị bỏ qua?
-38. Tại sao rollback code N không luôn khả thi sau Contract phase?
-39. Cần bằng chứng gì để chứng minh change đã hoàn tất?
-40. Làm sao phối hợp DMS ticket và CI Flyway mà không chạy đôi SQL?
+1. How do SQL review, approval, and migration execution differ?
+2. How does DMS differ from RDS and DTS?
+3. Why can syntactically valid SQL still be unsafe on a hundred-million-row table?
+4. What does separation of duties mean in database changes?
+5. What fields must a change ticket attach to verify artifact provenance?
+6. Why must the SQL checksum match across PR, ticket, and executor?
+7. How does static SQL review differ from runtime preflight?
+8. Name impacts DDL can inflict on RDS read replicas and CDC.
+9. What rollback risk does MySQL DDL implicit commit create?
+10. Does atomic DDL mean you can `ROLLBACK` an `ALTER TABLE`?
+11. How can metadata locks stall API traffic even while DDL is merely waiting?
+12. How do `ALGORITHM=INSTANT`, `INPLACE`, and `COPY` differ conceptually?
+13. Why does `LOCK=NONE` not equal a zero-downtime SLA?
+14. When should external online schema change tools be considered, and what are their risks?
+15. Can PostgreSQL `CREATE INDEX CONCURRENTLY` run inside a transaction block?
+16. What state can a failed concurrent index migration leave behind?
+17. Which problem does expand–backfill–contract solve?
+18. Why can old-only app writes make the new column stale after backfill?
+19. What benefits does primary-key batching give, and what edge condition remains?
+20. When should you roll back a feature flag instead of rolling back DDL?
+21. Why can enforcing `NOT NULL` before backfill fail?
+22. How do collations affect `UNIQUE` constraints and data migrations?
+23. Why can converting `DATETIME` to `TIMESTAMP` shift timestamps erroneously?
+24. Why does migration history success not prove the app is healthy?
+25. How do you detect drift between live schemas and migration history?
+26. What is an ambiguous outcome after a network timeout on `ALTER TABLE`?
+27. Why should you never manually edit Flyway’s history table to “fix” schema drift?
+28. Why does having backups not automatically guarantee meeting RTO?
+29. When can PITR lose legitimate recent transactions?
+30. Should live runtime application accounts hold production DDL rights?
+31. Which costs do DDL/index migrations incur beyond execution time?
+32. When must a 20-million-row backfill be throttled?
+33. Why is DTS data migration/cutover not the same as schema migration?
+34. What defines migration stop conditions, and who owns them?
+35. Why inspect ETL/BI pipelines post-schema change even when APIs look healthy?
+36. When is it genuinely safe to drop an old column?
+37. Which emergency change rules must never be skipped?
+38. Why isn’t rolling back to App N always feasible after Contract?
+39. What evidence proves a schema change is fully complete?
+40. How do you coordinate DMS tickets and CI Flyway without double-running SQL?
 
-## 48. Đồ án thực hành tổng hợp
+## 48. Capstone Design Project
 
-**Bối cảnh:** ứng dụng `order-service` Spring Boot chạy trên Alibaba Cloud SAE/ACK/ECS, database RDS MySQL có 20 triệu đơn hàng, read replicas và DTS/ETL phục vụ BI. Nhóm muốn đổi `customer_name` → `buyer_name`, thêm index truy vấn mới và không được làm hỏng API giao dịch.
+**Context:** a Spring Boot `order-service` on Alibaba Cloud SAE/ACK/ECS uses RDS MySQL with 20 million orders, read replicas, and DTS/ETL feeding BI. The team wants to rename `customer_name` → `buyer_name` and add a new query index without disrupting transactional APIs.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Lập data contract/schema ownership và dependency map (API, RDS, DTS, DataWorks/BI).
-2. Viết DMS/change ticket: SQL hash, business owner, DBA, risk, window, stop conditions.
-3. Viết Flyway hoặc Liquibase migration giai đoạn Expand có tests.
-4. Vẽ compatibility matrix của app N/N+1/N+2.
-5. Thiết kế dual-write, read-fallback và feature flag.
-6. Viết kế hoạch backfill theo batches, checkpoint, retries và reconciliation.
-7. Chứng minh xử lý được old-only writer và không có lost updates.
-8. Đo lock/IO/storage/replica lag và xác nhận online DDL theo engine version.
-9. Có kịch bản cutover và deprecate old column an toàn.
-10. Viết query kiểm tra data consistency và uniqueness/collation.
-11. Mô hình DMS approval vs CI execution không double-run.
-12. Thiết kế abort/rollback ưu tiên application rollback trước destructive DDL.
-13. Lập backup/PITR restore drill và phân tích RPO/RTO.
-14. Thiết kế metrics, alert routing, audit và incident runbook.
-15. Dự toán resource-time, write amplification, backup/clone và chi phí DB.
-16. Nêu rõ điều kiện cuối cùng mới cho phép `DROP COLUMN customer_name`.
+1. Define the data contract/schema ownership and dependency map (API, RDS, DTS, DataWorks/BI).
+2. Draft the DMS/change ticket: SQL hash, business owner, DBA, risk tier, window, stop conditions.
+3. Write the Expand-phase Flyway or Liquibase migration with tests.
+4. Draw the App N/N+1/N+2 compatibility matrix.
+5. Design dual-write, read-fallback, and feature-flag toggles.
+6. Write the batched backfill plan with checkpoints, retries, and reconciliation.
+7. Demonstrate handling old-only writers without lost updates.
+8. Evaluate locks, IO, storage, replica lag, and online DDL support for your engine version.
+9. Detail safe cutover and old-column deprecation steps.
+10. Write queries verifying data consistency and uniqueness/collations.
+11. Model DMS approval vs. CI execution without double-execution.
+12. Design abort/rollback prioritizing app rollback over destructive DDL.
+13. Design backup/PITR restore drills with RPO/RTO analysis.
+14. Specify metrics, alert routing, auditing, and incident runbooks.
+15. Estimate resource-time, write amplification, backup/clone overhead, and DB cost.
+16. State exact final gates required before executing `DROP COLUMN customer_name`.
 
-**Tiêu chí đạt:** mọi thay đổi có approval và SQL artifact tái lập; app old/new chạy được trên expanded schema; backfill có giới hạn và được kiểm chứng; quyền thực thi là tối thiểu; cutover có đường phục hồi; dữ liệu/latency/downstream không bị xem nhẹ.
+**Pass criteria:** every change carries approval and reproducible SQL artifacts; old and new apps run cleanly on the expanded schema; backfill is bounded and verified; execution privileges stay minimal; cutover has a recovery path; and data integrity, latency, and downstream systems are all protected.
 
-## 49. Tài liệu chính thức cần đối chiếu
+## 49. Official Reference Documentation
 
-Trước khi áp dụng trên Alibaba Cloud production, hãy kiểm tra tài liệu đúng **dịch vụ, engine/version, edition, Region và thời điểm**:
+Before applying practices in Alibaba Cloud production, verify current documentation for your exact **service, engine/version, edition, Region, and date**:
 
-- **Alibaba Cloud Data Management (DMS):** quản lý database instance, SQL review/SQL audit, schema design/data change approval, execution workflows, security rules và audit theo edition.
+- **Alibaba Cloud Data Management (DMS):** DB instance management, SQL review/SQL audit, schema design/data change approvals, execution workflows, security rules, and auditing by edition.
 - **Alibaba Cloud ApsaraDB RDS for MySQL:** supported engine versions, online DDL, backup/PITR, HA/failover, read replicas, performance/lock monitoring.
-- **Alibaba Cloud RDS for PostgreSQL:** DDL/locks, concurrent indexes, backups, replicas, configuration and audit.
-- **Alibaba Cloud Data Transmission Service (DTS):** CDC/DDL propagation support, schema evolution và cutover data migration.
-- **Alibaba Cloud CloudMonitor / Simple Log Service / ARMS / ActionTrail:** metrics, application traces, audit và alerting.
-- **Alibaba Cloud RAM/VPC/KMS:** least privilege, secure connectivity, secrets và encryption.
+- **Alibaba Cloud RDS for PostgreSQL:** DDL/locks, concurrent indexes, backups, replicas, configs, and auditing.
+- **Alibaba Cloud Data Transmission Service (DTS):** CDC/DDL propagation support, schema evolution, and cutover data migrations.
+- **Alibaba Cloud CloudMonitor / Simple Log Service / ARMS / ActionTrail:** metrics, application traces, auditing, and alerting.
+- **Alibaba Cloud RAM/VPC/KMS:** least privilege, private connectivity, secrets, and encryption.
 - **MySQL Reference Manual:** implicit commit, InnoDB online DDL, metadata locking, index and constraint handling.
-- **PostgreSQL Documentation:** explicit locking, ALTER TABLE, CREATE INDEX CONCURRENTLY, pg_stat_activity và pg_locks.
-- **Flyway Documentation:** migrations, schema history, checksums, transactions, repair/validate semantics theo version.
-- **Liquibase Documentation:** changelogs, changesets, preconditions, rollback và lock mechanisms.
-- **Spring Boot / Spring Data JPA / Hibernate:** deployment compatibility, migration integration, entity mapping, transaction boundaries.
-- **Operational SRE practices:** change management, error budgets, incident response, backup/restore drills và monitoring.
+- **PostgreSQL Documentation:** explicit locking, `ALTER TABLE`, `CREATE INDEX CONCURRENTLY`, `pg_stat_activity`, and `pg_locks`.
+- **Flyway Documentation:** migrations, schema history, checksums, transactions, and version-specific repair/validate semantics.
+- **Liquibase Documentation:** changelogs, changesets, preconditions, rollbacks, and lock mechanisms.
+- **Spring Boot / Spring Data JPA / Hibernate:** deployment compatibility, migration integration, entity mappings, and transaction boundaries.
+- **Operational SRE practices:** change management, error budgets, incident response, backup/restore drills, and monitoring.
 
-**Nguyên tắc cuối cùng:** **SQL có thể chạy được không phải bằng chứng thay đổi an toàn.** Một schema migration production chỉ được coi hoàn thành khi câu SQL đã được review/phê duyệt và thực thi đúng artifact; dữ liệu/ứng dụng/consumers vẫn chính xác; có bằng chứng về locks, performance, backup và đường phục hồi. Trên Alibaba Cloud, DMS hỗ trợ quản trị thay đổi theo edition, RDS thực thi DDL, còn đội ứng dụng chịu trách nhiệm compatibility, tính đúng đắn nghiệp vụ và vận hành có kiểm soát.
+**Final principle:** **Runnable SQL is not proof of a safe change.** A production schema migration is complete only when reviewed/approved SQL executes from the exact artifact; data, apps, and downstream consumers stay accurate; and locks, performance, backups, and recovery paths are verified. On Alibaba Cloud, DMS governs changes per edition, RDS executes DDL, and engineering teams own compatibility, business correctness, and controlled operations.

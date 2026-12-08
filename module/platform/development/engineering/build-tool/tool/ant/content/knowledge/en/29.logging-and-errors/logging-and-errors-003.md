@@ -1,19 +1,19 @@
-# Chọn logger và listener bằng tùy chọn dòng lệnh trong Apache Ant
+# Selecting Loggers and Listeners via Command-Line Options in Apache Ant
 
-Khi chạy Apache Ant, cùng một bản dựng có thể cần nhiều kiểu nhật ký: lập trình viên muốn xem lỗi trên terminal, người kiểm thử cần báo cáo XML, còn hệ thống CI cần lưu lại thông tin để tra cứu khi build thất bại. Ant cho phép cấu hình các cách quan sát này ngay trên dòng lệnh, không cần sửa `build.xml`.
+When running Apache Ant, the same build may require multiple kinds of logs: developers want to see errors in the terminal, testers need XML reports, and CI systems need to archive details for troubleshooting when a build fails. Ant allows configuring these observation methods directly on the command line without modifying `build.xml`.
 
-Hai tùy chọn quan trọng nhất là `-logger` (chọn bộ ghi nhật ký chính) và `-listener` (đăng ký đối tượng theo dõi sự kiện bổ sung). Chúng đều nhận **tên lớp Java đầy đủ**, nhưng đảm nhiệm những vai trò khác nhau.
+The two most important options are `-logger` (selecting the primary logger) and `-listener` (registering additional event observers). Both accept **fully qualified Java class names**, yet serve different roles.
 
-## 1. Hiểu cơ chế ghi nhật ký của Ant
+## 1. Understanding Ant's Logging Mechanism
 
-Trong quá trình thực thi, Ant phát các sự kiện như:
+During execution, Ant emits events such as:
 
-- `buildStarted` / `buildFinished`: bắt đầu hoặc kết thúc toàn bộ bản dựng.
-- `targetStarted` / `targetFinished`: bắt đầu hoặc kết thúc một `target`.
-- `taskStarted` / `taskFinished`: bắt đầu hoặc kết thúc một tác vụ như `<javac>`, `<copy>` hay `<echo>`.
-- `messageLogged`: một task hoặc thành phần Ant ghi thông điệp với mức ưu tiên cụ thể.
+- `buildStarted` / `buildFinished`: start or end of the entire build.
+- `targetStarted` / `targetFinished`: start or end of a `target`.
+- `taskStarted` / `taskFinished`: start or end of a task such as `<javac>`, `<copy>`, or `<echo>`.
+- `messageLogged`: a task or Ant component logs a message with a specific priority level.
 
-Một đối tượng triển khai `org.apache.tools.ant.BuildListener` có thể nhận các sự kiện đó. `org.apache.tools.ant.BuildLogger` mở rộng `BuildListener`, đồng thời có khả năng nhận luồng xuất/luồng lỗi, mức ghi log và chế độ hiển thị do Ant cấu hình.
+An object implementing `org.apache.tools.ant.BuildListener` can receive those events. `org.apache.tools.ant.BuildLogger` extends `BuildListener`, and additionally receives output/error streams, log level, and display modes configured by Ant.
 
 ```text
                        Apache Ant
@@ -23,68 +23,68 @@ Một đối tượng triển khai `org.apache.tools.ant.BuildListener` có th�
                           |
           +---------------+------------------+
           |                                  |
-    Logger chính                       Listener bổ sung
-    (mặc định hoặc -logger)             (-listener, có thể nhiều)
+    Primary Logger                     Additional Listeners
+    (default or -logger)               (-listener, multiple allowed)
           |                                  |
-  Console / -logfile                Theo dõi, thu thập,
-  theo mức -verbose...              tạo tệp hoặc tích hợp khác
+  Console / -logfile                Observe, collect,
+  by level -verbose...              generate files or other integrations
 ```
 
-**Điểm cần phân biệt:**
+**Points to distinguish:**
 
-- **Logger** quyết định cách trình bày nhật ký chính. Nếu không dùng `-logger`, Ant sử dụng `org.apache.tools.ant.DefaultLogger`.
-- **Listener** quan sát sự kiện và thực hiện hành động do lớp đó định nghĩa. Thêm `-listener` **không tự động thay thế** logger chính.
-- Một lớp có thể vừa là logger vừa là listener, ví dụ `org.apache.tools.ant.XmlLogger`. Hành vi cụ thể có thể khác nhau tùy nó được nạp qua `-logger` hay `-listener`.
-- Logger và listener xử lý sự kiện đồng bộ trong quá trình build. Thành phần ghi log quá chậm có thể làm thời gian build tăng lên.
+- **Logger** determines how the primary log is formatted and presented. If `-logger` is not specified, Ant uses `org.apache.tools.ant.DefaultLogger`.
+- **Listener** observes events and performs actions defined by that class. Adding `-listener` **does not automatically replace** the primary logger.
+- A single class can be both a logger and a listener, for example `org.apache.tools.ant.XmlLogger`. Specific behavior can differ depending on whether it is loaded via `-logger` or `-listener`.
+- Loggers and listeners process events synchronously during the build. A logging component that is too slow can increase total build time.
 
-## 2. Các tùy chọn dòng lệnh liên quan
+## 2. Related Command-Line Options
 
-Cú pháp tổng quát:
+General syntax:
 
 ```bash
 ant [options] [target [target2 ...]]
 ```
 
-| Tùy chọn | Mục đích | Ghi chú |
+| Option | Purpose | Notes |
 |---|---|---|
-| `-logger <classname>` | Chọn **một** logger chính | Lớp phải triển khai `BuildLogger`; thay thế logger mặc định. |
-| `-listener <classname>` | Thêm một listener | Có thể khai báo `-listener` nhiều lần để đăng ký nhiều lớp. |
-| `-logfile <file>` hoặc `-l <file>` | Ghi luồng nhật ký chính vào tệp | Không đồng nghĩa việc mọi listener đều ghi vào tệp này. |
-| `-quiet` hoặc `-q` | Giảm thông điệp được hiển thị | Phù hợp khi chỉ cần thông tin quan trọng. |
-| `-silent` hoặc `-S` | Chỉ hiện đầu ra task và lỗi build | Ít thông tin hơn chế độ thông thường. |
-| `-verbose` hoặc `-v` | Hiện thông điệp chi tiết | Hữu ích để tìm task và cấu hình gây lỗi. |
-| `-debug` hoặc `-d` | Hiện mức thông tin gỡ lỗi | Rất nhiều đầu ra; nên dùng có mục đích. |
-| `-emacs` hoặc `-e` | Bỏ một số thành phần trang trí của log | Hữu ích khi cần đọc hoặc xử lý đầu ra dạng văn bản. |
-| `-lib <path>` | Bổ sung JAR hoặc lớp Java vào classpath của Ant | Cần khi sử dụng logger/listener tự viết hoặc từ thư viện ngoài. |
-| `-Dname=value` | Truyền property cho bản dựng | Một số logger/listener đọc property để chọn tệp đầu ra. |
-| `-f <file>` hoặc `-buildfile <file>` | Chọn tệp build | Dùng trong ví dụ để chỉ rõ `build.xml`. |
+| `-logger <classname>` | Select **one** primary logger | Class must implement `BuildLogger`; replaces the default logger. |
+| `-listener <classname>` | Add a listener | `-listener` can be specified multiple times to register multiple classes. |
+| `-logfile <file>` or `-l <file>` | Write the primary log stream to a file | Does not mean every listener writes to this file. |
+| `-quiet` or `-q` | Reduce displayed messages | Suitable when only important information is needed. |
+| `-silent` or `-S` | Show only task output and build errors | Less output than normal mode. |
+| `-verbose` or `-v` | Show detailed messages | Useful for finding failing tasks and configurations. |
+| `-debug` or `-d` | Show debugging-level information | Very large output; use purposefully. |
+| `-emacs` or `-e` | Omit some log formatting decorations | Useful when reading or parsing plain-text output. |
+| `-lib <path>` | Add JARs or Java classes to Ant's classpath | Required when using custom or third-party loggers/listeners. |
+| `-Dname=value` | Pass a property to the build | Some loggers/listeners read properties to choose output files. |
+| `-f <file>` or `-buildfile <file>` | Specify the build file | Used in examples to explicitly point to `build.xml`. |
 
-Có thể xem các tùy chọn mà phiên bản Ant trên máy hỗ trợ bằng `ant -help`. Với `-quiet`, `-verbose` và `-debug`, thông thường hãy chọn mức phù hợp cho một lần chạy, tránh kết hợp các mức mâu thuẫn.
+You can view options supported by your local Ant version with `ant -help`. For `-quiet`, `-verbose`, and `-debug`, typically choose one appropriate level per run and avoid combining conflicting levels.
 
-## 3. Tạo ví dụ để quan sát sự khác biệt
+## 3. Creating an Example to Observe Differences
 
-Tạo tệp `build.xml` trong một thư mục thử nghiệm:
+Create a `build.xml` file in a test directory:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="cli-log-demo" default="build">
     <target name="prepare">
-        <echo level="info" message="Chuẩn bị dự án"/>
-        <echo level="verbose" message="Chi tiết chuẩn bị"/>
-        <echo level="debug" message="Thông tin để gỡ lỗi"/>
+        <echo level="info" message="Preparing project"/>
+        <echo level="verbose" message="Preparation details"/>
+        <echo level="debug" message="Debugging information"/>
     </target>
 
     <target name="build" depends="prepare">
-        <echo message="Đang thực hiện bản dựng"/>
+        <echo message="Running build"/>
         <fail if="simulate.failure"
-              message="Lỗi giả lập khi build"/>
+              message="Simulated build failure"/>
     </target>
 </project>
 ```
 
-Trong ví dụ này, `build` phụ thuộc vào `prepare`, còn property `simulate.failure` cho phép chủ động tạo lỗi. Lệnh có `-Dsimulate.failure=true` sẽ kích hoạt task `<fail>`; không có property đó thì build kết thúc bình thường.
+In this example, `build` depends on `prepare`, and the `simulate.failure` property allows triggering an intentional failure. A command with `-Dsimulate.failure=true` activates the `<fail>` task; without that property, the build finishes normally.
 
-Chạy ba chế độ đầu ra cơ bản:
+Run the three basic output modes:
 
 ```bash
 ant -f build.xml build
@@ -92,77 +92,77 @@ ant -f build.xml -verbose build
 ant -f build.xml -debug build
 ```
 
-Ở chế độ thường, Ant hiển thị các thông điệp mức `info` trở lên theo chính sách của logger. `-verbose` bổ sung thông điệp `verbose`; `-debug` cho phép xem thêm thông điệp `debug` cùng nhiều chi tiết nội bộ. Đầu ra thực tế có thể nhiều hơn các dòng `<echo>` vì Ant và các task khác cũng ghi log.
+In normal mode, Ant displays messages at level `info` and above according to the logger's policy. `-verbose` adds `verbose` messages; `-debug` reveals `debug` messages along with extensive internal details. Actual output may contain more than the `<echo>` lines because Ant and other tasks also log messages.
 
-## 4. Chọn một logger bằng `-logger`
+## 4. Selecting a Logger with `-logger`
 
-Cú pháp:
+Syntax:
 
 ```bash
 ant -f build.xml -logger ten.package.LoggerClass build
 ```
 
-### 4.1. Dùng logger mặc định
+### 4.1. Using the Default Logger
 
 ```bash
 ant -f build.xml -logger org.apache.tools.ant.DefaultLogger build
 ```
 
-`DefaultLogger` là lựa chọn ngầm định khi không chỉ định `-logger`. Nó trình bày target, các dòng thông báo và kết quả `BUILD SUCCESSFUL` hoặc `BUILD FAILED` theo phong cách quen thuộc của Ant. Khai báo tường minh thường chỉ cần thiết khi muốn làm rõ cấu hình hoặc so sánh các logger.
+`DefaultLogger` is the implicit choice when `-logger` is omitted. It presents targets, log lines, and `BUILD SUCCESSFUL` or `BUILD FAILED` outcomes in Ant's familiar style. Explicit declaration is usually only needed to document configuration or compare loggers.
 
-### 4.2. Giảm các dòng tiêu đề không cần thiết với NoBannerLogger
+### 4.2. Reducing Unnecessary Headers with NoBannerLogger
 
 ```bash
 ant -f build.xml -logger org.apache.tools.ant.NoBannerLogger build
 ```
 
-`NoBannerLogger` tránh in tiêu đề của target không có đầu ra hữu ích. Nó phù hợp với build gồm nhiều target phụ nhưng chỉ muốn tập trung vào hoạt động thực sự tạo thông điệp.
+`NoBannerLogger` avoids printing target headers that have no useful output. It fits builds with many auxiliary targets where you only want to focus on activities that actually produce messages.
 
-### 4.3. Gắn thời điểm kết thúc bằng TimestampedLogger
+### 4.3. Adding Completion Timestamps with TimestampedLogger
 
 ```bash
 ant -f build.xml -logger org.apache.tools.ant.listener.TimestampedLogger build
 ```
 
-`TimestampedLogger` gần giống logger mặc định nhưng bổ sung dấu thời gian ở thông báo kết thúc build. Có thể dùng khi cần đối chiếu nhiều lượt chạy trong lịch sử CI hoặc nhật ký vận hành.
+`TimestampedLogger` is similar to the default logger but adds a timestamp to the build completion message. It can be used when correlating multiple runs in CI history or operational logs.
 
-### 4.4. Theo dõi thời gian thực thi bằng ProfileLogger
+### 4.4. Tracking Execution Time with ProfileLogger
 
 ```bash
 ant -f build.xml -logger org.apache.tools.ant.listener.ProfileLogger build
 ```
 
-`ProfileLogger` bổ sung thời điểm và thời lượng thực thi của build, target và task. Chọn nó khi cần tìm phần nào của quy trình build tốn thời gian. Đây là thông tin đo thời lượng do logger cung cấp, không thay thế một công cụ profiling JVM chuyên sâu.
+`ProfileLogger` adds timestamps and execution durations for the build, targets, and tasks. Choose it when you need to find which part of the build process is taking time. This provides logger-level timing data and does not replace a dedicated JVM profiling tool.
 
-### 4.5. Hiển thị màu với AnsiColorLogger
+### 4.5. Colorized Output with AnsiColorLogger
 
 ```bash
 ant -f build.xml -logger org.apache.tools.ant.listener.AnsiColorLogger build
 ```
 
-`AnsiColorLogger` sử dụng mã điều khiển màu ANSI để phân biệt mức thông báo. Hiệu quả phụ thuộc terminal có hỗ trợ ANSI hay không. Nếu kết hợp với `-logfile`, các mã ANSI có thể được ghi nguyên vào tệp và làm log khó xử lý bằng công cụ văn bản thuần.
+`AnsiColorLogger` uses ANSI color control codes to distinguish message levels. Effectiveness depends on whether the terminal supports ANSI. If combined with `-logfile`, ANSI codes may be written verbatim into the file, making the log harder to process with plain-text tools.
 
-### 4.6. Chọn logger cho dự án nhiều module con
+### 4.6. Choosing a Logger for Multi-Module Projects
 
-Với build sử dụng `<ant>` hoặc `<subant>` để chạy các dự án con, có thể dùng:
+For builds using `<ant>` or `<subant>` to invoke subprojects, you can use:
 
 ```bash
 ant -logger org.apache.tools.ant.listener.BigProjectLogger -f build.xml build
 ```
 
-`BigProjectLogger` giúp nhận biết tên dự án đang chạy, ranh giới dự án con và target tương ứng. `SimpleBigProjectLogger` có thông tin về dự án con nhưng trình bày gọn hơn. Với ví dụ một project đơn giản ở trên, lợi ích của hai logger này chưa rõ bằng khi chạy build nhiều project.
+`BigProjectLogger` helps identify the currently running project name, subproject boundaries, and corresponding targets. `SimpleBigProjectLogger` includes subproject information with a more compact presentation. With the simple single-project example above, the benefit of these two loggers is less apparent than in multi-project builds.
 
-## 5. Thêm listener bằng `-listener`
+## 5. Adding Listeners with `-listener`
 
-Cú pháp:
+Syntax:
 
 ```bash
 ant -f build.xml -listener ten.package.ListenerClass build
 ```
 
-Listener **được cộng thêm** vào danh sách đối tượng quan sát sự kiện. Đây là cách thích hợp để tạo đầu ra thứ hai, lưu dấu vết build hoặc kết nối một cơ chế theo dõi riêng, đồng thời vẫn giữ nhật ký chính trên terminal.
+A listener is **added** to the list of event observers. This is the right approach to produce a secondary output, record build traces, or plug in a custom monitoring mechanism while keeping the primary log on the terminal.
 
-### 5.1. Vừa xem log thường, vừa tạo báo cáo XML
+### 5.1. Viewing Normal Logs While Generating an XML Report
 
 ```bash
 ant -f build.xml \
@@ -171,17 +171,17 @@ ant -f build.xml \
     build
 ```
 
-> Lệnh nhiều dòng ở trên dùng dấu `\` để nối dòng trong shell kiểu Unix. Trên Windows hoặc khi muốn dùng ở mọi terminal, nhập thành một dòng như bên dưới.
+> The multi-line command above uses `\` for line continuation in Unix-like shells. On Windows or when you want a command that works in any terminal, enter it on a single line as shown below.
 
 ```text
 ant -f build.xml -listener org.apache.tools.ant.XmlLogger -DXmlLogger.file=build-events.xml build
 ```
 
-`XmlLogger` đăng ký làm listener sẽ thu thập sự kiện và ghi báo cáo XML vào `build-events.xml`. Nếu không đặt `XmlLogger.file`, tên tệp mặc định là `log.xml`. Logger mặc định vẫn xuất thông tin ra terminal.
+`XmlLogger` registered as a listener collects events and writes an XML report to `build-events.xml`. If `XmlLogger.file` is not set, the default filename is `log.xml`. The default logger still prints information to the terminal.
 
-Báo cáo XML được dựng từ các sự kiện của build, bao gồm thông tin target, task và thời lượng. `XmlLogger` gom dữ liệu để hoàn thiện nội dung khi build kết thúc, vì vậy **không nên kỳ vọng XML xuất hiện đầy đủ trong lúc build đang chạy**.
+The XML report is built from build events, including target, task, and duration information. `XmlLogger` accumulates data to finalize the content when the build finishes, so **you should not expect the complete XML to appear while the build is still running**.
 
-### 5.2. Dùng XmlLogger làm logger chính
+### 5.2. Using XmlLogger as the Primary Logger
 
 ```bash
 ant -f build.xml \
@@ -190,18 +190,18 @@ ant -f build.xml \
     build
 ```
 
-Khi chọn `XmlLogger` qua `-logger`, nó trở thành bộ ghi nhật ký chính và đưa nội dung XML vào luồng đầu ra của logger. `-logfile build-report.xml` chuyển luồng đó đến tệp tương ứng.
+When selecting `XmlLogger` via `-logger`, it becomes the primary logger and sends XML content to the logger output stream. `-logfile build-report.xml` redirects that stream to the corresponding file.
 
-Sự khác biệt chính:
+Key difference:
 
-| Cách dùng | Nhật ký trên terminal | Tệp XML |
+| Usage | Terminal log | XML file |
 |---|---|---|
-| `-listener org.apache.tools.ant.XmlLogger` | Logger mặc định vẫn hoạt động | `log.xml` hoặc `XmlLogger.file` |
-| `-logger org.apache.tools.ant.XmlLogger -logfile build-report.xml` | Nhật ký chính được chuyển sang tệp | `build-report.xml` |
+| `-listener org.apache.tools.ant.XmlLogger` | Default logger still runs | `log.xml` or `XmlLogger.file` |
+| `-logger org.apache.tools.ant.XmlLogger -logfile build-report.xml` | Primary log redirected to file | `build-report.xml` |
 
-Vì thế, nếu muốn **có cả log văn bản dễ đọc và báo cáo XML**, thông thường nên dùng `XmlLogger` ở vai trò listener.
+Therefore, if you want **both readable text logs and an XML report**, it is usually best to use `XmlLogger` in the listener role.
 
-### 5.3. Đăng ký nhiều listener
+### 5.3. Registering Multiple Listeners
 
 ```bash
 ant -f build.xml \
@@ -212,13 +212,13 @@ ant -f build.xml \
     build
 ```
 
-Ví dụ giả định `tools/ant-audit.jar` chứa lớp `com.example.ant.AuditListener` đã được biên dịch và mọi thư viện phụ thuộc cần thiết. Ant sẽ đăng ký cả hai listener. Mỗi listener xử lý các sự kiện theo logic của chính nó; không được mặc định rằng chúng tạo cùng một định dạng log hay cùng một tệp.
+This example assumes `tools/ant-audit.jar` contains the compiled `com.example.ant.AuditListener` class and all required dependencies. Ant will register both listeners. Each listener processes events according to its own logic; do not assume they produce the same log format or write to the same file.
 
-**Lưu ý:** `-logger` chỉ chọn một logger chính; lặp lại `-logger` để chỉ định hai lớp là cách dùng sai. Muốn thêm cơ chế ghi nhận song song, hãy xem xét `-listener`.
+**Note:** `-logger` selects only one primary logger; repeating `-logger` to specify two classes is invalid usage. To add parallel recording mechanisms, consider `-listener`.
 
-## 6. Kết hợp logger, listener và tệp nhật ký
+## 6. Combining Logger, Listener, and Log File
 
-Có thể kết hợp các tùy chọn để đáp ứng nhiều nhu cầu trong cùng một lượt chạy:
+Options can be combined to meet multiple needs in a single run:
 
 ```bash
 ant -f build.xml \
@@ -230,14 +230,14 @@ ant -f build.xml \
     build
 ```
 
-Trong cấu hình này:
+In this configuration:
 
-1. `NoBannerLogger` tạo nhật ký văn bản của bản dựng theo mức `verbose`.
-2. `-logfile console.log` chuyển nhật ký chính vào `console.log`.
-3. `XmlLogger` nhận các sự kiện và tạo báo cáo `events.xml` độc lập.
-4. Build vẫn trả về mã thoát thành công hoặc thất bại theo kết quả thực thi; việc đổi logger không biến một build lỗi thành build thành công.
+1. `NoBannerLogger` creates the text build log at `verbose` level.
+2. `-logfile console.log` redirects the primary log into `console.log`.
+3. `XmlLogger` receives events and creates `events.xml` independently.
+4. The build still returns a success or failure exit code according to execution results; changing the logger does not turn a failed build into a successful one.
 
-Nếu muốn thử trường hợp lỗi:
+To test the failure case:
 
 ```bash
 ant -f build.xml \
@@ -247,13 +247,13 @@ ant -f build.xml \
     build
 ```
 
-Lúc đó target `build` chạy đến `<fail>` và kết thúc với `BUILD FAILED`. Listener vẫn có cơ hội ghi nhận sự kiện hoàn tất build cùng thông tin lỗi. Điều này hữu ích khi kiểm tra hệ thống báo cáo thất bại của CI.
+At that point, the `build` target reaches `<fail>` and ends with `BUILD FAILED`. The listener still gets the opportunity to record the build completion event along with error details. This is useful when testing CI failure reporting systems.
 
-## 7. Nạp logger hoặc listener tự viết với `-lib`
+## 7. Loading Custom Loggers or Listeners with `-lib`
 
-Các logger và listener có sẵn của Ant không cần JAR bổ sung. Với lớp do nhóm phát triển tự viết, classpath của Ant phải nhìn thấy lớp trước khi quá trình build bắt đầu.
+Ant's built-in loggers and listeners do not require extra JARs. For classes written by your development team, Ant's classpath must see the class before the build starts.
 
-Ví dụ, giả sử đã đóng gói:
+For example, suppose you packaged:
 
 ```text
 tools/
@@ -261,7 +261,7 @@ tools/
     └── com/example/ant/AuditListener.class
 ```
 
-Chạy:
+Run:
 
 ```bash
 ant -lib tools/audit-listener.jar \
@@ -269,65 +269,65 @@ ant -lib tools/audit-listener.jar \
     -f build.xml build
 ```
 
-Nếu đường dẫn có khoảng trắng, đặt đường dẫn trong dấu ngoặc kép:
+If the path contains spaces, wrap the path in quotes:
 
 ```text
 ant -lib "C:/build tools/audit-listener.jar" -listener com.example.ant.AuditListener -f build.xml build
 ```
 
-Lớp được chọn phải tương thích với giao diện tương ứng: `BuildLogger` cho `-logger`, `BuildListener` cho `-listener`, có thể tạo đối tượng theo cách Ant yêu cầu và không thiếu các JAR phụ thuộc. Thông thường các lớp này cần constructor công khai không tham số.
+The selected class must be compatible with the corresponding interface: `BuildLogger` for `-logger`, `BuildListener` for `-listener`, instantiable as required by Ant, and not missing dependency JARs. Typically these classes need a public no-argument constructor.
 
-Đối với listener tự viết, cần tránh ghi trực tiếp `System.out` hoặc `System.err` trong callback `messageLogged`. Ant có thể chuyển đầu ra chuẩn thành sự kiện log; việc ghi vào đó từ callback có nguy cơ tạo vòng lặp log vô hạn. Logger tự viết nên sử dụng các luồng Ant cấp qua cơ chế `BuildLogger`.
+For custom listeners, avoid writing directly to `System.out` or `System.err` inside the `messageLogged` callback. Ant may redirect standard output into log events; writing to it from that callback risks creating an infinite logging loop. Custom loggers should use the streams Ant provides via the `BuildLogger` mechanism.
 
-## 8. Mức thông báo và cách chọn tổ hợp phù hợp
+## 8. Message Levels and Choosing the Right Combination
 
-Các mức thông điệp phổ biến trong Ant có thứ tự từ ít đến nhiều chi tiết: `error`, `warning`, `info`, `verbose`, `debug`. Mức đầu ra được chọn quyết định **thông điệp nào được logger trình bày**, trong khi sự kiện mà listener nhận được và cách nó xử lý còn phụ thuộc vào từng implementation.
+Common message levels in Ant ordered from least to most detailed are: `error`, `warning`, `info`, `verbose`, `debug`. The chosen output level determines **which messages are presented by the logger**, while which events a listener receives and how it handles them depends on each implementation.
 
-| Mục tiêu | Lệnh gợi ý | Lý do |
+| Goal | Suggested command | Reason |
 |---|---|---|
-| Chạy build hằng ngày | `ant -f build.xml build` | Logger mặc định thường đủ dễ đọc. |
-| Chỉ theo dõi thông tin quan trọng | `ant -q -f build.xml build` | Giảm lượng thông điệp. |
-| Điều tra lỗi cấu hình hoặc task | `ant -v -f build.xml build` | Hiển thị thêm thông tin hoạt động. |
-| Cần phân tích sâu | `ant -d -f build.xml build` | Đưa thêm thông tin debug ra đầu ra. |
-| Tìm target/task chậm | `ant -logger org.apache.tools.ant.listener.ProfileLogger -f build.xml build` | Có thông tin thời lượng từng phần. |
-| Lưu báo cáo máy có thể đọc | `ant -listener org.apache.tools.ant.XmlLogger -f build.xml build` | Vừa có log thường vừa có XML. |
-| Tách log chính sang tệp | `ant -logfile build.log -f build.xml build` | Phù hợp khi cần lưu lịch sử lượt chạy. |
+| Daily build run | `ant -f build.xml build` | The default logger is usually readable enough. |
+| Monitor only critical info | `ant -q -f build.xml build` | Reduces message volume. |
+| Investigate config or task errors | `ant -v -f build.xml build` | Displays additional operational details. |
+| Deep analysis needed | `ant -d -f build.xml build` | Emits more debug info to output. |
+| Find slow targets/tasks | `ant -logger org.apache.tools.ant.listener.ProfileLogger -f build.xml build` | Includes timing duration per part. |
+| Save machine-readable report | `ant -listener org.apache.tools.ant.XmlLogger -f build.xml build` | Produces both normal logs and XML. |
+| Redirect primary log to file | `ant -logfile build.log -f build.xml build` | Suitable when archiving run history. |
 
-Khi đưa log lên CI, cân nhắc rằng `-debug` có thể làm lộ đường dẫn, property hoặc thông tin môi trường do các task in ra. Chỉ bật mức phù hợp, quản lý quyền truy cập log và tránh đưa mật khẩu hoặc token vào thông điệp task.
+When publishing logs to CI, consider that `-debug` can expose paths, properties, or environment details printed by tasks. Enable only the necessary level, manage log access permissions, and avoid putting passwords or tokens into task messages.
 
-## 9. Những lỗi thường gặp
+## 9. Common Errors
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Ant không tìm thấy logger/listener | Sai tên lớp đầy đủ, thiếu JAR hoặc thiếu dependency | Kiểm tra FQCN; bổ sung classpath qua `-lib`. |
-| Build báo lỗi vì khai báo nhiều `-logger` | Ant chỉ cho chọn một logger chính | Giữ một `-logger` và dùng `-listener` cho thành phần bổ sung. |
-| Dùng `-listener` nhưng cách trình bày terminal không thay đổi | Listener nhận sự kiện mà không thay thế logger chính | Dùng `-logger` nếu mục tiêu là đổi định dạng nhật ký chính. |
-| Không thấy `events.xml` đúng chỗ | Chưa đặt `XmlLogger.file`, đang xem sai thư mục làm việc hoặc build chưa hoàn tất | Đặt đường dẫn tệp rõ ràng; đợi Ant kết thúc rồi kiểm tra. |
-| Dùng `-logfile` nhưng listener tạo tệp khác | `-logfile` áp dụng cho luồng của logger chính | Cấu hình đích xuất riêng của listener, chẳng hạn `XmlLogger.file`. |
-| Tệp log màu có ký tự điều khiển lạ | `AnsiColorLogger` ghi mã ANSI vào tệp | Dùng logger văn bản thông thường khi cần lưu/parse log. |
-| Không thấy thông điệp `verbose` hoặc `debug` | Mức ghi log đang thấp hơn mức thông điệp | Dùng `-verbose` hoặc `-debug` khi cần. |
-| Log bị lặp hoặc build chậm rõ rệt | Nạp nhiều listener cùng ghi nội dung hoặc listener xử lý I/O nặng | Xem lại số listener và chi phí ghi sự kiện. |
+| Ant cannot find logger/listener | Wrong fully qualified class name, missing JAR, or missing dependency | Verify FQCN; add to classpath via `-lib`. |
+| Build fails due to multiple `-logger` flags | Ant allows only one primary logger | Keep one `-logger` and use `-listener` for additional components. |
+| Using `-listener` does not change terminal formatting | Listeners receive events without replacing the primary logger | Use `-logger` if the goal is to change primary log formatting. |
+| `events.xml` not found in expected location | `XmlLogger.file` not set, looking in wrong working directory, or build not finished yet | Set explicit file path; wait for Ant to finish before checking. |
+| Using `-logfile` but listener writes a different file | `-logfile` applies to the primary logger's stream | Configure the listener's own output target, such as `XmlLogger.file`. |
+| Color log file contains strange control characters | `AnsiColorLogger` writes ANSI codes into the file | Use a plain-text logger when saving/parsing logs. |
+| `verbose` or `debug` messages are missing | Log level is lower than the message level | Use `-verbose` or `-debug` when needed. |
+| Duplicate logs or noticeably slower build | Loading multiple listeners writing the same content or heavy listener I/O | Review the number of listeners and event-writing cost. |
 
-Khi gặp lỗi khởi tạo listener/logger, hãy xem thông báo exception sớm nhất trong quá trình chạy, đặc biệt là `ClassNotFoundException` và `NoClassDefFoundError`. `ant -version`, `ant -help` và `ant -diagnostics` cũng hữu ích để xác nhận phiên bản và môi trường Ant đang sử dụng.
+When encountering listener/logger initialization errors, inspect the earliest exception message in the run, especially `ClassNotFoundException` and `NoClassDefFoundError`. `ant -version`, `ant -help`, and `ant -diagnostics` are also helpful to confirm the Ant version and environment in use.
 
-**Không nên dùng `org.apache.tools.ant.listener.Log4jListener` dựa trên Log4j 1.x cho cấu hình mới:** phiên bản Log4j đó đã ngừng phát triển và có rủi ro bảo mật đã được ghi nhận. Nếu hệ thống hiện tại cần tích hợp thư viện logging, hãy đánh giá phương án tương thích, được duy trì và các phụ thuộc của nó.
+**Do not use `org.apache.tools.ant.listener.Log4jListener` based on Log4j 1.x for new configurations:** that version of Log4j has reached end-of-life and has known security vulnerabilities. If an existing system requires integrating a logging library, evaluate a compatible, actively maintained alternative and its dependencies.
 
-## 10. Thực hành chọn cấu hình theo yêu cầu
+## 10. Practice: Choosing Configuration by Requirement
 
-**Tình huống A — Dự án nhỏ:** Chỉ cần biết build thành công hay lỗi và xem thông điệp task. Chạy `ant -f build.xml build`. Chưa cần chọn logger đặc biệt.
+**Scenario A — Small project:** Only need to know if the build succeeded or failed and view task messages. Run `ant -f build.xml build`. No special logger needed yet.
 
-**Tình huống B — Build nhiều dự án con:** Nhật ký lẫn giữa các subproject. Chọn `BigProjectLogger` để phân biệt ngữ cảnh và xác định nhanh project phát sinh lỗi.
+**Scenario B — Multi-subproject build:** Logs mix across subprojects. Choose `BigProjectLogger` to distinguish context and quickly identify the subproject causing an error.
 
-**Tình huống C — CI cần hai loại bằng chứng:** Con người đọc `console.log`, công cụ xử lý `events.xml`. Kết hợp `-logger` hoặc logger mặc định với `-logfile`, đồng thời đăng ký `XmlLogger` bằng `-listener`.
+**Scenario C — CI needing two kinds of evidence:** Humans read `console.log`, tools process `events.xml`. Combine `-logger` or the default logger with `-logfile`, while registering `XmlLogger` via `-listener`.
 
-**Tình huống D — Build chạy lâu:** Dùng `ProfileLogger` để tìm target và task tiêu tốn thời gian, sau đó mới quyết định có cần đo sâu bằng công cụ khác hay không.
+**Scenario D — Slow build:** Use `ProfileLogger` to find time-consuming targets and tasks before deciding whether deeper profiling with another tool is needed.
 
-Có thể tự thử với `build.xml` ở mục 3: lần lượt bật `-verbose`, `-debug`, dùng `XmlLogger` theo hai vai trò rồi thêm `-Dsimulate.failure=true`. Quan sát sự khác nhau giữa nhật ký trên terminal, tệp đầu ra và mã kết thúc của Ant.
+You can experiment with the `build.xml` from section 3: enable `-verbose`, `-debug`, use `XmlLogger` in both roles, and then add `-Dsimulate.failure=true`. Observe the differences between terminal output, output files, and Ant's exit code.
 
-## 11. Tài liệu tham khảo
+## 11. References
 
-- [Apache Ant Manual — Running Apache Ant](https://ant.apache.org/manual/running.html): cú pháp dòng lệnh, `-logger`, `-listener`, `-logfile`, `-lib` và các mức chi tiết.
-- [Apache Ant Manual — Listeners & Loggers](https://ant.apache.org/manual/listeners.html): cơ chế sự kiện, các logger tích hợp và cách cấu hình `XmlLogger`.
-- [Apache Ant API — BuildListener](https://ant.apache.org/manual/api/org/apache/tools/ant/BuildListener.html) và [BuildLogger](https://ant.apache.org/manual/api/org/apache/tools/ant/BuildLogger.html): giao diện dành cho lớp mở rộng.
+- [Apache Ant Manual — Running Apache Ant](https://ant.apache.org/manual/running.html): command-line syntax, `-logger`, `-listener`, `-logfile`, `-lib`, and verbosity levels.
+- [Apache Ant Manual — Listeners & Loggers](https://ant.apache.org/manual/listeners.html): event mechanism, built-in loggers, and configuring `XmlLogger`.
+- [Apache Ant API — BuildListener](https://ant.apache.org/manual/api/org/apache/tools/ant/BuildListener.html) and [BuildLogger](https://ant.apache.org/manual/api/org/apache/tools/ant/BuildLogger.html): interfaces for custom extensions.
 
-Khi chọn công cụ, hãy bắt đầu từ câu hỏi **ai sẽ đọc log và đọc ở đâu**: terminal cần dạng văn bản, CI có thể cần tệp lưu trữ, còn hệ thống xử lý tự động cần định dạng có cấu trúc. Chọn `-logger` cho nhật ký chính và thêm `-listener` khi cần quan sát hoặc xuất dữ liệu bổ sung là cách cấu hình dễ kiểm soát nhất.
+When selecting tools, start with the question of **who will read the log and where**: the terminal needs readable text, CI may need archived files, and automated processing systems need structured formats. Using `-logger` for the primary log and adding `-listener` when extra observation or data export is needed is the most controllable configuration pattern.

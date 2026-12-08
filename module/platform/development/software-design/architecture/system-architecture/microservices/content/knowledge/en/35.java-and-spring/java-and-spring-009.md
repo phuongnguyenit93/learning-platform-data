@@ -1,33 +1,33 @@
-# Chạy môi trường học tập nhiều dịch vụ bằng Docker Compose
+# Running a Multi-Service Learning Environment with Docker Compose
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Khi học Java, Spring Boot và kiến trúc Microservices, một service hiếm khi chạy độc lập. Một API có thể cần database, cache, message broker, một service khác và hệ thống quan sát. Nếu mỗi lần học phải cài đặt PostgreSQL, Redis, RabbitMQ, cấu hình port, tạo user, dựng schema và khởi động từng ứng dụng thủ công, người học sẽ dành nhiều thời gian xử lý môi trường thay vì hiểu luồng nghiệp vụ.
+When learning Java, Spring Boot, and Microservices architecture, a service rarely runs in isolation. An API may need a database, a cache, a message broker, another service, and observability tooling. If learners have to install PostgreSQL, Redis, and RabbitMQ manually, configure ports, create users, build schemas, and launch every application by hand each time they study, they spend more time fighting environment setup than understanding business flows.
 
-**Docker Compose** giúp khai báo một nhóm container liên quan trong file cấu hình, kết nối chúng bằng network, cấp volume và mô tả dependency. Với vài lệnh, người học có thể dựng, quan sát, dừng và khởi tạo lại môi trường gồm nhiều service trên máy cá nhân.
+**Docker Compose** lets you declare a group of related containers in a configuration file, connect them via networks, attach volumes, and describe dependencies. With a few commands, learners can spin up, observe, stop, and recreate a multi-service environment on their local machine.
 
-Bài học xây dựng một môi trường có thể tái tạo, dễ debug và đủ gần với cách các thành phần giao tiếp trong hệ thống phân tán. Ví dụ gồm hai ứng dụng Spring Boot là Catalog Service và Order Service, hai database riêng, Redis và RabbitMQ.
+This lesson builds a reproducible, debuggable environment close enough to how components communicate in a distributed system. The example features two Spring Boot applications—Catalog Service and Order Service—along with two separate databases, Redis, and RabbitMQ.
 
-Sau bài học, người đọc có thể:
+After this lesson, readers can:
 
-- Giải thích vai trò của Docker Engine, image, container, network, volume và Compose project.
-- Thiết kế topology local nhiều service với ranh giới dữ liệu rõ.
-- Khai báo service, build, image, ports, environment, networks, volumes và healthcheck.
-- Hiểu service discovery qua DNS nội bộ của Compose.
-- Phân biệt host port và container port, cũng như vì sao localhost bên trong container không phải máy host.
-- Dùng depends_on và healthcheck đúng mục đích, không nhầm thứ tự khởi động với khả năng phục vụ ổn định.
-- Cấu hình Spring Boot kết nối database, Redis và message broker bằng biến môi trường.
-- Quản lý cấu hình local, secrets, dữ liệu persistent và profiles.
-- Khởi động, theo dõi logs, chạy lệnh trong container và xử lý lỗi phổ biến.
-- Viết smoke tests và integration tests cho môi trường nhiều dịch vụ.
-- Dọn dẹp môi trường có kiểm soát, tránh xóa nhầm dữ liệu cần giữ.
-- Phân biệt môi trường học tập Compose với nền tảng triển khai production.
+- Explain the roles of Docker Engine, images, containers, networks, volumes, and Compose projects.
+- Design a local multi-service topology with clear data boundaries.
+- Declare services, builds, images, ports, environments, networks, volumes, and healthchecks.
+- Understand service discovery via Compose internal DNS.
+- Distinguish host ports from container ports, and why localhost inside a container is not the host machine.
+- Use depends_on and healthchecks properly without confusing startup order with stable readiness.
+- Configure Spring Boot to connect to databases, Redis, and message brokers via environment variables.
+- Manage local configurations, secrets, persistent data, and profiles.
+- Start services, follow logs, run commands inside containers, and troubleshoot common errors.
+- Write smoke tests and integration tests for a multi-service environment.
+- Clean up environments deliberately without accidentally wiping data meant to be kept.
+- Distinguish a Compose learning environment from a production deployment platform.
 
-Các ví dụ YAML và lệnh hướng tới Docker Compose V2 và Docker Engine hiện đại. Phiên bản image, JDK, Spring Boot và công cụ cần được pin theo môi trường dự án thực tế; các giá trị trong bài là ví dụ học tập, không phải cấu hình production mặc định.
+YAML examples and commands target Docker Compose V2 and modern Docker Engine. Image, JDK, Spring Boot, and tool versions should be pinned per actual project environment; values in this lesson are educational examples, not default production configs.
 
-## 2. Vì sao cần môi trường nhiều dịch vụ có thể tái tạo?
+## 2. Why Do We Need a Reproducible Multi-Service Environment?
 
-Một hệ thống ví dụ có thể gồm:
+An illustrative system might include:
 
 ~~~text
                   Browser / API Client
@@ -46,81 +46,81 @@ Một hệ thống ví dụ có thể gồm:
                                   Event Consumers
 ~~~
 
-Catalog Service quản lý thông tin sản phẩm. Order Service tạo đơn hàng và phát sự kiện. Mỗi service có database riêng; Redis phục vụ cache catalog; RabbitMQ truyền sự kiện giữa các service.
+Catalog Service manages product information. Order Service creates orders and emits events. Each service has its own database; Redis caches catalog reads; RabbitMQ carries events between services.
 
-Một môi trường local hữu ích cần:
+A useful local environment should:
 
-- Có thể dựng lại từ repository mới clone.
-- Không phụ thuộc thứ tự người học nhớ phải mở terminal nào trước.
-- Cấu hình port và hostname nhất quán.
-- Có dữ liệu persistent khi restart container.
-- Có health status để nhận biết dependency đã sẵn sàng.
-- Log có thể truy cập theo từng service.
-- Có thể chạy một service riêng khi debug.
-- Có cách reset dữ liệu rõ ràng.
-- Không yêu cầu credential production.
-- Không public database hoặc management UI ra mạng ngoài nếu không cần.
+- Stand up cleanly from a freshly cloned repository.
+- Not depend on learners remembering which terminal to open first.
+- Use consistent port and hostname conventions.
+- Persist data across container restarts.
+- Expose health statuses showing when dependencies are ready.
+- Make logs accessible per service.
+- Allow running a single service separately when debugging.
+- Provide a clear way to reset data.
+- Never require production credentials.
+- Avoid exposing databases or management UIs publicly when unnecessary.
 
-Compose cung cấp một cách khai báo tập trung cho các thành phần này, đồng thời vẫn cho phép từng container có lifecycle và logs riêng.
+Compose provides a centralized declarative way to manage these components while keeping each container's lifecycle and logs separate.
 
-## 3. Docker và Docker Compose là gì?
+## 3. What Are Docker and Docker Compose?
 
 ### 3.1. Docker Engine
 
-Docker Engine cung cấp môi trường để build và chạy container. Container là một tiến trình được cô lập bằng các cơ chế của hệ điều hành, sử dụng image làm filesystem/runtime base.
+Docker Engine provides the runtime to build and run containers. A container is an isolated OS process built using operating system isolation primitives, backed by an image as its filesystem and runtime base.
 
-Một số khái niệm:
+Key concepts:
 
-- **Image:** gói bất biến chứa filesystem, runtime và metadata cần để tạo container.
-- **Container:** instance đang chạy hoặc đã dừng của image.
-- **Volume:** vùng lưu trữ do Docker quản lý, có thể tồn tại qua vòng đời container.
-- **Bind mount:** ánh xạ một đường dẫn trên máy host vào container.
-- **Network:** kênh giao tiếp giữa các container và host theo cấu hình.
-- **Registry:** nơi lưu và phân phối image.
-- **Dockerfile:** các bước build một image.
+- **Image:** immutable bundle containing the filesystem, runtime, and metadata needed to instantiate containers.
+- **Container:** a running or stopped instance of an image.
+- **Volume:** storage managed by Docker that can outlive container lifecycles.
+- **Bind mount:** maps a host path directly into a container.
+- **Network:** communication channel connecting containers and the host per configuration.
+- **Registry:** service storing and distributing images.
+- **Dockerfile:** instructions to build an image.
 
-Container không phải máy ảo đầy đủ. Nó chia sẻ kernel với host, vì vậy bảo mật và isolation cần được hiểu theo nền tảng chạy thực tế.
+Containers are not full virtual machines. They share the host kernel, so security and isolation must be understood in light of the underlying platform.
 
 ### 3.2. Docker Compose
 
-Docker Compose là công cụ khai báo và quản lý một ứng dụng nhiều container. File Compose mô tả:
+Docker Compose declares and manages multi-container applications. A Compose file describes:
 
-- Service nào cần chạy.
-- Image nào được sử dụng hoặc build từ source.
-- Port nào được publish.
-- Environment variables nào được cấp.
-- Container kết nối network nào.
-- Dữ liệu được lưu vào volume nào.
-- Healthcheck và dependency ra sao.
-- Service nào chỉ bật khi chọn profile.
+- Which services to run.
+- Which images to pull or build from source.
+- Which ports to publish.
+- Which environment variables to inject.
+- Which networks containers join.
+- Which volumes persist data.
+- Healthchecks and startup dependencies.
+- Which services start only under specific profiles.
 
-Lệnh thường dùng:
+Common command:
 
 ~~~bash
 docker compose up -d
 ~~~
 
-Compose đọc file cấu hình mặc định (thường là compose.yaml hoặc docker-compose.yml), tạo network/volume cần thiết và khởi động các service.
+Compose reads the default configuration file (typically compose.yaml or docker-compose.yml), creates required networks/volumes, and starts services.
 
-### 3.3. Compose project
+### 3.3. Compose Projects
 
-Một Compose project nhóm các resource theo project name. Nếu hai thư mục khác nhau chạy Compose với tên project khác nhau, network/volume/resource thường được tách riêng theo project scope.
+A Compose project groups resources under a project name. If two different directories run Compose with different project names, their networks/volumes/resources remain scoped separately per project.
 
-Tên project có thể được xác định bằng tùy chọn -p, biến COMPOSE_PROJECT_NAME, thuộc tính name trong file hoặc tên thư mục theo quy tắc Compose. Nên đặt tên ổn định để tránh vô tình tạo nhiều bộ database local không biết bộ nào đang được dùng.
+Project names can be set via `-p`, `COMPOSE_PROJECT_NAME`, top-level `name` in the file, or the directory name per Compose rules. Use a stable name to avoid accidentally spawning multiple local databases and losing track of which one is active.
 
-## 4. Chuẩn bị công cụ
+## 4. Preparing Tools
 
-Trên máy phát triển, cần:
+On a development machine, you need:
 
-1. Docker Desktop trên Windows/macOS hoặc Docker Engine + Compose plugin trên Linux.
-2. Docker Compose V2, dùng lệnh docker compose.
-3. Git để clone repository.
-4. JDK/Maven hoặc Gradle nếu muốn chạy ứng dụng trực tiếp từ IDE.
-5. Một IDE như IntelliJ IDEA hoặc VS Code.
-6. API client như curl, HTTP client trong IDE hoặc Postman.
-7. Đủ dung lượng đĩa cho images, volumes và logs.
+1. Docker Desktop on Windows/macOS, or Docker Engine + Compose plugin on Linux.
+2. Docker Compose V2, invoked via `docker compose`.
+3. Git to clone repositories.
+4. JDK/Maven or Gradle if running applications directly from an IDE.
+5. An IDE such as IntelliJ IDEA or VS Code.
+6. An API client such as curl, an IDE HTTP client, or Postman.
+7. Sufficient disk space for images, volumes, and logs.
 
-Kiểm tra cài đặt:
+Verify installation:
 
 ~~~bash
 docker --version
@@ -128,36 +128,36 @@ docker compose version
 docker info
 ~~~
 
-Nếu docker info không kết nối được daemon, kiểm tra Docker Desktop/Engine đã khởi động và user có quyền truy cập Docker socket/daemon chưa.
+If `docker info` cannot reach the daemon, verify Docker Desktop/Engine is running and the user has permission to access the Docker socket/daemon.
 
-### 4.1. Windows và WSL2
+### 4.1. Windows and WSL2
 
-Trên Windows, Docker Desktop thường chạy Linux containers thông qua WSL2 backend. Nên thống nhất nơi lưu repository và cách truy cập filesystem; thao tác build trên filesystem của WSL2 thường cho trải nghiệm tốt khi dự án dùng Linux containers.
+On Windows, Docker Desktop normally runs Linux containers via the WSL2 backend. Standardize where repositories live and how filesystems are accessed; building inside the WSL2 filesystem generally offers better performance for Linux containers.
 
-Một số lưu ý:
+Notes:
 
-- Dùng dấu / trong đường dẫn Compose để giảm khác biệt giữa môi trường.
-- Tránh mount thư mục chứa quá nhiều file nhỏ từ filesystem chậm nếu hot reload bị trễ.
-- Kiểm tra line endings của shell scripts; LF thường phù hợp trong Linux container.
-- Không giả định đường dẫn C:\... có thể dùng nguyên văn bên trong container.
-- Không chạy đồng thời nhiều Docker daemons mà không biết context đang trỏ tới đâu.
+- Use `/` slashes in Compose paths to avoid cross-platform differences.
+- Avoid mounting directories with vast numbers of small files from slower filesystems if hot reload lags.
+- Check line endings of shell scripts; LF works cleanly inside Linux containers.
+- Never assume `C:\...` paths work verbatim inside containers.
+- Avoid running multiple Docker daemons simultaneously without tracking which context is active.
 
-Kiểm tra Docker context:
+Inspect Docker context:
 
 ~~~bash
 docker context ls
 docker context show
 ~~~
 
-### 4.2. Pin phiên bản
+### 4.2. Pinning Versions
 
-Một môi trường học tập nên ghi rõ phiên bản Docker Compose, JDK, Spring Boot, PostgreSQL, Redis và RabbitMQ đã được thử nghiệm. Không dùng tag latest cho mọi image nếu muốn kết quả có thể tái tạo.
+A learning environment should specify tested versions of Docker Compose, JDK, Spring Boot, PostgreSQL, Redis, and RabbitMQ. Avoid using the `latest` tag for every image if reproducibility matters.
 
-Tag version vẫn có thể được cập nhật ở registry trong một số trường hợp; với môi trường cần tính bất biến cao hơn, có thể pin image digest. Cân bằng khả năng tái lập với quy trình cập nhật security patches.
+Version tags can still be updated in registries in some cases; for stricter immutability, pin image digests. Balance reproducibility with keeping up with security patches.
 
-## 5. Cấu trúc repository cho môi trường học tập
+## 5. Repository Structure for a Learning Environment
 
-Một layout dễ hiểu:
+An intuitive layout:
 
 ~~~text
 java-microservices-lab/
@@ -184,51 +184,51 @@ java-microservices-lab/
     └── troubleshooting.md
 ~~~
 
-Không cần tạo mọi thư mục ngay từ đầu. Hãy thêm thành phần khi có bài học sử dụng chúng.
+You do not need to create every directory upfront. Add components as lessons introduce them.
 
-Vai trò:
+Roles:
 
-- compose.yaml: mô tả topology local.
-- .env.example: danh sách biến cấu hình mẫu, không chứa credential thật.
-- .gitignore: loại .env, local data, log và file IDE không cần commit.
-- catalog-service/: source và Dockerfile của Catalog.
-- order-service/: source và Dockerfile của Order.
-- infra/: config khởi tạo dependency nếu cần.
-- scripts/: thao tác lặp lại như smoke test.
-- docs/: sơ đồ và hướng dẫn vận hành.
+- compose.yaml: defines local topology.
+- .env.example: sample environment variable template with no real secrets.
+- .gitignore: excludes .env, local data, logs, and IDE files from Git.
+- catalog-service/: Catalog source and Dockerfile.
+- order-service/: Order source and Dockerfile.
+- infra/: dependency initialization configs if needed.
+- scripts/: repeatable tasks such as smoke tests.
+- docs/: diagrams and operational guides.
 
-Giữ file Compose ở root giúp người mới tìm được entry point nhanh. Nếu môi trường lớn lên, có thể tách file theo profile hoặc dùng nhiều Compose files với cách override được document.
+Keeping the Compose file at the root gives newcomers a clear entry point. As environments grow, split by profiles or use multiple documented Compose override files.
 
-## 6. Xác định topology và ranh giới dữ liệu
+## 6. Defining Topology and Data Boundaries
 
-Trước khi viết YAML, liệt kê thành phần và trách nhiệm:
+Before writing YAML, list components and responsibilities:
 
-| Thành phần | Trách nhiệm | Lưu trữ |
+| Component | Responsibility | Storage |
 |---|---|---|
-| catalog-service | API sản phẩm và danh mục | catalog-db |
-| order-service | Tạo đơn và trạng thái đơn | order-db |
-| catalog-db | Dữ liệu thuộc Catalog | named volume riêng |
-| order-db | Dữ liệu thuộc Order | named volume riêng |
-| redis | Cache read model Catalog | named volume tùy nhu cầu |
-| rabbitmq | Broker sự kiện giữa service | named volume riêng |
-| API client | Gọi API từ host | Không cần volume |
+| catalog-service | Product and category APIs | catalog-db |
+| order-service | Order creation and order status | order-db |
+| catalog-db | Data owned by Catalog | Dedicated named volume |
+| order-db | Data owned by Order | Dedicated named volume |
+| redis | Catalog read-model cache | Named volume as needed |
+| rabbitmq | Event broker across services | Dedicated named volume |
+| API client | Calls APIs from host | No volume needed |
 
-Hai service không nên cùng ghi trực tiếp một database schema chỉ vì đang dùng chung một PostgreSQL server. Có thể dùng hai database với user quyền riêng trong lab để minh họa data ownership; khi tiến tới production, việc tách instance, cluster hoặc schema phụ thuộc yêu cầu isolation và vận hành.
+Two services must never write directly to one shared database schema merely because they share a PostgreSQL server. Two databases with separate privileged users work nicely in a lab to demonstrate data ownership; moving toward production, separating instances, clusters, or schemas depends on isolation and operational requirements.
 
-### 6.1. Không phải mọi dependency đều cần container
+### 6.1. Not Every Dependency Needs a Container
 
-Một số thành phần có thể chạy từ máy host hoặc dùng mock:
+Some components can run on the host or use mocks:
 
-- IDE chạy Spring Boot trên host, DB và broker chạy trong Compose.
-- Dùng Testcontainers cho integration tests thay vì giữ cả stack luôn chạy.
-- Dùng WireMock/mock server cho external provider.
-- Chỉ khởi động profile observability khi cần.
+- Run Spring Boot in the IDE on the host while DB and broker run in Compose.
+- Use Testcontainers for automated integration tests rather than keeping the whole stack running constantly.
+- Use WireMock/mock servers for external providers.
+- Start observability profiles only when needed.
 
-Chọn cách giúp người học quan sát được ranh giới cần học mà không làm môi trường phức tạp không cần thiết.
+Choose setups that highlight the boundaries being taught without unnecessary complexity.
 
-## 7. File Compose mẫu cho hai Spring Boot services
+## 7. Sample Compose File for Two Spring Boot Services
 
-Một ví dụ tương đối đầy đủ:
+A relatively complete example:
 
 ~~~yaml
 name: java-microservices-lab
@@ -372,28 +372,28 @@ networks:
     driver: bridge
 ~~~
 
-Đây là ví dụ học tập; cần kiểm tra tag image còn được registry cung cấp và tương thích với máy. Wget phải có trong image của ứng dụng để healthcheck hoạt động; nếu runtime image không cài công cụ này, hãy dùng healthcheck phù hợp hoặc bỏ healthcheck ở tầng container và triển khai kiểm tra readiness ở nơi thích hợp. Spring Boot Actuator readiness endpoint phải được bật và expose trên port mà container kiểm tra.
+This is an educational example; verify image tags are available in your registry and compatible with your CPU architecture. `wget` must exist inside the application image for the healthcheck to succeed; if the runtime image omits it, use an available check or move readiness checks out of the container layer. The Spring Boot Actuator readiness endpoint must also be enabled and exposed on the checked port.
 
-Compose không tự tạo schema nghiệp vụ cho ứng dụng. Migration tool như Flyway/Liquibase hoặc bước khởi tạo phù hợp cần được cấu hình trong từng service. RabbitMQ user/password ở đây chỉ dành cho lab local.
+Compose does not create application business schemas automatically. Configure Flyway/Liquibase or an initialization step per service. RabbitMQ credentials here are strictly for the local lab.
 
-### 7.1. Vì sao mỗi service có database riêng?
+### 7.1. Why Does Each Service Have Its Own Database?
 
-Order Service không nên query trực tiếp bảng products của Catalog chỉ vì hai ứng dụng đang chạy trong cùng một máy. Nếu Order cần tên/giá sản phẩm, nó có thể gọi Catalog API hoặc lưu snapshot thông tin cần thiết vào order theo contract nghiệp vụ.
+Order Service must not directly query Catalog's products table simply because both run on the same machine. When Order needs product names/prices, it calls the Catalog API or saves an order-time snapshot per business contract.
 
-Tách database giúp minh họa:
+Separating databases demonstrates:
 
 - Data ownership.
-- Migrations độc lập.
-- Quyền truy cập riêng.
-- Khả năng thay đổi schema theo service.
-- Giới hạn blast radius.
-- Khác biệt giữa giao dịch và read model.
+- Independent migrations.
+- Scoped access privileges.
+- Per-service schema evolution.
+- Bounded blast radius.
+- The difference between transactional data and read models.
 
-Trong một lab nhỏ, hai database có thể nằm trên cùng một PostgreSQL container để giảm tài nguyên, nhưng cần nhận thức rằng đó chỉ là tối ưu môi trường học tập; không tương đương isolation của hai database clusters.
+In a lightweight lab, two logical databases could sit inside one PostgreSQL container to save RAM, provided learners recognize that as a lab optimization rather than true isolation of two database clusters.
 
-## 8. Tạo file môi trường local
+## 8. Creating Local Environment Files
 
-Compose hỗ trợ nội suy biến từ shell environment và file .env mặc định. Tạo .env.example:
+Compose interpolates variables from the shell environment and a default `.env` file. Create `.env.example`:
 
 ~~~dotenv
 CATALOG_DB_PASSWORD=local-catalog-password
@@ -401,19 +401,19 @@ ORDER_DB_PASSWORD=local-order-password
 RABBITMQ_PASSWORD=local-rabbit-password
 ~~~
 
-Sao chép thành .env trên máy phát triển, rồi chỉnh các giá trị local:
+Copy to `.env` on the development machine and adjust local values:
 
 ~~~bash
 cp .env.example .env
 ~~~
 
-Trên PowerShell:
+In PowerShell:
 
 ~~~powershell
 Copy-Item .env.example .env
 ~~~
 
-Thêm .env vào .gitignore:
+Add `.env` to `.gitignore`:
 
 ~~~gitignore
 .env
@@ -425,13 +425,13 @@ target/
 *.log
 ~~~
 
-Kiểm tra docker compose config để xem cấu hình sau khi nội suy. Lệnh này có thể hiển thị giá trị biến đã được thay thế; không chia sẻ output chứa secret.
+Run `docker compose config` to inspect the resolved YAML after interpolation. This command prints substituted variable values—never share outputs containing secrets.
 
-### 8.1. Không nhầm .env với biến môi trường của container
+### 8.1. Do Not Confuse .env with Container Environment Variables
 
-.env chủ yếu được Compose dùng để nội suy file cấu hình. Biến chỉ xuất hiện trong .env không nhất thiết tự động được đưa vào container. Muốn container nhận giá trị, cần khai báo environment hoặc env_file trong service.
+`.env` is primarily used by Compose to interpolate the Compose file itself. Variables present in `.env` are not automatically injected into containers. To pass values into a container, declare `environment` or `env_file` on the service.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -440,79 +440,79 @@ services:
       - .env
 ~~~
 
-Cách này đưa nhiều biến vào container, có thể cấp thừa các secret không liên quan. Với lab, nên cân nhắc khai báo rõ từng biến trong environment để thấy service nào cần giá trị nào.
+This passes every variable into the container, potentially exposing unrelated secrets. For labs, explicitly listing each variable under `environment` makes clear which service requires which setting.
 
-### 8.2. Compose secrets trong môi trường local
+### 8.2. Compose Secrets in Local Environments
 
-Compose có hỗ trợ secrets được mount vào container theo cấu hình, nhưng cách lưu trữ và bảo vệ secret phụ thuộc môi trường triển khai. Với file-backed secrets local, file nguồn vẫn là file trên host; Compose không tự biến nó thành một secret manager production.
+Compose supports mounting secrets into containers per config, yet secret storage and protection depend on the host environment. With file-backed local secrets, the source file still sits on the host filesystem; Compose does not turn it into a production secret manager.
 
-Không commit secret file. Trong môi trường thật, dùng secret manager hoặc nền tảng quản lý credentials phù hợp, có rotation, audit và least privilege.
+Never commit secret files. In real deployments, use a secret manager or platform credential store supporting rotation, auditing, and least privilege.
 
-### 8.3. Không dùng credential production cho lab
+### 8.3. Never Use Production Credentials in a Lab
 
-Dữ liệu local có thể bị xóa, dump, chia sẻ hoặc gửi vào issue. Chỉ dùng tài khoản giả lập với quyền giới hạn. Không kết nối local container với database production bằng cách sao chép mật khẩu thật vào .env.
+Local data gets wiped, dumped, shared, or pasted into issue trackers. Use mock accounts with minimal privileges. Never point local containers at a production database by pasting real passwords into `.env`.
 
-## 9. Service discovery và DNS nội bộ
+## 9. Service Discovery and Internal DNS
 
-Compose tạo network cho các service. Container trên cùng network có thể tìm nhau bằng service name.
+Compose creates a network for services. Containers sharing a network reach one another by service name.
 
-Trong ví dụ:
+In the example:
 
-- Catalog Service kết nối catalog-db:5432.
-- Order Service kết nối order-db:5432.
-- Hai service kết nối RabbitMQ bằng rabbitmq:5672.
-- Catalog kết nối Redis bằng redis:6379.
+- Catalog Service connects to catalog-db:5432.
+- Order Service connects to order-db:5432.
+- Both services connect to RabbitMQ via rabbitmq:5672.
+- Catalog connects to Redis via redis:6379.
 
-Tên catalog-db, rabbitmq, redis là DNS names nội bộ trong network Compose.
+Names like catalog-db, rabbitmq, and redis are internal DNS names inside the Compose network.
 
-**Không dùng localhost để gọi container khác.** Bên trong catalog-service, localhost là chính container Catalog. Vì vậy:
+**Never use localhost to call another container.** Inside catalog-service, localhost refers to the Catalog container itself. Thus:
 
 ~~~text
 jdbc:postgresql://localhost:5432/catalog
 ~~~
 
-thường là sai khi ứng dụng chạy trong container, trừ khi database thực sự chạy cùng container, một thiết kế không nên dùng cho topology này.
+is normally wrong inside a container unless the database runs inside that same container—an anti-pattern for this topology.
 
-Cấu hình đúng:
+Correct configuration:
 
 ~~~text
 jdbc:postgresql://catalog-db:5432/catalog
 ~~~
 
-### 9.1. Từ host tới container
+### 9.1. From Host to Container
 
-Nếu Compose publish:
+If Compose publishes:
 
 ~~~yaml
 ports:
   - "127.0.0.1:8081:8080"
 ~~~
 
-thì:
+then:
 
-- Host gọi http://localhost:8081.
-- Container trong network gọi http://catalog-service:8080.
-- Host port là 8081.
-- Container port là 8080.
+- Host calls http://localhost:8081.
+- Containers on the network call http://catalog-service:8080.
+- Host port is 8081.
+- Container port is 8080.
 
-Hai port có thể khác nhau. Không nên cấu hình Spring Boot lắng nghe 8081 chỉ vì host mapping là 8081; ứng dụng trong container vẫn lắng nghe 8080 theo ví dụ.
+These two ports can differ. Do not configure Spring Boot to listen on 8081 just because the host mapping is 8081; the containerized app still listens on 8080 here.
 
-### 9.2. Không publish database port nếu không cần
+### 9.2. Do Not Publish Database Ports Unless Needed
 
-Nếu không khai báo ports cho catalog-db, host không thể truy cập trực tiếp database qua localhost:5432, nhưng các container cùng network vẫn có thể kết nối qua catalog-db:5432.
+Omitting `ports` on catalog-db blocks direct host access via localhost:5432, while containers on the same network still connect via catalog-db:5432.
 
-Khi cần dùng IDE/database client từ host, có thể tạm publish:
+When connecting an IDE/database tool from the host, temporarily publish:
 
 ~~~yaml
 ports:
   - "127.0.0.1:15432:5432"
 ~~~
 
-Sau đó host dùng localhost:15432. Bind vào 127.0.0.1 để hạn chế lắng nghe trên interface mạng khác. Không publish DB port ra 0.0.0.0 theo mặc định.
+Then the host connects to localhost:15432. Bind to `127.0.0.1` to restrict listening off external interfaces. Avoid binding DB ports to `0.0.0.0` by default.
 
-## 10. Networks và phân vùng giao tiếp
+## 10. Networks and Traffic Segmentation
 
-Một network bridge mặc định đủ cho nhiều lab. Với hệ thống cần minh họa isolation, có thể tạo các network riêng:
+One default bridge network suffices for many labs. To demonstrate isolation, define separate networks:
 
 ~~~yaml
 networks:
@@ -521,7 +521,7 @@ networks:
   messaging-net:
 ~~~
 
-Service chỉ tham gia network cần thiết:
+Attach services only to required networks:
 
 ~~~yaml
 services:
@@ -548,19 +548,19 @@ services:
       - messaging-net
 ~~~
 
-Với cách này, Order Service không trực tiếp nhìn thấy Catalog DB qua network. Nó chỉ giao tiếp với Catalog qua API/event nếu có network path và contract cho phép.
+With this layout, Order Service cannot directly reach Catalog DB over the network. It communicates with Catalog only through permitted API/event paths and contracts.
 
-### 10.1. Network segmentation không thay thế authorization
+### 10.1. Network Segmentation Does Not Replace Authorization
 
-Việc hai container không cùng network giúp giảm bề mặt kết nối, nhưng không thay thế authentication/authorization ở application hoặc database. Ai có quyền truy cập Docker daemon thường có khả năng rất lớn trên môi trường host; không coi network Compose là ranh giới bảo mật tuyệt đối.
+Separating containers onto distinct networks shrinks the connectivity surface, yet does not replace application or database authentication/authorization. Anyone with Docker daemon access holds broad host privileges; never treat Compose networks as absolute security boundaries.
 
-### 10.2. Internal network
+### 10.2. Internal Networks
 
-Compose có thể tạo network internal: true để hạn chế kết nối ra ngoài theo semantics của Docker network. Không bật mù nếu service cần tải dependency, gọi API bên ngoài hoặc gửi telemetry; hiểu rõ đường egress và DNS trước.
+Compose supports `internal: true` on networks to block outbound connectivity per Docker network semantics. Avoid enabling it blindly if services must fetch dependencies, call external APIs, or export telemetry; verify egress and DNS paths first.
 
-## 11. Volumes và dữ liệu persistent
+## 11. Volumes and Persistent Data
 
-Container có thể bị xóa và tạo lại. Dữ liệu trong writable layer của container không nên được coi là persistent storage.
+Containers are disposable and recreated frequently. Data written into a container's writable layer must not be treated as persistent storage.
 
 Named volume:
 
@@ -569,7 +569,7 @@ volumes:
   catalog-db-data:
 ~~~
 
-Gắn vào PostgreSQL:
+Mount into PostgreSQL:
 
 ~~~yaml
 services:
@@ -578,33 +578,33 @@ services:
       - catalog-db-data:/var/lib/postgresql/data
 ~~~
 
-Khi chạy docker compose down, named volume thường vẫn tồn tại. Khi tạo lại container, database có thể tiếp tục dùng dữ liệu đã lưu.
+Running `docker compose down` normally preserves named volumes. When containers are recreated, databases reuse their saved data.
 
-### 11.1. Named volume và bind mount
+### 11.1. Named Volumes vs. Bind Mounts
 
-| Loại | Ví dụ | Phù hợp |
+| Type | Example | Best Suited For |
 |---|---|---|
-| Named volume | catalog-db-data:/var/lib/postgresql/data | Database, dữ liệu container cần giữ |
-| Bind mount | ./catalog-service:/workspace | Source code, cấu hình dev |
-| Anonymous volume | Docker tự tạo volume không tên rõ | Trường hợp đặc biệt, khó quản trị hơn |
+| Named volume | catalog-db-data:/var/lib/postgresql/data | Databases and container data to retain |
+| Bind mount | ./catalog-service:/workspace | Source code, dev configs |
+| Anonymous volume | Auto-created unnamed Docker volume | Special cases, harder to manage |
 
-Không mount toàn bộ thư mục source vào production container. Bind mount cho development có thể làm thay đổi code bên trong container mà không build image mới, nhưng cách này cần profile riêng.
+Never bind-mount full source trees into production containers. Dev bind mounts allow live code updates without rebuilding images, reserved for dedicated dev profiles.
 
-### 11.2. Quyền sở hữu file
+### 11.2. File Ownership
 
-PostgreSQL/Redis có thể cần UID/GID cụ thể để ghi vào volume. Nếu volume được tạo từ một image khác hoặc bind mount host có quyền không phù hợp, container có thể báo permission denied.
+PostgreSQL/Redis may require specific UIDs/GIDs to write to volumes. If a volume originated from a different image or a host bind mount lacks matching permissions, containers can fail with permission denied.
 
-Không giải quyết bằng cách chmod 777 toàn bộ thư mục. Kiểm tra user của container, ownership, mount path và cách Docker Desktop ánh xạ filesystem.
+Never "fix" this by running `chmod 777` recursively. Check the container user, ownership, mount paths, and how Docker Desktop maps host filesystems.
 
-### 11.3. Backup và restore
+### 11.3. Backups and Restores
 
-Volume local vẫn có thể hỏng hoặc bị xóa. Nếu dữ liệu bài học quan trọng, export bằng công cụ database như pg_dump/pg_restore, ghi rõ phiên bản và kiểm tra restore. Không coi named volume là backup.
+Local volumes can still corrupt or get deleted. If lab data matters, export using database tools like `pg_dump`/`pg_restore`, document versions, and test restores. Never treat named volumes as backups.
 
-## 12. depends_on: thứ tự khởi động và readiness
+## 12. depends_on: Startup Order vs. Readiness
 
-depends_on cho biết một service phụ thuộc vào service khác trong lifecycle Compose.
+`depends_on` declares service dependencies in the Compose lifecycle.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -614,20 +614,20 @@ services:
         condition: service_healthy
 ~~~
 
-Với long-form condition service_healthy, Compose có thể chờ healthcheck của dependency đạt trạng thái healthy trước khi tạo/khởi động service phụ thuộc theo quy trình Compose.
+With the long-form `service_healthy` condition, Compose waits until the dependency's healthcheck passes before starting the dependent service.
 
-Nhưng cần phân biệt:
+Distinguish clearly:
 
-- Container đã được tạo.
-- Process đã chạy.
-- Port đã mở.
-- Database đã nhận kết nối.
-- Schema đã migrate.
-- Application đã sẵn sàng phục vụ business request.
+- Container created.
+- Process started.
+- Port open.
+- Database accepting connections.
+- Schemas migrated.
+- Application ready to serve business requests.
 
-depends_on dạng đơn giản chỉ điều khiển thứ tự start; nó không đảm bảo dependency hoạt động ổn định sau đó. Healthcheck cũng chỉ kiểm tra điều mà command được cấu hình kiểm tra.
+Short-form `depends_on` governs only startup order; it never guarantees a dependency stays healthy afterward. Healthchecks also verify only whatever command they run.
 
-### 12.1. Healthcheck database
+### 12.1. Dependency Healthchecks
 
 PostgreSQL:
 
@@ -640,7 +640,7 @@ healthcheck:
   start_period: 10s
 ~~~
 
-pg_isready kiểm tra khả năng nhận kết nối của PostgreSQL; nó không xác minh schema, quyền ứng dụng hay migration đã hoàn tất.
+`pg_isready` verifies PostgreSQL accepts connections; it does not verify schemas, app permissions, or completed migrations.
 
 Redis:
 
@@ -663,26 +663,26 @@ healthcheck:
   start_period: 20s
 ~~~
 
-### 12.2. Healthcheck ứng dụng
+### 12.2. Application Healthchecks
 
-Spring Boot có thể expose:
+Spring Boot can expose:
 
 - /actuator/health/liveness
 - /actuator/health/readiness
 
-Ứng dụng phải có Actuator và cấu hình probe tương ứng. Container image cần có công cụ mà healthcheck command sử dụng, ví dụ wget hoặc curl. Nếu không có, command sẽ fail dù ứng dụng vẫn chạy.
+The application needs Actuator and probe configuration enabled. The container image must also include whatever binary the healthcheck invokes, such as `wget` or `curl`—missing binaries fail the check even when the app runs fine.
 
-Readiness của app không nên phụ thuộc vô điều kiện vào tất cả hệ thống bên ngoài. Nếu RabbitMQ outage làm readiness fail cho toàn bộ service, routing có thể loại hết instance trong khi service vẫn có thể phục vụ một số endpoint read-only. Chọn semantics theo khả năng phục vụ thực tế.
+Readiness should not blindly depend on every external system. If a RabbitMQ outage fails readiness for the whole service, load balancers might pull all instances out of rotation even while read-only endpoints still work. Match probe semantics to actual serving capability.
 
-### 12.3. Ứng dụng vẫn cần retry reconnect
+### 12.3. Applications Still Need Reconnect Retries
 
-Compose có thể khởi động dependency trước, nhưng database/broker vẫn có thể restart sau đó. Spring Boot service cần pool/client có reconnect, timeout và error handling. Không dựa vào depends_on như cơ chế resilience runtime.
+Compose may start dependencies first, yet databases and brokers can restart later. Spring Boot services need pools/clients with reconnects, timeouts, and error handling. Never rely on `depends_on` as runtime resilience.
 
-## 13. Cấu hình Spring Boot chạy trong container
+## 13. Configuring Spring Boot Inside Containers
 
-Spring Boot hỗ trợ externalized configuration, trong đó biến môi trường có thể map vào properties.
+Spring Boot supports externalized configuration, binding environment variables to properties.
 
-Ví dụ application.yaml:
+Example `application.yaml`:
 
 ~~~yaml
 spring:
@@ -706,11 +706,11 @@ server:
   port: ${SERVER_PORT:8080}
 ~~~
 
-Đây là ví dụ mapping cho Spring Boot. Trong production, không nên dùng fallback localhost, guest hoặc credential yếu; có thể yêu cầu biến bắt buộc và fail fast. Default ở trên nhằm giải thích property binding, không phải cấu hình bảo mật khuyến nghị.
+This illustrates Spring Boot property binding. In production, avoid localhost fallbacks, `guest` users, and weak credentials; require mandatory variables and fail fast. Defaults here explain binding mechanics, not recommended security settings.
 
-### 13.1. Tên biến môi trường và property binding
+### 13.1. Environment Variable Names and Property Binding
 
-| Spring property | Environment variable |
+| Spring Property | Environment Variable |
 |---|---|
 | server.port | SERVER_PORT |
 | spring.datasource.url | SPRING_DATASOURCE_URL |
@@ -719,11 +719,11 @@ server:
 | spring.rabbitmq.host | SPRING_RABBITMQ_HOST |
 | management.endpoints.web.exposure.include | MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE |
 
-Nếu property path hoặc Spring Boot version khác, kiểm tra tài liệu đúng version. Tránh đặt một biến tên gần đúng nhưng framework không bind, khiến ứng dụng âm thầm dùng default.
+Check documentation for your exact Spring Boot version if property paths differ. Avoid typos that prevent binding and leave the app silently running on defaults.
 
-### 13.2. Local IDE và container có hostname khác
+### 13.2. Local IDE vs. Container Hostnames
 
-Khi chạy Spring Boot từ IDE trên host:
+Running Spring Boot from an IDE on the host:
 
 ~~~text
 SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:15432/catalog
@@ -731,7 +731,7 @@ SPRING_DATA_REDIS_HOST=localhost
 SPRING_RABBITMQ_HOST=localhost
 ~~~
 
-Khi chạy Spring Boot trong Compose:
+Running Spring Boot inside Compose:
 
 ~~~text
 SPRING_DATASOURCE_URL=jdbc:postgresql://catalog-db:5432/catalog
@@ -739,11 +739,11 @@ SPRING_DATA_REDIS_HOST=redis
 SPRING_RABBITMQ_HOST=rabbitmq
 ~~~
 
-Hai bộ cấu hình khác nhau vì network namespace khác nhau. Có thể dùng Spring profiles hoặc environment overrides, nhưng không nên hardcode một hostname dùng cho cả hai trường hợp.
+Two different configs are required because the network namespaces differ. Use Spring profiles or environment overrides rather than hardcoding one hostname for both modes.
 
-## 14. Dockerfile cho Spring Boot service
+## 14. Dockerfile for a Spring Boot Service
 
-Một multi-stage Dockerfile mẫu:
+A sample multi-stage Dockerfile:
 
 ~~~dockerfile
 FROM maven:3.9.9-eclipse-temurin-21 AS build
@@ -768,11 +768,11 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Đây là ví dụ học tập. Cần xác minh các tag image tồn tại và tương thích; pin digest nếu yêu cầu reproducible build. Có thể thay cách cài user theo base image. Build stage với DskipTests chỉ để minh họa tạo artifact; test bắt buộc phải chạy ở CI trước khi build/release.
+This is a learning example. Verify image tags exist and match your architecture; pin digests for reproducible builds. Adapt user creation commands to your chosen base image. Skipping tests with `-DskipTests` in the build stage merely illustrates packaging; real tests must run in CI prior to building/releasing.
 
-### 14.1. Build context và .dockerignore
+### 14.1. Build Context and .dockerignore
 
-Ví dụ .dockerignore:
+Example `.dockerignore`:
 
 ~~~text
 .git
@@ -786,15 +786,15 @@ build
 .DS_Store
 ~~~
 
-Không gửi .env, source history hoặc build output không cần thiết vào Docker build context. Build context nhỏ hơn giúp build nhanh và giảm nguy cơ secret bị đưa vào image layer.
+Avoid sending `.env`, Git history, or build outputs into the Docker build context. Smaller contexts speed up builds and reduce the risk of baking secrets into image layers.
 
-### 14.2. Image cho development và production
+### 14.2. Images for Development vs. Production
 
-Development có thể cần source bind mount, debugger port hoặc hot reload. Production nên chạy artifact đã build, không mount source từ host. Tách Compose override/profile thay vì làm một container image vừa debug vừa production.
+Development may use source bind mounts, debug ports, or hot reload. Production must run built immutable artifacts without host bind mounts. Separate Compose overrides/profiles rather than building a single image that mixes debug tools and production runtime.
 
-## 15. Profiles: bật thành phần khi cần
+## 15. Profiles: Enabling Components on Demand
 
-Compose profiles giúp khai báo service tùy chọn. Ví dụ Jaeger chỉ chạy khi học distributed tracing:
+Compose profiles define optional services. For instance, run Jaeger only when studying distributed tracing:
 
 ~~~yaml
 services:
@@ -806,133 +806,133 @@ services:
       - "127.0.0.1:16686:16686"
 ~~~
 
-Khởi động stack cơ bản:
+Start the base stack:
 
 ~~~bash
 docker compose up -d
 ~~~
 
-Bật thêm observability:
+Include observability:
 
 ~~~bash
 docker compose --profile observability up -d
 ~~~
 
-Profiles phù hợp với:
+Profiles fit:
 
-- UI quản trị local.
-- Tracing backend.
-- Mock provider.
-- Load generator.
-- Migration utility.
+- Local admin UIs.
+- Tracing backends.
+- Mock providers.
+- Load generators.
+- Migration utilities.
 - Debug tools.
 
-Không nên đặt database bắt buộc của ứng dụng vào profile mà người học thường quên bật. Profile là cơ chế lựa chọn service, không phải dependency management thay cho depends_on.
+Do not place mandatory application databases behind profiles that learners frequently forget to enable. Profiles toggle optional services, not startup dependency order.
 
-## 16. Khởi động môi trường
+## 16. Starting the Environment
 
-Sau khi tạo .env và các Dockerfiles, kiểm tra cấu hình:
+After creating `.env` and Dockerfiles, validate the configuration:
 
 ~~~bash
 docker compose config
 ~~~
 
-Lệnh này render cấu hình cuối sau khi nội suy và merge các file. Cẩn thận khi chia sẻ output nếu có secrets.
+This renders the final merged and interpolated configuration. Exercise caution before sharing output if secrets are present.
 
-Build và khởi động:
+Build and start:
 
 ~~~bash
 docker compose up -d --build
 ~~~
 
-Xem trạng thái:
+Check statuses:
 
 ~~~bash
 docker compose ps
 ~~~
 
-Theo dõi logs:
+Follow logs:
 
 ~~~bash
 docker compose logs -f
 ~~~
 
-Chỉ xem logs của Catalog:
+Follow only Catalog logs:
 
 ~~~bash
 docker compose logs -f catalog-service
 ~~~
 
-Xem 100 dòng gần nhất:
+Show the last 100 lines:
 
 ~~~bash
 docker compose logs --tail=100 order-service
 ~~~
 
-Khi các service đã ready, gọi từ host:
+Once services are ready, test from the host:
 
 ~~~bash
 curl http://localhost:8081/actuator/health/readiness
 curl http://localhost:8082/actuator/health/readiness
 ~~~
 
-Các endpoint trên chỉ tồn tại nếu service bật Actuator và expose đúng path/port. Có thể thay bằng API health route của ứng dụng.
+These endpoints exist only if Actuator is enabled and exposed on the expected paths/ports. Substitute your application's health route if different.
 
-### 16.1. Up, start và restart
+### 16.1. Up, Start, and Restart
 
-- up tạo/cập nhật resource và khởi động service.
-- start khởi động container đã tồn tại nhưng đang dừng.
-- restart restart container hiện tại; không tự build image mới.
-- build tạo image từ Dockerfile.
-- pull tải image được tham chiếu từ registry.
-- stop dừng service nhưng giữ container.
-- down dừng và xóa container/network của project theo mặc định; named volumes thường vẫn được giữ nếu không chỉ định xóa.
+- `up` creates/updates resources and starts services.
+- `start` starts existing stopped containers.
+- `restart` restarts existing containers; does not rebuild images.
+- `build` builds images from Dockerfiles.
+- `pull` fetches referenced images from registries.
+- `stop` halts services while keeping containers.
+- `down` stops and removes project containers/networks by default; named volumes remain unless explicitly removed.
 
-Hiểu khác biệt này giúp tránh tưởng restart đã nhận source code vừa sửa hoặc tưởng down đã xóa toàn bộ dữ liệu.
+Knowing these differences prevents assuming `restart` picks up edited source code or thinking `down` wipes all data.
 
-## 17. Các lệnh vận hành thường dùng
+## 17. Common Operational Commands
 
-| Nhu cầu | Lệnh |
+| Need | Command |
 |---|---|
-| Xem service | docker compose ps |
-| Xem logs tất cả | docker compose logs -f |
-| Xem logs một service | docker compose logs -f catalog-service |
-| Khởi động một service và dependencies | docker compose up -d catalog-service |
-| Rebuild một image | docker compose build catalog-service |
-| Recreate một service | docker compose up -d --no-deps --force-recreate catalog-service |
-| Chạy lệnh trong container | docker compose exec catalog-service sh |
-| Chạy one-off command | docker compose run --rm catalog-service ... |
-| Xem resource usage | docker stats |
-| Xem network | docker network ls |
-| Xem volume | docker volume ls |
-| Kiểm tra cấu hình | docker compose config |
-| Dừng project | docker compose down |
+| Inspect services | docker compose ps |
+| Follow all logs | docker compose logs -f |
+| Follow one service's logs | docker compose logs -f catalog-service |
+| Start one service and dependencies | docker compose up -d catalog-service |
+| Rebuild an image | docker compose build catalog-service |
+| Recreate a single service | docker compose up -d --no-deps --force-recreate catalog-service |
+| Run a command inside a container | docker compose exec catalog-service sh |
+| Run a one-off command | docker compose run --rm catalog-service ... |
+| Inspect resource usage | docker stats |
+| List networks | docker network ls |
+| List volumes | docker volume ls |
+| Validate configuration | docker compose config |
+| Tear down project | docker compose down |
 
-Lệnh up -d --no-deps --force-recreate chỉ nên dùng khi hiểu rõ dependency đã sẵn sàng và service mới không cần khởi động lại các thành phần khác. Không dùng nó như một cách sửa mọi lỗi.
+Use `up -d --no-deps --force-recreate` only when dependencies are already healthy and the recreated service does not require restarting other components. Do not reach for it as a cure-all.
 
-### 17.1. Exec và run
+### 17.1. Exec and Run
 
-exec chạy lệnh bên trong container đang chạy:
+`exec` runs a command inside an already running container:
 
 ~~~bash
 docker compose exec catalog-db psql -U catalog -d catalog
 ~~~
 
-run tạo container one-off cho một service, thường dùng migration hoặc task:
+`run` spins up a one-off container for a service, useful for migrations or tasks:
 
 ~~~bash
 docker compose run --rm catalog-service java -version
 ~~~
 
-Lệnh thực tế phụ thuộc image và entrypoint. Nếu entrypoint là java -jar, cần override command/entrypoint đúng cách khi muốn chạy shell hoặc công cụ khác.
+Actual commands depend on the image and entrypoint. If the entrypoint is `java -jar`, override the entrypoint/command properly when launching a shell or another binary.
 
-### 17.2. Không chạy mọi service ở chế độ detached khi đang học debug
+### 17.2. Avoid Detached Mode Initially When Debugging Startup
 
-Khi mới dựng môi trường, chạy docker compose up có thể hữu ích vì logs hiển thị ngay trong terminal. Khi đã ổn định, dùng -d rồi theo dõi từng service. Nhấn Ctrl+C ở foreground sẽ dừng project theo semantics Compose; hãy đọc thông báo và trạng thái trước khi tiếp tục.
+When standing up a new environment, foreground `docker compose up` displays logs immediately in the terminal. Once stable, switch to `-d` and follow individual services. Pressing Ctrl+C in foreground mode stops the project per Compose semantics; check output and status before continuing.
 
-## 18. Quan sát log và luồng request nhiều service
+## 18. Observing Logs and Multi-Service Request Flows
 
-Một request tạo order có thể đi qua:
+An order creation request might flow through:
 
 ~~~text
 Client
@@ -948,21 +948,21 @@ Order Service
           Catalog/Notification consumer
 ~~~
 
-Khi request thất bại, không chỉ xem log Order Service. Cần xác định:
+When a request fails, do not check only Order Service logs. Trace:
 
-- Request đã tới container chưa?
-- Service có kết nối được database không?
-- Transaction commit hay rollback?
-- Message có publish vào broker không?
-- Consumer có nhận message không?
-- Consumer có xử lý thành công hay vào retry/DLQ?
-- Response trả về trước hay sau khi công việc async hoàn tất?
+- Did the request reach the container?
+- Could the service connect to its database?
+- Did the transaction commit or roll back?
+- Was the message published to the broker?
+- Did the consumer receive the message?
+- Did the consumer succeed or route to retry/DLQ?
+- Did the response return before or after async work finished?
 
-Nên gắn correlation ID/trace context xuyên HTTP và message. Với một lab, có thể bắt đầu bằng request ID trong logs, sau đó tích hợp OpenTelemetry để xem distributed trace.
+Propagate correlation IDs/trace context across HTTP and messaging. In a lab, start with request IDs in logs and then layer in OpenTelemetry for distributed traces.
 
-### 18.1. Structured logging
+### 18.1. Structured Logging
 
-Log có cấu trúc giúp tìm theo service, level, operation và correlation ID. Ví dụ:
+Structured logs let you filter by service, level, operation, and correlation ID. Example:
 
 ~~~json
 {
@@ -976,17 +976,17 @@ Log có cấu trúc giúp tìm theo service, level, operation và correlation ID
 }
 ~~~
 
-Đây là log giả lập. Không đưa access token, password, cookie hoặc dữ liệu cá nhân nhạy cảm vào log. ID nghiệp vụ trong log cần tuân theo chính sách dữ liệu của môi trường.
+This is a mock log entry. Never log access tokens, passwords, cookies, or sensitive personal data. Business IDs in logs must follow environmental data policies.
 
-## 19. Kiểm tra network từ trong container
+## 19. Checking Networking from Inside Containers
 
-Khi app không kết nối được database, có thể kiểm tra DNS và TCP từ chính container:
+When an app cannot connect to a database, test DNS and TCP from inside the container:
 
 ~~~bash
 docker compose exec catalog-service sh
 ~~~
 
-Sau đó dùng công cụ có sẵn trong image (ví dụ getent, nslookup, nc, wget) để kiểm tra:
+Then use tools available in the image (e.g., `getent`, `nslookup`, `nc`, `wget`) to check:
 
 ~~~text
 catalog-db resolves to an address?
@@ -995,33 +995,33 @@ Does Redis resolve as redis?
 Can the application reach rabbitmq:5672?
 ~~~
 
-Không phải runtime image nào cũng có shell hoặc network utilities. Với image tối giản, có thể chạy một debug container trên cùng network:
+Minimal runtime images often omit shells and network tools. Launch a temporary debug container on the same network instead:
 
 ~~~bash
 docker run --rm -it --network java-microservices-lab_lab-network busybox:1.36 sh
 ~~~
 
-Tên network thực tế phụ thuộc Compose project name và network key. Xem bằng:
+Exact network names depend on Compose project name and network key. Check with:
 
 ~~~bash
 docker network ls
 docker network inspect <network-name>
 ~~~
 
-Không cài thêm debug tools vào production image chỉ để xử lý một sự cố nhất thời. Dùng debug container có kiểm soát và xóa sau khi hoàn tất.
+Never bake debug utilities into production images just for one-off troubleshooting. Use ephemeral debug containers deliberately and remove them afterward.
 
-## 20. Healthcheck không thay thế test nghiệp vụ
+## 20. Healthchecks Do Not Replace Business Verification
 
-Database healthy chỉ cho biết healthcheck của nó thành công. Điều đó không chứng minh:
+A healthy database only proves its healthcheck command succeeded. It does not prove:
 
-- User ứng dụng có quyền login.
-- Database đã có schema/migration.
-- Index đã tồn tại.
-- Seed data đã được nạp.
-- Một query nghiệp vụ chạy được.
-- Service có thể phục vụ đúng dữ liệu.
+- The application user can log in.
+- Schemas/migrations exist.
+- Indexes are created.
+- Seed data is loaded.
+- Business queries succeed.
+- The service serves accurate data.
 
-Một chuỗi readiness thực tế:
+A realistic readiness chain:
 
 ~~~text
 Container running
@@ -1039,11 +1039,11 @@ Spring application ready
 Smoke test business API passes
 ~~~
 
-Có thể tách startup migration thành một job/container riêng nếu cần, hoặc để Flyway chạy trong app startup với quy tắc lock/concurrency phù hợp. Tránh để nhiều replica cùng chạy migration không được thiết kế cho concurrency.
+Startup migrations can run as a separate job/container or via Flyway inside app startup with proper locking/concurrency rules. Avoid having multiple replicas run uncoordinated concurrent migrations.
 
-## 21. Database initialization và migrations
+## 21. Database Initialization and Migrations
 
-PostgreSQL official image hỗ trợ script khởi tạo trong thư mục /docker-entrypoint-initdb.d khi data directory được tạo lần đầu. Ví dụ:
+The official PostgreSQL image runs initialization scripts in `/docker-entrypoint-initdb.d` when the data directory is first created. Example:
 
 ~~~yaml
 services:
@@ -1054,32 +1054,32 @@ services:
       - ./infra/postgres/catalog-init:/docker-entrypoint-initdb.d:ro
 ~~~
 
-Các script này không chạy lại mỗi lần container restart nếu volume đã được khởi tạo. Thay file init SQL sau khi volume tồn tại không tự áp dụng thay đổi.
+These scripts do not re-run on subsequent restarts once the volume is initialized. Editing init SQL files after a volume exists has no automatic effect.
 
-Với schema ứng dụng thay đổi theo thời gian, nên dùng migration tool:
+For schemas evolving over time, use a migration tool:
 
 - Flyway: versioned SQL migrations.
-- Liquibase: changelog có nhiều format.
-- Migration job riêng hoặc app startup tùy chiến lược.
-- CI test migration từ schema cũ sang schema mới.
+- Liquibase: multi-format changelogs.
+- Dedicated migration jobs or app startup per strategy.
+- CI tests migrating from old schemas to new schemas.
 
-Không sửa schema thủ công trong database local rồi quên đưa migration vào Git; người khác clone repository sẽ không tái tạo được trạng thái đó.
+Never manually alter schemas inside a local container without committing migrations to Git; others cloning the repository will not be able to reproduce that state.
 
-### 21.1. Expand-and-contract khi có nhiều version
+### 21.1. Expand-and-Contract Across Versions
 
-Ngay cả trong local lab, có thể học cách migration tương thích:
+Even in a local lab, practice compatible migrations:
 
-1. Thêm cột mới nullable.
-2. Deploy code đọc được cũ và mới.
-3. Backfill dữ liệu.
-4. Chuyển write/read logic.
-5. Sau khi không còn code cũ, xóa cột cũ ở migration riêng.
+1. Add a new nullable column.
+2. Deploy code able to read old and new schemas.
+3. Backfill data.
+4. Switch write/read logic.
+5. Once no old code runs, drop the old column in a separate migration.
 
-Điều này phản ánh tình huống production rolling update, nơi hai phiên bản ứng dụng có thể cùng chạy.
+This mirrors production rolling updates where two application versions coexist.
 
-## 22. RabbitMQ trong môi trường học tập
+## 22. RabbitMQ in a Learning Environment
 
-RabbitMQ giúp minh họa asynchronous communication:
+RabbitMQ illustrates asynchronous messaging:
 
 ~~~text
 Order Service
@@ -1095,76 +1095,76 @@ Queue
 Consumer (Notification / Analytics)
 ~~~
 
-Trong Compose, container rabbitmq có thể mở:
+In Compose, the `rabbitmq` container can expose:
 
-- 5672: AMQP port nội bộ cho ứng dụng.
-- 15672: management UI, nếu dùng image management.
+- 5672: internal AMQP port for applications.
+- 15672: management UI, when using the management image.
 
-Nếu mapping management UI ra host, bind 127.0.0.1 trong lab và dùng credential riêng. Không public management UI ra mạng không tin cậy.
+When mapping the management UI to the host, bind to `127.0.0.1` in labs and use separate credentials. Never expose management UIs on untrusted networks.
 
-### 22.1. Queue, exchange và binding
+### 22.1. Queues, Exchanges, and Bindings
 
-- **Exchange:** nhận message và định tuyến theo loại exchange/routing key.
-- **Queue:** giữ message chờ consumer.
-- **Binding:** liên kết queue với exchange và routing rule.
-- **Consumer:** nhận và xử lý message.
-- **Ack/Nack:** xác nhận đã xử lý hoặc yêu cầu xử lý lại tùy semantics.
-- **DLQ:** nơi đưa message không thể xử lý sau chính sách retry phù hợp.
+- **Exchange:** receives messages and routes by exchange type and routing key.
+- **Queue:** holds messages awaiting consumers.
+- **Binding:** links a queue to an exchange with routing rules.
+- **Consumer:** receives and processes messages.
+- **Ack/Nack:** confirms processing or requests redelivery/rejection per semantics.
+- **DLQ:** destination for unprocessable messages after policy retries.
 
-Compose chỉ khởi động broker. Ứng dụng cần khai báo exchange/queue/binding bằng configuration hoặc provisioning script có thể tái tạo.
+Compose only boots the broker. Applications must declare exchanges/queues/bindings via configuration or reproducible provisioning scripts.
 
-### 22.2. Idempotency và redelivery
+### 22.2. Idempotency and Redelivery
 
-Consumer có thể nhận cùng message nhiều lần nếu xử lý xong nhưng crash trước ack hoặc broker redeliver. Side effect phải idempotent hoặc có deduplication. Không giả định mỗi message chỉ được giao đúng một lần.
+Consumers can receive the same message multiple times if they finish processing yet crash before ACKing, or when brokers redeliver. Side effects must be idempotent or deduplicated. Never assume every message is delivered strictly once.
 
-### 22.3. Queue không phải database
+### 22.3. Queues Are Not Databases
 
-Không dùng queue làm nơi truy vấn trạng thái nghiệp vụ lâu dài. Nếu người dùng cần xem trạng thái order, lưu state trong Order Service database; message chỉ truyền sự kiện/chỉ thị theo contract.
+Never use queues to query long-term business state. If users need order status, store state in Order Service's database; messages only carry events/commands per contracts.
 
-## 23. Redis trong môi trường học tập
+## 23. Redis in a Learning Environment
 
-Redis có thể dùng cho:
+Redis can serve as:
 
-- Cache dữ liệu Catalog.
-- Session store khi thiết kế phù hợp.
-- Rate limiting.
-- Distributed coordination, cần hiểu semantics.
-- Temporary state/short-lived data.
+- Catalog data cache.
+- Session store when properly designed.
+- Rate limiter.
+- Distributed coordination, understanding its semantics carefully.
+- Short-lived temporary state.
 
-Ví dụ key cache:
+Example cache keys:
 
 ~~~text
 catalog:item:sku-123
 catalog:category:books:page:1
 ~~~
 
-Key nên có namespace/version và tenant scope nếu dữ liệu phân vùng theo tenant. TTL và invalidation cần được định nghĩa.
+Keys should include namespaces/versions and tenant scopes when multi-tenant. Define explicit TTLs and invalidation rules.
 
-Redis local có thể restart hoặc mất dữ liệu tùy persistence configuration. Không dùng Redis như nguồn sự thật duy nhất cho nghiệp vụ quan trọng nếu chưa thiết kế durability, backup, failover và consistency.
+Local Redis instances can restart or lose data depending on persistence settings. Never use Redis as the sole source of truth for critical business state without designing durability, backups, failovers, and consistency.
 
-### 23.1. Cache invalidation
+### 23.1. Cache Invalidation
 
-Khi Catalog cập nhật sản phẩm, cần invalidation hoặc update cache theo event/transaction contract. Một bài học tốt là mô phỏng:
+When Catalog updates a product, invalidate or refresh the cache per event/transaction contract. A worthwhile lab exercise demonstrates:
 
-1. GET item lần đầu, cache miss.
-2. GET lần hai, cache hit.
+1. GET item first time -> cache miss.
+2. GET second time -> cache hit.
 3. PATCH item.
 4. Cache invalidated/updated.
-5. GET lại trả dữ liệu mới theo freshness contract.
+5. Next GET returns fresh data per freshness contract.
 
-Không để cache che lỗi vì local volume giữ dữ liệu cũ qua nhiều lần restart.
+Do not let stale local Redis volumes mask invalidation bugs across restarts.
 
-## 24. Service-to-service HTTP
+## 24. Service-to-Service HTTP
 
-Order Service có thể gọi Catalog API để xác nhận snapshot thông tin sản phẩm theo contract. Trong Compose, URL nội bộ:
+Order Service may call the Catalog API to fetch verified product snapshots per contract. Within Compose, the internal URL is:
 
 ~~~text
 http://catalog-service:8080
 ~~~
 
-Không dùng http://localhost:8081 từ bên trong Order Service; localhost trỏ tới container Order.
+Never use `http://localhost:8081` from inside Order Service; `localhost` points to Order's own container.
 
-Cấu hình Spring:
+Spring configuration:
 
 ~~~yaml
 app:
@@ -1175,91 +1175,91 @@ app:
       response-timeout: 2s
 ~~~
 
-Giá trị timeout chỉ là ví dụ. Ứng dụng phải có HTTP client cấu hình timeout thật; chỉ khai báo YAML không tự áp dụng nếu code không bind/use property.
+Timeout values are examples. Applications must actually configure HTTP clients with timeouts; declaring YAML properties does nothing if code never binds or applies them.
 
-Cần kiểm tra:
+Verify:
 
-- Timeout connect/read/overall deadline.
+- Connect/read/overall deadline timeouts.
 - Error mapping.
-- Retry chỉ với operation an toàn.
-- Circuit breaker/bulkhead khi phù hợp.
+- Retries only for safe operations.
+- Circuit breakers/bulkheads when appropriate.
 - Trace context propagation.
-- Authorization service-to-service.
+- Service-to-service authorization.
 - API contract compatibility.
 
-## 25. Tách cấu hình theo môi trường
+## 25. Splitting Configurations by Environment
 
-Một project có thể dùng:
+A project can organize:
 
-- compose.yaml: cấu hình chung.
+- compose.yaml: shared baseline config.
 - compose.dev.yaml: bind mounts, debug ports, hot reload.
-- compose.observability.yaml: collector, trace backend, metrics.
-- .env: giá trị local không commit.
+- compose.observability.yaml: collectors, trace backends, metrics.
+- .env: uncommitted local overrides.
 
-Chạy nhiều file:
+Run multiple files:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml up -d
 ~~~
 
-File được merge theo thứ tự; file sau có thể bổ sung hoặc ghi đè cấu hình. Cần kiểm tra kết quả bằng docker compose config để tránh nghĩ override hoạt động theo cách khác.
+Files merge in order; later files extend or override earlier ones. Verify the final merged config using `docker compose config` rather than guessing override behavior.
 
-Không tạo hàng chục file override mà không có README mô tả thứ tự và mục đích.
+Avoid spawning dozens of override files without a README explaining order and purpose.
 
-### 25.1. Profiles hay nhiều Compose files?
+### 25.1. Profiles vs. Multiple Compose Files?
 
-- Dùng profiles khi bật/tắt một nhóm service tùy chọn.
-- Dùng override file khi cùng service cần cấu hình khác theo môi trường/dev workflow.
-- Dùng file riêng cho topology khác biệt đáng kể nếu việc merge trở nên khó hiểu.
+- Use profiles to toggle optional service groups on/off.
+- Use override files when the same service needs distinct dev workflow settings.
+- Use separate files for fundamentally different topologies where merging becomes confusing.
 
-Một project nhỏ thường chỉ cần một file chính và một override dev.
+A small project usually needs just one main file and one dev override.
 
-## 26. Hot reload và phát triển từ IDE
+## 26. Hot Reload and Developing from an IDE
 
-Có hai cách:
+Two common workflows:
 
-### Cách A — Chạy app trong container
+### Approach A — Run Apps Inside Containers
 
-Compose build image và chạy service. Phù hợp để học network/service discovery giống topology container.
+Compose builds images and runs services. Ideal for learning container networking and service discovery.
 
-Ưu điểm: môi trường gần với container runtime. Hạn chế: build/rebuild mỗi lần thay đổi có thể chậm, debug cần remote debugger.
+Pros: close to container runtime. Cons: rebuilds slow down tight edit loops, and debugging requires remote attachment.
 
-### Cách B — Chạy app trên host, dependency trong Compose
+### Approach B — Run Apps on the Host, Dependencies in Compose
 
-Khởi động:
+Start dependencies:
 
 ~~~bash
 docker compose up -d catalog-db order-db redis rabbitmq
 ~~~
 
-Sau đó chạy Spring Boot từ IDE với cấu hình hostname/port của host, ví dụ database localhost:15432 nếu đã publish port tương ứng.
+Then launch Spring Boot from the IDE using host-mapped hostnames/ports, such as `localhost:15432` for databases if published.
 
-Ưu điểm: debug breakpoint, hot reload và test code nhanh. Hạn chế: app không nằm trong network namespace Compose, cần dùng host ports và cấu hình khác.
+Pros: instant breakpoints, hot reload, and fast test cycles. Cons: apps sit outside the Compose network namespace, requiring host ports and separate endpoint configs.
 
-### 26.1. Bind mount source
+### 26.1. Bind-Mounting Source
 
-Một dev override có thể mount source/build artifacts, nhưng cách hot reload phụ thuộc framework/build tool. Không mặc định bind mount toàn bộ repository vào production container.
+A dev override can mount source/build artifacts, though hot reload behavior depends on frameworks/build tools. Never bind-mount full repositories into production containers.
 
-### 26.2. Remote debugging
+### 26.2. Remote Debugging
 
-Nếu mở debug port, bind vào localhost và chỉ dùng ở local. Không mở debugger port public hoặc để JDWP không xác thực trên production network.
+If opening debug ports, bind strictly to `127.0.0.1` and only locally. Never expose JDWP ports publicly or leave unauthenticated debugging enabled on production networks.
 
-## 27. Kiểm tra môi trường bằng smoke tests
+## 27. Verifying the Environment with Smoke Tests
 
-Sau khi stack khởi động, chạy một chuỗi kiểm tra ngắn:
+Once the stack boots, run a short verification sequence:
 
-1. Catalog readiness trả thành công.
-2. Order readiness trả thành công.
-3. Catalog có thể tạo hoặc đọc một sản phẩm mẫu.
-4. Order API có thể tạo order hợp lệ.
-5. Order record được lưu trong Order DB.
-6. Event được publish tới RabbitMQ.
-7. Consumer nhận message và hoàn thành side effect mẫu.
-8. Cache hit/miss hoạt động theo thiết kế.
-9. Logs có correlation ID.
-10. Khi một dependency dừng, lỗi được trả về có kiểm soát.
+1. Catalog readiness succeeds.
+2. Order readiness succeeds.
+3. Catalog can create or read a sample product.
+4. Order API can create a valid order.
+5. The order record persists in Order DB.
+6. The event publishes to RabbitMQ.
+7. The consumer receives the message and completes a sample side effect.
+8. Cache hits/misses behave as designed.
+9. Logs include correlation IDs.
+10. When a dependency stops, errors return in a controlled manner.
 
-Ví dụ shell smoke test:
+Sample shell smoke test:
 
 ~~~bash
 #!/usr/bin/env bash
@@ -1271,105 +1271,105 @@ curl --fail --silent http://localhost:8082/actuator/health/readiness
 echo "Local services are responding"
 ~~~
 
-Đây chỉ là smoke test readiness, chưa kiểm tra business workflow. Cần thêm request phù hợp với API thực và xác nhận kết quả qua service owner, database hoặc event consumer.
+This checks only readiness, not business workflows. Add real API calls and verify outcomes via owning services, databases, or consumers.
 
-### 27.1. Chạy test trong container
+### 27.1. Running Checks Inside Containers
 
 ~~~bash
 docker compose exec catalog-service java -version
 docker compose exec catalog-db pg_isready -U catalog -d catalog
 ~~~
 
-Các lệnh chỉ hữu ích nếu image có executable tương ứng. Với test suite, thường tốt hơn chạy Maven/Gradle test từ CI hoặc one-off container, thay vì đưa toàn bộ test tooling vào runtime image.
+Commands work only if images contain the required executables. For automated test suites, running Maven/Gradle tests in CI or ephemeral containers is better than stuffing full test tooling into runtime images.
 
-## 28. Integration tests với Testcontainers
+## 28. Integration Tests with Testcontainers
 
-Docker Compose phù hợp dựng cả môi trường cho người học. Trong automated tests, Testcontainers có thể khởi tạo PostgreSQL, Redis hoặc broker tạm thời, rồi tự dọn container sau test.
+Docker Compose excels at standing up an interactive stack for learners. In automated tests, Testcontainers spins up temporary PostgreSQL, Redis, or broker instances and tears them down after tests finish.
 
-Lợi ích:
+Benefits:
 
-- Mỗi test suite có dependency version được khai báo.
-- Không phải giả định máy developer đang có DB ở port cố định.
-- Có thể test với database thật thay vì H2/in-memory có semantics khác.
-- CI có thể chạy environment tương tự local.
-- Container lifecycle được quản lý theo test.
+- Every test suite pins its dependency versions explicitly.
+- Tests never assume a developer has a DB running on a fixed port.
+- Tests exercise real database engines instead of H2/in-memory substitutes with differing semantics.
+- CI runs environments matching local setups.
+- Container lifecycles stay bound to test runs.
 
-Không cần chọn Compose hay Testcontainers độc quyền. Compose phù hợp chạy stack tương tác dài hạn; Testcontainers phù hợp kiểm thử tự động và isolation. Một project có thể dùng cả hai với image versions đồng bộ.
+Compose and Testcontainers are complementary rather than mutually exclusive. Compose runs long-lived interactive stacks; Testcontainers powers isolated automated test suites. Projects can use both with synchronized image versions.
 
-### 28.1. Test schema/migrations
+### 28.1. Testing Schemas/Migrations
 
-Integration test nên khởi động DB trống, chạy migration và xác nhận query/repository. Nếu chỉ chạy trên volume đã tồn tại nhiều tuần, test có thể bỏ qua migration mới hoặc dựa vào dữ liệu thủ công.
+Integration tests should start an empty DB, run migrations, and verify queries/repositories. Running solely against weeks-old local volumes can hide broken migrations or rely on manual test data.
 
-## 29. Debug một số tình huống thường gặp
+## 29. Debugging Common Issues
 
-### 29.1. Port đã được sử dụng
+### 29.1. Port Already in Use
 
-Triệu chứng: Compose báo bind port failed.
+Symptom: Compose reports bind port failed.
 
-Cách xử lý:
+Resolution:
 
-- Kiểm tra process đang dùng host port.
-- Đổi host port mapping, giữ container port.
-- Dừng ứng dụng local không cần thiết.
-- Xác nhận không có Compose project khác dùng cùng port.
+- Find which process holds the host port.
+- Change the host port mapping while keeping the container port intact.
+- Stop conflicting local applications.
+- Check whether another Compose project binds the same port.
 
-Ví dụ đổi 8081:8080 thành 18081:8080; host gọi localhost:18081, container vẫn nghe 8080.
+For instance, change `8081:8080` to `18081:8080`; the host calls `localhost:18081` while the container still listens on `8080`.
 
-### 29.2. Service không kết nối được database
+### 29.2. Service Cannot Connect to Database
 
-Kiểm tra:
+Check:
 
-- App có dùng catalog-db thay vì localhost không?
-- Hai container có cùng network không?
-- Port nội bộ có đúng 5432 không?
-- DB healthcheck đã healthy chưa?
-- User/password/database có khớp?
-- Spring property có bind đúng?
-- Firewall hoặc Docker context có vấn đề?
+- Does the app use `catalog-db` instead of `localhost`?
+- Do both containers share a network?
+- Is the internal port `5432`?
+- Has the DB healthcheck turned healthy?
+- Do username/password/database name match?
+- Are Spring properties binding properly?
+- Is a firewall or wrong Docker context interfering?
 
-### 29.3. Database khởi động lại nhưng app vẫn lỗi
+### 29.3. Database Restarts Yet App Keeps Failing
 
-depends_on chỉ hỗ trợ startup order. App cần reconnect pool, retry có giới hạn và timeout. Xem logs DB, logs app, health status và connection pool.
+`depends_on` governs only startup ordering. Applications need pool reconnects, bounded retries, and timeouts. Inspect DB logs, app logs, health statuses, and connection pools.
 
-### 29.4. Container healthy nhưng endpoint trả lỗi
+### 29.4. Container Is Healthy Yet Endpoints Fail
 
-Healthcheck có thể chỉ kiểm tra process hoặc endpoint kỹ thuật. Kiểm tra migration, authorization, data, downstream dependencies và business endpoint. Không coi healthy là chứng minh toàn bộ workflow đúng.
+Healthchecks often verify only the process or a basic technical endpoint. Check migrations, authorization, data, downstream dependencies, and business endpoints. Never equate healthy status with full workflow correctness.
 
-### 29.5. Sửa source nhưng container vẫn chạy code cũ
+### 29.5. Edited Source Code Yet Container Runs Old Code
 
-docker compose restart không build lại image. Dùng docker compose up -d --build service hoặc build rồi recreate theo cách phù hợp. Kiểm tra image ID và version endpoint để xác nhận artifact mới đang chạy.
+`docker compose restart` does not rebuild images. Run `docker compose up -d --build service` or rebuild and recreate the container properly. Verify image IDs and version endpoints to confirm the new artifact is active.
 
-### 29.6. Database vẫn còn dữ liệu cũ sau khi rebuild
+### 29.6. Database Still Holds Old Data After Rebuild
 
-Named volume tồn tại qua container rebuild. Nếu cần dữ liệu sạch, phải hiểu volume nào thuộc service nào và chỉ xóa volume local tương ứng sau khi chắc chắn không cần dữ liệu.
+Named volumes survive container rebuilds. When clean state is required, identify which volume belongs to which service and remove only the targeted local volume once sure data is expendable.
 
-### 29.7. Migration chạy hai lần hoặc app khởi động quá sớm
+### 29.7. Migrations Run Twice or App Starts Too Soon
 
-Dùng migration tool có versioning/locking và cấu hình startup order/one-off job hợp lý. Healthcheck DB không đồng nghĩa migration hoàn tất.
+Use migration tools with versioning/locking and coordinate startup order or dedicated migration jobs. A healthy DB does not mean migrations have completed.
 
-### 29.8. RabbitMQ consumer không nhận message
+### 29.8. RabbitMQ Consumer Receives No Messages
 
-Kiểm tra:
+Check:
 
-- Exchange, queue, binding và routing key.
-- Consumer group/channel/connection.
-- Ack/Nack và prefetch.
-- Message có vào queue không?
-- Consumer có lỗi deserialize hoặc authorization?
-- Message có vào DLQ không?
-- App có kết nối đúng hostname rabbitmq và port 5672?
+- Exchanges, queues, bindings, and routing keys.
+- Consumer groups/channels/connections.
+- Ack/Nack and prefetch settings.
+- Whether messages actually entered the queue.
+- Deserialization or authorization errors in the consumer.
+- Whether messages routed to the DLQ.
+- Whether the app connects to hostname `rabbitmq` on port `5672`.
 
-### 29.9. Redis trả dữ liệu cũ
+### 29.9. Redis Returns Stale Data
 
-Kiểm tra TTL, invalidation, key namespace, volume persistence và event propagation. Xóa key local chỉ để debug sau khi biết rõ side effect; không dùng FLUSHALL nếu Redis được dùng chung bởi nhiều bài học hoặc project.
+Check TTLs, invalidation, key namespaces, volume persistence, and event propagation. Clear specific keys manually only when debugging with known side effects; avoid `FLUSHALL` if Redis is shared across lessons or projects.
 
-### 29.10. Máy thiếu tài nguyên
+### 29.10. Host Running Out of Resources
 
-Kiểm tra docker stats, số container, memory usage, disk usage, build cache và image/volume không còn cần. Giảm số service bật đồng thời hoặc cấu hình resource hợp lý. Không giảm memory quá thấp khiến PostgreSQL/RabbitMQ restart liên tục.
+Inspect `docker stats`, running container counts, memory usage, disk space, build caches, and unused images/volumes. Trim simultaneously enabled services or adjust memory limits carefully—never starve PostgreSQL/RabbitMQ of memory and trigger restart loops.
 
-## 30. Quan sát tài nguyên và log
+## 30. Monitoring Resources and Logs
 
-Các lệnh hữu ích:
+Useful commands:
 
 ~~~bash
 docker stats
@@ -1378,142 +1378,142 @@ docker compose events
 docker system df
 ~~~
 
-- docker stats: CPU, memory, network và block I/O của container.
-- docker compose top: process đang chạy trong service containers.
-- docker compose events: sự kiện lifecycle của project.
-- docker system df: dung lượng image/container/volume/build cache.
+- `docker stats`: CPU, memory, network, and block I/O per container.
+- `docker compose top`: running processes inside service containers.
+- `docker compose events`: project lifecycle events.
+- `docker system df`: disk usage across images/containers/volumes/build caches.
 
-docker system prune có thể xóa resource không còn dùng; đọc kỹ phạm vi trước khi thực hiện. docker system prune --volumes có thể xóa volume không còn được container tham chiếu và làm mất dữ liệu local. Không chạy lệnh cleanup rộng như phản xạ khi chỉ một service lỗi.
+`docker system prune` deletes unused resources; verify its scope carefully before running. `docker system prune --volumes` deletes unreferenced volumes and can wipe local data. Never run broad cleanup commands reflexively when only one service misbehaves.
 
-## 31. Resource limits và khả năng tái lập
+## 31. Resource Limits and Reproducibility
 
-Một môi trường học tập nên cân nhắc giới hạn tài nguyên để không chiếm toàn bộ laptop. Tuy nhiên cú pháp và semantics resource limits của Compose phụ thuộc phiên bản/runtime và cách khai báo. Xác minh bằng docker compose config và đo docker stats; không giả định mọi trường trong deploy.resources luôn có hiệu lực giống nhau trên mọi môi trường Compose.
+A learning environment should consider resource limits so it does not overwhelm a laptop. However, resource limit syntax and enforcement vary across Compose versions and runtimes. Verify with `docker compose config` and measure via `docker stats`; never assume `deploy.resources` fields behave identically across every Compose environment.
 
-Những điểm cần ghi trong README dự án:
+Document in the project README:
 
 - JDK/Java version.
-- Docker Engine/Desktop và Compose version.
+- Docker Engine/Desktop and Compose versions.
 - Image tags/digests.
-- Port mapping.
-- RAM/CPU tối thiểu ước tính.
-- Volume nào giữ dữ liệu.
-- Profile nào bật service tùy chọn.
-- Cách seed/reset dữ liệu.
-- Lệnh smoke tests.
-- Cách dọn dẹp.
-- Các dependency external/mock.
+- Port mappings.
+- Estimated minimum RAM/CPU.
+- Which volumes persist data.
+- Which profiles toggle optional services.
+- How to seed/reset data.
+- Smoke test commands.
+- How to clean up.
+- External/mock dependencies.
 
-Một file Compose đúng nhưng không ghi rõ prerequisites vẫn khó dùng lại giữa các máy.
+Even a flawless Compose file is hard to reuse across machines without clear prerequisites.
 
-## 32. Bảo mật trong môi trường local
+## 32. Security in Local Environments
 
-Dù chỉ học tập, nên giữ thói quen tốt:
+Even when learning, cultivate solid habits:
 
-- Chỉ bind port cần thiết vào 127.0.0.1.
-- Không commit .env hoặc secret files.
-- Không sử dụng credential production.
-- Dùng non-root user cho app container nếu phù hợp.
-- Pin image versions, cập nhật security patches.
-- Không mount Docker socket vào app containers.
-- Không expose management UI nếu không cần.
-- Không lưu PII thật trong sample data.
-- Giới hạn quyền database user theo service.
-- Không mở debug port ra mạng.
-- Không tắt TLS validation trong code dùng chung chỉ để local dễ chạy.
-- Không cho container chạy privileged nếu không có lý do rõ.
+- Bind host ports strictly to `127.0.0.1` for local-only access.
+- Never commit `.env` or secret files.
+- Never use production credentials.
+- Run app containers as non-root users where suitable.
+- Pin image versions and apply security updates.
+- Never mount the Docker socket into app containers.
+- Do not expose management UIs needlessly.
+- Never store real PII in sample datasets.
+- Restrict database user privileges per service.
+- Never expose debug ports to external networks.
+- Do not disable TLS validation in shared code merely for local convenience.
+- Never run privileged containers without clear justification.
 
-Docker daemon có quyền mạnh trên host. Việc một container được cấp quyền truy cập /var/run/docker.sock thường gần tương đương trao quyền điều khiển Docker host; không đưa mount này vào service template thông thường.
+The Docker daemon holds root-equivalent host control. Granting a container `/var/run/docker.sock` access is essentially granting control over the Docker host; keep that mount out of standard service templates.
 
-### 32.1. Local secret khác production secret
+### 32.1. Local Secrets vs. Production Secrets
 
-File .env local giúp người học bắt đầu nhanh nhưng không phải secret management hoàn chỉnh. Trong production, cần workload identity, secret manager, rotation, audit, encryption và quyền tối thiểu theo nền tảng.
+A local `.env` helps learners start quickly, yet is not a complete secret management system. Production requires workload identities, secret managers, rotation, auditing, encryption, and least privilege per platform.
 
-### 32.2. Sample data
+### 32.2. Sample Data
 
-Dùng dữ liệu giả lập, không copy database production về laptop chỉ để chạy demo. Nếu cần dataset gần thực tế, hãy dùng data masking/anonymization theo chính sách và kiểm tra khả năng tái nhận diện.
+Use synthetic datasets—never clone production databases onto laptops for demos. If production-like datasets are required, apply policy-compliant masking/anonymization and verify re-identification risks.
 
-## 33. Compose không thay thế Kubernetes hoặc production platform
+## 33. Compose Does Not Replace Kubernetes or Production Platforms
 
-Docker Compose rất phù hợp local development, demo và integration environment nhỏ. Nó không tự cung cấp đầy đủ những năng lực production như:
+Docker Compose excels at local development, demos, and compact integration environments. It does not natively deliver full production capabilities such as:
 
-- Scheduler phân phối workload qua nhiều node.
-- High availability và failover.
-- Autoscaling theo metrics.
-- Service discovery/load balancing ở quy mô cluster.
-- Network policies và identity controls ở cấp tổ chức.
+- Multi-node workload scheduling.
+- High availability and automated failover.
+- Metric-driven autoscaling.
+- Cluster-scale service discovery and load balancing.
+- Organization-wide network policies and identity controls.
 - Progressive delivery/canary orchestration.
-- Centralized secret lifecycle.
-- Resource quotas và multi-tenant isolation.
-- Backup/disaster recovery có mục tiêu.
-- Multi-zone topology và disruption management.
+- Centralized secret lifecycles.
+- Resource quotas and multi-tenant isolation.
+- Targeted backup/disaster recovery.
+- Multi-zone topologies and disruption budgets.
 
-Có thể triển khai Compose trên một máy chủ trong một số tình huống giới hạn, nhưng không nên suy ra rằng local stack chạy tốt thì đã đủ cho production. Khi hệ thống cần nhiều node, nhiều team, HA và governance, hãy dùng nền tảng container orchestration phù hợp.
+Compose can run on single hosts in narrow scenarios, yet a healthy local stack never proves production readiness. When systems demand multiple nodes, multiple teams, HA, and governance, use an appropriate container orchestration platform.
 
-### 33.1. Những gì nên giống production và những gì không cần giống
+### 33.1. What Should Match Production vs. What Need Not
 
-Nên giữ giống về contract, database engine, event semantics, auth behavior và cách đo observability nếu có thể. Không nhất thiết local phải giống production về số node, replica, TLS topology hoặc HA, nhưng mọi khác biệt quan trọng cần được document.
+Keep contracts, database engines, event semantics, auth behaviors, and observability metrics aligned where feasible. Local setups do not need to replicate production node counts, replicas, TLS topologies, or HA, yet document all significant differences.
 
-## 34. Dọn dẹp môi trường an toàn
+## 34. Cleaning Up the Environment Safely
 
-Dừng và xóa container/network của project:
+Stop and remove project containers and networks:
 
 ~~~bash
 docker compose down
 ~~~
 
-Named volumes thường vẫn được giữ.
+Named volumes remain intact by default.
 
-Nếu muốn xóa cả volume của project để reset database local:
+To also wipe project volumes and reset local databases:
 
 ~~~bash
 docker compose down -v
 ~~~
 
-**Lệnh down -v xóa named volumes thuộc project và có thể làm mất toàn bộ dữ liệu local trong đó.** Chỉ dùng khi đã chắc chắn không cần dữ liệu. Với volume external, semantics khác; không giả định Compose sẽ xóa chúng.
+**Running `down -v` deletes project named volumes and can wipe all local data inside them.** Run it only when certain the data is no longer needed. External volumes follow different semantics; never assume Compose will delete them.
 
-### 34.1. Xóa một service hay một volume cụ thể
+### 34.1. Deleting a Specific Service or Volume
 
-Trước khi xóa, xem tên volume và project:
+Before deleting, inspect volume and project names:
 
 ~~~bash
 docker volume ls
 docker compose config
 ~~~
 
-Không xóa volume dựa trên tên đoán. Nếu cần giữ catalog nhưng reset order, xác định volume mapping chính xác rồi xử lý theo lệnh Docker có phạm vi cụ thể.
+Never delete volumes by guessing names. To keep Catalog while resetting Order, confirm exact volume mappings and run scoped Docker commands.
 
-### 34.2. Giữ dữ liệu hay reset?
+### 34.2. Preserving Data vs. Resetting
 
-Nên có hai thao tác rõ trong tài liệu dự án:
+Document two distinct workflows in project docs:
 
-- Stop/start: dừng và chạy lại container, giữ data.
-- Reset lab: xóa dữ liệu local được chọn, seed lại từ đầu.
+- Stop/start: halts and restarts containers while preserving data.
+- Reset lab: deletes targeted local data and re-seeds cleanly.
 
-Không gộp hai thao tác thành một lệnh cleanup mơ hồ.
+Never merge both into one ambiguous cleanup script.
 
-## 35. Ví dụ workflow học một luồng nghiệp vụ
+## 35. Example Workflow for Studying a Business Flow
 
-Một bài thực hành có thể là tạo Order và phát event:
+A hands-on exercise creating an Order and emitting an event:
 
-1. Khởi động catalog-db, order-db, redis, rabbitmq.
-2. Khởi động Catalog Service và tạo sản phẩm mẫu.
-3. Khởi động Order Service.
-4. Gọi API tạo order với một SKU hợp lệ.
-5. Order Service kiểm tra thông tin sản phẩm qua Catalog API hoặc snapshot theo contract.
-6. Order Service ghi order vào order-db.
-7. Order Service phát OrderCreated event.
-8. Consumer nhận event và thực hiện side effect mẫu.
-9. Xem message/queue trên RabbitMQ Management UI.
-10. Theo dõi logs theo correlation ID.
-11. Dừng RabbitMQ trong lúc tạo một order mới để quan sát error handling.
-12. Khởi động lại RabbitMQ và xem retry/recovery theo thiết kế.
-13. Xác nhận order không bị tạo trùng.
-14. Dừng và chạy lại Compose, xác nhận database volume giữ dữ liệu.
-15. Reset lab có chủ đích và xác nhận seed data được nạp lại.
+1. Start catalog-db, order-db, redis, and rabbitmq.
+2. Start Catalog Service and create sample products.
+3. Start Order Service.
+4. Call the create-order API with a valid SKU.
+5. Order Service retrieves product details from Catalog API or snapshots per contract.
+6. Order Service persists the order into order-db.
+7. Order Service emits the OrderCreated event.
+8. Consumers receive the event and apply sample side effects.
+9. Inspect messages/queues in the RabbitMQ Management UI.
+10. Follow logs by correlation ID.
+11. Stop RabbitMQ while placing a new order to observe error handling.
+12. Restart RabbitMQ and watch retries/recovery per design.
+13. Verify no duplicate orders were created.
+14. Stop and restart Compose, confirming database volumes kept data.
+15. Intentionally reset the lab and confirm seed data reloads.
 
-Luồng này dạy service discovery, data ownership, synchronous call, asynchronous event, persistence, retry, idempotency và observability trong cùng một môi trường.
+This single flow teaches service discovery, data ownership, synchronous calls, asynchronous events, persistence, retries, idempotency, and observability in one environment.
 
-## 36. Mẫu README cho một môi trường Compose trong repository
+## 36. Sample README Template for a Compose Repository Environment
 
 ~~~markdown
 # Java Microservices Lab
@@ -1568,138 +1568,138 @@ Luồng này dạy service discovery, data ownership, synchronous call, asynchro
 - Local management ports bind to loopback.
 ~~~
 
-Một README tốt cho lab giúp người mới tự xử lý vấn đề thường gặp mà không phải hỏi lại người tạo môi trường.
+A clear lab README helps newcomers troubleshoot common issues independently without bothering the environment author.
 
-## 37. Bài tập thực hành
+## 37. Practical Exercises
 
-### Bài 1 — Hostname
+### Exercise 1 — Hostnames
 
-Catalog Service chạy trong container nhưng JDBC URL là jdbc:postgresql://localhost:5432/catalog. PostgreSQL cũng là container riêng.
+Catalog Service runs in a container yet its JDBC URL is `jdbc:postgresql://localhost:5432/catalog`. PostgreSQL also runs in a separate container.
 
-**Câu hỏi:** Vì sao kết nối thất bại?
+**Question:** Why does the connection fail?
 
-**Đáp án:** localhost bên trong Catalog Service là chính container đó. Dùng catalog-db:5432 nếu hai service cùng network Compose.
+**Answer:** `localhost` inside Catalog Service points to the Catalog container itself. Use `catalog-db:5432` when both share the Compose network.
 
-### Bài 2 — Port mapping
+### Exercise 2 — Port Mapping
 
-Compose khai báo 127.0.0.1:18081:8080. Spring Boot lắng nghe 8080 trong container.
+Compose maps `127.0.0.1:18081:8080`. Spring Boot listens on `8080` inside the container.
 
-**Câu hỏi:** Host và container gọi port nào?
+**Question:** Which ports do the host and other containers call?
 
-**Đáp án:** Host gọi localhost:18081; container khác gọi service DNS và port 8080.
+**Answer:** Host calls `localhost:18081`; other containers call the service DNS name on port `8080`.
 
-### Bài 3 — depends_on
+### Exercise 3 — depends_on
 
-Order Service có depends_on: rabbitmq, nhưng startup đôi khi báo connection refused.
+Order Service has `depends_on: rabbitmq`, yet startup occasionally fails with connection refused.
 
-**Câu hỏi:** Vì sao?
+**Question:** Why?
 
-**Đáp án:** Dạng ngắn chỉ sắp thứ tự start, không chờ broker thật sự ready. Cần healthcheck + condition service_healthy, đồng thời app vẫn phải reconnect khi dependency restart.
+**Answer:** Short-form `depends_on` orders startup only without waiting for the broker to become truly ready. Add a healthcheck + `condition: service_healthy`, while still handling reconnects in the app when dependencies restart.
 
-### Bài 4 — Persistence
+### Exercise 4 — Persistence
 
-Chạy docker compose down, sau đó up lại; dữ liệu PostgreSQL vẫn còn.
+Run `docker compose down`, then `up` again; PostgreSQL data is still there.
 
-**Câu hỏi:** Dữ liệu nằm ở đâu?
+**Question:** Where does the data live?
 
-**Đáp án:** Trong named volume được gắn vào data directory của PostgreSQL. Container được tạo lại nhưng volume còn tồn tại.
+**Answer:** Inside the named volume mounted at PostgreSQL's data directory. Containers were recreated while the volume persisted.
 
-### Bài 5 — Rebuild
+### Exercise 5 — Rebuilding
 
-Sửa code Java nhưng chạy docker compose restart catalog-service; endpoint vẫn trả logic cũ.
+You edit Java code and run `docker compose restart catalog-service`; the endpoint still returns old behavior.
 
-**Câu hỏi:** Vì sao?
+**Question:** Why?
 
-**Đáp án:** Restart không build image mới. Cần rebuild image và recreate container bằng docker compose up -d --build catalog-service hoặc quy trình tương đương.
+**Answer:** Restarting does not rebuild the image. Rebuild the image and recreate the container via `docker compose up -d --build catalog-service` or equivalent.
 
-### Bài 6 — Healthcheck
+### Exercise 6 — Healthchecks
 
-PostgreSQL báo healthy nhưng app startup fail vì relation products không tồn tại.
+PostgreSQL reports healthy, yet app startup fails complaining relation `products` does not exist.
 
-**Câu hỏi:** Healthcheck đã chứng minh điều gì?
+**Question:** What did the healthcheck actually prove?
 
-**Đáp án:** Nó chỉ chứng minh pg_isready thành công; không chứng minh schema/migration đã chạy.
+**Answer:** It proved only that `pg_isready` succeeded—not that schemas or migrations ran.
 
-### Bài 7 — Secret
+### Exercise 7 — Secrets
 
-Một developer commit .env có password dùng chung cho team.
+A developer commits `.env` containing a shared team password.
 
-**Câu hỏi:** Rủi ro và cách xử lý?
+**Question:** What is the risk and how should it be handled?
 
-**Đáp án:** Credential có thể lộ qua Git history và artifacts. Thu hồi/rotate, loại secret khỏi repo theo quy trình, dùng local values riêng và secret manager phù hợp.
+**Answer:** Credentials can leak via Git history and build artifacts. Revoke/rotate credentials, purge secrets from the repository per procedure, use individual local values, and adopt an appropriate secret manager.
 
-### Bài 8 — RabbitMQ redelivery
+### Exercise 8 — RabbitMQ Redelivery
 
-Consumer xử lý message, ghi dữ liệu xong rồi crash trước khi ack. Sau restart, message được gửi lại.
+A consumer processes a message, writes to the DB, and crashes before ACKing. On restart, the message is redelivered.
 
-**Câu hỏi:** Cần thiết kế gì?
+**Question:** What design is needed?
 
-**Đáp án:** Consumer phải idempotent/deduplicate, dùng event ID hoặc business key và transaction semantics phù hợp để không tạo side effect trùng.
+**Answer:** The consumer must be idempotent/deduplicate using event IDs or business keys and matching transaction semantics to prevent duplicate side effects.
 
-### Bài 9 — Compose hay Testcontainers?
+### Exercise 9 — Compose vs. Testcontainers?
 
-Một integration test chạy trong CI cần PostgreSQL sạch cho mỗi test suite.
+An integration test in CI needs a fresh PostgreSQL instance for each test suite.
 
-**Đáp án gợi ý:** Testcontainers có thể phù hợp hơn vì quản lý lifecycle dependency theo test; Compose vẫn hữu ích để chạy cả stack và debug tương tác thủ công.
+**Suggested Answer:** Testcontainers fits better because it ties dependency lifecycles directly to tests; Compose stays valuable for running the whole stack interactively and debugging manually.
 
-### Bài 10 — Production readiness
+### Exercise 10 — Production Readiness
 
-Một lab chạy ổn trên laptop có 2 service, một database và RabbitMQ. Có thể dùng nguyên file Compose để triển khai production?
+A lab runs smoothly on a laptop with 2 services, one database, and RabbitMQ. Can that exact Compose file be used directly in production?
 
-**Đáp án:** Không tự động. Cần đánh giá HA, secrets, identity, network, backup, scaling, monitoring, rollout, disaster recovery và multi-tenant governance trên nền tảng production.
+**Answer:** Not automatically. Production requires evaluating HA, secrets, identity, networking, backups, scaling, monitoring, rollouts, disaster recovery, and multi-tenant governance on a production-grade platform.
 
-## 38. Checklist trước khi chia sẻ môi trường cho team
+## 38. Checklist Before Sharing the Environment with a Team
 
-- [ ] Docker/Compose version và prerequisites được document.
-- [ ] Một lệnh khởi động tạo đúng các service cần thiết.
-- [ ] Image versions được pin phù hợp.
-- [ ] Service names và network topology nhất quán.
-- [ ] Host ports bind vào loopback khi chỉ cần local access.
-- [ ] Database ports không publish nếu không cần.
-- [ ] Mỗi service có data ownership và volume phù hợp.
-- [ ] .env bị ignore; .env.example không chứa secret thật.
-- [ ] Biến bắt buộc được kiểm tra khi chạy docker compose config.
-- [ ] Healthchecks kiểm tra đúng điều kiện và công cụ có trong image.
-- [ ] depends_on được dùng đúng, app vẫn xử lý dependency restart.
-- [ ] Migration/seed data có thể tái tạo.
-- [ ] Logs và trạng thái từng service có thể quan sát.
-- [ ] Smoke tests xác minh business workflow.
-- [ ] Có cách debug DNS, port, volume và dependency.
-- [ ] Có hướng dẫn stop/start khác với reset/delete data.
-- [ ] Không mount Docker socket hoặc dùng privileged nếu không cần.
-- [ ] Không dùng production credentials/data.
-- [ ] Profiles và override files được document.
-- [ ] Có hướng dẫn dọn dẹp an toàn và backup dữ liệu cần giữ.
+- [ ] Docker/Compose versions and prerequisites are documented.
+- [ ] A single startup command brings up all required services.
+- [ ] Image versions are appropriately pinned.
+- [ ] Service names and network topologies are consistent.
+- [ ] Host ports bind to loopback when local-only access suffices.
+- [ ] Database ports stay unpublished unless needed.
+- [ ] Each service has appropriate data ownership and volumes.
+- [ ] `.env` is ignored; `.env.example` holds no real secrets.
+- [ ] Required variables are verified via `docker compose config`.
+- [ ] Healthchecks verify meaningful conditions using binaries present in images.
+- [ ] `depends_on` is used properly, and apps still handle dependency restarts.
+- [ ] Migrations/seed data are reproducible.
+- [ ] Logs and statuses for each service are easily observable.
+- [ ] Smoke tests verify business workflows.
+- [ ] Instructions cover debugging DNS, ports, volumes, and dependencies.
+- [ ] Stop/start instructions are clearly separated from reset/delete data.
+- [ ] Neither Docker socket mounts nor privileged mode are used unnecessarily.
+- [ ] No production credentials or production data are used.
+- [ ] Profiles and override files are documented.
+- [ ] Safe cleanup and backup instructions exist for data worth preserving.
 
-## 39. Những sai lầm thường gặp
+## 39. Common Mistakes
 
-1. Dùng localhost để service trong container gọi container khác.
-2. Nhầm host port với container port.
-3. Publish tất cả database ports ra mọi network interface.
-4. Nghĩ depends_on đơn giản bảo đảm dependency sẵn sàng.
-5. Không có healthcheck hoặc healthcheck chỉ kiểm tra process.
-6. Cho rằng container restart sẽ build code mới.
-7. Quên named volume nên mất dữ liệu khi xóa container, hoặc quên volume cũ làm test dùng dữ liệu stale.
-8. Dùng down -v theo thói quen và xóa mất dữ liệu cần giữ.
-9. Commit .env, secret hoặc production dump vào repository.
-10. Cho mọi service dùng chung database credential/quyền quá rộng.
-11. Gắn source bind mount vào image production.
-12. Dùng tag latest làm môi trường khó tái lập.
-13. Bật quá nhiều service mặc định làm laptop cạn RAM.
-14. Không kiểm tra Compose file sau khi merge override.
-15. Chạy migration thủ công trong container rồi không lưu script.
-16. Dùng Redis như nguồn sự thật dù chỉ cấu hình cache.
-17. Không xử lý duplicate message/redelivery.
-18. Không phân biệt readiness với business correctness.
-19. Coi Compose local là tương đương Kubernetes production.
-20. Dùng cleanup command rộng mà không kiểm tra phạm vi volumes/images.
+1. Using `localhost` inside one container to call another container.
+2. Confusing host ports with container ports.
+3. Publishing all database ports across every network interface.
+4. Assuming simple `depends_on` guarantees dependency readiness.
+5. Lacking healthchecks, or checking only whether a process exists.
+6. Assuming restarting a container compiles new code.
+7. Forgetting named volumes and losing data on container removal, or forgetting stale volumes causing tests to read old data.
+8. Running `down -v` out of habit and wiping data meant to be kept.
+9. Committing `.env`, secrets, or production dumps to repositories.
+10. Sharing one overly broad database credential/role across all services.
+11. Putting source bind mounts into production images.
+12. Using `latest` tags that hinder reproducibility.
+13. Enabling too many default services and exhausting laptop RAM.
+14. Not checking Compose configs after merging overrides.
+15. Running manual migrations inside containers without saving migration scripts.
+16. Treating Redis as a source of truth while configuring it only as a cache.
+17. Failing to handle duplicate messages/redeliveries.
+18. Confusing technical readiness with business correctness.
+19. Treating local Compose as equivalent to production Kubernetes.
+20. Running broad cleanup commands without checking affected volumes/images.
 
-## 40. Ghi nhớ
+## 40. Key Takeaways
 
-Docker Compose giúp người học dựng một nhóm service có cấu hình, network, volume và lifecycle rõ ràng trên máy cá nhân. Giá trị lớn nhất là **môi trường có thể tái tạo và quan sát được**, nơi mỗi service chạy trong container riêng, giao tiếp qua DNS nội bộ và sử dụng dependency theo đúng ranh giới.
+Docker Compose enables learners to spin up a multi-service group with explicit configuration, networking, volumes, and lifecycles on a personal machine. Its greatest value is a **reproducible and observable environment** where each service runs in its own container, communicates via internal DNS, and interacts with dependencies along proper boundaries.
 
-Khi viết Compose, cần hiểu host/container ports, service discovery, healthcheck, depends_on, environment variables, volumes và profiles. Spring Boot phải dùng hostname nội bộ khi chạy trong container; khi chạy từ IDE trên host, cấu hình endpoint lại khác. Database volume giữ dữ liệu qua container recreation, nên reset cần được thực hiện có chủ đích.
+When authoring Compose files, master host/container ports, service discovery, healthchecks, `depends_on`, environment variables, volumes, and profiles. Spring Boot uses internal service hostnames inside containers, whereas host-side IDE runs require different endpoint configs. Database volumes persist across container recreation, so data resets must be deliberate.
 
-Một môi trường học tập tốt còn có README, smoke tests, migration, logs, hướng dẫn debug và cách dọn dẹp. Nó giúp học service-to-service communication, persistence, cache, messaging, failure handling và observability. Tuy vậy, Compose không tự cung cấp toàn bộ HA, autoscaling, security governance hay disaster recovery của production platform.
+A solid learning environment also includes a README, smoke tests, migrations, logs, debugging guides, and safe cleanup steps. It teaches service-to-service communication, persistence, caching, messaging, failure handling, and observability. Still, Compose does not natively supply full HA, autoscaling, security governance, or disaster recovery of a production platform.
 
-**Nguyên tắc cốt lõi: mô tả topology nhiều dịch vụ bằng cấu hình có thể version-control, giữ dữ liệu và secrets có chủ đích, dùng service DNS đúng network boundary, kiểm tra readiness thực tế và luôn phân biệt môi trường local phục vụ học tập với hệ thống production cần vận hành có kiểm soát.**
+**Core Principle: describe multi-service topologies in version-controlled config, manage data and secrets deliberately, use service DNS along proper network boundaries, verify real readiness, and always separate local learning setups from production systems requiring controlled operations.**

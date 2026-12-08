@@ -1,20 +1,20 @@
-# Truyền AbstractFactory vào client qua constructor injection
+# Passing AbstractFactory into the Client via Constructor Injection
 
-Trong module `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` (*Học về abstract factory trong design pattern*), **Abstract Factory** cho phép client tạo một bộ đối tượng có liên quan mà không phụ thuộc trực tiếp vào các lớp cụ thể. Tuy nhiên, còn một câu hỏi thực tế quan trọng: **client lấy được factory phù hợp bằng cách nào?** 
+In the `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` module (*Learning about the Abstract Factory design pattern*), **Abstract Factory** allows a client to create a suite of related objects without depending directly on concrete classes. However, an important practical question remains: **how does the client obtain the appropriate factory?**
 
-Trong chương **Luồng khởi tạo**, bài này trình bày cách **truyền AbstractFactory vào client qua constructor injection** (tiêm phụ thuộc qua hàm khởi tạo). Ta sẽ theo dõi đường đi từ lựa chọn biến thể ở điểm khởi động ứng dụng đến lúc client yêu cầu factory tạo sản phẩm, dùng một ví dụ Java hoàn chỉnh và phân tích các lựa chọn thiết kế liên quan.
+In the **Creation Flow** chapter, this lesson presents how to **pass AbstractFactory into the client via constructor injection**. We will trace the path from selecting a variant at the application startup point to the moment the client asks the factory to create products, using a complete Java example and analyzing the related design choices.
 
-## 1. Bài toán: client cần sản phẩm nhưng không nên tự chọn biến thể
+## 1. Problem: The Client Needs Products but Should Not Choose the Variant Itself
 
-Giả sử ứng dụng có màn hình cài đặt (`SettingsScreen`) chứa một nút lưu (`Button`) và một ô chọn nhận thông báo (`Checkbox`). Ứng dụng hỗ trợ hai giao diện **Light** và **Dark**. Các sản phẩm thuộc cùng một theme phải nhất quán với nhau:
+Suppose an application has a settings screen (`SettingsScreen`) containing a save button (`Button`) and a notification checkbox (`Checkbox`). The application supports two themes: **Light** and **Dark**. Products belonging to the same theme must be consistent with each other:
 
-| Loại sản phẩm | Họ Light | Họ Dark |
+| Product type | Light family | Dark family |
 | --- | --- | --- |
 | `Button` | `LightButton` | `DarkButton` |
 | `Checkbox` | `LightCheckbox` | `DarkCheckbox` |
 | Factory | `LightUiFactory` | `DarkUiFactory` |
 
-Màn hình biết **cần một Button và một Checkbox**, nhưng không cần biết lớp nào tạo ra chúng. Vì vậy, client chỉ làm việc với hợp đồng `UiFactory`:
+The screen knows **it needs a Button and a Checkbox**, but does not need to know which class creates them. Therefore, the client works only against the `UiFactory` contract:
 
 ```java
 interface UiFactory {
@@ -23,13 +23,13 @@ interface UiFactory {
 }
 ```
 
-Vấn đề còn lại là: nơi nào quyết định dùng `LightUiFactory` hay `DarkUiFactory`? Ta đặt quyết định này ở **composition root** — điểm tập hợp và kết nối các phụ thuộc khi ứng dụng khởi tạo, thường là `main()`, lớp bootstrap hoặc phần cấu hình dependency injection.
+The remaining question is: where do we decide whether to use `LightUiFactory` or `DarkUiFactory`? We place this decision in the **composition root** — the place that gathers and wires dependencies when the application initializes, typically `main()`, a bootstrap class, or dependency injection configuration.
 
-Composition root tạo một concrete factory rồi **truyền đối tượng đó vào constructor của client**. Client giữ tham chiếu kiểu `UiFactory` và sử dụng nó khi cần sản phẩm.
+The composition root creates a concrete factory and **passes that object into the client's constructor**. The client holds a reference of type `UiFactory` and uses it when it needs products.
 
-## 2. Constructor injection trong Abstract Factory là gì?
+## 2. What Is Constructor Injection in Abstract Factory?
 
-**Constructor injection** nghĩa là đối tượng nhận các phụ thuộc bắt buộc thông qua tham số của hàm khởi tạo. Với Abstract Factory, phụ thuộc đó chính là **một factory mang kiểu interface**:
+**Constructor injection** means an object receives its required dependencies through the parameters of its constructor. With Abstract Factory, that dependency is **a factory typed as an interface**:
 
 ```java
 final class SettingsScreen {
@@ -42,27 +42,27 @@ final class SettingsScreen {
     void show() {
         Button button = factory.createButton();
         Checkbox checkbox = factory.createCheckbox();
-        // Hiển thị button và checkbox...
+        // Display button and checkbox...
     }
 }
 ```
 
-Trong đoạn mã trên:
+In the snippet above:
 
-- `SettingsScreen` **nhận** một `UiFactory` qua constructor; nó không khởi tạo `LightUiFactory` hay `DarkUiFactory`.
-- Trường `private final` bảo đảm tham chiếu factory đã gán không bị thay đổi sau khi đối tượng màn hình được tạo. Điều này **không có nghĩa factory hoặc sản phẩm là bất biến**.
-- `Objects.requireNonNull(...)` phát hiện việc truyền thiếu phụ thuộc ngay khi tạo màn hình, thay vì chờ đến lúc gọi `show()` mới gặp `NullPointerException`.
-- Khi cần UI, client gọi các phương thức của **cùng factory**. Concrete factory quyết định tạo sản phẩm nào.
+- `SettingsScreen` **receives** a `UiFactory` through its constructor; it does not instantiate `LightUiFactory` or `DarkUiFactory`.
+- The `private final` field ensures the assigned factory reference cannot be reassigned after the screen object is constructed. This **does not mean the factory or products are immutable**.
+- `Objects.requireNonNull(...)` catches a missing dependency immediately when constructing the screen, rather than waiting until `show()` is called to hit a `NullPointerException`.
+- When UI elements are needed, the client calls methods on the **same factory**. The concrete factory decides which products to create.
 
-Đây là một cách kết hợp **Dependency Injection (DI)** với **Abstract Factory**. DI giải quyết việc *cấp phụ thuộc cho client*; Abstract Factory giải quyết việc *tạo một họ sản phẩm thông qua hợp đồng thống nhất*. Hai khái niệm bổ sung cho nhau, không đồng nghĩa với nhau.
+This is a combination of **Dependency Injection (DI)** and **Abstract Factory**. DI solves *supplying dependencies to the client*; Abstract Factory solves *creating a family of products through a unified contract*. The two concepts complement each other and are not synonymous.
 
-## 3. Luồng khởi tạo từ ứng dụng đến sản phẩm
+## 3. Creation Flow from Application to Products
 
-Ta có thể chia luồng thành hai pha: **kết nối phụ thuộc** và **sử dụng phụ thuộc**.
+We can divide the flow into two phases: **wiring dependencies** and **using dependencies**.
 
 ```mermaid
 flowchart TD
-    A["main() đọc cấu hình theme"] --> B{"Theme?"}
+    A["main() reads theme config"] --> B{"Theme?"}
     B -->|light| C["new LightUiFactory()"]
     B -->|dark| D["new DarkUiFactory()"]
     C --> E["new SettingsScreen(factory)"]
@@ -70,11 +70,11 @@ flowchart TD
     E --> F["SettingsScreen.show()"]
     F --> G["factory.createButton()"]
     F --> H["factory.createCheckbox()"]
-    G --> I["Button thuộc theme đã chọn"]
-    H --> J["Checkbox thuộc cùng theme"]
+    G --> I["Button of the selected theme"]
+    H --> J["Checkbox of the same theme"]
 ```
 
-Một biểu đồ tương tác cho trường hợp người dùng chọn Dark:
+An interaction diagram for the case where the user selects Dark:
 
 ```mermaid
 sequenceDiagram
@@ -83,30 +83,30 @@ sequenceDiagram
     participant Factory as DarkUiFactory
     Main->>Factory: new DarkUiFactory()
     Main->>Client: new SettingsScreen(factory)
-    Note over Client: Lưu tham chiếu UiFactory
+    Note over Client: Store UiFactory reference
     Main->>Client: show()
     Client->>Factory: createButton()
     Factory-->>Client: DarkButton
     Client->>Factory: createCheckbox()
     Factory-->>Client: DarkCheckbox
-    Note over Client: Sử dụng hai sản phẩm qua interface
+    Note over Client: Use both products through interfaces
 ```
 
-Trình tự có ý nghĩa:
+The sequence is meaningful:
 
-1. **Chọn họ:** `main()` đọc theme từ cấu hình hoặc tham số đầu vào.
-2. **Tạo factory:** `main()` khởi tạo `LightUiFactory` hoặc `DarkUiFactory`.
-3. **Tiêm phụ thuộc:** `main()` gọi `new SettingsScreen(factory)`; constructor chỉ nhận kiểu `UiFactory`.
-4. **Yêu cầu sản phẩm:** `SettingsScreen` gọi `factory.createButton()` và `factory.createCheckbox()`.
-5. **Sử dụng sản phẩm:** client làm việc với `Button` và `Checkbox`, không cần ép kiểu hoặc kiểm tra theme.
+1. **Select family:** `main()` reads the theme from configuration or input arguments.
+2. **Create factory:** `main()` instantiates `LightUiFactory` or `DarkUiFactory`.
+3. **Inject dependency:** `main()` calls `new SettingsScreen(factory)`; the constructor accepts only the `UiFactory` type.
+4. **Request products:** `SettingsScreen` calls `factory.createButton()` and `factory.createCheckbox()`.
+5. **Use products:** the client works with `Button` and `Checkbox`, without needing to cast or check the theme.
 
-Điểm cần phân biệt: **constructor injection không bắt buộc phải tạo các sản phẩm ngay trong constructor**. Trong ví dụ, constructor chỉ lưu factory; các sản phẩm được tạo khi `show()` chạy. Nếu màn hình cần các thành phần ngay từ đầu, nó cũng có thể gọi factory trong constructor, nhưng nên cân nhắc chi phí khởi tạo và vòng đời UI.
+An important distinction: **constructor injection does not require creating products immediately inside the constructor**. In the example, the constructor only stores the factory; products are created when `show()` runs. If a screen needs components upfront, it can also call the factory in the constructor, though initialization cost and UI lifecycle should be weighed.
 
-## 4. Ví dụ Java hoàn chỉnh
+## 4. Complete Java Example
 
-Ví dụ dùng `render()` trả về chuỗi mô phỏng để thấy rõ biến thể sản phẩm; đây không phải mã vẽ widget GUI thật. Mục tiêu là kiểm chứng luồng tiêm factory và tạo bộ sản phẩm cùng theme.
+The example uses `render()` returning simulated strings to clearly show product variants; this is not real GUI widget rendering code. The goal is to verify the flow of injecting the factory and creating a matching-theme suite of products.
 
-Lưu thành file `ConstructorInjectionAbstractFactoryDemo.java`:
+Save as `ConstructorInjectionAbstractFactoryDemo.java`:
 
 ```java
 import java.util.Locale;
@@ -114,7 +114,7 @@ import java.util.Objects;
 
 public class ConstructorInjectionAbstractFactoryDemo {
 
-    // 1. Abstract products: những gì client thực sự cần.
+    // 1. Abstract products: what the client actually needs.
     interface Button {
         String render(String label);
     }
@@ -123,13 +123,13 @@ public class ConstructorInjectionAbstractFactoryDemo {
         String render(String label, boolean checked);
     }
 
-    // 2. Abstract factory: hợp đồng tạo cả một họ sản phẩm.
+    // 2. Abstract factory: contract to create an entire product family.
     interface UiFactory {
         Button createButton();
         Checkbox createCheckbox();
     }
 
-    // 3. Các concrete product của họ Light.
+    // 3. Concrete products of the Light family.
     static final class LightButton implements Button {
         @Override
         public String render(String label) {
@@ -145,7 +145,7 @@ public class ConstructorInjectionAbstractFactoryDemo {
         }
     }
 
-    // 4. Các concrete product của họ Dark.
+    // 4. Concrete products of the Dark family.
     static final class DarkButton implements Button {
         @Override
         public String render(String label) {
@@ -161,7 +161,7 @@ public class ConstructorInjectionAbstractFactoryDemo {
         }
     }
 
-    // 5. Mỗi concrete factory tạo đủ sản phẩm đúng họ.
+    // 5. Each concrete factory creates all products of the right family.
     static final class LightUiFactory implements UiFactory {
         @Override
         public Button createButton() {
@@ -186,11 +186,11 @@ public class ConstructorInjectionAbstractFactoryDemo {
         }
     }
 
-    // 6. Client: chỉ phụ thuộc vào interface UiFactory.
+    // 6. Client: depends only on the UiFactory interface.
     static final class SettingsScreen {
         private final UiFactory factory;
 
-        // Đây chính là constructor injection.
+        // This is constructor injection.
         SettingsScreen(UiFactory factory) {
             this.factory = Objects.requireNonNull(factory, "factory");
         }
@@ -199,13 +199,13 @@ public class ConstructorInjectionAbstractFactoryDemo {
             Button saveButton = factory.createButton();
             Checkbox notifications = factory.createCheckbox();
 
-            System.out.println(saveButton.render("Lưu cài đặt"));
+            System.out.println(saveButton.render("Save settings"));
             System.out.println(
-                    notifications.render("Nhận thông báo", true));
+                    notifications.render("Receive notifications", true));
         }
     }
 
-    // 7. Composition root: biết các lớp factory cụ thể.
+    // 7. Composition root: knows concrete factory classes.
     static UiFactory selectFactory(String theme) {
         switch (theme.toLowerCase(Locale.ROOT)) {
             case "light":
@@ -214,24 +214,24 @@ public class ConstructorInjectionAbstractFactoryDemo {
                 return new DarkUiFactory();
             default:
                 throw new IllegalArgumentException(
-                        "Theme không hỗ trợ: " + theme);
+                        "Unsupported theme: " + theme);
         }
     }
 
     public static void main(String[] args) {
         String theme = args.length == 0 ? "light" : args[0];
 
-        // Tạo một factory phù hợp ở điểm khởi tạo.
+        // Create an appropriate factory at the initialization point.
         UiFactory factory = selectFactory(theme);
 
-        // Truyền factory vào client, rồi mới dùng client.
+        // Pass the factory into the client, then use the client.
         SettingsScreen screen = new SettingsScreen(factory);
         screen.show();
     }
 }
 ```
 
-Biên dịch và chạy (ở thư mục chứa file):
+Compile and run (in the directory containing the file):
 
 ```bash
 javac -encoding UTF-8 ConstructorInjectionAbstractFactoryDemo.java
@@ -239,61 +239,61 @@ java ConstructorInjectionAbstractFactoryDemo
 java ConstructorInjectionAbstractFactoryDemo dark
 ```
 
-Khi không truyền tham số, `main()` chọn Light:
+When no arguments are passed, `main()` selects Light:
 
 ```text
-[Light] Button: Lưu cài đặt
-[Light] Checkbox: Nhận thông báo [checked]
+[Light] Button: Save settings
+[Light] Checkbox: Receive notifications [checked]
 ```
 
-Khi truyền `dark`, cùng một `SettingsScreen` nhận factory khác:
+When `dark` is passed, the exact same `SettingsScreen` receives a different factory:
 
 ```text
-[Dark] Button: Lưu cài đặt
-[Dark] Checkbox: Nhận thông báo [checked]
+[Dark] Button: Save settings
+[Dark] Checkbox: Receive notifications [checked]
 ```
 
-**Quan sát:** hai lần chạy không cần sửa `SettingsScreen` hay các interface. Điều kiện chọn theme chỉ xuất hiện tại `selectFactory()`, còn màn hình tiếp tục làm việc với `UiFactory`, `Button` và `Checkbox`. Nếu sau này cần thêm theme mới, ta có thể thêm các concrete product và concrete factory của theme đó, rồi bổ sung cách chọn nó ở composition root.
+**Observation:** the two runs require no edits to `SettingsScreen` or the interfaces. The theme-selection conditional appears only in `selectFactory()`, while the screen continues working with `UiFactory`, `Button`, and `Checkbox`. If a new theme needs to be added later, we can add that theme's concrete products and concrete factory, then add the option to select it in the composition root.
 
-## 5. Vì sao nên truyền qua constructor?
+## 5. Why Pass via Constructor?
 
-So sánh ba cách client có thể lấy factory:
+Compare three ways a client can obtain a factory:
 
-| Cách lấy factory | Ví dụ | Hệ quả |
+| Way of obtaining factory | Example | Consequence |
 | --- | --- | --- |
-| **Constructor injection** | `new SettingsScreen(factory)` | Phụ thuộc bắt buộc hiện rõ khi tạo client; dễ thay factory trong kiểm thử |
-| Client tự tạo | `private final UiFactory factory = new DarkUiFactory();` | Client phụ thuộc trực tiếp vào Dark; khó dùng lại với Light hoặc theme mới |
-| Tra cứu toàn cục | `FactoryRegistry.getCurrentFactory()` | Phụ thuộc bị ẩn; dễ gặp trạng thái toàn cục hoặc khó cô lập các bài kiểm thử |
+| **Constructor injection** | `new SettingsScreen(factory)` | Required dependency is explicit when constructing the client; easy to swap the factory in tests |
+| Client creates it itself | `private final UiFactory factory = new DarkUiFactory();` | Client depends directly on Dark; hard to reuse with Light or new themes |
+| Global lookup | `FactoryRegistry.getCurrentFactory()` | Dependency is hidden; prone to global state or difficulty isolating tests |
 
-Constructor injection đặc biệt phù hợp khi **một client bắt buộc phải có factory để hoạt động**, và factory được quyết định từ trước ở tầng khởi tạo. Trường `final` diễn đạt rõ rằng factory là cấu hình của client tại thời điểm tạo đối tượng.
+Constructor injection is especially suitable when **a client strictly requires a factory to function**, and the factory is decided upfront at the initialization layer. The `final` field clearly expresses that the factory is part of the client's configuration at construction time.
 
-Một ví dụ cần tránh trong `SettingsScreen`:
+An example to avoid in `SettingsScreen`:
 
 ```java
-// Mã minh họa cách ràng buộc client với concrete factory:
+// Code illustrating how a client becomes bound to a concrete factory:
 final class SettingsScreen {
     private final UiFactory factory = new DarkUiFactory();
     // ...
 }
 ```
 
-Ở đây `SettingsScreen` đã tự quyết định theme Dark. Để chuyển sang Light, ta phải sửa client hoặc đưa thêm điều kiện chọn theme vào client; đó là phần trách nhiệm mà composition root nên đảm nhận.
+Here `SettingsScreen` has decided on the Dark theme itself. To switch to Light, we must edit the client or introduce a theme-selection conditional into the client; that is a responsibility the composition root should take on.
 
-Một sai lầm khác là **truyền sai loại phụ thuộc**:
+Another mistake is **passing the wrong dependency type**:
 
 ```java
-// Làm client bị gắn chặt vào Dark:
+// Couples the client tightly to Dark:
 SettingsScreen(DarkUiFactory factory) { /* ... */ }
 
-// Giữ khả năng hoán đổi:
+// Preserves interchangeability:
 SettingsScreen(UiFactory factory) { /* ... */ }
 ```
 
-Sử dụng kiểu interface trong constructor giúp client chấp nhận bất kỳ concrete factory nào tuân thủ hợp đồng. Đây là ý tưởng của **Dependency Inversion Principle** ở mức phụ thuộc giữa client và factory.
+Using the interface type in the constructor allows the client to accept any concrete factory that obeys the contract. This is the idea of the **Dependency Inversion Principle** at the dependency level between client and factory.
 
-## 6. Tách nơi chọn factory khỏi nơi sử dụng sản phẩm
+## 6. Separating Where the Factory Is Chosen from Where Products Are Used
 
-Trong ứng dụng có nhiều màn hình, `main()` có thể truyền **cùng một tham chiếu factory** cho nhiều client:
+In an application with multiple screens, `main()` can pass **the same factory reference** to multiple clients:
 
 ```java
 UiFactory factory = selectFactory("dark");
@@ -305,21 +305,21 @@ SettingsScreen settings = new SettingsScreen(factory);
 settings.show();
 ```
 
-Các dòng có `ProfileScreen` và `CheckoutScreen` chỉ là ví dụ cho kiến trúc nhiều client; hai lớp này không nằm trong chương trình hoàn chỉnh ở mục 4. Nếu các client tạo sản phẩm thông qua cùng factory được cấu hình đúng, chúng sẽ nhận cùng **họ sản phẩm**, phù hợp với theme của ứng dụng.
+The lines with `ProfileScreen` and `CheckoutScreen` are only examples for a multi-client architecture; these two classes are not part of the complete program in section 4. If clients create products through the same properly configured factory, they will receive the same **product family**, matching the application's theme.
 
-Cần lưu ý:
+Points to note:
 
-- **Cùng factory không có nghĩa cùng đối tượng sản phẩm.** Trong mã minh họa, mỗi lần gọi `createButton()` sẽ tạo một `Button` mới. Nếu muốn tái sử dụng sản phẩm, factory phải cài đặt cơ chế cache hoặc phạm vi sống tương ứng.
-- **Factory có thể không có trạng thái hoặc có trạng thái.** Một factory giữ cấu hình theme, tài nguyên đồ họa hoặc kết nối cần được quản lý vòng đời phù hợp. Constructor injection không tự quản lý tài nguyên hoặc đồng bộ luồng.
-- **Chuyển theme khi ứng dụng đang chạy cần cơ chế riêng.** Vì `SettingsScreen` giữ một tham chiếu `final`, việc thay factory ở `main()` không tự thay các sản phẩm đã được tạo. Ứng dụng có thể tạo màn hình mới với factory mới hoặc dùng cơ chế theme động của UI framework.
+- **Same factory does not mean same product object.** In the sample code, each call to `createButton()` creates a new `Button`. If products should be reused, the factory must implement an appropriate caching or scope mechanism.
+- **A factory can be stateless or stateful.** A factory holding theme configuration, graphics resources, or connections needs proper lifecycle management. Constructor injection does not automatically manage resources or thread synchronization.
+- **Switching themes at runtime requires a separate mechanism.** Because `SettingsScreen` holds a `final` reference, changing the factory in `main()` does not automatically replace products that were already created. The application can recreate screens with the new factory or use the UI framework's dynamic theming mechanism.
 
-Trong ứng dụng dùng container DI (chẳng hạn Spring), container có thể cung cấp `UiFactory` vào constructor của client theo cấu hình. Nhưng **không cần thư viện DI** để áp dụng constructor injection: lệnh `new SettingsScreen(factory)` đã thực hiện kỹ thuật này.
+In an application using a DI container (such as Spring), the container can supply `UiFactory` to the client's constructor based on configuration. However, **no DI library is required** to apply constructor injection: the statement `new SettingsScreen(factory)` already performs this technique.
 
-## 7. Kiểm thử client bằng một fake factory
+## 7. Testing the Client with a Fake Factory
 
-Lợi thế thực tế của constructor injection là có thể thay factory thật bằng factory phục vụ kiểm thử. Thay vì khởi tạo các lớp Light/Dark, ta có thể đưa vào một `RecordingFactory` để kiểm tra client đã yêu cầu đủ các sản phẩm.
+A practical advantage of constructor injection is being able to replace the real factory with a factory built for testing. Instead of instantiating Light/Dark classes, we can pass in a `RecordingFactory` to verify that the client requested all required products.
 
-Đoạn minh họa sau có thể đặt **bên trong** lớp `ConstructorInjectionAbstractFactoryDemo` ở mục 4:
+The following snippet can be placed **inside** the `ConstructorInjectionAbstractFactoryDemo` class in section 4:
 
 ```java
 static final class RecordingFactory implements UiFactory {
@@ -347,43 +347,43 @@ static void verifyClientRequestsBothProducts() {
 
     if (fake.buttonCalls != 1 || fake.checkboxCalls != 1) {
         throw new AssertionError(
-                "SettingsScreen phải yêu cầu mỗi loại sản phẩm một lần");
+                "SettingsScreen must request each product type once");
     }
 }
 ```
 
-Để chạy đoạn kiểm tra, gọi `verifyClientRequestsBothProducts()` từ `main()` sau phần chạy chính. **Client vẫn giữ nguyên**: chỉ cấu hình một triển khai khác của `UiFactory`. Trong dự án thực tế, có thể dùng JUnit hoặc framework mocking để viết các kiểm thử riêng, đồng thời kiểm tra factory thật tạo đúng họ Light/Dark. Fake factory kiểm tra **cách client tương tác với factory**, không thay thế việc kiểm tra tính tương thích của các concrete product thật.
+To run the check, call `verifyClientRequestsBothProducts()` from `main()` after the main run. **The client stays unchanged**: only a different implementation of `UiFactory` is configured. In a real project, JUnit or a mocking framework can be used to write separate tests while also testing that the real factories create the right Light/Dark families. A fake factory verifies **how the client interacts with the factory**, and does not replace verifying the compatibility of the real concrete products.
 
-## 8. Các lỗi thường gặp trong luồng khởi tạo
+## 8. Common Mistakes in the Creation Flow
 
-**1. Quên truyền factory cho client.** Constructor không nhận dependency hoặc nhận `null` khiến ứng dụng lỗi khi dùng. Khai báo tham số bắt buộc, kiểm tra `null` ngay tại constructor và đảm bảo composition root luôn cung cấp factory.
+**1. Forgetting to pass the factory to the client.** A constructor that does not accept the dependency or receives `null` causes the application to fail when used. Declare the parameter as required, check for `null` right in the constructor, and ensure the composition root always provides the factory.
 
-**2. Tạo lẫn nhiều concrete factory trong cùng màn hình.**
+**2. Instantiating from multiple concrete factories in the same screen.**
 
 ```java
-// Sai ý tưởng: Button và Checkbox được tạo từ hai họ.
+// Wrong idea: Button and Checkbox are created from two families.
 Button button = new DarkUiFactory().createButton();
 Checkbox checkbox = new LightUiFactory().createCheckbox();
 ```
 
-Nên yêu cầu cả hai qua factory đã được truyền vào cùng một client.
+Both should be requested through the factory passed into the same client.
 
-**3. Đưa điều kiện chọn theme vào từng client.** Nếu các màn hình cùng chứa `if (darkMode)` để tạo concrete product, mỗi lần thêm theme mới sẽ phải sửa nhiều màn hình. Tập trung lựa chọn ở composition root hoặc cơ chế cấu hình chung.
+**3. Putting theme-selection conditionals inside each client.** If multiple screens contain `if (darkMode)` to create concrete products, adding a new theme forces modifying many screens. Centralize the choice in the composition root or a shared configuration mechanism.
 
-**4. Nhầm constructor injection với truyền sản phẩm trực tiếp.** Constructor nhận `UiFactory` cho phép client chủ động tạo **nhiều loại sản phẩm khi cần**. Ngược lại, truyền sẵn `Button` và `Checkbox` qua constructor là cách tiêm **đối tượng sản phẩm**, có thể phù hợp ở tình huống khác nhưng không minh họa client sử dụng Abstract Factory để tạo sản phẩm.
+**4. Confusing constructor injection of a factory with passing products directly.** A constructor taking `UiFactory` allows the client to actively create **multiple product types when needed**. Conversely, passing pre-built `Button` and `Checkbox` via the constructor injects **product objects**, which may fit other situations but does not illustrate a client using Abstract Factory to create products.
 
-**5. Cho rằng `final` giúp thay theme tự động.** `final` chỉ ngăn việc gán lại tham chiếu factory sau khi xây dựng client; nó không tự làm mới UI. Nếu có yêu cầu đổi theme khi đang chạy, phải thiết kế rõ cơ chế cập nhật màn hình và bảo toàn trạng thái người dùng.
+**5. Assuming `final` enables automatic theme switching.** `final` only prevents reassigning the factory reference after constructing the client; it does not automatically refresh the UI. If runtime theme switching is required, explicitly design a mechanism to update screens and preserve user state.
 
-## 9. Bài tập thực hành
+## 9. Hands-on Exercises
 
-**Bài tập 1 — Thêm họ High Contrast.** Viết `HighContrastButton`, `HighContrastCheckbox` và `HighContrastUiFactory`. Thêm lựa chọn `contrast` trong `selectFactory()`. Xác minh `SettingsScreen` không cần chỉnh sửa.
+**Exercise 1 — Add a High Contrast family.** Write `HighContrastButton`, `HighContrastCheckbox`, and `HighContrastUiFactory`. Add a `contrast` option in `selectFactory()`. Verify that `SettingsScreen` requires no edits.
 
-**Bài tập 2 — Thêm client thứ hai.** Tạo `ProfileScreen` cũng nhận `UiFactory` qua constructor, rồi dùng factory tạo button và checkbox. Truyền cùng `factory` vào hai màn hình từ `main()`. Kiểm tra chúng đều sử dụng đúng họ khi thay tham số `light`/`dark`.
+**Exercise 2 — Add a second client.** Create `ProfileScreen` that also accepts `UiFactory` via its constructor and uses the factory to create a button and checkbox. Pass the same `factory` into both screens from `main()`. Verify both use the right family when changing the `light`/`dark` argument.
 
-**Bài tập 3 — Quan sát vòng đời.** Sửa `SettingsScreen` để phương thức `show()` được gọi hai lần. Theo dõi số lượng `Button` và `Checkbox` được tạo; sau đó cân nhắc tạo sản phẩm một lần trong constructor. Giải thích khi nào cách nào phù hợp với vòng đời màn hình.
+**Exercise 3 — Observe lifecycle.** Modify `SettingsScreen` so `show()` is called twice. Track how many `Button` and `Checkbox` instances are created; then consider creating the products once in the constructor. Explain when each approach fits a screen's lifecycle.
 
-**Câu hỏi tự đánh giá:** Khi nào nên chọn concrete factory? Ai nên chịu trách nhiệm về việc đó? Constructor của client cần nhận kiểu interface hay kiểu concrete? Sau khi được tiêm, client gọi phương thức nào để nhận sản phẩm mà không phụ thuộc vào theme?
+**Self-assessment questions:** When should a concrete factory be chosen? Who should be responsible for that? Should the client's constructor accept an interface type or a concrete type? Once injected, which methods does the client call to obtain products without depending on the theme?
 
-## Kết luận
+## Conclusion
 
-Trong **luồng khởi tạo** của Abstract Factory, composition root chọn **một concrete factory**, truyền nó vào client qua **constructor injection**, rồi client dùng **interface factory** để yêu cầu các sản phẩm liên quan. Cách này giúp dependencies của client rõ ràng, tách quyết định chọn họ khỏi logic sử dụng sản phẩm, hỗ trợ kiểm thử bằng factory giả và giữ các thành phần thuộc cùng một họ. Constructor injection là kỹ thuật kết nối phụ thuộc; việc sản phẩm được tạo thế nào và nhất quán ra sao vẫn là trách nhiệm của Abstract Factory và các concrete implementation.
+In the **creation flow** of Abstract Factory, the composition root selects **one concrete factory**, passes it into the client via **constructor injection**, and then the client uses the **factory interface** to request related products. This keeps the client's dependencies explicit, separates the family-selection decision from product-usage logic, enables testing with a fake factory, and keeps components belonging to the same family. Constructor injection is the technique for wiring dependencies; how products are created and kept consistent remains the responsibility of Abstract Factory and its concrete implementations.

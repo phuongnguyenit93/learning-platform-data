@@ -1,57 +1,57 @@
-# Cú pháp chạy Gradle Wrapper và cách gọi một hoặc nhiều task
+# Gradle Wrapper Command Syntax and Invoking One or More Tasks
 
-## 1. Mục tiêu: chạy đúng task bằng đúng phiên bản Gradle của dự án
+## 1. Objective: Run the Right Task with the Project's Exact Gradle Version
 
-Gradle làm việc thông qua **task**: mỗi task đại diện cho một công việc như biên dịch, kiểm thử, đóng gói, xóa kết quả build hoặc một thao tác tự định nghĩa. Khi làm việc trong một dự án đã có Gradle Wrapper, hãy ưu tiên gọi task bằng script Wrapper của dự án. Wrapper chọn bản phân phối Gradle được khai báo trong `gradle/wrapper/gradle-wrapper.properties`, giúp terminal của thành viên nhóm và CI sử dụng cùng phiên bản công cụ build.
+Gradle works through **tasks**: each task represents a unit of work such as compiling, testing, packaging, deleting build outputs, or a custom operation. When working in a project that already has a Gradle Wrapper, prefer invoking tasks using the project's Wrapper script. The Wrapper selects the Gradle distribution declared in `gradle/wrapper/gradle-wrapper.properties`, ensuring that team members' terminals and CI use the same build tool version.
 
-Bài này tập trung vào **cú pháp lệnh**: cách chạy một task, nhiều task trong cùng lệnh, chỉ định đúng project chứa task, đặt tùy chọn và đọc kết quả thực thi.
+This lesson focuses on **command syntax**: how to run a single task, multiple tasks in the same command, specify the exact project containing the task, set options, and interpret execution results.
 
-Điều kiện ban đầu: dự án đã có đủ `gradlew`, `gradlew.bat`, `gradle/wrapper/gradle-wrapper.jar`, `gradle/wrapper/gradle-wrapper.properties` và máy có Java tương thích với bản Gradle của dự án. Không cần cài Gradle toàn cục để chạy Wrapper; lần đầu có thể cần mạng để tải bản Gradle đã chọn.
+Prerequisites: the project already has `gradlew`, `gradlew.bat`, `gradle/wrapper/gradle-wrapper.jar`, `gradle/wrapper/gradle-wrapper.properties`, and the machine has a Java version compatible with the project's Gradle version. You do not need to install Gradle globally to run the Wrapper; the first run may require network access to download the selected Gradle distribution.
 
-## 2. Lệnh Wrapper trên Linux, macOS và Windows
+## 2. Wrapper Commands on Linux, macOS, and Windows
 
-Đứng tại thư mục gốc của dự án. Tên file chạy tùy theo shell:
+Run from the project's root directory. The executable file name depends on the shell:
 
-| Hệ điều hành/shell | Ví dụ chạy task `help` | Ghi chú |
+| OS / Shell | Example running the `help` task | Notes |
 | --- | --- | --- |
-| Linux hoặc macOS, terminal Bash/Zsh | `./gradlew help` | `./` chỉ rõ script ở thư mục hiện tại; script thường cần quyền thực thi |
-| Windows Command Prompt | `gradlew.bat help` | Gọi file batch trong thư mục hiện tại |
-| Windows PowerShell | `.\gradlew.bat help` | `.\` là đường dẫn tương đối tới file trong thư mục hiện tại |
+| Linux or macOS, Bash/Zsh terminal | `./gradlew help` | `./` specifies the script in the current directory; the script usually needs execute permission |
+| Windows Command Prompt | `gradlew.bat help` | Calls the batch file in the current directory |
+| Windows PowerShell | `.\gradlew.bat help` | `.\` is the relative path to the file in the current directory |
 
-Hai script là **hai điểm vào của cùng một Wrapper**, không phải hai hệ build khác nhau. Để thống nhất ví dụ, các phần sau dùng `./gradlew`; trên Windows thay bằng `.\gradlew.bat` trong PowerShell hoặc `gradlew.bat` trong Command Prompt.
+The two scripts are **two entry points to the same Wrapper**, not two different build systems. For consistency in examples, the following sections use `./gradlew`; on Windows, replace it with `.\gradlew.bat` in PowerShell or `gradlew.bat` in Command Prompt.
 
-Ví dụ mở đầu:
+Opening examples:
 
 ```bash
-# Linux/macOS, tại thư mục gốc dự án
+# Linux/macOS, at the project root directory
 ./gradlew --version
 ./gradlew help
 ./gradlew tasks
 ```
 
-- `--version` cho biết bản Gradle thực sự được Wrapper khởi động.
-- `help` gọi task hỗ trợ thông tin về Gradle.
-- `tasks` liệt kê task được công bố cho build trong ngữ cảnh hiện tại.
+- `--version` shows the Gradle version actually launched by the Wrapper.
+- `help` invokes the task that provides information about Gradle.
+- `tasks` lists the tasks published for the build in the current context.
 
-Chú ý: dấu `$` thỉnh thoảng xuất hiện trong tài liệu là **ký hiệu prompt**, không phải phần cần nhập. Lệnh thực tế bắt đầu bằng `./gradlew` hoặc script Windows tương ứng.
+Note: the `$` sign that occasionally appears in documentation is a **prompt symbol**, not part of what you type. The actual command starts with `./gradlew` or the corresponding Windows script.
 
-## 3. Cấu trúc chung của một câu lệnh
+## 3. General Structure of a Command
 
-Dạng tổng quát, nhìn từ terminal Unix:
+General form, viewed from a Unix terminal:
 
 ```text
-./gradlew [tùy-chọn-Gradle] [task-1] [tùy-chọn-riêng-task-1] [task-2] [tùy-chọn-riêng-task-2] ...
+./gradlew [Gradle-options] [task-1] [task-1-specific-options] [task-2] [task-2-specific-options] ...
 ```
 
-Trong đó:
+Where:
 
-- `./gradlew`: khởi động Gradle theo cấu hình Wrapper.
-- `task-1`, `task-2`: tên hoặc đường dẫn task, chẳng hạn `build`, `clean`, `test`, `:app:build`.
-- **Các task cách nhau bằng khoảng trắng**, không nối bằng dấu phẩy; một lần gọi Wrapper có thể nhận nhiều task.
-- **Tùy chọn toàn cục của Gradle** như `--info`, `--stacktrace` và `--dry-run` nhìn chung có thể xuất hiện trước hoặc sau tên task.
-- **Tùy chọn riêng của task** phải đặt ngay sau task mà nó áp dụng; không phải task nào cũng có tùy chọn riêng.
+- `./gradlew`: starts Gradle according to the Wrapper configuration.
+- `task-1`, `task-2`: task names or paths, such as `build`, `clean`, `test`, `:app:build`.
+- **Tasks are separated by spaces**, not joined by commas; a single Wrapper invocation can accept multiple tasks.
+- **Global Gradle options** such as `--info`, `--stacktrace`, and `--dry-run` can generally appear before or after task names.
+- **Task-specific options** must be placed immediately after the task to which they apply; not every task has its own options.
 
-Ví dụ cú pháp hợp lệ:
+Valid syntax examples:
 
 ```bash
 ./gradlew build
@@ -61,13 +61,13 @@ Ví dụ cú pháp hợp lệ:
 ./gradlew --console=plain clean build
 ```
 
-`--console=plain` yêu cầu dạng log dễ đọc trong terminal/CI; `--info` hiển thị thêm thông tin xử lý. Các tùy chọn nhận giá trị thường có thể viết `--console plain` hoặc `--console=plain`; dùng dạng có `=` giúp rõ ràng.
+`--console=plain` requests a readable log format in terminals/CI; `--info` displays additional processing information. Options that take values can usually be written as `--console plain` or `--console=plain`; using the `=` form makes it explicit.
 
-Nếu **không ghi tên task**, Gradle có thể chạy các default task đã được cấu hình cho build. Để lệnh dễ hiểu và tái lập trong nhóm, nên gọi tên task cụ thể khi muốn một kết quả xác định.
+If **no task name is provided**, Gradle may run the default tasks configured for the build. To keep commands clear and reproducible across a team, specify explicit task names when you want a deterministic result.
 
-## 4. Cách gọi đúng một task
+## 4. How to Invoke a Single Task
 
-Ví dụ phổ biến khi dự án đã áp dụng plugin phù hợp:
+Common examples when the project has applied the appropriate plugins:
 
 ```bash
 ./gradlew build
@@ -76,47 +76,47 @@ Ví dụ phổ biến khi dự án đã áp dụng plugin phù hợp:
 ./gradlew :help
 ```
 
-| Lệnh | Ý nghĩa |
+| Command | Meaning |
 | --- | --- |
-| `./gradlew build` | Yêu cầu thực thi task/selector `build` trong ngữ cảnh project đang chạy; thường là chu trình build, nhưng chỉ tồn tại nếu plugin hoặc cấu hình cung cấp |
-| `./gradlew test` | Yêu cầu thực thi task/selector `test`; thường chạy kiểm thử ở dự án Java |
-| `./gradlew clean` | Yêu cầu task/selector `clean`; thường xóa output build đã tạo |
-| `./gradlew :help` | Gọi chính xác task `help` ở root project, ký hiệu `:` là gốc của build |
+| `./gradlew build` | Requests execution of the `build` task/selector in the current project context; typically the build lifecycle, though it only exists if provided by a plugin or configuration |
+| `./gradlew test` | Requests execution of the `test` task/selector; typically runs tests in a Java project |
+| `./gradlew clean` | Requests the `clean` task/selector; typically deletes generated build outputs |
+| `./gradlew :help` | Invokes the exact `help` task on the root project; the `:` symbol denotes the root of the build |
 
-**Một task được yêu cầu không có nghĩa chỉ một task được thực thi.** Nếu task `build` khai báo phụ thuộc vào các task khác, Gradle thực thi cả những task phụ thuộc cần thiết. Gradle tạo **task graph** rồi lên lịch thực thi các task trong graph; thứ tự và việc có chạy action hay không do dependency, quy tắc thứ tự, trạng thái up-to-date, cache và tùy chọn build quyết định.
+**Requesting one task does not mean only one task is executed.** If the `build` task declares dependencies on other tasks, Gradle executes all required dependent tasks as well. Gradle constructs a **task graph** and then schedules execution of the tasks in the graph; the order and whether actions actually run are determined by dependencies, ordering rules, up-to-date state, caching, and build options.
 
-Task cũng có thể được đăng ký riêng bằng Kotlin DSL hoặc Groovy DSL; không nên giả định mọi dự án đều có `build`, `test` hoặc task tùy chỉnh nào đó. Kiểm tra bằng `./gradlew tasks` hoặc `./gradlew help --task <tên-task>`.
+Tasks can also be registered individually in Kotlin DSL or Groovy DSL; do not assume every project has `build`, `test`, or any particular custom task. Check with `./gradlew tasks` or `./gradlew help --task <task-name>`.
 
-## 5. Chạy nhiều task trong cùng một lần gọi Wrapper
+## 5. Running Multiple Tasks in a Single Wrapper Invocation
 
-Viết **các tên task liên tiếp, phân tách bằng dấu cách**:
+Write **task names consecutively, separated by spaces**:
 
 ```bash
-# Thường xóa output cũ, sau đó thực hiện chu trình build
+# Typically deletes old outputs, then performs the build lifecycle
 ./gradlew clean build
 
-# Yêu cầu cả đóng gói và kiểm tra, nếu những task này tồn tại
+# Requests both packaging and verification, if those tasks exist
 ./gradlew assemble check
 
-# Yêu cầu hai task trên cùng một dòng
+# Requests two tasks on the same line
 ./gradlew test jacocoTestReport
 ```
 
-Ví dụ cuối chỉ chạy khi build có cấu hình task `jacocoTestReport`, thường do plugin JaCoCo cung cấp. Tương tự, `assemble` và `check` là các lifecycle task thường gặp trong build có plugin phù hợp, không phải task mặc định của mọi build trống.
+The last example only runs if the build configures a `jacocoTestReport` task, typically provided by the JaCoCo plugin. Similarly, `assemble` and `check` are common lifecycle tasks in builds with suitable plugins, not default tasks in every empty build.
 
-**Điểm khác giữa nhiều task trong một lần gọi và nhiều lần gọi riêng:**
+**Difference between multiple tasks in one invocation and multiple separate invocations:**
 
-- `./gradlew clean build` tạo một lần khởi động Gradle và một task graph chứa các task được yêu cầu cùng dependency của chúng.
-- Chạy `./gradlew clean` rồi mới chạy `./gradlew build` là hai lần gọi Gradle riêng, mỗi lần có bước khởi động/cấu hình và task graph riêng.
-- Trong một task graph, một task cụ thể được lên lịch thực thi **tối đa một lần** trong invocation đó, kể cả khi nhiều task được yêu cầu cùng phụ thuộc vào nó.
+- `./gradlew clean build` creates a single Gradle startup and a single task graph containing the requested tasks along with their dependencies.
+- Running `./gradlew clean` and then `./gradlew build` is two separate Gradle invocations, each with its own startup/configuration step and its own task graph.
+- Within a single task graph, a given task is scheduled to execute **at most once** in that invocation, even if multiple requested tasks depend on it.
 
-Thứ tự ở command line thể hiện ý định và Gradle tôn trọng tính an toàn của thứ tự đó, chẳng hạn `clean build` được hiểu là dọn trước khi tạo output mới. Tuy nhiên **không được suy luận rằng mọi dependency của task thứ nhất luôn hoàn thành trước khi bắt đầu bất kỳ task nào của task thứ hai**: Gradle có thể sắp xếp theo dependency graph và xử lý song song khi được phép. Khi công việc cần quan hệ nhân quả bắt buộc, hãy khai báo `dependsOn` hoặc quan hệ thứ tự phù hợp trong build script.
+The order on the command line expresses intent, and Gradle respects the safety of that order—for example, `clean build` is understood as cleaning before generating new outputs. However, **do not infer that all dependencies of the first task always complete before any task of the second task starts**: Gradle may order execution according to the dependency graph and process tasks in parallel when permitted. When work requires a strict causal relationship, declare `dependsOn` or an appropriate ordering rule in the build script.
 
-**Không dùng** `./gradlew clean,build`: Gradle không nhận dấu phẩy là dấu phân cách task. Tương tự, dấu `&&` thuộc cú pháp shell để nối **hai lệnh** riêng, không phải cú pháp liệt kê nhiều task của Gradle.
+**Do not use** `./gradlew clean,build`: Gradle does not accept commas as task separators. Likewise, `&&` is shell syntax to chain **two separate commands**, not Gradle syntax for listing multiple tasks.
 
-## 6. Ví dụ tự chạy: ba task với dependency rõ ràng
+## 6. Runnable Example: Three Tasks with Explicit Dependencies
 
-Với một dự án đã có Wrapper, có thể tạo một `build.gradle.kts` tối giản như sau, hoặc thêm vào build script của một dự án thực hành không trùng tên task:
+In a project that already has a Wrapper, you can create a minimal `build.gradle.kts` as follows, or add it to a practice project's build script without colliding task names:
 
 ```kotlin
 // build.gradle.kts
@@ -141,15 +141,15 @@ tasks.register("packageDemo") {
 }
 ```
 
-Ở đây, `dependsOn` tạo chuỗi phụ thuộc `prepareDemo → compileDemo → packageDemo`. `doLast` khai báo hành động của task. Các tên chứa chữ "compile" và "package" trong ví dụ chỉ là tên **task minh họa**; chúng không tự biên dịch mã Java hay tạo JAR.
+Here, `dependsOn` creates the dependency chain `prepareDemo → compileDemo → packageDemo`. `doLast` declares the task's action. The names containing "compile" and "package" in the example are purely **illustrative task names**; they do not automatically compile Java code or create a JAR.
 
-Chạy **một task đích**:
+Run **a single target task**:
 
 ```bash
 ./gradlew -q packageDemo
 ```
 
-Các dòng do task in ra:
+Lines printed by the tasks:
 
 ```text
 prepare
@@ -157,15 +157,15 @@ compile
 package
 ```
 
-Dù chỉ gõ `packageDemo`, Gradle vẫn chạy các task `compileDemo` và `prepareDemo` mà nó phụ thuộc vào. Tùy chọn `-q` (quiet) giảm log Gradle để dễ quan sát `println`.
+Even though you only typed `packageDemo`, Gradle still runs `compileDemo` and `prepareDemo` on which it depends. The `-q` (quiet) option reduces Gradle logging to make `println` output easier to observe.
 
-Chạy **hai task đích** trong cùng lần gọi:
+Run **two target tasks** in the same invocation:
 
 ```bash
 ./gradlew -q compileDemo packageDemo
 ```
 
-Output do các task in ra **vẫn là**:
+The output printed by the tasks **is still**:
 
 ```text
 prepare
@@ -173,13 +173,13 @@ compile
 package
 ```
 
-`compileDemo` không in hai lần: nó đã nằm trong task graph và không được chạy lặp khi `packageDemo` cũng phụ thuộc vào nó. Có thể kiểm tra graph dự kiến bằng `./gradlew compileDemo packageDemo --dry-run` mà không chạy các hành động `doLast`.
+`compileDemo` does not print twice: it is already in the task graph and is not re-run when `packageDemo` also depends on it. You can inspect the planned graph with `./gradlew compileDemo packageDemo --dry-run` without executing the `doLast` actions.
 
-Ví dụ này minh họa chính xác ba điều: tên task là tên được đăng ký trong build script; task phụ thuộc được tự động đưa vào graph; nhiều task trên CLI không khiến một task chung bị lặp lại trong cùng invocation.
+This example illustrates three exact points: task names are the names registered in the build script; dependent tasks are automatically included in the graph; listing multiple tasks on the CLI does not cause a shared task to repeat within the same invocation.
 
-## 7. Chỉ định task trong dự án đa module
+## 7. Specifying Tasks in a Multi-Module Project
 
-Một build đa project có thể chứa root project và các subproject như `app`, `library` hoặc `services:api`. Đường dẫn task đầy đủ dùng dấu hai chấm `:` để phân tách các cấp:
+A multi-project build can contain a root project and subprojects such as `app`, `library`, or `services:api`. Full task paths use colons `:` to separate levels:
 
 ```text
 :app:build
@@ -187,158 +187,158 @@ Một build đa project có thể chứa root project và các subproject như `
 :services:api:check
 ```
 
-Khi đứng ở thư mục **root project**, dùng các lệnh sau:
+When located in the **root project** directory, use the following commands:
 
 ```bash
-# Task build chỉ ở project :app
+# The build task only in project :app
 ./gradlew :app:build
 
-# Task test chỉ ở project :library
+# The test task only in project :library
 ./gradlew :library:test
 
-# Hai task cụ thể ở hai project khác nhau, cùng một invocation
+# Two specific tasks in two different projects, in the same invocation
 ./gradlew :app:build :library:test
 
-# Task root project, khi root có task test
+# The root project task, when root has a test task
 ./gradlew :test
 ```
 
-Không có dấu `:` đầu tiên cũng có thể hợp lệ khi gọi từ root, chẳng hạn `./gradlew app:build`; dạng `:app:build` rõ ràng hơn khi viết tài liệu hoặc CI.
+Omitting the leading `:` can also be valid when invoked from root, such as `./gradlew app:build`; the `:app:build` form is clearer in documentation or CI.
 
-**Phân biệt tên trần với đường dẫn tuyệt đối:**
+**Distinguishing bare names from absolute paths:**
 
-- `./gradlew :app:test`: chọn task `test` của project `:app`, cùng các dependency cần thiết.
-- `./gradlew :test`: chọn task `test` ở **root project**, nếu task đó tồn tại.
-- `./gradlew test`: là task selector theo tên. Khi gọi tại root của build đa project, nó có thể chạy task `test` ở các project con có task đó, chứ không nhất thiết chỉ ở root.
+- `./gradlew :app:test`: selects the `test` task of project `:app`, along with its required dependencies.
+- `./gradlew :test`: selects the `test` task on the **root project**, if that task exists.
+- `./gradlew test`: is a name-based task selector. When invoked at the root of a multi-project build, it can run the `test` task in all subprojects that have that task, rather than necessarily only on root.
 
-Một số task báo cáo như `help` hoặc `dependencies` có cơ chế chọn project đặc biệt. Vì vậy, muốn biết chính xác tác động của lệnh trên build đa module, hãy xem `./gradlew projects`, `./gradlew tasks --all` và dùng đường dẫn task cụ thể thay cho phỏng đoán.
+Some reporting tasks such as `help` or `dependencies` have special project-selection mechanics. Therefore, to know the exact effect of a command in a multi-module build, inspect `./gradlew projects`, `./gradlew tasks --all`, and use explicit task paths instead of guessing.
 
-Nếu đang đứng trong thư mục `app/`, có thể gọi `../gradlew test` trên Unix; khi cần tránh mơ hồ, dùng `../gradlew :app:test`. Lưu ý vị trí hiện tại và đường dẫn script Wrapper là hai vấn đề khác nhau.
+If you are inside the `app/` directory, you can run `../gradlew test` on Unix; when you need to avoid ambiguity, use `../gradlew :app:test`. Note that your current working directory and the path to the Wrapper script are two separate concerns.
 
-## 8. Các tùy chọn hữu ích khi chạy một hoặc nhiều task
+## 8. Useful Options When Running One or More Tasks
 
-| Tùy chọn | Tác dụng | Ví dụ |
+| Option | Effect | Example |
 | --- | --- | --- |
-| `-m` hoặc `--dry-run` | Hiển thị task nào sẽ được lên lịch; bỏ qua action của task | `./gradlew clean build --dry-run` |
-| `--info` | Mở rộng log thực thi | `./gradlew test --info` |
-| `--stacktrace` | Hiện stack trace khi có lỗi Gradle | `./gradlew build --stacktrace` |
-| `--console=plain` | Dùng output thuần, thuận tiện cho log CI | `./gradlew build --console=plain` |
-| `-x test` hoặc `--exclude-task test` | Loại task `test` khỏi việc thực thi theo lựa chọn loại trừ | `./gradlew build -x test` |
-| `--continue` | Tiếp tục các task còn có thể chạy sau khi có lỗi; build vẫn thất bại nếu tồn tại lỗi | `./gradlew test check --continue` |
-| `--rerun-tasks` | Buộc chạy lại task actions, bỏ qua kiểm tra up-to-date cho các task được chọn | `./gradlew test --rerun-tasks` |
-| `--offline` | Yêu cầu Gradle làm việc ngoại tuyến với dependency đã có trong cache | `./gradlew test --offline` |
-| `-Pkey=value` | Cung cấp project property khi build có sử dụng thuộc tính đó | `./gradlew build -Penv=dev` |
+| `-m` or `--dry-run` | Displays which tasks will be scheduled; skips task actions | `./gradlew clean build --dry-run` |
+| `--info` | Expands execution logging | `./gradlew test --info` |
+| `--stacktrace` | Shows the stack trace when a Gradle error occurs | `./gradlew build --stacktrace` |
+| `--console=plain` | Uses plain output, convenient for CI logs | `./gradlew build --console=plain` |
+| `-x test` or `--exclude-task test` | Excludes the `test` task from execution via exclusion selection | `./gradlew build -x test` |
+| `--continue` | Continues remaining runnable tasks after a failure; the build still fails if errors occurred | `./gradlew test check --continue` |
+| `--rerun-tasks` | Forces task actions to re-run, bypassing up-to-date checks for selected tasks | `./gradlew test --rerun-tasks` |
+| `--offline` | Instructs Gradle to work offline using dependencies already in cache | `./gradlew test --offline` |
+| `-Pkey=value` | Provides a project property if the build uses that property | `./gradlew build -Penv=dev` |
 
-**Đọc đúng ý nghĩa:**
+**Reading the meanings accurately:**
 
-- `--dry-run` hữu ích để xem task graph trước khi thực thi; nó không chạy action và không xác nhận rằng code/test sẽ thành công. Wrapper vẫn có thể cần khởi động/tải Gradle, còn bước cấu hình build vẫn có thể thực hiện.
-- `-x test` có thể **bỏ qua kiểm thử quan trọng**; chỉ dùng khi hiểu hậu quả, không xem đó là cách khắc phục một test bị lỗi.
-- `--continue` không biến build có lỗi thành build thành công: các task phụ thuộc vào task thất bại vẫn không thể tiếp tục bình thường; Gradle tổng hợp lỗi vào cuối.
-- `--offline` không bảo đảm mọi phụ thuộc đã có sẵn. Lần tải bản phân phối Wrapper hoặc dependency chưa được cache có thể thất bại.
+- `--dry-run` is useful for inspecting the task graph before execution; it does not run actions and does not confirm that code/tests will succeed. The Wrapper may still need to bootstrap/download Gradle, and the build configuration phase may still execute.
+- `-x test` can **skip important tests**; use it only when you understand the consequences, not as a way to fix a failing test.
+- `--continue` does not turn a failing build into a passing build: tasks that depend on a failed task still cannot proceed normally; Gradle summarizes failures at the end.
+- `--offline` does not guarantee all dependencies are already available. Downloading the Wrapper distribution or an uncached dependency can still fail.
 
-## 9. Tùy chọn riêng của task phải đi sát task đó
+## 9. Task-Specific Options Must Follow That Task
 
-Task có thể khai báo command-line option riêng. Ví dụ, với một dự án Java có task `Test` tên `test`, tùy chọn `--tests` lọc test class hoặc method:
+Tasks can declare their own command-line options. For example, in a Java project with a `Test` task named `test`, the `--tests` option filters test classes or methods:
 
 ```bash
-# Java Test task phải tồn tại và có test phù hợp
+# The Java Test task must exist and have matching tests
 ./gradlew test --tests "com.example.CalculatorTest"
 
-# Task trong subproject cụ thể
+# Task in a specific subproject
 ./gradlew :app:test --tests "com.example.CalculatorTest"
 ```
 
-`--tests` là tùy chọn của **task Test** được cung cấp trong ngữ cảnh thích hợp, không phải tùy chọn dùng được cho tất cả task. Nếu chạy nhiều task có tùy chọn riêng, đặt option của từng task ngay sau tên task tương ứng:
+`--tests` is an option of the **Test task** provided in the appropriate context, not an option usable on every task. If you run multiple tasks that have their own options, place each task's options immediately after the corresponding task name:
 
 ```text
-./gradlew taskA --optionCuaA=value taskB --optionCuaB=value
+./gradlew taskA --optionOfA=value taskB --optionOfB=value
 ```
 
-Ví dụ `taskA`/`taskB` ở trên là **mẫu cú pháp**, chỉ hợp lệ khi build đăng ký các task và option ấy.
+The `taskA`/`taskB` example above is a **syntax pattern**, valid only when the build registers those tasks and options.
 
-Khi tên tùy chọn của task trùng một tùy chọn toàn cục của Gradle (như `--profile`), Gradle cho phép dấu phân cách `--` trước tên task để phân biệt:
+When a task option's name collides with a global Gradle option (such as `--profile`), Gradle allows the `--` separator before the task name to disambiguate:
 
 ```text
-./gradlew [tùy-chọn-Gradle] -- tenTask --tùy-chọn-riêng-của-task=value
+./gradlew [Gradle-options] -- taskName --task-specific-option=value
 ```
 
-Đây là cú pháp đặc biệt cần dùng khi có xung đột tên option, không cần thêm `--` vào mọi lệnh thông thường. Để xem một task có option nào, dùng `./gradlew help --task tenTask`.
+This is special syntax needed when an option name conflicts; you do not need to add `--` to every ordinary command. To see what options a task supports, use `./gradlew help --task taskName`.
 
-## 10. Kiểm tra task tồn tại và xem lệnh sẽ làm gì
+## 10. Checking Task Existence and Previewing What a Command Will Do
 
-Trước khi chạy lệnh chưa quen hoặc chạy build lớn trên CI, nên xem thông tin trước:
+Before running an unfamiliar command or a large build on CI, inspect the information first:
 
 ```bash
-# Danh sách các project
+# List projects
 ./gradlew projects
 
-# Các task được công bố
+# Published tasks
 ./gradlew tasks
 
-# Liệt kê rộng hơn, có thể gồm task không được hiển thị mặc định
+# Broader listing, may include tasks hidden by default
 ./gradlew tasks --all
 
-# Thông tin của một task cụ thể
+# Details for a specific task
 ./gradlew help --task build
 
-# Xem các task được chọn và dependency mà không chạy action
+# Preview selected tasks and dependencies without running actions
 ./gradlew clean build --dry-run
 ```
 
-Lưu ý `help --task build` có thể hiện nhiều đường dẫn nếu các project khác nhau cùng có task `build`. Khi một lệnh ngắn không chỉ ra rõ module, thông tin này giúp quyết định nên dùng `:app:build`, `:library:build` hay task selector `build`.
+Note that `help --task build` can show multiple paths if different projects all have a `build` task. When a short command does not clearly specify a module, this information helps decide whether to use `:app:build`, `:library:build`, or the `build` task selector.
 
-Gradle hỗ trợ viết **tên task rút gọn** nếu chuỗi viết tắt xác định được duy nhất task phù hợp, bao gồm một số kiểu camel case. Ví dụ đôi khi `che` có thể được hiểu là `check`. Tuy nhiên cách viết tắt dễ gây mơ hồ khi bổ sung plugin/task, vì vậy trong script, tài liệu và CI nên ghi **đầy đủ tên task và project path**.
+Gradle supports **abbreviated task names** if the abbreviation uniquely identifies a matching task, including certain camelCase patterns. For instance, `che` can sometimes resolve to `check`. However, abbreviations easily become ambiguous when plugins or tasks are added, so in scripts, documentation, and CI you should write **full task names and project paths**.
 
-## 11. Thứ tự thực thi, lỗi và giá trị trả về
+## 11. Execution Order, Errors, and Return Values
 
-Giả sử người dùng gõ:
+Suppose a user types:
 
 ```bash
 ./gradlew clean build
 ```
 
-Gradle phân tích hai task yêu cầu, giải quyết dependency và xây dựng task graph. `clean`/`build` là những task do plugin phù hợp cung cấp. Những task như compile/test/package có thể được kéo theo bởi `build`; mỗi task chung chỉ được lên lịch tối đa một lần trong invocation. Gradle tôn trọng yêu cầu thứ tự an toàn của command line, nhưng thứ tự chính xác giữa các task phụ thuộc vào graph và các ràng buộc thực thi.
+Gradle parses the two requested tasks, resolves dependencies, and builds the task graph. `clean`/`build` are tasks provided by the appropriate plugins. Tasks such as compile/test/package may be pulled in by `build`; each shared task is scheduled at most once per invocation. Gradle respects the safety ordering implied on the command line, but the exact order between tasks depends on the graph and execution constraints.
 
-Nếu cần task B **luôn đợi** task A, trong build script có thể biểu diễn dependency `B.dependsOn(A)`. Nếu chỉ cần ưu tiên thứ tự khi cả hai được thực thi, có thể dùng quan hệ `mustRunAfter`. Chúng phục vụ mục đích khác nhau; chỉ viết tên theo thứ tự trên command line không thay thế hoàn toàn cấu hình task.
+If task B must **always wait for** task A, you can express the dependency `B.dependsOn(A)` in the build script. If you only need ordering preference when both are executed, you can use a `mustRunAfter` relationship. They serve different purposes; merely listing names in order on the command line does not fully replace task configuration.
 
-Theo mặc định, khi một task thất bại, Gradle ngừng phần công việc còn lại có liên quan; dùng `--continue` để tiếp tục những task độc lập còn có thể chạy. Trong terminal hoặc CI, **exit code khác 0** cho biết invocation thất bại. Không đánh giá thành công chỉ vì một vài task đã hoàn tất.
+By default, when a task fails, Gradle stops related remaining work; use `--continue` to keep running independent runnable tasks. In a terminal or CI, a **non-zero exit code** indicates that the invocation failed. Do not judge success just because a few tasks completed.
 
-Đừng tự suy luận stdout cố định của các lệnh `build`, `test` hay `clean` từ tên task: output và kết quả phụ thuộc plugin, dependency, hệ điều hành, Java, trạng thái cache và mã nguồn của dự án.
+Do not assume a fixed stdout for `build`, `test`, or `clean` from task names alone: output and results depend on plugins, dependencies, the operating system, Java, cache state, and the project's source code.
 
-## 12. Các lỗi gõ lệnh thường gặp
+## 12. Common Command-Typing Mistakes
 
-| Tình huống | Vấn đề | Cách sửa |
+| Situation | Problem | How to Fix |
 | --- | --- | --- |
-| Gõ `gradlew build` trên Linux/macOS và nhận `command not found` | Terminal không tự tìm script ở thư mục hiện tại | Gõ `./gradlew build` |
-| Gõ `./gradlew build` và nhận `Permission denied` trên Unix | File `gradlew` chưa có quyền thực thi | Chạy `chmod +x gradlew` và lưu executable bit vào Git |
-| Gõ `./gradlew build,test` | Dấu phẩy không phân cách task | Dùng `./gradlew build test` |
-| Gõ tên task không tồn tại | Plugin/configuration chưa tạo task ấy hoặc sai chính tả | Xem `./gradlew tasks --all` và `help --task` |
-| Gọi `test` ở root và chạy test nhiều module ngoài ý muốn | `test` là selector ở build đa project | Chỉ định `:app:test` hoặc đường dẫn cần thiết |
-| Gọi `:test` khi chỉ subproject có task `test` | `:test` chỉ root project | Dùng `:app:test` hoặc task selector phù hợp |
-| Task option bị nhận là option của Gradle, hoặc đặt sai vị trí | Nhầm option toàn cục với option riêng của task | Đặt task option sát tên task; khi có xung đột dùng `--` phân cách |
-| Dùng `--dry-run` rồi tưởng kiểm thử đã chạy | `--dry-run` không thực thi action | Chạy lại không có `--dry-run` để kiểm chứng thật |
-| Chạy `build -x test` rồi kết luận test đã PASS | `-x` loại test khỏi task graph | Chạy `test` thực sự khi cần chứng minh kiểm thử |
-| Một task xuất hiện trong nhiều dependency nhưng chỉ chạy một lần | Gradle hợp nhất task chung trong cùng graph | Đây là hành vi đúng; không tách thành nhiều invocation chỉ để ép chạy lặp |
+| Typing `gradlew build` on Linux/macOS and getting `command not found` | The terminal does not automatically search the current directory for scripts | Type `./gradlew build` |
+| Typing `./gradlew build` and getting `Permission denied` on Unix | The `gradlew` file lacks execute permission | Run `chmod +x gradlew` and commit the executable bit to Git |
+| Typing `./gradlew build,test` | Commas do not separate tasks | Use `./gradlew build test` |
+| Typing a nonexistent task name | Plugin/configuration has not created that task, or there is a typo | Check `./gradlew tasks --all` and `help --task` |
+| Calling `test` at root and unintentionally running tests across multiple modules | `test` is a selector in multi-project builds | Specify `:app:test` or the exact required path |
+| Calling `:test` when only subprojects have a `test` task | `:test` targets only the root project | Use `:app:test` or the appropriate task selector |
+| A task option is treated as a Gradle option, or placed in the wrong position | Confusing global options with task-specific options | Place the task option right next to the task name; when colliding, use `--` as separator |
+| Using `--dry-run` and thinking tests actually ran | `--dry-run` does not execute actions | Re-run without `--dry-run` to actually verify |
+| Running `build -x test` and concluding tests PASSED | `-x` excludes `test` from the task graph | Actually run `test` when test verification is required |
+| A task appears in multiple dependencies but runs only once | Gradle deduplicates shared tasks within the same graph | This is the intended behavior; do not split into multiple invocations just to force re-runs |
 
-Nếu lệnh thất bại trước cả khi task được lập lịch, xác định tầng gây lỗi: không tìm thấy script → không khởi động được Java/Wrapper → không tải được Gradle → lỗi cấu hình build → lỗi không tìm thấy task → lỗi action/dependency. Chỉ sửa phần thuộc đúng nguyên nhân.
+If a command fails before any task is scheduled, identify the failing layer: script not found → Java/Wrapper failed to start → Gradle failed to download → build configuration error → task not found → action/dependency error. Fix only the part belonging to the actual root cause.
 
-## 13. Quy trình thực hành gợi ý
+## 13. Recommended Practice Workflow
 
-Với một repository Gradle vừa clone, hãy thực hiện:
+For a newly cloned Gradle repository, follow these steps:
 
-1. Ở root repository, xác định script Wrapper phù hợp hệ điều hành và xem bản Gradle bằng `./gradlew --version`.
-2. Dùng `./gradlew projects` để hiểu root/subproject, rồi `./gradlew tasks --all` để xác định task thực tế.
-3. Chạy thử **một task** đã biết như `./gradlew :app:build` hoặc `./gradlew help` nếu chưa chắc plugin đã có `build`.
-4. Dùng `./gradlew clean build --dry-run` để kiểm tra các task sẽ được đưa vào graph, nếu `clean` và `build` tồn tại.
-5. Chạy **nhiều task thật** bằng `./gradlew clean build`; kiểm tra exit code và log lỗi nếu có.
-6. Khi cần chạy chính xác nhiều module, chỉ định `./gradlew :app:test :library:test` thay vì dùng selector `test` không chủ đích.
-7. Đưa các lệnh có tác động kiểm thử/build vào tài liệu dự án hoặc CI với tên task đầy đủ, option đúng vị trí và đường dẫn module rõ ràng.
+1. At the repository root, identify the Wrapper script for your OS and check the Gradle version with `./gradlew --version`.
+2. Use `./gradlew projects` to understand root/subprojects, then `./gradlew tasks --all` to identify actual tasks.
+3. Try running **one known task** such as `./gradlew :app:build`, or `./gradlew help` if unsure whether a plugin provides `build`.
+4. Use `./gradlew clean build --dry-run` to inspect the tasks that will be included in the graph, if `clean` and `build` exist.
+5. Run **multiple real tasks** with `./gradlew clean build`; check the exit code and error logs if any.
+6. When you need to run specific multiple modules, specify `./gradlew :app:test :library:test` instead of using an unintended `test` selector.
+7. Put build/test commands into project docs or CI with full task names, options in the proper positions, and explicit module paths.
 
-**Ghi nhớ:** một task được gọi bằng `./gradlew tenTask`; nhiều task bằng `./gradlew task1 task2`; task của module cụ thể bằng `./gradlew :module:tenTask`. Gradle tự giải quyết các dependency để thực thi task graph, hợp nhất task chung trong một invocation. Tùy chọn toàn cục điều khiển Gradle; tùy chọn riêng phải đi sát task mà nó áp dụng.
+**Key takeaway:** one task is invoked with `./gradlew taskName`; multiple tasks with `./gradlew task1 task2`; a specific module's task with `./gradlew :module:taskName`. Gradle automatically resolves dependencies to execute the task graph and deduplicates shared tasks within a single invocation. Global options control Gradle; task-specific options must stay immediately after the task to which they apply.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Gradle — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): cú pháp lệnh, nhiều task, thứ tự, option, `--dry-run` và `--continue`.
-- [Gradle — Structuring Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds_intermediate.html): đường dẫn task và task selector ở build đa project.
-- [Gradle — Controlling Task Execution](https://docs.gradle.org/current/userguide/controlling_task_execution.html): `dependsOn` và các quy tắc thứ tự.
-- [Gradle — Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): cách chạy Wrapper trên các hệ điều hành.
+- [Gradle — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): command syntax, multiple tasks, ordering, options, `--dry-run`, and `--continue`.
+- [Gradle — Structuring Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds_intermediate.html): task paths and task selectors in multi-project builds.
+- [Gradle — Controlling Task Execution](https://docs.gradle.org/current/userguide/controlling_task_execution.html): `dependsOn` and ordering rules.
+- [Gradle — Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): how to run the Wrapper across operating systems.

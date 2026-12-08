@@ -1,28 +1,28 @@
-# Phân biệt tương thích về kiểu dữ liệu với tương thích về ngữ nghĩa
+# Distinguishing Type Compatibility from Semantic Compatibility
 
-Trong **Abstract Factory**, các sản phẩm do một factory tạo ra thường được dùng chung: nút bấm và hộp thoại trong cùng giao diện, bộ mã hóa và giải mã cùng giao thức, hoặc các adapter cùng nhà cung cấp. Khi thiết kế **họ sản phẩm**, một điều rất dễ bị bỏ sót là: **hai đối tượng có thể tương thích về kiểu dữ liệu nhưng vẫn không tương thích về ngữ nghĩa**.
+In **Abstract Factory**, the products created by a factory are normally used together: buttons and dialogs in the same UI, encoders and decoders sharing a protocol, or adapters for the same provider. When designing **product families**, one detail is easily overlooked: **two objects can be type-compatible yet still semantically incompatible**.
 
-Ví dụ, một bộ mã hóa trả về `String` và một bộ giải mã nhận `String`. Java cho phép kết nối hai phương thức này. Tuy nhiên, nếu bên mã hóa tạo chuỗi theo định dạng V1 còn bên giải mã chỉ hiểu định dạng V2, chương trình có thể lỗi lúc chạy hoặc đọc sai thông tin.
+For example, an encoder returns `String` and a decoder accepts `String`. Java allows connecting these two methods. However, if the encoder produces a string in V1 format while the decoder only understands V2 format, the program may fail at runtime or misread the data.
 
-Vì thế, Abstract Factory giúp giải quyết một vấn đề lớn hơn việc chọn đúng interface: **tạo các biến thể thuộc một họ có cùng quy ước để có thể cộng tác**. Bài học này phân biệt rõ hai loại tương thích, cách định nghĩa hợp đồng ngữ nghĩa và cách kiểm chứng chúng trong thiết kế Abstract Factory.
+Therefore, Abstract Factory helps solve a problem larger than picking the right interface: **creating variants belonging to a family that share the same conventions so they can collaborate**. This lesson clearly distinguishes these two kinds of compatibility, shows how to define semantic contracts, and demonstrates how to verify them in an Abstract Factory design.
 
-## 1. Hai tầng tương thích: “gọi được” và “hiểu đúng”
+## 1. Two layers of compatibility: "callable" vs. "correctly understood"
 
-| Tiêu chí | Tương thích về kiểu dữ liệu (*type compatibility*) | Tương thích về ngữ nghĩa (*semantic compatibility*) |
+| Criterion | Type Compatibility | Semantic Compatibility |
 | --- | --- | --- |
-| Câu hỏi chính | Đối tượng/giá trị có thể được truyền vào vị trí này theo hợp đồng kiểu không? | Các đối tượng có hiểu và xử lý dữ liệu, trạng thái, quy tắc theo cách phù hợp không? |
-| Căn cứ | Interface, class, tham số và kiểu trả về, ràng buộc generic, quy tắc của hệ kiểu | Định dạng và ý nghĩa dữ liệu, đơn vị, tiền/hậu điều kiện, trạng thái, phiên bản, cấu hình, quyền sở hữu |
-| Phát hiện lỗi thường gặp | Lúc biên dịch với Java tĩnh kiểu; một số phép kiểm tra kiểu xảy ra lúc chạy | Thường qua kiểm thử hợp đồng, kiểm tra lúc chạy hoặc lỗi khi tích hợp |
-| Ví dụ | `MessageReader.read(String)` nhận giá trị `String` do `MessageWriter.write(String)` trả về | Reader phải hiểu đúng phiên bản giao thức mà writer dùng để tạo chuỗi |
-| Một sản phẩm thay thế sản phẩm khác | Cả hai cùng triển khai `MessageWriter` | Cả hai còn phải tuân theo những điều kiện hành vi mà client dựa vào |
+| Core question | Can the object/value be passed here according to the type contract? | Do the objects understand and process data, states, and rules appropriately? |
+| Basis | Interfaces, classes, parameter and return types, generic constraints, type system rules | Data format and meaning, units, pre/postconditions, states, versions, configuration, ownership |
+| When errors are typically caught | At compile time in statically typed Java; some type checks occur at runtime | Usually via contract tests, runtime checks, or integration failures |
+| Example | `MessageReader.read(String)` accepts the `String` returned by `MessageWriter.write(String)` | The reader must understand the exact protocol version the writer used to format the string |
+| Replacing one product with another | Both implement `MessageWriter` | Both must also satisfy the behavioral conditions the client relies on |
 
-**Tương thích về kiểu** cho biết chương trình *có thể ghép* các đối tượng ở mức chữ ký phương thức. **Tương thích về ngữ nghĩa** cho biết việc ghép đó *có ý nghĩa đúng* trong một tình huống nghiệp vụ cụ thể.
+**Type compatibility** tells us the program *can wire* objects together at the method-signature level. **Semantic compatibility** tells us that wiring *makes sense and is correct* in a specific business situation.
 
-Chẳng hạn, cùng là kiểu `long` nhưng một giá trị có thể biểu diễn **mili giây** còn giá trị khác biểu diễn **giây**; cùng là `String` nhưng một chuỗi có thể là **JSON** còn chuỗi kia là **CSV**. Compiler không tự suy ra ý nghĩa này từ các kiểu nguyên thủy và kiểu chuỗi.
+For instance, two values may both have type `long`, yet one represents **milliseconds** while the other represents **seconds**; two values may both be `String`, yet one is **JSON** and the other is **CSV**. The compiler cannot infer this meaning from primitive and string types.
 
-### Một ví dụ ngắn
+### A short example
 
-Giả sử có hai interface:
+Suppose we have two interfaces:
 
 ```java
 interface MessageWriter {
@@ -34,62 +34,62 @@ interface MessageReader {
 }
 ```
 
-Đoạn mã sau **hợp lệ về kiểu**:
+The following snippet is **type-valid**:
 
 ```java
 String encoded = writer.write("Xin chào");
 String decoded = reader.read(encoded);
 ```
 
-Nhưng để `decoded` đúng bằng `"Xin chào"`, ta cần thêm một **hợp đồng ngữ nghĩa**: `reader` phải hiểu đúng cách `writer` đã đóng gói dữ liệu. Chữ ký `String -> String` không nói gì về định dạng, phiên bản hay quy tắc lỗi.
+However, for `decoded` to equal `"Xin chào"`, we also need a **semantic contract**: `reader` must understand how `writer` packaged the data. The signature `String -> String` says nothing about format, version, or error rules.
 
-## 2. Tại sao “cùng interface” vẫn có thể không cộng tác được?
+## 2. Why can "matching interfaces" still fail to collaborate?
 
-Trong Abstract Factory, **mỗi hàng** của ma trận biểu diễn một loại sản phẩm trừu tượng; **mỗi cột** biểu diễn một họ biến thể cần phối hợp. Xét hệ thống truyền thông điệp hỗ trợ hai phiên bản giao thức:
+In Abstract Factory, **each row** of the matrix represents an abstract product type; **each column** represents a variant family that must collaborate. Consider a messaging system supporting two protocol versions:
 
-| Loại sản phẩm ↓ / Họ → | Giao thức V1 | Giao thức V2 |
+| Product Type ↓ / Family → | Protocol V1 | Protocol V2 |
 | --- | --- | --- |
 | `MessageWriter` | `V1Writer` | `V2Writer` |
 | `MessageReader` | `V1Reader` | `V2Reader` |
-| Dạng dữ liệu truyền đi | Tiền tố `V1:` + nội dung gốc | Tiền tố `V2:` + nội dung mã hóa Base64URL từ UTF-8 |
-| Bộ sản phẩm cần chọn | Writer V1 + Reader V1 | Writer V2 + Reader V2 |
+| Wire format | Prefix `V1:` + raw content | Prefix `V2:` + Base64URL-encoded UTF-8 content |
+| Required product suite | V1 Writer + V1 Reader | V2 Writer + V2 Reader |
 
-Về kiểu:
+At the type level:
 
-- `V1Writer` và `V2Writer` đều triển khai `MessageWriter`.
-- `V1Reader` và `V2Reader` đều triển khai `MessageReader`.
-- Phương thức ghi trả về `String` và phương thức đọc nhận `String` trong **cả hai họ**.
+- `V1Writer` and `V2Writer` both implement `MessageWriter`.
+- `V1Reader` and `V2Reader` both implement `MessageReader`.
+- The write method returns `String` and the read method accepts `String` in **both families**.
 
-Về ngữ nghĩa:
+At the semantic level:
 
-- `V1Reader` chỉ chấp nhận dữ liệu theo định dạng V1.
-- `V2Reader` chỉ chấp nhận dữ liệu theo định dạng V2.
-- Lấy `V1Writer` rồi ghép với `V2Reader` sẽ không tạo thành một cặp hợp lệ theo **hợp đồng của ví dụ**.
+- `V1Reader` only accepts data in V1 format.
+- `V2Reader` only accepts data in V2 format.
+- Taking `V1Writer` and pairing it with `V2Reader` does not form a valid pair under **the example's contract**.
 
-Lúc này, **một concrete factory phải tạo được cả writer và reader của cùng một cột**, thay vì để client tự chọn mỗi đối tượng một cách độc lập.
+Here, **one concrete factory must create both the writer and the reader from the same column**, rather than letting the client choose each object independently.
 
 ```mermaid
 flowchart TD
-    Client[Client gửi và nhận thông điệp] --> AF[ProtocolFactory]
+    Client[Client sending and receiving messages] --> AF[ProtocolFactory]
     AF --> MW[createWriter]
     AF --> MR[createReader]
-    V1[V1ProtocolFactory] -. thực thi .-> AF
-    V2[V2ProtocolFactory] -. thực thi .-> AF
+    V1[V1ProtocolFactory] -. implements .-> AF
+    V2[V2ProtocolFactory] -. implements .-> AF
     V1 --> W1[V1Writer]
     V1 --> R1[V1Reader]
     V2 --> W2[V2Writer]
     V2 --> R2[V2Reader]
-    W1 --> C1[Cặp tương thích V1]
+    W1 --> C1[Compatible V1 pair]
     R1 --> C1
-    W2 --> C2[Cặp tương thích V2]
+    W2 --> C2[Compatible V2 pair]
     R2 --> C2
 ```
 
-**Điều được bảo đảm ở mức thiết kế:** nếu mỗi concrete factory thực hiện đúng hợp đồng và client lấy cả hai sản phẩm từ cùng factory, client sẽ dùng bộ sản phẩm đã được thiết kế cho cùng phiên bản. Abstract Factory **không tự chứng minh** mọi implementation là đúng và cũng không ngăn client cố tình trộn hai factory ở mức kiểu Java thông thường.
+**Design guarantee:** if every concrete factory obeys its contract and the client obtains both products from the same factory, the client receives a product suite designed for the same version. Abstract Factory **does not automatically prove** that every implementation is bug-free, nor does it prevent a client from deliberately mixing two factories under ordinary Java typing.
 
-## 3. Ví dụ Java đầy đủ: ghép đúng kiểu nhưng sai ngữ nghĩa
+## 3. Full Java example: type-valid but semantically broken
 
-Chương trình dưới đây chạy được với JDK phổ biến và **chỉ mô phỏng định dạng giao thức**. V1 dùng tiền tố và nội dung nguyên bản; V2 dùng tiền tố và Base64URL để biểu diễn byte UTF-8. Base64URL là **cách biểu diễn dữ liệu, không phải mã hóa bảo mật**.
+The program below runs on standard JDKs and **only simulates protocol formatting**. V1 uses a prefix and raw content; V2 uses a prefix and Base64URL to represent UTF-8 bytes. Base64URL is a **data representation, not security encryption**.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -97,7 +97,7 @@ import java.util.Base64;
 import java.util.Objects;
 
 public class SemanticCompatibilityDemo {
-    // Abstract products: hợp đồng về kiểu.
+    // Abstract products: type-level contracts.
     interface MessageWriter {
         String write(String message);
     }
@@ -106,7 +106,7 @@ public class SemanticCompatibilityDemo {
         String read(String wireData);
     }
 
-    // Abstract Factory: trả về hai loại sản phẩm cùng một họ.
+    // Abstract Factory: returns two product types from the same family.
     interface ProtocolFactory {
         MessageWriter createWriter();
         MessageReader createReader();
@@ -121,7 +121,7 @@ public class SemanticCompatibilityDemo {
     static final class V1Reader implements MessageReader {
         public String read(String wireData) {
             if (wireData == null || !wireData.startsWith("V1:")) {
-                throw new IllegalArgumentException("Reader V1 yêu cầu V1:");
+                throw new IllegalArgumentException("Reader V1 requires V1:");
             }
             return wireData.substring(3);
         }
@@ -141,7 +141,7 @@ public class SemanticCompatibilityDemo {
     static final class V2Reader implements MessageReader {
         public String read(String wireData) {
             if (wireData == null || !wireData.startsWith("V2:")) {
-                throw new IllegalArgumentException("Reader V2 yêu cầu V2:");
+                throw new IllegalArgumentException("Reader V2 requires V2:");
             }
             byte[] bytes = Base64.getUrlDecoder()
                     .decode(wireData.substring(3));
@@ -149,7 +149,7 @@ public class SemanticCompatibilityDemo {
         }
     }
 
-    // Mỗi concrete factory trả về một bộ triển khai tương thích.
+    // Each concrete factory returns a compatible suite of implementations.
     static final class V1ProtocolFactory implements ProtocolFactory {
         public MessageWriter createWriter() {
             return new V1Writer();
@@ -170,7 +170,7 @@ public class SemanticCompatibilityDemo {
         }
     }
 
-    // Client dùng sản phẩm thông qua các interface trừu tượng.
+    // Client uses products through abstract interfaces.
     static String roundTrip(ProtocolFactory factory, String message) {
         MessageWriter writer = factory.createWriter();
         MessageReader reader = factory.createReader();
@@ -187,125 +187,125 @@ public class SemanticCompatibilityDemo {
         System.out.println("V2 -> "
                 + roundTrip(new V2ProtocolFactory(), message));
 
-        // Ghép hai interface hợp lệ nhưng thuộc hai họ khác nhau.
+        // Pairing two valid interfaces from two different families.
         MessageWriter v1Writer = new V1ProtocolFactory().createWriter();
         MessageReader v2Reader = new V2ProtocolFactory().createReader();
 
         try {
             System.out.println(v2Reader.read(v1Writer.write(message)));
         } catch (IllegalArgumentException error) {
-            System.out.println("Trộn họ bị từ chối: " + error.getMessage());
+            System.out.println("Family mix rejected: " + error.getMessage());
         }
     }
 }
 ```
 
-Lưu mã vào `SemanticCompatibilityDemo.java`, rồi biên dịch và chạy:
+Save the code to `SemanticCompatibilityDemo.java`, then compile and run:
 
 ```bash
 javac -encoding UTF-8 SemanticCompatibilityDemo.java
 java SemanticCompatibilityDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 V1 -> Xin chào
 V2 -> Xin chào
-Trộn họ bị từ chối: Reader V2 yêu cầu V2:
+Family mix rejected: Reader V2 requires V2:
 ```
 
-**Vì sao Java cho biên dịch?** `v1Writer.write(message)` trả về `String` và `v2Reader.read(...)` nhận `String`. Phép gọi thỏa hợp đồng về kiểu, dù nội dung chuỗi không thỏa hợp đồng ngữ nghĩa của reader V2.
+**Why did Java allow it to compile?** `v1Writer.write(message)` returns `String` and `v2Reader.read(...)` takes `String`. The call satisfies the type contract, even though the string content violates the semantic contract of the V2 reader.
 
-**Vì sao chọn một factory giải quyết được lỗi thường gặp này?** Trong `roundTrip(...)`, cả writer và reader cùng được lấy qua một biến `factory`, nên client không phải tự quyết định phiên bản cho từng sản phẩm. Nếu concrete factory được triển khai đúng, cả hai sử dụng cùng quy ước.
+**Why does choosing one factory solve this common mistake?** Inside `roundTrip(...)`, both writer and reader are obtained from a single `factory` variable, so the client does not have to decide the version per product. As long as concrete factories are implemented properly, both use the same convention.
 
-**Giới hạn cần hiểu:** ví dụ chủ động từ chối tiền tố sai. Trong hệ thống khác, dữ liệu sai ngữ nghĩa đôi khi **không gây ngoại lệ** mà trở thành kết quả âm thầm sai, ví dụ đọc số tiền bằng đơn vị khác hoặc hiểu sai mã trạng thái. Vì vậy, chỉ thấy chương trình chạy không lỗi vẫn chưa đủ để kết luận tương thích.
+**A limitation to understand:** the example actively rejects a wrong prefix. In other systems, semantically mismatched data sometimes **does not throw an exception** and instead silently produces wrong results—for example, reading a monetary amount in the wrong unit or misinterpreting a status code. Therefore, seeing a program run without exceptions is not enough to conclude compatibility.
 
-## 4. Hợp đồng ngữ nghĩa gồm những gì?
+## 4. What does a semantic contract consist of?
 
-Với mỗi loại sản phẩm và mỗi họ, cần xác định các quy ước ngoài chữ ký của interface:
+For each product type and each family, specify the conventions beyond the interface signatures:
 
-| Thành phần hợp đồng | Câu hỏi cần làm rõ | Ví dụ sai ngữ nghĩa dù đúng kiểu |
+| Contract Component | Question to Clarify | Semantically Wrong Despite Matching Types |
 | --- | --- | --- |
-| Định dạng dữ liệu | Reader hiểu định dạng nào do writer tạo? | Cả hai dùng `String` nhưng bên tạo CSV, bên đọc JSON |
-| Đơn vị đo và độ chính xác | Giá trị mang đơn vị, scale, rounding nào? | Cả hai dùng `long` nhưng một bên tính giây, một bên tính mili giây |
-| Định danh và ngữ cảnh | Mã tham chiếu thuộc tài khoản, phiên hoặc vùng dữ liệu nào? | Cùng kiểu `String id` nhưng ở hai tenant khác nhau |
-| Trạng thái và thứ tự | Thao tác nào được phép ở trạng thái nào? | Client gọi `commit()` khi đối tượng chỉ cho phép sau `prepare()` |
-| Xử lý lỗi | Mã lỗi, retry, timeout và tính idempotent được hiểu thế nào? | Một adapter coi timeout là chưa thực hiện, adapter khác coi kết quả chưa biết |
-| Phiên bản và khả năng | Các sản phẩm có hỗ trợ cùng tập tính năng/giao thức không? | Một bên tạo dữ liệu V2, bên kia chỉ giải mã V1 |
-| Vòng đời và tài nguyên | Ai mở, ai đóng, sản phẩm nào phải sống lâu hơn? | Reader tiếp tục đọc khi session đã đóng |
-| An toàn và bảo mật | Điều kiện xác thực, phân quyền và tính toàn vẹn được áp dụng ra sao? | Hai adapter dùng cùng kiểu token nhưng khác miền xác thực |
+| Data format | Which format produced by the writer does the reader understand? | Both use `String`, but one writes CSV and the other reads JSON |
+| Measurement units and precision | Which unit, scale, and rounding apply to values? | Both use `long`, but one uses seconds and the other milliseconds |
+| Identifiers and context | Which account, session, or data partition does an ID belong to? | Same `String id` type, but from two different tenants |
+| State and ordering | Which operations are allowed in which states? | Client calls `commit()` when the object only allows it after `prepare()` |
+| Error handling | How are error codes, retries, timeouts, and idempotency interpreted? | One adapter treats timeout as unexecuted, another as unknown outcome |
+| Versioning and capabilities | Do products support the same feature set / protocol? | One side produces V2 data, the other only decodes V1 |
+| Lifecycle and resources | Who opens, who closes, which product must outlive which? | Reader keeps reading after the session has closed |
+| Safety and security | How are authentication, authorization, and integrity enforced? | Two adapters use the same token type but different auth realms |
 
-Không phải mọi hệ thống đều cần tất cả các dòng trên. Hãy chọn các quy ước **thực sự ảnh hưởng đến sự cộng tác giữa sản phẩm** rồi diễn đạt thành điều kiện có thể kiểm tra.
+Not every system needs every row above. Choose the conventions that **genuinely affect product collaboration** and express them as testable conditions.
 
-### Tiền điều kiện, hậu điều kiện và bất biến
+### Preconditions, postconditions, and invariants
 
-Hợp đồng ngữ nghĩa thường có ba lớp:
+Semantic contracts generally have three layers:
 
-1. **Tiền điều kiện (*precondition*)**: những gì phải đúng trước lời gọi, chẳng hạn `read(wireData)` cần dữ liệu đúng phiên bản và không `null`.
-2. **Hậu điều kiện (*postcondition*)**: những gì phải đúng sau lời gọi thành công, chẳng hạn `read(write(x))` trả về đúng thông điệp `x` trong miền đầu vào hỗ trợ.
-3. **Bất biến (*invariant*)**: những gì phải được duy trì trong cả vòng đời hoặc phạm vi phối hợp, chẳng hạn writer và reader của một luồng cùng dùng một phiên bản giao thức.
+1. **Precondition**: what must hold before a call, e.g., `read(wireData)` requires data in the right version and non-`null`.
+2. **Postcondition**: what must hold after a successful call, e.g., `read(write(x))` returns the exact message `x` within the supported input domain.
+3. **Invariant**: what must be maintained throughout the lifecycle or collaboration scope, e.g., the writer and reader of a flow use the same protocol version.
 
-Đối với ví dụ, có thể diễn đạt ngắn gọn:
+For the example, this can be stated concisely:
 
 ```text
-Với factory F hợp lệ và thông điệp x được hỗ trợ:
+For a valid factory F and a supported message x:
     F.createReader().read(F.createWriter().write(x)) == x
 ```
 
-Đây là **điều kiện kiểm thử hữu ích**, không phải định nghĩa đầy đủ cho mọi giao thức. Một hệ thống có thể còn yêu cầu xử lý chính xác metadata, checksum, mã lỗi, giao dịch, bảo mật hoặc tính nhất quán giữa nhiều lời gọi.
+This is a **useful test condition**, not an exhaustive definition for every protocol. A system might also require proper handling of metadata, checksums, error codes, transactions, security, or multi-call consistency.
 
-## 5. Vai trò thực tế của Abstract Factory trong tương thích ngữ nghĩa
+## 5. Practical role of Abstract Factory in semantic compatibility
 
-Xét ba mức trách nhiệm:
+Consider three levels of responsibility:
 
-**Mức 1 — Interface của sản phẩm.** `MessageWriter` và `MessageReader` mô tả những thao tác client có thể gọi. Java kiểm tra phần lớn ràng buộc về kiểu tại đây.
+**Level 1 — Product interfaces.** `MessageWriter` and `MessageReader` describe the operations a client may invoke. Java enforces most type constraints here.
 
-**Mức 2 — Concrete factory.** `V1ProtocolFactory` chọn một **cặp triển khai** dùng chung ngữ nghĩa V1; `V2ProtocolFactory` chọn cặp dùng chung ngữ nghĩa V2. Đây là nơi lưu giữ quyết định chọn họ một cách tập trung.
+**Level 2 — Concrete factory.** `V1ProtocolFactory` selects an **implementation pair** sharing V1 semantics; `V2ProtocolFactory` selects a pair sharing V2 semantics. This is where the family choice is centralized.
 
-**Mức 3 — Luồng sử dụng và kiểm thử.** Client phải lấy các sản phẩm cộng tác từ đúng factory trong phạm vi công việc, còn kiểm thử xác nhận hành vi thật của bộ sản phẩm. Nếu sản phẩm vẫn có thể được tạo ở nơi khác, cần quy định rõ quyền sở hữu và ranh giới truyền đối tượng.
+**Level 3 — Usage flow and testing.** Clients must obtain collaborating products from the right factory within the work scope, while tests verify the actual behavior of the product suite. If products can still be constructed elsewhere, ownership and object-passing boundaries must be clearly defined.
 
-Abstract Factory cung cấp **cấu trúc hỗ trợ tính nhất quán**; nó không phải một công cụ chứng minh ngữ nghĩa. Hai factory có cùng interface vẫn có thể được triển khai sai. Ngoài ra, việc khác họ **không mặc nhiên có nghĩa là không bao giờ tương thích**: nếu V2 được thiết kế để đọc cả dữ liệu V1, phối hợp chéo có thể được hỗ trợ chính thức. Quy tắc tương thích phải dựa trên **hợp đồng thực tế**, không chỉ dựa trên tên lớp.
+Abstract Factory provides **structure to support consistency**; it is not a semantic proof engine. Two factories with the same interface can still be misimplemented. Moreover, belonging to different families **does not automatically mean never compatible**: if V2 is designed to also read V1 data, cross-family collaboration can be officially supported. Compatibility rules must be grounded in the **actual contract**, not merely in class names.
 
-### Có thể tăng độ an toàn kiểu dữ liệu đến đâu?
+### How far can type safety be pushed?
 
-Nếu sai phiên bản là rủi ro lớn, có thể thay `String` bằng **kiểu miền riêng** như `V1WireMessage` và `V2WireMessage` hoặc dùng tham số kiểu để ràng buộc writer/reader. Nhờ vậy, một số trường hợp trộn sai có thể bị phát hiện từ lúc biên dịch.
+If version mismatch is a major risk, you can replace `String` with **dedicated domain types** such as `V1WireMessage` and `V2WireMessage`, or use type parameters to bind writer and reader together. This allows catching some accidental mixing at compile time.
 
-Tuy nhiên, một giá trị có đúng kiểu `V1WireMessage` vẫn có thể mang dữ liệu hỏng; hai đối tượng cùng kiểu vẫn có thể sử dụng sai tenant, token hết hạn hoặc sai ngữ cảnh giao dịch. **Tăng độ chặt của hệ kiểu giúp loại bỏ một số lỗi, nhưng không thay thế kiểm chứng ngữ nghĩa**.
+However, a value of type `V1WireMessage` can still carry corrupted data; two objects of matching types can still use the wrong tenant, an expired token, or the wrong transaction context. **Tightening the type system eliminates certain bugs, but does not replace semantic verification.**
 
-## 6. Quy trình xác định các họ sản phẩm theo ngữ nghĩa
+## 6. Process for defining product families semantically
 
-Để thiết kế một Abstract Factory mới, có thể đi theo quy trình:
+To design a new Abstract Factory, follow this process:
 
-**Bước 1 — Xác định những loại sản phẩm cần cộng tác.** Chẳng hạn một giao thức yêu cầu `MessageWriter`, `MessageReader` và có thể thêm `MessageValidator`.
+**Step 1 — Identify the product types that must collaborate.** For example, a protocol requires `MessageWriter`, `MessageReader`, and possibly `MessageValidator`.
 
-**Bước 2 — Liệt kê các trục thay đổi có ý nghĩa.** Giao thức V1/V2 là trục quan trọng nếu tất cả sản phẩm phải hiểu chung một định dạng. Những chi tiết độc lập như ngôn ngữ UI không nhất thiết thuộc cùng factory.
+**Step 2 — List meaningful axes of variation.** Protocol V1/V2 is a crucial axis if all products must understand the same format. Independent details like UI language do not necessarily belong in the same factory.
 
-**Bước 3 — Lập ma trận loại sản phẩm × họ.** Kiểm tra mỗi cột có đủ các loại sản phẩm cần dùng; nhận diện ngay các ô chưa hỗ trợ.
+**Step 3 — Build the product type × family matrix.** Check that each column has all required product types; immediately identify unsupported cells.
 
-**Bước 4 — Ghi rõ hợp đồng ngữ nghĩa của từng cột.** Mô tả định dạng, quy tắc trạng thái, lỗi và những giả định chung. Đừng chỉ đặt tên `V1Writer` và `V1Reader` rồi coi như đã tương thích.
+**Step 4 — Document the semantic contract of each column.** Specify format, state rules, errors, and shared assumptions. Do not just name classes `V1Writer` and `V1Reader` and assume compatibility.
 
-**Bước 5 — Đặt lựa chọn factory tại một điểm cấu hình.** Ví dụ, hệ thống quyết định phiên bản giao thức khi thiết lập kết nối, rồi truyền `ProtocolFactory` đến client sử dụng trong kết nối đó.
+**Step 5 — Centralize factory selection at one configuration point.** For example, the system decides the protocol version when establishing a connection, then passes `ProtocolFactory` to the client using that connection.
 
-**Bước 6 — Xác minh bằng kiểm thử hợp đồng.** Mỗi concrete factory phải được kiểm tra với cùng tập điều kiện bắt buộc; từng họ có thể có kiểm thử bổ sung cho tính năng đặc thù.
+**Step 6 — Verify with contract tests.** Every concrete factory must pass the same set of mandatory conditions; individual families may have additional tests for family-specific features.
 
-Kết quả mong muốn là **một cột thể hiện một tập sản phẩm có thể cộng tác**, chứ không đơn thuần là một nhóm lớp có tên giống nhau.
+The desired outcome is **a column representing a suite of products that can collaborate**, rather than merely a group of similarly named classes.
 
-## 7. Kiểm thử tính tương thích: cần kiểm tra hơn việc biên dịch
+## 7. Testing compatibility: checking beyond compilation
 
-Một kiểm thử đơn giản cho ví dụ ở phần 3 có thể chạy cùng hợp đồng trên **mọi** concrete factory:
+A simple test for the Section 3 example can run the same contract against **every** concrete factory:
 
 ```java
-// Đặt trong một phương thức của SemanticCompatibilityDemo.
+// Placed inside a method of SemanticCompatibilityDemo.
 static void verifyRoundTripContract(ProtocolFactory factory) {
     MessageWriter writer = factory.createWriter();
     MessageReader reader = factory.createReader();
 
-    String[] samples = {"", "hello", "Xin chào", "Dòng 1\nDòng 2"};
+    String[] samples = {"", "hello", "Xin chào", "Line 1\nLine 2"};
     for (String message : samples) {
         String decoded = reader.read(writer.write(message));
         if (!message.equals(decoded)) {
-            throw new AssertionError("Không khôi phục đúng thông điệp");
+            throw new AssertionError("Failed to restore message accurately");
         }
     }
 }
@@ -316,18 +316,18 @@ static void verifyFactories() {
 }
 ```
 
-Khi kiểm thử thực tế, nên phân chia các nhóm trường hợp:
+In real testing, organize test cases into groups:
 
-| Nhóm kiểm thử | Điều cần xác nhận |
+| Test Group | What to Confirm |
 | --- | --- |
-| **Hợp đồng interface** | Mọi implementation cho phép client gọi các thao tác theo cùng ý nghĩa đã cam kết |
-| **Cộng tác trong cùng họ** | Writer/reader hoặc các sản phẩm khác trong một cột phối hợp đúng với dữ liệu điển hình và dữ liệu biên |
-| **Dữ liệu sai định dạng** | Reader từ chối rõ ràng dữ liệu mà hợp đồng không hỗ trợ; không đọc sai một cách âm thầm |
-| **Khác họ** | Tổ hợp không được hỗ trợ phải bị từ chối, hoặc được xử lý theo quy tắc chuyển đổi tương thích đã công bố |
-| **Bất biến nghiệp vụ** | Đơn vị đo, quyền sở hữu, mã định danh, trạng thái và tính toàn vẹn được bảo toàn |
-| **Đổi concrete factory** | Client vẫn hoạt động qua các interface trừu tượng và đạt kết quả theo hợp đồng chung |
+| **Interface contract** | Every implementation lets clients invoke operations with the promised meaning |
+| **Intra-family collaboration** | Writer/reader or other products in a column cooperate properly on typical and boundary data |
+| **Malformed data** | Reader explicitly rejects data unsupported by the contract; does not silently misread it |
+| **Cross-family** | Unsupported combinations must be rejected, or handled per documented compatibility conversion rules |
+| **Business invariants** | Units, ownership, identifiers, state, and integrity are preserved |
+| **Swapping concrete factories** | Client continues working through abstract interfaces and yields results satisfying the shared contract |
 
-Với cặp writer/reader ở phần 3, có thể thêm trường hợp sai họ:
+For the writer/reader pair in Section 3, you can add a cross-family failure case:
 
 ```java
 MessageWriter writer = new V1ProtocolFactory().createWriter();
@@ -335,52 +335,52 @@ MessageReader reader = new V2ProtocolFactory().createReader();
 
 try {
     reader.read(writer.write("hello"));
-    throw new AssertionError("Đã chấp nhận tổ hợp không được hỗ trợ");
+    throw new AssertionError("Accepted an unsupported combination");
 } catch (IllegalArgumentException expected) {
-    // Đúng kỳ vọng của ví dụ: V2Reader từ chối dữ liệu V1.
+    // Expected for this example: V2Reader rejects V1 data.
 }
 ```
 
-Đoạn trên giúp xác minh cơ chế từ chối của **ví dụ cụ thể**. Không nên mặc định mọi hệ thống phải bác bỏ dữ liệu khác phiên bản: một số hệ thống có yêu cầu tương thích ngược, lúc đó kiểm thử cần phản ánh chính sách hỗ trợ được xác định trước.
+The snippet above verifies the rejection mechanism of **this specific example**. Never assume every system must reject data from another version: some systems require backward compatibility, in which case tests must reflect the predetermined support policy.
 
-## 8. Những nhầm lẫn phổ biến
+## 8. Common misconceptions
 
-### “Cùng interface nghĩa là luôn thay thế được cho nhau”
+### "Same interface means always interchangeable"
 
-Interface bảo đảm sự phù hợp về các thao tác và kiểu dữ liệu, nhưng việc **thay thế đúng về hành vi** còn phụ thuộc vào hợp đồng mà client trông đợi. Hai adapter cùng trả về `long` nhưng khác đơn vị tiền tệ hoặc cách làm tròn có thể gây sai lệch dữ liệu dù không lỗi biên dịch.
+An interface guarantees alignment on operations and data types, whereas **correct behavioral substitution** depends on the contract the client expects. Two adapters both returning `long` but using different currency units or rounding rules can corrupt data without any compile error.
 
-### “Đặt tên lớp cùng tiền tố là đã cùng họ”
+### "Giving classes the same prefix makes them a family"
 
-Hai lớp tên `V2Writer` và `V2Reader` chưa chắc dùng cùng bản đặc tả V2, cùng tùy chọn nén hoặc cùng cấu hình. Concrete factory phải được triển khai theo một hợp đồng chung và được kiểm thử; cách đặt tên chỉ giúp giao tiếp ý định.
+Two classes named `V2Writer` and `V2Reader` are not guaranteed to use the same V2 specification revision, compression options, or configuration. Concrete factories must be implemented against a shared contract and tested; naming only communicates intent.
 
-### “Abstract Factory tự động chặn việc trộn họ”
+### "Abstract Factory automatically prevents mixing families"
 
-Nếu các sản phẩm trả về qua interface chung, Java thường vẫn cho phép client ghép sản phẩm từ các factory khác nhau. Cần truyền một factory thống nhất theo phạm vi, hạn chế tạo đối tượng trực tiếp khi phù hợp, bổ sung kiểm tra lúc chạy hoặc thiết kế kiểu cụ thể chặt hơn nếu cần.
+If products are returned via common interfaces, Java usually still permits clients to combine products from different factories. You should pass a single consistent factory per scope, restrict direct instantiation where appropriate, add runtime checks, or design stricter types if needed.
 
-### “Chỉ cần dữ liệu không ném exception là tương thích”
+### "If data doesn't throw an exception, it's compatible"
 
-Sai khác về độ chính xác, timezone, trạng thái hay mức độ an toàn có thể tạo ra **kết quả sai nhưng nhìn có vẻ hợp lệ**. Kiểm thử phải xác nhận ý nghĩa kết quả, tiền/hậu điều kiện và bất biến nghiệp vụ.
+Differences in precision, timezone, state, or security levels can produce **wrong results that look valid**. Tests must verify result semantics, pre/postconditions, and business invariants.
 
-### “Các họ khác nhau phải hoàn toàn không tương thích”
+### "Different families must be completely incompatible"
 
-Không nhất thiết. Một reader V2 có thể hỗ trợ đọc dữ liệu V1 nếu đặc tả yêu cầu. Abstract Factory giúp tạo những bộ mặc định nhất quán; **khả năng tương thích chéo**, nếu tồn tại, vẫn phải được mô tả và kiểm chứng riêng.
+Not necessarily. A V2 reader can support reading V1 data if required by specification. Abstract Factory helps construct consistent default suites; **cross-family compatibility**, when it exists, must still be documented and verified separately.
 
-## 9. Bài tập vận dụng
+## 9. Practice exercise
 
-Một hệ thống bán hàng có hai họ adapter: **Provider A** và **Provider B**. Mỗi họ cung cấp `ChargeGateway` để thu tiền và `RefundGateway` để hoàn tiền. Cả hai interface nhận một `String transactionId`, nhưng mã giao dịch do A cấp không được B nhận diện. Ngoài ra, A dùng đơn vị tiền nhỏ nhất, còn một đoạn tích hợp B có cấu hình số tiền theo đơn vị chính.
+An e-commerce system has two adapter families: **Provider A** and **Provider B**. Each family provides `ChargeGateway` for charging and `RefundGateway` for refunding. Both interfaces accept a `String transactionId`, yet transaction IDs issued by A are not recognized by B. Furthermore, A uses minor currency units, whereas one integration point for B is configured to expect amounts in major units.
 
-Hãy trả lời:
+Answer the following:
 
-1. Những thao tác nào **tương thích về kiểu** mà vẫn có nguy cơ sai về ngữ nghĩa?
-2. Abstract Factory nên tạo những loại sản phẩm nào để client làm việc nhất quán theo provider?
-3. Ngoài chọn cùng provider, cần diễn đạt thêm hợp đồng nào về **đơn vị tiền**, **mã giao dịch**, **tài khoản merchant** và **môi trường**?
-4. Kiểm thử nào giúp phát hiện lỗi trộn provider hoặc xử lý sai đơn vị?
-5. Nếu A và B thật sự dùng chung một định dạng mã giao dịch chuẩn, có thể khẳng định chắc chắn là tương thích chéo không? Vì sao?
+1. Which operations are **type-compatible** yet still carry semantic mismatch risks?
+2. Which product types should the Abstract Factory create so the client works consistently per provider?
+3. Beyond selecting the same provider, what additional contracts must be specified regarding **currency units**, **transaction IDs**, **merchant accounts**, and **environments**?
+4. What tests help detect mixed providers or unit-handling bugs?
+5. If A and B actually share the same standard transaction ID format, can you conclude with certainty that they are cross-compatible? Why or why not?
 
-**Gợi ý:** cả `ChargeGateway` và `RefundGateway` có thể dùng chữ ký hợp lệ nhưng không thể trao đổi mọi `String transactionId` tùy ý. Thiết kế `PaymentFactory` với `createChargeGateway()` và `createRefundGateway()` theo một provider cho từng luồng. Định nghĩa rõ đơn vị tiền, ràng buộc về merchant, môi trường và cách xác thực mã giao dịch, rồi kiểm thử từ bước thu đến hoàn tiền. Trùng định dạng mã giao dịch **chưa đủ** nếu quyền sở hữu hoặc trạng thái giao dịch khác nhau.
+**Hint:** both `ChargeGateway` and `RefundGateway` may have valid signatures yet cannot exchange arbitrary `String transactionId` values. Design `PaymentFactory` with `createChargeGateway()` and `createRefundGateway()` per provider for each flow. Explicitly define currency units, merchant constraints, environment, and transaction ID validation, then test from charge through refund. Matching transaction ID format **is not enough** if ownership or transaction state differs.
 
-## Tổng kết
+## Summary
 
-**Tương thích về kiểu dữ liệu** trả lời câu hỏi “các giá trị và đối tượng có thể ghép với nhau theo interface không?”. **Tương thích về ngữ nghĩa** trả lời câu hỏi “khi ghép lại, chúng có hiểu dữ liệu và hành vi của nhau đúng theo hợp đồng không?”.
+**Type compatibility** answers the question "can values and objects be wired together according to their interfaces?". **Semantic compatibility** answers "once wired, do they understand each other's data and behavior according to the contract?".
 
-Trong Abstract Factory, mỗi concrete factory nên cung cấp **một họ sản phẩm đã được thiết kế để cộng tác** theo những quy ước chung. Client sử dụng cùng factory cho các sản phẩm liên quan; người thiết kế làm rõ các bất biến về định dạng, trạng thái, đơn vị và ngữ cảnh; kiểm thử hợp đồng xác nhận cả hành vi thành công lẫn tình huống không tương thích. **Cùng interface là điểm khởi đầu để ghép nối; hợp đồng ngữ nghĩa mới quyết định việc cộng tác có đúng hay không.**
+In Abstract Factory, each concrete factory should provide **a product family designed to collaborate** under shared conventions. Clients use the same factory for related products; designers clarify invariants on format, state, units, and context; contract tests verify both successful collaboration and incompatible scenarios. **Matching interfaces are the starting point for wiring; semantic contracts determine whether collaboration actually works.**

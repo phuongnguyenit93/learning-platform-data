@@ -1,192 +1,192 @@
-# Rà soát quyết định
+# Decision Review
 
-## 1. Rà soát quyết định là gì?
+## 1. What is a decision review?
 
-Rà soát quyết định (decision review) là hoạt động xem lại các lựa chọn thiết kế, kiến trúc và ngôn ngữ đã được đưa ra để xác định chúng còn phù hợp với mục tiêu, ràng buộc và bối cảnh hiện tại hay không. Trong một dự án DSL (Domain-Specific Language), quyết định có thể liên quan tới grammar, type system, compiler, runtime, execution model, backend, plugin API, security policy, versioning hoặc quy trình phát hành.
+A decision review is the activity of revisiting design, architectural, and language choices that were previously made to determine whether they still fit current goals, constraints, and context. In a DSL (Domain-Specific Language) project, decisions may relate to the grammar, type system, compiler, runtime, execution model, backends, plugin API, security policy, versioning, or release process.
 
-Một quyết định có thể hợp lý khi dự án còn nhỏ nhưng trở nên không phù hợp khi số người dùng, workload, backend hoặc yêu cầu bảo mật tăng lên. Ví dụ, một interpreter đơn giản có thể đáp ứng tốt giai đoạn đầu; khi workload lớn và cần throughput cao, nhóm cần xem lại execution model. Điều đó không có nghĩa quyết định ban đầu sai. Nó có nghĩa bối cảnh đã thay đổi và cần đánh giá lại.
+A decision can be sound when a project is small and become unsuitable as user count, workloads, backends, or security requirements grow. For example, a simple interpreter may work well in the early stage; when workloads grow and high throughput is needed, the team needs to revisit the execution model. That does not mean the initial decision was wrong. It means the context has changed and warrants re-evaluation.
 
-Rà soát quyết định không chỉ tìm lỗi. Nó xác nhận những quyết định vẫn đang tạo ra giá trị, phát hiện hệ quả ngoài dự kiến, ghi nhận rủi ro mới và xác định việc nào cần tiếp tục, điều chỉnh hoặc thay thế.
+A decision review is not just about finding faults. It confirms which decisions still deliver value, uncovers unintended consequences, records new risks, and determines what should be kept, adjusted, or replaced.
 
-## 2. Vì sao cần rà soát quyết định?
+## 2. Why is decision review needed?
 
-DSL có vòng đời dài và thường mở rộng qua nhiều giai đoạn. Một quyết định ban đầu có thể ảnh hưởng tới source compatibility, artifact format, developer tooling, runtime behavior và chi phí vận hành.
+DSLs have long lifecycles and often expand across multiple phases. An early decision can impact source compatibility, artifact formats, developer tooling, runtime behavior, and operational costs.
 
-Rà soát định kỳ giúp:
+Periodic reviews help:
 
-1. Kiểm tra giả định ban đầu còn đúng không.
-2. So sánh kết quả thực tế với mục tiêu thiết kế.
-3. Phát hiện performance, security hoặc usability regression.
-4. Nhận diện nợ kỹ thuật và chi phí bảo trì tích lũy.
-5. Đánh giá tác động của thay đổi workload và người dùng.
-6. Xác định quyết định nào cần migration hoặc deprecation.
-7. Giữ kiến trúc và documentation nhất quán.
-8. Tránh duy trì abstraction hoặc dependency không còn giá trị.
-9. Bảo đảm các quyết định cũ vẫn tương thích với support policy.
-10. Tạo cơ sở minh bạch cho việc đầu tư hoặc thay đổi roadmap.
+1. Check whether original assumptions still hold.
+2. Compare actual results against design goals.
+3. Detect performance, security, or usability regressions.
+4. Identify accumulating technical debt and maintenance costs.
+5. Assess the impact of changes in workloads and users.
+6. Identify which decisions need migration or deprecation.
+7. Keep architecture and documentation consistent.
+8. Avoid maintaining abstractions or dependencies that no longer provide value.
+9. Ensure legacy decisions remain compatible with support policies.
+10. Provide a transparent basis for investing in or changing the roadmap.
 
-Không nên chỉ rà soát khi có sự cố. Nếu đợi tới lúc quyết định gây vấn đề nghiêm trọng, chi phí thay đổi có thể đã tăng rất cao.
+Do not review only when an incident occurs. Waiting until a decision causes a severe problem can make the cost of change very high.
 
-## 3. Phân biệt rà soát quyết định với review code
+## 3. Distinguishing decision review from code review
 
-Code review thường tập trung vào một thay đổi cụ thể: logic, style, test và lỗi trong patch. Decision review xem xét lý do và hệ quả của một lựa chọn ở phạm vi rộng hơn.
+Code reviews typically focus on a specific change: logic, style, tests, and bugs in a patch. A decision review examines the rationale and consequences of a choice at a broader scope.
 
-| Hoạt động | Trọng tâm |
+| Activity | Focus |
 |---|---|
-| Code review | Chất lượng của thay đổi code |
-| Design review | Cấu trúc và cách giải quyết vấn đề |
-| Architecture review | Các ranh giới, thành phần và quality attributes |
-| Decision review | Quyết định đã chọn, giả định, bằng chứng và hệ quả |
-| Security review | Threat, policy và kiểm soát bảo mật |
-| Operational review | Hành vi trong môi trường chạy và khả năng vận hành |
+| Code review | Quality of code changes |
+| Design review | Structure and how a problem is solved |
+| Architecture review | Boundaries, components, and quality attributes |
+| Decision review | Selected decision, assumptions, evidence, and consequences |
+| Security review | Threats, policies, and security controls |
+| Operational review | Runtime behavior and operability |
 
-Một quyết định có thể được triển khai đúng theo code review nhưng vẫn không còn phù hợp với nhu cầu hiện tại. Ngược lại, quyết định kiến trúc vẫn tốt dù một implementation cụ thể cần refactor.
+A decision can be implemented cleanly according to code review and yet no longer fit current needs. Conversely, an architectural decision can remain sound even if a specific implementation needs refactoring.
 
-## 4. Đối tượng cần rà soát
+## 4. Subjects to review
 
-Trong một hệ sinh thái DSL, các quyết định đáng xem xét có thể gồm:
+In a DSL ecosystem, decisions worth reviewing may include:
 
 ### 4.1. Language design
 
-- Cú pháp và grammar.
-- Keyword, operator và precedence.
+- Syntax and grammar.
+- Keywords, operators, and precedence.
 - Static/dynamic typing.
-- Type inference và coercion.
-- Scope, visibility và module system.
+- Type inference and coercion.
+- Scope, visibility, and module system.
 - Error semantics.
-- Versioning và deprecation.
+- Versioning and deprecation.
 
-### 4.2. Compiler và runtime
+### 4.2. Compiler and runtime
 
-- Parser generator hoặc parser tự viết.
-- AST, IR và serialized format.
-- Interpreter, bytecode, JIT hoặc AOT.
+- Parser generator or hand-written parser.
+- AST, IR, and serialized formats.
+- Interpreter, bytecode, JIT, or AOT.
 - Optimization pipeline.
-- Memory model và concurrency.
-- Source mapping và debugger.
+- Memory model and concurrency.
+- Source mapping and debugger.
 
-### 4.3. Integration và backend
+### 4.3. Integration and backends
 
-- Query engine và database adapter.
-- Workflow engine và connector.
-- Plugin API và language server.
-- Build tool và package manager.
+- Query engine and database adapters.
+- Workflow engine and connectors.
+- Plugin API and language server.
+- Build tool and package manager.
 - Deployment model.
-- Schema registry và migration.
+- Schema registry and migration.
 
-### 4.4. Security và operations
+### 4.4. Security and operations
 
-- Authentication và authorization.
-- Sandbox và capability model.
+- Authentication and authorization.
+- Sandbox and capability model.
 - Secret management.
-- Audit và observability.
-- Timeout, retry và resource budget.
-- Artifact integrity và provenance.
+- Auditing and observability.
+- Timeouts, retries, and resource budgets.
+- Artifact integrity and provenance.
 
-Không cần rà soát mọi quyết định với cùng tần suất. Ưu tiên quyết định có ảnh hưởng lớn, khó đảo ngược, có rủi ro cao hoặc đang có dấu hiệu không đạt mục tiêu.
+Not every decision needs reviewing at the same cadence. Prioritize decisions with high impact, low reversibility, high risk, or signs of missing their goals.
 
-## 5. Nguồn thông tin để rà soát
+## 5. Information sources for review
 
-Decision review nên dựa trên nhiều loại bằng chứng:
+Decision reviews should rely on multiple forms of evidence:
 
-- Architecture Decision Record (ADR).
-- Requirement và use case hiện tại.
-- Source và configuration.
-- Benchmark và performance metrics.
-- Test result và conformance suite.
-- Incident, defect và support ticket.
-- Security assessment và threat model.
-- Cost và capacity report.
+- Architecture Decision Records (ADRs).
+- Current requirements and use cases.
+- Source code and configuration.
+- Benchmarks and performance metrics.
+- Test results and conformance suites.
+- Incidents, defects, and support tickets.
+- Security assessments and threat models.
+- Cost and capacity reports.
 - Developer/user feedback.
-- Dependency lifecycle và release note.
+- Dependency lifecycles and release notes.
 - Migration history.
 
-ADR giải thích vì sao lựa chọn được đưa ra. Metrics và incident cho biết kết quả thực tế. User feedback cho biết trải nghiệm. Không nguồn nào riêng lẻ đủ để đánh giá toàn bộ quyết định.
+ADRs explain why a choice was made. Metrics and incidents show actual outcomes. User feedback shows the experience. No single source alone is enough to evaluate the whole decision.
 
-### 5.1. Kiểm tra nguồn dữ liệu
+### 5.1. Checking data sources
 
-Khi sử dụng metric, cần biết:
+When using metrics, verify:
 
-- Workload nào được đo?
-- Khoảng thời gian nào?
-- Có thay đổi traffic hoặc dữ liệu không?
-- Có thay đổi phần cứng hoặc runtime không?
-- Sampling và instrumentation có thay đổi không?
+- Which workload was measured?
+- Over what time range?
+- Did traffic or data change?
+- Did hardware or runtime change?
+- Did sampling or instrumentation change?
 
-Nếu môi trường đo đã thay đổi, không nên so sánh trực tiếp mà không điều chỉnh hoặc giải thích.
+If the measurement environment has changed, do not compare directly without adjusting or explaining.
 
-## 6. Xác định trigger để rà soát
+## 6. Defining triggers for review
 
-Một quyết định có thể được xem xét lại khi:
+A decision can be revisited when:
 
-- Workload tăng hoặc thay đổi loại.
-- Thêm backend hoặc platform.
-- Số lượng người dùng hoặc module tăng.
-- Performance target không còn đạt.
-- Security requirement thay đổi.
-- Dependency sắp hết support.
-- Có incident liên quan tới quyết định.
-- Chi phí vận hành vượt dự kiến.
-- Team thay đổi kỹ năng hoặc quy mô.
-- Language version mới cần compatibility.
-- Migration trở nên quá khó hoặc thường xuyên.
+- Workload increases or changes shape.
+- New backends or platforms are added.
+- The number of users or modules grows.
+- Performance targets are no longer met.
+- Security requirements change.
+- A dependency nears end-of-support.
+- An incident occurs related to the decision.
+- Operational costs exceed projections.
+- The team's skills or size changes.
+- A new language version requires compatibility.
+- Migrations become too difficult or frequent.
 
-Có thể phân biệt:
+Reviews can be distinguished as:
 
 ### 6.1. Scheduled review
 
-Rà soát theo chu kỳ, ví dụ mỗi quý hoặc mỗi release lớn. Phù hợp với quyết định nền tảng, dependency và support policy.
+Periodic reviews, such as quarterly or per major release. Suitable for foundational decisions, dependencies, and support policies.
 
 ### 6.2. Event-driven review
 
-Rà soát khi có trigger như incident, workload change, security advisory hoặc feature mới.
+Reviews triggered by events such as incidents, workload shifts, security advisories, or new features.
 
 ### 6.3. Release review
 
-Trước khi phát hành major version, xem lại các quyết định ảnh hưởng tới public contract, artifact format, migration và compatibility.
+Before releasing a major version, revisit decisions affecting public contracts, artifact formats, migration, and compatibility.
 
-### 6.4. Review khi thay owner
+### 6.4. Review on owner change
 
-Khi owner của quyết định rời nhóm hoặc chuyển trách nhiệm, cần bảo đảm rationale và operational knowledge được lưu lại.
+When a decision's owner leaves the team or hands off responsibilities, ensure rationale and operational knowledge are preserved.
 
-## 7. Kiểm tra giả định ban đầu
+## 7. Checking initial assumptions
 
-Mỗi quyết định thường dựa trên giả định. Ví dụ:
+Every decision typically rests on assumptions. For example:
 
-- Parser tự viết sẽ đủ dễ bảo trì.
-- Query workload chủ yếu là read-heavy.
-- Người dùng chỉ cần một backend.
-- Runtime có thể chạy trong một process.
-- Artifact không cần được lưu lâu.
-- Plugin chỉ do đội nội bộ phát triển.
+- A hand-written parser will stay easy enough to maintain.
+- Query workloads are predominantly read-heavy.
+- Users only need a single backend.
+- The runtime can run in a single process.
+- Artifacts do not need to be stored long-term.
+- Plugins are only developed by internal teams.
 
-Rà soát cần hỏi:
+Reviews should ask:
 
-1. Giả định nào vẫn đúng?
-2. Giả định nào đã thay đổi?
-3. Giả định nào chưa từng được xác minh?
-4. Hệ quả nào phát sinh khi giả định sai?
-5. Có dữ liệu nào chứng minh điều đó?
+1. Which assumptions still hold?
+2. Which assumptions have changed?
+3. Which assumptions were never verified?
+4. What consequences arise when an assumption is false?
+5. What data proves it?
 
-Không nên giữ một quyết định chỉ vì nó từng được phê duyệt. Nhưng cũng không nên thay đổi chỉ vì có một công nghệ mới hấp dẫn hơn.
+Do not keep a decision merely because it was once approved. Nor should you change it merely because a newer technology looks appealing.
 
 ### 7.1. Assumption register
 
-Có thể duy trì danh sách:
+You can maintain a list:
 
-| Giả định | Cách kiểm chứng | Owner | Trạng thái |
+| Assumption | Verification method | Owner | Status |
 |---|---|---|---|
-| 90% query là read-only | Query telemetry | Data team | Confirmed |
-| Một runtime đủ cho mọi tenant | Capacity test | Platform | Needs review |
-| Artifact format ít thay đổi | Release history | Compiler team | Confirmed |
+| 90% of queries are read-only | Query telemetry | Data team | Confirmed |
+| One runtime suffices for all tenants | Capacity test | Platform | Needs review |
+| Artifact format rarely changes | Release history | Compiler team | Confirmed |
 
-Assumption register giúp phát hiện các quyết định dựa trên giả định chưa được kiểm tra.
+An assumption register helps spot decisions built on unverified assumptions.
 
-## 8. Đánh giá kết quả so với mục tiêu
+## 8. Evaluating outcomes against goals
 
-Khi quyết định được đưa ra, nhóm nên có mục tiêu hoặc success criteria. Rà soát so sánh kết quả hiện tại với những tiêu chí đó.
+When a decision was made, the team should have defined goals or success criteria. Reviews compare current results against those criteria.
 
-Ví dụ:
+Example:
 
 ~~~text
 Decision:
@@ -201,294 +201,294 @@ Observed:
   p95 = 480 ms for deeply nested documents.
 ~~~
 
-Kết quả cho thấy quyết định có hiệu quả với workload phổ biến nhưng còn một nhóm trường hợp không đạt mục tiêu. Nhóm có thể tối ưu parser recovery hoặc giới hạn nesting thay vì thay toàn bộ kiến trúc.
+The results show the decision works for common workloads, while one category of cases misses the target. The team can optimize parser recovery or limit nesting rather than replacing the entire architecture.
 
-### 8.1. Leading và lagging indicators
+### 8.1. Leading and lagging indicators
 
-- Leading indicator: tín hiệu sớm như allocation rate, queue depth hoặc dependency growth.
-- Lagging indicator: kết quả đã xảy ra như incident, downtime, support cost hoặc migration failure.
+- Leading indicators: early signals such as allocation rate, queue depth, or dependency growth.
+- Lagging indicators: realized outcomes such as incidents, downtime, support cost, or migration failures.
 
-Kết hợp hai loại giúp phát hiện vấn đề trước khi ảnh hưởng người dùng.
+Combining both helps detect issues before they affect users.
 
-### 8.2. Không thay đổi mục tiêu để hợp thức hóa kết quả
+### 8.2. Do not shift goals to justify results
 
-Nếu mục tiêu ban đầu không còn phù hợp, cần ghi lý do và phê duyệt thay đổi. Không nên âm thầm thay threshold sau khi không đạt.
+If the original target is no longer appropriate, record the reason and approve the change. Do not quietly adjust thresholds after failing to meet them.
 
-## 9. Rà soát performance decisions
+## 9. Reviewing performance decisions
 
-Các quyết định hiệu năng nên được xem lại bằng workload và metric thực tế:
+Performance decisions should be revisited using real workloads and metrics:
 
-- Interpreter hay bytecode?
-- Có cần JIT hoặc AOT?
-- Cache có hit rate đủ cao không?
-- Incremental compilation có giảm build time?
-- Parallelism có tăng throughput hay chỉ tăng contention?
-- Query pushdown có giảm I/O?
-- Materialization có tiết kiệm tổng chi phí?
+- Interpreter or bytecode?
+- Is JIT or AOT needed?
+- Is the cache hit rate high enough?
+- Does incremental compilation reduce build time?
+- Does parallelism increase throughput or only contention?
+- Does query pushdown reduce I/O?
+- Does materialization save overall cost?
 
-Các chỉ số:
+Metrics:
 
 - Latency p50/p95/p99.
 - Throughput.
-- CPU và memory.
-- GC pause.
+- CPU and memory.
+- GC pauses.
 - Build time.
 - Startup time.
-- I/O và network volume.
+- I/O and network volume.
 - Cost per successful operation.
 
-### 9.1. Xem cả chi phí phụ
+### 9.1. Check secondary costs
 
-Cache có thể giảm latency nhưng tăng memory và invalidation complexity. JIT có thể tăng throughput nhưng làm cold start chậm. Parallelism có thể tăng throughput nhưng làm database saturation.
+Caching can lower latency while increasing memory and invalidation complexity. JIT can boost throughput while slowing cold starts. Parallelism can boost throughput while saturating the database.
 
-Rà soát cần xem toàn bộ trade-off, không chỉ chỉ số ban đầu được tối ưu.
+Reviews must examine the full trade-off, not just the initially optimized metric.
 
-### 9.2. Kiểm tra workload drift
+### 9.2. Check workload drift
 
-Workload có thể thay đổi khi người dùng tạo query dài hơn, module lớn hơn hoặc workflow có nhiều branch hơn. Benchmark cũ có thể không còn đại diện.
+Workloads can shift as users write longer queries, larger modules, or workflows with more branches. Old benchmarks may no longer be representative.
 
-## 10. Rà soát language design decisions
+## 10. Reviewing language design decisions
 
-Một quyết định về syntax hoặc semantics cần được đánh giá qua:
+A decision on syntax or semantics should be evaluated by:
 
-- Người dùng có hiểu và sử dụng đúng không?
-- Có ambiguity hoặc workaround thường xuyên không?
-- Error diagnostics có giúp sửa lỗi không?
-- Feature mới có tương tác khó hiểu với feature cũ không?
-- Có ảnh hưởng đến backward compatibility không?
-- Tooling có theo kịp grammar không?
+- Do users understand and use it correctly?
+- Are there frequent ambiguities or workarounds?
+- Do error diagnostics help fix mistakes?
+- Do new features interact confusingly with old features?
+- Does it affect backward compatibility?
+- Does tooling keep up with the grammar?
 
-Ví dụ, implicit coercion có thể làm source ngắn nhưng tạo lỗi khó đoán. Nếu support ticket cho thấy người dùng thường hiểu sai kiểu chuyển đổi, nhóm có thể cân nhắc warning, stricter mode hoặc explicit conversion trong language version mới.
+For example, implicit coercion can make source concise yet produce unpredictable errors. If support tickets show users routinely misunderstand conversions, the team may consider warnings, a stricter mode, or explicit conversions in a new language version.
 
 ### 10.1. Feature usage
 
-Telemetry hoặc survey có thể cho biết feature nào được sử dụng. Tuy nhiên, usage thấp không tự động chứng minh feature vô ích; nó có thể là feature quan trọng nhưng hiếm hoặc khó khám phá.
+Telemetry or surveys can show which features are used. However, low usage does not automatically prove a feature is useless; it may be important yet rare or hard to discover.
 
 ### 10.2. Language complexity
 
-Feature mới có thể tăng số quy tắc tương tác. Rà soát nên xem chi phí học, parser, type checker, documentation và test.
+New features can increase the number of interacting rules. Reviews should consider learning costs, parser, type checker, documentation, and testing.
 
 ### 10.3. Semantic ambiguity
 
-Nếu người dùng thường hỏi cùng một câu về null, evaluation order hoặc overload, có thể tài liệu hoặc semantics chưa đủ rõ.
+If users repeatedly ask the same questions about `null`, evaluation order, or overloading, documentation or semantics may not be clear enough.
 
-## 11. Rà soát compiler và runtime architecture
+## 11. Reviewing compiler and runtime architecture
 
-Các câu hỏi:
+Questions:
 
-- AST/IR có còn phản ánh đúng ngôn ngữ?
-- Compiler pass có tạo bottleneck?
-- Runtime có quá nhiều abstraction?
-- Source mapping có đủ cho debug?
-- Cache có invalidation chính xác?
-- Có thể thay parser hoặc backend mà không sửa toàn hệ thống?
-- Runtime có resource leak hoặc state retention?
+- Do the AST/IR still accurately reflect the language?
+- Do compiler passes create bottlenecks?
+- Does the runtime have too many abstractions?
+- Is source mapping sufficient for debugging?
+- Is cache invalidation accurate?
+- Can the parser or backend be swapped without modifying the whole system?
+- Does the runtime have resource leaks or unintended state retention?
 
-Rà soát cần phân biệt:
+Reviews should distinguish:
 
-- Vấn đề do quyết định kiến trúc.
-- Vấn đề do implementation chưa tốt.
-- Vấn đề do workload hoặc môi trường thay đổi.
+- Issues caused by architectural decisions.
+- Issues caused by poor implementation.
+- Issues caused by changes in workload or environment.
 
-Không phải mọi performance regression đều yêu cầu thay kiến trúc. Một implementation kém hiệu quả có thể được sửa trong cùng architecture.
+Not every performance regression requires an architectural change. An inefficient implementation can often be fixed within the same architecture.
 
-## 12. Rà soát backend và abstraction decisions
+## 12. Reviewing backend and abstraction decisions
 
-Nếu DSL hỗ trợ nhiều backend, xem xét:
+If the DSL supports multiple backends, examine:
 
-- Có bao nhiêu query/operation dùng portable core?
-- Backend-specific extension có tăng nhanh không?
-- Semantics có khác giữa backend?
-- Adapter có cùng contract?
-- Có feature nào không thể biểu đạt qua abstraction hiện tại?
-- Có chi phí chuyển dữ liệu quá lớn?
+- How many queries/operations use the portable core?
+- Are backend-specific extensions growing rapidly?
+- Do semantics differ across backends?
+- Do adapters share the same contract?
+- Are there features that cannot be expressed through the current abstraction?
+- Is data transfer overhead too high?
 
-Nếu chỉ còn một backend được sử dụng, abstraction đa backend có thể tạo chi phí không cần thiết. Ngược lại, khi thêm backend thứ ba, abstraction hiện tại có thể bộc lộ giới hạn.
+If only one backend remains in use, multi-backend abstractions can introduce unnecessary cost. Conversely, adding a third backend may expose limitations in the current abstraction.
 
 ### 12.1. Capability drift
 
-Backend có thể bổ sung capability hoặc loại bỏ API. Compatibility matrix và planner cần được cập nhật. Không nên giữ capability declaration cũ nếu implementation không còn hỗ trợ.
+Backends can add capabilities or drop APIs. Compatibility matrices and planners must be updated. Do not retain outdated capability declarations if implementations no longer support them.
 
 ### 12.2. Lock-in
 
-Rà soát mức độ phụ thuộc vào dialect hoặc API riêng. Lock-in có thể là lựa chọn hợp lý nếu nó mang lại giá trị lớn, nhưng cần được ghi nhận thay vì xem như portability đầy đủ.
+Review the degree of reliance on proprietary dialects or APIs. Lock-in can be a sound choice if it delivers substantial value, but it should be documented rather than treated as full portability.
 
-## 13. Rà soát security decisions
+## 13. Reviewing security decisions
 
-Security decision cần được xem lại khi threat model, dữ liệu hoặc môi trường thay đổi.
+Security decisions must be revisited when the threat model, data, or environment changes.
 
-Các câu hỏi:
+Questions:
 
-- Trust boundary có thay đổi không?
-- Plugin hoặc dependency mới có quyền rộng hơn không?
-- Authorization có được thực thi ở mọi đường truy cập?
-- Tenant isolation có còn đúng với join, cache và export?
-- Secret có bị ghi vào log hoặc workflow state?
-- Sandbox có đủ giới hạn?
-- Artifact verification có được bật trong production?
-- Policy cache có phản ánh revocation?
+- Have trust boundaries changed?
+- Do new plugins or dependencies have broader permissions?
+- Is authorization enforced on every access path?
+- Does tenant isolation still hold across joins, caches, and exports?
+- Are secrets logged or stored in workflow state?
+- Are sandbox limits sufficient?
+- Is artifact verification enabled in production?
+- Do policy caches reflect revocations?
 
 ### 13.1. Security drift
 
-Một policy từng phù hợp có thể trở nên quá rộng khi thêm loại người dùng hoặc source mới. Rà soát role, capability và service identity theo least privilege.
+A policy that once fit can become overly broad as new user types or sources are added. Review roles, capabilities, and service identities against least privilege.
 
 ### 13.2. Incident-driven review
 
-Sau incident, cần xem quyết định nào cho phép sự cố xảy ra hoặc làm tác động lan rộng. Mục tiêu là cải thiện hệ thống và kiểm soát, không chỉ tìm cá nhân chịu trách nhiệm.
+After an incident, examine which decisions allowed it to happen or let its impact spread. The goal is to improve systems and controls, not just assign individual blame.
 
-## 14. Rà soát versioning và migration decisions
+## 14. Reviewing versioning and migration decisions
 
-Các quyết định versioning ảnh hưởng nhiều năm:
+Versioning decisions have multi-year impacts:
 
-- Language version có được pin theo source không?
-- Compiler hỗ trợ bao nhiêu version cũ?
-- Artifact format có backward compatibility?
-- Plugin API có support window?
-- Schema migration có thể chạy nhiều giai đoạn?
-- Workflow instance cũ được tiếp tục bằng definition nào?
+- Is the language version pinned in source?
+- How many legacy versions does the compiler support?
+- Is the artifact format backward-compatible?
+- Does the plugin API have a support window?
+- Can schema migrations run in multiple phases?
+- Which definition do existing workflow instances continue on?
 
-Rà soát:
+Review:
 
-- Số lượng version đang phải hỗ trợ.
-- Chi phí test matrix.
-- Tần suất migration.
-- Tỷ lệ migration tự động thành công.
-- Số case cần can thiệp thủ công.
-- Rủi ro artifact cũ không thể load.
+- Number of currently supported versions.
+- Test matrix cost.
+- Migration frequency.
+- Automated migration success rate.
+- Number of cases requiring manual intervention.
+- Risk of old artifacts failing to load.
 
-Nếu support window quá rộng, chi phí maintenance có thể tăng. Nếu quá ngắn, người dùng không có đủ thời gian nâng cấp. Quyết định cần cân bằng nhu cầu vận hành và năng lực support.
+If the support window is too wide, maintenance costs rise. If too short, users lack time to upgrade. Decisions must balance operational needs against support capacity.
 
-## 15. Rà soát developer experience
+## 15. Reviewing developer experience
 
-Một DSL có thể đúng về kỹ thuật nhưng khó sử dụng:
+A DSL can be technically sound yet difficult to use:
 
-- Completion chậm.
-- Diagnostics không rõ.
-- Documentation khó tìm.
-- Formatter gây diff lớn.
-- Error message không chỉ vị trí.
-- Debugger không map về source.
-- Setup project phức tạp.
+- Slow completion.
+- Unclear diagnostics.
+- Hard-to-find documentation.
+- Formatter causing large diffs.
+- Error messages without locations.
+- Debugger not mapping back to source.
+- Complex project setup.
 
-Rà soát nên kết hợp:
+Reviews should combine:
 
 - Task completion time.
 - User feedback.
-- Support ticket.
-- Editor telemetry phù hợp privacy policy.
+- Support tickets.
+- Privacy-compliant editor telemetry.
 - Onboarding feedback.
-- Tỷ lệ lỗi thường gặp.
+- Common error rates.
 
-Nếu người dùng thường xuyên phải dùng workaround, đó có thể là tín hiệu abstraction hoặc tooling chưa phù hợp.
+If users frequently rely on workarounds, that may signal inadequate abstractions or tooling.
 
-## 16. Rà soát technical debt
+## 16. Reviewing technical debt
 
-Technical debt là chi phí tương lai phát sinh từ lựa chọn hoặc shortcut kỹ thuật hiện tại.
+Technical debt is the future cost incurred by current technical choices or shortcuts.
 
-Trong DSL, debt có thể gồm:
+In a DSL, debt may include:
 
-- Parser rule khó mở rộng.
-- AST chứa nhiều metadata trùng lặp.
-- Legacy syntax chưa được loại bỏ.
-- Adapter phụ thuộc API nội bộ.
-- Test corpus không có version.
-- Documentation không đồng bộ semantics.
-- Cache invalidation thủ công.
-- Build script không tái lập.
-- Runtime có global state.
+- Parser rules that are hard to extend.
+- AST carrying redundant metadata.
+- Unremoved legacy syntax.
+- Adapters depending on internal APIs.
+- Unversioned test corpora.
+- Documentation out of sync with semantics.
+- Manual cache invalidation.
+- Non-reproducible build scripts.
+- Runtime global state.
 
 ### 16.1. Debt register
 
-Ghi:
+Record:
 
-- Mô tả debt.
-- Quyết định hoặc nguyên nhân tạo debt.
-- Tác động hiện tại.
-- Chi phí nếu không xử lý.
+- Description of the debt.
+- Decision or cause that created it.
+- Current impact.
+- Cost if left unaddressed.
 - Owner.
-- Trigger hoặc thời điểm xem xét.
+- Review trigger or timing.
 
-### 16.2. Không phải mọi debt đều phải trả ngay
+### 16.2. Not all debt must be paid immediately
 
-Một shortcut có thể hợp lý nếu giúp kiểm chứng use case và chưa tạo chi phí lớn. Rà soát giúp phân biệt debt chấp nhận được với debt đang làm chậm phát triển hoặc tăng rủi ro.
+A shortcut can be reasonable if it validates a use case without incurring large costs yet. Reviews help distinguish acceptable debt from debt that slows development or raises risk.
 
-## 17. Đánh giá lựa chọn: giữ, điều chỉnh hay thay thế
+## 17. Evaluating options: keep, adjust, or replace
 
-Sau khi thu thập bằng chứng, thường có ba hướng:
+After gathering evidence, there are typically three paths:
 
-### 17.1. Giữ nguyên
+### 17.1. Keep
 
-Chọn khi:
+Choose when:
 
-- Mục tiêu vẫn đạt.
-- Rủi ro được kiểm soát.
-- Chi phí bảo trì chấp nhận được.
-- Không có phương án thay thế tạo giá trị đủ lớn.
+- Goals are still met.
+- Risks are controlled.
+- Maintenance cost is acceptable.
+- No alternative provides enough additional value.
 
-### 17.2. Điều chỉnh
+### 17.2. Adjust
 
-Chọn khi ý tưởng cốt lõi vẫn đúng nhưng implementation hoặc cấu hình cần thay đổi.
+Choose when the core idea remains sound, but the implementation or configuration needs changes.
 
-Ví dụ:
+Examples:
 
-- Giữ bytecode VM nhưng cải thiện instruction dispatch.
-- Giữ adapter abstraction nhưng thêm capability extension.
-- Giữ cache nhưng thay invalidation strategy.
-- Giữ language syntax nhưng cải thiện diagnostics.
+- Keep the bytecode VM, but improve instruction dispatch.
+- Keep the adapter abstraction, but add capability extensions.
+- Keep caching, but change the invalidation strategy.
+- Keep language syntax, but improve diagnostics.
 
-### 17.3. Thay thế
+### 17.3. Replace
 
-Chọn khi:
+Choose when:
 
-- Giả định nền tảng không còn đúng.
-- Rủi ro hoặc chi phí vượt lợi ích.
-- Requirement mới không thể đáp ứng hợp lý.
-- Công nghệ hết support hoặc có rủi ro bảo mật.
-- Một phương án mới có lợi ích đủ lớn sau khi tính migration cost.
+- Foundational assumptions no longer hold.
+- Risks or costs outweigh benefits.
+- New requirements cannot be reasonably met.
+- A technology reaches end-of-support or carries security risks.
+- A new option offers sufficient benefit even after factoring in migration costs.
 
-Thay thế thường cần migration plan, compatibility window và rollback strategy.
+Replacement usually requires a migration plan, compatibility window, and rollback strategy.
 
 ## 18. Decision review workshop
 
-Một buổi review có thể theo trình tự:
+A review session can follow this sequence:
 
-1. Nêu decision ID và phạm vi.
-2. Đọc lại context và rationale ban đầu.
-3. Xác nhận mục tiêu và constraints hiện tại.
-4. Xem metrics, incidents và feedback.
-5. Kiểm tra giả định.
-6. Liệt kê hệ quả ngoài dự kiến.
-7. Đánh giá rủi ro và technical debt.
-8. Xem các phương án giữ/điều chỉnh/thay thế.
-9. Ghi quyết định và action items.
-10. Đặt review trigger tiếp theo.
+1. State decision ID and scope.
+2. Re-read initial context and rationale.
+3. Confirm current goals and constraints.
+4. Review metrics, incidents, and feedback.
+5. Check assumptions.
+6. List unintended consequences.
+7. Assess risks and technical debt.
+8. Examine keep/adjust/replace options.
+9. Record the decision and action items.
+10. Set the next review trigger.
 
-### 18.1. Thành phần tham gia
+### 18.1. Participants
 
-Tùy phạm vi, có thể mời:
+Depending on scope, invite:
 
 - Decision owner.
-- Maintainer của component.
-- Developer sử dụng DSL.
-- Domain expert.
-- Operator.
-- Security/platform representative.
-- Product hoặc architecture owner.
+- Component maintainers.
+- Developers using the DSL.
+- Domain experts.
+- Operators.
+- Security/platform representatives.
+- Product or architecture owner.
 
-Không cần mời mọi người cho mọi quyết định. Cần đủ người hiểu context, usage và impact.
+You do not need everyone for every decision. Include enough people who understand context, usage, and impact.
 
-### 18.2. Cách tránh review thành tranh luận ý kiến
+### 18.2. Avoiding opinion-only debates
 
-- Dùng dữ liệu và ví dụ cụ thể.
-- Phân biệt fact với assumption.
-- Ghi confidence level.
-- Nêu điều kiện có thể làm thay đổi kết luận.
-- Timebox phần thảo luận.
-- Chốt owner và hành động.
+- Use concrete data and examples.
+- Distinguish facts from assumptions.
+- Record confidence levels.
+- State conditions that would change the conclusion.
+- Timebox discussions.
+- Lock in owners and actions.
 
-## 19. Cập nhật ADR sau review
+## 19. Updating ADRs after review
 
-Nếu quyết định vẫn giữ, có thể thêm review note:
+If a decision is kept, add a review note:
 
 ~~~markdown
 ## Review — 2026-11
@@ -506,89 +506,89 @@ Next review trigger:
 - Revisit when workflow throughput grows beyond current capacity.
 ~~~
 
-Nếu quyết định thay đổi, tạo ADR mới và đánh dấu ADR cũ là Superseded. Không nên viết lại lịch sử như thể lựa chọn mới đã luôn tồn tại.
+If the decision changes, create a new ADR and mark the old ADR as `Superseded`. Do not rewrite history as if the new choice had always existed.
 
-## 20. Theo dõi action items
+## 20. Tracking action items
 
-Decision review cần tạo hành động có owner và điều kiện hoàn tất:
+A decision review should generate actions with owners and completion criteria:
 
 | Action | Owner | Evidence of completion |
 |---|---|---|
-| Thêm benchmark cho query lớn | Query team | CI benchmark report |
-| Cập nhật compatibility matrix | Compiler owner | Published matrix |
-| Thử migration trên corpus cũ | Migration owner | Migration test result |
-| Giảm quyền plugin | Security owner | Permission test |
+| Add benchmarks for large queries | Query team | CI benchmark report |
+| Update compatibility matrix | Compiler owner | Published matrix |
+| Test migration on legacy corpus | Migration owner | Migration test result |
+| Reduce plugin permissions | Security owner | Permission test |
 
-Action item không có owner hoặc tiêu chí hoàn tất thường dễ bị quên.
+Action items without owners or completion criteria are easily forgotten.
 
-## 21. Đo lường chất lượng của quá trình ra quyết định
+## 21. Measuring decision-making process quality
 
-Không nên đánh giá decision process chỉ bằng số lượng ADR. Có thể xem:
+Do not judge the decision process solely by the number of ADRs. You can track:
 
-- Tỷ lệ quyết định có rationale và evidence.
-- Số giả định được kiểm chứng.
-- Số quyết định được xem lại khi trigger xuất hiện.
-- Thời gian từ phát hiện vấn đề tới quyết định.
-- Số incident liên quan tới assumption sai.
-- Chi phí migration so với ước lượng.
-- Số action item hoàn thành đúng hạn.
+- Percentage of decisions with rationale and evidence.
+- Number of assumptions verified.
+- Number of decisions revisited when triggers occur.
+- Time from problem detection to decision.
+- Number of incidents linked to false assumptions.
+- Actual migration cost vs. estimates.
+- Number of action items completed on time.
 
-Mục tiêu là tăng chất lượng và khả năng truy nguyên, không tạo thủ tục giấy tờ quá nặng.
+The goal is higher quality and traceability, not heavy paperwork.
 
-## 22. Những lỗi thường gặp khi rà soát quyết định
+## 22. Common mistakes in decision reviews
 
-### Chỉ xem lại khi có incident
+### Reviewing only after incidents
 
-Các vấn đề âm thầm tích lũy không được phát hiện. Dùng cả scheduled và event-driven review.
+Quietly accumulating issues go undetected. Use both scheduled and event-driven reviews.
 
-### Không đọc rationale ban đầu
+### Not reading original rationale
 
-Nhóm đánh giá quyết định trong bối cảnh hiện tại mà quên constraints lúc chọn. Đọc lại context và assumptions.
+Teams evaluate decisions in today's context while forgetting the constraints at selection time. Re-read original context and assumptions.
 
-### Dùng dữ liệu không đại diện
+### Using unrepresentative data
 
-Benchmark nhỏ hoặc feedback từ một nhóm không phản ánh workload chung. Chọn evidence phù hợp với phạm vi.
+Small benchmarks or feedback from one group do not reflect overall workloads. Select evidence matching the scope.
 
-### Đánh đồng implementation bug với kiến trúc sai
+### Confusing implementation bugs with flawed architecture
 
-Một bug có thể sửa mà không cần thay architecture. Phân tích nguyên nhân trước khi quyết định.
+A bug can often be fixed without changing the architecture. Perform root-cause analysis before deciding.
 
-### Giữ quyết định vì sunk cost
+### Keeping decisions due to sunk cost
 
-Chi phí đã bỏ ra không phải lý do đủ để tiếp tục nếu lợi ích tương lai không còn. So sánh chi phí tương lai của các phương án.
+Past expenditure is not a sufficient reason to continue if future benefits no longer hold. Compare future costs of alternatives.
 
-### Thay quyết định theo xu hướng
+### Changing decisions based on trends
 
-Công nghệ mới không tự động tốt hơn. Đánh giá migration, team expertise và TCO.
+Newer technology is not automatically better. Evaluate migration, team expertise, and TCO.
 
-### Không ghi lại kết quả review
+### Not recording review outcomes
 
-Nhóm sau không biết quyết định đã được xem xét và vì sao vẫn giữ. Cập nhật ADR hoặc review note.
+Future teams will not know the decision was reviewed or why it was kept. Update the ADR or review note.
 
-### Không có action owner
+### No action owner
 
-Vấn đề được thảo luận nhưng không được xử lý. Giao owner và evidence rõ ràng.
+Issues are discussed without being resolved. Assign clear owners and completion evidence.
 
-## 23. Quy trình rà soát quyết định cho dự án DSL
+## 23. Decision review process for a DSL project
 
-Một quy trình có thể áp dụng:
+An applicable process:
 
-1. **Lập danh mục quyết định.** Tìm ADR, design note và các contract quan trọng.
-2. **Phân loại mức ảnh hưởng.** Public semantics, runtime, security, performance, operations.
-3. **Xác định trigger.** Scheduled, incident, release hoặc thay đổi workload.
-4. **Thu thập evidence.** Metrics, tests, user feedback, cost và dependency status.
-5. **Đọc rationale.** Xác nhận giả định và constraint ban đầu.
-6. **Đánh giá kết quả.** So sánh mục tiêu với hành vi hiện tại.
-7. **Phân tích residual risk.** Ghi rủi ro và technical debt còn lại.
-8. **Chọn hướng.** Giữ, điều chỉnh hoặc thay thế.
-9. **Cập nhật ADR.** Ghi quyết định, evidence và review trigger.
-10. **Tạo action items.** Owner, deadline và tiêu chí hoàn tất.
-11. **Theo dõi kết quả.** Xác nhận thay đổi tạo tác động mong muốn.
-12. **Lên lịch review tiếp theo.** Dựa trên mức rủi ro và tốc độ thay đổi.
+1. **Inventory decisions.** Gather ADRs, design notes, and key contracts.
+2. **Classify impact level.** Public semantics, runtime, security, performance, operations.
+3. **Identify triggers.** Scheduled, incident, release, or workload changes.
+4. **Collect evidence.** Metrics, tests, user feedback, costs, and dependency status.
+5. **Read rationale.** Confirm initial assumptions and constraints.
+6. **Evaluate results.** Compare targets against current behavior.
+7. **Analyze residual risk.** Record remaining risks and technical debt.
+8. **Choose direction.** Keep, adjust, or replace.
+9. **Update ADRs.** Record decision, evidence, and review triggers.
+10. **Create action items.** Owner, deadline, and completion criteria.
+11. **Track outcomes.** Confirm changes produce the intended effect.
+12. **Schedule next review.** Based on risk level and rate of change.
 
-## 24. Ví dụ end-to-end: rà soát quyết định về query backend
+## 24. End-to-end example: reviewing a query backend decision
 
-Giả sử một DSL ban đầu chỉ hỗ trợ SQL backend. ADR cũ ghi:
+Suppose a DSL initially supported only a SQL backend. The old ADR states:
 
 ~~~text
 Decision:
@@ -599,44 +599,44 @@ Rationale:
   Direct SQL translation minimizes implementation effort.
 ~~~
 
-Sau hai năm, hệ thống cần thêm document database và in-memory executor cho test.
+Two years later, the system needs a document database and an in-memory executor for testing.
 
 ### 24.1. Evidence
 
-- Số backend đã tăng từ một lên ba.
-- Nhiều query logic đang bị lặp trong từng adapter.
-- Null và ordering semantics khác giữa các backend.
-- Integration test phụ thuộc database thật nên chậm.
-- Một số feature không thể chạy trên in-memory test adapter.
+- Number of backends grew from one to three.
+- Query logic is duplicated across each adapter.
+- Null and ordering semantics differ across backends.
+- Integration tests depend on a real database and are slow.
+- Some features cannot run on the in-memory test adapter.
 
 ### 24.2. Review
 
-Giả định "chỉ có một relational backend" không còn đúng. SQL translation vẫn có giá trị nhưng không còn phù hợp làm mô hình trung tâm.
+The assumption "only one relational backend" no longer holds. SQL translation remains valuable, but it is no longer suitable as the central model.
 
 ### 24.3. Options
 
-| Phương án | Ưu điểm | Đánh đổi |
+| Option | Pros | Trade-offs |
 |---|---|---|
-| Giữ SQL-specific model | Không cần migration lớn | Backend mới tiếp tục phải giả lập SQL |
-| Thêm adapter song song | Ít thay đổi core | Logic query bị trùng |
-| Tạo logical query IR | Core độc lập backend | Chi phí migration và planner |
+| Keep SQL-specific model | No major migration needed | New backends must keep emulating SQL |
+| Add parallel adapters | Minimal core changes | Query logic gets duplicated |
+| Create logical query IR | Core independent of backend | Migration and planner cost |
 
 ### 24.4. Decision
 
-Chuyển dần sang logical query IR, giữ SQL adapter hiện tại và thêm document/in-memory adapter theo capability. Không chuyển toàn bộ trong một release.
+Gradually move to a logical query IR, keep the current SQL adapter, and add document/in-memory adapters by capability. Do not migrate everything in a single release.
 
 ### 24.5. Actions
 
-- Định nghĩa semantics portable cho null, ordering và projection.
-- Tạo conformance suite.
-- Chuyển một nhóm query representative.
-- So sánh result và performance.
-- Giữ fallback SQL path trong thời gian migration.
-- Cập nhật ADR cũ thành Superseded khi migration đạt điều kiện.
+- Define portable semantics for `null`, ordering, and projection.
+- Create a conformance suite.
+- Migrate a representative set of queries.
+- Compare results and performance.
+- Keep the SQL fallback path during migration.
+- Mark the old ADR as `Superseded` once migration meets criteria.
 
-Ví dụ cho thấy review không phủ nhận lựa chọn cũ; nó xác định giả định đã thay đổi và đưa ra lộ trình thích nghi.
+The example shows that a review does not invalidate the past choice; it identifies which assumptions changed and sets an adaptation roadmap.
 
-## 25. Mẫu decision review note
+## 25. Decision review note template
 
 ~~~markdown
 # Decision Review: [Decision ID and title]
@@ -669,10 +669,10 @@ Owner, target date and completion evidence.
 What event or metric should reopen the decision?
 ~~~
 
-## 26. Kết luận
+## 26. Conclusion
 
-Rà soát quyết định giúp dự án DSL xác nhận các lựa chọn kiến trúc và ngôn ngữ vẫn phù hợp khi người dùng, workload, backend, security requirement và môi trường vận hành thay đổi. Hoạt động này kết hợp rationale ban đầu với evidence hiện tại như metrics, test, incident, feedback và cost để quyết định giữ, điều chỉnh hoặc thay thế.
+Decision reviews help a DSL project confirm that architectural and language choices remain fit as users, workloads, backends, security requirements, and operational environments evolve. The activity combines initial rationale with current evidence—such as metrics, tests, incidents, feedback, and costs—to decide whether to keep, adjust, or replace.
 
-Một quy trình tốt không tìm người chịu lỗi cho quyết định cũ. Nó kiểm tra giả định, nhận diện hệ quả và residual risk, ghi lại kết quả trong ADR, rồi giao action có owner và evidence. Các quyết định khó đảo ngược hoặc ảnh hưởng public contract cần được xem xét kỹ hơn; quyết định nhỏ và reversible có thể được đánh giá nhanh hơn.
+A sound process does not hunt for someone to blame for past decisions. It tests assumptions, identifies consequences and residual risks, records outcomes in ADRs, and assigns actions with owners and evidence. Hard-to-reverse decisions or those impacting public contracts merit deeper review; small, reversible decisions can be assessed more quickly.
 
-Khi review được thực hiện định kỳ và theo trigger, nhóm tránh duy trì kiến trúc chỉ vì thói quen hoặc sunk cost. DSL có thể tiếp tục phát triển mà vẫn giữ được lý do thiết kế, compatibility và khả năng vận hành lâu dài.
+When reviews run both periodically and on triggers, teams avoid maintaining architecture out of habit or sunk cost. The DSL can continue evolving while preserving design rationale, compatibility, and long-term operability.

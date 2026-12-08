@@ -1,26 +1,26 @@
-# Resolution strategy, force và phạm vi tác động
+# Resolution Strategy, Force, and Scope of Impact
 
-**Chủ đề:** Build Tool Gradle  
-**Nhóm kiến thức:** Phân giải dependency
+**Topic:** Gradle Build Tool  
+**Knowledge Area:** Dependency Resolution
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **dependency declaration** (yêu cầu một dependency) với **dependency resolution** (Gradle chọn component, version, variant và artifact thực tế).
-2. Hiểu **ResolutionStrategy** thuộc về từng **Configuration**, không phải một thiết lập tự động áp dụng cho mọi project hoặc mọi classpath.
-3. Giải thích **resolutionStrategy.force(...)** ép version của một module khi graph có yêu cầu đến module đó, kể cả khi yêu cầu nằm ở dependency bắc cầu.
-4. Phân tích phạm vi và hệ quả khi đặt rule trên runtimeClasspath, compileClasspath, testRuntimeClasspath, configurations.configureEach và từng subproject.
-5. So sánh force với **eachDependency/useVersion**, **dependency constraints** (strictly/prefer), **failOnVersionConflict**, **component selection**, **dependency substitution**, **locking** và **verification**.
-6. Chạy dự án **Gradle Groovy DSL + Java 17** để thấy cùng một module có thể được chọn phiên bản khác ở compileClasspath và runtimeClasspath.
-7. Dùng **dependencies** và **dependencyInsight** để xác nhận phiên bản được yêu cầu, được chọn, lý do như **Forced**; không dự đoán kết quả chỉ từ một dòng trong build.gradle.
-8. Nhận diện trường hợp force gây rủi ro về **binary compatibility, security, reproducibility** và library publication.
+1. Distinguish **dependency declaration** (requesting a dependency) from **dependency resolution** (Gradle selecting the actual component, version, variant, and artifact).
+2. Understand that **ResolutionStrategy** belongs to each individual **Configuration**, not a setting automatically applied to every project or every classpath.
+3. Explain that **resolutionStrategy.force(...)** forces a module's version when the graph has a request for that module, even when the request comes from a transitive dependency.
+4. Analyze the scope and consequences of placing rules on runtimeClasspath, compileClasspath, testRuntimeClasspath, configurations.configureEach, and individual subprojects.
+5. Compare force with **eachDependency/useVersion**, **dependency constraints** (strictly/prefer), **failOnVersionConflict**, **component selection**, **dependency substitution**, **locking**, and **verification**.
+6. Run a **Gradle Groovy DSL + Java 17** project demonstrating that the same module can resolve to different versions on compileClasspath and runtimeClasspath.
+7. Use **dependencies** and **dependencyInsight** to confirm requested versions, selected versions, and reasons like **Forced**—without predicting outcomes from a single line in build.gradle.
+8. Identify scenarios where force introduces risks to **binary compatibility, security, reproducibility**, and library publication.
 
-**Ý chính:** Force là **quy tắc phân giải phiên bản trong một configuration**, không phải cách thêm dependency. Một rule ép version có thể tác động đến direct lẫn transitive requests trong graph được resolve nhưng không tự thay đổi project khác, classpath khác, các phiên bản thực sự có sẵn trong repository hay binary compatibility của thư viện.
+**Key takeaway:** Force is a **version resolution rule within a configuration**, not a way to add a dependency. A version-forcing rule can affect both direct and transitive requests in the resolved graph, but it does not automatically alter other projects, other classpaths, which versions actually exist in repositories, or library binary compatibility.
 
-## 1. Từ khai báo dependency đến kết quả resolution
+## 1. From Dependency Declaration to Resolution Result
 
-Khi viết:
+When you write:
 
 ~~~groovy
 dependencies {
@@ -28,47 +28,47 @@ dependencies {
 }
 ~~~
 
-bạn chỉ yêu cầu Commons Lang phiên bản 3.12.0. Nếu một dependency khác yêu cầu Commons Lang 3.14.0, Gradle phải xác định cuối cùng compiler/JVM sẽ nhìn thấy version nào. Đó là **dependency resolution**.
+you are only requesting Commons Lang version 3.12.0. If another dependency requests Commons Lang 3.14.0, Gradle must decide which version the compiler/JVM will ultimately see. That is **dependency resolution**.
 
 ~~~text
 implementation 'org.apache.commons:commons-lang3:3.12.0'
     |
-    +-- Một dependency khác yêu cầu 3.14.0
+    +-- Another dependency requests 3.14.0
     |
     v
 Resolvable configuration: compileClasspath / runtimeClasspath
     |
-    +-- Đọc direct + transitive requests
-    +-- Áp dụng version constraints, rich versions và resolution rules
-    +-- Xử lý conflicts và chọn component/variant
-    +-- Xác định artifact/file thực tế
+    +-- Read direct + transitive requests
+    +-- Apply version constraints, rich versions, and resolution rules
+    +-- Handle conflicts and select component/variant
+    +-- Determine actual artifacts/files
     |
     v
-Classpath cuối cùng của Java compiler hoặc JVM
+Final classpath for Java compiler or JVM
 ~~~
 
-Với hai yêu cầu phiên bản 3.12.0 và 3.14.0 đơn giản, không có rule/constraint khác, Gradle bình thường sẽ chọn **3.14.0**. Nhưng đừng tuyệt đối hóa quy tắc “lúc nào cũng chọn version lớn nhất”: strict constraints, rejects, platforms, variants, capabilities hoặc rules có thể làm kết quả khác đi, kể cả thất bại.
+With two plain version requests 3.12.0 and 3.14.0 and no other rules or constraints, Gradle normally selects **3.14.0**. However, do not absolutize the rule “always picks the highest version”: strict constraints, rejects, platforms, variants, capabilities, or rules can change the outcome, including causing failure.
 
-### 1.1. Thuật ngữ phải phân biệt
+### 1.1. Terms to Distinguish
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| **Requested version** | Phiên bản được một nhánh dependency graph yêu cầu |
-| **Selected version** | Phiên bản cuối Gradle chọn cho một module trong **graph cụ thể** |
-| **Direct dependency** | Yêu cầu khai báo trực tiếp trong build |
-| **Transitive dependency** | Yêu cầu xuất phát từ metadata của dependency khác |
-| **Version conflict** | Có các yêu cầu version cạnh tranh cho một module |
-| **Resolution rule** | Rule thay đổi/can thiệp quá trình chọn dependency, chẳng hạn force |
-| **Variant-aware resolution** | Chọn đúng variant dựa trên attributes của consumer; không chỉ chọn version |
-| **Artifact resolution** | Lấy JAR/file tương ứng với component/variant được chọn |
+| **Requested version** | Version requested by a branch of the dependency graph |
+| **Selected version** | Final version chosen by Gradle for a module in a **specific graph** |
+| **Direct dependency** | Request declared directly in the build |
+| **Transitive dependency** | Request originating from another dependency's metadata |
+| **Version conflict** | Competing version requests exist for the same module |
+| **Resolution rule** | Rule altering/intervening in dependency selection, such as force |
+| **Variant-aware resolution** | Selecting the right variant based on consumer attributes; not just version selection |
+| **Artifact resolution** | Retrieving the JAR/files corresponding to the selected component/variant |
 
-Dependency resolution **không phải** hành động tải lại mọi file JAR. Resolution xây graph và chọn component/variant; artifact sau đó có thể được lấy từ cache hoặc repository. Force chọn version không tự tạo artifact chưa được publish.
+Dependency resolution is **not** the act of re-downloading every JAR file. Resolution constructs the graph and selects components/variants; artifacts can subsequently come from the cache or repositories. Forcing a version does not create an unpublished artifact.
 
-## 2. ResolutionStrategy được đặt ở đâu?
+## 2. Where Is ResolutionStrategy Configured?
 
-Mỗi Gradle project có **ConfigurationContainer** riêng. Một Configuration có **ResolutionStrategy** để chỉ đạo việc resolve graph của chính configuration đó.
+Each Gradle project has its own **ConfigurationContainer**. A Configuration has a **ResolutionStrategy** to direct how that configuration's graph is resolved.
 
-Ví dụ trong build.gradle của Java application:
+Example in a Java application's build.gradle:
 
 ~~~groovy
 configurations.named('runtimeClasspath') {
@@ -78,24 +78,24 @@ configurations.named('runtimeClasspath') {
 }
 ~~~
 
-Đọc chính xác:
+Read this accurately:
 
-- configurations.named('runtimeClasspath') chọn **runtimeClasspath của project đang cấu hình**.
-- resolutionStrategy.force(...) ép version module khớp group/name trong **graph runtimeClasspath được resolve**.
-- Nếu không có request đến Commons Lang trong graph, force **không tự thêm Commons Lang**.
-- Rule này không tự thay đổi compileClasspath, testRuntimeClasspath, compileClasspath của :core hoặc dependency graph của Gradle plugins.
+- configurations.named('runtimeClasspath') selects **runtimeClasspath of the project being configured**.
+- resolutionStrategy.force(...) forces the version of a module matching group/name in the **resolved runtimeClasspath graph**.
+- If there is no request for Commons Lang in the graph, force **does not add Commons Lang**.
+- This rule does not automatically alter compileClasspath, testRuntimeClasspath, :core's compileClasspath, or the Gradle plugins' dependency graph.
 
-### 2.1. Ba vai trò configuration
+### 2.1. Three Configuration Roles
 
-| Vai trò | Ví dụ | Chức năng |
+| Role | Examples | Function |
 |---|---|---|
-| **Declarable/dependency scope** | implementation, runtimeOnly, testImplementation | Bucket dùng khai báo dependency |
-| **Resolvable** | compileClasspath, runtimeClasspath, testRuntimeClasspath | Dùng giải quyết graph, lấy artifacts cho task |
-| **Consumable** | apiElements, runtimeElements từ java-library | Variant xuất cho project/consumer khác |
+| **Declarable/dependency scope** | implementation, runtimeOnly, testImplementation | Bucket used to declare dependencies |
+| **Resolvable** | compileClasspath, runtimeClasspath, testRuntimeClasspath | Used to resolve graphs and retrieve artifacts for tasks |
+| **Consumable** | apiElements, runtimeElements from java-library | Variants exposed to other projects/consumers |
 
-**Quan trọng:** Việc một configuration extendsFrom(implementation) để nhận dependencies **không đồng nghĩa ResolutionStrategy của implementation sẽ tự chuyển sang các configuration resolve**. Nếu muốn ảnh hưởng compile/runtime classpaths, nhắm trực tiếp các resolvable configurations hoặc định nghĩa một chính sách bao phủ chúng.
+**Important:** The fact that a configuration extendsFrom(implementation) to inherit dependencies **does not mean implementation's ResolutionStrategy automatically transfers to resolving configurations**. To affect compile/runtime classpaths, target the resolvable configurations directly or define a policy covering them.
 
-### 2.2. Scope chính xác: một configuration
+### 2.2. Exact Scope: One Configuration
 
 ~~~groovy
 plugins {
@@ -109,9 +109,9 @@ configurations.named('runtimeClasspath') {
 }
 ~~~
 
-Khi :app:run resolve runtimeClasspath, rule có tác dụng. Nhưng :app:compileJava dùng compileClasspath, nên **không tự nhận** force này. Nếu code compile với API mới của Commons Lang nhưng app chạy phiên bản cũ hơn, có thể gặp lỗi ABI ở runtime.
+When :app:run resolves runtimeClasspath, the rule takes effect. However, :app:compileJava uses compileClasspath, so it **does not automatically inherit** this force. If code compiles against a newer Commons Lang API while the app runs an older version, ABI errors can occur at runtime.
 
-### 2.3. Scope rộng: mọi configuration của một project
+### 2.3. Broad Scope: All Configurations of One Project
 
 ~~~groovy
 configurations.configureEach {
@@ -121,13 +121,13 @@ configurations.configureEach {
 }
 ~~~
 
-Rule được gắn cho các configurations trong **project chứa đoạn build.gradle**. Chúng có thể gồm compileClasspath, runtimeClasspath, testRuntimeClasspath, annotationProcessor và configurations khác do plugin tạo. Nó **không có nghĩa tất cả graph bị resolve ngay**, cũng **không tự áp dụng cho subprojects**.
+The rule is attached to configurations within the **project containing that build.gradle**. These may include compileClasspath, runtimeClasspath, testRuntimeClasspath, annotationProcessor, and other plugin-created configurations. It **does not mean all graphs are resolved immediately**, nor does it **automatically apply to subprojects**.
 
-configureEach là cách cấu hình lazy phù hợp hơn so với eager configurations.all { ... } trong nhiều trường hợp. Nhưng **lazy không làm scope hẹp đi**: một rule rộng vẫn có thể ảnh hưởng các công cụ code generation và tests nếu những graphs đó chứa cùng module.
+configureEach is a more appropriate lazy way to configure than eager configurations.all { ... } in many cases. Yet **laziness does not narrow scope**: a broad rule can still affect code-generation tools and tests if those graphs include the same module.
 
-### 2.4. Scope nhiều project
+### 2.4. Multi-Project Scope
 
-Giả sử:
+Suppose:
 
 ~~~text
 root
@@ -136,7 +136,7 @@ root
 └── :tool
 ~~~
 
-Nếu **app/build.gradle** có:
+If **app/build.gradle** contains:
 
 ~~~groovy
 configurations.configureEach {
@@ -146,15 +146,15 @@ configurations.configureEach {
 }
 ~~~
 
-chỉ configurations **của app** được cấu hình. Khi app resolve một graph chứa transitive Commons Lang từ core, rule **trong graph app** có thể ép transitive version. Nhưng khi Gradle biên dịch core với :core:compileClasspath, force của app **không điều khiển graph compile độc lập của core**.
+only **app's** configurations are configured. When app resolves a graph containing transitive Commons Lang from core, the rule **within app's graph** can force the transitive version. Yet when Gradle compiles core with :core:compileClasspath, app's force **does not control core's independent compile graph**.
 
-Tương tự, đoạn configurations.configureEach trong **root build.gradle** chỉ cấu hình root configurations, không tự cấu hình :app hay :core. Khi nhiều project cần cùng chính sách, nên đóng gói vào **convention plugin** và áp dụng có chủ đích cho từng project.
+Similarly, configurations.configureEach in **root build.gradle** only configures root's configurations—it does not automatically configure :app or :core. When multiple projects share a policy, package it into a **convention plugin** and apply it deliberately to each project.
 
-Không nên dùng allprojects/subprojects để ép phiên bản cho toàn build theo thói quen. Cách này làm các module phụ thuộc vào cấu hình chéo, giảm tính độc lập và có thể gây vấn đề với isolated projects/configuration cache.
+Do not use allprojects/subprojects out of habit to force versions build-wide. That couples modules via cross-configuration, reduces isolation, and can cause issues with isolated projects/configuration cache.
 
-### 2.5. Test, annotation processor và plugins
+### 2.5. Tests, Annotation Processors, and Plugins
 
-Java plugin tạo nhiều resolvable configurations, ví dụ:
+The Java plugin creates multiple resolvable configurations, for example:
 
 ~~~text
 compileClasspath
@@ -164,11 +164,11 @@ testRuntimeClasspath
 annotationProcessor
 ~~~
 
-Runtime force của application không tự có trong testRuntimeClasspath hoặc annotationProcessor. Muốn kiểm tra test, hãy xem **đúng testRuntimeClasspath**. Ngoài ra, Gradle plugins được resolve thông qua plugin management/buildscript classpath riêng; force tại runtimeClasspath của ứng dụng **không** sửa lỗi tải Gradle plugin hay version của Gradle Wrapper.
+The application's runtime force is not automatically present in testRuntimeClasspath or annotationProcessor. To inspect tests, check **testRuntimeClasspath specifically**. Furthermore, Gradle plugins are resolved via separate plugin management/buildscript classpaths; forcing on the application's runtimeClasspath **does not** fix Gradle plugin downloads or the Gradle Wrapper version.
 
-## 3. force(...) làm gì và không làm gì?
+## 3. What Does force(...) Do and Not Do?
 
-### 3.1. Cú pháp và cách áp dụng
+### 3.1. Syntax and Usage
 
 ~~~groovy
 configurations.named('runtimeClasspath') {
@@ -178,7 +178,7 @@ configurations.named('runtimeClasspath') {
 }
 ~~~
 
-Version được ép theo tọa độ group:name:version. API cũng nhận nhiều notations:
+The version is forced by group:name:version coordinates. The API also accepts multiple notations:
 
 ~~~groovy
 configurations.named('runtimeClasspath') {
@@ -189,38 +189,38 @@ configurations.named('runtimeClasspath') {
 }
 ~~~
 
-Đây là ví dụ hai rules; **nó không làm thư viện thứ hai xuất hiện** nếu runtime graph không yêu cầu commons-io.
+This illustrates two rules; **it does not cause the second library to appear** if the runtime graph never requests commons-io.
 
-Force có thể ép phiên bản **thấp hơn** phiên bản mà conflict resolution bình thường chọn, ví dụ graph yêu cầu Commons Lang 3.12.0 và 3.14.0 nhưng runtime bị ép 3.12.0. Đây là quyết định cần được kiểm thử kỹ nếu code/thư viện khác từng biên dịch với bản mới.
+Force can push a version **lower** than what conflict resolution would normally select—for instance, the graph requests Commons Lang 3.12.0 and 3.14.0 while runtime is forced to 3.12.0. This decision requires careful testing if code or other libraries were compiled against the newer release.
 
-### 3.2. Những giới hạn quan trọng
+### 3.2. Important Limitations
 
-Force **không**:
-1. Khai báo một dependency mới.
-2. Thêm transitive dependency vốn không tồn tại trong metadata/graph.
-3. Tạo module hoặc version không có trong Maven/Ivy repository.
-4. Sửa method signatures, class bytecode hoặc bảo đảm binary compatibility.
-5. Tự đồng bộ compileClasspath và runtimeClasspath nếu chỉ đặt trên một trong hai.
-6. Áp dụng ngầm cho mọi subproject, included build, plugin classpath hoặc test configuration.
-7. Tự được publish như dependency constraint để consumer bên ngoài nhận chính sách.
-8. Bật dependency locking hoặc dependency verification.
-9. Xử lý trùng class giữa hai file dependencies không có module identity.
-10. Thay đổi version của Gradle Wrapper, JDK hoặc toolchain.
+Force **does not**:
+1. Declare a new dependency.
+2. Add a transitive dependency that does not exist in metadata/graph.
+3. Create a module or version missing from Maven/Ivy repositories.
+4. Rewrite method signatures, class bytecode, or guarantee binary compatibility.
+5. Automatically align compileClasspath and runtimeClasspath if set on only one of them.
+6. Apply implicitly to all subprojects, included builds, plugin classpaths, or test configurations.
+7. Publish itself as a dependency constraint for external consumers to receive the policy.
+8. Enable dependency locking or dependency verification.
+9. Resolve duplicate classes between two file dependencies lacking module identity.
+10. Change the Gradle Wrapper, JDK, or toolchain version.
 
-### 3.3. Force và forcedModules
+### 3.3. Force vs. forcedModules
 
-Gradle phân biệt thao tác **thêm** và **thay danh sách** modules bị ép:
+Gradle distinguishes **appending** from **replacing the list** of forced modules:
 
 ~~~groovy
 configurations.named('runtimeClasspath') {
-    // Thêm một module vào danh sách forced modules.
+    // Append a module to the forced modules list.
     resolutionStrategy.force(
         'org.apache.commons:commons-lang3:3.12.0'
     )
 }
 ~~~
 
-Dạng thay toàn bộ forced modules:
+Form replacing the entire forced modules list:
 
 ~~~groovy
 configurations.named('runtimeClasspath') {
@@ -230,41 +230,41 @@ configurations.named('runtimeClasspath') {
 }
 ~~~
 
-Hai đoạn là **lựa chọn thay thế**, không cần đặt đồng thời. force(...) có thể được gọi nhiều lần để thêm modules; gán forcedModules thay danh sách đang có, do đó có thể loại các force khác từng được plugin đăng ký. Chỉ dùng khi hiểu rõ ownership của resolution policy.
+These two snippets are **alternatives**; do not place both at once. force(...) can be called multiple times to add modules; assigning forcedModules replaces the existing list and can therefore wipe out other forces registered by plugins. Use it only when you clearly own the resolution policy.
 
-### 3.4. Strict version không phải lúc nào thắng force
+### 3.4. Strict Versions Do Not Always Beat Force
 
-Tài liệu Gradle hiện đại nêu rõ resolutionStrategy.force(...) **có thể override một dependency constraint strictly** trong graph, kể cả chọn version ngoài range mà strictly cho phép. A dependency resolve rule dạng eachDependency/useVersion cũng có thể override strictly.
+Modern Gradle documentation clearly states that resolutionStrategy.force(...) **can override a strictly dependency constraint** in the graph, even picking a version outside the range permitted by strictly. A dependency resolve rule such as eachDependency/useVersion can also override strictly.
 
-Vì vậy:
-- **strictly** biểu thị yêu cầu version như một **rich version constraint** trong dependency graph.
-- **force** là một lựa chọn ép **ở mức resolution strategy của consumer configuration**.
-- Đừng khẳng định một dependency đã strictly thì tuyệt đối không thể bị consumer thay version bằng resolution strategy.
-- Việc Gradle chọn xong phiên bản ép không bảo đảm mã vẫn chạy được.
+Therefore:
+- **strictly** expresses a version requirement as a **rich version constraint** inside the dependency graph.
+- **force** is a forcing choice **at the consumer configuration's resolution strategy level**.
+- Never claim a dependency marked strictly can absolutely never have its version overridden by a consumer's resolution strategy.
+- Gradle successfully selecting a forced version does not guarantee the code will still run.
 
-Trong build logic dài hạn, ưu tiên constraints/strictly để mô tả version intent và khả năng publish metadata; dành force cho trường hợp cần override có lý do.
+In long-term build logic, prefer constraints/strictly to express version intent and metadata publishability; reserve force for justified overrides.
 
-## 4. So sánh force với các cơ chế khác
+## 4. Comparing Force with Other Mechanisms
 
-| Công cụ | Mục đích | Lưu ý quan trọng |
+| Tool | Purpose | Important Caveat |
 |---|---|---|
-| **force('g:m:v')** | Ép module g:m chọn version v | Local resolution rule của configuration |
-| **eachDependency { useVersion(...) }** | Biến đổi version của requests khớp điều kiện | Có thể xử lý cả transitive requests |
-| **dependency constraints** | Biểu đạt yêu cầu/ràng buộc version trong graph | Có thể publish qua Gradle Module Metadata |
-| **strictly('v')** | Chỉ chấp nhận một version/range phù hợp trong graph | Có thể bị local resolution strategy override |
-| **prefer('v')** | Mong muốn version nhưng không bắt buộc | Yêu cầu/constraint mạnh hơn có thể thắng |
-| **reject('v')** | Loại version không phù hợp | Có thể làm resolution fail khi không có candidate |
-| **failOnVersionConflict()** | Báo lỗi khi graph có version conflict | Phát hiện, không chọn giúp version |
-| **componentSelection** | Reject candidates dựa trên quy tắc | Ví dụ chặn phiên bản bị lỗi |
-| **dependencySubstitution** | Thay component/module/project request | Có thể thay identity, không chỉ version |
-| **preferProjectModules()** | Ưu tiên project components trong trường hợp tranh chấp | Hữu ích với một số multi/composite builds |
-| **dependency locking** | Ghi những versions đã resolve để tái lập | Lock state cần quản lý và cập nhật |
-| **dependency verification** | Xác minh checksum/signature metadata/artifacts | Không thay việc chọn version |
-| **enforcedPlatform** | Ép constraints mạnh từ platform | Có ảnh hưởng metadata/consumer, cần thận trọng |
+| **force('g:m:v')** | Forces module g:m to select version v | Local resolution rule on the configuration |
+| **eachDependency { useVersion(...) }** | Transforms requested versions matching a condition | Can handle transitive requests too |
+| **dependency constraints** | Expresses version requirements/constraints in the graph | Publishable via Gradle Module Metadata |
+| **strictly('v')** | Accepts only a matching version/range in the graph | Can be overridden by local resolution strategy |
+| **prefer('v')** | Prefers a version without mandating it | Stronger requests/constraints can win |
+| **reject('v')** | Excludes unsuitable versions | Can fail resolution if no candidate remains |
+| **failOnVersionConflict()** | Fails when the graph has version conflicts | Detects conflicts; does not choose a version |
+| **componentSelection** | Rejects candidates based on rules | E.g., blocking buggy releases |
+| **dependencySubstitution** | Replaces a component/module/project request | Can change identity, not just version |
+| **preferProjectModules()** | Prefers project components in disputes | Useful in some multi/composite builds |
+| **dependency locking** | Records resolved versions for reproducibility | Lock state must be managed and updated |
+| **dependency verification** | Verifies metadata/artifact checksums/signatures | Does not replace version selection |
+| **enforcedPlatform** | Enforces platform constraints strongly | Affects metadata/consumers; use with care |
 
 ### 4.1. eachDependency/useVersion
 
-Ví dụ đặt rule có điều kiện trên một configuration:
+Example placing a conditional rule on a configuration:
 
 ~~~groovy
 configurations.named('runtimeClasspath') {
@@ -272,22 +272,22 @@ configurations.named('runtimeClasspath') {
         if (details.requested.group == 'org.apache.commons' &&
             details.requested.name == 'commons-lang3') {
             details.useVersion('3.12.0')
-            details.because('Tái hiện môi trường đã kiểm thử')
+            details.because('Reproduce tested environment')
         }
     }
 }
 ~~~
 
-- Rule xem từng dependency request được resolve, kể cả transitive.
-- details.requested chứa thông tin group/name/version yêu cầu.
-- useVersion thay **version của request** theo điều kiện; version cuối vẫn chịu ảnh hưởng tổng graph và rules liên quan.
-- because cung cấp lý do giúp dependencyInsight dễ hiểu.
+- The rule inspects each dependency request being resolved, including transitive ones.
+- details.requested holds the requested group/name/version.
+- useVersion changes the **request's version** conditionally; the final version still depends on the overall graph and related rules.
+- because provides a reason that makes dependencyInsight easier to read.
 
-**Khác với force:** eachDependency có điều kiện chi tiết trên requests; force khai báo module/version cần ép trong configuration. Khi nhiều force/eachDependency/substitutions cùng áp dụng, đừng suy đoán thứ tự thắng-thua chỉ bằng vị trí dòng code. Kiểm chứng resolved graph và giản lược các rules mâu thuẫn.
+**Difference from force:** eachDependency allows fine-grained conditions on requests; force declares modules/versions to force on the configuration. When multiple force/eachDependency/substitution rules apply together, do not guess who wins purely from source line order. Verify the resolved graph and simplify conflicting rules.
 
-### 4.2. Dependency constraint với strictly
+### 4.2. Dependency Constraint with strictly
 
-Một cách khác để đặt version intent:
+Another way to express version intent:
 
 ~~~groovy
 dependencies {
@@ -298,15 +298,15 @@ dependencies {
             version {
                 strictly('3.12.0')
             }
-            because 'Đã xác minh tương thích với phiên bản này'
+            because 'Verified compatible with this version'
         }
     }
 }
 ~~~
 
-Đây là **ví dụ thay thế** force, không chèn nó cùng mọi rule vào bài lab. Constraint không tự thêm module nếu không có yêu cầu đến module ấy; nó tác động cách chọn phiên bản khi module có trong graph. Trong thư viện publish, constraints có thể được ghi vào Gradle Module Metadata.
+This is an **alternative example** to force; do not stack it alongside every other rule in the lab. Constraints do not add a module unless something requests it; they influence version selection when the module is in the graph. In published libraries, constraints can be written to Gradle Module Metadata.
 
-Trong một graph có strict constraints không tương thích, resolution có thể thất bại. Force có thể override chúng nhưng không nên dùng để che điều kiện compatibility mà thư viện đã công bố.
+In a graph with incompatible strict constraints, resolution can fail. Force can override them, though it should not be used to mask compatibility requirements published by a library.
 
 ### 4.3. failOnVersionConflict
 
@@ -316,9 +316,9 @@ configurations.named('runtimeClasspath') {
 }
 ~~~
 
-Khi graph có nhiều phiên bản cạnh tranh theo quy tắc kiểm tra của Gradle, lệnh có thể **fail thay vì tự hòa giải**. Đây là cách phát hiện vấn đề, không phải cách ép chọn 3.12.0 hay 3.14.0.
+When the graph has competing versions under Gradle's checking rules, this **fails instead of silently reconciling**. It is a way to detect issues, not a way to force 3.12.0 or 3.14.0.
 
-Đừng bật global failOnVersionConflict trên tất cả configurations trong dự án lớn rồi coi mọi conflict transitive là sai ngay: nhiều thư viện có các version requests khác nhau mà việc chọn phiên bản phù hợp cần được phân tích cụ thể.
+Do not turn on global failOnVersionConflict across every configuration in a large project and assume every transitive conflict is immediately wrong: many libraries carry differing version requests where appropriate version selection simply needs case-by-case analysis.
 
 ### 4.4. componentSelection
 
@@ -329,14 +329,14 @@ configurations.named('runtimeClasspath') {
             if (selection.candidate.group == 'com.example' &&
                 selection.candidate.module == 'codec' &&
                 selection.candidate.version == '2.0.0') {
-                selection.reject('Phiên bản này bị lỗi')
+                selection.reject('This version is buggy')
             }
         }
     }
 }
 ~~~
 
-Tọa độ com.example chỉ minh họa DSL. Rule này **loại một candidate version**, không hứa có version khác để chọn. Nếu không còn lựa chọn hợp lệ, resolution có thể thất bại.
+The com.example coordinate only illustrates the DSL. This rule **excludes one candidate version**, without promising another version exists to pick. If no valid option remains, resolution can fail.
 
 ### 4.5. dependencySubstitution
 
@@ -345,16 +345,16 @@ configurations.named('runtimeClasspath') {
     resolutionStrategy.dependencySubstitution {
         substitute(module('com.example:legacy-api'))
             .using(module('com.example:new-api:2.0.0'))
-            .because('Thay thế component đã ngừng hỗ trợ')
+            .because('Replace deprecated component')
     }
 }
 ~~~
 
-Đây là **snippet minh họa** với các module giả định. Nó thay một **component request** bằng component khác, có thể đổi group/name, không đơn thuần ép version như force. Composite builds cũng dùng dependency substitution để chuyển từ external module sang project trong included build.
+This is an **illustrative snippet** with hypothetical modules. It replaces a **component request** with another component—potentially changing group/name, rather than merely forcing a version like force. Composite builds also use dependency substitution to switch from external modules to projects in included builds.
 
-### 4.6. Dynamic/changing versions
+### 4.6. Dynamic/Changing Versions
 
-Gradle có thể chặn graph không tái lập:
+Gradle can forbid non-reproducible graphs:
 
 ~~~groovy
 configurations.named('runtimeClasspath') {
@@ -363,25 +363,25 @@ configurations.named('runtimeClasspath') {
 }
 ~~~
 
-Các lựa chọn như 1.+ hoặc latest.release có thể khiến resolved version thay đổi theo repository/time; changing modules còn có thể thay artifact/metadata cùng tọa độ. Force một version của một module **không khóa toàn bộ graph** và không thay cho locking/verification.
+Selectors like 1.+ or latest.release can change the resolved version over time/repositories; changing modules can even change artifacts/metadata under the same coordinate. Forcing one module's version **does not lock the entire graph** and does not replace locking/verification.
 
-## 5. Bài thực hành Java 17: compile dùng 3.14, runtime bị ép 3.12
+## 5. Java 17 Lab: Compile Uses 3.14, Runtime Forced to 3.12
 
-Bài lab độc lập, dùng **Gradle Groovy DSL**, Java 17 và hai versions thật của Apache Commons Lang trên Maven Central. Không dùng thư viện giả định trong mã có thể chạy.
+Standalone lab using **Gradle Groovy DSL**, Java 17, and two real versions of Apache Commons Lang on Maven Central. No hypothetical libraries are used in runnable code.
 
-### 5.1. Cấu trúc dự án
+### 5.1. Project Structure
 
 ~~~text
 resolution-strategy-lab/
 ├── settings.gradle
 ├── build.gradle
-├── gradlew                # tạo bằng Gradle Wrapper
+├── gradlew                # generated by Gradle Wrapper
 ├── gradlew.bat
 ├── gradle/wrapper/...
 └── src/main/java/demo/Main.java
 ~~~
 
-Cần JDK 17 hoặc toolchain 17 được provision đúng, Gradle tương thích với môi trường, và kết nối mạng để resolve Commons Lang khi cache chưa có. Nếu chưa có Wrapper, dùng một Gradle đã cài chạy **gradle wrapper** một lần trong project, sau đó dùng gradlew/gradlew.bat.
+You need JDK 17 or a properly provisioned 17 toolchain, a compatible Gradle environment, and network access to resolve Commons Lang when not already cached. If no Wrapper exists yet, run **gradle wrapper** once with an installed Gradle inside the project, then use gradlew/gradlew.bat.
 
 **settings.gradle**
 
@@ -389,7 +389,7 @@ Cần JDK 17 hoặc toolchain 17 được provision đúng, Gradle tương thíc
 rootProject.name = 'resolution-strategy-lab'
 ~~~
 
-### 5.2. build.gradle đầy đủ
+### 5.2. Complete build.gradle
 
 ~~~groovy
 plugins {
@@ -415,12 +415,12 @@ application {
 }
 
 dependencies {
-    // Cố ý tạo hai yêu cầu tới cùng module để thấy conflict.
+    // Intentionally create two requests to the same module to observe conflict.
     implementation 'org.apache.commons:commons-lang3:3.12.0'
     implementation 'org.apache.commons:commons-lang3:3.14.0'
 }
 
-// CHỈ runtimeClasspath bị ép về 3.12.0.
+// ONLY runtimeClasspath is forced back to 3.12.0.
 configurations.named('runtimeClasspath') {
     resolutionStrategy.force(
         'org.apache.commons:commons-lang3:3.12.0'
@@ -428,7 +428,7 @@ configurations.named('runtimeClasspath') {
 }
 ~~~
 
-Đây là tình huống **cố ý tạo conflict để học**, không phải cách khai báo dependency nên duy trì trong production. Trong build thực tế nên có nguồn quản lý version rõ ràng, constraints/platform/lock khi phù hợp.
+This scenario **intentionally creates a conflict for learning**, not a dependency pattern to keep in production. In real builds, maintain clear version management, constraints/platforms/locks where appropriate.
 
 **src/main/java/demo/Main.java**
 
@@ -448,9 +448,9 @@ public final class Main {
 }
 ~~~
 
-StringUtils.capitalize(String) được hỗ trợ bởi cả Commons Lang 3.12.0 và 3.14.0, nên có thể dùng để quan sát version resolution mà không cố ý gây NoSuchMethodError.
+StringUtils.capitalize(String) is supported by both Commons Lang 3.12.0 and 3.14.0, allowing us to observe version resolution without intentionally triggering NoSuchMethodError.
 
-### 5.3. Chạy app
+### 5.3. Running the App
 
 Linux/macOS:
 
@@ -464,44 +464,44 @@ Windows PowerShell:
 .\gradlew.bat -q run
 ~~~
 
-Đầu ra do **Main.main** in, khi dependencies và toolchain được resolve thành công:
+Output printed by **Main.main**, once dependencies and toolchain resolve successfully:
 
 ~~~text
 message=Gradle
 ~~~
 
-Dòng stdout này **không chứng minh version cuối** vì API được dùng cho kết quả giống nhau trên cả hai versions. Muốn xem version cuối phải dùng Gradle dependency reports.
+This stdout line **does not prove the final version**, because the API used yields the same result in both versions. To observe the final version, use Gradle dependency reports.
 
-### 5.4. So sánh hai classpaths
+### 5.4. Comparing the Two Classpaths
 
 ~~~bash
 ./gradlew dependencies --configuration compileClasspath
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Trong graph đơn giản của lab, kỳ vọng:
+In the lab's simple graph, expect:
 
-| Configuration | Requested versions | Selected version | Lý do chính |
+| Configuration | Requested versions | Selected version | Main reason |
 |---|---|---|---|
-| compileClasspath | 3.12.0 và 3.14.0 | **3.14.0** | Conflict resolution thông thường |
-| runtimeClasspath | 3.12.0 và 3.14.0 | **3.12.0** | resolutionStrategy.force trên runtimeClasspath |
+| compileClasspath | 3.12.0 and 3.14.0 | **3.14.0** | Standard conflict resolution |
+| runtimeClasspath | 3.12.0 and 3.14.0 | **3.12.0** | resolutionStrategy.force on runtimeClasspath |
 
-**Đừng kiểm chứng bằng cách đọc cả hai graph mà chỉ tìm chuỗi 3.12.0:** Gradle report có thể in requested version ở một nhánh cùng ký hiệu chuyển phiên bản; selected version phải được đọc đúng. Format các dòng và lý do có thể thay đổi theo Gradle version.
+**Do not verify by reading both graphs and merely searching for the string 3.12.0:** Gradle reports print requested versions alongside transition arrows; you must read the selected version accurately. Line formatting and reasons may vary across Gradle versions.
 
-### 5.5. dependencyInsight giải thích vì sao
+### 5.5. dependencyInsight Explains Why
 
 ~~~bash
 ./gradlew dependencyInsight --dependency commons-lang3 --configuration compileClasspath
 ./gradlew dependencyInsight --dependency commons-lang3 --configuration runtimeClasspath
 ~~~
 
-Ở compileClasspath, xem version **3.14.0** được chọn do yêu cầu cạnh tranh. Ở runtimeClasspath, xem version **3.12.0** và selection reason như **Forced**. Nếu có nhiều selection reasons, báo cáo có thể hiển thị nhiều lý do cùng lúc.
+On compileClasspath, see version **3.14.0** selected due to competing requests. On runtimeClasspath, see version **3.12.0** and a selection reason such as **Forced**. If multiple selection reasons apply, the report may list multiple reasons at once.
 
-Trong các dự án phức tạp, dependencyInsight quan trọng hơn phỏng đoán từ số dòng implementation, vì selected version còn bị ảnh hưởng bởi constraints, BOM/platform, transitive requests, attributes và custom rules.
+In complex projects, dependencyInsight matters far more than guessing from implementation lines, because selected versions are also shaped by constraints, BOMs/platforms, transitive requests, attributes, and custom rules.
 
-### 5.6. Thí nghiệm A: bỏ force
+### 5.6. Experiment A: Removing Force
 
-Tạm comment hoặc xóa **duy nhất block force** trong ví dụ:
+Temporarily comment out or delete **only the force block** in the example:
 
 ~~~groovy
 // configurations.named('runtimeClasspath') {
@@ -511,24 +511,24 @@ Tạm comment hoặc xóa **duy nhất block force** trong ví dụ:
 // }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew dependencyInsight --dependency commons-lang3 --configuration runtimeClasspath
 ./gradlew -q run
 ~~~
 
-Với graph đơn giản trong lab, runtimeClasspath sẽ chọn **3.14.0** theo conflict resolution bình thường. Main vẫn in:
+With the lab's simple graph, runtimeClasspath will choose **3.14.0** via standard conflict resolution. Main still prints:
 
 ~~~text
 message=Gradle
 ~~~
 
-Khôi phục block force nếu muốn dùng baseline ban đầu. Bạn **không phải** xóa ~/.gradle/caches để thay resolution rule trong build.gradle.
+Restore the force block if you want the initial baseline. You **do not** have to delete ~/.gradle/caches to change a resolution rule in build.gradle.
 
-### 5.7. Thí nghiệm B: chỉ ép compileClasspath
+### 5.7. Experiment B: Forcing Only compileClasspath
 
-Thay rule bằng:
+Replace the rule with:
 
 ~~~groovy
 configurations.named('compileClasspath') {
@@ -538,11 +538,11 @@ configurations.named('compileClasspath') {
 }
 ~~~
 
-Đảm bảo **không còn force trên runtimeClasspath**. Bây giờ compileClasspath chọn **3.12.0** và runtimeClasspath của lab chọn **3.14.0**. Đây là hình ảnh đảo chiều của baseline và chứng minh force gắn với configuration.
+Make sure **no force remains on runtimeClasspath**. Now compileClasspath selects **3.12.0** and the lab's runtimeClasspath selects **3.14.0**. This is the reverse image of the baseline and proves force is bound per configuration.
 
-### 5.8. Thí nghiệm C: ép toàn project
+### 5.8. Experiment C: Forcing the Whole Project
 
-Thay thế bằng:
+Replace with:
 
 ~~~groovy
 configurations.configureEach {
@@ -552,11 +552,11 @@ configurations.configureEach {
 }
 ~~~
 
-Cả compileClasspath và runtimeClasspath của project này sẽ bị ép 3.12.0 nếu module xuất hiện trong graph tương ứng. Nhưng các test/tool configurations khác cũng có thể bị ảnh hưởng. Đừng mặc định “configureEach” nghĩa là “chỉ cấu hình khi chạy run”.
+Both compileClasspath and runtimeClasspath of this project will be forced to 3.12.0 when the module appears in their graphs. However, other test/tool configurations may also be affected. Do not assume “configureEach” means “configure only when running run.”
 
-### 5.9. Thí nghiệm D: ép phiên bản không tồn tại
+### 5.9. Experiment D: Forcing a Nonexistent Version
 
-Chỉ để thấy lỗi, thay version forced bằng:
+Purely to see the failure, change the forced version to:
 
 ~~~groovy
 configurations.named('runtimeClasspath') {
@@ -566,11 +566,11 @@ configurations.named('runtimeClasspath') {
 }
 ~~~
 
-Vì 99.99.99 không có trên repository được sử dụng, khi resolve runtimeClasspath, Gradle sẽ báo không thể tìm module/artifact phù hợp. Force **không tải được phiên bản không tồn tại**. Khôi phục 3.12.0 sau thí nghiệm.
+Because 99.99.99 does not exist in the configured repository, when resolving runtimeClasspath, Gradle will report it cannot find the matching module/artifact. Force **cannot download a nonexistent version**. Restore 3.12.0 after the experiment.
 
-### 5.10. Thí nghiệm E: phát hiện conflict thay vì ép
+### 5.10. Experiment E: Detecting Conflicts Instead of Forcing
 
-Bỏ tất cả force, dùng:
+Remove all forces and use:
 
 ~~~groovy
 configurations.named('runtimeClasspath') {
@@ -578,13 +578,13 @@ configurations.named('runtimeClasspath') {
 }
 ~~~
 
-Hai version requests ở lab tạo conflict rõ ràng; lệnh resolve graph có thể báo lỗi version conflict thay vì tự chọn 3.14.0. Dùng khi bạn muốn phát hiện các nâng phiên bản bất ngờ, không phải khi muốn “đảm bảo chạy 3.12.0”.
+The two version requests in the lab create an explicit conflict; graph resolution can now fail with a version conflict error rather than automatically picking 3.14.0. Use this when you want to catch unexpected version upgrades, not when trying to “ensure 3.12.0 runs.”
 
-**Mỗi thí nghiệm là một phương án thay thế build.gradle.** Không ghép cả force ở compile, force ở runtime, eachDependency, strictly và failOnVersionConflict rồi kỳ vọng kết quả của từng phương án độc lập vẫn đúng.
+**Each experiment is an alternative build.gradle setup.** Do not stack compile force, runtime force, eachDependency, strictly, and failOnVersionConflict all together and expect each individual experiment's outcome to remain intact.
 
-## 6. Scope trong multi-project build: consumer có thể chọn khác producer
+## 6. Scope in Multi-Project Builds: Consumers Can Resolve Differently from Producers
 
-Giả sử:
+Suppose:
 
 ~~~text
 root
@@ -626,77 +626,77 @@ configurations.named('runtimeClasspath') {
 }
 ~~~
 
-Ví dụ giả định settings.gradle đã include('core', 'app') và có JDK/toolchain thích hợp; các đoạn trên là **snippets**, không phải toàn bộ dự án chạy được như lab ở mục 5.
+This example assumes settings.gradle already includes('core', 'app') and an appropriate JDK/toolchain exists; the snippets above are **fragments**, not a complete standalone runnable project like the lab in Section 5.
 
-**Hiểu đúng:**
+**Understand accurately:**
 
-- :core compile bằng compileClasspath của core và có thể chọn Commons Lang **3.14.0**.
-- :app runtimeClasspath chứa những transitive dependencies phù hợp do :core cung cấp.
-- Force của :app runtimeClasspath có thể ép Commons Lang **3.12.0 trong graph runtime của app**.
-- Nó **không sửa** dependency declaration trong core và không ép core:compileClasspath.
-- Một thư viện được biên dịch với method chỉ có ở 3.14.0 có thể bị lỗi khi chạy trên 3.12.0.
+- :core compiles with core's compileClasspath and can select Commons Lang **3.14.0**.
+- :app runtimeClasspath includes relevant transitive dependencies provided by :core.
+- Force on :app runtimeClasspath can force Commons Lang **3.12.0 in app's runtime graph**.
+- It **does not modify** core's dependency declaration and does not force core:compileClasspath.
+- A library compiled against a method only present in 3.14.0 can fail when running on 3.12.0.
 
-Tương tự, :app force không ảnh hưởng graph của module :tool chỉ vì hai modules ở cùng repository. Để áp policy tại nhiều projects, cần cấu hình tại từng project hoặc áp convention plugin chung.
+Similarly, :app's force does not affect module :tool's graph just because both modules live in the same repository. To apply a policy across multiple projects, configure it in each project or apply a shared convention plugin.
 
-## 7. Đổi version trong resolution không đồng nghĩa quản lý version lâu dài
+## 7. Changing Resolution Versions Does Not Equal Long-Term Version Management
 
-### 7.1. Version catalog
+### 7.1. Version Catalog
 
-Version catalog (libs.versions.toml) giúp tập trung những tọa độ/versions **được yêu cầu** trong build script. Nó **không tự** có nghĩa là selected version cuối của một module luôn đúng với một alias trong catalog, vì transitive requests/constraints vẫn tham gia resolution.
+A version catalog (libs.versions.toml) centralizes **requested** coordinates/versions in build scripts. It **does not automatically** ensure the final selected version of a module always matches an alias in the catalog, because transitive requests/constraints still participate in resolution.
 
-### 7.2. Dependency constraints và platform
+### 7.2. Dependency Constraints and Platforms
 
-Constraints biểu đạt yêu cầu phiên bản trong graph. Một Java library có thể publish constraints qua **Gradle Module Metadata** cho consumers của mình. Platform có thể gom constraints tương thích của nhiều modules.
+Constraints express version requirements in the graph. A Java library can publish constraints via **Gradle Module Metadata** to its consumers. A platform can group compatible constraints across multiple modules.
 
-Một **enforcedPlatform** mạnh hơn platform thường và có thể ảnh hưởng consumers; nếu library publish enforcedPlatform, cần đánh giá rất kỹ vì ép phiên bản có thể lan theo dependency graph. Đừng thay một local force bằng enforcedPlatform chỉ vì muốn “force xuyên project” mà chưa hiểu metadata.
+An **enforcedPlatform** is stronger than a regular platform and can affect consumers; if a library publishes an enforcedPlatform, evaluate very carefully because forced versions can propagate down the dependency graph. Do not replace a local force with enforcedPlatform just to “force across projects” without understanding metadata.
 
-### 7.3. Dependency locking
+### 7.3. Dependency Locking
 
-Locking ghi lại resolved versions cho các configurations được quản lý, giúp tái lập graph giữa máy developer và CI. Force một module không thể thay thế việc locking cả dependency graph. Khi thay đổi dependency requirements hoặc forced versions, cần cập nhật lock state theo quy trình có review.
+Locking records resolved versions for managed configurations, keeping graphs reproducible between developer machines and CI. Forcing one module cannot replace locking the whole dependency graph. When changing dependency requirements or forced versions, update lock state through a reviewed process.
 
-### 7.4. Dependency verification
+### 7.4. Dependency Verification
 
-Verification xác thực artifact và metadata theo checksum/signature policy. Force chọn version không chứng minh artifact ấy an toàn hoặc đúng publisher. Đối với supply-chain security, nên dùng repository policy, dependency verification và version upgrade procedures.
+Verification validates artifacts and metadata against checksum/signature policies. Forcing a version does not prove the artifact is safe or from the right publisher. For supply-chain security, use repository policies, dependency verification, and version upgrade procedures.
 
-### 7.5. Version range, dynamic và changing module
+### 7.5. Version Ranges, Dynamic, and Changing Modules
 
-Các yêu cầu như 1.+ hoặc latest.release có thể đổi selected version theo thời điểm/repository. Changing modules có thể giữ version nhưng thay artifact/metadata. Force một version cho một graph không biến mọi yêu cầu khác thành immutable.
+Requests such as 1.+ or latest.release can alter selected versions over time/repositories. Changing modules can retain the same version while changing artifacts/metadata. Forcing one version in one graph does not make every other request immutable.
 
-Nếu mục tiêu là reproducibility, hãy quản lý **cả graph** bằng declarations/constraints/locking/verification, không chỉ force một thư viện.
+If reproducibility is the goal, manage **the entire graph** with declarations/constraints/locking/verification rather than just forcing one library.
 
-## 8. Quy tắc chọn công cụ theo mục tiêu
+## 8. Rules for Choosing Tools by Goal
 
-| Nhu cầu | Giải pháp ưu tiên |
+| Need | Preferred Solution |
 |---|---|
-| Một module thiếu trong graph | Thêm dependency vào configuration phù hợp |
-| Hai phiên bản cạnh tranh, chưa biết cái nào đúng | dependencies + dependencyInsight |
-| Cần fail ngay khi conflict xuất hiện | failOnVersionConflict() |
-| Cần hạ một module transitive trong một runtime graph để debug | force(...) **hẹp theo configuration** |
-| Version thuộc public library contract | Dependency constraints/strictly/platform phù hợp |
-| Muốn kiểm soát toàn bộ versions đã resolve trên CI | Dependency locking |
-| Muốn kiểm tra artifact đúng checksum | Dependency verification |
-| Muốn loại một module/version lỗi | Constraints/reject hoặc componentSelection khi phù hợp |
-| Muốn đổi group/name/module khác | dependencySubstitution / module replacement |
-| Muốn đổi external module thành source project | Project dependency hoặc composite build/substitution |
-| Muốn compile và runtime chọn cùng version | Quản lý declarations/constraints trên **các graph liên quan**, kiểm tra cả hai |
-| Muốn fix plugin resolution | Kiểm tra pluginManagement/buildscript classpath; không sửa app runtime force |
+| A module is missing from the graph | Add the dependency to the right configuration |
+| Two versions compete and you don't know which is right | dependencies + dependencyInsight |
+| Need to fail immediately when a conflict appears | failOnVersionConflict() |
+| Need to downgrade a transitive module in one runtime graph to debug | **configuration-scoped** force(...) |
+| Version belongs to a public library contract | Appropriate dependency constraints/strictly/platform |
+| Want to control all resolved versions in CI | Dependency locking |
+| Want to verify artifact checksums | Dependency verification |
+| Want to exclude a buggy module/version | Constraints/reject or componentSelection where suitable |
+| Want to swap to a different group/name/module | dependencySubstitution / module replacement |
+| Want to swap an external module for a source project | Project dependency or composite build/substitution |
+| Want compile and runtime to choose the same version | Manage declarations/constraints across **relevant graphs** and check both |
+| Want to fix plugin resolution | Check pluginManagement/buildscript classpath; do not edit app runtime force |
 
-**Khuyến nghị:** Force chỉ nên là **một quyết định rõ lý do**, có phạm vi, có kiểm chứng và có kế hoạch gỡ bỏ nếu dùng làm workaround.
+**Recommendation:** Force should only be an **explicitly justified decision**, scoped, verified, and paired with a removal plan if used as a workaround.
 
-## 9. Chẩn đoán bằng công cụ Gradle
+## 9. Diagnosing with Gradle Tools
 
-### 9.1. Quy trình tối thiểu
+### 9.1. Minimal Workflow
 
-1. Xác định project và task lỗi: compileJava, run, test hoặc custom task.
-2. Tìm **resolvable configuration** task sử dụng.
-3. Chạy dependencies --configuration ... cho đúng project/configuration.
-4. Chạy dependencyInsight của module nghi vấn; xem **requested → selected** và selection reason.
-5. Đọc force/eachDependency/strictly/platform/lock đang áp lên graph đó.
-6. Xác minh version được chọn thực sự tồn tại trong repositories.
-7. Kiểm thử binary compatibility nếu runtime thấp hơn compile.
-8. Thu hẹp/gỡ rule sau khi đã chữa nguyên nhân gốc.
+1. Identify the failing project and task: compileJava, run, test, or custom task.
+2. Find the **resolvable configuration** used by the task.
+3. Run dependencies --configuration ... for the right project/configuration.
+4. Run dependencyInsight for the suspect module; inspect **requested → selected** and selection reasons.
+5. Read any force/eachDependency/strictly/platform/lock applied to that graph.
+6. Verify the selected version actually exists in repositories.
+7. Test binary compatibility if runtime is lower than compile.
+8. Narrow or remove the rule once the root cause is fixed.
 
-### 9.2. Lệnh một project
+### 9.2. Single-Project Commands
 
 ~~~bash
 ./gradlew dependencies --configuration compileClasspath
@@ -706,7 +706,7 @@ Nếu mục tiêu là reproducibility, hãy quản lý **cả graph** bằng dec
 ./gradlew -q run
 ~~~
 
-### 9.3. Lệnh multi-project
+### 9.3. Multi-Project Commands
 
 ~~~bash
 ./gradlew :core:dependencies --configuration compileClasspath
@@ -715,180 +715,180 @@ Nếu mục tiêu là reproducibility, hãy quản lý **cả graph** bằng dec
 ./gradlew :app:dependencies --configuration testRuntimeClasspath
 ~~~
 
-Không lấy :core:compileClasspath làm bằng chứng rằng :app:runtimeClasspath sẽ chọn cùng version. Chúng là hai graphs có thể chịu resolution rules khác nhau.
+Do not take :core:compileClasspath as proof that :app:runtimeClasspath selects the same version. They are two separate graphs that can be governed by different resolution rules.
 
-### 9.4. Phân biệt với command-line flags
+### 9.4. Distinguishing from Command-Line Flags
 
-- **--refresh-dependencies** yêu cầu Gradle kiểm tra lại dependency metadata/artifacts trong những trường hợp phù hợp; nó **không xóa** force trong build.gradle.
-- **--rerun-tasks** buộc tasks thực thi lại và bỏ qua một số tối ưu cho task execution; nó **không thay** selected version do force.
-- **--offline** yêu cầu resolve bằng cache cục bộ khi có thể; nếu forced version chưa có trong cache, có thể thất bại.
-- **clean** xóa build outputs được task clean quản lý; nó không sửa force rule hoặc tự thay versions của graph.
+- **--refresh-dependencies** asks Gradle to revalidate dependency metadata/artifacts where applicable; it **does not remove** force from build.gradle.
+- **--rerun-tasks** forces tasks to execute again, bypassing task up-to-date optimizations; it **does not alter** the version selected by force.
+- **--offline** resolves using local cache when possible; if the forced version is not cached, it can fail.
+- **clean** deletes build outputs managed by the clean task; it does not modify force rules or automatically change graph versions.
 
-Nếu muốn một version khác, phải sửa dependency declarations/constraints/rules phù hợp, rồi xác minh bằng dependencyInsight.
+If you want a different version, edit the dependency declarations/constraints/rules accordingly, then verify with dependencyInsight.
 
-## 10. Lỗi phổ biến và cách giải quyết
+## 10. Common Errors and How to Solve Them
 
-### Lỗi 1: Force ở implementation nhưng runtimeClasspath không đổi
+### Error 1: Forced on implementation but runtimeClasspath didn't change
 
-**Nguyên nhân:** implementation là bucket khai báo; không nên cho rằng resolutionStrategy trên bucket tự được kế thừa bởi các resolvable configurations.
+**Cause:** implementation is a declarable bucket; do not assume resolutionStrategy on a bucket is automatically inherited by resolvable configurations.
 
-**Cách sửa:** Đặt rule trực tiếp ở runtimeClasspath/compileClasspath hoặc dùng configureEach khi bạn thật sự muốn phạm vi rộng.
+**Fix:** Place the rule directly on runtimeClasspath/compileClasspath or use configureEach when broad scope is genuinely desired.
 
-### Lỗi 2: Force một module nhưng Gradle không tải nó
+### Error 2: Forced a module yet Gradle did not download it
 
-**Nguyên nhân:** Force **không thêm dependency**. Không có request đến module, rule không làm module xuất hiện.
+**Cause:** Force **does not add dependencies**. Without a request for the module, the rule does not make the module appear.
 
-**Cách sửa:** Thêm implementation/runtimeOnly/testImplementation thích hợp hoặc để module được kéo từ transitive graph.
+**Fix:** Add the appropriate implementation/runtimeOnly/testImplementation dependency or let the module enter via the transitive graph.
 
-### Lỗi 3: Force ở root nhưng subproject không bị ép
+### Error 3: Forced at root yet subprojects aren't forced
 
-**Nguyên nhân:** Root và subproject có những Configurations container khác nhau.
+**Cause:** Root and subprojects have separate Configurations containers.
 
-**Cách sửa:** Đặt rule ở đúng project hoặc áp convention plugin cho những subprojects cần chính sách đó.
+**Fix:** Place the rule on the right project or apply a convention plugin to the subprojects that need that policy.
 
-### Lỗi 4: Biên dịch thành công, chạy ném NoSuchMethodError
+### Error 4: Compilation succeeds, runtime throws NoSuchMethodError
 
-**Nguyên nhân có thể:** CompileClasspath chọn version mới nhưng runtimeClasspath bị force xuống bản cũ, hoặc transitive binary yêu cầu API mới.
+**Possible cause:** CompileClasspath picked the newer version while runtimeClasspath was forced to an older one, or a transitive binary requires a newer API.
 
-**Cách sửa:** So sánh selected versions ở compile/runtime, kiểm tra public API/ABI của dependency, chạy integration tests và điều chỉnh constraints/declarations phù hợp. Không coi resolution success là compatibility guarantee.
+**Fix:** Compare selected versions across compile/runtime, check dependency public API/ABI, run integration tests, and adjust constraints/declarations appropriately. Do not treat resolution success as a compatibility guarantee.
 
-### Lỗi 5: Force một version không tồn tại
+### Error 5: Forced a nonexistent version
 
-**Nguyên nhân:** Repository không có module/version hoặc credentials/network/cache không đáp ứng.
+**Cause:** Repository lacks the module/version or credentials/network/cache do not provide it.
 
-**Cách sửa:** Kiểm tra group/name/version, repository, offline status và quyền truy cập; force không thể tạo artifact.
+**Fix:** Check group/name/version, repositories, offline status, and permissions; force cannot synthesize artifacts.
 
-### Lỗi 6: Có strictly nhưng version cuối vẫn bị hạ
+### Error 6: strictly is present yet the final version was still downgraded
 
-**Nguyên nhân:** ResolutionStrategy.force có thể override strictly constraints trong graph.
+**Cause:** ResolutionStrategy.force can override strictly constraints in the graph.
 
-**Cách sửa:** Xem selection reasons và giảm local overrides, kiểm thử compatibility. Với published libraries, ưu tiên constraints/strictly biểu đạt version intent.
+**Fix:** Inspect selection reasons, reduce local overrides, and test compatibility. For published libraries, prefer constraints/strictly to express version intent.
 
-### Lỗi 7: Mỗi module trong build dùng version khác
+### Error 7: Different modules in the build pick different versions
 
-**Nguyên nhân:** ResolutionStrategy thuộc **từng project + configuration**, không phải một graph toàn build.
+**Cause:** ResolutionStrategy belongs to **each project + configuration**, not one build-wide graph.
 
-**Cách sửa:** Rà soát graph của từng consumer, áp convention plugin khi cần, hoặc quản trị chung bằng platform/constraints/locking. Đừng giả định force của một module tác động ngược lại build graph của module khác.
+**Fix:** Audit each consumer's graph, apply a convention plugin when needed, or govern centrally via platform/constraints/locking. Never assume one module's force reaches back into another module's build graph.
 
-### Lỗi 8: Force quá rộng làm hỏng test/annotation processor
+### Error 8: Overly broad force breaks tests or annotation processors
 
-**Nguyên nhân:** configurations.configureEach áp rule cho nhiều configurations hơn dự kiến.
+**Cause:** configurations.configureEach applies the rule to more configurations than expected.
 
-**Cách sửa:** Thu hẹp vào những resolvable configurations cần can thiệp. Kiểm tra dependencyInsight của testRuntimeClasspath/annotationProcessor khi có dấu hiệu lỗi.
+**Fix:** Narrow down to the specific resolvable configurations needing intervention. Inspect dependencyInsight on testRuntimeClasspath/annotationProcessor if signs of trouble appear.
 
-### Lỗi 9: Dùng force để thay com.old:api thành com.new:api
+### Error 9: Using force to replace com.old:api with com.new:api
 
-**Nguyên nhân:** Force chọn **version của một module identity**, không đổi group/name/module.
+**Cause:** Force selects the **version of a single module identity**; it does not change group/name/module.
 
-**Cách sửa:** Dùng dependency substitution hoặc module replacement khi phù hợp.
+**Fix:** Use dependency substitution or module replacement when appropriate.
 
-### Lỗi 10: Library publish nhưng consumer không thấy force
+### Error 10: Library published yet consumers don't see force
 
-**Nguyên nhân:** ResolutionStrategy của build local không được publish như một dependency constraint.
+**Cause:** Local build ResolutionStrategy is not published as a dependency constraint.
 
-**Cách sửa:** Dùng constraints/platform và kiểm tra POM/Gradle Module Metadata từ consumer thực tế.
+**Fix:** Use constraints/platforms and verify POM/Gradle Module Metadata from an actual consumer.
 
-### Lỗi 11: Dùng eachDependency và force chồng nhau
+### Error 11: Overlapping eachDependency and force rules
 
-**Nguyên nhân:** Nhiều resolution rules có thể xử lý cùng requests; kết quả khó suy luận chỉ từ thứ tự văn bản.
+**Cause:** Multiple resolution rules can process the same requests; outcomes become hard to deduce from text order alone.
 
-**Cách sửa:** Loại bỏ rules trùng chức năng, ghi rõ because/rationale và kiểm tra selected version ở dependencyInsight thay vì tự đoán.
+**Fix:** Remove redundant rules, document because/rationale, and inspect selected versions in dependencyInsight instead of guessing.
 
-### Lỗi 12: Rule thêm sau khi configuration đã resolve
+### Error 12: Rule added after configuration was already resolved
 
-**Nguyên nhân:** Build logic khác resolve configuration quá sớm trước khi đăng ký resolution rule.
+**Cause:** Other build logic resolved the configuration prematurely before registering the resolution rule.
 
-**Cách sửa:** Cấu hình rules trước khi resolution xảy ra; tránh eager resolution tại configuration phase và ưu tiên lazy APIs.
+**Fix:** Configure rules before resolution occurs; avoid eager resolution during the configuration phase and prefer lazy APIs.
 
-### Lỗi 13: Cố sửa mọi vấn đề bằng --refresh-dependencies
+### Error 13: Trying to fix everything with --refresh-dependencies
 
-**Nguyên nhân:** Nhầm chuyện cache metadata với chuyện resolution rule chọn version.
+**Cause:** Confusing metadata caching with version-selecting resolution rules.
 
-**Cách sửa:** Chỉ dùng --refresh-dependencies khi nghi metadata cache cần kiểm tra lại; nếu forced version sai, sửa force/constraints.
+**Fix:** Use --refresh-dependencies only when metadata cache revalidation is suspected; if the forced version is wrong, fix force/constraints.
 
-### Lỗi 14: Runtime có hai file JAR chứa cùng class
+### Error 14: Runtime has two JAR files containing the same class
 
-**Nguyên nhân:** File dependencies không có module identity để Gradle version-conflict resolve giống external modules.
+**Cause:** File dependencies lack module identity for Gradle to perform version-conflict resolution like external modules.
 
-**Cách sửa:** Làm sạch classpath, loại JAR trùng và chuyển file dependency thành module có metadata khi khả thi. Force external module không giải quyết mọi duplicate classes.
+**Fix:** Clean up the classpath, remove duplicate JARs, and convert file dependencies to modules with metadata where feasible. Forcing an external module does not solve all duplicate class problems.
 
-## 11. Checklist khi review rule mới
+## 11. Checklist When Reviewing a New Rule
 
-1. Xác định **đúng project** và **đúng configuration** được resolve.
-2. Ghi lại requested và selected versions **trước** khi sửa.
-3. Xác nhận module có trong graph; force không thêm dependency.
-4. Đọc selection reason bằng dependencyInsight.
-5. Xem dependency trực tiếp **và transitive** cùng constraints/variants.
-6. Đánh giá binary compatibility nếu runtime bị ép xuống dưới compile version.
-7. Tránh cấu hình toàn project khi chỉ một runtime graph cần can thiệp.
-8. Dùng constraints/platform cho version intent dài hạn khi phù hợp.
-9. Xem xét locking/verification cho CI/release reproducibility và supply chain.
-10. Đừng nhầm plugin classpath với application classpath.
-11. Kiểm thử compile, run, test và những integration paths thực sự bị ảnh hưởng.
-12. Ghi comment lý do, phiên bản cũ/mới, người phụ trách và thời điểm gỡ workaround.
-13. Xác minh build từ môi trường sạch, không dựa ngẫu nhiên vào cache.
-14. Không thay thế conflict diagnosis bằng một rule force không rõ nguyên nhân.
+1. Identify the **exact project** and **exact configuration** being resolved.
+2. Record requested and selected versions **before** making edits.
+3. Confirm the module is in the graph; force does not add dependencies.
+4. Read the selection reason via dependencyInsight.
+5. Inspect direct **and transitive** dependencies alongside constraints/variants.
+6. Evaluate binary compatibility if runtime is forced below compile version.
+7. Avoid project-wide configuration when only one runtime graph needs intervention.
+8. Use constraints/platforms for long-term version intent where suitable.
+9. Consider locking/verification for CI/release reproducibility and supply chain.
+10. Do not confuse the plugin classpath with the application classpath.
+11. Test compile, run, tests, and any actually affected integration paths.
+12. Document rationale, old/new versions, owner, and when to remove the workaround.
+13. Verify the build from a clean environment rather than relying accidentally on caches.
+14. Do not replace conflict diagnosis with an unexplained force rule.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Bài 1.** Một build khai báo Commons Lang 3.12.0 và 3.14.0, không có constraints/rules khác. Thường Gradle chọn version nào?
+**Exercise 1.** A build declares Commons Lang 3.12.0 and 3.14.0, with no other constraints or rules. Which version does Gradle normally select?
 
-**Bài 2.** Force 3.12.0 trên runtimeClasspath có tự làm compileClasspath dùng 3.12.0 không?
+**Exercise 2.** Does forcing 3.12.0 on runtimeClasspath automatically make compileClasspath use 3.12.0?
 
-**Bài 3.** Graph không yêu cầu Commons Lang. Chỉ có resolutionStrategy.force('org.apache.commons:commons-lang3:3.12.0') thì JAR có tự được thêm vào classpath không?
+**Exercise 3.** The graph does not request Commons Lang. If only resolutionStrategy.force('org.apache.commons:commons-lang3:3.12.0') is present, is the JAR automatically added to the classpath?
 
-**Bài 4.** Vì sao force ở :app runtimeClasspath có thể ảnh hưởng transitive Commons Lang từ :core nhưng không đổi :core:compileClasspath?
+**Exercise 4.** Why can a force on :app runtimeClasspath affect transitive Commons Lang from :core without changing :core:compileClasspath?
 
-**Bài 5.** Nếu core đã compile với method chỉ có ở 3.14.0, nhưng app runtime bị ép 3.12.0, có thể xảy ra lỗi gì?
+**Exercise 5.** If core compiled against a method only present in 3.14.0, while app runtime is forced to 3.12.0, what error can occur?
 
-**Bài 6.** Root project dùng configurations.configureEach. Điều này có tự áp rule tới :app và :core không?
+**Exercise 6.** Root project uses configurations.configureEach. Does this automatically apply the rule to :app and :core?
 
-**Bài 7.** Bạn muốn một library publish ràng buộc version cho consumer. Nên chỉ dùng local force hay công bố dependency constraint?
+**Exercise 7.** You want a published library to convey version constraints to consumers. Should you only use local force or publish dependency constraints?
 
-**Bài 8.** Mục tiêu là thay com.old:api bằng com.new:api. Nên dùng force hay dependencySubstitution?
+**Exercise 8.** The goal is replacing com.old:api with com.new:api. Should you use force or dependencySubstitution?
 
-**Bài 9.** Muốn Gradle fail nếu có conflict thay vì tự chọn version, dùng rule nào?
+**Exercise 9.** To make Gradle fail on conflicts instead of automatically selecting a version, which rule do you use?
 
-**Bài 10.** Làm sao xem lý do selected version ghi Forced?
+**Exercise 10.** How do you inspect why a selected version says Forced?
 
-**Bài 11.** Vì sao --rerun-tasks không bỏ được force khỏi dependency resolution?
+**Exercise 11.** Why doesn't --rerun-tasks remove force from dependency resolution?
 
-**Bài 12.** Bạn muốn build CI dùng cùng resolved versions và xác minh artifact checksum. Hai cơ chế nào giúp hơn là force từng module?
+**Exercise 12.** You want CI builds to use identical resolved versions and verify artifact checksums. Which two mechanisms help more than forcing individual modules?
 
-**Bài 13.** strictly('3.14.0') có bảo đảm một configuration force('...:3.12.0') không thể ghi đè không?
+**Exercise 13.** Does strictly('3.14.0') guarantee a configuration's force('...:3.12.0') cannot override it?
 
-**Bài 14.** Vì sao nên tránh force trên mọi configuration khi chỉ cần kiểm thử production runtime?
+**Exercise 14.** Why should you avoid forcing across every configuration when only testing production runtime?
 
-**Bài 15.** Một module 99.99.99 chưa được publish bị ép qua force. Xóa Gradle cache có tạo version đó không?
+**Exercise 15.** An unpublished module version 99.99.99 is forced via force. Does deleting the Gradle cache conjure that version?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. Với graph đơn giản nêu trên, **3.14.0**.
-2. **Không**; mỗi configuration có resolution strategy riêng.
-3. **Không**; force không thêm request mới.
-4. :app resolve graph của consumer chứa transitive dependencies; :core compile là graph độc lập.
-5. Có thể **NoSuchMethodError** hoặc một lỗi ABI tương tự.
-6. **Không**; chỉ root configurations được cấu hình.
-7. **Dependency constraints/strictly/platform** phù hợp với nhu cầu công bố version intent.
-8. **dependencySubstitution** hoặc module replacement.
+1. With the simple graph above, **3.14.0**.
+2. **No**; each configuration has its own resolution strategy.
+3. **No**; force does not add new requests.
+4. :app resolves the consumer's graph containing transitive dependencies; :core compile is an independent graph.
+5. Potentially **NoSuchMethodError** or a similar ABI error.
+6. **No**; only root's configurations are configured.
+7. **Dependency constraints/strictly/platform** fit the need to publish version intent.
+8. **dependencySubstitution** or module replacement.
 9. **failOnVersionConflict()**.
-10. **dependencyInsight --dependency commons-lang3 --configuration runtimeClasspath** trong đúng project.
-11. --rerun-tasks tác động task execution, không xóa resolution rule.
-12. **Dependency locking và dependency verification**.
-13. **Không**; force của consuming configuration có thể override strictly.
-14. Rule rộng có thể làm hỏng test/processor/tool classpaths không liên quan.
-15. **Không**; cần chọn version thực sự được publish và resolve được.
+10. **dependencyInsight --dependency commons-lang3 --configuration runtimeClasspath** in the right project.
+11. --rerun-tasks affects task execution; it does not remove resolution rules.
+12. **Dependency locking and dependency verification**.
+13. **No**; force on the consuming configuration can override strictly.
+14. A broad rule can break unrelated test/processor/tool classpaths.
+15. **No**; you must select a version that is actually published and resolvable.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Gradle User Manual — Using Resolution Rules](https://docs.gradle.org/current/userguide/resolution_rules.html): forcing, dependency rules, substitution và conflict checks.
+- [Gradle User Manual — Using Resolution Rules](https://docs.gradle.org/current/userguide/resolution_rules.html): forcing, dependency rules, substitution, and conflict checks.
 - [Gradle DSL — ResolutionStrategy](https://docs.gradle.org/current/dsl/org.gradle.api.artifacts.ResolutionStrategy.html): force, forcedModules, eachDependency, failOnVersionConflict, preferProjectModules.
-- [Gradle User Manual — Declaring Dependency Constraints](https://docs.gradle.org/current/userguide/dependency_constraints.html): strictly/prefer, precedence và trường hợp resolution strategy override.
-- [Gradle User Manual — Rich Versions](https://docs.gradle.org/current/userguide/rich_versions.html): strictly, prefer, reject và yêu cầu version.
-- [Gradle User Manual — Dependency Resolution](https://docs.gradle.org/current/userguide/dependency_resolution.html): graph resolution, artifact resolution và variants.
+- [Gradle User Manual — Declaring Dependency Constraints](https://docs.gradle.org/current/userguide/dependency_constraints.html): strictly/prefer, precedence, and resolution strategy overrides.
+- [Gradle User Manual — Rich Versions](https://docs.gradle.org/current/userguide/rich_versions.html): strictly, prefer, reject, and version requirements.
+- [Gradle User Manual — Dependency Resolution](https://docs.gradle.org/current/userguide/dependency_resolution.html): graph resolution, artifact resolution, and variants.
 - [Gradle User Manual — Viewing and Debugging Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): dependencies, dependencyInsight, selection reasons.
-- [Gradle User Manual — Dependency Configurations](https://docs.gradle.org/current/userguide/declaring_configurations.html): scope và vai trò của configurations.
-- [Gradle User Manual — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): resolved versions và lock state.
-- [Gradle User Manual — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): checksum/signature và provenance.
+- [Gradle User Manual — Dependency Configurations](https://docs.gradle.org/current/userguide/declaring_configurations.html): configuration scopes and roles.
+- [Gradle User Manual — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): resolved versions and lock state.
+- [Gradle User Manual — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): checksums/signatures and provenance.
 
-**Ghi nhớ:** **ResolutionStrategy thuộc về một configuration**, force ép version của một module trong **graph được resolve**, không tự thêm module hoặc tự lan toàn build. Chọn đúng **project + configuration**, xem **requested/selected/Forced** bằng dependencyInsight, và ưu tiên constraints, platform, locking, verification khi quản lý dependencies dài hạn.
+**Remember:** **ResolutionStrategy belongs to a single configuration**; force compels a module's version within the **resolved graph**, without adding modules or spreading automatically across the whole build. Pick the right **project + configuration**, inspect **requested/selected/Forced** via dependencyInsight, and prefer constraints, platforms, locking, and verification for long-term dependency management.

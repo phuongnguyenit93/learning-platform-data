@@ -1,259 +1,259 @@
-# Phân biệt mã cũ với mã khó thay đổi an toàn
+# Distinguishing Old Code from Code That Is Hard to Change Safely
 
-## 1. Tuổi đời của mã không quyết định mức độ rủi ro khi sửa
+## 1. The Age of Code Does Not Determine the Risk of Changing It
 
-Một module được viết từ mười năm trước có thể vẫn dễ hiểu, có hợp đồng ổn định, test đáng tin và chỉ cần một thay đổi nhỏ để đáp ứng yêu cầu mới. Ngược lại, một service vừa được phát triển vài tháng có thể rất khó sửa nếu logic nghiệp vụ bị trộn với I/O, trạng thái toàn cục, cấu hình ngầm và nhiều tác dụng phụ không được kiểm soát.
+A module written ten years ago can still be easy to understand, have a stable contract, reliable tests, and require only a small change to meet a new requirement. Conversely, a service built just a few months ago can be very hard to modify if business logic is mixed with I/O, global state, implicit configuration, and uncontrolled side effects.
 
-Vì vậy, **mã cũ** và **mã khó thay đổi an toàn** không phải hai cách gọi cho cùng một vấn đề:
+Therefore, **old code** and **code that is hard to change safely** are not two names for the same problem:
 
-- **Mã cũ** nói về tuổi đời, công nghệ, bối cảnh hoặc lịch sử hình thành. Từ “cũ” tự nó chưa chứng minh code kém chất lượng.
-- **Mã khó thay đổi an toàn** nói về khả năng hiểu tác động, bảo vệ hành vi và triển khai một thay đổi mà không tạo hồi quy hoặc sự cố ngoài dự kiến.
+- **Old code** refers to age, technology, context, or origin history. The word "old" alone does not prove poor code quality.
+- **Code that is hard to change safely** refers to the ability to understand impact, protect behavior, and deploy a change without causing regressions or unexpected incidents.
 
-Trong module `CODE_QUALITY_FUNDAMENTALS`, mục tiêu là **hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không**. Thuộc chương **Mã hiện hữu**, bài này tập trung vào cách phân biệt tuổi đời của code với rủi ro thay đổi thực tế.
+In the `CODE_QUALITY_FUNDAMENTALS` module, the goal is to **understand the properties that determine whether source code is reliable, understandable, and easy to change**. Within the **Existing Code** chapter, this lesson focuses on distinguishing the age of code from the actual risk of changing it.
 
-Một hệ thống có thể dùng Java phiên bản cũ nhưng có module hóa tốt, test ổn định và API rõ ràng. Một hệ thống dùng framework mới nhất vẫn có thể có các lớp phụ thuộc vòng, các phương thức ghi dữ liệu ở nhiều nơi và không có cách xác nhận hành vi sau refactor.
+A system may use an older Java version yet have good modularization, stable tests, and clear APIs. A system using the newest framework can still have circular class dependencies, methods writing data in many places, and no way to verify behavior after refactoring.
 
-Điều cần đánh giá không phải “code được viết khi nào?” mà là:
+The question to evaluate is not "When was the code written?" but:
 
-1. Ta có hiểu hành vi hiện tại và hợp đồng cần giữ không?
-2. Ta có biết thay đổi sẽ ảnh hưởng những thành phần nào không?
-3. Có bằng chứng đủ tin cậy để phát hiện hành vi bị phá không?
-4. Có thể triển khai, quan sát và phục hồi khi thay đổi gây sự cố không?
+1. Do we understand the current behavior and the contracts we must preserve?
+2. Do we know which components a change will affect?
+3. Is there reliable enough evidence to detect broken behavior?
+4. Can we deploy, observe, and recover if the change causes an incident?
 
-Sau bài học, bạn có thể phân biệt tuổi đời với khả năng bảo trì, nhận diện cơ chế khiến code khó thay đổi, khảo sát hệ thống trước khi sửa, tạo characterization tests, tìm seam để cô lập phụ thuộc, chuyển đổi từng phần và xác định khi nào nên giữ nguyên một module cũ.
+After this lesson, you will be able to distinguish age from maintainability, recognize mechanisms that make code hard to change, investigate a system before editing, create characterization tests, find seams to isolate dependencies, migrate incrementally, and decide when to leave an old module unchanged.
 
-## 2. Mã cũ, mã legacy và mã khó thay đổi
+## 2. Old Code, Legacy Code, and Hard-to-Change Code
 
-Các từ “legacy code” và “old code” thường được dùng lẫn nhau trong hội thoại, nhưng khi đưa ra quyết định kỹ thuật nên nói rõ ý nghĩa.
+The terms "legacy code" and "old code" are often used interchangeably in conversation, but technical decisions require stating their exact meaning.
 
-| Khái niệm | Ý nghĩa thực tế | Điều không thể kết luận chỉ từ tên gọi |
+| Concept | Practical Meaning | What Cannot Be Concluded from the Label Alone |
 | --- | --- | --- |
-| **Mã cũ theo tuổi đời** | Được viết hoặc phát hành từ lâu | Chưa chắc khó hiểu hay không an toàn |
-| **Mã legacy theo bối cảnh** | Code đang được vận hành và có người dùng/phụ thuộc cần duy trì, có thể mang theo quyết định lịch sử | Không có nghĩa phải viết lại |
-| **Mã khó bảo trì** | Cấu trúc làm việc hiểu, sửa và kiểm chứng tốn nhiều công | Không nhất thiết là code lâu năm |
-| **Mã khó thay đổi an toàn** | Không đủ khả năng dự đoán tác động, kiểm chứng hợp đồng, giới hạn phạm vi và phục hồi | Không chỉ là vấn đề style hoặc số dòng |
-| **Mã chưa có test** | Chưa có bằng chứng tự động ở một số phạm vi | Không tự động chứng minh hành vi sai |
-| **Mã không có người sở hữu rõ** | Thiếu trách nhiệm cập nhật và hiểu biết tập trung | Không nhất thiết code có lỗi, nhưng rủi ro tri thức cao |
+| **Old code (by age)** | Written or released long ago | Not necessarily hard to understand or unsafe |
+| **Legacy code (by context)** | Code currently in operation with users/dependencies to maintain, possibly carrying historical decisions | Does not mean it must be rewritten |
+| **Hard-to-maintain code** | Structure makes understanding, editing, and verifying expensive | Not necessarily years old |
+| **Code hard to change safely** | Insufficient ability to predict impact, verify contracts, limit scope, and recover | Not just a matter of style or line count |
+| **Untested code** | Lacks automated evidence in certain areas | Does not automatically prove behavior is wrong |
+| **Code without clear ownership** | Lacks dedicated maintenance responsibility and concentrated understanding | Code is not necessarily buggy, but knowledge risk is high |
 
-Ví dụ, một thư viện nội bộ có API ổn định, test hợp đồng và chỉ có một vài caller có thể đã cũ nhưng vẫn an toàn để thay đổi có kiểm soát. Một microservice mới tạo có thể khó sửa nếu mỗi request ghi vào nhiều hệ thống, trạng thái retry không rõ và không có correlation giữa các tác dụng phụ.
+For example, an internal library with a stable API, contract tests, and only a few callers may be old yet safe to change in a controlled way. A newly created microservice can be hard to edit if every request writes to multiple systems, retry states are unclear, and there is no correlation across side effects.
 
-### 2.1. “Legacy” thường là mối quan hệ với hiện tại
+### 2.1. "Legacy" Is Usually a Relationship with the Present
 
-Một thành phần trở thành legacy vì nó đang tồn tại trong một hệ sinh thái có phụ thuộc: người dùng, dữ liệu lịch sử, phiên bản client, tích hợp đối tác, quy trình vận hành hoặc quy định nghiệp vụ. Nó có thể tiếp tục tạo giá trị và cần được duy trì trong thời gian dài.
+A component becomes legacy because it lives in an ecosystem with dependencies: users, historical data, client versions, partner integrations, operational procedures, or business regulations. It can continue creating value and require maintenance for a long time.
 
-Vì vậy, gọi một module là legacy không nên là cách kết luận “hãy bỏ đi”. Câu hỏi phù hợp hơn là **nó còn phục vụ ai, hợp đồng nào cần giữ và chi phí thay thế có xứng đáng không?**
+Therefore, calling a module legacy should not be shorthand for "throw it away." A better question is **who does it still serve, which contracts must be preserved, and is the replacement cost justified?**
 
-### 2.2. Công nghệ mới không bảo đảm khả năng thay đổi
+### 2.2. New Technology Does Not Guarantee Changeability
 
-Framework mới có thể cung cấp dependency injection, observability và test tooling, nhưng code vẫn có thể sử dụng chúng sai cách. Một class dùng annotation hiện đại không tự có ranh giới tốt nếu nó vừa nhận HTTP request, vừa tính giá, ghi database và gọi thanh toán.
+A modern framework may provide dependency injection, observability, and test tooling, yet code can still misuse them. A class using modern annotations does not automatically have clean boundaries if it simultaneously handles HTTP requests, calculates prices, writes to the database, and calls payment APIs.
 
-Khả năng thay đổi là thuộc tính của **cách hệ thống tổ chức hành vi và bằng chứng**, không phải huy hiệu phiên bản công nghệ.
+Changeability is a property of **how a system organizes behavior and evidence**, not a technology version badge.
 
-## 3. Thế nào là thay đổi an toàn?
+## 3. What Makes a Change Safe?
 
-Không có thay đổi nào hoàn toàn không rủi ro. “An toàn” ở đây có nghĩa là nhóm **hiểu và kiểm soát được rủi ro ở mức phù hợp với hậu quả**.
+No change is completely risk-free. "Safe" here means the team **understands and controls the risk at a level commensurate with the consequences**.
 
-Một thay đổi có thể được xem là có kiểm soát khi:
+A change can be considered controlled when:
 
-- Phạm vi code, dữ liệu, caller và hệ thống phụ thuộc đã được xác định đủ rõ.
-- Hành vi cần giữ được diễn đạt bằng hợp đồng, test hoặc bằng chứng khác.
-- Các đường lỗi quan trọng và trường hợp biên đã được xem xét.
-- Tác dụng phụ, transaction, concurrency và thứ tự thao tác không bị đổi ngoài chủ đích.
-- Có cách triển khai, theo dõi và phục hồi phù hợp.
-- Người chịu trách nhiệm hiểu giả định và giới hạn còn lại.
+- The scope of code, data, callers, and dependent systems is sufficiently identified.
+- Behavior to preserve is expressed via contracts, tests, or other evidence.
+- Critical failure paths and edge cases have been considered.
+- Side effects, transactions, concurrency, and operation ordering are not altered unintentionally.
+- Appropriate deployment, monitoring, and recovery mechanisms exist.
+- Those responsible understand remaining assumptions and limitations.
 
-### 3.1. Sáu chiều để đánh giá
+### 3.1. Six Dimensions to Evaluate
 
-| Chiều đánh giá | Câu hỏi | Bằng chứng có thể xem |
+| Dimension | Question | Evidence to Inspect |
 | --- | --- | --- |
-| **Khả năng hiểu** | Người khác có giải thích được luồng và quy tắc chính không? | Tên, ranh giới module, tài liệu, review |
-| **Khả năng dự đoán tác động** | Có biết caller, dữ liệu và dependency nào bị ảnh hưởng không? | Dependency graph, tìm references, tracing |
-| **Khả năng kiểm chứng** | Có test đáng tin cho hợp đồng quan trọng không? | Unit, contract, integration, regression tests |
-| **Khả năng cô lập** | Có thể thay logic mà không cần khởi tạo cả hệ thống không? | Seams, interfaces, dependency boundaries |
-| **Khả năng triển khai** | Có thể đưa thay đổi qua các phiên bản và dữ liệu hiện có không? | Migration plan, compatibility, rollout |
-| **Khả năng phục hồi** | Nếu sai, có thể phát hiện và giảm tác động không? | Metrics, logs, alerts, rollback/forward-fix |
+| **Understandability** | Can others explain the flow and main rules? | Names, module boundaries, documentation, reviews |
+| **Impact predictability** | Do we know which callers, data, and dependencies are affected? | Dependency graph, find references, tracing |
+| **Verifiability** | Are there reliable tests for important contracts? | Unit, contract, integration, regression tests |
+| **Isolatability** | Can logic be changed without booting the entire system? | Seams, interfaces, dependency boundaries |
+| **Deployability** | Can the change roll out across existing versions and data? | Migration plan, compatibility, rollout |
+| **Recoverability** | If wrong, can we detect and mitigate the impact? | Metrics, logs, alerts, rollback/forward-fix |
 
-Không cần một điểm tổng để kết luận mọi module. Một vùng code có thể dễ hiểu nhưng thiếu test; vùng khác có test tốt nhưng migration rủi ro. Hãy ghi rõ **chiều nào đang là trở ngại và vì sao**.
+There is no need for a single aggregate score to judge every module. One area of code may be easy to understand yet lack tests; another may have good tests yet risky migrations. Explicitly record **which dimension is the obstacle and why**.
 
-### 3.2. Thay đổi nhỏ về số dòng vẫn có thể có rủi ro lớn
+### 3.2. Changes Small in Line Count Can Still Carry Large Risk
 
-Đổi một điều kiện trong quyền truy cập có thể chỉ cần một ký tự nhưng ảnh hưởng dữ liệu nhạy cảm. Đổi tên một biến local có thể tác động gần như bằng không. Kích thước diff không phải thước đo đáng tin cho phạm vi hậu quả.
+Changing an access-control condition might take a single character yet affect sensitive data. Renaming a local variable may have near-zero impact. Diff size is not a reliable measure of consequence scope.
 
-### 3.3. An toàn phụ thuộc loại thay đổi
+### 3.3. Safety Depends on the Type of Change
 
-Thêm một trường optional vào response có thể ít rủi ro nếu caller bỏ qua trường không biết. Xóa một trường cũ có thể phá client đã phát hành. Thay đổi hàm tính thuần có thể được kiểm tra bằng unit test; đổi transaction hoặc thứ tự gửi event cần integration/failure tests.
+Adding an optional field to a response may be low-risk if callers ignore unknown fields. Removing an old field can break released clients. Changing a pure calculation can be verified with unit tests; changing transactions or event ordering requires integration/failure tests.
 
-Do đó, không nên đánh giá code bằng một câu “dễ sửa/khó sửa” tách khỏi **thay đổi cụ thể đang dự định thực hiện**.
+Hence, code should not be judged with a blanket "easy/hard to edit" label detached from **the specific change planned**.
 
-## 4. Dấu hiệu thực sự cho thấy code khó thay đổi an toàn
+## 4. Real Signals That Code Is Hard to Change Safely
 
-Các dấu hiệu nên được xem như giả thuyết để điều tra, không phải checklist máy móc.
+Signals should be treated as hypotheses to investigate, not a mechanical checklist.
 
-### 4.1. Một quy tắc bị sao chép ở nhiều nơi
+### 4.1. One Rule Duplicated in Multiple Places
 
-Nếu cùng chính sách phí, phân quyền hoặc trạng thái đơn hàng xuất hiện trong controller, batch job và event consumer, thay đổi có thể chỉ cập nhật một phần. Hậu quả là các đường xử lý đưa ra kết quả khác nhau.
+If the same fee, authorization, or order-status policy appears in a controller, a batch job, and an event consumer, a change might update only some of them. As a result, different paths produce different outcomes.
 
-**Câu hỏi:** Những đoạn code giống nhau có thật sự cùng hợp đồng không? Chúng dùng cùng nguồn dữ liệu, đơn vị và thời điểm không? Có một nơi sở hữu quy tắc không?
+**Questions:** Do those similar code blocks truly share the same contract? Do they use the same data source, units, and timing? Is there a single owner of the rule?
 
-### 4.2. Một class biết quá nhiều về thành phần khác
+### 4.2. One Class Knows Too Much About Other Components
 
-Một service đọc hàng loạt trường nội bộ của object khác, điều khiển thứ tự gọi repository và tự diễn giải trạng thái adapter có thể đang sở hữu quá nhiều trách nhiệm. Thay đổi cấu trúc của một thành phần buộc nhiều caller phải đổi theo.
+A service that reads numerous internal fields of another object, controls repository call sequences, and interprets adapter statuses itself may hold too many responsibilities. Changing one component's structure forces many callers to change too.
 
-### 4.3. Tác dụng phụ ẩn hoặc trạng thái toàn cục
+### 4.3. Hidden Side Effects or Global State
 
-Các lời gọi như `System.currentTimeMillis()`, `LocalDate.now()`, static mutable field, singleton có thể thay đổi và truy cập environment trực tiếp khiến kết quả phụ thuộc môi trường hoặc thời điểm. Test khó cô lập, và người sửa khó biết hành vi nào bị ảnh hưởng.
+Calls such as `System.currentTimeMillis()`, `LocalDate.now()`, static mutable fields, mutable singletons, and direct environment access make results depend on environment or timing. Tests are hard to isolate, and modifiers struggle to know which behaviors are affected.
 
-### 4.4. Không có đường kiểm chứng đủ tin cậy
+### 4.4. No Reliable Verification Path
 
-Một module có thể không có test, test chỉ kiểm tra implementation detail, hoặc suite chạy không ổn định. Khi sửa, nhóm phải kiểm tra thủ công nhiều bước và vẫn không biết mình đã bỏ sót gì.
+A module might lack tests, have tests that only check implementation details, or have a flaky suite. When making changes, the team must manually test many steps and still not know what was missed.
 
-### 4.5. Ranh giới giao dịch và lỗi không rõ
+### 4.5. Unclear Transaction and Failure Boundaries
 
-Code ghi database rồi gọi dịch vụ ngoài nhưng không định nghĩa trạng thái khi timeout, retry hoặc process restart có thể khó sửa vì mỗi lần di chuyển một dòng đều có thể làm đổi tính nhất quán.
+Code that writes to the database and then calls an external service without defining state on timeout, retry, or process restart is hard to modify because moving a single line can alter consistency.
 
-### 4.6. Thay đổi nhỏ tạo phạm vi diff lớn
+### 4.6. A Small Change Produces a Large Diff
 
-Một thay đổi chính sách cần sửa nhiều module không liên quan, nhiều file cấu hình hoặc nhiều adapter. Đây là dấu hiệu coupling hoặc thiếu abstraction có ích, nhưng cần phân tích xem phạm vi rộng là do nợ hay do yêu cầu thực sự liên quan nhiều thành phần.
+A policy change requires editing multiple unrelated modules, configuration files, or adapters. This signals coupling or missing useful abstractions, though you must analyze whether the broad scope stems from debt or because the requirement genuinely spans multiple components.
 
-### 4.7. Chỉ một người biết cách vận hành
+### 4.7. Only One Person Knows How to Operate It
 
-Nếu chỉ một người hiểu script triển khai, dữ liệu cần backfill hoặc thứ tự bật feature flag, rủi ro không chỉ nằm trong code. Tri thức chưa được chia sẻ khiến thay đổi phụ thuộc vào sự hiện diện của một cá nhân.
+If only one person understands deployment scripts, backfill data, or feature-flag ordering, the risk is not only in the code. Unshared knowledge makes changes dependent on one individual's availability.
 
-### 4.8. Không thể biết bản đang chạy khác gì bản đã kiểm tra
+### 4.8. Unable to Tell How Running Artifacts Differ from Tested Ones
 
-Nếu artifact, commit, config và schema không được truy vết, nhóm không thể chắc phiên bản nào đã qua test hoặc đang xử lý dữ liệu. Đây là vấn đề quy trình và vận hành, không thể sửa chỉ bằng rename method.
+If artifacts, commits, configuration, and schemas are not traceable, the team cannot be sure which version passed tests or is processing data. This is a process and operational issue that cannot be fixed by merely renaming methods.
 
-## 5. Những điều trông giống nợ nhưng chưa đủ bằng chứng
+## 5. Things That Look Like Debt Without Enough Evidence
 
-Một số dấu hiệu thường bị gán nhãn quá nhanh.
+Some signals are labeled too quickly.
 
-| Quan sát | Có thể là vấn đề? | Cần xác minh thêm |
+| Observation | Could It Be a Problem? | Needs Further Verification |
 | --- | --- | --- |
-| Code dài 10 năm | Có thể đã tích lũy quyết định cũ | Hành vi, test, caller và chi phí thay đổi hiện tại |
-| Method dài 80 dòng | Có thể trộn nhiều trách nhiệm | Có nhiều lý do thay đổi không, luồng có khó hiểu không |
-| Dùng thư viện cũ | Có thể thiếu hỗ trợ hoặc lỗ hổng | Phiên bản còn hỗ trợ, CVE, khả năng nâng cấp |
-| Không dùng interface | Có thể coupling cứng | Có nhu cầu thay implementation/test seam thực sự không |
-| Coverage thấp | Có thể thiếu bằng chứng | Vùng nào rủi ro cao, test hiện có bảo vệ gì |
-| Nhiều class | Có thể abstraction quá mức | Mỗi class có trách nhiệm và hợp đồng riêng không |
-| Không dùng framework mới | Không tự là vấn đề | Có yêu cầu kỹ thuật hoặc vận hành nào không đáp ứng? |
-| Comment ít | Có thể thiếu lý do của quyết định bất thường | Tên, test và tài liệu hiện tại có đủ diễn đạt không |
-| Build chậm | Có thể gây feedback chậm | Chậm ở compile, test, dependency download hay runner? |
-| Không có test end-to-end | Có thể thiếu kiểm tra luồng quan trọng | Unit/contract/integration hiện có bảo vệ đến đâu? |
+| 10-year-old code | May have accumulated old decisions | Current behavior, tests, callers, and cost of change |
+| 80-line method | May mix multiple responsibilities | Are there multiple reasons to change, is the flow hard to follow? |
+| Uses an old library | May lack support or have vulnerabilities | Is the version still supported, CVEs, upgrade feasibility |
+| No interfaces used | May have tight coupling | Is there a real need to swap implementations or add test seams? |
+| Low coverage | May lack evidence | Which areas are high-risk, what do existing tests protect? |
+| Many classes | May be over-abstraction | Does each class have a distinct responsibility and contract? |
+| Does not use a modern framework | Not a problem by itself | Are any technical or operational requirements unmet? |
+| Few comments | May lack rationale for unusual decisions | Do names, tests, and existing docs express enough? |
+| Slow build | May slow down feedback | Is it slow in compile, tests, dependency downloads, or runners? |
+| No end-to-end tests | May lack critical flow checks | How much do existing unit/contract/integration tests protect? |
 
-**Không refactor chỉ để code giống phong cách ưa thích.** Một thay đổi cấu trúc nên có mục tiêu, ví dụ giảm số nơi phải sửa cùng chính sách, cô lập một phụ thuộc khó kiểm soát hoặc tạo bằng chứng cho một hợp đồng quan trọng.
+**Do not refactor just to make code match a preferred style.** Structural changes should have a purpose, such as reducing the number of places where the same policy must be edited, isolating an uncontrollable dependency, or establishing evidence for an important contract.
 
-## 6. Vì sao code khó thay đổi? Nhìn vào cơ chế thay vì triệu chứng
+## 6. Why Is Code Hard to Change? Look at Mechanisms Rather Than Symptoms
 
-### 6.1. Coupling vượt ranh giới
+### 6.1. Coupling Across Boundaries
 
-Một module phụ thuộc trực tiếp vào chi tiết của nhiều module khác sẽ chịu ảnh hưởng khi các chi tiết ấy đổi. Dependency vòng khiến không biết nên thay đổi ở đâu trước, và khó kiểm thử từng phần.
+A module that directly depends on details of many other modules is affected whenever those details change. Circular dependencies make it unclear where to change first and hard to test parts independently.
 
-Cần phân biệt **coupling cần thiết** (một service phải gọi repository để lưu dữ liệu) với coupling không cần thiết (policy tính giá phải biết loại connection pool hoặc cấu trúc bảng).
+Distinguish **necessary coupling** (a service must call a repository to save data) from unnecessary coupling (a pricing policy knowing the connection pool type or table structure).
 
-### 6.2. Cohesion thấp
+### 6.2. Low Cohesion
 
-Một class vừa parse HTTP, tính chiết khấu, gửi email và lưu dữ liệu thường có nhiều lý do thay đổi. Khi yêu cầu email đổi, người sửa có thể phải đọc cả logic tiền; khi logic tiền đổi, test lại phải dựng email client.
+A class that parses HTTP, calculates discounts, sends emails, and persists data typically has multiple reasons to change. When email requirements change, the editor must read money logic; when money logic changes, tests have to stand up an email client.
 
-Tách trách nhiệm có thể giúp, nhưng không phải cứ tạo class cho từng dòng là tăng cohesion. Ranh giới cần dựa trên khái niệm và lý do thay đổi.
+Separating responsibilities helps, but creating a class for every line does not increase cohesion. Boundaries should be based on concepts and reasons to change.
 
-### 6.3. Hợp đồng không được thể hiện
+### 6.3. Unexpressed Contracts
 
-Một phương thức trả `boolean` có thể có nghĩa “đã lưu”, “được phép”, “tìm thấy” hoặc “đã gửi”. Nếu caller không biết `false` là kết quả nghiệp vụ hay lỗi hạ tầng, thay đổi dễ làm mất ngữ nghĩa.
+A method returning `boolean` might mean "saved," "allowed," "found," or "sent." If callers cannot tell whether `false` is a business outcome or an infrastructure failure, changes easily lose semantics.
 
-Kiểu dữ liệu, tên, exception, Javadoc và contract tests cần diễn đạt những trạng thái quan trọng.
+Data types, names, exceptions, Javadoc, and contract tests should express important states.
 
-### 6.4. Dữ liệu và hành vi không cùng chủ sở hữu
+### 6.4. Data and Behavior Do Not Share Ownership
 
-Nếu một class tự lấy dữ liệu nội bộ từ object khác để tính quy tắc của object đó, thay đổi mô hình dữ liệu có thể kéo theo nhiều nơi. Di chuyển trách nhiệm có thể giảm điều này khi xác định được nơi sở hữu đúng, nhưng phải giữ nguyên transaction và side effect.
+If one class pulls internal data from another object to compute that object's rules, changing the data model affects many places. Moving responsibility can reduce this when the right owner is identified, while preserving transactions and side effects.
 
-### 6.5. Phụ thuộc môi trường bị ẩn
+### 6.5. Hidden Environment Dependencies
 
-Code đọc giờ hệ thống, locale, timezone, biến môi trường hoặc thư mục hiện tại trực tiếp khó tái hiện trong test. Kết quả có thể khác giữa laptop, CI và production.
+Code that directly reads the system clock, locale, timezone, environment variables, or current working directory is hard to reproduce in tests. Results may differ across laptops, CI, and production.
 
-Những phụ thuộc này có thể được truyền vào qua constructor hoặc method, ví dụ `Clock`, `ZoneId`, config object hoặc interface adapter.
+These dependencies can be passed in via constructors or method parameters, such as `Clock`, `ZoneId`, config objects, or adapter interfaces.
 
-### 6.6. Không có đường đi an toàn qua dữ liệu cũ
+### 6.6. No Safe Path Through Legacy Data
 
-Schema, event và API đã tồn tại thường có caller cũ. Thay đổi một field có thể cần nhiều phiên bản chạy song song, backfill hoặc giai đoạn đọc/ghi kép. Nếu không hiểu lịch sử dữ liệu và caller, code mới có thể đúng với dữ liệu fixture nhưng sai với production.
+Existing schemas, events, and APIs often have old callers. Changing a field may require running multiple versions in parallel, backfilling, or dual-read/dual-write phases. Without understanding data history and callers, new code may pass on fixture data yet fail on production data.
 
-### 6.7. Không có khả năng quan sát
+### 6.7. Lack of Observability
 
-Nếu hệ thống không ghi nhận phiên bản, trạng thái giao dịch, lỗi adapter và correlation ID phù hợp, nhóm khó xác định hậu quả sau triển khai. Khả năng thay đổi an toàn cần cả **phát hiện và phản ứng**, không chỉ compile/test.
+If the system does not record appropriate versions, transaction states, adapter errors, and correlation IDs, the team struggles to assess post-deployment impact. Safe changeability requires both **detection and response**, not just compiling and testing.
 
-## 7. Khảo sát trước khi sửa: dựng bản đồ tác động
+## 7. Investigate Before Editing: Build an Impact Map
 
-Trước khi chỉnh một vùng code hiện hữu, hãy hiểu nó trong phạm vi vừa đủ. Mục tiêu không phải đọc toàn bộ repository, mà là dựng bản đồ của thay đổi cụ thể.
+Before modifying an existing area of code, understand it to a sufficient extent. The goal is not to read the entire repository, but to map the specific change.
 
-### 7.1. Bắt đầu từ hành vi được yêu cầu
+### 7.1. Start from the Requested Behavior
 
-Viết lại yêu cầu thành câu có thể kiểm tra:
+Rewrite the requirement into verifiable questions:
 
-- Người dùng hoặc hệ thống nào đang gọi?
-- Điều kiện nào kích hoạt?
-- Kết quả đúng phải là gì?
-- Trường hợp biên và trạng thái lỗi?
-- Dữ liệu nào được đọc/ghi?
-- Có side effect hoặc event nào?
-- Những phiên bản/caller nào phải tiếp tục hoạt động?
+- Which user or system is calling?
+- What condition triggers it?
+- What must the correct outcome be?
+- What are the edge cases and failure states?
+- What data is read/written?
+- What side effects or events occur?
+- Which versions/callers must continue working?
 
-Nếu chưa thể trả lời, có thể cần xác minh hợp đồng trước khi sửa.
+If these cannot be answered yet, you may need to verify the contract before editing.
 
-### 7.2. Lần theo đường gọi
+### 7.2. Trace the Call Path
 
-Tìm entry point, các caller, dependency và nơi lưu trạng thái. Trong Java có thể xem references, tìm tên method/interface, đọc module dependency và kiểm tra các adapter. Với hệ thống lớn, tracing có thể cho biết đường xử lý thật mà static code search không bộc lộ hết.
+Find entry points, callers, dependencies, and where state is stored. In Java, you can inspect references, search method/interface names, read module dependencies, and check adapters. In large systems, tracing can reveal real runtime paths that static code search does not fully expose.
 
-### 7.3. Tìm nơi dữ liệu thay đổi
+### 7.3. Find Where Data Changes
 
-Một quy tắc có thể xuất hiện ở nhiều nơi đọc nhưng chỉ một nơi ghi; hoặc có nhiều job ghi cùng một bảng. Hãy xác định:
+A rule may appear in multiple read sites yet only one write site; or multiple jobs may write to the same table. Identify:
 
-- Ai tạo dữ liệu?
-- Ai cập nhật?
-- Ai đọc và diễn giải?
-- Có migration, backfill hoặc dữ liệu cũ?
-- Có unique constraint, foreign key hoặc check constraint?
-- Có retry/idempotency?
-- Có tác vụ ngoài request như batch/consumer?
+- Who creates the data?
+- Who updates it?
+- Who reads and interprets it?
+- Are there migrations, backfills, or legacy data?
+- Are there unique, foreign-key, or check constraints?
+- Is there retry/idempotency?
+- Are there out-of-request tasks like batches or consumers?
 
-### 7.4. Xem lịch sử thay đổi và sự cố
+### 7.4. Review Change and Incident History
 
-Lịch sử commit, pull request, bug report và incident có thể chỉ ra vùng code thường gây hồi quy hoặc có workaround. Tuy nhiên, tần suất sửa cao không tự chứng minh thiết kế kém: một tính năng thành công có thể thay đổi nhiều vì nghiệp vụ phát triển.
+Commit history, pull requests, bug reports, and incidents can highlight code areas prone to regressions or workarounds. However, high edit frequency does not automatically prove bad design: a successful feature may change often because the business is evolving.
 
-### 7.5. Dùng bằng chứng nhiều nguồn
+### 7.5. Use Multi-Source Evidence
 
-| Nguồn | Trả lời được | Không tự trả lời được |
+| Source | Can Answer | Cannot Answer Alone |
 | --- | --- | --- |
-| Code search | Vị trí tham chiếu và cách triển khai tĩnh | Đường gọi runtime có thực sự đi qua không |
-| Dependency graph | Quan hệ package/module | Ý nghĩa nghiệp vụ của phụ thuộc |
-| Tests | Những hành vi đã được assertion | Những yêu cầu chưa được test |
-| Tracing/logs | Đường đi và sự kiện đã quan sát | Mọi đường hiếm hoặc chưa phát sinh |
-| Incident/PR history | Vùng từng gặp vấn đề | Nguyên nhân luôn là thiết kế |
-| Schema/contract | Hình dạng dữ liệu và API đã công bố | Mọi consumer đang dùng phiên bản nào |
-| Người vận hành/domain owner | Bối cảnh và quy tắc lịch sử | Bằng chứng thay thế cho test hoặc dữ liệu |
+| Code search | Reference locations and static wiring | Whether runtime execution actually passes through |
+| Dependency graph | Package/module relationships | Business meaning of dependencies |
+| Tests | Behaviors covered by assertions | Requirements that remain untested |
+| Tracing/logs | Observed paths and events | Rare or un-triggered paths |
+| Incident/PR history | Areas that previously had issues | Whether the root cause is always design |
+| Schema/contract | Published data shapes and APIs | Which version every consumer is currently using |
+| Operators/domain owners | Context and historical rules | Substitute evidence for tests or real data |
 
-Đừng suy luận chỉ từ một nguồn. Ví dụ, một phương thức có vẻ không được gọi trong code search vẫn có thể được framework gọi qua reflection hoặc cấu hình.
+Never infer from a single source alone. For example, a method that appears unused in code search might still be invoked by a framework via reflection or configuration.
 
-## 8. Khi test còn thiếu: characterization tests giúp tạo điểm tựa
+## 8. When Tests Are Missing: Characterization Tests Build a Foothold
 
-**Characterization test** là test ghi nhận hành vi đang có của một hệ thống, thường được dùng khi code cũ chưa có đặc tả hoặc test đủ tin cậy. Nó giúp phát hiện khi refactor làm thay đổi hành vi quan sát được.
+A **characterization test** records a system's existing behavior, often used when legacy code lacks specifications or reliable tests. It helps detect when a refactor alters observable behavior.
 
-Tuy nhiên, characterization test **không chứng minh hành vi cũ là đúng nghiệp vụ**. Nếu hệ thống đang có bug, test ghi nhận bug đó có thể làm nó khó sửa hơn nếu không phân biệt rõ.
+However, a characterization test **does not prove the old behavior is business-correct**. If the system has a bug, a test recording that bug can make it harder to fix unless clearly distinguished.
 
-### 8.1. Tách hành vi quan sát được khỏi hành vi được yêu cầu
+### 8.1. Separate Observed Behavior from Required Behavior
 
-Có thể ghi hai cột:
+You can keep two columns:
 
-| Quan sát hiện tại | Hợp đồng mong muốn đã xác nhận |
+| Current Observation | Confirmed Desired Contract |
 | --- | --- |
-| Tại đúng ngưỡng 200.00 đang thu phí | Đúng ngưỡng phải miễn phí |
-| Khi gateway timeout trả trạng thái `FAILED` | Trạng thái phải là chưa xác định và cần đối soát |
-| Client cũ gửi `customer_id` vẫn được chấp nhận | Tiếp tục hỗ trợ trong giai đoạn migration |
-| Job chạy lại tạo bản ghi trùng | Cùng request ID phải idempotent |
+| Fee is charged at exactly the 200.00 threshold | Must be free at the exact threshold |
+| Gateway timeout returns `FAILED` status | Status must be unknown and require reconciliation |
+| Old clients sending `customer_id` are still accepted | Continue supporting during the migration period |
+| Re-running the job creates duplicate records | Same request ID must be idempotent |
 
-Nếu hai cột khác nhau, cần **sửa bug hoặc thay đổi hợp đồng có chủ đích** trước/sau refactor theo kế hoạch rõ. Không nên ghi PR là “refactor giữ nguyên hành vi” khi thực tế đã sửa nghĩa.
+If the two columns differ, you must **fix the bug or make an intentional contract change** before/after refactoring according to a clear plan. Do not label a PR as a "behavior-preserving refactor" when semantics actually changed.
 
-### 8.2. Ví dụ test ghi nhận hành vi đơn giản
+### 8.2. Example Simple Characterization Test
 
-Giả sử code cũ có chính sách phí:
+Suppose legacy code has a fee policy:
 
 ```java
 import java.math.BigDecimal;
@@ -270,7 +270,7 @@ public final class LegacyShippingFee {
 }
 ```
 
-Một characterization test có thể ghi nhận điều đang xảy ra:
+A characterization test can record what is currently happening:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -288,7 +288,7 @@ class LegacyShippingFeeCharacterizationTest {
 }
 ```
 
-Test này ghi nhận implementation hiện tại **đang thu phí ở đúng ngưỡng**. Nếu tài liệu nghiệp vụ xác nhận đúng ngưỡng phải miễn, không được coi test trên là specification cuối cùng. Hãy ghi bug và thêm regression test mong đợi:
+This test records that the current implementation **charges a fee at the exact threshold**. If business documentation confirms the exact threshold must be free, do not treat the test above as the final specification. File the bug and add the expected regression test:
 
 ```java
 @Test
@@ -300,26 +300,26 @@ void approvedPolicyWaivesFeeAtExactThreshold() {
 }
 ```
 
-Đoạn thứ hai giả định đã có policy đích với hợp đồng mới. Nó minh họa test cho **hành vi đã được xác nhận**, không phải lời gọi chạy được với class legacy ở trên.
+The second snippet assumes a target policy with the new contract already exists. It illustrates a test for **confirmed behavior**, not a runnable call against the legacy class above.
 
-### 8.3. Test theo hợp đồng, tránh khóa chặt implementation
+### 8.3. Test Contracts, Avoid Locking Implementation Details
 
-Ưu tiên assertion về:
+Prefer assertions on:
 
-- Giá trị và trạng thái trả về.
-- Exception thuộc hợp đồng.
-- Dữ liệu được lưu hoặc event được phát ở ranh giới quan trọng.
-- Thứ tự khi thứ tự là một bất biến thực.
-- Không có side effect khi validation thất bại.
-- Hành vi với dữ liệu biên, null, rỗng, lỗi và timeout.
+- Return values and statuses.
+- Contracted exceptions.
+- Persisted data or emitted events at key boundaries.
+- Ordering when ordering is a real invariant.
+- No side effects when validation fails.
+- Behavior with boundary, null, empty, error, and timeout inputs.
 
-Không cần kiểm tra một private helper đã được gọi đúng ba lần chỉ vì code hiện tại có ba bước. Khi cấu trúc thay đổi, test đó có thể fail dù hợp đồng vẫn được giữ.
+Do not verify that a private helper was called exactly three times merely because the current code has three steps. When structure changes, that test may fail even though the contract holds.
 
-## 9. Tìm seam: tạo điểm có thể quan sát hoặc thay thế hành vi
+## 9. Find Seams: Create Points to Observe or Substitute Behavior
 
-Một **seam** là vị trí trong thiết kế cho phép thay đổi hành vi hoặc quan sát nó mà không phải sửa mọi nơi xung quanh. Seam có thể là interface, constructor parameter, adapter, method boundary, configuration point hoặc một ranh giới module.
+A **seam** is a place in a design where behavior can be altered or observed without editing everything around it. A seam can be an interface, constructor parameter, adapter, method boundary, configuration point, or module boundary.
 
-Ví dụ, code gọi trực tiếp static method để lấy ngày hiện tại:
+For example, code that directly calls a static method to get the current date:
 
 ```java
 if (invoice.dueDate().isBefore(LocalDate.now())) {
@@ -327,7 +327,7 @@ if (invoice.dueDate().isBefore(LocalDate.now())) {
 }
 ```
 
-Kết quả phụ thuộc vào ngày thật của máy chạy. Một seam đơn giản là truyền `Clock`:
+The result depends on the actual date of the machine running the code. A simple seam is passing a `Clock`:
 
 ```java
 import java.time.Clock;
@@ -349,7 +349,7 @@ public final class InvoiceDeadlinePolicy {
 }
 ```
 
-Test có thể dùng đồng hồ cố định:
+Tests can use a fixed clock:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -373,63 +373,63 @@ class InvoiceDeadlinePolicyTest {
 }
 ```
 
-Ví dụ này chỉ thay cách lấy ngày để test được xác định; nó **không quyết định** nghiệp vụ có coi hóa đơn đến hạn hôm nay là quá hạn hay không. Nếu quy tắc tính theo múi giờ địa phương của khách hàng, phải truyền `ZoneId` phù hợp thay vì mặc định UTC.
+This example only replaces how the date is obtained so tests are deterministic; it **does not decide** whether the business considers an invoice due today as overdue. If the rule uses the customer's local timezone, pass the appropriate `ZoneId` instead of defaulting to UTC.
 
-### 9.1. Seam có thể bao quanh code cũ
+### 9.1. Seams Can Wrap Old Code
 
-Không cần viết lại một module để tạo seam. Có thể thêm adapter nhỏ:
+You do not need to rewrite a module to create a seam. You can add small adapters:
 
-- Một interface bao quanh static SDK.
-- Một repository interface trước khi gọi database.
-- Một wrapper cung cấp clock/configuration.
-- Một facade giữ API cũ nhưng ủy quyền vào implementation mới.
-- Một function boundary nhận dữ liệu và trả kết quả thuần.
+- An interface wrapping a static SDK.
+- A repository interface in front of database calls.
+- A wrapper providing clock/configuration.
+- A facade keeping the old API while delegating to a new implementation.
+- A pure function boundary taking data and returning a pure result.
 
-Mục tiêu là **cô lập điều khó kiểm soát** để phần logic cần thay đổi có thể được kiểm tra độc lập.
+The goal is to **isolate what is hard to control** so the logic needing change can be verified independently.
 
-### 9.2. Đừng thêm abstraction nếu chưa có vấn đề cần cô lập
+### 9.2. Do Not Add Abstractions Without a Problem to Isolate
 
-Nếu một hàm thuần rất nhỏ chỉ có một caller và không có phụ thuộc ngoài, thêm ba interface chỉ để “dễ mock” có thể làm code phức tạp hơn. Seam hữu ích khi nó giảm coupling hoặc tạo cách kiểm chứng cần thiết, không phải vì mọi dependency đều phải được bọc.
+If a very small pure function has only one caller and no external dependencies, adding three interfaces just to "make mocking easy" can overcomplicate code. A seam is useful when it reduces coupling or enables necessary verification, not because every dependency must be wrapped.
 
-## 10. Chuyển đổi từng phần thay vì viết lại toàn bộ
+## 10. Migrate Incrementally Instead of Rewriting Everything
 
-Khi một hệ thống khó thay đổi, phản xạ “rewrite từ đầu” rất hấp dẫn. Nhưng viết lại đồng nghĩa phải tái hiện cả hành vi được biết lẫn hành vi chưa được ghi lại, xử lý dữ liệu lịch sử, tương thích caller và vận hành hai phiên bản.
+When a system is hard to change, the "rewrite from scratch" reflex is tempting. But rewriting means reproducing both known and undocumented behaviors, handling historical data, staying compatible with callers, and operating two versions.
 
-Các chiến lược từng bước thường an toàn hơn.
+Incremental strategies are usually safer.
 
 ### 10.1. Branch by Abstraction
 
-Tạo một abstraction hoặc facade trước, sau đó chuyển caller từng phần sang implementation mới. Trong thời gian chuyển đổi, abstraction có thể định tuyến tới code cũ hoặc code mới theo policy rõ.
+Create an abstraction or facade first, then migrate callers incrementally to the new implementation. During the transition, the abstraction can route to old or new code according to a clear policy.
 
-Lợi ích: thay đổi không cần diễn ra cùng lúc ở mọi caller. Rủi ro: tồn tại giai đoạn hai implementation, cần kiểm tra kết quả và tránh định tuyến khác nhau ngoài chủ đích.
+Benefit: changes do not need to happen across all callers simultaneously. Risk: a period where two implementations coexist, requiring result verification and avoiding unintended routing differences.
 
-### 10.2. Strangler pattern
+### 10.2. Strangler Pattern
 
-Với hệ thống lớn, có thể đưa một facade hoặc router trước hệ thống cũ. Từng chức năng được chuyển sang thành phần mới, trong khi các đường chưa chuyển vẫn dùng hệ thống cũ. Khi mọi caller và dữ liệu liên quan đã được chuyển, phần cũ mới được loại bỏ.
+For large systems, place a facade or router in front of the legacy system. Individual capabilities move to new components while unmigrated paths still use the legacy system. Once all callers and related data are migrated, the old part is removed.
 
-Không nên dùng pattern này cho một class nhỏ không có ranh giới vận hành rõ; thêm router và hai đường triển khai có thể không đáng.
+Do not use this pattern for a small class without clear operational boundaries; adding a router and two deployment paths may not be worth it.
 
-### 10.3. Expand-and-contract cho schema và API
+### 10.3. Expand-and-Contract for Schemas and APIs
 
-Khi đổi cấu trúc dữ liệu có caller cũ:
+When changing a data structure with legacy callers:
 
-1. **Expand:** thêm trường hoặc schema mới theo cách phiên bản cũ vẫn hoạt động.
-2. **Dual support:** ứng dụng có thể đọc/ghi theo giai đoạn tương thích đã định.
-3. **Backfill:** chuyển dữ liệu cũ và kiểm tra đối soát.
-4. **Switch:** chuyển caller sang schema mới, quan sát kết quả.
-5. **Contract:** chỉ xóa trường/đường cũ sau khi xác nhận không còn consumer được hỗ trợ cần nó.
+1. **Expand:** add new fields or schemas in a way that keeps the old version working.
+2. **Dual support:** the application reads/writes during a defined compatibility period.
+3. **Backfill:** migrate old data and run reconciliation checks.
+4. **Switch:** move callers to the new schema and observe outcomes.
+5. **Contract:** remove old fields/paths only after confirming no supported consumer still needs them.
 
-Migration phải có chiến lược rollback hoặc forward-fix thực tế. Không phải mọi thay đổi dữ liệu đều đảo ngược an toàn sau khi ghi dữ liệu mới.
+Migrations must have a realistic rollback or forward-fix strategy. Not every data change is safely reversible after new data has been written.
 
-### 10.4. Không để hai nguồn dữ liệu cùng trở thành “nguồn sự thật”
+### 10.4. Do Not Let Two Data Sources Become "Sources of Truth" Together
 
-Trong giai đoạn dual-write, hai hệ thống có thể lệch nhau nếu một lần ghi thành công ở nơi này nhưng thất bại ở nơi kia. Cần xác định nguồn sự thật, cách retry/idempotency, đối soát và tiêu chí kết thúc chuyển đổi. Dual-write không tự đảm bảo nhất quán.
+During dual-write, two systems can drift if a write succeeds in one place and fails in the other. You must define the source of truth, retry/idempotency rules, reconciliation, and migration completion criteria. Dual-write does not automatically guarantee consistency.
 
-## 11. Ví dụ: bọc dependency cũ để có thể thay đổi và kiểm chứng
+## 11. Example: Wrapping a Legacy Dependency to Enable Change and Verification
 
-Giả sử một service hiện gọi trực tiếp static payment gateway. Điều đó làm unit test khó kiểm soát vì mỗi test có thể phụ thuộc SDK, mạng hoặc trạng thái bên ngoài.
+Suppose a service currently calls a static payment gateway directly. This makes unit tests hard to control because each test may depend on the SDK, network, or external state.
 
-Một cách cô lập là định nghĩa cổng thanh toán nhỏ:
+One way to isolate it is to define a small payment port:
 
 ```java
 public interface PaymentPort {
@@ -447,25 +447,25 @@ public enum PaymentStatus {
 }
 ```
 
-Trong dự án Java, mỗi kiểu `public` ở ví dụ này được đặt trong tệp nguồn riêng có tên tương ứng (PaymentPort.java, PaymentResult.java và PaymentStatus.java). Chúng được đặt cùng một khối để trình bày mối quan hệ giữa các kiểu.
+In a Java project, each `public` type in this example belongs in its own correspondingly named source file (`PaymentPort.java`, `PaymentResult.java`, and `PaymentStatus.java`). They are placed in one block here to show the relationship among the types.
 
-Adapter cũ thực hiện giao tiếp SDK:
+The legacy adapter handles SDK communication:
 
 ```java
 public final class LegacyPaymentAdapter implements PaymentPort {
     @Override
     public PaymentResult charge(String requestId, long amountCents) {
-        // Gọi SDK cũ tại đây và chuyển phản hồi sang kiểu nội bộ.
-        // Phải ánh xạ timeout thành UNKNOWN nếu chưa biết giao dịch đã chạy chưa.
+        // Call the legacy SDK here and map the response to internal types.
+        // Must map timeouts to UNKNOWN if it is uncertain whether the transaction ran.
         throw new UnsupportedOperationException(
                 "Illustrative adapter boundary; SDK integration is project-specific");
     }
 }
 ```
 
-Implementation adapter ở trên **cố ý là khung minh họa**, chưa tích hợp SDK thật. Nó cho thấy vị trí đặt mapping; không thể dùng nguyên trạng trong production.
+The adapter implementation above is **intentionally an illustrative skeleton**, without real SDK integration. It shows where mapping belongs; it cannot be used as-is in production.
 
-Service nghiệp vụ có thể nhận `PaymentPort` qua constructor:
+The business service can receive `PaymentPort` via its constructor:
 
 ```java
 import java.util.Objects;
@@ -491,7 +491,7 @@ public final class CheckoutPaymentService {
 }
 ```
 
-Test có thể dùng fake thay vì gọi gateway thật:
+Tests can use a fake instead of calling a real gateway:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -527,30 +527,30 @@ class CheckoutPaymentServiceTest {
 }
 ```
 
-Seam này làm service dễ test hơn, nhưng chưa chứng minh adapter xử lý timeout, idempotency hoặc protocol đúng. Cần contract/integration tests riêng với sandbox hoặc môi trường kiểm soát của nhà cung cấp.
+This seam makes the service easier to test, but it does not prove that the adapter handles timeouts, idempotency, or protocols properly. Separate contract/integration tests against a sandbox or controlled provider environment are required.
 
-### 11.1. Đừng mock luôn thứ cần xác minh
+### 11.1. Do Not Mock Away What Needs Verification
 
-Nếu rủi ro nằm ở transaction database, mock repository sẽ không kiểm tra constraint. Nếu rủi ro nằm ở SDK serialization, fake `PaymentPort` không kiểm tra request thật. Chọn test double cho logic cần cô lập, và integration test cho ranh giới có rủi ro.
+If the risk lies in database transactions, mocking the repository will not test constraints. If the risk lies in SDK serialization, a fake `PaymentPort` does not test the real request. Use test doubles for logic that needs isolation, and integration tests for risky boundaries.
 
-## 12. Quản lý rủi ro dữ liệu, transaction và concurrency
+## 12. Manage Data, Transaction, and Concurrency Risks
 
-Code hiện hữu thường mang theo các giả định không hiển thị trong chữ ký method.
+Existing code often carries assumptions not visible in method signatures.
 
-Trước khi di chuyển hoặc thay thế code ghi dữ liệu, xác định:
+Before moving or replacing data-writing code, determine:
 
-- Một thao tác có bao nhiêu lần ghi?
-- Các lần ghi có nằm trong cùng transaction không?
-- Khi lỗi giữa chừng, trạng thái nào tồn tại?
-- Retry có thể tạo tác dụng phụ trùng không?
-- Có request đồng thời cùng cập nhật một bản ghi không?
-- Có constraint database bảo vệ bất biến không?
-- Event được phát trước hay sau khi commit?
-- Dữ liệu lịch sử có giá trị hoặc hình dạng khác dữ liệu mới không?
+- How many writes does one operation perform?
+- Are those writes within the same transaction?
+- When an error happens mid-way, what state persists?
+- Can retries create duplicate side effects?
+- Can concurrent requests update the same record?
+- Are there database constraints protecting invariants?
+- Are events published before or after commit?
+- Does historical data have different values or shapes from new data?
 
-### 12.1. Đọc rồi ghi riêng có thể tạo race condition
+### 12.1. Separate Read-Then-Write Can Create a Race Condition
 
-Mẫu nguy hiểm:
+Dangerous pattern:
 
 ```java
 int available = repository.readAvailable(sku);
@@ -559,186 +559,187 @@ if (available >= requested) {
 }
 ```
 
-Hai request có thể cùng đọc một giá trị trước khi một request ghi. Cả hai đều thấy đủ hàng và sau đó cùng trừ. Tách đoạn code thành helper không giải quyết vấn đề; cần một thao tác nguyên tử hoặc transaction/locking/constraint phù hợp với database.
+Two requests can read the same value before either writes. Both see enough stock and both subtract. Extracting this code into a helper does not solve the issue; it requires an atomic operation or database-appropriate transaction/locking/constraint.
 
-### 12.2. Side effect có trạng thái chưa xác định
+### 12.2. Side Effects with Uncertain State
 
-Khi gửi thanh toán hoặc phát event, timeout không tự chứng minh phía nhận chưa thực hiện. Thay đổi code quanh retry phải giữ khóa idempotency, trạng thái chưa xác định và cơ chế đối soát theo hợp đồng thật.
+When sending a payment or publishing an event, a timeout does not prove the receiving side did not execute. Changing code around retries must preserve idempotency keys, unknown states, and reconciliation mechanisms per the real contract.
 
-### 12.3. Migration phải tính tới phiên bản chạy song song
+### 12.3. Migrations Must Account for Coexisting Versions
 
-Trong rollout, phiên bản cũ và mới có thể cùng ghi dữ liệu. Một migration chỉ đúng khi ứng dụng mới chạy đơn độc có thể thất bại lúc deploy nhiều instance. Cần test theo trình tự triển khai thực tế, không chỉ test schema mới trên database trống.
-## 13. Lập kế hoạch thay đổi theo rủi ro và khả năng phục hồi
+During a rollout, old and new versions may write data concurrently. A migration that only works when the new application runs alone can fail during multi-instance deployments. Test using the actual deployment sequence, not only the new schema on an empty database.
 
-Một kế hoạch an toàn thường có các bước:
+## 13. Plan Changes According to Risk and Recoverability
 
-1. **Xác định mục tiêu:** thay đổi hành vi nào, hoặc giảm rủi ro cấu trúc nào?
-2. **Vẽ phạm vi ảnh hưởng:** callers, dữ liệu, API, job, dependency, phiên bản.
-3. **Xác nhận hợp đồng:** điều gì phải giữ, điều gì được phép thay đổi?
-4. **Tạo bằng chứng nền:** test, log, trace, số liệu và characterization khi cần.
-5. **Tạo seam nhỏ:** cô lập dependency hoặc policy gây khó khăn.
-6. **Thực hiện thay đổi hẹp:** ưu tiên một caller hoặc một đường xử lý.
-7. **Chạy test đúng tầng:** unit, contract, integration, failure/concurrency theo rủi ro.
-8. **Triển khai có kiểm soát:** canary, feature flag hoặc rollout theo giai đoạn khi phù hợp.
-9. **Quan sát guardrails:** correctness, error rate, latency, dữ liệu và tác dụng phụ.
-10. **Hoàn tất chuyển đổi:** loại bỏ code cũ khi đã xác minh caller và dữ liệu.
-11. **Ghi lại phần còn lại:** giả định, rủi ro và chủ sở hữu của việc chưa hoàn thành.
+A safe plan typically includes these steps:
+
+1. **Define the goal:** what behavior changes, or what structural risk is reduced?
+2. **Map the impact scope:** callers, data, APIs, jobs, dependencies, versions.
+3. **Confirm contracts:** what must be preserved, what may change?
+4. **Establish baseline evidence:** tests, logs, traces, metrics, and characterization where needed.
+5. **Create small seams:** isolate troublesome dependencies or policies.
+6. **Make a narrow change:** prefer one caller or one execution path.
+7. **Run tests at the right layers:** unit, contract, integration, failure/concurrency by risk.
+8. **Deploy with control:** canary, feature flag, or phased rollout as appropriate.
+9. **Monitor guardrails:** correctness, error rate, latency, data, and side effects.
+10. **Complete the transition:** remove old code once callers and data are verified.
+11. **Document what remains:** assumptions, risks, and owners of unfinished items.
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu thay đổi] --> B[Đánh giá tuổi đời và rủi ro thực tế]
-    B --> C[Khảo sát callers, dữ liệu, side effects]
-    C --> D[Xác nhận hợp đồng và bất biến]
+    A[Change request] --> B[Assess age vs actual risk]
+    B --> C[Investigate callers, data, side effects]
+    C --> D[Confirm contracts and invariants]
     D --> E[Characterization / regression tests]
-    E --> F[Tạo seam hoặc adapter nhỏ]
-    F --> G[Chuyển đổi từng phần]
+    E --> F[Create small seam or adapter]
+    F --> G[Migrate incrementally]
     G --> H[Unit / contract / integration checks]
-    H --> I{Bằng chứng đạt và rollout an toàn?}
-    I -->|Không| J[Thu hẹp, phục hồi hoặc điều tra]
+    H --> I{Evidence passes and rollout safe?}
+    I -->|No| J[Narrow scope, recover, or investigate]
     J --> F
-    I -->|Có| K[Theo dõi và loại bỏ đường cũ khi an toàn]
+    I -->|Yes| K[Monitor and remove legacy path when safe]
 ```
 
-Không phải mọi thay đổi đều cần đủ 11 bước ở cùng mức độ. Đổi tên biến local có thể chỉ cần compile và test liên quan. Đổi transaction hoặc schema có thể cần hầu hết các bước. **Mức độ quy trình phải tương xứng với hậu quả và phạm vi thay đổi.**
+Not every change needs all 11 steps at the same depth. Renaming a local variable may only need compilation and related tests. Changing transactions or schemas may require most of the steps. **Process rigor must be proportional to the consequences and scope of the change.**
 
-## 14. Khi nào nên giữ code cũ?
+## 14. When Should Old Code Be Kept?
 
-Không phải cứ thấy legacy là phải rewrite. Có thể giữ nguyên khi:
+Seeing legacy code does not mean you must rewrite it. Keep it as-is when:
 
-- Hành vi và hợp đồng đã rõ.
-- Thành phần ổn định, ít thay đổi và có chi phí vận hành chấp nhận được.
-- Công nghệ vẫn được hỗ trợ và không có rủi ro bảo mật nghiêm trọng.
-- Có đủ test/quan sát để thay đổi nhỏ khi cần.
-- Viết lại có nguy cơ mất dữ liệu hoặc phá tương thích lớn hơn lợi ích.
-- Tính năng sắp ngừng dùng theo kế hoạch đáng tin cậy.
-- Chưa có bằng chứng rằng cấu trúc hiện tại là nguyên nhân của chi phí hoặc sự cố.
+- Behavior and contracts are clear.
+- The component is stable, rarely changes, and has acceptable operational cost.
+- Technologies are still supported with no severe security risks.
+- Enough tests/observability exist to make small changes when needed.
+- Rewriting carries data-loss or compatibility risks outweighing the benefits.
+- The feature is scheduled for deprecation under a credible plan.
+- There is no evidence that the current structure causes high costs or incidents.
 
-### 14.1. Khi nào cần đầu tư cải thiện trước khi thêm tính năng?
+### 14.1. When Should You Invest in Improvements Before Adding Features?
 
-Có thể cần dừng mở rộng vùng code để bổ sung bằng chứng nếu:
+You may need to pause feature expansion to build evidence if:
 
-- Không thể xác định trạng thái sau timeout.
-- Không có cách test an toàn cho logic có tác dụng phụ.
-- Một thay đổi nhỏ thường gây lỗi ở caller không liên quan.
-- Dữ liệu quan trọng không có constraint hoặc đối soát.
-- Dependency đã hết hỗ trợ hoặc có lỗ hổng nghiêm trọng.
-- Không thể biết phiên bản đang chạy hoặc không có cách rollback phù hợp.
+- State cannot be determined after timeouts.
+- There is no safe way to test logic with side effects.
+- A small change frequently breaks unrelated callers.
+- Critical data lacks constraints or reconciliation.
+- Dependencies are end-of-life or have severe vulnerabilities.
+- You cannot tell which version is running or have no viable rollback path.
 
-“Cải thiện trước” không nhất thiết là viết lại. Thêm test, constraint, adapter, logging hoặc runbook nhỏ có thể giảm rủi ro nhanh hơn một dự án kiến trúc lớn.
+"Improving first" does not necessarily mean rewriting. Adding tests, constraints, adapters, logging, or a small runbook can lower risk faster than a large architecture project.
 
-### 14.2. Khi nào rewrite có thể hợp lý?
+### 14.2. When Might a Rewrite Be Reasonable?
 
-Rewrite có thể được cân nhắc khi nền tảng không còn đáp ứng yêu cầu bắt buộc, chi phí duy trì tiếp tục tăng, không thể nâng cấp an toàn hoặc cần thay đổi mô hình dữ liệu/kiến trúc ở quy mô lớn. Nhưng phải so sánh với các lựa chọn migration từng phần và tính đầy đủ chi phí:
+A rewrite may be considered when the platform can no longer meet mandatory requirements, maintenance costs keep rising, safe upgrades are impossible, or large-scale data/architecture model changes are required. Even then, compare against incremental migration options and account for full costs:
 
-- Tái hiện mọi hành vi cần giữ.
-- Chuyển dữ liệu lịch sử.
-- Hỗ trợ caller và phiên bản cũ.
-- Chạy song song hoặc chuyển traffic.
-- Kiểm chứng kết quả và đối soát.
-- Đào tạo, vận hành và xử lý sự cố trong giai đoạn chuyển đổi.
-- Loại bỏ hệ thống cũ an toàn.
+- Reproducing all behaviors to retain.
+- Migrating historical data.
+- Supporting legacy callers and versions.
+- Parallel operation or traffic shifting.
+- Verification and reconciliation.
+- Training, operations, and incident handling during transition.
+- Safely decommissioning the old system.
 
-Rewrite không xóa được những quy tắc nghiệp vụ chưa được hiểu. Nếu thiếu tri thức và dữ liệu, code mới có thể tái tạo các vấn đề cũ dưới một cấu trúc khác.
+A rewrite cannot erase misunderstood business rules. Without knowledge and data, new code can recreate old problems under a different structure.
 
-## 15. Đánh giá mức độ sẵn sàng thay đổi bằng câu hỏi cụ thể
+## 15. Assess Change Readiness Using Concrete Questions
 
-Thay vì chấm một điểm “legacy health” chung, có thể dùng bảng câu hỏi theo thay đổi đang dự định.
+Instead of assigning a generic "legacy health" score, use a questionnaire tailored to the planned change.
 
-| Câu hỏi | Tín hiệu rủi ro cao | Bước giảm rủi ro |
+| Question | High-Risk Signal | Risk-Reduction Step |
 | --- | --- | --- |
-| Có xác định được caller không? | Framework/reflection hoặc consumer ngoài chưa rõ | Inventory callers, contract tests |
-| Hợp đồng đã được xác nhận chưa? | Tài liệu, code và dữ liệu thực mâu thuẫn | Domain review, characterization, decision record |
-| Có test hành vi quan trọng không? | Không có test biên hoặc expected phụ thuộc implementation | Regression tests, test độc lập |
-| Có cô lập dependency không? | Static global, network/DB gọi trực tiếp | Adapter/seam, dependency injection |
-| Side effect có rõ không? | Retry/timeout không biết đã ghi/gửi chưa | Idempotency, transaction, reconciliation |
-| Dữ liệu cũ có được hỗ trợ không? | Schema/client cũ chưa rõ | Compatibility inventory, migration test |
-| Có thể triển khai từng phần không? | Cần dừng toàn hệ thống hoặc deploy đồng loạt | Expand-contract, facade, feature flag |
-| Có thể phát hiện lỗi sau rollout không? | Không có metric/log/correlation hữu ích | Observability và runbook |
-| Có thể phục hồi không? | Migration không rollback/forward-fix rõ | Backup, restore rehearsal, recovery plan |
-| Có người hiểu và sở hữu không? | Không rõ owner hoặc tri thức chỉ nằm ở một người | Pairing, documentation, shared ownership |
+| Can callers be identified? | Unclear framework/reflection or external consumers | Inventory callers, contract tests |
+| Is the contract confirmed? | Documentation, code, and real data contradict | Domain review, characterization, decision record |
+| Are critical behaviors tested? | Missing boundary tests or implementation-coupled assertions | Regression tests, independent tests |
+| Are dependencies isolated? | Static globals, direct network/DB calls | Adapter/seam, dependency injection |
+| Are side effects clear? | Unknown write/send state on retry/timeout | Idempotency, transactions, reconciliation |
+| Is legacy data supported? | Unclear legacy schemas/clients | Compatibility inventory, migration tests |
+| Can it deploy incrementally? | Requires full downtime or lockstep deploy | Expand-contract, facade, feature flag |
+| Can post-rollout errors be detected? | No useful metrics/logs/correlation | Observability and runbook |
+| Can we recover? | Migration has no clear rollback/forward-fix | Backups, restore rehearsal, recovery plan |
+| Do people understand and own it? | Unclear owner or knowledge siloed in one person | Pairing, documentation, shared ownership |
 
-Có thể đánh dấu **đã biết / chưa biết / không áp dụng** thay vì ép một con số tổng. Một câu “chưa biết” ở vùng có hậu quả cao là lý do thu thập bằng chứng trước khi sửa.
+You can mark **known / unknown / not applicable** instead of forcing an aggregate number. An "unknown" in a high-consequence area is a reason to gather evidence before modifying code.
 
-## 16. Những sai lầm thường gặp khi làm việc với mã hiện hữu
+## 16. Common Mistakes When Working with Existing Code
 
-| Sai lầm | Vì sao gây rủi ro | Cách làm phù hợp hơn |
+| Mistake | Why It Causes Risk | Better Approach |
 | --- | --- | --- |
-| Đánh giá code theo tuổi đời | Tuổi không nói lên hành vi, hợp đồng hoặc test | Đánh giá theo thay đổi và rủi ro |
-| Rewrite trước khi hiểu hệ thống | Bỏ sót quy tắc ngầm và caller cũ | Khảo sát, characterization và migration plan |
-| Xem mọi hành vi hiện tại là đúng | Có thể bảo tồn bug | Phân biệt observed behavior và approved contract |
-| Xem mọi hành vi lạ là bug | Có thể phá workaround hoặc compatibility | Xác minh nguồn gốc và người sở hữu |
-| Viết test chỉ để tăng coverage | Test có thể không bắt lỗi quan trọng | Assertion độc lập, test biên và failure modes |
-| Mock mọi dependency | Bỏ qua transaction/protocol thật | Unit tests cộng integration/contract tests |
-| Tạo interface cho mọi class | Tăng abstraction mà không giảm coupling thật | Tạo seam ở nơi cần cô lập |
-| Chuyển trách nhiệm nhưng đổi transaction | Có thể mất dữ liệu hoặc event | Giữ ranh giới side effect và test failure |
-| Chuyển nhiều caller cùng lúc | Phạm vi rollback lớn | Chuyển từng đường, theo dõi và đối chiếu |
-| Giữ dual-write vô thời hạn | Hai nguồn dữ liệu có thể lệch | Xác định source of truth và tiêu chí kết thúc |
-| Bỏ code cũ ngay sau deploy | Caller chậm cập nhật có thể vẫn dùng | Theo dõi usage và migration window |
-| Không đo sau thay đổi | Không biết giả thuyết có đúng không | So sánh trước/sau và guardrails |
+| Judging code by age | Age says nothing about behavior, contracts, or tests | Evaluate by specific change and risk |
+| Rewriting before understanding the system | Misses implicit rules and old callers | Investigation, characterization, and migration plan |
+| Treating all current behavior as correct | Can preserve bugs | Distinguish observed behavior from approved contract |
+| Treating every odd behavior as a bug | Can break workarounds or compatibility | Verify origin and owner |
+| Writing tests only to raise coverage | Tests may miss critical defects | Independent assertions, boundary tests, failure modes |
+| Mocking every dependency | Skips real transactions/protocols | Unit tests plus integration/contract tests |
+| Creating an interface for every class | Adds abstraction without reducing real coupling | Create seams where isolation is needed |
+| Moving responsibilities while altering transactions | Can lose data or events | Preserve side-effect boundaries and test failures |
+| Migrating many callers at once | Large rollback scope | Migrate path by path, monitor, and reconcile |
+| Keeping dual-write indefinitely | Two data sources can drift | Define source of truth and completion criteria |
+| Deleting old code right after deploy | Slow-updating callers may still use it | Monitor usage and migration window |
+| Not measuring after change | Cannot verify whether hypotheses held | Before/after comparison and guardrails |
 
-### 16.1. Đừng “dọn” code ngoài phạm vi mà không có lý do
+### 16.1. Do Not "Clean Up" Out-of-Scope Code Without Reason
 
-Khi đang sửa một bug nhỏ, việc format toàn repository, đổi tên hàng trăm class và thay framework cùng lúc khiến diff khó review. Có thể ghi nhận nợ phát hiện được, nhưng ưu tiên thay đổi đủ nhỏ để hiểu nguyên nhân và kết quả.
+When fixing a small bug, formatting the entire repository, renaming hundreds of classes, and swapping frameworks simultaneously makes the diff hard to review. You can note discovered debt, but prioritize a change small enough to understand cause and effect.
 
-### 16.2. Đừng để characterization tests trở thành hợp đồng vĩnh viễn
+### 16.2. Do Not Let Characterization Tests Become Permanent Contracts
 
-Khi đã xác nhận một hành vi cũ là bug, cập nhật test theo hợp đồng đúng và lưu lại lý do thay đổi. Nếu giữ cả test cũ lẫn test mới mà không giải thích, nhóm có thể không biết kết quả nào là chuẩn.
+Once an old behavior is confirmed as a bug, update the test to match the correct contract and record why it changed. Keeping both old and new tests without explanation leaves the team unsure which outcome is standard.
 
-## 17. Bài tập tình huống
+## 17. Case Study Exercises
 
-### Bài 1 — Mã mười năm tuổi nhưng có test tốt
+### Exercise 1 — Ten-Year-Old Code with Good Tests
 
-Một thư viện Java được viết từ lâu, có API ổn định, test hợp đồng, dependency còn được hỗ trợ và chỉ một thay đổi nhỏ mỗi năm. Một đề xuất muốn rewrite sang framework mới vì “code quá cũ”. Hãy đánh giá rủi ro thực, chi phí chuyển đổi và bằng chứng cần có trước khi quyết định.
+An old Java library has a stable API, contract tests, supported dependencies, and only one small change per year. Someone proposes rewriting it in a new framework because "the code is too old." Evaluate the real risk, migration cost, and evidence required before deciding.
 
-### Bài 2 — Service mới nhưng khó sửa
+### Exercise 2 — New Service That Is Hard to Modify
 
-Một service mới có controller chứa logic tính giá, truy cập database, gọi payment gateway và gửi event. Không có test cho timeout hoặc retry. Hãy xác định vì sao tuổi đời ngắn không làm service an toàn, chọn seam và các test cần tạo trước khi thay đổi.
+A new service has a controller containing pricing logic, database access, payment gateway calls, and event publishing. There are no tests for timeouts or retries. Explain why young age does not make the service safe, choose seams, and identify tests to create before modifying it.
 
-### Bài 3 — Hành vi hiện tại có phải hợp đồng?
+### Exercise 3 — Is Current Behavior the Contract?
 
-Một hệ thống cũ thu phí tại đúng ngưỡng 200.00. Tài liệu sản phẩm ghi “từ 200.00 trở lên được miễn”, nhưng chưa có test. Hãy tách characterization test và specification test, mô tả quy trình xác nhận bug và tránh gọi thay đổi hành vi là refactor thuần.
+A legacy system charges a fee at the exact 200.00 threshold. Product docs state "free from 200.00 and up," but there are no tests. Separate characterization tests from specification tests, describe the bug-confirmation process, and avoid calling a behavior change a pure refactor.
 
-### Bài 4 — Static dependency làm test khó
+### Exercise 4 — Static Dependencies Make Testing Hard
 
-Một lớp gọi `LocalDate.now()` và static SDK thanh toán trực tiếp. Hãy đề xuất seam cho clock và payment gateway, xác định unit test nào trở nên dễ hơn và integration test nào vẫn cần để kiểm tra adapter thật.
+A class directly calls `LocalDate.now()` and a static payment SDK. Propose seams for the clock and payment gateway, identify which unit tests become easier, and specify which integration tests are still needed to verify the real adapter.
 
-### Bài 5 — Migration schema có caller cũ
+### Exercise 5 — Schema Migration with Old Callers
 
-Một API đổi tên JSON field, trong khi một số mobile client không thể cập nhật ngay. Hãy thiết kế expand-and-contract, cách quan sát usage, test contract và tiêu chí an toàn trước khi xóa field cũ.
+An API renames a JSON field while some mobile clients cannot update immediately. Design expand-and-contract steps, usage monitoring, contract tests, and safety criteria before removing the old field.
 
-### Bài 6 — Hai lần ghi không nguyên tử
+### Exercise 6 — Two Non-Atomic Writes
 
-Một job lưu đơn hàng rồi gửi event. Sau refactor, event được gửi trước khi transaction commit. Hãy phân tích các trạng thái có thể xảy ra khi process crash, đề xuất vị trí outbox hoặc cơ chế tương đương và test failure cần thiết.
+A job saves an order and then emits an event. After refactoring, the event is sent before the transaction commits. Analyze possible states on a process crash, propose an outbox or equivalent mechanism, and specify needed failure tests.
 
-### Bài 7 — Rewrite hay cô lập từng phần?
+### Exercise 7 — Rewrite or Isolate Incrementally?
 
-Một module 20.000 dòng có nhiều caller, thiếu test và một số dependency đã lỗi thời. Hãy xây ba phương án: giữ nguyên có kiểm soát, tạo seam và chuyển từng phần, rewrite. So sánh rủi ro dữ liệu, tương thích, chi phí và thời gian có thể đưa giá trị tới người dùng.
+A 20,000-line module has many callers, few tests, and some outdated dependencies. Build three options: controlled keep-as-is, create seams and migrate incrementally, and rewrite. Compare data risk, compatibility, cost, and time to deliver user value.
 
-### Bài 8 — Không có owner
+### Exercise 8 — No Owner
 
-Một batch job chỉ chạy mỗi tháng nhưng chỉ một nhân viên cũ biết cách chạy lại sau lỗi. Hãy giải thích vì sao đây là rủi ro thay đổi/vận hành dù code ít đổi, đề xuất runbook, ownership và test phục hồi.
+A batch job runs only once a month, and only one former employee knows how to rerun it after failure. Explain why this is a change/operational risk despite rare code edits, and propose a runbook, ownership, and recovery tests.
 
-### Bài 9 — Test xanh nhưng dữ liệu production khác
+### Exercise 9 — Tests Green Yet Production Data Differs
 
-Unit tests dùng fixture mới đầy đủ, nhưng database production có nhiều bản ghi thiếu trường từ phiên bản cũ. Hãy xác định khoảng trống bằng chứng, thiết kế migration/data profiling và test tương thích dữ liệu lịch sử.
+Unit tests use complete modern fixtures, but the production database has many records missing fields from old versions. Identify the evidence gap, design migration/data profiling, and write historical data compatibility tests.
 
-### Bài 10 — Refactor quá phạm vi
+### Exercise 10 — Over-Scoped Refactor
 
-Một PR sửa bug ở một điều kiện nhưng đồng thời format toàn module, đổi tên public API và chuyển 6 class. Hãy đề xuất cách chia phạm vi, các bằng chứng cần chạy và cách review để giữ được quan hệ nhân quả giữa thay đổi và kết quả.
+A PR fixes a bug in one condition while simultaneously formatting the whole module, renaming public APIs, and moving six classes. Propose how to split the scope, what evidence to run, and how to review while preserving causal traceability between change and outcome.
 
-Với mỗi bài, hãy trả lời theo cấu trúc **tuổi đời/bối cảnh → thay đổi cụ thể → hợp đồng và caller → rủi ro thực → bằng chứng → lựa chọn và kế hoạch chuyển đổi**.
+For each exercise, answer using the structure: **age/context → specific change → contracts and callers → real risks → evidence → options and transition plan**.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- **Mã cũ không đồng nghĩa mã khó thay đổi an toàn.** Tuổi đời, framework và phong cách không thay thế đánh giá hành vi, hợp đồng và rủi ro.
-- **Đánh giá theo thay đổi cụ thể.** Một module có thể an toàn với rename local nhưng rủi ro cao khi đổi schema hoặc transaction.
-- **Khó thay đổi thường có cơ chế rõ:** coupling, trách nhiệm trộn lẫn, trạng thái ẩn, dữ liệu lịch sử, side effect và thiếu bằng chứng.
-- **Khảo sát trước khi sửa:** caller, dependency, dữ liệu, transaction, API và lịch sử sự cố đều có thể ảnh hưởng quyết định.
-- **Characterization test ghi nhận điều đang xảy ra, không chứng minh nó đúng.** Phân biệt observed behavior với hợp đồng đã được xác nhận.
-- **Tạo seam nhỏ để cô lập điều khó kiểm soát.** Clock, gateway, repository và facade có thể giúp kiểm thử, nhưng không thêm abstraction nếu không có mục tiêu.
-- **Chuyển đổi từng phần thường giảm phạm vi rủi ro.** Branch by abstraction, strangler và expand-and-contract hữu ích khi có caller hoặc dữ liệu cũ.
-- **Giữ transaction và bất biến.** Di chuyển code có side effect cần kiểm tra concurrency, retry, idempotency và trạng thái sau lỗi.
-- **Không rewrite chỉ vì code cũ.** So sánh lợi ích, chi phí, tương thích và khả năng phục hồi; có thể giữ nguyên hoặc cải thiện từng phần.
-- **An toàn cần cả test lẫn vận hành.** Bằng chứng trước phát hành phải đi cùng quan sát, rollout và phục hồi sau triển khai.
+- **Old code does not equal code that is hard to change safely.** Age, frameworks, and style do not replace evaluating behavior, contracts, and risk.
+- **Evaluate by specific change.** A module may be safe for a local rename yet high-risk when changing schemas or transactions.
+- **Difficulty changing code usually has clear mechanisms:** coupling, mixed responsibilities, hidden state, historical data, side effects, and missing evidence.
+- **Investigate before editing:** callers, dependencies, data, transactions, APIs, and incident history can all shape the decision.
+- **Characterization tests record what is happening, not that it is right.** Distinguish observed behavior from confirmed contracts.
+- **Create small seams to isolate hard-to-control parts.** Clocks, gateways, repositories, and facades aid testing, but do not add abstractions without a goal.
+- **Incremental transitions usually shrink risk scope.** Branch by abstraction, strangler, and expand-and-contract help when old callers or data exist.
+- **Preserve transactions and invariants.** Moving code with side effects requires checking concurrency, retries, idempotency, and post-error state.
+- **Do not rewrite just because code is old.** Compare benefits, costs, compatibility, and recoverability; keeping as-is or improving incrementally may be better.
+- **Safety requires both testing and operations.** Pre-release evidence must accompany post-deployment observability, rollout, and recovery.
 
-Làm việc tốt với mã hiện hữu bắt đầu bằng việc tách **ấn tượng về tuổi đời** khỏi **bằng chứng về khả năng thay đổi**. Khi biết hợp đồng nào cần giữ, đường phụ thuộc nào cần kiểm soát và nơi nào thiếu khả năng kiểm chứng, nhóm có thể chọn đúng bước: giữ nguyên, thêm test, tạo seam, chuyển đổi từng phần hoặc thay thế. Mục tiêu cuối cùng là làm cho phần mềm **đáng tin cậy, dễ hiểu và dễ thay đổi**, bất kể nó được viết từ năm nào.
+Working well with existing code begins by separating **impressions of age** from **evidence of changeability**. When you know which contracts must be kept, which dependency paths need control, and where verification is lacking, the team can choose the right step: keep as-is, add tests, create seams, migrate incrementally, or replace. The ultimate goal is to make software **reliable, understandable, and easy to change**, regardless of the year it was written.

@@ -1,30 +1,30 @@
-# Thin JAR, fat JAR và trách nhiệm đóng gói dependency trong Gradle
+# Thin JAR, Fat JAR, and Dependency Packaging Responsibilities in Gradle
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong một dự án Java, lệnh **./gradlew jar** thường tạo ra một file **.jar** chứa mã đã biên dịch và tài nguyên của dự án. Người mới dễ cho rằng file ấy có thể mang đi bất kỳ máy nào và chạy ngay bằng **java -jar**. Thực tế, JAR do Java plugin tạo mặc định là **thin JAR**: các thư viện bên ngoài mà ứng dụng cần lúc chạy **không được đóng gói tự động vào trong**. Với ứng dụng phụ thuộc Apache Commons Lang, Jackson hoặc một JDBC driver, chỉ copy mỗi JAR chính sang máy khác có thể dẫn đến **NoClassDefFoundError**.
+In a Java project, **`./gradlew jar`** typically creates a **`.jar`** file containing the project's compiled code and resources. Beginners often assume that file can be copied to any machine and launched immediately with **`java -jar`**. In reality, the JAR built by the Java plugin by default is a **thin JAR**: external libraries the application needs at runtime **are not automatically packaged inside**. For an application depending on Apache Commons Lang, Jackson, or a JDBC driver, copying only the main JAR to another machine can trigger **`NoClassDefFoundError`**.
 
-**Fat JAR** (còn gọi **uber JAR** hoặc **shaded JAR** trong một số ngữ cảnh) là chiến lược tạo một archive chứa classes/resources của ứng dụng **và** các dependency được chọn. Nó thuận tiện cho cách triển khai bằng một file, nhưng tạo thêm trách nhiệm: chọn đúng runtime dependencies, gộp resources và service descriptors, xử lý class conflicts, license notices, chữ ký, artifact metadata, cập nhật lỗ hổng và khả năng tái lập build.
+A **fat JAR** (also called an **uber JAR** or **shaded JAR** in some contexts) is a strategy for building an archive containing the application's classes/resources **and** selected dependencies. It simplifies single-file deployment, yet introduces additional responsibilities: choosing the right runtime dependencies, merging resources and service descriptors, handling class conflicts, license notices, signatures, artifact metadata, vulnerability updates, and build reproducibility.
 
-Bài thuộc nhóm **Đóng gói** trong Build Tool Gradle, tập trung vào **Thin JAR, fat JAR và trách nhiệm đóng gói dependency**.
+This lesson belongs to the **Packaging** group in Build Tool Gradle, focusing on **Thin JAR, fat JAR, and dependency packaging responsibilities**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **JAR**, **thin JAR**, **fat/uber JAR**, **distribution ZIP/TAR**, **JVM runtime image** và **container image**.
-2. Giải thích quan hệ giữa **compileClasspath**, **runtimeClasspath**, **implementation**, **api**, **runtimeOnly**, **compileOnly** và **testImplementation**.
-3. Biết tại sao **jar** mặc định chỉ lấy **sourceSets.main.output** chứ không tự chứa external dependency JARs.
-4. Biết cách chạy thin JAR bằng **java -cp** hoặc Gradle Application plugin distribution.
-5. Dùng **Shadow plugin** ID **com.gradleup.shadow** tạo fat JAR bằng **shadowJar**, và chạy bằng **java -jar**.
-6. Hiểu ranh giới dependency nào được bundle và dependency nào cố ý để bên ngoài.
-7. Nhận diện lỗi trùng class/resource, **META-INF/services**, dependency chỉ load qua reflection, signed JAR, JPMS và multi-release JAR.
-8. Phân biệt packaging ứng dụng thực thi với publishing một thư viện cho consumer khác.
-9. Chạy ví dụ đầy đủ Java 17, Apache Commons Lang và JUnit 5; kiểm tra bằng Gradle, **javac**, **java** và **jar tf**.
-10. Tổ chức CI build, kiểm tra artifact, lưu checksum, xem dependency graph và áp dụng kiểm soát license/bảo mật.
+1. Distinguish **JAR**, **thin JAR**, **fat/uber JAR**, **distribution ZIP/TAR**, **JVM runtime image**, and **container image**.
+2. Explain the relationships among **compileClasspath**, **runtimeClasspath**, **implementation**, **api**, **runtimeOnly**, **compileOnly**, and **testImplementation**.
+3. Know why **`jar`** takes **`sourceSets.main.output`** by default rather than automatically embedding external dependency JARs.
+4. Run a thin JAR using **`java -cp`** or a Gradle Application plugin distribution.
+5. Use the **Shadow plugin** ID **`com.gradleup.shadow`** to build a fat JAR via **`shadowJar`**, and run it with **`java -jar`**.
+6. Understand the boundary between dependencies that get bundled and dependencies intentionally kept external.
+7. Identify duplicate class/resource errors, **`META-INF/services`**, reflection-loaded dependencies, signed JARs, JPMS, and multi-release JARs.
+8. Distinguish packaging an executable application from publishing a library for other consumers.
+9. Run a complete example with Java 17, Apache Commons Lang, and JUnit 5; verify with Gradle, **`javac`**, **`java`**, and **`jar tf`**.
+10. Structure CI builds, verify artifacts, record checksums, inspect dependency graphs, and apply license/security controls.
 
-## 2. Hình dung ba kiểu bàn giao ứng dụng
+## 2. Visualizing Three Application Delivery Models
 
 ~~~text
-SOURCE JAVA + EXTERNAL LIBRARIES
+JAVA SOURCE + EXTERNAL LIBRARIES
                   |
           compileJava / classes
                   |
@@ -43,8 +43,8 @@ SOURCE JAVA + EXTERNAL LIBRARIES
    [manifest]                  [dependency resources]
            |                          |
            |                          |
-           +--> Cần runtime libs       +--> Thường có thể
-                trên classpath             java -jar độc lập
+           +--> Needs runtime libs     +--> Usually runnable via
+                on classpath               standalone java -jar
            |
            v
    Application distribution
@@ -52,29 +52,29 @@ SOURCE JAVA + EXTERNAL LIBRARIES
      lib/ app.jar + libs
 ~~~
 
-**Độc lập** ở đây nghĩa là fat JAR có đủ *các Java library dependencies đã được bundle*. Nó **không chứa JVM/JRE**, không bảo đảm có native libraries của mọi hệ điều hành, không thay thế database, network service, credentials hoặc cấu hình runtime.
+**Standalone** here means the fat JAR includes *the bundled Java library dependencies*. It **does not contain a JVM/JRE**, does not guarantee native libraries for every OS, and does not replace databases, network services, credentials, or runtime configuration.
 
-### 2.1. So sánh cơ bản
+### 2.1. Basic Comparison
 
-| Tiêu chí | Thin JAR | Fat JAR | Application distribution |
+| Criterion | Thin JAR | Fat JAR | Application distribution |
 | --- | --- | --- | --- |
-| Nội dung | Classes/resources của dự án | Classes/resources của dự án và các runtime dependencies được chọn | JAR chính, các dependency JARs riêng, start scripts và tài nguyên phân phối |
-| Kích thước một JAR | Thường nhỏ | Thường lớn hơn | Mỗi JAR vẫn riêng, gói ZIP/TAR tổng thể chứa nhiều file |
-| Cách chạy | **java -cp** kèm libraries, hoặc launcher | Thường **java -jar** nếu có Main-Class | Script trong **bin/** |
-| Quản lý classpath | Deployment/launcher chịu trách nhiệm | Packaging task quyết định nội dung | Gradle Application plugin tạo script/classpath |
-| Tách dependency để cập nhật | Có thể đổi JAR riêng, phải quản lý tương thích | Thường rebuild toàn fat JAR | Có thể thay lib riêng nhưng vẫn cần phát hành đồng bộ |
-| Gộp resource/service files | Không | Có rủi ro duplicate/merge | Không cần flatten nội dung các JAR |
-| Hợp với library dùng bởi project khác | Thường phù hợp | Cẩn trọng, dễ tạo xung đột/metadata sai | Ít dùng để publish thư viện |
-| Hợp với CLI ứng dụng | Có launcher/classpath đúng | Rất tiện một file | Thích hợp phân phối cho người dùng |
-| Có JVM/JRE sẵn? | Không | Không | Thông thường không |
+| Contents | Project classes/resources | Project classes/resources and selected runtime dependencies | Main JAR, separate dependency JARs, start scripts, and distribution assets |
+| Size of one JAR | Usually small | Usually larger | Each JAR stays separate; overall ZIP/TAR bundle holds multiple files |
+| How to run | **`java -cp`** with libraries, or a launcher | Usually **`java -jar`** if `Main-Class` is set | Script in **`bin/`** |
+| Classpath management | Deployment/launcher is responsible | Packaging task decides contents | Gradle Application plugin generates script/classpath |
+| Updating a single dependency | Can swap individual JAR; compatibility must be managed | Usually rebuilds entire fat JAR | Can swap individual lib, though coordinated release is still needed |
+| Resource/service file merging | No | Risk of duplicates/merge issues | No flattening of JAR contents required |
+| Suitable as a library for other projects | Usually suitable | Risky, prone to conflicts/wrong metadata | Rarely used for library publishing |
+| Suitable for CLI applications | Works with proper launcher/classpath | Very convenient single file | Well suited for end-user distribution |
+| Includes JVM/JRE? | No | No | Normally no |
 
-**Không có một lựa chọn đúng cho mọi hệ thống.** Chọn chiến lược theo người nhận artifact, môi trường triển khai, độ phức tạp classpath, yêu cầu cập nhật, bảo mật và cách quản lý dependency.
+**No single option fits every system.** Choose a strategy based on the artifact consumer, deployment environment, classpath complexity, update cadence, security, and dependency management model.
 
-## 3. JAR là gì, và manifest quyết định điều gì?
+## 3. What Is a JAR, and What Does the Manifest Decide?
 
-JAR là một archive có cấu trúc gần với ZIP, chứa **.class**, resources và metadata như **META-INF/MANIFEST.MF**.
+A JAR is an archive with a ZIP-like structure containing **`.class`** files, resources, and metadata such as **`META-INF/MANIFEST.MF`**.
 
-Ví dụ thin JAR:
+Thin JAR example:
 
 ~~~text
 packaging-lab-1.0.jar
@@ -86,44 +86,44 @@ packaging-lab-1.0.jar
         └── TextFormatter.class
 ~~~
 
-Manifest có thể chứa:
+The manifest can contain:
 
 ~~~text
 Manifest-Version: 1.0
 Main-Class: demo.app.Main
 ~~~
 
-**Main-Class** chỉ cho Java launcher biết phương thức **public static void main(String[] args)** ở class nào sẽ được gọi khi dùng **java -jar**. Nó **không tự đưa** Apache Commons Lang, Jackson, Spring hoặc bất kỳ dependency nào vào JAR.
+**`Main-Class`** only tells the Java launcher which class's **`public static void main(String[] args)`** method to invoke when running **`java -jar`**. It **does not automatically pull** Apache Commons Lang, Jackson, Spring, or any dependency into the JAR.
 
-Vì vậy hai điều phải độc lập:
+Therefore, two things are independent:
 
-- **JAR executable theo manifest:** có Main-Class hợp lệ.
-- **Ứng dụng runnable theo dependency graph:** tất cả classes, resources, native dependencies và cấu hình cần lúc chạy có trên classpath/module path.
+- **JAR executable per manifest:** has a valid `Main-Class`.
+- **Application runnable per dependency graph:** all classes, resources, native dependencies, and configs needed at runtime are present on the classpath/module path.
 
-Một thin JAR có Main-Class **vẫn có thể fail** khi chạy đơn lẻ vì thiếu external dependency.
+A thin JAR with `Main-Class` **can still fail** when run alone due to missing external dependencies.
 
-### 3.1. Manifest Class-Path không phải bundling
+### 3.1. Manifest `Class-Path` Is Not Bundling
 
-Manifest còn có thuộc tính **Class-Path** để chỉ các JAR bên ngoài theo đường dẫn tương đối phù hợp:
+The manifest also supports a **`Class-Path`** attribute to point to external JARs using appropriate relative paths:
 
 ~~~text
 Main-Class: demo.app.Main
 Class-Path: lib/commons-lang3-3.17.0.jar
 ~~~
 
-Khi đặt các JAR đó đúng vị trí tương đối với JAR chính, **java -jar** có thể tải được các dependency được liệt kê. Tuy nhiên:
+When those JARs are placed at the matching relative location next to the main JAR, **`java -jar`** can load the listed dependencies. However:
 
-- Các JAR vẫn là file riêng, không được “nhúng” vào thin JAR.
-- Đường dẫn trong manifest phải phù hợp layout phát hành.
-- Việc copy mỗi app.jar sẽ không mang theo thư viện.
-- Nếu thư viện đổi tên/version, cần cập nhật layout và manifest.
-- Không dùng manifest Class-Path làm thay thế cho quản lý release/distribution có kiểm soát.
+- The JARs remain separate files, not "embedded" inside the thin JAR.
+- Paths in the manifest must match the release layout.
+- Copying only `app.jar` will not carry the libraries along.
+- If a library changes name or version, both layout and manifest must be updated.
+- Do not use manifest `Class-Path` as a substitute for controlled release/distribution management.
 
-Trong lab, JAR thường chỉ khai báo **Main-Class**, nên lệnh chạy thin JAR phải dùng **java -cp** hoặc generated start script.
+In this lab, the thin JAR declares only **`Main-Class`**, so running the thin JAR requires **`java -cp`** or a generated start script.
 
-## 4. Java plugin và hành vi mặc định của task jar
+## 4. The Java Plugin and Default Behavior of the `jar` Task
 
-Khi có:
+With:
 
 ~~~groovy
 plugins {
@@ -131,61 +131,61 @@ plugins {
 }
 ~~~
 
-Gradle tạo **sourceSets.main**, **compileJava**, **processResources**, **classes**, **jar**, **assemble**, **check**, **build** và các configurations cho Java ecosystem.
+Gradle creates **`sourceSets.main`**, **`compileJava`**, **`processResources`**, **`classes`**, **`jar`**, **`assemble`**, **`check`**, **`build`**, and the Java ecosystem configurations.
 
-Task **jar** thường lấy:
+The **`jar`** task typically takes:
 
 ~~~groovy
 from(sourceSets.main.output)
 ~~~
 
-để đóng gói:
+to package:
 
-- Mã Java đã được biên dịch trong **build/classes/java/main**.
-- Resources đã xử lý ở **build/resources/main**.
-- Manifest và metadata được cấu hình.
+- Compiled Java bytecode in **`build/classes/java/main`**.
+- Processed resources in **`build/resources/main`**.
+- Configured manifest and metadata.
 
-Task **jar không tự unzip mọi JAR từ runtimeClasspath**. Đó là thiết kế có chủ đích của Java plugin, không phải bug.
+The **`jar` task does not automatically unzip every JAR from `runtimeClasspath`**. That is intentional Java plugin design, not a bug.
 
-### 4.1. JAR không giống source JAR hoặc test JAR
+### 4.1. A Binary JAR Differs from a Sources JAR or Test JAR
 
-- **jar**: archive classes/resources của **main**.
-- **sourcesJar** (khi bật bằng **java.withSourcesJar()**): archive nguồn giúp IDE và người đọc.
-- **javadocJar** (khi bật): archive API documentation.
-- **test**: chạy tests; output test classes không mặc định đi vào main JAR.
-- **shadowJar**: task do Shadow plugin cung cấp để bundle selected runtime dependencies.
+- **`jar`**: archive of **`main`** classes and resources.
+- **`sourcesJar`** (when enabled via **`java.withSourcesJar()`**): source archive for IDEs and readers.
+- **`javadocJar`** (when enabled): API documentation archive.
+- **`test`**: runs tests; test class outputs do not enter the main JAR by default.
+- **`shadowJar`**: task provided by the Shadow plugin to bundle selected runtime dependencies.
 
-Không đưa **src/test/java** hoặc **build/classes/java/test** vào production JAR chỉ để fat JAR “đầy đủ”. Test dependencies và fixtures có thể không được phép phát hành hoặc chứa thông tin nội bộ.
+Never include **`src/test/java`** or **`build/classes/java/test`** in a production JAR just to make a fat JAR "complete." Test dependencies and fixtures may not be licensed for distribution or may contain internal data.
 
-### 4.2. java-library và application khác mục đích
+### 4.2. `java-library` vs. `application` Purposes
 
-Một **java-library** project thường xuất bản thin JAR và Gradle Module Metadata/POM mô tả dependencies để **consumer tự resolve** đúng graph/variants.
+A **`java-library`** project usually publishes a thin JAR alongside Gradle Module Metadata/POM describing dependencies so **consumers resolve** the right graph and variants themselves.
 
-Một **application** project có thể cần một cách chạy dễ dàng cho end users. Các lựa chọn phổ biến:
+An **`application`** project may need an easy execution mechanism for end users. Common choices:
 
-- **application plugin + installDist/distZip**: thin JAR và runtime JARs riêng.
-- **Shadow plugin + shadowJar**: một executable fat JAR.
-- **jpackage/jlink**: xây runtime/distribution chuyên biệt khi cần.
-- **Container image**: đóng gói ứng dụng cùng layers/runtime phù hợp.
+- **`application` plugin + `installDist`/`distZip`**: thin JAR plus separate runtime JARs.
+- **Shadow plugin + `shadowJar`**: a single executable fat JAR.
+- **`jpackage`/`jlink`**: builds specialized runtimes/distributions when needed.
+- **Container image**: packages the application with appropriate layers/runtime.
 
-Đừng áp dụng chiến lược fat JAR của ứng dụng vào mọi thư viện được publish mà không xét tới consumer classpath và dependency metadata.
+Do not apply an application fat-JAR strategy blindly to every published library without considering consumer classpaths and dependency metadata.
 
-## 5. Cần hiểu dependency graph trước khi đóng gói
+## 5. Understanding the Dependency Graph Before Packaging
 
-Các configurations thuộc Java/Java Library plugin giúp tách dependency theo vai trò.
+Configurations from the Java/Java Library plugins separate dependencies by role.
 
-| Configuration | Có trên compile classpath chính? | Có trên runtime classpath chính? | Nên bundle trong fat JAR? |
+| Configuration | On main compile classpath? | On main runtime classpath? | Should be bundled in fat JAR? |
 | --- | --- | --- | --- |
-| **implementation** | Có | Có | Thường có, trừ khi chủ ý externalize |
-| **api** (java-library) | Có | Có | Có thể cần, nhưng publishing library phải xem API contract |
-| **runtimeOnly** | Không nhất thiết cho compile | Có | Thường có, nếu runtime thực sự cần |
-| **compileOnly** | Có | Không | **Không mặc định**, vì được kỳ vọng do runtime khác cung cấp |
-| **annotationProcessor** | Dùng cho compiler processor path | Không mặc định | **Không** nếu chỉ dùng để generate source |
-| **testImplementation** | Chỉ test source set | Chỉ test runtime | **Không** trong production fat JAR |
-| **testRuntimeOnly** | Không | Chỉ test runtime | **Không** |
-| **runtimeClasspath** | Resolvable result, không phải declaration scope | Chính là runtime classpath | Shadow mặc định lấy dependencies từ đây |
+| **`implementation`** | Yes | Yes | Usually yes, unless intentionally externalized |
+| **`api`** (`java-library`) | Yes | Yes | May be needed, though library publishing must review API contract |
+| **`runtimeOnly`** | Not necessarily for compile | Yes | Usually yes, if genuinely needed at runtime |
+| **`compileOnly`** | Yes | No | **Not by default**, as another runtime host is expected to provide it |
+| **`annotationProcessor`** | Used for compiler processor path | Not by default | **No** if used only to generate source |
+| **`testImplementation`** | Test source set only | Test runtime only | **No** in production fat JAR |
+| **`testRuntimeOnly`** | No | Test runtime only | **No** |
+| **`runtimeClasspath`** | Resolvable result, not a declaration scope | Is the runtime classpath | Shadow pulls dependencies from here by default |
 
-Ví dụ:
+Example:
 
 ~~~groovy
 dependencies {
@@ -196,19 +196,19 @@ dependencies {
 }
 ~~~
 
-Ba tọa độ có prefix **com.example** chỉ minh họa và không dùng trong lab runnable. Điều cần hiểu: **runtimeClasspath** thông thường gồm implementation + runtimeOnly + transitive runtime dependencies, **không bao gồm** toàn bộ compiler/test-only dependencies.
+The three coordinates prefixed **`com.example`** are illustrative only and are not used in the runnable lab. The key takeaway: **`runtimeClasspath`** normally comprises `implementation` + `runtimeOnly` + transitive runtime dependencies, and **excludes** compiler-only and test-only dependencies.
 
-### 5.1. requested version khác resolved version
+### 5.1. Requested Version vs. Resolved Version
 
-Một dependency declaration như:
+A dependency declaration such as:
 
 ~~~groovy
 implementation 'org.apache.commons:commons-lang3:3.17.0'
 ~~~
 
-biểu thị **requested coordinate**. Gradle giải quyết graph theo version constraints, platform/BOM, conflict resolution và variant attributes. Với graph phức tạp, phiên bản **được chọn cuối cùng** có thể khác requested version.
+expresses a **requested coordinate**. Gradle resolves the graph according to version constraints, platforms/BOMs, conflict resolution, and variant attributes. In complex graphs, the **final selected version** may differ from the requested version.
 
-Trước khi đóng gói, kiểm tra:
+Before packaging, inspect:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -217,91 +217,91 @@ Trước khi đóng gói, kiểm tra:
   --dependency commons-lang3
 ~~~
 
-Không suy những JAR thực sự nằm trong fat JAR chỉ từ danh sách dependencies viết tay. Shadow xử lý artifacts **đã được resolve** từ cấu hình phù hợp.
+Do not guess which JARs actually enter the fat JAR simply by reading handwritten dependency declarations. Shadow processes artifacts **already resolved** from the appropriate configuration.
 
-### 5.2. Transitive dependencies
+### 5.2. Transitive Dependencies
 
-Một thư viện A có thể cần B và C lúc chạy. Dù bạn chỉ viết **implementation(A)**, **runtimeClasspath** có thể gồm A, B, C theo metadata. Nếu tự copy đúng mỗi A.jar vào distribution, bạn sẽ thiếu B hoặc C.
+Library A may require B and C at runtime. Even if you only write **`implementation(A)`**, **`runtimeClasspath`** can contain A, B, and C per metadata. If you manually copy only `A.jar` into a distribution, B or C will be missing.
 
-Fat JAR plugin nên lấy **resolved runtime dependency graph**, không tự suy danh sách dependency bằng cách đọc ba chuỗi tọa độ từ build.gradle. Nhưng cũng cần kiểm soát exclusions và conflicts: một fat JAR đúng nghĩa không phải “zip mọi thứ có trong ~/.gradle/caches”.
+A fat JAR plugin should consume the **resolved runtime dependency graph**, rather than trying to infer dependencies by scanning three coordinate strings in `build.gradle`. At the same time, control exclusions and conflicts: a proper fat JAR is not "zip everything inside `~/.gradle/caches`."
 
-### 5.3. Chọn đúng variant của dependency
+### 5.3. Selecting the Right Dependency Variant
 
-Gradle có thể chọn variants theo **usage**, **Java target version**, **capabilities** và attributes khác. Khi resolve **runtimeClasspath**, Gradle thường chọn runtime variant phù hợp, không lấy tùy ý API variant.
+Gradle selects variants based on **usage**, **Java target version**, **capabilities**, and other attributes. When resolving **`runtimeClasspath`**, Gradle normally selects the appropriate runtime variant rather than picking an arbitrary API variant.
 
-Nếu producer công bố nhiều variants, không bỏ qua dependency resolution rồi chọn artifact bằng tên file bất kỳ trong cache; bạn có thể bundle sai binary/runtime dependencies.
+If a producer publishes multiple variants, do not bypass dependency resolution by grabbing an artifact by arbitrary filename from cache; you risk bundling the wrong binary or runtime dependencies.
 
-### 5.4. BOM/platform và lockfiles
+### 5.4. BOM/Platform and Lockfiles
 
-Version catalog giúp thống nhất dependency declarations, nhưng không ép mọi resolved version theo một giá trị bất biến. Có thể dùng:
+A version catalog unifies dependency declarations, yet does not freeze every resolved version to an immutable value. You can use:
 
-- **platform(...)** hoặc BOM để căn chỉnh version families.
-- Dependency constraints để đặt min/require/strict boundaries.
-- Dependency locking để kiểm soát resolved versions.
-- Dependency verification để xác minh artifact checksum/signature.
-- Repository policies để hạn chế nguồn dependency.
-- SBOM/scan policy để biết các components được bundle.
+- **`platform(...)`** or a BOM to align version families.
+- Dependency constraints to establish min/require/strict bounds.
+- Dependency locking to control resolved versions.
+- Dependency verification to validate artifact checksums/signatures.
+- Repository policies to restrict dependency sources.
+- SBOM/scanning policies to track bundled components.
 
-Fat JAR không tự bỏ nhu cầu đó; trái lại, khi gộp nhiều thư viện vào một archive, truy vết nguồn gốc mỗi component càng quan trọng.
+A fat JAR does not eliminate those needs; on the contrary, once multiple libraries are merged into one archive, tracing the provenance of every component becomes even more critical.
 
-## 6. Thin JAR: phương án mặc định cho thư viện và nhiều ứng dụng
+## 6. Thin JAR: The Default Choice for Libraries and Many Applications
 
-### 6.1. Ưu điểm
+### 6.1. Advantages
 
-- Output build nhỏ và nhanh hơn khi chỉ có mã dự án thay đổi.
-- Không flatten resources/ServiceLoader metadata của nhiều dependency.
-- Consumer được resolve versions/capabilities qua Gradle metadata/POM.
-- Có thể tổ chức dependency JARs thành layers hoặc cache độc lập.
-- Dễ phân biệt artifact do team tự viết và thư viện bên thứ ba.
-- Không phải rewrite classes hoặc resource paths.
+- Smaller build outputs and faster incremental builds when only project code changes.
+- Avoids flattening resources and `ServiceLoader` metadata across dependencies.
+- Consumers resolve versions and capabilities via Gradle Module Metadata/POM.
+- Dependency JARs can be organized into separate layers or cached independently.
+- Clear boundary between team-authored artifacts and third-party libraries.
+- No need to rewrite classes or resource paths.
 
-### 6.2. Nhược điểm
+### 6.2. Drawbacks
 
-- Muốn chạy ở môi trường mới phải mang đúng runtime dependencies.
-- Nếu tự triển khai bằng **java -cp**, thao tác classpath dễ sai trên Windows/Linux.
-- Manifest **Main-Class** không đủ khi runtime classpath thiếu.
-- Tương thích dependency graph phải được quản lý khi deploy, không chỉ khi compile.
-- Người dùng cuối không quen Java có thể thích một ZIP kèm launch scripts hơn nhiều JAR rời.
+- Deploying to a new environment requires bringing along all runtime dependencies.
+- Launching manually with **`java -cp`** is error-prone across Windows and Linux.
+- Manifest **`Main-Class`** is insufficient when the runtime classpath is missing.
+- Dependency graph compatibility must be managed at deployment time, not just compile time.
+- End users unfamiliar with Java may prefer a ZIP with launch scripts over many loose JARs.
 
-### 6.3. Khi nên ưu tiên thin JAR
+### 6.3. When to Prefer a Thin JAR
 
-- Xuất bản một **Java library** để Gradle/Maven consumers quản lý dependencies.
-- Chạy ứng dụng bằng Application plugin **installDist/distZip**.
-- Ứng dụng trong container có dependency layers tách biệt để tận dụng caching.
-- Runtime có application server/plugin host cung cấp một số APIs, nhưng cần quản lý **compileOnly/provided** đúng.
-- Có platform metadata/variant và nhu cầu quản lý dependencies linh hoạt.
+- Publishing a **Java library** so Gradle/Maven consumers manage dependencies.
+- Running an application via the Application plugin's **`installDist`/`distZip`**.
+- Containerized applications with separate dependency layers to leverage caching.
+- Runtimes where an application server or plugin host provides certain APIs, requiring accurate **`compileOnly`/provided** management.
+- Environments needing platform metadata/variants and flexible dependency management.
 
-### 6.4. Chạy thin JAR bằng classpath
+### 6.4. Running a Thin JAR via Classpath
 
-Ví dụ layout:
+Example layout:
 
 ~~~text
 release/
 ├── app.jar
 └── lib/
     ├── commons-lang3-3.17.0.jar
-    └── dependency-khac.jar
+    └── another-dependency.jar
 ~~~
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 java -cp "release/app.jar:release/lib/*" demo.app.Main
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 java -cp "release\app.jar;release\lib\*" demo.app.Main
 ~~~
 
-**Dấu phân tách classpath khác nhau:** dấu hai chấm **:** trên Linux/macOS, dấu chấm phẩy **;** trên Windows. Wildcard **\*** của Java launcher mở rộng các JAR trong directory; nó không tự đệ quy mọi thư mục con.
+**Classpath separators differ:** colon **:** on Linux/macOS, semicolon **;** on Windows. The Java launcher's **`*`** wildcard expands JARs directly inside a directory; it does not recurse into subdirectories.
 
-**Đừng thêm một JAR ở vị trí khác rồi mong runtime tự tìm thấy.** Một class phải nằm trong JAR/directory thực sự xuất hiện trên effective classpath hoặc module path.
+**Do not drop a JAR in an arbitrary location and expect the runtime to find it automatically.** A class must reside in a JAR or directory that actually appears on the effective classpath or module path.
 
-## 7. Application plugin: thin JAR cộng distribution đầy đủ dependencies
+## 7. Application Plugin: Thin JAR Plus a Full Dependency Distribution
 
-Với:
+With:
 
 ~~~groovy
 plugins {
@@ -313,15 +313,15 @@ application {
 }
 ~~~
 
-Application plugin áp dụng Java plugin và cung cấp:
+The Application plugin applies the Java plugin and provides:
 
-- **run**: JavaExec task dùng runtimeClasspath để chạy ứng dụng khi phát triển.
-- **startScripts**: tạo launch scripts theo môi trường.
-- **installDist**: staging một application distribution ở **build/install/**.
-- **distZip**, **distTar**: tạo distribution archives.
-- **application** extension: cấu hình mainClass, default JVM args, executable name và các tùy chọn khác.
+- **`run`**: `JavaExec` task using `runtimeClasspath` to run the application during development.
+- **`startScripts`**: generates OS-specific launch scripts.
+- **`installDist`**: stages an application distribution in **`build/install/`**.
+- **`distZip`**, **`distTar`**: build distribution archives.
+- **`application`** extension: configures `mainClass`, default JVM args, executable name, and other options.
 
-Một distribution thông thường:
+A typical distribution:
 
 ~~~text
 build/install/packaging-lab/
@@ -333,35 +333,35 @@ build/install/packaging-lab/
     └── commons-lang3-3.17.0.jar
 ~~~
 
-**Đây không phải fat JAR**: thư viện nằm **cạnh** JAR chính trong **lib/**. Script ở bin chuẩn bị classpath rồi khởi chạy Main, nên người dùng không phải tự viết **java -cp**.
+**This is not a fat JAR**: libraries sit **alongside** the main JAR in **`lib/`**. Scripts in `bin` assemble the classpath and launch `Main`, sparing users from typing **`java -cp`** manually.
 
-### 7.1. Khi thích distribution hơn fat JAR
+### 7.1. When a Distribution Is Preferable to a Fat JAR
 
-- Có launch scripts cho cả Windows/Unix.
-- Muốn đặt default JVM flags, app config/files dưới **src/dist**.
-- Cần kiểm soát/apply updates cho từng library JAR.
-- Muốn giữ cấu trúc từng JAR nguyên bản, tránh merge resource conflicts.
-- Đang vận hành CI/CD artifact ZIP/TAR có tên và cấu trúc ổn định.
+- Need launch scripts for both Windows and Unix.
+- Want default JVM flags or extra app configs/files under **`src/dist`**.
+- Need to inspect or update individual library JARs.
+- Want each JAR kept intact without resource-merge conflicts.
+- Operating CI/CD artifact ZIP/TAR pipelines with stable names and layouts.
 
-Application plugin distribution thông thường cũng **không đóng gói JRE/JDK**. Nếu cần runtime đi kèm, dùng jlink/jpackage hoặc container/runtime image phù hợp.
+A standard Application plugin distribution also **does not package a JRE/JDK**. If a bundled runtime is required, use `jlink`/`jpackage` or an appropriate container/runtime image.
 
-### 7.2. run task không kiểm chứng khả năng chạy thin JAR đơn lẻ
+### 7.2. The `run` Task Does Not Verify Standalone Thin JAR Execution
 
-Lệnh:
+Running:
 
 ~~~bash
 ./gradlew run
 ~~~
 
-dùng classpath Gradle đã resolve, nên ứng dụng chạy dù **jar** không chứa dependencies. Đừng suy rằng **java -jar build/libs/app.jar** chắc chắn cũng chạy chỉ vì **./gradlew run** thành công.
+uses Gradle's resolved classpath, so the app works even though **`jar`** contains no dependencies. Do not assume **`java -jar build/libs/app.jar`** will succeed merely because **`./gradlew run`** passed.
 
-Để xác minh artifact deploy, bắt buộc thử trên **release layout** hoặc JAR được bàn giao bằng launcher thực tế.
+To verify a deployable artifact, you must test the **release layout** or delivered JAR with the actual launcher.
 
-## 8. Fat/uber JAR: một file chứa runtime libraries đã chọn
+## 8. Fat/Uber JAR: One File Containing Selected Runtime Libraries
 
-Fat JAR gộp application classes/resources cùng thư viện từ runtime dependency graph thành một JAR mới.
+A fat JAR merges application classes/resources together with libraries from the runtime dependency graph into a single new JAR.
 
-Ví dụ:
+Example:
 
 ~~~text
 packaging-lab-1.0-all.jar
@@ -369,39 +369,39 @@ packaging-lab-1.0-all.jar
 ├── demo/app/Main.class
 ├── demo/app/TextFormatter.class
 ├── org/apache/commons/lang3/StringUtils.class
-├── org/apache/commons/lang3/... (các classes khác)
-└── resource/metadata được chọn từ dependencies
+├── org/apache/commons/lang3/... (other classes)
+└── selected resources/metadata from dependencies
 ~~~
 
-Nếu manifest có **Main-Class: demo.app.Main**, lệnh:
+If the manifest includes **`Main-Class: demo.app.Main`**, the command:
 
 ~~~bash
 java -jar build/libs/packaging-lab-1.0-all.jar
 ~~~
 
-có thể chạy mà không cần mang file commons-lang3.jar riêng. Nhưng JDK/Java runtime tương thích vẫn phải có.
+can run without carrying a separate `commons-lang3.jar` file. A compatible JDK/Java runtime must still be present.
 
-### 8.1. Ưu điểm
+### 8.1. Advantages
 
-- Bàn giao một JAR đơn giản cho CLI/small service.
-- Dễ định danh một artifact cùng checksum cho release.
-- Tránh lỗi quên copy runtime JARs bên ngoài trong nhiều trường hợp.
-- Thuận lợi cho môi trường có Java runtime sẵn, muốn chạy **java -jar**.
-- Có thể relocate một số package dependencies để xử lý xung đột khi dùng plugin phù hợp.
+- Single-JAR delivery for CLIs and small services.
+- Easy to identify one artifact with a single checksum for a release.
+- Avoids forgetting to copy external runtime JARs in many cases.
+- Convenient for environments that already have a Java runtime and want **`java -jar`**.
+- Can relocate certain dependency packages to resolve conflicts when using an appropriate plugin.
 
-### 8.2. Hạn chế
+### 8.2. Limitations
 
-- Archive lớn hơn, rebuild có thể thay cả file khi một dependency thay đổi.
-- Trùng class/resource path có thể gây lỗi hoặc silent data loss nếu exclude sai.
-- ServiceLoader, logging config, Spring metadata, signature files cần xử lý có chủ đích.
-- JPMS/module descriptors và multi-release jars có thể có hành vi khác sau khi merge.
-- Thư viện load class bằng reflection/ServiceLoader dễ hỏng nếu minimize/relocate tùy tiện.
-- License notices, SBOM, nguồn gốc và vulnerability scanning khó kiểm kê nếu chỉ nhìn một artifact file.
-- **Fat JAR không thay thế OS/JRE/native binaries hoặc external services.**
+- Larger archive; rebuilds may rewrite the whole file when one dependency changes.
+- Colliding class/resource paths can cause errors or silent data loss if excluded improperly.
+- `ServiceLoader`, logging configs, Spring metadata, and signature files require deliberate handling.
+- JPMS/module descriptors and multi-release JARs may behave differently after merging.
+- Libraries loading classes via reflection or `ServiceLoader` break easily if minimized or relocated carelessly.
+- License notices, SBOMs, provenance, and vulnerability scanning are harder to audit from a single artifact file alone.
+- **A fat JAR does not replace the OS, JRE, native binaries, or external services.**
 
-### 8.3. Shadow plugin cho Gradle hiện đại
+### 8.3. Shadow Plugin for Modern Gradle
 
-Plugin chính hiện nay dùng ID:
+The modern primary plugin uses ID:
 
 ~~~groovy
 plugins {
@@ -409,34 +409,34 @@ plugins {
 }
 ~~~
 
-Shadow trước đây từng dùng ID **com.github.johnrengelman.shadow**. Khi áp dụng vào dự án hiện đại, ưu tiên ID **com.gradleup.shadow** được GradleUp duy trì.
+Shadow previously used the ID **`com.github.johnrengelman.shadow`**. For modern projects, prefer **`com.gradleup.shadow`**, maintained by GradleUp.
 
-**Phiên bản 9.6.1** là bản phát hành được xác nhận trên Gradle Plugin Portal vào tháng 7/2026. Với Shadow 9.5+ cần Gradle ít nhất **9.2** và Java **17+** để chạy plugin theo compatibility matrix; lab cần Wrapper/JDK đáp ứng mức này. Không suy rằng Shadow version này chạy được trên mọi Gradle 7/8 cũ; nếu project dùng Wrapper cũ, chọn plugin version tương thích đã kiểm tra.
+**Version 9.6.1** is the release verified on the Gradle Plugin Portal in July 2026. Shadow 9.5+ requires at least Gradle **9.2** and Java **17+** to run the plugin per the compatibility matrix; the lab needs a Wrapper and JDK meeting this requirement. Do not assume this Shadow version runs on older Gradle 7/8 builds; if a project uses an older Wrapper, select a tested compatible plugin version.
 
-### 8.4. Những task Shadow cung cấp
+### 8.4. Tasks Provided by Shadow
 
-Với Java/Application plugin, Shadow thường tạo:
+With the Java/Application plugin, Shadow typically creates:
 
-- **shadowJar**: archive chứa main classes/resources và dependencies từ runtimeClasspath, classifier mặc định **all**.
-- **shadow** dependency configuration cho dependencies **không được gộp** vào fat JAR nhưng phải được quản lý runtime.
-- **runShadow** khi kết hợp Application plugin.
-- **shadowDistZip**, **shadowDistTar**, **installShadowDist** và start scripts cho distribution dùng shadowed JAR.
-- Publication/component/variant support cho Shadow theo plugin integration, cần cấu hình publish đúng nếu sử dụng.
+- **`shadowJar`**: archive containing main classes/resources and dependencies from `runtimeClasspath`, default classifier **`all`**.
+- **`shadow`** dependency configuration for dependencies **not merged** into the fat JAR yet required at runtime.
+- **`runShadow`** when combined with the Application plugin.
+- **`shadowDistZip`**, **`shadowDistTar`**, **`installShadowDist`**, and start scripts for distributions using the shadowed JAR.
+- Publication/component/variant integration for Shadow, requiring explicit publishing configuration when used.
 
-**Đừng nhầm** **shadowJar** là task của Gradle core Java plugin; nó chỉ xuất hiện khi plugin Shadow được resolve và áp dụng.
+**Do not mistake** **`shadowJar`** for a built-in Gradle core Java plugin task; it appears only when the Shadow plugin is resolved and applied.
 
-## 9. Chuẩn bị lab Java 17 chạy được
+## 9. Preparing a Runnable Java 17 Lab
 
-Lab có một Java application sử dụng **Apache Commons Lang** tại runtime. Ta sẽ tạo:
+The lab features a Java application using **Apache Commons Lang** at runtime. We will build:
 
-1. **Thin JAR** từ task **jar**.
-2. **Thư mục runtime-libs** copy resolved runtime JARs cho cách chạy thin.
-3. **Application distribution** với scripts + libs riêng.
-4. **Fat JAR** từ **shadowJar**.
-5. **JUnit tests** chứng minh code có thể chạy với dependency thật.
-6. **javac/java** độc lập để kiểm tra classpath ngoài Gradle.
+1. A **Thin JAR** from the **`jar`** task.
+2. A **`runtime-libs` directory** copying resolved runtime JARs for thin execution.
+3. An **Application distribution** with separate scripts + libs.
+4. A **Fat JAR** from **`shadowJar`**.
+5. **JUnit tests** proving the code works with the real dependency.
+6. Standalone **`javac`/`java`** runs to verify the classpath outside Gradle.
 
-### 9.1. Cấu trúc project
+### 9.1. Project Structure
 
 ~~~text
 packaging-lab/
@@ -456,11 +456,11 @@ packaging-lab/
             └── TextFormatterTest.java
 ~~~
 
-Tệp Wrapper phải được tạo một lần bằng Gradle CLI đã cài **tương thích** rồi commit vào repo. Nếu chưa có Wrapper, chạy **gradle wrapper** bằng Gradle version thỏa Shadow 9.6.1 yêu cầu, sau đó dùng **./gradlew**/ **.\gradlew.bat**.
+The Wrapper files must be generated once using a **compatible** installed Gradle CLI and committed to the repo. If no Wrapper exists yet, run **`gradle wrapper`** with a Gradle version satisfying Shadow 9.6.1, then use **`./gradlew`** / **`.\gradlew.bat`**.
 
-Mọi file Java trong ví dụ dùng **Java 17**, package/path đúng; project cần Internet hoặc mirror/cache có Apache Commons Lang, JUnit Jupiter và Shadow plugin.
+All Java files in the example use **Java 17** with proper packages/paths; the project needs Internet access or a mirror/cache containing Apache Commons Lang, JUnit Jupiter, and the Shadow plugin.
 
-### 9.2. settings.gradle
+### 9.2. `settings.gradle`
 
 ~~~groovy
 pluginManagement {
@@ -480,11 +480,11 @@ dependencyResolutionManagement {
 rootProject.name = 'packaging-lab'
 ~~~
 
-**pluginManagement** chỉ định nơi resolve Shadow plugin. **dependencyResolutionManagement** chỉ định nơi resolve Commons/JUnit libraries. Hai phạm vi khác nhau.
+**`pluginManagement`** defines where to resolve the Shadow plugin. **`dependencyResolutionManagement`** defines where to resolve the Commons/JUnit libraries. These are two distinct scopes.
 
-**RepositoriesMode.FAIL_ON_PROJECT_REPOS** là chính sách demo: build.gradle sẽ không tự thêm repository. Trong doanh nghiệp có mirror nội bộ, dùng repository cho phép theo chính sách, thay vì bỏ qua xác thực/proxy.
+**`RepositoriesMode.FAIL_ON_PROJECT_REPOS`** is a demo policy: `build.gradle` will not add repositories on its own. In enterprises with internal mirrors, use the approved repository per policy instead of bypassing authentication or proxies.
 
-### 9.3. build.gradle — cấu hình hoàn chỉnh
+### 9.3. `build.gradle` — Complete Configuration
 
 ~~~groovy
 plugins {
@@ -512,7 +512,7 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.11.4'
 }
 
-// Main-Class phải đúng để thử java -jar thin JAR và fat JAR.
+// Main-Class must be set to test java -jar on both thin JAR and fat JAR.
 tasks.named('jar', Jar) {
     manifest {
         attributes 'Main-Class': 'demo.app.Main'
@@ -523,7 +523,7 @@ tasks.named('test', Test) {
     useJUnitPlatform()
 }
 
-// Sao chép từng runtime JAR để thử classpath của thin JAR.
+// Copy individual runtime JARs to test the thin JAR classpath.
 tasks.register('copyRuntimeDeps', Copy) {
     group = 'distribution'
     description = 'Copy resolved runtime dependencies'
@@ -531,7 +531,7 @@ tasks.register('copyRuntimeDeps', Copy) {
     into(layout.buildDirectory.dir('runtime-libs'))
 }
 
-// Tách biệt output archive, giữ timestamps và thứ tự tệp ổn định.
+// Keep archive outputs consistent with stable timestamps and file ordering.
 tasks.withType(
         org.gradle.api.tasks.bundling.AbstractArchiveTask
     ).configureEach {
@@ -540,13 +540,13 @@ tasks.withType(
 }
 ~~~
 
-**Lưu ý quan trọng:** lab không cấu hình **shadowJar** một cách thủ công vì Shadow tạo sẵn task với classifier **all**, lấy **main output** và bundle **runtimeClasspath**. Với Application plugin, Shadow cấu hình **Main-Class** cho fat JAR; task jar cũng được khai báo manifest ở đây để so sánh minh bạch.
+**Important notes:** the lab does not configure **`shadowJar`** manually because Shadow creates the task with classifier **`all`**, takes **`main` output**, and bundles **`runtimeClasspath`**. With the Application plugin, Shadow configures **`Main-Class`** on the fat JAR; the `jar` task also declares the manifest here for transparent comparison.
 
-**tasks.named('jar', Jar)** chỉ thêm manifest, không biến thin JAR thành fat JAR. **copyRuntimeDeps** là task phụ dùng để chuẩn bị lớp library JARs khi chạy thin JAR thủ công; nó không tự chạy mỗi lần jar được tạo nếu không yêu cầu.
+**`tasks.named('jar', Jar)`** only adds the manifest and does not turn the thin JAR into a fat JAR. **`copyRuntimeDeps`** is an auxiliary task to stage library JARs when running the thin JAR manually; it does not run automatically whenever `jar` is built unless requested.
 
-**testImplementation** không xuất hiện trong main runtimeClasspath, vì vậy JUnit không được bundle vào fat JAR ứng dụng. Nếu thấy **org/junit/** classes trong production artifact, hãy kiểm tra dependency scopes hoặc một cấu hình Shadow đã bị sửa.
+**`testImplementation`** does not appear in main `runtimeClasspath`, so JUnit is not bundled into the production application fat JAR. If you see **`org/junit/`** classes inside a production artifact, inspect dependency scopes or modified Shadow configurations.
 
-### 9.4. src/main/java/demo/app/TextFormatter.java
+### 9.4. `src/main/java/demo/app/TextFormatter.java`
 
 ~~~java
 package demo.app;
@@ -570,9 +570,9 @@ public final class TextFormatter {
 }
 ~~~
 
-**TextFormatter** tham chiếu **org.apache.commons.lang3.StringUtils**, một class nằm trong external library JAR. Điều này tạo phép kiểm thử thực tế: nếu library không có trên classpath, chương trình sẽ không chạy đúng; nếu Shadow bundle library thành công, fat JAR có thể chạy đơn lẻ.
+**`TextFormatter`** references **`org.apache.commons.lang3.StringUtils`**, a class from an external library JAR. This creates a real test: if the library is absent from the classpath, the program fails; if Shadow bundles the library successfully, the fat JAR runs standalone.
 
-### 9.5. src/main/java/demo/app/Main.java
+### 9.5. `src/main/java/demo/app/Main.java`
 
 ~~~java
 package demo.app;
@@ -589,15 +589,15 @@ public final class Main {
 }
 ~~~
 
-Đầu vào có khoảng trắng và chữ thường; **StringUtils.trim** và **StringUtils.capitalize** tạo **Gradle**.
+The input has spaces and lowercase letters; **`StringUtils.trim`** and **`StringUtils.capitalize`** produce **`Gradle`**.
 
-**Stdout chính xác từ Main:**
+**Exact stdout from `Main`:**
 
 ~~~text
 MESSAGE=Hello, Gradle!
 ~~~
 
-### 9.6. src/test/java/demo/app/TextFormatterTest.java
+### 9.6. `src/test/java/demo/app/TextFormatterTest.java`
 
 ~~~java
 package demo.app;
@@ -624,19 +624,19 @@ class TextFormatterTest {
 }
 ~~~
 
-Hai JUnit tests dự kiến pass. Đây là code kiểm thử trong source set **test**, không phải code được đưa vào thin/fat JAR production.
+Both JUnit tests are expected to pass. This is test code in the **`test`** source set, not code packaged into the production thin/fat JAR.
 
-### 9.7. Các dependency sẽ nằm ở đâu?
+### 9.7. Where Do the Dependencies Go?
 
-Từ build.gradle:
+From `build.gradle`:
 
-- **Commons Lang 3.17.0** thuộc **implementation**, cần cho compile và runtime của main.
-- **JUnit Jupiter 5.11.4** thuộc **testImplementation**, phục vụ test compilation/execution.
-- **JUnit Platform Launcher 1.11.4** thuộc **testRuntimeOnly**, phục vụ Test task.
-- **Shadow plugin 9.6.1** là Gradle build plugin, **không phải dependency của ứng dụng Java** và không nên nằm trong JAR deploy.
-- **Gradle distribution/JDK** phục vụ build, **không mặc nhiên được đóng vào fat JAR**.
+- **Commons Lang 3.17.0** is in **`implementation`**, needed for `main` compile and runtime.
+- **JUnit Jupiter 5.11.4** is in **`testImplementation`**, used for test compilation/execution.
+- **JUnit Platform Launcher 1.11.4** is in **`testRuntimeOnly`**, used by the `Test` task.
+- **Shadow plugin 9.6.1** is a Gradle build plugin, **not a Java application dependency**, and should never appear inside the deployable JAR.
+- **Gradle distribution/JDK** supports the build and **is not automatically packaged into the fat JAR**.
 
-## 10. Chạy lab: so sánh các artifact thật
+## 10. Running the Lab: Comparing Real Artifacts
 
 ### 10.1. Linux/macOS
 
@@ -652,32 +652,32 @@ Từ build.gradle:
 ./gradlew -q runShadow
 ~~~
 
-**Hai lệnh run và runShadow đều dự kiến in dòng stdout của Java Main:**
+**Both `run` and `runShadow` are expected to print Java `Main`'s stdout line:**
 
 ~~~text
 MESSAGE=Hello, Gradle!
 ~~~
 
-Gradle có thể in task logs, warnings hoặc thông tin daemon; khối trên chỉ là stdout do Main in.
+Gradle may print task logs, warnings, or daemon information; the block above is strictly what `Main` prints to stdout.
 
-Sau **jar** và **shadowJar**:
+After **`jar`** and **`shadowJar`**:
 
 ~~~text
 build/libs/packaging-lab-1.0.jar
 build/libs/packaging-lab-1.0-all.jar
 ~~~
 
-Tên file dựa trên **rootProject.name=packaging-lab**, **version=1.0** và default Shadow classifier **all**. Nếu dự án thay archiveBaseName/version/classifier thì tên thực tế sẽ khác.
+Filenames derive from **`rootProject.name=packaging-lab`**, **`version=1.0`**, and Shadow's default classifier **`all`**. If a project changes `archiveBaseName`/version/classifier, actual filenames will differ.
 
-Sau **copyRuntimeDeps**:
+After **`copyRuntimeDeps`**:
 
 ~~~text
 build/runtime-libs/commons-lang3-3.17.0.jar
 ~~~
 
-Đây là đường dẫn dự kiến từ dependency hiện có, không phải nơi chuẩn để Shadow lấy JAR: Shadow mặc định resolve **runtimeClasspath** trực tiếp.
+This is the expected path from the current dependency, not the source where Shadow pulls JARs: Shadow resolves **`runtimeClasspath`** directly by default.
 
-### 10.2. Thin JAR: java -cp có dependency
+### 10.2. Thin JAR: `java -cp` with Dependencies
 
 ~~~bash
 java -cp \
@@ -691,21 +691,21 @@ Stdout:
 MESSAGE=Hello, Gradle!
 ~~~
 
-Classpath chứa cả **app.jar** và **commons-lang3.jar**, nên JVM tìm thấy **StringUtils**.
+The classpath includes both **`app.jar`** and **`commons-lang3.jar`**, so the JVM finds **`StringUtils`**.
 
-### 10.3. Thin JAR: java -jar đơn lẻ thường thất bại
+### 10.3. Thin JAR: Standalone `java -jar` Typically Fails
 
-Với lab này, lệnh:
+With this lab, the command:
 
 ~~~bash
 java -jar build/libs/packaging-lab-1.0.jar
 ~~~
 
-**được kỳ vọng không chạy thành công**: manifest có Main-Class nhưng không có Commons Lang trên classpath, và lab không khai báo Manifest Class-Path. Java có thể báo **NoClassDefFoundError: org/apache/commons/lang3/StringUtils** hoặc một thông báo lỗi nạp class tương đương khi code thực thi.
+**is expected not to succeed**: the manifest has `Main-Class` yet Commons Lang is missing from the classpath, and the lab does not declare a manifest `Class-Path`. Java may throw **`NoClassDefFoundError: org/apache/commons/lang3/StringUtils`** or an equivalent class-loading failure at execution time.
 
-Đây là bài kiểm tra **cố ý thất bại để hiểu thin JAR**, không phải cách triển khai được khuyến nghị. Không “sửa” bằng cách copy thư viện vào **src/main/java**.
+This is an **intentional failure test to understand thin JARs**, not a recommended deployment method. Do not "fix" it by copying third-party sources into **`src/main/java`**.
 
-### 10.4. Fat JAR: java -jar một file
+### 10.4. Fat JAR: Single-File `java -jar`
 
 ~~~bash
 java -jar build/libs/packaging-lab-1.0-all.jar
@@ -717,16 +717,16 @@ Stdout:
 MESSAGE=Hello, Gradle!
 ~~~
 
-Lệnh này không thêm **build/runtime-libs** vì Shadow đã bundle Commons classes. Nó vẫn cần Java runtime tương thích trong máy triển khai.
+This command does not supply **`build/runtime-libs`** because Shadow already bundled Commons classes. It still requires a compatible Java runtime on the target machine.
 
-### 10.5. Kiểm tra nội dung bằng jar tf
+### 10.5. Inspecting Contents with `jar tf`
 
 ~~~bash
 jar tf build/libs/packaging-lab-1.0.jar
 jar tf build/libs/packaging-lab-1.0-all.jar
 ~~~
 
-Thay vì so sánh tổng số entry theo thứ tự (có thể thay đổi), tìm những class quan trọng:
+Instead of comparing total entry counts in exact order (which can vary), search for key classes:
 
 ~~~bash
 jar tf build/libs/packaging-lab-1.0.jar \
@@ -736,16 +736,16 @@ jar tf build/libs/packaging-lab-1.0-all.jar \
   | grep 'org/apache/commons/lang3/StringUtils.class'
 ~~~
 
-Với lab đúng:
+For a valid lab build:
 
-- **Thin JAR** chứa **demo/app/Main.class** và **demo/app/TextFormatter.class**.
-- **Thin JAR không chứa** **org/apache/commons/lang3/StringUtils.class**.
-- **Fat JAR** chứa cả application classes lẫn Commons Lang classes.
-- Không nên có JUnit test classes trong production artifact.
+- **Thin JAR** contains **`demo/app/Main.class`** and **`demo/app/TextFormatter.class`**.
+- **Thin JAR does not contain** **`org/apache/commons/lang3/StringUtils.class`**.
+- **Fat JAR** contains both application classes and Commons Lang classes.
+- No JUnit test classes should appear in production artifacts.
 
-Một fat JAR lớn không mặc định đồng nghĩa đúng: phải **kiểm tra class/service/resources** mà ứng dụng thực sự cần, không chỉ kích thước.
+A large fat JAR does not automatically mean it is correct: **verify the classes, services, and resources** the application actually needs, not just file size.
 
-### 10.6. Kiểm tra manifest
+### 10.6. Inspecting the Manifest
 
 ~~~bash
 unzip -p build/libs/packaging-lab-1.0.jar \
@@ -755,7 +755,7 @@ unzip -p build/libs/packaging-lab-1.0-all.jar \
   META-INF/MANIFEST.MF
 ~~~
 
-Cả hai có thể có **Main-Class: demo.app.Main**, nhưng chỉ fat JAR có bundled Commons classes. Nếu môi trường không có **unzip**, dùng **jar xf** trong thư mục kiểm tra tạm và đọc manifest.
+Both may show **`Main-Class: demo.app.Main`**, yet only the fat JAR has bundled Commons classes. If `unzip` is unavailable, run **`jar xf`** in a temporary inspection directory and read the manifest.
 
 ### 10.7. Windows PowerShell
 
@@ -771,66 +771,66 @@ java -cp "build\libs\packaging-lab-1.0.jar;build\runtime-libs\*" demo.app.Main
 java -jar build\libs\packaging-lab-1.0-all.jar
 ~~~
 
-Stdout của các lệnh chạy ứng dụng:
+Stdout of the app invocations:
 
 ~~~text
 MESSAGE=Hello, Gradle!
 ~~~
 
-Kiểm tra fat JAR classes:
+Inspecting fat JAR classes:
 
 ~~~powershell
 jar tf build\libs\packaging-lab-1.0-all.jar |
   Select-String 'org/apache/commons/lang3/StringUtils.class'
 ~~~
 
-**Classpath separator** là dấu **;** trên Windows, không phải dấu **:** như Unix.
+The **classpath separator** is **`;`** on Windows, not **`:`** as on Unix.
 
-### 10.8. Cách chạy application distributions
+### 10.8. Running Application Distributions
 
-Sau khi gọi:
+After running:
 
 ~~~bash
 ./gradlew installDist
 ~~~
 
-trên Unix:
+on Unix:
 
 ~~~bash
 ./build/install/packaging-lab/bin/packaging-lab
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 .\build\install\packaging-lab\bin\packaging-lab.bat
 ~~~
 
-Tương tự **installShadowDist** tạo distribution dựa trên fat JAR và scripts riêng. Shadow docs mô tả staging ở:
+Similarly, **`installShadowDist`** creates a distribution based on the fat JAR and dedicated scripts. Shadow docs describe staging at:
 
 ~~~text
 build/install/packaging-lab-shadow/
 ~~~
 
-Vì thế trên Unix có thể chạy:
+So on Unix you can run:
 
 ~~~bash
 ./build/install/packaging-lab-shadow/bin/packaging-lab
 ~~~
 
-Khi phát hành, nên tải và kiểm tra cả ZIP/TAR trong môi trường sạch, không chỉ chạy từ thư mục build vốn có sẵn Gradle cache. Start script được tạo bởi distribution plugin có đường dẫn/cấu hình phụ thuộc OS, phiên bản plugin và tên ứng dụng.
+Before releasing, download and test the ZIP/TAR in a clean environment rather than running only from the build directory where a Gradle cache already exists. Start scripts generated by the distribution plugin vary paths and configs based on OS, plugin version, and application name.
 
-## 11. Biên dịch Java 17 độc lập để hiểu classpath
+## 11. Standalone Java 17 Compilation to Understand the Classpath
 
-Bạn có thể kiểm chứng Java source mà không dùng task **compileJava**, nhưng vẫn phải có Commons Lang JAR vì TextFormatter import một external class.
+You can verify Java sources without **`compileJava`**, yet the Commons Lang JAR is still required because `TextFormatter` imports an external class.
 
-Sau:
+After:
 
 ~~~bash
 ./gradlew copyRuntimeDeps
 ~~~
 
-trên Linux/macOS:
+on Linux/macOS:
 
 ~~~bash
 mkdir -p out
@@ -861,27 +861,27 @@ javac --release 17 -cp "build\runtime-libs\*" -d out src\main\java\demo\app\Text
 java -cp "out;build\runtime-libs\*" demo.app.Main
 ~~~
 
-**Điều được kiểm chứng:**
+**What this verifies:**
 
-- Java 17 compiler hiểu source code và external dependency API.
-- JVM chạy đúng Main khi classpath có Commons Lang.
-- Nếu bỏ JAR khỏi javac classpath, sẽ có lỗi **package org.apache.commons.lang3 does not exist**.
-- Nếu chỉ bỏ JAR khỏi runtime classpath, Java có thể compile xong nhưng fail khi chạy TextFormatter.
+- The Java 17 compiler understands the source code and external dependency API.
+- The JVM runs `Main` properly when Commons Lang is on the classpath.
+- Removing the JAR from the `javac` classpath produces **`package org.apache.commons.lang3 does not exist`**.
+- Removing the JAR only from the runtime classpath lets Java compile, yet fails when executing `TextFormatter`.
 
-**Điều chưa được kiểm chứng bởi javac/java thủ công:** Gradle tasks, Shadow merge/resource handling, default manifest, distributions, JUnit Test task và CI artifact. Cần chạy Gradle Wrapper để xác minh các phần ấy.
+**What manual `javac`/`java` does not verify:** Gradle tasks, Shadow merging/resource handling, default manifests, distributions, the JUnit `Test` task, and CI artifacts. Run the Gradle Wrapper to verify those.
 
-## 12. Shadow bundle dependency nào theo mặc định?
+## 12. Which Dependencies Does Shadow Bundle by Default?
 
-Theo mô hình Shadow Java plugin:
+Per the Shadow Java plugin model:
 
-- **shadowJar** lấy **sourceSets.main.output** và libraries trong **runtimeClasspath**.
-- **runtimeClasspath** có runtime dependencies của ứng dụng, gồm implementation và runtimeOnly theo graph.
-- Một configuration tên **shadow** được tạo để khai báo dependencies **không gộp** vào Shadow JAR theo cơ chế Shadow.
-- Shadow có integration với Application plugin và publication model.
+- **`shadowJar`** takes **`sourceSets.main.output`** and libraries in **`runtimeClasspath`**.
+- **`runtimeClasspath`** holds the application's runtime dependencies, including resolved `implementation` and `runtimeOnly` graphs.
+- A configuration named **`shadow`** is created to declare dependencies that are **not merged** into the Shadow JAR.
+- Shadow integrates with the Application plugin and publication model.
 
-### 12.1. Chủ động giữ dependency ở ngoài
+### 12.1. Intentionally Keeping Dependencies External
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~groovy
 dependencies {
@@ -889,27 +889,27 @@ dependencies {
 }
 ~~~
 
-Tọa độ **com.example** ở đây là ví dụ **không có artifact thật**; không thêm vào lab runnable. Theo tài liệu Shadow, dependency khai báo trong configuration **shadow** được hiểu là dependency runtime **không được bundle**, và có thể được liệt kê trong Manifest Class-Path của shadowed JAR khi phù hợp.
+The **`com.example`** coordinate here is illustrative **without a real artifact**; do not add it to the runnable lab. Per Shadow documentation, dependencies declared in the **`shadow`** configuration are treated as runtime dependencies **excluded from bundling**, and may be listed in the shadowed JAR's manifest `Class-Path` where appropriate.
 
-Nếu bạn dùng cơ chế này, người triển khai **vẫn phải cung cấp** external JAR tại vị trí tương ứng với manifest/runtime. Một file tên **-all.jar** không bảo đảm hoàn toàn self-contained nếu bạn cố ý externalize một phần dependencies.
+If you use this mechanism, the deployer **must still supply** the external JAR at the path expected by the manifest/runtime. A filename ending in **`-all.jar`** does not guarantee it is completely self-contained if you intentionally externalized some dependencies.
 
-### 12.2. compileOnly không tự thành runtime dependency
+### 12.2. `compileOnly` Does Not Automatically Become a Runtime Dependency
 
-Một thư viện chỉ có trên **compileOnly** thường là API do container hoặc runtime host cung cấp. Fat JAR tạo từ runtimeClasspath không tự bao gồm nó. Nếu bạn deploy fat JAR ra môi trường **không cung cấp API đó**, lỗi class loading là điều có thể xảy ra.
+A library declared solely as **`compileOnly`** is typically an API provided by a container or runtime host. A fat JAR built from `runtimeClasspath` does not automatically include it. If you deploy the fat JAR to an environment **that does not provide that API**, class-loading errors will occur.
 
-Cần quyết định rõ **provided-by-runtime** là một contract thật hay chỉ là scope khai báo sai. Không thêm mọi compileOnly dependency vào fat JAR chỉ để hết lỗi — có thể phá classloader isolation của container.
+Decide clearly whether **provided-by-runtime** is a real contract or simply the wrong dependency scope. Do not blindly move every `compileOnly` dependency into the fat JAR just to silence errors—doing so can break container classloader isolation.
 
-### 12.3. Test dependencies không dành cho production
+### 12.3. Test Dependencies Do Not Belong in Production
 
-Không dùng **configurations.testRuntimeClasspath** làm nguồn bundle cho ứng dụng. Nó có thể kéo JUnit, mocks, fake servers hoặc test fixtures vào artifact deploy. Cấu hình đúng là runtime classpath của **main** hoặc một runtime configuration có chủ đích.
+Do not use **`configurations.testRuntimeClasspath`** as a bundle source for the application. It can pull JUnit, mocks, fake servers, or test fixtures into the deployed artifact. The proper source is the **`main`** runtime classpath or an intentionally configured runtime configuration.
 
-### 12.4. External native libraries
+### 12.4. External Native Libraries
 
-Một Java library có thể cần JNI/native .so/.dll/.dylib. Việc bundle Java classes vào fat JAR không tự bảo đảm native library có thể được load bằng **System.loadLibrary**, nhất là khi native binaries phụ thuộc OS/CPU. Cần release packaging riêng theo platform, extraction strategy hoặc runtime image/container phù hợp.
+A Java library may rely on JNI/native `.so`/`.dll`/`.dylib` files. Bundling Java classes into a fat JAR does not automatically guarantee native libraries can be loaded via **`System.loadLibrary`**, especially when native binaries depend on OS/CPU. Plan platform-specific release packaging, extraction strategies, or an appropriate runtime image/container.
 
-## 13. Vì sao không nên tự zipTree runtimeClasspath một cách máy móc?
+## 13. Why You Should Not Blindly `zipTree` `runtimeClasspath`
 
-Một đoạn thường gặp trên Internet:
+A snippet commonly found online:
 
 ~~~groovy
 tasks.register('fatJar', Jar) {
@@ -923,25 +923,25 @@ tasks.register('fatJar', Jar) {
 }
 ~~~
 
-Đây là **minh họa antipattern** chứ không phải phần được áp dụng vào lab. Nó có thể tạo một JAR cơ bản cho demo nhỏ nhưng có các hạn chế:
+This is an **illustrative anti-pattern**, not something applied in the lab. It can produce a basic JAR for a tiny demo, yet carries significant drawbacks:
 
-1. Resolve/iterate runtimeClasspath tùy cách cấu hình, có thể làm configuration chậm.
-2. Không cung cấp chính sách merge resources/service descriptors đầy đủ.
-3. Dễ gặp duplicate entries trong **META-INF/**.
-4. Các file chữ ký gốc có thể không còn hợp lệ sau khi classes được merge.
-5. Có thể mất license notices, multi-release metadata hoặc cấu trúc đặc thù.
-6. Không tự cấu hình đúng dependency publication metadata.
-7. Không tự nhận diện reflective usages để tránh xóa class nếu sau này minimize.
-8. Dễ nhầm **main output** với test output.
-9. Có thể làm build khó cache/reproduce nếu việc ghi file không ổn định.
+1. Resolves/iterates `runtimeClasspath` depending on configuration style, which can slow configuration.
+2. Provides no comprehensive policy for merging resources or service descriptors.
+3. Easily causes duplicate entries under **`META-INF/`**.
+4. Original signature files can become invalid once classes are merged.
+5. Can lose license notices, multi-release metadata, or specialized layouts.
+6. Does not configure dependency publication metadata accurately.
+7. Does not recognize reflective usages to avoid stripping classes if later minimized.
+8. Easy to confuse **`main` output** with test output.
+9. Can hinder build cacheability and reproducibility if file writing is unstable.
 
-Đây không phải lập luận rằng **zipTree** luôn bị cấm. Nếu bạn thực sự kiểm soát từng JAR và tất cả edge cases, task custom có thể đủ. Nhưng cho ứng dụng thực tế có nhiều dependencies, nên dùng Shadow hoặc công cụ chuyên dụng và kiểm thử kết quả.
+This is not an argument that **`zipTree`** is always forbidden. If you strictly control every JAR and all edge cases, a custom task can suffice. For real applications with multiple dependencies, use Shadow or a dedicated tool and test the output.
 
-## 14. Trùng tài nguyên, ServiceLoader và META-INF/services
+## 14. Resource Collisions, `ServiceLoader`, and `META-INF/services`
 
-Khi merge nhiều JAR thành một, cùng một đường dẫn entry có thể xuất hiện ở nhiều libraries.
+When merging multiple JARs into one, the same entry path can appear across multiple libraries.
 
-Ví dụ:
+For example:
 
 ~~~text
 library-a.jar:
@@ -953,13 +953,13 @@ library-b.jar:
   META-INF/LICENSE
 ~~~
 
-Nếu fat JAR chỉ giữ resource đầu tiên, danh sách provider trong **META-INF/services/...** từ thư viện thứ hai có thể mất. Nếu ghi cả hai duplicate entries không theo quy tắc, runtime đọc resource có thể không nhất quán.
+If a fat JAR keeps only the first resource, the provider list in **`META-INF/services/...`** from the second library can be lost. If both duplicate entries are written indiscriminately, runtime resource loading can behave inconsistently.
 
-### 14.1. ServiceLoader dùng metadata dạng text
+### 14.1. `ServiceLoader` Uses Text-Based Metadata
 
-Java **ServiceLoader** tìm provider implementations qua file **META-INF/services/<fully-qualified-service-interface>**. Mỗi file có các dòng class names provider. Nếu nhiều dependency cùng đóng góp provider cho một service, cần **merge service descriptors** thay vì chỉ EXCLUDE phần thứ hai.
+Java **`ServiceLoader`** discovers provider implementations through **`META-INF/services/<fully-qualified-service-interface>`**. Each file lists provider class names line by line. When multiple dependencies contribute providers for the same service, you must **merge service descriptors** instead of merely excluding the second file.
 
-Shadow cung cấp **mergeServiceFiles()**:
+Shadow provides **`mergeServiceFiles()`**:
 
 ~~~groovy
 tasks.named('shadowJar') {
@@ -967,13 +967,13 @@ tasks.named('shadowJar') {
 }
 ~~~
 
-**Đoạn này là minh họa bổ sung**; lab với Commons Lang không cần ServiceLoader merge. Không bật một transformer chỉ vì có fat JAR khi chưa hiểu loại resources cần merge.
+**This snippet is a supplementary illustration**; the Commons Lang lab does not require `ServiceLoader` merging. Do not turn on a transformer blindly just because you are building a fat JAR without knowing which resources need merging.
 
-### 14.2. Duplicates strategy có thể cản transformer
+### 14.2. Duplicates Strategy Can Block Transformers
 
-Shadow docs nêu mặc định **DuplicatesStrategy.EXCLUDE** và lưu ý duplicate filtering có thể xảy ra **trước** transformer. Vì thế chỉ viết **mergeServiceFiles()** nhưng vẫn loại duplicate descriptor entries có thể làm mất providers.
+Shadow documentation notes a default of **`DuplicatesStrategy.EXCLUDE`** and warns that duplicate filtering may happen **before** transformers run. Consequently, writing **`mergeServiceFiles()`** while still dropping duplicate descriptor entries can lose providers.
 
-Một cấu hình có kiểm soát, **chỉ khi bạn cần gộp service descriptors**, là:
+A controlled configuration, **only when merging service descriptors is needed**, is:
 
 ~~~groovy
 tasks.named('shadowJar') {
@@ -986,39 +986,39 @@ tasks.named('shadowJar') {
 }
 ~~~
 
-Đây là **mẫu minh họa** từ nguyên tắc trong Shadow docs, không nằm trong build.gradle lab vì lab không cần merge services. Nó cho phép service descriptors đi đến transformer và loại các file trùng ngoài vùng service, nhưng **EXCLUDE không tự chứng minh các file còn lại có thể bị bỏ mà không ảnh hưởng hành vi**.
+This is an **illustrative pattern** derived from principles in Shadow docs and is not in the lab's `build.gradle` since the lab needs no service merging. It lets service descriptors reach the transformer while excluding duplicates elsewhere, though **`EXCLUDE` does not prove remaining files can be dropped safely without affecting behavior**.
 
-Shadow docs lưu ý dùng **filesMatching/filesNotMatching/eachFile** có thể tắt output caching của ShadowJar, nên cần cân nhắc giữa chiến lược merge và hiệu quả build. Với Spring/Log4j2, có thể cần transformers chuyên biệt, không chỉ service merge chung.
+Shadow docs warn that **`filesMatching`/`filesNotMatching`/`eachFile`** can disable output caching on `ShadowJar`, so weigh merging strategy against build performance. For Spring or Log4j2, dedicated transformers may be necessary beyond generic service merging.
 
-### 14.3. META-INF/LICENSE và NOTICE
+### 14.3. `META-INF/LICENSE` and `NOTICE`
 
-Các thư viện thường chứa **LICENSE**, **NOTICE**, attribution hoặc metadata khác. Hai file trùng tên không nhất thiết chứa cùng nội dung. Việc silently exclude một bản có thể gây thiếu thông tin giấy phép.
+Libraries often include **`LICENSE`**, **`NOTICE`**, attributions, or other metadata. Two identically named files do not necessarily have identical contents. Silently excluding one copy can omit required license disclosures.
 
-**Đóng gói dependency là trách nhiệm pháp lý/kỹ thuật**, không chỉ “có class chạy được”. Khi tạo fat JAR, kiểm tra license obligations và quy trình gộp/đính kèm notices, SBOM và danh sách thư viện bên thứ ba.
+**Dependency packaging is both a legal and technical responsibility**, not merely "having runnable classes." When creating a fat JAR, review license obligations and establish a process for merging/attaching notices, SBOMs, and third-party library inventories.
 
-## 15. Class collisions, shading và relocation
+## 15. Class Collisions, Shading, and Relocation
 
-### 15.1. Cùng fully qualified class name
+### 15.1. Identical Fully Qualified Class Names
 
-Giả sử hai dependencies có cùng:
+Suppose two dependencies both contain:
 
 ~~~text
 com/example/util/Helper.class
 ~~~
 
-Trong thin distribution, classloader có thể nạp version đầu tiên trên classpath, gây hành vi phụ thuộc thứ tự. Trong fat JAR, hai entry trùng cùng đường dẫn cần một chính sách; việc EXCLUDE một class có thể che version conflict và gây lỗi khi một phần chương trình cần API của version còn lại.
+In a thin distribution, the classloader loads whichever appears first on the classpath, creating order-dependent behavior. In a fat JAR, two entries targeting the same path require a policy; `EXCLUDE` on a class can mask a version conflict and break code expecting the API of the other version.
 
-Cách giải quyết tốt trước tiên là:
+Best first steps to resolve this:
 
-1. Xem dependency graph và version selection.
-2. Nâng/hạ version để có bộ tương thích.
-3. Dùng dependency constraints hoặc platform.
-4. Xóa dependency không cần.
-5. Nếu cần giữ hai bản package khác nhau trong cùng runtime, cân nhắc **relocation**.
+1. Inspect the dependency graph and version selection.
+2. Upgrade or align versions to obtain a compatible set.
+3. Use dependency constraints or a platform.
+4. Remove unnecessary dependencies.
+5. If two incompatible versions of a package must coexist in the same runtime, consider **relocation**.
 
-### 15.2. Relocation đổi package để giảm xung đột
+### 15.2. Relocation Renames Packages to Reduce Conflicts
 
-Shadow có thể chuyển package của một dependency sang namespace riêng. Ví dụ **chỉ để minh họa, không thêm vào lab runnable**:
+Shadow can move a dependency's package into a private namespace. Example **for illustration only; do not add to the runnable lab**:
 
 ~~~groovy
 tasks.named('shadowJar') {
@@ -1028,27 +1028,27 @@ tasks.named('shadowJar') {
 }
 ~~~
 
-Bản đã relocate có thể chứa classes dưới **demo/shaded/commons/lang3/**. Shadow cố sửa những references cần thiết trong bytecode/resources theo cơ chế plugin.
+The relocated output contains classes under **`demo/shaded/commons/lang3/`**. Shadow attempts to rewrite affected references in bytecode and resources per the plugin's mechanisms.
 
-**Không relocate mọi dependency theo thói quen.** Reflection qua hardcoded class name, serialization, resource lookup, ServiceLoader, JNI, XML config hoặc public API có thể bị ảnh hưởng. Với library đã publish, việc expose relocated classes có thể khóa consumers vào một API không mong muốn.
+**Do not relocate every dependency out of habit.** Reflection via hardcoded class names, serialization, resource lookups, `ServiceLoader`, JNI, XML configs, or public APIs can break. For a published library, exposing relocated classes can lock consumers into an unintended API.
 
-### 15.3. Shaded library khác executable application
+### 15.3. Shaded Library vs. Executable Application
 
-Một fat JAR dùng để **chạy ứng dụng** thường là entrypoint duy nhất, ít lo consumer “import” package đã bundle.
+A fat JAR meant to **run an application** is typically the sole entry point, with little concern over consumers "importing" bundled packages.
 
-Một **library JAR** mà consumer sẽ đưa lên classpath có yêu cầu khác:
+A **library JAR** placed onto a consumer's classpath has different requirements:
 
-- Dependency metadata/API variants phải đúng.
-- Nếu gộp không relocate, dễ gây duplicate classpath.
-- Nếu relocate, public API và reflection phải được kiểm thử.
-- Có thể publish cả thin và shaded variants nhưng phải đặt capability/artifact rõ để consumer chọn.
-- Không publish fat library như thể nó là thin component bình thường mà không kiểm tra POM/Gradle Module Metadata.
+- Dependency metadata and API variants must be accurate.
+- Bundling without relocation easily causes duplicate classpath collisions.
+- With relocation, public APIs and reflection must be thoroughly tested.
+- Both thin and shaded variants can be published if explicit capabilities/artifacts let consumers choose.
+- Never publish a fat library as if it were a regular thin component without checking POM and Gradle Module Metadata.
 
-Trong đa số trường hợp **thư viện Java chia sẻ**, thin JAR với metadata dependencies đúng là lựa chọn an toàn hơn.
+In the vast majority of **shared Java library** cases, a thin JAR with accurate dependency metadata is the safer choice.
 
-## 16. Cẩn trọng với minimize() và dependency động
+## 16. Caution with `minimize()` and Dynamic Dependencies
 
-Shadow hỗ trợ:
+Shadow supports:
 
 ~~~groovy
 tasks.named('shadowJar') {
@@ -1056,73 +1056,73 @@ tasks.named('shadowJar') {
 }
 ~~~
 
-**Đây là tùy chọn nâng cao, không dùng trong lab gốc.** Nó cố bỏ dependency classes không được dùng để giảm kích thước fat JAR. Nhưng việc phân tích bytecode tĩnh có thể không tìm thấy usages qua:
+**This is an advanced option not used in the base lab.** It attempts to strip unused dependency classes to shrink the fat JAR. However, static bytecode analysis may miss usages via:
 
-- **Class.forName(...)** hoặc reflection.
-- **ServiceLoader**.
-- Dependency injection/framework scanning.
+- **`Class.forName(...)`** or reflection.
+- **`ServiceLoader`**.
+- Dependency injection or framework scanning.
 - Serialization/deserialization.
-- JNI hoặc plugin loading.
+- JNI or plugin loading.
 - Resource-based class names.
-- Classes được tải theo cấu hình người dùng.
+- Classes loaded dynamically from user configuration.
 
-Nếu class bị loại nhưng runtime mới cần, ứng dụng có thể pass smoke test nhỏ và fail ở production path hiếm gặp.
+If a stripped class is needed only at runtime, the app might pass a tiny smoke test and crash on an uncommon production code path.
 
-### 16.1. Khi nào có thể dùng minimize?
+### 16.1. When Can `minimize()` Be Used?
 
-- Đã có integration tests đủ rộng để chứng minh những code paths động.
-- Có allowlist/exclusions cho thư viện dùng reflection/services.
-- Có runtime smoke tests cho fat JAR sau khi minimize.
-- Có thể so sánh SBOM/artifact trước và sau.
-- Không làm mất support code được ứng dụng nạp tùy cấu hình.
+- Comprehensive integration tests exist covering dynamic code paths.
+- Allowlists/exclusions are configured for libraries using reflection or services.
+- Runtime smoke tests run against the fat JAR after minimization.
+- SBOM/artifact contents are compared before and after.
+- Support code loaded conditionally by configuration is preserved.
 
-Đừng coi “JAR nhỏ hơn” là mục tiêu quan trọng hơn tính đúng đắn, bảo mật và khả năng debug.
+Never treat "smaller JAR" as more important than correctness, security, and debuggability.
 
-## 17. Signed JAR, JPMS và multi-release JAR
+## 17. Signed JARs, JPMS, and Multi-Release JARs
 
-### 17.1. Signed JAR
+### 17.1. Signed JARs
 
-Một dependency JAR có thể có chữ ký dưới **META-INF/*.SF**, **META-INF/*.RSA**, **META-INF/*.DSA** và các metadata liên quan. Khi unpack/merge classes/resources, nội dung archive thay đổi và chữ ký của archive gốc có thể không còn hợp lệ.
+A dependency JAR may contain signatures under **`META-INF/*.SF`**, **`META-INF/*.RSA`**, **`META-INF/*.DSA`**, and related metadata. Unpacking and merging classes/resources alters archive contents, rendering original signatures invalid.
 
-Shadow mặc định có chính sách loại một số signature/index entries khi tạo shadow JAR. Điều này **không nghĩa** fat JAR mới tự được ký hoặc giữ nguyên tính xác thực chữ ký của mọi dependency. Nếu tổ chức yêu cầu artifact signing, hãy ký artifact sau khi đóng gói theo quy trình release, kiểm soát checksums/dependency verification và provenance riêng.
+Shadow has default policies to exclude certain signature/index entries when creating a shadow JAR. That **does not mean** the new fat JAR is signed or retains the signature authenticity of bundled dependencies. If your organization requires artifact signing, sign the final packaged artifact in the release pipeline and manage checksums, dependency verification, and provenance separately.
 
 ### 17.2. Java Platform Module System
 
-Nhiều JARs có **module-info.class** mô tả JPMS modules. Merge nhiều module descriptors thành một JAR không phải phép toán đơn giản vì:
+Many JARs include **`module-info.class`** describing JPMS modules. Merging multiple module descriptors into one JAR is not trivial because:
 
-- Modules có tên/packages riêng.
-- Exports/requires/opens có semantics.
-- Có thể bị split packages.
-- Service bindings có module declarations.
+- Modules have distinct names and packages.
+- `exports`, `requires`, and `opens` carry strict semantics.
+- Split packages may arise.
+- Service bindings involve module declarations.
 
-Fat JAR thường phù hợp với **classpath-based application** hơn việc lấy nhiều Java modules rồi tưởng rằng có một JPMS module hợp lệ. Nếu dự án tận dụng mạnh JPMS, cân nhắc thin JARs trên module path, **jlink** hoặc cách đóng gói hỗ trợ module semantics.
+Fat JARs generally fit **classpath-based applications** better than trying to merge multiple Java modules and expecting one valid JPMS module. If a project relies heavily on JPMS, consider keeping thin JARs on the module path, **`jlink`**, or packaging mechanisms that preserve module semantics.
 
-### 17.3. Multi-release JAR
+### 17.3. Multi-Release JARs
 
-Một số libraries chứa:
+Some libraries include:
 
 ~~~text
 META-INF/versions/9/...
 META-INF/versions/17/...
 ~~~
 
-và **Multi-Release: true** trong manifest. Đây là cơ chế JAR cho classes/resources khác theo Java version.
+along with **`Multi-Release: true`** in the manifest. This JAR mechanism delivers Java-version-specific classes and resources.
 
-Khi flatten/merge, cần đảm bảo manifest/multi-release attributes và cấu trúc tương thích. Không chủ động xóa mọi **META-INF/versions/** chỉ để giảm kích thước nếu dependency dùng chúng. Shadow có tùy chọn/logic liên quan multi-release; phải thử artifact thực trên target Java versions.
+When flattening/merging, preserve the manifest's multi-release attributes and compatible directory layout. Do not indiscriminately delete **`META-INF/versions/`** just to save space if a dependency relies on it. Shadow has options and logic for multi-release handling; test the resulting artifact on all target Java versions.
 
-### 17.4. Java 17 không tương đương “mọi JAR đều chạy trên Java 17”
+### 17.4. Java 17 Source Compilation Does Not Guarantee Every Dependency Runs on Java 17
 
-Ngay cả khi code ứng dụng được biên dịch với Java 17, fat JAR có thể chứa dependency bytecode biên dịch cho Java version cao hơn. Khi JVM load class đó có thể gặp **UnsupportedClassVersionError**.
+Even when application code is compiled with Java 17, a fat JAR can include dependency bytecode compiled for a newer Java version. When the JVM loads that class, it can throw **`UnsupportedClassVersionError`**.
 
-Cần kiểm tra compatibility của mọi runtime dependencies và toolchain target. Chọn đúng dependency versions cho target runtime thay vì chỉ đặt **java.toolchain.languageVersion = 17**.
+Verify compatibility across all runtime dependencies and toolchain targets. Pick dependency versions compatible with your target runtime rather than merely setting **`java.toolchain.languageVersion = 17`**.
 
-## 18. Reproducibility, checksum và artifact provenance
+## 18. Reproducibility, Checksums, and Artifact Provenance
 
-### 18.1. Vì sao fat JAR khó so sánh hơn thin?
+### 18.1. Why Fat JARs Are Harder to Compare Than Thin JARs
 
-Một fat JAR có thể gồm hàng nghìn entries từ nhiều thư viện, manifest metadata, timestamps, entry order và resource transformers. Nếu thứ tự/mtime khác nhau giữa hai builds từ cùng source, checksum artifact có thể thay đổi dù logic tương đương.
+A fat JAR can hold thousands of entries from many libraries, manifest metadata, timestamps, entry order, and resource transformers. If order or mtime differs between two builds from identical sources, the artifact checksum can change despite identical logic.
 
-Gradle/Shadow hỗ trợ reproducible archive settings:
+Gradle and Shadow support reproducible archive settings:
 
 ~~~groovy
 tasks.withType(
@@ -1133,9 +1133,9 @@ tasks.withType(
 }
 ~~~
 
-Lab đã dùng cấu hình này. Nó giảm biến động do timestamp và file order nhưng **không đảm bảo byte-for-byte reproducibility khi các inputs/tool versions/network/metadata vẫn không được pin hoặc chứa nondeterminism**.
+The lab already uses this configuration. It reduces variation from timestamps and file ordering, yet **does not guarantee byte-for-byte reproducibility when inputs, tool versions, network sources, or metadata are unpinned or nondeterministic**.
 
-### 18.2. Hash artifact
+### 18.2. Hashing Artifacts
 
 Linux/macOS:
 
@@ -1151,136 +1151,136 @@ Get-FileHash build\libs\packaging-lab-1.0.jar -Algorithm SHA256
 Get-FileHash build\libs\packaging-lab-1.0-all.jar -Algorithm SHA256
 ~~~
 
-Checksum giúp định danh binary được triển khai và so sánh artifacts, nhưng **không tự chứng minh dependency an toàn hay đã được ký bởi nguồn tin cậy**.
+Checksums identify deployed binaries and compare artifacts, yet **do not prove dependencies are safe or signed by a trusted source**.
 
-### 18.3. SBOM và danh sách runtime components
+### 18.3. SBOM and Runtime Component Inventory
 
-Fat JAR không làm các dependencies biến mất về mặt license/vulnerability. Với supply-chain audit:
+A fat JAR does not make dependencies disappear for licensing or vulnerability purposes. For supply-chain audits:
 
-- Lưu resolved dependency graph cùng versions.
-- Tạo **SBOM** (ví dụ CycloneDX/SPDX) bằng công cụ đã phê duyệt.
-- Kiểm tra licenses, notices và vulnerability advisories.
-- Ghi artifact digest, commit SHA, Gradle Wrapper, JDK, build environment.
-- Nếu relocation làm thay package paths, giữ mapping để vulnerability scanner/SBOM vẫn nhận diện libraries gốc.
-- Đảm bảo process phát hành có chính sách patch/rebuild khi dependency CVE được công bố.
+- Record the resolved dependency graph and versions.
+- Generate an **SBOM** (such as CycloneDX or SPDX) using an approved tool.
+- Audit licenses, notices, and vulnerability advisories.
+- Record artifact digests, commit SHA, Gradle Wrapper, JDK, and build environment.
+- If relocation alters package paths, retain mappings so vulnerability scanners/SBOMs still recognize original libraries.
+- Maintain a patch/rebuild release policy when dependency CVEs are disclosed.
 
-**Fat JAR là dạng phân phối bytecode**, không phải cơ chế bảo mật.
+**A fat JAR is a bytecode delivery format**, not a security mechanism.
 
-## 19. Fat JAR không giống container image hay runtime image
+## 19. A Fat JAR Is Not a Container Image or Runtime Image
 
-Một số thuật ngữ có thể gây nhầm:
+Related terms that are often confused:
 
-| Đối tượng | Chứa gì? | Đối tượng sử dụng |
+| Artifact | What it contains | Consumer / Target |
 | --- | --- | --- |
-| **Thin JAR** | Mã dự án/resources | JVM với external dependencies trên classpath |
-| **Fat JAR** | Mã dự án và dependencies được gộp | JVM tương thích |
-| **Application distribution** | Thường nhiều JARs + launch scripts | Máy có JVM tương thích |
-| **jlink runtime image** | Các Java modules/JVM runtime đã chọn, có thể kèm app modules theo thiết kế | Máy đích, không cần JDK đầy đủ |
-| **jpackage installer/app image** | Ứng dụng cùng runtime/launcher theo nền tảng | End-user desktop/OS target |
-| **Container image** | Layers chứa runtime và app/dependencies/config hợp lệ | Container runtime |
-| **Native image** | Executable biên dịch ahead-of-time theo công cụ | OS/CPU target |
+| **Thin JAR** | Project code/resources | JVM with external dependencies on the classpath |
+| **Fat JAR** | Project code and bundled dependencies | Compatible JVM |
+| **Application distribution** | Usually multiple JARs + launch scripts | Machine with a compatible JVM |
+| **`jlink` runtime image** | Selected Java modules/JVM runtime, optionally with app modules | Target machine without needing a full JDK |
+| **`jpackage` installer/app image** | App plus platform-specific runtime/launcher | End-user desktop/OS target |
+| **Container image** | Layers containing runtime plus valid app/dependencies/config | Container runtime |
+| **Native image** | Ahead-of-time compiled native executable | Target OS/CPU |
 
-Nếu môi trường deployment đã có Java 17, fat JAR có thể tiện nhất. Nếu muốn không cần Java cài sẵn trên máy người dùng, fat JAR **không đủ**; cần đóng gói runtime hoặc native executable theo hệ sinh thái phù hợp.
+If the deployment environment already provides Java 17, a fat JAR can be the simplest option. If users must not need Java preinstalled, a fat JAR **is insufficient**; package a runtime or native executable suitable for your ecosystem.
 
-### 19.1. Container layering
+### 19.1. Container Layering
 
-Nếu Dockerfile chỉ copy một fat JAR và file đó thay đổi sau mỗi build, layer ứng dụng có thể phải upload/lưu cache lại dù chỉ sửa một Java class nhỏ. Thin distribution có thể đặt dependencies ở layer ổn định và app classes ở layer thay đổi thường xuyên, cải thiện caching.
+If a Dockerfile simply copies a fat JAR that changes on every build, the application layer must be re-uploaded and invalidated even after a tiny Java class edit. A thin distribution can place dependencies in a stable layer and app classes in a frequently changing layer, improving caching.
 
-Một số công cụ containerization hỗ trợ tạo layered JAR/images hoặc dependency layers tối ưu. Không khẳng định mọi fat JAR đều kém hiệu quả: có strategies phân lớp; chỉ cần chọn pipeline deployment có căn cứ từ artifact rebuild cadence và registry caching.
+Some containerization tools support layered JARs/images or optimized dependency layers. That does not mean every fat JAR is inefficient—layering strategies exist—so choose a deployment pipeline grounded in rebuild cadence and registry caching.
 
-## 20. Quyết định chiến lược theo use case
+## 20. Choosing a Strategy by Use Case
 
-### 20.1. Bảng quyết định
+### 20.1. Decision Table
 
-| Tình huống | Lựa chọn khởi đầu hợp lý | Câu hỏi kiểm tra |
+| Scenario | Reasonable starting choice | Verification question |
 | --- | --- | --- |
-| Java library cho consumer Gradle/Maven | **Thin JAR** | POM/Gradle Metadata có đúng api/runtime dependencies? |
-| CLI muốn download một file chạy bằng java -jar | **Fat JAR** | Class/resource/service merging đã kiểm thử chưa? |
-| Java application cài trên máy người dùng | **Application distribution** | Start scripts, JVM args, runtime libs và JDK requirement rõ chưa? |
-| Microservice container hóa | Thin/layered distribution hoặc fat JAR tùy toolchain | Build cache, image size, CVE scanning, startup ra sao? |
-| App server cung cấp Servlet API | Thin/provided API rõ ràng | CompileOnly/provided và classloader contract đã đúng chưa? |
-| Plugin/library muốn giấu dependency conflict | Shade/relocate có kiểm soát | Public API/reflection/service metadata có đổi không? |
-| JPMS modular app | Thin module path/jlink phù hợp | Module descriptors và split packages được giữ đúng? |
-| Desktop app không muốn cài JRE | jpackage/runtime image | OS/CPU distribution/signing được thiết kế chưa? |
-| Serverless Java runtime đã có sẵn | Fat JAR hoặc layer-based package | Limits, cold start, dependency/external config ra sao? |
+| Java library for Gradle/Maven consumers | **Thin JAR** | Do POM/Gradle Metadata reflect `api`/`runtime` dependencies accurately? |
+| CLI downloaded as one file to run via `java -jar` | **Fat JAR** | Have class/resource/service merging been tested? |
+| Java app installed on user machines | **Application distribution** | Are start scripts, JVM args, runtime libs, and JDK requirements clear? |
+| Containerized microservice | Thin/layered distribution or fat JAR depending on toolchain | How do build cache, image size, CVE scanning, and startup behave? |
+| App server providing Servlet API | Clear thin/`provided` API | Are `compileOnly`/`provided` and classloader contracts accurate? |
+| Plugin/library hiding dependency conflicts | Controlled shade/relocate | Are public API, reflection, and service metadata unaffected? |
+| JPMS modular app | Thin module path / `jlink` | Are module descriptors preserved and split packages avoided? |
+| Desktop app without installing a JRE | `jpackage`/runtime image | Are OS/CPU distributions and signing designed? |
+| Serverless Java runtime preinstalled | Fat JAR or layer-based package | How do limits, cold start, and external config/deps behave? |
 
-### 20.2. Những câu hỏi trước khi chọn fat JAR
+### 20.2. Questions Before Choosing a Fat JAR
 
-1. Người nhận artifact có JVM tương thích không?
-2. Có yêu cầu chỉ một file deploy hay ZIP/TAR cũng chấp nhận?
-3. Dependencies có ServiceLoader/providers và duplicate META-INF resources không?
-4. Có thư viện được load bằng reflection, plugins hoặc classpath scanning không?
-5. Có native libraries cần bundle riêng theo OS/CPU không?
-6. Có cần publish thư viện cho consumer khác, hay chỉ deploy ứng dụng?
-7. Ai chịu trách nhiệm cập nhật các libraries khi có CVE?
-8. Metadata về licenses, NOTICE, SBOM, provenance được giữ ở đâu?
-9. Có cần reproducible artifact checksum không?
-10. CI có chạy smoke test **trên chính JAR đã đóng gói**, không chỉ **gradlew run** không?
+1. Does the artifact recipient have a compatible JVM?
+2. Is a single deployable file strictly required, or is a ZIP/TAR acceptable?
+3. Do dependencies use `ServiceLoader`/providers or duplicate `META-INF` resources?
+4. Are libraries loaded via reflection, plugins, or classpath scanning?
+5. Are there native libraries requiring per-OS/CPU bundling?
+6. Is this a library published for other consumers, or an application deployed directly?
+7. Who is responsible for updating bundled libraries when CVEs appear?
+8. Where are licenses, `NOTICE`, SBOM, and provenance metadata maintained?
+9. Are reproducible artifact checksums required?
+10. Does CI run a smoke test **on the packaged JAR itself**, not just **`./gradlew run`**?
 
-Nếu câu trả lời chưa rõ, chọn **thin JAR/Application distribution** theo mặc định cho library/app và chỉ chuyển sang fat JAR khi lợi ích vận hành đủ rõ.
+When the answers are unclear, default to **thin JAR / Application distribution** for libraries/apps, and switch to a fat JAR only when the operational benefits are clear.
 
-## 21. Những lỗi và ngộ nhận hay gặp
+## 21. Common Errors and Misconceptions
 
-| Triệu chứng/Ngộ nhận | Nguyên nhân thực tế | Cách xử lý |
+| Symptom / Misconception | Actual cause | Resolution |
 | --- | --- | --- |
-| **java -jar app.jar** báo NoClassDefFoundError | Thin JAR không mang Commons/Jackson | Dùng java -cp kèm runtime libs, distribution hoặc fat JAR |
-| **Main-Class not found** | Manifest thiếu/sai hoặc entrypoint package khác | Kiểm tra META-INF/MANIFEST.MF và mainClass |
-| **java -cp** trên Windows không chạy | Dùng dấu **:** thay **;** | Dùng đúng OS classpath separator |
-| **./gradlew run** thành công nhưng app.jar không chạy | run đã dùng runtimeClasspath từ Gradle | Thử release artifact trong môi trường sạch |
-| **shadowJar** không tồn tại | Chưa áp dụng Shadow hoặc plugin ID/version sai | Dùng com.gradleup.shadow phù hợp |
-| Plugin Shadow không resolve | Thiếu plugin repo/Gradle-Java compatibility | Kiểm tra pluginManagement, Gradle Wrapper, JDK |
-| Fat JAR không chứa JUnit | Test dependencies không thuộc main runtimeClasspath | Đó là đúng cho production |
-| Fat JAR thiếu provider qua ServiceLoader | META-INF/services bị EXCLUDE/merge sai | Dùng transformer và duplicate strategy phù hợp |
-| Duplicate LICENSE/NOTICE | Nhiều libraries có cùng path | Thiết kế legal notices merge, không xóa bừa |
-| NoClassDefFoundError khi fat JAR chạy | Excluded/minimized/externalized runtime dependency | Đọc runtimeClasspath, shadow config và jar contents |
-| Class conflict vẫn xảy ra | Hai libraries có cùng FQCN | Giải quyết graph trước, relocate có kiểm soát nếu cần |
-| UnsupportedClassVersionError | Dependency/runtime bytecode cần Java cao hơn | Chọn Java toolchain/dependency target phù hợp |
-| IllegalAccessError/InaccessibleObjectException | JPMS/reflection boundaries | Không giải bằng merge JAR tùy tiện; kiểm tra module path/opens |
-| java -jar được nhưng native load fail | Thiếu .dll/.so hoặc OS mismatch | Package native binaries và loader đúng |
-| Fat JAR có META-INF chữ ký cũ | Merge đã làm signature không hợp lệ | Xử lý signature metadata và ký lại artifact nếu cần |
-| App crash chỉ sau khi minimize | Class được load động bị loại | Exclude khỏi minimization, tăng integration tests |
-| Shadow artifact không thấy trong Maven repo | Tạo shadowJar không tự publish mọi thứ | Cấu hình publication/component rõ |
-| Publish fat library làm consumers trùng class | Bundle dependencies nhưng metadata/variants không phản ánh đúng | Giữ thin JAR hoặc công bố shaded variant có chủ đích |
-| Application distribution không có JDK | Distribution thông thường chỉ chứa libs/scripts | Dùng jpackage/jlink/container khi cần JRE |
-| Docker image lớn | Runtime/app layers chưa tối ưu | Dùng base image/layered dependencies, kiểm tra metrics |
-| Checksum khác giữa cùng source | Timestamp/entry order/dynamic inputs | Bật reproducibility và pin tool/dependencies |
-| CI quét một JAR mà không biết libraries | Fat JAR che coordinate metadata | Tạo SBOM/resolved dependency list |
-| Một JAR tên -all nhưng vẫn cần external files | Shadow dependencies/config/JNI/runtime services ở ngoài | Đọc manifest + deployment contract |
-| **compileOnly** được hiểu là tự bundle | compileOnly không thuộc runtimeClasspath mặc định | Xác minh provided runtime hoặc sửa dependency scope |
-| License notice mất sau shading | DuplicatesStrategy.EXCLUDE vô điều kiện | Review notices/attribution trong output |
-| Shadow relocation phá reflection | Runtime load class theo tên hardcode | Test code paths động, cấu hình relocation/exclusions |
+| **`java -jar app.jar`** throws `NoClassDefFoundError` | Thin JAR does not carry Commons/Jackson | Use `java -cp` with runtime libs, a distribution, or a fat JAR |
+| **`Main-Class` not found** | Missing/wrong manifest or different entry-point package | Check `META-INF/MANIFEST.MF` and `mainClass` |
+| **`java -cp`** fails on Windows | Used **`:`** instead of **`;`** | Use the OS-specific classpath separator |
+| **`./gradlew run`** passes, yet `app.jar` fails | `run` uses Gradle's `runtimeClasspath` | Test the release artifact in a clean environment |
+| **`shadowJar`** does not exist | Shadow plugin not applied or wrong ID/version | Use compatible `com.gradleup.shadow` |
+| Shadow plugin fails to resolve | Missing plugin repo or Gradle/Java incompatibility | Check `pluginManagement`, Gradle Wrapper, and JDK |
+| Fat JAR lacks JUnit | Test dependencies are not in main `runtimeClasspath` | Intended behavior for production |
+| Fat JAR misses a `ServiceLoader` provider | `META-INF/services` excluded or merged improperly | Use transformer and matching duplicate strategy |
+| Duplicate `LICENSE`/`NOTICE` | Multiple libraries share the same path | Design legal notice merging; do not drop blindly |
+| `NoClassDefFoundError` when running fat JAR | Excluded/minimized/externalized runtime dependency | Inspect `runtimeClasspath`, Shadow config, and JAR contents |
+| Class conflict still happens | Two libraries share the same FQCN | Resolve graph first; relocate carefully if needed |
+| `UnsupportedClassVersionError` | Dependency/runtime bytecode requires a newer Java version | Align Java toolchain and dependency targets |
+| `IllegalAccessError`/`InaccessibleObjectException` | JPMS/reflection boundaries | Do not "solve" by arbitrary JAR merging; check module path/`opens` |
+| `java -jar` works, yet native load fails | Missing `.dll`/`.so` or OS mismatch | Package native binaries and loader properly |
+| Fat JAR carries stale `META-INF` signatures | Merging invalidated original signatures | Handle signature metadata and re-sign final artifact if needed |
+| App crashes only after `minimize()` | Dynamically loaded class was stripped | Exclude from minimization and expand integration tests |
+| Shadow artifact missing from Maven repo | Building `shadowJar` does not auto-publish everything | Configure publications/components explicitly |
+| Publishing fat library causes duplicate classes in consumers | Bundled dependencies without matching metadata/variants | Keep thin JAR or publish a dedicated shaded variant |
+| Application distribution lacks a JDK | Standard distribution contains only libs/scripts | Use `jpackage`/`jlink`/container when a JRE is needed |
+| Docker image is huge | Runtime/app layers unoptimized | Use layered dependencies and inspect image metrics |
+| Checksum differs from identical source | Timestamps, entry order, or dynamic inputs | Enable reproducibility and pin tools/dependencies |
+| CI scans one JAR without knowing its libraries | Fat JAR hides coordinate metadata | Generate an SBOM / resolved dependency list |
+| File named `-all` still needs external files | `shadow` deps/config/JNI/runtime services live outside | Check manifest + deployment contract |
+| **`compileOnly`** assumed to bundle automatically | `compileOnly` is excluded from `runtimeClasspath` by default | Verify provided runtime or fix dependency scope |
+| License notices lost after shading | Unconditional `DuplicatesStrategy.EXCLUDE` | Review notices/attributions in the output |
+| Shadow relocation breaks reflection | Runtime loads class by hardcoded name string | Test dynamic code paths and configure relocation/exclusions |
 
-### 21.1. Debug từ dependency graph đến artifact
+### 21.1. Debugging from Dependency Graph to Artifact
 
 ~~~text
-Ứng dụng không chạy sau khi đóng gói?
+Application fails to run after packaging?
                |
                v
-1. Thực sự dùng thin JAR hay shadowed JAR?
+1. Are you actually running the thin JAR or shadowed JAR?
                |
                v
-2. Manifest Main-Class có đúng không?
+2. Is Manifest Main-Class accurate?
                |
                v
-3. runtimeClasspath đã resolve những versions/artifacts nào?
+3. Which versions/artifacts did runtimeClasspath resolve?
                |
                v
-4. Class cần thiết có nằm trong JAR hoặc external classpath?
+4. Are needed classes inside the JAR or external classpath?
                |
                v
-5. META-INF/services/resources có bị merge/exclude sai?
+5. Were META-INF/services or resources merged/excluded properly?
                |
                v
-6. Có reflection, JPMS, multi-release, signed JAR hay JNI?
+6. Are reflection, JPMS, multi-release, signed JARs, or JNI involved?
                |
                v
-7. Gradle Wrapper, plugin version và Java target có tương thích?
+7. Are Gradle Wrapper, plugin version, and Java target compatible?
                |
                v
-8. CI đã thử chính artifact được deploy chưa?
+8. Has CI tested the exact artifact being deployed?
 ~~~
 
-Công cụ hữu ích:
+Useful tools:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -1297,13 +1297,13 @@ jar tf build/libs/packaging-lab-1.0-all.jar
 java -jar build/libs/packaging-lab-1.0-all.jar
 ~~~
 
-Đừng xóa **~/.gradle** hoặc bật **--refresh-dependencies** làm phản xạ đầu tiên với lỗi class không nằm trong fat JAR. Hãy kiểm tra artifact/classpath thật, vì cache không tự khắc phục dependency scope và packaging rules sai.
+Do not delete **`~/.gradle`** or reach for **`--refresh-dependencies`** as a knee-jerk reaction when a class is missing from a fat JAR. Inspect the real artifact and classpath, because clearing caches does not fix misconfigured dependency scopes or packaging rules.
 
-## 22. CI: kiểm chứng output và giữ artifacts phù hợp
+## 22. CI: Verifying Outputs and Preserving the Right Artifacts
 
-Một pipeline nên kiểm tra **code** và **artifact deploy**, không chỉ kết luận từ task compileJava.
+A pipeline should verify both **code** and the **deployable artifact**, rather than relying solely on `compileJava`.
 
-Ví dụ các bước Linux:
+Example Linux steps:
 
 ~~~bash
 ./gradlew --no-daemon clean test jar shadowJar copyRuntimeDeps installDist
@@ -1314,23 +1314,23 @@ jar tf build/libs/packaging-lab-1.0-all.jar \
 sha256sum build/libs/packaging-lab-1.0-all.jar
 ~~~
 
-Kết quả chính từ hai lệnh chạy Java:
+Main output from the two Java executions:
 
 ~~~text
 MESSAGE=Hello, Gradle!
 MESSAGE=Hello, Gradle!
 ~~~
 
-Nếu chạy theo CI, có thể thêm shell assertion để yêu cầu stdout chính xác. Ví dụ:
+In CI, you can add a shell assertion requiring exact stdout. For example:
 
 ~~~bash
 actual="$(java -jar build/libs/packaging-lab-1.0-all.jar)"
 test "$actual" = 'MESSAGE=Hello, Gradle!'
 ~~~
 
-Đây là **smoke test thật trên packaged JAR**, khác với **./gradlew run**.
+This is a **real smoke test on the packaged JAR**, unlike **`./gradlew run`**.
 
-### 22.1. Ví dụ GitHub Actions minh họa
+### 22.1. Illustrative GitHub Actions Example
 
 ~~~yaml
 name: Java packaging
@@ -1377,145 +1377,145 @@ jobs:
           retention-days: 14
 ~~~
 
-**Lưu ý:** đây là workflow thực hành, không tự động ký artifact, không tự publish release và không thay thế chính sách supply-chain security của tổ chức. Nếu cần phát hành artifact chính thức, chỉ publish khi test/smoke validation thành công và artifact digest đã được ghi nhận.
+**Note:** this is a practice workflow; it does not automatically sign artifacts, publish releases, or replace your organization's supply-chain security policy. For official releases, publish only after tests and smoke validation pass and the artifact digest has been recorded.
 
-### 22.2. Không upload các dependency secrets
+### 22.2. Do Not Upload Dependency Secrets
 
-Nếu CLI dùng config chứa API token, file đó không nên nằm trong **src/main/resources** hoặc tự đóng vào JAR. Dùng runtime environment/secret manager theo policy. Chỉ upload JAR/reports đã kiểm tra, hạn chế quyền truy cập và thời hạn lưu.
+If a CLI reads a config containing an API token, that file should not live in **`src/main/resources`** or be packaged into the JAR. Use runtime environment injection or a secret manager per policy. Upload only verified JARs and reports, and restrict access and retention.
 
-### 22.3. Version pinning
+### 22.3. Version Pinning
 
-- Commit Gradle Wrapper JAR/properties và xác minh distribution.
-- Pin Shadow plugin version tương thích.
-- Pin hoặc lock resolved runtime dependencies.
-- Kiểm tra checksum của third-party artifacts nếu policy yêu cầu.
-- Review dependency update vì một fat JAR có thể nhúng lỗ hổng của thư viện cũ.
-- Lưu SBOM và release digest cho deployment.
+- Commit the Gradle Wrapper JAR/properties and verify the distribution.
+- Pin a compatible Shadow plugin version.
+- Pin or lock resolved runtime dependencies.
+- Verify checksums of third-party artifacts when required by policy.
+- Review dependency updates because a fat JAR can embed vulnerabilities from older libraries.
+- Store the SBOM and release digest alongside the deployment.
 
-## 23. Bài tập tự thực hành
+## 23. Self-Practice Exercises
 
-### Bài 1 — So sánh nội dung JAR
+### Exercise 1 — Comparing JAR Contents
 
-Tạo thin và fat JAR theo lab rồi dùng **jar tf** tìm:
+Build both the thin and fat JARs from the lab, then use **`jar tf`** to look for:
 
-- **demo/app/Main.class**.
-- **demo/app/TextFormatter.class**.
-- **org/apache/commons/lang3/StringUtils.class**.
-- **org/junit/jupiter/api/Test.class**.
+- **`demo/app/Main.class`**.
+- **`demo/app/TextFormatter.class`**.
+- **`org/apache/commons/lang3/StringUtils.class`**.
+- **`org/junit/jupiter/api/Test.class`**.
 
-Giải thích vì sao ba class đầu theo kỳ vọng nằm trong fat JAR, còn JUnit không thuộc production runtime artifact.
+Explain why the first three classes are expected inside the fat JAR while JUnit does not belong in the production runtime artifact.
 
-### Bài 2 — Lỗi classpath có chủ đích
+### Exercise 2 — Intentional Classpath Failure
 
-Chạy thin JAR bằng **java -jar** và quan sát lỗi. Sau đó chạy bằng **java -cp** với **build/runtime-libs/**. Giải thích vì sao cùng một file app.jar có thể fail ở lệnh đầu và pass ở lệnh sau.
+Run the thin JAR with **`java -jar`** and observe the error. Then run it with **`java -cp`** including **`build/runtime-libs/`**. Explain why the exact same `app.jar` fails in the first command and passes in the second.
 
-### Bài 3 — Application distribution
+### Exercise 3 — Application Distribution
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew installDist
 ~~~
 
-Mở **build/install/packaging-lab/**. Kiểm tra **bin/** và **lib/**. Vì sao **lib/** có Commons JAR riêng nhưng ứng dụng vẫn được chạy dễ dàng qua script?
+Open **`build/install/packaging-lab/`**. Inspect **`bin/`** and **`lib/`**. Why does **`lib/`** hold a separate Commons JAR while the application still launches easily via the script?
 
-### Bài 4 — Bỏ Commons Lang khỏi runtime
+### Exercise 4 — Removing Commons Lang from Runtime
 
-Tạm đổi **implementation** thành **compileOnly** cho Commons Lang, rebuild thin/fat. Vì sao compile có thể pass nhưng runtime fat JAR thiếu class? Khôi phục **implementation**.
+Temporarily change **`implementation`** to **`compileOnly`** for Commons Lang, rebuild thin and fat JARs. Why does compilation succeed while the fat JAR fails at runtime due to a missing class? Restore **`implementation`**.
 
-### Bài 5 — Đổi version dependency
+### Exercise 5 — Changing Dependency Version
 
-Đổi Commons Lang sang một version hợp lệ tương thích, chạy **dependencyInsight**, **shadowJar**, **jar tf** và smoke test. Mục đích là hiểu rằng bundled dependency phản ánh **resolved artifact**, không phải JAR đã copy thủ công từ cache cũ.
+Update Commons Lang to another valid compatible version, then run **`dependencyInsight`**, **`shadowJar`**, **`jar tf`**, and the smoke test. The goal is to see that bundled dependencies reflect the **resolved artifact**, not a JAR copied manually from an old cache.
 
-### Bài 6 — Shadow version compatibility
+### Exercise 6 — Shadow Version Compatibility
 
-Thử đọc **./gradlew --version** và Shadow compatibility matrix. Nếu Wrapper thấp hơn mức yêu cầu của plugin, chọn phương án nâng Wrapper có kiểm soát hoặc pin Shadow version tương thích. Không giảm Java target tùy tiện chỉ để bỏ qua plugin compatibility error.
+Check **`./gradlew --version`** against the Shadow compatibility matrix. If the Wrapper is lower than the plugin requires, either upgrade the Wrapper in a controlled manner or pin a compatible Shadow version. Do not arbitrarily lower the Java target just to bypass a plugin compatibility error.
 
-### Bài 7 — ServiceLoader
+### Exercise 7 — `ServiceLoader`
 
-Tạo hai dependencies dùng cùng **META-INF/services/<service-interface>**, sau đó so sánh cách đọc provider khi chạy thin distribution và fat JAR. Cấu hình **mergeServiceFiles()** cùng duplicate handling phù hợp và kiểm thử cả hai providers xuất hiện.
+Create two dependencies providing the same **`META-INF/services/<service-interface>`**, then compare how providers are discovered when running a thin distribution versus a fat JAR. Configure **`mergeServiceFiles()`** with proper duplicate handling and verify both providers appear.
 
-### Bài 8 — Không lạm dụng relocation
+### Exercise 8 — Avoid Overusing Relocation
 
-Thử relocation một package trong branch thử nghiệm và kiểm tra **jar tf**. Giải thích vì sao các code path dùng **Class.forName** có thể cần test/exclusions khác với code tham chiếu class tĩnh.
+Experiment with relocating a package in a test branch and inspect **`jar tf`**. Explain why code paths using **`Class.forName`** may require different testing and exclusions compared to static class references.
 
-### Bài 9 — Reproducible checksum
+### Exercise 9 — Reproducible Checksums
 
-Xây fat JAR hai lần từ cùng inputs trên cùng Gradle/JDK, so sánh SHA256. Nếu khác, kiểm tra timestamps/order, tool versions và nondeterministic generated inputs trước khi kết luận plugin lỗi.
+Build the fat JAR twice from identical inputs on the same Gradle/JDK and compare SHA-256 hashes. If they differ, check timestamps/order, tool versions, and nondeterministic generated inputs before blaming the plugin.
 
-### Bài 10 — Publish library
+### Exercise 10 — Publishing a Library
 
-Giả sử module trở thành thư viện cho nhiều teams. So sánh hệ quả của publish thin JAR với fat JAR về **POM, Gradle Module Metadata, duplicate classes và consumer dependency graph**. Khi nào nên dùng một shaded variant riêng?
+Suppose the module becomes a shared library for multiple teams. Compare the consequences of publishing a thin JAR versus a fat JAR regarding **POM, Gradle Module Metadata, duplicate classes, and consumer dependency graphs**. When is a dedicated shaded variant warranted?
 
-### Bài 11 — Security review
+### Exercise 11 — Security Review
 
-Liệt kê các runtime libraries trong fat JAR từ resolved dependency graph; đối chiếu license notices, SBOM và vulnerability scans. Vì sao chỉ quét tên file **packaging-lab-1.0-all.jar** không đủ để hiểu library components bên trong?
+List the runtime libraries inside the fat JAR from the resolved dependency graph; cross-check license notices, SBOM, and vulnerability scans. Why is scanning only the filename **`packaging-lab-1.0-all.jar`** insufficient to identify embedded library components?
 
-### Bài 12 — Deployment thử trên máy sạch
+### Exercise 12 — Trial Deployment on a Clean Machine
 
-Chạy fat JAR trên môi trường có Java17 nhưng không có Gradle cache hoặc Commons JAR riêng. Chạy thin JAR chỉ với main artifact và quan sát khác biệt. Sau đó copy đúng runtime libs/start scripts để thin distribution chạy thành công.
+Run the fat JAR in an environment with Java 17 and no Gradle cache or separate Commons JAR. Run the thin JAR with only the main artifact and observe the difference. Then copy the matching runtime libs and start scripts so the thin distribution runs cleanly.
 
-## 24. Câu hỏi kiểm tra
+## 24. Review Questions
 
-1. Thin JAR thường chứa những loại file nào?
-2. Vì sao Java plugin **jar** không tự bundle runtimeClasspath?
-3. Có Main-Class trong manifest có đồng nghĩa đủ dependency không?
-4. **java -jar** khác **java -cp** trong cách chỉ định runtime entrypoint/classpath thế nào?
-5. **implementation**, **runtimeOnly** và **compileOnly** khác nhau ra sao khi bundle?
-6. **testImplementation** có nên xuất hiện trong fat JAR production không?
-7. Application plugin dùng task nào để tạo distribution có launch scripts?
-8. Shadow plugin hiện đại sử dụng plugin ID nào?
-9. **shadowJar** mặc định bundle dependencies từ configuration nào?
-10. Classifier mặc định cho Shadow JAR là gì?
-11. Fat JAR có chứa JDK không?
-12. Tại sao **./gradlew run** pass không chứng minh thin JAR có thể chạy một mình?
-13. Khi nào có thể dùng **shadow** configuration để externalize dependencies?
-14. Vì sao ServiceLoader có thể hỏng sau khi merge resources?
-15. DuplicatesStrategy.EXCLUDE có thể gây mất dữ liệu gì?
-16. Vì sao **mergeServiceFiles()** cần xem lại duplicate handling?
-17. Khi nào relocation hữu ích và khi nào rủi ro?
-18. Vì sao **minimize()** có thể bỏ nhầm class cần cho reflection?
-19. Signed JAR còn giữ chữ ký hợp lệ sau shading không?
-20. JPMS module descriptors có thể merge đơn giản không?
-21. Fat JAR có bảo đảm native JNI library chạy trên mọi OS không?
-22. Một JAR lớn có luôn là fat JAR đúng không?
-23. Vì sao thin JAR thường phù hợp cho library publishing?
-24. Khi nào dùng jlink/jpackage thay vì chỉ fat JAR?
-25. Cách nào kiểm tra **StringUtils.class** nằm trong artifact?
-26. Vì sao cần chạy smoke test trên **chính fat JAR** trong CI?
-27. SBOM giải quyết vấn đề gì khi nhiều dependencies đã bị gộp?
-28. Hash SHA256 giúp kiểm chứng điều gì, và không chứng minh điều gì?
-29. **jar**, **assemble**, **shadowJar**, **publish** có cùng ý nghĩa không?
-30. Làm sao xác nhận resolved dependency version thay vì chỉ đọc build.gradle?
+1. Which types of files does a thin JAR usually contain?
+2. Why does the Java plugin's **`jar`** task not automatically bundle `runtimeClasspath`?
+3. Does having `Main-Class` in the manifest mean all dependencies are present?
+4. How do **`java -jar`** and **`java -cp`** differ in specifying the runtime entry point and classpath?
+5. How do **`implementation`**, **`runtimeOnly`**, and **`compileOnly`** differ during bundling?
+6. Should **`testImplementation`** appear inside a production fat JAR?
+7. Which tasks does the Application plugin use to create distributions with launch scripts?
+8. Which plugin ID does the modern Shadow plugin use?
+9. Which configuration does **`shadowJar`** bundle dependencies from by default?
+10. What is the default classifier for a Shadow JAR?
+11. Does a fat JAR contain the JDK?
+12. Why does **`./gradlew run`** passing not prove a thin JAR can run standalone?
+13. When should you use the **`shadow`** configuration to externalize dependencies?
+14. Why can `ServiceLoader` break after merging resources?
+15. What data loss can `DuplicatesStrategy.EXCLUDE` cause?
+16. Why does **`mergeServiceFiles()`** require reviewing duplicate handling?
+17. When is relocation helpful, and when is it risky?
+18. Why can **`minimize()`** accidentally remove classes needed for reflection?
+19. Do signed JARs retain valid signatures after shading?
+20. Can JPMS module descriptors be merged trivially?
+21. Does a fat JAR guarantee native JNI libraries run across every OS?
+22. Is a large JAR always a properly constructed fat JAR?
+23. Why is a thin JAR usually preferred for library publishing?
+24. When should you use `jlink`/`jpackage` instead of just a fat JAR?
+25. How can you verify **`StringUtils.class`** is inside an artifact?
+26. Why must CI run a smoke test on **the fat JAR itself**?
+27. What problem does an SBOM solve once multiple dependencies are merged?
+28. What does a SHA-256 hash verify, and what does it fail to prove?
+29. Do **`jar`**, **`assemble`**, **`shadowJar`**, and **`publish`** mean the same thing?
+30. How do you confirm resolved dependency versions rather than merely reading `build.gradle`?
 
-**Đáp án gợi ý:** (1) classes/resources/main metadata; (2) Java plugin tách artifact khỏi dependency graph; (3) không; (4) jar dùng manifest entrypoint, cp cho phép khai báo classpath và main class; (5) runtimeClasspath thường có implementation/runtimeOnly nhưng không có compileOnly; (6) không; (7) installDist/distZip/distTar; (8) com.gradleup.shadow; (9) runtimeClasspath; (10) all; (11) không; (12) run dùng Gradle runtime classpath; (13) khi dependency được deployment cung cấp ngoài; (14) mất provider descriptors; (15) class/resource/license/service entries; (16) filtering có thể xảy ra trước transformer; (17) xử lý package conflicts nhưng có thể hỏng reflection/API; (18) usage động không hiện trong phân tích tĩnh; (19) không giữ nguyên mặc định sau merge; (20) không; (21) không; (22) không; (23) consumer resolve đúng metadata; (24) khi cần runtime image/installer; (25) jar tf; (26) xác minh artifact được deploy, không phải Gradle classpath; (27) xác định bên thứ ba và versions/licenses; (28) định danh bytes, không bảo đảm an toàn; (29) không; (30) dependencies/dependencyInsight.
+**Suggested answers:** (1) main classes/resources/metadata; (2) the Java plugin decouples the artifact from the dependency graph; (3) no; (4) `-jar` uses the manifest entry point, while `-cp` lets you declare classpath and main class; (5) `runtimeClasspath` usually includes `implementation`/`runtimeOnly` but not `compileOnly`; (6) no; (7) `installDist`/`distZip`/`distTar`; (8) `com.gradleup.shadow`; (9) `runtimeClasspath`; (10) `all`; (11) no; (12) `run` uses Gradle's runtime classpath; (13) when a dependency is supplied externally at deployment; (14) dropped provider descriptors; (15) classes/resources/licenses/service entries; (16) duplicate filtering can happen before the transformer runs; (17) resolves package conflicts yet can break reflection/APIs; (18) dynamic usages do not appear in static analysis; (19) no, original signatures become invalid after merging; (20) no; (21) no; (22) no; (23) consumers resolve accurate metadata; (24) when a runtime image or installer is needed; (25) `jar tf`; (26) verifies the deployed artifact rather than Gradle's classpath; (27) identifies third-party components, versions, and licenses; (28) identifies bytes, does not guarantee safety; (29) no; (30) `dependencies`/`dependencyInsight`.
 
-## 25. Checklist trước khi phát hành
+## 25. Pre-Release Checklist
 
-- [ ] Xác định artifact dành cho **library consumer**, **CLI user** hay **runtime deployment**.
-- [ ] Chọn rõ thin JAR, Application distribution hoặc fat JAR theo use case.
-- [ ] **jar** và **shadowJar** được kiểm tra bằng task graph/outputs thật.
-- [ ] Manifest Main-Class đúng, không nhầm với việc bundle dependencies.
-- [ ] Resolved **runtimeClasspath** được xem lại, không dựa trên requested dependencies.
-- [ ] Không bundle **testImplementation**, **testRuntimeOnly**, **annotationProcessor** vào production.
-- [ ] **compileOnly/provided** dependencies có runtime contract thật.
-- [ ] Fat JAR chứa những classes cần thiết và không chứa test/secret files.
-- [ ] Application distribution có launch scripts và runtime JARs đúng layout.
-- [ ] Service descriptors, duplicate resources, LICENSE/NOTICE được xử lý đúng.
-- [ ] Đã cân nhắc signed metadata, JPMS, multi-release, JNI và reflection.
-- [ ] Không bật **minimize** hoặc **relocate** khi chưa có runtime tests phù hợp.
-- [ ] Plugin Shadow/Gradle Wrapper/JDK version tương thích.
-- [ ] Artifact được kiểm tra bằng **jar tf**, **java -jar** hoặc **java -cp** theo cách deploy.
-- [ ] Nếu có distribution ZIP/TAR, đã thử giải nén/chạy trên môi trường sạch.
-- [ ] Có SBOM/license list/vulnerability review theo policy tổ chức.
-- [ ] Build reproducibility settings, dependency locking/verification phù hợp.
-- [ ] SHA256/digest và source commit được ghi nhận.
-- [ ] CI có test + smoke test trên artifact cuối, không chỉ Gradle run.
-- [ ] Fat library publications/variants/metadata đã được kiểm tra nếu publish.
-- [ ] Không nhầm executable JAR với Java runtime/container image.
-- [ ] Secrets/config production không được hardcode hoặc nhét vào JAR.
+- [ ] Determine whether the artifact targets a **library consumer**, **CLI user**, or **runtime deployment**.
+- [ ] Explicitly choose thin JAR, Application distribution, or fat JAR based on use case.
+- [ ] Verify **`jar`** and **`shadowJar`** via the actual task graph and outputs.
+- [ ] Ensure manifest `Main-Class` is valid, without confusing it with dependency bundling.
+- [ ] Review resolved **`runtimeClasspath`** instead of relying on requested dependencies.
+- [ ] Do not bundle **`testImplementation`**, **`testRuntimeOnly`**, or **`annotationProcessor`** into production.
+- [ ] Ensure **`compileOnly`/provided** dependencies correspond to a real runtime contract.
+- [ ] Verify the fat JAR contains required classes and no test or secret files.
+- [ ] Ensure Application distributions have launch scripts and runtime JARs in the right layout.
+- [ ] Handle service descriptors, duplicate resources, and `LICENSE`/`NOTICE` properly.
+- [ ] Account for signed metadata, JPMS, multi-release, JNI, and reflection.
+- [ ] Do not enable **`minimize`** or **`relocate`** without proper runtime tests.
+- [ ] Verify Shadow plugin, Gradle Wrapper, and JDK version compatibility.
+- [ ] Inspect the artifact with **`jar tf`**, **`java -jar`**, or **`java -cp`** matching deployment.
+- [ ] If shipping a distribution ZIP/TAR, extract and run it in a clean environment.
+- [ ] Maintain SBOM, license inventory, and vulnerability review per organizational policy.
+- [ ] Configure build reproducibility settings and dependency locking/verification appropriately.
+- [ ] Record SHA-256/digest and source commit.
+- [ ] Ensure CI runs tests plus a smoke test on the final artifact, not just Gradle `run`.
+- [ ] Verify publications, variants, and metadata if publishing a fat library.
+- [ ] Do not confuse an executable JAR with a Java runtime or container image.
+- [ ] Never hardcode or package production secrets/configs inside the JAR.
 
-## 26. Tài liệu chính thức và nguồn tham khảo
+## 26. Official Documentation and References
 
 - [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html)
 - [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html)
@@ -1534,4 +1534,4 @@ Chạy fat JAR trên môi trường có Java17 nhưng không có Gradle cache ho
 - [GradleUp Shadow — Reproducible Builds](https://gradleup.com/shadow/configuration/reproducible-builds/)
 - [Gradle Plugin Portal — com.gradleup.shadow](https://plugins.gradle.org/plugin/com.gradleup.shadow)
 
-**Kết luận:** **Thin JAR** giữ mã dự án và để runtime/dependency management bên ngoài, phù hợp cho libraries và distributions có classpath được quản lý. **Fat JAR** gom mã dự án cùng runtime libraries để triển khai một file thuận tiện, nhưng việc bundling kéo theo trách nhiệm về dependency selection, META-INF resource merge, ServiceLoader, licenses, security và publication metadata. Cách học đúng là tạo cả hai artifact từ cùng Gradle project Java 17, kiểm tra classpath/JAR contents và chạy chính artifact trên runtime thực, rồi chọn giải pháp đóng gói dựa trên nhu cầu triển khai thay vì giả định “một file lớn luôn tốt hơn”.
+**Conclusion:** A **thin JAR** holds project code while leaving runtime/dependency management external, making it well suited for libraries and distributions with managed classpaths. A **fat JAR** bundles project code with runtime libraries for convenient single-file deployment, yet bundling introduces responsibilities for dependency selection, `META-INF` resource merging, `ServiceLoader`, licenses, security, and publication metadata. The best way to learn is to generate both artifacts from the same Java 17 Gradle project, inspect classpaths and JAR contents, run the exact artifacts on a real runtime, and choose your packaging strategy from deployment requirements rather than assuming "one big file is always better."

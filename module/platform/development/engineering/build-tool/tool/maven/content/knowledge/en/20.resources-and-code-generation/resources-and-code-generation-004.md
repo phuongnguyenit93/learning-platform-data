@@ -1,35 +1,35 @@
-# Delimiters, escaping và xung đột với cú pháp cấu hình ứng dụng trong Maven
+# Delimiters, Escaping, and Conflicts with Application Configuration Syntax in Maven
 
-## 1. Vấn đề: một placeholder có thể thuộc Maven hoặc thuộc ứng dụng
+## 1. Problem: a placeholder can belong to Maven or to the application
 
-Trong một Maven project Java, các tệp dưới thư mục tài nguyên có thể được sao chép vào classpath khi build. Nếu bật **resource filtering**, Maven còn tìm và thay các placeholder bằng giá trị của POM, properties hay filter files. Ví dụ một file nguồn chứa:
+In a Java Maven project, files under resource directories can be copied onto the classpath during a build. If **resource filtering** is enabled, Maven also searches for and replaces placeholders with values from the POM, properties, or filter files. For example, if a source file contains:
 
 ```properties
 build.version=@project.version@
 ```
 
-và POM có version `1.0.0` thì file đầu ra trong `target/classes` có thể thành:
+and the POM has version `1.0.0`, the output file in `target/classes` can become:
 
 ```properties
 build.version=1.0.0
 ```
 
-Nhưng Spring Boot, hệ thống triển khai hoặc template của ứng dụng cũng có placeholder, chẳng hạn `${SERVICE_URL:http://localhost:8080}`. Chúng được thiết kế để xử lý **lúc chạy**, khi môi trường deployment đã có giá trị cần thiết. Nếu Maven nhận diện cả `${...}` lúc build, những token ấy có thể bị thay quá sớm khi trùng property của Maven, CLI hoặc máy CI.
+However, Spring Boot, deployment systems, or application templates also use placeholders, such as `${SERVICE_URL:http://localhost:8080}`. These are designed to be resolved **at runtime**, when the deployment environment provides the needed values. If Maven also recognizes `${...}` at build time, those tokens can be replaced prematurely whenever they match a Maven property, CLI flag, or CI environment variable.
 
-Vì vậy cần phân biệt:
+Therefore, you must distinguish:
 
-- **Build-time token:** dùng dữ liệu xác định ở thời điểm build như `project.version`, `project.artifactId` hoặc `build.label`.
-- **Runtime placeholder:** được framework hoặc application xử lý khi chạy; không nên để Maven xử lý thay.
-- **Text template riêng:** có thể chứa dấu `@...@` hoặc `${...}` nhưng là dữ liệu nguyên văn, cần tránh filtering.
-- **Binary resource:** chỉ được copy dưới dạng bytes, không chạy text filtering.
+- **Build-time tokens:** use data known at build time such as `project.version`, `project.artifactId`, or `build.label`.
+- **Runtime placeholders:** resolved by the framework or application when running; Maven should not substitute them.
+- **Standalone text templates:** may contain `@...@` or `${...}` as literal data and should avoid filtering.
+- **Binary resources:** must only be copied as raw bytes, never text-filtered.
 
-**Quy tắc chủ đạo:** chọn delimiter riêng cho Maven và giới hạn đúng những file cần filtering. Đối với ứng dụng Spring, cấu hình Maven **chỉ dùng `@...@`** thường giúp bảo toàn runtime placeholder `${...}`.
+**Guiding rule:** choose a dedicated delimiter for Maven and restrict filtering strictly to the files that need it. For Spring applications, configuring Maven to **use only `@...@`** generally preserves `${...}` runtime placeholders.
 
-Bài học giải thích delimiter mặc định và tùy chỉnh, `useDefaultDelimiters`, `escapeString`, xung đột giữa các format, giới hạn filtering, ví dụ đầy đủ Maven 3.9/Java 17 và quy trình QA trước khi đóng gói.
+This lesson explains default and custom delimiters, `useDefaultDelimiters`, `escapeString`, format conflicts, scoping filtering, a complete Maven 3.9/Java 17 example, and a pre-packaging QA workflow.
 
-## 2. Resource filtering diễn ra ở phase nào?
+## 2. Which phase does resource filtering happen in?
 
-Với project `packaging=jar`, lifecycle thông dụng chứa các bước:
+For a project with `packaging=jar`, the typical lifecycle includes these steps:
 
 ```text
 validate
@@ -49,13 +49,13 @@ test                    -> surefire:test
 package                 -> jar:jar
 ```
 
-Đây là sơ đồ rút gọn, không liệt kê mọi phase. `resources:resources` đọc `project.build.resources`, copy tài nguyên chính vào `project.build.outputDirectory`, mặc định `target/classes`. `resources:testResources` dùng `project.build.testResources` và thường output `target/test-classes`.
+This is a simplified diagram and does not list every phase. `resources:resources` reads `project.build.resources` and copies main resources into `project.build.outputDirectory`, defaulting to `target/classes`. `resources:testResources` uses `project.build.testResources` and typically outputs to `target/test-classes`.
 
-**Maven Resources Plugin không biên dịch Java.** Compiler Plugin biên dịch mã nguồn chính/test sau khi các phase resources liên quan đã chạy. Nếu gọi goal `compiler:compile` trực tiếp, Maven không nhất thiết đã chạy `process-resources`. Muốn kiểm tra pipeline chuẩn, dùng `mvn process-resources`, `mvn compile` hoặc phase sau đó.
+**The Maven Resources Plugin does not compile Java.** The Compiler Plugin compiles main/test sources after the relevant resource phases have run. Invoking `compiler:compile` directly does not mean Maven has run `process-resources`. To test the standard pipeline, use `mvn process-resources`, `mvn compile`, or a later phase.
 
-Filtering chỉ áp dụng khi resource được đánh dấu `<filtering>true</filtering>`, hoặc cấu hình parent/packaging/plugin có hiệu lực tương đương. Việc Maven biết một property không có nghĩa nó sẽ tự đi thay token trong mọi file nằm trong repository.
+Filtering applies only when a resource is marked `<filtering>true</filtering>`, or when an effective parent/packaging/plugin configuration enables it. The fact that Maven knows a property does not mean it automatically replaces tokens in every file in the repository.
 
-Ví dụ bật filtering cho một directory:
+Example enabling filtering for a directory:
 
 ```xml
 <build>
@@ -68,27 +68,27 @@ Ví dụ bật filtering cho một directory:
 </build>
 ```
 
-Đây là **đoạn POM**, không phải POM độc lập. Bật quá rộng có thể xử lý nhầm template, JSON, YAML, XML hoặc binary files. Một phương án tốt hơn thường là tách:
+This is a **POM snippet**, not a standalone POM. Enabling filtering too broadly can unintentionally process templates, JSON, YAML, XML, or binary files. A better approach is usually separating them:
 
 ```text
 src/main/resources-filtered/  -> filtering=true
 src/main/resources/           -> filtering=false
 ```
 
-Sau build, hãy kiểm tra **bản copy tại target/classes**, không chỉ source. Maven không cần sửa file nguồn để thực hiện filtering thành công.
+After building, inspect **the copied files in `target/classes`**, not just the source. Maven never modifies source files to perform filtering.
 
-## 3. Delimiters: Maven nhận token theo cú pháp nào?
+## 3. Delimiters: which syntax does Maven recognize for tokens?
 
-### 3.1. Delimiter mặc định của Maven Resources Plugin 3.3.1
+### 3.1. Default delimiters of Maven Resources Plugin 3.3.1
 
-Hai dạng thường được dùng là:
+Two common forms are used:
 
 ```text
 ${property.name}
 @property.name@
 ```
 
-Ví dụ POM:
+POM example:
 
 ```xml
 <properties>
@@ -96,19 +96,19 @@ Ví dụ POM:
 </properties>
 ```
 
-Nếu file có filtering và các delimiters đang hoạt động thì `@build.label@` hoặc `${build.label}` có thể được đổi thành `demo`.
+If a file has filtering enabled and these delimiters are active, `@build.label@` or `${build.label}` can be replaced with `demo`.
 
-Nguồn giá trị lọc có thể bao gồm Maven project properties, user/system properties, filter files và các giá trị phù hợp của project. Một token chưa được Maven thay ở local không bảo đảm nó sẽ nguyên ở CI; profile hoặc `-D` có thể thêm property trùng tên sau này.
+Filter value sources can include Maven project properties, user/system properties, filter files, and eligible project values. A token left untouched by Maven locally is not guaranteed to stay untouched in CI; profiles or `-D` flags may introduce a property with the same name later.
 
-### 3.2. Cú pháp custom delimiter
+### 3.2. Custom delimiter syntax
 
-Resources Plugin mô tả quy cách:
+The Resources Plugin specifies the format:
 
 ```text
 beginToken*endToken
 ```
 
-Trong chuỗi cấu hình này, dấu `*` là dấu ngăn giữa tiền tố/hậu tố, không phải glob/regex wildcard. Ví dụ:
+In this configuration string, `*` separates the prefix and suffix; it is not a glob or regex wildcard. For example:
 
 ```xml
 <delimiters>
@@ -117,16 +117,16 @@ Trong chuỗi cấu hình này, dấu `*` là dấu ngăn giữa tiền tố/h�
 </delimiters>
 ```
 
-`${*}` quy định bắt đầu `${`, kết thúc `}`. Khi hai vế giống nhau, chỉ cần `@` thay vì `@*@`. Có thể tạo cặp tùy chỉnh như `<delimiter>[[*]]</delimiter>`, nhưng phải kiểm tra nó không trùng syntax của template engine khác.
+`${*}` specifies starting with `${` and ending with `}`. When both sides are identical, writing `@` suffices instead of `@*@`. You can create custom pairs like `<delimiter>[[*]]</delimiter>`, but you must ensure they do not clash with another template engine's syntax.
 
-### 3.3. `useDefaultDelimiters` — tham số quyết định
+### 3.3. `useDefaultDelimiters` — the decisive parameter
 
-Trong Resources Plugin 3.3.1:
+In Resources Plugin 3.3.1:
 
-- `<useDefaultDelimiters>true</useDefaultDelimiters>` là default: **bổ sung** delimiter mặc định bên cạnh custom delimiters.
-- `<useDefaultDelimiters>false</useDefaultDelimiters>`: chỉ dùng delimiters bạn khai báo.
+- `<useDefaultDelimiters>true</useDefaultDelimiters>` is the default: **adds** the default delimiters alongside any custom delimiters.
+- `<useDefaultDelimiters>false</useDefaultDelimiters>`: uses only the delimiters you declare.
 
-Muốn Maven **chỉ thay token `@name@`** và không nhận `${name}`, cần cấu hình **cả hai**:
+To make Maven **replace only `@name@` tokens** and ignore `${name}`, you must configure **both**:
 
 ```xml
 <plugin>
@@ -142,30 +142,30 @@ Muốn Maven **chỉ thay token `@name@`** và không nhận `${name}`, cần c�
 </plugin>
 ```
 
-Đây là một plugin fragment nằm trong `<build><plugins>`. **Chỉ thêm `@` mà không đặt false là chưa đủ**, vì Maven vẫn có thể dùng default `${*}`. Đây là một trong các nguyên nhân phổ biến nhất làm Spring placeholder bị thay nhầm.
+This is a plugin fragment inside `<build><plugins>`. **Simply adding `@` without setting `false` is not enough**, because Maven will still apply the default `${*}`. This is one of the most common reasons Spring placeholders get replaced accidentally.
 
-Ngay cả khi dùng `@`-only, file template có `@customer.name@` cũng có thể bị xử lý nếu file ấy bị filtering và Maven có property cùng tên. Không có delimiter nào thay thế được việc chọn **đúng phạm vi file**.
+Even with `@`-only enabled, a template file containing `@customer.name@` can still be processed if that file is filtered and Maven has a property of the same name. No delimiter choice replaces choosing the **right file scope**.
 
-## 4. Vì sao Spring placeholders xung đột với Maven?
+## 4. Why do Spring placeholders conflict with Maven?
 
-### 4.1. Build time và runtime có dữ liệu khác nhau
+### 4.1. Build time and runtime have different data
 
-Maven thường biết `project.version`, `project.name`, property ở POM, user properties qua CLI và các giá trị filter. Spring hoặc ứng dụng runtime có thể đọc environment variables, system properties, configuration sources và defaults theo các quy tắc riêng.
+Maven typically knows `project.version`, `project.name`, POM properties, CLI user properties, and filter values. Spring or a runtime application reads environment variables, system properties, configuration sources, and defaults according to its own rules.
 
-Ví dụ Spring configuration:
+Spring configuration example:
 
 ```properties
 service.url=${SERVICE_URL:http://localhost:8080}
 message.template=${user.name}
 ```
 
-Nếu Maven đang nhận delimiter `${*}`, nó có thể xử lý các token này như Maven properties. `user.name` có thể tồn tại trên máy build và biến thành username của CI; như vậy một placeholder được định dùng ở runtime đã bị thay thành literal quá sớm.
+If Maven recognizes the `${*}` delimiter, it may evaluate these tokens as Maven properties. `user.name` likely exists on the build machine and turns into the CI runner's username; thus a placeholder meant for runtime is prematurely frozen into a literal.
 
-Với Maven `@`-only và file đã bật filtering, Spring placeholder `${...}` **không khớp delimiter Maven**, nên giữ nguyên trong output. Khi ứng dụng thật chạy, Spring mới có cơ hội xử lý.
+With Maven configured for `@`-only and filtering enabled on the file, Spring placeholders `${...}` **do not match Maven's delimiter**, so they stay intact in the output. When the real application starts, Spring gets to resolve them.
 
-### 4.2. Trường hợp YAML
+### 4.2. The YAML case
 
-Nguồn YAML:
+YAML source:
 
 ```yaml
 app:
@@ -174,7 +174,7 @@ service:
   url: "${SERVICE_URL:http://localhost:8080}"
 ```
 
-Khi Maven project version `1.0.0` và dùng `@`-only, output kỳ vọng:
+When the Maven project version is `1.0.0` and `@`-only is active, expected output:
 
 ```yaml
 app:
@@ -183,30 +183,30 @@ service:
   url: "${SERVICE_URL:http://localhost:8080}"
 ```
 
-Nên đặt dấu nháy quanh `@project.version@` vì một YAML plain scalar bắt đầu bằng `@` có thể không hợp lệ. Với placeholder chứa dấu `:`, quotes cũng giúp tránh parser ambiguity.
+Place quotes around `@project.version@` because a YAML plain scalar starting with `@` can be invalid. For placeholders containing `:`, quotes also help avoid parser ambiguity.
 
-### 4.3. Spring Boot parent và việc chạy ứng dụng
+### 4.3. Spring Boot parent and running the application
 
-Theo tài liệu Spring Boot, `spring-boot-starter-parent` có thể cung cấp thiết lập filtering dùng `@...@` nhằm tránh xung đột với syntax `${...}` của Spring. Tuy nhiên, không nên giả định mọi project đã có parent ấy hoặc không override configuration. Hãy đọc **effective POM**.
+According to Spring Boot documentation, `spring-boot-starter-parent` can provide a filtering setup using `@...@` to avoid conflicting with Spring's `${...}` syntax. However, do not assume every project uses that parent or has not overridden its configuration. Check the **effective POM**.
 
-Ngoài ra, một số cách chạy `spring-boot:run` có thể đưa `src/main/resources` trực tiếp lên classpath bằng tùy chọn `addResources`, **bỏ qua output đã filtering** để hỗ trợ hot reload. Nếu Maven package đúng nhưng khi chạy trong IDE lại thấy `@project.version@`, hãy kiểm tra classpath/run configuration trước khi đổ lỗi cho Resources Plugin.
+Additionally, some ways of running `spring-boot:run` may put `src/main/resources` directly onto the classpath via the `addResources` option, **bypassing filtered output** to support hot reload. If Maven packaging works properly yet running inside an IDE shows literal `@project.version@`, inspect the classpath/run configuration before blaming the Resources Plugin.
 
-### 4.4. Không để build-time và runtime cùng “sở hữu” một token
+### 4.4. Do not let build time and runtime share "ownership" of a token
 
-Một file application config có thể chủ ý dùng cả hai:
+An application config file may intentionally use both:
 
 ```properties
 application.build-version=@project.version@
 server.port=${PORT:8080}
 ```
 
-Nếu namespace được phân chia, Maven chỉ đổi build-version, runtime vẫn nhận `${PORT:8080}`. Nếu để mặc định `${*}`, một profile/build property mới có thể bất ngờ đổi port ngay khi build. **Tốt nhất là loại bỏ xung đột từ thiết kế**, không mong rằng tất cả môi trường build đều thiếu các property tương ứng.
+If the namespaces are separated, Maven changes only `build-version`, while runtime still receives `${PORT:8080}`. If the default `${*}` is left active, a new profile or build property could unexpectedly bake a port at build time. **It is best to eliminate the conflict by design**, rather than hoping all build environments lack matching property names.
 
-## 5. Escaping: giữ một expression nguyên vẹn trong file được lọc
+## 5. Escaping: keeping an expression intact inside a filtered file
 
-### 5.1. `escapeString` là escape của Maven Resources Plugin
+### 5.1. `escapeString` is the Maven Resources Plugin escape
 
-Nếu buộc phải giữ một token mà Maven có thể nhận diện, plugin cho phép escape prefix:
+If you must preserve a token that Maven would otherwise recognize, the plugin supports an escape prefix:
 
 ```xml
 <plugin>
@@ -219,7 +219,7 @@ Nếu buộc phải giữ một token mà Maven có thể nhận diện, plugin 
 </plugin>
 ```
 
-Với delimiter `${*}` đang hoạt động và version `1.0.0`:
+With the `${*}` delimiter active and version `1.0.0`:
 
 ```text
 Resource input:
@@ -231,43 +231,43 @@ literal=${project.version}
 normal=1.0.0
 ```
 
-Escape prefix `\` được gỡ, token có escape được giữ nguyên; token không escape được nội suy. Đây là **Maven filtering**, không phải logic tự động của Spring hay parser Java.
+The escape prefix `\` is removed and the escaped token is kept literal; the unescaped token is interpolated. This is **Maven filtering**, not automatic Spring logic or a Java parser.
 
-### 5.2. Double backslash không phải “escape mạnh hơn”
+### 5.2. A double backslash is not a "stronger escape"
 
-Tài liệu plugin nêu ví dụ ý nghĩa khi escape prefix là một backslash:
+The plugin documentation gives an example illustrating the semantics when the escape prefix is a single backslash:
 
 ```text
 \${foo}    -> ${foo}
 \\${foo}   -> \\value-of-foo
 ```
 
-Dòng thứ hai mô tả trường hợp Maven biết giá trị `foo`; thêm backslash thứ hai có thể khiến interpolation diễn ra và tạo số backslash khác dự đoán. Đừng áp dụng trực giác của Java string literal cho raw resource text.
+The second line shows the case where Maven knows the value of `foo`; adding a second backslash can allow interpolation to happen and produce an unexpected number of backslashes. Do not apply Java string literal intuition to raw resource text.
 
-**Ba lớp escaping riêng biệt** có thể cùng tham gia:
-1. Maven `escapeString` khi lọc source resource.
-2. Cú pháp file sau lọc (`.properties`, YAML, JSON, XML).
-3. Framework/parser/application khi runtime đọc file.
+**Three distinct escaping layers** may be involved simultaneously:
+1. Maven's `escapeString` when filtering the source resource.
+2. The syntax of the post-filtered file (`.properties`, YAML, JSON, XML).
+3. The framework/parser/application reading the file at runtime.
 
-Vì vậy phải so sánh **input → target output → runtime value**, chứ không chỉ đọc source.
+Therefore, compare **input → target output → runtime value**, rather than reading only the source.
 
-### 5.3. Khi nào không nên dùng escapeString?
+### 5.3. When should you avoid `escapeString`?
 
-Nếu có hàng trăm runtime placeholders `${...}` trong Spring configuration, yêu cầu thêm `\` trước tất cả là khó bảo trì. Một placeholder mới chưa escape có thể bị Maven xử lý; các parser khác còn có escape syntax riêng. Trong tình huống này **đổi Maven delimiter sang `@`-only** là phương án đơn giản và rõ ràng hơn.
+If there are hundreds of `${...}` runtime placeholders in Spring configurations, requiring a leading `\` before all of them is hard to maintain. Any newly added unescaped placeholder could be processed by Maven; other parsers also have their own escape syntax. In this situation, **switching the Maven delimiter to `@`-only** is simpler and clearer.
 
-Dùng `escapeString` cho một số ngoại lệ nhỏ trong file bắt buộc lọc cả hai dạng; không xem nó là biện pháp bảo vệ mặc định cho toàn bộ YAML/JSON/properties.
+Use `escapeString` for occasional exceptions inside files that must filter both forms; do not treat it as the default protection for all YAML/JSON/properties files.
 
-## 6. Những tham số liên quan cần hiểu
+## 6. Related parameters to understand
 
 ### 6.1. Windows path escaping
 
-`escapeWindowsPaths` mặc định là `true` trong Resources Plugin 3.3.1, hỗ trợ escape dấu `\` và `:` trong Windows-style paths khi filtering. Nó **khác** `escapeString` để giữ token. Nếu một value `C:\work\data` được thay vào file properties rồi Java đọc sai, hãy kiểm tra bytes/text trong `target/classes` và cú pháp `Properties.load`; đừng sửa `escapeString` ngẫu nhiên.
+`escapeWindowsPaths` defaults to `true` in Resources Plugin 3.3.1, helping escape `\` and `:` characters in Windows-style paths during filtering. It is **different** from `escapeString` used for preserving tokens. If a value like `C:\work\data` is substituted into a properties file and Java misreads it, inspect the bytes/text in `target/classes` and `Properties.load` syntax; do not tweak `escapeString` blindly.
 
-Khi có thể, tránh đóng absolute path của máy build vào JAR; dùng relative path hoặc runtime configuration thích hợp.
+Whenever possible, avoid baking absolute build-machine paths into a JAR; use relative paths or proper runtime configuration.
 
-### 6.2. Charset của filtered resources
+### 6.2. Charset of filtered resources
 
-Đặt encoding rõ ràng:
+Set the encoding explicitly:
 
 ```xml
 <properties>
@@ -275,7 +275,7 @@ Khi có thể, tránh đóng absolute path của máy build vào JAR; dùng rela
 </properties>
 ```
 
-`encoding` của plugin điều khiển filtered text; `propertiesEncoding` từ plugin 3.2.0 điều khiển filtered `.properties`. Nếu muốn cấu hình tường minh:
+The plugin's `encoding` controls filtered text; `propertiesEncoding` (since plugin 3.2.0) controls filtered `.properties` files. To configure them explicitly:
 
 ```xml
 <configuration>
@@ -284,11 +284,11 @@ Khi có thể, tránh đóng absolute path của máy build vào JAR; dùng rela
 </configuration>
 ```
 
-Nhưng **Maven ghi UTF-8 không bảo đảm ứng dụng tự đọc UTF-8**. Java `Properties.load(InputStream)` theo API truyền thống xử lý ISO-8859-1 và Unicode escapes; dùng `Properties.load(Reader)` với `InputStreamReader(..., UTF_8)` nếu file thực sự là UTF-8. Ví dụ Java phía dưới cố tình dùng Reader để tránh lẫn lộn hai lớp này.
+However, **Maven writing UTF-8 does not guarantee the application reads UTF-8 automatically**. Java's `Properties.load(InputStream)` traditionally handles ISO-8859-1 and Unicode escapes; use `Properties.load(Reader)` with `InputStreamReader(..., UTF_8)` if the file is actually UTF-8. The Java example below deliberately uses a `Reader` to avoid conflating these two layers.
 
-### 6.3. Không filter binary assets
+### 6.3. Do not filter binary assets
 
-Maven filtering là text substitution, không phù hợp để chạy qua PDF, ZIP, JAR, font, image hay binary data khác. Plugin mặc định bỏ filtering với một số đuôi ảnh như `jpg`, `jpeg`, `gif`, `bmp`, `png`, và có thể bổ sung:
+Maven filtering is text substitution and is unsuitable for running across PDFs, ZIPs, JARs, fonts, images, or other binary data. By default, the plugin skips filtering for certain image extensions such as `jpg`, `jpeg`, `gif`, `bmp`, and `png`, and you can add more:
 
 ```xml
 <nonFilteredFileExtensions>
@@ -298,25 +298,25 @@ Maven filtering là text substitution, không phù hợp để chạy qua PDF, Z
 </nonFilteredFileExtensions>
 ```
 
-Cách mạnh hơn là tách các binary files, email templates và files chứa runtime tokens sang **resource directory không filtering**. Ngay cả một SVG/JSON/XML text hợp lệ cũng có thể chứa `@...@` quan trọng, nên không filter chỉ vì nó là text.
+A stronger approach is separating binary files, email templates, and files with runtime tokens into an **unfiltered resource directory**. Even valid SVG/JSON/XML text can contain meaningful `@...@` strings, so do not filter a file merely because it is text.
 
-### 6.4. Filename và multiline tokens
+### 6.4. Filenames and multiline tokens
 
-`fileNameFiltering` (default `false`) điều khiển khả năng xử lý token trong **tên file hoặc folder**; đừng nghĩ bật filtering nội dung sẽ đổi filename `@version@.txt`. `supportMultiLineFiltering` (default `false`) ảnh hưởng tìm end token qua newline. Với cấu hình đơn giản, dùng token một dòng và filenames cố định để tránh hành vi khó đoán.
+`fileNameFiltering` (default `false`) controls whether tokens are processed in **file or folder names**; do not assume enabling content filtering will rename `@version@.txt`. `supportMultiLineFiltering` (default `false`) affects matching end tokens across newlines. For simple configurations, use single-line tokens and static filenames to avoid unpredictable behavior.
 
-## 7. Ví dụ Java 17 đầy đủ: @...@ được thay, ${...} được giữ
+## 7. Complete Java 17 example: `@...@` replaced, `${...}` preserved
 
-### 7.1. Mục tiêu
+### 7.1. Goal
 
-Chúng ta tạo một project có:
-- hai file properties **được filtering**;
-- một template text **không filtering**;
-- một class Java đọc output files từ classpath;
-- Maven `@`-only với `useDefaultDelimiters=false`.
+We will create a project with:
+- two properties files **with filtering**;
+- one text template **without filtering**;
+- a Java class reading the output files from the classpath;
+- Maven `@`-only with `useDefaultDelimiters=false`.
 
-Không cần Spring Boot runtime: mục tiêu của demo là xác minh **điều Maven Resources Plugin ghi ra**, không giả vờ Java tự phân giải Spring placeholders.
+No Spring Boot runtime is needed: the goal of the demo is to verify **what the Maven Resources Plugin writes**, not to pretend Java resolves Spring placeholders automatically.
 
-### 7.2. Cấu trúc thư mục
+### 7.2. Directory structure
 
 ```text
 resource-token-lab/
@@ -332,9 +332,9 @@ resource-token-lab/
             └── templates/prompt.txt
 ```
 
-`src/main/resources-filtered` không phải default directory của Maven: nó hoạt động nhờ khai báo trong POM. Không có hai input files trùng đường dẫn tương đối, nên không có nguy cơ overwrite mơ hồ.
+`src/main/resources-filtered` is not a default Maven directory: it works because it is declared in the POM. No two input files share the same relative path, avoiding ambiguous overwrites.
 
-### 7.3. POM hoàn chỉnh
+### 7.3. Complete POM
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -392,43 +392,43 @@ resource-token-lab/
 </project>
 ```
 
-Trong POM này, `build.label=demo` là property Maven; `project.version` bằng 1.0.0. Chỉ `resources-filtered` được text filtering, còn `src/main/resources` được copy nguyên. Mặc định packaging JAR đã bind Resources Plugin vào `process-resources`; không cần thêm một plugin execution trùng.
+In this POM, `build.label=demo` is a Maven property; `project.version` is `1.0.0`. Only `resources-filtered` undergoes text filtering, while `src/main/resources` is copied verbatim. Standard `jar` packaging already binds the Resources Plugin to `process-resources`; do not add a duplicate plugin execution.
 
-### 7.4. File build-info.properties
+### 7.4. File `build-info.properties`
 
-Tạo `src/main/resources-filtered/build-info.properties`:
+Create `src/main/resources-filtered/build-info.properties`:
 
 ```properties
 build.version=@project.version@
 build.label=@build.label@
 ```
 
-Hai token thuộc Maven và được thay khi lọc.
+Both tokens belong to Maven and are replaced during filtering.
 
-### 7.5. File application.properties
+### 7.5. File `application.properties`
 
-Tạo `src/main/resources-filtered/application.properties`:
+Create `src/main/resources-filtered/application.properties`:
 
 ```properties
 service.url=${SERVICE_URL:http://localhost:8080}
 message.template=${user.name}
 ```
 
-File này **vẫn có filtering=true**, nhưng Maven chỉ nhận `@...@`, nên hai placeholder `${...}` được bảo toàn. Một Spring application thật có thể tiếp tục xử lý chúng ở runtime; demo Java chỉ in giá trị raw.
+This file **still has `filtering=true`**, but Maven only recognizes `@...@`, so the two `${...}` placeholders are preserved. A real Spring application can resolve them at runtime; this Java demo simply prints the raw values.
 
-### 7.6. File template không filtering
+### 7.6. Unfiltered template file
 
-Tạo `src/main/resources/templates/prompt.txt`:
+Create `src/main/resources/templates/prompt.txt`:
 
 ```text
 Template @should.stay@ and ${runtime.name}
 ```
 
-Do directory này `filtering=false`, nội dung được copy nguyên ngay cả khi Maven có property trùng `should.stay`.
+Because this directory has `filtering=false`, the content is copied verbatim even if Maven has a property named `should.stay`.
 
-### 7.7. Class Java 17 runnable
+### 7.7. Runnable Java 17 class
 
-Tạo `src/main/java/com/example/filtering/App.java`:
+Create `src/main/java/com/example/filtering/App.java`:
 
 ```java
 package com.example.filtering;
@@ -488,18 +488,18 @@ public final class App {
 }
 ```
 
-Class này chỉ dùng Java Standard Library, đọc files từ classpath và không cần dependency ngoài. `Properties.load(Reader)` dùng UTF-8 qua Reader. `readAllBytes` và `strip` có trong Java 17. Những dòng in cố định, không phụ thuộc tên người dùng, thời gian, network hoặc biến môi trường trên máy build.
+This class uses only the Java Standard Library, reads files from the classpath, and requires no external dependencies. `Properties.load(Reader)` reads UTF-8 via `Reader`. `readAllBytes` and `strip` are available in Java 17. The printed lines are deterministic and do not depend on the username, time, network, or environment variables of the build machine.
 
-### 7.8. Process resources rồi kiểm tra output
+### 7.8. Process resources and inspect the output
 
-Trong thư mục `resource-token-lab`:
+Inside `resource-token-lab`:
 
 ```bash
 mvn -version
 mvn clean process-resources
 ```
 
-Sau khi hoàn tất, cần có:
+After completion, you should have:
 
 ```text
 target/classes/build-info.properties
@@ -527,16 +527,16 @@ File `target/classes/templates/prompt.txt`:
 Template @should.stay@ and ${runtime.name}
 ```
 
-Source dưới `src/main` không cần bị sửa. Đó là phân biệt quan trọng giữa **input resource** và **copy đã được filter**.
+Sources under `src/main` are not modified. That is the key distinction between an **input resource** and a **filtered copy**.
 
-### 7.9. Compile và chạy app
+### 7.9. Compile and run the app
 
 ```bash
 mvn clean compile
 java -cp target/classes com.example.filtering.App
 ```
 
-**Stdout chính xác của Java:**
+**Exact Java stdout:**
 
 ```text
 build.version=1.0.0
@@ -546,16 +546,16 @@ message.template=${user.name}
 template=Template @should.stay@ and ${runtime.name}
 ```
 
-Đây là năm dòng từ `App.main()`, không phải toàn bộ log của `mvn clean compile`. Log Maven còn có goal/plugin info và trạng thái build.
+These are the five lines from `App.main()`, not the entire log of `mvn clean compile`. The Maven log also prints goal/plugin info and build status.
 
-### 7.10. Đóng gói JAR
+### 7.10. Package the JAR
 
 ```bash
 mvn clean package
 jar tf target/resource-token-lab-1.0.0.jar
 ```
 
-Các entries chính mong đợi trong JAR:
+Main expected entries in the JAR:
 
 ```text
 build-info.properties
@@ -564,71 +564,71 @@ templates/prompt.txt
 com/example/filtering/App.class
 ```
 
-Có thể còn các entries `META-INF`. POM chưa cấu hình manifest Main-Class nên `java -jar` không phải cách chạy demo; dùng `java -cp target/classes com.example.filtering.App` như trên.
+`META-INF` entries may also be present. The POM does not configure a manifest `Main-Class`, so `java -jar` is not how this demo runs; use `java -cp target/classes com.example.filtering.App` as shown above.
 
-## 8. Thí nghiệm trước–sau: khi bật default delimiters
+## 8. Before-and-after experiment: enabling default delimiters
 
-### 8.1. Thử làm token runtime bị thay
+### 8.1. Observing a runtime token get replaced
 
-Tạm đổi:
+Temporarily change:
 
 ```xml
 <useDefaultDelimiters>true</useDefaultDelimiters>
 ```
 
-và thay một dòng trong `application.properties`:
+and change one line in `application.properties`:
 
 ```properties
 message.template=${build.label}
 ```
 
-Sau:
+After:
 
 ```bash
 mvn clean process-resources
 ```
 
-Maven nay nhận `${*}` và biết `build.label=demo`, nên dòng có thể thành:
+Maven now recognizes `${*}` and knows `build.label=demo`, so the line can become:
 
 ```properties
 message.template=demo
 ```
 
-Đây là minh họa xung đột: cùng syntax đang được Maven xử lý trước runtime framework. Token khác có thể vẫn nguyên nếu Maven thiếu property, nhưng điều đó **không làm cấu hình an toàn** cho build trên máy khác.
+This illustrates the conflict: the same syntax is being processed by Maven before the runtime framework. Other tokens might stay intact if Maven lacks a matching property, but that **does not make the configuration safe** on another machine.
 
-Khôi phục `useDefaultDelimiters=false` và `message.template=${user.name}`.
+Restore `useDefaultDelimiters=false` and `message.template=${user.name}`.
 
-### 8.2. Thí nghiệm escapeString
+### 8.2. Experimenting with `escapeString`
 
-Tạm bật default `${*}` và thêm vào plugin configuration:
+Temporarily enable default `${*}` and add to the plugin configuration:
 
 ```xml
 <escapeString>\</escapeString>
 ```
 
-Trong một **filtered** resource thử nghiệm:
+In a **filtered** test resource:
 
 ```text
 literal=\${project.version}
 expanded=${project.version}
 ```
 
-Sau process-resources với project version 1.0.0:
+After `process-resources` with project version `1.0.0`:
 
 ```text
 literal=${project.version}
 expanded=1.0.0
 ```
 
-Đây chỉ là thử nghiệm phụ, **không phải POM runnable gốc**. Sau khi học xong hãy khôi phục delimiter `@`-only để tránh nguy cơ cho hàng trăm runtime tokens.
+This is only a side experiment, **not the original runnable POM**. Afterward, restore the `@`-only delimiter to avoid risking hundreds of runtime tokens.
 
-### 8.3. Đổi property build.label
+### 8.3. Changing the `build.label` property
 
-Tại POM gốc, thay `<build.label>demo</build.label>` bằng `<build.label>qa</build.label>`, giữ `useDefaultDelimiters=false`. Chạy `mvn clean compile` rồi Java. `build.label` trên stdout sẽ thành `qa`, còn các placeholder `${SERVICE_URL:...}`, `${user.name}` và template không filtering sẽ giữ nguyên. Khôi phục `demo` sau thử nghiệm.
+In the original POM, replace `<build.label>demo</build.label>` with `<build.label>qa</build.label>`, keeping `useDefaultDelimiters=false`. Run `mvn clean compile` and then Java. `build.label` on stdout will become `qa`, while `${SERVICE_URL:...}`, `${user.name}`, and the unfiltered template remain unchanged. Restore `demo` after testing.
 
-## 9. Giới hạn filtering theo includes và excludes
+## 9. Scoping filtering with `includes` and `excludes`
 
-Một phương án khác là dùng **hai resource entries cùng thư mục**, với những tập files không trùng:
+Another option is using **two resource entries on the same directory** with non-overlapping file sets:
 
 ```xml
 <resources>
@@ -649,15 +649,15 @@ Một phương án khác là dùng **hai resource entries cùng thư mục**, v�
 </resources>
 ```
 
-Đây là **thay thế cấu hình resources**, không dán thêm vào POM demo đồng thời. Nó giúp filter đúng `build-info.properties`, trong khi YAML, XML, JSON, email templates và binary còn lại chỉ được copy. Tránh hai entries cùng copy một đường dẫn file gây overwrite không rõ.
+This is a **replacement for the `<resources>` configuration**, not something to paste alongside the demo POM's entries. It filters only `build-info.properties`, while YAML, XML, JSON, email templates, and binaries are simply copied. Avoid having two entries copy the same file path and causing unclear overwrites.
 
-`filtering=false` **không có nghĩa file không được đóng gói**; nó chỉ không xử lý token. Muốn loại file khỏi artifact cần `excludes`/packaging rules phù hợp.
+`filtering=false` **does not mean a file is excluded from packaging**; it only disables token processing. To omit a file from the artifact, use appropriate `excludes` or packaging rules.
 
-## 10. Nguồn giá trị và nguy cơ build khác nhau
+## 10. Value sources and the risk of inconsistent builds
 
-### 10.1. POM và CLI
+### 10.1. POM and CLI
 
-Ví dụ:
+Example:
 
 ```xml
 <properties>
@@ -665,17 +665,17 @@ Ví dụ:
 </properties>
 ```
 
-Resource `label=@build.label@` được Maven thay theo giá trị đã phân giải. CLI có thể truyền:
+A resource with `label=@build.label@` is substituted by Maven using the resolved value. The CLI can pass:
 
 ```bash
 mvn -Dbuild.label=release-candidate clean process-resources
 ```
 
-Kết quả phụ thuộc nguồn properties và precedence trong model của lần build; nếu muốn reproducibility, hãy kiểm soát POM, parent/profiles, filters và `-D`. Không thiết kế nhiều nguồn cùng key rồi dựa vào suy đoán; tốt hơn là có một nguồn quản lý rõ ràng và test output.
+The result depends on property sources and precedence in that build's model; for reproducibility, control the POM, parents/profiles, filters, and `-D` flags. Do not define the same key across multiple sources and guess; it is better to have one clearly managed source and test the output.
 
 ### 10.2. Filter files
 
-Maven có thể đọc file properties bổ sung thông qua:
+Maven can read additional properties files via:
 
 ```xml
 <build>
@@ -685,25 +685,25 @@ Maven có thể đọc file properties bổ sung thông qua:
 </build>
 ```
 
-Với file:
+With the file:
 
 ```properties
 build.banner=Demo Application
 ```
 
-resource `banner=@build.banner@` có thể được thay khi filtering. Đây là **ví dụ bổ sung** ngoài bộ file runnable. Nếu thêm đoạn POM, phải tạo filter file trước; tránh để secrets trong đó.
+a resource containing `banner=@build.banner@` can be substituted during filtering. This is an **additional example** outside the runnable file set. If you add the POM snippet, create the filter file first; avoid placing secrets inside it.
 
-### 10.3. Không filter credentials vào artifact
+### 10.3. Do not filter credentials into artifacts
 
-Không nên viết resource chứa `password=@db.password@` rồi để build Maven chèn password production. Giá trị sẽ nằm trong `target/classes` và JAR/WAR, dễ bị trích xuất. Thay vì đóng gói secrets trong artifact, dùng environment hoặc secret manager **ở runtime**. Khi log debug có in property, phải bảo vệ/cắt bỏ giá trị nhạy cảm trước khi chia sẻ.
+Do not write a resource with `password=@db.password@` and let the Maven build insert the production password. The value will reside in `target/classes` and the JAR/WAR, making it easy to extract. Rather than packaging secrets into artifacts, use environment variables or a secret manager **at runtime**. When debug logs print properties, redact or strip sensitive values before sharing.
 
-## 11. Các loại cấu hình dễ bị lỗi
+## 11. Configuration formats prone to subtle errors
 
-**Spring application.properties:** dùng `@project.version@` cho build metadata, giữ `${PORT:8080}` cho runtime. Nếu tự chỉnh Maven parent, kiểm tra effective POM và output thay vì mặc định setup đúng.
+**Spring `application.properties`:** use `@project.version@` for build metadata and keep `${PORT:8080}` for runtime. If you customize the Maven parent, check the effective POM and output instead of assuming the setup is right.
 
-**YAML:** quote token `"@project.version@"`; quote placeholder chứa dấu colon; Maven không tự validate YAML. Value thay có dấu nháy hoặc newline có thể phá cú pháp.
+**YAML:** quote tokens `"@project.version@"`; quote placeholders containing colons; Maven does not validate YAML automatically. Substituted values containing quotes or newlines can break syntax.
 
-**JSON:** một input như:
+**JSON:** an input like:
 
 ```json
 {
@@ -712,47 +712,47 @@ Không nên viết resource chứa `password=@db.password@` rồi để build Ma
 }
 ```
 
-có thể xử lý đúng với `@`-only. Nhưng Maven không tự JSON-escape value có dấu `"` hoặc newline; với value phức tạp cần JSON serializer/template engine chuyên dụng.
+can be handled properly with `@`-only. However, Maven does not JSON-escape values containing `"` or newlines; for complex values, use a dedicated JSON serializer or template engine.
 
-**XML:** một resource XML có attribute `version="@project.version@"`, nhưng value chứa `&` hoặc `<` có thể khiến XML không hợp lệ nếu chưa escape. Filtering là text substitution, không phải XML writer.
+**XML:** an XML resource with an attribute `version="@project.version@"` can become invalid XML if the value contains unescaped `&` or `<`. Filtering is text substitution, not an XML writer.
 
-**Shell, Compose, environment, template files:** syntax `${VAR}`, `@NAME@` hoặc các ký hiệu tương tự có thể thuộc chính công cụ runtime. Hãy để chúng trong unfiltered directory nếu không chủ động cần Maven thay.
+**Shell, Compose, environment, and template files:** syntax like `${VAR}`, `@NAME@`, or similar markers may belong to the runtime tool itself. Keep them in an unfiltered directory unless you intentionally want Maven to replace them.
 
-**Test resources:** `resources:testResources` đọc cấu hình `<build><testResources>` riêng. Đừng giả định thay đổi `<build><resources>` cho main sẽ áp dụng giống hệt các golden files/test snapshots.
+**Test resources:** `resources:testResources` reads the separate `<build><testResources>` configuration. Do not assume changes to `<build><resources>` for main apply identically to golden files or test snapshots.
 
-## 12. Lỗi thường gặp và quy trình chẩn đoán
+## 12. Common errors and diagnostic workflow
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `@project.version@` không đổi | File chưa filtering, thiếu delimiter, sai directory | Kiểm tra resources config và `target/classes` |
-| `${user.name}` bị thay bằng tên CI user | Default delimiter `${*}` vẫn hoạt động | Dùng `@` và `useDefaultDelimiters=false` |
-| Đã thêm `@` mà Spring placeholder vẫn bị xử lý | Quên `useDefaultDelimiters=false` | Sửa config, build sạch |
-| Token chưa bị thay ở local nhưng bị thay trên CI | Property trùng xuất hiện ở môi trường khác | Tách namespace, kiểm soát inputs |
-| `\${foo}` giữ nguyên backslash ngoài ý muốn | `escapeString` chưa cấu hình hoặc sai | Kiểm tra plugin config, target output |
-| Double slash khiến token được nội suy | Nhiều lớp escaping | Test input, Maven output và runtime parser |
-| Template `@name@` bị thay | Template nằm trong filtered directory | Chuyển sang unfiltered resource |
-| Tiếng Việt bị lỗi | Encoding Maven/reader không khớp | Đặt UTF-8, load bằng Reader |
-| Windows path sai | `escapeWindowsPaths` và parser properties tương tác | Xem file target và runtime value |
-| Binary/JAR/font bị hỏng | Filtering áp vào bytes không phải text | Tách directory và loại extension |
-| JSON/YAML/XML không parse được | Value thay không được format-escape | Quote, encode, validate format |
-| Source còn token, target đã đổi | Đúng: Maven chỉ filter bản copy | Không sửa source để kiểm chứng |
-| IDE chạy thấy token khác package | IDE dùng raw resources hoặc classpath khác | Kiểm tra run config, build output |
-| Secrets lộ trong JAR | Dùng filtering cho credentials | Chuyển sang runtime secrets; xử lý lộ lọt |
-| Resource không xuất hiện trong artifact | Includes/excludes/path sai | Kiểm tra target/classes, JAR entries |
+| `@project.version@` does not change | File not filtered, missing delimiter, wrong directory | Check resources config and `target/classes` |
+| `${user.name}` replaced with CI username | Default delimiter `${*}` is still active | Use `@` and `useDefaultDelimiters=false` |
+| Added `@`, yet Spring placeholder is still processed | Forgot `useDefaultDelimiters=false` | Fix config, run clean build |
+| Token untouched locally, replaced on CI | Matching property exists in the other environment | Separate namespaces, control inputs |
+| `\${foo}` keeps backslash unexpectedly | `escapeString` not configured or misconfigured | Check plugin config and target output |
+| Double slash causes token interpolation | Multiple escaping layers | Test input, Maven output, and runtime parser |
+| Template `@name@` replaced | Template sits in a filtered directory | Move to unfiltered resources |
+| Vietnamese text corrupted | Maven/reader encodings mismatch | Set UTF-8, load with a `Reader` |
+| Windows paths corrupted | `escapeWindowsPaths` and properties parser interaction | Inspect target file and runtime value |
+| Binary/JAR/font corrupted | Filtering applied to non-text bytes | Separate directory and exclude extensions |
+| JSON/YAML/XML fails to parse | Substituted value not format-escaped | Quote, encode, validate format |
+| Source keeps token, target changed | Expected: Maven only filters the copy | Do not edit source to verify |
+| IDE run sees different tokens than package | IDE uses raw resources or different classpath | Check run config and build output |
+| Secrets leaked in JAR | Used filtering for credentials | Switch to runtime secrets; handle leak |
+| Resource missing from artifact | Wrong `includes`/`excludes`/path | Check `target/classes` and JAR entries |
 
-### Kiểm tra theo thứ tự
+### Sequential verification steps
 
-1. Xác định file source và file output tương ứng, không xem nhầm.
-2. Chạy `mvn clean process-resources` để bỏ output cũ.
-3. Kiểm tra `<resource>` đúng directory, `<filtering>`, includes/excludes.
-4. Kiểm tra `maven-resources-plugin` version và `<delimiters>`.
-5. Kiểm tra `useDefaultDelimiters`, `escapeString`, `escapeWindowsPaths`.
-6. Kiểm tra `encoding` và `propertiesEncoding` cùng runtime reader.
-7. Xem `target/classes` và nội dung artifact phát hành.
-8. So POM, parent, profiles, CLI/filter files giữa CI và local.
-9. Thêm automated test đảm bảo runtime placeholders còn nguyên.
+1. Identify the exact source file and corresponding output file; do not inspect the wrong one.
+2. Run `mvn clean process-resources` to clear stale output.
+3. Check `<resource>` for the right directory, `<filtering>`, and `includes`/`excludes`.
+4. Check `maven-resources-plugin` version and `<delimiters>`.
+5. Check `useDefaultDelimiters`, `escapeString`, and `escapeWindowsPaths`.
+6. Check `encoding`, `propertiesEncoding`, and the runtime reader.
+7. Inspect `target/classes` and the released artifact contents.
+8. Compare the POM, parent, profiles, and CLI/filter files between CI and local.
+9. Add automated tests ensuring runtime placeholders remain intact.
 
-Lệnh tra metadata và cấu hình:
+Commands to inspect metadata and configuration:
 
 ```bash
 mvn -version
@@ -763,47 +763,47 @@ mvn clean package
 jar tf target/resource-token-lab-1.0.0.jar
 ```
 
-`help:effective-pom` phản ánh POM sau inheritance/profile, `help:describe` phản ánh metadata plugin goal. Cả hai **không thay thế việc đọc file sau filtering**. Debug `-X` có thể chứa hạ tầng/secret; chỉ sử dụng và chia sẻ khi đã bảo vệ dữ liệu nhạy cảm.
+`help:effective-pom` reflects the POM after inheritance/profiles, while `help:describe` reflects plugin goal metadata. Neither **replaces reading the post-filtered file**. `-X` debug output can reveal infrastructure/secrets; use and share it only after redacting sensitive data.
 
-## 13. Bài tập tự đánh giá
+## 13. Self-assessment exercises
 
-**Bài 1.** Chỉ thêm `<delimiter>@</delimiter>` mà không khai báo `useDefaultDelimiters`; token `${user.name}` có an toàn khỏi Maven không? **Không chắc**, vì mặc định vẫn là true.
+**Exercise 1.** Only `<delimiter>@</delimiter>` is added without declaring `useDefaultDelimiters`; is `${user.name}` safe from Maven? **Not reliably**, because the default remains `true`.
 
-**Bài 2.** POM version 1.0.0, filtering `@`-only. File có `version=@project.version@` và `url=${API_URL}`. Output là gì? **`version=1.0.0`, `url=${API_URL}`**.
+**Exercise 2.** POM version `1.0.0`, `@`-only filtering. The file has `version=@project.version@` and `url=${API_URL}`. What is the output? **`version=1.0.0`, `url=${API_URL}`**.
 
-**Bài 3.** Có `escapeString=\`, delimiter `${*}`. `\${project.version}` trở thành gì? **`${project.version}`**, không còn backslash escape.
+**Exercise 3.** With `escapeString=\` and delimiter `${*}`, what does `\${project.version}` become? **`${project.version}`**, without the escape backslash.
 
-**Bài 4.** File email template có `@customer.name@`. Maven POM cũng có property `customer.name`. Làm sao tránh thay ngoài ý muốn? **Đặt template trong unfiltered resources**.
+**Exercise 4.** An email template file contains `@customer.name@`. The Maven POM also has a `customer.name` property. How do you avoid unintended replacement? **Place the template in unfiltered resources**.
 
-**Bài 5.** Tại sao quote `"@project.version@"` trong YAML? Vì plain scalar bắt đầu `@` có thể không hợp lệ với YAML parser.
+**Exercise 5.** Why quote `"@project.version@"` in YAML? Because a plain scalar starting with `@` may be invalid to a YAML parser.
 
-**Bài 6.** Resource `.woff2` trong thư mục filtering bị hỏng. Hướng xử lý? **Không text-filter binary; tách directory hoặc dùng nonFiltered extensions**.
+**Exercise 6.** A `.woff2` resource in a filtered directory is corrupted. How do you fix it? **Do not text-filter binaries; separate the directory or use `nonFilteredFileExtensions`**.
 
-**Bài 7.** Maven filtering UTF-8 nhưng Java `Properties.load(InputStream)` đọc sai Unicode. Vì sao? Vì API này dùng encoding theo hợp đồng khác; dùng `Properties.load(Reader)` với UTF-8.
+**Exercise 7.** Maven filters as UTF-8, yet Java `Properties.load(InputStream)` misreads Unicode. Why? Because that API follows a different encoding contract; use `Properties.load(Reader)` with UTF-8.
 
-**Bài 8.** Maven không thay source `@project.version@` nhưng target có 1.0.0. Đúng không? **Đúng**, filtering làm trên bản copy.
+**Exercise 8.** Maven leaves `@project.version@` in the source, but target has `1.0.0`. Is that right? **Yes**, filtering operates on the copied file.
 
-**Bài 9.** Có nên điền password production vào `@db.password@` trong JAR? **Không**, dùng runtime secret injection.
+**Exercise 9.** Should you populate a production password via `@db.password@` into the JAR? **No**, use runtime secret injection.
 
-**Bài 10.** Vì sao `filtering=false` không ngăn file secret vào JAR? Vì nó **chỉ tắt text substitution**, không tự exclude file khỏi copying.
+**Exercise 10.** Why doesn't `filtering=false` prevent a secret file from entering the JAR? Because it **only disables text substitution**, without excluding the file from being copied.
 
-## 14. Checklist trước khi merge
+## 14. Pre-merge checklist
 
-- [ ] Xác định những files thực sự cần build-time values.
-- [ ] Chọn delimiter Maven khác runtime placeholders.
-- [ ] Đặt `useDefaultDelimiters` tường minh.
-- [ ] Giới hạn `<resources>` và includes/excludes, không lọc toàn bộ nếu không cần.
-- [ ] Kiểm tra escaping và parser của file sau Maven.
-- [ ] Không lọc binary assets, email templates và runtime fixtures.
-- [ ] Đồng bộ charset filtering với charset runtime reader.
-- [ ] Không đóng gói secrets nhờ Maven token substitution.
-- [ ] Ghim plugin versions và kiểm tra effective POM.
-- [ ] Kiểm tra `target/classes` và file nằm trong JAR.
-- [ ] Có test xác nhận runtime placeholders phải giữ nguyên.
+- [ ] Identify which files genuinely need build-time values.
+- [ ] Choose a Maven delimiter distinct from runtime placeholders.
+- [ ] Set `useDefaultDelimiters` explicitly.
+- [ ] Scope `<resources>` and `includes`/`excludes` instead of filtering everything unnecessarily.
+- [ ] Verify escaping and the target file's parser after Maven runs.
+- [ ] Do not filter binary assets, email templates, or runtime fixtures.
+- [ ] Align filtering charset with the runtime reader's charset.
+- [ ] Never package secrets via Maven token substitution.
+- [ ] Pin plugin versions and inspect the effective POM.
+- [ ] Inspect `target/classes` and the files inside the JAR.
+- [ ] Have a test confirming that runtime placeholders remain intact.
 
-**Ghi nhớ:** Maven Resources Plugin làm **text substitution tại build time**. Nếu ứng dụng dùng `${...}` ở runtime, bật lọc cả `${*}` dễ gây xung đột. Cấu hình `<delimiter>@</delimiter>` cùng `<useDefaultDelimiters>false</useDefaultDelimiters>` và **phạm vi resources được lọc có chủ đích** là một thiết kế dễ hiểu, dễ kiểm chứng. `escapeString` giúp xử lý ngoại lệ; kiểm tra output thực tế luôn cần thiết.
+**Remember:** The Maven Resources Plugin performs **text substitution at build time**. If the application uses `${...}` at runtime, enabling `${*}` filtering easily causes conflicts. Configuring `<delimiter>@</delimiter>` with `<useDefaultDelimiters>false</useDefaultDelimiters>` and **intentionally scoping filtered resources** is a clear, verifiable design. `escapeString` handles edge cases; checking actual output is always necessary.
 
-### Tài liệu chính thức
+### Official documentation
 
 - [Apache Maven — Guide to Filtering Resources](https://maven.apache.org/guides/mini/guide-filtering-resources.html)
 - [Apache Maven Resources Plugin 3.3.1 — resources:resources](https://maven.apache.org/plugins-archives/maven-resources-plugin-3.3.1/resources-mojo.html)

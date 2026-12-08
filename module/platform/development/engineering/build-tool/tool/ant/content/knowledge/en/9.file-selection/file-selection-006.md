@@ -1,26 +1,26 @@
-# Tái sử dụng PatternSet trong nhiều FileSet của Apache Ant
+# Reusing a PatternSet Across Multiple Apache Ant FileSets
 
-Khi buildfile cần chọn file theo nhiều quy tắc include và exclude, việc lặp lại cùng một danh sách mẫu trong từng FileSet làm cấu hình dài và khó bảo trì. Apache Ant cung cấp datatype PatternSet để gom các quy tắc chọn file thành một nhóm có thể đặt tên và tham chiếu lại.
+When a buildfile needs to select files using multiple include and exclude rules, repeating the same list of patterns in every FileSet makes the configuration verbose and hard to maintain. Apache Ant provides the `PatternSet` data type to group file selection rules into a named collection that can be referenced repeatedly.
 
-PatternSet mô tả **những đường dẫn tương đối nào được chọn hoặc loại bỏ**. FileSet mô tả **thư mục gốc nào được quét** và sử dụng các quy tắc chọn file nào. Khi nhiều FileSet dùng chung một PatternSet, ta có thể áp dụng cùng chính sách chọn file cho nhiều thư mục nguồn hoặc thư mục tài nguyên mà không sao chép các mẫu.
+A PatternSet describes **which relative paths are selected or excluded**. A FileSet describes **which root directory is scanned** and which file selection rules it uses. When multiple FileSets share a PatternSet, you can apply the same file selection policy across multiple source or resource directories without duplicating patterns.
 
-## 1. Phân biệt PatternSet và FileSet
+## 1. Distinguishing PatternSet and FileSet
 
-Hai thành phần thường được dùng cùng nhau nhưng có trách nhiệm khác nhau:
+The two components are commonly used together but have distinct responsibilities:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| PatternSet | Lưu tập hợp mẫu include và exclude | Chọn file Java, loại file test và mã nguồn sinh tự động |
-| FileSet | Chọn file trong một thư mục cơ sở cụ thể | Quét src/main/java hoặc src/legacy/java |
-| Task tiêu thụ FileSet | Thực hiện công việc với các file đã chọn | copy, delete, zip hoặc jar |
+| PatternSet | Stores a collection of include and exclude patterns | Select Java files, exclude test files and auto-generated source code |
+| FileSet | Selects files within a specific base directory | Scan src/main/java or src/legacy/java |
+| Task consuming FileSet | Performs work with the selected files | copy, delete, zip, or jar |
 
-Ví dụ một FileSet có thể quét thư mục src/main/resources và chỉ lấy file XML. PatternSet có thể lưu quy tắc **chỉ lấy file XML** đó để FileSet khác áp dụng cho thư mục tài nguyên thứ hai.
+For instance, one FileSet may scan `src/main/resources` and take only XML files. A PatternSet can store that **take only XML files** rule so another FileSet can apply it to a second resource directory.
 
-PatternSet không tự quét thư mục và cũng không thực hiện sao chép hay đóng gói. Nó chỉ chứa quy tắc. FileSet mới gắn quy tắc với một basedir để xác định tập file thực tế.
+A PatternSet does not scan directories on its own, nor does it copy or package files. It only holds rules. Only a FileSet binds rules to a `basedir` to determine an actual set of files.
 
-## 2. Khai báo một PatternSet có id
+## 2. Declaring a PatternSet with an id
 
-Có thể khai báo PatternSet ở cấp project, bên ngoài các target. Dùng thuộc tính id để đặt tên cho nhóm quy tắc:
+You can declare a PatternSet at the project level, outside any targets. Use the `id` attribute to name the rule group:
 
 ~~~xml
 <project name="inventory" default="package" basedir=".">
@@ -34,21 +34,21 @@ Có thể khai báo PatternSet ở cấp project, bên ngoài các target. Dùng
 </project>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- include name="**/*.java" chọn các file có phần mở rộng .java ở mọi cấp thư mục.
-- exclude name="**/*Test.java" loại các file có tên kết thúc bằng Test.java.
-- exclude name="**/generated/**" loại các file nằm bên dưới thư mục generated.
+- `include name="**/*.java"` selects files with the `.java` extension at all directory levels.
+- `exclude name="**/*Test.java"` excludes files whose names end with `Test.java`.
+- `exclude name="**/generated/**"` excludes files located beneath a `generated` directory.
 
-PatternSet có id production.java để các FileSet trong cùng project có thể tham chiếu bằng refid.
+The PatternSet has the id `production.java` so FileSets within the same project can reference it via `refid`.
 
-Một PatternSet có thể chứa nhiều phần tử include và exclude. Các mẫu include được kết hợp theo kiểu OR: file khớp ít nhất một mẫu include thì đủ điều kiện được chọn. Sau đó, nếu file khớp bất kỳ mẫu exclude nào, file bị loại khỏi tập kết quả.
+A PatternSet can contain multiple `include` and `exclude` elements. Include patterns are combined with OR logic: a file matching at least one include pattern is eligible for selection. Then, if a file matches any exclude pattern, it is removed from the result set.
 
-Nếu PatternSet không có mẫu include, mặc định mọi file đều được xem là phù hợp với phần include; các mẫu exclude vẫn có thể loại file ra. Vì vậy, một PatternSet chỉ có exclude thường có nghĩa là lấy tất cả file trừ những file khớp mẫu loại trừ.
+If a PatternSet has no include patterns, every file is treated as matching the include side by default; exclude patterns can still filter files out. Therefore, a PatternSet with only excludes usually means taking all files except those matching the exclusion patterns.
 
-## 3. Tham chiếu PatternSet bằng refid trong nhiều FileSet
+## 3. Referencing a PatternSet via refid in Multiple FileSets
 
-Sau khi khai báo PatternSet có id, đặt phần tử patternset với thuộc tính refid bên trong từng FileSet:
+After declaring a PatternSet with an `id`, place a `patternset` element with the `refid` attribute inside each FileSet:
 
 ~~~xml
 <project name="inventory" default="copy-sources" basedir=".">
@@ -72,16 +72,16 @@ Sau khi khai báo PatternSet có id, đặt phần tử patternset với thuộc
 </project>
 ~~~
 
-Task copy nhận hai FileSet:
+The `copy` task receives two FileSets:
 
-1. FileSet thứ nhất quét src/main/java.
-2. FileSet thứ hai quét src/legacy/java.
-3. Cả hai cùng tham chiếu PatternSet production.java.
-4. Mỗi FileSet áp dụng include và exclude trên đường dẫn tương đối của chính thư mục gốc đó.
+1. The first FileSet scans `src/main/java`.
+2. The second FileSet scans `src/legacy/java`.
+3. Both reference the `production.java` PatternSet.
+4. Each FileSet applies the includes and excludes against relative paths of its own root directory.
 
-Nhờ vậy, các file Java thông thường được chọn từ cả hai cây thư mục, trong khi file test và mã nguồn nằm dưới generated bị loại theo cùng một chính sách.
+As a result, regular Java files are selected from both directory trees, while test files and source code under `generated` are excluded under the same policy.
 
-Để hiểu chính xác phạm vi, giả sử có cấu trúc:
+To see the exact scope, suppose we have this structure:
 
 ~~~text
 project/
@@ -99,30 +99,30 @@ project/
 └── build/
 ~~~
 
-Khi áp dụng production.java:
+When `production.java` is applied:
 
-- App.java được chọn.
-- AppTest.java bị loại bởi mẫu **/*Test.java.
-- Mapper.java bị loại bởi mẫu **/generated/**.
-- LegacyAdapter.java được chọn.
-- LegacyTest.java bị loại bởi mẫu test.
+- `App.java` is selected.
+- `AppTest.java` is excluded by the `**/*Test.java` pattern.
+- `Mapper.java` is excluded by the `**/generated/**` pattern.
+- `LegacyAdapter.java` is selected.
+- `LegacyTest.java` is excluded by the test pattern.
 
-PatternSet không chứa đường dẫn tuyệt đối của src/main/java hay src/legacy/java. Các mẫu được áp dụng tương đối với basedir của từng FileSet. Đây là lý do cùng một PatternSet có thể tái sử dụng cho nhiều thư mục khác nhau.
+The PatternSet does not contain absolute paths for `src/main/java` or `src/legacy/java`. Patterns are applied relative to each FileSet's `basedir`. That is why the same PatternSet can be reused across multiple different directories.
 
-## 4. Hiểu cú pháp mẫu đường dẫn Ant
+## 4. Understanding Ant Path Pattern Syntax
 
-PatternSet sử dụng quy tắc mẫu đường dẫn của Ant. Các ký tự đại diện quan trọng là:
+PatternSet uses Ant's path pattern rules. The key wildcards are:
 
-| Mẫu | Ý nghĩa |
+| Pattern | Meaning |
 |---|---|
-| * | Khớp không hoặc nhiều ký tự trong một thành phần đường dẫn, không đi qua dấu phân cách thư mục |
-| ? | Khớp đúng một ký tự trong một thành phần đường dẫn |
-| ** | Khớp không hoặc nhiều cấp thư mục |
-| **/*.java | Khớp file Java ở thư mục gốc hoặc trong các thư mục con |
-| config/*.xml | Khớp file XML trực tiếp trong thư mục config |
-| **/test/** | Khớp các file nằm trong thư mục test ở bất kỳ cấp nào |
+| * | Matches zero or more characters within a path component without crossing directory separators |
+| ? | Matches exactly one character within a path component |
+| ** | Matches zero or more directory levels |
+| **/*.java | Matches Java files in the root directory or in subdirectories |
+| config/*.xml | Matches XML files directly inside the `config` directory |
+| **/test/** | Matches files inside a `test` directory at any level |
 
-Ví dụ:
+Example:
 
 ~~~xml
 <patternset id="resources">
@@ -133,24 +133,24 @@ Ví dụ:
 </patternset>
 ~~~
 
-PatternSet resources chọn XML và Properties ở mọi cấp, sau đó loại các file nằm trong thư mục local và các file mẫu có hậu tố .example.properties.
+The `resources` PatternSet selects XML and Properties files at all levels, then excludes files inside `local` directories and template files ending with `.example.properties`.
 
-Trong các mẫu Ant, nên dùng dấu gạch chéo xuôi / làm dấu phân cách đường dẫn, kể cả khi build chạy trên Windows. Ant xử lý mẫu theo cấu trúc đường dẫn của nó và chuyển đổi phù hợp với hệ điều hành.
+In Ant patterns, use forward slashes `/` as path separators, even when the build runs on Windows. Ant processes patterns according to its own path structure and translates them appropriately for the operating system.
 
-Một số điều cần nhớ:
+A few things to keep in mind:
 
-- **Mẫu được tính từ thư mục gốc của FileSet.** Nếu FileSet có dir="src/main/resources", mẫu config/*.xml tìm trong src/main/resources/config.
-- **Một dấu * không đi qua nhiều thư mục.** Mẫu *.java chỉ chọn file Java ngay ở thư mục gốc, không chọn file trong package con.
-- **Hai dấu ** dùng cho nhiều cấp.** Mẫu **/*.java bao phủ các thư mục con.
-- **Mẫu include có thể lặp lại.** Nhiều include tạo thành tập hợp các lựa chọn được phép.
-- **Exclude được áp dụng sau include.** File khớp exclude sẽ bị loại dù đã khớp một include.
-- **Phân biệt hoa thường phụ thuộc cấu hình FileSet.** FileSet mặc định dùng chế độ phân biệt chữ hoa chữ thường; có thể điều chỉnh bằng thuộc tính casesensitive khi thực sự cần.
+- **Patterns are evaluated relative to the FileSet's root directory.** If a FileSet has `dir="src/main/resources"`, the pattern `config/*.xml` searches in `src/main/resources/config`.
+- **A single `*` does not span multiple directories.** The pattern `*.java` only selects Java files directly in the root directory, not files in subpackages.
+- **Double `**` spans multiple levels.** The pattern `**/*.java` covers subdirectories.
+- **Include patterns can be repeated.** Multiple includes form the set of allowed choices.
+- **Excludes are applied after includes.** A file matching an exclude is removed even if it matched an include.
+- **Case sensitivity depends on the FileSet configuration.** FileSets use case-sensitive mode by default; this can be adjusted with the `casesensitive` attribute when truly needed.
 
-## 5. Dùng PatternSet chung trong các task khác nhau
+## 5. Using a Shared PatternSet Across Different Tasks
 
-Một lợi ích lớn của PatternSet là quy tắc chọn file không gắn với một task cụ thể. Nhiều task chấp nhận FileSet, vì vậy có thể dùng cùng PatternSet khi sao chép, tạo JAR, ZIP hoặc xóa file.
+A major benefit of PatternSet is that selection rules are not tied to a single specific task. Many tasks accept FileSets, so the same PatternSet can be used when copying, creating JARs, ZIPs, or deleting files.
 
-### 5.1. Sao chép tài nguyên
+### 5.1. Copying Resources
 
 ~~~xml
 <patternset id="runtime.resources">
@@ -172,9 +172,9 @@ Một lợi ích lớn của PatternSet là quy tắc chọn file không gắn v
 </target>
 ~~~
 
-Hai thư mục tài nguyên được lọc theo cùng quy tắc. Nếu sau này cần loại thêm một nhóm file, chỉ cần cập nhật PatternSet runtime.resources; các FileSet đang tham chiếu sẽ dùng quy tắc đã sửa.
+Two resource directories are filtered by the same rules. If another group of files needs to be excluded later, you only update the `runtime.resources` PatternSet; the referencing FileSets pick up the updated rules.
 
-### 5.2. Đóng gói JAR
+### 5.2. Packaging a JAR
 
 ~~~xml
 <patternset id="jar.contents">
@@ -193,9 +193,9 @@ Hai thư mục tài nguyên được lọc theo cùng quy tắc. Nếu sau này 
 </target>
 ~~~
 
-Trong ví dụ này, FileSet quét thư mục build/classes và chỉ đưa các file khớp jar.contents vào JAR. PatternSet quản lý chính sách lựa chọn; task jar thực hiện đóng gói.
+In this example, the FileSet scans `build/classes` and only includes files matching `jar.contents` in the JAR. The PatternSet manages the selection policy; the `jar` task performs the packaging.
 
-### 5.3. Tạo ZIP phân phối
+### 5.3. Creating a Distribution ZIP
 
 ~~~xml
 <patternset id="distribution.files">
@@ -214,11 +214,11 @@ Trong ví dụ này, FileSet quét thư mục build/classes và chỉ đưa các
 </target>
 ~~~
 
-Khi chính sách chọn file cần thay đổi, chỉnh PatternSet distribution.files thay vì phải tìm và sửa các mẫu lặp lại trong từng task.
+When the file selection policy changes, edit the `distribution.files` PatternSet instead of finding and updating duplicate patterns in every task.
 
-### 5.4. Xóa một nhóm file được chọn
+### 5.4. Deleting a Selected Group of Files
 
-PatternSet cũng có thể giới hạn phạm vi FileSet dùng cho task delete:
+A PatternSet can also limit the scope of a FileSet used by the `delete` task:
 
 ~~~xml
 <patternset id="temporary.files">
@@ -235,13 +235,13 @@ PatternSet cũng có thể giới hạn phạm vi FileSet dùng cho task delete:
 </target>
 ~~~
 
-Target clean-temporary chỉ xóa file phù hợp với các mẫu trong build. Khi dùng delete, cần đặc biệt chú ý basedir và exclude để tránh chọn nhầm dữ liệu cần giữ lại.
+The `clean-temporary` target only deletes files matching the patterns inside `build`. When using `delete`, pay close attention to `basedir` and excludes to avoid accidentally selecting data that needs to be kept.
 
-## 6. Kết hợp nhiều PatternSet
+## 6. Combining Multiple PatternSets
 
-Có thể xây dựng PatternSet dùng chung rồi tạo một PatternSet chuyên biệt bằng cách tham chiếu PatternSet nền và bổ sung quy tắc riêng.
+You can build a shared base PatternSet and create specialized PatternSets by referencing the base PatternSet and adding specific rules.
 
-Ví dụ, nhóm file Java cơ bản và nhóm mã nguồn production:
+For example, an all-Java file group and a production source group:
 
 ~~~xml
 <patternset id="all.java">
@@ -255,9 +255,9 @@ Ví dụ, nhóm file Java cơ bản và nhóm mã nguồn production:
 </patternset>
 ~~~
 
-PatternSet production.java kế thừa các mẫu từ all.java bằng cách nhúng tham chiếu, rồi bổ sung các mẫu exclude. Điều này giúp chia quy tắc thành phần dùng chung và phần đặc thù.
+The `production.java` PatternSet inherits the patterns from `all.java` by nesting a reference, then adds exclude patterns. This splits rules into a shared part and a specialized part.
 
-Có thể tiếp tục tạo bộ lọc cho mã nguồn kiểm thử:
+You can also create a filter for test source code:
 
 ~~~xml
 <patternset id="test.java">
@@ -266,7 +266,7 @@ Có thể tiếp tục tạo bộ lọc cho mã nguồn kiểm thử:
 </patternset>
 ~~~
 
-Khi cần áp dụng, mỗi FileSet tham chiếu đúng PatternSet:
+When applying them, each FileSet references the corresponding PatternSet:
 
 ~~~xml
 <copy todir="build/main-sources">
@@ -282,13 +282,13 @@ Khi cần áp dụng, mỗi FileSet tham chiếu đúng PatternSet:
 </copy>
 ~~~
 
-Việc tổ chức PatternSet theo lớp như vậy hữu ích khi có một tập mẫu chung và nhiều biến thể lựa chọn. Tuy nhiên, không nên tạo quá nhiều tầng tham chiếu khiến người đọc phải mở nhiều định nghĩa mới biết file nào được chọn.
+Organizing PatternSets in layers like this is helpful when there is a common pattern base and several selection variants. However, avoid creating too many reference layers that force readers to open multiple definitions just to see which files are selected.
 
-## 7. Nạp include/exclude từ file bên ngoài
+## 7. Loading Includes/Excludes from External Files
 
-Khi danh sách mẫu dài hoặc được nhiều buildfile chia sẻ, PatternSet có thể đọc danh sách từ file bằng includesfile và excludesfile.
+When pattern lists are long or shared across multiple buildfiles, a PatternSet can read lists from files using `includesfile` and `excludesfile`.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <patternset id="release.files">
@@ -297,7 +297,7 @@ Ví dụ:
 </patternset>
 ~~~
 
-File config/release-includes.txt:
+File `config/release-includes.txt`:
 
 ~~~text
 **/*.jar
@@ -305,7 +305,7 @@ File config/release-includes.txt:
 README.md
 ~~~
 
-File config/release-excludes.txt:
+File `config/release-excludes.txt`:
 
 ~~~text
 **/*-sources.jar
@@ -313,7 +313,7 @@ File config/release-excludes.txt:
 **/local/**
 ~~~
 
-PatternSet đọc các mẫu từ hai file đó, sau đó FileSet tham chiếu PatternSet như bình thường:
+The PatternSet reads patterns from those two files, and then the FileSet references the PatternSet as usual:
 
 ~~~xml
 <zip destfile="dist/release.zip">
@@ -323,20 +323,20 @@ PatternSet đọc các mẫu từ hai file đó, sau đó FileSet tham chiếu P
 </zip>
 ~~~
 
-Cách này giúp nhóm có thể điều chỉnh danh sách file được đóng gói mà không cần sửa XML. Hãy quản lý hai file danh sách cùng phiên bản với buildfile và ghi rõ ý nghĩa từng nhóm mẫu.
+This approach lets the team adjust the list of packaged files without editing XML. Version the two list files alongside the buildfile and clearly document the purpose of each pattern group.
 
-## 8. Các điểm cần lưu ý khi tái sử dụng
+## 8. Key Considerations When Reusing
 
-### 8.1. Một PatternSet, nhiều basedir
+### 8.1. One PatternSet, Multiple Base Directories
 
-Cùng một PatternSet có thể được áp dụng cho các thư mục gốc khác nhau. Tuy nhiên, mẫu luôn được tính tương đối với basedir của từng FileSet. Nếu cấu trúc hai thư mục không tương đồng, cùng một mẫu có thể chọn ra các tập file khác nhau hoặc không chọn được file nào.
+The same PatternSet can be applied to different root directories. However, patterns are always evaluated relative to each FileSet's `basedir`. If the structures of two directories are not parallel, the same pattern may select different sets of files or no files at all.
 
-### 8.2. Không nhầm id với refid
+### 8.2. Do Not Confuse id with refid
 
-- id đặt tên cho PatternSet được định nghĩa.
-- refid tham chiếu đến PatternSet đã có.
+- `id` names the PatternSet being defined.
+- `refid` references an existing PatternSet.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <patternset id="web.resources">
@@ -349,38 +349,38 @@ Ví dụ:
 </fileset>
 ~~~
 
-Không dùng refid như một tên mới để khai báo nhóm quy tắc. Định nghĩa phải có id; nơi sử dụng mới tham chiếu bằng refid.
+Do not use `refid` as a new name to declare a rule group. The definition must have `id`; the usage site references it with `refid`.
 
-### 8.3. Tránh sửa quy tắc ở nhiều nơi
+### 8.3. Avoid Editing Rules in Multiple Places
 
-Nếu cùng một bộ lọc được sao chép vào nhiều FileSet, một thay đổi có thể bị bỏ sót ở một nơi. Đưa quy tắc dùng chung vào PatternSet giúp giảm sự lệch nhau giữa các task.
+If the same filter is copied into multiple FileSets, a change can easily be missed in one place. Moving shared rules into a PatternSet reduces drift between tasks.
 
-### 8.4. Hiểu default excludes của FileSet
+### 8.4. Understand FileSet Default Excludes
 
-FileSet thường áp dụng danh sách default excludes của Ant để bỏ qua một số file metadata và thư mục quản lý phiên bản. Do đó, kết quả quét thực tế có thể không bao gồm một file dù mẫu include của PatternSet có vẻ khớp. Thuộc tính defaultexcludes của FileSet cho phép kiểm soát hành vi này; chỉ tắt nó khi có lý do rõ ràng.
+FileSet normally applies Ant's default excludes list to skip certain metadata files and version control directories. Consequently, actual scan results might omit a file even though the PatternSet's include pattern appears to match. FileSet's `defaultexcludes` attribute controls this behavior; only disable it when you have a clear reason.
 
-### 8.5. Cẩn thận khi dùng PatternSet cho thao tác xóa
+### 8.5. Be Careful When Using PatternSet for Deletion
 
-Một PatternSet có thể được dùng cho cả copy và delete, nhưng ý nghĩa của sai sót rất khác nhau. Với delete, hãy giới hạn basedir chặt chẽ, thử chọn file bằng một task không phá hủy hoặc xem log trước khi áp dụng trên dữ liệu quan trọng.
+A PatternSet can be used for both `copy` and `delete`, but the cost of a mistake is very different. With `delete`, strictly constrain `basedir`, test file selection with a non-destructive task, or inspect logs before applying it to important data.
 
-### 8.6. Giữ chính sách chọn file dễ hiểu
+### 8.6. Keep File Selection Policies Easy to Understand
 
-Tên PatternSet nên thể hiện mục đích như production.java, runtime.resources, test.java hoặc distribution.files. Tránh tên quá chung như common hay filter nếu project có nhiều nhóm quy tắc.
+PatternSet names should reflect their purpose, such as `production.java`, `runtime.resources`, `test.java`, or `distribution.files`. Avoid overly generic names like `common` or `filter` if the project has multiple rule groups.
 
-## 9. Khi nào nên dùng PatternSet dùng chung?
+## 9. When Should You Use a Shared PatternSet?
 
-Nên tách PatternSet thành định nghĩa có id khi:
+Extract a PatternSet into a definition with an `id` when:
 
-- Nhiều FileSet cần cùng danh sách include/exclude.
-- Nhiều task như copy, jar và zip phải áp dụng cùng chính sách chọn file.
-- Một dự án có nhiều thư mục nguồn nhưng muốn lọc file nhất quán.
-- Danh sách mẫu đủ dài để cần đặt tên và quản lý riêng.
-- Các biến thể lọc có thể được xây dựng từ một bộ mẫu nền.
+- Multiple FileSets need the same include/exclude list.
+- Multiple tasks such as `copy`, `jar`, and `zip` must apply the same file selection policy.
+- A project has multiple source directories and wants consistent file filtering.
+- The pattern list is long enough to warrant naming and managing separately.
+- Filter variants can be built from a common base pattern set.
 
-Nếu chỉ có một FileSet với một hoặc hai mẫu đơn giản, khai báo include và exclude trực tiếp bên trong FileSet có thể dễ đọc hơn. Tái sử dụng chỉ có lợi khi nó làm giảm lặp lại và giúp người đọc hiểu chính sách chọn file nhanh hơn.
+If there is only one FileSet with one or two simple patterns, declaring `include` and `exclude` directly inside the FileSet can be easier to read. Reuse is beneficial only when it reduces duplication and helps readers understand the file selection policy faster.
 
-## 10. Kết luận
+## 10. Conclusion
 
-PatternSet gom các quy tắc include và exclude thành một nhóm có tên. FileSet kết hợp nhóm quy tắc đó với một thư mục cơ sở để tạo tập file cụ thể. Định nghĩa PatternSet bằng id ở cấp project, sau đó tham chiếu bằng refid trong nhiều FileSet, giúp áp dụng nhất quán một chính sách chọn file cho nhiều thư mục và task.
+PatternSet groups include and exclude rules into a named collection. FileSet combines that rule group with a base directory to produce a concrete set of files. Defining a PatternSet with `id` at the project level and referencing it via `refid` in multiple FileSets enables applying a consistent file selection policy across multiple directories and tasks.
 
-Khi thiết kế, hãy nhớ rằng mẫu được tính tương đối với basedir của từng FileSet; include xác định những file có thể được chọn, exclude loại bỏ các file không mong muốn. Đặt tên PatternSet theo mục đích, tổ chức các bộ lọc dùng chung và kiểm tra kỹ basedir trước khi chạy các task có tác dụng phá hủy như delete.
+When designing them, remember that patterns are evaluated relative to each FileSet's `basedir`; includes determine eligible files, and excludes remove unwanted files. Name PatternSets by purpose, organize shared filters cleanly, and double-check `basedir` before running destructive tasks like `delete`.

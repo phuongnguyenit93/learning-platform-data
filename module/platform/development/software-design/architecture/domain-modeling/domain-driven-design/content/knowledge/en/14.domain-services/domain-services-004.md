@@ -1,42 +1,42 @@
-# Giữ dịch vụ không trở thành nơi gom toàn bộ logic của miền
+# Keeping Services from Becoming a Dumping Ground for All Domain Logic
 
-Trong Domain-Driven Design (DDD), Domain Service là nơi đặt một hành vi nghiệp vụ không thuộc tự nhiên về một Entity hoặc Value Object cụ thể. Khái niệm này hữu ích khi một quyết định cần phối hợp nhiều đối tượng hoặc diễn đạt một quy tắc độc lập. Nhưng nếu cứ gặp logic nào chưa biết đặt ở đâu cũng tạo một service, mô hình sẽ dần biến thành tập hợp các lớp dịch vụ lớn, chứa gần như toàn bộ quy tắc của domain.
+In Domain-Driven Design (DDD), a Domain Service is where a business behavior is placed when it does not naturally belong to a specific Entity or Value Object. This concept is useful when a decision needs to coordinate multiple objects or express an independent rule. However, if every piece of logic with an unclear home is turned into a service, the model gradually turns into a collection of large service classes containing nearly all domain rules.
 
-Một lớp như `OrderDomainService` có thể bắt đầu bằng vài thao tác, rồi tiếp tục nhận thêm logic tạo đơn, hủy đơn, tính giá, giữ hàng, thanh toán, giao hàng và gửi thông báo. Khi đó Entity chỉ còn dữ liệu với getter/setter, còn service trở thành nơi điều khiển mọi thứ. Đây là dấu hiệu mô hình đang mất đi trách nhiệm và hành vi vốn nên thuộc về các đối tượng nghiệp vụ.
+A class like `OrderDomainService` may start with a few operations, then keep absorbing order creation, cancellation, price calculation, stock reservation, payment, shipping, and notification logic. At that point, Entities are left with only data and getters/setters, while the service controls everything. This is a sign that the model is losing the responsibilities and behaviors that rightfully belong to business objects.
 
-Bài viết tập trung vào cách giữ Domain Service đúng phạm vi: hiểu khi nào cần dùng, chọn hành vi phù hợp để đặt trong Entity hoặc Value Object, phân biệt Domain Service với Application Service, và chia nhỏ một service đang phình to mà vẫn giữ nguyên ngôn ngữ nghiệp vụ.
+This article focuses on keeping Domain Services properly scoped: understanding when they are needed, choosing the right behaviors to place in Entities or Value Objects, distinguishing Domain Services from Application Services, and breaking down a bloated service while preserving business language.
 
-## 1. Domain Service giải quyết loại hành vi nào?
+## 1. What Kind of Behavior Does a Domain Service Solve?
 
-Một số hành vi có chủ thể rất rõ:
+Some behaviors have a very clear subject:
 
-- Order có thể được đặt, hủy hoặc xác nhận.
-- Customer có thể đổi địa chỉ liên hệ.
-- Money có thể cộng, trừ hoặc quy đổi theo quy tắc tiền tệ.
-- Reservation có thể được xác nhận hoặc giải phóng.
+- An `Order` can be placed, canceled, or confirmed.
+- A `Customer` can change a contact address.
+- `Money` can be added, subtracted, or converted according to currency rules.
+- A `Reservation` can be confirmed or released.
 
-Những hành vi này nên được đặt trên đối tượng sở hữu trạng thái và invariant liên quan. Khi gọi hành vi, đối tượng có đủ dữ liệu để kiểm tra điều kiện và bảo vệ trạng thái hợp lệ.
+These behaviors should be placed on the object that owns the relevant state and invariants. When the behavior is invoked, the object has enough data to check conditions and protect valid state.
 
-Tuy nhiên, có những quy tắc không thuộc tự nhiên về một đối tượng đơn lẻ. Ví dụ, xác định mức giá cuối cùng có thể cần thông tin sản phẩm, số lượng, hạng khách hàng và chính sách khuyến mãi. Không nên tùy tiện chọn Product hoặc Customer làm nơi sở hữu toàn bộ phép tính nếu hành vi thực sự là một quyết định định giá của domain.
+However, some rules do not naturally belong to a single object. For example, determining a final price may require product information, quantity, customer tier, and promotion policies. You should not arbitrarily choose `Product` or `Customer` to own the entire calculation if the behavior is truly a domain pricing decision.
 
-**Domain Service** biểu diễn hành vi nghiệp vụ như vậy. Nó thường:
+A **Domain Service** represents such a business behavior. It typically:
 
-- Diễn đạt một quy tắc hoặc phép quyết định có ý nghĩa trong ngôn ngữ chung.
-- Không có danh tính và vòng đời nghiệp vụ riêng như Entity.
-- Không giữ trạng thái thay đổi của từng yêu cầu giữa các lần gọi.
-- Nhận các đối tượng hoặc giá trị domain cần thiết làm đầu vào.
-- Trả về kết quả domain hoặc phối hợp hành vi domain trong phạm vi được phép.
-- Không trở thành nơi chứa mọi thao tác của ứng dụng.
+- Expresses a meaningful rule or decision in the Ubiquitous Language.
+- Has no identity or dedicated business lifecycle like an Entity.
+- Holds no per-request mutable state between calls.
+- Accepts the required domain objects or values as inputs.
+- Returns domain results or coordinates domain behaviors within permitted boundaries.
+- Does not become the home for every application operation.
 
-Tên service nên phản ánh một khái niệm nghiệp vụ cụ thể, chẳng hạn `PricingService`, `CreditEligibilityPolicy` hoặc `TaxCalculationService`. Tên chung như `DomainService`, `CommonService` hay `BusinessManager` không giúp người đọc hiểu nó chịu trách nhiệm cho quyết định nào.
+Service names should reflect a concrete business concept, such as `PricingService`, `CreditEligibilityPolicy`, or `TaxCalculationService`. Generic names like `DomainService`, `CommonService`, or `BusinessManager` do not help readers understand which decision the service is responsible for.
 
-## 2. Vì sao không nên gom mọi logic vào Domain Service?
+## 2. Why Shouldn't You Put All Logic into a Domain Service?
 
-Một service lớn có thể làm ứng dụng chạy được, nhưng chi phí thiết kế sẽ tăng theo thời gian.
+A large service may make an application run, yet design costs increase over time.
 
-### 2.1. Entity trở thành túi dữ liệu
+### 2.1. Entities Become Data Bags
 
-Nếu mọi hành vi đều chuyển sang service, Entity thường chỉ còn trường dữ liệu và getter/setter:
+If all behaviors are moved to services, Entities are often reduced to fields and getters/setters:
 
 ```java
 public class Order {
@@ -57,7 +57,7 @@ public class Order {
 }
 ```
 
-Sau đó service phải tự kiểm tra và thay đổi trạng thái:
+Then the service has to check and mutate state itself:
 
 ```java
 public class OrderDomainService {
@@ -75,9 +75,9 @@ public class OrderDomainService {
 }
 ```
 
-Vấn đề là bất kỳ nơi nào có quyền gọi setter đều có thể thay đổi trạng thái mà không đi qua quy tắc. Invariant của Order không còn được bảo vệ tại chính đối tượng sở hữu nó.
+The problem is that anywhere with access to the setter can change state without going through the rules. `Order`'s invariants are no longer protected at the object that owns them.
 
-Nếu hành vi chỉ liên quan đến Order, hãy đặt nó trong Order:
+If a behavior relates only to `Order`, put it inside `Order`:
 
 ```java
 public class Order {
@@ -102,20 +102,20 @@ public class Order {
 }
 ```
 
-Order tự bảo vệ điều kiện chuyển trạng thái. Application hoặc Domain Service có thể yêu cầu Order thực hiện hành vi, nhưng không cần sửa trạng thái thay cho nó.
+`Order` protects its own state transition conditions. An Application or Domain Service can ask `Order` to perform the behavior without mutating state on its behalf.
 
-### 2.2. Service trở thành God Object
+### 2.2. The Service Becomes a God Object
 
-Một service có quá nhiều trách nhiệm thường có các dấu hiệu:
+A service with too many responsibilities often exhibits these signs:
 
-- Tên lớp chung chung nhưng chứa nhiều nhóm hành vi không liên quan.
-- Constructor nhận rất nhiều repository, client và service khác.
-- Một phương thức vừa kiểm tra quy tắc, vừa truy vấn database, gọi HTTP, gửi message và cập nhật nhiều Aggregate.
-- Thay đổi một quy tắc nhỏ buộc sửa lớp có nhiều use case khác.
-- Unit test cần dựng hoặc mô phỏng quá nhiều thành phần để kiểm tra một quyết định domain.
-- Những người khác nhau trong đội ngũ hiểu cùng một service theo các cách khác nhau.
+- A generic class name containing multiple unrelated groups of behaviors.
+- A constructor accepting numerous repositories, clients, and other services.
+- A single method that checks rules, queries the database, calls HTTP, sends messages, and updates multiple Aggregates.
+- Changing one small rule forces edits to a class shared by many other use cases.
+- Unit tests require setting up or mocking too many components just to verify one domain decision.
+- Different people on the team interpret the same service in different ways.
 
-Ví dụ không tốt:
+Poor example:
 
 ```java
 public class OrderDomainService {
@@ -137,42 +137,42 @@ public class OrderDomainService {
 }
 ```
 
-Lớp này đang trộn mô hình domain, điều phối use case và giao tiếp hạ tầng. Việc đặt hậu tố `DomainService` không làm cho toàn bộ nội dung của nó trở thành domain logic.
+This class mixes the domain model, use case orchestration, and infrastructure communication. Adding the `DomainService` suffix does not make all of its contents domain logic.
 
-### 2.3. Quy tắc bị phân tán hoặc lặp lại
+### 2.3. Rules Become Scattered or Duplicated
 
-Khi một service chứa quy tắc của nhiều đối tượng, các nơi khác có thể vô tình thực hiện lại cùng quy tắc. Ví dụ, điều kiện “chỉ đơn Draft mới được sửa dòng hàng” có thể xuất hiện trong controller, service, batch job và message handler.
+When a service holds rules for multiple objects, other places can accidentally reimplement the same rules. For example, the condition “only Draft orders can have line items edited” might appear in a controller, a service, a batch job, and a message handler.
 
-Nếu quy tắc thuộc Order, hãy để Order kiểm soát nó. Tất cả đường gọi đều sử dụng cùng hành vi và cùng invariant. Điều này giảm nguy cơ một use case quên kiểm tra điều kiện.
+If the rule belongs to `Order`, let `Order` enforce it. All call paths use the same behavior and the same invariants. This reduces the risk of a use case forgetting to check the condition.
 
-### 2.4. Khó kiểm thử và khó thay đổi
+### 2.4. Hard to Test and Hard to Change
 
-Một phép tính giá thuần domain có thể được kiểm tra với vài đầu vào và kết quả. Nếu nó nằm trong service lớn phải khởi động database, Payment API và mail client, việc kiểm thử trở nên tốn kém và khó xác định lỗi nằm ở đâu.
+A pure domain pricing calculation can be tested with a few inputs and outputs. If it sits inside a large service that must boot a database, a Payment API, and a mail client, testing becomes expensive and pinpointing failures becomes difficult.
 
-Tách đúng trách nhiệm giúp kiểm thử domain độc lập, application theo luồng điều phối và adapter theo hợp đồng tích hợp.
+Proper separation of responsibilities allows testing the domain independently, the application by orchestration flow, and adapters by integration contracts.
 
-## 3. Chọn nơi đặt hành vi: Entity, Value Object hay Domain Service?
+## 3. Choosing Where to Place Behavior: Entity, Value Object, or Domain Service?
 
-Không nên bắt đầu bằng câu hỏi “Tôi cần tạo service nào?”. Hãy bắt đầu bằng câu hỏi “Quy tắc này thuộc về khái niệm nào trong ngôn ngữ nghiệp vụ?”.
+Do not start by asking “Which service do I need to create?” Start by asking “Which concept in the business language does this rule belong to?”
 
-### 3.1. Đặt hành vi trong Entity khi danh tính và trạng thái của nó quyết định quy tắc
+### 3.1. Place Behavior in an Entity When Its Identity and State Determine the Rule
 
-Nếu hành vi thay đổi trạng thái của một Entity hoặc bảo vệ invariant của nó, hãy ưu tiên đặt hành vi trong Entity hoặc Aggregate Root.
+If a behavior changes an Entity's state or protects its invariants, prefer placing the behavior inside the Entity or Aggregate Root.
 
-Ví dụ:
+Examples:
 
-- Order xác nhận đơn khi đủ điều kiện.
-- Account khóa tài khoản khi vi phạm giới hạn.
-- Reservation giải phóng lượng hàng đã giữ.
-- Subscription gia hạn khi điều kiện hợp lệ.
+- `Order` confirms an order when conditions are met.
+- `Account` locks an account when limits are violated.
+- `Reservation` releases reserved inventory.
+- `Subscription` renews when conditions are valid.
 
-Entity có danh tính xuyên suốt vòng đời. Nó là nơi phù hợp để kiểm soát các chuyển trạng thái thuộc trách nhiệm của chính nó.
+An Entity has identity across its lifecycle. It is the right place to control state transitions under its responsibility.
 
-### 3.2. Đặt hành vi trong Value Object khi phép tính thuộc về các giá trị
+### 3.2. Place Behavior in a Value Object When Calculations Belong to Values
 
-Value Object thường bất biến và được xác định bằng giá trị. Các phép toán trên giá trị nên nằm trong chính Value Object nếu đó là cách diễn đạt tự nhiên.
+Value Objects are usually immutable and defined by their values. Operations on values should live inside the Value Object itself when that is the natural expression.
 
-Ví dụ, Money có thể kiểm tra loại tiền tệ khi cộng:
+For example, `Money` can validate currency when adding:
 
 ```java
 public record Money(
@@ -199,62 +199,62 @@ public record Money(
 }
 ```
 
-Không cần tạo `MoneyService` chỉ để cộng hai số tiền cùng loại. Quy tắc thuộc về ý nghĩa của Money.
+There is no need to create `MoneyService` just to add two amounts of the same currency. The rule belongs to the meaning of `Money`.
 
-### 3.3. Dùng Domain Service khi hành vi không có chủ thể tự nhiên
+### 3.3. Use a Domain Service When Behavior Has No Natural Subject
 
-Một hành vi có thể liên quan đến nhiều Entity hoặc Value Object mà không có một đối tượng nào nên sở hữu nó.
+A behavior may involve multiple Entities or Value Objects without any single object being its rightful owner.
 
-Ví dụ định giá có thể cần:
+For example, pricing may require:
 
-- Giá cơ sở của sản phẩm.
-- Số lượng mua.
-- Hạng khách hàng.
-- Điều kiện của chương trình khuyến mãi.
-- Quy tắc kết hợp các mức giảm.
+- The product's base price.
+- Purchase quantity.
+- Customer tier.
+- Promotion campaign conditions.
+- Rules for combining discounts.
 
-Nếu quyết định cuối cùng là “giá bán áp dụng cho giao dịch này”, đó có thể là trách nhiệm của Pricing Service hoặc một Pricing Policy.
+If the final decision is “the selling price applied to this transaction,” that may be the responsibility of a Pricing Service or a Pricing Policy.
 
-| Câu hỏi | Nơi đặt hành vi thường phù hợp |
+| Question | Usually Appropriate Placement |
 |---|---|
-| Quy tắc bảo vệ trạng thái của một Entity? | Entity / Aggregate Root |
-| Phép toán hoặc xác thực thuộc về giá trị? | Value Object |
-| Quyết định domain kết hợp nhiều đối tượng, không có chủ thể tự nhiên? | Domain Service / Domain Policy |
-| Điều phối repository, transaction và nhiều bước use case? | Application Service |
-| Gọi database, HTTP, message broker hoặc file system? | Infrastructure Adapter |
+| Does the rule protect the state of a single Entity? | Entity / Aggregate Root |
+| Is it an operation or validation belonging to a value? | Value Object |
+| Is it a domain decision combining multiple objects with no natural owner? | Domain Service / Domain Policy |
+| Does it orchestrate repositories, transactions, and multi-step use cases? | Application Service |
+| Does it call a database, HTTP, message broker, or file system? | Infrastructure Adapter |
 
-Bảng này là hướng dẫn để đặt câu hỏi, không phải luật cứng. Một chính sách có thể được mô hình hóa thành Value Object, Domain Service hoặc một đối tượng policy có cấu trúc tùy theo mức độ phức tạp và vòng đời của nó.
+This table is a guide for asking questions, not a rigid law. A policy can be modeled as a Value Object, a Domain Service, or a structured policy object depending on its complexity and lifecycle.
 
-## 4. Domain Service nên có phạm vi nhỏ và ngôn ngữ rõ ràng
+## 4. A Domain Service Should Have Small Scope and Clear Language
 
-Một Domain Service tốt thường có một mục đích nghiệp vụ dễ mô tả bằng một câu. Ví dụ:
+A good Domain Service usually has a business purpose that can be described easily in a single sentence. For example:
 
-- Pricing Service xác định giá áp dụng cho một giao dịch.
-- Credit Eligibility Policy quyết định một hồ sơ đáp ứng điều kiện tín dụng hay không.
-- Tax Calculator tính nghĩa vụ thuế theo quy tắc domain.
-- Route Selection Policy chọn phương án giao hàng hợp lệ theo tiêu chí nghiệp vụ.
+- `PricingService` determines the price applied to a transaction.
+- `CreditEligibilityPolicy` decides whether an application meets credit criteria.
+- `TaxCalculator` computes tax obligations according to domain rules.
+- `RouteSelectionPolicy` selects a valid delivery option based on business criteria.
 
-Nếu không thể giải thích service bằng một câu ngắn mà không dùng từ “và” nhiều lần, có thể nó đang chứa nhiều trách nhiệm.
+If you cannot explain a service in one short sentence without using the word “and” repeatedly, it may contain multiple responsibilities.
 
-### 4.1. Một service, một quyết định hoặc nhóm hành vi gắn chặt
+### 4.1. One Service, One Decision or Cohesive Group of Behaviors
 
-Không cần tạo một class cho mỗi phương thức. Các hành vi có cùng khái niệm, cùng quy tắc và cùng lý do thay đổi có thể nằm chung. Ngược lại, hai hành vi chỉ tình cờ cùng làm việc với Order không nhất thiết thuộc cùng một service.
+There is no need to create one class per method. Behaviors sharing the same concept, the same rules, and the same reason to change can live together. Conversely, two behaviors that merely happen to work with `Order` do not necessarily belong in the same service.
 
-Ví dụ, tính giá và xác định điều kiện miễn phí giao hàng có thể cùng thuộc Pricing nếu doanh nghiệp xem chúng là một quyết định báo giá. Nhưng gửi email xác nhận đơn là một tác vụ thông báo, không phải một phần của quyết định định giá.
+For example, calculating price and determining free-shipping eligibility may both belong to Pricing if the business views them as a single quote decision. However, sending an order confirmation email is a notification task, not part of the pricing decision.
 
-### 4.2. Domain Service thường không giữ trạng thái nghiệp vụ riêng
+### 4.2. Domain Services Usually Do Not Hold Their Own Business State
 
-Domain Service thường không cần field thay đổi theo từng khách hàng hoặc từng yêu cầu. Đầu vào của một lần gọi chứa đủ dữ liệu cần thiết; kết quả được trả về rõ ràng.
+A Domain Service usually does not need fields that change per customer or per request. The inputs of a single call contain the necessary data; the result is returned explicitly.
 
-Không nên giữ các biến như `currentOrder`, `currentCustomer` hoặc `lastPrice` trong field của một service dùng chung. Điều đó tạo nguy cơ dữ liệu của request này ảnh hưởng request khác, nhất là khi service là singleton trong dependency injection container.
+Avoid keeping variables like `currentOrder`, `currentCustomer`, or `lastPrice` as fields on a shared service. That creates a risk of one request's data affecting another request, especially when the service is a singleton in a dependency injection container.
 
-Stateless không có nghĩa service không thể có dependency. Nó có thể nhận một domain policy hoặc một abstraction cần thiết, nhưng dependency đó không nên biến service thành nơi lưu trạng thái của từng giao dịch.
+Stateless does not mean a service cannot have dependencies. It may accept a domain policy or a necessary abstraction, but that dependency should not turn the service into a store for per-transaction state.
 
-### 4.3. Đầu vào và đầu ra nên là kiểu domain
+### 4.3. Inputs and Outputs Should Be Domain Types
 
-Ưu tiên nhận Entity, Value Object, enum hoặc kiểu kết quả có ý nghĩa nghiệp vụ. Tránh để domain service nhận HTTP request, ORM entity, Map hoặc DTO gắn với giao thức.
+Prefer accepting Entities, Value Objects, enums, or business-meaningful result types. Avoid letting domain services accept HTTP requests, ORM entities, Maps, or protocol-bound DTOs.
 
-Ví dụ:
+Example:
 
 ```java
 public record PriceQuote(
@@ -264,19 +264,19 @@ public record PriceQuote(
 ) {}
 ```
 
-`PriceQuote` diễn đạt kết quả định giá. Application có thể chuyển nó thành response DTO, còn adapter lưu trữ có thể ánh xạ những giá trị cần lưu sang persistence model.
+`PriceQuote` expresses the pricing result. The Application layer can convert it into a response DTO, while a persistence adapter can map the values that need to be stored into a persistence model.
 
-### 4.4. Không biến mọi quy tắc thành một lớp Service
+### 4.4. Do Not Turn Every Rule into a Service Class
 
-Một quy tắc đơn giản không cần thêm abstraction chỉ để tăng số lượng lớp. Nếu một điều kiện rõ ràng thuộc về Order, hãy viết trong Order. Nếu Money có thể tự cộng và kiểm tra currency, hãy để Money thực hiện.
+A simple rule does not need an extra abstraction just to increase the number of classes. If a condition clearly belongs to `Order`, write it in `Order`. If `Money` can add and check currencies itself, let `Money` do it.
 
-Domain Service có giá trị khi nó làm mô hình dễ hiểu hơn bằng cách đặt tên cho một hành vi domain thực sự không có chủ thể tự nhiên. Nếu lớp mới chỉ chuyển tiếp một lời gọi hoặc bọc một dòng code mà không diễn đạt khái niệm nào, có thể chưa cần tạo nó.
+A Domain Service adds value when it makes the model easier to understand by naming a genuine domain behavior that lacks a natural subject. If a new class merely forwards a call or wraps a single line of code without expressing a concept, you probably do not need to create it yet.
 
-## 5. Ví dụ Java: tách logic định giá khỏi Order và Application Service
+## 5. Java Example: Separating Pricing Logic from Order and Application Service
 
-Giả sử doanh nghiệp bán sản phẩm cho khách hàng thuộc nhiều hạng khác nhau. Giá cuối cùng phụ thuộc giá cơ sở, số lượng, hạng khách và chính sách khuyến mãi. Order cần ghi nhận các dòng hàng và trạng thái đặt đơn; Pricing chịu trách nhiệm tính giá áp dụng.
+Suppose a business sells products to customers across different tiers. The final price depends on base price, quantity, customer tier, and promotion policy. `Order` needs to record line items and order status; Pricing is responsible for calculating the applicable price.
 
-### 5.1. Các kiểu domain đầu vào
+### 5.1. Input Domain Types
 
 ```java
 public enum CustomerTier {
@@ -309,11 +309,11 @@ public record PromotionRate(BigDecimal value) {
 }
 ```
 
-Các kiểu này biểu diễn dữ liệu theo ngôn ngữ domain và kiểm tra điều kiện cơ bản ngay khi được tạo. Quy tắc làm tròn, mức giảm tối đa và khả năng kết hợp khuyến mãi cần được bổ sung theo chính sách thực tế.
+These types represent data in domain language and enforce basic validation at creation time. Rounding rules, maximum discount caps, and promotion stacking rules must be added according to real business policies.
 
-### 5.2. Định nghĩa chính sách giảm giá
+### 5.2. Defining the Discount Policy
 
-Có thể mô hình hóa chính sách giảm giá bằng một abstraction domain:
+The discount policy can be modeled with a domain abstraction:
 
 ```java
 public interface DiscountPolicy {
@@ -321,7 +321,7 @@ public interface DiscountPolicy {
 }
 ```
 
-Một implementation đơn giản có thể dùng bảng quy tắc cố định:
+A simple implementation can use a fixed rule table:
 
 ```java
 public final class StandardDiscountPolicy
@@ -344,9 +344,9 @@ public final class StandardDiscountPolicy
 }
 ```
 
-Nếu chính sách được quản trị như chương trình có mã, thời hạn, trạng thái và người phê duyệt, nó có thể cần mô hình riêng. Ví dụ này chỉ coi chính sách là quy tắc được cung cấp cho dịch vụ định giá.
+If policies are managed as campaigns with codes, expiration dates, statuses, and approvers, they may need their own model. This example treats the policy simply as a rule supplied to the pricing service.
 
-### 5.3. Domain Service thực hiện quyết định định giá
+### 5.3. Domain Service Executing the Pricing Decision
 
 ```java
 public final class PricingService {
@@ -373,13 +373,13 @@ public final class PricingService {
 }
 ```
 
-Pricing Service kết hợp giá trị và chính sách để đưa ra một quyết định định giá. Nó không cần biết Order được lưu bằng JPA hay khách hàng gửi yêu cầu qua REST. Nó cũng không tự tải Customer hoặc Product từ database; dữ liệu cần thiết được cung cấp từ phía điều phối.
+`PricingService` combines values and policy to produce a pricing decision. It does not need to know whether `Order` is persisted via JPA or whether the customer sent a request via REST. Nor does it load `Customer` or `Product` from the database itself; the required data is supplied by the orchestrating layer.
 
-Đoạn mã là ví dụ khái niệm. Trong một hệ thống thực tế, cần làm rõ giảm giá tính trên đơn giá hay tổng tiền, cách làm tròn, thuế, phí giao hàng, giới hạn chương trình và thứ tự áp dụng các chính sách. Những chi tiết đó phải được chuyên gia nghiệp vụ xác nhận.
+This code is a conceptual example. In a real system, it is necessary to clarify whether discounts apply to unit price or subtotal, how rounding works, taxes, shipping fees, campaign limits, and the order in which policies apply. Those details must be confirmed with domain experts.
 
-### 5.4. Order sở hữu hành vi đặt đơn
+### 5.4. Order Owns Order Placement Behavior
 
-Order vẫn tự bảo vệ trạng thái và các invariant của nó:
+`Order` still protects its own state and invariants:
 
 ```java
 public class Order {
@@ -415,11 +415,11 @@ public class Order {
 }
 ```
 
-Pricing Service không được phép thay đổi trạng thái Order. Nó đưa ra báo giá; Order quyết định có thể được đặt hay không theo invariant của nó. Trong mô hình đầy đủ, Order có thể nhận các dòng hàng đã được định giá và lưu snapshot giá tại thời điểm đặt.
+`PricingService` is not allowed to change `Order` state. It produces a quote; `Order` decides whether it can be placed according to its invariants. In a fuller model, `Order` can accept priced line items and store a price snapshot at placement time.
 
-### 5.5. Application Service điều phối use case
+### 5.5. Application Service Orchestrating the Use Case
 
-Application Service tải dữ liệu, gọi domain behavior, lưu kết quả và điều phối các bước liên quan:
+The Application Service loads data, invokes domain behaviors, persists results, and coordinates related steps:
 
 ```java
 public class PlaceOrderUseCase {
@@ -468,79 +468,79 @@ public class PlaceOrderUseCase {
 }
 ```
 
-Đây là phác thảo luồng để minh họa trách nhiệm. Trong ứng dụng thật, use case có thể xử lý nhiều dòng hàng, transaction boundary, kiểm tra tồn kho, phát Domain Event và các tình huống lỗi. Những bước đó cần được mô hình hóa riêng theo quy trình thực tế.
+This is a flow sketch illustrating responsibilities. In a real application, the use case may handle multiple line items, transaction boundaries, inventory checks, Domain Event emission, and failure scenarios. Those steps must be modeled specifically according to the real workflow.
 
-Điểm quan trọng là mỗi thành phần giữ đúng vai trò:
+The key point is that each component keeps its proper role:
 
-- Customer cung cấp thông tin thuộc hồ sơ khách hàng.
-- Product cung cấp thông tin sản phẩm và giá cơ sở.
-- Pricing Service quyết định giá theo chính sách domain.
-- Order bảo vệ vòng đời và invariant của đơn.
-- Application Service điều phối các thành phần để hoàn thành use case.
+- `Customer` provides customer profile information.
+- `Product` provides product information and base price.
+- `PricingService` decides price according to domain policy.
+- `Order` protects order lifecycle and invariants.
+- The Application Service coordinates the components to complete the use case.
 
-## 6. Phân biệt Domain Service với Application Service
+## 6. Distinguishing Domain Services from Application Services
 
-Hai loại service thường bị trộn vì đều có thể được biểu diễn bằng class có phương thức. Nhưng chúng trả lời những câu hỏi khác nhau.
+The two service types are often conflated because both can be represented by a class with methods. Yet they answer different questions.
 
-**Domain Service** trả lời: “Theo quy tắc nghiệp vụ, điều gì là đúng hoặc hành vi này được thực hiện như thế nào?”
+**Domain Service** answers: “According to business rules, what is true or how is this behavior performed?”
 
-**Application Service** trả lời: “Để hoàn thành use case, cần gọi những thành phần nào và theo trình tự nào?”
+**Application Service** answers: “To complete the use case, which components need to be called and in what sequence?”
 
-| Tiêu chí | Domain Service | Application Service |
+| Criterion | Domain Service | Application Service |
 |---|---|---|
-| Mục tiêu | Biểu diễn quy tắc hoặc quyết định domain | Điều phối use case |
-| Ngôn ngữ | Thuật ngữ nghiệp vụ | Tên hành động/use case của ứng dụng |
-| Đầu vào | Entity, Value Object, domain policy | Command, input model, ID hoặc dữ liệu từ adapter |
-| Trách nhiệm | Tính toán, đánh giá hoặc hành vi domain không có chủ thể tự nhiên | Tải Aggregate, gọi domain behavior, quản lý luồng và transaction |
-| Repository | Thường không tự điều phối nhiều repository; có thể dùng abstraction domain khi quy tắc thực sự cần | Thường phối hợp repository để lấy và lưu Aggregate |
-| Hạ tầng | Không gọi trực tiếp framework hoặc API kỹ thuật | Có thể dùng port và cơ chế transaction qua abstraction/configuration |
-| Ví dụ | PricingService, CreditEligibilityPolicy | PlaceOrderUseCase, CancelSubscriptionUseCase |
+| Goal | Expresses a domain rule or decision | Orchestrates a use case |
+| Language | Business terminology | Application action/use case names |
+| Inputs | Entities, Value Objects, domain policies | Commands, input models, IDs, or data from adapters |
+| Responsibility | Calculations, evaluations, or domain behaviors with no natural owner | Loads Aggregates, invokes domain behavior, manages flow and transactions |
+| Repository | Usually does not coordinate multiple repositories itself; may use a domain abstraction when a rule truly requires it | Usually coordinates repositories to fetch and persist Aggregates |
+| Infrastructure | Does not directly call frameworks or technical APIs | May use ports and transaction mechanisms via abstractions/configuration |
+| Examples | `PricingService`, `CreditEligibilityPolicy` | `PlaceOrderUseCase`, `CancelSubscriptionUseCase` |
 
-### 6.1. Một luồng use case có thể gọi nhiều Domain Service
+### 6.1. A Use Case Flow Can Call Multiple Domain Services
 
-Application Service có thể điều phối nhiều quy tắc domain:
+An Application Service can coordinate multiple domain rules:
 
-1. Tải thông tin khách hàng và sản phẩm.
-2. Gọi Pricing Service để tính báo giá.
-3. Gọi Order để tạo hoặc đặt đơn.
-4. Lưu Aggregate.
-5. Phát hoặc chuyển tiếp sự kiện theo cơ chế của ứng dụng.
+1. Load customer and product information.
+2. Call `PricingService` to calculate a quote.
+3. Call `Order` to create or place the order.
+4. Save the Aggregate.
+5. Publish or forward events according to the application's mechanism.
 
-Không nên đưa toàn bộ chuỗi này vào một Domain Service chỉ vì có nhiều bước liên quan đến nghiệp vụ. Thứ tự thực hiện, transaction và phối hợp repository là trách nhiệm của application.
+Do not put this entire chain into a single Domain Service simply because multiple steps relate to the business. Execution order, transactions, and repository coordination are application responsibilities.
 
-### 6.2. Application Service không phải nơi chứa mọi quy tắc
+### 6.2. An Application Service Is Not a Catch-All for Every Rule
 
-Application Service có thể kiểm tra dữ liệu đầu vào, quyền truy cập ở mức use case và điều kiện điều phối. Nhưng invariant của Order vẫn phải do Order bảo vệ. Nếu application service có điều kiện nghiệp vụ mà mọi đường thay đổi Order đều phải tuân thủ, hãy xem xét chuyển điều kiện vào Aggregate.
+An Application Service may validate input data, use-case-level access permissions, and orchestration conditions. However, `Order` invariants must still be protected by `Order`. If an application service contains a business condition that every path modifying `Order` must obey, consider moving that condition into the Aggregate.
 
-### 6.3. Domain Service không phải một Application Service được đổi tên
+### 6.3. A Domain Service Is Not a Renamed Application Service
 
-Một lớp có tên `OrderDomainService` nhưng thực hiện các thao tác sau thực chất đang làm application orchestration:
+A class named `OrderDomainService` that performs the following operations is actually doing application orchestration:
 
-- Nạp Order từ repository.
-- Nạp Customer từ repository.
-- Gọi Payment API.
-- Gọi Inventory API.
-- Cập nhật Order và Shipment.
-- Gửi email.
-- Quản lý transaction.
+- Loading `Order` from a repository.
+- Loading `Customer` from a repository.
+- Calling a Payment API.
+- Calling an Inventory API.
+- Updating `Order` and `Shipment`.
+- Sending emails.
+- Managing transactions.
 
-Hãy đặt luồng đó vào use case/Application Service. Những quyết định domain cụ thể bên trong luồng có thể được tách thành Entity, Value Object hoặc Domain Service phù hợp.
+Move that flow to a use case / Application Service. Specific domain decisions within that flow can be extracted into appropriate Entities, Value Objects, or Domain Services.
 
-## 7. Khi Domain Service cần dữ liệu hoặc phụ thuộc bên ngoài
+## 7. When a Domain Service Needs External Data or Dependencies
 
-Domain Service thường được thiết kế với dữ liệu đầu vào rõ ràng. Nhưng có những quy tắc cần một thông tin không nằm sẵn trong đối tượng, chẳng hạn tỷ giá tại thời điểm giao dịch hoặc hạn mức tín dụng hiện hành.
+A Domain Service is usually designed with explicit input data. However, some rules require information not already present inside the objects, such as the exchange rate at transaction time or a current credit limit.
 
-Cần phân biệt dữ liệu nghiệp vụ với cơ chế lấy dữ liệu.
+Business data must be distinguished from the mechanism used to fetch data.
 
-### 7.1. Ưu tiên truyền dữ liệu đã được chuẩn bị vào service
+### 7.1. Prefer Passing Prepared Data into the Service
 
-Nếu application đã tải được dữ liệu cần thiết, hãy truyền nó dưới dạng domain value. Ví dụ, truyền ExchangeRate vào phép quy đổi thay vì để Domain Service tự gọi HTTP API của nhà cung cấp tỷ giá.
+If the application has already loaded the required data, pass it as a domain value. For example, pass `ExchangeRate` into a conversion calculation rather than letting the Domain Service call a rate provider's HTTP API itself.
 
-Cách này giúp service dễ kiểm thử và không phụ thuộc giao thức bên ngoài.
+This keeps the service easy to test and free of external protocol dependencies.
 
-### 7.2. Dùng abstraction khi khả năng lấy dữ liệu thực sự thuộc nhu cầu domain
+### 7.2. Use Abstractions When Data Retrieval Truly Belongs to Domain Needs
 
-Nếu domain cần một khả năng có ý nghĩa nghiệp vụ, có thể định nghĩa interface theo ngôn ngữ domain:
+If the domain needs a capability with business meaning, an interface can be defined in domain language:
 
 ```java
 public interface ExchangeRateProvider {
@@ -552,33 +552,33 @@ public interface ExchangeRateProvider {
 }
 ```
 
-Một Domain Service có thể sử dụng abstraction này để thực hiện phép quyết định domain. Infrastructure triển khai interface bằng API, cache hoặc nguồn dữ liệu cụ thể.
+A Domain Service can use this abstraction to make a domain decision. Infrastructure implements the interface with a concrete API, cache, or data source.
 
-Tuy nhiên, không nên mặc định mọi truy vấn đều phải nằm trong Domain Service. Nếu application chỉ cần tải một Aggregate hoặc lấy dữ liệu để điều phối, repository và query port nên được dùng tại Application Layer.
+However, do not default to placing every query inside a Domain Service. If the application merely needs to load an Aggregate or fetch data for orchestration, repositories and query ports should be used at the Application Layer.
 
-### 7.3. Không để Domain Service biết công nghệ cụ thể
+### 7.3. Keep Concrete Technologies Out of Domain Services
 
-Tránh các dependency trực tiếp như:
+Avoid direct dependencies such as:
 
-- EntityManager hoặc JpaRepository.
-- RestTemplate, WebClient hoặc SDK của nhà cung cấp.
-- Kafka Producer hoặc message broker client.
-- Servlet request/response.
-- File system API hoặc cloud storage SDK.
+- `EntityManager` or `JpaRepository`.
+- `RestTemplate`, `WebClient`, or vendor SDKs.
+- `KafkaProducer` or message broker clients.
+- Servlet requests/responses.
+- File system APIs or cloud storage SDKs.
 
-Nếu service cần một khả năng từ bên ngoài, hãy định nghĩa hợp đồng phù hợp và đặt nó ở phía lõi cần sử dụng. Adapter hạ tầng triển khai hợp đồng đó.
+If a service needs an external capability, define an appropriate contract and place it on the inner side that uses it. Infrastructure adapters implement that contract.
 
-### 7.4. Cẩn thận với thao tác có tác dụng phụ
+### 7.4. Be Careful with Operations That Have Side Effects
 
-Một Domain Service tính giá có thể là phép tính thuần. Nhưng việc thu tiền, gửi email hoặc tạo vận đơn là các tương tác có tác dụng phụ, có thể timeout hoặc thất bại độc lập.
+A Domain Service calculating a price can be a pure computation. However, charging money, sending emails, or creating shipments are interactions with side effects that can time out or fail independently.
 
-Những tương tác đó thường được application điều phối qua outbound port. Domain vẫn quyết định điều kiện nghiệp vụ và biểu diễn kết quả bằng trạng thái hoặc sự kiện phù hợp.
+Such interactions are usually orchestrated by the application through outbound ports. The domain still decides business conditions and represents outcomes via appropriate states or events.
 
-Không nên để một phương thức domain vừa quyết định giá, vừa gọi cổng thanh toán, vừa gửi email. Khi một bước thất bại, rất khó xác định trạng thái nghiệp vụ nào đã được chấp nhận và cần bù trừ ra sao.
+Do not let a single domain method decide price, call a payment gateway, and send an email. When one step fails, it becomes very difficult to determine which business state was accepted and how to compensate.
 
-## 8. Refactor một God Service thành mô hình có trách nhiệm rõ ràng
+## 8. Refactoring a God Service into a Model with Clear Responsibilities
 
-Giả sử ban đầu hệ thống có một lớp:
+Suppose a system initially has a class:
 
 ```java
 public class OrderDomainService {
@@ -592,49 +592,49 @@ public class OrderDomainService {
 }
 ```
 
-Để tách lớp này, không nên chia cơ học mỗi phương thức thành một service mới. Hãy phân loại từng hành vi theo chủ thể và lý do thay đổi.
+To break up this class, do not mechanically split each method into a new service. Classify each behavior by its subject and reason to change.
 
-### Bước 1: Liệt kê hành vi và quy tắc mà nó bảo vệ
+### Step 1: List Behaviors and the Rules They Protect
 
-Ví dụ:
+Example:
 
-| Hành vi | Quy tắc hoặc trách nhiệm | Nơi phù hợp |
+| Behavior | Rule or Responsibility | Appropriate Home |
 |---|---|---|
-| Đặt đơn | Đơn phải ở Draft và có ít nhất một dòng | Order Aggregate |
-| Hủy đơn | Chỉ hủy được ở các trạng thái được phép | Order Aggregate hoặc chính sách domain tương ứng |
-| Tính giá | Kết hợp giá, hạng khách và khuyến mãi | Pricing Service / Policy |
-| Giữ hàng | Bảo vệ số lượng có thể giữ trong kho | Inventory Aggregate |
-| Ủy quyền thanh toán | Quản lý trạng thái giao dịch | Payment Aggregate / Payment Context |
-| Tạo vận đơn | Quản lý lô giao và thông tin vận chuyển | Shipping Context |
-| Gửi email | Chuyển thông tin đến kênh thông báo | Notification Adapter được application gọi |
+| Place order | Order must be Draft and have at least one line | `Order` Aggregate |
+| Cancel order | Can only cancel in permitted states | `Order` Aggregate or corresponding domain policy |
+| Calculate price | Combines price, customer tier, and promotions | Pricing Service / Policy |
+| Reserve stock | Protects quantity available to reserve in stock | `Inventory` Aggregate |
+| Authorize payment | Manages transaction state | `Payment` Aggregate / Payment Context |
+| Create shipment | Manages delivery batches and shipping details | Shipping Context |
+| Send email | Delivers information to notification channel | Notification Adapter called by application |
 
-Bảng này cho thấy một use case có thể đi qua nhiều thành phần sở hữu trách nhiệm khác nhau. Không có lý do để tất cả phải nằm trong OrderDomainService.
+This table shows that a single use case can traverse multiple components owning different responsibilities. There is no reason for all of them to sit inside `OrderDomainService`.
 
-### Bước 2: Đưa invariant về đúng Aggregate
+### Step 2: Return Invariants to the Proper Aggregates
 
-Chuyển quy tắc đặt/hủy đơn vào Order. Chuyển quy tắc giữ hàng vào Inventory Aggregate. Chuyển trạng thái giao dịch vào Payment Aggregate. Mỗi Aggregate bảo vệ dữ liệu và quyết định thuộc quyền của nó.
+Move order placement/cancellation rules into `Order`. Move stock reservation rules into the `Inventory` Aggregate. Move transaction state into the `Payment` Aggregate. Each Aggregate protects the data and decisions under its authority.
 
-### Bước 3: Tách quyết định domain không có chủ thể tự nhiên
+### Step 3: Extract Domain Decisions Without a Natural Subject
 
-Đưa phép định giá vào Pricing Service. Nếu điều kiện miễn phí vận chuyển là một chính sách riêng, có thể mô hình hóa thành ShippingEligibilityPolicy. Không nên tạo service mới nếu một Value Object hoặc phương thức trên Entity đã diễn đạt tốt quy tắc.
+Move pricing calculation into `PricingService`. If free-shipping eligibility is a separate policy, it can be modeled as `ShippingEligibilityPolicy`. Do not create a new service if a Value Object or a method on an Entity already expresses the rule well.
 
-### Bước 4: Đưa luồng điều phối về Application Service
+### Step 4: Move Orchestration Flow to the Application Service
 
-Use case đặt đơn gọi các thành phần theo trình tự. Nó chịu trách nhiệm tải dữ liệu, phối hợp repository và xử lý kết quả của từng bước.
+The place-order use case invokes components in sequence. It is responsible for loading data, coordinating repositories, and handling each step's outcome.
 
-Nếu quy trình kéo dài qua nhiều sự kiện, có timeout, retry hoặc hành động bù trừ, hãy cân nhắc Process Manager hoặc Saga. Không nên ép toàn bộ quy trình bất đồng bộ vào một phương thức đồng bộ của Domain Service.
+If a process spans multiple events and involves timeouts, retries, or compensating actions, consider a Process Manager or Saga. Do not force an entire asynchronous workflow into a synchronous Domain Service method.
 
-### Bước 5: Đưa kết nối công nghệ vào adapter
+### Step 5: Move Technology Connections into Adapters
 
-Database, HTTP client, message broker và email provider nằm ở Infrastructure. Adapter chuyển đổi kiểu dữ liệu và lỗi kỹ thuật thành hợp đồng mà application/domain hiểu.
+Databases, HTTP clients, message brokers, and email providers belong in Infrastructure. Adapters translate data types and technical errors into contracts understood by application/domain.
 
-### Bước 6: Kiểm tra lại tên và dependency
+### Step 6: Review Names and Dependencies
 
-Sau khi tách, tên class nên phản ánh đúng vai trò. Constructor của Domain Service không nên nhận hàng loạt client hạ tầng. Application Service có thể có nhiều port vì nó điều phối use case, nhưng cũng cần chia nhỏ khi có quá nhiều lý do thay đổi.
+After splitting, class names should reflect their true roles. A Domain Service constructor should not accept a laundry list of infrastructure clients. An Application Service may have multiple ports because it orchestrates a use case, though it too should be split if it accumulates too many reasons to change.
 
-## 9. Sơ đồ trách nhiệm sau khi tách
+## 9. Responsibility Diagram After Refactoring
 
-Luồng đặt đơn có thể được tổ chức như sau:
+The order placement flow can be organized as follows:
 
 ```mermaid
 flowchart TD
@@ -659,85 +659,84 @@ flowchart TD
     N --> EMAIL["Notification Adapter"]
 ```
 
-Sơ đồ thể hiện các trách nhiệm ở mức khái niệm. Tùy quy trình, Inventory và Payment có thể được xử lý đồng bộ hoặc bất đồng bộ; thông báo có thể được gửi sau khi giao dịch được commit thông qua outbox. Không nên hiểu sơ đồ là một lời gọi đồng bộ duy nhất qua tất cả thành phần.
+The diagram shows responsibilities at a conceptual level. Depending on the workflow, Inventory and Payment may be processed synchronously or asynchronously; notifications may be sent after the transaction commits via an outbox. Do not read the diagram as a single synchronous call chain across all components.
 
-## 10. Những dấu hiệu cho thấy Domain Service đang quá lớn
+## 10. Signs That a Domain Service Is Growing Too Large
 
-Hãy xem lại thiết kế khi có một hoặc nhiều dấu hiệu:
+Revisit the design when one or more signs appear:
 
-- Service có tên quá chung, chẳng hạn OrderService, nhưng chứa nhiều quyết định khác nhau.
-- Một phương thức thay đổi trạng thái của nhiều Aggregate.
-- Service vừa tính toán domain vừa gọi database hoặc API ngoài.
-- Các phương thức trong cùng class không dùng chung khái niệm nghiệp vụ.
-- Constructor cần quá nhiều dependency không liên quan.
-- Thay đổi chính sách giảm giá buộc sửa lớp xử lý vận chuyển.
-- Test một phép tính đơn giản cần mock nhiều repository và client.
-- Entity chỉ có getter/setter, không tự bảo vệ invariant.
-- Những quy tắc tương tự bị sao chép ở controller, service và batch job.
-- Một service trở thành điểm nghẽn vì nhiều nhóm phải chỉnh sửa các phần không liên quan.
+- The service has an overly generic name, such as `OrderService`, yet contains multiple distinct decisions.
+- A single method modifies the state of multiple Aggregates.
+- The service performs domain calculations while also calling databases or external APIs.
+- Methods within the same class do not share a common business concept.
+- The constructor requires too many unrelated dependencies.
+- Changing a discount policy forces edits to a shipping handling class.
+- Testing a simple calculation requires mocking multiple repositories and clients.
+- Entities have only getters/setters and do not protect invariants themselves.
+- Similar rules are duplicated across controllers, services, and batch jobs.
+- One service becomes a bottleneck because multiple teams must edit unrelated parts of it.
 
-Một dấu hiệu riêng lẻ chưa chứng minh thiết kế sai. Ví dụ, một Domain Service có thể cần hai dependency domain để đánh giá một quy tắc phức tạp. Hãy nhìn vào tính liên kết và lý do thay đổi của các hành vi, thay vì chỉ đếm số phương thức hoặc số field.
+A single sign on its own does not prove the design is wrong. For example, a Domain Service may need two domain dependencies to evaluate a complex rule. Look at cohesion and reasons to change among behaviors rather than merely counting methods or fields.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-**Đưa mọi logic không phải getter/setter vào service.** Entity và Value Object cần có hành vi. Hãy đặt quy tắc tại nơi sở hữu trạng thái và invariant.
+**Putting all non-getter/setter logic into services.** Entities and Value Objects need behavior. Place rules where state and invariants are owned.
 
-**Tạo service cho một phép toán vốn thuộc Value Object.** Cộng Money hoặc kiểm tra EmailAddress không cần một service riêng nếu Value Object có thể tự thực hiện.
+**Creating a service for an operation belonging to a Value Object.** Adding `Money` or validating an `EmailAddress` does not need a separate service if the Value Object can perform it itself.
 
-**Đưa logic của Aggregate vào Domain Service để tránh sửa Entity.** Nếu hành vi thay đổi trạng thái và bảo vệ invariant của Aggregate, Root phải giữ quyền kiểm soát.
+**Moving Aggregate logic into a Domain Service to avoid editing the Entity.** If the behavior mutates state and protects Aggregate invariants, the Root must retain control.
 
-**Gọi mọi service là Domain Service.** Một lớp điều phối repository, transaction và API ngoài thường là Application Service hoặc adapter, dù tên class có chữ Domain.
+**Calling every service a Domain Service.** A class coordinating repositories, transactions, and external APIs is usually an Application Service or adapter, even if its class name includes `Domain`.
 
-**Dùng Domain Service làm nơi điều phối quy trình nhiều bước.** Quy trình đặt đơn, giữ hàng, thanh toán và giao hàng cần application orchestration hoặc Process Manager, đặc biệt khi có bất đồng bộ và bù trừ.
+**Using a Domain Service to orchestrate multi-step workflows.** Flows for ordering, reserving inventory, payment, and shipping require application orchestration or a Process Manager, especially when asynchrony and compensation are involved.
 
-**Tạo một service cho mỗi phương thức.** Tách nhỏ không có nghĩa là phân mảnh quá mức. Các hành vi cùng một khái niệm và cùng lý do thay đổi có thể ở chung.
+**Creating one service per method.** Breaking things down does not mean excessive fragmentation. Behaviors sharing one concept and one reason to change can stay together.
 
-**Giữ trạng thái request trong field của service.** Service dùng chung thường được tạo một lần và gọi đồng thời. Dữ liệu tạm của một yêu cầu nên là biến cục bộ hoặc đầu vào của phương thức.
+**Storing request state in service fields.** Shared services are usually instantiated once and invoked concurrently. Transient data for a single request should be local variables or method parameters.
 
-**Để service phụ thuộc trực tiếp vào ORM hoặc SDK.** Domain Service nên dùng kiểu domain và abstraction phù hợp. Adapter chịu trách nhiệm cho chi tiết kỹ thuật.
+**Letting a service depend directly on ORMs or SDKs.** Domain Services should use domain types and appropriate abstractions. Adapters handle technical details.
 
-**Đưa mọi quy tắc vào Application Service.** Application điều phối; Aggregate và Domain Service vẫn phải bảo vệ và biểu diễn quy tắc nghiệp vụ.
+**Putting all rules into Application Services.** Application orchestrates; Aggregates and Domain Services must still protect and express business rules.
 
-**Tách service theo cấu trúc kỹ thuật thay vì ngôn ngữ nghiệp vụ.** Các tên như Helper, Manager hay Processor có thể che khuất quyết định thực sự. Hãy dùng thuật ngữ mà chuyên gia nghiệp vụ nhận ra.
+**Splitting services by technical structure instead of business language.** Names like `Helper`, `Manager`, or `Processor` obscure real decisions. Use terms domain experts recognize.
 
-## 12. Checklist đánh giá Domain Service
+## 12. Domain Service Review Checklist
 
-Trước khi tạo hoặc mở rộng một Domain Service, hãy kiểm tra:
+Before creating or expanding a Domain Service, check:
 
-**Về ý nghĩa nghiệp vụ**
+**Business Meaning**
 
-- Service diễn đạt một hành vi hoặc quyết định domain cụ thể chưa?
-- Tên service có dùng thuật ngữ chung của domain không?
-- Có thể giải thích trách nhiệm bằng một câu rõ ràng không?
-- Hành vi này có thật sự không thuộc tự nhiên về một Entity hoặc Value Object không?
+- Does the service express a concrete domain behavior or decision?
+- Does the service name use the domain's Ubiquitous Language?
+- Can its responsibility be explained in one clear sentence?
+- Does this behavior genuinely not belong naturally to an Entity or Value Object?
 
-**Về phạm vi**
+**Scope**
 
-- Service có đang chứa nhiều nhóm quy tắc không liên quan không?
-- Các phương thức có cùng lý do thay đổi không?
-- Có hành vi nào nên chuyển về Aggregate Root không?
-- Có phép toán nào nên thuộc Value Object không?
-- Có thao tác nào thực chất là điều phối use case không?
+- Does the service contain multiple unrelated groups of rules?
+- Do its methods share the same reason to change?
+- Should any behaviors be moved back to an Aggregate Root?
+- Should any operations belong to a Value Object?
+- Are any operations actually use case orchestration?
 
-**Về dependency và trạng thái**
+**Dependencies and State**
 
-- Service có giữ trạng thái thay đổi theo từng request không?
-- Đầu vào/đầu ra có dùng kiểu domain không?
-- Có phụ thuộc trực tiếp vào ORM, HTTP client hoặc message broker không?
-- Nếu cần dữ liệu ngoài, có abstraction rõ ràng và được đặt ở phía lõi phù hợp không?
+- Does the service hold state that changes per request?
+- Do inputs/outputs use domain types?
+- Are there direct dependencies on ORMs, HTTP clients, or message brokers?
+- If external data is needed, is there a clear abstraction placed on the appropriate inner side?
 
-**Về kiểm thử và phối hợp**
+**Testing and Coordination**
 
-- Quy tắc domain có thể kiểm thử độc lập không?
-- Application Service có chịu trách nhiệm cho transaction và trình tự use case không?
-- Các Aggregate khác có được thay đổi qua Root của chúng không?
-- Các tác dụng phụ và lỗi tích hợp có được xử lý ở ranh giới phù hợp không?
+- Can domain rules be tested independently?
+- Is the Application Service responsible for transactions and use case sequencing?
+- Are other Aggregates modified through their Roots?
+- Are side effects and integration errors handled at appropriate boundaries?
 
-## 13. Kết luận
+## 13. Conclusion
 
-Domain Service tồn tại để diễn đạt những hành vi nghiệp vụ không có chủ thể tự nhiên trong Entity hoặc Value Object. Nó nên có tên rõ, phạm vi gắn kết và thường không giữ trạng thái nghiệp vụ riêng. Các invariant của Entity/Aggregate vẫn cần được bảo vệ bên trong chính đối tượng sở hữu chúng; Value Object vẫn nên thực hiện các phép toán thuộc về giá trị của nó.
+Domain Services exist to express business behaviors that lack a natural subject in an Entity or Value Object. They should have clear names, cohesive scope, and typically hold no business state of their own. Entity/Aggregate invariants still need to be protected inside the objects that own them; Value Objects should still perform operations belonging to their values.
 
-Application Service điều phối use case, repository và transaction. Infrastructure Adapter kết nối database, API, message broker và các công nghệ khác. Khi một service bắt đầu làm tất cả những việc này cùng lúc, hãy phân loại lại từng hành vi theo ngôn ngữ và quyền sở hữu nghiệp vụ, rồi chuyển chúng về đúng thành phần.
+Application Services orchestrate use cases, repositories, and transactions. Infrastructure Adapters connect databases, APIs, message brokers, and other technologies. When a service starts doing all of these at once, reclassify each behavior according to business language and ownership, then move them back to the proper components.
 
-Mục tiêu không phải là tạo thật nhiều lớp nhỏ. Mục tiêu là mỗi quy tắc có một nơi dễ tìm, một chủ thể chịu trách nhiệm và một cách kiểm thử phù hợp. Một Domain Service vừa đủ giúp mô hình rõ hơn; một Domain Service ôm toàn bộ logic sẽ che khuất mô hình mà DDD cần làm sáng tỏ.
-
+The goal is not to create lots of tiny classes. The goal is for every rule to have an easy-to-find home, an accountable owner, and an appropriate way to be tested. A well-sized Domain Service clarifies the model; a Domain Service that swallows all logic obscures the very model DDD aims to illuminate.

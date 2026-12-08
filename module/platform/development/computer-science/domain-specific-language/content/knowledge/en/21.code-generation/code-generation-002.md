@@ -1,27 +1,27 @@
-# Ánh xạ mô hình sang mã
+# Model-to-Code Mapping
 
-Trong một ngôn ngữ chuyên biệt cho lĩnh vực (Domain-Specific Language — DSL), người dùng thường mô tả hệ thống bằng các khái niệm gần với miền nghiệp vụ: thực thể, thuộc tính, quan hệ, quy trình, quy tắc hoặc sự kiện. Máy tính cần chuyển những mô tả đó thành cấu trúc có thể thực thi hoặc tích hợp với phần mềm hiện có. **Ánh xạ mô hình sang mã (model-to-code mapping)** là quá trình xác định cách mỗi thành phần của mô hình được biểu diễn trong ngôn ngữ lập trình hoặc định dạng đích.
+In a Domain-Specific Language (DSL), users typically describe systems using concepts close to the business domain: entities, attributes, relationships, workflows, rules, or events. The computer needs to translate these descriptions into structures that can be executed or integrated with existing software. **Model-to-code mapping** is the process of determining how each component of the model is represented in the target programming language or format.
 
-Ví dụ, một mô hình DSL khai báo thực thể Customer với các thuộc tính id và name có thể được chuyển thành một lớp Java. Một quan hệ một-nhiều giữa Customer và Order có thể được chuyển thành trường tham chiếu hoặc collection. Một ràng buộc miền có thể trở thành đoạn kiểm tra hợp lệ, annotation hoặc metadata cho framework.
+For example, a DSL model declaring a Customer entity with id and name attributes can be transformed into a Java class. A one-to-many relationship between Customer and Order can be turned into a reference field or collection. A domain constraint can become a validation check, annotation, or framework metadata.
 
-Ánh xạ không đơn giản là thay tên từ mô hình bằng tên trong mã nguồn. Nó cần bảo toàn ý nghĩa của mô hình, xử lý kiểu dữ liệu, quan hệ, phạm vi, ràng buộc và phụ thuộc, đồng thời tạo mã dễ đọc, ổn định và có thể bảo trì.
+Mapping is not simply replacing model names with source code names. It must preserve the semantics of the model, handle data types, relationships, scopes, constraints, and dependencies, while generating readable, stable, and maintainable code.
 
-Bài học này trình bày các nguyên tắc và kỹ thuật xây dựng ánh xạ mô hình sang mã cho DSL, từ việc chọn nền tảng đích, định nghĩa quy tắc ánh xạ và thiết kế template đến traceability, tái sinh mã, kiểm thử và quản lý thay đổi.
+This lesson presents the principles and techniques for building model-to-code mappings for DSLs, from choosing the target platform, defining mapping rules, and designing templates to traceability, code regeneration, testing, and change management.
 
-## 1. Ánh xạ mô hình sang mã là gì?
+## 1. What Is Model-to-Code Mapping?
 
-Mô hình (model) là biểu diễn có cấu trúc của hệ thống hoặc miền nghiệp vụ. Mô hình có thể được tạo từ DSL sau các bước parse, phân giải tên và kiểm tra ngữ nghĩa. Mã đích (target code) là đầu ra được tạo ra theo một ngôn ngữ hoặc nền tảng cụ thể, chẳng hạn Java, Kotlin, TypeScript, SQL, JSON Schema hoặc cấu hình cho một framework.
+A model is a structured representation of a system or business domain. The model can be created from a DSL after parsing, name resolution, and semantic checking. Target code is the output generated for a specific language or platform, such as Java, Kotlin, TypeScript, SQL, JSON Schema, or configuration for a framework.
 
-Ánh xạ mô hình sang mã xác định quan hệ giữa hai phía:
+Model-to-code mapping defines the relationship between the two sides:
 
-- Thành phần mô hình nào được chuyển thành thành phần đích nào.
-- Giá trị và kiểu dữ liệu được chuyển đổi ra sao.
-- Quan hệ giữa các thành phần được biểu diễn thế nào.
-- Ràng buộc nào trở thành mã kiểm tra, annotation hay metadata.
-- Thành phần nào chỉ tồn tại trong mô hình và không cần sinh mã.
-- Những quy tắc nào được áp dụng cho tên, package, file và cấu trúc thư mục.
+- Which model element maps to which target element.
+- How values and data types are converted.
+- How relationships between elements are represented.
+- Which constraints become check code, annotations, or metadata.
+- Which elements exist only in the model and need no generated code.
+- Which rules apply to names, packages, files, and directory structures.
 
-Ví dụ, mô hình:
+For example, the model:
 
 ~~~text
 entity Customer {
@@ -31,7 +31,7 @@ entity Customer {
 }
 ~~~
 
-có thể được ánh xạ thành Java:
+can be mapped to Java:
 
 ~~~java
 public class Customer {
@@ -65,47 +65,47 @@ public class Customer {
 }
 ~~~
 
-Đây là một chính sách ánh xạ minh họa. DSL khác có thể sinh Java record, Kotlin data class, TypeScript interface hoặc cấu trúc khác. Một mô hình không nhất thiết chỉ có một cách biểu diễn mã.
+This is an illustrative mapping policy. Another DSL might generate a Java record, Kotlin data class, TypeScript interface, or another structure. A model does not necessarily have only one code representation.
 
-### 1.1. Ánh xạ khác với dịch cú pháp
+### 1.1. Mapping Differs from Syntax Translation
 
-Parser chuyển văn bản DSL thành AST hoặc mô hình. Ánh xạ mô hình sang mã sử dụng mô hình đã được hiểu về mặt ngữ nghĩa để tạo đầu ra.
+A parser transforms DSL text into an AST or model. Model-to-code mapping uses a semantically understood model to produce output.
 
 ~~~text
-Văn bản DSL
+DSL Text
     |
     v
-Lexer và Parser
+Lexer and Parser
     |
     v
 AST
     |
     v
-Phân giải tên và kiểm tra ngữ nghĩa
+Name Resolution and Semantic Checking
     |
     v
-Mô hình đã kiểm tra
+Validated Model
     |
     v
-Ánh xạ mô hình sang mã
+Model-to-Code Mapping
     |
     v
-Mã nguồn hoặc tài nguyên đích
+Target Source Code or Resources
 ~~~
 
-Ví dụ, parser có thể nhận diện khai báo thuộc tính tên CustomerId. Bước phân giải tên xác định CustomerId là kiểu được khai báo ở mô-đun nào. Bước kiểm tra ngữ nghĩa xác minh kiểu này tồn tại và được dùng hợp lệ. Sau đó, code generator quyết định kiểu đích tương ứng là lớp CustomerId, UUID hoặc một kiểu khác theo cấu hình ánh xạ.
+For example, the parser may recognize a property declaration named CustomerId. Name resolution determines which module declares the CustomerId type. Semantic checking verifies that this type exists and is used validly. Afterwards, the code generator decides the corresponding target type is the CustomerId class, UUID, or another type according to the mapping configuration.
 
-Nếu sinh mã trực tiếp từ chuỗi token, generator dễ bỏ qua thông tin đã được phân giải, tạo tên sai hoặc sinh cấu trúc không hợp lệ.
+If code is generated directly from a stream of tokens, the generator easily misses resolved information, produces wrong names, or generates invalid structures.
 
-### 1.2. Mô hình nguồn và mô hình đích
+### 1.2. Source Model and Target Model
 
-Trong chuyển đổi mô hình (model transformation), có thể phân biệt:
+In model transformation, one can distinguish:
 
-- **Source model:** mô hình DSL đầu vào, mô tả khái niệm miền.
-- **Target model:** mô hình trung gian hoặc cấu trúc biểu diễn gần với nền tảng đích.
-- **Target text:** văn bản mã nguồn được xuất ra từ target model hoặc trực tiếp từ source model.
+- **Source model:** the input DSL model, describing domain concepts.
+- **Target model:** an intermediate model or representation closer to the target platform.
+- **Target text:** the source code text emitted from the target model or directly from the source model.
 
-Một pipeline có thể chuyển đổi nhiều giai đoạn:
+A pipeline can transform through multiple stages:
 
 ~~~text
 Domain Model
@@ -120,77 +120,77 @@ Java-oriented Model
 Java Source Files
 ~~~
 
-Ví dụ, một Entity trong mô hình miền được chuyển thành Class trong mô hình hướng Java, rồi được render thành tệp .java. Cách chia giai đoạn giúp tách ý nghĩa nghiệp vụ khỏi chi tiết của ngôn ngữ đích.
+For example, an Entity in the domain model is transformed into a Class in the Java-oriented model, and then rendered into a .java file. Staging separates business semantics from target-language details.
 
-## 2. Mục tiêu của một phép ánh xạ tốt
+## 2. Goals of a Good Mapping
 
-Một phép ánh xạ cần tạo ra mã đáp ứng yêu cầu kỹ thuật và giữ được ý nghĩa của mô hình.
+A mapping needs to generate code that meets technical requirements and preserves model semantics.
 
-### 2.1. Bảo toàn ngữ nghĩa
+### 2.1. Preserving Semantics
 
-Nếu mô hình khai báo một thuộc tính bắt buộc, mã đích phải thể hiện hoặc thực thi được tính bắt buộc theo cách phù hợp. Nếu mô hình khai báo quan hệ một-nhiều, mã đích không nên vô tình tạo quan hệ một-một.
+If a model declares a required property, the target code must express or enforce that requirement appropriately. If a model declares a one-to-many relationship, the target code should not accidentally create a one-to-one relationship.
 
-Bảo toàn ngữ nghĩa có thể cần nhiều cơ chế:
+Preserving semantics may require multiple mechanisms:
 
-- Kiểu dữ liệu tương ứng.
-- Ràng buộc hoặc validation.
-- Quan hệ giữa lớp hoặc bảng.
-- Giá trị mặc định.
-- Quy tắc truy cập.
-- Thứ tự thực thi.
-- Hành vi lỗi.
+- Corresponding data types.
+- Constraints or validation.
+- Relationships between classes or tables.
+- Default values.
+- Access rules.
+- Execution order.
+- Error behavior.
 
-Không phải mọi đặc điểm mô hình đều có biểu diễn trực tiếp trong ngôn ngữ đích. Khi đó, cần sinh thêm mã hỗ trợ hoặc metadata.
+Not every model feature has a direct representation in the target language. In such cases, supporting code or metadata must be generated.
 
-### 2.2. Mã đích hợp lệ và có thể biên dịch
+### 2.2. Valid and Compilable Target Code
 
-Đầu ra cần tuân theo cú pháp và quy tắc của nền tảng đích. Ví dụ, tên lớp Java phải hợp lệ, package phải đúng, kiểu được tham chiếu phải tồn tại và import phải được tạo phù hợp.
+The output must follow the syntax and rules of the target platform. For example, Java class names must be valid, packages must be correct, referenced types must exist, and imports must be generated appropriately.
 
-Một generator không nên chỉ tạo văn bản trông có vẻ hợp lý. Cần xác định hợp đồng đầu ra: tệp nào được sinh, namespace nào được dùng, runtime nào được yêu cầu và cấu hình nào phải có.
+A generator should not merely produce plausible-looking text. It must define an output contract: which files are generated, which namespaces are used, which runtime is required, and which configurations must be present.
 
-### 2.3. Tính nhất quán
+### 2.3. Consistency
 
-Cùng một khái niệm trong mô hình nên được ánh xạ nhất quán. Nếu kiểu String ở một thuộc tính được chuyển thành java.lang.String, các thuộc tính String khác cũng nên tuân theo chính sách đó.
+The same concept in the model should be mapped consistently. If a String type on one property is converted to java.lang.String, other String properties should follow the same policy.
 
-Tính nhất quán còn áp dụng cho:
+Consistency also applies to:
 
-- Quy tắc đặt tên.
+- Naming conventions.
 - Nullability.
 - Collections.
 - Visibility.
 - Exception handling.
-- Annotation.
-- Cách biểu diễn ràng buộc.
+- Annotations.
+- Constraint representation.
 
-Nếu cùng một cấu trúc được sinh theo hai cách khác nhau tùy thứ tự duyệt hoặc trạng thái runtime, đầu ra sẽ khó hiểu và khó bảo trì.
+If the same construct is generated in two different ways depending on traversal order or runtime state, the output becomes difficult to understand and maintain.
 
-### 2.4. Tính tái lập
+### 2.4. Reproducibility
 
-Cùng một mô hình, cùng phiên bản generator và cùng cấu hình nên tạo ra đầu ra giống nhau. Đây là tính xác định (determinism).
+The same model, generator version, and configuration should produce the same output. This property is determinism.
 
-Tính tái lập giúp:
+Reproducibility helps:
 
-- So sánh thay đổi bằng version control.
-- Tái tạo bản build.
-- Điều tra lỗi.
-- Kiểm tra đầu ra giữa các phiên bản.
-- Tránh thay đổi không cần thiết trong pull request.
+- Compare changes via version control.
+- Reproduce builds.
+- Investigate bugs.
+- Verify outputs across versions.
+- Avoid unnecessary changes in pull requests.
 
-Không nên để timestamp hiện tại, thứ tự phần tử không ổn định hoặc đường dẫn máy cục bộ làm thay đổi mã sinh ra nếu không có lý do rõ ràng.
+Current timestamps, unstable element ordering, or local machine paths should not alter generated code without a clear reason.
 
-### 2.5. Khả năng bảo trì
+### 2.5. Maintainability
 
-Mã sinh ra thường được người dùng đọc, debug hoặc tích hợp với mã thủ công. Generator nên tạo cấu trúc dễ đọc, tên có ý nghĩa, định dạng ổn định và thông báo nguồn gốc.
+Generated code is often read, debugged, or integrated with handwritten code by users. Generators should produce readable structures, meaningful names, stable formatting, and origin notices.
 
-Mã ngắn nhất không phải lúc nào cũng là mã tốt nhất. Một số dòng getter, setter hoặc validation có thể làm đầu ra dài hơn nhưng rõ ràng và dễ debug hơn.
+The shortest code is not always the best code. Extra lines of getters, setters, or validation may make the output longer, yet clearer and easier to debug.
 
-## 3. Xác định nền tảng và hợp đồng đích
+## 3. Defining the Target Platform and Contract
 
-Trước khi viết mapping rule, cần xác định generator tạo ra loại đầu ra nào và ai sẽ sử dụng đầu ra đó.
+Before writing mapping rules, it is necessary to determine what kind of output the generator creates and who will consume that output.
 
-Các đích thường gặp:
+Common targets:
 
-| Nền tảng đích | Đầu ra có thể sinh |
+| Target Platform | Possible Generated Output |
 | --- | --- |
 | Java | Class, record, enum, annotation, package |
 | Kotlin | Class, data class, enum class, extension |
@@ -198,63 +198,63 @@ Các đích thường gặp:
 | SQL | Table, column, constraint, index, view |
 | JSON Schema | Object schema, property, required, reference |
 | OpenAPI | Schema, operation, parameter, response |
-| Cấu hình | YAML, JSON, XML hoặc file cấu hình framework |
+| Configuration | YAML, JSON, XML, or framework config files |
 
-Một DSL có thể hỗ trợ nhiều target. Ví dụ cùng mô hình Order có thể sinh Java domain class và SQL schema. Tuy nhiên, hai target có quy tắc biểu diễn khác nhau; không nên giả định mapping Java có thể dùng nguyên xi cho SQL.
+One DSL can support multiple targets. For example, the same Order model can generate Java domain classes and an SQL schema. However, the two targets have different representation rules; one should not assume Java mappings can be used verbatim for SQL.
 
-### 3.1. Xác định phạm vi sinh mã
+### 3.1. Defining Code Generation Scope
 
-Cần quyết định generator tạo:
+It must be decided whether the generator creates:
 
-- Chỉ lớp miền.
-- DTO và API model.
-- Repository hoặc DAO.
-- Service hoặc workflow handler.
-- Database schema.
+- Only domain classes.
+- DTOs and API models.
+- Repositories or DAOs.
+- Services or workflow handlers.
+- Database schemas.
 - Validation code.
 - Serialization metadata.
-- Cấu hình và tài liệu.
+- Configuration and documentation.
 
-Không nên sinh mọi thứ chỉ vì mô hình có thể cung cấp thông tin. Phạm vi đầu ra nên phản ánh mục tiêu thực tế và có thể được điều khiển bằng cấu hình hoặc profile.
+Do not generate everything merely because the model provides the information. Output scope should reflect practical goals and be controllable via configuration or profiles.
 
-### 3.2. Xác định phiên bản ngôn ngữ đích
+### 3.2. Determining Target Language Version
 
-Một generator Java cần biết target Java version. Cú pháp record, sealed class, pattern matching hoặc một số API chỉ có ở phiên bản nhất định.
+A Java generator needs to know the target Java version. Syntax such as record, sealed class, pattern matching, or certain APIs only exist in specific versions.
 
-Ví dụ, một Entity đơn giản có thể được sinh thành class truyền thống cho Java cũ hoặc record cho phiên bản mới. Mapping rule phải kiểm tra cấu hình target và không tạo cú pháp vượt quá phiên bản được yêu cầu.
+For example, a simple Entity can be generated as a traditional class for older Java or a record for newer versions. Mapping rules must check the target configuration and avoid emitting syntax beyond the requested version.
 
-### 3.3. Xác định runtime contract
+### 3.3. Defining the Runtime Contract
 
-Một số cấu trúc sinh ra cần thư viện runtime:
+Some generated constructs require runtime libraries:
 
-- Annotation của validation framework.
-- Base class hoặc interface chung.
-- Kiểu dữ liệu miền.
-- Helper để xử lý quan hệ.
-- API serialization.
-- Runtime cho workflow.
+- Validation framework annotations.
+- Common base classes or interfaces.
+- Domain data types.
+- Helpers for handling relationships.
+- Serialization APIs.
+- Runtime for workflows.
 
-Generator cần ghi rõ dependency cần thiết và cách người dùng tích hợp chúng. Nếu mã sinh ra tham chiếu một lớp helper không tồn tại, đầu ra không thể sử dụng độc lập.
+The generator must document required dependencies and how users integrate them. If generated code references a non-existent helper class, the output cannot be used standalone.
 
-## 4. Thiết kế quy tắc ánh xạ
+## 4. Designing Mapping Rules
 
-Quy tắc ánh xạ (mapping rule) mô tả cách một loại phần tử nguồn được chuyển thành một hoặc nhiều phần tử đích.
+A mapping rule describes how a kind of source element is transformed into one or more target elements.
 
-Một quy tắc khái quát:
+A conceptual rule:
 
 ~~~text
 Source element
     |
-    | điều kiện áp dụng
+    | applicability condition
     v
 Mapping rule
     |
-    | chuyển đổi thuộc tính và quan hệ
+    | transform properties and relationships
     v
 Target element(s)
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 Rule: EntityToJavaClass
@@ -270,22 +270,22 @@ Output:
   - accessors according to policy
 ~~~
 
-Một mapping rule nên xác định:
+A mapping rule should specify:
 
-- Loại phần tử nguồn.
-- Điều kiện áp dụng.
-- Thông tin được đọc từ mô hình.
-- Cách chuyển tên và kiểu.
-- Các phần tử đích được tạo.
-- Phụ thuộc cần có.
-- Hành vi khi thông tin thiếu hoặc không hỗ trợ.
-- Vị trí nguồn dùng cho traceability.
+- Source element kind.
+- Applicability condition.
+- Information read from the model.
+- How names and types are converted.
+- Target elements produced.
+- Required dependencies.
+- Behavior when information is missing or unsupported.
+- Source location for traceability.
 
-### 4.1. Ánh xạ một-một
+### 4.1. One-to-One Mapping
 
-Một phần tử nguồn tạo một phần tử đích.
+One source element produces one target element.
 
-Ví dụ:
+Example:
 
 ~~~text
 enum OrderStatus {
@@ -295,7 +295,7 @@ enum OrderStatus {
 }
 ~~~
 
-có thể tạo một enum Java:
+can produce a Java enum:
 
 ~~~java
 public enum OrderStatus {
@@ -305,104 +305,104 @@ public enum OrderStatus {
 }
 ~~~
 
-### 4.2. Ánh xạ một-nhiều
+### 4.2. One-to-Many Mapping
 
-Một phần tử nguồn có thể tạo nhiều phần tử đích.
+One source element can produce multiple target elements.
 
-Một Entity có thể tạo:
+An Entity may generate:
 
-- Tệp Java class.
-- Tệp builder.
-- Tệp repository interface.
-- Tệp mapper.
-- Tệp schema tương ứng.
+- Java class file.
+- Builder file.
+- Repository interface file.
+- Mapper file.
+- Corresponding schema file.
 
-Việc tạo nhiều tệp cần được mô tả trong mapping rule hoặc một generator component rõ ràng. Tránh để một template âm thầm ghi nhiều tệp vào các đường dẫn không được quản lý.
+Generating multiple files must be described in mapping rules or an explicit generator component. Avoid letting a template silently write multiple files to unmanaged paths.
 
-### 4.3. Ánh xạ nhiều-một
+### 4.3. Many-to-One Mapping
 
-Nhiều phần tử nguồn có thể cùng đóng góp vào một phần tử đích.
+Multiple source elements can contribute to a single target element.
 
-Ví dụ, nhiều khai báo property trong một entity cùng tạo ra nội dung của một Java class. Nhiều constraint có thể được tổng hợp thành một phương thức validation hoặc một tập annotation trên cùng trường.
+For example, multiple property declarations in an entity together make up the contents of one Java class. Multiple constraints may be aggregated into a single validation method or a set of annotations on the same field.
 
-Trong trường hợp này, thứ tự tổng hợp phải ổn định và quy tắc xử lý xung đột phải rõ.
+In this case, aggregation order must be stable and conflict resolution rules must be clear.
 
-### 4.4. Phần tử không sinh mã
+### 4.4. Non-Generating Elements
 
-Không phải mọi thành phần mô hình đều cần trở thành mã đích. Một comment mô tả, nhóm hiển thị trong editor hoặc metadata chỉ phục vụ tài liệu có thể không sinh mã thực thi.
+Not every model element needs to become target code. Descriptive comments, editor display groups, or documentation-only metadata might not generate executable code.
 
-Cũng có những phần tử được chuyển thành thông tin trong file phụ, chẳng hạn manifest, schema hoặc tài liệu. Cần xác định rõ để tránh bỏ sót hoặc sinh mã không cần thiết.
+There are also elements converted into information in auxiliary files, such as manifests, schemas, or documentation. These should be clearly defined to avoid omissions or unnecessary code generation.
 
-## 5. Ánh xạ kiểu dữ liệu
+## 5. Data Type Mapping
 
-Ánh xạ kiểu (type mapping) là một trong những phần quan trọng nhất vì kiểu nguồn quyết định biểu diễn, kiểm tra và hành vi của dữ liệu đích.
+Type mapping is one of the most important parts because the source type dictates the representation, checking, and behavior of target data.
 
-Ví dụ một bảng ánh xạ cơ bản sang Java:
+Example basic mapping table to Java:
 
-| Kiểu DSL | Kiểu Java có thể dùng | Lưu ý |
+| DSL Type | Usable Java Type | Notes |
 | --- | --- | --- |
-| Boolean | boolean hoặc Boolean | Primitive không nhận null |
-| Integer | int hoặc Integer | Cần xác định miền giá trị |
-| Long | long hoặc Long | Phù hợp số nguyên lớn hơn |
-| Decimal | BigDecimal | Giữ độ chính xác thập phân |
-| String | String | Có thể thêm giới hạn độ dài |
-| Date | LocalDate | Không chứa giờ hoặc múi giờ |
-| Instant | Instant | Đại diện thời điểm tuyệt đối |
-| UUID | UUID | Định danh chuẩn |
-| Binary | byte[] | Cần quy định serialization |
-| Enum | enum tương ứng | Giá trị phải được sinh hoặc tham chiếu |
+| Boolean | boolean or Boolean | Primitives cannot hold null |
+| Integer | int or Integer | Value range must be determined |
+| Long | long or Long | Suitable for larger integers |
+| Decimal | BigDecimal | Preserves decimal precision |
+| String | String | Length limits can be added |
+| Date | LocalDate | Contains no time or timezone |
+| Instant | Instant | Represents an absolute point in time |
+| UUID | UUID | Standard identifier |
+| Binary | byte[] | Serialization rules needed |
+| Enum | corresponding enum | Values must be generated or referenced |
 
-Bảng chỉ là chính sách minh họa. DSL có thể định nghĩa kiểu miền riêng và mapping tùy nền tảng.
+This table is an illustrative policy only. A DSL can define its own domain types and platform-dependent mappings.
 
-### 5.1. Primitive và wrapper
+### 5.1. Primitives and Wrappers
 
-Trong Java, boolean, int và long là primitive, còn Boolean, Integer và Long là reference type.
+In Java, boolean, int, and long are primitives, whereas Boolean, Integer, and Long are reference types.
 
-Primitive thường có hiệu năng và ngữ nghĩa mặc định đơn giản, nhưng không biểu diễn được null. Wrapper có thể nhận null và sử dụng trong generic.
+Primitives generally have simple performance and default semantics, but cannot represent null. Wrappers can hold null and be used in generics.
 
-Nếu thuộc tính DSL cho phép vắng mặt hoặc null, ánh xạ sang primitive có thể làm mất ngữ nghĩa. Generator cần xem xét nullability và multiplicity trước khi chọn kiểu Java.
+If a DSL property allows absence or null, mapping to a primitive can lose semantics. The generator needs to consider nullability and multiplicity before selecting the Java type.
 
-### 5.2. Số thập phân và độ chính xác
+### 5.2. Decimals and Precision
 
-Nếu DSL có kiểu Decimal dùng cho tiền tệ hoặc giá trị cần độ chính xác, BigDecimal thường phù hợp hơn double.
+If a DSL has a Decimal type for currency or values requiring precision, BigDecimal is usually more suitable than double.
 
-Ánh xạ Decimal sang double có thể gây sai số dấu phẩy động. Ví dụ, một số thập phân không biểu diễn chính xác trong hệ nhị phân có thể tạo kết quả tính toán gần đúng.
+Mapping Decimal to double can introduce floating-point inaccuracies. For example, a decimal number not exactly representable in binary can yield approximate calculation results.
 
-Nếu mô hình có precision và scale, generator có thể sinh metadata hoặc validation tương ứng:
+If the model includes precision and scale, the generator can emit corresponding metadata or validation:
 
 ~~~text
 property unitPrice: Decimal(precision = 12, scale = 2)
 ~~~
 
-Ánh xạ sang BigDecimal cần giữ các ràng buộc precision và scale ở lớp validation hoặc schema đích.
+Mapping to BigDecimal needs to preserve precision and scale constraints in the validation layer or target schema.
 
-### 5.3. Ngày, giờ và múi giờ
+### 5.3. Dates, Times, and Timezones
 
-Không nên ánh xạ mọi kiểu thời gian thành một kiểu duy nhất.
+Not all temporal types should be mapped to a single type.
 
-- Date có thể thành LocalDate.
-- Time có thể thành LocalTime.
-- LocalDateTime không chứa múi giờ.
-- Instant biểu diễn một thời điểm trên trục thời gian.
-- ZonedDateTime giữ cả múi giờ.
+- Date can become LocalDate.
+- Time can become LocalTime.
+- LocalDateTime contains no timezone.
+- Instant represents a point on the timeline.
+- ZonedDateTime retains the timezone as well.
 
-Chọn sai kiểu có thể làm mất thông tin hoặc gây lệch thời gian. DSL cần phân biệt ngày nghiệp vụ với timestamp của sự kiện.
+Choosing the wrong type can lose information or cause time shifts. The DSL should distinguish business dates from event timestamps.
 
-### 5.4. Kiểu miền tùy chỉnh
+### 5.4. Custom Domain Types
 
-Một kiểu CustomerId có thể được ánh xạ thành UUID, String hoặc một value object riêng:
+A CustomerId type can be mapped to UUID, String, or a dedicated value object:
 
 ~~~java
 public record CustomerId(UUID value) {}
 ~~~
 
-Value object giúp thể hiện ý nghĩa miền và tránh nhầm CustomerId với OrderId dù cả hai có cùng biểu diễn cơ bản. Đổi lại, generator cần sinh hoặc tham chiếu kiểu wrapper và có quy tắc serialization.
+Value objects express domain meaning and avoid confusing CustomerId with OrderId even when both share the same underlying representation. In return, the generator needs to generate or reference wrapper types and establish serialization rules.
 
-## 6. Ánh xạ thuộc tính, nullability và giá trị mặc định
+## 6. Mapping Properties, Nullability, and Default Values
 
-Một thuộc tính trong mô hình có thể có tên, kiểu, tính tùy chọn, multiplicity, default value và constraint.
+A property in a model can have a name, type, optionality, multiplicity, default value, and constraints.
 
-Ví dụ:
+Example:
 
 ~~~text
 entity Customer {
@@ -412,31 +412,31 @@ entity Customer {
 }
 ~~~
 
-Generator cần quyết định cách thể hiện từng đặc điểm.
+The generator must decide how to express each characteristic.
 
-### 6.1. Tính bắt buộc và tính tùy chọn
+### 6.1. Requiredness and Optionality
 
-Tính bắt buộc có thể được biểu diễn bằng:
+Requiredness can be expressed via:
 
-- Kiểu reference không nullable.
-- Primitive nếu kiểu phù hợp.
-- Annotation validation.
-- Constructor bắt buộc tham số.
-- Constraint ở schema hoặc database.
+- Non-nullable reference types.
+- Primitives if the type is appropriate.
+- Validation annotations.
+- Required constructor parameters.
+- Schema or database constraints.
 
-Không nên giả định chỉ một annotation là đủ. Nếu runtime không chạy validation, annotation có thể chỉ là metadata.
+Do not assume a single annotation is sufficient. If the runtime does not run validation, an annotation may merely be metadata.
 
 ### 6.2. Nullability
 
-Nếu DSL phân biệt absent, null và giá trị hiện diện, mapping cần bảo toàn khác biệt đó khi target hỗ trợ.
+If the DSL distinguishes absent, null, and present values, the mapping must preserve that distinction when supported by the target.
 
-Ví dụ, thuộc tính optional String có thể ánh xạ thành String nullable, Optional<String> hoặc một wrapper trạng thái riêng. Mỗi lựa chọn có API khác nhau.
+For example, an optional String property can map to a nullable String, Optional<String>, or a custom state wrapper. Each option has a different API.
 
-Không nên dùng Optional làm kiểu trường trong mọi trường hợp mà không cân nhắc convention của nền tảng. Có thể dùng Optional ở API trả về nhưng giữ nullable field trong model nội bộ.
+Do not use Optional as a field type in every case without considering platform conventions. Optional can be used on return APIs while keeping nullable fields in the internal model.
 
-### 6.3. Giá trị mặc định
+### 6.3. Default Values
 
-Mặc định tĩnh có thể được sinh thành initializer:
+Static defaults can be generated as initializers:
 
 ~~~text
 property active: Boolean = true
@@ -446,17 +446,17 @@ property active: Boolean = true
 private boolean active = true;
 ~~~
 
-Mặc định động như thời điểm hiện tại có thể cần được đánh giá khi tạo instance:
+Dynamic defaults such as the current time may need to be evaluated when creating an instance:
 
 ~~~text
 property createdAt: Instant = now()
 ~~~
 
-Generator cần xác định biểu thức được tính khi khởi tạo, trong constructor, qua factory hay bởi runtime. Không nên biến một biểu thức động thành hằng số tại thời điểm sinh mã.
+The generator needs to determine whether the expression is evaluated at initialization, in the constructor, via a factory, or by the runtime. Do not turn a dynamic expression into a constant at code generation time.
 
-### 6.4. Constraint và validation
+### 6.4. Constraints and Validation
 
-Một thuộc tính có giới hạn miền:
+A property with domain bounds:
 
 ~~~text
 property age: Integer
@@ -464,7 +464,7 @@ constraint age >= 0
 constraint age <= 130
 ~~~
 
-có thể sinh annotation hoặc validation code:
+can generate annotations or validation code:
 
 ~~~java
 if (age < 0 || age > 130) {
@@ -472,13 +472,13 @@ if (age < 0 || age > 130) {
 }
 ~~~
 
-Thông báo lỗi và mã lỗi có thể được tạo từ metadata của constraint. Nếu DSL hỗ trợ nhiều locale, nội dung validation nên dùng cơ chế diagnostic hoặc message catalog thống nhất.
+Error messages and error codes can be generated from constraint metadata. If the DSL supports multiple locales, validation messages should use a unified diagnostic or message catalog mechanism.
 
-## 7. Ánh xạ entity sang class hoặc cấu trúc dữ liệu
+## 7. Mapping Entities to Classes or Data Structures
 
-Entity thường là thành phần trung tâm của DSL mô hình miền. Một entity có thể được ánh xạ thành class, record, struct, interface hoặc table tùy target.
+Entities are typically the central elements of a domain-modeling DSL. An entity can be mapped to a class, record, struct, interface, or table depending on the target.
 
-Ví dụ:
+Example:
 
 ~~~text
 entity Product {
@@ -518,13 +518,13 @@ CREATE TABLE Product (
 );
 ~~~
 
-Cùng một entity nhưng biểu diễn đích khác nhau. Vì vậy, mapping cần phụ thuộc target profile và mục tiêu sử dụng.
+The same entity yields different target representations. Therefore, mapping must depend on the target profile and usage goal.
 
-### 7.1. Class hay record?
+### 7.1. Class or Record?
 
-Java class có thể hỗ trợ trạng thái thay đổi, kế thừa, method và constructor linh hoạt. Java record phù hợp với dữ liệu bất biến, có constructor canonical và accessor được sinh tự động.
+A Java class supports mutable state, inheritance, flexible methods, and constructors. A Java record suits immutable data, with a canonical constructor and automatically generated accessors.
 
-Một DSL có thể dùng metadata để chọn:
+A DSL can use metadata to choose:
 
 ~~~text
 entity Customer immutable {
@@ -533,31 +533,31 @@ entity Customer immutable {
 }
 ~~~
 
-Nếu immutable, generator có thể chọn record khi target Java version hỗ trợ. Nếu entity có lifecycle hoặc quan hệ hai chiều thay đổi được, class có thể phù hợp hơn.
+If immutable, the generator can choose record when the target Java version supports it. If the entity has a lifecycle or mutable bidirectional relationships, a class may be more suitable.
 
-### 7.2. Constructor và factory
+### 7.2. Constructors and Factories
 
-Generator cần quyết định cách tạo đối tượng:
+The generator needs to decide how objects are created:
 
-- Constructor nhận tất cả thuộc tính bắt buộc.
-- Constructor rỗng kết hợp setter.
+- Constructor accepting all required properties.
+- No-arg constructor combined with setters.
 - Builder.
 - Factory method.
-- Static factory có validation.
+- Static factory with validation.
 
-Chính sách này ảnh hưởng API được sinh và khả năng tương thích giữa các phiên bản. Nếu thay constructor signature khi thêm thuộc tính bắt buộc, mã thủ công gọi constructor có thể không biên dịch nữa.
+This policy affects the generated API and compatibility across versions. If constructor signatures change when adding a required property, handwritten code calling the constructor may no longer compile.
 
-### 7.3. Getter, setter và encapsulation
+### 7.3. Getters, Setters, and Encapsulation
 
-Một generator có thể sinh getter/setter cho mọi property, chỉ getter cho thuộc tính bất biến hoặc method miền cho phép thay đổi trạng thái.
+A generator can generate getters/setters for all properties, only getters for immutable properties, or domain methods that allow state transitions.
 
-Không nên mặc định mọi property đều có setter công khai. Quy tắc ghi (writable), visibility và invariant của mô hình cần được phản ánh trong API đích.
+Public setters should not be generated for every property by default. Writability rules, visibility, and model invariants must be reflected in the target API.
 
-## 8. Ánh xạ quan hệ giữa các entity
+## 8. Mapping Relationships Between Entities
 
-Quan hệ trong mô hình thường cần biểu diễn bằng tham chiếu, collection, khóa ngoại hoặc bảng liên kết.
+Relationships in models often need to be represented via references, collections, foreign keys, or join tables.
 
-Ví dụ:
+Example:
 
 ~~~text
 entity Customer {
@@ -575,7 +575,7 @@ relation places {
 }
 ~~~
 
-Quan hệ một-nhiều có thể được biểu diễn trong Java:
+A one-to-many relationship can be represented in Java:
 
 ~~~java
 public class Customer {
@@ -587,7 +587,7 @@ public class Order {
 }
 ~~~
 
-Trong SQL, nó có thể trở thành khóa ngoại trong bảng Order:
+In SQL, it can become a foreign key in the Order table:
 
 ~~~sql
 CREATE TABLE Customer (
@@ -603,29 +603,29 @@ CREATE TABLE Orders (
 
 ### 8.1. Multiplicity
 
-Multiplicity xác định số lượng liên kết hợp lệ:
+Multiplicity specifies the valid number of links:
 
-| Multiplicity | Ý nghĩa | Biểu diễn Java có thể dùng |
+| Multiplicity | Meaning | Possible Java Representation |
 | --- | --- | --- |
-| 1 | Chính xác một | Tham chiếu không nullable |
-| 0..1 | Không hoặc một | Tham chiếu nullable hoặc Optional ở API |
-| 0..* | Không hoặc nhiều | List hoặc Set |
-| 1..* | Ít nhất một | Collection kèm validation |
-| n..m | Từ n đến m | Collection kèm kiểm tra kích thước |
+| 1 | Exactly one | Non-nullable reference |
+| 0..1 | Zero or one | Nullable reference or Optional in API |
+| 0..* | Zero or more | List or Set |
+| 1..* | At least one | Collection with validation |
+| n..m | From n to m | Collection with size check |
 
-Collection type không tự bảo đảm multiplicity. Một List có thể rỗng dù mô hình yêu cầu ít nhất một phần tử. Generator cần sinh validation hoặc dùng abstraction có kiểm soát.
+Collection types do not automatically enforce multiplicity. A List can be empty even if the model requires at least one element. The generator needs to emit validation or use a controlled abstraction.
 
-### 8.2. Quan hệ một-một
+### 8.2. One-to-One Relationships
 
-Có thể sinh một trường tham chiếu ở cả hai phía hoặc chỉ một phía tùy navigation trong mô hình.
+A reference field can be generated on both sides or only one side depending on model navigation.
 
-Nếu cả hai phía được sinh, cần quản lý đồng bộ hai tham chiếu. Việc gán A.b không tự động bảo đảm B.a được cập nhật nếu runtime không có helper hoặc method quản lý quan hệ.
+If both sides are generated, synchronization of both references must be managed. Assigning A.b does not automatically ensure B.a is updated unless the runtime provides helpers or relationship management methods.
 
-### 8.3. Quan hệ nhiều-nhiều
+### 8.3. Many-to-Many Relationships
 
-Trong Java, quan hệ nhiều-nhiều có thể dùng Set hoặc List ở hai phía. Trong SQL, thường cần bảng liên kết chứa hai khóa ngoại.
+In Java, a many-to-many relationship can use Set or List on both sides. In SQL, a join table containing two foreign keys is usually needed.
 
-Nếu quan hệ có thuộc tính riêng như ngày tham gia hoặc vai trò, nên ánh xạ nó thành entity trung gian thay vì một collection đơn giản.
+If the relationship has its own attributes such as join date or role, it should be mapped as an intermediate entity rather than a simple collection.
 
 ~~~text
 relation Membership {
@@ -636,19 +636,19 @@ relation Membership {
 }
 ~~~
 
-Có thể sinh class Membership và bảng Membership riêng để giữ dữ liệu của chính quan hệ.
+A separate Membership class and Membership table can be generated to hold the data of the relationship itself.
 
-### 8.4. Quan hệ có hướng và navigation
+### 8.4. Directed Relationships and Navigation
 
-Một quan hệ trong mô hình có thể chỉ cho phép đi từ nguồn đến đích. Không nên tự sinh trường ngược nếu mô hình không yêu cầu hoặc target profile không quy định.
+A relationship in the model may only allow navigation from source to target. Reverse fields should not be generated automatically if the model does not require them or the target profile does not specify them.
 
-Navigation hai chiều làm API tiện hơn nhưng tăng độ phức tạp của trạng thái và serialization. Quy tắc cần được xác định rõ.
+Bidirectional navigation makes the API convenient, but increases state complexity and serialization complexity. Rules must be clearly defined.
 
-## 9. Ánh xạ kế thừa, interface và composition
+## 9. Mapping Inheritance, Interfaces, and Composition
 
-Nếu mô hình hỗ trợ kế thừa, generator cần quyết định cách chuyển quan hệ generalization sang target.
+If the model supports inheritance, the generator needs to decide how to translate generalization relationships to the target.
 
-Ví dụ:
+Example:
 
 ~~~text
 entity Person {
@@ -672,35 +672,35 @@ public class Employee extends Person {
 }
 ~~~
 
-### 9.1. Kế thừa đơn
+### 9.1. Single Inheritance
 
-Nếu target hỗ trợ kế thừa đơn, một entity có thể mở rộng class tương ứng với kiểu cha. Cần xác định visibility của thành viên, constructor và method được kế thừa.
+If the target supports single inheritance, an entity can extend the class corresponding to its parent type. Visibility of inherited members, constructors, and methods must be specified.
 
-### 9.2. Đa kế thừa và interface
+### 9.2. Multiple Inheritance and Interfaces
 
-Nếu mô hình cho phép một kiểu kế thừa nhiều kiểu, nhưng Java class chỉ có một superclass, generator có thể:
+If the model allows a type to inherit from multiple types, while a Java class has only one superclass, the generator can:
 
-- Chuyển các kiểu phụ thành interface.
-- Dùng composition.
-- Tạo adapter.
-- Từ chối mô hình không thể biểu diễn trực tiếp.
-- Áp dụng một chiến lược mapping được cấu hình.
+- Convert secondary supertypes into interfaces.
+- Use composition.
+- Create adapters.
+- Reject models that cannot be directly represented.
+- Apply a configured mapping strategy.
 
-Không nên âm thầm bỏ qua một quan hệ kế thừa chỉ vì target không hỗ trợ.
+An inheritance relationship should not be silently dropped merely because the target does not support it.
 
 ### 9.3. Composition
 
-Một quan hệ whole-part có thể được biểu diễn bằng trường chứa đối tượng hoặc collection. Nếu vòng đời phần con phụ thuộc phần cha, generator hoặc runtime có thể cần quản lý cascade, ownership và xóa dữ liệu.
+A whole-part relationship can be represented by a field containing an object or collection. If the lifecycle of the part depends on the parent, the generator or runtime may need to manage cascading, ownership, and data deletion.
 
-Composition trong mô hình không tự động tương đương với một trường Java. Cần xác định những quy tắc vòng đời nào phải được thực thi.
+Composition in a model is not automatically equivalent to a plain Java field. Which lifecycle rules must be enforced needs to be specified.
 
-## 10. Ánh xạ enum, constraint và metadata
+## 10. Mapping Enums, Constraints, and Metadata
 
-Các thành phần không phải entity cũng cần quy tắc ánh xạ riêng.
+Non-entity elements also need their own mapping rules.
 
-### 10.1. Enum
+### 10.1. Enums
 
-Mô hình:
+Model:
 
 ~~~text
 enum OrderStatus {
@@ -720,19 +720,19 @@ public enum OrderStatus {
 }
 ~~~
 
-Nếu DSL cho phép tên hiển thị khác tên kỹ thuật, generator có thể thêm trường hoặc annotation để giữ cả hai. Không nên dùng nhãn dịch làm giá trị enum ổn định nếu dữ liệu được lưu hoặc trao đổi giữa hệ thống.
+If the DSL allows display names distinct from technical names, the generator can add fields or annotations to retain both. Translated labels should not be used as stable enum values if data is stored or exchanged across systems.
 
-### 10.2. Constraint
+### 10.2. Constraints
 
-Constraint có thể được ánh xạ thành:
+Constraints can be mapped to:
 
-- Annotation validation.
-- Method kiểm tra.
-- Database CHECK constraint.
-- Assertion trong test.
-- Metadata cho runtime.
+- Validation annotations.
+- Check methods.
+- Database CHECK constraints.
+- Test assertions.
+- Runtime metadata.
 
-Ví dụ:
+Example:
 
 ~~~text
 constraint PositivePrice {
@@ -740,17 +740,17 @@ constraint PositivePrice {
 }
 ~~~
 
-SQL có thể sinh:
+SQL can generate:
 
 ~~~sql
 CHECK (price > 0)
 ~~~
 
-Java có thể sinh validation method. Hai đầu ra cần cùng thể hiện điều kiện, nhưng cơ chế thực thi và thông báo lỗi có thể khác nhau.
+Java can generate a validation method. Both outputs must express the same condition, though enforcement mechanisms and error messages may differ.
 
-### 10.3. Metadata và annotation
+### 10.3. Metadata and Annotations
 
-Một số thông tin mô hình chỉ cần xuất hiện dưới dạng metadata:
+Some model information only needs to appear as metadata:
 
 ~~~text
 entity Customer {
@@ -759,64 +759,64 @@ entity Customer {
 }
 ~~~
 
-Java có thể sinh annotation của persistence framework; SQL generator có thể dùng tableName để đặt tên bảng. Annotation cụ thể phụ thuộc framework đích và không nên bị gắn cứng vào mô hình miền nếu muốn hỗ trợ nhiều target.
+Java can generate persistence framework annotations; the SQL generator can use tableName to name the table. Specific annotations depend on the target framework and should not be hardcoded into the domain model if multiple targets are to be supported.
 
-## 11. Quy tắc đặt tên và namespace
+## 11. Naming Rules and Namespaces
 
-Tên trong DSL có thể không tuân theo quy tắc identifier của ngôn ngữ đích. Generator cần một chính sách chuyển tên có thể dự đoán.
+Names in a DSL may not follow target-language identifier rules. The generator needs a predictable name conversion policy.
 
-Ví dụ:
+Example:
 
-| Tên DSL | Java class | Java property | SQL column |
+| DSL Name | Java Class | Java Property | SQL Column |
 | --- | --- | --- | --- |
 | customer | Customer | customer | customer |
 | order-item | OrderItem | orderItem | order_item |
 | created_at | CreatedAt | createdAt | created_at |
 | URLConfig | URLConfig | urlConfig | url_config |
 
-Bảng chỉ là ví dụ. Chính sách cần quy định cách xử lý chữ hoa, dấu gạch nối, từ viết tắt và từ khóa dành riêng.
+This table is only an example. The policy must govern letter casing, hyphens, acronyms, and reserved keywords.
 
-### 11.1. Chuẩn hóa tên
+### 11.1. Name Normalization
 
-Có thể dùng các quy tắc:
+Rules can be used such as:
 
-- PascalCase cho class và enum.
-- camelCase cho field và method.
-- snake_case cho SQL table hoặc column.
-- Package viết thường.
-- Hậu tố hoặc tiền tố cho tên sinh tự động khi cần tránh xung đột.
+- PascalCase for classes and enums.
+- camelCase for fields and methods.
+- snake_case for SQL tables or columns.
+- Lowercase packages.
+- Suffixes or prefixes for auto-generated names when avoiding collisions.
 
-Không nên biến đổi tên tùy ý ở nhiều template. Hãy có một thành phần NameMapper dùng chung để mọi mapping rule tạo tên nhất quán.
+Names should not be transformed ad-hoc across multiple templates. Have a shared NameMapper component so all mapping rules produce consistent names.
 
-### 11.2. Từ khóa dành riêng
+### 11.2. Reserved Keywords
 
-Nếu mô hình có property tên class hoặc package, generator Java không thể dùng trực tiếp tên đó trong mọi vị trí.
+If a model has a property named class or package, the Java generator cannot use that name directly everywhere.
 
-Có thể áp dụng quy tắc escape hoặc đổi tên có hậu tố:
+An escaping or suffixed renaming rule can be applied:
 
 ~~~text
 property class: String
 ~~~
 
-thành:
+becomes:
 
 ~~~java
 private String classValue;
 ~~~
 
-Nhưng việc đổi tên phải được ghi nhận để người dùng hiểu và mapping serialization vẫn có thể giữ tên nguồn nếu cần.
+However, renaming must be recorded so users understand it, and serialization mappings can still preserve the source name if needed.
 
-### 11.3. Tên trùng sau chuẩn hóa
+### 11.3. Duplicate Names After Normalization
 
-Hai tên nguồn khác nhau có thể chuyển thành cùng một tên đích. Ví dụ order-item và order_item có thể cùng thành orderItem.
+Two different source names can normalize to the same target name. For example, order-item and order_item can both become orderItem.
 
-Generator cần phát hiện xung đột sau khi chuẩn hóa. Không nên để compiler đích là nơi đầu tiên phát hiện hai trường trùng tên.
+The generator must detect collisions after normalization. Do not let the target compiler be the first place to discover two fields with the same name.
 
-### 11.4. Package và namespace
+### 11.4. Packages and Namespaces
 
-Namespace DSL có thể được chuyển thành package Java hoặc module TypeScript. Cần quy định ánh xạ đường dẫn và cách xử lý tên đầy đủ.
+DSL namespaces can be converted into Java packages or TypeScript modules. Path mapping and fully qualified name handling must be specified.
 
-Ví dụ:
+Example:
 
 ~~~text
 namespace sales.orders {
@@ -824,36 +824,36 @@ namespace sales.orders {
 }
 ~~~
 
-có thể sinh vào package:
+can be generated into the package:
 
 ~~~text
 com.example.sales.orders
 ~~~
 
-Phần tiền tố package có thể được cấu hình theo dự án. Không nên suy ra package từ đường dẫn máy cục bộ.
+The package prefix can be configured per project. Packages should not be inferred from local machine paths.
 
-## 12. Tham chiếu, import và phụ thuộc giữa các phần tử
+## 12. References, Imports, and Dependencies Between Elements
 
-Một phần tử đích có thể tham chiếu kiểu hoặc thành phần được sinh từ phần tử nguồn khác.
+A target element may reference a type or element generated from another source element.
 
-Ví dụ, Order có property customer kiểu Customer. Nếu hai entity được sinh thành hai class, tệp Order.java cần import hoặc tham chiếu Customer.
+For example, Order has a customer property of type Customer. If the two entities are generated into two classes, Order.java needs to import or reference Customer.
 
-Generator cần:
+The generator must:
 
-1. Phân giải tham chiếu trong mô hình.
-2. Xác định kiểu đích của từng tham chiếu.
-3. Tính package và namespace đích.
-4. Thêm import cần thiết.
-5. Phát hiện phụ thuộc vòng hoặc cấu trúc không hỗ trợ.
-6. Sắp xếp import ổn định.
+1. Resolve references in the model.
+2. Determine the target type of each reference.
+3. Compute the target package and namespace.
+4. Add required imports.
+5. Detect circular dependencies or unsupported structures.
+6. Sort imports deterministically.
 
-### 12.1. Không dựa vào thứ tự khai báo nguồn
+### 12.1. Do Not Rely on Source Declaration Order
 
-Nếu Order được khai báo trước Customer, generator vẫn cần tạo tham chiếu hợp lệ đến Customer. Tất cả symbol và target name nên được thu thập trước khi render các tệp phụ thuộc.
+If Order is declared before Customer, the generator must still generate a valid reference to Customer. All symbols and target names should be collected before rendering dependent files.
 
-### 12.2. Đồ thị phụ thuộc
+### 12.2. Dependency Graphs
 
-Có thể mô hình hóa phụ thuộc bằng đồ thị:
+Dependencies can be modeled as a graph:
 
 ~~~text
 Order.java
@@ -867,17 +867,17 @@ Customer.java
    +----> CustomerId.java
 ~~~
 
-Topological sort có thể giúp xác định thứ tự sinh hoặc biên dịch khi có phụ thuộc một chiều. Một số ngôn ngữ cho phép tham chiếu vòng giữa các class; khi đó, thứ tự file không nhất thiết phải phá vòng, nhưng generator vẫn cần nhận diện các chu trình có vấn đề như khởi tạo tĩnh phụ thuộc vòng.
+Topological sort helps determine generation or compilation order for one-way dependencies. Some languages allow circular references between classes; in those cases, file order does not necessarily have to break the cycle, though the generator still needs to detect problematic cycles such as circular static initialization.
 
-### 12.3. Import không dùng và import trùng
+### 12.3. Unused and Duplicate Imports
 
-Khi nhiều mapping rule thêm import, generator nên hợp nhất và sắp xếp chúng. Import không dùng có thể làm code kém sạch hoặc gây lỗi trong một số target. Có thể dùng target model để theo dõi kiểu thực sự được tham chiếu trước khi render import.
+When multiple mapping rules add imports, the generator should deduplicate and sort them. Unused imports can clutter code or cause errors in some targets. The target model can track actually referenced types before rendering imports.
 
-## 13. Ánh xạ hành vi và biểu thức
+## 13. Mapping Behavior and Expressions
 
-Ngoài cấu trúc dữ liệu, DSL có thể mô tả hành vi như operation, workflow, rule hoặc biểu thức. Những thành phần này cần được chuyển thành method, function, control flow hoặc cấu hình thực thi.
+Beyond data structures, a DSL may describe behavior such as operations, workflows, rules, or expressions. These elements must be translated into methods, functions, control flow, or execution configurations.
 
-Ví dụ:
+Example:
 
 ~~~text
 operation calculateTotal(order: Order): Decimal {
@@ -885,7 +885,7 @@ operation calculateTotal(order: Order): Decimal {
 }
 ~~~
 
-Java có thể được sinh:
+Java can be generated:
 
 ~~~java
 public BigDecimal calculateTotal(Order order) {
@@ -894,44 +894,44 @@ public BigDecimal calculateTotal(Order order) {
 }
 ~~~
 
-### 13.1. Ánh xạ biểu thức
+### 13.1. Expression Mapping
 
-Mỗi loại biểu thức cần mapping riêng:
+Each kind of expression needs its own mapping:
 
-| Biểu thức DSL | Biểu diễn đích có thể dùng |
+| DSL Expression | Possible Target Representation |
 | --- | --- |
-| Số nguyên | Literal số nguyên |
-| Chuỗi | String literal đã escape |
-| Phép cộng | Toán tử + hoặc method phù hợp kiểu |
-| Phép nhân Decimal | BigDecimal.multiply |
-| So sánh | Toán tử hoặc comparator |
-| Truy cập thuộc tính | Getter hoặc field theo target |
-| Lời gọi action | Method hoặc runtime invocation |
-| Biểu thức điều kiện | Boolean expression |
+| Integer | Integer literal |
+| String | Escaped string literal |
+| Addition | + operator or type-appropriate method |
+| Decimal multiplication | BigDecimal.multiply |
+| Comparison | Operator or comparator |
+| Property access | Getter or field depending on target |
+| Action call | Method or runtime invocation |
+| Conditional expression | Boolean expression |
 
-Không phải phép toán có cùng ký hiệu đều có cùng ngữ nghĩa trên mọi kiểu. Ví dụ, phép cộng Decimal trong Java BigDecimal cần method multiply/add thay vì toán tử số học thông thường.
+Operations with the same symbol do not always share the same semantics across all types. For example, Decimal arithmetic in Java BigDecimal requires multiply/add methods instead of standard arithmetic operators.
 
-### 13.2. Escape literal
+### 13.2. Escaping Literals
 
-Chuỗi trong DSL cần được escape đúng quy tắc ngôn ngữ đích. Nếu người dùng cung cấp chuỗi chứa dấu nháy, xuống dòng hoặc dấu gạch chéo ngược, generator phải tạo literal hợp lệ.
+Strings in a DSL must be escaped according to target-language rules. If a user provides a string containing quotes, newlines, or backslashes, the generator must emit a valid literal.
 
-Không nên nối chuỗi nguồn trực tiếp vào mã đích. Dùng một literal serializer chuyên biệt cho từng target.
+Do not concatenate source strings directly into target code. Use a dedicated literal serializer for each target.
 
-### 13.3. Control flow
+### 13.3. Control Flow
 
-Một workflow có điều kiện và vòng lặp có thể được chuyển thành if, switch, loop hoặc state machine. Nếu DSL có semantics khác với ngôn ngữ đích, generator cần sinh helper hoặc runtime để giữ đúng hành vi.
+A workflow with conditionals and loops can be translated into if, switch, loops, or a state machine. If the DSL has semantics differing from the target language, the generator needs to emit helpers or runtime support to preserve behavior.
 
-Ví dụ, một bước retry trong workflow có thể yêu cầu backoff, giới hạn số lần thử và xử lý lỗi. Chỉ chuyển nó thành vòng while đơn giản có thể làm mất ngữ nghĩa retry.
+For example, a retry step in a workflow might require backoff, attempt limits, and error handling. Converting it to a simple while loop can lose retry semantics.
 
-### 13.4. Action và tác động phụ
+### 13.4. Actions and Side Effects
 
-Action gọi dịch vụ bên ngoài thường cần runtime adapter hoặc dependency injection. Mapping nên tạo lời gọi qua interface đã định nghĩa, không nhúng URL, credential hoặc cấu hình môi trường vào mã nguồn sinh tự động.
+Actions calling external services often require runtime adapters or dependency injection. Mappings should emit calls through defined interfaces rather than embedding URLs, credentials, or environment configs into auto-generated source code.
 
-## 14. Mô hình trung gian và các giai đoạn chuyển đổi
+## 14. Intermediate Models and Transformation Stages
 
-Với DSL lớn hoặc nhiều target, chuyển trực tiếp từ source model sang text có thể làm mapping rule phức tạp. Một mô hình trung gian (intermediate model) giúp tách các quyết định.
+For large DSLs or multiple targets, translating directly from source model to text can make mapping rules complex. An intermediate model helps separate decisions.
 
-Ví dụ:
+Example:
 
 ~~~text
 Domain Entity
@@ -946,51 +946,51 @@ Java Target Model
 Java Text Generator
 ~~~
 
-### 14.1. Target-neutral model
+### 14.1. Target-Neutral Model
 
-Mô hình trung gian độc lập nền tảng có thể chuẩn hóa:
+A platform-independent intermediate model can normalize:
 
-- Kiểu dữ liệu.
+- Data types.
 - Visibility.
-- Quan hệ.
-- Method signature.
-- Validation rule.
+- Relationships.
+- Method signatures.
+- Validation rules.
 - Metadata.
-- Source trace.
+- Source traces.
 
-Nó có thể biểu diễn một class, field hoặc operation ở mức khái niệm mà chưa chứa cú pháp Java cụ thể.
+It can represent a class, field, or operation at a conceptual level without yet containing specific Java syntax.
 
-### 14.2. Target-specific model
+### 14.2. Target-Specific Model
 
-Bước target-specific quyết định chi tiết:
+The target-specific step decides details:
 
-- Class hay record.
-- Primitive hay wrapper.
-- Annotation cụ thể.
-- Package và import.
-- Cách sinh method.
-- Cách thể hiện nullability.
-- Runtime helper nào được sử dụng.
+- Class or record.
+- Primitive or wrapper.
+- Specific annotations.
+- Packages and imports.
+- How methods are generated.
+- How nullability is represented.
+- Which runtime helpers are used.
 
-Nếu hỗ trợ Java và TypeScript, mỗi target có thể có transformer riêng dùng chung source model và target-neutral model.
+If supporting Java and TypeScript, each target can have its own transformer sharing the source model and target-neutral model.
 
-### 14.3. Khi nào cần mô hình trung gian?
+### 14.3. When Is an Intermediate Model Needed?
 
-Phù hợp khi:
+Suitable when:
 
-- Có nhiều ngôn ngữ đích.
-- Mapping có nhiều quy tắc phụ thuộc lẫn nhau.
-- Cần tối ưu hoặc chuẩn hóa mô hình trước khi render.
-- Cần phân tích phụ thuộc và phát hiện xung đột.
-- Cần kiểm thử transformation riêng với template.
+- There are multiple target languages.
+- Mappings have many interdependent rules.
+- Model optimization or normalization is needed before rendering.
+- Dependency analysis and collision detection are required.
+- Transformations need to be tested separately from templates.
 
-Với DSL nhỏ chỉ sinh một file cấu hình đơn giản, một bước mapping trực tiếp có thể đủ. Không nên tạo nhiều tầng chỉ để tăng số lượng abstraction.
+For a small DSL generating only a simple config file, a direct mapping step may suffice. Do not introduce multiple layers just to increase abstraction count.
 
-## 15. Template-based code generation
+## 15. Template-Based Code Generation
 
-Một cách phổ biến để sinh mã là dùng template. Template chứa cấu trúc văn bản đích và các điểm chèn dữ liệu từ mô hình.
+A common way to generate code is using templates. A template contains target text structure and insertion points for data from the model.
 
-Ví dụ template Java class:
+Example Java class template:
 
 ~~~text
 public class {{className}} {
@@ -1000,7 +1000,7 @@ public class {{className}} {
 }
 ~~~
 
-Với entity Customer, template có thể tạo:
+With the Customer entity, the template can produce:
 
 ~~~java
 public class Customer {
@@ -1009,9 +1009,9 @@ public class Customer {
 }
 ~~~
 
-### 15.1. Tách dữ liệu khỏi template
+### 15.1. Separating Data from Templates
 
-Template nên nhận một context đã được chuẩn bị:
+Templates should receive a prepared context:
 
 ~~~text
 ClassTemplateContext
@@ -1023,23 +1023,23 @@ ClassTemplateContext
   annotations
 ~~~
 
-Không nên để template tự phân giải tên, tra cứu symbol table hoặc quyết định chính sách kiểu phức tạp. Những công việc đó thuộc mapping layer.
+Do not let templates resolve names, query the symbol table, or decide complex type policies. Those tasks belong to the mapping layer.
 
-### 15.2. Template lặp và điều kiện
+### 15.2. Template Loops and Conditionals
 
-Template engine thường hỗ trợ:
+Template engines typically support:
 
-- Lặp qua danh sách property.
-- Điều kiện có annotation.
-- Chèn import.
-- Render method.
-- Include template con.
+- Iterating over property lists.
+- Conditionals for annotations.
+- Inserting imports.
+- Rendering methods.
+- Including sub-templates.
 
-Ví dụ, property có default value mới sinh initializer. Property không nullable có thể sinh validation. Template nên giữ logic trình bày vừa đủ; các quyết định ngữ nghĩa cần được giải quyết trước.
+For example, only properties with default values generate initializers. Non-nullable properties can generate validation. Templates should retain just enough presentation logic; semantic decisions must be resolved beforehand.
 
-### 15.3. Template con và tái sử dụng
+### 15.3. Sub-Templates and Reuse
 
-Có thể tách template:
+Templates can be split:
 
 ~~~text
 templates/
@@ -1052,11 +1052,11 @@ templates/
     validation
 ~~~
 
-Việc tái sử dụng giúp mọi class có cùng định dạng. Tuy nhiên, template quá nhỏ và lồng quá nhiều tầng có thể làm luồng sinh mã khó theo dõi. Nên chia theo cấu trúc có ý nghĩa.
+Reuse keeps all classes consistently formatted. However, overly granular templates nested too deeply can make code generation flow hard to trace. Split along meaningful structural lines.
 
-### 15.4. Escape đầu ra
+### 15.4. Output Escaping
 
-Dữ liệu được chèn vào template phải được escape theo ngữ cảnh đích:
+Data inserted into templates must be escaped according to the target context:
 
 - Java string literal.
 - SQL string literal.
@@ -1064,13 +1064,13 @@ Dữ liệu được chèn vào template phải được escape theo ngữ cản
 - XML attribute.
 - HTML text.
 
-Một hàm escape dùng cho Java không thể mặc nhiên dùng cho SQL hoặc HTML. Cần serializer riêng cho từng target và từng ngữ cảnh.
+An escape function meant for Java cannot blindly be used for SQL or HTML. Dedicated serializers are needed for each target and context.
 
-## 16. Sinh mã bằng visitor hoặc transformer
+## 16. Code Generation Using Visitors or Transformers
 
-Thay vì template trực tiếp, generator có thể duyệt mô hình bằng visitor hoặc transformer.
+Instead of direct templates, a generator can traverse the model using visitors or transformers.
 
-Ví dụ, mỗi loại node có một phương thức:
+For example, each node type has a method:
 
 ~~~java
 interface ModelVisitor<R> {
@@ -1081,48 +1081,48 @@ interface ModelVisitor<R> {
 }
 ~~~
 
-Generator triển khai visitor để tạo target element tương ứng.
+The generator implements the visitor to create corresponding target elements.
 
-### 16.1. Visitor
+### 16.1. Visitors
 
-Visitor phù hợp khi tập loại node ổn định và có nhiều phép xử lý khác nhau trên cùng mô hình, chẳng hạn sinh Java, tạo tài liệu và tính dependency.
+Visitors fit well when the set of node kinds is stable and there are multiple different operations over the same model, such as generating Java, producing documentation, and computing dependencies.
 
-Ưu điểm:
+Advantages:
 
-- Tách logic theo loại node.
-- Dễ bổ sung phép xử lý mới.
-- Có thể kiểm soát thứ tự duyệt.
+- Separates logic by node kind.
+- Easy to add new operations.
+- Traversal order can be controlled.
 
-Hạn chế là khi thêm loại node mới, nhiều visitor có thể phải được cập nhật.
+A limitation is that when adding a new node kind, many visitors may have to be updated.
 
-### 16.2. Transformer
+### 16.2. Transformers
 
-Transformer có thể chuyển một node hoặc toàn bộ mô hình thành cấu trúc khác. Ví dụ EntityTransformer tạo ClassModel; PropertyTransformer tạo FieldModel.
+A transformer can convert one node or an entire model into another structure. For instance, EntityTransformer produces ClassModel; PropertyTransformer produces FieldModel.
 
-Transformer hữu ích khi muốn kiểm thử mapping riêng mà không cần render văn bản.
+Transformers are useful when wanting to test mappings independently without rendering text.
 
-### 16.3. Kết hợp mapping và template
+### 16.3. Combining Mapping and Templates
 
-Một kiến trúc thường hiệu quả:
+An often effective architecture:
 
-1. Visitor đọc source model.
-2. Mapping rule tạo target model hoặc template context.
-3. Template engine render target model thành text.
-4. File writer ghi output vào thư mục sinh mã.
+1. Visitor reads the source model.
+2. Mapping rules create the target model or template context.
+3. Template engine renders the target model into text.
+4. File writer writes output to the generated code directory.
 
-Cách chia này giúp template tập trung vào định dạng và mapping tập trung vào ngữ nghĩa.
+This separation lets templates focus on formatting and mapping focus on semantics.
 
-## 17. Traceability: truy vết từ mã về mô hình
+## 17. Traceability: Tracing Back from Code to Model
 
-Khi generator tạo hàng trăm tệp, người dùng cần biết một class, field hoặc đoạn mã đến từ phần nào trong DSL. **Traceability** là khả năng giữ liên kết giữa phần tử nguồn và đầu ra được sinh.
+When a generator produces hundreds of files, users need to know which part of the DSL a class, field, or code snippet originated from. **Traceability** is the ability to maintain links between source elements and generated output.
 
-Ví dụ, field Java:
+For example, the Java field:
 
 ~~~java
 private BigDecimal total;
 ~~~
 
-có thể bắt nguồn từ:
+may originate from:
 
 ~~~text
 entity Order {
@@ -1130,7 +1130,7 @@ entity Order {
 }
 ~~~
 
-Generator có thể ghi lại:
+The generator can record:
 
 ~~~text
 GeneratedElement:
@@ -1141,18 +1141,18 @@ GeneratedElement:
   sourceElement = Property(Order.total)
 ~~~
 
-### 17.1. Lợi ích
+### 17.1. Benefits
 
-- Điều hướng từ mã sinh về khai báo DSL.
-- Giải thích vì sao một trường xuất hiện.
-- Hỗ trợ diagnostics ở đúng nguồn.
-- Phục vụ refactoring.
-- Giúp người dùng không chỉnh sửa nhầm vùng được sinh.
-- Hỗ trợ kiểm tra thay đổi sau khi mô hình cập nhật.
+- Navigating from generated code back to DSL declarations.
+- Explaining why a field exists.
+- Supporting diagnostics at the exact source.
+- Assisting refactoring.
+- Helping users avoid mistakenly editing generated regions.
+- Assisting change inspection after model updates.
 
-### 17.2. Source map và metadata
+### 17.2. Source Maps and Metadata
 
-Có thể tạo source map hoặc file metadata riêng:
+A source map or separate metadata file can be created:
 
 ~~~json
 {
@@ -1170,17 +1170,17 @@ Có thể tạo source map hoặc file metadata riêng:
 }
 ~~~
 
-Không nhất thiết phải xuất source map cho mọi generator. Với DSL dùng trong editor hoặc cần debug mã sinh, traceability có giá trị lớn.
+Emitting a source map is not necessary for every generator. For DSLs used in editors or requiring debugging of generated code, traceability holds high value.
 
-### 17.3. Giữ source location qua các bước trung gian
+### 17.3. Preserving Source Locations Through Intermediate Steps
 
-Nếu source model chuyển thành nhiều target model, mỗi target element nên giữ nguồn gốc hoặc tập nguồn gốc. Nếu một dòng mã được tạo từ nhiều constraint, trace có thể trỏ đến nhiều phần tử nguồn.
+If the source model converts through multiple target models, each target element should retain its origin or set of origins. If a line of code is generated from multiple constraints, the trace can point to multiple source elements.
 
-## 18. Tổ chức file và quản lý đầu ra
+## 18. File Organization and Output Management
 
-Generator cần quy định file nào được tạo và đường dẫn của chúng.
+The generator must specify which files are created and their paths.
 
-Ví dụ:
+Example:
 
 ~~~text
 generated/
@@ -1195,42 +1195,42 @@ generated/
     generation-map.json
 ~~~
 
-### 18.1. Một phần tử, một file hay nhiều phần tử, một file?
+### 18.1. One Element per File or Multiple Elements per File?
 
-Với Java, thường một public top-level class nằm trong file cùng tên. Với SQL, nhiều bảng có thể được sinh vào một hoặc nhiều migration file. Với TypeScript, có thể gom nhiều type vào một module.
+In Java, typically one public top-level class resides in a file of the same name. In SQL, multiple tables can be generated into one or more migration files. In TypeScript, multiple types can be grouped into one module.
 
-Chính sách cần phụ thuộc ngôn ngữ đích và convention của dự án.
+The policy must depend on the target language and project conventions.
 
-### 18.2. Đường dẫn xác định
+### 18.2. Deterministic Paths
 
-Đường dẫn nên được tính từ namespace, package và cấu hình output root. Không nên phụ thuộc thư mục hiện tại của tiến trình hoặc đường dẫn tuyệt đối trên máy phát triển.
+Paths should be derived from namespaces, packages, and output root configuration. They should not depend on the process's current working directory or absolute paths on a developer's machine.
 
-### 18.3. Tạo thư mục và ghi file an toàn
+### 18.3. Directory Creation and Safe File Writing
 
-File writer cần:
+The file writer needs to:
 
-- Tạo thư mục cha khi cần.
-- Ghi encoding thống nhất, thường là UTF-8.
-- Dùng newline ổn định nếu yêu cầu tái lập.
-- Tránh ghi file một phần khi quá trình render thất bại.
-- Chỉ ghi những file thuộc quyền quản lý của generator.
-- Phát hiện xung đột đường dẫn.
+- Create parent directories when needed.
+- Write using consistent encoding, typically UTF-8.
+- Use stable newlines if reproducibility is required.
+- Avoid writing partial files when rendering fails.
+- Write only files under the generator's ownership.
+- Detect path collisions.
 
-Có thể ghi vào file tạm rồi thay thế file đích sau khi ghi thành công để tránh đầu ra bị hỏng nếu tiến trình dừng giữa chừng.
+Writing to a temporary file and replacing the target file upon completion avoids corrupted outputs if the process stops mid-way.
 
-### 18.4. Manifest đầu ra
+### 18.4. Output Manifest
 
-Generator có thể lưu manifest liệt kê các file do lần sinh mã trước tạo ra. Manifest giúp nhận diện file cũ cần cập nhật hoặc xóa khi phần tử nguồn đã bị loại bỏ.
+The generator can store a manifest listing files created by the previous generation pass. The manifest helps identify stale files needing updates or deletion when source elements are removed.
 
-Không nên xóa mọi file trong thư mục output nếu người dùng có thể đặt file thủ công ở đó. Cần giới hạn thao tác vào các file đã được generator ghi nhận.
+Do not delete all files in the output directory if users might place manual files there. Restrict operations to files recorded by the generator.
 
-## 19. Tái sinh mã và bảo vệ phần mã thủ công
+## 19. Code Regeneration and Protecting Handwritten Code
 
-Một thách thức lớn là người dùng có thể chỉnh sửa mã sinh ra. Khi mô hình thay đổi, generator cần chạy lại. Nếu ghi đè toàn bộ file, các chỉnh sửa thủ công có thể bị mất.
+A major challenge is that users may edit generated code. When the model changes, the generator needs to re-run. If the entire file is overwritten, manual edits can be lost.
 
-### 19.1. Generated code và handwritten code
+### 19.1. Generated Code and Handwritten Code
 
-Có thể chia rõ:
+They can be cleanly separated:
 
 ~~~text
 src/
@@ -1243,17 +1243,17 @@ src/
       OrderService.java
 ~~~
 
-Generator sở hữu thư mục generated; mã thủ công nằm ở custom. Đây là cách đơn giản và an toàn.
+The generator owns the generated directory; handwritten code resides in custom. This is simple and safe.
 
-### 19.2. Partial class hoặc extension
+### 19.2. Partial Classes or Extensions
 
-Một số ngôn ngữ hỗ trợ partial class hoặc extension method. Có thể sinh phần cấu trúc và để người dùng mở rộng ở file riêng.
+Some languages support partial classes or extension methods. Structural parts can be generated while letting users extend them in separate files.
 
-Java không có partial class theo nghĩa của C#, nhưng có thể dùng composition, subclass, interface hoặc helper class để mở rộng.
+Java does not have partial classes in the C# sense, but can use composition, subclasses, interfaces, or helper classes for extension.
 
-### 19.3. Protected region
+### 19.3. Protected Regions
 
-Một số generator dùng marker cho vùng người dùng được phép sửa:
+Some generators use markers for regions users are permitted to edit:
 
 ~~~java
 // <user-code id="custom-methods">
@@ -1263,72 +1263,72 @@ public void customOperation() {
 // </user-code>
 ~~~
 
-Khi tái sinh, generator cố giữ nội dung giữa các marker. Cách này cần xử lý cẩn thận nếu marker bị xóa, trùng hoặc lồng nhau. Nếu không thể ghép an toàn, nên báo xung đột thay vì âm thầm bỏ nội dung.
+Upon regeneration, the generator attempts to preserve content between markers. This approach needs careful handling if markers are deleted, duplicated, or nested. If a safe merge is not possible, report a conflict rather than silently discarding content.
 
-### 19.4. Không sửa trực tiếp file sinh nếu có thể tránh
+### 19.4. Avoid Editing Generated Files Directly If Possible
 
-Một quy ước hữu ích là coi mã sinh là đầu ra có thể tái tạo. Tùy chỉnh nên đặt trong extension point được hỗ trợ. Điều này giúp generator chạy lại mà không làm mất thay đổi.
+A helpful convention is treating generated code as reproducible output. Customizations should be placed in supported extension points. This enables re-running the generator without losing changes.
 
-## 20. Sinh mã gia tăng và hiệu năng
+## 20. Incremental Code Generation and Performance
 
-Với mô hình lớn, sinh lại toàn bộ đầu ra sau mỗi thay đổi có thể tốn thời gian. Incremental generation chỉ cập nhật những phần bị ảnh hưởng.
+For large models, regenerating all outputs after every change can be time-consuming. Incremental generation only updates affected parts.
 
-### 20.1. Theo dõi dependency
+### 20.1. Tracking Dependencies
 
-Nếu Order tham chiếu Customer, thay đổi kiểu CustomerId có thể ảnh hưởng cả Customer và Order. Generator cần biết dependency để xác định file nào phải sinh lại.
+If Order references Customer, changing the CustomerId type may affect both Customer and Order. The generator needs to know dependencies to determine which files must be regenerated.
 
-### 20.2. Hash nội dung hoặc fingerprint
+### 20.2. Content Hashing or Fingerprinting
 
-Có thể tính fingerprint từ:
+A fingerprint can be computed from:
 
-- Phần tử nguồn.
-- Các phần tử phụ thuộc.
-- Cấu hình target.
-- Phiên bản generator.
-- Phiên bản template.
+- Source element.
+- Dependent elements.
+- Target configuration.
+- Generator version.
+- Template version.
 
-Nếu fingerprint không đổi, file có thể được giữ nguyên.
+If the fingerprint has not changed, the file can be kept as is.
 
-Không nên chỉ hash văn bản của một entity nếu output còn phụ thuộc vào mapping rule hoặc template dùng chung. Thay đổi template có thể yêu cầu sinh lại nhiều file dù mô hình không đổi.
+Do not hash only the text of a single entity if output also depends on mapping rules or shared templates. A template change may require regenerating many files even when the model has not changed.
 
-### 20.3. Xóa đầu ra lỗi thời
+### 20.3. Removing Stale Outputs
 
-Nếu một entity bị xóa khỏi mô hình, file tương ứng có thể trở thành stale. Manifest giúp biết file nào do generator sở hữu và có thể xóa.
+If an entity is removed from the model, the corresponding file may become stale. The manifest helps know which files are owned by the generator and safe to remove.
 
-Cần cân nhắc chế độ dry run để hiển thị danh sách file sẽ tạo, cập nhật hoặc xóa trước khi thực hiện.
+Consider a dry-run mode to display the list of files to be created, updated, or deleted before executing.
 
-### 20.4. Tính xác định và incremental generation
+### 20.4. Determinism and Incremental Generation
 
-Incremental generation phải tạo kết quả giống full generation. Đây là điều kiện quan trọng: chạy gia tăng nhiều lần không được tạo ra đầu ra khác với việc sinh lại toàn bộ từ cùng mô hình cuối cùng.
+Incremental generation must produce the exact same result as full generation. This is a critical requirement: running incrementally multiple times must not yield different output from regenerating everything from the same final model.
 
-## 21. Xử lý lỗi trong quá trình ánh xạ
+## 21. Error Handling During Mapping
 
-Không phải mô hình hợp lệ nào cũng có thể biểu diễn bằng mọi target. Generator cần phát hiện trường hợp không hỗ trợ và giải thích rõ.
+Not every valid model can be represented in every target. The generator needs to detect unsupported cases and explain them clearly.
 
-Ví dụ:
+Examples:
 
-- Mô hình có đa kế thừa nhưng target class chỉ hỗ trợ đơn kế thừa.
-- Kiểu miền không có mapping.
-- Hai tên property trùng sau chuẩn hóa.
-- Quan hệ có multiplicity không thể biểu diễn trực tiếp.
-- Biểu thức DSL không có chuyển đổi tương đương ở target.
-- Target version không hỗ trợ cú pháp cần sinh.
-- Package hoặc đường dẫn đầu ra bị xung đột.
+- The model has multiple inheritance, while target classes only support single inheritance.
+- A domain type has no mapping.
+- Two property names collide after normalization.
+- A relationship has a multiplicity that cannot be directly represented.
+- A DSL expression has no equivalent conversion in the target.
+- The target version does not support required syntax.
+- Package or output path collisions occur.
 
-### 21.1. Phân biệt lỗi mô hình và lỗi mapping
+### 21.1. Distinguishing Model Errors and Mapping Errors
 
-- **Model error:** mô hình vi phạm quy tắc DSL, chẳng hạn tham chiếu kiểu không tồn tại.
-- **Mapping error:** mô hình hợp lệ nhưng target profile không biết cách biểu diễn.
-- **Rendering error:** mapping đã tạo target model nhưng template hoặc file writer thất bại.
-- **Target compilation error:** mã đã sinh nhưng compiler đích từ chối.
+- **Model error:** the model violates DSL rules, such as referencing a non-existent type.
+- **Mapping error:** the model is valid, yet the target profile does not know how to represent it.
+- **Rendering error:** mapping created a target model, yet the template or file writer failed.
+- **Target compilation error:** code was generated, yet the target compiler rejects it.
 
-Phân biệt các loại lỗi giúp xác định nơi cần sửa. Không nên báo mọi trường hợp thành một lỗi chung “Code generation failed”.
+Distinguishing these error categories helps pinpoint where fixes are needed. Do not report all cases as a generic “Code generation failed” error.
 
-### 21.2. Diagnostics có source trace
+### 21.2. Diagnostics with Source Trace
 
-Nếu mapping không hỗ trợ một quan hệ, diagnostic nên trỏ về khai báo quan hệ trong DSL, không chỉ chỉ ra file Java chưa được sinh.
+If mapping does not support a relationship, the diagnostic should point to the relationship declaration in the DSL, not merely to the ungenerated Java file.
 
-Ví dụ:
+Example:
 
 ~~~text
 Cannot map multiple inheritance to the selected Java target.
@@ -1337,23 +1337,23 @@ Source: account.dsl, line 18
 Target profile: java-single-inheritance
 ~~~
 
-### 21.3. Không tạo đầu ra nửa chừng
+### 21.3. Avoid Producing Partial Output
 
-Nếu một mapping rule thiết yếu thất bại, generator nên xác định chính sách transaction: dừng toàn bộ, giữ file cũ hay chỉ xuất những phần độc lập. Với code generation cho build, thường nên tránh cập nhật một phần không nhất quán mà không thông báo.
+If an essential mapping rule fails, the generator should define a transaction policy: abort completely, keep old files, or emit only independent parts. For build-time code generation, inconsistent partial updates without notice should generally be avoided.
 
-## 22. Kiểm thử mapping và mã được sinh
+## 22. Testing Mappings and Generated Code
 
-Kiểm thử code generation có nhiều lớp. Mục tiêu là bảo đảm mapping đúng ý nghĩa và đầu ra có thể sử dụng.
+Testing code generation involves multiple layers. The goal is to ensure mappings preserve meaning and outputs are usable.
 
-### 22.1. Unit test cho mapping rule
+### 22.1. Unit Tests for Mapping Rules
 
-Kiểm tra một source element tạo target model mong đợi.
+Verify that a source element produces the expected target model.
 
-Ví dụ, Entity Customer có ba property phải tạo ClassModel với ba field, kiểu và visibility phù hợp.
+For example, Entity Customer with three properties must yield a ClassModel with three fields of appropriate types and visibility.
 
-### 22.2. Golden file hoặc snapshot test
+### 22.2. Golden File or Snapshot Tests
 
-Có thể lưu đầu ra kỳ vọng:
+Expected outputs can be saved:
 
 ~~~text
 Expected:
@@ -1363,53 +1363,53 @@ Actual:
 Customer.java
 ~~~
 
-Test so sánh nội dung sinh với file chuẩn. Khi thay đổi định dạng hoặc mapping có chủ ý, cập nhật golden file cùng giải thích.
+Tests compare generated content against reference files. When formatting or mappings intentionally change, update golden files along with explanations.
 
-Snapshot test hữu ích nhưng không thay thế kiểm tra ngữ nghĩa. Một file có thể giống snapshot mà vẫn chứa lỗi kiểu do mapping rule sai trong trường hợp khác.
+Snapshot tests are useful, but do not replace semantic checks. A file can match a snapshot while still containing type errors caused by faulty mapping rules in other cases.
 
-### 22.3. Compile test
+### 22.3. Compile Tests
 
-Đưa mã sinh vào compiler của target. Với Java, có thể biên dịch đầu ra trong một fixture project cùng dependency cần thiết.
+Feed generated code into the target compiler. With Java, output can be compiled in a fixture project with required dependencies.
 
-Compile test phát hiện:
+Compile tests catch:
 
-- Import thiếu.
-- Tên không hợp lệ.
-- Kiểu không tồn tại.
-- Method signature sai.
-- Cú pháp không phù hợp target version.
+- Missing imports.
+- Invalid names.
+- Non-existent types.
+- Wrong method signatures.
+- Syntax incompatible with the target version.
 
-### 22.4. Runtime test
+### 22.4. Runtime Tests
 
-Một số semantics chỉ có thể kiểm tra khi chạy. Ví dụ, quan hệ hai chiều phải được đồng bộ; validation phải từ chối dữ liệu không hợp lệ; serialization phải giữ đúng tên và giá trị.
+Some semantics can only be verified at runtime. For example, bidirectional relationships must stay synchronized; validation must reject invalid data; serialization must preserve names and values.
 
-### 22.5. Kiểm thử tính xác định
+### 22.5. Determinism Testing
 
-Chạy generator hai lần với cùng input và cấu hình. So sánh tập file và nội dung. Nếu có khác biệt, xác định xem đó là thay đổi có chủ ý hay phụ thuộc không ổn định.
+Run the generator twice with the same inputs and configuration. Compare the file sets and contents. If differences appear, determine whether they are intentional changes or unstable dependencies.
 
-### 22.6. Kiểm thử thay đổi mô hình
+### 22.6. Testing Model Changes
 
-Thử thêm, sửa và xóa phần tử:
+Test adding, modifying, and removing elements:
 
-- Thêm property.
-- Đổi kiểu.
-- Đổi tên entity.
-- Thay multiplicity.
-- Thay default.
-- Xóa enum value.
-- Di chuyển entity sang namespace khác.
+- Adding a property.
+- Changing a type.
+- Renaming an entity.
+- Changing multiplicity.
+- Changing defaults.
+- Removing an enum value.
+- Moving an entity to another namespace.
 
-Kiểm tra file cập nhật đúng, dependency được tái sinh và mã thủ công không bị ghi đè.
+Verify files update properly, dependencies regenerate, and handwritten code is not overwritten.
 
-## 23. Quản lý phiên bản mapping và khả năng tương thích
+## 23. Mapping Versioning and Compatibility
 
-Mapping rule là một phần của ngữ nghĩa DSL. Thay đổi mapping có thể làm thay đổi mã sinh ngay cả khi source model không đổi.
+Mapping rules are part of DSL semantics. Changing mappings can alter generated code even when the source model has not changed.
 
-Ví dụ, phiên bản generator trước ánh xạ Decimal sang double; phiên bản sau chuyển sang BigDecimal. Đây là thay đổi có thể ảnh hưởng API, serialization và phép toán.
+For example, a previous generator version mapped Decimal to double; a later version switches to BigDecimal. This is a change that can affect APIs, serialization, and operations.
 
-### 23.1. Version target profile
+### 23.1. Target Profile Versioning
 
-Có thể định nghĩa profile:
+Profiles can be defined:
 
 ~~~text
 target java {
@@ -1418,35 +1418,35 @@ target java {
 }
 ~~~
 
-Profile xác định các chính sách kiểu, class, nullability, annotation và runtime dependency.
+Profiles specify type policies, classes, nullability, annotations, and runtime dependencies.
 
-### 23.2. Semantic versioning cho generator
+### 23.2. Semantic Versioning for Generators
 
-Nếu generator là công cụ được nhiều dự án dùng, có thể quản lý version:
+If a generator is a tool used across multiple projects, versions can be managed as:
 
-- Patch: sửa lỗi không làm thay đổi hợp đồng đầu ra ngoài ý muốn.
-- Minor: thêm mapping hoặc tùy chọn tương thích.
-- Major: thay đổi output contract hoặc semantics.
+- Patch: bug fixes that do not unintentionally alter the output contract.
+- Minor: adding compatible mappings or options.
+- Major: changing output contract or semantics.
 
-Quy tắc cụ thể phụ thuộc dự án, nhưng người dùng cần biết vì sao cùng một DSL tạo ra mã khác sau khi nâng cấp generator.
+Specific rules depend on the project, yet users need to know why the same DSL generates different code after a generator upgrade.
 
-### 23.3. Migration và diff
+### 23.3. Migration and Diffs
 
-Khi mapping thay đổi, generator có thể cung cấp diff hoặc báo cáo:
+When mappings change, the generator can provide diffs or reports:
 
-- Kiểu field thay đổi.
-- Tên method thay đổi.
-- Annotation được thêm hoặc bỏ.
-- File mới hoặc bị xóa.
-- Dependency runtime thay đổi.
+- Changed field types.
+- Changed method names.
+- Added or removed annotations.
+- New or deleted files.
+- Changed runtime dependencies.
 
-Báo cáo giúp người dùng đánh giá tác động trước khi cập nhật mã nguồn.
+Reports help users evaluate impact before updating source code.
 
-## 24. Ví dụ triển khai mapping Entity sang Java
+## 24. Example: Implementing Entity-to-Java Mapping
 
-Một cách tổ chức đơn giản là tách source model, mapping context và renderer.
+A simple organization separates source model, mapping context, and renderer.
 
-Mô hình giả định:
+Hypothetical model:
 
 ~~~text
 entity Customer {
@@ -1456,7 +1456,7 @@ entity Customer {
 }
 ~~~
 
-Một số kiểu dữ liệu Java:
+Some Java data types:
 
 ~~~java
 record PropertyModel(
@@ -1488,7 +1488,7 @@ record JavaClass(
 ) {}
 ~~~
 
-Mapping function minh họa:
+Illustrative mapping function:
 
 ~~~java
 JavaClass mapEntity(EntityModel entity, TypeMapper typeMapper) {
@@ -1540,130 +1540,130 @@ String render(JavaClass model) {
 }
 ~~~
 
-Ví dụ này chỉ minh họa ranh giới giữa mapping và rendering. Một generator dùng thực tế cần xử lý escaping, import, generic type, nullability, source trace, constructor, accessor, annotation, lỗi mapping và định dạng mã.
+This example merely illustrates the boundary between mapping and rendering. A production generator must handle escaping, imports, generic types, nullability, source traces, constructors, accessors, annotations, mapping errors, and code formatting.
 
-### 24.1. Không dùng chuỗi thô cho mọi kiểu
+### 24.1. Do Not Use Raw Strings for Everything
 
-Trong ví dụ đơn giản, defaultExpression là chuỗi. Một implementation đầy đủ nên giữ biểu thức dưới dạng AST hoặc ValueSpecification có kiểu. Khi render, target expression generator mới chuyển node đó thành cú pháp Java hợp lệ.
+In the simple example, defaultExpression is a string. A complete implementation should preserve expressions as typed ASTs or ValueSpecifications. During rendering, a target expression generator converts that node into valid Java syntax.
 
-Điều này tránh việc chèn trực tiếp một đoạn DSL vào Java dù hai ngôn ngữ có cú pháp khác nhau.
+This avoids directly inserting a DSL snippet into Java even though the two languages have different syntaxes.
 
-### 24.2. Kiểm tra trước khi ghi file
+### 24.2. Validate Before Writing Files
 
-Trước khi ghi output, có thể xác minh:
+Before writing output, verify:
 
-- Tên class và field hợp lệ.
-- Không có tên trùng sau chuẩn hóa.
-- Kiểu đích đã được ánh xạ.
-- Import và package không xung đột.
-- Mọi biểu thức đều có renderer.
-- Target version hỗ trợ cú pháp được chọn.
+- Class and field names are valid.
+- No duplicate names exist after normalization.
+- Target types have been mapped.
+- Imports and packages do not conflict.
+- Every expression has a renderer.
+- The target version supports the chosen syntax.
 
-Nếu có lỗi, diagnostic nên chỉ về source model và không để lại một tập file nửa hoàn chỉnh.
+If errors occur, diagnostics should point to the source model and leave no half-finished file set behind.
 
-## 25. Các chiến lược ánh xạ phổ biến
+## 25. Common Mapping Strategies
 
-Không có một chiến lược duy nhất phù hợp cho mọi DSL. Một số hướng thường gặp:
+No single strategy fits every DSL. Several common approaches:
 
-### 25.1. Direct mapping
+### 25.1. Direct Mapping
 
-Chuyển trực tiếp source model thành text. Phù hợp với DSL nhỏ, một target và mapping đơn giản.
+Converts source model directly to text. Suitable for small DSLs, single targets, and simple mappings.
 
-Ưu điểm là ít tầng và dễ bắt đầu. Hạn chế là logic có thể bị trộn với template khi DSL lớn dần.
+Advantages are fewer layers and ease of starting. Limitation is that logic can become mixed with templates as the DSL grows.
 
-### 25.2. Model-to-model rồi model-to-text
+### 25.2. Model-to-Model Then Model-to-Text
 
-Chuyển source model thành target model trước, sau đó render text. Phù hợp với mapping phức tạp hoặc nhiều target.
+Converts the source model into a target model first, then renders text. Suitable for complex mappings or multiple targets.
 
-Ưu điểm là có thể kiểm tra target model độc lập. Hạn chế là cần thêm abstraction và quy tắc chuyển đổi.
+Advantage is that the target model can be tested independently. Limitation is requiring extra abstractions and transformation rules.
 
-### 25.3. Template-driven
+### 25.3. Template-Driven
 
-Dùng template để mô tả cấu trúc đầu ra. Phù hợp khi mã đích chủ yếu là văn bản có cấu trúc và template engine hỗ trợ lặp, điều kiện.
+Uses templates to describe output structure. Suitable when target code is mainly structured text and the template engine supports loops and conditionals.
 
-Cần giữ logic ngữ nghĩa trong mapping layer để template không trở thành nơi chứa mọi quyết định.
+Keep semantic logic in the mapping layer so templates do not become the repository for every decision.
 
-### 25.4. Visitor-based
+### 25.4. Visitor-Based
 
-Duyệt mô hình và tạo output theo từng loại node. Phù hợp với generator có nhiều loại phần tử và cần kiểm soát logic.
+Traverses the model and produces output per node kind. Suitable for generators with many element kinds needing logic control.
 
-Có thể kết hợp visitor với target model và template.
+Can be combined with target models and templates.
 
-### 25.5. Rule-based mapping
+### 25.5. Rule-Based Mapping
 
-Định nghĩa tập quy tắc có điều kiện, có thể cấu hình theo target profile. Phù hợp khi người dùng cần tùy chỉnh mapping hoặc hỗ trợ nhiều nền tảng.
+Defines conditional rule sets configurable per target profile. Suitable when users need customizable mappings or multi-platform support.
 
-Cần tránh để rule chồng lấn hoặc có thứ tự không rõ ràng. Khi hai rule cùng áp dụng cho một phần tử, generator phải có quy tắc ưu tiên hoặc báo xung đột.
+Avoid overlapping rules or ambiguous ordering. When two rules apply to the same element, the generator must have precedence rules or report a conflict.
 
-## 26. Những lỗi thiết kế thường gặp
+## 26. Common Design Mistakes
 
-**Sinh mã trực tiếp từ chuỗi token.** Cách này bỏ qua thông tin ngữ nghĩa đã được phân giải. Hãy dùng mô hình đã kiểm tra làm đầu vào.
+**Generating code directly from token streams.** This discards resolved semantic information. Use a validated model as input.
 
-**Trộn mapping với template.** Template chứa quá nhiều logic kiểu và phạm vi sẽ khó bảo trì. Hãy chuẩn bị target context hoặc target model trước khi render.
+**Mixing mapping with templates.** Templates containing too much type and scope logic become hard to maintain. Prepare target contexts or target models before rendering.
 
-**Không kiểm tra khả năng biểu diễn của target.** Một mô hình hợp lệ có thể không phù hợp với target cụ thể. Cần phát mapping diagnostic thay vì âm thầm bỏ qua cấu trúc.
+**Not checking target expressiveness.** A valid model may not fit a specific target. Emit mapping diagnostics instead of silently dropping constructs.
 
-**Ánh xạ kiểu quá đơn giản.** Chọn sai primitive, nullability, Decimal hoặc thời gian có thể làm mất ngữ nghĩa. Hãy xây type mapper có chính sách rõ.
+**Overly simplistic type mapping.** Choosing wrong primitives, nullability, Decimal, or temporal types can lose semantics. Build a type mapper with clear policies.
 
-**Không phát hiện tên trùng sau chuẩn hóa.** Hai tên DSL khác nhau có thể trở thành cùng identifier trong target. Cần kiểm tra trước khi ghi file.
+**Not detecting name collisions after normalization.** Two distinct DSL names can become the same identifier in the target. Check before writing files.
 
-**Dựa vào thứ tự khai báo.** Tham chiếu đến phần tử khai báo phía sau vẫn cần được xử lý. Hãy thu thập symbol và dependency trước khi render.
+**Relying on declaration order.** References to elements declared later still need to be handled. Collect symbols and dependencies before rendering.
 
-**Ghi đè mã thủ công.** Nếu generator sở hữu file không rõ ràng, tái sinh có thể làm mất chỉnh sửa. Hãy tách generated code và handwritten code hoặc có cơ chế protected region.
+**Overwriting handwritten code.** If generator file ownership is unclear, regeneration can lose edits. Separate generated code from handwritten code or use protected region mechanisms.
 
-**Đầu ra không xác định.** Timestamp, thứ tự map hoặc đường dẫn máy có thể tạo diff không cần thiết. Hãy ổn định thứ tự và metadata.
+**Non-deterministic output.** Timestamps, map ordering, or machine paths can create unnecessary diffs. Stabilize ordering and metadata.
 
-**Không giữ traceability.** Khi lỗi xuất hiện trong mã sinh, người dùng khó tìm về khai báo nguồn. Hãy giữ source location và liên kết phần tử.
+**Losing traceability.** When errors appear in generated code, users struggle to trace back to source declarations. Retain source locations and element links.
 
-**Chỉ kiểm tra văn bản.** File có thể khớp snapshot nhưng không biên dịch hoặc không giữ semantics. Kết hợp kiểm tra mapping, compile và runtime phù hợp.
+**Testing only text.** Files can match snapshots yet fail to compile or fail to preserve semantics. Combine mapping, compile, and runtime tests appropriately.
 
-## 27. Quy trình thiết kế ánh xạ mô hình sang mã
+## 27. Workflow for Designing Model-to-Code Mapping
 
-Khi xây dựng generator cho DSL, có thể tiến hành theo trình tự:
+When building a generator for a DSL, proceed in sequence:
 
-### Bước 1: Xác định mô hình nguồn
+### Step 1: Define the Source Model
 
-Liệt kê entity, property, type, relation, operation, constraint, workflow và metadata. Xác định ý nghĩa của từng thành phần.
+List entities, properties, types, relations, operations, constraints, workflows, and metadata. Define the meaning of each element.
 
-### Bước 2: Chọn target và hợp đồng đầu ra
+### Step 2: Choose Targets and Output Contract
 
-Chọn ngôn ngữ, phiên bản, runtime dependency, thư mục output và loại file được sinh.
+Choose languages, versions, runtime dependencies, output directories, and generated file kinds.
 
-### Bước 3: Xây bảng ánh xạ
+### Step 3: Build the Mapping Table
 
-Xác định cách chuyển từng loại phần tử, kiểu dữ liệu, quan hệ, nullability, default và constraint. Ghi rõ trường hợp không hỗ trợ.
+Define how each element kind, data type, relationship, nullability, default, and constraint is transformed. Document unsupported cases.
 
-### Bước 4: Xác định quy tắc tên và namespace
+### Step 4: Define Naming and Namespace Rules
 
-Chuẩn hóa class, field, method, package, table và column. Kiểm tra từ khóa dành riêng và xung đột sau chuẩn hóa.
+Normalize classes, fields, methods, packages, tables, and columns. Check reserved keywords and post-normalization collisions.
 
-### Bước 5: Xử lý tham chiếu và dependency
+### Step 5: Handle References and Dependencies
 
-Phân giải toàn bộ kiểu và quan hệ. Tạo đồ thị phụ thuộc, import và thứ tự cần thiết trước khi render.
+Resolve all types and relationships. Build dependency graphs, imports, and required ordering before rendering.
 
-### Bước 6: Chọn kiến trúc transformation
+### Step 6: Choose Transformation Architecture
 
-Quyết định direct mapping, target model, visitor, template hoặc kết hợp các cách. Giữ logic ngữ nghĩa tách khỏi định dạng văn bản.
+Decide on direct mapping, target model, visitor, template, or a combination. Keep semantic logic separate from text formatting.
 
-### Bước 7: Tạo đầu ra có traceability
+### Step 7: Produce Output with Traceability
 
-Giữ source location cho target element, tạo manifest nếu cần và xác định file nào generator sở hữu.
+Retain source locations for target elements, create manifests if needed, and determine which files the generator owns.
 
-### Bước 8: Quản lý tái sinh
+### Step 8: Manage Regeneration
 
-Quy định cách cập nhật, xóa file lỗi thời, bảo vệ mã thủ công và xử lý xung đột.
+Specify how files are updated, stale files removed, handwritten code protected, and conflicts handled.
 
-### Bước 9: Kiểm thử
+### Step 9: Test
 
-Kiểm tra mapping rule, golden output, compile, runtime, tính xác định và các thay đổi mô hình.
+Test mapping rules, golden outputs, compilation, runtime, determinism, and model changes.
 
-### Bước 10: Quản lý phiên bản
+### Step 10: Manage Versioning
 
-Theo dõi phiên bản generator, target profile và mapping contract. Cung cấp diff hoặc migration khi output semantics thay đổi.
+Track generator versions, target profiles, and mapping contracts. Provide diffs or migrations when output semantics change.
 
-## 28. Ví dụ tổng hợp: từ mô hình đơn hàng đến Java và SQL
+## 28. Comprehensive Example: From an Order Model to Java and SQL
 
-Xét mô hình DSL:
+Consider the DSL model:
 
 ~~~text
 namespace sales {
@@ -1691,32 +1691,32 @@ namespace sales {
 }
 ~~~
 
-### 28.1. Phân tích mô hình
+### 28.1. Model Analysis
 
-Trước khi sinh mã, hệ thống cần xác định:
+Before generating code, the system needs to determine:
 
-- OrderStatus là enum hợp lệ.
-- Customer và Order là hai entity.
-- Order.customer tham chiếu đến Customer.
-- total có kiểu Decimal.
-- status có default là PENDING.
-- PositiveTotal tham chiếu đến thuộc tính total.
-- Các thuộc tính required phải được biểu diễn trong target.
+- OrderStatus is a valid enum.
+- Customer and Order are two entities.
+- Order.customer references Customer.
+- total has type Decimal.
+- status has default PENDING.
+- PositiveTotal references the total property.
+- Required properties must be represented in the target.
 
-### 28.2. Ánh xạ sang Java
+### 28.2. Mapping to Java
 
-Một target profile Java có thể chọn:
+A Java target profile may choose:
 
-- Entity thành class.
-- UUID thành java.util.UUID.
-- String thành java.lang.String.
-- Decimal thành java.math.BigDecimal.
-- Enum thành Java enum.
-- Quan hệ customer thành trường Customer.
-- Constraint thành validation method hoặc annotation.
-- Giá trị mặc định status thành initializer.
+- Entity to class.
+- UUID to java.util.UUID.
+- String to java.lang.String.
+- Decimal to java.math.BigDecimal.
+- Enum to Java enum.
+- customer relationship to Customer field.
+- Constraint to validation method or annotation.
+- status default value to initializer.
 
-Java đầu ra giản lược:
+Simplified Java output:
 
 ~~~java
 package com.example.sales;
@@ -1740,11 +1740,11 @@ public class Order {
 }
 ~~~
 
-Đây chỉ là một cách biểu diễn. Nếu total bắt buộc, validation cần kiểm tra null; nếu framework hỗ trợ annotation, generator có thể sinh annotation tương ứng.
+This is only one representation. If total is required, validation must check null; if the framework supports annotations, the generator can emit corresponding annotations.
 
-### 28.3. Ánh xạ sang SQL
+### 28.3. Mapping to SQL
 
-SQL target có thể sinh:
+The SQL target can generate:
 
 ~~~sql
 CREATE TABLE Customer (
@@ -1764,25 +1764,24 @@ CREATE TABLE Orders (
 );
 ~~~
 
-SQL cần chính sách riêng về tên bảng, kiểu UUID, độ chính xác Decimal, tên constraint và cách biểu diễn enum. Không nên lấy nguyên mapping Java rồi suy ra SQL.
+SQL needs its own policies for table names, UUID types, Decimal precision, constraint names, and enum representation. Do not take Java mappings verbatim and extrapolate SQL from them.
 
-### 28.4. Traceability và kiểm tra đầu ra
+### 28.4. Traceability and Output Verification
 
-Mỗi field và constraint trong mã đích nên có thể truy về phần tử nguồn. Sau khi sinh:
+Each field and constraint in the target code should be traceable back to its source element. After generation:
 
-- Kiểm tra file Java biên dịch với dependency đã khai báo.
-- Kiểm tra SQL phù hợp dialect đã chọn.
-- Kiểm tra giá trị default và constraint được giữ.
-- Kiểm tra tên bảng và cột không xung đột.
-- Kiểm tra cùng mô hình và profile tạo ra cùng đầu ra.
+- Verify Java files compile with declared dependencies.
+- Verify SQL conforms to the chosen dialect.
+- Verify default values and constraints are preserved.
+- Verify table and column names do not collide.
+- Verify the same model and profile produce identical output.
 
-Ví dụ này cho thấy một mô hình miền có thể sinh nhiều loại tài nguyên, nhưng mỗi target cần một bộ mapping rule được xác định rõ.
+This example shows that one domain model can generate multiple resource kinds, yet each target requires a clearly defined set of mapping rules.
 
-## 29. Kết luận
+## 29. Conclusion
 
-Ánh xạ mô hình sang mã chuyển các khái niệm và quy tắc của DSL thành cấu trúc trong một ngôn ngữ hoặc nền tảng đích. Một phép ánh xạ tốt phải bảo toàn ngữ nghĩa, tạo mã hợp lệ, nhất quán, tái lập và dễ bảo trì.
+Model-to-code mapping transforms DSL concepts and rules into structures in a target language or platform. A good mapping must preserve semantics, produce valid code, be consistent, reproducible, and maintainable.
 
-Để thực hiện điều đó, cần định nghĩa rõ target contract, mapping rule, type mapping, quy tắc quan hệ, kế thừa, tên, namespace, biểu thức và constraint. Với generator lớn, có thể tách source model, target model và template renderer; traceability giúp liên kết mã sinh với mô hình nguồn; manifest và chính sách tái sinh giúp bảo vệ mã thủ công và cập nhật đầu ra an toàn.
+To achieve that, clearly define the target contract, mapping rules, type mappings, relationship rules, inheritance, naming, namespaces, expressions, and constraints. For large generators, separate source models, target models, and template renderers; traceability links generated code with the source model; manifests and regeneration policies protect handwritten code and safely update outputs.
 
-Hãy xem mapping là một phần của ngữ nghĩa DSL, không chỉ là thao tác định dạng văn bản. Khi mỗi quy tắc được mô tả rõ và kiểm tra độc lập, generator có thể tạo đầu ra ổn định cho nhiều nền tảng mà vẫn giữ ý nghĩa của mô hình miền.
-
+Treat mapping as part of DSL semantics, not merely text formatting. When each rule is clearly described and independently tested, the generator can produce stable output across multiple platforms while preserving the meaning of the domain model.

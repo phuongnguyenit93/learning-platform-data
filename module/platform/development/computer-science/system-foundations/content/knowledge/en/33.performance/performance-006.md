@@ -1,149 +1,149 @@
-# Chi phí cố định, chi phí mỗi đơn vị và lợi ích của xử lý theo lô
+# Fixed Costs, Per-Unit Costs, and the Benefits of Batch Processing
 
-Mỗi lần một hệ thống thực hiện công việc thường phải trả một phần chi phí khởi động hoặc điều phối, dù khối lượng dữ liệu rất nhỏ. Ví dụ, gửi một request qua mạng cần tạo request, đi qua stack giao thức và chờ phản hồi; ghi một bản ghi vào cơ sở dữ liệu có thể cần kiểm tra, tạo transaction và commit; đọc một block có thể cần lập lịch I/O và truy cập thiết bị. Khi thực hiện từng đơn vị riêng lẻ, phần chi phí chung này lặp lại nhiều lần.
+Every time a system performs work, it typically pays a startup or coordination overhead, even when the data volume is tiny. For example, sending a network request requires building the request, traversing the protocol stack, and waiting for a response; writing a database record may require validation, creating a transaction, and committing; reading a block may require scheduling I/O and accessing the device. When processing each unit individually, this shared overhead repeats many times.
 
-**Xử lý theo lô** (*batch processing*) gom nhiều đơn vị công việc vào một lần xử lý để chia sẻ chi phí chung. Bài học này phân tích mối quan hệ giữa **chi phí cố định**, **chi phí biến đổi trên mỗi đơn vị** và **kích thước lô**, từ đó giải thích khi nào batching cải thiện hiệu năng và khi nào nó làm tăng độ trễ hoặc tiêu thụ tài nguyên.
+**Batch processing** groups multiple units of work into a single processing step to share that common overhead. This lesson analyzes the relationship between **fixed cost**, **per-unit variable cost**, and **batch size**, explaining when batching improves performance and when it increases latency or resource consumption.
 
-Bài học thuộc chương **Hiệu năng** của module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**. Nội dung kết nối chi phí system call, truyền dữ liệu mạng, cache, I/O, transaction và thông lượng để giúp người học đánh giá hiệu năng của một hệ thống thay vì chỉ nhìn thời gian của một thao tác đơn lẻ.
+This lesson belongs to the **Performance** chapter of the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module. It connects system call costs, network transmission, caching, I/O, transactions, and throughput so you can evaluate system-wide performance rather than looking solely at the duration of a single operation.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt chi phí cố định, chi phí biến đổi và chi phí trung bình trên mỗi đơn vị.
-- Dùng mô hình chi phí để giải thích hiệu quả của việc gom nhiều đơn vị vào một lô.
-- Tính chi phí trung bình và điểm hòa vốn của batching.
-- Phân biệt throughput, latency và thời gian chờ để hình thành lô.
-- Nhận diện lợi ích và giới hạn của batching trong mạng, lưu trữ và cơ sở dữ liệu.
-- Chọn kích thước lô dựa trên cả số lượng, dung lượng và thời gian chờ.
-- Thiết kế cơ chế flush, backpressure, retry và xử lý lỗi cho hệ thống batch.
-- Đo lường để xác định batching có thực sự cải thiện hiệu năng hay không.
+- Distinguish fixed cost, variable cost, and average cost per unit.
+- Use a cost model to explain why grouping multiple units into a batch works.
+- Calculate average cost and the break-even point of batching.
+- Distinguish throughput, latency, and wait time spent accumulating a batch.
+- Recognize the benefits and limits of batching in networking, storage, and databases.
+- Choose batch sizes based on item count, payload size, and wait time.
+- Design flushing, backpressure, retry, and error-handling mechanisms for batch systems.
+- Measure whether batching actually improves performance.
 
-## 1. Hai thành phần chính của chi phí xử lý
+## 1. Two Main Components of Processing Cost
 
-Khi hệ thống xử lý một công việc, tổng chi phí thường gồm phần phải trả cho mỗi lần bắt đầu xử lý và phần tăng theo số đơn vị dữ liệu.
+When a system processes work, total cost generally consists of a portion paid each time processing starts and a portion that scales with the number of data units.
 
-### 1.1. Chi phí cố định
+### 1.1. Fixed Cost
 
-**Chi phí cố định** (*fixed cost* hoặc per-batch overhead) là chi phí phát sinh một lần cho một lần gọi, một transaction, một lần truyền hoặc một lô, tương đối ít phụ thuộc vào số đơn vị bên trong lô trong một phạm vi hoạt động nhất định.
+**Fixed cost** (or per-batch overhead) is a cost incurred once per call, transaction, transfer, or batch, relatively independent of the number of items inside the batch within a given operating range.
 
-Ví dụ:
+Examples:
 
-- Thiết lập hoặc lấy một kết nối.
-- Chi phí gọi system call và chuyển giữa user mode/kernel mode.
-- Đóng gói header giao thức, gửi request và chờ một lượt round trip.
-- Khởi tạo transaction, lấy lock hoặc commit.
-- Lập lịch một thao tác I/O.
-- Tạo metadata hoặc mở một file.
+- Establishing or acquiring a connection.
+- System call overhead and switching between user mode and kernel mode.
+- Packing protocol headers, sending a request, and waiting for one round trip.
+- Starting a transaction, acquiring locks, or committing.
+- Scheduling an I/O operation.
+- Creating metadata or opening a file.
 
-Chi phí cố định không có nghĩa luôn bất biến trong mọi điều kiện. Một request lớn hơn có thể cần nhiều lần cấp phát hoặc nhiều packet; transaction lớn có thể giữ lock lâu hơn. Mô hình gọi là “cố định” vì ta xem phần này gần như không đổi khi thay đổi số đơn vị trong một lô ở vùng đang phân tích.
+Fixed cost does not mean strictly constant under all conditions. A larger request might require extra allocations or packets; a larger transaction might hold locks longer. The model calls it "fixed" because this component stays nearly constant as item count varies within the analyzed batching regime.
 
-Trong bài này, “chi phí cố định” được hiểu là overhead cho mỗi lần gọi hoặc mỗi batch trong mô hình hiệu năng. Nó khác với cách dùng thuật ngữ fixed cost trong kế toán, nơi chi phí cố định có thể là tiền thuê máy chủ hoặc thiết bị trong một khoảng thời gian, không phụ thuộc trực tiếp vào số record được xử lý.
+In this lesson, "fixed cost" refers to per-call or per-batch overhead in a performance model. It differs from accounting fixed costs, such as server or hardware rent over a time period independent of record counts.
 
-### 1.2. Chi phí biến đổi trên mỗi đơn vị
+### 1.2. Per-Unit Variable Cost
 
-**Chi phí biến đổi** (*variable cost*) là phần tăng theo số lượng đơn vị được xử lý. Nếu mỗi bản ghi cần kiểm tra, chuyển đổi và ghi một lượng dữ liệu tương tự nhau, chi phí này thường có thể xấp xỉ bằng một mức chi phí trên mỗi bản ghi.
+**Variable cost** is the portion that grows with the number of units processed. If each record requires similar validation, transformation, and data writes, this cost can often be approximated by a per-record cost.
 
-Ví dụ:
+Examples:
 
-- CPU cycles để kiểm tra và biến đổi một record.
-- Số byte phải sao chép hoặc truyền.
-- Công việc mã hóa, giải mã hoặc nén dữ liệu.
-- Cập nhật một mục index hoặc một phần dữ liệu.
-- Tính toán kết quả cho từng phần tử.
+- CPU cycles to validate and transform one record.
+- Bytes to copy or transmit.
+- Encryption, decryption, or compression work.
+- Updating an index entry or data segment.
+- Computing results for each element.
 
-Chi phí biến đổi trên mỗi đơn vị có thể khác nhau giữa các loại dữ liệu. Một record nhỏ và một record lớn không nhất thiết có cùng chi phí; vì vậy, trong nhiều hệ thống cần đo theo byte, theo loại thao tác hoặc theo độ phức tạp chứ không chỉ theo số record.
+Per-unit variable cost can vary across data types. A tiny record and a huge record rarely cost the same; therefore, many systems must measure by bytes, operation type, or complexity rather than record count alone.
 
-### 1.3. Mô hình tổng chi phí
+### 1.3. Total Cost Model
 
-Giả sử:
+Let:
 
-- F là chi phí cố định cho một lần xử lý hoặc một batch.
-- v là chi phí biến đổi trung bình cho mỗi đơn vị.
-- n là số đơn vị được xử lý.
+- F be the fixed cost for a single call or batch.
+- v be the average variable cost per unit.
+- n be the number of units processed.
 
-Mô hình tuyến tính đơn giản:
+Simple linear model:
 
 $$
 C(n) = F + n v
 $$
 
-Chi phí trung bình trên mỗi đơn vị:
+Average cost per unit:
 
 $$
 \bar{C}(n) = \frac{C(n)}{n} = \frac{F}{n} + v
 $$
 
-Khi n tăng, phần F/n được chia cho nhiều đơn vị hơn. Chi phí biến đổi v vẫn còn; batching không loại bỏ công việc thực sự cần làm cho từng đơn vị.
+As n increases, F/n is spread across more units. Variable cost v remains; batching does not eliminate the actual work required for each individual item.
 
-### 1.4. Ví dụ trực quan
+### 1.4. Concrete Example
 
-Giả sử mỗi lần gọi một dịch vụ có overhead 10 ms, còn xử lý mỗi record tốn 1 ms:
+Suppose each service call has 10 ms of overhead, and processing each record takes 1 ms:
 
-| Số record trong lô | Chi phí cố định | Chi phí xử lý record | Tổng chi phí | Trung bình mỗi record |
+| Records in Batch | Fixed Cost | Record Processing Cost | Total Cost | Average per Record |
 | ---: | ---: | ---: | ---: | ---: |
 | 1 | 10 ms | 1 ms | 11 ms | 11 ms |
 | 2 | 10 ms | 2 ms | 12 ms | 6 ms |
 | 5 | 10 ms | 5 ms | 15 ms | 3 ms |
 | 10 | 10 ms | 10 ms | 20 ms | 2 ms |
-| 100 | 10 ms | 100 ms | 110 ms | 1,1 ms |
+| 100 | 10 ms | 100 ms | 110 ms | 1.1 ms |
 
-Chi phí trung bình giảm dần về gần 1 ms, tức phần chi phí biến đổi mỗi record. Tổng chi phí vẫn tăng theo số record; điều được cải thiện là chi phí phải trả cho từng record.
+Average cost asymptotically approaches 1 ms, the per-record variable cost. Total cost still grows with record count; what improves is the cost paid per record.
 
-## 2. Vì sao xử lý từng đơn vị có thể tốn kém?
+## 2. Why Can Per-Unit Processing Be Expensive?
 
-Nhiều hệ thống có các ranh giới thực thi hoặc giao tiếp. Mỗi lần vượt qua ranh giới có thể kéo theo chi phí thiết lập, xác thực, chuyển ngữ cảnh, lập lịch, đóng gói hoặc đồng bộ.
+Many systems have execution or communication boundaries. Every boundary crossing can incur setup, validation, context switching, scheduling, framing, or synchronization costs.
 
-### 2.1. Chi phí gọi hệ điều hành
+### 2.1. Operating System Call Overhead
 
-Ứng dụng thường gọi system call để đọc/ghi file, gửi dữ liệu socket hoặc tương tác với thiết bị. Mỗi lần gọi có thể cần chuyển từ user mode vào kernel mode, kiểm tra tham số, cập nhật trạng thái và quay lại user mode.
+Applications frequently issue system calls to read/write files, send socket data, or interact with devices. Each call may transition from user mode to kernel mode, validate arguments, update state, and return to user mode.
 
-Nếu chương trình ghi từng byte hoặc từng record nhỏ bằng nhiều lần gọi, overhead của mỗi lần gọi có thể chiếm phần đáng kể. Gom nhiều byte vào một buffer rồi ghi một lần có thể giảm số lần system call.
+If a program writes one byte or small record per call, per-call overhead can dominate. Accumulating bytes into a buffer and writing once reduces system call frequency.
 
-### 2.2. Chi phí giao tiếp qua mạng
+### 2.2. Network Communication Overhead
 
-Một request qua mạng có thể phải chịu:
+A network request can incur:
 
-- Tạo request và serialize dữ liệu.
-- Xử lý socket và giao thức.
-- Chi phí round trip và chờ phản hồi.
-- Xác thực, định tuyến, logging và xử lý ở server.
+- Request construction and serialization.
+- Socket and protocol processing.
+- Round-trip delay and waiting for the response.
+- Authentication, routing, logging, and server-side handling.
 
-Nếu gửi 100 request nhỏ riêng biệt, hệ thống có thể lặp lại phần điều phối 100 lần. Một API bulk gửi 100 mục trong một request có thể chia sẻ phần chi phí chung này.
+Sending 100 separate tiny requests repeats that coordination 100 times. A bulk API sending 100 items in one request shares that common overhead.
 
-Batching không xóa độ trễ truyền mạng hay công việc xử lý payload. Nó giảm số lần phải thực hiện các bước chung và có thể tăng hiệu quả sử dụng kết nối.
+Batching does not eliminate network propagation delay or payload processing work. It reduces how often shared steps occur and can improve connection efficiency.
 
-### 2.3. Chi phí transaction và lưu trữ
+### 2.3. Transaction and Storage Overhead
 
-Trong cơ sở dữ liệu, một transaction có thể cần bắt đầu, kiểm tra ràng buộc, lấy lock, ghi log và commit. Nếu mỗi record là một transaction riêng, phần chi phí commit và đồng bộ log lặp lại nhiều lần.
+In a database, a transaction may need initialization, constraint checking, locking, log writes, and committing. If every record runs in its own transaction, commit and log-sync overhead repeats constantly.
 
-Gom nhiều record vào một transaction có thể giảm số lần commit và tận dụng group commit. Tuy nhiên, transaction lớn hơn có thể giữ lock lâu hơn, tăng lượng log chưa checkpoint và làm rollback tốn kém hơn.
+Grouping records into one transaction reduces commits and leverages group commit. However, larger transactions hold locks longer, generate larger uncommitted logs, and make rollbacks costlier.
 
-### 2.4. Chi phí điều phối có thể lớn hơn chi phí công việc
+### 2.4. Coordination Cost Can Exceed Work Cost
 
-Với tác vụ rất nhỏ, phần tính toán thực tế có thể chỉ mất vài microsecond trong khi phần gọi API, đồng bộ hoặc round trip lớn hơn nhiều. Đây là tình huống batching thường có lợi nhất.
+For tiny tasks, actual computation may take microseconds while API calls, synchronization, or round trips take far longer. This is where batching delivers the biggest gains.
 
-Nếu mỗi đơn vị vốn đã cần một phép tính rất nặng, phần chi phí cố định có thể nhỏ so với phần biến đổi. Khi đó, batching vẫn có thể cải thiện thông lượng nhờ locality hoặc vectorization, nhưng mức giảm chi phí trung bình do amortization sẽ ít hơn.
+If each item already requires heavy computation, fixed cost may be small relative to variable cost. Batching can still improve throughput via locality or vectorization, though average cost reductions from amortization will be smaller.
 
-## 3. Amortization: chia sẻ chi phí cố định
+## 3. Amortization: Sharing Fixed Costs
 
-**Amortization** là phân bổ một khoản chi phí chung cho nhiều đơn vị sử dụng nó. Khi gom n đơn vị vào một batch, mỗi đơn vị chịu trung bình F/n chi phí cố định.
+**Amortization** spreads a shared cost across multiple units that use it. Grouping n units into a batch charges each unit an average of F/n of the fixed cost.
 
-### 3.1. So sánh một lần xử lý với nhiều lần xử lý
+### 3.1. Comparing Single-Item vs. Batch Processing
 
-Nếu xử lý từng đơn vị riêng, tổng chi phí cho n đơn vị theo mô hình là:
+Processing each unit separately gives a modeled total cost for n units of:
 
 $$
 C_{single}(n) = n(F_s + v_s)
 $$
 
-Nếu xử lý chung một batch:
+Processing together in one batch gives:
 
 $$
 C_{batch}(n) = F_b + n v_b
 $$
 
-Trong đó F_s và v_s là chi phí của cách xử lý từng đơn vị; F_b và v_b là chi phí cố định và chi phí biến đổi khi xử lý batch. Hai mức v có thể khác nhau nếu batching giúp tối ưu vòng lặp, truy cập bộ nhớ hoặc xử lý vector.
+Here F_s and v_s are costs for single-item processing, while F_b and v_b are fixed and variable costs for batch processing. The two v values can differ if batching enables loop optimization, better memory access, or vector processing.
 
-Chi phí trung bình:
+Average costs:
 
 $$
 \bar{C}_{single} = F_s + v_s
@@ -153,118 +153,118 @@ $$
 \bar{C}_{batch}(n) = \frac{F_b}{n} + v_b
 $$
 
-Batching có lợi theo mô hình chi phí khi:
+Batching pays off in the cost model when:
 
 $$
 \frac{F_b}{n} + v_b < F_s + v_s
 $$
 
-Nếu F_b dương và phần chi phí biến đổi của batch thấp hơn cách làm riêng, có thể tính ngưỡng n để batch bắt đầu rẻ hơn. Nhưng mô hình này chỉ so sánh chi phí trong điều kiện giả định; còn phải tính độ trễ chờ gom batch và giới hạn tài nguyên.
+When F_b is positive and batch variable cost is lower than single-item total cost, you can calculate the threshold n where batching becomes cheaper. Remember this model only compares costs under idealized assumptions; you must still account for wait time to form the batch and resource limits.
 
-Khi mẫu số dương, điều kiện có thể viết thành:
+When the denominator is positive, the condition rewrites to:
 
 $$
 n > \frac{F_b}{F_s + v_s - v_b}
 $$
 
-Nếu F_s + v_s - v_b không dương, batch không có chi phí trung bình thấp hơn cách xử lý riêng theo mô hình này, dù tăng n bao nhiêu. Trong trường hợp đó, cần giảm v_b, giảm F_b hoặc thay đổi cách triển khai trước khi chỉ tăng batch size.
+If F_s + v_s - v_b is zero or negative, batching never achieves lower average cost than single-item processing under this model regardless of n. In that case, reduce v_b, reduce F_b, or revise the implementation before raising batch size.
 
-### 3.2. Ví dụ tính điểm hòa vốn
+### 3.2. Break-Even Calculation Example
 
-Giả sử:
+Suppose:
 
-- Mỗi request riêng chịu 2 ms overhead và 0,2 ms xử lý một record.
-- Một batch chịu 3 ms overhead và 0,2 ms xử lý cho mỗi record.
+- Each individual request incurs 2 ms overhead and 0.2 ms processing per record.
+- A batch incurs 3 ms overhead and 0.2 ms processing per record.
 
-Với cách gửi riêng:
-
-$$
-\bar{C}_{single} = 2 + 0,2 = 2,2\text{ ms/record}
-$$
-
-Với batch n record:
+With individual requests:
 
 $$
-\bar{C}_{batch}(n) = \frac{3}{n} + 0,2
+\bar{C}_{single} = 2 + 0.2 = 2.2\text{ ms/record}
 $$
 
-Batch có chi phí trung bình thấp hơn khi:
+With a batch of n records:
 
 $$
-\frac{3}{n} + 0,2 < 2,2
+\bar{C}_{batch}(n) = \frac{3}{n} + 0.2
+$$
+
+Batching lowers average cost when:
+
+$$
+\frac{3}{n} + 0.2 < 2.2
 $$
 
 $$
-n > 1,5
+n > 1.5
 $$
 
-Vì n là số nguyên, batch từ 2 record trở lên đã có lợi theo mô hình đơn giản này. Với n = 100:
+Since n is an integer, batches of 2 or more records already pay off in this simple model. At n = 100:
 
 $$
-\bar{C}_{batch}(100) = 0,03 + 0,2 = 0,23\text{ ms/record}
+\bar{C}_{batch}(100) = 0.03 + 0.2 = 0.23\text{ ms/record}
 $$
 
-Tổng chi phí batch là 23 ms cho 100 record. Nếu xử lý 100 request riêng tuần tự, tổng theo cùng giả định là 220 ms. Đây là so sánh chi phí tuần tự lý tưởng hóa; nếu hệ thống gửi các request riêng song song, thời gian hoàn tất theo đồng hồ có thể khác, nhưng vẫn có thể phát sinh nhiều overhead, kết nối và áp lực điều phối hơn.
+Total batch cost is 23 ms for 100 records. Processing 100 individual requests sequentially under the same assumptions totals 220 ms. This is an idealized sequential comparison; if individual requests run in parallel, wall-clock duration may differ, though they may still incur more overhead, connections, and coordination pressure.
 
-### 3.3. Khi batching không có lợi
+### 3.3. When Batching Does Not Help
 
-Batching có thể không cải thiện chi phí nếu:
+Batching may fail to improve costs when:
 
-- F vốn rất nhỏ so với v.
-- Batch làm v tăng do xử lý phức tạp, copy thêm hoặc truy cập bộ nhớ kém locality.
-- Phải cấp phát buffer lớn hoặc serialize/deserialize thêm một lớp.
-- Batch làm tăng lock contention, retry hoặc chi phí rollback.
-- Dịch vụ có thể xử lý request riêng song song rất hiệu quả.
-- Batch lớn vượt giới hạn payload, transaction hoặc thiết bị.
+- F is already negligible relative to v.
+- Batching increases v via complex handling, extra copies, or poor memory locality.
+- Large buffers must be allocated or extra serialization/deserialization layers added.
+- Batching worsens lock contention, retries, or rollback overhead.
+- The service already handles individual requests in parallel very efficiently.
+- Large batches exceed payload, transaction, or device limits.
 
-Do đó, công thức là công cụ ước lượng và đặt giả thuyết. Phải đo hệ thống thật để xác nhận.
+Models serve to estimate and form hypotheses. Always measure the real system to confirm.
 
-## 4. Lợi ích hiệu năng của batching
+## 4. Performance Benefits of Batching
 
-Batching có thể đem lại nhiều lợi ích cùng lúc. Không phải hệ thống nào cũng nhận đủ mọi lợi ích; mức cải thiện phụ thuộc workload, giao thức và phần cứng.
+Batching can deliver several benefits simultaneously. Not every system captures all of them; actual gains depend on workload, protocols, and hardware.
 
-### 4.1. Giảm số lần thực hiện chi phí cố định
+### 4.1. Fewer Fixed-Cost Invocations
 
-Một lần gửi bulk, một transaction cho nhiều record hoặc một lần ghi buffer lớn có thể chia sẻ chi phí gọi API, thiết lập, xác thực, logging và commit.
+One bulk send, one multi-record transaction, or one large buffer write shares API invocation, setup, validation, logging, and commit costs.
 
-### 4.2. Tăng throughput
+### 4.2. Higher Throughput
 
-**Throughput** là lượng công việc hoàn tất trong một đơn vị thời gian, ví dụ record/giây, request/giây hoặc MB/giây. Khi giảm overhead trên mỗi record, hệ thống có thể dùng cùng tài nguyên để hoàn tất nhiều record hơn.
+**Throughput** is work completed per unit of time, such as records/second, requests/second, or MB/second. Lowering per-record overhead enables the system to complete more records with the same resources.
 
-Batching đặc biệt hữu ích khi overhead của từng request nhỏ khiến CPU dành nhiều thời gian cho điều phối thay vì xử lý payload.
+Batching is especially effective when tiny-request overhead keeps CPUs busy coordinating instead of processing payloads.
 
-### 4.3. Tăng locality và giảm công việc lặp
+### 4.3. Better Locality and Less Redundant Work
 
-Khi xử lý các phần tử liên tiếp trong một buffer:
+When processing contiguous elements in a buffer:
 
-- Dữ liệu có thể được đọc tuần tự và tận dụng cache CPU tốt hơn.
-- Metadata hoặc trạng thái chung có thể được tính một lần.
-- Có thể giảm số lần cấp phát và copy buffer.
-- Compiler có thể vectorize vòng lặp xử lý các phần tử cùng loại.
-- Thiết bị lưu trữ có thể xử lý I/O lớn hoặc tuần tự hiệu quả hơn nhiều I/O nhỏ ngẫu nhiên.
+- Data can be read sequentially, making better use of CPU caches.
+- Shared metadata or state can be computed once.
+- Allocations and buffer copies can be reduced.
+- Compilers can vectorize loops over homogeneous elements.
+- Storage devices handle large or sequential I/O more efficiently than many small random I/Os.
 
-Locality phụ thuộc bố trí dữ liệu. Gom các con trỏ rời rạc vào một batch không tự động làm dữ liệu trở nên liên tục trong bộ nhớ.
+Locality depends on data layout. Gathering scattered pointers into a batch does not automatically make data contiguous in memory.
 
-### 4.4. Tận dụng giao diện bulk của hệ thống
+### 4.4. Leveraging System Bulk Interfaces
 
-Nhiều hệ thống cung cấp API bulk để nhận nhiều đơn vị trong một lần:
+Many systems offer bulk APIs to accept multiple items in one call:
 
-| Lĩnh vực | Xử lý riêng lẻ | Xử lý theo lô |
+| Domain | Individual Processing | Batch Processing |
 | --- | --- | --- |
-| Database | INSERT một row mỗi transaction | INSERT nhiều row trong một transaction |
-| Network | Một request cho từng record | Bulk API mang nhiều record |
-| File I/O | Ghi nhiều buffer nhỏ | Ghi một buffer lớn hoặc dùng vectored I/O |
-| Logging | Flush mỗi log entry | Gom nhiều entry rồi flush |
-| GPU | Copy hoặc launch cho từng phần tử | Copy buffer và kernel xử lý nhiều phần tử |
-| Message broker | Publish từng message với round trip riêng | Batch publish/consume nhiều message |
+| Database | INSERT one row per transaction | INSERT multiple rows in one transaction |
+| Network | One request per record | Bulk API carrying multiple records |
+| File I/O | Writing many small buffers | Writing one large buffer or using vectored I/O |
+| Logging | Flushing every log entry | Buffering entries before flushing |
+| GPU | Copying or launching per element | Copying buffers and launching kernels over many elements |
+| Message broker | Publishing each message with its own round trip | Batch publishing/consuming multiple messages |
 
-Bulk API có thể tối ưu nội bộ hơn vòng lặp gọi API nhiều lần, nhưng cần đọc rõ hợp đồng về thứ tự, giới hạn kích thước và ngữ nghĩa lỗi.
+Bulk APIs can optimize internally beyond looping over single-item APIs, but read contracts carefully for ordering, size limits, and error semantics.
 
-## 5. Batching trong CPU và bộ nhớ
+## 5. Batching in CPU and Memory
 
-Ở cấp CPU, xử lý theo lô có thể giúp giảm overhead vòng lặp, tăng locality và tạo cơ hội vectorization.
+At the CPU level, batching reduces loop overhead, boosts locality, and opens opportunities for vectorization.
 
-### 5.1. Xử lý từng phần tử
+### 5.1. Element-by-Element Processing
 
 ```c
 for (size_t i = 0; i < n; ++i) {
@@ -272,11 +272,11 @@ for (size_t i = 0; i < n; ++i) {
 }
 ```
 
-Vòng lặp thực hiện một phép tính cho mỗi phần tử. Compiler có thể tối ưu và vectorize ngay cả khi mã nguồn viết theo kiểu scalar, nhưng điều đó phụ thuộc kiểu dữ liệu, aliasing, alignment và kiến trúc đích.
+The loop runs one operation per element. Compilers can optimize and vectorize scalar code, depending on types, aliasing, alignment, and target architecture.
 
-### 5.2. Xử lý theo block
+### 5.2. Block Processing
 
-Một cách tổ chức là chia mảng thành các block có kích thước B:
+One approach splits arrays into blocks of size B:
 
 ```c
 for (size_t base = 0; base < n; base += B) {
@@ -287,58 +287,58 @@ for (size_t base = 0; base < n; base += B) {
 }
 ```
 
-Block có thể giúp quản lý working set, tăng locality và phối hợp với cache hoặc vector unit. Tuy nhiên, nếu compiler đã tạo mã tối ưu cho vòng lặp đơn giản, thêm một vòng lặp block có thể không làm nhanh hơn. B cần được chọn theo kích thước dữ liệu, cache, vector width và phép toán.
+Blocking helps manage the working set, improve locality, and align with caches or vector units. However, if the compiler already generates optimal code for the flat loop, adding blocking may not speed things up. Choose B based on data sizes, caches, vector width, and the operation.
 
-### 5.3. SIMD là xử lý nhiều phần tử trong một lệnh
+### 5.3. SIMD Processes Multiple Elements in One Instruction
 
-SIMD (*Single Instruction, Multiple Data*) cho phép một lệnh áp dụng cùng phép toán lên nhiều lane dữ liệu. Batching và SIMD thường bổ trợ nhau: batch tạo một tập phần tử đủ lớn, còn vector instruction xử lý nhiều phần tử trong mỗi thao tác.
+SIMD (*Single Instruction, Multiple Data*) applies one instruction across multiple data lanes. Batching and SIMD complement each other: batching provides a sizable collection of elements, while vector instructions compute multiple elements per operation.
 
-SIMD không đồng nghĩa batching. Một batch có thể được xử lý bằng lệnh scalar; một lệnh SIMD cũng có thể xử lý một vector nhỏ mà không có queue hay batch API ở tầng ứng dụng.
+SIMD is not synonymous with batching. A batch can run with scalar instructions; a SIMD instruction can operate on a small vector without any application-level queues or batch APIs.
 
-## 6. Batching trong mạng và hệ thống phân tán
+## 6. Batching in Networks and Distributed Systems
 
-Round trip mạng thường đắt hơn thao tác xử lý một record nhỏ. Vì vậy, gom nhiều record vào một request có thể giảm số lần đi qua mạng và chi phí protocol.
+Network round trips often cost far more than processing a small record. Grouping multiple records into one request reduces network crossings and protocol overhead.
 
-### 6.1. Ví dụ bulk request
+### 6.1. Bulk Request Example
 
-Giả sử client cần tra cứu 100 mã sản phẩm:
+Suppose a client needs to look up 100 product codes:
 
 ```text
-Cách riêng:
+Individual:
   request(code_1)
   request(code_2)
   ...
   request(code_100)
 
-Cách batch:
+Batch:
   request_many([code_1, ..., code_100])
 ```
 
-Bulk endpoint có thể xử lý nhiều mã trong một lần nhận request, chia sẻ xác thực, parsing header và round trip. Server vẫn phải tra cứu 100 mục; batching giảm overhead chung chứ không biến 100 phép tra cứu thành một phép tra cứu.
+A bulk endpoint handles multiple codes in one request receipt, sharing authentication, header parsing, and round-trip latency. The server still looks up 100 items; batching trims shared overhead rather than turning 100 lookups into one.
 
-### 6.2. Giới hạn payload và MTU
+### 6.2. Payload Limits and MTU
 
-Một batch lớn ở tầng ứng dụng thường được chia thành nhiều TCP segment và IP packet theo MSS/MTU. Không nên giả định một request bulk tương ứng một packet mạng. Nếu payload quá lớn, hệ thống có thể tốn nhiều bộ nhớ, tăng thời gian serialize, chạm giới hạn reverse proxy hoặc bị từ chối bởi API.
+A large application batch is usually split into multiple TCP segments and IP packets according to MSS/MTU. Never assume one bulk request equals one network packet. Oversized payloads consume excess memory, stretch serialization times, hit reverse-proxy limits, or get rejected by APIs.
 
-Batch nên có giới hạn cả số record lẫn tổng số byte. Một trăm record nhỏ và một trăm record chứa blob lớn có chi phí rất khác nhau.
+Batches should enforce limits on both record count and total byte size. One hundred tiny records and one hundred records holding large blobs carry vastly different costs.
 
-### 6.3. Batching và pipelining
+### 6.3. Batching vs. Pipelining
 
-Batching gửi nhiều đơn vị như một nhóm logic. Pipelining cho phép gửi nhiều request trước khi nhận đủ response của các request trước. Hai kỹ thuật có thể kết hợp nhưng khác nhau:
+Batching groups multiple units into one logical unit. Pipelining sends multiple requests without waiting for prior responses. Both can combine, yet they differ:
 
-| Kỹ thuật | Cách hoạt động | Lợi ích chính |
+| Technique | Mechanism | Primary Benefit |
 | --- | --- | --- |
-| Batching | Gom nhiều mục vào một đơn vị xử lý | Chia sẻ overhead cho mỗi lần gọi |
-| Pipelining | Có nhiều request đang chờ xử lý/phản hồi | Giảm thời gian rỗi do chờ round trip |
-| Concurrency | Nhiều công việc được xử lý chồng lấp | Tận dụng nhiều core hoặc tài nguyên độc lập |
+| Batching | Packs multiple items into one processing unit | Shares per-call overhead |
+| Pipelining | Keeps multiple requests in flight awaiting responses | Cuts idle time waiting on round trips |
+| Concurrency | Processes multiple tasks with overlapping execution | Utilizes multiple cores or independent resources |
 
-Batching có thể làm tăng kích thước một request; pipelining tăng số request đang bay; concurrency tăng số công việc thực sự chạy chồng lấp. Cần chọn theo giới hạn server và giao thức.
+Batching increases per-request size; pipelining increases in-flight requests; concurrency increases overlapping work. Choose according to server and protocol limits.
 
-## 7. Batching trong cơ sở dữ liệu và lưu trữ
+## 7. Batching in Databases and Storage
 
-### 7.1. Nhiều insert trong một transaction
+### 7.1. Multiple Inserts in One Transaction
 
-Giả sử một ứng dụng ghi 1.000 event vào database:
+Suppose an application writes 1,000 events to a database:
 
 ```sql
 BEGIN;
@@ -349,189 +349,189 @@ INSERT INTO events(id, payload) VALUES
 COMMIT;
 ```
 
-Ví dụ rút gọn chỉ minh họa một statement chứa nhiều row. So với 1.000 transaction riêng, một transaction batch có thể giảm số lần commit và đồng bộ log. Database cũng có thể tối ưu kế hoạch và I/O cho nhiều row.
+This abbreviated example illustrates a multi-row statement. Compared to 1,000 separate transactions, one batched transaction cuts commit and log-sync counts. The database can also optimize query plans and I/O across rows.
 
-Nhưng batch transaction quá lớn có thể:
+However, overly large batch transactions can:
 
-- Giữ lock lâu và làm transaction khác chờ.
-- Tạo WAL/undo log lớn.
-- Tăng thời gian rollback khi lỗi.
-- Tăng áp lực memory và buffer pool.
-- Làm replication hoặc checkpoint bị dồn tải.
+- Hold locks longer, stalling other transactions.
+- Generate huge WAL/undo logs.
+- Increase rollback times on failure.
+- Increase memory and buffer pool pressure.
+- Cause checkpoint or replication spikes.
 
-### 7.2. Group commit
+### 7.2. Group Commit
 
-Một số database cho phép nhiều transaction cùng chia sẻ một lần flush log. Đây là **group commit**: transaction vẫn có ranh giới commit logic riêng, nhưng chi phí đồng bộ WAL có thể được amortize qua nhiều transaction.
+Some databases let multiple concurrent transactions share a single log flush. This is **group commit**: transactions keep separate logical commit boundaries, while physical WAL sync cost is amortized across transactions.
 
-Group commit khác việc gộp tất cả record thành một transaction. Nó có thể giữ semantics transaction riêng trong khi giảm số lần flush vật lý.
+Group commit differs from merging all records into one giant transaction. It preserves per-transaction semantics while reducing physical disk flushes.
 
-### 7.3. Ghi file và gom I/O
+### 7.3. File Writes and I/O Coalescing
 
-Gom các lần ghi nhỏ thành buffer lớn có thể giảm số system call và tăng hiệu quả I/O tuần tự. Một số API như vectored I/O cho phép gửi nhiều buffer trong một lần gọi mà không nhất thiết phải copy chúng thành một buffer liên tục.
+Combining small writes into larger buffers reduces system calls and improves sequential I/O efficiency. Interfaces like vectored I/O send multiple buffers in one call without copying them into a single contiguous buffer.
 
-Không nên dùng batch lớn tới mức vượt giới hạn thiết bị, gây thời gian chờ dài hoặc làm một workload khác bị đói tài nguyên. Kích thước block và hàng đợi I/O nên được đo trên thiết bị và workload thực tế.
+Avoid batches so large they exceed device limits, induce long wait times, or starve other workloads. Tune block sizes and I/O queues on real hardware and workloads.
 
-## 8. Batch size: lớn bao nhiêu là hợp lý?
+## 8. Batch Size: How Big Should It Be?
 
-Batch size là số đơn vị hoặc dung lượng dữ liệu trong một lô. Batch lớn thường chia sẻ overhead tốt hơn, nhưng đồng thời tăng thời gian chờ gom, bộ nhớ, độ dài transaction và phạm vi ảnh hưởng khi lỗi.
+Batch size is the item count or byte volume in one batch. Larger batches amortize overhead better, yet also raise collection wait times, memory usage, transaction lengths, and blast radius on errors.
 
-### 8.1. Lợi ích giảm dần
+### 8.1. Diminishing Returns
 
-Theo mô hình:
+From the model:
 
 $$
 \bar{C}(n) = \frac{F}{n} + v
 $$
 
-Khi n tăng, F/n giảm nhanh ở giai đoạn đầu rồi giảm chậm dần. Nếu v không đổi, chi phí trung bình tiến gần v và không thể giảm thấp hơn v chỉ bằng cách tăng batch size.
+As n grows, F/n drops rapidly at first and then flattens out. With fixed v, average cost approaches v and cannot drop below v merely by enlarging batches.
 
-Vì vậy, tăng batch từ 1 lên 10 có thể cải thiện nhiều hơn tăng từ 1.000 lên 1.010. Sau một ngưỡng, batch lớn hơn chỉ đem lại lợi ích nhỏ trong khi độ trễ và bộ nhớ tiếp tục tăng.
+Thus, increasing batch size from 1 to 10 helps far more than increasing from 1,000 to 1,010. Beyond a threshold, larger batches yield minimal savings while latency and memory continue climbing.
 
-### 8.2. Thời gian chờ để gom đủ batch
+### 8.2. Time Spent Waiting to Fill a Batch
 
-Nếu hệ thống chỉ flush khi đủ B phần tử, phần tử đến đầu tiên phải chờ lâu hơn phần tử đến cuối cùng. Với giả định đơn giản các phần tử đến theo quá trình Poisson có tốc độ trung bình λ phần tử/giây, thời gian gom trung bình của một phần tử trong batch đầy đủ xấp xỉ:
+If a system flushes only when B items arrive, the first item waits longer than the last. Assuming Poisson arrivals at average rate λ items/second, average accumulation wait time for an item in a full batch is roughly:
 
 $$
 W_{avg} \approx \frac{B-1}{2\lambda}
 $$
 
-Phần tử đầu tiên có thể chờ khoảng (B-1)/λ trước khi batch đủ. Đây là mô hình xấp xỉ cho thời gian gom, chưa tính thời gian xử lý và các giới hạn khác. Khi lưu lượng thấp hoặc đến không đều, thời gian chờ thực tế có thể lớn hơn nhiều.
+The first item can wait roughly (B-1)/λ before the batch fills. This is an approximate collection-time model excluding processing time and other limits. At low or uneven traffic, real wait times can be much longer.
 
-### 8.3. Flush theo số lượng hoặc timeout
+### 8.3. Flushing by Count or Timeout
 
-Một bộ gom batch thực tế thường flush khi xảy ra một trong các điều kiện:
+Practical batch collectors typically flush when any of the following occur:
 
-- Đạt tối đa B record.
-- Tổng payload đạt giới hạn byte.
-- Đã chờ tới timeout T.
-- Có yêu cầu flush/close từ hệ thống.
-- Một mức áp lực hàng đợi yêu cầu giảm backlog.
+- Reaching maximum count B records.
+- Total payload reaching a byte limit.
+- Reaching a wait timeout T.
+- Receiving an explicit flush/close signal from the system.
+- Queue pressure requiring backlog draining.
 
-Ví dụ:
+Example:
 
 ```text
-flush khi:
+flush when:
   record_count >= 500
   OR payload_bytes >= 1 MiB
   OR oldest_item_age >= 20 ms
 ```
 
-Giới hạn theo tuổi phần tử giúp tránh để một record chờ quá lâu khi lưu lượng thấp. Giới hạn theo byte bảo vệ bộ nhớ khi kích thước record thay đổi.
+Age limits prevent an item from stalling indefinitely during quiet periods. Byte limits protect memory when record sizes vary.
 
-### 8.4. Batch động
+### 8.4. Dynamic Batching
 
-Batch size có thể được điều chỉnh theo tải:
+Batch size can adapt to load:
 
-- Tăng batch khi throughput thấp do overhead mỗi request chiếm ưu thế.
-- Giảm batch khi latency p95/p99 tăng hoặc queue backlog lớn.
-- Giảm batch khi server báo quá tải, timeout hoặc payload gần giới hạn.
-- Giữ giới hạn trên cho số record, số byte và thời gian chờ.
+- Grow batches when throughput suffers from per-request overhead.
+- Shrink batches when p95/p99 latency spikes or queue backlogs build up.
+- Shrink batches when servers report overload, timeouts, or near-limit payloads.
+- Maintain upper bounds on record count, byte size, and wait time.
 
-Điều chỉnh động cần có hysteresis hoặc bước thay đổi hợp lý để tránh dao động liên tục giữa batch quá nhỏ và quá lớn.
+Dynamic tuning needs hysteresis or sensible step sizes to avoid oscillating wildly between tiny and huge batches.
 
-## 9. Đánh đổi giữa throughput và latency
+## 9. The Trade-Off Between Throughput and Latency
 
-Batching thường tối ưu throughput, nhưng có thể làm tăng latency của từng đơn vị vì phần tử phải chờ các phần tử khác tới.
+Batching usually optimizes throughput, yet it can raise per-unit latency as items wait for peers to arrive.
 
-### 9.1. Throughput và latency là hai chỉ số khác nhau
+### 9.1. Throughput and Latency Are Distinct Metrics
 
-- **Throughput:** số đơn vị hoàn tất mỗi giây.
-- **Latency:** thời gian từ khi một đơn vị được gửi/nhận vào hệ thống tới khi nó hoàn tất.
-- **Queueing delay:** thời gian đơn vị nằm chờ trong hàng đợi trước khi được xử lý.
-- **Service time:** thời gian hệ thống thực sự dùng để xử lý đơn vị hoặc batch.
+- **Throughput:** units completed per second.
+- **Latency:** time from when a unit enters the system until it completes.
+- **Queueing delay:** time a unit waits in a queue before processing.
+- **Service time:** time the system actively spends processing the unit or batch.
 
-Một hệ thống có thể tăng throughput nhưng làm latency p95 tăng vì các request chờ đủ batch hoặc vì batch chiếm tài nguyên lâu hơn.
+A system can raise throughput while raising p95 latency because requests wait to fill batches or batches hold resources longer.
 
-### 9.2. Ví dụ hai cấu hình
+### 9.2. Example of Two Configurations
 
-| Cấu hình | Batch size | Throughput | Latency trung vị | Latency p99 |
+| Configuration | Batch Size | Throughput | Median Latency | p99 Latency |
 | --- | ---: | ---: | ---: | ---: |
-| A | 1 | 8.000 record/s | 2 ms | 8 ms |
-| B | 100 | 40.000 record/s | 12 ms | 45 ms |
+| A | 1 | 8,000 records/s | 2 ms | 8 ms |
+| B | 100 | 40,000 records/s | 12 ms | 45 ms |
 
-Các con số chỉ là ví dụ giả định. Cấu hình B xử lý nhiều record hơn mỗi giây nhưng mỗi record chờ lâu hơn. Nếu ứng dụng là xử lý log nền, trade-off có thể chấp nhận; nếu là thao tác tương tác cần phản hồi tức thì, cấu hình A có thể phù hợp hơn.
+These figures are illustrative. Configuration B processes far more records per second, yet every record waits longer. For background log ingestion, that trade-off may be welcome; for interactive calls demanding instant feedback, configuration A may fit better.
 
-### 9.3. Batch timeout và mục tiêu latency
+### 9.3. Batch Timeouts and Latency Targets
 
-Nếu yêu cầu p99 dưới 50 ms, không thể chỉ tối đa hóa batch size. Cần dành ngân sách cho thời gian gom, thời gian xử lý, network delay và queueing. Timeout flush là một cách đặt trần cho thời gian chờ gom trong điều kiện hệ thống hoạt động bình thường, nhưng không bảo đảm latency end-to-end khi server quá tải hoặc có lỗi.
+If p99 must stay under 50 ms, you cannot maximize batch size blindly. Budget for collection wait time, processing time, network delay, and queueing. Flush timeouts cap accumulation wait under normal conditions, though they cannot guarantee end-to-end latency when servers overload or fail.
 
-## 10. Rủi ro khi batch quá lớn
+## 10. Risks of Oversized Batches
 
-### 10.1. Bộ nhớ và áp lực hàng đợi
+### 10.1. Memory and Queue Pressure
 
-Batch cần giữ payload và metadata cho tới khi được xử lý. Nếu batch size tăng gấp 10, bộ nhớ có thể tăng tương ứng hoặc hơn nếu serialize tạo thêm bản sao. Nhiều producer cùng tạo batch có thể gây memory pressure và garbage collection.
+Batches hold payloads and metadata until processed. Increasing batch size 10x can multiply memory usage by 10x or more if serialization allocates copies. Concurrent producers building batches can trigger memory pressure and heavy garbage collection.
 
-Hàng đợi phải có giới hạn. Nếu producer tiếp tục gửi nhanh hơn tốc độ consumer xử lý, backlog tăng không giới hạn dù mỗi batch rất hiệu quả.
+Queues must be bounded. If producers outpace consumer speed continuously, backlogs grow without limit regardless of how efficient each batch is.
 
-### 10.2. Lock và transaction kéo dài
+### 10.2. Prolonged Locks and Transactions
 
-Batch database lớn có thể giữ lock lâu, tăng thời gian chờ của transaction khác và làm giảm concurrency. Một transaction thất bại ở cuối batch có thể buộc rollback lượng công việc lớn.
+Large database batches hold locks longer, stalling concurrent transactions and lowering concurrency. A failure near the end of a batch can force rolling back massive amounts of work.
 
-### 10.3. Công bằng và head-of-line blocking
+### 10.3. Fairness and Head-of-Line Blocking
 
-Một batch lớn của tenant hoặc client có thể chiếm worker lâu, khiến batch nhỏ của client khác chờ. Nếu hệ thống có nhiều tenant, nên giới hạn batch theo tenant, dùng scheduler công bằng hoặc chia batch lớn thành chunk.
+One tenant's or client's huge batch can monopolize a worker, delaying smaller batches from others. In multi-tenant systems, cap batches per tenant, use fair schedulers, or split huge batches into chunks.
 
-### 10.4. Phạm vi ảnh hưởng khi lỗi
+### 10.4. Error Blast Radius
 
-Nếu một record không hợp lệ làm cả batch thất bại, nhiều record tốt có thể bị từ chối cùng. Cần xác định semantics:
+If one invalid record fails an entire batch, valid records are rejected alongside it. Define clear error semantics:
 
-- **Atomic batch:** hoặc tất cả record commit, hoặc không record nào commit.
-- **Per-item result:** mỗi record có kết quả thành công/thất bại riêng.
-- **Chunked batch:** chia batch thành các nhóm nhỏ để giới hạn phạm vi rollback.
+- **Atomic batch:** either all records commit or none commit.
+- **Per-item result:** each record receives an individual success/failure status.
+- **Chunked batch:** break batches into smaller groups to limit rollback scope.
 
-Không có cách nào đúng cho mọi API. Chọn dựa trên yêu cầu nghiệp vụ, tính nguyên tử và khả năng retry.
+No single choice fits every API. Decide based on business rules, atomicity needs, and retry support.
 
-### 10.5. Retry và idempotency
+### 10.5. Retries and Idempotency
 
-Nếu client timeout sau khi gửi batch, client có thể không biết server đã xử lý toàn bộ, một phần hay chưa xử lý. Gửi lại có thể tạo bản ghi trùng hoặc thực hiện side effect hai lần.
+If a client times out after sending a batch, it may not know whether the server processed all, part, or none of it. Resending blindly can create duplicates or repeat side effects.
 
-Thiết kế an toàn thường dùng:
+Safe designs commonly employ:
 
-- ID duy nhất cho từng đơn vị hoặc cho thao tác batch.
-- Idempotency key được lưu và kiểm tra ở phía server.
-- Kết quả per-item để client biết mục nào cần retry.
-- Retry có giới hạn và backoff.
-- Quy tắc xử lý batch đã commit nhưng response bị mất.
+- Unique IDs per item or per batch operation.
+- Server-stored and checked idempotency keys.
+- Per-item results so clients retry only failed items.
+- Bounded retries with backoff.
+- Rules handling batches that committed despite a lost response.
 
-Idempotency phải được kiểm tra nguyên tử ở nơi ghi nhận side effect. Chỉ thêm ID vào payload mà không lưu hoặc kiểm tra trùng không bảo đảm retry an toàn.
+Idempotency checks must be atomic with recording the side effect. Merely attaching IDs to payloads without storing and checking duplicates does not make retries safe.
 
-## 11. Xử lý lỗi và backpressure
+## 11. Error Handling and Backpressure
 
-Batching tạo ra một hàng đợi công việc. Hệ thống cần điều khiển tốc độ producer và xử lý lỗi để hàng đợi không tăng vô hạn.
+Batching introduces work queues. Systems must regulate producer speed and handle errors so queues do not grow unbounded.
 
 ### 11.1. Backpressure
 
-**Backpressure** là cơ chế báo ngược cho producer rằng consumer không thể nhận thêm công việc ở tốc độ hiện tại. Một số cách:
+**Backpressure** signals upstream producers that consumers cannot accept work at the current pace. Mechanisms include:
 
-- Chặn producer khi queue đầy.
-- Trả lỗi hoặc trạng thái retryable.
-- Giảm tốc độ publish.
-- Giảm batch size hoặc số batch đồng thời.
-- Tạm dừng nhận request mới.
+- Blocking producers when the queue is full.
+- Returning retryable overload errors.
+- Throttling publish rates.
+- Shrinking batch sizes or concurrent in-flight batches.
+- Pausing acceptance of new requests.
 
-Nếu không có backpressure, batching có thể tăng throughput trong thời gian ngắn nhưng làm backlog và memory usage tăng liên tục.
+Without backpressure, batching can boost short-term throughput while silently letting backlogs and memory usage climb endlessly.
 
-### 11.2. Xử lý record lỗi
+### 11.2. Handling Bad Records
 
-Một batch có thể chứa record hợp lệ và không hợp lệ. Hệ thống cần định nghĩa rõ:
+A batch may contain a mix of valid and invalid records. Explicitly specify:
 
-- Validate từng record trước khi commit.
-- Dừng cả batch khi gặp lỗi hay tiếp tục xử lý phần còn lại.
-- Trả danh sách lỗi gắn với record ID.
-- Đưa record lỗi vào dead-letter queue nếu phù hợp.
-- Bảo đảm retry không lặp side effect của record đã thành công.
+- Whether each record is validated before commit.
+- Whether the whole batch aborts on an error or continues with remaining items.
+- Returning error lists keyed by record ID.
+- Routing invalid records to a dead-letter queue if appropriate.
+- Ensuring retries do not replay side effects of already-succeeded records.
 
-### 11.3. Poison message
+### 11.3. Poison Messages
 
-Một record luôn gây lỗi có thể khiến batch chứa nó thất bại lặp lại. Nếu toàn bộ batch được retry nguyên vẹn, các record tốt khác bị kẹt theo. Có thể tách record lỗi, giảm chunk, dùng retry có giới hạn và chuyển poison message sang luồng xử lý riêng.
+A permanently failing record can make every batch containing it fail repeatedly. If the entire batch retries intact, healthy records get stuck behind it. Split bad records out, shrink chunks, cap retries, and divert poison messages to a separate handling path.
 
-### 11.4. Giới hạn đồng thời
+### 11.4. Concurrency Limits
 
-Không chỉ batch size mà số batch chạy đồng thời cũng ảnh hưởng tài nguyên. Nếu mỗi batch dùng 20 MB và có 100 batch đồng thời, buffer có thể cần khoảng 2 GB chưa tính overhead. Giới hạn số batch in-flight, queue capacity và worker count giúp giữ mức sử dụng tài nguyên có thể dự đoán.
+Not only batch size, but the number of concurrent batches affects resource usage. If each batch uses 20 MB and 100 batches run concurrently, buffers alone need roughly 2 GB before overhead. Cap in-flight batches, queue capacity, and worker counts to keep resource consumption predictable.
 
-## 12. Ví dụ thiết kế batch processor
+## 12. Example Batch Processor Design
 
-Giả sử một dịch vụ nhận event và ghi vào storage. Có thể gom event theo ba điều kiện: tối đa 500 event, tối đa 1 MiB hoặc tuổi event lâu nhất đạt 20 ms.
+Suppose a service receives events and writes them to storage. Events can be batched under three triggers: at most 500 events, at most 1 MiB, or oldest event age reaching 20 ms.
 
 ```python
 MAX_ITEMS = 500
@@ -546,125 +546,125 @@ def should_flush(batch, payload_bytes, oldest_age):
     )
 
 def process_batch(batch):
-    # Validate từng event và ghi theo semantics của storage.
-    # Trả kết quả theo event ID để retry có chọn lọc.
+    # Validate each event and write according to storage semantics.
+    # Return per-event-ID results for selective retries.
     return storage.bulk_write(batch)
 ```
 
-Đây là pseudocode mô tả chính sách, không phải một implementation hoàn chỉnh. Hệ thống thật cần xử lý đồng thời producer/consumer, clock monotonic cho timeout, shutdown flush, exception, retry, idempotency, queue limit và cancellation.
+This is policy pseudocode, not a full implementation. Real systems must handle producer/consumer concurrency, monotonic clocks for timeouts, shutdown flushes, exceptions, retries, idempotency, queue limits, and cancellation.
 
-### 12.1. Trình tự xử lý
+### 12.1. Processing Sequence
 
-1. Producer thêm event vào bounded queue.
-2. Batch builder lấy event cho tới khi đạt giới hạn số lượng, byte hoặc thời gian.
-3. Worker gửi batch tới storage.
-4. Storage trả kết quả tổng hoặc kết quả từng event theo API.
-5. Worker xác nhận event thành công; event lỗi được retry hoặc đưa vào dead-letter queue theo chính sách.
-6. Khi shutdown, builder ngừng nhận event mới và flush batch cuối trong grace period.
+1. Producers push events into a bounded queue.
+2. The batch builder pulls events until hitting the item count, byte size, or time limit.
+3. A worker sends the batch to storage.
+4. Storage returns an aggregate or per-event result per its API.
+5. The worker acknowledges successful events; failed events are retried or moved to a dead-letter queue per policy.
+6. On shutdown, the builder stops accepting new events and flushes the final batch within a grace period.
 
-### 12.2. Flush cuối khi shutdown
+### 12.2. Final Flush on Shutdown
 
-Batch processor cần phối hợp với graceful shutdown:
+A batch processor must coordinate with graceful shutdown:
 
-- Ngừng nhận event mới.
-- Đợi producer đang gửi hoàn tất hoặc bị từ chối có kiểm soát.
-- Flush batch còn lại.
-- Chờ các batch in-flight hoàn tất trong giới hạn thời gian.
-- Ghi checkpoint hoặc xác nhận offset theo semantics của hệ thống.
-- Đóng kết nối và thoát.
+- Stop accepting new events.
+- Wait for in-progress producers to finish or reject cleanly.
+- Flush remaining batched items.
+- Wait for in-flight batches to finish within a timeout.
+- Persist checkpoints or acknowledge offsets per system semantics.
+- Close connections and exit.
 
-Nếu thời gian shutdown hết trước khi flush xong, hệ thống phải dựa vào durable queue, retry hoặc replay để không mất event. Không nên chỉ giữ batch trong RAM rồi giả định shutdown luôn đủ thời gian.
+If the shutdown deadline expires before flushing finishes, the system must rely on durable queues, retries, or replay to avoid losing events. Never keep batches solely in RAM assuming shutdown will always have enough time.
 
-## 13. Cách đo hiệu quả của batching
+## 13. Measuring Batching Effectiveness
 
-Không đánh giá batching chỉ bằng một con số throughput. Cần đo cả chi phí, độ trễ, tài nguyên và lỗi.
+Do not judge batching from a single throughput metric. Measure cost, latency, resources, and errors together.
 
-### 13.1. Chỉ số nên theo dõi
+### 13.1. Metrics to Track
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Throughput | Record/giây hoặc byte/giây hoàn tất |
-| Average cost per item | Tổng chi phí đo được chia cho số đơn vị |
-| Latency p50/p95/p99 | Phân bố thời gian phản hồi |
-| Batch size thực tế | Số record và byte trung bình/mỗi batch |
-| Batch wait time | Thời gian phần tử chờ gom |
-| Queue depth/age | Backlog và tuổi phần tử cũ nhất |
-| CPU utilization | Tỷ lệ thời gian CPU bận |
-| Memory usage | Bộ nhớ của queue, buffer và batch in-flight |
-| Error/retry rate | Tỷ lệ batch hoặc record lỗi và số lần retry |
-| Lock wait / I/O wait | Thời gian chờ tài nguyên dùng chung hoặc thiết bị |
+| Throughput | Records/second or bytes/second completed |
+| Average cost per item | Total measured cost divided by unit count |
+| Latency p50/p95/p99 | Response-time distribution |
+| Actual batch size | Average records and bytes per batch |
+| Batch wait time | Time items spend waiting to form a batch |
+| Queue depth/age | Backlog and age of oldest waiting item |
+| CPU utilization | Percentage of time CPU is busy |
+| Memory usage | Memory held by queues, buffers, and in-flight batches |
+| Error/retry rate | Share of failed batches/records and retry volume |
+| Lock wait / I/O wait | Time waiting on shared resources or devices |
 
-### 13.2. Thử nghiệm có kiểm soát
+### 13.2. Controlled Experiments
 
-Một quy trình đo đơn giản:
+A simple measurement workflow:
 
-1. Chọn workload đại diện và cố định kích thước record.
-2. Đo baseline với batch size 1.
-3. Thử một số batch size tăng dần, ví dụ 8, 32, 128, 512.
-4. Giữ nguyên concurrency, dữ liệu, cấu hình máy và điều kiện mạng.
-5. Đo throughput, p95/p99, CPU, memory, queue age và error rate.
-6. Lặp lại đủ lần để tránh kết luận từ một lần chạy nhiễu.
-7. Chọn cấu hình đáp ứng SLO và giới hạn tài nguyên, không chỉ cấu hình có throughput cao nhất.
+1. Select a representative workload and fix record sizes.
+2. Measure baseline at batch size 1.
+3. Test increasing batch sizes, e.g., 8, 32, 128, 512.
+4. Keep concurrency, data, hardware, and network conditions constant.
+5. Measure throughput, p95/p99, CPU, memory, queue age, and error rate.
+6. Repeat enough times to avoid conclusions from a noisy run.
+7. Pick the configuration meeting SLOs and resource caps, not merely the highest throughput.
 
-Nếu tăng batch size đồng thời tăng worker count, thay đổi connection pool hoặc cache, sẽ khó xác định cải thiện đến từ yếu tố nào. Thay đổi từng yếu tố hoặc dùng thiết kế thử nghiệm có kiểm soát.
+If you raise batch size while simultaneously changing worker counts, connection pools, or caches, you cannot tell which factor drove the difference. Change one factor at a time or use controlled experimental designs.
 
-### 13.3. Ví dụ đọc kết quả
+### 13.3. Reading Results Example
 
-Giả sử tăng batch từ 16 lên 256 làm throughput tăng 30%, nhưng p99 tăng từ 40 ms lên 180 ms và memory tăng gấp 4. Nếu SLO yêu cầu p99 dưới 100 ms, batch 256 không phù hợp dù throughput cao hơn.
+Suppose raising batch size from 16 to 256 boosts throughput by 30%, yet p99 rises from 40 ms to 180 ms and memory quadruples. If the SLO requires p99 under 100 ms, batch size 256 is unsuitable despite higher throughput.
 
-Nếu workload là xử lý báo cáo ban đêm và không có yêu cầu phản hồi tương tác, p99 cao hơn có thể chấp nhận nếu hoàn thành trước deadline. Mục tiêu hiệu năng phụ thuộc yêu cầu của hệ thống.
+If the workload is overnight report generation without interactive latency constraints, higher p99 may be fine as long as it finishes before the deadline. Performance targets depend on system requirements.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common Misconceptions
 
-| Nhận định dễ nhầm | Cách hiểu chính xác |
+| Common Claim | Accurate Understanding |
 | --- | --- |
-| “Batch càng lớn thì chi phí mỗi đơn vị luôn giảm mãi.” | Phần overhead F/n giảm dần, nhưng chi phí biến đổi, memory pressure và các chi phí phi tuyến vẫn còn. |
-| “Batching làm biến mất công việc của từng record.” | Mỗi record vẫn cần được validate, xử lý và lưu; batching chủ yếu chia sẻ chi phí chung. |
-| “Throughput cao hơn nghĩa là mọi request nhanh hơn.” | Throughput có thể tăng trong khi latency từng record tăng do chờ gom hoặc queueing. |
-| “Một batch ứng dụng tương ứng một packet mạng.” | Batch lớn thường được chia thành nhiều TCP segment và IP packet theo MSS/MTU. |
-| “Batching và pipelining giống nhau.” | Batching gom nhiều mục vào một lần xử lý; pipelining cho phép nhiều request đang chờ chồng lấp. |
-| “Một transaction lớn luôn tốt hơn nhiều transaction nhỏ.” | Transaction lớn có thể giảm commit overhead nhưng tăng lock time, rollback và log pressure. |
-| “Bulk API luôn trả kết quả all-or-nothing.” | Semantics có thể atomic hoặc per-item; cần đọc hợp đồng API. |
-| “Timeout rồi retry cả batch là an toàn.” | Server có thể đã xử lý một phần hoặc toàn bộ; cần idempotency và kết quả theo item. |
-| “Queue không giới hạn giúp producer không bị chặn.” | Queue vô hạn có thể làm memory tăng không giới hạn và chỉ trì hoãn quá tải. |
-| “Batch size nên cố định cho mọi tải.” | Kích thước phù hợp phụ thuộc arrival rate, payload, SLO, tài nguyên và loại workload. |
+| "Bigger batches always lower per-unit cost forever." | Fixed overhead F/n shrinks, yet variable cost, memory pressure, and nonlinear costs remain. |
+| "Batching eliminates per-record work." | Every record still needs validation, processing, and storage; batching mainly shares common overhead. |
+| "Higher throughput means every request gets faster." | Throughput can climb while per-record latency increases due to collection wait or queueing. |
+| "One application batch corresponds to one network packet." | Large batches usually split across multiple TCP segments and IP packets per MSS/MTU. |
+| "Batching and pipelining are the same." | Batching packs items into one processing unit; pipelining overlaps multiple in-flight requests. |
+| "One giant transaction is always better than many small ones." | Giant transactions trim commit overhead yet lengthen lock holds, rollbacks, and log pressure. |
+| "Bulk APIs are always all-or-nothing." | Semantics may be atomic or per-item; check the API contract. |
+| "Timing out and retrying the whole batch is safe." | The server may have processed all or part of it; idempotency and per-item results are required. |
+| "Unbounded queues prevent blocking producers." | Unbounded queues risk unbounded memory growth and merely delay overload. |
+| "Batch size should be fixed across all loads." | Appropriate size depends on arrival rate, payloads, SLOs, resources, and workload type. |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** Một batch có chi phí cố định F = 20 ms và chi phí biến đổi v = 2 ms/record. Nếu batch có 10 record, tổng chi phí và chi phí trung bình là bao nhiêu?
+**Question 1.** A batch has fixed cost F = 20 ms and variable cost v = 2 ms/record. If a batch holds 10 records, what are total cost and average cost?
 
-**Trả lời:** Tổng chi phí là 20 + 10 × 2 = 40 ms. Chi phí trung bình là 40/10 = 4 ms/record.
+**Answer:** Total cost is 20 + 10 × 2 = 40 ms. Average cost is 40/10 = 4 ms/record.
 
-**Câu 2.** Vì sao chi phí trung bình tiến gần v khi batch size tăng?
+**Question 2.** Why does average cost approach v as batch size grows?
 
-**Trả lời:** Vì phần chi phí cố định trên mỗi đơn vị F/n giảm dần về 0; phần biến đổi v vẫn phải trả cho từng đơn vị.
+**Answer:** Because per-unit fixed overhead F/n shrinks toward 0, while variable cost v must still be paid per unit.
 
-**Câu 3.** Khi nào batch có thể bắt đầu rẻ hơn xử lý riêng theo mô hình chi phí?
+**Question 3.** Under the cost model, when does batching become cheaper than individual processing?
 
-**Trả lời:** Khi F_b/n + v_b nhỏ hơn F_s + v_s. Cần giải bất đẳng thức theo n và xác nhận các giả định bằng đo đạc.
+**Answer:** When F_b/n + v_b is less than F_s + v_s. Solve the inequality for n and validate assumptions through measurement.
 
-**Câu 4.** Batching khác pipelining ở đâu?
+**Question 4.** How does batching differ from pipelining?
 
-**Trả lời:** Batching gom nhiều mục vào cùng một đơn vị xử lý; pipelining cho phép gửi/ xử lý nhiều request chồng lấp trước khi nhận đủ phản hồi của request trước.
+**Answer:** Batching combines multiple items into one processing unit; pipelining sends/processes multiple requests overlappingly before prior responses return.
 
-**Câu 5.** Vì sao batch size lớn có thể làm latency p99 tăng?
+**Question 5.** Why can large batch sizes raise p99 latency?
 
-**Trả lời:** Phần tử phải chờ gom đủ batch, batch có thời gian xử lý dài hơn và có thể làm queue hoặc lock contention tăng.
+**Answer:** Items wait longer to fill the batch, batches take longer to process, and queue or lock contention can grow.
 
-**Câu 6.** Vì sao cần giới hạn cả số record và tổng byte trong batch?
+**Question 6.** Why cap both record count and total bytes in a batch?
 
-**Trả lời:** Record có kích thước khác nhau; chỉ giới hạn số lượng không bảo vệ được memory, payload limit hoặc thời gian serialize khi record rất lớn.
+**Answer:** Records vary in size; capping only item count fails to protect memory, payload limits, or serialization time when records are large.
 
-**Câu 7.** Client timeout sau khi gửi batch thì vì sao không nên mặc định gửi lại toàn bộ?
+**Question 7.** If a client times out after sending a batch, why shouldn't it blindly resend the whole batch?
 
-**Trả lời:** Server có thể đã xử lý toàn bộ hoặc một phần trước khi response bị mất. Retry không idempotent có thể tạo bản ghi trùng hoặc lặp side effect.
+**Answer:** The server may have processed all or part of it before the response was lost. Non-idempotent retries can create duplicate records or repeat side effects.
 
-**Câu 8.** Khi nào throughput cao hơn không phải lựa chọn tốt hơn?
+**Question 8.** When is higher throughput not the better choice?
 
-**Trả lời:** Khi latency p95/p99 vượt SLO, memory/queue tăng quá mức, lỗi/retry nhiều hơn hoặc hệ thống không hoàn thành deadline nghiệp vụ.
+**Answer:** When p95/p99 latency breaches SLOs, memory/queues grow excessively, error/retry rates rise, or business deadlines fail.
 
-## Ghi nhớ
+## Key Takeaways
 
-Chi phí xử lý có thể mô hình hóa thành phần cố định F và phần biến đổi v cho mỗi đơn vị: C(n) = F + nv. Khi gom n đơn vị vào một batch, chi phí trung bình là F/n + v. Batching chia sẻ overhead như system call, round trip, transaction commit hoặc thao tác I/O, nhờ đó có thể tăng throughput và cải thiện locality.
+Processing cost can be modeled as a fixed component F plus a variable component v per unit: C(n) = F + nv. Grouping n units into a batch yields an average cost of F/n + v. Batching shares overhead such as system calls, round trips, transaction commits, or I/O operations, thereby boosting throughput and improving locality.
 
-Batch lớn không phải lúc nào cũng tốt hơn. Thời gian chờ gom, latency p99, bộ nhớ, queue backlog, lock, transaction, payload limit và phạm vi lỗi đều tăng hoặc thay đổi theo kích thước lô. Hệ thống thực tế nên flush theo số lượng, số byte hoặc timeout; giới hạn queue và batch in-flight; dùng backpressure, idempotency và kết quả per-item khi cần; cuối cùng đo throughput cùng latency và tài nguyên trên workload đại diện để chọn batch size phù hợp.
+Larger batches are not always better. Accumulation wait times, p99 latency, memory usage, queue backlogs, lock holds, transactions, payload limits, and error blast radius all scale or shift with batch size. Practical systems should flush on item count, byte size, or timeout; bound queues and in-flight batches; use backpressure, idempotency, and per-item results when needed; and measure throughput alongside latency and resource consumption on representative workloads to choose the right batch size.

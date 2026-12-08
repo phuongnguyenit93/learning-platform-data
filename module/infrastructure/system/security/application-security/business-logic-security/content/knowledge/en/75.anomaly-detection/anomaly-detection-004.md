@@ -1,51 +1,51 @@
-# Anomalous location pattern — Mẫu vị trí bất thường
+# Anomalous location pattern — Unusual location patterns
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Một tài khoản vừa sử dụng ứng dụng qua mạng ở khu vực A, vài phút sau lại gửi yêu cầu nhạy cảm qua một điểm mạng cách rất xa. Đây có thể là dấu hiệu tài khoản bị chiếm đoạt, nhưng cũng có thể do VPN, mạng doanh nghiệp, chuyển mạng di động hoặc dữ liệu định vị IP không chính xác.
+An account just used the application over a network in region A, and a few minutes later sends a sensitive request from a network point very far away. This may be a sign of account takeover, yet it can also come from a VPN, corporate network, mobile roaming, or inaccurate IP geolocation data.
 
-**Anomalous location pattern** là mẫu vị trí hoặc thay đổi vị trí khác với bối cảnh được kỳ vọng của một chủ thể và hành động. Mục tiêu phát hiện là tạo bằng chứng rủi ro có thể giải thích, rồi chọn phản ứng phù hợp. Tín hiệu vị trí không tự chứng minh danh tính, quyền theo đối tượng hoặc hành vi gian lận.
+An **anomalous location pattern** is a location or location-change pattern that deviates from the expected context of a subject and action. The goal of detection is to produce explainable risk evidence and then choose an appropriate response. A location signal alone does not prove identity, object-level authorization, or fraud.
 
-Bài học thuộc module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, trong chương **Anomaly Detection**. Nội dung gắn phân tích vị trí với business invariants, state machine, quyền theo đối tượng, transaction, idempotency và kiểm thử các tình huống lạm dụng logic.
+This lesson belongs to module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, in the **Anomaly Detection** chapter. It connects location analysis with business invariants, state machines, object-level authorization, transactions, idempotency, and testing logic abuse scenarios.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Phân biệt vị trí ước lượng của điểm mạng với vị trí thực của người dùng.
-- Thiết kế sự kiện và baseline có nguồn, thời gian, độ mới và mức chất lượng rõ ràng.
-- Hiểu các mẫu như di chuyển khó khả thi, đổi vùng bất ngờ và phiên hoạt động phân tán.
-- Gắn quyết định xác minh hoặc review với đúng hành động và phiên bản đối tượng.
-- Ngăn tín hiệu vị trí bị dùng để bỏ qua hạn mức, thay phạm vi quyền hoặc đầu độc baseline.
+- Distinguish the estimated location of a network endpoint from a user's physical location.
+- Design events and baselines with clear provenance, timing, freshness, and quality levels.
+- Understand patterns such as impossible travel, sudden region changes, and distributed active sessions.
+- Bind verification or review decisions to the specific action and object version.
+- Prevent location signals from being used to bypass limits, alter authorization scope, or poison baselines.
 
-Các địa điểm, khoảng cách và quyết định trong bài là ví dụ thiết kế. Không có một ngưỡng khoảng cách hoặc tốc độ cố định phù hợp cho mọi sản phẩm.
+Locations, distances, and decisions in this lesson are design examples. No single fixed distance or speed threshold fits every product.
 
-## 2. Vị trí nào đang được quan sát?
+## 2. Which location is being observed?
 
-### 2.1. Nguồn dữ liệu và giới hạn
+### 2.1. Data sources and limitations
 
-| Nguồn | Điều có thể quan sát | Giới hạn cần giữ |
+| Source | What can be observed | Boundaries to maintain |
 | --- | --- | --- |
-| Địa chỉ IP tại biên mạng đáng tin cậy | Điểm nguồn mạng mà hệ thống nhận được theo kiến trúc triển khai | Có thể là VPN, proxy, NAT hoặc mạng doanh nghiệp |
-| Dữ liệu geolocation IP | Ước lượng vùng/quốc gia/tọa độ liên quan IP | Không mặc nhiên là tọa độ người đang cầm thiết bị |
-| Vị trí thiết bị gửi lên | Một phép đo hoặc khai báo từ thiết bị, nếu được cung cấp | Có thể thiếu, cũ, sai hoặc bị giả; trường accuracy tự khai không phải bảo đảm |
-| Múi giờ, ngôn ngữ, locale | Thiết lập của client | Dễ thay đổi; không chứng minh vị trí vật lý |
-| Địa chỉ giao hàng/thanh toán | Địa chỉ phục vụ một nghiệp vụ | Có thể khác nơi người dùng đang ở |
-| Quốc gia của hồ sơ/tài khoản | Thuộc tính đã khai hoặc xác minh theo quy trình riêng | Không cho biết người dùng đang truy cập từ đâu |
+| IP address at trusted network edge | Network source point received by the system per deployment architecture | May be a VPN, proxy, NAT, or corporate network |
+| IP geolocation data | Estimated region/country/coordinates associated with an IP | Not implicitly the coordinates of the person holding the device |
+| Client-reported device location | A measurement or assertion from the device, if supplied | May be missing, stale, wrong, or spoofed; self-reported accuracy is not a guarantee |
+| Timezone, language, locale | Client settings | Easily changed; does not prove physical location |
+| Shipping/billing address | Address serving a business workflow | May differ from where the user is located |
+| Profile/account country | Attribute declared or verified under a separate process | Does not indicate where the user is currently accessing from |
 
-Không trộn các nguồn thành một trường `location` mà làm mất nguồn gốc. So sánh tọa độ IP ở lần trước với vị trí thiết bị ở lần sau như thể chúng có cùng độ chính xác dễ tạo cảnh báo sai.
+Do not merge sources into a single `location` field that loses provenance. Comparing IP coordinates from one event against device location from the next as though they have equal accuracy easily creates false alerts.
 
-Thiếu dữ liệu vị trí nên là `UNKNOWN` hoặc một trạng thái chất lượng tương ứng. Không chuyển tọa độ thiếu thành `(0, 0)`, vì `(0, 0)` là một tọa độ có ý nghĩa địa lý và sẽ tạo khoảng cách giả.
+Missing location data should be represented as `UNKNOWN` or a corresponding quality status. Never convert missing coordinates to `(0, 0)`, because `(0, 0)` is a valid geographic coordinate and will generate bogus distances.
 
-### 2.2. Ranh giới tin cậy của IP và header
+### 2.2. Trust boundaries for IPs and headers
 
-Nếu ứng dụng ở sau reverse proxy hoặc load balancer, IP nguồn dùng để phân tích phải được lấy theo cấu hình proxy đáng tin cậy. Client có thể tự gửi `X-Forwarded-For` hoặc một header tương tự; nhận giá trị đó vô điều kiện cho phép kẻ tấn công tự chọn đầu vào vị trí.
+If the application sits behind a reverse proxy or load balancer, the source IP used for analysis must be extracted according to the trusted proxy configuration. Clients can send their own `X-Forwarded-For` or similar headers; accepting that header unconditionally allows attackers to choose their own location input.
 
-Cần xác định proxy nào được tin cậy, cách proxy ghi đè/bổ sung header và cách phân tích chuỗi hop theo đúng topology. Không có quy tắc lấy phần tử đầu hoặc cuối phù hợp cho mọi hệ thống. Đường truy cập trực tiếp bỏ qua proxy cũng phải được xử lý theo cùng ranh giới tin cậy.
+Define which proxies are trusted, how proxies overwrite or append headers, and how to parse the hop chain to match the actual topology. No single "first element" or "last element" rule fits every architecture. Direct paths that bypass the proxy must also be handled under the same trust boundary.
 
-Địa chỉ IP vẫn chỉ là nguồn mạng sau khi đã lấy đúng. Nó không trở thành bằng chứng người dùng có mặt tại một thành phố. Dữ liệu ASN hoặc loại mạng có thể bổ sung bối cảnh, nhưng mạng trung tâm dữ liệu hoặc VPN không tự đồng nghĩa gian lận.
+Even when extracted accurately, an IP address remains only a network source. It does not become proof that the user is physically in a given city. ASN or network-type data can add context, but datacenter networks or VPNs do not automatically mean fraud.
 
-## 3. Sự kiện và baseline cần đủ ngữ cảnh
+## 3. Events and baselines require sufficient context
 
-### 3.1. Mô hình quan sát tối thiểu
+### 3.1. Minimum observation model
 
 ```text
 LocationObservation
@@ -68,35 +68,35 @@ LocationObservation
   verificationContext
 ```
 
-Các trường không có dữ liệu phải biểu diễn rõ là chưa biết. `uncertaintyMetadata` cần giữ đúng ý nghĩa của nguồn cung cấp; không tự tạo một xác suất hoặc bán kính chính xác nếu nguồn không có căn cứ cho nó.
+Fields without data must explicitly represent unknown status. `uncertaintyMetadata` should preserve the meaning provided by its source; do not invent an exact probability or radius if the source has no basis for it.
 
-`occurredAt` dùng để so sánh hoạt động phải xuất phát từ sự kiện đáng tin cậy phía máy chủ hoặc nguồn đã được xác minh phù hợp. Timestamp client tự khai không đủ để chứng minh thứ tự. `ingestedAt` giúp biết độ trễ thu thập, không thay thế thời điểm sự kiện thực sự được quan sát.
+`occurredAt` used to compare activity must come from a trusted server-side event or an appropriately verified source. Client-asserted timestamps are insufficient to prove ordering. `ingestedAt` indicates collection lag and does not replace when the event was actually observed.
 
-Không ghi raw session token vào dữ liệu phân tích. Dùng tham chiếu phù hợp và bảo vệ quyền truy cập. Đối với principal đại diện một đội, tài khoản dùng chung hoặc dịch vụ phân tán, giả định “mọi sự kiện là cùng một người di chuyển” có thể không đúng. Cần chọn phạm vi baseline phù hợp với mô hình danh tính.
+Do not store raw session tokens in analytics data. Use appropriate references and protect read access. For principals representing a team, shared account, or distributed service, the assumption that "all events belong to one moving person" may be false. Scope baselines to match the actual identity model.
 
-### 3.2. Chọn hoạt động tham chiếu
+### 3.2. Selecting reference activity
 
-Một baseline hữu ích có thể xét lịch sử vùng mạng, thiết bị/phiên đã xác minh và hành động liên quan. Tuy nhiên, điểm tham chiếu gần nhất không mặc nhiên là điểm đáng tin cậy nhất.
+A useful baseline may consider network region history, verified devices/sessions, and related actions. However, the most recent observation is not automatically the most trustworthy reference.
 
-Ví dụ, nếu một lần đăng nhập đáng ngờ ở vùng B chưa được xác minh, không nên lập tức coi B là vị trí bình thường mới rồi dùng nó để đánh giá một thao tác đổi tài khoản nhận tiền ngay sau đó.
+For example, if a suspicious login in region B has not yet been verified, do not immediately adopt B as a new normal location and use it to evaluate a payout account change right afterward.
 
-Nên tách:
+Separate:
 
-- Lịch sử quan sát: những gì hệ thống đã thấy.
-- Lịch sử đủ tin cậy làm baseline: những gì đáp ứng tiêu chí cập nhật baseline.
-- Lịch sử quyết định: hệ thống đã cho phép, yêu cầu xác minh, giữ hoặc từ chối thế nào.
+- Observation history: what the system saw.
+- Trusted baseline history: what met the criteria to update the baseline.
+- Decision history: how the system allowed, challenged, held, or denied.
 
-Người dùng mới hoặc ít lịch sử cần trạng thái thiếu baseline, không tự bị gán bất thường hoặc an toàn. Có thể dùng bối cảnh thiết bị và hành động để chọn bước xác minh, nhưng không giả tạo lịch sử không tồn tại.
+New users or those with sparse history need a missing-baseline status rather than being automatically labeled anomalous or safe. Device and action context can guide verification steps, but do not fabricate nonexistent history.
 
-Mọi truy vấn baseline phải giữ ranh giới tenant và chủ thể. Không gộp hai tài khoản chỉ vì cùng email, IP hoặc địa chỉ nếu hệ thống chưa có quan hệ danh tính đáng tin cậy.
+Every baseline query must preserve tenant and subject boundaries. Do not merge two accounts simply because they share an email, IP, or address if the system lacks a trusted identity relationship.
 
-## 4. Phát hiện mẫu di chuyển khó khả thi
+## 4. Detecting impossible travel patterns
 
-### 4.1. Khoảng cách và thời gian
+### 4.1. Distance and time
 
-Một heuristic thường dùng là so sánh khoảng cách ước lượng giữa hai quan sát với khoảng thời gian của chúng. Tên “impossible travel” mô tả tín hiệu đáng nghi; kết quả không chứng minh một người thực sự đã di chuyển như vậy.
+A common heuristic compares the estimated distance between two observations against the elapsed time between them. The name "impossible travel" describes a suspicious signal; the result does not prove a human actually traveled that way.
 
-Với vĩ độ và kinh độ tính bằng radian, có thể dùng công thức Haversine cho khoảng cách cung lớn xấp xỉ trên mô hình Trái Đất hình cầu:
+With latitude and longitude in radians, the Haversine formula can approximate great-circle distance on a spherical Earth model:
 
 ```text
 a = sin²((lat2 - lat1) / 2)
@@ -107,9 +107,9 @@ d = 2 × R × atan2(sqrt(a), sqrt(1 - a))
 v_estimated = d / deltaTimeHours
 ```
 
-`R` có thể lấy xấp xỉ 6.371 km trong tính toán minh họa. Khoảng cách này không phải chiều dài đường đi thực tế và cũng không làm dữ liệu tọa độ đầu vào chính xác hơn.
+`R` can be approximated as 6,371 km for illustrative calculations. This distance is not actual route length and does not make input coordinates more accurate.
 
-Một hàm Java chỉ tính khoảng cách:
+A Java function computing distance only:
 
 ```java
 static double haversineKm(double lat1, double lon1, double lat2, double lon2) {
@@ -138,95 +138,95 @@ static void requireCoordinate(double latitude, double longitude) {
 }
 ```
 
-Hàm không nhận `null`; dữ liệu thiếu phải được xử lý trước ở mô hình quan sát. Hàm cũng không quyết định chặn hay mở quyền. Việc kẹp `a` vào khoảng `[0, 1]` xử lý sai số số học, không phải cơ chế sửa tọa độ sai.
+The function does not accept `null`; missing data must be handled beforehand in the observation model. Nor does the function decide whether to block or grant access. Clamping `a` to `[0, 1]` handles floating-point rounding error, not corrupted coordinates.
 
-### 4.2. Xét bất định và thứ tự sự kiện
+### 4.2. Accounting for uncertainty and event ordering
 
-Nếu nguồn có bán kính bất định phù hợp, một heuristic có thể dùng:
+If the source provides meaningful uncertainty radii, a heuristic can use:
 
 ```text
 d_adjusted = max(0, d - radius1 - radius2)
 v_adjusted = d_adjusted / deltaTimeHours
 ```
 
-Ví dụ khoảng cách hai điểm ước lượng là 6.000 km, hai bán kính lần lượt 100 và 200 km, thời gian cách nhau 15 phút. Khi đó `d_adjusted = 5.700 km` và `v_adjusted = 22.800 km/h`.
+For example, suppose two estimated points are 6,000 km apart, with radii of 100 and 200 km respectively, separated by 15 minutes. Then `d_adjusted = 5,700 km` and `v_adjusted = 22,800 km/h`.
 
-Các số này chỉ minh họa phép tính. Công thức chỉ có ý nghĩa theo giả định của miền bất định; nếu bán kính không bảo đảm vị trí thực nằm trong đó, không được gọi kết quả là cận dưới chắc chắn của quãng đường. Khi chất lượng thấp hoặc hai miền chồng lấn lớn, nên giảm độ tin cậy của tín hiệu thay vì dùng kết quả máy móc.
+These numbers only illustrate the math. The formula is only meaningful under the uncertainty region's assumptions; if the radius does not guarantee the true position lies inside it, do not call the result a strict lower bound on distance. When quality is low or the two uncertainty regions overlap significantly, reduce signal confidence rather than applying the result mechanically.
 
-Nếu thời gian bằng hoặc nhỏ hơn 0, không chia để tạo ra tốc độ vô hạn rồi kết luận gian lận. Có thể có hai phiên đồng thời, sự kiện đến sai thứ tự hoặc đồng hồ lệch. Ghi loại tình huống, sắp xếp/tính lại trong cửa sổ phù hợp và kết hợp các bằng chứng khác.
+If the time delta is zero or negative, do not divide to produce an infinite speed and conclude fraud. There may be two concurrent sessions, out-of-order events, or clock skew. Record the condition type, sort/recompute within the appropriate window, and combine with other evidence.
 
-Hai quan sát từ cùng VPN nhưng khác điểm thoát mạng vẫn có thể tạo tốc độ ước lượng rất lớn. Ngược lại, hai hoạt động ở gần nhau không chứng minh an toàn: kẻ chiếm tài khoản có thể truy cập qua mạng gần nạn nhân. Vì vậy, khoảng cách là một đặc trưng rủi ro, không phải điều kiện cấp quyền.
+Two observations from the same VPN using different exit nodes can still produce a very high estimated speed. Conversely, two nearby activities do not prove safety: an account hijacker might connect from a network close to the victim. Therefore, distance is a risk feature, not an authorization condition.
 
-## 5. Các mẫu cần xem xét ngoài khoảng cách hai điểm
+## 5. Patterns to watch beyond two-point distance
 
-| Mẫu | Ví dụ tín hiệu | Ngữ cảnh cần đối chiếu |
+| Pattern | Example signal | Context to cross-check |
 | --- | --- | --- |
-| Vùng mới đột ngột | Hoạt động nhạy cảm từ vùng chưa có trong baseline | Thiết bị/phiên, xác minh gần đây, lịch sử đi lại đã biết |
-| Nhiều vùng trong cửa sổ ngắn | Một chủ thể có hoạt động qua nhiều điểm mạng xa nhau | VPN, gateway doanh nghiệp, số phiên, loại sự kiện |
-| Phiên hoạt động đồng thời phân tán | Hai phiên thực hiện hành động ở các vùng khó liên hệ | Principal có đại diện một người hay nhiều người; phiên có dấu hiệu bị lấy cắp không |
-| Đổi vị trí rồi đổi thông tin nhạy cảm | Vùng mạng mới, tiếp theo là đổi kênh liên hệ hoặc đích nhận | Thứ tự sự kiện, tuổi tài khoản, xác minh và quyền của hành động |
-| Lệch giữa các thuộc tính vị trí | Điểm mạng, hồ sơ và địa chỉ giao hàng ở các vùng khác nhau | Du lịch, mua hộ, địa chỉ doanh nghiệp và ý nghĩa từng trường |
-| Luân phiên điểm mạng kèm thử lặp | Nhiều yêu cầu nhạy cảm qua nhiều IP/vùng | Đếm theo chủ thể/operation, không chỉ theo từng IP |
+| Sudden new region | Sensitive activity from a region absent from baseline | Device/session, recent verification, known travel history |
+| Multiple regions in short window | One subject active across distant network points | VPN, corporate gateway, session count, event types |
+| Distributed concurrent sessions | Two sessions acting in regions hard to reconcile | Does principal represent one person or many; signs of session theft |
+| Location shift then sensitive info change | New network region followed by changing contact or payout destination | Event sequence, account age, verification, action authorization |
+| Mismatch across location attributes | Network endpoint, profile, and shipping address in different regions | Travel, gift purchase, business address, meaning of each field |
+| Rotating network endpoints with retries | Multiple sensitive requests across many IPs/regions | Count by subject/operation, not solely per IP |
 
-Các mẫu nên tạo reason code có thể giải thích, như `NEW_NETWORK_REGION` hoặc `GEO_TEMPORAL_INCONSISTENCY`, cùng bằng chứng về khoảng thời gian, nguồn và chất lượng. Không đặt tên kết quả như `USER_IS_ABROAD` nếu hệ thống chỉ biết vị trí điểm mạng.
+Patterns should produce explainable reason codes, such as `NEW_NETWORK_REGION` or `GEO_TEMPORAL_INCONSISTENCY`, along with evidence of timeframe, source, and quality. Do not name outcomes like `USER_IS_ABROAD` if the system only knows the network endpoint's location.
 
-Tín hiệu kết hợp thường hữu ích hơn một điều kiện đơn lẻ. Ví dụ, vùng mạng mới cộng thiết bị chưa được xác minh và yêu cầu đổi đích nhận có thể cần xác minh hoặc review. Nhưng device ID client tự khai không đủ chứng minh đó là thiết bị cũ; cần hiểu mức bảo đảm của từng yếu tố.
+Combined signals are usually more useful than a single condition. For example, a new network region combined with an unverified device and a payout-destination change request may warrant verification or review. However, a client-asserted device ID does not prove it is a known device; understand the assurance level of each factor.
 
-### 5.1. Cửa sổ thời gian, sự kiện trễ và chống đếm trùng
+### 5.1. Time windows, late events, and deduplication
 
-Với chuỗi sự kiện, cần chốt phạm vi cửa sổ và cách xử lý event đến muộn. Sắp xếp theo thời điểm sự kiện đáng tin cậy, ghi nhận độ trễ và tính lại những kết quả bị ảnh hưởng khi chính sách yêu cầu. Không lấy thứ tự message đến làm lịch sử di chuyển chắc chắn.
+For event sequences, settle the window scope and how late-arriving events are handled. Sort by trusted event timestamp, record ingestion lag, and recompute affected results when policy requires. Do not take message arrival order as a reliable travel history.
 
-Dedupe theo `eventId` ngăn cùng event được relay nhiều lần làm tăng số vùng hoặc số lần hoạt động. Tuy nhiên, hai request thật từ hai mạng khác nhau vẫn có thể là hai quan sát an ninh đáng lưu dù cùng liên quan một operation.
+Deduplicating by `eventId` prevents a relayed event from inflating region counts or activity counts. However, two real requests from two different networks can still be two distinct security observations worth keeping even if they relate to one operation.
 
-Đối với chỉ số hoặc hạn mức nghiệp vụ, retry cùng operation không được đếm thành nhiều lần mua hàng/hoàn tiền. Tách đếm quan sát mạng khỏi đếm tác dụng nghiệp vụ để tránh cả báo động giả lẫn thực hiện lặp.
+For business metrics or limits, retrying the same operation must not count as multiple purchases or refunds. Separate network observation counting from business effect counting to avoid both false alarms and duplicate execution.
 
-Cập nhật trạng thái phân tích theo phiên bản/điểm thời gian đã xử lý; event cũ không được vô tình ghi đè một baseline mới hơn. Việc giữ thêm event trễ để điều tra cũng không đồng nghĩa cho phép nó thay baseline đủ tin cậy hiện hành.
+Update analytical state by processed version/timestamp; an old event must not accidentally overwrite a newer baseline. Retaining late events for investigation also does not permit them to alter the current trusted baseline.
 
-## 6. Invariant và phản ứng đối với hành động nhạy cảm
+## 6. Invariants and responses for sensitive actions
 
-### 6.1. Những điều tín hiệu vị trí không được thay thế
+### 6.1. What location signals must never replace
 
-| Mã | Invariant | Tình huống phải chặn |
+| Code | Invariant | Scenario that must be blocked |
 | --- | --- | --- |
-| L1 | Quyền được kiểm tra trên đúng tenant, chủ thể và đối tượng | IP ở vùng quen thuộc được dùng để xem đơn của người khác |
-| L2 | Vị trí dựa trên nguồn có ranh giới tin cậy rõ | Client giả header hoặc country code để được ưu tiên |
-| L3 | Quyết định rủi ro gắn với đúng hành động, payload, phiên bản và thời hạn | Xác minh cho đơn giá thấp rồi đổi thành đơn giá cao |
-| L4 | Dữ liệu thiếu hoặc kém chất lượng được biểu diễn trung thực | `UNKNOWN` bị biến thành quốc gia an toàn mặc định |
-| L5 | Thay đổi nghiệp vụ, kết quả lệnh và audit bắt buộc nhất quán khi commit | Đơn đã xác nhận nhưng không có căn cứ quyết định |
-| L6 | Hạn mức tổng hợp không thể bị đặt lại bằng cách đổi IP/vùng | Chia thao tác qua nhiều quốc gia để né hạn mức tài khoản |
-| L7 | Baseline chỉ được cập nhật theo tiêu chí và quyền phù hợp | Một chuỗi truy cập đáng ngờ tự tạo vùng quen thuộc mới |
-| L8 | Quyết định dựa trên tín hiệu đã biết không được coi là chân lý vĩnh viễn | Một lần xác minh miễn mọi kiểm tra vị trí về sau |
+| L1 | Authorization checked on the right tenant, subject, and object | An IP in a familiar region used to view someone else's order |
+| L2 | Location relies on sources with clear trust boundaries | Client spoofs headers or country code to gain preferential treatment |
+| L3 | Risk decisions bound to specific action, payload, version, and expiration | Verification completed for a low-value order, then swapped for a high-value order |
+| L4 | Missing or low-quality data represented honestly | `UNKNOWN` converted into a default safe country |
+| L5 | Business change, command outcome, and mandatory audit consistent on commit | Order confirmed without decision basis |
+| L6 | Cumulative limits cannot be reset by changing IP/region | Splitting operations across countries to evade account limits |
+| L7 | Baselines updated only under appropriate criteria and authority | A suspicious access sequence automatically establishes a new familiar region |
+| L8 | Decisions based on past signals never treated as permanent truth | One verification exempts all future location checks |
 
-Nếu nghiệp vụ thật sự có chính sách theo vùng, phải xác định vùng nào có ý nghĩa: vùng hợp đồng, tài nguyên, đích giao hàng hay nguồn mạng. Một IP mới không được tự chuyển tài khoản sang hạn mức hoặc tenant khác. Những thuộc tính nghiệp vụ có thẩm quyền cần được quản trị bằng quy trình riêng.
+If the business genuinely enforces region-based policies, clarify which region matters: contract region, resource region, delivery destination, or network source. A new IP must not automatically move an account to different limits or another tenant. Authoritative business attributes must be governed by their own workflows.
 
-### 6.2. State machine của quyết định rủi ro
+### 6.2. State machine of a risk decision
 
-Một mô hình minh họa:
+An illustrative model:
 
 ```mermaid
 stateDiagram-v2
     [*] --> UNASSESSED
-    UNASSESSED --> ASSESSED: Có ngữ cảnh đủ để đánh giá
-    ASSESSED --> ALLOW: Đáp ứng chính sách rủi ro
-    ASSESSED --> STEP_UP: Cần xác minh bổ sung
-    ASSESSED --> REVIEW: Cần review có thẩm quyền
-    ASSESSED --> DENY: Không đáp ứng điều kiện cho phép
-    STEP_UP --> REASSESS: Có kết quả xác minh hợp lệ
-    REVIEW --> REASSESS: Có quyết định review hợp lệ
-    ALLOW --> STALE: Payload hoặc ngữ cảnh liên quan đổi
-    STALE --> REASSESS: Thu thập/kiểm tra lại ngữ cảnh
-    REASSESS --> ASSESSED: Đánh giá lại theo chính sách
+    UNASSESSED --> ASSESSED: Context sufficient for evaluation
+    ASSESSED --> ALLOW: Meets risk policy
+    ASSESSED --> STEP_UP: Additional verification required
+    ASSESSED --> REVIEW: Authorized review required
+    ASSESSED --> DENY: Does not meet allow conditions
+    STEP_UP --> REASSESS: Valid verification outcome
+    REVIEW --> REASSESS: Valid review decision
+    ALLOW --> STALE: Related payload or context changed
+    STALE --> REASSESS: Re-collect/re-check context
+    REASSESS --> ASSESSED: Re-evaluate per policy
 ```
 
-`ALLOW` nghĩa điều kiện rủi ro tương ứng đã thỏa trong phạm vi quyết định. Nó không chuyển đơn hàng sang thanh toán thành công hoặc cấp quyền thao tác. State machine nghiệp vụ vẫn kiểm tra trạng thái, tiền, tồn kho, phê duyệt và quyền của chính hành động đó.
+`ALLOW` means the corresponding risk conditions were satisfied within the decision's scope. It does not transition the order to paid or grant action authorization. The business state machine still verifies state, funds, inventory, approvals, and permissions for that specific action.
 
-Phản ứng cần tương xứng với loại hành động. Một lần đọc thông tin ít nhạy cảm có thể chỉ cần theo dõi; một thay đổi đích nhận hoặc thực thi giao dịch quan trọng có thể cần xác minh mới hoặc review. Những lựa chọn này do chính sách có phiên bản quyết định, không do client gửi cờ `locationVerified = true`.
+Responses should match the action type. A low-sensitivity read might only require monitoring; changing a payout destination or executing a critical transaction may need fresh verification or review. These choices are determined by versioned policy, never by a client sending `locationVerified = true`.
 
-Challenge phải gắn với chủ thể, operation và thông số quan trọng, có thời hạn và chống dùng lại. Nếu có dấu hiệu kênh liên hệ bị đổi hoặc tài khoản bị chiếm đoạt, việc gửi mã tới kênh vừa được thay có thể không đủ giá trị xác minh.
+Challenges must be bound to the subject, operation, and critical parameters, with an expiration and replay protection. If there are signs that a contact channel was changed or the account was compromised, sending a code to the newly modified channel may lack sufficient verification assurance.
 
-## 7. Gắn quyết định với phiên bản hành động
+## 7. Binding decisions to the action version
 
-Một quyết định có thể chứa:
+A decision may contain:
 
 ```text
 LocationRiskDecision
@@ -248,21 +248,21 @@ LocationRiskDecision
   expiresAt
 ```
 
-Digest cần bao phủ dữ liệu quyết định ý nghĩa hành động. Với xác nhận đơn hàng, có thể bao gồm đơn, giá trị/loại tiền do máy chủ xác định, phiên bản địa chỉ giao hàng và các trường liên quan. Không chỉ hash một cờ “đã xác minh” rồi để target hoặc số tiền nằm ngoài.
+The digest must cover the data determining the action's semantics. For order confirmation, this may include the order, server-determined amount/currency, shipping address version, and related fields. Do not hash only a "verified" flag while leaving target or amount unbound.
 
-Máy chủ tạo hoặc xác minh nội dung này từ nguồn có thẩm quyền. `subjectId`, country code hoặc decision ID trong request chỉ là tham chiếu đầu vào cần kiểm tra quyền và quan hệ, không phải sự cho phép tự đủ.
+The server constructs or verifies this content from authoritative sources. `subjectId`, country code, or decision ID in the request are merely input references requiring permission and relationship checks, not self-sufficient authorization.
 
-`riskContextVersion` bảo vệ quyết định trước những thay đổi liên quan đã được hệ thống biết, chẳng hạn sự kiện phiên mới hoặc thông tin tài khoản. Cần định nghĩa rõ nguồn nào cập nhật version và cách các đường ghi phối hợp khi đồng thời.
+`riskContextVersion` protects the decision against known relevant changes, such as new session events or account updates. Define clearly which sources increment the version and how concurrent write paths coordinate.
 
-Nếu đánh giá/enrichment chạy ngoài transaction, lưu phiên bản snapshot và kiểm tra lại nó tại ranh giới thực thi. Chính sách độ mới cần xét cả tuổi dữ liệu, độ trễ ingestion và chất lượng nguồn. Một snapshot có version khớp nhưng đã quá cũ vẫn có thể không đủ cho hành động nhạy cảm.
+If evaluation/enrichment runs outside the transaction, save the snapshot version and re-check it at the execution boundary. Freshness policies must account for data age, ingestion lag, and source quality. A snapshot whose version matches can still be too stale for a sensitive action.
 
-Định nghĩa thời điểm đánh giá thời hạn, ví dụ ngay sau khi giữ các khóa cần thiết và trước khi chấp nhận thực thi. Lưu thời điểm đó. Quyết định còn hạn khi xếp hàng không có nghĩa còn hạn lúc worker chạy.
+Define when expiration is evaluated—for example, right after acquiring required locks and before accepting execution. Record that timestamp. A decision that was valid when queued is not necessarily valid when a worker runs.
 
-## 8. Transaction, idempotency và kiểm tra lại trước commit
+## 8. Transactions, idempotency, and pre-commit re-checks
 
-### 8.1. Giả mã xác nhận đơn hàng
+### 8.1. Order confirmation pseudocode
 
-Mã sau là giả mã gần với Java. `TrustedRequestContext` do hạ tầng máy chủ tạo theo ranh giới proxy đã cấu hình; nó không phải một DTO để client tự điền.
+The following is Java-like pseudocode. `TrustedRequestContext` is built by server infrastructure according to configured proxy boundaries; it is not a client-populated DTO.
 
 ```java
 ConfirmReceipt confirmOrder(Principal actor, ConfirmOrderCommand cmd,
@@ -270,8 +270,8 @@ ConfirmReceipt confirmOrder(Principal actor, ConfirmOrderCommand cmd,
     Tenant tenant = tenantAccess.requireAuthorizedTenant(actor, cmd.tenantId());
     validateRequest(cmd);
 
-    // Bước chuẩn bị phải kiểm tra phạm vi đọc và trả snapshot có nguồn/phiên bản.
-    // Enrichment qua mạng được thực hiện ngoài transaction giữ khóa nghiệp vụ.
+    // Preparation must enforce read scope and return a snapshot with provenance/version.
+    // Network enrichment runs outside the business-locking transaction.
     PreparedLocationAssessment prepared = riskPreparation.prepareForOrder(
         actor, tenant.id(), cmd.orderId(), requestContext
     );
@@ -316,77 +316,77 @@ ConfirmReceipt confirmOrder(Principal actor, ConfirmOrderCommand cmd,
 }
 ```
 
-`requireUsableDecision` cần kiểm tra đúng chủ thể/operation, digest, version, chất lượng, chính sách, kết quả challenge/review, thời hạn và việc đã dùng/thu hồi. Nó không được gọi một dịch vụ enrichment chậm trong lúc giữ khóa rồi coi kết quả không gắn snapshot là đủ.
+`requireUsableDecision` must verify the matching subject/operation, digest, version, quality, policy, challenge/review outcome, expiration, and whether it has already been consumed or revoked. It must not call a slow enrichment service while holding locks and then treat an unpinned result as sufficient.
 
-Những điều kiện về thanh toán/tồn kho ở ví dụ phụ thuộc state machine sản phẩm. Cần đọc trạng thái có thẩm quyền và bảo vệ các cập nhật/reservation nội bộ liên quan bằng cơ chế đồng thời phù hợp. Không giả định transaction cục bộ có thể bao phủ việc thu tiền tại nhà cung cấp bên ngoài.
+Payment/inventory checks in the example depend on the product's state machine. Authoritative states must be read and related local updates/reservations protected by appropriate concurrency controls. Never assume a local transaction covers capturing funds at an external provider.
 
-### 8.2. Đóng khoảng trống đồng thời
+### 8.2. Closing concurrency gaps
 
-Khóa đơn hàng không tự khóa ngữ cảnh rủi ro, challenge hoặc hạn mức. Các đường thay đổi phải phối hợp cùng giao thức khóa/phiên bản có thứ tự nhất quán. Nếu order hoặc risk context đã đổi, từ chối quyết định cũ và đánh giá lại; không tự lấy version mới rồi áp dụng kết luận cũ.
+Locking an order does not automatically lock the risk context, challenge, or limits. Mutating paths must coordinate via a lock/version protocol with consistent ordering. If the order or risk context changed, reject the old decision and re-evaluate; never grab the new version and apply the old conclusion.
 
-Việc đánh giá chỉ phản ánh dữ liệu đã có tại ranh giới được định nghĩa. Tín hiệu đến sau commit có thể tạo đánh giá mới và hành động phù hợp với trạng thái hiện tại, nhưng không thể làm transaction đã hoàn tất trở thành chưa từng xảy ra.
+Evaluation reflects only data available at the defined boundary. Signals arriving after commit can trigger new evaluations and actions suitable for the current state, but cannot make a completed transaction un-happen.
 
-Cùng idempotency key và nội dung trong scope đã công bố phải trả biên nhận cũ nếu hiện tại còn quyền xem; cùng key nhưng khác nội dung bị từ chối. Nếu client gửi hai key khác nhau để xác nhận cùng đơn, state machine và ràng buộc nghiệp vụ vẫn phải ngăn thực thi lặp.
+The same idempotency key and payload within the published scope must return the saved receipt if the caller still has read permission; the same key with a different payload must be rejected. If a client sends two different keys to confirm the same order, the state machine and business constraints must still prevent duplicate execution.
 
-Thay đổi đơn, consumption quyết định, reservation nội bộ, audit bắt buộc, outbox và kết quả idempotency cần cùng commit hoặc cùng rollback trong thiết kế này. Nếu audit/outbox lỗi, không trả thành công sau khi bỏ qua dấu vết bắt buộc. Consumer nhận event nhiều lần cũng phải chống lặp riêng.
+Order changes, decision consumption, internal reservations, mandatory audits, outbox records, and idempotency results must commit or roll back together in this design. If audit/outbox writing fails, do not return success after skipping mandatory trails. Consumers receiving events multiple times must also deduplicate independently.
 
-Tín hiệu vị trí có thể vẫn được lưu như security event khi yêu cầu bị từ chối. Đường ghi này cần phù hợp với semantics rollback, để không mất toàn bộ dấu vết chỉ vì transaction nghiệp vụ không commit; cũng không được biến lỗi ghi event thành cho phép hành động.
+Location signals may still be recorded as security events when a request is rejected. This write path must align with rollback semantics so the full trail is not lost merely because the business transaction did not commit; nor should a logging failure turn into allowing the action.
 
-## 9. Giảm cảnh báo nhầm và bảo vệ baseline
+## 9. Reducing false alerts and protecting baselines
 
-### 9.1. Những tình huống hợp lệ dễ bị nhầm
+### 9.1. Legitimate scenarios easily mistaken
 
-| Tình huống | Vì sao có thể tạo mẫu bất thường | Hướng xử lý |
+| Scenario | Why it can look anomalous | How to handle |
 | --- | --- | --- |
-| VPN hoặc mạng doanh nghiệp | Điểm thoát mạng thay đổi xa vị trí người dùng | Xét loại mạng, tính liên tục phiên và xác minh phù hợp |
-| Chuyển Wi-Fi sang mạng di động | Định tuyến/định vị IP thay đổi dù người dùng ít di chuyển | Xét chất lượng nguồn và thời gian, không suy ra hành trình chắc chắn |
-| Người dùng đi lại | Vùng mới nhưng hoạt động hợp lệ | Kết hợp thiết bị, phiên và xác minh cho hành động nhạy cảm |
-| Hoạt động gần ranh giới vùng | Mã vùng thay đổi dù khoảng cách nhỏ | Xét khoảng cách/độ bất định, không chỉ so sánh country code |
-| Dữ liệu geolocation được cập nhật | Cùng IP có thể được ánh xạ khác sau đổi dataset | Theo dõi phiên bản và đợt thay đổi nguồn |
-| Tài khoản tổ chức/dịch vụ phân tán | Nhiều chủ thể hoặc node dùng cùng principal | Thiết kế baseline theo mô hình danh tính thực tế |
-| Event trễ hoặc đồng hồ lệch | Thứ tự quan sát bị đảo hoặc thời gian bị nén | Xử lý theo event time và chất lượng thời gian |
+| VPN or corporate network | Exit point shifts far from user's location | Consider network type, session continuity, and appropriate verification |
+| Switching Wi-Fi to cellular | IP routing/geolocation shifts even if user barely moved | Account for source quality and timing; do not infer physical travel |
+| Traveling user | New region yet legitimate activity | Combine device, session, and verification for sensitive actions |
+| Activity near regional borders | Region code flips despite short distance | Consider distance/uncertainty, not country code alone |
+| Geolocation dataset update | Same IP mapped differently after dataset refresh | Track source versions and dataset rollouts |
+| Organizational/distributed service account | Multiple actors or nodes using one principal | Design baselines for the actual identity model |
+| Late events or clock skew | Observation order reversed or time compressed | Process by event time and timestamp quality |
 
-Không dùng danh sách VPN hay mạng doanh nghiệp như một lối miễn mọi kiểm tra. Nó chỉ điều chỉnh cách hiểu tín hiệu vị trí; quyền, xác minh và kiểm soát hành động vẫn áp dụng.
+Do not treat VPN or corporate network lists as an exemption from all checks. They only inform how location signals are interpreted; authorization, verification, and action controls still apply.
 
-Khi chưa đủ dữ liệu, phản ứng có thể là xác minh bổ sung hoặc review theo mức nhạy cảm. Một nguồn định vị kém chất lượng không nên bị diễn giải thành bằng chứng gian lận chắc chắn; cũng không nên mặc định là an toàn vì không tính được tốc độ.
+When data is insufficient, responses can include step-up verification or review proportional to sensitivity. A low-quality location source should not be interpreted as conclusive fraud evidence; nor should it default to safe simply because speed cannot be computed.
 
-Nếu sản phẩm nhận thông tin người dùng dự kiến đi lại, coi đây là ngữ cảnh bổ sung theo chính sách. Một khai báo tự phục vụ không tự cấp quyền bỏ xác minh, không mở tenant khác và không thay đổi hạn mức nghiệp vụ.
+If the product accepts user-submitted travel notices, treat them as contextual input per policy. A self-service declaration never grants permission to skip verification, open another tenant, or alter business limits.
 
-### 9.2. Tránh tự học từ hoạt động đáng ngờ
+### 9.2. Avoiding self-learning from suspicious activity
 
-Một lỗi thiết kế là cập nhật “vùng quen thuộc” sau mọi request thành công HTTP. Thành công ở tầng HTTP có thể chỉ là chấp nhận một tác vụ, không chứng minh người gọi là chủ thể hợp lệ.
+A design flaw is updating the "familiar region" after every successful HTTP request. HTTP-level success may merely mean a task was accepted, not that the caller is the legitimate principal.
 
-Tiêu chí cập nhật baseline nên xét loại sự kiện, mức xác minh, trạng thái điều tra và độ tin cậy của nguồn. Có thể giới hạn tốc độ thay đổi, giữ lịch sử phiên bản và yêu cầu bằng chứng bổ sung trước khi một vùng mới được coi là đủ tin cậy.
+Baseline update criteria should examine event type, verification level, investigation status, and source reliability. Update velocity can be capped, version history retained, and corroborating evidence required before a new region is deemed trusted.
 
-Lặp lại nhiều lần từ vùng mới không tự biến nó thành vùng an toàn. Nếu chuỗi quan sát xuất phát từ một phiên bị chiếm đoạt, việc học ngay từ chuỗi đó giúp kẻ tấn công bình thường hóa hành vi của mình.
+Repeated access from a new region does not automatically make it safe. If the sequence originates from a hijacked session, learning immediately from it helps the attacker normalize their activity.
 
-Ngược lại, giữ baseline bất biến vĩnh viễn cũng làm người dùng hợp lệ liên tục bị xác minh. Cần cơ chế cập nhật có điều kiện, thu hồi và đánh giá chất lượng. Quyết định review giúp bổ sung căn cứ, nhưng vẫn phải giữ nguồn và khả năng sửa kết luận khi có thông tin mới.
+Conversely, keeping a baseline permanently immutable forces legitimate users into constant verification. Conditional updates, revocation, and quality evaluation are required. Review decisions add evidence, while still preserving provenance and the ability to revise conclusions when new information emerges.
 
-### 9.3. Phân biệt thay đổi dữ liệu với thay đổi hành vi
+### 9.3. Separating data changes from behavioral changes
 
-Lưu phiên bản geolocation và cách diễn giải ban đầu để có thể tái dựng quyết định. Nếu làm enrichment lại bằng dataset mới, lưu kết quả đánh giá lại với phiên bản mới thay vì âm thầm thay tọa độ trong mọi event cũ.
+Store the geolocation version and original interpretation so decisions can be reconstructed. If re-enriching with a new dataset, save the re-evaluation under the new version rather than silently rewriting coordinates in old events.
 
-Một đợt tăng cảnh báo ngay sau cập nhật dataset hoặc cấu hình proxy có thể đến từ nguồn dữ liệu. Đối chiếu các IP/nhóm mạng ổn định, trường còn thiếu và phân bố chất lượng trước khi kết luận có tấn công mới hoặc nới ngưỡng đại trà.
+A spike in alerts right after a dataset or proxy configuration update may come from the data source. Cross-check stable IPs/network groups, missing fields, and quality distributions before concluding a new attack or broadly loosening thresholds.
 
-Khi điều chỉnh baseline hoặc thuật toán, giữ tiêu chí rollout và khả năng quay về phiên bản phù hợp. Việc phục hồi cấu hình phát hiện không tự hoàn tác đơn hàng đã bị giữ, đã được xác minh hoặc đã thực hiện; những tác động đó cần xử lý theo vòng đời nghiệp vụ của chúng.
+When adjusting baselines or algorithms, maintain rollout criteria and rollback capability. Rolling back detection configuration does not automatically undo orders already held, verified, or executed; those effects must follow their respective business lifecycles.
 
-## 10. Bảo vệ dữ liệu vị trí và bằng chứng quyết định
+## 10. Protecting location data and decision evidence
 
-### 10.1. Ghi đủ theo mục đích
+### 10.1. Collecting proportionally to purpose
 
-Dữ liệu vị trí và liên kết phiên có thể tiết lộ hành vi của người dùng. Chọn độ chi tiết phục vụ mục tiêu đã xác định: nếu vùng thô đủ cho đánh giá, không mặc định lưu tọa độ thiết bị chính xác cho mọi thao tác.
+Location data and session linkages can expose user behavior. Choose granularity suited to the defined purpose: if coarse regions suffice for evaluation, do not store exact device coordinates for every operation by default.
 
-Tách dữ liệu nguồn nhạy cảm khỏi metadata phân tích khi phù hợp. Có thể lưu tham chiếu tới nguồn được bảo vệ cùng nguồn/phiên bản/chất lượng, thay vì sao chép raw IP hoặc tọa độ vào mọi log, event và dashboard.
+Separate sensitive source data from analytical metadata where appropriate. Store references to protected sources alongside provenance/version/quality instead of copying raw IPs or coordinates into every log, event, and dashboard.
 
-Thời gian lưu cần phối hợp với cửa sổ phát hiện, điều tra và chính sách dữ liệu của tổ chức. Hạn chế quyền đọc, tìm kiếm và xuất theo tenant, phạm vi công việc và nhu cầu thực tế. Cache, search index và bản xuất phải giữ cùng ranh giới đó.
+Retention periods must align with detection windows, investigations, and organizational data policies. Restrict read, search, and export permissions by tenant, job scope, and need-to-know. Caches, search indexes, and exports must enforce those same boundaries.
 
-Hash IP đơn thuần không bảo đảm không thể nhận diện hoặc liên kết lại, đặc biệt khi miền giá trị có thể dò. Nếu dùng tham chiếu hoặc cơ chế mã hóa/băm có khóa để phục vụ liên kết có kiểm soát, vẫn phải quản lý quyền, khóa và mục đích sử dụng phù hợp.
+Simple IP hashing does not guarantee non-identifiability or prevent re-linkage, especially when the input space is enumerable. If keyed hashing or tokenization is used for controlled linkage, keys, access, and purpose must still be managed properly.
 
-Không dùng session token, mã xác minh hoặc toàn bộ thông tin khách hàng làm dữ liệu phân tích. Khi hiển thị reason/evidence do nguồn ngoài cung cấp, áp dụng định dạng và mã hóa an toàn, không render chuỗi đầu vào như HTML đáng tin cậy.
+Do not place session tokens, verification codes, or full customer records into analytical data. When displaying externally supplied reasons/evidence, apply safe formatting and output encoding—never render input strings as trusted HTML.
 
-### 10.2. Audit phải phản ánh đúng mức bằng chứng
+### 10.2. Audits must reflect the actual evidence level
 
-Một event đánh giá có thể có dạng:
+An evaluation event may take the form:
 
 ```json
 {
@@ -407,80 +407,80 @@ Một event đánh giá có thể có dạng:
 }
 ```
 
-Các tên phiên bản là minh họa. Event không khẳng định khách hàng thật sự đã di chuyển giữa hai địa điểm. `STEP_UP_REQUIRED` là kết quả đánh giá rủi ro, chưa phải một thay đổi nghiệp vụ đã được cho phép thực thi.
+Version names are illustrative. The event does not assert the customer physically traveled between two places. `STEP_UP_REQUIRED` is a risk evaluation outcome, not an authorized business change.
 
-Với hành động có hiệu lực, audit riêng cần nối được decision, chủ thể thực, target, phiên bản trước/sau, kết quả xác minh/review và operation ID. Giữ event ID để consumer chống lặp; correlation ID hỗ trợ lần theo chuỗi, không dùng thay chứng cứ quyền hoặc idempotency key.
+For effective actions, a separate audit must link the decision, real principal, target, before/after versions, verification/review outcome, and operation ID. Keep event IDs for consumer deduplication; correlation IDs assist tracing sequences and must not substitute for authorization evidence or idempotency keys.
 
-Quyết định có đủ trường chưa chứng minh nó đúng. Cần đối chiếu nguồn quan sát, cấu hình proxy, phiên bản chính sách và trạng thái nghiệp vụ. Tài khoản được kiểm toán không nên tự do sửa/xóa bằng chứng liên quan tới mình.
+A decision containing all fields does not prove it was correct. Cross-check observation sources, proxy configurations, policy versions, and business states. Audited accounts must not be able to freely alter or delete evidence relating to themselves.
 
-## 11. Đánh giá chất lượng phát hiện và tác động vận hành
+## 11. Evaluating detection quality and operational impact
 
-Theo dõi nhiều nhóm chỉ số thay vì chỉ đếm số cảnh báo:
+Track multiple metric groups instead of just counting alerts:
 
-| Nhóm | Chỉ số minh họa | Câu hỏi cần trả lời |
+| Group | Illustrative metrics | Question to answer |
 | --- | --- | --- |
-| Chất lượng dữ liệu | Tỷ lệ `UNKNOWN`, nguồn chất lượng thấp, tuổi snapshot, event trễ | Hệ thống có đủ thông tin để đánh giá không? |
-| Mẫu phát hiện | Cảnh báo theo rule, phiên bản, loại mạng và hành động | Mức tăng đến từ hành vi hay thay đổi nguồn? |
-| Phản ứng | Tỷ lệ step-up/review/deny, thời gian giữ, tỷ lệ bỏ cuộc | Người dùng hợp lệ chịu ảnh hưởng thế nào? |
-| Kết quả quan sát | Ca được xác nhận liên quan chiếm đoạt/gian lận hoặc cảnh báo nhầm | Có bằng chứng đủ tin cậy cho kết luận không? |
-| An toàn thực thi | Quyết định hết hạn còn được dùng, version conflict, lỗi audit/outbox | Luồng kiểm soát có giữ invariant không? |
-| Baseline | Tốc độ thêm vùng mới, số lần thu hồi/cập nhật và nguồn bằng chứng | Có dấu hiệu học từ dữ liệu không đáng tin không? |
+| Data quality | `UNKNOWN` rate, low-quality source rate, snapshot age, late events | Does the system have enough information to evaluate? |
+| Detection patterns | Alerts by rule, version, network type, and action | Is an increase driven by behavior or source changes? |
+| Responses | Step-up/review/deny rates, hold duration, abandonment rate | How are legitimate users affected? |
+| Observed outcomes | Confirmed hijack/fraud cases or false alerts | Is there sufficiently reliable evidence for conclusions? |
+| Execution safety | Expired decisions used, version conflicts, audit/outbox errors | Is the control flow preserving invariants? |
+| Baseline | Rate of adding new regions, revocations/updates, evidence source | Are there signs of learning from untrusted data? |
 
-Nếu đo precision hoặc false positive rate, định nghĩa rõ đơn vị là sự kiện, phiên, tài khoản hay operation, thế nào là nhãn đã xác nhận và độ bao phủ nhãn. Tỷ lệ được mở chặn sau review không tự bằng FPR trên mọi hoạt động hợp lệ.
+When measuring precision or false positive rate, clearly define whether the unit is event, session, account, or operation, what counts as a confirmed label, and label coverage. The rate of unblocks after review does not automatically equal FPR across all legitimate activity.
 
-Không có khiếu nại hoặc chưa phát hiện gian lận không tự chứng minh quyết định đúng. Các ca có nhãn thường là một tập đã được chọn lọc; cần ghi phần chưa biết và độ trễ quan sát, không ép chúng thành nhãn hợp lệ để tính tỷ lệ đẹp hơn.
+An absence of complaints or undetected fraud does not prove decisions were correct. Labeled cases are often a biased subset; record unknown portions and observation lag rather than forcing them into legitimate labels to inflate metrics.
 
-Phân tích theo chất lượng nguồn, loại mạng, loại hành động và giai đoạn triển khai. Với nhóm ít mẫu, tỷ lệ có thể biến động lớn. Không suy ra một quốc gia hoặc nhóm người dùng không đáng tin từ vài cảnh báo, cũng không dùng kết quả vị trí để suy đoán quốc tịch hoặc danh tính.
+Break down analysis by source quality, network type, action type, and rollout stage. In small-sample groups, rates can swing widely. Never infer that an entire country or user group is untrustworthy from a few alerts, nor use location outputs to infer nationality or identity.
 
-Có thể đánh giá thay đổi bằng replay dữ liệu có phiên bản hoặc chạy shadow. Replay phải giữ sự khác biệt giữa dữ liệu có lúc quyết định và dữ liệu chỉ biết về sau. Nếu vô tình dùng thông tin tương lai để đánh giá quá khứ, chất lượng có thể trông tốt hơn khả năng vận hành thật.
+Changes can be evaluated via versioned data replay or shadow mode. Replay must preserve the distinction between data available at decision time and data learned later. Accidentally feeding future information into past evaluations makes quality appear better than real-world performance.
 
-Shadow giúp so sánh quyết định dự kiến mà chưa đổi cưỡng chế, nhưng không chứng minh đầy đủ tác động khi chính sách mới làm người dùng/kẻ tấn công thay đổi hành vi. Rollout cần giới hạn phạm vi, tiêu chí dừng và theo dõi cả tác động nghiệp vụ.
+Shadow mode compares prospective decisions without changing enforcement, yet does not fully capture effects when a new policy causes users or attackers to adapt their behavior. Rollouts need bounded scope, stop criteria, and monitoring of business impact.
 
-## 12. Kiểm thử tình huống biên và lạm dụng logic
+## 12. Testing edge cases and logic abuse
 
-Các tình huống sau là gợi ý cho hệ thống triển khai phát hiện vị trí bất thường. Kiểm tra cả chất lượng tín hiệu lẫn tác dụng của quyết định.
+The following scenarios are suggestions for systems implementing anomalous location detection. Test both signal quality and decision enforcement.
 
-| Tình huống | Kết quả cần kiểm chứng |
+| Scenario | What to verify |
 | --- | --- |
-| Client tự gửi country code hoặc giả chuỗi `X-Forwarded-For` | Không điều khiển được vị trí được coi là nguồn đáng tin cậy |
-| Request đi trực tiếp tới ứng dụng thay vì qua proxy dự kiến | Ranh giới lấy IP vẫn đúng hoặc đường truy cập bị xử lý theo cấu hình |
-| Tọa độ thiếu, NaN, vô hạn hoặc ngoài miền | Không sinh khoảng cách/tốc độ giả; thể hiện rõ lỗi/chất lượng dữ liệu |
-| Quan sát có tọa độ hợp lệ `(0, 0)` | Không nhầm với giá trị thiếu; vẫn xét nguồn và chất lượng |
-| Hai điểm gần nhau qua kinh tuyến đổi ngày | Phép tính cung lớn không coi chênh lệch kinh độ là quãng đường gần vòng Trái Đất |
-| Hai điểm trùng hoặc gần đối cực | Tính toán số học ổn định, không sinh NaN do sai số |
-| Khoảng thời gian bằng/âm, đồng hồ lệch hoặc event đến đảo thứ tự | Không chia mù quáng để kết luận; có xử lý đồng thời/đến trễ |
-| Một event được giao hai lần | Dedupe đúng, không làm tăng số vùng hoặc tác dụng nghiệp vụ |
-| Nhiều request retry cùng operation qua các mạng khác nhau | Phân biệt quan sát an ninh với số operation có hiệu lực |
-| VPN đổi điểm thoát nhưng phiên vẫn hợp lệ | Không tự kết luận di chuyển vật lý hoặc gian lận; phản ứng theo chính sách tổng hợp |
-| Chủ thể là dịch vụ/tài khoản tổ chức phân tán | Không áp dụng giả định một người di chuyển một cách máy móc |
-| Bán kính bất định thiếu hoặc nguồn rất kém | Không tự coi sai số bằng 0 và gán độ chính xác cao |
-| Dataset geolocation đổi ánh xạ của cùng IP | Giữ phiên bản, phát hiện tác động nguồn và không sửa âm thầm lịch sử |
-| Đổi IP/vùng để thực hiện nhiều thao tác nhỏ | Hạn mức theo chủ thể/đối tượng vẫn giữ, không bị đặt lại theo vùng |
-| Vị trí ở vùng quen thuộc nhưng target thuộc người/tenant khác | Quyền theo đối tượng vẫn chặn |
-| Challenge hợp lệ nhưng dành cho đơn hoặc payload khác | Không dùng được để cho phép hành động mới |
-| Đơn, đích giao hoặc risk context đổi sau khi đánh giá | Version/digest lỗi thời bị phát hiện trước thực thi |
-| Tín hiệu mới và lệnh xác nhận chạy đồng thời | Giao thức khóa/phiên bản giữ đúng ranh giới quyết định đã định nghĩa |
-| Hai key khác nhau hoặc retry sau timeout cùng xác nhận đơn | State machine và idempotency ngăn tác dụng lặp |
-| Audit/outbox lỗi trước commit | Transaction rollback, không có kết quả thành công thiếu căn cứ |
-| Chuỗi truy cập đáng ngờ lặp lại từ vùng mới | Không tự đầu độc baseline thành vùng đủ tin cậy |
-| Reviewer hoặc worker dùng ngoại lệ ngoài phạm vi/hết hạn | Không bỏ qua kiểm soát; có dấu vết quyết định phù hợp |
-| Đọc baseline, dashboard hoặc xuất audit của tenant khác | Mọi đường truy vấn giữ ranh giới dữ liệu |
+| Client sends country code or forges `X-Forwarded-For` | Cannot manipulate what is treated as trusted location source |
+| Request goes directly to app instead of expected proxy | IP extraction boundary remains sound or direct path handled per config |
+| Missing, NaN, infinite, or out-of-range coordinates | Does not generate fake distance/speed; surfaces data error/quality |
+| Observation has valid `(0, 0)` coordinates | Not confused with missing values; still checks provenance and quality |
+| Two nearby points across the International Date Line | Great-circle calculation does not treat longitude diff as nearly circling Earth |
+| Identical or near-antipodal points | Numerically stable computation, no NaN from rounding errors |
+| Zero/negative interval, clock skew, or out-of-order events | Does not divide blindly to draw conclusions; handles concurrency/lateness |
+| One event delivered twice | Deduplicated properly; does not inflate region count or business effects |
+| Multiple retries of same operation across different networks | Distinguishes security observations from effective operations |
+| VPN switches exit nodes while session stays valid | Does not conclude physical travel or fraud automatically; responds per combined policy |
+| Subject is a distributed service/org account | Does not mechanically apply single-person travel assumptions |
+| Missing uncertainty radius or very poor source | Does not assume zero error and assign high precision |
+| Geolocation dataset changes mapping of same IP | Preserves versions, detects source impact, does not silently rewrite history |
+| Rotates IP/region to run many small operations | Subject/object limits still hold, not reset per region |
+| Familiar location yet target belongs to another user/tenant | Object-level authorization still blocks |
+| Valid challenge yet bound to a different order or payload | Cannot be used to authorize the new action |
+| Order, shipping destination, or risk context changes after evaluation | Stale version/digest detected before execution |
+| New signal and confirmation command run concurrently | Lock/version protocol preserves defined decision boundary |
+| Two different keys or post-timeout retry confirming same order | State machine and idempotency prevent duplicate effects |
+| Audit/outbox fails before commit | Transaction rolls back; no unsubstantiated success result |
+| Repeated suspicious access sequence from new region | Does not poison baseline into a trusted region |
+| Reviewer or worker uses out-of-scope/expired override | Does not bypass controls; leaves appropriate decision trail |
+| Reading another tenant's baseline, dashboard, or audit export | All query paths enforce data boundaries |
 
-Các kiểm thử đồng thời cần tạo transaction thực sự chồng lấn. Kiểm thử transaction, khóa, uniqueness và rollback nên dùng loại cơ sở dữ liệu tương ứng khi triển khai, không chỉ mock repository.
+Concurrency tests must create genuinely overlapping transactions. Tests for transactions, locks, uniqueness, and rollback should use the corresponding database engine during implementation rather than relying solely on mocked repositories.
 
-Sau mỗi tình huống, kiểm tra observation, baseline, decision, phiên bản đối tượng, số tác dụng nghiệp vụ, idempotency, audit và outbox. Một mã HTTP đúng hoặc một nhãn cảnh báo đúng chưa đủ chứng minh toàn bộ luồng an toàn.
+After each scenario, inspect observations, baselines, decisions, object versions, business effect counts, idempotency, audits, and outbox records. A right HTTP status code or alert label alone does not prove the entire flow is safe.
 
-Các ví dụ toán học, giả mã và bảng kiểm thử trong bài mô tả thiết kế; chúng không phải kết quả kiểm thử của một hệ thống đã triển khai.
+Mathematical examples, pseudocode, and test tables in this lesson describe design concepts; they are not test results of a deployed system.
 
-## 13. Checklist thiết kế
+## 13. Design checklist
 
-1. Mỗi dữ liệu vị trí giữ nguồn, thời gian, phiên bản và mức chất lượng có ý nghĩa.
-2. Proxy/header có ranh giới tin cậy; dữ liệu client tự khai không tự thành căn cứ cấp quyền.
-3. Khoảng cách/tốc độ được diễn giải theo độ bất định, loại principal và thứ tự sự kiện.
-4. Baseline tách khỏi lịch sử quan sát, có tiêu chí cập nhật và chống học từ hoạt động đáng ngờ.
-5. Phản ứng vị trí gắn với hành động nhạy cảm và không thay quyền, hạn mức hoặc state machine nghiệp vụ.
-6. Quyết định ràng buộc payload/phiên bản/thời hạn, được kiểm tra lại tại ranh giới thực thi.
-7. Transaction, idempotency, audit và consumer giữ tính nhất quán khi lỗi hoặc retry.
-8. Dữ liệu vị trí được tối thiểu hóa; chất lượng phát hiện và tác động lên người dùng được đo cùng nhau.
+1. Every location datum retains provenance, timestamps, version, and meaningful quality level.
+2. Proxies/headers have clear trust boundaries; client-asserted data is never a self-sufficient basis for authorization.
+3. Distance/speed is interpreted alongside uncertainty, principal type, and event ordering.
+4. Baselines are separated from raw observation history, with update criteria and defenses against learning from suspicious activity.
+5. Location responses bind to sensitive actions and never replace authorization, limits, or business state machines.
+6. Decisions bind payload/version/expiration and are re-verified at the execution boundary.
+7. Transactions, idempotency, audits, and consumers maintain consistency under failures or retries.
+8. Location data is minimized; detection quality and user impact are measured together.
 
-Một mẫu vị trí bất thường nên khởi động quá trình đánh giá có căn cứ. Giá trị của nó đến từ việc kết hợp nguồn đáng tin cậy, bối cảnh hành động và kiểm soát nghiệp vụ, thay vì coi một tọa độ hay một mã quốc gia là bằng chứng tự đủ.
+An anomalous location pattern should initiate an evidence-based evaluation. Its value comes from combining trusted sources, action context, and business controls, rather than treating a coordinate or country code as self-sufficient proof.

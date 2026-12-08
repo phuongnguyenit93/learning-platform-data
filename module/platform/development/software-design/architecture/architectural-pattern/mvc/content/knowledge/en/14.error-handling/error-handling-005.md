@@ -1,49 +1,49 @@
-# Xử lý lỗi tập trung và giới hạn xử lý tại từng Controller
+# Centralized Error Handling and Boundaries of Per-Controller Handling
 
-Trong ứng dụng MVC, lỗi có thể phát sinh khi binding request, kiểm tra dữ liệu, thực hiện quy tắc nghiệp vụ, truy cập cơ sở dữ liệu hoặc gọi dịch vụ bên ngoài. Nếu mỗi Controller tự bắt mọi exception rồi tự tạo response, cách xử lý sẽ dễ lặp lại và không nhất quán. Nếu chuyển toàn bộ lỗi vào một bộ xử lý toàn cục mà không xét ngữ cảnh, những trường hợp cần phản hồi riêng cho biểu mẫu hoặc luồng giao diện cũng trở nên khó xử lý.
+In an MVC application, errors can arise during request binding, data validation, business rule execution, database access, or external service calls. If every Controller catches every exception and builds its own response, handling quickly becomes duplicated and inconsistent. Conversely, if every error is pushed to a global handler without considering context, cases needing custom form feedback or UI flows also become awkward to handle.
 
-Thiết kế phù hợp là phân chia trách nhiệm: **xử lý tập trung** dành cho chính sách chung như ánh xạ exception thành HTTP response, định dạng lỗi API, mã lỗi, logging và correlation ID; **xử lý tại Controller** dành cho tình huống có ý nghĩa riêng với màn hình hoặc thao tác hiện tại, chẳng hạn hiển thị lỗi ngay cạnh trường biểu mẫu, giữ lại dữ liệu người dùng nhập hoặc chọn một nhánh điều hướng có thể phục hồi.
+The right design divides responsibilities: **centralized handling** handles cross-cutting policies such as mapping exceptions to HTTP responses, API error formatting, error codes, logging, and correlation IDs; **per-Controller handling** handles situations with meaning specific to the current screen or action, such as displaying errors next to form fields, preserving user-entered values, or choosing a recoverable navigation branch.
 
-Trong MVC, Controller tiếp nhận request và quyết định response; Model hoặc dịch vụ ứng dụng phát hiện và biểu diễn lỗi nghiệp vụ; View trình bày thông báo phù hợp. Bộ xử lý lỗi cần giữ rõ ranh giới này, tránh để lỗi kỹ thuật rò rỉ ra giao diện hoặc làm mất thông tin cần thiết để người dùng sửa dữ liệu.
+In MVC, the Controller receives requests and decides responses; the Model or application service detects and expresses business errors; the View presents appropriate messages. Error handlers must preserve this boundary and prevent technical failures from leaking into the UI or losing information users need to fix input.
 
-## 1. Vì sao cần một chiến lược xử lý lỗi?
+## 1. Why Do We Need an Error-Handling Strategy?
 
-Một ứng dụng web có nhiều loại lỗi với nguyên nhân và cách phản hồi khác nhau:
+A web application encounters many kinds of errors with different causes and responses:
 
-- Request sai định dạng hoặc thiếu trường bắt buộc.
-- Người dùng không có quyền thực hiện thao tác.
-- Tài nguyên không tồn tại hoặc đã bị xóa.
-- Thao tác không hợp lệ với trạng thái nghiệp vụ hiện tại.
-- Database hoặc dịch vụ bên ngoài tạm thời không sẵn sàng.
-- Lỗi lập trình không dự kiến.
+- Malformed requests or missing required fields.
+- User lacks permission to perform an action.
+- Resource does not exist or has been deleted.
+- Action is invalid given current business state.
+- Database or external service temporarily unavailable.
+- Unexpected programming bugs.
 
-Nếu tất cả lỗi đều được xử lý bằng một khối try/catch trong từng Controller, mã nguồn sẽ lặp lại việc chọn status code, tạo body lỗi, ghi log và ẩn thông tin nội bộ. Một endpoint có thể trả 404 cho tài nguyên không tồn tại, endpoint khác lại trả 500 cho cùng tình huống. Client khó xử lý nhất quán và người dùng nhận thông báo khó hiểu.
+If all errors are handled with `try/catch` blocks inside every Controller, the codebase duplicates status code selection, error body construction, logging, and hiding internal details. One endpoint might return `404` for a missing resource while another returns `500` for the exact same case. Clients struggle to handle errors consistently, and users receive confusing messages.
 
-Ngược lại, một bộ xử lý toàn cục không thể tự quyết định mọi chi tiết giao diện. Khi biểu mẫu tạo công việc có lỗi ở trường tiêu đề, trang cần giữ nội dung người dùng vừa nhập và hiển thị lỗi đúng cạnh trường đó. Đây là ngữ cảnh riêng của màn hình hiện tại, Controller có thể xử lý trực tiếp.
+Conversely, a global handler cannot decide every UI detail on its own. When a task-creation form fails on the title field, the page needs to retain what the user typed and render the error right next to that field. That is local context belonging to the current screen, which the Controller can handle directly.
 
-Một chiến lược tốt cần trả lời ba câu hỏi:
+A solid strategy answers three questions:
 
-1. Lỗi thuộc loại nào và thành phần nào có đủ ngữ cảnh để nhận diện?
-2. Lỗi cần được chuyển thành kết quả nào cho giao thức hoặc giao diện?
-3. Thông tin nào được phép gửi cho người dùng, thông tin nào chỉ được ghi log nội bộ?
+1. What category does the error belong to, and which component has enough context to identify it?
+2. What outcome must the error be translated into for the protocol or UI?
+3. What information may be sent to users, and what should only be logged internally?
 
-## 2. Phân biệt phát hiện lỗi, lan truyền lỗi và xử lý lỗi
+## 2. Distinguishing Error Detection, Propagation, and Handling
 
-Ba hoạt động này có liên quan nhưng không đồng nhất:
+These three activities are related but distinct:
 
-| Hoạt động | Trách nhiệm | Ví dụ |
+| Activity | Responsibility | Example |
 |---|---|---|
-| **Phát hiện lỗi** | Nhận ra điều kiện không hợp lệ | Model phát hiện không thể hoàn tất công việc đã bị hủy |
-| **Lan truyền lỗi** | Chuyển lỗi đến nơi có thể quyết định cách phản hồi | Service ném TaskStateConflictException |
-| **Xử lý lỗi** | Chọn hành động phục hồi hoặc tạo phản hồi phù hợp | Controller trả trang chỉnh sửa với thông báo; advice trả HTTP 409 |
+| **Error detection** | Recognize an invalid condition | Model detects a cancelled task cannot be completed |
+| **Error propagation** | Pass the error to where a response decision can be made | Service throws `TaskStateConflictException` |
+| **Error handling** | Choose a recovery action or build an appropriate response | Controller returns edit page with message; advice returns HTTP 409 |
 
-Model hoặc dịch vụ ứng dụng nên phát hiện các vi phạm quy tắc mà nó sở hữu. Repository hoặc adapter có thể phát hiện lỗi lưu trữ và chuyển đổi lỗi kỹ thuật thành exception phù hợp với ranh giới ứng dụng. Controller hoặc bộ xử lý tập trung quyết định cách biểu diễn lỗi cho HTTP và View.
+The Model or application service should detect violations of rules it owns. Repositories or adapters can detect storage errors and translate technical errors into exceptions suited to the application boundary. The Controller or centralized handler decides how to represent the error for HTTP and Views.
 
-Không nên bắt exception ở tầng thấp rồi trả về một giá trị giả như null, danh sách rỗng hoặc true nếu việc đó làm mất ý nghĩa thất bại. Khi tầng trên nhận một kết quả trông như thành công, nó có thể tạo response sai hoặc tiếp tục quy trình trên dữ liệu không hợp lệ.
+Do not catch exceptions in low layers and return fake values such as `null`, an empty list, or `true` if that loses the failure's meaning. When higher layers receive something that looks like success, they can generate wrong responses or proceed with invalid data.
 
-### 2.1. Exception không phải là thông báo dành cho người dùng
+### 2.1. Exceptions Are Not User Messages
 
-Tên exception và message nội bộ phục vụ chẩn đoán, không phải hợp đồng giao diện. Ví dụ:
+Exception names and internal messages serve diagnostics, not the UI contract. Example:
 
 ~~~java
 throw new TaskStateConflictException(
@@ -51,71 +51,71 @@ throw new TaskStateConflictException(
 );
 ~~~
 
-Thông tin nội bộ có thể hữu ích trong log, nhưng response công khai chỉ nên nói rằng công việc không thể hoàn tất ở trạng thái hiện tại. Không trả stack trace, tên bảng, câu SQL, đường dẫn file, hostname, token hoặc message thô từ thư viện cho người dùng.
+Internal details are helpful in logs, but public responses should simply state that the task cannot be completed in its current state. Never return stack traces, table names, SQL statements, file paths, hostnames, tokens, or raw library messages to users.
 
-## 3. Phân loại lỗi trước khi chọn nơi xử lý
+## 3. Classify Errors Before Choosing Where to Handle Them
 
-Có thể phân loại lỗi theo ranh giới nơi chúng phát sinh:
+Errors can be categorized by the boundary where they arise:
 
-| Nhóm lỗi | Ví dụ | Phản hồi thường gặp |
+| Error Category | Example | Typical Response |
 |---|---|---|
-| Binding / cú pháp request | JSON sai, kiểu ngày không hợp lệ | 400 Bad Request |
-| Validation đầu vào | Tiêu đề rỗng hoặc vượt giới hạn | 400 hoặc 422 theo hợp đồng API |
-| Xác thực | Chưa đăng nhập hoặc credential không hợp lệ | 401 Unauthorized |
-| Phân quyền | Đã đăng nhập nhưng không được phép | 403 Forbidden |
-| Không tìm thấy | ID không ánh xạ đến tài nguyên | 404 Not Found |
-| Xung đột nghiệp vụ | Trạng thái hiện tại không cho phép thao tác | 409 Conflict |
-| Giới hạn tần suất | Client gửi quá nhiều request | 429 Too Many Requests |
-| Hạ tầng tạm thời không sẵn sàng | Dịch vụ phụ thuộc hoặc database không sẵn sàng | 503 Service Unavailable trong trường hợp phù hợp |
-| Lỗi không dự kiến | Null dereference, bug hoặc lỗi không phân loại | 500 Internal Server Error |
+| Binding / request syntax | Invalid JSON, invalid date format | 400 Bad Request |
+| Input validation | Blank title or exceeding limit | 400 or 422 per API contract |
+| Authentication | Not logged in or invalid credentials | 401 Unauthorized |
+| Authorization | Logged in but not permitted | 403 Forbidden |
+| Not found | ID maps to no resource | 404 Not Found |
+| Business conflict | Current state disallows operation | 409 Conflict |
+| Rate limiting | Client sent too many requests | 429 Too Many Requests |
+| Temporary infrastructure failure | Dependency or database unavailable | 503 Service Unavailable where appropriate |
+| Unexpected error | Null dereference, bug, or unclassified error | 500 Internal Server Error |
 
-Status code là một phần của hợp đồng HTTP. Không nên chọn mã chỉ dựa trên tên exception; cần xét ý nghĩa mà client cần hiểu. Ví dụ, validation dữ liệu có thể dùng 400 hoặc 422 tùy quy ước API, nhưng phải nhất quán.
+Status codes are part of the HTTP contract. Do not pick codes solely by exception name; consider the meaning the client needs to understand. For instance, data validation may use `400` or `422` depending on API conventions, but it must be consistent.
 
-### 3.1. Lỗi nghiệp vụ và lỗi kỹ thuật khác nhau
+### 3.1. Business Errors and Technical Errors Differ
 
-Lỗi nghiệp vụ là kết quả có thể dự đoán từ quy tắc ứng dụng: công việc đã khóa, số dư không đủ, tên đã được sử dụng hoặc trạng thái không cho phép chuyển tiếp. Những lỗi này thường cần mã lỗi ổn định để client hiển thị thông báo hoặc hướng dẫn người dùng.
+Business errors are predictable outcomes from application rules: a locked task, insufficient balance, an already taken name, or a disallowed state transition. These errors typically need stable error codes so clients can display messages or guide users.
 
-Lỗi kỹ thuật là sự cố của hạ tầng hoặc chương trình: mất kết nối database, timeout dịch vụ ngoài, lỗi serialize hoặc bug. Không nên giả vờ những lỗi này là một kết quả nghiệp vụ bình thường. Cần ghi log với thông tin chẩn đoán, trả phản hồi an toàn và cho phép giám sát hệ thống nhận biết.
+Technical errors are infrastructure or program failures: lost database connection, external service timeout, serialization error, or bugs. Do not pretend these failures are normal business outcomes. Log them with diagnostic context, return safe responses, and allow system monitoring to detect them.
 
-## 4. Luồng xử lý lỗi trong MVC
+## 4. Error-Handling Flow in MVC
 
-Một luồng phổ biến là lỗi phát sinh trong use case, lan truyền qua Controller và được bộ xử lý tập trung ánh xạ thành response:
+A common flow has errors originate in a use case, propagate through the Controller, and get mapped into a response by a centralized handler:
 
 ~~~mermaid
 flowchart TD
     A["HTTP request"] --> B["Controller"]
     B --> C["Application Service / Model"]
-    C --> D{"Thực hiện thành công?"}
-    D -->|Có| E["Tạo ViewModel / Response"]
-    E --> F["HTTP response thành công"]
-    D -->|Không| G["Exception hoặc kết quả lỗi"]
+    C --> D{"Succeeded?"}
+    D -->|Yes| E["Create ViewModel / Response"]
+    E --> F["Successful HTTP response"]
+    D -->|No| G["Exception or error result"]
     G --> H["Exception resolver / ControllerAdvice"]
-    H --> I["Phân loại và ánh xạ lỗi"]
+    H --> I["Classify and map error"]
     I --> J["HTTP error response / Error View"]
-    J --> K["Client hiển thị thông báo"]
+    J --> K["Client displays message"]
 ~~~
 
-Trong Spring MVC, cơ chế giải quyết exception có thể sử dụng:
+In Spring MVC, exception resolution mechanisms can use:
 
-- Exception handler đặt ngay trong Controller.
-- Controller advice áp dụng cho một hoặc nhiều Controller.
-- Các exception resolver của Spring MVC.
-- Error handling ở filter, Spring Security hoặc container cho lỗi nằm ngoài luồng xử lý Controller.
+- Exception handlers placed directly inside a Controller.
+- Controller advice applied to one or more Controllers.
+- Spring MVC's exception resolvers.
+- Error handling in filters, Spring Security, or the container for errors outside the Controller execution flow.
 
-Bộ xử lý tập trung là một phần của cơ chế giải quyết lỗi MVC, không phải nơi duy nhất trong toàn bộ ứng dụng có thể phát hiện hoặc xử lý lỗi.
+A centralized handler is one part of MVC's exception resolution mechanism, not the only place in the whole application capable of detecting or handling errors.
 
-## 5. Xử lý tập trung với Spring MVC
+## 5. Centralized Handling with Spring MVC
 
-Spring MVC cung cấp @ControllerAdvice và @RestControllerAdvice để định nghĩa các phương thức xử lý exception dùng chung.
+Spring MVC provides `@ControllerAdvice` and `@RestControllerAdvice` to define shared exception-handling methods.
 
-- **@ControllerAdvice** áp dụng cho Controller được chọn và có thể trả View, ModelAndView hoặc response.
-- **@RestControllerAdvice** kết hợp ControllerAdvice với ResponseBody, phù hợp với API trả JSON hoặc dữ liệu response.
-- **@ExceptionHandler** ánh xạ loại exception sang phương thức xử lý.
-- **ResponseEntityExceptionHandler** cung cấp điểm mở rộng cho một số exception chuẩn do Spring MVC phát sinh.
+- **`@ControllerAdvice`** applies to selected Controllers and can return a View, `ModelAndView`, or response.
+- **`@RestControllerAdvice`** combines `ControllerAdvice` with `ResponseBody`, suitable for APIs returning JSON or response data.
+- **`@ExceptionHandler`** maps an exception type to a handler method.
+- **`ResponseEntityExceptionHandler`** provides extension points for several standard exceptions raised by Spring MVC.
 
-### 5.1. Bộ xử lý lỗi API dùng chung
+### 5.1. Shared API Error Handler
 
-Ví dụ API có một cấu trúc lỗi ổn định:
+Suppose an API uses a stable error structure:
 
 ~~~java
 public record ApiFieldError(
@@ -131,7 +131,7 @@ public record ApiError(
 ) {}
 ~~~
 
-Bộ xử lý tập trung:
+Centralized handler:
 
 ~~~java
 @RestControllerAdvice(basePackages = "com.example.tasks.api")
@@ -146,7 +146,7 @@ class ApiExceptionHandler {
     ) {
         ApiError body = new ApiError(
             "TASK_NOT_FOUND",
-            "Không tìm thấy công việc.",
+            "Task not found.",
             List.of(),
             MDC.get("traceId")
         );
@@ -160,7 +160,7 @@ class ApiExceptionHandler {
     ) {
         ApiError body = new ApiError(
             "TASK_STATE_CONFLICT",
-            "Trạng thái hiện tại không cho phép thao tác này.",
+            "The current state does not allow this operation.",
             List.of(),
             MDC.get("traceId")
         );
@@ -182,7 +182,7 @@ class ApiExceptionHandler {
 
         ApiError body = new ApiError(
             "VALIDATION_FAILED",
-            "Dữ liệu gửi lên không hợp lệ.",
+            "Submitted data is invalid.",
             fields,
             MDC.get("traceId")
         );
@@ -196,7 +196,7 @@ class ApiExceptionHandler {
     ) {
         ApiError body = new ApiError(
             "INVALID_REQUEST_BODY",
-            "Nội dung request không đúng định dạng.",
+            "Request body is malformed.",
             List.of(),
             MDC.get("traceId")
         );
@@ -212,7 +212,7 @@ class ApiExceptionHandler {
 
         ApiError body = new ApiError(
             "INTERNAL_ERROR",
-            "Đã xảy ra lỗi. Vui lòng thử lại sau.",
+            "An error occurred. Please try again later.",
             List.of(),
             traceId
         );
@@ -224,13 +224,13 @@ class ApiExceptionHandler {
 }
 ~~~
 
-Ví dụ minh họa cách tổ chức; ứng dụng thực tế cần bảo đảm các import, phiên bản Spring, cơ chế trace ID và quy ước exception phù hợp. Handler tổng quát cho Exception nên là lớp dự phòng cuối cùng trong phạm vi advice. Những lỗi đã biết cần có handler cụ thể để giữ status code và thông báo ổn định.
+This example illustrates the structure; real applications must ensure matching imports, Spring version, trace ID mechanism, and exception conventions. The catch-all handler for `Exception` should be the final fallback within the advice's scope. Known errors should have specific handlers to keep status codes and messages stable.
 
-Không đưa exception.getMessage() vào response. Message từ database hoặc thư viện có thể chứa thông tin nội bộ. Validation field error cũng nên dùng message đã được kiểm soát; không trả rejected value nếu trường có thể chứa mật khẩu, token hoặc dữ liệu nhạy cảm.
+Do not include `exception.getMessage()` in the response. Messages from databases or libraries may contain internal information. Validation field errors should also use controlled messages; do not return rejected values when a field might contain passwords, tokens, or sensitive data.
 
-### 5.2. Dùng Problem Details khi API cần định dạng chuẩn
+### 5.2. Using Problem Details When the API Needs a Standard Format
 
-Spring Framework 6 hỗ trợ ProblemDetail để biểu diễn lỗi theo định dạng Problem Details của HTTP. Cách này giúp API có cấu trúc lỗi thống nhất mà không phải tự định nghĩa mọi trường.
+Spring Framework 6 supports `ProblemDetail` to represent errors in HTTP's Problem Details format. This helps APIs offer a uniform error structure without defining every field from scratch.
 
 ~~~java
 @ExceptionHandler(TaskNotFoundException.class)
@@ -239,10 +239,10 @@ ResponseEntity<ProblemDetail> handleNotFound(
 ) {
     ProblemDetail problem = ProblemDetail.forStatusAndDetail(
         HttpStatus.NOT_FOUND,
-        "Không tìm thấy công việc."
+        "Task not found."
     );
 
-    problem.setTitle("Không tìm thấy tài nguyên");
+    problem.setTitle("Resource not found");
     problem.setProperty("code", "TASK_NOT_FOUND");
     problem.setProperty("traceId", MDC.get("traceId"));
 
@@ -252,13 +252,13 @@ ResponseEntity<ProblemDetail> handleNotFound(
 }
 ~~~
 
-Problem Details phù hợp với API cần một định dạng lỗi có thể mở rộng. Nếu dự án đã có ApiError riêng, không cần thay đổi chỉ để dùng một kiểu mới; điều quan trọng là hợp đồng nhất quán, có mã lỗi ổn định và không làm lộ thông tin nội bộ.
+Problem Details fits APIs requiring an extensible error format. If a project already has a custom `ApiError`, there is no need to change solely to adopt a new type; what matters is a consistent contract, stable error codes, and avoiding internal information leaks.
 
-## 6. Phân loại exception ở tầng ứng dụng
+## 6. Classifying Exceptions at the Application Layer
 
-Bộ xử lý tập trung hoạt động tốt khi application service và Model phát ra exception có ý nghĩa rõ ràng. Không nên để ControllerAdvice phải phân tích message tự do hoặc nhận biết exception cụ thể của JDBC, ORM ở khắp nơi.
+Centralized handlers work well when application services and the Model emit clear, meaningful exceptions. Do not force `ControllerAdvice` to parse free-form messages or recognize specific JDBC or ORM exceptions all over the codebase.
 
-Ví dụ một nhóm exception ứng dụng:
+Example of a group of application exceptions:
 
 ~~~java
 public class TaskNotFoundException extends RuntimeException {
@@ -280,13 +280,13 @@ public class DuplicateTaskNameException extends RuntimeException {
 }
 ~~~
 
-Application service có thể chuyển lỗi repository hoặc kết quả nghiệp vụ thành exception thuộc ngôn ngữ ứng dụng. ControllerAdvice không cần biết database dùng loại constraint hay mã vendor nào để trả 409 cho xung đột tên.
+The application service can convert repository errors or business outcomes into exceptions in the application's language. `ControllerAdvice` does not need to know which database constraint or vendor code was used in order to return `409` for a naming conflict.
 
-Không nên tạo một class exception riêng cho mọi dòng code. Hãy tạo loại exception khi nó mang ý nghĩa mà tầng gọi cần xử lý khác nhau. Nếu các lỗi có cùng chính sách phản hồi và không cần phân biệt, có thể dùng một loại lỗi có mã hoặc thuộc tính phân loại.
+Do not create a separate exception class for every line of code. Create an exception type when it carries a distinction the calling layer needs to handle differently. If multiple errors share the same response policy and need no distinction, a single error type with a code or classification property can be used.
 
-### 6.1. Không dùng message để quyết định status code
+### 6.1. Do Not Use Messages to Decide Status Codes
 
-Cách xử lý dễ lỗi:
+Fragile handling approach:
 
 ~~~java
 @ExceptionHandler(RuntimeException.class)
@@ -299,27 +299,27 @@ ResponseEntity<?> handle(RuntimeException exception) {
 }
 ~~~
 
-Message có thể thay đổi, dịch ngôn ngữ, trùng từ hoặc chứa dữ liệu không đáng tin. Hãy dựa trên kiểu exception hoặc mã lỗi có cấu trúc, không phân tích chuỗi message để suy ra ngữ nghĩa.
+Messages can change, be localized, overlap in wording, or contain untrusted data. Rely on exception types or structured error codes, not substring parsing of messages to infer semantics.
 
-### 6.2. Chuyển lỗi hạ tầng ở đúng adapter
+### 6.2. Translating Infrastructure Errors at the Right Adapter
 
-Nếu repository dùng JDBC, JPA hoặc client ngoài, adapter có thể chuyển exception công nghệ thành exception ứng dụng có ý nghĩa. Ví dụ, vi phạm unique constraint cho email có thể trở thành DuplicateEmailException. Timeout của dịch vụ phụ thuộc có thể trở thành ExternalServiceUnavailableException.
+If a repository uses JDBC, JPA, or an external client, the adapter can translate technology exceptions into meaningful application exceptions. For instance, an email unique constraint violation can become `DuplicateEmailException`. A dependency timeout can become `ExternalServiceUnavailableException`.
 
-Việc chuyển đổi cần giữ nguyên nguyên nhân làm cause để log và chẩn đoán, nhưng response công khai chỉ hiển thị thông tin đã chọn lọc. Không nên bắt mọi DataAccessException rồi đổi thành “không tìm thấy”, vì lỗi kết nối và lỗi truy vấn có ý nghĩa khác nhau.
+Translation should preserve the original exception as `cause` for logging and diagnostics, while public responses display only curated information. Do not catch every `DataAccessException` and turn it into "not found", because connection errors and query errors mean different things.
 
-## 7. Khi nào nên xử lý lỗi ngay tại Controller?
+## 7. When Should Errors Be Handled Directly in the Controller?
 
-Không phải lỗi nào cũng nên đẩy lên bộ xử lý toàn cục. Xử lý tại Controller phù hợp khi Controller có ngữ cảnh giao diện hoặc request cụ thể để phục hồi.
+Not every error should be pushed to a global handler. Controller-level handling fits when the Controller has screen- or request-specific context needed for recovery.
 
-Các trường hợp thường gặp:
+Common cases:
 
-- Binding và validation của biểu mẫu HTML cần giữ lại giá trị người dùng nhập.
-- Một lỗi nghiệp vụ có thể được gắn vào trường cụ thể bằng BindingResult.
-- Một thao tác phụ không bắt buộc có thể thất bại nhưng trang chính vẫn tiếp tục với thông báo cảnh báo.
-- Một endpoint có hợp đồng phản hồi đặc thù mà các endpoint khác không dùng.
-- Một nhánh điều hướng có thể phục hồi chỉ tồn tại trong một luồng màn hình.
+- Binding and validation of an HTML form that must preserve user-entered values.
+- A business error that can be attached to a specific field via `BindingResult`.
+- An optional secondary operation fails while the main page continues with a warning message.
+- An endpoint has a specialized response contract not shared by other endpoints.
+- A recoverable navigation branch that exists only within a single screen flow.
 
-Ví dụ xử lý validation tại biểu mẫu:
+Example of form validation handling:
 
 ~~~java
 @PostMapping("/tasks")
@@ -338,7 +338,7 @@ String create(
         errors.rejectValue(
             "title",
             "task.title.duplicate",
-            "Tên công việc đã được sử dụng."
+            "Task name is already in use."
         );
 
         return "tasks/new";
@@ -346,44 +346,45 @@ String create(
 
     redirectAttributes.addFlashAttribute(
         "notice",
-        "Đã tạo công việc."
+        "Task created."
     );
 
     return "redirect:/tasks";
 }
 ~~~
 
-Controller có thể xử lý DuplicateTaskNameException tại chỗ vì nó biết lỗi cần xuất hiện cạnh trường title và cần render lại form. BindingResult phải đặt ngay sau đối tượng có @Valid hoặc @Validated để Spring gắn lỗi binding/validation vào đúng tham số.
+The Controller can handle `DuplicateTaskNameException` locally because it knows the error should appear next to the `title` field and the form needs to re-render. `BindingResult` must immediately follow the parameter annotated with `@Valid` or `@Validated` so Spring attaches binding/validation errors to the right argument.
 
-Cần nạp lại các dữ liệu phụ của View nếu trang form có danh sách lựa chọn, chẳng hạn danh mục hoặc người phụ trách. Nếu trả lại template mà thiếu dữ liệu tham chiếu, trang có thể render lỗi dù lỗi nghiệp vụ đã được xử lý.
+Reload auxiliary View data if the form page includes selection lists such as categories or assignees. Returning the template without reference data can cause rendering errors even though the business error was handled.
 
-### 7.1. Xử lý kết quả nghiệp vụ có thể dự đoán
+### 7.1. Handling Predictable Business Outcomes
 
-Không phải mọi tình huống không thành công đều cần exception. Nếu một thao tác thường xuyên có kết quả từ chối dự kiến, application service có thể trả một result type hoặc outcome có trạng thái rõ ràng.
+Not every unsuccessful situation needs an exception. If an operation frequently produces expected rejections, the application service can return a result type or outcome with explicit states.
 
-Ví dụ:
-- Không đủ tồn kho.
-- Không thể gửi yêu cầu vì đơn đã đóng.
-- Tên công việc đã tồn tại trong một thao tác kiểm tra trước.
-- Người dùng chưa hoàn tất điều kiện của một bước.
+Examples:
 
-Dùng result type có thể giúp luồng bình thường dễ đọc và tránh dùng exception làm điều khiển thường xuyên. Tuy nhiên, lỗi bất ngờ hoặc vi phạm không thể tiếp tục vẫn nên được thể hiện bằng exception phù hợp. Dù dùng cách nào, Controller phải chuyển kết quả thành response nhất quán.
+- Insufficient inventory.
+- Cannot submit request because the order is closed.
+- Task name already exists during a pre-check operation.
+- User has not completed a prerequisite step.
 
-## 8. Giới hạn của xử lý tại từng Controller
+Using a result type can keep normal flows readable and avoid using exceptions for routine control flow. However, unexpected failures or uncontinuable violations should still be represented by appropriate exceptions. Regardless of the approach, the Controller must convert outcomes into consistent responses.
 
-Xử lý cục bộ trở thành vấn đề khi cùng một chính sách được sao chép ở nhiều endpoint.
+## 8. Limits of Per-Controller Handling
 
-Những dấu hiệu cần xem xét:
+Local handling becomes problematic when the same policy is duplicated across multiple endpoints.
 
-- Nhiều Controller có các khối catch giống nhau để ánh xạ NotFound thành 404.
-- Mỗi endpoint tạo cấu trúc JSON lỗi khác nhau.
-- Có nơi ghi stack trace, nơi khác bỏ qua hoàn toàn.
-- Một exception nghiệp vụ bị xử lý khác nhau dù hợp đồng API giống nhau.
-- Controller phải biết chi tiết database hoặc thư viện bên ngoài.
-- Một lỗi phát sinh từ nhiều use case không có cùng cách phản hồi.
-- Mã lỗi và thông báo được viết rải rác, khó thay đổi đồng bộ.
+Warning signs to watch for:
 
-Ví dụ lặp lại:
+- Multiple Controllers share identical catch blocks mapping `NotFound` to `404`.
+- Each endpoint constructs a different JSON error structure.
+- Some places log stack traces while others ignore them completely.
+- The same business exception is handled differently despite having the same API contract.
+- Controllers must know database or third-party library details.
+- The same error originating from different use cases produces inconsistent responses.
+- Error codes and messages are scattered, making synchronized updates difficult.
+
+Example of duplication:
 
 ~~~java
 try {
@@ -393,65 +394,66 @@ try {
 }
 ~~~
 
-Nếu nhiều Controller đều phải viết cùng logic này, nên chuyển việc ánh xạ TaskNotFoundException sang một advice dùng chung. Controller chỉ cần gọi use case; bộ xử lý chung quyết định status và body.
+If multiple Controllers must write this same logic, move the `TaskNotFoundException` mapping into a shared advice. Controllers simply call the use case; the shared handler decides the status and body.
 
-Không cần loại bỏ mọi catch khỏi Controller. Mục tiêu là để xử lý cục bộ chỉ giữ phần ngữ cảnh riêng của endpoint, còn chính sách lặp lại được tập trung.
+There is no need to eliminate every `catch` from Controllers. The goal is for local handling to retain only endpoint-specific context while repeated policies are centralized.
 
-## 9. Giới hạn của xử lý tập trung
+## 9. Limits of Centralized Handling
 
-Xử lý tập trung cũng có thể bị lạm dụng. Một advice quá lớn có thể trở thành nơi chứa logic nghiệp vụ, biết mọi loại màn hình, gọi repository hoặc cố gắng phục hồi mọi lỗi.
+Centralized handling can also be overused. An oversized advice can become a dumping ground for business logic, knowing about every screen type, calling repositories, or trying to recover from every error.
 
-Không nên để ControllerAdvice:
-- Tự tải entity hoặc thay đổi trạng thái nghiệp vụ để “sửa” lỗi.
-- Quyết định quyền truy cập tài nguyên dựa trên message exception.
-- Chuyển mọi exception thành 400 hoặc 500 mà không phân loại.
-- Trả HTML cho endpoint API hoặc JSON cho trang HTML theo một quy tắc cứng không xét hợp đồng.
-- Nuốt lỗi và trả response thành công.
-- Chứa logic đặc thù của một biểu mẫu hoặc một màn hình.
-- Ghi log cùng một exception nhiều lần ở mọi tầng.
-- Phụ thuộc vào request body hoặc dữ liệu nhạy cảm không cần thiết.
+`ControllerAdvice` should not:
 
-Advice nên tập trung vào ánh xạ và chính sách chung. Nếu logic xử lý lỗi cần truy vấn dữ liệu, thay đổi trạng thái hoặc thực hiện quy tắc, hãy đưa phần đó vào use case hoặc một dịch vụ ứng dụng rõ ràng, sau đó để Controller/advice tạo response.
+- Load entities or mutate business state to "fix" an error.
+- Decide resource access permissions based on exception messages.
+- Convert every exception into `400` or `500` without classification.
+- Return HTML to API endpoints or JSON to HTML pages under rigid rules ignoring contracts.
+- Swallow errors and return successful responses.
+- Contain logic specific to a single form or screen.
+- Log the same exception repeatedly at every layer.
+- Depend unnecessarily on request bodies or sensitive data.
 
-## 10. Controller-local handler và ControllerAdvice: thứ tự và phạm vi
+Advice should focus on mapping and shared policy. If error handling requires querying data, modifying state, or executing rules, move that logic into a use case or explicit application service, then let the Controller or advice build the response.
 
-Spring MVC hỗ trợ @ExceptionHandler ngay trong Controller và trong các lớp @ControllerAdvice. Handler cục bộ của Controller được xét trước advice toàn cục cho Controller đó. Vì vậy, một handler cục bộ có thể ghi đè chính sách chung cho exception mà nó xử lý.
+## 10. Controller-Local Handlers and `ControllerAdvice`: Order and Scope
 
-Điều này hữu ích khi một màn hình cần hành vi riêng, nhưng cũng có thể gây khó hiểu nếu cùng một exception bị xử lý ở nhiều nơi. Hãy giới hạn handler cục bộ vào loại lỗi thật sự cần ngữ cảnh riêng.
+Spring MVC supports `@ExceptionHandler` directly inside a Controller as well as in `@ControllerAdvice` classes. A Controller's local handler is evaluated before global advice for that Controller. Thus, a local handler can override the shared policy for the exceptions it handles.
 
-### 10.1. Giới hạn phạm vi advice
+This is useful when one screen needs custom behavior, though it can also become confusing if the same exception is handled in multiple places. Restrict local handlers to errors that genuinely need local context.
 
-Có thể áp dụng advice cho toàn bộ ứng dụng hoặc chỉ một nhóm Controller. Ví dụ:
+### 10.1. Scoping Advice
+
+Advice can apply to the whole application or only a group of Controllers. Example:
 
 ~~~java
 @RestControllerAdvice(basePackages = "com.example.api")
 class ApiExceptionHandler {
-    // Ánh xạ lỗi API
+    // Map API errors
 }
 
 @ControllerAdvice(basePackages = "com.example.web")
 class WebExceptionHandler {
-    // Chọn error view cho trang HTML
+    // Select error views for HTML pages
 }
 ~~~
 
-Tách advice theo loại giao diện giúp API và trang HTML có thể dùng cùng exception ứng dụng nhưng tạo response khác nhau. API có thể trả JSON với code ổn định; giao diện HTML có thể render error template hoặc redirect về trang phù hợp.
+Separating advice by interface type lets APIs and HTML pages share application exceptions while producing different responses. APIs can return JSON with stable codes; HTML interfaces can render error templates or redirect appropriately.
 
-Spring cũng cho phép giới hạn advice theo controller type hoặc annotation. Khi có nhiều advice cùng áp dụng, thứ tự và độ cụ thể của handler cần được thiết kế rõ. Không nên tạo nhiều advice rộng với các handler Exception.class chồng lấn nếu chưa kiểm soát thứ tự.
+Spring also supports scoping advice by controller type or annotation. When multiple advices apply simultaneously, handler order and specificity must be clearly designed. Avoid creating multiple broad advices with overlapping `Exception.class` handlers without controlling precedence.
 
-### 10.2. Chọn handler cụ thể trước handler tổng quát
+### 10.2. Prefer Specific Handlers Before Generic Handlers
 
-Một handler cho TaskNotFoundException nên rõ ràng hơn handler Exception.class. Handler tổng quát chỉ là fallback cho lỗi chưa được phân loại. Nếu một advice tổng quát có thứ tự ưu tiên cao và bắt quá rộng, nó có thể che khuất handler cụ thể ở advice khác.
+A handler for `TaskNotFoundException` should be more specific than an `Exception.class` handler. Generic handlers serve only as a fallback for unclassified errors. If a broad advice has high precedence and catches too widely, it can shadow specific handlers in other advices.
 
-Hãy tổ chức các handler theo chính sách và phạm vi Controller, đồng thời kiểm thử trường hợp một exception có thể khớp nhiều handler.
+Organize handlers by policy and Controller scope, and write tests for cases where an exception could match multiple handlers.
 
-## 11. Validation và lỗi binding
+## 11. Validation and Binding Errors
 
-Validation là nơi cần phân biệt xử lý tập trung và cục bộ rõ ràng.
+Validation is an area where centralized and local handling must be clearly separated.
 
-### 11.1. Form HTML với BindingResult
+### 11.1. HTML Forms with `BindingResult`
 
-Với @ModelAttribute và @Valid, nếu BindingResult hoặc Errors đứng ngay sau tham số được validate, Controller có thể nhận lỗi và tự quyết định render lại form:
+With `@ModelAttribute` and `@Valid`, if `BindingResult` or `Errors` immediately follows the validated parameter, the Controller can receive the errors and decide to re-render the form:
 
 ~~~java
 @PostMapping("/profile")
@@ -468,94 +470,94 @@ String update(
 }
 ~~~
 
-Cách này phù hợp vì View cần giữ dữ liệu và hiển thị lỗi theo trường. Không nên để advice toàn cục chuyển mọi lỗi validation của form thành JSON 400 nếu người dùng đang thao tác trên trang HTML.
+This works well because the View needs to retain entered data and show per-field errors. Do not let global advice turn every form validation error into JSON `400` when the user is interacting with an HTML page.
 
-### 11.2. JSON API với lỗi validation tập trung
+### 11.2. JSON APIs with Centralized Validation Errors
 
-Với @RequestBody và @Valid, nếu không có BindingResult để xử lý tại phương thức, Spring MVC thường phát sinh MethodArgumentNotValidException. Advice có thể chuyển lỗi thành cấu trúc JSON thống nhất.
+With `@RequestBody` and `@Valid`, if no `BindingResult` handles errors in the method, Spring MVC typically throws `MethodArgumentNotValidException`. Advice can convert the errors into a unified JSON structure.
 
-Ví dụ response:
+Response example:
 
 ~~~json
 {
   "code": "VALIDATION_FAILED",
-  "message": "Dữ liệu gửi lên không hợp lệ.",
+  "message": "Submitted data is invalid.",
   "fieldErrors": [
     {
       "field": "title",
-      "message": "Tiêu đề không được để trống."
+      "message": "Title must not be blank."
     }
   ],
   "traceId": "..."
 }
 ~~~
 
-Không trả giá trị người dùng đã nhập trong fieldErrors nếu trường đó có thể chứa thông tin bí mật. Với lỗi binding kiểu dữ liệu, chẳng hạn chuỗi không chuyển được thành số, cần có thông báo tổng quát và an toàn.
+Do not return user-entered values in `fieldErrors` if the field may contain secret data. For type-binding errors, such as a string that cannot parse into a number, provide a generic, safe message.
 
-### 11.3. Lỗi validation cấp phương thức
+### 11.3. Method-Level Validation Errors
 
-Ngoài validation object, Spring có thể phát sinh lỗi khi constraint được đặt trực tiếp trên tham số phương thức Controller. Ở các phiên bản Spring MVC mới, HandlerMethodValidationException có thể xuất hiện cho method validation. Cần xử lý loại lỗi phù hợp với phiên bản framework và cách bật method validation của dự án.
+In addition to object validation, Spring can raise errors when constraints are placed directly on Controller method parameters. In newer Spring MVC versions, `HandlerMethodValidationException` can occur for method validation. Handle the error type matching the framework version and how method validation is enabled in the project.
 
-Không nên chỉ xử lý MethodArgumentNotValidException rồi giả định mọi lỗi validation đều đi qua cùng loại exception.
+Do not handle only `MethodArgumentNotValidException` and assume all validation errors go through the same exception type.
 
-## 12. Lỗi bảo mật có thể nằm ngoài ControllerAdvice
+## 12. Security Errors May Occur Outside `ControllerAdvice`
 
-Một điểm quan trọng: không phải mọi lỗi HTTP đều đi qua Controller.
+An important point: not all HTTP errors go through a Controller.
 
-Spring Security có thể từ chối request trong filter chain trước khi DispatcherServlet gọi Controller. Khi đó, ControllerAdvice không phải nơi phù hợp để xử lý tất cả lỗi xác thực và phân quyền.
+Spring Security can reject requests inside the filter chain before `DispatcherServlet` invokes the Controller. When that happens, `ControllerAdvice` is not the right place to handle all authentication and authorization errors.
 
-Thông thường:
-- **AuthenticationEntryPoint** tạo phản hồi khi request chưa được xác thực hoặc xác thực không thành công.
-- **AccessDeniedHandler** xử lý trường hợp đã xác thực nhưng không đủ quyền.
-- Method security có thể phát sinh lỗi trong quá trình gọi service/controller và cần được tích hợp với cách xử lý bảo mật của ứng dụng.
+Typically:
+- **`AuthenticationEntryPoint`** builds the response when a request is unauthenticated or authentication fails.
+- **`AccessDeniedHandler`** handles cases where the caller is authenticated but lacks permission.
+- Method security can raise errors during service/controller calls and needs integration with the application's security handling.
 
-Vì vậy, hãy thống nhất cấu trúc lỗi và correlation ID giữa security handler với MVC advice, nhưng giữ đúng ranh giới của từng cơ chế. Không nên cố bắt mọi AccessDeniedException trong ControllerAdvice rồi nghĩ rằng đã bao phủ cả filter chain.
+Therefore, align the error structure and correlation ID between security handlers and MVC advice while preserving each mechanism's boundary. Do not try to catch every `AccessDeniedException` in `ControllerAdvice` and assume you have covered the filter chain.
 
-Không tiết lộ liệu một tài khoản cụ thể có tồn tại hay không nếu chính sách bảo mật yêu cầu che giấu thông tin đó. Thông báo cho người dùng cần đủ hữu ích mà không tiết lộ dữ liệu xác thực hoặc quyền nội bộ.
+Do not disclose whether a specific account exists if security policy requires hiding that information. User messages must be helpful enough without leaking authentication details or internal permissions.
 
-## 13. Lỗi ở filter, async và response đã gửi
+## 13. Errors in Filters, Async Flows, and Committed Responses
 
-ControllerAdvice xử lý exception trong luồng giải quyết request của Spring MVC. Một số lỗi phát sinh ngoài phạm vi đó cần cơ chế tương ứng:
+`ControllerAdvice` handles exceptions within Spring MVC's request-resolution flow. Certain errors outside that scope need corresponding mechanisms:
 
-- Exception trong Servlet Filter xảy ra trước hoặc sau DispatcherServlet cần được xử lý tại filter hoặc error handling của container.
-- Exception trong Spring Security filter chain được xử lý bởi security handlers.
-- Tác vụ nền chạy sau khi request kết thúc cần logging, retry và error channel riêng; không thể trả HTTP response mới cho request đã đóng.
-- Với async request như DeferredResult hoặc Callable, lỗi được chuyển về quy trình async dispatch của Spring MVC nếu phát sinh trong vòng đời request đó; cần kiểm thử đúng cách triển khai.
-- Khi response đã commit hoặc streaming đã bắt đầu, server có thể không còn khả năng đổi status code hoặc body thành một trang lỗi khác.
+- Exceptions in a Servlet Filter occurring before or after `DispatcherServlet` must be handled in the filter or container error handling.
+- Exceptions in the Spring Security filter chain are handled by security handlers.
+- Background jobs running after the request finishes need separate logging, retries, and error channels; a new HTTP response cannot be sent to a closed request.
+- For async requests such as `DeferredResult` or `Callable`, errors are routed back through Spring MVC's async dispatch lifecycle if raised during that request lifecycle; test the exact implementation carefully.
+- Once a response is committed or streaming has started, the server may no longer be able to change the status code or replace the body with an error page.
 
-Không nên giả định một lớp @RestControllerAdvice có thể bắt mọi exception trong JVM. Phạm vi của nó là một phần của web request pipeline.
+Do not assume a `@RestControllerAdvice` class catches every exception in the JVM. Its scope is one part of the web request pipeline.
 
-## 14. Logging, correlation ID và thông tin an toàn
+## 14. Logging, Correlation IDs, and Safe Information
 
-Một phản hồi lỗi hữu ích cho người dùng không nhất thiết phải chứa chi tiết kỹ thuật. Để đội phát triển điều tra, cần log ở phía server với context phù hợp.
+A helpful user-facing response does not need to contain technical details. To let developers investigate, log server-side with appropriate context.
 
-### 14.1. Log theo mức độ
+### 14.1. Logging by Severity
 
-- Lỗi đầu vào dự kiến hoặc xung đột nghiệp vụ thường không cần stack trace ở mức ERROR cho mỗi lần xảy ra.
-- Lỗi hạ tầng hoặc lỗi không dự kiến cần log đủ thông tin chẩn đoán, thường kèm exception và trace ID.
-- Không ghi cùng một exception ở nhiều tầng nếu điều đó tạo nhiều stack trace giống nhau.
-- Không log token, mật khẩu, cookie session, dữ liệu thanh toán hoặc toàn bộ request body chứa thông tin cá nhân.
+- Expected input errors or business conflicts usually do not need stack traces at `ERROR` level for every occurrence.
+- Infrastructure failures or unexpected errors need full diagnostic details logged, typically with exception and trace ID.
+- Do not log the same exception across multiple layers if that creates duplicate stack traces.
+- Do not log tokens, passwords, session cookies, payment data, or full request bodies containing personal data.
 
-Log nên có request ID/correlation ID để liên kết log giữa Controller, service và adapter. ID cần được tạo hoặc kiểm tra ở middleware đáng tin cậy; không nên đưa trực tiếp giá trị header tùy ý vào log mà không giới hạn và làm sạch.
+Logs should include a request ID or correlation ID to link logs across Controller, service, and adapters. The ID should be generated or validated in trusted middleware; never log arbitrary client-supplied header values directly without bounding and sanitizing them.
 
-### 14.2. Response không nên chứa stack trace
+### 14.2. Responses Must Not Contain Stack Traces
 
-Một response lỗi an toàn thường có:
-- Mã lỗi ổn định, ví dụ TASK_NOT_FOUND.
-- Thông báo ngắn, phù hợp với người dùng hoặc client.
-- Danh sách lỗi trường nếu là validation.
-- Trace ID để đội hỗ trợ tra log.
-- Status code phản ánh ý nghĩa lỗi.
+A safe error response typically contains:
+- A stable error code, e.g., `TASK_NOT_FOUND`.
+- A short message suited to the user or client.
+- A list of field errors if it is validation.
+- A trace ID for support to look up logs.
+- A status code reflecting the error's meaning.
 
-Không trả stack trace, tên class nội bộ, đường dẫn file, SQL, host database hoặc exception message thô. Những chi tiết đó giúp kẻ tấn công hiểu cấu trúc hệ thống và có thể làm lộ dữ liệu.
+Do not return stack traces, internal class names, file paths, SQL, database hostnames, or raw exception messages. Those details help attackers understand system internals and can leak data.
 
-### 14.3. Tránh ghi log trùng lặp
+### 14.3. Avoiding Duplicate Logging
 
-Nếu repository log lỗi rồi ném exception, service log lại, ControllerAdvice tiếp tục log stack trace, một lỗi có thể xuất hiện nhiều lần. Nên xác định một nơi chịu trách nhiệm ghi stack trace đầy đủ, thường là ranh giới xử lý lỗi cuối cùng; các tầng thấp chỉ bổ sung context khi thực sự cần.
+If the repository logs an error and throws an exception, the service logs it again, and `ControllerAdvice` logs the stack trace too, one error appears multiple times. Designate one place responsible for logging the full stack trace, typically the final error-handling boundary; lower layers only add context when truly needed.
 
-## 15. Thiết kế Error View cho ứng dụng HTML
+## 15. Designing Error Views for HTML Applications
 
-Với ứng dụng server-rendered, bộ xử lý lỗi có thể trả một View chung cho lỗi không dự kiến hoặc một số status code cụ thể.
+For server-rendered applications, the error handler can return a shared View for unexpected errors or specific status codes.
 
 ~~~java
 @ControllerAdvice(basePackages = "com.example.web")
@@ -567,7 +569,7 @@ class WebExceptionHandler {
         view.setStatus(HttpStatus.NOT_FOUND);
         view.addObject(
             "message",
-            "Không tìm thấy công việc bạn yêu cầu."
+            "The requested task was not found."
         );
         return view;
     }
@@ -578,53 +580,53 @@ class WebExceptionHandler {
         view.setStatus(HttpStatus.INTERNAL_SERVER_ERROR);
         view.addObject(
             "message",
-            "Đã xảy ra lỗi. Vui lòng thử lại sau."
+            "An error occurred. Please try again later."
         );
         return view;
     }
 }
 ~~~
 
-Trang lỗi nên:
-- Hiển thị thông báo dễ hiểu và status phù hợp.
-- Có đường quay lại hoặc điều hướng an toàn.
-- Không hiển thị stack trace hay thông tin nhạy cảm.
-- Không phụ thuộc dữ liệu form hoặc session đã hết hạn.
-- Có thể hoạt động ngay cả khi dịch vụ chính đang lỗi.
+An error page should:
+- Display a clear message and appropriate status.
+- Provide a safe way back or navigation links.
+- Not display stack traces or sensitive data.
+- Not depend on form data or expired sessions.
+- Still work even when the primary service is failing.
 
-Không phải mọi lỗi đều cần một trang HTML riêng. Với lỗi validation, trả lại chính form thường tốt hơn. Với lỗi không tìm thấy, một trang 404 có thể phù hợp. Với lỗi server, trang chung giúp tránh hiển thị chi tiết nội bộ.
+Not every error needs a separate HTML page. For validation errors, returning the form itself is usually better. For not-found errors, a 404 page fits. For server errors, a generic page avoids exposing internal details.
 
-## 16. Những lỗi thiết kế thường gặp
+## 16. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Mỗi Controller tự ánh xạ cùng một exception | Response và status không nhất quán | Dùng advice cho chính sách chung |
-| Đưa mọi lỗi vào một handler Exception | Mất phân biệt 400, 404, 409, 500 | Phân loại exception và handler cụ thể |
-| Advice chứa logic nghiệp vụ | Ranh giới MVC bị đảo lộn, khó tái sử dụng | Để Model/use case quyết định nghiệp vụ |
-| Controller không giữ lỗi validation của form | Người dùng mất dữ liệu đã nhập | Dùng BindingResult và render lại form |
-| Trả exception message hoặc stack trace | Rò rỉ thông tin nội bộ | Dùng message an toàn và trace ID |
-| Dùng message string để phân loại lỗi | Dễ sai khi nội dung thay đổi | Dùng exception type hoặc error code |
-| Bắt Throwable hoặc Error để tiếp tục | Có thể che lỗi nghiêm trọng của runtime | Chỉ bắt loại exception có thể xử lý |
-| Coi ControllerAdvice xử lý được lỗi Security filter | Một số lỗi xác thực/phân quyền không đi qua MVC | Cấu hình AuthenticationEntryPoint và AccessDeniedHandler |
-| Log stack trace ở mọi tầng | Log trùng lặp, khó điều tra | Chọn một nơi log lỗi đầy đủ |
-| Trả 200 cho response lỗi | Client hiểu nhầm request thành công | Chọn status code theo hợp đồng HTTP |
+| Each Controller maps the same exception | Inconsistent responses and statuses | Use advice for shared policies |
+| Routing all errors into one `Exception` handler | Loses distinction between 400, 404, 409, 500 | Classify exceptions and add specific handlers |
+| Advice contains business logic | Inverts MVC boundaries, hard to reuse | Keep business decisions in Model/use cases |
+| Controller does not preserve form validation errors | Users lose entered data | Use `BindingResult` and re-render the form |
+| Returning exception message or stack trace | Leaks internal details | Use safe messages and trace IDs |
+| Using message strings to classify errors | Fragile when wording changes | Use exception types or error codes |
+| Catching `Throwable` or `Error` to continue | Can hide critical runtime failures | Only catch handleable exception types |
+| Assuming `ControllerAdvice` handles Security filter errors | Some auth/authz errors bypass MVC | Configure `AuthenticationEntryPoint` and `AccessDeniedHandler` |
+| Logging stack traces at every layer | Duplicate logs, harder investigation | Pick a single full-logging boundary |
+| Returning `200` for error responses | Clients misread requests as successful | Pick status codes per the HTTP contract |
 
-## 17. Kiểm thử chiến lược xử lý lỗi
+## 17. Testing the Error-Handling Strategy
 
-Kiểm thử không chỉ xác minh handler có được gọi. Cần xác minh status, body, View, dữ liệu an toàn và việc các lỗi khác nhau không bị gộp nhầm.
+Tests do not just confirm a handler was called. Verify status, body, View, safe data, and that distinct errors are not accidentally lumped together.
 
-| Phạm vi | Nội dung cần kiểm tra |
+| Scope | What to Test |
 |---|---|
-| Controller-local | Validation form, BindingResult, dữ liệu nhập được giữ, thông báo đúng trường |
-| Global API advice | Exception nghiệp vụ ánh xạ đúng status, error code và body |
-| Web advice | Chọn đúng error View và status |
-| Security handler | Chưa đăng nhập trả 401; không đủ quyền trả 403 theo hợp đồng |
-| Fallback | Lỗi không dự kiến trả 500 an toàn và có trace ID |
-| Logging | Có context cần thiết, không ghi token hoặc dữ liệu nhạy cảm |
-| Async/filter | Lỗi ngoài Controller được xử lý tại đúng pipeline |
-| Response contract | Không trả stack trace, SQL hoặc message nội bộ |
+| Controller-local | Form validation, `BindingResult`, entered data preserved, messages attached to right fields |
+| Global API advice | Business exceptions map to right status, error code, and body |
+| Web advice | Correct error View and status selected |
+| Security handler | Unauthenticated returns 401; unauthorized returns 403 per contract |
+| Fallback | Unexpected errors return safe 500 with trace ID |
+| Logging | Needed context included, no tokens or sensitive data logged |
+| Async/filter | Errors outside Controller handled in the right pipeline |
+| Response contract | No stack traces, SQL, or internal messages returned |
 
-Ví dụ kiểm thử API bằng MockMvc:
+API test example with MockMvc:
 
 ~~~java
 @Test
@@ -636,35 +638,35 @@ void returnsNotFoundForMissingTask() throws Exception {
 }
 ~~~
 
-Với form HTML, kiểm tra khi title rỗng:
-- Response render lại đúng template.
-- Lỗi được gắn vào trường title.
-- Giá trị các trường khác vẫn được giữ.
-- Các dữ liệu phụ của trang vẫn được nạp.
-- Không gọi use case tạo mới.
+For an HTML form, test when `title` is empty:
+- Response re-renders the expected template.
+- Error is attached to the `title` field.
+- Values of other fields are preserved.
+- Auxiliary page data is still loaded.
+- The creation use case is not called.
 
-Với lỗi không dự kiến, kiểm tra response chỉ chứa thông báo chung và trace ID; stack trace phải ở log nội bộ, không nằm trong body.
+For unexpected errors, check that the response contains only a generic message and trace ID; stack traces must be in internal logs, not in the response body.
 
-## 18. Quy trình quyết định xử lý lỗi ở đâu
+## 18. Process for Deciding Where to Handle an Error
 
-Khi một lỗi mới xuất hiện, có thể đi theo các bước:
+When a new error arises, follow these steps:
 
-1. Xác định lỗi phát sinh ở binding, validation, Model, persistence, security hay adapter ngoài.
-2. Phân loại lỗi thành lỗi đầu vào, nghiệp vụ, xác thực/phân quyền, hạ tầng hoặc không dự kiến.
-3. Xác định lỗi có cần ngữ cảnh riêng của màn hình/request để phục hồi không.
-4. Nếu chính sách phản hồi dùng chung, tạo hoặc tái sử dụng handler trong ControllerAdvice.
-5. Nếu cần giữ form, gắn lỗi vào BindingResult hoặc trả một kết quả hiển thị riêng tại Controller.
-6. Nếu lỗi nằm trong Security filter hoặc filter khác, cấu hình handler ở đúng pipeline.
-7. Chọn status code, error code và thông báo theo hợp đồng.
-8. Ghi log ở nơi phù hợp, thêm trace ID và loại bỏ dữ liệu nhạy cảm.
-9. Kiểm thử cả phản hồi lỗi và hành vi dữ liệu sau lỗi.
+1. Identify whether the error originates in binding, validation, Model, persistence, security, or an external adapter.
+2. Classify the error as input, business, authentication/authorization, infrastructure, or unexpected.
+3. Determine whether the error needs screen/request-specific context for recovery.
+4. If the response policy is shared, create or reuse a handler in `ControllerAdvice`.
+5. If form state must be preserved, attach errors to `BindingResult` or return a dedicated display outcome in the Controller.
+6. If the error occurs in a Security filter or another filter, configure the handler in the appropriate pipeline.
+7. Choose status code, error code, and message according to the contract.
+8. Log in the right place, add a trace ID, and strip sensitive data.
+9. Test both the error response and post-error data behavior.
 
-Một nguyên tắc thực tế: nếu nhiều Controller cần cùng một cách phản hồi, hãy tập trung ánh xạ; nếu một Controller cần giữ ngữ cảnh riêng để phục hồi tương tác, xử lý cục bộ. Nếu cần thay đổi trạng thái nghiệp vụ, hãy đưa quyết định đó về Model hoặc application service.
+A practical rule of thumb: if multiple Controllers need the same response behavior, centralize mapping; if a Controller needs local context to recover user interaction, handle locally. If business state needs changing, move that decision back into the Model or application service.
 
-## 19. Những điểm cần ghi nhớ
+## 19. Key Takeaways
 
-Xử lý lỗi tập trung giúp thống nhất cách ánh xạ exception thành HTTP status, error code, cấu trúc response và logging. Trong Spring MVC, @ControllerAdvice và @RestControllerAdvice phù hợp cho chính sách chung của các Controller thuộc phạm vi được chọn.
+Centralized error handling standardizes how exceptions map to HTTP statuses, error codes, response structures, and logging. In Spring MVC, `@ControllerAdvice` and `@RestControllerAdvice` suit shared policies for selected Controllers.
 
-Xử lý tại Controller phù hợp với ngữ cảnh riêng của request, đặc biệt là biểu mẫu HTML cần giữ dữ liệu và hiển thị lỗi theo trường. Không nên lặp lại cùng chính sách HTTP ở nhiều Controller, nhưng cũng không nên đưa logic phục hồi riêng của một màn hình vào advice toàn cục.
+Per-Controller handling suits request-specific context, especially HTML forms that must preserve input and show field-level errors. Avoid repeating the same HTTP policy across Controllers, yet avoid stuffing single-screen recovery logic into global advice.
 
-Phân loại lỗi trước khi chọn phản hồi; giữ exception nghiệp vụ tách khỏi chi tiết framework; không trả message nội bộ hoặc stack trace; và nhớ rằng Security filter, Servlet Filter, tác vụ nền hoặc response đã commit có vòng đời xử lý riêng. Một chiến lược tốt đặt mỗi lỗi ở đúng ranh giới, giúp người dùng nhận thông tin có ích và giúp đội phát triển điều tra sự cố mà không làm lộ chi tiết hệ thống.
+Classify errors before choosing responses; keep business exceptions decoupled from framework details; do not return internal messages or stack traces; and remember that Security filters, Servlet Filters, background jobs, and committed responses have distinct lifecycles. A good strategy places each error at its proper boundary, giving users helpful guidance while letting developers investigate incidents without exposing internal system details.

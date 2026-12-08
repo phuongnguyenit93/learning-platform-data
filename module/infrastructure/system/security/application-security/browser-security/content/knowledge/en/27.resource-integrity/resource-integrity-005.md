@@ -1,30 +1,30 @@
-# CDN security: bảo vệ tài nguyên web khi phân phối qua CDN
+# CDN security: protecting web resources distributed via CDN
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vai trò của Content Delivery Network (CDN) và ranh giới tin cậy khi tải tài nguyên bên thứ ba vào trang web.
-2. Nhận diện rủi ro từ CDN compromise, tài khoản nhà cung cấp bị chiếm, DNS, cache poisoning và URL tài nguyên có thể thay đổi.
-3. Dùng Subresource Integrity (SRI) để browser xác minh nội dung của script và stylesheet trước khi áp dụng.
-4. Cấu hình version pinning, integrity hash, crossorigin và CORS phù hợp với tài nguyên cross-origin.
-5. Kết hợp CDN allowlist với Content Security Policy (CSP), TLS, kiểm soát pipeline và quản trị dependency.
-6. Phân biệt SRI với CORS, CSP, TLS và cơ chế sandbox của iframe.
-7. Kiểm thử CDN asset bằng Chrome DevTools, curl và quy trình xử lý khi hash không khớp.
+1. Explain the role of a Content Delivery Network (CDN) and trust boundaries when loading third-party resources into a web page.
+2. Identify risks from CDN compromise, compromised provider accounts, DNS, cache poisoning, and mutable resource URLs.
+3. Use Subresource Integrity (SRI) so the browser verifies script and stylesheet content before applying it.
+4. Configure version pinning, integrity hashes, crossorigin, and CORS appropriately for cross-origin resources.
+5. Combine CDN allowlists with Content Security Policy (CSP), TLS, pipeline controls, and dependency governance.
+6. Distinguish SRI from CORS, CSP, TLS, and iframe sandboxing mechanisms.
+7. Test CDN assets using Chrome DevTools, curl, and incident procedures when hashes do not match.
 
-> **Bối cảnh:** Module Browser Security phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; đồng thời thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế. CDN security áp dụng các nguyên tắc đó cho tài nguyên được phân phối từ mạng lưới hoặc nhà cung cấp bên ngoài.
+> **Context:** The Browser Security module analyzes security boundaries between the browser, origin, cookies, and web application to understand Same-Origin Policy, CORS, and isolation mechanisms; while practicing defense against XSS, CSRF, and clickjacking using CSP, Trusted Types, security headers, and verifying real-world behavior. CDN security applies those principles to resources distributed from external networks or providers.
 
-## 1. CDN làm gì và vì sao liên quan đến bảo mật?
+## 1. What does a CDN do and why does it relate to security?
 
-Content Delivery Network (CDN) là mạng lưới máy chủ phân phối nội dung từ các điểm hiện diện gần người dùng. Website thường dùng CDN để phục vụ:
+A Content Delivery Network (CDN) is a network of servers distributing content from points of presence close to users. Websites often use CDNs to serve:
 
-- JavaScript và CSS.
-- Font, ảnh, video và tệp tĩnh.
-- Thư viện frontend dùng chung.
-- File tải xuống và nội dung được cache.
-- API hoặc nội dung động trong một số kiến trúc.
+- JavaScript and CSS.
+- Fonts, images, videos, and static files.
+- Shared frontend libraries.
+- Downloadable files and cached content.
+- APIs or dynamic content in certain architectures.
 
-Ví dụ một trang tải thư viện từ CDN:
+Example of a page loading a library from a CDN:
 
 ```html
 <script src="https://cdn.example.net/libs/ui/4.2.1/ui.min.js"></script>
@@ -33,97 +33,97 @@ Ví dụ một trang tải thư viện từ CDN:
   href="https://cdn.example.net/libs/ui/4.2.1/ui.min.css">
 ```
 
-CDN giúp giảm độ trễ và tải cho origin server. Tuy nhiên, khi trang nhúng JavaScript từ CDN, website đang tin cậy nhà cung cấp, đường dẫn, phiên bản và quy trình phát hành của tài nguyên đó.
+CDNs reduce latency and load on the origin server. However, when a page embeds JavaScript from a CDN, the website is trusting the provider, path, version, and release process of that resource.
 
-### Ranh giới tin cậy của script bên thứ ba
+### Trust boundary of third-party scripts
 
-Một điểm rất quan trọng: JavaScript được tải từ CDN rồi thực thi trong document thường chạy với quyền của trang nhúng nó. Việc file nằm trên origin khác không biến script thành một sandbox riêng.
+A crucial point: JavaScript downloaded from a CDN and executed in a document typically runs with the privileges of the embedding page. Having the file reside on another origin does not place the script in an isolated sandbox.
 
-Script bên thứ ba có thể, tùy quyền của trang và browser:
+A third-party script can, depending on page and browser permissions:
 
-- Đọc và sửa DOM của trang.
-- Đọc dữ liệu hiển thị trong giao diện và các giá trị không được bảo vệ.
-- Đọc cookie không có thuộc tính HttpOnly.
-- Truy cập localStorage/sessionStorage của origin nhúng script.
-- Gửi request tới API mà trang có thể gọi.
-- Gắn event listener và thay đổi hành vi giao diện.
+- Read and modify the page DOM.
+- Read data displayed in the UI and unprotected values.
+- Read cookies without the HttpOnly attribute.
+- Access localStorage/sessionStorage of the embedding origin.
+- Send requests to APIs that the page is allowed to call.
+- Attach event listeners and alter UI behavior.
 
-Cookie có HttpOnly vẫn không thể được JavaScript đọc trực tiếp, nhưng script độc hại có thể thực hiện thao tác trong phiên người dùng bằng quyền JavaScript của trang. Vì vậy, đưa script từ CDN vào trang gần như trao cho script đó mức tin cậy tương đương code first-party.
+Cookies with HttpOnly still cannot be read directly by JavaScript, but a malicious script can perform actions within the user's session using the page's JavaScript privileges. Therefore, bringing a script from a CDN into a page grants that script nearly the same trust level as first-party code.
 
-### Threat model: CDN hoặc đường phân phối bị xâm phạm
+### Threat model: compromised CDN or delivery path
 
-| Mối đe dọa | Ví dụ | Tác động |
+| Threat | Example | Impact |
 | --- | --- | --- |
-| CDN account compromise | Attacker chiếm tài khoản quản trị hoặc API token của nhà cung cấp | Thay nội dung file, redirect hoặc cấu hình phân phối |
-| Publisher compromise | Tài khoản package/release của thư viện bị chiếm | Phiên bản mới chứa mã độc được phát hành |
-| Mutable URL | Trang tham chiếu latest hoặc nhánh không cố định | Nội dung thay đổi mà HTML không đổi |
-| DNS hoặc routing compromise | Người dùng bị điều hướng tới endpoint khác | Tài nguyên giả có thể được phân phối |
-| Cache poisoning | Cache lưu response sai theo cache key hoặc request không được phân tách đúng | Nội dung độc hại hoặc nội dung tenant khác bị phục vụ |
-| Build pipeline compromise | Pipeline bị chèn bước sửa artifact | File độc hại được phát hành cùng hash mới |
-| Third-party script abuse | Script analytics/tag manager bị lạm dụng | Thu thập dữ liệu hoặc thay đổi DOM |
+| CDN account compromise | Attacker hijacks provider admin account or API token | Alters file content, redirects, or distribution config |
+| Publisher compromise | Library package/release account is compromised | A new version containing malicious code is published |
+| Mutable URL | Page references latest or an unpinned branch | Content changes without HTML changing |
+| DNS or routing compromise | Users are routed to a different endpoint | Fake resources may be distributed |
+| Cache poisoning | Cache stores wrong response due to cache key or unseparated requests | Malicious or cross-tenant content is served |
+| Build pipeline compromise | Pipeline gets injected with an artifact-modifying step | Malicious file is released alongside a new hash |
+| Third-party script abuse | Analytics/tag manager script is abused | Harvests data or alters the DOM |
 
-CDN không tự động làm tài nguyên an toàn. Cần xác minh nội dung, nguồn phát hành và quyền của code được tải.
+A CDN does not automatically make resources safe. You must verify the content, publishing source, and privileges of loaded code.
 
-## 2. Các lớp bảo vệ khi dùng CDN
+## 2. Defense layers when using a CDN
 
-Không có một header duy nhất giải quyết mọi rủi ro. Một cấu hình thực tế thường kết hợp:
+No single header solves all risks. A practical configuration typically combines:
 
-| Lớp bảo vệ | Câu hỏi được giải quyết |
+| Defense layer | Question addressed |
 | --- | --- |
-| HTTPS/TLS | Kết nối tới CDN có được mã hóa và xác thực server không? |
-| Version pinning | Website có tham chiếu đúng phiên bản đã review không? |
-| Subresource Integrity (SRI) | Bytes tải về có khớp hash đã được duyệt không? |
-| CORS | Browser có được phép thực hiện CORS fetch tài nguyên cross-origin không? |
-| CSP | Trang được phép tải script/style từ những nguồn nào? |
-| Cache policy | CDN có cache đúng nội dung và đúng tenant không? |
-| Supply-chain governance | Ai có quyền phát hành, cập nhật và phê duyệt dependency? |
-| Monitoring/incident response | Có phát hiện thay đổi bất thường và rollback được không? |
+| HTTPS/TLS | Is the connection to the CDN encrypted and the server authenticated? |
+| Version pinning | Does the website reference the exact reviewed version? |
+| Subresource Integrity (SRI) | Do downloaded bytes match the approved hash? |
+| CORS | Is the browser permitted to perform a CORS fetch for the cross-origin resource? |
+| CSP | From which sources is the page allowed to load scripts/styles? |
+| Cache policy | Does the CDN cache the right content and right tenant? |
+| Supply-chain governance | Who has permission to publish, update, and approve dependencies? |
+| Monitoring/incident response | Can unexpected changes be detected and rolled back? |
 
-SRI bảo vệ tính toàn vẹn của một số tài nguyên được browser tải qua các phần tử HTML. Nó không xác minh toàn bộ hành vi của script, không bảo vệ HTML gốc khỏi bị sửa và không thay thế quản trị dependency.
+SRI protects the integrity of certain resources loaded by the browser through HTML elements. It does not verify the full behavior of a script, does not protect the original HTML from being modified, and does not replace dependency governance.
 
-## 3. Version pinning: tham chiếu phiên bản cố định
+## 3. Version pinning: referencing fixed versions
 
-Không dùng URL có nội dung có thể thay đổi theo thời gian:
+Do not use URLs whose content can change over time:
 
 ```html
-<!-- Rủi ro: URL trỏ tới phiên bản thay đổi -->
+<!-- Risky: URL points to a changing version -->
 <script src="https://cdn.example.net/libs/ui/latest/ui.min.js"></script>
 <script src="https://cdn.example.net/libs/ui/main/ui.min.js"></script>
 ```
 
-Ưu tiên URL có version cụ thể:
+Prefer URLs with a specific version:
 
 ```html
 <script src="https://cdn.example.net/libs/ui/4.2.1/ui.min.js"></script>
 ```
 
-Version pinning giúp:
+Version pinning helps:
 
-- Xác định rõ artifact được sử dụng.
-- Tránh cập nhật bất ngờ khi publisher thay file tại URL cũ.
-- Tái tạo build và điều tra incident dễ hơn.
-- Kết hợp được với SRI để browser kiểm tra bytes.
+- Clearly identify the artifact being used.
+- Avoid unexpected updates when the publisher replaces the file at the old URL.
+- Make build reproduction and incident investigation easier.
+- Combine with SRI so the browser verifies bytes.
 
-Tuy vậy, version cố định không tự chứng minh phiên bản đó an toàn. Một release đã bị compromise ngay từ đầu vẫn có thể được pin. Hãy review changelog, nguồn phát hành, chữ ký/provenance nếu có và kết quả kiểm thử trước khi nâng version.
+However, a fixed version does not automatically prove that version is safe. A release compromised from the outset can still be pinned. Review changelogs, publishing sources, signatures/provenance if available, and test results before upgrading versions.
 
-### URL content-addressed
+### Content-addressed URLs
 
-Một số hệ thống phát hành file với tên chứa hash nội dung, ví dụ:
+Some systems publish files with names containing content hashes, for example:
 
 ```text
 assets/app.8c7f1a2d.min.js
 assets/vendor.4a5d9e10.min.css
 ```
 
-Tên file content-addressed hỗ trợ cache lâu dài và giảm nhầm lẫn phiên bản. Hash trong tên file không thay thế SRI: browser không tự so sánh nội dung với hash trong tên URL nếu không có integrity metadata.
+Content-addressed filenames support long-lived caching and reduce version mix-ups. A hash in the filename does not replace SRI: the browser does not automatically compare content against a hash in the URL path without integrity metadata.
 
-## 4. Subresource Integrity (SRI) là gì?
+## 4. What is Subresource Integrity (SRI)?
 
-Subresource Integrity (SRI) cho phép trang khai báo hash mật mã của nội dung mong đợi. Browser tải tài nguyên, tính hash trên nội dung nhận được và so sánh với giá trị trong thuộc tính integrity.
+Subresource Integrity (SRI) allows a page to declare a cryptographic hash of the expected content. The browser downloads the resource, computes the hash over the received content, and compares it against the value in the integrity attribute.
 
-Nếu nội dung không khớp, browser từ chối sử dụng tài nguyên và ghi lỗi trong Console.
+If the content does not match, the browser refuses to use the resource and logs an error in the Console.
 
-Ví dụ:
+Example:
 
 ```html
 <script
@@ -132,99 +132,99 @@ Ví dụ:
   crossorigin="anonymous"></script>
 ```
 
-Giá trị minh họa BASE64_HASH_FROM_REVIEWED_FILE phải được thay bằng hash thật của đúng file. Không sao chép placeholder vào production.
+The illustrative value BASE64_HASH_FROM_REVIEWED_FILE must be replaced with the real hash of the exact file. Never copy placeholders into production.
 
-### SRI kiểm tra điều gì?
+### What does SRI check?
 
-SRI xác minh nội dung tài nguyên được tham chiếu có khớp với digest đã khai báo hay không. Nếu CDN, cache hoặc đường truyền trả một phiên bản khác, browser sẽ phát hiện mismatch và chặn tài nguyên.
+SRI verifies whether the referenced resource content matches the declared digest. If a CDN, cache, or network path returns a different version, the browser detects the mismatch and blocks the resource.
 
 ```text
-HTML khai báo hash của ui.min.js phiên bản 4.2.1
+HTML declares hash of ui.min.js version 4.2.1
                      |
                      v
-Browser tải bytes từ CDN
+Browser downloads bytes from CDN
                      |
                      v
-Browser tính SHA-384
+Browser computes SHA-384
                      |
             +--------+--------+
             |                 |
-         Khớp hash         Không khớp
+       Hash matches       Mismatch
             |                 |
             v                 v
-      Dùng tài nguyên     Chặn tài nguyên
+      Use resource      Block resource
 ```
 
-### SRI không xác minh điều gì?
+### What does SRI NOT verify?
 
-SRI không chứng minh:
+SRI does not prove:
 
-- Code đã được review về logic hoặc không có backdoor.
-- Publisher là người phát hành đáng tin.
-- Phiên bản được pin không có lỗ hổng.
-- HTML gốc và thuộc tính integrity không bị attacker sửa.
-- Mọi script hoặc resource mà script tiếp tục tải đều an toàn.
-- Request gửi từ trang không bị lạm dụng.
+- That the code was reviewed for logic or is free of backdoors.
+- That the publisher is trustworthy.
+- That the pinned version has no vulnerabilities.
+- That the original HTML and integrity attribute were not modified by an attacker.
+- That every script or resource subsequently loaded by the script is safe.
+- That requests sent from the page are not abused.
 
-Nếu attacker chiếm quyền sửa HTML origin, họ có thể thay cả URL và integrity hash. Vì vậy, bảo vệ origin, build pipeline và quyền phát hành vẫn rất quan trọng.
+If an attacker gains write access to the HTML origin, they can alter both the URL and the integrity hash. Therefore, protecting the origin, build pipeline, and publishing permissions remains critical.
 
-### Tài nguyên nào thường hỗ trợ SRI?
+### Which resources commonly support SRI?
 
-SRI được dùng phổ biến với:
+SRI is commonly used with:
 
-- Script ngoài được tải qua phần tử script.
-- Stylesheet ngoài được tải qua link rel="stylesheet".
+- External scripts loaded via script elements.
+- External stylesheets loaded via link rel="stylesheet".
 
-Không giả định có thể thêm integrity vào mọi loại resource như image, video, fetch hoặc mọi request do JavaScript tạo. Với các loại tài nguyên khác, dùng cơ chế kiểm soát phù hợp với API và platform.
+Do not assume integrity can be added to all resource types such as images, videos, fetch, or arbitrary JavaScript-initiated requests. For other resource types, use controls suited to the API and platform.
 
-## 5. Tạo integrity hash
+## 5. Generating integrity hashes
 
-Hash phải được tạo từ đúng artifact sẽ được phát hành. Không tạo hash từ file đã được format lại, từ một bản khác phiên bản hoặc từ response chưa xác minh nguồn.
+Hashes must be generated from the exact artifact to be released. Do not generate hashes from reformatted files, from another version, or from responses of unverified origin.
 
-### Dùng OpenSSL
+### Using OpenSSL
 
-Với SHA-384:
+For SHA-384:
 
 ```bash
 openssl dgst -sha384 -binary ui.min.js | openssl base64 -A
 ```
 
-Ghép kết quả Base64 với prefix sha384-:
+Prepend the sha384- prefix to the Base64 output:
 
 ```text
 sha384-<BASE64_OUTPUT>
 ```
 
-Có thể dùng SHA-256 hoặc SHA-512; SHA-384 thường được dùng trong ví dụ SRI. Không dùng hash yếu hoặc tự tạo thuật toán.
+SHA-256 or SHA-512 may be used; SHA-384 is commonly used in SRI examples. Do not use weak hashes or custom algorithms.
 
-### Tạo hash cho file tải về đã xác minh
+### Generating hashes for verified downloaded files
 
-Một quy trình hợp lý:
+A sound workflow:
 
-1. Lấy artifact từ release chính thức hoặc registry đã được tổ chức tin cậy.
-2. Xác minh version, chữ ký/provenance và checksum do publisher cung cấp nếu có.
-3. Lưu artifact vào build workspace.
-4. Tính SRI hash từ chính file đó.
-5. Review thay đổi trong HTML và dependency manifest.
-6. Phát hành HTML và asset cùng một release đã kiểm thử.
+1. Obtain the artifact from an official release or an organization-trusted registry.
+2. Verify the version, signatures/provenance, and checksums provided by the publisher if available.
+3. Store the artifact in the build workspace.
+4. Compute the SRI hash from that exact file.
+5. Review changes in HTML and the dependency manifest.
+6. Release the HTML and assets together in a tested release.
 
-Không lấy hash từ cùng CDN đang bị nghi ngờ rồi coi đó là nguồn xác minh độc lập. Nếu attacker kiểm soát CDN và nội dung, họ có thể cung cấp cả file độc hại lẫn hash của file đó.
+Do not take the hash from the same CDN under suspicion and treat it as an independent verification source. If an attacker controls the CDN and content, they can supply both a malicious file and its hash.
 
-### SRI và thay đổi bytes
+### SRI and byte changes
 
-Chỉ cần nội dung tài nguyên thay đổi, hash có thể không còn khớp:
+If resource content changes at all, the hash may no longer match:
 
-- Publisher cập nhật file tại URL cũ.
-- CDN minify hoặc rewrite JavaScript/CSS.
-- Pipeline thêm banner, license comment hoặc sửa whitespace.
-- Plugin tối ưu hóa thay đổi stylesheet.
-- Một endpoint trả nội dung khác theo user-agent hoặc request.
+- The publisher updates the file at the old URL.
+- The CDN minifies or rewrites JavaScript/CSS.
+- The pipeline adds banners, license comments, or modifies whitespace.
+- An optimization plugin alters the stylesheet.
+- An endpoint returns different content depending on user-agent or request.
 
-SRI kiểm tra nội dung thực tế, không hiểu rằng hai file có logic tương đương. Hãy cố định artifact và tránh biến đổi nội dung sau khi tạo hash.
+SRI verifies the actual content, without knowing that two files are logically equivalent. Pin artifacts and avoid content transformations after hash generation.
 
-## 6. SRI cho tài nguyên cross-origin: cần CORS
+## 6. SRI for cross-origin resources: CORS is required
 
-Khi dùng SRI với tài nguyên từ origin khác, browser cần thực hiện CORS-enabled request và CDN phải cho phép origin của trang tải tài nguyên. Trong HTML, khai báo crossorigin="anonymous" cho tài nguyên công khai:
+When using SRI with resources from another origin, the browser must perform a CORS-enabled request and the CDN must allow the page's origin to load the resource. In HTML, declare crossorigin="anonymous" for public resources:
 
 ```html
 <script
@@ -239,83 +239,83 @@ Khi dùng SRI với tài nguyên từ origin khác, browser cần thực hiện 
   crossorigin="anonymous">
 ```
 
-CDN cần trả CORS response header phù hợp. Với asset công khai không cần cookie:
+The CDN must return appropriate CORS response headers. For public assets not needing cookies:
 
 ```http
 Access-Control-Allow-Origin: *
 ```
 
-Hoặc CDN có thể trả chính xác origin được phép:
+Or the CDN can return the exact allowed origin:
 
 ```http
 Access-Control-Allow-Origin: https://shop.example.test
 Vary: Origin
 ```
 
-Không cần bật credential cho thư viện public. crossorigin="anonymous" không gửi credential cross-origin theo cách của chế độ anonymous CORS. Nếu tài nguyên thực sự cần cookie/credential, phải thiết kế CORS chính xác với origin cụ thể và đánh giá lại vì tài nguyên công khai thường không nên phụ thuộc session người dùng.
+Credentials do not need to be enabled for public libraries. crossorigin="anonymous" does not send cross-origin credentials per anonymous CORS mode. If the resource genuinely requires cookies/credentials, CORS must be configured strictly with a specific origin and re-evaluated since public resources should rarely depend on user sessions.
 
-### CORS không sandbox script
+### CORS does not sandbox scripts
 
-CORS trong trường hợp này cho phép browser thực hiện fetch theo chế độ CORS và cung cấp response hợp lệ để kiểm tra SRI. Nó không biến JavaScript thành code chạy trong sandbox của CDN.
+CORS in this context permits the browser to fetch in CORS mode and provide a valid response for SRI verification. It does not turn JavaScript into code running inside a CDN sandbox.
 
-Sau khi script được chấp nhận và thực thi, script vẫn chạy trong context của document nhúng nó. Vì vậy:
+Once the script is accepted and executed, it still runs in the embedding document's context. Therefore:
 
-- Không tải script từ nguồn chỉ vì CDN đó trả Access-Control-Allow-Origin: *.
-- Không coi CORS là cơ chế kiểm soát hành vi script.
-- Kết hợp exact version, SRI, CSP và review dependency.
+- Do not load a script from a source merely because that CDN returns Access-Control-Allow-Origin: *.
+- Do not treat CORS as a script behavior control mechanism.
+- Combine exact versions, SRI, CSP, and dependency reviews.
 
-### Lỗi thường gặp khi thiếu crossorigin
+### Common error when crossorigin is missing
 
-Nếu SRI cross-origin được khai báo nhưng CDN không cho phép CORS, browser có thể chặn tài nguyên và Console báo lỗi CORS hoặc integrity. Kiểm tra cả:
+If cross-origin SRI is declared but the CDN does not allow CORS, the browser may block the resource and report a CORS or integrity error in the Console. Check all of the following:
 
-1. Thuộc tính crossorigin của element.
-2. Response header Access-Control-Allow-Origin.
-3. Redirect chain và response cuối.
-4. URL có thực sự trỏ tới đúng file.
-5. Hash có được tạo từ đúng bytes không.
+1. The element's crossorigin attribute.
+2. The Access-Control-Allow-Origin response header.
+3. The redirect chain and final response.
+4. Whether the URL actually points to the right file.
+5. Whether the hash was generated from the exact bytes.
 
-## 7. CSP và SRI phối hợp với nhau
+## 7. CSP and SRI work together
 
-CSP và SRI giải quyết hai câu hỏi khác nhau:
+CSP and SRI answer two different questions:
 
-| Cơ chế | Kiểm soát |
+| Mechanism | Controls |
 | --- | --- |
-| CSP script-src | Trang được phép tải hoặc thực thi script từ nguồn nào và theo chính sách nào |
-| SRI integrity | Nội dung script/stylesheet được tải có khớp hash đã khai báo không |
-| CORS | Browser có được phép thực hiện CORS fetch tài nguyên cross-origin không |
-| TLS | Kết nối tới server có được mã hóa và xác thực không |
+| CSP script-src | From which sources and under what policy the page may load or execute scripts |
+| SRI integrity | Whether the downloaded script/stylesheet content matches the declared hash |
+| CORS | Whether the browser is permitted to perform a CORS fetch for a cross-origin resource |
+| TLS | Whether the connection to the server is encrypted and authenticated |
 
-Ví dụ policy CSP cho phép một CDN:
+Example CSP policy permitting a CDN:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self' https://cdn.example.net; style-src 'self' https://cdn.example.net; object-src 'none'; base-uri 'self'
 ```
 
-Policy host allowlist này giới hạn nguồn script/style, nhưng nếu CDN host bị compromise thì file độc hại trên cùng host vẫn có thể thỏa host allowlist. SRI bổ sung kiểm tra nội dung ở từng element có integrity.
+This host allowlist policy limits script/style sources, yet if the CDN host is compromised, a malicious file on that same host still satisfies the host allowlist. SRI adds content verification on each element carrying integrity.
 
-### Không cho phép cả một hệ sinh thái CDN nếu chỉ cần một file
+### Do not allow an entire CDN ecosystem if only one file is needed
 
-Policy:
+The policy:
 
 ```http
 Content-Security-Policy: script-src https:
 ```
 
-cho phép script từ rất nhiều host HTTPS. Nếu ứng dụng chỉ dùng một CDN cụ thể, hãy thu hẹp source list. Tương tự, không thêm wildcard host hoặc domain của mọi dịch vụ marketing chỉ vì một script cần hoạt động.
+allows scripts from a vast number of HTTPS hosts. If the application only uses a specific CDN, narrow the source list. Similarly, do not add wildcard hosts or domains of every marketing service just so one script works.
 
-### CSP không thay SRI
+### CSP does not replace SRI
 
-Một CSP host allowlist thường không ràng buộc bytes của file. Nếu file trên CDN bị thay đổi nhưng vẫn được phục vụ từ host được phép, CSP theo host có thể vẫn cho phép nó. SRI kiểm tra nội dung theo hash đã ghim.
+A CSP host allowlist generally does not bind file bytes. If a file on a CDN is modified while still served from an allowed host, host-based CSP may still permit it. SRI verifies content against the pinned hash.
 
-Ngược lại, SRI không thay CSP: nó không giới hạn mọi nguồn script mà trang có thể tải, không bảo vệ inline script và không quản lý toàn bộ dynamic loading.
+Conversely, SRI does not replace CSP: it does not restrict all script sources a page can load, does not protect inline scripts, and does not govern all dynamic loading.
 
-## 8. Ví dụ tích hợp CDN có SRI
+## 8. Example of CDN integration with SRI
 
-### Script và stylesheet
+### Scripts and stylesheets
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <title>CDN integrity demo</title>
@@ -338,11 +338,11 @@ Ngược lại, SRI không thay CSP: nó không giới hạn mọi nguồn scrip
 </html>
 ```
 
-Thay hai giá trị hash minh họa bằng digest của đúng file CSS và JS. Không dùng chung hash cho hai file khác nhau.
+Replace both illustrative hash values with digests of the exact CSS and JS files. Never share one hash between two different files.
 
-### Fallback có kiểm soát
+### Controlled fallback
 
-Nếu CDN không khả dụng hoặc integrity mismatch, browser không tự tìm bản thay thế an toàn. Nếu sản phẩm cần fallback, có thể chuẩn bị một bản local đã được build và kiểm thử:
+If the CDN is unavailable or fails integrity verification, the browser does not automatically find a safe replacement. If the product requires a fallback, a locally built and tested copy can be prepared:
 
 ```html
 <script>
@@ -369,125 +369,125 @@ Nếu CDN không khả dụng hoặc integrity mismatch, browser không tự tì
 </script>
 ```
 
-Ví dụ chỉ minh họa cơ chế fallback. Trong ứng dụng thực, hãy tránh inline script nếu CSP cấm inline; chuyển logic sang file first-party hoặc dùng nonce/hash phù hợp. Fallback local phải là artifact độc lập đã review, có integrity riêng và được deploy cùng release. Không fallback sang URL latest hoặc một CDN thứ hai chưa xác minh.
+This example only illustrates the fallback mechanism. In real applications, avoid inline scripts if CSP forbids inline; move logic to a first-party file or use an appropriate nonce/hash. The local fallback must be an independently reviewed artifact with its own integrity and deployed with the release. Never fall back to a latest URL or an unverified secondary CDN.
 
-## 9. CDN cache và cấu hình phân phối
+## 9. CDN caching and distribution configuration
 
-SRI bảo vệ browser khỏi sử dụng bytes không khớp hash, nhưng CDN vẫn cần cấu hình cache đúng để tránh rò rỉ dữ liệu hoặc phục vụ nhầm nội dung.
+SRI protects the browser from using bytes that mismatch the hash, yet the CDN still needs proper cache configuration to avoid data leaks or serving wrong content.
 
-### Cache key
+### Cache keys
 
-Cache key có thể phụ thuộc hostname, path, query string, header hoặc cookie. Nếu cấu hình cache key thiếu một yếu tố làm thay đổi nội dung, CDN có thể phục vụ response của request này cho request khác.
+Cache keys can depend on hostname, path, query string, headers, or cookies. If a cache key configuration omits a factor that alters content, the CDN may serve one request's response to another request.
 
-Ví dụ rủi ro:
+Risk examples:
 
-- API trả dữ liệu cá nhân nhưng CDN cache theo URL mà bỏ qua cookie/session.
-- Multi-tenant endpoint cache chung giữa các tenant.
-- Query parameter thay đổi nội dung nhưng bị bỏ khỏi cache key.
-- Host header không được phân tách đúng.
+- An API returns personal data, yet the CDN caches by URL while ignoring cookies/sessions.
+- A multi-tenant endpoint shares a cache across tenants.
+- Query parameters change content yet are excluded from the cache key.
+- The Host header is not properly separated.
 
-Biện pháp:
+Mitigations:
 
-- Không cache response cá nhân/nhạy cảm như asset công khai.
-- Dùng Cache-Control: private, no-store cho dữ liệu không được chia sẻ qua cache công cộng khi phù hợp.
-- Thiết kế cache key theo đúng các yếu tố quyết định representation.
-- Kiểm tra behavior của CDN với request có cookie, authorization và query.
-- Dùng test riêng cho từng tenant và từng hostname.
+- Do not cache personal/sensitive responses like public assets.
+- Use Cache-Control: private, no-store for data that must not be shared via public caches when appropriate.
+- Design cache keys around the exact factors determining the representation.
+- Test CDN behavior with requests containing cookies, authorization, and queries.
+- Run separate tests per tenant and per hostname.
 
-### Cache immutable cho asset đã version hóa
+### Immutable caching for versioned assets
 
-Với asset tĩnh có URL versioned hoặc content-addressed:
+For static assets with versioned or content-addressed URLs:
 
 ```http
 Cache-Control: public, max-age=31536000, immutable
 ```
 
-Đây là lựa chọn phù hợp khi nội dung tại URL không bao giờ thay đổi. Khi release mới, tạo URL mới thay vì ghi đè file cũ. Nếu phải thay đổi file tại cùng URL, cần purge cache và cập nhật integrity metadata đồng bộ; tốt hơn là phát hành URL/version mới.
+This fits well when content at the URL never changes. On a new release, create a new URL instead of overwriting the old file. If a file must change at the same URL, purge caches and update integrity metadata in sync; publishing a new URL/version is better.
 
-### Bảo vệ quyền quản trị CDN
+### Protecting CDN administrative access
 
-- Bật MFA cho tài khoản quản trị.
-- Dùng role/permission tối thiểu cho người có thể purge hoặc publish.
-- Tách quyền DNS, origin và CDN khi có thể.
-- Giới hạn API token theo scope, thời hạn và môi trường.
-- Xoay vòng token khi nhân sự rời nhóm hoặc có incident.
-- Bật audit log cho thay đổi DNS, cache rule, origin và deployment.
-- Chặn truy cập trực tiếp vào origin nếu kiến trúc yêu cầu chỉ CDN được kết nối.
-- Bảo vệ origin credential và không nhúng secret vào frontend.
+- Enable MFA on administrative accounts.
+- Apply least-privilege roles/permissions for users who can purge or publish.
+- Separate DNS, origin, and CDN permissions where possible.
+- Scope API tokens by permission, expiration, and environment.
+- Rotate tokens when staff leave the team or after an incident.
+- Enable audit logging for DNS, cache rule, origin, and deployment changes.
+- Block direct origin access if the architecture mandates traffic only via the CDN.
+- Protect origin credentials and never embed secrets in the frontend.
 
-### Cache purge và rollback
+### Cache purging and rollback
 
-Purge cache không thay thế quy trình release. Cần xác định:
+Cache purging does not replace a release process. Determine:
 
-- URL nào bị ảnh hưởng.
-- Cache ở edge, regional cache và browser có thể giữ nội dung trong bao lâu.
-- File mới có version/hash khác hay không.
-- HTML đã trỏ tới URL và integrity mới chưa.
-- Có thể quay lại artifact đã review trước đó không.
+- Which URLs are affected.
+- How long edge caches, regional caches, and browsers may retain content.
+- Whether the new file has a different version/hash.
+- Whether HTML already points to the new URL and integrity.
+- Whether you can roll back to a previously reviewed artifact.
 
-Đối với asset immutable, phát hành URL mới và cập nhật HTML thường an toàn hơn ghi đè URL cũ.
+For immutable assets, publishing a new URL and updating HTML is generally safer than overwriting an old URL.
 
-## 10. Quản trị supply chain của CDN dependency
+## 10. Supply chain governance for CDN dependencies
 
-CDN dependency cần được quản lý như dependency trong source code:
+CDN dependencies should be managed like source code dependencies:
 
 ### Inventory
 
-Lưu thông tin cho từng tài nguyên:
+Record information for each resource:
 
-| Trường | Nội dung cần ghi |
+| Field | Content to record |
 | --- | --- |
-| URL | URL đầy đủ và origin |
-| Package | Tên thư viện và nhà phát hành |
-| Version | Phiên bản cố định |
-| Hash | SRI digest và thuật toán |
-| Owner | Nhóm chịu trách nhiệm |
-| Purpose | Lý do cần tài nguyên |
-| Data access | Dữ liệu/DOM/API mà script có thể truy cập |
-| CSP | Directive cho phép nguồn |
-| Review date | Ngày đánh giá và lịch nâng cấp |
-| Removal plan | Cách gỡ dependency khi có sự cố |
+| URL | Full URL and origin |
+| Package | Library name and publisher |
+| Version | Pinned version |
+| Hash | SRI digest and algorithm |
+| Owner | Responsible team |
+| Purpose | Reason the resource is needed |
+| Data access | Data/DOM/APIs the script can access |
+| CSP | Directive permitting the source |
+| Review date | Assessment date and upgrade schedule |
+| Removal plan | How to remove the dependency during an incident |
 
-### Review update
+### Update reviews
 
-Khi nâng phiên bản:
+When upgrading versions:
 
-1. Đọc release notes và security advisory.
-2. Kiểm tra package name, publisher và nguồn phát hành.
-3. Review diff hoặc artifact provenance khi có thể.
-4. Tính lại SRI hash từ artifact đã xác minh.
-5. Chạy test chức năng và security test.
-6. Cập nhật URL, integrity và dependency inventory trong cùng pull request.
-7. Deploy staging, xác minh Network/Console rồi mới production.
+1. Read release notes and security advisories.
+2. Verify package name, publisher, and release source.
+3. Review diffs or artifact provenance when possible.
+4. Recompute the SRI hash from the verified artifact.
+5. Run functional and security tests.
+6. Update the URL, integrity, and dependency inventory in the same pull request.
+7. Deploy to staging, verify Network/Console, and only then promote to production.
 
-Không tự động cập nhật hash mỗi khi CDN trả nội dung khác. Làm như vậy có thể hợp thức hóa một thay đổi chưa được review.
+Never automatically update hashes whenever the CDN returns different content. Doing so could legitimize an unreviewed change.
 
-### Giảm số lượng script bên thứ ba
+### Minimizing third-party scripts
 
-Mỗi script thêm vào trang mở rộng quyền của một nhà cung cấp. Hãy:
+Every script added to a page extends a vendor's privileges. Therefore:
 
-- Gỡ script không còn dùng.
-- Hạn chế tag manager và script marketing có quyền rộng.
-- Không tải URL script do user hoặc query parameter kiểm soát.
-- Không dùng JSONP hoặc dynamic script loading nếu không có lý do và kiểm soát rõ.
-- Ưu tiên self-host dependency quan trọng nếu tổ chức có thể vận hành an toàn.
-- Dùng iframe sandbox cho tích hợp thực sự không tin cậy thay vì cấp quyền script trực tiếp vào document.
+- Remove unused scripts.
+- Restrict tag managers and marketing scripts with broad access.
+- Never load script URLs controlled by users or query parameters.
+- Avoid JSONP or dynamic script loading without clear justification and controls.
+- Prefer self-hosting critical dependencies if the organization can operate them securely.
+- Use sandboxed iframes for genuinely untrusted integrations instead of granting direct script access to the document.
 
-## 11. Giới hạn của SRI với dynamic loading và dependency tree
+## 11. SRI limits with dynamic loading and dependency trees
 
-SRI trên một phần tử script kiểm tra nội dung của tài nguyên được phần tử đó tải. Nó không tự xác minh mọi tài nguyên mà code đó tiếp tục tải hoặc tạo ra:
+SRI on a script element verifies the content of the resource loaded by that element. It does not automatically verify every resource that code subsequently loads or generates:
 
-- Script chèn thêm phần tử script khác.
-- Dynamic import hoặc module dependency.
-- Worker/service worker.
-- Fetch API lấy JavaScript hoặc cấu hình.
-- Code được tạo từ chuỗi.
+- Scripts inserting additional script elements.
+- Dynamic imports or module dependencies.
+- Workers/service workers.
+- Fetch API calls retrieving JavaScript or configuration.
+- Code generated from strings.
 
-Với dependency tree, phải quản lý từng nguồn và cơ chế integrity phù hợp với cách browser tải tài nguyên đó. Không giả định một hash ở script entrypoint bao phủ toàn bộ dependency graph.
+For a dependency tree, manage each source and integrity mechanism according to how the browser loads that resource. Do not assume one hash on an entrypoint script covers the entire dependency graph.
 
-### Module script
+### Module scripts
 
-Ví dụ:
+Example:
 
 ```html
 <script
@@ -497,37 +497,37 @@ Ví dụ:
   crossorigin="anonymous"></script>
 ```
 
-Integrity ở đây gắn với module resource được tham chiếu. Các module dependency được import tiếp cần được quản lý riêng theo khả năng và cơ chế integrity của module loading; đừng xem hash của entry module là hash cho mọi file trong graph.
+Integrity here applies to the referenced module resource. Subsequently imported module dependencies need separate management depending on module loading capabilities and integrity mechanisms; do not treat the entry module's hash as covering every file in the graph.
 
-### SRI không bảo vệ inline code
+### SRI does not protect inline code
 
-SRI không phải cơ chế hash cho inline script trong HTML. Để quản lý inline script, dùng CSP nonce hoặc hash source phù hợp; tốt hơn là giảm inline code và tách logic ra file có thể quản lý.
+SRI is not a hashing mechanism for inline scripts in HTML. To manage inline scripts, use CSP nonces or appropriate hash sources; better yet, minimize inline code and extract logic into manageable files.
 
-## 12. Kiểm thử CDN security bằng Chrome DevTools
+## 12. Testing CDN security with Chrome DevTools
 
-Thực hiện trong staging hoặc trang lab do bạn kiểm soát. Dùng một tài nguyên test có version cố định và hash đã tính từ file được review.
+Conduct tests in staging or a lab page you control. Use a test resource with a fixed version and a hash computed from a reviewed file.
 
-### Bước 1 — Kiểm tra request
+### Step 1 — Inspect the request
 
-1. Mở DevTools → Network.
-2. Bật Disable cache trong khi DevTools đang mở.
-3. Tải lại trang.
-4. Chọn request script hoặc stylesheet CDN.
-5. Kiểm tra Request URL, status, redirect, response headers và initiator.
-6. Xác nhận response đến từ hostname/version mong muốn.
+1. Open DevTools → Network.
+2. Enable Disable cache while DevTools is open.
+3. Reload the page.
+4. Select the CDN script or stylesheet request.
+5. Inspect Request URL, status, redirects, response headers, and initiator.
+6. Confirm the response came from the expected hostname/version.
 
-### Bước 2 — Kiểm tra CORS
+### Step 2 — Check CORS
 
-Với tài nguyên cross-origin có SRI:
+For cross-origin resources with SRI:
 
-1. Xác nhận element có crossorigin="anonymous".
-2. Xem response có Access-Control-Allow-Origin phù hợp.
-3. Nếu CDN redirect, kiểm tra CORS trên response cuối và từng bước cần thiết trong chain.
-4. Quan sát Console để phân biệt CORS error với integrity mismatch.
+1. Confirm the element has crossorigin="anonymous".
+2. Check whether the response has an appropriate Access-Control-Allow-Origin.
+3. If the CDN redirects, check CORS on the final response and required steps in the chain.
+4. Observe the Console to distinguish CORS errors from integrity mismatches.
 
-### Bước 3 — Thử integrity mismatch trong lab
+### Step 3 — Test integrity mismatch in the lab
 
-Trong môi trường test, thay một ký tự trong hash:
+In a test environment, change one character in the hash:
 
 ```html
 <script
@@ -536,124 +536,124 @@ Trong môi trường test, thay một ký tự trong hash:
   crossorigin="anonymous"></script>
 ```
 
-Browser phải từ chối thực thi tài nguyên và ghi lỗi integrity trong Console. Khôi phục hash hợp lệ sau thí nghiệm.
+The browser must refuse to execute the resource and log an integrity error in the Console. Restore the valid hash after the experiment.
 
-### Bước 4 — Thử file thay đổi tại URL cũ
+### Step 4 — Test file modification at an old URL
 
-Trong CDN sandbox:
+In a CDN sandbox:
 
-1. Tải asset versioned và ghi nhận hash.
-2. Thay bytes ở URL test.
-3. Purge cache để request nhận representation mới.
-4. Tải lại trang vẫn dùng integrity hash cũ.
-5. Xác nhận browser chặn tài nguyên vì mismatch.
+1. Load the versioned asset and record its hash.
+2. Modify the bytes at the test URL.
+3. Purge cache so requests receive the new representation.
+4. Reload the page still using the old integrity hash.
+5. Confirm the browser blocks the resource due to mismatch.
 
-Không thực hiện thao tác ghi đè trên CDN production.
+Never perform overwrite tests on a production CDN.
 
-### Bước 5 — Kiểm tra CSP
+### Step 5 — Check CSP
 
-Tạm bỏ hostname CDN khỏi script-src trong staging. Xác nhận browser chặn script theo CSP ngay cả khi integrity hash đúng. Khôi phục policy sau test.
+Temporarily remove the CDN hostname from script-src in staging. Confirm the browser blocks the script under CSP even when the integrity hash is right. Restore the policy after testing.
 
-### Ma trận kiểm thử
+### Test matrix
 
-| Ca kiểm thử | Điều kiện | Kết quả mong đợi |
+| Test case | Condition | Expected outcome |
 | --- | --- | --- |
-| Version và hash đúng | URL cố định, hash đúng, CORS hợp lệ | Resource được sử dụng |
-| Hash sai | Nội dung không khớp integrity | Browser chặn resource |
-| CDN không có ACAO | Cross-origin SRI, CORS không hợp lệ | Browser chặn fetch/resource |
-| Thiếu crossorigin | Cross-origin SRI không thiết lập CORS mode phù hợp | Có thể bị chặn; kiểm tra Console và cấu hình element |
-| CSP không cho host | Hash đúng nhưng script-src không cho nguồn | Browser chặn theo CSP |
-| URL latest thay nội dung | Nội dung thay đổi nhưng hash giữ nguyên | SRI mismatch và chặn |
-| Script bị compromise trước khi hash | Hash được tạo từ artifact độc hại | SRI vẫn chấp nhận; lỗi nằm ở nguồn tin cậy/review |
-| HTML origin bị compromise | Attacker sửa cả URL và integrity | SRI đơn lẻ không bảo vệ được |
-| Script tải dependency khác | Entry script hợp lệ nhưng dependency không được quản lý | Phải kiểm soát dependency riêng |
+| Valid version and hash | Fixed URL, valid hash, valid CORS | Resource is used |
+| Wrong hash | Content mismatches integrity | Browser blocks resource |
+| CDN lacks ACAO | Cross-origin SRI, invalid CORS | Browser blocks fetch/resource |
+| Missing crossorigin | Cross-origin SRI lacks proper CORS mode | May be blocked; check Console and element configuration |
+| CSP disallows host | Valid hash but script-src omits source | Browser blocks under CSP |
+| latest URL changes content | Content changes while hash remains unchanged | SRI mismatch and blocked |
+| Script compromised before hashing | Hash generated from malicious artifact | SRI still accepts; failure is in trust source/review |
+| HTML origin compromised | Attacker alters both URL and integrity | SRI alone cannot protect |
+| Script loads other dependencies | Valid entry script but unmanaged dependencies | Dependencies must be controlled individually |
 
-## 13. Xử lý sự cố khi CDN asset bị nghi ngờ
+## 13. Incident response when a CDN asset is suspected
 
-Khi phát hiện script/stylesheet CDN bất thường hoặc integrity mismatch:
+When an anomalous CDN script/stylesheet or integrity mismatch is detected:
 
-1. Xác định URL, version, hash, browser, thời điểm và nhóm người dùng bị ảnh hưởng.
-2. Tạm ngừng tải tài nguyên nếu có thể; gỡ element hoặc chặn nguồn bằng CSP theo quy trình ứng phó.
-3. So sánh bytes đang được CDN phục vụ với artifact đã review trong repository/build store.
-4. Kiểm tra audit log tài khoản CDN, DNS, cache rule, API token và release pipeline.
-5. Thu hồi/rotate credential bị lộ; khóa quyền publish hoặc purge bất thường.
-6. Purge cache liên quan sau khi đã xác định artifact an toàn.
-7. Phát hành lại URL/version mới và integrity hash được tính từ artifact đã xác minh.
-8. Kiểm tra HTML origin, build pipeline và các dependency khác có cùng nguồn tin cậy.
-9. Theo dõi browser Console, CSP report và telemetry để xác nhận sự cố đã được xử lý.
+1. Identify the affected URL, version, hash, browser, timestamp, and user group.
+2. Temporarily stop loading the resource if possible; remove the element or block the source via CSP per incident response procedures.
+3. Compare the bytes currently served by the CDN against the reviewed artifact in the repository/build store.
+4. Inspect audit logs for CDN accounts, DNS, cache rules, API tokens, and release pipelines.
+5. Revoke/rotate exposed credentials; lock suspicious publish or purge permissions.
+6. Purge relevant caches once a safe artifact is confirmed.
+7. Republish a new URL/version and an integrity hash computed from the verified artifact.
+8. Inspect the HTML origin, build pipeline, and other dependencies sharing the same trust source.
+9. Monitor the browser Console, CSP reports, and telemetry to confirm the incident is resolved.
 
-Không chỉ cập nhật hash để làm hết lỗi. Integrity mismatch có thể là tín hiệu duy nhất cho thấy CDN đang trả nội dung khác với bản đã được duyệt.
+Do not simply update the hash to clear the error. An integrity mismatch may be the only signal showing the CDN is serving content different from the approved version.
 
-### Khi nào cần self-host?
+### When should you self-host?
 
-Ưu tiên self-host hoặc loại bỏ dependency nếu:
+Prefer self-hosting or removing the dependency if:
 
-- Nhà cung cấp không có quy trình bảo mật và thông báo incident đáng tin.
-- URL không thể pin version hoặc nội dung thường xuyên thay đổi.
-- Không hỗ trợ CORS cần thiết cho SRI.
-- Script có quyền quá rộng so với giá trị chức năng.
-- Tổ chức cần kiểm soát release, retention hoặc availability chặt hơn.
+- The provider lacks trustworthy security and incident notification processes.
+- URLs cannot be version-pinned or content changes frequently.
+- CORS required for SRI is unsupported.
+- The script has overly broad privileges relative to its functional value.
+- The organization needs tighter control over releases, retention, or availability.
 
-Self-host không tự động an toàn: origin server, pipeline, quyền ghi file và cache của chính bạn vẫn cần được bảo vệ.
+Self-hosting is not automatically secure: your own origin server, pipeline, file write permissions, and caches still need protection.
 
-## 14. Sai lầm thường gặp
+## 14. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng URL latest hoặc branch mutable | Nội dung thay đổi mà không có review | Pin version hoặc content-addressed URL |
-| Không dùng SRI cho script quan trọng từ CDN | Không phát hiện bytes bị thay đổi | Tạo integrity hash từ artifact đã review |
-| Lấy hash từ CDN đang bị nghi ngờ | Hash có thể xác nhận chính file độc hại | Xác minh artifact từ nguồn độc lập |
-| Cho rằng SRI chứng minh code an toàn | Code độc hại được phát hành cùng hash vẫn hợp lệ | Review publisher, release và logic |
-| Quên crossorigin với cross-origin SRI | CORS fetch có thể thất bại | Dùng crossorigin anonymous và cấu hình ACAO |
-| Nghĩ CORS sandbox script | Script vẫn chạy trong context của trang | Chỉ tin script đã review; dùng iframe sandbox cho nội dung không tin cậy |
-| Chỉ dùng CSP host allowlist | File bị thay đổi trên host vẫn có thể được cho phép | Kết hợp SRI và CSP |
-| Nghĩ hash entrypoint bao phủ mọi dependency | Dynamic imports/resource khác có thể không được kiểm tra | Inventory và quản lý từng dependency |
-| Tự động cập nhật integrity khi hash mismatch | Có thể chấp nhận mã chưa review | Điều tra, xác minh artifact rồi mới cập nhật |
-| Cache response cá nhân như asset công khai | Rò rỉ dữ liệu giữa người dùng/tenant | Tách cache policy và cache key đúng |
-| Cho quá nhiều người quyền publish CDN | Tăng nguy cơ account compromise | MFA, least privilege và audit log |
-| Dùng fallback sang URL không pin | Fallback có thể tải code không xác minh | Dùng artifact local đã review và hash riêng |
+| Using latest or mutable branch URLs | Content changes without review | Pin version or use content-addressed URLs |
+| Not using SRI for critical CDN scripts | Byte modifications go undetected | Generate integrity hashes from reviewed artifacts |
+| Pulling hash from a suspect CDN | Hash may validate the malicious file itself | Verify artifact from an independent source |
+| Assuming SRI proves code is safe | Malicious code released with a matching hash still passes | Review publisher, release, and logic |
+| Forgetting crossorigin with cross-origin SRI | CORS fetch may fail | Use crossorigin anonymous and configure ACAO |
+| Thinking CORS sandboxes scripts | Script still runs in the page's context | Trust only reviewed scripts; use sandboxed iframes for untrusted content |
+| Relying only on CSP host allowlists | Modified files on an allowed host may still be permitted | Combine SRI and CSP |
+| Thinking entrypoint hash covers all dependencies | Dynamic imports/other resources may go unchecked | Inventory and manage each dependency |
+| Auto-updating integrity on hash mismatch | May accept unreviewed code | Investigate, verify artifact, then update |
+| Caching personal responses like public assets | Data leakage across users/tenants | Separate cache policies and configure proper cache keys |
+| Granting CDN publish rights to too many people | Increases account compromise risk | MFA, least privilege, and audit logs |
+| Falling back to unpinned URLs | Fallback may load unverified code | Use a reviewed local artifact with its own hash |
 
-## 15. Câu hỏi củng cố
+## 15. Reinforcement questions
 
-**Câu 1.** Vì sao script từ CDN có thể truy cập DOM của trang nhúng nó?
+**Question 1.** Why can a script from a CDN access the DOM of the page embedding it?
 
-**Giải đáp:** Script được thực thi trong JavaScript realm của document nhúng script. Origin của URL tải file không tạo sandbox riêng cho code.
+**Answer:** The script executes in the JavaScript realm of the embedding document. The origin of the file's URL does not create an isolated sandbox for the code.
 
-**Câu 2.** SRI giải quyết vấn đề gì?
+**Question 2.** What problem does SRI solve?
 
-**Giải đáp:** Browser so sánh hash nội dung tải về với digest đã khai báo. Nếu bytes thay đổi, browser chặn sử dụng tài nguyên.
+**Answer:** The browser compares the hash of downloaded content against a declared digest. If bytes change, the browser blocks using the resource.
 
-**Câu 3.** Vì sao cross-origin SRI cần CORS?
+**Question 3.** Why does cross-origin SRI require CORS?
 
-**Giải đáp:** Browser cần thực hiện CORS-enabled request để xác minh tài nguyên cross-origin. Element cần cấu hình crossorigin phù hợp và CDN phải trả Access-Control-Allow-Origin hợp lệ.
+**Answer:** The browser must perform a CORS-enabled request to verify cross-origin resources. Elements need proper crossorigin configuration and the CDN must return valid Access-Control-Allow-Origin.
 
-**Câu 4.** SRI có bảo vệ khi attacker sửa cả HTML và integrity hash không?
+**Question 4.** Does SRI protect when an attacker modifies both the HTML and the integrity hash?
 
-**Giải đáp:** Không. Nếu HTML origin bị kiểm soát, attacker có thể thay cả URL và hash. Cần bảo vệ origin, pipeline và quyền phát hành.
+**Answer:** No. If the HTML origin is controlled, an attacker can change both URL and hash. Origin, pipeline, and publishing permissions must be protected.
 
-**Câu 5.** CSP cho phép cdn.example.net có thay SRI không?
+**Question 5.** Does CSP allowing cdn.example.net replace SRI?
 
-**Giải đáp:** Không. CSP host allowlist kiểm soát nguồn được tải; nó không nhất thiết khóa bytes của file. SRI bổ sung kiểm tra nội dung.
+**Answer:** No. A CSP host allowlist controls allowed loading sources; it does not necessarily lock file bytes. SRI adds content verification.
 
-**Câu 6.** Nếu entry script có SRI đúng, mọi dynamic import của nó có được xác minh tự động không?
+**Question 6.** If an entry script has a valid SRI, are all of its dynamic imports verified automatically?
 
-**Giải đáp:** Không nên giả định như vậy. SRI trên element kiểm tra resource được element đó tải; các dependency và resource tiếp theo cần được quản lý theo cơ chế tương ứng.
+**Answer:** Do not assume so. SRI on an element verifies the resource loaded by that element; subsequent dependencies and resources must be managed via appropriate mechanisms.
 
-**Câu 7.** Khi integrity mismatch xuất hiện, có nên tính lại hash từ response CDN rồi cập nhật HTML ngay không?
+**Question 7.** When an integrity mismatch occurs, should you recompute the hash from the CDN response and update the HTML immediately?
 
-**Giải đáp:** Không. Hãy xác minh artifact từ nguồn phát hành đáng tin, điều tra thay đổi và chỉ cập nhật hash sau review.
+**Answer:** No. Verify the artifact from a trusted publishing source, investigate the change, and only update the hash after review.
 
-## 16. Tổng kết
+## 16. Summary
 
-CDN giúp phân phối tài nguyên nhanh và ổn định, nhưng khi nhúng script từ CDN, website trao cho script đó quyền chạy trong context của trang. Hãy pin version, quản lý publisher và pipeline, dùng HTTPS, giới hạn nguồn bằng CSP và dùng SRI để browser xác minh bytes của script/stylesheet.
+CDNs distribute resources quickly and reliably, but embedding a script from a CDN grants that script execution privileges in the page's context. Pin versions, govern publishers and pipelines, use HTTPS, restrict sources with CSP, and use SRI so the browser verifies script/stylesheet bytes.
 
-Với tài nguyên cross-origin có SRI, cấu hình CORS và crossorigin="anonymous" phù hợp; nhớ rằng CORS không sandbox script. SRI không xác minh logic code, không bảo vệ HTML origin bị compromise và không tự bao phủ toàn bộ dependency tree. Kết hợp inventory, review release, cache policy, quyền CDN tối thiểu, DevTools test và incident response để duy trì tính toàn vẹn của tài nguyên.
+For cross-origin resources with SRI, configure CORS and crossorigin="anonymous" appropriately; remember that CORS does not sandbox scripts. SRI does not verify code logic, does not protect a compromised HTML origin, and does not automatically cover the entire dependency tree. Combine inventory, release reviews, cache policies, least-privilege CDN access, DevTools testing, and incident response to maintain resource integrity.
 
-## Tài liệu tham khảo
+## References
 
-1. [W3C — Subresource Integrity](https://www.w3.org/TR/SRI/): đặc tả integrity metadata, thuật toán hash và kiểm tra resource.
-2. [MDN — Subresource Integrity](https://developer.mozilla.org/en-US/docs/Web/Security/Subresource_Integrity): cú pháp SRI, CORS và ví dụ script/stylesheet.
-3. [MDN — Cross-Origin Resource Sharing (CORS)](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS): CORS request và response header.
-4. [MDN — Content Security Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP): giới hạn nguồn và thực thi script.
-5. [OWASP — Third Party JavaScript Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Third_Party_Javascript_Management_Cheat_Sheet.html): quản trị rủi ro JavaScript bên thứ ba.
-6. [OWASP — Software Supply Chain Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Software_Supply_Chain_Security_Cheat_Sheet.html): kiểm soát dependency và pipeline phát hành.
+1. [W3C — Subresource Integrity](https://www.w3.org/TR/SRI/): integrity metadata specification, hash algorithms, and resource verification.
+2. [MDN — Subresource Integrity](https://developer.mozilla.org/en-US/docs/Web/Security/Subresource_Integrity): SRI syntax, CORS, and script/stylesheet examples.
+3. [MDN — Cross-Origin Resource Sharing (CORS)](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS): CORS request and response headers.
+4. [MDN — Content Security Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP): restricting script sources and execution.
+5. [OWASP — Third Party JavaScript Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Third_Party_Javascript_Management_Cheat_Sheet.html): managing third-party JavaScript risks.
+6. [OWASP — Software Supply Chain Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Software_Supply_Chain_Security_Cheat_Sheet.html): controlling dependencies and release pipelines.

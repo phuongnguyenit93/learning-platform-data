@@ -1,30 +1,30 @@
-# Biến toàn cục, thành viên `static` và trạng thái dùng chung
+# Global Variables, `static` Members, and Shared State
 
-> **Chương:** Mô hình phụ thuộc  
-> **Phạm vi:** Nhận diện phụ thuộc ẩn do biến toàn cục, thành viên `static` và trạng thái dùng chung; tổ chức lại bằng Dependency Injection (DI), constructor injection và composition root trong Java thuần.
+> **Chapter:** Dependency Model  
+> **Scope:** Identifying hidden dependencies caused by global variables, `static` members, and shared state; reorganizing them with Dependency Injection (DI), constructor injection, and a composition root in plain Java.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt một thành viên `static` với một biến cục bộ, biến của đối tượng và trạng thái được chia sẻ.
-2. Giải thích vì sao một lời gọi tưởng như tiện lợi đến trạng thái toàn cục lại có thể tạo **phụ thuộc ẩn**.
-3. Nhận biết tác động của trạng thái dùng chung có thể thay đổi đến kiểm thử, tính đồng thời và vòng đời.
-4. Chọn trường hợp dùng `static` hợp lý; phân biệt `static final` với tính bất biến thật sự.
-5. Thay một phụ thuộc vào trạng thái `static` bằng **constructor injection**, lắp ghép tại **composition root**, rồi kiểm thử bằng Java thuần.
-6. Giải thích khi nào nên dùng một instance dùng chung, khi nào cần instance riêng theo request hoặc theo tác vụ.
+1. Distinguish a `static` member from a local variable, an instance variable, and shared state.
+2. Explain why a seemingly convenient call to global state can create a **hidden dependency**.
+3. Recognize the impact of mutable shared state on testing, concurrency, and lifecycle.
+4. Choose appropriate cases for `static`; distinguish `static final` from true immutability.
+5. Replace a dependency on `static` state with **constructor injection**, wire at a **composition root**, and test in plain Java.
+6. Explain when to use a shared instance and when separate per-request or per-task instances are needed.
 
-## 2. Ba khái niệm dễ bị nhầm
+## 2. Three Easily Confused Concepts
 
-### 2.1. Biến toàn cục trong Java là gì?
+### 2.1. What Is a Global Variable in Java?
 
-Trong một số ngôn ngữ, *biến toàn cục* là biến có thể được truy cập từ nhiều vị trí trong chương trình. **Java không có biến tự do ở cấp file** theo nghĩa như biến toàn cục trong C. Tuy vậy, một trường `static` có phạm vi truy cập rộng, đặc biệt là `public static`, có thể đóng vai trò **trạng thái toàn cục trên thực tế**.
+In some languages, a *global variable* is a variable accessible from anywhere in the program. **Java does not have free file-level variables** in the sense of global variables in C. Even so, a broadly accessible `static` field—especially `public static`—can act as **de facto global state**.
 
-Ví dụ:
+For example:
 
 ```java
 final class AppSettings {
-    // Trường static thuộc về lớp, không thuộc riêng một AppSettings instance.
+    // A static field belongs to the class, not to an individual AppSettings instance.
     static String currentRegion = "VN";
 }
 
@@ -35,23 +35,23 @@ final class ShippingService {
 }
 ```
 
-`ShippingService` không khai báo phụ thuộc qua constructor nhưng vẫn dựa vào `AppSettings.currentRegion`. Nếu bất kỳ phần nào khác thay đổi giá trị này, kết quả của `calculateRegion()` cũng thay đổi.
+`ShippingService` declares no dependency via its constructor yet relies on `AppSettings.currentRegion`. If any other part of the program modifies that value, the return value of `calculateRegion()` changes too.
 
-> Chính xác hơn, trường `static` gắn với một `Class` đã được nạp (thông thường mỗi class loader có bản riêng). Trong cách hiểu thực hành của một ứng dụng Java thông thường, hãy coi trường `static` có thể được truy cập rộng là một dạng trạng thái toàn cục trong phạm vi tương ứng.
+> More precisely, a `static` field belongs to a loaded `Class` (typically one copy per class loader). In practical terms for a typical Java application, treat a broadly accessible `static` field as global state within its corresponding scope.
 
-### 2.2. Thành viên `static` có đồng nghĩa với trạng thái dùng chung không?
+### 2.2. Does `static` Mean Shared Mutable State?
 
-Không. `static` cho biết thành viên gắn với lớp, nhưng **không cho biết nó có thể thay đổi hay không**.
+No. `static` indicates that a member belongs to the class, but **does not say whether it can change**.
 
-| Ví dụ | Có `static`? | Có trạng thái thay đổi dùng chung? | Nhận xét |
+| Example | Is `static`? | Has shared mutable state? | Remarks |
 | --- | --- | --- | --- |
-| `static final int MAX_RETRIES = 3;` | Có | Không | Hằng số đơn giản, thường không tạo vấn đề về phụ thuộc ẩn. |
-| `static int nextId = 0;` | Có | Có | Nhiều nơi đọc/ghi một bộ đếm. |
-| `static final AtomicLong COUNTER = new AtomicLong();` | Có | Có | `final` cố định *tham chiếu*, nhưng giá trị bộ đếm vẫn thay đổi. |
-| `static String normalize(String value)` | Có | Không, nếu hàm thuần | Một hàm tính toán không dùng trạng thái chung thường phù hợp dưới dạng `static`. |
-| `private final List<String> names` | Không | Tùy cách chia sẻ đối tượng | Danh sách vẫn có thể bị sửa, và nhiều nơi dùng cùng instance vẫn chia sẻ trạng thái. |
+| `static final int MAX_RETRIES = 3;` | Yes | No | Simple constant; usually creates no hidden-dependency issues. |
+| `static int nextId = 0;` | Yes | Yes | Multiple places read/write a single counter. |
+| `static final AtomicLong COUNTER = new AtomicLong();` | Yes | Yes | `final` fixes the *reference*, yet the counter value still changes. |
+| `static String normalize(String value)` | Yes | No, if pure | A pure computational function using no shared state is often appropriate as `static`. |
+| `private final List<String> names` | No | Depends on how the object is shared | The list can still be mutated, and multiple consumers using the same instance still share state. |
 
-Chú ý đặc biệt đến hai trường hợp:
+Pay special attention to these two cases:
 
 ```java
 import java.util.ArrayList;
@@ -59,20 +59,20 @@ import java.util.List;
 import java.util.Map;
 
 final class Examples {
-    // final giữ nguyên tham chiếu; nội dung List vẫn có thể thay đổi.
+    // final keeps the reference constant; the List contents can still change.
     static final List<String> EVENTS = new ArrayList<>();
 
-    // Map.of tạo một map không cho phép sửa qua các thao tác cập nhật.
+    // Map.of creates an unmodifiable map rejecting mutating operations.
     static final Map<String, String> DEFAULT_HEADERS =
             Map.of("Accept", "application/json");
 }
 ```
 
-Đừng suy luận rằng cứ có `final` là dữ liệu bất biến. Cũng đừng suy luận rằng mọi phương thức `static` đều nguy hiểm.
+Do not assume `final` automatically means immutable data. Nor should you assume every `static` method is dangerous.
 
-### 2.3. Trạng thái dùng chung không nhất thiết là `static`
+### 2.3. Shared State Does Not Have to Be `static`
 
-Trạng thái dùng chung (*shared state*) là dữ liệu được **nhiều nơi cùng quan sát hoặc có thể sửa đổi** thông qua một tham chiếu chung. Ví dụ:
+*Shared state* is data that **multiple places can observe or modify** through a common reference. For example:
 
 ```java
 final class Cart {
@@ -84,14 +84,14 @@ Cart firstReference = sameCart;
 Cart secondReference = sameCart;
 firstReference.itemCount++;
 
-// secondReference.itemCount cũng bằng 1.
+// secondReference.itemCount is also 1.
 ```
 
-Đây là hai tham chiếu đến **cùng một đối tượng**, dù không dùng `static`. Trong Dependency Injection, một instance được composition root truyền vào hai service cũng là trạng thái dùng chung nếu instance đó có dữ liệu thay đổi.
+Here are two references to **the same object**, without using `static`. In Dependency Injection, an instance passed by the composition root into two services is also shared state if that instance holds mutable data.
 
-## 3. Khi trạng thái toàn cục trở thành phụ thuộc ẩn
+## 3. When Global State Becomes a Hidden Dependency
 
-Giả sử một ứng dụng tạo mã đơn hàng bằng bộ đếm. Cách viết ban đầu:
+Suppose an application generates order IDs using a counter. Initial code:
 
 ```java
 final class GlobalOrderIds {
@@ -109,51 +109,51 @@ final class OrderService {
 }
 ```
 
-Chữ ký `OrderService` không cho thấy service cần một bộ cấp mã đơn hàng. Thực tế, nó phụ thuộc vào:
+`OrderService`'s signature gives no clue that the service needs an order ID generator. In reality, it depends on:
 
-- Lớp `GlobalOrderIds` có mặt và sử dụng được.
-- Giá trị `nextNumber` tại thời điểm được gọi.
-- Việc những phần khác trong ứng dụng có đang dùng hoặc sửa bộ đếm ấy hay không.
-- Cách bộ đếm hoạt động khi nhiều luồng gọi đồng thời.
+- The `GlobalOrderIds` class being present and usable.
+- The value of `nextNumber` at the moment it is called.
+- Whether other parts of the application are reading or modifying that counter.
+- How the counter behaves when multiple threads call it concurrently.
 
-Đó là **phụ thuộc ẩn**: điều kiện quyết định kết quả nằm ngoài những đầu vào và dependency được khai báo của đối tượng.
+That is a **hidden dependency**: conditions determining the outcome lie outside the object's declared inputs and dependencies.
 
-### 3.1. Kiểm thử bị ảnh hưởng bởi lịch sử chạy
+### 3.1. Tests Affected by Execution History
 
-Hãy hình dung hai bài kiểm thử độc lập đều tạo `new OrderService()` và đều kỳ vọng đơn hàng đầu tiên có mã `ORD-1`. Bài đầu gọi `GlobalOrderIds.nextId()` thì bài sau có thể nhận `ORD-2`. Kết quả phụ thuộc **thứ tự chạy test**, trạng thái còn sót từ test trước và những lời gọi trong cùng tiến trình.
+Imagine two independent tests that both instantiate `new OrderService()` and both expect the first order to have ID `ORD-1`. If the first test calls `GlobalOrderIds.nextId()`, the second test may receive `ORD-2`. Results depend on **test execution order**, leftover state from prior tests, and other calls in the same process.
 
-Việc thêm một hàm `reset()` để đặt lại bộ đếm chỉ xử lý triệu chứng trong ví dụ nhỏ. Reset có thể ảnh hưởng đến code khác cùng dùng bộ đếm, đặc biệt khi các bài test chạy song song.
+Adding a `reset()` method to zero the counter only treats the symptom in small examples. Resetting can disrupt other code sharing the counter, especially when tests run in parallel.
 
-### 3.2. Kết quả có thể không an toàn khi có nhiều luồng
+### 3.2. Results May Be Unsafe With Multiple Threads
 
-Biểu thức `++nextNumber` là thao tác gồm nhiều bước đọc, tăng, ghi. Nếu nhiều luồng cùng gọi, có thể xảy ra **race condition**: hai luồng đọc cùng giá trị cũ rồi ghi đè, dẫn đến mã trùng hoặc mất lượt tăng.
+The expression `++nextNumber` is a multi-step read-increment-write operation. If multiple threads call it simultaneously, a **race condition** can occur: two threads read the same old value and overwrite each other, causing duplicate IDs or lost increments.
 
-Thay bằng `AtomicLong.incrementAndGet()` làm phép tăng bộ đếm nguyên tử, nhưng **chỉ giải quyết một phần vấn đề đồng thời**. Nó không khiến dependency trở nên tường minh, không cô lập trạng thái giữa test và không tự giải quyết chính sách cấp mã duy nhất trên nhiều tiến trình hoặc sau khi ứng dụng khởi động lại.
+Replacing it with `AtomicLong.incrementAndGet()` makes the increment atomic, yet **solves only part of the concurrency problem**. It does not make the dependency explicit, does not isolate state between tests, and does not by itself enforce uniqueness across multiple processes or application restarts.
 
-### 3.3. Vòng đời và quyền sở hữu mơ hồ
+### 3.3. Ambiguous Lifecycle and Ownership
 
-Nếu `static` giữ HTTP client, kết nối, cache hoặc executor, cần xác định ai tạo và ai đóng tài nguyên. Khi nhiều phần có thể truy cập toàn cục, trách nhiệm cấu hình, thay thế và dọn dẹp trở nên khó theo dõi.
+If `static` holds an HTTP client, connection, cache, or executor, you must decide who creates and who closes the resource. When many parts can access it globally, responsibility for configuration, replacement, and cleanup becomes hard to trace.
 
-Một vấn đề tương tự xảy ra với cấu hình thay đổi theo request: nếu đặt `currentTenantId` hoặc `currentUserId` trong trường `static` dùng chung, nhiều request có thể đọc nhầm dữ liệu của nhau. Đây là lỗi cả về tính đúng đắn lẫn ranh giới dữ liệu.
+A similar issue occurs with per-request configuration: storing `currentTenantId` or `currentUserId` in a shared `static` field lets concurrent requests read each other's data. That is a bug in both correctness and data boundaries.
 
-### 3.4. Sơ đồ phụ thuộc trước khi cải tiến
+### 3.4. Dependency Diagram Before Improvement
 
 ```mermaid
 flowchart TD
-    A["OrderService A"] -->|"đọc/ghi gián tiếp"| G["GlobalOrderIds.nextNumber (static mutable)"]
-    B["OrderService B"] -->|"đọc/ghi gián tiếp"| G
-    T["Các bài kiểm thử"] -->|"cùng tác động"| G
+    A["OrderService A"] -->|"reads/writes indirectly"| G["GlobalOrderIds.nextNumber (static mutable)"]
+    B["OrderService B"] -->|"reads/writes indirectly"| G
+    T["Tests"] -->|"mutate together"| G
 ```
 
-Sơ đồ cho thấy một đối tượng `OrderService` được tạo mới **không có nghĩa** bộ đếm cũng được tạo mới. Phần dùng chung nằm sau lời gọi `static`.
+The diagram shows that creating a new `OrderService` object **does not mean** a new counter is created. The shared part sits behind the `static` call.
 
-## 4. Chuyển sang Dependency Injection trong Java thuần
+## 4. Moving to Dependency Injection in Plain Java
 
-Mục tiêu của DI là **tách việc sử dụng phụ thuộc khỏi việc chọn, tạo và lắp ghép đối tượng phụ thuộc**. Ta khai báo khả năng cấp mã như một dependency, cung cấp bằng constructor, và quyết định phạm vi chia sẻ tại composition root.
+The goal of DI is to **separate using a dependency from choosing, creating, and wiring the dependency object**. We declare the ID-generation capability as a dependency, supply it via constructor, and decide sharing scope at the composition root.
 
-### 4.1. Ví dụ chạy được: constructor injection
+### 4.1. Runnable Example: Constructor Injection
 
-Tạo file `Main.java`:
+Create `Main.java`:
 
 ```java
 import java.util.Objects;
@@ -186,10 +186,10 @@ final class OrderService {
 
 public class Main {
     public static void main(String[] args) {
-        // Composition root: lựa chọn và lắp ghép phụ thuộc.
+        // Composition root: chooses and wires dependencies.
         OrderIdGenerator sharedIds = new SequentialOrderIdGenerator();
 
-        // Hai service chủ động chia sẻ cùng một generator.
+        // Two services explicitly share the same generator.
         OrderService webOrders = new OrderService(sharedIds);
         OrderService batchOrders = new OrderService(sharedIds);
 
@@ -199,44 +199,44 @@ public class Main {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac Main.java
 java Main
 ```
 
-Kết quả:
+Output:
 
 ```text
 ORD-1:Lan
 ORD-2:Minh
 ```
 
-Điểm thay đổi:
+What changed:
 
-1. `OrderService` công khai dependency `OrderIdGenerator` trong constructor.
-2. `SequentialOrderIdGenerator` giữ bộ đếm trong **trạng thái instance**, không phải trường `static`.
-3. `Main` quyết định dùng chung một instance cho hai service. Khi cần, composition root có thể tạo instance riêng cho từng nhóm công việc.
-4. `AtomicLong` bảo vệ phép tăng trong phạm vi **một instance** khi nhiều luồng sử dụng instance đó.
+1. `OrderService` publishes its `OrderIdGenerator` dependency in its constructor.
+2. `SequentialOrderIdGenerator` keeps the counter in **instance state**, not a `static` field.
+3. `Main` decides to share one instance between the two services. When needed, the composition root can create separate instances for each workload.
+4. `AtomicLong` protects the increment within **a single instance** when multiple threads use that instance.
 
-Lưu ý phạm vi ví dụ: generator này chỉ minh họa DI và bộ đếm trong bộ nhớ. **Không dùng để bảo đảm mã đơn hàng duy nhất cho hệ thống phân tán hoặc qua các lần khởi động lại**; yêu cầu đó thường cần cơ chế định danh hoặc lưu trữ bền vững khác.
+Scope note for the example: this generator illustrates only DI and an in-memory counter. **Do not use it to guarantee unique order IDs in a distributed system or across restarts**; that requirement typically needs a different ID scheme or persistent storage.
 
 ```mermaid
 flowchart TD
-    Root["Main (composition root)"] -->|"tạo một instance"| IDs["SequentialOrderIdGenerator"]
-    Root -->|"inject"| Web["OrderService webOrders"]
-    Root -->|"inject"| Batch["OrderService batchOrders"]
-    Web -->|"dùng chung qua interface"| Contract["OrderIdGenerator"]
-    Batch -->|"dùng chung qua interface"| Contract
+    Root["Main (composition root)"] -->|"creates one instance"| IDs["SequentialOrderIdGenerator"]
+    Root -->|"injects"| Web["OrderService webOrders"]
+    Root -->|"injects"| Batch["OrderService batchOrders"]
+    Web -->|"shares via interface"| Contract["OrderIdGenerator"]
+    Batch -->|"shares via interface"| Contract
     IDs -.->|"implements"| Contract
 ```
 
-Trạng thái dùng chung vẫn tồn tại, nhưng **được lựa chọn và biểu diễn rõ ràng trong bước lắp ghép**. Đây là sự khác biệt quan trọng giữa chia sẻ có chủ đích qua DI và truy cập trạng thái toàn cục ở mọi nơi.
+Shared state still exists, yet it is **intentionally chosen and clearly represented during wiring**. That is the critical difference between deliberate sharing via DI and accessing global state everywhere.
 
-### 4.2. Kiểm thử độc lập, không đụng đến trạng thái toàn cục
+### 4.2. Independent Testing Without Touching Global State
 
-Giữ file `Main.java` phía trên; tạo thêm `OrderServiceTest.java` trong cùng thư mục:
+Keep `Main.java` above; create `OrderServiceTest.java` in the same directory:
 
 ```java
 final class RecordingOrderIdGenerator implements OrderIdGenerator {
@@ -270,25 +270,25 @@ javac Main.java OrderServiceTest.java
 java OrderServiceTest
 ```
 
-Kết quả: `PASS`.
+Output: `PASS`.
 
-Mỗi test có thể tự tạo một fake mới, tự quyết định kết quả trả về, và kiểm tra số lần gọi. Test không cần reset `GlobalOrderIds`, không dùng network hoặc DI container. Đây là ví dụ về **test isolation** nhờ dependency được truyền vào tường minh; nó chưa kiểm thử tính duy nhất của mã trong hệ thống sản xuất.
+Each test can create its own fresh fake, dictate the returned value, and inspect the call count. The test does not need to reset `GlobalOrderIds`, touch a network, or use a DI container. This illustrates **test isolation** enabled by explicit dependency passing; it does not test ID uniqueness in a production system.
 
-### 4.3. Có phải luôn cần interface?
+### 4.3. Is an Interface Always Necessary?
 
-Không. Một constructor như `ReportService(PdfRenderer renderer)` vẫn là constructor injection nếu `PdfRenderer` được truyền từ bên ngoài. Interface `OrderIdGenerator` có ích trong ví dụ vì giúp tách quy tắc nghiệp vụ khỏi cơ chế phát sinh mã và thay bằng fake khi test. **Đừng tạo interface cho mọi lớp chỉ để loại bỏ từ khóa `new`.**
+No. A constructor like `ReportService(PdfRenderer renderer)` is still constructor injection if `PdfRenderer` is passed from outside. The `OrderIdGenerator` interface helps in the example because it decouples business rules from ID generation and allows swapping in a fake during tests. **Do not create an interface for every class just to eliminate `new`.**
 
-## 5. Chọn scope và vòng đời cho dữ liệu dùng chung
+## 5. Choosing Scope and Lifecycle for Shared Data
 
-Một khi việc lắp ghép tập trung tại composition root, ứng dụng cần quyết định **instance nào sống bao lâu và được chia sẻ với ai**.
+Once wiring is centralized at the composition root, the application must decide **how long each instance lives and who shares it**.
 
-| Chính sách | Ví dụ | Điều cần lưu ý |
+| Policy | Examples | Things to watch out for |
 | --- | --- | --- |
-| **Ứng dụng / dùng chung** | HTTP client được thiết kế để chia sẻ, immutable configuration, generator đồng bộ thích hợp | Kiểm tra thread safety, trạng thái thay đổi và kế hoạch đóng tài nguyên. |
-| **Theo request / đơn vị công việc** | Request context, transaction context, dữ liệu người dùng hiện tại | Không giữ trực tiếp trong đối tượng dùng chung sống lâu hơn request. |
-| **Tạo mới theo nhu cầu** | Bộ xử lý có trạng thái riêng cho một tác vụ | Mỗi instance có trạng thái riêng; nếu có phối hợp trạng thái, phải thiết kế rõ. |
+| **Application / shared** | Thread-safe HTTP client, immutable configuration, properly synchronized generator | Check thread safety, mutable state, and resource shutdown plans. |
+| **Per request / unit of work** | Request context, transaction context, current user data | Do not store directly inside shared objects outliving the request. |
+| **Created on demand** | Processor holding state for a single task | Each instance has separate state; if state coordination is needed, design it explicitly. |
 
-Ví dụ: nếu thay đoạn composition root ở mục 4 bằng:
+For instance, if you replace the composition root in Section 4 with:
 
 ```java
 OrderService webOrders =
@@ -297,30 +297,30 @@ OrderService batchOrders =
         new OrderService(new SequentialOrderIdGenerator());
 ```
 
-thì cả hai service đều có generator khởi đầu từ 0, nên **đều có thể tạo `ORD-1`**. Đây không phải lỗi của DI: chính sách tạo instance đã thay đổi. Điều đúng hay sai phụ thuộc yêu cầu nghiệp vụ. DI cho phép diễn đạt quyết định đó tường minh và xem xét tại một nơi.
+then both services have generators starting from 0, so **both can produce `ORD-1`**. That is not a DI bug: the instance creation policy changed. Whether it is right or wrong depends on business requirements. DI makes that decision explicit and reviewable in one place.
 
-### 5.1. Chia sẻ một đối tượng không tự tạo ra thread safety
+### 5.1. Sharing an Object Does Not Automatically Make It Thread-Safe
 
-Khi hai service cùng dùng một instance, cần xem xét dữ liệu bên trong có thể thay đổi đồng thời hay không. Các khái niệm khác nhau:
+When two services share an instance, inspect whether internal data can be mutated concurrently. Different tools address different guarantees:
 
-- `synchronized` hoặc `Lock` kiểm soát vùng thao tác đồng thời.
-- `AtomicLong` hỗ trợ thao tác nguyên tử cho một giá trị nhất định.
-- `volatile` hỗ trợ khả năng nhìn thấy thay đổi giữa luồng theo các quy tắc bộ nhớ Java, **không khiến phép `++` trở thành nguyên tử**.
-- Thiết kế bất biến giảm các đường thay đổi trạng thái và thường đơn giản hơn để chia sẻ.
+- `synchronized` or `Lock` controls concurrent critical sections.
+- `AtomicLong` provides atomic operations for a single numeric value.
+- `volatile` supports cross-thread visibility under Java memory rules, **and does not make `++` atomic**.
+- Immutable design reduces mutation paths and is usually simpler to share.
 
-DI không thay cho các cơ chế đồng bộ. Tương tự, dùng `static` không mặc nhiên gây race condition nếu dữ liệu thực sự bất biến.
+DI does not replace synchronization mechanisms. Similarly, using `static` does not inherently cause race conditions if the data is truly immutable.
 
-### 5.2. Chủ sở hữu tài nguyên và thời điểm đóng
+### 5.2. Resource Ownership and Closing Time
 
-Với dependency giữ file handle, connection pool hoặc executor, bên tạo và quản lý vòng đời của đối tượng cần quy định việc đóng. Trong Java thuần, composition root có thể dùng `try-with-resources` nếu đối tượng được sở hữu ở đó và triển khai `AutoCloseable`; hoặc có một bước shutdown rõ ràng.
+For dependencies holding file handles, connection pools, or executors, the party creating and managing the object's lifecycle must specify closing rules. In plain Java, the composition root can use `try-with-resources` if the object is owned there and implements `AutoCloseable`, or run an explicit shutdown step.
 
-Tránh để một service không sở hữu tài nguyên tự ý đóng dependency đang được nhiều service khác dùng chung. Ngược lại, đừng giữ dependency chỉ hợp lệ trong một request làm trường của singleton dùng toàn ứng dụng.
+Avoid letting a service that does not own a resource close a dependency shared by other services. Conversely, do not store a dependency valid only for one request in a field of an application-wide singleton.
 
-## 6. Khi nào `static` vẫn là lựa chọn tốt?
+## 6. When Is `static` Still a Good Choice?
 
-DI là công cụ tổ chức **collaborator** và vòng đời, không phải lý do để loại bỏ mọi thành viên `static`.
+DI is a tool for organizing **collaborators** and lifecycles, not a reason to eliminate every `static` member.
 
-### 6.1. Hằng số, hàm thuần và factory không có trạng thái ẩn
+### 6.1. Constants, Pure Functions, and Factories Without Hidden State
 
 ```java
 import java.util.Locale;
@@ -337,20 +337,20 @@ final class TextRules {
 }
 ```
 
-`normalizeTitle` chỉ phụ thuộc vào đầu vào, không đọc cấu hình hay sửa dữ liệu toàn cục. Việc gọi nó từ lớp nghiệp vụ không tạo vấn đề về trạng thái dùng chung giống `GlobalOrderIds`.
+`normalizeTitle` depends only on its input, without reading configuration or mutating global data. Calling it from business classes does not create the shared-state problem seen with `GlobalOrderIds`.
 
-Một **factory method `static`** cũng có thể phù hợp nếu nhiệm vụ của nó là tạo một đối tượng theo tham số tường minh. Đánh giá mức độ phụ thuộc dựa vào **hành vi**, không chỉ dựa vào cú pháp.
+A **`static` factory method** can also fit well when its job is creating an object solely from explicit parameters. Evaluate dependency level by **behavior**, not syntax alone.
 
-### 6.2. Những gì nên cân nhắc chuyển thành dependency
+### 6.2. What Should Be Considered for Converting Into a Dependency
 
-Các giá trị có thể gây biến đổi hoặc cần điều khiển trong test thường là ứng viên tốt để inject:
+Values that introduce variability or need control in tests are usually good injection candidates:
 
-- Thời gian hiện tại: gọi thẳng `Instant.now()` khiến test phụ thuộc đồng hồ hệ thống; có thể inject `java.time.Clock`.
-- Bộ sinh số ngẫu nhiên: nếu cần kết quả kiểm thử tái lập hoặc có chính sách tạo seed, truyền bộ sinh thích hợp.
-- Trình gửi thông báo, HTTP client, repository, cache có trạng thái và tài nguyên: truyền collaborator với scope rõ ràng.
-- Cấu hình theo môi trường/tenant: cung cấp giá trị hoặc đối tượng cấu hình qua ranh giới phù hợp, tránh một trường `static` có thể bị thay đổi tùy tiện.
+- Current time: calling `Instant.now()` directly ties tests to the system clock; you can inject `java.time.Clock`.
+- Random number generators: if tests need reproducible outputs or seeded policies, pass an appropriate generator.
+- Notifiers, HTTP clients, repositories, and stateful/resource-backed caches: pass collaborators with clear scopes.
+- Environment/tenant configuration: provide values or config objects across an appropriate boundary instead of an arbitrarily mutable `static` field.
 
-Ví dụ với thời gian:
+Example with time:
 
 ```java
 import java.time.Clock;
@@ -369,51 +369,51 @@ final class InvoiceService {
     }
 }
 
-// Composition root trong ứng dụng thật:
+// Composition root in the real app:
 // InvoiceService invoiceService = new InvoiceService(Clock.systemUTC());
 //
-// Trong test có thể truyền Clock.fixed(instant, zone) để cố định thời gian.
+// In tests, Clock.fixed(instant, zone) can be passed to fix time.
 ```
 
-Ví dụ này thể hiện một loại phụ thuộc ẩn khác: **môi trường thực thi** (đồng hồ), dù không nhất thiết được lưu trong biến `static` do ứng dụng tự định nghĩa.
+This example demonstrates another kind of hidden dependency: the **execution environment** (the clock), even if not stored in a user-defined `static` variable.
 
-## 7. Phân biệt DI, singleton và service locator
+## 7. Distinguishing DI, Singleton, and Service Locator
 
-Ba cách tiếp cận có thể xuất hiện cùng lúc nhưng không đồng nghĩa:
+All three approaches can appear together, yet they are not synonymous:
 
-| Cách dùng | Đặc điểm |
+| Approach | Characteristics |
 | --- | --- |
-| **DI + một instance dùng chung** | Composition root tạo một đối tượng và truyền cùng tham chiếu vào các client; dependency được công khai tại constructor. |
-| **Singleton với `SomeService.getInstance()`** | Client tự truy cập đối tượng từ điểm truy cập chung; thời điểm và chính sách khởi tạo có thể bị che giấu. |
-| **Service locator, ví dụ `Registry.get(Foo.class)`** | Client tự tra cứu dependency trong một registry; constructor thường không biểu lộ hết những gì client cần. |
+| **DI + one shared instance** | The composition root creates one object and passes the same reference to clients; the dependency is declared in the constructor. |
+| **Singleton with `SomeService.getInstance()`** | Clients fetch the object themselves from a global entry point; initialization timing and policy can be obscured. |
+| **Service locator, e.g., `Registry.get(Foo.class)`** | Clients look up dependencies in a registry themselves; constructors usually do not reveal everything the client needs. |
 
-Trong mô hình **Inversion of Control (IoC)**, việc lắp ghép được chuyển ra khỏi lớp sử dụng. Constructor injection là một kỹ thuật hiện thực IoC. **Dependency Inversion Principle (DIP)** lại là nguyên lý để phần nghiệp vụ cấp cao dựa vào các abstraction phù hợp thay vì bám vào chi tiết hạ tầng. DI, IoC và DIP có quan hệ nhưng không thể dùng tên này thay tên kia.
+In the **Inversion of Control (IoC)** model, wiring is moved out of the consuming class. Constructor injection is a technique implementing IoC. The **Dependency Inversion Principle (DIP)** is the principle that high-level business logic relies on suitable abstractions rather than infrastructure details. DI, IoC, and DIP are related, but the names are not interchangeable.
 
-Một **DI container** có thể quản lý scope kiểu singleton, request hay transient. Singleton do container quản lý vẫn có thể được inject tường minh; nó khác với việc client tự gọi một `static getInstance()` ở mọi nơi. Trước khi cần container, bạn đã có thể thực hiện các quyết định tương tự bằng Java thuần.
+A **DI container** can manage scopes such as singleton, request, or transient. A container-managed singleton can still be injected explicitly; it differs from clients calling a `static getInstance()` everywhere. Before needing a container, you can already make the same decisions in plain Java.
 
-### 7.1. `ThreadLocal` có thay thế được dependency theo request không?
+### 7.1. Can `ThreadLocal` Replace Per-Request Dependencies?
 
-`ThreadLocal` gắn dữ liệu với một luồng, không tự động gắn nó với toàn bộ vòng đời của một request. Trong thread pool, luồng được tái sử dụng; dữ liệu không dọn dẹp đúng cách có thể ảnh hưởng công việc sau. Với xử lý bất đồng bộ, một request có thể chuyển qua nhiều luồng.
+`ThreadLocal` binds data to a thread, not automatically to a request's entire lifecycle. In thread pools, threads are reused; improperly cleaned data can leak into subsequent work. With asynchronous processing, a single request can hop across multiple threads.
 
-Vì vậy, đừng dùng `ThreadLocal` như giải pháp mặc định để che giấu `currentUser` hoặc `currentTenant`. Nên truyền request context theo cách phù hợp với luồng thực thi và quản lý vòng đời rõ ràng.
+Therefore, do not use `ThreadLocal` as the default way to hide `currentUser` or `currentTenant`. Pass request context in a way aligned with the execution flow and manage its lifecycle explicitly.
 
-## 8. Cách đánh giá và cải tiến code đang dùng trạng thái toàn cục
+## 8. How to Evaluate and Refactor Code Using Global State
 
-Khi gặp một trường `static` hoặc một singleton, hãy kiểm tra lần lượt:
+When encountering a `static` field or singleton, check these steps in order:
 
-1. **Nó có thể thay đổi không?** Phân biệt hằng số và giá trị bất biến thật sự với tham chiếu `final` trỏ đến đối tượng có thể sửa.
-2. **Ai đang đọc/ghi nó?** Nếu nhiều lớp nghiệp vụ truy cập thẳng một mutable global, đó là dấu hiệu coupling qua trạng thái ẩn.
-3. **Phạm vi chia sẻ thực sự cần là gì?** Toàn ứng dụng, mỗi request, mỗi tác vụ hay mỗi bài test?
-4. **Nó có chứa tài nguyên hoặc ngữ cảnh nhạy với vòng đời không?** Xác định ai tạo, ai đóng, có bao giờ một dependency ngắn hạn bị lưu trong đối tượng dài hạn không.
-5. **Có cần thay thế trong kiểm thử không?** Nếu cần, hãy truyền abstraction hoặc đối tượng phù hợp bằng constructor và tạo fake trong test.
+1. **Can it change?** Distinguish constants and truly immutable values from `final` references pointing to mutable objects.
+2. **Who reads/writes it?** If multiple business classes access a mutable global directly, that signals coupling through hidden state.
+3. **What is the actual sharing scope needed?** Whole application, per request, per task, or per test?
+4. **Does it hold resources or lifecycle-sensitive context?** Identify who creates, who closes, and whether a short-lived dependency is captured in a long-lived object.
+5. **Does it need to be swapped in tests?** If so, pass a suitable abstraction or object via constructor and supply a fake in tests.
 
-Với hệ thống cũ, có thể cải tiến theo từng ranh giới. Chẳng hạn, trước mắt tạo một adapter bọc lời gọi API `static` của thư viện cũ, rồi inject adapter vào lớp nghiệp vụ. Phần còn lại có thể chuyển dần mà không phải thay toàn bộ ứng dụng cùng lúc.
+In legacy systems, refactor boundary by boundary. For example, start by creating an adapter wrapping the old library's `static` API calls, then inject that adapter into business classes. The rest can migrate gradually without rewriting the entire application at once.
 
-Tránh một phản ứng ngược: đưa mọi phép toán đơn giản, DTO hoặc hằng số thành bean/service phải inject. Điều đó tạo thêm cấu hình và độ phức tạp mà không cải thiện sự cô lập phụ thuộc.
+Avoid overcorrecting: turning every simple calculation, DTO, or constant into an injected bean/service adds configuration and complexity without improving dependency isolation.
 
-## 9. Bài tập tự luyện
+## 9. Practice Exercises
 
-**Bài 1 — Nhận diện.** Với các trường sau, hãy chỉ ra trường nào chắc chắn có trạng thái thay đổi dùng chung:
+**Exercise 1 — Identification.** Among the following fields, identify which ones definitely have shared mutable state:
 
 ```java
 static final int PORT = 8080;
@@ -421,19 +421,19 @@ static final java.util.concurrent.atomic.AtomicInteger ACTIVE = new java.util.co
 static final java.util.List<String> NAMES = new java.util.ArrayList<>();
 ```
 
-**Bài 2 — Chọn scope.** Một lớp `RequestContext` chứa `tenantId` và thông tin người dùng hiện tại. Một lớp `ApiClient` có thể chia sẻ an toàn giữa các luồng. Bạn sẽ cấp scope nào cho từng đối tượng? Vì sao không nên gán `RequestContext` vào trường `static` dùng chung?
+**Exercise 2 — Choosing Scope.** A `RequestContext` class holds `tenantId` and current user info. An `ApiClient` class is safe to share across threads. Which scope would you give each object? Why should `RequestContext` not be stored in a shared `static` field?
 
-**Bài 3 — Refactor.** Một `PaymentService` đọc `GlobalConfig.currency` và gọi `GlobalPaymentGateway.charge(...)`. Hãy đề xuất constructor nhận những dependency nào; phần nào nên tạo ở composition root; phần nào có thể dùng fake trong test.
+**Exercise 3 — Refactoring.** A `PaymentService` reads `GlobalConfig.currency` and calls `GlobalPaymentGateway.charge(...)`. Propose which dependencies its constructor should receive, what should be created at the composition root, and what can be faked in tests.
 
-**Bài 4 — Lý giải.** Trong mục 4, nếu tạo một `SequentialOrderIdGenerator` mới cho mỗi `OrderService`, kết quả có khác khi dùng một instance chia sẻ không? `AtomicLong` có bảo đảm mã không trùng giữa hai instance hoặc giữa hai máy chủ không?
+**Exercise 4 — Reasoning.** In Section 4, if you create a new `SequentialOrderIdGenerator` for each `OrderService`, would the output differ from sharing one instance? Does `AtomicLong` guarantee non-duplicate IDs between two instances or across two servers?
 
-### Gợi ý đối chiếu
+### Reference Answers
 
-1. `ACTIVE` và `NAMES` có thể thay đổi dù tham chiếu là `final`; `PORT` là hằng số nguyên.
-2. `RequestContext` thường theo request hoặc đơn vị công việc; `ApiClient` có thể dùng chung nếu thư viện cho phép và vòng đời được quản lý. Đặt ngữ cảnh người dùng vào biến `static` có thể khiến request này đọc dữ liệu request khác.
-3. Có thể inject một `PaymentGateway` và một đối tượng cấu hình/giá trị currency phù hợp với phạm vi nghiệp vụ; composition root chọn adapter thật; test truyền fake gateway. Quyết định scope của currency phụ thuộc việc nó là cấu hình toàn ứng dụng, theo tenant hay theo giao dịch.
-4. Hai generator độc lập đều bắt đầu từ số 0 nên có thể cùng sinh `ORD-1`. `AtomicLong` chỉ đảm bảo thao tác tăng nguyên tử **trong chính instance đó**.
+1. `ACTIVE` and `NAMES` can change even though their references are `final`; `PORT` is a primitive constant.
+2. `RequestContext` is typically per request or unit of work; `ApiClient` can be shared if the library supports it and its lifecycle is managed. Storing user context in a `static` variable risks one request reading another request's data.
+3. You can inject a `PaymentGateway` and a configuration/currency value object scoped to the business need; the composition root selects the real adapter; tests pass a fake gateway. The currency's scope depends on whether it is app-wide, per-tenant, or per-transaction configuration.
+4. Two independent generators both start from 0 and can therefore both produce `ORD-1`. `AtomicLong` only guarantees atomic increments **within that single instance**.
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-**Vấn đề không nằm ở từ khóa `static` mà nằm ở việc phụ thuộc và trạng thái thay đổi bị ẩn sau một điểm truy cập dùng chung.** Dữ liệu bất biến và hàm thuần `static` thường phù hợp; mutable global, registry hoặc singleton bị truy cập trực tiếp khắp nghiệp vụ dễ làm test phụ thuộc lẫn nhau và làm mờ scope, vòng đời. Constructor injection và composition root giúp chỉ rõ lớp cần gì, nơi nào tạo dependency, ai được dùng chung và ai chịu trách nhiệm quản lý tài nguyên. Từ nền tảng Java thuần đó, bạn có thể mở rộng sang DI container khi số lượng đối tượng và chính sách vòng đời phức tạp hơn.
+**The problem is not the `static` keyword itself, but hiding dependencies and mutable state behind a shared access point.** Immutable data and pure `static` functions are usually appropriate; mutable globals, registries, or singletons accessed directly across business code easily make tests order-dependent and obscure scope and lifecycle. Constructor injection and a composition root clarify what a class needs, where dependencies are created, who shares them, and who owns resource management. From that plain Java foundation, you can expand to a DI container as object counts and lifecycle policies grow more complex.

@@ -1,83 +1,83 @@
-# Ký hiệu O, Ω, Θ trong mô tả một thuật toán
+# O, Ω, Θ Notation in Describing an Algorithm
 
-## 1. Đang mô tả điều gì khi nói thuật toán “nhanh” hay “chậm”?
+## 1. What Are We Describing When Calling an Algorithm "Fast" or "Slow"?
 
-Khi đánh giá chi phí của thuật toán, ta quan tâm lượng tài nguyên cần dùng **khi kích thước đầu vào tăng**, thường là thời gian tính toán hoặc bộ nhớ. Với kích thước đầu vào \(n\), gọi \(T(n)\) là số bước xử lý theo một mô hình chi phí đã chọn và \(S(n)\) là lượng bộ nhớ cần thiết. Những đại lượng này là **hàm theo kích thước đầu vào**; cách đếm chi tiết có thể khác giữa các máy, nhưng tốc độ tăng trưởng thường quan trọng hơn một con số đo tại một kích thước duy nhất.
+When evaluating an algorithm's cost, we care about the resources required **as input size grows**, usually computation time or memory. Given input size \(n\), let \(T(n)\) be the number of processing steps under a chosen cost model and \(S(n)\) be the required memory. These quantities are **functions of input size**; exact operation counts may differ across machines, yet the growth rate usually matters more than a single number measured at one fixed size.
 
-Ví dụ, duyệt một mảng có n phần tử bằng một vòng lặp với công việc hằng số mỗi lần thường có số bước dạng \(T(n)=an+b\), với \(a,b\) là hằng số không phụ thuộc n. Ta nói tốc độ tăng trưởng **bậc tuyến tính**, ký hiệu \(\Theta(n)\). Một thuật toán có số bước \(3n^2+5n+7\) tăng theo bậc bình phương, ký hiệu \(\Theta(n^2)\).
+For example, scanning an `n`-element array with one loop doing constant work per iteration typically takes steps of the form \(T(n)=an+b\), where \(a,b\) are constants independent of `n`. We call this **linear growth**, written \(\Theta(n)\). An algorithm taking \(3n^2+5n+7\) steps grows quadratically, written \(\Theta(n^2)\).
 
-Ba ký hiệu tiệm cận thường dùng là **Big O** \(O\) — chặn trên, **Big Omega** \(\Omega\) — chặn dưới và **Big Theta** \(\Theta\) — chặn chặt cả hai phía. Chúng mô tả quan hệ giữa các hàm khi n đủ lớn, không phải số giây chạy chính xác, cũng không tự động khẳng định thuật toán đúng về mặt chức năng.
+The three common asymptotic notations are **Big O** \(O\) — upper bound, **Big Omega** \(\Omega\) — lower bound, and **Big Theta** \(\Theta\) — tight two-sided bound. They describe relationships between functions for sufficiently large `n`, not exact runtime in seconds, nor do they automatically certify functional correctness.
 
-**Kích thước đầu vào phải được định nghĩa:** với mảng là số phần tử n; với đồ thị có thể là số đỉnh V và số cạnh E; với số nguyên rất lớn có thể là số bit biểu diễn. Nếu dữ liệu có hai kích thước độc lập n và m, biểu thức \(O(nm)\) có thể chính xác hơn việc ép tất cả vào một biến n.
+**Input size must be defined:** for arrays it is element count `n`; for graphs it may be vertex count `V` and edge count `E`; for very large integers it may be bit length. When data has two independent sizes `n` and `m`, an expression like \(O(nm)\) can be more accurate than forcing everything into one variable `n`.
 
-## 2. Định nghĩa toán học của O, Ω, Θ
+## 2. Mathematical Definitions of O, Ω, Θ
 
-Giả sử \(f(n)\) và \(g(n)\) không âm từ một ngưỡng nào đó trở đi, \(g(n)>0\) khi n đủ lớn. Ta xét các số nguyên n không âm.
+Assume \(f(n)\) and \(g(n)\) are nonnegative from some threshold onward, with \(g(n)>0\) for sufficiently large `n`. We consider nonnegative integers `n`.
 
-### Big O: chặn trên tiệm cận
+### Big O: Asymptotic Upper Bound
 
-Ta viết \(f(n)\in O(g(n))\) nếu tồn tại hai hằng số \(c>0\) và \(n_0\) sao cho:
-
-\[
-0\le f(n)\le c\,g(n)\quad\text{với mọi }n\ge n_0.
-\]
-
-Nói cách khác, kể từ một kích thước đủ lớn, f **không tăng nhanh hơn g quá một hệ số hằng số**. Big O diễn đạt một **chặn trên**, không nhất thiết là chặn chính xác nhất.
-
-### Big Omega: chặn dưới tiệm cận
-
-Ta viết \(f(n)\in\Omega(g(n))\) nếu tồn tại \(c>0\) và \(n_0\) sao cho:
+We write \(f(n)\in O(g(n))\) if there exist constants \(c>0\) and \(n_0\) such that:
 
 \[
-0\le c\,g(n)\le f(n)\quad\text{với mọi }n\ge n_0.
+0\le f(n)\le c\,g(n)\quad\text{for all }n\ge n_0.
 \]
 
-Nghĩa là từ một ngưỡng đủ lớn, f **ít nhất tăng nhanh bằng g theo một hệ số hằng số**.
+In other words, from a sufficiently large size onward, `f` **grows no faster than `g` up to a constant factor**. Big O expresses an **upper bound**, not necessarily the tightest possible bound.
 
-### Big Theta: chặn chặt tiệm cận
+### Big Omega: Asymptotic Lower Bound
 
-Ta viết \(f(n)\in\Theta(g(n))\) nếu tồn tại \(c_1,c_2>0\) và \(n_0\) sao cho:
+We write \(f(n)\in\Omega(g(n))\) if there exist \(c>0\) and \(n_0\) such that:
+
+\[
+0\le c\,g(n)\le f(n)\quad\text{for all }n\ge n_0.
+\]
+
+That means from a sufficiently large threshold onward, `f` **grows at least as fast as `g` up to a constant factor**.
+
+### Big Theta: Asymptotic Tight Bound
+
+We write \(f(n)\in\Theta(g(n))\) if there exist \(c_1,c_2>0\) and \(n_0\) such that:
 
 \[
 0\le c_1g(n)\le f(n)\le c_2g(n)
-\quad\text{với mọi }n\ge n_0.
+\quad\text{for all }n\ge n_0.
 \]
 
-Do đó, \(\Theta(g)=O(g)\cap\Omega(g)\): f vừa có chặn trên vừa có chặn dưới cùng bậc g. **Theta là cách phát biểu bậc tăng trưởng chặt**, trong khi O hay Ω riêng lẻ có thể lỏng.
+Hence, \(\Theta(g)=O(g)\cap\Omega(g)\): `f` has both an upper and a lower bound of the same order `g`. **Theta states the tight growth order**, whereas `O` or `Ω` alone can be loose.
 
-Trong tài liệu thuật toán, cách ghi \(T(n)=O(n^2)\) rất phổ biến và được hiểu là “T thuộc lớp O(n²)”; ký hiệu tập hợp \(T(n)\in O(n^2)\) diễn đạt quan hệ một cách tường minh hơn.
+In algorithm literature, writing \(T(n)=O(n^2)\) is very common and understood as "`T` belongs to the class `O(n²)`"; set notation \(T(n)\in O(n^2)\) expresses the relation more explicitly.
 
-| Ký hiệu | Câu hỏi trả lời | Ví dụ với \(f(n)=n^2+3n+2\) | Có là chặn chặt không? |
+| Notation | Question answered | Example with \(f(n)=n^2+3n+2\) | Tight bound required? |
 |---|---|---|---|
-| \(O(g)\) | f tăng **không nhanh hơn** bậc nào? | \(f\in O(n^2)\), cũng thuộc \(O(n^3)\) | Không bắt buộc |
-| \(\Omega(g)\) | f tăng **không chậm hơn** bậc nào? | \(f\in\Omega(n^2)\), cũng thuộc \(\Omega(n)\) | Không bắt buộc |
-| \(\Theta(g)\) | Bậc tăng trưởng **hai chiều** là gì? | \(f\in\Theta(n^2)\) | Có |
+| \(O(g)\) | `f` grows **no faster than** what order? | \(f\in O(n^2)\), also in \(O(n^3)\) | Not required |
+| \(\Omega(g)\) | `f` grows **no slower than** what order? | \(f\in\Omega(n^2)\), also in \(\Omega(n)\) | Not required |
+| \(\Theta(g)\) | What is the **two-sided** growth order? | \(f\in\Theta(n^2)\) | Yes |
 
-**Điểm cần nhớ:** \(O(n^3)\) có thể đúng cho một thuật toán thật sự chạy \(\Theta(n^2)\), nhưng là chặn trên lỏng. Cũng vậy, \(\Omega(n)\) là chặn dưới đúng của hàm \(\Theta(n^2)\), dù chưa mô tả hết tốc độ tăng trưởng.
+**Key point:** \(O(n^3)\) can be true for an algorithm that actually runs in \(\Theta(n^2)\), yet it is a loose upper bound. Likewise, \(\Omega(n)\) is a valid lower bound for a \(\Theta(n^2)\) function, even though it does not capture the full growth rate.
 
-## 3. Chứng minh bằng các hằng số: đừng chỉ “bỏ số nhỏ”
+## 3. Proving with Constants: Do Not Just "Drop Small Terms"
 
-Xét:
+Consider:
 
 \[
 f(n)=n^2+3n+2,\qquad n\ge1.
 \]
 
-Vì \(3n\le3n^2\) và \(2\le2n^2\) khi \(n\ge1\):
+Because \(3n\le3n^2\) and \(2\le2n^2\) when \(n\ge1\):
 
 \[
 n^2\le n^2+3n+2\le6n^2.
 \]
 
-Chọn \(c_1=1\), \(c_2=6\), \(n_0=1\). Theo định nghĩa, \(f(n)\in\Theta(n^2)\); suy ra đồng thời \(f\in O(n^2)\) và \(f\in\Omega(n^2)\).
+Choose \(c_1=1\), \(c_2=6\), \(n_0=1\). By definition, \(f(n)\in\Theta(n^2)\); hence both \(f\in O(n^2)\) and \(f\in\Omega(n^2)\).
 
-Để thấy \(f\notin O(n)\), xét \(f(n)/n=n+3+2/n\), tăng không bị chặn khi n tăng. Không tồn tại một hằng số c cố định để \(f(n)\le cn\) với **mọi n đủ lớn**.
+To see \(f\notin O(n)\), examine \(f(n)/n=n+3+2/n\), which grows unboundedly as `n` increases. No fixed constant `c` exists such that \(f(n)\le cn\) for **all sufficiently large `n`**.
 
-Phương pháp thực hành thường là tìm số hạng chi phối khi n lớn; song muốn **chứng minh** một chặn, cần chỉ rõ vì sao bất đẳng thức phù hợp với mọi n từ một ngưỡng \(n_0\). Các hằng số được phép phụ thuộc thuật toán, nhưng **không được phụ thuộc n**.
+Practical method is usually identifying the dominant term for large `n`; however, to **prove** a bound, you must show why the inequality holds for all `n` from a threshold \(n_0\) onward. Constants may depend on the algorithm, yet **must not depend on `n`**.
 
-Một số ví dụ chuẩn, với n đủ lớn:
+Some standard examples, for sufficiently large `n`:
 
-| Hàm chi phí | Bậc chặt |
+| Cost function | Tight order |
 |---|---|
 | \(7n+30\) | \(\Theta(n)\) |
 | \(4n^2+2n+9\) | \(\Theta(n^2)\) |
@@ -85,54 +85,54 @@ Một số ví dụ chuẩn, với n đủ lớn:
 | \(3\log_2 n+8\) | \(\Theta(\log n)\) |
 | \(2^n+n^4\) | \(\Theta(2^n)\) |
 
-Với cơ số cố định \(a,b>1\), công thức đổi cơ số \(\log_a n=\log_b n/\log_b a\) cho thấy \(\Theta(\log_a n)=\Theta(\log_b n)\). Cơ số logarit không làm đổi bậc tiệm cận khi chỉ khác nhau bởi một hằng số.
+For fixed bases \(a,b>1\), the change-of-base formula \(\log_a n=\log_b n/\log_b a\) shows \(\Theta(\log_a n)=\Theta(\log_b n)\). Logarithm base does not alter asymptotic order when differing only by a constant factor.
 
-## 4. O, Ω, Θ **không đồng nghĩa** worst case, best case, average case
+## 4. O, Ω, Θ Are **Not Synonymous** with Worst Case, Best Case, Average Case
 
-Phải tách **hai lựa chọn khác nhau**:
+Two **different choices** must be kept separate:
 
-1. **Trường hợp đầu vào nào được đo?** Thời gian tốt nhất, xấu nhất, trung bình theo một phân phối đầu vào cụ thể, kỳ vọng do ngẫu nhiên trong thuật toán, hoặc chi phí khấu hao của một chuỗi thao tác.
-2. **Dùng quan hệ tiệm cận nào?** Chặn trên O, chặn dưới Ω, hay chặn chặt Θ cho **hàm chi phí đã chọn**.
+1. **Which input case is measured?** Best time, worst time, average under a specific input distribution, expected time from algorithmic randomness, or amortized cost over an operation sequence.
+2. **Which asymptotic relation is used?** Upper bound `O`, lower bound `Ω`, or tight bound `Θ` for the **chosen cost function**.
 
-Ký hiệu \(T_{\mathrm{best}}(n)\) là số bước nhỏ nhất trên mọi đầu vào hợp lệ cỡ n; \(T_{\mathrm{worst}}(n)\) là lớn nhất; \(T_{\mathrm{avg}}(n)\) cần một mô hình phân phối xác suất đầu vào.
+Let \(T_{\mathrm{best}}(n)\) be the smallest step count over all valid inputs of size `n`; \(T_{\mathrm{worst}}(n)\) the largest; \(T_{\mathrm{avg}}(n)\) requires an input probability distribution model.
 
-Ví dụ **tìm tuyến tính** trong mảng n phần tử, trả về chỉ số phần tử mục tiêu hoặc −1:
-- Nếu phần tử ở vị trí đầu tiên: chỉ cần một phép so sánh, nên \(T_{\mathrm{best}}(n)\in\Theta(1)\) với n≥1.
-- Nếu phần tử ở cuối hoặc không xuất hiện: cần n phép so sánh, nên \(T_{\mathrm{worst}}(n)\in\Theta(n)\).
-- Nếu mục tiêu chắc chắn có mặt và mỗi vị trí xuất hiện có xác suất bằng nhau, số phép so sánh kỳ vọng là \((1+2+\cdots+n)/n=(n+1)/2\), nên \(T_{\mathrm{avg}}(n)\in\Theta(n)\) **theo giả định phân phối ấy**. Nếu thay giả định, phải tính lại.
+Example: **linear search** in an `n`-element array, returning the target element's index or `−1`:
+- If the element is at the first position: only one comparison is needed, so \(T_{\mathrm{best}}(n)\in\Theta(1)\) for `n≥1`.
+- If the element is at the end or absent: `n` comparisons are needed, so \(T_{\mathrm{worst}}(n)\in\Theta(n)\).
+- If the target is guaranteed present and each position is equally likely, the expected comparison count is \((1+2+\cdots+n)/n=(n+1)/2\), so \(T_{\mathrm{avg}}(n)\in\Theta(n)\) **under that distribution assumption**. If the assumption changes, it must be recalculated.
 
-Câu “Big O là worst case, Big Omega là best case” là **sai**. Ta có thể nêu \(T_{\mathrm{best}}\in O(1)\), \(T_{\mathrm{best}}\in\Omega(1)\), \(T_{\mathrm{best}}\in\Theta(1)\); hoặc cả ba quan hệ cho \(T_{\mathrm{worst}}\). Tương tự, một thuật toán có thể được mô tả bằng chặn dưới cho thời gian **xấu nhất**. Chữ O/Ω/Θ trả lời về **quan hệ giữa các hàm**, còn best/worst/average trả lời về **cách chọn tập đầu vào và phép tổng hợp chi phí**.
+The claim "Big O is worst case, Big Omega is best case" is **false**. We can state \(T_{\mathrm{best}}\in O(1)\), \(T_{\mathrm{best}}\in\Omega(1)\), \(T_{\mathrm{best}}\in\Theta(1)\); or all three relations for \(T_{\mathrm{worst}}\). Likewise, an algorithm can be described by a lower bound on its **worst-case** time. `O/Ω/Θ` answers **relations between functions**, while best/worst/average answers **how the input set and cost aggregation are chosen**.
 
-Cũng cần phân biệt **chặn dưới cho một thuật toán** và **chặn dưới cho cả bài toán**. Chứng minh một thuật toán cụ thể mất \(\Omega(n^2)\) bước trong trường hợp xấu nhất không có nghĩa mọi thuật toán giải bài toán ấy đều phải mất \(\Omega(n^2)\).
+We must also distinguish a **lower bound for one algorithm** from a **lower bound for the whole problem**. Proving one specific algorithm takes \(\Omega(n^2)\) worst-case steps does not mean every algorithm solving that problem must take \(\Omega(n^2)\).
 
-## 5. Cách suy ra bậc thời gian từ mã
+## 5. Deriving Time Order from Code
 
-### Mẫu A — một vòng lặp tuyến tính
+### Pattern A — One Linear Loop
 
-Nếu chương trình xét n phần tử và thực hiện lượng công việc hằng số ở mỗi bước, tổng số bước có dạng \(an+b\), vì thế thời gian \(\Theta(n)\). Nếu mỗi bước có thể kết thúc tìm kiếm sớm, phải xét riêng trường hợp tốt nhất, xấu nhất.
+If a program inspects `n` elements and does constant work at each step, total steps take the form \(an+b\), so time is \(\Theta(n)\). If each step can end the search early, best and worst cases must be analyzed separately.
 
-### Mẫu B — hai vòng lặp tam giác
+### Pattern B — Two Triangular Nested Loops
 
-Xét các cặp chỉ số \(0\le i<j<n\):
+Consider index pairs \(0\le i<j<n\):
 
 ~~~text
 for i = 0, 1, ..., n-1:
     for j = i+1, i+2, ..., n-1:
-        xử lý cặp (i, j) trong thời gian hằng số
+        process pair (i, j) in constant time
 ~~~
 
-Với i cố định, vòng trong lặp \(n-i-1\) lần. Tổng số lần là:
+For fixed `i`, the inner loop runs \(n-i-1\) times. Total iterations:
 
 \[
 (n-1)+(n-2)+\cdots+1+0
 =\frac{n(n-1)}2.
 \]
 
-Khi \(n\ge2\), ta có \(n^2/4\le n(n-1)/2\le n^2/2\). Vì vậy số lần thực hiện thân vòng lặp thuộc **\(\Theta(n^2)\)**. Hai vòng lặp này không chạy chính xác n² lần: **đếm miền lặp** mới cho lập luận đúng.
+When \(n\ge2\), we have \(n^2/4\le n(n-1)/2\le n^2/2\). Thus loop body execution count belongs to **\(\Theta(n^2)\)**. These two loops do not run exactly `n²` times: **counting the iteration domain** yields the right argument.
 
-Không thể khẳng định “cứ có hai vòng lặp lồng nhau là \(\Theta(n^2)\)”: nếu vòng trong chỉ chạy đến \(\log n\), hoặc giới hạn phụ thuộc đầu vào khác đi, phải tính lại số lần thực hiện.
+You cannot assert "two nested loops always mean \(\Theta(n^2)\)": if the inner loop runs only up to \(\log n\), or bounds depend differently on input, the execution count must be recalculated.
 
-### Mẫu C — kích thước giảm một nửa
+### Pattern C — Halving the Size
 
 ~~~text
 m = n
@@ -140,22 +140,22 @@ while m > 1:
     m = floor(m / 2)
 ~~~
 
-Với n≥1, số vòng lặp bằng \(\lfloor\log_2 n\rfloor\). Mỗi vòng làm công việc hằng số, nên thời gian **\(\Theta(\log n)\)** cho n≥2. Đây là kiểu tăng trưởng thường xuất hiện khi liên tục chia đôi không gian tìm kiếm.
+For `n≥1`, the loop runs \(\lfloor\log_2 n\rfloor\) times. Each iteration does constant work, so time is **\(\Theta(\log n)\)** for `n≥2`. This growth pattern commonly arises when repeatedly halving a search space.
 
-**Lưu ý khi lập luận:** với một chuỗi công đoạn chạy liên tiếp, cộng chi phí các công đoạn; với vòng lặp, cộng theo số lần và chi phí mỗi lần; với nhánh điều kiện, xác định đúng trường hợp đầu vào đang phân tích; với đệ quy, lập quan hệ truy hồi cho số lần gọi và công việc mỗi lần. Đừng nhân hoặc cộng các biểu thức chỉ vì nhìn thấy nhiều dòng mã.
+**Reasoning note:** for sequential stages, sum stage costs; for loops, sum over iteration count and per-iteration cost; for branches, identify the exact input case under analysis; for recursion, set up a recurrence for call count and per-call work. Do not multiply or add expressions merely because you see multiple lines of code.
 
-## 6. Java 17+: đo số thao tác minh họa, rồi suy ra O/Ω/Θ
+## 6. Java 17+: Measuring Illustrative Operation Counts, Then Inferring O/Ω/Θ
 
-Chương trình sau **đếm lần chạy thân vòng lặp**, không đo milliseconds. Cách này giúp nhìn thấy cấu trúc tăng trưởng của thuật toán mà không nhầm với ảnh hưởng của JVM, JIT, CPU hay tác vụ hệ điều hành.
+The program below **counts loop-body executions**, not milliseconds. This reveals the algorithm's growth structure without confounding effects from the JVM, JIT, CPU, or OS tasks.
 
-Lưu tệp **AsymptoticNotationDemo.java**:
+Save as **AsymptoticNotationDemo.java**:
 
 ~~~java
 public final class AsymptoticNotationDemo {
     private AsymptoticNotationDemo() {
     }
 
-    // Xét mọi cặp chỉ số i < j.
+    // Examine all index pairs i < j.
     public static long pairIterations(int n) {
         if (n < 0) {
             throw new IllegalArgumentException("n must be >= 0");
@@ -170,7 +170,7 @@ public final class AsymptoticNotationDemo {
         return count;
     }
 
-    // Đếm số lần chia đôi đến khi còn 1.
+    // Count halvings until reaching 1.
     public static int halvingIterations(int n) {
         if (n <= 0) {
             throw new IllegalArgumentException("n must be > 0");
@@ -184,7 +184,7 @@ public final class AsymptoticNotationDemo {
         return count;
     }
 
-    // Trả vị trí đầu tiên có target, hoặc -1 nếu không tìm thấy.
+    // Return the first index containing target, or -1 if not found.
     public static int linearSearch(int[] values, int target) {
         if (values == null) {
             throw new IllegalArgumentException("values must not be null");
@@ -210,14 +210,14 @@ public final class AsymptoticNotationDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac AsymptoticNotationDemo.java
 java AsymptoticNotationDemo
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 pairIterations(5) = 10
@@ -227,97 +227,97 @@ linearSearch(2) = 3
 linearSearch(5) = -1
 ~~~
 
-**Phân tích kết quả và độ phức tạp:**
+**Output and complexity analysis:**
 
-- **pairIterations(n)** duyệt \(n(n-1)/2\) cặp, nên thân vòng lặp chạy \(\Theta(n^2)\) lần; thời gian tổng thể \(\Theta(n^2)\) theo mô hình mỗi thao tác số học, so sánh và tăng biến có chi phí hằng số. Đồng thời có chặn trên \(O(n^2)\) và chặn dưới \(\Omega(n^2)\). Không gian phụ trợ \(\Theta(1)\), vì chỉ giữ các biến đếm.
-- **halvingIterations(n)** chạy \(\lfloor\log_2 n\rfloor\) vòng, nên \(\Theta(\log n)\) thời gian với n≥2 và \(\Theta(1)\) bộ nhớ phụ trợ.
-- **linearSearch(values, target)** có trường hợp tốt nhất \(\Theta(1)\), trường hợp xấu nhất \(\Theta(n)\), bộ nhớ phụ trợ \(\Theta(1)\). Kết quả 0, 3, −1 minh họa tìm thấy sớm, tìm thấy muộn và không tìm thấy. Với dữ liệu cố định của hàm main, lần tìm 7 kiểm tra một phần tử; tìm 2 hoặc 5 kiểm tra bốn phần tử.
+- **`pairIterations(n)`** traverses \(n(n-1)/2\) pairs, so the loop body runs \(\Theta(n^2)\) times; overall time is \(\Theta(n^2)\) under the model where each arithmetic op, comparison, and increment has constant cost. It also has upper bound \(O(n^2)\) and lower bound \(\Omega(n^2)\). Auxiliary space is \(\Theta(1)\), since only counter variables are kept.
+- **`halvingIterations(n)`** runs \(\lfloor\log_2 n\rfloor\) iterations, hence \(\Theta(\log n)\) time for `n≥2` and \(\Theta(1)\) auxiliary space.
+- **`linearSearch(values, target)`** has best case \(\Theta(1)\), worst case \(\Theta(n)\), and auxiliary space \(\Theta(1)\). Results `0, 3, −1` illustrate early hit, late hit, and miss. On the fixed data in `main`, searching `7` checks one element; searching `2` or `5` checks four elements.
 
-Chú ý rằng **pairIterations** được viết để **thực sự duyệt các cặp**. Nếu yêu cầu chỉ là tính **số lượng cặp**, có thể dùng công thức số học \(n(n-1)/2\) thay vòng lặp và đạt số thao tác hằng số trong mô hình số nguyên máy, sau khi xử lý đúng giới hạn kiểu dữ liệu. Độ phức tạp là thuộc **thuật toán được triển khai**, không phải chỉ thuộc biểu thức giá trị kết quả.
+Notice that **`pairIterations`** is written to **actually traverse the pairs**. If the requirement were merely computing the **pair count**, one could use the arithmetic formula \(n(n-1)/2\) instead of loops to achieve constant operations in the machine-integer model, after handling data-type bounds properly. Complexity belongs to the **implemented algorithm**, not merely the value expression of the output.
 
-## 7. Phân biệt chặn tiệm cận với chi phí thực tế
+## 7. Distinguishing Asymptotic Bounds from Actual Cost
 
-Các ký hiệu O/Ω/Θ bỏ qua hệ số hằng số và các số hạng bậc thấp **trong phân tích tăng trưởng**. Chúng không bảo đảm thuật toán có bậc thấp hơn luôn chạy nhanh hơn cho mọi đầu vào thực tế.
+`O/Ω/Θ` notations ignore constant factors and lower-order terms **in growth analysis**. They do not guarantee an algorithm with a lower asymptotic order always runs faster on every real input.
 
-Ví dụ:
-- \(1000n\) và \(2n\) đều là \(\Theta(n)\), nhưng thời gian thực tế có thể chênh rất lớn.
-- \(100n\) và \(n^2\): với n nhỏ, \(n^2\) có thể ít hơn \(100n\), dù khi n tăng đủ lớn, hàm bậc hai tăng nhanh hơn bậc tuyến tính.
-- Thời gian chạy còn phụ thuộc thao tác cụ thể, bộ nhớ đệm, cấp phát đối tượng, tối ưu hóa trình biên dịch/JIT, cơ chế I/O, biểu diễn dữ liệu và phần cứng.
+For example:
+- \(1000n\) and \(2n\) are both \(\Theta(n)\), yet actual runtime can differ substantially.
+- \(100n\) and \(n^2\): for small `n`, \(n^2\) may be smaller than \(100n\), even though for sufficiently large `n`, quadratic grows faster than linear.
+- Runtime also depends on specific operations, caches, object allocations, compiler/JIT optimizations, I/O mechanisms, data representation, and hardware.
 
-Bởi vậy, **chứng minh độ phức tạp** và **benchmark thực nghiệm** phục vụ hai mục đích bổ trợ: lý thuyết dự đoán cách chi phí tăng khi quy mô lớn; thực nghiệm kiểm tra hiệu năng trong môi trường và dữ liệu cụ thể.
+Therefore, **complexity proofs** and **empirical benchmarks** serve two complementary goals: theory predicts how cost scales at large sizes; experiments verify performance in a concrete environment and dataset.
 
-### Thời gian và không gian là hai câu hỏi riêng
+### Time and Space Are Two Separate Questions
 
-Một thuật toán có thể cần \(\Theta(n)\) thời gian nhưng chỉ \(\Theta(1)\) bộ nhớ phụ trợ, như duyệt mảng tại chỗ. Nếu tạo một bản sao n phần tử, bộ nhớ phụ trợ có thể tăng lên \(\Theta(n)\). Phải nói rõ **bộ nhớ tính cả đầu vào, đầu ra hay chỉ phần phụ trợ**. Chẳng hạn, khi thuật toán phải in ra k nghiệm, riêng việc xuất k mục đã tạo chặn dưới \(\Omega(k)\) thao tác xuất theo mô hình mỗi mục có chi phí hằng số.
+An algorithm may need \(\Theta(n)\) time yet only \(\Theta(1)\) auxiliary space, such as scanning an array in place. If it creates an `n`-element copy, auxiliary space can rise to \(\Theta(n)\). State clearly whether **memory includes input, output, or only auxiliary workspace**. For instance, when an algorithm must print `k` solutions, outputting `k` items alone creates an \(\Omega(k)\) output-operation lower bound in the constant-cost-per-item model.
 
-## 8. Các bậc tăng trưởng thường gặp
+## 8. Common Growth Orders
 
-Với n lớn và cùng mô hình tính toán, thứ tự điển hình từ chậm tăng đến nhanh tăng là:
+For large `n` and the same computation model, the typical order from slowest-growing to fastest-growing is:
 
 \[
 1,\ \log n,\ n,\ n\log n,\ n^2,\ n^3,\ 2^n,\ n!.
 \]
 
-| Bậc | Mô hình thường gặp | Ý nghĩa khi n tăng |
+| Order | Common pattern | Meaning as `n` grows |
 |---|---|---|
-| \(\Theta(1)\) | Truy cập một phần tử mảng qua chỉ số | Không phụ thuộc n theo mô hình đã chọn |
-| \(\Theta(\log n)\) | Lặp lại thao tác chia đôi kích thước | Tăng rất chậm |
-| \(\Theta(n)\) | Duyệt tất cả n phần tử đúng một lần | Tăng tỷ lệ với n |
-| \(\Theta(n\log n)\) | Một số thuật toán chia để trị/sắp xếp | Nhanh hơn bậc tuyến tính, chậm hơn bình phương |
-| \(\Theta(n^2)\) | Duyệt tất cả cặp phần tử | Tăng mạnh khi n lớn |
-| \(\Theta(2^n)\) | Duyệt mọi tập con của n phần tử | Số trường hợp tăng theo hàm mũ |
-| \(\Theta(n!)\) | Duyệt tất cả hoán vị | Số trường hợp tăng rất nhanh |
+| \(\Theta(1)\) | Accessing an array element by index | Independent of `n` in the chosen model |
+| \(\Theta(\log n)\) | Repeatedly halving size | Grows very slowly |
+| \(\Theta(n)\) | Scanning all `n` elements once | Grows proportionally with `n` |
+| \(\Theta(n\log n)\) | Some divide-and-conquer / sorting algorithms | Faster than quadratic, slower than linear |
+| \(\Theta(n^2)\) | Traversing all pairs of elements | Grows rapidly when `n` is large |
+| \(\Theta(2^n)\) | Enumerating all subsets of `n` elements | Case count grows exponentially |
+| \(\Theta(n!)\) | Enumerating all permutations | Case count grows extremely fast |
 
-Bảng mô tả **mẫu hình thường gặp**, không khẳng định mọi thuật toán thuộc nhóm ví dụ luôn có bậc đó trong mọi trường hợp. Ví dụ, tìm kiếm nhị phân trên mảng **đã sắp xếp** có thời gian xấu nhất \(\Theta(\log n)\) với truy cập chỉ số hằng số; nếu phải sắp xếp mảng trước, chi phí chuẩn bị phải cộng vào tổng chi phí của toàn quy trình.
+The table describes **common patterns**, not claiming every algorithm in an example group always has that order in all cases. For example, binary search on a **sorted** array has worst-case time \(\Theta(\log n)\) with constant-time indexing; if the array must be sorted first, preparation cost must be added to the total workflow cost.
 
-Với đồ thị biểu diễn bằng danh sách kề, một phép duyệt BFS đầy đủ thường có chặn thời gian \(O(V+E)\). Viết hai biến V, E tránh che mất ảnh hưởng của độ dày cạnh và không tùy tiện thay bằng \(O(n)\) khi n chưa được định nghĩa.
+For graphs represented by adjacency lists, a full BFS traversal typically has time bound \(O(V+E)\). Using two variables `V, E` avoids hiding the effect of edge density and avoids arbitrarily replacing it with \(O(n)\) when `n` is undefined.
 
-## 9. Những lỗi diễn đạt và suy luận cần tránh
+## 9. Phrasing and Reasoning Mistakes to Avoid
 
-1. **“O(n²) nghĩa là chạy chính xác n² lần.”** Sai: đó là một chặn trên theo hệ số hằng số khi n đủ lớn. Nếu muốn khẳng định bậc chính xác, chứng minh thêm chặn dưới để đạt \(\Theta(n^2)\).
-2. **“O là trường hợp xấu nhất, Ω là trường hợp tốt nhất.”** Sai: trường hợp và loại chặn là hai chiều phân tích độc lập.
-3. **“Vì có O(n²), chắc chắn không có O(n).”** Không suy ra. Một hàm \(\Theta(n)\) cũng thuộc \(O(n^2)\); cần xét chặn chặt hoặc chứng minh không thuộc lớp nhỏ hơn.
-4. **“Bỏ toàn bộ hệ số và số hạng thấp trong mọi tình huống.”** Chỉ phù hợp khi mô tả bậc tiệm cận; hệ số, bộ nhớ và hằng số có thể quyết định hiệu năng trong thực tế.
-5. **“Hai vòng lặp lồng nhau luôn là O(n²).”** Không nhất thiết: phải đếm số lần chạy thực tế, kể cả việc giới hạn vòng trong có phụ thuộc vòng ngoài hoặc đầu vào.
-6. **“Average case hiển nhiên là Θ(n).”** Không có phân phối đầu vào thì không thể suy ra một giá trị kỳ vọng duy nhất.
-7. **“Chứng minh thuật toán A cần Ω(n²) là chứng minh bài toán không giải nhanh hơn.”** Không đúng: chặn dưới cho một cách triển khai khác với chặn dưới cho mọi thuật toán hợp lệ.
-8. **“Thuật toán tối ưu tiệm cận đương nhiên đúng và phù hợp mọi đầu vào.”** Độ phức tạp không thay thế chứng minh tính đúng; chi phí cũng có thể phụ thuộc cấu trúc dữ liệu, miền giá trị và giả định tính toán.
-9. **“Một hàm thuộc Θ(g) nhưng không cần chứng minh hai phía.”** Để dùng Theta nghiêm ngặt, cần chặn trên lẫn chặn dưới cùng bậc.
-10. **“Dùng biến n chung cho mọi loại đầu vào.”** Với đồ thị, ma trận, chuỗi nhiều biến hoặc số nguyên mã hóa theo bit, phải xác định kích thước thật và chi phí đọc/ghi dữ liệu.
+1. **"`O(n²)` means running exactly `n²` times."** False: it is an upper bound up to a constant factor for sufficiently large `n`. To state exact order, also prove a lower bound to reach \(\Theta(n^2)\).
+2. **"`O` is worst case, `Ω` is best case."** False: case and bound type are two independent analytical dimensions.
+3. **"Because it is `O(n²)`, it certainly cannot be `O(n)`."** Does not follow. A \(\Theta(n)\) function also belongs to \(O(n^2)\); check tight bounds or prove it is not in the smaller class.
+4. **"Drop all constants and lower-order terms in every situation."** Appropriate only when stating asymptotic order; coefficients, memory, and constants can decide practical performance.
+5. **"Two nested loops are always `O(n²)`."** Not necessarily: count actual executions, including whether inner loop bounds depend on the outer loop or input.
+6. **"Average case is obviously `Θ(n)`."** Without an input distribution, no unique expected value can be deduced.
+7. **"Proving algorithm A takes `Ω(n²)` proves the problem cannot be solved faster."** Incorrect: a lower bound for one implementation differs from a lower bound for all valid algorithms.
+8. **"An asymptotically optimal algorithm is automatically correct and fits all inputs."** Complexity does not replace correctness proofs; cost can also depend on data structures, value ranges, and computational assumptions.
+9. **"A function is in `Θ(g)` without needing a two-sided proof."** Using Theta strictly requires both an upper and a lower bound of the same order.
+10. **"Use a generic variable `n` for every kind of input."** For graphs, matrices, multi-variable strings, or bit-encoded integers, specify true sizes and data read/write costs.
 
-## 10. Cách trình bày kết quả phân tích trong tài liệu thuật toán
+## 10. Presenting Analysis Results in Algorithm Documentation
 
-Một mô tả có thể kiểm chứng thường gồm:
+A verifiable description typically includes:
 
-1. **Đầu vào và kích thước:** n là gì; nếu có m, V, E, k thì chúng biểu thị gì.
-2. **Đại lượng chi phí:** số bước thời gian \(T(n)\), bộ nhớ phụ trợ \(S(n)\), hay chi phí đầu ra.
-3. **Trường hợp và giả định:** tốt nhất, xấu nhất, trung bình theo phân phối nào; có phụ thuộc dữ liệu đã sắp xếp hay không.
-4. **Lập luận:** mỗi vòng lặp chạy bao nhiêu lần; công việc mỗi lần; phép cộng/tổng hay truy hồi nào xuất hiện.
-5. **Chặn được chứng minh:** nêu rõ \(O\), \(\Omega\) hoặc \(\Theta\), tránh dùng Theta khi mới chứng minh một phía.
-6. **Giới hạn:** hằng số lớn, giới hạn bộ nhớ, đầu vào đặc biệt, I/O và kích thước kết quả nếu chúng thay đổi cách hiểu chi phí.
+1. **Input and size:** what `n` is; if `m, V, E, k` appear, what they denote.
+2. **Cost quantity:** time step count \(T(n)\), auxiliary space \(S(n)\), or output cost.
+3. **Case and assumptions:** best, worst, average under which distribution; whether sorted data is required.
+4. **Argument:** how many times each loop executes; work per iteration; what summations or recurrences appear.
+5. **Proven bounds:** clearly state \(O\), \(\Omega\), or \(\Theta\), avoiding Theta when only one side was proven.
+6. **Limitations:** large constants, memory limits, special inputs, I/O, and output size if they alter cost interpretation.
 
-Ví dụ mô tả đầy đủ: “Với mảng n phần tử, tìm tuyến tính dùng \(\Theta(1)\) bộ nhớ phụ trợ. Nếu phần tử ở vị trí đầu, thời gian \(\Theta(1)\); trường hợp xấu nhất, khi phần tử vắng mặt hoặc ở cuối, thời gian \(\Theta(n)\). Kết luận này dựa trên phép so sánh từng phần tử có chi phí hằng số.”
+Example complete description: "For an `n`-element array, linear search uses \(\Theta(1)\) auxiliary space. If the element is at the first position, time is \(\Theta(1)\); in the worst case, when absent or at the end, time is \(\Theta(n)\). This conclusion assumes constant-cost per-element comparisons."
 
-## 11. Tự kiểm tra nhanh
+## 11. Quick Self-Check
 
-**Câu 1.** Cho \(T(n)=5n^2+100n+2\). Hãy tìm một chặn trên, một chặn dưới và chặn chặt.
+**Question 1.** Given \(T(n)=5n^2+100n+2\), find an upper bound, a lower bound, and a tight bound.
 
-**Đáp án:** \(T\in O(n^2)\), \(T\in\Omega(n^2)\) và \(T\in\Theta(n^2)\). Các chặn lỏng như \(O(n^3)\) hoặc \(\Omega(n)\) cũng đúng nhưng kém thông tin hơn.
+**Answer:** \(T\in O(n^2)\), \(T\in\Omega(n^2)\), and \(T\in\Theta(n^2)\). Loose bounds such as \(O(n^3)\) or \(\Omega(n)\) are also true yet less informative.
 
-**Câu 2.** Một vòng lặp giảm m từ n xuống \(\lfloor m/2\rfloor\) cho đến khi m≤1, mỗi vòng làm một thao tác hằng số. Bậc thời gian là gì?
+**Question 2.** A loop reduces `m` from `n` to \(\lfloor m/2\rfloor\) until `m≤1`, doing one constant operation per iteration. What is the time order?
 
-**Đáp án:** \(\Theta(\log n)\) khi n≥2, vì sau k vòng kích thước giảm xấp xỉ \(n/2^k\), và cần \(k\) tỷ lệ với \(\log_2 n\) để xuống 1.
+**Answer:** \(\Theta(\log n)\) for `n≥2`, since after `k` iterations size drops to roughly \(n/2^k\), requiring `k` proportional to \(\log_2 n\) to reach 1.
 
-**Câu 3.** Một thuật toán có thời gian xấu nhất \(\Theta(n)\). Viết “thời gian xấu nhất là O(n²)” có sai không?
+**Question 3.** An algorithm has worst-case time \(\Theta(n)\). Is writing "worst-case time is `O(n²)`" false?
 
-**Đáp án:** Về mặt chặn trên thì **đúng**, nhưng là thông tin lỏng. Viết \(\Theta(n)\) thể hiện đúng bậc tăng trưởng đã chứng minh; hoặc ít nhất viết \(O(n)\) nếu chỉ muốn phát biểu chặn trên.
+**Answer:** As an upper bound it is **true**, yet loose information. Writing \(\Theta(n)\) expresses the exact proven growth order; or at least write \(O(n)\) if stating only an upper bound.
 
-**Câu 4.** Nếu tìm tuyến tính thấy phần tử ngay đầu mảng, có thể tuyên bố thuật toán có thời gian xấu nhất O(1) không?
+**Question 4.** If linear search finds the element right at the start of the array, can we claim worst-case time `O(1)`?
 
-**Đáp án:** **Không.** Quan sát đó chỉ minh họa một đầu vào thuộc trường hợp tốt nhất. Muốn chứng minh xấu nhất, phải xét cả đầu vào đòi hỏi n lần so sánh.
+**Answer:** **No.** That observation only illustrates a best-case input. To prove worst case, you must examine inputs requiring `n` comparisons.
 
-**Câu 5.** Vì sao từ \(T(n)\in O(n^2)\) và \(T(n)\in\Omega(n)\) chưa suy ra \(T(n)\in\Theta(n^2)\)?
+**Question 5.** Why do \(T(n)\in O(n^2)\) and \(T(n)\in\Omega(n)\) not imply \(T(n)\in\Theta(n^2)\)?
 
-**Đáp án:** Chặn trên \(n^2\) và chặn dưới n không cùng bậc. Chẳng hạn \(T(n)=n\) thỏa cả hai nhưng thuộc \(\Theta(n)\), không thuộc \(\Theta(n^2)\).
+**Answer:** The upper bound \(n^2\) and lower bound `n` are not of the same order. For instance, \(T(n)=n\) satisfies both yet belongs to \(\Theta(n)\), not \(\Theta(n^2)\).
 
-**Ghi nhớ:** Trước tiên xác định **hàm chi phí và trường hợp đang xét**; sau đó mới dùng **O để nói chặn trên, Ω để nói chặn dưới, Θ để nói bậc chặt**. Một kết luận tốt luôn có lập luận về số phép toán hoặc bất đẳng thức đi kèm.
+**Key takeaway:** First specify the **cost function and case under analysis**; only then use **`O` for upper bound, `Ω` for lower bound, and `Θ` for tight order**. A sound conclusion always comes with an operation-count or inequality argument.

@@ -1,12 +1,12 @@
-# compile và thư viện dùng trong biên dịch, thực thi thông thường
+# `compile` and libraries used in normal compilation and execution
 
-## 1. `compile` là gì trong Maven?
+## 1. What is `compile` in Maven?
 
-Maven dùng **dependency scope** để xác định một thư viện nằm trong những **classpath** nào và có được truyền bắc cầu sang dự án phụ thuộc hay không. Trong các scope của Maven, **`compile` là scope mặc định**: nếu một `<dependency>` không khai báo `<scope>`, Maven xem dependency đó thuộc scope `compile`.
+Maven uses **dependency scope** to determine which **classpaths** a library belongs to and whether it propagates transitively to dependent projects. Among Maven's scopes, **`compile` is the default scope**: if a `<dependency>` does not declare `<scope>`, Maven treats that dependency as having scope `compile`.
 
-Scope này dành cho những thư viện mà **mã Java chính (`src/main/java`) cần khi biên dịch và ứng dụng tiếp tục cần khi chạy bình thường**. Ví dụ: Apache Commons Lang, thư viện JSON mà ứng dụng import trực tiếp, thư viện HTTP client được gọi từ business code, hoặc một API/implementation dùng tại cả compile time lẫn runtime.
+This scope is intended for libraries that **main Java code (`src/main/java`) needs at compile time and the application continues to need during normal execution**. Examples: Apache Commons Lang, a JSON library imported directly by the application, an HTTP client library called from business code, or an API/implementation used at both compile time and runtime.
 
-Đoạn dưới thuộc phần `<dependencies>` của POM:
+The snippet below belongs to the `<dependencies>` section of a POM:
 
 ~~~xml
 <dependency>
@@ -16,7 +16,7 @@ Scope này dành cho những thư viện mà **mã Java chính (`src/main/java`)
 </dependency>
 ~~~
 
-Nó có ý nghĩa giống:
+It means the same thing as:
 
 ~~~xml
 <dependency>
@@ -27,84 +27,84 @@ Nó có ý nghĩa giống:
 </dependency>
 ~~~
 
-Không bắt buộc phải viết `<scope>compile</scope>`; việc bỏ scope là cách khai báo Maven thông thường. Chỉ viết rõ khi muốn người đọc dễ đối chiếu hoặc khi quy ước dự án yêu cầu.
+Writing `<scope>compile</scope>` is not required; omitting scope is the standard Maven convention. Write it explicitly only when you want readers to compare scopes easily or when project conventions require it.
 
-**Đừng nhầm hai chữ `compile`:**
+**Do not confuse the two meanings of `compile`:**
 
-- **Scope `compile`**: thuộc tính của một dependency; quyết định thư viện được thêm vào compile, runtime và test classpath như thế nào.
-- **Phase `compile`**: một mốc thuộc **default lifecycle**, được gọi bằng `mvn compile`; khi packaging có binding phù hợp, Maven Compiler Plugin biên dịch mã chính.
-- Thư viện có scope `compile` vẫn được Maven đưa vào runtime/test classpath dù bạn gọi `mvn test`, `mvn package` hay `mvn verify`; nó không chỉ hoạt động khi gõ đúng lệnh `mvn compile`.
+- **Scope `compile`**: an attribute of a dependency; determines how the library is added to compile, runtime, and test classpaths.
+- **Phase `compile`**: a step in the **default lifecycle**, invoked with `mvn compile`; when packaging has the appropriate bindings, Maven Compiler Plugin compiles the main code.
+- A library with scope `compile` is still added by Maven to runtime/test classpaths whether you run `mvn test`, `mvn package`, or `mvn verify`; it is not only active when you type `mvn compile`.
 
-**Kết luận cốt lõi:** compile-scope dependency có mặt trong **mọi classpath thông thường của dự án**, gồm main compile, main runtime và test. Nhưng **được Maven tính vào runtime classpath** không đồng nghĩa nó tự được nhúng vào JAR do `mvn package` tạo ra.
+**Core takeaway:** a compile-scoped dependency is present on **all standard project classpaths**, including main compile, main runtime, and test. However, **being included by Maven in the runtime classpath** does not mean it is automatically embedded inside the JAR produced by `mvn package`.
 
-## 2. Classpath Java và các thư mục của Maven
+## 2. Java classpaths and Maven directories
 
-**Classpath** là tập các thư mục chứa `.class` và các JAR mà Java compiler hoặc JVM dùng để tìm lớp cần thiết. Java 17 có sẵn API chuẩn của JDK như `java.lang` và `java.util`, nhưng không tự có thư viện Apache Commons Lang hay JUnit.
+**Classpath** is the set of directories containing `.class` files and JARs that the Java compiler or JVM uses to locate required classes. Java 17 includes standard JDK APIs such as `java.lang` and `java.util`, but does not include third-party libraries like Apache Commons Lang or JUnit.
 
-Cấu trúc mặc định của một dự án Maven packaging `jar` thường là:
+The default layout of a Maven project with `jar` packaging is typically:
 
 ~~~text
 project/
 ├── pom.xml
 ├── src/
-│   ├── main/java/             nguồn Java chính
-│   ├── main/resources/        resource chính
-│   ├── test/java/             nguồn Java kiểm thử
-│   └── test/resources/        resource kiểm thử
+│   ├── main/java/             main Java sources
+│   ├── main/resources/        main resources
+│   ├── test/java/             test Java sources
+│   └── test/resources/        test resources
 └── target/
-    ├── classes/              lớp và resource chính đã xử lý
-    ├── test-classes/         lớp và resource test đã xử lý
-    ├── surefire-reports/     báo cáo chạy unit test
-    └── artifact-version.jar  artifact khi package (tên thực phụ thuộc POM)
+    ├── classes/              processed main classes and resources
+    ├── test-classes/         processed test classes and resources
+    ├── surefire-reports/     unit test execution reports
+    └── artifact-version.jar  packaged artifact (actual name depends on POM)
 ~~~
 
-Các thư viện ngoài JDK Maven tải về thường nằm trong **Maven local repository**, mặc định ở `~/.m2/repository/`, trừ khi cấu hình khác. Đây là nơi cache dependency và plugin cho Maven, **không phải một thư mục mà lệnh `java` tự quét**.
+External libraries downloaded by Maven outside the JDK usually reside in the **Maven local repository**, defaulting to `~/.m2/repository/` unless configured otherwise. This is a cache of dependencies and plugins for Maven, **not a directory that the `java` command automatically scans**.
 
-Maven Compiler Plugin thường xây dựng **main compile classpath** gồm các dependency thuộc scope phù hợp. Maven Surefire Plugin thường dùng **test runtime classpath**, bao gồm mã chính, mã test cùng các dependency phục vụ test. Một chương trình Java được khởi động riêng bằng `java -cp ...` chỉ dùng classpath do launcher nhận được; nó không đọc POM để tự tải JAR.
+Maven Compiler Plugin typically constructs the **main compile classpath** with dependencies in the appropriate scopes. Maven Surefire Plugin typically uses the **test runtime classpath**, including main code, test code, and test dependencies. A Java program started separately with `java -cp ...` only uses the classpath passed to the launcher; it does not read the POM to auto-load JARs.
 
-### `compile` xuất hiện ở classpath nào?
+### Which classpaths does `compile` appear on?
 
-| Ngữ cảnh | Có dependency trực tiếp scope `compile`? | Ý nghĩa |
-| --- | --- | --- |
-| Main compile (`src/main/java`) | **Có** | Compiler tìm được API/class để biên dịch mã chính. |
-| Main runtime | **Có** | JVM tìm được class nếu launcher/distribution cung cấp đúng runtime classpath. |
-| Test compile (`src/test/java`) | **Có** | Test code có thể import/call class của thư viện compile. |
-| Test runtime | **Có** | Test chạy được mã chính cần thư viện compile. |
-| Consumer phụ thuộc vào JAR của dự án | **Thông thường được truyền bắc cầu** | Còn tùy optional, exclusions, version mediation và dependency graph. |
+| Context | Includes direct `compile`-scoped dependency? | Meaning |
+| --- | :---: | --- |
+| Main compile (`src/main/java`) | **Yes** | Compiler can find APIs/classes to compile main code. |
+| Main runtime | **Yes** | JVM can find classes if the launcher/distribution supplies the proper runtime classpath. |
+| Test compile (`src/test/java`) | **Yes** | Test code can import/call classes from the compile library. |
+| Test runtime | **Yes** | Tests can execute main code requiring the compile library. |
+| Consumer depending on the project's JAR | **Normally propagated transitively** | Subject to optional, exclusions, version mediation, and the dependency graph. |
 
-Cách nói **“scope compile chỉ cần lúc biên dịch”** là không chính xác. Với thư viện mà ứng dụng còn gọi lúc chạy, compile chính là lựa chọn hợp lý.
+Saying **"compile scope is only needed at compile time"** is inaccurate. For libraries that the application also calls at runtime, `compile` is the right choice.
 
-## 3. So sánh với provided, runtime và test
+## 3. Comparison with provided, runtime, and test
 
-| Scope | Main compile CP | Main runtime CP | Test CP | Tình huống điển hình |
+| Scope | Main compile CP | Main runtime CP | Test CP | Typical scenario |
 | --- | :---: | :---: | :---: | --- |
-| **compile** (mặc định) | Có | Có | Có | Thư viện code chính import và gọi cả khi chạy. |
-| **provided** | Có | Không | Có | API do JDK/container/môi trường chạy cung cấp. |
-| **runtime** | Không | Có | Có | Implementation cần lúc chạy, code chính không import API riêng của nó khi biên dịch. |
-| **test** | Không | Không | Có | JUnit, Mockito và thư viện chỉ dùng trong test. |
-| **system** | Có | Có, từ file hệ thống theo mô hình Maven | Có | Cơ chế đường dẫn file JAR cục bộ, kém tái lập, nên tránh. |
-| **import** | Không phải classpath scope | Không phải classpath scope | Không phải classpath scope | Nhập BOM type `pom` trong `dependencyManagement`. |
+| **compile** (default) | Yes | Yes | Yes | Libraries imported by main code and called at runtime as well. |
+| **provided** | Yes | No | Yes | APIs supplied by the JDK/container/runtime environment. |
+| **runtime** | No | Yes | Yes | Implementations needed at runtime whose specific APIs main code does not import at compile time. |
+| **test** | No | No | Yes | JUnit, Mockito, and libraries used only in tests. |
+| **system** | Yes | Yes, from filesystem per Maven model | Yes | Local JAR file path mechanism; poorly reproducible, should be avoided. |
+| **import** | Not a classpath scope | Not a classpath scope | Not a classpath scope | Imports a `type=pom` BOM inside `dependencyManagement`. |
 
-Bảng nói về **classpath mà Maven xây dựng**. Nó không có nghĩa một JAR thông thường tự mang theo mọi dependency ở các classpath đó.
+The table describes the **classpaths constructed by Maven**. It does not mean a plain JAR automatically carries all dependencies from those classpaths inside itself.
 
-Các ví dụ lựa chọn:
+Selection examples:
 
-- Mã trong `src/main/java` gọi `org.apache.commons.lang3.StringUtils`: **compile**.
-- Mã trong `src/test/java` import `org.junit.jupiter.api.Test`: **test**.
-- Web app chạy trong servlet container, container cấp Servlet API: **provided**, sau khi xác nhận đúng version/contract.
-- Mã chính chỉ dùng JDBC chuẩn `java.sql`; driver cụ thể được phát hiện khi runtime qua SPI: có thể **runtime**.
-- BOM dùng để quản lý version: **import** trong `dependencyManagement`, không phải JAR.
-- API JDK như `java.util.List`: **không thêm dependency bên thứ ba**.
+- Code in `src/main/java` calls `org.apache.commons.lang3.StringUtils`: **compile**.
+- Code in `src/test/java` imports `org.junit.jupiter.api.Test`: **test**.
+- A web app runs in a servlet container, and the container supplies the Servlet API: **provided**, after confirming the version/contract.
+- Main code only uses standard JDBC `java.sql`; the specific driver is discovered at runtime via SPI: can be **runtime**.
+- A BOM used for version management: **import** inside `dependencyManagement`, not a JAR.
+- JDK APIs such as `java.util.List`: **do not add a third-party dependency**.
 
-Maven không có scope `compileOnly` riêng như một số build tool khác. Đừng tạo scope không được hỗ trợ; khi môi trường chạy cung cấp thư viện theo hợp đồng, thường cân nhắc `provided`.
+Maven does not have a separate `compileOnly` scope like some other build tools. Do not invent unsupported scopes; when the runtime environment supplies a library by contract, `provided` is usually considered.
 
-## 4. Ví dụ Java 17 hoàn chỉnh: thư viện compile dùng cả khi chạy
+## 4. Complete Java 17 example: a compile library also used at runtime
 
-Ta tạo dự án **compile-scope-demo** dùng Commons Lang trong mã Java chính và JUnit Jupiter cho test. Mục tiêu là quan sát cùng một thư viện **giúp mã chính biên dịch** và **được JVM cần khi chạy**.
+We create the **compile-scope-demo** project using Commons Lang in main Java code and JUnit Jupiter for tests. The goal is to observe the same library **enabling main code compilation** and **being required by the JVM at runtime**.
 
-Cần JDK 17+, Maven cùng kết nối tải dependency/plugin từ repository hợp lệ.
+Requires JDK 17+, Maven, and access to download dependencies/plugins from a valid repository.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 compile-scope-demo/
@@ -114,7 +114,7 @@ compile-scope-demo/
     └── test/java/vn/example/scope/MainTest.java
 ~~~
 
-### 4.1. pom.xml đầy đủ
+### 4.1. Complete pom.xml
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -137,7 +137,7 @@ compile-scope-demo/
             <groupId>org.apache.commons</groupId>
             <artifactId>commons-lang3</artifactId>
             <version>3.14.0</version>
-            <!-- Không có scope: Maven hiểu là compile -->
+            <!-- No scope: Maven treats it as compile -->
         </dependency>
 
         <dependency>
@@ -170,14 +170,14 @@ compile-scope-demo/
 </project>
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. Project có packaging `jar`, tọa độ `vn.example:compile-scope-demo:1.0.0`.
-2. Java Compiler Plugin dùng `maven.compiler.release=17`; mã nguồn UTF-8.
-3. `commons-lang3` là **compile** theo mặc định, có trong main compile/test/runtime classpaths của Maven.
-4. `junit-jupiter` có scope **test** nên không phải dependency runtime của ứng dụng.
-5. Compiler, Surefire và JAR Plugin được chốt version cho ví dụ; không khẳng định các version này là mới nhất.
-6. JAR Plugin ở cấu hình này **không được yêu cầu đóng gói Commons Lang vào JAR dự án**.
+1. The project has `jar` packaging and coordinates `vn.example:compile-scope-demo:1.0.0`.
+2. Java Compiler Plugin uses `maven.compiler.release=17`; source encoding is UTF-8.
+3. `commons-lang3` is **compile** by default and is on Maven's main compile/test/runtime classpaths.
+4. `junit-jupiter` has scope **test**, so it is not a runtime dependency of the application.
+5. Compiler, Surefire, and JAR Plugin versions are pinned for the example; there is no claim that these are the latest versions.
+6. The JAR Plugin in this configuration **is not instructed to package Commons Lang into the project JAR**.
 
 ### 4.2. src/main/java/vn/example/scope/Main.java
 
@@ -200,7 +200,7 @@ public final class Main {
 }
 ~~~
 
-`StringUtils.capitalize("maven")` trả về **Maven**. Thư viện được dùng trong **mã chính**, không chỉ trong mã test, nên scope compile là lựa chọn hợp lý. Nếu thiếu Commons Lang khi javac chạy, import sẽ không giải quyết được. Nếu thiếu Commons Lang khi gọi `Main.greet(...)` ở runtime, JVM sẽ không tải được `StringUtils`.
+`StringUtils.capitalize("maven")` returns **Maven**. The library is used in **main code**, not just test code, so compile scope is the right choice. If Commons Lang is missing when javac runs, the import cannot be resolved. If Commons Lang is missing when calling `Main.greet(...)` at runtime, the JVM cannot load `StringUtils`.
 
 ### 4.3. src/test/java/vn/example/scope/MainTest.java
 
@@ -218,18 +218,18 @@ class MainTest {
 }
 ~~~
 
-Test này sử dụng JUnit trong **test classpath**, đồng thời gọi `Main.greet` và gián tiếp dùng Commons Lang từ **compile scope**. Không phải chuyển JUnit sang compile scope để test biên dịch.
+This test uses JUnit on the **test classpath**, while calling `Main.greet` and indirectly using Commons Lang from **compile scope**. You do not have to move JUnit to compile scope for the test to compile.
 
-### 4.4. Build bằng Maven
+### 4.4. Building with Maven
 
-Tại thư mục `compile-scope-demo/`:
+In the `compile-scope-demo/` directory:
 
 ~~~bash
 mvn --version
 mvn -B clean verify
 ~~~
 
-Với Maven/JDK phù hợp và dependency tải được, build sẽ xử lý nguồn, biên dịch `Main.java`, biên dịch `MainTest.java`, chạy test và đóng gói JAR:
+With a compatible Maven/JDK and downloadable dependencies, the build processes resources, compiles `Main.java`, compiles `MainTest.java`, runs tests, and packages the JAR:
 
 ~~~text
 target/classes/vn/example/scope/Main.class
@@ -238,46 +238,46 @@ target/surefire-reports/...
 target/compile-scope-demo-1.0.0.jar
 ~~~
 
-**`mvn verify` không tự chạy `public static void main` của ứng dụng.** Test gọi phương thức `greet`, còn stdout của ứng dụng chỉ xuất hiện khi khởi động `Main` bằng Java launcher hoặc launcher/plugin tương ứng.
+**`mvn verify` does not automatically run the application's `public static void main`.** The test calls the `greet` method, while the application's stdout only appears when starting `Main` with the Java launcher or an appropriate launcher/plugin.
 
-## 5. Biên dịch thành công nhưng chạy JAR lại thiếu lớp
+## 5. Compilation succeeds, yet running the JAR fails with missing classes
 
-Sau `mvn clean verify`, thử:
+After `mvn clean verify`, try:
 
 ~~~bash
 java -cp target/compile-scope-demo-1.0.0.jar vn.example.scope.Main
 ~~~
 
-JAR thông thường có `Main.class`, nhưng **không tự nhúng Commons Lang**. Khi chương trình chạy đến `StringUtils.capitalize`, Java có thể báo lỗi dạng:
+The regular JAR contains `Main.class`, but **does not automatically bundle Commons Lang**. When execution reaches `StringUtils.capitalize`, Java can throw an error such as:
 
 ~~~text
 java.lang.NoClassDefFoundError: org/apache/commons/lang3/StringUtils
 ~~~
 
-Đây là **mẫu nhận diện lỗi**, không phải toàn bộ stack trace chính xác trên mọi JVM. Nó minh họa sự khác biệt giữa:
+This is an **error signature**, not the exact full stack trace on every JVM. It illustrates the difference between:
 
-- **Compile classpath do Maven cung cấp** cho javac khi build: có Commons Lang.
-- **Runtime classpath do lệnh `java -cp` ở trên nhận**: chỉ có JAR của dự án, thiếu Commons Lang.
+- **The compile classpath supplied by Maven** to javac during the build: includes Commons Lang.
+- **The runtime classpath received by the `java -cp` command above**: contains only the project JAR, missing Commons Lang.
 
-**Đừng sửa bằng cách đổi `<scope>compile</scope>` thành `<scope>runtime</scope>`**: mã chính import `StringUtils`, đổi thành runtime còn có thể làm compiler thất bại. Sửa đúng là phân phối và cung cấp đầy đủ **runtime JARs**, hoặc dùng một cách đóng gói/launcher khác.
+**Do not fix this by changing `<scope>compile</scope>` to `<scope>runtime</scope>`**: main code imports `StringUtils`, so changing to runtime would break compilation as well. The proper fix is to distribute and supply all **runtime JARs**, or use a different packaging/launcher approach.
 
-## 6. Chạy ứng dụng đúng: thêm compile dependency vào runtime classpath
+## 6. Running the application properly: adding compile dependencies to the runtime classpath
 
-Maven Dependency Plugin có goal `copy-dependencies`. Trong ví dụ, chạy lệnh đầy đủ để chọn rõ phiên bản plugin:
+The Maven Dependency Plugin provides the `copy-dependencies` goal. In this example, run the full coordinates to specify the plugin version clearly:
 
 ~~~bash
 mvn -B org.apache.maven.plugins:maven-dependency-plugin:3.11.0:copy-dependencies -DincludeScope=runtime -DoutputDirectory=target/runtime-libs
 ~~~
 
-Bộ lọc **`-DincludeScope=runtime` không có nghĩa chỉ copy dependency khai báo `<scope>runtime</scope>`**. Theo tài liệu Maven Dependency Plugin, giá trị này chọn **runtime classpath**, tức **cả `compile` và `runtime` dependencies**. Nó không chọn các dependency chỉ có scope test hoặc provided.
+The filter **`-DincludeScope=runtime` does not mean "copy only dependencies declared with `<scope>runtime</scope>`."** According to the Maven Dependency Plugin documentation, this value selects the **runtime classpath**, i.e., **both `compile` and `runtime` dependencies**. It does not select dependencies that only have `test` or `provided` scope.
 
-Sau khi thành công, thư mục sẽ có:
+Once successful, the directory will contain:
 
 ~~~text
 target/runtime-libs/commons-lang3-3.14.0.jar
 ~~~
 
-Trong các dự án lớn hơn, có thể còn nhiều JAR compile/runtime bắc cầu tương ứng.
+In larger projects, there may also be corresponding transitive compile/runtime JARs.
 
 **Linux/macOS:**
 
@@ -285,52 +285,52 @@ Trong các dự án lớn hơn, có thể còn nhiều JAR compile/runtime bắc
 java -cp "target/compile-scope-demo-1.0.0.jar:target/runtime-libs/*" vn.example.scope.Main
 ~~~
 
-**Windows PowerShell hoặc Command Prompt:**
+**Windows PowerShell or Command Prompt:**
 
 ~~~powershell
 java -cp "target\compile-scope-demo-1.0.0.jar;target\runtime-libs\*" vn.example.scope.Main
 ~~~
 
-**Stdout chính xác của lệnh Java thành công**, khi terminal hiển thị Unicode đúng:
+**Exact stdout of the successful Java command**, when the terminal displays Unicode properly:
 
 ~~~text
 Xin chào, Maven!
 ~~~
 
-Cách đọc lệnh:
+How to read the command:
 
-- `target/compile-scope-demo-1.0.0.jar` chứa `vn.example.scope.Main`.
-- `target/runtime-libs/*` thêm các **file JAR nằm trực tiếp trong thư mục đó** vào classpath của Java launcher.
-- Linux/macOS phân tách các phần tử classpath bằng **dấu hai chấm `:`**; Windows phân tách bằng **dấu chấm phẩy `;`**.
-- Dấu nháy quanh toàn bộ classpath giúp tránh shell mở rộng wildcard sai ý định. Java launcher xử lý wildcard JAR trong phần tử thư mục.
-- Wildcard này **không tìm JAR đệ quy** trong mọi thư mục con.
-- JUnit là scope test, nên không cần trong runtime-libs cho ứng dụng này.
+- `target/compile-scope-demo-1.0.0.jar` contains `vn.example.scope.Main`.
+- `target/runtime-libs/*` adds **JAR files directly inside that directory** to the Java launcher's classpath.
+- Linux/macOS separates classpath entries with a **colon `:`**; Windows separates them with a **semicolon `;`**.
+- Quoting the entire classpath prevents the shell from expanding the wildcard unexpectedly. The Java launcher handles the JAR wildcard in directory entries.
+- This wildcard **does not recursively search JARs** in subdirectories.
+- JUnit has `test` scope, so it is not needed in `runtime-libs` for this application.
 
-Ví dụ dùng `java -cp ... Main`, **không dùng `java -jar`**, vì POM chưa cấu hình `Main-Class` trong manifest. Nếu muốn một executable/fat JAR, cần cấu hình đóng gói phù hợp; scope `compile` tự nó không thay thế bước ấy.
+The example uses `java -cp ... Main`, **not `java -jar`**, because the POM has not configured `Main-Class` in the manifest. If you want an executable/fat JAR, appropriate packaging configuration is required; `compile` scope by itself does not replace that step.
 
-## 7. Scope không đồng nghĩa với cách đóng gói
+## 7. Scope does not equal packaging format
 
-Với packaging `jar`, Maven JAR Plugin thông thường đóng gói **class/resource của chính dự án**. Maven không mặc nhiên gộp tất cả JAR compile/runtime vào trong artifact.
+With `jar` packaging, the standard Maven JAR Plugin packages **the project's own classes/resources**. Maven does not automatically merge all compile/runtime JARs inside the artifact.
 
-| Mô hình phân phối | Có gì trong artifact/phân phối? | Cách nạp dependency |
+| Distribution model | What is in the artifact/distribution? | How dependencies are loaded |
 | --- | --- | --- |
-| **JAR thường** | Class và resource của dự án. | Runtime classpath phải cung cấp các JAR ngoài. |
-| **JAR + thư mục lib/** | App JAR và nhiều dependency JAR bên cạnh. | Launcher dùng `java -cp`, script hoặc manifest classpath phù hợp. |
-| **Fat/Uber JAR** | Các class/resource dependency được gộp theo cơ chế đóng gói. | Cần Shade/Assembly hoặc phương pháp được dự án lựa chọn; chú ý merge resources và services. |
-| **WAR** | Web application và thư viện theo packaging. | Container cung cấp một số API `provided`; những thư viện khác được đóng gói theo quy tắc web app. |
+| **Plain JAR** | Project classes and resources. | Runtime classpath must supply external JARs. |
+| **JAR + lib/ directory** | App JAR alongside multiple dependency JARs. | Launcher uses `java -cp`, scripts, or appropriate manifest classpath. |
+| **Fat/Uber JAR** | Dependency classes/resources merged by packaging mechanism. | Requires Shade/Assembly or project-chosen approach; pay attention to merging resources and services. |
+| **WAR** | Web application and libraries per packaging rules. | Container supplies some `provided` APIs; other libraries are packaged per web app rules. |
 
-Cùng một dependency có scope compile có thể dùng trong các mô hình phân phối khác nhau. Scope là **chính sách hiện diện trên classpath Maven**, không phải lệnh chép nội dung vào JAR.
+The same `compile`-scoped dependency can be used across different distribution models. Scope is a **policy for presence on Maven classpaths**, not an instruction to copy contents into the JAR.
 
-**JVM không tự đọc POM để tìm dependency** khi bạn gọi `java` riêng. Việc Maven đã tải Commons Lang vào `~/.m2/repository` cũng không giúp lệnh `java -cp app.jar ...` tự tìm được nó. Cần chỉ rõ đường dẫn hoặc dùng launcher/phương thức triển khai có hỗ trợ.
+**The JVM does not read the POM to locate dependencies** when you invoke `java` directly. Having Maven already download Commons Lang into `~/.m2/repository` does not make `java -cp app.jar ...` find it automatically. You must specify paths explicitly or use a supported launcher/deployment mechanism.
 
-Một lưu ý Java launcher: khi chạy bằng **`java -jar`**, lệnh dùng manifest để xác định main class và không sử dụng `-cp` command line theo cách tương tự khi gọi main class trực tiếp. Nếu muốn `java -jar`, hãy thiết kế manifest và classpath phân phối đúng, hoặc tạo executable JAR.
+A Java launcher note: when running with **`java -jar`**, the command uses the manifest to locate the main class and ignores the command-line `-cp` option unlike direct main-class invocation. If you want `java -jar`, design the manifest and distribution classpath properly, or build an executable JAR.
 
-## 8. Thư viện scope compile được truyền bắc cầu như thế nào?
+## 8. How are compile-scoped libraries propagated transitively?
 
-Giả sử dự án A khai báo dependency B với scope compile:
+Suppose project A declares dependency B with scope `compile`:
 
 ~~~text
-Dự án A
+Project A
   |
   +-- B  (A -> B: compile)
        |
@@ -340,37 +340,37 @@ Dự án A
        +-- F (B -> F: test)
 ~~~
 
-Theo bảng **dependency scope transitivity** của Maven, đối với những dependency đến qua nhánh B:
+According to Maven's **dependency scope transitivity** table, for dependencies arriving via branch B:
 
-- B ở compile scope của A.
-- C thường được đưa vào A với scope **compile**.
-- D thường được đưa vào A với scope **runtime**.
-- E (`provided`) không được truyền qua nhánh này.
-- F (`test`) không được truyền qua nhánh này.
+- B is in A's compile scope.
+- C is normally brought into A with scope **compile**.
+- D is normally brought into A with scope **runtime**.
+- E (`provided`) is not propagated through this branch.
+- F (`test`) is not propagated through this branch.
 
-Đây là **kết quả trên một nhánh**; nếu dependency còn đến từ nhánh khác hoặc A khai báo trực tiếp thì effective graph có thể khác do version mediation, exclusions, optional và dependencyManagement.
+This is the **result on one branch**; if the dependency also arrives from another branch or A declares it directly, the effective graph may differ due to version mediation, exclusions, optional flags, and dependencyManagement.
 
-### Các tổ hợp thường gặp
+### Common combinations
 
-| Scope của dependency A khai báo | Scope dependency mà nó kéo theo | Scope kết quả ở A qua nhánh này |
+| Scope declared by A | Scope of dependency pulled by it | Resulting scope in A via this branch |
 | --- | --- | --- |
 | `compile` | `compile` | `compile` |
 | `compile` | `runtime` | `runtime` |
-| `compile` | `provided` | Không truyền |
-| `compile` | `test` | Không truyền |
+| `compile` | `provided` | Not propagated |
+| `compile` | `test` | Not propagated |
 | `runtime` | `compile` | `runtime` |
 | `runtime` | `runtime` | `runtime` |
 | `test` | `compile` | `test` |
 
-**Có tính bắc cầu không có nghĩa nên lạm dụng.** Nếu source code A import class của C **trực tiếp**, nên khai báo C trực tiếp trong POM của A. Nếu sau này B bỏ C trong phiên bản mới, dự án A sẽ không bất ngờ mất classpath cần thiết. Các khai báo trực tiếp cũng giúp người review hiểu A phụ thuộc những API nào.
+**Transitivity does not mean you should abuse it.** If A's source code imports C's classes **directly**, declare C directly in A's POM. If B later drops C in a newer version, project A will not suddenly lose a required classpath entry. Direct declarations also help reviewers see which APIs A depends on.
 
-Maven không đơn giản chọn version cao nhất khi có nhiều nhánh dẫn đến cùng artifact. Version mediation thường theo **nearest definition**, và `dependencyManagement` có thể điều chỉnh phiên bản hiệu lực. Khi có xung đột, xem `dependency:tree` và chọn version được kiểm chứng.
+Maven does not simply pick the highest version when multiple branches lead to the same artifact. Version mediation generally follows **nearest definition**, and `dependencyManagement` can override the effective version. When conflicts arise, inspect `dependency:tree` and choose a verified version.
 
-## 9. `optional` và `exclusions` không giống scope
+## 9. `optional` and `exclusions` are not the same as scope
 
 ### Optional
 
-Một thư viện B có thể đánh dấu dependency compile là optional:
+A library B can mark a compile dependency as optional:
 
 ~~~xml
 <dependency>
@@ -381,13 +381,13 @@ Một thư viện B có thể đánh dấu dependency compile là optional:
 </dependency>
 ~~~
 
-Khi **build B**, Commons Lang vẫn là compile dependency của chính B. Nhưng khi **A phụ thuộc B**, Maven không tự truyền Commons Lang qua nhánh B do `optional=true`. Nếu A sử dụng trực tiếp Commons Lang hoặc một tính năng của B cần nó, A phải khai báo dependency thích hợp.
+When **building B**, Commons Lang is still B's own compile dependency. However, when **A depends on B**, Maven does not automatically propagate Commons Lang through B due to `optional=true`. If A directly uses Commons Lang or a feature of B that requires it, A must declare the appropriate dependency.
 
-**`optional` là cơ chế kiểm soát dependency truyền sang consumer**, không phải việc chuyển compile thành provided hoặc xóa thư viện khỏi B.
+**`optional` is a mechanism to control propagation to consumers**, not a way to turn compile into provided or remove the library from B.
 
 ### Exclusions
 
-Ví dụ A muốn loại một artifact kéo theo từ thư viện B:
+For example, A wants to exclude an artifact pulled in by library B:
 
 ~~~xml
 <dependency>
@@ -403,13 +403,13 @@ Ví dụ A muốn loại một artifact kéo theo từ thư viện B:
 </dependency>
 ~~~
 
-Đây là **đoạn XML minh họa**, không phải POM độc lập; `vn.example:library-b:1.0.0` chỉ là tọa độ ví dụ, không hứa tồn tại trong repository công khai.
+This is an **illustrative XML snippet**, not a standalone POM; `vn.example:library-b:1.0.0` are example coordinates and are not guaranteed to exist in public repositories.
 
-Exclusion có tác dụng theo **nhánh dependency** đó. Nó không chặn Commons Lang xuất hiện qua mọi nhánh còn lại. Nếu mã B thực sự cần class của Commons Lang khi chạy, exclude mà không cung cấp thư viện có thể gây lỗi `NoClassDefFoundError`.
+An exclusion takes effect along that **dependency branch**. It does not block Commons Lang from appearing through any remaining branches. If B's code actually needs Commons Lang classes at runtime, excluding it without providing the library can cause `NoClassDefFoundError`.
 
 ### dependencyManagement
 
-Một parent hoặc BOM có thể quản lý version:
+A parent or BOM can manage versions:
 
 ~~~xml
 <dependencyManagement>
@@ -423,11 +423,11 @@ Một parent hoặc BOM có thể quản lý version:
 </dependencyManagement>
 ~~~
 
-**Đặt thư viện trong `dependencyManagement` không tự thêm nó vào bất kỳ classpath nào.** Module vẫn phải có dependency thực tế trong `<dependencies>` hoặc nhận qua graph bắc cầu. Phần management chỉ giúp kiểm soát version, scope/default và metadata tương ứng khi dependency được dùng.
+**Placing a library in `dependencyManagement` does not automatically add it to any classpath.** The module must still declare the actual dependency in `<dependencies>` or receive it through the transitive graph. Management only controls version, default scope, and metadata when the dependency is used.
 
-## 10. Xem dependency tree và kiểm tra classpath thực tế
+## 10. Viewing the dependency tree and inspecting the actual classpath
 
-Maven Dependency Plugin cung cấp các goal hữu ích để kiểm chứng.
+Maven Dependency Plugin provides useful goals for verification.
 
 ### 10.1. dependency:tree
 
@@ -435,7 +435,7 @@ Maven Dependency Plugin cung cấp các goal hữu ích để kiểm chứng.
 mvn -B org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ~~~
 
-Một số dòng mẫu trong dự án minh họa sẽ có dạng:
+Some sample lines in the demo project will look like:
 
 ~~~text
 vn.example:compile-scope-demo:jar:1.0.0
@@ -443,9 +443,9 @@ vn.example:compile-scope-demo:jar:1.0.0
 \- org.junit.jupiter:junit-jupiter:jar:5.10.2:test
 ~~~
 
-Đây **chỉ là trích đoạn minh họa**; cây thực tế còn có dependency bắc cầu của JUnit và format tùy plugin. Dòng `:compile` cho thấy Maven đang giải quyết Commons Lang ở scope compile dù POM không viết scope tường minh.
+This is **only an illustrative excerpt**; the actual tree also includes JUnit's transitive dependencies and formatting varies by plugin. The `:compile` line shows Maven resolving Commons Lang in compile scope even though the POM omits an explicit `<scope>`.
 
-Có thể lọc artifact muốn tìm:
+You can filter for the artifact you want to inspect:
 
 ~~~bash
 mvn -B org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -Dincludes=org.apache.commons:commons-lang3
@@ -457,9 +457,9 @@ mvn -B org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -Dincludes=o
 mvn -B org.apache.maven.plugins:maven-dependency-plugin:3.11.0:build-classpath -DincludeScope=runtime -Dmdep.outputFile=target/runtime-classpath.txt
 ~~~
 
-Goal này tạo chuỗi đường dẫn tới dependency JAR theo runtime classpath, thường là những file trong local repository. **Nó thường không tự thêm output lớp/JAR của dự án**. Khi tự chạy Java launcher, vẫn phải thêm `target/classes` hoặc JAR dự án vào classpath.
+This goal generates the path string to dependency JARs for the runtime classpath, typically pointing to files in the local repository. **It does not usually add the project's own class/JAR output automatically**. When running the Java launcher manually, you still need to add `target/classes` or the project JAR to the classpath.
 
-`includeScope=runtime` ở Maven Dependency Plugin là **ngưỡng chọn classpath**, gồm compile + runtime dependencies; **không chỉ những mục có thẻ scope runtime**.
+`includeScope=runtime` in Maven Dependency Plugin is a **classpath selection threshold**, covering compile + runtime dependencies; **not solely entries whose tag says `runtime`**.
 
 ### 10.3. dependency:copy-dependencies
 
@@ -467,7 +467,7 @@ Goal này tạo chuỗi đường dẫn tới dependency JAR theo runtime classp
 mvn -B org.apache.maven.plugins:maven-dependency-plugin:3.11.0:copy-dependencies -DincludeScope=runtime -DoutputDirectory=target/runtime-libs
 ~~~
 
-Goal copy dependency JAR và thư viện bắc cầu trong phạm vi runtime vào một thư mục. Mục 6 dùng cách này để chạy ứng dụng với classpath có đủ Commons Lang.
+The goal copies dependency JARs and transitive libraries within the runtime threshold into a directory. Section 6 used this approach to run the application with a classpath containing Commons Lang.
 
 ### 10.4. dependency:analyze
 
@@ -475,52 +475,52 @@ Goal copy dependency JAR và thư viện bắc cầu trong phạm vi runtime và
 mvn -B org.apache.maven.plugins:maven-dependency-plugin:3.11.0:analyze
 ~~~
 
-Goal có thể phát hiện dependency **được dùng nhưng chưa khai báo trực tiếp** và dependency **đã khai báo nhưng không thấy dùng từ bytecode**. Không nên xem phân tích này là bằng chứng tuyệt đối: reflection, SPI, JDBC driver, class được nạp động, annotation processing hoặc plugin có thể tạo kết quả cần xem thủ công.
+This goal can detect dependencies that are **used but undeclared** and dependencies that are **declared but unused in bytecode**. Do not treat this analysis as absolute proof: reflection, SPI, JDBC drivers, dynamically loaded classes, annotation processing, or plugins can yield findings that require manual review.
 
-**Lưu ý riêng về `includeScope` của plugin:** với `includeScope=compile`, tập chọn có thể gồm compile/provided/system theo ngưỡng compile classpath; nó không phải phép so khớp trực tiếp duy nhất những `<scope>compile</scope>`.
+**Special note on the plugin's `includeScope`:** with `includeScope=compile`, the selected set can include compile/provided/system according to the compile classpath threshold; it is not an exact match solely for `<scope>compile</scope>`.
 
-## 11. Chọn sai scope gây ra lỗi gì?
+## 11. What errors result from choosing the wrong scope?
 
-### A. Đổi Commons Lang sang runtime
+### A. Changing Commons Lang to runtime
 
-Nếu thêm:
+If you add:
 
 ~~~xml
 <scope>runtime</scope>
 ~~~
 
-vào dependency Commons Lang trong POM mục 4, Maven **không** đưa JAR này vào main compile classpath. Mã `Main.java` có `import StringUtils` sẽ biên dịch lỗi, thường gồm các thông tin như:
+to the Commons Lang dependency in the section 4 POM, Maven **omits** this JAR from the main compile classpath. `Main.java` with `import StringUtils` will fail compilation, typically with messages such as:
 
 ~~~text
 package org.apache.commons.lang3 does not exist
 cannot find symbol: variable StringUtils
 ~~~
 
-Đây là đoạn nhận diện chứ không phải log đầy đủ. Cách sửa là dùng `compile`, vì mã chính cần API thư viện khi biên dịch.
+This is an identifying snippet, not the full log. The fix is to use `compile`, because main code needs the library's API during compilation.
 
-### B. Đổi Commons Lang sang test
+### B. Changing Commons Lang to test
 
-Scope test chỉ có trên **test classpath**, không có trên main compile classpath. Dù test code có thể nhìn thấy Commons Lang, Maven vẫn phải **biên dịch mã chính trước**; Main dùng StringUtils nên build lỗi.
+`test` scope is only on the **test classpath**, not on the main compile classpath. Even though test code can see Commons Lang, Maven must **compile main code first**; since `Main` uses `StringUtils`, the build fails.
 
-### C. Đổi Commons Lang sang provided
+### C. Changing Commons Lang to provided
 
-Scope provided cho phép main compile và test, nên Maven có thể build thành công. Tuy nhiên **runtime classpath Maven không chứa dependency provided**. Nếu không có container/môi trường cấp Commons Lang, ứng dụng sẽ thiếu class khi chạy.
+`provided` scope allows main compilation and tests, so Maven can build successfully. However, **Maven's runtime classpath does not include `provided` dependencies**. Without a container/environment supplying Commons Lang, the application will miss the class when running.
 
-`provided` hợp lý cho API thực sự do container cung cấp, không phải mẹo tùy tiện để giảm số JAR cần phân phối.
+`provided` makes sense for APIs actually supplied by a container, not as an arbitrary trick to reduce the number of JARs to distribute.
 
-### D. Vẫn để compile nhưng chạy thiếu classpath
+### D. Keeping compile, yet missing the classpath at launch
 
-Đây là lỗi ở **cách đóng gói/khởi động**, không phải ở scope. `java -cp app.jar Main` không có Commons Lang nếu app JAR chưa chứa dependency; cần thêm dependency JAR vào classpath như mục 6.
+This is a **packaging/startup error**, not a scope error. `java -cp app.jar Main` lacks Commons Lang if the app JAR does not contain the dependency; add the dependency JARs to the classpath as shown in section 6.
 
-### E. Nâng version và gặp NoSuchMethodError
+### E. Upgrading versions and hitting NoSuchMethodError
 
-Không phải mọi runtime lỗi đều là thiếu class. Nếu compiler thấy version của thư viện có phương thức A, nhưng launcher lại dùng một version JAR khác không có phương thức đó, JVM có thể báo `NoSuchMethodError`. Hãy kiểm tra version trên Maven dependency graph và những file JAR thực tế ở runtime, tránh đưa nhiều version mâu thuẫn lên classpath.
+Not every runtime failure is a missing class. If the compiler saw a library version containing method A, while the launcher used a different JAR version lacking that method, the JVM can throw `NoSuchMethodError`. Check versions on the Maven dependency graph and the actual JAR files at runtime to avoid conflicting versions on the classpath.
 
-## 12. Khi nào nên dùng runtime thay vì compile?
+## 12. When should you use runtime instead of compile?
 
-Không phải mọi thư viện được ứng dụng cần lúc chạy đều phải có trong main compile classpath.
+Not every library needed by an application at runtime belongs on the main compile classpath.
 
-Ví dụ Java có JDBC API chuẩn `java.sql`. Nếu mã chính chỉ import các API chuẩn:
+For example, Java has the standard JDBC API `java.sql`. If main code only imports standard APIs:
 
 ~~~java
 import java.sql.Connection;
@@ -528,7 +528,7 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 ~~~
 
-thì mã có thể **biên dịch không cần** class riêng của PostgreSQL driver. Driver có thể được phát hiện/đăng ký khi runtime thông qua cơ chế JDBC. Lúc đó một đoạn dependency thích hợp có thể là:
+then the code can **compile without needing** specific PostgreSQL driver classes. The driver can be discovered/registered at runtime through the JDBC mechanism. In that case, an appropriate dependency snippet can be:
 
 ~~~xml
 <dependency>
@@ -539,13 +539,13 @@ thì mã có thể **biên dịch không cần** class riêng của PostgreSQL d
 </dependency>
 ~~~
 
-Đây là **đoạn dependency minh họa**, không phải chương trình kết nối cơ sở dữ liệu độc lập. Cấu hình thật còn cần URL, credentials và database đang hoạt động.
+This is an **illustrative dependency snippet**, not a standalone database connection program. A real configuration also needs a URL, credentials, and a running database.
 
-Nếu mã chính **import trực tiếp** lớp do PostgreSQL JDBC driver cung cấp, nhu cầu compile classpath thay đổi: xem lại scope `compile`. Tiêu chí chọn scope là **API nào code phải nhìn thấy tại thời điểm compile và dependency nào phải tồn tại lúc chạy**.
+If main code **directly imports** classes supplied by the PostgreSQL JDBC driver, the compile classpath requirement changes: reconsider `compile` scope. The criterion for choosing scope is **which APIs the code must see at compile time and which dependencies must exist at runtime**.
 
-## 13. Trường hợp multi-module và library consumer
+## 13. Multi-module projects and library consumers
 
-Giả sử repository gồm:
+Suppose a repository consists of:
 
 ~~~text
 parent (packaging pom)
@@ -553,7 +553,7 @@ parent (packaging pom)
 └── application (packaging jar)
 ~~~
 
-Mã trong application import class của shared-library. POM application có thể khai báo:
+Code in `application` imports classes from `shared-library`. The application POM can declare:
 
 ~~~xml
 <dependency>
@@ -563,97 +563,97 @@ Mã trong application import class của shared-library. POM application có th�
 </dependency>
 ~~~
 
-Với packaging và graph phù hợp, Maven coi đây là compile dependency trực tiếp. Khi build reactor từ parent:
+With suitable packaging and graph setup, Maven treats this as a direct compile dependency. When building the reactor from parent:
 
 ~~~bash
 mvn -B -pl application -am clean verify
 ~~~
 
-`-pl` chọn module application và `-am` build thêm các module trong reactor mà application phụ thuộc, nếu Maven phân giải được quan hệ. Câu lệnh này giả định đường dẫn/selector `application` tồn tại đúng trong reactor.
+`-pl` selects the `application` module and `-am` also builds reactor modules that `application` depends on, provided Maven can resolve the relationship. This command assumes the path/selector `application` exists as named in the reactor.
 
-Những điểm cần nhớ:
+Points to remember:
 
-- Mỗi module có `target/classes` và classpath riêng, không tự ghép output của mọi module vào một thư mục.
-- Compile dependency của shared-library có thể truyền bắc cầu tới application, trừ trường hợp optional/exclusion/mediation.
-- Nếu application import trực tiếp class từ một dependency bắc cầu, nên khai báo dependency đó trực tiếp để ổn định API.
-- Parent POM thường có packaging `pom`; quản lý version trong parent **không** tự thêm thư viện vào mọi module.
-- Reactor giúp build module liên quan trong một lượt, nhưng khi deploy app ngoài Maven vẫn phải cung cấp runtime classpath đúng.
+- Each module has its own `target/classes` and classpaths; outputs from all modules are not merged into a single directory automatically.
+- `shared-library`'s compile dependencies can propagate transitively to `application`, unless optional/exclusion/mediation changes them.
+- If `application` directly imports classes from a transitive dependency, declare that dependency directly for API stability.
+- A parent POM typically has `pom` packaging; managing versions in the parent **does not** automatically add libraries to every module.
+- The reactor lets you build related modules in one pass, yet when deploying the app outside Maven you still must supply the proper runtime classpath.
 
-## 14. Scope compile trong kiểm thử và triển khai thực tế
+## 14. Compile scope in real-world testing and deployment
 
-### Unit test có thể che lỗi runtime
+### Unit tests can mask runtime failures
 
-Khi chạy `mvn test`, Maven/Surefire thường có nhiều dependency trên **test runtime classpath**, bao gồm compile, runtime, test và một số scope khác phù hợp. Test có thể pass trong khi **bản phân phối** thiếu một JAR cần thiết.
+When running `mvn test`, Maven/Surefire typically includes many dependencies on the **test runtime classpath**, covering compile, runtime, test, and other applicable scopes. Tests can pass while the **distribution package** is missing a required JAR.
 
-Vì vậy nên có một bước smoke test **dùng đúng app JAR và runtime-libs hoặc launcher của sản phẩm**, chứ không chỉ tin kết quả Surefire.
+Therefore, you should have a smoke test **using the actual app JAR and runtime-libs or the product's launcher**, instead of trusting only Surefire results.
 
-`-DskipTests` thường bỏ qua thực thi test nhưng vẫn có thể biên dịch test; `-Dmaven.test.skip=true` thường bỏ cả biên dịch test trong luồng plugin Maven phổ biến. Các cờ này không đổi định nghĩa scope compile; chúng thay đổi hoạt động kiểm thử.
+`-DskipTests` usually skips test execution while still compiling tests; `-Dmaven.test.skip=true` usually skips both test compilation and execution in standard Maven plugin flows. These flags do not alter the definition of `compile` scope; they alter test execution behavior.
 
-### Xuất bản một thư viện cho consumer
+### Publishing a library for consumers
 
-Nếu project là **library**, Maven deploy JAR cùng POM metadata. Consumer Maven có thể dùng POM đó để giải quyết dependency bắc cầu. Nhưng một chương trình Java độc lập chỉ nhận được file `library.jar` **không tự giải quyết classpath từ POM**; cách chạy vẫn phải có các JAR ngoài.
+If the project is a **library**, Maven deploys the JAR along with POM metadata. Maven consumers can use that POM to resolve transitive dependencies. However, a standalone Java program given only `library.jar` **does not resolve classpaths from the POM automatically**; running it still requires the external JARs.
 
-Đừng làm fat JAR một cách tự động cho mọi library; nó có thể gây trùng class/service files và khó kiểm soát version khi consumer có dependencies riêng.
+Do not automatically build a fat JAR for every library; doing so can cause duplicate classes/service files and make version management difficult when consumers have their own dependencies.
 
-### Classpath và module path
+### Classpath and module path
 
-Java 17 còn hỗ trợ JPMS/module-path. Maven dependency scope quyết định tập artifact thích hợp, nhưng các dự án dùng `module-info.java` có thêm quy tắc về module resolution, exported packages và module-path. Ví dụ bài học không dùng JPMS; với classpath truyền thống, việc có app JAR cùng Commons Lang JAR là đủ để chạy `Main` như mô tả.
+Java 17 also supports JPMS/module-path. Maven dependency scope determines the applicable artifact set, while projects using `module-info.java` have additional rules on module resolution, exported packages, and module-path. The lesson example does not use JPMS; on a traditional classpath, having the app JAR alongside the Commons Lang JAR is enough to run `Main` as described.
 
-## 15. Quy trình chẩn đoán và sửa lỗi compile/runtime
+## 15. Workflow for diagnosing and fixing compile/runtime issues
 
-1. **Xác định giai đoạn lỗi**: Maven compile/test hay JVM chạy ứng dụng ngoài Maven. Hai trường hợp có nguyên nhân khác nhau.
-2. **Đọc import trong `src/main/java`**: nếu code chính import thư viện ngoài JDK, thường cần `compile` hoặc `provided` có hợp đồng môi trường rõ ràng.
-3. **Xem đúng POM module**: groupId, artifactId, version, scope, parent, dependencyManagement và profile.
-4. **Chạy `mvn dependency:tree`**: kiểm tra dependency thực sự được chọn, scope hiệu lực, version và các nhánh bắc cầu.
-5. **Nếu Maven chưa tải được dependency**, kiểm tra mirror/repository/credentials/network; đó là vấn đề resolution, không phải scope.
-6. **Nếu javac thất bại**, xác nhận thư viện nằm ở main compile classpath; đừng đổi ngẫu nhiên sang runtime/test.
-7. **Nếu test pass nhưng Java chạy lỗi**, so sánh test classpath với runtime classpath của bản phân phối.
-8. **Nếu launcher chỉ có app.jar**, bổ sung compile+runtime JAR hoặc chọn cách packaging khác; đừng kỳ vọng local repository được Java quét tự động.
-9. **Nếu dùng Dependency Plugin**, nhớ `includeScope=runtime` bao gồm compile + runtime; xác nhận file output có đủ JAR.
-10. **Nếu nhiều version**, điều tra version mediation, exclusions, optional và dependencyManagement.
-11. **Nếu class tồn tại mà vẫn lỗi**, kiểm tra module-path, classloader, binary compatibility, `NoSuchMethodError` và trùng JAR.
-12. **Sau khi sửa**, chạy `mvn clean verify` và một lệnh chạy ứng dụng thật với đúng distribution; chỉ kết luận hoàn tất khi cả hai đạt.
+1. **Identify the failing stage**: Maven compile/test or JVM running the application outside Maven. The two cases have different root causes.
+2. **Inspect imports in `src/main/java`**: if main code imports non-JDK libraries, it usually needs `compile` or `provided` with a clear environment contract.
+3. **Check the right module POM**: groupId, artifactId, version, scope, parent, dependencyManagement, and profiles.
+4. **Run `mvn dependency:tree`**: verify the actually selected dependencies, effective scopes, versions, and transitive branches.
+5. **If Maven fails to download a dependency**, check mirror/repository/credentials/network; that is a resolution issue, not a scope issue.
+6. **If javac fails**, confirm the library is on the main compile classpath; do not randomly switch to runtime/test.
+7. **If tests pass but Java execution fails**, compare the test classpath with the distribution's runtime classpath.
+8. **If the launcher only has app.jar**, supply compile+runtime JARs or choose another packaging method; do not expect Java to scan the local repository automatically.
+9. **If using the Dependency Plugin**, remember `includeScope=runtime` includes compile + runtime; verify the output directory has all required JARs.
+10. **If multiple versions exist**, investigate version mediation, exclusions, optional flags, and dependencyManagement.
+11. **If the class exists yet still fails**, check module-path, classloaders, binary compatibility, `NoSuchMethodError`, and duplicate JARs.
+12. **After fixing**, run `mvn clean verify` and an actual application launch command using the real distribution; only consider the fix complete when both pass.
 
-## 16. Những hiểu lầm phổ biến
+## 16. Common misconceptions
 
-**“Compile scope chỉ có ở phase compile.”** Sai: nó áp dụng cho main compile, runtime và test classpaths.
+**"Compile scope is only present in the compile phase."** False: it applies to main compile, runtime, and test classpaths.
 
-**“Không có thẻ scope nghĩa là không có scope.”** Sai: Maven mặc định chọn `compile`.
+**"Omitting the scope tag means there is no scope."** False: Maven defaults to `compile`.
 
-**“Thư viện compile tự được nhúng vào JAR.”** Sai: compile scope và packaging là hai cơ chế độc lập.
+**"Compile libraries are automatically embedded inside the JAR."** False: compile scope and packaging are two independent mechanisms.
 
-**“JUnit dùng trong test compile thì phải scope compile.”** Sai: thư viện chỉ dùng ở test thường có scope `test`.
+**"JUnit is used during test compilation, so it must have compile scope."** False: libraries used only in tests normally have `test` scope.
 
-**“provided và compile giống nhau khi chạy.”** Sai: provided **không có trên main runtime classpath** do Maven xây dựng.
+**"`provided` and `compile` behave the same at runtime."** False: `provided` **is not on the main runtime classpath** built by Maven.
 
-**“runtime luôn tốt hơn compile nếu chương trình cần thư viện khi chạy.”** Sai: nếu source chính import API của thư viện, javac cũng cần nó.
+**"`runtime` is always better than `compile` if the program needs the library when running."** False: if main source imports the library's API, javac also needs it.
 
-**“Thêm dependency vào dependencyManagement làm classpath xuất hiện JAR.”** Sai: management quản lý metadata/version, không tự khai báo sử dụng.
+**"Adding a dependency to `dependencyManagement` puts the JAR on the classpath."** False: management controls metadata/versions and does not declare usage by itself.
 
-**“Compile dependency luôn được consumer nhận vô điều kiện.”** Sai: optional, exclusions, scope kết quả và graph có thể thay đổi việc truyền dependency.
+**"A compile dependency is always unconditionally inherited by consumers."** False: optional, exclusions, resulting scope, and graph structure can alter propagation.
 
-**“`includeScope=runtime` chỉ copy thẻ scope runtime.”** Sai: Dependency Plugin dùng ngưỡng runtime classpath, gồm compile và runtime.
+**"`includeScope=runtime` only copies tags marked `scope=runtime`."** False: Dependency Plugin uses the runtime classpath threshold, which includes both compile and runtime.
 
-**“`mvn clean verify` thành công thì `java -jar app.jar` chắc chắn chạy được.”** Sai: JAR có thể chưa có Main-Class và các dependency runtime chưa được phân phối.
+**"If `mvn clean verify` succeeds, `java -jar app.jar` is guaranteed to run."** False: the JAR may lack a `Main-Class` and runtime dependencies may not be distributed.
 
-**“Maven chọn version mới nhất nếu có nhiều version.”** Sai: dependency mediation và management quyết định version cuối cùng, không mặc nhiên lấy bản cao nhất.
+**"Maven picks the newest version whenever multiple versions exist."** False: dependency mediation and management determine the final version, not automatically the highest one.
 
-## 17. Bài thực hành tự kiểm tra
+## 17. Self-check exercises
 
-1. **Xác nhận scope mặc định:** chạy `dependency:tree` với POM mục 4; Commons Lang phải hiện scope compile dù không khai báo `<scope>`.
-2. **Tách compile khỏi runtime:** build `mvn clean verify`, sau đó thử `java -cp target/compile-scope-demo-1.0.0.jar ...` để quan sát lỗi thiếu Commons Lang.
-3. **Bổ sung classpath:** chạy `copy-dependencies` với `includeScope=runtime`, sau đó dùng lệnh Java phù hợp Linux/Windows để thấy **Xin chào, Maven!**.
-4. **Cố ý chọn sai scope:** chuyển Commons Lang sang `runtime`, chạy `mvn clean compile`, giải thích vì sao main Java không biên dịch; sửa về compile.
-5. **Phân biệt provided:** chuyển Commons Lang sang `provided`, biên dịch rồi chạy bên ngoài Maven mà không cấp JAR; giải thích sai khác giữa compile và runtime classpaths.
-6. **Kiểm tra JUnit:** tìm JUnit trong test classpath nhưng không nằm trong runtime-libs theo bộ lọc của ví dụ.
-7. **Tìm hiểu bắc cầu:** vẽ A -> B compile -> C compile và D runtime; dự đoán scope kết quả; thay C thành optional và giải thích vì sao downstream phải khai báo trực tiếp nếu cần.
-8. **Tạo phân phối nhỏ:** đặt app.jar và runtime-libs trong cùng một thư mục có launcher, thử trên máy không cần cache Maven để xác minh không phụ thuộc repository của người phát triển.
+1. **Confirm default scope:** run `dependency:tree` on the section 4 POM; Commons Lang should show `compile` scope even without `<scope>`.
+2. **Separate compile from runtime:** build with `mvn clean verify`, then try `java -cp target/compile-scope-demo-1.0.0.jar ...` to observe the missing Commons Lang error.
+3. **Add runtime classpath:** run `copy-dependencies` with `includeScope=runtime`, then use the appropriate Linux/Windows Java command to see **Xin chào, Maven!**.
+4. **Intentionally choose the wrong scope:** switch Commons Lang to `runtime`, run `mvn clean compile`, explain why main Java fails to compile; restore `compile`.
+5. **Distinguish `provided`:** switch Commons Lang to `provided`, compile, then run outside Maven without supplying the JAR; explain the difference between compile and runtime classpaths.
+6. **Verify JUnit:** confirm JUnit appears on the test classpath but not in `runtime-libs` with the example's filter.
+7. **Explore transitivity:** draw A -> B compile -> C compile and D runtime; predict resulting scopes; mark C as optional and explain why downstream must declare it directly if needed.
+8. **Create a minimal distribution:** place `app.jar` and `runtime-libs` together in one directory with a launcher and test on a machine without Maven cache to verify independence from the developer's repository.
 
-### Ghi nhớ
+### Key takeaway
 
-**`compile` là scope mặc định cho thư viện mà mã ứng dụng cần lúc biên dịch và tiếp tục cần khi chạy bình thường.** Maven đưa dependency compile vào các classpath tương ứng và thường truyền nó bắc cầu đến consumer. Tuy nhiên, **scope không phải cơ chế đóng gói**: một ứng dụng Java muốn chạy ngoài Maven phải có launcher/runtime classpath thực tế chứa các JAR cần thiết. Hãy kiểm chứng cả **build** và **chạy chương trình**, không chỉ nhìn `BUILD SUCCESS`.
+**`compile` is the default scope for libraries that application code needs at compile time and continues to need during normal execution.** Maven puts compile dependencies onto the corresponding classpaths and usually propagates them transitively to consumers. However, **scope is not a packaging mechanism**: a Java application intended to run outside Maven must have an actual launcher/runtime classpath containing the required JARs. Verify both **build** and **program execution**, not just `BUILD SUCCESS`.
 
-### Tài liệu chính thức
+### Official documentation
 
 - [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
 - [Apache Maven — Dependency Scopes](https://maven.apache.org/repositories/dependencies.html)

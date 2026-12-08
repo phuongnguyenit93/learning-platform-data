@@ -1,107 +1,107 @@
-# Phụ thuộc, đối tượng sử dụng và đối tượng cung cấp trong một ví dụ xuyên suốt
+# Dependency, Consumer, and Provider in a Single Walkthrough Example
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chỉ ra **phụ thuộc (dependency)**, **đối tượng sử dụng (consumer)** và **đối tượng cung cấp (provider)** trong một chương trình Java.
-- Phân biệt **đối tượng thực thi chức năng** với **nơi tạo và lắp ghép đối tượng**.
-- Nhận ra sự khác nhau giữa việc một lớp tự `new` phụ thuộc và việc nhận phụ thuộc qua constructor.
-- Giải thích vì sao **Dependency Injection (DI)** giúp tách việc *sử dụng* phụ thuộc khỏi việc *tạo và lựa chọn* phụ thuộc, qua đó thể hiện nguyên tắc **Inversion of Control (IoC)**.
-- Thay phụ thuộc thật bằng một đối tượng giả khi kiểm thử bằng Java thuần, chưa cần DI container.
+- Point out the **dependency**, **consumer**, and **provider** in a Java program.
+- Distinguish the **object executing functionality** from **the place that creates and wires objects**.
+- Recognize the difference between a class instantiating a dependency with `new` itself and receiving the dependency through its constructor.
+- Explain why **Dependency Injection (DI)** separates *using* a dependency from *creating and selecting* a dependency, thereby demonstrating the **Inversion of Control (IoC)** principle.
+- Replace a real dependency with a fake object when testing in plain Java, without needing a DI container.
 
-## 1. Bối cảnh: xác nhận đơn hàng cho khách
+## 1. Context: Confirming a Customer Order
 
-Giả sử ứng dụng bán hàng có một bước xử lý đơn giản: khi đơn hàng đã được tiếp nhận, hệ thống xác nhận đơn và gửi thông báo cho khách. Ta tạm bỏ qua lưu cơ sở dữ liệu, thanh toán và vận chuyển để chỉ tập trung vào **quan hệ giữa các đối tượng**.
+Suppose a retail application has a simple processing step: once an order is received, the system confirms the order and sends a notification to the customer. We will temporarily skip database persistence, payment, and shipping to focus solely on **relationships between objects**.
 
-Ta cần hai trách nhiệm:
+We need two responsibilities:
 
-1. `OrderService` điều phối bước xác nhận đơn hàng.
-2. `EmailNotificationSender` thực hiện thao tác gửi thông báo bằng email.
+1. `OrderService` coordinates the order confirmation step.
+2. `EmailNotificationSender` performs the action of sending an email notification.
 
-`OrderService` **cần** khả năng gửi thông báo để hoàn thành bước xử lý. Khả năng đó chính là một *phụ thuộc* của `OrderService`. Không nhất thiết chính `OrderService` phải biết cách gửi email hoặc phải tự tạo đối tượng gửi email.
+`OrderService` **needs** the ability to send notifications to complete the processing step. That capability is a *dependency* of `OrderService`. `OrderService` itself does not necessarily need to know how to send email or create the email-sending object.
 
-Trong ví dụ này, thao tác gửi email sẽ được **giả lập bằng cách in ra console**. Code không kết nối dịch vụ email thật, nên có thể chạy và thử nghiệm chỉ với JDK.
+In this example, sending email will be **simulated by printing to the console**. The code does not connect to a real email service, so it can be run and experimented with using only the JDK.
 
-## 2. Ba vai trò và một vai trò dễ bị nhầm
+## 2. Three Roles and One Easily Confused Role
 
-| Khái niệm | Thành phần trong ví dụ | Trách nhiệm |
+| Concept | Component in the example | Responsibility |
 | --- | --- | --- |
-| **Đối tượng sử dụng (consumer)** | Một instance của `OrderService` | Gọi chức năng gửi thông báo để hoàn tất việc xác nhận đơn. |
-| **Phụ thuộc (dependency)** | Một đối tượng đáp ứng hợp đồng `NotificationSender` | Cung cấp chức năng `sendOrderConfirmation(...)` mà `OrderService` cần dùng. |
-| **Đối tượng cung cấp hành vi (provider/implementation)** | Một instance của `EmailNotificationSender` | Thực hiện cách gửi thông báo cụ thể: qua email. |
-| **Nơi tạo và lắp ghép (composition root)** | `Main.main(...)` | Chọn implementation, tạo instance và truyền nó vào `OrderService`. |
+| **Consumer** | An instance of `OrderService` | Calls the notification capability to complete order confirmation. |
+| **Dependency** | An object fulfilling the `NotificationSender` contract | Provides the `sendOrderConfirmation(...)` capability that `OrderService` needs. |
+| **Provider / implementation** | An instance of `EmailNotificationSender` | Performs the specific way of sending notifications: via email. |
+| **Composition root** | `Main.main(...)` | Selects the implementation, creates the instance, and passes it into `OrderService`. |
 
-Ở đây, **`NotificationSender` là interface mô tả hợp đồng**; bản thân interface không phải một đối tượng chạy được. `EmailNotificationSender` là lớp hiện thực hợp đồng; `new EmailNotificationSender()` mới tạo ra đối tượng cụ thể được truyền vào consumer.
+Here, **`NotificationSender` is an interface describing a contract**; the interface itself is not a runnable object. `EmailNotificationSender` is the class implementing the contract; `new EmailNotificationSender()` creates the concrete object passed into the consumer.
 
-Từ **“cung cấp”** dễ có hai nghĩa cần phân biệt:
+The word **"provide"** easily carries two meanings that should be distinguished:
 
-- `EmailNotificationSender` **cung cấp hành vi** gửi thông báo mà `OrderService` sử dụng.
-- `Main` **cung cấp tham chiếu phụ thuộc** cho `OrderService` bằng cách tạo đối tượng và truyền vào constructor. `Main` không tự thực hiện hành vi gửi email.
+- `EmailNotificationSender` **provides the behavior** of sending notifications that `OrderService` uses.
+- `Main` **provides the dependency reference** to `OrderService` by creating the object and passing it into the constructor. `Main` does not perform email-sending behavior itself.
 
-Sơ đồ các vai trò:
+Role diagram:
 
 ```mermaid
 flowchart LR
-    M["Main<br/>(composition root)"] -->|"tạo"| E["EmailNotificationSender<br/>(provider)"]
-    M -->|"truyền phụ thuộc vào constructor"| O["OrderService<br/>(consumer)"]
-    O -->|"gọi sendOrderConfirmation"| I["NotificationSender<br/>(interface)"]
+    M["Main<br/>(composition root)"] -->|"creates"| E["EmailNotificationSender<br/>(provider)"]
+    M -->|"passes dependency into constructor"| O["OrderService<br/>(consumer)"]
+    O -->|"calls sendOrderConfirmation"| I["NotificationSender<br/>(interface)"]
     E -.->|"implements"| I
 ```
 
-Mũi tên từ `OrderService` đến `NotificationSender` thể hiện **quan hệ sử dụng trong mã nguồn**. Khi chương trình chạy, tham chiếu `NotificationSender` trong `OrderService` trỏ tới một instance `EmailNotificationSender` cụ thể.
+The arrow from `OrderService` to `NotificationSender` represents the **usage relationship in source code**. At runtime, the `NotificationSender` reference inside `OrderService` points to a concrete `EmailNotificationSender` instance.
 
-## 3. Khi consumer tự tạo phụ thuộc
+## 3. When the Consumer Creates Its Own Dependency
 
-Ban đầu, ta có thể viết `OrderService` theo cách sau (đoạn mã rút gọn, giả sử `EmailNotificationSender` có phương thức tương ứng):
+Initially, we might write `OrderService` as follows (abbreviated snippet, assuming `EmailNotificationSender` has the corresponding method):
 
 ```java
 class OrderService {
     private final EmailNotificationSender sender = new EmailNotificationSender();
 
     void confirmOrder(String orderId, String customerEmail) {
-        System.out.println("Đã xác nhận đơn " + orderId);
+        System.out.println("Confirmed order " + orderId);
         sender.sendOrderConfirmation(customerEmail, orderId);
     }
 }
 ```
 
-Code này có thể hoạt động, nhưng `OrderService` đang làm **hai việc**: dùng chức năng gửi thông báo **và** quyết định tạo `EmailNotificationSender`.
+This code can work, but `OrderService` is doing **two jobs**: using the notification functionality **and** deciding to create `EmailNotificationSender`.
 
-Hệ quả:
+Consequences:
 
-- Muốn thay cách gửi thông báo, thường phải sửa `OrderService`, mặc dù nghiệp vụ xác nhận đơn không đổi.
-- Khó đưa một đối tượng ghi nhận lời gọi vào bài kiểm thử vì `OrderService` đã tự tạo sender.
-- Cách khởi tạo, cấu hình và vòng đời sender bị gắn vào lớp sử dụng nó.
+- Wanting to change how notifications are sent usually requires modifying `OrderService`, even though the order confirmation business rule has not changed.
+- It is hard to pass an object that records calls in a test because `OrderService` already created the sender itself.
+- Instantiation, configuration, and the sender's lifecycle are tied to the class that uses it.
 
-Sự phụ thuộc vào một lớp cụ thể không phải lúc nào cũng sai. Điểm cần nhận ra là **quyết định tạo đối tượng đang nằm trong consumer**. DI cho phép chuyển quyết định đó ra bên ngoài.
+Depending on a concrete class is not always wrong. The key point to notice is that **the decision of object creation lives inside the consumer**. DI allows moving that decision outside.
 
-## 4. Đưa phụ thuộc vào constructor: một ví dụ Java hoàn chỉnh
+## 4. Moving the Dependency to the Constructor: A Complete Java Example
 
-Ta định nghĩa interface biểu diễn điều `OrderService` cần, cho lớp gửi email triển khai interface, rồi truyền implementation từ `Main` vào constructor của `OrderService`.
+We define an interface representing what `OrderService` needs, have the email-sending class implement the interface, and then pass the implementation from `Main` into `OrderService`'s constructor.
 
-Lưu toàn bộ đoạn sau vào **`Main.java`**:
+Save the entire snippet below to **`Main.java`**:
 
 ```java
 import java.util.Objects;
 
-// Hợp đồng mà OrderService cần, không quy định cách gửi cụ thể.
+// Contract that OrderService needs, without specifying the concrete delivery mechanism.
 interface NotificationSender {
     void sendOrderConfirmation(String recipient, String orderId);
 }
 
-// Đối tượng cung cấp hành vi gửi email (giả lập qua console).
+// Provider of email-sending behavior (simulated via console).
 final class EmailNotificationSender implements NotificationSender {
     @Override
     public void sendOrderConfirmation(String recipient, String orderId) {
         System.out.printf(
-            "[DEMO] Gửi email xác nhận đơn %s đến %s%n",
+            "[DEMO] Send confirmation email for order %s to %s%n",
             orderId, recipient
         );
     }
 }
 
-// Consumer: sử dụng phụ thuộc, không tự tạo implementation.
+// Consumer: uses the dependency, does not create the implementation itself.
 final class OrderService {
     private final NotificationSender sender;
 
@@ -110,12 +110,12 @@ final class OrderService {
     }
 
     void confirmOrder(String orderId, String customerEmail) {
-        System.out.println("Đã xác nhận đơn " + orderId);
+        System.out.println("Confirmed order " + orderId);
         sender.sendOrderConfirmation(customerEmail, orderId);
     }
 }
 
-// Composition root: nơi chọn, tạo và lắp ghép các đối tượng.
+// Composition root: where objects are chosen, created, and wired.
 public class Main {
     public static void main(String[] args) {
         NotificationSender sender = new EmailNotificationSender();
@@ -126,52 +126,52 @@ public class Main {
 }
 ```
 
-Chạy bằng JDK:
+Run with the JDK:
 
 ```bash
 javac Main.java
 java Main
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
-Đã xác nhận đơn DH-001
-[DEMO] Gửi email xác nhận đơn DH-001 đến khach@example.com
+Confirmed order DH-001
+[DEMO] Send confirmation email for order DH-001 to khach@example.com
 ```
 
-### Theo dõi đối tượng qua từng bước
+### Tracing Objects Step by Step
 
-1. `Main` chạy `new EmailNotificationSender()` để tạo **provider thực tế**.
-2. `Main` gọi `new OrderService(sender)` để **tiêm (inject)** tham chiếu sender vào constructor của consumer.
-3. `OrderService` giữ tham chiếu đó trong trường `private final NotificationSender sender`; `Objects.requireNonNull` giúp phát hiện ngay việc truyền `null`.
-4. Khi `confirmOrder(...)` được gọi, `OrderService` chỉ biết rằng sender có phương thức `sendOrderConfirmation(...)`.
-5. Java gọi implementation của đối tượng thực tế `EmailNotificationSender` thông qua interface `NotificationSender`.
+1. `Main` runs `new EmailNotificationSender()` to create the **actual provider**.
+2. `Main` calls `new OrderService(sender)` to **inject** the sender reference into the consumer's constructor.
+3. `OrderService` holds that reference in the `private final NotificationSender sender` field; `Objects.requireNonNull` immediately catches passing `null`.
+4. When `confirmOrder(...)` is called, `OrderService` only knows that `sender` has the `sendOrderConfirmation(...)` method.
+5. Java dispatches to the implementation of the actual `EmailNotificationSender` object through the `NotificationSender` interface.
 
-**Điểm mấu chốt:** `OrderService` biết *mình cần một sender làm được việc gì*, còn `Main` quyết định *sử dụng sender nào và tạo nó ra sao*.
+**Key takeaway:** `OrderService` knows *what it needs a sender to do*, while `Main` decides *which sender to use and how to create it*.
 
-Constructor injection là cách phù hợp ở đây vì khả năng gửi thông báo là **phụ thuộc bắt buộc** của `OrderService`: muốn tạo một `OrderService` hợp lệ phải cung cấp sender ngay từ đầu.
+Constructor injection is the right fit here because notification capability is a **required dependency** of `OrderService`: creating a valid `OrderService` requires supplying a sender from the start.
 
-## 5. DI và IoC nằm ở đâu?
+## 5. Where Do DI and IoC Live?
 
-**Dependency Injection** là kỹ thuật đưa đối tượng phụ thuộc từ bên ngoài vào đối tượng sử dụng, thay vì để đối tượng sử dụng tự khởi tạo nó. Trong ví dụ, thao tác DI là:
+**Dependency Injection** is the technique of supplying a dependent object from outside into the consumer, instead of letting the consumer instantiate it itself. In the example, the DI operation is:
 
 ```java
 NotificationSender sender = new EmailNotificationSender();
 OrderService orderService = new OrderService(sender);
 ```
 
-**Inversion of Control** là ý tưởng rộng hơn: quyền điều khiển một phần quá trình tạo và nối các thành phần được chuyển ra ngoài thành phần sử dụng. Trước đó, `OrderService` tự chọn `EmailNotificationSender`; sau khi áp dụng DI, quyết định này nằm tại `Main`.
+**Inversion of Control** is a broader idea: control over part of the component creation and wiring process is transferred outside the component that uses them. Previously, `OrderService` chose `EmailNotificationSender` itself; after applying DI, that decision resides in `Main`.
 
-DI là **một cách thể hiện IoC**, không phải hai khái niệm đồng nghĩa. Ví dụ trên dùng **Java thuần**; không cần Spring, CDI, annotation `@Inject` hay một DI container mới được gọi là dependency injection.
+DI is **one way of expressing IoC**, not two synonymous concepts. The example above uses **plain Java**; you do not need Spring, CDI, `@Inject` annotations, or a DI container for it to be called dependency injection.
 
-Interface `NotificationSender` cũng **không phải điều kiện bắt buộc** để có DI: constructor có thể nhận một lớp cụ thể. Tuy nhiên, phụ thuộc vào interface giúp `OrderService` ít bị ràng buộc vào cách gửi cụ thể và dễ thay implementation hơn.
+The `NotificationSender` interface is **not a mandatory requirement** for DI either: a constructor can accept a concrete class. However, depending on an interface keeps `OrderService` less coupled to a specific delivery mechanism and makes swapping implementations easier.
 
-## 6. Dùng chính ví dụ để kiểm thử bằng Java thuần
+## 6. Using the Same Example for Testing in Plain Java
 
-Để kiểm tra `OrderService` có yêu cầu gửi đúng thông báo hay không, ta không cần gửi email thật. Thay vào đó, tạo một sender ghi lại thông số đã nhận.
+To verify whether `OrderService` requests the right notification, we do not need to send real emails. Instead, create a sender that records the parameters it receives.
 
-Đặt tệp **`OrderServiceCheck.java`** cạnh `Main.java`:
+Place **`OrderServiceCheck.java`** next to `Main.java`:
 
 ```java
 public class OrderServiceCheck {
@@ -197,26 +197,26 @@ public class OrderServiceCheck {
         if (fake.callCount != 1
                 || !"DH-TEST".equals(fake.orderId)
                 || !"test@example.com".equals(fake.recipient)) {
-            throw new AssertionError("Thông báo không được gửi đúng yêu cầu");
+            throw new AssertionError("Notification was not sent with the expected arguments");
         }
 
-        System.out.println("PASS: OrderService đã gọi sender đúng một lần");
+        System.out.println("PASS: OrderService called sender exactly once");
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac Main.java OrderServiceCheck.java
 java OrderServiceCheck
 ```
 
-Trong lần kiểm tra này, **consumer vẫn là `OrderService`**, **phụ thuộc vẫn có kiểu `NotificationSender`**, nhưng **provider thực tế đã đổi** từ `EmailNotificationSender` sang `RecordingSender`. Không cần sửa mã nguồn `OrderService`, không gửi email thật và không cần thư viện kiểm thử. Đây là lợi ích trực tiếp của việc tách sử dụng phụ thuộc khỏi tạo phụ thuộc.
+In this check, **the consumer is still `OrderService`**, **the dependency still has type `NotificationSender`**, but **the actual provider changed** from `EmailNotificationSender` to `RecordingSender`. No changes to `OrderService` source code, no real emails sent, and no testing library required. This is a direct benefit of separating dependency usage from dependency creation.
 
-## 7. Ai quản lý scope và vòng đời?
+## 7. Who Manages Scope and Lifecycle?
 
-Trong ví dụ, `Main` tạo một sender rồi truyền cho một `OrderService`. Nếu tạo thêm một `OrderService` bằng cùng biến `sender`, cả hai service sẽ tham chiếu đến **cùng một instance**:
+In the example, `Main` creates one sender and passes it to one `OrderService`. If we create another `OrderService` using the same `sender` variable, both services will reference **the same instance**:
 
 ```java
 NotificationSender sender = new EmailNotificationSender();
@@ -224,26 +224,26 @@ OrderService first = new OrderService(sender);
 OrderService second = new OrderService(sender);
 ```
 
-Nếu thay bằng `new EmailNotificationSender()` cho từng service, mỗi service nhận **một instance riêng**. Đây là lựa chọn về cách quản lý **scope và vòng đời** của phụ thuộc, do mã lắp ghép quyết định. Ví dụ hiện tại không đòi hỏi phạm vi quản lý phức tạp; khi hệ thống mở rộng, một DI container có thể hỗ trợ tạo, chia sẻ và hủy các đối tượng theo scope được cấu hình.
+If we replace that with `new EmailNotificationSender()` for each service, each service receives **a separate instance**. This is a choice about managing the **scope and lifecycle** of the dependency, decided by the wiring code. The current example does not demand complex lifecycle management; as the system grows, a DI container can help create, share, and destroy objects according to configured scopes.
 
-## 8. Các nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-| Nhận định | Cách hiểu đúng |
+| Statement | Correct understanding |
 | --- | --- |
-| “`NotificationSender` là đối tượng được tạo bằng `new`.” | `NotificationSender` là **interface**; đối tượng thực tế là instance của lớp triển khai như `EmailNotificationSender`. |
-| “`Main` là lớp gửi email vì nó cung cấp sender.” | `Main` chỉ **chọn, khởi tạo và lắp ghép**; `EmailNotificationSender` mới cung cấp hành vi gửi. |
-| “Có interface là đã áp dụng DI.” | Cần quan sát **đối tượng phụ thuộc được truyền từ ngoài vào đâu**; chỉ khai báo interface chưa đủ. |
-| “Phải có DI container mới sử dụng được DI.” | `new OrderService(sender)` là **constructor injection bằng Java thuần**. |
-| “Dùng DI thì không còn `new` ở bất kỳ đâu.” | Việc khởi tạo vẫn diễn ra, nhưng được **tập trung tại nơi lắp ghép**, thay vì rải trong các consumer. |
+| "`NotificationSender` is an object created with `new`." | `NotificationSender` is an **interface**; the actual object is an instance of an implementing class like `EmailNotificationSender`. |
+| "`Main` is the email-sending class because it provides the sender." | `Main` only **selects, instantiates, and wires**; `EmailNotificationSender` is what provides the sending behavior. |
+| "Having an interface means DI is already applied." | You need to check **where the dependency object is passed in from outside**; merely declaring an interface is not enough. |
+| "You need a DI container to use DI." | `new OrderService(sender)` is **constructor injection in plain Java**. |
+| "Using DI means `new` disappears everywhere." | Instantiation still happens, but it is **centralized at the wiring site** instead of scattered inside consumers. |
 
-## 9. Tự kiểm tra hiểu bài
+## 9. Self-Check
 
-Hãy trả lời trước khi đọc phần gợi ý:
+Answer before reading the hints:
 
-1. Trong `new OrderService(new EmailNotificationSender())`, đối tượng nào là consumer, đối tượng nào cung cấp hành vi? Có DI không?
-2. Nếu muốn kiểm thử mà không gửi email, ta cần thay lớp nào? Vì sao không phải sửa `OrderService`?
-3. Khi hai `OrderService` dùng chung một biến `sender`, chúng đang chia sẻ điều gì?
+1. In `new OrderService(new EmailNotificationSender())`, which object is the consumer and which object provides the behavior? Is this DI?
+2. If we want to test without sending emails, which class do we need to replace? Why do we not have to edit `OrderService`?
+3. When two `OrderService` instances share one `sender` variable, what are they sharing?
 
-**Gợi ý:** (1) `OrderService` là consumer, `EmailNotificationSender` là provider; vẫn có DI vì phụ thuộc được truyền qua constructor dù viết gộp một dòng. (2) Truyền `RecordingSender` hoặc một implementation thay thế của `NotificationSender`; consumer chỉ dựa vào hợp đồng. (3) Chúng chia sẻ **cùng instance sender**, không chỉ cùng kiểu dữ liệu.
+**Hints:** (1) `OrderService` is the consumer, `EmailNotificationSender` is the provider; it is still DI because the dependency is passed via constructor even though written on a single line. (2) Pass `RecordingSender` or an alternative implementation of `NotificationSender`; the consumer only relies on the contract. (3) They share **the same sender instance**, not merely the same data type.
 
-Qua ví dụ này, hãy luôn hỏi ba câu khi đọc mã: **Ai cần chức năng? Ai thực hiện chức năng? Ai tạo và đưa đối tượng thực hiện vào nơi cần dùng?** Trả lời được ba câu đó sẽ giúp bạn nhận diện cấu trúc DI, phân tích mức độ gắn kết và chuẩn bị cho các bài tiếp theo về constructor injection, composition root và quản lý vòng đời.
+Through this example, always ask three questions when reading code: **Who needs the capability? Who implements the capability? Who creates and delivers the implementing object to where it is needed?** Being able to answer these three questions will help you recognize DI structures, analyze coupling levels, and prepare for upcoming lessons on constructor injection, composition roots, and lifecycle management.

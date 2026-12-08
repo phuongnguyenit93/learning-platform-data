@@ -1,46 +1,46 @@
-# Version API, rate limit và bảo vệ backend quá tải trên Alibaba Cloud
+# API Versioning, Rate Limiting, and Backend Overload Protection on Alibaba Cloud
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học tìm hiểu cách xây dựng và vận hành ứng dụng trên Alibaba Cloud, từ quản trị tài khoản/RAM, VPC, ECS, OSS, RDS, ACK, serverless đến tích hợp sự kiện, bảo mật, giám sát và kiểm soát chi phí. Bài thuộc chương **API và điều phối ứng dụng** này tập trung vào ba việc gắn chặt với nhau: **quản lý phiên bản API**, **giới hạn lưu lượng hợp lý (rate limiting)** và **bảo vệ backend khi vượt khả năng phục vụ**.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners study how to build and operate applications on Alibaba Cloud, from account/RAM governance, VPC, ECS, OSS, RDS, ACK, and serverless to event integration, security, monitoring, and cost control. This lesson in the **API and Workflow Orchestration** chapter focuses on three tightly coupled concerns: **API version management**, **appropriate traffic limiting (rate limiting)**, and **protecting backends when demand exceeds serving capacity**.
 
-Tình huống xuyên suốt: nền tảng học trực tuyến dùng **Spring Boot** triển khai trên **Alibaba Cloud Container Service for Kubernetes (ACK)**, lưu đơn hàng vào **ApsaraDB RDS**, dùng **Tair/Redis** cho cache và **ApsaraMQ** để xử lý tác vụ bất đồng bộ. Web/mobile gọi `GET /api/v1/courses`, `POST /api/v1/enrollments`, `POST /api/v1/orders`. Ứng dụng cần đưa API v2 vào vận hành, đảm bảo client v1 không hỏng, ngăn một tenant độc chiếm QPS, chống bot gửi hàng nghìn request/giây và giảm thiểu cascade failure khi RDS chậm.
+Running scenario: an online learning platform runs **Spring Boot** on **Alibaba Cloud Container Service for Kubernetes (ACK)**, stores orders in **ApsaraDB RDS**, uses **Tair/Redis** for caching, and **ApsaraMQ** for asynchronous jobs. Web/mobile clients call `GET /api/v1/courses`, `POST /api/v1/enrollments`, and `POST /api/v1/orders`. The app needs to roll out API v2 without breaking v1 clients, prevent one tenant from monopolizing QPS, block bots sending thousands of requests/second, and mitigate cascading failures when RDS slows down.
 
-Ba câu hỏi phải trả lời trước khi khai báo ngưỡng:
+Three questions must be answered before declaring thresholds:
 
-1. **Phiên bản nào** và contract nào được client gọi? Có breaking change hay phải giữ tương thích?
-2. **Ai/loại request nào** được phép dùng bao nhiêu tài nguyên trong một cửa sổ thời gian hoặc tại cùng thời điểm?
-3. Khi **downstream sắp quá tải**, hệ thống trả `429`, `503` hay chuyển sang hàng đợi ở đâu, người dùng retry ra sao, và làm thế nào để không nhân đôi thanh toán/đăng ký?
+1. **Which version** and contract do clients call? Is it a breaking change or must compatibility be preserved?
+2. **Who/which request type** is allowed how many resources within a time window or concurrently?
+3. When **downstream nears overload**, where does the system return `429`, `503`, or enqueue work, how do clients retry, and how do we prevent duplicate payments/enrollments?
 
-> **Giới hạn và cập nhật:** Alibaba Cloud có **Cloud-native API Gateway**, **Traditional API Gateway**, **Microservices Engine (MSE) Cloud-native Gateway/Microservices Governance**, **Application Load Balancer (ALB)** và **Web Application Firewall (WAF 3.0)**. **Chúng không phải một giao diện/feature set duy nhất**: version management, throttling scope, response codes và kiểu triển khai thay đổi theo sản phẩm, version, Region, edition và thời điểm. Các ví dụ dựa trên tài liệu được kiểm tra đến **29/11/2026**; các thông số QPS/SLO trong bài là **lab giả định**, không phải quota/SLA Alibaba Cloud.
+> **Scope and updates:** Alibaba Cloud offers **Cloud-native API Gateway**, **Traditional API Gateway**, **Microservices Engine (MSE) Cloud-native Gateway/Microservices Governance**, **Application Load Balancer (ALB)**, and **Web Application Firewall (WAF 3.0)**. **They do not share a single UI or feature set**: version management, throttling scopes, response codes, and deployment models differ by product, version, Region, edition, and time. Examples reflect documentation verified through **29/11/2026**; QPS/SLO numbers in this lesson are **assumed lab values**, not Alibaba Cloud quotas or SLAs.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **API contract version**, **gateway release version**, **backend deployment revision** và **TEST/PRE/RELEASE environments**.
-2. Quyết định khi nào API cần v2, khi nào chỉ nên nâng cấp triển khai vẫn giữ v1, và xây **backward-compatibility policy**.
-3. Mô tả version trong **path/query/header**, OpenAPI contract, deprecation/sunset và multi-version routing.
-4. Giải thích khác nhau giữa **Cloud-native API Gateway** và **Traditional API Gateway** trong version/history/traffic management.
-5. Phân biệt **QPS/RPS, quota, burst, concurrency, in-flight requests, queues, latency, throughput** và các thuật toán rate limit.
-6. Thiết kế giới hạn theo **API/route, authenticated tenant, application, user, IP**; tránh tin headers do người dùng tự khai.
-7. Tạo policy **Traffic Control, Concurrency Control, Circuit Breaking** trong Cloud-native API Gateway và hiểu giá trị `429` mặc định.
-8. Phân biệt **gateway-local throttling** với **global/distributed rate limiting** khi số gateway replicas tăng.
-9. Sử dụng `429 Too Many Requests`, `Retry-After`, error body nhất quán và client exponential backoff + jitter.
-10. Bảo vệ Spring Boot/RDS bằng **bounded concurrency, connection pools, timeouts, bulkheads, circuit breakers, queue/outbox, caching**.
-11. Tránh **retry amplification** và **duplicate side effects** ở `POST /orders` bằng idempotency key và transactional outbox.
-12. Kết hợp **WAF/ALB/ACK/HPA/CloudMonitor/SLS** theo đúng tầng chức năng mà không chồng policy mù quáng.
-13. Đo và điều chỉnh ngưỡng từ **p95 latency, error budget, backend capacity, RDS pool saturation và load test**, không chọn số ngẫu nhiên.
-14. Thực hành công bố v1/v2, đặt route-level rate/concurrency limits, kiểm tra HTTP statuses, canary và rollback trong môi trường lab.
-15. Lập runbook khi đột biến traffic, traffic bot, backend chậm, gateway circuit open hoặc API v2 gây regression.
-16. Lập ma trận **an toàn–hiệu năng–chi phí** cho từng lớp kiểm soát và báo cáo kết quả có thể kiểm chứng.
+1. Distinguish **API contract versions**, **gateway release versions**, **backend deployment revisions**, and **TEST/PRE/RELEASE environments**.
+2. Decide when an API needs v2 versus an implementation upgrade keeping v1, and write a **backward-compatibility policy**.
+3. Describe versioning via **path/query/header**, OpenAPI contracts, deprecation/sunset, and multi-version routing.
+4. Explain differences between **Cloud-native API Gateway** and **Traditional API Gateway** in versioning/history/traffic management.
+5. Distinguish **QPS/RPS, quotas, bursts, concurrency, in-flight requests, queues, latency, throughput**, and rate-limiting algorithms.
+6. Design limits by **API/route, authenticated tenant, application, user, IP**; avoid trusting self-declared client headers.
+7. Configure **Traffic Control, Concurrency Control, Circuit Breaking** in Cloud-native API Gateway and understand the default `429` status.
+8. Distinguish **gateway-local throttling** from **global/distributed rate limiting** as gateway replica counts grow.
+9. Use `429 Too Many Requests`, `Retry-After`, consistent error bodies, and client exponential backoff + jitter.
+10. Protect Spring Boot/RDS via **bounded concurrency, connection pools, timeouts, bulkheads, circuit breakers, queues/outbox, and caching**.
+11. Prevent **retry amplification** and **duplicate side effects** on `POST /orders` with idempotency keys and transactional outbox.
+12. Combine **WAF/ALB/ACK/HPA/CloudMonitor/SLS** at the proper functional layers without blindly stacking policies.
+13. Measure and tune thresholds from **p95 latency, error budgets, backend capacity, RDS pool saturation, and load tests** rather than guessing numbers.
+14. Practice publishing v1/v2, setting route-level rate/concurrency limits, verifying HTTP statuses, canarying, and rolling back in a lab environment.
+15. Write runbooks for traffic spikes, bot traffic, slow backends, open gateway circuits, or v2 regressions.
+16. Build a **security–performance–cost** matrix for each control layer and report verifiable outcomes.
 
-## 2. Bức tranh kiến trúc: API Gateway không thay thế ứng dụng
+## 2. Architectural overview: API Gateway does not replace the application
 
-### 2.1. Luồng request điển hình
+### 2.1. Typical request flow
 
 ~~~mermaid
 flowchart LR
   C["Web / Mobile / Partner"] --> DNS["Domain + TLS"]
-  DNS --> WAF["WAF 3.0 nếu cần chống bot/HTTP flood"]
+  DNS --> WAF["WAF 3.0 if needed for bot/HTTP flood"]
   WAF --> GW["Cloud-native API Gateway"]
   GW --> AUTH["Authenticate + identify tenant"]
   AUTH --> LIMIT["Rate / concurrency / circuit policies"]
@@ -53,65 +53,65 @@ flowchart LR
   ACK -.-> OBS
 ~~~
 
-Đây là **kiến trúc tham chiếu**, không phải yêu cầu phải dùng WAF và mọi lớp gateway cùng lúc. Có hệ thống dùng **ALB Ingress**, có hệ thống dùng MSE gateway và service governance; **tránh xếp nhiều gateway trên cùng đường đi khi không có lợi ích cụ thể**, vì tăng độ trễ/điểm lỗi/chi phí.
+This is a **reference architecture**, not a mandate to put WAF and every gateway layer on every path. Some systems use **ALB Ingress**, others use MSE gateway and service governance; **avoid chaining multiple gateways on the same path without clear benefit**, as that increases latency, failure points, and cost.
 
-### 2.2. Sản phẩm nào bảo vệ vấn đề gì?
+### 2.2. Which product protects against which problem?
 
-| Dịch vụ/lớp | Bảo vệ/điều phối phù hợp | Không mặc định làm thay |
+| Service/Layer | Good at protecting/coordinating | Does NOT handle automatically |
 | --- | --- | --- |
-| **Cloud-native API Gateway** | API lifecycle/version, routes, auth, per-route traffic/concurrency/circuit policies, plugins, observability | Business idempotency và RDS transactions |
-| **Traditional API Gateway** | API groups/stages, release history, throttling theo API/App/User/custom parameters | Runtime Spring Boot bulkhead và schema compatibility |
-| **MSE Microservices Governance** | Service-level Sentinel throttling, isolation, circuit breaking cho HTTP/RPC dependencies | Public edge WAF, tenant auth gốc |
-| **ALB** | Load balancing/health checks, một số request-rate limits | Content/bot detection bằng WAF, full API governance |
-| **WAF 3.0** | HTTP flood, bot abuse, custom rate/security rules | Fair-share business quotas sau authentication |
-| **ACK HPA** | Scale pods theo observed/custom metrics | Admission control tức thời, DB capacity guarantees |
-| **RDS/Redis/SMQ** | Database/cache/queue phù hợp | Thay gateway authentication hoặc client contract |
-| **Application code** | Business auth, idempotency, limits theo cost/order, graceful degradation | Chặn DDoS trước khi request vào VPC |
+| **Cloud-native API Gateway** | API lifecycle/versions, routes, auth, per-route traffic/concurrency/circuit policies, plugins, observability | Business idempotency and RDS transactions |
+| **Traditional API Gateway** | API groups/stages, release history, throttling by API/App/User/custom parameters | Runtime Spring Boot bulkheads and schema compatibility |
+| **MSE Microservices Governance** | Service-level Sentinel throttling, isolation, circuit breaking for HTTP/RPC dependencies | Public edge WAF, root tenant auth |
+| **ALB** | Load balancing/health checks, basic request-rate limits | WAF-style content/bot detection, full API governance |
+| **WAF 3.0** | HTTP floods, bot abuse, custom rate/security rules | Post-auth fair-share business quotas |
+| **ACK HPA** | Scale pods from observed/custom metrics | Instant admission control, DB capacity guarantees |
+| **RDS/Redis/SMQ** | Database/cache/queue primitives | Replacing gateway authentication or client contracts |
+| **Application code** | Business auth, idempotency, cost/order limits, graceful degradation | Blocking DDoS before requests enter the VPC |
 
-### 2.3. Những điều cần thiết kế ở cả gateway và backend
+### 2.3. Responsibilities across both gateway and backend
 
-- **Gateway** chặn traffic thừa từ đầu, giảm QPS cho RDS/ACK.
-- **Backend** vẫn cần validate tokens/tenant, chống duplicate và giới hạn dependency concurrency vì traffic nội bộ/consumer có thể **bypass public gateway**.
-- **Database** có số connections, CPU, IOPS và transactions hữu hạn; tăng số pods không tự làm RDS xử lý vô hạn.
-- **Client** phải hiểu 429/503/Retry-After, retry có backoff và idempotency; nếu client retry ngay tức thì, gateway có thể rơi vào vòng quá tải.
-- **Observability** phải tách lỗi do gateway chủ động reject với lỗi backend vì downstream sập.
+- **Gateway** drops excess traffic early, cutting QPS hitting RDS/ACK.
+- **Backend** still validates tokens/tenants, prevents duplicates, and bounds dependency concurrency because internal callers/consumers may **bypass the public gateway**.
+- **Database** has finite connections, CPU, IOPS, and transaction throughput; adding Pods does not give RDS infinite scale.
+- **Clients** must understand 429/503/`Retry-After`, retry with backoff, and supply idempotency keys; immediate tight retries can lock the gateway into overload.
+- **Observability** must separate proactive gateway rejections from backend failures caused by downed downstreams.
 
-## 3. API version: contract không giống deployment revision
+## 3. API version: contract differs from deployment revision
 
-### 3.1. Bốn loại “version” thường bị nhầm
+### 3.1. Four often-confused types of "version"
 
-| Loại | Ví dụ | Ý nghĩa |
+| Type | Example | Meaning |
 | --- | --- | --- |
-| **Client-visible API contract version** | `/api/v1/orders`, `/api/v2/orders` | Request/response/schema/semantics nào client được phép dùng |
-| **Gateway configuration release** | `release-2026-11-29-01` | Bản route/policy/backend mapping đã publish, có release history |
-| **Backend build revision** | `orders-service:2.7.3`, Git SHA | Bản code triển khai, có thể vẫn phục vụ v1 và v2 |
-| **Environment/stage** | `TEST`, `PRE`, `RELEASE` hoặc gateway instances | Traffic và credentials/backend URLs ở từng môi trường |
+| **Client-visible API contract version** | `/api/v1/orders`, `/api/v2/orders` | Request/response/schema/semantics contract clients call |
+| **Gateway configuration release** | `release-2026-11-29-01` | Published snapshot of route/policy/backend mappings with release history |
+| **Backend build revision** | `orders-service:2.7.3`, Git SHA | Deployed code artifact; may serve both v1 and v2 |
+| **Environment/stage** | `TEST`, `PRE`, `RELEASE` or gateway instances | Traffic, credentials, and backend URLs per environment |
 
-**Khi API v1 chưa đổi hợp đồng nhưng triển khai service 2.7.3**, không cần bắt client chuyển sang `/v2`. Ngược lại, backend có thể cùng lúc phục vụ hai contract versions **v1/v2** trên một service deployment hoặc hai deployments. **Version API không đồng nghĩa Kubernetes image tag.**
+**When API v1's contract stays unchanged and you deploy service 2.7.3**, clients do not need to move to `/v2`. Conversely, a backend can simultaneously serve two contract versions **v1/v2** from one deployment or two deployments. **API version is not a Kubernetes image tag.**
 
-### 3.2. Khi nào là breaking change?
+### 3.2. When is a change breaking?
 
-| Thay đổi | Thường tương thích? | Lưu ý |
+| Change | Usually compatible? | Notes |
 | --- | --- | --- |
-| Thêm trường JSON response tùy chọn | Thường có, nếu client bỏ qua unknown fields | Client generated strict decoder có thể hỏng; cần contract test |
-| Thêm endpoint mới | Thường có | Access policy/version discovery cần cập nhật |
-| Thêm optional query parameter với default cũ | Thường có | Phải giữ semantics của request cũ |
-| Xóa/đổi tên trường response | **Không** | Client đang parse trường cũ sẽ hỏng |
-| Đổi `amountMinor` từ number sang string | **Không** | Schema/type contract thay đổi |
-| Đổi pagination từ offset sang cursor bắt buộc | **Không** | Cần migration/dual support |
-| Đổi `POST /orders` tạo đơn sang submit background `202` | Có thể breaking | HTTP status và workflow contract đổi |
-| Tăng yêu cầu auth/scope | Có thể breaking | Security change cần rollout và thông báo |
-| Thêm giá trị enum mới | Có thể | Client exhaustive switch không biết giá trị |
-| Đổi sort mặc định/ý nghĩa trạng thái | Có thể breaking | Semantics quan trọng hơn JSON shape |
-| Giảm rate quota 1000→100 RPS | **Thay đổi hành vi client-visible** | Dù OpenAPI schema không đổi, clients có thể bị 429 |
-| Sửa bug làm dữ liệu khớp spec | Cần đánh giá | Client có thể phụ thuộc behavior cũ ngoài spec |
+| Add optional JSON response field | Usually yes, if clients ignore unknown fields | Strict generated decoders can break; run contract tests |
+| Add new endpoint | Usually yes | Update access policies/version discovery |
+| Add optional query parameter preserving old default | Usually yes | Must retain legacy request semantics |
+| Remove/rename response field | **No** | Breaks clients parsing old field |
+| Change `amountMinor` from number to string | **No** | Schema/type contract changed |
+| Switch pagination from offset to mandatory cursor | **No** | Requires migration/dual support |
+| Change `POST /orders` creation to background `202` | Potentially breaking | HTTP status and workflow contract changed |
+| Tighten auth/scope requirements | Potentially breaking | Security changes need rollout and notice |
+| Add new enum value | Potentially | Exhaustive client switch statements may fail |
+| Change default sort or status semantics | Potentially breaking | Semantics matter as much as JSON shape |
+| Cut rate quota 1000→100 RPS | **Client-visible behavioral change** | Even if OpenAPI schema is unchanged, clients may get 429 |
+| Fix bug aligning output to spec | Needs assessment | Clients might rely on old out-of-spec behavior |
 
-**Quy tắc an toàn:** version khi cần **hai hành vi không thể cùng duy trì tương thích**; viết **migration guide**, không chỉ thêm `v2` vào URL cho đẹp. Với API công khai/đối tác, giữ v1 trong khoảng sunset có đo usage và owners.
+**Safe rule:** version when **two behaviors cannot coexist compatibly**; write a **migration guide** rather than slapping `v2` into URLs lightly. For public/partner APIs, maintain v1 through a sunset window backed by usage tracking and owners.
 
-### 3.3. Định vị phiên bản: path, header hoặc query
+### 3.3. Version placement: path, header, or query
 
 ~~~http
-# (1) Path versioning, rõ với client/debug:
+# (1) Path versioning, explicit for clients/debugging:
 GET /api/v1/courses?limit=20 HTTP/1.1
 Host: api.example.test
 
@@ -125,16 +125,16 @@ GET /api/courses?api-version=v2&limit=20 HTTP/1.1
 Host: api.example.test
 ~~~
 
-| Phương án | Ưu điểm | Nhược điểm |
+| Option | Pros | Cons |
 | --- | --- | --- |
-| **Path** | Hiển thị rõ ở logs/CDN/cache, dễ routing và tài liệu | URL thay, cần duy trì nhiều routes |
-| **Header** | Resource URL ổn định, dễ phân tách version trong headers | Phải cấu hình cache `Vary` và proxy đúng, khó thử trên browser |
-| **Query** | Dễ debug, rõ phiên bản | Cache key/query normalization có thể khác nhau, query dài |
-| **Media type/content negotiation** | Biểu diễn version của representation | Phức tạp hơn, không mặc định có UI tương ứng |
+| **Path** | Visible in logs/CDN/caches, easy routing and docs | URL changes; multiple routes to maintain |
+| **Header** | Stable resource URL, cleanly isolates version in headers | Requires proper `Vary` cache and proxy headers; harder to test in browsers |
+| **Query** | Easy to debug, explicit version | Cache key/query normalization differences, longer queries |
+| **Media type/content negotiation** | Versions the representation itself | Higher complexity, no default UI support |
 
-Với một API học tập trên nhiều clients, **path `/api/v1` và `/api/v2`** thường dễ vận hành, nhưng chọn **một chuẩn nhất quán**. Không hỗn hợp tùy hứng và không để default version tự đổi khi client không chỉ định.
+For a learning API serving diverse clients, **path `/api/v1` and `/api/v2`** is usually easiest to operate—pick **one consistent standard**. Never mix styles ad hoc or silently change the default version when omitted.
 
-### 3.4. Một contract v1 và v2 minh họa
+### 3.4. Illustrative v1 and v2 contracts
 
 **v1**:
 
@@ -159,47 +159,47 @@ Với một API học tập trên nhiều clients, **path `/api/v1` và `/api/v2
 }
 ~~~
 
-Đổi `courseId` thành `id`, đổi `price` number thành object và đổi `available` boolean thành enum là **breaking change**; phục vụ cả hai contracts qua routes/versioning trong cửa sổ di trú. Nếu source-of-truth trong RDS là `price_minor_units`, v1 và v2 có thể dùng **hai DTO projection khác nhau**, không nhân đôi business transaction.
+Renaming `courseId` to `id`, turning `price` from a number into an object, and changing boolean `available` into an enum are **breaking changes**; serve both contracts via versioned routes during the migration window. If RDS stores `price_minor_units` as source of truth, v1 and v2 can simply project **two distinct DTOs** without duplicating business transactions.
 
-### 3.5. Version policy và compatibility testing
+### 3.5. Version policy and compatibility testing
 
-Đặt chính sách ví dụ:
+Example policy:
 
-- Public API dùng major `v1/v2` cho breaking contract changes.
-- Nonbreaking changes cập nhật trong cùng major kèm OpenAPI spec và contract tests.
-- Tối thiểu hỗ trợ **v1 trong 90 ngày sau khi v2 sẵn sàng** nếu đã thông báo đối tác; số 90 ngày chỉ **mẫu nội bộ**, không phải chuẩn Alibaba Cloud.
-- Mọi thay đổi quota/auth có release note và impact analysis dù không đổi major version.
-- Client phải gửi `User-Agent`/client version hoặc app identity đủ để đo v1 adoption, không dùng PII raw trong logs.
-- Quy định **deprecation**, ngày sunset và cách nhận cảnh báo. Cân nhắc `Deprecation`/`Sunset` headers theo HTTP standards khi phù hợp, không dựa vào headers như kênh thông báo duy nhất.
-- Đặt **OpenAPI diff gate** ở CI và kiểm thử v1/v2 song song bằng contract + integration tests trên staging.
+- Public APIs use major `v1/v2` for breaking contract changes.
+- Nonbreaking changes ship within the same major version alongside OpenAPI specs and contract tests.
+- Support **v1 for at least 90 days after v2 becomes available** once partners are notified; 90 days is an **internal sample**, not an Alibaba Cloud standard.
+- Any quota/auth change includes release notes and impact analysis even without a major version bump.
+- Clients send `User-Agent`/client version or app identity sufficient to measure v1 adoption without logging raw PII.
+- Define **deprecation**, sunset dates, and notification channels. Consider standard HTTP `Deprecation`/`Sunset` headers where appropriate, never relying on headers as the sole communication channel.
+- Enforce an **OpenAPI diff gate** in CI and test v1/v2 concurrently via staging contract + integration tests.
 
-## 4. Alibaba Cloud API Gateway: version và release có giới hạn riêng
+## 4. Alibaba Cloud API Gateway: version and release specifics
 
-### 4.1. Cloud-native API Gateway: Shared API khác Instance-scoped API
+### 4.1. Cloud-native API Gateway: Shared API vs Instance-scoped API
 
-Tài liệu **Manage REST APIs** cập nhật **10/08/2026** mô tả hai loại API:
+**Manage REST APIs** docs updated **10/08/2026** describe two API types:
 
-- **Shared API**: định nghĩa API có thể publish vào gateway instance/domain được chọn; hỗ trợ quản lý API versions, canary release theo weight/content/tag theo product UI.
-- **Instance-scoped API**: định nghĩa/điều phối trong một gateway instance; hỗ trợ publish scope/operations và routing theo cấu hình.
-- **Quan trọng:** tính năng **Add Version** trong Cloud-native API Gateway ở tài liệu hiện tại **chỉ dành cho Shared APIs**. Không lấy một đường dẫn Console của Shared API rồi khẳng định Instance-scoped cũng có.
-- Version identifier của Shared API hỗ trợ `Path`, `Query` hoặc `Header`, với path kiểu `/{base_path}/{version}/{operation_path}`; version nằm sau API base path, không tự gắn cứng vào mọi loại route.
-- Khi publish, **đúng domain, gateway instance và backend service association** mới quyết định traffic đi đến service nào.
+- **Shared API**: API definition publishable to selected gateway instances/domains; supports API version management and canary releases by weight/content/tag per product UI.
+- **Instance-scoped API**: defined/managed inside a single gateway instance; supports scoped operation publishing and routing per config.
+- **Important:** **Add Version** in Cloud-native API Gateway per current docs **applies only to Shared APIs**. Do not look at a Shared API Console path and assume Instance-scoped APIs offer it too.
+- Shared API version identifiers support `Path`, `Query`, or `Header`, with paths formatted like `/{base_path}/{version}/{operation_path}`; the version sits right after the API base path rather than automatically applying to every route type.
+- When publishing, the **right domain, gateway instance, and backend service association** determine where traffic flows.
 
-### 4.2. Traditional API Gateway: TEST/PRE/RELEASE và history switch
+### 4.2. Traditional API Gateway: TEST/PRE/RELEASE and history switching
 
-Trong **Traditional API Gateway**, có **TEST, PRE, RELEASE** (và custom environment theo hỗ trợ). Cùng một API definition có thể trỏ tới backend URL khác theo environment; client chọn stage bằng **domain binding** hoặc header `X-Ca-Stage` nếu phù hợp cấu hình.
+**Traditional API Gateway** offers **TEST, PRE, RELEASE** (plus supported custom environments). The same API definition can target different backend URLs per environment; callers select stages via **domain bindings** or the `X-Ca-Stage` header when configured.
 
-Tài liệu **Version management** cập nhật **26/08/2026**:
+**Version management** docs updated **26/08/2026**:
 
-1. Edit API definition rồi **Save**, bản thay đổi **chưa tự áp vào production**.
-2. So **Compare differences** với cấu hình publish trước.
-3. Publish vào environment được chọn, trước hết TEST/PRE.
-4. **Release History** giữ bản ghi version, environment, publish time, remarks.
-5. Có thể **Switch to this version** để thay release hiện hành trong environment tương ứng.
+1. Edit the API definition and **Save**—changes do **not automatically apply to production**.
+2. Run **Compare differences** against the previous published config.
+3. Publish to the target environment, starting with TEST/PRE.
+4. **Release History** keeps records of version, environment, publish time, and remarks.
+5. You can **Switch to this version** to replace the active release in that environment.
 
-**Chú ý:** “version” ở **Release History** nói tới **lịch sử cấu hình/release**; không nhất thiết là v1/v2 client-visible business contract. Gateway rollback route **không** rollback RDS migration, message schema hoặc side effects đã phát sinh.
+**Note:** "version" in **Release History** refers to **configuration/release history**, not necessarily v1/v2 client-visible business contracts. Rolling back a gateway route **does not** roll back RDS migrations, message schemas, or committed side effects.
 
-### 4.3. Canary rollout không phải API major version
+### 4.3. Canary rollout is not an API major version
 
 ~~~mermaid
 flowchart LR
@@ -211,193 +211,193 @@ flowchart LR
   OBS["p95 / 5xx / 429 / business metrics"] -.-> G
 ~~~
 
-**Canary** giúp chia traffic giữa hai **deployment revisions trong cùng contract**, ví dụ 5% rồi 25% rồi 100%. Cloud-native API Gateway docs mô tả các mode **By Percentage (Multi-service), By Content (Multi-service), By Tag**, tổng weights theo percentage phải là 100. Đừng gọi canary 5% là “v2 API” nếu cả hai backend cùng implement `/api/v1`.
+**Canary** splits traffic across two **deployment revisions sharing the same contract**, e.g., 5% → 25% → 100%. Cloud-native API Gateway docs describe **By Percentage (Multi-service), By Content (Multi-service), By Tag** modes, where percentage weights must sum to 100. Never call a 5% canary "v2 API" if both backends implement `/api/v1`.
 
-**Không dùng canary ngẫu nhiên cho POST có side effect** nếu traffic replication/mirroring (khác traffic split) có thể **gửi cùng request ghi tới hai backends**. Traffic replication an toàn hơn cho **read-only** hoặc khi mirror bị cô lập side effects.
+**Never randomly canary mutating POSTs with traffic mirroring** (as opposed to traffic splitting), because mirroring can **deliver the same write request to both backends**. Traffic replication is safer for **read-only** paths or isolated side-effect-free mirrors.
 
-### 4.4. Chiến lược backward-compatible database
+### 4.4. Backward-compatible database strategy
 
-Khi API v2 đổi dữ liệu price/enrollment:
+When API v2 changes price/enrollment data:
 
-1. **Expand** schema RDS trước: thêm cột/bảng mới dạng tương thích; không drop cột v1 đang dùng.
-2. Triển khai backend có thể đọc/ghi tương thích và mapping response DTO v1/v2.
-3. Canary một nhóm nhỏ, kiểm RDS/Redis/ApsaraMQ payload compatibility.
-4. Migrate dữ liệu và chuyển client usage có đo lường.
-5. **Contract**: chỉ bỏ cột/endpoint v1 sau sunset và khi không còn consumers cần.
-6. Rollback gateway/backend không được gây lỗi khi DB đã được nâng schema; tránh migration không thể đảo ngược trong giai đoạn canary.
+1. **Expand** the RDS schema first: add new columns/tables compatibly without dropping v1 columns still in use.
+2. Deploy backends capable of compatible read/write and mapping both v1/v2 response DTOs.
+3. Canary a small cohort, verifying RDS/Redis/ApsaraMQ payload compatibility.
+4. Backfill/migrate data and shift client usage while measuring telemetry.
+5. **Contract**: drop v1 columns/endpoints only after sunset once zero consumers depend on them.
+6. Gateway/backend rollbacks must never fail because the DB schema moved forward; avoid irreversible migrations during canary windows.
 
-### 4.5. Checklist release và rollback
+### 4.5. Release and rollback checklist
 
-| Bước | Bằng chứng cần có |
+| Step | Required evidence |
 | --- | --- |
-| API contract được version hóa | OpenAPI `v1`, `v2` và change log |
-| Threat/abuse model | Auth, tenant identity, rate policy, request complexity |
-| TEST/PRE hoặc gateway staging | Backend và test data riêng, không gọi production RDS |
-| Compare diff | Path/method/host, policies, upstream, timeout/retry khác gì |
-| Canary 1–5% | Mẫu client/tenant phù hợp, không làm sai payment workflow |
-| Quan sát | Gateway vs backend status distribution, latency, QPS, business errors |
-| Rollout | Điều kiện tiến 5→25→100% rõ |
-| Rollback | Version release + previous backend revision + DB compatibility |
-| Sunset | Client adoption, announcement, deadline, fallback |
-| Audit | Owner, approver, thay đổi RAM/route/policy, time và evidence |
+| Versioned API contract | OpenAPI `v1`, `v2`, and changelog |
+| Threat/abuse model | Auth, tenant identity, rate policies, request complexity |
+| TEST/PRE or staging gateway | Isolated backend and test data, never touching production RDS |
+| Diff comparison | Changes to paths/methods/hosts, policies, upstreams, timeouts/retries |
+| 1–5% Canary | Appropriate sample clients/tenants, no broken payment workflows |
+| Observability | Gateway vs backend status distribution, latency, QPS, business errors |
+| Rollout | Clear exit criteria for 5→25→100% |
+| Rollback | Release version + prior backend revision + DB compatibility |
+| Sunset | Client adoption metrics, announcement, deadline, fallback |
+| Audit | Owner, approver, RAM/route/policy changes, timestamps, evidence |
 
-## 5. Rate limit, quota, concurrency: ba phép đo khác nhau
+## 5. Rate limit, quota, concurrency: three distinct metrics
 
-### 5.1. Định nghĩa có đơn vị
+### 5.1. Definitions with units
 
-| Khái niệm | Định nghĩa | Ví dụ |
+| Concept | Definition | Example |
 | --- | --- | --- |
-| **QPS/RPS** | Số requests được nhận hoặc xử lý mỗi giây | `GET /courses` 200 RPS |
-| **Rate limit** | Quy tắc tối đa requests theo thời gian, thường cho client/key/route | 10 req/s/user, burst 20 |
-| **Quota** | Tổng lượt/thể tích sử dụng trên chu kỳ dài | 10.000 req/day/app |
-| **Burst capacity** | Lượng request dồn cục bộ có thể đi qua | 20 tokens được dự trữ |
-| **Concurrency** | Số requests **đang xử lý đồng thời**, không phải mỗi giây | Tối đa 50 in-flight POST |
-| **Backend throughput** | Số requests hoàn thành/giây tại SLA latency | 150 successful orders/s |
-| **Latency p95/p99** | 95%/99% requests hoàn thành trước ngưỡng | 95% requests dưới 300ms |
-| **Queue depth/wait** | Requests/tasks đang đợi xử lý | 40 đang chờ DB connection |
-| **Load shedding** | Từ chối sớm khi thiếu tài nguyên | Trả 429/503 trước khi RDS chết |
+| **QPS/RPS** | Requests received or served per second | `GET /courses` 200 RPS |
+| **Rate limit** | Max requests per time unit, usually per client/key/route | 10 req/s/user, burst 20 |
+| **Quota** | Total usage volume over a longer cycle | 10,000 req/day/app |
+| **Burst capacity** | Localized spike of requests allowed through | 20 reserved tokens |
+| **Concurrency** | Requests **actively executing at once**, not per second | Max 50 in-flight POSTs |
+| **Backend throughput** | Requests completed/second within SLA latency | 150 successful orders/s |
+| **Latency p95/p99** | 95%/99% of requests finish within threshold | 95% under 300ms |
+| **Queue depth/wait** | Requests/tasks waiting for service | 40 waiting for DB connections |
+| **Load shedding** | Early rejection when resources run low | Return 429/503 before RDS dies |
 
-Một service nhận **100 RPS** nhưng mỗi request giữ resource **2 giây** có thể có xấp xỉ **200 in-flight requests**, trong khi cùng 100 RPS ở 100 ms chỉ khoảng 10 in-flight nếu ổn định. Vì vậy **chỉ có rate limit không bảo vệ backend khỏi request chậm kéo dài**.
+A service taking **100 RPS** where each request holds a resource for **2 seconds** carries roughly **200 in-flight requests**, whereas 100 RPS at 100 ms holds only ~10 in-flight under steady state. Hence **rate limits alone do not protect backends against slow long-running requests**.
 
-### 5.2. Little's Law để dự trù concurrency
+### 5.2. Little's Law for concurrency budgeting
 
-Trong trạng thái ổn định, có thể ước lượng:
+In steady state, we can approximate:
 
 \[
 L=\lambda W,
 \]
 
-với `L` là số requests trung bình trong hệ thống, `λ` là throughput requests/s, `W` là thời gian trung bình từ khi vào đến khi ra (giây). Ví dụ **120 RPS × 0,25s = 30 in-flight requests**. Nếu RDS chậm và `W` tăng lên 2s, cùng rate 120 RPS có thể tạo **240 in-flight**, khiến thread pools/DB connections đầy.
+where `L` is average concurrent requests in the system, `λ` is throughput (requests/s), and `W` is average residence time (seconds). For instance, **120 RPS × 0.25s = 30 in-flight requests**. If RDS slows down and `W` climbs to 2s, the same 120 RPS produces **240 in-flight**, saturating thread pools and DB connections.
 
-**Là công thức trung bình**, không thay p95/p99, burst distribution hoặc load test. Concurrency cap phải có headroom, tránh chỉnh bằng công thức một cách máy móc.
+**This is an average-case formula**, not a substitute for p95/p99, burst distributions, or load tests. Concurrency caps need headroom; never tune mechanically from the formula alone.
 
-### 5.3. Vì sao giới hạn theo IP không đủ?
+### 5.3. Why IP-only limiting falls short
 
-Nhiều học viên cùng mạng trường học/công ty dùng **một public NAT IP**; throttle 10 req/s/IP có thể chặn sai cả lớp. Ngược lại, botnet có hàng nghìn IP sẽ vượt IP-only quotas. Ưu tiên:
+Many students at the same campus or company share **one public NAT IP**; throttling 10 req/s/IP can block an entire classroom. Conversely, botnets with thousands of IPs bypass IP-only quotas effortlessly. Prefer:
 
-- **Authenticated consumer/application ID** để hạn mức theo khách hàng/partner.
-- **Tenant ID** tin cậy lấy từ token đã verify (không tin raw `X-Tenant-Id`).
-- **User ID** nếu cần fairness sâu trong một tenant.
-- **Source IP** chỉ làm lớp bổ sung, phát hiện abuse hoặc bảo vệ anonymous endpoints.
-- **Global route/backstop cap** để giữ an toàn nếu key-level policy không match.
-- **Concurrent requests/cost units** riêng cho endpoints nặng, không chỉ một giá trị QPS cho tất cả.
+- **Authenticated consumer/application IDs** for customer/partner caps.
+- Trusted **Tenant IDs** from verified tokens (never raw `X-Tenant-Id`).
+- **User IDs** for intra-tenant fairness.
+- **Source IP** strictly as a supplementary layer for abuse detection or protecting anonymous endpoints.
+- **Global route/backstop caps** as a safety net when key-level policies miss.
+- Dedicated **concurrent request/cost-unit caps** on heavy endpoints rather than a single flat QPS across everything.
 
-Nếu upstream là CDN/WAF/ALB, **X-Forwarded-For** có thể chứa các địa chỉ từ nhiều proxies; xác định **trusted proxy chain** và lấy real client IP theo cấu hình được hỗ trợ, không tin giá trị header tự khai từ Internet.
+Behind a CDN/WAF/ALB, `X-Forwarded-For` can list multiple proxy hops; configure the **trusted proxy chain** to extract real client IPs reliably instead of trusting raw Internet headers.
 
-## 6. Thuật toán rate limiting và đánh đổi công bằng/đột biến
+## 6. Rate-limiting algorithms and fairness/burst trade-offs
 
 ### 6.1. Token bucket
 
-**Token bucket** có tốc độ bổ sung `r` tokens/giây và dung lượng tối đa `B`. Mỗi request tốn 1 token (hoặc nhiều tokens nếu đo theo cost); request được nhận nếu còn token, nếu hết thì **reject hoặc đợi trong queue có giới hạn**.
+A **Token bucket** refills at rate `r` tokens/second up to capacity `B`. Each request spends 1 token (or more if cost-weighted); requests proceed if tokens exist, otherwise they are **rejected or bounded-queued**.
 
 ~~~mermaid
 flowchart LR
-  R["Refill: r tokens/s"] --> B["Bucket: tối đa B tokens"]
+  R["Refill: r tokens/s"] --> B["Bucket: max B tokens"]
   REQ["Incoming request"] --> CH{"Token available?"}
   B --> CH
-  CH -->|"Có"| OK["Consume token, forward"]
-  CH -->|"Không"| STOP["Reject 429 hoặc bounded wait"]
+  CH -->|"Yes"| OK["Consume token, forward"]
+  CH -->|"No"| STOP["Reject 429 or bounded wait"]
 ~~~
 
-Ví dụ: `r=20 req/s` và `B=40`, sau một khoảng idle có thể chấp nhận burst tối đa 40 requests rồi refill dần. **Không phải 20 requests chính xác trong mọi giây**: bucket cho phép dùng credit đã tích lũy, tốt cho traffic người dùng có tính burst.
+Example: `r=20 req/s` and `B=40`; after an idle period, a client can burst up to 40 requests immediately, then continue at the refill rate. **It is not strictly 20 requests in every 1-second window**: buckets let clients spend accumulated credits, suiting bursty human traffic.
 
-**Lưu ý tài liệu Traditional API Gateway (08/2026):** cơ chế throttling plugin mặc định cho **second-level** dùng token bucket, có thể đưa request vào hàng chờ; `blockingMode: QUICK_RETURN` cho phép **fail fast 429** thay vì đợi token. Minute/hour/day dùng **fixed window** theo tài liệu. Không suy toàn bộ gateway/plugin thực thi cùng một thuật toán.
+**Traditional API Gateway docs note (08/2026):** default throttling plugins at **second-level** use token bucket and may queue requests; `blockingMode: QUICK_RETURN` enables **fail-fast 429** instead of waiting for tokens. Minute/hour/day limits use **fixed windows** per docs. Never assume every gateway/plugin runs the same algorithm.
 
-### 6.2. Fixed window, sliding window và leaky bucket
+### 6.2. Fixed window, sliding window, and leaky bucket
 
-| Thuật toán | Nguyên lý | Điểm mạnh | Điểm yếu |
+| Algorithm | Principle | Strengths | Weaknesses |
 | --- | --- | --- | --- |
-| **Fixed window** | Đếm số request trong cửa sổ lịch, reset tại ranh giới | Đơn giản, rẻ | Có thể nhận gấp gần 2 lần limit quanh ranh giới 2 windows |
-| **Sliding window log** | Lưu timestamps trong khoảng trượt thực | Công bằng/chính xác | Tốn memory/state theo request |
-| **Sliding window counter** | Xấp xỉ 2 cửa sổ và nội suy | State gọn hơn | Có sai số xấp xỉ |
-| **Token bucket** | Refill tokens, chấp nhận burst B | Hợp user traffic ngắt quãng | Cần xác định burst và concurrent pressure |
-| **Leaky bucket** | Thoát queue đều tốc độ | Làm mượt traffic | Tăng latency hoặc memory nếu queue không giới hạn |
-| **Concurrency semaphore** | Chỉ có N slots đang xử lý | Chặn request chậm giữ quá nhiều tài nguyên | Không tự giới hạn requests/minute |
-| **Cost-weighted tokens** | Endpoint nặng tiêu thụ nhiều tokens | Fair-share theo CPU/IO hoặc tokens AI | Cần đo cost, giảm độ đơn giản |
+| **Fixed window** | Count requests in calendar windows, reset on boundaries | Simple, cheap | Up to ~2x limit spike across two adjacent windows |
+| **Sliding window log** | Track timestamps over true rolling window | Fair/accurate | Memory/state overhead per request |
+| **Sliding window counter** | Weighted interpolation across 2 windows | Compact state | Approximate error |
+| **Token bucket** | Refill tokens, admit bursts up to B | Fits bursty user traffic | Must bound burst and concurrent pressure |
+| **Leaky bucket** | Drain queue at steady rate | Smooths traffic | Adds latency or memory risk if queue unbounded |
+| **Concurrency semaphore** | Allow at most N in-flight slots | Stops slow requests exhausting resources | Does not cap requests/minute |
+| **Cost-weighted tokens** | Heavy endpoints consume more tokens | Fair-share by CPU/IO or AI tokens | Requires cost profiling; less simple |
 
-**Không coi sliding-window/local limiter tự nhiên thành global limit**: nếu có 10 gateway instances mỗi instance giữ token riêng, aggregate cap có thể cao hơn nhiều.
+**Never assume a local sliding-window limiter automatically enforces a global cap**: with 10 gateway instances each holding local tokens, aggregate traffic can be far higher.
 
-### 6.3. Cần nhiều tầng thay vì một QPS toàn site
+### 6.3. Multiple layers instead of one site-wide QPS
 
-Giả sử lab dự kiến:
+Illustrative lab plan:
 
-| Tầng | Policy minh họa | Tại sao |
+| Layer | Sample policy | Why |
 | --- | --- | --- |
-| Global gateway `/api/v2/**` | 500 RPS | Bảo vệ gateway & backend tổng |
-| Route `GET /courses` | 300 RPS, burst hợp lý | Đọc tương đối nhẹ, cacheable |
-| Route `POST /orders` | 60 RPS toàn route | Ghi RDS + payment workflow có side effects |
-| Authenticated tenant | 30 RPS/tenant, tùy plan | Fairness giữa tenants |
-| Anonymous IP | 5 RPS/IP | Giảm scraping/brute force, phải cân nhắc NAT |
-| Heavy export | 3 concurrent exports/tenant | Chặn request dài và RAM/IO pressure |
-| RDS write dependency | Max 40 concurrent SQL write flows | Không vượt connection/lock budget |
-| Async enrollment queue | Bounded capacity, DLQ và retry | Tránh giữ HTTP connection khi workflow lâu |
+| Global gateway `/api/v2/**` | 500 RPS | Protect overall gateway & backend |
+| Route `GET /courses` | 300 RPS, reasonable burst | Relatively light, cacheable reads |
+| Route `POST /orders` | 60 RPS route-wide | RDS writes + payment workflows with side effects |
+| Authenticated tenant | 30 RPS/tenant, plan-based | Cross-tenant fairness |
+| Anonymous IP | 5 RPS/IP | Curb scraping/brute force, minding shared NAT |
+| Heavy export | 3 concurrent exports/tenant | Curb long requests and RAM/IO pressure |
+| RDS write dependency | Max 40 concurrent SQL write flows | Stay within connection/lock budget |
+| Async enrollment queue | Bounded capacity, DLQ, and retries | Avoid holding HTTP connections on slow workflows |
 
-Các số là **ví dụ sizing**, không phải policy được gateway tự suy hay giới hạn do Alibaba Cloud công bố. Một request có thể bị từ chối bởi nhiều policy; phải biết **policy nào chặn** để hỗ trợ client. Đừng cấu hình quota theo tenant từ `X-Tenant-ID` do client tùy ý gửi mà chưa có auth.
+Numbers are **sizing examples**, not auto-inferred gateway policies or published Alibaba Cloud limits. A request may hit multiple policies; always know **which policy rejected it** to support clients. Never key tenant quotas off unauthenticated client `X-Tenant-ID` headers.
 
-### 6.4. Rate limit không thay authorization và billing quota
+### 6.4. Rate limits do not replace authorization or billing quotas
 
-- **Rate limiting:** quản lý tốc độ/burst trong cửa sổ thời gian để bảo vệ hệ thống.
-- **Quota:** giới hạn tổng mức tiêu thụ theo plan/quy định (daily calls, records, tokens).
-- **Authentication:** chứng minh client là ai.
-- **Authorization:** client được gọi resource/tenant nào.
-- **Billing/accounting:** ghi nhận số lượt hợp lệ cho hợp đồng; retry/429 có tính quota hay không cần rõ.
-- **WAF:** ngăn abusive behavior/HTTP attacks; có thể chặn request trước auth, không hiểu business tenant như app.
+- **Rate limiting:** manages burst/velocity over short windows to protect system stability.
+- **Quota:** caps cumulative usage per plan/contract (daily calls, records, tokens).
+- **Authentication:** proves who the caller is.
+- **Authorization:** decides which resources/tenants the caller may access.
+- **Billing/accounting:** meters valid contractual units; explicitly define whether retries/429s count.
+- **WAF:** blocks abusive HTTP patterns; may block pre-auth and lacks application tenant awareness.
 
-Đừng dùng quota limiter trong Redis có TTL ngắn làm **sổ cái thanh toán/credit**. Chi tiêu tiền, hạn mức trả phí và reservation phải dùng transactional authoritative store hoặc cơ chế atomic đủ tin cậy.
+Never use short-TTL Redis rate limiters as **billing/credit ledgers**. Financial deductions, paid quotas, and reservations require a transactional authoritative store or reliable atomic mechanism.
 
-### 6.5. Burst và RDS connection pool
+### 6.5. Bursts and RDS connection pools
 
-Một client có thể gửi 40 requests/100 ms rồi ngừng. Token bucket với burst 40 sẽ cho qua, nhưng mỗi request mở RDS connection 500ms; 40 concurrent DB calls có thể đầy pool. Giải pháp cần **concurrency cap** độc lập, bounded worker queue và timeout. Thường dùng rate limit để kiểm soát **arrival rate**, concurrency để kiểm soát **work in progress**.
+A client can send 40 requests in 100 ms and pause. A token bucket with burst 40 lets all 40 through; if each holds an RDS connection for 500ms, 40 concurrent DB calls can saturate the pool. Pair rate limits with independent **concurrency caps**, bounded worker queues, and timeouts. Rate limits govern **arrival rate**; concurrency caps govern **work in progress**.
 
-## 7. Cloud-native API Gateway: cấu hình Throttling, Concurrency, Circuit Breaking
+## 7. Cloud-native API Gateway: configuring Throttling, Concurrency, Circuit Breaking
 
-### 7.1. Các policy có trên gateway năm 2026
+### 7.1. Gateway policies in 2026
 
-Theo tài liệu **Configure throttling policies** (23/06/2026), Cloud-native API Gateway hỗ trợ **route-level**:
+Per **Configure throttling policies** (23/06/2026), Cloud-native API Gateway supports **route-level**:
 
-1. **Traffic Control:** giới hạn overall QPS; khi vượt, trả response theo `Web Fallback Behavior`.
-2. **Concurrency Control:** giới hạn **số requests đồng thời** đang xử lý; khi đạt threshold, chặn request mới.
-3. **Circuit Breaking:** mở circuit khi **slow-call ratio hoặc exception ratio** vượt ngưỡng với minimum requests, giữ mở một khoảng và half-open thăm dò phục hồi.
+1. **Traffic Control:** caps overall QPS; returns `Web Fallback Behavior` when exceeded.
+2. **Concurrency Control:** caps **simultaneous in-flight requests**; blocks new requests at the threshold.
+3. **Circuit Breaking:** trips when **slow-call ratio or exception ratio** exceeds thresholds given minimum request volume, stays open for a duration, then half-opens to probe recovery.
 
-Khi cấu hình **Return Specific Content**, HTTP status mặc định cho ba policy trên là **429** (có thể tùy chỉnh). Cũng có thể Redirect cho một số web use cases, nhưng **không redirect POST thanh toán sang URL khác** để thay cơ chế bảo vệ.
+When configuring **Return Specific Content**, the default HTTP status for all three is **429** (configurable). Redirects exist for certain web flows, though **never redirect payment POSTs to another URL** as overload protection.
 
-### 7.2. Điều đặc biệt: gateway-level QPS có thể được chia mỗi node
+### 7.2. Critical detail: gateway-level QPS can be split per node
 
-Tài liệu Cloud-native API Gateway nêu ngưỡng **gateway-level overall QPS** được chia cho số gateway nodes, **làm tròn lên** ngưỡng mỗi node.
+Cloud-native API Gateway docs state **gateway-level overall QPS** thresholds are divided by gateway node count and **rounded up** per node.
 
-Ví dụ được tài liệu nêu: đặt route QPS=**1001** trên **2 gateway nodes** ⇒ mỗi node áp ngưỡng **501 QPS**; tổng thực tế có thể đạt **1002** nếu cân bằng đều và không có giới hạn global riêng.
+Documented example: route QPS=**1001** across **2 gateway nodes** ⇒ each node enforces **501 QPS**; actual aggregate can reach **1002** under even balancing without a separate global limiter.
 
 \[
 q_{\text{node}}=\left\lceil \frac{q_{\text{gateway}}}{N_{\text{nodes}}}\right\rceil.
 \]
 
-Đây là **semantics của policy cụ thể trong docs**, không được coi mọi plugin/algorithm có fairness toàn cụm chính xác tuyệt đối. Các hệ quả:
+This is the **documented policy semantics**, not a promise of exact cluster-wide fairness across every plugin/algorithm. Implications:
 
-- Traffic dồn lệch một node vẫn có thể bị chặn sớm mặc dù node khác còn slot.
-- Scale 2→3 nodes làm threshold local tính lại; không khẳng định billing/business quota exactly 1001.
-- Đặt alert ở **per-node và aggregate**; ghi số nodes tại thời điểm load test.
-- Khi cần **global strict quota**, dùng central/distributed limiter phù hợp, không dựa vào tổng các bộ đếm local.
-- **Circuit-breaking state cũng được duy trì độc lập theo gateway node** trong tài liệu API policy; một node có thể mở circuit trong khi node khác còn cho qua.
+- Skewed traffic hitting one node can trigger early 429s while another node sits idle.
+- Scaling 2→3 nodes recalculates local thresholds; do not promise exact 1001 billing/business caps.
+- Alert on both **per-node and aggregate** metrics; record node count during load tests.
+- When needing a **strict global quota**, use a central/distributed limiter rather than summing local counters.
+- **Circuit-breaker state is also maintained independently per gateway node** per API policy docs; one node may open its circuit while another still passes traffic.
 
-### 7.3. Cấu hình trong Console (Cloud-native)
+### 7.3. Console configuration (Cloud-native)
 
-1. Mở **Cloud-native API Gateway Console → API** và chọn Region/API. Với **External API**, chọn target gateway instance hoặc All Instances.
-2. Vào **Routes** của API, chọn route như `POST /orders`.
-3. Chọn **Configure Policy → Inbound Processing → Enable Policy/Plug-in**.
-4. Thêm **Traffic Control**, đặt Overall QPS Threshold có căn cứ từ load test.
-5. Thêm **Concurrency Control**, đặt Overall Concurrency Threshold dựa trên RDS/Hikari/thread budget.
-6. Với dependency không ổn định, thêm **Circuit Breaking**: statistical window, minimum requests, slow-call RT hoặc exception ratio, breaker duration.
-7. Chọn response JSON thống nhất, status `429` hoặc code phù hợp policy; ghi reason code cho client.
-8. **Publish** đúng instance/environment theo mô hình Shared/Instance-scoped, kiểm route binding và propagation.
-9. Gửi test traffic **chỉ qua staging gateway**, quan sát response `429` và metrics; với production dùng canary/approval.
-10. Ghi change record và rollback/disable switch, không chỉnh ngưỡng production tùy hứng.
+1. Open **Cloud-native API Gateway Console → API** and select Region/API. For **External API**, choose target gateway instance or All Instances.
+2. Go to the API's **Routes** and pick a route like `POST /orders`.
+3. Select **Configure Policy → Inbound Processing → Enable Policy/Plug-in**.
+4. Add **Traffic Control**, setting Overall QPS Threshold grounded in load tests.
+5. Add **Concurrency Control**, setting Overall Concurrency Threshold from RDS/Hikari/thread budgets.
+6. For unstable dependencies, add **Circuit Breaking**: statistical window, minimum requests, slow-call RT or exception ratio, breaker duration.
+7. Configure a consistent JSON body with status `429` (or policy-appropriate code) and a clear client reason code.
+8. **Publish** to the appropriate instance/environment per Shared/Instance-scoped model; verify route binding and propagation.
+9. Send test traffic **through the staging gateway only**, observing `429` responses and metrics; use canary/approvals in production.
+10. Log a change record and rollback/disable switch; never tweak production limits ad hoc.
 
-**Internal API** có đường Console từ **Instance → target instance → API → route → Configure Policy**; UI không nhất thiết giống External API. Không bịa API IDs/domain/instance của môi trường thật.
+**Internal APIs** follow **Instance → target instance → API → route → Configure Policy**; the UI may differ from External APIs. Never fabricate real environment API IDs, domains, or instances.
 
-### 7.4. Ví dụ cấu hình dự kiến, không phải YAML import chính thức
+### 7.4. Illustrative planned configuration (not an official YAML import)
 
 ~~~yaml
-# Mô hình policy cho lab, KHÔNG phải payload CLI/API của Alibaba Cloud.
+# Lab policy model, NOT an Alibaba Cloud CLI/API payload.
 api: learning-orders
 route: POST /api/v2/orders
 gateway_policy:
@@ -423,9 +423,9 @@ observability:
   capture_latency_and_reject_reasons: true
 ~~~
 
-**Vì sao không đưa đây là policy JSON thật?** Tham số API/Console thay đổi theo version/product. Bài học nên tách **giá trị thiết kế** khỏi **schema cấu hình** và dẫn đến tài liệu chính thức khi cần thực thi.
+**Why not treat this as a real policy JSON?** Console/API parameters evolve across versions and products. Keep **design values** separate from **implementation schemas** and consult official docs when applying.
 
-### 7.5. Circuit breaking: không phải cả gateway đều mở cùng lúc
+### 7.5. Circuit breaking: nodes do not necessarily open together
 
 ~~~mermaid
 stateDiagram-v2
@@ -436,51 +436,51 @@ stateDiagram-v2
   HalfOpen --> Open: Probe fails
 ~~~
 
-MSE/Cloud-native API Gateway có những thuật toán/tham số theo sản phẩm khác nhau. Không mặc định circuit breaker là một khóa Redis chung cho toàn gateway. **Phải đo** tỉ lệ slow calls/error và minimum sample; tránh mở breaker chỉ vì 1 request lỗi khi lưu lượng thấp.
+MSE/Cloud-native API Gateway have product-specific algorithms and parameters. Do not assume a circuit breaker shares a single global Redis lock across the whole gateway. **Measure** slow-call/error ratios and minimum sample sizes so a single low-traffic error never trips the breaker.
 
-### 7.6. Vì sao 429 từ circuit breaker cần giải thích riêng?
+### 7.6. Why 429s from circuit breakers need distinct explanation
 
-Cloud-native gateway dùng **429 mặc định** cả cho traffic control, concurrency và breaker; nhưng **ngữ nghĩa ứng dụng khác**:
+Cloud-native gateway defaults to **429** across traffic control, concurrency, and circuit breaking, yet their **application semantics differ**:
 
-- `RATE_LIMITED`: client vượt tốc độ/quota, nên giảm nhịp.
-- `CONCURRENCY_LIMITED`: tài nguyên đang bận, retry theo lịch sau.
-- `CIRCUIT_OPEN`: downstream không khỏe; retry ngay không giúp.
-- `BACKEND_UNAVAILABLE`: nếu upstream tự trả 503 hoặc gateway được cấu hình 503, client cũng cần backoff/circuit.
+- `RATE_LIMITED`: caller exceeded rate/quota; slow down.
+- `CONCURRENCY_LIMITED`: resources are saturated; retry later on schedule.
+- `CIRCUIT_OPEN`: downstream is unhealthy; immediate retries won't help.
+- `BACKEND_UNAVAILABLE`: if upstream returns 503 or gateway maps to 503, callers must also back off/trip client circuits.
 
-Nếu chỉ nhìn HTTP 429, người vận hành không biết đang bị quota hay downstream unhealthy; dùng **gateway response flags, reason code, logs/metrics**.
+Looking at raw HTTP 429 alone hides whether the issue is quota abuse or an unhealthy downstream; inspect **gateway response flags, reason codes, and logs/metrics**.
 
-## 8. Traditional API Gateway và plug-ins: không lẫn cấu hình
+## 8. Traditional API Gateway and plug-ins: do not mix configurations
 
-### 8.1. Các chiều throttling chính thức
+### 8.1. Official throttling dimensions
 
-Tài liệu Traditional API Gateway **Throttling plug-in** (10/08/2026) hỗ trợ:
+Traditional API Gateway **Throttling plug-in** docs (10/08/2026) support:
 
-| Chiều | Ý nghĩa | Ví dụ |
+| Dimension | Meaning | Example |
 | --- | --- | --- |
-| **API** | Lượng calls trên một API đã bind plug-in | 5000 calls/min |
-| **APP** | Mỗi application credential gọi các APIs trong policy | 50000 calls/hour/app |
-| **User** | Tài khoản sở hữu apps, tổng traffic tất cả apps | 500000 calls/day/user |
-| **Custom parameters** | Dựa trên field/request parameter được cấu hình | Tenant/customer tier nếu identity đáng tin |
+| **API** | Calls across an API bound to the plug-in | 5000 calls/min |
+| **APP** | Per application credential calling APIs under the policy | 50000 calls/hour/app |
+| **User** | Account owning apps, aggregate across all its apps | 500000 calls/day/user |
+| **Custom parameters** | Based on configured request fields/parameters | Tenant/customer tier if identity trusted |
 
-Có thể đặt API/App/User thresholds cùng lúc, nhưng Traditional API Gateway có **quan hệ ngưỡng đặc thù**: user-level threshold không lớn hơn API-level, app-level không lớn hơn user-level (theo cùng logic/phạm vi cấu hình đã nêu). Nếu thiết kế riêng muốn tenant-plan quotas, dùng parameter-based plugin và kiểm schema/rules thay vì ép sai nghĩa App/User.
+API/App/User thresholds can be set together, though Traditional enforces **hierarchy rules**: user-level thresholds cannot exceed API-level, and app-level cannot exceed user-level (within the same configured logic/scope). For tenant-plan quotas, use parameter-based plugins and verify schema/rules instead of stretching App/User meanings.
 
-### 8.2. Token bucket vs fixed window và lỗi 429
+### 8.2. Token bucket vs fixed window and 429 codes
 
-Traditional API Gateway dùng token bucket mặc định khi rate window **SECOND**; MINUTE/HOUR/DAY dùng fixed-window theo docs. Token bucket có queue chờ token; `blockingMode: QUICK_RETURN` cho phép request **trả 429 ngay** khi hết token.
+Traditional API Gateway defaults to token bucket for **SECOND** windows; MINUTE/HOUR/DAY use fixed windows per docs. Token bucket queues waiting for tokens; `blockingMode: QUICK_RETURN` lets requests **fail fast with 429** instead of waiting.
 
-Điểm dễ mắc lỗi:
+Common pitfalls:
 
-- Đã bind **throttling plug-in** vào API thì **throttling policy** cũ trong Console **không còn hiệu lực theo cách mong đợi**; cần biết precedence/plugin overrides.
-- Tăng limit ở giao diện cũ không chắc áp dụng nếu plugin mới đang override.
-- Không tự tính mỗi App quota = mỗi tenant quota khi nhiều tenants dùng chung App credential.
-- Hạn mức của **API group/instance** cũng có thể chặn ngay cả khi API-level plugin chưa tới threshold.
-- Default **test second-level domain** có quota riêng, không dùng để benchmark production; bind **custom domain** cho API được publish.
+- Once a **throttling plug-in** is bound to an API, legacy Console **throttling policies** no longer take effect as expected; check precedence/plugin overrides.
+- Raising the old UI limit does nothing if a newer plugin overrides it.
+- Never equate App quota = tenant quota if multiple tenants share an App credential.
+- **API group/instance** caps can reject traffic before API-level plugin thresholds are reached.
+- Default **test second-level domains** carry separate low quotas and must not benchmark production; bind a **custom domain** for published APIs.
 
-### 8.3. Error codes khi bị throttling
+### 8.3. Throttling error codes
 
-Traditional API Gateway có các lỗi **HTTP 429** như:
+Traditional API Gateway emits **HTTP 429** error codes such as:
 
-| Mã ví dụ | Ý nghĩa theo Alibaba Cloud |
+| Sample code | Alibaba Cloud meaning |
 | --- | --- |
 | `T429IN` | Instance-level flow control |
 | `T429GR` | API group flow control |
@@ -489,19 +489,19 @@ Traditional API Gateway có các lỗi **HTTP 429** như:
 | `T429ID` | Default test domain quota |
 | `T429MR` | Custom throttle description |
 
-Nếu trả 429 mà load test không đạt QPS dự kiến, đọc error code/logs và biết **policy nào chặn**, không tăng tất cả các thresholds cùng lúc.
+If load tests hit 429 below expected QPS, read error codes/logs to pinpoint **which policy blocked traffic** instead of blindly raising every threshold.
 
-## 9. Fine-grained rate limiting: key-rate-limit và global quota
+## 9. Fine-grained rate limiting: key-rate-limit and global quotas
 
-### 9.1. `key-rate-limit` trong Cloud-native API Gateway
+### 9.1. `key-rate-limit` in Cloud-native API Gateway
 
-Plug-in **key-rate-limit** (09/09/2026) lấy key từ **HTTP header** hoặc **query parameter**, có rules `query_per_second/minute/hour/day` và áp trên routes/domains.
+The **key-rate-limit** plug-in (09/09/2026) extracts a key from an **HTTP header** or **query parameter**, enforcing `query_per_second/minute/hour/day` rules on routes/domains.
 
-Ví dụ tài liệu có cấu trúc:
+Documented structural example:
 
 ~~~yaml
-# Cú pháp plug-in key-rate-limit được tài liệu minh họa.
-# Chỉ dùng header này nếu một thành phần tin cậy đã xác minh và đặt giá trị.
+# Illustrative key-rate-limit plug-in syntax from docs.
+# Use this header ONLY if a trusted component verified and set its value.
 limit_by_header: x-ca-key
 limit_keys:
   - key: tenant-lab-42
@@ -510,54 +510,54 @@ limit_keys:
     query_per_minute: 100
 ~~~
 
-**Cảnh báo bảo mật:** header `x-ca-key` **không tự đáng tin**. Một client có thể tự đặt `x-ca-key: tenant-vip` để né quota nếu gateway chưa xác minh token và **overwrite/remove** header từ bên ngoài. Trên sản phẩm thực, thứ tự **authentication → identity mapping → trusted limiter key** phải được xác nhận từ plugin/policy execution order; nếu không, dùng built-in authenticated consumer context hoặc backend limiter.
+**Security warning:** header `x-ca-key` is **not inherently trustworthy**. Clients can forge `x-ca-key: tenant-vip` to evade quotas unless the gateway verifies tokens and **overwrites/strips** external headers. In real setups, verify the **authentication → identity mapping → trusted limiter key** execution order; otherwise use built-in authenticated consumer context or backend limiters.
 
-### 9.2. Global/distributed limiter khác key limiter tại một node
+### 9.2. Global/distributed limiters vs single-node key limiters
 
-Nếu có 6 gateway replicas, đặt 10 RPS trên mỗi node có thể cho aggregate tới khoảng 60 RPS với cùng key (tùy routing). Một **cluster-consistent limiter** cần shared state/coordination:
+With 6 gateway replicas, setting 10 RPS per node can permit roughly 60 RPS aggregate for the same key (routing-dependent). A **cluster-consistent limiter** needs shared state/coordination:
 
-- Redis/Tair token bucket hoặc atomic counter có key theo verified tenant.
-- Centralized rate limit service (cần availability/timeout/circuit policy riêng).
-- Gateway plugin hỗ trợ Redis-based distributed coordination theo tài liệu.
+- Redis/Tair token buckets or atomic counters keyed by verified tenant.
+- Centralized rate-limit service (needs its own availability/timeout/circuit policies).
+- Gateway plugins supporting Redis-backed distributed coordination per docs.
 
-Trang **Throttling plug-ins** (09/2026) liệt kê **`cluster-key-rate-limit`**: dựa trên Redis, tạo cluster-level throttling across multiple **Higress Gateway instances**. Đây **không phải** lời hứa một plugin “cắm là chạy” trên mọi edition, hoặc hệ thống quota chính xác tuyệt đối nếu Redis/network partition đang lỗi. Kiểm version/plugin dependencies, Redis cluster, policy fail-open/fail-closed và HA.
+**Throttling plug-ins** (09/2026) lists **`cluster-key-rate-limit`**: Redis-backed cluster-level throttling across multiple **Higress Gateway instances**. This is **not** a guarantee of plug-and-play availability on every edition or exact global quotas during Redis/network partitions. Verify version/plugin dependencies, Redis clustering, fail-open/fail-closed behavior, and HA.
 
-### 9.3. Fail-open hay fail-closed khi limiter store chết?
+### 9.3. Fail-open vs fail-closed when the limiter store fails
 
-| Loại endpoint | Khi Redis/global limiter unavailable | Vì sao |
+| Endpoint type | When Redis/global limiter is unavailable | Why |
 | --- | --- | --- |
-| Public course catalog | Có thể **fail-open có backstop QPS global/local** | Giữ read availability, chấp nhận một phần rủi ro |
-| Login/password reset | **Fail-closed hoặc strict fallback** | Không mở cửa brute force khi limiter chết |
-| Payment/order submission | Chọn theo policy + business idempotency, thường **bounded fail-closed** nếu không bảo vệ capacity | Tránh vượt DB/payment quotas và duplicate |
-| Health/metrics endpoints private | Thường tách policy và mạng riêng | Không để public limiter làm hỏng liveness |
-| Internal queue consumers | Concurrency/backpressure riêng | Không phụ thuộc IP throttling |
+| Public course catalog | Can **fail-open with global/local QPS backstop** | Preserves read availability with bounded risk |
+| Login/password reset | **Fail-closed or strict fallback** | Never open doors to brute force when limiter dies |
+| Payment/order submission | Policy + idempotency dependent, often **bounded fail-closed** if capacity unprotected | Avoid exceeding DB/payment quotas and duplicates |
+| Private health/metrics endpoints | Separate policies and private networks | Prevent public limiters from breaking liveness |
+| Internal queue consumers | Dedicated concurrency/backpressure | Independent of IP throttling |
 
-Không có lựa chọn fail-open/fail-closed đúng cho mọi API. Cần **document threat model, data integrity và availability SLO**. Nếu fail-closed, đo “limiter dependency outage” riêng với “client thực sự vượt quota”.
+Neither fail-open nor fail-closed fits every API. **Document the threat model, data integrity, and availability SLOs.** Under fail-closed, distinguish "limiter dependency outage" from "client genuinely exceeded quota."
 
-### 9.4. Cardinality và quota-key explosion
+### 9.4. Cardinality and quota-key explosion
 
-Nếu limiter tạo một key Redis cho mọi token/JWT, user-agent hoặc query parameter tùy ý, attacker có thể tạo hàng triệu keys và gây RAM/cache eviction. Giới hạn các dimensions bằng **verified identity, key normalization, TTL hợp lý và max-cardinality budget**, đồng thời tránh log raw tokens. Với anonymous clients, nên kết hợp IP reputation/WAF và coarse global rate cap.
+If a limiter creates a Redis key per arbitrary token/JWT, user-agent, or query param, attackers can generate millions of keys and trigger RAM/cache evictions. Bound dimensions via **verified identities, key normalization, sensible TTLs, and max-cardinality budgets**, never logging raw tokens. For anonymous callers, combine IP reputation/WAF with coarse global rate caps.
 
-## 10. HTTP response contract: 429, 503, Retry-After và client retry
+## 10. HTTP response contract: 429, 503, Retry-After, and client retries
 
-### 10.1. Khi nào dùng mã nào?
+### 10.1. Which status code when?
 
-| HTTP | Ý nghĩa phổ biến | Client nên làm gì |
+| HTTP | Common meaning | What clients should do |
 | --- | --- | --- |
-| **200/201** | Request thành công theo API contract | Không retry cùng action nếu side effect đã hoàn tất |
-| **202 Accepted** | Ý định xử lý bất đồng bộ đã được nhận bền vững | Dùng job/status endpoint hoặc callback; không submit trùng |
-| **400** | Payload malformed/validation | Sửa request, không retry mù |
-| **401/403** | Chưa xác thực/không được phép | Sửa credentials/permissions, không retry vòng lặp |
-| **409 Conflict** | Trùng idempotency key với payload khác hoặc state conflict | Đối chiếu state và key |
-| **422** | Business validation không thể xử lý | Không retry trừ khi state thay đổi |
-| **429 Too Many Requests** | Throttling/quota/concurrency bị vượt | Tôn trọng `Retry-After`/backoff, giảm concurrency |
-| **502** | Proxy/gateway nhận upstream response không hợp lệ | Tùy lỗi và method, retry có kiểm soát |
-| **503 Service Unavailable** | Backend/gateway quá tải, tạm không phục vụ | Giảm tải, retry có backoff khi idempotent |
-| **504 Gateway Timeout** | Gateway chờ upstream quá lâu | Kết quả **có thể không xác định** đối với POST; query trạng thái trước retry |
+| **200/201** | Request succeeded per API contract | Do not retry same action if side effects completed |
+| **202 Accepted** | Asynchronous processing intent durably accepted | Poll job/status endpoint or await callback; do not resubmit |
+| **400** | Malformed payload/validation | Fix request; never retry blindly |
+| **401/403** | Unauthenticated/unauthorized | Fix credentials/permissions; no retry loops |
+| **409 Conflict** | Reused idempotency key with different payload or state conflict | Reconcile state and key |
+| **422** | Unprocessable business validation | Do not retry unless state changes |
+| **429 Too Many Requests** | Throttling/quota/concurrency exceeded | Honor `Retry-After`/backoff, lower concurrency |
+| **502** | Proxy/gateway received invalid upstream response | Controlled retry depending on error and method |
+| **503 Service Unavailable** | Backend/gateway overloaded, temporarily unavailable | Back off, retry only if idempotent |
+| **504 Gateway Timeout** | Gateway waited too long for upstream | Outcome **may be uncertain** for POST; query status before retrying |
 
-**Không khẳng định mọi throttle Alibaba Cloud đều trả 429**: Cloud-native API Gateway policy mặc định 429, Traditional throttle thường 429, nhưng tài liệu WAF (10/2026) nêu **ALB rate limiting trả 503 mặc định**. WAF có hành động/codes riêng theo protection rule. Vì vậy SDK phải phân biệt **status, response body, source/gateway logs**.
+**Never assume every Alibaba Cloud throttle returns 429**: Cloud-native API Gateway policies default to 429 and Traditional throttles usually return 429, yet WAF docs (10/2026) state **ALB rate limiting returns 503 by default**. WAF returns action/rule-specific codes. SDKs must inspect **status, response body, and gateway/source logs**.
 
-### 10.2. Một response 429 thân thiện và có thể tự phục hồi
+### 10.2. A friendly, self-healing 429 response
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -576,11 +576,11 @@ X-Request-Id: req-lab-86d2
 }
 ~~~
 
-Đây là **hợp đồng response ứng dụng đề xuất**, không phải format JSON Alibaba Cloud tự trả mặc định. `Retry-After` nhận số giây hoặc HTTP-date theo chuẩn HTTP; đừng phát giá trị quá thấp nếu service không thực sự có khả năng phục hồi sau 3 giây. Với concurrency saturation, có thể không biết chính xác khi nào slot rảnh; đưa backoff khuyến nghị bảo thủ.
+This is a **proposed application response contract**, not Alibaba Cloud's default built-in JSON format. `Retry-After` accepts integer seconds or an HTTP-date per HTTP specs; never emit an overly short delay if recovery takes longer than 3 seconds. For concurrency saturation, where exact slot release times are unknown, suggest conservative backoff.
 
-### 10.3. Retry-After, deadline và exponential backoff with jitter
+### 10.3. Retry-After, deadlines, and exponential backoff with jitter
 
-Ví dụ pseudo-code của client:
+Client pseudocode example:
 
 ~~~text
 send(request, deadline, idempotencyKey):
@@ -605,21 +605,21 @@ send(request, deadline, idempotencyKey):
   return RETRY_LATER_WITH_SAME_IDEMPOTENCY_KEY
 ~~~
 
-**Yêu cầu quan trọng:** client retry một `POST /orders` chỉ khi server hỗ trợ idempotency key hoặc có cơ chế đọc trạng thái an toàn. Nếu timeout xảy ra sau khi RDS đã commit order, retry với key mới có thể tạo **đơn hàng hoặc thanh toán trùng**.
+**Critical rule:** clients may retry `POST /orders` only when the server supports idempotency keys or a safe status-lookup mechanism. If a timeout occurs after RDS commits the order, retrying with a new key creates **duplicate orders or charges**.
 
-### 10.4. Retry amplification phá hệ thống như thế nào?
+### 10.4. How retry amplification breaks systems
 
-Giả sử 1.000 clients mỗi client thực hiện 1 request. Backend tạm lỗi, **3 tầng** (client, gateway, service) mỗi tầng cho phép **3 attempts tổng cộng (gồm lần thử đầu tiên)** ⇒ trong kịch bản xấu có thể tạo **3×3×3 = 27 attempts** downstream cho một yêu cầu logic. Nếu mỗi tầng cấu hình **3 retries sau lần đầu** (tức **4 attempts**), cận trên có thể là **4×4×4 = 64 attempts**. Retry lồng nhiều tầng làm service vốn đã quá tải càng sập.
+Suppose 1,000 clients each issue 1 request. The backend hits a transient blip, and **3 layers** (client, gateway, service) each allow **3 total attempts (including the initial try)** ⇒ worst case generates **3×3×3 = 27 downstream attempts** for one logical request. If each layer configures **3 retries after the first try** (**4 attempts**), the upper bound reaches **4×4×4 = 64 attempts**. Multi-layer retries push already strained services into full outage.
 
-Giải pháp: **một tầng làm chủ retries**, bounded attempts/deadline, backoff + jitter, retry budget và circuit breaker. Gateway **retry policy** phải xem đặc biệt với POST non-idempotent: Cloud-native API Gateway hỗ trợ retry theo `5xx/reset/connect-failure/refused-stream` nhưng nếu đã ghi RDS mà response mất, gateway replay có thể gây duplicate.
+Solution: **designate one retry owner**, enforce bounded attempts/deadlines, backoff + jitter, retry budgets, and circuit breakers. Gateway **retry policies** require extra caution on non-idempotent POSTs: Cloud-native API Gateway retries on `5xx/reset/connect-failure/refused-stream`, which can replay an already-committed RDS write if the response was lost.
 
-### 10.5. Response code là contract versioning
+### 10.5. Response codes as contract versioning
 
-Nếu v1 luôn trả 200 nhưng v2 dùng 202 và trạng thái hoàn thành bất đồng bộ, đây có thể là **breaking behavioral change**, cần contract test/client migration. Tương tự, bắt đầu phát `429` khi trước đây client được gọi không giới hạn là **operational contract change**: phải document quota và retry behavior, không áp đột ngột trên đối tác lớn mà không thông báo.
+If v1 always returned 200 while v2 returns 202 with asynchronous completion, that can be a **breaking behavioral change**, requiring contract tests and client migration. Similarly, starting to emit `429` where callers previously had unlimited access is an **operational contract change**: document quotas and retry behavior rather than springing limits abruptly on major partners.
 
-## 11. Bảo vệ backend trong Spring Boot: rate limit không phải lớp cuối
+## 11. Backend protection in Spring Boot: rate limits are not the last line
 
-### 11.1. Hệ thống quá tải thường bắt đầu từ dependency chậm
+### 11.1. Overload usually starts at a slow dependency
 
 ~~~mermaid
 flowchart TD
@@ -634,22 +634,22 @@ flowchart TD
   CB -.-> APP
 ~~~
 
-Một ví dụ: gateway cho 200 RPS tới 4 Spring Boot pods; mỗi pod có 30 database connections, tổng **120 connections** có thể vượt phần connections hữu dụng của RDS (sau khi trừ admin/batch/replicas), nhất là khi thêm HPA pods. Nếu request SQL chậm, thread/executor và connection pool sẽ xếp hàng; cuối cùng **timeouts gây retries**, tạo vòng lặp tự khuếch đại.
+Example: gateway admits 200 RPS to 4 Spring Boot pods; each pod holds 30 DB connections—**120 total connections** can exceed usable RDS capacity (net of admin/batch/replicas), especially as HPA scales pods. If SQL queries stall, threads and connection pools queue up; **timeouts trigger retries**, creating a self-reinforcing spiral.
 
-Các lớp phòng thủ cần đồng thời:
+Defense layers needed simultaneously:
 
-1. **Rate limit** kiểm soát tốc độ đến.
-2. **Concurrency/bulkhead** kiểm soát số công việc đang chạy.
-3. **Bounded queue** không để pending requests vô hạn.
-4. **Timeout/deadline** giải phóng tài nguyên khi mất khả năng hoàn tất.
-5. **Circuit breaker** từ chối sớm khi dependency đang lỗi hoặc chậm.
-6. **Backoff + retry budget** không tạo retry storm.
-7. **Cache/async queue** chuyển tải workload có thể cache hoặc eventual.
-8. **Idempotency** chống double-write khi client/gateway retry POST.
+1. **Rate limits** control arrival velocity.
+2. **Concurrency/bulkheads** cap active work in progress.
+3. **Bounded queues** reject unbounded pending request growth.
+4. **Timeouts/deadlines** release resources when work cannot finish.
+5. **Circuit breakers** fail fast when dependencies degrade or error out.
+6. **Backoff + retry budgets** prevent retry storms.
+7. **Caches/async queues** offload cacheable or eventual workloads.
+8. **Idempotency** prevents double writes on client/gateway POST retries.
 
-### 11.2. Ví dụ filter chặn đồng thời trong Spring Boot 3 — minh họa
+### 11.2. Illustrative Spring Boot 3 concurrency filter
 
-Đoạn sau đặt **40 in-flight requests `POST /api/v2/orders` trên *mỗi JVM***. Nó không phải distributed limiter và chỉ phù hợp request **synchronous servlet**; với async/streaming cần giữ slot đến khi kết thúc async lifecycle hoặc dùng limiter trong service với release đúng thời điểm.
+The snippet caps **`POST /api/v2/orders` at 40 in-flight requests *per JVM***. It is not a distributed limiter and fits **synchronous servlet** requests only; for async/streaming, hold slots until async completion or enforce limits at the service layer with proper release hooks.
 
 ~~~java
 import java.io.IOException;
@@ -665,7 +665,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 @Component
 public class OrderConcurrencyFilter extends OncePerRequestFilter {
-    // Một JVM/pod, không phải toàn ACK cluster.
+    // Per JVM/pod, NOT across the entire ACK cluster.
     private final Semaphore slots = new Semaphore(40, true);
 
     @Override
@@ -686,7 +686,7 @@ public class OrderConcurrencyFilter extends OncePerRequestFilter {
             response.setStatus(429);
             response.setCharacterEncoding("UTF-8");
             response.setContentType("application/problem+json");
-            response.setHeader("Retry-After", "2"); // Lab hint, tune theo SLO.
+            response.setHeader("Retry-After", "2"); // Lab hint, tune per SLO.
             response.getWriter().write(
                 "{\"title\":\"Concurrency limit exceeded\","
               + "\"status\":429,\"code\":\"CONCURRENCY_LIMITED\"}"
@@ -703,32 +703,32 @@ public class OrderConcurrencyFilter extends OncePerRequestFilter {
 }
 ~~~
 
-**Cảnh báo quan trọng:**
+**Important caveats:**
 
-- Giá trị 40 là ví dụ; pool database, số pods, transaction duration và gọi downstream quyết định giới hạn thực.
-- Filter này **không chạy trong reactive WebFlux** theo cùng semantics; với Reactor dùng semaphore/bulkhead **nonblocking** ở publisher lifecycle.
-- Servlet async dispatch có thể khiến filter trả slot trước khi xử lý hoàn tất; cần `AsyncListener`/service-level bulkhead khi hỗ trợ async.
-- Per-pod limiter khiến global capacity tăng khi HPA scale từ 4→8 pods; nếu RDS vẫn có số connections hữu hạn, tổng load có thể vượt backend.
-- Filter không thay gateway auth/tenant quotas hoặc bảo vệ login brute force.
-- Thứ tự áp policy và Spring Security filter chain cần kiểm để endpoint auth không bị vô tình bypass.
+- 40 is illustrative; DB pools, pod counts, transaction durations, and downstream calls dictate the true cap.
+- This filter **does not work with reactive WebFlux** semantics; with Reactor use **nonblocking** semaphores/bulkheads tied to publisher lifecycles.
+- Servlet async dispatch can release the filter slot early before work finishes; use `AsyncListener`/service-level bulkheads for async flows.
+- Per-pod limiters scale global concurrency up when HPA scales 4→8 pods; with fixed RDS connections, aggregate load can still overwhelm the DB.
+- This filter does not replace gateway auth/tenant quotas or login brute-force protection.
+- Verify filter ordering against Spring Security's filter chain so auth checks are never bypassed.
 
-### 11.3. Concurrency cho dependency nặng nên đặt ở đúng chỗ
+### 11.3. Isolate concurrency per heavy dependency
 
-Nếu `GET /courses` dùng Tair cache còn `POST /orders` dùng RDS, không nên dùng **một Semaphore global duy nhất** để một export report chiếm toàn bộ worker slots của login/order.
+If `GET /courses` reads Tair cache while `POST /orders` writes RDS, never share a **single global Semaphore** where slow report exports starve login and checkout slots.
 
-**Bulkhead theo dependency**:
+**Dependency bulkheads**:
 
-| Resource | Bulkhead riêng | Metric |
+| Resource | Dedicated bulkhead | Metric |
 | --- | --- | --- |
-| RDS transaction write | Max active DB flows, connection pool capacity | Hikari active/pending/acquire time |
-| External payment provider | Max concurrent HTTP calls và timeout | Provider p95/error rate |
+| RDS write transactions | Max active DB flows, connection pool cap | Hikari active/pending/acquire time |
+| External payment provider | Max concurrent HTTP calls and timeouts | Provider p95/error rate |
 | PDF/report generation | Dedicated executor/SMQ queue | Queue depth/oldest age |
 | Course catalog cache | Redis concurrent ops/connection pool | Cache hit ratio, latency |
-| Search service | Search request slots và query complexity caps | Search p95, rejected queries |
+| Search service | Search request slots and query complexity caps | Search p95, rejected queries |
 
-Tư duy giống khoang kín trên tàu: search backend lỗi không nên chặn toàn bộ giao dịch payment.
+Think of watertight ship compartments: a degraded search backend should never sink payment processing.
 
-### 11.4. Deadline propagation và timeout budgets
+### 11.4. Deadline propagation and timeout budgets
 
 ~~~text
 Client request deadline: 2000 ms
@@ -740,13 +740,13 @@ Client request deadline: 2000 ms
   Reserve/variance:        ~400 ms
 ~~~
 
-**Đây là budget minh họa**, không phải tổng latency thực của một sản phẩm. Khi một dependency đã dùng hết deadline, không nên tiếp tục gọi downstream rồi chờ client timeout từ trước. Truyền deadline/context qua gateway → service → database/HTTP client; cân nhắc cancel operations khi thực sự an toàn.
+**This budget is illustrative**, not real product latency totals. Once a dependency consumes the remaining deadline, stop issuing further downstream calls when the client has already timed out. Propagate deadlines/context across gateway → service → database/HTTP clients; cancel in-flight work where safe.
 
-**Timeout ≠ hủy giao dịch thành công.** Nếu payment provider/RDS đã commit nhưng response không quay về, client có **unknown outcome**, phải query operation status hoặc retry với **stable idempotency key**, không tạo payment mới.
+**Timeout ≠ cancelled transaction.** If the payment provider/RDS committed before the response vanished, the client faces an **unknown outcome** and must query operation status or retry with a **stable idempotency key**, never initiate a fresh payment.
 
-### 11.5. Bounded queue và async 202
+### 11.5. Bounded queues and async 202
 
-Một thao tác report/export dài có thể chuyển sang workflow bất đồng bộ:
+Long report/export jobs belong in an asynchronous workflow:
 
 ~~~mermaid
 sequenceDiagram
@@ -768,28 +768,28 @@ sequenceDiagram
   A-->>C: RUNNING / COMPLETED / FAILED
 ~~~
 
-**Chỉ trả 202 sau khi ý định đã được lưu bền vững** (DB job+outbox hoặc queue ACK theo thiết kế). Nếu API trả 202 ngay khi request còn trong in-memory queue, process chết có thể làm mất job. **Queue vẫn cần bounded capacity, DLQ, consumer lag alerts và idempotent worker**; nếu backlog vượt khả năng thì gateway/API cần trả 429/503 thay vì nhận công việc không thể đáp ứng.
+**Return 202 only after intent is durably persisted** (DB job+outbox or confirmed queue ACK per design). Returning 202 while the job sits only in an in-memory queue loses work if the Pod crashes. **Queues still require bounded capacity, DLQs, consumer lag alerts, and idempotent workers**; when backlogs exceed capacity, gateway/API must return 429/503 rather than accepting unfulfillable promises.
 
-## 12. Idempotency cho POST: chống nhân đôi khi gateway/client retry
+## 12. Idempotency for POST: preventing duplicates on gateway/client retries
 
-### 12.1. Tại sao rate limit và retry liên quan trực tiếp tới dữ liệu?
+### 12.1. Why rate limits and retries directly affect data integrity
 
-Giả sử client gọi `POST /orders`, RDS commit thành công nhưng response bị mất do gateway timeout. Client nhận 504 rồi retry, tạo **hai đơn hàng/charges** nếu API không có dedupe. Thêm rate limit không loại bỏ rủi ro — nó có thể **làm timeout/retry xảy ra nhiều hơn** khi hệ thống bận.
+Suppose a client calls `POST /orders`, RDS commits, and the response is lost in a gateway timeout. The client sees 504 and retries—creating **two orders/charges** without deduplication. Adding rate limits does not remove this risk—it can actually **make timeouts/retries more frequent** under busy traffic.
 
-**Thiết kế cần:**
+**Design requirements:**
 
-- Client gửi **`Idempotency-Key`** duy nhất cho một **lần thực hiện nghiệp vụ logic**, giữ nguyên key khi retry.
-- Backend scope key theo **tenant/user/endpoint**, không cho key của tenant A trả dữ liệu tenant B.
-- Lưu **request fingerprint** để cùng key nhưng payload khác phải bị từ chối (409/422 theo contract), không trả kết quả cũ sai.
-- Ghi **order + key state + outbox event** trong một transaction RDS hoặc triển khai protocol atomic tương đương.
-- Request duplicate đang xử lý phải trả **IN_PROGRESS**/409/202 có status URL, **không chạy song song**.
-- Request duplicate đã thành công trả kết quả/canonical order status, không tạo order mới.
-- Retention của key phải đủ so với retry period/business correctness, không chỉ cache TTL 30 giây.
+- Client sends a unique **`Idempotency-Key`** per **logical business operation**, keeping the same key across retries.
+- Backend scopes keys by **tenant/user/endpoint** so tenant A's key never exposes tenant B's data.
+- Store a **request fingerprint** so reusing a key with a different payload is rejected (409/422 per contract) rather than returning a stale mismatched result.
+- Persist **order + key state + outbox event** inside one RDS transaction or equivalent atomic protocol.
+- Concurrent duplicate in-flight requests return **IN_PROGRESS**/409/202 with a status URL, **never executing concurrently**.
+- Completed duplicates return the stored result/canonical order status without creating a new order.
+- Key retention must cover the full retry window and business correctness horizon, not a 30-second cache TTL.
 
-### 12.2. Schema SQL minh họa
+### 12.2. Illustrative SQL schema
 
 ~~~sql
--- CHỈ trên DB lab được phê duyệt, MySQL 8.x.
+-- Approved lab DB ONLY, MySQL 8.x.
 CREATE TABLE api_idempotency (
   tenant_id VARCHAR(64) NOT NULL,
   operation VARCHAR(80) NOT NULL,
@@ -810,11 +810,11 @@ CREATE TABLE api_orders (
 ) ENGINE=InnoDB;
 ~~~
 
-Ứng dụng dùng **unique constraint** để chặn hai requests cùng key cạnh tranh; tùy SQL driver thực thi `INSERT`/`SELECT ... FOR UPDATE` trong transaction, kiểm hash, và **commit order + idempotency DONE** atomically. Nếu có event, thêm outbox row trong chính transaction đó.
+The app relies on **unique constraints** to block two concurrent requests racing with the same key; execute `INSERT`/`SELECT ... FOR UPDATE` inside a transaction per SQL driver semantics, verify the hash, and **commit order + idempotency DONE** atomically. Append outbox rows inside the same transaction when emitting events.
 
-**Không** lấy `SELECT EXISTS` rồi `INSERT` mà không unique constraint và nghĩ sẽ chống race; hai requests có thể cùng thấy "chưa có key". **Không** giữ DB transaction mở trong lúc chờ API payment provider nếu không có cơ chế/compensation rõ, vì lock/connection pressure tăng.
+**Never** run `SELECT EXISTS` followed by `INSERT` without a unique constraint expecting race safety; two concurrent threads can both see "not found." **Never** hold a DB transaction open while calling an external payment API without clear compensation/locks, as that ties up locks and connections.
 
-### 12.3. Response khi retry cùng idempotency key
+### 12.3. Response when retrying with the same idempotency key
 
 ~~~http
 POST /api/v2/orders HTTP/1.1
@@ -826,7 +826,7 @@ Content-Type: application/json
 {"courseId":"course-1001"}
 ~~~
 
-Nếu request đã hoàn tất trước đó:
+If the request already completed earlier:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -835,167 +835,167 @@ Content-Type: application/json
 {"orderId":"order-lab-1001","status":"CREATED","duplicate":true}
 ~~~
 
-**Đây là API contract do ứng dụng định nghĩa**, không phải gateway tự thêm `duplicate:true`. Nếu payment chưa xác định kết quả, chỉ trả trạng thái thật; không lấy một 200 giả để che lỗi duplicate. Backend phải bảo đảm authorization khi tra lại order.
+**This is an application-defined API contract**; the gateway does not inject `duplicate:true` automatically. If payment outcome remains unknown, return true status rather than masking ambiguity with a fake 200. Backends must still enforce authorization when returning existing order state.
 
-### 12.4. Gateway retry policy phải phù hợp idempotency
+### 12.4. Gateway retry policies must align with idempotency
 
-Cloud-native API Gateway hỗ trợ retry một số lỗi `5xx/reset/connect-failure/refused-stream`. Với GET idempotent, có thể cân nhắc bounded retry. Với POST tạo order, chỉ bật retry nếu **API contract có idempotency key**, thời hạn request đủ và action không gây side effects khó đảo ngược. Nếu không, **đặt Retry Times = 0** cho route POST và để application/client theo dõi operation ID an toàn. **Không chỉ gạt Disable** rồi mặc định retries bằng 0: tài liệu Cloud-native API Gateway về retry policy nêu rằng khi vô hiệu hóa policy, gateway có thể dùng **default retry config (mặc định 2 retries)**; vì vậy phải kiểm tra hành vi thực trên phiên bản đang dùng.
+Cloud-native API Gateway supports retrying select `5xx/reset/connect-failure/refused-stream` errors. For idempotent GETs, bounded retries work well. For `POST` order creation, enable retries only when the **API contract enforces idempotency keys**, deadlines permit, and actions have reversible side effects. Otherwise **set `Retry Times = 0`** on POST routes and let applications/clients reconcile safely via operation IDs. **Never just toggle Disable** assuming retries become zero: Cloud-native API Gateway retry docs warn that disabling the policy can fall back to **default retry config (default 2 retries)**; always verify effective behavior on your version.
 
-## 13. WAF, ALB, MSE và ACK: chọn đúng tầng chống quá tải
+## 13. WAF, ALB, MSE, and ACK: picking the right overload-protection layer
 
-### 13.1. WAF 3.0 và ALB: chống tấn công khác quota của tenant
+### 13.1. WAF 3.0 and ALB: attack mitigation vs tenant quotas
 
-Tài liệu **WAF HTTP flood protection** (12/10/2026) phân biệt:
+**WAF HTTP flood protection** docs (12/10/2026) distinguish:
 
-- **ALB request-rate limiting:** thường dựa trên QPS global/per source IP; **trả HTTP 503 mặc định** khi vượt và không kiểm sâu nội dung request.
-- **WAF:** kiểm request URL/path, headers, parameters, behavior/bot patterns; hỗ trợ rate limiting **custom rules** và actions theo edition/billing.
-- **WAF không tự chặn mọi request tần suất cao** nếu bạn chưa cấu hình quy tắc phù hợp; cần biết HTTP flood template, custom rules và detector.
-- Nếu WAF đứng sau một proxy/CDN, phải chỉ rõ **upstream proxy trusted** để giải real client IP đúng; không tin toàn bộ XFF.
-- WAF có thể trả status khác 429 tùy action; log phải cho biết rule ID/reason.
+- **ALB request-rate limiting:** typically global/per-source-IP QPS; **returns HTTP 503 by default** when exceeded and does not inspect deep request semantics.
+- **WAF:** inspects URL/paths, headers, parameters, and bot/behavioral patterns; supports custom rate-limiting rules and actions per edition/billing.
+- **WAF does not automatically block high-rate traffic** unless appropriate rules are configured; understand HTTP flood templates, custom rules, and detectors.
+- Behind proxies/CDNs, declare **trusted upstream proxies** to extract real client IPs reliably instead of trusting arbitrary XFF headers.
+- WAF can return codes other than 429 depending on action; logs must identify rule IDs and reasons.
 
-**Không dùng WAF như business tenant quota engine**; quota người học trả phí gắn với identity/account ở gateway/backend, WAF bổ sung lớp security IP/bot.
+**Never use WAF as a business tenant quota engine**; paid student/partner quotas bind to verified identities/accounts at the gateway/backend, while WAF adds edge IP/bot security.
 
-### 13.2. MSE Microservices Governance: bảo vệ service-to-service
+### 13.2. MSE Microservices Governance: service-to-service protection
 
-Tài liệu **MSE Traffic protection** (16/06/2026) mô tả:
+**MSE Traffic protection** docs (16/06/2026) describe:
 
-- **Throttling rule** theo QPS cho application/service.
-- **Isolation rule** giới hạn concurrent threads/interfaces để bảo vệ service.
-- **Circuit breaking rule** cho dependency có slow/error rate.
-- **Hot parameter throttling** cho những request keys tạo hotspot.
-- Canary/gray routing và cơ chế traffic tagging theo hệ sinh thái MSE.
+- **Throttling rules** by QPS for applications/services.
+- **Isolation rules** capping concurrent threads/interfaces to shield services.
+- **Circuit breaking rules** for slow/error-prone dependencies.
+- **Hot parameter throttling** for request keys creating hotspots.
+- Canary/gray routing and traffic tagging within MSE.
 
-Ví dụ service `course-api` có route gateway global 300 QPS nhưng gọi `pricing-service` (RPC) đang lỗi. **Gateway route cap không tự giới hạn các internal retries RPC**. MSE/service-level isolation và circuit breaker có thể hạn chế tác động, kết hợp Spring Boot timeout/bulkhead.
+Suppose `course-api` has a 300 QPS gateway route cap while calling a failing `pricing-service` (RPC). **Gateway route caps do not automatically throttle internal RPC retry loops.** MSE/service-level isolation and circuit breakers, paired with Spring Boot timeouts/bulkheads, contain internal blasts.
 
-### 13.3. ALB/ACK HPA scaling không thay admission control
+### 13.3. ALB/ACK HPA scaling does not replace admission control
 
-Nếu HPA tăng số pods, năng lực CPU tăng, nhưng RDS vẫn giữ cùng max connections/IOPS. Cần:
+When HPA adds Pods, CPU grows, yet RDS keeps the same max connections and IOPS. Ensure:
 
-- Autoscale trên metrics phản ánh bottleneck (CPU, concurrency, custom queues), không chỉ pods count.
-- Scale-down có **connection draining** và graceful shutdown để tránh 502/504.
-- Xác định **pod readiness** khi RDS dependency unavailable, không để liveness probe giết toàn bộ pods vì một DB hiccup.
-- Giới hạn mỗi pod HikariCP pool phù hợp tổng pods.
-- Có **load shedding** ngay khi queue full/pool wait vượt threshold.
-- Kiểm overhead của mỗi gateway replica và route-local policy khi scale.
+- Autoscale on metrics reflecting real bottlenecks (CPU, concurrency, custom queues), not pod counts alone.
+- Scale-down uses **connection draining** and graceful shutdown to prevent 502/504s.
+- Tune **pod readiness** carefully for RDS outages without letting liveness probes kill all Pods during transient DB blips.
+- Size per-pod HikariCP pools relative to total max pods.
+- Implement **load shedding** immediately when queues fill or pool waits breach thresholds.
+- Account for per-replica overhead and route-local policies when scaling gateways.
 
-**Mục tiêu:** tăng capacity khi có điều kiện, nhưng reject request dư có kiểm soát trước khi backend mất ổn định.
+**Goal:** scale capacity where viable, and shed excess load gracefully before backends destabilize.
 
-### 13.4. Kiến trúc hợp lý theo quy mô
+### 13.4. Appropriate architectures by scale
 
-| Quy mô/mục đích | Kiến trúc gợi ý | Không nên làm |
+| Scale / Purpose | Recommended architecture | What NOT to do |
 | --- | --- | --- |
-| Lab Spring Boot nhỏ | Cloud-native API Gateway → 1 backend lab | Dựng đủ WAF+ALB+3 gateways để thử 429 |
-| API public có bot risk | WAF (rule) → gateway auth/limit → ACK services | Dùng IP limiter duy nhất chống abuse |
-| Private microservices | MSE/service governance + app bulkheads | Public endpoint cho service nội bộ |
-| B2B multi-tenant | Gateway app/consumer auth + verified tenant quotas + backend limits | Tin `X-Tenant-ID` do client tự đặt |
-| Compute-heavy export | Gateway concurrency limit → ApsaraMQ/worker | Giữ HTTP request 10 phút và queue không giới hạn |
-| Payment/order | Gateway QPS/concurrency → app idempotent TX + outbox | Gateway tự retry POST không có idempotency |
-| AI inference API | Nếu có AI Gateway hỗ trợ token-based quotas | Chỉ đếm requests khi mỗi request có token cost rất khác nhau |
+| Small Spring Boot lab | Cloud-native API Gateway → 1 lab backend | Deploying WAF+ALB+3 gateways just to test 429 |
+| Public API with bot risk | WAF (rules) → gateway auth/limits → ACK services | Relying solely on IP limits against abuse |
+| Private microservices | MSE/service governance + app bulkheads | Exposing public endpoints for internal services |
+| B2B multi-tenant | Gateway app/consumer auth + verified tenant quotas + backend limits | Trusting client-supplied `X-Tenant-ID` |
+| Compute-heavy exports | Gateway concurrency limit → ApsaraMQ/worker | Holding HTTP open 10 minutes with unbounded queues |
+| Payments/orders | Gateway QPS/concurrency → app idempotent TX + outbox | Gateway auto-retrying non-idempotent POST |
+| AI inference API | AI Gateway supporting token-based quotas when needed | Counting requests alone when token costs vary wildly |
 
-**AI Gateway** là nhánh chuyên dụng trong API Gateway: tài liệu 20/08/2026 mô tả quota **request count, concurrency, token consumption** theo consumer/header/IP/model. Đây là lựa chọn cho AI/LLM endpoints, không bắt mọi REST API khóa học dùng AI token quotas.
+**AI Gateway** is a specialized branch of API Gateway: 20/08/2026 docs describe quotas across **request count, concurrency, and token consumption** by consumer/header/IP/model. Choose it for AI/LLM endpoints rather than forcing AI token quotas onto ordinary course CRUD REST APIs.
 
-## 14. Monitoring và error budget: ngưỡng được chọn bằng dữ liệu
+## 14. Monitoring and error budgets: data-driven thresholds
 
-### 14.1. Dashboard liên kết gateway và backend
+### 14.1. Dashboards linking gateway and backend
 
-| Lớp | Metric cần đo | Câu hỏi |
+| Layer | Metrics to capture | Question answered |
 | --- | --- | --- |
-| **Gateway inbound** | RPS/QPS, PV/UV, request size, route/version | Traffic tăng do đâu? |
-| **Gateway reject** | `429`, `RL` response flag, limiter reason, circuit-open | Từ chối chủ động hay cấu hình sai? |
-| **Gateway/backend status** | Gateway status vs upstream status 4xx/5xx | Lỗi do WAF/gateway hay service? |
-| **Latency** | Gateway RT p50/p95/p99, upstream p95 | Chậm ở proxy hay app/dependency? |
-| **Circuit** | Open/half-open/closed count, slow call/error ratio | Có dependency đang lỗi kéo dài không? |
-| **Gateway resources** | CPU/memory, nodes/instance, network bytes | Gateway tự saturation hay không? |
-| **Backend app** | Pod CPU/memory, thread pool, executor queue, HPA | Có đủ CPU và request slots? |
-| **RDS** | Hikari active/pending, DB connections, QPS, IOPS, lock wait | Có DB bottleneck? |
-| **Redis/Tair** | Cache hit ratio, latency, evictions | Cache bị bypass hoặc thundering herd? |
-| **MQ/outbox** | Queue depth, oldest age, DLQ, worker throughput | Async backlog có vượt SLA? |
-| **Business** | Order created once, enrollments, payment success | Đạt outcome nghiệp vụ không? |
-| **Version adoption** | Calls/clients theo v1/v2, error rate mỗi version | Có thể sunset v1 chưa? |
-| **Security** | WAF rule hits, bot signals, auth failed, policy changes | Có attack hoặc false positives? |
-| **Cost** | Gateway billed traffic, WAF rules, logs, RDS/ACK | Scale/protection có tạo chi phí bất thường? |
+| **Gateway inbound** | RPS/QPS, PV/UV, request size, route/version | Where is traffic surging? |
+| **Gateway reject** | `429`, `RL` response flag, limiter reason, circuit-open | Intentional rejection or misconfiguration? |
+| **Gateway/backend status** | Gateway status vs upstream status 4xx/5xx | WAF/gateway issue or service failure? |
+| **Latency** | Gateway RT p50/p95/p99, upstream p95 | Slow at proxy or app/dependency? |
+| **Circuit** | Open/half-open/closed counts, slow/error ratios | Is a dependency persistently degraded? |
+| **Gateway resources** | CPU/memory, nodes/instance, network bytes | Is the gateway itself saturated? |
+| **Backend app** | Pod CPU/memory, thread pool, executor queue, HPA | Enough CPU and worker slots? |
+| **RDS** | Hikari active/pending, DB connections, QPS, IOPS, lock wait | DB bottleneck? |
+| **Redis/Tair** | Cache hit ratio, latency, evictions | Cache bypass or thundering herd? |
+| **MQ/outbox** | Queue depth, oldest age, DLQ, worker throughput | Async backlog breaching SLA? |
+| **Business** | Orders created once, enrollments, payment success | Are business outcomes succeeding? |
+| **Version adoption** | Calls/clients by v1/v2, error rate per version | Ready to sunset v1? |
+| **Security** | WAF rule hits, bot signals, auth failures, policy changes | Attack or false positives? |
+| **Cost** | Gateway billed traffic, WAF rules, logs, RDS/ACK | Abnormal billing from scaling/protection? |
 
-Tài liệu **Cloud-native API Gateway monitoring** (09/2026) có QPS, success rate, RT, CPU/memory và status code distributions. Khi muốn xem **REST API/operation monitoring**, cần gateway instance, API published và **log delivery đã bật** theo prerequisites; không thấy dashboard không đồng nghĩa “không có request”.
+**Cloud-native API Gateway monitoring** (09/2026) reports QPS, success rates, RT, CPU/memory, and status distributions. Viewing **REST API/operation monitoring** requires a gateway instance, published APIs, and **log delivery enabled** per prerequisites; an empty dashboard does not prove zero traffic.
 
-### 14.2. Phân biệt 429 tốt và 429 xấu
+### 14.2. Good 429s vs bad 429s
 
-**429 “tốt”** là gateway reject một burst độc hại/không công bằng theo policy đã duyệt, trong khi **backend p95 và success rate của user hợp lệ ổn**. **429 “xấu”** là policy quá chặt, client hợp pháp bị chặn khi backend vẫn có headroom.
+A **"good" 429** rejects an abusive or unfair spike per approved policy while **legitimate users' backend p95 and success rates stay healthy**. A **"bad" 429** blocks valid callers under overly tight policies while the backend has ample headroom.
 
-Đừng đặt SLO “429 phải luôn bằng 0”. Hãy tách:
+Never set an SLO saying "429 must always be 0." Separate:
 
-- `429 rate-limited abusive traffic` khỏi `429 legitimate authenticated traffic`.
-- `429 circuit open` khỏi `429 quota exceeded`.
-- `502/503/504 from gateway` khỏi `5xx returned by backend`.
-- App API `4xx business validation` khỏi service health errors.
+- `429 rate-limited abusive traffic` vs `429 legitimate authenticated traffic`.
+- `429 circuit open` vs `429 quota exceeded`.
+- `502/503/504 from gateway` vs `5xx returned by backend`.
+- App API `4xx business validation` vs service health errors.
 
-**Có thể nên tăng 429 để giữ backend ổn**, nhưng việc tăng phải tập trung vào đúng traffic và có mặt bằng QoE/plan công bằng.
+**Increasing 429s can be healthy to keep backends alive**, provided rejections hit the right traffic and legitimate users retain fair QoE/plan headroom.
 
-### 14.3. Observability gắn release version
+### 14.3. Observability tagged by release version
 
-Khi publish API v2, gắn **request_id, api_version, gateway_release_id, backend_revision, tenant_tier, route, limiter_reason, upstream_status** trong structured logs/traces. **Không log raw JWT, API key, access token, payment payload**. Ghi đủ để trả lời: khách hàng A bị 429 từ policy nào, tại release nào, khi gateway có mấy nodes?
+When shipping API v2, include **request_id, api_version, gateway_release_id, backend_revision, tenant_tier, route, limiter_reason, upstream_status** in structured logs/traces. **Never log raw JWTs, API keys, access tokens, or payment payloads.** Record enough to answer: which policy throttled customer A, on which release, across how many gateway nodes?
 
-### 14.4. Tính threshold theo load test
+### 14.4. Deriving thresholds from load tests
 
-Giả sử baseline staging:
+Assumed staging baseline:
 
-| Load scenario | RPS | Backend p95 | RDS pool pending | Kết luận |
+| Load scenario | RPS | Backend p95 | RDS pool pending | Conclusion |
 | --- | ---: | ---: | ---: | --- |
-| Idle/warm-up | 20 | 90ms | 0 | Bình thường |
-| Expected peak | 100 | 180ms | 0–2 | Có headroom |
-| Stress 1 | 150 | 400ms | 8 | Đã gần giới hạn |
-| Stress 2 | 220 | 1800ms | 50 | Quá tải |
-| With route cap 130 + concurrency 35 | 220 incoming | 230ms cho accepted | 0–5 | Load shedding chủ động |
+| Idle/warm-up | 20 | 90ms | 0 | Normal |
+| Expected peak | 100 | 180ms | 0–2 | Healthy headroom |
+| Stress 1 | 150 | 400ms | 8 | Approaching limits |
+| Stress 2 | 220 | 1800ms | 50 | Overloaded |
+| With route cap 130 + concurrency 35 | 220 incoming | 230ms for accepted | 0–5 | Proactive load shedding |
 
-**Đây là bảng dữ liệu giả định để dạy phương pháp**, không phải benchmark đã chạy hoặc thông số Alibaba Cloud. Người học phải tự đo trên lab, gồm **accepted RPS, rejected RPS, p95 riêng cho accepted, retry traffic và order correctness**. Không điền 230ms như một kết quả thực khi chưa test.
+**This is a synthetic table teaching methodology**, not executed benchmarks or Alibaba Cloud specifications. Learners must run their own lab tests measuring **accepted RPS, rejected RPS, accepted-only p95, retry traffic, and order correctness**. Never report 230ms as an observed result without running the test.
 
-### 14.5. Alert có action
+### 14.5. Actionable alerts
 
-- **Gateway 429 rate** vượt baseline của legitimate clients trong 5 phút → kiểm policy/traffic identity.
-- **Gateway/backend 5xx** tăng đồng thời → check circuit, RDS/Redis health, upstream connections.
-- **RDS pool pending >0 kéo dài** → giảm concurrency, tối ưu SQL/cache, kiểm RDS headroom.
-- **Outbox oldest pending age** vượt SLO → MQ/dispatcher incident, không xóa pending.
-- **v2 error rate cao hơn v1** ở canary → rollback route/revision; kiểm schema compatibility.
-- **WAF false positives**: nhiều học viên cùng NAT IP bị chặn → chỉnh rule scope.
-- **Billing anomaly**: WAF advanced rules hoặc SLS logs tăng mạnh → rà soát retention và chọn lọc logs.
+- **Gateway 429 rate** for legitimate clients exceeds baseline for 5 minutes → inspect policies/traffic identities.
+- **Gateway/backend 5xx** rise together → check circuits, RDS/Redis health, upstream connections.
+- **Sustained RDS pool pending >0** → lower concurrency, optimize SQL/cache, verify RDS headroom.
+- **Outbox oldest pending age** breaches SLO → MQ/dispatcher incident; never delete pending rows.
+- **v2 error rate > v1** in canary → roll back route/revision; check schema compatibility.
+- **WAF false positives**: students sharing a NAT IP get blocked → adjust rule scopes.
+- **Billing anomaly**: WAF advanced rules or SLS logs spike → review retention and selective logging.
 
-## 15. Security, quản trị thay đổi và chi phí
+## 15. Security, change governance, and cost
 
-### 15.1. Identity là nguồn của rate-limit key
+### 15.1. Identity drives rate-limit keys
 
-- Dùng **JWT/API key signed/verified** hoặc auth plugin chính thức, kiểm audience/issuer/expiry/scope.
-- Sau verify, lấy tenant/user identity từ **trusted claims** hoặc lookup backend, không từ raw `X-User-ID`.
-- Nếu gateway hỗ trợ plugin limit_by_header, thành phần tin cậy phải **strip/overwrite** external header theo đúng plugin ordering.
-- Cấu hình **RAM least privilege** để tách người publish API, chỉnh throttling, xem logs, vận hành WAF và người sửa RDS.
-- Với partner APIs, có app credentials/certificates và quotas riêng; revoke credentials khi bị lộ.
-- TLS ở edge và private upstream; tránh backend service public bypass gateway.
-- WAF/bot protection khác auth: request có API key hợp lệ vẫn có thể lạm dụng tài nguyên.
+- Use **signed/verified JWTs/API keys** or official auth plugins checking audience/issuer/expiry/scopes.
+- Post-verification, derive tenant/user identity from **trusted claims** or backend lookups, never raw `X-User-ID`.
+- If using `limit_by_header`, ensure trusted components **strip/overwrite** external headers in the right plugin order.
+- Enforce **RAM least privilege** separating API publishers, throttling editors, log readers, WAF operators, and RDS admins.
+- Issue partner APIs dedicated app credentials/certs and quotas; revoke immediately on leak.
+- Enforce TLS at the edge and private upstream; prevent public backend access bypassing the gateway.
+- WAF/bot protection differs from auth: callers holding valid API keys can still abuse resources.
 
-### 15.2. Rate-limit fairness và các nhóm client
+### 15.2. Rate-limit fairness across client groups
 
-- **Shared-NAT fairness**: người dùng ở trường học có thể chung IP, cần per-user/tenant limits sau auth.
-- **Burst theo tenant**: enterprise có thể có burst credits, nhưng không vượt global backend cap.
-- **Priority traffic**: payment và login cần chính sách bảo vệ/bảo đảm slots; không để export/batch chiếm toàn hệ thống.
-- **Anonymous access**: IP/coarse WAF rate limit + CAPTCHA/bot detection khi hỗ trợ, kết hợp global cap.
-- **Retry abuse**: một client lỗi không được retry tạo load lớn hơn traffic ban đầu.
-- **Cost quotas**: AI inference, report export nên dùng request cost hoặc token/compute budgets, không chỉ QPS.
+- **Shared-NAT fairness**: students on campus Wi-Fi share one IP; use authenticated per-user/tenant limits.
+- **Tenant bursts**: enterprise plans may allow burst credits without breaching global backend caps.
+- **Priority traffic**: protect/reserve slots for payments and logins so exports/batches cannot starve them.
+- **Anonymous access**: IP/coarse WAF limits + CAPTCHA/bot detection where supported, plus global caps.
+- **Retry abuse**: failing clients must not amplify load beyond baseline traffic.
+- **Cost quotas**: AI inference and report exports should use weighted request costs or token/compute budgets rather than raw QPS alone.
 
-### 15.3. Rủi ro chính của sai cấu hình
+### 15.3. Key misconfiguration risks
 
-| Sai sót | Tác hại | Biện pháp |
+| Mistake | Harm | Mitigation |
 | --- | --- | --- |
-| Key quota từ header người dùng tự đặt | Bypass tenant plan | Auth rồi dùng verified key |
-| Chỉ limit mỗi gateway node | Global QPS vượt dự kiến | Distributed quota/backstop và load test nhiều nodes |
-| Không có concurrency cap | Request chậm chiếm hết DB pool | Bulkhead/semaphore, timeouts |
-| Queue vô hạn | OOM/tail latency tăng dù 429 ít | Bounded queue, fast reject |
-| Retry 5xx nhiều tầng | Amplification và duplicate POST | Retry budget, idempotency |
-| Chỉ canary route, không canary DB compatibility | Rollback code lỗi data schema | Expand-contract rollout |
-| WAF IP rule quá chặt | Nhiều học viên sau NAT bị chặn | Trusted real IP, identity-aware controls |
-| Đổi gateway release không backup config | Rollback thất bại | Diff/history, IaC export |
-| Không có observability per version | Không biết v2 có regression | api_version/release labels |
-| Log raw token/PII | Lộ thông tin bí mật | Redaction, least privilege, retention |
-| Quá nhiều rules/WAF advanced features | Chi phí khó kiểm soát | Billing alerts, rule inventory |
+| Keying quotas off client-set headers | Tenant plan bypass | Authenticate first, use verified keys |
+| Per-gateway-node limits only | Aggregate QPS exceeds budget | Distributed quotas/backstops and multi-node load tests |
+| No concurrency caps | Slow requests exhaust DB pools | Bulkheads/semaphores, timeouts |
+| Unbounded queues | OOM/tail latency explosion despite few 429s | Bounded queues, fast rejection |
+| Multi-layer 5xx retries | Amplification and duplicate POSTs | Retry budgets, idempotency |
+| Canarying routes without DB compatibility | Code rollback breaks on new schema | Expand-contract rollouts |
+| Overly strict WAF IP rules | Students behind NAT blocked | Trusted real IP, identity-aware controls |
+| Changing gateway releases without backups | Failed rollbacks | Diffs/history, IaC exports |
+| No per-version observability | v2 regressions go unseen | `api_version`/release labels |
+| Logging raw tokens/PII | Secret exposure | Redaction, least privilege, retention |
+| Excessive rules/advanced WAF features | Runaway bills | Billing alerts, rule inventories |
 
-### 15.4. Phân tích chi phí tổng
+### 15.4. Total cost analysis
 
 \[
 C_{\text{API stack}}=
@@ -1007,40 +1007,40 @@ C_{\text{monitoring/logs}}+
 C_{\text{operations}}.
 \]
 
-Số hóa đơn phụ thuộc **Region, gateway edition, node count, traffic, bandwidth, TLS, WAF rule tiers, CloudMonitor/SLS retention**. Rate limiting đúng có thể **giảm RDS overload/overprovisioning**, nhưng gateway HA/Redis distributed limiter hoặc WAF advanced rules cũng tăng chi phí. Kiểm **Billing/Cost Center**, không hứa một mức tiết kiệm cố định.
+Actual bills depend on **Region, gateway edition, node count, traffic, bandwidth, TLS, WAF rule tiers, and CloudMonitor/SLS retention**. Proper rate limiting can **prevent RDS overprovisioning/overload**, while HA gateways, Redis distributed limiters, or advanced WAF rules add cost. Check **Billing/Cost Center** rather than assuming fixed savings.
 
-**Đừng dùng môi trường lab pay-as-you-go rồi để API Gateway, ALB, WAF, ACK và RDS chạy qua đêm.** Cần checklist cleanup đúng tài nguyên, tránh xóa shared VPC, RAM roles hoặc production domains.
+**Never leave pay-as-you-go lab API Gateways, ALBs, WAFs, ACKs, and RDS instances running overnight.** Use a scoped cleanup checklist avoiding shared VPCs, RAM roles, or production domains.
 
-## 16. Lab: API v1/v2, throttling và chống quá tải trên Cloud-native API Gateway
+## 16. Lab: API v1/v2, throttling, and overload protection on Cloud-native API Gateway
 
-### 16.1. Điều kiện và giới hạn an toàn
+### 16.1. Safety guardrails and prerequisites
 
-Thực hành trên **gateway/ACK backend/DB lab đã được phê duyệt**, không dùng production domain, production client credentials hoặc bảng payment thật.
+Run strictly on an **approved lab gateway/ACK backend/DB**; never use production domains, production credentials, or real payment tables.
 
-| Thành phần | Cấu hình lab minh họa |
+| Component | Illustrative lab config |
 | --- | --- |
-| Region | Chọn cùng Region phù hợp với instance/backend, ví dụ `ap-southeast-1` nếu SKU sẵn có |
-| Gateway | **Cloud-native API Gateway**, Shared REST API nếu muốn Add Version qua Console |
-| API | `learning-catalog-lab`, base path `/api`, các versions `v1` và `v2` |
-| Backend | Spring Boot trên ACK/ECS lab, không truy cập DB production |
-| v1 endpoint | `GET /api/v1/courses` trả `courseId, price, available` |
-| v2 endpoint | `GET /api/v2/courses` trả `id, price:{currency,minorUnits}, enrollmentStatus` |
-| Endpoint ghi lab | `POST /api/v2/orders` với idempotency key, dùng RDS lab |
-| Route limit | `GET /courses`: 5 QPS **chỉ cho lab** |
-| Concurrency | `POST /orders`: 2 in-flight **chỉ lab** |
-| Circuit | Thiết lập trên route test có mô phỏng slow/5xx an toàn |
-| Auth | Test credential có quyền hạn hẹp, tenant identity server-verified |
-| Monitoring | Gateway access logs/operation QPS/status + backend p95 và RDS metrics |
-| Cleanup | Xóa/chấm dứt **chỉ** API, routes, gateway, pods và credentials riêng của lab có approval |
+| Region | Match instance/backend Region, e.g., `ap-southeast-1` if SKU available |
+| Gateway | **Cloud-native API Gateway**, Shared REST API if using Console Add Version |
+| API | `learning-catalog-lab`, base path `/api`, versions `v1` and `v2` |
+| Backend | Spring Boot on lab ACK/ECS, isolated from production DBs |
+| v1 endpoint | `GET /api/v1/courses` returning `courseId, price, available` |
+| v2 endpoint | `GET /api/v2/courses` returning `id, price:{currency,minorUnits}, enrollmentStatus` |
+| Lab write endpoint | `POST /api/v2/orders` with idempotency key on lab RDS |
+| Route limit | `GET /courses`: 5 QPS **lab only** |
+| Concurrency | `POST /orders`: 2 in-flight **lab only** |
+| Circuit | Configured on a test route safely simulating slow/5xx |
+| Auth | Narrow test credentials with server-verified tenant identity |
+| Monitoring | Gateway access logs/operation QPS/status + backend p95 and RDS metrics |
+| Cleanup | Delete/terminate **only** lab-dedicated APIs, routes, gateways, pods, and credentials upon approval |
 
-**Chi phí:** Cloud-native API Gateway, ACK/ECS, ALB, RDS lab và SLS/CloudMonitor/log delivery có thể tính phí kể cả khi chỉ vài request. Đặt budget alert và kiểm resource ownership trước khi tạo.
+**Cost:** Cloud-native API Gateway, ACK/ECS, ALB, lab RDS, and SLS/CloudMonitor/log delivery can bill even for a handful of requests. Set budget alerts and verify resource ownership before provisioning.
 
-### 16.2. Bước 1 — Thiết kế và kiểm OpenAPI contracts
+### 16.2. Step 1 — Design and validate OpenAPI contracts
 
-Ví dụ hai OpenAPI documents rút gọn để minh họa **schema change**:
+Two abbreviated OpenAPI snippets illustrating the **schema change**:
 
 ~~~yaml
-# v1 — mẫu hợp đồng, không phải import payload đầy đủ.
+# v1 — contract sample, not a full import payload.
 openapi: 3.0.3
 info:
   title: Learning Catalog
@@ -1066,7 +1066,7 @@ paths:
 ~~~
 
 ~~~yaml
-# v2 — phần minh họa schema mới (không có đủ components/security).
+# v2 — illustrative new schema (excludes full components/security).
 openapi: 3.0.3
 info:
   title: Learning Catalog
@@ -1096,14 +1096,14 @@ paths:
                     enrollmentStatus: {type: string}
 ~~~
 
-**Chú ý:** các tài liệu này là **phần mẫu**, không chứa đầy đủ `servers, securitySchemes, examples`; trước khi import thật, cần hoàn chỉnh OpenAPI theo constraints của gateway/version, kiểm endpoints và SDK generation. Không tự nâng major chỉ vì build Java mới.
+**Note:** these snippets are **partial examples** missing `servers, securitySchemes, examples`; before real imports, complete the OpenAPI specs per gateway/version rules, validate endpoints, and test SDK generation. Never bump major versions just for a new Java build.
 
-### 16.3. Bước 2 — Tạo backend v1/v2 trên service lab
+### 16.3. Step 2 — Build v1/v2 handlers on the lab service
 
-Backend có thể dùng **hai handlers** trả DTO khác nhau nhưng cùng business source:
+The backend can expose **two handlers** returning different DTOs from the same business source:
 
 ~~~java
-// Spring Boot 3 — code minh họa DTO/Controller.
+// Spring Boot 3 — illustrative DTO/Controller code.
 record CourseV1(String courseId, long price, boolean available) {}
 record PriceV2(String currency, long minorUnits) {}
 record CourseV2(String id, PriceV2 price, String enrollmentStatus) {}
@@ -1127,59 +1127,59 @@ class CourseLabController {
 }
 ~~~
 
-**Chưa có authentication/business rules ở ví dụ**: controller lab chỉ diễn giải hai DTO contracts. Production phải có Spring Security, authorization theo tenant, validation, caching và data mapping từ RDS; không coi đây là API đầy đủ.
+**Authentication and business rules are omitted here**: the lab controller merely demonstrates two DTO contracts. Production requires Spring Security, tenant authorization, validation, caching, and RDS mapping; do not treat this as a complete API.
 
-**Lab chạy trong VPC phù hợp**, backend service được tạo/routing qua gateway theo Console. Không public backend trực tiếp chỉ để thử route nếu cấu hình gateway VPC có thể dùng private.
+**Keep the lab inside the proper VPC** and route through the gateway per Console. Do not expose the backend publicly just to test routes when private gateway VPC routing works.
 
-### 16.4. Bước 3 — Tạo Shared API và phiên bản
+### 16.4. Step 3 — Create Shared API and versions
 
-Trong **Cloud-native API Gateway Console**:
+In the **Cloud-native API Gateway Console**:
 
-1. Chọn Region, tạo/nhận gateway instance lab và custom lab domain theo tính năng.
-2. **API → Create REST API**, đặt tên `learning-catalog-lab`, base path phù hợp, bật **Version Management** với **Usage: Path**.
-3. Thêm operations `GET /courses` thuộc version v1/v2, map tới backend routes tương ứng.
-4. Theo Console, **Add Version chỉ hỗ trợ Shared APIs** ở thời điểm tài liệu 2026; xác nhận loại API trước khi tìm menu.
-5. Publish v1 và v2 vào **gateway lab instance**, không phải instance production.
-6. Với version path, xác nhận URL thực theo `/{base_path}/{version}/{operation_path}`, ví dụ `/api/v1/courses`.
-7. Nếu hệ thống dùng Instance-scoped API hoặc Traditional API Gateway, **không copy các bước Add Version**; dùng cách route/stage/release tương ứng product.
-8. Ghi `api_id/route_ids/gateway instance ID` vào audit lab (không ghi credentials).
+1. Select Region, create/open the lab gateway instance and custom lab domain as supported.
+2. **API → Create REST API**, name `learning-catalog-lab`, appropriate base path, enable **Version Management** with **Usage: Path**.
+3. Add `GET /courses` operations under v1 and v2, mapping to corresponding backend routes.
+4. Per Console docs (2026), **Add Version supports Shared APIs only**; verify API type before looking for the menu.
+5. Publish v1 and v2 to the **lab gateway instance**, never production.
+6. With path versioning, confirm actual URLs match `/{base_path}/{version}/{operation_path}`, e.g., `/api/v1/courses`.
+7. If using Instance-scoped APIs or Traditional API Gateway, **do not copy Add Version steps**; use that product's routing/stage/release mechanisms.
+8. Record `api_id/route_ids/gateway instance ID` in lab audit notes (never credentials).
 
-### 16.5. Bước 4 — Smoke test v1/v2 độc lập
+### 16.5. Step 4 — Smoke test v1/v2 independently
 
-Thay domain placeholder bằng **domain lab được phê duyệt**; không gửi Authorization token thật vào nơi công cộng:
+Replace the placeholder domain with your **approved lab domain**; never paste real Authorization tokens in public terminals:
 
 ~~~bash
-# Dùng terminal có curl. Không chạy lệnh trên production domain.
+# Run in terminal with curl. Never execute against production domains.
 curl -i "https://api-lab.example.test/api/v1/courses"
 curl -i "https://api-lab.example.test/api/v2/courses"
 ~~~
 
-**Kỳ vọng về JSON shape, không phải kết quả đo có sẵn:**
+**Expected JSON shapes (not pre-recorded test output):**
 
 | Contract | URL | Fields |
 | --- | --- | --- |
 | v1 | `/api/v1/courses` | `courseId, price, available` |
 | v2 | `/api/v2/courses` | `id, price.currency, price.minorUnits, enrollmentStatus` |
 
-**PASS:** v1 vẫn trả fields cũ và v2 trả schema mới, không bị route fallback nhầm vào cùng handler. Nếu gateway trả 404/401/403, kiểm route publish, domain binding, auth/scope; không hạ auth policy cho production.
+**PASS:** v1 keeps legacy fields while v2 returns the new schema without falling through to the wrong handler. On 404/401/403, inspect route publishing, domain binding, and auth/scopes without relaxing production auth policies.
 
-### 16.6. Bước 5 — Đặt route-level QPS 5 và concurrency 2
+### 16.6. Step 5 — Set route-level QPS 5 and concurrency 2
 
-Ở **Cloud-native API Gateway → API → Routes → target route → Configure Policy → Inbound Processing**:
+In **Cloud-native API Gateway → API → Routes → target route → Configure Policy → Inbound Processing**:
 
-- `GET /courses`: bật **Traffic Control**, Overall QPS=**5** để dễ kiểm; Return Specific Content, status **429**, JSON reason `RATE_LIMITED`.
-- `POST /orders` hoặc một **slow endpoint lab**: bật **Concurrency Control** ngưỡng **2**, status **429** reason `CONCURRENCY_LIMITED`.
-- Lưu ý gateway có thể chia overall QPS cho số gateway nodes và làm tròn lên, nên đừng khẳng định tổng đúng 5 nếu có nhiều nodes.
-- Nếu version v1/v2 dùng cùng route/scope hoặc policy inheritance, xác nhận policy gắn đúng operation/version sau publish.
-- Không gắn circuit breaker vào endpoint production chỉ để gây chặn; thử riêng ở route trả slow/5xx giả trong lab.
+- `GET /courses`: enable **Traffic Control**, Overall QPS=**5** for easy testing; Return Specific Content, status **429**, JSON reason `RATE_LIMITED`.
+- `POST /orders` or a **slow lab endpoint**: enable **Concurrency Control** threshold **2**, status **429** reason `CONCURRENCY_LIMITED`.
+- Remember the gateway may divide overall QPS across nodes and round up, so do not assert an exact cap of 5 if multiple nodes run.
+- If v1/v2 share routes/scopes or policy inheritance, confirm policies attach to the intended operations/versions after publishing.
+- Never attach a test circuit breaker to a production endpoint; test separately on a simulated slow/5xx lab route.
 
-**PASS:** khi dưới mức, route cho qua; khi vượt, gateway tự reject và backend **không tăng workload tương ứng với lượng rejected**.
+**PASS:** below thresholds, requests succeed; above thresholds, the gateway rejects early and **backend load stops scaling with rejected requests**.
 
-### 16.7. Bước 6 — Kiểm thử 429 an toàn
+### 16.7. Step 6 — Safe 429 testing
 
-Có thể dùng **k6, JMeter, hey** hoặc load generator đã phê duyệt. Chỉ chạy **tải nhỏ, có deadline và số request hữu hạn**, ví dụ 30 requests, concurrency 5 trong 10 giây vào gateway lab.
+Use **k6, JMeter, hey**, or an approved load tool. Run only a **tiny, deadline-bounded, iteration-capped test**, e.g., 30 requests at concurrency 5 for 10 seconds against the lab gateway.
 
-Ví dụ khung k6 (nếu đã có k6):
+Example k6 skeleton (if k6 is installed):
 
 ~~~javascript
 import http from "k6/http";
@@ -1199,164 +1199,164 @@ export default function () {
 }
 ~~~
 
-**Kỳ vọng định tính:** có thể thấy 429 nếu tổng request rate vượt policy, nhưng k6 iterations/arrival timing/node count có thể khiến test **không chạm ngưỡng**; không tự điền số 429. Tách **user-level/tenant-level** nếu muốn thử fairness và tránh dùng IP chung gây nhiễu. **Không chạy k6 vào domain công khai thật** và không tiếp tục tăng tải vô hạn.
+**Qualitative expectation:** 429s appear if total request rate exceeds policy, though k6 iteration timing and node count may prevent crossing the threshold; never fabricate 429 counts. Separate **user-level/tenant-level** keys when testing fairness and avoid shared-IP noise. **Never point k6 at real public domains** or ramp unbounded load.
 
-### 16.8. Bước 7 — Kiểm concurrency dưới slow endpoint
+### 16.8. Step 7 — Testing concurrency against a slow endpoint
 
-Tạo route lab có thời gian xử lý giả định 1–2 giây **không gọi RDS production**, rồi gửi 5 concurrent requests, cap=2. Kỳ vọng **chỉ một số in-flight được vào**, số dư bị trả 429 theo policy ở mức gateway; giá trị chính xác phụ thuộc số gateway nodes và arrival alignment.
+Create a lab route with a simulated 1–2 second delay **without hitting production RDS**, then fire 5 concurrent requests against cap=2. Expect **only a subset in-flight admitted**, with excess returning gateway 429 per policy; exact counts depend on gateway node count and arrival timing.
 
-Điểm cần quan sát:
+Observe:
 
-- Concurrent admitted requests **thực tế theo gateway node**.
-- Rejected requests có response code/reason đúng.
-- Backend thread pool/DB connections **không tăng tuyến tính với toàn bộ incoming requests**.
-- Khi slow endpoint phục hồi, requests được phép đi qua lại.
-- Hệ thống không giữ queue chờ vô hạn ở gateway/backend.
+- Actual **concurrent admitted requests per gateway node**.
+- Correct status/reason codes on rejected calls.
+- Backend thread pools/DB connections **do not grow linearly with total incoming requests**.
+- Once the slow endpoint recovers, requests resume flowing normally.
+- Neither gateway nor backend builds an unbounded waiting queue.
 
-### 16.9. Bước 8 — Canary một backend revision trong cùng API v2
+### 16.9. Step 8 — Canarying a backend revision within API v2
 
-Publish v2 route sang **95% backend stable và 5% canary** theo **By Percentage (Multi-service)** khi Gateway/route hỗ trợ; bảo đảm total=100. Sau đó:
+Publish the v2 route splitting **95% stable and 5% canary** via **By Percentage (Multi-service)** where supported, ensuring weights sum to 100. Then:
 
-1. Quan sát gateway/backend status và request distribution.
-2. So v2 p95, 4xx/5xx/429 theo backend revision.
-3. Chạy contract tests cả stable/canary.
-4. Nếu regression, đưa weight canary về 0 hoặc dùng publish rollback theo product.
-5. **Không gửi mirror POST** sang hai bản backend có cùng side effects.
-6. Giữ DB schema backward-compatible trong cửa sổ rollback.
+1. Observe gateway/backend status codes and request distribution.
+2. Compare v2 p95 and 4xx/5xx/429 per backend revision.
+3. Run contract tests on both stable and canary.
+4. On regression, zero the canary weight or roll back via publish history per product.
+5. **Never mirror POSTs** to two backends sharing side effects.
+6. Keep DB schemas backward-compatible throughout the rollback window.
 
-**Không coi 5% request tương đương 5% tenants**: khách hàng có traffic lớn có thể chi phối sample. Với B2B tenant validation, dùng content-based canary có allowlist và tính đại diện hợp lý.
+**Do not equate 5% of requests with 5% of tenants**: high-volume customers skew samples. For B2B tenant validation, use content-based canarying with allowlists and representative cohorts.
 
-### 16.10. Bước 9 — Đo trước/sau và ghi bằng chứng
+### 16.10. Step 9 — Before/after measurement and evidence
 
-| Metric | Không giới hạn | Có throttling | Đánh giá |
+| Metric | Unthrottled | Throttled | Assessment |
 | --- | --- | --- | --- |
-| Incoming RPS | Đo | Đo | Cùng workload |
-| Accepted RPS | Đo | Đo | Không vượt capacity |
-| Rejected 429 RPS | Đo | Đo | Không phải network errors |
-| Backend p95/p99 | Đo | Đo | Độ trễ được bảo vệ |
-| API success rate legitimate clients | Đo | Đo | Không chặn nhầm |
-| RDS pool pending | Đo | Đo | Không gây pool saturation |
-| Gateway CPU/memory | Đo | Đo | Gateway có headroom |
-| Tenant fairness | Đo | Đo | Có bị 1 tenant chiếm hết? |
-| Retries downstream | Đo | Đo | Retry amplification được kiểm soát |
-| Cost per 1.000 successful calls | Đo | Đo | Không tăng vô lý |
+| Incoming RPS | Measure | Measure | Same workload |
+| Accepted RPS | Measure | Measure | Within capacity |
+| Rejected 429 RPS | Measure | Measure | Not network errors |
+| Backend p95/p99 | Measure | Measure | Latency protected |
+| Legitimate client success rate | Measure | Measure | No false blocks |
+| RDS pool pending | Measure | Measure | No pool saturation |
+| Gateway CPU/memory | Measure | Measure | Gateway has headroom |
+| Tenant fairness | Measure | Measure | Did one tenant starve others? |
+| Downstream retries | Measure | Measure | Retry amplification controlled |
+| Cost per 1,000 successful calls | Measure | Measure | No unreasonable spike |
 
-**Không điền “giảm 90% latency” nếu chưa đo thật**. Cùng workload, cùng runtime/scenario, giữ lại request IDs và gateway release config để tái hiện.
+**Never claim "90% lower latency" without real measurements.** Hold workload and scenario constant, keeping request IDs and gateway release configs for reproducibility.
 
-### 16.11. Bước 10 — Cleanup đúng tài nguyên lab
+### 16.11. Step 10 — Clean up lab resources accurately
 
-- Unpublish/remove **chỉ Shared API, version, route, policy** của lab khi được phê duyệt; không xoá những routes dùng chung.
-- Xóa hoặc release gateway instance/domain lab nếu **chỉ phục vụ lab**; kiểm tra có services dùng chung hay không.
-- Dọn ACK/ECS demo service/namespace, RDS tables lab, Tair test keys và SLS logs theo retention/ownership.
-- Tắt WAF custom rules, load generator và alert thử nghiệm liên quan đến lab; giữ audit reports không nhạy cảm.
-- Rà soát Billing: gateway, ALB/WAF, ACK nodes, log delivery và Redis/RDS lab. **Không xoá VPC, RAM roles hay secrets dùng chung**.
+- Unpublish/remove **only the lab's Shared API, versions, routes, and policies** once approved; never delete shared routes.
+- Delete or release the lab gateway instance/domain if **dedicated solely to the lab**; confirm no shared services depend on it.
+- Clean up ACK/ECS demo services/namespaces, lab RDS tables, Tair test keys, and SLS logs per retention/ownership.
+- Remove test WAF rules, load generators, and test alerts; retain non-sensitive audit reports.
+- Review Billing: gateway, ALB/WAF, ACK nodes, log delivery, and lab Redis/RDS. **Never delete shared VPCs, RAM roles, or shared secrets.**
 
-## 17. Troubleshooting và runbook chống backend overload
+## 17. Troubleshooting and backend overload runbook
 
-### 17.1. Bảng triệu chứng nhanh
+### 17.1. Quick symptom lookup table
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra/sửa |
+| Symptom | Possible cause | Check/Fix |
 | --- | --- | --- |
-| API v2 404 nhưng v1 OK | Version chưa publish, route/path sai | Shared API version usage, base path, operation path |
-| Đổi config nhưng RELEASE chưa đổi | Chưa republish | Release history/Compare differences |
-| X-Ca-Stage không có tác dụng | Traditional gateway environment config/domain khác | Kiểm đúng product, stage/domain mapping |
-| Gateway chỉ thấy v1 | Client không truyền version đúng header/query/path | Kiểm binding/version selector |
-| Canary response sai schema | Backend revisions không cùng contract | Contract tests, tắt canary, rollback |
-| 429 dù backend còn dư CPU | Route/IP/App quota quá thấp | Reason `RL`/T429*, phân loại legitimate |
-| 429 lúc scale gateway nodes | Per-node threshold rounding/traffic skew | Kiểm node count, local vs distributed policy |
-| Tenant VIP bị chặn sai | Key dựa trên raw header hoặc sai auth order | Verified identity mapping, fix plugin chain |
-| Cùng trường học đều 429 | IP-based quota và shared NAT | Thêm authenticated user/tenant limits, điều chỉnh WAF |
-| 429 đúng hạn mức nhưng client retry liên tục | Không xử lý Retry-After, retry storm | Client backoff/jitter, server hint |
-| 429 sau bật circuit breaker | Slow/error threshold quá thấp hoặc backend lỗi | Breaker metrics per-node, dependency health |
-| 503 trên ALB limit | ALB default throttling response | Kiểm ALB rate policies, không kết luận gateway down |
-| 403/405 từ WAF | Security/HTTP flood rule hit | WAF logs/rule ID, false positive investigation |
-| 502 từ gateway | Upstream reset/invalid response | Gateway access log, backend endpoint/protocol |
-| 504 khi POST đã ghi order | Timeout response nhưng DB có thể commit | Query by idempotency key, không POST lại key mới |
-| RDS connections exhausted | HPA pods×Hikari pool quá lớn | Per-pod pool cap, bulkhead, RDS monitor |
-| Backend slow khi gateway rate dưới threshold | SQL/caching/locks, request complexity | APM spans, RDS slow query, concurrency |
-| Gateway CPU cao nhưng backend ổn | TLS/logging/plugins/route rules quá nặng | Gateway resource metrics, plugin overhead |
-| Tair/global limiter outage | Rate limit state unavailable | Document fail-open/fail-closed fallback |
-| WAF IP filtering sai | Trust proxy/XFF config | Configure real IP trusted chain |
-| Rate limit không giới hạn burst | Token bucket capacity/queue/win algorithm | Chỉnh burst/QUICK_RETURN hoặc cap concurrency |
-| Async queue/backlog tăng mãi | Consumers throughput thấp/throttle | Oldest age/DLQ, worker scaling, reject new |
-| Retry 5xx làm tải backend tăng mạnh | Client+gateway+service cùng retry | Chọn một tầng, bounded budget |
-| Version rollback xong vẫn lỗi | RDS schema/async event contracts không backward compatible | Expand-contract rollback plan |
-| Không có operation monitoring | Chưa bật log delivery/API chưa publish | Gateway monitoring prerequisites |
-| Billing tăng đột biến | WAF advanced rules/logs/instances HPA | Cost Center, logs/route inventory |
+| API v2 404 while v1 OK | Version unpublished, wrong route/path | Shared API version usage, base path, operation path |
+| Config changed yet RELEASE unchanged | Not republished | Release history/Compare differences |
+| `X-Ca-Stage` has no effect | Different Traditional env config/domain | Verify product, stage/domain mapping |
+| Gateway only sees v1 | Client missing version header/query/path | Check binding/version selector |
+| Canary returns wrong schema | Backend revisions break contract | Contract tests, disable canary, roll back |
+| 429 despite idle backend CPU | Route/IP/App quota too low | `RL` reason/T429*, separate legitimate traffic |
+| 429s shift when scaling gateway nodes | Per-node threshold rounding/traffic skew | Check node count, local vs distributed policy |
+| VIP tenant wrongly blocked | Keyed on raw header or bad auth order | Verified identity mapping, fix plugin chain |
+| Whole campus gets 429 | IP-based quota + shared NAT | Add authenticated user/tenant limits, tune WAF |
+| Valid 429s yet clients hammer nonstop | Clients ignore `Retry-After`, retry storm | Client backoff/jitter, server hints |
+| 429 after enabling circuit breaker | Slow/error threshold too low or failing backend | Per-node breaker metrics, dependency health |
+| 503 at ALB limits | ALB default throttling status | Inspect ALB rate policies; gateway isn't down |
+| 403/405 from WAF | Security/HTTP flood rule hit | WAF logs/rule ID, investigate false positives |
+| 502 from gateway | Upstream reset/invalid response | Gateway access log, backend endpoint/protocol |
+| 504 on POST after order written | Response timed out after DB commit | Query by idempotency key; do not POST with a new key |
+| RDS connections exhausted | HPA pods × Hikari pool too large | Per-pod pool cap, bulkheads, RDS monitoring |
+| Backend slow below gateway QPS cap | SQL/caching/locks, request complexity | APM spans, RDS slow queries, concurrency |
+| High gateway CPU, healthy backend | Heavy TLS/logging/plugins/route rules | Gateway resource metrics, plugin overhead |
+| Tair/global limiter outage | Rate limit state unavailable | Follow documented fail-open/fail-closed fallback |
+| Broken WAF IP filtering | Wrong trusted proxy/XFF config | Configure trusted real-IP chain |
+| Rate limit fails to curb bursts | Token bucket capacity/queue/window algo | Tune burst/`QUICK_RETURN` or cap concurrency |
+| Async queue/backlog keeps growing | Low consumer throughput/throttling | Oldest age/DLQ, scale workers, reject new work |
+| 5xx retries multiply backend load | Client+gateway+service all retrying | Pick one retry owner, bounded budget |
+| Errors persist after version rollback | Non-backward-compatible RDS schema/async events | Expand-contract rollback plan |
+| No operation monitoring | Log delivery off or API unpublished | Gateway monitoring prerequisites |
+| Sudden billing spike | Advanced WAF rules/logs/HPA instances | Cost Center, logs/route inventory |
 
-### 17.2. Runbook 15 bước khi API quá tải
+### 17.2. 15-step overload incident runbook
 
-1. Xác định Region, gateway product, instance, domain, route, **API contract version và release revision**.
-2. Kiểm tác động kinh doanh: login, enrollment, payment có fail không; có duplicate POST không.
-3. Phân biệt incoming QPS với accepted/rejected RPS; tìm 429/503/504 source gateway/ALB/WAF/backend.
-4. So gateway status distribution với **upstream/backend status**, response flags và request IDs.
-5. Kiểm có bot/HTTP flood, thay đổi traffic theo user/tenant/IP/route; không block cả NAT IP nếu chưa đánh giá.
-6. Kiểm RDS Hikari active/pending, DB CPU/IOPS/locks; Redis latency và MQ backlog.
-7. Nếu backend đang thiếu headroom, bảo vệ **critical routes** bằng QPS/concurrency caps và bounded queues; tránh nhận thêm work không thể xử lý.
-8. Nếu dependency lỗi, giảm timeout/retry amplification, áp circuit breaker có ngưỡng/data phù hợp.
-9. Không giảm protection hay tăng limits cùng lúc mà không có load-test evidence.
-10. Nếu có deployment v2/canary mới, so metrics stable/canary và **rollback route/release** khi regression.
-11. Nếu có client legitimate bị 429, phân loại per-IP/per-user/per-tenant key, điều chỉnh fairness.
-12. Nếu Redis/global limiter unavailable, theo documented fail-open/fail-closed policy, không tự bypass auth.
-13. Với POST payment/order timeout, tra **idempotency key/ledger/outbox** trước replay.
-14. Xác nhận backend p95, error rate, pending queues và accepted throughput đã phục hồi; test client retry behavior.
-15. Ghi postmortem: trigger, wrong thresholds, business impact, number of 429 legitimate, actions, RPO/duplicate effects, cost.
+1. Identify Region, gateway product, instance, domain, route, **API contract version, and release revision**.
+2. Assess business impact: are login, enrollment, or payment failing or duplicating POSTs?
+3. Separate incoming QPS from accepted/rejected RPS; pinpoint 429/503/504 source (gateway/ALB/WAF/backend).
+4. Compare gateway status distribution against **upstream/backend statuses**, response flags, and request IDs.
+5. Check for bots/HTTP floods or traffic shifts by user/tenant/IP/route; do not block whole NAT IPs blindly.
+6. Inspect RDS Hikari active/pending, DB CPU/IOPS/locks, Redis latency, and MQ backlog.
+7. When backend headroom vanishes, protect **critical routes** via QPS/concurrency caps and bounded queues; stop accepting unservable work.
+8. When dependencies fail, cut timeout/retry amplification and apply calibrated circuit breakers.
+9. Never drop protections or raise all limits simultaneously without load-test evidence.
+10. If a recent v2/canary shipped, compare stable vs canary metrics and **roll back the route/release** on regression.
+11. If legitimate clients hit 429, examine per-IP/per-user/per-tenant keys and tune fairness.
+12. If Redis/global limiter fails, follow documented fail-open/fail-closed policy without bypassing auth.
+13. For payment/order POST timeouts, check **idempotency keys/ledger/outbox** before replaying.
+14. Confirm backend p95, error rate, pending queues, and accepted throughput recover; verify client retry behavior.
+15. Write postmortem: trigger, bad thresholds, business impact, legitimate 429 count, actions, RPO/duplicates, cost.
 
-### 17.3. Điều tuyệt đối không làm
+### 17.3. Things you must NEVER do
 
-- Không tắt auth/ACL để “chữa 429”.
-- Không mở backend public bypass gateway/WAF cho client thật.
-- Không tăng gateway QPS lên vô hạn khi RDS pool đã đầy.
-- Không gọi cùng một POST non-idempotent nhiều lần khi nhận 504.
-- Không giả sử mỗi policy local node là exact global quota.
-- Không tự chuyển tất cả 429 thành 200 để dashboard đẹp.
-- Không enable WAF rules rộng chặn shared NAT mà không test legitimate clients.
-- Không retry 5xx vô hạn ở cả client/gateway/service.
-- Không drop database schema hoặc đổi API version khi chưa có rollback/contract tests.
-- Không giữ credentials, JWT hay payload payment thô trong access logs.
+- Never disable auth/ACL to "fix 429s."
+- Never expose backends publicly bypassing gateway/WAF for real clients.
+- Never raise gateway QPS endlessly when RDS pools are full.
+- Never resend the same non-idempotent POST with a new key after a 504.
+- Never assume node-local policies act as exact global quotas.
+- Never rewrite 429s to 200 just to make dashboards look green.
+- Never enable broad WAF rules blocking shared NAT without testing legitimate clients.
+- Never allow unbounded 5xx retries across client, gateway, and service simultaneously.
+- Never drop DB schemas or alter API versions without rollback and contract tests.
+- Never leave credentials, JWTs, or raw payment payloads in access logs.
 
-## 18. Case study: API đăng ký học quá tải trong ngày mở bán
+## 18. Case study: course enrollment API overloaded on launch day
 
-### 18.1. Bối cảnh doanh nghiệp
+### 18.1. Enterprise context
 
-Một nền tảng đào tạo trực tuyến trên ACK có:
+An online training platform on ACK operates:
 
-- `GET /api/v1/courses` đang phục vụ mobile app cũ; `GET /api/v2/courses` đổi giá sang `price.minorUnits` và bổ sung `enrollmentStatus`.
-- `POST /api/v2/orders` tạo đơn giao dịch RDS, thanh toán qua đối tác và phát event ApsaraMQ.
-- `POST /api/v2/reports` tạo báo cáo dài 15–30 giây; trước đây xử lý ngay trong HTTP request.
-- Trung bình 200 RPS nhưng khi mở bán tăng lên **2.000 RPS trong 2 phút**; 30% là bot thử nhiều account/IP, phần còn lại là học viên thật.
-- **6 Spring Boot pods**, mỗi pod Hikari pool tối đa **20** connections; RDS có headroom hữu dụng thấp hơn 120 connections do còn batch/replicas/maintenance.
-- Endpoint `POST /orders` thường p95 **250 ms**, nhưng khi RDS bận có thể lên **2,5 giây**.
-- Cloud-native API Gateway đang có **3 gateway nodes**. Route overall QPS threshold 901 được chia mỗi node theo policy **ceil(901/3)=301**.
-- API v2 mới được canary 5%, xuất hiện 429 tăng mạnh; backend p95 và gateway CPU chưa được phân tích riêng.
-- Clients gặp 504 thì retry `POST /orders` với **Idempotency-Key mới**, tạo rủi ro nhiều đơn.
+- `GET /api/v1/courses` serving legacy mobile apps; `GET /api/v2/courses` moving price to `price.minorUnits` and adding `enrollmentStatus`.
+- `POST /api/v2/orders` creating RDS transactions, charging via a partner, and emitting ApsaraMQ events.
+- `POST /api/v2/reports` generating 15–30s reports previously handled inline inside the HTTP request.
+- Baseline 200 RPS surging to **2,000 RPS for 2 minutes** at launch; 30% is bot traffic cycling accounts/IPs, the rest real students.
+- **6 Spring Boot pods**, each with Hikari max pool **20**; RDS usable headroom sits below 120 connections due to batch jobs/replicas/maintenance.
+- `POST /orders` normally runs p95 **250 ms**, rising to **2.5 seconds** when RDS is busy.
+- Cloud-native API Gateway runs **3 gateway nodes**. Route overall QPS threshold 901 divides per node as **ceil(901/3)=301**.
+- API v2 is in 5% canary as 429s spike; backend p95 and gateway CPU have not been analyzed separately yet.
+- Clients hitting 504 retry `POST /orders` with **fresh Idempotency-Keys**, risking duplicate orders.
 
-Các số liệu là **đầu vào giả định để luyện thiết kế**, không phải công bố hiệu năng Alibaba Cloud.
+Numbers are **assumed design-exercise inputs**, not Alibaba Cloud performance claims.
 
-### 18.2. Bài toán cần giải
+### 18.2. Design questions to solve
 
-1. Phân biệt **v2 client contract**, backend revision trong canary, gateway release và deployment trên ACK.
-2. Xác định thay đổi `price` number sang object có phải breaking và lập kế hoạch giữ v1.
-3. Vẽ request path nếu dùng WAF, Cloud-native API Gateway, Spring Boot, RDS, Tair và MQ.
-4. Vì sao limit 901 QPS chia 3 nodes thành 301/node và tổng không phải exact global quota?
-5. Nếu một gateway node nhận 500 RPS còn hai node 100 RPS mỗi node, điều gì xảy ra với fairness/limit?
-6. Tính Little's Law cho `POST /orders` khi accepted RPS=100, request duration trung bình 0.25s so với 2.5s.
-7. Đề xuất concurrency cap dựa trên RDS pool **có tính headroom**, không lấy 6×20 làm toàn bộ capacity có thể sử dụng.
-8. Đặt ít nhất ba layers: global/route QPS, tenant fairness, DB-dependent concurrency.
-9. Với 30% bot traffic, nên giải quyết ở WAF hay backend business tenant quota? Nêu cách phối hợp.
-10. Nếu học viên chung Wi-Fi ký túc xá bị chặn theo IP, thiết kế lại rate limit như thế nào?
-11. Thử nghiệm token bucket vs fixed window khi lượng request dồn ở ranh giới phút.
-12. Giải thích vì sao chỉ tăng số ACK pods từ 6 lên 12 có thể làm connection storm ở RDS.
-13. Đổi `POST /reports` sang `202 Accepted` + RDS outbox/SMQ worker; nêu breaking API contract nếu clients cũ mong response đồng bộ.
-14. Đề xuất `Retry-After` và JSON body để phân biệt `RATE_LIMITED` và `CIRCUIT_OPEN`.
-15. Tại sao 504 đối với `POST /orders` có **unknown outcome**, làm thế nào dùng stable idempotency key?
-16. Nếu gateway và client mỗi tầng thực hiện tối đa **3 attempts (gồm lần đầu)**, downstream có thể nhận tối đa bao nhiêu requests cho một thao tác logic khi thiếu dedupe?
-17. Lập kịch bản canary v2 theo tenant/test clients, chuẩn bị rollback route và backward-compatible RDS.
-18. Lập dashboard có **legitimate 429 rate** và **gateway vs backend status** riêng.
-19. Thiết kế fault test chỉ ở staging: RDS chậm, gateway throttle, limiter store unavailable, consumer queue backlog.
-20. Đánh giá chi phí: gateway nodes, WAF advanced rules, HPA/RDS, Tair distributed limiter, SLS logs và ApsaraMQ.
+1. Distinguish the **v2 client contract**, canary backend revision, gateway release, and ACK deployment.
+2. Determine if changing `price` from number to object is breaking and plan v1 retention.
+3. Diagram the request path across WAF, Cloud-native API Gateway, Spring Boot, RDS, Tair, and MQ.
+4. Why does 901 QPS split across 3 nodes as 301/node, and why isn't the sum an exact global quota?
+5. If one gateway node receives 500 RPS while the other two get 100 RPS each, what happens to fairness/limits?
+6. Compute Little's Law for `POST /orders` at 100 accepted RPS comparing 0.25s vs 2.5s mean duration.
+7. Propose a concurrency cap based on RDS pool **with headroom**, rather than treating 6×20 as 100% usable.
+8. Define at least three layers: global/route QPS, tenant fairness, DB-dependent concurrency.
+9. Should the 30% bot traffic be handled at WAF or backend business tenant quotas? Explain how they work together.
+10. If students on dorm Wi-Fi get blocked by IP, how do you redesign rate limiting?
+11. Contrast token bucket vs fixed window when spikes cluster around minute boundaries.
+12. Explain why merely doubling ACK pods from 6 to 12 can trigger an RDS connection storm.
+13. Convert `POST /reports` to `202 Accepted` + RDS outbox/SMQ worker; note the breaking API contract for clients expecting synchronous output.
+14. Design `Retry-After` and JSON error bodies distinguishing `RATE_LIMITED` from `CIRCUIT_OPEN`.
+15. Why is a 504 on `POST /orders` an **unknown outcome**, and how do stable idempotency keys protect it?
+16. If gateway and client each make up to **3 attempts (including the first)**, how many downstream requests can hit a logical operation lacking dedup?
+17. Plan a v2 canary targeting test tenants/clients with route rollback and backward-compatible RDS.
+18. Build dashboards tracking **legitimate 429 rate** and **gateway vs backend statuses** separately.
+19. Design staging-only fault tests: slow RDS, gateway throttling, unavailable limiter store, consumer queue backlog.
+20. Assess costs: gateway nodes, advanced WAF rules, HPA/RDS, Tair distributed limiter, SLS logs, and ApsaraMQ.
 
-### 18.3. Một cách tính năng lực ban đầu, không phải kết luận cuối
+### 18.3. Initial capacity calculation (not a final conclusion)
 
 Little's Law:
 
@@ -1364,104 +1364,104 @@ Little's Law:
 L=\lambda W.
 \]
 
-Với **100 RPS** và `W=0.25s` ⇒ **25 in-flight** trung bình. Khi `W=2.5s` mà vẫn cho nhận 100 RPS ⇒ **250 in-flight** trung bình; thread pools/DB connections dễ bão hòa nếu không có bounded concurrency và load shedding.
+At **100 RPS** and `W=0.25s` ⇒ **25 in-flight** on average. At `W=2.5s` while still admitting 100 RPS ⇒ **250 in-flight** on average; thread pools and DB connections saturate quickly without bounded concurrency and load shedding.
 
-Gateway overall 901 QPS trên 3 nodes ⇒ ngưỡng **301/node theo công thức tài liệu Cloud-native**, tổng lý thuyết lên đến **903 QPS** khi các nodes đều đạt threshold; trong thực tế còn phụ thuộc traffic distribution, sampling policy, backend health và nhiều limiter layers. Đây **không phải exact global token ledger**.
+Gateway overall 901 QPS across 3 nodes ⇒ **301/node per Cloud-native doc formula**, theoretical sum up to **903 QPS** if all nodes saturate simultaneously; actual behavior depends on traffic distribution, sampling, backend health, and stacked limiters. This is **not an exact global token ledger**.
 
-Giả sử RDS chỉ dành **50 concurrent transactions** cho `POST /orders` sau khi trừ batch/other workloads; 6 pods có thể bắt đầu với **per-pod 8** concurrency slots (48 tổng) hoặc dùng một distributed/centralized admission budget. Phải đo saturation trên staging để chọn chính xác, đồng thời điều chỉnh pool sizing nếu HPA scale. Không lấy con số **8** làm cấu hình bắt buộc của Alibaba Cloud.
+Suppose RDS reserves **50 concurrent transactions** for `POST /orders` after batch/other workloads; 6 pods can start with **8 concurrency slots per pod** (48 total) or use a distributed/centralized admission budget. Benchmark saturation in staging to calibrate accurately and adjust pool sizes whenever HPA scales. Never treat **8** as a mandatory Alibaba Cloud configuration.
 
-### 18.4. Kết quả đề xuất
+### 18.4. Recommended solution
 
-- **API v1/v2:** version hóa contract, giữ v1 cho mobile cũ, thông báo sunset có telemetry client adoption; nâng v2 rollout bằng canary 5→25→100 nếu đạt SLO.
-- **Anonymous traffic:** WAF 3.0 và coarse IP/cookie/bot rules, chống IP spoof/false positives; giữ auth cho business.
-- **Tenant fairness:** per-tenant verified identity rate limit, kết hợp overall route/global cap và Redis-based distributed limiter nếu có yêu cầu global.
-- **Dependency isolation:** concurrency/bulkhead cho order writes, reports chuyển async, giảm retry amplification.
-- **Safe API:** POST dùng stable `Idempotency-Key`, RDS transaction + outbox; 504 được xem là outcome chưa xác định.
-- **Client behavior:** 429/503 tuân `Retry-After` + jitter/deadline; không retry payload thay đổi dưới cùng key.
-- **Operations:** gateway logs có `api_version, release, limiter_reason`; CloudMonitor/SLS, RDS/Hikari/HPA và business metrics được nối qua trace ID.
-- **Governance:** TEST/PRE/canary và rollback theo loại gateway; giữ DB schema backward-compatible, audit change.
-- **Cost:** ghi headroom/budget và cleanup, không hy sinh an toàn giao dịch để đổi lấy CPU cost thấp hơn.
+- **API v1/v2:** version the contract, preserve v1 for legacy mobile apps, announce sunset using client adoption telemetry; roll out v2 via 5→25→100% canary gated on SLOs.
+- **Anonymous traffic:** WAF 3.0 and coarse IP/cookie/bot rules guarding against IP spoofing/false positives; keep auth for business logic.
+- **Tenant fairness:** verified-identity per-tenant rate limits paired with overall route/global caps and a Redis distributed limiter if global hard caps are required.
+- **Dependency isolation:** concurrency/bulkheads on order writes, async reports, and capped retry amplification.
+- **Safe APIs:** POST uses stable `Idempotency-Key`, RDS transactions + outbox; treat 504 as an unknown outcome.
+- **Client behavior:** honor `Retry-After` + jitter/deadlines on 429/503; never change payloads under the same key.
+- **Operations:** gateway logs include `api_version, release, limiter_reason`; CloudMonitor/SLS, RDS/Hikari/HPA, and business metrics correlate via trace IDs.
+- **Governance:** TEST/PRE/canary and rollback per gateway type; backward-compatible DB schemas, audited changes.
+- **Cost:** budget headroom and cleanup; never trade transaction correctness for lower CPU spend.
 
-### 18.5. Ma trận đánh giá giải pháp
+### 18.5. Solution evaluation matrix
 
-| Tiêu chí | Bằng chứng đạt |
+| Criterion | Passing evidence |
 | --- | --- |
-| Versioning | v1/v2 contracts có OpenAPI và test tương thích |
-| Gateway feature | Phân biệt Cloud-native Shared API/Add Version và Traditional release history |
-| Throttling scope | QPS tổng/route/tenant/IP rõ key source và burst |
-| Global vs local | Hiểu ceil-per-node, cluster coordination và failover Redis |
-| Concurrency | Limit dựa trên RDS/pool/bulkhead, không chỉ QPS |
-| Resilience | Timeout, circuit breaker, bounded queue, retry budget |
-| HTTP | 429/503/504, Retry-After, JSON error code, idempotent POST |
-| Security | WAF/bot protection, auth/tenant ID không spoof được |
-| Performance | p95/p99 + accepted/rejected RPS và canary comparison |
+| Versioning | v1/v2 contracts in OpenAPI with compatibility tests |
+| Gateway features | Correctly differentiates Cloud-native Shared API/Add Version from Traditional release history |
+| Throttling scope | Overall/route/tenant/IP QPS with clear key sources and bursts |
+| Global vs local | Understands per-node ceil, cluster coordination, and Redis failover |
+| Concurrency | Limits grounded in RDS/pools/bulkheads, not QPS alone |
+| Resilience | Timeouts, circuit breakers, bounded queues, retry budgets |
+| HTTP | 429/503/504, `Retry-After`, JSON error codes, idempotent POST |
+| Security | WAF/bot protection, non-spoofable auth/tenant IDs |
+| Performance | p95/p99 + accepted/rejected RPS and canary comparison |
 | Business correctness | 0 duplicate orders/payments, outbox event consistency |
-| Rollout | Canary, DB expand-contract, rollback và sunset kế hoạch |
-| Operations | Dashboards, trace, alert, runbook, cost/cleanup |
+| Rollout | Canary, DB expand-contract, rollback, and sunset plan |
+| Operations | Dashboards, traces, alerts, runbooks, cost/cleanup |
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-1. Client-visible API v2 có giống release version của gateway không?
-2. Khi deploy container image mới mà JSON contract không đổi, có phải tự động tạo `/v2` không?
-3. Đổi response field từ `price` số sang object là breaking change vì sao?
-4. Cloud-native API Gateway hiện hỗ trợ Add Version cho Shared APIs hay mọi API type?
-5. Với Shared API, version selector hỗ trợ ba cơ chế nào?
-6. Traditional API Gateway dùng TEST/PRE/RELEASE và Release History ra sao?
-7. Compare differences/publish có gì khác so với sửa API definition?
-8. Canary 5% deployment revision có nghĩa là API contract v2 không?
-9. Vì sao rollback gateway route chưa rollback database migrations?
-10. QPS khác concurrency ở đơn vị và hậu quả như thế nào?
-11. Theo Little's Law, 80 RPS × 500ms trung bình có bao nhiêu in-flight?
-12. Token bucket cho phép burst bằng cơ chế nào?
-13. Fixed window có nguy cơ nhận burst ở ranh giới hai cửa sổ thế nào?
-14. Cần phân biệt rate limit và quota dài hạn ở đâu?
-15. IP-only throttling có thể gây false positive với mạng trường học vì sao?
-16. Có thể tin `X-Tenant-ID` do client tự đặt làm limiter key không?
-17. Cloud-native gateway chia Overall QPS=1001 cho 2 nodes thành bao nhiêu/node?
-18. Thêm gateway nodes có tự mang lại exact global quota không?
-19. `cluster-key-rate-limit` dựa trên tài nguyên gì và có trade-off nào?
-20. Khi Redis limiter bị lỗi, fail-open và fail-closed khác nhau về rủi ro?
-21. Cloud-native gateway có ba nhóm policy route-level nào?
-22. Circuit breaker khi open khác rate limit quota hết ở đâu?
-23. HTTP code mặc định của route-level Traffic Control là gì?
-24. ALB rate limiting có thể trả code nào theo docs 2026, khác Cloud-native gateway?
-25. Vì sao WAF không tự thay business tenant quota?
-26. Backend đang có p95 2 giây, thêm QPS limit 100 có đủ chống 200 in-flight không?
-27. Bounded queue và bulkhead giúp ngăn cascade failure thế nào?
-28. HPA scale gấp đôi pods khi RDS max connections giữ nguyên có rủi ro gì?
-29. `429` và `503` khác mục đích gì khi backend quá tải?
-30. `Retry-After` có thể chứa loại giá trị nào?
-31. Tại sao `504` sau `POST /orders` là unknown outcome?
-32. Stable `Idempotency-Key` ngăn double order như thế nào?
-33. API có unique idempotency key nhưng lưu order ở transaction khác có còn race không?
-34. Client + gateway + service mỗi tầng có tối đa **3 attempts gồm lần đầu** có thể tạo tối đa bao nhiêu attempts?
-35. Tại sao gateway retry GET có thể an toàn hơn POST không idempotent?
-36. Khi Cloud-native gateway trả 429 vì circuit open, cần xem metric nào?
-37. Vì sao không nên đặt SLO “429 luôn bằng 0”?
-38. Monitoring API/operation ở Cloud-native gateway cần điều kiện log nào?
-39. Muốn deprecate v1, cần đo usage theo client/partner và thông báo gì?
-40. Những chi phí nào phát sinh thêm khi bật WAF advanced rules, SLS logs và distributed limiter?
+1. Is client-visible API v2 the same as a gateway release version?
+2. When deploying a new container image with an unchanged JSON contract, must you create `/v2`?
+3. Why is changing a response field from numeric `price` to an object a breaking change?
+4. Does Cloud-native API Gateway currently support Add Version for Shared APIs or all API types?
+5. With Shared APIs, which three version-selection mechanisms are supported?
+6. How does Traditional API Gateway use TEST/PRE/RELEASE and Release History?
+7. How does Compare differences/publish differ from merely editing an API definition?
+8. Does a 5% canary of a deployment revision mean API contract v2?
+9. Why doesn't rolling back a gateway route roll back database migrations?
+10. How do QPS and concurrency differ in units and impact?
+11. Under Little's Law, how many in-flight requests result from 80 RPS × 500ms average duration?
+12. How does a token bucket permit bursts?
+13. What boundary-burst risk does a fixed window have across two adjacent windows?
+14. Where should rate limits and long-term quotas be separated?
+15. Why can IP-only throttling cause false positives on campus networks?
+16. Can a client-supplied `X-Tenant-ID` be trusted as a limiter key?
+17. How does Cloud-native gateway divide Overall QPS=1001 across 2 nodes per node?
+18. Does adding gateway nodes automatically give an exact global quota?
+19. What resource backs `cluster-key-rate-limit` and what trade-offs apply?
+20. When a Redis limiter fails, how do fail-open and fail-closed differ in risk?
+21. What three route-level policy groups does Cloud-native gateway provide?
+22. How does an open circuit breaker differ from an exhausted rate-limit quota?
+23. What is the default HTTP status code for route-level Traffic Control?
+24. Which status code can ALB rate limiting return by default per 2026 docs, unlike Cloud-native gateway?
+25. Why doesn't WAF replace business tenant quotas?
+26. When backend p95 hits 2 seconds, does a 100 QPS cap prevent 200 in-flight requests?
+27. How do bounded queues and bulkheads stop cascading failures?
+28. What risk arises if HPA doubles Pods while RDS max connections stay fixed?
+29. How do `429` and `503` differ in purpose under backend overload?
+30. What value formats can `Retry-After` carry?
+31. Why is a `504` after `POST /orders` an unknown outcome?
+32. How does a stable `Idempotency-Key` prevent duplicate orders?
+33. If an API has a unique idempotency key but inserts the order in a separate transaction, can races still occur?
+34. With client + gateway + service each allowing up to **3 attempts including the first**, what is the max possible downstream attempts?
+35. Why is gateway retrying GET generally safer than retrying non-idempotent POST?
+36. When Cloud-native gateway returns 429 due to an open circuit, which metrics must you inspect?
+37. Why shouldn't an SLO mandate "429 always equals 0"?
+38. Which logging prerequisite is required for API/operation monitoring in Cloud-native gateway?
+39. Before deprecating v1, what client/partner usage and notices are needed?
+40. What extra costs arise when enabling advanced WAF rules, SLS logs, and distributed limiters?
 
-**Gợi ý đáp án:** (1) không; (2) không; (3) type/schema/consumer parse đổi; (4) Shared; (5) path/query/header; (6) env khác và có lịch sử switch release; (7) edit chưa có hiệu lực cho tới publish; (8) không; (9) database/app events không nằm trong gateway config; (10) req/s vs in-flight count; (11) 40; (12) tích lũy tokens tới capacity; (13) số lượt lớn quanh ranh giới; (14) dài hạn vs rate; (15) NAT; (16) không; (17) 501; (18) không; (19) Redis, availability/consistency cost; (20) availability vs abuse/protection; (21) traffic, concurrency, circuit; (22) downstream unhealthy vs client rate; (23) 429; (24) 503 mặc định; (25) không có verified tenant/business context; (26) không, cần concurrency; (27) giới hạn work in progress; (28) pool connections bùng nổ; (29) client over quota vs service temporarily unavailable; (30) seconds hoặc HTTP-date; (31) DB có thể đã commit; (32) stable unique key + transaction; (33) vẫn có thể có; (34) 27; (35) GET thường idempotent; (36) slow/error ratio, breaker state per-node; (37) có thể là intentional protection; (38) log delivery; (39) telemetry/client communication/sunset; (40) gateway/WAF/Redis/log/operation bills.
+**Answer hints:** (1) no; (2) no; (3) type/schema/consumer parsing changed; (4) Shared; (5) path/query/header; (6) separate envs and switchable release history; (7) edits don't take effect until published; (8) no; (9) database/app state aren't inside gateway configs; (10) req/s vs in-flight count; (11) 40; (12) accumulates tokens up to capacity; (13) double volume across window boundaries; (14) long-term budget vs short-term rate; (15) NAT; (16) no; (17) 501; (18) no; (19) Redis, availability/consistency costs; (20) availability vs abuse/protection; (21) traffic, concurrency, circuit; (22) unhealthy downstream vs client rate; (23) 429; (24) 503 default; (25) lacks verified tenant/business context; (26) no, needs concurrency caps; (27) bounds work in progress; (28) connection pool exhaustion; (29) client over quota vs service temporarily unavailable; (30) seconds or HTTP-date; (31) DB may have committed; (32) stable unique key + transaction; (33) races still possible; (34) 27; (35) GET is typically idempotent; (36) slow/error ratios, per-node breaker state; (37) may reflect intentional protection; (38) log delivery; (39) telemetry/client communication/sunset window; (40) gateway/WAF/Redis/log/operation bills.
 
-## 20. Tổng kết và tài liệu tham khảo
+## 20. Summary and references
 
-### 20.1. Những nguyên tắc cốt lõi
+### 20.1. Core principles
 
-**Một API bền vững phải vừa tương thích với khách hàng cũ, vừa tự bảo vệ khi lượng yêu cầu vượt tài nguyên có thể phục vụ.**
+**A resilient API must remain compatible with existing clients while protecting itself whenever demand exceeds available resources.**
 
-1. **API contract version** khác gateway release và backend deployment revision; đừng tạo v2 vô cớ hoặc lặng lẽ làm breaking changes trên v1.
-2. **Cloud-native API Gateway** và **Traditional API Gateway** có cơ chế quản lý version/stage khác nhau; Add Version trên Cloud-native tài liệu 2026 giới hạn cho **Shared APIs**.
-3. **Rate limit** kiểm soát arrival rate, **concurrency** kiểm soát work in progress, **circuit breaking** bảo vệ khi dependency chậm/lỗi.
-4. Gateway **node-local policy** không nhất thiết cho global quota chính xác; cần tính tổng, traffic skew và chọn distributed limiter khi thật sự cần.
-5. **Authentication/verified identity** phải đi trước quota theo tenant; không tin header do người dùng gửi, không dùng IP làm khóa duy nhất trong môi trường shared NAT.
-6. **429/503/504** là tín hiệu vận hành có ý nghĩa khác nhau; client cần Retry-After/backoff/jitter và **idempotency** cho POST.
-7. **WAF/ALB/MSE/ACK/RDS/Tair/MQ** mỗi lớp bảo vệ một loại rủi ro; thêm HPA pods hoặc gateway QPS không tự mở rộng RDS.
-8. API v1/v2 rollout cần **contract tests, canary, DB expand-contract và rollback plan**; mirror/write traffic phải cẩn trọng.
-9. Các ngưỡng phải xuất phát từ **load test, p95/p99, RDS pool headroom, accepted/rejected RPS, legitimate traffic và cost**, không chỉ sao chép ví dụ.
-10. Một lần `429` chủ động để giữ backend khỏe có thể là **thiết kế đúng**; điều quan trọng là ai bị từ chối, vì sao, sau bao lâu có thể retry và business vẫn nhất quán hay không.
+1. **API contract versions** differ from gateway releases and backend deployment revisions; avoid gratuitous v2s or silent breaking changes in v1.
+2. **Cloud-native API Gateway** and **Traditional API Gateway** have different version/stage models; Add Version in 2026 Cloud-native docs applies strictly to **Shared APIs**.
+3. **Rate limits** govern arrival rate, **concurrency** governs work in progress, and **circuit breaking** isolates slow/failing dependencies.
+4. Gateway **node-local policies** do not guarantee exact global quotas; account for totals, traffic skew, and distributed limiters when truly needed.
+5. **Authentication/verified identity** must precede tenant quotas; never trust client headers or rely solely on IP behind shared NAT.
+6. **429/503/504** carry distinct operational meanings; clients need `Retry-After`/backoff/jitter and **idempotency** for POSTs.
+7. **WAF/ALB/MSE/ACK/RDS/Tair/MQ** each mitigate distinct risks; adding HPA Pods or gateway QPS never scales RDS automatically.
+8. API v1/v2 rollouts need **contract tests, canarying, DB expand-contract, and rollback plans**; be cautious with mirroring write traffic.
+9. Thresholds must come from **load tests, p95/p99, RDS pool headroom, accepted/rejected RPS, legitimate traffic, and cost**—never copied blindly from examples.
+10. An intentional `429` keeping the backend healthy can be **proper design**; what matters is who was rejected, why, when they can safely retry, and whether business data stays consistent.
 
-### 20.2. Nguồn chính thức Alibaba Cloud — Cloud-native API Gateway
+### 20.2. Official Alibaba Cloud sources — Cloud-native API Gateway
 
 - [Cloud-native API Gateway — Manage REST APIs, Add Version, Shared API scope (10/08/2026)](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/user-guide/manage-rest-apis)
 - [Cloud-native API Gateway — REST API lifecycle management](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/getting-started/api-lifecycle-management)
@@ -1471,20 +1471,20 @@ Giả sử RDS chỉ dành **50 concurrent transactions** cho `POST /orders` sau
 - [Cloud-native API Gateway — Key-rate-limit plug-in (09/09/2026)](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/user-guide/key-rate-limit-plugin)
 - [Cloud-native API Gateway — Throttling plug-ins and cluster-key-rate-limit (21/09/2026)](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/user-guide/flow-control/)
 - [Cloud-native API Gateway — Routing policies and WAF integration](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/user-guide/routing-policy/)
-- [Cloud-native API Gateway — Configure retry policy, retry times và default behavior](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/user-guide/configure-retry-policy)
+- [Cloud-native API Gateway — Configure retry policy, retry times, and default behavior](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/user-guide/configure-retry-policy)
 - [Cloud-native API Gateway — API/operation monitoring and log delivery](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/user-guide/view-the-monitoring-data-of-apis-and-operations)
 - [Cloud-native API Gateway — Gateway monitoring](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/user-guide/view-gateway-monitoring-data)
 - [Cloud-native API Gateway — 429/502/503/504 troubleshooting](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/support/faq)
 - [Cloud-native API Gateway — Features and capabilities (03/06/2026)](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/product-overview/functions-and-features)
 
-### 20.3. Nguồn chính thức Alibaba Cloud — Traditional API Gateway
+### 20.3. Official Alibaba Cloud sources — Traditional API Gateway
 
 - [Traditional API Gateway — Version management and Release History (26/08/2026)](https://www.alibabacloud.com/help/en/api-gateway/traditional-api-gateway/user-guide/version-management)
 - [Traditional API Gateway — TEST/PRE/RELEASE environments (19/08/2026)](https://www.alibabacloud.com/help/en/api-gateway/traditional-api-gateway/user-guide/configure-different-environments-for-an-api-operation)
 - [Traditional API Gateway — Throttling plug-in, API/App/User and algorithms (10/08/2026)](https://www.alibabacloud.com/help/en/api-gateway/traditional-api-gateway/user-guide/throttling-2)
 - [Traditional API Gateway — Error codes including T429*](https://www.alibabacloud.com/help/en/api-gateway/traditional-api-gateway/support/api-gateway-error-code-table/)
 
-### 20.4. Nguồn chính thức Alibaba Cloud — MSE, WAF, ALB, AI Gateway
+### 20.4. Official Alibaba Cloud sources — MSE, WAF, ALB, AI Gateway
 
 - [MSE Microservices Governance — Traffic protection, isolation, circuit breaking (16/06/2026)](https://www.alibabacloud.com/help/en/mse/user-guide/traffic-protection/)
 - [MSE — What is Cloud-native Gateway? (11/03/2026)](https://www.alibabacloud.com/help/en/mse/product-overview/what-is-cloud-native-gateway)
@@ -1493,11 +1493,11 @@ Giả sử RDS chỉ dành **50 concurrent transactions** cho `POST /orders` sau
 - [WAF 3.0 — Editions and features](https://www.alibabacloud.com/help/en/waf/web-application-firewall-3-0/editions)
 - [API Gateway — AI Gateway throttling by tokens, requests, concurrency (20/08/2026)](https://www.alibabacloud.com/help/en/api-gateway/ai-gateway/user-guide/current-limiting)
 
-### 20.5. Gợi ý nghiên cứu thêm
+### 20.5. Further reading
 
 - [HTTP Semantics — 429/503 and Retry-After (HTTP RFC documentation)](https://www.rfc-editor.org/rfc/rfc9110.html)
 - [Too Many Requests — RFC 6585](https://www.rfc-editor.org/rfc/rfc6585.html)
 - [Problem Details for HTTP APIs — RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html)
 - [OpenAPI Specification](https://spec.openapis.org/oas/latest.html)
 
-**Lưu ý khi áp dụng:** Cloud-native API Gateway, Traditional API Gateway, WAF, ALB và MSE tiếp tục được cập nhật. Trước khi triển khai production, hãy kiểm tra **Region/edition/Console hiện tại, service quotas, SDK, policy precedence và billing**, sau đó thực hiện canary/load tests trên môi trường được ủy quyền.
+**Note on applying:** Cloud-native API Gateway, Traditional API Gateway, WAF, ALB, and MSE continue to evolve. Before production deployment, verify **current Regions/editions/Console UIs, service quotas, SDKs, policy precedence, and billing**, then run canary/load tests in an authorized environment.

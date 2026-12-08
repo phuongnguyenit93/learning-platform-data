@@ -1,20 +1,20 @@
-# Dùng flatMap khi nghiệp vụ cần thứ tự nghiêm ngặt
+# Using flatMap When Business Logic Requires Strict Ordering
 
-## Vì sao flatMap có thể làm sai thứ tự nghiệp vụ?
+## Why Can flatMap Break Business Ordering?
 
-`flatMap` là toán tử rất hữu ích khi mỗi phần tử đầu vào cần gọi một publisher khác, chẳng hạn tải thêm dữ liệu từ HTTP hoặc database. Nó cho phép nhiều publisher con hoạt động đồng thời và hợp nhất kết quả của chúng. Cách này tăng khả năng tận dụng thời gian chờ I/O, nhưng kết quả không nhất thiết được phát theo thứ tự của nguồn ban đầu.
+`flatMap` is a very useful operator when each input element needs to invoke another publisher, such as loading additional data over HTTP or from a database. It allows multiple inner publishers to run concurrently and merges their results. This improves utilization of I/O wait time, but the results are not necessarily emitted in the original source order.
 
-Vấn đề xuất hiện khi thứ tự là một phần của quy tắc nghiệp vụ. Ví dụ, một tài khoản nhận các lệnh ghi số dư theo trình tự; một đơn hàng phải trải qua các bước cập nhật trạng thái; hoặc một thiết bị nhận lệnh điều khiển mà lệnh sau chỉ được thực hiện sau lệnh trước. Nếu dùng `flatMap` cho các thao tác này, publisher con có thể hoàn tất theo thứ tự khác với thứ tự lệnh được nhận. Một lệnh đến sau có thể được xử lý trước, tạo ra trạng thái trung gian hoặc kết quả cuối không đúng.
+The problem arises when order is part of the business rules. For example, an account receives balance updates sequentially; an order must go through ordered state transitions; or a device receives control commands where the next command may only execute after the previous one. If you use `flatMap` for these operations, inner publishers can complete in a different order than the received commands. A later command may be processed first, producing an invalid intermediate state or an incorrect final result.
 
-Trong Project Reactor, cần phân biệt ba khái niệm: thứ tự phần tử từ nguồn, thứ tự đăng ký/thực thi publisher con và thứ tự phát kết quả xuống downstream. `flatMap`, `flatMapSequential` và `concatMap` có chính sách khác nhau cho ba khía cạnh này. Chọn đúng toán tử là một quyết định về semantics của ứng dụng, không chỉ là tối ưu hiệu năng.
+In Project Reactor, you must distinguish three concepts: the order of elements from the source, the subscription/execution order of inner publishers, and the emission order sent downstream. `flatMap`, `flatMapSequential`, and `concatMap` define different policies for these three aspects. Choosing the right operator is an application semantics decision, not merely a performance optimization.
 
-## flatMap ưu tiên concurrency, không bảo đảm thứ tự giữa các nhánh
+## flatMap Prioritizes Concurrency and Does Not Guarantee Ordering Across Branches
 
-Với `Flux<T>.flatMap(mapper)`, mỗi phần tử nguồn được ánh xạ thành một publisher con. Reactor có thể subscribe nhiều publisher con cùng lúc và hợp nhất các tín hiệu của chúng. Các tín hiệu downstream vẫn tuân thủ quy tắc Reactive Streams, nhưng phần tử từ những publisher con khác nhau có thể xen kẽ theo thời điểm chúng sẵn sàng phát.
+With `Flux<T>.flatMap(mapper)`, each source element is mapped to an inner publisher. Reactor can subscribe to multiple inner publishers simultaneously and merge their signals. Downstream signals still obey Reactive Streams rules, but elements from different inner publishers can interleave according to when they become ready to emit.
 
-Giả sử nguồn phát các công việc A, B, C theo thứ tự. A cần 30 ms, B cần 20 ms và C cần 10 ms. `flatMap` có thể phát kết quả C, B, A vì C hoàn tất trước, dù A được nhận đầu tiên.
+Suppose a source emits tasks A, B, and C in order. A takes 30 ms, B takes 20 ms, and C takes 10 ms. `flatMap` may emit results C, B, A because C finishes first, even though A was received first.
 
-Trong các ví dụ minh họa và kiểm thử phía dưới, hàm chọn độ trễ được định nghĩa như sau:
+In the examples and tests below, the latency selector function is defined as follows:
 
 ```java
 import java.time.Duration;
@@ -36,24 +36,24 @@ import reactor.core.publisher.Mono;
 Flux<String> results = Flux.just("A", "B", "C")
     .flatMap(key -> Mono.delay(latency(key)).thenReturn(key));
 
-// Nếu latency(A)=30ms, latency(B)=20ms, latency(C)=10ms,
-// kết quả có thể đến theo thứ tự C, B, A.
+// If latency(A)=30ms, latency(B)=20ms, latency(C)=10ms,
+// results may arrive in order C, B, A.
 ```
 
-`flatMap` không làm các callback `onNext` chạy đồng thời trên cùng subscriber. Reactive Streams yêu cầu tín hiệu được tuần tự hóa ở một subscription. Điều có thể thay đổi là thứ tự các giá trị được hợp nhất từ nhiều publisher con: nhánh hoàn tất hoặc phát phần tử trước có thể đóng góp dữ liệu trước nhánh khác.
+`flatMap` does not invoke `onNext` callbacks concurrently on the same subscriber. Reactive Streams requires signals on a single subscription to be serialized. What can change is the order in which values from multiple inner publishers are merged: a branch that finishes or emits earlier can contribute data before another branch.
 
-Đối với các publisher con phát nhiều phần tử, thứ tự bên trong từng nhánh thường được giữ, nhưng các nhánh có thể xen kẽ với nhau. Ví dụ, nhánh A có thể phát `A1`, nhánh B phát `B1`, rồi A phát `A2`. Không nên dựa vào thứ tự phát của nguồn để suy ra thứ tự toàn bộ kết quả sau `flatMap`.
+For inner publishers that emit multiple elements, the order within each individual branch is generally preserved, but branches can interleave with one another. For instance, branch A may emit `A1`, branch B emits `B1`, and then A emits `A2`. Do not rely on the source emission order to infer the overall result order after `flatMap`.
 
-### Khi flatMap là lựa chọn đúng
+### When flatMap Is the Right Choice
 
-`flatMap` phù hợp khi các công việc độc lập và kết quả có thể được xử lý theo thứ tự hoàn tất:
+`flatMap` is appropriate when tasks are independent and results can be processed in completion order:
 
-- Gọi nhiều dịch vụ để lấy thông tin độc lập, chẳng hạn tải ảnh đại diện cho nhiều người dùng.
-- Gửi nhiều truy vấn không phụ thuộc nhau và ghép kết quả theo ID.
-- Xử lý các sự kiện độc lập, trong đó thứ tự hoàn tất không ảnh hưởng trạng thái nghiệp vụ.
-- Tạo nhiều tác vụ I/O đồng thời với giới hạn concurrency rõ ràng.
+- Calling multiple services to fetch independent data, such as loading avatars for multiple users.
+- Sending multiple independent queries and matching results by ID.
+- Processing independent events where completion order does not affect business state.
+- Issuing multiple concurrent I/O operations with an explicit concurrency bound.
 
-Ví dụ tải thông tin tồn kho cho các SKU độc lập:
+Example loading stock information for independent SKUs:
 
 ```java
 Flux<StockView> stocks = skus.flatMap(
@@ -63,23 +63,23 @@ Flux<StockView> stocks = skus.flatMap(
 );
 ```
 
-Ở đây, tối đa 16 publisher con được subscribe đồng thời trong subscription này. Nếu chỉ cần tập hợp kết quả và mỗi SKU độc lập, thứ tự phát không quan trọng. Nếu giao diện cần sắp xếp theo thứ tự SKU đầu vào, có thể chọn `flatMapSequential` hoặc sắp xếp theo khóa sau khi đã thu thập một tập hữu hạn.
+Here, at most 16 inner publishers are subscribed concurrently within this subscription. If you only need the set of results and each SKU is independent, emission order does not matter. If the UI needs items sorted in the input SKU order, you can choose `flatMapSequential` or sort by key after collecting a bounded set.
 
-Giới hạn `16` chỉ áp dụng cho lần đăng ký pipeline này. Nếu 20 request HTTP cùng chạy đoạn code trên, tổng số publisher con đang hoạt động có thể lớn hơn 16. Muốn giới hạn toàn ứng dụng, cần bulkhead, connection pool hoặc quota ở phạm vi rộng hơn.
+The limit `16` applies only to this pipeline subscription. If 20 HTTP requests run this snippet simultaneously, the total number of active inner publishers can exceed 16. To limit load application-wide, you need a bulkhead, connection pool, or broader quota.
 
-## Ba toán tử cần phân biệt
+## Three Operators to Distinguish
 
-| Toán tử | Đăng ký publisher con | Thứ tự phát kết quả | Trường hợp phù hợp |
+| Operator | Subscribing Inner Publishers | Output Emission Order | Suitable Use Case |
 |---|---|---|---|
-| `flatMap` | Có thể đăng ký nhiều nhánh cùng lúc | Theo tín hiệu sẵn sàng từ các nhánh; có thể xen kẽ | Công việc độc lập, ưu tiên thông lượng |
-| `flatMapSequential` | Đăng ký nhiều nhánh cùng lúc trong giới hạn concurrency | Theo thứ tự phần tử nguồn; nhánh sau có thể phải chờ trong buffer | Cần thứ tự đầu ra nhưng vẫn muốn chạy trước nhiều I/O độc lập |
-| `concatMap` | Chỉ đăng ký nhánh tiếp theo sau khi nhánh hiện tại hoàn tất | Theo thứ tự nguồn, hoàn tất toàn bộ nhánh này rồi đến nhánh kế tiếp | Công việc phụ thuộc thứ tự hoặc side effect phải chạy tuần tự |
+| `flatMap` | Can subscribe to multiple branches at once | Based on ready signals from branches; may interleave | Independent work, prioritizing throughput |
+| `flatMapSequential` | Subscribes to multiple branches at once within concurrency bound | Follows source element order; later branches may wait in a buffer | Need ordered output while still running independent I/O ahead |
+| `concatMap` | Subscribes to the next branch only after the current branch completes | Follows source order, completing one branch entirely before the next | Order-dependent work or side effects that must run sequentially |
 
-Sự khác biệt quan trọng nhất nằm giữa `flatMapSequential` và `concatMap`: cả hai có thể phát kết quả theo thứ tự nguồn, nhưng chỉ `concatMap` tuần tự hóa việc subscribe và thực thi publisher con. `flatMapSequential` vẫn cho các nhánh chạy đồng thời; nó chỉ giữ thứ tự khi phát kết quả.
+The most important distinction is between `flatMapSequential` and `concatMap`: both can emit results in source order, but only `concatMap` serializes subscribing to and executing inner publishers. `flatMapSequential` still lets branches run concurrently; it only preserves order when emitting results.
 
-## flatMapSequential giữ thứ tự đầu ra nhưng vẫn chạy đồng thời
+## flatMapSequential Preserves Output Order While Running Concurrently
 
-`flatMapSequential` subscribe các publisher con theo thứ tự nguồn và cho phép nhiều nhánh hoạt động cùng lúc. Tuy nhiên, kết quả của nhánh sau được giữ lại cho đến khi các nhánh trước đó phát xong. Vì vậy, downstream quan sát kết quả theo thứ tự nguồn dù thời điểm hoàn tất của các nhánh khác nhau.
+`flatMapSequential` subscribes to inner publishers in source order and allows multiple branches to stay active simultaneously. However, results from later branches are held until preceding branches finish emitting. Therefore, downstream observes results in source order even though branches complete at different times.
 
 ```java
 import reactor.core.publisher.Flux;
@@ -88,18 +88,18 @@ import reactor.core.publisher.Mono;
 Flux<String> orderedResults = Flux.just("A", "B", "C")
     .flatMapSequential(
         key -> Mono.delay(latency(key)).thenReturn(key),
-        3, // Tối đa ba nhánh hoạt động đồng thời.
-        1  // Prefetch cho mỗi nhánh.
+        3, // At most three branches active concurrently.
+        1  // Prefetch per branch.
     );
 ```
 
-Nếu C và B hoàn tất trước A, kết quả của chúng được giữ lại. Khi A hoàn tất, downstream nhận A rồi B và C theo thứ tự nguồn. Điều này có thể tạo **head-of-line blocking**: một nhánh đầu tiên chậm làm các kết quả đã sẵn sàng của những nhánh sau phải chờ.
+If C and B finish before A, their results are buffered. When A finishes, downstream receives A, then B and C in source order. This can create **head-of-line blocking**: a slow first branch causes ready results from later branches to wait.
 
-`flatMapSequential` thích hợp khi các thao tác có thể chạy đồng thời và không gây xung đột, nhưng API hoặc người dùng cần kết quả theo thứ tự đầu vào. Ví dụ, tải nội dung của nhiều mục độc lập song song rồi hiển thị theo vị trí ban đầu. Nó không phù hợp để bảo đảm thứ tự thực thi các lệnh ghi có phụ thuộc lẫn nhau.
+`flatMapSequential` is suitable when operations can run concurrently without conflict, yet the API or user requires results in input order—for example, loading content for multiple independent items in parallel and displaying them in their original positions. It is not suitable for guaranteeing execution order of writes that depend on one another.
 
-## concatMap tuần tự hóa từng publisher con
+## concatMap Serializes Each Inner Publisher
 
-`concatMap` chỉ subscribe publisher con kế tiếp sau khi publisher con hiện tại hoàn tất. Nhờ vậy, nhánh sau không bắt đầu trước khi nhánh trước kết thúc. Đây là lựa chọn phù hợp khi thao tác sau phụ thuộc trạng thái do thao tác trước tạo ra.
+`concatMap` subscribes to the next inner publisher only after the current inner publisher completes. Thus, a later branch never starts before the preceding branch finishes. This is the right choice when a subsequent operation depends on state produced by the previous one.
 
 ```java
 import reactor.core.publisher.Flux;
@@ -110,13 +110,13 @@ Flux<Receipt> receipts = commands.concatMap(command ->
 );
 ```
 
-`Mono.defer` trì hoãn lời gọi `paymentClient.execute` đến lúc publisher con được subscribe. `concatMap` chỉ subscribe lệnh tiếp theo sau khi publisher của lệnh hiện tại hoàn tất. Nếu publisher chỉ hoàn tất sau khi hệ thống thanh toán xác nhận thao tác, các lệnh được gửi và xác nhận tuần tự theo thứ tự nguồn.
+`Mono.defer` delays calling `paymentClient.execute` until the inner publisher is subscribed. `concatMap` subscribes to the next command only after the current command's publisher completes. If the publisher completes only after the payment system confirms the operation, commands are sent and confirmed sequentially in source order.
 
-Điều kiện cuối rất quan trọng: publisher con phải đại diện cho toàn bộ thời gian thao tác cần tuần tự hóa. Nếu `paymentClient.execute` chỉ gửi lệnh vào một queue rồi hoàn tất ngay, `concatMap` chỉ tuần tự hóa việc enqueue; nó không bảo đảm hệ thống phía sau xử lý hoặc commit từng lệnh theo thứ tự. Muốn bảo đảm thứ tự ở tầng ngoài, cần acknowledgement hoặc kết quả hoàn tất phản ánh đúng thời điểm nghiệp vụ đã xử lý.
+That final condition is critical: the inner publisher must represent the entire duration of the operation being serialized. If `paymentClient.execute` merely pushes a command onto a queue and completes immediately, `concatMap` only serializes enqueueing; it does not guarantee that the downstream system processes or commits each command in order. To guarantee ordering in an external system, you need an acknowledgement or completion signal that reflects when the business operation has actually been processed.
 
-### Điều gì xảy ra khi một nhánh concatMap không hoàn tất?
+### What Happens When a concatMap Branch Never Completes?
 
-Vì `concatMap` chờ nhánh hiện tại, nếu publisher con không bao giờ hoàn tất thì các phần tử phía sau không được xử lý. Với I/O có thể treo, hãy đặt timeout phù hợp và quyết định rõ có retry, ghi nhận lỗi rồi tiếp tục hay dừng toàn bộ chuỗi.
+Because `concatMap` waits for the current branch, if an inner publisher never completes, subsequent elements are never processed. For I/O that may hang, set an appropriate timeout and explicitly decide whether to retry, record the error and continue, or stop the entire chain.
 
 ```java
 import java.time.Duration;
@@ -132,21 +132,21 @@ Flux<CommandResult> results = commands.concatMap(command ->
 );
 ```
 
-Trong ví dụ, lỗi của một lệnh được chuyển thành `CommandResult.failure`, nên publisher con hoàn tất bình thường sau khi phát kết quả lỗi và `concatMap` có thể xử lý lệnh kế tiếp. Nếu bỏ `onErrorResume`, lỗi sẽ kết thúc chuỗi và các lệnh chưa xử lý sẽ không được subscribe. Chọn chính sách theo nghiệp vụ: chuỗi lệnh có thể tiếp tục sau lỗi hay phải dừng ngay.
+In this example, a command's error is converted into `CommandResult.failure`, so the inner publisher completes normally after emitting the failure result and `concatMap` can proceed to the next command. If `onErrorResume` were omitted, the error would terminate the chain and unprocessed commands would never be subscribed. Choose the policy based on business rules: whether the command stream may continue after an error or must stop immediately.
 
-## Thứ tự đầu ra không đồng nghĩa thứ tự side effect
+## Output Order Does Not Equal Side-Effect Order
 
-Đây là nhầm lẫn nguy hiểm nhất khi chọn toán tử. `flatMapSequential` có thể phát kết quả theo thứ tự đầu vào, nhưng các publisher con vẫn được subscribe đồng thời. Nếu mapper thực hiện ghi database hoặc gửi lệnh đến dịch vụ từ xa, side effect của nhánh sau có thể bắt đầu hoặc hoàn tất trước nhánh trước.
+This is the most dangerous misconception when choosing an operator. `flatMapSequential` may emit results in input order, yet the inner publishers are still subscribed concurrently. If the mapper writes to a database or sends commands to a remote service, a later branch's side effect can start or finish before an earlier branch's.
 
 ```java
-// Đầu ra có thứ tự, nhưng thao tác ghi vẫn có thể chạy đồng thời.
+// Output is ordered, but write operations can still run concurrently.
 Flux<Receipt> orderedReceipts = commands.flatMapSequential(
     command -> paymentClient.execute(command),
     8
 );
 ```
 
-Nếu nghiệp vụ yêu cầu lệnh số 2 chỉ được gửi sau khi lệnh số 1 đã hoàn tất, dùng `concatMap`:
+If business rules require command 2 to be sent only after command 1 has completed, use `concatMap`:
 
 ```java
 Flux<Receipt> serializedReceipts = commands.concatMap(
@@ -154,21 +154,21 @@ Flux<Receipt> serializedReceipts = commands.concatMap(
 );
 ```
 
-Đừng chọn `flatMapSequential` chỉ vì test đầu ra thấy A, B, C đúng thứ tự. Hãy xác định side effect bắt đầu ở thời điểm nào và publisher con hoàn tất khi nào. Nếu hệ thống đích xử lý bất đồng bộ sau khi nhận lệnh, cần hợp đồng xác nhận phù hợp hoặc cơ chế tuần tự hóa tại chính hệ thống đích.
+Do not pick `flatMapSequential` just because a test's output shows A, B, C in order. Identify when side effects begin and when the inner publisher completes. If the target system processes asynchronously after accepting a command, you need a matching acknowledgement contract or a serialization mechanism at the target system itself.
 
-## Thứ tự chỉ có ý nghĩa trong phạm vi nguồn đã định nghĩa
+## Ordering Is Only Meaningful Within the Defined Source Scope
 
-`concatMap` bảo toàn thứ tự mà upstream phát đến nó. Nó không tự khôi phục thứ tự nghiệp vụ đã bị mất trước đó. Nếu nguồn được tạo từ nhiều producer, nhiều partition hoặc một `flatMap` khác, thứ tự đầu vào có thể đã khác thứ tự phát sinh ban đầu.
+`concatMap` preserves the order emitted to it by upstream. It does not restore business order that was already lost earlier. If the source originates from multiple producers, multiple partitions, or another `flatMap`, the input order may already differ from the original creation order.
 
-Ví dụ, nếu các lệnh được lấy từ message broker nhiều partition, broker có thể chỉ bảo đảm thứ tự trong từng partition. Một `concatMap` ở phía sau vẫn tuần tự hóa theo thứ tự mà consumer đưa ra, nhưng không thể tạo ra một thứ tự toàn cục mà nguồn chưa cung cấp.
+For example, if commands are consumed from a multi-partition message broker, the broker may only guarantee ordering within each partition. A downstream `concatMap` still serializes in the order yielded by the consumer, but it cannot create a global order that the source does not provide.
 
-Khi nghiệp vụ có sequence number, version hoặc timestamp đáng tin cậy, hãy xác định rõ khóa sắp xếp và ranh giới thứ tự. Không dùng timestamp không đồng nhất giữa các máy để suy ra thứ tự tuyệt đối nếu hệ thống không bảo đảm đồng bộ thời gian. Với giao dịch trên cùng aggregate, sequence/version do hệ thống sở hữu thường là lựa chọn rõ hơn.
+When the business domain has a reliable sequence number, version, or timestamp, define the sort key and ordering boundary clearly. Do not rely on unsynchronized timestamps across machines to infer absolute order if the system does not guarantee clock synchronization. For transactions on the same aggregate, a system-owned sequence/version is usually a clearer choice.
 
-## Tuần tự hóa toàn bộ luồng hay chỉ theo khóa?
+## Serialize the Entire Stream or Only Per Key?
 
-Không phải lúc nào toàn bộ lệnh cũng cần chạy tuần tự. Ví dụ, lệnh của cùng một tài khoản phải theo thứ tự, nhưng lệnh của hai tài khoản khác nhau có thể chạy đồng thời. Dùng `concatMap` trực tiếp trên toàn nguồn sẽ tuần tự hóa mọi tài khoản và có thể giảm thông lượng không cần thiết.
+Not all commands need to run sequentially across the whole stream. For instance, commands for the same account must be ordered, while commands for two different accounts can run concurrently. Applying `concatMap` directly to the entire source serializes every account and can unnecessarily reduce throughput.
 
-Một mẫu có thể dùng là phân nhóm theo khóa rồi tuần tự hóa bên trong từng nhóm:
+A useful pattern is grouping by key and serializing within each group:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -178,9 +178,9 @@ Flux<AccountResult> results = accountCommands
     .flatMap(group -> group.concatMap(accountService::apply));
 ```
 
-Mỗi group có một chuỗi riêng; `concatMap` xử lý tuần tự các lệnh của cùng `accountId`, trong khi các group khác nhau có thể tiến triển đồng thời. Mẫu này chỉ phù hợp khi số group đang hoạt động được kiểm soát và mọi group được subscribe, tiêu thụ. `groupBy` giữ group cho đến khi nguồn/group kết thúc; số khóa có cardinality rất lớn hoặc không giới hạn có thể tạo nhiều group và gây áp lực bộ nhớ. Với tải lớn, cân nhắc partition có giới hạn, keyed queue, broker partition theo aggregate hoặc cơ chế xử lý tuần tự tại tầng lưu trữ.
+Each group has its own chain; `concatMap` processes commands for the same `accountId` sequentially, while different groups can progress concurrently. This pattern is appropriate only when the number of active groups is bounded and every group is subscribed and consumed. `groupBy` keeps groups alive until the source/group terminates; keys with very high or unbounded cardinality can spawn many groups and create memory pressure. Under heavy load, consider bounded partitioning, keyed queues, broker partitioning by aggregate, or serialization at the storage layer.
 
-Nếu cần giới hạn số tài khoản xử lý đồng thời, có thể đặt concurrency cho `flatMap` ngoài:
+If you need to limit the number of concurrently processed accounts, you can set concurrency on the outer `flatMap`:
 
 ```java
 Flux<AccountResult> results = accountCommands
@@ -191,11 +191,11 @@ Flux<AccountResult> results = accountCommands
     );
 ```
 
-Giới hạn này là số group được subscribe đồng thời. Khi số group vượt giới hạn, các group còn lại có thể phải chờ được tiêu thụ; cần kiểm tra đặc tính `groupBy`, prefetch và số khóa thực tế để tránh upstream bị giữ do các group chưa được đọc. Không đặt một giới hạn nhỏ tùy tiện nếu nguồn có thể tạo nhiều khóa khác nhau trong thời gian ngắn.
+This limit bounds the number of concurrently subscribed groups. When group count exceeds the limit, remaining groups must wait to be consumed; inspect `groupBy` behavior, prefetch, and actual key cardinality to avoid stalling upstream on unread groups. Do not pick an arbitrarily tiny limit if the source can produce many distinct keys in a short time.
 
-## Vì sao collectList rồi sort không thay thế concatMap?
+## Why collectList Followed by sort Does Not Replace concatMap
 
-Một cách sửa thường thấy là thu toàn bộ kết quả vào danh sách rồi sắp xếp theo thứ tự đầu vào. Cách này có thể phù hợp với một tập dữ liệu hữu hạn, nhỏ và chỉ cần thứ tự hiển thị:
+A common workaround is collecting all results into a list and sorting them by input order. This can work for a small, finite dataset where only display order matters:
 
 ```java
 import java.util.Comparator;
@@ -210,24 +210,24 @@ Mono<List<Result>> sortedResults = source
         .toList());
 ```
 
-Nhưng nó không bảo đảm side effect được thực hiện tuần tự. Tất cả lời gọi `loadIndependentResult` vẫn có thể chạy đồng thời; chỉ kết quả cuối được sắp xếp. Ngoài ra, `collectList()` phải giữ toàn bộ phần tử trong bộ nhớ và không phát kết quả cho downstream cho đến khi nguồn hoàn tất. Với nguồn vô hạn hoặc rất lớn, cách này không phù hợp.
+However, it does not guarantee that side effects execute sequentially. All `loadIndependentResult` calls can still run concurrently; only the final output is sorted. Moreover, `collectList()` must hold all elements in memory and emits nothing downstream until the source completes. For infinite or very large sources, this approach is unsuitable.
 
-Nếu yêu cầu là thứ tự thực thi, dùng `concatMap`. Nếu chỉ yêu cầu thứ tự hiển thị sau khi đã tải độc lập, có thể giữ sequence number rồi sắp xếp khi tập dữ liệu có giới hạn. Hai mục tiêu này cần được phân biệt ngay trong thiết kế.
+If execution order is required, use `concatMap`. If only display order is required after independent loading, keep a sequence number and sort when the dataset is bounded. Distinguish these two goals in the design up front.
 
-## Vì sao switchMap không phù hợp cho chuỗi lệnh phải xử lý đủ?
+## Why switchMap Is Unsuitable for Command Streams That Must Process Every Element
 
-`switchMap` hủy publisher con trước đó khi nhận phần tử nguồn mới và chuyển sang publisher con mới nhất. Đây là hành vi phù hợp với tìm kiếm theo từ khóa: kết quả truy vấn cũ không còn cần thiết khi người dùng nhập từ khóa mới.
+`switchMap` cancels the previous inner publisher when a new source element arrives and switches to the latest inner publisher. This behavior fits keyword search: stale query results are no longer needed once the user types a new term.
 
 ```java
 Flux<SearchResult> searchResults = searchTerms
     .switchMap(term -> searchClient.search(term));
 ```
 
-Nhưng với chuỗi lệnh thanh toán, cập nhật kho hoặc ghi audit, hủy publisher con cũ khi lệnh mới đến có thể khiến một thao tác bị bỏ dở. Cancellation ở Reactor không nhất thiết đảo ngược side effect đã bắt đầu ở hệ thống bên ngoài. Không dùng `switchMap` cho công việc bắt buộc phải xử lý đầy đủ và theo thứ tự.
+However, for payment commands, inventory updates, or audit writes, cancelling the old inner publisher when a new command arrives can leave an operation aborted mid-way. Reactor cancellation does not necessarily undo side effects already started in an external system. Do not use `switchMap` for work that must be processed completely and in order.
 
-## Retry và lỗi có thể làm thay đổi chuỗi lệnh
+## Retries and Errors Can Alter the Command Sequence
 
-Khi dùng `concatMap`, một publisher con phát lỗi thường kết thúc toàn bộ chuỗi; các phần tử sau không được xử lý. Nếu lỗi được phục hồi bên trong mapper để trả một kết quả bình thường, `concatMap` có thể tiếp tục lệnh tiếp theo. Nếu retry nằm trong publisher con, nhánh đó giữ vị trí đầu chuỗi cho đến khi retry thành công hoặc cạn số lần thử.
+With `concatMap`, an error from an inner publisher normally terminates the entire chain; subsequent elements are not processed. If the error is recovered inside the mapper to emit a normal result, `concatMap` can continue to the next command. If a retry sits inside the inner publisher, that branch holds the head of the chain until retry succeeds or attempts are exhausted.
 
 ```java
 import java.time.Duration;
@@ -245,13 +245,13 @@ Flux<CommandResult> results = commands.concatMap(command ->
 );
 ```
 
-Retry có giới hạn giữ thứ tự vì lệnh kế tiếp chưa được subscribe cho đến khi publisher hiện tại kết thúc. Tuy nhiên, retry thao tác ghi có thể tạo side effect trùng nếu dịch vụ đã xử lý lệnh nhưng phản hồi bị mất. Dùng idempotency key hoặc version check ở hệ thống đích; tuần tự hóa không tự giải quyết tính lặp an toàn.
+Bounded retry preserves order because the next command is not subscribed until the current publisher finishes. Still, retrying write operations can cause duplicate side effects if the service processed the command but the response was lost. Use an idempotency key or version check at the target system; serialization alone does not provide safe repeatability.
 
-Nếu cần dừng cả chuỗi ngay khi một lệnh thất bại, để lỗi truyền ra ngoài. Nếu cần tiếp tục và ghi nhận từng lỗi, chuyển lỗi thành kết quả miền bên trong nhánh. Tránh `onErrorContinue` như một cách mặc định để bỏ qua mọi lỗi, vì nó có thể làm luồng lệnh tiếp tục trong trạng thái nghiệp vụ không nhất quán.
+If you need to halt the entire chain as soon as a command fails, let the error propagate outward. If you need to continue and record individual failures, convert the error into a domain result inside the branch. Avoid `onErrorContinue` as a default way to skip arbitrary errors, as it can leave the command stream continuing in an inconsistent business state.
 
-## Kiểm thử thứ tự bằng StepVerifier và virtual time
+## Testing Ordering with StepVerifier and Virtual Time
 
-Kiểm thử nên chứng minh rõ sự khác nhau giữa thứ tự hoàn tất và thứ tự nguồn. Dùng `StepVerifier.withVirtualTime` để mô phỏng các publisher con có thời gian hoàn tất khác nhau mà không phải chờ đồng hồ thật:
+Tests should clearly prove the difference between completion order and source order. Use `StepVerifier.withVirtualTime` to simulate inner publishers with varying completion times without waiting on real wall-clock time:
 
 ```java
 import java.time.Duration;
@@ -266,9 +266,9 @@ StepVerifier.withVirtualTime(() -> Flux.just("A", "B", "C")
     .verifyComplete();
 ```
 
-Publisher được tạo bên trong supplier của `withVirtualTime` để các toán tử thời gian dùng virtual scheduler. Kết quả cho thấy `flatMap` phát theo thứ tự các nhánh hoàn tất trong ví dụ này.
+The publisher is constructed inside the `withVirtualTime` supplier so time-based operators use the virtual scheduler. The output shows `flatMap` emitting in branch completion order in this example.
 
-Kiểm tra `flatMapSequential` với cùng độ trễ:
+Test `flatMapSequential` with the same latencies:
 
 ```java
 import java.time.Duration;
@@ -286,7 +286,7 @@ StepVerifier.withVirtualTime(() -> Flux.just("A", "B", "C")
     .verifyComplete();
 ```
 
-Ba nhánh được đăng ký cùng lúc nhưng kết quả được phát theo thứ tự nguồn. Để kiểm tra `concatMap`, tổng thời gian là tổng độ trễ của từng nhánh vì nhánh sau chỉ bắt đầu sau khi nhánh trước hoàn tất:
+All three branches are subscribed at once, yet results emit in source order. To test `concatMap`, the total time is the sum of each branch's latency because the next branch starts only after the previous one completes:
 
 ```java
 import java.time.Duration;
@@ -301,26 +301,26 @@ StepVerifier.withVirtualTime(() -> Flux.just("A", "B", "C")
     .verifyComplete();
 ```
 
-Ngoài thứ tự kết quả, test cho side effect nên kiểm tra thời điểm gọi mapper hoặc số tác vụ đang hoạt động. Ví dụ, dùng `AtomicInteger` theo dõi số nhánh đồng thời và xác nhận `concatMap` không có hơn một nhánh active trong cùng subscription. Với `flatMapSequential`, có thể xác nhận nhiều nhánh được subscribe trước khi nhánh đầu hoàn tất.
+Beyond output order, tests for side effects should verify when the mapper is invoked or how many tasks are active concurrently. For instance, use an `AtomicInteger` to track concurrent active branches and verify that `concatMap` never has more than one active branch within the same subscription. With `flatMapSequential`, you can verify that multiple branches are subscribed before the first branch completes.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-- **Dùng `flatMap` cho các lệnh phụ thuộc thứ tự:** nhánh hoàn tất nhanh có thể phát kết quả trước nhánh được nhận trước. Dùng `concatMap` nếu cần tuần tự hóa.
-- **Dùng `flatMapSequential` để bảo vệ side effect:** toán tử giữ thứ tự phát kết quả nhưng vẫn subscribe nhánh đồng thời. Dùng `concatMap` khi side effect phải chạy lần lượt.
-- **Nhầm thứ tự đầu ra với thứ tự commit:** publisher con có thể hoàn tất khi request mới được gửi hoặc enqueue, không phải khi hệ thống đích commit. Xác định chính xác terminal signal đại diện cho điều gì.
-- **Dùng `concatMap` cho mọi công việc:** tuần tự hóa cả những tác vụ độc lập làm giảm throughput. Chỉ tuần tự hóa trong phạm vi thật sự có phụ thuộc.
-- **Dùng `switchMap` cho lệnh phải xử lý đủ:** publisher cũ bị cancel khi có lệnh mới; side effect bên ngoài có thể đã bắt đầu.
-- **Sắp xếp sau `collectList()` để sửa thứ tự thực thi:** chỉ sắp xếp kết quả cuối và giữ toàn bộ dữ liệu trong bộ nhớ; không tuần tự hóa side effect.
-- **Quên giới hạn concurrency của `flatMap`:** số publisher con hoạt động có thể vượt năng lực dịch vụ đích, nhất là khi nhiều request cùng chạy pipeline.
-- **Để một nhánh concatMap treo vô thời hạn:** các lệnh sau bị chặn. Đặt timeout và chính sách lỗi/retry có giới hạn.
-- **Retry thao tác ghi không idempotent:** phản hồi mất có thể khiến lệnh được thực hiện hai lần. Dùng idempotency key hoặc kiểm tra version ở hệ thống đích.
-- **Cho rằng concatMap khôi phục thứ tự đã mất upstream:** nó chỉ giữ thứ tự phần tử mà chính nó nhận được. Xác định sequence/partition ở nguồn nếu cần thứ tự nghiệp vụ toàn cục.
-- **Không kiểm thử thời điểm subscribe:** test chỉ kiểm tra danh sách cuối có thể bỏ sót việc side effect đã chạy đồng thời. Kiểm tra subscription và concurrency bên cạnh output.
+- **Using `flatMap` for order-dependent commands:** Fast-completing branches can emit before earlier-received branches. Use `concatMap` if serialization is required.
+- **Using `flatMapSequential` to protect side effects:** It preserves output order but still subscribes to branches concurrently. Use `concatMap` when side effects must execute one after another.
+- **Confusing output order with commit order:** An inner publisher may complete when the request is sent or enqueued, not when the target system commits. Identify precisely what the terminal signal represents.
+- **Using `concatMap` for everything:** Serializing independent tasks reduces throughput. Serialize only within the scope that actually has dependencies.
+- **Using `switchMap` for commands that must all complete:** Previous publishers are cancelled when new commands arrive; external side effects may already have started.
+- **Sorting after `collectList()` to fix execution order:** This only sorts final outputs and holds all data in memory; it does not serialize side effects.
+- **Forgetting to bound `flatMap` concurrency:** Active inner publishers can exceed the target service's capacity, especially when multiple requests run the pipeline concurrently.
+- **Allowing a `concatMap` branch to hang indefinitely:** Subsequent commands are blocked. Configure timeouts and bounded error/retry policies.
+- **Retrying non-idempotent write operations:** Lost responses can cause commands to execute twice. Use idempotency keys or version checks at the target system.
+- **Assuming `concatMap` restores order already lost upstream:** It only preserves the order of elements it receives. Establish sequence/partition guarantees at the source if global business order is needed.
+- **Not testing subscription timing:** Tests checking only the final list can miss that side effects ran concurrently. Assert subscription timing and concurrency alongside output.
 
-## Quy trình chọn toán tử theo yêu cầu thứ tự
+## Workflow for Choosing an Operator by Ordering Requirement
 
-Trước khi dùng `flatMap`, hãy xác định mỗi phần tử nguồn tạo ra thao tác độc lập hay thao tác phụ thuộc vào kết quả/trạng thái của phần tử trước. Nếu thứ tự chỉ quan trọng khi hiển thị kết quả, có thể dùng `flatMapSequential` để chạy I/O đồng thời rồi phát theo thứ tự nguồn. Nếu side effect hoặc trạng thái đích phải được cập nhật tuần tự, dùng `concatMap` và bảo đảm publisher con chỉ hoàn tất sau khi thao tác cần bảo vệ đã được xác nhận.
+Before using `flatMap`, determine whether each source element triggers an independent operation or one that depends on the result/state of the preceding element. If order matters only for presenting results, `flatMapSequential` can run I/O concurrently and emit in source order. If side effects or target state must be updated sequentially, use `concatMap` and ensure the inner publisher completes only after the protected operation is confirmed.
 
-Tiếp theo, xác định phạm vi thứ tự: toàn bộ luồng hay chỉ theo một khóa như account ID, order ID hoặc aggregate ID. Tránh tuần tự hóa toàn hệ thống nếu chỉ các phần tử cùng khóa mới phụ thuộc nhau. Giới hạn concurrency giữa các khóa, quản lý số group và kiểm tra thứ tự đã được bảo đảm ở nguồn hay chưa.
+Next, determine the ordering scope: the entire stream or only per key such as account ID, order ID, or aggregate ID. Avoid serializing the whole system if only elements sharing a key depend on one another. Bound concurrency across keys, manage group count, and check whether ordering is already guaranteed at the source.
 
-Cuối cùng, quyết định cách xử lý lỗi, timeout, retry và cancellation. Retry phải có giới hạn và thao tác ghi phải idempotent; lỗi có thể dừng toàn chuỗi hoặc được chuyển thành kết quả lỗi theo chính sách nghiệp vụ. Dùng `StepVerifier` cùng virtual time để chứng minh thứ tự đầu ra, thời điểm đăng ký và số nhánh đang hoạt động. `flatMap` tối ưu cho công việc độc lập; khi nghiệp vụ cần thứ tự nghiêm ngặt, chọn toán tử thể hiện đúng mức tuần tự hóa thay vì chỉ sắp xếp kết quả sau cùng.
+Finally, decide how to handle errors, timeouts, retries, and cancellation. Retries must be bounded and writes must be idempotent; errors can either halt the whole chain or be converted into failure outcomes per business policy. Use `StepVerifier` with virtual time to prove output order, subscription timing, and active branch count. `flatMap` optimizes independent work; when business rules require strict ordering, choose the operator that expresses the exact degree of serialization rather than merely sorting results at the end.

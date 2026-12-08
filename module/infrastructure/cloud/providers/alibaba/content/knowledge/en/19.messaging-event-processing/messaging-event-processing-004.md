@@ -1,33 +1,33 @@
-# Endpoint riêng, xác thực và phân quyền broker trên Alibaba Cloud
+# Private Endpoints, Authentication, and Broker Authorization on Alibaba Cloud
 
-## 1. Bối cảnh: broker riêng không đồng nghĩa broker an toàn
+## 1. Context: A Private Broker Does Not Mean a Secure Broker
 
-Một nền tảng học tập dùng **Spring Boot trên ECS, ACK hoặc SAE** phát sự kiện `AssignmentSubmitted` khi học viên nộp bài. Consumer xử lý chấm điểm, thông báo và analytics bất đồng bộ. Nhóm triển khai sử dụng **ApsaraMQ for RocketMQ 5.x** hoặc **ApsaraMQ for Kafka**, với event routing có thể kết nối **EventBridge** và một số hàng đợi qua **Simple Message Queue (SMQ, tên cũ MNS)**.
+A learning platform running **Spring Boot on ECS, ACK, or SAE** emits an `AssignmentSubmitted` event when a learner submits an assignment. Consumers asynchronously handle grading, notifications, and analytics. The engineering team uses **ApsaraMQ for RocketMQ 5.x** or **ApsaraMQ for Kafka**, with event routing potentially connected to **EventBridge** and some queues via **Simple Message Queue (SMQ, formerly MNS)**.
 
-Giả sử broker có VPC endpoint nhưng mọi ứng dụng trong VPC đều có thể publish vào topic `grade-events`, hoặc một credential chung có quyền đọc tất cả topics. Khi một service bị xâm nhập, kẻ tấn công có thể phát sự kiện chấm điểm giả, đọc dữ liệu riêng tư, dồn thông điệp làm nghẽn consumer hay gây tăng chi phí. **Private network** giảm khả năng phơi lộ nhưng không thay **identity authentication, authorization, transport encryption, message validation và audit**.
+Suppose a broker has a VPC endpoint, yet every application in the VPC can publish to the `grade-events` topic, or a shared credential has permission to read all topics. If one service is compromised, an attacker can emit fake grading events, read private data, flood messages to choke consumers, or drive up costs. A **private network** reduces exposure, but it does not replace **identity authentication, authorization, transport encryption, message validation, and auditing**.
 
-Bài thuộc chương **Nhắn tin và xử lý sự kiện** của module **CLOUD_PROVIDERS_ALIBABA**. Module hướng dẫn thiết kế và vận hành ứng dụng Alibaba Cloud từ tài khoản/RAM, VPC/ECS/OSS/RDS đến container/serverless/event-driven workloads, với mục tiêu bảo mật, mở rộng, giám sát và quản lý chi phí.
+This lesson belongs to the **Messaging and Event Processing** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. The module guides you in designing and operating Alibaba Cloud applications across accounts/RAM, VPC/ECS/OSS/RDS, and container/serverless/event-driven workloads, with goals spanning security, scaling, monitoring, and cost management.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau khi học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt **VPC/private endpoint**, public endpoint, PrivateLink, vSwitch, Security Group, IP whitelist và TLS.
-2. Giải thích riêng **authentication (AuthN)**, **authorization (AuthZ)** và **encryption in transit**.
-3. Phân biệt **RAM control plane** với **broker data plane ACL** ở RocketMQ 5.x/Kafka; tránh áp dụng nhầm quyền giữa các phiên bản.
-4. Tạo mô hình **least privilege** cho producer/consumer theo topic, consumer group, action và nguồn mạng.
-5. Chọn đúng endpoint/protocol/port: RocketMQ gRPC 5.x và Kafka PLAINTEXT/SASL_PLAINTEXT/SASL_SSL.
-6. Tổ chức credential lifecycle bằng secret store, rotation, revocation và audit; không hard-code tài khoản root.
-7. Kiểm chứng **denied-by-default** trong môi trường lab, bao gồm negative tests.
-8. Hiểu đặc điểm RAM/signature của SMQ/MNS và các luồng EventBridge, không coi đây là broker ACL của Kafka.
-9. Phân biệt lỗi network/DNS/TLS/AuthN/AuthZ/message business và có runbook điều tra.
-10. Đánh giá tác động đến reliability, retries, consumer lag, chi phí PrivateLink và dữ liệu nhạy cảm.
+1. Distinguish **VPC/private endpoints**, public endpoints, PrivateLink, vSwitches, Security Groups, IP whitelists, and TLS.
+2. Explain **authentication (AuthN)**, **authorization (AuthZ)**, and **encryption in transit** separately.
+3. Differentiate the **RAM control plane** from **broker data-plane ACLs** in RocketMQ 5.x/Kafka; avoid misapplying permissions across versions.
+4. Build a **least-privilege** model for producers and consumers by topic, consumer group, action, and network source.
+5. Choose the right endpoint/protocol/port: RocketMQ gRPC 5.x and Kafka `PLAINTEXT`/`SASL_PLAINTEXT`/`SASL_SSL`.
+6. Organize the credential lifecycle using a secret store, rotation, revocation, and auditing; never hard-code root accounts.
+7. Verify **denied-by-default** behavior in a lab environment, including negative tests.
+8. Understand RAM/signature characteristics of SMQ/MNS and EventBridge flows without treating them as Kafka broker ACLs.
+9. Distinguish network/DNS/TLS/AuthN/AuthZ/business message errors and establish an investigation runbook.
+10. Evaluate the impact on reliability, retries, consumer lag, PrivateLink cost, and sensitive data.
 
-### 1.2. Phạm vi và cách đọc các ví dụ
+### 1.2. Scope and How to Read Examples
 
-Trọng tâm là **ApsaraMQ for RocketMQ 5.x** và **ApsaraMQ for Kafka**. RocketMQ 4.x/ONS SDK, các phiên bản Kafka instance khác, SMQ/MNS và EventBridge được so sánh để tránh nhầm lẫn. Console, edition, region, SDK và entitlement có thể thay đổi: luôn lấy endpoint, port, ACL options và policy constraints từ **instance bạn thực sự sử dụng**. Tất cả tên topic, địa chỉ và username trong ví dụ đều là **placeholder hoặc dữ liệu giả**.
+The focus is **ApsaraMQ for RocketMQ 5.x** and **ApsaraMQ for Kafka**. RocketMQ 4.x/ONS SDK, other Kafka instance editions, SMQ/MNS, and EventBridge are compared to prevent confusion. Consoles, editions, regions, SDKs, and entitlements may change: always retrieve endpoints, ports, ACL options, and policy constraints from **the actual instance you use**. All topic names, addresses, and usernames in the examples are **placeholders or synthetic data**.
 
-## 2. Ba lớp bảo vệ độc lập: network, identity và quyền trên resource
+## 2. Three Independent Defense Layers: Network, Identity, and Resource Permissions
 
 ~~~mermaid
 flowchart LR
@@ -42,207 +42,207 @@ flowchart LR
     MON["CloudMonitor / application logs"] -. "Metrics, audit" .-> BROKER
 ~~~
 
-Các điều kiện phải được kiểm tra riêng:
+Each condition must be verified separately:
 
-| Lớp | Câu hỏi | Ví dụ chính sách | Không thay thế được |
+| Layer | Question | Policy example | Cannot substitute for |
 | --- | --- | --- | --- |
-| Network reachability | Client có thể mở TCP/gRPC tới broker? | VPC-only, SG, IP whitelist | User/password, ACL |
-| Encryption | Payload/credentials có được bảo vệ trên đường truyền? | TLS, CA, hostname verification | AuthZ |
-| Authentication (AuthN) | Client là ai? | RocketMQ ACL user, Kafka SASL user | Quyền publish/subscribe |
-| Authorization (AuthZ) | Được làm gì trên resource nào? | Producer topic WRITE, consumer topic+group READ | Network segmentation |
-| Cloud management | Ai được tạo/xóa topic/instance và sửa ACL? | RAM custom policy | Quyền SDK data plane (với 5.x) |
-| Message trust | Nội dung do caller hợp lệ có đáng tin? | Schema validation, signature, idempotency, business AuthZ | TLS và broker ACL |
-| Detection/recovery | Ai đã truy cập và xử lý lỗi ra sao? | Metrics, logs, tracing, incident runbook | Các preventive controls khác |
+| Network reachability | Can the client open TCP/gRPC to the broker? | VPC-only, SG, IP whitelist | Username/password, ACL |
+| Encryption | Are payloads/credentials protected in transit? | TLS, CA, hostname verification | AuthZ |
+| Authentication (AuthN) | Who is the client? | RocketMQ ACL user, Kafka SASL user | Publish/subscribe permissions |
+| Authorization (AuthZ) | What actions are allowed on which resources? | Producer topic WRITE, consumer topic+group READ | Network segmentation |
+| Cloud management | Who can create/delete topics/instances and modify ACLs? | Custom RAM policy | SDK data-plane permissions (in 5.x) |
+| Message trust | Is content from a valid caller trustworthy? | Schema validation, signatures, idempotency, business AuthZ | TLS and broker ACLs |
+| Detection/recovery | Who accessed the system and how are errors handled? | Metrics, logs, tracing, incident runbook | Other preventive controls |
 
-**Mô hình Zero Trust thực dụng:** không vì client chạy trong VPC mà tự xem như có quyền nhận mọi dữ liệu. Không cấp `*` topic/group cho service chỉ sử dụng một resource.
+**Pragmatic Zero Trust model:** do not assume a client running inside a VPC automatically has permission to read all data. Never grant `*` on topics or groups to a service that only uses a single resource.
 
-## 3. Chọn endpoint riêng, public endpoint và đường đi mạng
+## 3. Choosing Private Endpoints, Public Endpoints, and Network Paths
 
-### 3.1. Endpoint của dịch vụ không phải endpoint API quản trị
+### 3.1. Service Endpoints Are Not Management API Endpoints
 
-**Broker endpoint / data-plane endpoint:** producer/consumer kết nối để publish, subscribe, commit offset, heartbeat, metadata, v.v.
+**Broker endpoint / data-plane endpoint:** where producers and consumers connect to publish, subscribe, commit offsets, send heartbeats, fetch metadata, and so on.
 
-**OpenAPI/control-plane endpoint:** SDK quản trị hoặc console gọi để tạo instance/topic/group, đổi policy và đọc config. **Hai loại endpoint này có thể có hostname, cơ chế AuthN và RAM permissions khác nhau**. Đừng lấy địa chỉ `rocketmq-vpc.<region>.aliyuncs.com` của một API quản trị rồi gắn vào RocketMQ gRPC SDK; đó không nhất thiết là endpoint data-plane của broker.
+**OpenAPI / control-plane endpoint:** where management SDKs or the console send calls to create instances/topics/groups, change policies, and read configurations. **These two endpoint types may have different hostnames, AuthN mechanisms, and RAM permissions.** Do not take an administrative API address such as `rocketmq-vpc.<region>.aliyuncs.com` and plug it into the RocketMQ gRPC SDK; that is not necessarily the broker data-plane endpoint.
 
-### 3.2. Các trường hợp chọn đường kết nối
+### 3.2. Connection Path Selection Scenarios
 
-| Producer/consumer ở đâu | Kết nối ưu tiên | Điều cần xác minh |
+| Where the producer/consumer runs | Preferred connection | What to verify |
 | --- | --- | --- |
-| ECS cùng VPC/region | Instance **VPC endpoint** | vSwitch/SG/route/DNS/ACL |
-| ACK worker cùng VPC | VPC endpoint | Pod egress, node/pod source IP, network policy |
-| SAE Application cùng VPC | VPC endpoint | SAE vSwitch, SG, routing, credentials |
-| On-premises có VPN/Express Connect/CEN | Private connection tới VPC endpoint | Bidirectional route, DNS resolver, CIDR overlaps |
-| Workloads ở VPC khác | VPC peering/CEN/PrivateLink khi sản phẩm hỗ trợ | Cross-VPC routing/DNS/fees, source IP nhìn từ broker |
-| Developer laptop ngoài cloud | Hạn chế public endpoint; ưu tiên VPN/jump service | Không mở toàn Internet, ephemeral access, audit |
-| Workload buộc phải dùng Internet | Public endpoint có TLS/AuthN/ACL/IP allowlist | Internet egress fees, certificate, least privilege |
+| ECS in the same VPC/region | Instance **VPC endpoint** | vSwitch/SG/route/DNS/ACL |
+| ACK workers in the same VPC | VPC endpoint | Pod egress, node/pod source IP, network policy |
+| SAE application in the same VPC | VPC endpoint | SAE vSwitch, SG, routing, credentials |
+| On-premises with VPN/Express Connect/CEN | Private connection to VPC endpoint | Bidirectional routes, DNS resolver, CIDR overlaps |
+| Workloads in another VPC | VPC peering/CEN/PrivateLink when supported by the product | Cross-VPC routing/DNS/fees, source IP seen by broker |
+| Developer laptop outside the cloud | Restrict public endpoint; prefer VPN/jump service | Do not open to all Internet, ephemeral access, audit |
+| Workload forced to use the Internet | Public endpoint with TLS/AuthN/ACL/IP allowlist | Internet egress fees, certificate, least privilege |
 
-**VPC endpoint không tự đảm bảo mọi cross-VPC request thông suốt.** Một client từ VPC khác có thể không resolve hostname đúng hoặc thiếu reverse route; PrivateLink cũng cần endpoint service/endpoint zone được dịch vụ hỗ trợ. Kiểm chứng theo region/edition và tài liệu network cụ thể.
+**A VPC endpoint does not automatically guarantee smooth cross-VPC requests.** A client in another VPC may fail to resolve the hostname properly or lack a reverse route; PrivateLink also requires product-supported endpoint services/zones. Verify according to the specific region/edition and network documentation.
 
-### 3.3. RocketMQ 5.x VPC và Internet endpoints
+### 3.3. RocketMQ 5.x VPC and Internet Endpoints
 
-Theo **Create RocketMQ resources** và **Manage instances** năm 2026:
+According to **Create RocketMQ resources** and **Manage instances** in 2026:
 
-- **VPC endpoint** có sẵn cho instance 5.x, dùng từ mạng riêng.
-- **Public endpoint** chỉ xuất hiện khi đã bật public access theo khả năng instance.
-- Nhiều instance 5.x gRPC dùng endpoint dạng `<instance>-vpc.<region>.rmq.aliyuncs.com:8080`; **không tự đoán hostname/port**, luôn lấy ở **Instance Details → TCP Endpoint**.
-- **VPC ID/vSwitch** có thể là thuộc tính không thể đổi trực tiếp sau tạo instance, đặc biệt serverless; sai VPC có thể phải tạo/migrate instance.
-- Mô hình private access của một số instance RocketMQ 5.x sử dụng **Alibaba Cloud PrivateLink**, có khả năng phát sinh **phí riêng** ngoài tiền broker.
+- A **VPC endpoint** is available for 5.x instances for use from a private network.
+- A **Public endpoint** only appears when public access is enabled according to instance capabilities.
+- Many 5.x gRPC instances use endpoints shaped like `<instance>-vpc.<region>.rmq.aliyuncs.com:8080`; **do not guess hostnames/ports**—always retrieve them from **Instance Details → TCP Endpoint**.
+- **VPC ID/vSwitch** may be attributes that cannot be modified directly after instance creation, especially in serverless deployments; choosing the wrong VPC may require creating/migrating the instance.
+- The private access model of some RocketMQ 5.x instances uses **Alibaba Cloud PrivateLink**, which can incur **separate charges** in addition to broker pricing.
 
-Một endpoint VPC không phải giấy chứng nhận đã bật TLS hoặc ACL. Kiểm tra protocol/SDK version, authentication mode và source allowlist.
+A VPC endpoint is not proof that TLS or ACLs are enabled. Verify the protocol/SDK version, authentication mode, and source allowlist.
 
-### 3.4. ApsaraMQ for Kafka có nhiều endpoint mang semantics khác nhau
+### 3.4. ApsaraMQ for Kafka Has Multiple Endpoints with Different Semantics
 
-Theo trang **Kafka Endpoints and Protocols** cập nhật **11/03/2026**:
+According to the **Kafka Endpoints and Protocols** page updated **2026-03-11**:
 
-| Đường | Endpoint | Port thường dùng | Kafka `security.protocol` | AuthN | TLS |
+| Path | Endpoint | Common port | Kafka `security.protocol` | AuthN | TLS |
 | --- | --- | ---: | --- | --- | --- |
-| VPC mặc định | Default | 9092 | `PLAINTEXT` | Không | Không |
-| VPC có SASL | SASL | 9094 | `SASL_PLAINTEXT` | SASL | Không |
-| VPC có cả SASL/TLS | SSL | 9095 | `SASL_SSL` | SASL | Có |
-| Internet | SSL | 9093 | `SASL_SSL` | SASL | Có |
+| Default VPC | Default | 9092 | `PLAINTEXT` | No | No |
+| VPC with SASL | SASL | 9094 | `SASL_PLAINTEXT` | SASL | No |
+| VPC with both SASL/TLS | SSL | 9095 | `SASL_SSL` | SASL | Yes |
+| Internet | SSL | 9093 | `SASL_SSL` | SASL | Yes |
 
-**Các cổng trên là mapping của tài liệu 2026, không phải mở toàn bộ bốn cổng cho mọi instance.** SASL endpoint chỉ hoạt động khi bật ACL; VPC TLS endpoint phụ thuộc cấu hình/edition. Đọc Endpoint Information và sử dụng **đúng hostname/port/protocol tương ứng**. Mặc định VPC `PLAINTEXT` không có client authentication, dù nằm trong mạng riêng.
+**The ports above reflect the 2026 documentation mapping; not all four ports are open on every instance.** The SASL endpoint only works when ACL is enabled; the VPC TLS endpoint depends on configuration and edition. Read Endpoint Information and use **the exact matching hostname, port, and protocol**. By default, VPC `PLAINTEXT` has no client authentication even though it resides inside a private network.
 
-**Không kết luận “Kafka VPC endpoint an toàn vì không ai ngoài VPC đọc được”.** Workloads trong cùng VPC bị xâm nhập có thể gửi thông điệp nếu không có data-plane ACL. Chọn VPC `SASL_SSL` khi cần **SASL authentication và TLS encryption**. `SASL_SSL` không mặc nhiên là mutual TLS (mTLS) client certificate authentication.
+**Do not conclude "a Kafka VPC endpoint is secure because nobody outside the VPC can read it."** Compromised workloads inside the same VPC can send messages if there is no data-plane ACL. Choose VPC `SASL_SSL` when both **SASL authentication and TLS encryption** are needed. `SASL_SSL` does not inherently imply mutual TLS (mTLS) client certificate authentication.
 
-### 3.5. DNS và advertised brokers của Kafka
+### 3.5. Kafka DNS and Advertised Brokers
 
-Kafka client mở **bootstrap connection**, lấy metadata rồi có thể kết nối tới **nhiều broker endpoints**. Chỉ kiểm tra một bootstrap hostname/port TCP chưa đủ:
+A Kafka client opens a **bootstrap connection**, fetches metadata, and may then connect to **multiple broker endpoints**. Testing only a single bootstrap hostname/port over TCP is insufficient:
 
-- DNS phải resolve được tên broker được trả về trong metadata.
-- Routes/SG/whitelist phải cho phép kết nối tới các endpoints mà client thực dùng.
-- VPC/Internet hostname phải tương ứng client location.
-- Không hard-code IP broker hay thay DNS bằng private hosts tùy tiện.
-- Với client qua VPN/on-prem, phải xác nhận DNS forwarding và network paths tới **tất cả** advertised endpoints.
-- Tránh để client từ Internet nhận VPC-only broker addresses không thể reach.
+- DNS must resolve the broker names returned in metadata.
+- Routes, SGs, and whitelists must allow connections to all endpoints the client actually uses.
+- VPC/Internet hostnames must correspond to the client's location.
+- Do not hard-code broker IPs or arbitrarily override DNS with private hosts entries.
+- For clients over VPN or on-premises, confirm DNS forwarding and network paths to **all** advertised endpoints.
+- Avoid letting Internet clients receive unreachable VPC-only broker addresses.
 
-### 3.6. IP whitelist và Security Group có hai chiều
+### 3.6. IP Whitelists and Security Groups Work Together
 
-**Security Group** điều khiển ingress/egress của ECS/ACK/SAE tùy topology; **broker IP whitelist** quyết định source IP/CIDR được phép. Tài liệu RocketMQ 5.x ghi whitelist áp dụng cả VPC và Internet; mặc định có thể là `0.0.0.0/0`. Nó **không có nghĩa instance công khai ra Internet** nếu không có public endpoint/route, nhưng là cấu hình rộng cần harden.
+**Security Groups** control ingress/egress for ECS/ACK/SAE depending on topology; the **broker IP whitelist** determines permitted source IPs/CIDRs. RocketMQ 5.x documentation notes that whitelists apply to both VPC and Internet endpoints and may default to `0.0.0.0/0`. That **does not mean the instance is exposed to the public Internet** if no public endpoint or route exists, but it is a permissive setting that should be hardened.
 
-Với NAT/SNAT, Pod IP và node IP khác nhau, broker có thể nhìn thấy **source IP sau NAT**, không phải Pod CIDR mà bạn tưởng. Phải quan sát network path thực rồi cấu hình allowlist chặt nhất có thể, tránh vô tình khóa ứng dụng đang chạy.
+With NAT/SNAT, Pod IPs and node IPs differ, so the broker may see the **post-NAT source IP** rather than the Pod CIDR you expect. Observe the actual network path before configuring the tightest possible allowlist so you do not accidentally lock out running applications.
 
-### 3.7. Cổng RocketMQ 5.x và Security Group
+### 3.7. RocketMQ 5.x Ports and Security Groups
 
-Tài liệu **Manage RocketMQ instances** minh họa SG cần cho TCP **8080 và 8081** ở một số deployment. Nhưng đây là yêu cầu theo hướng dẫn sản phẩm/instance type, **không phải giấy phép mở 8080/8081 cho toàn VPC hoặc Internet**. Chỉ mở port đúng endpoint/transport của instance đang dùng, từ approved egress CIDRs, theo yêu cầu console.
+The **Manage RocketMQ instances** documentation illustrates SG rules requiring TCP **8080 and 8081** in certain deployments. However, this is a requirement specific to the product guide/instance type, **not permission to open 8080/8081 to the entire VPC or Internet**. Only open the ports matching the actual endpoint/transport of your instance, from approved egress CIDRs, as required by the console.
 
-## 4. RAM control plane khác broker data plane
+## 4. RAM Control Plane Differs from Broker Data Plane
 
-### 4.1. Hai danh tính trong một hệ thống
+### 4.1. Two Identities in One System
 
-Một Spring Boot application có thể cần:
+A Spring Boot application may require:
 
-1. **RAM role** để gọi Alibaba Cloud OpenAPI (ví dụ quản trị tài nguyên được ủy quyền, đọc secret hoặc đẩy logs) theo Resource/Action policy.
-2. **Broker credential** để gửi/nhận thông điệp bằng gRPC/SASL, với resource-level ACL.
+1. A **RAM role** to call Alibaba Cloud OpenAPI (for example, authorized resource management, secret retrieval, or log shipping) governed by a Resource/Action policy.
+2. A **broker credential** to send/receive messages over gRPC/SASL, governed by resource-level ACLs.
 
-Hai danh tính có lifecycle khác nhau. **RAM được dùng để giới hạn ai tạo/xóa topic/group hoặc quản lý instance; không thể thay thế ACL ứng dụng trên RocketMQ 5.x hay Kafka.**
+These two identities have separate lifecycles. **RAM is used to restrict who can create/delete topics or groups or manage instances; it cannot replace application ACLs in RocketMQ 5.x or Kafka.**
 
-### 4.2. Matrix control plane/data plane
+### 4.2. Control-Plane vs. Data-Plane Matrix
 
-| Thao tác | Đối tượng | Kiểm soát chính |
+| Operation | Target | Primary control |
 | --- | --- | --- |
-| Create/Delete RocketMQ instance/topic/group bằng console/OpenAPI | Cloud resource | RAM policy |
-| Update RocketMQ ACL user/whitelist bằng console | Instance config | RAM management permission + approval |
-| RocketMQ 5.x producer gửi message tới topic | Broker data plane | Broker user authentication/ACL |
-| RocketMQ 5.x consumer subscribe topic/group | Broker data plane | Broker ACL topic/group |
-| Create Kafka topic, ACL user bằng console/API | Cloud resource | RAM + operator control |
-| Kafka producer/consumer qua SASL endpoint | Broker data plane | SASL user + Kafka ACL |
-| Manage SMQ/MNS queue và send/receive | Service API | RAM/service auth/signature theo API |
-| Publish EventBridge event hoặc quản lý rule | Event bus/OpenAPI | RAM/service identity + rule/target grants |
+| Create/Delete RocketMQ instance/topic/group via console/OpenAPI | Cloud resource | RAM policy |
+| Update RocketMQ ACL user/whitelist via console | Instance config | RAM management permission + approval |
+| RocketMQ 5.x producer sends messages to a topic | Broker data plane | Broker user authentication/ACL |
+| RocketMQ 5.x consumer subscribes to a topic/group | Broker data plane | Broker topic/group ACL |
+| Create Kafka topic, ACL user via console/API | Cloud resource | RAM + operator control |
+| Kafka producer/consumer via SASL endpoint | Broker data plane | SASL user + Kafka ACL |
+| Manage SMQ/MNS queue and send/receive | Service API | RAM/service auth/signature per API |
+| Publish EventBridge event or manage rules | Event bus/OpenAPI | RAM/service identity + rule/target grants |
 
-**Không dùng cùng một policy JSON cho mọi dịch vụ**: RAM action names, resource ARNs và điều kiện khác nhau. Khi viết policy production, lấy action/resource schema từ **Alibaba Cloud RAM authorization reference của chính service/edition**, test bằng identity thấp quyền rồi mới áp dụng.
+**Do not reuse the exact same JSON policy across all services**: RAM action names, resource ARNs, and conditions differ. When authoring production policies, take the action/resource schema from the **Alibaba Cloud RAM authorization reference for the exact service/edition**, test with a low-privilege identity, and then roll out.
 
-### 4.3. RAM least privilege
+### 4.3. RAM Least Privilege
 
-Các nguyên tắc:
+Core principles:
 
-- CI/CD deployer chỉ được create/update resources trong instance/region được duyệt.
-- Platform operator có quyền đọc metrics/logs; DELETE cần approval và role riêng.
-- App data-plane chỉ có ACL Publish/Subscribe tối thiểu; không cấp quyền console cho runtime nếu không cần.
-- Secrets manager identity chỉ được đọc đúng secret của app và không tự thay secret của service khác.
-- Không cấp `AliyunRocketMQFullAccess` hay `AliyunKafkaFullAccess` cho tất cả các apps để chữa lỗi `AuthorizationException`.
-- Dùng role-based temporary credentials khi gọi **Cloud APIs** được hỗ trợ, thay vì AccessKey dài hạn.
+- CI/CD deployers may only create/update resources in approved instances and regions.
+- Platform operators have read access to metrics and logs; DELETE operations require approval and a separate role.
+- Application data-plane identities only receive minimal Publish/Subscribe ACLs; do not grant console access to runtime workloads unless required.
+- Secrets Manager identities may only read their own application's secret and cannot modify secrets belonging to other services.
+- Never grant `AliyunRocketMQFullAccess` or `AliyunKafkaFullAccess` to all apps just to fix `AuthorizationException`.
+- Use role-based temporary credentials when calling supported **Cloud APIs**, rather than long-lived AccessKeys.
 
-### 4.4. RocketMQ 4.x không giống 5.x
+### 4.4. RocketMQ 4.x Is Not the Same as 5.x
 
-Một số tài liệu RocketMQ **4.x/ONS** sử dụng RAM/AccessKey pair cho message send/receive. Đối với **5.x broker user auth**, tài liệu 2026 mô tả **instance username/password** hoặc **ACL username/password**, và **RAM dành cho console/OpenAPI**. Không copy code ONS TCP 1.x/4.x dùng AccessKey rồi cho rằng nó đúng cho 5.x gRPC.
+Some RocketMQ **4.x/ONS** documentation uses RAM/AccessKey pairs for sending and receiving messages. For **5.x broker user authentication**, 2026 documentation describes **instance username/password** or **ACL username/password**, while **RAM applies to console/OpenAPI**. Do not copy ONS TCP 1.x/4.x code that uses AccessKeys and assume it is valid for 5.x gRPC.
 
-## 5. RocketMQ 5.x: xác thực thông minh và ACL granular
+## 5. RocketMQ 5.x: Intelligent Authentication and Granular ACLs
 
-### 5.1. Intelligent authentication (instance credentials)
+### 5.1. Intelligent Authentication (Instance Credentials)
 
-Theo **User authentication** cập nhật **20/10/2026**:
+According to **User authentication** updated **2026-10-20**:
 
-- Khi dùng **Intelligent Authentication**, instance có **username/password** để client xác thực.
-- Credential này có **toàn quyền publish/subscribe trên tất cả topics và groups** của instance.
-- Mặc định **Authentication-free in VPCs** bị tắt; nếu bật thì kết nối qua VPC endpoint có thể không cần credentials.
-- Internet clients luôn cần credentials theo chế độ này.
-- Có thể dùng Intelligent và ACL-based song song, tùy client credentials.
+- When using **Intelligent Authentication**, the instance has a **username/password** for client authentication.
+- This credential holds **full publish/subscribe permissions across all topics and groups** on the instance.
+- By default, **Authentication-free in VPCs** is disabled; if enabled, connections through the VPC endpoint may proceed without credentials.
+- Internet clients always require credentials in this mode.
+- Intelligent Authentication and ACL-based authentication can coexist depending on client credentials.
 
-**Đây là mặc định tiện cho khởi động, không lý tưởng cho nhiều microservices cùng chia instance.** Nếu credential bị rò rỉ, blast radius là toàn bộ topics/groups.
+**This default is convenient for getting started, not ideal when multiple microservices share an instance.** If the credential leaks, the blast radius spans every topic and group.
 
-### 5.2. ACL-based authentication
+### 5.2. ACL-Based Authentication
 
-Với mô hình nhiều team/service:
+For multi-team or multi-service environments:
 
-1. Chuyển hoặc bật chế độ **ACL-based Authentication** nếu instance/console hỗ trợ.
-2. **Create ACL User** cho từng ứng dụng/nhóm.
-3. User mới có **zero grants** mặc định.
-4. Cấp quyền trên **TOPIC** hoặc **GROUP** với action **Publish/Subscribe**.
-5. Có thể dùng match chính xác hay pattern/prefix theo console; **ưu tiên exact resource name**.
-6. Có thể gắn source IP/CIDR restriction, hoặc policy Deny/Allow.
-7. **Deny precedence**: khi cùng resource có Allow và Deny thì Deny được ưu tiên.
-8. Client sử dụng username/password của **ACL user**, không phải instance-wide credential.
-9. Test cả hành động được cho phép và hành động phải bị từ chối.
+1. Switch to or enable **ACL-based Authentication** if supported by the instance/console.
+2. **Create an ACL User** per application or team.
+3. Newly created users have **zero grants** by default.
+4. Grant permissions on **TOPIC** or **GROUP** with **Publish/Subscribe** actions.
+5. Exact match or pattern/prefix matching may be available depending on the console; **prefer exact resource names**.
+6. Attach source IP/CIDR restrictions or Deny/Allow policies if supported.
+7. **Deny precedence**: when both Allow and Deny apply to the same resource, Deny takes precedence.
+8. Clients authenticate with the **ACL user's** username/password rather than the instance-wide credential.
+9. Test both allowed actions and actions that must be denied.
 
-Theo tài liệu, feature user authentication có thể **không bật trên mọi instance theo mặc định**; khi console chưa có Access Control, cần kiểm tra entitlement/tạo support ticket, không đoán rằng broker đang tự bảo vệ bằng ACL.
+According to documentation, the user authentication feature may **not be enabled by default on all instances**; if Access Control does not appear in the console, check entitlement or file a support ticket rather than assuming the broker is already ACL-protected.
 
-### 5.3. Ma trận phân quyền tối thiểu cho nền tảng học
+### 5.3. Least-Privilege Permission Matrix for the Learning Platform
 
 | Principal | TOPIC `assignment-submitted` | TOPIC `grade-computed` | GROUP `grading-worker` | GROUP `notification-worker` |
 | --- | --- | --- | --- | --- |
-| `submission-api` | **Publish** | Không | Không | Không |
-| `grading-worker` | **Subscribe** | **Publish** | **Subscribe** | Không |
-| `notification-worker` | Không | **Subscribe** | Không | **Subscribe** |
-| `ops-readonly` | Không | Không | Không | Không |
+| `submission-api` | **Publish** | No | No | No |
+| `grading-worker` | **Subscribe** | **Publish** | **Subscribe** | No |
+| `notification-worker` | No | **Subscribe** | No | **Subscribe** |
+| `ops-readonly` | No | No | No | No |
 
-**GROUP Subscribe** thường cần bên cạnh **TOPIC Subscribe** cho consumer, theo model và cấu hình ACL thực tế. Quyền ops đọc metrics/control plane nên qua RAM riêng; không cấp broker Subscribe chỉ để xem dashboards.
+**GROUP Subscribe** is generally required alongside **TOPIC Subscribe** for consumers, depending on the messaging model and actual ACL configuration. Operations permissions to read metrics or control-plane state should go through a separate RAM role; do not grant broker Subscribe merely to view dashboards.
 
-Một service không cần publish nhiều chủ đề thì không nên có wildcard `TOPIC=*`. Tránh dùng chung ACL user giữa `submission-api` và `grading-worker`.
+A service that does not need to publish to multiple topics should not hold a `TOPIC=*` wildcard. Avoid sharing one ACL user between `submission-api` and `grading-worker`.
 
-### 5.4. Cách cấu hình ở console RocketMQ 5.x
+### 5.4. How to Configure in the RocketMQ 5.x Console
 
-Tài liệu **User authentication** mô tả đường:
+The **User authentication** documentation describes the workflow:
 
-1. Mở **ApsaraMQ for RocketMQ Console**, chọn region và instance đúng.
-2. Mở **Access Control**.
-3. Tab **ACL User → Create ACL User**; tạo user `submission-api-pub` với secret ngẫu nhiên, độ mạnh theo policy.
-4. Tab **ACL Permissions → Add Permissions**.
-5. Chọn `TOPIC`, resource exact `assignment-submitted`, action `Publish`, decision `Allow`; thêm Source IP restriction nếu cần.
-6. Tạo `grading-worker-sub`, grant `TOPIC Subscribe` cho topic cần nhận.
-7. Grant `GROUP Subscribe` cho group `grading-worker`.
-8. Ghi ACL/owner vào change ticket và lưu credentials trong secret store.
-9. Verify negative tests trước khi đưa traffic vào thật.
-10. Giữ một break-glass management path riêng và audit.
+1. Open the **ApsaraMQ for RocketMQ Console** and select the right region and instance.
+2. Open **Access Control**.
+3. Go to **ACL User → Create ACL User**; create user `submission-api-pub` with a random secret meeting policy strength requirements.
+4. Go to **ACL Permissions → Add Permissions**.
+5. Select `TOPIC`, exact resource `assignment-submitted`, action `Publish`, decision `Allow`; add a Source IP restriction if needed.
+6. Create `grading-worker-sub` and grant `TOPIC Subscribe` for the topic it needs to consume.
+7. Grant `GROUP Subscribe` for group `grading-worker`.
+8. Record the ACL and owner in a change ticket and store credentials in a secret store.
+9. Verify negative tests before admitting real traffic.
+10. Maintain a separate audited break-glass management path.
 
-Các label/menu có thể đổi theo console/edition. **Không import bulk ACL policy từ môi trường khác khi chưa review** vì bulk overwrite có thể thay permission đang hoạt động.
+Labels and menus may vary by console and edition. **Do not bulk-import ACL policies from another environment without reviewing them**, as bulk overwrites can alter active permissions.
 
-### 5.5. Wildcards và Deny
+### 5.5. Wildcards and Deny
 
-Một rule `topic_*` có thể match nhiều topics hơn nhóm muốn cho phép. Những rủi ro:
+A rule like `topic_*` may match more topics than the team intends to expose. Risks include:
 
-- Developer thêm topic `topic_sensitive` sau này và vô tình nằm trong prefix allow.
-- Rule `*` trên TOPIC hoặc GROUP mở rộng blast radius.
-- Deny rule ưu tiên khiến app mất quyền dù có Allow khác.
-- Source IP whitelist của ACL để trống có thể cho phép từ mọi IP ở tầng ACL; vẫn cần network-layer restriction.
+- A developer later adds `topic_sensitive`, which unintentionally matches the allowed prefix.
+- A `*` rule on TOPIC or GROUP widens the blast radius.
+- A Deny rule taking precedence causes an app to lose access despite having another Allow rule.
+- Leaving the ACL source IP whitelist empty may allow connections from any IP at the ACL layer; network-layer restrictions are still required.
 
-Giữ tên tài nguyên theo **environment/service boundary** và ưu tiên exact match trong workloads nhạy cảm.
+Align resource names with **environment/service boundaries** and prefer exact matching for sensitive workloads.
 
-### 5.6. Không sử dụng Authentication-free in VPCs như tiện ích mặc định
+### 5.6. Do Not Treat Authentication-Free in VPCs as a Default Convenience
 
-Nếu bật tính năng miễn xác thực VPC, các workload có thể gửi/nhận mà không đưa broker credential ở luồng được xác định. Điều này có thể hợp với hạ tầng được cô lập rất chặt, nhưng **không thể phân biệt ứng dụng bị lộ quyền theo credential**. Với nhiều ứng dụng/tenant chia broker, ưu tiên ACL user-specific, không dùng miễn xác thực để chữa lỗi cấu hình SDK.
+If VPC authentication-free mode is enabled, workloads can send and receive without presenting broker credentials along the configured path. This may fit tightly isolated infrastructure, but **it prevents distinguishing which app lost or abused access by credential**. When multiple applications or tenants share a broker, prefer per-user ACLs instead of disabling authentication to bypass SDK configuration errors.
 
-### 5.7. Luồng xác thực
+### 5.7. Authentication Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -263,26 +263,26 @@ sequenceDiagram
     end
 ~~~
 
-**Kết luận:** mở được socket không có nghĩa gửi được thông điệp. Send receipt chỉ chứng minh broker chấp nhận theo protocol, không tự chứng minh consumer đã xử lý nghiệp vụ chính xác.
+**Takeaway:** opening a socket does not mean a message can be sent. A send receipt only proves protocol-level broker acceptance, not that consumers have processed the business logic accurately.
 
-## 6. RocketMQ 5.x Java SDK: endpoint, credentials và TLS
+## 6. RocketMQ 5.x Java SDK: Endpoints, Credentials, and TLS
 
-### 6.1. Chọn SDK theo đúng phiên bản
+### 6.1. Pick the SDK Matching Your Version
 
-Tài liệu Alibaba Cloud **Version guide** cập nhật **27/08/2026** khuyến nghị:
+Alibaba Cloud's **Version guide** updated **2026-08-27** recommends:
 
-| SDK | Artifact | Giao thức | Phù hợp |
+| SDK | Artifact | Protocol | Best for |
 | --- | --- | --- | --- |
-| RocketMQ 5.x gRPC | `rocketmq-client-java` | gRPC v2 | **Ưu tiên cho dự án mới** |
-| RocketMQ 5.x Remoting | `rocketmq-client` | Remoting | Tương thích ứng dụng cũ |
+| RocketMQ 5.x gRPC | `rocketmq-client-java` | gRPC v2 | **Preferred for new projects** |
+| RocketMQ 5.x Remoting | `rocketmq-client` | Remoting | Compatibility with legacy apps |
 | RocketMQ Spring Boot 5.x | `rocketmq-v5-client-spring-boot-starter` | gRPC | Spring Boot integration |
-| RocketMQ ONS TCP/HTTP 4.x | SDK riêng | Older protocols | Chỉ với legacy phù hợp |
+| RocketMQ ONS TCP/HTTP 4.x | Separate SDK | Older protocols | Only matching legacy systems |
 
-Không trộn Spring Boot 5.x gRPC config với snippet ONS 4.x dùng RAM AccessKey. Kiểm tra Java version, SDK BOM/dependencies và feature support trước khi copy code.
+Do not mix Spring Boot 5.x gRPC configuration with ONS 4.x snippets using RAM AccessKeys. Check Java version, SDK BOM/dependencies, and feature support before copying code.
 
-### 6.2. Tạo client với quyền riêng cho từng ứng dụng
+### 6.2. Building a Client with Per-Application Credentials
 
-Đoạn sau dùng **Apache RocketMQ 5.x gRPC SDK** (artifact `rocketmq-client-java`) và cách cấu hình `StaticSessionCredentialsProvider` theo ví dụ chính thức. Đây là **Java main** dùng cho lab, không phải mẫu hard-code credentials production.
+The snippet below uses the **Apache RocketMQ 5.x gRPC SDK** (artifact `rocketmq-client-java`) and `StaticSessionCredentialsProvider` per official examples. This is a **Java main** example for lab use, not a pattern for hard-coding production credentials.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -299,7 +299,7 @@ public class PrivateRocketMqProducer {
         ClientConfigurationBuilder builder =
             ClientConfiguration.newBuilder().setEndpoints(endpoint);
 
-        // ACL username/password cần có với ứng dụng dùng ACL-based auth.
+        // ACL username/password are required for apps using ACL-based auth.
         String username = System.getenv("ROCKETMQ_USERNAME");
         String password = System.getenv("ROCKETMQ_PASSWORD");
         if (username != null && password != null &&
@@ -336,91 +336,91 @@ public class PrivateRocketMqProducer {
 }
 ~~~
 
-Với broker 5.x dùng **ACL-based Authentication**, ứng dụng phải có credential tương ứng và grant `Publish` cho topic. Khi dùng chế độ **Authentication-free in VPCs** được bật có chủ ý, mới bỏ credential; đừng xem “endpoint VPC” tự đồng nghĩa miễn xác thực. Đối với serverless/public endpoint, kiểm tra thêm **namespace, SDK minimum version và credential requirements** trên đúng instance. Không đưa event thật có PII vào message body lab.
+With a 5.x broker using **ACL-based Authentication**, the app must supply matching credentials and hold a `Publish` grant for the topic. Only omit credentials when **Authentication-free in VPCs** is intentionally enabled; never equate "VPC endpoint" with "authentication-free." For serverless or public endpoints, also check **namespace, minimum SDK version, and credential requirements** on the exact instance. Never put real learner PII in lab message bodies.
 
-Ứng dụng Spring Boot nên quản lý một `Producer` bean có lifecycle đóng khi shutdown và injected secrets; không tạo producer mới cho mỗi HTTP request.
+A Spring Boot application should manage a single `Producer` bean with a proper shutdown lifecycle and injected secrets rather than instantiating a new producer per HTTP request.
 
 ### 6.3. TLS
 
-Tài liệu **Message storage encryption / Client setup** năm 2026 nêu với **gRPC v2 Java**, TLS **được bật mặc định**; SDK mới có thể cho phép `enableSsl(false)` theo version. **Không tắt TLS chỉ vì lỗi certificate** trong production. Thay vào đó:
+The 2026 **Message storage encryption / Client setup** documentation states that with **gRPC v2 Java**, TLS **is enabled by default**; newer SDK versions may allow `enableSsl(false)` depending on the release. **Never disable TLS just to bypass certificate errors** in production. Instead:
 
-- Xác minh bạn đã chọn đúng VPC/gRPC endpoint và SDK.
-- Kiểm tra TLS hostname/SNI, CA trust, JDK truststore, version/cipher suites.
-- Không thay broker endpoint bằng raw IP nếu certificate được cấp cho hostname.
-- Đảm bảo clock system đúng và TCP path không bị proxy can thiệp.
-- Chỉ thay TLS config nếu product docs và policy bảo mật cho phép.
+- Verify you selected the right VPC/gRPC endpoint and SDK.
+- Check TLS hostname/SNI, CA trust, JDK truststore, TLS versions, and cipher suites.
+- Do not replace the broker endpoint with a raw IP when the certificate is issued to a hostname.
+- Ensure system clocks are accurate and no proxy interferes with the TCP path.
+- Only adjust TLS configuration if permitted by both product documentation and security policy.
 
-### 6.4. Không để username/password trong git hoặc logs
+### 6.4. Keep Usernames and Passwords Out of Git and Logs
 
-Các nguồn có thể dùng:
+Approved secret sources include:
 
-- KMS Secrets Manager với IAM/RAM scoped role và runtime secret injection phù hợp.
-- ACK secret mount/environment qua cơ chế bảo vệ và rotation của tổ chức.
-- SAE application secret/environment encrypted setting nếu phiên bản hỗ trợ.
-- ECS process environment được quản lý bởi secret agent, không lưu trong startup script public.
+- KMS Secrets Manager with a scoped IAM/RAM role and proper runtime secret injection.
+- ACK secret mounts or environment injection governed by organizational protection and rotation mechanisms.
+- SAE application secret/encrypted environment settings where supported by the edition.
+- ECS process environments managed by a secret agent rather than stored in public startup scripts.
 
-Environment variables có thể bị lộ qua logs, crash dumps hoặc quyền đọc process/container. Chỉ dùng env như **phương tiện truyền credential trong lab**; production cần secrets lifecycle/ACL trên runtime và thường xuyên rotate.
+Environment variables can still leak via logs, crash dumps, or privileged process/container inspection. Only use environment variables as **credential delivery in a lab**; production requires a proper secrets lifecycle, runtime ACLs, and regular rotation.
 
-## 7. Kafka: SASL AuthN, ACL AuthZ và TLS ở các endpoint
+## 7. Kafka: SASL AuthN, ACL AuthZ, and TLS Across Endpoints
 
-### 7.1. Không trộn SASL, ACL và TLS
+### 7.1. Do Not Conflate SASL, ACLs, and TLS
 
-- **SASL** xác thực client. Cơ chế có thể là `PLAIN` hoặc `SCRAM-SHA-256` theo endpoint/edition.
-- **ACL** quyết định identity đó được thực hiện operation trên resource nào.
-- **TLS/SSL** mã hóa kênh và kiểm chứng máy chủ; không tự cấp quyền trên topic.
-- **VPC/SG/IP whitelist** giới hạn network reachability; không đọc tên SASL user.
-- **RAM** dành cho quyền Alibaba Cloud console/OpenAPI quản trị Kafka.
+- **SASL** authenticates the client. Depending on endpoint/edition, the mechanism may be `PLAIN` or `SCRAM-SHA-256`.
+- **ACLs** determine which operations an identity may perform on which resources.
+- **TLS/SSL** encrypts the channel and authenticates the server; it does not grant topic permissions by itself.
+- **VPC/SG/IP whitelists** restrict network reachability; they do not inspect SASL usernames.
+- **RAM** governs Alibaba Cloud console/OpenAPI administrative access for Kafka.
 
-Khi client dùng `SASL_PLAINTEXT`, **đã xác thực** nhưng traffic **không được TLS mã hóa**. Muốn encryption trong VPC, chọn `SASL_SSL` endpoint được hỗ trợ, thường port **9095** theo tài liệu 2026.
+When a client uses `SASL_PLAINTEXT`, it **is authenticated**, but traffic is **not TLS-encrypted**. For encryption inside a VPC, select a supported `SASL_SSL` endpoint, commonly port **9095** per 2026 docs.
 
-### 7.2. ApsaraMQ for Kafka ACL availability
+### 7.2. ApsaraMQ for Kafka ACL Availability
 
-Theo **Enable an access control list** cập nhật **21/09/2026**:
+According to **Enable an access control list** updated **2026-09-21**:
 
-- **Professional Edition và Serverless Edition** hỗ trợ ACL.
-- **Standard Edition không hỗ trợ ACL** theo phạm vi tính năng được mô tả; không giả định có topic-level SASL ACL chỉ vì đã có VPC.
-- Bật ACL có thể thay đổi đường kết nối ứng dụng: broker **yêu cầu SASL endpoint** cho data-plane access được ACL bảo vệ.
-- User SASL mặc định có quyền rộng khi ACL chưa bật; sau khi bật ACL, **quyền mặc định của user này hết hiệu lực** theo tài liệu.
-- Bật ACL vào instance đang phục vụ traffic là **security change cần migration plan**, không bấm trực tiếp mà không đổi Kafka clients trước.
+- **Professional Edition and Serverless Edition** support ACLs.
+- **Standard Edition does not support ACLs** within the documented feature scope; do not assume topic-level SASL ACLs exist just because the instance sits in a VPC.
+- Enabling ACLs can change the client connection path: the broker **requires the SASL endpoint** for ACL-protected data-plane access.
+- The default SASL user holds broad permissions before ACLs are enabled; once ACLs are enabled, **those default permissions become invalid** according to the documentation.
+- Enabling ACLs on a live instance serving traffic is a **security change requiring a migration plan**, not a toggle to flip without updating Kafka clients first.
 
-Theo trang **Enable an access control list** cập nhật 21/09/2026, bật ACL trên Kafka instance hiện hữu có thể làm instance chuyển sang trạng thái **Upgrading**; thời lượng tham khảo khoảng **30 phút hoặc lâu hơn với cluster lớn**. Đây không phải cam kết, cần đợi trạng thái Running và kiểm tra SASL clients sau thay đổi.
+Per **Enable an access control list** (updated 2026-09-21), enabling ACLs on an existing Kafka instance may transition it to the **Upgrading** state for roughly **30 minutes or longer on larger clusters**. This duration is indicative rather than guaranteed; wait for the `Running` state and verify SASL clients afterward.
 
-Nếu edition không hỗ trợ fine-grained ACL, cân nhắc **nâng edition/isolate instances** theo business security boundary; **RAM FullAccess không thay ACL**.
+If your edition lacks fine-grained ACLs, consider **upgrading editions or isolating instances** by business security boundary; **RAM FullAccess does not replace data-plane ACLs**.
 
-### 7.3. Tạo SASL user và grants
+### 7.3. Creating SASL Users and Grants
 
-1. Chọn Kafka **Professional/Serverless** instance hỗ trợ ACL.
-2. Vào **Manage SASL Users**; tạo user cho `submission-api`, `grading-worker`, `notification-worker`.
-3. Chọn SASL mechanism được client/endpoint hỗ trợ.
-4. Trong **Manage SASL User Permissions → Grant Permission**, chọn resource type/topic/group, exact match và operation.
-5. Kiểm tra **source IP restrictions**, Allow/Deny rules và wildcard grants.
-6. Đối với consumer, grant **READ topic** và **READ consumer group**.
-7. Đối với producer, grant **WRITE topic** và các metadata/cluster permissions cần theo SDK; với idempotent producer cần kiểm tra **IDEMPOTENT_WRITE trên Cluster**.
-8. Chuyển application sang SASL endpoint và kiểm tra successful + denied operations.
-9. Cấp rollback/rotation window trước khi thu hồi default credential/user.
-10. Ghi audit approval, owner và access policy version.
+1. Use a Kafka **Professional/Serverless** instance that supports ACLs.
+2. Open **Manage SASL Users** and create users for `submission-api`, `grading-worker`, and `notification-worker`.
+3. Select the SASL mechanism supported by the client and endpoint.
+4. Under **Manage SASL User Permissions → Grant Permission**, choose resource type/topic/group, exact match, and operation.
+5. Review **source IP restrictions**, Allow/Deny rules, and wildcard grants.
+6. For consumers, grant **READ topic** and **READ consumer group**.
+7. For producers, grant **WRITE topic** plus required metadata/cluster permissions per SDK; for idempotent producers, check **IDEMPOTENT_WRITE on Cluster**.
+8. Migrate applications to the SASL endpoint and verify both allowed and denied operations.
+9. Provide a rollback/rotation window before revoking default credentials/users.
+10. Record audit approval, owner, and access policy version.
 
-Theo tài liệu Kafka ACL, grant WRITE/READ/DELETE/ALTER **có thể mặc nhiên kèm DESCRIBE** theo semantics của dịch vụ; không tự giả định client có quyền list toàn cluster chỉ vì READ một topic.
+Per Kafka ACL documentation, granting WRITE/READ/DELETE/ALTER **may implicitly include DESCRIBE** under service semantics; do not assume a client can list the entire cluster merely because it can READ one topic.
 
-### 7.4. Kafka ACL chi tiết hơn “Read” và “Write”
+### 7.4. Kafka ACLs Go Beyond Simple "Read" and "Write"
 
-| Resource type | Các operation đáng chú ý | Ví dụ |
+| Resource type | Notable operations | Example |
 | --- | --- | --- |
-| Topic | READ, WRITE, DESCRIBE, CREATE, DELETE | Consumer chỉ READ `grade-computed` |
-| Group | READ | Consumer chỉ dùng `grading-worker` |
-| Cluster | IDEMPOTENT_WRITE theo SDK/version | Producer idempotence |
-| Transactional ID | Quyền theo transactional producer feature | Exactly-once pipeline có transactional IDs |
-| Prefix/wildcard resource | Match nhiều resources | Chỉ dùng khi có scope/owner rõ |
-| Source IP condition | Giới hạn nguồn sử dụng ACL | ECS/SAE egress CIDR thật |
+| Topic | READ, WRITE, DESCRIBE, CREATE, DELETE | Consumer only READs `grade-computed` |
+| Group | READ | Consumer only uses `grading-worker` |
+| Cluster | IDEMPOTENT_WRITE per SDK/version | Producer idempotence |
+| Transactional ID | Permissions for transactional producer features | Exactly-once pipeline with transactional IDs |
+| Prefix/wildcard resource | Matches multiple resources | Only use with clear scope and ownership |
+| Source IP condition | Restricts ACL usage by source IP | Actual ECS/SAE egress CIDR |
 
-**Consumer phải có quyền Group READ**; nếu thiếu có thể thấy `GroupAuthorizationException` dù đã có quyền Topic READ. Mặt khác, nếu thiếu Topic READ thì có thể thấy `TopicAuthorizationException`.
+**Consumers must have Group READ permission**; without it, they can encounter `GroupAuthorizationException` even when Topic READ is granted. Conversely, missing Topic READ causes `TopicAuthorizationException`.
 
-**Producer idempotence:** Tài liệu Kafka ACL năm 2026 ghi với Kafka client 3.0+ và `enable.idempotence=true`, cần grant **IDEMPOTENT_WRITE** theo cluster resource. Nhưng **idempotent producer không bảo đảm exactly-once business processing** khi consumer side effects ở RDS/OSS xảy ra nhiều lần.
+**Producer idempotence:** 2026 Kafka ACL documentation states that with Kafka client 3.0+ and `enable.idempotence=true`, **IDEMPOTENT_WRITE** must be granted on the Cluster resource. However, **an idempotent producer does not guarantee exactly-once business processing** if consumer side effects in RDS or OSS run multiple times.
 
-### 7.5. Kafka ACL rule theo môi trường
+### 7.5. Per-Environment Kafka ACL Rules
 
 ~~~yaml
-# Mô tả permission matrix, KHÔNG phải Kafka ACL CLI/API payload.
+# Permission matrix specification, NOT a Kafka ACL CLI/API payload.
 broker: "learning-kafka-staging"
 principals:
   submission-api:
@@ -450,28 +450,28 @@ network:
   internetEndpointEnabled: false
 ~~~
 
-Ma trận là **policy design worksheet**, không phải payload được Kafka console import trực tiếp. Với producer version/flow khác nhau, kiểm tra yêu cầu DESCRIBE/cluster/transactional ID và grants cụ thể.
+This matrix is a **policy design worksheet**, not a payload directly importable into the Kafka console. Verify DESCRIBE/cluster/transactional ID requirements and exact grants for your producer version and flow.
 
-### 7.6. Kafka consumer group không phải tên tùy chọn vô hại
+### 7.6. A Kafka Consumer Group Name Is Not a Harmless Arbitrary String
 
-Một service có quyền Topic READ nhưng được sử dụng Group `admin-audit` có thể ảnh hưởng offset/consumption của nhóm khác nếu thiếu Group ACL. Đặt một group riêng theo workload, môi trường và mục đích:
+A service with Topic READ permission that uses Group `admin-audit` can disrupt another team's offsets and consumption if Group ACLs are missing. Assign dedicated groups scoped by workload, environment, and purpose:
 
 ~~~text
 learning.staging.grading-worker
 learning.staging.notification-worker
 
-Không dùng:
+Do not use:
   "*"
-  "production-admin-group" cho mọi consumer
+  "production-admin-group" for every consumer
 ~~~
 
-Tên group là một phần của **authorization boundary** và consumer semantics; chia sẻ group giữa các ứng dụng không tương thích có thể gây phân chia partitions sai mong đợi.
+A group name is part of both the **authorization boundary** and consumer semantics; sharing a group across incompatible applications causes unintended partition rebalances and splits.
 
-## 8. Java/Spring Boot Kafka client với SASL_SSL
+## 8. Java/Spring Boot Kafka Client with SASL_SSL
 
-### 8.1. Cấu hình Spring Kafka theo đúng endpoint
+### 8.1. Configuring Spring Kafka for the Right Endpoint
 
-Với ApsaraMQ for Kafka instance đã bật ACL và private SSL endpoint được hỗ trợ, ví dụ:
+For an ApsaraMQ for Kafka instance with ACLs enabled and a supported private SSL endpoint, for example:
 
 ~~~yaml
 spring:
@@ -480,7 +480,7 @@ spring:
     properties:
       security.protocol: SASL_SSL
       sasl.mechanism: SCRAM-SHA-256
-      # Không ghi sasl.jaas.config chứa password thẳng trong Git.
+      # Never store sasl.jaas.config containing passwords directly in Git.
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
@@ -494,11 +494,11 @@ spring:
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
 ~~~
 
-**Lưu ý YAML này chưa cấp user/password và truststore nên chưa phải cấu hình chạy hoàn chỉnh.** Trong production, SASL JAAS string thường được dựng ở runtime từ secret injection hoặc qua Kafka client config, và truststore/CA phải được cấu hình theo chứng chỉ broker/JVM. Tránh đưa `sasl.jaas.config` chứa mật khẩu vào version control hoặc log exception.
+**Note that this YAML omits user/password and truststore settings, so it is not a complete runnable configuration.** In production, the SASL JAAS string is typically constructed at runtime via secret injection or Kafka client configuration, and the truststore/CA must match the broker/JVM certificates. Avoid putting `sasl.jaas.config` with passwords into version control or exception logs.
 
-### 8.2. Cách tạo Kafka client bằng Java Properties
+### 8.2. Configuring a Kafka Client with Java Properties
 
-Ví dụ dùng **Apache Kafka Java client**, cách đặt SASL/SSL parameters theo docs. Chỉ dùng trong **môi trường lab** và import đúng dependency:
+This example uses the **Apache Kafka Java client** to set SASL/SSL parameters per documentation. Use only in a **lab environment** with the proper dependencies imported:
 
 ~~~java
 package com.example.learning.kafka;
@@ -517,14 +517,14 @@ public final class KafkaSecuritySettings {
         String user = required("KAFKA_USERNAME");
         String password = required("KAFKA_PASSWORD");
 
-        // Với lab: dựng JAAS tại runtime, tuyệt đối không log Properties.
-        // Trong production nên dùng secret provider/JAAS integration.
+        // For lab: construct JAAS at runtime, and NEVER log Properties.
+        // In production, use a secret provider / JAAS integration.
         p.put("sasl.jaas.config",
             "org.apache.kafka.common.security.scram.ScramLoginModule " +
             "required username=\"" + escapeJaas(user) +
             "\" password=\"" + escapeJaas(password) + "\";");
 
-        // Chỉ sử dụng truststore nếu broker CA không được JVM trust tự động.
+        // Only specify a truststore if the broker CA is not trusted by the JVM by default.
         // p.put("ssl.truststore.location", required("KAFKA_TRUSTSTORE"));
         // p.put("ssl.truststore.password", required("KAFKA_TRUSTSTORE_PASSWORD"));
 
@@ -545,11 +545,11 @@ public final class KafkaSecuritySettings {
 }
 ~~~
 
-Mã mang tính minh họa client-config, không tự tạo producer/consumer. Trước khi dùng **SASL PLAIN**, phải đổi login module thành `PlainLoginModule` và dùng đúng user type/endpoint; không thể giữ `ScramLoginModule` rồi chỉ sửa mechanism string.
+This snippet illustrates client configuration and does not instantiate a producer or consumer itself. Before using **SASL PLAIN**, switch the login module to `PlainLoginModule` and use the matching user type/endpoint; you cannot keep `ScramLoginModule` and merely change the mechanism string.
 
-Với chương trình thật, **secret rotation** cần tái tạo client/connection để dùng credentials mới theo khả năng SDK; thay environment biến trong process đang chạy thường **không tự cập nhật** Kafka clients hiện có.
+In real applications, **secret rotation** generally requires recreating clients/connections to pick up new credentials depending on SDK capabilities; updating environment variables inside a running process usually **does not refresh** existing Kafka clients.
 
-### 8.3. Java producer đơn giản (dùng Properties trên)
+### 8.3. Simple Java Producer (Using the Properties Above)
 
 ~~~java
 package com.example.learning.kafka;
@@ -585,9 +585,9 @@ public final class SecureProducerLab {
 }
 ~~~
 
-**Cần** có Spring/Kafka dependency phù hợp và quyền WRITE topic + IDEMPOTENT_WRITE (khi áp dụng); đoạn này chưa xử lý business event dedup hoặc retry policy. Với message thực có dữ liệu học viên, thêm schema validation, tenant authorization và tránh log toàn bộ payload.
+This **requires** appropriate Spring/Kafka dependencies plus Topic WRITE and IDEMPOTENT_WRITE permissions (where applicable); it does not yet handle business event deduplication or retry policy. For real messages carrying learner data, add schema validation, tenant authorization, and avoid logging full payloads.
 
-### 8.4. Consumer với quyền Topic READ + Group READ
+### 8.4. Consumer with Topic READ + Group READ
 
 ~~~java
 package com.example.learning.kafka;
@@ -619,10 +619,10 @@ public final class SecureConsumerLab {
             while (System.nanoTime() < deadline) {
                 for (ConsumerRecord<String, String> record :
                      consumer.poll(Duration.ofSeconds(1))) {
-                    // DRY-RUN: không xử lý nghiệp vụ hoặc ghi RDS.
+                    // DRY-RUN: do not execute business logic or write to RDS.
                     System.out.println("offset=" + record.offset());
                 }
-                // Commit trong lab sau khi dry-run đọc thành công.
+                // Lab commit after dry-run read succeeds.
                 consumer.commitSync();
             }
         }
@@ -630,56 +630,56 @@ public final class SecureConsumerLab {
 }
 ~~~
 
-**Không copy logic commitSync vào production mà chưa kiểm tra business transaction.** Chỉ commit offset sau khi side effect an toàn/idempotent; nếu commit trước khi DB transaction thành công, có thể mất cơ hội xử lý event. Nếu crash sau khi ghi RDS nhưng trước commit, event có thể được đọc lại; dùng idempotency keys/unique constraints.
+**Do not copy this `commitSync` logic into production without examining the business transaction boundary.** Only commit offsets after side effects are safe and idempotent; committing before the DB transaction succeeds risks losing event processing. Crashing after writing to RDS but before committing means the event may be redelivered; use idempotency keys and unique constraints.
 
-### 8.5. Cấu hình truststore và TLS verification
+### 8.5. Configuring Truststore and TLS Verification
 
-Các bước:
+Steps:
 
-1. Lấy CA/truststore từ tài liệu Kafka SSL endpoint hoặc CA chain có thẩm quyền.
-2. Đặt truststore file với permissions chỉ app user đọc, không commit bí mật.
-3. Chọn `ssl.truststore.location`/`ssl.truststore.password` khi cần.
-4. Giữ certificate hostname validation; không mặc định tắt `ssl.endpoint.identification.algorithm`.
-5. Kiểm tra TLS handshake từ runtime Java dùng đúng JDK/truststore.
-6. Thử certificate invalid/hostname mismatch phải bị từ chối.
-7. Rotate truststore/certificates theo lịch và kiểm tra pods lâu chạy.
+1. Obtain the CA/truststore from the Kafka SSL endpoint documentation or an authoritative CA chain.
+2. Store the truststore file with permissions readable only by the app user; never commit secrets.
+3. Configure `ssl.truststore.location` and `ssl.truststore.password` when required.
+4. Keep certificate hostname validation enabled; never disable `ssl.endpoint.identification.algorithm` by default.
+5. Verify the TLS handshake from the Java runtime using the intended JDK and truststore.
+6. Test that invalid certificates or hostname mismatches are rejected.
+7. Rotate truststores/certificates on schedule and check long-lived pods.
 
-`SASL_SSL` là **SASL user auth trên TLS channel**, không tự bảo đảm client mTLS cert, end-to-end payload encryption at rest hoặc business message signature.
+`SASL_SSL` is **SASL user authentication over a TLS channel**; it does not automatically provide client mTLS certificates, end-to-end payload encryption at rest, or business message signatures.
 
-## 9. Network isolation không đồng nghĩa quyền broker bị khóa
+## 9. Network Isolation Does Not Mean Broker Permissions Are Locked Down
 
-### 9.1. VPC cùng region nhưng ứng dụng vẫn có thể bị lộ
+### 9.1. Same-VPC Workloads Can Still Be Compromised
 
-Một workload có SSRF/RCE hoặc container bị lộ credentials, attacker có thể dùng network path sẵn tới broker. Nên áp dụng:
+If a workload suffers from SSRF/RCE or a container leaks credentials, an attacker already has a network path to the broker. Apply:
 
-- Service-specific broker credentials (không chia toàn team).
-- Topic/group ACL exact-match và default-deny.
-- SG egress least privilege, egress proxy/network policy nơi hỗ trợ.
-- IP whitelist trên broker theo actual source addresses.
-- TLS và broker cert validation.
-- Secrets rotation/revoke, không in payload nhạy cảm.
-- Separate production/nonproduction brokers hoặc namespaces thực sự cô lập.
-- Quota/concurrency/rate limit theo client khi có để hạn chế flood.
+- Service-specific broker credentials (never shared across an entire team).
+- Exact-match, default-deny topic/group ACLs.
+- Least-privilege SG egress and egress proxy/network policies where supported.
+- Broker IP whitelists aligned with actual source addresses.
+- TLS and broker certificate validation.
+- Secret rotation/revocation without printing sensitive payloads.
+- Separate production and non-production brokers or genuinely isolated namespaces.
+- Client-level quotas, concurrency limits, and rate limits where available to curb floods.
 
-### 9.2. Đặt ingress/egress rule theo vùng trách nhiệm
+### 9.2. Setting Ingress/Egress Rules by Responsibility Boundary
 
-Ví dụ:
+Example:
 
 ~~~text
 ECS API (10.12.1.0/24)  -- TCP 9095 --> Kafka VPC SSL endpoint
 ACK worker source SNAT  -- TCP 9095 --> Kafka VPC SSL endpoint
 
-Không làm:
-  Inbound 0.0.0.0/0 trên mọi port
-  Egress ANY tới Internet khi không cần
-  Cấp 9092 PLAINTEXT để “debug nhanh”
+Do not:
+  Allow inbound 0.0.0.0/0 on every port
+  Allow egress ANY to the Internet when unnecessary
+  Expose 9092 PLAINTEXT for "quick debugging"
 ~~~
 
-Các CIDR trong ví dụ là minh họa. **IP bị broker quan sát có thể là SNAT IP**, vì vậy whitelist phải dựa trên network path đã kiểm tra. Nếu client chạy trong ACK, Kubernetes NetworkPolicy còn phụ thuộc CNI và controller có enforce hay không; cấu hình YAML mà plugin không hỗ trợ sẽ không mang lại bảo vệ thật.
+CIDRs above are illustrative. **The IP observed by the broker may be a SNAT IP**, so whitelists must reflect verified network paths. On ACK, Kubernetes `NetworkPolicy` enforcement also depends on the CNI and controller; applying YAML that the plugin does not enforce provides no real protection.
 
-### 9.3. Cross-VPC và private endpoint
+### 9.3. Cross-VPC and Private Endpoints
 
-Với producer ở VPC A và broker ở VPC B:
+For a producer in VPC A and a broker in VPC B:
 
 ~~~mermaid
 flowchart LR
@@ -690,43 +690,43 @@ flowchart LR
     AUTH --> BR[("ApsaraMQ broker")]
 ~~~
 
-Kiểm chứng:
+Verify:
 
-- Đường **hai chiều**, kể cả response TCP và broker metadata endpoints.
-- DNS resolve names có thể trả private addresses chỉ hợp lệ ở VPC nguồn.
-- CIDR không overlap; peering/CEN/endpoint zones được hỗ trợ.
-- Allowed source IP sau NAT/cross-VPC.
-- VPC traffic/PrivateLink/egress charges.
-- AuthN và ACL vẫn hoạt động khi routing giữa VPC thông suốt.
+- **Bidirectional** paths, including TCP responses and advertised broker metadata endpoints.
+- DNS name resolution, which may return private addresses valid only in the source VPC.
+- Non-overlapping CIDRs and product-supported peering/CEN/endpoint zones.
+- Allowed source IPs after NAT or cross-VPC traversal.
+- VPC traffic, PrivateLink, and egress charges.
+- AuthN and ACL behavior remaining intact once cross-VPC routing works.
 
-Không dùng `curl https://broker-endpoint` để “test RocketMQ” nếu broker chạy gRPC/TCP riêng; cú pháp HTTP không tương thích application protocol. TCP connect test chỉ xác nhận **network**, không test AuthN/AuthZ.
+Do not use `curl https://broker-endpoint` to "test RocketMQ" if the broker speaks its own gRPC/TCP protocol; HTTP syntax is incompatible with the application protocol. A TCP connect test only verifies **network reachability**, not AuthN/AuthZ.
 
-## 10. So sánh SMQ/MNS và EventBridge: không gán Kafka ACL cho dịch vụ API
+## 10. Comparing SMQ/MNS and EventBridge: Do Not Map Kafka ACLs onto API Services
 
-### 10.1. Simple Message Queue (SMQ, trước đây MNS)
+### 10.1. Simple Message Queue (SMQ, Formerly MNS)
 
-SMQ/MNS có **queue/topic APIs và endpoints**; xác thực thường dùng cơ chế service API/RAM identity/signature tùy SDK và access method. Nó **không phải Kafka broker SASL endpoint**.
+SMQ/MNS exposes **queue/topic APIs and endpoints**; authentication typically uses service API/RAM identity and request signatures depending on the SDK and access method. It is **not a Kafka broker SASL endpoint**.
 
-- VPC endpoints thích hợp cho workloads nội bộ.
-- Public endpoint có thể bị **disable hoặc giới hạn IP allowlist** theo tính năng/region hiện hành.
-- RAM policies kiểm soát actions trên queues/topics, khác broker ACL của Kafka.
-- HTTP/HTTPS request signing/STS credentials và SDK retry phải đúng phương thức MNS.
-- Khi consumer chạy trên ECS/ACK/SAE, dùng identity/credential rotation có kiểm soát.
-- Queue visibility timeout, delivery retry/DLQ ảnh hưởng kết quả, không liên quan đến việc Kafka Group READ.
+- VPC endpoints are suited for internal workloads.
+- The public endpoint can be **disabled or restricted via IP allowlists** depending on current feature and region availability.
+- RAM policies govern actions on queues and topics, unlike Kafka broker ACLs.
+- HTTP/HTTPS request signing, STS credentials, and SDK retries must follow MNS conventions.
+- When consumers run on ECS, ACK, or SAE, use controlled identity/credential rotation.
+- Queue visibility timeout, delivery retries, and DLQs affect delivery outcomes and are unrelated to Kafka Group READ.
 
-Tài liệu SMQ **Access control** cập nhật **21/09/2026** mô tả cho phép **tắt public endpoint** để chỉ cho VPC, hoặc cho phép một số public CIDRs. Cần kiểm tra region/feature trên account vì trang tài liệu cũ có thể liệt kê vùng hỗ trợ hạn chế hơn.
+SMQ **Access control** documentation updated **2026-09-21** describes **disabling the public endpoint** to allow VPC-only access or restricting public access to specific CIDRs. Check region and feature availability on your account, as older documentation pages may list a narrower set of supported regions.
 
-### 10.2. EventBridge không phải một RocketMQ/Kafka broker
+### 10.2. EventBridge Is Not a RocketMQ/Kafka Broker
 
-EventBridge cung cấp **event bus, event source, event rules, event targets** để route events. Ứng dụng có thể dùng SDK/OpenAPI hoặc custom event source:
+EventBridge provides **event buses, event sources, event rules, and event targets** to route events. Applications may use SDKs/OpenAPI or custom event sources:
 
-- **RAM permission** cho publish event/manage bus/rules theo Alibaba Cloud API.
-- **Service-linked role / service permissions** để EventBridge đọc nguồn hoặc gọi đích theo workflow.
-- **HTTP webhook URL** nếu dùng custom HTTP event source: đây là một điểm vào cần xác thực, source validation, rate limit và không lộ URL như public secret.
-- **EventBridge → MNS/RocketMQ/Function Compute/SAE** có luồng identity/cross-service authorization riêng.
-- Không dùng Kafka `SASL_PLAINTEXT`/`GroupAuthorizationException` để giải thích lỗi EventBridge PutEvents nếu transport là OpenAPI.
+- **RAM permissions** govern publishing events and managing buses/rules via Alibaba Cloud APIs.
+- **Service-linked roles / service permissions** allow EventBridge to read sources or invoke targets in workflows.
+- **HTTP webhook URLs** for custom HTTP event sources are entry points requiring authentication, source validation, rate limiting, and protection so URLs are never treated as public secrets.
+- **EventBridge → MNS/RocketMQ/Function Compute/SAE** routes have their own identity and cross-service authorization flows.
+- Never blame Kafka `SASL_PLAINTEXT` or `GroupAuthorizationException` for EventBridge `PutEvents` errors when the transport is OpenAPI.
 
-### 10.3. Một hệ thống có nhiều loại trust boundary
+### 10.3. One System Can Span Multiple Trust Boundaries
 
 ~~~mermaid
 flowchart LR
@@ -743,26 +743,26 @@ flowchart LR
     N -. "MNS queue RAM/action" .-> MNS
 ~~~
 
-**Mỗi mũi tên có cơ chế AuthN/AuthZ khác nhau**. Không đưa cùng AccessKey/root broker password cho toàn bộ chain. Khi EventBridge fan-out, một event đến nhiều targets cũng cần schema, tenant ACL và data minimization.
+**Each arrow has a distinct AuthN/AuthZ mechanism.** Never pass the same AccessKey or root broker password across the entire chain. During EventBridge fan-out, a single event reaching multiple targets also requires schema validation, tenant ACLs, and data minimization.
 
-### 10.4. Bảng chọn cơ chế
+### 10.4. Mechanism Selection Table
 
-| Dịch vụ | Private access | Client identity | Fine-grained resource permission |
+| Service | Private access | Client identity | Fine-grained resource permission |
 | --- | --- | --- | --- |
-| RocketMQ 5.x | VPC endpoint, IP whitelist, có thể PrivateLink | Intelligent user hoặc ACL user | Broker TOPIC/GROUP Publish/Subscribe ACL |
-| Kafka Professional/Serverless | VPC bootstrap/SASL_SSL | SASL PLAIN hoặc SCRAM | Topic/Group/Cluster/Transactional ID ACL |
-| Kafka Standard | VPC default và các endpoint theo cấu hình | Tùy endpoint; không có ACL feature theo docs | Cần cô lập instance/network/edition; RAM không thay data-plane ACL |
-| SMQ/MNS | VPC endpoint, hạn chế public endpoint | RAM/service API signature/credentials | RAM/service resource policies |
-| EventBridge | Event API/events buses/endpoints theo feature | RAM identity, linked roles, webhook security | Event bus/rule/target permissions, không phải broker topic/group ACL |
+| RocketMQ 5.x | VPC endpoint, IP whitelist, optional PrivateLink | Intelligent user or ACL user | Broker TOPIC/GROUP Publish/Subscribe ACL |
+| Kafka Professional/Serverless | VPC bootstrap/`SASL_SSL` | SASL PLAIN or SCRAM | Topic/Group/Cluster/Transactional ID ACL |
+| Kafka Standard | VPC default and configured endpoints | Depends on endpoint; no ACL feature per docs | Isolate via instance/network/edition; RAM does not replace data-plane ACL |
+| SMQ/MNS | VPC endpoint, public endpoint restriction | RAM/service API signature/credentials | RAM/service resource policies |
+| EventBridge | Event API/event buses/endpoints per feature | RAM identity, linked roles, webhook security | Event bus/rule/target permissions, not broker topic/group ACL |
 
-## 11. Lifecycle secrets: tạo, phát hành, xoay và thu hồi quyền
+## 11. Secrets Lifecycle: Creation, Distribution, Rotation, and Revocation
 
-### 11.1. Đặt một danh tính cho một trust boundary
+### 11.1. Assign One Identity per Trust Boundary
 
-Mỗi principal broker cần có:
+Each broker principal needs an explicit inventory record:
 
 ~~~yaml
-# Credential inventory worksheet, KHÔNG phải Alibaba Cloud SDK payload.
+# Credential inventory worksheet, NOT an Alibaba Cloud SDK payload.
 identity:
   name: "submission-api-rmq-publisher"
   owner: "learning-platform-team"
@@ -779,66 +779,66 @@ identity:
   revokeOnOwnerChange: true
 ~~~
 
-Giá trị `secret://...` chỉ là **ký hiệu đường dẫn tham khảo**, không phải API thực tế. Không ghi credential raw vào inventory.
+The `secret://...` value is solely a **reference path notation**, not an actual API. Never record raw credentials in inventory sheets.
 
-### 11.2. Rotation cần tránh downtime
+### 11.2. Rotation Without Downtime
 
-**Ưu tiên dual identity pattern** khi broker hỗ trợ nhiều users:
+**Prefer the dual-identity pattern** when the broker supports multiple users:
 
-1. Tạo **ACL user mới** với grants tương đương user cũ, không mở rộng wildcard.
-2. Phát hành secret mới qua secret manager.
-3. Deploy staging clients với user mới, test positive/negative.
-4. Rolling restart/reload clients production theo change window; theo dõi connection/auth failures.
-5. Xác minh mọi producers/consumers đã chuyển user, bao gồm batch/cron/job workers.
-6. Disable/revoke user cũ.
-7. Theo dõi stale connections, auth failures, retries/lag.
-8. Xóa credential cũ chỉ sau khi có evidence, rollback window và approval.
+1. Create a **new ACL user** with grants matching the old user, without widening wildcards.
+2. Publish the new secret through the secret manager.
+3. Deploy staging clients with the new user and run positive/negative tests.
+4. Perform a rolling restart/reload of production clients within a change window; monitor connection/auth failures.
+5. Verify all producers and consumers have switched, including batch/cron/job workers.
+6. Disable/revoke the old user.
+7. Monitor stale connections, auth failures, retries, and lag.
+8. Delete the old credential only after evidence, a rollback window, and approval.
 
-**Đổi password tại chỗ** có thể làm consumer/producer đang chạy mất kết nối. Đừng rotate broker credentials theo một thao tác mà không có phương án update ứng dụng.
+**Changing a password in place** can disconnect live producers and consumers immediately. Never rotate broker credentials in a single step without a plan to update running applications.
 
-### 11.3. Emergency revoke
+### 11.3. Emergency Revocation
 
-Khi lộ secret:
+When a secret leaks:
 
-- Khoanh vùng user/topic/group/cidr bị ảnh hưởng.
-- Tạo credential thay thế và phân phối tới workloads không bị xâm nhập.
-- **Disable user hoặc revoke grants** theo mức khẩn cấp và SLO.
-- Cắt public endpoint/whitelist với sự đồng ý incident owner nếu cần.
-- Xem message ingress, topics bị đọc, consumer offsets, lag và logs.
-- Theo dõi event poisoning, replay, possible data leakage.
-- Rotate những secrets/roles liên đới, kiểm tra persistence của attacker.
-- Chỉ bật lại sau khi containment và acceptance tests đạt.
+- Isolate affected users, topics, groups, and CIDRs.
+- Provision a replacement credential and distribute it to uncompromised workloads.
+- **Disable the user or revoke grants** based on severity and SLOs.
+- Cut off the public endpoint or tighten whitelists with incident owner approval if needed.
+- Inspect message ingress, read topics, consumer offsets, lag, and logs.
+- Check for event poisoning, replay, and potential data leakage.
+- Rotate related secrets and roles; check for attacker persistence.
+- Re-enable only after containment and acceptance tests pass.
 
-Theo RocketMQ 5.x docs, **disable/delete ACL user có thể làm client dùng credential đó mất kết nối ngay**; đây là kết quả chủ đích khi xử lý compromise nhưng có ảnh hưởng availability. Không âm thầm “restore user” khi chưa đánh giá nguyên nhân rò rỉ.
+According to RocketMQ 5.x documentation, **disabling or deleting an ACL user can disconnect clients using that credential immediately**; this is intentional during compromise containment, though it affects availability. Never quietly "restore the user" before investigating the root cause of the leak.
 
-### 11.4. Rotate RAM AccessKey không phải broker password rotation
+### 11.4. Rotating a RAM AccessKey Does Not Rotate a Broker Password
 
-Một ứng dụng Kafka dùng SASL user sẽ không tự nhận password mới khi bạn rotate **RAM role** của EC2/ECS. Ngược lại, xoay Kafka SASL user không cấp thêm quyền cho CI/CD gọi OpenAPI.
+A Kafka application using a SASL user will not receive a new password when you rotate an EC2/ECS **RAM role**. Conversely, rotating a Kafka SASL user grants no new permissions to CI/CD calling OpenAPI.
 
-Vì vậy inventory phải ghi rõ:
+Your inventory must explicitly track:
 
-- Broker username/password.
-- RAM user/role/scope, temporary tokens/STS.
-- KMS Secrets Manager permission.
-- TLS certificates/CA chain.
-- MNS/EventBridge API identity.
-- Any webhook signing key/token.
-- Owner và revoke procedure của từng loại.
+- Broker usernames and passwords.
+- RAM users, roles, scopes, and temporary STS tokens.
+- KMS Secrets Manager permissions.
+- TLS certificates and CA chains.
+- MNS/EventBridge API identities.
+- Any webhook signing keys or tokens.
+- The owner and revocation procedure for each credential type.
 
-### 11.5. Không để secrets lộ qua monitoring
+### 11.5. Never Leak Secrets Through Monitoring
 
-- Không log `sasl.jaas.config`/Kafka Properties đầy đủ.
-- Không in RocketMQ instance credential hoặc ACL user password.
-- Không lưu raw message payload có PII trong traces công khai.
-- Che Authorization headers, tokens và URLs chứa query secrets.
-- Có retention và least privilege cho SLS, CloudMonitor, APM, message tracing.
-- Khi xử lý incident, chỉ lưu **redacted hashes/IDs** cần thiết để truy vết.
+- Do not log `sasl.jaas.config` or full Kafka `Properties`.
+- Do not print RocketMQ instance credentials or ACL user passwords.
+- Do not store raw message payloads containing PII in broad-access traces.
+- Mask `Authorization` headers, tokens, and URLs containing query-string secrets.
+- Enforce retention and least privilege on SLS, CloudMonitor, APM, and message traces.
+- During incident triage, store only **redacted hashes or IDs** required for correlation.
 
-## 12. Broker ACL không thay thế quyền nghiệp vụ và tính đúng của sự kiện
+## 12. Broker ACLs Do Not Replace Business Authorization or Event Validity
 
-### 12.1. Một producer hợp lệ vẫn có thể gửi dữ liệu sai
+### 12.1. An Authorized Producer Can Still Send Bad Data
 
-Sau khi `submission-api` có quyền Publish trên `assignment-submitted`, broker kiểm tra danh tính và tên topic nhưng **không biết** học viên nào được phép nộp bài nào. Ví dụ sự kiện:
+Once `submission-api` has Publish permission on `assignment-submitted`, the broker verifies its identity and topic name, yet **has no knowledge** of which learner is allowed to submit which assignment. Example event:
 
 ~~~json
 {
@@ -852,17 +852,17 @@ Sau khi `submission-api` có quyền Publish trên `assignment-submitted`, broke
 }
 ~~~
 
-Broker ACL không kiểm tra:
+Broker ACLs do not verify:
 
-- Quyền người dùng HTTP đối với `assignmentId`/`tenantId`.
-- Sự kiện có schema/version hợp lệ hoặc payload quá kích thước không.
-- Event có trùng với một lần xử lý thành công trước đó hay không.
-- Trạng thái nghiệp vụ có cho phép transition không.
-- Thông tin cá nhân có được tối thiểu hóa, mã hóa hoặc kiểm soát truy cập không.
+- The HTTP caller's authorization for `assignmentId`/`tenantId`.
+- Whether the event has a valid schema/version or an oversized payload.
+- Whether the event duplicates an already succeeded processing run.
+- Whether business state allows the transition.
+- Whether personal data is minimized, encrypted, or access-controlled.
 
-Vì vậy Spring Security/business authz ở producer, validation ở consumer, idempotency và schema registry/versioning vẫn cần thiết.
+Therefore, Spring Security/business authorization on producers, consumer-side validation, idempotency, and schema registry/versioning remain mandatory.
 
-### 12.2. At-least-once và idempotency
+### 12.2. At-Least-Once Delivery and Idempotency
 
 ~~~mermaid
 sequenceDiagram
@@ -881,10 +881,10 @@ sequenceDiagram
     W-->>B: ACK / commit offset
 ~~~
 
-Đối với một hệ thống xử lý sự kiện tối thiểu:
+For a minimal event-processing system:
 
 ~~~sql
--- MySQL/RDS lab schema, chỉ chạy trên DB test.
+-- MySQL/RDS lab schema; run ONLY on a test database.
 CREATE TABLE processed_event (
     consumer_name VARCHAR(100) NOT NULL,
     event_id VARCHAR(128) NOT NULL,
@@ -900,20 +900,20 @@ CREATE TABLE student_grade (
 );
 ~~~
 
-Cần claim `(consumer_name,event_id)` và ghi grade **trong cùng database transaction**; khi retry gặp duplicate key, truy vấn trạng thái để quyết định ack an toàn. Nếu side effects nằm ngoài RDS (email/OSS/EventBridge), SQL transaction **không tự bao trùm** chúng; cần transactional outbox/reconciliation.
+Claim `(consumer_name, event_id)` and write the grade **inside the same database transaction**; on a duplicate-key retry, inspect the current state to confirm safe acknowledgment. If side effects occur outside RDS (email/OSS/EventBridge), the SQL transaction **does not cover them automatically**; use transactional outbox or reconciliation.
 
-Kafka producer idempotence giúp chống ghi trùng do producer retry **trên Kafka log trong phạm vi tính năng**, không tự bảo đảm exactly-once cho business transaction trên RDS.
+Kafka producer idempotence prevents duplicate writes caused by producer retries **within the Kafka log for the supported feature scope**, and does not automatically ensure exactly-once business transactions in RDS.
 
-### 12.3. Poison messages và dead-letter queues
+### 12.3. Poison Messages and Dead-Letter Queues
 
-- Đặt retry count/backoff; phân biệt transient faults và permanent schema errors.
-- Có DLQ/quarantine topic khi broker/edition hỗ trợ; phân quyền riêng cho operator/repair worker.
-- Không cho mọi consumer tự đọc/xóa toàn bộ DLQ.
-- Có owner, retention, TTL, replay audit và PII redaction.
-- Không replay hàng triệu events vào RDS khi chưa có concurrency/backpressure budget.
-- Alert khi DLQ backlog tăng, business state chưa đạt.
+- Configure retry counts and backoff; separate transient faults from permanent schema errors.
+- Use a DLQ or quarantine topic where supported by the broker/edition; restrict access separately to operators or repair workers.
+- Never allow every consumer to read or purge the entire DLQ.
+- Assign an owner, retention, TTL, replay audit, and PII redaction.
+- Never replay millions of events into RDS without a concurrency and backpressure budget.
+- Alert when DLQ backlog grows and expected business state is not reached.
 
-### 12.4. Topic/group naming là một phần security boundary
+### 12.4. Topic/Group Naming Is Part of the Security Boundary
 
 ~~~text
 Topics:
@@ -924,31 +924,31 @@ Groups:
   prod.learning.grading-worker
   prod.learning.notification-worker
 
-Không dùng chung toàn bộ ứng dụng trong một topic/group tên "*".
+Never lump all applications into a topic or group named "*".
 ~~~
 
-Nếu Kafka ACL dùng **Prefix Match**, tạo topic mới trong prefix được allow có thể vô tình mở rộng quyền user cũ. Review naming policy và permission grants khi thêm resource.
+If Kafka ACLs use **Prefix Match**, creating a new topic under an allowed prefix can silently expand an older user's permissions. Review naming policies and permission grants whenever adding resources.
 
-## 13. Giám sát broker AuthN/AuthZ và dấu hiệu xâm nhập
+## 13. Monitoring Broker AuthN/AuthZ and Intrusion Signals
 
-### 13.1. Dashboard đa tầng
+### 13.1. Multi-Layer Dashboard
 
-| Tầng | Chỉ số cần quan sát | Mục đích |
+| Layer | Metrics to observe | Purpose |
 | --- | --- | --- |
-| Network | DNS failures, TCP timeouts, connection resets | Route/VPC/SG/whitelist |
+| Network | DNS failures, TCP timeouts, connection resets | Routes/VPC/SG/whitelist |
 | TLS | Handshake errors, certificate expiry | Trust/hostname |
 | AuthN | SASL/credential failures, disabled users | Secret/identity |
 | AuthZ | Topic/Group authorization exceptions | ACL/Deny/resource |
-| Broker | Publish/consume OPS, throttling, storage | Công suất và abuse |
-| Consumer | Lag, rebalance count, retries, DLQ | Hệ thống xử lý đến đâu |
-| Governance | ACL/RAM user/whitelist changes | Audit và drift |
-| Security | Unexpected IP source, unauthorized attempts | Credential leak |
-| Business | Duplicate event rejects, processing errors | Đúng nghiệp vụ |
+| Broker | Publish/consume OPS, throttling, storage | Capacity and abuse |
+| Consumer | Lag, rebalance count, retries, DLQ | Downstream processing progress |
+| Governance | ACL/RAM user/whitelist changes | Audit and drift |
+| Security | Unexpected source IPs, unauthorized attempts | Credential leak |
+| Business | Duplicate event rejects, processing errors | Business correctness |
 | Cost | VPC/PrivateLink/Internet egress, log storage | FinOps |
 
-Ví dụ signal quan trọng: consumer bị `GroupAuthorizationException` nên **lag tăng**, dù broker CPU vẫn thấp và topic READ đã được cấp. Hãy điều tra **group grant** trước khi tăng broker capacity.
+Example key signal: a consumer hits `GroupAuthorizationException`, causing **lag to climb** even while broker CPU stays low and Topic READ is granted. Investigate the **group grant** before scaling broker capacity.
 
-### 13.2. Logs được làm sạch
+### 13.2. Sanitized Logs
 
 ~~~json
 {
@@ -965,39 +965,39 @@ Ví dụ signal quan trọng: consumer bị `GroupAuthorizationException` nên *
 }
 ~~~
 
-Không log broker password, `sasl.jaas.config`, STS token, full message payload có PII hay private certificate key. Một auth failure log có ích để xử lý sự cố, nhưng tuyệt đối tránh “fix” bằng cách in toàn bộ Properties/headers.
+Never log broker passwords, `sasl.jaas.config`, STS tokens, full payloads containing PII, or private certificate keys. Auth failure logs are essential for troubleshooting, so never "fix" visibility by dumping entire `Properties` or headers.
 
-### 13.3. Audit không chỉ bật CloudMonitor
+### 13.3. Auditing Goes Beyond Enabling CloudMonitor
 
-Các thay đổi cần audit:
+Changes that must be audited:
 
-- Public access on/off, VPC endpoint/PrivateLink changes, whitelist/SG.
-- RAM roles/policies và access to secret store.
-- Kafka SASL users, RocketMQ ACL users, permissions và wildcard rules.
-- Topic/group creation/deletion/retention configuration.
-- Certificate rotation, password/user disable/revoke.
-- EventBridge custom bus/rule/target authorizations.
-- MNS queue policies/public endpoint access.
+- Public access toggles, VPC endpoint/PrivateLink changes, whitelists, and SGs.
+- RAM roles/policies and access to secret stores.
+- Kafka SASL users, RocketMQ ACL users, permissions, and wildcard rules.
+- Topic/group creation, deletion, and retention changes.
+- Certificate rotation and password/user disabling or revocation.
+- EventBridge custom bus, rule, and target authorizations.
+- MNS queue policies and public endpoint access.
 
-ActionTrail theo dõi một số **OpenAPI/control-plane operations**; không suy luận nó lưu trọn vẹn từng message publish/consume. Thu thập broker metrics, application traces và audit policy thay đổi theo đúng tính năng được product/edition hỗ trợ.
+ActionTrail tracks certain **OpenAPI/control-plane operations**; do not assume it records every individual message publish or consume. Collect broker metrics, application traces, and policy audit trails according to what your product and edition support.
 
-### 13.4. SLO mẫu
+### 13.4. Sample SLOs
 
 ~~~text
-Publish success rate          >= 99,9% / 15 phút
-Publish p99                   < 200 ms (giả định)
-Unexpected AUTHORIZATION deny = 0 trong trạng thái ổn định
-Grading processing lag age    < 60 giây
-DLQ backlog                    0 hoặc có alert threshold
-Secret rotation failures       0
+Publish success rate          >= 99.9% / 15 minutes
+Publish p99                   < 200 ms (hypothetical)
+Unexpected AUTHORIZATION deny = 0 in steady state
+Grading processing lag age    < 60 seconds
+DLQ backlog                   = 0 or alert threshold
+Secret rotation failures      = 0
 Public exposure on private-only broker = 0
 ~~~
 
-Các mốc trên là **SLO giả định để học**, không phải SLA của Alibaba Cloud. Broker send receipt là bằng chứng accepted, **không chứng minh chấm điểm hoàn tất**.
+These targets are **hypothetical learning SLOs**, not Alibaba Cloud SLAs. A broker send receipt proves broker acceptance, **not that grading completed**.
 
-## 14. Runbook phân biệt network, TLS, AuthN, AuthZ và lỗi nghiệp vụ
+## 14. Runbook for Separating Network, TLS, AuthN, AuthZ, and Business Errors
 
-### 14.1. Diagnostic flow
+### 14.1. Diagnostic Flow
 
 ~~~mermaid
 flowchart TD
@@ -1016,181 +1016,181 @@ flowchart TD
     APP -->|"Yes"| DONE["Verify business idempotency and data"]
 ~~~
 
-### 14.2. Kiểm tra từ đúng runtime
+### 14.2. Checking from the Actual Runtime
 
 ~~~bash
-# Chỉ chạy trên ECS/ACK/SAE lab node được phép.
+# Run ONLY on an authorized ECS/ACK/SAE lab node.
 BROKER_HOST="<kafka-private-host-from-console>"
-BROKER_PORT="9095"  # VPC SASL_SSL trong ví dụ
+BROKER_PORT="9095"  # VPC SASL_SSL in this example
 
 nslookup "$BROKER_HOST"
 nc -vz "$BROKER_HOST" "$BROKER_PORT"
 
-# Kiểm tra TLS, không áp cho PLAINTEXT endpoint.
+# TLS check; do not apply to a PLAINTEXT endpoint.
 openssl s_client -connect "$BROKER_HOST:$BROKER_PORT" \
   -servername "$BROKER_HOST" -verify_return_error
 ~~~
 
-TCP test và TLS certificate test **không chứng minh** SASL authentication hay Topic/Group ACL. Với Kafka, phải kiểm tra cả broker hostnames trả về trong metadata, không chỉ một bootstrap endpoint.
+TCP tests and TLS certificate tests **do not prove** SASL authentication or Topic/Group ACLs. In Kafka, check all broker hostnames returned in metadata rather than only one bootstrap endpoint.
 
-### 14.3. Bảng lỗi
+### 14.3. Error Table
 
-| Lỗi / triệu chứng | Nguyên nhân thường thấy | Xử lý |
+| Error / symptom | Common cause | Resolution |
 | --- | --- | --- |
-| DNS NXDOMAIN | Sai private endpoint hoặc DNS forwarding | Lấy hostname trực tiếp từ console |
-| Connection refused/timeout | Port/VPC/SG/whitelist sai | Sửa network, không đổi password |
-| Kafka SSLHandshakeException | Truststore/CA/hostname/protocol sai | TLS config, cert validation |
-| Kafka SaslAuthenticationException | Username/password/mechanism sai | Kiểm tra SASL user, secret version |
-| Kafka TopicAuthorizationException | Thiếu topic READ/WRITE | Exact Topic ACL |
-| Kafka GroupAuthorizationException | Thiếu Group READ | Grant Group READ đúng user |
-| Kafka producer idempotence denied | Thiếu IDEMPOTENT_WRITE | Cluster ACL theo version |
-| Bootstrap OK, gửi message vẫn timeout | Advertised broker endpoints không route được | DNS + SG tới mọi brokers |
-| RocketMQ unauthorized publish | Thiếu TOPIC Publish hoặc có Deny | ACL user và resource |
-| RocketMQ unauthorized subscribe | Thiếu TOPIC/GROUP Subscribe | ACL user/group |
-| Một số ACK Pods được, một số bị chặn | Source SNAT/IP không đồng nhất | Kiểm tra actual egress |
-| Lỗi ngay sau rotation | Client chưa reload credential | Rolling update, revoke old sau verification |
-| Message sent but not consumed | Group/subscription/offset/lag sai | Consumer metrics/trace |
-| Message processed twice | Retry/ack/commit không idempotent | RDS unique key/outbox |
-| Chi phí bất ngờ | Public egress/PrivateLink/retries/logs | Billing itemization |
+| DNS NXDOMAIN | Wrong private endpoint or DNS forwarding | Copy hostname directly from the console |
+| Connection refused/timeout | Wrong port/VPC/SG/whitelist | Fix networking; do not change passwords |
+| Kafka `SSLHandshakeException` | Wrong truststore/CA/hostname/protocol | Fix TLS config and cert validation |
+| Kafka `SaslAuthenticationException` | Wrong username/password/mechanism | Check SASL user and secret version |
+| Kafka `TopicAuthorizationException` | Missing topic READ/WRITE | Grant exact Topic ACL |
+| Kafka `GroupAuthorizationException` | Missing Group READ | Grant Group READ to the right user |
+| Kafka producer idempotence denied | Missing `IDEMPOTENT_WRITE` | Grant Cluster ACL per version |
+| Bootstrap OK, message send times out | Advertised broker endpoints unreachable | Fix DNS + SGs to all brokers |
+| RocketMQ unauthorized publish | Missing TOPIC Publish or Deny present | Review ACL user and resource |
+| RocketMQ unauthorized subscribe | Missing TOPIC/GROUP Subscribe | Review ACL user and group |
+| Some ACK Pods succeed, others blocked | Inconsistent source SNAT/IP | Inspect actual egress IP |
+| Failures right after rotation | Client has not reloaded credentials | Rolling update; revoke old after verification |
+| Message sent but not consumed | Wrong group/subscription/offset/lag | Check consumer metrics and traces |
+| Message processed twice | Non-idempotent retry/ack/commit | Use RDS unique keys or outbox |
+| Unexpected bill spike | Public egress/PrivateLink/retries/logs | Review billing itemization |
 
-### 14.4. Những phản ứng cần tránh
+### 14.4. Reactions to Avoid
 
-- Đổi `SASL_SSL` thành `PLAINTEXT` vì thấy handshake lỗi.
-- Tắt certificate validation thay vì sửa CA/hostname.
-- Mở `0.0.0.0/0` hoặc mọi cổng để “test nhanh”.
-- Cấp RAM FullAccess để chữa Kafka TopicAuthorizationException.
-- Cấp wildcard TOPIC/GROUP cho mọi microservices.
-- Share broker instance user toàn quyền giữa production và staging.
-- Ghi SASL JAAS string cùng password vào Git, SLS hoặc ticket.
-- Test DELETE production topic như một negative test.
-- Revoke tất cả credentials trước khi triển khai clients mới (trừ emergency containment).
-- Retry publish vô hạn gây tăng OPS/duplicate event.
+- Switching `SASL_SSL` to `PLAINTEXT` after seeing a handshake error.
+- Disabling certificate validation instead of fixing CA or hostname issues.
+- Opening `0.0.0.0/0` or all ports to "test quickly."
+- Granting RAM FullAccess to cure Kafka `TopicAuthorizationException`.
+- Granting wildcard TOPIC/GROUP permissions to all microservices.
+- Sharing a full-privilege broker instance user between production and staging.
+- Putting SASL JAAS strings with passwords into Git, SLS, or tickets.
+- Testing `DELETE` on a production topic as a negative test.
+- Revoking all credentials before deploying new clients (except emergency containment).
+- Retrying publishes infinitely, inflating OPS and duplicate events.
 
-## 15. Tính chi phí và ảnh hưởng độ sẵn sàng của private networking
+## 15. Estimating Costs and Availability Impact of Private Networking
 
-### 15.1. Các khoản phí cần dự báo
+### 15.1. Cost Items to Forecast
 
-| Hạng mục | Nguồn chi phí |
+| Item | Cost driver |
 | --- | --- |
-| RocketMQ instance | Edition, throughput/request units, message storage, retention theo billing plan |
-| Kafka instance | Edition, partitions/topics, storage, instance traffic theo gói |
-| PrivateLink | Private endpoint/processing traffic khi sản phẩm sử dụng |
-| Public connectivity | Internet data transfer/endpoint capacity và security exposure |
-| VPN/CEN/Express Connect | Cross-VPC/on-premises private network paths |
-| TLS | Client/server CPU và certificate lifecycle |
-| Observability | CloudMonitor/SLS/ARMS ingestion và retention |
-| Secret rotation | Secret storage/operations, rolling deployment |
-| DLQ/retries/backlog | Additional operations, retention/storage, compute |
-| Multi-env/DR | Staging, prod, disaster recovery instances và standby egress |
+| RocketMQ instance | Edition, throughput/request units, message storage, retention per billing plan |
+| Kafka instance | Edition, partitions/topics, storage, instance traffic per plan |
+| PrivateLink | Private endpoint/processing traffic where used by the product |
+| Public connectivity | Internet data transfer/endpoint capacity and security exposure |
+| VPN/CEN/Express Connect | Cross-VPC and on-premises private network paths |
+| TLS | Client/server CPU overhead and certificate lifecycle |
+| Observability | CloudMonitor/SLS/ARMS ingestion and retention |
+| Secret rotation | Secret storage/operations and rolling deployments |
+| DLQ/retries/backlog | Extra operations, retention/storage, and compute |
+| Multi-env/DR | Staging, prod, disaster recovery instances, and standby egress |
 
-**Private không đồng nghĩa miễn phí.** Với một số RocketMQ 5.x private networking qua Alibaba Cloud PrivateLink, tính phí độc lập với broker. Tra đúng **region, instance family, throughput model và billing console** trước khi chọn phương án network.
+**Private does not mean free.** For RocketMQ 5.x private networking over Alibaba Cloud PrivateLink, billing can occur independently of the broker. Always check the exact **region, instance family, throughput model, and billing console** before choosing a network topology.
 
-### 15.2. Bài toán tải qua nhiều consumer groups
+### 15.2. Throughput Across Multiple Consumer Groups
 
-Giả sử dữ liệu giả:
+Assume synthetic numbers:
 
 ~~~text
-Input rate                 = 8.000 messages/second
+Input rate                 = 8,000 messages/second
 Average payload            = 2 KiB
-Raw ingress                = 16.000 KiB/s ≈ 15,625 MiB/s
+Raw ingress                = 16,000 KiB/s ≈ 15.625 MiB/s
 
 Three independent groups each receive all messages:
-Raw total consume payload  ≈ 3 × 15,625 = 46,875 MiB/s
-Aggregate raw transfer     ≈ 62,5 MiB/s
+Raw total consume payload  ≈ 3 × 15.625 = 46.875 MiB/s
+Aggregate raw transfer     ≈ 62.5 MiB/s
 ~~~
 
-Chưa tính headers, RPC overhead, broker replication, retries, compression, message count quantization, batch processing và traffic/cost theo nhiều AZ. **Không dùng trực tiếp số MiB/s để suy giá tháng** khi chưa có công thức billing của dịch vụ.
+This excludes headers, RPC overhead, broker replication, retries, compression, message-count quantization, batch processing, and multi-AZ traffic/costs. **Do not convert raw MiB/s directly into a monthly price** without the product's actual billing formula.
 
-### 15.3. Private endpoint cũng có rủi ro availability
+### 15.3. Availability Risks of Private Endpoints
 
-- DNS/routing sai có thể chặn mọi producers dù broker vẫn Running.
-- IP whitelist quá hẹp hoặc thiếu một ACK node có thể chặn một phần traffic.
-- SASL user bị revoke đột ngột có thể ngắt mọi consumers cùng identity.
-- CA/truststore hết hạn có thể khiến TLS handshake fail đồng thời.
-- Wildcard ACL Deny có thể vô tình chặn tất cả topics.
-- Cross-VPC Peering/CEN/PrivateLink có thể là dependency của SLO.
+- Misconfigured DNS/routing can block all producers even while the broker stays `Running`.
+- An overly narrow IP whitelist or missing ACK node IP can block a subset of traffic.
+- Abruptly revoking a SASL user disconnects all consumers sharing that identity.
+- Expired CAs/truststores break TLS handshakes simultaneously.
+- A wildcard ACL Deny can inadvertently block every topic.
+- Cross-VPC peering/CEN/PrivateLink becomes a dependency of the service SLO.
 
-**Không dùng public PLAINTEXT fallback** làm giải pháp HA cho broker nội bộ. Cần phương án có bảo mật tương đương và được kiến trúc/incident owner phê duyệt.
+**Never fall back to public `PLAINTEXT`** as an HA workaround for an internal broker. Maintain an equally secure fallback approved by architecture and the incident owner.
 
-### 15.4. Tối ưu kết nối
+### 15.4. Connection Optimization
 
-- Producer/consumer clients dùng connection pooling/multiplexing theo SDK; không mở broker connection mới cho mỗi REST call.
-- Tận dụng batching/compression khi hợp lý nhưng kiểm tra throughput và message ordering.
-- Giới hạn retries và exponential backoff để tránh credential rotation thành retry storm.
-- Cập nhật SDK/JDK/TLS ciphers trước khi certificate upgrade.
-- Đừng đặt timeout thấp hơn thời gian network/handshake thực dẫn đến reconnect liên tục.
-- Kiểm tra data residency và cross-region egress trước khi chuyển broker sang vùng khác.
+- Producers/consumers should use SDK connection pooling/multiplexing; never open a new broker connection per REST call.
+- Use batching and compression where appropriate, while verifying throughput and ordering impacts.
+- Bound retries with exponential backoff so credential rotation does not trigger a retry storm.
+- Upgrade SDKs, JDKs, and TLS ciphers ahead of certificate rollouts.
+- Never set timeouts shorter than actual network/handshake latency, which causes continuous reconnect loops.
+- Evaluate data residency and cross-region egress before relocating a broker across regions.
 
-## 16. Bài thực hành A: RocketMQ 5.x VPC + ACL
+## 16. Lab A: RocketMQ 5.x VPC + ACL
 
-### 16.1. Mục tiêu
+### 16.1. Objective
 
-Trên **RocketMQ 5.x instance test** có VPC endpoint và user authentication/ACL được hỗ trợ, tạo producer chỉ có Publish, consumer chỉ có Subscribe, kiểm tra những truy cập khác **phải bị từ chối**.
+On a **test RocketMQ 5.x instance** with a VPC endpoint and supported user authentication/ACL, create a producer that can only Publish and a consumer that can only Subscribe, then verify that all other operations **are denied**.
 
-| Tài nguyên | Ví dụ |
+| Resource | Example |
 | --- | --- |
-| Region/VPC | Region có RocketMQ 5.x, VPC lab riêng |
+| Region/VPC | Region supporting RocketMQ 5.x, dedicated lab VPC |
 | Public access | Disabled |
-| Instance | RocketMQ 5.x hỗ trợ ACL |
+| Instance | RocketMQ 5.x with ACL support |
 | Topic | `assignment-submitted-lab`, Normal message |
 | Group | `grading-worker-lab` |
-| ACL user producer | `lab-submission-pub` |
-| ACL user consumer | `lab-grading-sub` |
-| Quyền producer | TOPIC exact Publish |
-| Quyền consumer | TOPIC exact Subscribe + GROUP exact Subscribe |
-| Test data | Fake eventId, không chứa dữ liệu học viên |
-| Monitoring | App logs, send receipt, consumer group lag |
-| Guardrail | Time/budget cap, approval, cleanup ticket |
+| Producer ACL user | `lab-submission-pub` |
+| Consumer ACL user | `lab-grading-sub` |
+| Producer permissions | TOPIC exact Publish |
+| Consumer permissions | TOPIC exact Subscribe + GROUP exact Subscribe |
+| Test data | Synthetic `eventId`, no real learner data |
+| Monitoring | App logs, send receipts, consumer group lag |
+| Guardrails | Time/budget cap, approval, cleanup ticket |
 
-### 16.2. Bước A1 — Chọn đúng endpoint và test mạng
+### 16.2. Step A1 — Select the Right Endpoint and Test Networking
 
-1. Tạo hoặc sử dụng instance test được phê duyệt; chọn VPC/vSwitch/SG và tắt public access.
-2. Trong **Instance Details → TCP Endpoint**, ghi hostname/port VPC của data plane.
-3. Kiểm tra DNS và TCP từ **ECS/ACK/SAE node cùng VPC**, không dùng endpoint OpenAPI quản trị.
-4. Xác minh network whitelist/SG theo actual source IP.
-5. Kiểm tra TLS mode/SDK version và không tắt certificate validation.
-6. Ghi chi phí PrivateLink nếu instance dùng networking model này.
+1. Create or reuse an approved test instance; select VPC/vSwitch/SG and disable public access.
+2. Under **Instance Details → TCP Endpoint**, note the data-plane VPC hostname and port.
+3. Verify DNS and TCP from an **ECS/ACK/SAE node in the same VPC**, not the administrative OpenAPI endpoint.
+4. Confirm network whitelists/SGs against the actual source IP.
+5. Check TLS mode and SDK version without disabling certificate validation.
+6. Note PrivateLink costs if the instance uses that networking model.
 
-### 16.3. Bước A2 — Tạo ACL users
+### 16.3. Step A2 — Create ACL Users
 
-1. Mở **Access Control** sau khi xác minh feature đã được bật.
-2. Tạo user `lab-submission-pub` và `lab-grading-sub`, mật khẩu khác nhau.
-3. Grant producer **TOPIC=assignment-submitted-lab / Publish**.
-4. Grant consumer **TOPIC=assignment-submitted-lab / Subscribe** và **GROUP=grading-worker-lab / Subscribe**.
-5. Không grant wildcard `*`, không dùng instance-wide Intelligent Authentication trong bài test quyền tối thiểu.
-6. Đặt secrets bằng môi trường lab được bảo vệ; không paste vào report.
-7. Chụp danh sách grants đã redacted cho reviewer.
+1. Open **Access Control** after confirming the feature is enabled.
+2. Create users `lab-submission-pub` and `lab-grading-sub` with distinct passwords.
+3. Grant the producer **TOPIC=`assignment-submitted-lab` / Publish**.
+4. Grant the consumer **TOPIC=`assignment-submitted-lab` / Subscribe** and **GROUP=`grading-worker-lab` / Subscribe**.
+5. Do not grant `*` wildcards and do not use instance-wide Intelligent Authentication in this least-privilege lab.
+6. Inject secrets via a protected lab environment; do not paste them into reports.
+7. Capture a redacted grant list for review.
 
-### 16.4. Bước A3 — Positive tests
+### 16.4. Step A3 — Positive Tests
 
-- Chạy producer gRPC SDK Java 5.x ở mục 6.2 với user publisher.
-- Kiểm tra broker send receipt và message ID.
-- Chạy consumer đúng group/topic bằng user consumer có quyền.
-- Kiểm tra consumer nhận được event và ACK sau khi xử lý thành công.
-- Không in raw credentials/payload nhạy cảm.
-- Ghi timestamp, message ID và SDK version.
+- Run the RocketMQ 5.x gRPC Java producer from Section 6.2 using the publisher user.
+- Verify the broker send receipt and message ID.
+- Run a consumer on the matching group and topic using the authorized consumer user.
+- Confirm the consumer receives the event and ACKs after successful handling.
+- Never print raw credentials or sensitive payloads.
+- Record timestamp, message ID, and SDK version.
 
-### 16.5. Bước A4 — Negative tests
+### 16.5. Step A4 — Negative Tests
 
-| Test | Principal | Operation | Kỳ vọng |
+| Test | Principal | Operation | Expected |
 | --- | --- | --- | --- |
-| R1 | Publisher | Publish allowed topic | ALLOW |
-| R2 | Publisher | Publish other topic | DENY |
-| R3 | Publisher | Subscribe allowed topic/group | DENY |
-| R4 | Consumer | Subscribe allowed topic/group | ALLOW |
-| R5 | Consumer | Publish allowed topic | DENY |
-| R6 | Consumer | Subscribe unauthorized group | DENY |
+| R1 | Publisher | Publish to allowed topic | ALLOW |
+| R2 | Publisher | Publish to another topic | DENY |
+| R3 | Publisher | Subscribe to allowed topic/group | DENY |
+| R4 | Consumer | Subscribe to allowed topic/group | ALLOW |
+| R5 | Consumer | Publish to allowed topic | DENY |
+| R6 | Consumer | Subscribe to unauthorized group | DENY |
 | R7 | Wrong password | Publish | AuthN failure |
-| R8 | Correct user from wrong allowlist IP | Connect | Network/ACL deny |
+| R8 | Valid user from disallowed IP | Connect | Network/ACL deny |
 | R9 | Outside VPC without public endpoint | Connect | Network failure |
 | R10 | Disabled user | Renew connection/send | AuthN failure |
 
-Một network timeout ở R9 **không chứng minh** topic ACL đúng; test R2/R3/R5/R6 phải chạy từ network path **được phép** để phân biệt AuthZ.
+A network timeout in R9 **does not prove** topic ACLs work; R2/R3/R5/R6 must run over an **allowed** network path to isolate AuthZ behavior.
 
-### 16.6. Bước A5 — Lưu evidence
+### 16.6. Step A5 — Save Evidence
 
 ~~~yaml
-# Lab report worksheet, không phải RocketMQ config.
+# Lab report worksheet, NOT a RocketMQ config.
 labA:
   networkEndpoint: "<redacted-vpc-endpoint>"
   sdk: "rocketmq-client-java"
@@ -1208,72 +1208,72 @@ labA:
   cleanupApproved: false
 ~~~
 
-Chỉ đánh dấu pass khi test thực và logs/screenshot phù hợp. Không để `credentialsLogged=false` là giả định nếu chưa review logs.
+Only mark tests as passed after running actual checks with matching logs/screenshots. Never assume `credentialsLogged=false` without inspecting the logs.
 
-## 17. Bài thực hành B: Kafka VPC SASL_SSL + ACL
+## 17. Lab B: Kafka VPC SASL_SSL + ACL
 
-### 17.1. Điều kiện
+### 17.1. Prerequisites
 
-Dùng **Kafka Professional/Serverless instance test** hỗ trợ ACL, endpoint VPC `SASL_SSL` khi được bật. Ví dụ cơ chế `SCRAM-SHA-256`; có thể chọn `PLAIN` nếu policy/endpoint cho phép và TLS đúng.
+Use a **test Kafka Professional/Serverless instance** supporting ACLs and a VPC `SASL_SSL` endpoint when enabled. Use `SCRAM-SHA-256` as the example mechanism; `PLAIN` may be chosen if policy and endpoint allow it over proper TLS.
 
-| Tài nguyên | Ví dụ |
+| Resource | Example |
 | --- | --- |
-| Kafka endpoint | `<private-host>:9095` từ Endpoint Information |
-| security.protocol | `SASL_SSL` |
-| sasl.mechanism | `SCRAM-SHA-256` |
-| Topic producer | `assignment-submitted-lab` |
-| Topic consumer | `assignment-submitted-lab` |
+| Kafka endpoint | `<private-host>:9095` from Endpoint Information |
+| `security.protocol` | `SASL_SSL` |
+| `sasl.mechanism` | `SCRAM-SHA-256` |
+| Producer topic | `assignment-submitted-lab` |
+| Consumer topic | `assignment-submitted-lab` |
 | Consumer group | `learning.staging.grading-worker` |
-| Producer ACL | WRITE Topic + IDEMPOTENT_WRITE Cluster khi cần |
+| Producer ACL | WRITE Topic + Cluster `IDEMPOTENT_WRITE` when needed |
 | Consumer ACL | READ Topic + READ Group |
-| Certificate | CA/truststore validated |
+| Certificate | Validated CA/truststore |
 | Network | Private VPC + allowlisted source IP |
-| Guardrail | No production topic, budget cap |
+| Guardrails | No production topics, budget cap |
 
-### 17.2. Bước B1 — Kiểm tra endpoint
+### 17.2. Step B1 — Verify Endpoint
 
-1. Bật ACL theo procedure Kafka phù hợp edition và thử nghiệm trong maintenance window nếu instance đã chạy.
-2. Chọn **SASL_SSL VPC endpoint** thực sự hiển thị, không dùng default `PLAINTEXT`.
-3. Đọc port/hostname và client protocol; với mapping tài liệu 2026 thường là **9095**.
-4. Kiểm tra DNS, TCP và TLS certificate chain từ ECS/ACK/SAE lab.
-5. Kiểm tra các advertised brokers có thể resolve/reach từ VPC.
-6. Cấu hình CA/truststore theo hướng dẫn, không tắt hostname verification.
+1. Enable ACLs per the edition's Kafka procedure, using a maintenance window if the instance already serves traffic.
+2. Select the actual displayed **VPC `SASL_SSL` endpoint**, not the default `PLAINTEXT` endpoint.
+3. Read port/hostname and client protocol; per 2026 documentation mapping, this is commonly **9095**.
+4. Verify DNS, TCP, and the TLS certificate chain from an ECS/ACK/SAE lab host.
+5. Verify all advertised brokers resolve and are reachable from the VPC.
+6. Configure the CA/truststore per docs without disabling hostname verification.
 
-### 17.3. Bước B2 — User và grants
+### 17.3. Step B2 — Users and Grants
 
-1. Tạo SASL user `lab-submission-pub` và `lab-grading-sub`.
-2. Grant producer WRITE topic, và nếu `enable.idempotence=true` cần Cluster IDEMPOTENT_WRITE.
-3. Grant consumer READ topic và READ group.
-4. Không dùng default superuser toàn topic hoặc wildcard permissions.
-5. Kiểm tra các existing users/clients sau thay đổi ACL mode.
-6. Lưu secret đúng scope và khai báo group ID trong app.
+1. Create SASL users `lab-submission-pub` and `lab-grading-sub`.
+2. Grant the producer WRITE on the topic, plus Cluster `IDEMPOTENT_WRITE` if `enable.idempotence=true`.
+3. Grant the consumer READ on the topic and READ on the group.
+4. Avoid default all-topic superusers or wildcard permissions.
+5. Verify existing users and clients after changing the ACL mode.
+6. Store secrets within the proper scope and set the group ID in the app.
 
-### 17.4. Bước B3 — Run Java clients
+### 17.4. Step B3 — Run Java Clients
 
-- Chạy `SecureProducerLab` ở mục 8.3 trong VPC.
-- Chạy `SecureConsumerLab` ở mục 8.4 với group đã được cấp quyền.
-- Xem producer ACK, consumer offsets, lag và logs.
-- Với consumer manual commit, chỉ commit sau xử lý/verify.
-- Kiểm tra không in Kafka properties có password.
+- Run `SecureProducerLab` from Section 8.3 inside the VPC.
+- Run `SecureConsumerLab` from Section 8.4 using the authorized group.
+- Observe producer ACKs, consumer offsets, lag, and logs.
+- With manual consumer commits, commit only after processing and verification.
+- Verify no Kafka properties containing passwords are printed.
 
-### 17.5. Bước B4 — Negative tests
+### 17.5. Step B4 — Negative Tests
 
-| Test | Mô phỏng | Kỳ vọng |
+| Test | Simulation | Expected |
 | --- | --- | --- |
-| K1 | Kafka `security.protocol=PLAINTEXT` tới port 9095 | Protocol/TLS error |
-| K2 | Wrong SASL password | SaslAuthenticationException |
-| K3 | SASL user chưa có Topic WRITE | TopicAuthorizationException |
-| K4 | Consumer có Topic READ nhưng thiếu Group READ | GroupAuthorizationException |
-| K5 | Producer bật idempotence mà thiếu Cluster grant | Authorization error theo SDK |
-| K6 | SASL user cố đọc topic khác | TopicAuthorizationException |
-| K7 | SSL truststore/CA sai | TLSHandshake/PKIX error |
-| K8 | Source IP không nằm trong allowlist | Network/ACL deny |
-| K9 | Bootstrap reach được nhưng one broker unreachable | Metadata/connect timeout |
-| K10 | Kafka ACL disabled trong lab VPC default endpoint | Chứng minh nguy cơ thiếu broker AuthN, không dùng production |
+| K1 | Kafka `security.protocol=PLAINTEXT` to port 9095 | Protocol/TLS error |
+| K2 | Wrong SASL password | `SaslAuthenticationException` |
+| K3 | SASL user without Topic WRITE | `TopicAuthorizationException` |
+| K4 | Consumer with Topic READ but missing Group READ | `GroupAuthorizationException` |
+| K5 | Idempotent producer missing Cluster grant | Authorization error per SDK |
+| K6 | SASL user attempting to read another topic | `TopicAuthorizationException` |
+| K7 | Wrong SSL truststore/CA | `TLSHandshake`/PKIX error |
+| K8 | Source IP not in allowlist | Network/ACL deny |
+| K9 | Bootstrap reachable but one broker unreachable | Metadata/connect timeout |
+| K10 | Kafka ACL disabled on lab VPC default endpoint | Demonstrates lack of broker AuthN risk; never use in production |
 
-Không nên thực hiện K10 bằng cách tắt ACL trên instance đang phục vụ dịch vụ khác; thiết lập môi trường **riêng biệt** chỉ để đối chiếu security posture.
+Never perform K10 by disabling ACLs on an instance shared with other services; provision a **separate** environment strictly to contrast security posture.
 
-### 17.6. Bước B5 — Kết quả đánh giá
+### 17.6. Step B5 — Evaluation Results
 
 ~~~yaml
 labB:
@@ -1295,19 +1295,19 @@ labB:
   cleanupApproved: false
 ~~~
 
-Chỉ báo kết quả khi đã kiểm thử, đừng điền `pass` giả định. Nếu Standard Edition không hỗ trợ ACL, không cố diễn dịch `AliyunKafkaFullAccess` thành SASL topic-level permission.
+Only record results after actually testing them; never prefill `pass`. If Standard Edition lacks ACL support, do not misinterpret `AliyunKafkaFullAccess` as a SASL topic-level permission.
 
-## 18. Bài thực hành C: Broker → EventBridge → SMQ/MNS
+## 18. Lab C: Broker → EventBridge → SMQ/MNS
 
-### 18.1. Kịch bản
+### 18.1. Scenario
 
-Một event `GradeComputed` từ grading worker được chuyển đến EventBridge để định tuyến vào một SMQ/MNS queue phục vụ notification. Có **ít nhất ba trust boundaries**:
+A `GradeComputed` event from the grading worker is forwarded through EventBridge to an SMQ/MNS queue for notifications. There are **at least three trust boundaries**:
 
 1. Grading worker → RocketMQ/Kafka topic: broker ACL.
 2. EventBridge custom event bus/source: IAM/RAM, source identity, rule/target permissions.
-3. EventBridge → SMQ/MNS queue: service role/cross-service authorization và queue API policy theo khả năng đích.
+3. EventBridge → SMQ/MNS queue: service role/cross-service authorization and queue API policies per target capabilities.
 
-### 18.2. Sơ đồ
+### 18.2. Diagram
 
 ~~~mermaid
 sequenceDiagram
@@ -1327,270 +1327,270 @@ sequenceDiagram
     N->>Q: ACK/delete after processing
 ~~~
 
-**Đường tích hợp phụ thuộc đúng provider/target trong EventBridge**. Không coi sơ đồ là một API recipe tự động áp dụng cho mọi region hoặc instance.
+**The integration path depends on the exact provider and target supported in EventBridge.** Do not treat this diagram as an automatic API recipe valid in every region or instance type.
 
-### 18.3. Các bước lab an toàn
+### 18.3. Safe Lab Steps
 
-1. Tạo broker test, topic/group test và worker principal theo ACL.
-2. Tạo EventBridge custom event bus/source và rule trong region hỗ trợ.
-3. Tạo SMQ queue test với RAM/service permissions theo tài liệu.
-4. Dùng **service-linked role**/authorized identity phù hợp để EventBridge truy cập nguồn/đích, không đưa credential root vào event payload.
-5. Đặt event pattern chỉ nhận `GradeComputed` với schema/version được hỗ trợ.
-6. Publish một event giả từ worker đã được cấp quyền.
-7. Kiểm tra EventBridge matched rule, SMQ nhận event, worker xử lý idempotently.
-8. Chạy negative test: producer không thuộc ACL bị DENY; event không match rule không tới queue; target permission bị thu hồi trong lab phải tạo lỗi routing có alert.
-9. Ghi logs theo correlationId và eventId; không chứa điểm học viên thật.
-10. Khôi phục policy test, ngừng/remove resources sau approval và kiểm tra chi phí.
+1. Provision test broker, test topics/groups, and worker principals with ACLs.
+2. Provision an EventBridge custom event bus/source and rule in a supported region.
+3. Provision a test SMQ queue with RAM/service permissions per docs.
+4. Use an appropriate **service-linked role**/authorized identity for EventBridge to read the source and invoke the target; never embed root credentials in payloads.
+5. Define an event pattern matching only `GradeComputed` with supported schema/versions.
+6. Publish a synthetic event from the authorized worker.
+7. Confirm EventBridge matched the rule, SMQ received the message, and the worker processed it idempotently.
+8. Run negative tests: unauthorized producer is DENIED; non-matching events do not reach the queue; revoking target permission in the lab raises an alerted routing error.
+9. Log by `correlationId` and `eventId` without real learner grades.
+10. Restore test policies, stop/remove lab resources after approval, and verify billing.
 
-### 18.4. Ngăn "Confused Deputy"
+### 18.4. Preventing "Confused Deputy"
 
-Một service có quyền gọi EventBridge/queue rộng hơn cần cẩn thận không bị thao túng để gửi sự kiện đến target của tenant khác:
+A service holding broad permissions to call EventBridge or queues must not be tricked into routing events to another tenant's target:
 
-- Restrict source event bus và target ARNs/resource scopes.
-- Validate schema và tenant ID trước gửi.
-- Không lấy arbitrary destination topic/queue từ client payload.
-- Restrict who can create/edit EventBridge rules.
-- Audit changes và keep event target allowlist.
-- Consumer check tenant-level authorization/data protection độc lập.
+- Restrict source event buses and target ARNs/resource scopes.
+- Validate schema and tenant ID before publishing.
+- Never take arbitrary destination topics/queues from untrusted client payloads.
+- Restrict who can create or edit EventBridge rules.
+- Audit rule changes and maintain an event target allowlist.
+- Consumers must enforce tenant-level authorization and data protection independently.
 
-### 18.5. Kết quả cần kiểm chứng
+### 18.5. Expected Verification Outcomes
 
-| Kiểm thử | Kỳ vọng |
+| Check | Expected |
 | --- | --- |
-| Correct broker ACL user sends event | Message accepted |
-| Wrong broker ACL user | Send denied |
-| EventBridge source permission missing | Source delivery failure, event not silently treated success |
+| Authorized broker ACL user sends event | Message accepted |
+| Unauthorized broker ACL user | Send denied |
+| Missing EventBridge source permission | Source delivery failure; event not silently marked succeeded |
 | Rule matches event | Message routed to target queue |
 | Rule does not match event | No target delivery |
 | Wrong target service permission | Target delivery failure with alert/retry handling |
-| SMQ consumer insufficient permissions | Receive/delete denied |
+| SMQ consumer lacks permissions | Receive/delete denied |
 | Duplicate delivered event | Idempotency rejects repeated business effect |
 
-Phải kiểm tra retries, DLQ/dead-letter target và duplicate-handling theo **chính sách từng dịch vụ**, không giả định toàn bộ chain exactly-once.
+Verify retries, DLQ/dead-letter targets, and duplicate handling according to **each service's policy**, rather than assuming the entire chain is exactly-once.
 
-## 19. Threat modeling, security review và thay đổi production
+## 19. Threat Modeling, Security Reviews, and Production Changes
 
-### 19.1. Các đường tấn công điển hình
+### 19.1. Typical Attack Vectors
 
-| Threat | Đường tấn công | Control phù hợp |
+| Threat | Attack vector | Appropriate control |
 | --- | --- | --- |
-| Broker exposed public | Endpoint public + whitelist rộng | VPC-only, approved IP whitelist, TLS |
-| Credential leaked | Secret commit/log hoặc shared password | Secret store, rotation, per-app ACL user |
-| Lateral movement | Một ECS/Pod trong VPC truy cập broker của team khác | Topic ACL, SG egress, network policy |
-| Producer spoofing | Service có broker Publish gửi event giả | Business authz, schema, producer ownership |
-| Consumer exfiltration | ACL user được Subscribe quá nhiều topics | Topic/Group READ least privilege |
-| Event poisoning | Authorized but compromised producer gửi payload độc hại | Schema validation, size limits, DLQ |
-| Offset sabotage | Unauthorized group access làm ảnh hưởng consumption | Group ACL và group naming |
-| Resource destruction | RAM role rộng có thể xóa topic/group | Scoped RAM, approval, backups |
-| Replay/duplicate | Retried events gây double grade/email | Idempotency, outbox, dedup key |
-| Cost abuse | Flood messages từ compromised producer | Rate quota, alerts, per-service budgets |
-| Data exposure via logs | Payload/certs/password lưu trong SLS | Redaction, retention, log ACL |
-| Cross-service confused deputy | EventBridge rule target không bị giới hạn | Target resource allowlist/RAM scope |
+| Publicly exposed broker | Public endpoint + broad whitelist | VPC-only, approved IP whitelist, TLS |
+| Leaked credentials | Committed/logged secret or shared password | Secret store, rotation, per-app ACL user |
+| Lateral movement | An ECS/Pod in the VPC reaches another team's broker | Topic ACL, SG egress, network policy |
+| Producer spoofing | Authorized service emits forged events | Business AuthZ, schema, producer ownership |
+| Consumer exfiltration | ACL user granted Subscribe on too many topics | Topic/Group READ least privilege |
+| Event poisoning | Authorized but compromised producer sends malicious payload | Schema validation, size limits, DLQ |
+| Offset sabotage | Unauthorized group access disrupts consumption | Group ACLs and group naming |
+| Resource destruction | Broad RAM role deletes topics/groups | Scoped RAM, approval, backups |
+| Replay/duplicate | Retried events cause double grading/emails | Idempotency, outbox, dedupe keys |
+| Cost abuse | Compromised producer floods messages | Rate quotas, alerts, per-service budgets |
+| Data exposure via logs | Payloads/certs/passwords written to SLS | Redaction, retention, log ACLs |
+| Cross-service confused deputy | Unrestricted EventBridge rule targets | Target resource allowlist/RAM scope |
 
-### 19.2. Phê duyệt một thay đổi endpoint hoặc ACL
+### 19.2. Approving an Endpoint or ACL Change
 
-Trước production change:
+Before any production change:
 
-1. Xác nhận instance/region/edition và exact broker protocol.
-2. Chụp endpoint/port/VPC/SG/allowlist configuration.
-3. Lấy permission matrix hiện tại và principals đang dùng.
-4. Đánh giá impact tới publishers, consumers, group offsets và secret lifecycle.
-5. Tạo grant mới theo **least privilege**, test từ staging.
-6. Thực hiện rolling deploy clients/secret update.
-7. Chỉ sau khi có successful metrics mới revoke old grants.
-8. Theo dõi auth failures, consumer lag, 5xx và DLQ.
-9. Chuẩn bị rollback không hạ cấp TLS hoặc mở public endpoint.
-10. Ghi change ticket, approval, audit evidence và chi phí.
+1. Confirm instance, region, edition, and exact broker protocol.
+2. Snapshot existing endpoint, port, VPC, SG, and allowlist settings.
+3. Export the current permission matrix and active principals.
+4. Assess impact on publishers, consumers, group offsets, and secret lifecycles.
+5. Create new grants under **least privilege** and test in staging.
+6. Roll out client and secret updates progressively.
+7. Revoke old grants only after observing healthy metrics.
+8. Monitor auth failures, consumer lag, 5xx errors, and DLQ counts.
+9. Prepare a rollback plan that never downgrades TLS or opens public endpoints.
+10. Record change ticket, approvals, audit evidence, and costs.
 
-Đối với incident thật, **revoke ngay** khi cần containment và chấp nhận ảnh hưởng availability theo phê duyệt incident owner; dual-rollout là lựa chọn cho planned rotation, không phải quy tắc cản trở ứng cứu.
+During an active incident, **revoke immediately** for containment and accept availability impact as approved by the incident owner; dual-rollout applies to planned rotations, not as a blocker during incident response.
 
-### 19.3. Runbook rollback
+### 19.3. Rollback Runbook
 
-| Loại thay đổi | Phương án rollback | Hạn chế |
+| Change type | Rollback action | Constraint |
 | --- | --- | --- |
-| Sai SG/whitelist | Khôi phục CIDR/route đã phê duyệt | Đừng mở mọi IP |
-| Sai Kafka SASL endpoint | Đổi về endpoint đúng sau khi đối chiếu TLS/ACL | Không fallback PLAINTEXT production |
-| Sai Topic/Group ACL | Reapply previous scoped rules | Có thể vẫn cần rolling client reconnect |
-| Rotate password lỗi | Rollback secret **nếu user cũ còn an toàn** | Nếu compromise, tuyệt đối không bật credential bị lộ |
-| Enable ACL trên Kafka | Sửa clients/permissions theo rollout plan | Tắt ACL có thể giảm security, cần approval |
-| DNS/PrivateLink issue | Khôi phục network config/private route | Có thể thêm phí/route propagation |
-| EventBridge target permission | Restore scoped role/grant | Audit và replay event failures |
-| Unauthorized event injection | Disable principal/quarantine/reconcile | Không tự xóa business events chưa điều tra |
+| Wrong SG/whitelist | Restore previously approved CIDR/route | Never open to all IPs |
+| Wrong Kafka SASL endpoint | Revert to verified endpoint matching TLS/ACL | Never fall back to production PLAINTEXT |
+| Wrong Topic/Group ACL | Reapply prior scoped rules | Rolling client reconnects may still be required |
+| Broken password rotation | Roll back secret **only if old user is uncompromised** | Never re-enable a compromised credential |
+| Enabling Kafka ACLs | Fix clients/permissions per rollout plan | Disabling ACLs lowers security; requires approval |
+| DNS/PrivateLink issue | Restore network config/private route | May incur added fees/propagation delay |
+| EventBridge target permission | Restore scoped role/grant | Audit and replay failed events |
+| Unauthorized event injection | Disable principal, quarantine, reconcile | Never delete uninvestigated business events blindly |
 
-## 20. Các hiểu nhầm thường gặp
+## 20. Common Misconceptions
 
-**“Broker ở VPC là đủ an toàn.”** Sai. Cần identity, ACL, TLS và payload validation theo rủi ro.
+**"Putting a broker inside a VPC is secure enough."** False. You still need identity, ACLs, TLS, and payload validation aligned with risk.
 
-**“VPC endpoint và private API endpoint giống nhau.”** Không. Broker data plane và OpenAPI quản trị có thể khác hostname/protocol/identity.
+**"VPC endpoints and private API endpoints are the same."** No. Broker data-plane endpoints and OpenAPI management endpoints can have different hostnames, protocols, and identities.
 
-**“RAM FullAccess sẽ sửa Kafka GroupAuthorizationException.”** Không. Đây là broker data-plane ACL trên consumer group.
+**"RAM FullAccess fixes Kafka `GroupAuthorizationException`."** No. That error comes from a broker data-plane ACL on the consumer group.
 
-**“RocketMQ 4.x và 5.x dùng một kiểu credential.”** Không. 4.x/ONS và 5.x gRPC có đường xác thực khác, không copy AccessKey từ mẫu cũ.
+**"RocketMQ 4.x and 5.x use the same credential model."** No. 4.x/ONS and 5.x gRPC have different authentication paths; do not copy AccessKeys from legacy samples.
 
-**“RocketMQ instance username chỉ có quyền trên một topic.”** Với Intelligent Authentication, credential mặc định có thể **toàn quyền topics/groups** của instance.
+**"A RocketMQ instance username only has permission for one topic."** Under Intelligent Authentication, the default credential may carry **full permissions across all instance topics and groups**.
 
-**“Đã bật ACL user thì không phải grant gì thêm.”** User mới tạo có thể không có bất kỳ grant nào; cần quyền TOPIC/GROUP.
+**"Creating an ACL user grants default access automatically."** Newly created users can have zero grants; explicit TOPIC/GROUP grants are required.
 
-**“Deny bị Allow khác ghi đè.”** Trong RocketMQ ACL, Deny trên cùng resource ưu tiên theo tài liệu.
+**"Allow overrides Deny."** In RocketMQ ACLs, Deny takes precedence over Allow on the same resource per documentation.
 
-**“Authentication-free in VPCs là bắt buộc.”** Không; thường tắt mặc định. Chỉ cân nhắc theo security architecture.
+**"Authentication-free in VPCs is mandatory."** No; it is typically disabled by default. Only consider it based on security architecture.
 
-**“Mở socket/port thành công chứng minh broker authorization pass.”** Không. TCP/TLS/AuthN/AuthZ là các bước khác nhau.
+**"Opening a TCP socket proves broker authorization passes."** No. TCP, TLS, AuthN, and AuthZ are separate stages.
 
-**“Kafka VPC port 9092 được SASL bảo vệ.”** Không theo endpoint comparison: default VPC 9092 là PLAINTEXT không AuthN.
+**"Kafka VPC port 9092 is protected by SASL."** Not per endpoint comparisons: default VPC port 9092 is `PLAINTEXT` without AuthN.
 
-**“SASL_PLAINTEXT nghĩa là traffic được mã hóa.”** Không; SASL AuthN không đồng nghĩa TLS.
+**"`SASL_PLAINTEXT` means traffic is encrypted."** No; SASL AuthN does not mean TLS encryption.
 
-**“SASL_SSL đồng nghĩa mTLS client certificate.”** Không; đây là SASL trên TLS, không mặc nhiên mutual TLS.
+**"`SASL_SSL` means client mTLS certificates."** No; it is SASL over TLS, not mutual TLS by default.
 
-**“Kafka Standard hỗ trợ cùng ACL như Professional.”** Tài liệu 2026 ghi Standard không hỗ trợ ACL feature.
+**"Kafka Standard Edition supports the same ACLs as Professional."** 2026 docs state Standard Edition does not support the ACL feature.
 
-**“Bật Kafka ACL không ảnh hưởng user mặc định.”** Theo docs, sau khi bật ACL, quyền default SASL user trở nên không còn hợp lệ.
+**"Enabling Kafka ACLs leaves the default user unaffected."** Per docs, once ACLs are enabled, the default SASL user's permissions become invalid.
 
-**“Kafka consumer chỉ cần Topic READ.”** Còn cần **Group READ** khi ACL bật.
+**"A Kafka consumer only needs Topic READ."** It also needs **Group READ** when ACLs are enabled.
 
-**“Producer dùng idempotence không cần cluster grants.”** Kafka ACL version phù hợp có thể yêu cầu IDEMPOTENT_WRITE.
+**"An idempotent producer needs no cluster grants."** Relevant Kafka ACL versions can require `IDEMPOTENT_WRITE`.
 
-**“Một Kafka bootstrap endpoint reach được thì toàn broker hoạt động.”** Client có thể còn kết nối advertised brokers khác; DNS/SG phải đầy đủ.
+**"If one Kafka bootstrap endpoint is reachable, the entire broker works."** Clients also connect to advertised brokers; DNS and SGs must allow all of them.
 
-**“TLS handshake fail thì disable hostname verification.”** Không; phải sửa CA, hostname, JDK TLS config.
+**"If TLS handshake fails, disable hostname verification."** No; fix the CA, hostname, or JDK TLS configuration.
 
-**“Password ở biến môi trường chắc chắn không thể lộ.”** Không. Runtime/log/process/debug quyền cao có thể đọc được; cần secret lifecycle.
+**"Passwords in environment variables can never leak."** False. High-privilege runtime inspection, logs, processes, or debug dumps can expose them; use a proper secrets lifecycle.
 
-**“Thay RAM role sẽ rotate Kafka SASL password.”** Không, hai identity stores khác nhau.
+**"Changing a RAM role rotates the Kafka SASL password."** No; those are completely separate identity stores.
 
-**“Gửi message ACK nghĩa là consumer đã chấm điểm.”** Không; ACK chỉ chứng minh broker nhận theo protocol.
+**"Broker message ACK means the consumer finished grading."** No; ACK only proves protocol-level broker acceptance.
 
-**“At-least-once không bao giờ tạo duplicates.”** Sai; handler cần idempotency.
+**"At-least-once delivery never produces duplicates."** False; handlers must be idempotent.
 
-**“EventBridge dùng Kafka Topic ACL.”** Không; EventBridge có bus/rule/target và IAM/service permission riêng.
+**"EventBridge uses Kafka Topic ACLs."** No; EventBridge uses its own buses, rules, targets, and IAM/service permissions.
 
-**“SMQ/MNS nhận queue message theo SASL user Kafka.”** Không, đây là service API/RAM/signature model.
+**"SMQ/MNS receives queue messages using Kafka SASL users."** No; SMQ uses a service API/RAM/signature model.
 
-**“PrivateLink luôn miễn phí và endpoint IP luôn cố định.”** Không. Chi phí/endpoint lifecycle phụ thuộc dịch vụ.
+**"PrivateLink is always free and has static IPs."** No. Pricing and endpoint lifecycle depend on the service.
 
-**“Có ACL thì không cần kiểm tra nội dung event.”** Không. Broker cấp quyền gửi message, không thực thi business authorization.
+**"Having ACLs removes the need to validate event content."** No. The broker authorizes message transmission, not business authorization.
 
-## 21. Checklist triển khai production
+## 21. Production Deployment Checklist
 
-### 21.1. Endpoint, mạng và TLS
+### 21.1. Endpoints, Networking, and TLS
 
-- [ ] Xác định exact product/instance edition/version/region và SDK protocol.
-- [ ] Dùng **broker data-plane endpoint** từ instance details, không nhầm OpenAPI endpoint.
-- [ ] Bật **VPC-only** cho workloads nội bộ, public access disabled nếu không cần.
-- [ ] Network path tới toàn bộ broker endpoints/advertised addresses hoạt động.
-- [ ] VPC/vSwitch/route, peering/CEN/PrivateLink và DNS resolution được xác minh.
-- [ ] Security Group/allowlist hạn chế source IP/CIDR thật sau NAT.
-- [ ] Không có wildcard public ingress không được duyệt.
-- [ ] Kafka chọn đúng endpoint 9092/9094/9095/9093 theo cấu hình thật.
-- [ ] Kafka VPC cần cả AuthN/TLS thì chọn `SASL_SSL` khi được hỗ trợ.
-- [ ] RocketMQ Java 5.x gRPC đúng version, TLS được kiểm chứng.
-- [ ] TLS CA/truststore và hostname validation không bị tắt tùy tiện.
-- [ ] Có cảnh báo certificate expiry, DNS/connect failures và PrivateLink dependency.
+- [ ] Identified exact product, instance edition, version, region, and SDK protocol.
+- [ ] Using the **broker data-plane endpoint** from instance details, not the OpenAPI endpoint.
+- [ ] **VPC-only** access enabled for internal workloads; public access disabled unless required.
+- [ ] Network path to all broker endpoints and advertised addresses verified.
+- [ ] VPC/vSwitch/routes, peering/CEN/PrivateLink, and DNS resolution verified.
+- [ ] Security Groups/allowlists restricted to actual post-NAT source IPs/CIDRs.
+- [ ] No unapproved wildcard public ingress rules exist.
+- [ ] Correct Kafka port (9092/9094/9095/9093) selected for the actual configuration.
+- [ ] Kafka VPC `SASL_SSL` chosen where both AuthN and TLS are required and supported.
+- [ ] RocketMQ Java 5.x gRPC SDK version verified with TLS active.
+- [ ] TLS CA/truststore and hostname verification left enabled.
+- [ ] Alerts configured for certificate expiry, DNS/connection errors, and PrivateLink dependencies.
 
-### 21.2. Identity, ACL và secrets
+### 21.2. Identity, ACLs, and Secrets
 
-- [ ] RAM control plane và broker data-plane rights phân tách.
-- [ ] Producer/consumer mỗi service có riêng credentials và owner.
-- [ ] RocketMQ ACL topic Publish/Subscribe và group Subscribe đúng scope.
-- [ ] Kafka SASL Topic WRITE/READ, Group READ và Cluster IDEMPOTENT_WRITE nếu cần.
-- [ ] Không sử dụng default instance credential/wildcard rights làm phương án thường trực.
-- [ ] Deny/Allow precedence, prefix matching và source IP ACL được review.
-- [ ] User mới được tạo đã cấp đủ grants, không vô tình cấp cả instance.
-- [ ] Secrets được lưu ở store phù hợp, không hard-code Git/logs.
-- [ ] Có rotation/revoke runbook, client reload/restart plan và access review định kỳ.
-- [ ] Emergency revoke có thông báo và đánh giá consumer lag/data risk.
-- [ ] MNS/EventBridge IAM/service authorizations được cấu hình riêng cho từng hop.
-- [ ] Audit trails ghi change approvals, resource owner và timestamps.
+- [ ] RAM control plane separated from broker data-plane rights.
+- [ ] Each producer/consumer service has dedicated credentials and an owner.
+- [ ] RocketMQ ACL topic Publish/Subscribe and group Subscribe properly scoped.
+- [ ] Kafka SASL Topic WRITE/READ, Group READ, and Cluster `IDEMPOTENT_WRITE` granted as needed.
+- [ ] Default instance credentials and wildcard grants avoided as standing practice.
+- [ ] Deny/Allow precedence, prefix matching, and ACL source IPs reviewed.
+- [ ] Newly created users granted only required permissions, never instance-wide access by mistake.
+- [ ] Secrets stored in an appropriate store, never hard-coded in Git or logs.
+- [ ] Rotation/revocation runbook, client reload/restart plan, and periodic access reviews exist.
+- [ ] Emergency revocation process includes notifications and consumer lag/data risk assessment.
+- [ ] MNS/EventBridge IAM and service authorizations configured per hop.
+- [ ] Audit trails capture change approvals, resource owners, and timestamps.
 
-### 21.3. Reliability, monitoring và chi phí
+### 21.3. Reliability, Monitoring, and Cost
 
-- [ ] Message schemas/versions, tenant authorization và payload size được validate.
-- [ ] Producer publish retries có giới hạn, không tạo storm.
-- [ ] Consumer ACK/commit sau business processing an toàn.
-- [ ] Idempotency key và transactional outbox/reconciliation có khi cần.
-- [ ] DLQ/quarantine có quyền hạn, retention và replay audit.
-- [ ] Monitoring có AuthN failure, AuthZ failure, producer error, consumer lag, DLQ.
-- [ ] Logs redacted, không lộ password, SASL config hay PII.
-- [ ] Positive/negative tests từ đúng VPC và đúng principal đã chạy.
-- [ ] Có capacity dự toán cho retries, groups fan-out và network throughput.
-- [ ] PrivateLink/Internet/VPN/monitoring fees đã được kiểm tra.
-- [ ] DR/rollback không dựa vào bypass TLS/ACL.
-- [ ] Cleanup tài nguyên lab được duyệt, không làm ảnh hưởng production.
+- [ ] Message schemas/versions, tenant authorization, and payload sizes validated.
+- [ ] Producer publish retries bounded to prevent retry storms.
+- [ ] Consumer ACK/commits occur only after safe business processing.
+- [ ] Idempotency keys and transactional outbox/reconciliation implemented where needed.
+- [ ] DLQ/quarantine access controls, retention, and replay audits in place.
+- [ ] Monitoring tracks AuthN failures, AuthZ failures, producer errors, consumer lag, and DLQ counts.
+- [ ] Logs redacted so passwords, SASL configs, and PII never appear.
+- [ ] Positive and negative tests executed from the actual VPC and principals.
+- [ ] Capacity budgeted for retries, fan-out consumer groups, and network throughput.
+- [ ] PrivateLink, Internet, VPN, and monitoring fees reviewed.
+- [ ] DR and rollback plans never rely on bypassing TLS or ACLs.
+- [ ] Lab resource cleanup approved without affecting production.
 
-## 22. Câu hỏi tự đánh giá
+## 22. Self-Assessment Questions
 
-1. Tại sao VPC endpoint chưa đủ để bảo vệ broker?
-2. Phân biệt AuthN, AuthZ và TLS.
-3. Vì sao broker endpoint khác OpenAPI endpoint?
-4. RAM policy khác RocketMQ 5.x ACL ở đâu?
-5. RocketMQ 4.x AccessKey và 5.x username/password khác gì?
-6. Intelligent Authentication có nhược điểm nào khi nhiều services dùng chung instance?
-7. Vì sao ACL user mới có thể chưa publish/subscribe được?
-8. Với RocketMQ, producer cần action gì và consumer cần những resource types nào?
-9. Deny và Allow trùng resource được ưu tiên thế nào?
-10. Authentication-free in VPCs đem lại tiện ích và rủi ro gì?
-11. Kafka 9092, 9094, 9095 và 9093 khác nhau ở bảo mật thế nào?
-12. SASL_PLAINTEXT có mã hóa traffic không?
-13. SASL_SSL có tự biến client identity thành mTLS certificate identity không?
-14. Vì sao Kafka Standard Edition không nên được đánh giá bằng same ACL requirements như Professional/Serverless?
-15. Kafka consumer có Topic READ nhưng vẫn `GroupAuthorizationException` vì sao?
-16. Kafka idempotent producer có thể cần permission gì?
-17. Vì sao Kafka client bootstrap thành công nhưng publish vẫn timeout?
-18. Lỗi TLS certificate cần xử lý ở đâu, không nên xử lý bằng cách gì?
-19. Nên tổ chức secret rotation như thế nào để hạn chế downtime?
-20. Revoke user có thể ảnh hưởng consumer lag thế nào?
-21. Vì sao message broker ACL không bảo đảm event hợp lệ nghiệp vụ?
-22. At-least-once delivery tạo rủi ro nào cho chấm điểm?
-23. SMQ/MNS và EventBridge dùng cơ chế identity nào thay vì Kafka SASL?
-24. Vì sao PrivateLink có thể làm chi phí private messaging tăng?
-25. Negative test network bị từ chối có chứng minh topic ACL đúng không?
-26. Những metric nào thể hiện một security change làm ngắt service?
-27. Khi nào cần phân quyền khác nhau giữa topic và consumer group?
-28. Wildcard/prefix ACL có rủi ro gì khi thêm topic mới?
-29. Trong incident credential leak, nên ưu tiên điều gì thay planned rotation thông thường?
-30. Bằng chứng gì phải có trước khi kết luận endpoint riêng và broker ACL đã an toàn?
+1. Why is a VPC endpoint insufficient on its own to secure a broker?
+2. Distinguish AuthN, AuthZ, and TLS.
+3. Why is a broker endpoint different from an OpenAPI endpoint?
+4. How do RAM policies differ from RocketMQ 5.x ACLs?
+5. How do RocketMQ 4.x AccessKeys differ from 5.x usernames/passwords?
+6. What drawback does Intelligent Authentication have when multiple services share an instance?
+7. Why might a newly created ACL user fail to publish or subscribe?
+8. In RocketMQ, what action does a producer need and which resource types does a consumer need?
+9. How are conflicting Deny and Allow rules resolved on the same resource?
+10. What convenience and risks come with Authentication-free in VPCs?
+11. How do Kafka ports 9092, 9094, 9095, and 9093 differ in security?
+12. Does `SASL_PLAINTEXT` encrypt traffic?
+13. Does `SASL_SSL` automatically turn client identity into an mTLS certificate identity?
+14. Why shouldn't Kafka Standard Edition be evaluated under the same ACL requirements as Professional/Serverless?
+15. Why can a Kafka consumer with Topic READ still hit `GroupAuthorizationException`?
+16. What permission might an idempotent Kafka producer require?
+17. Why can a Kafka client bootstrap successfully yet still time out on publish?
+18. Where should TLS certificate errors be fixed, and what workaround must be avoided?
+19. How should secret rotation be structured to minimize downtime?
+20. How can revoking a user impact consumer lag?
+21. Why doesn't a message broker ACL guarantee business-valid events?
+22. What risk does at-least-once delivery create for grading?
+23. What identity mechanisms do SMQ/MNS and EventBridge use instead of Kafka SASL?
+24. Why can PrivateLink increase private messaging costs?
+25. Does a negative test failing at the network layer prove topic ACLs are correct?
+26. Which metrics indicate that a security change broke a service?
+27. When should permissions be scoped separately between topics and consumer groups?
+28. What risk do wildcard/prefix ACLs pose when new topics are added?
+29. During a credential-leak incident, what takes priority over standard planned rotation?
+30. What evidence is required before concluding a private endpoint and broker ACL setup are secure?
 
-**Gợi ý:** (1) Còn lateral movement/compromised workloads. (2) Ai, được làm gì, kênh mã hóa. (3) Protocol/identity và mục đích khác. (4) Quản trị cloud vs data plane send/receive. (5) Version và credential model khác. (6) Credential toàn quyền rộng. (7) Chưa grant. (8) Publish TOPIC; Subscribe TOPIC/GROUP. (9) Deny ưu tiên. (10) Dễ kết nối nhưng khó phân biệt client. (11) VPC no-auth/no-TLS, VPC SASL no-TLS, VPC SASL_SSL, Internet SASL_SSL. (12) Không. (13) Không. (14) Standard thiếu ACL feature. (15) Thiếu Group READ. (16) IDEMPOTENT_WRITE. (17) Advertised broker unreachable. (18) CA/hostname/truststore; không tắt verification. (19) Dual user, deploy, verify, revoke old. (20) Disconnections và backlog. (21) Không biết tenant/business semantics. (22) Duplicate side effects. (23) RAM/service authorization/signature. (24) Endpoint/processing fee. (25) Không. (26) AuthN/AuthZ errors, lag, p99, 5xx, DLQ. (27) Đảm bảo consumer chỉ dùng group của mình. (28) Grant mở rộng âm thầm. (29) Containment, revoke, review impact. (30) Tests positive/negative mỗi tầng, monitoring, audit, secret management và security review.
+**Hints:** (1) Lateral movement and compromised workloads remain. (2) Identity, allowed actions, encrypted channel. (3) Different protocols, identities, and purposes. (4) Cloud management vs. data-plane send/receive. (5) Different versions and credential models. (6) Overly broad instance-wide credential. (7) Zero grants initially. (8) Publish on TOPIC; Subscribe on TOPIC/GROUP. (9) Deny takes precedence. (10) Easy connectivity, harder client attribution. (11) VPC no-auth/no-TLS, VPC SASL no-TLS, VPC SASL_SSL, Internet SASL_SSL. (12) No. (13) No. (14) Standard lacks ACL support. (15) Missing Group READ. (16) `IDEMPOTENT_WRITE`. (17) Advertised broker unreachable. (18) CA/hostname/truststore; never disable verification. (19) Dual user, deploy, verify, revoke old. (20) Disconnections and backlog. (21) Unaware of tenant/business semantics. (22) Duplicate side effects. (23) RAM/service authorization/signatures. (24) Endpoint/processing fees. (25) No. (26) AuthN/AuthZ errors, lag, p99, 5xx, DLQ. (27) Ensuring consumers only use their own groups. (28) Silent permission expansion. (29) Containment, revocation, impact review. (30) Positive/negative tests per layer, monitoring, auditing, secret management, and security review.
 
-## 23. Tài liệu chính thức và nguồn tham khảo
+## 23. Official Documentation and References
 
-Tài liệu được đối chiếu theo phiên bản public năm **2026**. Trước khi áp dụng, kiểm tra lại **region, instance edition, product generation, SDK version và console feature availability**; nhiều tính năng bảo mật có thể thay đổi theo rollout.
+Documentation references reflect public versions from **2026**. Before applying in production, re-verify **region, instance edition, product generation, SDK version, and console feature availability**, as security capabilities evolve with rollouts.
 
 ### 23.1. ApsaraMQ for RocketMQ 5.x
 
-- [RocketMQ: Access control overview](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/security-and-compliance/access-control-overview) — RAM control plane, whitelist và broker ACL.
-- [RocketMQ: User authentication](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/security-and-compliance/user-identification) — Intelligent/ACL user, TOPIC/GROUP grants, Deny precedence; cập nhật 20/10/2026.
-- [RocketMQ: Configure IP address whitelist](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/security-and-compliance/ip-whitelist) — VPC/Internet client allowlist; cập nhật 09/07/2026.
-- [RocketMQ: Manage instances](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/manage-instances) — VPC/vSwitch, public endpoint, PrivateLink và SG port examples.
-- [RocketMQ: Create resources](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/getting-started/step-2-create-resources) — instance endpoint và credentials.
-- [RocketMQ: Custom RAM policies](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/security-and-compliance/policies-and-examples) — RAM actions, resources và khác biệt ACL; cập nhật 09/07/2026.
-- [RocketMQ: SDK version guide](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/release-notes-10) — Java 5.x gRPC and Spring Boot starter; cập nhật 27/08/2026.
-- [RocketMQ: Normal messages Java examples](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/normal-messages) — gRPC Producer/Consumer, client configuration.
+- [RocketMQ: Access control overview](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/security-and-compliance/access-control-overview) — RAM control plane, whitelists, and broker ACLs.
+- [RocketMQ: User authentication](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/security-and-compliance/user-identification) — Intelligent/ACL users, TOPIC/GROUP grants, Deny precedence; updated 2026-10-20.
+- [RocketMQ: Configure IP address whitelist](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/security-and-compliance/ip-whitelist) — VPC/Internet client allowlist; updated 2026-07-09.
+- [RocketMQ: Manage instances](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/manage-instances) — VPC/vSwitch, public endpoint, PrivateLink, and SG port examples.
+- [RocketMQ: Create resources](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/getting-started/step-2-create-resources) — instance endpoints and credentials.
+- [RocketMQ: Custom RAM policies](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/security-and-compliance/policies-and-examples) — RAM actions, resources, and ACL differences; updated 2026-07-09.
+- [RocketMQ: SDK version guide](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/release-notes-10) — Java 5.x gRPC and Spring Boot starter; updated 2026-08-27.
+- [RocketMQ: Normal messages Java examples](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/normal-messages) — gRPC Producer/Consumer and client configuration.
 - [RocketMQ: Message storage encryption](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/security-and-compliance/message-storage-encryption) — TLS client behavior by SDK version.
-- [RocketMQ: Troubleshooting](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/troubleshooting) — broker credential, message errors, protocol/version differences.
+- [RocketMQ: Troubleshooting](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/troubleshooting) — broker credentials, message errors, and protocol/version differences.
 
 ### 23.2. ApsaraMQ for Kafka
 
-- [Kafka: Endpoints and protocols](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/product-overview/comparison-among-endpoints) — 9092/9093/9094/9095, SASL, TLS; cập nhật 11/03/2026.
-- [Kafka: View endpoints](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/user-guide/view-endpoints) — endpoint domain names và legacy broker IP migration.
-- [Kafka: Enable ACL](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/user-guide/enable-the-acl-feature) — edition availability, source IP, Topic/Group/Cluster permissions; cập nhật 21/09/2026.
-- [Kafka: Use ACL for access control](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/security-and-compliance/untitled-document-1689562840615) — grant Topic/Group/Transactional ID/IDEMPOTENT_WRITE và user lifecycle.
-- [Kafka: Connect clients by endpoint](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/developer-reference/use-the-sdk-for-java-to-connect-to-the-default-endpoint-to-send-and-receive-messages) — Java security config, SASL/SSL users.
+- [Kafka: Endpoints and protocols](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/product-overview/comparison-among-endpoints) — 9092/9093/9094/9095, SASL, TLS; updated 2026-03-11.
+- [Kafka: View endpoints](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/user-guide/view-endpoints) — endpoint domain names and legacy broker IP migration.
+- [Kafka: Enable ACL](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/user-guide/enable-the-acl-feature) — edition availability, source IP, Topic/Group/Cluster permissions; updated 2026-09-21.
+- [Kafka: Use ACL for access control](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/security-and-compliance/untitled-document-1689562840615) — Topic/Group/Transactional ID/`IDEMPOTENT_WRITE` grants and user lifecycle.
+- [Kafka: Connect clients by endpoint](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/developer-reference/use-the-sdk-for-java-to-connect-to-the-default-endpoint-to-send-and-receive-messages) — Java security config and SASL/SSL users.
 - [Kafka: SDK overview](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/developer-reference/sdk-overview) — supported clients and endpoint selection.
 
-### 23.3. SMQ/MNS và EventBridge
+### 23.3. SMQ/MNS and EventBridge
 
-- [SMQ/MNS: Public endpoint access control](https://www.alibabacloud.com/help/en/mns/user-guide/access-control) — disable public endpoint hoặc IP allowlist; cập nhật 21/09/2026.
-- [EventBridge: Activate and grant RAM permissions](https://www.alibabacloud.com/help/en/eventbridge/getting-started/activate-eventbridge-and-grant-permissions-to-a-ram-user) — RAM/service permissions; cập nhật 28/08/2026.
-- [EventBridge: Event source overview](https://www.alibabacloud.com/help/en/eventbridge/user-guide/event-source-overview) — cloud service/custom source, HTTP webhook và event routing.
+- [SMQ/MNS: Public endpoint access control](https://www.alibabacloud.com/help/en/mns/user-guide/access-control) — disable public endpoint or configure IP allowlists; updated 2026-09-21.
+- [EventBridge: Activate and grant RAM permissions](https://www.alibabacloud.com/help/en/eventbridge/getting-started/activate-eventbridge-and-grant-permissions-to-a-ram-user) — RAM/service permissions; updated 2026-08-28.
+- [EventBridge: Event source overview](https://www.alibabacloud.com/help/en/eventbridge/user-guide/event-source-overview) — cloud service/custom sources, HTTP webhooks, and event routing.
 - [EventBridge: Connect custom event source](https://www.alibabacloud.com/help/en/eventbridge/getting-started/connect-a-custom-event-source-to-eventbridge) — bus/rule/target integration.
 - [EventBridge: Publish an event](https://www.alibabacloud.com/help/en/eventbridge/user-guide/publish-an-event) — console custom bus publish workflow.
 
-### 23.4. Java và Spring
+### 23.4. Java and Spring
 
 - [Apache Kafka: Security documentation](https://kafka.apache.org/documentation/#security) — SSL/SASL/ACL semantics.
 - [Apache Kafka Java client configuration](https://kafka.apache.org/documentation/#producerconfigs) — producer idempotence/retries/transport settings.
-- [Spring Kafka Reference](https://docs.spring.io/spring-kafka/reference/) — producer/consumer configuration, acknowledgments and error handling.
+- [Spring Kafka Reference](https://docs.spring.io/spring-kafka/reference/) — producer/consumer configuration, acknowledgments, and error handling.
 
-**Kết luận:** Một **endpoint riêng** chỉ bảo vệ đường đi mạng đến broker; để hệ thống nhắn tin Alibaba Cloud an toàn còn cần **TLS**, **broker AuthN**, **topic/group AuthZ**, **RAM control-plane least privilege**, secret rotation, event/schema validation và kiểm thử denial ở đúng tầng. Với RocketMQ 5.x hãy phân biệt Intelligent Authentication và ACL user, với Kafka hãy chọn SASL_SSL endpoint cùng Topic/Group ACL phù hợp edition. SMQ/MNS và EventBridge lại có cơ chế RAM/service authorization riêng. Vận hành an toàn dựa trên việc đo lường kết nối, ACL failures, consumer lag, retries, tính đúng đắn nghiệp vụ và tổng chi phí trong suốt vòng đời kiến trúc event-driven trên Alibaba Cloud.
+**Conclusion:** A **private endpoint** only protects the network path to the broker; securing messaging on Alibaba Cloud also requires **TLS**, **broker AuthN**, **topic/group AuthZ**, **least-privilege RAM control-plane policies**, secret rotation, event/schema validation, and layer-by-layer denial testing. In RocketMQ 5.x, distinguish Intelligent Authentication from ACL users; in Kafka, select the `SASL_SSL` endpoint paired with edition-appropriate Topic/Group ACLs. SMQ/MNS and EventBridge rely on their own RAM/service authorization models. Secure operations depend on measuring connectivity, ACL failures, consumer lag, retries, business correctness, and total cost across the entire lifecycle of event-driven architectures on Alibaba Cloud.

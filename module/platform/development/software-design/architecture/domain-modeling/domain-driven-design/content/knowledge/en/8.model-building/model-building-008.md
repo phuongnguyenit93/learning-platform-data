@@ -1,432 +1,432 @@
-# Đối chiếu mô hình với cả luồng chuẩn và tình huống ngoại lệ
+# Verifying the Model Against Both Happy Paths and Exception Scenarios
 
-Một mô hình miền có thể trông rất hợp lý khi chỉ xem qua các entity, thuộc tính và sơ đồ trạng thái. Nhưng mô hình chỉ thực sự hữu ích khi nó giải thích được cách nghiệp vụ vận hành trong những tình huống cụ thể. Nếu mô hình chỉ mô tả con đường thuận lợi nhất, nó có thể bỏ sót các quyết định quan trọng: khi thiếu hàng thì ai quyết định, khi thanh toán bị từ chối thì đơn hàng ở trạng thái nào, khi yêu cầu bị gửi hai lần thì xử lý ra sao, và khi một kết quả đến muộn thì hệ thống phải làm gì.
+A domain model can look very plausible when you only skim its entities, attributes, and state diagrams. Yet a model is truly useful only when it explains how the business operates in concrete situations. If a model describes only the smoothest path, it can miss critical decisions: when inventory is short, who decides; when payment is declined, what state is the order in; when a request arrives twice, how is it handled; and when an outcome arrives late, what must the system do?
 
-Trong Domain-Driven Design (DDD), đối chiếu mô hình với **luồng chuẩn** và **tình huống ngoại lệ** là cách kiểm chứng xem ngôn ngữ, quy tắc, vòng đời và ranh giới trách nhiệm đã phản ánh đúng nghiệp vụ chưa. Luồng chuẩn cho thấy mô hình hỗ trợ hành trình thông thường như thế nào. Ngoại lệ làm lộ các điều kiện biên, quyền quyết định, bất biến và cách phục hồi mà luồng chuẩn thường không bộc lộ.
+In Domain-Driven Design (DDD), testing a model against **happy paths** and **exception scenarios** is how you verify whether the language, rules, lifecycles, and responsibility boundaries accurately reflect the business. The happy path shows how the model supports the primary value journey. Exceptions expose boundary conditions, decision authority, invariants, and recovery mechanisms that the happy path rarely reveals.
 
-Bài này sử dụng quy trình xử lý đơn hàng bán lẻ làm ví dụ xuyên suốt. Mục tiêu là hướng dẫn cách chọn tình huống, lần theo hành vi qua mô hình, nhận ra phần còn thiếu, cập nhật thiết kế và chuyển các phát hiện thành kiểm thử có thể lặp lại. Nội dung liên hệ các khái niệm tactical design của `DOMAIN_DRIVEN_DESIGN` như entity, value object, aggregate, repository và domain event, đồng thời chú ý đến các ranh giới giữa bounded context.
+This lesson uses a retail order-processing workflow as a running example. The goal is to show how to pick scenarios, trace behavior through the model, spot gaps, update the design, and turn findings into repeatable tests. The content connects tactical design concepts from `DOMAIN_DRIVEN_DESIGN`—entity, value object, aggregate, repository, and domain event—while paying close attention to bounded context boundaries.
 
-## 1. Vì sao phải kiểm chứng mô hình bằng tình huống?
+## 1. Why Verify the Model Using Scenarios?
 
-### 1.1. Mô hình không chỉ là cấu trúc dữ liệu
+### 1.1. A Model Is More Than a Data Structure
 
-Một mô hình miền cần diễn tả ít nhất những thành phần sau:
+A domain model must express at least the following elements:
 
-- **Khái niệm:** các đối tượng và giá trị mà chuyên gia nghiệp vụ sử dụng, chẳng hạn Đơn hàng, Dòng hàng, Báo giá, Khoản thanh toán.
-- **Quan hệ:** các khái niệm liên quan với nhau như thế nào và thuộc phạm vi trách nhiệm nào.
-- **Quy tắc và bất biến:** điều gì phải luôn đúng, điều kiện nào cho phép một hành động và ai có quyền thực hiện.
-- **Hành vi và vòng đời:** đối tượng được tạo, thay đổi, chuyển trạng thái hoặc kết thúc ra sao.
-- **Sự kiện:** điều gì đã xảy ra và có ý nghĩa đối với các phần khác của nghiệp vụ.
-- **Ranh giới:** mô hình nào sở hữu quyết định và dữ liệu nào được trao đổi với bounded context khác.
+- **Concepts:** objects and values used by domain experts, such as Order, Order Line, Price Quote, Payment.
+- **Relationships:** how concepts connect and which responsibility scope they belong to.
+- **Rules and invariants:** what must always hold true, which conditions allow an action, and who holds authority.
+- **Behavior and lifecycle:** how objects are created, modified, transitioned across states, or terminated.
+- **Events:** what has occurred and matters to other parts of the business.
+- **Boundaries:** which model owns decisions and which data is exchanged with other bounded contexts.
 
-Một sơ đồ class có thể chứa `Order`, `OrderLine`, `Payment` và `Shipment`, nhưng chưa trả lời được liệu đơn hàng có được xác nhận khi thanh toán chưa thành công hay không. Một enum có `Pending`, `Confirmed`, `Cancelled` cũng chưa nói ai được chuyển trạng thái, điều kiện nào được áp dụng và cần xử lý gì khi đơn đã được giao một phần.
+A class diagram might include `Order`, `OrderLine`, `Payment`, and `Shipment`, yet fail to answer whether an order can be confirmed before payment succeeds. An enum with `Pending`, `Confirmed`, and `Cancelled` still does not state who may trigger transitions, which conditions apply, or what happens when an order is partially delivered.
 
-Vì vậy, đừng chỉ hỏi “mô hình có đủ class chưa?”. Hãy hỏi: **Khi một người dùng thực hiện hành động trong một tình huống cụ thể, mô hình có thể giải thích kết quả hợp lệ và bảo vệ quy tắc nghiệp vụ không?**
+Therefore, do not only ask “does the model have enough classes?”. Ask: **When a user performs an action in a concrete situation, can the model explain valid outcomes and protect business rules?**
 
-### 1.2. Luồng chuẩn cho biết mô hình hỗ trợ giá trị chính
+### 1.2. The Happy Path Shows How the Model Supports Core Value
 
-**Luồng chuẩn (happy path hoặc main success scenario)** là chuỗi hành động và kết quả diễn ra khi các điều kiện dự kiến đều được đáp ứng. Ví dụ với đơn hàng bán lẻ:
+The **happy path** (or main success scenario) is the sequence of actions and outcomes that occurs when all expected conditions are met. For example, in retail order processing:
 
-1. Khách chọn sản phẩm và gửi yêu cầu đặt hàng.
-2. Hệ thống kiểm tra mặt hàng và tạo báo giá còn hiệu lực.
-3. Kho giữ chỗ đủ số lượng cần bán.
-4. Thanh toán được xác nhận thành công.
-5. Đơn hàng được xác nhận và chuyển sang hoàn tất đơn hàng.
-6. Hàng được giao và đơn hàng hoàn tất.
+1. Customer selects products and submits an order request.
+2. System checks items and generates a valid price quote.
+3. Warehouse reserves the required sellable quantity.
+4. Payment is confirmed as successful.
+5. Order is confirmed and moves to fulfillment.
+6. Goods are delivered and the order completes.
 
-Luồng này giúp kiểm tra xem mô hình có thể hỗ trợ hành trình tạo ra giá trị chính hay không. Nó cho thấy các khái niệm trung tâm, các hành vi quan trọng và những sự kiện mà context khác cần biết.
+This flow checks whether the model supports the primary value-delivering journey. It reveals central concepts, key behaviors, and events that other contexts need to know.
 
-### 1.3. Ngoại lệ cho biết mô hình chịu được thực tế đến đâu
+### 1.3. Exceptions Show How Well the Model Holds Up to Reality
 
-**Tình huống ngoại lệ** là tình huống mà một điều kiện, nguồn lực, hành động hoặc kết quả khác với luồng dự kiến. Ngoại lệ có thể làm quy trình dừng, chuyển sang nhánh khác, cần con người quyết định hoặc phải phục hồi một phần công việc đã thực hiện.
+An **exception scenario** is a situation where a condition, resource, action, or outcome deviates from the expected flow. Exceptions can halt a process, divert it to an alternative branch, require human judgment, or require compensating part of the work already done.
 
-Ví dụ:
+Examples:
 
-- Một mặt hàng không đủ số lượng để giữ chỗ.
-- Thanh toán bị từ chối.
-- Báo giá hết hạn trước khi khách xác nhận.
-- Khách gửi cùng một yêu cầu đặt hàng nhiều lần.
-- Kho đã giữ chỗ nhưng phản hồi bị timeout.
-- Khách hủy đơn sau khi hàng đã được bàn giao cho đơn vị vận chuyển.
-- Chỉ một phần dòng hàng có thể được giao.
+- An item lacks sufficient quantity to reserve.
+- Payment is declined.
+- Price quote expires before the customer confirms.
+- Customer submits the same order request multiple times.
+- Warehouse reserved inventory, yet the response timed out.
+- Customer cancels the order after goods were handed over to the carrier.
+- Only part of the order lines can be delivered.
 
-Những tình huống này không phải các chi tiết phụ. Chúng có thể làm lộ quy tắc phân quyền, giới hạn vòng đời, cách xử lý trạng thái không chắc chắn, hoặc nhu cầu tách mô hình thành nhiều bounded context.
+These scenarios are not minor edge notes. They reveal authorization rules, lifecycle boundaries, handling of uncertain states, or the need to split a model into multiple bounded contexts.
 
-## 2. Chuẩn bị tình huống để kiểm chứng mô hình
+## 2. Preparing Scenarios to Verify the Model
 
-### 2.1. Bắt đầu từ quyết định nghiệp vụ
+### 2.1. Start from Business Decisions
 
-Không cần mô phỏng mọi khả năng có thể xảy ra ngay từ đầu. Hãy chọn các quyết định có ảnh hưởng đến khách hàng, tiền, hàng hóa, nghĩa vụ hoặc tính nhất quán dữ liệu.
+There is no need to simulate every conceivable possibility upfront. Pick decisions affecting customers, money, inventory, obligations, or data consistency.
 
-Với quy trình đơn hàng, các câu hỏi có thể là:
+For an order workflow, questions may include:
 
-- Khi nào một yêu cầu mua hàng trở thành đơn hàng được xác nhận?
-- Điều kiện nào cho phép giữ chỗ hàng?
-- Khi nào một báo giá được xem là còn hiệu lực?
-- Điều gì được coi là thanh toán thành công?
-- Khách có thể hủy đơn ở những thời điểm nào?
-- Khi giao một phần, đơn hàng và số tiền phải được thể hiện ra sao?
-- Ai có quyền chấp thuận một ngoại lệ?
+- When does a purchase request become a confirmed order?
+- Which conditions permit inventory reservation?
+- When is a price quote considered valid?
+- What counts as successful payment?
+- At which points can a customer cancel an order?
+- During partial delivery, how must the order and monetary amounts be represented?
+- Who is authorized to approve an exception?
 
-Mỗi câu hỏi nên gắn với một vai trò, một thời điểm và một kết quả có thể quan sát. Nếu câu hỏi còn mơ hồ, hãy làm rõ bằng hồ sơ thật hoặc ví dụ cụ thể với chuyên gia nghiệp vụ.
+Each question should tie to a role, a point in time, and an observable outcome. If a question remains vague, clarify it using real records or concrete examples with domain experts.
 
-### 2.2. Chọn tập tình huống có độ bao phủ tốt
+### 2.2. Select a Scenario Set with Good Coverage
 
-Một tập tình huống ban đầu nên bao gồm:
+An initial scenario set should cover:
 
-| Nhóm | Mục đích | Ví dụ với đơn hàng |
+| Category | Purpose | Order Example |
 |---|---|---|
-| Luồng chuẩn | Kiểm tra hành trình giá trị chính | Đủ hàng, báo giá còn hạn, thanh toán thành công và giao đủ |
-| Điều kiện không đạt | Kiểm tra quy tắc từ chối hoặc yêu cầu bổ sung | Không đủ hàng, báo giá hết hạn, thanh toán bị từ chối |
-| Chuyển trạng thái muộn | Kiểm tra hành vi khi kết quả đến không đúng thời điểm dự kiến | Kết quả giữ chỗ đến sau khi khách đã hủy |
-| Gửi lặp hoặc sai thứ tự | Kiểm tra tính idempotent và khả năng xử lý sự kiện | Cùng yêu cầu được gửi hai lần, sự kiện giao hàng đến trùng |
-| Thành công một phần | Kiểm tra mô hình có biểu diễn kết quả không đồng nhất | Một dòng hàng được giao, dòng khác còn thiếu |
-| Ghi đè hoặc phê duyệt | Kiểm tra quyền hạn và dấu vết quyết định | Quản lý chấp thuận ngoại lệ sau khi xem bằng chứng |
-| Lỗi kỹ thuật | Kiểm tra phục hồi và trạng thái chưa xác định | Timeout sau khi yêu cầu giữ chỗ đã được xử lý |
+| Happy path | Verify primary value journey | In stock, valid quote, payment succeeds, full delivery |
+| Unmet conditions | Verify rejection rules or requests for further action | Out of stock, expired quote, declined payment |
+| Late state transitions | Check behavior when outcomes arrive outside expected timing | Reservation result arrives after customer cancelled |
+| Duplicate or out-of-order delivery | Check idempotency and event handling | Same request sent twice, duplicate delivery event |
+| Partial success | Check whether the model expresses mixed outcomes | One line delivered, another still short |
+| Overrides or approvals | Check authority and decision audit trails | Manager approves exception after reviewing evidence |
+| Technical failures | Check recovery and indeterminate states | Timeout after reservation request was already processed |
 
-Ưu tiên tình huống có xác suất xảy ra cao, tác động lớn hoặc dễ làm lộ giả định sai. Không nên biến mọi tổ hợp dữ liệu thành một kịch bản riêng; hãy nhóm các trường hợp có cùng quy tắc và chỉ tách khi kết quả hoặc trách nhiệm khác nhau.
+Prioritize scenarios with high likelihood, high impact, or high potential to expose flawed assumptions. Avoid turning every data combination into a separate scenario; group cases governed by the same rule and split only when outcomes or responsibilities differ.
 
-### 2.3. Ghi tình huống theo cấu trúc rõ ràng
+### 2.3. Document Scenarios in a Clear Structure
 
-Một tình huống có thể được ghi theo mẫu:
+A scenario can be captured using a structured template:
 
 ```text
-Tên: Thanh toán bị từ chối sau khi kho đã giữ chỗ
-Vai trò: Khách hàng và hệ thống xử lý đơn
-Điều kiện ban đầu:
-  - Báo giá còn hiệu lực
-  - Kho đã giữ chỗ đủ số lượng
-Hành động:
-  - Khách xác nhận thanh toán
-Kết quả quan sát:
-  - Nhà cung cấp thanh toán trả về Declined
-Quy tắc cần xác minh:
-  - Đơn chưa được xác nhận
-  - Reservation cần được giải phóng theo chính sách
-Câu hỏi mở:
-  - Nếu kết quả thanh toán đến muộn thì xử lý thế nào?
+Title: Payment declined after warehouse reserved stock
+Roles: Customer and order processing system
+Preconditions:
+  - Price quote is valid
+  - Warehouse has reserved sufficient quantity
+Action:
+  - Customer confirms payment
+Observed Outcome:
+  - Payment provider returns Declined
+Rules to Verify:
+  - Order is not yet confirmed
+  - Reservation must be released per policy
+Open Questions:
+  - How should late payment results be handled?
 ```
 
-Ghi rõ điều kiện ban đầu, hành động, kết quả và quy tắc cần xác minh. Điều này giúp chuyên gia nghiệp vụ và đội phát triển thảo luận cùng một tình huống thay vì dùng các mô tả chung chung như “đơn bị lỗi”.
+Spell out preconditions, actions, outcomes, and rules to verify. This helps domain experts and developers discuss the exact same scenario instead of using vague phrases like “order errored out.”
 
-## 3. Lần theo luồng chuẩn qua mô hình
+## 3. Tracing the Happy Path Through the Model
 
-Giả sử khách đặt hai sản phẩm, báo giá còn hiệu lực, kho có đủ hàng và thanh toán thành công. Hãy lần theo từng bước và xác định mô hình nào chịu trách nhiệm.
+Suppose a customer orders two products, the quote is valid, stock is sufficient, and payment succeeds. Trace each step and identify which model owns responsibility.
 
-### 3.1. Tiếp nhận yêu cầu đặt hàng
+### 3.1. Receiving the Order Request
 
-Khách gửi các dòng hàng, số lượng, thông tin giao nhận và thông tin cần thiết để báo giá. Mô hình cần phân biệt yêu cầu đầu vào với đơn hàng đã được xác nhận. Một yêu cầu có thể chưa đủ điều kiện trở thành cam kết bán hàng.
+The customer submits lines, quantities, delivery details, and information required for quoting. The model must distinguish an incoming request from a confirmed order. A request may not yet qualify as a sales commitment.
 
-Các câu hỏi cần làm rõ:
+Questions to clarify:
 
-- Có thể tạo đơn khi chưa xác định giá cuối cùng không?
-- Số lượng phải là số nguyên hay có thể dùng đơn vị đo lẻ?
-- Mỗi lần gửi có một mã yêu cầu duy nhất để chống tạo đơn trùng không?
-- Thông tin giao nhận nào được chốt vào đơn và thông tin nào có thể thay đổi sau đó?
+- Can an order be created before final pricing is determined?
+- Must quantities be integers, or can fractional units apply?
+- Does each submission carry a unique request ID to prevent duplicate orders?
+- Which delivery details are locked onto the order and which can change later?
 
-Một mô hình ứng viên có thể dùng `OrderRequest` hoặc `DraftOrder` cho giai đoạn chưa xác nhận, và `Order` cho cam kết đã được tạo. Không nhất thiết phải có hai entity riêng; quyết định phụ thuộc vào vòng đời và quy tắc thực tế. Điều quan trọng là không nhầm một yêu cầu chưa được chấp thuận với một đơn hàng đã có hiệu lực.
+A candidate model might use `OrderRequest` or `DraftOrder` for the unconfirmed stage, and `Order` for an established commitment. Two separate entities are not always required; the choice depends on actual lifecycles and rules. What matters is never confusing an unapproved request with an effective order.
 
-### 3.2. Xác định giá và điều kiện áp dụng
+### 3.2. Determining Price and Applicable Terms
 
-Pricing có thể trả về một `PriceQuote` gồm các dòng giá, ưu đãi, đơn vị tiền tệ và thời hạn hiệu lực. Sales / Order sử dụng báo giá theo hợp đồng đã thống nhất.
+Pricing can return a `PriceQuote` containing line prices, promotions, currency, and validity expiration. Sales / Order consumes the quote per agreed contract.
 
-Mô hình cần trả lời:
+The model must answer:
 
-- Giá được chốt tại thời điểm tạo báo giá hay khi xác nhận đơn?
-- Báo giá hết hạn có thể được gia hạn không?
-- Khi khuyến mại thay đổi, đơn đã xác nhận có bị tính lại không?
-- Đơn hàng lưu giá trị nào để bảo đảm lịch sử giao dịch?
+- Is price locked when creating the quote or when confirming the order?
+- Can an expired quote be extended?
+- When promotions change, is a confirmed order recalculated?
+- Which values does the order store to preserve transaction history?
 
-`Money`, `Currency`, `Quantity` và `PriceQuoteId` có thể là value object hoặc kiểu giá trị trong mô hình. `PriceQuote` có thể thuộc Pricing context; Order lưu ảnh chụp các giá trị đã được chấp thuận theo hợp đồng, thay vì tự tính lại chính sách khuyến mại của Pricing.
+`Money`, `Currency`, `Quantity`, and `PriceQuoteId` can be value objects or value types in the model. `PriceQuote` may belong to the Pricing context; `Order` saves a snapshot of approved contract values rather than re-evaluating Pricing's promotional rules itself.
 
-### 3.3. Giữ chỗ hàng
+### 3.3. Reserving Inventory
 
-Inventory kiểm tra khả năng phân bổ và tạo reservation. Order nhận kết quả và quyết định bước tiếp theo.
+Inventory checks allocation capacity and creates a reservation. `Order` receives the outcome and decides the next step.
 
-Hãy làm rõ bất biến: tổng lượng được giữ chỗ cho một SKU tại một kho không vượt quá lượng có thể phân bổ theo chính sách của Inventory. Bất biến này thuộc Inventory, không nên bị phụ thuộc vào phép kiểm tra ở giao diện Order.
+Clarify the invariant: total reserved quantity for a SKU at a warehouse must not exceed allocatable quantity under Inventory policy. This invariant belongs to Inventory and should not rely on checks inside the Order UI.
 
-Order có thể lưu `ReservationId` và thời hạn giữ chỗ. Nó không cần sở hữu toàn bộ số lượng tồn kho hoặc quy tắc phân bổ kho.
+`Order` can store `ReservationId` and reservation expiration. It does not need to own overall inventory counts or warehouse allocation rules.
 
-### 3.4. Xác nhận thanh toán
+### 3.4. Confirming Payment
 
-Payment nhận yêu cầu thu tiền hoặc ủy quyền thanh toán. Cần làm rõ `Authorized`, `Captured`, `Declined`, `Refunded` có ý nghĩa gì và hành động nào được phép tiếp theo.
+Payment receives a request to capture or authorize payment. Clarify what `Authorized`, `Captured`, `Declined`, and `Refunded` mean and which actions are permitted next.
 
-Một khoản thanh toán được ủy quyền chưa chắc đồng nghĩa tiền đã được thu. Nếu nghiệp vụ coi hai trạng thái này khác nhau, mô hình không nên gộp chúng thành `Paid`.
+An authorized payment does not necessarily mean funds have been captured. If the business treats those two states differently, the model should not collapse them into `Paid`.
 
-### 3.5. Xác nhận đơn và phát hành yêu cầu hoàn tất
+### 3.5. Confirming the Order and Issuing Fulfillment Requests
 
-Khi các điều kiện bắt buộc đã đạt, Order chuyển sang trạng thái đã xác nhận và phát ra sự kiện phù hợp, ví dụ `OrderConfirmed`. Fulfillment sử dụng thông tin được công bố để bắt đầu lấy hàng, đóng gói và giao.
+Once mandatory conditions are met, `Order` transitions to confirmed status and emits an appropriate event, such as `OrderConfirmed`. Fulfillment uses the published details to begin picking, packing, and shipping.
 
-Đơn hàng nên lưu các dữ kiện cần thiết để bảo vệ cam kết với khách, chẳng hạn dòng hàng, số lượng, giá đã chốt và thông tin giao nhận theo chính sách. Fulfillment sở hữu các quy tắc thực hiện giao hàng; Order không cần mô hình hóa chi tiết tuyến đường hoặc lịch làm việc của nhân viên kho.
+The order should store facts needed to uphold customer commitments—such as order lines, quantities, finalized prices, and policy-relevant delivery info. Fulfillment owns delivery execution rules; `Order` does not need to model delivery routes or warehouse staff shifts.
 
-### 3.6. Sơ đồ luồng chuẩn
+### 3.6. Happy Path Flowchart
 
 ```mermaid
 flowchart TD
-    A[Khách gửi yêu cầu đặt hàng] --> B[Order kiểm tra đầu vào]
-    B --> C[Pricing cung cấp báo giá]
-    C --> D[Inventory giữ chỗ hàng]
-    D --> E[Payment xác nhận giao dịch]
-    E --> F[Order xác nhận đơn]
-    F --> G[Fulfillment thực hiện đơn]
-    G --> H[Đơn được giao hoàn tất]
+    A[Customer submits order request] --> B[Order validates input]
+    B --> C[Pricing provides quote]
+    C --> D[Inventory reserves stock]
+    D --> E[Payment confirms transaction]
+    E --> F[Order confirms order]
+    F --> G[Fulfillment executes order]
+    G --> H[Order delivered and completed]
 ```
 
-Sơ đồ chỉ là luồng thành công. Khi đối chiếu mô hình, cần lần theo dữ liệu và sự kiện ở từng ranh giới, xác định context sở hữu quyết định và điều gì xảy ra nếu một bước không đạt.
+This diagram shows only the success path. When verifying the model, trace data and events across every boundary, identify which context owns each decision, and examine what happens if any step fails.
 
-## 4. Đối chiếu các tình huống ngoại lệ
+## 4. Verifying Exception Scenarios
 
-### 4.1. Không đủ hàng
+### 4.1. Insufficient Stock
 
-**Tình huống:** Khách yêu cầu hai sản phẩm nhưng Inventory chỉ có thể giữ chỗ một sản phẩm.
+**Scenario:** Customer requests two products, but Inventory can reserve only one.
 
-**Câu hỏi nghiệp vụ:**
+**Business questions:**
 
-- Có cho phép giao một phần không?
-- Có thể đề xuất kho khác hoặc thời điểm giao khác không?
-- Khách phải xác nhận lại trước khi đơn được thay đổi không?
-- Reservation đã tạo một phần có cần giải phóng nếu toàn bộ yêu cầu bị từ chối không?
+- Is partial delivery allowed?
+- Can another warehouse or later delivery date be proposed?
+- Must the customer reconfirm before modifying the order?
+- Must a partial reservation be released if the entire request is rejected?
 
-**Điều cần kiểm tra trong mô hình:**
+**What to check in the model:**
 
-- `Reservation` có thể biểu diễn kết quả theo từng dòng hàng hay chỉ có một trạng thái chung?
-- Order có phân biệt số lượng yêu cầu, số lượng được giữ và số lượng còn thiếu không?
-- Quy tắc phân bổ thuộc Inventory hay bị sao chép sang Order?
-- Sự kiện được công bố là `ReservationRejected`, `ReservationPartiallyFulfilled` hay một kết quả khác đã được nghiệp vụ xác nhận?
+- Can `Reservation` express per-line results, or only one overall status?
+- Does `Order` distinguish requested quantity, reserved quantity, and shortfall quantity?
+- Do allocation rules live in Inventory, or were they copied into Order?
+- Is the published event `ReservationRejected`, `ReservationPartiallyFulfilled`, or another business-confirmed outcome?
 
-Nếu nghiệp vụ không cho phép giao một phần, mô hình cần từ chối hoặc yêu cầu khách chọn phương án khác. Không nên tự động chuyển một phần hàng thành đơn đã xác nhận khi chưa có quy tắc.
+If the business forbids partial delivery, the model must reject the request or ask the customer to choose an alternative. Never convert partial stock into a confirmed order automatically without an explicit rule.
 
-### 4.2. Báo giá hết hạn
+### 4.2. Expired Price Quote
 
-**Tình huống:** Khách mở trang thanh toán quá lâu; khi xác nhận, báo giá đã hết hiệu lực.
+**Scenario:** Customer leaves the checkout page open too long; by confirmation time, the quote has expired.
 
-**Câu hỏi nghiệp vụ:**
+**Business questions:**
 
-- Có tạo báo giá mới tự động không?
-- Nếu giá thay đổi, khách có phải chấp thuận lại không?
-- Reservation đã giữ chỗ có còn hiệu lực trong lúc lấy báo giá mới không?
-- Mốc hết hạn dựa trên thời gian của context nào và múi giờ nào?
+- Is a new quote generated automatically?
+- If the price changed, must the customer approve again?
+- Does an existing stock reservation remain valid while fetching a new quote?
+- Whose clock and time zone govern expiration?
 
-**Điều cần kiểm tra trong mô hình:**
+**What to check in the model:**
 
-- `PriceQuote` có `ValidUntil` và hành vi `IsValidAt` hay không?
-- Order có lưu phiên bản hoặc ID báo giá được chấp thuận không?
-- Hành động xác nhận có kiểm tra lại hiệu lực tại thời điểm quyết định không?
-- Có thể phân biệt `QuoteExpired` với lỗi kết nối Pricing không?
+- Does `PriceQuote` have `ValidUntil` and an `IsValidAt` behavior?
+- Does `Order` store the approved quote version or ID?
+- Does confirmation re-verify validity at decision time?
+- Can `QuoteExpired` be distinguished from a Pricing connectivity error?
 
-Một báo giá hết hạn là kết quả nghiệp vụ, không phải lỗi máy chủ. Mô hình nên cho phép quy trình yêu cầu báo giá mới và xin khách xác nhận nếu giá hoặc điều kiện thay đổi.
+An expired quote is a business outcome, not a server error. The model should allow the workflow to request a fresh quote and ask the customer to reconfirm if price or terms changed.
 
-### 4.3. Thanh toán bị từ chối
+### 4.3. Payment Declined
 
-**Tình huống:** Inventory đã giữ chỗ hàng, nhưng Payment trả về kết quả từ chối.
+**Scenario:** Inventory reserved stock, yet Payment returns a declined outcome.
 
-**Câu hỏi nghiệp vụ:**
+**Business questions:**
 
-- Đơn có được giữ ở trạng thái chờ thanh toán để khách thử lại không?
-- Reservation còn hiệu lực bao lâu?
-- Khi hết hạn, ai giải phóng hàng?
-- Có giới hạn số lần thử thanh toán không?
-- Nếu khách đổi phương thức thanh toán, báo giá có cần kiểm tra lại không?
+- Is the order held in an awaiting-payment state so the customer can retry?
+- How long does the reservation remain valid?
+- Upon expiration, who releases the stock?
+- Is there a maximum number of payment attempts?
+- If the customer switches payment methods, must the quote be revalidated?
 
-**Điều cần kiểm tra trong mô hình:**
+**What to check in the model:**
 
-- Order có trạng thái `AwaitingPayment` hoặc trạng thái tương đương được nghiệp vụ xác nhận không?
-- Payment có sở hữu trạng thái giao dịch và lý do từ chối không?
-- Order có theo dõi ID giao dịch và số lần thử mà không sao chép toàn bộ mô hình Payment không?
-- Việc giải phóng reservation được thực hiện qua một hành động có thể truy vết không?
+- Does `Order` have an `AwaitingPayment` state or business-confirmed equivalent?
+- Does Payment own transaction status and decline reasons?
+- Does `Order` track transaction IDs and retry counts without duplicating the entire Payment model?
+- Is releasing the reservation performed via a traceable action?
 
-Không nên gộp mọi kết quả từ chối thành một lỗi chung. Một số kết quả cho phép thử lại; một số cần khách đổi phương thức hoặc liên hệ đơn vị thanh toán. Quy tắc cụ thể phải đến từ nghiệp vụ và hợp đồng Payment.
+Do not lump every decline into a generic error. Some declines allow retrying; others require switching payment methods or contacting the issuer. Specific rules must come from the business and Payment contracts.
 
-### 4.4. Timeout sau khi gửi yêu cầu giữ chỗ
+### 4.4. Timeout After Sending a Reservation Request
 
-**Tình huống:** Order gửi yêu cầu giữ chỗ đến Inventory nhưng không nhận được phản hồi vì timeout. Inventory có thể đã xử lý thành công trước khi kết nối bị gián đoạn.
+**Scenario:** `Order` sends a reservation request to Inventory but receives no response due to a timeout. Inventory may have succeeded before the connection dropped.
 
-Đây là tình huống quan trọng vì **không nhận được phản hồi không đồng nghĩa thao tác thất bại**.
+This is a critical scenario because **receiving no response does not mean the operation failed**.
 
-**Câu hỏi cần trả lời:**
+**Questions to answer:**
 
-- Order có mã yêu cầu duy nhất để truy vấn kết quả không?
-- Inventory có bảo đảm xử lý idempotent khi nhận lại cùng yêu cầu không?
-- Order có thể tra cứu reservation bằng `reservationRequestId` không?
-- Nếu chưa xác định được kết quả, đơn có ở trạng thái chờ xác minh không?
+- Does `Order` carry a unique request ID to query the outcome?
+- Does Inventory guarantee idempotent handling upon receiving the same request again?
+- Can `Order` look up a reservation by `reservationRequestId`?
+- While the outcome is unknown, does the order stay in a pending-verification state?
 
-**Điều cần kiểm tra trong mô hình:**
+**What to check in the model:**
 
-- Có phân biệt `ReservationPending`, `ReservationConfirmed` và `ReservationRejected` không?
-- Có lưu mã yêu cầu và kết quả đã biết để chống tạo thao tác trùng không?
-- Retry có an toàn không, hay có thể giữ chỗ hai lần?
-- Ai chịu trách nhiệm đối soát khi kết quả không thể xác định ngay?
+- Are `ReservationPending`, `ReservationConfirmed`, and `ReservationRejected` distinguished?
+- Are request IDs and known outcomes stored to prevent duplicate operations?
+- Are retries safe, or could they reserve stock twice?
+- Who is responsible for reconciliation when outcomes cannot be resolved immediately?
 
-Timeout và lỗi mạng thuộc cơ chế kỹ thuật, nhưng trạng thái chưa xác định có ảnh hưởng đến quyết định nghiệp vụ. Mô hình ứng dụng cần bảo vệ trạng thái chờ và không vội khẳng định đơn thất bại.
+Timeouts and network errors belong to technical mechanisms, yet an indeterminate state affects business decisions. The application model must preserve the waiting state rather than prematurely declaring the order failed.
 
-### 4.5. Khách hủy đơn sau khi hàng đã được giao cho vận chuyển
+### 4.5. Customer Cancels After Handover to Carrier
 
-**Tình huống:** Khách yêu cầu hủy khi Fulfillment đã bàn giao hàng cho đơn vị vận chuyển.
+**Scenario:** Customer requests cancellation after Fulfillment has handed the parcel over to the shipping carrier.
 
-**Câu hỏi nghiệp vụ:**
+**Business questions:**
 
-- Hủy đơn còn được phép ở thời điểm này không?
-- Có thể yêu cầu chặn giao hàng không?
-- Nếu không thể chặn, quy trình đổi trả hoặc từ chối nhận hàng là gì?
-- Ai quyết định hoàn tiền và phí phát sinh thuộc bên nào?
+- Is cancellation still allowed at this stage?
+- Can delivery interception be requested?
+- If interception is impossible, what is the return or refusal-at-delivery workflow?
+- Who decides refunds and who bears any incurred fees?
 
-**Điều cần kiểm tra trong mô hình:**
+**What to check in the model:**
 
-- Order có giới hạn hành vi `Cancel` theo trạng thái và quyền hạn không?
-- Fulfillment có thể từ chối yêu cầu hủy khi kiện hàng đã bàn giao không?
-- Hành động hủy có phải là yêu cầu phối hợp thay vì chuyển trạng thái ngay lập tức không?
-- Mô hình có phân biệt `CancellationRequested`, `CancellationAccepted` và `CancellationRejected` nếu nghiệp vụ cần không?
+- Does `Order` restrict `Cancel` behavior by state and authority?
+- Can Fulfillment reject a cancellation request once a parcel is handed over?
+- Is cancellation a coordinated request rather than an immediate state flip?
+- Does the model distinguish `CancellationRequested`, `CancellationAccepted`, and `CancellationRejected` if the business needs them?
 
-Một nút “Hủy đơn” trên giao diện không có nghĩa mọi đơn hàng đều có thể hủy tức thời. Mô hình cần phản ánh thời điểm, trạng thái thực hiện và cam kết đã phát sinh.
+A “Cancel Order” button in the UI does not mean every order can be cancelled instantaneously. The model must reflect timing, execution state, and existing commitments.
 
-### 4.6. Chỉ giao được một phần
+### 4.6. Partial Delivery
 
-**Tình huống:** Đơn có ba dòng hàng; hai dòng đã giao, một dòng thiếu hàng hoặc giao thất bại.
+**Scenario:** An order has three lines; two are delivered, and one is out of stock or fails delivery.
 
-**Câu hỏi nghiệp vụ:**
+**Business questions:**
 
-- Đơn được xem là hoàn tất khi nào?
-- Có thể giao nhiều đợt không?
-- Khách thanh toán một lần hay theo từng đợt?
-- Phần chưa giao được giữ, hủy hay hoàn tiền?
+- When is the order considered complete?
+- Are multiple delivery waves allowed?
+- Does the customer pay once or per shipment?
+- Is the undelivered portion kept open, cancelled, or refunded?
 
-**Điều cần kiểm tra trong mô hình:**
+**What to check in the model:**
 
-- Order có một trạng thái tổng thể nhưng vẫn giữ trạng thái thực hiện theo từng dòng hoặc từng shipment không?
-- Fulfillment có thể phát nhiều kết quả cho một Order không?
-- Payment và Refund có thể xử lý một phần số tiền không?
-- Sự kiện `OrderCompleted` chỉ được phát khi điều kiện hoàn tất theo chính sách đã đạt chưa?
+- Does `Order` have an overall status while still tracking execution status per line or per shipment?
+- Can Fulfillment publish multiple outcomes for one Order?
+- Can Payment and Refund handle partial amounts?
+- Is `OrderCompleted` emitted only when policy-defined completion criteria are met?
 
-Nếu nghiệp vụ cho phép giao nhiều đợt, một trạng thái `Shipped` duy nhất có thể không đủ. Mô hình cần phân biệt trạng thái đơn, trạng thái từng dòng và các lần thực hiện giao hàng.
+If the business permits multi-shipment delivery, a single `Shipped` status may not suffice. The model needs to distinguish order state, line-item state, and individual shipments.
 
-### 4.7. Yêu cầu gửi trùng hoặc sự kiện đến nhiều lần
+### 4.7. Duplicate Requests or Repeated Event Delivery
 
-**Tình huống:** Khách nhấn nút đặt hàng nhiều lần do trang phản hồi chậm, hoặc một message `PaymentCaptured` được giao lại.
+**Scenario:** Customer clicks place-order repeatedly due to slow page response, or a `PaymentCaptured` message is redelivered.
 
-**Câu hỏi cần trả lời:**
+**Questions to answer:**
 
-- Hai yêu cầu có cùng mã idempotency hay được xem là hai đơn riêng?
-- Cùng một sự kiện có thể được xử lý lại mà không tạo thêm hiệu ứng không?
-- Hệ thống lưu dấu vết xử lý và phát hiện trùng ở đâu?
-- Nếu hai yêu cầu đến đồng thời, bất biến nào phải được bảo vệ?
+- Do two requests share an idempotency key, or are they treated as two distinct orders?
+- Can the same event be reprocessed without producing extra side effects?
+- Where does the system store processing records and detect duplicates?
+- If two requests arrive concurrently, which invariant must be protected?
 
-**Điều cần kiểm tra trong mô hình:**
+**What to check in the model:**
 
-- Có định danh nghiệp vụ phù hợp cho yêu cầu và giao dịch không?
-- Hành vi xác nhận hoặc ghi nhận thanh toán có bảo đảm không tạo hiệu ứng lặp không?
-- Aggregate có bảo vệ được bất biến khi hai lệnh cập nhật đồng thời không?
-- Consumer có lưu event ID hoặc cơ chế chống xử lý trùng không?
+- Do requests and transactions have suitable business identifiers?
+- Do confirmation or payment-recording behaviors avoid duplicate effects?
+- Does the aggregate protect invariants under concurrent updates?
+- Do consumers store event IDs or deduplication guards?
 
-Idempotency là yêu cầu hành vi ở ranh giới tích hợp và ứng dụng. Không nên giải quyết bằng cách chỉ ẩn nút trên giao diện, vì yêu cầu có thể được gửi lại từ mạng, thiết bị hoặc message broker.
+Idempotency is a behavioral requirement at integration and application boundaries. Never solve it solely by disabling a UI button, since requests can be resent over networks, devices, or message brokers.
 
-### 4.8. Bảng tổng hợp tình huống và điều cần xác minh
+### 4.8. Summary Table of Scenarios and Items to Verify
 
-| Tình huống | Kết quả nghiệp vụ có thể có | Phần mô hình cần kiểm tra |
+| Scenario | Possible Business Outcomes | Model Parts to Verify |
 |---|---|---|
-| Đủ hàng, thanh toán thành công | Đơn được xác nhận | Điều kiện xác nhận và bất biến Order |
-| Không đủ hàng | Từ chối, đề xuất thay thế hoặc giao một phần | Reservation, số lượng theo dòng, chính sách phân bổ |
-| Báo giá hết hạn | Yêu cầu báo giá và xác nhận lại | PriceQuote, thời hạn và phiên bản giá |
-| Thanh toán bị từ chối | Chờ thử lại hoặc kết thúc theo chính sách | Payment status, Order status, thời hạn giữ chỗ |
-| Timeout khi giữ chỗ | Chờ xác minh kết quả | Idempotency, truy vấn trạng thái, reservation request |
-| Hủy sau khi bàn giao | Từ chối hủy hoặc chuyển quy trình trả hàng | Vòng đời Order, Fulfillment và Return |
-| Giao một phần | Đơn còn mở hoặc hoàn tất theo điều kiện | Order line, Shipment, Partial fulfillment |
-| Yêu cầu hoặc sự kiện trùng | Chỉ một hiệu ứng nghiệp vụ | Định danh, idempotency và xử lý event trùng |
+| In stock, payment succeeds | Order confirmed | Confirmation conditions and `Order` invariants |
+| Insufficient stock | Reject, propose substitutes, or partial ship | `Reservation`, per-line quantities, allocation policy |
+| Quote expired | Request fresh quote and reconfirmation | `PriceQuote`, validity period, and price version |
+| Payment declined | Await retry or terminate per policy | Payment status, Order status, reservation TTL |
+| Timeout during reservation | Await outcome verification | Idempotency, status lookup, reservation request |
+| Cancel after handover | Reject cancellation or switch to return workflow | `Order`, `Fulfillment`, and `Return` lifecycles |
+| Partial delivery | Order stays open or completes under rules | Order line, `Shipment`, partial fulfillment |
+| Duplicate request or event | Exactly one business effect | Identity, idempotency, duplicate event handling |
 
-## 5. Phân biệt ngoại lệ nghiệp vụ với lỗi kỹ thuật
+## 5. Distinguishing Business Exceptions from Technical Errors
 
-Không phải mọi điều bất thường đều nên trở thành trạng thái nghiệp vụ. Phân loại đúng giúp mô hình giữ được ngôn ngữ rõ ràng và không bị biến thành danh sách mã lỗi.
+Not every anomaly should become a business state. Proper classification keeps the domain language clear instead of turning it into an error-code list.
 
-| Loại | Bản chất | Ví dụ | Cách xử lý điển hình |
+| Category | Nature | Examples | Typical Handling |
 |---|---|---|---|
-| Ngoại lệ nghiệp vụ | Điều kiện nghiệp vụ không cho phép hành động hoặc cần quyết định khác | Không đủ hàng, báo giá hết hạn, yêu cầu ngoài thời hạn | Trả kết quả nghiệp vụ, yêu cầu lựa chọn khác hoặc phê duyệt |
-| Ngoại lệ vận hành | Quy trình cần người xử lý hoặc phối hợp đặc biệt | Hồ sơ cần kiểm tra thủ công, kho đóng cửa đột xuất | Đưa vào hàng đợi, phân công và lưu lý do |
-| Lỗi kỹ thuật tạm thời | Hệ thống không thể hoàn thành thao tác do sự cố có thể phục hồi | Timeout, mất kết nối, dịch vụ tạm ngừng | Retry có kiểm soát, circuit breaker, truy vấn kết quả và giám sát |
-| Lỗi dữ liệu hoặc vi phạm hợp đồng | Đầu vào sai cấu trúc hoặc không thỏa hợp đồng | Thiếu mã tiền tệ, trạng thái không hợp lệ | Từ chối tại biên, ghi log và xử lý lỗi hợp đồng |
-| Kết quả chưa xác định | Không biết thao tác đã hoàn tất ở phía bên kia hay chưa | Timeout sau khi Inventory đã tạo reservation | Giữ trạng thái chờ, tra cứu bằng mã yêu cầu, đối soát |
+| Business exception | Business conditions disallow an action or require a different decision | Out of stock, expired quote, past deadline | Return business outcome, offer alternatives, or request approval |
+| Operational exception | Workflow needs human intervention or special coordination | Application requires manual review, sudden warehouse closure | Queue for review, assign owner, record reason |
+| Transient technical error | System cannot complete an operation due to a recoverable fault | Timeout, dropped connection, temporary outage | Controlled retry, circuit breaker, outcome query, monitoring |
+| Data error or contract violation | Input is malformed or violates contract | Missing currency code, invalid status | Reject at boundary, log, handle contract error |
+| Indeterminate outcome | Unclear whether the remote side completed the operation | Timeout after Inventory created reservation | Hold pending state, query by request ID, reconcile |
 
-Một ngoại lệ nghiệp vụ thường cần được mô hình hóa bằng kết quả và quy tắc có tên miền. Một lỗi hạ tầng thường được xử lý bởi cơ chế kỹ thuật. Tuy nhiên, nếu lỗi kỹ thuật khiến trạng thái nghiệp vụ chưa xác định, mô hình ứng dụng phải giữ được sự không chắc chắn đó để tránh đưa ra quyết định sai.
+A business exception typically needs modeling through named domain outcomes and rules. Infrastructure errors are handled by technical mechanisms. However, when a technical failure leaves business state uncertain, the application model must preserve that uncertainty to avoid making wrong decisions.
 
-Tránh tạo các trạng thái như `NetworkError`, `DatabaseUnavailable` hoặc `Http500` trong entity miền nếu chúng chỉ mô tả hạ tầng. Ngược lại, đừng trả `Exception` chung cho một kết quả nghiệp vụ như `InsufficientStock` hoặc `QuoteExpired` nếu người dùng cần hiểu và lựa chọn bước tiếp theo.
+Avoid adding states like `NetworkError`, `DatabaseUnavailable`, or `Http500` to domain entities when they describe pure infrastructure. Conversely, do not throw a generic `Exception` for a business outcome like `InsufficientStock` or `QuoteExpired` if users need to understand it and choose a next step.
 
-## 6. Dùng tình huống để kiểm tra các thành phần tactical design
+## 6. Using Scenarios to Check Tactical Design Components
 
-Sau khi có tập tình huống, hãy kiểm tra xem từng khái niệm trong mô hình có chịu được các nhánh thực tế hay không.
+Once you have a scenario set, check whether each model component holds up under real branches.
 
-### 6.1. Entity: định danh và vòng đời có đủ rõ?
+### 6.1. Entity: Are Identity and Lifecycle Clear?
 
-Entity có định danh liên tục qua các lần thay đổi. Khi đối chiếu tình huống, hãy hỏi:
+An entity retains continuous identity across changes. When walking through scenarios, ask:
 
-- Đối tượng nào cần được theo dõi qua nhiều bước?
-- Định danh có giữ nguyên khi trạng thái thay đổi không?
-- Có cần phân biệt một yêu cầu đặt hàng với đơn hàng đã xác nhận không?
-- Một lần thử thanh toán có phải là một đối tượng riêng không?
-- Một đơn có thể có nhiều shipment hoặc nhiều refund không?
+- Which objects must be tracked across multiple steps?
+- Does the identifier stay unchanged when status changes?
+- Must an order request be distinguished from a confirmed order?
+- Is a payment attempt a separate object?
+- Can one order have multiple shipments or multiple refunds?
 
-Ví dụ, `Order` giữ định danh xuyên suốt từ khi được tạo đến khi hoàn tất hoặc hủy. `PaymentAttempt` có thể có định danh riêng để phân biệt nhiều lần thử thanh toán. `Shipment` có thể đại diện cho một lần giao, vì một đơn có thể được giao thành nhiều đợt.
+For example, `Order` preserves identity from creation through completion or cancellation. `PaymentAttempt` may need its own identity to distinguish multiple payment tries. `Shipment` may represent a single dispatch since one order can ship in multiple batches.
 
-Nếu một entity phải chứa nhiều trường tùy chọn chỉ để phục vụ các giai đoạn không liên quan, hãy xem lại vòng đời và ranh giới mô hình. Không nên tách entity chỉ vì có nhiều thuộc tính; cần có định danh, vòng đời hoặc trách nhiệm riêng.
+If an entity accumulates many optional fields solely for unrelated stages, revisit its lifecycle and model boundaries. Do not split an entity just because it has many fields; it needs a distinct identity, lifecycle, or responsibility.
 
-### 6.2. Value object: giá trị và đơn vị có được bảo vệ?
+### 6.2. Value Object: Are Values and Units Protected?
 
-Value object biểu diễn khái niệm được xác định bởi giá trị thay vì định danh. Tình huống ngoại lệ thường làm lộ các giá trị cần kiểm tra:
+A value object represents a concept defined by values rather than identity. Exception scenarios frequently reveal values needing checks:
 
-- `Money` cần số tiền và tiền tệ; không nên cộng hai số tiền khác đơn vị mà chưa có quy tắc chuyển đổi.
-- `Quantity` cần số lượng và đơn vị đo; không phải mặt hàng nào cũng chỉ bán theo số nguyên.
-- `DateRange` hoặc `ValidityPeriod` cần xác định mốc bắt đầu, kết thúc và quy tắc biên.
-- `Address` có thể cần được chốt tại thời điểm đặt hàng để thay đổi hồ sơ khách không làm đổi địa chỉ của đơn cũ.
-- `ReservationId`, `OrderId` và `IdempotencyKey` cần được phân biệt về mục đích và phạm vi duy nhất.
+- `Money` needs amount and currency; never add two amounts with different currencies without conversion rules.
+- `Quantity` needs amount and unit of measure; not every item is sold solely in whole integers.
+- `DateRange` or `ValidityPeriod` must define start, end, and boundary rules.
+- `Address` may need to be frozen at placement time so profile edits do not alter past orders.
+- `ReservationId`, `OrderId`, and `IdempotencyKey` must be distinguished in purpose and uniqueness scope.
 
-Hãy kiểm tra giá trị hợp lệ ngay khi tạo value object hoặc tại điểm tiếp nhận phù hợp. Đừng để một giá trị không hợp lệ đi sâu vào mô hình rồi chỉ phát hiện khi thực hiện luồng ngoại lệ.
+Validate values upon creating the value object or at the appropriate boundary. Never let an invalid value travel deep into the model only to fail inside an exception path.
 
-### 6.3. Aggregate: bất biến nào phải được bảo vệ cùng nhau?
+### 6.3. Aggregate: Which Invariants Must Be Protected Together?
 
-Aggregate là ranh giới nhất quán của mô hình miền. Khi đối chiếu tình huống, hãy tìm các điều kiện cần được bảo vệ trong một lần thay đổi nghiệp vụ.
+An aggregate is the consistency boundary of a domain model. When checking scenarios, look for conditions that must be protected together in a single business change.
 
-Với `Order`, một số bất biến có thể là:
+For `Order`, sample invariants include:
 
-- Đơn đã hủy không thể chuyển thẳng sang trạng thái đã giao.
-- Đơn chỉ được xác nhận khi các điều kiện bắt buộc đã đạt theo chính sách.
-- Dòng hàng đã chốt phải giữ số lượng và giá trị cam kết tại thời điểm xác nhận.
-- Tổng tiền phải nhất quán với các dòng hàng, thuế và ưu đãi theo quy tắc đã thống nhất.
+- A cancelled order cannot transition directly to delivered.
+- An order is confirmed only when mandatory policy conditions are met.
+- Finalized order lines must preserve quantities and committed amounts at confirmation time.
+- Order total must stay consistent with lines, taxes, and discounts under agreed rules.
 
-Các bất biến trên chỉ là ví dụ; nghiệp vụ thực tế cần xác nhận. Không nên đặt tất cả dữ liệu liên quan vào một aggregate lớn. Quy tắc giữ chỗ tồn kho thuộc `Inventory`; trạng thái giao hàng chi tiết thuộc `Fulfillment`; giao dịch thu tiền thuộc `Payment`. Order có thể lưu tham chiếu và phản ánh kết quả cần thiết cho vòng đời của mình.
+These invariants are examples; actual business rules must be confirmed. Do not cram all related data into one giant aggregate. Stock reservation rules belong to `Inventory`; detailed shipping statuses belong to `Fulfillment`; payment capture transactions belong to `Payment`. `Order` can store references and reflect only the outcomes relevant to its own lifecycle.
 
-### 6.4. Repository: truy xuất đối tượng theo nhu cầu miền
+### 6.4. Repository: Retrieving Objects per Domain Need
 
-Repository cung cấp cách tải và lưu aggregate mà không để mô hình miền phụ thuộc vào cơ sở dữ liệu. Tình huống kiểm chứng giúp tìm ra nhu cầu truy xuất thực tế:
+A repository provides loading and saving for aggregates without coupling the domain model to the database. Verification scenarios reveal real retrieval needs:
 
-- Tải Order theo ID để xử lý lệnh hủy.
-- Tìm yêu cầu theo idempotency key để chống tạo đơn trùng.
-- Tải PaymentAttempt theo định danh giao dịch để xử lý kết quả đến muộn.
-- Tìm các reservation đang chờ hết hạn để thực hiện quy trình giải phóng.
+- Load `Order` by ID to process a cancellation command.
+- Look up a request by idempotency key to prevent duplicate orders.
+- Load `PaymentAttempt` by transaction ID to handle late-arriving callbacks.
+- Find expiring pending reservations to run release workflows.
 
-Không nên tạo một repository tổng quát có mọi phép truy vấn chỉ vì một tình huống cần đọc dữ liệu. Xác định aggregate nào sở hữu trạng thái và nhu cầu truy xuất nào thực sự thuộc trách nhiệm của context.
+Do not build a catch-all repository packed with arbitrary queries just because one scenario reads data. Identify which aggregate owns the state and which lookups genuinely belong to the context's responsibility.
 
-### 6.5. Domain event: sự kiện có diễn tả đúng điều đã xảy ra?
+### 6.5. Domain Event: Do Events Accurately Describe What Happened?
 
-Domain event biểu diễn một sự kiện nghiệp vụ đã xảy ra, thường được đặt tên ở dạng quá khứ. Tình huống chuẩn và ngoại lệ giúp xác định sự kiện nào có ý nghĩa:
+A domain event represents a meaningful business fact that has happened, typically named in the past tense. Happy paths and exceptions help pinpoint meaningful events:
 
-- `OrderPlaced`: yêu cầu đặt hàng đã được ghi nhận.
-- `OrderConfirmed`: đơn đã được xác nhận theo chính sách.
-- `ReservationRejected`: yêu cầu giữ chỗ bị từ chối.
-- `PaymentDeclined`: giao dịch thanh toán bị từ chối.
-- `OrderCancellationRequested`: khách đã yêu cầu hủy đơn.
-- `OrderCancellationRejected`: yêu cầu hủy không được chấp thuận.
-- `ShipmentPartiallyDelivered`: một phần hàng đã được giao.
+- `OrderPlaced`: order request has been recorded.
+- `OrderConfirmed`: order was confirmed per policy.
+- `ReservationRejected`: reservation request was declined.
+- `PaymentDeclined`: payment transaction was declined.
+- `OrderCancellationRequested`: customer requested cancellation.
+- `OrderCancellationRejected`: cancellation request was denied.
+- `ShipmentPartiallyDelivered`: part of the shipment was delivered.
 
-Không phát một sự kiện khẳng định điều chưa xảy ra. Ví dụ, `OrderCancelled` chỉ nên được phát khi đơn thực sự đã hủy; việc khách gửi yêu cầu hủy có thể chỉ tạo `OrderCancellationRequested`.
+Never emit an event asserting something that has not happened yet. For example, `OrderCancelled` should fire only when the order is actually cancelled; a customer submitting a request may produce only `OrderCancellationRequested`.
 
-Domain event cũng không nên chỉ là tên kỹ thuật như `UpdateOrderStatus`. Hãy đặt tên theo ngôn ngữ nghiệp vụ và làm rõ thời điểm, chủ thể cùng dữ liệu mà consumer cần. Nếu sự kiện được dùng giữa các bounded context, cần có hợp đồng công bố và chính sách versioning phù hợp.
+Avoid technical event names like `UpdateOrderStatus`. Name events in the business language and clarify timing, subject, and payload needed by consumers. If events cross bounded context boundaries, establish publishing contracts and versioning policies.
 
-### 6.6. Domain service và application service
+### 6.6. Domain Service and Application Service
 
-Một quy tắc nghiệp vụ có thể cần phối hợp nhiều khái niệm mà không thuộc tự nhiên về một entity hay value object. Khi đó, domain service có thể phù hợp. Application service điều phối use case: tải aggregate, gọi hành vi miền, phối hợp repository và cổng tích hợp, lưu kết quả và phát sự kiện theo kiến trúc.
+A business rule may coordinate multiple concepts without naturally belonging to one entity or value object. A domain service can fit there. An application service orchestrates the use case: loading aggregates, calling domain behaviors, coordinating repositories and integration ports, saving outcomes, and publishing events per the architecture.
 
-Ví dụ, application service xử lý xác nhận đơn có thể gọi Pricing để lấy báo giá, Inventory để giữ chỗ và Payment để xác nhận giao dịch. Quy tắc nội bộ như “đơn đã hủy không thể được xác nhận” vẫn nên được bảo vệ bởi mô hình Order. Đừng đưa mọi quy tắc vào application service chỉ vì nó đang điều phối luồng.
+For instance, an order confirmation application service might call Pricing for a quote, Inventory to reserve stock, and Payment to confirm payment. Internal rules such as “a cancelled order cannot be confirmed” still belong inside the `Order` model. Avoid moving all rules into the application service merely because it coordinates the flow.
 
-## 7. Minh họa cách kiểm tra hành vi của aggregate
+## 7. Illustrating How to Check Aggregate Behavior
 
-Một aggregate `Order` có thể cung cấp hành vi thay vì cho phép bên ngoài sửa trạng thái tùy ý. Ví dụ minh họa bằng Java rút gọn:
+An `Order` aggregate can expose explicit behaviors instead of letting external code mutate status arbitrarily. Condensed Java illustration:
 
 ```java
 public final class Order {
@@ -471,57 +471,57 @@ public final class Order {
         }
         this.cancellationReason = reason;
         this.status = OrderStatus.CANCELLATION_REQUESTED;
-        // Việc chấp thuận hoặc từ chối yêu cầu còn phụ thuộc kết quả từ Fulfillment.
+        // Approving or rejecting the request still depends on the outcome from Fulfillment.
     }
 }
 ```
 
-Đoạn code chỉ minh họa cách gom quy tắc vào hành vi của aggregate. Một thiết kế thật cần xác định rõ:
+This snippet merely demonstrates grouping rules into aggregate behaviors. A real design must clarify:
 
-- `Reservation` và `PaymentResult` được truyền vào như dữ liệu đã xác minh hay được tải từ cổng tích hợp.
-- Hành vi xác nhận diễn ra sau khi các context liên quan trả kết quả như thế nào.
-- Domain event được ghi nhận và công bố theo cơ chế nào.
-- Việc kiểm tra trạng thái và lưu aggregate có bảo vệ được cập nhật đồng thời không.
-- Khi một thao tác liên context thất bại giữa chừng, quy trình bù trừ hoặc tiếp tục được điều phối ra sao.
+- Whether `Reservation` and `PaymentResult` are passed as verified data or fetched through integration ports.
+- How confirmation proceeds after related contexts return outcomes.
+- How domain events are recorded and published.
+- Whether checking state and saving the aggregate protect against concurrent updates.
+- How compensation or continuation is coordinated when a cross-context step fails midway.
 
-Điểm cần kiểm chứng là không có phương thức `setStatus` công khai cho phép bất kỳ caller nào bỏ qua bất biến. Mọi chuyển trạng thái quan trọng cần đi qua hành vi có tên và điều kiện rõ ràng.
+What must be verified is that no public `setStatus` method exists to let callers bypass invariants. Every major state transition should pass through a named behavior with clear preconditions.
 
-## 8. Chuyển tình huống thành kiểm thử có thể lặp lại
+## 8. Turning Scenarios into Repeatable Tests
 
-Khi mô hình đã được chỉnh sửa, hãy biến các tình huống quan trọng thành kiểm thử. Điều này giúp đội phát triển xác nhận mô hình tiếp tục đúng khi code thay đổi.
+Once the model is refined, turn critical scenarios into tests. This ensures the model continues holding true as code evolves.
 
-### 8.1. Dùng Given–When–Then
+### 8.1. Using Given–When–Then
 
-Một ví dụ kiểm thử luồng chuẩn:
-
-```gherkin
-Scenario: Xác nhận đơn khi báo giá, giữ chỗ và thanh toán đều hợp lệ
-  Given một đơn hàng đang chờ xác nhận
-  And báo giá còn hiệu lực và khớp với các dòng hàng
-  And Inventory đã giữ chỗ đủ số lượng cho đơn
-  And Payment xác nhận giao dịch thành công
-  When hệ thống xác nhận đơn hàng
-  Then đơn chuyển sang trạng thái Confirmed
-  And phát sinh sự kiện OrderConfirmed
-```
-
-Một ví dụ ngoại lệ:
+A happy-path test example:
 
 ```gherkin
-Scenario: Không chấp nhận báo giá đã hết hạn
-  Given một đơn hàng ở trạng thái Draft
-  And báo giá đã hết hiệu lực
-  When hệ thống chấp nhận báo giá
-  Then đơn vẫn ở trạng thái Draft
-  And kết quả nghiệp vụ là QuoteExpired
-  And chưa gửi yêu cầu giữ chỗ đến Inventory
+Scenario: Confirm order when quote, reservation, and payment are all valid
+  Given an order awaiting confirmation
+  And a valid price quote matching the order lines
+  And Inventory has reserved sufficient stock for the order
+  And Payment confirms a successful transaction
+  When the system confirms the order
+  Then the order moves to Confirmed status
+  And the OrderConfirmed event is emitted
 ```
 
-Ví dụ này cần được điều chỉnh theo chính sách thực tế về báo giá. Nếu nghiệp vụ cho phép gia hạn báo giá hoặc chấp nhận mức giá mới theo một cơ chế khác, kết quả có thể khác. Chính sự khác biệt đó cần được chuyên gia nghiệp vụ xác nhận.
+An exception example:
 
-### 8.2. Kiểm thử bất biến của aggregate
+```gherkin
+Scenario: Do not accept an expired quote
+  Given an order in Draft status
+  And the price quote has expired
+  When the system accepts the quote
+  Then the order remains in Draft status
+  And the business outcome is QuoteExpired
+  And no reservation request has been sent to Inventory
+```
 
-Một bất biến nên có kiểm thử độc lập với giao diện:
+Adjust these examples to match real quote policies. If the business permits extending quotes or accepting a new price through another flow, the outcome will differ. That exact difference must be confirmed with domain experts.
+
+### 8.2. Testing Aggregate Invariants
+
+An invariant should be testable independently of the UI:
 
 ```java
 @Test
@@ -534,167 +534,167 @@ void cannotAcceptExpiredQuote() {
 }
 ```
 
-Đây là ví dụ rút gọn. Kiểm thử thật cần thiết lập trạng thái ban đầu hợp lệ, kiểm tra kết quả và xác nhận aggregate không bị thay đổi một phần khi hành vi thất bại.
+This is a condensed example. Real tests should establish valid initial state, check outputs, and verify that the aggregate is not partially mutated when behavior fails.
 
-### 8.3. Kiểm thử hợp đồng giữa các context
+### 8.3. Testing Contracts Between Contexts
 
-Với các tình huống xuyên context, hãy kiểm tra:
+For cross-context scenarios, verify that:
 
-- Producer công bố đúng schema và ngữ nghĩa đã thống nhất.
-- Consumer xử lý các giá trị đã biết và có chính sách cho giá trị chưa biết.
-- Yêu cầu gửi lại không tạo hiệu ứng nghiệp vụ trùng.
-- Sự kiện đến trễ hoặc lặp lại không làm trạng thái quay ngược sai quy tắc.
-- Timeout không bị hiểu nhầm là thao tác chắc chắn thất bại.
-- Thay đổi hợp đồng được phát hiện trước khi triển khai gây lỗi consumer.
+- Producers publish the agreed schema and semantics.
+- Consumers handle known values and have a policy for unknown values.
+- Retried requests do not create duplicate business effects.
+- Late or repeated events do not roll states backward in violation of rules.
+- Timeouts are not mistaken for guaranteed failures.
+- Contract changes are caught before deployment breaks consumers.
 
-Không cần biến mọi trường hợp thành kiểm thử end-to-end chậm và khó chẩn đoán. Có thể kiểm thử hành vi aggregate ở cấp miền, use case ở cấp ứng dụng, hợp đồng ở ranh giới và chỉ giữ một số luồng tích hợp đại diện.
+Do not turn every case into slow, hard-to-diagnose end-to-end tests. Test aggregate behavior at the domain level, use cases at the application level, contracts at boundaries, and keep only representative integration flows.
 
-## 9. Cách tìm khoảng trống khi mô hình không giải thích được tình huống
+## 9. How to Find Gaps When the Model Cannot Explain a Scenario
 
-Khi một tình huống không thể đi qua mô hình hiện tại, đừng lập tức thêm một thuộc tính hoặc trạng thái mới. Hãy tìm nguyên nhân theo thứ tự:
+When a scenario cannot pass through the current model, do not immediately add a new attribute or status. Diagnose the root cause in order:
 
-1. **Thiếu hiểu biết nghiệp vụ:** nhóm chưa biết quy tắc thật hoặc chưa hỏi đúng người có thẩm quyền.
-2. **Thiếu thuật ngữ:** một khái niệm đang bị gộp dưới tên chung như `Failed`, `Completed` hoặc `Valid`.
-3. **Thiếu hành vi:** mô hình chỉ có dữ liệu nhưng không thể diễn tả quyết định hoặc chuyển trạng thái.
-4. **Sai bất biến:** một quy tắc được đặt ở aggregate hoặc context không sở hữu nó.
-5. **Sai ranh giới:** một aggregate hoặc bounded context đang chịu trách nhiệm quá nhiều hoặc phải truy cập trực tiếp mô hình khác.
-6. **Thiếu trạng thái trung gian:** quy trình có bước chờ, cần phê duyệt hoặc kết quả chưa xác định nhưng mô hình chỉ có thành công/thất bại.
-7. **Thiếu cơ chế phục hồi:** mô hình và use case không giải thích được retry, đối soát, bù trừ hoặc xử lý sự kiện trùng.
+1. **Missing domain understanding:** the team does not yet know the real rule or has not asked the right decision-maker.
+2. **Missing terminology:** a concept is hidden under generic labels like `Failed`, `Completed`, or `Valid`.
+3. **Missing behavior:** the model holds data only and cannot express decisions or state transitions.
+4. **Misplaced invariant:** a rule lives in an aggregate or context that does not own it.
+5. **Wrong boundary:** an aggregate or bounded context owns too much or reaches directly into another model.
+6. **Missing intermediate state:** the workflow has a waiting, approval, or indeterminate step, yet the model only has success/failure.
+7. **Missing recovery mechanism:** the model and use cases fail to explain retries, reconciliation, compensation, or duplicate event handling.
 
-Sau khi xác định nguyên nhân, cập nhật ngôn ngữ và quy tắc trước, rồi mới sửa cấu trúc mô hình. Một tình huống có thể cho thấy cần thêm hành vi, thay đổi aggregate, tạo value object, điều chỉnh hợp đồng hoặc phân chia trách nhiệm; không phải lúc nào cũng cần thêm entity.
+After pinpointing the cause, update the language and rules first, then adjust model structure. A scenario may show the need for a new behavior, aggregate change, value object, contract tweak, or split of responsibilities—not always a new entity.
 
-## 10. Tránh hai thái cực khi mô hình hóa ngoại lệ
+## 10. Avoiding Two Extremes When Modeling Exceptions
 
-### 10.1. Chỉ mô hình hóa luồng chuẩn
+### 10.1. Modeling Only the Happy Path
 
-Mô hình quá đơn giản thường có một trạng thái `Pending`, một trạng thái `Success`, một trạng thái `Failed` và một vài thuộc tính tùy chọn. Khi nghiệp vụ gặp tình huống thật, đội phát triển thêm các cờ như `isPaymentFailed`, `isStockUnavailable`, `isPartiallyShipped` và các nhánh if rải rác.
+Overly simplistic models often have a `Pending` state, a `Success` state, a `Failed` state, and a few optional attributes. When real-world cases arrive, developers add flags like `isPaymentFailed`, `isStockUnavailable`, `isPartiallyShipped`, and scattered `if` branches.
 
-Hệ quả là trạng thái có thể mâu thuẫn, chẳng hạn `isCancelled = true` đồng thời `isShipped = true` mà không rõ ý nghĩa. Cần xác định các khái niệm và chuyển trạng thái theo ngôn ngữ nghiệp vụ, đồng thời kiểm tra các tổ hợp có hợp lệ không.
+As a result, states contradict each other—such as `isCancelled = true` while `isShipped = true` with unclear meaning. Define concepts and transitions in business language and verify which combinations are valid.
 
-### 10.2. Mô hình hóa mọi sự cố thành một nhánh miền
+### 10.2. Modeling Every Technical Failure as a Domain Branch
 
-Ở thái cực ngược lại, mô hình có thể chứa mọi mã HTTP, exception của database, lỗi mạng và thông báo của nhà cung cấp. Điều này khiến ngôn ngữ miền bị nhiễm chi tiết hạ tầng và làm thay đổi công nghệ trở nên khó khăn.
+At the opposite extreme, the model absorbs every HTTP code, database exception, network glitch, and provider error string. This pollutes domain language with infrastructure details and makes technology changes painful.
 
-Chỉ đưa vào mô hình miền những kết quả có ý nghĩa nghiệp vụ. Chi tiết kỹ thuật nên được xử lý ở lớp phù hợp, nhưng phải bảo đảm các kết quả không chắc chắn hoặc có thể gây hiệu ứng phụ được phản ánh an toàn trong quy trình ứng dụng.
+Put only business-meaningful outcomes inside the domain model. Handle technical failures in appropriate layers while ensuring uncertain outcomes or potential side effects are safely represented in application workflows.
 
-### 10.3. Chọn ngoại lệ theo giá trị kiểm chứng
+### 10.3. Selecting Exceptions by Verification Value
 
-Một tập tình huống tốt không phải tập dài nhất. Hãy ưu tiên:
+A good scenario suite is not the longest one. Prioritize:
 
-- Ngoại lệ làm thay đổi quyết định nghiệp vụ.
-- Ngoại lệ ảnh hưởng đến tiền, hàng, quyền lợi hoặc cam kết khách hàng.
-- Ngoại lệ có thể tạo dữ liệu mâu thuẫn hoặc hiệu ứng trùng.
-- Ngoại lệ thường xuyên xảy ra hoặc gây tổn thất lớn.
-- Ngoại lệ làm lộ ranh giới trách nhiệm giữa các context.
+- Exceptions that change business decisions.
+- Exceptions affecting money, goods, entitlements, or customer commitments.
+- Exceptions capable of creating contradictory data or duplicate effects.
+- Exceptions that occur frequently or cause heavy losses.
+- Exceptions that expose responsibility boundaries across contexts.
 
-Các trường hợp hiếm nhưng có hậu quả nghiêm trọng vẫn cần được xem xét. Tuy nhiên, đừng làm mô hình phức tạp chỉ để biểu diễn một sự kiện không có ý nghĩa nghiệp vụ hoặc có thể được xử lý ở tầng kỹ thuật.
+Rare cases with severe consequences still require examination. However, do not complicate the model just to represent an event lacking business meaning or better handled at the technical layer.
 
-## 11. Quy trình rà soát mô hình theo vòng lặp
+## 11. Iterative Model Review Process
 
-Có thể áp dụng vòng lặp sau trong một buổi modeling workshop:
+Apply this loop during a modeling workshop:
 
 ```mermaid
 flowchart TD
-    A[Chọn quyết định nghiệp vụ] --> B[Viết luồng chuẩn]
-    B --> C[Viết các ngoại lệ quan trọng]
-    C --> D[Diễn vai qua mô hình hiện tại]
-    D --> E{Mô hình giải thích đúng?}
-    E -->|Không| F[Tìm thiếu sót về thuật ngữ, quy tắc, hành vi hoặc ranh giới]
-    F --> G[Điều chỉnh mô hình và ghi giả định]
+    A[Select business decision] --> B[Write happy path]
+    B --> C[Write key exceptions]
+    C --> D[Role-play through current model]
+    D --> E{Does model explain accurately?}
+    E -->|No| F[Spot gaps in terms, rules, behaviors, or boundaries]
+    F --> G[Adjust model and record assumptions]
     G --> D
-    E -->|Có| H[Chuyển tình huống thành ví dụ và kiểm thử]
-    H --> I[Xác nhận với chuyên gia nghiệp vụ]
-    I --> J[Cập nhật mô hình và quyết định đã thống nhất]
+    E -->|Yes| H[Turn scenarios into examples and tests]
+    H --> I[Confirm with domain experts]
+    I --> J[Update model and agreed decisions]
 ```
 
-Trong workshop, hãy để người tham gia diễn vai theo tình huống: khách hàng, nhân viên bán hàng, quản lý kho, kế toán hoặc hệ thống bên ngoài. Với mỗi hành động, ghi rõ:
+During the workshop, have participants role-play scenarios: customer, sales rep, warehouse manager, accountant, or external system. For each action, record:
 
-- Ai có quyền thực hiện?
-- Dữ kiện nào được dùng?
-- Quy tắc nào được áp dụng?
-- Đối tượng nào thay đổi trạng thái?
-- Sự kiện nào đã xảy ra?
-- Context nào sở hữu kết quả?
-- Nếu hành động thất bại giữa chừng, trạng thái nào còn lại?
+- Who has authority to perform it?
+- Which facts are used?
+- Which rules apply?
+- Which object changes state?
+- Which event occurred?
+- Which context owns the outcome?
+- If the action fails midway, what state remains?
 
-Nếu các vai trò đưa ra cách hiểu khác nhau, hãy giữ lại khác biệt để khám phá thay vì ép mọi người đồng ý ngay. Có thể đó là dấu hiệu thuật ngữ chưa thống nhất hoặc có nhiều chính sách theo context.
+If roles disagree on interpretations, preserve the disagreement for exploration instead of forcing premature consensus. It often signals unaligned terminology or multiple context-specific policies.
 
-## 12. Đầu ra sau khi đối chiếu mô hình
+## 12. Outputs After Verifying the Model
 
-Một vòng kiểm chứng nên để lại các đầu ra có thể dùng tiếp trong thiết kế và phát triển:
+A verification round should produce artifacts usable in ongoing design and development:
 
-1. **Danh mục tình huống:** luồng chuẩn, ngoại lệ, điều kiện ban đầu, hành động và kết quả mong đợi.
-2. **Bảng quyết định:** điều kiện, kết quả, thẩm quyền và ngoại lệ đã được xác nhận.
-3. **Mô hình miền đã cập nhật:** entity, value object, aggregate, hành vi, bất biến và domain event.
-4. **Bản đồ trạng thái:** các trạng thái hợp lệ, chuyển tiếp, điều kiện và trạng thái kết thúc.
-5. **Context map hoặc hợp đồng được cập nhật:** trách nhiệm và dữ liệu trao đổi giữa các bounded context.
-6. **Danh sách giả định và câu hỏi mở:** điều chưa được chuyên gia xác nhận, người chịu trách nhiệm và thời điểm xem xét.
-7. **Bộ ví dụ kiểm thử:** kiểm thử miền, use case, contract test và một số luồng tích hợp đại diện.
+1. **Scenario catalog:** happy paths, exceptions, preconditions, actions, and expected outcomes.
+2. **Decision tables:** confirmed conditions, outcomes, authority, and exceptions.
+3. **Updated domain model:** entities, value objects, aggregates, behaviors, invariants, and domain events.
+4. **State map:** valid states, transitions, preconditions, and terminal states.
+5. **Updated context map or contracts:** responsibilities and data exchanged between bounded contexts.
+6. **Assumptions and open questions list:** unconfirmed items, owners, and review dates.
+7. **Verification test suite:** domain tests, use-case tests, contract tests, and representative integration flows.
 
-Mẫu ghi tình huống có thể dùng dạng YAML:
+A scenario template can be written in YAML:
 
 ```yaml
 scenario_id: ORDER_PAYMENT_DECLINED
-name: "Thanh toán bị từ chối sau khi giữ chỗ hàng"
+name: "Payment declined after stock reservation"
 type: business_exception
 context: SalesOrder
 given:
-  - "Đơn đang chờ xác nhận"
-  - "Báo giá còn hiệu lực"
-  - "Inventory đã tạo reservation"
+  - "Order is awaiting confirmation"
+  - "Price quote is valid"
+  - "Inventory created reservation"
 when:
-  - "Payment trả về kết quả Declined"
+  - "Payment returns Declined outcome"
 then:
-  - "Đơn chưa được xác nhận"
-  - "Kết quả thanh toán được ghi nhận theo hợp đồng"
-  - "Reservation được xử lý theo chính sách đã xác nhận"
+  - "Order is not yet confirmed"
+  - "Payment outcome is recorded per contract"
+  - "Reservation is handled per confirmed policy"
 rules_to_verify:
-  - "Có cho phép thử lại thanh toán không?"
-  - "Reservation còn hiệu lực trong bao lâu?"
+  - "Are payment retries allowed?"
+  - "How long does the reservation remain valid?"
 evidence:
-  - "Hồ sơ đơn hàng lịch sử"
-  - "Chính sách thanh toán và giữ chỗ"
-owner: "Chủ sở hữu nghiệp vụ bán hàng và thanh toán"
-confidence: "Cần xác nhận"
+  - "Historical order records"
+  - "Payment and reservation policy"
+owner: "Sales and Payment business owners"
+confidence: "Needs confirmation"
 ```
 
-## 13. Checklist và câu hỏi tự kiểm tra
+## 13. Checklist and Self-Check Questions
 
-Trước khi xem mô hình là đủ để triển khai một use case quan trọng, hãy kiểm tra:
+Before considering a model ready to implement a major use case, verify:
 
-- [ ] Đã mô tả luồng chuẩn bằng tình huống cụ thể từ đầu đến cuối.
-- [ ] Đã chọn ngoại lệ có tác động đến quyết định, tiền, hàng hoặc cam kết khách hàng.
-- [ ] Đã phân biệt ngoại lệ nghiệp vụ với lỗi kỹ thuật và kết quả chưa xác định.
-- [ ] Đã xác định vai trò, dữ kiện, điều kiện và thẩm quyền cho mỗi quyết định.
-- [ ] Đã kiểm tra vòng đời entity và các chuyển trạng thái hợp lệ.
-- [ ] Đã xác định value object, đơn vị đo, thời hạn và giá trị biên cần bảo vệ.
-- [ ] Đã đặt bất biến vào aggregate hoặc bounded context sở hữu nó.
-- [ ] Đã kiểm tra hành vi gửi lặp, sự kiện trùng, đến muộn và cập nhật đồng thời.
-- [ ] Đã làm rõ hành vi phục hồi, retry, đối soát hoặc bù trừ khi cần.
-- [ ] Đã kiểm tra ngữ nghĩa và hợp đồng giữa các context.
-- [ ] Đã chuyển các tình huống quan trọng thành kiểm thử có thể lặp lại.
-- [ ] Đã xác nhận quy tắc và thuật ngữ với chuyên gia nghiệp vụ.
+- [ ] Described the happy path with concrete end-to-end scenarios.
+- [ ] Selected exceptions impacting decisions, money, inventory, or customer commitments.
+- [ ] Distinguished business exceptions from technical failures and indeterminate outcomes.
+- [ ] Identified roles, facts, conditions, and authority for every decision.
+- [ ] Verified entity lifecycles and valid state transitions.
+- [ ] Identified value objects, units of measure, expirations, and boundary values to protect.
+- [ ] Placed invariants inside the owning aggregate or bounded context.
+- [ ] Tested duplicate requests, repeated events, late arrivals, and concurrent updates.
+- [ ] Clarified recovery, retry, reconciliation, or compensation behaviors where needed.
+- [ ] Verified semantics and contracts across contexts.
+- [ ] Turned critical scenarios into repeatable tests.
+- [ ] Confirmed rules and terminology with domain experts.
 
-Câu hỏi tự kiểm tra:
+Self-check questions:
 
-1. Vì sao mô hình chỉ chạy được luồng chuẩn chưa đủ để kết luận mô hình tốt?
-2. Khách hủy đơn sau khi hàng đã được bàn giao cho vận chuyển. Vì sao không nên luôn chuyển Order sang `Cancelled` ngay lập tức?
-3. Inventory timeout sau khi tạo reservation. Vì sao Order không nên kết luận thao tác giữ chỗ thất bại?
-4. Điều kiện “không giữ chỗ vượt quá số lượng có thể phân bổ” nên thuộc mô hình nào? Vì sao?
-5. Một đơn được giao hai đợt. Những khái niệm hoặc trạng thái nào cần được xem xét?
-6. Vì sao `PaymentDeclined` có thể là kết quả nghiệp vụ còn `HttpTimeout` thường là lỗi kỹ thuật?
-7. Consumer nhận cùng một domain event hai lần. Mô hình và cơ chế tích hợp cần bảo vệ điều gì?
+1. Why is a model that only handles the happy path not enough to call it a good model?
+2. A customer cancels an order after goods are handed over to the carrier. Why should `Order` not always transition immediately to `Cancelled`?
+3. Inventory times out after creating a reservation. Why should `Order` not conclude that reservation failed?
+4. Which model should own the rule “do not reserve beyond allocatable quantity,” and why?
+5. An order is delivered in two batches. Which concepts or states need to be examined?
+6. Why can `PaymentDeclined` be a business outcome whereas `HttpTimeout` is usually a technical error?
+7. A consumer receives the same domain event twice. What must the model and integration mechanism protect?
 
-**Gợi ý trả lời:**
+**Suggested answers:**
 
-- Câu 1: Luồng chuẩn không bộc lộ điều kiện biên, quyền phê duyệt, trạng thái chờ, phục hồi và các bất biến khi quy trình đi lệch dự kiến.
-- Câu 2: Fulfillment có thể đã bàn giao hàng, nên việc hủy cần kiểm tra trạng thái và có thể trở thành yêu cầu phối hợp, từ chối hoặc chuyển sang quy trình trả hàng.
-- Câu 3: Timeout chỉ cho biết Order không nhận được phản hồi. Inventory có thể đã xử lý thành công; cần truy vấn bằng mã yêu cầu và bảo đảm retry idempotent.
-- Câu 4: Thuộc Inventory vì context này sở hữu số lượng, reservation và quy tắc phân bổ. Order chỉ sử dụng kết quả giữ chỗ theo hợp đồng.
-- Câu 5: Cần xem xét Shipment hoặc Fulfillment riêng cho từng đợt, trạng thái theo dòng hàng, điều kiện hoàn tất Order và cách thu/hoàn tiền.
-- Câu 6: PaymentDeclined mang ý nghĩa về quyết định thanh toán và có thể dẫn đến lựa chọn nghiệp vụ. HttpTimeout mô tả sự cố giao tiếp, chưa xác định thao tác ở phía đối tác đã hoàn tất hay chưa.
-- Câu 7: Consumer cần xử lý idempotent hoặc lưu dấu vết event đã xử lý; aggregate và quy trình không được tạo hiệu ứng nghiệp vụ trùng.
+- Question 1: The happy path does not reveal boundary conditions, approval authority, waiting states, recovery, or invariants when workflows deviate from expectations.
+- Question 2: Fulfillment may have already handed over the parcel, so cancellation must check state and may become a coordinated request, a rejection, or a switch to a return workflow.
+- Question 3: A timeout only indicates `Order` received no reply. Inventory may have succeeded; query using the request ID and ensure idempotent retries.
+- Question 4: It belongs to Inventory because that context owns quantities, reservations, and allocation rules. `Order` only consumes reservation results via contract.
+- Question 5: Examine separate `Shipment` or `Fulfillment` records per batch, line-level statuses, `Order` completion conditions, and payment capture/refund handling.
+- Question 6: `PaymentDeclined` expresses a payment decision that can lead to business choices. `HttpTimeout` describes a communication failure without confirming whether the partner completed the action.
+- Question 7: The consumer must process idempotently or record processed event IDs; aggregates and workflows must never produce duplicate business effects.
 
-## Kết luận
+## Conclusion
 
-Đối chiếu mô hình với luồng chuẩn giúp xác nhận mô hình hỗ trợ hành trình nghiệp vụ chính. Đối chiếu với ngoại lệ giúp phát hiện quy tắc, trạng thái, quyền hạn, bất biến và cơ chế phục hồi còn thiếu. Khi phân biệt rõ kết quả nghiệp vụ với lỗi kỹ thuật, đặt trách nhiệm đúng vào entity, value object, aggregate và bounded context, rồi chuyển các tình huống quan trọng thành kiểm thử, mô hình sẽ phản ánh thực tế tốt hơn và có thể tiếp tục phát triển cùng hiểu biết của tổ chức.
+Verifying a model against happy paths confirms that it supports the primary business journey. Verifying against exceptions uncovers missing rules, states, permissions, invariants, and recovery mechanisms. When you clearly separate business outcomes from technical errors, assign responsibilities properly across entities, value objects, aggregates, and bounded contexts, and turn key scenarios into tests, the model reflects reality more faithfully and can keep evolving alongside organizational knowledge.

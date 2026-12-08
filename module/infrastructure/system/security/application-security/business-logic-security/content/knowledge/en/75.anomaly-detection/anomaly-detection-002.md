@@ -1,149 +1,149 @@
-# Anomalous transaction pattern — Nhận diện mẫu giao dịch bất thường
+# Anomalous transaction pattern — Detecting anomalous transaction patterns
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **Anomaly Detection**, *anomalous transaction pattern* là mẫu giao dịch khác đáng kể so với hành vi tham chiếu phù hợp hoặc quan hệ nghiệp vụ được kỳ vọng. Sự khác biệt có thể nằm ở giá trị, số lượng, thời điểm, thứ tự thao tác, đối tượng liên quan hoặc cách nhiều giao dịch kết hợp với nhau.
+Within the **Anomaly Detection** chapter, an *anomalous transaction pattern* is a transaction pattern that differs significantly from an appropriate reference behavior or expected business relationships. The difference may lie in amount, quantity, timing, sequence of operations, involved objects, or how multiple transactions combine.
 
-Một yêu cầu hoàn tiền riêng lẻ có thể hợp lệ nhưng thuộc một chuỗi đáng xem xét: nhiều khoản sát ngưỡng duyệt, nhiều tài khoản cùng tạo yêu cầu cho một nhóm phương tiện thanh toán, hoặc một nhân viên vừa được cấp quyền đã thực hiện hàng loạt thay đổi. Ngược lại, một đợt tăng giao dịch do khuyến mại có thể hoàn toàn hợp lệ.
+An individual refund request may be valid on its own yet belong to a sequence worth examining: multiple amounts just below an approval threshold, multiple accounts submitting requests targeting one group of payment instruments, or an operator who just received permissions making a batch of changes. Conversely, a surge in transactions driven by a promotion may be completely legitimate.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Chọn đơn vị giao dịch và dữ liệu sự kiện đúng với câu hỏi phát hiện.
-- Phân loại mẫu bất thường theo giá trị, tần suất, chuỗi trạng thái và quan hệ.
-- Xây dựng đặc trưng, cửa sổ thời gian và đường cơ sở có ngữ cảnh.
-- Xử lý retry, sự kiện trùng, đến muộn và thay đổi hành vi bình thường.
-- Chuyển phát hiện thành phản ứng có phạm vi, có kiểm tra quyền và chống lặp.
-- Kiểm thử các tình huống lạm dụng logic lẫn các nguyên nhân gây cảnh báo nhầm.
+- Choose the transaction unit and event data suited to the detection question.
+- Classify anomalous patterns by amount, frequency, state sequence, and relationships.
+- Build features, time windows, and context-aware baselines.
+- Handle retries, duplicate events, late-arriving events, and shifts in normal behavior.
+- Turn detections into scoped responses with authorization checks and deduplication.
+- Test both logic abuse scenarios and causes of false alerts.
 
-**Bất thường là tín hiệu để đánh giá, không tự là bằng chứng gian lận.** Điểm bất thường cũng không mặc nhiên là xác suất gian lận.
+**An anomaly is a signal for evaluation, not proof of fraud.** An anomaly score does not automatically equal the probability of fraud.
 
-Các bất biến bắt buộc vẫn phải được backend bảo vệ: đúng quyền trên đối tượng, đúng trạng thái, đủ phê duyệt, không sửa giá trái phép và không xử lý cùng ý định nhiều lần. Không chờ bộ dò bất thường phát hiện rồi mới thực thi các quy tắc đó.
+Mandatory invariants must still be protected by the backend: proper object-level authorization, valid state, sufficient approvals, no unauthorized price modification, and no duplicate processing of the same intent. Do not wait for an anomaly detector to catch a pattern before enforcing those rules.
 
-OWASP nhấn mạnh việc giữ quy tắc và kiểm soát chuyển trạng thái ở phía server trong thiết kế bảo mật nghiệp vụ. Xem [OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
+OWASP emphasizes keeping rules and state transition controls on the server side in business logic security design. See the [OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
 
-## 2. Tình huống xuyên suốt: nhiều yêu cầu hoàn tiền sát ngưỡng
+## 2. Running scenario: multiple near-threshold refund requests
 
-Giả sử một nền tảng có quy trình hoàn tiền thủ công. Theo chính sách minh họa, yêu cầu từ 1.000.000 VND trở lên cần mức duyệt bổ sung.
+Suppose a platform has a manual refund workflow. Under an illustrative policy, requests of 1,000,000 VND or more require an additional approval tier.
 
-Trong một khoảng ngắn, hệ thống ghi nhận:
+Over a short period, the system records:
 
-| Quan sát | Giá trị giả định | Câu hỏi cần điều tra |
+| Observation | Hypothetical value | Question to investigate |
 | --- | --- | --- |
-| Yêu cầu hoàn tiền mới | 18 ý định nghiệp vụ khác nhau trong 5 phút | Có tăng bất thường so với nhóm tương đương không? |
-| Giá trị | Nhiều khoản 990.000 VND | Có dấu hiệu chia nhỏ để né mức duyệt không? |
-| Đối tượng | Nhiều đơn và tài khoản trong cùng tenant | Có chung tác nhân, phương tiện hoặc căn cứ hoàn không? |
-| Người thao tác | Một tài khoản vận hành | Đây là xử lý theo lô được cấp hay hành vi lạm dụng? |
-| Thời điểm | Ngoài khung làm việc thông thường của nhóm này | Có lịch vận hành hoặc sự kiện hợp lệ giải thích không? |
+| New refund requests | 18 distinct business intents in 5 minutes | Is this an unusual increase compared to a peer group? |
+| Amounts | Multiple requests of 990,000 VND | Are there signs of splitting to evade the approval tier? |
+| Objects | Multiple orders and accounts within the same tenant | Is there a common actor, instrument, or refund reason? |
+| Operator | One operations account | Is this an authorized batch job or abusive behavior? |
+| Timing | Outside this group's normal working hours | Is there an operational schedule or valid event explaining it? |
 
-Một tín hiệu đơn lẻ chưa đủ để kết luận. Giá 990.000 VND có thể là giá bán phổ biến; một nhân viên có thể đang xử lý danh sách tồn đọng theo phân công.
+A single signal is not enough to draw a conclusion. A price of 990,000 VND might be a common product price; an operator might be working through an assigned backlog.
 
-Tuy vậy, sự kết hợp giữa tần suất mới, nhiều khoản gần ngưỡng, cùng người thao tác và thời điểm khác thường tạo ra một hồ sơ đáng xem xét.
+Even so, the combination of novel frequency, multiple near-threshold amounts, the same operator, and unusual timing forms a profile worth examining.
 
-Trước hết phải xác nhận “18 yêu cầu” là 18 ý định mới. Nếu đó là một yêu cầu được gửi lại 18 lần do lỗi mạng, mẫu phản ánh vấn đề retry hoặc hành vi thử gọi API, không phải 18 lần hoàn tiền mới.
+First, verify that "18 requests" means 18 new intents. If it is one request retried 18 times due to network errors, the pattern reflects a retry issue or API probing rather than 18 new refunds.
 
-Trong mọi trường hợp, tổng hoàn tiền của từng thanh toán vẫn phải được kiểm tra nguyên tử. Nếu chính sách có giới hạn cộng dồn, giới hạn đó phải được cưỡng chế tại đường thực thi, kể cả khi bộ dò chưa kịp tạo cảnh báo.
+In all cases, the total refunded amount per payment must still be checked atomically. If policy imposes a cumulative limit, that limit must be enforced on the execution path even before the detector generates an alert.
 
-## 3. Các nhóm mẫu cần quan sát
+## 3. Pattern groups to observe
 
-### 3.1. Bất thường về giá trị và tỷ lệ
+### 3.1. Amount and ratio anomalies
 
-Các tín hiệu có thể gồm:
+Signals may include:
 
-- Giá trị cao hơn nhiều so với lịch sử của cùng loại giao dịch.
-- Nhiều khoản lặp lại ngay dưới một ngưỡng duyệt.
-- Tỷ trọng giá trị hoàn tiền của một nhóm đơn tăng mạnh.
-- Mức giảm giá hoặc số lượng điều chỉnh khác xa nhóm sản phẩm tương đương.
-- Quan hệ giữa giá trị và số lượng không còn giống hành vi thông thường.
+- Amounts much higher than historical values for the same transaction type.
+- Multiple amounts repeatedly just below an approval threshold.
+- A sharp increase in the share of refund value for a group of orders.
+- Discount levels or adjustment quantities diverging from similar products.
+- The relationship between value and quantity deviating from normal behavior.
 
-Phải so sánh cùng tiền tệ hoặc dùng quy tắc quy đổi đã xác định. Số nguyên 1.000 của hai đồng tiền khác nhau không có cùng ý nghĩa.
+Comparisons must use the same currency or a defined conversion rule. The integer 1,000 in two different currencies does not carry the same meaning.
 
-Giá trị âm không hợp lệ, tiền tệ không được phép hoặc hoàn vượt số được hoàn là vi phạm quy tắc đầu vào và nghiệp vụ. Chúng cần bị từ chối trực tiếp; việc ghi nhận chuỗi cố vi phạm có thể tạo thêm tín hiệu điều tra.
+Invalid negative amounts, disallowed currencies, or refunding beyond the refundable balance are input and business rule violations. They must be rejected directly; logging repeated violation attempts can provide an additional investigative signal.
 
-### 3.2. Bất thường về tần suất
+### 3.2. Frequency anomalies
 
-Tần suất có thể được đo theo người thao tác, tài khoản khách hàng, thanh toán, đơn hàng, phương tiện hoặc nhóm đối tượng liên quan.
+Frequency can be measured per operator, customer account, payment, order, instrument, or related group of objects.
 
-Cần phân biệt:
+Distinguish between:
 
 ```text
-Số lần gọi API
-Số ý định nghiệp vụ mới
-Số lần thử thực thi
-Số execution đã cam kết
-Số giao dịch đã được xác nhận thành công
+Number of API calls
+Number of new business intents
+Number of execution attempts
+Number of committed executions
+Number of transactions confirmed successful
 ```
 
-Một hệ thống có thể có nhiều lần thử nhưng chỉ một execution. Ngược lại, một kẻ lạm dụng có thể tạo nhiều ý định mới, mỗi ý định chỉ gọi một lần. Dùng sai đơn vị đếm sẽ làm bộ dò bỏ sót hoặc cảnh báo nhầm.
+A system may record many attempts but only one execution. Conversely, an abuser may create many new intents, calling each only once. Using the wrong counting unit causes the detector to miss abuse or emit false alerts.
 
-Tần suất thấp trên từng tài khoản cũng có thể tạo tổng lớn nếu hành vi phân tán qua nhiều tài khoản. Vì vậy, chỉ đặt bộ đếm theo user ID thường chưa đủ.
+Low frequency per account can still add up to a large total if activity is spread across many accounts. Therefore, counting solely by user ID is often insufficient.
 
-### 3.3. Bất thường về thời gian
+### 3.3. Temporal anomalies
 
-Các mẫu đáng xem xét có thể là:
+Patterns worth examining include:
 
-- Giao dịch dồn vào những khoảng ngắn.
-- Thời gian giữa các thao tác gần như đều nhau.
-- Hoạt động xuất hiện ngoài lịch thông thường của chủ thể.
-- Nhiều thao tác nguy cơ cao ngay sau đổi quyền hoặc đổi thông tin liên hệ.
-- Hoạt động rải chậm qua nhiều giờ nhằm tránh cửa sổ phát hiện ngắn.
+- Transactions clustered into short bursts.
+- Inter-operation intervals that are nearly uniform.
+- Activity occurring outside the principal's normal schedule.
+- Multiple high-risk operations immediately following a permission or contact detail change.
+- Activity paced slowly over many hours to evade short detection windows.
 
-Nhịp đều có thể do tự động hóa hợp lệ, tác vụ đối soát hoặc lịch chạy của ứng dụng. Cần biết vai trò, lịch tác vụ và mục đích, thay vì coi mọi thao tác máy móc là gian lận.
+Uniform pacing can result from legitimate automation, reconciliation jobs, or application schedules. Knowing the role, job schedule, and purpose is necessary rather than treating all mechanical activity as fraud.
 
-Khung giờ phải có múi giờ và quy tắc lịch phù hợp. “Ngoài giờ” theo máy chủ UTC có thể là giờ kinh doanh bình thường của tenant.
+Time windows must use an appropriate timezone and calendar rules. "After hours" in server UTC time may be normal business hours for the tenant.
 
-### 3.4. Bất thường về chuỗi trạng thái
+### 3.4. State sequence anomalies
 
-Một chuỗi có thể đáng chú ý dù mỗi bước riêng lẻ hợp lệ:
+A sequence can be noteworthy even when each individual step is valid:
 
 ```text
-Tạo yêu cầu → hủy → mở lại → thay đối tượng → xin duyệt lại
-Cấp quyền mới → thực hiện hàng loạt thao tác → thu hồi quyền
-Nhận ưu đãi → hủy đơn → nhận lại ưu đãi bằng tài khoản liên quan
+Create request -> cancel -> reopen -> change target -> resubmit for approval
+Grant new permission -> perform bulk actions -> revoke permission
+Claim promotion -> cancel order -> reclaim promotion via linked account
 ```
 
-Ngược lại, một bước chuyển bị cấm, chẳng hạn từ chưa duyệt sang đã giải ngân, phải bị state machine ngăn ngay.
+Conversely, a forbidden transition—such as moving directly from unapproved to disbursed—must be blocked immediately by the state machine.
 
-Phân biệt ba tình huống:
+Distinguish three situations:
 
-| Dữ liệu quan sát | Ý nghĩa có thể có | Cách xử lý |
+| Observed data | Possible meaning | How to handle |
 | --- | --- | --- |
-| Chuỗi hợp lệ nhưng hiếm | Hành vi mới hoặc có rủi ro | Tạo tín hiệu có ngữ cảnh |
-| Thử chuyển trạng thái bị server từ chối | Có thể là thử lạm dụng hoặc lỗi client | Ghi nhận lần thử và kết quả từ chối |
-| Trạng thái không hợp lệ đã được ghi bền vững | Có thể là lỗi cưỡng chế, đường vòng hoặc dữ liệu sai | Điều tra tính toàn vẹn nghiệp vụ và hạn chế ảnh hưởng |
+| Valid but rare sequence | Novel or risky behavior | Generate a contextualized signal |
+| State transition attempt rejected by server | Potential abuse attempt or client bug | Log the attempt and rejection outcome |
+| Invalid state durably persisted | Enforcement bug, bypass, or corrupted data | Investigate business integrity and contain impact |
 
-Sự kiện đến không đúng thứ tự cũng có thể làm một chuỗi nhìn giống bỏ bước. Cần đối chiếu phiên bản trạng thái và thời điểm trước khi kết luận.
+Out-of-order events can also make a sequence appear to skip steps. Cross-check state versions and timestamps before drawing conclusions.
 
-### 3.5. Bất thường về quan hệ
+### 3.5. Relational anomalies
 
-Một bộ dò quan hệ có thể tìm:
+A relational detector can look for:
 
-- Nhiều tài khoản cùng liên quan đến một phương tiện thanh toán.
-- Một tác nhân điều khiển thao tác trên nhiều tài khoản.
-- Nhiều nguồn giá trị hội tụ về một đích.
-- Một nguồn phân tán sang nhiều đích trong thời gian ngắn.
-- Cặp người tạo–người duyệt có tần suất khác thường.
+- Multiple accounts associated with the same payment instrument.
+- One operator driving actions across multiple accounts.
+- Multiple value sources converging onto one destination.
+- One source fanning out to many destinations in a short period.
+- Creator–approver pairs occurring at unusual frequencies.
 
-Ví dụ đồ thị điều tra trong phạm vi tenant được phép:
+Example investigation graph within an authorized tenant scope:
 
 ```mermaid
 flowchart LR
-    A[Tài khoản A] --> P[Phương tiện thanh toán P]
-    B[Tài khoản B] --> P
-    C[Tài khoản C] --> P
-    O[Nhân viên vận hành O] --> A
+    A[Account A] --> P[Payment instrument P]
+    B[Account B] --> P
+    C[Account C] --> P
+    O[Operator O] --> A
     O --> B
     O --> C
 ```
 
-Đồ thị thể hiện quan hệ dữ liệu, chưa chứng minh A, B và C cùng một người. Doanh nghiệp, gia đình hoặc một bên thanh toán hộ hợp lệ có thể tạo quan hệ tương tự.
+The graph shows data relationships; it does not prove A, B, and C are the same person. A business, a household, or a legitimate proxy payer can produce similar relationships.
 
-Nếu nghiệp vụ chỉ cho hoàn về phương thức thanh toán gốc, bộ dò không được cho phép đổi đích để “theo dõi thêm”. Ràng buộc đích nhận vẫn được thực thi riêng.
+If business rules only allow refunding to the original payment method, the detector must not allow changing the destination just to "observe further." Destination constraints must still be enforced independently.
 
-## 4. Hợp đồng sự kiện phải phản ánh nghiệp vụ
+## 4. Event contracts must reflect the business
 
-### 4.1. Sự kiện HTTP khác sự kiện nghiệp vụ
+### 4.1. HTTP events differ from business events
 
-Log HTTP hữu ích cho việc nhìn thấy lần thử, lỗi và retry. Để biết điều gì đã xảy ra trong nghiệp vụ, cần sự kiện có ý nghĩa rõ, chẳng hạn:
+HTTP logs are useful for seeing attempts, errors, and retries. To know what happened in the business domain, events with clear semantics are required, such as:
 
 ```text
 REFUND_REQUEST_CREATED
@@ -154,13 +154,13 @@ REFUND_FAILED_FINAL
 REFUND_RESERVATION_RELEASED
 ```
 
-Không cộng số tiền của tất cả các loại này thành “tổng hoàn tiền”. Cùng một khoản có thể xuất hiện ở nhiều giai đoạn vòng đời.
+Do not sum the amounts across all these event types as "total refunds." The same amount can appear at multiple lifecycle stages.
 
-Một sự kiện `REFUND_REQUEST_CREATED` chưa chứng minh tiền đã được chuyển. Một `REFUND_EXECUTION_COMMITTED` mô tả ý định thực thi bền vững trong hệ thống; kết quả bên ngoài có thể còn chờ xác nhận.
+A `REFUND_REQUEST_CREATED` event does not prove funds were moved. A `REFUND_EXECUTION_COMMITTED` event describes a durably recorded execution intent in the system; the external outcome may still be awaiting confirmation.
 
-### 4.2. Dữ liệu tối thiểu
+### 4.2. Minimum data
 
-Một cấu trúc minh họa:
+An illustrative structure:
 
 ```json
 {
@@ -183,207 +183,207 @@ Một cấu trúc minh họa:
 }
 ```
 
-Theo quy ước tiền của ví dụ, VND được lưu bằng số nguyên đồng. Hệ thống đa tiền tệ phải định nghĩa đơn vị nhỏ nhất và cách làm tròn cho từng loại.
+Under the currency convention in this example, VND is stored as integer dong. Multi-currency systems must define the minor unit and rounding rules for each currency.
 
-Danh tính actor, tenant và quan hệ đối tượng lấy từ nguồn server đáng tin cậy. Producer không được phát sự kiện cho tenant ngoài phạm vi của nó chỉ bằng cách sửa JSON.
+Actor identity, tenant, and object relationships must come from an authoritative server source. A producer must not emit events for a tenant outside its scope merely by altering JSON fields.
 
-`instrumentRef` là tham chiếu được quản lý, không phải số thẻ hoặc thông tin tài khoản đầy đủ. Các định danh đã giả danh vẫn có thể liên quan đến dữ liệu cá nhân; cần quyền truy cập, mục đích sử dụng và thời gian lưu phù hợp.
+`instrumentRef` is a managed reference, not a raw card number or full account details. Even pseudonymized identifiers may still relate to personal data; appropriate access controls, purpose limitations, and retention periods are required.
 
-### 4.3. Tạo sự kiện cùng transaction nghiệp vụ
+### 4.3. Producing events in the same business transaction
 
-Transactional outbox giúp ghi thay đổi nghiệp vụ và ý định phát sự kiện trong cùng transaction. Nếu tạo yêu cầu rollback, không được phát một sự kiện thành công tương ứng.
+A transactional outbox writes the business state change and the intent to publish the event in the same transaction. If request creation rolls back, a corresponding success event must not be emitted.
 
-Outbox hoặc broker vẫn có thể giao lại dữ liệu. Bên nhận cần loại trùng theo:
+The outbox or broker can still redeliver messages. Consumers must deduplicate by:
 
-- **Event ID:** nhận lại cùng một sự kiện vận chuyển.
-- **Danh tính sự kiện nghiệp vụ:** cùng thay đổi nghiệp vụ bị phát thành nhiều event ID khác nhau.
+- **Event ID:** receiving the same transport event again.
+- **Business event identity:** the same business change emitted under multiple different event IDs.
 
-Danh tính thứ hai phụ thuộc hợp đồng từng loại sự kiện. Ví dụ, nếu mỗi transition chỉ phát một sự kiện loại đó, có thể dùng tenant, aggregate, state version và event type. Không dùng một công thức chung khi một phiên bản hợp lệ có thể chứa nhiều sự kiện cùng loại.
+The second identity depends on the contract of each event type. For instance, if each transition emits only one event of that type, you can use tenant, aggregate, state version, and event type. Do not apply a single generic formula when one valid version can contain multiple events of the same type.
 
-Các lần gọi API thực sự khác nhau vẫn có thể được đếm là nhiều lần thử. Loại trùng phải theo ý nghĩa của từng đặc trưng, không xóa mọi retry khỏi dữ liệu quan sát.
+Genuinely distinct API calls can still be counted as multiple attempts. Deduplication must match the semantics of each feature, rather than stripping every retry from observation data.
 
-## 5. Đặc trưng phải có định nghĩa và mẫu số rõ ràng
+## 5. Features must have clear definitions and denominators
 
-Mỗi đặc trưng nên có một hợp đồng gồm: chủ thể, loại sự kiện, cách loại trùng, cửa sổ, đơn vị, nguồn dữ liệu và cách xử lý thiếu.
+Every feature should have a contract specifying: entity, event types, deduplication method, window, unit, data source, and missing-data handling.
 
-| Đặc trưng | Định nghĩa minh họa | Điều cần tránh |
+| Feature | Illustrative definition | What to avoid |
 | --- | --- | --- |
-| Tần suất ý định | Số refund request ID mới trong cửa sổ theo actor | Đếm lại mỗi lần broker giao sự kiện |
-| Tổng giá trị đề xuất | Tổng amount của các yêu cầu mới, cùng tiền tệ | Cộng cả approved và settled của cùng khoản |
-| Số đối tượng liên quan | Số tài khoản hoặc đơn khác nhau theo actor | Coi mọi ID khác nhau là người khác nhau |
-| Tập trung phương tiện | Số tài khoản khác nhau liên quan cùng instrument trong cửa sổ | Coi quan hệ dùng chung là bằng chứng chắc chắn |
-| Tỷ trọng sát ngưỡng | Số yêu cầu gần ngưỡng chia tổng yêu cầu đủ điều kiện xét | Dùng ngưỡng khác tiền tệ hoặc phiên bản chính sách |
-| Khoảng cách thao tác | Phân bố thời gian giữa các ý định khác nhau | Suy ra hành vi từ thứ tự nhận sự kiện chưa được sắp đúng |
-| Chuỗi sau đổi quyền | Số thao tác nhạy cảm trong khoảng sau sự kiện cấp quyền | Bỏ qua quyền và phạm vi thực tế được cấp |
+| Intent frequency | Count of distinct new refund request IDs in window per actor | Re-counting each time the broker redelivers an event |
+| Total proposed amount | Sum of amounts of new requests, same currency | Summing both approved and settled amounts for the same refund |
+| Distinct related objects | Distinct accounts or orders per actor | Treating every distinct ID as a distinct human |
+| Instrument concentration | Distinct accounts associated with the same instrument in window | Treating shared linkage as conclusive proof |
+| Near-threshold share | Near-threshold requests divided by total eligible requests | Using thresholds from another currency or policy version |
+| Inter-operation interval | Time distribution between distinct intents | Inferring behavior from unsorted event arrival order |
+| Post-permission-change sequence | Sensitive actions within interval after permission grant event | Ignoring actual granted permissions and scope |
 
-### 5.1. Tỷ lệ phải dùng tập đối tượng tương thích
+### 5.1. Ratios must use compatible object sets
 
-Để đo tỷ lệ đơn có yêu cầu hoàn, có thể chọn một cohort gồm các đơn được thanh toán trong một giai đoạn:
+To measure the ratio of orders with a refund request, you can define a cohort of orders paid within a given period:
 
 ```text
 refundOrderRatio =
-  số đơn trong cohort có ít nhất một yêu cầu hoàn
-  tính đến thời điểm quan sát
+  number of orders in the cohort with at least one refund request
+  as of observation time
   /
-  tổng số đơn đủ điều kiện trong cohort
+  total eligible orders in the cohort
 ```
 
-Tử số là một tập con của mẫu số. Cần giữ cùng tiêu chí và thời gian theo dõi khi so sánh hai cohort.
+The numerator is a subset of the denominator. Keep the same eligibility criteria and observation horizon when comparing two cohorts.
 
-Có 11 đơn yêu cầu hoàn trong 20 đơn tương đương 55%; có 11 đơn trong 1.000 đơn tương đương 1,1%. Cùng số tuyệt đối nhưng ý nghĩa khác nhau.
+Having 11 orders with refund requests out of 20 orders equals 55%; having 11 orders out of 1,000 orders equals 1.1%. Same absolute count, different meaning.
 
-Không lấy yêu cầu hoàn của các đơn từ nhiều tháng trước chia cho số đơn vừa được thanh toán trong 5 phút rồi gọi đó là “tỷ lệ đơn bị hoàn”. Nếu dùng một tỷ số hoạt động như vậy cho phát hiện vận hành, phải đặt tên và diễn giải đúng; nó không còn là tỷ lệ của một tập đơn.
+Do not take refund requests for orders from months ago, divide by orders paid in the last 5 minutes, and call it the "refunded order ratio." If using such an operational ratio for operational detection, name and interpret it accurately; it is no longer a ratio of a single order cohort.
 
-Mẫu số bằng 0 cần có trạng thái chưa tính được, không thay bằng 1 để tạo một tỷ lệ có vẻ hợp lệ. Cohort quá mới hoặc quá ít đơn cũng cần thể hiện mức hỗ trợ hạn chế.
+A denominator of 0 requires an unscorable status—do not replace it with 1 to produce a seemingly valid ratio. Cohorts that are too new or have too few orders also need to reflect limited support.
 
-### 5.2. Khoản sát ngưỡng cần biết chính sách nào đang áp dụng
+### 5.2. Near-threshold amounts require knowing the active policy
 
-Giả sử một mức duyệt bổ sung bắt đầu tại `T`. Một đặc trưng có thể đếm các khoản trong:
+Suppose an additional approval tier starts at `T`. A feature may count amounts in:
 
 ```text
-T − delta <= amount < T
+T - delta <= amount < T
 ```
 
-`delta` là khoảng quan sát do thiết kế xác định, cùng tiền tệ và cùng quy tắc đơn vị. Cần biết ngưỡng có thay đổi theo thời điểm, vai trò hoặc loại thao tác không.
+`delta` is an observation band defined by design, with the same currency and unit rules. You must know whether the threshold varies by time, role, or operation type.
 
-Một sản phẩm có giá phổ biến ngay dưới ngưỡng có thể tạo nhiều yêu cầu như vậy một cách bình thường. Đặc trưng cần kết hợp với số đơn, tác nhân, quan hệ đối tượng, lịch sử và mục đích nghiệp vụ.
+A product commonly priced just below the threshold can naturally generate many such requests. The feature should be combined with order counts, actors, object relationships, history, and business purpose.
 
-Nếu quy tắc bắt buộc tính tổng để tránh chia nhỏ, server phải giữ giới hạn tổng tại transaction thực thi. Bộ dò chỉ bổ sung khả năng nhìn thấy mẫu lạm dụng hoặc lỗi quy trình.
+If policy requires summing amounts to prevent splitting, the server must enforce the cumulative limit in the execution transaction. The detector only adds visibility into abuse patterns or workflow bugs.
 
-### 5.3. Số tiền ở các trạng thái không được cộng lẫn
+### 5.3. Amounts in different states must not be summed together
 
-Nên giữ riêng:
+Keep them separate:
 
 ```text
-requestedAmount:  giá trị đề xuất
-reservedAmount:   giá trị đã giữ chỗ cho thực thi
-settledAmount:    giá trị đã xác nhận hoàn
-releasedAmount:   giá trị giữ chỗ được giải phóng
+requestedAmount:  proposed amount
+reservedAmount:   amount reserved for execution
+settledAmount:    amount confirmed refunded
+releasedAmount:   reserved amount released
 ```
 
-Một vòng đời có thể đi qua cả bốn giá trị mà không tạo bốn lần hoàn tiền. Trạng thái không xác định ở nhà cung cấp cần tiếp tục được đối soát, không tự được tính là thất bại rồi giải phóng tiền.
+One lifecycle can pass through all four values without creating four refunds. An unknown status at an external provider must still be reconciled rather than automatically treated as failed and released.
 
-Đối với tổng tài chính, xác định rõ đang tính dòng phát sinh hay số dư tại một thời điểm. Đếm lại mọi sự kiện cập nhật số dư sẽ làm tổng sai ngay cả khi từng sự kiện không bị giao trùng.
+For financial totals, specify clearly whether you are measuring flow over a period or balance at a point in time. Re-summing every balance-update event yields an incorrect total even if individual events are not delivered twice.
 
-## 6. Xây dựng đường cơ sở phù hợp
+## 6. Building an appropriate baseline
 
-### 6.1. So sánh với nhóm tương đương
+### 6.1. Comparing against peer groups
 
-Một đường cơ sở tốt cần trả lời: “Bình thường đối với ai, trong hoạt động nào, ở giai đoạn nào?”
+A good baseline answers: "Normal for whom, in which activity, and during which period?"
 
-Có thể xét:
+Factors to consider:
 
-- Tenant hoặc nhóm tenant được phép phân tích.
-- Vai trò tác nhân: khách hàng, vận hành, quản trị, tác vụ hệ thống.
-- Loại giao dịch, kênh, sản phẩm và tiền tệ.
-- Khung giờ, ngày trong tuần và lịch kinh doanh.
-- Tuổi tài khoản, quy mô hoạt động và lịch sử liên quan.
-- Chiến dịch hoặc tác vụ theo lô đã được xác nhận.
+- Tenant or authorized tenant group.
+- Actor role: customer, operations, admin, system job.
+- Transaction type, channel, product, and currency.
+- Time of day, day of week, and business calendar.
+- Account age, operating scale, and relevant history.
+- Confirmed campaigns or batch jobs.
 
-Không dùng cùng mức đếm cho một cửa hàng nhỏ và một đối tác xử lý hàng chục nghìn đơn. Cũng không mặc định tài khoản mới có hành vi “bình thường bằng 0”.
+Do not apply the same count threshold to a small shop and a partner processing tens of thousands of orders. Nor assume a new account has a "normal behavior of 0."
 
-Phân nhóm quá chi tiết làm mỗi nhóm thiếu mẫu. Có thể dùng đường cơ sở nhiều tầng: lịch sử riêng nếu đủ dữ liệu, nhóm tương đương nếu thiếu, rồi một chính sách khởi đầu được giới hạn. Phải ghi nhận đang dùng tầng nào và mức hỗ trợ ra sao.
+Overly granular grouping leaves groups with too few samples. A tiered baseline can be used: individual history when data is sufficient, peer group when lacking, and a bounded starter policy otherwise. Record which tier is active and its support level.
 
-Phân tích liên tenant chỉ được thực hiện qua dịch vụ và dữ liệu có phạm vi quyền phù hợp. Không mở quyền xem hồ sơ tenant khác cho nhân viên hỗ trợ chỉ vì bộ dò cần một thống kê tham chiếu.
+Cross-tenant analysis must only be performed through services and data with appropriate access scope. Do not grant a support agent access to another tenant's records merely because the detector needs a reference statistic.
 
-### 6.2. Median và MAD cho một ví dụ đơn biến
+### 6.2. Median and MAD for a univariate example
 
-Với dữ liệu có điểm cực đoan, median và median absolute deviation, viết tắt MAD, có thể là lựa chọn mô tả ít bị kéo lệch hơn trung bình và độ lệch chuẩn.
+For data with extreme values, the median and median absolute deviation (MAD) can be a descriptive option less skewed than the mean and standard deviation.
 
-Một công thức modified Z-score:
+A modified Z-score formula:
 
 ```text
 m   = median(x)
-MAD = median(|x − m|)
+MAD = median(|x - m|)
 
-modifiedZ = 0,6745 × (currentValue − m) / MAD
+modifiedZ = 0.6745 × (currentValue - m) / MAD
 ```
 
-NIST trình bày công thức này và cách dùng để đánh dấu điểm có thể là ngoại lệ. Đây là kỹ thuật sàng lọc thống kê, không tự là chính sách chống gian lận. Xem [NIST/SEMATECH — Detection of Outliers](https://itl.nist.gov/div898/handbook/eda/section3/eda35h.htm).
+NIST presents this formula and its use for flagging potential outliers. It is a statistical screening technique, not a standalone anti-fraud policy. See [NIST/SEMATECH — Detection of Outliers](https://itl.nist.gov/div898/handbook/eda/section3/eda35h.htm).
 
-Ví dụ chỉ để minh họa phép tính, với số yêu cầu mới trong tám cửa sổ tương đương:
+An arithmetic illustration using new request counts across eight comparable windows:
 
 ```text
-Lịch sử:       2, 3, 3, 4, 4, 5, 5, 6
-Median:        4
-Độ lệch tuyệt đối:
-               2, 1, 1, 0, 0, 1, 1, 2
-MAD:           1
-Hiện tại:      18
+History:             2, 3, 3, 4, 4, 5, 5, 6
+Median:              4
+Absolute deviations:
+                     2, 1, 1, 0, 0, 1, 1, 2
+MAD:                 1
+Current:             18
 
-modifiedZ = 0,6745 × (18 − 4) / 1 = 9,443
+modifiedZ = 0.6745 × (18 - 4) / 1 = 9.443
 ```
 
-Kết quả cho thấy 18 khác xa phần lịch sử nhỏ đang xét. Nó không có nghĩa xác suất gian lận là 94,43%, cũng không chứng minh đã đủ dữ liệu để triển khai tự động. Tám cửa sổ chỉ phục vụ minh họa số học.
+The result shows 18 is far from the small historical set under examination. It does not mean the probability of fraud is 94.43%, nor does it prove there is enough data for automated enforcement. Eight windows serve only as an arithmetic example.
 
-NIST nêu ngưỡng 3,5 như một quy tắc đánh dấu ngoại lệ tiềm năng trong phương pháp này. Không sao chép nó thành ngưỡng chặn mọi loại giao dịch; cần đánh giá theo phân phối, cỡ mẫu, mùa vụ và hậu quả của phản ứng.
+NIST mentions 3.5 as a rule of thumb for flagging potential outliers in this method. Do not copy it blindly as a blocking threshold for every transaction type; evaluate it against distribution, sample size, seasonality, and response impact.
 
-### 6.3. MAD bằng 0 và dữ liệu quá ít
+### 6.3. MAD of 0 and sparse data
 
-Nếu lịch sử đều là 0 hoặc cùng một giá trị, MAD có thể bằng 0. Công thức trên không còn dùng trực tiếp được.
+If historical values are all 0 or identical, MAD can be 0. The formula above can no longer be applied directly.
 
-Hệ thống cần phản ứng rõ: chuyển sang đặc trưng khác, dùng đường cơ sở nhóm có đủ hỗ trợ hoặc trả trạng thái chưa đủ căn cứ. Tự cộng một epsilon rất nhỏ có thể làm một thay đổi nhỏ nhận điểm cực lớn và tạo cảm giác chắc chắn giả.
+The system needs an explicit response: switch to another feature, fall back to a group baseline with sufficient support, or return an insufficient-evidence status. Automatically adding a tiny epsilon can cause a small change to produce an enormous score and create false certainty.
 
-Với số đếm thưa, nhiều giá trị 0 hoặc phân phối lệch mạnh, phương pháp phù hợp có thể khác ví dụ đơn biến. Các mô hình nhiều đặc trưng hoặc quan hệ cũng cần được đánh giá riêng; đầu ra vẫn là mức khác thường theo mô hình, không tự là nhãn gian lận.
+For sparse counts, zero-inflated data, or heavily skewed distributions, appropriate methods may differ from the univariate example. Multi-feature or relational models also require separate evaluation; the output remains a degree of deviation under the model, not automatically a fraud label.
 
-### 6.4. Không để đường cơ sở học nhầm cuộc tấn công
+### 6.4. Preventing the baseline from learning an attack
 
-Nếu cập nhật đường cơ sở quá nhanh từ mọi giao dịch mới, một chuỗi lạm dụng kéo dài có thể dần trở thành “bình thường”.
+If the baseline updates too quickly from every new transaction, a prolonged abusive sequence can gradually become "normal."
 
-Có thể giữ phiên bản tham chiếu, giới hạn tốc độ cập nhật, tách giai đoạn đang điều tra và so sánh với một mốc ổn định. Cần biết dữ liệu nào được dùng để cập nhật và ai có quyền chấp nhận thay đổi.
+You can version references, cap update rates, isolate periods under investigation, and compare against a stable anchor. Know which data feeds updates and who is authorized to accept changes.
 
-Ngược lại, đóng băng mãi đường cơ sở cũng gây cảnh báo nhầm khi kinh doanh thay đổi thật. Việc đưa lịch khuyến mại hoặc batch job vào ngữ cảnh phải có nguồn, phạm vi và thời hạn; một ghi chú tự khai của actor không được biến thành quyền miễn kiểm tra.
+Conversely, freezing a baseline forever causes false alerts when business operations legitimately shift. Incorporating promotional schedules or batch jobs into context must rely on authoritative sources, scope, and expiration; a self-declared note from an actor must not become an exemption from checks.
 
-## 7. Cửa sổ thời gian, sự kiện đến muộn và phát lại
+## 7. Time windows, late events, and replay
 
-### 7.1. Cửa sổ cố định và cửa sổ trượt
+### 7.1. Fixed and sliding windows
 
-Cửa sổ cố định có thể là `[09:00, 09:05)`, tiếp theo `[09:05, 09:10)`. Nó dễ tổng hợp nhưng có hiệu ứng ranh giới.
+Fixed windows might be `[09:00, 09:05)`, followed by `[09:05, 09:10)`. They are easy to aggregate but suffer from boundary effects.
 
-Một đợt hoạt động quanh 09:05 có thể bị chia thành hai cửa sổ, khiến mỗi phần chưa vượt mức quan sát dù tổng trong vài giây rất cao. Cửa sổ trượt với bước phù hợp hoặc thống kê theo các sự kiện gần nhất giúp xem hành vi qua ranh giới đó.
+A burst of activity around 09:05 can be split across two windows, keeping each half below the observation threshold even though the total over a few seconds is very high. A sliding window with an appropriate step or statistics over recent events helps observe behavior across boundaries.
 
-Cửa sổ ngắn giúp nhận đột biến; cửa sổ dài giúp nhìn hoạt động chậm và phân tán. Có thể dùng nhiều độ dài, nhưng phải quản lý số lượng cảnh báo và chi phí trạng thái.
+Short windows capture spikes; long windows capture slow and distributed activity. Multiple window lengths can be used, but alert volume and state cost must be managed.
 
-Các cửa sổ chồng lấn có thể cùng chứa một sự kiện. Đây không phải lỗi loại trùng: mỗi cửa sổ đang trả lời một câu hỏi riêng. Không cộng kết quả của chúng thành tổng giao dịch duy nhất.
+Overlapping windows can contain the same event. This is not a deduplication bug: each window answers a separate question. Do not sum their results into a single transaction total.
 
-### 7.2. Event time khác processing time
+### 7.2. Event time differs from processing time
 
-`eventTime` mô tả lúc thay đổi nghiệp vụ xảy ra. `processingTime` mô tả lúc bộ xử lý nhận và xử lý dữ liệu.
+`eventTime` describes when the business change occurred. `processingTime` describes when the processor received and processed the data.
 
-Apache Beam giải thích sự khác biệt này cùng watermark và dữ liệu đến muộn. Watermark là ước lượng tiến độ hoàn chỉnh của dữ liệu, không phải bảo đảm mọi sự kiện trước mốc đó đã xuất hiện. Xem [Apache Beam Programming Guide — Watermarks and late data](https://beam.apache.org/documentation/programming-guide/#watermarks-and-late-data).
+Apache Beam explains this distinction along with watermarks and late data. A watermark is an estimate of data completeness progress, not a guarantee that every event prior to that point has arrived. See [Apache Beam Programming Guide — Watermarks and late data](https://beam.apache.org/documentation/programming-guide/#watermarks-and-late-data).
 
-Dù không dùng Beam, thiết kế vẫn cần xác định:
+Even without using Beam, the design still needs to settle:
 
-| Vấn đề | Quy tắc cần chốt |
+| Issue | Rule to establish |
 | --- | --- |
-| Dữ liệu đến sai thứ tự | Dùng state version và thời gian nghiệp vụ để tái dựng |
-| Đến muộn trong giới hạn | Cập nhật cửa sổ và bằng chứng theo cơ chế đã chọn |
-| Đến sau giới hạn lưu trạng thái | Chuyển sang đối soát hoặc backfill, không bỏ im lặng |
-| Timestamp ở tương lai bất hợp lý | Kiểm tra nguồn và sai lệch đồng hồ |
-| Thiếu hoặc gián đoạn nguồn | Đánh dấu độ đầy đủ, không kết luận “không có bất thường” |
-| Kết quả cửa sổ thay đổi | Có revision và lịch sử cho cảnh báo |
+| Out-of-order data | Use state version and business time to reconstruct |
+| Late within allowed lateness | Update window and evidence per chosen mechanism |
+| Late beyond state retention | Route to reconciliation or backfill, do not silently drop |
+| Implausible future timestamp | Check source and clock skew |
+| Missing or interrupted source | Mark completeness, do not conclude "no anomaly" |
+| Window outcome changes | Maintain revisions and history for alerts |
 
-Timestamps lấy từ client không được tự quyết định vị trí sự kiện nếu client có thể sửa để tránh cửa sổ. Cần biết đâu là thời điểm server xác nhận, đâu là thời điểm do thiết bị khai báo.
+Client-supplied timestamps must not dictate event placement if a client can alter them to evade windows. Distinguish between server-verified timestamps and device-reported timestamps.
 
-### 7.3. Dữ liệu muộn cần sửa bằng chứng có kiểm soát
+### 7.3. Late data must revise evidence in a controlled way
 
-Một cửa sổ có thể có kết quả ban đầu rồi được bổ sung sự kiện. Cảnh báo cần giữ liên kết với cùng chủ thể, quy tắc và khoảng thời gian, thay vì tạo một ticket mới cho mỗi lần cập nhật.
+A window may produce an initial result and later receive additional events. The alert should stay linked to the same entity, rule, and time interval rather than spawning a new ticket on every update.
 
-Nếu dữ liệu mới làm giảm độ nghiêm trọng hoặc chứng minh lỗi đếm, lưu revision và lý do sửa. Không âm thầm xóa dấu vết khiến người vận hành không biết quyết định trước đã dựa vào dữ liệu nào.
+If new data lowers severity or reveals a counting bug, store a revision and reason for the edit. Do not silently erase traces such that operators cannot tell what data earlier decisions relied on.
 
-Dữ liệu lịch sử đến muộn cũng không tự cấp quyền gây tác động tài chính ở hiện tại. Phản ứng phải đánh giá trạng thái và quyền hiện hành, không coi một cảnh báo quá khứ như lệnh thực thi vĩnh viễn.
+Late-arriving historical data also does not automatically grant authority to trigger financial side effects in the present. Responses must evaluate current state and permissions rather than treating a past alert as a permanent execution order.
 
-### 7.4. Replay và backfill phải có chế độ riêng
+### 7.4. Replay and backfill require a dedicated mode
 
-Khi phát lại lịch sử để sửa đặc trưng hoặc thử phiên bản mới, cần phân biệt kết quả mô phỏng với phát hiện trực tiếp.
+When replaying history to fix features or test a new version, separate simulation results from live detection.
 
-Chế độ replay có thể tạo bằng chứng và số liệu đánh giá nhưng không mặc nhiên gửi lại mọi thông báo, khóa lại tài khoản hoặc phát sinh lệnh nghiệp vụ. Nếu muốn chuyển phát hiện lịch sử sang xử lý thật, phải có quyết định riêng với phạm vi được kiểm tra.
+Replay mode can generate evidence and evaluation metrics without automatically re-sending notifications, re-locking accounts, or issuing business commands. Promoting historical findings into live action requires a separate decision with checked scope.
 
-Thời gian lưu loại trùng cần phù hợp cửa sổ retry, phát lại và đối soát. Xóa khóa sớm trong khi sự kiện cũ vẫn có thể quay lại sẽ làm bộ đếm tăng giả.
+Deduplication retention must match the system's retry, replay, and reconciliation windows. Evicting keys prematurely while old events can still reappear will artificially inflate counters.
 
-## 8. Ví dụ truy vấn mẫu quan hệ
+## 8. Example relational pattern query
 
-Giả sử bảng sự kiện đã được chuẩn hóa và loại trùng theo hợp đồng nghiệp vụ. Một truy vấn minh họa tìm phương tiện liên quan nhiều tài khoản trong một cửa sổ:
+Suppose the event table is normalized and deduplicated according to the business contract. An illustrative query to find instruments linked to multiple accounts within a window:
 
 ```sql
 SELECT
@@ -401,36 +401,36 @@ GROUP BY tenant_id, instrument_ref
 HAVING COUNT(DISTINCT subject_account_id) >= :min_accounts;
 ```
 
-Các tham số là đầu vào đã được kiểm soát. Truy vấn chỉ là bước tạo ứng viên điều tra, chưa kết luận vi phạm.
+Parameters are controlled inputs. The query only generates investigation candidates; it does not conclude a violation.
 
-Cần hiểu `instrument_ref` đại diện cho gì: phương tiện gốc, đích nhận được phép hay một quan hệ khác. Không trộn các vai trò khác nhau thành một node chỉ vì cùng kiểu chuỗi.
+Understand what `instrument_ref` represents: original payment instrument, permitted payout destination, or another relationship. Do not merge distinct roles into one node merely because they share a string format.
 
-Nếu thiếu instrument, không gộp mọi giá trị rỗng thành “một phương tiện chung” để tạo fan-in giả. Nếu token thay đổi giữa các nguồn, cần cơ chế ánh xạ được quản lý; không tự ghép bằng một phần số thẻ hoặc tên hiển thị.
+When an instrument is missing, do not collapse all null values into "one shared instrument" creating false fan-in. If tokens vary across sources, use a managed mapping mechanism; do not ad-hoc match on partial card numbers or display names.
 
-Đối với hệ thống lớn, tránh quét toàn bộ lịch sử cho mỗi request. Có thể duy trì tổng hợp theo khóa, cửa sổ và phiên bản; vẫn cần kiểm soát cardinality và giới hạn tài nguyên để chính bộ dò không bị làm quá tải.
+For large systems, avoid scanning full history per request. Maintain aggregates by key, window, and version; still control cardinality and resource limits so the detector itself cannot be overloaded.
 
-## 9. Pipeline phát hiện và tính nhất quán khi xử lý
+## 9. Detection pipeline and processing consistency
 
-Một luồng minh họa:
+An illustrative flow:
 
 ```mermaid
 flowchart LR
-    A[Transaction nghiệp vụ] --> B[Outbox]
-    B --> C[Kiểm tra nguồn và schema]
-    C --> D[Chuẩn hóa và loại trùng]
-    D --> E[Đặc trưng theo chủ thể và cửa sổ]
-    F[Đường cơ sở có phiên bản] --> G[Đánh giá mẫu]
+    A[Business transaction] --> B[Outbox]
+    B --> C[Source and schema check]
+    C --> D[Normalize and deduplicate]
+    D --> E[Features by entity and window]
+    F[Versioned baseline] --> G[Pattern evaluation]
     E --> G
-    G --> H[Cảnh báo và bằng chứng có revision]
-    H --> I[Chính sách phản ứng]
-    I --> J[Hành động đúng quyền và chống lặp]
+    G --> H[Versioned alerts and evidence]
+    H --> I[Response policy]
+    I --> J[Authorized and idempotent action]
 ```
 
-Cổng quyền, state machine, transaction và idempotency của nghiệp vụ vẫn nằm ở đường xử lý giao dịch. Pipeline quan sát bổ sung khả năng phát hiện mẫu nhiều bước hoặc nhiều đối tượng.
+Business authorization gates, state machines, transactions, and idempotency remain on the transaction processing path. The observation pipeline adds visibility into multi-step or multi-object patterns.
 
-### 9.1. Mã giả Java cho một bộ dò theo cửa sổ
+### 9.1. Java pseudocode for a windowed detector
 
-Ví dụ dưới đây chỉ minh họa một bộ dò đếm yêu cầu mới theo actor trong một cửa sổ cố định. `run.scopeId()` phân biệt vùng xử lý trực tiếp với từng lần replay; các repository và hàm chính sách là mã giả.
+The example below only illustrates a detector counting new requests per actor in a fixed window. `run.scopeId()` separates live processing from each replay run; repositories and policy functions are pseudocode.
 
 ```java
 void processCreatedRefund(
@@ -481,186 +481,186 @@ void processCreatedRefund(
 }
 ```
 
-`acceptUnique` phải phát hiện cả sự kiện đã nhận lại lẫn cùng thay đổi nghiệp vụ bị phát dưới ID mới, theo hợp đồng của ví dụ. Nếu một ID được tái dùng với dữ liệu nghiệp vụ khác, đó là xung đột cần cách ly và điều tra, không coi là retry bình thường.
+`acceptUnique` must detect both redelivered events and the same business change emitted under a new ID, per the example contract. If an ID is reused with different business data, that is a conflict to quarantine and investigate, not a normal retry.
 
-Digest dùng dữ liệu nghiệp vụ chuẩn hóa; không đưa thời điểm nhận lại vào rồi làm mỗi lần giao có một digest khác. Mỗi bộ dò hoặc lần chạy có namespace riêng để việc một bộ dò đã đọc sự kiện không làm bộ dò khác bỏ qua nó.
+The digest uses normalized business data; do not include redelivery time, which would produce a different digest on every delivery. Each detector or run has its own namespace so one detector reading an event does not cause another detector to skip it.
 
-`applyEvaluation` có thể tạo cảnh báo, cập nhật cảnh báo đã có hoặc không tạo mới khi chưa đủ điều kiện. Khi dữ liệu muộn làm kết luận thay đổi, cập nhật phải giữ revision và bằng chứng tương ứng.
+`applyEvaluation` may create an alert, update an existing alert, or create nothing when criteria are not met. When late data alters the conclusion, updates must preserve corresponding revisions and evidence.
 
-### 9.2. Receipt, đặc trưng và cảnh báo cần phối hợp
+### 9.2. Receipts, features, and alerts must stay coordinated
 
-Trong mô hình một cơ sở dữ liệu, việc đánh dấu sự kiện đã xử lý, thay đổi bộ đếm và ghi kết quả cần cùng commit hoặc cùng rollback.
+In a single-database model, marking an event processed, updating counters, and writing results must commit or roll back together.
 
-Nếu đánh dấu inbox trước rồi cập nhật bộ đếm ở một hệ thống khác bị lỗi, retry có thể bị bỏ qua trong khi đặc trưng chưa được cập nhật. Nếu tăng bộ đếm trước rồi mất receipt, retry có thể tăng lần nữa.
+If the inbox is marked first and updating a counter in a separate system fails, retries may be skipped while the feature remains un-updated. If the counter is incremented first and the receipt is lost, retries may increment it again.
 
-Với stream processor hoặc kho phân tán, cần dùng cơ chế checkpoint, state và output phù hợp với nền tảng. Không suy ra bảo đảm “chính xác một lần” trên mọi hệ thống chỉ từ việc broker có một tùy chọn xử lý chống trùng.
+With stream processors or distributed stores, use the platform's checkpointing, state, and output mechanisms. Do not infer end-to-end "exactly-once" guarantees merely from a broker having a deduplication option.
 
-Thông báo ra ngoài cũng cần outbox hoặc cơ chế bền vững tương đương. Gửi email trong transaction cơ sở dữ liệu không làm email được thu hồi khi transaction rollback.
+External notifications also need an outbox or equivalent durable mechanism. Sending an email inside a database transaction will not unsend the email if the transaction rolls back.
 
-### 9.3. Giới hạn tài nguyên và phạm vi khóa
+### 9.3. Resource limits and lock scoping
 
-Cửa sổ trượt, đặc trưng đồ thị và số khóa lớn làm tăng chi phí trạng thái. Cần kiểm soát thời gian lưu, số chủ thể, số cạnh và cách xử lý khi không đủ tài nguyên.
+Sliding windows, graph features, and large key spaces increase state overhead. Control retention time, entity counts, edge counts, and behavior under resource exhaustion.
 
-Nếu dùng cấu trúc ước lượng số lượng phần tử khác nhau để giảm bộ nhớ, phải biết sai số và ảnh hưởng quanh ngưỡng. Không dùng một ước lượng gần đúng để thay cho hạn mức tài chính bắt buộc phải chính xác.
+If approximate distinct-counting structures are used to save memory, know their error bounds and impact near thresholds. Never use an approximation in place of an exact mandatory financial limit.
 
-Không để một tenant tạo vô hạn ID làm ảnh hưởng bộ dò của mọi tenant. Tình trạng bỏ dữ liệu hoặc suy giảm độ đầy đủ cần được thể hiện trên kết quả; không trả “bình thường” chỉ vì bộ dò hết bộ nhớ.
+Do not let one tenant generate unbounded IDs that degrade detection for other tenants. Dropped data or degraded completeness must be reflected in the output; never return "normal" simply because the detector ran out of memory.
 
-## 10. Từ cảnh báo đến phản ứng an toàn
+## 10. From alerts to safe responses
 
-### 10.1. Cảnh báo là hồ sơ có ngữ cảnh
+### 10.1. An alert is a contextualized record
 
-Một cảnh báo nên chứa:
+An alert should contain:
 
-- Loại mẫu và lý do được đánh dấu.
-- Tenant, chủ thể, khoảng thời gian và phiên bản bộ dò.
-- Giá trị quan sát, nhóm tham chiếu và mức hỗ trợ của đường cơ sở.
-- Tham chiếu các giao dịch, quan hệ và chuỗi trạng thái liên quan.
-- Tình trạng đầy đủ, loại trùng và dữ liệu đến muộn.
-- Mức ảnh hưởng tiềm năng, trạng thái xử lý và người phụ trách.
-- Lịch sử thay đổi đánh giá.
+- Pattern type and reason flagged.
+- Tenant, entity, time interval, and detector version.
+- Observed value, reference group, and baseline support level.
+- References to related transactions, relationships, and state sequences.
+- Completeness, deduplication, and late-data status.
+- Potential impact, handling status, and owner.
+- Evaluation change history.
 
-Không nên chỉ ghi “anomaly score = 9,443” rồi yêu cầu người vận hành tự đoán ý nghĩa. Cần nêu đặc trưng nào được chấm điểm, đơn vị và phạm vi tham chiếu.
+Do not merely log `"anomaly score = 9.443"` and expect operators to guess what it means. State which feature was scored, its unit, and its reference scope.
 
-Số tiền trong cảnh báo phải có nhãn: giá trị đề xuất, đang giữ chỗ hay đã thanh toán. Tổng yêu cầu đáng chú ý không tự bằng thiệt hại.
+Monetary amounts in alerts must be labeled: proposed, reserved, or settled. A large total of flagged requests does not automatically equal financial loss.
 
-### 10.2. Phản ứng theo mức ảnh hưởng và bằng chứng
+### 10.2. Responses proportional to impact and evidence
 
-| Điều kiện | Phản ứng có thể phù hợp | Giới hạn cần giữ |
+| Condition | Potentially appropriate response | Boundaries to maintain |
 | --- | --- | --- |
-| Mẫu mới nhưng bằng chứng còn yếu | Ghi nhận, tăng quan sát hoặc tạo hồ sơ xem xét | Không kết luận gian lận chắc chắn |
-| Có nhiều tín hiệu phù hợp | Kiểm tra thủ công hoặc yêu cầu xác minh | Ràng buộc với đúng đối tượng và ý định |
-| Yêu cầu còn chờ, rủi ro đáng kể | Giữ phạm vi hẹp theo chính sách | Có thời hạn và đầu mối giải quyết |
-| Thử vi phạm quy tắc bắt buộc | Từ chối tại backend và ghi nhận lần thử | Không chờ đủ điểm bất thường |
-| Đã có tác động tài chính | Đối soát, hạn chế ảnh hưởng tiếp theo, xử lý sự cố | Không giả định có thể rollback bên ngoài |
+| Novel pattern with weak evidence | Log, increase monitoring, or open a review case | Do not conclude confirmed fraud |
+| Multiple consistent signals | Manual review or request verification | Bound to the specific object and intent |
+| Pending request with significant risk | Hold narrowly per policy | Clear expiration and resolution owner |
+| Mandatory rule violation attempt | Reject at backend and log attempt | Do not wait for an anomaly score threshold |
+| Financial impact already occurred | Reconcile, contain further impact, handle incident | Do not assume external rollback is possible |
 
-Không khóa mọi tài khoản dùng chung IP chỉ vì một quan hệ được đánh dấu. Phản ứng cần thu hẹp vào đối tượng và hành động được phép, xét cả khả năng dùng chung hợp lệ.
+Do not lock every account sharing an IP merely because one relationship was flagged. Narrow responses to authorized objects and actions, accounting for legitimate sharing.
 
-Nếu lựa chọn phản ứng tự động, cần xác định rõ quyền của dịch vụ, chính sách hiện hành và cách dừng hoặc thu hồi. Bộ dò có quyền quan sát không mặc nhiên có quyền sửa số dư, thay quyền hay đảo giao dịch.
+If automated responses are used, clearly define service permissions, active policy, and how to pause or revoke. A detector with read/observation permissions does not implicitly hold authority to alter balances, change roles, or reverse transactions.
 
-### 10.3. Chống lặp cho cảnh báo và hành động
+### 10.3. Deduplicating alerts and actions
 
-Một danh tính cảnh báo logic có thể gồm:
+A logical alert identity may consist of:
 
 ```text
 detectorVersion + tenantId + patternType
 + subjectKey + windowStart + windowEnd
 ```
 
-Đây là ví dụ cho bộ dò theo cửa sổ. Với mẫu đồ thị hoặc chuỗi dài, cần danh tính phù hợp hơn. Những cửa sổ chồng lấn cũng có thể được liên kết vào một hồ sơ chung để giảm trùng lặp cho người xử lý.
+This is an example for a windowed detector. Graph patterns or long sequences require a suitable identity. Overlapping windows can also be linked into a single case to reduce duplicate work for handlers.
 
-Một thay đổi bằng chứng không nhất thiết tạo một thông báo mới. Cần chính sách cho thông báo ban đầu, tăng mức nghiêm trọng và cập nhật quan trọng. Mỗi ý định thông báo có khóa ổn định để retry không gửi lại tùy ý.
+An evidence update does not necessarily trigger a new notification. Define policies for initial notifications, severity escalations, and material updates. Each notification intent uses a stable key so retries do not re-send arbitrarily.
 
-Hành động phản ứng cũng có danh tính riêng, ràng buộc với:
+Response actions also carry their own identity, bound to:
 
 ```text
 responseIntentId
-alertId và evidenceRevision liên quan
-tenantId và targetScope
+alertId and related evidenceRevision
+tenantId and targetScope
 actionType
 policyVersion
 targetPreconditions
 expiresAt
 ```
 
-Dịch vụ thực thi kiểm tra quyền, phạm vi, trạng thái hiện tại và receipt của hành động. Tái xử lý cảnh báo không được tự tạo một lần khóa, mở khóa hoặc điều chỉnh tài chính khác.
+The execution service checks permissions, scope, current state, and the action receipt. Reprocessing an alert must not automatically trigger another lock, unlock, or financial adjustment.
 
-Nếu cần bù trừ tài chính, phải tạo yêu cầu qua nghiệp vụ được cấp quyền, với phê duyệt và idempotency riêng. Không để callback “đã phát hiện bất thường” trực tiếp sửa tiền.
+If financial compensation is needed, create a request through an authorized business workflow with separate approval and idempotency. Do not let an "anomaly detected" callback directly adjust funds.
 
-### 10.4. Cảnh báo đến sau không sửa lịch sử quyết định
+### 10.4. Late alerts do not rewrite decision history
 
-Một bộ dò bất đồng bộ có thể nhận diện mẫu sau khi một số giao dịch đã được thực hiện. Khi đó, không thể hứa nó đã ngăn mọi giao dịch trong mẫu.
+An asynchronous detector may identify a pattern after some transactions have already executed. In that case, it cannot promise to have prevented every transaction in the pattern.
 
-Cần phân biệt phát hiện phục vụ điều tra với kiểm tra trực tiếp trước cam kết. Nếu một yêu cầu bắt buộc phải được đánh giá trước thực thi, đường nghiệp vụ cần cổng quyết định và phản ứng timeout rõ ràng, thay vì chỉ phát sự kiện rồi cho qua.
+Distinguish detection for investigation from synchronous pre-commit checks. If a request must be evaluated before execution, the business path needs an explicit decision gate and timeout policy rather than firing an event and proceeding unconditionally.
 
-## 11. Điều tra ví dụ 18 yêu cầu theo thứ tự bằng chứng
+## 11. Investigating the 18-request example in order of evidence
 
-### Bước 1: Xác nhận đơn vị và độ đầy đủ
+### Step 1: Verify units and completeness
 
-Đối chiếu 18 request ID khác nhau, loại sự kiện, actor, tenant và thời gian. Kiểm tra chúng có phải retry, phát lại hay dữ liệu backfill không.
+Cross-check the 18 distinct request IDs, event types, actor, tenant, and timestamps. Verify whether they are retries, replays, or backfill data.
 
-Nếu chỉ có một ý định được phát nhiều lần, sửa đặc trưng và cập nhật cảnh báo. Lịch sử sửa cần chỉ rõ nguyên nhân, tránh giữ nhãn lạm dụng sai cho khách hàng hoặc nhân viên.
+If there was only one intent emitted multiple times, fix the feature and update the alert. Revision history should clearly note the cause to avoid leaving false abuse labels on customers or staff.
 
-### Bước 2: Xem khả năng hợp lệ theo ngữ cảnh
+### Step 2: Check legitimate contextual explanations
 
-Đối chiếu lịch xử lý tồn đọng, phân công, hồ sơ sự cố thanh toán, chiến dịch và mức hoạt động thường thấy. Thông tin giải thích phải có nguồn được kiểm chứng; câu “tôi đang chạy batch” của người bị điều tra chưa tự đủ để đóng hồ sơ.
+Check backlog schedules, task assignments, payment incident records, campaigns, and typical activity levels. Explanatory information must come from verifiable sources; a statement like "I was running a batch" from the person under investigation is not sufficient to close the case.
 
-Nếu có batch được cấp, vẫn kiểm tra đúng phạm vi, từng khoản, người duyệt và tổng hạn mức. Hoạt động theo lô không phải quyền bỏ qua quy tắc.
+If an authorized batch exists, still verify exact scope, individual items, approver, and cumulative limits. Batch operations are not permission to bypass rules.
 
-### Bước 3: Kiểm tra mẫu kết hợp
+### Step 3: Inspect combined patterns
 
-Trong ví dụ, 18 khoản đều bằng 990.000 VND có tổng giá trị đề xuất 17.820.000 VND. Cần ghi đúng đó là tổng đề xuất; chưa thể nói đây là thiệt hại hay tiền đã chuyển.
+In the example, 18 amounts of 990,000 VND total 17,820,000 VND in proposed value. Label that accurately as proposed total; do not yet claim it as loss or funds moved.
 
-Xem các đơn có giá gốc tương ứng không, có chung căn cứ hoàn, ai tạo và duyệt, phương tiện liên quan là gì, có quan hệ hợp lệ nào giải thích tập trung không.
+Check whether the orders have corresponding original prices, share the same refund basis, who created and approved them, what instruments are involved, and whether any legitimate relationship explains the concentration.
 
-### Bước 4: Kiểm tra trạng thái thật trước phản ứng
+### Step 4: Check actual state before responding
 
-Phân loại các yêu cầu còn chờ, đã giữ chỗ, đã được nhà cung cấp nhận, đã hoàn tất hoặc đang không xác định.
+Classify requests as pending, reserved, accepted by provider, settled, or unknown.
 
-Có thể giữ các yêu cầu chưa cam kết theo quyền và chính sách. Với lệnh đã bàn giao, cần cơ chế hủy hoặc đối soát thực tế; không đổi trạng thái nội bộ thành “đã hủy” rồi khẳng định tiền không thể chuyển.
+Uncommitted requests may be held according to authorization and policy. For dispatched orders, real cancellation or reconciliation mechanisms are needed; do not flip an internal status to "cancelled" and claim funds cannot move.
 
-### Bước 5: Ghi kết quả và cải thiện quy tắc
+### Step 5: Record conclusions and improve rules
 
-Kết quả có thể là hành vi hợp lệ, lỗi dữ liệu, lỗi kiểm soát nghiệp vụ hoặc lạm dụng có bằng chứng. Lưu nguồn kết luận, người xác nhận và những giới hạn chưa giải quyết.
+Outcomes may be legitimate behavior, data bug, business control bug, or evidenced abuse. Record the source of the conclusion, the confirming party, and unresolved limitations.
 
-Nếu phát hiện lỗi bỏ bước phê duyệt, cần sửa cổng nghiệp vụ. Chỉ nâng điểm cảnh báo cho hành vi đó không khắc phục được đường vòng.
+If an approval-tier bypass bug is discovered, fix the business gate. Raising the anomaly score for that behavior does not fix the bypass.
 
-## 12. Đánh giá hiệu quả và vận hành bộ dò
+## 12. Measuring effectiveness and operating the detector
 
-Nên theo dõi nhiều lớp:
+Track multiple layers:
 
-| Nhóm | Ví dụ chỉ số | Điều cần ghi kèm |
+| Group | Example metrics | Context to include |
 | --- | --- | --- |
-| Chất lượng dữ liệu | Tỷ lệ trùng, thiếu, sai schema, độ trễ | Nguồn, tenant, thời gian gián đoạn |
-| Mức hỗ trợ | Tỷ lệ chủ thể có đường cơ sở đủ dùng | Nhóm tham chiếu và phiên bản |
-| Phát hiện | Số mẫu, mức bao phủ tình huống đã biết, độ trễ | Phiên bản bộ dò, cửa sổ, điều kiện đủ mẫu |
-| Cảnh báo | Số hồ sơ trên 1.000 ý định nghiệp vụ mới | Cách gộp cảnh báo và mẫu số |
-| Xử lý | Thời gian review, số cảnh báo trùng, hồ sơ tồn | Năng lực và quyền của nhóm xử lý |
-| Kết quả | Kết luận có bằng chứng, cảnh báo nhầm, ảnh hưởng hợp lệ | Độ trễ và nguồn của kết luận |
-| Thực thi phản ứng | Hành động lặp, sai phạm vi, kết quả không xác định | Danh tính ý định và bằng chứng thực thi |
+| Data quality | Duplicate, missing, schema error, and lag rates | Source, tenant, outage duration |
+| Support | Share of entities with usable baselines | Reference group and version |
+| Detection | Pattern count, coverage of known scenarios, latency | Detector version, window, minimum-sample conditions |
+| Alerts | Cases per 1,000 new business intents | Alert grouping method and denominator |
+| Handling | Review time, duplicate alerts, case backlog | Handler capacity and permissions |
+| Outcomes | Evidenced findings, false alerts, legitimate user friction | Label lag and conclusion source |
+| Response execution | Duplicate actions, wrong scope, unknown outcomes | Intent identity and execution evidence |
 
-Độ trễ có thể tính từ lúc mẫu đủ điều kiện theo dữ liệu nghiệp vụ đến lúc cảnh báo được tạo. Cần nêu rõ định nghĩa và xem riêng thời gian chậm của nguồn dữ liệu với thời gian xử lý của bộ dò.
+Latency can be measured from when the pattern qualifies in business data to when the alert is created. State the definition clearly and track data-source lag separately from detector processing time.
 
-Precision trên các cảnh báo đã được điều tra có thể không đại diện cho tất cả cảnh báo nếu đội chỉ chọn các hồ sơ nặng nhất. Cảnh báo chưa có kết luận cũng không tự là sai dương. Cần phân biệt kết quả tạm thời, chưa rõ và đã xác nhận.
+Precision computed only on investigated alerts may not represent all alerts if the team only picks the most severe cases. Unresolved alerts are also not automatically false positives. Distinguish tentative, unknown, and confirmed results.
 
-Thử phiên bản mới trên dữ liệu có ngữ cảnh và phát lại có kiểm soát. Kiểm tra cả mùa cao điểm, dữ liệu thưa, gián đoạn nguồn và lịch sử tấn công, không chỉ một tập có vài điểm cực đoan dễ nhận diện.
+Test new versions on contextualized data and controlled replays. Test peak seasons, sparse data, source outages, and attack histories—not just a dataset with a few obvious extreme points.
 
-Một phiên bản tốt hơn cần được đánh giá cả chất lượng phát hiện và ảnh hưởng vận hành. Giảm cảnh báo bằng cách bỏ qua nguồn đang lỗi có thể làm số liệu đẹp hơn nhưng giảm khả năng quan sát.
+A better version must be evaluated on both detection quality and operational impact. Reducing alerts by ignoring failing data sources can make metrics look better while degrading visibility.
 
-## 13. Ma trận kiểm thử tình huống tấn công logic
+## 13. Logic attack test matrix
 
-| Tình huống | Dữ liệu thử | Kết quả mong đợi |
+| Scenario | Test data | Expected outcome |
 | --- | --- | --- |
-| Giao lại cùng event | Cùng ID được nhận nhiều lần | Không tăng đặc trưng hoặc thông báo lặp |
-| Cùng thay đổi, ID mới | Hai event ID cho cùng thay đổi nghiệp vụ | Loại trùng theo hợp đồng loại sự kiện |
-| Cùng ID, payload khác | Số tiền hoặc đối tượng bị đổi | Phát hiện xung đột, không âm thầm ghi đè |
-| Retry HTTP | Nhiều lần gọi cùng ý định | Bộ đếm ý định không tăng như nhiều giao dịch mới |
-| Nhiều ý định thật | Actor tạo nhiều request ID khác nhau | Không loại nhầm thành retry |
-| Sự kiện khác giai đoạn | Created, approved và settled của cùng khoản | Không cộng thành ba khoản tiền đã hoàn |
-| Ranh giới cửa sổ | Hoạt động dồn trước và sau mốc cố định | Bộ dò nhiều cửa sổ thể hiện được phạm vi thiết kế |
-| Sự kiện đến muộn | Bổ sung dữ liệu cho cửa sổ đã có cảnh báo | Cập nhật bằng chứng có revision; không tạo hành động tùy ý |
-| Sai thứ tự | Settled đến trước sự kiện trước đó trong pipeline | Không kết luận bỏ bước chỉ từ thứ tự nhận |
-| Hoạt động chậm | Phân tán qua nhiều giờ | Bộ dò cửa sổ dài hoặc quan hệ được đánh giá riêng |
-| Chia nhỏ giá trị | Nhiều khoản sát ngưỡng | Tạo tín hiệu; giới hạn cộng dồn bắt buộc vẫn được backend giữ |
-| Cùng IP hợp lệ | Nhiều tài khoản qua mạng doanh nghiệp | Không coi quan hệ đó là chứng minh cùng người |
-| Instrument rỗng | Nhiều event thiếu tham chiếu phương tiện | Không gộp thành một đích chung giả |
-| Sai tenant | Producer hoặc người xem dùng ID tenant khác | Chặn theo quyền, không lộ bằng chứng |
-| Khác tiền tệ | Giá trị số giống nhau ở nhiều đồng tiền | Không tổng hợp hoặc so trực tiếp sai đơn vị |
-| MAD bằng 0 | Lịch sử không đổi hoặc toàn 0 | Trả trạng thái hoặc fallback đã định nghĩa, không điểm vô hạn |
-| Ít lịch sử | Tài khoản hoặc nhóm mới | Dùng tầng tham chiếu phù hợp, không giả vờ có đường cơ sở mạnh |
-| Khuyến mại hợp lệ | Tăng giao dịch có lịch và phạm vi xác nhận | Đánh giá đúng ngữ cảnh, vẫn giữ bất biến |
-| Tấn công kéo dài | Mẫu lệch lặp trong thời gian cập nhật baseline | Kiểm tra việc đường cơ sở bị kéo theo và cơ chế phát hiện |
-| Replay lịch sử | Chạy lại bộ dò trên sự kiện cũ | Tách namespace, không phát lại tác động trực tiếp |
-| Lỗi giữa inbox và feature | Dừng xử lý tại các điểm commit | Không mất lần cập nhật hoặc tăng bộ đếm hai lần |
-| Cảnh báo phát lại | Cùng hồ sơ được xử lý lại | Không thực thi lại cùng response intent |
-| Quyền phản ứng bị thu hồi | Hành động đang chờ mất điều kiện thực thi | Dừng theo chính sách, có audit |
-| Cardinality tăng mạnh | Nhiều đối tượng hoặc cạnh mới | Bảo vệ tài nguyên, báo trạng thái suy giảm đúng nghĩa |
+| Redelivered event | Same ID received multiple times | Does not inflate features or duplicate notifications |
+| Same change, new ID | Two event IDs for the same business change | Deduplicated per event type contract |
+| Same ID, different payload | Amount or object altered | Conflict detected, not silently overwritten |
+| HTTP retry | Multiple calls for the same intent | Intent counter does not rise like multiple new transactions |
+| Multiple real intents | Actor creates multiple distinct request IDs | Not erroneously deduplicated as retries |
+| Different lifecycle stages | Created, approved, and settled for same refund | Not summed as three refunded amounts |
+| Window boundary | Activity clustered just before and after fixed boundary | Multi-window detector reflects designed coverage |
+| Late-arriving event | Adds data to a window that already has an alert | Updates evidence with revision; no arbitrary actions |
+| Out-of-order events | Settled arrives before earlier event in pipeline | Does not infer skipped steps from arrival order alone |
+| Slow activity | Spread across many hours | Long-window or relational detector evaluated separately |
+| Value splitting | Multiple amounts just below threshold | Generates signal; mandatory cumulative limit still enforced by backend |
+| Legitimate shared IP | Multiple accounts via corporate network | Does not treat relationship as proof of single person |
+| Null instrument | Multiple events missing instrument reference | Not merged into a fake shared target |
+| Wrong tenant | Producer or viewer uses another tenant ID | Blocked by authorization, no evidence leaked |
+| Different currencies | Same numeric values in different currencies | Not aggregated or compared directly across units |
+| MAD equals 0 | Constant or all-zero history | Returns defined status or fallback, not infinite score |
+| Sparse history | New account or group | Uses appropriate reference tier, does not pretend strong baseline |
+| Legitimate promotion | Confirmed scheduled and scoped transaction surge | Evaluated in context while keeping invariants intact |
+| Prolonged attack | Repeated deviation across baseline update period | Tests baseline pull-along and detection mechanism |
+| Historical replay | Re-run detector on old events | Isolated namespace, does not replay live side effects |
+| Failure between inbox and feature | Stop processing at commit points | No lost updates or double-counted increments |
+| Alert replay | Same case reprocessed | Does not re-execute the same response intent |
+| Response permission revoked | Pending action loses execution eligibility | Stopped per policy with audit |
+| Cardinality spike | Many new objects or edges | Protects resources, reports degraded state accurately |
 
-Kiểm thử cạnh tranh cần có các tiến trình cùng cập nhật một khóa hoặc cùng thực thi một ý định phản ứng. Kiểm thử nối tiếp chỉ đủ cho một phần bài toán retry.
+Concurrency tests must have processes concurrently updating the same key or executing the same response intent. Serial tests only cover part of the retry problem.
 
-Đối với các quy tắc tiền hoặc quyền, kiểm tra cả tác động cuối cùng: không vượt hạn mức, không chạm nhầm đối tượng và không tạo execution trùng. Một cảnh báo xuất hiện đúng không chứng minh nghiệp vụ đã an toàn.
+For monetary or authorization rules, verify the final state as well: limits not exceeded, wrong objects untouched, and no duplicate executions created. An accurate alert does not prove the business logic is safe.
 
-## 14. Điểm cần giữ khi triển khai
+## 14. Key takeaways for implementation
 
-Mẫu giao dịch bất thường được tạo từ sự kết hợp giữa dữ liệu đúng nghĩa, phép so sánh đúng nhóm và quan hệ đúng ngữ cảnh. Giá trị hiếm, tần suất cao hoặc đồ thị tập trung là những dấu hiệu để xem xét; cần bằng chứng bổ sung trước khi kết luận bản chất hành vi.
+Anomalous transaction patterns are built from semantically accurate data, peer-appropriate comparisons, and context-aware relationships. Rare values, high frequency, or concentrated graphs are signals to investigate; corroborating evidence is required before concluding the nature of the behavior.
 
-Thiết kế đáng tin cần giữ được nguồn sự kiện, đơn vị đếm, phiên bản đường cơ sở và lịch sử cảnh báo. Phản ứng đi qua quyền theo đối tượng, trạng thái hợp lệ và danh tính ý định chống lặp. Các bất biến nghiệp vụ vẫn được cưỡng chế ngay tại đường transaction, giúp hệ thống an toàn cả khi bộ dò chậm, dữ liệu thiếu hoặc một mẫu chưa từng xuất hiện.
+A reliable design preserves event provenance, counting units, baseline versions, and alert history. Responses go through object-level authorization, valid state transitions, and idempotent intent identities. Business invariants remain enforced directly on the transaction path, keeping the system safe even when detectors lag, data is missing, or a novel pattern appears.

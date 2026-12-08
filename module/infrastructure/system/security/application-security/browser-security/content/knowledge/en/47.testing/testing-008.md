@@ -1,25 +1,25 @@
-# Kiểm thử HTTP security headers
+# Testing HTTP security headers
 
-HTTP security headers là các header trong response giúp trình duyệt áp dụng chính sách bảo vệ cho trang và tài nguyên web. Chúng có thể giới hạn nguồn script, ngăn trang bị nhúng trái phép, kiểm soát referrer, buộc kết nối HTTPS, hạn chế quyền truy cập phần cứng và xác định cách trình duyệt xử lý kiểu nội dung hoặc tài nguyên cross-origin.
+HTTP security headers are response headers that instruct browsers to enforce protective policies for web pages and resources. They can restrict script sources, prevent unauthorized page framing, control referrers, enforce HTTPS connections, limit hardware feature access, and determine how browsers process content types or cross-origin resources.
 
-Kiểm thử header là bước xác minh cấu hình bảo mật đã thực sự tới trình duyệt và được áp dụng trên đúng response. Một header xuất hiện trong cấu hình ứng dụng chưa chứng minh nó được gửi qua CDN, reverse proxy hoặc gateway. Tương tự, nhìn thấy header trên trang chủ chưa đảm bảo các route đăng nhập, API, trang lỗi, file tải xuống và response redirect đều có chính sách phù hợp.
+Header testing verifies that security configurations actually reach the browser and apply to the right responses. Seeing a header in application config does not prove it is delivered through a CDN, reverse proxy, or gateway. Likewise, seeing headers on the homepage does not guarantee login routes, APIs, error pages, file downloads, and redirect responses carry proper policies.
 
-Trong module bảo mật trình duyệt, kiểm thử header kết nối các cơ chế như CSP, Trusted Types, HSTS, Same-Origin Policy, CORS, CORP/COEP, cookie và clickjacking với hành vi thực tế của trình duyệt. Mục tiêu là kiểm tra chính sách theo yêu cầu sản phẩm, phát hiện cấu hình thiếu hoặc mâu thuẫn và xác minh rằng thay đổi triển khai không làm suy yếu ranh giới bảo mật.
+In the browser security module, header testing connects mechanisms such as CSP, Trusted Types, HSTS, Same-Origin Policy, CORS, CORP/COEP, cookies, and clickjacking to actual browser behavior. The goal is verifying policies against product requirements, catching missing or conflicting configurations, and ensuring deployment changes do not weaken security boundaries.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Lập ma trận header theo loại response và yêu cầu bảo mật.
-- Kiểm tra response headers bằng DevTools, `curl` và test tự động.
-- Đánh giá CSP, HSTS, `X-Content-Type-Options`, `frame-ancestors`, `Referrer-Policy` và `Permissions-Policy`.
-- Kiểm tra các header cross-origin như COOP, COEP, CORP và CORS khi kiến trúc cần chúng.
-- Xác minh cookie, cache, redirect, response lỗi và tài nguyên tĩnh theo đúng ngữ cảnh.
-- Đưa kiểm thử header vào CI/CD và kiểm tra lại sau khi triển khai.
+- Build a header matrix by response type and security requirement.
+- Inspect response headers using DevTools, `curl`, and automated tests.
+- Evaluate CSP, HSTS, `X-Content-Type-Options`, `frame-ancestors`, `Referrer-Policy`, and `Permissions-Policy`.
+- Test cross-origin headers such as COOP, COEP, CORP, and CORS when architecture requires them.
+- Verify cookies, caching, redirects, error responses, and static resources in proper context.
+- Integrate header tests into CI/CD and re-verify after deployment.
 
-## 1. Phạm vi và nguyên tắc kiểm thử
+## 1. Scope and testing principles
 
-### 1.1. Kiểm tra response headers
+### 1.1. Inspecting response headers
 
-HTTP request có request headers và response headers. Khi kiểm thử security headers, trọng tâm thường là response headers do máy chủ hoặc thành phần trung gian gửi về. Ví dụ:
+HTTP requests carry request headers and response headers. When testing security headers, the focus is normally response headers returned by servers or intermediaries. Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -30,274 +30,274 @@ Referrer-Policy: strict-origin-when-cross-origin
 Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
 ```
 
-Các giá trị trên chỉ minh họa một baseline. Chính sách thực tế phải phù hợp với cách ứng dụng tải script, nhúng frame, gọi API, chia sẻ tài nguyên và phục vụ nội dung. Không sao chép nguyên mẫu vào production khi chưa đánh giá tương thích.
+The values above illustrate one baseline. Real policies must align with how the application loads scripts, embeds frames, calls APIs, shares resources, and serves content. Never copy samples verbatim into production without evaluating compatibility.
 
-### 1.2. Kiểm thử theo response, không chỉ theo domain
+### 1.2. Test by response, not only by domain
 
-Một website có nhiều loại response và nhiều đường đi. Hãy xác định phạm vi trước khi viết test:
+A website produces many response types and paths. Define scope before writing tests:
 
-| Loại response | Ví dụ | Điều cần xác minh |
+| Response type | Examples | What to verify |
 |---|---|---|
-| HTML document | Trang chủ, đăng nhập, hồ sơ, trang quản trị | CSP, HSTS, frame protection, Referrer-Policy, Permissions-Policy |
-| API JSON | `/api/profile`, `/api/orders` | CORS nếu cross-origin, cache policy, Content-Type, header chống sniffing khi phù hợp |
-| Redirect | HTTP sang HTTPS, route cũ sang route mới, login redirect | Đích đến, status, header áp dụng trên response redirect và response cuối |
-| Trang lỗi | `401`, `403`, `404`, `429`, `500` | Không rò dữ liệu; header bảo vệ cần thiết vẫn được gửi |
-| Tài nguyên tĩnh | JS, CSS, font, ảnh | MIME chính xác, `nosniff`, cache policy, CORS nếu được chia sẻ |
-| Download | PDF, CSV, file do người dùng tải | Content-Type, Content-Disposition, cache và chính sách mở nội dung |
+| HTML document | Homepage, login, profile, admin pages | CSP, HSTS, frame protection, `Referrer-Policy`, `Permissions-Policy` |
+| JSON API | `/api/profile`, `/api/orders` | CORS if cross-origin, cache policy, `Content-Type`, anti-sniffing header where appropriate |
+| Redirect | HTTP to HTTPS, legacy route to new route, login redirect | Destination, status, headers applied on redirect response and final response |
+| Error pages | `401`, `403`, `404`, `429`, `500` | No data leaks; required protective headers still sent |
+| Static resources | JS, CSS, fonts, images | Accurate MIME, `nosniff`, cache policy, CORS if shared |
+| Downloads | PDF, CSV, user-downloaded files | `Content-Type`, `Content-Disposition`, cache, and content-opening policy |
 
-Header có thể được thêm ở ứng dụng, web server, CDN, WAF hoặc reverse proxy. Cần kiểm tra response cuối cùng mà trình duyệt nhận được vì nhiều lớp có thể thêm, xóa hoặc ghi đè header.
+Headers may be added at the application, web server, CDN, WAF, or reverse proxy. Inspect the final response received by the browser because multiple layers can add, strip, or overwrite headers.
 
-### 1.3. Xây dựng baseline có căn cứ
+### 1.3. Establish an evidence-based baseline
 
-Trước khi kiểm tra, lập bảng yêu cầu ghi rõ:
+Before testing, build a requirements table specifying:
 
-- Route hoặc nhóm route cần kiểm tra.
-- Loại response dự kiến và trạng thái HTTP hợp lệ.
-- Header bắt buộc, giá trị hoặc directive cần có.
-- Ngoại lệ có lý do, chủ sở hữu và thời hạn xem xét.
-- Môi trường áp dụng: local, staging hay production.
+- Routes or route groups to test.
+- Expected response types and valid HTTP statuses.
+- Required headers and expected values or directives.
+- Approved exceptions with rationale, owner, and review date.
+- Target environment: local, staging, or production.
 
-Không phải mọi header đều cần xuất hiện trên mọi response. Ví dụ, HSTS chỉ có ý nghĩa khi được gửi qua HTTPS; CSP của một HTML document có thể khác chính sách dành cho JSON API; `Access-Control-Allow-Origin` chỉ cần khi tài nguyên được chia sẻ cross-origin. Test phải phản ánh thiết kế, không chỉ tìm kiếm một danh sách header cố định.
+Not every header belongs on every response. For instance, HSTS applies only over HTTPS; an HTML document's CSP differs from policies for JSON APIs; `Access-Control-Allow-Origin` is needed only when resources are shared cross-origin. Tests must reflect design rather than blindly checking a fixed header list.
 
-## 2. Quy trình kiểm thử tổng quát
+## 2. General testing workflow
 
 ```mermaid
 flowchart TD
-    A[Chọn route và loại response] --> B[Định nghĩa baseline]
-    B --> C[Thu thập response thực tế]
-    C --> D[Kiểm tra header và giá trị]
-    D --> E{Đạt yêu cầu?}
-    E -- Có --> F[Chạy regression và kiểm tra browser]
-    E -- Không --> G[Phân loại thiếu / sai / xung đột]
-    G --> H[Sửa tại lớp cấu hình phù hợp]
+    A[Select route and response type] --> B[Define baseline]
+    B --> C[Collect actual response]
+    C --> D[Check headers and values]
+    D --> E{Meets requirements?}
+    E -- Yes --> F[Run regressions and browser tests]
+    E -- No --> G[Classify missing / invalid / conflicting]
+    G --> H[Fix at appropriate config layer]
     H --> C
-    F --> I[Đưa vào CI và kiểm tra sau deploy]
+    F --> I[Add to CI and verify post-deploy]
 ```
 
-Thực hiện theo trình tự sau:
+Follow this sequence:
 
-1. Chọn route và thao tác đại diện, bao gồm trang công khai, trang yêu cầu đăng nhập và trang có nội dung nhúng.
-2. Ghi lại response mong đợi và chính sách áp dụng cho route đó.
-3. Thu thập response headers bằng Network panel hoặc công cụ dòng lệnh.
-4. Kiểm tra cả sự hiện diện, cú pháp và ý nghĩa của giá trị.
-5. Kiểm tra redirect, response lỗi, cache và các host phụ liên quan.
-6. Chạy test tự động và kiểm thử hành vi trên trình duyệt.
-7. Sửa cấu hình tại đúng lớp tạo response, sau đó chạy lại toàn bộ kiểm tra liên quan.
-8. Lặp lại trên môi trường sau triển khai để phát hiện khác biệt do CDN, proxy hoặc cấu hình production.
+1. Select representative routes and actions, including public pages, authenticated pages, and pages with embedded content.
+2. Document expected responses and policies for each route.
+3. Collect response headers using the Network panel or CLI tools.
+4. Check presence, syntax, and semantic meaning of values.
+5. Check redirects, error responses, caches, and related secondary hosts.
+6. Run automated tests and browser behavioral tests.
+7. Fix configuration at the right response-generating layer, then re-run all related checks.
+8. Repeat on the post-deploy environment to catch discrepancies from CDNs, proxies, or production config.
 
-## 3. Thu thập header bằng DevTools
+## 3. Collecting headers with DevTools
 
-Mở trang cần kiểm tra, mở DevTools và chọn **Network**. Bật **Preserve log** nếu cần quan sát redirect, sau đó tải lại trang. Chọn request loại **document** để xem header của HTML document.
+Open the target page, open DevTools, and select **Network**. Enable **Preserve log** if redirects must be observed, then reload the page. Select the **document** request to inspect the HTML document's headers.
 
-Trong tab **Headers**, tập trung vào:
+In the **Headers** tab, focus on:
 
 - **General**: Request URL, Request Method, Status Code.
-- **Response Headers**: header thực tế trình duyệt nhận được.
-- **Request Headers**: Origin, Cookie, Referer và các header đầu vào có liên quan.
+- **Response Headers**: actual headers received by the browser.
+- **Request Headers**: `Origin`, `Cookie`, `Referer`, and relevant input headers.
 
-Kiểm tra từng request document, không chỉ request đầu tiên. Nếu trang chuyển từ HTTP sang HTTPS, hãy đọc cả response redirect lẫn response HTTPS cuối cùng. Nếu HTML tải qua CDN nhưng API dùng host khác, kiểm tra API và tài nguyên ở host đó riêng.
+Inspect every document request, not just the first one. If the page redirects from HTTP to HTTPS, read both the redirect response and the final HTTPS response. If HTML loads via a CDN while APIs use another host, inspect APIs and assets on that host separately.
 
-Một số điểm cần chú ý:
+Points to note:
 
-- Header có thể được trình duyệt hiển thị với cách viết chữ hoa/thường khác nhau; tên field HTTP không phân biệt hoa thường.
-- Một header có thể xuất hiện nhiều lần. Với CSP, nhiều policy được áp dụng đồng thời và mỗi policy bổ sung ràng buộc; không giả định các giá trị sẽ được hợp nhất thành một policy rộng hơn.
-- Nếu DevTools hiển thị header từ memory cache, disk cache hoặc Service Worker, hãy xác định response đang quan sát đến từ đâu.
-- Với cookie, dùng tab **Cookies** để xem lý do cookie được gửi hoặc bị loại trừ. `Set-Cookie` không được JavaScript đọc qua `response.headers` trong browser.
+- Browsers may display header names with varying letter casing; HTTP field names are case-insensitive.
+- A header may appear multiple times. For CSP, multiple policies apply simultaneously and each adds constraints; do not assume values merge into a broader policy.
+- If DevTools shows headers from memory cache, disk cache, or a Service Worker, identify where the observed response originated.
+- For cookies, use the **Cookies** tab to see why a cookie was sent or excluded. `Set-Cookie` cannot be read by JavaScript via `response.headers` in the browser.
 
-## 4. Thu thập header bằng curl
+## 4. Collecting headers with curl
 
-`curl` giúp xem status và response headers từ một máy cụ thể. Để gửi GET và chỉ in header, có thể dùng:
+`curl` displays status and response headers from a specific machine. To send a `GET` and print only headers:
 
 ```bash
 curl -sS -D - -o /dev/null https://app.example.test/
 ```
 
-Trên Windows PowerShell, gọi rõ `curl.exe` để tránh nhầm alias `curl`:
+On Windows PowerShell, call `curl.exe` explicitly to avoid the `curl` alias:
 
 ```powershell
 curl.exe -sS -D - -o NUL https://app.example.test/
 ```
 
-Để quan sát chuỗi redirect:
+To observe a redirect chain:
 
 ```bash
 curl -sS -L -D - -o /dev/null http://app.example.test/
 ```
 
-Với `-L`, curl đi theo redirect và in các khối response headers trên đường đi. Kiểm tra từng khối để xác định response nào đã gửi header. Nếu cần chỉ xem response đầu tiên, bỏ `-L`.
+With `-L`, `curl` follows redirects and prints header blocks along the way. Inspect each block to identify which response sent which headers. To inspect only the initial response, omit `-L`.
 
-Một số lưu ý khi dùng curl:
+Notes when using `curl`:
 
-- `-I` gửi HEAD; máy chủ có thể xử lý HEAD khác GET. Dùng GET với `-D - -o /dev/null` khi cần kiểm tra response của GET.
-- Curl không thực thi CSP, Same-Origin Policy, CORS, cookie policy hoặc Service Worker như trình duyệt.
-- Kết quả phụ thuộc DNS, proxy, trust store và mạng của máy chạy lệnh.
-- Không dùng `-k`/`--insecure` để bỏ qua xác minh TLS trong kiểm tra production; tùy chọn này làm mất bằng chứng về lỗi chứng chỉ.
-- Không đưa token, cookie hoặc URL ký số vào lệnh có thể lưu trong shell history.
+- `-I` sends `HEAD`; servers may handle `HEAD` differently from `GET`. Use `GET` with `-D - -o /dev/null` when testing `GET` responses.
+- `curl` does not enforce CSP, Same-Origin Policy, CORS, cookie policies, or Service Workers like browsers do.
+- Results depend on DNS, proxies, trust stores, and the machine's network.
+- Never use `-k`/`--insecure` to skip TLS verification during production checks; that option hides certificate error evidence.
+- Never pass tokens, cookies, or signed URLs into commands saved in shell history.
 
-## 5. Kiểm thử Content-Security-Policy
+## 5. Testing Content-Security-Policy
 
-CSP giới hạn nguồn tài nguyên và một số hành vi của document. Khi kiểm thử, hãy xác nhận policy được gửi bằng HTTP response header trên đúng HTML document và đang ở chế độ thực thi.
+CSP restricts resource sources and certain document behaviors. When testing, verify the policy is delivered via an HTTP response header on the right HTML document and is in enforcing mode.
 
-### 5.1. Kiểm tra header thực thi
+### 5.1. Checking enforcing headers
 
-Ví dụ policy:
+Example policy:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-r4nd0m'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; connect-src 'self' https://api.example.test
 ```
 
-Kiểm tra:
+Verify:
 
-- Có `Content-Security-Policy` đang thực thi, không chỉ `Content-Security-Policy-Report-Only`.
-- `object-src 'none'` nếu ứng dụng không cần plugin object.
-- `base-uri` được giới hạn để giảm nguy cơ thay đổi base URL ngoài ý muốn.
-- `frame-ancestors` phản ánh chính xác nơi được phép nhúng trang.
-- `script-src` dùng nonce hoặc hash khi cần inline script; nonce phải khó đoán và được tạo mới cho mỗi response.
-- `connect-src` chỉ cho phép các endpoint ứng dụng thực sự cần.
-- Không có `unsafe-eval` hoặc `unsafe-inline` nếu không có lý do tương thích được phê duyệt.
+- An enforcing `Content-Security-Policy` is present, not solely `Content-Security-Policy-Report-Only`.
+- `object-src 'none'` if the app does not need plugin objects.
+- `base-uri` is restricted to mitigate unintended base URL changes.
+- `frame-ancestors` accurately reflects where embedding is permitted.
+- `script-src` uses nonces or hashes when inline scripts are needed; nonces must be unpredictable and freshly generated per response.
+- `connect-src` allows only endpoints the application genuinely needs.
+- Neither `unsafe-eval` nor `unsafe-inline` is present without an approved compatibility rationale.
 
-Đừng chỉ kiểm tra chuỗi `default-src 'self'`. Directive cụ thể có thể mở rộng nguồn cho script, style, image, font, worker, frame hoặc kết nối. Cần đánh giá policy theo từng loại tài nguyên.
+Do not check solely for the string `default-src 'self'`. Specific directives can broaden sources for scripts, styles, images, fonts, workers, frames, or connections. Evaluate the policy per resource type.
 
-### 5.2. Phân biệt enforcing và Report-Only
+### 5.2. Distinguishing enforcing and Report-Only
 
-`Content-Security-Policy-Report-Only` chỉ báo cáo vi phạm, không chặn tài nguyên theo policy đó. Nó hữu ích khi triển khai thử nghiệm một policy mới. Khi kiểm thử production, phải xác nhận policy cần bảo vệ đã được gửi bằng `Content-Security-Policy`.
+`Content-Security-Policy-Report-Only` reports violations without blocking resources under that policy. It is useful when trialing a new policy. When testing production, confirm the protective policy is delivered via `Content-Security-Policy`.
 
-Có thể cùng lúc gửi policy thực thi và policy Report-Only. Hai header này có vai trò khác nhau; sự hiện diện của Report-Only không thay thế policy thực thi.
+An enforcing policy and a Report-Only policy can be sent simultaneously. These two headers serve distinct roles; the presence of Report-Only does not replace an enforcing policy.
 
-### 5.3. Kiểm tra nonce và hash
+### 5.3. Checking nonces and hashes
 
-Nếu `script-src` sử dụng nonce, kiểm tra nonce trong header khớp với thuộc tính `nonce` của script hợp lệ trong HTML, nonce được sinh mới cho từng response và không bị tái sử dụng qua cache theo cách làm lộ hoặc dùng lại nonce. Không kiểm tra nonce bằng một giá trị cố định trong test production; kiểm tra định dạng, sự hiện diện và quan hệ giữa header với HTML.
+If `script-src` uses nonces, confirm the header nonce matches the `nonce` attribute of legitimate scripts in the HTML, is regenerated per response, and is not reused across caches in ways that leak or repeat nonces. Never assert a static nonce value in production tests; check format, presence, and correlation between header and HTML.
 
-Với hash source, xác minh hash khớp chính xác nội dung script/style được cho phép. Thay đổi một ký tự trong inline script sẽ làm hash không còn khớp.
+For hash sources, confirm hashes match the exact allowed script/style contents. Changing one character in an inline script breaks the hash match.
 
-### 5.4. Kiểm tra hành vi CSP trên browser
+### 5.4. Testing CSP behavior in the browser
 
-Tạo test trên staging để xác nhận script từ origin không được phép bị chặn, script hợp lệ vẫn chạy và Console ghi nhận vi phạm mong đợi. Dùng dữ liệu thử nghiệm, không đưa payload khai thác vào production. Kiểm tra cả iframe, worker, WebSocket và API nếu ứng dụng sử dụng các loại tài nguyên này.
+Create staging tests confirming scripts from disallowed origins are blocked, legitimate scripts still execute, and Console logs expected violations. Use test data rather than placing exploit payloads into production. Test iframes, workers, WebSockets, and APIs as well if the app uses them.
 
-Trusted Types thường được bật qua CSP, ví dụ:
+Trusted Types are normally enabled via CSP, for example:
 
 ```http
 Content-Security-Policy: require-trusted-types-for 'script'; trusted-types app
 ```
 
-Header test có thể xác nhận directive này có mặt; kiểm thử thực thi cần thêm browser test chứng minh sink DOM nguy hiểm từ chối chuỗi không được chuyển qua Trusted Types policy hợp lệ.
+Header tests confirm this directive is present; enforcement testing requires additional browser tests proving dangerous DOM sinks reject strings not passed through a valid Trusted Types policy.
 
-## 6. Kiểm thử HSTS
+## 6. Testing HSTS
 
-HTTP Strict Transport Security yêu cầu trình duyệt dùng HTTPS cho host trong thời gian được chỉ định. Header mẫu:
+HTTP Strict Transport Security instructs browsers to use HTTPS for the host for a specified duration. Sample header:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-Kiểm tra:
+Verify:
 
-- Header được gửi trên response HTTPS.
-- `max-age` lớn hơn 0 và đáp ứng thời hạn baseline của tổ chức.
-- `includeSubDomains` chỉ bật khi mọi subdomain thuộc phạm vi đều hỗ trợ HTTPS ổn định.
-- `preload` chỉ dùng khi tổ chức đáp ứng điều kiện preload và có kế hoạch duy trì HTTPS cho toàn bộ phạm vi.
-- Không kỳ vọng trình duyệt chấp nhận HSTS từ response HTTP không an toàn.
+- The header is sent on HTTPS responses.
+- `max-age` is greater than 0 and meets the organization's baseline duration.
+- `includeSubDomains` is enabled only when every covered subdomain reliably supports HTTPS.
+- `preload` is used only when the organization satisfies preload criteria and plans to maintain HTTPS across the entire scope.
+- Never expect browsers to honor HSTS from insecure HTTP responses.
 
-`max-age=31536000` thường được dùng làm mốc một năm trong baseline nghiêm ngặt, nhưng cần đánh giá phạm vi domain trước khi áp dụng. Một subdomain cũ chỉ hỗ trợ HTTP có thể bị ảnh hưởng nếu bật `includeSubDomains` ở domain cha.
+`max-age=31536000` is commonly used as a one-year strict baseline, though domain scope must be evaluated before enabling. An older subdomain supporting only HTTP can be impacted if `includeSubDomains` is enabled on the parent domain.
 
-Để kiểm thử, truy cập endpoint qua HTTPS và đọc response header. Không chỉ kiểm tra redirect HTTP sang HTTPS: redirect là hành vi máy chủ, còn HSTS là chính sách trình duyệt ghi nhớ sau khi nhận header qua HTTPS. Khi cần kiểm tra hành vi ghi nhớ, dùng profile browser thử nghiệm sạch hoặc môi trường test riêng.
+To test, access endpoints over HTTPS and inspect response headers. Do not test only HTTP-to-HTTPS redirects: redirects are server behavior, whereas HSTS is a browser-remembered policy after receiving the header over HTTPS. When testing remembered behavior, use a clean test browser profile or isolated test environment.
 
-## 7. Kiểm thử MIME và X-Content-Type-Options
+## 7. Testing MIME and X-Content-Type-Options
 
-`X-Content-Type-Options: nosniff` yêu cầu trình duyệt không diễn giải một số response theo kiểu nội dung khác với MIME type được khai báo. Header này đặc biệt quan trọng khi phục vụ script và stylesheet.
+`X-Content-Type-Options: nosniff` instructs browsers not to interpret certain responses as a different content type than the declared MIME type. This header is especially important when serving scripts and stylesheets.
 
 ```http
 X-Content-Type-Options: nosniff
 Content-Type: text/javascript; charset=utf-8
 ```
 
-Kiểm tra:
+Verify:
 
-- Header `X-Content-Type-Options` có giá trị `nosniff`.
-- JavaScript được phục vụ với MIME JavaScript hợp lệ.
-- CSS được phục vụ với `text/css`.
-- JSON API trả `application/json` hoặc media type JSON phù hợp.
-- File download có Content-Type chính xác và Content-Disposition phù hợp.
-- Không để upload không tin cậy được phục vụ từ origin ứng dụng với MIME có thể thực thi.
+- `X-Content-Type-Options` has value `nosniff`.
+- JavaScript is served with a valid JavaScript MIME type.
+- CSS is served with `text/css`.
+- JSON APIs return `application/json` or an appropriate JSON media type.
+- File downloads have accurate `Content-Type` and appropriate `Content-Disposition`.
+- Untrusted uploads are never served from the application origin with executable MIME types.
 
-`nosniff` không thay thế kiểm tra nội dung upload, phân quyền hoặc cách ly origin. Với HTML, SVG và các định dạng có nội dung chủ động, cần đánh giá cách mở/nhúng và nguồn gốc file. Kiểm tra MIME trên response thực tế, kể cả sau khi đi qua CDN.
+`nosniff` does not replace upload content inspection, authorization, or origin isolation. For HTML, SVG, and formats with active content, evaluate how files are opened/embedded and their origin. Check MIME types on actual responses, including after passing through a CDN.
 
-## 8. Kiểm thử chống clickjacking
+## 8. Testing anti-clickjacking protections
 
-Clickjacking lợi dụng việc nhúng trang vào frame để đánh lừa người dùng tương tác. Hai cơ chế response phổ biến là CSP `frame-ancestors` và header cũ hơn `X-Frame-Options`.
+Clickjacking abuses page framing to trick users into interacting unintentionally. Two common response mechanisms are CSP `frame-ancestors` and the legacy `X-Frame-Options` header.
 
-Ví dụ không cho phép nhúng:
+Example disallowing framing:
 
 ```http
 Content-Security-Policy: frame-ancestors 'none'
 X-Frame-Options: DENY
 ```
 
-Nếu chỉ cho phép cùng origin:
+When allowing only the same origin:
 
 ```http
 Content-Security-Policy: frame-ancestors 'self'
 X-Frame-Options: SAMEORIGIN
 ```
 
-Kiểm tra:
+Verify:
 
-- `frame-ancestors` được gửi qua HTTP response header; khai báo trong thẻ `meta` không thay thế được directive này.
-- Danh sách ancestor khớp với nhu cầu sản phẩm, không dùng wildcard rộng không cần thiết.
-- `X-Frame-Options` không mâu thuẫn với chính sách tương thích.
-- Các route nhạy cảm, trang đăng nhập và trang quản trị đều có chính sách phù hợp.
+- `frame-ancestors` is sent via HTTP response headers; `<meta>` tags cannot replace this directive.
+- The ancestor list matches product needs without unnecessary broad wildcards.
+- `X-Frame-Options` does not conflict with compatibility policy.
+- Sensitive routes, login pages, and admin pages all carry appropriate policies.
 
-Trong trình duyệt hiện đại, CSP `frame-ancestors` có hiệu lực ưu tiên hơn X-Frame-Options khi cả hai được hỗ trợ. Test nên kiểm tra chính sách CSP thực tế, đồng thời duy trì X-Frame-Options nếu cần hỗ trợ trình duyệt cũ theo baseline.
+In modern browsers, CSP `frame-ancestors` takes precedence over `X-Frame-Options` when both are supported. Tests should verify the active CSP policy while retaining `X-Frame-Options` if older browsers require support per baseline.
 
-Kiểm thử hành vi bằng một trang thử nghiệm ở origin khác cố nhúng trang mục tiêu trong iframe. Xác nhận trình duyệt từ chối nhúng khi policy yêu cầu và không có ngoại lệ ngoài dự kiến. Không thực hiện trên trang giao dịch thật hoặc tài khoản thật.
+Test behavior using a cross-origin test page attempting to embed the target page in an iframe. Confirm the browser blocks embedding per policy with no unintended exceptions. Never run this against real transaction pages or real accounts.
 
-## 9. Kiểm thử Referrer-Policy
+## 9. Testing Referrer-Policy
 
-Referrer-Policy xác định mức thông tin URL được gửi trong header `Referer` khi điều hướng hoặc tải tài nguyên.
+`Referrer-Policy` determines how much URL information is sent in the `Referer` header during navigations or subresource fetches.
 
-Ví dụ baseline phổ biến:
+Common baseline example:
 
 ```http
 Referrer-Policy: strict-origin-when-cross-origin
 ```
 
-Một số giá trị hợp lệ gồm `no-referrer`, `same-origin`, `origin`, `strict-origin`, `origin-when-cross-origin`, `strict-origin-when-cross-origin` và `no-referrer-when-downgrade`. `unsafe-url` có thể làm lộ đường dẫn và query string đầy đủ, nên cần tránh trừ khi có yêu cầu rõ ràng.
+Valid values include `no-referrer`, `same-origin`, `origin`, `strict-origin`, `origin-when-cross-origin`, `strict-origin-when-cross-origin`, and `no-referrer-when-downgrade`. `unsafe-url` can leak full paths and query strings and should be avoided unless explicitly required.
 
-Kiểm thử bằng cách điều hướng từ trang thử nghiệm sang một endpoint do bạn kiểm soát và xem header `Referer` nhận được. Xác nhận:
+Test by navigating from a test page to an endpoint under your control and inspecting the received `Referer` header. Verify:
 
-- Cùng origin có mức thông tin phù hợp với yêu cầu.
-- Cross-origin chỉ nhận thông tin tối thiểu cần thiết.
-- Điều hướng từ HTTPS xuống HTTP không làm lộ URL nguồn đầy đủ.
-- Query string chứa dữ liệu nhạy cảm không bị gửi sang bên thứ ba.
+- Same-origin carries the level of detail required.
+- Cross-origin receives only minimal necessary information.
+- HTTPS-to-HTTP downgrades do not leak full source URLs.
+- Query strings containing sensitive data are not sent to third parties.
 
-Header response là policy mặc định cho document; ứng dụng cũng có thể đặt policy cụ thể cho một thẻ hoặc request. Hãy kiểm tra hành vi cuối cùng chứ không chỉ giá trị header.
+The response header sets the document's default policy; applications may also set per-element or per-request policies. Inspect final behavior rather than solely checking the header value.
 
-## 10. Kiểm thử Permissions-Policy
+## 10. Testing Permissions-Policy
 
-Permissions-Policy giới hạn việc document và frame sử dụng một số tính năng của trình duyệt như camera, microphone, geolocation, fullscreen, payment hoặc clipboard tùy tính năng được hỗ trợ.
+`Permissions-Policy` restricts documents and frames from using specific browser features such as camera, microphone, geolocation, fullscreen, payment, or clipboard depending on supported features.
 
-Ví dụ chỉ cho phép một số tính năng ở cùng origin:
+Example permitting only certain features on the same origin:
 
 ```http
 Permissions-Policy: camera=(), microphone=(), geolocation=(self), fullscreen=(self)
 ```
 
-Kiểm thử cần dựa trên tính năng ứng dụng thực sự dùng:
+Testing must reflect features the application actually uses:
 
-- Tắt các tính năng không cần thiết.
-- Giới hạn allowlist theo origin cần dùng.
-- Xác định chính sách áp dụng cho iframe và delegated permission.
-- Kiểm tra tính năng bị từ chối trong browser khi policy không cho phép.
+- Disable unneeded features.
+- Restrict allowlists to required origins.
+- Define policies for iframes and delegated permissions.
+- Verify features are denied in the browser when disallowed by policy.
 
-Không dùng một chuỗi policy mẫu cho mọi ứng dụng. Cú pháp và danh sách directive được trình duyệt hỗ trợ có thể thay đổi; kiểm tra tài liệu tương thích trước khi đưa directive mới vào baseline. Permissions-Policy cũng không thay thế prompt quyền của người dùng hoặc quyền hệ điều hành.
+Do not apply one template policy string across all apps. Browser-supported syntax and directive lists evolve; check compatibility documentation before adding new directives to baselines. `Permissions-Policy` also does not replace user permission prompts or OS permissions.
 
-## 11. Kiểm thử các header cross-origin
+## 11. Testing cross-origin headers
 
-Một số ứng dụng cần chia sẻ tài nguyên cross-origin hoặc bật cross-origin isolation. Các header này phải được kiểm tra cùng nhau theo kiến trúc, vì chúng có tác động tới khả năng nhúng tài nguyên và giao tiếp giữa cửa sổ.
+Some applications must share cross-origin resources or enable cross-origin isolation. These headers must be tested together per architecture because they affect resource embedding and cross-window communication.
 
 ### 11.1. CORS response headers
 
-Ví dụ cho phép một origin cụ thể đọc API:
+Example allowing a specific origin to read an API:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
@@ -307,20 +307,20 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-Kiểm thử:
+Test:
 
-- Origin được phép phải khớp chính xác scheme, host và port.
-- Origin không được phép không nhận response CORS mở rộng quyền.
-- Với credentials, không dùng `Access-Control-Allow-Origin: *`.
-- Preflight `OPTIONS` phải cho phép đúng method và request headers.
-- Response thực tế cũng phải có header CORS phù hợp.
-- Nếu phản hồi origin động, `Vary: Origin` phải được cấu hình để cache phân biệt origin.
+- Allowed origins match scheme, host, and port exactly.
+- Disallowed origins do not receive broadened CORS responses.
+- With credentials, never use `Access-Control-Allow-Origin: *`.
+- `OPTIONS` preflight permits only required methods and request headers.
+- Actual responses also include appropriate CORS headers.
+- When echoing dynamic origins, `Vary: Origin` is configured so caches distinguish origins.
 
-CORS không xác thực người dùng, không phân quyền tài nguyên và không tự chống CSRF. Test cần xác minh server vẫn kiểm tra danh tính, quyền và token chống CSRF cho các thao tác thay đổi trạng thái.
+CORS does not authenticate users, authorize resources, or prevent CSRF. Tests must verify the server still enforces identity, permissions, and anti-CSRF tokens on state-changing actions.
 
-### 11.2. COOP, COEP và CORP
+### 11.2. COOP, COEP, and CORP
 
-Các header thường gặp:
+Common headers:
 
 ```http
 Cross-Origin-Opener-Policy: same-origin
@@ -328,59 +328,59 @@ Cross-Origin-Embedder-Policy: require-corp
 Cross-Origin-Resource-Policy: same-origin
 ```
 
-- **COOP** kiểm soát việc document chia sẻ browsing context group với cửa sổ cross-origin và ảnh hưởng tới quan hệ `window.opener`.
-- **COEP** yêu cầu tài nguyên cross-origin được tải vào document đáp ứng điều kiện chia sẻ phù hợp.
-- **CORP** cho phép chủ tài nguyên giới hạn ngữ cảnh cross-origin được phép tải tài nguyên đó.
+- **COOP** controls whether a document shares a browsing context group with cross-origin windows and affects `window.opener` relationships.
+- **COEP** requires cross-origin resources loaded into a document to meet sharing conditions.
+- **CORP** lets resource owners restrict which cross-origin contexts may load that resource.
 
-Chỉ bật cấu hình nghiêm ngặt khi ứng dụng cần và đã chuẩn bị các tài nguyên bên thứ ba. Với cross-origin isolation, thường cần COOP `same-origin` cùng COEP `require-corp` hoặc chế độ phù hợp khác được trình duyệt hỗ trợ. Kiểm thử trong browser bằng `window.crossOriginIsolated` và xác minh các tài nguyên cần thiết vẫn tải được.
+Enable strict configurations only when the application needs them and third-party resources are prepared. Cross-origin isolation typically requires COOP `same-origin` alongside COEP `require-corp` or another browser-supported mode. Verify in the browser via `window.crossOriginIsolated` and confirm required resources still load.
 
-CORP thường đặt trên response của tài nguyên được chia sẻ, còn COEP và COOP thường áp dụng trên document. Không yêu cầu cùng một giá trị cho mọi route và mọi tài nguyên.
+CORP is typically placed on shared resource responses, whereas COEP and COOP apply to documents. Do not enforce identical values across every route and resource.
 
-## 12. Kiểm thử cookie và cache headers
+## 12. Testing cookie and cache headers
 
 ### 12.1. Set-Cookie
 
-Cookie phiên cần có thuộc tính phù hợp với mô hình xác thực. Ví dụ:
+Session cookies need attributes matching the authentication model. Example:
 
 ```http
 Set-Cookie: __Host-session=<opaque>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Kiểm tra:
+Check:
 
-- Cookie phiên có `Secure` khi ứng dụng chạy qua HTTPS.
-- Cookie xác thực có `HttpOnly` nếu JavaScript không cần đọc nó.
-- `SameSite` phù hợp với luồng điều hướng và kiến trúc đăng nhập.
-- Cookie có phạm vi `Domain` và `Path` tối thiểu cần thiết.
-- Prefix `__Host-` được dùng đúng điều kiện: Secure, Path `/`, không có Domain.
-- Thời hạn cookie phù hợp với chính sách phiên và logout.
+- Session cookies carry `Secure` when served over HTTPS.
+- Authentication cookies carry `HttpOnly` if JavaScript does not need to read them.
+- `SameSite` fits navigation flows and login architecture.
+- Cookies have minimal necessary `Domain` and `Path` scope.
+- `__Host-` prefix satisfies conditions: `Secure`, `Path=/`, no `Domain`.
+- Cookie lifetime aligns with session and logout policies.
 
-`Set-Cookie` là response header nhạy cảm. Không ghi giá trị cookie vào test report. Trong browser JavaScript, `Set-Cookie` là forbidden response header và không đọc được qua Fetch API; kiểm tra bằng Network panel hoặc công cụ server-side. Khi tự động hóa bằng Node, dùng API lấy từng Set-Cookie riêng nếu phiên bản runtime hỗ trợ, không tách chuỗi ghép theo dấu phẩy vì thuộc tính Expires cũng chứa dấu phẩy.
+`Set-Cookie` is a sensitive response header. Never record cookie values in test reports. In browser JavaScript, `Set-Cookie` is a forbidden response header unreadable via Fetch API; inspect it via the Network panel or server-side tools. When automating in Node, use APIs returning individual `Set-Cookie` values if supported by the runtime rather than splitting comma-joined strings, because `Expires` also contains commas.
 
 ### 12.2. Cache-Control
 
-Header cache cần phản ánh độ nhạy của response:
+Cache headers must reflect response sensitivity:
 
 ```http
 Cache-Control: no-store
 ```
 
-`no-store` phù hợp với response nhạy cảm cần tránh lưu vào cache. `no-cache` cho phép lưu nhưng yêu cầu xác thực lại trước khi sử dụng. Tài nguyên tĩnh có tên chứa content hash có thể dùng `public, max-age=31536000, immutable` nếu nội dung thực sự bất biến theo URL.
+`no-store` suits sensitive responses that must avoid caching. `no-cache` allows storage yet requires revalidation before reuse. Static assets with content-hashed filenames can use `public, max-age=31536000, immutable` if contents are genuinely immutable per URL.
 
-Kiểm thử theo loại response:
+Test by response type:
 
-- Trang tài khoản và API chứa dữ liệu cá nhân: không cho cache dùng chung giữa người dùng; xác minh chính sách `private`/`no-store` phù hợp.
-- Tài nguyên public có version hash: xác minh thời hạn cache dài và URL đổi khi nội dung thay đổi.
-- Response phụ thuộc cookie hoặc header đầu vào: xem `Vary` và cấu hình CDN để không phát nhầm response giữa người dùng.
-- Redirect và response lỗi: kiểm tra cache policy riêng, tránh cache nhầm trang lỗi hoặc response chứa dữ liệu phiên.
+- Account pages and APIs carrying personal data: forbid shared caching across users; verify appropriate `private`/`no-store` policies.
+- Version-hashed public assets: verify long cache lifetimes and URL changes when content updates.
+- Responses varying by cookies or request headers: inspect `Vary` and CDN configuration to avoid serving one user's response to another.
+- Redirects and error responses: check cache policies separately to avoid caching error pages or session-bearing responses.
 
-Không dùng `no-store` cho mọi tài nguyên một cách máy móc; điều đó có thể làm giảm hiệu năng. Cũng không dùng `public` cho response cá nhân chỉ để tăng cache hit.
+Do not apply `no-store` mechanically to every resource; that hurts performance. Equally, never use `public` on private responses just to boost cache hits.
 
-## 13. Test tự động bằng Node.js
+## 13. Automated tests with Node.js
 
-Có thể dùng `node:test` và `fetch` tích hợp trong Node.js để kiểm tra baseline response từ staging. Ví dụ dưới đây kiểm tra một số HTML route. Hãy thay danh sách route và điều kiện cho phù hợp với ứng dụng.
+Node.js built-in `node:test` and `fetch` can verify baseline responses from staging. The example below checks several HTML routes. Adapt routes and assertions to your application.
 
-Tạo file `header.test.mjs`:
+Create `header.test.mjs`:
 
 ```javascript
 import test from "node:test";
@@ -433,24 +433,24 @@ for (const route of htmlRoutes) {
 }
 ```
 
-Chạy test với URL staging:
+Run tests against a staging URL:
 
 ```bash
 BASE_URL=https://staging.example.test node --test header.test.mjs
 ```
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 $env:BASE_URL = "https://staging.example.test"
 node --test header.test.mjs
 ```
 
-Ví dụ giả định ứng dụng có các HTML route trả status `200`, dùng một CSP header đơn giản và baseline HSTS một năm. Nếu ứng dụng dùng nhiều CSP policy, có trang redirect hoặc route yêu cầu đăng nhập, hãy mở rộng test để kiểm tra từng response theo hợp đồng thực tế. Không ép tất cả route dùng cùng một policy nếu có lý do sản phẩm rõ ràng.
+This example assumes HTML routes return status `200`, use a single CSP header, and enforce a one-year HSTS baseline. If the application uses multiple CSP policies, redirect pages, or authenticated routes, extend the tests to check each response against its real contract. Do not force identical policies onto all routes if clear product reasons exist.
 
-### 13.1. Kiểm tra CORS preflight tự động
+### 13.1. Automating CORS preflight checks
 
-Một test server-side có thể gửi OPTIONS với Origin và Access-Control-Request headers để xác minh cấu hình:
+A server-side test can send `OPTIONS` with `Origin` and `Access-Control-Request` headers to verify configuration:
 
 ```javascript
 import assert from "node:assert/strict";
@@ -477,80 +477,80 @@ const vary = (response.headers.get("vary") ?? "").toLowerCase().split(",").map(v
 assert.ok(vary.includes("origin"), "Dynamic origin responses should vary by Origin");
 ```
 
-Test này xác minh response preflight từ API. Cần có browser integration test để kiểm tra trình duyệt gửi preflight trong đúng tình huống, xử lý credentials/cookie và cho phép hoặc từ chối JavaScript đọc response như mong đợi.
+This test verifies the API's preflight response. Browser integration tests are still required to verify that browsers send preflight under the right conditions, handle credentials/cookies, and permit or deny JavaScript response reads as expected.
 
-## 14. Kiểm thử trên trình duyệt và trong CI/CD
+## 14. Browser testing and CI/CD integration
 
-Test đọc header bằng Node hoặc curl xác nhận server trả giá trị nào. Nó không chứng minh trình duyệt thực thi chính sách đúng trong mọi luồng. Với policy ảnh hưởng hành vi browser, cần kiểm thử tích hợp.
+Node or `curl` header tests confirm what the server returns. They do not prove browsers enforce policies across all flows. For policies affecting browser behavior, integration testing is required.
 
-Các kịch bản nên có:
+Scenarios to include:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Trang HTTPS chính | HSTS và baseline document headers có mặt |
-| Script không nằm trong CSP allowlist | Bị chặn; Console ghi nhận vi phạm |
-| Script hợp lệ có nonce/hash | Được thực thi theo policy |
-| Trang bị nhúng từ origin không được phép | Frame bị chặn bởi `frame-ancestors`/XFO |
-| Điều hướng cross-origin | `Referer` không chứa thông tin vượt quá policy |
-| API preflight từ origin được phép | OPTIONS và response thực tế có header phù hợp |
-| API từ origin không được phép | JavaScript không đọc được response; server vẫn thực thi authz/CSRF |
-| Tài nguyên sai MIME với `nosniff` | Browser từ chối xử lý theo ngữ cảnh yêu cầu |
-| Route lỗi `403` hoặc `500` | Không lộ stack trace; header bảo vệ cần thiết vẫn có |
-| Trang offline qua Service Worker | Hành vi fallback đúng và không trả dữ liệu cache sai người dùng |
+| Main HTTPS page | HSTS and baseline document headers present |
+| Script outside CSP allowlist | Blocked; Console records violation |
+| Legitimate script with nonce/hash | Executes per policy |
+| Page framed from disallowed origin | Frame blocked by `frame-ancestors`/XFO |
+| Cross-origin navigation | `Referer` contains no data exceeding policy |
+| API preflight from allowed origin | `OPTIONS` and actual response carry matching headers |
+| API from disallowed origin | JavaScript cannot read response; server still enforces authz/CSRF |
+| Mismatched-MIME resource with `nosniff` | Browser refuses processing in requested context |
+| `403` or `500` error routes | No stack trace leaked; required protective headers present |
+| Offline page via Service Worker | Fallback works properly without serving another user's cached data |
 
-Trong pipeline CI/CD:
+In the CI/CD pipeline:
 
-1. Chạy test header trên build hoặc môi trường integration.
-2. Chạy browser test cho CSP, frame, CORS và các policy có tác động trực tiếp.
-3. Chạy kiểm tra staging sau khi reverse proxy/CDN đã nhận cấu hình.
-4. Lưu kết quả pass/fail, route và giá trị header đã làm sạch.
-5. Chạy lại sau thay đổi web server, CDN, WAF, gateway, framework hoặc domain.
+1. Run header tests on builds or integration environments.
+2. Run browser tests for CSP, framing, CORS, and directly enforced policies.
+3. Run staging checks once reverse proxy/CDN configurations are applied.
+4. Store pass/fail results, routes, and sanitized header values.
+5. Re-run after changes to web servers, CDNs, WAFs, gateways, frameworks, or domains.
 
-Test không nên lưu toàn bộ response body hoặc cookie vào log CI. Khi thất bại, chỉ in tên header, route và giá trị đã loại bỏ thông tin nhạy cảm.
+Tests must not dump full response bodies or cookies into CI logs. On failure, print only header names, routes, and values stripped of sensitive data.
 
-## 15. Các lỗi cấu hình và dấu hiệu cần tìm
+## 15. Misconfigurations and warning signs
 
-| Vấn đề | Tác động | Cách kiểm tra |
+| Issue | Impact | How to check |
 |---|---|---|
-| Header chỉ có trên trang chủ | Route nhạy cảm có thể thiếu bảo vệ | Kiểm tra ma trận route và response |
-| CSP chỉ ở Report-Only | Tài nguyên vi phạm vẫn được tải | Xác minh header CSP thực thi |
-| CSP có `unsafe-inline` hoặc wildcard rộng | Giảm hiệu quả hạn chế nguồn script | Kiểm tra directive và lý do ngoại lệ |
-| HSTS chỉ có trên HTTP | Browser không ghi nhận policy | Kiểm tra response HTTPS và redirect |
-| `includeSubDomains` bật quá sớm | Subdomain chưa hỗ trợ HTTPS có thể bị ảnh hưởng | Kiểm kê toàn bộ subdomain trước khi bật |
-| `X-Frame-Options` và `frame-ancestors` không đồng bộ | Hành vi nhúng khác nhau giữa browser | Kiểm tra CSP hiện đại và fallback |
-| `Access-Control-Allow-Origin: *` cùng credentials | CORS response không hợp lệ cho credentialed request | Kiểm tra origin cụ thể và credentials |
-| Header bị CDN ghi đè hoặc xóa | Cấu hình origin server không phản ánh response cuối | Kiểm tra từ mạng bên ngoài qua public endpoint |
-| Nhiều CSP policy không chủ ý | Các policy được thực thi đồng thời, có thể làm ứng dụng hỏng | Kiểm tra mọi field và cấu hình tại từng lớp |
-| Cache chia sẻ response cá nhân | Có thể lộ dữ liệu giữa người dùng | Kiểm tra Cache-Control, Vary và CDN cache key |
-| Cookie thiếu thuộc tính | Tăng rủi ro đánh cắp hoặc gửi cookie ngoài dự kiến | Kiểm tra Set-Cookie trong Network |
+| Headers present only on homepage | Sensitive routes may lack protection | Test full route and response matrix |
+| CSP only in Report-Only | Violating resources still load | Verify enforcing CSP header |
+| CSP has `unsafe-inline` or broad wildcards | Reduces script-source restriction effectiveness | Audit directives and exception rationale |
+| HSTS sent only over HTTP | Browsers ignore the policy | Check HTTPS responses and redirects |
+| `includeSubDomains` enabled prematurely | Subdomains lacking HTTPS may break | Inventory all subdomains before enabling |
+| `X-Frame-Options` and `frame-ancestors` out of sync | Framing behavior differs across browsers | Verify modern CSP and fallback |
+| `Access-Control-Allow-Origin: *` with credentials | Invalid CORS response for credentialed requests | Check specific origin and credentials |
+| Headers overwritten or stripped by CDN | Origin server config does not match final response | Test externally via public endpoints |
+| Unintended multiple CSP policies | Policies enforce simultaneously and may break app | Check all header fields and config per layer |
+| Cache sharing private responses | May leak data between users | Check `Cache-Control`, `Vary`, and CDN cache keys |
+| Cookies missing attributes | Increases theft or unintended cookie-sending risk | Inspect `Set-Cookie` in Network |
 
-## 16. Báo cáo kết quả kiểm thử
+## 16. Reporting test results
 
-Một finding nên ghi rõ phạm vi và bằng chứng để nhóm triển khai có thể xử lý:
+A finding should document scope and evidence clearly so implementation teams can act on it:
 
-- Môi trường, hostname, route và thời điểm kiểm tra.
-- Loại response, status và phương thức thu thập.
-- Header mong đợi, header thực tế và khác biệt.
-- Tác động bảo mật hoặc chức năng dựa trên kiến trúc cụ thể.
-- Cách tái hiện và bằng chứng đã làm sạch.
-- Đề xuất sửa ở application, web server, CDN, proxy hoặc gateway.
-- Ngoại lệ được chấp thuận, người chịu trách nhiệm và ngày xem xét lại.
+- Environment, hostname, route, and test timestamp.
+- Response type, status, and collection method.
+- Expected header, actual header, and discrepancy.
+- Security or functional impact grounded in the specific architecture.
+- Reproduction steps and sanitized evidence.
+- Recommended fix layer: application, web server, CDN, proxy, or gateway.
+- Approved exceptions, owner, and review date.
 
-Không gửi HAR hoặc response chứa cookie, token, dữ liệu tài khoản vào báo cáo. Nếu phát hiện header bị thiếu trên production, đánh giá mức độ ảnh hưởng theo loại trang, khả năng khai thác và dữ liệu được xử lý; ưu tiên sửa các route nhạy cảm và kiểm tra lại sau khi triển khai.
+Never attach HARs or responses containing cookies, tokens, or account data to reports. If missing headers are found in production, assess impact by page type, exploitability, and handled data; prioritize fixing sensitive routes and re-verify after deployment.
 
-## 17. Checklist hoàn tất
+## 17. Completion checklist
 
-- [ ] Đã xác định baseline header theo route và loại response.
-- [ ] Đã kiểm tra response thực tế qua HTTPS và các lớp CDN/proxy liên quan.
-- [ ] Đã xác minh CSP thực thi, directive cần thiết và nonce/hash nếu dùng.
-- [ ] Đã kiểm tra HSTS trên HTTPS và đánh giá phạm vi subdomain.
-- [ ] Đã kiểm tra `X-Content-Type-Options`, MIME và cách phục vụ file.
-- [ ] Đã kiểm tra `frame-ancestors`/X-Frame-Options bằng browser test.
-- [ ] Đã kiểm tra Referrer-Policy và Permissions-Policy theo nhu cầu sản phẩm.
-- [ ] Đã kiểm tra CORS, COOP, COEP và CORP khi kiến trúc sử dụng.
-- [ ] Đã kiểm tra Set-Cookie và Cache-Control trên response nhạy cảm.
-- [ ] Đã kiểm tra redirect, response lỗi, API và tài nguyên tĩnh.
-- [ ] Đã đưa các kiểm tra phù hợp vào CI/CD và xác minh sau triển khai.
-- [ ] Đã loại bỏ cookie, token và dữ liệu cá nhân khỏi báo cáo.
+- [ ] Defined header baselines by route and response type.
+- [ ] Inspected actual responses over HTTPS and across relevant CDN/proxy layers.
+- [ ] Verified enforcing CSP, required directives, and nonces/hashes if used.
+- [ ] Verified HSTS over HTTPS and evaluated subdomain scope.
+- [ ] Checked `X-Content-Type-Options`, MIME types, and file serving.
+- [ ] Checked `frame-ancestors`/`X-Frame-Options` via browser tests.
+- [ ] Checked `Referrer-Policy` and `Permissions-Policy` per product needs.
+- [ ] Checked CORS, COOP, COEP, and CORP when used by architecture.
+- [ ] Checked `Set-Cookie` and `Cache-Control` on sensitive responses.
+- [ ] Checked redirects, error responses, APIs, and static resources.
+- [ ] Integrated appropriate checks into CI/CD and verified post-deployment.
+- [ ] Stripped cookies, tokens, and personal data from reports.
 
-Kiểm thử HTTP security headers có giá trị khi kết quả phản ánh response mà người dùng thực sự nhận được và hành vi mà trình duyệt thực sự thực thi. Một baseline rõ ràng, ma trận route đầy đủ và test tự động sau mỗi lần triển khai giúp phát hiện sớm cấu hình bị thiếu, sai giá trị hoặc bị thay đổi ở tầng hạ tầng.
+Testing HTTP security headers delivers value when results reflect the responses users actually receive and the behaviors browsers actually enforce. A clear baseline, complete route matrix, and automated post-deploy tests help catch missing, misconfigured, or infrastructure-altered headers early.

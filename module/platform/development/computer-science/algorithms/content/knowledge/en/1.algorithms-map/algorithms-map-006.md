@@ -1,46 +1,46 @@
-# Tính đúng, hiệu quả và giới hạn tài nguyên của thuật toán
+# Algorithm Correctness, Efficiency, and Resource Limits
 
-Một thuật toán hữu ích phải trả lời được ba câu hỏi: **kết quả có đúng không, cần bao nhiêu công sức để tạo ra kết quả và có chạy được trong giới hạn thực tế không?** Ba câu hỏi liên quan với nhau nhưng cần được đánh giá riêng. Thuật toán rất nhanh mà trả kết quả sai vẫn vô dụng; thuật toán đúng về mặt toán học nhưng dùng quá nhiều thời gian hoặc bộ nhớ cũng có thể không đáp ứng được bài toán.
+A useful algorithm must answer three questions: **is the result correct, how much effort does it take to produce the result, and can it run within practical limits?** These three questions are interconnected yet must be evaluated separately. A very fast algorithm that returns the wrong result is useless; a mathematically correct algorithm that consumes too much time or memory may also fail to solve the problem.
 
-Trong bản đồ học thuật toán, đây là bộ tiêu chí để **đọc, so sánh, lựa chọn và kiểm chứng** bất kỳ cách giải nào. Ta sẽ dùng bài toán tìm một giá trị trong mảng để nhìn rõ từng tiêu chí.
+In the algorithms learning map, this is the set of criteria used to **read, compare, choose, and verify** any solution. We will use the problem of finding a value in an array to clearly examine each criterion.
 
-## 1. Phát biểu bài toán và hợp đồng đầu vào–đầu ra
+## 1. Stating the Problem and Input–Output Contract
 
-Trước khi hỏi thuật toán nhanh đến đâu, hãy xác định chính xác:
+Before asking how fast an algorithm is, determine precisely:
 
-- **Đầu vào:** dữ liệu gì, kích thước bao nhiêu, có thể rỗng hoặc chứa giá trị trùng nhau không?
-- **Điều kiện trước (precondition):** dữ liệu bắt buộc thỏa mãn điều gì, chẳng hạn mảng đã được sắp tăng dần?
-- **Đầu ra và điều kiện sau (postcondition):** trả về kết quả nào được xem là đúng?
-- **Ràng buộc:** giới hạn thời gian, bộ nhớ, độ lớn số nguyên, số lần truy vấn, cách đọc/ghi dữ liệu và môi trường chạy.
+- **Input:** what data, what size, can it be empty or contain duplicate values?
+- **Precondition:** what must the data necessarily satisfy, such as the array being sorted in ascending order?
+- **Output and postcondition:** what returned result is considered correct?
+- **Constraints:** time limit, memory limit, integer magnitude, query count, I/O format, and execution environment.
 
-Ví dụ, với mảng `[2, 5, 9, 13, 21, 34]` và giá trị cần tìm `21`, kết quả `4` là vị trí đúng theo chỉ số bắt đầu từ 0. Nếu không tìm thấy thì trả `-1`. Nếu mảng chứa các phần tử trùng nhau, hợp đồng phải nói rõ **trả về một vị trí bất kỳ** hay **vị trí đầu tiên**; hai yêu cầu dẫn đến những cách cài đặt khác nhau.
+For example, with array `[2, 5, 9, 13, 21, 34]` and target value `21`, the result `4` is the correct 0-based index. If not found, return `-1`. If the array contains duplicate elements, the contract must clarify whether to **return any matching index** or the **first index**; the two requirements lead to different implementations.
 
-Không nên tự ý giả định một điều kiện chưa được đề bài bảo đảm. Tìm kiếm nhị phân chỉ đúng trên dãy **đã sắp xếp theo cùng thứ tự so sánh** mà thuật toán sử dụng.
+Do not arbitrarily assume a condition not guaranteed by the problem statement. Binary search is only correct on a sequence **sorted according to the same comparison order** used by the algorithm.
 
-## 2. Tính đúng: đúng kết quả và chắc chắn kết thúc
+## 2. Correctness: Right Result and Guaranteed Termination
 
-Một cách giải được xem là **đúng hoàn toàn (total correctness)** khi, với mọi đầu vào thỏa điều kiện trước:
+A solution is considered **totally correct** when, for every input satisfying the precondition:
 
-1. Nếu thuật toán kết thúc thì đầu ra thỏa điều kiện sau (**tính đúng từng phần**, partial correctness).
-2. Thuật toán **thực sự kết thúc** sau hữu hạn bước.
+1. If the algorithm terminates, the output satisfies the postcondition (**partial correctness**).
+2. The algorithm **actually terminates** after a finite number of steps.
 
-Hai vế đều quan trọng: một vòng lặp mãi mãi không trở nên đúng chỉ vì những trạng thái trung gian của nó hợp lý.
+Both halves matter: an infinite loop does not become correct merely because its intermediate states look reasonable.
 
-### Cách lập luận có thể kiểm tra
+### A Verifiable Way to Reason
 
-Với chương trình lặp, một công cụ quan trọng là **bất biến vòng lặp (loop invariant)**: mệnh đề luôn đúng ở đầu mỗi lần lặp. Chứng minh nó bằng ba bước:
+For iterative programs, a key tool is the **loop invariant**: a statement that always holds at the start of every iteration. Prove it in three steps:
 
-1. **Khởi tạo:** bất biến đúng trước lần lặp đầu tiên.
-2. **Duy trì:** nếu đúng ở đầu một lần lặp, sau khi thực hiện thân vòng lặp nó vẫn đúng ở lần kế tiếp.
-3. **Kết thúc:** khi điều kiện lặp sai, kết hợp bất biến với trạng thái kết thúc để suy ra kết quả đáp ứng yêu cầu.
+1. **Initialization:** the invariant holds before the first iteration.
+2. **Maintenance:** if it holds at the start of an iteration, after executing the loop body it still holds for the next iteration.
+3. **Termination:** when the loop condition becomes false, combine the invariant with the termination state to deduce that the result meets the requirement.
 
-Để chứng minh vòng lặp dừng, thường xác định một đại lượng không âm (chẳng hạn độ dài khoảng đang xét) **giảm nghiêm ngặt** ở mỗi lần lặp mà chưa trả kết quả.
+To prove a loop terminates, you typically identify a non-negative quantity (such as the length of the remaining interval) that **strictly decreases** on every iteration that does not return a result.
 
-Với đệ quy, cách nhìn tương tự là: có **trường hợp cơ sở**, lời gọi tiếp theo tiến gần hơn đến trường hợp đó, và phép kết hợp kết quả của các bài toán con vẫn đúng. Quy nạp toán học thường được dùng để chứng minh tính đúng của thuật toán đệ quy.
+For recursion, the analogous perspective is: there is a **base case**, subsequent calls move strictly closer to that base case, and combining subproblem results remains valid. Mathematical induction is commonly used to prove the correctness of recursive algorithms.
 
-### Ví dụ chạy được bằng Java 17+
+### Runnable Java 17+ Example
 
-Chương trình sau có hai phương pháp tìm kiếm. `linearSearch` không cần mảng sắp xếp; `binarySearch` yêu cầu mảng tăng dần hoặc không giảm. Cả hai trả về chỉ số khớp bất kỳ, hoặc `-1` khi không tìm thấy.
+The following program provides two search methods. `linearSearch` does not require a sorted array; `binarySearch` requires an ascending or non-decreasing array. Both return any matching index, or `-1` when not found.
 
 ```java
 public final class SearchQuality {
@@ -53,10 +53,10 @@ public final class SearchQuality {
         return -1;
     }
 
-    // Điều kiện trước: a != null và a đã sắp xếp không giảm.
+    // Precondition: a != null and a is sorted in non-decreasing order.
     static int binarySearch(int[] a, int target) {
         int left = 0;
-        int right = a.length; // Khoảng đang xét là [left, right).
+        int right = a.length; // Search interval is [left, right).
 
         while (left < right) {
             int mid = left + (right - left) / 2;
@@ -86,14 +86,14 @@ public final class SearchQuality {
 }
 ```
 
-Lưu thành `SearchQuality.java`, rồi chạy:
+Save as `SearchQuality.java`, then run:
 
 ```bash
 javac SearchQuality.java
 java SearchQuality
 ```
 
-Kết quả chuẩn:
+Standard output:
 
 ```text
 Linear 21: 4
@@ -103,135 +103,135 @@ Empty: -1
 Pairs: 4999950000
 ```
 
-Dòng `Pairs` minh họa một giới hạn khác: số cặp khác nhau của 100.000 phần tử vượt giá trị lớn nhất của `int`. Ép kiểu `(long)` **trước phép nhân** giúp phép tính diễn ra trên `long`. Tính số cặp bằng công thức là `O(1)`; thực sự duyệt từng cặp vẫn cần số bước bậc `O(n²)`.
+The `Pairs` line illustrates another limit: the number of distinct pairs among 100,000 elements exceeds the maximum value of `int`. Casting `(long)` **before multiplication** ensures the arithmetic runs in `long`. Computing the pair count by formula is `O(1)`; actually iterating over every pair still takes `O(n²)` steps.
 
-### Vì sao tìm kiếm nhị phân trên đây đúng?
+### Why Is the Binary Search Above Correct?
 
-Xét khoảng chỉ số **nửa mở** `[left, right)`: lấy `left`, không lấy `right`. Bất biến là: **nếu `target` có trong mảng và chưa được tìm thấy thì vẫn còn ít nhất một vị trí chứa nó trong khoảng đang xét**.
+Consider the **half-open** index interval `[left, right)`: inclusive of `left`, exclusive of `right`. The invariant is: **if `target` exists in the array and has not yet been found, then at least one position containing it remains within the current interval**.
 
-- **Ban đầu:** `[0, a.length)` bao trùm toàn mảng nên bất biến đúng.
-- **Nếu `a[mid] < target`:** vì mảng không giảm, mọi phần tử từ `left` đến `mid` đều nhỏ hơn `target`. Loại chúng bằng `left = mid + 1` không bỏ sót đáp án.
-- **Nếu `a[mid] > target`:** mọi phần tử từ `mid` đến trước `right` đều lớn hơn `target`. Đặt `right = mid` giữ lại toàn bộ vị trí còn có thể khớp.
-- **Nếu bằng nhau:** chỉ số `mid` là kết quả hợp lệ, nên trả về ngay.
-- **Khi khoảng rỗng:** nếu chưa trả kết quả thì không còn vị trí có thể chứa `target`; trả `-1` là đúng.
+- **Initially:** `[0, a.length)` covers the whole array, so the invariant holds.
+- **If `a[mid] < target`:** because the array is non-decreasing, every element from `left` to `mid` is strictly less than `target`. Eliminating them via `left = mid + 1` discards no valid answer.
+- **If `a[mid] > target`:** every element from `mid` up to before `right` is strictly greater than `target`. Setting `right = mid` retains all positions that could still match.
+- **If equal:** index `mid` is a valid result, so return it immediately.
+- **When the interval is empty:** if no result has been returned yet, no position can contain `target`; returning `-1` is correct.
 
-Độ dài `right - left` là số nguyên không âm. Khi vòng lặp còn chạy, `mid` luôn nằm trong khoảng và mỗi nhánh không trả kết quả đều **làm khoảng ngắn đi ít nhất một phần tử**; vì vậy chương trình chắc chắn dừng. Biểu thức `left + (right - left) / 2` còn tránh nguy cơ tràn `int` của phép tính giữa bằng `(left + right) / 2`.
+The length `right - left` is a non-negative integer. While the loop continues, `mid` always lies inside the interval and every non-returning branch **shrinks the interval by at least one element**; therefore, the program is guaranteed to terminate. The expression `left + (right - left) / 2` also avoids the `int` overflow risk of computing the midpoint as `(left + right) / 2`.
 
-Chứng minh trên **không** khẳng định trả về vị trí đầu tiên nếu có giá trị trùng nhau, và **không** áp dụng cho mảng chưa sắp xếp. Với `a == null`, chương trình ném `NullPointerException`; điều kiện khác `null` đã được nêu trong hợp đồng.
+The proof above does **not** guarantee returning the first index when duplicates exist, and does **not** apply to unsorted arrays. For `a == null`, the program throws `NullPointerException`; the non-`null` condition is stated in the contract.
 
-## 3. Hiệu quả: phân tích thời gian và bộ nhớ
+## 3. Efficiency: Analyzing Time and Memory
 
-**Độ phức tạp thời gian** mô tả số thao tác cơ bản tăng như thế nào khi kích thước đầu vào `n` tăng, dưới một mô hình chi phí xác định. Nó không trực tiếp là số giây. **Độ phức tạp không gian** mô tả mức bộ nhớ sử dụng theo kích thước đầu vào; cần phân biệt **bộ nhớ phụ** do thuật toán cấp thêm với bộ nhớ để chứa chính dữ liệu đầu vào.
+**Time complexity** describes how the number of basic operations grows as input size `n` increases, under a well-defined cost model. It is not directly a count of seconds. **Space complexity** describes how memory usage grows with input size; distinguish **auxiliary space** allocated additionally by the algorithm from the memory holding the input data itself.
 
-Ký hiệu thường gặp:
+Common notations:
 
-| Ký hiệu | Ý nghĩa |
+| Notation | Meaning |
 |---|---|
-| `O(g(n))` | Chặn trên tiệm cận: tốc độ tăng không vượt quá một bội số của `g(n)` khi `n` đủ lớn. |
-| `Ω(g(n))` | Chặn dưới tiệm cận. |
-| `Θ(g(n))` | Chặn chặt: vừa có chặn trên vừa có chặn dưới cùng bậc. |
+| `O(g(n))` | Asymptotic upper bound: growth rate does not exceed a constant multiple of `g(n)` for sufficiently large `n`. |
+| `Ω(g(n))` | Asymptotic lower bound. |
+| `Θ(g(n))` | Tight bound: both upper and lower bounds of the same order. |
 
-Ví dụ, nếu số phép so sánh ở trường hợp xấu nhất tăng tuyến tính theo `n` thì có thể viết `Θ(n)`, và cũng đúng nhưng kém cụ thể hơn nếu chỉ viết `O(n²)`. Khi nói “thuật toán có độ phức tạp `O(n)`”, nên nêu **đang xét thời gian hay bộ nhớ** và **trường hợp nào**.
+For example, if the worst-case number of comparisons grows linearly with `n`, we can write `Θ(n)`; writing `O(n²)` is also true, though less specific. When saying "the algorithm has complexity `O(n)`," specify **whether time or space is meant** and **which case**.
 
-| Thuật toán tìm kiếm | Điều kiện dữ liệu | Thời gian tốt nhất | Thời gian xấu nhất | Bộ nhớ phụ |
+| Search Algorithm | Data Condition | Best-Case Time | Worst-Case Time | Auxiliary Space |
 |---|---|---|---|---|
-| Tuyến tính | Không cần sắp xếp | `Θ(1)` nếu gặp ngay | `Θ(n)` | `Θ(1)` |
-| Nhị phân | Đã sắp xếp không giảm | `Θ(1)` nếu trúng giữa | `Θ(log n)` với `n ≥ 2` | `Θ(1)` (bản lặp) |
+| Linear | Unsorted allowed | `Θ(1)` if matched immediately | `Θ(n)` | `Θ(1)` |
+| Binary | Sorted non-decreasing | `Θ(1)` if middle hits | `Θ(log n)` for `n ≥ 2` | `Θ(1)` (iterative) |
 
-Lý do tìm kiếm nhị phân có bậc logarit: mỗi vòng lặp loại đi khoảng một nửa ứng viên; sau `k` lần, số vị trí còn lại cỡ `n / 2^k`, nên chỉ cần khoảng `log₂(n)` bước cho đến khi còn tối đa một vị trí. Cơ số của logarit không thay đổi bậc `O`.
+Why binary search is logarithmic: each iteration eliminates roughly half the candidates; after `k` steps, around `n / 2^k` positions remain, so roughly `log₂(n)` steps suffice until at most one position remains. The logarithm base does not change the `O` order.
 
-Phân tích cần chỉ rõ tình huống:
+Analysis must specify the scenario:
 
-- **Trường hợp tốt nhất:** đầu vào thuận lợi nhất, chẳng hạn giá trị ở vị trí đầu tiên.
-- **Trường hợp xấu nhất:** số bước lớn nhất trong số đầu vào hợp lệ cùng kích thước, hữu ích để đặt giới hạn.
-- **Trung bình:** chỉ có ý nghĩa khi nêu giả định về phân phối đầu vào; không mặc nhiên là “nằm giữa tốt nhất và xấu nhất”.
-- **Khấu hao (amortized):** đánh giá chi phí trung bình trên **một chuỗi thao tác** dù một thao tác riêng lẻ đôi khi đắt; ví dụ thêm phần tử vào mảng động thường có chi phí khấu hao `O(1)` dù lúc tăng dung lượng có thể phải sao chép `O(n)` phần tử.
+- **Best case:** most favorable input, e.g., the target is at the first position checked.
+- **Worst case:** maximum steps across all valid inputs of the same size, useful for setting guarantees.
+- **Average case:** meaningful only when an input distribution is stated; not automatically "halfway between best and worst."
+- **Amortized:** evaluates average cost across **a sequence of operations** even when an occasional single operation is expensive; e.g., appending to a dynamic array typically has amortized `O(1)` cost even though resizing copies `O(n)` elements.
 
-Với cùng một bài toán, phân tích bộ nhớ cũng có nhiều phạm vi. Cả hai hàm tìm kiếm ở trên chỉ dùng vài biến số nguyên nên **bộ nhớ phụ `O(1)`**; nếu tính cả mảng đầu vào đã cho thì tổng dung lượng lưu trữ vẫn phụ thuộc `n`. Một phiên bản tìm kiếm nhị phân đệ quy thường tốn thêm ngăn xếp lời gọi `O(log n)`.
+For the same problem, space analysis also has multiple scopes. Both search functions above use only a few integer variables, hence **auxiliary space `O(1)`**; counting the caller's input array, total storage still depends on `n`. A recursive binary search typically uses an extra `O(log n)` call stack.
 
-## 4. Đặt độ phức tạp vào giới hạn tài nguyên
+## 4. Placing Complexity Within Resource Limits
 
-Ký hiệu tiệm cận giúp loại những cách giải khó mở rộng, nhưng việc chọn thuật toán phải dựa trên **giới hạn thật** của đề bài và môi trường chạy.
+Asymptotic notation helps rule out unscalable approaches, but algorithm selection must rely on the **real limits** of the problem and runtime environment.
 
-### Thời gian xử lý
+### Processing Time
 
-Bảng sau chỉ minh họa **bậc tăng của số thao tác** khi `n = 100.000`; đây không phải số mili giây dự báo cho một máy cụ thể.
+The table below only illustrates the **order of growth in operation count** when `n = 100,000`; this is not a millisecond prediction for any specific machine.
 
-| Mức tăng giả định | Số thao tác xấp xỉ với `n = 100.000` | Nhận xét |
+| Assumed Growth Rate | Approximate Operations at `n = 100,000` | Remark |
 |---|---:|---|
-| `log₂ n` | 17 | Thường rất nhỏ |
-| `n` | 100.000 | Thường có thể xử lý nếu mỗi bước đơn giản |
-| `n log₂ n` | 1.700.000 | Thường hợp lý với nhiều bài toán trong bộ nhớ |
-| `n²` | 10.000.000.000 | Dễ vượt giới hạn thời gian |
+| `log₂ n` | 17 | Usually very small |
+| `n` | 100,000 | Usually manageable if each step is simple |
+| `n log₂ n` | 1,700,000 | Usually reasonable for many in-memory problems |
+| `n²` | 10,000,000,000 | Easily exceeds time limits |
 
-Không thể biến con số này thành thời gian chạy chắc chắn bằng một hằng số chung: phép so sánh số nguyên, truy cập đĩa, phân bổ đối tượng, truy vấn mạng và thao tác với chuỗi có chi phí rất khác nhau. Hệ số hằng, khả năng tận dụng bộ nhớ đệm, cách tổ chức dữ liệu và JVM cũng ảnh hưởng lớn. Với đầu vào nhỏ, thuật toán có bậc tăng cao hơn đôi khi vẫn chạy nhanh hơn vì chi phí thiết lập thấp.
+These numbers cannot be turned into exact runtimes via a single universal constant: integer comparisons, disk I/O, object allocations, network queries, and string operations have vastly different costs. Constant factors, cache locality, data layout, and the JVM also matter greatly. For small inputs, an algorithm with a higher growth order can still run faster due to lower setup overhead.
 
-### Bộ nhớ và ngăn xếp
+### Memory and Call Stack
 
-- Một `int[]` có `n = 10.000.000` phần tử cần **khoảng 40 MB chỉ cho dữ liệu phần tử** (mỗi `int` 4 byte); còn có phần đầu đối tượng, căn chỉnh, dữ liệu khác và bộ nhớ JVM. Đây là ước tính dung lượng, không phải cam kết bộ nhớ thực tế.
-- `int[]` lưu giá trị nguyên trực tiếp; `Integer[]` và nhiều tập hợp chứa đối tượng có thêm chi phí tham chiếu, boxing và quản lý bộ nhớ. Không nên dùng `O(n)` như bằng chứng hai cấu trúc cần số byte gần bằng nhau.
-- Đệ quy sâu tiêu thụ ngăn xếp theo độ sâu lời gọi, có thể gây `StackOverflowError` dù heap vẫn còn. Với bài toán có độ sâu rất lớn, cân nhắc bản lặp hoặc một ngăn xếp dữ liệu được kiểm soát rõ.
-- Mảng, bảng quy hoạch động, đồ thị và bộ nhớ đệm có thể tăng theo nhiều tham số: chẳng hạn một bảng `n × m` cần `Θ(nm)` ô. Cần tính cả bộ nhớ của cấu trúc dữ liệu, không chỉ bộ nhớ trong hàm chính.
+- An `int[]` of `n = 10,000,000` elements takes **about 40 MB just for element data** (4 bytes per `int`), plus object header, alignment, other data, and JVM overhead. This is a capacity estimate, not a guarantee of actual memory footprint.
+- `int[]` stores primitive integers directly; `Integer[]` and many object collections incur reference, boxing, and memory-management overhead. Do not treat `O(n)` as proof that two structures use roughly the same bytes.
+- Deep recursion consumes stack frames proportional to call depth, which can trigger `StackOverflowError` even when heap memory remains. For very deep problems, consider an iterative version or an explicitly managed data stack.
+- Arrays, DP tables, graphs, and caches can scale with multiple parameters: e.g., an `n × m` table requires `Θ(nm)` cells. Account for data structure memory, not just variables in `main`.
 
-### Giới hạn giá trị số và dữ liệu ngoài bộ nhớ
+### Numeric Limits and Out-of-Core Data
 
-Một thuật toán có thể đúng về logic nhưng **sai trên kiểu dữ liệu được chọn**. Các phép tính đếm, tổng, tích, chỉ số và kích thước có thể tràn `int`; hãy xác định miền giá trị trung gian và dùng `long` hoặc `BigInteger` khi phù hợp. Đổi sang `long` cũng không bảo đảm mọi phép tính vô hạn an toàn.
+An algorithm can be logically right yet **fail on the chosen numeric type**. Counts, sums, products, indices, and sizes can overflow `int`; determine intermediate value bounds and use `long` or `BigInteger` when appropriate. Switching to `long` does not make unbounded calculations safe either.
 
-Khi dữ liệu vượt RAM, chi phí đọc/ghi và số lần truy cập ổ đĩa có thể quan trọng hơn số phép tính CPU. Khi dữ liệu đến qua mạng, cần xem thêm băng thông, độ trễ, kích thước đầu ra và khả năng xử lý theo luồng. Vì thế “đúng và `O(n)`” chưa đủ để kết luận một phương án chạy được trong ngân sách tài nguyên.
+When data exceeds RAM, disk read/write costs and seek counts can outweigh CPU operations. When data arrives over a network, also consider bandwidth, latency, output size, and streaming capability. Thus "correct and `O(n)`" is not enough to conclude an approach fits the resource budget.
 
-## 5. Chọn cách giải theo toàn bộ chi phí
+## 5. Choosing a Solution Based on Total Cost
 
-Giả sử phải tìm một giá trị trong **mảng chưa sắp xếp**:
+Suppose you must search for a value in an **unsorted array**:
 
-- **Chỉ tìm một lần:** quét tuyến tính `O(n)` thường hợp lý. Sắp xếp trước rồi tìm nhị phân có thêm chi phí sắp xếp, nên khó đem lại lợi ích.
-- **Tìm nhiều lần trên dữ liệu ít thay đổi:** chi phí chuẩn bị cấu trúc tra cứu có thể được bù lại sau nhiều truy vấn. Có thể sắp xếp rồi tìm nhị phân, dùng cấu trúc ánh xạ khi bài toán cho phép, hoặc lựa chọn khác theo nhu cầu bộ nhớ và thứ tự phần tử.
-- **Dữ liệu thay đổi thường xuyên:** ngoài thời gian tra cứu, phải tính chi phí chèn, xóa, cập nhật và duy trì bất biến sắp xếp hoặc cấu trúc chỉ mục.
-- **Bộ nhớ bị giới hạn:** một cấu trúc tra cứu phụ nhanh hơn có thể không khả thi; đôi khi chấp nhận thêm thời gian để dùng ít bộ nhớ hơn.
+- **Single lookup:** a linear `O(n)` scan is usually sensible. Sorting first then binary searching adds sorting cost, offering little benefit.
+- **Many lookups on rarely changing data:** the cost of preparing a lookup structure can be amortized over many queries. You might sort and binary search, use a map/set when the problem permits, or pick another option based on memory and ordering needs.
+- **Frequently changing data:** beyond lookup time, include the cost of insertions, deletions, updates, and maintaining sorted invariants or index structures.
+- **Tight memory limits:** a faster auxiliary lookup structure may be infeasible; sometimes you trade more time for less memory.
 
-Vì vậy, khi so sánh hai phương án, hãy xem **tổng chi phí của toàn quy trình**, bao gồm chuẩn bị dữ liệu, số lần gọi, cập nhật, bộ nhớ, nhập/xuất và yêu cầu chính xác. Không chọn chỉ bằng một ký hiệu `O` riêng lẻ.
+Therefore, when comparing two options, look at the **total cost of the entire workflow**, including data preparation, call count, updates, memory, I/O, and exactness requirements. Never choose from a single isolated `O` notation.
 
-### Quy trình đánh giá một thuật toán
+### Process for Evaluating an Algorithm
 
-1. **Viết hợp đồng:** đầu vào hợp lệ, đầu ra chính xác, các trường hợp biên, điều kiện về thứ tự/dữ liệu trùng.
-2. **Chứng minh đúng:** dùng bất biến hoặc quy nạp; chỉ rõ vì sao không bỏ sót đáp án và vì sao thuật toán dừng.
-3. **Đếm chi phí:** xác định `n` (hoặc `V`, `E`, `m`...), số vòng lặp/lời gọi, cấp phát và cấu trúc phụ; phân biệt các trường hợp tốt/xấu/trung bình khi cần.
-4. **Đối chiếu giới hạn:** thay kích thước tối đa để ước lượng số thao tác và số byte, đồng thời kiểm tra tràn số, đệ quy và đầu vào/đầu ra.
-5. **Kiểm thử và đo:** so với một lời giải đối chứng đơn giản trên dữ liệu nhỏ; thử trường hợp biên và dữ liệu lớn có chủ đích; đo trên môi trường gần thực tế nếu hiệu năng là yêu cầu quan trọng.
+1. **Write the contract:** valid inputs, exact outputs, edge cases, ordering/duplicate conditions.
+2. **Prove correctness:** use invariants or induction; state clearly why no answer is missed and why the algorithm terminates.
+3. **Count costs:** identify `n` (or `V`, `E`, `m`, etc.), loop/call counts, allocations, and auxiliary structures; distinguish best/worst/average cases when needed.
+4. **Check against limits:** plug in maximum sizes to estimate operation counts and bytes, while checking overflow, recursion depth, and I/O.
+5. **Test and benchmark:** compare against a simple reference solution on small inputs; test edge cases and purposefully large inputs; benchmark in a realistic environment when performance is critical.
 
-Kiểm thử giúp phát hiện lỗi nhưng **không thay thế chứng minh** cho mọi đầu vào. Khi kiểm thử hiệu năng trên JVM, cần tránh kết luận từ một lần gọi `System.nanoTime()`: thời gian biên dịch JIT, làm nóng, GC và tối ưu hóa có thể làm lệch số đo; với phép đo vi mô nên dùng công cụ chuyên dụng như JMH. Luôn tách thời gian chuẩn bị dữ liệu khỏi thời gian của thao tác đang so sánh nếu mục tiêu đo yêu cầu như vậy.
+Testing uncovers bugs but **does not replace a proof** for all inputs. When benchmarking on the JVM, avoid drawing conclusions from a single `System.nanoTime()` call: JIT compilation, warm-up, GC, and optimizations can skew measurements; for microbenchmarking, use dedicated tools such as JMH. Always separate data setup time from the measured operation's time when the benchmark goal calls for it.
 
-## 6. Sai lầm thường gặp và cách tự kiểm tra
+## 6. Common Pitfalls and Self-Checks
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Dùng tìm kiếm nhị phân trên mảng chưa sắp xếp | Có thể trả `-1` dù phần tử có tồn tại | Kiểm tra điều kiện trước; nếu cần, sắp xếp và tính cả chi phí này |
-| Chỉ kiểm thử vài ví dụ “đẹp” | Bỏ sót lỗi khi mảng rỗng, 1 phần tử, trùng nhau, vị trí biên | Dùng tập trường hợp biên và so sánh với thuật toán đối chứng |
-| Chỉ báo `O(n)` mà không nói đại lượng nào | Dễ nhầm thời gian với bộ nhớ hoặc nhầm trường hợp xấu nhất với trung bình | Ghi rõ kích thước đầu vào, loại tài nguyên và trường hợp |
-| Coi `O(log n)` luôn nhanh hơn `O(n)` | Bỏ qua tiền xử lý, dữ liệu chưa sắp và chi phí cố định | Tính toàn bộ quy trình, xét kích thước thực tế |
-| Dùng `int` cho số phép kết hợp lớn | Tràn số, kết quả âm hoặc sai âm thầm | Ước lượng giá trị lớn nhất, nâng kiểu trước phép nhân |
-| Đệ quy không tiến về trường hợp cơ sở | Lặp vô hạn hoặc tràn ngăn xếp | Chứng minh mỗi bước làm giảm một đại lượng hữu hạn |
-| Quên chi phí bộ nhớ của cấu trúc phụ | Vượt heap hoặc bị áp lực GC | Ước lượng byte và đo bộ nhớ thực tế |
+| Using binary search on an unsorted array | Can return `-1` even when the element exists | Check preconditions; if needed, sort and include its cost |
+| Testing only a few "nice" examples | Misses bugs on empty, 1-element, duplicate, or boundary positions | Use an edge-case suite and compare against a reference algorithm |
+| Stating `O(n)` without specifying the resource | Easily confuses time with space or worst case with average case | State input size variable, resource type, and case |
+| Assuming `O(log n)` is always faster than `O(n)` | Ignores preprocessing, unsorted data, and constant overhead | Cost the entire pipeline and consider actual input sizes |
+| Using `int` for large combinatorial counts | Overflow, negative or silently wrong results | Estimate max values, widen types before multiplication |
+| Recursion failing to progress toward base case | Infinite loop or stack overflow | Prove each step reduces a finite quantity |
+| Forgetting auxiliary structure memory | Heap exhaustion or GC pressure | Estimate bytes and measure actual memory usage |
 
-Với chương trình tìm kiếm ở trên, một bộ kiểm thử tối thiểu nên gồm: mảng rỗng; một phần tử khớp/không khớp; phần tử đầu/cuối/ở giữa; giá trị không tồn tại; mảng có số âm và có phần tử trùng. Khi kiểm thử ngẫu nhiên trên **mảng đã sắp**, có thể so kết quả tìm thấy/không tìm thấy của `binarySearch` với `linearSearch`; nếu có phần tử trùng, đừng bắt buộc hai hàm trả cùng chỉ số, chỉ cần chỉ số trả về thật sự chứa giá trị cần tìm.
+For the search program above, a minimal test suite should include: empty array; single matching/non-matching element; target at first/last/middle index; absent value; arrays with negative numbers and duplicates. When randomized testing on **sorted arrays**, compare found/not-found outcomes of `binarySearch` against `linearSearch`; with duplicates, do not force both methods to return the same index—only require that the returned index actually holds the target value.
 
-## 7. Tự luyện để kiểm tra cách tư duy
+## 7. Self-Practice to Check Your Thinking
 
-**Bài 1.** Với `n = 100.000`, một vòng lặp xét mọi cặp phần tử khác nhau có khoảng bao nhiêu lượt? Liệu có nên xem nó là giải pháp nhẹ chỉ vì mỗi lượt so sánh mất `O(1)`?
+**Exercise 1.** With `n = 100,000`, roughly how many iterations does a loop inspecting every pair of distinct elements take? Should it be considered lightweight just because each comparison takes `O(1)`?
 
-**Gợi ý:** số cặp không thứ tự là `n(n - 1)/2 = 4.999.950.000`; phép tính đếm là hằng số bước nhưng **liệt kê tất cả cặp** vẫn bậc `Θ(n²)`.
+**Hint:** the number of unordered pairs is `n(n - 1)/2 = 4,999,950,000`; computing the count by formula takes constant steps, but **enumerating all pairs** still takes `Θ(n²)`.
 
-**Bài 2.** Vì sao tìm kiếm nhị phân không cần thử lần lượt từng vị trí? Chỉ ra bất biến của khoảng `[left, right)`, đại lượng luôn giảm và điều kiện đầu vào khiến lập luận hợp lệ.
+**Exercise 2.** Why doesn't binary search need to try every position sequentially? State the invariant of `[left, right)`, the strictly decreasing quantity, and the input condition that validates the argument.
 
-**Gợi ý:** thứ tự không giảm cho phép loại bỏ cả một nửa khoảng sau mỗi so sánh; độ dài khoảng giảm đến 0.
+**Hint:** non-decreasing order lets us discard half of the interval after each comparison; the interval length shrinks down to 0.
 
-**Bài 3.** Cần tìm 1 giá trị trong mảng chưa sắp xếp, sau đó không dùng mảng nữa. Có nên sắp xếp toàn bộ trước khi tìm nhị phân?
+**Exercise 3.** You need to find 1 value in an unsorted array and will never use the array again. Should you sort the entire array first to use binary search?
 
-**Gợi ý:** thường không; quét tuyến tính có chi phí `O(n)` mà không cần tiền xử lý. Quyết định có thể đổi khi có rất nhiều truy vấn hoặc dữ liệu đã được sắp sẵn.
+**Hint:** usually not; a linear scan costs `O(n)` with no preprocessing. The decision can flip when there are many queries or the data is already sorted.
 
-**Bài 4.** Một thuật toán duyệt đồ thị có thời gian `O(V + E)`, trong đó `V` là số đỉnh và `E` là số cạnh. Vì sao chỉ ghi `O(n)` mà không nói `n` là gì dễ gây hiểu lầm?
+**Exercise 4.** A graph traversal algorithm runs in `O(V + E)` time, where `V` is the number of vertices and `E` is the number of edges. Why is writing just `O(n)` without defining `n` misleading?
 
-**Gợi ý:** kích thước đồ thị gồm ít nhất hai tham số độc lập; một đồ thị dày đặc có thể có số cạnh lớn hơn nhiều so với số đỉnh.
+**Hint:** graph size has at least two independent parameters; a dense graph can have far more edges than vertices.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Tính đúng** trả lời “thuật toán có luôn cho đáp án hợp lệ và dừng với mọi đầu vào đúng điều kiện không?”. **Hiệu quả** trả lời “số bước và dung lượng cần thiết tăng thế nào khi bài toán lớn hơn?”. **Giới hạn tài nguyên** trả lời “với kích thước, thời gian, RAM, kiểu số và môi trường cụ thể, phương án có khả thi không?”. Luôn đánh giá cả ba trước khi chọn cách giải.
+**Correctness** answers "does the algorithm always return a valid answer and terminate for all valid inputs?". **Efficiency** answers "how do required steps and space grow as the problem scales?". **Resource limits** answer "given concrete sizes, time, RAM, numeric types, and environment, is this approach viable?". Always evaluate all three before choosing a solution.

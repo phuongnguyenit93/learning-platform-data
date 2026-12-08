@@ -1,37 +1,37 @@
-# Cookie session với Secure, HttpOnly và SameSite
+# Session Cookies with Secure, HttpOnly, and SameSite
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Apache Tomcat quản lý phiên làm việc (HTTP session) cho từng web application. Trong cách phổ biến nhất, browser lưu một cookie chứa định danh phiên, thường có tên JSESSIONID, rồi gửi lại định danh này trong những request tiếp theo. Nếu định danh phiên bị lộ hoặc bị sử dụng sai ngữ cảnh, kẻ tấn công có thể chiếm phiên ngay cả khi mật khẩu người dùng không bị lộ.
+Apache Tomcat manages working sessions (HTTP sessions) per web application. In the most common approach, the browser stores a cookie containing a session identifier, usually named `JSESSIONID`, and sends this identifier back on subsequent requests. If the session identifier is leaked or used in the wrong context, an attacker can hijack the session even when the user's password was never compromised.
 
-Bài học tập trung vào ba thuộc tính bảo vệ session cookie: Secure, HttpOnly và SameSite. Chúng hoạt động ở browser, phải được cấu hình phù hợp với TLS, context path, reverse proxy và kiến trúc xác thực của ứng dụng.
+This lesson focuses on the three security attributes protecting session cookies: `Secure`, `HttpOnly`, and `SameSite`. They operate in the browser and must be configured appropriately alongside TLS, context paths, reverse proxies, and the application's authentication architecture.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt đối tượng HttpSession ở phía server với session ID lưu trên cookie ở client.
-- Đọc chính xác Set-Cookie và Cookie headers, hiểu vai trò của Path, Domain, Max-Age bên cạnh ba thuộc tính bảo mật.
-- Giải thích Secure, HttpOnly và SameSite ngăn được những kiểu rủi ro nào, cùng những giới hạn của từng thuộc tính.
-- Chọn SameSite=Strict, Lax hoặc None cho một luồng đăng nhập, điều hướng và tích hợp cross-site.
-- Cấu hình session cookie trong WEB-INF/web.xml, Tomcat Context và CookieProcessor trên Tomcat 10.1.
-- Hiểu cách HTTPS termination tại reverse proxy ảnh hưởng request.isSecure() và Secure flag.
-- Tạo, đổi ID và vô hiệu hóa session an toàn khi đăng nhập, đăng xuất và nâng quyền.
-- Kiểm thử cookie bằng DevTools, curl và các tình huống cross-site có kiểm soát.
-- Chẩn đoán việc browser không lưu cookie, mất đăng nhập sau redirect, cookie không gửi trong iframe hoặc JavaScript không đọc được JSESSIONID.
+- Distinguish the server-side `HttpSession` object from the session ID stored in a client-side cookie.
+- Accurately read `Set-Cookie` and `Cookie` headers and understand the role of `Path`, `Domain`, and `Max-Age` alongside the three security attributes.
+- Explain which risk types `Secure`, `HttpOnly`, and `SameSite` prevent, along with each attribute's limitations.
+- Choose `SameSite=Strict`, `Lax`, or `None` for a login, navigation, and cross-site integration flow.
+- Configure session cookies in `WEB-INF/web.xml`, Tomcat `Context`, and `CookieProcessor` on Tomcat 10.1.
+- Understand how HTTPS termination at a reverse proxy affects `request.isSecure()` and the `Secure` flag.
+- Create, rotate the ID of, and invalidate sessions safely on login, logout, and privilege elevation.
+- Test cookies with DevTools, `curl`, and controlled cross-site scenarios.
+- Diagnose why browsers fail to store cookies, lose login after redirects, fail to send cookies in iframes, or why JavaScript cannot read `JSESSIONID`.
 
-Ví dụ chính dùng Tomcat 10.1, Servlet API Jakarta 6.0 và ứng dụng shop.war triển khai tại /shop. Với Tomcat 9, các lớp Servlet sử dụng namespace javax.servlet thay vì jakarta.servlet và tùy chọn cấu hình cần đối chiếu tài liệu đúng nhánh.
+Primary examples use Tomcat 10.1, Jakarta Servlet API 6.0, and the `shop.war` application deployed at `/shop`. For Tomcat 9, Servlet classes use the `javax.servlet` namespace instead of `jakarta.servlet`, and configuration options should be cross-checked against the corresponding branch documentation.
 
-## 2. HttpSession và JSESSIONID: trạng thái nằm ở đâu?
+## 2. HttpSession and JSESSIONID: Where Does State Live?
 
-HTTP là giao thức request/response. Nếu không có cơ chế nhận diện bổ sung, hai request độc lập không tự xác định được chúng thuộc về cùng một người dùng. HttpSession là cơ chế Servlet giúp web application liên kết nhiều request với một phiên logic.
+HTTP is a request/response protocol. Without an additional identification mechanism, two independent requests cannot determine on their own that they belong to the same user. `HttpSession` is the Servlet mechanism allowing a web application to associate multiple requests with one logical session.
 
-Trong mô hình session bằng cookie:
+In the cookie-based session model:
 
-1. Client gọi endpoint cần phiên.
-2. Ứng dụng gọi request.getSession() khi cần tạo hoặc lấy session.
-3. Nếu phải tạo phiên mới, Tomcat sinh một session ID khó đoán, lưu trạng thái phiên trong Session Manager của ứng dụng.
-4. Response có thể gửi Set-Cookie chứa JSESSIONID để browser ghi nhớ ID.
-5. Browser gửi Cookie: JSESSIONID=... ở các request phù hợp với domain, path và chính sách cookie.
-6. Tomcat dùng ID nhận được để tìm HttpSession tương ứng. Nếu không có session hợp lệ, ứng dụng phải xử lý như request chưa có phiên hoặc chưa xác thực.
+1. The client calls an endpoint requiring a session.
+2. The application calls `request.getSession()` when creating or retrieving a session.
+3. If a new session must be created, Tomcat generates an unpredictable session ID and stores session state in the application's Session Manager.
+4. The response can send `Set-Cookie` containing `JSESSIONID` so the browser remembers the ID.
+5. The browser sends `Cookie: JSESSIONID=...` on requests matching domain, path, and cookie policies.
+6. Tomcat uses the received ID to look up the corresponding `HttpSession`. If no valid session exists, the application must treat the request as having no session or being unauthenticated.
 
 ~~~mermaid
 sequenceDiagram
@@ -40,23 +40,23 @@ sequenceDiagram
     participant S as Session Manager
     participant A as Web application
     B->>T: GET /shop/profile
-    T->>A: Request không có session ID
-    A->>S: getSession() nếu nghiệp vụ cần
-    S-->>A: Session mới và ID ngẫu nhiên
+    T->>A: Request without session ID
+    A->>S: getSession() if business logic needs it
+    S-->>A: New session and random ID
     A-->>T: Response
     T-->>B: Set-Cookie: JSESSIONID=...; Secure; HttpOnly; SameSite=Lax
     B->>T: GET /shop/cart + Cookie: JSESSIONID=...
-    T->>S: Tìm session theo ID
-    S-->>T: HttpSession tương ứng
-    T->>A: Xử lý request với session
+    T->>S: Look up session by ID
+    S-->>T: Matching HttpSession
+    T->>A: Process request with session
     A-->>B: Response
 ~~~
 
-Điểm mấu chốt: cookie thường chỉ chứa session ID, không chứa toàn bộ thuộc tính HttpSession. Dữ liệu như userId, giỏ hàng hay trạng thái xác thực thường được server lưu trong Session Manager hoặc kho session bên ngoài tùy kiến trúc. Một số framework dùng cơ chế token/cookie tự chứa khác, nhưng không được nhầm chúng với cookie HttpSession chuẩn của Tomcat.
+Key takeaway: the cookie typically contains only the session ID, not all `HttpSession` attributes. Data such as `userId`, shopping cart, or authentication state are usually stored on the server in the Session Manager or an external session store depending on architecture. Some frameworks use self-contained token/cookie mechanisms, which must not be confused with Tomcat's standard `HttpSession` cookie.
 
-### 2.1. Ví dụ header trên đường truyền
+### 2.1. Example Headers on the Wire
 
-Response sau khi session được tạo:
+Response after the session is created:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -64,7 +64,7 @@ Set-Cookie: JSESSIONID=a1b2c3d4example; Path=/shop; Secure; HttpOnly; SameSite=L
 Content-Type: text/html;charset=UTF-8
 ~~~
 
-Request tiếp theo:
+Subsequent request:
 
 ~~~http
 GET /shop/orders HTTP/1.1
@@ -72,129 +72,129 @@ Host: shop.example.com
 Cookie: JSESSIONID=a1b2c3d4example
 ~~~
 
-Các thuộc tính Secure, HttpOnly, SameSite, Path và Domain là chỉ dẫn nằm trong Set-Cookie ở response. Khi browser gửi request lại, header Cookie thường chỉ chứa cặp tên=giá trị; không gửi lại các flag đó. Do đó không thể nhìn Cookie header của một request rồi kết luận cookie trước đây đã được cấp với Secure hay SameSite nào.
+The `Secure`, `HttpOnly`, `SameSite`, `Path`, and `Domain` attributes are directives inside the response's `Set-Cookie`. When the browser sends a subsequent request, the `Cookie` header normally contains only `name=value` pairs; it does not send those flags back. Therefore, you cannot inspect a request's `Cookie` header and conclude which `Secure` or `SameSite` flags were originally issued with the cookie.
 
-ID a1b2c3d4example chỉ là minh họa; không dùng giá trị tĩnh, tuần tự hoặc có thể đoán làm session ID thực tế.
+The ID `a1b2c3d4example` is illustrative only; never use static, sequential, or predictable values as real session IDs.
 
-### 2.2. Phiên chưa chắc đồng nghĩa đã đăng nhập
+### 2.2. Having a Session Does Not Necessarily Mean Logged In
 
-HttpSession có thể tồn tại trước khi người dùng đăng nhập, ví dụ để lưu giỏ hàng hoặc thông tin đa bước. Việc có JSESSIONID không chứng minh request đã được xác thực.
+An `HttpSession` can exist before the user logs in—for example, to hold a shopping cart or multi-step wizard state. Having a `JSESSIONID` does not prove a request is authenticated.
 
-Ứng dụng phải kiểm tra trạng thái xác thực và quyền truy cập phía server; không cấp quyền chỉ vì request chứa một cookie mang tên JSESSIONID. Một ID hợp lệ nhưng thuộc session vô danh vẫn chỉ đại diện cho một phiên vô danh.
+The application must verify authentication state and authorization server-side; never grant access merely because a request includes a cookie named `JSESSIONID`. A valid ID belonging to an anonymous session still represents only an anonymous session.
 
-## 3. Các thành phần của một session cookie
+## 3. Components of a Session Cookie
 
-| Thuộc tính | Ví dụ | Ý nghĩa |
+| Attribute | Example | Meaning |
 |---|---|---|
-| Name | JSESSIONID | Tên cookie mà Tomcat hoặc ứng dụng sử dụng để nhận diện session |
-| Value | ID khó đoán | Khóa tra cứu session trong Session Manager |
-| Path | /shop | Phạm vi URL path browser sẽ gửi cookie |
-| Domain | Không khai báo | Mặc định host-only, chỉ áp dụng cho hostname đã cấp cookie |
-| Secure | Có | Browser chỉ gửi cookie qua kênh HTTPS bảo mật, với một số ngoại lệ localhost phụ thuộc trình duyệt |
-| HttpOnly | Có | Ngăn JavaScript trong trang đọc cookie qua các API như document.cookie |
-| SameSite | Lax | Giới hạn gửi cookie trong các request cross-site theo quy tắc tương ứng |
-| Max-Age/Expires | Không khai báo | Thường là session cookie ở phía browser, không đặt thời hạn tồn tại tuyệt đối trên đĩa theo header |
+| Name | JSESSIONID | Cookie name used by Tomcat or the app to identify the session |
+| Value | Unpredictable ID | Lookup key for the session in the Session Manager |
+| Path | /shop | URL path scope to which the browser sends the cookie |
+| Domain | Omitted | Defaults to host-only, applying strictly to the issuing hostname |
+| Secure | Present | Browser sends cookie only over a secure HTTPS channel, with browser-dependent localhost exceptions |
+| HttpOnly | Present | Prevents in-page JavaScript from reading the cookie via APIs like `document.cookie` |
+| SameSite | Lax | Restricts sending the cookie in cross-site requests per corresponding rules |
+| Max-Age/Expires | Omitted | Typically a browser session cookie without an explicit header-defined disk expiration |
 
-Thuộc tính không thể thay thế cho nhau. Secure không che cookie khỏi JavaScript; HttpOnly không chặn trình duyệt tự động gửi cookie; SameSite không mã hóa nội dung; Path không tạo ranh giới phân quyền.
+These attributes cannot substitute for one another. `Secure` does not hide cookies from JavaScript; `HttpOnly` does not stop the browser from automatically sending cookies; `SameSite` does not encrypt contents; `Path` does not establish an authorization boundary.
 
-### 3.1. Set-Cookie khác với Cookie
+### 3.1. Set-Cookie vs. Cookie
 
-Set-Cookie do server trả về để tạo/cập nhật cookie. Cookie do browser gửi khi thực hiện request đủ điều kiện. Một response có thể chứa nhiều header Set-Cookie. Không gộp các Set-Cookie thành một header phân cách bằng dấu phẩy theo cách tùy tiện.
+`Set-Cookie` is returned by the server to create or update a cookie. `Cookie` is sent by the browser when making qualifying requests. A single response can contain multiple `Set-Cookie` headers. Do not arbitrarily merge `Set-Cookie` headers into one comma-separated header.
 
-Cookie không được lưu nếu browser từ chối chính sách của nó, ví dụ SameSite=None nhưng thiếu Secure trên các browser hiện đại, domain không hợp lệ hoặc cookie bị chặn bởi chính sách third-party cookies.
+A cookie will not be stored if the browser rejects it under its policy—for example, `SameSite=None` without `Secure` on modern browsers, an invalid domain, or blocking by third-party cookie policies.
 
-## 4. Secure: chỉ gửi session ID trên kết nối bảo mật
+## 4. Secure: Sending Session IDs Only Over Protected Connections
 
-Flag Secure báo browser chỉ gửi cookie trên kết nối được xem là bảo mật, thường là HTTPS. Khi ứng dụng phục vụ qua Internet, session ID cần được bảo vệ trong quá trình truyền để tránh bị quan sát hoặc đánh cắp từ lưu lượng HTTP không mã hóa.
+The `Secure` flag instructs the browser to send the cookie only over connections considered secure, typically HTTPS. When an application serves over the Internet, the session ID must be protected in transit against observation or theft from unencrypted HTTP traffic.
 
 ~~~http
 Set-Cookie: JSESSIONID=opaque-id; Path=/shop; Secure
 ~~~
 
-Với HTTPS:
+With HTTPS:
 
 ~~~text
-https://shop.example.com/shop/orders -> Browser có thể gửi JSESSIONID
+https://shop.example.com/shop/orders -> Browser can send JSESSIONID
 ~~~
 
-Với HTTP thông thường:
+With plain HTTP:
 
 ~~~text
-http://shop.example.com/shop/orders -> Browser không gửi Secure cookie
+http://shop.example.com/shop/orders -> Browser does not send Secure cookie
 ~~~
 
-Không coi flag Secure là biện pháp thay thế TLS. Toàn bộ trang đăng nhập, các redirect liên quan và endpoint có dữ liệu người dùng phải dùng HTTPS, không chỉ endpoint đầu tiên cấp cookie.
+Do not treat the `Secure` flag as a replacement for TLS. Every login page, related redirect, and endpoint handling user data must use HTTPS—not just the first endpoint issuing the cookie.
 
-### 4.1. Secure không tự bật HTTPS
+### 4.1. Secure Does Not Automatically Enable HTTPS
 
-Đặt Secure trên cookie không tự tạo chứng chỉ TLS, không redirect HTTP thành HTTPS và không bảo đảm mọi request khác đều an toàn. Nếu server vẫn cho phép người dùng gửi credentials bằng HTTP, vẫn có nguy cơ lộ thông tin.
+Setting `Secure` on a cookie does not create TLS certificates, does not redirect HTTP to HTTPS, and does not guarantee other requests are secure. If the server still allows users to submit credentials over HTTP, exposure risks remain.
 
-Trong production nên:
+In production, you should:
 
-- Dùng HTTPS trên đường đi công khai của người dùng.
-- Redirect HTTP sang HTTPS tại reverse proxy hoặc tầng ứng dụng phù hợp trước khi thiết lập phiên xác thực.
-- Cân nhắc HSTS cho hostname đã vận hành HTTPS ổn định, sau khi đánh giá subdomain và rollback.
-- Không truyền session ID qua URL, query string hoặc log truy cập.
-- Không gửi session ID nhạy cảm đến endpoint hoặc subdomain không cần thiết.
+- Use HTTPS across public user-facing paths.
+- Redirect HTTP to HTTPS at the reverse proxy or appropriate application layer before establishing an authenticated session.
+- Consider HSTS for hostnames running HTTPS stably, after evaluating subdomains and rollback procedures.
+- Never transmit session IDs via URLs, query strings, or access logs.
+- Avoid sending sensitive session IDs to unnecessary endpoints or subdomains.
 
-### 4.2. Lưu ý môi trường local
+### 4.2. Notes for Local Environments
 
-Một số browser có ngoại lệ đối với localhost khi kiểm tra Secure cookie; không dựa vào ngoại lệ đó cho môi trường staging/production. Khi kiểm thử bảo mật, dùng hostname và HTTPS tương đương cấu hình thật.
+Some browsers make exceptions for `localhost` when evaluating `Secure` cookies; do not rely on such exceptions for staging/production environments. When testing security, use hostnames and HTTPS matching real configuration.
 
-Nếu ứng dụng bật Secure=true nhưng developer truy cập http://127.0.0.1:8080, browser có thể không lưu hoặc không gửi cookie như mong đợi. Đây có thể là hậu quả chính xác của chính sách bảo mật, không phải lỗi Session Manager.
+If an application sets `Secure=true` while a developer accesses `http://127.0.0.1:8080`, the browser may refuse to store or send the cookie as expected. That is the intended result of the security policy, not a Session Manager bug.
 
-## 5. HttpOnly: giảm rủi ro JavaScript đọc session ID
+## 5. HttpOnly: Reducing the Risk of JavaScript Reading Session IDs
 
-HttpOnly khiến cookie không hiển thị qua document.cookie và các API JavaScript có thể đọc cookie của trang. Nó giúp giảm khả năng kẻ tấn công trích xuất session ID qua một lỗ hổng XSS đơn giản.
+`HttpOnly` keeps the cookie invisible to `document.cookie` and JavaScript APIs capable of reading page cookies. It helps reduce an attacker's ability to extract the session ID through a basic XSS vulnerability.
 
 ~~~http
 Set-Cookie: JSESSIONID=opaque-id; Path=/shop; HttpOnly
 ~~~
 
-Giả sử JavaScript trong trang thực thi:
+Suppose JavaScript on the page runs:
 
 ~~~javascript
 console.log(document.cookie);
 ~~~
 
-Nếu JSESSIONID có HttpOnly, giá trị JSESSIONID không được trả về trong chuỗi document.cookie. Các cookie khác không có HttpOnly vẫn có thể được hiển thị.
+If `JSESSIONID` has `HttpOnly`, the `JSESSIONID` value is omitted from the `document.cookie` string. Other cookies without `HttpOnly` may still appear.
 
-Tuy nhiên, HttpOnly **không** chặn browser tự gắn JSESSIONID vào request phù hợp. Một script độc hại chạy cùng origin vẫn có thể gọi fetch đến endpoint của ứng dụng và browser có thể đính kèm cookie theo quy tắc credentials/SameSite. Vì vậy HttpOnly không làm XSS vô hại và không thay thế xử lý input, output escaping, Content Security Policy hay kiểm tra phân quyền server-side.
+However, `HttpOnly` **does not** stop the browser from automatically attaching `JSESSIONID` to matching requests. A malicious script executing in the same origin can still call `fetch` against the application's endpoints, and the browser may attach the cookie per credentials/`SameSite` rules. Thus `HttpOnly` does not render XSS harmless and does not replace input handling, output escaping, Content Security Policy, or server-side authorization checks.
 
-### 5.1. Giá trị mặc định trên Tomcat
+### 5.1. Default Value on Tomcat
 
-Trong Tomcat 10.1, Context có thuộc tính useHttpOnly, mặc định true. Do đó session cookie do Tomcat tạo thường đã mang HttpOnly. Tuy nhiên cần xác minh response thực tế, vì phiên bản Tomcat, cấu hình Context, API ứng dụng, custom session handler và reverse proxy có thể thay đổi kết quả.
+In Tomcat 10.1, `Context` has an attribute `useHttpOnly`, which defaults to `true`. Consequently, session cookies generated by Tomcat normally carry `HttpOnly`. Still, verify the actual response because Tomcat version, Context config, application APIs, custom session handlers, and reverse proxies can alter the output.
 
-Nếu một ứng dụng chủ động tạo cookie khác để lưu preference, flag HttpOnly của session cookie không tự động có nghĩa là mọi cookie của ứng dụng đều có HttpOnly. Phải đặt thuộc tính phù hợp cho từng cookie theo mục đích.
+If an application explicitly creates another cookie for preferences, the `HttpOnly` flag on the session cookie does not automatically apply to every application cookie. Set appropriate attributes on each cookie according to its purpose.
 
-### 5.2. Khi nào một cookie không nên HttpOnly?
+### 5.2. When Should a Cookie Not Be HttpOnly?
 
-Một số cookie hiển thị ngôn ngữ hoặc UI preference có thể được JavaScript phía browser đọc nếu thiết kế yêu cầu. Cookie định danh phiên xác thực không nên cần JavaScript đọc trực tiếp; thông tin mà frontend cần nên được trả qua API được bảo vệ thay vì đọc JSESSIONID.
+Some cookies holding language or UI preferences may be read by browser-side JavaScript if the design requires it. An authentication session identifier cookie should never need direct JavaScript access; information needed by the frontend should be returned via a protected API instead of reading `JSESSIONID`.
 
-Không tắt HttpOnly chỉ để frontend “biết user đã đăng nhập”. Frontend có thể gọi endpoint /me hoặc /session-status và hiển thị trạng thái trả về, trong khi session ID vẫn được giữ ngoài tầm đọc trực tiếp của script.
+Never disable `HttpOnly` merely so the frontend can "tell whether the user is logged in." The frontend can call `/me` or `/session-status` and render the returned state while the session ID stays out of direct script reach.
 
-## 6. SameSite: quy tắc gửi cookie giữa các site
+## 6. SameSite: Rules for Sending Cookies Across Sites
 
-SameSite kiểm soát khi nào browser gửi cookie trong một request được xem là cùng site (same-site) hay khác site (cross-site). Nó đặc biệt quan trọng đối với rủi ro CSRF và các luồng tích hợp đăng nhập hoặc nhúng ứng dụng.
+`SameSite` controls when a browser sends a cookie in a request considered same-site versus cross-site. It is especially important for CSRF risks and flows involving login integrations or embedded applications.
 
-Khái niệm site không hoàn toàn giống origin:
+The concept of "site" is not identical to "origin":
 
-- Origin thường phân biệt scheme, hostname và port.
-- Site theo browser hiện đại thường dựa trên scheme và registrable domain (eTLD+1); subdomain cùng registrable domain có thể là same-site nhưng khác origin.
-- Hai trang có cùng hostname nhưng khác scheme HTTP/HTTPS có thể bị xem là cross-site trong cơ chế schemeful same-site.
+- Origin typically distinguishes scheme, hostname, and port.
+- Site in modern browsers typically relies on scheme and registrable domain (eTLD+1); subdomains under the same registrable domain can be same-site while being different origins.
+- Two pages with the same hostname but different HTTP/HTTPS schemes can be treated as cross-site under schemeful same-site rules.
 
-Ví dụ https://app.example.com và https://api.example.com thường cùng site nhưng khác origin. Dù SameSite cho phép cookie, JavaScript gọi API khác origin vẫn chịu chính sách CORS và quy tắc credentials của fetch.
+For example, `https://app.example.com` and `https://api.example.com` are usually same-site yet different origins. Even when `SameSite` permits the cookie, JavaScript making cross-origin API calls remains governed by CORS and `fetch` credentials rules.
 
-### 6.1. Bốn chế độ cần phân biệt
+### 6.1. Four States to Distinguish
 
-| Cấu hình | Ý nghĩa | Hệ quả thường gặp |
+| Setting | Meaning | Common Consequence |
 |---|---|---|
-| SameSite=Strict | Chỉ gửi cookie cho ngữ cảnh same-site | Hạn chế cross-site mạnh; người dùng mở link từ site ngoài có thể chưa được nhận diện trong request đầu |
-| SameSite=Lax | Gửi cookie khi same-site; có thể gửi khi điều hướng top-level cross-site bằng phương thức an toàn như GET | Thường cân bằng bảo mật và trải nghiệm cho web app thông thường |
-| SameSite=None | Cho phép cookie trong ngữ cảnh cross-site theo chính sách browser | Browser hiện đại thường yêu cầu đồng thời Secure; vẫn có thể chịu chặn third-party cookie |
-| Không có SameSite | Server không chỉ định chính sách | Phụ thuộc mặc định và phiên bản browser; không được coi là giống hệt Lax tường minh |
+| SameSite=Strict | Send cookie only in same-site contexts | Strong cross-site restriction; users following a link from an external site may appear unauthenticated on the first request |
+| SameSite=Lax | Send cookie on same-site; may send on top-level cross-site navigations using safe methods like GET | Often balances security and usability for typical web apps |
+| SameSite=None | Allow cookie in cross-site contexts per browser policy | Modern browsers typically require `Secure`; still subject to third-party cookie blocking |
+| Omitted SameSite | Server specifies no policy | Depends on browser defaults and versions; do not assume identical behavior to explicit `Lax` |
 
-Tomcat Rfc6265CookieProcessor dùng giá trị cấu hình sameSiteCookies: unset, lax, strict hoặc none. Trong Tomcat 10.1, giá trị mặc định của thuộc tính này là unset, tức Tomcat không tự thêm SameSite cho cookie được processor xử lý nếu không được cấu hình.
+Tomcat's `Rfc6265CookieProcessor` uses the `sameSiteCookies` config values: `unset`, `lax`, `strict`, or `none`. In Tomcat 10.1, the default value for this attribute is `unset`, meaning Tomcat does not automatically add `SameSite` to cookies processed by it unless configured.
 
 ### 6.2. SameSite=Strict
 
@@ -202,9 +202,9 @@ Tomcat Rfc6265CookieProcessor dùng giá trị cấu hình sameSiteCookies: unse
 Set-Cookie: JSESSIONID=opaque-id; Path=/shop; Secure; HttpOnly; SameSite=Strict
 ~~~
 
-Nếu người dùng đang đăng nhập vào shop.example.com và nhấn một link từ website khác trỏ tới trang đơn hàng, browser có thể không gửi session cookie ở request điều hướng ban đầu do ngữ cảnh cross-site. Kết quả có thể là trang được coi như chưa đăng nhập ở lần tải đầu.
+If a user is logged into `shop.example.com` and clicks a link from another website pointing to their orders page, the browser may withhold the session cookie on that initial navigation request because of the cross-site context. As a result, the page may appear logged out on initial load.
 
-Strict phù hợp khi ưu tiên hạn chế cross-site cao và đã kiểm tra luồng điều hướng thực tế. Nó có thể gây bất tiện cho link trong email, search engine, hệ thống thanh toán hoặc cổng SSO.
+`Strict` fits cases prioritizing high cross-site restriction after testing real navigation flows. It can create friction for links in emails, search engines, payment gateways, or SSO portals.
 
 ### 6.3. SameSite=Lax
 
@@ -212,11 +212,11 @@ Strict phù hợp khi ưu tiên hạn chế cross-site cao và đã kiểm tra l
 Set-Cookie: JSESSIONID=opaque-id; Path=/shop; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Lax thường gửi cookie trong request same-site và trong một số điều hướng top-level từ site khác dùng phương thức HTTP an toàn, điển hình GET khi người dùng nhấn link.
+`Lax` generally sends the cookie on same-site requests and on certain top-level navigations from external sites using safe HTTP methods, typically `GET` when a user clicks a link.
 
-Ngược lại, một form POST cross-site hoặc một iframe cross-site thường không được gửi cookie Lax theo cơ chế mặc định. Đây là một lớp giảm rủi ro CSRF, không phải bảo đảm toàn diện: GET vẫn có thể mang cookie khi điều hướng top-level, nên mọi endpoint thay đổi trạng thái phải tuân thủ semantics HTTP và có biện pháp chống CSRF phù hợp.
+Conversely, a cross-site `POST` form or cross-site `iframe` generally does not receive a `Lax` cookie by default. This provides one layer of CSRF mitigation, not a complete guarantee: `GET` can still carry cookies on top-level navigations, so all state-changing endpoints must adhere to HTTP semantics and enforce proper CSRF defenses.
 
-Browser có thể áp dụng biến thể mặc định cho cookie không khai báo SameSite. Đừng dựa vào các ngoại lệ tương thích của browser; đặt SameSite tường minh khi chính sách cần dự đoán được.
+Browsers may apply default heuristics to cookies omitting `SameSite`. Do not depend on browser compatibility exceptions; specify `SameSite` explicitly when predictable policy is needed.
 
 ### 6.4. SameSite=None
 
@@ -224,55 +224,55 @@ Browser có thể áp dụng biến thể mặc định cho cookie không khai b
 Set-Cookie: JSESSIONID=opaque-id; Path=/shop; Secure; HttpOnly; SameSite=None
 ~~~
 
-None cho phép browser gửi cookie trong ngữ cảnh cross-site nếu các điều kiện khác thỏa mãn. Cookie này phải đi kèm Secure để được browser hiện đại chấp nhận. Dù có SameSite=None; Secure, browser vẫn có thể từ chối cookie theo chính sách chống third-party tracking, chế độ riêng tư, chặn cookie bên thứ ba hoặc cơ chế partitioned cookies.
+`None` allows the browser to send the cookie in cross-site contexts when other conditions are met. This cookie must be paired with `Secure` to be accepted by modern browsers. Even with `SameSite=None; Secure`, browsers may still reject the cookie under anti-third-party-tracking policies, privacy modes, third-party cookie blocking, or partitioned cookie rules.
 
-Các trường hợp có thể cần đánh giá None:
+Cases that may require evaluating `None`:
 
-- Web application được nhúng trong iframe trên site khác.
-- Ứng dụng phải hỗ trợ luồng POST cross-site xác thực qua cookie.
-- Một tích hợp liên domain được thiết kế rõ và không thể dùng cơ chế thay thế.
+- A web application embedded inside an iframe on another site.
+- An application required to support cookie-authenticated cross-site `POST` flows.
+- A well-defined cross-domain integration where alternative mechanisms cannot be used.
 
-Không chọn None chỉ để khắc phục mọi lỗi mất session. Hãy xác định request bị xem là cross-site vì lý do gì, có thật sự cần cookie trong ngữ cảnh đó không, rồi bổ sung bảo vệ CSRF, kiểm tra Origin/Referer phù hợp và các kiểm soát xác thực khác.
+Do not pick `None` blindly to fix every session-loss bug. Identify why a request is treated as cross-site, whether a cookie is truly needed in that context, and add CSRF protection, `Origin`/`Referer` verification, and other authentication controls.
 
-### 6.5. Ma trận tình huống
+### 6.5. Scenario Matrix
 
-Giả sử browser đang giữ JSESSIONID của https://shop.example.com/shop với Path=/shop, cookie có Secure và HttpOnly:
+Assume the browser holds `JSESSIONID` for `https://shop.example.com/shop` with `Path=/shop`, `Secure`, and `HttpOnly`:
 
-| Tình huống request | Strict | Lax | None |
+| Request Scenario | Strict | Lax | None |
 |---|---|---|---|
-| Người dùng truy cập tiếp một trang cùng site | Gửi nếu khớp Path/Domain | Gửi | Gửi |
-| Người dùng nhấp link GET từ website khác tới shop | Thường không gửi ở request đầu | Thường gửi vì là top-level navigation an toàn | Có thể gửi |
-| Website khác tự submit POST tới shop | Không | Không theo Lax tường minh | Có thể gửi |
-| Shop nằm trong iframe của website khác | Không | Không | Có thể gửi nếu browser cho phép third-party cookie |
-| Script từ site khác gọi fetch tới shop | Không | Không theo ngữ cảnh cross-site | Chỉ có thể gửi khi credentials, CORS và browser policy phù hợp |
+| User navigates further within the same site | Sent if Path/Domain match | Sent | Sent |
+| User clicks a GET link from another website to shop | Typically not sent on initial request | Typically sent as a safe top-level navigation | Can be sent |
+| Another website auto-submits a POST to shop | No | No under explicit Lax | Can be sent |
+| Shop embedded in an iframe on another website | No | No | Can be sent if browser allows third-party cookies |
+| Script from another site calls fetch to shop | No | No in cross-site context | Can be sent only if credentials, CORS, and browser policy allow |
 
-Bảng này minh họa quy tắc SameSite thông thường; kết quả còn phụ thuộc domain, path, scheme, trạng thái cookie, loại navigation và chính sách browser. SameSite không phải phép thay thế toàn bộ cơ chế kiểm soát truy cập.
+This table illustrates typical `SameSite` rules; actual behavior also depends on domain, path, scheme, cookie state, navigation type, and browser policy. `SameSite` is not a substitute for comprehensive access control.
 
-## 7. SameSite không thay thế CSRF protection
+## 7. SameSite Does Not Replace CSRF Protection
 
-CSRF là tình huống một trang do kẻ tấn công kiểm soát khiến browser của nạn nhân gửi request tới ứng dụng đang có phiên xác thực. Khi browser tự gắn cookie vào request, server có thể nhầm request do chính người dùng chủ động thực hiện.
+CSRF occurs when an attacker-controlled page causes a victim's browser to send a request to an application where the victim holds an authenticated session. Because the browser attaches cookies automatically, the server can mistake the request for an intentional user action.
 
-SameSite giúp giảm những trường hợp cross-site, nhưng:
+`SameSite` helps reduce certain cross-site cases, yet:
 
-- Same-site không đồng nghĩa cùng origin. Một subdomain khác có thể vẫn thuộc cùng site nhưng không đáng tin cậy.
-- GET top-level navigation với Lax có thể vẫn mang cookie, nên GET không được dùng để thực hiện thanh toán, xóa dữ liệu hoặc đổi mật khẩu.
-- SameSite=None cho phép các request cross-site có cookie theo chính sách browser, đòi hỏi bảo vệ CSRF rõ ràng.
-- Một số ngữ cảnh legacy hoặc browser policy có hành vi khác nhau.
-- XSS trong origin của ứng dụng không được giải quyết bằng SameSite.
+- Same-site does not mean same-origin. Another subdomain may be same-site while remaining untrusted.
+- Top-level `GET` navigations with `Lax` still carry cookies, so `GET` must never execute payments, deletions, or password changes.
+- `SameSite=None` permits cross-site requests with cookies per browser policy, requiring explicit CSRF defense.
+- Certain legacy contexts or browser policies behave differently.
+- XSS within the application's own origin is not mitigated by `SameSite`.
 
-Các biện pháp nên kết hợp gồm:
+Controls to combine include:
 
-1. Dùng token chống CSRF có kiểm chứng phía server hoặc cơ chế framework tương đương cho request thay đổi trạng thái.
-2. Kiểm tra Origin/Referer hoặc Fetch Metadata phù hợp với chính sách của endpoint.
-3. Tuân thủ semantics GET/HEAD không thay đổi trạng thái quan trọng.
-4. Xác thực và phân quyền server-side cho mọi thao tác.
-5. Thiết kế CORS chặt chẽ, không cho phép credential tùy tiện từ origin không tin cậy.
+1. Server-verified anti-CSRF tokens or equivalent framework protections on state-changing requests.
+2. `Origin`/`Referer` or Fetch Metadata validation aligned with endpoint policy.
+3. Enforcing `GET`/`HEAD` semantics so they never alter critical state.
+4. Server-side authentication and authorization on every operation.
+5. Strict CORS design, never allowing arbitrary untrusted origins with credentials.
 
-Secure, HttpOnly và SameSite là những lớp bổ sung cho nhau, không phải bộ ba tự động khiến mọi request an toàn.
+`Secure`, `HttpOnly`, and `SameSite` are complementary layers, not an automatic trio making every request safe.
 
-## 8. Cấu hình session cookie bằng WEB-INF/web.xml
+## 8. Configuring Session Cookies via WEB-INF/web.xml
 
-Servlet Specification cho phép ứng dụng khai báo session-config trong deployment descriptor. Cách này phù hợp khi muốn cookie theo phiên có Secure và HttpOnly nhất quán với một web application. Ví dụ cho Tomcat 10.1:
+The Servlet Specification lets applications declare `session-config` in the deployment descriptor. This suits enforcing `Secure` and `HttpOnly` consistently on session cookies for a single web application. Example for Tomcat 10.1:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -298,44 +298,44 @@ Servlet Specification cho phép ứng dụng khai báo session-config trong depl
 </web-app>
 ~~~
 
-Giải thích:
+Explanation:
 
-- session-timeout là thời gian timeout của HttpSession, đơn vị phút trong web.xml.
-- cookie-config/name xác định tên session tracking cookie; JSESSIONID là tên phổ biến.
-- cookie-config/http-only đặt thuộc tính HttpOnly.
-- cookie-config/secure yêu cầu cookie session được tạo với Secure, kể cả khi ứng dụng nhận request HTTP ở backend.
-- tracking-mode COOKIE yêu cầu cơ chế theo dõi session bằng cookie, tránh phụ thuộc URL rewriting với session ID trong URL.
+- `session-timeout` is the `HttpSession` timeout, measured in minutes in `web.xml`.
+- `cookie-config/name` specifies the session tracking cookie name; `JSESSIONID` is the standard default.
+- `cookie-config/http-only` sets the `HttpOnly` attribute.
+- `cookie-config/secure` mandates creating session cookies with `Secure`, even if the app receives HTTP at the backend.
+- `tracking-mode COOKIE` mandates cookie-based session tracking, avoiding reliance on URL rewriting with session IDs in URLs.
 
-Không nên đổi tên JSESSIONID hoặc Path chỉ vì mục đích làm khó người khác đoán tên cookie; độ bảo mật đến từ ID đủ ngẫu nhiên, TLS, thuộc tính cookie và kiểm soát phiên. Nếu cần đổi tên theo chính sách, phải kiểm thử cân bằng tải, reverse proxy, authentication framework và các thành phần đọc cookie đó.
+Do not rename `JSESSIONID` or alter `Path` merely for obscurity; security relies on sufficient ID entropy, TLS, cookie attributes, and session controls. If renaming is required by policy, test load balancers, reverse proxies, authentication frameworks, and any components reading that cookie.
 
-### 8.1. SameSite không phải thẻ cookie-config phổ thông trong web.xml
+### 8.1. SameSite Is Not a Standard cookie-config Element in web.xml
 
-Trong Tomcat 10.1, cách cấu hình SameSite rõ ràng và quen thuộc là Rfc6265CookieProcessor nằm trong Context, không phải thêm một phần tử same-site tùy ý vào web.xml.
+In Tomcat 10.1, the explicit and standard way to configure `SameSite` is `Rfc6265CookieProcessor` inside `Context`, not inventing a custom `same-site` element in `web.xml`.
 
-Ví dụ sau **không** phải cấu hình hợp lệ để sao chép vào schema Servlet 6.0:
+The following example is **not** valid configuration to copy into the Servlet 6.0 schema:
 
 ~~~xml
-<!-- Sai: không tự tạo thẻ này trong cookie-config -->
+<!-- Wrong: do not invent this tag inside cookie-config -->
 <cookie-config>
     <same-site>Lax</same-site>
 </cookie-config>
 ~~~
 
-Nếu thêm phần tử XML không thuộc schema, web.xml có thể không hợp lệ hoặc cấu hình không được container áp dụng. Hãy chọn thuộc tính được chính Servlet API hoặc Tomcat documentation hỗ trợ.
+Adding XML elements outside the schema can invalidate `web.xml` or cause the container to ignore the setting. Choose attributes explicitly supported by the Servlet API or Tomcat documentation.
 
-### 8.2. Session timeout khác cookie lifetime
+### 8.2. Session Timeout Differs from Cookie Lifetime
 
-session-timeout=30 không đồng nghĩa browser tự xóa cookie JSESSIONID đúng sau 30 phút. Session timeout do Session Manager tính dựa trên thời gian không hoạt động theo quy tắc của server; session ID có thể vẫn nằm trong browser khi session đã hết hạn.
+`session-timeout=30` does not mean the browser deletes the `JSESSIONID` cookie after exactly 30 minutes. Session timeout is computed by the Session Manager from inactivity per server rules; the session ID may stay in the browser after the server session expires.
 
-Sau khi session hết hạn, browser có thể tiếp tục gửi JSESSIONID cũ. Server không được tự xem ID đó là một phiên xác thực còn tồn tại; ứng dụng thường nhận được request không có HttpSession hợp lệ và phải xử lý lại luồng đăng nhập.
+After session expiration, the browser can continue sending the stale `JSESSIONID`. The server must never treat that ID as an active authenticated session; the application receives a request without a valid `HttpSession` and must handle re-authentication.
 
-Nếu cookie không có Max-Age hoặc Expires, browser thường xem nó là session cookie, nhưng một số browser có khả năng khôi phục session qua tính năng restore. Vì vậy, không dùng thời gian sống của cookie phía client làm ranh giới duy nhất bảo vệ phiên.
+Without `Max-Age` or `Expires`, browsers normally treat the cookie as a session cookie, though some browsers restore sessions across restarts via session-restore features. Therefore, never use client-side cookie lifetime as the sole boundary protecting a session.
 
-## 9. Cấu hình SameSite bằng Rfc6265CookieProcessor
+## 9. Configuring SameSite with Rfc6265CookieProcessor
 
-Tomcat 10.1 dùng Rfc6265CookieProcessor để parse Cookie header nhận vào và ghi Set-Cookie khi application/container tạo cookie qua các API chuẩn. Có thể đặt một CookieProcessor riêng bên trong Context.
+Tomcat 10.1 uses `Rfc6265CookieProcessor` to parse incoming `Cookie` headers and emit `Set-Cookie` when applications/containers create cookies via standard APIs. A dedicated `CookieProcessor` can be placed inside `Context`.
 
-Ví dụ cho SameSite=Lax:
+Example for `SameSite=Lax`:
 
 ~~~xml
 <Context useHttpOnly="true">
@@ -345,7 +345,7 @@ Ví dụ cho SameSite=Lax:
 </Context>
 ~~~
 
-Ví dụ cho SameSite=Strict:
+Example for `SameSite=Strict`:
 
 ~~~xml
 <Context useHttpOnly="true">
@@ -355,7 +355,7 @@ Ví dụ cho SameSite=Strict:
 </Context>
 ~~~
 
-Ví dụ cho ứng dụng thật sự cần cookie cross-site:
+Example for applications genuinely needing cross-site cookies:
 
 ~~~xml
 <Context useHttpOnly="true">
@@ -365,11 +365,11 @@ Ví dụ cho ứng dụng thật sự cần cookie cross-site:
 </Context>
 ~~~
 
-Trong trường hợp none, bảo đảm cookie thực tế có Secure và toàn bộ luồng client dùng HTTPS; nếu thiếu Secure, browser hiện đại thường từ chối cookie SameSite=None.
+When using `none`, ensure the cookie actually carries `Secure` and the entire client flow uses HTTPS; without `Secure`, modern browsers routinely reject `SameSite=None` cookies.
 
-### 9.1. Vị trí đặt Context
+### 9.1. Where to Place Context
 
-Tomcat thường hỗ trợ Context descriptor riêng ngoài WAR, ví dụ:
+Tomcat typically supports external Context descriptors outside the WAR, for example:
 
 ~~~text
 CATALINA_BASE/
@@ -379,7 +379,7 @@ CATALINA_BASE/
             └── shop.xml
 ~~~
 
-Nội dung shop.xml:
+Contents of `shop.xml`:
 
 ~~~xml
 <Context useHttpOnly="true">
@@ -389,26 +389,26 @@ Nội dung shop.xml:
 </Context>
 ~~~
 
-Tên descriptor shop.xml tương ứng với Context /shop trong trường hợp triển khai tự động thông thường. Nếu ứng dụng đóng gói META-INF/context.xml và Host cho phép cấu hình Context nhúng, CookieProcessor cũng có thể được khai báo ở đó. Tuy nhiên, chính sách copyXML/deployXML và Context descriptor của môi trường có thể ảnh hưởng file thực sự được áp dụng.
+The descriptor filename `shop.xml` corresponds to Context `/shop` in standard auto-deployment. If the application packages `META-INF/context.xml` and the Host permits embedded Context configs, `CookieProcessor` can also be declared there. However, `copyXML`/`deployXML` policies and environment descriptors determine which file actually takes effect.
 
-Khi cấu hình CookieProcessor ở CATALINA_BASE/conf/context.xml dùng chung, thay đổi có thể ảnh hưởng nhiều web application; hãy ưu tiên cấu hình theo từng Context nếu các ứng dụng có chính sách SameSite khác nhau.
+Configuring `CookieProcessor` in the shared `CATALINA_BASE/conf/context.xml` affects multiple web applications; prefer per-Context settings when applications require distinct `SameSite` policies.
 
-### 9.2. Các giá trị sameSiteCookies
+### 9.2. Values of sameSiteCookies
 
-| Giá trị trong Context | Header Set-Cookie dự kiến | Ghi chú |
+| Value in Context | Expected `Set-Cookie` Header | Notes |
 |---|---|---|
-| unset | Không thêm SameSite từ CookieProcessor | Mặc định theo tài liệu Tomcat 10.1 |
-| lax | SameSite=Lax | Thường phù hợp web app thông thường |
-| strict | SameSite=Strict | Cần kiểm tra luồng điều hướng từ site ngoài |
-| none | SameSite=None | Cần Secure và kiểm tra third-party cookie restrictions |
+| unset | CookieProcessor adds no `SameSite` | Default per Tomcat 10.1 documentation |
+| lax | SameSite=Lax | Usually suitable for typical web apps |
+| strict | SameSite=Strict | Requires verifying external-site navigation flows |
+| none | SameSite=None | Requires `Secure` and checking third-party cookie restrictions |
 
-CookieProcessor hoạt động với cookie do ứng dụng/container ghi qua cơ chế tương ứng, không chỉ riêng JSESSIONID. Vì vậy cấu hình sameSiteCookies có thể ảnh hưởng cookie nghiệp vụ khác do response.addCookie tạo. Nếu một ứng dụng có nhiều loại cookie cần chính sách khác nhau, phải kiểm tra API Servlet phiên bản đang dùng và cách container/framework tạo header để áp dụng đúng theo từng cookie.
+`CookieProcessor` applies to cookies written via the matching mechanism by the app/container, not solely `JSESSIONID`. Thus `sameSiteCookies` can affect other business cookies created via `response.addCookie`. If one application needs differing policies across multiple cookies, check your Servlet API version and how the container/framework emits headers so each cookie gets the intended policy.
 
-Đừng cho rằng sửa CookieProcessor đã tự bổ sung Secure và HttpOnly cho mọi cookie. Ba thuộc tính cần kiểm soát và xác minh độc lập.
+Do not assume editing `CookieProcessor` automatically adds `Secure` and `HttpOnly` to every cookie. All three attributes must be controlled and verified independently.
 
-### 9.3. Servlet 6.0 có API đặt thuộc tính cookie tùy chọn
+### 9.3. Servlet 6.0 Adds an API for Custom Cookie Attributes
 
-Jakarta Servlet 6.0 bổ sung SessionCookieConfig.setAttribute để đặt một thuộc tính tùy ý của session cookie ở giai đoạn khởi tạo ứng dụng. Ví dụ minh họa trong ServletContextListener:
+Jakarta Servlet 6.0 introduced `SessionCookieConfig.setAttribute` to set arbitrary attributes on the session cookie during application initialization. Illustrative example in a `ServletContextListener`:
 
 ~~~java
 package com.example.shop;
@@ -431,89 +431,91 @@ public class SessionCookiePolicy implements ServletContextListener {
 }
 ~~~
 
-Các setter này chỉ được gọi trong giai đoạn cho phép cấu hình ServletContext trước khi Context hoàn tất khởi tạo; gọi muộn có thể gây IllegalStateException. Đây là API chuẩn Servlet 6.0, không khả dụng dưới cùng hình thức trên các Servlet API cũ hơn.
+Continuing the translation of `sessions-004.md` cleanly:
 
-Nếu dùng cả SessionCookieConfig.setAttribute("SameSite", ...) và CookieProcessor.sameSiteCookies, cần kiểm tra thứ tự áp dụng và Set-Cookie thực tế trên bản Tomcat/framework đang chạy. Tránh cấu hình hai chính sách mâu thuẫn ở nhiều tầng rồi đoán tầng nào được ưu tiên.
+These setters can only be invoked during the `ServletContext` configuration phase before the Context finishes initialization; calling them later can throw `IllegalStateException`. This is a standard Servlet 6.0 API and is unavailable in the same form on older Servlet APIs.
 
-### 9.4. Cấu hình HttpOnly ở cấp Tomcat
+If using both `SessionCookieConfig.setAttribute("SameSite", ...)` and `CookieProcessor.sameSiteCookies`, verify precedence and the actual `Set-Cookie` header emitted on your Tomcat/framework version. Avoid declaring conflicting policies at two layers and guessing which wins.
 
-Context useHttpOnly của Tomcat quyết định việc đặt HttpOnly cho session cookies; mặc định true. Ví dụ:
+### 9.4. Configuring HttpOnly at the Tomcat Level
+
+Tomcat's `Context` attribute `useHttpOnly` controls setting `HttpOnly` on session cookies; it defaults to `true`. Example:
 
 ~~~xml
 <Context useHttpOnly="true" />
 ~~~
 
-Cần phân biệt useHttpOnly với CookieProcessor.sameSiteCookies và cookie-config/secure. Tomcat không dùng thuộc tính tên sessionCookieSecure như một thay thế mặc nhiên cho cookie-config/secure của Servlet. Khi muốn luôn tạo Secure session cookie, dùng phần tử secure trong web.xml hoặc SessionCookieConfig.setSecure(true), đồng thời bảo đảm HTTPS thực sự trên đường client.
+Distinguish `useHttpOnly` from `CookieProcessor.sameSiteCookies` and `cookie-config/secure`. Tomcat does not use a `sessionCookieSecure` attribute as an implicit replacement for Servlet `cookie-config/secure`. To enforce `Secure` session cookies consistently, use `<secure>` in `web.xml` or `SessionCookieConfig.setSecure(true)`, while ensuring genuine HTTPS on the client path.
 
-## 10. Path và Domain: phạm vi gửi session cookie
+## 10. Path and Domain: Controlling Session Cookie Scope
 
-Secure, HttpOnly và SameSite chỉ là một phần của phạm vi cookie. Browser còn quyết định gửi cookie theo hostname và đường dẫn.
+`Secure`, `HttpOnly`, and `SameSite` are only part of cookie scoping. Browsers also decide whether to send cookies based on hostname and URL path.
 
-### 10.1. Path mặc định theo Context
+### 10.1. Default Path Matches Context
 
-Với ứng dụng /shop, session cookie thường có Path phù hợp với Context:
-
-~~~http
-Set-Cookie: JSESSIONID=opaque-id; Path=/shop; Secure; HttpOnly; SameSite=Lax
-~~~
-
-Khi đó cookie được browser gửi tới các URL đủ điều kiện như /shop/orders. Nó không phải cookie toàn site / theo mặc định.
-
-Nếu đặt cookie Path=/ để chia sẻ rộng, nhiều ứng dụng trên cùng hostname có thể nhận cùng tên cookie, dẫn đến va chạm session ID và rủi ro session fixation cao hơn. Tomcat có cảnh báo đặc biệt khi dùng sessionCookiePath="/" để chia sẻ session ID giữa nhiều Context.
-
-Path không phải biện pháp ngăn một ứng dụng không đáng tin cậy cùng hostname truy cập cookie trong mọi trường hợp; browser và các ứng dụng cùng origin có thể ảnh hưởng lẫn nhau. Muốn cô lập ứng dụng không tin cậy, ưu tiên hostname hoặc môi trường triển khai riêng.
-
-### 10.2. Domain host-only và domain chia sẻ
-
-Nếu Set-Cookie không có Domain, cookie là host-only và chỉ gửi cho hostname cấp cookie, chẳng hạn shop.example.com.
+For application `/shop`, the session cookie normally carries a `Path` matching its Context:
 
 ~~~http
 Set-Cookie: JSESSIONID=opaque-id; Path=/shop; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Nếu server đặt Domain=example.com, cookie có thể được gửi tới các subdomain thỏa quy tắc browser:
+The browser then sends the cookie to qualifying URLs such as `/shop/orders`. It is not a site-wide `/` cookie by default.
+
+Setting `Path=/` to share broadly lets multiple applications on the same hostname receive the same cookie name, creating session ID collisions and elevated session fixation risks. Tomcat specifically warns against setting `sessionCookiePath="/"` to share session IDs across multiple Contexts.
+
+`Path` does not prevent an untrusted application on the same hostname from accessing cookies in all cases; browsers and apps sharing an origin can influence one another. To isolate untrusted applications, prefer separate hostnames or separate deployment environments.
+
+### 10.2. Host-Only vs. Shared Domain
+
+If `Set-Cookie` omits `Domain`, the cookie is host-only and sent solely to the issuing hostname, such as `shop.example.com`.
+
+~~~http
+Set-Cookie: JSESSIONID=opaque-id; Path=/shop; Secure; HttpOnly; SameSite=Lax
+~~~
+
+If the server sets `Domain=example.com`, the cookie may be sent to subdomains meeting browser rules:
 
 ~~~http
 Set-Cookie: JSESSIONID=opaque-id; Domain=example.com; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Đừng mở rộng Domain chỉ để “tiện SSO”. Việc này khiến session ID đi tới nhiều host hơn mức cần thiết và tăng rủi ro nếu một subdomain kém tin cậy hoặc bị chiếm quyền.
+Do not widen `Domain` merely for "convenient SSO." Doing so exposes the session ID to more hosts than necessary and increases risk if a less-trusted subdomain is compromised.
 
-Tomcat Context có sessionCookieDomain, sessionCookiePath và sessionCookieName để điều chỉnh những giá trị này. Nếu cấu hình Context override cookie-config của ứng dụng, kết quả cần được kiểm tra tại HTTP response thực tế.
+Tomcat `Context` provides `sessionCookieDomain`, `sessionCookiePath`, and `sessionCookieName` to adjust these values. When Context settings override application `cookie-config`, verify the resulting HTTP response directly.
 
-### 10.3. Prefix bảo vệ tên cookie
+### 10.3. Cookie Name Prefixes for Protection
 
-Browser hiện đại có các prefix cookie đặc biệt:
+Modern browsers support special cookie name prefixes:
 
-- __Secure- yêu cầu cookie được tạo với Secure từ ngữ cảnh bảo mật theo quy tắc browser.
-- __Host- yêu cầu Secure, Path=/ và không có Domain, nhằm ràng buộc cookie với hostname đã cấp.
+- `__Secure-` requires the cookie to be set with `Secure` from a secure context per browser rules.
+- `__Host-` requires `Secure`, `Path=/`, and no `Domain`, binding the cookie tightly to the issuing hostname.
 
-Có thể cân nhắc đặt tên __Host-... cho cookie nhạy cảm nếu ứng dụng dùng root path, host-only cookie và kiến trúc hỗ trợ đầy đủ. Không áp dụng __Host- tùy tiện cho các ứng dụng chạy chung hostname với context path khác nhau, vì nó yêu cầu Path=/ và có thể gây va chạm phạm vi cookie.
+Consider naming sensitive cookies `__Host-...` when the app uses root path, host-only cookies, and supporting architecture. Do not blindly apply `__Host-` to applications sharing a hostname across different context paths, because it mandates `Path=/` and can cause cookie scope collisions.
 
-Đổi tên session cookie để dùng prefix cần được kiểm thử với Servlet session tracking, proxy và framework; không tự thay đổi tên cookie bằng JavaScript.
+Renaming the session cookie to use a prefix must be tested with Servlet session tracking, proxies, and frameworks; never change cookie names via JavaScript.
 
-## 11. HTTPS ở reverse proxy và Secure flag
+## 11. HTTPS at the Reverse Proxy and the Secure Flag
 
-Rất nhiều hệ thống production kết thúc TLS tại Nginx, HAProxy, ingress controller hoặc load balancer:
+Many production systems terminate TLS at Nginx, HAProxy, an ingress controller, or a load balancer:
 
 ~~~mermaid
 flowchart LR
     B[Browser] -->|HTTPS 443| P[Trusted reverse proxy]
-    P -->|HTTP 8080 trên mạng riêng| T[Tomcat Connector]
+    P -->|HTTP 8080 on private network| T[Tomcat Connector]
     T --> W[Web application /shop]
 ~~~
 
-Browser thấy kết nối HTTPS; Tomcat có thể thấy kết nối HTTP từ proxy. Nếu không cấu hình nhận diện scheme gốc, request.isSecure() trong Tomcat có thể trả false. Hậu quả có thể là:
+The browser sees HTTPS; Tomcat may see an HTTP connection from the proxy. Without configuring original-scheme recognition, `request.isSecure()` in Tomcat can return `false`. Consequences include:
 
-- Framework tự tạo redirect dùng http:// thay vì https://.
-- Thành phần tạo cookie dựa vào request.isSecure() không tự gắn Secure khi cần.
-- Các kiểm tra yêu cầu HTTPS nhận diện sai trạng thái.
+- Frameworks generating redirects using `http://` instead of `https://`.
+- Cookie emitters relying on `request.isSecure()` omitting `Secure` when needed.
+- Checks requiring HTTPS misidentifying connection security.
 
-Nếu session cookie luôn cần Secure, đặt secure=true trong cookie-config giúp loại bỏ phụ thuộc vào cách Tomcat nhìn thấy kết nối backend. Dù vậy vẫn phải cấu hình scheme/port chính xác cho redirect và các chức năng khác.
+If session cookies must always carry `Secure`, setting `secure=true` in `cookie-config` removes reliance on how Tomcat perceives the backend connection. Even then, configure scheme/port properly for redirects and other features.
 
-### 11.1. Dùng RemoteIpValve với proxy đáng tin cậy
+### 11.1. Using RemoteIpValve with Trusted Proxies
 
-Tomcat có RemoteIpValve để sử dụng thông tin forwarded từ reverse proxy, bao gồm X-Forwarded-Proto. Ví dụ khái quát tại Engine hoặc Host:
+Tomcat includes `RemoteIpValve` to honor forwarded metadata from reverse proxies, including `X-Forwarded-Proto`. Conceptual example at Engine or Host level:
 
 ~~~xml
 <Valve className="org.apache.catalina.valves.RemoteIpValve"
@@ -522,13 +524,13 @@ Tomcat có RemoteIpValve để sử dụng thông tin forwarded từ reverse pro
        protocolHeaderHttpsValue="https" />
 ~~~
 
-Đây là ví dụ cấu hình thành phần, không phải chính sách trust hoàn chỉnh. Trong production cần xác định chính xác các proxy đáng tin cậy bằng cấu hình internalProxies hoặc trustedProxies phù hợp với topology. Reverse proxy phải xóa/ghi đè forwarded headers đến từ client không đáng tin cậy để tránh spoofing scheme và IP.
+This is an illustrative component snippet, not a complete trust policy. In production, accurately define trusted proxies using `internalProxies` or `trustedProxies` matching your topology. Reverse proxies must strip/overwrite incoming forwarded headers from untrusted clients to prevent scheme and IP spoofing.
 
-Khi được thiết lập đúng, Tomcat có thể báo request.getScheme() là https và request.isSecure() là true cho request đã qua TLS ở proxy. Không đặt niềm tin vào X-Forwarded-Proto do người dùng Internet tự gửi.
+When configured properly, Tomcat reports `request.getScheme()` as `https` and `request.isSecure()` as `true` for requests arriving via proxy TLS. Never trust `X-Forwarded-Proto` sent directly by Internet clients.
 
-### 11.2. Dùng scheme và secure tường minh trên Connector
+### 11.2. Explicit scheme and secure on the Connector
 
-Với Connector dành riêng cho lưu lượng từ một reverse proxy luôn tiếp nhận HTTPS ở phía client, có thể cấu hình:
+For a Connector dedicated strictly to traffic from a reverse proxy always accepting client HTTPS, you can configure:
 
 ~~~xml
 <Connector port="8080"
@@ -538,29 +540,29 @@ Với Connector dành riêng cho lưu lượng từ một reverse proxy luôn ti
            proxyPort="443" />
 ~~~
 
-Cấu hình này cho Tomcat biết cách biểu diễn scheme và secure trong request nhận qua Connector. Chỉ dùng khi mọi request qua Connector thực sự tương ứng với client HTTPS hoặc đã được kiểm soát chặt; nếu Connector còn nhận trực tiếp HTTP không an toàn, khai báo secure=true có thể tạo nhận định sai.
+This tells Tomcat how to represent scheme and `secure` for requests arriving on that Connector. Use it only when every request hitting the Connector genuinely corresponds to a client HTTPS connection or is tightly controlled; if the Connector also accepts direct insecure HTTP, declaring `secure=true` gives false assurance.
 
-Không cho phép truy cập trực tiếp cổng backend từ Internet. Dùng firewall/security group, bind address hoặc mạng riêng để giới hạn đường đến Tomcat; nếu mạng nội bộ không đáng tin hoặc yêu cầu compliance, cân nhắc TLS cả trên đoạn proxy–Tomcat.
+Never expose backend ports directly to the Internet. Use firewalls/security groups, bind addresses, or private networks to restrict access to Tomcat; if the internal network is untrusted or compliance requires it, consider TLS on the proxy–Tomcat leg as well.
 
-### 11.3. HSTS và chuyển hướng HTTP
+### 11.3. HSTS and HTTP Redirects
 
-HSTS gửi qua response HTTPS để yêu cầu browser ưu tiên HTTPS cho hostname về sau. Nó có thể bổ sung cho Secure cookie nhưng không thay thế Secure.
+HSTS is sent over HTTPS responses to instruct browsers to prefer HTTPS for that hostname going forward. It complements `Secure` cookies but does not replace `Secure`.
 
 ~~~http
 Strict-Transport-Security: max-age=31536000
 ~~~
 
-Chỉ bật includeSubDomains hoặc preload khi mọi subdomain và quy trình khôi phục đều đáp ứng yêu cầu, vì sai cấu hình HSTS có thể gây gián đoạn truy cập. Việc chuyển hướng HTTP sang HTTPS cần được kiểm thử trước khi tạo session ở HTTP endpoint.
+Enable `includeSubDomains` or `preload` only once every subdomain and recovery procedure meets requirements, because misconfigured HSTS can cause prolonged access outages. HTTP-to-HTTPS redirection should be verified before any HTTP endpoint creates a session.
 
-## 12. Xác thực, đổi session ID và logout
+## 12. Authentication, Session ID Rotation, and Logout
 
-Ngay cả khi cookie có ba thuộc tính bảo vệ, một ứng dụng vẫn có thể dễ bị session fixation nếu giữ nguyên ID phiên trước/sau đăng nhập. Kẻ tấn công có thể cố khiến nạn nhân sử dụng một ID đã biết rồi chờ nạn nhân xác thực.
+Even when cookies have all three protective attributes, an application remains vulnerable to session fixation if it keeps the same session ID before and after login. An attacker can trick a victim into using a known ID and wait for the victim to authenticate.
 
-Servlet API cung cấp request.changeSessionId() để thay ID của session hiện tại mà vẫn giữ đối tượng session và các thuộc tính cần thiết.
+The Servlet API provides `request.changeSessionId()` to rotate the current session's ID while preserving the session object and needed attributes.
 
-### 12.1. Đổi ID sau khi xác thực thành công
+### 12.1. Rotating the ID After Successful Authentication
 
-Ví dụ phương thức xử lý sau khi credentials đã được kiểm tra bởi một dịch vụ xác thực đáng tin cậy:
+Example helper invoked after credentials have been verified by a trusted authentication service:
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -579,11 +581,11 @@ public final class SessionSecurity {
 }
 ~~~
 
-Trong thực tế, nếu dùng cơ chế authentication của Servlet container hoặc framework, hãy kiểm tra nó đã thực hiện session ID rotation chưa để tránh xoay ID không cần thiết nhiều lần. Sau đăng nhập và khi nâng quyền đáng kể, việc cấp ID mới là một biện pháp quan trọng để chống session fixation.
+In practice, when using container or framework authentication, verify whether it already performs session ID rotation to avoid redundant rotations. Issuing a fresh ID after login and on major privilege elevation is a vital defense against session fixation.
 
-### 12.2. Logout phải vô hiệu hóa trạng thái server
+### 12.2. Logout Must Invalidate Server State
 
-Ví dụ:
+Example:
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -602,25 +604,25 @@ public final class LogoutHandler {
 }
 ~~~
 
-Invalidate session khiến server không còn chấp nhận session ID đó làm một phiên hợp lệ. Ứng dụng có thể bổ sung Set-Cookie để xóa cookie trên browser nếu muốn:
+Invalidating the session ensures the server no longer accepts that session ID as valid. The application can additionally send a `Set-Cookie` header to clear the browser cookie if desired:
 
 ~~~http
 Set-Cookie: JSESSIONID=; Path=/shop; Max-Age=0; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Để xóa đúng cookie, Path và Domain trong lệnh xóa phải khớp phạm vi của cookie đang được lưu. Không chỉ xóa cookie client rồi bỏ qua session server; session đã bị đánh cắp có thể vẫn tiếp tục dùng được nếu chưa bị vô hiệu hóa.
+To delete the cookie cleanly, `Path` and `Domain` in the deletion header must match the stored cookie's scope. Never delete only the client cookie while ignoring the server session; a stolen session remains usable until invalidated server-side.
 
-Không coi logout hoàn tất chỉ vì frontend đã xóa dữ liệu localStorage hoặc đổi trang.
+Do not treat logout as complete simply because frontend code cleared `localStorage` or navigated away.
 
-### 12.3. Cookie session và URL rewriting
+### 12.3. Session Cookies and URL Rewriting
 
-Servlet container có cơ chế theo dõi session qua URL rewriting khi ứng dụng cho phép và cookie không được dùng, thường biểu diễn session ID dưới dạng tham số đường dẫn:
+Servlet containers support URL-rewriting session tracking when permitted by the app and cookies are unused, typically encoding the ID as a path parameter:
 
 ~~~text
 /shop/cart;jsessionid=opaque-id
 ~~~
 
-Session ID trên URL có thể bị đưa vào browser history, log, đường dẫn copy hoặc hệ thống phân tích lưu lượng. Nếu ứng dụng chỉ hỗ trợ cookie, đặt:
+Session IDs in URLs can land in browser history, logs, copied links, or traffic analytics. If your application supports cookies only, set:
 
 ~~~xml
 <session-config>
@@ -628,36 +630,36 @@ Session ID trên URL có thể bị đưa vào browser history, log, đường d
 </session-config>
 ~~~
 
-Khi tắt URL session tracking, client từ chối cookie sẽ không thể duy trì session theo cách này. Đó thường là lựa chọn bảo mật có chủ đích đối với ứng dụng xác thực trên Internet.
+Disabling URL session tracking prevents cookie-rejecting clients from maintaining sessions this way. That is normally an intentional security choice for Internet-facing authenticated applications.
 
-## 13. Kiểm thử Set-Cookie bằng curl
+## 13. Testing Set-Cookie with curl
 
-Browser là nơi thực thi phần lớn chính sách Secure, HttpOnly, SameSite, Path và Domain. curl giúp quan sát header do server cấp nhưng không thay thế hoàn toàn kiểm thử browser thực tế, nhất là những trường hợp cross-site, third-party cookie và CORS.
+Browsers enforce most `Secure`, `HttpOnly`, `SameSite`, `Path`, and `Domain` policies. `curl` lets you inspect server-issued headers, though it does not fully replace real browser testing—especially for cross-site, third-party cookie, and CORS behaviors.
 
-Giả sử hệ thống có endpoint https://shop.example.com/shop/demo/session chỉ dùng để tạo session trong môi trường kiểm thử.
+Assume the system has a test-only endpoint `https://shop.example.com/shop/demo/session` dedicated to creating sessions.
 
-### 13.1. Kiểm tra response có tạo JSESSIONID không
+### 13.1. Checking Whether the Response Issues JSESSIONID
 
 ~~~sh
 curl -i https://shop.example.com/shop/demo/session
 ~~~
 
-Tìm Set-Cookie trong response. Ví dụ chính sách kỳ vọng:
+Look for `Set-Cookie` in the response. Expected policy example:
 
 ~~~http
 Set-Cookie: JSESSIONID=opaque-id; Path=/shop; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Nếu không thấy Set-Cookie:
+If `Set-Cookie` is missing:
 
-- Endpoint có thực sự tạo HttpSession chưa? getSession(false) không tạo session mới.
-- Session có được tạo trước khi response commit không?
-- Browser hoặc proxy có đang sửa/xóa Set-Cookie không?
-- Ứng dụng có dùng một loại cookie/session manager khác Tomcat mặc định không?
+- Did the endpoint actually create an `HttpSession`? `getSession(false)` does not create a new session.
+- Was the session created before the response committed?
+- Is a browser or proxy modifying/stripping `Set-Cookie`?
+- Is the application using a non-default cookie/session manager?
 
-### 13.2. Kiểm tra nhiều request với cookie jar
+### 13.2. Testing Multiple Requests with a Cookie Jar
 
-Dùng cookie jar của curl để quan sát một client duy trì session:
+Use `curl`'s cookie jar to observe a client maintaining a session:
 
 ~~~sh
 curl -i -c cookies.txt \
@@ -667,62 +669,62 @@ curl -i -b cookies.txt \
   https://shop.example.com/shop/demo/session
 ~~~
 
-File cookies.txt có thể chứa session ID hoạt động. Chỉ dùng trong môi trường kiểm thử được phép, hạn chế quyền đọc, không commit file vào Git, không gửi vào ticket hoặc chat công khai và xóa file theo quy trình sau khi kiểm tra.
+`cookies.txt` can contain an active session ID. Use it only in authorized test environments, restrict read permissions, never commit it to Git or post it in public tickets/chats, and delete it per procedure once testing ends.
 
-curl không mô phỏng đầy đủ trình duyệt đối với SameSite và mọi chính sách privacy. Nếu curl gửi cookie trong một request mà browser không gửi, không nhất thiết có lỗi ở Tomcat; cần kiểm tra bối cảnh browser.
+`curl` does not fully emulate browsers regarding `SameSite` and privacy policies. If `curl` sends a cookie in a scenario where a browser does not, Tomcat is not necessarily misbehaving; check browser context.
 
-### 13.3. Phát hiện cờ Secure thiếu
+### 13.3. Detecting Missing Secure Flag
 
-Ở response HTTPS, nếu thấy:
+In an HTTPS response, if you see:
 
 ~~~http
 Set-Cookie: JSESSIONID=opaque-id; Path=/shop; HttpOnly; SameSite=Lax
 ~~~
 
-thì Secure đang thiếu. Kiểm tra web.xml cookie-config/secure, SessionCookieConfig.setSecure, framework tạo session, có nhiều app/context tương ứng với request hay không, và HTTPS termination tại proxy.
+then `Secure` is missing. Check `web.xml` `cookie-config/secure`, `SessionCookieConfig.setSecure`, frameworks creating sessions, whether multiple apps/contexts match the request, and HTTPS termination at the proxy.
 
-Đừng suy đoán Secure đã có vì request URL bắt đầu https://. Header trả về là bằng chứng cần kiểm tra.
+Never assume `Secure` is present just because the request URL starts with `https://`. The returned header is the required evidence.
 
-### 13.4. Không lưu ID thật trong log kiểm thử
+### 13.4. Never Store Real IDs in Test Logs
 
-Nếu phải thu thập bằng chứng production, chỉ ghi:
+When collecting production evidence, record only:
 
-- Tên cookie.
-- Các flag Secure, HttpOnly, SameSite.
-- Path, Domain và response status.
-- Session ID đã che hoặc đã băm với cơ chế phù hợp, không thể đảo ngược.
+- Cookie name.
+- `Secure`, `HttpOnly`, and `SameSite` flags.
+- `Path`, `Domain`, and response status.
+- A masked or irreversibly hashed session ID using an appropriate mechanism.
 
-Không chụp và chia sẻ nguyên giá trị JSESSIONID hoạt động. Người khác có ID còn hiệu lực có thể dùng nó để thử chiếm phiên.
+Never capture and share raw active `JSESSIONID` values. Anyone holding a valid ID can try to hijack the session.
 
-## 14. Kiểm thử bằng DevTools của browser
+## 14. Testing with Browser DevTools
 
-Trong Chrome, Edge hoặc trình duyệt có DevTools tương đương:
+In Chrome, Edge, or browsers with equivalent DevTools:
 
-1. Truy cập website qua HTTPS.
-2. Mở tab Network và chọn request cấp cookie.
-3. Xem Response Headers, đặc biệt các dòng Set-Cookie.
-4. Xem thông báo blocked/rejected cookie nếu browser không chấp nhận.
-5. Mở phần Application hoặc Storage để xem cookies hiện được lưu, cột Secure, HttpOnly, SameSite, Path và Domain.
-6. Gửi request tiếp theo và xem Request Headers để xác định JSESSIONID có được đính kèm không.
-7. Kiểm tra trang qua link external, form POST cross-site hoặc iframe nếu ứng dụng có các luồng này.
+1. Access the site over HTTPS.
+2. Open the Network tab and select the request issuing the cookie.
+3. Inspect Response Headers, specifically `Set-Cookie` lines.
+4. Check blocked/rejected cookie notices if the browser refuses to store it.
+5. Open Application or Storage to inspect stored cookies and their `Secure`, `HttpOnly`, `SameSite`, `Path`, and `Domain` columns.
+6. Send the next request and inspect Request Headers to verify `JSESSIONID` is attached.
+7. Test external links, cross-site `POST` forms, or iframes if your application uses those flows.
 
-Nếu HttpOnly=true, JavaScript document.cookie không thấy JSESSIONID. Nhưng DevTools dành cho người vận hành vẫn có thể hiển thị metadata và giá trị cookie; HttpOnly không được thiết kế để giấu cookie khỏi chính người dùng máy đó hoặc công cụ debug.
+When `HttpOnly=true`, JavaScript `document.cookie` cannot see `JSESSIONID`. However, operator DevTools still display cookie metadata and values; `HttpOnly` is not designed to hide cookies from the local machine's user or debug tools.
 
-### 14.1. Kiểm thử SameSite theo kịch bản
+### 14.1. Scenario-Based SameSite Testing
 
-Kiểm tra ít nhất ba tình huống:
+Test at least three scenarios:
 
-| Kịch bản | Thiết lập | Quan sát |
+| Scenario | Setup | Observation |
 |---|---|---|
-| Điều hướng top-level từ site khác | Nhấn link GET từ một trang ở domain khác tới /shop | Với Lax, session cookie thường được gửi; với Strict có thể bị bỏ |
-| POST cross-site | Form POST từ site kiểm thử được phép tới /shop/action | Với Lax/Strict tường minh, session cookie không được gửi trong ngữ cảnh cross-site điển hình |
-| Nhúng iframe cross-site | Nhúng /shop trong trang ở site khác | None có thể cần thiết nhưng browser vẫn có thể chặn third-party cookie |
+| Top-level navigation from another site | Click a GET link on another domain pointing to `/shop` | With `Lax`, the session cookie is typically sent; with `Strict`, it may be omitted |
+| Cross-site POST | Submit a POST form from an authorized test site to `/shop/action` | With explicit `Lax`/`Strict`, the session cookie is not sent in typical cross-site contexts |
+| Cross-site iframe embed | Embed `/shop` inside a page on another site | `None` may be required, though browsers may still block third-party cookies |
 
-Không thực hiện bài kiểm thử cross-site nhắm vào hệ thống không thuộc quyền quản lý. Với môi trường được phép, dùng các tài khoản thử nghiệm và endpoint vô hại để tránh thay đổi dữ liệu thật.
+Never run cross-site tests against systems you do not control. On authorized environments, use test accounts and harmless endpoints so real data is untouched.
 
-### 14.2. Cross-origin fetch và credentials
+### 14.2. Cross-Origin Fetch and Credentials
 
-Giả sử frontend https://front.example.net gọi API https://shop.example.com. Đây là cross-site. Với fetch:
+Suppose frontend `https://front.example.net` calls API `https://shop.example.com`. This is cross-site. With `fetch`:
 
 ~~~javascript
 fetch("https://shop.example.com/shop/api/me", {
@@ -731,9 +733,9 @@ fetch("https://shop.example.com/shop/api/me", {
 });
 ~~~
 
-credentials: include cho phép browser cân nhắc gửi cookie và nhận credentialed response. Nó không ghi đè SameSite=Strict/Lax hoặc chính sách chặn third-party cookie. Server còn phải khai báo CORS phù hợp nếu JavaScript cần đọc response.
+`credentials: "include"` allows the browser to consider sending cookies and accepting credentialed responses. It does not override `SameSite=Strict`/`Lax` or third-party cookie blocking policies. The server must also emit matching CORS headers if JavaScript needs to read the response.
 
-Ví dụ header server **chỉ** dành cho một origin đã được cho phép:
+Example server headers scoped **only** to an allowed origin:
 
 ~~~http
 Access-Control-Allow-Origin: https://front.example.net
@@ -741,13 +743,13 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ~~~
 
-Không dùng Access-Control-Allow-Origin: * cùng cơ chế cấp quyền đọc response có credentials. CORS không phải CSRF protection; một request vẫn có thể được gửi ngay cả khi browser chặn JavaScript đọc response, tùy loại request và cơ chế preflight.
+Never combine `Access-Control-Allow-Origin: *` with credentialed response access. CORS is not CSRF protection; a request may still be dispatched even when the browser blocks JavaScript from reading the response, depending on request type and preflight rules.
 
-Nếu API có thể được thiết kế chung site/origin với frontend, giải pháp đó thường giảm nhu cầu đặt SameSite=None và giảm phụ thuộc third-party cookie.
+If the API can be architected on the same site/origin as the frontend, that usually eliminates the need for `SameSite=None` and reduces dependence on third-party cookies.
 
-## 15. Ví dụ Servlet kiểm thử vòng đời session
+## 15. Example Servlet for Testing Session Lifecycle
 
-Ví dụ dưới đây minh họa cách tạo session và đọc ID phía server. Chỉ dùng endpoint có khả năng hiển thị ID trong môi trường local/staging; không đưa session ID vào response công khai production.
+The example below illustrates creating a session and inspecting server-side flags. Use endpoints exposing session metadata only in local/staging environments; never expose session state diagnostics on public production endpoints.
 
 ~~~java
 package com.example.shop;
@@ -783,110 +785,110 @@ public class SessionDemoServlet extends HttpServlet {
 }
 ~~~
 
-Endpoint này không trả session ID; giá trị ID nằm trong Set-Cookie mà browser/curl nhận được. Khi gọi liên tiếp bằng cookie jar, visits có thể tăng từ 1 lên 2 nếu cùng session còn hợp lệ.
+This endpoint does not echo the session ID; the ID arrives in the `Set-Cookie` header received by browser/`curl`. Repeated calls with a cookie jar increment `visits` from 1 to 2 while the same session remains valid.
 
-Lưu ý request.isRequestedSessionIdValid() phản ánh ID mà client gửi trong request hiện tại; ở request đầu tiên trước khi browser có cookie, nó có thể trả false dù Servlet vừa tạo một session mới. Không dùng thuộc tính này một mình làm điều kiện xác thực.
+Note that `request.isRequestedSessionIdValid()` reflects the ID supplied by the client on the current request; on the very first request before the browser has a cookie, it returns `false` even though the Servlet just created a new session. Never rely on this property alone for authentication.
 
-Khi triển khai nhiều node, nếu mỗi node dùng session lưu trong bộ nhớ riêng mà không có sticky session hoặc cơ chế session replication/shared store, lần truy cập sau có thể gặp session khác. Đừng nhầm lỗi routing giữa node với lỗi SameSite hay Secure.
+In multi-node deployments, if each node stores sessions solely in local memory without sticky sessions or replication/shared stores, subsequent hits may land on a different session. Do not mistake node-routing errors for `SameSite` or `Secure` failures.
 
-## 16. Các lỗi phổ biến và cách xử lý
+## 16. Common Pitfalls and Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Điều tra |
+| Symptom | Common Cause | Investigation |
 |---|---|---|
-| Browser không lưu JSESSIONID | SameSite=None thiếu Secure, Domain/Path không hợp lệ, cookie bị chặn hoặc header sai | DevTools blocked reasons và Set-Cookie thô |
-| Browser có cookie nhưng request không gửi | Khác host, Path, scheme, Secure, SameSite hoặc browser privacy policy | DevTools Request Cookies và cookie storage |
-| Đăng nhập qua HTTPS rồi quay về login | Cookie không gửi sau redirect, session hết hạn, context path khác hoặc node khác | Chuỗi redirect, Path/Domain, scheme, sticky session |
-| Chỉ iframe cross-site mất session | Lax/Strict chặn hoặc browser chặn third-party cookies | Kiểm tra ngữ cảnh top-level site, SameSite, third-party restrictions |
-| Login từ hệ thống SSO bị lỗi ở POST callback | Cookie không gửi trong cross-site POST do Lax/Strict | Xem flow SSO, callback method, state/nonce và cấu hình phù hợp |
-| JavaScript không đọc được JSESSIONID | HttpOnly hoạt động đúng | Không tắt HttpOnly; dùng endpoint /me cho trạng thái |
-| Cookie thiếu Secure sau khi đi qua ingress | Backend nhận HTTP và không ép Secure trong cookie-config; hoặc header bị ghi đè | Web.xml/SessionCookieConfig, request.isSecure, proxy và Set-Cookie |
-| Cookie được gửi tới subdomain không mong muốn | Domain khai báo quá rộng | Ưu tiên host-only; rà soát cấu hình Context |
-| Hai web app dùng sai session với nhau | Cùng tên và Path=/, sessionCookiePath chia sẻ hoặc proxy sửa cookie path | Thu hẹp Path và không chia sẻ session ID tùy tiện |
-| Session không mất sau logout | Chưa gọi invalidate, chỉ xóa cookie, hoặc session store chưa thu hồi | Kiểm tra server-side session lifecycle và cookie xóa đúng Path |
-| Session đổi liên tục mỗi request | Browser không gửi cookie, session ID không được tìm thấy hoặc session manager thay đổi node | Browser network, cookies và backend session store |
-| Ứng dụng cũ yêu cầu jsessionid trên URL | URL rewriting còn bật hoặc client không có cookie | Dùng tracking-mode COOKIE và kiểm thử client không dùng cookie |
-| Browser có SameSite=Lax dù server không khai báo | Browser áp dụng mặc định đối với cookie không có SameSite | Phân biệt giá trị mặc định browser với header do server phát |
-| Session mất sau restart | Session Manager lưu RAM và không có persist/replication phù hợp | Kiểm tra cấu hình Manager, restart policy và session store |
+| Browser does not store `JSESSIONID` | `SameSite=None` missing `Secure`, invalid Domain/Path, blocked cookies, or malformed header | DevTools blocked reasons and raw `Set-Cookie` |
+| Browser holds cookie but request omits it | Mismatched host, Path, scheme, `Secure`, `SameSite`, or browser privacy policy | DevTools Request Cookies and cookie storage |
+| Login over HTTPS redirects back to login | Cookie omitted after redirect, expired session, different context path, or different node | Redirect chain, Path/Domain, scheme, sticky sessions |
+| Session lost only inside cross-site iframe | `Lax`/`Strict` blocks it or browser blocks third-party cookies | Check top-level vs. embedded context, `SameSite`, third-party rules |
+| SSO login fails on POST callback | Cookie omitted in cross-site POST due to `Lax`/`Strict` | Inspect SSO flow, callback method, state/nonce, and config |
+| JavaScript cannot read `JSESSIONID` | `HttpOnly` is working as intended | Do not disable `HttpOnly`; use a `/me` endpoint for status |
+| Cookie lacks `Secure` behind ingress | Backend receives HTTP without forcing `Secure` in `cookie-config`, or header overwritten | `web.xml`/`SessionCookieConfig`, `request.isSecure`, proxy, and `Set-Cookie` |
+| Cookie sent to unwanted subdomains | `Domain` declared too broadly | Prefer host-only; review Context configuration |
+| Two web apps mix up sessions | Same name and `Path=/`, shared `sessionCookiePath`, or proxy rewrites cookie path | Narrow `Path` and avoid sharing session IDs arbitrarily |
+| Session persists after logout | `invalidate()` never called, only cookie cleared, or session store not revoking | Check server-side session lifecycle and matching Path on deletion cookie |
+| New session created on every request | Browser not sending cookie, session ID not found, or session manager switching nodes | Browser network, cookies, and backend session store |
+| Legacy app emits `jsessionid` in URL | URL rewriting enabled or client lacks cookies | Set `tracking-mode COOKIE` and test cookie-less clients |
+| Browser shows `SameSite=Lax` despite server omitting it | Browser applies default to cookies lacking `SameSite` | Distinguish browser defaults from server-emitted headers |
+| Session lost after restart | In-memory Session Manager without suitable persistence/replication | Check Manager config, restart policy, and session store |
 
-Khi điều tra, luôn ghi rõ các giá trị:
+During investigations, always record:
 
-- URL ngoài cùng mà browser truy cập, scheme HTTP/HTTPS, hostname và path.
-- URL thực giữa proxy và Tomcat, cùng cơ chế forwarded header đáng tin cậy.
-- Response Set-Cookie và Request Cookie, đã che ID.
-- Chính sách Secure/HttpOnly/SameSite/Path/Domain của cookie thực tế.
-- Trạng thái session ở server, cấu hình timeout, có nhiều Tomcat node hay không.
-- Phiên bản Tomcat, browser và luồng tích hợp có liên quan.
+- The outermost URL accessed by the browser, HTTP/HTTPS scheme, hostname, and path.
+- The actual URL between proxy and Tomcat, along with trusted forwarded header mechanisms.
+- Response `Set-Cookie` and Request `Cookie`, with IDs redacted.
+- Effective `Secure`/`HttpOnly`/`SameSite`/`Path`/`Domain` attributes of the actual cookie.
+- Server-side session state, timeout configuration, and whether multiple Tomcat nodes exist.
+- Relevant Tomcat version, browser version, and integration flows.
 
-Không chỉ kiểm tra server-side log: nhiều trường hợp cookie bị browser từ chối trước khi request tiếp theo được gửi.
+Do not inspect only server-side logs: many cookie failures happen when the browser rejects a cookie before the next request is ever sent.
 
-## 17. Một số kịch bản quyết định chính sách
+## 17. Policy Decision Scenarios
 
-### 17.1. Ứng dụng bán hàng độc lập trên một hostname
+### 17.1. Standalone E-Commerce App on One Hostname
 
-Ứng dụng https://shop.example.com/shop dùng trang HTML và API cùng site, không nhúng iframe cross-site. Lựa chọn thực tế:
+Application `https://shop.example.com/shop` uses same-site HTML pages and APIs without cross-site iframe embedding. Practical choices:
 
-- Secure=true.
-- HttpOnly=true.
-- SameSite=Lax làm điểm khởi đầu, sau đó cân nhắc Strict nếu đã kiểm thử luồng điều hướng.
-- Host-only cookie nếu không cần chia sẻ cho subdomain.
-- Path theo Context /shop.
-- COOKIE tracking, xác thực server-side và CSRF token cho các thao tác thay đổi dữ liệu.
+- `Secure=true`.
+- `HttpOnly=true`.
+- `SameSite=Lax` as a starting point, then consider `Strict` after testing navigation flows.
+- Host-only cookie if subdomain sharing is unnecessary.
+- Path scoped to Context `/shop`.
+- `COOKIE` tracking, server-side authentication, and CSRF tokens for state-changing actions.
 
-### 17.2. Ứng dụng xác thực sau reverse proxy TLS
+### 17.2. Authenticated App Behind a TLS Reverse Proxy
 
-Browser kết nối HTTPS với ingress, ingress kết nối HTTP đến Tomcat trong mạng riêng:
+Browsers connect via HTTPS to ingress, which proxies via HTTP to Tomcat on a private network:
 
-- Ép HTTPS trên cổng public, hạn chế truy cập trực tiếp backend.
-- Cookie-config/secure=true để bảo đảm session cookie có Secure.
-- Cấu hình RemoteIpValve hoặc Connector scheme/secure đúng topology, chỉ tin forwarded headers từ proxy.
-- Kiểm thử location redirects, request.isSecure() và Set-Cookie ngoài cùng qua proxy.
+- Enforce HTTPS on the public listener; block direct public access to the backend.
+- Set `cookie-config/secure=true` so session cookies always carry `Secure`.
+- Configure `RemoteIpValve` or Connector `scheme`/`secure` matching topology, trusting forwarded headers only from the proxy.
+- Test location redirects, `request.isSecure()`, and the outermost `Set-Cookie` through the proxy.
 
-Nếu chỉ sửa Nginx để thêm Secure vào mọi Set-Cookie sau khi response ra khỏi Tomcat, cần đánh giá nguy cơ header trùng, cookie đặc biệt, policy không đồng nhất và việc framework tự sinh cookie khác. Cấu hình tại lớp sở hữu session thường dễ kiểm soát hơn, nhưng vẫn xác minh kết quả đầu cuối.
+If you merely configure Nginx to append `Secure` to all `Set-Cookie` headers leaving Tomcat, evaluate risks of duplicate headers, special cookies, inconsistent policies, and framework-generated cookies. Configuring at the session-owning layer is usually cleaner, while still verifying end-to-end output.
 
-### 17.3. Trang giao dịch được nhúng trên site đối tác
+### 17.3. Transaction Page Embedded on a Partner Site
 
-Website khác nhúng ứng dụng qua iframe hoặc dùng POST cross-site. SameSite=Lax có thể làm cookie không đi kèm request:
+Another website embeds the application via an iframe or uses cross-site POSTs. `SameSite=Lax` may prevent cookies from accompanying requests:
 
-- Xác định có thật sự cần dùng session cookie trong iframe không.
-- Nếu cần, xem xét None + Secure và chính sách third-party cookie hiện hành của browser.
-- Thiết kế CSRF protection và xác thực thông điệp/nguồn tích hợp.
-- Xem khả năng chuyển luồng sang top-level redirect, OAuth/OIDC hoặc token trao đổi ngắn hạn thay vì phụ thuộc cookie bên thứ ba.
-- Kiểm thử trên những browser, môi trường privacy và chế độ mobile thực tế.
+- Determine whether a session cookie is truly needed inside the iframe.
+- If needed, evaluate `None` + `Secure` alongside current browser third-party cookie restrictions.
+- Design CSRF protection and verify integration origins/messages.
+- Consider shifting the flow to top-level redirects, OAuth/OIDC, or short-lived token exchange instead of relying on third-party cookies.
+- Test across target browsers, privacy settings, and mobile modes.
 
-Không mở rộng Domain hoặc bỏ HttpOnly như biện pháp chữa lỗi iframe; hai thay đổi đó không giải quyết nguyên nhân SameSite và làm tăng rủi ro.
+Do not broaden `Domain` or drop `HttpOnly` to fix iframe issues; neither addresses `SameSite` behavior and both increase risk.
 
-## 18. Checklist bảo mật production
+## 18. Production Security Checklist
 
-1. Website có HTTPS đầu cuối phía client, không có đường HTTP cho phép gửi thông tin xác thực.
-2. Session cookie thực tế có Secure trên response production.
-3. Session cookie có HttpOnly; frontend không cần tự đọc giá trị ID.
-4. SameSite được chọn có chủ đích, không chỉ dựa vào mặc định browser.
-5. SameSite=None chỉ dùng khi có nhu cầu cross-site thật sự và đi kèm Secure.
-6. Đã kiểm tra luồng external link, SSO callback, iframe và API cross-origin có liên quan.
-7. Cookie có Path và Domain hẹp nhất đáp ứng ứng dụng.
-8. Không chia sẻ JSESSIONID giữa nhiều Context/hostname một cách vô thức.
-9. Mọi thao tác thay đổi trạng thái có CSRF protection phù hợp.
-10. Không dùng GET để tạo giao dịch thay đổi dữ liệu quan trọng.
-11. ID phiên được sinh ngẫu nhiên bởi Session Manager đáng tin cậy.
-12. Có đổi session ID sau đăng nhập hoặc chuyển quyền quan trọng.
-13. Logout invalidate session server-side; xóa cookie client đúng Path/Domain khi cần.
-14. Đã đánh giá session timeout và session store, đặc biệt khi chạy nhiều node.
-15. Session tracking qua URL đã bị tắt nếu ứng dụng chỉ hỗ trợ cookie.
-16. Reverse proxy truyền scheme/IP theo cơ chế tin cậy; backend không truy cập trực tiếp từ Internet.
-17. Log và tracing không chứa JSESSIONID nguyên văn.
-18. Đã kiểm tra Set-Cookie và request cookie bằng DevTools cùng HTTPS thực tế.
-19. Đã kiểm thử khi cookie bị từ chối, session hết hạn, node restart và browser mở lại.
-20. Chính sách cookie của các ứng dụng khác chạy trên cùng Host đã được rà soát nếu dùng cấu hình Context hoặc CookieProcessor toàn cục.
+1. End-to-end HTTPS on client-facing paths; no HTTP endpoints accepting credentials.
+2. Production responses actually include `Secure` on session cookies.
+3. Session cookies carry `HttpOnly`; frontend never needs direct ID access.
+4. `SameSite` is chosen deliberately rather than relying on browser defaults.
+5. `SameSite=None` is used only for genuine cross-site needs and always paired with `Secure`.
+6. Relevant external links, SSO callbacks, iframes, and cross-origin API flows are tested.
+7. Cookies use the narrowest `Path` and `Domain` that satisfy the application.
+8. `JSESSIONID` is never unintentionally shared across multiple Contexts or hostnames.
+9. All state-changing operations enforce proper CSRF protection.
+10. `GET` is never used for state-changing transactions.
+11. Session IDs are generated randomly by a trusted Session Manager.
+12. Session IDs are rotated after login or major privilege transitions.
+13. Logout invalidates the session server-side; client cookies are cleared with matching Path/Domain when needed.
+14. Session timeouts and session stores are evaluated, especially in multi-node setups.
+15. URL-based session tracking is disabled when the app supports cookies only.
+16. Reverse proxies forward scheme/IP securely; backends are unreachable directly from the Internet.
+17. Logs and traces never record raw `JSESSIONID` values.
+18. `Set-Cookie` and request cookies are verified in DevTools over real HTTPS.
+19. Tested for rejected cookies, expired sessions, node restarts, and browser restarts.
+20. Cookie policies of co-located apps on the same Host are reviewed when modifying global `Context` or `CookieProcessor` settings.
 
-## 19. Kết luận
+## 19. Conclusion
 
-JSESSIONID là chìa khóa để Tomcat liên kết request với HttpSession, nên cần được bảo vệ như một thông tin xác thực có khả năng truy cập phiên. Secure bảo vệ phạm vi truyền trên HTTPS; HttpOnly ngăn JavaScript đọc ID trực tiếp; SameSite kiểm soát các ngữ cảnh cross-site mà browser được phép gửi cookie.
+`JSESSIONID` is the key Tomcat uses to link requests to `HttpSession`, so it must be protected like a credential capable of accessing the session. `Secure` protects transmission scope over HTTPS; `HttpOnly` prevents JavaScript from reading the ID directly; `SameSite` governs cross-site contexts in which browsers are allowed to send cookies.
 
-Không thuộc tính nào thay thế hai thuộc tính còn lại. Một cookie Secure vẫn có thể bị truy cập bởi JavaScript nếu thiếu HttpOnly; một cookie HttpOnly vẫn có thể bị browser tự động gửi trong CSRF; SameSite không thay thế HTTPS hoặc xác thực server-side.
+None of these attributes replaces the other two. A `Secure` cookie remains readable by JavaScript without `HttpOnly`; an `HttpOnly` cookie is still sent automatically by the browser in CSRF attacks; `SameSite` does not replace HTTPS or server-side authentication.
 
-Với Tomcat, dùng web.xml hoặc SessionCookieConfig để đặt Secure/HttpOnly, dùng CookieProcessor.sameSiteCookies hoặc API tương ứng để quản lý SameSite, và cấu hình nhận diện HTTPS khi Tomcat đứng sau proxy. Đặt Path/Domain hẹp, xoay ID sau xác thực, invalidate khi logout và triển khai CSRF protection. Cuối cùng, chỉ kết luận cấu hình thành công sau khi đã nhìn thấy Set-Cookie thực tế từ browser ở môi trường HTTPS giống production.
+In Tomcat, use `web.xml` or `SessionCookieConfig` to set `Secure`/`HttpOnly`, use `CookieProcessor.sameSiteCookies` or corresponding APIs to manage `SameSite`, and configure HTTPS awareness when behind proxies. Keep `Path`/`Domain` narrow, rotate IDs upon authentication, invalidate on logout, and enforce CSRF protection. Finally, declare configuration complete only after inspecting actual `Set-Cookie` headers in a browser under production-like HTTPS.
 
-## 20. Tài liệu tham khảo
+## 20. References
 
 - Apache Tomcat 10.1 - Cookie Processor Component: https://tomcat.apache.org/tomcat-10.1-doc/config/cookie-processor.html
 - Apache Tomcat 10.1 - The Context Container: https://tomcat.apache.org/tomcat-10.1-doc/config/context.html
@@ -897,7 +899,7 @@ Với Tomcat, dùng web.xml hoặc SessionCookieConfig để đặt Secure/HttpO
 - Jakarta Servlet 6.0 Specification: https://jakarta.ee/specifications/servlet/6.0/
 - Jakarta Servlet 6.0 SessionCookieConfig API: https://jakarta.ee/specifications/servlet/6.0/apidocs/jakarta.servlet/jakarta/servlet/SessionCookieConfig.html
 - RFC 6265 - HTTP State Management Mechanism: https://www.rfc-editor.org/rfc/rfc6265
-- RFC 6265bis draft (đối chiếu SameSite hiện đại): https://httpwg.org/http-extensions/draft-ietf-httpbis-rfc6265bis.html
+- RFC 6265bis draft (modern SameSite reference): https://httpwg.org/http-extensions/draft-ietf-httpbis-rfc6265bis.html
 - MDN - Set-Cookie header: https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie
 - OWASP - Session Management Cheat Sheet: https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html
 - OWASP - Cross-Site Request Forgery Prevention Cheat Sheet: https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html

@@ -1,58 +1,58 @@
-# Mã đã dệt, thông tin gỡ lỗi và khả năng truy vết trong kiến trúc AOP
+# Woven Code, Debug Information, and Traceability in AOP Architecture
 
-## 1. Mục tiêu: nhìn thấy điều gì sau khi weaving?
+## 1. Goal: What Can Be Seen After Weaving?
 
-Trong **Aspect-Oriented Programming (AOP)**, ứng dụng được tổ chức thành mã xử lý nghiệp vụ và những hành vi xuyên suốt (logging, kiểm toán, đo thời gian, chính sách truy cập...). Một **aspect** mô-đun hóa hành vi xuyên suốt; **pointcut** chọn các **join point**; **advice** là mã được áp dụng tại những điểm đó. **Weaving** là quá trình kết hợp các hành vi thành một đường thực thi có hiệu lực.
+In **Aspect-Oriented Programming (AOP)**, an application is organized into business-processing code and cross-cutting behaviors (logging, auditing, timing, access policies...). An **aspect** modularizes a cross-cutting behavior; **pointcuts** select **join points**; **advice** is the code applied at those points. **Weaving** is the process of combining behaviors into an effective execution path.
 
-Khi gỡ lỗi, ta cần phân biệt ít nhất ba hình ảnh của cùng một thao tác:
+When debugging, we must distinguish at least three views of the same operation:
 
-1. **Mã nguồn người lập trình viết**: phương thức nghiệp vụ và các khai báo aspect/advice.
-2. **Mã hoặc đường thực thi đã được kết hợp**: chỉ thị, phương thức cầu nối, interceptor hoặc proxy được công cụ tạo/sử dụng để gọi advice.
-3. **Những gì debugger và hệ thống quan sát nhìn thấy khi chạy**: stack frame, vị trí nguồn, sự kiện, ngoại lệ, trace ID, thời lượng và đường gọi thực tế.
+1. **Developer-authored source code**: business methods and aspect/advice declarations.
+2. **Composed code or execution path**: instructions, bridge methods, interceptors, or proxies created/used by the tool to invoke advice.
+3. **What the debugger and observability systems see at runtime**: stack frames, source locations, events, exceptions, trace IDs, durations, and actual call paths.
 
-Ba hình ảnh đó có thể liên quan nhưng **không phải lúc nào cũng trùng một-một**. Một breakpoint trong mã nghiệp vụ có thể dừng sau khi advice trước đã chạy; stack trace có thể chứa frame trung gian; một phương thức mới sinh có thể không có dòng Java tương ứng; hoặc một bộ dệt có thể thay bytecode ngay khi nạp mà không tạo tệp “mã đã dệt” trên ổ đĩa.
+These three views may be related yet **do not always map one-to-one**. A breakpoint in business code may pause after `before` advice has already run; stack traces may contain intermediary frames; a newly generated method may lack a corresponding Java line; or a weaver may modify bytecode right at load time without writing a "woven code" file to disk.
 
-Bài này giúp trả lời:
+This article answers:
 
-- “Mã đã dệt” chính xác là gì trong các kiến trúc AOP khác nhau?
-- Vì sao breakpoint, số dòng và stack trace đôi khi khó đọc hơn trước weaving?
-- Những metadata gỡ lỗi nào hỗ trợ ánh xạ từ runtime về mã nguồn?
-- Làm thế nào truy vết được **điểm nào được chọn**, **aspect/advice nào chạy**, **vì sao chúng chạy**, và **kết quả cuối cùng thế nào**?
-- Cần kiểm thử và thu thập chứng cứ gì để xác định weaving đúng, không chọn thừa hoặc bỏ sót?
+- What exactly is "woven code" in different AOP architectures?
+- Why can breakpoints, line numbers, and stack traces be harder to read after weaving?
+- Which debug metadata aids mapping from runtime back to source code?
+- How do we trace **which point was selected**, **which aspect/advice ran**, **why it ran**, and **what the final outcome was**?
+- What tests and evidence must be collected to verify weaving is accurate, neither over-selecting nor missing points?
 
-Phạm vi là **kiến thức AOP tổng quát, cơ bản và nâng cao**. Những ví dụ về bytecode, proxy, Java debugger, Java 17 dùng để minh họa cơ chế cụ thể; không được suy rằng mọi công cụ AOP áp dụng cùng một cách weaving hoặc có cùng khả năng ánh xạ nguồn.
+The scope is **general AOP knowledge, foundational and advanced**. Examples of bytecode, proxies, Java debuggers, and Java 17 illustrate concrete mechanisms; do not infer that every AOP tool applies the same weaving method or provides identical source-mapping capabilities.
 
-## 2. Các thực thể trong câu chuyện gỡ lỗi
+## 2. Entities in the Debugging Story
 
-| Thành phần | Điều cần biết khi gỡ lỗi | Dữ liệu hữu ích |
+| Component | What to know when debugging | Useful data |
 | --- | --- | --- |
-| **Join point** | Đang can thiệp loại sự kiện nào? | Call, execution, field access... nếu hỗ trợ |
-| **Pointcut** | Vì sao điểm đó thuộc tập được chọn? | Biểu thức, quy tắc tĩnh/động |
-| **Join-point shadow** | Vị trí mã nào có thể tạo ra join point? | Chữ ký, vị trí, loại điểm |
-| **Advice** | Hành vi nào được chèn/thực hiện? | Before, after, around, thứ tự |
-| **Weaver** | Việc kết hợp xảy ra ở đâu và khi nào? | Compiler, loader, runtime interception |
-| **Woven representation** | Mã/đường chạy hiệu lực khác mã gốc thế nào? | Bytecode, adapter, proxy, handler |
-| **Debug information** | Có ánh xạ được instruction về source không? | Source file, line, local variables, mapping |
-| **Runtime trace** | Lần gọi cụ thể đã đi qua những bước nào? | Trace ID, join-point ID, event và outcome |
-| **Build provenance** | Đang chạy đúng bản mã nào? | Phiên bản, hash, cấu hình weaving |
+| **Join point** | Which event kind is being intercepted? | Call, execution, field access… if supported |
+| **Pointcut** | Why did that point belong to the selected set? | Expression, static/dynamic rules |
+| **Join-point shadow** | Which code location can produce the join point? | Signature, location, point kind |
+| **Advice** | Which behavior was inserted/executed? | Before, after, around, ordering |
+| **Weaver** | Where and when did composition happen? | Compiler, loader, runtime interception |
+| **Woven representation** | How does effective code/path differ from original code? | Bytecode, adapter, proxy, handler |
+| **Debug information** | Can instructions be mapped back to source? | Source file, lines, local variables, mappings |
+| **Runtime trace** | Which steps did a specific call traverse? | Trace ID, join-point ID, events, and outcomes |
+| **Build provenance** | Which exact code build is running? | Version, hash, weaving configuration |
 
-Cần phân biệt **provenance của mã** (bản build nào, cấu hình nào, lớp nào được biến đổi) với **trace của một lần thực thi** (lời gọi nào xảy ra, trên dữ liệu nào, advice nào chạy). Chỉ có stack trace mà không biết build đang chạy đôi khi không đủ để tìm lỗi.
+Distinguish **code provenance** (which build, which config, which classes were transformed) from **trace of an execution** (which call occurred, on what data, which advice ran). A stack trace alone without knowing which build is running is sometimes insufficient to locate a bug.
 
-## 3. “Mã đã dệt” không nhất thiết là một tệp source mới
+## 3. "Woven Code" Is Not Necessarily a New Source File
 
-Thuật ngữ **woven code** thường chỉ **biểu diễn thực thi đã kết hợp hành vi aspect**. Tùy cách triển khai, nó có thể là:
+The term **woven code** usually refers to **the execution representation that has aspect behavior composed into it**. Depending on implementation, it may be:
 
-- Một tệp mã nguồn được sinh hoặc biến đổi trước khi biên dịch.
-- Một class file/bytecode đã thay đổi so với phần nguồn nghiệp vụ ban đầu.
-- Một lớp được biến đổi trong lúc class loader nạp vào runtime.
-- Một hoặc nhiều adapter, proxy, dispatcher, wrapper hoặc interceptor tham gia đường gọi.
-- Một cấu trúc trong runtime hoặc JIT dùng để thực hiện advice.
+- A source file generated or transformed prior to compilation.
+- A class file/bytecode altered compared to original business source.
+- A class transformed while the class loader loads it into runtime.
+- One or more adapters, proxies, dispatchers, wrappers, or interceptors participating in the call path.
+- A structure inside the runtime or JIT used to execute advice.
 
-Không có quy tắc chung rằng weaving luôn sinh ra `WovenOrderService.java` mà người lập trình có thể mở trong IDE. Ngay cả khi tạo class file, việc lưu bản bytecode trước và sau weaving ra đĩa cũng là một khả năng công cụ hoặc bước build tùy chọn.
+There is no universal rule that weaving always generates a `WovenOrderService.java` file a developer can open in an IDE. Even when class files are produced, saving pre- and post-weaving bytecode copies to disk is a tool capability or optional build step.
 
-### 3.1. Từ mã nguồn đến hành vi có hiệu lực
+### 3.1. From Source Code to Effective Behavior
 
-Ví dụ mã nghiệp vụ:
+Business code example:
 
 ```java
 class PaymentService {
@@ -62,9 +62,9 @@ class PaymentService {
 }
 ```
 
-Đây là đoạn minh họa; không có `main` độc lập.
+This is an illustrative snippet; there is no standalone `main`.
 
-Một chính sách AOP có thể muốn ghi sự kiện trước và sau method execution của `charge`. Bộ dệt có thể tạo đường chạy khái niệm:
+An AOP policy might want to log events before and after method execution of `charge`. The weaver can produce a conceptual execution path:
 
 ```text
 beforeAdvice()
@@ -74,136 +74,136 @@ finally:
     afterAdvice()
 ```
 
-**Đây là mã giả về hành vi**, không có nghĩa bytecode được dệt luôn có đúng một khối `try/finally` như trên. Advice sau có thể mang ngữ nghĩa chỉ khi thành công, chỉ khi ném ngoại lệ hoặc khi kết thúc; cách biến đổi phải tương ứng đúng loại advice.
+**This is behavioral pseudocode**; it does not mean woven bytecode always contains literally one `try/finally` block like this. After advice may carry semantics for returning normally only, throwing only, or completion; the transformation must match the exact advice kind.
 
-### 3.2. Woven representation và advice logic không đồng nhất
+### 3.2. Woven Representation and Advice Logic Are Distinct
 
-Một bytecode biến đổi có thể chỉ chứa lời gọi tới một hàm dispatch/advice được đặt ở nơi khác. Một proxy có thể thực thi logic trong handler mà không sửa phần thân target. Ngược lại, một bộ dệt trực tiếp có thể chèn lệnh ngay tại ranh giới method.
+Transformed bytecode may contain only a call to a dispatch/advice function placed elsewhere. A proxy can execute logic inside a handler without editing the target's body. Conversely, a direct weaver might inline instructions right at method boundaries.
 
-Vì vậy muốn trả lời “lỗi phát sinh trong mã đã dệt hay trong advice?”, cần hiểu **vị trí instruction** và **nguồn logic** chứ không chỉ nhìn tên lớp trong stack trace.
+Thus, to answer "did the error arise in woven code or in advice?", you must understand **instruction location** and **logic origin**, not just read class names in a stack trace.
 
-## 4. Ba thời điểm weaving và hệ quả gỡ lỗi
+## 4. Three Weaving Timings and Debugging Consequences
 
-### 4.1. Compile-time weaving
+### 4.1. Compile-Time Weaving
 
 ```text
-Source nghiệp vụ + khai báo aspect
+Business source + aspect declarations
                  |
               Compiler/
                Weaver
                  |
-        Class/bytecode đã dệt
+        Woven class/bytecode
                  |
               Runtime
 ```
 
-Bộ dệt có thể phân tích AST hoặc biểu diễn trung gian, tìm điểm phù hợp, tạo phương thức/đoạn mã trung gian và biên dịch thành mã thực thi.
+The weaver can parse ASTs or intermediate representations, locate matching points, emit intermediary methods/code blocks, and compile into executable code.
 
-Khả năng hỗ trợ gỡ lỗi có thể gồm:
+Debugging support may include:
 
-- Báo cáo shadow nào được chọn và advice nào áp dụng.
-- Giữ hoặc biến đổi metadata ánh xạ source.
-- Sinh thông tin để debugger bước giữa mã gốc và mã advice.
-- Lưu artifact đã dệt để so sánh với artifact trước khi dệt.
+- Reporting which shadows were selected and which advices applied.
+- Preserving or transforming source-mapping metadata.
+- Emitting info enabling debuggers to step between original code and advice code.
+- Saving woven artifacts to compare against pre-weave artifacts.
 
-Điểm cần cảnh giác: line number sau biến đổi có thể không còn tương ứng một-một với một dòng nguồn ban đầu. Cần biết công cụ duy trì thông tin debug ra sao.
+Caution: post-transformation line numbers may no longer map one-to-one to original source lines. Know how your tool maintains debug info.
 
-### 4.2. Load-time weaving
+### 4.2. Load-Time Weaving
 
 ```text
-Bytecode chưa dệt
+Unwoven bytecode
        |
    Class loading
        |
  Transformer / Weaver
        |
- Bytecode trong runtime
+ Bytecode in runtime
        |
      Execute
 ```
 
-Ở cách này, bytecode đã biến đổi có thể tồn tại **chỉ trong quá trình nạp và bộ nhớ runtime**. Tệp trên ổ đĩa có thể vẫn là phiên bản chưa dệt. Nếu dùng công cụ để kiểm tra tệp class ban đầu và thấy không có lời gọi advice, **chưa đủ** để kết luận advice không được chèn lúc nạp.
+With this approach, transformed bytecode may exist **only during loading and in runtime memory**. Files on disk may remain the unwoven version. Inspecting original class files on disk and seeing no advice calls is **not enough** to conclude advice was not injected at load time.
 
-Những yếu tố cần xác minh:
+Factors to verify:
 
-- Class loader nào nạp lớp?
-- Transformer được đăng ký trước hay sau khi lớp nạp?
-- Cấu hình weaving áp dụng cho lớp/module nào?
-- Có hỗ trợ retransform/redefine không, và giới hạn là gì?
-- Runtime có cung cấp cơ chế dump bytecode sau biến đổi không?
+- Which class loader loaded the class?
+- Was the transformer registered before or after the class loaded?
+- Which classes/modules does weaving configuration cover?
+- Is retransform/redefine supported, and what are its limits?
+- Does the runtime provide a mechanism to dump post-transformation bytecode?
 
-Không suy rằng tất cả transformer đều cho phép biến đổi lại lớp đã nạp; điều đó phụ thuộc công cụ và cơ chế môi trường.
+Do not assume every transformer allows retransforming already-loaded classes; that depends on the tool and environment mechanisms.
 
-### 4.3. Runtime interception
+### 4.3. Runtime Interception
 
 ```text
 Caller -> Proxy/Dispatcher -> Advice chain -> Target
 ```
 
-Với cơ chế này, phần thân target **có thể hoàn toàn không bị sửa**. Thay vào đó, caller đi qua trung gian; handler chọn advice và chuyển tiếp lời gọi.
+With this mechanism, the target body **may be completely untouched**. Instead, callers pass through an intermediary; the handler selects advice and forwards the call.
 
-Tình huống gỡ lỗi phổ biến:
+Common debugging situations:
 
-- Breakpoint ở proxy/handler chạy, rồi mới tới target.
-- Stack trace có thể xuất hiện frame adapter/reflection.
-- Lời gọi trực tiếp trên target bỏ qua proxy có thể không nhận advice.
-- Self-invocation trên target có thể không đi qua đối tượng trung gian.
-- Một bộ lọc theo method signature có thể đúng nhưng đường chạy không vào proxy.
+- Breakpoints in proxy/handler fire before reaching the target.
+- Stack traces may include adapter/reflection frames.
+- Direct calls on the target bypassing the proxy receive no advice.
+- Self-invocation on the target may not pass back through the intermediary object.
+- A method-signature filter may be right while execution paths never enter the proxy.
 
-Giới hạn này thuộc **một kiểu interception**, không phải định nghĩa chung của mọi AOP.
+These limits belong to **one style of interception**, not a universal definition of all AOP.
 
-## 5. Metadata debug trong Java class file
+## 5. Debug Metadata in Java Class Files
 
-Với Java, thông tin gỡ lỗi trong bytecode giúp debugger liên hệ instruction đang chạy với mã nguồn. Một số thành phần đáng biết:
+In Java, debug info inside bytecode helps debuggers link running instructions to source code. Notable elements:
 
-| Metadata hoặc cơ chế | Công dụng | Giới hạn cần nhớ |
+| Metadata or mechanism | Purpose | Limits to remember |
 | --- | --- | --- |
-| `SourceFile` attribute | Thường ghi tên tệp nguồn liên quan đến class | Chưa phải ánh xạ đầy đủ từng instruction |
-| `LineNumberTable` | Liên kết vị trí bytecode với số dòng nguồn | Một dòng có thể tương ứng nhiều instruction; có thể thiếu hoặc thay đổi |
-| `LocalVariableTable` | Tên và phạm vi biến local để debugger hiển thị | Thường phụ thuộc cách biên dịch và thông tin debug có được giữ |
-| `LocalVariableTypeTable` | Thông tin kiểu chữ ký generic của local khi có | Không bảo đảm tồn tại cho mọi class |
-| `MethodParameters` | Tên/thuộc tính tham số khi được lưu | Khác cơ chế local variable debug; tùy tùy chọn biên dịch |
-| `SourceDebugExtension` / SMAP | Có thể biểu diễn ánh xạ nguồn mở rộng trong công cụ hỗ trợ | Không phải mọi weaver/debugger đều cung cấp hoặc tiêu thụ |
-| Stack trace elements | Tên lớp, method, tệp và dòng khi có | Không phải bản đồ đầy đủ về chuỗi advice đã áp dụng |
-| Debugger protocol / VM | Quan sát frame, breakpoint, local variables | Khả năng bước qua code sinh và hiển thị nội dung phụ thuộc công cụ |
+| `SourceFile` attribute | Usually records source file name associated with the class | Not a complete per-instruction mapping |
+| `LineNumberTable` | Links bytecode positions to source line numbers | One line can map to many instructions; may be missing or shifted |
+| `LocalVariableTable` | Local variable names and scopes for debugger display | Depends on compile options and whether debug info is kept |
+| `LocalVariableTypeTable` | Generic signature info for locals when present | Not guaranteed to exist for every class |
+| `MethodParameters` | Parameter names/attributes when stored | Separate from local-variable debug; depends on compile flags |
+| `SourceDebugExtension` / SMAP | Can express extended source mapping in supporting tools | Not all weavers/debuggers produce or consume it |
+| Stack trace elements | Class name, method, file, and line when available | Not a full map of applied advice chains |
+| Debugger protocol / VM | Inspecting frames, breakpoints, local variables | Stepping through generated code and display depend on tool |
 
-**Không phải mọi class file đều có đầy đủ các metadata trên.** Thông tin có thể bị bỏ khi biên dịch, bị biến đổi, bị obfuscate hoặc thiếu tương ứng với source. Debugger có thể hiển thị dòng không xác định hoặc một dòng mang tính xấp xỉ/được chọn cho instruction.
+**Not every class file contains all metadata above.** Information may be stripped during compilation, transformed, obfuscated, or lack correspondence with source. A debugger may show unknown lines or an approximate/chosen line for an instruction.
 
-### 5.1. Compile với thông tin debug
+### 5.1. Compiling with Debug Information
 
-Ví dụ từ một chương trình Java có thể biên dịch bằng:
+For example, a Java program can be compiled with:
 
 ```bash
 javac -g WovenTraceDemo.java
 javap -c -l -p WovenTraceDemo
 ```
 
-`javac -g` yêu cầu phát sinh thông tin debug được hỗ trợ. `javap -c -l -p` hiển thị lệnh bytecode, thông tin dòng/local và thành viên private trong class được xem. Đây là **lệnh để khảo sát**, không phải bằng chứng rằng lớp đã được AOP weaving.
+`javac -g` requests generating supported debug information. `javap -c -l -p` displays bytecode instructions, line/local tables, and private members of the inspected class. This is an **inspection command**, not proof that the class underwent AOP weaving.
 
-So sánh có thể được thực hiện trên bản build khác với `javac -g:none` để quan sát ảnh hưởng của việc bỏ debug info. Khi làm vậy nên giữ toàn bộ điều kiện biên dịch khác giống nhau, và nhớ rằng **compiler/JDK phiên bản khác nhau có thể tạo bytecode khác nhau**.
+Comparisons can be made against another build compiled with `javac -g:none` to observe the impact of stripping debug info. When doing so, keep all other build conditions identical, and remember **different compiler/JDK versions can produce different bytecode**.
 
-### 5.2. Source mapping sau biến đổi
+### 5.2. Source Mapping After Transformation
 
-Bộ dệt chèn thêm instruction, tạo bridge/helper hoặc dời logic có thể cần cập nhật metadata dòng. Nếu công cụ giữ ánh xạ phù hợp, debugger vẫn có thể nhảy về source nghiệp vụ hoặc source advice.
+A weaver inserting instructions, generating bridges/helpers, or relocating logic may need to update line metadata. If the tool maintains proper mappings, debuggers can still jump between business source and advice source.
 
-Nếu không giữ ánh xạ, tình huống có thể gồm:
+If mappings are not preserved, symptoms may include:
 
-- Breakpoint tại một dòng trông hợp lý nhưng không khớp instruction dự kiến.
-- Stepping nhảy qua các frame sinh tự động.
-- Stack trace chỉ hiển thị tệp/dòng của lớp trung gian hoặc `Unknown Source`.
-- Dòng code hiển thị không giúp nhận diện advice nào đã gây tác động.
+- Breakpoints on reasonable-looking lines not matching expected instructions.
+- Stepping jumping across autogenerated frames.
+- Stack traces displaying only intermediary class files/lines or `Unknown Source`.
+- Displayed code lines failing to identify which advice took effect.
 
-**Không có bảo đảm ánh xạ đa nguồn hoàn hảo.** Một instruction đã dệt có thể biểu diễn logic có nguồn gốc từ cả join point và advice. Một số công cụ dùng mapping mở rộng; công cụ khác chỉ dùng line numbers thông thường.
+**There is no guarantee of perfect multi-source mapping.** A woven instruction can represent logic originating from both a join point and advice. Some tools use extended mappings; others use only standard line numbers.
 
-## 6. Tại sao bước debug từng dòng khó hơn sau weaving?
+## 6. Why Is Line-by-Line Stepping Harder After Weaving?
 
-Giả sử mã nguồn chỉ có:
+Suppose source code has only:
 
 ```java
 payment.charge(1000L);
 ```
 
-Nhưng đường chạy hiệu lực có thêm:
+Yet the effective execution path adds:
 
 ```text
 before advice
@@ -214,37 +214,37 @@ after returning advice
 audit advice
 ```
 
-Khi chọn **Step Into** ở dòng gọi, debugger có thể đi qua proxy, handler, bridge method hoặc chính code advice trước khi tới phương thức `charge`. Nếu dùng **Step Over**, debugger có thể vẫn chạy toàn bộ advice rồi mới trở lại caller.
+When choosing **Step Into** on that call line, the debugger may walk through a proxy, handler, bridge method, or advice code before reaching `charge`. When using **Step Over**, the debugger may run all advices before returning to the caller.
 
-Không nên diễn giải việc debugger “nhảy” từ dòng này sang dòng khác là lỗi lập trình ngay lập tức. Cần biết đang xem **nguồn gốc nghiệp vụ**, **advice** hay **code sinh**.
+Do not immediately interpret debugger "jumps" from one line to another as programming bugs. Know whether you are viewing **business origin**, **advice**, or **generated code**.
 
-### 6.1. Breakpoint ở đâu để trả lời từng câu hỏi?
+### 6.1. Where to Set Breakpoints to Answer Each Question?
 
-| Muốn biết | Breakpoint/log phù hợp |
+| Want to know | Appropriate breakpoint/log |
 | --- | --- |
-| Caller đã gọi đường nào? | Tại call site hoặc adapter nhập |
-| Pointcut có được áp dụng? | Báo cáo weaving hoặc điểm vào interceptor |
-| Guard động nhận dữ liệu gì? | Trước/đang đánh giá guard, nếu công cụ cho quan sát |
-| Advice nào chạy trước? | Điểm vào before/around advice |
-| Target có thực sự được gọi? | Đầu thân phương thức nghiệp vụ |
-| Kết quả bị thay đổi ở đâu? | Trước/sau mỗi lớp advice quanh |
-| Ngoại lệ gốc từ đâu? | Điểm ném trong thân và các catch/translator |
-| Cleanup có che lỗi không? | Đường finally và xử lý lỗi phụ |
-| Có bypass proxy? | So sánh đường qua proxy với gọi trực tiếp target |
+| Which path did the caller invoke? | At the call site or entry adapter |
+| Was the pointcut applied? | Weaving report or interceptor entry |
+| What data did the dynamic guard receive? | Before/during guard evaluation, if tool allows inspection |
+| Which advice ran first? | Entry of before/around advice |
+| Was the target actually called? | Start of business method body |
+| Where was the result altered? | Before/after each surrounding advice layer |
+| Where did the original error come from? | Throw site in body and catch/translator blocks |
+| Did cleanup mask an error? | `finally` paths and secondary error handling |
+| Was the proxy bypassed? | Compare proxy path against direct target call |
 
-Một breakpoint ở phương thức nghiệp vụ chỉ chứng minh **phần thân đã được chạy**. Nó không tự trả lời vì sao advice nào được chọn hoặc không được chọn.
+A breakpoint in the business method proves only **that the body executed**. It does not itself explain why a given advice was or was not selected.
 
-### 6.2. Conditional breakpoints và side effect
+### 6.2. Conditional Breakpoints and Side Effects
 
-Debugger có thể cho đặt breakpoint có điều kiện. Nhưng biểu thức điều kiện có thể phải **đánh giá trong runtime đang bị dừng**. Nếu điều kiện gọi phương thức có side effect hoặc I/O, trạng thái ứng dụng có thể thay đổi hoặc việc debug trở nên chậm, gây hiện tượng khác với chạy bình thường.
+Debuggers often allow conditional breakpoints. However, condition expressions must be **evaluated inside the paused runtime**. If a condition calls a method with side effects or I/O, application state can change or debugging can slow down, producing behavior different from normal runs.
 
-Khi có thể, ưu tiên điều kiện đơn giản dựa trên dữ liệu đã có hoặc event trace có cấu trúc thay vì biến debugger thành một phần của workflow nghiệp vụ.
+Where possible, prefer simple conditions on existing data or structured event traces rather than turning the debugger into part of the business workflow.
 
-## 7. Stack trace sau weaving: nên đọc như thế nào?
+## 7. Stack Traces After Weaving: How Should They Be Read?
 
-Một stack trace Java cho biết một chuỗi frame của ngăn xếp tại thời điểm ngoại lệ hoặc lúc thu thập trace. Nó giúp xác định nơi ngoại lệ được tạo/lan truyền, nhưng không phải nhật ký đầy đủ mọi advice đã chạy và kết thúc.
+A Java stack trace shows a sequence of stack frames at the time an exception occurred or a trace was captured. It helps pinpoint where an exception was created/propagated, yet is not a complete log of every advice that ran and finished.
 
-Ví dụ mô hình:
+Conceptual example:
 
 ```text
 IllegalArgumentException: invalid amount
@@ -255,60 +255,60 @@ IllegalArgumentException: invalid amount
     at checkout.Caller.checkout(Caller.java:18)
 ```
 
-**Đây là stack trace minh họa, không phải đầu ra cam kết của JDK hoặc một công cụ AOP cụ thể.** Tên frame, lớp sinh, số dòng và thứ tự chính xác sẽ khác theo cơ chế interceptor, JDK, compiler và vị trí ném lỗi.
+**This is an illustrative stack trace, not guaranteed output from the JDK or any specific AOP tool.** Exact frame names, generated classes, line numbers, and order vary by interceptor mechanism, JDK, compiler, and throw site.
 
-Cách đọc:
+How to read it:
 
-1. **Lỗi được tạo ở đâu?** Phân biệt thân target với advice hoặc adapter.
-2. **Các frame trung gian có nghĩa gì?** Chúng có thể do reflection/proxy/weaver tạo để nối đường đi.
-3. **Có bọc lỗi không?** `cause` có thể chứa lỗi gốc bên dưới một exception chuyển đổi.
-4. **Có lỗi thứ cấp không?** `suppressed` có thể ghi nhận cleanup hoặc việc báo lỗi bị hỏng.
-5. **Có mất thông tin nguồn không?** `Unknown Source` hoặc dòng không chính xác cần kiểm tra debug metadata.
-6. **Có trace ID không?** Stack trace của một thời điểm không liên kết được tất cả giai đoạn của một yêu cầu phân tán.
+1. **Where was the error created?** Distinguish target body from advice or adapter.
+2. **What do intermediary frames mean?** They may be created by reflection/proxies/weavers to bridge the path.
+3. **Is the error wrapped?** `cause` may hold the original error beneath a translated exception.
+4. **Are there secondary errors?** `suppressed` may record broken cleanup or error-reporting failures.
+5. **Is source info missing?** `Unknown Source` or inaccurate lines call for checking debug metadata.
+6. **Is there a trace ID?** A single-instant stack trace cannot link all phases of a distributed request.
 
-### 7.1. Stack trace không chứng minh mọi advice đã chạy
+### 7.1. A Stack Trace Does Not Prove Every Advice Ran
 
-Một before advice có thể đã ghi log rồi kết thúc, nên frame của nó không còn nằm trên stack lúc target ném lỗi. Một advice ở sau khi trả về cũng chưa hề chạy tại thời điểm target đang ném lỗi.
+A `before` advice may have logged and returned, so its frame is no longer on the stack when the target throws. An after-returning advice has not run at all at the moment the target throws.
 
-Muốn biết **trình tự thực tế**, cần trace sự kiện hoặc instrumentation có điểm ghi bắt đầu/kết thúc, không chỉ một ảnh chụp stack.
+To know the **actual execution sequence**, you need event traces or instrumentation with start/end markers, not just a stack snapshot.
 
-### 7.2. Reflection và ngoại lệ có lớp bọc
+### 7.2. Reflection and Wrapped Exceptions
 
-Khi interceptor gọi đích bằng `Method.invoke`, Java reflection có thể bọc ngoại lệ do target ném thành `InvocationTargetException`. Handler thường cần phân biệt lớp bọc kỹ thuật với `getCause()` là lỗi từ target.
+When an interceptor calls the target via `Method.invoke`, Java reflection can wrap exceptions thrown by the target in `InvocationTargetException`. Handlers usually need to distinguish the technical wrapper from `getCause()`, which is the error from the target.
 
-Công cụ weaving không dùng reflection có thể không có lớp bọc này. Vì vậy không nên tự giả định mọi lỗi trong AOP đều xuất hiện dưới dạng `InvocationTargetException`.
+Weaving tools not using reflection may lack this wrapper. Therefore, never assume every AOP error appears wrapped in `InvocationTargetException`.
 
-### 7.3. JIT và bytecode tối ưu hóa
+### 7.3. JIT and Bytecode Optimizations
 
-Các môi trường runtime hiện đại có tối ưu như JIT/inlining. Debugger và stack-walking API thường phối hợp với VM để tái hiện frame có ý nghĩa, nhưng độ chi tiết, hiệu năng và trải nghiệm stepping có thể phụ thuộc phiên bản/runtime. Đừng suy từ một phép đo đơn lẻ rằng một frame trong stack chính là một lần gọi vật lý chưa từng được tối ưu.
+Modern runtimes apply optimizations like JIT/inlining. Debuggers and stack-walking APIs collaborate with the VM to reconstruct meaningful frames, though granularity, performance, and stepping experience can depend on version/runtime. Do not infer from a single measurement that a stack frame represents an unoptimized physical call.
 
-## 8. Truy vết “vì sao advice đã chạy” cần hơn stack trace
+## 8. Tracing "Why Advice Ran" Needs More Than a Stack Trace
 
-Một trace phục vụ chẩn đoán pointcut nên giúp trả lời ít nhất:
+A trace supporting pointcut diagnostics should help answer at least:
 
-- **Join point nào?** Loại, chữ ký và một định danh ổn định thích hợp.
-- **Vị trí hay shadow nào?** Source location/định danh call site khi có.
-- **Pointcut nào?** Tên quy tắc hoặc một ID tương ứng với bản cấu hình.
-- **Advice nào?** ID/loại advice, thứ tự hiệu lực.
-- **Khi nào?** Thời điểm vào/ra, thời lượng theo đồng hồ phù hợp.
-- **Ngữ cảnh nào?** Trace ID, request ID, loại đối tượng hoặc thuộc tính đã được phép ghi.
-- **Điều kiện động đã khớp không?** Phân biệt bị loại bởi guard hay không thuộc phạm vi tĩnh.
-- **Kết quả là gì?** Return, throw, bị chặn trước proceed, fallback hoặc retry.
-- **Build nào?** Phiên bản artifact đã dệt, cấu hình và chính sách áp dụng.
+- **Which join point?** Kind, signature, and a suitable stable identifier.
+- **Which location or shadow?** Source location/call-site identifier when available.
+- **Which pointcut?** Rule name or an ID corresponding to configuration.
+- **Which advice?** Advice ID/kind, effective ordering.
+- **When?** Entry/exit timestamps, duration using an appropriate clock.
+- **Which context?** Trace ID, request ID, object type, or permitted attributes.
+- **Did dynamic conditions match?** Distinguish excluded by guard vs. outside static scope.
+- **What was the outcome?** Return, throw, blocked before proceed, fallback, or retry.
+- **Which build?** Woven artifact version, configuration, and applied policies.
 
-Không phải mọi công cụ cung cấp sẵn tất cả trường trên. Có trường là **weaving report**, có trường cần do advice thêm vào **runtime log** và có trường do hệ thống build cung cấp.
+Not every tool supplies all fields out of the box. Some fields come from a **weaving report**, some must be added by advice to **runtime logs**, and some come from the build system.
 
-### 8.1. Static join-point ID và dynamic invocation ID
+### 8.1. Static Join-Point ID and Dynamic Invocation ID
 
-Giả sử cùng một phương thức `Payment.pay(String,long)` được gọi 1.000 lần. Dùng chỉ **chữ ký** không thể phân biệt 1.000 lần chạy.
+Suppose the same method `Payment.pay(String,long)` is called 1,000 times. Using only the **signature** cannot tell those 1,000 runs apart.
 
-Nên suy nghĩ theo hai tầng:
+Think in two layers:
 
 ```text
 Static identity:
   point = Payment.pay(String,long)
   kind = method execution
-  source = phiên bản build đang chạy
+  source = running build version
 
 Dynamic identity:
   traceId = req-0042
@@ -316,20 +316,20 @@ Dynamic identity:
   outcome = success / failure
 ```
 
-Đây là mẫu cấu trúc sự kiện, không phải API bắt buộc. Một method call join point ở hai vị trí khác nhau có thể cần thêm **call-site identity**, dù chữ ký phương thức đích giống nhau.
+This is a sample event structure, not a mandatory API. A method-call join point at two different locations may also need **call-site identity**, even when target method signatures match.
 
-### 8.2. ID phải được gắn đúng vòng đời
+### 8.2. IDs Must Be Attached to the Right Lifecycle
 
-- **Request ID** có thể dùng xuyên nhiều thao tác.
-- **Invocation/span ID** phân biệt các lần gọi lồng nhau.
-- **Build ID** định danh mã và cấu hình weaving.
-- **Pointcut/advice ID** mô tả chính sách được áp dụng.
+- **Request ID** can span multiple operations.
+- **Invocation/span ID** distinguishes nested calls.
+- **Build ID** identifies code and weaving configuration.
+- **Pointcut/advice ID** describes the applied policy.
 
-Đừng dùng một biến mutable toàn cục `currentRequestId` cho mọi luồng. Nó có thể khiến log của yêu cầu này mang nhãn của yêu cầu khác. Cần cơ chế context per invocation/tác vụ, cùng chính sách truyền và dọn ngữ cảnh.
+Never use a global mutable `currentRequestId` variable across threads. It can cause one request's logs to carry another request's label. Per-invocation/task context with proper propagation and cleanup policies is required.
 
-## 9. Thiết kế bản ghi truy vết có cấu trúc
+## 9. Designing Structured Trace Records
 
-Một sự kiện minh họa:
+An illustrative event:
 
 ```json
 {
@@ -348,35 +348,35 @@ Một sự kiện minh họa:
 }
 ```
 
-Các giá trị trong JSON chỉ mang tính minh họa; đây **không phải schema chuẩn do mọi AOP engine phát ra**.
+Values in this JSON are illustrative only; this is **not a standard schema emitted by every AOP engine**.
 
-Một sự kiện kết thúc có thể dùng cùng trace/invocation và mô tả `outcome=returned`, `outcome=thrown` hoặc `outcome=short-circuited`. Với around advice, cần xác định **có gọi proceed hay không**, vì sự kiện “đã vào advice” không đồng nghĩa “target đã chạy”.
+A completion event can reuse the same trace/invocation and describe `outcome=returned`, `outcome=thrown`, or `outcome=short-circuited`. With around advice, record **whether proceed was called**, since an "entered advice" event does not mean "target executed."
 
-### 9.1. Tránh log quá nhiều dữ liệu
+### 9.1. Avoiding Over-Logging Data
 
-Join-point context có thể chứa mật khẩu, token, thông tin thanh toán và dữ liệu cá nhân. Không tự động ghi `args.toString()` hoặc giá trị trả về toàn bộ chỉ để debug.
+Join-point context can contain passwords, tokens, payment details, and personal data. Never automatically log `args.toString()` or full return values solely for debugging.
 
-Ưu tiên:
+Prefer:
 
-- Ghi tên/loại điểm, chính sách và kết quả tổng quát.
-- Ghi mã tương quan đã được thiết kế, không dùng đối tượng hoặc địa chỉ bộ nhớ làm ID nghiệp vụ.
-- Che, loại bỏ hoặc băm có kiểm soát các giá trị nhạy cảm nếu thực sự cần.
-- Giới hạn kích thước payload và vòng đời lưu giữ.
-- Không để lỗi ghi log tùy chọn che kết quả nghiệp vụ, trừ khi hợp đồng audit bắt buộc yêu cầu khác.
+- Logging point name/kind, policy, and general outcome.
+- Logging designed correlation IDs, not object references or memory addresses as business IDs.
+- Masking, stripping, or controlled hashing of sensitive values if genuinely needed.
+- Limiting payload size and retention lifecycles.
+- Preventing optional logging errors from masking business results, unless a mandatory audit contract requires otherwise.
 
-### 9.2. Độ chính xác của thời gian
+### 9.2. Time Accuracy
 
-Đo duration thường cần **đồng hồ đơn điệu** tương ứng (ví dụ `System.nanoTime()` trong Java), còn timestamp để đối chiếu giữa máy cần đồng hồ thời gian thực và phương án đồng bộ/ước lượng sai số.
+Measuring duration generally requires an appropriate **monotonic clock** (e.g., `System.nanoTime()` in Java), while timestamps for cross-machine correlation require wall-clock time and synchronization/skew estimates.
 
-Không tính duration chỉ bằng phép trừ hai timestamp wall-clock nếu môi trường có thể điều chỉnh đồng hồ. Và không kết luận một dòng `after returning` cho phương thức trả future đồng nghĩa tác vụ bất đồng bộ đã hoàn thành.
+Do not compute duration solely by subtracting two wall-clock timestamps if the environment can adjust clocks. And do not treat an `after returning` log on a future-returning method as meaning the async task completed.
 
-## 10. Ví dụ Java 17 chạy được: dấu vết caller → interceptor → business
+## 10. Runnable Java 17 Example: Trace from Caller → Interceptor → Business
 
-Java thuần không cung cấp một cú pháp pointcut/weaver AOP thống nhất. Để quan sát **đường gọi đã được kết hợp qua interceptor**, ta có thể dùng `java.lang.reflect.Proxy` của JDK.
+Plain Java does not provide a unified AOP pointcut/weaver syntax. To observe a **call path composed through an interceptor**, we can use the JDK's `java.lang.reflect.Proxy`.
 
-Ví dụ này là **mô phỏng một cơ chế runtime interception**: phương thức giao diện được gọi qua proxy, handler ghi sự kiện advice, gọi target và chuyển tiếp kết quả/ngoại lệ. Nó không tạo bytecode weaving cho mọi join point, không tự chặn field access và không thay thế engine AOP tổng quát.
+This example **simulates a runtime interception mechanism**: interface methods are invoked through a proxy, the handler records advice events, invokes the target, and forwards results/exceptions. It does not perform bytecode weaving across all join points, does not intercept field access, and does not replace a general AOP engine.
 
-Tạo tệp `WovenTraceDemo.java`:
+Create file `WovenTraceDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -445,14 +445,14 @@ public class WovenTraceDemo {
 }
 ```
 
-Lệnh biên dịch và chạy (JDK 17+):
+Compile and run commands (JDK 17+):
 
 ```bash
 javac -g WovenTraceDemo.java
 java WovenTraceDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 caller:start
@@ -471,89 +471,89 @@ caller:error:negative cents
 caller:end
 ```
 
-### 10.1. Đọc output theo hai trục
+### 10.1. Reading Output Along Two Axes
 
-**Trục cấu trúc (tĩnh):**
+**Structural (static) axis:**
 
-- Handler nhận `Method` tương ứng với phương thức giao diện `Payment.pay`.
-- Tên `Payment.pay` mô tả phương thức nhìn qua giao diện proxy trong ví dụ.
-- `RealPayment` là lớp target thực tế, không nhất thiết đồng nhất với declaring type của `Method` mà handler nhận.
-- Một công cụ weaving vào thân method có thể cung cấp metadata khác, đặc biệt về call site hoặc execution.
+- The handler receives the `Method` corresponding to interface method `Payment.pay`.
+- The name `Payment.pay` describes the method viewed through the proxy interface in the example.
+- `RealPayment` is the actual target class, not necessarily identical to the declaring type of the `Method` received by the handler.
+- A tool weaving into method bodies may supply different metadata, especially about call sites or execution.
 
-**Trục diễn tiến (động):**
+**Progression (dynamic) axis:**
 
-- `req-1` và `req-2` phân biệt hai invocation.
-- Cả hai đi qua advice trước.
-- `req-1` trả về bình thường, có `afterReturning` và caller nhận receipt.
-- `req-2` ném `IllegalArgumentException` từ target; reflection bọc tạm thời trong `InvocationTargetException`, handler lấy `getCause()` rồi truyền lỗi gốc để caller bắt.
-- `trace:exit` chạy từ `finally` của handler ngay cả trên đường lỗi.
+- `req-1` and `req-2` distinguish the two invocations.
+- Both pass through `before` advice.
+- `req-1` returns normally, logs `afterReturning`, and the caller gets the receipt.
+- `req-2` throws `IllegalArgumentException` from the target; reflection wraps it temporarily in `InvocationTargetException`, the handler extracts `getCause()`, and rethrows the original error for the caller to catch.
+- `trace:exit` runs from the handler's `finally` block even on the error path.
 
-### 10.2. Vì sao ví dụ không in stack trace đầy đủ?
+### 10.2. Why Does the Example Not Print Full Stack Traces?
 
-Dấu vết stack có thể chứa tên lớp proxy được sinh, frame reflection và thông tin dòng thay đổi theo JDK/cách thực thi. Ví dụ dùng **sự kiện có cấu trúc xác định** để stdout ổn định, không phỏng đoán một stack trace cụ thể.
+Stack traces can contain generated proxy class names, reflection frames, and line info varying across JDKs/executions. The example uses **deterministic structured events** so stdout stays stable rather than guessing a concrete stack trace.
 
-Nếu muốn khảo sát stack thật trên máy đang chạy, có thể thêm `new Exception("diagnostic").printStackTrace()` tại điểm được chọn rồi đọc kết quả thực tế. Không nên hard-code một bản stack trace giả làm “stdout chính xác” cho mọi môi trường.
+To inspect the real stack on your running machine, add `new Exception("diagnostic").printStackTrace()` at a chosen point and read the actual output. Do not hard-code a fake stack trace as "exact stdout" for every environment.
 
-### 10.3. Giới hạn và giá trị của ví dụ
+### 10.3. Limitations and Value of the Example
 
-- Gọi `target.pay(...)` trực tiếp **không** đi qua handler proxy này.
-- Phương thức `RealPayment` tự gọi phương thức khác của cùng đối tượng có thể bypass proxy.
-- Đây là **interception minh họa**, không phải weaving ở mọi method call/execution.
-- `AtomicInteger` chỉ làm bộ đếm cho ví dụ; trace ID production cần bền vững/độc lập theo yêu cầu, không tự coi `req-1` là định danh phân tán an toàn.
-- Runtime trace cho thấy **chuỗi đã thực sự chạy**, nhưng không chứng minh toàn bộ **tập static shadows** mà một weaver khác có thể chọn.
+- Calling `target.pay(...)` directly does **not** pass through this proxy handler.
+- Methods on `RealPayment` calling other methods on the same object can bypass the proxy.
+- This is **illustrative interception**, not weaving across all method calls/executions.
+- `AtomicInteger` serves only as a counter for the example; production trace IDs must be durable/request-scoped, never treating `req-1` as a safe distributed identifier.
+- Runtime traces show **chains that actually executed**, yet do not prove the entire **static shadows set** another weaver might select.
 
-## 11. Soi bytecode và debug metadata bằng công cụ JDK
+## 11. Inspecting Bytecode and Debug Metadata with JDK Tools
 
-Có thể tiếp tục từ tệp `WovenTraceDemo.java`:
+Continuing from `WovenTraceDemo.java`:
 
 ```bash
 javap -c -l -p WovenTraceDemo
 ```
 
-Ý nghĩa các tùy chọn:
+Meaning of options:
 
-- `-c`: hiển thị bytecode instructions đã biên dịch.
-- `-l`: hiển thị line number và local variable tables nếu có.
-- `-p`: bao gồm thành viên private trong phần liệt kê.
+- `-c`: displays compiled bytecode instructions.
+- `-l`: displays line number and local variable tables if present.
+- `-p`: includes private members in the listing.
 
-Nếu muốn quan sát lớp target lồng bên trong, trên một số shell có thể cần quote/escape ký tự `$` trong tên binary class:
+To inspect the nested target class, some shells may require quoting/escaping `$` in the binary class name:
 
 ```text
 WovenTraceDemo$RealPayment
 ```
 
-Lệnh xem lớp lồng phải phù hợp với cú pháp shell đang dùng. Không nên giả định dấu `$` trong tên class là cú pháp thuộc Java source hoặc cú pháp wildcard của pointcut.
+Commands inspecting nested classes must match your shell's syntax. Do not assume `$` in class names is Java source syntax or pointcut wildcard syntax.
 
-### 11.1. So sánh “trước” và “sau” weaving đúng cách
+### 11.1. Comparing "Before" and "After" Weaving Properly
 
-Với một hệ thống thực sự có compiler/bytecode weaver, cách điều tra có thể là:
+In a system that truly has a compiler/bytecode weaver, an investigation workflow can be:
 
-1. Giữ bản bytecode **chưa dệt** từ cùng nguồn/build.
-2. Lấy bản bytecode **đã dệt** từ đầu ra build hoặc chức năng dump được hỗ trợ.
-3. Xác nhận cùng phiên bản JDK, dependency, cấu hình và tên class.
-4. Dùng công cụ xem bytecode để so sánh các phương thức/nhánh/handler.
-5. Kiểm tra `LineNumberTable` và metadata debug có được giữ/cập nhật không.
-6. Đối chiếu báo cáo weaving: pointcut nào khớp shadow nào.
-7. Chạy kiểm thử để xác nhận đường thực thi thực tế đúng.
+1. Keep the **unwoven** bytecode from the same source/build.
+2. Obtain the **woven** bytecode from build output or a supported dump feature.
+3. Confirm identical JDK version, dependencies, configuration, and class names.
+4. Use bytecode inspection tools to compare methods/branches/handlers.
+5. Check whether `LineNumberTable` and debug metadata were preserved/updated.
+6. Cross-check weaving reports: which pointcut matched which shadow.
+7. Run tests to confirm actual execution paths are correct.
 
-**Không nên chỉ so sánh hai tệp class ở hai bản build khác nhau** rồi kết luận mọi khác biệt đều do weaving: compiler option, thay đổi nguồn, tối ưu và dependency cũng có thể tạo bytecode khác.
+**Do not simply compare two class files from two different builds** and blame every difference on weaving: compiler flags, source edits, optimizations, and dependencies also change bytecode.
 
-### 11.2. Trong load-time weaving, tệp class trên đĩa có thể chưa dệt
+### 11.2. In Load-Time Weaving, Class Files on Disk May Remain Unwoven
 
-Một nguyên tắc chẩn đoán: nếu weaving xảy ra lúc nạp, công cụ `javap` trên tệp lớp có sẵn **chỉ cho thấy tệp ấy**, không nhất thiết là bytecode sau biến đổi đã được class loader định nghĩa trong VM. Muốn kiểm tra phiên bản runtime phải dùng cơ chế quan sát/dump do môi trường cho phép.
+A diagnostic rule: if weaving happens at load time, running `javap` on the class file on disk **shows only that file**, not necessarily the post-transformation bytecode defined by the class loader in the VM. To inspect the runtime version, use an observation/dump mechanism permitted by the environment.
 
-## 12. Weaving report: truy vết tĩnh trước khi chạy
+## 12. Weaving Reports: Static Traceability Before Running
 
-Một công cụ AOP có thể phát báo cáo về các join-point shadows được so khớp. Nội dung thường cần đến:
+An AOP tool can emit a report of matched join-point shadows. Useful contents usually include:
 
-- Aspect và pointcut/advice nào được áp dụng.
-- Loại join point (call/execution/...).
-- Chữ ký và vị trí nguồn/mã của điểm nếu có.
-- Class hoặc artifact được weaving.
-- Điểm bị loại, nếu có chế độ chẩn đoán tương ứng.
-- Thông báo lỗi/cảnh báo khi không thể can thiệp.
+- Which aspect and pointcut/advice applied.
+- Join point kind (call/execution/...).
+- Signature and source/code location of the point if available.
+- Woven class or artifact.
+- Excluded points, if a diagnostic mode exists.
+- Error/warning messages when interception failed.
 
-Một dòng báo cáo **minh họa**, không phải cú pháp cố định:
+An **illustrative** report entry, not fixed syntax:
 
 ```text
 WEAVE matched:
@@ -564,235 +564,235 @@ WEAVE matched:
   source=PaymentService.java
 ```
 
-Báo cáo này trả lời **điểm tĩnh nào được chọn**. Nó không tự chứng minh một lời gọi đã xảy ra hoặc guard động đã khớp. Một method có thể được dệt nhưng chưa bao giờ chạy trong ca kiểm thử.
+This report answers **which static points were selected**. It does not prove a call occurred or a dynamic guard matched. A method can be woven yet never run in a test case.
 
-### 12.1. Không nhầm “khớp” với “đã áp dụng thành công”
+### 12.1. Do Not Confuse "Matched" with "Successfully Applied"
 
-Một weaver có thể tìm thấy điểm có khả năng khớp nhưng thất bại khi biến đổi class hoặc không được phép sửa một thành phần. Cần phân biệt:
+A weaver may find a potentially matching point yet fail to transform the class or lack permission to modify a component. Distinguish:
 
-1. Điểm được biểu thức chọn.
-2. Điểm nằm trong phạm vi có thể weaving.
-3. Weaving hoàn tất thành công.
-4. Runtime thực sự đi qua điểm.
-5. Điều kiện động thỏa và advice chạy.
+1. Point selected by the expression.
+2. Point within weavable scope.
+3. Weaving completed successfully.
+4. Runtime actually traverses the point.
+5. Dynamic condition holds and advice runs.
 
-Nếu thiếu bước (3), báo cáo matcher tích cực không đủ. Nếu thiếu (4), sẽ không có sự kiện runtime dù weaving đúng. Nếu thiếu (5), guard có thể đã lọc invocation.
+If step (3) fails, a positive matcher report is insufficient. If step (4) is missing, no runtime event occurs despite valid weaving. If step (5) fails, the guard filtered out the invocation.
 
-### 12.2. Cách dùng report trong CI
+### 12.2. Using Reports in CI
 
-Với pointcut quan trọng, nhóm phát triển có thể lưu một bản kiểm kê được xem xét về tập join point mong muốn. Trong CI, so sánh report mới với kỳ vọng:
+For critical pointcuts, teams can maintain a reviewed inventory of expected join points. In CI, diff new reports against expectations:
 
-- Điểm nào mới được chọn do thêm method/class?
-- Điểm nào biến mất sau refactor?
-- Có điểm nào bị chọn ngoài vùng cho phép?
-- Có thay đổi loại join point hoặc class loader?
-- Có cảnh báo không thể weaving một lớp cần thiết?
+- Which new points were selected due to added methods/classes?
+- Which points vanished after refactors?
+- Were any points selected outside allowed regions?
+- Did join point kinds or class loaders change?
+- Were there warnings about failing to weave a required class?
 
-Cần tránh dùng **chính report hiện tại** làm “đáp án chuẩn” mà không có yêu cầu độc lập. Kiểm thử chỉ so report với bản thân không phát hiện sai phạm vi.
+Avoid using **the current report itself** as "ground truth" without independent requirements. Checks comparing a report solely to itself do not catch scope mistakes.
 
-## 13. Ánh xạ source và bytecode khi xuất hiện mã sinh
+## 13. Mapping Source and Bytecode When Generated Code Appears
 
-Mã được compiler hoặc weaver tạo có thể có:
+Compiler- or weaver-generated code may contain:
 
 - Bridge methods.
 - Synthetic methods.
-- Helper methods giữ đoạn logic được tách.
-- Wrapper hoặc dispatcher cho advice.
+- Helper methods holding extracted logic blocks.
+- Wrappers or dispatchers for advice.
 - Anonymous/lambda classes.
-- Proxy classes được sinh runtime.
+- Runtime-generated proxy classes.
 
-Những phần này không nhất thiết tồn tại như một method có tên tương đương trong source. Debugger có thể hiển thị frame sinh tự động hoặc ẩn một số chi tiết tùy khả năng.
+These parts do not necessarily exist as identically named methods in source. Debuggers may display autogenerated frames or hide certain details depending on capability.
 
-### 13.1. Source map không thể luôn chỉ đến một dòng duy nhất
+### 13.1. Source Maps Cannot Always Point to a Single Line
 
-Một instruction “gọi advice quanh method” có thể phản ánh cả:
+An instruction "invoking advice around a method" can reflect all of:
 
-- Vị trí join point trong source nghiệp vụ.
-- Dòng khai báo advice trong source aspect.
-- Logic sinh tự động của weaver.
+- The join point location in business source.
+- The advice declaration line in aspect source.
+- Autogenerated logic of the weaver.
 
-Không phải mọi VM/debugger đều hỗ trợ ánh xạ đa nguồn hoàn chỉnh ở cùng một instruction. Nếu stack trace đặt lỗi ở lớp sinh thay vì dòng advice, có thể cần đối chiếu report weaving và mã/bytecode sinh.
+Not every VM/debugger supports full multi-source mapping on the same instruction. If a stack trace attributes an error to a generated class rather than an advice line, you may need to cross-reference weaving reports and generated code/bytecode.
 
-### 13.2. Obfuscation và tối ưu build
+### 13.2. Obfuscation and Build Optimizations
 
-Nếu tên lớp/method được đổi hoặc debug metadata bị loại, stack trace production có thể khó đọc. Cần giữ artifact/mapping tương ứng với **đúng bản build** để giải mã. Không áp dụng mapping từ phiên bản khác, vì cùng một tên rút gọn có thể chỉ đến mã khác.
+If class/method names are renamed or debug metadata is stripped, production stack traces become hard to read. Keep artifacts/mappings matching the **exact build** for de-obfuscation. Never apply mappings from another version, because the same shortened name can refer to different code.
 
-Nếu hệ thống ký hoặc checksum artifact, việc weaving sau thời điểm ký cũng ảnh hưởng việc kiểm chứng phiên bản thực thi. Kiến trúc build/release phải tính đến thời điểm weaving.
+If the system signs or checksums artifacts, weaving after signing also affects verifying the running version. Build/release architecture must account for weaving timing.
 
-## 14. Ngoại lệ, cause và suppressed trong đường đã dệt
+## 14. Exceptions, Cause, and Suppressed in Woven Paths
 
-Một advice có thể ném ngoại lệ **trước** khi phần gốc chạy hoặc **sau** khi phần gốc đã thành công. Vì vậy:
+Advice can throw an exception **before** the original body runs or **after** the original body succeeded. Therefore:
 
 ```text
-Caller nhận exception
+Caller receives exception
           |
-          +-- Có thể body nghiệp vụ chưa được gọi
+          +-- Business body might not have been called yet
           |
-          +-- Có thể body đã ném exception gốc
+          +-- Body might have thrown original exception
           |
-          +-- Có thể body đã thành công nhưng after advice lỗi
+          +-- Body might have succeeded yet after advice failed
           |
-          +-- Có thể lỗi của advice trong đã bị advice ngoài chuyển đổi
+          +-- Inner advice error might have been translated by outer advice
 ```
 
-Khi gỡ lỗi:
+When debugging:
 
-1. Xác định lỗi đầu tiên phát sinh ở đâu.
-2. Xác định phần gốc đã được gọi bao nhiêu lần.
-3. Xác định có advice nào đổi loại lỗi hoặc trả fallback không.
-4. Đọc `Throwable.getCause()` và `getSuppressed()` nếu áp dụng.
-5. Kiểm tra có retry nào đã thực thi lại nghiệp vụ hoặc gây side effect không.
+1. Determine where the first error originated.
+2. Determine how many times the original body executed.
+3. Determine whether any advice converted error types or returned fallbacks.
+4. Inspect `Throwable.getCause()` and `getSuppressed()` where applicable.
+5. Check whether any retry re-executed business logic or caused side effects.
 
-Một `finally` tự ném lỗi có thể **che ngoại lệ gốc**; Java `try-with-resources` có cơ chế suppressed cho lỗi khi đóng tài nguyên, nhưng không được suy rằng mọi after/finally advice đều tự động bảo toàn primary error như vậy.
+A `finally` throwing an error itself can **mask the original exception**; Java's `try-with-resources` suppresses closing errors, yet you must not assume every after/finally advice automatically preserves the primary error that way.
 
-### 14.1. Mã đã dệt và thay đổi hợp đồng quan sát
+### 14.1. Woven Code vs. Altered Observation Contract
 
-Nếu phần nghiệp vụ trả về nhưng after advice ném lỗi, caller có thể nhận ngoại lệ. Đây không nhất thiết là “lỗi của weaver”: có thể chính advice gây ra theo logic đã được cấu hình. Cần phân biệt **lỗi biến đổi mã** với **hành vi của advice**.
+If the business body returns yet after advice throws, the caller can receive an exception. That is not necessarily a "weaver bug": the advice itself may have raised it under configured logic. Distinguish **code-transformation bugs** from **advice behavior**.
 
-## 15. Đa luồng, đệ quy và bất đồng bộ làm trace phức tạp hơn
+## 15. Multithreading, Recursion, and Async Complicate Traces
 
-### 15.1. Hai invocation có thể xen kẽ
+### 15.1. Two Invocations Can Interleave
 
 ```text
 T1: before(A) --- business(A) ------- after(A)
 T2:     before(B) --- business(B) --- after(B)
 ```
 
-Nếu chỉ nhìn thứ tự timestamp trong một file log, dòng của A/B có thể xen kẽ. Điều đó không chứng minh advice chạy sai thứ tự **bên trong từng invocation**.
+Looking only at timestamp order in one log file, lines for A and B can interleave. That does not prove advice ran out of order **within each invocation**.
 
-Cần gắn event theo trace ID và invocation/span ID. Các ID này không nên lấy từ một biến mutable dùng chung không đồng bộ.
+Attach trace IDs and invocation/span IDs to events. These IDs must never come from an unsynchronized shared mutable variable.
 
-### 15.2. Đệ quy tạo nhiều frame cho cùng join point
+### 15.2. Recursion Creates Multiple Frames for the Same Join Point
 
-Một method đệ quy có thể phát sinh nhiều invocation lồng nhau của cùng shadow. Nếu advice đo thời gian bằng một biến `startTime` dùng chung, lần gọi sâu hơn có thể ghi đè mốc của lần ngoài.
+A recursive method can produce multiple nested invocations of the same shadow. If advice measures duration using a shared `startTime` variable, deeper calls can overwrite outer timestamps.
 
-Một thiết kế an toàn thường lưu thông tin theo invocation/frame tương ứng.
+A safe design stores state per invocation/frame accordingly.
 
-### 15.3. Method return khác task completion
+### 15.3. Method Return Differs from Task Completion
 
-Một method trả `CompletableFuture<Result>` có thể trả handle rất nhanh trong khi công việc tiếp tục ở một thread khác.
+A method returning `CompletableFuture<Result>` can return the handle rapidly while work continues on another thread.
 
-- Trace around **method execution** có thể kết thúc lúc trả Future.
-- Trace **tác vụ bất đồng bộ** cần theo dõi tới completion phù hợp.
-- Ngoại lệ xảy ra sau này có thể nằm trong completion state, không xuất hiện trong `catch` đồng bộ bao lời gọi tạo Future.
-- Context cần được truyền sang task nếu thiết kế trace xuyên ranh giới.
+- Traces around **method execution** may end when returning the Future.
+- Traces for **async tasks** must track until proper completion.
+- Exceptions occurring later may sit in completion state rather than appearing in a synchronous `catch` around the Future-creating call.
+- Context must propagate across task boundaries if tracing spans them.
 
-Một trace sai ranh giới dễ báo “success” quá sớm. Hãy đặt tên event phân biệt `method-returned` và `task-completed` nếu thực sự cần cả hai.
+A trace with wrong boundaries easily reports "success" too early. Name events distinctly as `method-returned` and `task-completed` if both are genuinely needed.
 
-### 15.4. Không coi thread ID là trace ID
+### 15.4. Do Not Treat Thread ID as Trace ID
 
-Một thread pool xử lý nhiều request nối tiếp hoặc xen kẽ. Thread ID có thể hữu ích để chẩn đoán, nhưng **không đại diện duy nhất cho một request**. Với bất đồng bộ, cùng một request có thể chạy trên nhiều thread.
+A thread pool serves many requests sequentially or interleaved. Thread IDs can aid diagnostics, yet **do not uniquely identify a request**. With async execution, one request can run across multiple threads.
 
-## 16. Khi nào log tracing tự làm thay đổi hệ thống?
+## 16. When Does Trace Logging Alter the System Itself?
 
-Instrumentation không “miễn phí”. Nó có thể:
+Instrumentation is not "free." It can:
 
-- Tăng CPU và cấp phát.
-- Gây contention do logger đồng bộ.
-- Thực hiện I/O trong đường nóng.
-- Làm lộ dữ liệu nhạy cảm.
-- Ném ngoại lệ từ formatter hoặc sink.
-- Tạo vòng lặp nếu hàm logging cũng khớp pointcut.
-- Thay đổi lịch chạy của thread, khiến race condition khó tái hiện.
+- Increase CPU and allocations.
+- Cause contention from synchronous loggers.
+- Perform I/O on hot paths.
+- Expose sensitive data.
+- Throw exceptions from formatters or sinks.
+- Cause loops if logging functions also match the pointcut.
+- Alter thread scheduling, making race conditions harder to reproduce.
 
-Do đó một trace phục vụ debug nên **tối thiểu đủ dùng**, có giới hạn và chính sách lỗi rõ ràng.
+Therefore, diagnostic tracing should be **minimal yet sufficient**, bounded, and governed by an explicit error policy.
 
-### 16.1. Dùng sampling có chấp nhận được không?
+### 16.1. Is Sampling Acceptable?
 
-Với telemetry chẩn đoán, sampling có thể giảm chi phí, miễn không làm mất những event cần thiết cho mục đích đo. Nhưng với audit bắt buộc, lấy mẫu có thể không chấp nhận được. Không tự dùng sampling cho dữ liệu tuân thủ chỉ vì tracing quá nặng.
+For diagnostic telemetry, sampling can cut overhead provided it does not drop events required for measurement goals. However, for mandatory auditing, sampling may be unacceptable. Never apply sampling to compliance data merely because tracing is heavy.
 
-### 16.2. Tránh tự kích hoạt aspect
+### 16.2. Avoiding Self-Triggering Aspects
 
-Nếu advice ghi log qua một method cũng thuộc pointcut, có thể tạo chuỗi:
+If advice logs via a method also matched by the pointcut, it can create a chain:
 
 ```text
-advice -> logger.log() -> cùng pointcut -> advice -> ...
+advice -> logger.log() -> same pointcut -> advice -> ...
 ```
 
-Cần thiết kế ranh giới lọc rõ ràng hoặc cơ chế chống reentrancy phù hợp. Một cờ global không phân biệt invocation có thể khiến yêu cầu khác mất advice.
+Design explicit filter boundaries or proper anti-reentrancy mechanisms. A global flag ignoring invocation identity can cause other requests to lose advice.
 
-## 17. Khi nào nên lấy dump mã đã dệt?
+## 17. When Should You Dump Woven Code?
 
-Dump bytecode hoặc bản representation có thể hữu ích để:
+Dumping bytecode or transformed representations can help to:
 
-- Xác nhận có thực sự chèn advice/guard không.
-- So sánh vị trí lệnh trước và sau.
-- Giải thích frame sinh hoặc line-number bất thường.
-- Xác minh một method không được weaving vì nằm ngoài phạm vi.
-- Chẩn đoán lỗi verifier/loader hoặc giới hạn biến đổi.
+- Confirm advice/guards were actually inserted.
+- Compare instruction placement before and after.
+- Explain unusual generated frames or line numbers.
+- Verify a method went unwoven due to being out of scope.
+- Diagnose verifier/loader errors or transformation limits.
 
-Nhưng dump cần thận trọng:
+Yet dumping requires caution:
 
-- Có thể chứa mã độc quyền, hằng số nhạy cảm, tên module và đường dẫn.
-- Có thể rất lớn, ảnh hưởng I/O và bộ nhớ.
-- Có thể không thể tái tạo chính xác ở runtime khác.
-- Phải gắn đúng build ID/cấu hình và thời điểm lấy.
-- Không phát hành public hoặc gửi dump sản phẩm thực nếu chưa có quyền và quy trình bảo mật.
+- May contain proprietary code, sensitive constants, module names, and file paths.
+- Can be huge, impacting I/O and memory.
+- May not reproduce identically in another runtime.
+- Must be tagged with exact build ID/config and capture timestamp.
+- Never publish or share production dumps without authorization and security review.
 
-Trong nhiều trường hợp, **weaving report + trace có cấu trúc + stack trace lỗi + artifact build đúng phiên bản** đã đủ để xác định vấn đề mà không cần dump toàn bộ VM.
+In many cases, **weaving report + structured trace + error stack trace + exact-version build artifacts** are enough to pinpoint the issue without dumping the entire VM.
 
-## 18. Quy trình điều tra một advice “biến mất”
+## 18. Workflow for Investigating a "Missing" Advice
 
-Tình huống: phương thức `Payment.pay` chạy, nhưng không thấy log audit.
+Scenario: `Payment.pay` ran, yet no audit log appeared.
 
-Tiến trình có hệ thống:
+Systematic procedure:
 
-1. **Xác nhận mã nguồn và bản build**: lớp đang chạy đúng phiên bản nào? Cấu hình weaving có đúng không?
-2. **Xác nhận pointcut**: loại join point là call hay execution? Chữ ký, modifier, package, annotation có khớp không?
-3. **Kiểm tra phạm vi weaving**: module/class nào được áp dụng? Nếu load-time weaving, transformer đã hoạt động trước khi lớp nạp chưa?
-4. **Kiểm tra weaving report**: shadow tương ứng có được chọn và dệt thành công không?
-5. **Kiểm tra điều kiện runtime**: có guard dựa trên args, target hoặc control flow đang sai không?
-6. **Kiểm tra đường gọi**: có đi qua proxy/interceptor không? Có self-invocation hoặc gọi trực tiếp target không?
-7. **Kiểm tra advice ngoài**: có advice nào không gọi proceed, từ chối hoặc đổi đường thực thi không?
-8. **Kiểm tra logger**: việc ghi log có lỗi hoặc bộ lọc log có bỏ event không?
-9. **Tạo ca tối thiểu**: gọi một lần đúng và một lần sai điều kiện, gắn invocation ID để quan sát.
-10. **Đối chiếu report + trace**: tách khớp tĩnh khỏi advice runtime và loại trừ từng nguyên nhân.
+1. **Confirm source and build**: which exact class version is running? Is weaving config right?
+2. **Confirm pointcut**: is the join point kind call or execution? Do signature, modifiers, package, and annotations match?
+3. **Check weaving scope**: which modules/classes apply? With load-time weaving, was the transformer active before class load?
+4. **Check weaving report**: was the corresponding shadow selected and woven successfully?
+5. **Check runtime conditions**: is a guard on args, target, or control flow evaluating false?
+6. **Check call path**: did calls pass through proxy/interceptor? Was there self-invocation or direct target calls?
+7. **Check outer advice**: did another advice skip `proceed`, reject, or alter execution flow?
+8. **Check logger**: did logging fail or did a log filter drop the event?
+9. **Create minimal repro**: call once matching and once failing the condition, tagged with invocation IDs to observe.
+10. **Cross-check report + trace**: separate static matching from runtime advice and rule out causes one by one.
 
-Đừng sửa wildcard thành “chọn mọi method” để chữa triệu chứng chưa xác định. Nó có thể mở rộng advice tới những vùng nguy hiểm mà vẫn không giải quyết lỗi đường weaving.
+Do not change a wildcard to "select all methods" to treat an unverified symptom. That can spread advice into dangerous areas without fixing the weaving path bug.
 
-## 19. Quy trình điều tra một stack trace “lạ”
+## 19. Workflow for Investigating a "Strange" Stack Trace
 
-Tình huống: ứng dụng ném ngoại lệ ở một frame tên khó hiểu, debugger nhảy sang method sinh.
+Scenario: the application throws an exception in an unfamiliar frame name, and the debugger jumps into generated methods.
 
-Nên làm:
+Actions to take:
 
-1. Lưu **stack trace đầy đủ**, bao gồm `cause` và `suppressed`.
-2. Ghi lại bản build, phiên bản JDK, loại weaving và cấu hình.
-3. Xác định frame nào thuộc target, advice, proxy/reflection hoặc code sinh.
-4. Kiểm tra `SourceFile`/`LineNumberTable` của đúng class đang chạy hoặc artifact tương ứng.
-5. Nếu phù hợp, xem weaving report và bytecode đã dệt.
-6. Tái hiện với breakpoint/log tại entry/exit của advice và target.
-7. So sánh đầu ra khi **có** và **không có** advice trong một môi trường kiểm thử có kiểm soát, nếu công cụ cho phép mà không thay đổi nghĩa nghiệp vụ.
-8. Kiểm tra lỗi do advice sau thành công, advice ngoài đổi lỗi, hoặc cleanup che lỗi gốc.
-9. Ghi kết luận bằng **đường thực thi có chứng cứ**, không chỉ từ tên phương thức gần đỉnh stack.
+1. Save the **complete stack trace**, including `cause` and `suppressed`.
+2. Record build version, JDK version, weaving type, and configuration.
+3. Identify which frames belong to target, advice, proxy/reflection, or generated code.
+4. Inspect `SourceFile`/`LineNumberTable` of the exact running class or matching artifact.
+5. Where appropriate, inspect weaving reports and woven bytecode.
+6. Reproduce with breakpoints/logs at entry/exit of both advice and target.
+7. Compare output **with** and **without** advice in a controlled test environment, if the tool allows without changing business semantics.
+8. Check for errors from post-success advice, outer advice translating errors, or cleanup masking original errors.
+9. Write conclusions backed by **evidence-supported execution paths**, not solely from the method name near the top of the stack.
 
-Không nên “xóa frame proxy” khi phân tích, vì đôi khi chính adapter/handler mới là nơi lỗi xảy ra. Có thể rút gọn cách trình bày cho người đọc, nhưng phải giữ bản gốc để chẩn đoán.
+Do not "strip proxy frames" during analysis, because sometimes the adapter/handler itself is where the bug occurred. You may summarize presentation for readers while preserving the raw trace for diagnosis.
 
-## 20. Kiểm thử weaving và traceability
+## 20. Testing Weaving and Traceability
 
-Một bộ kiểm thử đáng tin cậy phải chứng minh cả **đúng phạm vi** lẫn **đúng thông tin quan sát**:
+A reliable test suite must prove both **right scope** and **right observability**:
 
-| Ca kiểm thử | Điều cần xác minh |
+| Test case | What to verify |
 | --- | --- |
-| Phương thức phải được advice | Weaving/matching đúng và advice chạy đúng lần |
-| Phương thức không thuộc chính sách | Advice không chạy, kể cả sau refactor |
-| Overload/override | Không chọn sai chữ ký hoặc kiểu |
-| Call vs execution | Quan sát đúng ranh giới dự kiến |
-| Guard động đúng/sai | Có/không có advice tương ứng |
-| Lời gọi qua proxy và trực tiếp | Hiểu rõ phạm vi interception |
-| Self-invocation | Hành vi đúng giới hạn công cụ |
-| Advice trả kết quả | Caller nhận đúng kết quả theo hợp đồng |
-| Target ném ngoại lệ | Cause và nhánh after-throwing đúng |
-| Advice ném ngoại lệ | Không gán nhãn sai nguồn hoặc che lỗi gốc ngoài ý định |
-| Hai advice cùng khớp | Thứ tự hiệu lực đúng |
-| Đệ quy/đa luồng | Trace ID, invocation ID và state độc lập |
-| Method trả Future | Không nhầm return với task completion |
-| Debug info có/không | Hiểu độ tin cậy của file/line trong stack |
-| Thay bản build | Report, mapping và trace vẫn khớp phiên bản |
+| Method that must receive advice | Weaving/matching accurate and advice runs right count |
+| Method outside policy | Advice does not run, even after refactoring |
+| Overload/override | No wrong signature or type selection |
+| Call vs. execution | Observes expected boundary |
+| Dynamic guard true/false | Advice runs/skips accordingly |
+| Calls via proxy vs. direct | Interception scope clearly understood |
+| Self-invocation | Behavior matches tool limits |
+| Advice returning result | Caller receives expected result per contract |
+| Target throwing exception | Cause and after-throwing branch accurate |
+| Advice throwing exception | No misattributed origin or unintended masking of original error |
+| Two matching advices | Effective ordering accurate |
+| Recursion/multithreading | Trace ID, invocation ID, and state remain independent |
+| Method returning Future | Return not confused with task completion |
+| With/without debug info | File/line reliability in stack traces understood |
+| Build changes | Reports, mappings, and traces stay aligned with version |
 
-### 20.1. Kiểm thử trace bằng sự kiện xác định
+### 20.1. Testing Traces with Deterministic Events
 
-Trong kiểm thử, nên dùng bộ ghi sự kiện trong bộ nhớ thay cho logger bất đồng bộ nếu mục tiêu là so thứ tự chính xác. Ví dụ kỳ vọng:
+In tests, use an in-memory event recorder instead of an async logger if comparing exact ordering. Example expectation:
 
 ```text
 before#req-1
@@ -801,7 +801,7 @@ afterReturning#req-1
 exit#req-1
 ```
 
-Với ngoại lệ:
+With an exception:
 
 ```text
 before#req-2
@@ -810,94 +810,94 @@ afterThrowing#req-2
 exit#req-2
 ```
 
-Sau đó kiểm tra **chuỗi sự kiện theo từng invocation**, tránh giả định rằng các event của hai thread phải đứng liền nhau trong log chung.
+Then assert **per-invocation event sequences**, avoiding assuming events from two threads must sit adjacently in a shared log.
 
-### 20.2. Kiểm thử metadata gỡ lỗi
+### 20.2. Testing Debug Metadata
 
-Nếu dự án yêu cầu debugger/source mapping chính xác, hãy có một quy trình kiểm thử build artifact với thông tin debug cần thiết, xem class thực tế và xác nhận line mapping ở những vị trí trọng yếu. Không chỉ dựa vào mã nguồn trong IDE, vì mã chạy có thể là phiên bản đã biến đổi.
+If a project requires accurate debugger/source mapping, build artifacts with required debug info, inspect real classes, and verify line mappings at critical locations. Do not rely solely on source in the IDE, since running code may be a transformed version.
 
-## 21. Những hiểu nhầm thường gặp
+## 21. Common Misconceptions
 
-**“Weaving luôn tạo một file Java đã sửa.”** Không. Có thể tạo bytecode, adapter hoặc chỉ biến đổi lớp trong khi nạp.
+**"Weaving always creates a modified Java file."** No. It can produce bytecode, adapters, or transform classes only during loading.
 
-**“Mã trong repository luôn đúng y hệt bytecode đang chạy.”** Không bảo đảm khi có weaving, code generation, proxy, compiler optimization hoặc khác phiên bản build.
+**"Code in the repository always matches running bytecode verbatim."** Not guaranteed with weaving, code generation, proxies, compiler optimizations, or differing build versions.
 
-**“Breakpoint ở target không dừng nghĩa là pointcut không khớp.”** Có thể target chưa được gọi vì advice chặn trước, đường gọi khác hoặc breakpoint ánh xạ sai.
+**"A breakpoint in the target not hitting means the pointcut missed."** The target may not have been called because advice blocked early, a different path ran, or breakpoint line mapping shifted.
 
-**“Stack trace là toàn bộ lịch sử advice.”** Không. Nó là ảnh chụp ngăn xếp tại một thời điểm, không ghi đầy đủ advice đã hoàn tất.
+**"A stack trace is the complete history of advice."** No. It is an instantaneous stack snapshot, not recording already-completed advice.
 
-**“Một dòng stack trace luôn ánh xạ một dòng Java.”** Không bảo đảm khi có code sinh, biến đổi hoặc thiếu metadata.
+**"One stack trace line always maps to one Java line."** Not guaranteed with generated code, transformations, or stripped metadata.
 
-**“Có `LineNumberTable` thì gỡ lỗi woven code luôn hoàn hảo.”** Không. Bảng dòng không nhất thiết diễn tả nguồn gốc đa chiều của advice và join point.
+**"Having `LineNumberTable` makes debugging woven code perfect."** No. Line tables do not necessarily represent multi-dimensional origins of advice and join points.
 
-**“Có weaving report nghĩa advice chắc chắn đã chạy.”** Chưa đủ. Cần invocation thật và điều kiện runtime khớp.
+**"Having a weaving report means advice definitely ran."** Insufficient. Real invocations and matching runtime conditions are required.
 
-**“Không có log nghĩa advice không chạy.”** Có thể logger lỗi, lọc log, sampling hoặc advice ghi sự kiện không đúng chỗ.
+**"No log means advice did not run."** Loggers may fail, filters may drop logs, sampling may skip them, or advice may write events to the wrong place.
 
-**“Proxy có thể chặn mọi lời gọi tới target.”** Không. Đường gọi trực tiếp và lời gọi nội bộ có thể bypass proxy.
+**"Proxies intercept every call to the target."** No. Direct calls and internal calls can bypass proxies.
 
-**“Trace ID chính là thread ID.”** Không. Một request có thể chuyển thread, còn một thread phục vụ nhiều request.
+**"Trace ID is just the thread ID."** No. One request can hop threads, while one thread serves many requests.
 
-**“Exception do caller nhận chắc chắn do business.”** Không. Advice trước/sau/bao quanh có thể tạo hoặc chuyển đổi ngoại lệ.
+**"An exception received by the caller definitely came from business logic."** No. Before/after/around advice can create or transform exceptions.
 
-**“Dump đã dệt ở một build đủ chứng minh production cùng bytecode.”** Không nếu cấu hình, class loader, JDK hoặc artifact khác nhau.
+**"A woven dump from one build proves production runs identical bytecode."** No if configuration, class loaders, JDK, or artifacts differ.
 
-## 22. Câu hỏi tự luyện
+## 22. Self-Practice Questions
 
-**1.** Một lớp được load-time weaving nhưng tệp `.class` trên ổ đĩa không có lời gọi advice. Có phải weaving không hoạt động?
+**1.** A class underwent load-time weaving, yet the `.class` file on disk contains no advice calls. Is weaving broken?
 
-Chưa chắc. Tệp đĩa có thể là bytecode trước biến đổi. Phải kiểm tra transformer, class loader, log/report và bytecode thực được nạp nếu môi trường cho phép.
+Not necessarily. The disk file may be pre-transformation bytecode. Check transformers, class loaders, logs/reports, and actually loaded bytecode if the environment permits.
 
-**2.** Weaving report nói có năm shadows khớp. Có thể kết luận advice chạy đúng năm lần không?
+**2.** A weaving report says five shadows matched. Can we conclude advice runs exactly five times?
 
-Không. Mỗi shadow có thể chạy nhiều lần, không lần nào hoặc trượt guard động.
+No. Each shadow can execute multiple times, zero times, or fail dynamic guards.
 
-**3.** Stack trace có frame proxy trước target. Có phải source gốc bị sửa trực tiếp không?
+**3.** A stack trace shows a proxy frame before the target. Was the original source edited directly?
 
-Không. Frame proxy có thể chỉ ra lời gọi qua adapter, trong khi thân target chưa bị biến đổi.
+No. Proxy frames can indicate calls through an adapter while the target body stayed untouched.
 
-**4.** Debugger dừng ở một dòng mã nguồn nhưng instruction đang chạy thuộc logic advice chèn thêm. Làm sao kiểm chứng?
+**4.** The debugger pauses on a source line, yet the running instruction belongs to injected advice logic. How do you verify?
 
-Đối chiếu loại weaving, mapping/source line, bytecode của đúng artifact, report weaving và điểm vào advice; không dựa duy nhất vào một con số dòng.
+Cross-check weaving kind, source-line mappings, bytecode of the exact artifact, weaving reports, and advice entry points; do not rely solely on a single line number.
 
-**5.** Một phương thức trả `CompletableFuture`, advice ghi “success” ngay khi method trả Future. Có phải tác vụ đã thành công?
+**5.** A method returns `CompletableFuture`, and advice logs "success" as soon as the method returns the Future. Did the task succeed?
 
-Không. Method return và task completion là hai ranh giới khác nhau.
+No. Method return and task completion are two separate boundaries.
 
-**6.** Hai request cùng gọi một join point. Chỉ dùng chữ ký để log có đủ phân biệt không?
+**6.** Two requests invoke the same join point concurrently. Is logging only the signature enough to distinguish them?
 
-Không. Cần invocation/span ID hoặc correlation ID, và context phải đi theo từng invocation/tác vụ.
+No. Invocation/span IDs or correlation IDs are needed, and context must travel per invocation/task.
 
-**7.** Một after advice ném ngoại lệ sau khi nghiệp vụ đã ghi dữ liệu. Caller nhận lỗi. Có được kết luận dữ liệu chưa ghi không?
+**7.** After advice throws an exception after business logic has already persisted data. The caller receives an error. Can we conclude data was not written?
 
-Không. Lỗi hậu xử lý có thể xuất hiện sau side effect. Cần xác minh trạng thái và chính sách retry/idempotency.
+No. Post-processing errors can arise after side effects. Verify state and retry/idempotency policies.
 
-**8.** Một call site ở hai nơi khác nhau gọi cùng method. Nếu muốn biết vị trí gọi nào đã được can thiệp, metadata tối thiểu là gì?
+**8.** Two call sites in different places invoke the same method. To know which call site was intercepted, what minimal metadata is needed?
 
-Ngoài chữ ký, cần định danh **loại join point** và **vị trí call site/shadow** (source location hoặc ID khác do công cụ cung cấp); runtime thêm invocation ID nếu muốn phân biệt các lần gọi.
+Besides signature, you need **join point kind** and **call-site/shadow location** (source location or another tool-provided ID); at runtime add invocation IDs to distinguish individual calls.
 
-## 23. Checklist thiết kế và vận hành
+## 23. Design and Operations Checklist
 
-- [ ] Biết tool đang dùng compile-time, load-time hay runtime interception.
-- [ ] Biết loại join point thực sự được hỗ trợ.
-- [ ] Có nguồn xác thực các điểm khớp tĩnh (report hoặc kiểm thử).
-- [ ] Có kiểm thử đường chạy thực tế và guard động.
-- [ ] Đã xác định cách lấy bản bytecode hoặc representation đã dệt khi cần.
-- [ ] Giữ artifact, build ID, cấu hình weaving và mapping đúng phiên bản.
-- [ ] Có chính sách giữ debug metadata đủ cho môi trường đích.
-- [ ] Debugger có thể phân biệt code nghiệp vụ, advice và frame sinh.
-- [ ] Có trace ID/invocation ID cho event trước/sau/ngoại lệ.
-- [ ] Không hiểu stack trace là nhật ký toàn bộ advice.
-- [ ] Có cách đọc `cause`/`suppressed` để truy nguyên lỗi.
-- [ ] Không nhầm success của method trả Future với completion.
-- [ ] Không dựa vào thread ID duy nhất để ghép các event.
-- [ ] Không để instrumentation log dữ liệu nhạy cảm.
-- [ ] Đã cân nhắc chi phí và nguy cơ tái nhập của logging.
-- [ ] Có kiểm thử dương/âm khi thay pointcut hoặc refactor.
-- [ ] Có phương án kiểm chứng khi production khác môi trường local.
+- [ ] Know whether the tool uses compile-time, load-time, or runtime interception.
+- [ ] Know which join point kinds are genuinely supported.
+- [ ] Have a source of truth for static matches (report or tests).
+- [ ] Have tests for real execution paths and dynamic guards.
+- [ ] Know how to retrieve woven bytecode or representations when needed.
+- [ ] Keep artifacts, build IDs, weaving config, and mappings version-aligned.
+- [ ] Have a policy keeping sufficient debug metadata for target environments.
+- [ ] Debugger can distinguish business code, advice, and generated frames.
+- [ ] Have trace IDs/invocation IDs for before/after/exception events.
+- [ ] Do not treat stack traces as complete advice logs.
+- [ ] Have procedures reading `cause`/`suppressed` to trace error origins.
+- [ ] Do not confuse success of a Future-returning method with task completion.
+- [ ] Do not rely solely on thread ID to correlate events.
+- [ ] Do not let instrumentation log sensitive data.
+- [ ] Considered overhead and logging reentrancy risks.
+- [ ] Have positive/negative tests when modifying pointcuts or refactoring.
+- [ ] Have verification plans when production differs from local environments.
 
-## 24. Kết luận
+## 24. Conclusion
 
-**Mã đã dệt là biểu diễn thực thi có hiệu lực sau khi hành vi AOP được kết hợp**, không nhất thiết là một tệp source mới. Thông tin gỡ lỗi như dòng nguồn, biến local, source mapping và stack frame giúp kết nối runtime với mã người lập trình viết, nhưng weaving có thể thêm frame, chèn instruction hoặc tạo thành phần trung gian khiến phép ánh xạ không còn đơn giản.
+**Woven code is the effective execution representation after AOP behavior has been composed**, not necessarily a new source file. Debug info such as source lines, local variables, source mappings, and stack frames connect runtime back to developer-authored code, yet weaving can add frames, insert instructions, or create intermediary components that make mapping non-trivial.
 
-Để truy vết đáng tin cậy, cần kết hợp **chứng cứ cấu trúc** (pointcut, shadow, weaving report, artifact/build ID), **chứng cứ runtime** (invocation, guard, advice order, return/exception) và **chứng cứ debug** (bytecode/source mapping/stack trace). Chỉ khi ba lớp chứng cứ nhất quán, ta mới trả lời được chính xác *điểm nào được dệt, vì sao advice chạy, phần gốc đã thực thi ra sao và caller đã quan sát kết quả nào*.
+For reliable traceability, combine **structural evidence** (pointcuts, shadows, weaving reports, artifact/build IDs), **runtime evidence** (invocations, guards, advice order, returns/exceptions), and **debug evidence** (bytecode/source mappings/stack traces). Only when all three layers align can we answer accurately *which point was woven, why advice ran, how the original body executed, and what outcome the caller observed*.

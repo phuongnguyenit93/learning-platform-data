@@ -1,77 +1,77 @@
-# Tách luồng đọc và luồng ghi khi có nhu cầu thực tế
+# Separating Read and Write Flows When Real Needs Arise
 
-Trong tầng ứng dụng (Application), luồng ghi thay đổi trạng thái của hệ thống, còn luồng đọc truy xuất và trình bày thông tin hiện có. Khi hai loại thao tác có nhu cầu khác nhau về quy tắc nghiệp vụ, cấu trúc dữ liệu, hiệu năng hoặc khả năng mở rộng, có thể tách chúng thành các ca sử dụng và mô hình riêng. Cách tổ chức này thường được gọi là CQRS (Command Query Responsibility Segregation).
+In the Application layer, the write flow modifies system state, while the read flow retrieves and presents existing information. When the two kinds of operations have different needs regarding business rules, data structures, performance, or scalability, they can be separated into distinct use cases and models. This organization is commonly called CQRS (Command Query Responsibility Segregation).
 
-Tách đọc và ghi là một lựa chọn thiết kế, không phải yêu cầu mặc định của mọi kiến trúc phân tầng. Với một ứng dụng CRUD nhỏ, một service và một mô hình dữ liệu chung thường đã đủ rõ ràng. Chỉ nên tăng mức độ tách khi có vấn đề thực tế mà cách tổ chức hiện tại khó giải quyết.
+Separating reads and writes is a design choice, not a default requirement of every layered architecture. For a small CRUD application, a single service and a shared data model are usually clear enough. Only increase the degree of separation when there is a real problem that the current organization struggles to solve.
 
-Trong module **Học tổ chức phần mềm theo kiến trúc phân tầng**, tầng ứng dụng chịu trách nhiệm điều phối các ca sử dụng. Tách luồng đọc và ghi giúp tầng này thể hiện rõ hành động nào làm thay đổi trạng thái, hành động nào chỉ truy vấn dữ liệu, đồng thời cho phép mỗi luồng có cách triển khai phù hợp.
+In the **Learning Software Organization with Layered Architecture** module, the application layer is responsible for orchestrating use cases. Separating read and write flows helps this layer make clear which actions mutate state and which only query data, while allowing each flow to adopt a fitting implementation.
 
-## 1. Luồng đọc và luồng ghi khác nhau ở đâu?
+## 1. How Do Read Flows and Write Flows Differ?
 
-Một **command** diễn đạt yêu cầu thay đổi trạng thái, ví dụ tạo đơn hàng, xác nhận thanh toán hoặc hủy đơn. Khi xử lý command, ứng dụng cần thực thi các quy tắc nghiệp vụ, kiểm tra trạng thái hiện tại và lưu thay đổi một cách nhất quán.
+A **command** expresses a request to change state, such as creating an order, confirming payment, or cancelling an order. When handling a command, the application needs to enforce business rules, inspect current state, and persist changes consistently.
 
-Một **query** diễn đạt yêu cầu lấy thông tin, ví dụ xem chi tiết đơn hàng, tìm đơn theo trạng thái hoặc hiển thị tổng hợp doanh thu. Query không được làm thay đổi trạng thái nghiệp vụ. Nó có thể đọc một hoặc nhiều nguồn dữ liệu và định dạng kết quả theo nhu cầu của màn hình hoặc báo cáo.
+A **query** expresses a request to retrieve information, such as viewing order details, searching orders by status, or displaying revenue summaries. Queries must not modify business state. They can read from one or more data sources and format results to suit the needs of a screen or report.
 
-| Khía cạnh | Luồng ghi (Command) | Luồng đọc (Query) |
+| Aspect | Write Flow (Command) | Read Flow (Query) |
 |---|---|---|
-| Mục đích | Thay đổi trạng thái | Trả về thông tin |
-| Ví dụ | Đặt hàng, xác nhận, hủy | Xem chi tiết, tìm kiếm, thống kê |
-| Trọng tâm | Quy tắc, bất biến, giao dịch | Bộ lọc, sắp xếp, phân trang, hình dạng dữ liệu |
-| Đầu ra thường gặp | Kết quả xử lý, mã tài nguyên, trạng thái thành công | DTO hoặc read model phục vụ client |
-| Rủi ro chính | Ghi sai trạng thái, vi phạm quy tắc, mất cập nhật | Dữ liệu thiếu, truy vấn chậm, kết quả cũ |
+| Purpose | Change state | Return information |
+| Examples | Place order, confirm, cancel | View details, search, analytics |
+| Focus | Rules, invariants, transactions | Filtering, sorting, pagination, data shape |
+| Typical output | Processing outcome, resource ID, completion status | DTO or read model serving the client |
+| Primary risks | Writing invalid state, violating rules, lost updates | Missing data, slow queries, stale results |
 
-Quy tắc quan trọng là query chỉ đọc. Nếu một thao tác vừa trả dữ liệu vừa thay đổi trạng thái, cần xem lại ý nghĩa của nó và tách phần thay đổi thành command nếu phù hợp. Chẳng hạn, “đánh dấu thông báo đã đọc” là command vì nó cập nhật trạng thái; “liệt kê thông báo chưa đọc” là query.
+An important rule is that queries are read-only. If an operation both returns data and modifies state, revisit its semantics and split the state change into a command if appropriate. For instance, "mark notification as read" is a command because it updates state; "list unread notifications" is a query.
 
-## 2. CQRS không nhất thiết có hai cơ sở dữ liệu
+## 2. CQRS Does Not Require Two Databases
 
-CQRS có thể được áp dụng ở nhiều mức:
+CQRS can be applied at several levels:
 
-- **Tách ở mức use case:** có command handler và query handler riêng, nhưng vẫn dùng chung cơ sở dữ liệu và có thể dùng chung một số mô hình.
-- **Tách mô hình đọc và ghi:** luồng ghi làm việc với mô hình miền để bảo vệ quy tắc; luồng đọc dùng projection hoặc read model được thiết kế theo màn hình, báo cáo hay nhu cầu truy vấn.
-- **Tách cả kho dữ liệu:** luồng ghi và luồng đọc có thể dùng các kho lưu trữ khác nhau, thường khi tải, cấu trúc hoặc yêu cầu mở rộng thực sự đòi hỏi.
+- **Separation at the use case level:** separate command handlers and query handlers, while still sharing the same database and possibly sharing some models.
+- **Separation of read and write models:** the write flow works with the domain model to protect rules; the read flow uses projections or read models tailored to screens, reports, or query needs.
+- **Separation of data stores:** the write flow and read flow may use different storage engines, typically when load, structure, or scaling requirements truly demand it.
 
-CQRS không đồng nghĩa với microservices, event sourcing hoặc bắt buộc có hai database. Có thể bắt đầu bằng hai nhóm ca sử dụng trong cùng một ứng dụng Spring Boot, cùng một database quan hệ. Cách làm này đã tạo ra ranh giới trách nhiệm rõ hơn mà không phải trả chi phí vận hành của một hệ thống phân tán.
+CQRS is not synonymous with microservices, event sourcing, or requiring two databases. You can start with two groups of use cases inside the same Spring Boot application against the same relational database. That already establishes clearer responsibility boundaries without paying the operational cost of a distributed system.
 
 ~~~mermaid
 flowchart TB
     Client[Client / Presentation]
-    subgraph Application[Tầng ứng dụng]
+    subgraph Application[Application layer]
       C[Command handler]
       Q[Query handler]
     end
-    subgraph Data[Hạ tầng dữ liệu]
+    subgraph Data[Data infrastructure]
       W[(Write model / database)]
       R[(Read model / projection)]
     end
     Client -->|Command| C
     Client -->|Query| Q
-    C -->|Kiểm tra quy tắc và ghi| W
-    Q -->|Truy vấn và tổng hợp| R
+    C -->|Validate rules and write| W
+    Q -->|Query and aggregate| R
 ~~~
 
-Sơ đồ thể hiện cách phân tách khái niệm. Trong triển khai đơn giản, Write model và Read model có thể cùng nằm trong một database; chúng không nhất thiết là hai máy chủ hay hai cụm dữ liệu riêng biệt.
+The diagram illustrates the conceptual separation. In a simple deployment, the Write model and Read model can reside in the same database; they do not have to be two separate servers or data clusters.
 
-## 3. Khi nào nên cân nhắc tách?
+## 3. When Should You Consider Separating?
 
-Một số dấu hiệu thực tế cho thấy việc tách có thể đem lại lợi ích:
+Several practical signals indicate that separation can bring benefits:
 
-- Một màn hình cần dữ liệu tổng hợp từ nhiều bảng hoặc nhiều miền, trong khi luồng ghi cần mô hình giàu hành vi để bảo vệ quy tắc.
-- Truy vấn đọc có nhiều bộ lọc, sắp xếp, phân trang hoặc phép tổng hợp, khiến service ghi trở nên khó đọc và khó bảo trì.
-- Tải đọc cao hơn nhiều so với tải ghi và cần tối ưu hoặc mở rộng hai phía theo cách khác nhau.
-- Nhiều client cần các hình dạng dữ liệu khác nhau, nhưng không nên làm mô hình nghiệp vụ phụ thuộc vào từng màn hình.
-- Báo cáo hoặc tìm kiếm cần một cấu trúc dữ liệu chuyên biệt mà không phù hợp để biểu diễn bằng entity ghi.
+- A screen needs aggregated data from multiple tables or domains, while the write flow needs a behavior-rich model to protect rules.
+- Read queries involve complex filtering, sorting, pagination, or aggregations, making the write service hard to read and maintain.
+- Read load is much higher than write load and both sides need to be optimized or scaled differently.
+- Multiple clients require different data shapes, yet the business model should not depend on individual screens.
+- Reports or search require a specialized data structure unsuitable for representation by write entities.
 
-Ví dụ, hệ thống bán hàng có thể cần màn hình tổng quan đơn hàng hiển thị mã đơn, tên khách, số dòng hàng, tổng tiền và trạng thái. Dữ liệu này có thể được tổng hợp bằng một truy vấn projection. Trong khi đó, luồng đặt hàng cần kiểm tra sản phẩm còn được bán, số lượng hợp lệ, giá tại thời điểm đặt và các quy tắc liên quan. Hai nhu cầu có hình dạng và mục tiêu khác nhau.
+For example, a sales system may need an order overview screen displaying order ID, customer name, line count, total amount, and status. This data can be aggregated via a projection query. Meanwhile, the order placement flow must check whether products are sellable, quantities are valid, price at order time, and related rules. The two needs have different shapes and goals.
 
-Không nên tách chỉ vì dự án có nhiều bảng, vì một service có cả phương thức đọc và ghi, hoặc vì CQRS là một mẫu kiến trúc phổ biến. Nếu truy vấn đơn giản và cùng một mô hình đáp ứng tốt cả hai phía, việc tách thêm handler, DTO và adapter có thể chỉ làm tăng mã khung.
+Do not split simply because the project has many tables, because a service has both read and write methods, or because CQRS is a popular architectural pattern. If queries are simple and the same model serves both sides well, adding separate handlers, DTOs, and adapters may just increase boilerplate.
 
-## 4. Ví dụ Java/Spring: tách use case đọc và ghi, dùng chung database
+## 4. Java/Spring Example: Separating Read and Write Use Cases, Sharing One Database
 
-Giả sử ứng dụng quản lý đơn hàng. Luồng ghi đặt hàng cần thực thi nghiệp vụ và lưu một Order. Luồng đọc lấy bản tóm tắt đơn hàng theo định dạng mà màn hình cần.
+Suppose an application manages orders. The write flow places an order, enforcing business rules and saving an Order. The read flow retrieves an order summary in the format required by the screen.
 
-### Luồng ghi: command xử lý quy tắc nghiệp vụ
+### Write Flow: Command Handling Business Rules
 
-Command mô tả ý định của người gọi:
+The command describes the caller's intent:
 
 ~~~java
 public record PlaceOrderCommand(
@@ -81,7 +81,7 @@ public record PlaceOrderCommand(
 ) {}
 ~~~
 
-Use case ghi điều phối nghiệp vụ thông qua mô hình miền và repository:
+The write use case orchestrates business logic through the domain model and repositories:
 
 ~~~java
 public interface PlaceOrderUseCase {
@@ -122,11 +122,11 @@ public class PlaceOrderService implements PlaceOrderUseCase {
 }
 ~~~
 
-Đây là ví dụ minh họa; Order.place chịu trách nhiệm áp dụng các quy tắc miền thích hợp, còn repository lưu aggregate theo thiết kế của ứng dụng. Giao dịch bao quanh thao tác ghi để các thay đổi liên quan được commit hoặc rollback cùng nhau. Command handler không cần biết JSON, HTTP status hay cấu trúc trang web.
+This is an illustrative example; Order.place is responsible for applying the appropriate domain rules, while the repository persists the aggregate per the application's design. A transaction wraps the write operation so related changes commit or roll back together. The command handler does not need to know JSON, HTTP statuses, or web page layouts.
 
-### Luồng đọc: query trả về read model
+### Read Flow: Query Returning a Read Model
 
-Màn hình có thể cần một cấu trúc gọn hơn entity miền:
+A screen may need a leaner structure than a domain entity:
 
 ~~~java
 public record OrderSummary(
@@ -142,7 +142,7 @@ public interface GetOrderSummaryUseCase {
 }
 ~~~
 
-Query handler sử dụng một repository đọc chuyên biệt:
+The query handler uses a dedicated read repository:
 
 ~~~java
 public interface OrderReadRepository {
@@ -166,7 +166,7 @@ public class GetOrderSummaryService
 }
 ~~~
 
-Adapter đọc có thể dùng Spring Data JPA projection, JPQL, JDBC hoặc công cụ truy vấn phù hợp. Ví dụ, với Spring Data JPA, projection chỉ lấy các trường cần cho màn hình:
+The read adapter can use a Spring Data JPA projection, JPQL, JDBC, or an appropriate query tool. For example, with Spring Data JPA, a projection fetches only the fields needed for the screen:
 
 ~~~java
 public interface OrderSummaryProjection {
@@ -195,13 +195,13 @@ public interface SpringDataOrderReadRepository
 }
 ~~~
 
-Một adapter thuộc Infrastructure có thể chuyển projection thành OrderSummary theo hợp đồng mà Application cần. Ở đây, luồng đọc không cần tải toàn bộ aggregate rồi duyệt từng dòng hàng chỉ để tạo một màn hình tóm tắt. Truy vấn lấy đúng dữ liệu cần thiết và tránh đưa chi tiết JPA ra ngoài adapter.
+An Infrastructure adapter can convert the projection into OrderSummary per the contract Application requires. Here, the read flow does not need to load the entire aggregate and iterate over every order line just to produce a summary screen. The query fetches only the necessary data and keeps JPA details from leaking outside the adapter.
 
-Các lớp trong ví dụ là những hợp đồng và thành phần minh họa; dự án thực tế cần định nghĩa entity, quan hệ và mapping theo schema của mình. Annotation @Transactional(readOnly = true) thể hiện ý định giao dịch chỉ đọc và có thể giúp framework hoặc database tối ưu trong một số cấu hình; nó không thay thế việc bảo đảm query không thực hiện thao tác ghi.
+The classes in the example are illustrative contracts and components; a real project needs to define entities, relationships, and mappings according to its own schema. The @Transactional(readOnly = true) annotation expresses read-only transaction intent and may help the framework or database optimize in some configurations; it does not replace ensuring the query performs no writes.
 
-### Presentation gọi hai ca sử dụng riêng
+### Presentation Calls Two Separate Use Cases
 
-Controller có thể gọi use case ghi để đặt hàng và use case đọc để lấy chi tiết:
+The controller can call the write use case to place an order and the read use case to fetch details:
 
 ~~~java
 @RestController
@@ -243,77 +243,76 @@ public class OrderController {
 }
 ~~~
 
-Presentation chỉ chuyển request thành command hoặc query, gọi use case và ánh xạ kết quả. Application vẫn điều phối công việc; Domain bảo vệ quy tắc; Infrastructure cung cấp cách đọc và ghi cụ thể. Đây là cách tách có thể triển khai ngay trong một ứng dụng phân tầng đơn khối.
+Presentation simply converts requests into commands or queries, invokes the use case, and maps the result. Application still orchestrates the work; Domain protects rules; Infrastructure provides concrete reads and writes. This is a separation that can be implemented directly inside a monolithic layered application.
 
-## 5. Mô hình đọc chuyên biệt và tính nhất quán dữ liệu
+## 5. Specialized Read Models and Data Consistency
 
-Khi query cần cấu trúc khác với mô hình ghi, có thể tạo read model. Ví dụ, một màn hình tổng quan cần tổng tiền theo ngày và số lượng đơn theo trạng thái. Thay vì bắt domain aggregate phục vụ trực tiếp các phép tổng hợp, query adapter có thể chạy SQL tổng hợp hoặc đọc từ một bảng projection.
+When a query needs a different structure from the write model, a read model can be created. For instance, an overview dashboard needs daily totals and order counts by status. Rather than forcing domain aggregates to serve aggregations directly, the query adapter can run aggregate SQL or read from a projection table.
 
-Có hai cách cập nhật read model thường gặp:
+There are two common ways to update a read model:
 
-| Cách cập nhật | Đặc điểm | Đánh đổi |
+| Update Approach | Characteristics | Trade-offs |
 |---|---|---|
-| Đọc trực tiếp hoặc truy vấn projection trên cùng database | Dữ liệu phản ánh trạng thái đã commit của database tại thời điểm truy vấn | Truy vấn phức tạp có thể ảnh hưởng tải database; cần thiết kế index và câu truy vấn |
-| Cập nhật read model bất đồng bộ từ sự kiện | Có thể tối ưu kho đọc riêng và tách tải đọc khỏi kho ghi | Read model có độ trễ; cần xử lý sự kiện lặp, sai thứ tự, lỗi và xây dựng lại projection |
+| Direct read or projection query on the same database | Data reflects the committed state of the database at query time | Complex queries can impact database load; indexes and queries must be designed carefully |
+| Asynchronous read model updates from events | Allows optimizing a separate read store and isolating read load from the write store | Read model has lag; requires handling duplicate, out-of-order, and failed events and rebuilding projections |
 
-Nếu cả thao tác ghi và cập nhật projection đều nằm trong cùng database và cùng transaction, có thể giữ tính nhất quán mạnh cho lần đọc tiếp theo sau khi transaction commit. Tuy nhiên, nếu projection được cập nhật bất đồng bộ qua message broker hoặc một database khác, client có thể chưa nhìn thấy thay đổi ngay sau khi command thành công. Đây là **eventual consistency** (nhất quán cuối cùng).
+If both the write operation and the projection update happen in the same database and same transaction, strong consistency can be maintained for subsequent reads once the transaction commits. However, if the projection is updated asynchronously via a message broker or another database, clients may not immediately see changes after a command succeeds. This is **eventual consistency**.
 
-Ví dụ, người dùng vừa đặt hàng thành công rồi lập tức mở trang danh sách đơn. Nếu trang đọc từ projection bất đồng bộ, đơn hàng mới có thể chưa xuất hiện trong một khoảng ngắn. Giao diện và API cần có hành vi phù hợp: có thể trả mã đơn hàng ngay sau khi ghi, cho phép truy vấn trạng thái xử lý, hoặc thông báo rằng danh sách đang được cập nhật. Không nên giả định hai kho dữ liệu đã đồng bộ tức thời.
+For example, a user successfully places an order and immediately opens the order list page. If the page reads from an asynchronous projection, the new order might not appear briefly. The UI and API need appropriate behavior: returning the order ID immediately after writing, allowing processing status queries, or indicating that the list is updating. Never assume two data stores synchronize instantaneously.
 
-Khi dùng sự kiện để cập nhật read model, cần tính đến khả năng gửi lại. Một consumer có thể nhận cùng sự kiện nhiều lần, vì vậy thao tác cập nhật projection nên idempotent (có thể thực hiện lặp mà không làm sai kết quả). Nếu ứng dụng phải bảo đảm sự kiện không bị mất giữa lúc commit database và gửi message, có thể cân nhắc Transactional Outbox: ghi thay đổi nghiệp vụ và bản ghi sự kiện trong cùng transaction, sau đó tiến trình riêng chuyển sự kiện ra broker. Đây là giải pháp cho bài toán phân phối sự kiện, không phải thành phần bắt buộc của mọi triển khai CQRS.
+When using events to update a read model, redelivery must be accounted for. A consumer may receive the same event multiple times, so projection updates should be idempotent (safe to repeat without corrupting results). If the application must guarantee events are not lost between database commit and message publishing, Transactional Outbox can be considered: write business changes and an event record in the same transaction, then let a separate process forward events to the broker. That is a solution for event distribution, not a mandatory component of every CQRS implementation.
 
-## 6. Các nguyên tắc cần giữ khi tách hai luồng
+## 6. Principles to Uphold When Separating the Two Flows
 
-**Command phải bảo vệ quy tắc nghiệp vụ.** Không cho phép luồng ghi bỏ qua Domain chỉ vì query model đã có sẵn dữ liệu. Ví dụ, số lượng tồn kho hiển thị trên màn hình có thể đã cũ; khi đặt hàng, hệ thống vẫn phải kiểm tra và cập nhật tồn kho bằng cơ chế an toàn trong luồng ghi.
+**Commands must protect business rules.** Do not allow the write flow to bypass the Domain simply because a query model already has data available. For example, inventory quantities displayed on screen may be stale; when placing an order, the system must still check and update inventory using safe mechanisms in the write flow.
 
-**Query không được tạo tác dụng phụ nghiệp vụ.** Một query có thể ghi log truy cập hoặc cập nhật metric vận hành, nhưng không nên thay đổi trạng thái đơn hàng, trừ khi thao tác được xác định rõ là command riêng.
+**Queries must not produce business side effects.** A query may write access logs or update operational metrics, but it should not change order status unless the operation is explicitly defined as a separate command.
 
-**Read model không phải nguồn chân lý cho mọi quyết định ghi.** Projection có thể thiếu trường hoặc cập nhật chậm. Quyết định nghiệp vụ quan trọng cần dựa trên nguồn dữ liệu và giao dịch có thẩm quyền của luồng ghi.
+**Read models are not the source of truth for every write decision.** Projections may omit fields or lag behind updates. Critical business decisions must rely on the authoritative data source and transactions of the write flow.
 
-**Hợp đồng đọc nên phục vụ nhu cầu thực.** Một màn hình có thể cần OrderSummary, một báo cáo cần DailySalesReport. Không nhất thiết ép mọi query trả về cùng một entity hoặc tạo một DTO khổng lồ cho tất cả client.
+**Read contracts should serve real needs.** One screen may need OrderSummary, while a report needs DailySalesReport. Do not force every query to return the same entity or create one giant DTO for all clients.
 
-**Giữ ranh giới tầng rõ ràng.** Application định nghĩa use case và hợp đồng mà nó cần. Infrastructure triển khai repository hoặc adapter đọc/ghi. Presentation không truy cập trực tiếp database và không tự ghép dữ liệu từ nhiều repository để thay thế một query use case.
+**Keep layer boundaries clear.** Application defines use cases and the contracts it needs. Infrastructure implements read/write repositories or adapters. Presentation does not access the database directly and does not stitch data from multiple repositories itself to replace a query use case.
 
-**Không phân tán hệ thống sớm.** Có thể tách interface, handler và projection trong cùng một module trước. Chỉ cân nhắc database đọc riêng, broker hoặc dịch vụ độc lập khi số liệu tải, yêu cầu sẵn sàng hay nhu cầu sở hữu cho thấy lợi ích rõ ràng.
+**Do not distribute the system prematurely.** Interfaces, handlers, and projections can be separated within the same module first. Consider a separate read database, broker, or independent service only when load metrics, availability requirements, or ownership needs show clear benefits.
 
-## 7. Kiểm thử riêng luồng ghi và luồng đọc
+## 7. Testing Write and Read Flows Separately
 
-Vì hai luồng có mục tiêu khác nhau, chiến lược kiểm thử cũng nên khác nhau.
+Because the two flows have different goals, testing strategies should differ as well.
 
-- **Command/application unit test:** xác minh handler gọi đúng repository, áp dụng các bước nghiệp vụ cần thiết, trả kết quả phù hợp và xử lý lỗi khi dữ liệu không hợp lệ hoặc tài nguyên không tồn tại.
-- **Domain unit test:** kiểm tra bất biến, chuyển trạng thái và các quy tắc quan trọng của aggregate mà không cần database.
-- **Query test:** xác minh bộ lọc, sắp xếp, phân trang, phép tổng hợp và hình dạng read model.
-- **Repository integration test:** chạy adapter với database tương thích để phát hiện lỗi SQL/JPQL, mapping, index hoặc hành vi transaction.
-- **Projection/consumer test:** nếu cập nhật bất đồng bộ, xác minh sự kiện được áp dụng đúng, xử lý lặp an toàn và projection có thể phục hồi hoặc xây dựng lại.
+- **Command/application unit tests:** verify the handler calls the right repositories, applies needed business steps, returns appropriate outcomes, and handles invalid data or missing resources.
+- **Domain unit tests:** verify invariants, state transitions, and core aggregate rules without a database.
+- **Query tests:** verify filters, sorting, pagination, aggregations, and read model shape.
+- **Repository integration tests:** run adapters against a compatible database to catch SQL/JPQL errors, mappings, indexes, or transaction behavior.
+- **Projection/consumer tests:** when updating asynchronously, verify events are applied accurately, duplicates are handled safely, and projections can recover or be rebuilt.
 
-Ví dụ, command test cần chứng minh đặt hàng với số lượng không hợp lệ không lưu đơn hàng. Query test cần chứng minh findSummaryById trả đúng các trường mà API công bố. Một test end-to-end có thể xác minh toàn bộ đường đi, nhưng không thay thế các kiểm thử tập trung vào quy tắc và truy vấn.
+For example, a command test must prove placing an order with an invalid quantity does not save an order. A query test must prove findSummaryById returns the exact fields advertised by the API. An end-to-end test can verify the whole path, but it does not replace focused tests for rules and queries.
 
-## 8. Những chi phí và lỗi thiết kế thường gặp
+## 8. Common Costs and Design Mistakes
 
-Tách đọc và ghi tạo ra thêm các hợp đồng, handler, DTO, repository và đôi khi thêm cơ chế đồng bộ. Nếu tách cả database, nhóm còn phải vận hành backup, giám sát, triển khai schema, phục hồi dữ liệu và xử lý độ trễ đồng bộ cho kho đọc.
+Separating reads and writes introduces more contracts, handlers, DTOs, repositories, and sometimes synchronization mechanisms. If databases are separated as well, the team must also operate backups, monitoring, schema migrations, data recovery, and synchronization lag handling for the read store.
 
-Một số lỗi thường gặp:
+Some common mistakes:
 
-- Tạo command handler và query handler riêng nhưng cả hai chỉ chuyển tiếp qua nhiều lớp không mang thêm trách nhiệm.
-- Dùng read model đã cũ để quyết định ghi, dẫn đến vi phạm bất biến khi dữ liệu thay đổi đồng thời.
-- Cho rằng transaction trên database ghi tự động bao phủ message broker hoặc database đọc khác.
-- Không xử lý sự kiện lặp, sai thứ tự hoặc lỗi khi consumer cập nhật projection.
-- Tạo một read model mới cho mọi màn hình dù truy vấn trực tiếp vẫn đủ nhanh và đơn giản.
-- Đưa logic nghiệp vụ vào query vì query đang có sẵn các dữ liệu cần thiết.
+- Creating separate command handlers and query handlers where both merely forward through multiple layers without adding responsibility.
+- Using a stale read model to make write decisions, leading to invariant violations under concurrent modifications.
+- Assuming a transaction on the write database automatically covers a message broker or a separate read database.
+- Failing to handle duplicate, out-of-order, or failing events when consumers update projections.
+- Creating a new read model for every screen even when direct queries are already fast and simple enough.
+- Putting business logic into queries because the query already has the required data on hand.
 
-Khi phát hiện những vấn đề này, cần xem lại mức độ tách. CQRS tốt phải làm rõ trách nhiệm hoặc giải quyết một nhu cầu có thể quan sát được; nếu chỉ tăng số lớp và số hệ thống cần vận hành, lợi ích của nó chưa được chứng minh.
+When these issues appear, revisit the level of separation. Good CQRS must clarify responsibilities or solve an observable need; if it only increases class count and operational surface area, its benefit has not been proven.
 
-## 9. Cách lựa chọn mức độ tách phù hợp
+## 9. How to Choose the Right Degree of Separation
 
-Có thể dùng các bước sau để quyết định:
+You can use these steps to decide:
 
-1. Bắt đầu bằng cách phân biệt phương thức thay đổi trạng thái với phương thức truy vấn trong Application service.
-2. Khi hai luồng có nhu cầu thay đổi khác nhau, tách command use case và query use case thành các hợp đồng riêng.
-3. Nếu mô hình ghi không phù hợp với nhu cầu hiển thị hoặc báo cáo, tạo projection/read model riêng, trước tiên có thể vẫn nằm trong cùng database.
-4. Chỉ tách kho dữ liệu hoặc cập nhật bất đồng bộ khi có lý do rõ ràng về tải, cấu trúc dữ liệu, khả năng mở rộng hoặc yêu cầu vận hành.
-5. Đo độ trễ đọc, thời gian truy vấn, tải database và tỷ lệ lỗi để kiểm chứng lợi ích sau khi thay đổi.
+1. Start by distinguishing state-changing methods from query methods in the Application service.
+2. When the two flows have different rates or reasons for change, separate command use cases and query use cases into distinct contracts.
+3. If the write model does not fit display or reporting needs, create dedicated projections/read models, initially still within the same database.
+4. Separate data stores or introduce asynchronous updates only when there is a clear reason in load, data structure, scalability, or operational requirements.
+5. Measure read latency, query execution time, database load, and error rates to validate benefits after making changes.
 
-Không có quy tắc rằng mọi ứng dụng phân tầng đều phải dùng CQRS. Một ứng dụng nhỏ có thể dùng chung mô hình và database, với các phương thức đọc/ghi rõ ràng trong Application. Một hệ thống lớn hơn có thể cần read model chuyên biệt hoặc kho đọc độc lập. Mức độ tách nên tương xứng với độ phức tạp thực tế.
+There is no rule that every layered application must use CQRS. A small application can share a model and database with clear read/write methods in Application. A larger system may need specialized read models or independent read stores. The degree of separation should match actual complexity.
 
-Tách luồng đọc và ghi có ý nghĩa khi mỗi luồng cần cách tổ chức khác nhau để phục vụ tốt mục tiêu của nó: luồng ghi bảo vệ quy tắc và tính nhất quán của trạng thái, còn luồng đọc trả dữ liệu hiệu quả theo nhu cầu truy vấn. Tầng ứng dụng là nơi thể hiện hai loại ca sử dụng này; các tầng Domain và Infrastructure tiếp tục đảm nhiệm quy tắc nghiệp vụ và chi tiết kỹ thuật tương ứng.
-
+Separating read and write flows makes sense when each flow needs a different organization to serve its goal well: the write flow protects rules and state consistency, while the read flow returns data efficiently per query needs. The application layer is where both kinds of use cases are expressed; the Domain and Infrastructure layers continue handling business rules and technical details respectively.

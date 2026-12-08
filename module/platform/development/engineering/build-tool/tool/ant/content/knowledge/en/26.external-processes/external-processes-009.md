@@ -1,29 +1,29 @@
-# Viết script với script, scriptdef và bổ sung engine JSR-223 cho JDK cần dùng
+# Writing Scripts with script, scriptdef, and Adding JSR-223 Engines for the Target JDK
 
-## Mục tiêu
+## Objectives
 
-Apache Ant có thể chạy một đoạn mã trong buildfile hoặc định nghĩa một task mới bằng một ngôn ngữ script. Hai task liên quan là:
+Apache Ant can run a piece of code inside a buildfile or define a new task using a scripting language. The two related tasks are:
 
-- **script** thực thi một đoạn script ngay tại vị trí khai báo. Có thể viết nội dung trực tiếp trong XML hoặc đặt trong tệp riêng.
-- **scriptdef** định nghĩa một task Ant mới bằng script. Sau khi khai báo, task đó có thể được gọi như các task Ant khác và nhận attribute hoặc nested element do người viết định nghĩa.
+- **script** executes a script snippet right at its declaration site. Its content can be written directly in XML or placed in a separate file.
+- **scriptdef** defines a new Ant task using a script. Once declared, that task can be invoked like other Ant tasks and accept attributes or nested elements defined by the author.
 
-Cả hai task có thể sử dụng ngôn ngữ được hỗ trợ bởi Apache BSF hoặc JSR-223. JSR-223 cung cấp API để Java tìm và chạy script engine; nó không tự cung cấp engine cho mọi ngôn ngữ. Vì vậy, ngoài JDK và Ant, build cần có engine tương ứng và các thư viện phụ thuộc của engine đó.
+Both tasks can use languages supported by Apache BSF or JSR-223. JSR-223 provides the API for Java to discover and execute script engines; it does not supply engines for every language by itself. Therefore, besides the JDK and Ant, the build needs the corresponding engine and that engine's runtime dependencies.
 
-Điều này đặc biệt quan trọng với JavaScript. Nashorn từng được tích hợp trong JDK, nhưng đã bị loại bỏ từ JDK 15. Một buildfile dùng JavaScript qua JSR-223 trên JDK 15 trở lên phải bổ sung engine bên ngoài, chẳng hạn GraalJS, và các thư viện cần thiết theo phiên bản engine được chọn.
+This is especially important for JavaScript. Nashorn used to be bundled with the JDK, but was removed starting in JDK 15. A buildfile using JavaScript via JSR-223 on JDK 15 or later must add an external engine, such as GraalJS, along with the required libraries for the chosen engine version.
 
-## 1. Khi nào nên dùng script hoặc scriptdef?
+## 1. When Should You Use script or scriptdef?
 
-### 1.1. Dùng script cho một đoạn xử lý ngắn
+### 1.1. Using script for a Short Processing Block
 
-Task script phù hợp khi cần thực hiện một đoạn logic nhỏ trong một target, ví dụ:
+The `script` task fits when you need to execute a small piece of logic inside a target, for example:
 
-- Đọc property và tạo thông báo có điều kiện.
-- Duyệt kết quả của một resource collection.
-- Gọi một API Java mà các task Ant có sẵn không thể biểu đạt trực tiếp.
-- Tạo một task Ant khác theo dữ liệu đã tính toán.
-- Kết nối một số bước xử lý mà nếu viết bằng XML sẽ trở nên quá dài.
+- Reading properties and producing conditional messages.
+- Iterating over the results of a resource collection.
+- Calling a Java API that built-in Ant tasks cannot express directly.
+- Creating another Ant task based on computed data.
+- Connecting several processing steps that would become overly verbose in XML.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <project name="script-example" default="show" basedir=".">
@@ -40,13 +40,13 @@ Ví dụ:
 </project>
 ~~~
 
-Đoạn script lấy giá trị từ Ant Project rồi ghi log qua task instance. Biến project là tham chiếu đến project đang chạy; self là tham chiếu đến chính task script.
+The script retrieves values from the Ant `Project` and logs through the task instance. The `project` variable references the running project; `self` references the `script` task itself.
 
-### 1.2. Dùng scriptdef khi logic cần tái sử dụng
+### 1.2. Using scriptdef When Logic Needs Reuse
 
-Nếu cùng một đoạn logic được gọi ở nhiều target hoặc nhiều buildfile, có thể đóng gói nó thành task tùy chỉnh bằng scriptdef.
+If the same logic is called across multiple targets or buildfiles, you can package it as a custom task using `scriptdef`.
 
-Ví dụ, thay vì lặp lại đoạn kiểm tra tệp ở nhiều nơi, định nghĩa task require-file:
+For example, instead of repeating file-check logic in several places, define a `require-file` task:
 
 ~~~xml
 <scriptdef name="require-file"
@@ -74,30 +74,30 @@ Ví dụ, thay vì lặp lại đoạn kiểm tra tệp ở nhiều nơi, địn
 </target>
 ~~~
 
-Sau khi định nghĩa, require-file được sử dụng như một task Ant thông thường. Task có thể được gọi nhiều lần với các giá trị path khác nhau.
+Once defined, `require-file` is used like a normal Ant task. The task can be called multiple times with different `path` values.
 
-### 1.3. So sánh hai task
+### 1.3. Comparing the Two Tasks
 
-| Tiêu chí | script | scriptdef |
+| Criterion | script | scriptdef |
 |---|---|---|
-| Mục đích | Chạy một đoạn mã tại chỗ | Định nghĩa task Ant mới |
-| Cách gọi | Đặt trực tiếp trong target | Khai báo một lần rồi gọi theo tên task |
-| Tham số | Đọc property, reference hoặc bean được cấp | Khai báo attribute và nested element riêng |
-| Tái sử dụng | Thường phải lặp hoặc tách script ra file | Có thể gọi lại task nhiều lần |
-| Phù hợp | Xử lý ngắn, riêng cho một target | Logic lặp lại trong build |
-| Khả năng mở rộng | Có thể truy cập Ant Project API | Có thể đóng gói giao diện task riêng |
+| Purpose | Run a code snippet inline | Define a new Ant task |
+| How invoked | Placed directly inside a target | Declared once, then invoked by task name |
+| Parameters | Reads properties, references, or exposed beans | Declares its own attributes and nested elements |
+| Reusability | Usually requires duplication or extracting script to a file | Can be invoked repeatedly as a task |
+| Best suited for | Short logic specific to one target | Repeated logic across the build |
+| Extensibility | Can access the Ant Project API | Can encapsulate a custom task interface |
 
-Không nên dùng script chỉ để thay thế những task Ant tiêu chuẩn đã có như copy, javac, jar hoặc condition. Task có sẵn thường dễ đọc, dễ chẩn đoán và ít phụ thuộc engine hơn.
+Do not use `script` merely to replace standard built-in Ant tasks such as `copy`, `javac`, `jar`, or `condition`. Built-in tasks are generally easier to read, easier to diagnose, and have fewer engine dependencies.
 
-Nếu logic scriptdef trở nên phức tạp, có nhiều trạng thái, cần kiểm thử đơn vị hoặc được nhiều dự án dùng chung, hãy cân nhắc viết custom task bằng Java. Scriptdef rất hữu ích để đóng gói logic nhỏ hoặc thử nghiệm, nhưng không phải lúc nào cũng là lựa chọn lâu dài cho một thành phần lớn.
+If `scriptdef` logic becomes complex, stateful, needs unit testing, or is shared across many projects, consider writing a custom Java task instead. `scriptdef` is great for encapsulating small logic or prototyping, but is not always the best long-term choice for a large component.
 
-## 2. Cách Ant chạy script
+## 2. How Ant Runs Scripts
 
-### 2.1. Thuộc tính language
+### 2.1. The language Attribute
 
-Cả script và scriptdef đều cần thuộc tính language. Giá trị phải là tên ngôn ngữ mà scripting manager và engine tương ứng nhận diện.
+Both `script` and `scriptdef` require the `language` attribute. Its value must be a language name recognized by the scripting manager and corresponding engine.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <script language="groovy" manager="javax">
@@ -105,23 +105,23 @@ Ví dụ:
 </script>
 ~~~
 
-Tên ngôn ngữ không nhất thiết là phần mở rộng của tệp script. Nó thường được ánh xạ đến một hoặc nhiều tên do ScriptEngineFactory công bố. Ví dụ, engine JavaScript có thể đăng ký các alias như javascript, JavaScript hoặc js.
+The language name is not necessarily the script file extension. It is usually mapped to one or more names advertised by `ScriptEngineFactory`. For instance, a JavaScript engine may register aliases such as `javascript`, `JavaScript`, or `js`.
 
-Nếu engine không đăng ký alias mà buildfile sử dụng, Ant sẽ không tìm được engine dù JAR đã có trên máy. Hãy kiểm tra tên được engine công bố thay vì đoán dựa vào tên file.
+If the engine does not register the alias used by the buildfile, Ant will fail to locate the engine even if the JAR is on the machine. Verify the names advertised by the engine rather than guessing from filenames.
 
-### 2.2. Thuộc tính manager
+### 2.2. The manager Attribute
 
-Từ Ant 1.7, hai task hỗ trợ thuộc tính manager để chọn cơ chế thực thi:
+Since Ant 1.7, both tasks support the `manager` attribute to select the execution mechanism:
 
-| Giá trị | Cách hoạt động |
+| Value | Behavior |
 |---|---|
-| auto | Thử BSF trước; nếu không có engine BSF phù hợp thì dùng JSR-223 |
-| bsf | Dùng Apache BSF scripting manager |
-| javax | Dùng JSR-223 scripting manager qua API javax.script |
+| auto | Tries BSF first; if no suitable BSF engine exists, uses JSR-223 |
+| bsf | Uses the Apache BSF scripting manager |
+| javax | Uses the JSR-223 scripting manager via the `javax.script` API |
 
-Mặc định là auto. Nếu dự án đã chọn engine JSR-223 cụ thể, đặt manager="javax" giúp cấu hình rõ ràng và tránh việc môi trường có thêm BSF engine làm thay đổi cách chọn.
+The default is `auto`. If the project has selected a specific JSR-223 engine, setting `manager="javax"` makes the configuration explicit and avoids an extra BSF engine in the environment changing the selection.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <script language="groovy" manager="javax">
@@ -129,7 +129,7 @@ Ví dụ:
 </script>
 ~~~
 
-Nếu dùng BSF:
+If using BSF:
 
 ~~~xml
 <script language="jython" manager="bsf">
@@ -137,23 +137,23 @@ Nếu dùng BSF:
 </script>
 ~~~
 
-Không phải mọi ngôn ngữ đều có engine cho cả hai manager. Hãy kiểm tra tài liệu của engine và phiên bản Ant đang dùng.
+Not every language has an engine for both managers. Check the documentation of both the engine and your Ant version.
 
-### 2.3. API JSR-223 và engine là hai thành phần khác nhau
+### 2.3. The JSR-223 API and the Engine Are Two Separate Components
 
-JDK cung cấp Java Scripting API trong package javax.script. API này có các lớp như:
+The JDK provides the Java Scripting API in the `javax.script` package. This API includes classes such as:
 
-- ScriptEngineManager: tìm engine và tạo engine theo tên.
-- ScriptEngineFactory: mô tả một engine, tên ngôn ngữ và các alias.
-- ScriptEngine: đánh giá một đoạn script.
-- Compilable: hỗ trợ biên dịch trước script nếu engine triển khai interface này.
-- Invocable: cho phép gọi function hoặc method trong script nếu engine hỗ trợ.
+- `ScriptEngineManager`: finds engines and creates an engine by name.
+- `ScriptEngineFactory`: describes an engine, its language name, and aliases.
+- `ScriptEngine`: evaluates a script snippet.
+- `Compilable`: supports precompiling scripts if the engine implements this interface.
+- `Invocable`: allows invoking functions or methods in the script if supported by the engine.
 
-Nhưng API không đồng nghĩa với việc JDK có sẵn engine cho JavaScript, Groovy hoặc Python.
+However, having the API does not mean the JDK includes built-in engines for JavaScript, Groovy, or Python.
 
-Một engine JSR-223 là phần triển khai riêng. Khi engine được cài, ScriptEngineManager có thể phát hiện nó qua cơ chế service provider của Java, thường thông qua metadata trong JAR tại META-INF/services/javax.script.ScriptEngineFactory.
+A JSR-223 engine is a separate implementation. Once the engine is installed, `ScriptEngineManager` discovers it via Java's service provider mechanism, typically through metadata inside the JAR at `META-INF/services/javax.script.ScriptEngineFactory`.
 
-Có thể hình dung:
+Conceptually:
 
 ~~~text
 Ant <script> / <scriptdef>
@@ -171,16 +171,16 @@ Ant <script> / <scriptdef>
           ScriptEngine
                  |
                  v
-        Ngôn ngữ script
+        Scripting language
 ~~~
 
-Nếu chỉ có JDK nhưng không có engine phù hợp, JSR-223 manager vẫn tồn tại nhưng không thể thực thi ngôn ngữ đó.
+If only the JDK is present without a matching engine, the JSR-223 manager still exists, yet cannot execute that language.
 
-## 3. JDK cần engine nào?
+## 3. Which Engine Does Each JDK Need?
 
-### 3.1. JavaScript trên JDK 8 đến JDK 14
+### 3.1. JavaScript on JDK 8 through JDK 14
 
-Nashorn là JavaScript engine được tích hợp trong JDK 8 đến JDK 14. Có thể dùng task script với manager javax:
+Nashorn was the JavaScript engine bundled in JDK 8 through JDK 14. You could use the `script` task with the `javax` manager:
 
 ~~~xml
 <script language="javascript" manager="javax">
@@ -189,74 +189,74 @@ Nashorn là JavaScript engine được tích hợp trong JDK 8 đến JDK 14. C�
 </script>
 ~~~
 
-Nashorn bị deprecated để loại bỏ từ JDK 11 và đã bị loại bỏ trong JDK 15. Do đó, một buildfile chạy được trên JDK 8 hoặc 11 có thể không tìm thấy JavaScript engine khi chuyển sang JDK 17, 21 hoặc các JDK mới hơn.
+Nashorn was deprecated for removal in JDK 11 and removed in JDK 15. Therefore, a buildfile that runs on JDK 8 or 11 may fail to find a JavaScript engine when upgraded to JDK 17, 21, or newer JDKs.
 
-Không nhầm việc package javax.script vẫn có trong JDK với việc JavaScript engine vẫn còn. API JSR-223 vẫn có thể dùng để nạp engine bên ngoài.
+Do not mistake the continued presence of the `javax.script` package in the JDK for the JavaScript engine still being present. The JSR-223 API can still be used to load external engines.
 
-### 3.2. JavaScript trên JDK 15 trở lên
+### 3.2. JavaScript on JDK 15 and Later
 
-Với JDK 15+, cần cài một JavaScript engine bên ngoài có hỗ trợ JSR-223. GraalJS là một lựa chọn thường được dùng để thay thế các buildfile từng chạy trên Nashorn.
+For JDK 15+, an external JavaScript engine supporting JSR-223 must be installed. GraalJS is a common choice used to replace buildfiles that previously ran on Nashorn.
 
-GraalJS có thể đăng ký các alias như Graal.js, js, JavaScript và javascript, tùy phiên bản và cách đóng gói. Cần dùng đúng phiên bản engine tương thích với JDK và Ant của dự án.
+GraalJS may register aliases such as `Graal.js`, `js`, `JavaScript`, and `javascript`, depending on version and packaging. Use an engine version compatible with your project's JDK and Ant versions.
 
-Apache Ant ghi rõ GraalJS không phải bản thay thế hoàn toàn tương thích với Nashorn. Những script dựa vào API riêng hoặc hành vi tương thích của Nashorn có thể cần chỉnh sửa khi chuyển engine.
+Apache Ant notes that GraalJS is not a 100% drop-in compatible replacement for Nashorn. Scripts relying on Nashorn-specific APIs or compatibility behaviors may need adjustments when switching engines.
 
-Các thành phần cần thiết phụ thuộc phiên bản GraalJS. Tài liệu Ant liệt kê các thư viện như JavaScript engine, JSR-223 script engine, GraalVM SDK, Truffle API, regex và ICU. Một số bản phát hành mới yêu cầu cấu hình module path cho JSR-223 engine. Không nên chỉ chép một JAR duy nhất rồi giả định mọi phụ thuộc đã được đáp ứng.
+Required components depend on the GraalJS version. Ant documentation lists libraries such as the JavaScript engine, JSR-223 script engine, GraalVM SDK, Truffle API, regex, and ICU. Some newer releases require module-path configuration for the JSR-223 engine. Do not simply copy a single JAR and assume all dependencies are satisfied.
 
-### 3.3. Ngôn ngữ khác như Groovy hoặc Python
+### 3.3. Other Languages Such as Groovy or Python
 
-JSR-223 không chỉ dành cho JavaScript. Có thể dùng các engine khác nếu có implementation tương thích, ví dụ:
+JSR-223 is not limited to JavaScript. Other engines can be used if a compatible implementation exists, for example:
 
-- Groovy với module cung cấp JSR-223 engine.
-- Python qua Jython nếu phiên bản phù hợp và có engine tương ứng.
-- Ruby hoặc các ngôn ngữ khác nếu có implementation hỗ trợ JSR-223.
+- Groovy with the module providing the JSR-223 engine.
+- Python via Jython if the version is suitable and provides the corresponding engine.
+- Ruby or other languages if a JSR-223-supporting implementation exists.
 
-Cần phân biệt ngôn ngữ và engine. Việc cài một runtime ngôn ngữ hoặc thêm một JAR thư viện thông thường chưa chắc đã cung cấp ScriptEngineFactory. Hãy xác nhận engine cụ thể hỗ trợ JSR-223 và có thể được ScriptEngineManager phát hiện.
+Distinguish between a language and an engine. Installing a language runtime or adding an ordinary library JAR does not guarantee a `ScriptEngineFactory` is provided. Confirm that the specific engine supports JSR-223 and can be discovered by `ScriptEngineManager`.
 
-### 3.4. Bảng quyết định theo JDK
+### 3.4. Decision Table by JDK
 
-| Môi trường | JavaScript engine | Cách cấu hình |
+| Environment | JavaScript Engine | How to Configure |
 |---|---|---|
-| JDK 8–10 | Nashorn được tích hợp | Có thể dùng manager="javax" và language="javascript" |
-| JDK 11–14 | Nashorn còn tồn tại nhưng đã deprecated | Có thể tiếp tục dùng trong giai đoạn chuyển đổi; nên lập kế hoạch thay thế |
-| JDK 15 trở lên | Nashorn đã bị loại bỏ | Bổ sung engine JSR-223 bên ngoài như GraalJS |
-| JDK bất kỳ có engine Groovy | Groovy JSR-223 engine tương ứng | Cài engine và runtime dependencies, rồi dùng language="groovy" |
-| JDK bất kỳ có engine khác | Phụ thuộc implementation | Kiểm tra alias, phiên bản JDK và cách nạp engine |
+| JDK 8–10 | Nashorn built in | Can use `manager="javax"` and `language="javascript"` |
+| JDK 11–14 | Nashorn present but deprecated | Can continue using during transition; plan replacement |
+| JDK 15+ | Nashorn removed | Add an external JSR-223 engine such as GraalJS |
+| Any JDK with Groovy engine | Matching Groovy JSR-223 engine | Install engine and runtime dependencies, then use `language="groovy"` |
+| Any JDK with another engine | Depends on implementation | Verify aliases, JDK version, and engine loading method |
 
-Không dùng bảng này thay cho ma trận tương thích của engine. Cùng một ngôn ngữ có thể có nhiều bản engine với yêu cầu JDK khác nhau.
+Do not use this table as a substitute for the engine's compatibility matrix. The same language can have multiple engine releases with different JDK requirements.
 
-## 4. Bổ sung engine vào Ant classpath
+## 4. Adding the Engine to Ant's Classpath
 
-### 4.1. Các vị trí có thể cài thư viện
+### 4.1. Locations Where Libraries Can Be Installed
 
-Ant có thể nạp thư viện tùy chọn và scripting engine từ một số vị trí:
+Ant can load optional libraries and scripting engines from several locations:
 
-- ANT_HOME/lib: thư viện dùng chung cho mọi build chạy bằng bản Ant đó.
-- Thư mục .ant/lib trong home của người dùng: thư viện dành cho tài khoản đang chạy Ant.
-- Tham số dòng lệnh -lib: bổ sung thư viện cho một lần chạy hoặc một dự án.
-- Classpath riêng của task script hoặc scriptdef: phù hợp khi muốn project tự mô tả dependency của engine.
+- `ANT_HOME/lib`: libraries shared across all builds run with that Ant installation.
+- `.ant/lib` in the user's home directory: libraries for the account running Ant.
+- `-lib` command-line argument: adds libraries for a single run or project.
+- Task-specific classpath on `script` or `scriptdef`: suitable when the project wants to declare engine dependencies itself.
 
-Tài liệu Ant khuyến nghị quản lý dependency qua cơ chế của Ant thay vì thêm toàn bộ JAR vào biến môi trường CLASSPATH toàn hệ thống. Việc đặt JAR vào CLASSPATH chung có thể làm các ứng dụng Java khác vô tình nhìn thấy thư viện không cần thiết.
+Ant documentation recommends managing dependencies through Ant's mechanisms rather than adding all JARs to the system-wide `CLASSPATH` environment variable. Putting JARs into a global `CLASSPATH` can cause other Java applications to unintentionally see unneeded libraries.
 
-### 4.2. Bổ sung qua -lib
+### 4.2. Adding via -lib
 
-Ví dụ chạy Ant và bổ sung thư mục chứa engine:
+Example running Ant and adding an engine directory:
 
 ~~~text
 ant -lib lib/script-engine -f build.xml run-script
 ~~~
 
-Nếu engine có nhiều JAR phụ thuộc, hãy đặt đầy đủ các JAR cần thiết trong thư mục hoặc các vị trí được nạp. Với những thư viện được phân phối theo module hoặc yêu cầu module path, cần làm theo hướng dẫn riêng của engine; -lib chỉ bổ sung classpath của Ant, không tự thay thế mọi cấu hình module path.
+If the engine has multiple dependent JARs, place all required JARs in the directory or loaded locations. For libraries distributed as modules or requiring the module path, follow the engine's specific instructions; `-lib` only appends to Ant's classpath and does not automatically replace module-path configurations.
 
-### 4.3. Bổ sung qua ANT_HOME/lib hoặc user .ant/lib
+### 4.3. Adding via ANT_HOME/lib or User .ant/lib
 
-Có thể cài thư viện vào ANT_HOME/lib để mọi build dùng cùng một Ant installation đều thấy engine. Cách này phù hợp với môi trường CI được quản lý tập trung, nhưng cần ghi lại phiên bản engine để tránh máy phát triển và CI dùng các phiên bản khác nhau.
+Libraries can be installed into `ANT_HOME/lib` so every build using the same Ant installation sees the engine. This fits centrally managed CI environments, but record the engine version to avoid developer machines and CI using different versions.
 
-Thư mục .ant/lib trong home của người dùng chỉ áp dụng cho tài khoản đó. Nếu build chạy dưới service account hoặc runner CI khác, thư viện cài trong home cá nhân sẽ không tự xuất hiện.
+The `.ant/lib` directory in a user's home applies only to that account. If builds run under a service account or a different CI runner, libraries installed in a personal home directory will not appear automatically.
 
-### 4.4. Dùng classpath của task
+### 4.4. Using the Task's Classpath
 
-Task script hỗ trợ thuộc tính classpath hoặc classpathref. Classpath này được dùng làm context classloader cho script và để tìm implementation ngôn ngữ:
+The `script` task supports `classpath` and `classpathref` attributes. This classpath is used as the context classloader for the script and to locate the language implementation:
 
 ~~~xml
 <path id="script.engine.classpath">
@@ -274,9 +274,9 @@ Task script hỗ trợ thuộc tính classpath hoặc classpathref. Classpath n�
 </target>
 ~~~
 
-Cách này giúp buildfile mô tả rõ thư viện script engine mà target cần. Nó cũng tránh phải cài thư viện riêng vào home của từng người dùng.
+This lets the buildfile explicitly declare the script engine libraries the target needs. It also avoids installing libraries manually into each user's home directory.
 
-Task scriptdef cũng hỗ trợ classpath và classpathref. Có thể dùng chung một Path cho nhiều định nghĩa:
+The `scriptdef` task also supports `classpath` and `classpathref`. One `Path` can be shared across multiple definitions:
 
 ~~~xml
 <scriptdef name="validate-input"
@@ -294,42 +294,42 @@ Task scriptdef cũng hỗ trợ classpath và classpathref. Có thể dùng chun
 </scriptdef>
 ~~~
 
-Classpath phải chứa engine và các dependency runtime cần thiết. Nếu engine được nạp bằng module path thay vì classpath, hãy cấu hình JVM theo yêu cầu của phiên bản engine.
+The classpath must include the engine and required runtime dependencies. If the engine is loaded via module path rather than classpath, configure the JVM according to the engine version's requirements.
 
-### 4.5. Dùng fetch.xml để lấy dependency tùy chọn của Ant
+### 4.5. Using fetch.xml to Obtain Ant's Optional Dependencies
 
-Ant có file fetch.xml để tải phần lớn thư viện phụ thuộc của các optional task:
+Ant includes `fetch.xml` to download most libraries required by optional tasks:
 
 ~~~text
 ant -f fetch.xml -Ddest=system
 ~~~
 
-Lệnh này thường được chạy từ thư mục cài đặt Ant. Nó có thể tải các thư viện tùy chọn của Ant, nhưng không có nghĩa là mọi scripting engine bên thứ ba hoặc mọi phiên bản GraalJS đều được cài tự động.
+This command is typically run from the Ant installation directory. It can fetch Ant's optional libraries, but does not mean every third-party scripting engine or every GraalJS version is installed automatically.
 
-Hãy xem bảng Library Dependencies trong tài liệu cài đặt Ant và tài liệu engine tương ứng. Với engine bên ngoài, có thể cần tải thêm các thư viện transitive hoặc cấu hình riêng.
+Check the Library Dependencies table in Ant's installation documentation and the corresponding engine's documentation. With external engines, additional transitive libraries or custom setup may be required.
 
-## 5. Cấu hình GraalJS cho Ant
+## 5. Configuring GraalJS for Ant
 
-### 5.1. Quản lý đúng bộ JAR
+### 5.1. Managing the Correct Set of JARs
 
-Với JDK 15 trở lên, nếu dùng GraalJS qua JSR-223, cần có implementation ScriptEngine và runtime của GraalJS tương ứng. Bộ dependency thay đổi theo phiên bản GraalVM/GraalJS.
+On JDK 15 and later, when using GraalJS via JSR-223, you need the corresponding `ScriptEngine` implementation and GraalJS runtime. The dependency set varies by GraalVM/GraalJS version.
 
-Các tên thư viện có thể gặp trong tài liệu và bản phân phối gồm:
+Library names you may encounter in documentation and distributions include:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| JavaScript engine | Thực thi ngôn ngữ JavaScript |
-| JSR-223 script engine | Cung cấp lớp ScriptEngineFactory để Java tìm engine |
-| GraalVM SDK / Polyglot | API và runtime hỗ trợ ngôn ngữ |
-| Truffle API | Nền tảng thực thi guest language |
-| Regex runtime | Hỗ trợ biểu thức chính quy của engine |
-| ICU | Hỗ trợ một số chức năng Unicode và locale |
+| JavaScript engine | Executes the JavaScript language |
+| JSR-223 script engine | Provides the `ScriptEngineFactory` class for Java to discover the engine |
+| GraalVM SDK / Polyglot | APIs and runtime supporting the language |
+| Truffle API | Guest language execution framework |
+| Regex runtime | Supports the engine's regular expressions |
+| ICU | Supports certain Unicode and locale features |
 
-Không lấy một danh sách JAR từ phiên bản GraalJS cũ rồi dùng nguyên cho phiên bản mới. Hãy dùng dependency metadata của đúng release, tốt nhất thông qua Maven/Ivy hoặc một quy trình dependency resolution có khóa phiên bản.
+Do not take a JAR list from an old GraalJS version and reuse it unchanged for a new version. Use dependency metadata for the exact release, ideally through Maven/Ivy or a version-pinned dependency resolution workflow.
 
-### 5.2. Khai báo Path trong Ant
+### 5.2. Declaring a Path in Ant
 
-Nếu phiên bản GraalJS được chọn hỗ trợ nạp qua classpath, có thể khai báo Path chứa các JAR đã resolve:
+If the selected GraalJS version supports classpath loading, you can declare a `Path` containing the resolved JARs:
 
 ~~~xml
 <path id="graaljs.classpath">
@@ -349,11 +349,11 @@ Nếu phiên bản GraalJS được chọn hỗ trợ nạp qua classpath, có t
 </target>
 ~~~
 
-Ví dụ minh họa cấu trúc task; thư mục lib/graaljs phải chứa đầy đủ engine và runtime dependencies tương thích. Một số bản GraalJS hiện đại yêu cầu JSR-223 engine trên module path. Trong trường hợp đó, cấu hình JVM/module path theo tài liệu GraalJS thay vì chỉ dựa vào classpathref.
+This example illustrates the task structure; the `lib/graaljs` directory must contain the complete compatible engine and runtime dependencies. Some modern GraalJS releases require the JSR-223 engine on the module path. In that case, configure JVM/module path according to GraalJS documentation rather than relying solely on `classpathref`.
 
-### 5.3. Cú pháp Java interoperability
+### 5.3. Java Interoperability Syntax
 
-Nashorn và GraalJS có nhiều điểm tương đồng nhưng không hoàn toàn giống nhau. Ví dụ cú pháp Java.type:
+Nashorn and GraalJS share many similarities but are not identical. Example of `Java.type` syntax:
 
 ~~~javascript
 var File = Java.type("java.io.File");
@@ -361,19 +361,19 @@ var file = new File("build/output.jar");
 print(file.exists());
 ~~~
 
-Các script dùng API riêng của Nashorn như nashorn:mozilla_compat.js hoặc dựa vào hành vi JavaAdapter có thể cần chỉnh sửa. Hãy kiểm tra Nashorn Migration Guide khi chuyển script cũ sang GraalJS.
+Scripts using Nashorn-specific APIs like `nashorn:mozilla_compat.js` or relying on `JavaAdapter` behavior may require updates. Check the Nashorn Migration Guide when porting legacy scripts to GraalJS.
 
-### 5.4. Quyền truy cập Java từ GraalJS
+### 5.4. Java Access Permissions from GraalJS
 
-Ant có cơ chế tích hợp để script truy cập các đối tượng Ant. Tài liệu Ant mô tả việc bật quyền truy cập phù hợp của GraalJS để script có thể dùng Ant objects và chế độ tương thích Nashorn mặc định trong cấu hình được hỗ trợ.
+Ant has built-in support enabling scripts to access Ant objects. Ant documentation describes enabling appropriate GraalJS access permissions so scripts can use Ant objects and default Nashorn compatibility mode in supported configurations.
 
-Quyền truy cập Java rộng làm script có thể thực hiện nhiều thao tác mà một task Java có thể làm. Vì vậy, chỉ chạy script từ nguồn tin cậy. Không coi JSR-223 hoặc GraalJS là sandbox để chạy mã do người dùng bên ngoài cung cấp.
+Broad Java access lets a script perform many of the same operations a Java task can perform. Therefore, only run scripts from trusted sources. Do not treat JSR-223 or GraalJS as a sandbox for running code supplied by external users.
 
-## 6. Viết script trực tiếp trong build.xml
+## 6. Writing Scripts Directly in build.xml
 
-### 6.1. Inline script và CDATA
+### 6.1. Inline Scripts and CDATA
 
-Khi script chứa ký tự như dấu nhỏ hơn, dấu lớn hơn hoặc ký tự XML đặc biệt, hãy đặt nội dung trong CDATA:
+When a script contains characters such as `<`, `>`, or XML special characters, wrap the content in `CDATA`:
 
 ~~~xml
 <script language="groovy" manager="javax">
@@ -389,11 +389,11 @@ Khi script chứa ký tự như dấu nhỏ hơn, dấu lớn hơn hoặc ký t�
 </script>
 ~~~
 
-CDATA giúp parser XML không diễn giải nội dung script như markup. Không đặt chuỗi đóng CDATA bên trong script nếu không xử lý cách thoát phù hợp.
+`CDATA` prevents the XML parser from interpreting script contents as markup. Do not place the closing `CDATA` sequence inside the script without appropriate escaping.
 
-### 6.2. Tách script ra file riêng
+### 6.2. Extracting Scripts to Separate Files
 
-Khi script dài hơn vài dòng, đặt nó trong file riêng:
+When a script is longer than a few lines, place it in a separate file:
 
 ~~~text
 project/
@@ -402,7 +402,7 @@ project/
     └── check-release.groovy
 ~~~
 
-Nội dung check-release.groovy:
+Contents of `check-release.groovy`:
 
 ~~~groovy
 def version = project.getProperty("release.version")
@@ -424,11 +424,11 @@ Buildfile:
         classpathref="script.engine.classpath"/>
 ~~~
 
-Thuộc tính encoding được hỗ trợ từ Ant 1.10.2. Nếu bỏ qua, Ant sử dụng encoding mặc định của JVM. Với source file có dấu hoặc nội dung đa ngôn ngữ, nên chỉ định UTF-8 rõ ràng.
+The `encoding` attribute is supported since Ant 1.10.2. If omitted, Ant uses the JVM default encoding. For source files containing diacritics or multilingual content, specify `UTF-8` explicitly.
 
-### 6.3. Truy cập property và reference
+### 6.3. Accessing Properties and References
 
-Task script có thể truy cập Project API qua biến project. Ví dụ:
+The `script` task can access the Project API via the `project` variable. Example:
 
 ~~~xml
 <property name="source.dir" location="src"/>
@@ -445,15 +445,15 @@ Task script có thể truy cập Project API qua biến project. Ví dụ:
 </script>
 ~~~
 
-Cách gọi project.getProperty và project.getReference rõ ràng hơn việc phụ thuộc vào các biến tự động được tạo từ mọi property hoặc reference.
+Calling `project.getProperty` and `project.getReference` is clearer than relying on variables automatically generated for every property or reference.
 
-## 7. setbeans và các đối tượng Ant trong script
+## 7. setbeans and Ant Objects Inside Scripts
 
-### 7.1. setbeans của task script
+### 7.1. setbeans on the script Task
 
-Task script có thuộc tính setbeans. Khi true, Ant đưa property, reference và target có tên hợp lệ vào script dưới dạng biến.
+The `script` task has a `setbeans` attribute. When `true`, Ant exposes properties, references, and targets with valid names to the script as variables.
 
-Mặc định của script là true. Ví dụ:
+The default for `script` is `true`. Example:
 
 ~~~xml
 <property name="message" value="Hello"/>
@@ -463,7 +463,7 @@ Mặc định của script là true. Ví dụ:
 </script>
 ~~~
 
-Nếu setbeans="false", chỉ các biến project và self được cung cấp theo cơ chế này. Khi đó, hãy lấy property qua project.getProperty:
+If `setbeans="false"`, only `project` and `self` are exposed by this mechanism. In that case, retrieve properties via `project.getProperty`:
 
 ~~~xml
 <script language="groovy" manager="javax" setbeans="false">
@@ -472,26 +472,26 @@ Nếu setbeans="false", chỉ các biến project và self được cung cấp t
 </script>
 ~~~
 
-Với buildfile lớn, setbeans="false" giúp tránh xung đột tên biến và làm rõ dữ liệu script sử dụng.
+For large buildfiles, `setbeans="false"` helps avoid variable name collisions and makes the data the script uses explicit.
 
-### 7.2. setbeans của scriptdef
+### 7.2. setbeans on scriptdef
 
-Scriptdef cũng hỗ trợ setbeans, nhưng mặc định khác script. Từ Ant 1.10.13, giá trị mặc định của scriptdef là false để giữ tương thích hành vi cũ. Nếu cần truy cập property, reference hoặc target bằng tên biến, hãy đặt setbeans="true" tường minh.
+`scriptdef` also supports `setbeans`, but its default differs from `script`. Starting in Ant 1.10.13, `scriptdef` defaults to `false` to preserve compatibility with legacy behavior. If you need to access properties, references, or targets as variables, set `setbeans="true"` explicitly.
 
-Không nên giả định script và scriptdef có cùng giá trị mặc định cho setbeans.
+Do not assume `script` and `scriptdef` share the same default value for `setbeans`.
 
-### 7.3. Hai biến đặc biệt project và self
+### 7.3. The Two Special Variables project and self
 
-- project đại diện cho Ant Project đang thực thi build.
-- self đại diện cho instance task đang chạy.
+- `project` represents the Ant `Project` executing the build.
+- `self` represents the currently running task instance.
 
-Trong scriptdef, self có thể dùng để ghi log và gọi self.fail(message) nhằm ném BuildException nếu dữ liệu đầu vào không hợp lệ. Trong script thông thường, có thể dùng self.log để ghi log và ném BuildException Java khi cần làm target thất bại.
+Inside `scriptdef`, `self` can be used to log and call `self.fail(message)` to throw a `BuildException` when input data is invalid. Inside a normal `script`, `self.log` can be used for logging and a Java `BuildException` can be thrown when the target must fail.
 
-## 8. Định nghĩa task mới bằng scriptdef
+## 8. Defining New Tasks with scriptdef
 
-### 8.1. Khai báo attribute
+### 8.1. Declaring Attributes
 
-Scriptdef cho phép khai báo các attribute mà task mới chấp nhận:
+`scriptdef` allows declaring attributes accepted by the new task:
 
 ~~~xml
 <scriptdef name="require-version"
@@ -513,29 +513,29 @@ Scriptdef cho phép khai báo các attribute mà task mới chấp nhận:
 </target>
 ~~~
 
-Các attribute được truy cập qua collection attributes. Giá trị không được truyền vào có thể trả về null; script phải tự kiểm tra nếu đó là giá trị bắt buộc.
+Attributes are accessed via the `attributes` collection. Unsupplied values may return `null`; the script must check for them if the value is required.
 
-### 8.2. Tên attribute và element được chuyển thành chữ thường
+### 8.2. Attribute and Element Names Are Lowercased
 
-Ant chuyển tên attribute và nested element sang chữ thường khi đưa vào collection attributes và elements.
+Ant converts attribute and nested element names to lowercase when placing them into the `attributes` and `elements` collections.
 
-Ví dụ, nếu khai báo:
+For example, if you declare:
 
 ~~~xml
 <attribute name="ReleaseVersion"/>
 ~~~
 
-thì script truy cập bằng:
+then the script accesses it via:
 
 ~~~groovy
 attributes.get("releaseversion")
 ~~~
 
-Không dùng "ReleaseVersion" làm key khi đọc collection. Nên khai báo tên attribute bằng chữ thường ngay từ đầu để tránh nhầm lẫn.
+Do not use `"ReleaseVersion"` as the key when reading the collection. Declare attribute names in lowercase from the start to avoid confusion.
 
-### 8.3. Giá trị mặc định cho attribute
+### 8.3. Default Values for Attributes
 
-Từ Ant 1.10.13, attribute của scriptdef có thể khai báo default:
+Since Ant 1.10.13, a `scriptdef` attribute can declare `default`:
 
 ~~~xml
 <scriptdef name="require-file"
@@ -559,11 +559,11 @@ Từ Ant 1.10.13, attribute của scriptdef có thể khai báo default:
 </scriptdef>
 ~~~
 
-Nếu cần chạy trên Ant cũ hơn 1.10.13, không dùng thuộc tính default; hãy xử lý giá trị null trong script.
+If you need to run on Ant older than 1.10.13, do not use the `default` attribute; handle `null` values in the script.
 
-### 8.4. Nhận nested element
+### 8.4. Accepting Nested Elements
 
-Scriptdef có thể hỗ trợ nested element như fileset hoặc path:
+`scriptdef` can support nested elements such as `fileset` or `path`:
 
 ~~~xml
 <scriptdef name="report-files"
@@ -601,13 +601,13 @@ Scriptdef có thể hỗ trợ nested element như fileset hoặc path:
 </target>
 ~~~
 
-Collection elements có thể chứa nhiều instance của cùng một nested element. Vì vậy, elements.get("fileset") trả về danh sách và script có thể duyệt theo index.
+The `elements` collection may hold multiple instances of the same nested element. Therefore, `elements.get("fileset")` returns a list and the script can iterate over it by index.
 
-Nếu nested element không được truyền vào, collection có thể trả về null. Hãy kiểm tra trước khi gọi size hoặc truy cập phần tử.
+If no nested element is passed, the collection lookup may return `null`. Check before calling `size` or accessing elements.
 
-### 8.5. self.text và nội dung lồng trực tiếp
+### 8.5. self.text and Direct Nested Text
 
-Scriptdef có thể nhận văn bản trực tiếp bên trong task. Nội dung đó có thể được đọc qua self.text:
+`scriptdef` can accept text directly inside the task. That content can be read via `self.text`:
 
 ~~~xml
 <scriptdef name="print-message"
@@ -625,11 +625,11 @@ Scriptdef có thể nhận văn bản trực tiếp bên trong task. Nội dung 
 </target>
 ~~~
 
-Cách này phù hợp khi task tùy chỉnh nhận một đoạn text đơn giản. Nếu dữ liệu có cấu trúc, attribute hoặc nested element thường rõ ràng hơn.
+This fits when the custom task receives a simple text block. If data is structured, attributes or nested elements are usually clearer.
 
-### 8.6. Dùng namespace để tránh trùng tên task
+### 8.6. Using Namespaces to Avoid Task Name Collisions
 
-Scriptdef hỗ trợ thuộc tính uri để đặt task trong namespace riêng:
+`scriptdef` supports the `uri` attribute to place the task in its own namespace:
 
 ~~~xml
 <project name="scriptdef-namespace"
@@ -653,13 +653,13 @@ Scriptdef hỗ trợ thuộc tính uri để đặt task trong namespace riêng:
 </project>
 ~~~
 
-Namespace giúp tránh xung đột với task cùng tên được cung cấp bởi Ant hoặc Antlib khác.
+Namespaces prevent collisions with tasks of the same name provided by Ant or another Antlib.
 
-## 9. Các tùy chọn nâng cao của scriptdef
+## 9. Advanced Options of scriptdef
 
-### 9.1. Thuộc tính src và encoding
+### 9.1. The src and encoding Attributes
 
-Có thể đặt scriptdef trong tệp riêng bằng thuộc tính src. Ant hỗ trợ encoding từ phiên bản 1.10.2:
+You can put `scriptdef` code in a separate file using the `src` attribute. Ant supports `encoding` starting from version 1.10.2:
 
 ~~~xml
 <scriptdef name="validate-release"
@@ -670,11 +670,11 @@ Có thể đặt scriptdef trong tệp riêng bằng thuộc tính src. Ant hỗ
            classpathref="script.engine.classpath"/>
 ~~~
 
-Cách này giúp tách phần xử lý khỏi XML và thuận tiện hơn khi script có nhiều dòng.
+This separates processing logic from XML and is more convenient when scripts span many lines.
 
 ### 9.2. compiled
 
-Từ Ant 1.10.2, scriptdef có thuộc tính compiled. Nếu true, Ant cố gắng biên dịch script trước lần thực thi đầu tiên khi manager là javax và engine triển khai javax.script.Compilable.
+Since Ant 1.10.2, `scriptdef` has a `compiled` attribute. When `true`, Ant attempts to compile the script before first execution when `manager` is `javax` and the engine implements `javax.script.Compilable`:
 
 ~~~xml
 <scriptdef name="check-name"
@@ -691,11 +691,11 @@ Từ Ant 1.10.2, scriptdef có thuộc tính compiled. Nếu true, Ant cố gắ
 </scriptdef>
 ~~~
 
-Biên dịch trước có thể giảm chi phí khi task được gọi nhiều lần, nhưng chỉ có tác dụng nếu engine hỗ trợ Compilable. Giá trị mặc định là false. Hãy đo hiệu năng trước khi bật vì không phải engine nào cũng triển khai tính năng này.
+Precompilation can reduce overhead when the task is invoked repeatedly, though it only takes effect if the engine supports `Compilable`. The default is `false`. Benchmark performance before enabling it because not every engine implements this capability.
 
 ### 9.3. loaderRef
 
-Thuộc tính loaderRef cho phép nhiều scriptdef dùng chung classloader được tạo từ classpath đã khai báo:
+The `loaderRef` attribute allows multiple `scriptdef` definitions to share the classloader created from the declared classpath:
 
 ~~~xml
 <scriptdef name="task-one"
@@ -719,17 +719,17 @@ Thuộc tính loaderRef cho phép nhiều scriptdef dùng chung classloader đư
 </scriptdef>
 ~~~
 
-Cách này có thể giảm việc tạo nhiều classloader cho cùng một bộ thư viện engine khi có nhiều định nghĩa. Chỉ chia sẻ loader khi các script thực sự dùng cùng một dependency set tương thích.
+This can avoid creating multiple classloaders for the same engine library set when many definitions exist. Only share a loader when the scripts actually use the same compatible dependency set.
 
-### 9.4. Resource collection làm nguồn script
+### 9.4. Resource Collections as Script Sources
 
-Từ Ant 1.7.1, scriptdef có thể nạp script từ resource collection lồng bên trong. Điều này hữu ích khi script nằm trong tài nguyên được quản lý bởi FileSet, Path hoặc một collection khác.
+Since Ant 1.7.1, `scriptdef` can load scripts from a nested resource collection. This is useful when scripts reside in resources managed by a `FileSet`, `Path`, or another collection.
 
-Với build thông thường, dùng src trỏ đến file script thường dễ đọc hơn. Resource collection phù hợp khi dự án đã quản lý script như một nhóm tài nguyên.
+For regular builds, pointing `src` to a script file is usually easier to read. A resource collection fits when the project already manages scripts as a resource group.
 
-## 10. Ví dụ hoàn chỉnh: dùng scriptdef để kiểm tra artifact trước khi đóng gói
+## 10. Complete Example: Using scriptdef to Verify an Artifact Before Packaging
 
-Ví dụ sau định nghĩa task kiểm tra artifact có tồn tại, có kích thước tối thiểu và có phần mở rộng mong muốn.
+The following example defines a task checking that an artifact exists, meets a minimum size, and has the expected extension.
 
 ~~~xml
 <project name="scripted-release" default="verify" basedir=".">
@@ -781,15 +781,15 @@ Ví dụ sau định nghĩa task kiểm tra artifact có tồn tại, có kích 
 </project>
 ~~~
 
-Ví dụ giả định thư viện Groovy JSR-223 và các dependency của nó đã được cài trong lib/script-engine. Nếu dùng engine khác, thay language, manager và classpath cho phù hợp.
+This example assumes the Groovy JSR-223 library and its dependencies are installed in `lib/script-engine`. If using another engine, adjust `language`, `manager`, and classpath accordingly.
 
-Task verify-artifact có thể được gọi trong nhiều target khác nhau mà không phải sao chép đoạn script. Nếu cần kiểm tra nhiều loại artifact, có thể thêm attribute hoặc nested element thay vì viết thêm một task gần giống.
+The `verify-artifact` task can be invoked in multiple targets without duplicating the script snippet. If multiple artifact types need checking, add attributes or nested elements rather than writing another nearly identical task.
 
-## 11. Kiểm tra engine JSR-223 đã được nạp hay chưa
+## 11. Verifying Whether a JSR-223 Engine Is Loaded
 
-### 11.1. Dùng ScriptEngineManager
+### 11.1. Using ScriptEngineManager
 
-Có thể viết một chương trình Java nhỏ để liệt kê engine mà JVM nhìn thấy:
+You can write a small Java program to list the engines visible to the JVM:
 
 ~~~java
 import javax.script.ScriptEngineFactory;
@@ -815,13 +815,13 @@ public class ListScriptEngines {
 }
 ~~~
 
-Chạy chương trình với classpath/module path tương tự môi trường Ant. Nếu muốn kiểm tra JavaScript, truyền alias mà buildfile dùng, ví dụ javascript.
+Run the program with a classpath/module path matching Ant's environment. To check JavaScript, pass the alias used by the buildfile, such as `javascript`.
 
-Kết quả cho biết engine nào đã được phát hiện và những alias nào có thể dùng. Nếu không có engine phù hợp, kiểm tra classpath, module path và service provider metadata của các JAR.
+The output shows which engines were discovered and which aliases can be used. If no matching engine is found, check the classpath, module path, and service provider metadata in the JARs.
 
-### 11.2. Kiểm tra từ chính buildfile
+### 11.2. Checking from the Buildfile Itself
 
-Có thể thêm một target thử engine bằng task script:
+You can add a target testing the engine via the `script` task:
 
 ~~~xml
 <target name="check-script-engine">
@@ -833,136 +833,136 @@ Có thể thêm một target thử engine bằng task script:
 </target>
 ~~~
 
-Chạy target này trước khi dùng scriptdef hoặc các target phát hành. Nếu task báo không tìm thấy engine, lỗi nằm ở môi trường engine hoặc cách nạp classloader chứ chưa chắc nằm trong nội dung script.
+Run this target before `scriptdef` or release targets. If the task reports no engine found, the issue lies in the engine environment or classloader loading rather than necessarily inside the script's content.
 
-### 11.3. Kiểm tra Ant và optional libraries
+### 11.3. Checking Ant and Optional Libraries
 
-Lệnh:
+The command:
 
 ~~~text
 ant -diagnostics
 ~~~
 
-hiển thị thông tin về Ant installation, các JAR được nạp và một số optional task. Đây là bước hữu ích khi script hoặc scriptdef không được nhận diện hoặc khi Ant không thấy thư viện phụ thuộc.
+displays information about the Ant installation, loaded JARs, and certain optional tasks. This is a helpful step when `script` or `scriptdef` is not recognized or when Ant cannot see dependent libraries.
 
-Cũng có thể chạy fetch.xml để lấy phần lớn thư viện tùy chọn của Ant:
+You can also run `fetch.xml` to obtain most of Ant's optional libraries:
 
 ~~~text
 ant -f fetch.xml -Ddest=system
 ~~~
 
-Nhớ rằng fetch.xml không đảm bảo cài mọi engine ngôn ngữ bên thứ ba. Engine JSR-223 vẫn phải được bổ sung theo tài liệu của engine cụ thể.
+Remember that `fetch.xml` does not guarantee installing every third-party language engine. JSR-223 engines must still be added according to the specific engine's documentation.
 
-## 12. Các lỗi thường gặp
+## 12. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Ant không nhận ra task script hoặc scriptdef | Thiếu thành phần optional hoặc thư viện Ant cần thiết | Kiểm tra phiên bản Ant, optional dependencies và ant -diagnostics |
-| Unable to create script engine | Không tìm thấy engine phù hợp với language | Kiểm tra engine JAR, alias và manager |
-| Script chạy trên JDK 11 nhưng lỗi trên JDK 17 | Dự án phụ thuộc Nashorn đã bị loại bỏ | Bổ sung engine ngoài như GraalJS và cập nhật script |
-| JSR-223 API có nhưng không chạy được JavaScript | Chỉ có API javax.script, chưa có engine | Cài implementation JSR-223 |
-| Engine có trong classpath ứng dụng nhưng Ant không tìm thấy | Engine không nằm trong classloader mà task sử dụng | Dùng classpath/classpathref của script hoặc -lib/ANT_HOME/lib |
-| Thiếu class khi khởi tạo engine | Thiếu dependency transitive hoặc sai phiên bản | Resolve đầy đủ dependency của engine |
-| ScriptEngineManager không liệt kê engine | Thiếu service provider metadata hoặc module không được nạp | Kiểm tra META-INF/services, classpath/module path và tên engine |
-| language không khớp | Dùng tên file hoặc tên gọi không phải alias của engine | Liệt kê ScriptEngineFactory.getNames() |
-| Groovy syntax error | Engine hoặc phiên bản Groovy không tương thích với script | Kiểm tra Groovy version và cú pháp |
-| JavaScript báo lỗi Java.type hoặc API Nashorn | Script cũ phụ thuộc cú pháp riêng Nashorn | Đọc migration guide và chỉnh script cho engine mới |
-| scriptdef không đọc được attribute | Sai key chữ hoa/chữ thường hoặc attribute không được khai báo | Dùng key chữ thường và kiểm tra attributes.get |
-| Nested element trả về null | Không truyền element hoặc tên element sai | Kiểm tra elements.get trước khi truy cập |
-| self.fail không được gọi | Dùng sai biến self hoặc script chưa được thực thi qua scriptdef | Kiểm tra task definition và context |
-| Scriptdef hoạt động khác script | setbeans có default khác nhau | Đặt setbeans tường minh và dùng project/self |
-| Script chạy quá chậm khi được gọi nhiều lần | Engine khởi tạo hoặc biên dịch lại script | Đánh giá compiled/loaderRef nếu engine hỗ trợ |
-| Script tạo target bị lỗi location | Target được tạo động thiếu location riêng | Gán Location hợp lệ và khác nhau cho từng target |
+| Ant does not recognize `script` or `scriptdef` task | Missing optional component or required Ant library | Check Ant version, optional dependencies, and `ant -diagnostics` |
+| Unable to create script engine | No engine found matching `language` | Check engine JARs, aliases, and `manager` |
+| Script runs on JDK 11 yet fails on JDK 17 | Project relied on Nashorn, which was removed | Add an external engine such as GraalJS and update the script |
+| JSR-223 API present yet JavaScript cannot run | Only `javax.script` API exists, no engine | Install a JSR-223 implementation |
+| Engine is on application classpath yet Ant cannot find it | Engine is not in the classloader used by the task | Use `classpath`/`classpathref` on `script` or `-lib`/`ANT_HOME/lib` |
+| ClassNotFoundException when initializing engine | Missing transitive dependency or version mismatch | Resolve all engine dependencies |
+| `ScriptEngineManager` does not list engine | Missing service provider metadata or module not loaded | Check `META-INF/services`, classpath/module path, and engine name |
+| `language` mismatch | Used filename or a name that is not an engine alias | List `ScriptEngineFactory.getNames()` |
+| Groovy syntax error | Engine or Groovy version incompatible with script | Check Groovy version and syntax |
+| JavaScript errors on `Java.type` or Nashorn APIs | Legacy script depends on Nashorn-specific syntax | Read migration guide and update script for the new engine |
+| `scriptdef` cannot read attribute | Key case mismatch or attribute not declared | Use lowercase keys and check `attributes.get` |
+| Nested element returns `null` | Element not passed or wrong element name | Check `elements.get` before accessing |
+| `self.fail` cannot be called | Wrong `self` variable or script not executed via `scriptdef` | Check task definition and context |
+| `scriptdef` behaves differently from `script` | `setbeans` has different defaults | Set `setbeans` explicitly and use `project`/`self` |
+| Script runs too slowly when invoked many times | Engine re-initializes or recompiles script | Evaluate `compiled`/`loaderRef` if supported by engine |
+| Script-created target hits location error | Dynamically created target lacks its own `Location` | Assign a valid and distinct `Location` to each target |
 
-## 13. Bảo mật và khả năng bảo trì
+## 13. Security and Maintainability
 
-### 13.1. Script chạy với quyền của tiến trình Ant
+### 13.1. Scripts Run with the Privileges of the Ant Process
 
-Script có thể truy cập Ant Project API, tạo task, đọc file và gọi Java API. Nó có thể làm gần như những gì một task Java có thể làm.
+Scripts can access the Ant Project API, create tasks, read files, and invoke Java APIs. They can do almost anything a Java task can do.
 
-Vì vậy:
+Therefore:
 
-- Chỉ chạy script nằm trong repository hoặc nguồn đã được tin cậy.
-- Không thực thi script được tải từ URL hoặc do người dùng bên ngoài cung cấp mà chưa kiểm soát.
-- Không coi JSR-223 là sandbox.
-- Không cấp secret hoặc quyền truy cập rộng cho build nếu script không cần.
-- Hạn chế setbeans khi không cần phơi toàn bộ property và reference.
-- Tránh ghi thông tin nhạy cảm ra log.
+- Only run scripts stored in the repository or from trusted sources.
+- Do not execute scripts downloaded from URLs or supplied by external users without control.
+- Do not treat JSR-223 as a sandbox.
+- Do not grant broad secrets or access permissions to the build if the script does not need them.
+- Limit `setbeans` when you do not need to expose all properties and references.
+- Avoid writing sensitive information to logs.
 
-### 13.2. Giữ logic script nhỏ và có mục đích
+### 13.2. Keep Script Logic Small and Focused
 
-Một script tốt thường làm một việc rõ ràng: xác thực dữ liệu, biến đổi danh sách, gọi một API hoặc điều phối một thao tác không có task tương ứng.
+A good script performs one clear job: validating data, transforming lists, calling an API, or coordinating an operation lacking a corresponding task.
 
-Nếu script phải quản lý nhiều trạng thái, tự xây dựng dependency graph, điều khiển hàng loạt task hoặc chứa nhiều trăm dòng logic, hãy xem xét:
+If a script has to manage substantial state, construct dependency graphs itself, drive dozens of tasks, or span hundreds of lines of logic, consider:
 
-- Chuyển logic thành custom task Java.
-- Tách script thành module có kiểm thử riêng.
-- Dùng task Ant chuẩn hoặc Antlib nếu chức năng đã tồn tại.
-- Tách cấu hình khỏi mã xử lý.
+- Converting the logic into a custom Java task.
+- Extracting the script into an independently tested module.
+- Using standard Ant tasks or an Antlib if the functionality already exists.
+- Separating configuration from processing code.
 
-### 13.3. Khóa phiên bản engine
+### 13.3. Pin Engine Versions
 
-Không nên để build tự động dùng bất kỳ engine nào có sẵn trong máy. Hãy quản lý phiên bản engine và các dependency đi kèm trong build environment.
+Do not let the build automatically use whichever engine happens to exist on a machine. Manage engine versions and accompanying dependencies in the build environment.
 
-Điều này giúp:
+This ensures:
 
-- Máy phát triển và CI dùng cùng ngôn ngữ runtime.
-- Tránh thay đổi hành vi khi JDK được nâng cấp.
-- Dễ tái lập build.
-- Dễ xác định nguyên nhân khi engine có thay đổi tương thích.
+- Developer machines and CI use the same language runtime.
+- Behavior changes are avoided when the JDK is upgraded.
+- Builds remain reproducible.
+- Root causes are easier to identify when an engine introduces compatibility changes.
 
-Với GraalJS, cần khóa cùng một release line cho các module engine và runtime. Không trộn các JAR khác phiên bản.
+For GraalJS, pin the same release line across engine and runtime modules. Do not mix JARs from different versions.
 
-### 13.4. Dùng encoding nhất quán
+### 13.4. Use Consistent Encoding
 
-Script file có thể chứa ký tự Unicode, dấu tiếng Việt hoặc tên tài nguyên đa ngôn ngữ. Chỉ định encoding UTF-8 cho src khi phiên bản Ant hỗ trợ thuộc tính encoding. Đồng thời lưu file script theo đúng encoding đã khai báo.
+Script files may contain Unicode characters, Vietnamese diacritics, or multilingual resource names. Specify `UTF-8` encoding for `src` when your Ant version supports the `encoding` attribute. Also save the script file in the exact encoding declared.
 
-## 14. Thực hành tốt
+## 14. Best Practices
 
-- Dùng task Ant chuẩn trước khi quyết định viết script.
-- Dùng script cho logic ngắn, riêng trong một target.
-- Dùng scriptdef để đóng gói logic lặp thành task có attribute và nested element rõ ràng.
-- Chọn manager="javax" hoặc manager="bsf" tường minh khi cần kết quả ổn định.
-- Xác nhận language trùng với alias do ScriptEngineFactory công bố.
-- Phân biệt API JSR-223 với engine thực thi ngôn ngữ.
-- Với JDK 15+, không giả định Nashorn còn tồn tại.
-- Bổ sung GraalJS hoặc engine phù hợp và toàn bộ dependency theo đúng phiên bản.
-- Dùng classpathref của task khi muốn buildfile tự quản lý engine dependencies.
-- Nếu engine yêu cầu module path, cấu hình JVM theo tài liệu engine; classpathref không thay thế module path.
-- Dùng src và encoding UTF-8 cho script dài hoặc có Unicode.
-- Dùng CDATA cho script inline có ký tự XML đặc biệt.
-- Đặt setbeans rõ ràng; ưu tiên false nếu chỉ cần project và self.
-- Kiểm tra null khi đọc attribute hoặc nested element.
-- Dùng self.fail trong scriptdef để báo lỗi build có chủ đích.
-- Chỉ bật compiled khi engine hỗ trợ Compilable và có lợi ích thực tế.
-- Dùng loaderRef khi nhiều scriptdef chia sẻ cùng engine classpath.
-- Chỉ chạy script tin cậy vì script có thể truy cập Java và Ant API.
-- Kiểm tra engine bằng ScriptEngineManager trước khi đưa vào CI.
+- Use standard Ant tasks before deciding to write a script.
+- Use `script` for short, target-specific logic.
+- Use `scriptdef` to package repeated logic into a task with clear attributes and nested elements.
+- Choose `manager="javax"` or `manager="bsf"` explicitly when consistent behavior is needed.
+- Verify `language` matches an alias advertised by `ScriptEngineFactory`.
+- Distinguish the JSR-223 API from the language execution engine.
+- On JDK 15+, do not assume Nashorn still exists.
+- Add GraalJS or an appropriate engine along with all dependencies at matching versions.
+- Use the task's `classpathref` when you want the buildfile to manage engine dependencies itself.
+- If the engine requires the module path, configure the JVM per engine documentation; `classpathref` does not replace module path.
+- Use `src` and `UTF-8` encoding for long scripts or scripts containing Unicode.
+- Use `CDATA` for inline scripts containing XML special characters.
+- Set `setbeans` explicitly; prefer `false` if only `project` and `self` are needed.
+- Check for `null` when reading attributes or nested elements.
+- Use `self.fail` inside `scriptdef` to fail the build intentionally.
+- Only enable `compiled` when the engine supports `Compilable` and provides a measurable benefit.
+- Use `loaderRef` when multiple `scriptdef` definitions share the same engine classpath.
+- Run only trusted scripts because scripts can access Java and Ant APIs.
+- Verify engines with `ScriptEngineManager` before deploying to CI.
 
-## 15. Tự kiểm tra trước khi dùng script trong build
+## 15. Self-Check Before Using Scripts in a Build
 
-Trước khi đưa script hoặc scriptdef vào build chính, hãy tự trả lời:
+Before introducing `script` or `scriptdef` into the main build, answer:
 
-1. Logic này có thể thực hiện bằng task Ant chuẩn không?
-2. Cần chạy một đoạn script hay định nghĩa task mới để tái sử dụng?
-3. Engine đang dùng thuộc BSF hay JSR-223?
-4. manager đã được đặt rõ ràng chưa?
-5. language có khớp alias do engine đăng ký không?
-6. JDK đang chạy có tích hợp engine đó hay cần bổ sung engine bên ngoài?
-7. Nếu chạy trên JDK 15+, script JavaScript có còn phụ thuộc Nashorn không?
-8. Các JAR của engine và dependency đã được nạp vào đúng classpath hoặc module path chưa?
-9. ScriptEngineManager có phát hiện engine trong môi trường CI không?
-10. setbeans có cần true hay chỉ cần project và self?
-11. Scriptdef đã khai báo đầy đủ attribute và nested element chưa?
-12. Script có kiểm tra giá trị null hoặc đầu vào không hợp lệ không?
-13. Có cần src và encoding UTF-8 để quản lý script dài không?
-14. Engine có hỗ trợ Compilable trước khi bật compiled không?
-15. Script có thể thực hiện thao tác nhạy cảm nào với quyền của tiến trình Ant?
-16. Phiên bản engine và JDK đã được khóa nhất quán giữa máy phát triển và CI chưa?
+1. Can this logic be accomplished with standard Ant tasks?
+2. Do we need to run a one-off script snippet or define a reusable new task?
+3. Does the chosen engine belong to BSF or JSR-223?
+4. Is `manager` set explicitly?
+5. Does `language` match an alias registered by the engine?
+6. Does the target JDK include that engine built in, or must an external engine be added?
+7. If running on JDK 15+, do JavaScript scripts still depend on Nashorn?
+8. Are the engine JARs and dependencies loaded onto the right classpath or module path?
+9. Does `ScriptEngineManager` detect the engine in the CI environment?
+10. Does `setbeans` need to be `true`, or are `project` and `self` sufficient?
+11. Has `scriptdef` declared all required attributes and nested elements?
+12. Does the script check for `null` values or invalid inputs?
+13. Are `src` and `UTF-8` encoding needed to manage long scripts?
+14. Does the engine support `Compilable` before enabling `compiled`?
+15. What sensitive operations could the script perform with the Ant process's privileges?
+16. Are engine and JDK versions pinned consistently between developer machines and CI?
 
-script giúp thực thi logic script trong một target; scriptdef đóng gói logic thành task Ant mới; JSR-223 cung cấp cơ chế để Java tìm và gọi engine. Khi cấu hình đúng engine cho JDK đang chạy, kiểm soát classpath/module path và giữ script có phạm vi rõ ràng, Ant có thể mở rộng build bằng ngôn ngữ script mà vẫn duy trì cấu trúc buildfile dễ đọc.
+`script` executes script logic inside a target; `scriptdef` packages logic into a new Ant task; JSR-223 provides the mechanism for Java to discover and invoke engines. When the right engine is configured for the target JDK, classpath/module path are controlled, and scripts remain well scoped, Ant can extend builds with scripting languages while preserving a readable buildfile structure.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Ant — Script Task](https://ant.apache.org/manual/Tasks/script.html)
 - [Apache Ant — Scriptdef Task](https://ant.apache.org/manual/Tasks/scriptdef.html)
@@ -971,4 +971,3 @@ script giúp thực thi logic script trong một target; scriptdef đóng gói l
 - [Oracle — JDK 15 Release Notes: Removal of Nashorn](https://www.oracle.com/java/technologies/javase/15-relnote-issues.html)
 - [GraalJS — Run GraalJS on a Stock JDK](https://github.com/oracle/graaljs/blob/master/docs/user/RunOnJDK.md)
 - [GraalVM — ScriptEngine (JSR-223)](https://www.graalvm.org/jdk25/reference-manual/js/ScriptEngine/)
-

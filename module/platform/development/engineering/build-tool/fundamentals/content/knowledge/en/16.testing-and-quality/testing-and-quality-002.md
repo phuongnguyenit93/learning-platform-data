@@ -1,27 +1,27 @@
-# Phân biệt biên dịch mã kiểm thử với thực thi kiểm thử
+# Distinguishing Test Compilation from Test Execution
 
-Trong một dự án Java, mã kiểm thử cũng là mã nguồn. Nó phải được biên dịch trước khi máy ảo Java có thể nạp và chạy các test. Tuy nhiên, **biên dịch mã kiểm thử (test compilation)** và **thực thi kiểm thử (test execution)** là hai công việc khác nhau, có đầu vào, classpath và mục tiêu riêng.
+In a Java project, test code is also source code. It must be compiled before the Java Virtual Machine can load and run the tests. However, **test compilation** and **test execution** are two distinct activities with separate inputs, classpaths, and goals.
 
-Biên dịch kiểm thử xác nhận rằng các file test có cú pháp và kiểu hợp lệ, các lớp được tham chiếu có thể được tìm thấy trên compile classpath, và mã test có thể chuyển thành bytecode. Thực thi kiểm thử nạp bytecode đó, tìm các phương thức hoặc lớp được đánh dấu là test, gọi test engine, chạy mã và đánh giá kết quả.
+Test compilation verifies that test files have valid syntax and types, that referenced classes can be found on the compile classpath, and that test code can be transformed into bytecode. Test execution loads that bytecode, discovers methods or classes marked as tests, invokes the test engine, runs the code, and evaluates the results.
 
-Vì vậy, một dự án có thể biên dịch test thành công nhưng vẫn có test thất bại khi chạy. Ngược lại, nếu mã test không biên dịch được, bước thực thi test không thể chạy những test đó. Hiểu ranh giới này giúp đọc build log chính xác, chọn đúng task khi cần kiểm tra và xác định lỗi thuộc compiler hay thuộc quá trình chạy chương trình.
+Therefore, a project can compile tests successfully and still have tests fail at runtime. Conversely, if test code fails to compile, the test execution step cannot run those tests. Understanding this boundary helps you read build logs accurately, choose the right task when checking, and determine whether an error belongs to the compiler or to program execution.
 
-## 1. Hai công việc có mục tiêu khác nhau
+## 1. Two Activities with Different Goals
 
-| Khía cạnh | Biên dịch mã kiểm thử | Thực thi kiểm thử |
+| Aspect | Test Compilation | Test Execution |
 |---|---|---|
-| Mục tiêu | Chuyển mã nguồn test thành bytecode | Chạy các test và đánh giá hành vi |
-| Đầu vào chính | File `.java` trong source set test, main output, compile classpath và compiler options | Bytecode test/main, test runtime classpath, test engine và môi trường chạy |
-| Công cụ trực tiếp | Java compiler (`javac`) thông qua build tool | Test runner và test engine như JUnit Platform/Jupiter hoặc TestNG |
-| Kết quả | File `.class` của test | Kết quả pass/fail/skip, báo cáo và log |
-| Lỗi tiêu biểu | Sai cú pháp, không tìm thấy symbol, thiếu test API trên compile classpath | Assertion thất bại, exception, thiếu runtime dependency, không tìm thấy test engine |
-| Có chạy method test không? | Không | Có |
+| Goal | Transform test source code into bytecode | Run tests and evaluate behavior |
+| Primary inputs | `.java` files in the test source set, main output, compile classpath, and compiler options | Test/main bytecode, test runtime classpath, test engine, and runtime environment |
+| Direct tool | Java compiler (`javac`) via the build tool | Test runner and test engine such as JUnit Platform/Jupiter or TestNG |
+| Output | Test `.class` files | Pass/fail/skip results, reports, and logs |
+| Typical errors | Syntax errors, cannot find symbol, missing test API on compile classpath | Assertion failures, exceptions, missing runtime dependencies, test engine not found |
+| Runs test methods? | No | Yes |
 
-Ví dụ, compiler có thể xác nhận rằng lời gọi `assertEquals(expected, actual)` hợp lệ và class `OrderService` tồn tại. Nó không gọi `OrderService.createOrder()` để kiểm tra kết quả thực tế. Việc gọi method, thực hiện assertion và ghi nhận pass/fail chỉ xảy ra khi test được thực thi.
+For example, the compiler can verify that calling `assertEquals(expected, actual)` is valid and that the `OrderService` class exists. It does not invoke `OrderService.createOrder()` to check the actual return value. Method invocation, assertion evaluation, and pass/fail recording only happen when tests are executed.
 
-## 2. Mã kiểm thử nằm ở đâu?
+## 2. Where Does Test Code Live?
 
-Với Gradle Java plugin và Maven, quy ước phổ biến là đặt mã kiểm thử trong `src/test/java` và tài nguyên kiểm thử trong `src/test/resources`:
+With the Gradle Java plugin and Maven, the common convention is to place test source code in `src/test/java` and test resources in `src/test/resources`:
 
 ```text
 order-service/
@@ -38,25 +38,25 @@ order-service/
             └── fixtures/order.json
 ```
 
-`src/main/java` chứa mã nguồn ứng dụng. `src/test/java` chứa mã nguồn chỉ phục vụ kiểm thử. `src/test/resources` chứa fixture, dữ liệu mẫu và cấu hình dành riêng cho test.
+`src/main/java` contains application source code. `src/test/java` contains source code used only for testing. `src/test/resources` contains fixtures, sample data, and test-specific configurations.
 
-Build tool tổ chức chúng thành hai source set hoặc nhóm đầu ra riêng. Nhờ đó, các lớp và thư viện chỉ dành cho test không tự động trở thành dependency runtime thông thường của ứng dụng được phát hành.
+The build tool organizes them into two separate source sets or output groups. As a result, test-only classes and libraries do not automatically become regular runtime dependencies of the released application.
 
-Các thư mục trên là quy ước mặc định, không phải giới hạn bắt buộc. Gradle có thể cấu hình `sourceSets`; Maven có thể cấu hình source/test source directory trong POM hoặc qua plugin.
+These directories are default conventions, not mandatory restrictions. Gradle can configure `sourceSets`; Maven can configure source/test source directories in the POM or via plugins.
 
-## 3. Giai đoạn biên dịch mã kiểm thử
+## 3. The Test Compilation Phase
 
-### 3.1. Compiler làm gì?
+### 3.1. What Does the Compiler Do?
 
-Java compiler đọc mã nguồn test và kiểm tra các điều kiện cần thiết để tạo bytecode:
+The Java compiler reads test source code and checks the conditions required to produce bytecode:
 
-- Cú pháp Java hợp lệ.
-- Kiểu dữ liệu và chữ ký method được sử dụng đúng.
-- Các lớp, interface, method và field được tham chiếu có thể được phân giải.
-- Các import trỏ đến package và kiểu có trong compile classpath hoặc module path phù hợp.
-- Các tùy chọn ngôn ngữ và phiên bản bytecode tương thích với cấu hình compiler.
+- Valid Java syntax.
+- Correct use of data types and method signatures.
+- Referenced classes, interfaces, methods, and fields can be resolved.
+- Imports point to packages and types present on the appropriate compile classpath or module path.
+- Language options and bytecode versions are compatible with compiler settings.
 
-Ví dụ test:
+Example test:
 
 ```java
 package com.example;
@@ -77,44 +77,44 @@ class OrderServiceTest {
 }
 ```
 
-Khi biên dịch, compiler kiểm tra rằng `OrderService` có thể được tìm thấy, `createOrder()` tồn tại với kiểu trả về phù hợp, JUnit API có trên compile classpath, và các lời gọi assertion hợp lệ. Compiler không gọi `createOrder()` và không so sánh giá trị trả về với chuỗi `CREATED`.
+During compilation, the compiler checks that `OrderService` can be found, `createOrder()` exists with a compatible return type, the JUnit API is on the compile classpath, and assertion calls are valid. The compiler does not call `createOrder()` and does not compare the return value against `"CREATED"`.
 
-Nếu method `createOrder()` thực tế trả về `PENDING`, mã test vẫn có thể biên dịch thành công. Sai khác chỉ được phát hiện khi test chạy và assertion được thực thi.
+If `createOrder()` actually returns `PENDING`, the test code can still compile successfully. The mismatch is only detected when the test runs and the assertion is evaluated.
 
-### 3.2. Compile classpath của test
+### 3.2. Test Compile Classpath
 
-Mã test thường sử dụng cả lớp chính của ứng dụng lẫn thư viện kiểm thử. Vì vậy, test compile classpath thường bao gồm:
+Test code typically uses both the application's main classes and testing libraries. Therefore, the test compile classpath usually includes:
 
-- Đầu ra đã biên dịch của mã nguồn chính.
-- Dependency cần để biên dịch mã nguồn test.
-- Các dependency compile khác mà cấu hình test kế thừa theo quy tắc build tool.
+- Compiled output of the main source code.
+- Dependencies required to compile the test source code.
+- Other compile dependencies inherited by the test configuration according to build tool rules.
 
-Ví dụ, test gọi `new OrderService()` nên cần nhìn thấy class `OrderService`. Test import `org.junit.jupiter.api.Test` nên cần JUnit API trên compile classpath.
+For instance, a test calling `new OrderService()` needs to see the `OrderService` class. A test importing `org.junit.jupiter.api.Test` needs the JUnit API on the compile classpath.
 
-Nếu JUnit chỉ có trong runtime classpath nhưng không có trên compile classpath, compiler sẽ báo lỗi không tìm thấy package hoặc symbol khi xử lý import và annotation. Ngược lại, nếu một test chỉ biên dịch mà thiếu test engine ở runtime, vấn đề có thể chỉ xuất hiện khi chạy test.
+If JUnit is only on the runtime classpath and missing from the compile classpath, the compiler reports package- or symbol-not-found errors when processing imports and annotations. Conversely, if a test compiles but lacks the test engine at runtime, the issue may only appear when running tests.
 
-### 3.3. Tài nguyên kiểm thử được xử lý riêng
+### 3.3. Test Resources Are Processed Separately
 
-Test có thể cần file JSON, CSV hoặc properties. Build tool xử lý `src/test/resources` và đặt chúng vào test output để test có thể tìm bằng classpath resource API.
+Tests may need JSON, CSV, or properties files. The build tool processes `src/test/resources` and places them into the test output so tests can load them via classpath resource APIs.
 
-Ví dụ:
+Example:
 
 ```java
 try (var input = getClass().getResourceAsStream("/fixtures/order.json")) {
     if (input == null) {
         throw new IllegalStateException("Missing test fixture");
     }
-    // Đọc dữ liệu fixture
+    // Read fixture data
 }
 ```
 
-Xử lý resource kiểm thử và biên dịch mã kiểm thử là hai công việc riêng. Một task tổng hợp có thể yêu cầu cả hai hoàn tất trước khi test chạy.
+Processing test resources and compiling test code are two separate tasks. An aggregating task may require both to finish before tests run.
 
-### 3.4. Đầu ra của biên dịch kiểm thử
+### 3.4. Test Compilation Outputs
 
-Với Gradle Java plugin, lớp test được đặt mặc định trong `build/classes/java/test`, còn test resource được xử lý vào `build/resources/test`. Với Maven, đầu ra thường nằm trong `target/test-classes`.
+With the Gradle Java plugin, compiled test classes are placed by default in `build/classes/java/test`, and test resources are processed into `build/resources/test`. With Maven, outputs typically reside in `target/test-classes`.
 
-Ví dụ Gradle:
+Gradle example:
 
 ```text
 build/
@@ -128,78 +128,78 @@ build/
     └── fixtures/order.json
 ```
 
-Các file `.class` trong `classes/java/test` là đầu ra của compiler. Chúng chưa phải kết quả pass/fail và cũng không chứng minh test đã chạy.
+The `.class` files in `classes/java/test` are compiler outputs. They are not pass/fail results and do not prove that tests have run.
 
-## 4. Giai đoạn thực thi kiểm thử
+## 4. The Test Execution Phase
 
-### 4.1. Test runner và test engine
+### 4.1. Test Runner and Test Engine
 
-Sau khi test đã được biên dịch, test runner chịu trách nhiệm khởi chạy quá trình kiểm thử. Runner cần biết cách tìm test, framework nào xử lý test và classpath nào cung cấp các thành phần runtime.
+After tests are compiled, the test runner is responsible for launching the test execution process. The runner needs to know how to locate tests, which framework handles them, and which classpath provides runtime components.
 
-Với JUnit 5, JUnit Platform cung cấp nền tảng chạy test và JUnit Jupiter là test engine xử lý các test viết bằng API Jupiter như `@Test`, `@BeforeEach` và `@AfterEach`. Các framework khác có thể dùng engine hoặc provider tương ứng.
+With JUnit 5, the JUnit Platform provides the foundation for running tests, and JUnit Jupiter is the test engine that handles tests written with Jupiter APIs such as `@Test`, `@BeforeEach`, and `@AfterEach`. Other frameworks use their corresponding engines or providers.
 
-Quá trình thực thi thường gồm các bước:
+The execution process typically includes these steps:
 
-1. Tạo test runtime classpath hoặc module path.
-2. Khởi động test runner.
-3. Khám phá các test phù hợp với engine, tên lớp, annotation và filter.
-4. Tạo instance test và thực hiện lifecycle callback theo framework.
-5. Gọi method test.
-6. Đánh giá assertion và ghi nhận kết quả.
-7. Thu thập log, exception và báo cáo.
+1. Construct the test runtime classpath or module path.
+2. Start the test runner.
+3. Discover tests matching the engine, class names, annotations, and filters.
+4. Instantiate test classes and run framework lifecycle callbacks.
+5. Invoke test methods.
+6. Evaluate assertions and record outcomes.
+7. Collect logs, exceptions, and reports.
 
-Một test có thể biên dịch thành công nhưng không được phát hiện nếu tên lớp hoặc method không phù hợp quy tắc discovery, filter loại bỏ test, hoặc engine cần thiết không có trên runtime classpath.
+A test can compile successfully yet go undiscovered if the class or method name does not match discovery rules, a filter excludes it, or the required engine is absent from the runtime classpath.
 
-### 4.2. Runtime classpath của test
+### 4.2. Test Runtime Classpath
 
-Runtime classpath có thể chứa các thành phần mà compiler không cần để kiểm tra mã nguồn nhưng test runner cần khi thực thi. Ví dụ:
+The runtime classpath can contain components that the compiler does not need to check source code, but the test runner needs during execution. For example:
 
-- JUnit engine hoặc TestNG runtime.
-- Thư viện hỗ trợ test chỉ cần khi chạy.
-- Driver database hoặc client kết nối dịch vụ cho integration test.
-- Thư viện mock, fixture hoặc assertion có phần runtime.
-- Các dependency runtime của ứng dụng.
+- JUnit engine or TestNG runtime.
+- Test support libraries needed only at runtime.
+- Database drivers or service clients for integration tests.
+- Mocking, fixture, or assertion libraries with runtime components.
+- The application's runtime dependencies.
 
-Một dependency có thể nằm trên compile classpath mà không có nghĩa mọi thành phần runtime đã sẵn sàng. Vì vậy cần phân biệt `testCompileClasspath` với `testRuntimeClasspath` trong Gradle, hoặc scope test và dependency tree trong Maven.
+Having a dependency on the compile classpath does not guarantee that all runtime components are present. Therefore, you should distinguish `testCompileClasspath` from `testRuntimeClasspath` in Gradle, or test scope and the dependency tree in Maven.
 
-### 4.3. Assertion chỉ được đánh giá khi test chạy
+### 4.3. Assertions Are Only Evaluated at Runtime
 
-Assertion là điều kiện mà test dùng để so sánh kết quả thực tế với kết quả mong đợi. Ví dụ:
+An assertion is a condition a test uses to compare actual results with expected results. Example:
 
 ```java
 assertEquals("CREATED", status);
 ```
 
-Compiler chỉ kiểm tra lời gọi `assertEquals` có hợp lệ về kiểu và chữ ký hay không. Khi test runner gọi method test, JUnit mới thực thi assertion. Nếu giá trị thực tế không bằng giá trị mong đợi, test được ghi nhận là thất bại.
+The compiler only checks whether the `assertEquals` call is valid in terms of types and signature. Only when the test runner invokes the test method does JUnit evaluate the assertion. If the actual value does not match the expected value, the test is recorded as failed.
 
-Tương tự, exception do code ứng dụng ném ra, timeout, lỗi kết nối database hoặc lỗi cấu hình môi trường chỉ được quan sát trong lúc chạy test, trừ khi chúng gây ra lỗi ngay trong quá trình biên dịch (điều hiếm gặp với các vấn đề runtime thông thường).
+Similarly, exceptions thrown by application code, timeouts, database connection failures, or environment configuration errors are only observed during test execution, unless they cause an error during compilation itself (which is rare for typical runtime issues).
 
-### 4.4. Kết quả thực thi
+### 4.4. Execution Outcomes
 
-Test runner ghi nhận trạng thái của từng test, thường gồm:
+The test runner records the status of each test, typically including:
 
-- **Passed:** test chạy và các điều kiện mong đợi đều đạt.
-- **Failed:** test chạy nhưng assertion hoặc điều kiện xác minh không đạt.
-- **Aborted/Skipped:** test bị hủy hoặc bỏ qua theo điều kiện/framework/configuration.
-- **Error:** test không hoàn tất do exception hoặc lỗi môi trường không được xử lý như một assertion failure.
+- **Passed:** the test ran and all expected conditions succeeded.
+- **Failed:** the test ran, but an assertion or verification condition was not met.
+- **Aborted/Skipped:** the test was aborted or skipped based on a condition, framework rule, or configuration.
+- **Error:** the test did not complete due to an unhandled exception or environment error not treated as an assertion failure.
 
-Tên trạng thái cụ thể và cách hiển thị phụ thuộc test framework và build tool. Báo cáo giúp xác định test nào chạy, test nào thất bại và stack trace hoặc thông tin liên quan.
+Exact status names and display formats depend on the test framework and build tool. Reports help identify which tests ran, which failed, and relevant stack traces or diagnostic details.
 
-## 5. Hai bước trong Gradle Java plugin
+## 5. The Two Steps in the Gradle Java Plugin
 
-Gradle Java plugin tạo task riêng cho biên dịch test, xử lý test resource và thực thi test. Các task thường gặp:
+The Gradle Java plugin creates separate tasks for compiling tests, processing test resources, and executing tests. Common tasks:
 
-| Task | Công việc |
+| Task | Responsibility |
 |---|---|
-| `compileJava` | Biên dịch mã nguồn chính |
-| `processResources` | Xử lý tài nguyên chính |
-| `classes` | Gom các đầu ra chính cần thiết |
-| `compileTestJava` | Biên dịch mã nguồn test |
-| `processTestResources` | Xử lý tài nguyên test |
-| `testClasses` | Gom đầu ra đã biên dịch và tài nguyên của test source set |
-| `test` | Thực thi các test được phát hiện |
+| `compileJava` | Compiles main source code |
+| `processResources` | Processes main resources |
+| `classes` | Aggregates required main outputs |
+| `compileTestJava` | Compiles test source code |
+| `processTestResources` | Processes test resources |
+| `testClasses` | Aggregates compiled classes and resources of the `test` source set |
+| `test` | Executes discovered tests |
 
-Task graph khái quát:
+Conceptual task graph:
 
 ```mermaid
 flowchart TD
@@ -212,57 +212,57 @@ flowchart TD
     G --> H["Test reports"]
 ```
 
-Sơ đồ minh họa quan hệ tiêu biểu của Java plugin. Task graph thực tế có thể có thêm task, dependency và cấu hình do plugin khác hoặc build script bổ sung.
+This diagram illustrates the typical relationships of the Java plugin. An actual task graph may include additional tasks, dependencies, and configurations added by other plugins or the build script.
 
-### 5.1. Chỉ biên dịch mã test
+### 5.1. Compiling Test Code Only
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew compileTestJava
 ```
 
-Gradle thực hiện các task tiền đề cần thiết để có main output và compile classpath, sau đó biên dịch mã test. Lệnh này không yêu cầu task `test` chạy các method test.
+Gradle executes the prerequisite tasks needed to produce main outputs and the compile classpath, then compiles the test code. This command does not instruct the `test` task to execute test methods.
 
-Nếu mã test có lỗi cú pháp hoặc không tìm thấy JUnit API, lệnh có thể thất bại tại `compileTestJava`. Nếu biên dịch thành công, ta chỉ biết test source có thể được chuyển thành bytecode theo cấu hình hiện tại.
+If the test code has syntax errors or cannot find the JUnit API, the command may fail at `compileTestJava`. If compilation succeeds, you only know that the test sources can be converted into bytecode under the current configuration.
 
-### 5.2. Xử lý đầy đủ test classes nhưng chưa thực thi test
+### 5.2. Preparing Full Test Classes Without Executing Tests
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew testClasses
 ```
 
-Task tổng hợp `testClasses` yêu cầu đầu ra của các task như `compileTestJava` và `processTestResources`. Nó chuẩn bị test output để runner sử dụng, nhưng không thực thi test.
+The aggregating `testClasses` task requires the outputs of tasks such as `compileTestJava` and `processTestResources`. It prepares test outputs for the runner to use, without executing the tests.
 
-Đây là lệnh hữu ích khi muốn xác nhận mã test và fixture đã được chuẩn bị mà chưa cần khởi động test runner hoặc dịch vụ tích hợp.
+This is useful when you want to verify that test code and fixtures are prepared without starting the test runner or integration services.
 
-### 5.3. Thực thi test
+### 5.3. Executing Tests
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew test
 ```
 
-Task `test` phụ thuộc vào test classes và runtime classpath. Gradle khởi chạy test execution, phát hiện test phù hợp và ghi kết quả. Nếu test source không biên dịch được, các task tiền đề thất bại nên test không thể thực thi.
+The `test` task depends on test classes and the runtime classpath. Gradle launches test execution, discovers matching tests, and records results. If test sources fail to compile, prerequisite tasks fail so tests cannot execute.
 
-Có thể lọc một nhóm test:
+You can filter a subset of tests:
 
 ```bash
-# Chỉ chạy các test có tên phù hợp
+# Run only tests with matching names
 ./gradlew test --tests "com.example.OrderServiceTest"
 
-# Chạy một test method cụ thể
+# Run a specific test method
 ./gradlew test --tests "com.example.OrderServiceTest.createsOrderWithExpectedStatus"
 ```
 
-Filter chỉ tác động đến test được thực thi; nó không biến `compileTestJava` thành một bước chạy assertion. Mã test cần được biên dịch trước khi runner có thể gọi nó.
+Filters only affect which tests are executed; they do not turn `compileTestJava` into a step that evaluates assertions. Test code must be compiled before the runner can invoke it.
 
-### 5.4. Cấu hình JUnit Jupiter trong Gradle
+### 5.4. Configuring JUnit Jupiter in Gradle
 
-Ví dụ Groovy DSL:
+Groovy DSL example:
 
 ```groovy
 plugins {
@@ -283,33 +283,33 @@ tasks.named('test') {
 }
 ```
 
-Ở đây:
+Here:
 
-- `testImplementation` cung cấp JUnit API cho biên dịch test và các dependency cần thiết trong test configuration.
-- `testRuntimeOnly` cung cấp launcher chỉ cần khi chạy test.
-- `useJUnitPlatform()` cấu hình task `test` sử dụng JUnit Platform để khám phá và thực thi test.
+- `testImplementation` provides the JUnit API for test compilation and dependencies needed in the test configuration.
+- `testRuntimeOnly` provides the launcher needed only when running tests.
+- `useJUnitPlatform()` configures the `test` task to use the JUnit Platform to discover and execute tests.
 
-Nếu thiếu JUnit API trên compile classpath, `compileTestJava` có thể lỗi với thông báo không tìm thấy `org.junit.jupiter.api`. Nếu thiếu engine hoặc thành phần runtime cần thiết, mã test có thể biên dịch được nhưng test execution không chạy đúng hoặc không phát hiện test. Cần phân tích lỗi ở đúng task và runtime classpath.
+If the JUnit API is missing from the compile classpath, `compileTestJava` may fail with a message that `org.junit.jupiter.api` cannot be found. If the engine or required runtime components are missing, test code may compile while test execution fails to run properly or discovers no tests. Analyze the error at the corresponding task and runtime classpath.
 
-### 5.5. Báo cáo test của Gradle
+### 5.5. Gradle Test Reports
 
-Sau khi `test` chạy, Gradle Java plugin thường tạo báo cáo HTML trong:
+After `test` runs, the Gradle Java plugin typically generates an HTML report at:
 
 ```text
 build/reports/tests/test/index.html
 ```
 
-Kết quả XML thường nằm trong:
+XML results typically reside in:
 
 ```text
 build/test-results/test/
 ```
 
-Đường dẫn có thể được tùy chỉnh. Báo cáo cho biết test nào pass, fail hoặc bị bỏ qua; khi thất bại, có thể xem assertion message và stack trace để xác định nguyên nhân.
+Paths can be customized. Reports show which tests passed, failed, or were skipped; on failure, you can inspect assertion messages and stack traces to identify the cause.
 
-## 6. Biên dịch test và thực thi test trong Maven
+## 6. Test Compilation and Test Execution in Maven
 
-Maven tổ chức build theo lifecycle và phase. Với default lifecycle, các phase liên quan đến kiểm thử xuất hiện theo thứ tự:
+Maven organizes builds into lifecycles and phases. In the default lifecycle, test-related phases appear in this order:
 
 ```text
 process-resources
@@ -327,41 +327,41 @@ test-compile
 test
 ```
 
-Mỗi phase có thể kích hoạt một hoặc nhiều plugin goal. Với dự án Java Maven thông thường:
+Each phase can trigger one or more plugin goals. For a typical Java Maven project:
 
-| Phase | Công việc tiêu biểu |
+| Phase | Typical Work |
 |---|---|
-| `process-test-resources` | Sao chép/xử lý tài nguyên test |
-| `test-compile` | Biên dịch mã nguồn trong test source directory |
-| `test` | Chạy unit test qua Maven Surefire Plugin |
+| `process-test-resources` | Copies/processes test resources |
+| `test-compile` | Compiles source code in the test source directory |
+| `test` | Runs unit tests via the Maven Surefire Plugin |
 
-### 6.1. Chỉ biên dịch mã test với Maven
+### 6.1. Compiling Test Code Only with Maven
 
-Chạy:
+Run:
 
 ```bash
 ./mvnw test-compile
 ```
 
-Maven thực thi các phase trước đó của default lifecycle đến `test-compile`, bao gồm biên dịch mã nguồn chính, xử lý test resources và biên dịch mã nguồn test. Lệnh này chưa đi tới phase `test`, vì vậy Surefire chưa chạy unit test theo lifecycle thông thường.
+Maven executes prior phases of the default lifecycle up to `test-compile`, including compiling main source code, processing test resources, and compiling test source code. This command does not reach the `test` phase, so Surefire does not run unit tests in the standard lifecycle flow.
 
-Nếu test source có lỗi compiler, Maven dừng tại bước `test-compile`. Nếu lệnh thành công, điều đó xác nhận mã test đã biên dịch, không xác nhận assertion đã chạy.
+If test sources contain compiler errors, Maven stops at `test-compile`. If the command succeeds, it confirms that test code compiled, not that assertions ran.
 
-### 6.2. Thực thi test với Maven
+### 6.2. Executing Tests with Maven
 
-Chạy:
+Run:
 
 ```bash
 ./mvnw test
 ```
 
-Maven đi qua các phase cần thiết trước `test`, bao gồm `test-compile`, sau đó thực thi goal của Maven Surefire Plugin được gắn vào phase `test`. Surefire tìm và chạy các test theo cấu hình và quy tắc discovery của nó.
+Maven executes the required phases prior to `test`, including `test-compile`, and then runs the Maven Surefire Plugin goal bound to the `test` phase. Surefire discovers and runs tests according to its configuration and discovery rules.
 
-Vì vậy, `mvn test` thường vừa biên dịch mã test vừa chạy test. Nếu muốn tách riêng hai công việc để điều tra, có thể chạy `mvn test-compile` trước, sau đó `mvn test`.
+Thus, `mvn test` typically both compiles test code and executes tests. If you want to separate the two steps for investigation, you can run `mvn test-compile` first, followed by `mvn test`.
 
-### 6.3. Cấu hình JUnit 5 trong Maven
+### 6.3. Configuring JUnit 5 in Maven
 
-Ví dụ phần liên quan trong `pom.xml`:
+Example snippet in `pom.xml`:
 
 ```xml
 <properties>
@@ -389,41 +389,41 @@ Ví dụ phần liên quan trong `pom.xml`:
 </build>
 ```
 
-Dependency JUnit có scope `test`, nên nó phục vụ biên dịch và thực thi test của project. Maven Surefire chịu trách nhiệm chạy unit test trong phase `test`. Phiên bản plugin và cấu hình thực tế nên được quản lý theo chính sách của dự án, ví dụ qua parent POM hoặc `pluginManagement`.
+The JUnit dependency has `test` scope, so it serves both compilation and execution of the project's tests. Maven Surefire is responsible for running unit tests in the `test` phase. Actual plugin versions and settings should be managed according to project policy, such as via a parent POM or `pluginManagement`.
 
-### 6.4. Báo cáo Surefire
+### 6.4. Surefire Reports
 
-Maven Surefire thường ghi báo cáo trong:
+Maven Surefire typically writes reports to:
 
 ```text
 target/surefire-reports/
 ```
 
-Các file báo cáo giúp xác định số test chạy, test thất bại, lỗi và thời gian thực thi. Nếu `test-compile` thành công nhưng `test` thất bại, hãy mở báo cáo Surefire để biết lỗi xảy ra trong test nào.
+Report files help identify the number of tests run, failed tests, errors, and execution times. If `test-compile` succeeds but `test` fails, open the Surefire reports to see which test experienced the failure.
 
-## 7. So sánh lệnh Gradle và Maven
+## 7. Comparing Gradle and Maven Commands
 
-| Mục tiêu | Gradle Java plugin | Maven default lifecycle |
+| Goal | Gradle Java Plugin | Maven Default Lifecycle |
 |---|---|---|
-| Biên dịch mã nguồn chính | `compileJava` | `compile` |
-| Xử lý test resources | `processTestResources` | `process-test-resources` |
-| Biên dịch mã test | `compileTestJava` | `test-compile` phase |
-| Chuẩn bị toàn bộ test output | `testClasses` | Không có một phase mặc định riêng tương đương hoàn toàn; `test-compile` hoàn tất các bước chuẩn bị trước test |
-| Thực thi unit test | `test` | `test` phase qua Surefire |
-| Xem các công việc có thể chạy | `./gradlew tasks --all` | `./mvnw help:describe` hoặc xem lifecycle/plugin goal |
+| Compile main source code | `compileJava` | `compile` |
+| Process test resources | `processTestResources` | `process-test-resources` |
+| Compile test code | `compileTestJava` | `test-compile` phase |
+| Prepare all test outputs | `testClasses` | No exact single default phase equivalent; `test-compile` completes pre-test preparation steps |
+| Execute unit tests | `test` | `test` phase via Surefire |
+| Inspect runnable work | `./gradlew tasks --all` | `./mvnw help:describe` or check lifecycle/plugin goals |
 
-Khác biệt về cách tổ chức:
+Differences in organization:
 
-- Gradle cho phép gọi task riêng. `compileTestJava` chỉ biên dịch test; `test` là task thực thi test và phụ thuộc vào các task chuẩn bị cần thiết.
-- Maven dùng phase theo thứ tự. Gọi `test-compile` chạy các phase trước đó đến biên dịch test; gọi `test` tiếp tục đến phase thực thi test.
+- Gradle allows invoking individual tasks. `compileTestJava` only compiles tests; `test` is the task that executes tests and depends on the required preparation tasks.
+- Maven uses sequential phases. Calling `test-compile` runs earlier phases through test compilation; calling `test` continues to the test execution phase.
 
-Không nên suy luận hai lệnh chỉ vì tên gần giống nhau. Hãy xác định phase hoặc task mà lệnh yêu cầu và các công việc được nối vào nó.
+Do not assume two commands behave identically merely because their names look similar. Identify the phase or task the command requests and the work attached to it.
 
-## 8. Phân loại lỗi theo đúng giai đoạn
+## 8. Classifying Errors by Stage
 
-### 8.1. Lỗi biên dịch mã test
+### 8.1. Test Compilation Errors
 
-Ví dụ thông báo:
+Example messages:
 
 ```text
 error: cannot find symbol
@@ -431,157 +431,157 @@ error: cannot find symbol
     ^
 ```
 
-Hoặc:
+Or:
 
 ```text
 package org.junit.jupiter.api does not exist
 ```
 
-Đây là lỗi compiler. Các nguyên nhân có thể gồm:
+These are compiler errors. Possible causes include:
 
-- Tên lớp hoặc method trong test không đúng.
-- Thiếu import hoặc sai package.
-- Dependency chứa API test chưa có trong test compile classpath.
-- Mã nguồn chính chưa được đưa vào classpath test.
-- Cấu hình source set hoặc test source directory sai.
-- Compiler options hoặc Java version không tương thích với mã nguồn.
+- Incorrect class or method names in the test.
+- Missing imports or wrong package declarations.
+- The dependency containing the test API is not on the test compile classpath.
+- Main source code is not included on the test classpath.
+- Misconfigured source set or test source directory.
+- Compiler options or Java version incompatible with the source code.
 
-Hướng điều tra là xem task compile test, source file và compile classpath. Chạy lại test runner không giải quyết được lỗi compiler.
+The investigation path is to inspect the test compilation task, source files, and compile classpath. Re-running the test runner will not resolve compiler errors.
 
-### 8.2. Test biên dịch thành công nhưng không tìm thấy test
+### 8.2. Tests Compile Successfully but Are Not Discovered
 
-Một số nguyên nhân:
+Possible causes:
 
-- Tên lớp hoặc method không phù hợp quy tắc discovery.
-- Annotation test không thuộc framework/engine đang được cấu hình.
-- JUnit Platform chưa được chọn trong Gradle `Test` task.
-- Test engine thiếu trên runtime classpath.
-- Test filter loại bỏ lớp hoặc method.
-- Test source set không nằm trong task đang chạy.
+- Class or method names do not match discovery rules.
+- Test annotations do not belong to the configured framework/engine.
+- `useJUnitPlatform()` is not enabled on the Gradle `Test` task.
+- Test engine is missing from the runtime classpath.
+- Test filters exclude the class or method.
+- The test source set is not included in the task being executed.
 
-Trong trường hợp này, hãy kiểm tra cấu hình runner, engine, runtime classpath và test filter. Không nên mặc định rằng test đã chạy chỉ vì file `.class` tồn tại.
+In this case, inspect the runner configuration, engine, runtime classpath, and test filters. Do not assume tests ran just because `.class` files exist.
 
-### 8.3. Test được phát hiện nhưng thất bại
+### 8.3. Tests Are Discovered but Fail
 
-Ví dụ:
+Example:
 
 ```text
 expected: <CREATED> but was: <PENDING>
 ```
 
-Đây là assertion failure. Mã test đã được biên dịch, runner đã gọi test và điều kiện kiểm tra không đạt. Cần đọc assertion, dữ liệu đầu vào và logic ứng dụng để tìm nguyên nhân.
+This is an assertion failure. Test code compiled, the runner invoked the test, and the verification condition failed. Read the assertion, input data, and application logic to find the cause.
 
-### 8.4. Test lỗi do môi trường runtime
+### 8.4. Tests Error Due to the Runtime Environment
 
-Ví dụ test cần kết nối database nhưng CI chưa khởi động database. Mã test có thể biên dịch thành công, nhưng khi thực thi sẽ nhận `Connection refused` hoặc timeout.
+For example, a test needs to connect to a database, but CI has not started the database yet. Test code can compile cleanly, yet at runtime it receives `Connection refused` or times out.
 
-Đây là lỗi runtime/test environment. Cần kiểm tra dịch vụ phụ trợ, biến môi trường, port, credentials và cấu hình integration test.
+This is a runtime/test environment error. Check supporting services, environment variables, ports, credentials, and integration test configuration.
 
-### 8.5. Bảng phân biệt nhanh
+### 8.5. Quick Diagnostic Table
 
-| Dấu hiệu | Giai đoạn có vấn đề | Nên kiểm tra |
+| Symptom | Problematic Stage | What to Check |
 |---|---|---|
-| `cannot find symbol` trong file test | Test compilation | Mã test, import, compile classpath |
-| `package ... does not exist` với JUnit API | Test compilation | `testImplementation` hoặc Maven test dependency |
-| `No tests found` | Test discovery/execution | Engine, naming convention, annotation và filter |
-| `NoClassDefFoundError` khi test chạy | Test runtime | Runtime dependency và classpath |
-| `expected ... but was ...` | Test execution | Assertion và hành vi ứng dụng |
-| `Connection refused` | Test execution/environment | Dịch vụ tích hợp và cấu hình runtime |
-| Test bị skip | Test execution/configuration | Điều kiện skip, assumption, filter và report |
+| `cannot find symbol` in a test file | Test compilation | Test code, imports, compile classpath |
+| `package ... does not exist` for JUnit API | Test compilation | `testImplementation` or Maven test dependency |
+| `No tests found` | Test discovery/execution | Engine, naming convention, annotations, and filters |
+| `NoClassDefFoundError` when tests run | Test runtime | Runtime dependencies and classpath |
+| `expected ... but was ...` | Test execution | Assertions and application behavior |
+| `Connection refused` | Test execution/environment | Integration services and runtime configuration |
+| Tests are skipped | Test execution/configuration | Skip conditions, assumptions, filters, and reports |
 
-## 9. Vì sao compile test thành công chưa chứng minh chất lượng?
+## 9. Why Successful Test Compilation Does Not Prove Quality
 
-Compiler chỉ kiểm tra một phần tính đúng đắn của chương trình. Nó không xác nhận rằng:
+The compiler only checks part of a program's correctness. It does not verify that:
 
-- Method được gọi trả về kết quả đúng.
-- Database lưu dữ liệu chính xác.
-- HTTP endpoint trả về status và body mong đợi.
-- Race condition hoặc lỗi đồng thời không xảy ra.
-- File cấu hình tồn tại trong môi trường triển khai.
-- Test fixture có nội dung phù hợp.
-- Tất cả test đã được phát hiện và thực thi.
+- Called methods return the right results.
+- Databases persist data accurately.
+- HTTP endpoints return expected statuses and bodies.
+- Race conditions or concurrency bugs do not occur.
+- Configuration files exist in the deployment environment.
+- Test fixtures contain appropriate content.
+- All tests were discovered and executed.
 
-Do đó, compile test là điều kiện cần để test có thể chạy, nhưng không thay thế test execution. Một lệnh chỉ biên dịch test hữu ích cho kiểm tra nhanh, song pipeline CI thường cần thực thi test trước khi coi build đã được kiểm chứng.
+Therefore, compiling tests is a necessary condition for tests to run, not a substitute for test execution. A compile-only test command is useful for quick checks, while CI pipelines generally need to execute tests before considering a build verified.
 
-Ngược lại, thực thi test cũng không thay thế hoàn toàn biên dịch. Khi test source thay đổi, build cần biên dịch lại để runner sử dụng đúng bytecode tương ứng. Build tool liên kết hai bước để bảo đảm test được chạy từ source hiện tại.
+Conversely, test execution does not completely replace compilation. When test sources change, the build must recompile so the runner executes the corresponding updated bytecode. The build tool links both steps to ensure tests run against the current sources.
 
-## 10. Incremental build và trạng thái task
+## 10. Incremental Builds and Task Outcomes
 
-Gradle theo dõi input/output của task để quyết định khi nào cần chạy lại. Vì vậy, khi gọi `./gradlew test`, không nhất thiết mọi task compile test và mọi test đều phải thực hiện lại từ đầu.
+Gradle tracks task inputs and outputs to decide when a task needs to re-run. Therefore, when invoking `./gradlew test`, not every test compilation task or every test necessarily runs from scratch.
 
-Một số trạng thái thường gặp trong log Gradle:
+Common task outcomes in Gradle logs:
 
-- `SUCCESS`: task đã thực thi thành công.
-- `UP-TO-DATE`: đầu vào và đầu ra hợp lệ nên task được bỏ qua.
-- `FROM-CACHE`: đầu ra được khôi phục từ build cache.
-- `NO-SOURCE`: không có source phù hợp để xử lý.
-- `SKIPPED`: task bị bỏ qua theo điều kiện hoặc cấu hình.
-- `FAILED`: task thất bại.
+- `SUCCESS`: the task executed successfully.
+- `UP-TO-DATE`: inputs and outputs are still valid, so the task was skipped.
+- `FROM-CACHE`: outputs were restored from the build cache.
+- `NO-SOURCE`: no matching sources to process.
+- `SKIPPED`: the task was skipped due to a condition or configuration.
+- `FAILED`: the task failed.
 
-Nếu `compileTestJava` là `UP-TO-DATE`, điều đó có nghĩa Gradle không cần biên dịch lại mã test theo trạng thái input/output hiện tại. Nó không có nghĩa test đã chạy. Task `test` có trạng thái riêng và có thể được thực thi hoặc bỏ qua theo trạng thái của chính nó.
+If `compileTestJava` is `UP-TO-DATE`, it means Gradle did not need to recompile test code given current inputs/outputs. It does not mean tests ran. The `test` task has its own outcome and can execute or be skipped according to its own state.
 
-Tương tự, nếu test không có source hoặc không có test được phát hiện, task có thể báo `NO-SOURCE` hoặc kết quả không có test theo cấu hình. Hãy đọc trạng thái từng task và báo cáo thay vì chỉ nhìn dòng cuối `BUILD SUCCESSFUL`.
+Similarly, if tests have no sources or no tests are discovered, a task may report `NO-SOURCE` or a zero-test result depending on configuration. Read individual task outcomes and reports rather than only looking at the final `BUILD SUCCESSFUL` line.
 
-Với task tự viết, cần khai báo input/output chính xác. Nếu một biến môi trường ảnh hưởng đến test nhưng bị bỏ sót khỏi input của task liên quan, incremental build có thể không phản ánh thay đổi môi trường như mong muốn. Các task test chuẩn của Gradle đã quản lý nhiều đầu vào phổ biến, nhưng task tùy chỉnh và integration setup vẫn cần được mô hình hóa cẩn thận.
+For custom tasks, declare inputs and outputs accurately. If an environment variable affects tests but is omitted from the relevant task's inputs, incremental builds may not reflect environment changes as intended. Standard Gradle test tasks already manage many common inputs, but custom tasks and integration setups still need careful modeling.
 
-## 11. Chạy riêng từng bước để điều tra
+## 11. Running Steps Individually to Investigate
 
-Khi build lỗi, có thể tách bước để tìm ranh giới vấn đề.
+When a build fails, you can isolate steps to locate the boundary of the issue.
 
 ### Gradle
 
 ```bash
-# Chỉ biên dịch mã nguồn test
+# Compile test source code only
 ./gradlew compileTestJava
 
-# Biên dịch và xử lý resource của test
+# Compile and process test resources
 ./gradlew testClasses
 
-# Thực thi test
+# Execute tests
 ./gradlew test
 
-# Chạy test với log chi tiết hơn
+# Run tests with more detailed logging
 ./gradlew test --info
 
-# Buộc task chạy lại để điều tra trạng thái up-to-date/cache
+# Force tasks to re-run to investigate up-to-date/cache state
 ./gradlew test --rerun-tasks
 ```
 
 ### Maven
 
 ```bash
-# Biên dịch mã test, chưa chạy test phase
+# Compile test code, without running the test phase
 ./mvnw test-compile
 
-# Biên dịch và chạy unit test
+# Compile and run unit tests
 ./mvnw test
 
-# Chạy với log chi tiết
+# Run with debug logging
 ./mvnw -X test
 ```
 
-`--rerun-tasks` của Gradle hữu ích khi cần xác nhận task bị bỏ qua do trạng thái incremental hay cache. `-X` của Maven tạo log rất chi tiết; chỉ nên dùng khi cần điều tra vì output có thể dài và chứa thông tin cấu hình cần xử lý cẩn thận.
+Gradle's `--rerun-tasks` is useful when verifying whether a task was skipped due to incremental state or caching. Maven's `-X` generates very verbose logs; only use it during investigations because the output can be long and contain configuration details that require careful handling.
 
-## 12. Unit test và integration test trong quy trình
+## 12. Unit Tests and Integration Tests in the Workflow
 
-Phân biệt compile và execution cũng quan trọng khi dự án có nhiều nhóm test.
+Distinguishing compilation from execution is also important when a project has multiple test groups.
 
-- **Unit test** thường kiểm tra logic nhỏ, chạy nhanh và ít phụ thuộc dịch vụ bên ngoài.
-- **Integration test** kiểm tra nhiều thành phần phối hợp, có thể cần database, message broker, HTTP service hoặc container.
+- **Unit tests** typically verify small logic units, run fast, and have minimal reliance on external services.
+- **Integration tests** verify multiple collaborating components and may require databases, message brokers, HTTP services, or containers.
 
-Cả hai nhóm đều có bước biên dịch mã test và bước thực thi test. Tuy nhiên, dự án có thể dùng source set/task riêng cho integration test để tách dependency, runtime classpath và điều kiện chạy.
+Both groups have a test compilation step and a test execution step. However, a project can use separate source sets and tasks for integration tests to isolate dependencies, runtime classpaths, and execution conditions.
 
-Với Maven, Failsafe Plugin thường được dùng cho integration test ở các phase `integration-test` và `verify`. Việc tách verify giúp Maven tổng hợp kết quả sau khi các bước integration test và teardown hoàn tất. Unit test thông thường vẫn chạy qua Surefire ở phase `test`.
+With Maven, the Failsafe Plugin is commonly used for integration tests in the `integration-test` and `verify` phases. Separating `verify` lets Maven aggregate results after integration tests and teardown steps complete. Standard unit tests still run via Surefire in the `test` phase.
 
-Với Gradle, có thể tạo source set và task `Test` riêng cho integration test. Task đó cần test classes, runtime classpath và các dịch vụ hỗ trợ thích hợp. Không nên giả định task `test` mặc định tự chạy mọi integration test của dự án.
+With Gradle, you can create a separate source set and `Test` task for integration tests. That task requires compiled test classes, a runtime classpath, and appropriate supporting services. Do not assume the default `test` task automatically runs all integration tests in the project.
 
-## 13. Đưa hai bước vào CI pipeline
+## 13. Incorporating Both Steps into a CI Pipeline
 
-Một pipeline thường cần biên dịch mã test và thực thi test trước khi tạo artifact được coi là đã kiểm tra. Với Gradle Java plugin, lệnh `./gradlew build` mặc định gắn các bước kiểm tra và lắp ráp theo quy ước plugin; task `build` phụ thuộc vào `check` và `assemble`, trong đó `check` bao gồm test task chuẩn.
+A pipeline generally needs to compile test code and execute tests before producing an artifact considered verified. With the Gradle Java plugin, `./gradlew build` wires verification and assembly steps by plugin convention; the `build` task depends on `check` and `assemble`, where `check` includes standard test tasks.
 
-Với Maven, gọi `./mvnw verify` sẽ đi qua các phase trước đó của default lifecycle, gồm compile, test-compile, test và các bước verify được cấu hình.
+With Maven, running `./mvnw verify` passes through the preceding phases of the default lifecycle, including `compile`, `test-compile`, `test`, and configured `verify` steps.
 
-Luồng khái quát:
+Conceptual flow:
 
 ```mermaid
 flowchart TD
@@ -594,26 +594,26 @@ flowchart TD
     F --> H["Verify / publish according to pipeline policy"]
 ```
 
-Trong thực tế, xử lý resource test có thể chạy song song với compile test nếu task graph cho phép; sơ đồ trên thể hiện quan hệ logic cần hoàn tất trước khi test được chạy. Pipeline có thể bổ sung static analysis, coverage, integration test, security scan hoặc bước publish.
+In practice, processing test resources can run in parallel with compiling tests if the task graph allows; the diagram above shows the logical prerequisites that must complete before tests run. Pipelines may add static analysis, coverage, integration tests, security scans, or publishing steps.
 
-Điều quan trọng là lệnh CI phải thật sự yêu cầu task/phase thực thi test. Nếu pipeline chỉ gọi `compileTestJava` hoặc Maven `test-compile`, nó mới xác nhận mã test biên dịch được. Nó chưa xác nhận test pass.
+Crucially, the CI command must actually request the test execution task or phase. If a pipeline only invokes `compileTestJava` or Maven's `test-compile`, it has only verified that test code compiles. It has not verified that tests pass.
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercise
 
-Một project Gradle có `OrderService.java` trong `src/main/java` và `OrderServiceTest.java` trong `src/test/java`. Test dùng JUnit Jupiter và đọc fixture `src/test/resources/fixtures/order.json`.
+A Gradle project has `OrderService.java` in `src/main/java` and `OrderServiceTest.java` in `src/test/java`. The test uses JUnit Jupiter and reads the fixture `src/test/resources/fixtures/order.json`.
 
-Hãy trả lời:
+Answer the following:
 
-1. Task nào biên dịch `OrderService.java`?
-2. Task nào biên dịch `OrderServiceTest.java`?
-3. Task nào xử lý fixture `order.json`?
-4. Nếu `./gradlew compileTestJava` thành công, ta đã biết điều gì và chưa biết điều gì?
-5. Task nào thực sự gọi method `createsOrderWithExpectedStatus()`?
-6. Nếu test biên dịch được nhưng không được phát hiện, cần kiểm tra những thành phần nào?
-7. Nếu assertion báo `expected CREATED but was PENDING`, lỗi thuộc giai đoạn nào?
-8. Trong Maven, lệnh nào dừng ở bước biên dịch test và lệnh nào tiếp tục chạy unit test?
-9. Vì sao `BUILD SUCCESSFUL` sau `compileTestJava` không chứng minh test đã pass?
+1. Which task compiles `OrderService.java`?
+2. Which task compiles `OrderServiceTest.java`?
+3. Which task processes the `order.json` fixture?
+4. If `./gradlew compileTestJava` succeeds, what do we know and what do we not know yet?
+5. Which task actually invokes the `createsOrderWithExpectedStatus()` method?
+6. If tests compile but are not discovered, which components need to be checked?
+7. If an assertion reports `expected CREATED but was PENDING`, which stage does the error belong to?
+8. In Maven, which command stops at test compilation and which continues to run unit tests?
+9. Why does `BUILD SUCCESSFUL` after `compileTestJava` not prove that tests passed?
 
-Có thể kiểm chứng bằng cách chạy lần lượt `./gradlew compileTestJava`, `./gradlew testClasses` và `./gradlew test`. Quan sát task nào xuất hiện trong log, thư mục output nào được tạo và báo cáo nào chỉ xuất hiện sau khi test execution chạy. Với Maven, so sánh `./mvnw test-compile` và `./mvnw test`, rồi xem thư mục `target/surefire-reports`.
+You can verify this by running `./gradlew compileTestJava`, `./gradlew testClasses`, and `./gradlew test` in turn. Observe which tasks appear in the log, which output directories are created, and which reports only appear after test execution runs. With Maven, compare `./mvnw test-compile` and `./mvnw test`, then inspect the `target/surefire-reports` directory.
 
-Khi đọc build log, hãy luôn xác định lỗi xuất hiện ở task biên dịch test hay task thực thi test. Biên dịch xác nhận test source có thể trở thành bytecode; thực thi mới xác nhận test được phát hiện, chạy và cho kết quả. Hai bước liên kết với nhau trong build pipeline nhưng trả lời hai câu hỏi chất lượng khác nhau.
+When reading build logs, always identify whether an error occurred in the test compilation task or the test execution task. Compilation confirms that test sources can become bytecode; execution confirms that tests are discovered, run, and produce results. The two steps are linked in the build pipeline, yet they answer two distinct quality questions.

@@ -1,169 +1,169 @@
-# Thiết kế trang lỗi và trạng thái lỗi của thành phần giao diện
+# Designing Error Pages and UI Component Error States
 
-Trong module **MODEL_VIEW_CONTROLLER**, lỗi có thể xuất hiện ở nhiều phạm vi: toàn bộ request không được xử lý, người dùng không có quyền mở một trang, một phần dữ liệu không tải được hoặc một thành phần giao diện gặp lỗi khi thực hiện thao tác. Cách ứng dụng trình bày lỗi ảnh hưởng trực tiếp đến khả năng hiểu tình huống và tiếp tục công việc của người dùng. Một trang lỗi tốt cho biết điều gì đã xảy ra, việc nào còn có thể thực hiện và cách khôi phục an toàn. Một trạng thái lỗi tốt của component giúp cô lập sự cố để phần giao diện còn hoạt động vẫn dùng được.
+In the **MODEL_VIEW_CONTROLLER** module, errors can appear across multiple scopes: an entire request fails to be processed, a user lacks permission to open a page, part of the data fails to load, or a UI component encounters an error while performing an action. How the application presents errors directly affects whether users understand the situation and can continue their work. A good error page explains what happened, what can still be done, and how to recover safely. A good component error state isolates the failure so that working parts of the interface remain usable.
 
-Bài học thuộc chương **Xử lý lỗi**. Trọng tâm là thiết kế hai cấp phản hồi: **trang lỗi của ứng dụng** và **trạng thái lỗi của thành phần giao diện**. Ta sẽ phân loại lỗi, ánh xạ exception và HTTP status, tổ chức fallback cho từng phạm vi, phân biệt loading/empty/error/success, hỗ trợ retry và thao tác phục hồi, rồi xem ví dụ Spring MVC và giao diện web.
+This lesson belongs to the **Error Handling** chapter. The focus is designing two levels of feedback: **application error pages** and **UI component error states**. We will classify errors, map exceptions and HTTP statuses, organize fallbacks per scope, distinguish loading/empty/error/success, support retries and recovery actions, and look at Spring MVC and web UI examples.
 
-## 1. Lỗi có nhiều phạm vi
+## 1. Errors Have Multiple Scopes
 
-Không phải mọi lỗi đều cần thay toàn bộ trang. Khi API tải danh sách gợi ý thất bại, phần thông tin tài khoản hoặc nội dung chính vẫn có thể hoạt động. Ngược lại, khi request không tìm thấy route hoặc người dùng không được phép truy cập tài nguyên, ứng dụng cần một phản hồi ở cấp trang hoặc cấp request.
+Not every error requires replacing the entire page. When an API call loading a recommendation list fails, account details or main content can still operate. Conversely, when a request matches no route or the user is not allowed to access a resource, the application needs a page-level or request-level response.
 
-Có thể phân loại theo phạm vi ảnh hưởng:
+Errors can be categorized by scope of impact:
 
-| Phạm vi | Ví dụ | Cách phản hồi phù hợp |
+| Scope | Example | Appropriate Response |
 |---|---|---|
-| Toàn ứng dụng / hạ tầng | Server bảo trì, database không khả dụng | Trang 500/503 hoặc thông báo bảo trì |
-| Request / route | URL không tồn tại, method không hỗ trợ | Trang 404/405 |
-| Quyền truy cập | Chưa đăng nhập, không có quyền | Trang đăng nhập hoặc 401/403 |
-| Use case | Không thể hủy đơn đã giao, dữ liệu xung đột | Trang hoặc thông báo theo ngữ cảnh, thường 409 |
-| Form | Email sai định dạng, trường bắt buộc còn trống | Lỗi cạnh trường và tóm tắt lỗi |
-| Component | Widget biểu đồ hoặc bảng gợi ý không tải được | Fallback tại component, nút thử lại |
-| Tác vụ nền | Export thất bại sau khi đã tiếp nhận | Trạng thái job FAILED và hành động tiếp theo |
+| Application-wide / infrastructure | Server maintenance, database unavailable | 500/503 page or maintenance notice |
+| Request / route | Non-existent URL, unsupported method | 404/405 page |
+| Access control | Not logged in, unauthorized | Login page or 401/403 |
+| Use case | Cannot cancel shipped order, data conflict | Contextual page or message, typically 409 |
+| Form | Malformed email, required field empty | Field-level errors and error summary |
+| Component | Chart widget or recommendation table fails to load | In-component fallback, retry button |
+| Background job | Export fails after acceptance | `FAILED` job status and next action |
 
-Phạm vi hiển thị nên gần nơi người dùng cần xử lý nhất. Lỗi của một widget không nên làm mất cả trang nếu widget đó độc lập. Nhưng không nên cố cô lập lỗi khi dữ liệu bị lỗi là điều kiện bắt buộc để thực hiện tác vụ chính; khi đó cần ngăn thao tác và giải thích rõ.
+The display scope should be as close as possible to where the user needs to act. A widget error should not wipe out the whole page if the widget is independent. However, do not try to isolate an error when the failed data is a prerequisite for the primary task; in that case, block the action and explain clearly.
 
-### 1.1. Phân biệt lỗi kỹ thuật và lỗi có thể xử lý
+### 1.1. Distinguishing Technical Errors from Handleable Errors
 
-Lỗi kỹ thuật là sự cố như timeout, mất kết nối, lỗi truy vấn hoặc exception ngoài dự kiến. Lỗi có thể xử lý theo nghiệp vụ là trường hợp hệ thống hiểu request nhưng không thể thực hiện do trạng thái hiện tại, chẳng hạn đơn hàng đã giao nên không thể hủy.
+Technical errors are incidents like timeouts, lost connections, query failures, or unexpected exceptions. Business-handleable errors are cases where the system understands the request but cannot perform it due to current state, such as an order already shipped and therefore not cancellable.
 
-Người dùng không cần biết stack trace hay tên class exception. Họ cần biết:
+Users do not need to know stack traces or exception class names. They need to know:
 
-- Thao tác nào chưa hoàn tất.
-- Dữ liệu nào đã được lưu hoặc chưa được lưu.
-- Có thể thử lại, sửa dữ liệu, đăng nhập lại hay liên hệ hỗ trợ không.
-- Có cần tải lại trang để lấy trạng thái mới nhất không.
+- Which action did not complete.
+- Which data was saved or not saved.
+- Whether they can retry, edit data, log in again, or contact support.
+- Whether they need to reload the page to fetch the latest state.
 
-Thông tin kỹ thuật chi tiết thuộc log và công cụ quan sát của đội vận hành. Thông tin hướng dẫn người dùng thuộc trang lỗi hoặc component state.
+Detailed technical information belongs in logs and observability tools for operations teams. User guidance belongs on the error page or in the component state.
 
-## 2. Trang lỗi cấp ứng dụng
+## 2. Application-Level Error Pages
 
-Trang lỗi cấp ứng dụng xuất hiện khi request không thể tiếp tục theo luồng bình thường hoặc khi không có một vùng giao diện nhỏ nào có thể xử lý tình huống. Trang cần giữ nhận diện và bố cục cơ bản của sản phẩm để người dùng biết họ vẫn ở đúng ứng dụng.
+An application-level error page appears when a request cannot continue along the normal flow or when no smaller UI region can handle the situation. The page should preserve the product's basic branding and layout so users know they are still in the right application.
 
-Một trang lỗi thường có:
+An error page typically contains:
 
-- Tiêu đề ngắn, diễn đạt tình huống.
-- Mã trạng thái hoặc mã tham chiếu nếu hữu ích.
-- Giải thích ở mức người dùng có thể hiểu.
-- Hành động tiếp theo phù hợp, ví dụ quay về trang chủ, đăng nhập, thử tải lại hoặc liên hệ hỗ trợ.
-- Liên kết điều hướng rõ ràng.
-- Mã tương quan (correlation ID) để hỗ trợ có thể tra log khi cần.
+- A short title expressing the situation.
+- A status code or reference code if helpful.
+- An explanation at a level users can understand.
+- An appropriate next action, such as returning home, logging in, reloading, or contacting support.
+- Clear navigation links.
+- A correlation ID so support can look up logs when needed.
 
-Không cần đưa mọi thông tin này lên mọi trang. Ví dụ, trang 404 có thể chỉ cần nói không tìm thấy trang và cung cấp liên kết về danh sách; trang 503 có thể nói dịch vụ tạm thời không khả dụng và gợi ý thử lại sau.
+Not every page needs all of these elements. For instance, a 404 page may only need to state that the page was not found and link back to the list; a 503 page may explain that the service is temporarily unavailable and suggest trying again later.
 
-### 2.1. Các trang lỗi thường gặp
+### 2.1. Common Error Pages
 
-| HTTP status | Ý nghĩa | Nội dung UI gợi ý |
+| HTTP status | Meaning | Suggested UI Content |
 |---|---|---|
-| 400 Bad Request | Request không hợp lệ hoặc không thể binding | Kiểm tra dữ liệu gửi lên hoặc quay lại form |
-| 401 Unauthorized | Chưa có thông tin xác thực hợp lệ | Đăng nhập lại |
-| 403 Forbidden | Đã xác thực nhưng không được phép | Giải thích quyền truy cập và hướng liên hệ |
-| 404 Not Found | Không tìm thấy route hoặc tài nguyên | Kiểm tra URL hoặc quay về trang phù hợp |
-| 405 Method Not Allowed | Path có tồn tại nhưng method không được hỗ trợ | Trở lại trang trước hoặc dùng thao tác đúng |
-| 409 Conflict | Xung đột với trạng thái hiện tại | Tải lại dữ liệu và thử thao tác phù hợp |
-| 413 Content Too Large | Request hoặc tệp vượt giới hạn | Chọn tệp nhỏ hơn |
-| 415 Unsupported Media Type | Kiểu nội dung gửi lên không được hỗ trợ | Gửi định dạng được chấp nhận |
-| 422 Unprocessable Content | Nội dung đúng cú pháp nhưng không thỏa quy tắc | Sửa các trường được chỉ ra |
-| 429 Too Many Requests | Gửi quá nhiều request trong khoảng thời gian | Chờ theo hướng dẫn rồi thử lại |
-| 500 Internal Server Error | Lỗi server ngoài dự kiến | Thông báo sự cố và mã tham chiếu |
-| 502 Bad Gateway | Gateway nhận phản hồi không hợp lệ từ upstream | Thử lại sau hoặc liên hệ hỗ trợ |
-| 503 Service Unavailable | Dịch vụ tạm thời không sẵn sàng | Thử lại sau, có thể hiển thị thời gian bảo trì |
-| 504 Gateway Timeout | Upstream phản hồi quá chậm | Kiểm tra trạng thái trước khi gửi lại thao tác |
+| 400 Bad Request | Invalid or unbindable request | Check submitted input or return to form |
+| 401 Unauthorized | No valid authentication credentials | Log in again |
+| 403 Forbidden | Authenticated but not permitted | Explain access restriction and contact guidance |
+| 404 Not Found | Route or resource not found | Check the URL or return to an appropriate page |
+| 405 Method Not Allowed | Path exists but method is unsupported | Go back or use the right action |
+| 409 Conflict | Conflict with current state | Reload data and try an appropriate action |
+| 413 Content Too Large | Request or file exceeds limit | Choose a smaller file |
+| 415 Unsupported Media Type | Submitted content type is unsupported | Submit an accepted format |
+| 422 Unprocessable Content | Syntactically valid content failing rules | Fix the indicated fields |
+| 429 Too Many Requests | Too many requests sent in a window | Wait as instructed and retry |
+| 500 Internal Server Error | Unexpected server error | Incident notice and reference code |
+| 502 Bad Gateway | Gateway received invalid upstream response | Try again later or contact support |
+| 503 Service Unavailable | Service temporarily unavailable | Try again later; may show maintenance window |
+| 504 Gateway Timeout | Upstream responded too slowly | Check state before resending the action |
 
-Status code cần phản ánh bản chất lỗi theo hợp đồng HTTP. Không nên trả 200 cho một trang báo lỗi chỉ để tránh xử lý status ở client; điều đó làm monitoring, cache và client hiểu sai kết quả.
+The status code must reflect the nature of the error per the HTTP contract. Never return `200` for an error page just to avoid status handling on the client; doing so causes monitoring, caches, and clients to misinterpret the outcome.
 
-### 2.2. 401 và 403 không giống nhau
+### 2.2. 401 and 403 Are Not the Same
 
-401 biểu thị request chưa được xác thực hợp lệ. Với ứng dụng HTML, server có thể redirect người dùng đến trang đăng nhập; với API, thường trả 401 cùng cơ chế challenge phù hợp.
+`401` indicates the request lacks valid authentication. For HTML apps, the server may redirect users to a login page; for APIs, `401` is typically returned with an appropriate challenge mechanism.
 
-403 biểu thị server hiểu danh tính nhưng từ chối quyền truy cập. Trang có thể giải thích rằng tài khoản hiện tại không được phép thực hiện thao tác và hướng dẫn liên hệ quản trị viên.
+`403` indicates the server recognizes the identity but denies access permission. The page can explain that the current account is not allowed to perform the action and instruct the user to contact an administrator.
 
-Không redirect vòng lặp về trang đăng nhập khi người dùng đã đăng nhập nhưng không có quyền. Điều đó làm che giấu nguyên nhân và tạo trải nghiệm khó hiểu.
+Do not redirect in a loop back to the login page when the user is already logged in but lacks permission. That hides the real cause and creates a confusing experience.
 
-### 2.3. 404 có thể áp dụng cho cả route và tài nguyên
+### 2.3. 404 Can Apply to Both Routes and Resources
 
-Route không tồn tại và tài nguyên không tồn tại đều có thể trả 404. Một số ứng dụng cũng cố ý trả 404 thay cho 403 để không tiết lộ sự tồn tại của tài nguyên mà người dùng không được phép xem. Nếu dùng chính sách này, cần áp dụng nhất quán để tránh rò rỉ qua khác biệt phản hồi.
+Both missing routes and missing resources can return `404`. Some applications also intentionally return `404` instead of `403` to avoid disclosing the existence of resources the user is not allowed to view. If using this policy, apply it consistently to prevent leaks via response differences.
 
-Trang 404 nên tránh khẳng định người dùng đã xóa tài nguyên nếu hệ thống chỉ biết rằng không tìm thấy nó. Nội dung nên trung lập: “Không tìm thấy trang hoặc tài nguyên bạn yêu cầu”.
+A `404` page should avoid claiming the user deleted the resource if the system only knows it could not find it. The wording should remain neutral: "The page or resource you requested could not be found."
 
-### 2.4. 500 và 503 cần thông điệp khác nhau
+### 2.4. 500 and 503 Need Different Messages
 
-500 thường là lỗi ngoài dự kiến khi server xử lý request. Người dùng nên nhận thông báo chung, mã tham chiếu và hướng tiếp tục an toàn.
+`500` is usually an unexpected error while the server handles a request. Users should receive a generic message, a reference code, and a safe way forward.
 
-503 phù hợp khi dịch vụ tạm thời không thể đáp ứng, ví dụ bảo trì hoặc quá tải có chủ đích. Nếu biết thời gian dự kiến, có thể thông báo; nếu không, không tự bịa thời gian khôi phục. Header Retry-After có thể hướng dẫn client khi nào nên thử lại.
+`503` fits when the service is temporarily unable to respond, such as maintenance or intentional overload shedding. If an expected duration is known, it may be shared; if not, never invent a recovery time. A `Retry-After` header can guide clients on when to retry.
 
-## 3. Nguyên tắc thiết kế nội dung trang lỗi
+## 3. Principles for Designing Error Page Content
 
-Trang lỗi nên trung thực, ngắn gọn và hướng người dùng đến hành động tiếp theo.
+An error page should be honest, concise, and guide the user toward the next action.
 
-### 3.1. Nêu rõ tình huống và hành động tiếp theo
+### 3.1. State the Situation and Next Action Clearly
 
-Một số ví dụ:
+Examples:
 
-| Tình huống | Thông báo phù hợp | Hành động |
+| Scenario | Appropriate Message | Action |
 |---|---|---|
-| Không tìm thấy trang | “Trang này không tồn tại hoặc đã được chuyển.” | Về trang chủ / danh sách |
-| Phiên đăng nhập hết hạn | “Phiên làm việc đã hết hạn.” | Đăng nhập lại |
-| Không có quyền | “Tài khoản hiện tại không có quyền xem nội dung này.” | Quay lại / liên hệ quản trị viên |
-| Lỗi server | “Chúng tôi chưa thể xử lý yêu cầu này.” | Thử lại sau, gửi mã tham chiếu cho hỗ trợ |
-| Dữ liệu xung đột | “Thông tin đã thay đổi ở nơi khác.” | Tải dữ liệu mới và xem lại |
-| Dịch vụ bảo trì | “Dịch vụ tạm thời không khả dụng.” | Thử lại sau |
+| Page not found | "This page does not exist or has been moved." | Go to home / list |
+| Session expired | "Your session has expired." | Log in again |
+| Unauthorized | "The current account does not have permission to view this content." | Go back / contact administrator |
+| Server error | "We could not process this request yet." | Try again later, send reference code to support |
+| Data conflict | "Information was updated elsewhere." | Load the latest data and review |
+| Service maintenance | "The service is temporarily unavailable." | Try again later |
 
-Tránh các thông báo như “Something went wrong” mà không có ngữ cảnh hoặc hành động. Cũng tránh đổ lỗi cho người dùng như “Bạn đã làm sai”.
+Avoid messages like "Something went wrong" with no context or action. Also avoid blaming the user with phrases like "You did something wrong".
 
-### 3.2. Giữ điều hướng có ích
+### 3.2. Keep Navigation Useful
 
-Trang lỗi có thể giữ header và footer chung nếu chúng vẫn hoạt động và không phụ thuộc vào dịch vụ đang lỗi. Tuy nhiên, nếu layout chính cũng gây lỗi, cần một layout tối giản độc lập để tránh vòng lặp render.
+Error pages can retain the shared header and footer if they still work and do not depend on the failing service. However, if the main layout itself causes the error, use an independent minimal layout to avoid a rendering loop.
 
-Các liên kết như trang chủ, danh sách, trợ giúp hoặc đăng nhập nên trỏ đến đích thực sự có sẵn. Không hiển thị nút “Thử lại” nếu thao tác không thể retry hoặc có thể gây tác dụng phụ trùng lặp.
+Links such as home, list, help, or login should point to destinations that actually exist. Do not display a "Retry" button if the operation cannot be retried or could cause duplicate side effects.
 
-### 3.3. Không làm mất dữ liệu người dùng
+### 3.3. Do Not Lose User Data
 
-Với lỗi form hoặc lỗi một thao tác cập nhật, hãy giữ dữ liệu hợp lệ đã nhập để người dùng không phải điền lại. Không tự động xóa bản nháp khi server trả lỗi.
+For form errors or failed update actions, preserve valid entered data so users do not have to refill it. Never automatically wipe drafts when the server returns an error.
 
-Với lỗi cấp trang xảy ra sau một thao tác ghi, không nên giả định thao tác chưa được thực hiện. Ví dụ, server có thể đã lưu đơn hàng nhưng response bị mất do mạng. Trước khi cho phép gửi lại, cần kiểm tra trạng thái hoặc dùng idempotency key để tránh tạo đơn trùng.
+For page-level errors occurring after a write operation, do not assume the operation did not execute. For example, the server may have saved the order while the response was lost over the network. Before allowing resubmission, check state or use an idempotency key to prevent duplicate orders.
 
-## 4. Trạng thái lỗi của component giao diện
+## 4. UI Component Error States
 
-Một component thường có vòng đời dữ liệu riêng. Ví dụ, bảng giao dịch có thể tải dữ liệu khi trang mở, nhận filter mới, refresh hoặc phân trang. Component nên biểu diễn các trạng thái riêng thay vì chỉ có một boolean isLoading.
+A component typically has its own data lifecycle. For instance, a transaction table might load data on mount, accept new filters, refresh, or paginate. Components should represent distinct states rather than relying on a single `isLoading` boolean.
 
-Một state model cơ bản:
+A basic state model:
 
-| Trạng thái | Ý nghĩa | UI |
+| State | Meaning | UI |
 |---|---|---|
-| idle | Chưa bắt đầu hoặc chưa có yêu cầu | Placeholder hoặc hướng dẫn |
-| loading | Đang lấy dữ liệu | Skeleton hoặc spinner |
-| success | Có dữ liệu hợp lệ | Nội dung chính |
-| empty | Request thành công nhưng không có kết quả | Empty state và gợi ý thay đổi bộ lọc |
-| error | Request thất bại | Thông báo lỗi và hành động phục hồi |
-| refreshing | Đang cập nhật dữ liệu đã có | Giữ nội dung cũ và chỉ báo refresh |
-| partial | Một phần dữ liệu tải được | Nội dung có sẵn và cảnh báo phần thiếu |
+| idle | Not started or no request yet | Placeholder or instructions |
+| loading | Fetching data | Skeleton or spinner |
+| success | Valid data present | Main content |
+| empty | Request succeeded with no results | Empty state and suggestions to adjust filters |
+| error | Request failed | Error message and recovery action |
+| refreshing | Updating existing data | Keep old content and indicate refresh |
+| partial | Part of the data loaded | Available content plus warning for missing part |
 
-empty không phải error: API trả thành công với danh sách rỗng là kết quả hợp lệ. loading cũng không phải lỗi: đó là trạng thái tạm thời. Phân biệt rõ giúp component không hiển thị thông báo “Có lỗi” khi người dùng chỉ chưa có dữ liệu.
+`empty` is not `error`: an API succeeding with an empty list is a valid outcome. `loading` is not an error either: it is a transient state. Separating them prevents the component from showing an "Error" message when the user simply has no data yet.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> idle
-    idle --> loading: Bắt đầu request
-    loading --> success: Có dữ liệu
-    loading --> empty: Thành công, không có kết quả
-    loading --> error: Request thất bại
-    success --> refreshing: Tải lại
-    refreshing --> success: Cập nhật thành công
-    refreshing --> error: Cập nhật lỗi, giữ dữ liệu cũ
-    error --> loading: Thử lại
-    empty --> loading: Đổi bộ lọc / tải lại
-    success --> loading: Thay truy vấn
-    partial --> loading: Tải phần còn thiếu
-    loading --> partial: Chỉ một phần hoàn tất
+    idle --> loading: Start request
+    loading --> success: Data received
+    loading --> empty: Succeeded, no results
+    loading --> error: Request failed
+    success --> refreshing: Reload
+    refreshing --> success: Update succeeded
+    refreshing --> error: Update failed, keep stale data
+    error --> loading: Retry
+    empty --> loading: Change filters / reload
+    success --> loading: Change query
+    partial --> loading: Load missing part
+    loading --> partial: Only part completed
 ~~~
 
-Sơ đồ là mô hình khái niệm. Ứng dụng có thể dùng state khác nhau, nhưng cần định nghĩa rõ chuyển trạng thái nào được phép và dữ liệu nào còn được giữ khi request thất bại.
+This diagram is a conceptual model. Applications may use different states, but they must clearly define which transitions are allowed and which data remains retained when a request fails.
 
-### 4.1. Tránh dùng một cờ boolean cho mọi trạng thái
+### 4.1. Avoid Using Multiple Booleans for All States
 
-Một component có thể có isLoading, hasError, isEmpty, hasData và isRefreshing. Nếu các cờ không được cập nhật cùng lúc, component có thể rơi vào trạng thái mâu thuẫn, ví dụ isLoading và hasError cùng true nhưng không rõ UI nên hiển thị gì.
+A component might have `isLoading`, `hasError`, `isEmpty`, `hasData`, and `isRefreshing`. If flags are not updated together, the component can fall into contradictory states, such as `isLoading` and `hasError` both being `true` with unclear UI rendering.
 
-Một state discriminated union hoặc enum trạng thái rõ ràng giúp tránh nhiều tổ hợp không hợp lệ:
+A discriminated union state or explicit state enum prevents many invalid combinations:
 
 ~~~typescript
 type LoadState<T> =
@@ -175,76 +175,76 @@ type LoadState<T> =
   | { status: "refreshing"; data: T };
 ~~~
 
-Ví dụ TypeScript này minh họa mô hình kiểu dữ liệu. Với framework khác, có thể dùng sealed class, enum kèm dữ liệu hoặc state object tương đương.
+This TypeScript example illustrates the type model. In other frameworks, use a sealed class, enum with associated data, or an equivalent state object.
 
-### 4.2. Giữ dữ liệu cũ khi refresh thất bại
+### 4.2. Keep Stale Data When Refresh Fails
 
-Khi người dùng refresh một bảng đang hiển thị dữ liệu, nếu request mới thất bại, thường nên giữ nội dung cũ và báo rằng lần cập nhật gần nhất không thành công. Xóa sạch nội dung ngay khi bắt đầu refresh có thể khiến người dùng mất ngữ cảnh.
+When a user refreshes a table currently displaying data, if the new request fails, it is usually best to retain the old content and report that the latest update failed. Clearing content immediately upon starting a refresh can make users lose context.
 
-Ngược lại, nếu người dùng thay đổi filter sang một truy vấn hoàn toàn khác, dữ liệu cũ có thể không còn đại diện cho truy vấn mới. Khi đó cần hiển thị loading hoặc xóa kết quả cũ theo chính sách rõ ràng để tránh nhầm lẫn.
+Conversely, if the user changes filters to an entirely different query, the old data may no longer represent the new query. In that case, show loading or clear old results according to a clear policy to avoid confusion.
 
-### 4.3. Phân biệt empty state với lỗi
+### 4.3. Distinguish Empty State from Error
 
-Empty state nên giải thích vì sao không có nội dung và gợi ý bước tiếp theo:
+An empty state should explain why there is no content and suggest the next step:
 
-- “Chưa có giao dịch nào trong khoảng thời gian này.”
-- “Không tìm thấy sách phù hợp với bộ lọc hiện tại.”
-- “Bạn chưa tạo báo cáo nào.”
+- "No transactions found for this period."
+- "No books match the current filters."
+- "You have not created any reports yet."
 
-Có thể cung cấp hành động như xóa bộ lọc, tạo bản ghi đầu tiên hoặc mở hướng dẫn. Không hiển thị nút retry cho một kết quả rỗng hợp lệ trừ khi có lý do tải lại dữ liệu.
+Provide actions such as clearing filters, creating the first record, or opening documentation. Do not display a retry button for a valid empty result unless there is a reason to reload data.
 
-## 5. Chọn phạm vi xử lý lỗi: component, trang hay toàn ứng dụng
+## 5. Choosing Error Handling Scope: Component, Page, or Application-Wide
 
-Lỗi nên được xử lý tại phạm vi nhỏ nhất có thể khôi phục an toàn. Có thể phân chia như sau:
+Errors should be handled at the smallest scope where safe recovery is possible. They can be divided as follows:
 
-- **Field-level:** lỗi của một trường form, hiển thị cạnh trường.
-- **Form-level:** lỗi liên quan nhiều trường hoặc không thể lưu form.
-- **Component-level:** widget độc lập gặp lỗi, hiển thị fallback tại chỗ.
-- **Page-level:** dữ liệu chính của trang không thể tải hoặc route không truy cập được.
-- **Application-level:** exception không được xử lý hoặc lỗi hạ tầng làm request thất bại.
+- **Field-level:** error on a single form field, displayed next to the field.
+- **Form-level:** error involving multiple fields or inability to save the form.
+- **Component-level:** independent widget fails, displaying an in-place fallback.
+- **Page-level:** primary page data cannot load or route is inaccessible.
+- **Application-level:** unhandled exception or infrastructure error failing the request.
 
-Ví dụ trang dashboard có ba widget: doanh thu, số đơn và hoạt động gần đây. Nếu widget hoạt động gần đây lỗi, hai widget còn lại vẫn có thể hiển thị. Nếu xác thực hết hạn, toàn trang có thể cần chuyển đến login. Nếu API lấy dữ liệu quyền truy cập chính thất bại, không nên tiếp tục render nội dung được bảo vệ dựa trên cache client không đáng tin cậy.
+Consider a dashboard page with three widgets: revenue, order count, and recent activity. If the recent activity widget fails, the other two widgets can still render. If authentication expired, the entire page may need to redirect to login. If the primary access-permission API fails, do not continue rendering protected content based on untrusted client caches.
 
-### 5.1. Error boundary và fallback
+### 5.1. Error Boundaries and Fallbacks
 
-Trong giao diện dùng component framework, error boundary hoặc cơ chế tương đương có thể bắt lỗi render trong một nhánh UI và hiển thị fallback. Nó không nhất thiết bắt được mọi lỗi bất đồng bộ, lỗi event handler hoặc lỗi server; những lỗi đó cần được xử lý ở nơi phù hợp.
+In component-framework UIs, an error boundary or equivalent mechanism can catch render errors in a UI subtree and render a fallback. It does not necessarily catch all asynchronous errors, event handler errors, or server errors; those must be handled in their appropriate places.
 
-Một component fallback nên:
+A component fallback should:
 
-- Nêu phần nào không thể hiển thị.
-- Giữ các phần khác của trang hoạt động.
-- Có nút thử lại nếu thao tác có thể retry an toàn.
-- Có liên kết hoặc hướng liên hệ khi không thể tự khôi phục.
-- Không lặp vô hạn việc render component đang lỗi.
+- State which part cannot be displayed.
+- Keep other parts of the page working.
+- Provide a retry button if the operation can be retried safely.
+- Provide a link or contact guidance when self-recovery is not possible.
+- Never infinitely loop rendering the broken component.
 
-### 5.2. Không nuốt lỗi âm thầm
+### 5.2. Never Swallow Errors Silently
 
-Một component không nên bắt mọi exception rồi trả về danh sách rỗng như thể request thành công. Điều đó biến lỗi hệ thống thành empty state và khiến người dùng đưa ra quyết định dựa trên dữ liệu thiếu.
+A component should not catch every exception and return an empty list as if the request succeeded. That turns a system failure into an empty state and causes users to make decisions based on missing data.
 
-Nếu component có thể hoạt động với dữ liệu một phần, cần nói rõ phần nào chưa tải được. Nếu dữ liệu thiếu làm kết quả không còn đáng tin cậy, phải hiển thị lỗi và ngăn hành động phụ thuộc.
+If a component can operate with partial data, clearly state which part failed to load. If missing data makes results untrustworthy, display an error and block dependent actions.
 
-## 6. Ánh xạ exception thành HTTP status và UI
+## 6. Mapping Exceptions to HTTP Statuses and UI
 
-Controller không nên tự tạo trang lỗi khác nhau cho từng exception bằng nhiều khối try/catch lặp lại. Một exception handler tập trung có thể chuyển lỗi đã biết thành status và view/response thống nhất.
+Controllers should not manually construct different error pages for each exception using repeated `try/catch` blocks. A centralized exception handler can convert known errors into consistent statuses and views/responses.
 
-Ví dụ ánh xạ khái niệm:
+Conceptual mapping example:
 
-| Exception / tình huống | HTTP | HTML MVC | REST API |
+| Exception / Scenario | HTTP | HTML MVC | REST API |
 |---|---|---|---|
-| Binding hoặc validation thất bại | 400 hoặc 422 theo hợp đồng | Trả lại form kèm lỗi | Error body có field violations |
-| Chưa xác thực | 401 hoặc redirect login | Redirect login | 401 |
-| Không đủ quyền | 403 | Trang 403 | 403 |
-| Không tìm thấy tài nguyên | 404 | Trang 404 | 404 |
-| Xung đột trạng thái | 409 | Trang/thông báo theo ngữ cảnh | 409 |
-| Rate limit | 429 | Trang/thông báo thử lại sau | 429 |
-| Exception ngoài dự kiến | 500 | Trang lỗi chung | 500 |
-| Dịch vụ tạm ngừng | 503 | Trang bảo trì | 503 |
+| Binding or validation failure | 400 or 422 per contract | Return form with errors | Error body with field violations |
+| Unauthenticated | 401 or login redirect | Login redirect | 401 |
+| Insufficient permissions | 403 | 403 page | 403 |
+| Resource not found | 404 | 404 page | 404 |
+| State conflict | 409 | Contextual page/message | 409 |
+| Rate limit | 429 | Retry-later page/message | 429 |
+| Unexpected exception | 500 | Generic error page | 500 |
+| Service temporarily paused | 503 | Maintenance page | 503 |
 
-Status 400 hay 422 cho validation là quyết định hợp đồng API; điều quan trọng là dùng nhất quán. Với form HTML, lỗi validation thường nên render lại form thay vì redirect để giữ field errors và dữ liệu đã nhập.
+Choosing `400` or `422` for validation is an API contract decision; consistency is what matters. For HTML forms, validation errors should generally re-render the form instead of redirecting so field errors and entered values are preserved.
 
-### 6.1. Xử lý lỗi tập trung trong Spring MVC
+### 6.1. Centralized Handling in Spring MVC
 
-Ví dụ dưới đây dùng ControllerAdvice để trả trang lỗi cho các exception đã biết:
+The example below uses `ControllerAdvice` to return error pages for known exceptions:
 
 ~~~java
 @ControllerAdvice
@@ -275,7 +275,7 @@ public class MvcExceptionHandler {
     ) {
         var referenceId = UUID.randomUUID().toString();
 
-        // Ghi exception và referenceId vào log nội bộ.
+        // Log exception and referenceId to internal logs.
         var model = new ModelAndView("errors/500");
         model.setStatus(HttpStatus.INTERNAL_SERVER_ERROR);
         model.addObject("referenceId", referenceId);
@@ -284,15 +284,15 @@ public class MvcExceptionHandler {
 }
 ~~~
 
-Đây là ví dụ rút gọn. Trong ứng dụng thực tế, logger phải ghi stack trace và correlation ID theo chính sách; không tạo mã tham chiếu ngẫu nhiên mà không liên kết nó với log. Cần tránh handler tổng quát nuốt các exception đặc biệt mà framework hoặc security filter phải xử lý.
+This is an abbreviated example. In real applications, the logger must record the stack trace and correlation ID per policy; never generate a random reference ID without linking it to logs. Avoid catch-all handlers swallowing special exceptions that the framework or security filters must handle.
 
-Lưu ý: lỗi phát sinh trong Spring Security filter chain thường được xử lý qua AuthenticationEntryPoint và AccessDeniedHandler, vì chúng có thể xảy ra trước khi request đi vào Controller. ControllerAdvice xử lý các exception đi qua cơ chế xử lý của MVC; không nên giả định nó bắt mọi lỗi xác thực/phân quyền.
+Note: errors raised in the Spring Security filter chain are usually handled via `AuthenticationEntryPoint` and `AccessDeniedHandler`, because they can happen before the request enters the Controller. `ControllerAdvice` handles exceptions passing through MVC's resolution flow; do not assume it catches all authentication/authorization errors.
 
-### 6.2. Xử lý lỗi API riêng
+### 6.2. Separate API Error Handling
 
-Nếu một ứng dụng có cả HTML và REST, không nên trả HTML page cho client đang mong JSON. Có thể dùng các advice riêng theo package, annotation hoặc media type.
+If an application serves both HTML and REST, do not return HTML pages to clients expecting JSON. Use separate advices scoped by package, annotation, or media type.
 
-Với Spring Framework hiện đại, ProblemDetail có thể biểu diễn lỗi theo dạng Problem Details:
+In modern Spring Framework, `ProblemDetail` can represent errors in the Problem Details format:
 
 ~~~java
 @RestControllerAdvice
@@ -304,9 +304,9 @@ public class ApiExceptionHandler {
     ) {
         var problem = ProblemDetail.forStatusAndDetail(
             HttpStatus.NOT_FOUND,
-            "Không tìm thấy cuốn sách được yêu cầu"
+            "The requested book was not found"
         );
-        problem.setTitle("Không tìm thấy tài nguyên");
+        problem.setTitle("Resource not found");
         problem.setProperty("code", "BOOK_NOT_FOUND");
 
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(problem);
@@ -314,15 +314,15 @@ public class ApiExceptionHandler {
 }
 ~~~
 
-Response body cần tránh đưa message kỹ thuật hoặc dữ liệu nội bộ. API có thể bổ sung code, field errors, trace reference và các thuộc tính mở rộng đã được tài liệu hóa.
+Response bodies should avoid including technical messages or internal data. APIs can add `code`, field errors, trace references, and documented extension properties.
 
-### 6.3. Không chuyển mọi exception thành 404
+### 6.3. Do Not Turn Every Exception into 404
 
-Nếu handler bắt mọi exception và trả 404, monitoring sẽ không nhận ra lỗi server và client hiểu sai rằng tài nguyên không tồn tại. Chỉ ánh xạ exception có ngữ nghĩa tương ứng. Exception không dự kiến thường cần 500 và log đầy đủ ở server.
+If a handler catches every exception and returns `404`, monitoring will miss server failures and clients will mistakenly assume the resource does not exist. Only map exceptions with matching semantics. Unexpected exceptions usually require `500` and full server-side logging.
 
-## 7. Thiết kế template trang lỗi
+## 7. Designing Error Page Templates
 
-Các trang lỗi nên dùng template riêng nhưng tái sử dụng phần giao diện chung khi an toàn. Có thể tổ chức:
+Error pages should use dedicated templates while reusing shared UI parts when safe. A possible structure:
 
 ~~~text
 templates/
@@ -340,55 +340,55 @@ templates/
     error.html
 ~~~
 
-Một trang 404 tối giản:
+A minimal 404 page:
 
 ~~~html
 <main class="error-page" aria-labelledby="error-title">
   <p class="error-code">404</p>
-  <h1 id="error-title">Không tìm thấy trang</h1>
+  <h1 id="error-title">Page not found</h1>
   <p>
-    Địa chỉ có thể đã thay đổi hoặc trang không còn tồn tại.
+    The address may have changed or the page no longer exists.
   </p>
-  <a href="/">Về trang chủ</a>
+  <a href="/">Go to home page</a>
 </main>
 ~~~
 
-Trang 500 có thể thêm mã tham chiếu:
+A 500 page can include a reference code:
 
 ~~~html
 <main class="error-page" aria-labelledby="error-title">
   <p class="error-code">500</p>
-  <h1 id="error-title">Chưa thể xử lý yêu cầu</h1>
-  <p>Hệ thống gặp sự cố. Bạn có thể thử lại sau.</p>
-  <p>Mã tham chiếu: <strong>REF-EXAMPLE</strong></p>
-  <a href="/">Về trang chủ</a>
+  <h1 id="error-title">Unable to process request</h1>
+  <p>The system encountered an issue. You can try again later.</p>
+  <p>Reference code: <strong>REF-EXAMPLE</strong></p>
+  <a href="/">Go to home page</a>
 </main>
 ~~~
 
-Mã REF-EXAMPLE chỉ là chỗ giữ chỗ trong ví dụ. Ứng dụng phải truyền mã tương quan thực tế đã được ghi trong log.
+`REF-EXAMPLE` is only a placeholder in this example. The application must pass the actual correlation code recorded in logs.
 
-### 7.1. Layout lỗi nên độc lập vừa đủ
+### 7.1. Error Layouts Should Be Sufficiently Independent
 
-Nếu lỗi xảy ra do dữ liệu người dùng, có thể dùng layout chính. Nếu lỗi xảy ra trong chính thành phần layout, ví dụ menu phụ thuộc service đang lỗi, trang lỗi nên có layout đơn giản hơn chỉ gồm logo, thông điệp và liên kết an toàn.
+If the error stems from user input, the main layout can be used. If the error occurred inside a layout component itself—for example, a menu depending on a failing service—the error page should use a simpler layout containing only the logo, message, and safe links.
 
-Không để template lỗi gọi lại cùng service đã gây lỗi. Nếu trang 500 cố tải menu động từ database đang ngừng hoạt động, nó có thể lỗi lần thứ hai và không hiển thị được fallback.
+Never let an error template call back into the same service that just failed. If a 500 page tries to load a dynamic menu from a down database, it may fail a second time and fail to render any fallback.
 
-### 7.2. Không đưa chi tiết nội bộ vào HTML
+### 7.2. Do Not Include Internal Details in HTML
 
-Không render:
+Do not render:
 
-- Stack trace hoặc tên class exception.
-- SQL query và tên bảng.
-- Đường dẫn filesystem hoặc cấu hình máy chủ.
-- Token, cookie, session ID.
-- Nội dung request nhạy cảm.
-- Thông tin định danh của người dùng khác.
+- Stack traces or exception class names.
+- SQL queries and table names.
+- Filesystem paths or server configurations.
+- Tokens, cookies, session IDs.
+- Sensitive request contents.
+- Identifying information of other users.
 
-Những thông tin đó có thể giúp kẻ tấn công hiểu cấu trúc hệ thống. Hãy dùng mã tham chiếu để hỗ trợ tra log nội bộ.
+Those details can help attackers understand system architecture. Use a reference code to help look up internal logs.
 
-## 8. Trạng thái lỗi trong component: ví dụ thực tế
+## 8. Component Error State: Practical Example
 
-Xét component danh sách sách gần đây. Component gọi API khi được mount, hiển thị loading, empty, data hoặc error. Người dùng có thể thử tải lại khi request thất bại.
+Consider a recent books list component. It calls an API on mount, showing loading, empty, data, or error. Users can retry loading when the request fails.
 
 ~~~typescript
 type Book = {
@@ -413,7 +413,7 @@ async function loadBooks(): Promise<Book[]> {
 }
 ~~~
 
-Một reducer có thể điều khiển trạng thái:
+A reducer can drive state transitions:
 
 ~~~typescript
 type Action =
@@ -437,7 +437,7 @@ function reducer(state: BooksState, action: Action): BooksState {
 }
 ~~~
 
-UI có thể render theo trạng thái:
+The UI can render according to state:
 
 ~~~typescript
 function renderBooks(state: BooksState) {
@@ -446,27 +446,27 @@ function renderBooks(state: BooksState) {
       return renderSkeleton();
 
     case "empty":
-      return renderEmptyMessage("Chưa có sách gần đây.");
+      return renderEmptyMessage("No recent books yet.");
 
     case "success":
       return renderBookList(state.books);
 
     case "error":
       return renderErrorPanel({
-        message: "Không thể tải danh sách sách.",
+        message: "Unable to load book list.",
         showRetry: state.retryable
       });
   }
 }
 ~~~
 
-Ví dụ tập trung vào state model, lược bỏ phần wiring của framework UI. Trong code thực tế, hàm tải cần dispatch LOAD trước request, dispatch SUCCESS khi thành công và FAIL khi lỗi; nút retry gọi lại đúng hàm tải.
+The example focuses on the state model and omits UI framework wiring. In real code, the fetch function dispatches `LOAD` before the request, `SUCCESS` on success, and `FAIL` on error; the retry button invokes the same fetch function again.
 
-### 8.1. Tránh response cũ ghi đè request mới
+### 8.1. Prevent Stale Responses from Overwriting Newer Requests
 
-Giả sử người dùng đổi filter hai lần liên tiếp. Request thứ hai hoàn tất trước, nhưng request đầu tiên trả về sau. Nếu component áp dụng response theo thứ tự đến, kết quả cũ có thể ghi đè kết quả mới.
+Suppose a user changes a filter twice in quick succession. The second request finishes first, while the first returns later. If the component applies responses in arrival order, stale results can overwrite newer results.
 
-Có thể dùng request sequence hoặc AbortController:
+Use a request sequence or `AbortController`:
 
 ~~~typescript
 let activeController: AbortController | undefined;
@@ -505,153 +505,153 @@ async function loadForFilter(filter: string) {
 }
 ~~~
 
-Đoạn code minh họa cách hủy request cũ và chỉ áp dụng kết quả của request hiện hành. Ứng dụng cần quản lý controller theo component instance và dọn dẹp khi component unmount.
+This snippet shows how to abort older requests and apply results only from the active request. Applications must manage controllers per component instance and clean up when the component unmounts.
 
-## 9. Retry và phục hồi an toàn
+## 9. Safe Retries and Recovery
 
-Nút thử lại hữu ích khi lỗi có khả năng tạm thời, nhưng không phải lỗi nào cũng nên retry.
+A retry button helps when an error is likely transient, but not every error should be retried.
 
-| Loại lỗi | Retry tự động? | Hành động phù hợp |
+| Error Type | Auto-Retry? | Appropriate Action |
 |---|---|---|
-| Mất kết nối hoặc timeout khi đọc dữ liệu | Có thể, với giới hạn và backoff | Thử lại sau |
-| 429 Too Many Requests | Theo Retry-After hoặc backoff | Chờ trước khi thử |
-| 500/502/503/504 | Có thể với request đọc hoặc thao tác idempotent | Retry có giới hạn |
-| 400/422 validation | Không | Sửa dữ liệu |
-| 401 | Không lặp vô hạn | Đăng nhập lại hoặc refresh credential theo chính sách |
-| 403 | Không | Kiểm tra quyền |
-| 404 | Thường không | Kiểm tra URL hoặc tài nguyên |
-| 409 conflict | Không gửi lại dữ liệu cũ ngay | Tải trạng thái mới và giải quyết xung đột |
-| POST tạo thanh toán/đơn hàng | Không retry mù | Dùng idempotency key hoặc kiểm tra kết quả trước |
+| Connection lost or timeout on reads | Possible, with limit and backoff | Try again later |
+| 429 Too Many Requests | Per `Retry-After` or backoff | Wait before trying |
+| 500/502/503/504 | Possible for reads or idempotent ops | Bounded retry |
+| 400/422 validation | No | Fix input data |
+| 401 | Do not loop indefinitely | Log in again or refresh credentials per policy |
+| 403 | No | Check permissions |
+| 404 | Usually no | Check URL or resource |
+| 409 conflict | Do not resend stale data immediately | Load latest state and resolve conflict |
+| POST creating payment/order | Never blindly retry | Use idempotency key or check status first |
 
-### 9.1. Exponential backoff và jitter
+### 9.1. Exponential Backoff and Jitter
 
-Nếu một dịch vụ đang quá tải, nhiều client retry cùng thời điểm có thể làm tình hình nặng hơn. Exponential backoff tăng khoảng chờ theo từng lần thử; jitter thêm độ lệch ngẫu nhiên để các client không đồng loạt gửi lại.
+If a service is overloaded, many clients retrying simultaneously can worsen the outage. Exponential backoff increases wait intervals across attempts; jitter adds randomness so clients do not retry in lockstep.
 
-Ví dụ khoảng chờ có thể tăng từ 1 giây, 2 giây, 4 giây rồi giới hạn ở một mức tối đa. Số lần retry phải hữu hạn. Với 429 hoặc 503, cần tôn trọng Retry-After nếu server cung cấp.
+For example, intervals can grow from 1 second, 2 seconds, 4 seconds, capped at a maximum. Retry counts must be finite. For `429` or `503`, respect `Retry-After` if provided by the server.
 
-### 9.2. Retry phải xét tính idempotent
+### 9.2. Retries Must Account for Idempotency
 
-GET thường phù hợp retry vì được thiết kế an toàn. PUT và DELETE có ngữ nghĩa idempotent theo HTTP nhưng ứng dụng vẫn cần bảo đảm hiệu ứng thực tế và response theo hợp đồng. POST thường có thể tạo tác dụng phụ mới mỗi lần gửi.
+`GET` generally suits retries because it is designed to be safe. `PUT` and `DELETE` have idempotent HTTP semantics, though the application must still guarantee actual effects and responses per contract. `POST` can often create new side effects with each submission.
 
-Với thao tác tạo đơn hàng hoặc thanh toán, client có thể gửi idempotency key duy nhất cho ý định đó. Server lưu kết quả theo key và trả cùng kết quả cho request lặp trong phạm vi chính sách. Không tạo key mới mỗi lần retry cùng một ý định.
+For order-creation or payment operations, clients can send a unique idempotency key for that intent. The server stores the result by key and returns the same result for duplicate requests within policy scope. Do not generate a new key on each retry of the same intent.
 
-### 9.3. Không retry lỗi nghiệp vụ
+### 9.3. Do Not Retry Business Errors
 
-Nếu server trả 409 vì đơn hàng đã giao, retry cùng request không giải quyết được gì. Nếu form trả 422 vì thiếu trường, retry không sửa dữ liệu cũng không có ích. Component nên hướng người dùng đến việc sửa input, tải lại dữ liệu hoặc liên hệ người có quyền.
+If the server returns `409` because an order has already shipped, retrying the same request solves nothing. If a form returns `422` due to a missing field, retrying without fixing the input helps nobody. Components should guide users to fix input, reload data, or contact an authorized person.
 
-## 10. Accessibility cho trang lỗi và component lỗi
+## 10. Accessibility for Error Pages and Error Components
 
-Lỗi thường làm gián đoạn luồng thao tác, nên thông báo phải dễ nhận biết bằng nhiều cách.
+Errors interrupt user workflows, so notifications must be perceptible in multiple ways.
 
-- Dùng heading rõ ràng để trình đọc màn hình nhận ra trang lỗi.
-- Đặt focus hợp lý sau điều hướng đến trang lỗi hoặc khi hiển thị lỗi form.
-- Dùng vùng thông báo phù hợp như aria-live cho trạng thái component cập nhật bất đồng bộ.
-- Không chỉ dùng màu đỏ để biểu thị lỗi; cần văn bản và biểu tượng có nhãn.
-- Nút thử lại phải có tên mô tả, ví dụ “Thử tải lại danh sách sách”.
-- Không tự động chuyển hướng hoặc refresh liên tục khi lỗi.
-- Đảm bảo component lỗi có thể điều hướng bằng bàn phím.
-- Nếu lỗi xuất hiện trong modal, quản lý focus và cho phép đóng hoặc khôi phục theo thiết kế.
+- Use clear headings so screen readers recognize error pages.
+- Place focus sensibly after navigating to an error page or displaying form errors.
+- Use live regions such as `aria-live` for asynchronously updated component states.
+- Do not rely solely on red color to indicate errors; include text and labeled icons.
+- Retry buttons must have descriptive names, e.g., "Retry loading book list".
+- Do not automatically redirect or continuously refresh on error.
+- Ensure error components are keyboard navigable.
+- If an error appears in a modal, manage focus and allow closing or recovery by design.
 
-Ví dụ thông báo component:
+Component message example:
 
 ~~~html
 <section aria-labelledby="books-error-title">
-  <h2 id="books-error-title">Không thể tải danh sách sách</h2>
+  <h2 id="books-error-title">Unable to load book list</h2>
   <p role="status" aria-live="polite">
-    Kết nối tạm thời không thành công. Hãy thử lại.
+    Temporary connection failure. Please try again.
   </p>
-  <button type="button">Thử tải lại danh sách sách</button>
+  <button type="button">Retry loading book list</button>
 </section>
 ~~~
 
-Khi lỗi xuất hiện ngay sau thao tác người dùng, có thể dùng role="alert" cho thông báo khẩn cần được đọc ngay; không nên dùng alert cho mọi cập nhật nhỏ vì nó có thể làm trình đọc màn hình bị ngắt quãng.
+When an error appears immediately after a user action, `role="alert"` can be used for urgent messages needing immediate announcement; avoid using `alert` for minor updates because it can interrupt screen readers excessively.
 
-## 11. Logging, correlation ID và bảo vệ thông tin
+## 11. Logging, Correlation IDs, and Information Protection
 
-Trang lỗi là phần người dùng nhìn thấy; log là phần đội phát triển và vận hành dùng để điều tra. Hai kênh cần liên kết được nhưng có nội dung khác nhau.
+Error pages are what users see; logs are what developers and operators use to investigate. Both channels must link together while carrying different contents.
 
-Nên ghi log:
+Logs should include:
 
-- Correlation ID hoặc trace ID.
-- Thời điểm, route và HTTP method.
-- Mã lỗi và exception type.
-- User/tenant ID ở dạng được phép ghi log theo chính sách.
-- Component hoặc use case liên quan.
-- Dependency thất bại, thời gian phản hồi và số lần retry.
-- Kết quả xử lý hoặc trạng thái transaction nếu cần điều tra.
+- Correlation ID or trace ID.
+- Timestamp, route, and HTTP method.
+- Error code and exception type.
+- User/tenant ID in a log-permitted form per policy.
+- Relevant component or use case.
+- Failed dependency, response time, and retry count.
+- Outcome or transaction state if needed for investigation.
 
-Không ghi mật khẩu, access token, cookie, session ID, dữ liệu thanh toán hoặc toàn bộ request body nhạy cảm. Log phải có quyền truy cập, thời hạn lưu và cơ chế che dữ liệu.
+Do not log passwords, access tokens, cookies, session IDs, payment data, or full sensitive request bodies. Logs must have access controls, retention limits, and data masking mechanisms.
 
-Correlation ID có thể được tạo ở gateway hoặc server khi request bắt đầu, gắn vào log xuyên suốt và trả về client như một mã tham chiếu không nhạy cảm. Không dùng chính session ID làm mã tham chiếu công khai.
+A correlation ID can be generated at the gateway or server when a request starts, attached to logs throughout execution, and returned to the client as a non-sensitive reference code. Never use the session ID itself as a public reference code.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Dấu hiệu | Hệ quả | Cách cải thiện |
+| Symptom | Consequence | Improvement |
 |---|---|---|
-| Mọi lỗi đều chuyển về trang chủ | Người dùng mất ngữ cảnh và không hiểu nguyên nhân | Dùng trang lỗi theo status và phạm vi |
-| Trang lỗi luôn trả HTTP 200 | Monitoring và client hiểu sai kết quả | Đặt status code thực tế |
-| Trang 500 hiển thị stack trace | Lộ cấu trúc và thông tin nội bộ | Thông báo chung và mã tham chiếu |
-| Component lỗi làm sập cả trang | Một widget độc lập ngăn người dùng làm việc khác | Dùng fallback tại component |
-| Component lỗi trả danh sách rỗng | Lỗi bị hiểu nhầm thành không có dữ liệu | Phân biệt empty và error |
-| Chỉ có boolean isLoading | Có thể tạo trạng thái UI mâu thuẫn | Dùng state machine hoặc trạng thái phân biệt |
-| Retry vô hạn | Tăng tải và làm UI chờ mãi | Giới hạn retry, backoff và thông báo |
-| Retry POST mù | Tạo đơn hàng hoặc thanh toán trùng | Idempotency key và kiểm tra kết quả |
-| Lỗi form làm mất dữ liệu đã nhập | Người dùng phải nhập lại | Giữ dữ liệu an toàn và hiển thị field errors |
-| Bắt mọi exception rồi bỏ qua | Lỗi bị che giấu và khó điều tra | Xử lý lỗi dự kiến, log lỗi ngoài dự kiến |
-| Thông báo chỉ dựa vào màu sắc | Người dùng khó nhận biết lỗi | Văn bản, biểu tượng và accessibility |
-| Fallback gọi lại dependency đang lỗi | Trang lỗi tiếp tục thất bại | Layout lỗi tối giản, ít phụ thuộc |
-| Dùng cùng một HTML error page cho REST API | Client JSON không thể xử lý hợp đồng lỗi | Tách HTML và API error response |
+| Redirecting all errors to home page | Users lose context and do not understand the cause | Use error pages by status and scope |
+| Error pages always return HTTP 200 | Monitoring and clients misread outcomes | Set actual status codes |
+| 500 page displays stack trace | Leaks system internals and structure | Generic message and reference code |
+| One broken component crashes the whole page | An independent widget blocks other work | Use component-level fallbacks |
+| Broken component returns empty list | Failures are mistaken for no data | Distinguish `empty` from `error` |
+| Only an `isLoading` boolean | Can create contradictory UI states | Use a state machine or distinct states |
+| Infinite retries | Increases load and leaves UI hanging | Limit retries, add backoff and messaging |
+| Blindly retrying POST | Creates duplicate orders or payments | Idempotency keys and status checks |
+| Form error discards entered input | Users must re-enter everything | Retain safe values and show field errors |
+| Catching every exception and ignoring it | Bugs stay hidden and hard to debug | Handle expected errors, log unexpected ones |
+| Error indicator relies solely on color | Users struggle to notice errors | Text, icons, and accessibility attributes |
+| Fallback calls the failing dependency again | Error page fails repeatedly | Minimal error layout with few dependencies |
+| Using the same HTML error page for REST API | JSON clients cannot parse error contract | Separate HTML and API error responses |
 
-## 13. Kiểm thử trang lỗi và component state
+## 13. Testing Error Pages and Component States
 
-Kiểm thử cần xác nhận status code, nội dung, khả năng phục hồi và việc lỗi được cô lập đúng phạm vi.
+Tests must verify status codes, content, recoverability, and proper error isolation by scope.
 
-### 13.1. Kiểm thử trang lỗi
+### 13.1. Testing Error Pages
 
-- Route không tồn tại trả 404 và render đúng trang.
-- Người dùng chưa đăng nhập được xử lý theo chính sách 401/login.
-- Người dùng không có quyền nhận 403 hoặc 404 theo chính sách che giấu.
-- Exception ngoài dự kiến trả 500, không lộ stack trace.
-- Dịch vụ bảo trì trả 503 và Retry-After nếu có.
-- API trả JSON/ProblemDetail thay vì HTML.
-- Correlation ID trong response có thể tìm thấy trong log.
-- Trang lỗi vẫn hiển thị được khi layout chính phụ thuộc vào service đang lỗi.
+- Missing route returns 404 and renders the right page.
+- Unauthenticated users are handled per 401/login policy.
+- Unauthorized users receive 403 or 404 per hiding policy.
+- Unexpected exceptions return 500 without leaking stack traces.
+- Maintenance mode returns 503 and `Retry-After` if present.
+- APIs return JSON/`ProblemDetail` instead of HTML.
+- Correlation ID in response can be found in logs.
+- Error page still renders when the main layout depends on a failing service.
 
-### 13.2. Kiểm thử component state
+### 13.2. Testing Component States
 
-- Loading xuất hiện khi request đang chạy.
-- Response thành công với danh sách rỗng hiển thị empty state.
-- Response thành công có dữ liệu hiển thị nội dung.
-- Request lỗi hiển thị fallback và hành động phù hợp.
-- Retry thành công chuyển component về success/empty.
-- Refresh lỗi giữ dữ liệu cũ nếu thiết kế yêu cầu.
-- Request cũ không ghi đè kết quả của request mới.
-- Một component lỗi không làm các component độc lập biến mất.
-- Component cleanup hủy request hoặc watcher khi bị tháo.
+- Loading renders while the request is in flight.
+- Successful response with empty list renders the empty state.
+- Successful response with data renders content.
+- Failed request renders fallback and appropriate actions.
+- Successful retry transitions component back to success/empty.
+- Failed refresh retains stale data if required by design.
+- Stale requests do not overwrite results from newer requests.
+- One broken component does not wipe out independent components.
+- Component cleanup cancels requests or watchers on unmount.
 
-### 13.3. Kiểm thử accessibility và nội dung
+### 13.3. Testing Accessibility and Content
 
-- Heading trang lỗi có cấu trúc đúng.
-- Thông báo component được trình đọc màn hình nhận biết.
-- Nút retry có tên rõ ràng và dùng được bằng bàn phím.
-- Lỗi không chỉ được biểu thị bằng màu.
-- Thông báo không chứa dữ liệu nhạy cảm.
-- Hành động tiếp theo hoạt động và không tạo request trùng.
+- Error page headings follow proper structure.
+- Component messages are announced by screen readers.
+- Retry buttons have clear names and work via keyboard.
+- Errors are not communicated by color alone.
+- Messages contain no sensitive data.
+- Next actions work and do not create duplicate requests.
 
-## 14. Checklist thiết kế lỗi cho MVC
+## 14. MVC Error Design Checklist
 
-- [ ] Phân loại lỗi theo phạm vi: field, form, component, page hay application.
-- [ ] Trang lỗi phản ánh HTTP status thực tế.
-- [ ] Phân biệt 401, 403, 404, 409, 429, 500 và 503 theo ngữ nghĩa.
-- [ ] Nội dung lỗi giải thích tình huống và hành động tiếp theo.
-- [ ] Trang lỗi không phụ thuộc vào service có thể đang gặp sự cố.
-- [ ] Không hiển thị stack trace, SQL, token hoặc dữ liệu nhạy cảm.
-- [ ] HTML MVC và REST API có định dạng lỗi phù hợp với client.
-- [ ] Component phân biệt loading, success, empty, error và partial.
-- [ ] Lỗi được xử lý ở phạm vi nhỏ nhất có thể khôi phục an toàn.
-- [ ] Retry có giới hạn, backoff và xét idempotency.
-- [ ] Trạng thái lỗi có thông báo truy cập được và hỗ trợ bàn phím.
-- [ ] Correlation ID nối được phản hồi người dùng với log nội bộ.
-- [ ] Có test cho status, template, fallback, retry, stale response và accessibility.
+- [ ] Classify errors by scope: field, form, component, page, or application.
+- [ ] Error pages reflect actual HTTP status codes.
+- [ ] Distinguish `401`, `403`, `404`, `409`, `429`, `500`, and `503` semantically.
+- [ ] Error content explains the situation and next action.
+- [ ] Error pages do not depend on services that might be failing.
+- [ ] No stack traces, SQL, tokens, or sensitive data displayed.
+- [ ] HTML MVC and REST API have client-appropriate error formats.
+- [ ] Components distinguish `loading`, `success`, `empty`, `error`, and `partial`.
+- [ ] Errors are handled at the smallest scope permitting safe recovery.
+- [ ] Retries are bounded, backed off, and account for idempotency.
+- [ ] Error states have accessible announcements and keyboard support.
+- [ ] Correlation IDs connect user-facing responses to internal logs.
+- [ ] Tests cover status, templates, fallbacks, retries, stale responses, and accessibility.
 
-Thiết kế lỗi tốt giúp người dùng hiểu giới hạn hiện tại của ứng dụng mà không mất ngữ cảnh. Trang lỗi cấp ứng dụng xử lý những request không thể tiếp tục; trạng thái lỗi của component cô lập sự cố trong một phần giao diện; Controller và exception handler ánh xạ lỗi thành phản hồi đúng hợp đồng; còn View cung cấp hướng phục hồi dễ hiểu. Khi các phạm vi này được phân định rõ, ứng dụng MVC có thể thất bại một cách có kiểm soát và giúp người dùng tiếp tục công việc an toàn.
+Good error design helps users understand the application's current limits without losing context. Application-level error pages handle requests that cannot proceed; component error states isolate failures within a UI section; Controllers and exception handlers map errors to contract-compliant responses; and Views provide clear recovery paths. When these scopes are clearly delineated, an MVC application can fail gracefully and help users continue safely.

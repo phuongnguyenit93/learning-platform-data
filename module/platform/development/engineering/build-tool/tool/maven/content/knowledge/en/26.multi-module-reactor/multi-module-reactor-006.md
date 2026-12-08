@@ -1,62 +1,62 @@
-# Build mô-đun bằng `-pl`: phân biệt đường dẫn với `:artifactId` trong Maven Reactor
+# Building Modules with `-pl`: Distinguishing Paths from `:artifactId` in Maven Reactor
 
-> **Build Tool Maven · Reactor nhiều mô-đun**  
-> Trọng tâm: chọn đúng **project trong reactor** bằng `-pl`/`--projects`, hiểu vì sao `-pl apps/cli` khác `-pl :cli-tool`, khi nào dùng `groupId:artifactId`, và cách phối hợp `-am`, `-amd`, `-rf` trong Maven 3.x. Bài có dự án **Java 17** nhiều mô-đun, POM đầy đủ, các lệnh chạy lại được và kết quả kiểm chứng.
+> **Build Tool Maven · Multi-Module Reactor**  
+> Focus: selecting the right **project in the reactor** with `-pl`/`--projects`, understanding why `-pl apps/cli` differs from `-pl :cli-tool`, when to use `groupId:artifactId`, and how to combine `-am`, `-amd`, and `-rf` in Maven 3.x. Includes a multi-module **Java 17** project, complete POMs, reproducible commands, and verifiable outputs.
 
-## 1. Câu trả lời ngắn nhất: `-pl` nhận *project selector*, không chỉ tên module
+## 1. Shortest Answer: `-pl` Takes a *Project Selector*, Not Just a Module Name
 
-Trong một Maven multi-module build, lệnh:
+In a Maven multi-module build, the command:
 
 ```bash
 mvn -pl apps/cli clean package
 ```
 
-có nghĩa là **chọn project nằm ở đường dẫn `apps/cli`**, tương đối với reactor được Maven thu thập từ POM gốc.
+means **select the project located at path `apps/cli`**, relative to the reactor collected by Maven from the root POM.
 
-Còn:
+Meanwhile:
 
 ```bash
 mvn -pl :cli-tool clean package
 ```
 
-có nghĩa là **chọn project có `artifactId=cli-tool`** trong reactor.
+means **select the project with `artifactId=cli-tool`** in the reactor.
 
-Nếu muốn dùng tọa độ Maven rõ hơn:
+If you want to use explicit Maven coordinates:
 
 ```bash
 mvn -pl org.example:cli-tool clean package
 ```
 
-thì Maven chọn project có **`groupId=org.example` và `artifactId=cli-tool`** trong reactor.
+then Maven selects the project with **`groupId=org.example` and `artifactId=cli-tool`** in the reactor.
 
-Các selector này có thể trỏ đến **cùng một project**, mặc dù chuỗi `apps/cli`, `cli-tool` và `org.example:cli-tool` không giống nhau. Ngược lại:
+These selectors can point to **the same project**, even though the strings `apps/cli`, `:cli-tool`, and `org.example:cli-tool` look different. Conversely:
 
 ```bash
 mvn -pl cli-tool clean package
 ```
 
-**không** có nghĩa “chọn artifactId `cli-tool`”. Theo tài liệu Apache Maven, một **tên trần không có dấu hai chấm** được hiểu là **đường dẫn**. Nếu không có thư mục module `cli-tool` ở vị trí tương ứng, selector sẽ không tìm được project.
+does **not** mean "select artifactId `cli-tool`." According to Apache Maven documentation, a **bare name without a colon** is interpreted as a **path**. If there is no `cli-tool` module directory at the corresponding location, the selector fails to find the project.
 
-**Ghi nhớ:** `-pl đường/dẫn/tương/đối`, `-pl :artifactId`, `-pl groupId:artifactId`.
+**Remember:** `-pl relative/path/to/dir`, `-pl :artifactId`, `-pl groupId:artifactId`.
 
-### Bảng phân biệt
+### Comparison Table
 
-| Selector | Maven hiểu là | Phụ thuộc điều gì? | Ví dụ |
+| Selector | How Maven Interprets It | What It Depends On | Example |
 | --- | --- | --- | --- |
-| `-pl apps/cli` | Đường dẫn project trong reactor | Vị trí thư mục module | Chọn POM ở `apps/cli/pom.xml` |
-| `-pl ./apps/cli` | Đường dẫn tương đối | Vị trí thư mục và reactor gốc | Tương đương về ý định với `apps/cli` |
-| `-pl :cli-tool` | Artifact ID | Giá trị `<artifactId>` của project | Chọn project có artifactId `cli-tool` |
-| `-pl org.example:cli-tool` | Group ID + Artifact ID | Tọa độ G:A trong POM hiệu lực | Chọn chính xác `org.example:cli-tool` |
-| `-pl cli-tool` | **Đường dẫn `cli-tool`** | Phải có module ở path đó | **Không** tự tra artifactId |
-| `-pl :apps/cli` | Artifact ID `apps/cli` | Phải có artifactId khớp (không hợp lý cho ví dụ) | **Không** phải đường dẫn `apps/cli` |
-| `-pl apps/cli,apps/web` | Danh sách hai đường dẫn | Cả hai là project đã được thu thập | Chọn hai modules |
-| `-pl :cli-tool,:web-app` | Danh sách hai artifact IDs | Project IDs phải có trong reactor | Chọn hai modules |
+| `-pl apps/cli` | Project path in the reactor | Module directory location | Selects POM at `apps/cli/pom.xml` |
+| `-pl ./apps/cli` | Relative path | Directory location and reactor root | Equivalent in intent to `apps/cli` |
+| `-pl :cli-tool` | Artifact ID | Project's `<artifactId>` value | Selects project with artifactId `cli-tool` |
+| `-pl org.example:cli-tool` | Group ID + Artifact ID | Effective POM G:A coordinates | Exactly selects `org.example:cli-tool` |
+| `-pl cli-tool` | **Path `cli-tool`** | A module must exist at that path | Does **not** automatically look up artifactId |
+| `-pl :apps/cli` | Artifact ID `apps/cli` | Must have matching artifactId (nonsensical here) | **Not** the path `apps/cli` |
+| `-pl apps/cli,apps/web` | Comma-separated list of two paths | Both must be collected projects | Selects two modules |
+| `-pl :cli-tool,:web-app` | Comma-separated list of two artifact IDs | Project IDs must exist in the reactor | Selects two modules |
 
-Cú pháp `-pl` là viết tắt của `--projects`; nó là **Maven CLI option**, không phải plugin Maven cần khai báo trong POM. Dùng `-P` (chữ P viết hoa) là **chọn profiles**, hoàn toàn khác `-pl` (chữ p thường + chữ l thường).
+`-pl` is short for `--projects`; it is a **Maven CLI option**, not a Maven plugin to declare in the POM. `-P` (uppercase P) **selects profiles**, completely different from `-pl` (lowercase p + lowercase l).
 
-## 2. Maven Reactor là gì?
+## 2. What Is the Maven Reactor?
 
-Một project nhiều mô-đun thường có POM gốc:
+A multi-module project typically has a root POM:
 
 ```xml
 <packaging>pom</packaging>
@@ -67,57 +67,57 @@ Một project nhiều mô-đun thường có POM gốc:
 </modules>
 ```
 
-Khi chạy Maven từ POM gốc, **reactor**:
+When running Maven from the root POM, the **reactor**:
 
-1. Thu thập projects được khai báo bằng `<modules>` cùng các thành phần được cấu hình phù hợp.
-2. Xác định **quan hệ và thứ tự xây dựng** giữa các projects.
-3. Chọn project subset nếu có `-pl`, cùng các tùy chọn bổ sung.
-4. Chạy lifecycle goals/phases trên các projects được chọn theo thứ tự cần thiết.
+1. Collects projects declared via `<modules>` along with appropriately configured components.
+2. Determines **relationships and build order** between projects.
+3. Selects a project subset if `-pl` and complementary options are present.
+4. Executes lifecycle goals/phases on the selected projects in the required order.
 
-Nếu không dùng `-pl`:
+Without `-pl`:
 
 ```bash
 mvn clean package
 ```
 
-thì thông thường Maven build toàn bộ các projects trong reactor đã được thu thập, bao gồm parent/aggregator và các modules.
+Maven normally builds all projects collected in the reactor, including parent/aggregator and modules.
 
-Nếu dùng:
+If you run:
 
 ```bash
 mvn -pl apps/cli clean package
 ```
 
-thì Maven **chỉ chọn project CLI**, không có nghĩa CLI được phép tự động lấy toàn bộ module phụ thuộc trong reactor. Muốn build kèm các modules cần cho nó, thường thêm **`-am`**.
+Maven **selects only the CLI project**; it does not mean CLI automatically gets to build all dependent modules in the reactor. To also build modules it needs, typically add **`-am`**.
 
-### 2.1. Aggregation không giống inheritance
+### 2.1. Aggregation Is Not Inheritance
 
-Hai mối quan hệ thường gặp:
+Two common relationships:
 
-- **Aggregation:** Root POM có `<modules>` để thu thập reactor projects và xác định đường dẫn của chúng.
-- **Inheritance:** Child POM có `<parent>` để nhận cấu hình Maven từ parent POM như properties, pluginManagement, dependencyManagement.
+- **Aggregation:** Root POM has `<modules>` to collect reactor projects and specify their paths.
+- **Inheritance:** Child POM has `<parent>` to receive Maven configuration from the parent POM such as properties, `pluginManagement`, and `dependencyManagement`.
 
-Một module được liệt kê dưới `<modules>` **không đương nhiên kế thừa** mọi cấu hình parent nếu POM của nó không khai báo quan hệ parent đúng. Ngược lại, một child có thể kế thừa parent POM từ repository nhưng **không được thu thập trong reactor hiện tại** nếu không nằm trong danh sách modules/việc thu thập hiện tại.
+A module listed under `<modules>` **does not automatically inherit** all parent configuration if its POM lacks the proper `<parent>` declaration. Conversely, a child can inherit a parent POM from a repository while **not being collected in the current reactor** if it is absent from the current modules/collection scope.
 
-`-pl` chọn trong **tập projects mà invocation hiện tại biết đến**, không tìm bất kỳ artifact nào trên Maven Central hoặc toàn bộ filesystem.
+`-pl` selects from the **set of projects known to the current invocation**; it does not search arbitrary artifacts on Maven Central or across the entire filesystem.
 
-### 2.2. Reactor sắp xếp theo phụ thuộc, không đơn giản theo thứ tự khai báo
+### 2.2. Reactor Sorts by Dependencies, Not Simply by Declaration Order
 
-Nếu `apps/cli` phụ thuộc `shared/core`, reactor cần build **core trước CLI** dù `<modules>` có thể liệt kê CLI trước. Apache Maven Reactor Guide nêu các quan hệ ảnh hưởng sort order như dependencies, plugin dependencies, build extensions và parent relation. Trong nhiều trường hợp không có quan hệ khác thì thứ tự `<modules>` là yếu tố tie-break.
+If `apps/cli` depends on `shared/core`, the reactor must build **core before CLI** even if `<modules>` lists CLI first. The Apache Maven Reactor Guide lists relationships affecting sort order such as dependencies, plugin dependencies, build extensions, and parent relationships. In many cases where no other relationship exists, `<modules>` order acts as a tie-breaker.
 
-Lưu ý: Chỉ có một entry trong `<dependencyManagement>` hoặc `<pluginManagement>` mà không có dependency/plugin được sử dụng thực tế **không tự tạo quan hệ sort order**.
+Note: Having an entry solely in `<dependencyManagement>` or `<pluginManagement>` without an actually used dependency/plugin **does not automatically create a sort-order relationship**.
 
-### 2.3. `-pl` chọn subset; `-am` và `-amd` mở rộng subset
+### 2.3. `-pl` Selects a Subset; `-am` and `-amd` Expand the Subset
 
-Một quy tắc rất đáng nhớ:
+A very memorable rule:
 
 ```text
--pl   = Tôi muốn những project nào?
--am   = Đồng thời build những upstream projects trong reactor mà lựa chọn này cần.
--amd  = Đồng thời build những downstream projects trong reactor phụ thuộc lựa chọn này.
+-pl   = Which projects do I want?
+-am   = Also build upstream projects in the reactor that this selection needs.
+-amd  = Also build downstream projects in the reactor that depend on this selection.
 ```
 
-Các tùy chọn có tên dài:
+Long option names:
 
 ```text
 -pl   == --projects
@@ -126,22 +126,22 @@ Các tùy chọn có tên dài:
 -rf   == --resume-from
 ```
 
-`-am` không tự build một dependency **ngoài reactor** và cũng không tự tải source code của dependencies. Các dependencies bên ngoài reactor vẫn được Maven resolve theo local/remote repositories như thông thường.
+`-am` does not build dependencies **outside the reactor** and does not download dependency source code. External dependencies outside the reactor are still resolved by Maven via local/remote repositories as usual.
 
-## 3. Dự án Java 17 mẫu: thư mục khác artifactId
+## 3. Sample Java 17 Project: Folder Names Differ from `artifactId`
 
-Bài dùng một dự án Maven 3.x có một parent/aggregator POM và **ba JAR modules**.
+This lesson uses a Maven 3.x project with one parent/aggregator POM and **three JAR modules**.
 
-| Vai trò | Đường dẫn thư mục | `groupId:artifactId` | Phụ thuộc module trong reactor |
+| Role | Directory Path | `groupId:artifactId` | Depends on Module in Reactor |
 | --- | --- | --- | --- |
-| Aggregator/parent | `.` | `org.example:reactor-selector-demo` | Không |
-| Core library | `shared/core` | `org.example:util-core` | Không |
+| Aggregator/parent | `.` | `org.example:reactor-selector-demo` | None |
+| Core library | `shared/core` | `org.example:util-core` | None |
 | CLI application | `apps/cli` | `org.example:cli-tool` | `org.example:util-core` |
 | Web-style demo application | `apps/web` | `org.example:web-app` | `org.example:util-core` |
 
-**Chủ ý của thiết kế:** **không có module nào tên thư mục trùng với `artifactId`** (`shared/core` khác `util-core`, `apps/cli` khác `cli-tool`). Vì vậy không thể hiểu lẫn đường dẫn và `:artifactId` mà vẫn chạy “tình cờ đúng”.
+**Design intent:** **no module has a folder name matching its `artifactId`** (`shared/core` vs. `util-core`, `apps/cli` vs. `cli-tool`). Thus you cannot confuse path and `:artifactId` and still have it work "by accident."
 
-### 3.1. Cây thư mục
+### 3.1. Directory Tree
 
 ```text
 reactor-selector-demo/
@@ -168,9 +168,9 @@ reactor-selector-demo/
                     └── org/example/web/WebMain.java
 ```
 
-`web` ở đây chỉ là tên module để minh họa một **downstream consumer** khác của core. Nó là một project JAR Java đơn giản, **không** dựng HTTP server, servlet container hay Spring Boot. Nhờ vậy bài tập tập trung vào **reactor selection**, không bị phụ thuộc framework.
+`web` here is only a module name illustrating another **downstream consumer** of core. It is a plain Java JAR project—**not** setting up an HTTP server, servlet container, or Spring Boot. That keeps the exercise focused on **reactor selection** without framework coupling.
 
-### 3.2. Root `reactor-selector-demo/pom.xml` — POM hoàn chỉnh
+### 3.2. Root `reactor-selector-demo/pom.xml` — Complete POM
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -215,17 +215,17 @@ reactor-selector-demo/
 </project>
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `<packaging>pom</packaging>` cho root aggregator/parent; root không tạo ứng dụng `.jar` như những children.
-- `<modules>` khai báo **đường dẫn thư mục** tương đối tới root POM, **không khai báo artifactId**.
-- `maven.compiler.release=17` đặt Java 17 target.
-- `pluginManagement` ghim Maven Compiler Plugin/JAR Plugin versions cho child builds kế thừa; plugin versions được chọn có chủ đích để code biên dịch bằng JDK 17.
-- Root là project `org.example:reactor-selector-demo`, có vai trò build orchestration, không phải nguồn Java chính của các modules.
+- `<packaging>pom</packaging>` for the root aggregator/parent; root does not generate an app `.jar` like the children.
+- `<modules>` declares **directory paths** relative to the root POM, **not artifactIds**.
+- `maven.compiler.release=17` sets the Java 17 target.
+- `pluginManagement` pins Maven Compiler Plugin/JAR Plugin versions for child builds to inherit; plugin versions are chosen intentionally so code compiles with JDK 17.
+- Root is project `org.example:reactor-selector-demo`, responsible for build orchestration rather than holding the modules' main Java sources.
 
-Không nhầm `<module>shared/core</module>` với `<artifactId>util-core</artifactId>`: **cả hai hợp lệ, nhưng biểu diễn hai thứ khác nhau**.
+Do not confuse `<module>shared/core</module>` with `<artifactId>util-core</artifactId>`: **both are valid, yet represent two different things**.
 
-### 3.3. `shared/core/pom.xml` — POM hoàn chỉnh
+### 3.3. `shared/core/pom.xml` — Complete POM
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -247,21 +247,21 @@ Không nhầm `<module>shared/core</module>` với `<artifactId>util-core</artif
 </project>
 ```
 
-Vì module ở `shared/core`, đường dẫn quay về root parent POM là `../../pom.xml` (đi lên từ `core` qua `shared` rồi tới root).
+Because the module sits at `shared/core`, the path back to the root parent POM is `../../pom.xml` (walking up from `core` through `shared` to root).
 
-`groupId=org.example` và `version=1.0.0` được **kế thừa parent**, nên tọa độ module hiệu lực là:
+`groupId=org.example` and `version=1.0.0` are **inherited from parent**, so the effective module coordinates are:
 
 ```text
 org.example:util-core:jar:1.0.0
 ```
 
-Khi dùng `-pl`, selector G:A tương ứng là:
+When using `-pl`, the corresponding G:A selector is:
 
 ```bash
 mvn -pl org.example:util-core clean package
 ```
 
-Không thêm packaging/version vào project selector khi cú pháp yêu cầu `[groupId]:artifactId`.
+Do not include packaging/version in the project selector when the syntax expects `[groupId]:artifactId`.
 
 ### 3.4. `shared/core/src/main/java/org/example/core/Greeting.java`
 
@@ -282,18 +282,18 @@ public final class Greeting {
 }
 ```
 
-Đây là Java source độc lập thuộc module `util-core`. Hai consumers có thể gọi `Greeting.message()` và `Greeting.add()`. Không có external runtime dependencies, nên kết quả in sẽ ổn định trên Java 17.
+This is standalone Java source belonging to module `util-core`. Both consumers can call `Greeting.message()` and `Greeting.add()`. There are no external runtime dependencies, so printed output is consistent on Java 17.
 
-### 3.5. `apps/cli/pom.xml` — POM hoàn chỉnh
+### 3.5. `apps/cli/pom.xml` — Complete POM
 
-**`apps/cli/pom.xml` hoàn chỉnh:** Thư mục `apps/cli` khác artifactId `cli-tool`; project phụ thuộc module `util-core` trong reactor. Kế thừa parent theo đường dẫn `../../pom.xml`.
+**Complete `apps/cli/pom.xml`:** Directory `apps/cli` differs from artifactId `cli-tool`; the project depends on module `util-core` in the reactor. Inherits parent via path `../../pom.xml`.
 
 ```xml
 xsi:schemaLocation="http://maven.apache.org/POM/4.0.0
                     https://maven.apache.org/xsd/maven-4.0.0.xsd"
 ```
 
-**Ý nghĩa:** Child POM kế thừa `groupId=org.example`, `version=1.0.0`, Java release và plugin versions từ parent. Dependency `org.example:util-core:1.0.0` tạo quan hệ build nên khi core và CLI cùng được chọn, core được reactor sắp trước CLI.
+**Meaning:** The child POM inherits `groupId=org.example`, `version=1.0.0`, Java release, and plugin versions from the parent. Dependency `org.example:util-core:1.0.0` establishes a build relationship so when both core and CLI are selected, the reactor places core before CLI.
 
 ### 3.6. `apps/cli/src/main/java/org/example/cli/Main.java`
 
@@ -313,14 +313,14 @@ public final class Main {
 }
 ```
 
-Khi classpath có cả `cli-tool` output và `util-core` output, **stdout chính xác** là:
+When the classpath has both `cli-tool` output and `util-core` output, the **exact stdout** is:
 
 ```text
 CLI: Hello from core
 2 + 3 = 5
 ```
 
-### 3.7. `apps/web/pom.xml` — POM hoàn chỉnh
+### 3.7. `apps/web/pom.xml` — Complete POM
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -347,7 +347,7 @@ CLI: Hello from core
 </project>
 ```
 
-Đường dẫn vẫn là `apps/web`, không phải `web-app`. Tên `web-app` nằm trong `<artifactId>`.
+The path is still `apps/web`, not `web-app`. The name `web-app` sits inside `<artifactId>`.
 
 ### 3.8. `apps/web/src/main/java/org/example/web/WebMain.java`
 
@@ -366,15 +366,15 @@ public final class WebMain {
 }
 ```
 
-Với classpath chứa `web-app` và `util-core`, stdout chính xác là:
+With a classpath containing `web-app` and `util-core`, the exact stdout is:
 
 ```text
 WEB: Hello from core
 ```
 
-## 4. Build toàn bộ reactor để hiểu thứ tự
+## 4. Building the Full Reactor to Understand Order
 
-Đứng trong thư mục **`reactor-selector-demo/` chứa root `pom.xml`**:
+Standing in directory **`reactor-selector-demo/` containing the root `pom.xml`**:
 
 ```bash
 java -version
@@ -383,7 +383,7 @@ mvn -version
 mvn -B clean package
 ```
 
-Kết quả Maven reactor sẽ đi qua bốn projects:
+The Maven reactor will walk through four projects:
 
 ```text
 reactor-selector-demo (pom)
@@ -392,9 +392,9 @@ cli-tool              (jar)
 web-app               (jar)
 ```
 
-Đây là **thứ tự quan hệ minh họa**: parent trước children, `util-core` trước cả `cli-tool` và `web-app`. Hai consumers không phụ thuộc lẫn nhau, nên thứ tự chúng chạy có thể theo thứ tự `<modules>` hoặc biến thể khi parallel build. Đừng viết integration test dựa vào một thứ tự không được dependency graph bảo đảm.
+This is an **illustrative relationship order**: parent before children, `util-core` before both `cli-tool` and `web-app`. The two consumers do not depend on each other, so the order they run can follow `<modules>` order or vary during parallel builds. Never write integration tests relying on an order not guaranteed by the dependency graph.
 
-Sau build, artifacts cần có:
+After the build, the expected artifacts are:
 
 ```text
 shared/core/target/util-core-1.0.0.jar
@@ -402,7 +402,7 @@ apps/cli/target/cli-tool-1.0.0.jar
 apps/web/target/web-app-1.0.0.jar
 ```
 
-Bản main JAR của các modules chưa có `Main-Class` trong manifest, nên không giả định dùng `java -jar` được. Hãy chạy Java CLI bằng classpath gồm **hai output directories** tương ứng:
+The modules' main JARs have no `Main-Class` in the manifest, so do not assume `java -jar` works. Run the Java CLIs using a classpath containing the **two respective output directories**:
 
 **Linux/macOS:**
 
@@ -418,26 +418,26 @@ java -cp "apps/cli/target/classes;shared/core/target/classes" org.example.cli.Ma
 java -cp "apps/web/target/classes;shared/core/target/classes" org.example.web.WebMain
 ```
 
-Stdout chương trình CLI:
+CLI program stdout:
 
 ```text
 CLI: Hello from core
 2 + 3 = 5
 ```
 
-Stdout chương trình WebMain:
+WebMain program stdout:
 
 ```text
 WEB: Hello from core
 ```
 
-**Giải thích khác biệt dấu `:` và `;`:** chúng là separator của **Java CLI classpath theo OS**, không liên quan đến dấu `:` trong selector Maven `:artifactId`. Trên Windows `-pl :cli-tool` vẫn dùng dấu hai chấm bình thường; chỉ `java -cp` mới dùng `;` để phân tách nhiều paths.
+**Explaining the difference between `:` and `;`:** they are **OS-dependent Java CLI classpath separators**, unrelated to the `:` in Maven's `:artifactId` selector. On Windows, `-pl :cli-tool` still uses a colon normally; only `java -cp` uses `;` to separate multiple paths.
 
-## 5. `-pl` theo đường dẫn: khi nào đúng, khi nào sai?
+## 5. `-pl` by Path: When Is It Right, When Is It Wrong?
 
-Tất cả lệnh dưới đây chạy **từ root reactor** của project ví dụ, trừ khi ghi rõ khác.
+All commands below run **from the reactor root** of the example project, unless noted otherwise.
 
-### 5.1. Đúng: dùng đường dẫn module
+### 5.1. Right: Using the Module Path
 
 ```bash
 mvn -pl shared/core -am clean package
@@ -445,67 +445,67 @@ mvn -pl apps/cli -am clean package
 mvn -pl apps/web -am clean package
 ```
 
-Lý do:
+Why:
 
-- `<modules>` trong root khai báo đúng những paths này.
-- Maven tìm POM tương ứng, đọc GAV rồi chọn project.
-- `-am` đảm bảo các **reactor dependencies** cần thiết được đưa vào build (mục 8).
+- `<modules>` in root declares these exact paths.
+- Maven finds the corresponding POM, reads its GAV, and selects the project.
+- `-am` ensures required **reactor dependencies** are included in the build (Section 8).
 
-### 5.2. Sai với cấu trúc ví dụ: dùng artifactId như tên thư mục
+### 5.2. Wrong for This Layout: Using `artifactId` as a Folder Name
 
 ```bash
 mvn -pl cli-tool clean package
 ```
 
-Maven hiểu **đường dẫn `cli-tool`**, trong khi project CLI nằm ở `apps/cli`. Không có module `cli-tool` ở root, nên Maven có thể báo:
+Maven interprets **path `cli-tool`**, whereas the CLI project sits at `apps/cli`. There is no `cli-tool` module at root, so Maven may report:
 
 ```text
 Could not find the selected project in the reactor: cli-tool
 ```
 
-Đây là **dạng lỗi tiêu biểu**, không cam kết nguyên văn log theo mọi bản Maven. Lỗi không phải do artifactId `cli-tool` không tồn tại; chính xác hơn là **selector đang ở dạng path** không khớp với project path.
+This is a **typical error form**, not guaranteeing verbatim log text across all Maven versions. The problem is not that artifactId `cli-tool` does not exist; more precisely, the **selector is in path form** and does not match any project path.
 
-Cách sửa:
+How to fix:
 
 ```bash
 mvn -pl apps/cli -am clean package
 ```
 
-hoặc:
+or:
 
 ```bash
 mvn -pl :cli-tool -am clean package
 ```
 
-### 5.3. Đừng thêm `:` phía trước đường dẫn
+### 5.3. Do Not Prepend `:` Before a Path
 
-Lệnh:
+The command:
 
 ```bash
 mvn -pl :apps/cli clean package
 ```
 
-không có nghĩa “chọn thư mục `apps/cli`”. Nó cố dùng **artifactId `apps/cli`** (không khớp với bài). Khi muốn đường dẫn, giữ nguyên `apps/cli` **không có `:` đầu**.
+does not mean "select directory `apps/cli`." It tries to match **artifactId `apps/cli`** (which does not match this project). When wanting a path, keep `apps/cli` **without a leading `:`**.
 
-### 5.4. Path được hiểu trong phạm vi reactor invocation
+### 5.4. Paths Are Interpreted Within the Reactor Invocation Scope
 
-Một selector path **không phải cơ chế tìm kiếm toàn máy**. Maven cần biết project từ reactor đã được thu thập. Nếu bạn sửa `<modules>` bỏ `apps/cli` ra khỏi root, `-pl apps/cli` từ root không có nghĩa Maven sẽ tự thêm project ấy trở lại reactor chỉ vì filesystem còn directory.
+A path selector is **not a machine-wide search mechanism**. Maven must know the project from the collected reactor. If you edit `<modules>` to remove `apps/cli` from root, `-pl apps/cli` from root does not mean Maven automatically adds that project back to the reactor just because the directory remains on the filesystem.
 
-Tương tự, một POM thư viện nằm ngoài root reactor nhưng cùng tên folder cũng không thể được chọn bằng `-pl` trừ khi nó tham gia collection của invocation đó.
+Similarly, a library POM outside the root reactor with the same folder name cannot be selected with `-pl` unless it participates in that invocation's collection.
 
-### 5.5. Dùng slash cho path trong lệnh Maven
+### 5.5. Use Forward Slashes for Paths in Maven Commands
 
-Viết:
+Writing:
 
 ```bash
 mvn -pl apps/cli -am package
 ```
 
-là cách dễ mang giữa Windows, Linux và macOS. Đừng nhầm Maven module path trong `<modules>` với hệ phân cách classpath Java: `apps/cli` là project directory path, không phải danh sách nhiều paths.
+is portable across Windows, Linux, and macOS. Do not confuse Maven module paths in `<modules>` with Java classpath separators: `apps/cli` is a project directory path, not a list of multiple paths.
 
-## 6. `-pl :artifactId`: chọn theo danh tính Maven
+## 6. `-pl :artifactId`: Selecting by Maven Identity
 
-Các lệnh tương đương về **project được chọn** trong demo:
+Commands that are equivalent regarding **selected project** in the demo:
 
 ```bash
 mvn -pl apps/cli clean package
@@ -513,148 +513,148 @@ mvn -pl :cli-tool clean package
 mvn -pl org.example:cli-tool clean package
 ```
 
-Nhưng **kết quả build thành công** còn phụ thuộc việc `util-core` đã được resolve hay không. Vì vậy trong demo thực hành, hãy thêm `-am` khi cần build CLI từ một reactor sạch:
+However, **build success** also depends on whether `util-core` is resolved. Therefore in the hands-on demo, add `-am` when building CLI from a clean reactor:
 
 ```bash
 mvn -pl :cli-tool -am clean package
 ```
 
-### 6.1. Lợi thế của `:artifactId`
+### 6.1. Advantage of `:artifactId`
 
-Nếu thư mục CLI đổi từ:
+If the CLI directory moves from:
 
 ```text
 apps/cli
 ```
 
-thành:
+to:
 
 ```text
 tools/command-line
 ```
 
-và root `<modules>` được cập nhật tương ứng, selector:
+and root `<modules>` is updated accordingly, the selector:
 
 ```bash
 mvn -pl :cli-tool -am clean package
 ```
 
-vẫn có thể chọn project vì **artifactId không đổi**. Còn `-pl apps/cli` phải thay theo layout mới.
+still selects the project because the **artifactId did not change**. Meanwhile `-pl apps/cli` must change to match the new layout.
 
-Tuy nhiên, nếu artifactId thay đổi từ `cli-tool` thành `command-line-tool` mà đường dẫn vẫn `apps/cli`, thì **selector theo đường dẫn** vẫn đúng nhưng `:cli-tool` không còn khớp.
+Conversely, if the artifactId changes from `cli-tool` to `command-line-tool` while the path stays `apps/cli`, then the **path selector** still works whereas `:cli-tool` no longer matches.
 
-### 6.2. Khi nào nên dùng `groupId:artifactId`?
+### 6.2. When Should You Use `groupId:artifactId`?
 
-Trong một reactor lớn, có thể có nhiều projects với **artifactId giống nhau** nhưng groupId khác nhau:
+In a large reactor, multiple projects may have the **same `artifactId`** with different `groupId`s:
 
 ```text
 org.example.frontend:shared
 org.example.backend:shared
 ```
 
-Selector:
+The selector:
 
 ```bash
 mvn -pl :shared clean package
 ```
 
-chỉ nêu artifactId, nên có thể **mơ hồ** khi có nhiều project cùng tên artifact. Tùy Maven version/collection, kết quả có thể không như bạn kỳ vọng hoặc selector gặp vấn đề về tính duy nhất. Trong tình huống này, dùng:
+specifies only the artifactId, which can be **ambiguous** when multiple projects share the same artifact name. Depending on Maven version/collection, the result may not be what you expected or the selector may fail uniqueness checks. In this situation, use:
 
 ```bash
 mvn -pl org.example.backend:shared clean package
 ```
 
-để nêu **G:A rõ ràng**.
+to specify **explicit G:A**.
 
-Trong demo hiện tại, cú pháp:
+In our current demo, the syntax:
 
 ```bash
 mvn -pl org.example:cli-tool -am clean package
 ```
 
-chọn đúng CLI. **Không** dùng:
+selects CLI accurately. **Do not** pass:
 
 ```text
 org.example:cli-tool:1.0.0
 ```
 
-như `-pl` selector tiêu chuẩn chỉ yêu cầu `[groupId]:artifactId`. Version trong tọa độ artifact thực tế là thông tin khác.
+as a standard `-pl` selector, which only expects `[groupId]:artifactId`. Version in full artifact coordinates is separate information.
 
-### 6.3. Có cần escape dấu `:` không?
+### 6.3. Does `:` Need Escaping?
 
-Không. Với lệnh Maven thông thường:
+No. In ordinary Maven commands:
 
 ```bash
 mvn -pl :cli-tool -am package
 ```
 
-đối số `:cli-tool` là một chuỗi project selector. **Dấu `:` không phải phân cách classpath ở đây**, và bạn không thêm path separator hệ điều hành cho nó.
+the argument `:cli-tool` is a project selector string. **The `:` is not a classpath separator here**, and you do not substitute an OS path separator for it.
 
-## 7. Danh sách project: một lệnh có thể chọn nhiều module
+## 7. Project Lists: One Command Can Select Multiple Modules
 
-Maven nhận **danh sách phân tách bằng dấu phẩy** sau `-pl`:
+Maven accepts a **comma-separated list** after `-pl`:
 
 ```bash
 mvn -pl apps/cli,apps/web -am clean package
 ```
 
-hoặc:
+or:
 
 ```bash
 mvn -pl :cli-tool,:web-app -am clean package
 ```
 
-hoặc:
+or:
 
 ```bash
 mvn -pl org.example:cli-tool,org.example:web-app -am clean package
 ```
 
-Nếu trong shell có rules khác nhau cho ký tự đặc biệt, **quote toàn bộ danh sách** để tránh shell xử lý không mong muốn:
+If shells have differing rules for special characters, **quote the entire list** to avoid unwanted shell parsing:
 
 ```bash
 mvn -pl ':cli-tool,:web-app' -am clean package
 ```
 
-Khi chọn cả hai apps, `-am` thêm `util-core` vì hai apps đều phụ thuộc module ấy. Nó không build `util-core` **hai lần** chỉ vì hai apps cùng sử dụng nó; reactor quản lý **một project** cho mỗi module.
+When selecting both apps, `-am` adds `util-core` because both apps depend on it. It does not build `util-core` **twice** just because two apps use it; the reactor manages **one project** per module.
 
-### 7.1. Phối hợp path và artifactId trong cùng danh sách
+### 7.1. Mixing Path and artifactId in the Same List
 
-Có thể kết hợp selectors:
+Selectors can be combined:
 
 ```bash
 mvn -pl 'shared/core,:cli-tool' -am clean package
 ```
 
-Một mục chọn **path**, mục kia chọn **artifact ID**. Tuy nhiên trong scripts CI, nên chọn một style nhất quán để dễ đọc, nhất là khi project layout thay đổi.
+One entry selects by **path**, the other by **artifact ID**. However, in CI scripts, pick a consistent style for readability, especially as project layouts evolve.
 
-### 7.2. Phân biệt lựa chọn và sắp xếp thứ tự
+### 7.2. Distinguish Selection from Sorting Order
 
-Thứ tự viết trong list `-pl` **không ghi đè dependency order**. Ví dụ:
+The order written in the `-pl` list **does not override dependency order**. For example:
 
 ```bash
 mvn -pl ':cli-tool,:util-core' clean package
 ```
 
-không có nghĩa CLI sẽ được build trước core khi cả hai đã chọn và có dependency relation. Reactor sắp xếp core trước CLI.
+does not mean CLI builds before core when both are selected and have a dependency relationship. The reactor sorts core before CLI.
 
-### 7.3. Exclude project bằng `!` — ghi nhớ shell quoting
+### 7.3. Excluding Projects with `!` — Remember Shell Quoting
 
-Maven 3.x hỗ trợ dấu phủ định `!` cho project selector trong những phiên bản thông dụng. Ví dụ muốn loại module web khỏi tập đang được chọn:
+Maven 3.x supports negation `!` for project selectors in standard versions. For example, to exclude the `web` module from the selected set:
 
 ```bash
 mvn -pl '!apps/web' clean package
 ```
 
-Ở Bash, dấu `!` có thể bị history expansion nếu không quote; trong PowerShell cũng nên quote nguyên selector để dễ mang lệnh. Lệnh exclusion chỉ có ý nghĩa trong **reactor đã thu thập**: nó không tự thay đổi `<modules>` hoặc loại dependency khỏi project POM.
+In Bash, `!` can trigger history expansion if unquoted; in PowerShell as well, quoting the selector improves portability. Exclusion only applies within the **collected reactor**: it does not alter `<modules>` or remove dependencies from project POMs.
 
-Nếu module còn lại **cần** module bị loại và dependency artifact không được resolve từ repository, build có thể fail; exclusion không xóa dependency GAV.
+If a remaining module **needs** the excluded module and the dependency artifact cannot be resolved from repositories, the build fails; exclusion does not delete GAV dependencies.
 
-**Thận trọng:** các quy tắc selection kết hợp exclude với `-am`/`-amd` và Maven versions có thể phức tạp. Với CI quan trọng, kiểm tra **Reactor Build Order** trước khi dùng lệnh phủ định.
+**Caution:** selection rules combining exclusions with `-am`/`-amd` across Maven versions can be subtle. For critical CI, verify the **Reactor Build Order** before relying on negation selectors.
 
-## 8. Vấn đề lớn nhất: `-pl` không tự build các module cần thiết
+## 8. The Biggest Trap: `-pl` Does Not Automatically Build Required Modules
 
-Trong demo:
+In the demo:
 
 ```text
 util-core
@@ -663,13 +663,13 @@ util-core
 cli-tool               web-app
 ```
 
-`cli-tool` cần `util-core`. Nếu chạy:
+`cli-tool` needs `util-core`. If you run:
 
 ```bash
 mvn -pl :cli-tool clean package
 ```
 
-Maven chọn **chỉ project CLI**. Nó vẫn thấy trong POM của CLI:
+Maven selects **only the CLI project**. It still sees inside CLI's POM:
 
 ```xml
 <dependency>
@@ -679,81 +679,81 @@ Maven chọn **chỉ project CLI**. Nó vẫn thấy trong POM của CLI:
 </dependency>
 ```
 
-nhưng Maven **không tự đưa `util-core` vào reactor build** chỉ vì bạn đã dùng `-pl`. Nếu `org.example:util-core:1.0.0` không có trong local/remote repository, build có thể báo:
+yet Maven **does not automatically pull `util-core` into the reactor build** just because you passed `-pl`. If `org.example:util-core:1.0.0` is missing from local/remote repositories, the build reports:
 
 ```text
 Could not find artifact org.example:util-core:jar:1.0.0
 ```
 
-Nếu local repository có một bản `util-core` đã `install` trước đó, CLI có thể build thành công **nhưng dùng bản cũ**, không phải thay đổi source mới nhất trong reactor. Đây là bẫy thường gặp khi debug.
+If the local repository happens to contain an older `util-core` installed previously, CLI may succeed **yet compile against the old version**, not your latest source changes in the reactor. This is a frequent debugging trap.
 
-### 8.1. Cách chuẩn: thêm `-am`
+### 8.1. The Standard Way: Add `-am`
 
-Chạy:
+Run:
 
 ```bash
 mvn -pl :cli-tool -am clean package
 ```
 
-`-am` (*also make*) yêu cầu Maven build **những projects trong reactor mà lựa chọn hiện tại phụ thuộc**. Trong demo, tập quan trọng sẽ gồm:
+`-am` (*also make*) tells Maven to build **the projects in the reactor that the current selection depends on**. In the demo, the key set consists of:
 
 ```text
-reactor-selector-demo (parent/aggregator khi được đưa vào do quan hệ build)
+reactor-selector-demo (parent/aggregator when included via build relationship)
 util-core
 cli-tool
 ```
 
-`web-app` không được chọn vì nó **phụ thuộc core**, chứ CLI **không phụ thuộc web**.
+`web-app` is not selected because it **depends on core**, rather than CLI **depending on web**.
 
-Tùy Maven version và cách parent được thu thập/chọn, thông tin reactor summary có thể hiển thị parent như một project được build. Không dựa vào chính xác số dòng log parent; tiêu chí là **core và CLI được build, web không bị kéo vào chỉ vì cùng dùng core**.
+Depending on the Maven version and how the parent is collected/selected, the reactor summary may show the parent as a built project. Do not rely on exact parent log line counts; the criterion is **core and CLI are built, while web is not pulled in merely for also using core**.
 
-### 8.2. `-am` chỉ thêm module *trong reactor*
+### 8.2. `-am` Only Adds Modules *Within the Reactor*
 
-Nếu CLI còn phụ thuộc một JAR ngoài reactor, ví dụ từ Apache Commons, `-am` không tải source project Commons hay build nó từ đầu. Maven vẫn resolve external dependency như bình thường thông qua local/remote repositories.
+If CLI also depends on a JAR outside the reactor, such as from Apache Commons, `-am` does not download Commons' source project or build it from scratch. Maven still resolves external dependencies normally via local/remote repositories.
 
-Vì vậy câu “`-am` build tất cả dependencies” nên hiểu chính xác là **các dependency projects hiện diện trong reactor** (và những quan hệ Maven hỗ trợ khi lựa chọn). Không phải Maven tự clone mọi dependency source repo.
+So the phrase "`-am` builds all dependencies" should be understood accurately as **dependency projects present in the reactor** (plus relationships Maven supports during selection). Maven does not clone every dependency's source repository.
 
-### 8.3. Đừng nhầm `package` với `install`
+### 8.3. Do Not Confuse `package` with `install`
 
-Lệnh:
+The command:
 
 ```bash
 mvn -pl :cli-tool -am clean package
 ```
 
-sẽ tạo artifacts trong các module `target/`, nhưng **không nhất thiết cài chúng vào local Maven repository `~/.m2/repository`**. `package` tạo artifact, còn `install` thực hiện thêm bước cài artifact vào local repository.
+creates artifacts in the modules' `target/` directories, yet **does not necessarily install them into the local Maven repository `~/.m2/repository`**. `package` produces artifacts, whereas `install` performs the additional step of installing artifacts into the local repository.
 
-Nếu sau đó bạn chạy **một invocation mới chỉ chọn CLI** mà không có `-am`, nó có thể không thấy `util-core` mới nhất qua repository. Giữ `-am` trong selective builds là cách tránh dựa vào local cached artifact.
+If you then run a **new invocation selecting only CLI** without `-am`, it may not see the latest `util-core` via repositories. Keeping `-am` in selective builds avoids relying on locally cached artifacts.
 
-Khi cần cài vào local repository cho một invocation ngoài reactor:
+When you need to install into the local repository for an out-of-reactor invocation:
 
 ```bash
 mvn -pl :cli-tool -am clean install
 ```
 
-Lưu ý `install` thay đổi local Maven repository của người chạy. Không dùng nó như yêu cầu bắt buộc mọi lần CI chỉ cần verify build; trong CI, thường ưu tiên `verify` và quản lý artifacts/cache rõ ràng.
+Note that `install` mutates the runner's local Maven repository. Do not make it mandatory for every CI run that only needs build verification; in CI, `verify` with explicit artifact/cache management is usually preferred.
 
-### 8.4. Lệnh nên chọn trong một checkout sạch
+### 8.4. Recommended Command on a Clean Checkout
 
-Khuyến nghị:
+Recommended:
 
 ```bash
 mvn -B -pl :cli-tool -am clean verify
 ```
 
-Maven sẽ build các dependencies cùng reactor cần thiết và kiểm tra CLI tới phase verify. **Lệnh không tự bảo đảm đã chạy tests** nếu project không có test sources hoặc Surefire/Failsafe bị skip/config sai; hãy xem test reports khi đó là quality gate.
+Maven builds the required reactor dependencies and checks CLI through the `verify` phase. **The command does not guarantee tests ran** if a project lacks test sources or Surefire/Failsafe are skipped/misconfigured; check test reports when that is a quality gate.
 
-## 9. `-amd` là chiều ngược lại của `-am`
+## 9. `-amd` Is the Opposite Direction of `-am`
 
-`-amd` viết tắt của `--also-make-dependents`: từ một project được chọn, Maven xét **các project khác trong reactor phụ thuộc vào nó**.
+`-amd` stands for `--also-make-dependents`: starting from a selected project, Maven considers **other projects in the reactor that depend on it**.
 
-Trong demo, thay `Greeting.message()` của `util-core` có thể ảnh hưởng cả CLI và web-app. Để build core cùng các consumers:
+In the demo, modifying `Greeting.message()` in `util-core` can impact both CLI and `web-app`. To build core together with its consumers:
 
 ```bash
 mvn -pl :util-core -amd clean package
 ```
 
-Kết quả quan trọng về **phạm vi module**:
+Key result regarding **module scope**:
 
 ```text
 util-core
@@ -761,9 +761,9 @@ cli-tool
 web-app
 ```
 
-Đây là các projects liên quan theo chiều downstream. Parent/aggregator có thể xuất hiện trong summary theo cách Maven thu thập, nhưng **đừng hiểu `-amd` là “chỉ build các dependencies của core”** — đó là **chiều ngược**.
+These are the relevant projects in the downstream direction. Parent/aggregator may appear in the summary depending on how Maven collects, yet **never think `-amd` means "only build core's dependencies"**—that is the **opposite direction**.
 
-### 9.1. Một hình minh họa
+### 9.1. A Visual Illustration
 
 ```text
              util-core
@@ -778,110 +778,110 @@ web-app
   -> util-core + cli-tool + web-app (downstream)
 ```
 
-**Lệnh `-am` thường là bước cần khi build một module dùng dependency nội bộ.** **`-amd` hữu ích khi thay đổi thư viện chung và muốn kiểm tra các consumers bị ảnh hưởng.**
+**`-am` is typically needed when building a module that uses internal dependencies.** **`-amd` is useful when changing a shared library and wanting to check affected consumers.**
 
-### 9.2. Có thể phối hợp `-am` và `-amd` không?
+### 9.2. Can `-am` and `-amd` Be Combined?
 
-Có những workflow vừa cần upstream prerequisites vừa cần downstream consumers. Nhưng phạm vi thực tế phụ thuộc reactor graph và Maven version. Một command có thể dùng:
+Some workflows need both upstream prerequisites and downstream consumers. However, the actual scope depends on the reactor graph and Maven version. A command might use:
 
 ```bash
 mvn -pl :util-core -am -amd clean verify
 ```
 
-Điều quan trọng là **đọc reactor build order** và hiểu tập selected projects: kết hợp không phải mặc định “build cả repository” nếu có những modules không liên quan. Nếu cần quality gate cho toàn reactor, `mvn clean verify` từ root thường minh bạch hơn.
+What matters is **reading the reactor build order** and understanding the selected projects set: combining flags does not default to "build the entire repository" if unrelated modules exist. If you need a quality gate for the full reactor, `mvn clean verify` from root is usually clearer.
 
-### 9.3. `-pl :cli-tool -amd` không giúp build util-core
+### 9.3. `-pl :cli-tool -amd` Does Not Help Build `util-core`
 
-`-amd` chọn **dependents of CLI**, không phải prerequisites mà CLI cần. Nếu CLI cần core nhưng core chưa có artifact, dùng `-am` chứ không dùng `-amd` để sửa lỗi resolve core.
+`-amd` selects **dependents of CLI**, not prerequisites needed by CLI. If CLI needs core and core has no artifact yet, use `-am`, not `-amd`, to fix resolving core.
 
-## 10. `-rf` để resume: khác hoàn toàn `-pl`
+## 10. `-rf` to Resume: Completely Different from `-pl`
 
-`-rf`/`--resume-from` là tùy chọn **tiếp tục reactor từ một project** trong thứ tự build, hữu ích sau khi một project ở giữa reactor fail.
+`-rf`/`--resume-from` is an option to **continue the reactor from a project** in build order, useful after a project mid-reactor fails.
 
-Ví dụ:
+For example:
 
 ```bash
 mvn -rf :cli-tool package
 ```
 
-không có nghĩa “build riêng CLI cùng các dependencies”. Nó có nghĩa **resume reactor từ CLI trở đi** trong context selection của invocation. Các projects ở trước điểm resume có thể không được build lại.
+does not mean "build only CLI along with its dependencies." It means **resume the reactor from CLI onward** within the invocation's selection context. Projects prior to the resume point may not be rebuilt.
 
-Điều này thường an toàn hơn khi dependencies trước đó đã hoàn tất và artifacts cần thiết đã có. Sau một `clean`, nếu `util-core` không có artifact đã install hoặc không được đưa vào reactor phù hợp, resume có thể gặp lỗi resolution.
+This is normally safer when earlier dependencies already finished and required artifacts already exist. After a `clean`, if `util-core` has no installed artifact or is not included in the reactor appropriately, resuming can hit resolution errors.
 
-Khi cần build module từ checkout sạch với các prerequisites, thường chọn:
+When needing to build a module from a clean checkout with prerequisites, typically choose:
 
 ```bash
 mvn -pl :cli-tool -am clean package
 ```
 
-thay vì chỉ trông chờ `-rf` giải quyết dependencies.
+rather than relying on `-rf` to resolve dependencies.
 
-### 10.1. Chọn đúng kiểu selector trong `-rf`
+### 10.1. Picking the Right Selector Style in `-rf`
 
-Cũng như project identification, khi viết `:cli-tool` bạn nêu một artifactId; khi viết `apps/cli` bạn nêu project theo đường dẫn. Tuy nhiên semantics **resume build** vẫn khác **subset selection** của `-pl`.
+Just like project identification, writing `:cli-tool` specifies an artifactId; writing `apps/cli` specifies a project by path. Still, **resume build** semantics remain distinct from `-pl` **subset selection**.
 
-### 10.2. Không thay `-rf` bằng `-pl` một cách máy móc
+### 10.2. Do Not Mechanically Substitute `-rf` with `-pl`
 
-Nếu reactor trước đó đã build thành công core, fail ở CLI, bạn có thể muốn resume từ CLI để tiết kiệm thời gian. Nhưng nếu các upstream modules đã thay đổi source hoặc bị clean sau đó, bạn cần `-am` hoặc full build để bảo đảm artifact phù hợp. Hãy căn cứ trạng thái build thay vì “lệnh nào ngắn hơn”.
+If a prior reactor built core successfully and failed at CLI, you may want to resume from CLI to save time. However, if upstream modules had source edits or were cleaned afterward, you need `-am` or a full build to ensure matching artifacts. Base your choice on build state rather than "which command is shorter."
 
-## 11. Chạy từ thư mục nào và vai trò của `-f`
+## 11. Where to Run From and the Role of `-f`
 
-Mọi lệnh mẫu quan trọng của bài được giả định **chạy trong `reactor-selector-demo/`**, nơi có root POM khai báo đủ ba modules.
+All key example commands in this lesson assume **running inside `reactor-selector-demo/`**, where the root POM declares all three modules.
 
-### 11.1. Nếu đứng trong `apps/cli`
+### 11.1. If Standing Inside `apps/cli`
 
 ```bash
 cd apps/cli
 mvn clean package
 ```
 
-Maven ở POM module CLI có thể xử lý **một project**, biết parent qua `<relativePath>`, nhưng **không vì thế tự thu thập các sibling modules** `shared/core` và `apps/web` vào reactor. Nếu core chưa được install/resolved, lệnh có thể thất bại.
+Maven on the CLI module POM can process **one project** and knows its parent via `<relativePath>`, yet **does not automatically collect sibling modules** `shared/core` and `apps/web` into the reactor. If core is not yet installed/resolved, the command will fail.
 
-Cách dễ kiểm chứng nhất là **đổi về root reactor** rồi chạy:
+The easiest way to verify is to **return to the reactor root** and run:
 
 ```bash
 mvn -pl :cli-tool -am clean package
 ```
 
-### 11.2. Dùng `-f` để chỉ POM gốc
+### 11.2. Using `-f` to Point to the Root POM
 
-Khi cần thực thi từ vị trí khác, Maven hỗ trợ:
+When needing to execute from another location, Maven supports:
 
 ```bash
 mvn -f /path/to/reactor-selector-demo/pom.xml -pl :cli-tool -am clean package
 ```
 
-Đường dẫn `/path/to/...` ở trên là **minh họa cấu trúc**, không phải command runnable nguyên văn trên mọi máy. Thay bằng đường dẫn thật của repository. `-f`/`--file` cho Maven biết POM bắt đầu từ đâu; `-pl :cli-tool` tiếp tục chọn project theo artifactId trong reactor do POM gốc ấy thu thập.
+The `/path/to/...` path above is a **structural placeholder**, not a verbatim runnable command on every machine. Replace it with your actual repository path. `-f`/`--file` tells Maven which POM to start from; `-pl :cli-tool` still selects the project by artifactId inside the reactor collected by that root POM.
 
-**Để tránh nhầm path resolution** khi dùng `-f` từ thư mục khác, selector theo G:A (`-pl org.example:cli-tool`) hoặc theo artifact ID (`-pl :cli-tool`) thường dễ đọc và đáng tin hơn việc suy đoán path tương đối theo current working directory.
+**To avoid path resolution confusion** when using `-f` from another directory, selecting by G:A (`-pl org.example:cli-tool`) or by artifact ID (`-pl :cli-tool`) is usually easier to read and more reliable than guessing relative paths from the current working directory.
 
-Ví dụ khi đứng ở `apps/cli` (hai cấp sâu):
+For example, when standing inside `apps/cli` (two levels deep):
 
 ```bash
 mvn -f ../../pom.xml -pl :cli-tool -am clean package
 ```
 
-Cú pháp này dùng root parent POM và select theo artifactId, không yêu cầu biết cách Maven diễn giải một project-path selector từ working directory hiện tại.
+This syntax uses the root parent POM and selects by artifactId, without needing to know how Maven resolves a project-path selector relative to the current working directory.
 
-### 11.3. `-N`/`--non-recursive` có tác dụng ngược mục tiêu `-pl`
+### 11.3. `-N`/`--non-recursive` Works Against `-pl`'s Purpose
 
-Lệnh:
+The command:
 
 ```bash
 mvn -N validate
 ```
 
-từ root chỉ xử lý **project hiện tại**, không duyệt child modules để build đầy đủ. Vì vậy:
+from root processes only the **current project**, without traversing child modules for a full build. Therefore:
 
 ```bash
 mvn -N -pl :cli-tool package
 ```
 
-có thể không tìm được CLI trong tập reactor đã thu thập vì `-N` không cho Maven recurse vào children như một invocation bình thường. **Không dùng `-N` để “build một module nhanh”** khi mục tiêu là chọn giữa các child modules bằng `-pl`.
+can fail to find CLI in the collected reactor set because `-N` stops Maven from recursing into children as in a normal invocation. **Do not use `-N` to "build one module quickly"** when the goal is selecting among child modules with `-pl`.
 
-## 12. Các bẫy về module identity
+## 12. Traps Regarding Module Identity
 
-### 12.1. `<module>` là path, `<artifactId>` là artifact identity
+### 12.1. `<module>` Is a Path; `<artifactId>` Is an Artifact Identity
 
 Root POM:
 
@@ -895,66 +895,66 @@ Child POM:
 <artifactId>cli-tool</artifactId>
 ```
 
-**Không có ràng buộc Maven buộc hai chuỗi phải giống nhau.** Bạn có thể đổi thư mục mà không đổi GAV; cũng có thể đổi artifactId mà giữ thư mục. Đó chính là lý do `-pl apps/cli` và `-pl :cli-tool` khác nhau.
+**There is no Maven constraint forcing the two strings to match.** You can move a directory without changing GAV; you can also rename `artifactId` while keeping the directory. That is precisely why `-pl apps/cli` and `-pl :cli-tool` differ.
 
-### 12.2. `<name>` trong POM không phải artifactId
+### 12.2. `<name>` in POM Is Not `artifactId`
 
-POM có thể có:
+A POM might have:
 
 ```xml
 <name>My Awesome Command Line Tool</name>
 <artifactId>cli-tool</artifactId>
 ```
 
-Khi đó:
+In that case:
 
 ```bash
 mvn -pl ':My Awesome Command Line Tool' package
 ```
 
-không phải cách chọn module này. `-pl :...` dùng **artifactId**, không phải display name `<name>` mà Maven log có thể in cho module.
+is not how you select this module. `-pl :...` uses **`artifactId`**, not the display `<name>` that Maven logs may print for the module.
 
-### 12.3. GAV không phải filesystem path
+### 12.3. GAV Is Not a Filesystem Path
 
-`org.example:cli-tool:1.0.0` là Maven artifact coordinates, khác với `apps/cli`. Khi dùng `-pl`, dạng G:A:
+`org.example:cli-tool:1.0.0` is Maven artifact coordinates, distinct from `apps/cli`. When using `-pl`, the G:A form:
 
 ```bash
 mvn -pl org.example:cli-tool package
 ```
 
-không phải một đường dẫn có dấu `:` theo phong cách Windows drive letter. Parser Maven nhận đó là project identity selector.
+is not a Windows drive-letter style path with a `:`. Maven's parser recognizes it as a project identity selector.
 
-### 12.4. Tên giống nhau giữa nhiều nhóm
+### 12.4. Identical Names Across Multiple Groups
 
-Trong một reactor đủ lớn, có thể hai child modules có artifactId `api` nhưng groupIds khác. Đừng trông chờ `-pl :api` luôn xác định đúng một module theo ý con người. Dùng G:A khi cần rõ ràng:
+In a large enough reactor, two child modules may share artifactId `api` with different groupIds. Do not expect `-pl :api` to always pick the one human readers intended. Use G:A for clarity:
 
 ```bash
 mvn -pl org.example.backend:api package
 ```
 
-Đối với module được cấu hình từ profile, hãy bảo đảm project ấy có mặt trong **reactor hiện tại**; nêu G:A không tự kích hoạt profile chứa `<module>` bị tắt.
+For modules configured via profiles, ensure the project is present in the **current reactor**; specifying G:A does not automatically activate an inactive profile containing `<module>`.
 
-### 12.5. Khi selector không tìm được project
+### 12.5. When a Selector Cannot Find a Project
 
-Một số nguyên nhân:
+Several causes:
 
-1. Viết tên artifactId nhưng quên dấu `:`.
-2. Nhầm `apps/cli` với `apps/command-line` sau khi đổi layout.
-3. Project không xuất hiện trong `<modules>` đã được Maven thu thập.
-4. Profile có `<modules>` chỉ active ở môi trường khác.
-5. Chạy `mvn` từ child POM, nên reactor không có siblings.
-6. Dùng `-N`, khiến children không được thu thập.
-7. ArtifactId thực tế khác tên display trong logs.
-8. Chọn G:A nhưng groupId được kế thừa từ parent khác dự đoán.
-9. Copy cú pháp Maven 4 **không tương thích Maven 3**.
+1. Wrote the `artifactId` yet forgot the `:`.
+2. Confused `apps/cli` with `apps/command-line` after a layout change.
+3. Project is absent from `<modules>` collected by Maven.
+4. Profile containing `<modules>` is only active in another environment.
+5. Ran `mvn` from a child POM, so the reactor has no siblings.
+6. Passed `-N`, preventing children from being collected.
+7. Actual `artifactId` differs from the display name in logs.
+8. Selected G:A, yet `groupId` inherited from parent differs from what was assumed.
+9. Copied Maven 4 syntax **incompatible with Maven 3**.
 
-Đọc lỗi Maven và `Reactor Build Order`, không tự sửa bằng cách rename module project khi chỉ cần sửa một project selector.
+Read Maven's error and `Reactor Build Order` rather than renaming the module project when only a project selector needs fixing.
 
-## 13. Maven 3 so với Maven 4: đừng lấy ví dụ trên web dùng sai CLI version
+## 13. Maven 3 vs. Maven 4: Do Not Copy Web Examples for the Wrong CLI Version
 
-Bài này dùng **Maven 3.x**. Tài liệu Apache Maven hiện có cả guide riêng cho Maven 4, với một số quy tắc selector mở rộng.
+This lesson uses **Maven 3.x**. Apache Maven documentation now also has a separate guide for Maven 4, introducing several extended selector rules.
 
-Điểm nhất quán giữa hai dòng:
+Consistent syntax across both lines:
 
 ```text
 -pl relative/path
@@ -962,118 +962,118 @@ Bài này dùng **Maven 3.x**. Tài liệu Apache Maven hiện có cả guide ri
 -pl groupId:artifactId
 ```
 
-Trong Maven 4, project selection có thêm tính năng như **optional project selector** với prefix `?`, ví dụ:
+In Maven 4, project selection adds features like the **optional project selector** with prefix `?`, for example:
 
 ```bash
 mvn -pl '?:optional-module' package
 ```
 
-Dấu `?` cho phép Maven 4 bỏ qua một selector không tìm được project trong một số tình huống. **Maven 3 không hỗ trợ prefix `?` cho `-pl`.** Nếu bạn đang dùng Maven 3 và copy nguyên ví dụ `-pl ?:module`, có thể gặp selector error.
+The `?` allows Maven 4 to skip a selector that matches no project in certain scenarios. **Maven 3 does not support the `?` prefix for `-pl`.** If you run Maven 3 and copy `-pl ?:module` verbatim, you will hit a selector error.
 
-Vì thế trước khi dùng cú pháp mới, luôn:
+Therefore, before using new syntax, always check:
 
 ```bash
 mvn -version
 mvn --help
 ```
 
-và xem **đúng guide cho major version** của Maven đang chạy. Không kết luận tùy chọn CLI thuộc Maven 4 là mặc định Maven 3.
+and read **the right guide for the major version** of Maven you are running. Do not assume Maven 4 CLI options work by default in Maven 3.
 
-## 14. CI/CD: chọn module nhanh nhưng không làm yếu tính đúng đắn
+## 14. CI/CD: Selecting Modules Fast Without Weakening Correctness
 
-Một pipeline có nhiều modules thường chỉ cần build một vài module bị ảnh hưởng. `-pl` + `-am` hữu ích để rút ngắn reactor:
+A pipeline with many modules often needs to build only affected modules. `-pl` + `-am` is useful to shorten the reactor:
 
 ```bash
 mvn -B -ntp -pl :cli-tool -am clean verify
 ```
 
-Lệnh này làm hai việc có ý nghĩa:
+This command accomplishes two meaningful things:
 
-- Chỉ chọn CLI làm mục tiêu.
-- Build kèm upstream reactor dependencies (ví dụ `util-core`) để không dựa vào bản core cũ đã install trong máy CI.
+- Selects only CLI as the target.
+- Builds upstream reactor dependencies (e.g., `util-core`) alongside it so it does not rely on an old core already installed on the CI machine.
 
-**Không có nghĩa test suite đầy đủ của cả repository đã chạy**. Nếu thay đổi ở core có thể ảnh hưởng cả CLI và WebMain, bạn có thể dùng:
+**It does not mean the full repository's test suite ran**. If a change in core can affect both CLI and WebMain, you can use:
 
 ```bash
 mvn -B -ntp -pl :util-core -amd clean verify
 ```
 
-để chọn downstream consumers hoặc chạy full reactor verify theo policy.
+to select downstream consumers, or run a full reactor verify per policy.
 
-### 14.1. Một matrix CI có thể dùng `-pl`
+### 14.1. A CI Matrix Can Use `-pl`
 
-Ví dụ một job riêng cho CLI:
+Example separate job for CLI:
 
 ```bash
 mvn -B -ntp -pl :cli-tool -am clean verify
 ```
 
-Job riêng cho web:
+Separate job for web:
 
 ```bash
 mvn -B -ntp -pl :web-app -am clean verify
 ```
 
-Nếu có dependency nội bộ lớn, hai jobs có thể build core riêng; điều này có thể chấp nhận để tách tests hoặc có thể tối ưu bằng cache/artifact sharing phù hợp. Nhưng **không đánh đổi correctness bằng cách dùng một core JAR cũ không khớp source**.
+If internal dependencies are large, two jobs may build core separately; this can be acceptable to split tests or can be optimized with appropriate caching/artifact sharing. Still, **never trade correctness by using an old core JAR that does not match source**.
 
-### 14.2. Test reports theo module
+### 14.2. Per-Module Test Reports
 
-`verify` là Maven lifecycle phase, nhưng test execution có thể là **0 tests** trong ví dụ đơn giản này vì không khai báo JUnit tests. Đừng báo “unit tests PASS” chỉ vì `mvn verify` ra `BUILD SUCCESS`. Trong dự án thật, đảm bảo test frameworks, Surefire/Failsafe plugins, số tests và reports tương ứng.
+`verify` is a Maven lifecycle phase, yet test execution can still be **0 tests** in this simple example because no JUnit tests are declared. Never report "unit tests PASS" just because `mvn verify` prints `BUILD SUCCESS`. In real projects, verify test frameworks, Surefire/Failsafe plugins, test counts, and corresponding reports.
 
-### 14.3. Phạm vi của `-pl` khác `-DskipTests`
+### 14.3. Scope of `-pl` Differs from `-DskipTests`
 
-`-pl` chọn **modules/projects** để chạy lifecycle; `-DskipTests` là **tham số Surefire** ảnh hưởng execution của tests trong những modules được chọn. Hai thứ không thay nhau:
+`-pl` selects **modules/projects** on which to run the lifecycle; `-DskipTests` is a **Surefire parameter** affecting test execution within selected modules. The two are not interchangeable:
 
 ```bash
 mvn -pl :cli-tool -am test
 ```
 
-chọn reactor subset và chạy đến phase test.
+selects a reactor subset and runs through the `test` phase.
 
 ```bash
 mvn -pl :cli-tool -am test -DskipTests=true
 ```
 
-vẫn chọn subset ấy, nhưng có thể skip chạy Surefire unit tests. Lệnh sau không phải quality gate nếu team cần tests được thực thi.
+still selects the same subset, yet skips running Surefire unit tests. The latter is not a quality gate if the team requires tests to be executed.
 
-### 14.4. Quan hệ parent và plugin declarations
+### 14.4. Parent Relationships and Plugin Declarations
 
-`-am` có thể bao gồm parent POM/related project cần thiết theo reactor relationships, nhưng điều đó **không đồng nghĩa Maven build mọi child module của parent**. Trong demo, CLI cần core, không cần WebMain. `-pl :cli-tool -am` nên giới hạn vào những projects cần thiết, không vô tình build web chỉ vì web ở cùng `<modules>`.
+`-am` can include the parent POM or related projects required by reactor relationships, yet that **does not mean Maven builds every child module of the parent**. In the demo, CLI needs core, not WebMain. `-pl :cli-tool -am` should be limited to required projects without accidentally building web merely because web sits in the same `<modules>`.
 
-Nếu parent POM có plugin gây chạy tác vụ ngoài dự kiến trong `validate` hoặc `verify`, nó vẫn có thể tác động tới build khi parent được chọn. Đọc parent plugin/execution configuration thay vì cho rằng packaging `pom` luôn làm “không có gì”.
+If the parent POM has a plugin triggering unexpected tasks during `validate` or `verify`, it can still affect the build when the parent is selected. Read parent plugin/execution configuration rather than assuming `pom` packaging always does "nothing."
 
-## 15. Troubleshooting: bảng lỗi thường gặp
+## 15. Troubleshooting: Common Errors Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra/sửa |
+| Symptom | Possible Cause | How to Check/Fix |
 | --- | --- | --- |
-| `Could not find the selected project in the reactor: cli-tool` | Quên `:` nên `cli-tool` bị hiểu thành path | Dùng `-pl :cli-tool` hoặc `-pl apps/cli` |
-| `Could not find ... :apps/cli` | Đặt `:` trước đường dẫn | Dùng `-pl apps/cli` |
-| `Could not find ... :api` | artifactId không khớp hoặc module không ở reactor | Kiểm tra child POM GAV, `<modules>`, profiles |
-| `-pl :cli-tool` không thấy `util-core` | Chỉ CLI được chọn, core JAR chưa resolve | Dùng `-am` |
-| CLI build bằng code core cũ | Local repository đã có core JAR phiên bản cũ | Dùng `-am` để build core source hiện tại |
-| `-pl apps/cli` hoạt động ở root nhưng thất bại ở thư mục khác | Khác POM/reactor starting point | Chạy từ root hoặc dùng `-f root/pom.xml` + `:artifactId` |
-| `-pl :cli-tool` chọn nhầm module | Có nhiều GAV/artifactId gần giống hoặc trùng | Dùng `groupId:artifactId` |
-| `-pl :cli-tool -amd` không build core | `-amd` chọn downstream, không upstream | Dùng `-am` |
-| `-pl :util-core -am` không build web | Web phụ thuộc core, không phải core phụ thuộc web | Dùng `-amd` nếu muốn consumers |
-| Lệnh `-pl` không chạy một child vừa thêm | Child chưa có trong root `<modules>` hoặc profile chưa active | Cập nhật collection/active profile đúng |
-| Build theo đường dẫn nhưng không theo G:A | GroupId/artifactId hiệu lực khác suy đoán | Xem child và parent POM |
-| `-P` không chọn module | `-P` là activate profiles | Dùng `-pl` |
-| `-N -pl :cli-tool` không tìm child | `-N` ngăn recursive collection | Bỏ `-N` khi cần reactor |
-| `-rf :cli-tool` fail vì core missing | Resume không tự build mọi upstream prerequisites | Dùng `-pl :cli-tool -am` từ checkout sạch |
-| Dùng selector với `?` trên Maven 3 bị lỗi | Optional selector là tính năng Maven 4 | Bỏ `?` hoặc dùng Maven 4 nếu workflow cho phép |
-| Package CLI thành công nhưng `java -jar` báo no main manifest | POM mẫu không có Main-Class | Dùng `java -cp ... Main` hoặc cấu hình Maven JAR Plugin manifest riêng |
-| Có `BUILD SUCCESS` nhưng không thấy test reports | Demo không có tests hoặc test config bị skip | Kiểm tra source/test plugins, đừng suy ra test PASS |
-| `mvn package` build quá nhiều modules | Không dùng `-pl` hoặc chọn sai scope | Chọn mục tiêu bằng `-pl`, dùng `-am` hợp lý |
-| `mvn -pl :util-core -amd` làm CI tốn hơn | Chọn downstream consumers của core | Đây là mục tiêu của `-amd`; dùng `-am` nếu chỉ cần prerequisites |
-| Module build nhưng không có artifact trong `~/.m2` | `package` không phải `install` | Dùng `-am` trong reactor hoặc `install` khi cần local repository |
-| Chọn hai modules nhưng thiếu core | Quên `-am`, không có artifact resolvable | `-pl :cli-tool,:web-app -am` |
-| Windows chạy Java classpath có dấu `:` lỗi | Dùng separator Unix trên Windows | Dùng `;` cho `java -cp`; Maven `-pl :...` không đổi |
-| Reactor order khác thứ tự list `-pl` | Sort dựa dependency graph | Đọc Reactor Build Order |
-| Maven 4 hướng dẫn khác Maven 3 | Major-version khác | Xem `mvn -version` và docs theo version |
+| `Could not find the selected project in the reactor: cli-tool` | Forgot `:`, so `cli-tool` was treated as a path | Use `-pl :cli-tool` or `-pl apps/cli` |
+| `Could not find ... :apps/cli` | Put `:` before a path | Use `-pl apps/cli` |
+| `Could not find ... :api` | `artifactId` mismatch or module not in reactor | Check child POM GAV, `<modules>`, profiles |
+| `-pl :cli-tool` cannot find `util-core` | Only CLI selected; core JAR unresolved | Use `-am` |
+| CLI builds against stale core code | Local repository had an old core JAR | Use `-am` to build current core source |
+| `-pl apps/cli` works at root yet fails elsewhere | Different POM/reactor starting point | Run from root or use `-f root/pom.xml` + `:artifactId` |
+| `-pl :cli-tool` picks the wrong module | Multiple similar or duplicate GAV/artifactIds | Use `groupId:artifactId` |
+| `-pl :cli-tool -amd` does not build core | `-amd` selects downstream, not upstream | Use `-am` |
+| `-pl :util-core -am` does not build web | Web depends on core, not core on web | Use `-amd` if consumers are wanted |
+| `-pl` does not run a newly added child | Child missing from root `<modules>` or profile inactive | Update collection/active profile properly |
+| Builds by path yet fails by G:A | Effective `groupId`/`artifactId` differs from guess | Inspect child and parent POMs |
+| `-P` does not select module | `-P` activates profiles | Use `-pl` |
+| `-N -pl :cli-tool` fails to find child | `-N` blocks recursive collection | Remove `-N` when reactor is needed |
+| `-rf :cli-tool` fails due to missing core | Resume does not rebuild all upstream prerequisites | Use `-pl :cli-tool -am` from clean checkout |
+| Using `?` selector on Maven 3 errors | Optional selector is a Maven 4 feature | Remove `?` or use Maven 4 if workflow permits |
+| CLI packages cleanly yet `java -jar` reports no main manifest | Sample POM has no `Main-Class` | Use `java -cp ... Main` or configure Maven JAR Plugin manifest separately |
+| `BUILD SUCCESS` yet no test reports | Demo has no tests or test config is skipped | Check source/test plugins; do not infer test PASS |
+| `mvn package` builds too many modules | Not using `-pl` or wrong scope chosen | Target with `-pl`, apply `-am` appropriately |
+| `mvn -pl :util-core -amd` makes CI slower | Selects downstream consumers of core | That is `-amd`'s purpose; use `-am` if only prerequisites are needed |
+| Module builds yet artifact missing from `~/.m2` | `package` is not `install` | Use `-am` in reactor or `install` when local repo is needed |
+| Selecting two modules yet missing core | Forgot `-am`, no resolvable artifact | `-pl :cli-tool,:web-app -am` |
+| Windows running Java classpath with `:` errors | Used Unix separator on Windows | Use `;` for `java -cp`; Maven `-pl :...` stays unchanged |
+| Reactor order differs from `-pl` list order | Sorting follows dependency graph | Read Reactor Build Order |
+| Maven 4 guide differs from Maven 3 | Major-version difference | Check `mvn -version` and version-specific docs |
 
-## 16. Quy trình debug có thể lặp lại
+## 16. Repeatable Debugging Workflow
 
-Nếu `-pl` không chọn được module hoặc build thiếu dependency, từ root:
+If `-pl` fails to select a module or the build lacks dependencies, from root:
 
 ```bash
 mvn -version
@@ -1083,31 +1083,31 @@ mvn -B -pl org.example:cli-tool -am validate
 mvn -B -pl :cli-tool -am clean package
 ```
 
-Đọc logs để xác định **reactor project list** và build summary. `validate` ở đây có thể giúp xem selection mà không chạy compilation, nhưng một số project có plugin goals bind vào `validate`, nên không được coi nó là thao tác không gây side effects trong mọi repository.
+Read the logs to confirm the **reactor project list** and build summary. `validate` here helps inspect selection without running compilation, though some projects bind plugin goals to `validate`, so do not treat it as guaranteed side-effect-free in every repository.
 
-Nếu muốn debug sâu:
+For deeper debugging:
 
 ```bash
 mvn -X -pl :cli-tool -am clean package
 ```
 
-Dùng `-X` khi cần plugin/project selection chi tiết. Log debug có thể chứa đường dẫn riêng máy, repository URLs hoặc thông tin nhạy cảm; xem trước khi chia sẻ công khai.
+Use `-X` when detailed plugin/project selection diagnostics are needed. Debug logs can reveal local paths, repository URLs, or sensitive info; review before sharing publicly.
 
-### 16.1. Xem POM hiệu lực theo module
+### 16.1. Inspecting Effective POM Per Module
 
-Có thể chạy Maven Help Plugin cho CLI:
+You can run the Maven Help Plugin for CLI:
 
 ```bash
 mvn -pl :cli-tool help:effective-pom -Doutput=cli-effective-pom.xml
 ```
 
-Lệnh này **ghi file output** trong working context của project được chọn theo tham số Help Plugin; khi đọc lại, xác nhận đường dẫn file thực tế Maven đã ghi. Effective POM hiển thị GAV và cấu hình sau inheritance/profiles, giúp kiểm chứng artifactId/groupId thật.
+This command **writes an output file** in the working context of the selected project per Help Plugin parameters; when reading it back, verify the exact file path Maven wrote. Effective POM shows GAV and config after inheritance/profiles, confirming actual `artifactId`/`groupId`.
 
-Nhưng **`help:effective-pom` không thay thế việc xem reactor collection**: project không được collect thì không thể `-pl` chọn nó dù bạn biết đường dẫn của một POM ở nơi khác.
+However, **`help:effective-pom` does not replace checking reactor collection**: a project not collected cannot be selected by `-pl` even if you know the path to a POM elsewhere.
 
-### 16.2. So sánh ba selector cùng một module
+### 16.2. Comparing Three Selectors for the Same Module
 
-Dùng:
+Run:
 
 ```bash
 mvn -pl apps/cli -am validate
@@ -1115,112 +1115,112 @@ mvn -pl :cli-tool -am validate
 mvn -pl org.example:cli-tool -am validate
 ```
 
-**Kỳ vọng:** cả ba chọn cùng **tập project mục tiêu**, với in-reactor prerequisites được kéo vào qua `-am`. Trong thực tế logs có thể khác về thời gian/repositories, nhưng danh tính module CLI phải giống nhau.
+**Expected:** all three select the same **target project set**, with in-reactor prerequisites pulled in via `-am`. Actual logs may vary in timings/repositories, yet the CLI module identity must be identical.
 
-### 16.3. Bằng chứng chất lượng cho việc lựa chọn
+### 16.3. Quality Evidence for Selection
 
-Đối với project demo, sau:
+For the demo project, after:
 
 ```bash
 mvn -pl :cli-tool -am clean package
 ```
 
-kiểm tra ít nhất:
+verify at least:
 
 ```text
 shared/core/target/util-core-1.0.0.jar
 apps/cli/target/cli-tool-1.0.0.jar
 ```
 
-`apps/web/target/web-app-1.0.0.jar` **không nên được xây mới chỉ vì lệnh này**. Nếu file web JAR có từ trước, đừng nhầm sự tồn tại của file **cũ** với việc reactor invocation hiện tại đã build web; đọc Maven reactor summary và timestamps. Nếu muốn chứng minh không build web, thử trong checkout sạch/workspace sạch.
+`apps/web/target/web-app-1.0.0.jar` **should not be freshly built solely by this command**. If the web JAR exists from an earlier run, do not mistake the **stale** file's existence for the current reactor invocation building web; inspect the Maven reactor summary and timestamps. To prove web is not built, test in a clean checkout/workspace.
 
-## 17. Tự kiểm tra
+## 17. Self-Check
 
-**1.** `-pl apps/cli` có nghĩa gì?  
-**Đáp án:** Chọn project theo **đường dẫn thư mục tương đối** trong reactor.
+**1.** What does `-pl apps/cli` mean?  
+**Answer:** Selects a project by **relative directory path** in the reactor.
 
-**2.** `-pl :cli-tool` có nghĩa gì?  
-**Đáp án:** Chọn project có `<artifactId>cli-tool</artifactId>`.
+**2.** What does `-pl :cli-tool` mean?  
+**Answer:** Selects the project with `<artifactId>cli-tool</artifactId>`.
 
-**3.** `-pl cli-tool` có tra cứu artifactId không?  
-**Đáp án:** Không. Tên trần được hiểu là đường dẫn; trong demo không có folder `cli-tool` dưới root.
+**3.** Does `-pl cli-tool` look up `artifactId`?  
+**Answer:** No. A bare name is interpreted as a path; in the demo there is no `cli-tool` folder under root.
 
-**4.** Dùng selector nào nếu muốn chỉ rõ cả groupId?  
-**Đáp án:** `-pl org.example:cli-tool`.
+**4.** Which selector specifies `groupId` as well?  
+**Answer:** `-pl org.example:cli-tool`.
 
-**5.** Vì sao `<module>apps/cli</module>` khác `<artifactId>cli-tool</artifactId>` mà Maven vẫn build?  
-**Đáp án:** `<module>` là path để thu thập project; artifactId là tên Maven artifact được đọc từ child POM.
+**5.** Why does `<module>apps/cli</module>` differ from `<artifactId>cli-tool</artifactId>` yet Maven still builds?  
+**Answer:** `<module>` is the path to collect the project; `artifactId` is the Maven artifact name read from the child POM.
 
-**6.** `-pl :cli-tool` có tự build `util-core` không?  
-**Đáp án:** Không mặc định. Dùng `-am` để thêm upstream modules trong reactor.
+**6.** Does `-pl :cli-tool` automatically build `util-core`?  
+**Answer:** Not by default. Use `-am` to add upstream modules in the reactor.
 
-**7.** Nếu dùng `-pl :cli-tool` và local repo có core JAR cũ, điều gì có thể xảy ra?  
-**Đáp án:** CLI có thể build với code core cũ, vì build không nhất thiết chọn reactor project core.
+**7.** If you use `-pl :cli-tool` and the local repo has an old core JAR, what can happen?  
+**Answer:** CLI can build against old core code, because the build does not necessarily select the core reactor project.
 
-**8.** `-am` so với `-amd` khác nhau thế nào?  
-**Đáp án:** `-am` thêm upstream prerequisites; `-amd` thêm downstream dependents.
+**8.** How does `-am` differ from `-amd`?  
+**Answer:** `-am` adds upstream prerequisites; `-amd` adds downstream dependents.
 
-**9.** Muốn build core và cả hai consumers của demo, chọn gì?  
-**Đáp án:** `mvn -pl :util-core -amd clean package`.
+**9.** To build core and both consumers in the demo, what do you choose?  
+**Answer:** `mvn -pl :util-core -amd clean package`.
 
-**10.** Vì sao `mvn -pl :cli-tool -amd package` không chắc sửa lỗi missing core?  
-**Đáp án:** Vì `-amd` không thêm prerequisites mà CLI phụ thuộc; cần `-am`.
+**10.** Why won't `mvn -pl :cli-tool -amd package` fix a missing core?  
+**Answer:** Because `-amd` does not add prerequisites CLI depends on; `-am` is needed.
 
-**11.** `-rf :cli-tool` có phải alias của `-pl :cli-tool` không?  
-**Đáp án:** Không. `-rf` resume từ một project, còn `-pl` chọn project subset.
+**11.** Is `-rf :cli-tool` an alias for `-pl :cli-tool`?  
+**Answer:** No. `-rf` resumes from a project, while `-pl` selects a project subset.
 
-**12.** Khi đứng ở `apps/cli`, vì sao `mvn package` có thể không resolve `util-core`?  
-**Đáp án:** Vì invocation chỉ thu thập project CLI; module core không tự tham gia reactor từ child directory.
+**12.** When standing in `apps/cli`, why might `mvn package` fail to resolve `util-core`?  
+**Answer:** Because the invocation collects only the CLI project; the core module does not automatically join the reactor from a child directory.
 
-**13.** `-pl` và `-P` khác nhau?  
-**Đáp án:** `-pl` là projects; `-P` kích hoạt profiles.
+**13.** How do `-pl` and `-P` differ?  
+**Answer:** `-pl` selects projects; `-P` activates profiles.
 
-**14.** Dùng `-N` khi cần `-pl` chọn child module có vấn đề gì?  
-**Đáp án:** `-N` ngăn recursive reactor collection, có thể khiến child không nằm trong tập để chọn.
+**14.** What goes wrong if you use `-N` when wanting `-pl` to select a child module?  
+**Answer:** `-N` prevents recursive reactor collection, which can exclude the child from the selectable set.
 
-**15.** Maven 3 có hiểu optional selector prefix `?` của Maven 4 không?  
-**Đáp án:** Không.
+**15.** Does Maven 3 understand Maven 4's `?` optional selector prefix?  
+**Answer:** No.
 
-**16.** `mvn -pl :cli-tool -am package` có install util-core vào `~/.m2` không?  
-**Đáp án:** `package` không tự làm phase `install`; không dựa vào việc core đã có trong local repo.
+**16.** Does `mvn -pl :cli-tool -am package` install `util-core` into `~/.m2`?  
+**Answer:** `package` does not execute the `install` phase; do not assume core is placed in the local repo.
 
-**17.** Tại sao `java -cp` trên Windows dùng `;` nhưng `-pl :cli-tool` vẫn có `:`?  
-**Đáp án:** `;` là Java classpath separator trên Windows; `:` trong `-pl` là Maven artifactId selector syntax.
+**17.** Why does `java -cp` on Windows use `;` while `-pl :cli-tool` still keeps `:`?  
+**Answer:** `;` is the Java classpath separator on Windows; `:` in `-pl` is Maven's `artifactId` selector syntax.
 
-**18.** Một project không có trong `<modules>`/reactor collection có chọn được bằng `-pl` không?  
-**Đáp án:** Không. `-pl` chỉ chọn các projects đã được reactor thu thập trong invocation hiện tại.
+**18.** Can a project absent from `<modules>`/reactor collection be selected with `-pl`?  
+**Answer:** No. `-pl` only selects projects collected by the reactor in the current invocation.
 
-## 18. Checklist khi build một module Maven
+## 18. Checklist When Building a Maven Module
 
-- [ ] Đứng tại root reactor hoặc dùng `-f` trỏ chính xác tới root POM.
-- [ ] Xác nhận child module nằm trong `<modules>` đang active.
-- [ ] Phân biệt rõ thư mục (`apps/cli`) với artifactId (`cli-tool`).
-- [ ] Với path selector, viết `-pl apps/cli`.
-- [ ] Với artifactId selector, viết `-pl :cli-tool`.
-- [ ] Nếu có trùng artifactIds giữa groups, ưu tiên `-pl groupId:artifactId`.
-- [ ] Đừng dùng `-pl cli-tool` rồi tưởng Maven sẽ tự hiểu đó là artifact ID.
-- [ ] Với dependency nội bộ chưa chắc có trong local repo, thêm `-am`.
-- [ ] Khi sửa shared library và muốn kiểm tra consumers, cân nhắc `-amd`.
-- [ ] Đừng nhầm `-rf` (resume) với `-pl` (select).
-- [ ] Đừng nhầm `-P` (profiles) với `-pl` (projects).
-- [ ] Không dùng `-N` khi mục tiêu là collect và chọn child modules.
-- [ ] Kiểm tra đúng Java/Maven versions và syntax theo Maven major version.
-- [ ] Nhớ Maven 3 không hỗ trợ `?` optional project selector.
-- [ ] Sau build, đọc Reactor Build Order, không chỉ xem file JAR còn trên disk.
-- [ ] Dùng `clean` khi cần loại artifact cũ trong QA.
-- [ ] Kiểm tra `BUILD SUCCESS` không tự đồng nghĩa tests đã chạy.
-- [ ] CI nên có chính sách rõ cho build selected modules và full integration test gates.
-- [ ] Lệnh đầu tiên khi cần module CLI từ checkout sạch: `mvn -pl :cli-tool -am clean verify`.
+- [ ] Stand at the reactor root or use `-f` pointing accurately to the root POM.
+- [ ] Confirm the child module is in active `<modules>`.
+- [ ] Clearly distinguish directory (`apps/cli`) from `artifactId` (`cli-tool`).
+- [ ] For a path selector, write `-pl apps/cli`.
+- [ ] For an `artifactId` selector, write `-pl :cli-tool`.
+- [ ] If `artifactId`s duplicate across groups, prefer `-pl groupId:artifactId`.
+- [ ] Never write `-pl cli-tool` assuming Maven will infer it as an artifact ID.
+- [ ] For internal dependencies not guaranteed in the local repo, add `-am`.
+- [ ] When editing a shared library and wanting to verify consumers, consider `-amd`.
+- [ ] Never confuse `-rf` (resume) with `-pl` (select).
+- [ ] Never confuse `-P` (profiles) with `-pl` (projects).
+- [ ] Never use `-N` when the goal is collecting and selecting child modules.
+- [ ] Verify Java/Maven versions and syntax against the Maven major version.
+- [ ] Remember Maven 3 does not support the `?` optional project selector.
+- [ ] After building, read Reactor Build Order rather than checking only JAR files remaining on disk.
+- [ ] Use `clean` when stale artifacts must be removed in QA.
+- [ ] Verify that `BUILD SUCCESS` does not automatically mean tests ran.
+- [ ] CI should have clear policies for selective module builds and full integration test gates.
+- [ ] First command when needing the CLI module from a clean checkout: `mvn -pl :cli-tool -am clean verify`.
 
-## 19. Nguồn tham khảo chính thức
+## 19. Official References
 
-1. [Apache Maven — Guide to Working with Multiple Modules (Maven 3)](https://maven.apache.org/guides/mini/guide-multiple-modules.html) — Reactor, sorting, `-pl` selectors và `-am`/`-amd`.
-2. [Apache Maven 3 — Maven CLI Options Reference](https://maven.apache.org/ref/3.9.11/maven-embedder/cli.html) — các tùy chọn `-pl`, `-am`, `-amd`, `-rf`, `-N`, `-P`.
+1. [Apache Maven — Guide to Working with Multiple Modules (Maven 3)](https://maven.apache.org/guides/mini/guide-multiple-modules.html) — Reactor, sorting, `-pl` selectors, and `-am`/`-amd`.
+2. [Apache Maven 3 — Maven CLI Options Reference](https://maven.apache.org/ref/3.9.11/maven-embedder/cli.html) — `-pl`, `-am`, `-amd`, `-rf`, `-N`, `-P` options.
 3. [Apache Maven — POM Reference](https://maven.apache.org/pom.html) — `<modules>`, `<parent>`, `<groupId>`, `<artifactId>`.
 4. [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html) — `compile`, `test`, `package`, `verify`, `install`.
-5. [Apache Maven — Guide to Working with Multiple Subprojects in Maven 4](https://maven.apache.org/guides/mini/guide-multiple-subprojects-4.html) — khác biệt major version, ví dụ optional `?` selector không có trên Maven 3.
-6. [Sonatype — Maven: The Complete Reference, Advanced Reactor Options](https://www.sonatype.com/maven-complete-reference/running-maven) — các ví dụ project subset, also-make và resume.
-7. [Apache Maven Compiler Plugin — Plugin Overview](https://maven.apache.org/plugins/maven-compiler-plugin/) — compile Java code.
-8. [Apache Maven JAR Plugin — Plugin Overview](https://maven.apache.org/plugins/maven-jar-plugin/) — đóng gói JAR modules.
+5. [Apache Maven — Guide to Working with Multiple Subprojects in Maven 4](https://maven.apache.org/guides/mini/guide-multiple-subprojects-4.html) — major-version differences, e.g., optional `?` selector absent in Maven 3.
+6. [Sonatype — Maven: The Complete Reference, Advanced Reactor Options](https://www.sonatype.com/maven-complete-reference/running-maven) — project subset, also-make, and resume examples.
+7. [Apache Maven Compiler Plugin — Plugin Overview](https://maven.apache.org/plugins/maven-compiler-plugin/) — compiling Java code.
+8. [Apache Maven JAR Plugin — Plugin Overview](https://maven.apache.org/plugins/maven-jar-plugin/) — packaging JAR modules.
 
-**Kết luận:** Đối với Maven 3, **selector không có dấu `:` được hiểu là path**, **`:artifactId` chọn theo Maven artifactId**, còn **`groupId:artifactId` chỉ rõ project identity**. Chọn module **không có nghĩa tự build dependency modules**; muốn build upstream prerequisites trong reactor hãy thêm **`-am`**, muốn build consumers phụ thuộc một module hãy cân nhắc **`-amd`**. Luôn chạy lệnh từ reactor root và xác minh **Reactor Build Order**.
+**Conclusion:** In Maven 3, **a selector without `:` is interpreted as a path**, **`:artifactId` selects by Maven artifactId**, and **`groupId:artifactId` explicitly specifies project identity**. Selecting a module **does not automatically build its dependency modules**; to build upstream prerequisites in the reactor add **`-am`**, and to build consumers depending on a module consider **`-amd`**. Always run commands from the reactor root and verify the **Reactor Build Order**.

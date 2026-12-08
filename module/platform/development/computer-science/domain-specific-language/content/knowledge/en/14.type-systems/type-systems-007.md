@@ -1,97 +1,97 @@
-# Đơn vị đo
+# Units of Measure
 
-## Đơn vị đo trong hệ kiểu của DSL
+## Units of Measure in a DSL Type System
 
-Một ngôn ngữ chuyên miền (domain-specific language, DSL) thường làm việc với các đại lượng có đơn vị như độ dài, khối lượng, thời gian, nhiệt độ, vận tốc, diện tích, thể tích, năng lượng hoặc tiền tệ. Nếu hệ thống chỉ biểu diễn mọi giá trị bằng số nguyên hoặc số thực, nhiều phép toán vẫn chạy dù chúng không có ý nghĩa trong miền.
+A domain-specific language (DSL) often works with quantities that carry units such as length, mass, time, temperature, velocity, area, volume, energy, or currency. If the system represents every value solely as an integer or floating-point number, many operations still execute even when they make no sense in the domain.
 
-Ví dụ, một hệ thống tính cước vận chuyển có thể lưu khối lượng theo kilogram, khoảng cách theo kilomet và thời gian theo phút. Nếu biểu thức cộng khối lượng với khoảng cách, phép cộng số học vẫn thực hiện được khi cả hai đều là số thực. Nhưng kết quả không phải đại lượng có ý nghĩa. Một hệ kiểu hỗ trợ đơn vị đo có thể phát hiện lỗi đó trước khi chương trình được thực thi.
+For example, a shipping fee calculation system might store mass in kilograms, distance in kilometers, and time in minutes. If an expression adds mass to distance, arithmetic addition can still run when both are floating-point numbers. Yet the result is not a meaningful quantity. A type system supporting units of measure can catch that error before the program is executed.
 
-**Đơn vị đo (unit of measure)** là chuẩn dùng để biểu diễn độ lớn của một đại lượng. **Đại lượng (quantity)** là giá trị đi kèm đơn vị, ví dụ 5 mét, 12 giây hoặc 3 kilogram. Trong DSL, đơn vị có thể tham gia vào hệ kiểu để phân biệt đại lượng, giới hạn phép toán hợp lệ, hỗ trợ chuyển đổi và làm biểu thức gần với cách chuyên gia miền suy nghĩ.
+A **unit of measure** is a standard used to express the magnitude of a quantity. A **quantity** is a value accompanied by a unit, such as 5 meters, 12 seconds, or 3 kilograms. In a DSL, units can participate in the type system to distinguish quantities, restrict valid operations, support conversions, and make expressions closer to how domain experts think.
 
-Một DSL có thể hỗ trợ đơn vị đo ở nhiều mức:
+A DSL can support units of measure at several levels:
 
-- Cho phép ghi đơn vị trong literal rồi chuyển về đơn vị chuẩn khi phân tích.
-- Gắn đơn vị với kiểu dữ liệu để kiểm tra tương thích khi biên dịch.
-- Biểu diễn quantity bằng cả giá trị số và đơn vị ở thời gian chạy.
-- Hỗ trợ chuyển đổi, kiểm tra thứ nguyên và quy tắc làm tròn.
-- Tích hợp đơn vị vào mô hình miền, API, dữ liệu lưu trữ và giao diện hiển thị.
+- Allowing units in literals and converting them to a canonical unit during analysis.
+- Attaching units to data types to check compatibility at compile time.
+- Representing quantities with both numeric values and units at runtime.
+- Supporting conversions, dimensional checking, and rounding rules.
+- Integrating units into the domain model, APIs, persisted data, and display interfaces.
 
-Mục tiêu không chỉ là cho phép viết 5 km thay vì 5000 m. Một thiết kế tốt giúp ngăn nhầm lẫn giữa các đại lượng, làm rõ quy tắc tính toán và bảo toàn ý nghĩa dữ liệu từ lúc viết DSL đến khi thực thi.
+The goal is not merely to allow writing `5 km` instead of `5000 m`. A good design prevents confusion between quantities, clarifies calculation rules, and preserves data meaning from when the DSL is written through execution.
 
-## Phân biệt đại lượng, giá trị, đơn vị và thứ nguyên
+## Distinguishing Quantity, Value, Unit, and Dimension
 
-Bốn khái niệm này liên quan chặt chẽ nhưng không đồng nhất.
+These four concepts are closely related but not identical.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Đại lượng (quantity) | Thuộc tính có thể đo được của đối tượng hoặc hiện tượng | Chiều dài, khối lượng, thời gian |
-| Giá trị số | Con số dùng để biểu diễn độ lớn | 5, 12.5, 300 |
-| Đơn vị (unit) | Chuẩn dùng để biểu diễn đại lượng | m, km, s, kg |
-| Thứ nguyên (dimension) | Bản chất của đại lượng, độc lập với đơn vị cụ thể | Chiều dài, thời gian, khối lượng |
+| Quantity | A measurable property of an object or phenomenon | Length, mass, time |
+| Numeric value | The number used to express magnitude | 5, 12.5, 300 |
+| Unit | The standard used to express a quantity | m, km, s, kg |
+| Dimension | The nature of the quantity, independent of a specific unit | Length, time, mass |
 
-Ví dụ, 5 kilomet và 5000 mét có giá trị số và đơn vị khác nhau nhưng cùng biểu diễn một độ dài. Cả hai có thứ nguyên chiều dài. Ngược lại, 5 kilogram và 5 kilomet có cùng giá trị số nhưng khác thứ nguyên nên không thể thay thế cho nhau.
+For example, 5 kilometers and 5000 meters have different numeric values and units, yet express the same length. Both have the dimension of length. Conversely, 5 kilograms and 5 kilometers have the same numeric value but different dimensions, so they cannot substitute for one another.
 
-Một quantity thường là giá trị số kết hợp với đơn vị và đôi khi cả độ chính xác hoặc độ không đảm bảo đo. Trong DSL, kiểu quantity có thể lưu hoặc suy ra những thông tin này.
+A quantity is typically a numeric value combined with a unit and sometimes precision or measurement uncertainty. In a DSL, the quantity type can store or infer this information.
 
-### Đơn vị và thứ nguyên
+### Units and Dimensions
 
-Đơn vị là cách định lượng một đại lượng; thứ nguyên mô tả loại đại lượng. Một thứ nguyên có thể có nhiều đơn vị tương đương theo hệ chuyển đổi.
+A unit is how a quantity is quantified; a dimension describes the kind of quantity. One dimension can have multiple equivalent units under a conversion system.
 
-- Thứ nguyên chiều dài có thể dùng mét, kilomet, centimet hoặc inch.
-- Thứ nguyên thời gian có thể dùng giây, phút, giờ hoặc ngày.
-- Thứ nguyên khối lượng có thể dùng kilogram, gram hoặc pound.
-- Thứ nguyên vận tốc có thể dùng mét trên giây hoặc kilomet trên giờ.
+- The length dimension can use meters, kilometers, centimeters, or inches.
+- The time dimension can use seconds, minutes, hours, or days.
+- The mass dimension can use kilograms, grams, or pounds.
+- The velocity dimension can use meters per second or kilometers per hour.
 
-Hai đơn vị cùng thứ nguyên có thể chuyển đổi cho nhau nếu có quan hệ chuyển đổi được định nghĩa. Hai đơn vị khác thứ nguyên thường không thể chuyển đổi trực tiếp.
+Two units of the same dimension can convert into each other if a conversion relationship is defined. Two units of different dimensions generally cannot be converted directly.
 
-Cần tránh dùng từ “đơn vị” và “thứ nguyên” thay thế cho nhau. Một hệ kiểu chỉ kiểm tra tên đơn vị có thể bỏ sót trường hợp hai đơn vị khác nhau nhưng cùng thứ nguyên, hoặc không nhận ra hai số cùng kiểu nhưng biểu diễn những đại lượng không tương thích.
+Avoid using "unit" and "dimension" interchangeably. A type system that only checks unit names may miss cases where two different units share the same dimension, or fail to notice two numbers of the same type representing incompatible quantities.
 
-### Đại lượng vô thứ nguyên
+### Dimensionless Quantities
 
-Một số đại lượng không có thứ nguyên, chẳng hạn tỷ số, hệ số hoặc số lần lặp. Tuy nhiên, “không có thứ nguyên” không có nghĩa mọi giá trị vô thứ nguyên đều cùng ý nghĩa.
+Some quantities have no dimension, such as ratios, factors, or iteration counts. However, "dimensionless" does not mean every dimensionless value has the same meaning.
 
-Tỷ lệ giảm giá, hệ số ma sát và góc đo bằng radian có thể được xem là vô thứ nguyên trong phân tích thứ nguyên, nhưng không nên tự động thay thế cho nhau. DSL có thể dùng các kiểu miền riêng như Percentage, Ratio, Count hoặc Angle để giữ ý nghĩa ngữ nghĩa.
+Discount rates, friction coefficients, and angles measured in radians may all be considered dimensionless in dimensional analysis, yet they should not automatically substitute for one another. A DSL can use dedicated domain types such as Percentage, Ratio, Count, or Angle to preserve semantic meaning.
 
-## Hệ đơn vị và đơn vị cơ sở
+## Unit Systems and Base Units
 
-Để kiểm tra và chuyển đổi đại lượng, DSL cần một hệ quy chiếu đơn vị. Một lựa chọn phổ biến là dựa trên Hệ đơn vị quốc tế (International System of Units, SI), nhưng DSL có thể bổ sung đơn vị miền hoặc chấp nhận hệ khác khi cần.
+To check and convert quantities, a DSL needs a unit reference system. A common choice is based on the International System of Units (SI), though a DSL can add domain units or adopt another system when needed.
 
-Các đơn vị cơ sở SI gồm:
+SI base units include:
 
-| Đại lượng cơ sở | Đơn vị SI | Ký hiệu |
+| Base Quantity | SI Unit | Symbol |
 |---|---|---|
-| Chiều dài | mét | m |
-| Khối lượng | kilogram | kg |
-| Thời gian | giây | s |
-| Cường độ dòng điện | ampere | A |
-| Nhiệt độ nhiệt động lực học | kelvin | K |
-| Lượng chất | mole | mol |
-| Cường độ sáng | candela | cd |
+| Length | meter | m |
+| Mass | kilogram | kg |
+| Time | second | s |
+| Electric current | ampere | A |
+| Thermodynamic temperature | kelvin | K |
+| Amount of substance | mole | mol |
+| Luminous intensity | candela | cd |
 
-Từ các đơn vị cơ sở có thể tạo đơn vị dẫn xuất:
+From base units, derived units can be formed:
 
-| Đại lượng | Đơn vị | Biểu diễn theo đơn vị cơ sở |
+| Quantity | Unit | Expression in Base Units |
 |---|---|---|
-| Diện tích | mét vuông (m²) | m × m |
-| Thể tích | mét khối (m³) | m × m × m |
-| Vận tốc | mét trên giây (m/s) | m / s |
-| Gia tốc | mét trên giây bình phương (m/s²) | m / s² |
-| Lực | newton (N) | kg × m / s² |
-| Năng lượng | joule (J) | kg × m² / s² |
-| Công suất | watt (W) | kg × m² / s³ |
-| Áp suất | pascal (Pa) | kg / (m × s²) |
+| Area | square meter (m²) | m × m |
+| Volume | cubic meter (m³) | m × m × m |
+| Velocity | meter per second (m/s) | m / s |
+| Acceleration | meter per second squared (m/s²) | m / s² |
+| Force | newton (N) | kg × m / s² |
+| Energy | joule (J) | kg × m² / s² |
+| Power | watt (W) | kg × m² / s³ |
+| Pressure | pascal (Pa) | kg / (m × s²) |
 
-Một hệ kiểu có thể mô tả thứ nguyên bằng số mũ của các thứ nguyên cơ sở. Ví dụ, vận tốc có vector thứ nguyên Length^1 × Time^-1; gia tốc có Length^1 × Time^-2; lực có Mass^1 × Length^1 × Time^-2.
+A type system can describe dimensions using exponents of base dimensions. For example, velocity has dimension vector `Length^1 × Time^-1`; acceleration has `Length^1 × Time^-2`; force has `Mass^1 × Length^1 × Time^-2`.
 
-### Đơn vị cơ sở và đơn vị chuẩn nội bộ
+### Base Units and Internal Canonical Units
 
-Một DSL có thể chọn đơn vị chuẩn nội bộ cho mỗi thứ nguyên. Chẳng hạn, mọi độ dài được chuẩn hóa về mét, thời gian về giây và khối lượng về kilogram. Khi đọc literal, frontend chuyển giá trị về đơn vị chuẩn hoặc lưu hệ số chuyển đổi để runtime xử lý.
+A DSL can choose an internal canonical unit for each dimension. For example, all lengths are normalized to meters, time to seconds, and mass to kilograms. When reading literals, the frontend converts values to the canonical unit or stores conversion factors for runtime handling.
 
-Đơn vị chuẩn nội bộ không bắt buộc phải là đơn vị SI trong mọi lĩnh vực. Một hệ thống giao dịch có thể dùng đơn vị tiền tệ chuẩn theo từng giao dịch; một DSL thiết kế bản vẽ có thể lưu độ dài theo millimet; một hệ thống bản đồ có thể lưu tọa độ theo quy ước riêng. Điều quan trọng là đơn vị chuẩn và quy tắc chuyển đổi phải được công bố, nhất quán và không làm mất độ chính xác cần thiết.
+The internal canonical unit does not have to be an SI unit in every domain. A trading system may use a standard currency unit per transaction; a CAD drawing DSL may store lengths in millimeters; a mapping system may store coordinates by its own convention. What matters is that canonical units and conversion rules are published, consistent, and do not lose required precision.
 
-## Biểu diễn đơn vị trong cú pháp DSL
+## Representing Units in DSL Syntax
 
-DSL có thể cho phép đơn vị xuất hiện trực tiếp trong literal để biểu thức dễ đọc.
+A DSL can allow units to appear directly in literals to keep expressions readable.
 
     distance = 12 km
     duration = 30 min
@@ -99,98 +99,98 @@ DSL có thể cho phép đơn vị xuất hiện trực tiếp trong literal đ�
     speed = 80 km/h
     temperature = 25 degC
 
-Đây là cú pháp minh họa. Ngôn ngữ cần quy định đơn vị được viết liền với số hay cách nhau bằng khoảng trắng, tên đơn vị có phân biệt chữ hoa/chữ thường không và ký hiệu nào được chấp nhận.
+This is illustrative syntax. The language must specify whether units are written adjacent to numbers or separated by whitespace, whether unit names are case-sensitive, and which symbols are accepted.
 
-### Literal có đơn vị
+### Literals with Units
 
-Một literal có đơn vị gồm phần số và phần đơn vị. Lexer có thể nhận diện nó thành một token quantity literal hoặc nhận diện số và đơn vị thành các token riêng để parser kết hợp.
+A unit literal consists of a numeric part and a unit part. The lexer can recognize it as a single quantity literal token, or tokenize the number and unit separately for the parser to combine.
 
-Grammar giản lược:
+Simplified grammar:
 
     quantityLiteral = number, unit ;
     unit = unitName | compoundUnit ;
     compoundUnit = unitName, "/", unitName ;
 
-Nếu cho phép biểu thức đơn vị phức tạp, grammar có thể hỗ trợ phép nhân, chia và lũy thừa:
+If complex unit expressions are permitted, the grammar can support multiplication, division, and exponentiation:
 
     unitExpression = unitFactor, { ( "*" | "/" ), unitFactor } ;
     unitFactor = unitName, [ "^", integer ] ;
 
-Đây chỉ là phác thảo cú pháp. Cần định nghĩa precedence, dấu ngoặc, số mũ âm và cách phân biệt dấu chia trong đơn vị với phép chia trong biểu thức.
+This is only a syntax sketch. Precedence, parentheses, negative exponents, and how division in units is distinguished from division in expressions must be defined.
 
-### Khoảng trắng và cách viết đơn vị
+### Whitespace and Unit Notation
 
-Một số quy ước có thể được chọn:
+Several conventions can be chosen:
 
-- 12 km: số và ký hiệu đơn vị được phân tách bằng khoảng trắng.
-- 12km: số và đơn vị viết liền.
-- 12 kilometer: dùng tên đơn vị đầy đủ.
-- 12 kilometers: cho phép dạng số nhiều theo ngôn ngữ tự nhiên.
+- `12 km`: number and unit symbol separated by whitespace.
+- `12km`: number and unit written adjacent.
+- `12 kilometer`: using the full unit name.
+- `12 kilometers`: allowing plural forms for natural language readability.
 
-Trong DSL kỹ thuật, ký hiệu chuẩn thường giúp parser đơn giản và giảm nhập nhằng. Tên đơn vị đầy đủ có thể được hỗ trợ như alias nếu cần thân thiện với người dùng.
+In technical DSLs, standard symbols usually keep the parser simple and reduce ambiguity. Full unit names can be supported as aliases if user-friendliness is needed.
 
-Cần phân biệt literal 12 m với biểu thức 12 * m. Nếu m là tên biến hoặc hằng số trong DSL, hai cách viết có thể mang ý nghĩa khác nhau. Grammar cần xác định đơn vị được nhận diện như hậu tố literal hay là một biểu thức riêng.
+Distinguish the literal `12 m` from the expression `12 * m`. If `m` is a variable or constant name in the DSL, the two forms can mean different things. The grammar must define whether a unit is recognized as a literal suffix or as a separate expression.
 
-### Phân biệt chữ hoa và chữ thường
+### Case Sensitivity
 
-Ký hiệu đơn vị có thể phân biệt chữ hoa và chữ thường. Ví dụ, m thường biểu diễn mét, còn M có thể được dùng cho tiền tố hoặc đơn vị khác tùy hệ quy ước. s là giây; S có thể biểu diễn siemens. Vì vậy, DSL cần quyết định việc so khớp ký hiệu đơn vị có phân biệt case hay không.
+Unit symbols can be case-sensitive. For example, `m` usually represents meters, while `M` may be used for prefixes or other units depending on conventions. `s` is seconds; `S` can represent siemens. Therefore, a DSL must decide whether matching unit symbols is case-sensitive.
 
-Nếu DSL không phân biệt chữ hoa và chữ thường cho tên miền nói chung, đơn vị có thể là ngoại lệ được quy định riêng. Không nên tự động chuyển toàn bộ ký hiệu đơn vị về chữ thường vì có thể làm thay đổi ý nghĩa.
+If a DSL is generally case-insensitive for domain names, units can be an explicitly specified exception. Unit symbols should not be automatically lowercased because doing so can change their meaning.
 
-### Alias và tên hiển thị
+### Aliases and Display Names
 
-Một đơn vị có thể có nhiều cách viết: m và meter, kg và kilogram, min và minute. DSL có thể cho phép alias nhưng nên quy về một định danh chuẩn trong mô hình.
+One unit can have multiple spellings: `m` and `meter`, `kg` and `kilogram`, `min` and `minute`. A DSL can allow aliases while normalizing them to a canonical identifier in the model.
 
-Ví dụ cú pháp giả định:
+Example hypothetical syntax:
 
     unit meter = "m"
     alias "metre" -> meter
     alias "meters" -> meter
 
-Nếu cho phép alias do người dùng khai báo, cần tránh xung đột tên, vòng lặp alias và việc một alias trỏ đến nhiều đơn vị khác nhau.
+If user-declared aliases are allowed, avoid name collisions, alias cycles, and one alias pointing to multiple different units.
 
-## Kiểu quantity và hệ kiểu có đơn vị
+## Quantity Types and Unit-Aware Type Systems
 
-Một kiểu số thông thường như Integer hoặc Decimal chỉ mô tả dạng lưu trữ, không mô tả đại lượng mà số đó biểu diễn. Một hệ kiểu có đơn vị cần thể hiện cả kiểu số và đơn vị hoặc thứ nguyên.
+A regular numeric type like Integer or Decimal describes only storage representation, not the quantity that the number represents. A unit-aware type system must express both the numeric type and the unit or dimension.
 
-Có thể hình dung kiểu quantity như sau:
+A quantity type can be envisioned as:
 
     Quantity<NumericType, Unit>
 
-Ví dụ:
+Examples:
 
     Quantity<Decimal, Meter>
     Quantity<Decimal, Second>
     Quantity<Decimal, Kilogram>
     Quantity<Decimal, MeterPerSecond>
 
-Kiểu Quantity<Decimal, Meter> và Quantity<Decimal, Second> không tương thích dù cùng dùng Decimal bên trong.
+`Quantity<Decimal, Meter>` and `Quantity<Decimal, Second>` are incompatible even though both use Decimal internally.
 
-### Kiểm tra tương thích theo đơn vị
+### Unit-Based Compatibility Checking
 
-Một DSL có thể áp dụng các quy tắc:
+A DSL can apply the following rules:
 
-- Hai quantity có cùng thứ nguyên có thể được so sánh sau khi quy đổi về cùng đơn vị.
-- Hai quantity khác thứ nguyên không được so sánh trực tiếp.
-- Phép cộng và trừ yêu cầu hai đại lượng cùng thứ nguyên.
-- Phép nhân kết hợp thứ nguyên của hai toán hạng.
-- Phép chia trừ số mũ thứ nguyên của mẫu khỏi tử.
-- Phép lũy thừa với số mũ nguyên nhân các số mũ thứ nguyên theo hệ số đó.
-- Một số hàm toán học chỉ nhận đại lượng vô thứ nguyên hoặc một kiểu miền cụ thể.
+- Two quantities of the same dimension can be compared after converting to the same unit.
+- Two quantities of different dimensions cannot be compared directly.
+- Addition and subtraction require both quantities to have the same dimension.
+- Multiplication combines the dimensions of both operands.
+- Division subtracts the denominator's dimension exponents from the numerator's.
+- Exponentiation to an integer power multiplies dimension exponents by that power.
+- Certain mathematical functions accept only dimensionless quantities or a specific domain type.
 
-Ví dụ:
+Examples:
 
-    3 m + 20 cm       // hợp lệ, kết quả có thứ nguyên chiều dài
-    5 kg + 2 kg       // hợp lệ, kết quả có thứ nguyên khối lượng
-    3 m + 2 s         // lỗi: khác thứ nguyên
-    10 m / 2 s        // hợp lệ, kết quả có thứ nguyên vận tốc
-    4 m * 3 m         // hợp lệ, kết quả có thứ nguyên diện tích
+    3 m + 20 cm       // valid, result has length dimension
+    5 kg + 2 kg       // valid, result has mass dimension
+    3 m + 2 s         // error: different dimensions
+    10 m / 2 s        // valid, result has velocity dimension
+    4 m * 3 m         // valid, result has area dimension
 
-Kết quả cụ thể được biểu diễn theo đơn vị nào phụ thuộc quy tắc của DSL: giữ đơn vị toán hạng trái, chọn đơn vị chuẩn hoặc dùng một dạng đơn vị chuẩn hóa.
+Which unit represents the concrete result depends on DSL rules: keeping the left operand's unit, choosing a canonical unit, or using a normalized unit form.
 
-### Type checking tĩnh
+### Static Type Checking
 
-Nếu đơn vị được xác định ngay từ literal và khai báo, compiler hoặc semantic analyzer có thể kiểm tra phép toán trước khi chạy.
+If units are known from literals and declarations, the compiler or semantic analyzer can check operations before running.
 
     let distance: Length = 12 km
     let duration: Time = 30 min
@@ -198,214 +198,214 @@ Nếu đơn vị được xác định ngay từ literal và khai báo, compiler
 
     let invalid = distance + duration
 
-Biểu thức invalid phải bị từ chối vì Length và Time khác thứ nguyên. Hệ thống có thể báo lỗi ngay tại toán tử cộng, kèm thông tin hai kiểu đang được kết hợp.
+The `invalid` expression must be rejected because Length and Time have different dimensions. The system can report the error right at the addition operator, along with information on the two types being combined.
 
-Type checking tĩnh có lợi khi quy tắc DSL ổn định và đơn vị của biến có thể suy ra. Nếu đơn vị chỉ được xác định từ dữ liệu bên ngoài hoặc cấu hình runtime, hệ thống có thể cần kiểm tra lúc chạy.
+Static type checking is advantageous when DSL rules are stable and variable units can be inferred. If units are known only from external data or runtime configuration, the system may need runtime checking.
 
-### Suy luận kiểu
+### Type Inference
 
-Người dùng không nhất thiết phải khai báo đơn vị ở mọi biến nếu hệ thống có thể suy luận từ biểu thức.
+Users do not necessarily have to declare units on every variable if the system can infer them from expressions.
 
     let distance = 12 km
     let time = 30 min
     let speed = distance / time
 
-Hệ thống có thể suy ra distance là Length, time là Time và speed là Velocity. Suy luận kiểu giúp cú pháp gọn hơn, nhưng diagnostics cần cho biết kiểu đã suy ra và lý do khi phép toán không tương thích. Với API phức tạp, nên cho phép khai báo kiểu tường minh khi cần.
+The system can infer distance is Length, time is Time, and speed is Velocity. Type inference keeps syntax concise, but diagnostics need to state the inferred types and reason when operations are incompatible. For complex APIs, explicit type declarations should be allowed when needed.
 
-### Kiểm tra tĩnh và kiểm tra lúc chạy
+### Static Checking and Runtime Checking
 
-Kiểm tra tĩnh phát hiện lỗi trước khi chương trình được thực thi hoặc triển khai. Kiểm tra lúc chạy xác nhận điều kiện dựa trên dữ liệu thực tế. Cả hai đều có thể cần thiết.
+Static checking catches errors before a program is executed or deployed. Runtime checking validates conditions based on actual data. Both can be necessary.
 
-Ví dụ, DSL có thể kiểm tra tĩnh rằng order.total có kiểu Money và shipment.fee nhận Money. Nhưng việc khách hàng thực sự có hạng VIP hay không phụ thuộc dữ liệu tại thời điểm chạy. Thiết kế tốt phân biệt lỗi cấu trúc hoặc kiểu có thể phát hiện sớm với điều kiện nghiệp vụ chỉ biết khi có dữ liệu thực tế.
+For example, a DSL can statically verify that `order.total` has type Money and `shipment.fee` accepts Money. However, whether a customer actually holds VIP tier depends on data at runtime. Good design separates structural or type errors detectable early from business conditions known only with live data.
 
-## Quy tắc toán học cho đơn vị
+## Mathematical Rules for Units
 
-Đơn vị không chỉ là nhãn gắn sau con số. Khi thực hiện phép toán, hệ thống cần tính toán thứ nguyên theo các quy tắc nhất quán.
+Units are not merely labels attached after a number. When performing operations, the system must compute dimensions according to consistent rules.
 
-### Phép cộng và trừ
+### Addition and Subtraction
 
-Phép cộng hoặc trừ yêu cầu các đại lượng có cùng thứ nguyên. Các đơn vị có thể khác nhau nếu chuyển đổi được.
+Addition or subtraction requires quantities of the same dimension. Units may differ if convertible.
 
     2 m + 30 cm = 2.3 m
 
-Cả hai toán hạng đều là chiều dài. DSL có thể chuyển 30 cm thành 0.3 m trước khi cộng, hoặc biểu diễn kết quả theo một đơn vị được chọn.
+Both operands are lengths. The DSL can convert 30 cm to 0.3 m before adding, or express the result in a chosen unit.
 
-Ngược lại:
+Conversely:
 
     2 m + 3 kg
 
-không hợp lệ vì chiều dài và khối lượng khác thứ nguyên.
+is invalid because length and mass have different dimensions.
 
-### Phép nhân
+### Multiplication
 
-Phép nhân kết hợp thứ nguyên:
+Multiplication combines dimensions:
 
     3 m * 4 m = 12 m^2
     5 kg * 2 m/s = 10 kg*m/s
 
-Kết quả có thể là diện tích hoặc một đại lượng dẫn xuất khác. Hệ thống có thể chuẩn hóa biểu thức đơn vị để so sánh các biểu diễn tương đương.
+The result can be area or another derived quantity. The system can normalize unit expressions to compare equivalent representations.
 
-### Phép chia
+### Division
 
-Phép chia lấy hiệu số mũ thứ nguyên:
+Division takes the difference of dimension exponents:
 
     100 m / 20 s = 5 m/s
 
-Nếu chia hai đại lượng cùng thứ nguyên, kết quả vô thứ nguyên:
+When dividing two quantities of the same dimension, the result is dimensionless:
 
     10 m / 2 m = 5
 
-Tuy nhiên, kết quả vô thứ nguyên có thể cần giữ kiểu miền, ví dụ Ratio hoặc ScaleFactor, thay vì chỉ trở thành Decimal thông thường.
+However, a dimensionless result may need to retain a domain type, such as Ratio or ScaleFactor, rather than simply becoming an ordinary Decimal.
 
-### Lũy thừa và căn
+### Powers and Roots
 
-Nếu một đại lượng được nâng lên lũy thừa nguyên, số mũ của mỗi thứ nguyên được nhân với số mũ đó:
+If a quantity is raised to an integer power, each dimension exponent is multiplied by that exponent:
 
     (3 m)^2 = 9 m^2
 
-Căn bậc hai có thể tạo số mũ phân số. Một DSL có thể chỉ hỗ trợ căn khi kết quả có thứ nguyên hợp lệ theo chính sách của nó. Nếu chỉ hỗ trợ lũy thừa nguyên, grammar và type checker cần giới hạn rõ.
+Square roots can produce fractional exponents. A DSL may support roots only when the result has a valid dimension under its policy. If only integer powers are supported, the grammar and type checker must state that limit clearly.
 
-### Hàm toán học
+### Mathematical Functions
 
-Các hàm như sin, cos, exp và log thường yêu cầu đối số vô thứ nguyên theo quy ước toán học. Hàm căn bậc hai, trị tuyệt đối hoặc làm tròn có quy tắc kiểu riêng.
+Functions such as sin, cos, exp, and log typically require dimensionless arguments by mathematical convention. Square root, absolute value, or rounding functions have their own typing rules.
 
-Góc là trường hợp cần chú ý. Radian có thể được xem là vô thứ nguyên trong SI, nhưng một DSL kỹ thuật thường nên phân biệt Angle với Ratio để tránh truyền một tỷ lệ vào hàm sin khi người dùng dự kiến truyền góc. Nếu hỗ trợ độ và radian, cần chuyển đổi trước khi tính toán.
+Angles require special attention. Radians may be treated as dimensionless in SI, yet a technical DSL should usually distinguish Angle from Ratio to prevent passing a ratio into `sin` when the user intended an angle. If both degrees and radians are supported, convert before computing.
 
-## Chuyển đổi đơn vị
+## Unit Conversion
 
-Chuyển đổi đơn vị là phép biểu diễn cùng một đại lượng bằng đơn vị khác. Với các đơn vị có quan hệ tỷ lệ tuyến tính, công thức thường có dạng:
+Unit conversion expresses the same quantity in another unit. For units with a linear proportional relationship, the formula typically has the form:
 
     valueInTarget = valueInSource * conversionFactor
 
-Ví dụ:
+Examples:
 
     1 km = 1000 m
     1 h = 3600 s
     1 kg = 1000 g
 
-Vì vậy:
+Therefore:
 
     2.5 km = 2500 m
     3 h = 10800 s
 
-### Chuyển đổi tự động và chuyển đổi tường minh
+### Automatic Conversion and Explicit Conversion
 
-DSL có thể tự động chuyển đổi khi hai toán hạng cùng thứ nguyên:
+A DSL can automatically convert when two operands share the same dimension:
 
     distance = 2 km + 300 m
 
-Hoặc yêu cầu người dùng chuyển đổi tường minh:
+Or require users to convert explicitly:
 
     distance = 2 km + convert(300 m, km)
 
-Tự động chuyển đổi làm biểu thức gọn hơn, nhưng có thể che giấu thay đổi độ chính xác hoặc làm người dùng khó biết đơn vị kết quả. Chuyển đổi tường minh giúp ý định rõ nhưng làm cú pháp dài hơn.
+Automatic conversion makes expressions shorter, but can hide precision changes or make it hard for users to know the result unit. Explicit conversion makes intent clear, though it makes syntax longer.
 
-Một lựa chọn cân bằng là cho phép tự động chuyển đổi trong phép cộng, trừ và so sánh cùng thứ nguyên, nhưng yêu cầu tường minh khi gán sang kiểu có đơn vị cụ thể hoặc khi chuyển đổi có thể làm mất thông tin.
+A balanced option is allowing automatic conversion in addition, subtraction, and comparison of the same dimension, while requiring explicit conversion when assigning to a type with a specific unit or when conversion could lose information.
 
-### Đơn vị chuẩn và chuẩn hóa
+### Canonical Units and Normalization
 
-Một cách triển khai là chuẩn hóa tất cả quantity về đơn vị nội bộ trước khi tính toán. Ví dụ, mọi độ dài chuyển về mét và mọi thời gian về giây. Khi hiển thị, hệ thống có thể định dạng lại theo đơn vị mà người dùng chọn.
+One implementation approach is normalizing all quantities to an internal unit before computation. For instance, all lengths convert to meters and all times to seconds. For display, the system can format back into the unit chosen by the user.
 
-Lợi ích:
+Benefits:
 
-- So sánh và tính toán dễ triển khai.
-- Giảm số trường hợp phải xử lý trong backend.
-- Có thể lưu dữ liệu theo một quy ước thống nhất.
-- Dễ kiểm tra tương thích thứ nguyên.
+- Comparisons and calculations are easy to implement.
+- Reduces the number of cases handled in the backend.
+- Data can be stored under a uniform convention.
+- Easy to check dimensional compatibility.
 
-Hạn chế:
+Drawbacks:
 
-- Có thể phát sinh sai số khi chuyển sang số thực.
-- Đơn vị chuẩn không phải lúc nào cũng thuận tiện cho người dùng.
-- Một số phép chuyển đổi không thuần tuyến tính.
-- Cần lưu thông tin nguồn hoặc precision nếu cần hiển thị chính xác như đầu vào.
+- Floating-point conversion errors can arise.
+- The canonical unit is not always convenient for users.
+- Some conversions are not purely linear.
+- Source unit or precision may need to be saved if displaying exact input values is required.
 
-### Chuyển đổi chính xác và sai số số học
+### Exact Conversion and Arithmetic Error
 
-Không phải mọi hệ số chuyển đổi đều có biểu diễn hữu hạn trong hệ cơ số 10 hoặc nhị phân. Ví dụ, phân số 1/3 không thể biểu diễn chính xác bằng một số chữ số thập phân hữu hạn. Chuyển đổi giữa một số đơn vị có thể tạo sai số làm tròn.
+Not every conversion factor has a finite representation in base 10 or binary. For instance, the fraction 1/3 cannot be represented exactly with finitely many decimal digits. Converting between some units can introduce rounding errors.
 
-Với hệ thống tài chính hoặc đo lường chính xác, cần chọn kiểu số phù hợp:
+For financial or high-precision measurement systems, choose suitable numeric types:
 
-- Số nguyên với đơn vị nhỏ nhất, ví dụ millisecond hoặc millimeter.
-- Decimal với độ chính xác và scale xác định.
-- Rational (phân số) khi cần giữ hệ số chuyển đổi chính xác.
-- Floating-point khi chấp nhận sai số theo giới hạn ứng dụng.
+- Integers in the smallest unit, such as milliseconds or millimeters.
+- Decimal with defined precision and scale.
+- Rational (fractions) when exact conversion factors must be preserved.
+- Floating-point when error within application tolerances is acceptable.
 
-Không nên dùng floating-point mặc định cho mọi quantity. Cần cân nhắc yêu cầu chính xác, phạm vi giá trị và hiệu năng.
+Do not default to floating-point for every quantity. Consider precision requirements, value ranges, and performance.
 
-## Đơn vị có độ lệch: nhiệt độ
+## Units with Offsets: Temperature
 
-Không phải mọi phép chuyển đổi đơn vị đều chỉ nhân với một hệ số. Nhiệt độ là ví dụ điển hình của đơn vị có độ lệch (affine unit).
+Not every unit conversion is simply multiplying by a factor. Temperature is a classic example of an affine unit (a unit with an offset).
 
-Công thức chuyển Celsius sang Fahrenheit:
+Formula to convert Celsius to Fahrenheit:
 
     F = C * 9/5 + 32
 
-Công thức chuyển Celsius sang Kelvin:
+Formula to convert Celsius to Kelvin:
 
     K = C + 273.15
 
-Do có thành phần cộng, không thể xử lý độ C giống như mét hoặc giây trong mọi phép toán.
+Because of the additive term, degrees Celsius cannot be treated like meters or seconds in every operation.
 
-### Điểm nhiệt độ và khoảng nhiệt độ
+### Temperature Points and Temperature Intervals
 
-Cần phân biệt nhiệt độ tại một điểm với chênh lệch nhiệt độ:
+Temperature at a point must be distinguished from a temperature difference:
 
-- 20 degC là một điểm nhiệt độ.
-- 5 delta_degC là một khoảng chênh lệch nhiệt độ.
+- `20 degC` is a temperature point.
+- `5 delta_degC` is a temperature difference interval.
 
-Phép cộng hai điểm nhiệt độ thường không có ý nghĩa vật lý như phép cộng hai độ dài. Nhưng có thể trừ hai điểm nhiệt độ để tạo ra một khoảng nhiệt độ. Có thể cộng một khoảng nhiệt độ vào một điểm để tạo điểm mới.
+Adding two temperature points usually has no physical meaning like adding two lengths. However, two temperature points can be subtracted to produce a temperature interval, and a temperature interval can be added to a point to produce a new point.
 
     25 degC - 20 degC = 5 delta_degC
     20 degC + 5 delta_degC = 25 degC
 
-DSL có hỗ trợ nhiệt độ nên mô hình hai kiểu riêng: TemperaturePoint và TemperatureInterval, hoặc dùng một kiểu affine có quy tắc toán tử tương ứng. Nếu coi mọi nhiệt độ là quantity tuyến tính thông thường, hệ thống có thể cho phép các phép toán vô nghĩa.
+A DSL supporting temperature should model two distinct types: TemperaturePoint and TemperatureInterval, or use an affine type with corresponding operator rules. Treating every temperature as an ordinary linear quantity can allow meaningless operations.
 
-### Đơn vị affine khác
+### Other Affine Units
 
-Một số miền có các thang đo hoặc hệ tọa độ có độ lệch. Chẳng hạn, timestamp là điểm trên trục thời gian, còn duration là khoảng thời gian. Cộng hai timestamp không giống cộng hai duration; trừ hai timestamp tạo ra duration.
+Some domains have scales or coordinate systems with offsets. For instance, a timestamp is a point on a timeline, whereas a duration is a time interval. Adding two timestamps is not like adding two durations; subtracting two timestamps yields a duration.
 
-DSL xử lý thời gian nên phân biệt Instant/DateTime với Duration/Period, đồng thời xác định múi giờ và lịch nếu liên quan. Không nên xem ngày lịch và số giây là cùng một kiểu chỉ vì có thể chuyển đổi trong một số ngữ cảnh.
+A DSL handling time should distinguish Instant/DateTime from Duration/Period, and specify timezones and calendars if relevant. Calendar dates and counts of seconds should not be treated as the same type merely because conversion is possible in some contexts.
 
-## Đơn vị ghép và đơn vị dẫn xuất
+## Compound Units and Derived Units
 
-Một đơn vị ghép được tạo từ phép nhân hoặc chia các đơn vị khác. Ví dụ:
+A compound unit is formed by multiplying or dividing other units. Examples:
 
-- m/s: vận tốc.
-- m/s²: gia tốc.
-- kg/m³: khối lượng riêng.
-- N/m²: áp suất.
-- kWh: năng lượng.
-- L/min: lưu lượng thể tích.
+- `m/s`: velocity.
+- `m/s²`: acceleration.
+- `kg/m³`: density.
+- `N/m²`: pressure.
+- `kWh`: energy.
+- `L/min`: volumetric flow rate.
 
-DSL có thể cho phép viết đơn vị ghép trực tiếp hoặc cung cấp tên đơn vị đã đăng ký. Ví dụ, Pa tương đương N/m² theo SI; km/h có thể chuyển đổi sang m/s bằng hệ số thích hợp.
+A DSL can allow writing compound units directly or provide registered unit names. For example, Pa is equivalent to N/m² under SI; km/h can convert to m/s via the appropriate factor.
 
-### Chuẩn hóa biểu thức đơn vị
+### Normalizing Unit Expressions
 
-Hệ thống có thể chuyển một đơn vị ghép về dạng chuẩn dựa trên đơn vị cơ sở và số mũ.
+The system can convert a compound unit into canonical form based on base units and exponents.
 
     km/h = (1000 m) / (3600 s)
          = (5/18) m/s
 
-Một biểu thức đơn vị được chuẩn hóa có thể lưu vector thứ nguyên và hệ số scale. Hai biểu thức được xem là tương thích nếu vector thứ nguyên giống nhau; giá trị có thể chuyển đổi bằng tỷ lệ giữa các hệ số.
+A normalized unit expression can store a dimension vector and a scale factor. Two expressions are compatible if their dimension vectors match; values can convert by the ratio of scale factors.
 
-Cần phân biệt khả năng tương thích thứ nguyên với tương đương đơn vị. m/s và km/h có cùng thứ nguyên vận tốc nhưng hệ số scale khác nhau. kg/m³ và g/cm³ cũng cùng thứ nguyên khối lượng riêng nhưng có hệ số khác.
+Distinguish dimensional compatibility from unit equivalence. `m/s` and `km/h` share the velocity dimension but have different scale factors. `kg/m³` and `g/cm³` also share the density dimension but have different factors.
 
-### Đơn vị dẫn xuất có tên
+### Named Derived Units
 
-Người thiết kế có thể đăng ký đơn vị dẫn xuất có tên như newton, joule hoặc watt để biểu thức dễ đọc:
+Designers can register named derived units such as newton, joule, or watt to keep expressions readable:
 
     force = 20 N
     energy = 100 J
     power = 50 W
 
-Hệ thống cần biết định nghĩa thứ nguyên và hệ số scale của mỗi đơn vị. Tên đơn vị không nên chỉ là alias văn bản nếu cần kiểm tra và chuyển đổi.
+The system must know the dimension definition and scale factor of each unit. Unit names should not be merely text aliases if checking and conversion are required.
 
-## Tiền tố đơn vị
+## Unit Prefixes
 
-Hệ SI có các tiền tố biểu diễn bội số hoặc ước số của đơn vị, ví dụ kilo (k), centi (c), milli (m), micro (µ) và mega (M).
+SI has prefixes representing multiples or submultiples of units, such as kilo (k), centi (c), milli (m), micro (µ), and mega (M).
 
-| Tiền tố | Ký hiệu | Hệ số |
+| Prefix | Symbol | Factor |
 |---|---|---:|
 | kilo | k | 10^3 |
 | hecto | h | 10^2 |
@@ -418,196 +418,196 @@ Hệ SI có các tiền tố biểu diễn bội số hoặc ước số của �
 | mega | M | 10^6 |
 | giga | G | 10^9 |
 
-DSL có thể hỗ trợ tiền tố như một phần của lexer hoặc đăng ký từng ký hiệu đơn vị hoàn chỉnh. Nếu lexer tự ghép tiền tố với tên đơn vị, cần xử lý các ngoại lệ và quy tắc chuẩn hóa. Không phải đơn vị nào cũng được phép kết hợp với mọi tiền tố.
+A DSL can support prefixes as part of the lexer or register each complete unit symbol. If the lexer combines prefixes with unit names automatically, exceptions and normalization rules must be handled. Not every unit is allowed to combine with every prefix.
 
-Cần chú ý chữ hoa/chữ thường: m và M không tương đương. Ký hiệu µ có thể được nhập bằng Unicode hoặc thay bằng alias ASCII như u theo quy ước của DSL.
+Pay attention to case: `m` and `M` are not equivalent. The symbol `µ` may be entered in Unicode or substituted with an ASCII alias like `u` according to DSL conventions.
 
-## Các chiến lược thiết kế kiểu đơn vị
+## Design Strategies for Unit Types
 
-Có nhiều cách đưa đơn vị vào hệ kiểu. Mỗi cách tạo ra mức bảo đảm và chi phí triển khai khác nhau.
+There are several ways to incorporate units into a type system. Each yields different guarantees and implementation costs.
 
-### Kiểu riêng cho từng đơn vị
+### Separate Type per Unit
 
-Cách đơn giản là tạo kiểu riêng như Meter, Kilometer, Second, Minute và Kilogram.
+A simple approach is creating separate types such as Meter, Kilometer, Second, Minute, and Kilogram.
 
-Ưu điểm:
+Advantages:
 
-- Dễ hiểu và dễ kiểm tra ở phạm vi nhỏ.
-- Có thể ngăn cộng trực tiếp các kiểu khác nhau.
-- Mỗi kiểu có thể định nghĩa chuyển đổi rõ ràng.
+- Easy to understand and check at small scale.
+- Prevents directly adding different types.
+- Each type can define explicit conversions.
 
-Hạn chế:
+Drawbacks:
 
-- Số lượng kiểu tăng nhanh khi có nhiều đơn vị.
-- Cần quy định cách cộng giữa hai kiểu cùng thứ nguyên nhưng khác đơn vị.
-- Đơn vị ghép làm mô hình kiểu phức tạp hơn.
-- Khó biểu diễn đơn vị do người dùng mở rộng.
+- Number of types grows rapidly as units increase.
+- Must define how to add two types of the same dimension but different units.
+- Compound units complicate the type model.
+- Hard to represent user-extensible units.
 
-Cách này phù hợp khi miền chỉ có một tập nhỏ đơn vị cố định.
+This approach fits domains with only a small fixed set of units.
 
-### Kiểu quantity tham số hóa theo đơn vị
+### Quantity Types Parameterized by Unit
 
-Một kiểu tổng quát có thể dùng tham số đơn vị:
+A general type can take a unit parameter:
 
     Quantity<Decimal, Meter>
     Quantity<Decimal, Second>
     Quantity<Decimal, MeterPerSecond>
 
-Cách này giảm số lớp và cho phép thư viện định nghĩa các toán tử generic. Hệ kiểu có thể phân biệt Quantity<Decimal, Meter> với Quantity<Decimal, Second>.
+This reduces class proliferation and lets libraries define generic operators. The type system can distinguish `Quantity<Decimal, Meter>` from `Quantity<Decimal, Second>`.
 
-Cần xem xét việc biểu diễn các đơn vị tương đương. Nếu Meter và Kilometer là hai tham số kiểu khác nhau, hệ thống phải có quy tắc để cộng hoặc so sánh chúng sau chuyển đổi. Có thể dùng một kiểu đại lượng theo thứ nguyên chung, hoặc một cơ chế chuyển đổi type-level.
+Representation of equivalent units must be considered. If Meter and Kilometer are two different type parameters, the system must have rules to add or compare them after conversion. A common dimension-based quantity type or a type-level conversion mechanism can be used.
 
-### Kiểu quantity theo thứ nguyên
+### Quantity Types by Dimension
 
-Một cách tổng quát hơn là kiểu hóa theo vector thứ nguyên:
+A more general approach is typing by dimension vector:
 
     Quantity<Decimal, Dimension<Length=1, Time=-1>>
 
-Khi đó, MeterPerSecond và KilometerPerHour có cùng kiểu thứ nguyên Velocity, dù đơn vị hiển thị khác nhau. Giá trị được lưu kèm hệ số scale hoặc đơn vị cụ thể.
+Then MeterPerSecond and KilometerPerHour share the same Velocity dimension type, even though their display units differ. Values are stored alongside a scale factor or concrete unit.
 
-Cách này mạnh cho hệ thống kỹ thuật có nhiều đơn vị ghép, nhưng hệ kiểu và thuật toán chuẩn hóa phức tạp hơn. Cần đảm bảo việc suy luận kiểu và hiển thị lỗi đủ dễ hiểu.
+This approach is powerful for technical systems with many compound units, though the type system and normalization algorithms are more complex. Ensure type inference and error messages remain understandable.
 
-### Kiểm tra đơn vị lúc chạy
+### Runtime Unit Checking
 
-Nếu đơn vị đến từ tệp cấu hình, cơ sở dữ liệu hoặc người dùng nhập, không phải lúc nào compiler cũng biết đơn vị ở thời điểm biên dịch. Khi đó, DSL có thể dùng quantity object lưu giá trị và metadata đơn vị, rồi kiểm tra tương thích lúc chạy.
+If units come from configuration files, databases, or user input, the compiler cannot always know units at compile time. In that case, the DSL can use a quantity object storing value and unit metadata, then check compatibility at runtime.
 
     let measurement = parseQuantity(inputText)
     let target = convert(measurement, meter)
 
-Nếu đầu vào là 10 kg mà yêu cầu là Length, hàm parse hoặc convert phải trả lỗi có cấu trúc. Kiểm tra runtime linh hoạt hơn nhưng lỗi được phát hiện muộn hơn và cần quản lý trạng thái đơn vị chưa hợp lệ.
+If input is `10 kg` while Length is expected, parse or convert must return a structured error. Runtime checking is more flexible, though errors surface later and invalid unit states must be managed.
 
-### Kết hợp kiểm tra tĩnh và động
+### Combining Static and Dynamic Checking
 
-Một thiết kế thực tế thường kết hợp:
+A practical design often combines:
 
-- Kiểu tĩnh cho các đơn vị và thứ nguyên đã biết trong chương trình.
-- Kiểm tra runtime cho dữ liệu bên ngoài hoặc đơn vị do người dùng cung cấp.
-- Validation tại ranh giới hệ thống để không đưa quantity chưa xác thực vào logic miền.
-- Kiểu miền riêng cho các khái niệm có cùng thứ nguyên nhưng khác ý nghĩa nghiệp vụ.
+- Static types for units and dimensions known in the program.
+- Runtime checks for external data or user-supplied units.
+- Validation at system boundaries so unverified quantities do not enter domain logic.
+- Dedicated domain types for concepts sharing a dimension yet having different business meanings.
 
-## Scalar, tỷ lệ và phần trăm
+## Scalars, Ratios, and Percentages
 
-Một số phép toán liên quan đến đơn vị cần phân biệt quantity với scalar (giá trị vô thứ nguyên).
+Some unit-related operations must distinguish quantities from scalars (dimensionless values).
 
-Scalar là một số không gắn với thứ nguyên vật lý. Khi nhân quantity với scalar, thứ nguyên của quantity được giữ nguyên:
+A scalar is a number not attached to a physical dimension. When multiplying a quantity by a scalar, the quantity's dimension is preserved:
 
     5 m * 2 = 10 m
 
-Khi chia quantity cho scalar khác 0, thứ nguyên cũng giữ nguyên:
+When dividing a quantity by a non-zero scalar, the dimension is also preserved:
 
     10 s / 2 = 5 s
 
-Khi chia hai quantity cùng thứ nguyên, kết quả là scalar hoặc một kiểu tỷ lệ:
+When dividing two quantities of the same dimension, the result is a scalar or a ratio type:
 
     10 m / 2 m = 5
 
-Phần trăm là trường hợp thường gây nhầm. 10% thường tương đương 0.1 dưới dạng tỷ lệ, nhưng kiểu Percentage có thể hữu ích để phân biệt với một số vô thứ nguyên bất kỳ. Ví dụ, nhân 10% với 200000 VND tạo ra 20000 VND; cộng 10% trực tiếp với 200000 VND thường không hợp lệ.
+Percentages are a frequent source of confusion. `10%` usually equals `0.1` as a ratio, yet a Percentage type can be useful to distinguish it from an arbitrary dimensionless number. For example, multiplying `10%` by `200000 VND` produces `20000 VND`; adding `10%` directly to `200000 VND` is usually invalid.
 
-DSL cần định nghĩa rõ:
+The DSL must clearly define:
 
-- Literal 10% được lưu dưới dạng 10 hay 0.1.
-- Phép nhân và chia với Percentage.
-- Cộng hai Percentage có được phép không.
-- Chuyển đổi giữa Percentage và Ratio.
-- Cách làm tròn khi tính tiền sau khi áp dụng tỷ lệ.
+- Whether the literal `10%` is stored as `10` or `0.1`.
+- Multiplication and division with Percentage.
+- Whether adding two Percentages is allowed.
+- Conversion between Percentage and Ratio.
+- Rounding rules when calculating money after applying a percentage.
 
-## Góc và đơn vị góc
+## Angles and Angle Units
 
-Góc thường được biểu diễn bằng radian hoặc degree. Radian có thể được xem là vô thứ nguyên về mặt thứ nguyên vật lý, nhưng ý nghĩa miền của Angle khác với một tỷ lệ thông thường.
+Angles are typically expressed in radians or degrees. Radians can be treated as dimensionless in physical dimensions, yet the domain meaning of Angle differs from an ordinary ratio.
 
-Một DSL có thể hỗ trợ:
+A DSL might support:
 
     angleA = 90 deg
     angleB = 1.57079632679 rad
     result = sin(angleA)
 
-Hệ thống cần chuyển degree sang radian trước khi gọi hàm toán học nếu hàm runtime yêu cầu radian. Nên quy định hàm sin, cos và tan nhận Angle, không nhận mọi kiểu vô thứ nguyên.
+The system must convert degrees to radians before calling math functions if the runtime function requires radians. Functions `sin`, `cos`, and `tan` should accept Angle rather than any dimensionless type.
 
-Góc cũng có thể có quy tắc chuẩn hóa theo miền, chẳng hạn khoảng 0 đến 360 độ hoặc -180 đến 180 độ. Đây là ràng buộc giá trị chứ không chỉ là thứ nguyên, và có thể cần kiểu miền hoặc validation riêng.
+Angles can also have domain normalization rules, such as the range 0 to 360 degrees or -180 to 180 degrees. This is a value constraint rather than just a dimension, and may require its own domain type or validation.
 
-## Đơn vị thời gian và ngày lịch
+## Time Units and Calendar Dates
 
-Thời gian có nhiều biểu diễn khác nhau:
+Time has several distinct representations:
 
-- Duration: khoảng thời gian như 30 giây hoặc 2 giờ.
-- Instant: một thời điểm tuyệt đối trên dòng thời gian.
-- LocalDateTime: ngày giờ địa phương chưa gắn múi giờ.
-- Period: khoảng theo lịch như 1 tháng hoặc 1 năm.
-- Date: ngày lịch, không nhất thiết có thời điểm trong ngày.
+- Duration: a time interval such as 30 seconds or 2 hours.
+- Instant: an absolute point on the timeline.
+- LocalDateTime: local date and time without a timezone attached.
+- Period: a calendar interval such as 1 month or 1 year.
+- Date: a calendar date, without necessarily having a time of day.
 
-Không nên xem mọi giá trị thời gian là một quantity có đơn vị giây. Một tháng lịch không có số giây cố định; ngày lịch có thể dài khác nhau khi thay đổi giờ mùa hè tại một số vùng; timestamp cần quy tắc múi giờ.
+Not every time value should be treated as a quantity with unit seconds. A calendar month has no fixed number of seconds; calendar days can vary in length across daylight saving time transitions in some regions; timestamps require timezone rules.
 
-Ví dụ:
+Example:
 
     timeout = 30 s
     start = 2026-11-15T09:00:00Z
     finish = start + timeout
 
-Duration có thể cộng vào Instant để tạo Instant mới. Trừ hai Instant tạo Duration. Nhưng cộng hai Instant không có ý nghĩa thông thường. Period một tháng cộng vào ngày lịch cần quy tắc lịch cụ thể.
+A Duration can be added to an Instant to create a new Instant. Subtracting two Instants yields a Duration. However, adding two Instants has no normal meaning. Adding a one-month Period to a calendar date requires specific calendar rules.
 
-Một DSL cho lịch hoặc lập lịch cần phân biệt kiểu và phép toán, đồng thời chỉ rõ timezone, calendar và chính sách khi ngày giờ địa phương không tồn tại hoặc bị lặp do thay đổi múi giờ.
+A DSL for calendars or scheduling must distinguish types and operations while specifying timezones, calendars, and policies when local date-times do not exist or occur twice due to timezone shifts.
 
-## Tiền tệ: đơn vị có quy tắc nghiệp vụ riêng
+## Currency: Units with Dedicated Business Rules
 
-Tiền tệ thường được biểu diễn như quantity có đơn vị, nhưng không nên đồng nhất hoàn toàn với đơn vị vật lý. VND, USD và EUR là các đơn vị tiền tệ có tỷ giá thay đổi theo thời điểm và nguồn dữ liệu.
+Currency is often represented as a quantity with a unit, yet should not be equated completely with physical units. VND, USD, and EUR are currency units whose exchange rates change by time and data source.
 
-Ví dụ:
+Example:
 
     price = 100 USD
     tax = 10 USD
     total = price + tax
 
-Cộng hai khoản tiền cùng loại tiền thường hợp lệ. Cộng USD với VND cần chuyển đổi theo tỷ giá và thời điểm cụ thể:
+Adding two monetary amounts of the same currency is usually valid. Adding USD and VND requires converting according to a specific exchange rate and timestamp:
 
     totalVnd = convert(100 USD, VND, rateAt(transactionTime))
 
-Không nên tự động chuyển đổi tiền tệ chỉ dựa trên một hệ số cố định. Cần có thông tin tỷ giá, nguồn, thời điểm hiệu lực, chiều quy đổi, phí và quy tắc làm tròn.
+Currency should not be automatically converted based solely on a fixed factor. Exchange rate information, source, effective time, conversion direction, fees, and rounding rules are required.
 
-Một số quy tắc cần xác định:
+Rules that must be defined:
 
-- Mỗi currency có số chữ số thập phân và quy tắc làm tròn riêng.
-- Một số đơn vị tiền tệ không dùng hai chữ số thập phân.
-- Số tiền có thể dùng Decimal hoặc số nguyên theo đơn vị nhỏ nhất.
-- Phép cộng và trừ cần cùng currency hoặc một bước chuyển đổi rõ ràng.
-- Phép nhân tiền với tỷ lệ cần quy tắc làm tròn.
-- Phép chia tiền có thể tạo phần lẻ cần phân bổ.
+- Each currency has its own number of decimal digits and rounding rules.
+- Some currency units do not use two decimal places.
+- Monetary amounts can use Decimal or integers in the smallest currency unit.
+- Addition and subtraction require the same currency or an explicit conversion step.
+- Multiplying money by a rate requires rounding rules.
+- Dividing money can leave remainders requiring allocation.
 
-Có thể mô hình hóa Money<Currency> hoặc Money với currency runtime. Kiểu tham số hóa theo currency hỗ trợ kiểm tra tĩnh khi đơn vị tiền tệ đã biết; kiểu runtime linh hoạt hơn khi xử lý nhiều currency trong cùng một tập dữ liệu.
+This can be modeled as `Money<Currency>` or Money with runtime currency. Parameterizing by currency supports static checking when currencies are known; runtime currency is more flexible when processing multiple currencies in the same dataset.
 
-## Đơn vị do người dùng định nghĩa
+## User-Defined Units
 
-Một số miền cần đơn vị riêng, chẳng hạn điểm tín dụng, đơn vị sản phẩm, pallet, thùng, lượt xử lý, token hoặc đơn vị công suất. Không phải tất cả đều là đơn vị vật lý, nhưng chúng vẫn có thể được quản lý như kiểu quantity để tránh nhầm lẫn.
+Some domains need custom units, such as credit points, product units, pallets, boxes, processing runs, tokens, or capacity units. Not all are physical units, yet they can still be managed as quantity types to avoid confusion.
 
-DSL có thể cho phép khai báo đơn vị:
+A DSL might allow declaring units:
 
     unit pallet = 48 item
     unit box = 12 item
     unit case = 24 item
 
-Nếu cho phép khai báo như vậy, hệ thống cần xác định:
+If such declarations are allowed, the system must determine:
 
-- Đơn vị mới có cùng thứ nguyên với đơn vị nền nào?
-- Hệ số chuyển đổi có cố định không?
-- Có cho phép đơn vị không có quan hệ chuyển đổi không?
-- Đơn vị có phạm vi module hay toàn chương trình?
-- Tên và alias có duy nhất không?
-- Có thể kết hợp đơn vị mới thành đơn vị ghép không?
-- Đơn vị đã dùng trong dữ liệu lưu trữ có thể bị đổi định nghĩa không?
+- Which base unit the new unit shares a dimension with?
+- Is the conversion factor fixed?
+- Are units without conversion relationships permitted?
+- Is unit scope module-level or program-wide?
+- Are names and aliases unique?
+- Can new units combine into compound units?
+- Can definitions of units already used in persisted data be changed?
 
-Đơn vị do người dùng định nghĩa có thể làm DSL linh hoạt hơn, nhưng thay đổi hệ số chuyển đổi có thể ảnh hưởng dữ liệu cũ. Nên quản lý phiên bản định nghĩa đơn vị và không âm thầm thay đổi ý nghĩa của quantity đã lưu.
+User-defined units make a DSL more flexible, but changing conversion factors can affect historical data. Version unit definitions and never silently alter the meaning of stored quantities.
 
-## Lưu trữ và trao đổi dữ liệu có đơn vị
+## Storing and Exchanging Unit Data
 
-Khi quantity được lưu hoặc trao đổi giữa các hệ thống, cần bảo toàn cả giá trị và ý nghĩa đơn vị.
+When quantities are persisted or exchanged between systems, both the value and unit meaning must be preserved.
 
-Một biểu diễn JSON đơn giản:
+A simple JSON representation:
 
     {
       "value": 12.5,
       "unit": "km"
     }
 
-Một dạng khác có thể lưu đơn vị chuẩn và thứ nguyên:
+Another form may store the canonical unit and dimension:
 
     {
       "value": 12500,
@@ -615,24 +615,24 @@ Một dạng khác có thể lưu đơn vị chuẩn và thứ nguyên:
       "dimension": "Length"
     }
 
-Không nên chỉ lưu số 12.5 rồi dựa vào tên trường distance để suy ra đơn vị. Tên trường có thể không đủ rõ hoặc dữ liệu có thể được tạo bởi nhiều hệ thống với quy ước khác nhau.
+Do not store only the number `12.5` and rely on the field name `distance` to infer the unit. Field names may be unclear or data may be produced by multiple systems with differing conventions.
 
-Khi trao đổi dữ liệu, cần quy định:
+When exchanging data, specify:
 
-- Đơn vị có bắt buộc phải có không?
-- Tên đơn vị theo chuẩn nào?
-- Có cho phép alias không?
-- Giá trị được lưu theo đơn vị gốc hay đơn vị chuẩn?
-- Số chữ số có nghĩa và quy tắc làm tròn là gì?
-- Thứ nguyên được khai báo hay suy ra từ schema?
-- Hệ thống nhận xử lý đơn vị không nhận diện thế nào?
-- Phiên bản catalog đơn vị nào được áp dụng?
+- Is the unit mandatory?
+- Which standard do unit names follow?
+- Are aliases permitted?
+- Are values stored in original units or canonical units?
+- What are significant digits and rounding rules?
+- Is dimension declared or inferred from schema?
+- How does the receiving system handle unrecognized units?
+- Which unit catalog version applies?
 
-Với dữ liệu lớn, schema có thể xác định đơn vị ở cấp trường thay vì lặp lại ở từng bản ghi. Tuy nhiên, nếu cùng một trường có thể chứa nhiều đơn vị, mỗi giá trị cần mang metadata riêng.
+For large datasets, a schema can specify the unit at the field level rather than repeating it on every record. However, if the same field can hold multiple units, each value must carry its own metadata.
 
-## Đơn vị đo trong mô hình dữ liệu và API
+## Units of Measure in Data Models and APIs
 
-Đơn vị cần được thể hiện nhất quán qua các lớp:
+Units must be represented consistently across layers:
 
     DSL source
        |
@@ -648,46 +648,46 @@ Với dữ liệu lớn, schema có thể xác định đơn vị ở cấp trư
        v
     Storage / API / UI
 
-Nếu frontend hiểu 10 km nhưng backend nhận số 10 và coi là mét, chương trình có thể sai mà không có lỗi cú pháp. Vì vậy, đơn vị phải được bảo toàn khi chuyển AST sang IR, từ IR sang đối tượng miền, khi serialize và khi gọi API.
+If the frontend understands `10 km` while the backend receives the number `10` and treats it as meters, the program can fail silently with no syntax error. Therefore, units must be preserved when lowering AST to IR, from IR to domain objects, during serialization, and in API calls.
 
-Một API tốt nên thể hiện đơn vị trong tên kiểu hoặc hợp đồng dữ liệu, thay vì dựa vào quy ước không được ghi lại. Ví dụ, một phương thức nhận Length rõ ràng hơn phương thức nhận double nếu giá trị cần có đơn vị.
+A good API should express units in type names or data contracts rather than relying on undocumented conventions. For example, a method accepting `Length` is clearer than one accepting `double` when a value requires a unit.
 
-Ở ranh giới với hệ thống ngoài, adapter có thể chuyển đổi về đơn vị chuẩn mà hợp đồng API yêu cầu. Việc chuyển đổi nên được thực hiện tại một nơi xác định, có kiểm tra và có kiểm thử, thay vì rải rác trong nhiều hàm nghiệp vụ.
+At boundaries with external systems, an adapter can convert to the canonical unit required by the API contract. Conversion should happen in one well-defined, validated, and tested place rather than scattered across business functions.
 
-## Hiển thị và định dạng quantity
+## Formatting and Displaying Quantities
 
-Đơn vị nội bộ dùng cho tính toán có thể khác đơn vị hiển thị. Một hệ thống lưu khoảng cách bằng mét có thể hiển thị kilomet khi giá trị lớn, hoặc hiển thị centimet khi giá trị nhỏ.
+Internal units used for computation may differ from display units. A system storing distances in meters might display kilometers when values are large, or centimeters when values are small.
 
-Ví dụ:
+Examples:
 
-- 1500 m có thể hiển thị là 1.5 km.
-- 0.002 m có thể hiển thị là 2 mm.
-- 3600 s có thể hiển thị là 1 h.
+- `1500 m` can display as `1.5 km`.
+- `0.002 m` can display as `2 mm`.
+- `3600 s` can display as `1 h`.
 
-Tự động chọn đơn vị hiển thị có thể tiện lợi nhưng cần quy tắc ổn định để người dùng so sánh dữ liệu. Với báo cáo, hợp đồng hoặc hệ thống kiểm soát, có thể cần đơn vị hiển thị cố định.
+Automatically choosing display units can be convenient, but needs stable rules so users can compare data. For reports, contracts, or control systems, fixed display units may be required.
 
-Định dạng cũng cần xác định:
+Formatting must also specify:
 
-- Số chữ số thập phân.
-- Làm tròn half-up, half-even hoặc quy tắc khác.
-- Dấu thập phân và dấu phân nhóm theo locale.
-- Khoảng trắng giữa giá trị và ký hiệu đơn vị.
-- Dạng số ít/số nhiều nếu hiển thị tên đầy đủ.
-- Cách biểu diễn giá trị rất lớn hoặc rất nhỏ.
-- Cách hiển thị giá trị không xác định hoặc thiếu dữ liệu.
+- Number of decimal digits.
+- Rounding mode: half-up, half-even, or another rule.
+- Decimal separator and grouping separator by locale.
+- Whitespace between value and unit symbol.
+- Singular/plural forms if full names are displayed.
+- How very large or very small values are represented.
+- How unknown or missing values are displayed.
 
-Locale có thể ảnh hưởng cách hiển thị số, nhưng không nên làm thay đổi ý nghĩa của dữ liệu đã lưu. Ví dụ, dấu phẩy có thể là dấu thập phân ở một locale và dấu phân nhóm ở locale khác. DSL nên chọn cú pháp số ổn định, còn UI có thể định dạng theo locale.
+Locale can affect how numbers are displayed, but must not alter the meaning of stored data. For example, a comma can be a decimal separator in one locale and a thousands separator in another. A DSL should pick a stable numeric syntax, while the UI can format per locale.
 
-## Độ chính xác, làm tròn và sai số đo
+## Precision, Rounding, and Measurement Error
 
-Một quantity có thể có độ chính xác số học và độ không đảm bảo đo. Hai khái niệm này khác nhau:
+A quantity can have arithmetic precision and measurement uncertainty. These two concepts differ:
 
-- **Độ chính xác số học** liên quan đến cách lưu và tính toán số, ví dụ Decimal scale hoặc floating-point precision.
-- **Độ không đảm bảo đo** mô tả khoảng biến thiên hoặc sai số của phép đo thực tế.
+- **Arithmetic precision** relates to how numbers are stored and computed, such as Decimal scale or floating-point precision.
+- **Measurement uncertainty** describes the range of variation or error of an actual physical measurement.
 
-Ví dụ, cảm biến báo 20.1 °C không có nghĩa nhiệt độ thật chính xác tuyệt đối đến 0.1 độ. Thiết bị có thể có sai số ±0.5 °C. DSL khoa học hoặc kỹ thuật có thể cần mô hình uncertainty riêng.
+For example, a sensor reporting `20.1 °C` does not mean the true temperature is exact to 0.1 degrees. The device may have an error of `±0.5 °C`. Scientific or engineering DSLs may need a dedicated uncertainty model.
 
-Một quantity mở rộng có thể chứa:
+An extended quantity might contain:
 
     Measurement
       value: Decimal
@@ -695,65 +695,65 @@ Một quantity mở rộng có thể chứa:
       uncertainty: 0.5
       confidence: ...
 
-Không phải DSL nào cũng cần lưu uncertainty. Với nghiệp vụ vận chuyển, độ chính xác có thể được quy định theo cân nặng và cách làm tròn; với mô phỏng hoặc khoa học, sai số đo có thể là phần quan trọng của mô hình.
+Not every DSL needs to store uncertainty. For shipping business logic, precision can be specified by weight increments and rounding rules; for simulation or science, measurement error can be an important part of the model.
 
-Cần xác định khi chuyển đổi đơn vị thì uncertainty được chuyển đổi ra sao. Với chuyển đổi tuyến tính theo hệ số, độ không đảm bảo tuyệt đối cũng nhân với trị tuyệt đối của hệ số. Với chuyển đổi affine, phần offset ảnh hưởng giá trị điểm nhưng không ảnh hưởng độ lớn của khoảng sai số theo cùng cách.
+It must be defined how uncertainty transforms when converting units. For linear factor conversions, absolute uncertainty is multiplied by the absolute value of the factor. For affine conversions, the offset affects point values without affecting interval error bounds in the same way.
 
-## Đơn vị đo và dữ liệu thiếu hoặc không hợp lệ
+## Units of Measure and Missing or Invalid Data
 
-Giá trị quantity có thể bị thiếu, không xác định hoặc không hợp lệ. Hệ kiểu nên phân biệt các trường hợp:
+A quantity value can be missing, unknown, or invalid. The type system should distinguish these cases:
 
-- Không có giá trị (None/Null).
-- Có giá trị nhưng thiếu đơn vị.
-- Đơn vị không được nhận diện.
-- Đơn vị không tương thích với kiểu mong đợi.
-- Giá trị nằm ngoài miền hợp lệ.
-- Giá trị số không hữu hạn hoặc tràn phạm vi.
-- Đơn vị hợp lệ nhưng không có chuyển đổi sang đơn vị đích.
+- No value (None/Null).
+- Value present but missing unit.
+- Unrecognized unit.
+- Unit incompatible with expected type.
+- Value outside valid domain range.
+- Non-finite numeric value or range overflow.
+- Valid unit but no conversion to target unit.
 
-Ví dụ, một cảm biến trả về 12 nhưng không kèm đơn vị. Nếu hệ thống mong đợi độ C, không nên tự đoán đó là 12 °C trừ khi hợp đồng dữ liệu quy định rõ. Một giá trị 12 m có đơn vị hợp lệ nhưng có thể vẫn vượt giới hạn chiều dài tối đa của miền.
+For example, a sensor returns `12` without a unit. If the system expects degrees Celsius, it should not guess `12 °C` unless the data contract explicitly defines that. A value `12 m` has a valid unit yet may still exceed the domain's maximum length limit.
 
-Diagnostics nên chỉ ra lỗi xảy ra ở lớp nào: phân tích literal, resolve đơn vị, kiểm tra thứ nguyên, kiểm tra miền hay chuyển đổi runtime.
+Diagnostics should indicate which layer failed: literal parsing, unit resolution, dimensional checking, domain validation, or runtime conversion.
 
-## An toàn và giới hạn khi nạp đơn vị từ nguồn ngoài
+## Safety and Limits When Loading Units from External Sources
 
-Nếu DSL cho phép plugin hoặc người dùng khai báo đơn vị, catalog đơn vị trở thành dữ liệu cần kiểm soát. Một định nghĩa sai có thể làm mọi phép tính downstream sai theo.
+If a DSL lets plugins or users declare units, the unit catalog becomes data that must be controlled. One erroneous definition can corrupt all downstream calculations.
 
-Các điểm cần cân nhắc:
+Considerations:
 
-- Không cho alias ghi đè đơn vị chuẩn nếu không có cơ chế quản lý rõ.
-- Phát hiện chu trình trong định nghĩa đơn vị.
-- Kiểm tra hệ số chuyển đổi hữu hạn và khác 0 khi yêu cầu.
-- Giới hạn độ dài biểu thức đơn vị và số mũ.
-- Xác thực đơn vị từ nguồn ngoài trước khi đưa vào type environment.
-- Gắn phiên bản catalog với chương trình hoặc dữ liệu đã biên dịch.
-- Không thực thi mã tùy ý chỉ để tính hệ số chuyển đổi.
-- Kiểm tra quyền khi người dùng được phép thay đổi định nghĩa đơn vị.
+- Do not let aliases override standard units without an explicit governance mechanism.
+- Detect cycles in unit definitions.
+- Verify conversion factors are finite and non-zero where required.
+- Limit unit expression length and exponent sizes.
+- Validate external units before inserting them into the type environment.
+- Pin the catalog version to compiled programs or persisted data.
+- Never execute arbitrary code merely to compute a conversion factor.
+- Check permissions when users are allowed to modify unit definitions.
 
-Một catalog chuẩn và bất biến giúp kết quả có thể tái lập. Nếu đơn vị tùy chỉnh thay đổi theo tenant hoặc môi trường, cần đưa ngữ cảnh đó vào quá trình type checking và runtime.
+A standardized, immutable catalog enables reproducible results. If custom units vary by tenant or environment, include that context in type checking and runtime.
 
-## Kiểm thử hệ kiểu có đơn vị
+## Testing a Unit-Aware Type System
 
-Một hệ kiểu có đơn vị cần kiểm thử cả phép toán hợp lệ, lỗi thứ nguyên, chuyển đổi và các trường hợp đặc biệt.
+A unit-aware type system needs testing for valid operations, dimensional errors, conversions, and special cases.
 
-Các nhóm trường hợp có thể bao gồm:
+Test groups can include:
 
-- Cộng hai quantity cùng thứ nguyên nhưng khác đơn vị.
-- Từ chối cộng quantity khác thứ nguyên.
-- So sánh sau khi chuyển đổi đơn vị.
-- Nhân và chia để tạo thứ nguyên dẫn xuất.
-- Lũy thừa và căn theo quy tắc đã hỗ trợ.
-- Chuyển đổi Celsius/Fahrenheit/Kelvin.
-- Phân biệt điểm nhiệt độ với khoảng nhiệt độ.
-- Xử lý góc degree và radian.
-- Chuyển đổi currency theo tỷ giá và thời điểm.
-- Làm tròn và overflow.
-- Đơn vị không tồn tại, alias trùng hoặc catalog sai.
-- Literal thiếu đơn vị ở vị trí yêu cầu quantity.
-- Dữ liệu runtime có đơn vị không tương thích.
-- Tuần tự hóa và đọc lại quantity giữ nguyên ý nghĩa.
+- Adding two quantities of the same dimension but different units.
+- Rejecting addition of quantities of different dimensions.
+- Comparing after unit conversion.
+- Multiplying and dividing to produce derived dimensions.
+- Powers and roots under supported rules.
+- Celsius/Fahrenheit/Kelvin conversions.
+- Distinguishing temperature points from temperature intervals.
+- Handling degrees and radians.
+- Currency conversions by exchange rate and timestamp.
+- Rounding and overflow.
+- Nonexistent units, duplicate aliases, or malformed catalogs.
+- Literals missing units where a quantity is expected.
+- Runtime data with incompatible units.
+- Serializing and deserializing quantities while preserving meaning.
 
-Ví dụ:
+Examples:
 
     2 m + 30 cm        -> accepted, Length
     2 m + 3 s          -> rejected, incompatible dimensions
@@ -762,64 +762,64 @@ Ví dụ:
     20 degC + 10 degC  -> rejected or domain-defined
     100 USD + 50 VND   -> rejected without exchange conversion
 
-Kết quả cuối cùng phụ thuộc chính sách của DSL. Đặc biệt, các phép toán với nhiệt độ và tiền tệ cần ngữ nghĩa riêng, không nên suy ra chỉ từ quy tắc thứ nguyên cơ bản.
+Final outcomes depend on DSL policy. In particular, operations with temperature and currency need dedicated semantics and should not be inferred solely from basic dimensional rules.
 
-## Những lỗi thiết kế thường gặp
+## Common Design Mistakes
 
-### Lưu số mà không lưu đơn vị
+### Storing numbers without storing units
 
-Nếu chỉ lưu 1000 mà không biết đó là mét, gram hay millisecond, dữ liệu không đủ thông tin để sử dụng an toàn. Đơn vị nên được lưu trong kiểu, schema hoặc metadata có hợp đồng rõ.
+Storing only `1000` without knowing whether it is meters, grams, or milliseconds leaves insufficient information for safe use. Units should be stored in types, schemas, or metadata with clear contracts.
 
-### Dùng một kiểu số cho mọi đại lượng
+### Using one numeric type for all quantities
 
-Dùng Decimal cho cả tiền, khoảng cách, nhiệt độ và thời gian khiến compiler không thể phát hiện nhầm lẫn. Quantity type hoặc domain type giúp phân biệt các đại lượng.
+Using Decimal for money, distance, temperature, and time prevents the compiler from detecting mix-ups. Quantity types or domain types keep quantities distinct.
 
-### Chỉ so khớp tên đơn vị
+### Matching only unit names
 
-Hai đơn vị khác tên nhưng cùng thứ nguyên có thể chuyển đổi; hai kiểu cùng là số nhưng khác thứ nguyên không thể cộng. Cần mô hình hóa dimension và conversion, không chỉ so sánh chuỗi đơn vị.
+Two differently named units with the same dimension can convert; two types that are both numbers with different dimensions cannot be added. Model dimensions and conversions, not just unit string equality.
 
-### Chuyển đổi ngầm không kiểm soát
+### Uncontrolled implicit conversions
 
-Tự động chuyển đổi ở mọi vị trí có thể che giấu mất độ chính xác hoặc thay đổi đơn vị kết quả. Cần quy định nơi cho phép implicit conversion và nơi cần conversion tường minh.
+Automatically converting everywhere can hide precision loss or change result units. Specify where implicit conversion is permitted and where explicit conversion is required.
 
-### Xem nhiệt độ như quantity tuyến tính
+### Treating temperature like a linear quantity
 
-Celsius và Fahrenheit có offset. Cần phân biệt điểm nhiệt độ và khoảng nhiệt độ để tránh các phép cộng/trừ sai nghĩa.
+Celsius and Fahrenheit have offsets. Distinguish temperature points from temperature intervals to avoid meaningless addition and subtraction.
 
-### Coi mọi giá trị vô thứ nguyên là tương đương
+### Treating all dimensionless values as equivalent
 
-Percentage, Ratio, Angle và Count có thể cùng không có thứ nguyên vật lý nhưng khác ý nghĩa miền. Có thể cần kiểu riêng để tránh thay thế tùy tiện.
+Percentage, Ratio, Angle, and Count may all lack physical dimensions yet differ in domain meaning. Separate types may be needed to prevent arbitrary substitution.
 
-### Dùng floating-point cho mọi trường hợp
+### Using floating-point for every case
 
-Sai số nhị phân có thể làm phép so sánh hoặc tính tiền không chính xác. Cần chọn representation theo yêu cầu và có chính sách rounding.
+Binary rounding error can make comparisons or monetary calculations inaccurate. Choose representations per requirements and establish a rounding policy.
 
-### Không bảo toàn đơn vị qua API
+### Failing to preserve units across APIs
 
-Một lớp frontend hiểu quantity nhưng backend chỉ nhận số có thể làm mất ý nghĩa. Cần giữ đơn vị qua model, serialization, API và storage hoặc chuẩn hóa tại ranh giới được xác định rõ.
+A frontend understanding quantities while the backend receives bare numbers can lose meaning. Preserve units across models, serialization, APIs, and storage, or normalize at clearly defined boundaries.
 
-## Quy trình đưa đơn vị đo vào DSL
+## Process for Introducing Units of Measure into a DSL
 
-Khi thiết kế hệ kiểu có đơn vị, có thể tiến hành theo các bước:
+When designing a unit-aware type system, proceed step by step:
 
-1. **Khảo sát đại lượng trong miền:** liệt kê các quantity thực tế, đơn vị đang dùng, độ chính xác và quy tắc nghiệp vụ.
-2. **Phân loại thứ nguyên:** xác định đại lượng cơ sở, dẫn xuất và vô thứ nguyên; phân biệt các kiểu miền có ý nghĩa riêng.
-3. **Chọn catalog đơn vị:** xác định đơn vị chuẩn, alias, tiền tố và nguồn định nghĩa.
-4. **Thiết kế cú pháp literal:** quy định cách viết số, ký hiệu đơn vị, đơn vị ghép và chuyển đổi tường minh.
-5. **Thiết kế quantity type:** chọn kiểu theo đơn vị, theo thứ nguyên hoặc kiểu runtime; xác định cách suy luận kiểu.
-6. **Định nghĩa phép toán:** nêu rõ cộng, trừ, nhân, chia, so sánh, lũy thừa và hàm toán học được phép.
-7. **Xác định chuyển đổi:** phân biệt chuyển đổi tuyến tính, affine, conversion cần tỷ giá hoặc lịch.
-8. **Chọn representation số:** integer, decimal, rational hay floating-point; quy định precision và rounding.
-9. **Tích hợp dữ liệu:** bảo toàn đơn vị trong AST/IR, domain model, API và storage.
-10. **Xây diagnostics và kiểm thử:** báo lỗi thứ nguyên rõ ràng, kiểm tra chuyển đổi và các trường hợp biên.
-11. **Quản lý phiên bản:** kiểm soát thay đổi catalog, alias, hệ số và ngữ nghĩa đơn vị để dữ liệu cũ không bị diễn giải lại ngoài ý muốn.
+1. **Survey domain quantities:** list actual quantities, units in use, precision, and business rules.
+2. **Classify dimensions:** identify base, derived, and dimensionless quantities; distinguish domain types with separate meanings.
+3. **Select a unit catalog:** define canonical units, aliases, prefixes, and definition sources.
+4. **Design literal syntax:** specify how numbers, unit symbols, compound units, and explicit conversions are written.
+5. **Design quantity types:** choose unit-based, dimension-based, or runtime types; define type inference.
+6. **Define operations:** state allowed addition, subtraction, multiplication, division, comparison, powers, and math functions.
+7. **Specify conversions:** distinguish linear conversions, affine conversions, and conversions needing exchange rates or calendars.
+8. **Choose numeric representation:** integer, decimal, rational, or floating-point; specify precision and rounding.
+9. **Integrate data layers:** preserve units in AST/IR, domain models, APIs, and storage.
+10. **Build diagnostics and tests:** report dimensional errors clearly and test conversions and edge cases.
+11. **Manage versioning:** control changes to catalogs, aliases, factors, and unit semantics so historical data is not reinterpreted unexpectedly.
 
-Không nhất thiết triển khai toàn bộ tính năng ngay từ đầu. Một DSL nhỏ có thể bắt đầu với vài thứ nguyên phổ biến và chuyển đổi tĩnh. Khi miền mở rộng, hệ thống có thể bổ sung đơn vị ghép, affine units, custom units và uncertainty theo nhu cầu đã xác định.
+It is unnecessary to implement every feature from the start. A small DSL can begin with a few common dimensions and static conversions. As the domain grows, the system can add compound units, affine units, custom units, and uncertainty according to identified needs.
 
-## Kết luận
+## Conclusion
 
-Đơn vị đo là một phần quan trọng của hệ kiểu trong DSL khi ngôn ngữ xử lý đại lượng vật lý, thời gian, tiền tệ hoặc các quantity chuyên miền. Việc gắn đơn vị với kiểu giúp phân biệt các đại lượng, kiểm tra phép toán theo thứ nguyên, hỗ trợ chuyển đổi và ngăn nhiều lỗi mà kiểu số thông thường không phát hiện được.
+Units of measure are an important part of a DSL type system when the language handles physical quantities, time, currency, or domain-specific quantities. Attaching units to types distinguishes quantities, validates operations dimensionally, supports conversions, and prevents many errors that ordinary numeric types cannot catch.
 
-Một thiết kế vững chắc cần phân biệt giá trị, đơn vị và thứ nguyên; xác định catalog và đơn vị chuẩn; quy định cú pháp literal; hỗ trợ phép toán và chuyển đổi phù hợp; xử lý các trường hợp đặc biệt như nhiệt độ, thời gian và tiền tệ; đồng thời bảo toàn thông tin qua frontend, runtime, API và lưu trữ.
+A solid design distinguishes values, units, and dimensions; defines catalogs and canonical units; specifies literal syntax; supports appropriate operations and conversions; handles special cases like temperature, time, and currency; and preserves information across frontend, runtime, APIs, and storage.
 
-Mức độ phức tạp nên tương xứng với miền. Dù DSL chỉ hỗ trợ một vài đơn vị cố định hay một hệ đơn vị mở rộng, các quy tắc phải rõ ràng và nhất quán để mỗi quantity luôn giữ đúng ý nghĩa từ lúc được viết đến khi được sử dụng.
+Complexity should match the domain. Whether a DSL supports just a few fixed units or an extensible unit system, rules must be clear and consistent so every quantity retains its exact meaning from the moment it is written until it is used.

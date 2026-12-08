@@ -1,33 +1,33 @@
-# INCR, DECR, INCRBY và DECRBY trong Redis
+# INCR, DECR, INCRBY, and DECRBY in Redis
 
-## 1. Vì sao bộ đếm Redis cần được hiểu đúng?
+## 1. Why Must Redis Counters Be Understood Properly?
 
-Redis lưu dữ liệu theo khóa–giá trị và cung cấp các cấu trúc như String, Hash, Set, Sorted Set và Streams. Một String có thể lưu văn bản, dữ liệu nhị phân hoặc **biểu diễn thập phân của một số nguyên**. Bốn lệnh `INCR`, `DECR`, `INCRBY` và `DECRBY` cho phép thay đổi trực tiếp số nguyên tại một key mà không phải tự thực hiện hai bước `GET` rồi `SET`.
+Redis stores data as key–value pairs and provides data structures such as String, Hash, Set, Sorted Set, and Streams. A String can store text, binary data, or **the decimal representation of an integer**. The four commands `INCR`, `DECR`, `INCRBY`, and `DECRBY` modify an integer stored at a key directly without performing a manual two-step `GET` followed by `SET`.
 
-Chúng thường xuất hiện trong ứng dụng Java với những nhu cầu:
+They commonly appear in Java applications for requirements such as:
 
-- Đếm lượt xem, số lần thực hiện thao tác hoặc số request theo cửa sổ thời gian.
-- Tăng/giảm số lượng trong một hệ thống có nhiều instance cùng ghi.
-- Ghi nhận lượt thử đăng nhập để phục vụ cơ chế hạn chế yêu cầu.
-- Tạo số thứ tự tăng dần ở phạm vi một Redis primary, khi có thể chấp nhận các giới hạn về tính bền vững và xử lý lại.
-- Làm thành phần của rate limiter, thống kê gần thời gian thực hoặc bộ đếm có TTL.
+- Counting views, action counts, or requests within a time window.
+- Incrementing or decrementing quantities in a system with multiple concurrent writer instances.
+- Tracking login attempts for request-throttling mechanisms.
+- Generating monotonically increasing sequence numbers scoped to a single Redis primary, when persistence and replay limits are acceptable.
+- Serving as building blocks for rate limiters, near-real-time statistics, or TTL-bound counters.
 
-Một lệnh tăng/giảm là **nguyên tử trên Redis server sở hữu key**, nhưng cả quy trình như “tăng rồi đặt thời hạn”, “trừ nếu không âm”, “kiểm tra giới hạn và cho phép request” không mặc nhiên nguyên tử nếu triển khai thành nhiều lệnh độc lập. Đây là ranh giới quan trọng giữa việc nắm cú pháp và thiết kế hệ thống đúng.
+An increment/decrement command is **atomic on the Redis server owning the key**, yet a multi-step workflow such as "increment then set expiration," "subtract only if non-negative," or "check limit and allow request" is not automatically atomic if implemented as separate independent commands. This is the crucial boundary between knowing command syntax and designing correct systems.
 
-Sau bài học, người học có thể sử dụng bốn lệnh, dự đoán trạng thái khi key thiếu hoặc dữ liệu không hợp lệ, xử lý kết quả qua Lettuce/Jedis, thiết kế bộ đếm có TTL và nhận diện những trường hợp phải bổ sung transaction hoặc script.
+After this lesson, learners will be able to use all four commands, predict behavior when keys are missing or invalid, handle results via Lettuce/Jedis, design TTL-bound counters, and identify when transactions or scripts are required.
 
-## 2. Bốn lệnh làm gì?
+## 2. What Do the Four Commands Do?
 
-| Lệnh | Cú pháp | Phép biến đổi trên giá trị hiện tại `x` | Ví dụ nếu `x = 10` |
+| Command | Syntax | Transformation on Current Value `x` | Example If `x = 10` |
 |---|---|---|---|
 | `INCR` | `INCR key` | `x + 1` | `11` |
 | `DECR` | `DECR key` | `x - 1` | `9` |
 | `INCRBY` | `INCRBY key increment` | `x + increment` | `INCRBY key 5` → `15` |
 | `DECRBY` | `DECRBY key decrement` | `x - decrement` | `DECRBY key 5` → `5` |
 
-Cả bốn lệnh thuộc nhóm **String commands** và có độ phức tạp thời gian được tài liệu Redis mô tả là **O(1)** đối với một lệnh. Giá trị trả về của mỗi lệnh là **số nguyên sau khi thay đổi**, không phải giá trị trước đó, và không chỉ là phản hồi `OK`.
+All four commands belong to the **String commands** group and have a time complexity documented by Redis as **O(1)** per command. Each command returns the **resulting integer after modification**, not the prior value, and not merely an `OK` status.
 
-Ví dụ thực hành độc lập trên `redis-cli`:
+Standalone practice example in `redis-cli`:
 
 ```redis
 SET lesson:counter:demo 10
@@ -38,24 +38,24 @@ DECRBY lesson:counter:demo 3
 GET lesson:counter:demo
 ```
 
-Diễn tiến chính xác:
+Exact progression:
 
-| Lần | Lệnh | Giá trị sau lệnh | Giá trị phản hồi |
+| Step | Command | Value After Command | Return Value |
 |---|---|---|---|
 | 1 | `SET ... 10` | 10 | `OK` |
-| 2 | `INCR` | 11 | số nguyên `11` |
-| 3 | `INCRBY ... 5` | 16 | số nguyên `16` |
-| 4 | `DECR` | 15 | số nguyên `15` |
-| 5 | `DECRBY ... 3` | 12 | số nguyên `12` |
+| 2 | `INCR` | 11 | integer `11` |
+| 3 | `INCRBY ... 5` | 16 | integer `16` |
+| 4 | `DECR` | 15 | integer `15` |
+| 5 | `DECRBY ... 3` | 12 | integer `12` |
 | 6 | `GET` | 12 | **String** `"12"` |
 
-Lưu ý cách biểu diễn phản hồi: `INCR` trả kiểu số nguyên qua giao thức RESP, còn `GET` đọc một Redis String và trả nội dung chuỗi số. Nhiều Java client chuyển kết quả `INCR` thành `Long` và kết quả `GET` thành `String` khi sử dụng String codec.
+Note the reply representation: `INCR` returns a RESP integer, whereas `GET` reads a Redis String and returns the numeric string content. Most Java clients decode `INCR` replies as `Long` and `GET` replies as `String` when using a String codec.
 
-### 2.1. INCR và DECR là hai trường hợp đặc biệt của phép cộng/trừ
+### 2.1. INCR and DECR Are Special Cases of Addition/Subtraction
 
-Nếu chỉ thay đổi một đơn vị, `INCR key` dễ đọc hơn `INCRBY key 1`; tương tự `DECR key` tương đương `DECRBY key 1` theo kết quả số học.
+When changing by a single unit, `INCR key` is clearer to read than `INCRBY key 1`; likewise `DECR key` is arithmetically equivalent to `DECRBY key 1`.
 
-Redis cũng chấp nhận đối số âm trong `INCRBY` và `DECRBY` nếu đối số là số nguyên hợp lệ. Ví dụ `INCRBY k -3` giảm ba đơn vị, còn `DECRBY k -3` tăng ba đơn vị. Tuy nhiên, trong mã nghiệp vụ nên ưu tiên dấu và tên lệnh dễ hiểu. Đặc biệt, tham số âm làm cách đọc `DECRBY` trở nên dễ nhầm khi review code.
+Redis also accepts negative arguments in `INCRBY` and `DECRBY` as long as the argument is a valid integer. For instance, `INCRBY k -3` decreases by three, while `DECRBY k -3` increases by three. In business code, however, prefer signs and command names that read intuitively. In particular, passing a negative argument to `DECRBY` makes code reviews error-prone.
 
 ```redis
 SET lesson:counter:negative 10
@@ -64,11 +64,11 @@ DECRBY lesson:counter:negative -2
 GET lesson:counter:negative
 ```
 
-Sau hai phép biến đổi, giá trị cuối là `9`: từ `10` xuống `7` rồi lên `9`. Đối số âm **không** tự báo lỗi; vì vậy ứng dụng cần kiểm tra input trước khi chọn lệnh nếu nghiệp vụ chỉ cho phép tăng hoặc giảm bằng một lượng dương.
+After both transformations, the final value is `9`: from `10` down to `7`, then up to `9`. Negative arguments do **not** automatically raise an error; applications must validate inputs before picking commands if business rules permit only positive deltas.
 
-## 3. Điều gì xảy ra nếu key chưa tồn tại?
+## 3. What Happens If the Key Does Not Exist?
 
-Đối với cả bốn lệnh, Redis coi giá trị của key String **đang vắng mặt** là `0` trước khi thực hiện phép toán. Lệnh sẽ tạo key mới nếu phép toán thành công.
+For all four commands, Redis treats a **missing** String key as having value `0` before performing the arithmetic. The command creates the new key if the operation succeeds.
 
 ```redis
 DEL lesson:counter:missing-a lesson:counter:missing-b
@@ -78,44 +78,44 @@ GET lesson:counter:missing-a
 GET lesson:counter:missing-b
 ```
 
-Kết quả:
+Result:
 
-- `INCR ...:missing-a` tạo String chứa `"1"`, trả số nguyên `1`.
-- `DECR ...:missing-b` tạo String chứa `"-1"`, trả số nguyên `-1`.
-- Với `INCRBY missing-key 7`, giá trị mới sẽ là `7`; với `DECRBY missing-key 7`, giá trị mới sẽ là `-7`.
-- Key vừa tạo **không có TTL mặc định**. Nếu cần tự hết hạn, phải có bước cấu hình thời hạn thích hợp.
+- `INCR ...:missing-a` creates a String holding `"1"` and returns the integer `1`.
+- `DECR ...:missing-b` creates a String holding `"-1"` and returns the integer `-1`.
+- With `INCRBY missing-key 7`, the new value is `7`; with `DECRBY missing-key 7`, the new value is `-7`.
+- A newly created key **has no default TTL**. If automatic expiration is required, an explicit expiration mechanism must be configured.
 
-Khi ứng dụng có thể xóa key hoặc TTL hết hạn, bộ đếm sẽ **khởi động lại từ 0 ở lần cập nhật tiếp theo**. Điều này hợp lý với một số cache hoặc thống kê theo cửa sổ nhưng có thể gây mất ngữ nghĩa với số thứ tự, giới hạn tổng hoặc dữ liệu tài chính nếu Redis là nguồn lưu trữ duy nhất.
+When a key can be deleted or expire via TTL, the counter **restarts from 0 on the next update**. This makes sense for certain caches or windowed statistics, but can break semantics for sequence numbers, cumulative caps, or financial figures if Redis is the sole store.
 
-**Phân biệt:** chuỗi rỗng `""` **không được** coi như `0` trong lệnh tăng/giảm. Chỉ key không tồn tại mới được xử lý như giá trị 0 ban đầu. Ví dụ `SET k ""` rồi `INCR k` sẽ bị từ chối vì nội dung hiện có không phải số nguyên hợp lệ.
+**Distinction:** an empty string `""` is **not** treated as `0` by increment/decrement commands. Only a nonexistent key is initialized to 0. For example, `SET k ""` followed by `INCR k` is rejected because the existing content is not a valid integer.
 
-## 4. Điều kiện về kiểu dữ liệu, số nguyên và lỗi
+## 4. Data Type Constraints, Integer Bounds, and Errors
 
-Redis lưu bộ đếm dưới dạng String có nội dung là **số nguyên thập phân biểu diễn được bằng số nguyên có dấu 64-bit**. Khoảng giá trị hợp lệ là:
+Redis stores counters as Strings containing **decimal integers representable as 64-bit signed integers**. The valid range is:
 
 \[
 -2^{63} = -9\,223\,372\,036\,854\,775\,808
-\qquad\text{đến}\qquad
+\qquad\text{to}\qquad
 2^{63}-1 = 9\,223\,372\,036\,854\,775\,807
 \]
 
-Kết quả phép tính không được vượt khoảng này. Dữ liệu không phải số nguyên hợp lệ, khóa chứa kiểu Redis khác String hoặc phép tính tràn đều khiến lệnh thất bại; ứng dụng phải xem đây là lỗi và xử lý riêng.
+The operation result must not exceed this range. Non-integer content, a key holding a non-String Redis type, or arithmetic overflow causes the command to fail; the application must treat this as an error and handle it explicitly.
 
-### 4.1. Các tình huống hợp lệ và không hợp lệ
+### 4.1. Valid and Invalid Cases
 
-| Trạng thái ban đầu của key | Lệnh | Kết quả | Vì sao |
+| Initial Key State | Command | Result | Reason |
 |---|---|---|---|
-| Key không tồn tại | `INCR key` | `1` | Redis lấy mốc 0 rồi tăng |
-| String `"41"` | `INCR key` | `42` | Chuỗi là biểu diễn số nguyên |
-| String `"-2"` | `DECRBY key 3` | `-5` | Redis hỗ trợ số âm |
-| String `"0"` | `DECR key` | `-1` | Không có giới hạn dưới bằng 0 theo mặc định |
-| String `"hello"` | `INCR key` | Lỗi giá trị không phải số nguyên | Không tự chuyển text tùy ý |
-| String `""` | `INCR key` | Lỗi giá trị không phải số nguyên | Empty String khác key vắng mặt |
-| String `"1.5"` | `INCR key` | Lỗi giá trị không phải số nguyên | Đây không phải số nguyên |
-| List hoặc Hash | `INCR key` | `WRONGTYPE` | Bộ đếm thuộc kiểu Redis String |
-| String `"9223372036854775807"` | `INCR key` | Lỗi tràn số nguyên | Vượt giá trị lớn nhất |
+| Key does not exist | `INCR key` | `1` | Redis starts from 0 and increments |
+| String `"41"` | `INCR key` | `42` | String is a valid integer representation |
+| String `"-2"` | `DECRBY key 3` | `-5` | Redis supports negative integers |
+| String `"0"` | `DECR key` | `-1` | No default lower bound of 0 |
+| String `"hello"` | `INCR key` | Non-integer value error | Arbitrary text is not coerced |
+| String `""` | `INCR key` | Non-integer value error | Empty String differs from missing key |
+| String `"1.5"` | `INCR key` | Non-integer value error | Not an integer |
+| List or Hash | `INCR key` | `WRONGTYPE` | Counters must be Redis Strings |
+| String `"9223372036854775807"` | `INCR key` | Integer overflow error | Exceeds maximum 64-bit signed value |
 
-Để thực hành lỗi số nguyên, dùng key chuyên biệt trong lab:
+To practice integer errors, use dedicated lab keys:
 
 ```bash
 redis-cli SET lesson:counter:invalid abc
@@ -127,25 +127,25 @@ redis-cli INCR lesson:counter:overflow
 redis-cli GET lesson:counter:overflow
 ```
 
-Khi `INCR` thất bại, giá trị cũ vẫn được giữ: `abc` ở ví dụ thứ nhất và `9223372036854775807` ở ví dụ thứ hai. Bốn lệnh không tự làm tròn, không bão hòa ở giá trị lớn nhất và không tự chuyển sang kiểu số có độ chính xác tùy ý.
+When `INCR` fails, the previous value stays intact: `abc` in the first example and `9223372036854775807` in the second. None of the four commands round, saturate at the maximum value, or promote to arbitrary-precision integers.
 
-### 4.2. Không dùng INCRBY cho số thập phân
+### 4.2. Do Not Use INCRBY for Decimals
 
-`INCRBY key 1.5` không có nghĩa “cộng 1,5”; đối số phải là số nguyên hợp lệ. Redis có lệnh khác là `INCRBYFLOAT` để cộng một số dạng thập phân, nhưng xử lý giá trị thực có giới hạn của biểu diễn số và không nên dùng làm cơ sở số học tiền tệ nếu đòi hỏi độ chính xác thập phân tuyệt đối.
+`INCRBY key 1.5` does not mean "add 1.5"; the argument must be a valid integer. Redis provides a separate command, `INCRBYFLOAT`, to add a floating-point value, though floating-point representation has precision limits and should not be used for monetary math requiring exact decimal precision.
 
-Một cách thiết kế đơn giản cho tiền khi phạm vi phù hợp là lưu **đơn vị nhỏ nhất dạng số nguyên**, ví dụ số xu/cents, rồi dùng `INCRBY`/`DECRBY`. Dù vậy, tính đúng về kế toán còn đòi hỏi xác thực nghiệp vụ, idempotency, nguồn dữ liệu đáng tin cậy, lịch sử giao dịch và khả năng xử lý sự cố. Chỉ một lệnh nguyên tử không biến Redis thành hệ thống sổ cái hoàn chỉnh.
+A simple design for currency when range permits is storing **the smallest integer unit**, such as cents, and using `INCRBY`/`DECRBY`. Even then, accounting correctness requires business validation, idempotency, an authoritative source of truth, transaction history, and failure recovery. A single atomic command does not turn Redis into a full financial ledger.
 
-### 4.3. Đừng phụ thuộc vào chuyển đổi số của ngôn ngữ client
+### 4.3. Do Not Rely on Client Language Number Conversions
 
-Nếu JSON API nhận trường `amount` dưới dạng `"5"` hoặc `5`, Java phải chuẩn hóa và kiểm tra dấu/giới hạn **trước** khi gọi Redis. Các thư viện có thể serialize dữ liệu thành text khác nhau; ví dụ chuỗi chứa khoảng trắng hoặc ký pháp số thực không được mặc định là biểu diễn số nguyên mà Redis chấp nhận.
+If a JSON API receives an `amount` field as `"5"` or `5`, Java must normalize and validate signs and bounds **before** calling Redis. Serialization libraries can format values differently; for instance, strings with whitespace or scientific/decimal notation are not accepted as integer representations by Redis.
 
-Đối với bộ đếm cần độ lớn đến 64-bit, tránh tính toán qua `double` hoặc JavaScript Number để không mất chính xác ở giá trị lớn. Trong Java, dùng `long`/`Long` và kiểm tra tràn khi tự thực hiện phép tính ở phía ứng dụng, hoặc để Redis áp dụng kiểm tra tràn cho một lệnh nguyên tử.
+For counters needing full 64-bit magnitude, avoid routing arithmetic through `double` or JavaScript `Number` so large values do not lose precision. In Java, use `long`/`Long` and check for overflow when performing application-side math, or let Redis enforce overflow checks atomically in a single command.
 
-## 5. Vì sao INCR là nguyên tử?
+## 5. Why Is INCR Atomic?
 
-Nhiều thread hoặc nhiều instance Java có thể đồng thời gửi `INCR` đến một Redis primary. Trong mô hình thực thi Redis thông thường, các lệnh trên keyspace được thực thi lần lượt: Redis lấy giá trị hiện tại, cộng một và lưu lại **bên trong cùng một lệnh** trước khi lệnh khác can thiệp.
+Multiple threads or Java application instances can send `INCR` concurrently to one Redis primary. Under Redis's standard command execution model, keyspace commands execute sequentially: Redis reads the current value, adds one, and stores the result **inside the same command** before any other command can intervene.
 
-Giả sử bộ đếm bắt đầu từ 100 và có hai client:
+Suppose a counter starts at 100 with two clients:
 
 ```text
 Client A                  Redis primary                  Client B
@@ -153,18 +153,18 @@ Client A                  Redis primary                  Client B
    |----- INCR visits -------->|                            |
    |                           |<-------- INCR visits ------|
    |                           |                            |
-   |                 Thứ tự khả dĩ: A trước B                |
+   |                 Possible order: A before B             |
    |<--------- 101 -----------|                            |
    |                           |------------ 102 ---------->|
    |                           |                            |
-   |                 visits cuối cùng = 102                  |
+   |                 final visits = 102                     |
 ```
 
-Nếu B được xử lý trước A thì giá trị mà B nhận là 101 và A nhận 102. **Thứ tự giữa các kết nối không được định trước**, nhưng mỗi lần tăng hoàn tất là một thay đổi nguyên tử khi server không gặp lỗi.
+If B is processed before A, B receives 101 and A receives 102. **The relative ordering between connections is not predetermined**, yet each completed increment is an atomic state change as long as the server encounters no failure.
 
-### 5.1. GET rồi SET có thể làm mất cập nhật
+### 5.1. GET Followed by SET Can Lose Updates
 
-Giả sử hai Java service thực hiện:
+Suppose two Java services execute:
 
 ```java
 String raw = redis.get("visits");
@@ -172,32 +172,32 @@ long next = Long.parseLong(raw) + 1;
 redis.set("visits", Long.toString(next));
 ```
 
-Lịch thực thi sau hoàn toàn hợp lệ:
+The following interleaving is completely valid:
 
-| Thời điểm | Service A | Service B | Giá trị Redis |
+| Time | Service A | Service B | Redis Value |
 |---|---|---|---|
 | 1 | `GET` → `100` | | 100 |
 | 2 | | `GET` → `100` | 100 |
 | 3 | `SET 101` | | 101 |
 | 4 | | `SET 101` | 101 |
 
-Hai lượt tăng chỉ tạo ra giá trị 101: xảy ra **lost update**. Cách đúng khi chỉ cần tăng là gọi `INCR visits` đúng một lần cho mỗi sự kiện cần tính.
+Two increments produce 101: a **lost update** occurred. When the goal is simply incrementing, call `INCR visits` once per countable event.
 
-### 5.2. Một lệnh nguyên tử không đồng nghĩa toàn quy trình nguyên tử
+### 5.2. One Atomic Command Does Not Make an Entire Workflow Atomic
 
-Các trường hợp sau vẫn cần thiết kế thêm:
+These scenarios still require extra design:
 
-- **Tăng rồi đặt TTL:** `INCR` và `EXPIRE` là hai lệnh riêng, client có thể lỗi giữa chừng.
-- **Trừ khi không âm:** `DECRBY` tự cho phép giá trị âm, nên `GET` → kiểm tra → `DECRBY` có race condition.
-- **Chống đếm trùng:** client timeout sau khi Redis thực thi thành công rồi retry có thể làm tăng hai lần.
-- **Phối hợp nhiều key:** hai lệnh `INCR` trên hai key là hai thay đổi riêng, không tự là một transaction.
-- **Tính bền vững:** lệnh đã trả về thành công không đương nhiên đã được fsync xuống đĩa hoặc đến replica.
+- **Increment then set TTL:** `INCR` and `EXPIRE` are two separate commands; the client may fail in between.
+- **Subtract only if non-negative:** `DECRBY` permits negative values, so `GET` → check → `DECRBY` has a race condition.
+- **Preventing double-counting:** client timeout after Redis succeeds followed by a retry can increment twice.
+- **Coordinating multiple keys:** two `INCR` calls on two keys are two separate mutations, not an automatic transaction.
+- **Durability:** a command returning success has not necessarily been fsynced to disk or replicated yet.
 
-Với nhóm lệnh trên cùng Redis instance, có thể cân nhắc `MULTI/EXEC` hoặc Lua script/Redis Function, tùy cần logic điều kiện gì. Trên Redis Cluster, các thao tác nhiều key còn bị giới hạn bởi **hash slot**; không có transaction nguyên tử tùy ý trên nhiều primary.
+For command groups on the same Redis instance, consider `MULTI/EXEC` or a Lua script / Redis Function depending on conditional needs. On Redis Cluster, multi-key operations are further constrained by **hash slots**; there are no arbitrary atomic transactions across multiple primaries.
 
-## 6. TTL và vòng đời bộ đếm
+## 6. TTL and Counter Lifecycle
 
-**INCR, DECR, INCRBY và DECRBY không tự xóa TTL hiện có của key.** Nếu key String đang có thời hạn hết hạn, cập nhật giá trị bằng các lệnh tăng/giảm giữ nguyên thời hạn đó. Ngược lại, key mới được các lệnh này tạo ra **không tự có TTL**.
+**`INCR`, `DECR`, `INCRBY`, and `DECRBY` do not clear a key's existing TTL.** If a String key already has an expiration, updating its value with increment/decrement commands preserves that expiration. Conversely, a new key created by these commands **has no TTL by default**.
 
 ```redis
 SET lesson:counter:ttl 10
@@ -207,28 +207,28 @@ INCR lesson:counter:ttl
 TTL lesson:counter:ttl
 ```
 
-Tùy thời điểm chạy, TTL sau `INCR` giảm theo thời gian nhưng **không bị đặt lại về 120 giây** và không đổi thành `-1`. Ví dụ, nếu đọc ngay sau `EXPIRE`, TTL thường gần 120 giây; sau lệnh `INCR` nó vẫn còn hạn tương tự.
+Depending on execution timing, TTL after `INCR` continues counting down over time, **is not reset to 120 seconds**, and does not become `-1`. For instance, checked right after `EXPIRE`, TTL is close to 120 seconds; after `INCR`, it retains a similar remaining lifetime.
 
-So sánh với `SET`:
+Compare with `SET`:
 
 ```redis
 SET lesson:counter:ttl 50
 TTL lesson:counter:ttl
 ```
 
-Theo mặc định, `SET` thay thế nội dung String và **xóa thời hạn hết hạn hiện có**; lúc này `TTL` trả `-1`. Nếu phiên bản Redis hỗ trợ, có thể dùng tùy chọn `KEEPTTL` của `SET` khi muốn giữ thời hạn, nhưng với thao tác cộng/trừ số nguyên vẫn nên dùng trực tiếp lệnh bộ đếm.
+By default, `SET` replaces the String content and **removes the existing expiration**; `TTL` then returns `-1`. On supported Redis versions, `SET`'s `KEEPTTL` option preserves expiration, though for integer additions/subtractions you should still use counter commands directly.
 
-| Trạng thái `TTL key` | Diễn giải |
+| `TTL key` Status | Interpretation |
 |---|---|
-| `-2` | Key không tồn tại tại thời điểm kiểm tra |
-| `-1` | Key tồn tại nhưng không có thời hạn hết hạn |
-| Số nguyên không âm | Key đang có TTL, đơn vị giây; `0` có thể chỉ còn dưới một giây |
+| `-2` | Key does not exist at inspection time |
+| `-1` | Key exists with no expiration |
+| Non-negative integer | Key has a TTL in seconds; `0` may mean under one second left |
 
-**Hết TTL không phải lỗi của INCR:** khi key bị hết hạn trước lệnh tiếp theo, Redis có thể coi nó là key vắng mặt và khởi tạo lại bộ đếm. Nếu dữ liệu cần giữ lâu dài, không đặt TTL tùy tiện.
+**TTL expiration is not an `INCR` error:** once a key expires before the next command, Redis treats it as absent and re-initializes the counter. If data must persist long-term, do not assign TTLs carelessly.
 
-### 6.1. Vì sao INCR rồi EXPIRE có khoảng trống lỗi?
+### 6.1. Why Does `INCR` Followed by `EXPIRE` Have a Failure Gap?
 
-Ví dụ một rate limiter sơ khai:
+Consider a naive rate limiter:
 
 ```text
 n = INCR rate:user:42
@@ -236,15 +236,15 @@ if n == 1:
     EXPIRE rate:user:42 60
 ```
 
-Giả sử client gửi `INCR` thành công nhưng bị ngắt kết nối **trước `EXPIRE`**, key có thể tồn tại mãi mà không có TTL. Cửa sổ giới hạn truy cập sẽ không tự được dọn dẹp. Ngay cả khi Redis thực thi từng lệnh nguyên tử, **chuỗi hai lệnh không có bảo đảm tất cả cùng thực hiện**.
+If the client executes `INCR` successfully and disconnects **before `EXPIRE`**, the key can live forever without a TTL, and the rate-limit window will never clean up automatically. Even though Redis executes each command atomically, **a two-command sequence provides no all-or-nothing guarantee**.
 
-Giải pháp là gom logic tăng và kiểm tra/đặt TTL vào một Lua script ngắn hoặc Redis Function trên cùng instance. Phần ứng dụng ở mục 9 minh họa một thiết kế cụ thể.
+The solution is combining the increment and conditional TTL check/set inside a short Lua script or Redis Function on the same instance. Section 9 illustrates a concrete design.
 
-## 7. Bộ đếm có giá trị âm và bất biến nghiệp vụ
+## 7. Negative Counter Values and Business Invariants
 
-Redis không áp đặt quy tắc “counter luôn ≥ 0”. `DECR 0` trả `-1`, `DECRBY 3 5` trả `-2` nếu giá trị trước đó là 3. Điều này hữu ích trong vài phép cân đối, nhưng không phù hợp nếu dùng trực tiếp làm số lượng tồn kho phải không âm.
+Redis does not enforce "counter ≥ 0." `DECR 0` returns `-1`, and `DECRBY 3 5` returns `-2` if the prior value was 3. This can be convenient for balance adjustments, but unsuitable when directly representing inventory that must never go negative.
 
-**Cách dễ sai:**
+**Error-prone approach:**
 
 ```java
 long stock = Long.parseLong(redis.get("stock:sku-42"));
@@ -253,9 +253,9 @@ if (stock >= 2) {
 }
 ```
 
-Hai request cùng đọc stock = 2 sẽ đều vượt điều kiện; kết quả có thể là -2. Để giữ bất biến “chỉ trừ nếu đủ hàng”, phải đưa **kiểm tra và cập nhật** thành một thao tác nguyên tử ở Redis hoặc dùng một cơ chế giao dịch/đồng bộ nghiệp vụ phù hợp.
+Two requests both reading `stock = 2` will both pass the check, driving the result to `-2`. To uphold the invariant "deduct only if sufficient stock exists," combine the **check and update** into a single atomic Redis operation or use an appropriate business-level transactional/locking mechanism.
 
-Ví dụ Lua cho **số lượng tồn kho nhỏ, nằm trong phạm vi số nguyên chính xác của Lua number**, chỉ minh họa kiểm tra–trừ:
+Lua example for **small inventory quantities within Lua's exact integer range**, purely demonstrating check-then-deduct:
 
 ```lua
 local amount = tonumber(ARGV[1])
@@ -271,7 +271,7 @@ end
 return redis.call('DECRBY', KEYS[1], amount)
 ```
 
-Gọi minh họa:
+Illustrative invocation:
 
 ```bash
 redis-cli SET stock:demo:42 3
@@ -279,13 +279,13 @@ redis-cli EVAL "local a=tonumber(ARGV[1]); if not a or a<=0 or a%1~=0 then retur
 redis-cli GET stock:demo:42
 ```
 
-Sau lần trừ hợp lệ, kết quả EVAL là `1` và GET trả `"1"`. Một lần trừ tiếp 2 đơn vị sẽ trả `-1` theo **mã báo không đủ hàng** của ví dụ và không làm thay đổi stock.
+After a valid deduction, `EVAL` returns `1` and `GET` returns `"1"`. Another attempt to deduct 2 returns `-1` per the example's **insufficient-stock code** and leaves stock unchanged.
 
-**Giới hạn thiết kế:** ví dụ dùng `tonumber`, trong khi số Lua có thể không biểu diễn chính xác mọi số nguyên 64-bit. Không dùng script này cho số nguyên rất lớn ngoài phạm vi được kiểm chứng; áp dụng schema/kiểm tra giới hạn số lượng phù hợp, hoặc chọn thiết kế khác. Giá trị `-1` cũng chỉ là **mã lỗi nghiệp vụ của ví dụ**, không phải mã lỗi chuẩn của `DECRBY`. Khi triển khai thực tế, cần bổ sung xác thực input, cơ chế idempotency, kiểm soát thời gian script và phương án giao dịch nguồn dữ liệu.
+**Design limits:** the example uses `tonumber`, whereas Lua numbers may not represent all 64-bit integers exactly. Do not use this script for huge integers outside tested bounds; enforce schema/quantity limits or choose another design. Also, `-1` is merely an **example business status code**, not a native error code of `DECRBY`. In production, add input validation, idempotency, script execution-time control, and authoritative database reconciliation.
 
-## 8. Java: dùng Lettuce để gọi lệnh bộ đếm
+## 8. Java: Calling Counter Commands with Lettuce
 
-Trong ứng dụng Java sử dụng Lettuce với Redis String codec mặc định, giao diện đồng bộ `RedisCommands<String, String>` cung cấp bốn thao tác:
+In Java applications using Lettuce with the default String codec, the synchronous `RedisCommands<String, String>` interface exposes all four operations:
 
 ```java
 Long a = commands.incr("counter");
@@ -294,11 +294,11 @@ Long c = commands.incrby("counter", 10);
 Long d = commands.decrby("counter", 3);
 ```
 
-Mỗi thao tác trả số sau khi cập nhật. Redis Integer reply được ánh xạ thành `Long`; đừng dùng `Integer` khi counter có thể vượt giới hạn 32-bit.
+Each operation returns the post-update number. A Redis Integer reply maps to `Long`; avoid narrowing to `Integer` when counters can exceed 32-bit bounds.
 
-### 8.1. Ví dụ chạy trọn vẹn trên Redis local
+### 8.1. Complete Runnable Example on Local Redis
 
-Ví dụ giả định đã có dependency Lettuce tương thích với môi trường Java và Redis chạy trên `127.0.0.1:6379`:
+This example assumes a compatible Lettuce dependency in the Java project and Redis running on `127.0.0.1:6379`:
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -313,16 +313,16 @@ public class RedisCounterDemo {
             RedisCommands<String, String> redis = conn.sync();
             String key = "lesson:java:counter";
 
-            redis.del(key);                       // Chỉ dọn dữ liệu lab
-            System.out.println(redis.incr(key));  // 1 (key thiếu -> 0 + 1)
+            redis.del(key);                       // Clean up lab key only
+            System.out.println(redis.incr(key));  // 1 (missing key -> 0 + 1)
             System.out.println(redis.incrby(key, 5)); // 6
             System.out.println(redis.decr(key));  // 5
             System.out.println(redis.decrby(key, 2)); // 3
 
             redis.expire(key, 90);
-            redis.incr(key);                       // 4, TTL vẫn tồn tại
+            redis.incr(key);                       // 4, TTL preserved
             System.out.println(redis.get(key));   // "4" (String)
-            System.out.println(redis.ttl(key));   // Số giây còn lại
+            System.out.println(redis.ttl(key));   // Remaining seconds
         } finally {
             client.shutdown();
         }
@@ -330,14 +330,14 @@ public class RedisCounterDemo {
 }
 ```
 
-Với môi trường production, URI cần được cấu hình theo endpoint, ACL, TLS và secret management của hệ thống; không nhúng thông tin xác thực vào source. Đồng thời, timeout, reconnect và xử lý lỗi phải được thiết kế cho từng nghiệp vụ.
+In production, configure the URI using your environment's endpoint, ACL, TLS, and secret management; never hardcode credentials in source code. Likewise, design timeouts, reconnection behavior, and error handling per business flow.
 
-### 8.2. Khi gọi bất đồng bộ
+### 8.2. Calling Asynchronously
 
-Lettuce cũng có các API async, nhưng thao tác gọi API async **không làm thay đổi atomicity của lệnh trên Redis**. Điều cần quản lý là thứ tự xử lý kết quả, số request đồng thời và lỗi:
+Lettuce also offers async APIs, though invoking an async client API **does not change command atomicity on Redis**. What you must manage is result ordering, concurrency volume, and error handling:
 
 ```java
-// Giả định conn là StatefulRedisConnection<String, String>.
+// Assumes conn is a StatefulRedisConnection<String, String>.
 var async = conn.async();
 var incrementFuture = async.incr("lesson:async:counter");
 
@@ -346,48 +346,48 @@ incrementFuture.thenAccept(value ->
 );
 ```
 
-Không bỏ qua future lỗi và cũng không suy diễn thứ tự hoàn thành khi gửi từ nhiều connection khác nhau. Nếu endpoint HTTP chỉ được trả kết quả sau khi Redis xác nhận tăng, phải chờ kết quả lệnh tương ứng theo mô hình async của framework.
+Never ignore failed futures, and do not assume completion order across different connections. If an HTTP endpoint must respond only after Redis confirms the increment, wait on or compose the command future according to your framework's async model.
 
-### 8.3. Hành vi retry có thể làm đếm trùng
+### 8.3. Retries Can Cause Double-Counting
 
-Xét chuỗi sự kiện:
+Consider this event sequence:
 
 ```text
 App -> INCR order:count
-Redis thực thi thành công, giá trị từ 100 -> 101
-Mạng đứt trước khi App nhận được phản hồi 101
-App timeout, không biết lệnh đã chạy hay chưa
-App gửi lại INCR order:count
-Redis tăng tiếp 101 -> 102
+Redis executes successfully, value goes 100 -> 101
+Network drops before App receives reply 101
+App times out, unsure whether command ran
+App resends INCR order:count
+Redis increments again 101 -> 102
 ```
 
-Không có lost update, nhưng một sự kiện nghiệp vụ bị tính **hai lần**. `INCR` không phải thao tác idempotent. Vì thế:
+No lost update occurred, yet one business event was counted **twice**. `INCR` is not idempotent. Consequently:
 
-- Nếu chỉ là metric gần đúng, có thể chấp nhận một phần đếm trùng theo SLA.
-- Nếu bắt buộc đúng một lần theo sự kiện, dùng event ID và cơ chế deduplication phù hợp, giữ dữ liệu nguồn để đối chiếu.
-- Nếu cần tăng nhiều counter theo một giao dịch, thiết kế ranh giới transaction, Redis script/Functions hoặc đưa cập nhật vào hệ thống chính có hỗ trợ tính nhất quán theo yêu cầu.
-- Xem chính sách **replay lệnh** của client/framework khi kết nối bị gián đoạn; “retry tự động mọi lệnh” không an toàn cho mọi write command.
+- For approximate metrics, limited double-counting may be acceptable under SLA.
+- When events must be counted strictly once, use an event ID with an appropriate deduplication mechanism and retain an authoritative source for reconciliation.
+- When incrementing multiple counters as one unit, design transaction boundaries, Redis scripts/Functions, or perform updates in the primary transactional store.
+- Review your client/framework's **command replay** policy on reconnect; blindly auto-retrying every command is unsafe for non-idempotent writes.
 
-Redis replication thường bất đồng bộ. Kết quả đã trả thành công không tự bảo đảm không mất thay đổi khi primary chết trước khi replica/persistence nhận được dữ liệu. Việc chọn AOF/RDB, replication, failover và backup là quyết định vận hành riêng với atomicity của một lệnh.
+Redis replication is usually asynchronous. A successful reply does not guarantee durability if the primary fails before replicas or persistence receive the write. Choosing AOF/RDB, replication, failover, and backups are operational decisions separate from single-command atomicity.
 
-## 9. Ví dụ ứng dụng: bộ đếm rate limit theo cửa sổ cố định
+## 9. Application Example: Fixed-Window Rate-Limit Counter
 
-Một trường hợp thực tế là giới hạn mỗi user tối đa 60 request trong một khoảng 60 giây. Với **fixed window** tính theo phút UTC, ứng dụng có thể đặt key theo mã người dùng và định danh cửa sổ, ví dụ:
+A practical use case is capping each user at 60 requests per 60-second window. With a **fixed window** aligned to UTC minutes, the application can name keys by user ID and window identifier, such as:
 
 ```text
 ratelimit:api:user:42:20261129T0810
 ratelimit:api:user:42:20261129T0811
 ```
 
-Mỗi cửa sổ có một counter riêng, cùng user sang phút tiếp theo sẽ dùng key mới. Nên dùng thời gian được chuẩn hóa (ví dụ UTC từ một nguồn đồng hồ đáng tin cậy), cùng một thuật toán ở mọi instance Java; lệch đồng hồ giữa các node có thể gây quyết định không thống nhất gần biên phút.
+Each window has its own counter, so in the next minute the same user hits a new key. Use a standardized clock (e.g., UTC from synchronized clocks) and identical window calculation across all Java instances; clock skew between nodes can cause inconsistent decisions near minute boundaries.
 
-### 9.1. INCR + EXPIRE trong một Lua script
+### 9.1. INCR + EXPIRE in a Lua Script
 
-Để tránh key mất TTL vì client chết giữa hai lệnh, có thể dùng script:
+To prevent keys without TTL if a client dies between commands, use a script:
 
 ```lua
--- KEYS[1]: key bộ đếm của user trong cửa sổ hiện tại
--- ARGV[1]: số giây giữ key sau khi tạo, ví dụ 120
+-- KEYS[1]: user's counter key for the current window
+-- ARGV[1]: retention seconds after creation, e.g., 120
 local retentionSeconds = tonumber(ARGV[1])
 if not retentionSeconds or retentionSeconds < 1
    or retentionSeconds % 1 ~= 0 then
@@ -401,28 +401,28 @@ end
 return count
 ```
 
-Giải thích:
+Explanation:
 
-1. Script xác thực TTL **trước khi** thay đổi counter.
-2. `INCR` vừa tạo key nếu chưa có, vừa tăng số lượng request.
-3. Nếu key chưa có TTL (`TTL == -1`), script đặt thời hạn; nếu đã có TTL, script **không làm mới thời hạn** mỗi lượt gọi.
-4. Các thao tác trong script đồng bộ chạy liên tiếp mà không bị lệnh client khác chen vào giữa. Nhờ đó, quy trình tăng + đặt TTL cho counter của script là nguyên tử theo lịch xử lý Redis.
-5. Giá trị `count` được trả về để ứng dụng quyết định: nếu `count <= 60` thì cho phép, lớn hơn 60 thì từ chối.
+1. The script validates the TTL argument **before** mutating the counter.
+2. `INCR` both creates the key if missing and increments the request count.
+3. If the key lacks a TTL (`TTL == -1`), the script assigns one; if it already has a TTL, the script **does not refresh the expiration** on every call.
+4. Operations inside the script run sequentially without interleaving from other clients. Thus, incrementing and setting TTL are atomic under Redis execution.
+5. `count` is returned so the app can decide: allow if `count <= 60`, reject if greater than 60.
 
-Redis script không hỗ trợ rollback tự động tất cả thay đổi khi phát sinh lỗi sau một lệnh ghi. Mẫu này giới hạn thao tác, kiểm tra argument trước, và dùng key String chuyên biệt; production cần quy ước namespace và giới hạn đầu vào để tránh lỗi kiểu dữ liệu.
+Redis scripts do not automatically roll back prior writes if a runtime error occurs later in execution. This pattern keeps operations minimal, validates inputs upfront, and uses dedicated String keys; production deployments should enforce namespace conventions and input bounds to prevent type errors.
 
-Ví dụ gọi trong `redis-cli`:
+Example invocation in `redis-cli`:
 
 ```bash
 redis-cli EVAL "local s=tonumber(ARGV[1]); if not s or s<1 or s%1~=0 then return redis.error_reply('invalid retention') end; local c=redis.call('INCR',KEYS[1]); if redis.call('TTL',KEYS[1])==-1 then redis.call('EXPIRE',KEYS[1],s) end; return c" 1 ratelimit:lab:user:42:window:01 120
 redis-cli TTL ratelimit:lab:user:42:window:01
 ```
 
-Script có **một key** nên phù hợp với yêu cầu thực thi trên một shard trong Redis Cluster. Nếu chuyển sang script nhiều key, cần kiểm tra ràng buộc hash slot và key declaration theo Redis Cluster.
+Because the script accesses **one key**, it executes cleanly on a single shard in Redis Cluster. If expanded to multiple keys, verify hash slot constraints and `KEYS` declarations per Redis Cluster rules.
 
-### 9.2. Áp dụng từ Java Lettuce
+### 9.2. Calling from Java Lettuce
 
-Lettuce hỗ trợ `EVAL` và các chế độ kết quả. Ví dụ đoạn gọi dùng kết quả số nguyên:
+Lettuce supports `EVAL` and typed script output modes. Example returning an integer result:
 
 ```java
 import io.lettuce.core.ScriptOutputType;
@@ -442,67 +442,67 @@ static boolean allowRequest(
 }
 ```
 
-Trong đoạn trên, `script` là nội dung Lua ở mục 9.1 và `windowKey` do ứng dụng tạo theo user + cửa sổ thời gian. Ứng dụng chỉ nên phân biệt lỗi Redis với “bị giới hạn”: timeout hoặc lỗi thực thi không tự có nghĩa `count > 60`. Chính sách **fail-open** hay **fail-closed** khi Redis mất kết nối phải được quyết định theo mức độ nhạy cảm của endpoint và SLO.
+Above, `script` holds the Lua code from Section 9.1 and `windowKey` is built from user ID plus time window. The app must distinguish Redis failures from "rate-limited": a timeout or execution error does not mean `count > 60`. Whether to **fail-open** or **fail-closed** when Redis is unreachable depends on endpoint sensitivity and SLOs.
 
-**Giới hạn của fixed window:** một user có thể gửi 60 request ở cuối phút trước và 60 request ngay đầu phút sau, tức 120 request trong thời gian ngắn quanh biên. Nếu cần giới hạn mượt hơn, cân nhắc sliding window hoặc token bucket; khi ấy thiết kế sẽ có thêm dữ liệu, tính toán và chi phí khác.
+**Limitation of fixed windows:** a user can send 60 requests at the end of one minute and 60 at the start of the next, totaling 120 requests in a short burst across the boundary. When smoother enforcement is required, consider a sliding window or token bucket, noting their added state, computation, and cost.
 
-### 9.3. Dùng Redis Cluster và TTL có giới hạn
+### 9.3. Using Redis Cluster and Bounded TTLs
 
-Ở quy mô lớn, key phải được phân bố theo user hoặc tenant hợp lý. Tránh đặt cùng một hash tag `{ratelimit}` cho mọi key, vì điều đó tập trung tất cả counter vào cùng một hash slot. Nếu key có dạng `ratelimit:{user:42}:20261129T0810`, các cửa sổ của cùng một user cùng slot, trong khi người dùng khác có thể thuộc slot khác; cách chọn hash tag cần dựa trên nhóm key nào thật sự phải thao tác nguyên tử với nhau.
+At scale, distribute keys sensibly by user or tenant. Avoid putting one shared hash tag `{ratelimit}` on every key, which concentrates all counters into a single hash slot. A key like `ratelimit:{user:42}:20261129T0810` co-locates a single user's windows in one slot while spreading different users across slots; base hash tag selection on which keys genuinely need atomic multi-key operations.
 
-TTL lưu counter theo cửa sổ cần **đủ dài để không xóa key khi cửa sổ vẫn đang được sử dụng**. Ví dụ retention 120 giây cho cửa sổ 60 giây trong hệ có đồng hồ đồng bộ là một lựa chọn minh họa; hệ thống có độ trễ lớn, clock skew hoặc xử lý offline cần đánh giá lại. Nếu key bị xóa sớm và còn request trong cùng cửa sổ, counter có thể bị khởi tạo lại và nới giới hạn ngoài ý muốn.
+Window-counter TTLs must be **long enough not to expire while the window is still active**. For instance, 120 seconds retention for a 60-second window with synchronized clocks is an illustrative choice; systems with high latency, clock skew, or delayed processing must re-evaluate. If a key expires prematurely while requests for that window still arrive, the counter resets and unintentionally relaxes the limit.
 
-## 10. INCRBY trong thống kê và xử lý sự kiện
+## 10. INCRBY in Metrics and Event Processing
 
-`INCRBY` thích hợp khi một sự kiện đại diện cho nhiều đơn vị, chẳng hạn batch có 25 thông báo đã gửi:
+`INCRBY` fits cases where one event represents multiple units, such as a batch of 25 sent notifications:
 
 ```redis
 INCRBY metric:notification:sent:2026-11-29 25
 DECRBY queue:pending:2026-11-29 25
 ```
 
-Hai lệnh này là **hai thay đổi độc lập**. Không được suy ra bộ đếm pending và sent luôn cộng lại thành một tổng bất biến, vì client khác có thể đọc giữa hai lệnh, hoặc một trong hai lệnh thất bại.
+These two commands are **two independent mutations**. You cannot assume `pending` and `sent` always sum to a constant invariant, because another client could read between the two commands, or one command could fail.
 
-Nếu logic nghiệp vụ cần cộng nhiều key như một đơn vị, `MULTI/EXEC` có thể bảo đảm các lệnh trong nhóm được thực thi liền nhau trên một Redis instance, nhưng **không rollback các lệnh thành công khi một lệnh bên trong EXEC phát sinh lỗi runtime**. Hơn nữa, với Redis Cluster, multi-key transaction thường yêu cầu các key cùng hash slot. Những bảo đảm này cần được thiết kế cụ thể.
+If business logic requires updating multiple keys together, `MULTI/EXEC` guarantees queued commands execute contiguously on one Redis instance, yet **does not roll back prior successful commands if an inner command fails at runtime**. Moreover, in Redis Cluster, multi-key transactions generally require all keys to reside in the same hash slot. Design those guarantees explicitly.
 
-### 10.1. Chọn String counter hay Hash counter?
+### 10.1. String Counters vs. Hash Counters
 
-| Phương án | Ví dụ | Điểm mạnh | Cân nhắc |
+| Option | Example | Strengths | Trade-offs |
 |---|---|---|---|
-| **Một key String cho mỗi bộ đếm** | `metric:views:home` | `INCR` đơn giản, đặt TTL theo key, dễ định tuyến Cluster | Nhiều key nhỏ có overhead; hot counter vẫn tập trung trên primary |
-| **Một Hash chứa nhiều field counter** | `HINCRBY metrics:views home 1` | Gom các counter liên quan, truy vấn theo Hash | TTL thông thường áp dụng theo key; một Hash lớn/hot gây tải tập trung |
-| **Sharded counters** | `metric:views:home:00` … `:15` | Có thể phân phối ghi cho nhiều slot/primary | Cần đọc/tổng hợp nhiều key, không có snapshot tổng nguyên tử xuyên primary |
+| **One String key per counter** | `metric:views:home` | Simple `INCR`, per-key TTL, easy Cluster routing | Many small keys add overhead; a hot counter still hits one primary |
+| **One Hash holding multiple counter fields** | `HINCRBY metrics:views home 1` | Groups related counters, Hash-level queries | Standard TTL applies per key; a huge/hot Hash concentrates load |
+| **Sharded counters** | `metric:views:home:00` … `:15` | Spreads writes across slots/primaries | Requires reading/aggregating multiple keys; no atomic cross-primary sum snapshot |
 
-`HINCRBY` là lệnh tăng giá trị số nguyên trong một field của Hash; nó **không** tương đương với gọi `INCR` trực tiếp trên một key Hash. Chọn mô hình theo số lượng counter, pattern truy cập, TTL, tính nguyên tử cần giữ và nguy cơ big key/hot key.
+`HINCRBY` increments an integer field inside a Hash; it is **not** equivalent to calling `INCR` directly on a Hash key. Choose based on counter count, access patterns, TTL needs, required atomicity, and big-key/hot-key risks.
 
-### 10.2. Vấn đề hot key
+### 10.2. Hot-Key Challenges
 
-`INCR` rất nhanh nhưng một key được cập nhật liên tục vẫn phải do **một primary** sở hữu và thực thi lệnh. Nếu QPS cập nhật cao đến mức một shard là nút nghẽn, có thể:
+`INCR` is very fast, yet a continuously updated key is still owned and executed by **one primary**. If write QPS saturates a single shard, options include:
 
-- Gom nhiều sự kiện thành batch và `INCRBY` nếu độ trễ thống kê, độ chính xác khi retry và khả năng mất batch phù hợp.
-- Phân chia counter theo bucket rồi tổng hợp ở tầng đọc; mỗi bucket cần TTL và chiến lược idempotency.
-- Chuyển tính toán thống kê dài hạn sang hệ xử lý sự kiện chuyên dụng, để Redis giữ kết quả nóng/được dẫn xuất.
+- Batching multiple events in the app and calling `INCRBY` when reporting delay, retry accuracy, and batch-loss tolerance allow.
+- Striping the counter into buckets and summing on read; each bucket needs TTL and idempotency handling.
+- Moving long-term metric aggregation to a dedicated stream/event processor while keeping hot derived results in Redis.
 
-Không nên phân tán counter nếu yêu cầu là **một giá trị tức thời duy nhất** phục vụ bất biến mạnh, trừ khi chấp nhận và xử lý được nhất quán của quá trình tổng hợp.
+Avoid sharding a counter if the requirement demands **a single instantaneous authoritative value** for strict invariants, unless aggregation consistency can be handled properly.
 
-## 11. Khi nào không nên dùng bộ đếm Redis làm nguồn dữ liệu duy nhất?
+## 11. When Should a Redis Counter Not Be the Sole Source of Truth?
 
-Một số yêu cầu có bề ngoài là “tăng giảm một con số” nhưng cần nhiều bảo đảm hơn:
+Some requirements look like "increment/decrement a number" on the surface but require stronger guarantees:
 
-| Yêu cầu | Điều INCR/DECR cung cấp | Điều phải thiết kế thêm |
+| Requirement | What INCR/DECR Provides | What Must Be Added |
 |---|---|---|
-| Lượt xem tương đối chính xác | Cộng/trừ nguyên tử trên một key | Retry có thể đếm trùng; TTL, phân vùng, bảo trì |
-| Rate limit đơn giản | Counter theo key | Cửa sổ, thời hạn, atomic increment+expiry, xử lý mất Redis |
-| Stock không được âm | Lệnh trừ nguyên tử | Kiểm tra đủ hàng nguyên tử, nguồn dữ liệu, idempotency |
-| Số dư tiền | Một phép cộng/trừ số nguyên | Sổ cái, đối soát, transaction, audit, lưu bền và xử lý khôi phục |
-| ID tăng liên tục | Có thể tăng tuần tự ở một primary | Failover/retry, tính duy nhất lâu dài, không cam kết “không có gap” |
-| Counter trên nhiều shard | Mỗi counter đơn lẻ được xử lý trên primary của nó | Đồng bộ hoặc tổng hợp không nguyên tử, topology, phân phối tải |
+| Approximate view counts | Atomic per-key add/subtract | Retries may double-count; TTL, partitioning, retention |
+| Basic rate limiting | Per-key counter | Windows, expiration, atomic increment+expiry, Redis-down handling |
+| Non-negative stock | Atomic decrement | Atomic stock check-and-deduct, authoritative DB, idempotency |
+| Monetary balances | Integer addition/subtraction | Ledger, reconciliation, transactions, audit, durability, recovery |
+| Monotonic IDs | Sequential increment on one primary | Failover/retry gaps, durable uniqueness, no "gapless" promise |
+| Cross-shard counters | Each individual counter updated on its primary | Non-atomic aggregation/sync, topology, load distribution |
 
-**ID được cấp bằng INCR:** kết quả tăng tuần tự trong quá trình xử lý bình thường trên một primary, nhưng sequence có thể có lỗ hổng khi ứng dụng bỏ ID, timeout hoặc retry. Khi mất dữ liệu sau sự cố failover/persistence, trạng thái counter khôi phục có thể không chứa cập nhật đã được client nhận trước đó. Vì vậy, nếu hệ thống yêu cầu ID duy nhất vĩnh viễn/không thể tái sử dụng, cần kiến trúc có bảo đảm phù hợp thay vì dựa thuần túy vào một counter Redis không có chính sách durability.
+**IDs issued via `INCR`:** numbers increase sequentially during normal operation on one primary, yet gaps occur when apps discard IDs, time out, or retry. After data loss from failover/persistence issues, a recovered counter may revert to earlier numbers already handed to clients. Thus, if a system requires globally permanent, non-reusable IDs, use an architecture with matching durability guarantees rather than relying solely on an unpersisted Redis counter.
 
-## 12. Chẩn đoán bộ đếm khi vận hành
+## 12. Diagnosing Counters in Operations
 
-### 12.1. Lệnh kiểm tra
+### 12.1. Inspection Commands
 
 ```bash
 redis-cli TYPE lesson:counter:demo
@@ -514,28 +514,28 @@ redis-cli INFO stats
 redis-cli SLOWLOG GET 10
 ```
 
-Với bộ đếm String hợp lệ, `TYPE` trả `string`; `GET` trả chuỗi số; `EXISTS` giúp phân biệt key không có; `TTL` trả thông tin hết hạn. Nếu dữ liệu vô tình bị chuyển sang List/Hash, lệnh tăng/giảm sẽ báo `WRONGTYPE`.
+For a valid String counter, `TYPE` returns `string`; `GET` returns a numeric string; `EXISTS` confirms presence; and `TTL` reports expiration status. If the key was accidentally turned into a List or Hash, increment/decrement commands return `WRONGTYPE`.
 
-`INFO commandstats` phản ánh số lượng/tổng thời gian xử lý theo loại lệnh; `SLOWLOG` chỉ ghi những lệnh vượt ngưỡng thời gian thực thi cấu hình và **không bao gồm latency mạng**. Nếu hot counter dùng nhiều lệnh rất nhanh, SLOWLOG có thể không hiển thị key đó. Cần phối hợp metrics CPU, QPS, độ trễ p95/p99, kết nối và thống kê phía Java để tìm nguyên nhân.
+`INFO commandstats` shows counts and total execution time per command type; `SLOWLOG` records only commands exceeding the configured execution threshold and **excludes network latency**. If a hot counter executes many ultra-fast commands, `SLOWLOG` may not flag that key. Combine CPU, QPS, p95/p99 latency, connections, and Java-side metrics to pinpoint root causes.
 
-### 12.2. Bảng xử lý lỗi thường gặp
+### 12.2. Common Troubleshooting Table
 
-| Hiện tượng | Khả năng thường gặp | Cách xử lý |
+| Symptom | Likely Cause | Resolution |
 |---|---|---|
-| `INCR` trả lỗi “not an integer or out of range” | String không phải số nguyên, đối số không hợp lệ hoặc tràn | Kiểm tra `GET`, schema dữ liệu và biên 64-bit; không ép về 0 âm thầm |
-| `WRONGTYPE` | Cùng key bị dùng cho Hash/List/Set | Kiểm tra `TYPE` và quy ước namespace |
-| `DECR` trả số âm | Redis không áp đặt bất biến ≥ 0 | Thiết kế kiểm tra–trừ nguyên tử ở nghiệp vụ |
-| Bộ đếm tự về 1 | Key đã hết TTL, bị xóa hoặc bị eviction | Xác nhận retention, eviction policy và các thao tác ghi |
-| `TTL = -1` sau khi chạy rate limiter | Key được tạo mà không đặt expiry, hoặc bị `SET` ghi đè | Sửa luồng tạo key bằng script và thống nhất write contract |
-| Giá trị tăng hai lần sau timeout | Retry lệnh không idempotent | Theo dõi request ID, thiết kế deduplication/at-least-once semantics |
-| Lượt xem không đúng khi failover | Replica hoặc persistence chưa nhận mọi write | Đánh giá RPO/RTO, chính sách AOF/RDB và replication |
-| Redis primary CPU cao dù giá trị counter nhỏ | Hot key/hot shard, QPS quá lớn | Giảm traffic, batch nếu được, sharded counters có kiểm soát |
+| `INCR` errors with "not an integer or out of range" | Non-integer String, invalid delta, or overflow | Inspect `GET`, schema, and 64-bit bounds; do not silently reset to 0 |
+| `WRONGTYPE` | Same key reused for Hash/List/Set | Check `TYPE` and enforce namespace conventions |
+| `DECR` returns negative numbers | Redis enforces no ≥ 0 invariant | Implement atomic check-and-deduct in business logic |
+| Counter unexpectedly resets to 1 | Key expired, deleted, or evicted | Verify retention, eviction policy, and write paths |
+| `TTL = -1` on a rate-limiter key | Key created without expiry or overwritten by plain `SET` | Fix creation flow with an atomic script and unify write contracts |
+| Value increments twice after timeout | Non-idempotent retry | Track request IDs and design deduplication / at-least-once semantics |
+| View counts diverge across failover | Replica or persistence missed recent writes | Evaluate RPO/RTO, AOF/RDB settings, and replication |
+| High primary CPU despite tiny counter value | Hot key / hot shard, excessive QPS | Shed/batch traffic if allowed, or use controlled sharded counters |
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-### Bài 1 — Dự đoán trạng thái và phản hồi
+### Exercise 1 — Predicting State and Replies
 
-Trong Redis dành cho lab, thực hiện:
+On a lab Redis instance, run:
 
 ```redis
 DEL lesson:practice:counter
@@ -546,71 +546,71 @@ INCR lesson:practice:counter
 GET lesson:practice:counter
 ```
 
-**Đáp án:** `DECR` tạo key với `-1`; `INCRBY 8` cho `7`; `DECRBY 3` cho `4`; `INCR` cho `5`; `GET` trả String `"5"`.
+**Answer:** `DECR` creates the key with `-1`; `INCRBY 8` yields `7`; `DECRBY 3` yields `4`; `INCR` yields `5`; `GET` returns the String `"5"`.
 
-### Bài 2 — TTL và dữ liệu không hợp lệ
+### Exercise 2 — TTL and Invalid Data
 
-1. Tạo key chứa `10`, đặt TTL 30 giây.
-2. Gọi `INCR` hai lần; xác minh `TTL` không trở thành `-1`.
-3. Gọi `SET key 99`; giải thích vì sao TTL bị xóa theo mặc định.
-4. Ghi String `"1.2"` vào key, gọi `INCR` và kiểm tra key có bị sửa hay không.
-5. Thử tăng một counter ở giá trị cực đại 64-bit; giải thích kết quả lỗi.
+1. Create a key holding `10` with a 30-second TTL.
+2. Call `INCR` twice; verify `TTL` did not become `-1`.
+3. Call `SET key 99`; explain why the TTL was cleared by default.
+4. Write the String `"1.2"` to the key, call `INCR`, and check whether the key was modified.
+5. Try incrementing a counter at the 64-bit maximum integer; explain the error.
 
-### Bài 3 — Hai worker Java đồng thời
+### Exercise 3 — Two Concurrent Java Workers
 
-Khởi tạo counter bằng 0; chạy hai nhóm task Java, mỗi nhóm gọi `INCR` 1.000 lần, chờ tất cả kết quả hoàn tất. Nếu cả 2.000 lệnh được server xác nhận thành công, không có thao tác ghi/xóa khác và không xảy ra sự cố mất dữ liệu, giá trị cuối phải là 2.000.
+Initialize a counter to 0; run two Java task groups, each calling `INCR` 1,000 times, and wait for all completions. Provided all 2,000 commands are acknowledged by the server with no competing writes/deletes and no data loss, the final value must equal 2,000.
 
-Thử thay mỗi lần `INCR` bằng `GET` → tính → `SET`. So sánh sự mất cập nhật khi nhiều luồng cùng đọc giá trị cũ. Nếu muốn tái hiện nhất quán, thêm cơ chế đồng bộ thời điểm hai luồng đọc trong lab; không dựa vào xác suất trùng thời điểm tự nhiên.
+Now replace each `INCR` with `GET` → compute → `SET`. Observe lost updates when multiple threads read the same stale value. To reproduce contention reliably in a lab, synchronize when the two threads perform their reads instead of relying on accidental timing overlap.
 
-### Bài 4 — Thiết kế rate limiter
+### Exercise 4 — Designing a Rate Limiter
 
-Thiết kế bộ giới hạn **20 request mỗi phút trên từng user**. Yêu cầu:
+Design a limiter of **20 requests per minute per user**. Requirements:
 
-- Key gồm user ID và định danh phút UTC; các instance cùng tạo key giống nhau.
-- Mỗi request tăng counter, lưu TTL có kiểm soát ngay trong một script nguyên tử.
-- Khi counter vượt 20, API trả kết quả bị giới hạn; timeout Redis phải được xử lý như lỗi riêng.
-- Diễn giải vì sao hai phút kề nhau có thể cho phép 40 request trong thời gian ngắn.
-- Mô tả cách kiểm tra khi user đang sát mức 20 và nhiều request đến đồng thời.
+- Keys include user ID and UTC minute identifier; all instances generate identical keys.
+- Each request increments the counter and sets a controlled TTL inside an atomic script.
+- Above 20, the API returns a rate-limited response; Redis timeouts must be handled as distinct errors.
+- Explain why two adjacent minutes can permit up to 40 requests in a short burst.
+- Describe how to test behavior when a user is near 20 and concurrent requests arrive.
 
-### Bài 5 — Xử lý retry và idempotency
+### Exercise 5 — Handling Retries and Idempotency
 
-Một service xử lý event `order-created` và cập nhật `INCR metric:orders`. Redis thực thi thành công nhưng phản hồi mất do mạng. Khi nhận lại event với cùng `eventId`, hệ thống tăng lần nữa. Hãy thiết kế cơ chế nhận diện event đã xử lý, xác định thời hạn giữ dấu nhận diện, chi phí bộ nhớ và tác động nếu event đến trễ hơn thời gian lưu dấu. Phân biệt việc tăng chính xác tại Redis với việc **xử lý sự kiện đúng một lần** trên toàn luồng.
+A service handles `order-created` events and runs `INCR metric:orders`. Redis executes the increment, but the reply is lost over the network. Upon redelivery of the same `eventId`, the service increments again. Design a mechanism to recognize processed events, determine marker retention duration, evaluate memory cost, and analyze what happens if an event arrives after the marker expires. Distinguish incrementing accurately in Redis from **exactly-once event processing** end-to-end.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Giá trị trả về của `INCR` là số trước hay sau phép tăng? Vì sao `GET` có kiểu phản hồi khác?
-2. `DECR` trên key chưa từng tồn tại trả gì, và Redis lưu gì?
-3. Chuỗi rỗng `""` có được `INCR` xử lý như key không tồn tại không?
-4. Giá trị cực đại và cực tiểu của counter Redis là gì? Điều gì xảy ra khi tràn?
-5. Có thể gọi `INCRBY key -5` không? Nên kiểm soát đối số như thế nào ở phía Java?
-6. Vì sao hai client gọi `INCR` đồng thời không xảy ra lost update, nhưng `GET + SET` có thể?
-7. `INCR` có làm mất TTL đang có không? `SET` thì sao?
-8. Vì sao `INCR` và `EXPIRE` riêng lẻ dễ để lại counter không có TTL?
-9. Một counter bị retry sau timeout có thể tăng hai lần không? Cần bổ sung gì nếu nghiệp vụ không chấp nhận?
-10. Vì sao `DECRBY` không đủ để thực thi quy tắc stock không âm?
-11. Redis Cluster có phân phối một hot counter String duy nhất lên nhiều primary không?
-12. Khi dùng `HINCRBY` thay `INCR`, thiết kế key và TTL thay đổi như thế nào?
+1. Does `INCR` return the value before or after incrementing? Why does `GET` return a different reply type?
+2. What does `DECR` on a nonexistent key return, and what does Redis store?
+3. Does `INCR` treat an empty string `""` the same as a nonexistent key?
+4. What are the minimum and maximum values of a Redis counter? What happens on overflow?
+5. Can you run `INCRBY key -5`? How should Java code validate arguments?
+6. Why do concurrent `INCR` calls avoid lost updates while `GET + SET` can lose them?
+7. Does `INCR` remove an existing TTL? What about `SET`?
+8. Why can separate `INCR` and `EXPIRE` calls leave a counter without a TTL?
+9. Can retrying a counter after a timeout increment it twice? What must be added if business rules forbid that?
+10. Why is `DECRBY` alone insufficient to enforce non-negative stock?
+11. Does Redis Cluster distribute a single hot String counter across multiple primaries?
+12. When switching from `INCR` to `HINCRBY`, how do key layout and TTL behavior change?
 
-## 15. Những nguyên tắc cần nhớ
+## 15. Principles to Remember
 
-| Khi cần | Chọn | Ghi nhớ |
+| When You Need | Choose | Keep in Mind |
 |---|---|---|
-| Cộng 1 | `INCR key` | Tạo key từ 0 nếu chưa có, trả số sau khi tăng |
-| Trừ 1 | `DECR key` | Có thể tạo giá trị âm |
-| Cộng một lượng nguyên | `INCRBY key n` | Đối số phải là số nguyên hợp lệ, kết quả trong miền signed 64-bit |
-| Trừ một lượng nguyên | `DECRBY key n` | Không tự kiểm tra giới hạn dưới nghiệp vụ |
-| Counter có TTL | Lệnh bộ đếm + expiry đặt nguyên tử khi cần | Lệnh tăng/giảm giữ TTL đã có nhưng không tự gắn TTL cho key mới |
-| Tăng theo điều kiện | Script/Function hoặc primitive/giao dịch phù hợp | Một lệnh atomic khác với toàn bộ quy trình atomic |
-| Xử lý event có retry | Idempotency/deduplication | `INCR` không idempotent |
-| Counter có lưu lượng cực lớn | Xem xét chia bucket, batch hoặc thay hệ xử lý | Đo hot key và chấp nhận chi phí tổng hợp/nhất quán |
+| Add 1 | `INCR key` | Initializes from 0 if missing; returns post-increment integer |
+| Subtract 1 | `DECR key` | Can produce negative values |
+| Add an integer delta | `INCRBY key n` | Argument must be a valid integer; result stays within signed 64-bit bounds |
+| Subtract an integer delta | `DECRBY key n` | Does not enforce business lower bounds automatically |
+| Counter with TTL | Counter command + atomic expiry when needed | Increment/decrement keeps existing TTL but never sets TTL on a new key |
+| Conditional increment/decrement | Script/Function or suitable transaction/primitive | One atomic command differs from an atomic multi-step workflow |
+| Events with retries | Idempotency / deduplication | `INCR` is not idempotent |
+| Extremely high-traffic counter | Consider bucketing, batching, or another pipeline | Measure hot keys and weigh aggregation/consistency costs |
 
-Bốn lệnh `INCR`, `DECR`, `INCRBY` và `DECRBY` là cách trực tiếp, hiệu quả để cập nhật **Redis String chứa số nguyên**. Chúng mang lại tính nguyên tử cho từng phép cộng/trừ trên một server, nhưng mọi bảo đảm thêm về TTL, giới hạn nghiệp vụ, dữ liệu bền vững và tính đúng khi retry phải được thiết kế một cách tường minh trong ứng dụng.
+The four commands `INCR`, `DECR`, `INCRBY`, and `DECRBY` provide a direct, efficient way to update **Redis Strings containing integers**. They deliver single-command atomicity on a single server, while any additional guarantees around TTLs, business bounds, durability, and retry correctness must be explicitly engineered by the application.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Redis INCR](https://redis.io/docs/latest/commands/incr/) — ngữ nghĩa lệnh, khi key chưa tồn tại và độ phức tạp.
-- [Redis DECR](https://redis.io/docs/latest/commands/decr/) — trừ một đơn vị.
-- [Redis INCRBY](https://redis.io/docs/latest/commands/incrby/) — cộng một số nguyên tùy chọn.
-- [Redis DECRBY](https://redis.io/docs/latest/commands/decrby/) — trừ một số nguyên tùy chọn.
-- [Redis EXPIRE](https://redis.io/docs/latest/commands/expire/) — thời hạn tồn tại và tương tác với các lệnh thay đổi giá trị.
-- [Redis Transactions](https://redis.io/docs/latest/develop/using-commands/transactions/) — nhóm lệnh và giới hạn transaction.
+- [Redis INCR](https://redis.io/docs/latest/commands/incr/) — command semantics, missing-key behavior, and complexity.
+- [Redis DECR](https://redis.io/docs/latest/commands/decr/) — decrement by one.
+- [Redis INCRBY](https://redis.io/docs/latest/commands/incrby/) — increment by an arbitrary integer.
+- [Redis DECRBY](https://redis.io/docs/latest/commands/decrby/) — decrement by an arbitrary integer.
+- [Redis EXPIRE](https://redis.io/docs/latest/commands/expire/) — key expiration and interaction with value-modifying commands.
+- [Redis Transactions](https://redis.io/docs/latest/develop/using-commands/transactions/) — command grouping and transaction limits.

@@ -1,20 +1,20 @@
-# Chính sách tệp trùng, quyền truy cập và bảo toàn cấu trúc trong Gradle
+# Duplicate File Policies, Permissions, and Preserving Structure in Gradle
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi Gradle **sao chép tài nguyên**, **đồng bộ thư mục** hoặc **đóng gói ZIP/TAR/JAR**, ba vấn đề quyết định chất lượng kết quả là:
+When Gradle **copies resources**, **synchronizes directories**, or **packages ZIP/TAR/JAR archives**, three concerns determine output quality:
 
-1. **Tệp trùng đích:** hai nguồn có thể cùng tạo một đường dẫn tương đối trong đầu ra; phải quyết định báo lỗi, giữ bản đầu, cho phép nhiều entry hay cảnh báo.
-2. **Quyền truy cập:** file cần quyền đọc/ghi nào, script có cần bit thực thi không, quyền của thư mục có khác quyền file không, và archive giữ hay chuẩn hóa quyền từ filesystem?
-3. **Cấu trúc thư mục:** tệp nguồn nằm ở cấp nào trong đầu ra, có giữ đường dẫn tương đối, có đổi tên/đổi vị trí, có giữ thư mục rỗng và có vô tình xóa tệp ngoài phạm vi quản lý hay không?
+1. **Duplicate destination files:** two sources can produce the same relative path in the output; you must decide whether to fail, keep the first, allow multiple entries, or warn.
+2. **Permissions:** which read/write permissions files need, whether scripts need the execute bit, how directory permissions differ from file permissions, and whether archives preserve or normalize filesystem permissions.
+3. **Directory structure:** at which level source files land in the output, whether relative paths are preserved, whether files are renamed or relocated, whether empty directories are kept, and whether files outside the managed scope might accidentally be deleted.
 
-Đây là bài **Gradle file/resource handling**, sử dụng **CopySpec** và các task **Copy**, **Sync**, **Zip** và **Tar**. Ví dụ chính dùng **Groovy DSL** (**build.gradle**), có đối chiếu **Kotlin DSL**. Bài giả định bạn đang dùng một bản Gradle hiện đại; riêng API thiết lập quyền **filePermissions/dirPermissions** có từ Gradle **8.3**. Hãy đối chiếu bản thực tế qua **./gradlew --version**, không áp dụng API mới cho Wrapper quá cũ.
+This is a **Gradle file/resource handling** lesson using **CopySpec** and the **Copy**, **Sync**, **Zip**, and **Tar** tasks. The main examples use **Groovy DSL** (**build.gradle**), with **Kotlin DSL** comparisons. The lesson assumes a modern Gradle version; specifically, the **filePermissions/dirPermissions** configuration API was introduced in Gradle **8.3**. Check your actual version with **./gradlew --version**, and do not apply newer APIs to an older Wrapper.
 
-Sau bài học, bạn có thể đọc và thiết kế chính sách **DuplicatesStrategy**, biết cách dùng **from/into**, **include/exclude**, **rename**, **eachFile**, **filePermissions**, **dirPermissions**, **includeEmptyDirs**, và kiểm chứng output mà không đoán từ tên task.
+After this lesson, you will be able to read and design **DuplicatesStrategy** policies, use **from/into**, **include/exclude**, **rename**, **eachFile**, **filePermissions**, **dirPermissions**, and **includeEmptyDirs**, and verify outputs without guessing from task names.
 
-## 1. Phân biệt đường dẫn nguồn và đường dẫn đích
+## 1. Distinguishing Source Paths and Destination Paths
 
-Xem cây thư mục giả định:
+Consider a hypothetical directory tree:
 
 ~~~text
 demo/
@@ -35,20 +35,20 @@ demo/
         └── conf/app.properties
 ~~~
 
-Giả sử nội dung tệp như sau:
+Assume the file contents are as follows:
 
-| Tệp nguồn | Nội dung đơn giản |
+| Source file | Simple content |
 | --- | --- |
 | **common/README.txt** | **Demo release** |
 | **common/conf/app.properties** | **mode=base** |
 | **common/docs/manual.txt** | **Read this manual.** |
-| **common/bin/start.sh** | **#!/bin/sh** rồi **echo "Started"** |
+| **common/bin/start.sh** | **#!/bin/sh** then **echo "Started"** |
 | **addons/NOTICE.txt** | **Optional notice** |
 | **overrides/conf/app.properties** | **mode=override** |
 
-Các tệp này là **fixture thực hành**: bạn cần tạo chúng trước khi chạy lệnh, giữ nguyên đường dẫn. Ví dụ minh họa chính sách, không tự động tạo dữ liệu nguồn và không cần tải thư viện bên ngoài.
+These files are **practice fixtures**: create them before running commands, keeping exact paths. The examples demonstrate policies—they do not auto-generate source files and require no external libraries.
 
-### 1.1. from(directory) sao chép nội dung, không tự mang theo tên directory
+### 1.1. `from(directory)` Copies Contents, Not the Directory Name Itself
 
 ~~~groovy
 tasks.register('copyCommon', Copy) {
@@ -57,7 +57,7 @@ tasks.register('copyCommon', Copy) {
 }
 ~~~
 
-Hình dạng kết quả sẽ là:
+The resulting layout will be:
 
 ~~~text
 build/copied/
@@ -67,9 +67,9 @@ build/copied/
 └── bin/start.sh
 ~~~
 
-**Không** phải **build/copied/common/README.txt**. Khi **from** nhận một thư mục, các tệp con được xem theo **đường dẫn tương đối bên trong thư mục nguồn**. Thành phần **common** là gốc lấy nội dung nên không được tự thêm vào đích.
+**Not** **build/copied/common/README.txt**. When **from** receives a directory, child files are evaluated by their **relative paths inside the source directory**. The **common** segment is the root from which contents are drawn, so it is not automatically added to the destination.
 
-Nếu muốn giữ một tầng tên **common**, dùng **into** trên child CopySpec:
+To keep a **common** directory layer, use **into** on a child `CopySpec`:
 
 ~~~groovy
 tasks.register('copyCommonUnderName', Copy) {
@@ -81,43 +81,43 @@ tasks.register('copyCommonUnderName', Copy) {
 }
 ~~~
 
-Kết quả sẽ có **build/copied-by-name/common/README.txt**, **.../common/conf/app.properties** và các tệp con khác. Đây là cách **giữ cấu trúc có chủ đích**, không phải một tùy chọn “preserve everything”.
+The result will contain **build/copied-by-name/common/README.txt**, **.../common/conf/app.properties**, and the other child files. This is **intentional structure preservation**, not a "preserve everything" switch.
 
-### 1.2. Cơ chế tính đường dẫn đích
+### 1.2. How Destination Paths Are Calculated
 
-Đối với một file được CopySpec duyệt qua, hãy nghĩ:
+For each file traversed by a `CopySpec`, think of it as:
 
 ~~~text
-đường dẫn đích tương đối
-  = tiền tố do into(...) của child spec
-  + đường dẫn tương đối tính từ from(...)
-  + các sửa đổi do rename/eachFile
+relative destination path
+  = prefix from child spec's into(...)
+  + relative path from from(...)
+  + modifications from rename/eachFile
 ~~~
 
-Đây là mô hình giải thích, không phải công thức xử lý mọi API. **Hai tệp bị xem là trùng khi sau tất cả phép ánh xạ chúng cùng nhắm tới một đường dẫn đích trong cùng copy/archive operation**, bất kể trước đó chúng nằm ở hai folder nguồn khác nhau.
+This is an explanatory model, not a universal formula for every API. **Two files are considered duplicates when, after all mappings, they target the same destination path within the same copy/archive operation**, regardless of whether they came from two different source folders.
 
-**Đường dẫn tương đối** khác với đường dẫn tuyệt đối của máy. Đừng thiết kế build phụ thuộc vào một thư mục như **C:\Users\...** hoặc **/home/someone/...** nếu không thực sự cần; ưu tiên **layout.projectDirectory**, **layout.buildDirectory** và Provider từ task sản xuất file.
+**Relative paths** are distinct from machine-specific absolute paths. Do not design builds depending on directories such as **C:\Users\...** or **/home/someone/...** unless genuinely required; prefer **layout.projectDirectory**, **layout.buildDirectory**, and Providers from file-producing tasks.
 
-## 2. CopySpec: nền tảng dùng chung của Copy, Sync và archive
+## 2. `CopySpec`: Shared Foundation for `Copy`, `Sync`, and Archives
 
-**CopySpec** mô tả nguồn, đích bên trong phép sao chép, lọc, đổi tên, quyền và chính sách trùng. Các task **Copy**, **Sync**, **Zip**, **Tar**, **Jar** đều dùng những khái niệm CopySpec; mỗi loại task có hành vi đầu ra riêng.
+**CopySpec** describes sources, destination prefixes inside the copy, filtering, renaming, permissions, and duplicate handling. **Copy**, **Sync**, **Zip**, **Tar**, and **Jar** all share `CopySpec` concepts, while each task type has its own output behavior.
 
-| API | Mục đích | Cần lưu ý |
+| API | Purpose | Caveats |
 | --- | --- | --- |
-| **from(...)** | Chọn một hoặc nhiều nguồn | Directory là một hierarchy, không mặc nhiên sao chép tên thư mục gốc |
-| **into(...)** | Chọn thư mục đích toàn task hoặc tiền tố ở child spec | Với archive, **into** bên trong archive là đường dẫn *trong archive* |
-| **include(...)** | Chỉ lấy những đường dẫn khớp pattern | Pattern thường kiểu Ant glob |
-| **exclude(...)** | Loại đường dẫn không mong muốn | Loại trừ thắng điều kiện bao gồm |
-| **rename(...)** | Đổi tên file khi copy | Chủ yếu đổi **basename**; không phải cách chung để đổi mọi tầng thư mục |
-| **eachFile { ... }** | Xử lý từng entry, xem/sửa path, loại entry, đổi duplicate policy | Cần hiểu đường dẫn đích sau transform |
-| **duplicatesStrategy** | Xử lý nhiều nguồn ánh xạ tới cùng đích | Không tự sửa tên file hoặc tránh collision logic |
-| **filePermissions { ... }** | Quyền của file đích | Tách biệt với quyền directory |
-| **dirPermissions { ... }** | Quyền của directory đích | Directory cần quyền traverse/execute khi dùng Unix |
-| **includeEmptyDirs** | Có giữ directory rỗng trong phép copy hay không | Thư mục rỗng có thể bị bỏ khi đặt **false** |
+| **from(...)** | Selects one or more sources | A directory is treated as a hierarchy; the root folder name is not copied by default |
+| **into(...)** | Sets the task's destination directory or a child spec's prefix | For archives, child **into** sets a path *inside the archive* |
+| **include(...)** | Keeps only paths matching the pattern | Patterns typically use Ant globs |
+| **exclude(...)** | Drops unwanted paths | Excludes override includes |
+| **rename(...)** | Renames files while copying | Mainly changes the **basename**; not a general tool for rewriting directory layers |
+| **eachFile { ... }** | Processes each entry: inspect/modify path, drop entry, change duplicate policy | Requires understanding destination paths after transforms |
+| **duplicatesStrategy** | Handles multiple sources mapping to the same destination | Does not fix filenames or prevent logical collisions automatically |
+| **filePermissions { ... }** | Permissions for destination files | Separate from directory permissions |
+| **dirPermissions { ... }** | Permissions for destination directories | Directories need execute/traverse permission on Unix |
+| **includeEmptyDirs** | Whether to keep empty directories in the copy | Empty directories can be omitted by setting **false** |
 
-Đặc điểm quan trọng: **CopySpec có thể lồng nhau**. Child spec thừa hưởng nhiều lựa chọn từ parent; bạn có thể đặt filter/quyền riêng cho chỉ một nhóm nguồn, thay vì áp một chính sách cho mọi tài nguyên.
+Important characteristic: **CopySpecs can be nested**. Child specs inherit many settings from parents; you can set filters or permissions for just one group of sources rather than applying one policy to all resources.
 
-### 2.1. Ví dụ về scope của filter
+### 2.1. Example of Filter Scoping
 
 ~~~groovy
 tasks.register('copyDocsOnly', Copy) {
@@ -133,34 +133,34 @@ tasks.register('copyDocsOnly', Copy) {
 }
 ~~~
 
-**include('docs/**')** chỉ áp dụng cho nguồn **common** vì nó nằm trong child spec của **from('src/dist/common')**. Nguồn **addons** không bị giới hạn bởi filter này. Nếu đặt **include('docs/**')** ở root task, nó có thể lọc cả những nguồn khác và vô tình loại **addons/NOTICE.txt**.
+**include('docs/**')** applies only to the **common** source because it sits inside `from('src/dist/common')`'s child spec. The **addons** source is unaffected by that filter. If **include('docs/**')** were placed at the task root, it could filter the other sources too and unintentionally drop **addons/NOTICE.txt**.
 
-**Quy tắc lọc:** nếu không khai báo include/exclude, thường nhận toàn bộ nội dung nguồn. Khi có include, chỉ những đường dẫn phù hợp được đưa vào; exclude có thể loại bỏ dù đường dẫn cũng khớp include. Khi cần file nằm sâu trong cây, dùng glob kiểu **'**/*.txt'**, không chỉ **'*.txt'** ở cấp thư mục hiện tại.
+**Filtering rule:** if no include/exclude is declared, the entire source content is normally included. When includes are present, only matching paths are included; excludes can drop paths even if they match an include. To match files deep in the tree, use glob patterns like **'**/*.txt'**, not just **'*.txt'** at the root directory level.
 
-## 3. DuplicatesStrategy: định nghĩa chính xác từng lựa chọn
+## 3. `DuplicatesStrategy`: Exact Definition of Each Option
 
-Khi hai file nguồn được ánh xạ đến cùng **đường dẫn tương đối đích**, Gradle dùng **org.gradle.api.file.DuplicatesStrategy** để quyết định xử lý. Các giá trị:
+When two source files map to the same **relative destination path**, Gradle uses **org.gradle.api.file.DuplicatesStrategy** to decide what to do. Values:
 
-| Strategy | Khi gặp entry thứ hai có cùng đích | Thường dùng khi |
+| Strategy | When a second entry shares the same destination | Commonly used when |
 | --- | --- | --- |
-| **FAIL** | Ném **DuplicateFileCopyingException** và làm task thất bại | Cần kiểm soát chặt, tránh mất dữ liệu không chủ ý |
-| **EXCLUDE** | Bỏ entry tới sau, giữ entry đã tạo đầu tiên | Chủ đích ưu tiên nguồn đầu; nên chứng minh thứ tự |
-| **INCLUDE** | Cho phép cả hai; đích là filesystem không hỗ trợ hai file cùng path thì entry tới sau có thể ghi đè | Trường hợp thật sự chấp nhận trùng |
-| **WARN** | Giống INCLUDE nhưng phát cảnh báo | Điều tra collision mà vẫn cho phép copy |
-| **INHERIT** | Dùng strategy của parent CopySpec | Khi muốn child tuân theo chính sách chung |
+| **FAIL** | Throws **DuplicateFileCopyingException** and fails the task | Tight control needed to prevent unintended data loss |
+| **EXCLUDE** | Skips subsequent entries, keeps the first entry created | Intentionally preferring the first source; order should be guaranteed |
+| **INCLUDE** | Allows both; on a filesystem that cannot store two files at one path, later entries may overwrite earlier ones | Cases where duplicates are genuinely acceptable |
+| **WARN** | Same as INCLUDE, plus logs a warning | Investigating collisions while still allowing copying |
+| **INHERIT** | Uses the parent `CopySpec`'s strategy | When a child should follow the common policy |
 
-**Giá trị mặc định của CopySpec là INHERIT**. Nếu không có strategy cụ thể được kế thừa và gặp tệp trùng, Gradle hiện đại báo lỗi. Vì vậy, với task đóng gói quan trọng, nên **khai báo FAIL tường minh**; đừng dựa vào giả định từ một bản Gradle cũ hoặc plugin khác.
+**The default value on a `CopySpec` is `INHERIT`.** If no concrete strategy is inherited and a duplicate file is encountered, modern Gradle fails the build. Even so, for important packaging tasks, **explicitly declare `FAIL`** rather than relying on assumptions from older Gradle versions or other plugins.
 
-### 3.1. Minh họa một collision
+### 3.1. Demonstrating a Collision
 
-Hai nguồn trong fixture:
+Two sources in the fixture:
 
 ~~~text
 src/dist/common/conf/app.properties
 src/dist/overrides/conf/app.properties
 ~~~
 
-Nếu dùng:
+If you use:
 
 ~~~groovy
 import org.gradle.api.file.DuplicatesStrategy
@@ -173,11 +173,11 @@ tasks.register('checkDuplicates', Copy) {
 }
 ~~~
 
-cả hai file đều sẽ cố tạo **conf/app.properties**. Khi hai file nguồn thực sự tồn tại và được chọn, task **checkDuplicates** sẽ thất bại vì conflict; đây là hành vi **mong đợi của bài kiểm tra**, không phải lỗi cú pháp.
+both files attempt to create **conf/app.properties**. When both source files exist and are selected, **checkDuplicates** fails due to the conflict; this is the **expected behavior of the check**, not a syntax error.
 
-**Không đồng nhất collision giữa hai nguồn của một operation với “một file đã tồn tại trong đích từ lần build trước”**. Duplicate strategy chủ yếu giải quyết các entry cạnh tranh trong copy operation, không phải cơ chế bảo vệ mọi file đã có trên ổ đĩa. Để tránh ghi đè thủ công vào vùng output, dùng thư mục do build sở hữu và quy trình rõ ràng.
+**Do not confuse a collision between two sources in one operation with "a file already sitting at the destination from an earlier build".** Duplicate strategy primarily resolves competing entries within a copy operation, not a protection mechanism for every pre-existing file on disk. To avoid accidentally overwriting files in output areas, use build-owned directories and clear workflows.
 
-### 3.2. EXCLUDE: entry đầu tiên thắng, nhưng thứ tự phải đáng tin
+### 3.2. `EXCLUDE`: First Entry Wins, Only If Ordering Is Reliable
 
 ~~~groovy
 tasks.register('firstWins', Copy) {
@@ -188,11 +188,11 @@ tasks.register('firstWins', Copy) {
 }
 ~~~
 
-Với hai nguồn trong thứ tự liệt kê cố định của ví dụ, bản **conf/app.properties** từ **common** được chọn trước, bản từ **overrides** sẽ bị bỏ. Vì thế nội dung đích dự kiến là **mode=base**.
+With the two sources listed in fixed order in this example, **conf/app.properties** from **common** is chosen first, and the one from **overrides** is skipped. Hence the expected destination content is **mode=base**.
 
-Nhưng **EXCLUDE không diễn đạt một chính sách merge có kiểm tra ưu tiên theo metadata**. Nếu danh sách nguồn sinh động từ FileTree, plugin hoặc runtime classpath mà thứ tự không được bạn kiểm soát, việc “bản nào tới trước” có thể không phù hợp kỳ vọng nghiệp vụ. Khi ưu tiên bản override là quan trọng, nên **tách đường dẫn**, **loại nguồn xung đột có chủ đích** hoặc viết quy trình merge được kiểm thử, thay vì trông chờ vào trật tự không rõ ràng.
+However, **`EXCLUDE` does not express a metadata-driven priority merge policy**. If the source list is generated dynamically from a `FileTree`, plugin, or runtime classpath whose order you do not control, "whichever arrives first" may not match business expectations. When overrides matter, **separate paths**, **exclude the conflicting source intentionally**, or write a tested merge workflow instead of relying on implicit ordering.
 
-### 3.3. INCLUDE và WARN: cảnh giác khi đóng gói ZIP/JAR
+### 3.3. `INCLUDE` and `WARN`: Watch Out When Packaging ZIP/JAR
 
 ~~~groovy
 tasks.register('warnOnDuplicates', Copy) {
@@ -203,19 +203,19 @@ tasks.register('warnOnDuplicates', Copy) {
 }
 ~~~
 
-**WARN** hành xử như **INCLUDE**, nhưng log cảnh báo. Trên filesystem thường không chứa được hai file cùng path, entry tới sau có thể **ghi đè** file trước. Tuy vậy trong **ZIP/JAR** có thể tồn tại nhiều archive entry **cùng tên**; công cụ giải nén hoặc đọc JAR có thể xử lý các entry đó theo cách khác nhau. Vì thế không dùng **INCLUDE/WARN** để “giải quyết” trùng các resource cấu hình quan trọng.
+**WARN** behaves like **INCLUDE**, while logging a warning. Because a regular filesystem cannot hold two files at one path, a later entry can **overwrite** an earlier one. By contrast, a **ZIP/JAR** can store multiple archive entries **with the exact same name**; unzip tools or JAR loaders may handle duplicate entries inconsistently. Never use **INCLUDE/WARN** to "solve" collisions among important configuration resources.
 
-Ví dụ rủi ro: hai dependency chứa file **META-INF/services/com.example.Service**. Nếu gom JAR theo cách thô, **EXCLUDE** có thể bỏ provider cần thiết, **INCLUDE** có thể tạo entry trùng và cách đọc không nhất quán. Khi cần **merge service descriptors**, hãy dùng quy trình xử lý chuyên biệt (chẳng hạn công cụ hỗ trợ merge resource), kiểm chứng nội dung đầu ra; đổi duplicate policy không thực hiện phép hợp nhất văn bản.
+Risk example: two dependencies contain **META-INF/services/com.example.Service**. If you combine JARs naively, **EXCLUDE** can drop a needed provider, while **INCLUDE** can create duplicate entries with inconsistent loading behavior. When you need to **merge service descriptors**, use a dedicated merging mechanism (such as a resource-merging tool) and verify the resulting content; changing duplicate policy does not perform text merging.
 
-### 3.4. Đặt strategy ở mức hẹp
+### 3.4. Scoping the Strategy Narrowly
 
-Có thể áp dụng strategy cho toàn task:
+You can set the strategy for the whole task:
 
 ~~~groovy
 duplicatesStrategy = DuplicatesStrategy.FAIL
 ~~~
 
-Hoặc áp dụng trên child spec:
+Or on a child spec:
 
 ~~~groovy
 from('src/dist/overrides') {
@@ -223,18 +223,18 @@ from('src/dist/overrides') {
 }
 ~~~
 
-API **eachFile** / **filesMatching** cũng có thể điều chỉnh strategy theo từng entry. Tuy nhiên, giải pháp an toàn và dễ đọc nhất thường là **FAIL ở mức root**, sau đó giải quyết nguyên nhân bằng sửa cấu trúc, lọc hay rename có mục đích. Tránh nhiều override chồng nhau khiến khó hiểu file nào được giữ.
+The **eachFile** / **filesMatching** APIs can also set the strategy per entry. Nevertheless, the safest and clearest approach is usually **FAIL at the root**, then resolving the root cause by fixing the directory layout, filtering, or intentional renaming. Avoid stacked overrides that make it hard to tell which file survives.
 
-## 4. Lý do phổ biến dẫn đến tệp trùng
+## 4. Common Causes of Duplicate Files
 
-### 4.1. Hai from trỏ tới cây có đường dẫn tương đối giống nhau
+### 4.1. Two `from` Sources Pointing to Trees with Identical Relative Paths
 
 ~~~groovy
 from('src/dist/common')
 from('src/dist/overrides')
 ~~~
 
-Cả hai có **conf/app.properties** nên trùng. Có thể tránh bằng cách đặt prefix cho một nguồn:
+Both contain **conf/app.properties**, so they collide. You can prevent this by adding a prefix to one source:
 
 ~~~groovy
 from('src/dist/common')
@@ -243,32 +243,32 @@ from('src/dist/overrides') {
 }
 ~~~
 
-Kết quả là hai đường dẫn khác nhau: **conf/app.properties** và **overrides/conf/app.properties**.
+The result has two distinct paths: **conf/app.properties** and **overrides/conf/app.properties**.
 
-### 4.2. Đổi tên tạo collision mới
+### 4.2. Renaming Creates New Collisions
 
-Giả sử cùng một thư mục có **config-draft.txt** và **config.txt**. Nếu dùng:
+Suppose the same directory contains **config-draft.txt** and **config.txt**. If you use:
 
 ~~~groovy
 rename { name -> name.replace('-draft', '') }
 ~~~
 
-thì cả hai có thể trở thành **config.txt**. Duplicate strategy chỉ phát hiện ở **đường dẫn sau rename**. Để sửa, chọn tên khác không xung đột, lọc một trong hai file, hoặc nêu rõ chính sách ưu tiên.
+both can turn into **config.txt**. Duplicate strategy checks the **post-rename destination path**. To fix this, choose non-colliding names, exclude one of the files, or define an explicit precedence policy.
 
-**rename** trong CopySpec là cách đổi **tên entry**, không phải công cụ đảm bảo bảo toàn mọi quan hệ thư mục. Nếu muốn đổi toàn bộ path, xem **eachFile** hoặc bố trí child specs.
+**rename** in `CopySpec` changes the **entry name**, not a mechanism guaranteed to preserve all directory relationships. To rewrite full paths, use **eachFile** or organize child specs.
 
-### 4.3. Flatten cấu trúc khiến các tên file đụng nhau
+### 4.3. Flattening Structure Causes Filenames to Collide
 
-Giả sử:
+Suppose:
 
 ~~~text
 src/dist/common/docs/readme.txt
 src/dist/common/conf/readme.txt
 ~~~
 
-Nếu xóa tầng thư mục và chỉ giữ basename, cả hai trở thành **readme.txt** ở cùng thư mục đích.
+If you strip directory layers and keep only basenames, both become **readme.txt** in the same destination directory.
 
-Ví dụ **có chủ đích tạo collision** để hiểu cơ chế:
+Example **intentionally triggering a collision** to see the mechanism:
 
 ~~~groovy
 tasks.register('flattenText', Copy) {
@@ -284,17 +284,17 @@ tasks.register('flattenText', Copy) {
 }
 ~~~
 
-**FileCopyDetails.path** là đường dẫn đích tương đối, dùng dấu **/** làm separator trên mọi nền tảng. **details.path = details.name** loại toàn bộ thư mục cha; code trên **chỉ nên dùng nếu chủ đích flatten**, đã kiểm tra không có basename trùng. Nếu không có hai tên trùng, task chạy và đặt các TXT trực tiếp trong **build/flattened**. Nếu có collision, FAIL giúp phát hiện thay vì âm thầm ghi đè.
+**FileCopyDetails.path** is the relative destination path, using **/** as separator across all platforms. **details.path = details.name** strips all parent directories; the code above **should only be used when flattening is intentional** and unique basenames are verified. If no two basenames match, the task places all TXT files directly into **build/flattened**. If a collision occurs, `FAIL` catches it instead of silently overwriting.
 
-### 4.4. Chọn trùng file vì include/fileTree/zipTree
+### 4.4. Selecting the Same File via `include`/`fileTree`/`zipTree`
 
-Các nguyên nhân khác: cùng file nằm trong hai **from(...)**; dùng **zipTree(...)** để gom nhiều archive có cùng entry; dùng **from(sourceSets.main.output)** rồi lại copy thủ công resources tương tự; hoặc lặp nguồn trong plugin/cấu hình dùng chung.
+Other causes: the same file appears in two **from(...)** calls; using **zipTree(...)** to unpack multiple archives sharing an entry; using **from(sourceSets.main.output)** while also manually copying the same resources; or duplicated sources across shared plugins/configurations.
 
-Tập trung vào **cây đường dẫn sau tất cả CopySpec**, chứ không chỉ tên tệp trước khi copy. Khi báo lỗi collision, vẽ hai đường dẫn nguồn và **một đường dẫn đích**, rồi sửa ánh xạ hoặc dữ liệu.
+Focus on the **resulting path tree after all `CopySpec`s**, not just source filenames before copying. When a collision error occurs, trace both source paths and the **single destination path**, then fix the mapping or input data.
 
-## 5. Bảo toàn cấu trúc thư mục: from, into, include và empty directories
+## 5. Preserving Directory Structure: `from`, `into`, `include`, and Empty Directories
 
-### 5.1. Giữ cây tương đối mặc định
+### 5.1. Preserving the Relative Tree by Default
 
 ~~~groovy
 tasks.register('copyTree', Copy) {
@@ -303,9 +303,9 @@ tasks.register('copyTree', Copy) {
 }
 ~~~
 
-Đây là cách đơn giản nhất nếu muốn **giữ các thư mục con** bên trong nguồn. File **docs/manual.txt** vẫn là **build/tree/docs/manual.txt**. Folder gốc tên **common** không tự xuất hiện.
+This is the simplest way to **keep subdirectories** inside a source. **docs/manual.txt** stays at **build/tree/docs/manual.txt**. The root folder **common** does not appear automatically.
 
-### 5.2. Giữ thêm một tầng thư mục có tên
+### 5.2. Keeping One Extra Named Folder Layer
 
 ~~~groovy
 tasks.register('copyParentFolder', Copy) {
@@ -316,11 +316,11 @@ tasks.register('copyParentFolder', Copy) {
 }
 ~~~
 
-Kết quả có **build/tree-with-parent/common/docs/manual.txt**. Nguyên nhân là root **from** bây giờ là **src/dist**, nên **common/** nằm trong đường dẫn tương đối được bảo toàn.
+The output contains **build/tree-with-parent/common/docs/manual.txt**. Because the **from** root is now **src/dist**, **common/** is part of the preserved relative path.
 
-Một cách khác là **from('src/dist/common') { into('common') }**, tương tự mục 1. Chọn cách phản ánh rõ nguồn nào và cấu trúc đích nào bạn thực sự muốn.
+Another way is **from('src/dist/common') { into('common') }**, as in section 1. Pick whichever clearly communicates your source and desired destination structure.
 
-### 5.3. Đặt tài nguyên theo layout phát hành
+### 5.3. Placing Resources into a Release Layout
 
 ~~~groovy
 tasks.register('layoutRelease', Copy) {
@@ -337,13 +337,13 @@ tasks.register('layoutRelease', Copy) {
 }
 ~~~
 
-File **docs/manual.txt** thành **build/layout-release/share/docs/manual.txt**; file **NOTICE.txt** thành **build/layout-release/notices/NOTICE.txt**.
+**docs/manual.txt** becomes **build/layout-release/share/docs/manual.txt**; **NOTICE.txt** becomes **build/layout-release/notices/NOTICE.txt**.
 
-Trong thư mục **share**, vẫn có tầng **docs** vì child **into('share')** chỉ **thêm prefix**; nó không tự loại tầng thư mục đã có. Nếu muốn kết quả là **share/manual.txt**, hãy dùng **from('src/dist/common/docs') { into('share') }**.
+Inside **share**, the **docs** level still exists because child **into('share')** only **prepends a prefix**; it does not strip existing subdirectories. If you want **share/manual.txt**, use **from('src/dist/common/docs') { into('share') }**.
 
-### 5.4. Thư mục rỗng và includeEmptyDirs
+### 5.4. Empty Directories and `includeEmptyDirs`
 
-CopySpec có property **includeEmptyDirs** (mặc định **true**) để quyết định có đưa các thư mục rỗng vào đích hay không:
+`CopySpec` has the **includeEmptyDirs** property (default **true**) to control whether empty directories are copied to the destination:
 
 ~~~groovy
 tasks.register('copyWithoutEmptyDirs', Copy) {
@@ -353,46 +353,46 @@ tasks.register('copyWithoutEmptyDirs', Copy) {
 }
 ~~~
 
-Đừng mặc định thao tác lọc file sẽ luôn giữ lại một thư mục chỉ vì nó tồn tại trong nguồn. Nếu ứng dụng thực sự cần thư mục rỗng (ví dụ thư mục logs khi cài đặt), phải biểu đạt và kiểm chứng yêu cầu đó. Với ZIP/TAR, kiểm tra archive entries để xác định các thư mục mong muốn có được bao gồm.
+Do not assume a filtering operation always preserves a directory just because it exists in the source. If an application genuinely needs an empty directory (such as a `logs` folder on install), declare and verify that requirement. For ZIP/TAR, inspect archive entries to confirm wanted directories are included.
 
-### 5.5. Phân biệt FileTree và FileCollection
+### 5.5. Distinguishing `FileTree` and `FileCollection`
 
-**FileTree** là tập file có **cấu trúc tương đối**, hữu ích khi copy cả cây. **FileCollection** có thể là danh sách file **không mang cùng gốc thư mục rõ ràng**; nếu đưa nhiều file riêng lẻ vào một CopySpec, cách bảo toàn đường dẫn có thể khác ý định.
+**FileTree** is a file set carrying **relative structure**, useful when copying whole trees. **FileCollection** can be a list of files **without a clear shared root directory**; passing individual files into a `CopySpec` can preserve paths differently than intended.
 
-Để bảo toàn layout **src/main/resources/**, thường dùng:
+To preserve the **src/main/resources/** layout, usually write:
 
 ~~~groovy
 from('src/main/resources')
 ~~~
 
-thay vì tự duyệt từng file rồi **from(files(...))** không lưu quan hệ thư mục. Khi xây dựng một archive từ các nguồn khác nhau, nên áp dụng **into** có chủ đích cho mỗi nguồn.
+instead of walking files manually and calling **from(files(...))** without tree metadata. When building an archive from diverse sources, apply **into** intentionally for each source.
 
-### 5.6. Pattern không đảm bảo mọi đường dẫn có cùng chữ hoa/chữ thường
+### 5.6. Patterns Do Not Guarantee Consistent Casing Across Filesystems
 
-**caseSensitive** của CopySpec điều khiển cách khớp include/exclude (mặc định true), nhưng filesystem Windows/macOS/Linux có thể khác về **case sensitivity** và hành vi đường dẫn. Hai file **Readme.txt** và **README.txt** có thể hợp lệ trên một filesystem nhưng collision trên hệ khác. Tránh dựa vào duy nhất sự khác biệt hoa/thường để phân biệt artifact cần portable.
+`CopySpec`'s **caseSensitive** controls how `include`/`exclude` match (default `true`), but Windows/macOS/Linux filesystems differ in **case sensitivity** and path behavior. Two files named **Readme.txt** and **README.txt** may coexist on one filesystem yet collide on another. Avoid relying solely on case differences to distinguish portable artifacts.
 
-## 6. Quyền truy cập: filePermissions, dirPermissions và Unix bits
+## 6. Permissions: `filePermissions`, `dirPermissions`, and Unix Mode Bits
 
-**Quyền file** và **quyền directory** khác nhau:
+**File permissions** and **directory permissions** differ:
 
-- File thường cần **read** để đọc, **write** để chỉnh, **execute** để chạy như chương trình/script theo cơ chế hệ điều hành.
-- Directory cần **execute/search** để đi qua và truy cập entry bên trong, ngoài quyền read/list và write/create thích hợp.
-- Quyền được chia thành **user/owner**, **group**, **other** theo mô hình Unix; không phải cơ chế đầy đủ của Windows ACL.
+- Files generally need **read** to read, **write** to edit, and **execute** to run as programs/scripts per OS rules.
+- Directories need **execute/search** to traverse and access entries inside them, alongside appropriate read/list and write/create permissions.
+- Unix permissions are grouped into **user/owner**, **group**, and **other**; they are not the full Windows ACL model.
 
-Các mode thông dụng:
+Common modes:
 
-| Mode | Chuỗi quyền | Ý nghĩa thường dùng |
+| Mode | Permission string | Typical meaning |
 | --- | --- | --- |
-| **0644** | **rw-r--r--** | File dữ liệu: owner đọc/ghi, group/other đọc |
-| **0600** | **rw-------** | File riêng tư: chỉ owner đọc/ghi, không thay thế bảo vệ secret toàn diện |
-| **0755** | **rwxr-xr-x** | Thư mục thông thường hoặc executable script |
-| **0750** | **rwxr-x---** | Thư mục cho owner và group |
-| **0700** | **rwx------** | Thư mục riêng của owner |
-| **0777** | **rwxrwxrwx** | Mở quyền cho mọi nhóm; thường không an toàn, tránh đặt bừa |
+| **0644** | **rw-r--r--** | Data file: owner read/write, group/other read |
+| **0600** | **rw-------** | Private file: owner read/write only; does not replace full secret protection |
+| **0755** | **rwxr-xr-x** | Standard directory or executable script |
+| **0750** | **rwxr-x---** | Directory for owner and group |
+| **0700** | **rwx------** | Owner-only private directory |
+| **0777** | **rwxrwxrwx** | Open permissions to everyone; usually unsafe, avoid using casually |
 
-### 6.1. Cấu hình quyền file và thư mục theo CopySpec
+### 6.1. Configuring File and Directory Permissions per `CopySpec`
 
-Ví dụ Gradle Groovy DSL:
+Gradle Groovy DSL example:
 
 ~~~groovy
 tasks.register('copyWithModes', Copy) {
@@ -409,17 +409,17 @@ tasks.register('copyWithModes', Copy) {
 }
 ~~~
 
-- **filePermissions** đặt mode cho **file đích**.
-- **dirPermissions** đặt mode cho **directory đích**.
-- **unix('0644')** và **unix('0755')** nhận chuỗi mã quyền, không phải phép đổi quyền trực tiếp trên file nguồn.
-- Mọi file nằm trong scope CopySpec trên mặc định được đặt **0644**, kể cả **bin/start.sh**; nếu muốn script chạy trực tiếp trên Unix, cần policy riêng **0755** cho script.
-- Gradle tạo destination cần thiết khi Copy task thực thi, nhưng việc áp quyền cuối cùng phụ thuộc hệ điều hành và copy implementation.
+- **filePermissions** sets the mode for **destination files**.
+- **dirPermissions** sets the mode for **destination directories**.
+- **unix('0644')** and **unix('0755')** take octal mode strings; they do not modify permissions on source files.
+- Every file in the `CopySpec` scope above gets **0644** by default, including **bin/start.sh**; if a script must run directly on Unix, give scripts their own **0755** policy.
+- Gradle creates needed destinations when `Copy` runs, though final permission enforcement depends on the OS and copy implementation.
 
-Nếu **không đặt quyền tường minh** trong một **Copy/Sync** thông thường, Gradle cố gắng bảo toàn permissions nguồn theo khả năng của copy implementation. Đối với **archive tasks**, quyền mặc định có chính sách riêng phục vụ reproducibility; xem mục 9.
+If **no permissions are set explicitly** in a normal **Copy/Sync**, Gradle attempts to preserve source permissions as far as the copy implementation supports. For **archive tasks**, default permissions follow separate policies for reproducibility; see section 9.
 
-### 6.2. Phân quyền khác nhau cho nhóm file và scripts
+### 6.2. Assigning Different Permissions to Data Files and Scripts
 
-Thay vì cài **0755 cho toàn bộ file**, hãy tách nguồn theo child spec:
+Instead of setting **0755 on every file**, separate sources using child specs:
 
 ~~~groovy
 import org.gradle.api.file.DuplicatesStrategy
@@ -436,12 +436,12 @@ tasks.register('stageRelease', Copy) {
         unix('0755')
     }
 
-    // Data, docs, cấu hình: không cấp execute.
+    // Data, docs, configs: do not grant execute.
     from('src/dist/common') {
         exclude('bin/**')
     }
 
-    // Chỉ scripts: cấp execute.
+    // Scripts only: grant execute.
     from('src/dist/common/bin') {
         into('bin')
         filePermissions {
@@ -449,16 +449,16 @@ tasks.register('stageRelease', Copy) {
         }
     }
 
-    // Giữ addon trong thư mục riêng, tránh tên trùng.
+    // Keep addons in a separate directory to prevent name collisions.
     from('src/dist/addons') {
         into('addons')
     }
 }
 ~~~
 
-Đây là **task thực hành chính**. Nguồn tồn tại đúng như fixture mục 1, không có collision và destination nằm trong **build/**.
+This is the **main hands-on task**. Sources match the section 1 fixtures, there are no collisions, and the destination is under **build/**.
 
-Cây đích dự kiến:
+Expected destination tree:
 
 ~~~text
 build/staging/release/
@@ -469,17 +469,17 @@ build/staging/release/
 └── addons/NOTICE.txt
 ~~~
 
-Về ý nghĩa permissions trên filesystem hỗ trợ Unix mode:
+Expected permissions on filesystems supporting Unix modes:
 
-- **README.txt**, **conf/app.properties**, **docs/manual.txt** và **addons/NOTICE.txt**: **0644**.
-- **bin/start.sh**: **0755** nhờ child CopySpec dành riêng.
-- Directory đầu ra theo chính sách **0755** khi triển khai áp dụng quyền.
+- **README.txt**, **conf/app.properties**, **docs/manual.txt**, and **addons/NOTICE.txt**: **0644**.
+- **bin/start.sh**: **0755** via its dedicated child `CopySpec`.
+- Output directories follow the **0755** policy where the copy implementation applies permissions.
 
-**Tại sao không chỉ chmod mọi file 0755?** Khi mọi file đều executable, quyền không phản ánh chức năng, làm chính sách bảo mật kém chặt chẽ và gây khó khăn cho kiểm tra artifact.
+**Why not just `chmod 0755` every file?** Making every file executable prevents permissions from reflecting function, weakens security posture, and complicates artifact auditing.
 
-### 6.3. Quyền trên một file cụ thể qua eachFile
+### 6.3. Permissions on a Specific File via `eachFile`
 
-Gradle hỗ trợ:
+Gradle supports:
 
 ~~~groovy
 tasks.register('copyScriptWithPerFileMode', Copy) {
@@ -496,20 +496,20 @@ tasks.register('copyScriptWithPerFileMode', Copy) {
 }
 ~~~
 
-**Đây là ví dụ về API**, không phải lựa chọn mặc định cho task muốn up-to-date. Theo tài liệu Gradle, **thiết lập permissions tường minh trên từng file bằng cách này không hỗ trợ UP-TO-DATE checks**: task dùng cấu hình như vậy có thể phải chạy mọi lần. Khi có thể, nên tách nhóm nguồn bằng **child CopySpec.filePermissions**, như task **stageRelease**, để chính sách rõ ràng và tránh ảnh hưởng đó.
+**This illustrates the API**, not the default choice for tasks that should support up-to-date checks. According to Gradle docs, **configuring explicit per-file permissions this way is incompatible with `UP-TO-DATE` checks**: tasks configured like this may have to run every time. Whenever possible, group sources into **child `CopySpec.filePermissions`**, as in **stageRelease**, to keep policies clear and avoid that side effect.
 
-**Lưu ý hệ điều hành:** Windows NTFS dùng ACL và cơ chế thực thi khác Unix. Mode Unix trong ZIP/TAR và mode trên filesystem host không phải cùng một thứ. Kiểm thử trên nền tảng deploy thật nếu ứng dụng phụ thuộc bit executable hoặc owner/group; không tuyên bố rằng một bản copy sẽ tự bảo toàn đầy đủ POSIX owner, ACL, symlink và mọi metadata trên mọi OS.
+**OS note:** Windows NTFS uses ACLs and execution rules that differ from Unix. Unix modes inside ZIP/TAR and modes on a host filesystem are not the same thing. Test on the actual deployment platform if the application relies on execute bits or owner/group metadata; never claim a copy automatically preserves full POSIX owners, ACLs, symlinks, and metadata across all OSes.
 
-## 7. Cách chạy và kiểm chứng task stageRelease
+## 7. Running and Verifying the `stageRelease` Task
 
-Đảm bảo project có Gradle Wrapper hợp lệ và các file fixture. Trên Linux/macOS:
+Ensure the project has a valid Gradle Wrapper and the fixture files. On Linux/macOS:
 
 ~~~bash
 ./gradlew stageRelease
 find build/staging/release -type f -print
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 .\gradlew.bat stageRelease
@@ -517,9 +517,9 @@ Get-ChildItem .\build\staging\release -Recurse -File |
     ForEach-Object { $_.FullName }
 ~~~
 
-Không chép lại “log chính xác” vì Gradle có thể khác phiên bản/cấu hình; hãy **đối chiếu cây file** với mục 6.2.
+Do not copy "exact logs" verbatim because Gradle versions/configs vary; **compare the file tree** against section 6.2.
 
-Trên Linux có thể xem mode nếu filesystem hỗ trợ:
+On Linux, you can check modes if the filesystem supports them:
 
 ~~~bash
 stat -c '%a %n' build/staging/release/README.txt
@@ -527,25 +527,25 @@ stat -c '%a %n' build/staging/release/bin/start.sh
 stat -c '%a %n' build/staging/release/conf
 ~~~
 
-Khi quyền được áp dụng như ví dụ, phần mode dự kiến là **644**, **755**, **755** tương ứng (không bắt buộc có số 0 ở đầu cách hiển thị). Trên macOS BSD **stat** dùng cú pháp khác; ví dụ:
+When permissions are applied as in the example, the expected mode digits are **644**, **755**, and **755**, respectively (leading zeroes need not appear in the output). On macOS BSD, **stat** uses different flags; for example:
 
 ~~~bash
 stat -f '%Lp %N' build/staging/release/bin/start.sh
 ~~~
 
-Trên Windows, **Get-Acl** có thể kiểm tra access control tại filesystem, nhưng **không tương đương trực tiếp** với mode Unix trong một tarball. Để kiểm tra artifact sẽ triển khai sang Linux, xem quyền trong archive và kiểm chứng sau giải nén trên Linux.
+On Windows, **Get-Acl** inspects filesystem access control, which is **not directly equivalent** to Unix modes in a tarball. To inspect an artifact destined for Linux, check permissions inside the archive and verify after extracting on Linux.
 
-**Kiểm tra nội dung file:** mở **build/staging/release/conf/app.properties** và xác nhận **mode=base** (không có bản overrides vì task không thêm nguồn này ở cùng đích). Với policy **FAIL**, nếu sau này một nguồn mới tạo cùng đường dẫn, build sẽ báo vấn đề thay vì im lặng ghi đè.
+**Verify file content:** open **build/staging/release/conf/app.properties** and verify **mode=base** (not the overrides file, since the task did not add that source at the same destination). With **FAIL**, if another source later maps to the same path, the build will catch it rather than silently overwriting.
 
-## 8. Copy khác Sync: nguy cơ xóa file đích
+## 8. `Copy` vs. `Sync`: Risk of Deleting Destination Files
 
-| Task | Tác dụng chính | Rủi ro đáng chú ý |
+| Task | Main behavior | Notable risk |
 | --- | --- | --- |
-| **Copy** | Sao chép những file được chọn vào destination | Có thể ghi đè file đích; thường không xóa những file không còn thuộc nguồn |
-| **Sync** | Làm destination khớp với tập nguồn đã chọn | Có thể **xóa nội dung đích không được copy**, kể cả file do người dùng tạo trong đó |
-| **Zip/Tar** | Đóng gói entry vào một archive | Có thể tạo entry trùng, thay mode/timestamp, hoặc thay đổi cấu trúc nếu into sai |
+| **Copy** | Copies selected files to destination | Can overwrite destination files; normally leaves files no longer in sources |
+| **Sync** | Makes destination match the selected source set | Can **delete destination contents not copied**, including user-created files |
+| **Zip/Tar** | Packages entries into an archive | Can create duplicate entries, alter modes/timestamps, or shift layout if `into` is wrong |
 
-Ví dụ **chỉ dành cho thư mục build do Gradle quản lý**:
+Example **strictly for a Gradle-managed build directory**:
 
 ~~~groovy
 tasks.register('syncRelease', Sync) {
@@ -556,25 +556,25 @@ tasks.register('syncRelease', Sync) {
 }
 ~~~
 
-Lần đầu task đưa nội dung nguồn vào **build/synced-release**. Nếu sau đó bạn xóa một file nguồn và **syncRelease** thực sự thực thi, tệp tương ứng ở destination có thể bị xóa để destination khớp nguồn. **Đây chính là chức năng Sync, không phải lỗi.**
+On the first run, the task copies sources into **build/synced-release**. If you later delete a source file and **syncRelease** executes, the corresponding file at the destination is removed so the destination matches the sources. **This is `Sync`'s intended feature, not a bug.**
 
-### 8.1. Vì sao không Sync vào thư mục dữ liệu người dùng?
+### 8.1. Why Should You Never `Sync` into User Data Directories?
 
-Một cấu hình không an toàn:
+An unsafe configuration:
 
 ~~~groovy
-// KHÔNG DÙNG cho thư mục chứa dữ liệu người dùng hay source cần giữ.
+// DO NOT USE on folders containing user data or sources to keep.
 tasks.register('unsafeSync', Sync) {
     from('src/dist/common')
-    into('src')   // Nguy hiểm: có thể xóa nội dung ngoài tập source được chọn
+    into('src')   // Dangerous: can delete contents outside the selected source set
 }
 ~~~
 
-Không chạy ví dụ **unsafeSync**. Nó chỉ minh họa phạm vi xóa sai. **Sync không biết thư mục nào “quan trọng với người dùng”**; muốn dùng Sync, chỉ định một destination cô lập, do task sở hữu, và tuyệt đối không trỏ tới project root, src, home directory hay thư mục deploy có dữ liệu sống.
+Do not run **unsafeSync**. It solely illustrates an unsafe target scope. **`Sync` does not know which directories are "important to the user"**; when using `Sync`, specify an isolated destination owned by the task, and never point it at the project root, `src`, home directory, or a live deployment folder.
 
-### 8.2. preserve chỉ dành cho ngoại lệ được kiểm soát
+### 8.2. `preserve` Is Only for Controlled Exceptions
 
-Có thể cấu hình **preserve { ... }** để không xóa các tệp đích phù hợp khi Sync dọn những tệp không thuộc nguồn:
+You can configure **preserve { ... }** to keep matching destination files when `Sync` cleans up files absent from sources:
 
 ~~~groovy
 tasks.register('syncWithPreserve', Sync) {
@@ -587,21 +587,21 @@ tasks.register('syncWithPreserve', Sync) {
 }
 ~~~
 
-Nếu đã tồn tại **build/synced-preserve/keep-local.txt**, policy preserve cho phép giữ file này trong quá trình Sync dọn destination. Tuy nhiên, **preserve không phải cơ chế backup**: nó không bảo vệ mọi file chưa liệt kê và không giải quyết tình huống file nguồn có cùng path với file preserved. Chỉ dùng khi hiểu chính xác phạm vi.
+If **build/synced-preserve/keep-local.txt** already exists, `preserve` keeps it while `Sync` cleans the destination. However, **`preserve` is not a backup mechanism**: it does not protect unlisted files and does not resolve cases where a source file has the same path as a preserved file. Use it only when you know the exact scope.
 
-### 8.3. Trường hợp source rỗng
+### 8.3. Empty Source Case
 
-Gradle phiên bản mới có cơ chế đặc biệt cho Sync khi source không chứa file hoặc directory: task có thể bị skip, hoặc destination được xử lý theo ownership của build. Một số bản Gradle cung cấp **skipWhenSourceIsEmpty** (API incubating) để điều khiển điều này.
+Recent Gradle versions have special handling for `Sync` when sources contain no files or directories: the task may be skipped, or the destination handled according to build ownership. Some Gradle versions provide **skipWhenSourceIsEmpty** (an incubating API) to control this behavior.
 
-**Không dựa vào giả định “source rỗng thì Sync luôn xóa sạch” hoặc “luôn giữ nguyên”**. Kiểm tra tài liệu đúng phiên bản và thử trong **build/** trước khi triển khai. Dù có cấu hình skip hay preserve, chọn destination không chứa dữ liệu quan trọng vẫn là yêu cầu an toàn cốt lõi.
+**Never assume "if the source is empty, `Sync` always wipes everything" or "always leaves everything intact".** Check documentation for your exact version and test inside **build/** before deploying. Regardless of skip or preserve settings, pointing at a destination free of irreplaceable data remains the core safety rule.
 
-## 9. Trong ZIP/TAR: đường dẫn bên trong, duplicate entry và quyền
+## 9. Inside ZIP/TAR: Internal Paths, Duplicate Entries, and Permissions
 
-Archive task như **Zip**, **Tar** và **Jar** cũng dùng CopySpec. Điểm khác là destination là **một file archive**, còn **into('release')** là thư mục **bên trong archive**, không phải đường dẫn máy.
+Archive tasks like **Zip**, **Tar**, and **Jar** also use `CopySpec`. The difference is that the destination is **an archive file**, so **into('release')** defines a directory **inside the archive**, not a path on the host machine.
 
-### 9.1. Ví dụ tạo ZIP từ staging, có chính sách tường minh
+### 9.1. Example Creating a ZIP from Staging with Explicit Policies
 
-Sau khi định nghĩa task **stageRelease** ở mục 6.2, thêm:
+After defining **stageRelease** in section 6.2, add:
 
 ~~~groovy
 tasks.register('zipRelease', Zip) {
@@ -619,13 +619,13 @@ tasks.register('zipRelease', Zip) {
         unix('0755')
     }
 
-    // Nhóm data/doc thường ở mode 0644.
+    // Data/doc group typically gets mode 0644.
     from(layout.buildDirectory.dir('staging/release')) {
         exclude('bin/**')
         into('release')
     }
 
-    // Nhóm script phải có execute bit trong archive.
+    // Script group must have execute bit inside the archive.
     from(layout.buildDirectory.dir('staging/release/bin')) {
         into('release/bin')
         filePermissions {
@@ -635,36 +635,36 @@ tasks.register('zipRelease', Zip) {
 }
 ~~~
 
-Điều đáng học:
+Key takeaways:
 
-- **dependsOn** diễn đạt task ZIP cần staging có sẵn. Trong ví dụ này dependency được khai báo tường minh.
-- **archiveFileName** đặt tên **release.zip**; **destinationDirectory** là folder của file ZIP trên ổ đĩa.
-- Hai lệnh **from** bên trong ZIP định nghĩa **entry paths**. File **docs/manual.txt** thành **release/docs/manual.txt**.
-- File **start.sh** được đưa vào **release/bin/start.sh**, không bị đưa lần hai vì nhánh đầu đã **exclude('bin/**')**.
-- Mode data được cấu hình **0644**, script được cấu hình **0755**, directory **0755** bên trong archive.
-- **duplicatesStrategy = FAIL** giữ nguyên chính sách cấm trùng đường dẫn archive entry.
+- **dependsOn** declares that the ZIP task needs staging ready first. In this example the dependency is declared explicitly.
+- **archiveFileName** sets the name **release.zip**; **destinationDirectory** sets the folder on disk containing the ZIP.
+- Both **from** blocks define **entry paths** inside the ZIP. **docs/manual.txt** becomes **release/docs/manual.txt**.
+- **start.sh** is placed at **release/bin/start.sh**, without being included twice because the first branch uses **exclude('bin/**')**.
+- Data files get mode **0644**, scripts get **0755**, and directories get **0755** inside the archive.
+- **duplicatesStrategy = FAIL** maintains the strict prohibition against duplicate archive entry paths.
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew zipRelease
 ~~~
 
-Đường dẫn file đích: **build/packages/release.zip**.
+Output file path: **build/packages/release.zip**.
 
-Bạn có thể liệt kê những entry bằng công cụ JDK:
+You can list entries with the JDK tool:
 
 ~~~bash
 jar tf build/packages/release.zip
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 jar tf .\build\packages\release.zip
 ~~~
 
-Trong danh sách, cần tìm các đường dẫn:
+In the listing, look for the paths:
 
 ~~~text
 release/README.txt
@@ -674,30 +674,30 @@ release/bin/start.sh
 release/addons/NOTICE.txt
 ~~~
 
-Archive có thể liệt kê thêm directory entries; thứ tự hiển thị không nên xem là chứng cứ duy nhất về cấu trúc. Dùng **unzip -l** để xem tên và dung lượng, hoặc **zipinfo -v** (nếu có) để kiểm tra quyền trong ZIP. **jar tf** chủ yếu kiểm tra entry names, không phải toàn bộ metadata quyền.
+The archive may also list directory entries; display order alone should not be treated as complete proof of layout. Use **unzip -l** to inspect names and sizes, or **zipinfo -v** (if available) to check permissions inside the ZIP. **jar tf** mainly verifies entry names, not full permission metadata.
 
-### 9.2. Vì sao không dùng INCLUDE với ZIP nếu chưa biết chính xác?
+### 9.2. Why Avoid `INCLUDE` with ZIP Unless Certain?
 
-Một ZIP có thể chứa hai entry đều tên **release/conf/app.properties**. Khi gặp duplicates, **INCLUDE** cho phép ghi cả hai, còn **WARN** vẫn cho phép và thêm cảnh báo. Công cụ đọc ZIP có thể chọn một trong các entry hoặc báo lỗi. Vì thế:
+A ZIP can hold two entries both named **release/conf/app.properties**. On duplicates, **INCLUDE** allows writing both, and **WARN** allows both while logging a warning. ZIP extraction tools may pick one entry or fail. Therefore:
 
-- Chọn **FAIL** với artifacts cần độc lập và tái lập.
-- Nếu muốn ưu tiên một file: loại file còn lại bằng include/exclude, thay đổi child **into**, hoặc thực hiện merge rõ ràng.
-- Nếu muốn hợp nhất nội dung của hai file: cần công cụ/logic merge riêng, không chỉ đặt **INCLUDE**.
+- Choose **FAIL** for independent, reproducible artifacts.
+- To prefer one file: exclude the other via `include`/`exclude`, adjust child **into**, or merge explicitly.
+- To combine the contents of two files: use a dedicated merge task/logic rather than setting **INCLUDE**.
 
-Cùng nguyên tắc này áp dụng cho **Jar** và **Tar** khi tạo archive chứa resource từ nhiều nguồn.
+The same rule applies to **Jar** and **Tar** when assembling archives from multiple sources.
 
-### 9.3. Quyền và archive reproducibility từ Gradle 9
+### 9.3. Permissions and Archive Reproducibility Starting in Gradle 9
 
-Theo tài liệu Gradle hiện hành, **từ Gradle 9**, các **AbstractArchiveTask** (gồm ZIP/JAR/TAR) tạo archive có cấu hình tái lập theo mặc định:
+According to current Gradle documentation, **starting in Gradle 9**, **AbstractArchiveTask**s (including ZIP/JAR/TAR) build reproducible archives by default:
 
-- Thứ tự entry được sắp xếp có tính quyết định.
-- Timestamp được cố định theo định dạng archive.
-- Mode directory mặc định là **0755**.
-- Mode file mặc định là **0644**.
+- Entry order is deterministic.
+- Timestamps are fixed per archive format.
+- Default directory mode is **0755**.
+- Default file mode is **0644**.
 
-Điều này **khác Copy thông thường**, vốn không đặt permission tường minh thì thường cố bảo toàn permission nguồn. Hệ quả: nếu một shell script có executable bit ở filesystem nhưng được đóng gói vào ZIP/JAR/TAR Gradle 9+ với mode file mặc định **0644**, script có thể **mất executable bit trong archive**, trừ khi cấu hình mode cụ thể hoặc chọn bảo toàn filesystem permissions.
+This **differs from regular `Copy`**, which tries to preserve source permissions when none are specified explicitly. Consequence: if a shell script has the executable bit on disk and is packaged into a Gradle 9+ ZIP/JAR/TAR with the default file mode **0644**, the script can **lose its executable bit inside the archive** unless a specific mode is configured or filesystem permissions are preserved.
 
-Tùy nhu cầu, bạn có thể cấu hình rõ:
+Depending on needs, configure explicitly:
 
 ~~~groovy
 tasks.register('zipScripts', Zip) {
@@ -715,11 +715,11 @@ tasks.register('zipScripts', Zip) {
 }
 ~~~
 
-Đây là archive **chỉ chứa scripts** theo fixture, vì vậy mode file **0755** là hợp lý.
+This archive **contains only scripts** from the fixture, so file mode **0755** makes sense.
 
-### 9.4. Khi thực sự muốn bảo toàn permissions/timestamps của filesystem
+### 9.4. When You Genuinely Want to Preserve Filesystem Permissions/Timestamps
 
-Gradle 9+ có API **useFileSystemPermissions()** đối với archive task để sử dụng mode từ filesystem thay cho mode cố định. Ví dụ **chỉ khi chính sách phát hành yêu cầu**:
+Gradle 9+ provides **useFileSystemPermissions()** on archive tasks to pull modes from the filesystem instead of fixed defaults. Use **only when release policy requires it**:
 
 ~~~groovy
 tasks.register('zipWithSourcePermissions', Zip) {
@@ -731,23 +731,23 @@ tasks.register('zipWithSourcePermissions', Zip) {
 }
 ~~~
 
-Cách này có thể làm archive khác nhau theo OS/checkout vì quyền file nguồn không đồng nhất. Nếu cần bảo toàn timestamp, **preserveFileTimestamps = true** cũng làm giảm khả năng tái lập nếu timestamp filesystem thay đổi; nếu cần bảo toàn thứ tự filesystem, **reproducibleFileOrder = false** có rủi ro tương tự. Không bật cả ba chỉ vì tên nghe giống “preserve structure”: chúng liên quan **metadata và thứ tự**, không phải cây thư mục do from/into quyết định.
+This can make archives differ across OSes/checkouts when source file modes vary. Enabling **preserveFileTimestamps = true** similarly reduces reproducibility if filesystem timestamps change; **reproducibleFileOrder = false** carries the same risk. Do not turn on all three just because their names sound like "preserve structure": they govern **metadata and ordering**, not the directory tree defined by `from`/`into`.
 
-**Bảo toàn cấu trúc** và **bảo toàn metadata** là hai yêu cầu độc lập. Có thể cần giữ cây thư mục nhưng lại muốn timestamp và permissions được chuẩn hóa để dễ tái lập.
+**Preserving structure** and **preserving metadata** are independent requirements. You may want to preserve directory layout while normalizing timestamps and permissions for reproducibility.
 
-### 9.5. TAR và ZIP khác nhau thế nào về kiểm tra?
+### 9.5. How Do TAR and ZIP Differ in Inspection?
 
-Task **Tar** có kiểu archive và option **compression** thích hợp; task **Zip** tạo file ZIP. Với TAR, công cụ **tar -tf** liệt kê entry; **tar -tvf** thường hiển thị thêm mode và metadata trong archive. Với ZIP, **jar tf** hoặc **unzip -l** hiển thị entry nhưng mode cần công cụ hỗ trợ như **zipinfo -v**.
+The **Tar** task uses TAR format and supports appropriate **compression** options; **Zip** builds ZIP files. For TAR, **tar -tf** lists entries, while **tar -tvf** typically shows modes and archive metadata as well. For ZIP, **jar tf** or **unzip -l** lists entries, while checking modes requires tools like **zipinfo -v**.
 
-Dù dùng archive gì, kiểm tra **sau đóng gói** chứ không chỉ sau staging: có thể quyền file chính xác ở **build/staging/** nhưng bị thay đổi bởi chính sách reproducible archive.
+Regardless of archive format, inspect **after packaging**, not just after staging: permissions may be right in **build/staging/** yet altered by reproducible archive defaults.
 
-## 10. Chọn chính sách theo từng tình huống
+## 10. Choosing a Policy per Scenario
 
-### Tình huống A — Hai folder khác nhau đều chứa config/app.properties
+### Scenario A — Two Different Folders Both Contain `config/app.properties`
 
-**Mục tiêu:** đưa cả hai vào artifact để người dùng xem được.
+**Goal:** include both in the artifact so users can inspect them.
 
-**Cách tốt:** đặt prefix tường minh:
+**Good approach:** apply explicit prefixes:
 
 ~~~groovy
 tasks.register('copyBothConfigs', Copy) {
@@ -763,13 +763,13 @@ tasks.register('copyBothConfigs', Copy) {
 }
 ~~~
 
-Cây đích có **defaults/conf/app.properties** và **overrides/conf/app.properties**. Hai bản không đụng nhau và rõ ý nghĩa nghiệp vụ.
+The output tree has **defaults/conf/app.properties** and **overrides/conf/app.properties**. Neither collides, and the business intent is clear.
 
-### Tình huống B — Bắt buộc chỉ có một config/app.properties
+### Scenario B — Strictly One `config/app.properties` Must Exist
 
-**Mục tiêu:** một source là nguồn chân lý.
+**Goal:** one source is the source of truth.
 
-**Cách tốt:** xác định nguồn chính ở build logic, chỉ copy file từ nguồn đã chọn. Ví dụ chỉ dùng bản override:
+**Good approach:** determine the authoritative source in build logic and copy only from that source. For example, take only the override:
 
 ~~~groovy
 tasks.register('copySelectedConfig', Copy) {
@@ -781,29 +781,29 @@ tasks.register('copySelectedConfig', Copy) {
 }
 ~~~
 
-Không cần **EXCLUDE** để ưu tiên vì chỉ có một nguồn. Nếu muốn merge hai nội dung, hãy thiết kế task merge thật sự với input/output rõ ràng và quy tắc xung đột có kiểm thử.
+No need for **EXCLUDE** to enforce precedence when only one source is selected. If two contents must be merged, design a real merge task with explicit inputs/outputs and tested conflict rules.
 
-### Tình huống C — Script cần chạy trên Linux, file JSON/TXT không cần execute
+### Scenario C — Scripts Need Execute Permission on Linux; JSON/TXT Files Do Not
 
-**Mục tiêu:** mode chỉ khác ở nhóm script.
+**Goal:** different modes only for the script group.
 
-**Cách tốt:** dùng **filePermissions** ở child CopySpec dành cho scripts, mode mặc định **0644** cho data và **dirPermissions 0755** cho directories. Khi đóng gói ZIP/TAR, **kiểm tra mode bên trong archive**, không chỉ mode staging.
+**Good approach:** set **filePermissions** on a child `CopySpec` dedicated to scripts, default **0644** for data, and **dirPermissions 0755** for directories. When packaging ZIP/TAR, **check modes inside the archive**, not only in staging.
 
-### Tình huống D — Muốn giữ folder docs nhưng không muốn folder sourceRoot
+### Scenario D — Keep the `docs` Folder, Drop the `sourceRoot` Folder
 
-**Mục tiêu:** **out/docs/guide.txt** từ **src/sourceRoot/docs/guide.txt**.
+**Goal:** **out/docs/guide.txt** from **src/sourceRoot/docs/guide.txt**.
 
-**Cách tốt:** **from('src/sourceRoot')**, **into('out')**; tên **sourceRoot** không tự xuất hiện. Nếu muốn **out/sourceRoot/docs/guide.txt**, dùng child **into('sourceRoot')** hoặc thay root from thành cấp cha phù hợp.
+**Good approach:** **from('src/sourceRoot')**, **into('out')**; the **sourceRoot** name does not appear automatically. If you want **out/sourceRoot/docs/guide.txt**, use child **into('sourceRoot')** or choose the parent directory as the `from` root.
 
-### Tình huống E — Muốn artifact sạch, bỏ file đã bị xóa khỏi nguồn
+### Scenario E — Keep Artifact Clean, Removing Files Deleted from Sources
 
-**Mục tiêu:** output luôn khớp nguồn được quản lý.
+**Goal:** output always matches managed sources.
 
-**Cách tốt:** **Sync** vào một thư mục **riêng trong build/**. Không Sync vào thư mục nhiều bên cùng ghi hoặc có dữ liệu người dùng. Nếu cần ngoại lệ, dùng **preserve** thật hạn chế và kiểm thử behavior khi nguồn trống.
+**Good approach:** **Sync** into a **dedicated directory under build/**. Never `Sync` into a multi-writer folder or one holding user data. If exceptions are needed, use **preserve** sparingly and test empty-source behavior.
 
-### Tình huống F — Giải nén ZIP từ bên thứ ba
+### Scenario F — Unpacking a Third-Party ZIP
 
-Có thể dùng **zipTree('path/to/archive.zip')** trong **from(...)** của Copy task:
+You can use **zipTree('path/to/archive.zip')** inside **from(...)** of a `Copy` task:
 
 ~~~groovy
 tasks.register('extractArchive', Copy) {
@@ -813,54 +813,54 @@ tasks.register('extractArchive', Copy) {
 }
 ~~~
 
-Đây là **đoạn cấu hình minh họa**, chỉ chạy khi **vendor/demo.zip** là archive hợp lệ mà bạn tin cậy. Không chỉ cần xem duplicates: khi xử lý archive ngoài, phải quan tâm tới **đường dẫn bất thường**, nội dung không đáng tin cậy, lượng dữ liệu được giải nén và quyền đầu ra. Đừng mặc định archive bên ngoài luôn có cấu trúc an toàn.
+This is an **illustrative configuration snippet** that runs only when **vendor/demo.zip** is a valid, trusted archive. Duplicates are not the only concern: when handling external archives, watch out for **abnormal entry paths**, untrusted content, unpacked data volume, and output permissions. Never assume an external archive always has safe structure.
 
-## 11. Checklist kiểm chứng sau khi Copy/Sync/Zip
+## 11. Verification Checklist After `Copy`/`Sync`/`Zip`
 
-| Câu hỏi | Cách kiểm chứng |
+| Question | How to verify |
 | --- | --- |
-| Đúng file nào được copy? | Liệt kê cây **build/staging** và so với fixture/input |
-| Thư mục nguồn có bị thêm sai một tầng? | Kiểm tra **README.txt** nằm ở root hay trong **common/** |
-| File con có giữ đường dẫn? | Kiểm tra **conf/**, **docs/**, **bin/** |
-| Hai nguồn có collision không? | Dùng **DuplicatesStrategy.FAIL**, chạy trên fixture có tệp trùng |
-| Rename có tạo collision không? | Kiểm tra những file có cùng basename sau rename |
-| Quyền file data đúng chưa? | Linux: **stat -c '%a %n'**; xem loại file |
-| Quyền executable script đúng chưa? | Kiểm tra **bin/start.sh** trên host deploy hoặc trong archive |
-| Directory có quyền traverse không? | Kiểm tra mode **0755** hoặc mode mong muốn |
-| Archive có entry trùng không? | Liệt kê ZIP/TAR và tìm path lặp |
-| ZIP có giữ bit execute không? | Dùng công cụ xem metadata archive; kiểm thử giải nén trên Linux |
-| Sync có xóa nhầm file không? | Chỉ thử trong output cô lập, tạo file dư giả lập để quan sát |
-| Build có tái lập không? | So sánh archive tạo trên môi trường kiểm soát; tránh timestamp/permission ngẫu nhiên |
+| Were the right files copied? | List **build/staging** tree and compare against fixtures/inputs |
+| Was an extra source folder layer accidentally added? | Check whether **README.txt** is at root or under **common/** |
+| Did child files keep their relative paths? | Check **conf/**, **docs/**, **bin/** |
+| Do two sources collide? | Set **DuplicatesStrategy.FAIL**, test on colliding fixtures |
+| Did `rename` cause a collision? | Check for identical basenames after renaming |
+| Are data file permissions right? | Linux: **stat -c '%a %n'**; check by file type |
+| Are executable script permissions right? | Inspect **bin/start.sh** on deploy host or inside archive |
+| Do directories have traverse permission? | Verify **0755** or desired mode |
+| Does the archive contain duplicate entries? | List ZIP/TAR entries and check for repeated paths |
+| Does the ZIP preserve execute bits? | Use archive metadata inspection tools; test unpacking on Linux |
+| Did `Sync` delete anything unintentionally? | Test only in isolated outputs by seeding dummy leftover files |
+| Is the build reproducible? | Compare archives built in controlled environments; avoid random timestamps/permissions |
 
-**Đừng đánh giá chỉ từ BUILD SUCCESSFUL.** Một task có thể thành công nhưng tạo layout sai, ghi đè config không mong muốn hoặc mất executable bit. Chính sách đúng phải kiểm tra **tên, đường dẫn, nội dung, permissions và khả năng chạy ở môi trường đích**.
+**Never judge solely by `BUILD SUCCESSFUL`.** A task can succeed while producing the wrong layout, overwriting the wrong config, or losing execute bits. A sound policy verifies **names, paths, contents, permissions, and execution in the target environment**.
 
-## 12. Những lỗi thường gặp và cách sửa
+## 12. Common Errors and Fixes
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng sửa |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| **Entry ... is a duplicate** | Hai nguồn ánh xạ tới cùng path, không có policy chấp nhận | Dùng FAIL để tìm nguồn, sửa ánh xạ/rename/filter; đừng tắt lỗi mù quáng |
-| **EXCLUDE** giữ nhầm file | Source order không diễn đạt đúng ưu tiên nghiệp vụ | Chỉ copy nguồn được chọn hoặc làm merge có kiểm thử |
-| ZIP có hai entry cùng tên | **INCLUDE/WARN** cho phép duplicates | Đặt FAIL và sửa dữ liệu/trật tự source |
-| Tệp đích bị ghi đè dù không có duplicate exception | File đã tồn tại trước phép Copy, không phải collision giữa source entries | Chọn output do build sở hữu, kiểm tra quy trình publish |
-| Bị mất tầng **common** | **from(common)** copy nội dung, không copy tên root | Dùng child **into('common')** hoặc chọn root từ cha |
-| Có thêm tầng thư mục ngoài ý muốn | **from** chọn cấp cha khác hoặc child **into** thêm prefix | Vẽ đường dẫn tương đối sau từng CopySpec |
-| **docs/** rỗng không xuất hiện | **includeEmptyDirs=false** hoặc filter không giữ thư mục | Kiểm tra requirement về empty dirs và setting |
-| Script không thực thi được sau đóng gói | Archive đã chuẩn hóa file mode về **0644** | Đặt mode **0755** cho scripts, kiểm tra metadata archive |
-| Toàn bộ file đều có execute bit | Đặt **filePermissions 0755** ở root | Chỉ đặt mode 0755 cho nhóm executable |
-| Quyền khác giữa Linux và Windows | Filesystem/ACL/Unix mode không tương đương | Test trên OS đích và xem archive metadata |
-| Task thay đổi trạng thái UP-TO-DATE sau eachFile.permissions | Per-file permission override ảnh hưởng up-to-date check | Ưu tiên phân nhóm child CopySpec và quyền tường minh theo nhóm |
-| Sync xóa file quan trọng | Destination chứa dữ liệu không do Sync sở hữu | Đổi sang thư mục build cô lập, xem preserve/Copy phù hợp |
-| **filePermissions** không tồn tại | Wrapper Gradle quá cũ | Kiểm tra version; dùng API được phiên bản hỗ trợ hoặc nâng cấp có kiểm thử |
-| Path khác nhau giữa máy | Dùng absolute path, CWD, hoặc case-sensitive assumptions | Dùng ProjectLayout/Provider, path tương đối và naming portable |
-| CI và local tạo ZIP khác byte | Khác timestamp, mode nguồn, thứ tự entries, plugin/runtime hoặc nội dung | Dùng chính sách reproducible phù hợp, so sánh điều kiện đầu vào |
-| Copy from output task khác nhưng thiếu thứ tự | Tự đọc đường dẫn do task tạo thay vì nối Provider/task output | Truyền task output Provider vào from, hoặc khai báo dependency rõ |
-| ZIP chứa cấu trúc đúng nhưng sai quyền | Chỉ kiểm tra folder staging | Kiểm tra và cấu hình quyền trên chính ArchiveTask |
+| **Entry ... is a duplicate** | Two sources map to the same path with no permissive policy | Keep `FAIL` to locate sources, fix mapping/rename/filters; do not silence errors blindly |
+| **EXCLUDE** keeps the wrong file | Source order does not reflect intended business priority | Copy only the chosen source or implement a tested merge |
+| ZIP contains two entries with the same name | **INCLUDE/WARN** permitted duplicates | Switch to `FAIL` and fix source data/order |
+| Destination file overwritten without duplicate error | File already existed before `Copy`, not a source-entry collision | Use a build-owned output directory, review publish steps |
+| Missing **common** folder layer | **from(common)** copies contents, not root name | Use child **into('common')** or shift `from` up one level |
+| Extra unexpected directory layer | **from** points to a higher parent or child **into** adds prefix | Trace relative paths through every `CopySpec` |
+| Empty **docs/** missing | **includeEmptyDirs=false** or filter excluded directories | Check empty-dir requirements and setting |
+| Script fails to execute after packaging | Archive normalized file mode to **0644** | Set mode **0755** for scripts, inspect archive metadata |
+| Every file has the execute bit | Root **filePermissions** set to **0755** | Set **0755** only for executable groups |
+| Permissions differ between Linux and Windows | Filesystem/ACL/Unix modes are not equivalent | Test on target OS and inspect archive metadata |
+| Task loses `UP-TO-DATE` after `eachFile.permissions` | Per-file permission overrides affect up-to-date checks | Prefer grouping with child `CopySpec` and explicit group permissions |
+| `Sync` deletes important files | Destination holds data not owned by `Sync` | Switch to an isolated build folder, review `preserve`/`Copy` |
+| **filePermissions** not found | Gradle Wrapper is too old | Check version; use version-supported APIs or upgrade safely |
+| Paths vary across machines | Used absolute paths, CWD, or case-sensitivity assumptions | Use `ProjectLayout`/`Provider`, relative paths, and portable naming |
+| CI and local produce different ZIP bytes | Different timestamps, source modes, entry order, plugin/runtime, or content | Apply reproducible policies and compare input conditions |
+| Copying another task's output lacks ordering | Read path manually instead of wiring `Provider`/task output | Pass task output `Provider` to `from`, or declare explicit dependency |
+| ZIP has right structure but wrong permissions | Checked only staging folder | Inspect and configure permissions directly on the `ArchiveTask` |
 
-## 13. Bài tập tự luyện có đáp án
+## 13. Practice Exercises with Answers
 
-### Bài 1 — Đường dẫn đích
+### Exercise 1 — Destination Path
 
-Nguồn là **src/dist/common/docs/manual.txt**. Task:
+Source is **src/dist/common/docs/manual.txt**. Task:
 
 ~~~groovy
 tasks.register('practice1', Copy) {
@@ -869,78 +869,78 @@ tasks.register('practice1', Copy) {
 }
 ~~~
 
-**Hỏi:** file nằm ở đâu?
+**Question:** where does the file end up?
 
-**Đáp án:** **build/practice1/docs/manual.txt**. Thư mục **common** không tự trở thành tầng trong đích vì là gốc nguồn.
+**Answer:** **build/practice1/docs/manual.txt**. The **common** directory does not automatically become a layer in the destination because it is the source root.
 
-### Bài 2 — Phát hiện collision
+### Exercise 2 — Detecting Collisions
 
-Hai nguồn có **conf/app.properties**. Task dùng hai **from** không có child prefix và **duplicatesStrategy = DuplicatesStrategy.FAIL**.
+Two sources contain **conf/app.properties**. A task uses two **from** blocks without child prefixes and **duplicatesStrategy = DuplicatesStrategy.FAIL**.
 
-**Đáp án:** khi cả hai file nguồn thực sự được lấy, task thất bại do trùng đường dẫn **conf/app.properties**. Có thể sửa bằng child **into('overrides')** hoặc chỉ chọn một nguồn.
+**Answer:** when both source files exist and are selected, the task fails due to colliding path **conf/app.properties**. You can fix this with child **into('overrides')** or by selecting only one source.
 
-### Bài 3 — INCLUDE vs EXCLUDE trong ZIP
+### Exercise 3 — `INCLUDE` vs. `EXCLUDE` in ZIP
 
-**Hỏi:** Có nên dùng **INCLUDE** để gộp hai entry cùng tên **META-INF/services/service.Name**?
+**Question:** Should you use **INCLUDE** to combine two entries named **META-INF/services/service.Name**?
 
-**Đáp án:** không nên coi đó là phép merge. INCLUDE cho phép duplicates trong ZIP, còn cách consumer xử lý là một vấn đề khác. Cần merge nội dung theo quy tắc chuyên biệt và kiểm tra kết quả.
+**Answer:** do not treat that as merging. `INCLUDE` puts duplicate entries in the ZIP, and how consumers read them is unpredictable. Merge contents via dedicated rules and verify the result.
 
-### Bài 4 — Mode file dữ liệu và script
+### Exercise 4 — Modes for Data Files and Scripts
 
-**Hỏi:** Khi data cần 0644, script cần 0755, directory cần 0755, nên đặt permissions ở đâu?
+**Question:** When data needs `0644`, scripts need `0755`, and directories need `0755`, where should permissions be set?
 
-**Đáp án:** **filePermissions { unix('0644') }** và **dirPermissions { unix('0755') }** ở root CopySpec; đặt **filePermissions { unix('0755') }** ở child spec chuyên sao chép scripts, hoặc dùng cơ chế khác có semantics được kiểm thử.
+**Answer:** set **filePermissions { unix('0644') }** and **dirPermissions { unix('0755') }** on the root `CopySpec`; set **filePermissions { unix('0755') }** on a dedicated child spec for scripts, or use another mechanism with tested semantics.
 
-### Bài 5 — Bảo toàn tên folder gốc
+### Exercise 5 — Preserving the Root Folder Name
 
-**Hỏi:** Muốn **build/out/common/conf/app.properties** từ **src/dist/common/conf/app.properties** thì cấu hình thế nào?
+**Question:** How do you produce **build/out/common/conf/app.properties** from **src/dist/common/conf/app.properties**?
 
-**Đáp án:** **from('src/dist/common') { into('common') }** với root **into(layout.buildDirectory.dir('out'))**, hoặc **from('src/dist') { include('common/**') }**.
+**Answer:** **from('src/dist/common') { into('common') }** with root **into(layout.buildDirectory.dir('out'))**, or **from('src/dist') { include('common/**') }**.
 
-### Bài 6 — Tại sao Sync nguy hiểm?
+### Exercise 6 — Why Is `Sync` Dangerous?
 
-**Hỏi:** Sync một tập file config vào thư mục user home có an toàn không nếu dùng **EXCLUDE** cho duplicates?
+**Question:** Is syncing a set of config files into a user home directory safe if **EXCLUDE** is set for duplicates?
 
-**Đáp án:** không. **DuplicatesStrategy** xử lý collision giữa source entries; **Sync** vẫn có thể xóa các file hiện có ở destination mà không thuộc tập copy. Chọn destination riêng thuộc build, hoặc dùng cơ chế copy/deploy khác.
+**Answer:** no. **DuplicatesStrategy** handles collisions among source entries; **Sync** can still delete existing files in the destination that are not part of the copy set. Choose a dedicated build destination or use a different copy/deploy mechanism.
 
-### Bài 7 — Quyền có thay đổi trong ZIP không?
+### Exercise 7 — Do Permissions Change Inside a ZIP?
 
-**Hỏi:** Source **start.sh** có mode 0755 trên Linux. Dùng task Zip Gradle 9+ mặc định, không cấu hình mode. Có bảo đảm script giữ mode 0755 trong ZIP không?
+**Question:** Source **start.sh** has mode `0755` on Linux. Using a default Gradle 9+ `Zip` task with no mode configuration, is `start.sh` guaranteed to keep mode `0755` inside the ZIP?
 
-**Đáp án:** không. Gradle 9+ dùng mode file mặc định **0644** cho archive tái lập; cần cấu hình **filePermissions** cho script hoặc chọn **useFileSystemPermissions()** có chủ đích, rồi kiểm tra archive thật.
+**Answer:** no. Gradle 9+ uses default file mode **0644** for reproducible archives; configure **filePermissions** for scripts or intentionally call **useFileSystemPermissions()**, then inspect the real archive.
 
-### Bài 8 — Đường dẫn sau rename
+### Exercise 8 — Paths After Renaming
 
-Có hai file **config-draft.txt** và **config.txt**, áp dụng **rename { it.replace('-draft','') }** với **FAIL**.
+Given **config-draft.txt** and **config.txt**, applying **rename { it.replace('-draft','') }** with **FAIL**.
 
-**Đáp án:** hai entry đều có tên **config.txt** nếu cùng thư mục đích, tạo collision; FAIL sẽ giúp phát hiện.
+**Answer:** both entries become **config.txt** if targeting the same destination directory, causing a collision; `FAIL` catches it.
 
-## 14. Checklist thiết kế cho dự án thật
+## 14. Production Project Design Checklist
 
-Trước khi thêm task Copy/Sync/Zip/Tar, trả lời:
+Before adding a `Copy`/`Sync`/`Zip`/`Tar` task, answer:
 
-1. **Source of truth:** tập file nào được phép đi vào artifact? Nguồn nào đến từ task khác?
-2. **Destination ownership:** thư mục đích có hoàn toàn do build/task này sở hữu không?
-3. **Path mapping:** đã vẽ cây file đích và kiểm tra mọi tầng **from/into/rename** chưa?
-4. **Duplicate policy:** có khai báo FAIL rõ ràng hoặc lý do thuyết phục cho policy khác chưa?
-5. **Filtering:** include/exclude ở scope root hay child? Có bỏ tệp bắt buộc không?
-6. **File permissions:** data cần 0644/0600, scripts cần 0755, directory cần 0755/0750 hay giá trị khác?
-7. **Platform:** quyền trong archive và trên OS deploy đã được kiểm tra chưa?
-8. **Empty directories:** có cần bảo toàn thư mục rỗng không?
-9. **Metadata:** có thực sự phải giữ timestamps và permission nguồn hay nên chọn reproducible output?
-10. **Sync risk:** có khả năng xóa nhầm bất kỳ file nào không do task này quản lý?
-11. **Verifiability:** có thể liệt kê cây, check nội dung, quyền và phát hiện path lặp trong CI không?
-12. **Compatibility:** Gradle Wrapper và plugin đang dùng hỗ trợ các API permissions/reproducibility tương ứng không?
+1. **Source of truth:** which files are allowed into the artifact? Which sources come from other tasks?
+2. **Destination ownership:** is the destination directory owned exclusively by this build/task?
+3. **Path mapping:** have you sketched the destination file tree and checked every **from/into/rename** layer?
+4. **Duplicate policy:** is `FAIL` declared explicitly, or is there a compelling reason for another policy?
+5. **Filtering:** are `include`/`exclude` placed at root or child scope? Are required files safe from exclusion?
+6. **File permissions:** do data files need `0644`/`0600`, scripts `0755`, directories `0755`/`0750`, or other modes?
+7. **Platform:** have permissions in the archive and on the deployment OS been tested?
+8. **Empty directories:** do empty directories need to be preserved?
+9. **Metadata:** do you truly need to preserve source timestamps and permissions, or should you choose reproducible outputs?
+10. **Sync risk:** is there any chance of deleting unmanaged files?
+11. **Verifiability:** can CI list the tree, inspect contents, verify permissions, and detect duplicate paths?
+12. **Compatibility:** do the active Gradle Wrapper and plugins support these permission/reproducibility APIs?
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Gradle — Working with Files](https://docs.gradle.org/current/userguide/working_with_files.html): Copy/Sync, tree structure, filtering, permissions và archives.
-- [Gradle API — CopySpec](https://docs.gradle.org/current/javadoc/org/gradle/api/file/CopySpec.html): from, into, include/exclude, permissions, duplicatesStrategy.
-- [Gradle API — DuplicatesStrategy](https://docs.gradle.org/current/javadoc/org/gradle/api/file/DuplicatesStrategy.html): FAIL, EXCLUDE, INCLUDE, WARN, INHERIT và semantics chính xác.
-- [Gradle API — FileCopyDetails](https://docs.gradle.org/current/javadoc/org/gradle/api/file/FileCopyDetails.html): path, name, relativePath, permissions và per-file duplicate policy.
-- [Gradle API — ConfigurableFilePermissions](https://docs.gradle.org/current/javadoc/org/gradle/api/file/ConfigurableFilePermissions.html): mode dạng octal/symbolic.
-- [Gradle DSL — Copy](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.Copy.html): task copy và thuộc tính.
-- [Gradle DSL — Sync](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.Sync.html): đồng bộ và preserve.
-- [Gradle DSL — AbstractArchiveTask](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.bundling.AbstractArchiveTask.html): ZIP/TAR/JAR, quyền và reproducible archives.
+- [Gradle — Working with Files](https://docs.gradle.org/current/userguide/working_with_files.html): `Copy`/`Sync`, tree structure, filtering, permissions, and archives.
+- [Gradle API — CopySpec](https://docs.gradle.org/current/javadoc/org/gradle/api/file/CopySpec.html): `from`, `into`, `include`/`exclude`, permissions, `duplicatesStrategy`.
+- [Gradle API — DuplicatesStrategy](https://docs.gradle.org/current/javadoc/org/gradle/api/file/DuplicatesStrategy.html): `FAIL`, `EXCLUDE`, `INCLUDE`, `WARN`, `INHERIT`, and exact semantics.
+- [Gradle API — FileCopyDetails](https://docs.gradle.org/current/javadoc/org/gradle/api/file/FileCopyDetails.html): `path`, `name`, `relativePath`, permissions, and per-file duplicate policy.
+- [Gradle API — ConfigurableFilePermissions](https://docs.gradle.org/current/javadoc/org/gradle/api/file/ConfigurableFilePermissions.html): octal and symbolic modes.
+- [Gradle DSL — Copy](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.Copy.html): copy task and properties.
+- [Gradle DSL — Sync](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.Sync.html): synchronization and `preserve`.
+- [Gradle DSL — AbstractArchiveTask](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.bundling.AbstractArchiveTask.html): ZIP/TAR/JAR, permissions, and reproducible archives.
 
-**Tổng kết:** hãy xử lý **tệp trùng bằng chính sách tường minh**, **quyền truy cập theo đúng loại file/directory**, và **cấu trúc đích bằng from/into có kiểm chứng**. Với artifacts quan trọng, lựa chọn mặc định thực dụng thường là **DuplicatesStrategy.FAIL**, input/output nằm trong phạm vi build sở hữu, phân quyền data/script rõ ràng và kiểm tra chính **archive cuối cùng** thay vì chỉ thấy Gradle báo thành công.
+**Summary:** handle **duplicate files with explicit policies**, **permissions per file/directory type**, and **destination layouts via verified `from`/`into` rules**. For important artifacts, a pragmatic default is **DuplicatesStrategy.FAIL**, build-owned inputs/outputs, clear data/script permissions, and inspecting the **final archive itself** rather than relying solely on Gradle reporting success.

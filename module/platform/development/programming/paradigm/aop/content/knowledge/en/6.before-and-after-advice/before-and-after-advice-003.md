@@ -1,27 +1,27 @@
-# Advice khi có ngoại lệ và ngữ cảnh lỗi
+# Advice on Exceptions and Error Context
 
-## 1. Vì sao advice xử lý ngoại lệ là phần cốt lõi của AOP?
+## 1. Why is exception-handling advice core to AOP?
 
-Trong Aspect-Oriented Programming (**AOP**), **advice** là hành vi được kết hợp tại những **join point** do **pointcut** lựa chọn. Nhiều chính sách xuyên suốt phải phản ứng khác nhau giữa hai kết quả:
+In Aspect-Oriented Programming (**AOP**), **advice** is behavior combined at **join points** selected by a **pointcut**. Many cross-cutting policies must react differently between two outcomes:
 
-- Phương thức **trả về bình thường**: ghi số lần thành công, đo thời gian, kết thúc trace với trạng thái OK.
-- Phương thức **kết thúc bằng ngoại lệ**: ghi sự kiện thất bại, gắn loại lỗi, dọn dẹp context, bảo toàn lỗi để caller quyết định cách xử lý.
+- Method **returns normally**: increment success counts, measure duration, close the trace with status OK.
+- Method **ends with an exception**: record a failure event, attach the error type, clean up context, and preserve the error so the caller decides how to handle it.
 
-Loại advice thường được gọi là **after-throwing advice** hoặc **advice khi ném ngoại lệ** phục vụ trường hợp thứ hai. Đây là khái niệm AOP tổng quát; **tên cú pháp, loại join point, khả năng lấy ngoại lệ và ngữ nghĩa thứ tự giữa các advice phụ thuộc ngôn ngữ/công cụ**. Không nên suy luận rằng mọi hệ thống AOP đều có cùng bộ API.
+The advice type commonly called **after-throwing advice** or **advice on throwing an exception** serves the second case. This is a general AOP concept; **syntax names, join point kinds, ability to access the exception, and ordering semantics among advices depend on the language/tool**. Do not infer that all AOP systems share the same API.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **before**, **after-returning**, **after-throwing**, **after/finally** và **around** trên hai luồng kết thúc thành công/thất bại.
-2. Xác định khi nào một exception thực sự **thoát ra khỏi join point** và khi nào nó chỉ bị bắt, xử lý bên trong target.
-3. Đọc ngữ cảnh lỗi: loại exception, message, cause, suppressed exceptions, join point, đối số, correlation ID và thông tin trace; phân biệt thông tin nên/không nên ghi.
-4. Viết advice quan sát lỗi nhưng **không nuốt lỗi, không đổi kiểu và không che lỗi gốc** ngoài chủ đích đã được công bố.
-5. Giải thích giới hạn của proxy, reflection, weaving và điểm lỗi xảy ra trong một chuỗi nhiều advice.
-6. Phân biệt một method **ném exception ngay** với một API bất đồng bộ **trả về handle rồi thất bại sau**.
-7. Tự chạy ví dụ Java 17 minh họa after-throwing, cleanup, checked exception và runtime exception.
+1. Distinguish **before**, **after-returning**, **after-throwing**, **after/finally**, and **around** across both success and failure completion flows.
+2. Determine when an exception actually **escapes the join point** versus when it is caught and handled inside the target.
+3. Read error context: exception type, message, cause, suppressed exceptions, join point, arguments, correlation ID, and trace information; distinguish what should and should not be logged.
+4. Write error-observing advice that **does not swallow errors, change their type, or mask the original error** outside a declared intent.
+5. Explain limits of proxies, reflection, weaving, and where errors occur in a multi-advice chain.
+6. Distinguish a method that **throws an exception immediately** from an asynchronous API that **returns a handle and fails later**.
+7. Run a Java 17 example demonstrating after-throwing, cleanup, checked exceptions, and runtime exceptions.
 
-## 2. Mô hình cơ bản: join point và đường ngoại lệ
+## 2. Basic model: join point and exception path
 
-Giả sử một method `send()` được pointcut chọn. Tối giản hóa các trạng thái có thể xảy ra:
+Suppose a `send()` method is selected by a pointcut. Simplified possible states:
 
 ```text
 caller
@@ -32,35 +32,35 @@ before advice
   v
 target.send()
   |
-  +---- trả về bình thường ------> after-returning advice
+  +---- returns normally ----------> after-returning advice
   |                                   |
   |                                   v
   |                              after/finally
   |
-  +---- ném ngoại lệ ra ngoài ---> after-throwing advice
+  +---- throws exception outward --> after-throwing advice
                                       |
                                       v
                                  after/finally
                                       |
                                       v
-                            caller nhận exception
+                            caller receives exception
 ```
 
-Sơ đồ này minh họa **điều kiện kích hoạt**, không ấn định trật tự giữa nhiều aspect trong tất cả công cụ. Một advice riêng có thể chạy ở nhiều thời điểm, một quanh (*around*) có thể bọc các lời gọi khác nhau, và thứ tự thực tế phụ thuộc quy tắc precedence của engine.
+This diagram illustrates **trigger conditions**, not a fixed order among multiple aspects in all tools. An individual advice may run at multiple points, an *around* advice may wrap various calls, and actual ordering depends on the engine's precedence rules.
 
-### 2.1. Những loại advice dễ nhầm
+### 2.1. Easily confused advice types
 
-| Loại hành vi | Điều kiện xảy ra | Giá trị sử dụng |
+| Behavior type | Occurrence condition | Practical value |
 | --- | --- | --- |
-| **Before** | Trước khi join point tiếp tục vào phần được chặn, nếu đã được chọn. | Mở trace, đánh dấu bắt đầu, ghi correlation ID. |
-| **After returning** | Điểm được chọn **kết thúc bình thường**. | Ghi thành công, kiểm tra thông tin kết quả nếu công cụ hỗ trợ. |
-| **After throwing** | Điểm được chọn **kết thúc bằng một ngoại lệ thoát ra**, thường có thể lọc theo loại lỗi. | Đếm lỗi, ghi error metadata, đánh dấu span thất bại. |
-| **After/finally** | Điểm kết thúc bằng return **hoặc** throw theo ngữ nghĩa công cụ. | Dọn tài nguyên/context; ghi tổng thời lượng cả success/failure. |
-| **Around** | Bao quanh phần được chọn, có thể gọi `proceed` hoặc tương đương. | Điều phối trước/sau, bắt ngoại lệ, quyết định xử lý tiếp có chủ đích. |
+| **Before** | Before the join point proceeds into the intercepted part, if selected. | Open trace, mark start, attach correlation ID. |
+| **After returning** | The selected point **completes normally**. | Record success, inspect result details if tool supports it. |
+| **After throwing** | The selected point **ends with an escaping exception**, often filterable by error type. | Count errors, record error metadata, mark span failed. |
+| **After/finally** | The point ends by returning **or** throwing per tool semantics. | Clean up resources/context; record total duration for both success/failure. |
+| **Around** | Surrounds the selected part, able to call `proceed` or equivalent. | Coordinate before/after, catch exceptions, decide intentional continuation. |
 
-Tên `after throwing` mô tả **kết cục mà join point quan sát**. Nó không có nghĩa advice chỉ chạy khi có dòng `throw` trực tiếp trong source của target. Một method có thể gọi thư viện ném lỗi, và lỗi đó thoát qua method; ngược lại method có thể tự `throw` rồi `catch` và xử lý thành công trước khi return.
+The name `after throwing` describes **the outcome observed by the join point**. It does not mean the advice runs only when a `throw` statement appears directly in the target's source. A method may call a library that throws an error, and that error escapes through the method; conversely, a method may `throw` and then `catch` and handle it successfully before returning.
 
-### 2.2. Ví dụ quan trọng: exception bị bắt bên trong target
+### 2.2. Important example: exception caught inside target
 
 ```java
 String load() {
@@ -72,68 +72,68 @@ String load() {
 }
 ```
 
-Nếu `readRemote()` ném `IOException` nhưng `load()` bắt lỗi và trả `"cached"`, thì **method execution của `load()` kết thúc bình thường**. After-throwing advice gắn vào **execution của `load()`** thông thường không thấy `IOException` thoát ra. After-returning advice của `load()` có thể chạy.
+If `readRemote()` throws `IOException` but `load()` catches the error and returns `"cached"`, then **the method execution of `load()` completes normally**. After-throwing advice attached to **execution of `load()`** will typically not see `IOException` escaping. After-returning advice for `load()` may run.
 
-Một công cụ hỗ trợ join point ở **execution của `readRemote()`**, **call `readRemote()`** hoặc **exception handler** có thể quan sát sự kiện khác, nếu pointcut và weaving tương ứng được cài. Đây là lý do phải nêu **loại join point** thay vì nói mơ hồ “advice sẽ thấy mọi exception xảy ra trong hàm”.
+A tool supporting join points at **execution of `readRemote()`**, **call to `readRemote()`**, or **exception handlers** can observe a different event if the corresponding pointcut and weaving are configured. This is why you must specify the **join point kind** rather than vaguely stating "advice will see every exception occurring inside the function."
 
-### 2.3. Nếu before advice ném ngoại lệ thì sao?
+### 2.3. What if before advice throws an exception?
 
-Ví dụ before advice kiểm tra hoặc ghi log rồi ném lỗi **trước khi target bắt đầu**. Caller có thể thấy lời gọi thất bại dù target không được chạy. Tuy nhiên, after-throwing advice gắn chính xác vào **target execution** và advice bao ngoài cùng chuỗi có thể nhìn thấy các điểm lỗi khác nhau. Thứ tự và vùng bao phủ quyết định advice nào chạy khi chính một advice khác lỗi.
+For example, a before advice validates or logs and then throws an error **before the target starts**. The caller may see the call fail even though the target did not run. However, after-throwing advice attached strictly to **target execution** and an outermost advice in the chain may see different failure points. Ordering and coverage determine which advice runs when another advice fails.
 
-Không nên tuyên bố “mọi advice after-throwing chắc chắn bắt mọi lỗi trong chain”. Hãy vẽ các lớp advice và kiểm thử trên engine thật.
+Do not claim "every after-throwing advice definitely catches every error in the chain." Sketch the advice layers and test on the real engine.
 
-## 3. Những loại lỗi và trạng thái cần phân biệt
+## 3. Error types and states to distinguish
 
-### 3.1. Lỗi từ target
+### 3.1. Errors from the target
 
-Đây là lỗi sinh ra trong phần nghiệp vụ hoặc do hàm mà target gọi, rồi **không được xử lý trước khi thoát khỏi join point**.
+These are errors raised inside business code or by functions the target calls, and **not handled before exiting the join point**.
 
-Ví dụ:
+Example:
 
 ```java
 void dispatch(String id) {
     if (id == null) {
         throw new IllegalArgumentException("missing id");
     }
-    // xử lý
+    // process
 }
 ```
 
-Advice quan sát có thể ghi `IllegalArgumentException`, nhưng không nên thay quyết định xử lý nghiệp vụ của caller. Nếu phải chuyển đổi loại lỗi, cần hợp đồng được công bố về kiểu và thông tin cause.
+Observing advice can record `IllegalArgumentException`, yet should not override the caller's business handling decision. If the error type must be converted, there should be a published contract regarding the type and cause information.
 
-### 3.2. Lỗi từ chính advice
+### 3.2. Errors from the advice itself
 
-Lời gọi `metrics.recordFailure(ex)` có thể ném exception nếu backend đo lường gặp sự cố. Nếu advice ném lỗi mới khi target đã ném lỗi cũ, caller có nguy cơ chỉ thấy **lỗi của hệ thống đo lường**, còn lỗi gốc bị che.
+Calling `metrics.recordFailure(ex)` may throw an exception if the metrics backend fails. If the advice throws a new error when the target already threw an earlier one, the caller risks seeing only the **telemetry system's error**, masking the original error.
 
-Do đó phải có chính sách rõ:
+Therefore, establish a clear policy:
 
-- **Best-effort observability:** lỗi ghi log/metric thường không được thay đổi kết quả nghiệp vụ; có thể bắt và báo qua kênh dự phòng được kiểm soát.
-- **Chính sách bắt buộc:** một sự kiện audit phải được lưu bền vững có thể yêu cầu thất bại nếu ghi không thành công; đây là quyết định có ảnh hưởng đến hợp đồng, transaction và bảo đảm dữ liệu.
-- **Không nuốt lỗi gốc:** advice không được lặng lẽ trả về thành công trừ khi chức năng recovery được thiết kế và kiểm thử có chủ đích.
+- **Best-effort observability:** logging/metric errors generally must not alter the business outcome; they can be caught and reported via a controlled fallback channel.
+- **Mandatory policy:** an audit event that must be durably stored may require failing if writing fails; this is a decision affecting contracts, transactions, and data guarantees.
+- **Do not swallow the original error:** advice must not silently return normally unless a recovery feature is intentionally designed and tested.
 
-### 3.3. Lỗi từ cơ chế can thiệp
+### 3.3. Errors from the interception mechanism
 
-Lỗi khi tạo proxy, tìm method, resolve metadata, weave bytecode, load class hoặc xác định pointcut không nhất thiết là lỗi target. Việc gán tất cả exception cho cùng nhóm “thao tác nghiệp vụ thất bại” có thể làm sai metric và chẩn đoán.
+Failures when creating proxies, looking up methods, resolving metadata, weaving bytecode, loading classes, or evaluating pointcuts are not necessarily target errors. Grouping all exceptions into the same "business operation failed" bucket skews metrics and diagnostics.
 
-Ví dụ với Java reflection, `Method.invoke` dùng `InvocationTargetException` để bao ngoại lệ do target method ném. Nếu lời gọi reflection thất bại **trước khi vào target**, loại lỗi có thể khác. Advice cần biết nguồn lỗi nào đang quan sát để tránh gỡ cause sai hoặc báo cáo sai.
+For example, with Java reflection, `Method.invoke` uses `InvocationTargetException` to wrap exceptions thrown by the target method. If the reflection call fails **before entering the target**, the error type may differ. Advice needs to know which error source it is observing to avoid mis-unwrapping causes or misreporting.
 
-### 3.4. Lỗi bất đồng bộ
+### 3.4. Asynchronous errors
 
-Một API có thể trả về `CompletableFuture`/promise ngay mà không ném exception, sau đó future hoàn thành thất bại. **Return của method** và **completion của công việc** là hai mốc khác nhau:
+An API may return a `CompletableFuture`/promise immediately without throwing, and then the future completes with failure. **Method return** and **work completion** are two distinct milestones:
 
 ```text
-method submit() trả CompletableFuture   -> return bình thường
-                                        -> tác vụ chạy sau
-                                        -> future hoàn tất exceptionally
+method submit() returns CompletableFuture -> normal return
+                                          -> task runs later
+                                          -> future completes exceptionally
 ```
 
-Một after-throwing advice đặt tại **execution của `submit()`** không tự quan sát failure đến sau trong future. Muốn ghi thất bại end-to-end cần hook/callback tại sự kiện completion, với xử lý cancellation và các dạng wrapping exception theo abstraction bất đồng bộ đang dùng.
+An after-throwing advice placed at **execution of `submit()`** does not automatically observe failures occurring later in the future. Recording end-to-end failures requires hooks/callbacks at the completion event, handling cancellation and wrapping exceptions according to the asynchronous abstraction in use.
 
-## 4. Ngữ nghĩa after-throwing: chọn theo kết cục và loại lỗi
+## 4. After-throwing semantics: selecting by outcome and error type
 
-### 4.1. Phân biệt “throw xảy ra” và “throw thoát ra”
+### 4.1. Distinguishing "throw occurred" from "throw escaped"
 
-Một `throw` có thể được xử lý ngay trong target:
+A `throw` can be handled right inside the target:
 
 ```java
 int parseOrDefault(String value) {
@@ -145,13 +145,13 @@ int parseOrDefault(String value) {
 }
 ```
 
-`parseOrDefault("xyz")` vẫn **trả về 0 bình thường**. Advice after-throwing trên execution của `parseOrDefault` không nên ghi “method này ném NumberFormatException ra ngoài”. Nếu muốn thống kê số lần fallback, hãy thêm tín hiệu tường minh ở logic xử lý hoặc quan sát join point phù hợp khác nếu công cụ hỗ trợ.
+`parseOrDefault("xyz")` still **returns 0 normally**. After-throwing advice on the execution of `parseOrDefault` should not record "this method threw `NumberFormatException` outward." If you want to count fallback occurrences, add an explicit signal in the handling logic or observe another suitable join point if supported by the tool.
 
-Trong những mô hình có *exception handler join point*, điểm bắt lỗi là một loại điểm khác; nó không đồng nghĩa với after-throwing trên toàn bộ execution.
+In models that have *exception handler join points*, the catch point is a distinct point kind; it is not synonymous with after-throwing across the entire execution.
 
-### 4.2. Lọc exception theo kiểu
+### 4.2. Filtering exceptions by type
 
-Nhiều hệ thống AOP hỗ trợ điều kiện để advice chỉ phản ứng với một loại ngoại lệ hoặc nhóm kế thừa:
+Many AOP systems support conditions so advice reacts only to a specific exception type or inheritance hierarchy:
 
 ```text
 join point: execution of operation
@@ -159,73 +159,73 @@ when throwing: IOException
 advice: recordTechnicalFailure(...)
 ```
 
-Đây là **giả mã**, không phải cú pháp chung. Cần xác minh cơ chế lọc có dùng quan hệ subtype hay chỉ exact type, và có hỗ trợ binding đối tượng exception hay không.
+This is **pseudocode**, not universal syntax. Verify whether the filter mechanism uses subtype relationships or exact types only, and whether it supports binding the exception object.
 
-Nếu một method ném `IllegalArgumentException` nhưng pointcut/advice chỉ nhận `IOException`, advice đó có thể **không chạy**, dù lời gọi vẫn thất bại. Từ việc không có log after-throwing **không thể suy ra method thành công**.
+If a method throws `IllegalArgumentException` while the pointcut/advice only accepts `IOException`, that advice may **not run**, even though the call still failed. From the absence of an after-throwing log, **you cannot infer the method succeeded**.
 
-### 4.3. Matching thuộc điểm nào: call, execution hay proxy invocation?
+### 4.3. Which point does matching belong to: call, execution, or proxy invocation?
 
-- **Method execution:** Theo dõi exception thoát khỏi lần thực thi body theo mô hình hỗ trợ.
-- **Method call:** Theo dõi exception mà một điểm gọi cụ thể quan sát, nếu công cụ có call join point.
-- **Proxy invocation:** Theo dõi exception đi qua wrapper/proxy handler, không tự bao gồm lời gọi bypass proxy.
-- **Constructor / field / handler join point:** Chỉ có thể dùng nếu công cụ cung cấp đúng loại điểm đó.
+- **Method execution:** Tracks exceptions escaping execution of the body per supporting model.
+- **Method call:** Tracks exceptions observed by a specific call site, if the tool supports call join points.
+- **Proxy invocation:** Tracks exceptions passing through a wrapper/proxy handler; does not automatically cover calls bypassing the proxy.
+- **Constructor / field / handler join point:** Usable only if the tool provides that exact point kind.
 
-Cùng một exception có thể đi qua nhiều điểm được chọn. Nếu advice ghi metric tại cả call và execution, một lỗi nghiệp vụ có thể tạo **nhiều bản ghi**. Cần quyết định xem metric đếm **exception crossing a boundary**, **invocation failure** hay **logical operation failure**.
+The same exception can pass through multiple selected points. If advice records metrics at both call and execution, a single business error can produce **multiple records**. Decide whether the metric counts **exceptions crossing a boundary**, **invocation failures**, or **logical operation failures**.
 
-## 5. Ngữ cảnh lỗi gồm những gì?
+## 5. What does error context contain?
 
-Một bản ghi lỗi tốt phục vụ chẩn đoán, nhưng không làm lộ dữ liệu và không vô tình sửa hành vi. Cần phân loại theo nguồn.
+A good error record aids diagnostics without leaking data or unintentionally modifying behavior. Categorize it by source.
 
-### 5.1. Ngữ cảnh của join point
+### 5.1. Join point context
 
-Tùy khả năng công cụ, advice có thể có:
+Depending on tool capabilities, advice may have access to:
 
-- **Kind:** method call, method execution hoặc sự kiện khác.
-- **Signature:** tên phương thức, loại khai báo, kiểu tham số/return.
-- **Target/this:** tham chiếu đối tượng đích hoặc đối tượng nhận lời gọi; hai khái niệm có thể khác ở call point hoặc proxy.
-- **Arguments:** các tham số đã bind ở thời điểm join point xảy ra.
-- **Annotation/metadata:** marker, mức giám sát hoặc chính sách được đặt tại declaration.
-- **Location:** source/bytecode location nếu engine có thông tin vị trí.
-- **Timing:** mốc bắt đầu và kết thúc, số lần thử, attempt ID.
+- **Kind:** method call, method execution, or other event.
+- **Signature:** method name, declaring type, parameter/return types.
+- **Target/this:** reference to the target object or the object receiving the call; these two concepts can differ at call sites or proxies.
+- **Arguments:** parameters bound at the time the join point occurs.
+- **Annotation/metadata:** markers, monitoring levels, or policies placed on the declaration.
+- **Location:** source/bytecode location if the engine exposes positional info.
+- **Timing:** start and end timestamps, retry counts, attempt IDs.
 
-**Không phải mọi engine đưa tất cả trường này cho advice.** Đừng đọc tên method từ stack trace rồi giả định nó tương đương metadata chính thức của join point. Stack trace có thể thay đổi theo inlining, reflection, mã sinh và trạng thái debug symbols.
+**Not every engine exposes all of these fields to advice.** Do not read a method name from a stack trace and assume it equals official join point metadata. Stack traces can change due to inlining, reflection, generated code, and debug symbol availability.
 
-### 5.2. Ngữ cảnh của exception
+### 5.2. Exception context
 
-Trong Java, các thông tin hay dùng gồm:
+In Java, commonly used fields include:
 
-| Trường | Ý nghĩa | Lưu ý |
+| Field | Meaning | Notes |
 | --- | --- | --- |
-| `ex.getClass().getName()` | Tên loại exception. | Thường phù hợp làm nhóm lỗi có cardinality thấp hơn message tự do. |
-| `ex.getMessage()` | Nội dung lỗi do mã tạo ra. | Có thể chứa dữ liệu riêng tư, input, token hoặc đường dẫn. Cần lọc/sanitize trước khi ghi. |
-| `ex.getCause()` | Ngoại lệ nguồn được liên kết với lỗi hiện tại. | Có thể có chuỗi cause; cần tránh lặp vô hạn khi tự duyệt cấu trúc tùy biến. |
-| `ex.getSuppressed()` | Các lỗi phụ được ghi nhận bên cạnh lỗi chính. | Quan trọng trong cleanup/try-with-resources; không thay thế exception gốc. |
-| `ex.getStackTrace()` | Những frame thể hiện đường đi dẫn đến Throwable theo runtime. | Có chi phí và dữ liệu nhạy cảm; log chọn lọc, không mặc định in toàn bộ mọi lượt. |
+| `ex.getClass().getName()` | Exception type name. | Typically suitable for error grouping with lower cardinality than free-form messages. |
+| `ex.getMessage()` | Error message generated by code. | May contain private data, inputs, tokens, or paths. Filter/sanitize before recording. |
+| `ex.getCause()` | Underlying exception linked to the current error. | May form a cause chain; guard against infinite loops when traversing custom structures. |
+| `ex.getSuppressed()` | Secondary errors recorded alongside the primary error. | Important in cleanup/try-with-resources; does not replace the primary exception. |
+| `ex.getStackTrace()` | Frames showing the runtime path leading to the Throwable. | Has performance cost and sensitive details; log selectively rather than dumping in full on every occurrence. |
 
-Một Throwable có thể được bọc nhiều lớp. Đừng chỉ nhìn `getMessage()` của lớp ngoài rồi kết luận nguyên nhân gốc; cũng đừng tự ý gỡ mọi lớp wrapping, vì lớp wrapper có thể là một phần của **hợp đồng API**.
+A Throwable can be wrapped in multiple layers. Do not look only at the outer `getMessage()` and conclude the root cause; likewise, do not blindly strip every wrapper layer, because a wrapper class may be part of the **API contract**.
 
-### 5.3. Ngữ cảnh nghiệp vụ và tracing
+### 5.3. Business and tracing context
 
-Một sự kiện lỗi hữu ích thường cần:
+A useful error event typically needs:
 
-- **Operation name:** tên ổn định cho thao tác đang quan sát.
-- **Correlation/trace ID:** liên kết các log của cùng request hoặc tác vụ.
-- **Attempt ID:** phân biệt mỗi lần thử trong retry với một logical operation.
-- **Result category:** validation, transient I/O, timeout, cancellation hoặc lỗi không phân loại.
-- **Thời gian / môi trường:** mốc timestamp, service/module/version ở mức cần thiết.
-- **Outcome:** success/failure/cancelled, **được định nghĩa thống nhất**.
+- **Operation name:** a stable name for the observed operation.
+- **Correlation/trace ID:** links logs belonging to the same request or task.
+- **Attempt ID:** distinguishes each retry attempt within a single logical operation.
+- **Result category:** validation, transient I/O, timeout, cancellation, or unclassified error.
+- **Time / environment:** timestamp, service/module/version at necessary granularity.
+- **Outcome:** success/failure/cancelled, **consistently defined**.
 
-Không nên lưu nguyên body request, mật khẩu, khóa API, thẻ thanh toán, dữ liệu y tế hoặc thông tin nhận dạng không cần thiết. Có thể dùng danh mục allowlist cho metadata được phép ghi. Nếu phải ghi message từ exception, cần đánh giá khả năng message chứa input người dùng.
+Do not store raw request bodies, passwords, API keys, payment cards, health records, or unnecessary identifying data. Use an allowlist for permitted metadata. If you must log an exception message, evaluate whether it might contain user input.
 
-### 5.4. Ngữ cảnh trên thread không tự theo tác vụ async
+### 5.4. Thread-bound context does not automatically follow async tasks
 
-Một `ThreadLocal` correlation ID có thể hoạt động trong cùng thread, nhưng không tự bảo đảm truyền sang executor, callback hoặc coroutine. Advice lỗi ở thread khác có thể ghi mất trace ID hoặc giữ nhầm context nếu lifecycle không được quản lý. Với hệ thống bất đồng bộ, hãy thiết kế cơ chế truyền và dọn context theo abstraction của hệ thống, kiểm tra cả đường success, failure và cancellation.
+A `ThreadLocal` correlation ID may work within the same thread, yet is not automatically guaranteed to propagate across executors, callbacks, or coroutines. Error advice on another thread can log missing trace IDs or retain stale context if lifecycle management is neglected. For async systems, design context propagation and cleanup according to your system's concurrency abstraction, testing success, failure, and cancellation paths alike.
 
-## 6. Bảo toàn lỗi: nguyên tắc quan trọng nhất với advice quan sát
+## 6. Preserving errors: the most important principle for observational advice
 
-### 6.1. Mặc định nên truyền tiếp exception gốc
+### 6.1. Forward the original exception by default
 
-Trong một advice chỉ nhằm quan sát, hành vi mong muốn thường là:
+In an advice meant solely for observation, the desired behavior is typically:
 
 ```text
 try:
@@ -235,13 +235,13 @@ catch error:
     throw same error
 ```
 
-Giả mã trên chỉ diễn đạt ý tưởng. `proceed()`, bind exception, thứ tự advice và cách truyền tiếp tùy công cụ.
+The pseudocode above only conveys the idea. `proceed()`, exception binding, advice ordering, and rethrowing details depend on the tool.
 
-Nếu aspect biến `IOException` thành `RuntimeException` mà không có hợp đồng rõ, caller có thể mất khả năng xử lý lỗi đã dự kiến. Nếu aspect nuốt lỗi rồi trả một giá trị mặc định, metric “thành công” có thể tăng trong khi thao tác thực tế đã thất bại. Nếu một method được khai báo checked exception, việc chuyển đổi cần tuân thủ hợp đồng compile/runtime của Java.
+If an aspect turns an `IOException` into a `RuntimeException` without an explicit contract, the caller may lose the ability to handle expected errors. If an aspect swallows the error and returns a default value, "success" metrics may increment even though the operation actually failed. If a method declares checked exceptions, any conversion must conform to Java's compile-time and runtime contracts.
 
-### 6.2. Đừng để logging che exception gốc
+### 6.2. Do not let logging mask the original exception
 
-Đây là ví dụ *chỉ minh họa ý tưởng*, không phải chương trình độc lập:
+This is an *illustrative idea only*, not a standalone program:
 
 ```java
 try {
@@ -250,17 +250,17 @@ try {
     try {
         recordError(original);
     } catch (RuntimeException telemetryFailure) {
-        // Chính sách minh họa: bỏ qua lỗi telemetry để giữ lỗi gốc.
+        // Illustrative policy: ignore telemetry failure to preserve original error.
     }
     throw original;
 }
 ```
 
-Khi hiện thực thật, cần chú ý loại Throwable có thể được ném theo hợp đồng của around advice và cơ chế build. Đoạn này giả định `proceed` và phương thức bao quanh cho phép ném `Throwable`.
+In a real implementation, pay attention to which `Throwable` types can be thrown per the around advice contract and build mechanism. This snippet assumes `proceed` and the enclosing method allow throwing `Throwable`.
 
-Không mặc định bắt mọi `Throwable` của mã ứng dụng rồi tiếp tục chạy như thường. `Error` trên Java có thể chỉ ra sự cố nghiêm trọng, như cạn bộ nhớ; các chính sách telemetry nên tránh cấp phát hoặc thao tác phức tạp trong những tình huống đó. Việc bắt để **quan sát rồi ném lại ngay** khác với việc **nuốt và phục hồi**.
+Do not arbitrarily catch every `Throwable` in application code and resume running normally. An `Error` in Java can indicate a critical failure such as out-of-memory; telemetry policies should avoid heavy allocations or complex operations in such states. Catching to **observe and immediately rethrow** is very different from **swallowing and recovering**.
 
-### 6.3. Đừng để `finally` thay kết cục ngoài ý định
+### 6.3. Do not let `finally` alter the outcome unintentionally
 
 ```java
 try {
@@ -270,17 +270,17 @@ try {
 }
 ```
 
-Nếu `compute()` ném lỗi và `cleanup()` cũng ném lỗi, lỗi cleanup có thể trở thành lỗi được caller quan sát, che đi lỗi compute. Advice sau cùng cũng có rủi ro tương tự. Đối với thao tác cleanup đặc biệt quan trọng, cần thiết kế cách **ưu tiên lỗi gốc**, đính kèm lỗi phụ, hoặc bảo đảm cleanup không ném ngoại lệ ngoài hợp đồng.
+If `compute()` throws an error and `cleanup()` also throws an error, the cleanup error can become the error observed by the caller, masking the compute error. Final advice carries a similar risk. For critical cleanup operations, design how to **prioritize the original error**, attach secondary errors, or ensure cleanup does not throw out-of-contract exceptions.
 
-Trong Java, **try-with-resources** có quy tắc *suppressed exceptions* để giữ lỗi chính từ thân `try` khi đóng tài nguyên cũng lỗi. Nếu tự viết around advice tương tự, cần chú ý `Throwable.addSuppressed` và các điều kiện biên; không tùy tiện thay ngữ nghĩa thư viện hoặc tự nuốt mọi lỗi cleanup.
+In Java, **try-with-resources** uses *suppressed exceptions* rules to preserve the primary error from the `try` body when closing a resource also fails. If you write similar around advice yourself, pay attention to `Throwable.addSuppressed` and edge cases; do not arbitrarily alter library semantics or blindly swallow all cleanup failures.
 
-## 7. Thực hành Java 17: quan sát after-throwing và context qua dynamic proxy
+## 7. Java 17 practice: observing after-throwing and context via dynamic proxy
 
-Ví dụ sau dùng **Java JDK dynamic proxy** để mô phỏng một cơ chế AOP dựa trên interface. Annotation `@Observed` được đặt trên method của interface. Handler chọn những lời gọi qua proxy có marker, in hành vi trước, sau khi trả về, sau khi ném lỗi và khi cleanup.
+The following example uses a **Java JDK dynamic proxy** to simulate an interface-based AOP mechanism. The `@Observed` annotation is placed on an interface method. The handler selects calls through the proxy bearing that marker, printing behavior before, after returning, after throwing, and during cleanup.
 
-**Giới hạn:** Đây không phải bộ máy AOP toàn diện. Handler chỉ chặn lời gọi **đi qua proxy** và dùng `Method` của interface để đọc annotation. Nó không tự can thiệp field access, constructor, lời gọi trực tiếp đến target hoặc self-invocation.
+**Limitation:** This is not a comprehensive AOP engine. The handler only intercepts calls **passing through the proxy** and inspects the interface `Method` for annotations. It does not intercept field access, constructors, direct calls to the target, or self-invocation.
 
-Tạo file **`ErrorAdviceDemo.java`**:
+Create file **`ErrorAdviceDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -380,14 +380,14 @@ public class ErrorAdviceDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac ErrorAdviceDemo.java
 java ErrorAdviceDemo
 ```
 
-Kết quả **đúng thứ tự**:
+Output **in exact order**:
 
 ```text
 ADVICE before send
@@ -409,48 +409,48 @@ TARGET send DIRECT
 RESULT SENT DIRECT
 ```
 
-### 7.1. Phân tích theo ba đường
+### 7.1. Analysis across the three paths
 
-**Đường trả về thành công:** `proxy.send("OK")` chạy before → target → returning → finally. `IOException` và `IllegalArgumentException` không có ở đường này nên không có `ADVICE throwing`.
+**Normal return path:** `proxy.send("OK")` runs before → target → returning → finally. Neither `IOException` nor `IllegalArgumentException` occurs along this path, so there is no `ADVICE throwing`.
 
-**Đường checked exception:** `proxy.send("NETWORK")` đi vào target, target ném `IOException`. Reflection tạo `InvocationTargetException` làm wrapper. Handler lấy `wrapped.getCause()`, ghi loại và message, rồi **ném đúng exception gốc**. Vì `Sender.send` khai báo `throws IOException`, proxy có thể truyền checked exception này đến caller đúng hợp đồng. `finally` vẫn chạy.
+**Checked exception path:** `proxy.send("NETWORK")` enters the target, which throws `IOException`. Reflection creates `InvocationTargetException` as a wrapper. The handler extracts `wrapped.getCause()`, logs its type and message, and **throws the exact original exception**. Because `Sender.send` declares `throws IOException`, the proxy can propagate this checked exception to the caller per contract. `finally` still runs.
 
-**Đường runtime exception:** `proxy.send("")` ném `IllegalArgumentException`. Handler xử lý tương tự, caller thấy đúng loại runtime exception. Không có dòng `TARGET send ...` vì lỗi validation xảy ra trước lúc ghi dòng đó.
+**Runtime exception path:** `proxy.send("")` throws `IllegalArgumentException`. The handler processes it similarly, and the caller sees the exact runtime exception type. There is no `TARGET send ...` line because validation failed before that print statement.
 
-**Đường không được chọn:** `proxy.health()` đi qua handler nhưng `Observed` không có trên method `health`, nên không in dòng ADVICE. `target.send("DIRECT")` gọi trực tiếp target, không qua proxy nên cũng không in ADVICE dù method interface được đánh dấu.
+**Unselected path:** `proxy.health()` passes through the handler, but `@Observed` is absent on `health`, so no `ADVICE` lines are printed. `target.send("DIRECT")` calls the target directly without going through the proxy, so no `ADVICE` lines are printed even though the interface method is annotated.
 
-### 7.2. Tại sao không catch tất cả exception rồi gọi là “lỗi target”?
+### 7.2. Why not catch every exception and call it a "target error"?
 
-Handler chỉ catch `InvocationTargetException` để nhận diện lỗi **phát sinh từ phần được `Method.invoke` gọi**. Nếu `method.invoke` thất bại do điều kiện reflection/infrastructure khác, catch block trên không gắn nhãn nhầm lỗi đó là lỗi nghiệp vụ. `finally` vẫn chạy cho các ngoại lệ được ném bên trong `try`; vì vậy demo dùng nó để minh họa cleanup. Trong hệ thống thật, cần phân loại lỗi infrastructure/advice riêng để không đo sai tỷ lệ lỗi target.
+The handler catches only `InvocationTargetException` to identify errors **originating from what `Method.invoke` called**. If `method.invoke` fails due to another reflection/infrastructure condition, that catch block does not mislabel the error as a business error. `finally` still runs for exceptions thrown inside `try`; thus the demo uses it to illustrate cleanup. In a real system, classify infrastructure/advice errors separately so target error rates are not distorted.
 
-Ví dụ cũng **không** xử lý sự cố khi chính lệnh `System.out.println` bên trong advice thất bại. Nếu cần cam kết “telemetry không ảnh hưởng chức năng”, code thực tế phải đặt kênh ghi an toàn và chính sách lỗi phù hợp thay vì coi `println` là luôn thành công.
+The example also **does not** handle failures if `System.out.println` inside the advice fails. If you need a guarantee that "telemetry does not affect functionality," production code must use a safe output channel and an appropriate error policy rather than assuming `println` always succeeds.
 
-### 7.3. Checked exceptions và dynamic proxy
+### 7.3. Checked exceptions and dynamic proxies
 
-Java dynamic proxy có quy tắc quan trọng: một checked exception thoát khỏi `InvocationHandler` mà **không được khai báo** bởi method interface thích hợp có thể bị bọc trong `java.lang.reflect.UndeclaredThrowableException`. Vì vậy không được giả định mọi `Throwable` do handler ném đều đến caller cùng lớp ngoại lệ gốc.
+Java dynamic proxies have an important rule: a checked exception escaping an `InvocationHandler` that is **not declared** by the corresponding interface method may be wrapped in `java.lang.reflect.UndeclaredThrowableException`. Therefore, do not assume every `Throwable` thrown by a handler reaches the caller with its original exception class.
 
-Trong demo, `IOException` **được khai báo** bởi `send(String)`, còn `IllegalArgumentException` là unchecked exception, nên cách truyền lỗi là hợp lệ. Nếu thay `throws IOException` bằng một interface không khai báo checked exception tương ứng, cần kiểm thử kiểu caller thực sự nhận.
+In the demo, `IOException` **is declared** by `send(String)`, and `IllegalArgumentException` is an unchecked exception, so forwarding them is valid. If you remove `throws IOException` or use an interface not declaring that checked exception, test what type the caller actually receives.
 
-### 7.4. Lưu ý về tên class, runtime và annotation
+### 7.4. Notes on class names, runtime, and annotations
 
-- Tên tệp phải là `ErrorAdviceDemo.java` vì class public tương ứng là `ErrorAdviceDemo`.
-- Annotation `@Observed` có `RetentionPolicy.RUNTIME` để reflection tra cứu được.
-- Annotation đặt ở **interface method** và handler đọc `Method` nhận từ proxy theo interface. Nếu chỉ chuyển marker sang implementation, phép `method.isAnnotationPresent(Observed.class)` trong ví dụ **không tự tra cứu declaration khác**.
-- Code sử dụng tính năng Java phổ biến, tương thích JDK 17 trở lên, không cần thư viện AOP ngoài JDK.
+- The file name must be `ErrorAdviceDemo.java` because the public class is `ErrorAdviceDemo`.
+- The `@Observed` annotation uses `RetentionPolicy.RUNTIME` so reflection can look it up.
+- The annotation is placed on the **interface method**, and the handler reads the `Method` passed to the proxy for that interface. If you move the marker solely to the implementation class, `method.isAnnotationPresent(Observed.class)` in this example **does not automatically look up other declarations**.
+- The code uses standard Java features, is compatible with JDK 17+, and needs no AOP library outside the JDK.
 
-### 7.5. Bài thực hành mở rộng
+### 7.5. Extended practice exercises
 
-Hãy thử lần lượt, mỗi lần dự đoán stdout trước khi chạy:
+Try these one by one, predicting stdout before each run:
 
-1. Bỏ `@Observed` khỏi interface method `send`: handler vẫn gọi target, nhưng không in dòng ADVICE.
-2. Gọi `target.send("NETWORK")` trong `try/catch`: caller nhận `IOException` nhưng không có advice vì bỏ qua proxy.
-3. Đổi điều kiện target để một nhánh **catch IOException nội bộ và trả fallback**: after-throwing của proxy không chạy ở nhánh fallback; after-returning có thể chạy.
-4. Viết một handler khác ghi lỗi sau khi catch rồi trả giá trị giả: đánh giá vì sao đó là **thay đổi hợp đồng**, không còn quan sát thuần.
-5. Thêm một advice/wrapper ngoài proxy: thử nghiệm thứ tự log khi lỗi target phát sinh và khi một tầng advice tự ném lỗi.
+1. Remove `@Observed` from the `send` interface method: the handler still calls the target, but prints no `ADVICE` lines.
+2. Call `target.send("NETWORK")` inside a `try/catch`: the caller receives `IOException` with no advice because it bypassed the proxy.
+3. Change the target condition so one branch **catches `IOException` internally and returns a fallback**: the proxy's after-throwing does not run on the fallback branch; after-returning may run.
+4. Write another handler that logs the error after catching and then returns a dummy value: evaluate why that is a **contract change**, no longer pure observation.
+5. Add another advice/wrapper outside the proxy: experiment with the log order when the target fails and when an advice layer itself throws.
 
-## 8. Around advice và quy tắc “proceed”
+## 8. Around advice and the "proceed" rule
 
-Một số mô hình AOP có **around advice**, cho phép bao quanh phần thực thi qua thao tác thường gọi `proceed`. Giả mã:
+Some AOP models provide **around advice**, letting you wrap execution via an operation typically called `proceed`. Pseudocode:
 
 ```text
 around selected join point:
@@ -466,26 +466,26 @@ around selected join point:
         context.close()
 ```
 
-**Điểm cần nhớ:**
+**Points to remember:**
 
-- `proceed` có thể tiếp tục vào advice bên trong rồi mới tới target; không nhất thiết gọi thẳng target.
-- Việc gọi `proceed` 0 lần, 1 lần hay nhiều lần tùy năng lực engine và ý định thiết kế; có thể khiến target không chạy hoặc chạy lặp.
-- `catch` trong around có thể quan sát lỗi thoát từ **các tầng nằm bên trong**, gồm cả target và advice khác, không chỉ exception được ném ở source của target.
-- Advice có thể chuyển exception thành kết quả hoặc chuyển kiểu, nhưng đây là thay đổi ngữ nghĩa phải có hợp đồng và ca kiểm thử.
-- `finally` là nơi phù hợp để đóng context nếu việc cleanup không làm hỏng exception gốc.
+- `proceed` may continue into inner advices before reaching the target; it does not necessarily invoke the target directly.
+- Calling `proceed` 0, 1, or multiple times depends on engine capabilities and design intent; it can prevent the target from running or run it repeatedly.
+- `catch` inside around can observe errors escaping from **inner layers**, including both the target and other advices, not only exceptions thrown directly in the target's source.
+- Advice can turn an exception into a result or convert its type, but this is a semantic change requiring a contract and test cases.
+- `finally` is a suitable place to close context provided cleanup does not corrupt the original exception.
 
-### 8.1. Đếm lỗi và retry
+### 8.1. Counting errors and retry
 
-Nếu một around advice gọi `proceed` nhiều lần để retry, after-throwing ở bên trong có thể ghi **mỗi attempt lỗi**, trong khi advice ngoài cùng chỉ thấy lần cuối thành công. Hai bộ đếm có nghĩa khác nhau:
+If an around advice calls `proceed` multiple times to retry, an inner after-throwing advice may record **each failed attempt**, whereas an outermost advice only sees the final success. The two counters have different meanings:
 
-- **Attempt failure count:** số lần thử thất bại.
-- **Logical operation failure count:** số thao tác cuối cùng thất bại sau mọi lần thử.
+- **Attempt failure count:** number of failed attempts.
+- **Logical operation failure count:** number of operations that ultimately failed after all attempts.
 
-Hãy chọn metric cần đo và vị trí đặt advice theo ý nghĩa ấy. Đối với tác vụ có side effect (gửi tiền, tạo hóa đơn, phát sự kiện), tự động retry từ aspect có thể thực hiện thao tác nhiều lần và gây sai dữ liệu nếu thiếu idempotency, backoff, timeout và điều kiện retry hợp lệ.
+Choose the metric to measure and advice placement according to that meaning. For operations with side effects (transferring money, creating invoices, emitting events), automatically retrying from an aspect can execute the operation multiple times and corrupt data without idempotency, backoff, timeouts, and valid retry conditions.
 
-## 9. Nhiều advice: ai nhìn thấy lỗi nào?
+## 9. Multiple advices: who sees which error?
 
-Giả sử có hai advice around A và B bao quanh một target:
+Suppose two around advices A and B wrap a target:
 
 ```text
 A.before
@@ -495,33 +495,33 @@ A.before
 A.after / A.catch
 ```
 
-Khi target ném lỗi:
+When the target throws an error:
 
-1. B ở tầng trong có thể ghi nhận lỗi trước.
-2. Nếu B **ném tiếp lỗi**, A có thể ghi nhận cùng lỗi.
-3. Nếu B **bắt rồi trả fallback**, A có thể thấy kết thúc bình thường.
-4. Nếu B **thay lỗi gốc bằng lỗi mới**, A sẽ thấy loại lỗi do B ném ra.
-5. Nếu A ghi lỗi sau B, cùng một logical failure có thể tạo **hai bản ghi** ở các tầng quan sát.
+1. B on the inner layer may record the error first.
+2. If B **rethrows the error**, A can record the same error.
+3. If B **catches and returns a fallback**, A may see normal completion.
+4. If B **replaces the original error with a new error**, A sees the error type thrown by B.
+5. If A logs the error after B, a single logical failure can produce **two records** at different observation layers.
 
-Thứ tự A/B không được suy từ thứ tự xuất hiện của file source; nó do cơ chế AOP và cấu hình precedence quyết định. Khi có nhiều aspect, nên định nghĩa rõ:
+The A/B ordering cannot be inferred from the order of source files; it is governed by the AOP mechanism and precedence configuration. When multiple aspects exist, define clearly:
 
-- Advice nào chịu trách nhiệm logging, tracing, transaction hoặc retry?
-- Có bao nhiêu bản ghi cho **một attempt** hoặc **một logical operation**?
-- Lớp nào có quyền biến đổi exception?
-- Advice nằm trong hay ngoài transaction boundary và điểm commit?
-- Nếu advice ném lỗi, những advice phía ngoài có quan sát được không?
+- Which advice owns logging, tracing, transactions, or retries?
+- How many records are emitted for **one attempt** versus **one logical operation**?
+- Which layer has authority to transform exceptions?
+- Is the advice inside or outside the transaction boundary and commit point?
+- If an advice throws an error, do outer advices observe it?
 
-### 9.1. Ví dụ ngữ nghĩa transaction
+### 9.1. Transaction semantics example
 
-Một method có thể **trả về bình thường** nhưng giao dịch chưa commit. Nếu advice “success” nằm ở bên trong transaction boundary, log success có thể xuất hiện **trước** khi commit thất bại ở tầng ngoài. Để ghi nhận thành công bền vững, phải quan sát đúng mốc commit/outbox hoặc cơ chế giao dịch được công bố; after-returning của một method không tự chứng minh dữ liệu đã được lưu bền vững.
+A method may **return normally** while the transaction has not yet committed. If a "success" advice sits inside the transaction boundary, the success log can appear **before** the commit fails at the outer layer. To record durable success, you must observe the actual commit/outbox point or published transaction mechanism; after-returning of a method does not by itself prove data was durably persisted.
 
-Điểm này là một ví dụ điển hình tại sao **join point và thứ tự advice** quyết định ngữ nghĩa quan sát lỗi.
+This point is a classic illustration of why **join points and advice ordering** determine error-observation semantics.
 
-## 10. Ngữ cảnh lỗi trong logging, tracing và audit
+## 10. Error context in logging, tracing, and auditing
 
-### 10.1. Một cấu trúc bản ghi gợi ý
+### 10.1. A suggested record structure
 
-Một sự kiện lỗi có thể chứa trường:
+An error event might include fields such as:
 
 ```text
 event = "operation_failed"
@@ -529,158 +529,158 @@ operation = "payment-authorize"
 outcome = "failure"
 error.type = "IOException"
 error.category = "dependency"
-trace_id = "<id được truyền trong context>"
+trace_id = "<id propagated in context>"
 attempt = 2
-duration_ms = <số đo đã tính>
+duration_ms = <measured value>
 ```
 
-Đây là **mẫu dữ liệu minh họa**, không phải chuẩn bắt buộc hoặc output của chương trình Java ở trên. Ở môi trường thực tế, `trace_id` phải đến từ context hợp lệ; không tự phát sinh một ID mới riêng cho mỗi tầng advice rồi phá mất khả năng tương quan.
+This is an **illustrative data template**, not a mandatory standard or output of the Java program above. In production, `trace_id` must come from a valid context; do not generate a brand-new ID per advice layer and break correlation.
 
-Không nên dùng toàn bộ `error.message` làm nhãn metric vì thường làm cardinality tăng rất cao và có thể chứa dữ liệu người dùng. Với metric, ưu tiên loại lỗi/nhóm thao tác có số giá trị được kiểm soát; với log chi tiết, áp quy tắc redaction và retention.
+Do not use the full `error.message` as a metric label because it usually causes very high cardinality and may contain user data. For metrics, prefer controlled error types/operation groups; for detailed logs, apply redaction and retention rules.
 
-### 10.2. Phân biệt audit và log lỗi
+### 10.2. Distinguishing audit from error logs
 
-**Log lỗi** thường phục vụ chẩn đoán và có thể là best-effort. **Audit** có thể là bằng chứng bắt buộc cho một hành động nhạy cảm, cần kiểm soát độ bền, thứ tự, chống sửa và quan hệ với transaction.
+**Error logs** typically serve diagnostics and can be best-effort. **Audits** may be mandatory evidence for sensitive actions, requiring controls for durability, ordering, tamper resistance, and transactional relationship.
 
-Nếu policy yêu cầu audit phải được ghi thành công trước khi thao tác được coi là hoàn tất, một aspect chỉ gọi logger không tự tạo bảo đảm đó. Cần thiết kế hợp đồng lưu trữ/transaction phù hợp. Advice có thể là điểm kích hoạt, nhưng không thay thế thiết kế tính nhất quán dữ liệu.
+If policy requires an audit record to be written successfully before the operation is considered complete, an aspect merely calling a logger does not create that guarantee. You need an appropriate storage/transaction contract. Advice can be the trigger point, but it does not replace data consistency design.
 
-### 10.3. Không ghi dữ liệu nhạy cảm từ exception
+### 10.3. Do not log sensitive data from exceptions
 
-Ngoại lệ có thể chứa SQL text, đường dẫn nội bộ, token, thông tin người dùng và dữ liệu request. Không tự động serialize toàn bộ arguments, target hoặc stack trace ở mọi lỗi. Hãy dùng allowlist trường an toàn và bộ lọc/redaction; kiểm soát ai được truy cập log và thời gian lưu.
+Exceptions can contain SQL text, internal file paths, tokens, user info, and request payloads. Do not automatically serialize all arguments, targets, or stack traces on every error. Use an allowlist of safe fields and filtering/redaction; control who can access logs and how long they are retained.
 
-### 10.4. Phân loại và mức độ cảnh báo
+### 10.4. Classification and alert severity
 
-Không phải ngoại lệ nào cũng là sự cố vận hành cần báo động. `IllegalArgumentException` do input không hợp lệ có thể là vấn đề phía caller; `IOException` từ dependency có thể là lỗi hạ tầng; cancellation có thể là hành vi mong đợi. Phân loại dựa trên hợp đồng API và ngữ cảnh, không chỉ tên exception.
+Not every exception is an operational incident requiring an alert. `IllegalArgumentException` from invalid input may be a caller issue; `IOException` from a dependency may be an infrastructure error; cancellation may be expected behavior. Classify based on API contracts and context, not solely exception class names.
 
-Nếu đo tỷ lệ lỗi, định nghĩa mẫu số: tổng invocation, tổng request, tổng attempt hay tổng logical operation. Không trộn kết quả của các lớp advice khác nhau vào một chỉ số mà không có quy tắc chống trùng.
+When measuring error rates, define the denominator: total invocations, total requests, total attempts, or total logical operations. Do not mix counts from different advice layers into one metric without deduplication rules.
 
-## 11. Bất đồng bộ: failure sau khi method trả về
+## 11. Asynchrony: failure after the method returns
 
-Xét API trả `CompletionStage<String>`:
+Consider an API returning `CompletionStage<String>`:
 
 ```java
 CompletionStage<String> fetchAsync(String key)
 ```
 
-Có ít nhất ba trường hợp:
+There are at least three cases:
 
-1. **Ném lỗi đồng bộ trước khi return:** execution của `fetchAsync` kết thúc bằng throw; after-throwing tương ứng có thể chạy.
-2. **Return một stage đã hoàn tất exceptionally:** lời gọi `fetchAsync` **trả về bình thường** một đối tượng stage; lỗi thuộc trạng thái completion của stage.
-3. **Return stage chưa hoàn tất, sau đó lỗi:** cũng là normal method return, rồi future failure xảy ra muộn hơn.
+1. **Throws synchronously before returning:** execution of `fetchAsync` ends with a throw; corresponding after-throwing can run.
+2. **Returns a stage already completed exceptionally:** the `fetchAsync` call **returns normally** with a stage object; the error resides in the stage's completion state.
+3. **Returns an incomplete stage, then fails later:** also a normal method return, with future failure occurring later.
 
-Một advice muốn quan sát **lỗi cuối cùng của tác vụ** phải đăng ký hook vào completion bằng abstraction phù hợp, chẳng hạn `whenComplete` của `CompletionStage` trong Java; đồng thời tránh đổi kết quả/cancellation hoặc tạo side effect không mong muốn. Ví dụ khái niệm:
+An advice aiming to observe the **final failure of the task** must register a hook on completion using the appropriate abstraction, such as `whenComplete` on `CompletionStage` in Java, while avoiding altering results/cancellation or causing unintended side effects. Conceptual example:
 
 ```java
 CompletionStage<String> stage = fetchAsync(key);
 stage.whenComplete((value, failure) -> {
     if (failure != null) {
-        // ghi nhận kết quả bất đồng bộ; cân nhắc wrapping exception
+        // record async outcome; account for exception wrapping
     }
 });
 ```
 
-Đoạn trên là **mã minh họa không độc lập**, giả định `fetchAsync` và `key` đã tồn tại; không dùng như một chương trình chạy trực tiếp. `whenComplete` và các combinator có quy tắc về lỗi callback và stage phụ thuộc; cần xử lý riêng nếu mục tiêu là tuyệt đối không đổi semantics. Ngoài ra, biểu diễn lỗi từ `join()`, `get()` hoặc chain async có thể có wrapper; không tự gỡ/đổi exception tùy tiện.
+The snippet above is **non-standalone illustrative code**, assuming `fetchAsync` and `key` exist; do not run it directly as a standalone program. `whenComplete` and combinators have rules regarding callback errors and dependent stages; handle those separately if the goal is strictly non-intrusive observation. Moreover, error representations from `join()`, `get()`, or async chains may include wrappers; do not strip or alter exceptions arbitrarily.
 
-## 12. Tính đúng đắn khi gắn advice theo pointcut
+## 12. Correctness when attaching advice via pointcuts
 
-Một advice after-throwing tốt không chỉ có logic catch đúng; nó còn phải **được áp dụng đúng nơi**.
+Good after-throwing advice does not just have correct catch logic; it must also **be applied in the right places**.
 
-### 12.1. Kiểm thử điểm được chọn và điểm bị loại
+### 12.1. Testing selected and excluded points
 
-- **Positive:** method được pointcut chọn ném exception ra ngoài; advice failure ghi nhận đúng một occurrence theo hợp đồng.
-- **Negative thành công:** cùng method trả bình thường; không ghi failure.
-- **Negative không khớp pointcut:** method khác ném lỗi; không được advice này xử lý.
-- **Bị bắt nội bộ:** target bắt lỗi và trả fallback; after-throwing trên target execution không chạy.
-- **Direct target:** khi dùng proxy, lời gọi bypass proxy không chạy handler.
-- **Self-invocation:** proxy đơn giản có thể không chặn lời gọi method khác trên `this`; weaving có thể khác.
-- **Lỗi trước target:** before advice hoặc cơ chế tạo proxy lỗi; cần xác định tầng after-throwing nào thấy.
-- **Nhiều advice:** thứ tự, đếm trùng, thay exception và truyền tiếp được kiểm thử.
-- **Checked exception:** caller nhận loại đúng hay `UndeclaredThrowableException` ở biên dynamic proxy.
-- **Async:** phân biệt lỗi đồng bộ và stage hoàn thành exceptionally.
-- **Telemetry failure:** lỗi logger/metrics có che mất lỗi gốc không?
+- **Positive:** a method selected by the pointcut throws an exception outward; failure advice records exactly one occurrence per contract.
+- **Negative success:** the same method returns normally; no failure recorded.
+- **Negative out-of-pointcut:** another method throws an error; it is not handled by this advice.
+- **Internally caught:** target catches error and returns fallback; after-throwing on target execution does not run.
+- **Direct target:** when using proxies, calls bypassing the proxy do not run the handler.
+- **Self-invocation:** simple proxies may not intercept calls to another method on `this`; weaving may differ.
+- **Error before target:** before advice or proxy creation fails; verify which after-throwing layer sees it.
+- **Multiple advices:** ordering, duplicate counting, exception replacement, and propagation are tested.
+- **Checked exceptions:** does the caller receive the right type or `UndeclaredThrowableException` at a dynamic proxy boundary?
+- **Async:** distinguish synchronous errors from stages completing exceptionally.
+- **Telemetry failure:** do logger/metrics errors mask the original error?
 
-### 12.2. Ma trận ca kiểm thử cụ thể
+### 12.2. Concrete test case matrix
 
-| Tình huống | Target execution kết thúc | Advice failure kỳ vọng | Caller kỳ vọng |
+| Scenario | Target execution ends | Expected failure advice | Expected caller outcome |
 | --- | --- | --- | --- |
-| Method được chọn trả `"OK"` | Bình thường | Không chạy. | Nhận `"OK"`. |
-| Method được chọn ném `IOException` | Ném ra ngoài. | Chạy, nếu matcher cho phép kiểu này. | Nhận exception theo hợp đồng. |
-| Method được chọn ném `IllegalArgumentException` | Ném ra ngoài. | Chạy nếu không chỉ lọc `IOException`. | Nhận runtime exception. |
-| Target catch exception và return fallback | Bình thường. | Không chạy đối với execution đó. | Nhận fallback. |
-| Method không thuộc pointcut ném lỗi | Ném ra ngoài. | Advice cụ thể này không chạy. | Vẫn nhận lỗi theo đường thường. |
-| Proxy bị bypass | Target có thể ném. | Handler của proxy không chạy. | Nhận exception trực tiếp từ target. |
-| Method trả stage rồi stage lỗi | Method return bình thường. | After-throwing đồng bộ không tự chạy. | Xử lý lỗi tại stage. |
-| Advice logging tự ném | Có thể target đã lỗi. | Phụ thuộc vùng advice/cơ chế. | Cần chính sách để không che lỗi gốc ngoài chủ đích. |
+| Selected method returns `"OK"` | Normal | Does not run. | Receives `"OK"`. |
+| Selected method throws `IOException` | Throws outward. | Runs, if matcher permits this type. | Receives exception per contract. |
+| Selected method throws `IllegalArgumentException` | Throws outward. | Runs unless filtering strictly for `IOException`. | Receives runtime exception. |
+| Target catches exception and returns fallback | Normal. | Does not run for that execution. | Receives fallback. |
+| Method outside pointcut throws | Throws outward. | This specific advice does not run. | Still receives error via normal path. |
+| Proxy bypassed | Target may throw. | Proxy handler does not run. | Receives exception directly from target. |
+| Method returns stage then stage fails | Method returns normally. | Synchronous after-throwing does not run automatically. | Handles error at stage. |
+| Logging advice itself throws | Target may have failed. | Depends on advice region/mechanism. | Needs policy so original error is not unintentionally masked. |
 
-## 13. Sai lầm thường gặp và cách sửa
+## 13. Common mistakes and fixes
 
-**Sai lầm 1 — “Có `throw` trong source thì after-throwing chắc chắn chạy”.** Sai nếu exception bị bắt bên trong trước khi thoát khỏi join point. Hãy đặt đúng loại điểm và vẽ đường truyền lỗi.
+**Mistake 1 — "If there is a `throw` in source code, after-throwing definitely runs."** False if the exception is caught internally before escaping the join point. Choose the right point kind and trace error propagation.
 
-**Sai lầm 2 — “After-finally và after-throwing như nhau”.** After/finally liên quan đến cả hai kết cục, còn after-throwing nhắm kết cục exception. Với cleanup cần tính cả success/failure.
+**Mistake 2 — "After-finally and after-throwing are the same."** After/finally applies to both outcomes, whereas after-throwing targets exception outcomes. Cleanup must account for both success and failure.
 
-**Sai lầm 3 — “Advice ghi lỗi thì nên nuốt exception để request không thất bại”.** Đây là thay đổi hợp đồng. Với logging/metrics quan sát, mặc định giữ lỗi gốc và để caller quyết định.
+**Mistake 3 — "Error-logging advice should swallow exceptions so the request doesn't fail."** That changes the contract. For observational logging/metrics, preserve the original error by default and let the caller decide.
 
-**Sai lầm 4 — “Dùng `ex.getMessage()` làm mã lỗi duy nhất”.** Message có thể đổi theo input, phiên bản và chứa bí mật. Dùng classification ổn định và metadata đã lọc.
+**Mistake 4 — "Use `ex.getMessage()` as the sole error code."** Messages can vary by input or version and contain secrets. Use stable classifications and sanitized metadata.
 
-**Sai lầm 5 — “Một lỗi chỉ tạo một bản ghi after-throwing”.** Nếu nhiều advice, nhiều join point hoặc nhiều lần thử cùng quan sát, số bản ghi có thể lớn hơn một. Phải định nghĩa phạm vi đếm và correlation.
+**Mistake 5 — "One error produces only one after-throwing record."** If multiple advices, multiple join points, or multiple attempts observe it, record counts may exceed one. Define counting scope and correlation.
 
-**Sai lầm 6 — “Advice after-throwing bao mọi lỗi hệ thống”.** Sai nếu điểm không được chọn, đường gọi bypass proxy, lỗi phát sinh ngoài vùng hook hoặc loại exception không match.
+**Mistake 6 — "After-throwing advice covers every error in the system."** False if the point is unselected, the call path bypasses the proxy, the error occurs outside the hook region, or the exception type does not match.
 
-**Sai lầm 7 — “`finally` luôn an toàn”.** Cleanup có thể ném lỗi và che lỗi gốc. Cần chính sách bảo toàn lỗi chính và xử lý lỗi phụ.
+**Mistake 7 — "`finally` is always safe."** Cleanup can throw and mask the original error. Establish a policy preserving the primary error and handling secondary ones.
 
-**Sai lầm 8 — “Method async trả future nghĩa là thành công”.** Nó chỉ có thể cho biết thao tác tạo/gửi task đã trả về; trạng thái cuối cần quan sát completion.
+**Mistake 8 — "An async method returning a future means it succeeded."** It only indicates the task creation/submission call returned; final state requires observing completion.
 
-**Sai lầm 9 — “Exception do reflection bọc là loại lỗi nghiệp vụ mới”.** Với `Method.invoke`, `InvocationTargetException` là wrapper cho lỗi target; gỡ wrapper phải có hiểu biết về hợp đồng gọi và loại checked exception.
+**Mistake 9 — "A reflection-wrapped exception is a new business error type."** With `Method.invoke`, `InvocationTargetException` wraps the target error; unwrapping requires understanding call contracts and checked exception rules.
 
-**Sai lầm 10 — “Hễ có annotation thì advice chạy”.** Annotation chỉ là metadata. Cần matcher, loại join point và cơ chế weaving/proxy thực sự đi qua lời gọi.
+**Mistake 10 — "Having an annotation means advice runs."** An annotation is just metadata. You still need a matching pointcut, join point kind, and a weaving/proxy mechanism actually on the call path.
 
-## 14. Tự kiểm tra kiến thức
+## 14. Knowledge self-check
 
-**Câu 1.** `process()` bắt `IOException` từ `read()` rồi trả dữ liệu cache. After-throwing trên execution của `process` có chạy không?
+**Question 1.** `process()` catches `IOException` from `read()` and returns cached data. Does after-throwing on the execution of `process` run?
 
-**Đáp án:** Không đối với `IOException` đã được xử lý nội bộ, vì execution của `process` trả về bình thường. Một advice trên điểm khác, nếu được hỗ trợ, có thể quan sát lỗi của `read`.
+**Answer:** Not for the internally handled `IOException`, because the execution of `process` returns normally. An advice on another point, if supported, may observe `read`'s error.
 
-**Câu 2.** Vì sao advice after-throwing nên được thiết kế để truyền lại đúng Throwable gốc?
+**Question 2.** Why should after-throwing advice be designed to rethrow the exact original `Throwable`?
 
-**Đáp án:** Để giữ hợp đồng của target, khả năng xử lý của caller, chain cause và phân loại lỗi; chuyển/nuốt lỗi là thay đổi hành vi cần chủ đích.
+**Answer:** To preserve the target's contract, caller's handling capabilities, cause chain, and error classification; converting or swallowing errors is a behavioral change that must be intentional.
 
-**Câu 3.** Method interface khai báo `throws IOException`. JDK proxy handler nhận `InvocationTargetException` từ `Method.invoke`. Làm gì để caller nhận `IOException`?
+**Question 3.** An interface method declares `throws IOException`. A JDK proxy handler receives `InvocationTargetException` from `Method.invoke`. What should it do so the caller receives `IOException`?
 
-**Đáp án:** Lấy `getCause()` là IOException và ném tiếp cause đó. Nếu tự ném checked exception không được method interface khai báo, proxy có thể bọc thành `UndeclaredThrowableException`.
+**Answer:** Call `getCause()` to obtain the `IOException` and rethrow that cause. If it throws a checked exception not declared by the interface method, the proxy may wrap it in `UndeclaredThrowableException`.
 
-**Câu 4.** Lỗi của chính logger xảy ra trong `finally` sau khi target ném lỗi. Rủi ro lớn nhất là gì?
+**Question 4.** A logger's own error occurs in `finally` after the target threw an error. What is the biggest risk?
 
-**Đáp án:** Exception logger có thể che lỗi target, khiến caller và metric nhận sai nguyên nhân.
+**Answer:** The logger exception can mask the target error, causing the caller and metrics to receive the wrong root cause.
 
-**Câu 5.** Khi target tự catch rồi retry ba lần trước khi return thành công, after-throwing gắn execution của toàn bộ target có ghi ba lỗi attempt không?
+**Question 5.** When the target catches and retries three times internally before returning normally, does after-throwing attached to the outer target execution record three attempt errors?
 
-**Đáp án:** Không, nếu các lỗi attempt đều được bắt nội bộ và execution cuối cùng trả bình thường. Muốn đếm attempt phải đặt hook ở phạm vi phù hợp hoặc phát metric tường minh tại cơ chế retry.
+**Answer:** No, if the attempt errors are all caught internally and the execution ultimately returns normally. To count attempts, attach hooks at the appropriate scope or emit metrics explicitly inside the retry mechanism.
 
-**Câu 6.** Một `CompletableFuture` được return bình thường rồi hoàn thành exceptionally. Advice failure trên execution method có đủ để phát hiện không?
+**Question 6.** A `CompletableFuture` is returned normally and then completes exceptionally. Is failure advice on the method execution sufficient to detect it?
 
-**Đáp án:** Không. Cần quan sát trạng thái completion của future; không đồng nhất return bình thường với tác vụ thành công.
+**Answer:** No. You must observe the future's completion state; do not equate a normal return with a successful task.
 
-**Câu 7.** Vì sao cần trace ID và attempt ID khác nhau khi quan sát lỗi?
+**Question 7.** Why are separate trace ID and attempt ID needed when observing errors?
 
-**Đáp án:** Trace ID liên kết nhiều sự kiện của cùng request/luồng, còn attempt ID phân biệt các lượt thử khi retry. Một logical operation có thể gồm nhiều attempts.
+**Answer:** Trace ID links multiple events of the same request/flow, while attempt ID distinguishes individual retry attempts. A single logical operation can consist of multiple attempts.
 
-**Câu 8.** Nếu hai around advice đều ghi exception nhưng advice trong chuyển lỗi thành kết quả fallback, advice ngoài sẽ nhìn thấy gì?
+**Question 8.** If two around advices both record exceptions, and the inner advice turns the error into a fallback result, what will the outer advice see?
 
-**Đáp án:** Tùy thứ tự/lớp bao; nếu tầng trong catch và return fallback, tầng ngoài thường quan sát kết thúc bình thường thay vì lỗi target đã bị xử lý.
+**Answer:** Depends on ordering/nesting; if the inner layer catches and returns a fallback, the outer layer usually observes normal completion instead of the handled target error.
 
-## 15. Checklist trước khi áp dụng vào hệ thống thật
+## 15. Checklist before applying to production
 
-1. **Ranh giới:** Join point nào được chọn? Method call hay execution, proxy hay weaving?
-2. **Kết cục:** Có phân biệt return, throw, cancellation và async completion không?
-3. **Kiểu lỗi:** After-throwing quan sát Throwable nào? Có lọc theo exception class không?
-4. **Ngữ cảnh:** Method/target/arguments/metadata/correlation ID được engine hỗ trợ ở đâu?
-5. **Riêng tư:** Có loại bỏ bí mật, dữ liệu nhạy cảm và message chưa kiểm soát không?
-6. **Bảo toàn hợp đồng:** Advice có đổi result, exception, cause hoặc timing một cách không mong muốn không?
-7. **Lỗi của advice:** Logging/metrics/audit failure được xử lý theo policy rõ ràng chưa?
-8. **Cleanup:** Có giữ lỗi gốc và giải phóng tài nguyên trên cả success/failure không?
-9. **Thứ tự:** Nhiều advice, transaction, retry và audit có thứ tự đúng mục đích không?
-10. **Kiểm thử:** Đủ ca success, target throw, target catch nội bộ, bypass, advice throw, async và checked exception chưa?
+1. **Boundary:** Which join point is selected? Method call or execution, proxy or weaving?
+2. **Outcome:** Are return, throw, cancellation, and async completion distinguished?
+3. **Error type:** Which `Throwable` does after-throwing observe? Does it filter by exception class?
+4. **Context:** Which of method/target/arguments/metadata/correlation ID are supported by the engine?
+5. **Privacy:** Are secrets, sensitive data, and uncontrolled messages stripped?
+6. **Contract preservation:** Does the advice unintentionally change results, exceptions, causes, or timing?
+7. **Advice failures:** Are logging/metrics/audit failures handled by an explicit policy?
+8. **Cleanup:** Are original errors preserved and resources released on both success and failure?
+9. **Ordering:** Do multiple advices, transactions, retries, and audits execute in the intended order?
+10. **Testing:** Are cases covered for success, target throw, internal target catch, bypass, advice throw, async, and checked exceptions?
 
-## Kết luận
+## Conclusion
 
-**Advice khi có ngoại lệ** giúp tập trung chính sách quan sát và xử lý kỹ thuật cho các join point **kết thúc bằng lỗi thoát ra ngoài**. Nhưng muốn dùng đúng phải xác định rõ **loại join point**, **đường exception thực sự đi qua**, **ngữ cảnh có thể truy cập** và **hợp đồng cần bảo toàn**. After-throwing không đồng nghĩa “mọi lệnh throw trong source”, after/finally không đồng nghĩa chỉ lỗi, và kết quả method async không đồng nghĩa trạng thái cuối của công việc. Một thiết kế đáng tin là thiết kế biết rõ nơi advice chạy, nơi nó không chạy, giữ nguyên exception gốc khi chỉ quan sát, bảo vệ dữ liệu nhạy cảm và có bộ kiểm thử xác nhận cả success lẫn failure.
+**Advice on exceptions** centralizes observation and technical handling policies for join points that **end with an escaping error**. Using it properly requires specifying the **join point kind**, **the path the exception actually takes**, **accessible context**, and **contracts to preserve**. After-throwing does not mean "every `throw` statement in source," after/finally does not mean errors only, and an async method result does not mean the final state of the work. A reliable design knows exactly where advice runs and where it does not, preserves original exceptions when merely observing, protects sensitive data, and verifies both success and failure via tests.

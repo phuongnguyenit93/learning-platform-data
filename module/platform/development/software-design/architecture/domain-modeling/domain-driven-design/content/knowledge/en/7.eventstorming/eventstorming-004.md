@@ -1,85 +1,85 @@
-# Dựng dòng thời gian và tìm các nhánh hoặc ngoại lệ
+# Building a Timeline and Discovering Branches or Exceptions
 
-EventStorming là kỹ thuật cộng tác giúp chuyên gia nghiệp vụ và đội phát triển khám phá cách một quy trình thực sự diễn ra. Thay vì bắt đầu bằng màn hình, bảng dữ liệu hoặc danh sách API, nhóm ghi lại các sự kiện nghiệp vụ đã xảy ra rồi sắp xếp chúng theo trình tự thời gian. Khi dòng chính đã rõ, nhóm lần lượt đặt câu hỏi về điều kiện, quyết định, thất bại, thời gian chờ và những trường hợp khác với quy trình thông thường để tìm ra các nhánh và ngoại lệ.
+EventStorming is a collaborative technique that helps domain experts and development teams discover how a process actually unfolds. Instead of starting with screens, database tables, or API lists, the team records business events that have happened and arranges them in chronological order. Once the main flow is clear, the team systematically asks questions about conditions, decisions, failures, waiting periods, and cases that deviate from the normal flow to discover branches and exceptions.
 
-Một dòng thời gian tốt không chỉ mô tả con đường thành công. Nó còn cho thấy điều gì có thể khiến quy trình rẽ hướng, ai có quyền quyết định, trạng thái nào thay đổi và hệ thống cần phản ứng ra sao. Những thông tin này giúp đội ngũ hiểu nghiệp vụ sâu hơn, phát hiện quy tắc còn thiếu và xác định các ranh giới mô hình phù hợp.
+A good timeline does not only describe the happy path. It also shows what can cause the process to branch, who has decision-making authority, what state changes, and how the system needs to react. This information helps the team understand the business more deeply, uncover missing rules, and identify suitable model boundaries.
 
-## 1. Vì sao cần dựng dòng thời gian?
+## 1. Why Build a Timeline?
 
-Mô tả nghiệp vụ bằng một đoạn văn thường che khuất thứ tự và quan hệ nhân quả. Chẳng hạn, câu “khách đặt hàng, hệ thống kiểm tra tồn kho và thanh toán rồi gửi hàng” không cho biết:
+Describing a business process in a prose paragraph often hides order and causality. For example, the sentence "a customer places an order, the system checks inventory and processes payment, then ships the goods" does not tell us:
 
-- Đơn được tạo trước hay sau khi kiểm tra tồn kho?
-- Hàng được giữ trước hay sau khi thanh toán được chấp thuận?
-- Điều gì xảy ra nếu báo giá hết hạn trong lúc khách đang đặt hàng?
-- Nếu thanh toán thành công nhưng việc giữ hàng thất bại, hệ thống xử lý thế nào?
-- Ai được phép hủy đơn sau khi hàng đã được đóng gói?
-- Khi nhà cung cấp thanh toán phản hồi chậm, hệ thống chờ, thử lại hay tra cứu kết quả?
+- Is the order created before or after checking inventory?
+- Is stock reserved before or after payment is authorized?
+- What happens if a price quote expires while the customer is placing the order?
+- If payment succeeds yet stock reservation fails, how does the system handle it?
+- Who is allowed to cancel an order after the goods have been packed?
+- When the payment provider responds slowly, does the system wait, retry, or query the result?
 
-Dòng thời gian làm lộ ra những câu hỏi này. Mỗi sự kiện được đặt tại thời điểm nó thực sự xảy ra. Từ đó, nhóm có thể nhìn thấy các bước trước và sau, điều kiện để chuyển tiếp, cũng như hậu quả của một nhánh khác thường.
+A timeline exposes these questions. Each event is placed at the point in time when it actually occurs. From there, the team can see preceding and succeeding steps, transition conditions, and the consequences of an unusual branch.
 
-EventStorming không nhằm vẽ một quy trình lý tưởng để trình bày. Mục tiêu là cùng khám phá cách nghiệp vụ vận hành, bao gồm những điều chưa thống nhất, ngoại lệ hiếm gặp và những tình huống khiến người vận hành phải can thiệp.
+EventStorming is not intended to draw an idealized process for presentation. The goal is to explore together how the business operates, including unresolved points, rare exceptions, and situations requiring operator intervention.
 
-## 2. Các thành phần thường dùng trên bản đồ
+## 2. Common Elements on the Map
 
-Trong Big Picture hoặc Process Modeling EventStorming, nhóm thường sử dụng giấy ghi chú nhiều màu. Quy ước màu có thể thay đổi theo cách tổ chức workshop; điều quan trọng là thống nhất ý nghĩa trước khi bắt đầu. Một quy ước phổ biến là:
+In Big Picture or Process Modeling EventStorming, teams typically use multi-colored sticky notes. Color conventions can vary depending on how the workshop is run; what matters is agreeing on meanings before starting. A common convention is:
 
-| Thành phần | Màu thường dùng | Cách viết |
+| Element | Common Color | How to Write |
 | --- | --- | --- |
-| Domain Event | Cam | Sự việc nghiệp vụ đã xảy ra, thường dùng dạng quá khứ: `OrderSubmitted` |
-| Command | Xanh dương | Yêu cầu thực hiện hành động: `SubmitOrder` |
-| Actor / Role | Vàng | Người hoặc vai trò khởi tạo hành động: `Customer`, `SalesAgent` |
-| Aggregate / Entity | Hồng | Đối tượng chịu trách nhiệm xử lý hành vi hoặc bảo vệ quy tắc: `Order` |
-| Policy / Process | Tím nhạt | Quy tắc phản ứng với sự kiện và phát ra hành động tiếp theo |
-| Read Model / View | Xanh lá | Thông tin được đọc hoặc hiển thị: `OrderSummary` |
-| External System | Có thể dùng màu xám | Hệ thống bên ngoài: `PaymentProvider`, `WarehouseSystem` |
-| Hot Spot | Đỏ hoặc màu nổi bật | Câu hỏi, mâu thuẫn, rủi ro hoặc điểm chưa rõ cần thảo luận |
+| Domain Event | Orange | Business occurrence that has happened, usually past tense: `OrderSubmitted` |
+| Command | Blue | Request to perform an action: `SubmitOrder` |
+| Actor / Role | Yellow | Person or role initiating an action: `Customer`, `SalesAgent` |
+| Aggregate / Entity | Pink | Object responsible for handling behavior or protecting rules: `Order` |
+| Policy / Process | Lilac / Light Purple | Rule reacting to an event and emitting the next action |
+| Read Model / View | Green | Information read or displayed: `OrderSummary` |
+| External System | May use gray | External system: `PaymentProvider`, `WarehouseSystem` |
+| Hot Spot | Red or prominent color | Question, conflict, risk, or unclear point needing discussion |
 
-Không nên nhầm command với event. `SubmitOrder` là yêu cầu gửi đơn; `OrderSubmitted` là sự kiện ghi nhận đơn đã được gửi. Command có thể bị từ chối hoặc thất bại. Event diễn tả điều đã xảy ra và có ý nghĩa trong miền nghiệp vụ.
+Do not confuse commands with events. `SubmitOrder` is a request to submit an order; `OrderSubmitted` is an event recording that the order has been submitted. A command can be rejected or fail. An event expresses what has happened and is meaningful in the business domain.
 
-Một policy thường có dạng “khi sự kiện A xảy ra và điều kiện B đúng, hệ thống yêu cầu hành động C”. Ví dụ: khi `PaymentDeclined` xảy ra, nếu đơn vẫn đang giữ hàng thì yêu cầu giải phóng lượt giữ hàng. Policy giúp nối các sự kiện với hành động tiếp theo, đặc biệt khi quy trình đi qua nhiều thành phần.
+A policy typically takes the form "when event A occurs and condition B is true, the system requests action C". For example: when `PaymentDeclined` occurs, if the order is still holding stock, request releasing the stock reservation. Policies help link events to subsequent actions, especially when the process crosses multiple components.
 
-## 3. Chuẩn bị trước khi xếp dòng thời gian
+## 3. Preparing Before Arranging the Timeline
 
-Trước workshop, người điều phối cần xác định một phạm vi đủ cụ thể. “Toàn bộ hoạt động thương mại” quá rộng cho một buổi làm việc. “Từ lúc khách gửi đơn đến khi đơn được xác nhận hoặc bị từ chối” là phạm vi dễ khám phá hơn.
+Before the workshop, the facilitator needs to define a sufficiently concrete scope. "All commercial operations" is too broad for one working session. "From when the customer submits an order until the order is confirmed or rejected" is an easier scope to explore.
 
-Nên mời những người có hiểu biết khác nhau về quy trình, chẳng hạn:
+Invite people with diverse knowledge of the process, such as:
 
-- Chuyên gia nghiệp vụ hoặc người sở hữu quy trình.
-- Nhân viên trực tiếp thực hiện và xử lý trường hợp ngoại lệ.
-- Đại diện sản phẩm hoặc phân tích nghiệp vụ.
-- Lập trình viên, kiến trúc sư và người phụ trách tích hợp.
-- Đại diện các hệ thống bên ngoài nếu có thể tham gia.
+- Domain experts or process owners.
+- Frontline staff who execute work and handle exceptional cases.
+- Product or business analysis representatives.
+- Developers, architects, and integration leads.
+- Representatives of external systems if they can participate.
 
-Người điều phối chuẩn bị không gian đủ rộng, giấy ghi chú và một câu hỏi mở đầu. Có thể yêu cầu mọi người kể lại một giao dịch cụ thể gần đây, bao gồm cả trường hợp thành công và trường hợp gặp vấn đề. Một ví dụ thật thường giúp nhóm phát hiện chi tiết mà quy trình trên tài liệu bỏ sót.
+The facilitator prepares a sufficiently large space, sticky notes, and an opening prompt. Participants can be asked to walk through a concrete recent transaction, including both successful and problematic cases. A real example often helps the team uncover details omitted from documented processes.
 
-Trước khi vẽ, hãy thống nhất:
+Before mapping, agree on:
 
-1. Điểm bắt đầu và kết thúc của quy trình.
-2. Một đơn vị nghiệp vụ đang được theo dõi, ví dụ một đơn hàng.
-3. Quy ước màu và cách ghi tên sự kiện, command, actor, policy.
-4. Trục thời gian: từ trái sang phải theo thứ tự trước đến sau.
-5. Cách đánh dấu câu hỏi chưa có lời giải để không biến giả định thành sự thật.
+1. The start and end points of the process.
+2. The unit of business work being tracked, e.g., an order.
+3. Color conventions and how to write event, command, actor, and policy names.
+4. The time axis: from left to right in chronological order.
+5. How to mark unanswered questions so assumptions are not turned into facts.
 
-## 4. Bắt đầu từ các sự kiện nghiệp vụ
+## 4. Starting from Domain Events
 
-Một cách thực hành phổ biến là yêu cầu người tham gia viết các domain event mà họ biết, mỗi sự kiện trên một giấy ghi chú riêng. Dùng dạng đã xảy ra, chẳng hạn:
+A common practice is to ask participants to write the domain events they know, one event per sticky note. Use past-tense phrasing, such as:
 
-- `OrderSubmitted` — đơn hàng đã được gửi.
-- `QuoteValidated` — báo giá đã được xác nhận còn hiệu lực.
-- `InventoryReserved` — hàng đã được giữ cho đơn.
-- `PaymentAuthorized` — khoản thanh toán đã được cấp phép.
-- `OrderConfirmed` — đơn hàng đã được xác nhận.
-- `ShipmentDispatched` — lô hàng đã được gửi đi.
+- `OrderSubmitted` — the order has been submitted.
+- `QuoteValidated` — the quote has been verified as still valid.
+- `InventoryReserved` — stock has been reserved for the order.
+- `PaymentAuthorized` — the payment has been authorized.
+- `OrderConfirmed` — the order has been confirmed.
+- `ShipmentDispatched` — the shipment has been dispatched.
 
-Ở bước đầu, chưa cần tranh luận về mọi chi tiết kỹ thuật. Hãy để người tham gia ghi những gì họ tin rằng đã xảy ra. Sau đó, cả nhóm đọc từng giấy ghi chú, làm rõ ý nghĩa và gộp những sự kiện trùng nhau. Nếu hai người dùng cùng một tên nhưng mô tả hai kết quả khác nhau, hãy giữ câu hỏi đó thành hot spot để thảo luận.
+At the outset, do not debate every technical detail. Let participants record what they believe happened. Then the whole group reads each sticky note, clarifies its meaning, and merges duplicates. If two people use the same name while describing two different outcomes, keep that question as a hot spot for discussion.
 
-Không nên viết tên màn hình hoặc thao tác giao diện thành domain event. “Người dùng bấm nút Xác nhận” là một hành động trên giao diện; sự kiện miền có thể là `OrderConfirmed` nếu đơn thực sự đã được xác nhận. Tương tự, “API trả HTTP 200” là kết quả kỹ thuật, không tự động là một sự kiện nghiệp vụ.
+Do not write screen names or UI actions as domain events. "User clicks Confirm button" is a UI action; the domain event might be `OrderConfirmed` if the order was actually confirmed. Similarly, "API returns HTTP 200" is a technical outcome, not automatically a business event.
 
-## 5. Sắp xếp sự kiện thành dòng thời gian
+## 5. Arranging Events into a Timeline
 
-Sau khi có tập sự kiện ban đầu, nhóm sắp xếp chúng từ trái sang phải theo trình tự xảy ra trong một trường hợp bình thường. Đây là **happy path** — con đường phổ biến dẫn đến kết quả mong muốn.
+Once an initial set of events exists, the team arranges them from left to right in the order they happen in a normal case. This is the **happy path** — the common path leading to the desired outcome.
 
-Với quy trình đặt hàng, dòng chính có thể là:
+For the ordering process, the main flow might be:
 
 ```mermaid
 flowchart LR
@@ -91,231 +91,231 @@ flowchart LR
     F --> G["ShipmentDispatched"]
 ```
 
-Đây là một trình tự minh họa; quy trình thật có thể xác nhận thanh toán, giữ hàng hoặc tạo lô giao hàng theo thứ tự khác. Nhóm phải kiểm chứng thứ tự với người hiểu nghiệp vụ và các hệ thống liên quan.
+This is an illustrative sequence; a real process may authorize payment, reserve stock, or create a shipment in a different order. The team must verify the order with people who understand the business and related systems.
 
-Khi đặt một sự kiện lên bản đồ, hãy hỏi:
+When placing an event on the map, ask:
 
-- Sự kiện này xảy ra trước hay sau sự kiện nào?
-- Điều gì khiến nó xảy ra?
-- Nó có thể xảy ra nhiều lần không?
-- Có thể xảy ra muộn hơn dự kiến không?
-- Có sự kiện nào bắt buộc phải xảy ra trước nó không?
-- Ai hoặc hệ thống nào biết sự kiện này đã xảy ra?
+- Which events does this event occur before or after?
+- What causes it to happen?
+- Can it happen multiple times?
+- Can it arrive later than expected?
+- Is there any event that must precede it?
+- Who or which system knows this event has happened?
 
-Nếu thứ tự chưa rõ, không nên tự chọn một phương án để sơ đồ trông liền mạch. Đánh dấu hot spot, ghi các giả thuyết và tìm người có thể xác nhận. Có những quy trình mà hai sự kiện độc lập có thể xảy ra song song; không phải mọi thứ đều cần ép thành một chuỗi tuyến tính.
+If the order is unclear, do not pick one option arbitrarily just to make the diagram look continuous. Mark a hot spot, record the hypotheses, and find who can confirm. There are processes where two independent events can happen in parallel; not everything should be forced into a linear sequence.
 
-## 6. Bổ sung command, actor và policy
+## 6. Adding Commands, Actors, and Policies
 
-Khi dòng sự kiện chính đã tương đối rõ, nhóm bổ sung các thành phần giải thích nguyên nhân và người thực hiện.
+Once the main event sequence is relatively clear, the team adds the elements that explain cause and performer.
 
-Ví dụ:
+Example:
 
-- Actor `Customer` gửi command `SubmitOrder`.
-- Aggregate `Order` kiểm tra dữ liệu và phát sinh `OrderSubmitted`.
-- Policy phản ứng với `OrderSubmitted`, yêu cầu kiểm tra báo giá.
-- Context Pricing xử lý command `ValidateQuote` và phát sinh `QuoteValidated` hoặc một kết quả từ chối có ý nghĩa nghiệp vụ.
-- Policy tiếp theo yêu cầu giữ hàng và thanh toán theo thứ tự đã thống nhất.
+- Actor `Customer` sends command `SubmitOrder`.
+- Aggregate `Order` validates data and emits `OrderSubmitted`.
+- Policy reacts to `OrderSubmitted`, requesting quote validation.
+- Pricing Context handles command `ValidateQuote` and emits `QuoteValidated` or a business-meaningful rejection outcome.
+- Subsequent policies request stock reservation and payment in the agreed order.
 
-Có thể biểu diễn một đoạn như sau:
+A segment can be represented as follows:
 
 ```mermaid
 flowchart LR
     Customer["Actor: Customer"] --> C1["Command: SubmitOrder"]
     C1 --> O1["Event: OrderSubmitted"]
-    O1 --> P1["Policy: kiểm tra báo giá"]
+    O1 --> P1["Policy: validate quote"]
     P1 --> C2["Command: ValidateQuote"]
     C2 --> E2["Event: QuoteValidated"]
 ```
 
-Không phải event nào cũng được tạo bởi một command trực tiếp từ người dùng. Một event có thể kích hoạt policy, timer hoặc hệ thống bên ngoài. Ví dụ, khi hết thời hạn giữ hàng, bộ lập lịch phát hiện thời điểm đến hạn và yêu cầu giải phóng reservation. Điều này cần được thể hiện trên bản đồ nếu nó ảnh hưởng đến quy trình.
+Not every event is created by a direct user command. An event can trigger a policy, a timer, or an external system. For example, when the stock reservation period expires, a scheduler detects the due time and requests releasing the reservation. This needs to appear on the map if it affects the process.
 
-## 7. Tìm nhánh bằng cách đặt câu hỏi có hệ thống
+## 7. Discovering Branches by Asking Questions Systematically
 
-Khi happy path đã rõ, đừng chỉ hỏi “Còn trường hợp nào khác?”. Câu hỏi quá rộng dễ khiến nhóm bỏ sót những nhánh hiếm nhưng có hậu quả lớn. Hãy đi qua từng điểm chuyển tiếp và kiểm tra các loại tình huống sau:
+Once the happy path is clear, do not merely ask "Are there any other cases?". Too broad a question makes it easy for the team to miss rare branches with major consequences. Walk through each transition point and check the following categories of situations:
 
-### 7.1. Điều kiện nghiệp vụ không được đáp ứng
+### 7.1. Unmet Business Conditions
 
-Ở mỗi bước, hỏi điều gì xảy ra nếu điều kiện không đúng:
+At each step, ask what happens if a condition does not hold:
 
-- Báo giá đã hết hạn hoặc không áp dụng cho khách hàng này thì sao?
-- Khách hàng vượt hạn mức tín dụng thì sao?
-- Số lượng khả dụng không đủ thì sao?
-- Phương thức thanh toán không được chấp nhận thì sao?
-- Đơn đã bị hủy nhưng một yêu cầu xác nhận cũ đến muộn thì sao?
+- What if the quote has expired or does not apply to this customer?
+- What if the customer exceeds their credit limit?
+- What if available quantity is insufficient?
+- What if the payment method is not accepted?
+- What if the order was cancelled yet an old confirmation request arrives late?
 
-Kết quả có thể là từ chối, yêu cầu bổ sung thông tin, chuyển sang quy trình phê duyệt, tạo backorder hoặc chọn phương án thay thế. Hãy ghi rõ điều kiện và sự kiện nghiệp vụ phản ánh kết quả.
+Outcomes may include rejection, requesting additional information, routing to an approval process, creating a backorder, or choosing an alternative. Document the condition and the business event reflecting the outcome.
 
-### 7.2. Quyết định có nhiều nhánh
+### 7.2. Multi-Branch Decisions
 
-Một policy có thể rẽ sang nhiều kết quả tùy điều kiện. Ví dụ, nếu mặt hàng đủ tồn kho thì giữ hàng; nếu không đủ nhưng cho phép giao sau thì tạo backorder; nếu mặt hàng không được phép đặt trước thì từ chối dòng hàng.
+A policy can branch into multiple outcomes depending on conditions. For example, if an item has sufficient stock, reserve it; if insufficient yet backordering is allowed, create a backorder; if backordering is disallowed, reject the order line.
 
 ```mermaid
 flowchart TD
-    A["OrderSubmitted"] --> B["Kiểm tra khả năng cung ứng"]
-    B --> C{"Có đủ hàng?"}
-    C -->|"Có"| D["InventoryReserved"]
-    C -->|"Không, cho phép đặt sau"| E["BackorderCreated"]
-    C -->|"Không được đặt sau"| F["OrderLineRejected"]
+    A["OrderSubmitted"] --> B["Check fulfillment availability"]
+    B --> C{"Sufficient stock?"}
+    C -->|"Yes"| D["InventoryReserved"]
+    C -->|"No, backorder allowed"| E["BackorderCreated"]
+    C -->|"Backorder not allowed"| F["OrderLineRejected"]
 ```
 
-Hãy xác định nhánh áp dụng ở cấp đơn hàng hay từng dòng hàng. Nếu một đơn có năm dòng và chỉ một dòng thiếu hàng, hệ thống có thể từ chối cả đơn, chấp nhận một phần hoặc tạo backorder cho dòng đó. Đây là quyết định nghiệp vụ quan trọng, không nên để nhóm kỹ thuật tự suy ra.
+Determine whether the branch applies at the order level or the line-item level. If an order has five lines and only one line is short of stock, the system might reject the whole order, accept partially, or create a backorder for that line. This is an important business decision and should not be left for the technical team to guess.
 
-### 7.3. Lỗi từ hệ thống bên ngoài
+### 7.3. External System Failures
 
-Phân biệt lỗi nghiệp vụ với lỗi kỹ thuật. Thanh toán bị từ chối là một kết quả nghiệp vụ từ nhà cung cấp thanh toán; kết nối bị ngắt là sự cố kỹ thuật; yêu cầu gửi lại do timeout chưa chắc có nghĩa thanh toán thất bại.
+Distinguish business failures from technical failures. A declined payment is a business outcome from the payment provider; a dropped connection is a technical failure; retrying a request due to a timeout does not necessarily mean the payment failed.
 
-Hãy hỏi:
+Ask:
 
-- Hệ thống nhận được phản hồi từ bên ngoài hay không?
-- Nếu không có phản hồi, làm sao biết thao tác đã được thực hiện?
-- Có thể thử lại không? Thử lại có gây tính tiền hai lần không?
-- Có cần tra cứu trạng thái bằng mã giao dịch hoặc khóa idempotency không?
-- Khi nào chuyển sang trạng thái chờ xử lý thủ công?
+- Did the system receive a response from outside?
+- If there is no response, how do we know whether the operation was executed?
+- Can we retry? Will retrying cause double charging?
+- Do we need to query status using a transaction ID or idempotency key?
+- When do we transition to a manual-handling pending state?
 
-Trên bản đồ, có thể ghi sự kiện nghiệp vụ như `PaymentDeclined`, `PaymentAuthorizationTimedOut` hoặc `PaymentStatusReconciled`. Không nên biến mọi lỗi mạng hoặc exception nội bộ thành domain event. Chỉ ghi event khi nó diễn tả một điều có ý nghĩa đối với nghiệp vụ hoặc vòng đời quy trình.
+On the map, business events such as `PaymentDeclined`, `PaymentAuthorizationTimedOut`, or `PaymentStatusReconciled` can be recorded. Do not turn every network error or internal exception into a domain event. Only record an event when it expresses something meaningful to the business or process lifecycle.
 
-### 7.4. Thời gian chờ và sự kiện đến hạn
+### 7.4. Timeouts and Time-Triggered Events
 
-Nhiều nhánh chỉ xuất hiện khi thời gian trôi qua:
+Many branches appear only as time passes:
 
-- Báo giá hết hiệu lực trước khi khách gửi đơn.
-- Reservation hết thời hạn nhưng đơn chưa được thanh toán.
-- Nhà cung cấp không phản hồi trong khoảng thời gian quy định.
-- Đơn chờ phê duyệt quá lâu.
-- Hàng đã đóng gói nhưng chưa được bàn giao cho đơn vị vận chuyển.
+- The quote expires before the customer submits the order.
+- The reservation expires while the order remains unpaid.
+- The provider fails to respond within the allotted window.
+- An order waits too long for approval.
+- Goods are packed yet have not been handed over to the carrier.
 
-Đặt timer hoặc mốc thời gian lên dòng thời gian. Ghi rõ thời điểm bắt đầu tính hạn, thời hạn, múi giờ nếu liên quan và điều kiện hủy timer. Ví dụ, khi `InventoryReserved` xảy ra, hệ thống bắt đầu đếm thời gian giữ hàng; nếu chưa có `OrderConfirmed` trước thời điểm hết hạn, policy yêu cầu giải phóng reservation.
+Place timers or time milestones on the timeline. Specify when the timer starts, the duration, time zone if relevant, and timer cancellation conditions. For example, when `InventoryReserved` occurs, the system starts a reservation countdown; if `OrderConfirmed` has not occurred before expiration, a policy requests releasing the reservation.
 
-### 7.5. Hủy, hoàn tác và bù trừ
+### 7.5. Cancellations, Reversals, and Compensation
 
-Một hành động đã xảy ra có thể cần hành động bù trừ. Nếu thanh toán đã được cấp phép nhưng đơn không thể xác nhận, hệ thống có thể yêu cầu hủy cấp phép (void authorization). Nếu tiền đã được thu, có thể phải hoàn tiền (refund). Hai hành động này có quy tắc và hậu quả khác nhau.
+An action that already occurred may require a compensating action. If payment was authorized yet the order cannot be confirmed, the system may need to request voiding the authorization. If money was already captured, a refund may be required. These two actions carry different rules and consequences.
 
-Không nên xóa sự kiện cũ hoặc giả vờ rằng nó chưa từng xảy ra. Hãy ghi sự kiện mới phản ánh việc bù trừ, chẳng hạn `PaymentAuthorizationVoided`, `PaymentRefunded` hoặc `InventoryReservationReleased`. Lịch sử cho thấy cả hành động ban đầu lẫn cách hệ thống xử lý hậu quả.
+Do not delete old events or pretend they never happened. Record new events reflecting the compensation, such as `PaymentAuthorizationVoided`, `PaymentRefunded`, or `InventoryReservationReleased`. History shows both the original action and how the system handled its aftermath.
 
-## 8. Ví dụ mở rộng: các nhánh trong quy trình đặt hàng
+## 8. Extended Example: Branches in the Ordering Process
 
-Giả sử happy path là: khách gửi đơn, báo giá hợp lệ, hàng được giữ, thanh toán được cấp phép và đơn được xác nhận. Khi workshop đi sâu, nhóm phát hiện một số nhánh:
+Suppose the happy path is: the customer submits the order, the quote is valid, stock is reserved, payment is authorized, and the order is confirmed. As the workshop goes deeper, the team discovers several branches:
 
-| Điểm trong dòng thời gian | Điều kiện hoặc sự cố | Kết quả có thể có | Câu hỏi cần xác nhận |
+| Point on Timeline | Condition or Incident | Possible Outcomes | Questions to Confirm |
 | --- | --- | --- | --- |
-| Kiểm tra báo giá | Báo giá hết hạn | `QuoteExpired`, đơn bị từ chối hoặc yêu cầu báo giá mới | Có cho phép cập nhật báo giá trong cùng đơn không? |
-| Giữ hàng | Không đủ số lượng | `InventoryReservationRejected`, backorder hoặc từ chối dòng hàng | Có cho phép giao một phần không? |
-| Cấp phép thanh toán | Nhà cung cấp từ chối | `PaymentDeclined`, giải phóng hàng hoặc cho thử phương thức khác | Reservation được giữ trong bao lâu để khách thử lại? |
-| Cấp phép thanh toán | Timeout, không rõ kết quả | Chờ tra cứu hoặc đối soát | Làm sao tránh gửi yêu cầu thanh toán trùng? |
-| Xác nhận đơn | Khách yêu cầu hủy đồng thời với xác nhận | Một thao tác thắng theo quy tắc nhất quán | Trạng thái nào là điểm không thể hủy? |
-| Sau khi xác nhận | Kho chỉ đáp ứng được một phần | Tách lô giao, backorder hoặc thay thế hàng | Ai quyết định phương án thay thế? |
+| Quote validation | Quote expired | `QuoteExpired`, order rejected, or new quote requested | Is updating the quote within the same order allowed? |
+| Stock reservation | Insufficient quantity | `InventoryReservationRejected`, backorder, or line rejection | Is partial delivery allowed? |
+| Payment authorization | Provider declines | `PaymentDeclined`, release stock, or allow trying another method | How long is the reservation held for the customer to retry? |
+| Payment authorization | Timeout, unknown result | Pending lookup or reconciliation | How do we avoid sending duplicate payment requests? |
+| Order confirmation | Customer requests cancel concurrently with confirmation | One operation wins under consistency rules | Which state is the point of no cancellation? |
+| After confirmation | Warehouse can only fulfill partially | Split shipment, backorder, or item substitution | Who decides the substitution option? |
 
-Một sơ đồ tổng quát có thể thể hiện các nhánh chính:
+An overview diagram can show the main branches:
 
 ```mermaid
 flowchart TD
-    A["OrderSubmitted"] --> B{"Báo giá còn hiệu lực?"}
-    B -->|"Không"| X["OrderRejected: báo giá hết hạn"]
-    B -->|"Có"| C{"Có thể giữ hàng?"}
-    C -->|"Không"| Y["Backorder hoặc từ chối dòng hàng"]
-    C -->|"Có"| D["InventoryReserved"]
-    D --> E{"Thanh toán phản hồi thế nào?"}
-    E -->|"Được cấp phép"| F["PaymentAuthorized"]
+    A["OrderSubmitted"] --> B{"Quote still valid?"}
+    B -->|"No"| X["OrderRejected: quote expired"]
+    B -->|"Yes"| C{"Can reserve stock?"}
+    C -->|"No"| Y["Backorder or reject order line"]
+    C -->|"Yes"| D["InventoryReserved"]
+    D --> E{"How does payment respond?"}
+    E -->|"Authorized"| F["PaymentAuthorized"]
     F --> G["OrderConfirmed"]
-    E -->|"Bị từ chối"| H["PaymentDeclined"]
+    E -->|"Declined"| H["PaymentDeclined"]
     H --> I["InventoryReservationReleased"]
     E -->|"Timeout"| J["PaymentAuthorizationTimedOut"]
-    J --> K["Tra cứu trạng thái / đối soát"]
-    K -->|"Đã cấp phép"| F
-    K -->|"Chưa cấp phép"| L["Thử lại hoặc yêu cầu phương thức khác"]
+    J --> K["Query status / reconcile"]
+    K -->|"Authorized"| F
+    K -->|"Not authorized"| L["Retry or request another method"]
 ```
 
-Sơ đồ này chưa mô tả mọi chi tiết triển khai. Nó giúp nhóm nhìn thấy những nhánh cần làm rõ: kết quả thanh toán không xác định, thời điểm giải phóng hàng, và cách tiếp tục quy trình sau khi thử lại. Khi có đủ thông tin, nhóm có thể bổ sung actor, command, policy, aggregate và các context tham gia.
+This diagram does not depict every implementation detail. It helps the team see branches needing clarification: indeterminate payment outcomes, when stock is released, and how the process resumes after retrying. Once sufficient information is gathered, the team can add actors, commands, policies, aggregates, and participating contexts.
 
-## 9. Nhận diện các nhánh đồng thời và sự kiện đến sai thứ tự
+## 9. Identifying Concurrent Branches and Out-of-Order Events
 
-Không phải mọi sự kiện đều đến theo thứ tự mà người thiết kế mong đợi. Hệ thống phân tán có thể nhận message trùng, message chậm hoặc phản hồi theo thứ tự khác nhau. Workshop nên hỏi về các tình huống này khi quy trình phụ thuộc vào nhiều hệ thống.
+Not every event arrives in the order designers expect. Distributed systems can receive duplicate messages, delayed messages, or responses in varying order. The workshop should ask about these scenarios when the process depends on multiple systems.
 
-Ví dụ, `PaymentAuthorized` có thể đến sau khi khách đã yêu cầu hủy đơn. Nhóm cần thống nhất:
+For example, `PaymentAuthorized` might arrive after the customer has already requested cancelling the order. The team needs to agree on:
 
-- Đơn có còn được phép xác nhận không?
-- Nếu đơn đã hủy, có phải void authorization hoặc refund không?
-- Hệ thống dựa vào phiên bản trạng thái, thời điểm hay quy tắc ưu tiên nào để quyết định?
-- Nếu cùng một event được gửi hai lần, thao tác xử lý có idempotent không?
-- Nếu hai lệnh cùng thay đổi aggregate, làm sao ngăn cả hai cùng vượt qua điều kiện kiểm tra?
+- Is the order still allowed to be confirmed?
+- If the order is already cancelled, must the authorization be voided or refunded?
+- Does the system decide based on state version, timestamps, or a priority rule?
+- If the same event is delivered twice, is handling idempotent?
+- If two commands modify the aggregate simultaneously, how do we prevent both from passing validation checks?
 
-Có thể dùng các hot spot để đánh dấu vấn đề cần quyết định về concurrency, idempotency và thứ tự sự kiện. Không cần giải quyết mọi chi tiết kỹ thuật trong workshop đầu tiên, nhưng cần ghi lại nơi nghiệp vụ có yêu cầu về tính đúng đắn và hậu quả nếu sự kiện đến trễ hoặc lặp lại.
+Hot spots can be used to mark decisions needed regarding concurrency, idempotency, and event ordering. Not every technical detail has to be solved in the first workshop, but where the business requires correctness and the consequences of delayed or duplicate events must be recorded.
 
-## 10. Ghi nhánh và ngoại lệ sao cho có thể kiểm chứng
+## 10. Writing Branches and Exceptions So They Are Verifiable
 
-Một nhánh chỉ có ích khi người khác hiểu được điều kiện kích hoạt và kết quả của nó. Tránh ghi những nhãn mơ hồ như “lỗi”, “trường hợp đặc biệt” hoặc “xử lý lại”. Hãy mô tả cụ thể:
+A branch is useful only when others understand its trigger condition and outcome. Avoid vague labels like "error", "special case", or "reprocess". Describe concretely:
 
-| Thông tin cần ghi | Ví dụ |
+| Information to Record | Example |
 | --- | --- |
-| Điểm rẽ nhánh | Sau `InventoryReserved` |
-| Điều kiện | Nhà cung cấp thanh toán không phản hồi trong 30 giây |
-| Sự kiện ghi nhận | `PaymentAuthorizationTimedOut` |
-| Hành động tiếp theo | Tra cứu trạng thái giao dịch bằng khóa idempotency |
-| Kết quả có thể có | Đã cấp phép, bị từ chối hoặc vẫn chưa xác định |
-| Trách nhiệm | Policy thanh toán điều phối; Payment context sở hữu trạng thái giao dịch |
-| Câu hỏi còn mở | Sau bao lâu chuyển sang xử lý thủ công? |
+| Branching point | After `InventoryReserved` |
+| Condition | Payment provider does not respond within 30 seconds |
+| Recorded event | `PaymentAuthorizationTimedOut` |
+| Next action | Query transaction status using idempotency key |
+| Possible outcomes | Authorized, declined, or still unknown |
+| Ownership | Payment policy coordinates; Payment context owns transaction state |
+| Open question | After how long does it move to manual handling? |
 
-Khi một nhánh chưa được xác minh, đánh dấu nó là giả thuyết hoặc hot spot. Có thể ghi người cần hỏi và bằng chứng cần tìm. Không nên biến giả định của một thành viên thành quy tắc chính thức chỉ vì nó đã được viết lên bảng.
+When a branch has not been verified, mark it as a hypothesis or hot spot. Record who to ask and what evidence to gather. Do not turn one member's assumption into an official rule simply because it was written on the board.
 
-## 11. Các lỗi thường gặp khi dựng dòng thời gian
+## 11. Common Mistakes When Building a Timeline
 
-**Bắt đầu từ màn hình hoặc API.** Điều này khiến nhóm tập trung vào thao tác giao diện và cấu trúc kỹ thuật, trong khi mục tiêu là hiểu sự kiện và quy tắc nghiệp vụ. Hãy bắt đầu bằng điều đã xảy ra.
+**Starting from screens or APIs.** This focuses the team on UI interactions and technical structures, whereas the goal is to understand business events and rules. Start with what happened.
 
-**Chỉ vẽ happy path.** Một sơ đồ trông liền mạch có thể che khuất phần lớn độ phức tạp. Hãy dành thời gian hỏi về từ chối, thiếu dữ liệu, timeout, hủy, hoàn tác và trường hợp một phần.
+**Drawing only the happy path.** A smooth-looking diagram can hide most of the complexity. Spend time asking about rejections, missing data, timeouts, cancellations, reversals, and partial cases.
 
-**Gộp command và event.** `ConfirmOrder` là yêu cầu; `OrderConfirmed` là kết quả đã xảy ra. Gộp hai khái niệm khiến người đọc không biết thao tác đã thành công hay mới được yêu cầu.
+**Merging commands and events.** `ConfirmOrder` is a request; `OrderConfirmed` is an outcome that happened. Merging the two leaves readers unsure whether the operation succeeded or was only requested.
 
-**Coi lỗi kỹ thuật nào cũng là sự kiện miền.** Exception, HTTP status hoặc lỗi kết nối chỉ nên xuất hiện trên bản đồ khi chúng ảnh hưởng đến quy trình nghiệp vụ. Hãy mô tả ý nghĩa nghiệp vụ của kết quả thay vì sao chép thông báo kỹ thuật.
+**Treating every technical error as a domain event.** Exceptions, HTTP statuses, or connection errors should appear on the map only when they affect the business process. Describe the business meaning of the outcome instead of copying technical messages.
 
-**Ép mọi thứ thành một chuỗi tuyến tính.** Một số hành động xảy ra song song hoặc phụ thuộc vào nhiều kết quả. Hãy thể hiện nhánh và điểm hội tụ thay vì tạo thứ tự giả.
+**Forcing everything into a linear sequence.** Some actions happen in parallel or depend on multiple outcomes. Represent branches and join points instead of inventing artificial ordering.
 
-**Không ghi điều kiện của nhánh.** “Nếu lỗi thì thử lại” không đủ. Cần biết lỗi nào được thử lại, số lần, khoảng chờ, điều kiện dừng và hậu quả khi hết lần thử.
+**Omitting branch conditions.** "If error, retry" is not enough. You need to know which errors are retried, how many times, the backoff interval, stopping conditions, and consequences when retries are exhausted.
 
-**Cố giải quyết mọi hot spot ngay tại workshop.** Một số câu hỏi cần dữ liệu, chuyên gia hoặc kiểm tra hệ thống bên ngoài. Ghi lại chủ sở hữu và bước xác minh tiếp theo để workshop vẫn giữ được tiến độ.
+**Trying to resolve every hot spot during the workshop.** Some questions require data, experts, or inspecting external systems. Record the owner and next verification step so the workshop keeps moving.
 
-## 12. Cách điều phối workshop hiệu quả
+## 12. Facilitating an Effective Workshop
 
-Một phiên làm việc có thể đi theo trình tự:
+A session can follow this sequence:
 
-1. **Giới thiệu phạm vi và quy ước:** xác định quy trình, điểm bắt đầu/kết thúc và ý nghĩa màu giấy.
-2. **Ghi sự kiện riêng lẻ:** để người tham gia tự ghi domain event theo hiểu biết của họ trước khi thống nhất.
-3. **Ghép dòng chính:** đặt sự kiện theo thứ tự thời gian và kể lại một trường hợp cụ thể.
-4. **Bổ sung nguyên nhân và người thực hiện:** thêm command, actor, aggregate, policy và hệ thống bên ngoài.
-5. **Đi từng điểm để tìm nhánh:** hỏi điều kiện không đạt, từ chối, timeout, hủy, thử lại, xử lý một phần và sự kiện đến trễ.
-6. **Đánh dấu điểm chưa rõ:** ghi hot spot, giả thuyết, người cần xác nhận và dữ liệu cần tìm.
-7. **Đọc lại toàn bộ câu chuyện:** kể lại happy path và các nhánh bằng lời, kiểm tra xem người tham gia có cùng hiểu một quy trình không.
-8. **Chốt kết quả tiếp theo:** xác định câu hỏi cần giải quyết, người phụ trách và artefact cần cập nhật.
+1. **Introduce scope and conventions:** define the process, start/end points, and sticky note color meanings.
+2. **Write events individually:** let participants write domain events according to their own understanding before aligning.
+3. **Assemble the main flow:** place events in chronological order and walk through a concrete case.
+4. **Add causes and performers:** add commands, actors, aggregates, policies, and external systems.
+5. **Walk through each point to find branches:** ask about unmet conditions, rejections, timeouts, cancellations, retries, partial handling, and late events.
+6. **Mark unclear points:** record hot spots, hypotheses, people who need to confirm, and data to find.
+7. **Read back the whole story:** narrate the happy path and branches aloud, checking whether participants share the same understanding of the process.
+8. **Lock in next steps:** identify questions to resolve, owners, and artifacts to update.
 
-Người điều phối nên khuyến khích người trực tiếp làm nghiệp vụ kể cả những lần quy trình “không chạy như sách”. Các trường hợp bị xử lý bằng bảng tính, cuộc gọi, email hoặc thao tác thủ công thường tiết lộ quy tắc chưa được hệ thống hỗ trợ.
+The facilitator should encourage people directly executing the business work to recount times when the process "did not go by the book". Cases handled via spreadsheets, phone calls, emails, or manual workarounds often reveal rules not yet supported by the system.
 
-## 13. Từ dòng thời gian đến mô hình và thiết kế
+## 13. From the Timeline to Models and Design
 
-Sau EventStorming, nhóm có thể dùng kết quả để tiếp tục khám phá mô hình miền:
+After EventStorming, the team can use the outcomes to continue exploring the domain model:
 
-- Các sự kiện liên quan đến cùng một vòng đời có thể gợi ý aggregate hoặc ranh giới nhất quán.
-- Những quy tắc quyết định nhánh có thể trở thành domain policy hoặc hành vi của mô hình miền.
-- Các nhóm sự kiện và thuật ngữ khác nhau có thể gợi ý bounded context.
-- Các sự kiện được context khác sử dụng có thể trở thành hợp đồng tích hợp hoặc domain event được công bố.
-- Những hot spot chưa rõ có thể trở thành câu hỏi nghiên cứu, thử nghiệm hoặc yêu cầu nghiệp vụ cần xác nhận.
+- Events relating to the same lifecycle can suggest aggregates or consistency boundaries.
+- Rules determining branches can become domain policies or domain model behaviors.
+- Distinct groups of events and terminology can suggest bounded contexts.
+- Events consumed by other contexts can become integration contracts or published domain events.
+- Unclear hot spots can become research questions, experiments, or business requirements needing confirmation.
 
-Tuy nhiên, không nên suy ra máy móc rằng mỗi sự kiện là một aggregate, mỗi policy là một service hoặc mỗi cụm giấy ghi chú là một bounded context. Bản đồ là công cụ khám phá. Mô hình và kiến trúc cần được kiểm chứng bằng quy tắc, trách nhiệm và thay đổi thực tế.
+However, do not mechanically deduce that every event is an aggregate, every policy is a service, or every cluster of sticky notes is a bounded context. The map is a discovery tool. Models and architecture must be validated against rules, responsibilities, and real changes.
 
-## 14. Checklist rà soát dòng thời gian
+## 14. Checklist for Reviewing the Timeline
 
-Trước khi kết thúc workshop, hãy kiểm tra:
+Before ending the workshop, check:
 
-- Phạm vi và điểm kết thúc của quy trình đã rõ chưa?
-- Happy path có các domain event theo đúng thứ tự nghiệp vụ không?
-- Command, event, actor và policy đã được phân biệt chưa?
-- Mỗi nhánh có điều kiện kích hoạt và kết quả cụ thể chưa?
-- Đã xem xét từ chối, timeout, lỗi bên ngoài, thử lại và bù trừ chưa?
-- Đã xem xét sự kiện trùng, đến trễ hoặc sai thứ tự khi có tích hợp bất đồng bộ chưa?
-- Các hành động song song và trường hợp xử lý một phần đã được ghi nhận chưa?
-- Hot spot có người chịu trách nhiệm và cách xác minh tiếp theo chưa?
-- Các thành viên có thể kể lại cùng một câu chuyện từ bản đồ không?
+- Are the scope and endpoints of the process clear?
+- Does the happy path have domain events in the right business order?
+- Have commands, events, actors, and policies been distinguished?
+- Does every branch have specific trigger conditions and outcomes?
+- Have rejections, timeouts, external failures, retries, and compensation been considered?
+- Have duplicate, late, or out-of-order events been considered where asynchronous integration exists?
+- Have parallel actions and partial-handling cases been recorded?
+- Do hot spots have an owner and a next verification method?
+- Can team members narrate the same story from the map?
 
-## 15. Nguyên tắc cần ghi nhớ
+## 15. Key Principles to Remember
 
-Dựng dòng thời gian bằng domain event giúp nhóm nhìn thấy quy trình nghiệp vụ theo thứ tự thực tế. Sau khi happy path rõ ràng, hãy đi qua từng điểm chuyển tiếp và tìm các nhánh do điều kiện nghiệp vụ, lỗi hệ thống bên ngoài, thời gian chờ, hủy, bù trừ, xử lý một phần hoặc sự kiện đến sai thứ tự.
+Building a timeline with domain events helps the team see the business process in its real order. Once the happy path is clear, walk through every transition point and uncover branches caused by business conditions, external system failures, waiting periods, cancellations, compensation, partial handling, or out-of-order events.
 
-Một EventStorming có giá trị là bản đồ mà nhóm có thể dùng để kể lại điều đã xảy ra, giải thích vì sao một nhánh được chọn và chỉ ra những câu hỏi còn chưa được giải quyết. Hãy ghi rõ điều đã biết, điều đang giả định và điều cần xác minh; từ đó chuyển hiểu biết chung thành mô hình và thiết kế có thể kiểm chứng.
+A valuable EventStorming is a map the team can use to retell what happened, explain why a branch is taken, and point out questions still unresolved. Clearly record what is known, what is assumed, and what needs verification; from there, turn shared understanding into verifiable models and designs.
